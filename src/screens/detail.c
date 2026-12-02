@@ -26,6 +26,7 @@
 #include "ui/sound.h"
 #include "core/store.h"
 #include "screens/revpanel.h"
+#include "screens/confirmcard.h"
 #include "core/parental.h"
 #include "core/rating.h"
 #include <stdio.h>
@@ -456,7 +457,9 @@ static void play_best(void) {
 }
 
 /* ---- buttons: Play (best stream on), Trailer, Similar, Library, Reviews, the watched eye ---- */
-enum { B_PLAY, B_TRAILER, B_SIMILAR, B_LIB, B_EYE, B_REVIEWS, B_RESTART, NB_KIND };
+enum { B_PLAY, B_TRAILER, B_SIMILAR, B_LIB, B_EYE, B_REVIEWS, B_RESTART, B_SYNOPSIS, NB_KIND };
+static const char *desc_text(void);
+static int desc_cut(void);
 static void btn_label_now(int kind, char *out, size_t cap, const char **icon) {
   switch (kind) {
   case B_PLAY: {
@@ -481,6 +484,10 @@ static void btn_label_now(int kind, char *out, size_t cap, const char **icon) {
   case B_RESTART:
     *icon = "restart";
     snprintf(out, cap, "%s", T("Watch from the beginning"));
+    break;
+  case B_SYNOPSIS:
+    *icon = "info";
+    snprintf(out, cap, "%s", T("Synopsis"));
     break;
   case B_LIB: {
     int on = lib_has(ID());
@@ -538,6 +545,8 @@ static void make_btns(void) {
     kinds[n++] = B_RESTART;
   if (trailer_available(D.meta, ID()))
     kinds[n++] = B_TRAILER;
+  if (desc_cut())
+    kinds[n++] = B_SYNOPSIS; /* the page shows 3 lines of it: this one reads all of it (#31) */
   kinds[n++] = B_SIMILAR;
   kinds[n++] = B_LIB;
   if (imdb_of(im, sizeof im)[0])
@@ -683,6 +692,8 @@ static void btn_act(int kind) {
   } /* (in an episode's reviews: that episode) */
   else if (kind == B_REVIEWS)
     show_reviews();
+  else if (kind == B_SYNOPSIS)
+    info_show(mname(), desc_text(), T("Close"));
 }
 void detail_paint_lib(void) {}
 void detail_refresh_watched(void) {
@@ -890,6 +901,11 @@ static void facts_build(void) {
 }
 static const char *desc_text(void) {
   return js_str(D.meta, "description", D.p.it.description);
+}
+/* the synopsis has more lines than the page shows (3) */
+static int desc_cut(void) {
+  const char *d = desc_text();
+  return *d && text_wrap_count(d, (SB_W - 96) * 0.68f, 4, 28, 400, 0) > 3;
 }
 static float desc_h_now(void) {
   const char *d = desc_text();

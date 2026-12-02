@@ -13,15 +13,18 @@
 #include <string.h>
 
 static struct {
-  int open;
+  int open, info; /* info: a text to read, closed with OK or Back (no question) */
+  float ch;
   double at, outAt;
-  char title[120], body[480], yes[64], no[64];
+  char title[120], body[2400], yes[64], no[64];
   ConfirmCb cb;
   void *ud;
 } C;
 static SGlass glass;
 #define CW 1040.0f
-#define CH 380.0f
+#define CH0 380.0f /* the question card's height */
+#define PAD 56.0f
+#define INFO_LINES 14
 static void finish(int yes) {
   if (!C.open)
     return;
@@ -73,8 +76,8 @@ static void draw(void) {
   if (op <= 0.001f)
     return;
   int rtl = app_rtl(), al = rtl ? ALIGN_RIGHT : ALIGN_LEFT;
-  float x = SB_W / 2 - CW / 2, y = SB_H / 2 - CH / 2, P = 56, tw = CW - 2 * P, tx = rtl ? x + CW - P : x + P,
-        ty = y + P;
+  float CH = C.ch, x = SB_W / 2 - CW / 2, y = SB_H / 2 - CH / 2, P = PAD, tw = CW - 2 * P,
+        tx = rtl ? x + CW - P : x + P, ty = y + P;
   if (C.open)
     hit_act(0, 0, SB_W, SB_H, on_click, 0, 0); /* a click outside: no */
   gfx_opacity_push(op);
@@ -88,28 +91,52 @@ static void draw(void) {
   gfx_ring(x, y, CW, CH, 32, 1, WHITE_A(22));
   text_draw(C.title, tx, ty, 40, 700, WHITE_A(255), -0.5f, tw, al);
   ty += text_line_height(40) + 18;
-  text_draw_wrapped(C.body, tx, ty, tw, 5, 28, 400, WHITE_A(215), 0, al, 28 * 1.42f);
-  float hy = y + CH - P + 6, w1 = key_hint(tx, hy, K_OK, C.yes, WHITE_A(240), rtl), gap = 56,
-        hx2 = rtl ? tx - w1 - gap : tx + w1 + gap, w2 = key_hint(hx2, hy, K_BACK, C.no, WHITE_A(200), rtl);
-  if (C.open) {
-    hit_act(x, y, CW, CH, NULL, 0, 0);
-    hit_act(rtl ? tx - w1 : tx, hy - 30, w1, 60, on_click, 1, 0);
-    hit_act(rtl ? hx2 - w2 : hx2, hy - 30, w2, 60, on_click, 0, 0);
+  text_draw_wrapped(C.body, tx, ty, tw, C.info ? INFO_LINES : 5, 28, 400, WHITE_A(215), 0, al, 28 * 1.42f);
+  float hy = y + CH - P + 6;
+  if (C.info) { /* one hint: Back closes (OK too) */
+    float w2 = key_hint(tx, hy, K_BACK, C.no, WHITE_A(220), rtl);
+    if (C.open) {
+      hit_act(x, y, CW, CH, NULL, 0, 0);
+      hit_act(rtl ? tx - w2 : tx, hy - 30, w2, 60, on_click, 0, 0);
+    }
+  } else {
+    float w1 = key_hint(tx, hy, K_OK, C.yes, WHITE_A(240), rtl), gap = 56, hx2 = rtl ? tx - w1 - gap : tx + w1 + gap,
+          w2 = key_hint(hx2, hy, K_BACK, C.no, WHITE_A(200), rtl);
+    if (C.open) {
+      hit_act(x, y, CW, CH, NULL, 0, 0);
+      hit_act(rtl ? tx - w1 : tx, hy - 30, w1, 60, on_click, 1, 0);
+      hit_act(rtl ? hx2 - w2 : hx2, hy - 30, w2, 60, on_click, 0, 0);
+    }
   }
   gfx_scale_pop();
   gfx_offset_pop();
   gfx_opacity_pop();
 }
 Screen confirmCard = { NULL, NULL, key, tick, draw, NULL, NULL, NULL };
-void confirm_show(const char *title, const char *body, const char *yes, const char *no, ConfirmCb cb, void *ud) {
+static void show(int info, const char *title, const char *body, const char *yes, const char *no, ConfirmCb cb,
+                 void *ud) {
   snprintf(C.title, sizeof C.title, "%s", title);
   snprintf(C.body, sizeof C.body, "%s", body);
   snprintf(C.yes, sizeof C.yes, "%s", yes);
   snprintf(C.no, sizeof C.no, "%s", no);
   C.cb = cb;
   C.ud = ud;
+  C.info = info;
+  C.ch = CH0;
+  if (info) { /* as tall as the text is, up to INFO_LINES lines */
+    int lines = text_wrap_count(C.body, CW - 2 * PAD, INFO_LINES, 28, 400, 0);
+    C.ch = 2 * PAD + text_line_height(40) + 18 + lines * 28 * 1.42f + 12;
+    if (C.ch > SB_H - 100)
+      C.ch = SB_H - 100;
+  }
   C.at = app_now();
   C.open = 1;
-  sglass_bake(&glass, SB_W / 2 - CW / 2, SB_H / 2 - CH / 2, CW, CH);
+  sglass_bake(&glass, SB_W / 2 - CW / 2, SB_H / 2 - C.ch / 2, CW, C.ch);
   app_overlay = &confirmCard;
+}
+void confirm_show(const char *title, const char *body, const char *yes, const char *no, ConfirmCb cb, void *ud) {
+  show(0, title, body, yes, no, cb, ud);
+}
+void info_show(const char *title, const char *body, const char *close) {
+  show(1, title, body, "", close, NULL, NULL);
 }
