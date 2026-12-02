@@ -1130,37 +1130,45 @@ int main(int argc, char **argv) {
       } else if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED) {
         int nw, nh;
         GL_SIZE(win, &nw, &nh);
+        int apply = 1;
+#if SB_WEBOS
+        /* A TV's window does not shrink, yet the compositor reports a smaller one at times: 1280x720 for a full-screen
+           window whose EGL surface stays 1920x1080 (LG OLED55BX, webOS 5.6.2, after a while in use, #11). A 1280x720
+           viewport on that surface drew the whole UI at two thirds in the bottom-left corner and the rest black until
+           the app was reopened. SDL_GL_GetDrawableSize follows the window, which is not shown to follow the surface,
+           and the webOS build links no EGL to ask the surface itself (only SDL2 and GLESv2). So here a size change may
+           only grow the drawing size: both sides at least as large as now and one larger. That corrects a start that
+           was too small, and is applied as on the other platforms. A shrink of either side, or the same size, is
+           ignored and the drawing size stays. */
+        apply = nw >= dw && nh >= dh && (nw > dw || nh > dh);
+#endif
         { /* every one is logged, one line a second at most, so one on a TV shows in the log */
           static Uint32 sizeLogAt;
           static int sizeSkipped;
           Uint32 now = SDL_GetTicks();
           if (!sizeLogAt || now - sizeLogAt >= 1000) {
-            fprintf(stderr, "[win] resize %dx%d (drawable %dx%d), drawing %dx%d%s\n", e.window.data1, e.window.data2,
-                    nw, nh, dw, dh, sizeSkipped ? " (more came in between)" : "");
+            fprintf(stderr, "[win] resize %dx%d (drawable %dx%d), drawing %dx%d: %s%s\n", e.window.data1,
+                    e.window.data2, nw, nh, dw, dh, apply ? "applied" : "ignored",
+                    sizeSkipped ? " (more came in between)" : "");
             sizeLogAt = now;
             sizeSkipped = 0;
           } else
             sizeSkipped = 1;
         }
+        if (apply) {
+          dw = nw;
+          dh = nh;
+          gfx_resize(dw, dh);
 #if SB_WEBOS
-        /* A TV's window never changes size, yet the compositor reports one at times: 1280x720 for a full-screen
-           window whose EGL surface stays 1920x1080 (LG OLED55BX, webOS 5.6.2, after a while in use). A 1280x720
-           viewport on that surface drew the whole UI at two thirds in the bottom-left corner and the rest black, until
-           the app was reopened. So the drawing size chosen at the start (also the video plane's, video_set_surface)
-           stays. SDL_GL_GetDrawableSize follows the window, which is not shown to follow the surface, and the webOS
-           build links no EGL to ask the surface itself (only SDL2 and GLESv2). The desktop, the phone and the tablet
-           resize, below */
-#else
-        dw = nw;
-        dh = nh;
-        gfx_resize(dw, dh);
-        form_safe_refresh();
-        if (form_touch()) {
-          touch_cancel();
-          fingerOn = finger2On = fingerSwallow = 0;
-          fprintf(stderr, "[form] surface %dx%d: canvas %.0fx%.0f\n", dw, dh, SB_W, SB_H);
-        }
+          video_set_surface(dw, dh); /* the plane's rectangle is read in the drawable's pixels */
 #endif
+          form_safe_refresh();
+          if (form_touch()) {
+            touch_cancel();
+            fingerOn = finger2On = fingerSwallow = 0;
+            fprintf(stderr, "[form] surface %dx%d: canvas %.0fx%.0f\n", dw, dh, SB_W, SB_H);
+          }
+        }
       }
 #if SB_WINDOWED
       else if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_DISPLAY_CHANGED)
