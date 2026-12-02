@@ -6,6 +6,7 @@
 #include "ui/gfx.h"
 #include <SDL2/SDL.h>
 #include <jni.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -95,7 +96,10 @@ static void load_at(const char *url, double startSec) {
   seenGen = ~0u;
   if (pauseWanted)
     call_v(mPause, "pause"); /* the Java load is asynchronous; preserve a pause that arrived during it */
-  fprintf(stderr, "[video] load %.200s%s\n", url, startSec > 0 ? " (timed)" : "");
+  if (startSec > 0)
+    fprintf(stderr, "[video] load %.200s at %.0f s\n", url, startSec);
+  else
+    fprintf(stderr, "[video] load %.200s\n", url);
 }
 void video_buffer_ahead(int secs) { /* (this player buffers on its own) */
   (void)secs;
@@ -156,10 +160,19 @@ void video_seek(double sec) {
 void video_seek_now(double sec) {
   video_seek(sec);
 }
+/* The place goes into the player's first request (SbPlayer.load: the media item's start position), so the picture
+   comes up at the place with no seek after it. A place that is no place (zero, negative, not a number, more than a
+   week) loads from 0 and says so (0). One past the file's end is caught on the Java side once the length is known. */
 int video_load_at(const char *u, double sec) {
-  (void)sec;
-  video_load(u);
-  return 0;
+  if (!isfinite(sec) || sec <= 0 || sec > 7 * 86400.0) {
+    video_load(u);
+    return 0;
+  }
+  pauseWanted = 0;
+  timedBase[0] = 0;
+  timedDur = 0;
+  load_at(u, sec);
+  return 1;
 }
 double video_reported_time(void) {
   return -1;

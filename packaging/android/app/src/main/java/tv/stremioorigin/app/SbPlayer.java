@@ -57,6 +57,7 @@ public final class SbPlayer {
     static String err = "", hdr = "", audioList = "", textList = "";
     // on the main thread
     static boolean everReady, firstFrame, seeking, hasError, audioOff;   // audioOff: the sound was switched off because it can't be played here
+    static long startMs;              // where the last load was asked to begin (0: at the start); checked against the length once known
     static int vw, vh; static float fps;
     static float[] win = { 0, 0, 1, 1 }; static float[] crop;    // crop: src x,y,w,h (of the frame), dst x,y,w,h (of the box)
     static final List<int[]> audioMap = new ArrayList<>(), textMap = new ArrayList<>();   // our index -> { group, track }
@@ -96,7 +97,15 @@ public final class SbPlayer {
         ExoPlayer p = b.build();
         p.setVideoSurfaceView(surface);
         p.addListener(new Player.Listener() {
-            @Override public void onPlaybackStateChanged(int s) { if (s == Player.STATE_READY) { everReady = true; seeking = false; } refresh(); }
+            @Override public void onPlaybackStateChanged(int s) {
+                // a start place past the end of what was loaded (another file's saved place) is no place in this one: the start.
+                // Seen as the length known with the place past it, or as the end reached before the first ready
+                if (startMs > 0 && !everReady && player != null && (s == Player.STATE_READY || s == Player.STATE_ENDED)) {
+                    long at = startMs, d = player.getDuration(); startMs = 0;
+                    if (s == Player.STATE_ENDED || (d != C.TIME_UNSET && at >= d)) { Log.w(TAG, "player: start place " + at + " ms is past the end: from the start"); player.seekTo(0); }
+                }
+                if (s == Player.STATE_READY) { everReady = true; seeking = false; }
+                refresh(); }
             @Override public void onIsPlayingChanged(boolean playing) { keepOn(playing); refresh(); }
             @Override public void onRenderedFirstFrame() { firstFrame = true; clip.setVisibility(View.VISIBLE); refresh(); }
             @Override public void onVideoSizeChanged(@NonNull VideoSize v) { vw = v.width; vh = v.height; place(); refresh(); }
@@ -139,7 +148,10 @@ public final class SbPlayer {
             else if (lu.contains(".mpd")) mb.setMimeType(MimeTypes.APPLICATION_MPD);
             player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon().clearOverrides()
                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false).build());
-            player.setMediaItem(mb.build(), startSec > 0 ? (long) (startSec * 1000) : C.TIME_UNSET);
+            // the place the film is resumed at goes in with the media item: the first request already asks for it (progressive: a
+            // range, HLS / DASH: the segment there), so the picture comes up at the place and nothing is seeked afterwards
+            startMs = startSec > 0 && startSec <= 7 * 86400.0 ? (long) (startSec * 1000) : 0;
+            player.setMediaItem(mb.build(), startMs > 0 ? startMs : C.TIME_UNSET);
             // a fade left from the last video (a preview's sound coming up or going, frozen while the app was away) must
             // not carry on over this one: it held a film silent for seconds
             if (volAnim != null) { volAnim.cancel(); volAnim = null; }

@@ -476,6 +476,8 @@ static struct {
   int langsSet; /* langPri, langFb: the audio languages for this playback, fixed the first time asked */
   char langPri[4], langFb[4];
   int didResume;
+  /* the place the load was asked to begin at until the platform confirms it (resume_verify); when the picture came */
+  double loadAt, loadAtSeen;
   struct {
     int warned;
     /* While converting, convOrd is the index among the original file's audio tracks. */
@@ -834,29 +836,89 @@ static void mark_watched(void) {
     lib_set_movie_watched(l, 1);
 }
 static char resumeMsg[80];
+/* The second this film begins at: the one rule behind both ways of getting there (pl_load_resume asks for it with the
+   load, try_resume jumps to it at the first picture), so they cannot disagree. 0: from the start. *fromLib is 1 when
+   the library's saved place gives it (and the toast says so), 0 when the caller named it (P.startAt: another source,
+   the same moment). A negative P.startAt is "Watch from the beginning". A saved place counts when it is of this very
+   video (series: this episode), past 5 s and not within the last 30 s (or the length is unknown). */
+static double resume_sec(int *fromLib) {
+  *fromLib = 0;
+  if (P.isTrailer || P.startAt < 0)
+    return 0;
+  if (P.startAt > 0)
+    return P.startAt;
+  cJSON *l = lib_get(P.id);
+  const cJSON *st = js_obj(l, "state");
+  if (!st)
+    return 0;
+  if (!strcmp(js_str(st, "video_id", ""), P.vid) && js_num(st, "timeOffset", 0) > 5000) {
+    double sec = js_num(st, "timeOffset", 0) / 1000, d = js_num(st, "duration", 0) / 1000;
+    if (!d || sec < d - 30) {
+      *fromLib = 1;
+      return sec;
+    }
+  }
+  return 0;
+}
+/* said as the picture comes up, not while it loads behind the art */
+static void resume_say(double sec) {
+  char ft[32];
+  fmt_time(sec, ft, sizeof ft);
+  snprintf(resumeMsg, sizeof resumeMsg, "%s%s", T("Resuming from "), ft);
+}
 static void try_resume(void) {
   if (P.didResume || P.isTrailer)
     return;
   P.didResume = 1;
-  if (P.startAt < 0)
-    return; /* "Watch from the beginning" */
-  if (P.startAt > 0) {
-    video_seek(P.startAt);
+  int fromLib;
+  double sec = resume_sec(&fromLib);
+  if (sec <= 0)
     return;
-  } /* another source: same moment */
-  cJSON *l = lib_get(P.id);
-  const cJSON *st = js_obj(l, "state");
-  if (!st)
+  video_seek(sec);
+  if (fromLib)
+    resume_say(sec);
+}
+/* The film's first load. The saved place goes with the load when the platform can begin there: one seek less before
+   the first picture (loading at 0, buffering, then a flush and a new request at the place took 1.5 to 4 s on a slow
+   source, more on webOS, whose seeks wait out a pause between key presses). Then try_resume has nothing left to do
+   (didResume), and loadAt keeps the place asked until the platform's first position report says it began there
+   (resume_verify). A platform that can't begin at a place has loaded from 0 (video_load_at loads either way), and
+   try_resume jumps at the first picture as before. Only for loads that carry no position of their own: the
+   conversion's, the reloads after an audio change or an error call pl_load / pl_load_timed and keep their jump. */
+static void pl_load_resume(const char *u) {
+  int fromLib = 0;
+  double sec = P.didResume ? 0 : resume_sec(&fromLib);
+  if (sec <= 0) {
+    pl_load(u);
     return;
-  if (!strcmp(js_str(st, "video_id", ""), P.vid) && js_num(st, "timeOffset", 0) > 5000) {
-    double sec = js_num(st, "timeOffset", 0) / 1000, d = js_num(st, "duration", 0) / 1000;
-    if (!d || sec < d - 30) {
-      video_seek(sec);
-      char ft[32];
-      fmt_time(sec, ft, sizeof ft);
-      snprintf(resumeMsg, sizeof resumeMsg, "%s%s", T("Resuming from "), ft);
-    }
-  } /* said as the picture comes up, not while it loads behind the art */
+  }
+  pl_buffer();
+  if (!video_load_at(u, sec))
+    return;
+  P.didResume = 1;
+  P.loadAt = sec;
+  P.loadAtSeen = 0;
+  fprintf(stderr, "[player] loading at %.0f s: the resume place goes with the load\n", sec);
+  if (fromLib)
+    resume_say(sec);
+}
+/* The platform was asked to begin at P.loadAt: some TVs take the request and begin at 0 all the same. Its first
+   position report says: far before the place, the jump as before, late (what try_resume would have done). Given up
+   10 s after the first picture (a platform that reports no position), the place counted as reached. */
+static void resume_verify(void) {
+  if (P.loadAt <= 0 || !video_live())
+    return;
+  if (!P.loadAtSeen)
+    P.loadAtSeen = now_();
+  double rep = video_reported_time();
+  if (rep < 0 && now_() - P.loadAtSeen < 10)
+    return;
+  double at = P.loadAt;
+  P.loadAt = 0;
+  if (rep >= 0 && rep < at - 30) {
+    fprintf(stderr, "[player] the TV began at %.0f s, not %.0f s: the jump, late\n", rep, at);
+    video_seek(at);
+  }
 }
 
 /* ---- subtitles ---- */
@@ -1999,6 +2061,8 @@ static double audio_position(void) {
     return P.dts.convAt;
   if (video_has_media() && P.didResume) {
     double at = video_time();
+    if (P.loadAt > 0 && at < P.loadAt - 30)
+      at = P.loadAt; /* (asked at the load, the first position not reported yet: the place is the one asked) */
     return at > 0 ? at : -1;
   }
   return P.startAt;
@@ -2008,6 +2072,7 @@ static void audio_reload_at(double at) {
   P.live = 0;
   P.liveT0 = 0;
   P.didResume = 0;
+  P.loadAt = 0; /* (this load carries no place: try_resume jumps to P.startAt) */
   P.curAud = -1;
   P.infoKey[0] = 0;
 }
@@ -5347,7 +5412,7 @@ static void dts_defer_tick(void) {
     if (kind != 1 && dv7_convert(&a, ord, "before loading the file"))
       return;
   }
-  pl_load(P.url);
+  pl_load_resume(P.url);
 }
 static void start_video(void) {
   P.started = 1;
@@ -5357,7 +5422,7 @@ static void start_video(void) {
   if (dts_defer_wanted() || dv7_defer_wanted())
     P.dts.deferUntil = now_() + 4;
   else
-    pl_load(P.url);
+    pl_load_resume(P.url);
   build_btns();
   apply_aspect();
   P.res = res_of(P.sname);
@@ -6643,6 +6708,7 @@ void player_tick(float dt) {
     P.p2pRetried = 1;
     P.startAt = P.lastPos > 0 ? P.lastPos : 0;
     P.didResume = 0;
+    P.loadAt = 0;
     P.live = 0;
     fprintf(stderr, "[player] stream error after the P2P stream storage moved: again at %.0f s\n", P.startAt);
     pl_load(P.url);
@@ -6652,6 +6718,10 @@ void player_tick(float dt) {
     if (P.alt[0] && !P.altTried) {
       P.altTried = 1;
       fprintf(stderr, "[player] error, the fallback URL\n");
+      if (P.loadAt > 0) { /* the place went with the first URL's load: the other URL is loaded from 0 and */
+        P.loadAt = 0; /* try_resume jumps at its first picture, as for any reload */
+        P.didResume = 0;
+      }
       pl_load(P.alt);
     } else {
       if (!P.errAt)
@@ -6694,6 +6764,7 @@ void player_tick(float dt) {
       auto_audio();
     }
   } /* the TV can list its tracks after the picture starts */
+  resume_verify();
   if (!P.live && !P.dts.nativeOrd && video_live()) {
     if (!P.liveT0) {
       P.liveT0 = now_();
