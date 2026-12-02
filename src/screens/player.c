@@ -5297,6 +5297,17 @@ static void ask_meta(void) {
     metaTok++;
   sb_meta(P.type, P.id, on_meta, (void *)(uintptr_t)metaTok);
 }
+static void set_size(double b) {
+  P.size = b;
+  char n[16];
+  if (b >= 1e9) {
+    snprintf(n, sizeof n, "%.*f", b >= 1e10 ? 0 : 1, b / 1e9);
+    snprintf(P.sizeTxt, sizeof P.sizeTxt, "%s", T1("{n} GB", "n", n));
+  } else {
+    snprintf(n, sizeof n, "%d", (int)(b / 1e6 + 0.5));
+    snprintf(P.sizeTxt, sizeof P.sizeTxt, "%s", T1("{n} MB", "n", n));
+  }
+}
 static void on_size(int st, const unsigned char *body, size_t len, void *ud) {
   (void)len;
   if (!P.open || (unsigned)(uintptr_t)ud != P.sizeTok)
@@ -5310,15 +5321,32 @@ static void on_size(int st, const unsigned char *body, size_t len, void *ud) {
   double b = atof((const char *)body);
   if (b <= 0)
     return;
-  P.size = b;
-  char n[16];
-  if (b >= 1e9) {
-    snprintf(n, sizeof n, "%.*f", b >= 1e10 ? 0 : 1, b / 1e9);
-    snprintf(P.sizeTxt, sizeof P.sizeTxt, "%s", T1("{n} GB", "n", n));
-  } else {
-    snprintf(n, sizeof n, "%d", (int)(b / 1e6 + 0.5));
-    snprintf(P.sizeTxt, sizeof P.sizeTxt, "%s", T1("{n} MB", "n", n));
+  set_size(b);
+}
+/* The size label and the server's answer come from the file reader's first read (mkv_open asks for the same link
+ * anyway): the player sends no request of its own at the start. Only when a failure needs the server's answer and the
+ * reader has none yet is a request sent (net_size), once, at that moment. */
+static void size_from_reader(void) {
+  long long sz;
+  int st;
+  if (!P.size && mkv && mkv_first_read(mkv, &sz, &st) && sz > 0)
+    set_size((double)sz);
+}
+static void ask_status(void) {
+  if (P.sizeTok || P.isHls || P.isTrailer || strncmp(P.url, "http", 4))
+    return;
+  static unsigned szTok;
+  P.sizeTok = ++szTok; /* (what fail_reason() reads as "an http stream whose answer was asked for") */
+  long long sz;
+  int st;
+  if (mkv && mkv_first_read(mkv, &sz, &st)) {
+    P.sizeAns = 1;
+    P.httpSt = st;
+    if (st >= 400)
+      fprintf(stderr, "[player] the stream's server answers %d\n", st);
+    return;
   }
+  net_size(P.url, on_size, (void *)(uintptr_t)P.sizeTok);
 }
 /* Wait briefly for a likely unsupported soundtrack, so its first load can use the file's chosen track. */
 static int dts_defer_wanted(void) {
@@ -5366,11 +5394,6 @@ static void start_video(void) {
     ask_meta();
     P.metaRetryAt = now_() + 20;
   }
-  if (!P.isHls && !P.isTrailer && !strncmp(P.url, "http", 4)) {
-    static unsigned szTok;
-    P.sizeTok = ++szTok;
-    net_size(P.url, on_size, (void *)(uintptr_t)P.sizeTok);
-  } /* asked once per stream */
   asssubs_close();
   if (mkv) {
     mkv_close(mkv);
@@ -6588,6 +6611,7 @@ void player_tick(float dt) {
       P.lastPos = t;
     if (mkv)
       mkv_set_pos(mkv, t, b > t ? b - t : -1);
+    size_from_reader();
     dts_tick();
     vs = video_state();
     if (!P.isTrailer && (!P.embKnown || !P.mkvTracksOk || mkv_state(mkv) == MKV_FALLBACK))
@@ -6632,6 +6656,16 @@ void player_tick(float dt) {
                     vs == VID_ERROR);
     return;
   }
+  /* While a conversion is waiting for the converter to open the file, its answer is read every frame: the converted
+   * stream then loads at once, not up to a second later with the 1 Hz tick above (hls_conv_poll is one short lock). The
+   * same for the moment the file's track list is read (looked for in the first 30 s only, and only on builds with the
+   * converter): which sound needs converting is decided then. All the rest of dts_tick stays at 1 Hz. */
+  if (SB_HAS_DTS && P.started && !P.failed && !P.isTrailer) {
+    if (P.dts.conv == 1)
+      dts_conv_tick();
+    else if (!P.dts.conv && !P.audioFileListed && mkv && now_() - P.openedAt < 30 && mkv_listed(mkv))
+      dts_tick();
+  }
   if (P.dts.deferUntil)
     dts_defer_tick();
   vs = video_state();
@@ -6654,8 +6688,10 @@ void player_tick(float dt) {
       fprintf(stderr, "[player] error, the fallback URL\n");
       pl_load(P.alt);
     } else {
-      if (!P.errAt)
+      if (!P.errAt) {
         P.errAt = now_();
+        ask_status();
+      }
       if (!P.sizeTok || P.sizeAns || now_() - P.errAt > 4)
         fail(fail_reason());
     }

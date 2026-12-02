@@ -302,6 +302,8 @@ struct MkvSession {
   NetRange *net;
   double backoffUntil, backoffMs;
   int fails;
+  int haveFirst, firstSt; /* the file's first read: its HTTP status (0 no answer) and the file's size (-1 unknown) */
+  long long firstTotal;
   int hdrLen[13], hdrLenBest;
   double sent[16];
   int nsent;
@@ -335,6 +337,7 @@ static int net_err(int e) {
   return e == NR_NET || e == NR_TIMEOUT || e == NR_BUSY;
 }
 
+static void note_first(MkvSession *s, long long total, int status);
 /* reads exactly [start, start+len): some CDNs end a response early, so the rest is asked for while each follow-up
  * brings bytes (3 empty ones end it) */
 static int range_full(MkvSession *s, long long start, long len, unsigned char **out, long *got, long long *total) {
@@ -348,6 +351,8 @@ static int range_full(MkvSession *s, long long start, long len, unsigned char **
     long long t;
     int st;
     err = net_range_get(s->net, s->url, start + have, len - have, &b, &g, &t, &st, TIMEOUT_MS);
+    if (!s->haveFirst)
+      note_first(s, t, st); /* (only this thread writes it: no lock to ask) */
     if (t > 0)
       tot = t;
     if (g > 0) {
@@ -1386,6 +1391,13 @@ static void lock(MkvSession *s) {
 }
 static void unlock(MkvSession *s) {
   pthread_mutex_unlock(&s->mu);
+}
+static void note_first(MkvSession *s, long long total, int status) {
+  lock(s);
+  s->haveFirst = 1;
+  s->firstSt = status;
+  s->firstTotal = total;
+  unlock(s);
 }
 static double now_pos(MkvSession *s) {
   if (!s->moving)
@@ -2502,6 +2514,18 @@ int mkv_state(MkvSession *s) {
   int v = s->state;
   unlock(s);
   return v;
+}
+int mkv_first_read(MkvSession *s, long long *size, int *status) {
+  if (!s)
+    return 0;
+  lock(s);
+  int have = s->haveFirst;
+  if (have) {
+    *size = s->firstTotal;
+    *status = s->firstSt;
+  }
+  unlock(s);
+  return have;
 }
 const char *mkv_error(MkvSession *s) {
   return s ? s->err : "none";
