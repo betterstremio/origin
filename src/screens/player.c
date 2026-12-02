@@ -811,16 +811,40 @@ static Item lib_item(void) {
   snprintf(it.logo, sizeof it.logo, "%s", P.logo);
   return it;
 }
+/* A remembered debrid link that has gone stale often plays a short notice clip ("link expired", 20 to 60 s) instead of
+ * the title. What plays for less than SHORT_CLIP_SEC is taken for such a clip, not for the title, unless the title's
+ * own runtime is shorter than SHORT_CLIP_MIN_RUNTIME_MIN (a real short film, or short episodes): then its length is
+ * believed. A clip is never saved as progress or as "watched", and it does not start the next episode. */
+#define SHORT_CLIP_SEC 90
+#define SHORT_CLIP_MIN_RUNTIME_MIN 10
+static int meta_runtime_min(void) {
+  const cJSON *rt = P.meta ? cJSON_GetObjectItemCaseSensitive(P.meta, "runtime") : NULL;
+  char b[64] = "";
+  if (cJSON_IsString(rt) && rt->valuestring)
+    snprintf(b, sizeof b, "%s", rt->valuestring);
+  else if (cJSON_IsNumber(rt))
+    snprintf(b, sizeof b, "%g min", rt->valuedouble);
+  return sb_runtime_min(b);
+} /* (0: the runtime is not known) */
+static int short_clip(void) {
+  double d = dur();
+  if (d <= 0 || d >= SHORT_CLIP_SEC || P.isTrailer)
+    return 0;
+  if (strcmp(P.type, "movie") && strcmp(P.type, "series"))
+    return 0; /* channels, trailers and the like can be that short */
+  int rt = meta_runtime_min();
+  return rt <= 0 || rt >= SHORT_CLIP_MIN_RUNTIME_MIN;
+}
 static void save_progress(int push) {
   double d = dur();
-  if (!P.id[0] || P.isTrailer || d <= 0 || getenv("SB_PLAY_NOSAVE"))
+  if (!P.id[0] || P.isTrailer || d <= 0 || getenv("SB_PLAY_NOSAVE") || short_clip())
     return; /* (SB_PLAY_NOSAVE: development plays leave the library alone) */
   Item it = lib_item();
   lib_set_progress(P.id, &it, P.vid, video_time() * 1000, d * 1000, push);
   P.lastSave = now_();
 }
 static void mark_watched(void) {
-  if (P.isTrailer || P.marked || getenv("SB_PLAY_NOSAVE"))
+  if (P.isTrailer || P.marked || getenv("SB_PLAY_NOSAVE") || short_clip())
     return;
   P.marked = 1;
   Item it = lib_item();
@@ -6775,6 +6799,17 @@ void player_tick(float dt) {
     }
     if (vs == VID_ENDED && !P.ended) {
       P.ended = 1;
+      if (short_clip()) {
+        /* a stale link's notice clip, not the title: nothing is saved or marked and the next episode does not start;
+         * a series goes back to the episode's sources, a film to where it was opened from */
+        toast(T("That link played a short clip, not the episode. Pick another source"), 6000, NULL);
+        if (episodic()) {
+          snprintf(closeVid, sizeof closeVid, "%s", P.vid);
+          close_player(1, 0);
+        } else
+          close_player(0, 0);
+        return;
+      }
       save_progress(1);
       mark_watched();
       if (strcmp(store_get("bingeWatch", "true"), "false") && strcmp(store_get("enableNextVideo", "true"), "false") &&
