@@ -274,6 +274,34 @@ static void sleep_ms(int ms) {
   struct timespec t = { ms / 1000, (long)(ms % 1000) * 1000000L };
   nanosleep(&t, NULL);
 }
+/* The TV is told the film's play state (AcbAPI_setState: 2 playing, 3 paused). It was told once, when the film was
+   bound, so a film paused later stayed "playing" for the TV. Its screen saver (com.webos.app.screensaver,
+   checkPIGState) reads that state: over an app whose video "plays" in a window it only masks what lies round the
+   window and leaves it open, so a paused frame stood still on an OLED. Told "paused", it covers the whole screen.
+   What is sent is always the state as it is now (S.pausedByUs), and acbMu keeps the sends in order, so the last one
+   the TV gets is the latest. Before the bind there is nothing to tell: the bind ends with this same call and reads
+   the flag then, so a pause or play asked while it runs is not lost. A session that has ended is ignored.
+   Returns what acbState returned, or -1 when nothing was sent */
+static pthread_mutex_t acbMu = PTHREAD_MUTEX_INITIALIZER;
+static unsigned acbBound; /* the session whose film is bound (under acbMu); a new session makes it stale */
+static int acb_tell_state(unsigned sess, int binding) {
+  long task = 0;
+  int paused, ok, r = -1;
+  pthread_mutex_lock(&acbMu);
+  pthread_mutex_lock(&mu);
+  ok = acb && acbState && session == sess && S.mediaId[0] && (binding || acbBound == sess);
+  paused = S.pausedByUs;
+  pthread_mutex_unlock(&mu);
+  if (ok) {
+    r = acbState(acb, 1, paused ? 3 : 2, &task);
+    if (binding)
+      acbBound = sess;
+    else
+      fprintf(stderr, "[video] the TV told: the film %s (%d)\n", paused ? "is paused" : "plays", r);
+  }
+  pthread_mutex_unlock(&acbMu);
+  return r;
+}
 static void *bind_plane(void *u) {
   unsigned mine = (unsigned)(uintptr_t)u;
   char mid[64];
@@ -322,7 +350,7 @@ static void *bind_plane(void *u) {
   }
   if (!ALIVE())
     return NULL;
-  fprintf(stderr, "[video] bind playing=%d\n", acbState(acb, 1, S.pausedByUs ? 3 : 2, &task));
+  fprintf(stderr, "[video] bind playing=%d\n", acb_tell_state(mine, 1));
 #undef ALIVE
   return NULL;
 }
@@ -937,6 +965,7 @@ void video_play(void) {
     S.st = VID_PLAYING;
   media_command_locked("play");
   pthread_mutex_unlock(&mu);
+  acb_tell_state(session, 0); /* (after the unlock: it takes mu itself) */
 }
 /* the stream's own volume (0-100), reached over easeMs (the media service's own ease: no steps of ours) */
 int video_has_media(void) {
@@ -971,6 +1000,7 @@ void video_pause(void) {
   S.st = VID_PAUSED;
   media_command_locked("pause");
   pthread_mutex_unlock(&mu);
+  acb_tell_state(session, 0);
 }
 /* presses add up: the shown position moves at once, the pipeline gets one seek 350 ms after the last (four
    seeks in under a second were followed by a dead pipeline) */
