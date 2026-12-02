@@ -2357,9 +2357,11 @@ static void dts_conv_tick(void) {
 static void dts_conv_failed(const char *why, int videoErr) {
   fprintf(stderr, "[dts] audio track %d did not play (%s)\n", P.dts.convOrd, why);
   double at = audio_position();
-  /* (a TV that has shown this picture as Dolby Vision keeps its yes: this film's trouble, not the TV's) */
-  if (P.dts.dv && best_learned(dv_lesson(P.dts.dv)) != 1)
-    best_learn(dv_lesson(P.dts.dv), 0);
+  if (P.dts.dv == 7)
+    best_learn("dv81Hls", 0);
+  /* (profile 5 only: a TV that has shown it as Dolby Vision keeps its yes, this film's trouble is not the TV's) */
+  else if (P.dts.dv == 5 && best_learned("dv5Hls") != 1)
+    best_learn("dv5Hls", 0);
   if (P.dts.copyA) {
     audio_restore_native(P.dts.convOrd, at);
     return;
