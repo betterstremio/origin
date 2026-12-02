@@ -748,11 +748,13 @@ static int rate(const Stream *s, const TvCaps *c, double mbps, double dur, BestR
       ((dts && !cdts && dm != 1) || (thd && !c->truehd) || dd) &&
       !other_audio(
           l); /* nothing else named: the sound is the one this TV can't decode (DTS set to Convert: it will be) */
+  int weak = 0;
   if ((dts && cdts) || (thd && c->truehd))
     sc += 16; /* the TV decodes the special track: the best sound it can give */
-  else if (dts || thd || dd)
+  else if (dts || thd || dd) {
     sc -= 45; /* the file's other tracks have to stand in */
-  else if (!strcmp(a0, "EAC3"))
+    weak = 1;
+  } else if (!strcmp(a0, "EAC3"))
     sc += 14;
   else if (!strcmp(a0, "AC3"))
     sc += 12;
@@ -762,8 +764,10 @@ static int rate(const Stream *s, const TvCaps *c, double mbps, double dur, BestR
     sc -= 15;
   if (strstr(au, "Atmos"))
     sc += 6;
-  if (has_word(l, "av1") && !c->av1)
+  if (has_word(l, "av1") && !c->av1) {
     sc -= 200; /* nothing to fall back to: the picture won't decode */
+    weak = 1;
+  }
   sc += lang_score(t, l); /* the user's languages (settings) */
   double mb = size_mb(t), need = mb ? mb * 8 / (dur * 60) : by_res(rr, 22, 12, 8, 4, 2);
   if (mb)
@@ -779,6 +783,8 @@ static int rate(const Stream *s, const TvCaps *c, double mbps, double dur, BestR
   o->need = need;
   o->cap = cap;
   o->mute = mute;
+  o->res = r;
+  o->weak = weak;
   if (resOut)
     *resOut = r;
   /* the summary: "4K  ·  DV HDR10  ·  EAC3 Atmos 5.1  ·  29.3 GB  ·  484 seeds" */
@@ -917,6 +923,20 @@ int best_lang_tier(const Stream *s, const BestLangs *langs) {
 int best_langs_eq(const BestLangs *a, const BestLangs *b) {
   return !strcmp(a->pri, b->pri) && !strcmp(a->fb, b->fb) && !strcmp(a->subs, b->subs);
 }
+/* What an early pick has to be (see decide). Each test is the pick's own: the first tier of best_pick (res == the
+   panel's), its "fits the line" rule (need * 1.3 <= cap, here with a measured line), its mute / stand-in flags and its
+   language tier 0. P2P is left out: a debrid stream scores +40 where a swarm reaches +10, so a slow debrid addon would
+   probably have a better one. Subtitles are not asked for: they only nudge the score (+12) of a stream whose audio is
+   not the wanted one */
+int best_pick_is_ideal(const BestRate *r, const TvCaps *c, double mbps, const BestLangs *langs) {
+  if (!r || !r->s || !c || mbps <= 0)
+    return 0;
+  if (r->res != (c->maxRes ? c->maxRes : 1080) || r->s->p2p)
+    return 0;
+  if (r->mute || r->weak || r->need * 1.3 > r->cap)
+    return 0;
+  return !langs || !langs->pri[0] || best_lang_tier(r->s, langs) == 0;
+}
 
 #ifdef SB_BEST_PURE
 int best_dts_mode(void) {
@@ -971,7 +991,7 @@ static struct {
 
 /* ---- what the TV can show and decode ---------------------------------------------------------------- */
 static TvCaps caps;
-static int capsKnown = -1, capsAsking;
+static int capsKnown = -1, capsAsking, capsTrusted; /* trusted: kept or handed over, not a guess for this run */
 static int capsDtsBase; /* DTS as the TV's config says (or Android's decoders): what playback learned goes over it */
 typedef struct {
   void (*cb)(const TvCaps *, void *);
@@ -1006,6 +1026,7 @@ const TvCaps *best_caps(void) {
     capsDtsBase = c.dts;
     caps = c;
     capsKnown = 1;
+    capsTrusted = 1;
     fprintf(stderr, "[best] device: %dp, HDR %d, Dolby Vision %d, AV1 %d, DTS %d, TrueHD %d, AC3 %d, EAC3 %d\n",
             c.maxRes, c.hdr, c.dv, c.av1, c.dts, c.truehd, !c.noac3, !c.noeac3);
   }
@@ -1020,6 +1041,7 @@ const TvCaps *best_caps(void) {
       caps.av1 = js_bool(n, "av1", 0);
       caps.truehd = js_bool(n, "truehd", 0);
       capsKnown = 1;
+      capsTrusted = 1;
       capsDtsBase = js_bool(n, "dtsCfg", 0);
     }
   } /* the old "dts" (a guess from the webOS release) no longer counts */ /* the old "dts" (a guess from the webOS
@@ -1200,6 +1222,7 @@ void best_caps_probe(void (*cb)(const TvCaps *c, void *ud), void *ud) {
 static void caps_landed(const TvCaps *c, int sure, int dtsCfg) {
   caps = *c;
   capsKnown = 1;
+  capsTrusted = sure;
   capsAsking = 0;
   capsDtsBase = c->dts; /* (what playback learned goes over it in best_caps) */
   if (sure) { /* kept only when the TV answered: a guess serves this run only */
@@ -1370,7 +1393,12 @@ static void speed_landed(int ok, double mbps) {
 /* The player's title art comes up at once and stays while the addons answer. All answered: chosen at once; some
    still answering: up to 12 s for them (most answer in 1-3 s, debrid aggregators give their own sources in
    7-15 s), then the best of what came, or, with nothing usable yet, up to 30 s. One quiet line says what it
-   waits for. */
+   waits for.
+   Sooner than that, but only for a pick that could hardly be bettered (best_pick_is_ideal: the panel's own resolution,
+   direct, carried by the measured line, sound and wanted language fine) once BEST_EARLY_GRACE seconds have passed
+   since a stream first became usable, so the other quick addons are still heard. A pick short of that, or any
+   doubt (caps only guessed, line never measured), waits exactly as above: the 12 s and 30 s limits do not move. */
+#define BEST_EARLY_GRACE 1.5 /* s from the first usable answer to the earliest early pick */
 static unsigned long long skipped[24];
 static int nSkipped;
 static unsigned long long url_hash(const char *u) {
@@ -1394,8 +1422,8 @@ static int was_skipped(const Stream *s) {
 }
 static struct {
   unsigned tok;
-  int on, done, fin, wait, said3, t12, t30, dur;
-  double t0;
+  int on, done, fin, wait, said3, t12, t30, dur, hasUse, tGrace;
+  double t0, useAt; /* useAt: when a stream was first usable (hasUse) */
   char type[16], vid[80];
   BestLangs langs; /* the languages of this choice, fixed when it starts */
   Stream *all;
@@ -1430,9 +1458,8 @@ static void say(void) {
 static void decide(int force) {
   if (!F.on || F.fin)
     return;
-  double el = app_now() - F.t0;
-  if (!F.done && !force && el < 12)
-    return;
+  double now = app_now(), el = now - F.t0;
+  int early = !F.done && !force && el < 12; /* not yet time to choose: only an ideal pick may end the wait */
   const Stream **l = F.n ? malloc(F.n * sizeof *l) : NULL;
   int nl = 0;
   for (int i = 0; i < F.n; i++)
@@ -1441,6 +1468,16 @@ static void decide(int force) {
   BestRate r;
   const Stream *b = best_pick_l(l, nl, F.dur, NULL, -1, &r, &F.langs);
   free(l);
+  if (early) {
+    if (b && !F.hasUse) {
+      F.hasUse = 1;
+      F.useAt = now;
+    }
+    const TvCaps *c = best_caps();
+    if (!b || !capsTrusted || !best_pick_is_ideal(&r, c, best_net_mbps(), &F.langs) || now - F.useAt < BEST_EARLY_GRACE)
+      return;
+    fprintf(stderr, "[best] early pick after %.1f s, %d streams so far\n", el, F.n);
+  }
   if (!b) {
     if (!F.done && el < 30)
       return;
@@ -1561,6 +1598,10 @@ void best_tick(void) {
     if (!F.said3 && el >= 3) {
       F.said3 = 1;
       say();
+    }
+    if (F.on && F.hasUse && !F.tGrace && app_now() - F.useAt >= BEST_EARLY_GRACE) {
+      F.tGrace = 1; /* the grace is over: an ideal pick that came meanwhile goes now, not at the next answer */
+      decide(0);
     }
     if (F.on && !F.t12 && el >= 12.1) {
       F.t12 = 1;
