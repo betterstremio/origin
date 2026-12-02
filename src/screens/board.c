@@ -978,7 +978,7 @@ static void ani_rows(Board *b) {
 }
 static double catAt; /* when the Catalogue last built: an empty page says so a moment after */
 #define CATDEFS 60 /* the Catalogue: every installed catalogue of every addon, as many as fit the board's rows */
-#define HOME_CATS 30 /* a TV's Home: the installed catalogues it lists, after Continue Watching and For You */
+#define HOME_CATS CATDEFS /* a TV's Home: every installed catalogue, as many as the board's rows hold */
 static void build_catalog_rows(Board *b, int disc, int keep) {
   b->animeLibVer = lib_anime_version();
   if (b->kind == 2) {
