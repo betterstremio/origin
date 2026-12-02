@@ -2773,7 +2773,7 @@ static void stream_part_done(StreamPart *p) {
   StreamReq *r = p->req;
   --r->pending;
   if (!r->cancelled && r->ans)
-    r->ans(r->pending, r->count, r->ud);
+    r->ans(r->pending, r->count, p->idx, r->ud);
   if (r->pending <= 0) {
     if (!r->cancelled)
       r->done(r->total, r->ud);

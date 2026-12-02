@@ -13,10 +13,12 @@
 #include <math.h>
 #include <stdint.h>
 #ifndef SB_BEST_PURE
+#include "core/addons.h"
 #include "core/app.h"
 #include "core/audiolang.h"
 #include "core/json.h"
 #include "core/net.h"
+#include "core/p2p.h"
 #include "core/store.h"
 #include "platform/plat.h"
 #include <pthread.h>
@@ -901,6 +903,18 @@ const Stream *best_pick_l(const Stream *const *list, int n, double durMin, const
   curLangs = was;
   return s;
 }
+const Stream *best_first(const Stream *const *list, const int *grp, int n, int *grpOut) {
+  const Stream *b = NULL;
+  int at = -1;
+  for (int i = 0; i < n; i++)
+    if (list[i] && list[i]->url[0] && (!b || grp[i] < at)) { /* (strictly lower: on a tie the earlier one stays) */
+      b = list[i];
+      at = grp[i];
+    }
+  if (b && grpOut)
+    *grpOut = at;
+  return b;
+}
 int best_lang_tier(const Stream *s, const BestLangs *langs) {
   if (!s || !langs || !langs->pri[0])
     return 2;
@@ -950,6 +964,9 @@ int best_on(void) {
   return !strcmp(store_get("autoBest", "false"), "true");
 }
 #endif
+int best_first_on(void) {
+  return !strcmp(store_get("autoBestMode", "best"), "first");
+}
 int best_dur(const cJSON *meta, const char *type) {
   const cJSON *rt = meta ? cJSON_GetObjectItemCaseSensitive(meta, "runtime") : NULL;
   char b[64] = "";
@@ -1370,7 +1387,17 @@ static void speed_landed(int ok, double mbps) {
 /* The player's title art comes up at once and stays while the addons answer. All answered: chosen at once; some
    still answering: up to 12 s for them (most answer in 1-3 s, debrid aggregators give their own sources in
    7-15 s), then the best of what came, or, with nothing usable yet, up to 30 s. One quiet line says what it
-   waits for. */
+   waits for.
+   Settings > Playback > Automatic pick > "First in the addon's list" (autoBestMode "first") ranks nothing: the pick is
+   the first playable stream of the first addon, in the account's addon order (the order of the streams list), that
+   has one, and within that addon the order it returned (the addon's own sorting and filtering stand, the language
+   ordering of the list is not applied). Playable means only that the stream can work at all: it has an address
+   (not an "open on another device" link), it is not an addon's rate-limit notice, it is not P2P on a build without
+   the engine and it did not just fail. Cams,
+   uncached files, thin swarms, a picture above the panel and a line too slow are NOT reasons to pass a stream
+   over: the addon put it there. Here the pick is made as soon as every addon before the first one with a playable
+   stream has answered; the addons after it are not waited for. An earlier addon that is still out holds the
+   pick back until it answers or the 12 s run out, then the first playable stream of what came wins. */
 static unsigned long long skipped[24];
 static int nSkipped;
 static unsigned long long url_hash(const char *u) {
@@ -1394,11 +1421,13 @@ static int was_skipped(const Stream *s) {
 }
 static struct {
   unsigned tok;
-  int on, done, fin, wait, said3, t12, t30, dur;
+  int on, done, fin, wait, said3, t12, t30, dur, first;
   double t0;
   char type[16], vid[80];
   BestLangs langs; /* the languages of this choice, fixed when it starts */
   Stream *all;
+  int *gi; /* "first" mode: the addon (its place in the account's order) each stream of all came from */
+  unsigned char ans[ADDONS_MAX]; /* "first" mode: the addons that have answered (with streams or without) */
   int n, cap;
   BestStatusCb status;
   BestDoneCb cb;
@@ -1407,7 +1436,9 @@ static struct {
 static void flow_end(void) {
   F.on = 0;
   free(F.all);
+  free(F.gi);
   F.all = NULL;
+  F.gi = NULL;
   F.n = F.cap = 0;
 }
 static void say(void) {
@@ -1427,20 +1458,53 @@ static void say(void) {
   }
   F.status(t, F.ud);
 }
+/* "First in the addon's list": a stream that cannot work at all is not a candidate: an addon's rate-limit notice, a P2P
+   stream on a build without the P2P engine (the stream's address is also checked by best_first) */
+static int first_usable(const Stream *s) {
+  if (sb_stream_is_limit(s))
+    return 0;
+  return !(s->p2p || !strncmp(s->url, "p2p://", 6)) || p2p_available();
+}
 static void decide(int force) {
   if (!F.on || F.fin)
     return;
   double el = app_now() - F.t0;
-  if (!F.done && !force && el < 12)
+  if (!F.done && !force && el < 12 && !F.first)
     return;
   const Stream **l = F.n ? malloc(F.n * sizeof *l) : NULL;
+  int *lg = F.n ? malloc(F.n * sizeof *lg) : NULL;
   int nl = 0;
   for (int i = 0; i < F.n; i++)
-    if (!was_skipped(&F.all[i]))
+    if (!was_skipped(&F.all[i]) && !(F.first && !first_usable(&F.all[i]))) {
+      lg[nl] = F.gi ? F.gi[i] : 0;
       l[nl++] = &F.all[i]; /* never one that just failed */
+    }
   BestRate r;
-  const Stream *b = best_pick_l(l, nl, F.dur, NULL, -1, &r, &F.langs);
+  const Stream *b;
+  if (F.first) {
+    int at = 0;
+    b = best_first((const Stream *const *)l, lg, nl, &at);
+    int held = 0; /* an addon before it has not answered yet */
+    for (int g = 0; b && g < at && g < ADDONS_MAX; g++)
+      held |= !F.ans[g];
+    if (held && !F.done && !force && el < 12) {
+      free(l);
+      free(lg);
+      return;
+    }
+    if (b) {
+      memset(&r, 0, sizeof r);
+      if (!best_rate(b, NULL, -1, F.dur, &r)) { /* (left out by the scoring: said by its addon's name) */
+        memset(&r, 0, sizeof r);
+        snprintf(r.sum, sizeof r.sum, "%s", b->addon);
+      }
+      r.s = b;
+      fprintf(stderr, "[best] first in the addon's list: %s, place %d of the addons\n", b->addon, at + 1);
+    }
+  } else
+    b = best_pick_l(l, nl, F.dur, NULL, -1, &r, &F.langs);
   free(l);
+  free(lg);
   if (!b) {
     if (!F.done && el < 30)
       return;
@@ -1470,25 +1534,33 @@ static void decide(int force) {
     cb(&pick, &r, ud);
 }
 static void on_part(StreamGroup *g, int gi, void *ud) {
-  (void)gi;
   if (F.on && !F.fin && (unsigned)(uintptr_t)ud == F.tok) {
     if (F.n + g->n > F.cap) {
       F.cap = (F.n + g->n) * 2;
       F.all = realloc(F.all, F.cap * sizeof *F.all);
+      F.gi = realloc(F.gi, F.cap * sizeof *F.gi);
     }
     memcpy(F.all + F.n, g->items, g->n * sizeof *g->items);
+    for (int i = 0; i < g->n; i++)
+      F.gi[F.n + i] = gi;
+    if (gi >= 0 && gi < ADDONS_MAX)
+      F.ans[gi] = 1; /* (a part is the addon's whole answer) */
     F.n += g->n;
     say();
     decide(0);
   }
   free(g->items); /* the part's streams belong to whoever receives them */
 }
-static void on_ans(int pending, int count, void *ud) {
+static void on_ans(int pending, int count, int idx, void *ud) {
   (void)count;
   if ((unsigned)(uintptr_t)ud != F.tok)
     return;
   F.wait = pending;
+  if (F.on && !F.fin && idx >= 0 && idx < ADDONS_MAX)
+    F.ans[idx] = 1; /* an addon with nothing to show also counts as answered */
   say();
+  if (F.first)
+    decide(0); /* an earlier addon that answered empty may free the pick of a later one */
 }
 static void on_done(int total, void *ud) {
   (void)total;
@@ -1509,6 +1581,7 @@ unsigned best_choose(const char *type, const char *vid, int durMin, BestStatusCb
   memset(&F, 0, sizeof F);
   audiolang_langs(type, vid, &F.langs); /* the user's audio and subtitle languages, for this choice (from the
                                            arguments: F was just cleared) */
+  F.first = best_first_on();
   F.tok = ++tokN;
   F.on = 1;
   F.wait = -1;

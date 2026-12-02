@@ -44,6 +44,7 @@ void best_speed_run(void (*cb)(int ok, double mbps, void *ud), void *ud);
 void best_speed_cancel(void); /* stops the downloads; cb is not called */
 
 int best_on(void); /* the setting */
+int best_first_on(void); /* Automatic pick (Settings > Playback) is "First in the addon's list" */
 
 /* ---- the score (pure: no state, unit-testable) ---- */
 typedef struct {
@@ -67,6 +68,11 @@ typedef struct {
 } BestLangs;
 const Stream *best_pick_l(const Stream *const *list, int n, double durMin, const TvCaps *c, double mbps,
                           BestRate *out, const BestLangs *langs);
+/* the "First in the addon's list" pick: no scoring. Of the n streams (grp[i]: the place of the addon i came from in the
+   account's addon order) the first playable one of the lowest addon; the list's order is the addon's own. Playable here
+   is only an address that can be played (url set): a cam or a big file is still taken. NULL when none; *grpOut (when
+   given) is the addon it came from */
+const Stream *best_first(const Stream *const *list, const int *grp, int n, int *grpOut);
 /* how a stream's text fits the languages: 0 names pri, 1 names fb, 2 names none (or English, or "multi"), 3 names only
    others. 2 when langs is NULL or has no pri. For ordering each addon's streams */
 int best_lang_tier(const Stream *s, const BestLangs *langs);

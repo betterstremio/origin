@@ -188,6 +188,9 @@ static const Opt SEEK[] = { { "5", "5s" }, { "10", "10s" }, { "15", "15s" }, { "
 static const Opt DTSM[] = {
   { "auto", "Auto" }, { "convert", "Convert" }, { "off", "Off" }
 }; /* DTS sound: found out by playing, always converted, or left to the TV */
+static const Opt BESTM[] = {
+  { "best", "Best for this TV" }, { "first", "First in the addon's list" }
+}; /* Automatic pick: the app's own ranking, or the first stream of the first addon (the addons sort and filter) */
 static const Opt ASPECT[] = { { "fit", "Original" }, { "fill", "Fill the screen" }, { "zoom", "Zoom" } };
 /* the subtitles' size, smallest first; the values are core/subsize.h's ids (0..6 the first sizes, 7.. 10 % steps) */
 static const Opt SIZES[] = { { "0", "72%" },   { "1", "80%" },   { "7", "90%" },   { "2", "100%" }, { "8", "110%" },
@@ -226,7 +229,7 @@ static const Opt ACCENT_OPTS[] = { { "logo", "From the logo" },
 #define NCAT 11
 #define MAXROWS 48
 static Setting recsS[12 + RECS_MAX_LANGS];
-static Setting playBase[10], playS[10], subsS[9], audS[7], lookS[5], langS[2], keyS[5], addonS[40], acctS[1], supS[7],
+static Setting playBase[11], playS[11], subsS[9], audS[7], lookS[5], langS[2], keyS[5], addonS[40], acctS[1], supS[7],
     profS[4];
 static Opt subProviderOpts[ADDONS_MAX + 1];
 static char subProviderKeys[ADDONS_MAX][SUBS_PROVIDER_KEY_SIZE], subProviderNames[ADDONS_MAX][96];
@@ -663,6 +666,8 @@ static int iUsb = 5;
 static void play_layout(void) {
   int on = strcmp(store_get("bgTrailer", "true"), "false") != 0, n = 0;
   playS[n++] = playBase[4]; /* the best stream first */
+  if (best_on())
+    playS[n++] = playBase[10]; /* how it is picked, right under it while it is on */
   for (int i = 0; i < 4; i++) {
     playS[n++] = playBase[i];
     if (i == 1)
@@ -727,6 +732,11 @@ static void build(void) {
   set_s(&playBase[3], "bgTrailer", "Background trailers", "A trailer plays in the focused card after a few seconds", OO,
         2, "true");
   set_s(&playBase[4], "autoBest", "Play the best stream automatically", "", OO, 2, "false");
+  set_s(&playBase[10], "autoBestMode", "Automatic pick",
+        "Best for this TV ranks the streams itself. First in the addon's list plays the first stream your addons "
+        "return, in the order of your addons",
+        BESTM, 2, "best");
+  playBase[10].sub = 1; /* (right under the best stream's switch while it is on: play_layout) */
   set_s(&playBase[7], "dv7Convert", "Dolby Vision for Blu-ray copies",
         "Their picture is converted on this TV so it shows in Dolby Vision, not HDR10", OO, 2, "true");
   set_s(&playBase[6], "bgTrailerVol", "Volume", "The sound comes up softly to this level", SVOL, 10, "70");
@@ -1212,7 +1222,8 @@ static float right_w(const Setting *o,
 /* the words under a row: only About's rows and the best stream's (its connection measured) keep them */
 static int keep_ds(const Setting *o) {
   return (o >= supS && o < supS + sizeof supS / sizeof *supS) || !strcmp(o->k, "autoBest") ||
-         !strcmp(o->k, "bgPreview") || !strcmp(o->k, "__tmdbKey") || !strncmp(o->k, "__tmdb", 6);
+         !strcmp(o->k, "autoBestMode") || !strcmp(o->k, "bgPreview") || !strcmp(o->k, "__tmdbKey") ||
+         !strncmp(o->k, "__tmdb", 6);
 } /* (bgPreview: its warning about rate limits has to be read; the TMDB key: how to add it) */
 static int ds_lines(const Setting *o) {
   if (!o->ds[0] || !keep_ds(o))
