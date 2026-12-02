@@ -490,7 +490,10 @@ void bgt_tick(const BgtView *v) {
     if (H.unload)
       H.unload(H.ud);
   }
-  int can = v->browsing && v->focused && !v->blocked && !v->spotlight && !v->shedding && !getenv("SB_NOBTR"),
+  static int noBtr = -1;
+  if (noBtr < 0)
+    noBtr = getenv("SB_NOBTR") != NULL;
+  int can = v->browsing && v->focused && !v->blocked && !v->spotlight && !v->shedding && !noBtr,
       isClip = can && clip_for(v->focused), isQuick = can && imdb_for(v->focused);
   if (isQuick && v->idle > 0.1f &&
       strcmp(qFocus, v->focused->id)) { /* settled on a new card: its clip and the ones around it, in one request */

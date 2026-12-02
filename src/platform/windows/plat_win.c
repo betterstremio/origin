@@ -488,11 +488,14 @@ void plat_thread_background(int nice) {
     SetThreadPriority(GetCurrentThread(), nice >= 10 ? THREAD_PRIORITY_LOWEST : THREAD_PRIORITY_BELOW_NORMAL);
 }
 int plat_mem_total_mb(void) {
+  static int mb = -1; /* the RAM total does not change: read once */
+  if (mb >= 0)
+    return mb;
   if (getenv("SB_MEMMB"))
-    return atoi(getenv("SB_MEMMB")); /* development: act like a small device */
+    return mb = atoi(getenv("SB_MEMMB")); /* development: act like a small device */
   MEMORYSTATUSEX m;
   m.dwLength = sizeof m;
-  return GlobalMemoryStatusEx(&m) ? (int)(m.ullTotalPhys >> 20) : 0;
+  return mb = GlobalMemoryStatusEx(&m) ? (int)(m.ullTotalPhys >> 20) : 0;
 }
 /* Minimise/hide and back stand in for the app leaving the front; focus moving to another window is not that. */
 int plat_lifecycle(const SDL_Event *e) {

@@ -920,7 +920,10 @@ int main(int argc, char **argv) {
     while (SDL_PollEvent(&e)) {
       if (app_away_take_input_leave())
         away_input_reset(); /* clear gestures before the away guard drops queued touch events */
-      if (getenv("SB_EVLOG") || frame < 120)
+      static int evLog = -1;
+      if (evLog < 0)
+        evLog = getenv("SB_EVLOG") != NULL;
+      if (evLog || frame < 120)
         if (e.type == SDL_QUIT || e.type == SDL_KEYDOWN || e.type == SDL_KEYUP || e.type == SDL_WINDOWEVENT)
           fprintf(stderr, "[ev] type=%d%s sc=%d sym=%d win=%d\n", e.type, e.type == SDL_QUIT ? " QUIT" : "",
                   e.type == SDL_KEYDOWN || e.type == SDL_KEYUP ? e.key.keysym.scancode : 0,
@@ -1394,7 +1397,10 @@ int main(int argc, char **argv) {
     static double accTick, accDraw, accEnd, accPump;
     accTick += tA - tCpu0;
     accDraw += tB - tA;
-    if (getenv("SB_STATS")) {
+    static int statsOn = -1;
+    if (statsOn < 0)
+      statsOn = getenv("SB_STATS") != NULL;
+    if (statsOn) {
       char fs[96];
       snprintf(fs, sizeof fs, "%d fps  %d calls  %d quads  %d MB", fps, gfx_draw_calls(), gfx_quads(), img_used_mb());
       text_draw(fs, 1870, 1030, 22, 500, WHITE_A(120), 0, 0, ALIGN_RIGHT);
