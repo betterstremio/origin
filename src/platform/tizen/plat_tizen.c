@@ -100,6 +100,7 @@ int plat_mem_total_mb(void) {
 }
 
 void plat_thread_background(int nice) { setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), nice); } /* per thread on Linux: the drawing thread keeps the one core first */
+void plat_thread_foreground(void) {}
 
 /* sent to the back / brought in front (the host's OnPause / OnResume as SDL's app events, see host_bridge.c): as on webOS */
 int plat_lifecycle(const SDL_Event *e) {

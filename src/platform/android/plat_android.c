@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <pthread.h>
+#include <sched.h>
 #include <unistd.h>
 #include <sys/stat.h>
 #include <sys/resource.h>
@@ -24,6 +25,7 @@ static char assetDir[1024], dataDir[1024], devName[160], locale[24];
 static int logPipe[2] = { -1, -1 };
 static void *log_pump(void *a) {
   (void)a;
+  plat_thread_background(10);
   char buf[2048];
   size_t n = 0;
   ssize_t r;
@@ -233,8 +235,20 @@ const char *plat_device_name(void) {
 int plat_text_input(void) {
   return getenv("SB_TEXTINPUT") ? 1 : 0;
 } /* a remote has no keyboard: the app draws its own (a phone opens the system's per field: core/form.h) */
+/* Nice alone leaves a worker with a fair share of a 4-core stick's time: batch (no wake-up preemption of the drawing
+   thread) from nice 5, idle (only the time nothing else wants) from nice 15. Some firmwares refuse either: ignored.
+   sched_setscheduler(0) is the calling thread on Linux. */
 void plat_thread_background(int nice) {
   setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), nice);
+  if (nice >= 5) {
+    struct sched_param sp;
+    memset(&sp, 0, sizeof sp);
+    sched_setscheduler(0, nice >= 15 ? SCHED_IDLE : SCHED_BATCH, &sp);
+  }
+}
+/* Android's THREAD_PRIORITY_DISPLAY (-4) for the drawing thread; a firmware that refuses leaves it at 0 */
+void plat_thread_foreground(void) {
+  setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), -4);
 }
 int plat_mem_total_mb(void) {
   if (getenv("SB_MEMMB"))

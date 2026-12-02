@@ -92,6 +92,7 @@ int plat_text_input(void) {
 void plat_thread_background(int nice) {
   (void)nice;
 }
+void plat_thread_foreground(void) {}
 int plat_mem_total_mb(void) {
   return getenv("SB_MEMMB") ? atoi(getenv("SB_MEMMB")) : 0;
 } /* SB_MEMMB=641: act like a small TV */

@@ -782,6 +782,7 @@ int main(int argc, char **argv) {
 #endif
 #endif
   plat_post_window(win);
+  plat_thread_foreground(); /* the drawing thread: above the workers (Android) */
 #if SB_WINDOWED
   liveWin = win;
   plat_live_draw(live_frame);

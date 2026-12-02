@@ -286,6 +286,7 @@ void plat_thread_background(int nice) {
   if (nice > 0)
     pthread_set_qos_class_self_np(nice >= 15 ? QOS_CLASS_BACKGROUND : QOS_CLASS_UTILITY, 0);
 }
+void plat_thread_foreground(void) {}
 int plat_mem_total_mb(void) {
   if (getenv("SB_MEMMB"))
     return atoi(getenv("SB_MEMMB")); /* development: act like a small device */

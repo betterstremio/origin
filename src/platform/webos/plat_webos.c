@@ -270,6 +270,7 @@ int plat_text_input(void) {
 void plat_thread_background(int nice) {
   setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), nice);
 } /* per thread on Linux */
+void plat_thread_foreground(void) {}
 int plat_mem_total_mb(void) {
   FILE *f = fopen("/proc/meminfo", "r");
   if (!f)

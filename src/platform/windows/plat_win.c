@@ -487,6 +487,7 @@ void plat_thread_background(int nice) {
   if (nice > 0)
     SetThreadPriority(GetCurrentThread(), nice >= 10 ? THREAD_PRIORITY_LOWEST : THREAD_PRIORITY_BELOW_NORMAL);
 }
+void plat_thread_foreground(void) {}
 int plat_mem_total_mb(void) {
   if (getenv("SB_MEMMB"))
     return atoi(getenv("SB_MEMMB")); /* development: act like a small device */
