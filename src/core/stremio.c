@@ -1512,6 +1512,8 @@ static void item_from_lib(Item *out, const cJSON *l) {
 typedef struct {
   const cJSON *item;
   double watched;
+  char next[80]; /* up next: the episode to play (the library item's episode is finished); empty: as it stands */
+  int up;
 } CwPick;
 static int cmp_cw(const void *a, const void *b) {
   const CwPick *x = a, *y = b;
@@ -1616,6 +1618,86 @@ void lib_anime_tick(void) {
   animeProbeOffset = 0;
   animeProbeAt = now + 60000;
 }
+static const cJSON *videos_cached(const char *id, cJSON **own);
+static double video_released(const cJSON *v) {
+  const char *rel = js_str(v, "released", js_str(v, "firstAired", NULL));
+  if (!rel)
+    return 0;
+  cJSON tmp = { 0 };
+  tmp.type = cJSON_String;
+  tmp.valuestring = (char *)rel;
+  return tms(&tmp);
+}
+/* Up next: the episode after the one just finished, from the episode list already kept for the title (memory, or the
+   disk copy of a title opened here before; nothing is asked of the network). The first aired episode after it that is
+   not watched; 0 when the list is not there, the episode is not finished, or none has aired yet. The answer is kept
+   for ten minutes (or until the kept lists change) per title, its position and its watched list (the disk copy is a
+   parse of the whole list). */
+static struct {
+  unsigned key, bucket, mv;
+  char next[80];
+} nextMemo[16];
+static int next_episode(const cJSON *l, char *out, size_t cap) {
+  const cJSON *s = js_obj(l, "state");
+  const char *id = js_str(l, "_id", ""), *cur = js_str(s, "video_id", ""), *w = js_str(s, "watched", "");
+  double to = js_num(s, "timeOffset", 0), d = js_num(s, "duration", 0);
+  unsigned key = 2166136261u;
+  for (const char *p = id; *p; p++)
+    key = (key ^ (unsigned char)*p) * 16777619u;
+  for (const char *p = cur; *p; p++)
+    key = (key ^ (unsigned char)*p) * 16777619u;
+  for (const char *p = w; *p; p++)
+    key = (key ^ (unsigned char)*p) * 16777619u;
+  key = (key ^ (to > 0)) * 16777619u;
+  unsigned bucket = (unsigned)(time(NULL) / 600);
+  for (int i = 0; i < 16; i++)
+    if (nextMemo[i].key == key && nextMemo[i].bucket == bucket && nextMemo[i].mv == metaVer) {
+      copy_str(out, cap, nextMemo[i].next);
+      return out[0] != 0;
+    }
+  out[0] = 0;
+  cJSON *own;
+  const cJSON *videos = videos_cached(id, &own);
+  int nv = cJSON_GetArraySize(videos);
+  int *flags = nv > 0 ? calloc((size_t)nv, sizeof *flags) : NULL;
+  if (flags) {
+    lib_ep_watched_map(l, videos, flags);
+    double cs = -1, ce = 0, bs = 0, be = 0, now = (double)time(NULL) * 1000;
+    int k = 0, done = 0;
+    const cJSON *v, *best = NULL;
+    cJSON_ArrayForEach(v, videos) {
+      if (!strcmp(js_str(v, "id", ""), cur)) {
+        cs = js_num(v, "season", -1);
+        ce = js_num(v, "episode", 0);
+        done = flags[k] || (to > 0 && d > 0 && to > d * 0.96);
+      }
+      k++;
+    }
+    if (cs > 0 && done) {
+      k = 0;
+      cJSON_ArrayForEach(v, videos) {
+        double se = js_num(v, "season", -1), ep = js_num(v, "episode", 0), rel = video_released(v);
+        if (!flags[k++] && se > 0 && (se > cs || (se == cs && ep > ce)) && rel > 0 && rel <= now &&
+            (!best || se < bs || (se == bs && ep < be))) {
+          best = v;
+          bs = se;
+          be = ep;
+        }
+      }
+      if (best)
+        copy_str(out, cap, js_str(best, "id", ""));
+    }
+  }
+  free(flags);
+  cJSON_Delete(own);
+  static int at;
+  nextMemo[at].key = key;
+  nextMemo[at].bucket = bucket;
+  nextMemo[at].mv = metaVer;
+  copy_str(nextMemo[at].next, sizeof nextMemo[at].next, out);
+  at = (at + 1) % 16;
+  return out[0] != 0;
+}
 int lib_cw_items_k(ItemList *out, int kind) {
   const cJSON *lib = lib_arr(), *dismissed = store_node("cwDismissed");
   int base = kind & 7, noAnime = kind & LIB_CW_NO_ANIME;
@@ -1628,13 +1710,14 @@ int lib_cw_items_k(ItemList *out, int kind) {
     if (!strcmp(ty, "other") || (js_bool(it, "removed", 0) && !js_bool(it, "temp", 0)))
       continue;
     double to = js_num(s, "timeOffset", 0), d = js_num(s, "duration", 0);
-    if (to <= 0)
-      continue;
-    if (d > 0 && to > d * 0.96)
+    int up = to <= 0 || (d > 0 && to > d * 0.96); /* finished: a series may still have its next episode to show */
+    if (up && (strcmp(ty, "series") || !strchr(js_str(s, "video_id", ""), ':')))
       continue;
     if (!js_str(it, "name", "")[0])
       continue;
     double watched = tms(cJSON_GetObjectItemCaseSensitive(s, "lastWatched"));
+    if (up && !(watched > (double)time(NULL) * 1000 - 60.0 * 24 * 60 * 60 * 1000))
+      continue; /* (watched in the last 60 days) */
     const cJSON *mark = cJSON_GetObjectItemCaseSensitive(dismissed, js_str(it, "_id", ""));
     if (mark) {
       const char *vid = js_str(s, "video_id", "");
@@ -1663,10 +1746,18 @@ int lib_cw_items_k(ItemList *out, int kind) {
       cap = ncap;
     }
     double recency = watched > 0 ? watched : tms(cJSON_GetObjectItemCaseSensitive(it, "_mtime"));
-    picks[n++] = (CwPick){ it, recency };
+    picks[n++] = (CwPick){ .item = it, .watched = recency, .up = up };
   }
   if (n)
     qsort(picks, n, sizeof *picks, cmp_cw);
+  /* the finished episodes' next ones, newest first and at most ten looked up; those without one are left out */
+  int kept = 0, tried = 0;
+  for (int i = 0; i < n; i++) {
+    if (picks[i].up && (tried++ >= 10 || !next_episode(picks[i].item, picks[i].next, sizeof picks[i].next)))
+      continue;
+    picks[kept++] = picks[i];
+  }
+  n = kept;
   out->items = calloc(n ? n : 1, sizeof(Item));
   if (!out->items)
     n = 0;
@@ -1676,6 +1767,11 @@ int lib_cw_items_k(ItemList *out, int kind) {
     item_from_lib(&out->items[i], picks[i].item);
     out->items[i].cw = 1;
     out->items[i].anime = base == LIB_CW_ANIME;
+    if (picks[i].up) { /* the next episode, from the start: no progress, "left" below zero says "Up next" */
+      copy_str(out->items[i].videoId, sizeof out->items[i].videoId, picks[i].next);
+      out->items[i].progress = 0;
+      out->items[i].left = -1;
+    }
   }
   free(picks);
   return n;

@@ -568,7 +568,7 @@ void cwmenu_show(const Item *it) {
   if (it->ep)
     add(A_STREAMS, "play", T("Streams"));
   else
-    add(A_PLAY, "play", T(it->cw ? "Resume" : "Play"));
+    add(A_PLAY, "play", T(it->cw && it->left >= 0 ? "Resume" : "Play"));
   Uint32 tm0 = SDL_GetTicks();
   CwInfo ci;
   if (lib_cw_info(it, &ci) && (!it->ep || !strcmp(ci.vid, it->videoId)))
