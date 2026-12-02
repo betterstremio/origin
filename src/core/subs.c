@@ -1,5 +1,6 @@
 #include "platform/plat.h"
 #include "core/subs.h"
+#include "core/subs_charset.h"
 #include "core/net.h"
 #include "core/json.h"
 #include "core/addons.h"
@@ -74,26 +75,9 @@ static size_t put_utf8(char *o, unsigned c) {
   o[3] = (char)(0x80 | (c & 63));
   return 4;
 }
-static int utf8_ok(const unsigned char *b, size_t n) {
-  for (size_t i = 0; i < n;) {
-    unsigned c = b[i];
-    int k = c < 0x80 ? 0 : (c & 0xe0) == 0xc0 ? 1 : (c & 0xf0) == 0xe0 ? 2 : (c & 0xf8) == 0xf0 ? 3 : -1;
-    if (k < 0 || (k == 1 && c < 0xc2) || i + k >= n)
-      return 0;
-    for (int j = 1; j <= k; j++)
-      if ((b[i + j] & 0xc0) != 0x80)
-        return 0;
-    i += k + 1;
-  }
-  return 1;
-}
-/* Windows-1252's 0x80-0x9F (the rest of the byte range is Latin-1 as it stands) */
-static const unsigned short CP1252[32] = { 0x20ac, 0xfffd, 0x201a, 0x0192, 0x201e, 0x2026, 0x2020, 0x2021,
-                                           0x02c6, 0x2030, 0x0160, 0x2039, 0x0152, 0xfffd, 0x017d, 0xfffd,
-                                           0xfffd, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2013, 0x2014,
-                                           0x02dc, 0x2122, 0x0161, 0x203a, 0x0153, 0xfffd, 0x017e, 0x0178 };
 /* subtitle files come in whatever their authors saved: UTF-16 (with a BOM, or told by its zero bytes), UTF-8 (BOM or
-   not), else the Windows code page most old SRT files use. Line ends become "\n" whatever they were. malloc'd */
+   not), else the Windows code page (1252, 1250 or 1251) old SRT files use. Line ends become "\n" whatever they were.
+   malloc'd */
 static char *to_text(const unsigned char *b, size_t n) {
   int be = -1; /* UTF-16: 0 little-endian, 1 big-endian */
   if (n >= 2 && b[0] == 0xff && b[1] == 0xfe) {
@@ -120,6 +104,7 @@ static char *to_text(const unsigned char *b, size_t n) {
   }
   char *out = malloc(n * 3 + 8);
   size_t o = 0;
+  int cs = be >= 0 ? SUBS_CS_UTF8 : subs_charset(b, n); /* not UTF-16: UTF-8 or a Windows code page */
   if (be >= 0)
     for (size_t i = 0; i + 1 < n; i += 2) {
       unsigned c = be ? (unsigned)(b[i] << 8 | b[i + 1]) : (unsigned)(b[i + 1] << 8 | b[i]);
@@ -133,17 +118,14 @@ static char *to_text(const unsigned char *b, size_t n) {
       if (c)
         o += put_utf8(out + o, c);
     }
-  else if (utf8_ok(b, n)) {
+  else if (cs == SUBS_CS_UTF8) {
     for (size_t i = 0; i < n; i++)
       if (b[i])
         out[o++] = (char)b[i];
   } else
-    for (size_t i = 0; i < n; i++) {
-      unsigned c = b[i];
-      if (!c)
-        continue;
-      o += put_utf8(out + o, c >= 0x80 && c < 0xa0 ? CP1252[c - 0x80] : c);
-    }
+    for (size_t i = 0; i < n; i++)
+      if (b[i])
+        o += put_utf8(out + o, subs_charset_cp(cs, b[i]));
   out[o] = 0;
   size_t w = 0;
   for (size_t i = 0; i < o; i++) {
