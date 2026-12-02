@@ -2511,9 +2511,12 @@ static int board_key(Board *b, int k) {
   row_load(r); /* (the window has it loaded already: this is for a focus that landed some other way) */
   if (k == K_RIGHT)
     move_h(b, 1);
-  else if (k == K_LEFT)
-    move_h(b, -1);
-  else if (k == K_DOWN) {
+  else if (k == K_LEFT) {
+    if (r->col <= 0 && !app_key_held())
+      topnav_focus(); /* past the first card: the menu, from any row (a held Left stops at the first card) */
+    else
+      move_h(b, -1);
+  } else if (k == K_DOWN) {
     int n = first_visible_row(b, b->rowIdx + 1, 1);
     if (n >= 0) {
       b->rowIdx = n;
