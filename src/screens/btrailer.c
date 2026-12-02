@@ -17,7 +17,7 @@
 
 /* own = the decoder holds the trailer (the player takes it over the moment it opens) */
 static struct {
-  int own, live, held, resumes, byKey, quiet, endFade, seekWant, checkAt;
+  int own, live, held, resumes, byKey, quiet, hush, endFade, seekWant, checkAt;
   double pauseAt, resumeAt, steadyAt, loadAt, loadT, skipTo; /* skipTo: a trailer's start past its cards */
 } B;
 
@@ -87,6 +87,7 @@ static void h_load(const char *url, const char *mime, const char *titleId, void 
   B.resumes = 0;
   B.steadyAt = 0;
   B.seekWant = bgt_clip() || B.skipTo > 0;
+  B.hush = 0;
   B.quiet = 1; /* silent until it shows (set once the media is loaded) */
 }
 /* a key: the card shuts at once and the video plays on silent, until the decoder is let go in a pause of the remote.
@@ -176,9 +177,14 @@ played:
     double now = app_now();
     if (B.quiet && video_has_media()) {
       B.quiet = 0;
+      B.hush = 1;
       video_set_volume(0, 0);
       video_select_text(-1); /* no subtitles in a preview */
     } /* (as soon as the media exists: silent until it shows) */
+    if (B.hush && vs == VID_PLAYING) {
+      B.hush = 0;
+      video_set_volume(0, 0); /* again, now that it plays: a TV may take the first one before it has a pipeline (#23) */
+    }
     /* the card opens onto it only once it has been playing steadily for a moment (the plane placed early): the TV says
        "playing" a few frames before the picture is there, which showed as black */
     /* a clip was asked to begin past the credits: the TV's first position report says if it did; if not (or the film is
@@ -237,6 +243,7 @@ played:
           fprintf(stderr, "[btr] showing %dx%d\n", video_width(), video_height());
           B.endFade = 0;
           B.pauseAt = 0;
+          video_set_volume(0, 0); /* the ramp starts from silence, whatever the TV did with the earlier ones (#23) */
           if (!bgt_clip())
             video_set_volume(atoi(store_get("bgTrailerVol", "70")),
                              1800); /* the sound comes up softly to the chosen level */
