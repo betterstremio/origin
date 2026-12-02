@@ -693,6 +693,14 @@ static void ep_act(int a, int b) {
   S.zone = 2;
   ep_toggle();
 }
+/* the list shows another source's streams (a tab of the filter row), from its first one */
+static void chip_go(int i) {
+  S.chipIdx = i;
+  S.filter = S.chips[i];
+  S.idx = 0;
+  S.enterAt = app_now();
+  rebuild();
+}
 static int key(int k) {
   if (S.zone == 2) { /* the Watched pill */
     if (k == K_OK)
@@ -729,19 +737,11 @@ static int key(int k) {
         nudge_start(&S.nudge, k);
         return 1;
       }
-      S.chipIdx++;
-      S.filter = S.chips[S.chipIdx];
-      S.idx = 0;
-      S.enterAt = app_now();
-      rebuild();
+      chip_go(S.chipIdx + 1);
     } else if (k == K_LEFT) {
-      if (S.chipIdx > 0) {
-        S.chipIdx--;
-        S.filter = S.chips[S.chipIdx];
-        S.idx = 0;
-        S.enterAt = app_now();
-        rebuild();
-      } else
+      if (S.chipIdx > 0)
+        chip_go(S.chipIdx - 1);
+      else
         streams_close(0);
     } else if (k == K_DOWN || k == K_OK) {
       if (S.n)
@@ -773,9 +773,12 @@ static int key(int k) {
       sound_focus();
     } else
       nudge_start(&S.nudge, k);
-  } else if (k == K_RIGHT)
-    nudge_start(&S.nudge, k);
-  else if (k == K_OK) {
+  } else if (k == K_RIGHT) {
+    if (S.chipIdx < S.nchips - 1)
+      chip_go(S.chipIdx + 1); /* the next source, without going up to the tabs (#36) */
+    else
+      nudge_start(&S.nudge, k);
+  } else if (k == K_OK) {
     if (S.idx < S.n && S.kind[S.idx] != R_PLAIN) {
       S.holding = 1;
       S.swelled = 0;
@@ -783,7 +786,9 @@ static int key(int k) {
     } /* a tap plays it, held: its details */
     else if (S.idx < S.n)
       play(S.idx);
-  } else if (k == K_LEFT || k == K_BACK)
+  } else if (k == K_LEFT && S.chipIdx > 0)
+    chip_go(S.chipIdx - 1); /* the previous source; on "All", Left still closes the list */
+  else if (k == K_LEFT || k == K_BACK)
     streams_close(0);
   return 1;
 }
