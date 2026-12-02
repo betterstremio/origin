@@ -1618,7 +1618,6 @@ void lib_anime_tick(void) {
   animeProbeOffset = 0;
   animeProbeAt = now + 60000;
 }
-static const cJSON *videos_cached(const char *id, cJSON **own);
 static double video_released(const cJSON *v) {
   const char *rel = js_str(v, "released", js_str(v, "firstAired", NULL));
   if (!rel)
@@ -1628,15 +1627,50 @@ static double video_released(const cJSON *v) {
   tmp.valuestring = (char *)rel;
   return tms(&tmp);
 }
-/* Up next: the episode after the one just finished, from the episode list already kept for the title (memory, or the
-   disk copy of a title opened here before; nothing is asked of the network). The first aired episode after it that is
-   not watched; 0 when the list is not there, the episode is not finished, or none has aired yet. The answer is kept
-   for ten minutes (or until the kept lists change) per title, its position and its watched list (the disk copy is a
-   parse of the whole list). */
+/* Up next: the episode after the one just finished, from the episode list already in memory for the title (never a
+   disk read or a parse here: this runs on the draw thread each time the row is built). A title whose list is not in
+   memory is asked for off this thread (sb_meta: the disk copy is read on the file thread, else the addons), two at a
+   time and two per build, newest first; when the answers are in, the boards rebuild. So a title shows "Up next" once
+   its list has been loaded in this session (by this, or by opening it); one never resolved simply does not. The first
+   aired episode after it that is not watched; 0 when the list is not there (yet), the episode is not finished, or none
+   has aired yet. The answer is kept for ten minutes (or until the kept lists change) per title, its position and its
+   watched list; "list not there yet" is not kept, so its arrival is not ignored. */
 static struct {
   unsigned key, bucket, mv;
   char next[80];
 } nextMemo[16];
+static struct {
+  char id[64];
+  time_t at;
+} upAsked[16]; /* the titles asked for lately, answered or not: one ask per ten minutes each */
+static unsigned upPending; /* asks in flight */
+static int upBudget, upGot; /* asks left for this build; an answer with episodes came in */
+static void on_up_meta(cJSON *m, void *ud) {
+  (void)ud;
+  if (upPending)
+    upPending--;
+  if (m && js_arr(m, "videos"))
+    upGot = 1;
+  if (!upPending && upGot) {
+    upGot = 0;
+    app_refresh_boards(); /* built again: the lists that came in are found in memory */
+  }
+}
+static void up_ask(const char *id) {
+  if (upBudget <= 0 || upPending >= 2 || !id[0])
+    return;
+  time_t now = time(NULL);
+  for (int i = 0; i < 16; i++)
+    if (upAsked[i].id[0] && !strcmp(upAsked[i].id, id) && now - upAsked[i].at < 600)
+      return;
+  static int at;
+  copy_str(upAsked[at].id, sizeof upAsked[at].id, id);
+  upAsked[at].at = now;
+  at = (at + 1) % 16;
+  upBudget--;
+  upPending++;
+  sb_meta("series", id, on_up_meta, NULL);
+}
 static int next_episode(const cJSON *l, char *out, size_t cap) {
   const cJSON *s = js_obj(l, "state");
   const char *id = js_str(l, "_id", ""), *cur = js_str(s, "video_id", ""), *w = js_str(s, "watched", "");
@@ -1656,8 +1690,12 @@ static int next_episode(const cJSON *l, char *out, size_t cap) {
       return out[0] != 0;
     }
   out[0] = 0;
-  cJSON *own;
-  const cJSON *videos = videos_cached(id, &own);
+  const cJSON *meta = sb_meta_cached("series", id);
+  if (!meta) {
+    up_ask(id);
+    return 0; /* not known yet: not kept as "no next episode" */
+  }
+  const cJSON *videos = js_arr(meta, "videos");
   int nv = cJSON_GetArraySize(videos);
   int *flags = nv > 0 ? calloc((size_t)nv, sizeof *flags) : NULL;
   if (flags) {
@@ -1689,7 +1727,6 @@ static int next_episode(const cJSON *l, char *out, size_t cap) {
     }
   }
   free(flags);
-  cJSON_Delete(own);
   static int at;
   nextMemo[at].key = key;
   nextMemo[at].bucket = bucket;
@@ -1750,10 +1787,12 @@ int lib_cw_items_k(ItemList *out, int kind) {
   }
   if (n)
     qsort(picks, n, sizeof *picks, cmp_cw);
-  /* the finished episodes' next ones, newest first and at most ten looked up; those without one are left out */
+  /* the finished episodes' next ones, newest first and at most six looked up (two titles asked for per build); those
+     without one are left out */
   int kept = 0, tried = 0;
+  upBudget = 2;
   for (int i = 0; i < n; i++) {
-    if (picks[i].up && (tried++ >= 10 || !next_episode(picks[i].item, picks[i].next, sizeof picks[i].next)))
+    if (picks[i].up && (tried++ >= 6 || !next_episode(picks[i].item, picks[i].next, sizeof picks[i].next)))
       continue;
     picks[kept++] = picks[i];
   }
