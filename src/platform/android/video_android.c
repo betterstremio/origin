@@ -12,7 +12,7 @@
 
 static jclass cls;
 static jmethodID mLoad, mUnload, mPlay, mPause, mSeek, mVol, mPoll, mWin, mCrop, mTracks, mSelA, mSelT, mErr, mHdr,
-    mRate;
+    mRate, mLog;
 static struct {
   double st, t, dur, buf, w, h, fps, live, media, settling, audioBad, audioCur;
 } S;
@@ -70,6 +70,9 @@ int video_init(const char *appId) {
   M(mHdr, "hdr", "()Ljava/lang/String;");
   M(mRate, "setRate", "(F)V");
 #undef M
+  mLog = (*e)->GetStaticMethodID(e, cls, "logLines", "()Ljava/lang/String;"); /* (diagnostics only: not required) */
+  if (!mLog)
+    clear_exc(e, "logLines");
   fprintf(stderr, "[video] ExoPlayer bridge ready\n");
   return 1;
 }
@@ -390,6 +393,17 @@ void video_pump(void) {
     clear_exc(e, "error");
     const char *s = js ? (*e)->GetStringUTFChars(e, js, NULL) : NULL;
     snprintf(err, sizeof err, "%s", s ? s : "");
+    if (s)
+      (*e)->ReleaseStringUTFChars(e, js, s);
+    if (js)
+      (*e)->DeleteLocalRef(e, js);
+  }
+  if ((flags & 8) && mLog) { /* the player's own "[exo]" lines (seek diagnostics): into the log with the rest */
+    jstring js = (jstring)(*e)->CallStaticObjectMethod(e, cls, mLog);
+    clear_exc(e, "logLines");
+    const char *s = js ? (*e)->GetStringUTFChars(e, js, NULL) : NULL;
+    if (s && *s)
+      fputs(s, stderr);
     if (s)
       (*e)->ReleaseStringUTFChars(e, js, s);
     if (js)
