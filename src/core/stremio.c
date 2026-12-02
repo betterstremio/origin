@@ -395,8 +395,8 @@ int sb_pinned_defs(CatalogDef *out, int max) {
   return n;
 }
 #define HOME_ROWS 8
-int sb_home_defs(CatalogDef *out, int max) {
-  int n = board_defs(out, max < HOME_ROWS ? max : HOME_ROWS, 0);
+static int home_defs(CatalogDef *out, int max, int limit) {
+  int n = board_defs(out, max < limit ? max : limit, 0);
   if (!n) {
     const char *defs[4][4] = { { "Popular · Movies", "movie", CINEMETA "/catalog/movie/top", "cin_m_top" },
                                { "Popular · Series", "series", CINEMETA "/catalog/series/top", "cin_s_top" },
@@ -406,6 +406,13 @@ int sb_home_defs(CatalogDef *out, int max) {
       def_set(&out[n++], defs[i][0], defs[i][1], defs[i][2], NULL, 1, defs[i][3]);
   }
   return n;
+}
+int sb_home_defs(CatalogDef *out, int max) {
+  return home_defs(out, max, HOME_ROWS);
+}
+/* every catalogue Home can show, for a screen that asks its rows only as the focus nears them */
+int sb_home_defs_all(CatalogDef *out, int max) {
+  return home_defs(out, max, max);
 }
 /* Discover: Cinemeta's trending and top rated, its genres (the ones its manifest offers), then the installed catalogs
    Home has no room for */

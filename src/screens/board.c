@@ -647,6 +647,7 @@ static void pinned_rows(Board *b) {
         return;
       r->def = x[i];
       r->hasDef = 1;
+      r->asked = 1; /* (asked here, whole: Home's window must not ask it again) */
       sb_catalog_url(x[i].url, x[i].type, 60, on_catalog, tok(b, (int)(r - b->rows)));
     }
   }
@@ -797,10 +798,11 @@ static void kind_ask(Board *b, int ri) {
   if (!r->hasDef || r->asked)
     return;
   r->asked = 1;
+  int n = b->kind == 0 ? 16 : 20; /* (Home's rows keep the 16 cards they had when every row was asked at once) */
   if (r->def.noAnime)
-    sb_catalog_url_no_anime(r->def.url, r->def.type, 20, on_catalog, tok(b, ri));
+    sb_catalog_url_no_anime(r->def.url, r->def.type, n, on_catalog, tok(b, ri));
   else
-    sb_catalog_url(r->def.url, r->def.type, 20, on_catalog, tok(b, ri));
+    sb_catalog_url(r->def.url, r->def.type, n, on_catalog, tok(b, ri));
 }
 static int kindb(const Board *b) {
   return b->kind == 1 && (b->dtype == 1 || b->dtype == 2 || b->dtype == 4);
@@ -843,9 +845,11 @@ static void rows_window(Board *b) {
     return;
   for (int i = 0; i < b->n; i++) {
     Row *r = &b->rows[i];
+    int d = abs(i - anchor);
+    if (d <= KIND_ASK && r->hasDef && r->recsIdx < 0)
+      kind_ask(b, i); /* Home's catalogue rows (a phone asks them all at once) */
     if (r->recsIdx < 0)
       continue;
-    int d = abs(i - anchor);
     if (d <= WIN_LOAD)
       row_load(r);
     else if (d > WIN_DROP && r->items.n) {
@@ -974,6 +978,7 @@ static void ani_rows(Board *b) {
 }
 static double catAt; /* when the Catalogue last built: an empty page says so a moment after */
 #define CATDEFS 60 /* the Catalogue: every installed catalogue of every addon, as many as fit the board's rows */
+#define HOME_CATS 30 /* a TV's Home: the installed catalogues it lists, after Continue Watching and For You */
 static void build_catalog_rows(Board *b, int disc, int keep) {
   b->animeLibVer = lib_anime_version();
   if (b->kind == 2) {
@@ -1057,6 +1062,7 @@ static void build_catalog_rows(Board *b, int disc, int keep) {
     if (fy)
       kind_recs_rows(b, pg);
   }
+  int lazyHome = !disc && !form_touch(); /* a TV's Home asks a catalogue row only as the focus nears it (rows_window) */
   int nd;
   if (an) {
     ani_rows(b);
@@ -1070,7 +1076,9 @@ static void build_catalog_rows(Board *b, int disc, int keep) {
     for (int i = 0, hide = app_anime_on(); i < nd; i++)
       defs[i].noAnime = hide;
   } else
-    nd = !disc ? sb_home_defs(defs, 12) : b->dtype == 3 ? sb_all_defs(defs, CATDEFS) : sb_disc_defs(defs, 12, NULL, 0);
+    nd = !disc           ? (lazyHome ? sb_home_defs_all(defs, HOME_CATS) : sb_home_defs(defs, 12))
+         : b->dtype == 3 ? sb_all_defs(defs, CATDEFS)
+                         : sb_disc_defs(defs, 12, NULL, 0);
   for (int d = 0; d < nd; d++) {
     Row *r = row_add(b, defs[d].title, 0, 0);
     if (!r)
@@ -1078,9 +1086,10 @@ static void build_catalog_rows(Board *b, int disc, int keep) {
     int ri = (int)(r - b->rows);
     r->def = defs[d];
     r->hasDef = 1;
-    if (!kb && !phCat)
+    if (!kb && !phCat && !lazyHome) {
+      r->asked = 1;
       sb_catalog(&defs[d], on_catalog, tok(b, ri));
-    else if (ri < 6)
+    } else if (ri < 6 || (lazyHome && ri <= b->rowIdx + KIND_ASK))
       kind_ask(b, ri);
   }
   if (keep) {
