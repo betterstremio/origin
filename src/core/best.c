@@ -1030,8 +1030,8 @@ const TvCaps *best_caps(void) {
   }
   return capsKnown > 0 ? &caps : NULL;
 }
-/* the learned flags sit beside the asked ones in tvCaps2 ("dtsLearned", "hlsHevcOk", "dv81Hls"): kept when the caps are
- * asked again */
+/* the learned flags sit beside the asked ones in tvCaps2 ("dtsLearned", "hlsHevcOk", "dv81Hls", "dv5Hls"): kept when
+ * the caps are asked again */
 static const char *learned_key(const char *what) {
   return !strcmp(what, "dts") ? "dtsLearned" : what;
 }
@@ -1211,8 +1211,9 @@ static void caps_landed(const TvCaps *c, int sure, int dtsCfg) {
     cJSON_AddBoolToObject(n, "truehd", c->truehd);
     if (dtsCfg >= 0)
       cJSON_AddBoolToObject(n, "dtsCfg", dtsCfg);
-    static const char *const KEEP[] = { "dtsLearned", "hlsHevcOk", "dv81Hls" }; /* what playback taught stays */
-    for (int i = 0; i < 3; i++) {
+    /* what playback taught stays */
+    static const char *const KEEP[] = { "dtsLearned", "hlsHevcOk", "dv81Hls", "dv5Hls" };
+    for (size_t i = 0; i < sizeof KEEP / sizeof KEEP[0]; i++) {
       int v = best_learned(KEEP[i]); /* (an expired "no" is dropped) */
       if (v >= 0)
         cJSON_AddBoolToObject(n, KEEP[i], v);
