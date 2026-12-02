@@ -6,6 +6,7 @@
    on this TV into what came down, and pushes the merged whole. What came down last time is kept ("nvLibIds",
    "nvW") so a removal on either side can be told from something the other side has not seen yet. */
 #include "core/nuvio.h"
+#include "core/app.h"
 #include <strings.h>
 #include "core/stremio.h"
 #include "core/nuvio_merge.h"
@@ -266,9 +267,9 @@ const char *nv_email(void) {
   return js_str(store_node("nvUser"), "email", "");
 }
 static int syncGen = 1; /* moves with the profile: anything still out for the old one is dropped */
-static const char *const SCOPED[] = { "addons",    "lib",       "streams",   "recsDismissed", "cwDismissed",
+static const char *const SCOPED[] = { "addons",     "lib",       "streams",   "recsDismissed", "cwDismissed",
                                       "nvLastSync", "recsLang1", "recsLang2", "recsLang3",     "recsLang4",
-                                      "recsLang5",  "recsLang6", "recsLang7", "recsLang8" };
+                                      "recsLang5",  "recsLang6", "recsLang7", "recsLang8",     "nvHomeCats" };
 /* (For You's languages are each profile's own: one watches Hindi and Malayalam, another Tamil. The ones chosen before
    this stay with the profile that was in use; the others start on Automatic. The region stays the TV's) */
 #define NSCOPED ((int)(sizeof SCOPED / sizeof *SCOPED))
@@ -1142,6 +1143,28 @@ void nv_use_tmdb_key(
   credsAt = 0;
   pull_creds();
 }
+/* what Nuvio shows on Home: which of the addons' catalogues, in what order, under what titles (its "Catalog order"
+   screen). Kept as the list of items ("nvHomeCats": addon_id, type, catalog_id, enabled, order, custom_title,
+   is_collection); core/stremio.c applies it to Home. A profile that never set it has no row: Home as before */
+static void on_home_cats(int st, const cJSON *j, void *ud) {
+  if ((int)(intptr_t)ud != syncGen || st != 200 || !cJSON_IsArray(j))
+    return; /* (another profile since it was asked, or no answer: what is kept stays) */
+  const cJSON *items = js_arr(js_obj(cJSON_GetArrayItem(j, 0), "settings_json"), "items");
+  cJSON *cur = store_node("nvHomeCats");
+  char *a = items ? cJSON_PrintUnformatted(items) : NULL, *b = cur ? cJSON_PrintUnformatted(cur) : NULL;
+  int same = a && b ? !strcmp(a, b) : !a && !b;
+  free(a);
+  free(b);
+  if (same)
+    return;
+  if (items && cJSON_GetArraySize(items))
+    store_set_node("nvHomeCats", cJSON_Duplicate(items, 1));
+  else
+    store_remove("nvHomeCats");
+  store_flush();
+  fprintf(stderr, "[nuvio] Home's catalogue settings: %d entries\n", items ? cJSON_GetArraySize(items) : 0);
+  app_refresh_boards(); /* Home is asked again with the new order */
+}
 void nv_sync_addons(void (*cb)(int, void *), void *ud) {
   if (!nv_signed_in() || !nv_profile_current() || !store_get("nvOwner", NULL)) {
     if (cb)
@@ -1150,6 +1173,12 @@ void nv_sync_addons(void (*cb)(int, void *), void *ud) {
   }
   if (!tmdb_builtin())
     pull_creds();
+  {
+    cJSON *hp = cJSON_CreateObject();
+    cJSON_AddNumberToObject(hp, "p_profile_id", addon_profile());
+    cJSON_AddStringToObject(hp, "p_platform", "home_catalog_shared");
+    rpc("sync_pull_home_catalog_settings", hp, on_home_cats, (void *)(intptr_t)syncGen);
+  }
   AddReq *r = calloc(1, sizeof *r);
   r->cb = cb;
   r->ud = ud;
