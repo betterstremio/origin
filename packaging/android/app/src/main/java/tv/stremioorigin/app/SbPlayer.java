@@ -20,6 +20,7 @@ import androidx.media3.common.MediaItem;
 import androidx.media3.common.MimeTypes;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
+import androidx.media3.common.Timeline;
 import androidx.media3.common.TrackGroup;
 import androidx.media3.common.TrackSelectionOverride;
 import androidx.media3.common.TrackSelectionParameters;
@@ -98,14 +99,10 @@ public final class SbPlayer {
         p.setVideoSurfaceView(surface);
         p.addListener(new Player.Listener() {
             @Override public void onPlaybackStateChanged(int s) {
-                // a start place past the end of what was loaded (another file's saved place) is no place in this one: the start.
-                // Seen as the length known with the place past it, or as the end reached before the first ready
-                if (startMs > 0 && !everReady && player != null && (s == Player.STATE_READY || s == Player.STATE_ENDED)) {
-                    long at = startMs, d = player.getDuration(); startMs = 0;
-                    if (s == Player.STATE_ENDED || (d != C.TIME_UNSET && at >= d)) { Log.w(TAG, "player: start place " + at + " ms is past the end: from the start"); player.seekTo(0); }
-                }
+                if (s == Player.STATE_READY || s == Player.STATE_ENDED) checkStart();
                 if (s == Player.STATE_READY) { everReady = true; seeking = false; }
                 refresh(); }
+            @Override public void onTimelineChanged(@NonNull Timeline t, int reason) { checkStart(); }
             @Override public void onIsPlayingChanged(boolean playing) { keepOn(playing); refresh(); }
             @Override public void onRenderedFirstFrame() { firstFrame = true; clip.setVisibility(View.VISIBLE); refresh(); }
             @Override public void onVideoSizeChanged(@NonNull VideoSize v) { vw = v.width; vh = v.height; place(); refresh(); }
@@ -185,6 +182,16 @@ public final class SbPlayer {
     public static String error() { synchronized (SbPlayer.class) { return err; } }
     public static String hdr() { synchronized (SbPlayer.class) { return hdr; } }
     public static int poll(double[] out) { synchronized (SbPlayer.class) { System.arraycopy(snap, 0, out, 0, snap.length); int f = flags; flags = 0; return f; } }
+
+    // a start place past the end of what was loaded (another file's saved place) is no place in this one: the start.
+    // Pending until the length is known (it can come after the first ready); decided at the latest when the end is reached
+    static void checkStart() {
+        if (startMs <= 0 || player == null) return;
+        long d = player.getDuration();
+        if (d == C.TIME_UNSET && player.getPlaybackState() != Player.STATE_ENDED) return;
+        long at = startMs; startMs = 0;
+        if (d != C.TIME_UNSET && at >= d) { Log.w(TAG, "player: start place " + at + " ms is past the end: from the start"); player.seekTo(0); }
+    }
 
     static void select(int type, List<int[]> map, int idx) {
         if (player == null || idx < 0 || idx >= map.size()) return;

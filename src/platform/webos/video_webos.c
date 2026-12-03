@@ -819,13 +819,13 @@ static void stop_session(void) {
   memset(&S, 0, sizeof S);
   S.st = VID_IDLE;
   S.curTxt = -1;
+  lastCT = -1;
   pthread_mutex_unlock(&mu);
   seekTarget = -1;
   seekRefusedTries = 0;
   seekRetryAt = 0;
   seekWait = 0;
   hold = 0;
-  lastCT = -1;
   if (mid[0]) {
     char b[128];
     snprintf(b, sizeof b, "{\"mediaId\":\"%s\"}", mid);
@@ -865,7 +865,7 @@ static void start_load(void) {
   char payload[8192 + 512];
   const char *win = expWin[0] ? expWin : "window_id_dummy";
   char startOpt[80] = "";
-  if (loadStart > 0) {
+  if (loadStart > 0 && loadStart <= 7 * 86400.0) {
     snprintf(startOpt, sizeof startOpt, "\"transmission\":{\"playTime\":{\"start\":%ld}},", (long)(loadStart * 1000));
     fprintf(stderr, "[video] load asks to start at %.0f s\n", loadStart);
   }
@@ -908,7 +908,10 @@ int video_load_at(const char *u, double sec) {
   return 1;
 }
 double video_reported_time(void) {
-  return lastCT;
+  pthread_mutex_lock(&mu);
+  double t = lastCT;
+  pthread_mutex_unlock(&mu);
+  return t;
 }
 void video_load_timed(const char *base, double durSec) {
   pauseWanted = 0;

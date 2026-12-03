@@ -477,7 +477,8 @@ static struct {
   char langPri[4], langFb[4];
   int didResume;
   /* the place the load was asked to begin at until the platform confirms it (resume_verify); when the picture came */
-  double loadAt, loadAtSeen;
+  double loadAt, loadAtSeen, loadAtNext;
+  int loadAtTries;
   struct {
     int warned;
     /* While converting, convOrd is the index among the original file's audio tracks. */
@@ -840,20 +841,24 @@ static char resumeMsg[80];
    load, try_resume jumps to it at the first picture), so they cannot disagree. 0: from the start. *fromLib is 1 when
    the library's saved place gives it (and the toast says so), 0 when the caller named it (P.startAt: another source,
    the same moment). A negative P.startAt is "Watch from the beginning". A saved place counts when it is of this very
-   video (series: this episode), past 5 s and not within the last 30 s (or the length is unknown). */
+   video (series: this episode), past 5 s and not within the last 30 s (or the length is unknown). Either way a place
+   that is not a number or is over a week is no place: from the start. */
+static int resume_sane(double sec) {
+  return isfinite(sec) && sec > 0 && sec <= 7 * 86400.0;
+}
 static double resume_sec(int *fromLib) {
   *fromLib = 0;
   if (P.isTrailer || P.startAt < 0)
     return 0;
-  if (P.startAt > 0)
-    return P.startAt;
+  if (P.startAt != 0)
+    return resume_sane(P.startAt) ? P.startAt : 0;
   cJSON *l = lib_get(P.id);
   const cJSON *st = js_obj(l, "state");
   if (!st)
     return 0;
   if (!strcmp(js_str(st, "video_id", ""), P.vid) && js_num(st, "timeOffset", 0) > 5000) {
     double sec = js_num(st, "timeOffset", 0) / 1000, d = js_num(st, "duration", 0) / 1000;
-    if (!d || sec < d - 30) {
+    if (resume_sane(sec) && (!d || sec < d - 30)) {
       *fromLib = 1;
       return sec;
     }
@@ -898,27 +903,39 @@ static void pl_load_resume(const char *u) {
   P.didResume = 1;
   P.loadAt = sec;
   P.loadAtSeen = 0;
+  P.loadAtNext = 0;
+  P.loadAtTries = 0;
   fprintf(stderr, "[player] loading at %.0f s: the resume place goes with the load\n", sec);
   if (fromLib)
     resume_say(sec);
 }
 /* The platform was asked to begin at P.loadAt: some TVs take the request and begin at 0 all the same. Its first
-   position report says: far before the place, the jump as before, late (what try_resume would have done). Given up
-   10 s after the first picture (a platform that reports no position), the place counted as reached. */
+   position report says: before the place by more than a keyframe's worth (30 s, or half the place when that is less,
+   so a 20 s place begun at 0 is caught), the jump as before, late (what try_resume would have done), checked again
+   5 s later and jumped once more if the TV still is not there. Given up 10 s after the first picture (a platform that
+   reports no position), the place counted as reached. A seek by the viewer drops the check (resume_drop). */
 static void resume_verify(void) {
   if (P.loadAt <= 0 || !video_live())
     return;
   if (!P.loadAtSeen)
     P.loadAtSeen = now_();
+  if (now_() < P.loadAtNext)
+    return;
   double rep = video_reported_time();
   if (rep < 0 && now_() - P.loadAtSeen < 10)
     return;
   double at = P.loadAt;
-  P.loadAt = 0;
-  if (rep >= 0 && rep < at - 30) {
+  if (rep >= 0 && rep < at - fmin(30, at / 2) && P.loadAtTries < 2) {
+    P.loadAtTries++;
+    P.loadAtNext = now_() + 5;
     fprintf(stderr, "[player] the TV began at %.0f s, not %.0f s: the jump, late\n", rep, at);
     video_seek(at);
+    return;
   }
+  P.loadAt = 0;
+}
+static void resume_drop(void) {
+  P.loadAt = 0;
 }
 
 /* ---- subtitles ---- */
@@ -3138,6 +3155,7 @@ static void commit_seek(void) {
     return;
   double t = P.seekT, was = tlog() ? video_time() : 0;
   P.seekT = -1;
+  resume_drop();
   video_seek(t);
   if (tlog()) {
     fprintf(stderr, "[touch] seek sent: %.1f -> %.1f\n", was, t);
@@ -3265,6 +3283,7 @@ static void prompt_go(int i) {
     if (P.mode == 3)
       P.mode = 0;
     paint_prompt();
+    resume_drop();
     video_seek(to);
   } else if (!strcmp(id, "credits"))
     dismiss_prompt();
@@ -4961,6 +4980,7 @@ static void from_start(void) {
   paint_prompt();
   P.ended = 0;
   P.endGoAt = 0;
+  resume_drop();
   video_seek(0);
   if (paused())
     video_play();
@@ -5958,9 +5978,10 @@ void player_cast(int cmd, double pos) {
     save_progress(1);
   } else if (cmd == 2 && paused())
     video_play();
-  else if (cmd == 3 && P.live)
+  else if (cmd == 3 && P.live) {
+    resume_drop();
     video_seek(pos < 0 ? 0 : pos);
-  else if (cmd == 4)
+  } else if (cmd == 4)
     close_player(0, 0);
 }
 /* the subtitles and audio as the trays list them, for a phone: ids it hands back as they are ("off", "emb:<track>",
@@ -6718,10 +6739,16 @@ void player_tick(float dt) {
     if (P.alt[0] && !P.altTried) {
       P.altTried = 1;
       fprintf(stderr, "[player] error, the fallback URL\n");
-      if (P.loadAt > 0) { /* the place went with the first URL's load: the other URL is loaded from 0 and */
-        P.loadAt = 0; /* try_resume jumps at its first picture, as for any reload */
+      /* the place asked and not yet reached, else the last one reached */
+      double at = P.loadAt > 0 ? P.loadAt : P.lastPos;
+      P.loadAt = 0;
+      if (at > 0) { /* the other URL begins there: try_resume jumps at its first picture, as for any reload */
+        P.startAt = at;
         P.didResume = 0;
-      }
+        P.live = 0;
+        P.liveT0 = 0;
+      } else
+        resumeMsg[0] = 0;
       pl_load(P.alt);
     } else {
       if (!P.errAt)

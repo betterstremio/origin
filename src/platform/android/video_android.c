@@ -175,7 +175,7 @@ int video_load_at(const char *u, double sec) {
   return 1;
 }
 double video_reported_time(void) {
-  return -1;
+  return S.live != 0 && !S.settling ? S.t + (timedBase[0] ? timedOff : 0) : -1;
 }
 double video_time(void) {
   return S.t + (timedBase[0] ? timedOff : 0);
