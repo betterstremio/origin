@@ -463,6 +463,7 @@ static struct {
   } pick;
   Cue *cues;
   int ncues;
+  int subEnc; /* the code page the chosen external subtitle is read in when it is not UTF-8: a SUBS_CS_ value */
   double subDelay;
   VidTrack emb[16];
   int nEmb;
@@ -955,6 +956,7 @@ static void sub_reset(void) {
   unsigned t = SL.tok + 1;
   memset(&SL, 0, sizeof SL);
   SL.tok = t;
+  P.subEnc = SUBS_CS_1252;
   memset(embKind, 0, sizeof embKind);
 }
 static int tv_has_text(int n) {
@@ -999,7 +1001,7 @@ static void on_sub_cues(int status_, Cue *cues, int n, void *ud) {
   if (status_ <= 0 && P.subMode == SUB_MANUAL && !SL.retry) {
     SL.retry = 1;
     fprintf(stderr, "[subs] external: no answer, asking once more\n");
-    subs_load(P.curSub + 4, on_sub_cues, (void *)(uintptr_t)SL.tok);
+    subs_load_as(P.curSub + 4, P.subEnc, on_sub_cues, (void *)(uintptr_t)SL.tok);
     return;
   } /* one network hiccup */
   fprintf(stderr, "[subs] external: failed (HTTP %d, %s)\n", status_,
@@ -1039,6 +1041,7 @@ static void set_ext_sub(int list, const SubEntry *e, int automatic) {
   P.subMode = automatic ? SUB_AUTO_PICKED : SUB_MANUAL;
   sync_stop(0);
   snprintf(P.curSub, sizeof P.curSub, "ext:%s", u);
+  P.subEnc = SUBS_CS_1252;
   P.pick.list = list;
   snprintf(P.pick.addon, sizeof P.pick.addon, "%s", e->addon);
   snprintf(P.pick.lang, sizeof P.pick.lang, "%s", e->lang);
@@ -1050,7 +1053,25 @@ static void set_ext_sub(int list, const SubEntry *e, int automatic) {
     mkv_select(mkv, -1);
   sub_begin();
   fprintf(stderr, "[subs] chose external %s/%s\n", e->addon, e->lang);
-  subs_load(u, on_sub_cues, (void *)(uintptr_t)SL.tok);
+  subs_load_as(u, P.subEnc, on_sub_cues, (void *)(uintptr_t)SL.tok);
+  refresh_tray(4);
+}
+static int enc_page(int enc) {
+  return enc == SUBS_CS_1250 ? 1250 : enc == SUBS_CS_1251 ? 1251 : 1252;
+}
+/* the viewer's choice of code page for the external subtitle on (Windows-1252, 1250 for Central European, 1251 for
+   Cyrillic): the file is read again that way */
+static void set_sub_enc(int enc) {
+  if (strncmp(P.curSub, "ext:", 4) || P.isTrailer)
+    return;
+  P.subEnc = enc;
+  sync_stop(0);
+  subs_free(P.cues, P.ncues);
+  P.cues = NULL;
+  P.ncues = 0;
+  sub_begin();
+  fprintf(stderr, "[subs] external read as Windows-%d\n", enc_page(enc));
+  subs_load_as(P.curSub + 4, enc, on_sub_cues, (void *)(uintptr_t)SL.tok);
   refresh_tray(4);
 }
 static void set_emb_sub(int n, int mode) {
@@ -4335,6 +4356,11 @@ static void tray_data(void) {
       snprintf(x->lb, 200, "%s", T("Auto-sync"));
       snprintf(x->sub, 120, "%s", SY.st);
       snprintf(x->u, 1024, "sync");
+      x = col_add(c4, 4);
+      x->tool = 1;
+      snprintf(x->lb, 200, "%s", T("Encoding"));
+      snprintf(x->vl, 48, "%d", enc_page(P.subEnc)); /* the page for text that shows as the wrong letters */
+      snprintf(x->u, 1024, "enc");
     } /* a downloaded subtitle: lined up with the file's own */
     x = col_add(c4, 4);
     x->tool = 1;
@@ -4693,7 +4719,10 @@ static void choose(TItem *it) {
       }
       if (!strcmp(it->u, "sync"))
         sync_run();
-      else if (!strcmp(it->u, "dlyopen")) {
+      else if (!strcmp(it->u, "enc")) {
+        set_sub_enc(P.subEnc == SUBS_CS_1250 ? SUBS_CS_1251 : P.subEnc == SUBS_CS_1251 ? SUBS_CS_1252 : SUBS_CS_1250);
+        render_tray(0);
+      } else if (!strcmp(it->u, "dlyopen")) {
         dly_open();
         return;
       } else if (!strcmp(it->u, "dly")) {

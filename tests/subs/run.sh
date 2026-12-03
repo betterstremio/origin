@@ -6,6 +6,9 @@ mkdir -p "$OUT"
 "${CC:-cc}" -std=c11 -Wall -Wextra -I"$ROOT/src" -I"$ROOT/third_party/cjson" \
   "$ROOT/tests/subs/lang_test.c" "$ROOT/src/core/subs_lang.c" -o "$OUT/subs_lang_test"
 "$OUT/subs_lang_test"
-"${CC:-cc}" -std=c11 -Wall -Wextra -I"$ROOT/src" \
-  "$ROOT/tests/subs/charset_test.c" "$ROOT/src/core/subs_charset.c" -o "$OUT/subs_charset_test"
+# subtitle loading (subs_load / subs_load_as) with the network stubbed; needs SDL2's headers, like tests/nuvio
+"${CC:-cc}" -std=c11 -Wall -Wextra -I"$ROOT/src" -I"$ROOT/third_party/cjson" $(sdl2-config --cflags) \
+  "$ROOT/tests/subs/charset_test.c" "$ROOT/tests/subs/load_stubs.c" "$ROOT/src/core/subs.c" \
+  "$ROOT/src/core/subs_charset.c" "$ROOT/src/core/subs_lang.c" "$ROOT/third_party/cjson/cJSON.c" \
+  $(sdl2-config --libs) -lz -lm -lpthread -o "$OUT/subs_charset_test"
 "$OUT/subs_charset_test"

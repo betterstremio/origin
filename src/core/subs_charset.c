@@ -51,62 +51,12 @@ unsigned subs_charset_cp(int cs, unsigned char c) {
   return c < 0xa0 ? CP1252[c - 0x80] : c;
 }
 
-/* Not UTF-8: most files in a legacy code page are Windows-1252, so that stays the answer unless the bytes say
-   otherwise. h = bytes >= 0x80, a = ASCII letters. Windows-1251 (Russian, Bulgarian, Ukrainian...): Cyrillic text is
-   nearly all high bytes and Western text is ~10% at most, so h must be more than half of h + a (digits, spaces,
-   punctuation and time codes do not count: Central European text is 10-15% high bytes, Cyrillic 85% or more) and at
-   least 3 in 4 of the high bytes must be in 0xC0-0xFF (the letters), which leaves other kinds of high-byte text alone.
-   Windows-1250 (Polish, Czech, Slovak, Croatian...): its letters share most bytes with 1252 (0xE8 is č here and è
-   there), so one byte alone decides nothing. It needs at least 2 "strong" bytes (Š š Ž ž Ť ť Ź ź Ą ą ł, and
-   0x8D/0x8F/0x9D, which 1252 leaves undefined) and strong plus "medium" bytes (Ś ś Ć ć Č č Ě ě Ň ň Ř ř đ: what 1252
-   reads as Œ œ Æ æ È è Ì ì Ò ò Ø ø ð) must be at least 25% of the high bytes. 0x91-0x97 (curly quotes, dashes) mean the
-   same in 1250 and 1252, so they vote for neither */
-int subs_charset(const unsigned char *b, size_t n) {
+/* Not UTF-8 means Windows-1252 unless the caller says the file is in another code page: telling Windows-1250, 1251 and
+   1252 apart from the bytes guesses wrong on short or accented Western text (a lone "Été" reads as Cyrillic, two "³"
+   as Polish), so the viewer picks the page of a track that needs one. legacy: SUBS_CS_1250 or SUBS_CS_1251; anything
+   else is 1252 */
+int subs_charset(const unsigned char *b, size_t n, int legacy) {
   if (utf8_ok(b, n))
     return SUBS_CS_UTF8;
-  size_t h = 0, a = 0, up = 0, strong = 0, medium = 0;
-  for (size_t i = 0; i < n; i++) {
-    unsigned c = b[i];
-    if (c < 0x80) {
-      a += (c | 0x20) >= 'a' && (c | 0x20) <= 'z';
-      continue;
-    }
-    h++;
-    up += c >= 0xc0;
-    switch (c) {
-    case 0x8a:
-    case 0x8d:
-    case 0x8e:
-    case 0x8f:
-    case 0x9a:
-    case 0x9d:
-    case 0x9e:
-    case 0x9f:
-    case 0xa5:
-    case 0xb3:
-    case 0xb9:
-      strong++;
-      break;
-    case 0x8c:
-    case 0x9c:
-    case 0xc6:
-    case 0xc8:
-    case 0xcc:
-    case 0xd2:
-    case 0xd8:
-    case 0xe6:
-    case 0xe8:
-    case 0xec:
-    case 0xf0:
-    case 0xf2:
-    case 0xf8:
-      medium++;
-      break;
-    }
-  }
-  if (h * 2 > (h + a) && up * 4 >= h * 3)
-    return SUBS_CS_1251;
-  if (strong >= 2 && (strong + medium) * 4 >= h)
-    return SUBS_CS_1250;
-  return SUBS_CS_1252;
+  return legacy == SUBS_CS_1250 || legacy == SUBS_CS_1251 ? legacy : SUBS_CS_1252;
 }
