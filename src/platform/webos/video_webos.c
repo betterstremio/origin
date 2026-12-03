@@ -96,7 +96,9 @@ static struct {
   int ntxt;
   int curAud, curTxt;
   int bindWanted, died;
+  int muteGate, muteOk, silentInFlight, muteTries;
 } S;
+static int silentNext; /* the next load plays only once its volume 0 is confirmed (under mu) */
 static char url[8192];
 static int pauseWanted;
 static struct {
@@ -569,6 +571,7 @@ static bool on_event(LSHandle *h, LSMessage *m, void *ctx) {
 }
 static void start_load(void);
 static void media_command_locked(const char *method);
+static void silent_ask(unsigned ses, const char *mid);
 static int txtPending = -2; /* a subtitle choice made before the pipeline had loaded: sent once it has (-2 none) */
 static bool on_load(LSHandle *h, LSMessage *m, void *ctx) {
   (void)h;
@@ -602,6 +605,12 @@ static bool on_load(LSHandle *h, LSMessage *m, void *ctx) {
   snprintf(b, sizeof b, "{\"mediaId\":\"%s\"}", mid);
   call("subscribe", b, on_event, ctx);
   pthread_mutex_lock(&mu);
+  if (S.muteGate) {
+    S.silentInFlight++;
+    pthread_mutex_unlock(&mu);
+    silent_ask(session, mid); /* play waits for the TV to answer that the volume is 0 (silent_settled) */
+    return true;
+  }
   media_command_locked(S.pausedByUs ? "pause" : "play");
   pthread_mutex_unlock(&mu); /* serialize the first play/pause with a pause arriving during load */
   return true;
@@ -659,6 +668,47 @@ static int failed(const char *p) {
   while (*v == ' ' || *v == ':')
     v++;
   return !strncmp(v, "false", 5);
+}
+static void silent_settled(unsigned ses) {
+  pthread_mutex_lock(&mu);
+  if (ses == session) {
+    if (S.silentInFlight > 0)
+      S.silentInFlight--;
+    if (S.muteGate && !S.muteOk && S.silentInFlight == 0) {
+      S.muteOk = 1;
+      media_command_locked(S.pausedByUs ? "pause" : "play");
+    }
+  }
+  pthread_mutex_unlock(&mu);
+}
+static bool on_silent(LSHandle *h, LSMessage *m, void *ctx) {
+  (void)h;
+  unsigned ses = (unsigned)(uintptr_t)ctx;
+  if (ses != session)
+    return true;
+  const char *p = lsPayload(m);
+  log_payload("volume 0", p);
+  char mid[64] = "";
+  int again = 0;
+  pthread_mutex_lock(&mu);
+  if (failed(p)) {
+    again = ++S.muteTries < 4;
+    snprintf(mid, sizeof mid, "%s", S.mediaId);
+  } else
+    S.muteTries = 0;
+  pthread_mutex_unlock(&mu);
+  if (again && mid[0]) {
+    silent_ask(ses, mid);
+    return true;
+  }
+  silent_settled(ses);
+  return true;
+}
+static void silent_ask(unsigned ses, const char *mid) {
+  char b[160];
+  snprintf(b, sizeof b, "{\"mediaId\":\"%s\",\"volume\":0}", mid);
+  if (!call("setVolume", b, on_silent, (void *)(uintptr_t)ses))
+    silent_settled(ses);
 }
 #define SS_RESPONSE "luna://com.webos.service.tvpower/power/responseScreenSaverRequest"
 #define SS_REGISTER "luna://com.webos.service.tvpower/power/registerScreenSaverRequest"
@@ -851,6 +901,8 @@ static void start_load(void) {
   stop_session();
   txtPending = -2;
   pthread_mutex_lock(&mu);
+  S.muteGate = silentNext;
+  silentNext = 0;
   S.pausedByUs = pauseWanted;
   S.st = pauseWanted ? VID_PAUSED : VID_LOADING;
   S.curTxt = -1;
@@ -921,6 +973,8 @@ void video_load_timed(const char *base, double durSec) {
   start_load();
 }
 static void media_command_locked(const char *method) {
+  if (S.muteGate && !S.muteOk && !strcmp(method, "play"))
+    return;
   char mid[64];
   snprintf(mid, sizeof mid, "%s", S.mediaId);
   if (!mid[0])
@@ -945,6 +999,17 @@ int video_has_media(void) {
   pthread_mutex_unlock(&mu);
   return h;
 }
+void video_silent_start(void) {
+  pthread_mutex_lock(&mu);
+  silentNext = 1;
+  pthread_mutex_unlock(&mu);
+}
+int video_silent_ready(void) {
+  pthread_mutex_lock(&mu);
+  int r = S.silentInFlight == 0 && (!S.muteGate || S.muteOk);
+  pthread_mutex_unlock(&mu);
+  return r;
+}
 void video_set_volume(int pct, int easeMs) {
   char mid[64];
   pthread_mutex_lock(&mu);
@@ -956,6 +1021,13 @@ void video_set_volume(int pct, int easeMs) {
     pct = 0;
   if (pct > 100)
     pct = 100;
+  if (pct == 0 && easeMs <= 0) {
+    pthread_mutex_lock(&mu);
+    S.silentInFlight++;
+    pthread_mutex_unlock(&mu);
+    silent_ask(session, mid);
+    return;
+  }
   char b[200];
   if (easeMs > 0)
     snprintf(b, sizeof b, "{\"mediaId\":\"%s\",\"volume\":%d,\"ease\":{\"duration\":%d,\"type\":\"Linear\"}}", mid, pct,

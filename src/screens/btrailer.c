@@ -74,6 +74,7 @@ static void h_load(const char *url, const char *mime, const char *titleId, void 
   B.checkAt = 0;
   B.loadT = app_now();
   B.skipTo = bgt_clip() ? 0 : bgt_trailer_skip();
+  video_silent_start(); /* never plays before the TV says it is silent (#23) */
   video_buffer_ahead(0); /* a trailer reads ahead the standard way, whatever the last film did (#44) */
   if (bgt_clip() || B.skipTo > 0) {
     double at = bgt_clip() ? bgt_clip_start() : B.skipTo;
@@ -229,7 +230,8 @@ played:
       }
     } else if (!B.live)
       B.steadyAt = 0;
-    if (!B.live && B.steadyAt && now - B.steadyAt > (bgt_fast() ? 0.25 : 0.5)) {
+    if (!B.live && B.steadyAt && now - B.steadyAt > (bgt_fast() ? 0.25 : 0.5) &&
+        video_silent_ready()) { /* (the ramp starts from a silence the TV has confirmed) */
       B.steadyAt = 0; /* (a clip fades in over its first 0.35 s, which covers the frames the TV is late with) */
       if (!video_partial_plane()) {
         fprintf(stderr, "[btr] this TV places the plane full-screen only: no trailer in a card\n");
@@ -243,7 +245,6 @@ played:
           fprintf(stderr, "[btr] showing %dx%d\n", video_width(), video_height());
           B.endFade = 0;
           B.pauseAt = 0;
-          video_set_volume(0, 0); /* the ramp starts from silence, whatever the TV did with the earlier ones (#23) */
           if (!bgt_clip())
             video_set_volume(atoi(store_get("bgTrailerVol", "70")),
                              1800); /* the sound comes up softly to the chosen level */

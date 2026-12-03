@@ -534,6 +534,10 @@ const char *video_error(void) {
 int video_live(void) {
   return S.live;
 }
+void video_silent_start(void) {}
+int video_silent_ready(void) {
+  return 1;
+}
 int video_has_media(void) {
   return S.active && (S.started || S.pendingStarts > 0);
 }

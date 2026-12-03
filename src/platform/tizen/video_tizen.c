@@ -310,6 +310,8 @@ double video_buffered_end(void) { if (pl && prepared && durSec > 0) { pthread_mu
 VidState video_state(void) { return st; }
 const char *video_error(void) { return err; }
 int video_live(void) { return liveShown; }
+void video_silent_start(void) {}
+int video_silent_ready(void) { return 1; }
 int video_has_media(void) { return pl != NULL && prepared; }
 int video_set_rate(float rate) { (void)rate; return 0; }
 int video_rate_supported(void) { return 0; }
