@@ -302,7 +302,8 @@ struct MkvSession {
   NetRange *net;
   double backoffUntil, backoffMs;
   int fails;
-  int haveFirst, firstSt; /* the file's first read: its HTTP status (0 no answer) and the file's size (-1 unknown) */
+  int haveFirst, firstDone;
+  int firstSt; /* the file's first read (the latest try until one answers 2xx): its HTTP status (0 no answer) */
   long long firstTotal;
   int hdrLen[13], hdrLenBest;
   double sent[16];
@@ -351,8 +352,7 @@ static int range_full(MkvSession *s, long long start, long len, unsigned char **
     long long t;
     int st;
     err = net_range_get(s->net, s->url, start + have, len - have, &b, &g, &t, &st, TIMEOUT_MS);
-    if (!s->haveFirst)
-      note_first(s, t, st); /* (only this thread writes it: no lock to ask) */
+    note_first(s, t, st);
     if (t > 0)
       tot = t;
     if (g > 0) {
@@ -1394,9 +1394,13 @@ static void unlock(MkvSession *s) {
 }
 static void note_first(MkvSession *s, long long total, int status) {
   lock(s);
-  s->haveFirst = 1;
-  s->firstSt = status;
-  s->firstTotal = total;
+  if (!s->firstDone) {
+    s->firstSt = status;
+    if (total > 0 || !s->haveFirst)
+      s->firstTotal = total;
+    s->haveFirst = 1;
+    s->firstDone = status >= 200 && status < 300;
+  }
   unlock(s);
 }
 static double now_pos(MkvSession *s) {

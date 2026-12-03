@@ -392,7 +392,7 @@ static struct {
   double ssAt, ssCheckAt, lastAct;
   double size;
   char sizeTxt[24];
-  unsigned sizeTok;
+  unsigned sizeTok, sizeReq;
   int httpSt, sizeAns, canNext;
   double errAt;
   int lastVw, lastVh;
@@ -5310,8 +5310,9 @@ static void set_size(double b) {
 }
 static void on_size(int st, const unsigned char *body, size_t len, void *ud) {
   (void)len;
-  if (!P.open || (unsigned)(uintptr_t)ud != P.sizeTok)
+  if (!P.open || (unsigned)(uintptr_t)ud != P.sizeTok || st < 0)
     return;
+  P.sizeReq = 0;
   P.sizeAns = 1;
   P.httpSt = st;
   if (st >= 400)
@@ -5332,21 +5333,38 @@ static void size_from_reader(void) {
   if (!P.size && mkv && mkv_first_read(mkv, &sz, &st) && sz > 0)
     set_size((double)sz);
 }
+static int status_from_reader(void) {
+  long long sz;
+  int st;
+  if (!mkv || !mkv_first_read(mkv, &sz, &st))
+    return 0;
+  P.sizeAns = 1;
+  P.httpSt = st;
+  if (st >= 400)
+    fprintf(stderr, "[player] the stream's server answers %d\n", st);
+  return 1;
+}
 static void ask_status(void) {
-  if (P.sizeTok || P.isHls || P.isTrailer || strncmp(P.url, "http", 4))
+  if (P.sizeTok || P.isHls || P.isTrailer || P.isP2p || strncmp(P.url, "http", 4))
     return;
   static unsigned szTok;
   P.sizeTok = ++szTok; /* (what fail_reason() reads as "an http stream whose answer was asked for") */
-  long long sz;
-  int st;
-  if (mkv && mkv_first_read(mkv, &sz, &st)) {
-    P.sizeAns = 1;
-    P.httpSt = st;
-    if (st >= 400)
-      fprintf(stderr, "[player] the stream's server answers %d\n", st);
+  if (!status_from_reader())
+    P.sizeReq = net_size(P.url, on_size, (void *)(uintptr_t)P.sizeTok);
+}
+static void status_wait(void) {
+  if (!P.sizeTok || P.sizeAns)
     return;
+  if (status_from_reader()) {
+    if (P.sizeReq)
+      net_cancel(P.sizeReq);
+    P.sizeReq = 0;
+  } else if (now_() - P.errAt > 4) {
+    if (P.sizeReq)
+      net_cancel(P.sizeReq);
+    P.sizeReq = 0;
+    P.sizeTok = 0;
   }
-  net_size(P.url, on_size, (void *)(uintptr_t)P.sizeTok);
 }
 /* Wait briefly for a likely unsupported soundtrack, so its first load can use the file's chosen track. */
 static int dts_defer_wanted(void) {
@@ -6691,8 +6709,9 @@ void player_tick(float dt) {
       if (!P.errAt) {
         P.errAt = now_();
         ask_status();
-      }
-      if (!P.sizeTok || P.sizeAns || now_() - P.errAt > 4)
+      } else
+        status_wait();
+      if (!P.sizeTok || P.sizeAns)
         fail(fail_reason());
     }
   } /* the first URL failed: the same file the other way; the reason waits for the server's answer (4 s at most) */
