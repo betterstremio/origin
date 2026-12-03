@@ -82,6 +82,7 @@ typedef struct {
   unsigned char *cpSt;
   int ncp;
   unsigned cpGen, cpLg;
+  int cpCrop; /* poster_cards_crop() when the cards were made: they are made again when the setting moves */
   int pf[3][2];
   unsigned char pfWait[3];
   double pfAt[3]; /* when each range is asked again (an ask nobody repeats for 1.5 s is dropped by the loader) */
@@ -273,6 +274,18 @@ static float cine_open_after(void) {
   return v;
 }
 #define CARD_OPEN_W 800.0f /* 16:9 at a poster's height */
+/* Settings > Appearance > Poster cards: "wide" cuts a poster card from the title's wide picture (the look
+   since 2.1.10); anything else, and the default, draws the addon's own poster and cuts the wide picture only for a
+   title without one. Read again only when a setting changes. The one place that decides the default. */
+static int poster_cards_crop(void) {
+  static unsigned ser = ~0u;
+  static int v;
+  if (store_serial() != ser) {
+    ser = store_serial();
+    v = !strcmp(store_get("posterCards", "original"), "wide");
+  }
+  return v;
+}
 #define WIDE_SM_W 320
 #define WIDE_SM_H 180
 static int row_n(const Row *r) {
@@ -3032,10 +3045,11 @@ static const char *card_art(Row *r, const Item *it, int near, char *buf, size_t 
 }
 /* the cards' resolved pictures and words start again when the items, the lookups or the language change */
 static void prep_check(Row *r) {
-  if (r->cp && r->ncp == r->items.n && r->cpGen == tmdb_generation() && r->cpLg == i18n_gen())
+  int pc = poster_cards_crop();
+  if (r->cp && r->ncp == r->items.n && r->cpGen == tmdb_generation() && r->cpLg == i18n_gen() && r->cpCrop == pc)
     return;
-  if (r->cp && r->ncp < r->items.n && r->cpGen == tmdb_generation() &&
-      r->cpLg == i18n_gen()) { /* a page came: the cards made so far stay */
+  if (r->cp && r->ncp < r->items.n && r->cpGen == tmdb_generation() && r->cpLg == i18n_gen() &&
+      r->cpCrop == pc) { /* a page came: the cards made so far stay */
     CardPrep *cp = realloc(r->cp, (size_t)r->items.n * sizeof *cp);
     unsigned char *st = cp ? realloc(r->cpSt, (size_t)r->items.n) : NULL;
     if (cp)
@@ -3060,6 +3074,22 @@ static void prep_check(Row *r) {
   r->ncp = r->items.n;
   r->cpGen = tmdb_generation();
   r->cpLg = i18n_gen();
+  r->cpCrop = pc;
+}
+static int card_cuttable(const Row *r, const Item *it) {
+  return !r->wide && !r->ntiles && !r->poster && strncmp(it->id, "anilist:", 8);
+}
+/* the card shows its wide picture cut at the subject (pre: the small picture's crop first, fetched ahead; art: the
+   sharp one when the queue is idle); 0 when the title has no wide picture */
+static int card_cut(CardPrep *cp, const Item *it) {
+  char bu[512];
+  if (!sb_bg_card(it, bu, sizeof bu)[0])
+    return 0;
+  snprintf(cp->art, sizeof cp->art, "%s", bu);
+  if (!sb_bg_small(it, cp->pre, sizeof cp->pre)[0])
+    snprintf(cp->pre, sizeof cp->pre, "%s", bu);
+  cp->crop = 1;
+  return 1;
 }
 /* card i's prepared look (made the first time, again only when its translated poster comes); *changed: made now */
 static const CardPrep *row_prep(Row *r, int i, int near, int *hold, int *changed) {
@@ -3069,23 +3099,24 @@ static const CardPrep *row_prep(Row *r, int i, int near, int *hold, int *changed
   if (!r->cp || i < 0 || i >= r->ncp)
     return NULL;
   CardPrep *cp = &r->cp[i];
-  if (r->cpSt[i] == 1)
+  if (r->cpSt[i] == 1) {
+    if (!cp->crop && cp->art[0] && card_cuttable(r, &r->items.items[i]) &&
+        img_shaped_failed(cp->art, (int)card_w(r), (int)card_h(r), CARD_R, 0) && card_cut(cp, &r->items.items[i]) &&
+        changed)
+      *changed = 1; /* the poster did not load: the title's wide picture takes its place */
     return cp;
+  }
   char lb[512];
   int fin;
   const char *art = card_art(r, &r->items.items[i], near, lb, sizeof lb, hold, &fin);
   if (!r->cpSt[i] || art) {
     card_prep(cp, &r->items.items[i], r->wide, art);
-    char bu[512]; /* as Netflix's: a poster card is its wide picture cut at the subject (opening uncovers the rest) */
+    /* the addon's (or the translated) poster is drawn as it is; the wide picture cut at the subject, as Netflix's
+       (opening uncovers the rest), is for a title without one or when Settings asks for it. The poster made up from the
+       title's id (card_prep) is the last resort, after the wide picture */
     /* (an AniList cover is a portrait: it is not cut, and its thin banner is not a picture to cut) */
-    if (!r->wide && !r->ntiles && !r->poster && strncmp(r->items.items[i].id, "anilist:", 8) &&
-        sb_bg_card(&r->items.items[i], bu, sizeof bu)[0]) {
-      snprintf(cp->art, sizeof cp->art, "%s", bu);
-      if (!sb_bg_small(&r->items.items[i], cp->pre, sizeof cp->pre)[0])
-        snprintf(cp->pre, sizeof cp->pre, "%s", bu);
-      cp->crop =
-          1; /* (pre: the small picture's crop first, fetched ahead; art: the sharp one when the queue is idle) */
-    }
+    if (card_cuttable(r, &r->items.items[i]) && (poster_cards_crop() || !(art || r->items.items[i].poster[0])))
+      card_cut(cp, &r->items.items[i]);
     if (changed)
       *changed = 1;
   }
@@ -3197,9 +3228,13 @@ static void row_ahead(Row *r, int cw, int ch) {
       continue;
     int hold;
     const CardPrep *cp = row_prep(r, i, 1, &hold, NULL);
-    if (cp && !cp->crop && (r->poster || !strncmp(r->items.items[i].id, "anilist:", 8))) {
-      /* a portrait cover: only the open box's picture is asked ahead */
+    if (cp && !cp->crop && !r->wide) {
+      /* a poster drawn as it is (an addon's or AniList's cover, or any poster unless Settings asks for the cut): the
+         open box's picture is asked ahead (the posters of the cards around are row_prefetch's, in no one's way); a
+         neighbour's only while the picture memory is not small and has room, the focused card's always */
       char bu[512];
+      if (d && (img_budget_mb() < 80 || !img_has_room()))
+        continue;
       if (sb_bg_card(&r->items.items[i], bu, sizeof bu)[0])
         img_ahead_shaped(bu, (int)CARD_OPEN_W, ch, CARD_R, 1);
       continue;
@@ -3583,6 +3618,10 @@ static void card_wide(Board *b, const Row *r, const Item *it, const CardPrep *cp
   }
   if (bt)
     gfx_image(bt, wx, cy, (float)fw, ch, 0, WHITE_A(255), 0, 0, 1, 1);
+  if (!crop && !r->wide && cp && cp->art[0] && ek < 0.999f && !ph_hold() &&
+      img_shaped_loaded(cp->art, (int)cw, (int)ch, CARD_R, 0)) /* the poster the card showed fades out as it opens */
+    gfx_image(img_get_shaped(cp->art, (int)cw, (int)ch, CARD_R, 0), rtl ? ox + ow - cw : ox, cy, cw, ch, 0,
+              WHITE_A((int)(255 * (1 - ek))), 0, 0, 1, 1);
   gfx_clip_pop();
   if (fc >= 0)
     crop_logo(it, cp, wx + left, cy, cw, ch, clampf(1 - 3 * ek, 0, 1));

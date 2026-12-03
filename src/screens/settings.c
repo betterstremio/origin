@@ -98,11 +98,12 @@ typedef struct {
 static const Opt OO[] = { { "true", "On" }, { "false", "Off" } };
 /* a desktop (#44): how far the player reads ahead, and the interface's size */
 static const Opt BUFA[] = { { "0", "Standard" }, { "300", "Up to 5 minutes" }, { "600", "Up to 10 minutes" } };
+static const Opt POSC[] = { { "original", "Original posters" }, { "wide", "Cropped wide picture" } };
 static const Opt UISC[] = { { "100", "100%" }, { "90", "90%" }, { "80", "80%" }, { "70", "70%" } };
 #if SB_WINDOWED
-#define NLOOK 5
+#define NLOOK 6
 #else
-#define NLOOK 4
+#define NLOOK 5
 #endif
 static const Opt SVOL[] = { { "10", "10%" }, { "20", "20%" }, { "30", "30%" }, { "40", "40%" }, { "50", "50%" },
                             { "60", "60%" }, { "70", "70%" }, { "80", "80%" }, { "90", "90%" }, { "100", "100%" } };
@@ -226,7 +227,7 @@ static const Opt ACCENT_OPTS[] = { { "logo", "From the logo" },
 #define NCAT 11
 #define MAXROWS 48
 static Setting recsS[12 + RECS_MAX_LANGS];
-static Setting playBase[10], playS[10], subsS[9], audS[7], lookS[5], langS[2], keyS[5], addonS[40], acctS[1], supS[7],
+static Setting playBase[10], playS[10], subsS[9], audS[7], lookS[6], langS[2], keyS[5], addonS[40], acctS[1], supS[7],
     profS[4];
 static Opt subProviderOpts[ADDONS_MAX + 1];
 static char subProviderKeys[ADDONS_MAX][SUBS_PROVIDER_KEY_SIZE], subProviderNames[ADDONS_MAX][96];
@@ -764,11 +765,14 @@ static void build(void) {
   set_s(&audS[naud++], "uiSoundVol", "Interface sound level",
         SB_PRECISE_POINTER_NAV ? "Relative to system volume" : "Of the TV\xe2\x80\x99s volume", SVOL, 10, "30");
   set_s(&lookS[0], "accent", "Accent colour", "Dynamic: the colours of the title you open", ACCENT_OPTS, 20, "logo");
-  set_s(&lookS[4], "uiScale", "Interface size", "Smaller fits more on the screen", UISC, 4, "100");
-  set_s(&lookS[1], "catalogueTab", "Catalogue tab",
+  set_s(&lookS[5], "uiScale", "Interface size", "Smaller fits more on the screen", UISC, 4, "100");
+  set_s(&lookS[1], "posterCards", "Poster cards",
+        "The posters your addons give, or each title\xe2\x80\x99s wide picture cut to fit the card", POSC, 2,
+        "original");
+  set_s(&lookS[2], "catalogueTab", "Catalogue tab",
         "Collections and your addons\xe2\x80\x99 catalogues in their own tab", OO, 2, "true");
-  set_s(&lookS[2], "animeTab", "Anime tab", "Anime in its own tab. Uses Anime Kitsu on this device.", OO, 2, "false");
-  set_s(&lookS[3], "ssDelay", "Screensaver", "After a while without a key, the titles of the moment fill the screen",
+  set_s(&lookS[3], "animeTab", "Anime tab", "Anime in its own tab. Uses Anime Kitsu on this device.", OO, 2, "false");
+  set_s(&lookS[4], "ssDelay", "Screensaver", "After a while without a key, the titles of the moment fill the screen",
         SS_OPTS, 5, "5");
   /* language names are shown in their own language, never translated */
   set_s(&langS[0], "uiLang", "Language", "The app restarts in the new language", NULL, 0, "auto");
