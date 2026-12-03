@@ -12,6 +12,7 @@
 #include <strings.h>
 #include <math.h>
 #include <stdint.h>
+#include <limits.h>
 #ifndef SB_BEST_PURE
 #include "core/app.h"
 #include "core/audiolang.h"
@@ -846,6 +847,23 @@ int best_rate(const Stream *s, const TvCaps *c, double mbps, double durMin, Best
    carries without buffering: a file's average bitrate (its size over the running time) plus 30% headroom must
    fit the speed measured when the setting was switched on. The first resolution with such a stream wins (its
    best one); when nothing fits anywhere, the lightest stream at the TV's resolution. */
+/* A fitting stream always wins. Then prefer the highest resolution, working audio, and the original score.
+   When none fits, the lightest stream in the highest resolution with working audio wins. Keep addon order on ties. */
+static int better_rate(const BestRate *candidate, const BestRate *best) {
+  if (!best->s)
+    return 1;
+  int fits = candidate->need * 1.3 <= candidate->cap;
+  int bestFits = best->need * 1.3 <= best->cap;
+  if (fits != bestFits)
+    return fits;
+  if (candidate->res != best->res)
+    return candidate->res > best->res;
+  if (candidate->mute != best->mute)
+    return candidate->mute < best->mute;
+  if (!fits && candidate->need != best->need)
+    return candidate->need < best->need;
+  return candidate->sc > best->sc;
+}
 const Stream *best_pick(const Stream *const *list, int n, double durMin, const TvCaps *c, double mbps, BestRate *out) {
   if (!c) {
     c = best_caps();
@@ -856,49 +874,14 @@ const Stream *best_pick(const Stream *const *list, int n, double durMin, const T
     mbps = best_net_mbps();
   if (durMin <= 0)
     durMin = 100;
-  int mx = c->maxRes ? c->maxRes : 1080;
-  BestRate *rs = n > 0 ? malloc(n * sizeof *rs) : NULL;
-  int *tk = n > 0 ? malloc(n * sizeof *tk) : NULL, m = 0;
-  for (int i = 0; i < n; i++) {
-    int res = 0;
-    if (!list[i] || !list[i]->url[0] || !rate(list[i], c, mbps, durMin, &rs[m], &res))
-      continue;
-    tk[m++] = res == mx ? 0 : 1 + (mx - res);
-  }
-  const BestRate *best = NULL;
-  /* tiers in order; inside one, the first best score (the web's stable sort) */
-  for (int done = 0, cur = -1; !best && !done;) {
-    int next = -1;
-    for (int i = 0; i < m; i++)
-      if (tk[i] > cur && (next < 0 || tk[i] < next))
-        next = tk[i];
-    if (next < 0) {
-      done = 1;
-      break;
-    }
-    cur = next;
-    for (int i = 0; i < m; i++)
-      if (tk[i] == cur && rs[i].need * 1.3 <= rs[i].cap &&
-          (!best || rs[i].mute < best->mute || (rs[i].mute == best->mute && rs[i].sc > best->sc)))
-        best = &rs[i];
-  }
-  if (!best && m) {
-    int top = tk[0];
-    for (int i = 1; i < m; i++)
-      if (tk[i] < top)
-        top = tk[i];
-    for (int i = 0; i < m; i++)
-      if (tk[i] == top && (!best || rs[i].mute < best->mute ||
-                           (rs[i].mute == best->mute &&
-                            (rs[i].need < best->need || (rs[i].need == best->need && rs[i].sc > best->sc)))))
-        best = &rs[i];
-  }
-  const Stream *s = best ? best->s : NULL;
-  if (best && out)
-    *out = *best;
-  free(rs);
-  free(tk);
-  return s;
+  BestRate best = {0}, candidate;
+  for (int i = 0; i < n; i++)
+    if (list[i] && list[i]->url[0] && rate(list[i], c, mbps, durMin, &candidate, NULL) &&
+        better_rate(&candidate, &best))
+      best = candidate;
+  if (best.s && out)
+    *out = best;
+  return best.s;
 }
 const Stream *best_pick_l(const Stream *const *list, int n, double durMin, const TvCaps *c, double mbps,
                           BestRate *out, const BestLangs *langs) {
@@ -1434,6 +1417,10 @@ static struct {
   BestLangs langs; /* the languages of this choice, fixed when it starts */
   Stream *all;
   int n, cap;
+  int graceScanned, ranked, winner, skipRevision;
+  TvCaps rankCaps;
+  double rankMbps;
+  BestRate rank;
   BestStatusCb status;
   BestDoneCb cb;
   void *ud;
@@ -1465,24 +1452,52 @@ static void decide(int force) {
   if (!F.on || F.fin)
     return;
   double now = app_now(), el = now - F.t0;
-  int early = !F.done && !force && el < 12; /* not yet time to choose: only an ideal pick may end the wait */
-  if (early && F.hasUse && (!capsTrusted || !(best_net_mbps() > 0) || now - F.useAt < BEST_EARLY_GRACE))
-    return; /* no early pick yet: not scored again for it (best_tick and speed_landed ask again) */
-  const Stream **l = F.n ? malloc(F.n * sizeof *l) : NULL;
-  int nl = 0;
-  for (int i = 0; i < F.n; i++)
-    if (!was_skipped(&F.all[i]))
-      l[nl++] = &F.all[i]; /* never one that just failed */
-  BestRate r;
-  const Stream *b = best_pick_l(l, nl, F.dur, NULL, -1, &r, &F.langs);
-  free(l);
-  if (early) {
-    if (b && !F.hasUse) {
-      F.hasUse = 1;
-      F.useAt = now;
+  int early = !F.done && !force && el < 12;
+  double mbps = best_net_mbps();
+  const TvCaps *c = best_caps();
+  const BestLangs *saved = curLangs;
+  curLangs = &F.langs;
+  if (early && !F.hasUse) {
+    /* Start grace at the first usable reply, even if the speed measurement is still running. */
+    for (; F.graceScanned < F.n; F.graceScanned++) {
+      const Stream *s = &F.all[F.graceScanned];
+      if (s->url[0] && !was_skipped(s) && rate(s, c ? c : &FALLBACK, mbps, F.dur, NULL, NULL)) {
+        F.hasUse = 1;
+        F.useAt = now;
+        break;
+      }
     }
-    const TvCaps *c = best_caps();
-    if (!b || !capsTrusted || !best_pick_is_ideal(&r, c, best_net_mbps(), &F.langs) || now - F.useAt < BEST_EARLY_GRACE)
+  }
+  if (early && (!F.hasUse || now - F.useAt < BEST_EARLY_GRACE || !capsTrusted || !c || !isfinite(mbps) || mbps <= 0)) {
+    curLangs = saved;
+    return;
+  }
+  if (!c)
+    c = &FALLBACK;
+  if (F.ranked && (F.rankMbps != mbps || memcmp(&F.rankCaps, c, sizeof *c) || F.skipRevision != nSkipped))
+    F.ranked = 0;
+  if (!F.ranked) {
+    F.rankCaps = *c;
+    F.rankMbps = mbps;
+    F.skipRevision = nSkipped;
+    F.winner = -1;
+  }
+  /* Reallocation can move the streams. The index survives and supplies the current pointer. */
+  F.rank.s = F.winner >= 0 ? &F.all[F.winner] : NULL;
+  for (; F.ranked < F.n; F.ranked++) {
+    const Stream *s = &F.all[F.ranked];
+    BestRate candidate;
+    if (s->url[0] && !was_skipped(s) && rate(s, c, mbps, F.dur, &candidate, NULL) &&
+        better_rate(&candidate, &F.rank)) {
+      F.rank = candidate;
+      F.winner = F.ranked;
+    }
+  }
+  curLangs = saved;
+  BestRate r = F.rank;
+  const Stream *b = r.s;
+  if (early) {
+    if (!best_pick_is_ideal(&r, c, mbps, &F.langs))
       return;
     fprintf(stderr, "[best] early pick after %.1f s, %d streams so far\n", el, F.n);
   }
@@ -1504,9 +1519,9 @@ static void decide(int force) {
   if (strlen(info) > 160)
     info[160] = 0;
   fprintf(stderr, "[best] %s | %s\n", r.sum, info);
+  Stream pick = *b;
   if (F.status)
     F.status(r.sum, F.ud);
-  Stream pick = *b;
   r.s = &pick;
   BestDoneCb cb = F.cb;
   void *ud = F.ud;
@@ -1517,12 +1532,21 @@ static void decide(int force) {
 static void on_part(StreamGroup *g, int gi, void *ud) {
   (void)gi;
   if (F.on && !F.fin && (unsigned)(uintptr_t)ud == F.tok) {
-    if (F.n + g->n > F.cap) {
-      F.cap = (F.n + g->n) * 2;
-      F.all = realloc(F.all, F.cap * sizeof *F.all);
+    if (g->n > 0 && g->n <= INT_MAX - F.n) {
+      int need = F.n + g->n;
+      if (need > F.cap) {
+        int cap = need <= INT_MAX / 2 ? need * 2 : need;
+        Stream *all = (size_t)cap <= SIZE_MAX / sizeof *all ? realloc(F.all, (size_t)cap * sizeof *all) : NULL;
+        if (all) {
+          F.all = all;
+          F.cap = cap;
+        }
+      }
+      if (need <= F.cap) {
+        memcpy(F.all + F.n, g->items, (size_t)g->n * sizeof *g->items);
+        F.n = need;
+      }
     }
-    memcpy(F.all + F.n, g->items, g->n * sizeof *g->items);
-    F.n += g->n;
     say();
     decide(0);
   }
@@ -1530,7 +1554,7 @@ static void on_part(StreamGroup *g, int gi, void *ud) {
 }
 static void on_ans(int pending, int count, void *ud) {
   (void)count;
-  if ((unsigned)(uintptr_t)ud != F.tok)
+  if (!F.on || (unsigned)(uintptr_t)ud != F.tok)
     return;
   F.wait = pending;
   say();
@@ -1597,8 +1621,11 @@ void best_tick(void) {
     mail.speedReady = 0;
   }
   pthread_mutex_unlock(&mailMu);
-  if (cr)
+  if (cr) {
     caps_landed(&c, csure, ccfg);
+    if (F.on && F.tGrace)
+      decide(0);
+  }
   if (sr) {
     speed_landed(sok, mb);
     if (sok && F.on && F.tGrace)
