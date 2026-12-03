@@ -4104,7 +4104,10 @@ void tabs_warm_tick(void) {
        in front of you waits on, and Shows and Movies "gave up" behind it. It loads when opened there instead */
     nsteps = form_touch() ? 3 : mem == 0 || mem > 2048 ? 5 : mem > 1200 ? 4 : 3;
 #if defined(__ANDROID__) || SB_WEBOS
-    memKnown = mem > 0 || form_touch() || getenv("SB_MEMMB"); /* (SB_MEMMB=0, set on purpose: every step) */
+    memKnown = mem > 0 || form_touch();
+#ifdef __ANDROID__
+    memKnown = memKnown || getenv("SB_MEMMB"); /* (Android's SB_MEMMB=0, set on purpose: every step) */
+#endif
 #else
     memKnown = 1; /* (0 here is a computer: every step) */
 #endif
