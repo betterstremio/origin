@@ -4095,15 +4095,22 @@ static int board_warm(Board *b) {
    gets 10 s at most */
 void tabs_warm_tick(void) {
   static double t0, next, tabAt;
-  static int step, nsteps;
-  if (!nsteps) {
+  static int step, nsteps, memKnown;
+  static double memAt; /* (a failed RAM read is tried again once a second) */
+  if (!nsteps || (!memKnown && step >= 3 && app_now() - memAt >= 1)) {
+    memAt = app_now();
     int mem = plat_mem_total_mb();
     /* the Catalogue asks every addon catalog at once (up to 60): on a 2 GB TV that filled the request lane the screen
        in front of you waits on, and Shows and Movies "gave up" behind it. It loads when opened there instead */
     nsteps = form_touch() ? 3 : mem == 0 || mem > 2048 ? 5 : mem > 1200 ? 4 : 3;
+#if defined(__ANDROID__) || SB_WEBOS
+    memKnown = mem > 0 || form_touch();
+#else
+    memKnown = 1; /* (0 here is a computer: every step) */
+#endif
   }
-  if (step >= nsteps || !app_splash_done || SCR == SCR_LOGIN || player_open())
-    return;
+  if (step >= nsteps || (!memKnown && step >= 3) || !app_splash_done || SCR == SCR_LOGIN || player_open())
+    return; /* (a TV whose RAM read failed: the first three only, Movies and the Catalogue once a read works) */
   double now = app_now();
   if (!t0) {
     t0 = now + 1.5;
