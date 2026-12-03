@@ -510,6 +510,7 @@ static void *tok(Board *b, int row) {
   return (void *)(uintptr_t)(((uintptr_t)(b - boards) << 28) | ((uintptr_t)(b->gen & 0x3fffff) << 6) | (uintptr_t)row);
 }
 static void col_search(Board *b);
+static void home_ask(Board *b, int anchor);
 static int colPend, colSearched;
 static void on_catalog(ItemList *l, int cached, void *ud) {
   (void)cached;
@@ -553,6 +554,8 @@ static void on_catalog(ItemList *l, int cached, void *ud) {
       b->heroPending = 1;
     }
   }
+  if (b->kind == 0 && b->winRow >= 0)
+    home_ask(b, b->winRow); /* (a row came back empty: the rows past it are asked in its place) */
 }
 static int first_visible_row(Board *b, int from, int dir);
 /* every row of a tile's page came back empty, or none could be made (its addon is not installed, its lists are gone):
@@ -804,6 +807,25 @@ static void kind_ask(Board *b, int ri) {
   else
     sb_catalog_url(r->def.url, r->def.type, n, on_catalog, tok(b, ri));
 }
+/* Home's catalogue rows near the anchor: KIND_ASK rows each way that are asked or on screen. A row that came back empty
+   is hidden and takes no place in the count, so it cannot strand the populated rows behind it */
+static void home_ask(Board *b, int anchor) {
+  if (anchor >= b->n)
+    anchor = b->n - 1;
+  if (anchor < 0)
+    anchor = 0;
+  for (int dir = -1; dir <= 1; dir += 2) {
+    int left = dir > 0 ? KIND_ASK + 1 : KIND_ASK;
+    for (int i = dir > 0 ? anchor : anchor - 1; i >= 0 && i < b->n && left > 0; i += dir) {
+      Row *r = &b->rows[i];
+      if (r->resolved && r->hidden)
+        continue;
+      if (r->hasDef && r->recsIdx < 0)
+        kind_ask(b, i);
+      left--;
+    }
+  }
+}
 static int kindb(const Board *b) {
   return b->kind == 1 && (b->dtype == 1 || b->dtype == 2 || b->dtype == 4);
 }
@@ -843,11 +865,10 @@ static void rows_window(Board *b) {
   }
   if (b->kind != 0)
     return;
+  home_ask(b, anchor); /* (a phone asks Home's catalogue rows all at once) */
   for (int i = 0; i < b->n; i++) {
     Row *r = &b->rows[i];
     int d = abs(i - anchor);
-    if (d <= KIND_ASK && r->hasDef && r->recsIdx < 0)
-      kind_ask(b, i); /* Home's catalogue rows (a phone asks them all at once) */
     if (r->recsIdx < 0)
       continue;
     if (d <= WIN_LOAD)
@@ -1063,6 +1084,12 @@ static void build_catalog_rows(Board *b, int disc, int keep) {
       kind_recs_rows(b, pg);
   }
   int lazyHome = !disc && !form_touch(); /* a TV's Home asks a catalogue row only as the focus nears it (rows_window) */
+  int homeCats = HOME_CATS;
+  if (lazyHome) { /* (rows keep their cards once loaded: a small TV lists fewer, as the Shows and Movies tabs do) */
+    int mem = plat_mem_total_mb();
+    if (mem > 0 && mem <= 1200)
+      homeCats = 20;
+  }
   int nd;
   if (an) {
     ani_rows(b);
@@ -1076,7 +1103,7 @@ static void build_catalog_rows(Board *b, int disc, int keep) {
     for (int i = 0, hide = app_anime_on(); i < nd; i++)
       defs[i].noAnime = hide;
   } else
-    nd = !disc           ? (lazyHome ? sb_home_defs_all(defs, HOME_CATS) : sb_home_defs(defs, 12))
+    nd = !disc           ? (lazyHome ? sb_home_defs_all(defs, homeCats) : sb_home_defs(defs, 12))
          : b->dtype == 3 ? sb_all_defs(defs, CATDEFS)
                          : sb_disc_defs(defs, 12, NULL, 0);
   for (int d = 0; d < nd; d++) {
@@ -1089,7 +1116,7 @@ static void build_catalog_rows(Board *b, int disc, int keep) {
     if (!kb && !phCat && !lazyHome) {
       r->asked = 1;
       sb_catalog(&defs[d], on_catalog, tok(b, ri));
-    } else if (ri < 6 || (lazyHome && ri <= b->rowIdx + KIND_ASK))
+    } else if (!lazyHome && ri < 6)
       kind_ask(b, ri);
   }
   if (keep) {
@@ -1337,7 +1364,7 @@ static void on_meta(cJSON *m, void *ud) {
   Board *b = &boards[(t >> 28) & 7];
   int row = (t >> 0) & 255, col = (t >> 8) & 0xfff;
   unsigned gen = (t >> 20) & 0xff;
-  if (!m || (row != 15 && (b->gen & 0xff) != gen))
+  if (!m || (row != SPOT_ROW && (b->gen & 0xff) != gen))
     return;
   Item *it = item_at(b, row, col);
   if (!it)
@@ -4112,6 +4139,8 @@ static int board_warm(Board *b) {
     b->built = 1;
     b->libVer = lib_version();
     load_catalog_rows(b, b->kind == 1, 0);
+    if (b->kind == 0)
+      rows_window(b);
     if (b->kind == 1)
       feat_fill(b);
     return 0;
