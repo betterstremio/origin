@@ -785,6 +785,7 @@ static int rate(const Stream *s, const TvCaps *c, double mbps, double dur, BestR
   o->mute = mute;
   o->res = r;
   o->weak = weak;
+  o->sized = mb > 0;
   if (resOut)
     *resOut = r;
   /* the summary: "4K  ·  DV HDR10  ·  EAC3 Atmos 5.1  ·  29.3 GB  ·  484 seeds" */
@@ -926,12 +927,17 @@ int best_langs_eq(const BestLangs *a, const BestLangs *b) {
 /* What an early pick has to be (see decide). Each test is the pick's own: the first tier of best_pick (res == the
    panel's), its "fits the line" rule (need * 1.3 <= cap, here with a measured line), its mute / stand-in flags and its
    language tier 0. P2P is left out: a debrid stream scores +40 where a swarm reaches +10, so a slow debrid addon would
-   probably have a better one. Subtitles are not asked for: they only nudge the score (+12) of a stream whose audio is
-   not the wanted one */
+   probably have a better one. So are YouTube entries (not an http(s) address), debrid files still being prepared, and
+   a stream whose size is not named (its need is only a guess from the resolution). Subtitles are not asked for: they
+   only nudge the score (+12) of a stream whose audio is not the wanted one */
 int best_pick_is_ideal(const BestRate *r, const TvCaps *c, double mbps, const BestLangs *langs) {
-  if (!r || !r->s || !c || mbps <= 0)
+  if (!r || !r->s || !c || !isfinite(mbps) || mbps <= 0)
     return 0;
   if (r->res != (c->maxRes ? c->maxRes : 1080) || r->s->p2p)
+    return 0;
+  if (strncmp(r->s->url, "http://", 7) && strncmp(r->s->url, "https://", 8))
+    return 0;
+  if (r->s->cache == STREAM_CACHE_PENDING || !r->sized)
     return 0;
   if (r->mute || r->weak || r->need * 1.3 > r->cap)
     return 0;
@@ -1460,6 +1466,8 @@ static void decide(int force) {
     return;
   double now = app_now(), el = now - F.t0;
   int early = !F.done && !force && el < 12; /* not yet time to choose: only an ideal pick may end the wait */
+  if (early && F.hasUse && (!capsTrusted || !(best_net_mbps() > 0) || now - F.useAt < BEST_EARLY_GRACE))
+    return; /* no early pick yet: not scored again for it (best_tick and speed_landed ask again) */
   const Stream **l = F.n ? malloc(F.n * sizeof *l) : NULL;
   int nl = 0;
   for (int i = 0; i < F.n; i++)
@@ -1591,8 +1599,11 @@ void best_tick(void) {
   pthread_mutex_unlock(&mailMu);
   if (cr)
     caps_landed(&c, csure, ccfg);
-  if (sr)
+  if (sr) {
     speed_landed(sok, mb);
+    if (sok && F.on && F.tGrace)
+      decide(0); /* the line was measured after the grace ended: an ideal pick already in goes now */
+  }
   if (F.on) {
     double el = app_now() - F.t0;
     if (!F.said3 && el >= 3) {

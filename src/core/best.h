@@ -49,10 +49,11 @@ int best_on(void); /* the setting */
 typedef struct {
   const Stream *s;
   double sc, need, cap;
-  int mute, res, weak;
+  int mute, res, weak, sized;
   char sum[192];
 } BestRate; /* mute: its text names only DTS / TrueHD and this TV can't decode it; res: the resolution read from its
-               text (0 none); weak: it plays, but on a stand-in (the sound is another track, or AV1 the TV lacks) */
+               text (0 none); weak: it plays, but on a stand-in (the sound is another track, or AV1 the TV lacks);
+               sized: its text names a size, so need is its bitrate and not a guess from the resolution */
 /* 0 = the stream is left out (a cam, an uncached debrid file, a thin swarm, above the panel) */
 int best_rate(const Stream *s, const TvCaps *c, double mbps, double durMin, BestRate *out);
 StreamCache best_stream_cache_label(const char *name, const char *description);
@@ -66,16 +67,17 @@ const Stream *best_pick(const Stream *const *list, int n, double durMin, const T
 typedef struct {
   char pri[4], fb[4], subs[4];
 } BestLangs;
-const Stream *best_pick_l(const Stream *const *list, int n, double durMin, const TvCaps *c, double mbps,
-                          BestRate *out, const BestLangs *langs);
+const Stream *best_pick_l(const Stream *const *list, int n, double durMin, const TvCaps *c, double mbps, BestRate *out,
+                          const BestLangs *langs);
 /* how a stream's text fits the languages: 0 names pri, 1 names fb, 2 names none (or English, or "multi"), 3 names only
    others. 2 when langs is NULL or has no pri. For ordering each addon's streams */
 int best_lang_tier(const Stream *s, const BestLangs *langs);
 int best_langs_eq(const BestLangs *a, const BestLangs *b);
 /* 1 when a pick (r from best_pick_l) is as good as this TV and line allow, so waiting for more addons can only find
    a marginally better one: the panel's own resolution, a direct (debrid / http) stream, the line measured (mbps > 0)
-   and carrying it with best_pick's 30% headroom, a sound that plays here, no AV1 stand-in, and the first wanted audio
-   language named (when one is set). Anything doubtful says 0: the wait goes on as before */
+   and carrying it with best_pick's 30% headroom by a size the stream names, an http(s) address (no YouTube entry), not
+   a debrid file still being prepared, a sound that plays here, no AV1 stand-in, and the first wanted audio language
+   named (when one is set). Anything doubtful says 0: the wait goes on as before */
 int best_pick_is_ideal(const BestRate *r, const TvCaps *c, double mbps, const BestLangs *langs);
 int best_lang_known(const char *code); /* a 3-letter code the stream text is read for ("tam" 1, "xyz" 0) */
 /* the running time used for bitrates: the title's own, else 45 min an episode, 110 a film */

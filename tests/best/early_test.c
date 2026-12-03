@@ -2,6 +2,7 @@
    resolution, a direct stream, the measured line carrying it, a sound that plays, the wanted audio language named.
    tests/best/early.sh builds and runs it. */
 #include "core/best.h"
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -66,6 +67,27 @@ int main(void) {
   check("DTS with another track named: a stand-in", &a, 1, &hd, 200, &none, 0);
   a = mk("Movie 2024 1080p WEB-DL AV1 EAC3 3 GB", 0);
   check("AV1 on a TV without it", &a, 1, &hd, 200, &none, 0);
+  a = mk("Movie 2024 1080p WEB-DL EAC3", 0);
+  check("no size named: its need is a guess from the resolution", &a, 1, &hd, 200, &none, 0);
+  a = mk("Movie 2024 1080p WEB-DL EAC3 6 GB", 0);
+  snprintf(a.url, sizeof a.url, "ytid:abc123");
+  check("a YouTube entry", &a, 1, &hd, 200, &none, 0);
+  a = mk("Movie 2024 1080p WEB-DL EAC3 6 GB", 0);
+  a.cache = STREAM_CACHE_PENDING;
+  check("a debrid file still being prepared", &a, 1, &hd, 200, &none, 0);
+  a = mk("Movie 2024 1080p WEB-DL EAC3 6 GB", 0);
+  a.cache = STREAM_CACHE_READY;
+  check("a cached debrid file", &a, 1, &hd, 200, &none, 1);
+  {
+    const Stream *l[1] = { &a };
+    BestRate r;
+    best_pick_l(l, 1, 120, &hd, 200, &r, &none);
+    if (best_pick_is_ideal(&r, &hd, NAN, &none) || best_pick_is_ideal(&r, &hd, INFINITY, &none) ||
+        best_pick_is_ideal(&r, &hd, -1, &none) || !best_pick_is_ideal(&r, &hd, 200, &none)) {
+      printf("FAIL measured line must be finite and positive\n");
+      fails++;
+    }
+  }
   /* the audio language */
   a = mk("Movie 2024 1080p WEB-DL EAC3 6 GB", 0);
   check("wanted language not named", &a, 1, &hd, 200, &spa, 0);
