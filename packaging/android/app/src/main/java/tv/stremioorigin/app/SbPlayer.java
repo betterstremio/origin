@@ -69,10 +69,14 @@ public final class SbPlayer {
     // Log.i would only reach logcat; the log a user shares is what the process writes to stderr, so the lines wait here
     // (guarded by SbPlayer.class, at most 100) until video_pump on the C side asks for them (flag 8 of poll) and writes them.
     static final StringBuilder xq = new StringBuilder(); static int xqLines;
-    static int seekSeq; static long seekFrom, seekAt; static int seekFrames; static boolean watching;   // on the main thread: the seek being watched, where it was aimed, when, the frame count then
+    static int seekSeq; static long seekTargetMs, seekAt; static int seekFrames; static boolean watching;   // on the main thread: the seek being watched, where it was aimed, when, the frame count then
     static final java.util.concurrent.atomic.AtomicInteger frames = new java.util.concurrent.atomic.AtomicInteger();   // video frames handed to the screen (counted on the playback thread)
     static boolean afterSeek() { return watching && android.os.SystemClock.uptimeMillis() - seekAt < 15000; }
-    static void endSeek() { seekSeq++; watching = false; }   // (a new video or none: the probes of the last seek see another seq and stop)   // (loading flips every few seconds in steady play: only the 15 s after a seek are of use)
+    static final Object seekProbeToken = new Object();
+    static void endSeek() {
+        watching = false;
+        ui.removeCallbacksAndMessages(seekProbeToken);
+    }
     static void xlog(String s) {
         synchronized (SbPlayer.class) {
             if (xqLines >= 100) { int k = xq.indexOf("\n"); if (k >= 0) { xq.delete(0, k + 1); xqLines--; } }
@@ -92,10 +96,10 @@ public final class SbPlayer {
     }
     // 1.5 s and 5 s after a seek: how far the position is from the target and how many frames reached the screen (a frozen picture is one with none)
     static void seekCheck(int seq, long after) {
-        ui.postDelayed(() -> {
-            if (player == null || seq != seekSeq) return;
-            xlog("seek#" + seq + " +" + (after / 1000.0) + "s targetOffsetMs=" + (player.getCurrentPosition() - seekFrom) + " frames=" + (frames.get() - seekFrames) + " " + where(player));
-        }, after);
+        ui.postAtTime(() -> {
+            if (player == null || !afterSeek() || seq != seekSeq) return;
+            xlog("seek#" + seq + " +" + (after / 1000.0) + "s targetOffsetMs=" + (player.getCurrentPosition() - seekTargetMs) + " frames=" + (frames.get() - seekFrames) + " " + where(player));
+        }, seekProbeToken, seekAt + after);
     }
 
     static void attach(Context c, ViewGroup b) {
@@ -203,8 +207,9 @@ public final class SbPlayer {
     public static void play() { ui.post(() -> { if (player != null) player.play(); }); }
     public static void pause() { ui.post(() -> { if (player != null) player.pause(); }); }
     public static void seek(double sec) { ui.post(() -> { if (player != null) {
-        int seq = ++seekSeq; seekFrom = (long) (sec * 1000); seekAt = android.os.SystemClock.uptimeMillis(); seekFrames = frames.get(); watching = true;
-        xlog("seek#" + seq + " to " + sec(seekFrom) + " from " + where(player)); seekCheck(seq, 1500); seekCheck(seq, 5000);
+        endSeek();
+        int seq = ++seekSeq; seekTargetMs = (long) (sec * 1000); seekAt = android.os.SystemClock.uptimeMillis(); seekFrames = frames.get(); watching = true;
+        xlog("seek#" + seq + " to " + sec(seekTargetMs) + " from " + where(player)); seekCheck(seq, 1500); seekCheck(seq, 5000);
         seeking = true; player.seekTo((long) (sec * 1000)); refresh(); } }); }
     public static void setVolume(int pct, int easeMs) {
         ui.post(() -> {
