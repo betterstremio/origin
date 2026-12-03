@@ -280,7 +280,9 @@ static void sleep_ms(int ms) {
    window and leaves it open, so a paused frame stood still on an OLED. Told "paused", it covers the whole screen.
    What is sent is always the state as it is now (S.pausedByUs), and acbMu keeps the sends in order, so the last one
    the TV gets is the latest. Before the bind there is nothing to tell: the bind ends with this same call and reads
-   the flag then, so a pause or play asked while it runs is not lost. A session that has ended is ignored.
+   the flag then, so a pause or play asked while it runs is not lost. A session that has ended is ignored: the
+   session is only ever changed with acbMu held (stop_session), so an update either goes out before the film is
+   unloaded or sees the new session and is dropped.
    Returns what acbState returned, or -1 when nothing was sent */
 static pthread_mutex_t acbMu = PTHREAD_MUTEX_INITIALIZER;
 static unsigned acbBound; /* the session whose film is bound (under acbMu); a new session makes it stale */
@@ -301,6 +303,44 @@ static int acb_tell_state(unsigned sess, int binding) {
   }
   pthread_mutex_unlock(&acbMu);
   return r;
+}
+/* pause and play only queue the update: the ACB call (answered over the bus) runs on its own thread, so a slow TV
+   never holds the remote. One slot, so a burst of presses is told once, as the state is when the thread gets to it */
+static pthread_mutex_t qMu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t qCv = PTHREAD_COND_INITIALIZER;
+static int qStarted, qPending;
+static unsigned qSess;
+static void *acb_state_thread(void *u) {
+  (void)u;
+  for (;;) {
+    unsigned sess;
+    pthread_mutex_lock(&qMu);
+    while (!qPending)
+      pthread_cond_wait(&qCv, &qMu);
+    qPending = 0;
+    sess = qSess;
+    pthread_mutex_unlock(&qMu);
+    acb_tell_state(sess, 0);
+  }
+  return NULL;
+}
+static void acb_queue_state(unsigned sess) {
+  if (!acb || !acbState)
+    return;
+  pthread_mutex_lock(&qMu);
+  if (!qStarted) {
+    pthread_t th;
+    if (pthread_create(&th, NULL, acb_state_thread, NULL)) {
+      pthread_mutex_unlock(&qMu);
+      return;
+    }
+    pthread_detach(th);
+    qStarted = 1;
+  }
+  qSess = sess;
+  qPending = 1;
+  pthread_cond_signal(&qCv);
+  pthread_mutex_unlock(&qMu);
 }
 static void *bind_plane(void *u) {
   unsigned mine = (unsigned)(uintptr_t)u;
@@ -840,6 +880,7 @@ int video_init(const char *ignored) {
   return 1;
 }
 static void stop_session(void) {
+  pthread_mutex_lock(&acbMu);
   pthread_mutex_lock(&mu);
   char mid[64];
   snprintf(mid, sizeof mid, "%s", S.mediaId);
@@ -848,6 +889,7 @@ static void stop_session(void) {
   S.st = VID_IDLE;
   S.curTxt = -1;
   pthread_mutex_unlock(&mu);
+  pthread_mutex_unlock(&acbMu);
   seekTarget = -1;
   seekRefusedTries = 0;
   seekRetryAt = 0;
@@ -964,8 +1006,9 @@ void video_play(void) {
   if (S.st == VID_PAUSED)
     S.st = VID_PLAYING;
   media_command_locked("play");
+  unsigned sess = session;
   pthread_mutex_unlock(&mu);
-  acb_tell_state(session, 0); /* (after the unlock: it takes mu itself) */
+  acb_queue_state(sess);
 }
 /* the stream's own volume (0-100), reached over easeMs (the media service's own ease: no steps of ours) */
 int video_has_media(void) {
@@ -999,8 +1042,9 @@ void video_pause(void) {
   S.pausedByUs = 1;
   S.st = VID_PAUSED;
   media_command_locked("pause");
+  unsigned sess = session;
   pthread_mutex_unlock(&mu);
-  acb_tell_state(session, 0);
+  acb_queue_state(sess);
 }
 /* presses add up: the shown position moves at once, the pipeline gets one seek 350 ms after the last (four
    seeks in under a second were followed by a dead pipeline) */
