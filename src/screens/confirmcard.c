@@ -10,13 +10,17 @@
 #include "ui/widgets.h"
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static struct {
   int open, info; /* info: a text to read, closed with OK or Back (no question) */
   float ch;
   double at, outAt;
-  char title[120], body[2400], yes[64], no[64];
+  char title[120], body[480], yes[64], no[64];
+  char *full, *page; /* info: the whole text, and the page shown */
+  size_t *start; /* where each page starts in full */
+  int pages, at_page;
   ConfirmCb cb;
   void *ud;
 } C;
@@ -24,7 +28,7 @@ static SGlass glass;
 #define CW 1040.0f
 #define CH0 380.0f /* the question card's height */
 #define PAD 56.0f
-#define INFO_LINES 14
+#define INFO_LINES 12 /* a page: text_draw_wrapped's most */
 static void finish(int yes) {
   if (!C.open)
     return;
@@ -35,13 +39,31 @@ static void finish(int yes) {
   if (cb)
     cb(yes, C.ud);
 }
+static void page_set(int p) {
+  size_t from = C.start[p], to = p + 1 < C.pages ? C.start[p + 1] : strlen(C.full);
+  free(C.page);
+  C.page = malloc(to - from + 1);
+  memcpy(C.page, C.full + from, to - from);
+  C.page[to - from] = 0;
+  C.at_page = p;
+}
+static void page_step(int d) {
+  int p = C.at_page + d;
+  if (p >= 0 && p < C.pages && p != C.at_page)
+    page_set(p);
+}
 static int key(int k) {
   if (!C.open) {
     app_overlay = NULL;
     app_key(app_mirror_key(k), 1, 0);
     return 1;
   } /* on its way out: the key is the page's */
-  if (k == K_OK)
+  int m = app_mirror_key(k);
+  if (C.info && (k == K_DOWN || m == K_RIGHT))
+    page_step(1);
+  else if (C.info && (k == K_UP || m == K_LEFT))
+    page_step(-1);
+  else if (k == K_OK)
     finish(1);
   else if (k == K_BACK)
     finish(0);
@@ -51,6 +73,14 @@ static void tick(float dt) {
   sglass_tick(&glass, dt);
   if (!C.open && app_now() - C.outAt >= 0.32 && app_overlay == &confirmCard)
     app_overlay = NULL;
+}
+static void on_page(int a, int b) {
+  (void)a;
+  (void)b;
+  if (C.at_page + 1 < C.pages)
+    page_step(1);
+  else
+    page_set(0);
 }
 static void on_click(int a, int b) {
   (void)b;
@@ -91,13 +121,19 @@ static void draw(void) {
   gfx_ring(x, y, CW, CH, 32, 1, WHITE_A(22));
   text_draw(C.title, tx, ty, 40, 700, WHITE_A(255), -0.5f, tw, al);
   ty += text_line_height(40) + 18;
-  text_draw_wrapped(C.body, tx, ty, tw, C.info ? INFO_LINES : 5, 28, 400, WHITE_A(215), 0, al, 28 * 1.42f);
+  text_draw_wrapped(C.info ? C.page : C.body, tx, ty, tw, C.info ? INFO_LINES : 5, 28, 400, WHITE_A(215), 0, al,
+                    28 * 1.42f);
   float hy = y + CH - P + 6;
-  if (C.info) { /* one hint: Back closes (OK too) */
-    float w2 = key_hint(tx, hy, K_BACK, C.no, WHITE_A(220), rtl);
+  if (C.info) { /* Back closes (OK too); with several pages, the page number says which one and Down turns it */
+    char pg[24];
+    snprintf(pg, sizeof pg, "%d / %d", C.at_page + 1, C.pages);
+    float w2 = key_hint(tx, hy, K_BACK, C.no, WHITE_A(220), rtl), px = rtl ? x + P : x + CW - P,
+          wp = C.pages > 1 ? key_hint(px, hy, K_DOWN, pg, WHITE_A(200), !rtl) : 0;
     if (C.open) {
       hit_act(x, y, CW, CH, NULL, 0, 0);
       hit_act(rtl ? tx - w2 : tx, hy - 30, w2, 60, on_click, 0, 0);
+      if (C.pages > 1)
+        hit_act(rtl ? px : px - wp, hy - 30, wp, 60, on_page, 0, 0);
     }
   } else {
     float w1 = key_hint(tx, hy, K_OK, C.yes, WHITE_A(240), rtl), gap = 56, hx2 = rtl ? tx - w1 - gap : tx + w1 + gap,
@@ -113,25 +149,46 @@ static void draw(void) {
   gfx_opacity_pop();
 }
 Screen confirmCard = { NULL, NULL, key, tick, draw, NULL, NULL, NULL };
+static void pages_build(const char *text) {
+  free(C.full);
+  free(C.start);
+  C.full = strdup(text);
+  size_t cap = 8, off = 0, len = strlen(C.full);
+  C.start = malloc(cap * sizeof *C.start);
+  C.pages = 0;
+  for (;;) {
+    if ((size_t)C.pages == cap)
+      C.start = realloc(C.start, (cap *= 2) * sizeof *C.start);
+    C.start[C.pages++] = off;
+    size_t next;
+    if (!text_wrap_page(C.full + off, CW - 2 * PAD, INFO_LINES, 28, 400, 0, &next) || off + next >= len)
+      break;
+    off += next;
+  }
+  page_set(0);
+}
 static void show(int info, const char *title, const char *body, const char *yes, const char *no, ConfirmCb cb,
                  void *ud) {
   snprintf(C.title, sizeof C.title, "%s", title);
-  snprintf(C.body, sizeof C.body, "%s", body);
   snprintf(C.yes, sizeof C.yes, "%s", yes);
   snprintf(C.no, sizeof C.no, "%s", no);
   C.cb = cb;
   C.ud = ud;
   C.info = info;
   C.ch = CH0;
-  if (info) { /* as tall as the text is, up to INFO_LINES lines */
-    int lines = text_wrap_count(C.body, CW - 2 * PAD, INFO_LINES, 28, 400, 0);
+  C.at = app_now();
+  C.open = 1;
+  if (info) { /* as tall as its first page (the fullest) */
+    pages_build(body);
+    int lines = text_wrap_count(C.page, CW - 2 * PAD, INFO_LINES, 28, 400, 0);
     C.ch = 2 * PAD + text_line_height(40) + 18 + lines * 28 * 1.42f + 12;
     if (C.ch > SB_H - 100)
       C.ch = SB_H - 100;
+    glass.ok = 0; /* a solid card: the bake would rebuild its targets for the new height before the card shows */
+  } else {
+    snprintf(C.body, sizeof C.body, "%s", body);
+    sglass_bake(&glass, SB_W / 2 - CW / 2, SB_H / 2 - C.ch / 2, CW, C.ch);
   }
-  C.at = app_now();
-  C.open = 1;
-  sglass_bake(&glass, SB_W / 2 - CW / 2, SB_H / 2 - C.ch / 2, CW, C.ch);
   app_overlay = &confirmCard;
 }
 void confirm_show(const char *title, const char *body, const char *yes, const char *no, ConfirmCb cb, void *ud) {

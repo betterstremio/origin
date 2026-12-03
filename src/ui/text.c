@@ -1610,7 +1610,9 @@ static int brk_cjk(const uint32_t *c, int at, int p) { /* a break between c[p-1]
          !no_brk_after(c[p - 1]) && !(c[p] < 0x80 && c[p - 1] < 0x80);
 }
 static int wrap_lines(const char *utf8, float maxW, int maxLines, int px, int weight, float tracking,
-                      char lines[][1024], int *ellipsisLast) {
+                      char lines[][1024], int *ellipsisLast,
+                      int *pageEnd) { /* pageEnd: a page, not a cut: no ellipsis;
+                                         gets the code point the rest starts at */
   int n;
   uint32_t *cps = to_cps(utf8, &n, 0);
   int at = 0, nl = 0;
@@ -1621,6 +1623,10 @@ static int wrap_lines(const char *utf8, float maxW, int maxLines, int px, int we
       at++;
     if (at >= n)
       break;
+    if (cps[at] == '\n') { /* a blank line: no candidate to end it at */
+      at++;
+      continue;
+    }
     /* where this line may end: spaces, the paragraph's end, and between CJK characters */
     int stop = at;
     while (stop < n && cps[stop] != '\n')
@@ -1659,7 +1665,7 @@ static int wrap_lines(const char *utf8, float maxW, int maxLines, int px, int we
     at = fitEnd;
     if (at < n && cps[at] == '\n')
       at++;
-    if (nl == maxLines && at < n) {
+    if (nl == maxLines && at < n && !pageEnd) {
       *ellipsisLast = 1;
       if (stop > fitEnd) /* the last line carries the rest of its paragraph: drawn within maxW it ends in an ellipsis */
         cps_to_utf8(cps + lineAt, stop - lineAt, lines[nl - 1], 1024);
@@ -1669,6 +1675,11 @@ static int wrap_lines(const char *utf8, float maxW, int maxLines, int px, int we
           memcpy(lines[nl - 1] + ln, "\xe2\x80\xa6", 4);
       }
     }
+  }
+  if (pageEnd) {
+    while (at < n && (cps[at] == ' ' || cps[at] == '\n'))
+      at++;
+    *pageEnd = at;
   }
   free(cand);
   free(cps);
@@ -1694,7 +1705,7 @@ static int wrap_cached(const char *utf8, float maxW, int maxLines, int px, int w
   WrEnt *w = &wrcache[h & (WR_N - 1)];
   if (!(w->key && w->hash == h && !strcmp(w->key, k))) {
     static char tmp[12][1024];
-    int e = 0, nl = wrap_lines(utf8, maxW, maxLines, px, weight, tracking, tmp, &e);
+    int e = 0, nl = wrap_lines(utf8, maxW, maxLines, px, weight, tracking, tmp, &e, NULL);
     size_t total = 0;
     for (int i = 0; i < nl; i++)
       total += strlen(tmp[i]) + 1;
@@ -1726,6 +1737,24 @@ int text_wrap_count(const char *utf8, float maxW, int maxLines, int px, int weig
   if (!utf8 || !*utf8)
     return 0;
   return wrap_cached(utf8, maxW, maxLines > 12 ? 12 : maxLines, px, weight, tracking, lines, &ell);
+}
+int text_wrap_page(const char *utf8, float maxW, int maxLines, int px, int weight, float tracking, size_t *next) {
+  static char tmp[12][1024];
+  int e = 0, at = 0;
+  if (next)
+    *next = 0;
+  if (!utf8 || !*utf8)
+    return 0;
+  int nl = wrap_lines(utf8, maxW, maxLines > 12 ? 12 : maxLines, px, weight, tracking, tmp, &e, &at);
+  if (next) { /* the bytes of the first `at` code points (the same decoding as the wrap's) */
+    size_t len = strlen(utf8);
+    int i = 0, k = 0;
+    while (i < (int)len && k < at)
+      if (utf8_decode((const unsigned char *)utf8, (int)len, &i) >= 0)
+        k++;
+    *next = (size_t)i;
+  }
+  return nl;
 }
 int text_wrapped_ready(const char *utf8, float maxW, int maxLines, int px, int weight, float tracking) {
   const char *lines[12];
