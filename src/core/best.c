@@ -12,6 +12,7 @@
 #include <strings.h>
 #include <math.h>
 #include <stdint.h>
+#include <limits.h>
 #ifndef SB_BEST_PURE
 #include "core/addons.h"
 #include "core/app.h"
@@ -903,17 +904,35 @@ const Stream *best_pick_l(const Stream *const *list, int n, double durMin, const
   curLangs = was;
   return s;
 }
-const Stream *best_first(const Stream *const *list, const int *grp, int n, int *grpOut) {
-  const Stream *b = NULL;
-  int at = -1;
-  for (int i = 0; i < n; i++)
-    if (list[i] && list[i]->url[0] && (!b || grp[i] < at)) { /* (strictly lower: on a tie the earlier one stays) */
-      b = list[i];
-      at = grp[i];
+void best_first_reset(BestFirst *f) {
+  memset(f, 0, sizeof *f);
+}
+void best_first_answered(BestFirst *f, int idx) {
+  if (idx >= 0 && idx < BEST_FIRST_ADDONS)
+    f->ans[idx] = 1;
+}
+void best_first_offer(BestFirst *f, const Stream *items, int n, int gi, int (*ok)(const Stream *)) {
+  best_first_answered(f, gi);
+  for (int i = 0; i < n; i++) {
+    if (!items[i].url[0] || (ok && !ok(&items[i])))
+      continue;
+    if (!f->have || gi < f->at) { /* (strictly lower: on a tie the earlier one stays) */
+      f->pick = items[i];
+      f->have = 1;
+      f->at = gi;
     }
-  if (b && grpOut)
-    *grpOut = at;
-  return b;
+    break;
+  }
+}
+const Stream *best_first_ready(const BestFirst *f, int waitedOut, int *at) {
+  if (!f->have)
+    return NULL;
+  for (int g = 0; !waitedOut && g < f->at && g < BEST_FIRST_ADDONS; g++)
+    if (!f->ans[g])
+      return NULL;
+  if (at)
+    *at = f->at;
+  return &f->pick;
 }
 int best_lang_tier(const Stream *s, const BestLangs *langs) {
   if (!s || !langs || !langs->pri[0])
@@ -1426,8 +1445,7 @@ static struct {
   char type[16], vid[80];
   BestLangs langs; /* the languages of this choice, fixed when it starts */
   Stream *all;
-  int *gi; /* "first" mode: the addon (its place in the account's order) each stream of all came from */
-  unsigned char ans[ADDONS_MAX]; /* "first" mode: the addons that have answered (with streams or without) */
+  BestFirst fs; /* "first" mode: the one candidate kept and the addons that have answered */
   int n, cap;
   BestStatusCb status;
   BestDoneCb cb;
@@ -1436,9 +1454,7 @@ static struct {
 static void flow_end(void) {
   F.on = 0;
   free(F.all);
-  free(F.gi);
   F.all = NULL;
-  F.gi = NULL;
   F.n = F.cap = 0;
 }
 static void say(void) {
@@ -1459,9 +1475,11 @@ static void say(void) {
   F.status(t, F.ud);
 }
 /* "First in the addon's list": a stream that cannot work at all is not a candidate: an addon's rate-limit notice, a P2P
-   stream on a build without the P2P engine (the stream's address is also checked by best_first) */
-static int first_usable(const Stream *s) {
-  if (sb_stream_is_limit(s))
+   stream on a build without the P2P engine, one that just failed (the stream's address is also checked by
+   best_first_offer) */
+_Static_assert(ADDONS_MAX <= BEST_FIRST_ADDONS, "BestFirst must have a place for every addon");
+static int first_usable_and_fresh(const Stream *s) {
+  if (sb_stream_is_limit(s) || was_skipped(s))
     return 0;
   return !(s->p2p || !strncmp(s->url, "p2p://", 6)) || p2p_available();
 }
@@ -1471,27 +1489,12 @@ static void decide(int force) {
   double el = app_now() - F.t0;
   if (!F.done && !force && el < 12 && !F.first)
     return;
-  const Stream **l = F.n ? malloc(F.n * sizeof *l) : NULL;
-  int *lg = F.n ? malloc(F.n * sizeof *lg) : NULL;
-  int nl = 0;
-  for (int i = 0; i < F.n; i++)
-    if (!was_skipped(&F.all[i]) && !(F.first && !first_usable(&F.all[i]))) {
-      lg[nl] = F.gi ? F.gi[i] : 0;
-      l[nl++] = &F.all[i]; /* never one that just failed */
-    }
   BestRate r;
   const Stream *b;
+  const Stream **l = NULL;
   if (F.first) {
     int at = 0;
-    b = best_first((const Stream *const *)l, lg, nl, &at);
-    int held = 0; /* an addon before it has not answered yet */
-    for (int g = 0; b && g < at && g < ADDONS_MAX; g++)
-      held |= !F.ans[g];
-    if (held && !F.done && !force && el < 12) {
-      free(l);
-      free(lg);
-      return;
-    }
+    b = best_first_ready(&F.fs, F.done || force || el >= 12, &at);
     if (b) {
       memset(&r, 0, sizeof r);
       if (!best_rate(b, NULL, -1, F.dur, &r)) { /* (left out by the scoring: said by its addon's name) */
@@ -1501,10 +1504,15 @@ static void decide(int force) {
       r.s = b;
       fprintf(stderr, "[best] first in the addon's list: %s, place %d of the addons\n", b->addon, at + 1);
     }
-  } else
+  } else {
+    l = F.n > 0 && (size_t)F.n <= SIZE_MAX / sizeof *l ? malloc((size_t)F.n * sizeof *l) : NULL;
+    int nl = 0;
+    for (int i = 0; l && i < F.n; i++)
+      if (!was_skipped(&F.all[i]))
+        l[nl++] = &F.all[i]; /* never one that just failed */
     b = best_pick_l(l, nl, F.dur, NULL, -1, &r, &F.langs);
+  }
   free(l);
-  free(lg);
   if (!b) {
     if (!F.done && el < 30)
       return;
@@ -1535,17 +1543,24 @@ static void decide(int force) {
 }
 static void on_part(StreamGroup *g, int gi, void *ud) {
   if (F.on && !F.fin && (unsigned)(uintptr_t)ud == F.tok) {
-    if (F.n + g->n > F.cap) {
-      F.cap = (F.n + g->n) * 2;
-      F.all = realloc(F.all, F.cap * sizeof *F.all);
-      F.gi = realloc(F.gi, F.cap * sizeof *F.gi);
+    if (F.first) {
+      best_first_offer(&F.fs, g->items, g->n, gi, first_usable_and_fresh);
+      F.n += g->n;
+    } else if (g->n > 0 && F.n >= 0 && (size_t)g->n <= (size_t)INT_MAX - (size_t)F.n) {
+      int need = F.n + g->n;
+      if (need > F.cap) {
+        int cap = need <= INT_MAX / 2 ? need * 2 : need;
+        Stream *all = (size_t)cap <= SIZE_MAX / sizeof *all ? realloc(F.all, (size_t)cap * sizeof *all) : NULL;
+        if (all) {
+          F.all = all;
+          F.cap = cap;
+        }
+      }
+      if (need <= F.cap) {
+        memcpy(F.all + F.n, g->items, g->n * sizeof *g->items);
+        F.n += g->n;
+      }
     }
-    memcpy(F.all + F.n, g->items, g->n * sizeof *g->items);
-    for (int i = 0; i < g->n; i++)
-      F.gi[F.n + i] = gi;
-    if (gi >= 0 && gi < ADDONS_MAX)
-      F.ans[gi] = 1; /* (a part is the addon's whole answer) */
-    F.n += g->n;
     say();
     decide(0);
   }
@@ -1556,8 +1571,8 @@ static void on_ans(int pending, int count, int idx, void *ud) {
   if ((unsigned)(uintptr_t)ud != F.tok)
     return;
   F.wait = pending;
-  if (F.on && !F.fin && idx >= 0 && idx < ADDONS_MAX)
-    F.ans[idx] = 1; /* an addon with nothing to show also counts as answered */
+  if (F.on && !F.fin)
+    best_first_answered(&F.fs, idx); /* an addon with nothing to show also counts as answered */
   say();
   if (F.first)
     decide(0); /* an earlier addon that answered empty may free the pick of a later one */
