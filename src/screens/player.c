@@ -871,9 +871,29 @@ static int size_idx(void) {
 static int pos_idx(void) {
   return subpos_id(store_get("subsPos", "0"));
 }
-/* where the lines rest: 8 % above the foot of the screen, moved by the viewer's choice (Settings > Subtitles) */
+/* the picture's rectangle: fitted inside the screen (Fill and Zoom: the screen) */
+static void pic_rect(float *px, float *py, float *pw, float *ph) {
+  *px = *py = 0;
+  *pw = SB_W;
+  *ph = SB_H;
+  int w = video_width(), h = video_height();
+  if (w > 0 && h > 0 && !strcmp(P.aspect, "fit")) {
+    float a = (float)w / h;
+    if (a > SB_W / SB_H) {
+      *ph = SB_W / a;
+      *py = (SB_H - *ph) / 2;
+    } else {
+      *pw = SB_H * a;
+      *px = (SB_W - *pw) / 2;
+    }
+  }
+}
+/* where the lines rest: 8 % above the foot of the screen, moved by the viewer's choice (Settings > Subtitles) as a
+   share of the picture's height */
 static float sub_rest(void) {
-  return SB_H * (0.08f + SUBPOS_PCT[pos_idx()] / 100.0f);
+  float px, py, pw, ph;
+  pic_rect(&px, &py, &pw, &ph);
+  return SB_H * 0.08f + ph * SUBPOS_PCT[pos_idx()] / 100.0f;
 }
 /* (the same choices as Settings > Subtitles; silver, grey and soft yellow for dark rooms and OLED screens) */
 static const char *SUB_COLORS[] = { "#ffffff", "#d0d0d0", "#a0a0a0", "#f0e2a8", "#ffe600", "#00e5ff" },
@@ -1164,22 +1184,12 @@ static void ass_sync(void) {
     toast(T("Styled subtitles are too heavy here: shown plain"), 4000, NULL);
     return;
   }
-  /* the picture's rectangle: fitted inside the screen (Fill and Zoom: the screen) */
-  float vx = 0, vy = 0, vw = SB_W, vh = SB_H;
+  float vx, vy, vw, vh;
+  pic_rect(&vx, &vy, &vw, &vh);
   int w = video_width(), h = video_height();
-  if (w > 0 && h > 0 && !strcmp(P.aspect, "fit")) {
-    float a = (float)w / h;
-    if (a > SB_W / SB_H) {
-      vh = SB_W / a;
-      vy = (SB_H - vh) / 2;
-    } else {
-      vw = SB_H * a;
-      vx = (SB_W - vw) / 2;
-    }
-  }
   VidState vs = video_state();
   asssubs_tick(video_time() - P.subDelay, vs == VID_PLAYING && !video_settling(), video_fps(), vx, vy, vw, vh, w, h,
-               SUB_SIZES[size_idx()] / 100.0f, SUBPOS_PCT[pos_idx()] * SB_H / vh);
+               SUB_SIZES[size_idx()] / 100.0f, (float)SUBPOS_PCT[pos_idx()]);
 }
 static void sync_auto_arm(void);
 static int auto_candidate(const SubEntry *e, const char *lang) {
