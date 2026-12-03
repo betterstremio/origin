@@ -274,6 +274,7 @@ static void *run(void *arg) {
   Inst *A = arg;
   plat_thread_background(5); /* (below the drawing and the file reader: at normal priority its heavy renders kept the
                                 reader of the lines it draws waiting) */
+  plat_thread_batch();
   char font[1200], fam[32];
   int ar = !strncasecmp(A->lang, "ar", 2) || !strncasecmp(A->lang, "fa", 2) || !strncasecmp(A->lang, "per", 3) ||
            !strncasecmp(A->lang, "ur", 2);

@@ -127,9 +127,6 @@ static void take_line(const char *line) {
 }
 static void *reader(void *arg) {
   (void)arg;
-#ifdef __ANDROID__
-  plat_thread_background(10); /* off the drawing thread's cores: the pipe holds a burst while it waits */
-#endif
   static char buf[8192], line[4096];
   size_t ln = 0;
   for (;;) {
