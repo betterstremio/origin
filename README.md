@@ -154,6 +154,7 @@ Reports are welcome, with your device and system version: [Issues](https://githu
 - No analytics. Nothing is sent to the developer.
 - Recommendations are worked out on your device. It asks TMDB about titles in your library, using your key.
 - Previews from IMDb ask your addons for nothing. Only the optional "The title itself" preview asks your addons for links when you rest on a card.
+- To find the next episode, Continue Watching can request episode lists for recently watched series from matching addons in the background. For IMDb titles, it may also ask Cinemeta.
 - Logs stay on the device. Sharing them is your choice: the app seals them and shows a short code.
 
 ## Building

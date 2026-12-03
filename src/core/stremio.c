@@ -1307,7 +1307,7 @@ static void on_meta_disk(int st, const unsigned char *b, size_t n, void *ud) {
   if (h.maxAge > 0 && cJSON_IsObject(c)) {
     char ck[128], cp[1200];
     snprintf(ck, sizeof ck, "meta:%s", r->key);
-    if (cache_file(ck, h.maxAge, cp, sizeof cp))
+    if (r->prefetch ? cache_known(ck, h.maxAge) : cache_file(ck, h.maxAge, cp, sizeof cp))
       r->nb = 0;
   } /* younger than the addon's cacheMaxAge: no request */
   cJSON *m = sb_meta_cached(r->type, r->id); /* asked again meanwhile and answered from the addons */
@@ -1334,6 +1334,10 @@ static void meta_ask(const char *type, const char *id, void (*cb)(cJSON *, void 
     return;
   }
   MetaReq *r = calloc(1, sizeof *r);
+  if (!r) {
+    cb(NULL, ud);
+    return;
+  }
   copy_str(r->type, sizeof r->type, type);
   copy_str(r->id, sizeof r->id, id);
   snprintf(r->key, sizeof r->key, "%s_%s", type, id);

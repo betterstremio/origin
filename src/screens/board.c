@@ -122,6 +122,7 @@ typedef struct {
   Row rows[MAXROWS];
   int n, rowIdx, built, winRow;
   unsigned gen, libVer, animeLibVer;
+  int cwStale;
   /* Discover's spotlight: this year's films and the trending series, alternating; it moves on every 4 s */
   Item feat[NFEAT];
   int nfeat, featIdx, featOn, featLoad, featGotM, featGotS;
@@ -439,17 +440,43 @@ static void slide_row_k(Row *r, int force) {
 static void slide_row(Row *r) {
   slide_row_k(r, 0);
 }
-static void board_cw_row(Board *b) {
+static Row *board_cw_find(Board *b) {
+  for (int i = 0; i < b->n; i++)
+    if (!strcmp(b->rows[i].title, "Continue Watching"))
+      return &b->rows[i];
+  return NULL;
+}
+static void board_cw_fill(Board *b, Row *r, int kind) {
   ItemList cw;
-  if (lib_cw_items(&cw) > 0) {
-    Row *r = row_add(b, "Continue Watching", 1, 0);
-    if (r) {
-      r->items = cw;
-      r->hidden = 0;
-    } else
-      itemlist_clear(&cw);
-  } else
-    itemlist_clear(&cw);
+  int noAnime = b->kind != 0 && kind != LIB_CW_ANIME && app_anime_on();
+  b->cwStale = 0; /* a lookup may schedule another pass */
+  lib_cw_items_k(&cw, kind | (noAnime ? LIB_CW_NO_ANIME : 0));
+  int col = cw.n && r->items.n && !strcmp(cw.items[0].id, r->items.items[0].id) ? r->col : 0;
+  row_clear(r);
+  r->items = cw;
+  r->hidden = !cw.n;
+  r->closing = 0;
+  r->col = col < cw.n ? col : cw.n ? cw.n - 1 : 0;
+  tween_set(&r->off, r->col * step_of(r));
+  tween_set(&r->pos, (float)r->col);
+}
+static void board_cw_refresh(Board *b) {
+  Row *r = board_cw_find(b);
+  if (!r) {
+    b->cwStale = 0;
+    return;
+  }
+  int kind = b->kind == 0 ? LIB_CW_ALL : b->dtype == 4 ? LIB_CW_ANIME : b->dtype == 1 ? LIB_CW_SERIES : LIB_CW_MOVIES;
+  board_cw_fill(b, r, kind);
+}
+static void board_cw_row_kind(Board *b, int kind) {
+  /* Reserve the row so it can appear later without moving rows that have requests in flight. */
+  Row *r = row_add(b, "Continue Watching", 1, 0);
+  if (r)
+    board_cw_fill(b, r, kind);
+}
+static void board_cw_row(Board *b) {
+  board_cw_row_kind(b, LIB_CW_ALL);
 }
 /* My List of one kind (library titles of it not removed, newest first), the library walk is local; used by the For You
    pages of Shows / Movies */
@@ -478,19 +505,6 @@ typedef struct {
 static int cw_cmp(const void *a, const void *b) {
   double x = ((const CwPick *)a)->at, y = ((const CwPick *)b)->at;
   return x < y ? 1 : x > y ? -1 : 0;
-}
-static void board_cw_row_kind(Board *b, int kind) {
-  int noAnime = kind != LIB_CW_ANIME && app_anime_on();
-  ItemList cw;
-  if (lib_cw_items_k(&cw, kind | (noAnime ? LIB_CW_NO_ANIME : 0)) > 0) {
-    Row *r = row_add(b, "Continue Watching", 1, 0);
-    if (r) {
-      r->items = cw;
-      r->hidden = 0;
-    } else
-      itemlist_clear(&cw);
-  } else
-    itemlist_clear(&cw);
 }
 /* a catalog answer finds its row through a packed token (board, row, generation): nothing to free */
 static void *tok(Board *b, int row) {
@@ -2803,28 +2817,20 @@ static void board_tick(float dt) {
   if ((b->kind == 0 && b->recsVer != recs_version()) || kind_stale(b)) {
     b->recsVer = recs_version();
     board_rebuild(); /* (a tab's page just became ready, or changed: the rows swap in place, the focus row kept) */
-   } else if (b->kind == 0 && b->libVer != lib_version()) {
-    ItemList cw;
-    b->libVer = lib_version(); /* (before the lookup: Up next may ask for another pass) */
-    lib_cw_items(&cw);
-    Row *r = b->n && !strcmp(b->rows[0].title, "Continue Watching") ? &b->rows[0] : NULL;
-    if (r && !r->closing && cw.n) {
-      int col = r->items.n && !strcmp(cw.items[0].id, r->items.items[0].id) ? r->col : 0;
-      row_clear(r);
-      r->items = cw;
-      col = col < cw.n ? col : cw.n - 1;
-      if (col != r->col || !col) {
-        r->col = col;
-        tween_set(&r->off, col * step_of(r));
-        tween_set(&r->pos, (float)col);
+  } else if (b->cwStale || (b->kind == 0 && b->libVer != lib_version())) {
+    if (b->kind == 0)
+      b->libVer = lib_version();
+    Row *cw = board_cw_find(b);
+    board_cw_refresh(b);
+    if (cw && &b->rows[b->rowIdx] == cw) {
+      if (cw->hidden) {
+        int next = first_visible_row(b, b->rowIdx + 1, 1);
+        if (next < 0)
+          next = first_visible_row(b, b->rowIdx - 1, -1);
+        if (next >= 0)
+          b->rowIdx = next;
       }
-      if (b->rowIdx == 0)
-        hero_soon(b, 70);
-    } else {
-      int structural = r || cw.n;
-      itemlist_clear(&cw);
-      if (structural)
-        board_rebuild();
+      hero_soon(b, 70);
     }
   }
 #if SB_PRECISE_POINTER_NAV
@@ -4114,9 +4120,8 @@ void board_invalidate(void) {
 void board_cw_stale(void) {
   for (int i = 0; i < NBOARDS; i++)
     if (boards[i].built && (boards[i].kind == 0 || kindb(&boards[i])))
-      boards[i].libVer = lib_version() - 1;
-} /* Up next changed: Home takes it into its Continue Watching row alone, the Shows / Movies / Anime tabs as for any
-     library change */
+      boards[i].cwStale = 1;
+}
 void board_invalidate_all(void) {
 #if SB_PRECISE_POINTER_NAV
   boards[0].pointerBrowse = 0;
@@ -4325,9 +4330,10 @@ void board_ph_tick(int kind, int r0, int r1, float dt) {
     b->libVer = lib_version();
     load_catalog_rows(b, 1, b->n > 0);
   }
-  if (b->kind == 0 && b->libVer != lib_version()) {
-    b->libVer = lib_version();
-    load_catalog_rows(b, 0, b->n > 0);
+  if (b->cwStale || (b->kind == 0 && b->libVer != lib_version())) {
+    if (b->kind == 0)
+      b->libVer = lib_version();
+    board_cw_refresh(b);
   }
   if (b->kind == 1 && (kindb(b) || b->dtype == 3 || b->dtype == 4)) {
     /* Ask visible rows and at most three unresolved rows after them. Resolved-empty rows do not consume the
