@@ -402,6 +402,8 @@ void video_pump(void) {
     jstring js = (jstring)(*e)->CallStaticObjectMethod(e, cls, mLog);
     clear_exc(e, "logLines");
     const char *s = js ? (*e)->GetStringUTFChars(e, js, NULL) : NULL;
+    if (js && !s)
+      clear_exc(e, "logLines");
     if (s && *s)
       fputs(s, stderr);
     if (s)

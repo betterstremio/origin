@@ -69,8 +69,10 @@ public final class SbPlayer {
     // Log.i would only reach logcat; the log a user shares is what the process writes to stderr, so the lines wait here
     // (guarded by SbPlayer.class, at most 100) until video_pump on the C side asks for them (flag 8 of poll) and writes them.
     static final StringBuilder xq = new StringBuilder(); static int xqLines;
-    static int seekSeq; static long seekFrom, seekAt;   // on the main thread: the seek being watched, where it was aimed, when
-    static boolean afterSeek() { return seekSeq > 0 && android.os.SystemClock.uptimeMillis() - seekAt < 15000; }   // (loading flips every few seconds in steady play: only the 15 s after a seek are of use)
+    static int seekSeq; static long seekFrom, seekAt; static int seekFrames; static boolean watching;   // on the main thread: the seek being watched, where it was aimed, when, the frame count then
+    static final java.util.concurrent.atomic.AtomicInteger frames = new java.util.concurrent.atomic.AtomicInteger();   // video frames handed to the screen (counted on the playback thread)
+    static boolean afterSeek() { return watching && android.os.SystemClock.uptimeMillis() - seekAt < 15000; }
+    static void endSeek() { seekSeq++; watching = false; }   // (a new video or none: the probes of the last seek see another seq and stop)   // (loading flips every few seconds in steady play: only the 15 s after a seek are of use)
     static void xlog(String s) {
         synchronized (SbPlayer.class) {
             if (xqLines >= 100) { int k = xq.indexOf("\n"); if (k >= 0) { xq.delete(0, k + 1); xqLines--; } }
@@ -88,11 +90,11 @@ public final class SbPlayer {
         return "pos=" + sec(p.getCurrentPosition()) + " buf=" + sec(p.getBufferedPosition()) + " " + stateName(p.getPlaybackState())
             + " loading=" + p.isLoading() + " play=" + p.getPlayWhenReady();
     }
-    // 1.5 s and 5 s after a seek: did the position move (a frozen picture is one that did not)?
+    // 1.5 s and 5 s after a seek: how far the position is from the target and how many frames reached the screen (a frozen picture is one with none)
     static void seekCheck(int seq, long after) {
         ui.postDelayed(() -> {
             if (player == null || seq != seekSeq) return;
-            xlog("seek#" + seq + " +" + (after / 1000.0) + "s moved=" + (player.getCurrentPosition() - seekFrom) + "ms " + where(player));
+            xlog("seek#" + seq + " +" + (after / 1000.0) + "s targetOffsetMs=" + (player.getCurrentPosition() - seekFrom) + " frames=" + (frames.get() - seekFrames) + " " + where(player));
         }, after);
     }
 
@@ -155,9 +157,10 @@ public final class SbPlayer {
                 Log.w(TAG, "player error " + m); synchronized (SbPlayer.class) { err = m; flags |= 2; } refresh(); }
             @Override public void onCues(@NonNull CueGroup g) { subs.setCues(g.cues); }
         });
+        p.setVideoFrameMetadataListener((long pts, long releaseNs, @NonNull androidx.media3.common.Format f, android.media.MediaFormat mf) -> frames.incrementAndGet());
         p.addAnalyticsListener(new AnalyticsListener() {
             @Override public void onVideoDecoderInitialized(@NonNull AnalyticsListener.EventTime t, @NonNull String name, long at, long initMs) { xlog("video decoder " + name + " ready in " + initMs + " ms"); }
-            @Override public void onDroppedVideoFrames(@NonNull AnalyticsListener.EventTime t, int dropped, long elapsedMs) { if (dropped > 0) xlog("dropped " + dropped + " video frames in " + elapsedMs + " ms"); }
+            @Override public void onDroppedVideoFrames(@NonNull AnalyticsListener.EventTime t, int dropped, long elapsedMs) { if (dropped > 0 && afterSeek()) xlog("dropped " + dropped + " video frames in " + elapsedMs + " ms"); }
         });
         return p;
     }
@@ -171,6 +174,7 @@ public final class SbPlayer {
         ui.post(() -> {
             String lu0 = url.toLowerCase();
             boolean preview = lu0.contains("imdb-video.") || lu0.contains("media-imdb.com");
+            endSeek();
             if (player != null && playerPreview != preview) { player.release(); player = null; } // (the other buffer size)
             if (player == null) player = make(preview);
             everReady = firstFrame = seeking = hasError = audioOff = false; vw = vh = 0; fps = 0; textSel = -1;
@@ -193,13 +197,13 @@ public final class SbPlayer {
             refresh();
         });
     }
-    public static void unload() { ui.post(() -> { if (volAnim != null) { volAnim.cancel(); volAnim = null; } if (player != null) { player.stop(); player.clearMediaItems(); } clip.setVisibility(View.INVISIBLE); subs.setCues(new ArrayList<>()); keepOn(false); everReady = firstFrame = false; refresh(); }); }
+    public static void unload() { ui.post(() -> { endSeek(); if (volAnim != null) { volAnim.cancel(); volAnim = null; } if (player != null) { player.stop(); player.clearMediaItems(); } clip.setVisibility(View.INVISIBLE); subs.setCues(new ArrayList<>()); keepOn(false); everReady = firstFrame = false; refresh(); }); }
     static volatile float rate = 1;   // the app sets 1 when a film opens or closes
     public static void setRate(final float r) { rate = r; ui.post(() -> { if (player != null) player.setPlaybackParameters(new androidx.media3.common.PlaybackParameters(r)); }); }
     public static void play() { ui.post(() -> { if (player != null) player.play(); }); }
     public static void pause() { ui.post(() -> { if (player != null) player.pause(); }); }
     public static void seek(double sec) { ui.post(() -> { if (player != null) {
-        int seq = ++seekSeq; seekFrom = (long) (sec * 1000); seekAt = android.os.SystemClock.uptimeMillis();
+        int seq = ++seekSeq; seekFrom = (long) (sec * 1000); seekAt = android.os.SystemClock.uptimeMillis(); seekFrames = frames.get(); watching = true;
         xlog("seek#" + seq + " to " + sec(seekFrom) + " from " + where(player)); seekCheck(seq, 1500); seekCheck(seq, 5000);
         seeking = true; player.seekTo((long) (sec * 1000)); refresh(); } }); }
     public static void setVolume(int pct, int easeMs) {
