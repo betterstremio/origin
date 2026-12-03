@@ -1170,10 +1170,11 @@ int sb_runtime_min(const char *s) {
   for (const char *q = buf; *q; q++) {
     if (!(*q >= '0' && *q <= '9') || (q > buf && q[-1] >= '0' && q[-1] <= '9'))
       continue;
-    int v = atoi(q);
+    int v = 0;
     const char *e = q;
-    while (*e >= '0' && *e <= '9')
-      e++;
+    for (; *e >= '0' && *e <= '9'; e++)
+      if (v < 100000)
+        v = v * 10 + (*e - '0'); /* (bounded: an addon's "40000000 h" must not overflow the minutes) */
     while (*e == ' ')
       e++;
     if (h < 0 && unit_at(e, 'h', HL))
@@ -3057,6 +3058,16 @@ void sb_remember_stream(const char *id, const char *vid, const Stream *s) {
   cJSON_AddItemToObject(all, k, o);
   if (cJSON_GetArraySize(all) > 60)
     cJSON_DeleteItemFromArray(all, 0);
+  store_set_node("streams", all);
+}
+
+void sb_forget_stream(const char *id, const char *vid) {
+  cJSON *all = store_node("streams");
+  char k[200];
+  snprintf(k, sizeof k, "%s_%s", id, vid);
+  if (!cJSON_IsObject(all) || !cJSON_GetObjectItemCaseSensitive(all, k))
+    return;
+  cJSON_DeleteItemFromObjectCaseSensitive(all, k);
   store_set_node("streams", all);
 }
 

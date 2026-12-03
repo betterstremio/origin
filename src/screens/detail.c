@@ -1305,8 +1305,15 @@ static void render(void) {
       }
     }
     paint();
-  } else
-    paint(); /* (Play is the way in, the best stream on or off) */
+  } else {
+    char vid[80];
+    snprintf(vid, sizeof vid, "%s", D.p.it.videoId);
+    int oe = D.p.openStreams && vid[0];
+    D.p.openStreams = 0;
+    paint(); /* (Play is the way in, the best stream on or off; a request that names the video, its sources) */
+    if (oe)
+      detail_open_streams(vid);
+  }
 }
 /* the details as they come: held back while their translation is on its way (1.5 s at most) */
 static void adopt(void) {
