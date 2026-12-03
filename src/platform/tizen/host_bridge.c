@@ -299,9 +299,7 @@ static const struct { const char *name; SDL_Keycode key; } KEYS[] = {
   { "XF86Yellow", SDLK_F3 }, { "Yellow", SDLK_F3 }, { "XF86Blue", SDLK_F4 }, { "Blue", SDLK_F4 },
 };
 
-/* each arrow: down, and when its last keydown came (host thread only). A keyup lost while the host had no focus
-   counts for a second at most: a key's own repeats come well inside that */
-static struct { int down; Uint32 at; } arrows[4];
+static int arrowDown[4]; /* Left, Right, Up, Down held (host thread only; cleared when the host loses focus or goes away) */
 SBH_API void sb_host_key(const char *name, int down) {
   if (!name || !name[0]) return;
   SDL_Keycode k = SDLK_UNKNOWN;
@@ -313,9 +311,8 @@ SBH_API void sb_host_key(const char *name, int down) {
      a repeat here, as SDL does on other platforms (a held Left then stops at the first card, see app_key_held) */
   int ai = k == SDLK_LEFT ? 0 : k == SDLK_RIGHT ? 1 : k == SDLK_UP ? 2 : k == SDLK_DOWN ? 3 : -1, repeat = 0;
   if (ai >= 0) {
-    Uint32 now = SDL_GetTicks();
-    if (down) { repeat = arrows[ai].down && now - arrows[ai].at < 1000; arrows[ai].down = 1; arrows[ai].at = now; }
-    else arrows[ai].down = 0;
+    repeat = down && arrowDown[ai];
+    arrowDown[ai] = down;
   }
   SDL_Event e; memset(&e, 0, sizeof e);
   e.type = down ? SDL_KEYDOWN : SDL_KEYUP; e.key.state = down ? SDL_PRESSED : SDL_RELEASED; e.key.keysym.sym = k;
@@ -339,11 +336,14 @@ SBH_API void sb_host_text(const char *utf8) {
 SBH_API void sb_host_life(int front) {
   SDL_Event e; memset(&e, 0, sizeof e); e.type = front ? SDL_APP_DIDENTERFOREGROUND : SDL_APP_DIDENTERBACKGROUND; SDL_PushEvent(&e);
   sbh_trace(front ? "front" : "back", NULL);
-  memset(arrows, 0, sizeof arrows); /* (a key let go while away never sends its keyup) */
+  memset(arrowDown, 0, sizeof arrowDown); /* (a key let go while away never sends its keyup) */
   if (!front) video_pause_now();
 }
 
 SBH_API void sb_host_window(void *native) { B.window = native; }
+/* the host's window lost the keyboard's focus (it stays visible, playback goes on): keys held are forgotten, as their
+   keyups go elsewhere */
+SBH_API void sb_host_keys_reset(void) { memset(arrowDown, 0, sizeof arrowDown); }
 /* (asked by host D before its silent clip: a second player beside the app's is never opened) */
 SBH_API int sb_host_playing(void) { return B.begun && !B.ended && video_state() != VID_IDLE ? 1 : 0; }
 SBH_API const char *sb_host_error(void) { return B.err; }
