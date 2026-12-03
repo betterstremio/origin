@@ -1203,7 +1203,7 @@ void sb_fmt_runtime(int mn, char *out, size_t cap) {
 typedef struct {
   char key[96];
   cJSON *meta;
-  unsigned use;
+  unsigned use, rev;
 } MetaEnt;
 static MetaEnt metaMem[40];
 static unsigned metaUse, metaVer = 1; /* metaVer: bumps whenever an entry comes or goes */
@@ -1220,6 +1220,10 @@ static int meta_slot(const char *type, const char *id) {
 cJSON *sb_meta_cached(const char *type, const char *id) {
   int i = meta_slot(type, id);
   return i >= 0 ? metaMem[i].meta : NULL;
+}
+static unsigned meta_rev(const char *type, const char *id) {
+  int i = meta_slot(type, id);
+  return i >= 0 ? metaMem[i].rev : 0;
 }
 static void meta_put(const char *k, cJSON *m) {
   metaVer++;
@@ -1240,17 +1244,23 @@ static void meta_put(const char *k, cJSON *m) {
   copy_str(metaMem[slot].key, sizeof metaMem[slot].key, k);
   metaMem[slot].meta = m;
   metaMem[slot].use = ++metaUse;
+  metaMem[slot].rev = metaVer;
 }
 #define META_BASES 8
 typedef struct {
   char type[16], id[64], key[96];
   void (*cb)(cJSON *, void *);
   void *ud;
-  int fresh;
+  int fresh, prefetch;
   char bases[META_BASES][ADDON_URL_MAX];
   int nb, bi;
 } MetaReq;
 static void meta_try(MetaReq *r);
+static void meta_done(MetaReq *r, cJSON *m) {
+  if (r->prefetch || !r->fresh)
+    r->cb(m, r->ud);
+  free(r);
+}
 static void on_meta(int st, const unsigned char *b, size_t n, void *ud) {
   MetaReq *r = ud;
   cJSON *j = st == 200 ? net_json(b) : NULL;
@@ -1265,15 +1275,11 @@ static void on_meta(int st, const unsigned char *b, size_t n, void *ud) {
   snprintf(ck, sizeof ck, "meta:%s", r->key);
   cache_write(ck, b, n); /* the answer as it came ({"meta":...}): printing a series' tree again took a frame */
   meta_put(r->key, m);
-  if (!r->fresh)
-    r->cb(m, r->ud);
-  free(r);
+  meta_done(r, m);
 }
 static void meta_try(MetaReq *r) {
   if (r->bi >= r->nb) {
-    if (!r->fresh)
-      r->cb(NULL, r->ud);
-    free(r);
+    meta_done(r, r->prefetch ? sb_meta_cached(r->type, r->id) : NULL);
     return;
   }
   char url[ADDON_URL_MAX + 512];
@@ -1281,13 +1287,8 @@ static void meta_try(MetaReq *r) {
   net_get(url, on_meta, r);
 }
 static void meta_go(MetaReq *r) {
-  if (!r->nb && !r->fresh) {
-    r->cb(NULL, r->ud);
-    free(r);
-    return;
-  }
   if (!r->nb) {
-    free(r);
+    meta_done(r, r->prefetch ? sb_meta_cached(r->type, r->id) : NULL);
     return;
   }
   meta_try(r);
@@ -1313,18 +1314,20 @@ static void on_meta_disk(int st, const unsigned char *b, size_t n, void *ud) {
   if (m) {
     cJSON_Delete(c);
     r->fresh = 1;
-    r->cb(m, r->ud);
+    if (!r->prefetch)
+      r->cb(m, r->ud);
   } else if (cJSON_IsObject(c)) {
     meta_put(r->key, c);
     r->fresh = 1;
-    r->cb(c, r->ud);
+    if (!r->prefetch)
+      r->cb(c, r->ud);
   } else
     cJSON_Delete(c);
   meta_go(r);
 }
 /* the addons that describe this id, in addon order (as the official core picks them), each asked in turn until one
    answers; Cinemeta last for an IMDb id when it is not among them */
-void sb_meta(const char *type, const char *id, void (*cb)(cJSON *, void *), void *ud) {
+static void meta_ask(const char *type, const char *id, void (*cb)(cJSON *, void *), void *ud, int prefetch) {
   cJSON *m = sb_meta_cached(type, id);
   if (m) {
     cb(m, ud);
@@ -1336,6 +1339,7 @@ void sb_meta(const char *type, const char *id, void (*cb)(cJSON *, void *), void
   snprintf(r->key, sizeof r->key, "%s_%s", type, id);
   r->cb = cb;
   r->ud = ud;
+  r->prefetch = prefetch;
   cJSON *a = sb_addons();
   const cJSON *ad;
   int cine = 0;
@@ -1354,11 +1358,14 @@ void sb_meta(const char *type, const char *id, void (*cb)(cJSON *, void *), void
      episodes), then the addons are asked anyway so the next visit is current */
   char ck[128], cp[1200];
   snprintf(ck, sizeof ck, "meta:%s", r->key);
-  if (cache_file(ck, 43200, cp, sizeof cp)) {
+  if ((!prefetch || cache_known(ck, 43200)) && cache_file(ck, 43200, cp, sizeof cp)) {
     net_file(cp, on_meta_disk, r);
     return;
   }
   meta_go(r);
+}
+void sb_meta(const char *type, const char *id, void (*cb)(cJSON *, void *), void *ud) {
+  meta_ask(type, id, cb, ud, 0);
 }
 
 /* ---- library ------------------------------------------------------------------------------- */
@@ -1512,8 +1519,8 @@ static void item_from_lib(Item *out, const cJSON *l) {
 typedef struct {
   const cJSON *item;
   double watched;
-  char next[80]; /* up next: the episode to play (the library item's episode is finished); empty: as it stands */
-  int up;
+  char next[80]; /* up next: the episode to open (the library item's episode is finished); empty: as it stands */
+  int up, se, ep;
 } CwPick;
 static int cmp_cw(const void *a, const void *b) {
   const CwPick *x = a, *y = b;
@@ -1618,93 +1625,137 @@ void lib_anime_tick(void) {
   animeProbeOffset = 0;
   animeProbeAt = now + 60000;
 }
-static double video_released(const cJSON *v) {
-  const char *rel = js_str(v, "released", js_str(v, "firstAired", NULL));
-  if (!rel)
-    return 0;
-  cJSON tmp = { 0 };
-  tmp.type = cJSON_String;
-  tmp.valuestring = (char *)rel;
-  return tms(&tmp);
+int sb_video_unreleased(const cJSON *v) {
+  time_t now = time(NULL);
+  const char *keys[2] = { "released", "firstAired" };
+  for (int i = 0; i < 2; i++) {
+    const char *r = js_str(v, keys[i], NULL);
+    if (r && strlen(r) >= 10) {
+      struct tm tm;
+      memset(&tm, 0, sizeof tm);
+      if (sscanf(r, "%d-%d-%d", &tm.tm_year, &tm.tm_mon, &tm.tm_mday) == 3) {
+        tm.tm_year -= 1900;
+        tm.tm_mon -= 1;
+        if (timegm(&tm) > now)
+          return 1;
+      }
+    }
+  }
+  const char *n = js_str(v, "name", "");
+  while (*n == ' ')
+    n++;
+  if (!strncasecmp(n, "TBA", 3) && (n[3] == 0 || n[3] == ' '))
+    return 1;
+  return 0;
 }
 /* Up next: the episode after the one just finished, from the episode list already in memory for the title (never a
    disk read or a parse here: this runs on the draw thread each time the row is built). A title whose list is not in
-   memory is asked for off this thread (sb_meta: the disk copy is read on the file thread, else the addons), two at a
-   time and two per build, newest first; when the answers are in, the boards rebuild. So a title shows "Up next" once
-   its list has been loaded in this session (by this, or by opening it); one never resolved simply does not. The first
-   aired episode after it that is not watched; 0 when the list is not there (yet), the episode is not finished, or none
-   has aired yet. The answer is kept for ten minutes (or until the kept lists change) per title, its position and its
-   watched list; "list not there yet" is not kept, so its arrival is not ignored. */
+   memory is asked for off this thread (meta_ask with prefetch: the disk copy is read on the file thread, and only when
+   the cache index already knows it; else the addons), two at a time and two per build, newest first. When the asks
+   have all finished (answered or not) and some title was left waiting, the boards are told so Continue Watching is
+   built again. A title shows "Up next" once its list has been loaded in this session (by this, or by opening it); one
+   never resolved simply does not. The first episode after it that is not watched and that the title page does not
+   treat as unaired (sb_video_unreleased); none when the list is not there (yet), the episode is not finished, or no
+   such episode exists. The answer is kept for ten minutes per title and episode, until the library or that title's
+   list changes; "list not there yet" is not kept, so its arrival is not ignored. At most UP_SCANS lists are read per
+   build; the rest wait for the next one (asked for by the same notice). */
+#define UP_TITLES 24
+#define UP_SCANS 6
 static struct {
-  unsigned key, bucket, mv;
-  char next[80];
-} nextMemo[16];
+  char id[64], cur[80], next[80];
+  unsigned lv, mrev;
+  time_t at;
+  int se, ep;
+} nextMemo[32];
 static struct {
   char id[64];
   time_t at;
-} upAsked[16]; /* the titles asked for lately, answered or not: one ask per ten minutes each */
+} upAsked[32]; /* the titles asked for lately, answered or not: one ask per ten minutes each */
 static unsigned upPending; /* asks in flight */
-static int upBudget, upGot; /* asks left for this build; an answer with episodes came in */
+static int upBudget, upScan; /* asks and list reads left for this build */
+static int upGot, upMore; /* a list came in; a title was left waiting */
+static int upSync; /* the ask being made answered on the spot */
+static void up_settle(void) {
+  if (upPending || !(upGot || upMore))
+    return;
+  upGot = upMore = 0;
+  app_cw_stale();
+}
 static void on_up_meta(cJSON *m, void *ud) {
   (void)ud;
   if (upPending)
     upPending--;
   if (m && js_arr(m, "videos"))
     upGot = 1;
-  if (!upPending && upGot) {
-    upGot = 0;
-    app_refresh_boards(); /* built again: the lists that came in are found in memory */
+  if (upSync) {
+    upBudget++;
+    return;
   }
+  up_settle();
 }
 static void up_ask(const char *id) {
-  if (upBudget <= 0 || upPending >= 2 || !id[0])
+  if (!id[0])
     return;
   time_t now = time(NULL);
-  for (int i = 0; i < 16; i++)
+  for (int i = 0; i < 32; i++)
     if (upAsked[i].id[0] && !strcmp(upAsked[i].id, id) && now - upAsked[i].at < 600)
       return;
+  if (upBudget <= 0 || upPending >= 2) {
+    upMore = 1;
+    return;
+  }
   static int at;
   copy_str(upAsked[at].id, sizeof upAsked[at].id, id);
   upAsked[at].at = now;
-  at = (at + 1) % 16;
+  at = (at + 1) % 32;
   upBudget--;
   upPending++;
-  sb_meta("series", id, on_up_meta, NULL);
+  upSync = 1;
+  meta_ask("series", id, on_up_meta, NULL, 1);
+  upSync = 0;
 }
-static int next_episode(const cJSON *l, char *out, size_t cap) {
+static int next_episode(const cJSON *l, CwPick *pick) {
   const cJSON *s = js_obj(l, "state");
-  const char *id = js_str(l, "_id", ""), *cur = js_str(s, "video_id", ""), *w = js_str(s, "watched", "");
+  const char *id = js_str(l, "_id", ""), *cur = js_str(s, "video_id", "");
   double to = js_num(s, "timeOffset", 0), d = js_num(s, "duration", 0);
-  unsigned key = 2166136261u;
-  for (const char *p = id; *p; p++)
-    key = (key ^ (unsigned char)*p) * 16777619u;
-  for (const char *p = cur; *p; p++)
-    key = (key ^ (unsigned char)*p) * 16777619u;
-  for (const char *p = w; *p; p++)
-    key = (key ^ (unsigned char)*p) * 16777619u;
-  key = (key ^ (to > 0)) * 16777619u;
-  unsigned bucket = (unsigned)(time(NULL) / 600);
-  for (int i = 0; i < 16; i++)
-    if (nextMemo[i].key == key && nextMemo[i].bucket == bucket && nextMemo[i].mv == metaVer) {
-      copy_str(out, cap, nextMemo[i].next);
-      return out[0] != 0;
-    }
-  out[0] = 0;
+  pick->next[0] = 0;
+  pick->se = pick->ep = 0;
   const cJSON *meta = sb_meta_cached("series", id);
   if (!meta) {
     up_ask(id);
-    return 0; /* not known yet: not kept as "no next episode" */
+    return 0;
+  }
+  unsigned mrev = meta_rev("series", id), lv = libVer;
+  time_t now = time(NULL);
+  int slot = 0;
+  for (int i = 0; i < 32; i++) {
+    if (nextMemo[i].at && now - nextMemo[i].at < 600 && nextMemo[i].lv == lv && nextMemo[i].mrev == mrev &&
+        !strcmp(nextMemo[i].id, id) && !strcmp(nextMemo[i].cur, cur)) {
+      copy_str(pick->next, sizeof pick->next, nextMemo[i].next);
+      pick->se = nextMemo[i].se;
+      pick->ep = nextMemo[i].ep;
+      return pick->next[0] != 0;
+    }
+    if (nextMemo[i].at < nextMemo[slot].at)
+      slot = i;
+  }
+  if (upScan <= 0) {
+    upMore = 1;
+    return 0;
   }
   const cJSON *videos = js_arr(meta, "videos");
   int nv = cJSON_GetArraySize(videos);
   int *flags = nv > 0 ? calloc((size_t)nv, sizeof *flags) : NULL;
+  if (nv > 0 && !flags)
+    return 0;
+  upScan--;
   if (flags) {
     lib_ep_watched_map(l, videos, flags);
-    double cs = -1, ce = 0, bs = 0, be = 0, now = (double)time(NULL) * 1000;
+    double cs = -1, ce = 0, bs = 0, be = 0;
     int k = 0, done = 0;
     const cJSON *v, *best = NULL;
     cJSON_ArrayForEach(v, videos) {
-      if (!strcmp(js_str(v, "id", ""), cur)) {
+      if (cur[0] && !strcmp(js_str(v, "id", ""), cur)) {
         cs = js_num(v, "season", -1);
         ce = js_num(v, "episode", 0);
         done = flags[k] || (to > 0 && d > 0 && to > d * 0.96);
@@ -1714,26 +1765,33 @@ static int next_episode(const cJSON *l, char *out, size_t cap) {
     if (cs > 0 && done) {
       k = 0;
       cJSON_ArrayForEach(v, videos) {
-        double se = js_num(v, "season", -1), ep = js_num(v, "episode", 0), rel = video_released(v);
-        if (!flags[k++] && se > 0 && (se > cs || (se == cs && ep > ce)) && rel > 0 && rel <= now &&
-            (!best || se < bs || (se == bs && ep < be))) {
+        double se = js_num(v, "season", -1), ep = js_num(v, "episode", 0);
+        int seen = flags[k++];
+        if (!js_str(v, "id", "")[0] || seen || se <= 0 || !(se > cs || (se == cs && ep > ce)) || sb_video_unreleased(v))
+          continue;
+        if (!best || se < bs || (se == bs && ep < be)) {
           best = v;
           bs = se;
           be = ep;
         }
       }
-      if (best)
-        copy_str(out, cap, js_str(best, "id", ""));
+      if (best) {
+        copy_str(pick->next, sizeof pick->next, js_str(best, "id", ""));
+        pick->se = (int)bs;
+        pick->ep = (int)be;
+      }
     }
   }
   free(flags);
-  static int at;
-  nextMemo[at].key = key;
-  nextMemo[at].bucket = bucket;
-  nextMemo[at].mv = metaVer;
-  copy_str(nextMemo[at].next, sizeof nextMemo[at].next, out);
-  at = (at + 1) % 16;
-  return out[0] != 0;
+  nextMemo[slot].lv = lv;
+  nextMemo[slot].mrev = mrev;
+  nextMemo[slot].at = now;
+  nextMemo[slot].se = pick->se;
+  nextMemo[slot].ep = pick->ep;
+  copy_str(nextMemo[slot].id, sizeof nextMemo[slot].id, id);
+  copy_str(nextMemo[slot].cur, sizeof nextMemo[slot].cur, cur);
+  copy_str(nextMemo[slot].next, sizeof nextMemo[slot].next, pick->next);
+  return pick->next[0] != 0;
 }
 int lib_cw_items_k(ItemList *out, int kind) {
   const cJSON *lib = lib_arr(), *dismissed = store_node("cwDismissed");
@@ -1748,7 +1806,7 @@ int lib_cw_items_k(ItemList *out, int kind) {
       continue;
     double to = js_num(s, "timeOffset", 0), d = js_num(s, "duration", 0);
     int up = to <= 0 || (d > 0 && to > d * 0.96); /* finished: a series may still have its next episode to show */
-    if (up && (strcmp(ty, "series") || !strchr(js_str(s, "video_id", ""), ':')))
+    if (up && (strcmp(ty, "series") || !js_str(s, "video_id", "")[0]))
       continue;
     if (!js_str(it, "name", "")[0])
       continue;
@@ -1787,16 +1845,19 @@ int lib_cw_items_k(ItemList *out, int kind) {
   }
   if (n)
     qsort(picks, n, sizeof *picks, cmp_cw);
-  /* the finished episodes' next ones, newest first and at most six looked up (two titles asked for per build); those
-     without one are left out */
-  int kept = 0, tried = 0;
+  /* the finished episodes' next ones, newest first and for at most UP_TITLES titles (two asked for and UP_SCANS lists
+     read per build, the rest on the next one); those without one are left out */
+  int kept = 0, seen = 0;
   upBudget = 2;
+  upScan = UP_SCANS;
+  upMore = 0;
   for (int i = 0; i < n; i++) {
-    if (picks[i].up && (tried++ >= 6 || !next_episode(picks[i].item, picks[i].next, sizeof picks[i].next)))
+    if (picks[i].up && (seen++ >= UP_TITLES || !next_episode(picks[i].item, &picks[i])))
       continue;
     picks[kept++] = picks[i];
   }
   n = kept;
+  up_settle();
   out->items = calloc(n ? n : 1, sizeof(Item));
   if (!out->items)
     n = 0;
@@ -1806,10 +1867,12 @@ int lib_cw_items_k(ItemList *out, int kind) {
     item_from_lib(&out->items[i], picks[i].item);
     out->items[i].cw = 1;
     out->items[i].anime = base == LIB_CW_ANIME;
-    if (picks[i].up) { /* the next episode, from the start: no progress, "left" below zero says "Up next" */
+    if (picks[i].up) { /* the next episode, from the start: no progress */
       copy_str(out->items[i].videoId, sizeof out->items[i].videoId, picks[i].next);
-      out->items[i].progress = 0;
-      out->items[i].left = -1;
+      out->items[i].progress = out->items[i].left = 0;
+      out->items[i].up = 1;
+      out->items[i].upSe = picks[i].se;
+      out->items[i].upEp = picks[i].ep;
     }
   }
   free(picks);

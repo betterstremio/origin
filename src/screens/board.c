@@ -2805,9 +2805,9 @@ static void board_tick(float dt) {
     board_rebuild(); /* (a tab's page just became ready, or changed: the rows swap in place, the focus row kept) */
    } else if (b->kind == 0 && b->libVer != lib_version()) {
     ItemList cw;
+    b->libVer = lib_version(); /* (before the lookup: Up next may ask for another pass) */
     lib_cw_items(&cw);
     Row *r = b->n && !strcmp(b->rows[0].title, "Continue Watching") ? &b->rows[0] : NULL;
-    b->libVer = lib_version();
     if (r && !r->closing && cw.n) {
       int col = r->items.n && !strcmp(cw.items[0].id, r->items.items[0].id) ? r->col : 0;
       row_clear(r);
@@ -4111,6 +4111,12 @@ void tabs_warm_tick(void) {
 void board_invalidate(void) {
   boards[0].built = 0;
 }
+void board_cw_stale(void) {
+  for (int i = 0; i < NBOARDS; i++)
+    if (boards[i].built && (boards[i].kind == 0 || kindb(&boards[i])))
+      boards[i].libVer = lib_version() - 1;
+} /* Up next changed: Home takes it into its Continue Watching row alone, the Shows / Movies / Anime tabs as for any
+     library change */
 void board_invalidate_all(void) {
 #if SB_PRECISE_POINTER_NAV
   boards[0].pointerBrowse = 0;

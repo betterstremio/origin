@@ -1756,7 +1756,7 @@ void app_open_external(const char *url, const char *name) {
 }
 void app_play(const Stream *s, const char *type, const char *id, const char *vid, int fromStart);
 void app_open_item(const Item *it) {
-  if (it->cw) {
+  if (it->cw && !it->up) {
     Stream st;
     if (sb_resume_stream(it->id, it->videoId, &st)) {
       app_play(&st, it->type, it->id, it->videoId, 0);
@@ -2531,6 +2531,10 @@ void app_refresh_boards(void) {
   if (app_is_board(SCR))
     board_refresh_quiet();
 } /* in place: no row replays its entrance */
+void app_cw_stale(void) {
+  extern void board_cw_stale(void);
+  board_cw_stale();
+}
 void app_init(void) {
   vig_tex(0);
   vig_tex(1); /* both shadings made at start: the first title page would make its own mid-zoom */
