@@ -299,6 +299,7 @@ static const struct { const char *name; SDL_Keycode key; } KEYS[] = {
   { "XF86Yellow", SDLK_F3 }, { "Yellow", SDLK_F3 }, { "XF86Blue", SDLK_F4 }, { "Blue", SDLK_F4 },
 };
 
+static SDL_Keycode heldArrow = SDLK_UNKNOWN; /* the arrow that is down (host thread only) */
 SBH_API void sb_host_key(const char *name, int down) {
   if (!name || !name[0]) return;
   SDL_Keycode k = SDLK_UNKNOWN;
@@ -306,8 +307,14 @@ SBH_API void sb_host_key(const char *name, int down) {
   for (size_t i = 0; k == SDLK_UNKNOWN && i < sizeof KEYS / sizeof *KEYS; i++) if (!strcmp(KEYS[i].name, name)) k = KEYS[i].key;
   if (down && !B.keySeen) { B.keySeen = 1; sbh_trace("key", name); }
   if (k == SDLK_UNKNOWN) { if (down) fprintf(stderr, "[keys] not used: %s\n", name); return; }
+  /* the host sends a held key as one keydown after another, with no repeat flag: an arrow that is still down is marked
+     a repeat here, as SDL does on other platforms (a held Left then stops at the first card, see app_key_held) */
+  int arrow = k == SDLK_LEFT || k == SDLK_RIGHT || k == SDLK_UP || k == SDLK_DOWN, repeat = 0;
+  if (arrow && down) { repeat = heldArrow == k; heldArrow = k; }
+  else if (arrow && heldArrow == k) heldArrow = SDLK_UNKNOWN;
   SDL_Event e; memset(&e, 0, sizeof e);
   e.type = down ? SDL_KEYDOWN : SDL_KEYUP; e.key.state = down ? SDL_PRESSED : SDL_RELEASED; e.key.keysym.sym = k;
+  e.key.repeat = (Uint8)repeat;
   SDL_PushEvent(&e);
 }
 
@@ -327,6 +334,7 @@ SBH_API void sb_host_text(const char *utf8) {
 SBH_API void sb_host_life(int front) {
   SDL_Event e; memset(&e, 0, sizeof e); e.type = front ? SDL_APP_DIDENTERFOREGROUND : SDL_APP_DIDENTERBACKGROUND; SDL_PushEvent(&e);
   sbh_trace(front ? "front" : "back", NULL);
+  heldArrow = SDLK_UNKNOWN; /* (a key let go while away never sends its keyup) */
   if (!front) video_pause_now();
 }
 
