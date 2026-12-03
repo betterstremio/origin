@@ -35,15 +35,17 @@ static int SDLCALL on_event(void *ud, SDL_Event *e) {
 }
 /* a pull that changed the library: applied in a pause of the remote (a rebuild in the middle of a move is a
    hitch), at most 5 s later */
-static void on_lib(int changed, void *ud) {
-  (void)ud;
-  if (!changed)
-    return;
+void sync_home_changed(void) {
   board_invalidate();
   if (!rebuildWanted) {
     rebuildWanted = 1;
     rebuildSince = app_now();
   }
+}
+static void on_lib(int changed, void *ud) {
+  (void)ud;
+  if (changed)
+    sync_home_changed();
 }
 static void on_addons(int changed, void *ud) {
   (void)ud;
@@ -51,8 +53,10 @@ static void on_addons(int changed, void *ud) {
     return;
   toast(T("Addons updated"), 2600, NULL);
   board_invalidate();
-  if (SCR == SCR_HOME && !player_open())
+  if (SCR == SCR_HOME && !player_open()) {
+    rebuildWanted = 0; /* (this rebuild covers one that was waiting) */
     board_rebuild();
+  }
 }
 void sb_sync_soon(int force) {
   if (!libBoot)

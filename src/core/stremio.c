@@ -1,4 +1,5 @@
 #include <ctype.h>
+#include <limits.h>
 #include "core/anime_map.h"
 #include "core/stremio.h"
 #include "core/bgtrailer.h"
@@ -322,10 +323,9 @@ static int addon_pinned(const cJSON *ad) {
    search or a list of ids. from: how many to pass over first */
 typedef struct {
   const cJSON *ad, *cat;
-  int ai, ci, ord;
+  int ai, ci, idx, listed, ord;
   const char *title; /* the title Nuvio gives it, or NULL */
 } CatRef;
-#define MAXREFS 256
 /* Nuvio's Home settings for one catalogue: its entry in "nvHomeCats" (addon_id, type, catalog_id, enabled, order,
    custom_title), or NULL. Collections have their own entries and are left to the Collections */
 static const cJSON *nv_home_item(const cJSON *items, const cJSON *ad, const char *type, const char *id) {
@@ -343,37 +343,53 @@ static const cJSON *nv_home_item(const cJSON *items, const cJSON *ad, const char
   }
   return NULL;
 }
-/* Home as the Nuvio account has set it: the catalogues it hid left out, the rest in its order and under its titles;
-   the ones it does not list (a new addon) after them, in addon order */
-static void nv_home_apply(CatRef *r, int *n) {
+/* the Nuvio account's Home settings, or NULL (another account, or none set: Home as before) */
+static const cJSON *nv_home_items(void) {
   const cJSON *items = acct_is_nuvio() ? store_node("nvHomeCats") : NULL;
+  return cJSON_IsArray(items) && cJSON_GetArraySize(items) ? items : NULL;
+}
+static int nv_home_hidden(const cJSON *it) {
+  return it && cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(it, "enabled"));
+}
+static int nv_home_cmp(const void *x, const void *y) {
+  const CatRef *a = x, *b = y;
+  if (a->listed != b->listed)
+    return b->listed - a->listed;
+  if (a->ord != b->ord)
+    return a->ord < b->ord ? -1 : 1;
+  return a->idx - b->idx;
+}
+/* Home as the Nuvio account has set it: the catalogues it hid left out, the rest in its order and under its titles;
+   the ones it does not list (a new addon) after them, in addon order. An order that is no 32-bit number goes last */
+static void nv_home_apply(CatRef *r, int *n) {
+  const cJSON *items = nv_home_items();
   int w = 0;
-  if (!cJSON_IsArray(items) || !cJSON_GetArraySize(items))
+  if (!items || !*n)
     return;
   for (int i = 0; i < *n; i++) {
     const cJSON *it = nv_home_item(items, r[i].ad, js_str(r[i].cat, "type", ""), js_str(r[i].cat, "id", ""));
-    if (it && cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(it, "enabled")))
+    if (nv_home_hidden(it))
       continue;
     const char *ct = it ? js_str(it, "custom_title", "") : "";
-    r[i].ord = it ? (int)js_num(it, "order", 0) : 1000000 + i;
+    const cJSON *o = it ? cJSON_GetObjectItemCaseSensitive(it, "order") : NULL;
+    r[i].listed = it != NULL;
+    r[i].ord =
+        cJSON_IsNumber(o) && o->valuedouble >= INT_MIN && o->valuedouble <= INT_MAX ? (int)o->valuedouble : INT_MAX;
     r[i].title = *ct ? ct : NULL;
     r[w++] = r[i];
   }
-  for (int i = 1; i < w; i++) { /* stable: equal orders keep the addon order */
-    CatRef t = r[i];
-    int j = i - 1;
-    for (; j >= 0 && r[j].ord > t.ord; j--)
-      r[j + 1] = r[j];
-    r[j + 1] = t;
-  }
+  qsort(r, (size_t)w, sizeof *r, nv_home_cmp);
   *n = w;
 }
-/* home: Home's list (a Nuvio account's own settings applied); else every catalogue, in addon order */
-static int board_defs(CatalogDef *out, int max, int from, int home) {
-  CatRef refs[MAXREFS];
-  int nr = 0, n = 0;
+/* home: Home's list (a Nuvio account's own settings applied); else every catalogue, in addon order. eligible: how many
+   catalogues there were before the settings left some out */
+static int board_defs(CatalogDef *out, int max, int from, int home, int *eligible) {
+  CatRef *refs = NULL;
+  int nr = 0, cap = 0, n = 0;
   cJSON *a = sb_addons();
   const cJSON *ad;
+  if (eligible)
+    *eligible = 0;
   if (!a)
     return 0;
   int ai = 0;
@@ -392,14 +408,23 @@ static int board_defs(CatalogDef *out, int max, int from, int home) {
           ci++;
           continue;
         } /* a debrid service's own file list (AIOStreams' "TorBox" library): no artwork, no row */
-        if (ctype && cid && *ctype && *cid && addon_cat_default_extra(cat, ex, sizeof ex) == 0 && nr < MAXREFS) {
-          refs[nr] = (CatRef){ ad, cat, ai, ci, nr, NULL };
+        if (ctype && cid && *ctype && *cid && addon_cat_default_extra(cat, ex, sizeof ex) == 0) {
+          if (nr == cap) {
+            CatRef *g = realloc(refs, sizeof *refs * (size_t)(cap = cap ? cap * 2 : 64));
+            if (!g)
+              goto built;
+            refs = g;
+          }
+          refs[nr] = (CatRef){ ad, cat, ai, ci, nr, 0, 0, NULL };
           nr++;
         }
         ci++;
       }
     ai++;
   }
+built:
+  if (eligible)
+    *eligible = nr;
   if (home)
     nv_home_apply(refs, &nr);
   for (int i = from; i < nr && n < max; i++) {
@@ -419,12 +444,13 @@ static int board_defs(CatalogDef *out, int max, int from, int home) {
     addon_join(path, sizeof path, base, t);
     def_set(&out[n++], title, ctype, path, ex, addon_cat_extra(cat, "skip", NULL, NULL, NULL), key);
   }
+  free(refs);
   return n;
 }
 int sb_pinned_defs(CatalogDef *out, int max) {
   int n = 0;
   cJSON *a = sb_addons();
-  const cJSON *ad;
+  const cJSON *ad, *items = nv_home_items();
   if (!a)
     return 0;
   cJSON_ArrayForEach(ad, a) {
@@ -441,7 +467,14 @@ int sb_pinned_defs(CatalogDef *out, int max) {
       if (!ct || !ci || n >= max || addon_cat_default_extra(cat, ex, sizeof ex))
         continue;
       char title[96], key[48], path[ADDON_URL_MAX], te[96], ie[300], t[420];
-      snprintf(title, sizeof title, "%s: %s", nm, type_label(ct));
+      const cJSON *it = items ? nv_home_item(items, ad, ct, ci) : NULL;
+      const char *custom = it ? js_str(it, "custom_title", "") : "";
+      if (nv_home_hidden(it))
+        continue;
+      if (*custom)
+        copy_str(title, sizeof title, custom);
+      else
+        snprintf(title, sizeof title, "%s: %s", nm, type_label(ct));
       snprintf(key, sizeof key, "pin_%d", n);
       addon_urlenc(ct, te, sizeof te);
       addon_urlenc(ci, ie, sizeof ie);
@@ -454,8 +487,8 @@ int sb_pinned_defs(CatalogDef *out, int max) {
 }
 #define HOME_ROWS 8
 int sb_home_defs(CatalogDef *out, int max) {
-  int n = board_defs(out, max < HOME_ROWS ? max : HOME_ROWS, 0, 1);
-  if (!n) {
+  int eligible, n = board_defs(out, max < HOME_ROWS ? max : HOME_ROWS, 0, 1, &eligible);
+  if (!n && !eligible) {
     const char *defs[4][4] = { { "Popular · Movies", "movie", CINEMETA "/catalog/movie/top", "cin_m_top" },
                                { "Popular · Series", "series", CINEMETA "/catalog/series/top", "cin_s_top" },
                                { "Top Rated · Movies", "movie", CINEMETA "/catalog/movie/imdbRating", "cin_m_ir" },
@@ -488,7 +521,7 @@ int sb_disc_defs(CatalogDef *out, int max, const char *type, int own) {
   }
   if (n < max &&
       !own) { /* own: the Shows / Movies tabs keep to their own rows; the addons' catalogues are on the Catalogue */
-    int m = board_defs(out + n, max - n, HOME_ROWS, 0), w = n;
+    int m = board_defs(out + n, max - n, HOME_ROWS, 0, NULL), w = n;
     for (int i = 0; i < m; i++)
       if (!type || !strcmp(out[n + i].type, type)) {
         if (w != n + i)
@@ -637,7 +670,7 @@ int sb_kind_defs(CatalogDef *out, int max, const char *type, int lowMem) {
 }
 /* the Catalogue tab: every installed catalogue of every addon, in addon order (Home's first rows too) */
 int sb_all_defs(CatalogDef *out, int max) {
-  return board_defs(out, max, 0, 0);
+  return board_defs(out, max, 0, 0, NULL);
 }
 /* ---- a collection's sources (the order of Nuvio's fetchAddonSourceItems, GPL-3.0) ---- */
 static const cJSON *cat_find(const cJSON *ad, const char *id, const char *type, int comma) {
