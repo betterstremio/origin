@@ -853,8 +853,13 @@ const Stream *best_pick(const Stream *const *list, int n, double durMin, const T
   if (durMin <= 0)
     durMin = 100;
   int mx = c->maxRes ? c->maxRes : 1080;
-  BestRate *rs = n > 0 ? malloc(n * sizeof *rs) : NULL;
-  int *tk = n > 0 ? malloc(n * sizeof *tk) : NULL, m = 0;
+  BestRate *rs = n > 0 && (size_t)n <= SIZE_MAX / sizeof *rs ? malloc((size_t)n * sizeof *rs) : NULL;
+  int *tk = n > 0 && (size_t)n <= SIZE_MAX / sizeof *tk ? malloc((size_t)n * sizeof *tk) : NULL, m = 0;
+  if (n > 0 && (!rs || !tk)) {
+    free(rs);
+    free(tk);
+    return NULL;
+  }
   for (int i = 0; i < n; i++) {
     int res = 0;
     if (!list[i] || !list[i]->url[0] || !rate(list[i], c, mbps, durMin, &rs[m], &res))
@@ -1545,7 +1550,8 @@ static void on_part(StreamGroup *g, int gi, void *ud) {
   if (F.on && !F.fin && (unsigned)(uintptr_t)ud == F.tok) {
     if (F.first) {
       best_first_offer(&F.fs, g->items, g->n, gi, first_usable_and_fresh);
-      F.n += g->n;
+      if (g->n > 0 && g->n <= INT_MAX - F.n)
+        F.n += g->n;
     } else if (g->n > 0 && F.n >= 0 && (size_t)g->n <= (size_t)INT_MAX - (size_t)F.n) {
       int need = F.n + g->n;
       if (need > F.cap) {
