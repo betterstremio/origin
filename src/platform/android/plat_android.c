@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <pthread.h>
+#include <sched.h>
 #include <unistd.h>
 #include <sys/stat.h>
 #include <sys/resource.h>
@@ -235,6 +236,11 @@ int plat_text_input(void) {
 } /* a remote has no keyboard: the app draws its own (a phone opens the system's per field: core/form.h) */
 void plat_thread_background(int nice) {
   setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), nice);
+}
+void plat_thread_batch(void) {
+  struct sched_param sp;
+  memset(&sp, 0, sizeof sp);
+  sched_setscheduler(0, SCHED_BATCH, &sp);
 }
 int plat_mem_total_mb(void) {
   if (getenv("SB_MEMMB"))

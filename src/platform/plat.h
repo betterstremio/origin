@@ -25,6 +25,13 @@ const char *plat_device_name(void);
 int plat_mem_total_mb(void);
 void plat_thread_background(
     int nice); /* the calling thread yields to the drawing thread (and threads it starts inherit it) */
+/* the calling thread gets no wake-up preemption of the drawing thread (SCHED_BATCH, Android only; elsewhere nothing).
+   Only for workers that can fall behind: it is inherited by the threads they start */
+#ifdef __ANDROID__
+void plat_thread_batch(void);
+#else
+static inline void plat_thread_batch(void) {}
+#endif
 /* an SDL event as the app's life sees it: 1 = back in front (a relaunch, a return from another app),
    -1 = sent to the back, 0 = neither. webOS also accepts NULL from its away loop for a throttled focus poll. */
 int plat_lifecycle(const SDL_Event *e);

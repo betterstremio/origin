@@ -634,6 +634,7 @@ static void enc_run(Img *im) {
 static void *encoder(void *a) {
   (void)a;
   plat_thread_background(15); /* the lowest the app uses */
+  plat_thread_batch();
   for (;;) {
     pthread_mutex_lock(&mu);
     while (!ejn)
@@ -843,6 +844,7 @@ static int near_focus(const Img *im) {
 }
 static void *worker(void *a) {
   plat_thread_background(10);
+  plat_thread_batch();
   int wid = (int)(intptr_t)a;
   net_keep_this_thread();
   for (;;) {
