@@ -2065,6 +2065,14 @@ static int audio_convert(int ord, int copy, int dv, const char *why) {
 static const char *dv_lesson(int profile) {
   return profile == 5 ? "dv5Hls" : "dv81Hls";
 }
+/* what the TV says of the original stream playing now: 1 Dolby Vision, 0 anything else, -1 not known (nothing playing
+   from the file, the TV doesn't report it, or the local stream is what plays) */
+static int native_shows_dv(void) {
+  char h[32];
+  if (P.dts.conv || video_state() != VID_PLAYING || !video_live() || !video_hdr(h, sizeof h))
+    return -1;
+  return strcasestr(h, "dolby") != NULL;
+}
 static int dv7_wanted(void) {
   if (P.isTrailer || P.isHls || strncmp(P.url, "http", 4) || !hls_conv_available())
     return 0;
@@ -2076,6 +2084,13 @@ static int dv7_wanted(void) {
   int el = 0, p = mkv_dovi(mkv, &el);
   if (p != 7 && !(p == 5 && !el))
     return 0;
+  if (p == 5) {
+    /* (a profile 5 picture that already shows as Dolby Vision stays as it is; when the TV doesn't say, only
+       "dv5Convert" sends it through the local stream) */
+    int shown = native_shows_dv();
+    if (shown == 1 || (shown < 0 && strcmp(store_get("dv5Convert", "false"), "true")))
+      return 0;
+  }
   return best_learned(dv_lesson(p)) == 0 ? 0 : p;
 }
 static int dv7_convert(const AudioTracks *a, int ord, const char *why) {
@@ -2345,6 +2360,9 @@ static void dts_conv_tick(void) {
           /* (profile 5 shown as anything but Dolby Vision, "none" too: sent this way it brings nothing on this TV) */
           if (yes || strcasestr(h, "hdr") || P.dts.dv == 5)
             best_learn(dv_lesson(P.dts.dv), yes);
+          if (!yes && P.dts.dv == 5 && P.dts.copyA) /* (nothing gained: the original plays on from here; with the
+                                                       sound converted the stream stays, the sound needs it) */
+            audio_restore_native(P.dts.convOrd, audio_position());
         } else if (now_() - P.dts.dvAt >= 15)
           P.dts.dvSeen = 1;
       }
@@ -2353,14 +2371,20 @@ static void dts_conv_tick(void) {
       P.dts.dvAt = 0;
   }
 }
-/* videoErr: the TV's player gave an error (not a timeout, not the sound refused) */
+/* the TV's player refused the HLS segments' video format (webOS: 201, or a codec named); any other error says nothing
+   about the TV. videoErr: the TV's player gave an error (not a timeout, not the sound refused) */
+static int hls_video_refused(const char *why, int videoErr) {
+  return videoErr && !video_audio_unsupported() &&
+         (tv_code(why, 201, 201) || strstr(why, "Codec") || strstr(why, "codec"));
+}
 static void dts_conv_failed(const char *why, int videoErr) {
   fprintf(stderr, "[dts] audio track %d did not play (%s)\n", P.dts.convOrd, why);
   double at = audio_position();
   if (P.dts.dv == 7)
     best_learn("dv81Hls", 0);
-  /* (profile 5 only: a TV that has shown it as Dolby Vision keeps its yes, this film's trouble is not the TV's) */
-  else if (P.dts.dv == 5 && best_learned("dv5Hls") != 1)
+  /* (profile 5 only when the TV refused the picture before any: a sound refused, another error or a timeout is this
+     film's trouble, not the TV's) */
+  else if (P.dts.dv == 5 && !P.dts.played && hls_video_refused(why, videoErr) && best_learned("dv5Hls") != 1)
     best_learn("dv5Hls", 0);
   if (P.dts.copyA) {
     audio_restore_native(P.dts.convOrd, at);
@@ -2379,8 +2403,7 @@ static void dts_conv_failed(const char *why, int videoErr) {
   /* HEVC from local HLS doesn't play here: learned only when the TV's player refused the HLS segments' video format
      before any picture (webOS: 201, or a codec named). Any other error (a source that broke off, a file it couldn't
      open, a timeout) says nothing about the TV */
-  if (P.dts.hevc && P.dts.indexed && !P.dts.played && videoErr && !P.dts.dv && !video_audio_unsupported() &&
-      (tv_code(why, 201, 201) || strstr(why, "Codec") || strstr(why, "codec")))
+  if (P.dts.hevc && P.dts.indexed && !P.dts.played && !P.dts.dv && hls_video_refused(why, videoErr))
     best_learn("hlsHevcOk", 0);
   dts_fallback_native(1, at, why);
 }
