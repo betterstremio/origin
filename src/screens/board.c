@@ -1373,6 +1373,15 @@ static void logo_src(const Item *it, char *out, size_t cap) {
   else
     sb_logo_of(it, out, cap);
 }
+/* 2 GB or less: fewer logos asked ahead. Decided once (an unknown size counts as large), never read again per frame */
+static int small_tv(void) {
+  static int v = -1;
+  if (v < 0) {
+    int mem = plat_mem_total_mb();
+    v = mem > 0 && mem <= 2048;
+  }
+  return v;
+}
 /* the text art of the titles the hero may show next, asked for well before (at the exact size it is drawn: one
    decode, ready when the hero changes): every spotlight title, and the cards around the focus in its row and the
    rows next to it. Asked again every half second, so translated art that turns up later is fetched too and what
@@ -1385,7 +1394,7 @@ static void logos_ahead(Board *b, int force) {
     return;
   at[bi] = now;
   char lu[512];
-  int mem = plat_mem_total_mb(), small = mem > 0 && mem <= 2048;
+  int small = small_tv();
   /* a TV with 2 GB or less: the shown title's art and the next two (the billboard turns slowly), not every one */
   for (int k = 0, n = small && b->nfeat > 3 ? 3 : b->nfeat; k < n; k++) {
     logo_src(&b->feat[small ? (b->featIdx + k) % b->nfeat : k], lu, sizeof lu);
@@ -1563,7 +1572,7 @@ static void hero_ahead(Board *b) {
     return;
   } /* the spotlight's next title, before it turns */
   Row *r = &b->rows[b->rowIdx];
-  int mem = plat_mem_total_mb(), small = mem > 0 && mem <= 2048; /* (logos_ahead's window: one card either side) */
+  int small = small_tv(); /* (logos_ahead's window: one card either side) */
   for (int d = -2; d <= 3; d++) {
     int c = r->col + d;
     if (!d || c < 0 || c >= r->items.n)
