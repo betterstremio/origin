@@ -1563,6 +1563,7 @@ static void hero_ahead(Board *b) {
     return;
   } /* the spotlight's next title, before it turns */
   Row *r = &b->rows[b->rowIdx];
+  int mem = plat_mem_total_mb(), small = mem > 0 && mem <= 2048; /* (logos_ahead's window: one card either side) */
   for (int d = -2; d <= 3; d++) {
     int c = r->col + d;
     if (!d || c < 0 || c >= r->items.n)
@@ -1571,9 +1572,11 @@ static void hero_ahead(Board *b) {
     if (d >= -1) {
       meta_ask(b, b->rowIdx, c);
       char lu[512];
-      logo_src(it, lu, sizeof lu);
-      if (lu[0])
-        img_prefetch_pri(lu, 520, 175);
+      if (!small || d <= 1) {
+        logo_src(it, lu, sizeof lu);
+        if (lu[0])
+          img_prefetch_pri(lu, 520, 175);
+      }
     }
     if (!b->cine && d <= 2 && sb_bg_mid(it, bu, sizeof bu)[0])
       img_prefetch(bu, 1280, 720);
