@@ -51,7 +51,10 @@ void sglass_bake(SGlass *g, float x, float y, float w, float h) {
     return;
   float alpha = 1;
   GLuint src = bg_glass_tex(&alpha);
-  int live = !getenv("SB_GLASS_BG"); /* SB_GLASS_BG=1: the backdrop alone, as before */
+  static int glassBg = -1;
+  if (glassBg < 0)
+    glassBg = getenv("SB_GLASS_BG") != NULL;
+  int live = !glassBg; /* SB_GLASS_BG=1: the backdrop alone, as before */
   if (live) {
     src = 1;
     alpha = 1;
@@ -122,7 +125,10 @@ void sglass_bake(SGlass *g, float x, float y, float w, float h) {
   gfx_target_end();
   g->ok = 1;
   tween_to(&g->a, 1, 0.3f, EASE_IN_OUT);
-  if (getenv("SB_SLOWLOG"))
+  static int slowLog = -1;
+  if (slowLog < 0)
+    slowLog = getenv("SB_SLOWLOG") != NULL;
+  if (slowLog)
     fprintf(stderr, "[glass] bake %dx%d in %u ms\n", W, H, SDL_GetTicks() - tb0);
 }
 void sglass_tick(SGlass *g, float dt) {

@@ -88,15 +88,17 @@ int plat_text_input(void) { return 0; }
 const char *plat_device_name(void) { return devName; }
 
 int plat_mem_total_mb(void) {
+  static int mb = -1; /* the RAM total does not change: read once */
+  if (mb >= 0) return mb;
   FILE *f = fopen("/proc/meminfo", "r");
-  if (!f) return 1024;
+  if (!f) return mb = 1024;
   char line[128];
   long kb = -1;
   while (fgets(line, sizeof line, f)) {
     if (sscanf(line, "MemTotal: %ld kB", &kb) == 1) break;
   }
   fclose(f);
-  return kb > 0 ? (int)(kb / 1024) : 1024;
+  return mb = kb > 0 ? (int)(kb / 1024) : 1024;
 }
 
 void plat_thread_background(int nice) { setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), nice); } /* per thread on Linux: the drawing thread keeps the one core first */

@@ -2310,7 +2310,10 @@ static void on_page(ItemList *l, int more, void *ud) {
   r->skipAt += l->total;
   if (!l->total || !add || more == 0 || r->items.n >= SEEALL_AT)
     r->more = 0;
-  if (getenv("SB_SLOWLOG"))
+  static int slowLog = -1;
+  if (slowLog < 0)
+    slowLog = getenv("SB_SLOWLOG") != NULL;
+  if (slowLog)
     fprintf(stderr, "[cat] page of %s: %d new, %d in the row%s\n", r->title, add, r->items.n,
             r->more ? "" : " (the end)");
   itemlist_free(l);
