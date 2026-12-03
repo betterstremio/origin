@@ -287,14 +287,18 @@ void plat_thread_background(int nice) {
     pthread_set_qos_class_self_np(nice >= 15 ? QOS_CLASS_BACKGROUND : QOS_CLASS_UTILITY, 0);
 }
 int plat_mem_total_mb(void) {
-  static int mb = -1; /* the RAM total does not change: read once */
-  if (mb >= 0)
-    return mb;
   if (getenv("SB_MEMMB"))
-    return mb = atoi(getenv("SB_MEMMB")); /* development: act like a small device */
+    return atoi(getenv("SB_MEMMB")); /* development: act like a small device */
+  static int cached; /* the RAM total does not change: read once it reads (a failed read is tried again next time) */
+  int mb = __atomic_load_n(&cached, __ATOMIC_RELAXED);
+  if (mb > 0)
+    return mb;
   uint64_t m = 0;
   size_t n = sizeof m;
-  return mb = sysctlbyname("hw.memsize", &m, &n, NULL, 0) == 0 ? (int)(m >> 20) : 0;
+  mb = sysctlbyname("hw.memsize", &m, &n, NULL, 0) == 0 ? (int)(m >> 20) : 0;
+  if (mb > 0)
+    __atomic_store_n(&cached, mb, __ATOMIC_RELAXED);
+  return mb;
 }
 /* Minimise/hide, app background, and screen-lock background events leave the front; focus moving to another window is
    not that, because a film may be on a second monitor or merely covered. */

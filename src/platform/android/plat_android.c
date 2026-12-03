@@ -237,21 +237,25 @@ void plat_thread_background(int nice) {
   setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), nice);
 }
 int plat_mem_total_mb(void) {
-  static int mb = -1; /* the RAM total does not change: read once */
-  if (mb >= 0)
-    return mb;
   if (getenv("SB_MEMMB"))
-    return mb = atoi(getenv("SB_MEMMB"));
+    return atoi(getenv("SB_MEMMB"));
+  static int cached; /* the RAM total does not change: read once it reads (a failed read is tried again next time) */
+  int mb = __atomic_load_n(&cached, __ATOMIC_RELAXED);
+  if (mb > 0)
+    return mb;
   FILE *f = fopen("/proc/meminfo", "r");
   if (!f)
-    return mb = 0;
+    return 0;
   char line[128];
   long kb = 0;
   while (fgets(line, sizeof line, f))
     if (sscanf(line, "MemTotal: %ld kB", &kb) == 1)
       break;
   fclose(f);
-  return mb = (int)(kb / 1024);
+  mb = (int)(kb / 1024);
+  if (mb > 0)
+    __atomic_store_n(&cached, mb, __ATOMIC_RELAXED);
+  return mb;
 }
 /* Home, another app or the screen going off: SDL's app events; only a return after a leave counts */
 int plat_lifecycle(const SDL_Event *e) {

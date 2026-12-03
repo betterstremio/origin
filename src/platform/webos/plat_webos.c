@@ -271,19 +271,23 @@ void plat_thread_background(int nice) {
   setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), nice);
 } /* per thread on Linux */
 int plat_mem_total_mb(void) {
-  static int mb = -1; /* the RAM total does not change: read once */
-  if (mb >= 0)
+  static int cached; /* the RAM total does not change: read once it reads (a failed read is tried again next time) */
+  int mb = __atomic_load_n(&cached, __ATOMIC_RELAXED);
+  if (mb > 0)
     return mb;
   FILE *f = fopen("/proc/meminfo", "r");
   if (!f)
-    return mb = 0;
+    return 0;
   char line[128];
   long kb = 0;
   while (fgets(line, sizeof line, f))
     if (sscanf(line, "MemTotal: %ld kB", &kb) == 1)
       break;
   fclose(f);
-  return mb = (int)(kb / 1024);
+  mb = (int)(kb / 1024);
+  if (mb > 0)
+    __atomic_store_n(&cached, mb, __ATOMIC_RELAXED);
+  return mb;
 }
 /* the TV sends the app to the back for another app, the home launcher or the screen saver, and a relaunch
    (its icon picked while it runs) brings the same process back: the window loses and regains its focus,
