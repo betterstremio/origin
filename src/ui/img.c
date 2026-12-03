@@ -893,6 +893,8 @@ int img_init(const char *dir) {
   long nc = sysconf(_SC_NPROCESSORS_ONLN);
   if (nc >= 4 && (mb <= 0 || mb >= 1500))
     decMax = nc > 5 ? 4 : (int)nc - 1;
+  if (mb > 0 && mb <= 2048 && decMax > 2)
+    decMax = 2; /* 3 decoders on a quad-core 2 GB stick compete with the drawing thread: two at most */
 #if SB_WINDOWED
   if (nc > 6)
     decMax = nc - 2 > 8 ? 8 : (int)nc - 2; /* a desktop CPU: every core but the drawing's and the system's, up to 8 */

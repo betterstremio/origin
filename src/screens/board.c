@@ -157,7 +157,7 @@ typedef struct {
   HeroView view;
   Tween logoIn;
   TmdbWait hw;
-  int aheadDone;
+  int aheadDone, aheadBg; /* (aheadBg: the cinematic layout's one backdrop, after a longer rest) */
   /* the view is compared with what it would be now only when something it reads moved: the hero item (heroVer), its
      translation, its logo's state */
   unsigned heroVer, inVer, viewVer;
@@ -1385,8 +1385,10 @@ static void logos_ahead(Board *b, int force) {
     return;
   at[bi] = now;
   char lu[512];
-  for (int i = 0; i < b->nfeat; i++) {
-    logo_src(&b->feat[i], lu, sizeof lu);
+  int mem = plat_mem_total_mb(), small = mem > 0 && mem <= 2048;
+  /* a TV with 2 GB or less: the shown title's art and the next two (the billboard turns slowly), not every one */
+  for (int k = 0, n = small && b->nfeat > 3 ? 3 : b->nfeat; k < n; k++) {
+    logo_src(&b->feat[small ? (b->featIdx + k) % b->nfeat : k], lu, sizeof lu);
     if (lu[0])
       img_prefetch_pri(lu, 520, 175);
   }
@@ -1397,7 +1399,10 @@ static void logos_ahead(Board *b, int force) {
     if (ri < 0 || ri >= b->n || b->rows[ri].hidden)
       continue;
     Row *r = &b->rows[ri];
-    int lo = ri == b->rowIdx ? r->col - 1 : r->col, hi = ri == b->rowIdx ? r->col + 3 : r->col + 1;    for (int c = lo; c <= hi; c++) {
+    int lo = ri == b->rowIdx ? r->col - 1 : r->col, hi = ri == b->rowIdx ? r->col + 3 : r->col + 1;
+    if (small)
+      hi = ri == b->rowIdx ? r->col + 1 : r->col; /* (the card and one either side; the card in the rows next to it) */
+    for (int c = lo; c <= hi; c++) {
       if (c < 0 || c >= r->items.n)
         continue;
       logo_src(&r->items.items[c], lu, sizeof lu);
@@ -1464,6 +1469,7 @@ static void hero_put(Board *b) {
     tween_set(&b->logoIn, 1);
   b->heroSpot = spotOn(b);
   b->heroShown = 1;
+  b->aheadBg = 0;
   b->aheadDone = 0; /* Discover's layouts come and go with the content, while the hero is invisible */
   if (desc_ready(b, b->view.desc)) {
     b->fadeHold = 0;
@@ -1530,14 +1536,26 @@ static void hero_apply(Board *b) {
       img_prefetch_pri(lu, 520, 175);
   } /* (the view shown keeps its own logo until it has faded out: it swapped in under the old words) */
 }
-/* the neighbours' details and logos while the remote rests: the hero then shows them at once, in one fade */
+/* the neighbours' details and logos while the remote rests: the hero then shows them at once, in one fade. Their
+   backdrops too, for the classic layout's page backdrop; the cinematic layout draws none (its billboard fetches
+   its own next picture), so only the details page of the focused card wants one: that one, after a longer rest, so
+   a run of moves decodes, uploads and encodes nothing for the cards passed */
 static void hero_ahead(Board *b) {
-  if (b->aheadDone || app_idle() < 0.3f || b->rowIdx >= b->n)
+  float idle = app_idle();
+  if (b->rowIdx >= b->n)
+    return;
+  char bu[512];
+  if (b->cine && b->aheadDone && !b->aheadBg && idle >= 1.0f && !spotOn(b)) {
+    b->aheadBg = 1;
+    Row *r = &b->rows[b->rowIdx];
+    if (r->col >= 0 && r->col < r->items.n && sb_bg_mid(&r->items.items[r->col], bu, sizeof bu)[0])
+      img_prefetch(bu, 1280, 720);
+  }
+  if (b->aheadDone || idle < 0.3f)
     return;
   b->aheadDone = 1;
-  char bu[512];
   if (spotOn(b)) {
-    if (b->nfeat > 1) {
+    if (b->nfeat > 1 && !b->cine) {
       const Item *nx = &b->feat[(b->featIdx + 1) % b->nfeat];
       if (sb_bg_mid(nx, bu, sizeof bu)[0])
         img_prefetch(bu, 1280, 720);
@@ -1557,7 +1575,7 @@ static void hero_ahead(Board *b) {
       if (lu[0])
         img_prefetch_pri(lu, 520, 175);
     }
-    if (d <= 2 && sb_bg_mid(it, bu, sizeof bu)[0])
+    if (!b->cine && d <= 2 && sb_bg_mid(it, bu, sizeof bu)[0])
       img_prefetch(bu, 1280, 720);
   } /* the backdrops two either side, at the size the backdrop draws them */
 }
