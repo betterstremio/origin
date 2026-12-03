@@ -820,6 +820,10 @@ static int key(int k) {
         S.ri -= C;
       else if (S.nsug)
         S.zone = 1;
+      else {
+        topnav_focus();
+        return 1;
+      }
     } else if (k == K_DOWN) {
       if (S.ri + C < S.items.n)
         S.ri += C;
@@ -1040,7 +1044,7 @@ static void draw(void) {
     static char h[160], hq[48];
     static int hn = -1;
     static unsigned hLg; /* the hint line: made when the query, the results or the language change */
-    int hs = S.items.n ? 1 : S.allFailed ? 2 : 0;
+    int hs = S.items.n ? 1 : S.allFailed ? 2 : search_busy() ? 3 : 0;
     if (hLg != i18n_gen() || hn != hs || strcmp(hq, S.q)) {
       hLg = i18n_gen();
       hn = hs;
@@ -1049,6 +1053,8 @@ static void draw(void) {
         snprintf(h, sizeof h, "%s", T("Type to search films and series"));
       else if (hs == 2)
         snprintf(h, sizeof h, "%s", T("Search is unavailable right now. Try again in a moment"));
+      else if (hs == 3)
+        snprintf(h, sizeof h, "%s", T("Searching…"));
       else
         snprintf(h, sizeof h, "%s", T1(S.items.n ? "Results for “{q}”" : "No results for “{q}”", "q", S.q));
     }
