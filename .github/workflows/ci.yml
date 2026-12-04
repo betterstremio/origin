@@ -1,6 +1,7 @@
 # What a pull request must not break, built on GitHub's runners without secrets: the Apple packages (the Mac, and iOS
-# for the simulator), unsigned and without the P2P engine (release.yml builds that, and signs). Runs when a pull
-# request touches code the Apple builds compile or the scripts that build them, or by hand (Actions > CI > Run workflow).
+# as the IPA for a phone and the app for the simulator), unsigned and without the P2P engine (release.yml builds that).
+# Runs when a pull request touches code the Apple builds compile or the scripts that build them, or by hand
+# (Actions > CI > Run workflow).
 name: CI
 
 on:
@@ -12,6 +13,9 @@ on:
       - "tools/build.sh"
       - "tools/paths.sh"
       - "tools/targets/macos.sh"
+      - "tools/targets/ios.sh"
+      - "tools/ios/**"
+      - "packaging/ios/**"
       - "tools/macos/**"
       - "packaging/macos/**"
       - ".github/workflows/ci.yml"
@@ -42,3 +46,23 @@ jobs:
         run: bash tools/macos/build-deps.sh
       - name: Origin.app in a DMG (no P2P engine)
         run: OUT="$RUNNER_TEMP/dist" bash packaging/macos/pack.sh --clean
+
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - name: Tools
+        run: sudo xcode-select -s /Applications/Xcode_26.3.app
+      - name: App keys (placeholders)
+        run: bash tools/ci/keys.sh
+      - uses: actions/cache@v6
+        with:
+          path: ~/ibuild
+          key: ibuild-${{ runner.os }}-${{ hashFiles('tools/ios/build-deps.sh', 'tools/ios/sdl-uiscene.patch') }}
+      - name: Libraries (SDL2 with scenes, libmpv, OpenSSL 3.5, curl), for a phone and the simulator
+        run: bash tools/ios/build-deps.sh all
+      - name: IPA for a phone
+        run: OUT="$RUNNER_TEMP/dist" bash packaging/ios/pack.sh --clean
+      - name: App for the simulator
+        run: IOS_SLICE=simulator OUT="$RUNNER_TEMP/dist-sim" bash packaging/ios/pack.sh --clean
