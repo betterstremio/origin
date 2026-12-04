@@ -2,6 +2,7 @@
    the end), the focused category's settings on a see-through panel beside them; one accent highlight glides from
    row to row; switches flip with OK, choices drill in (the settings slide out to the left, the choices come in
    from the right); the accent blobs drift behind (app.c, shared with Search); a key-hint bar at the bottom. */
+#include "core/subpos.h"
 #include "core/subsize.h"
 #include "screens/settings.h"
 #include <SDL2/SDL.h>
@@ -98,11 +99,12 @@ typedef struct {
 static const Opt OO[] = { { "true", "On" }, { "false", "Off" } };
 /* a desktop (#44): how far the player reads ahead, and the interface's size */
 static const Opt BUFA[] = { { "0", "Standard" }, { "300", "Up to 5 minutes" }, { "600", "Up to 10 minutes" } };
+static const Opt POSC[] = { { "original", "Original posters" }, { "wide", "Cropped wide picture" } };
 static const Opt UISC[] = { { "100", "100%" }, { "90", "90%" }, { "80", "80%" }, { "70", "70%" } };
 #if SB_WINDOWED
-#define NLOOK 5
+#define NLOOK 6
 #else
-#define NLOOK 4
+#define NLOOK 5
 #endif
 static const Opt SVOL[] = { { "10", "10%" }, { "20", "20%" }, { "30", "30%" }, { "40", "40%" }, { "50", "50%" },
                             { "60", "60%" }, { "70", "70%" }, { "80", "80%" }, { "90", "90%" }, { "100", "100%" } };
@@ -188,11 +190,17 @@ static const Opt SEEK[] = { { "5", "5s" }, { "10", "10s" }, { "15", "15s" }, { "
 static const Opt DTSM[] = {
   { "auto", "Auto" }, { "convert", "Convert" }, { "off", "Off" }
 }; /* DTS sound: found out by playing, always converted, or left to the TV */
+static const Opt BESTM[] = {
+  { "best", "Best for this TV" }, { "first", "First in the addon's list" }
+}; /* Automatic pick: the app's own ranking, or the first stream of the first addon (the addons sort and filter) */
 static const Opt ASPECT[] = { { "fit", "Original" }, { "fill", "Fill the screen" }, { "zoom", "Zoom" } };
 /* the subtitles' size, smallest first; the values are core/subsize.h's ids (0..6 the first sizes, 7.. 10 % steps) */
 static const Opt SIZES[] = { { "0", "72%" },   { "1", "80%" },   { "7", "90%" },   { "2", "100%" }, { "8", "110%" },
                              { "3", "120%" },  { "9", "130%" },  { "4", "140%" },  { "10", "150%" }, { "5", "160%" },
                              { "11", "170%" }, { "6", "180%" },  { "12", "190%" }, { "13", "200%" } };
+/* where the subtitles sit: percent of the picture's height from where they stand now (core/subpos.h's list) */
+static const Opt SUBPOS[] = { { "-4", "-4%" },  { "-2", "-2%" },  { "0", "Default" }, { "3", "+3%" },  { "6", "+6%" },
+                              { "10", "+10%" }, { "15", "+15%" }, { "20", "+20%" },   { "30", "+30%" } };
 static const Opt COLORS[] = { { "#ffffff", "White" },       { "#d0d0d0", "Silver" }, { "#a0a0a0", "Grey" },
                               { "#f0e2a8", "Soft yellow" }, { "#ffe600", "Yellow" }, { "#00e5ff", "Cyan" } };
 static const Opt SUBOP[] = { { "100", "100%" }, { "90", "90%" }, { "80", "80%" },
@@ -226,7 +234,7 @@ static const Opt ACCENT_OPTS[] = { { "logo", "From the logo" },
 #define NCAT 11
 #define MAXROWS 48
 static Setting recsS[12 + RECS_MAX_LANGS];
-static Setting playBase[10], playS[10], subsS[9], audS[7], lookS[5], langS[2], keyS[5], addonS[40], acctS[1], supS[7],
+static Setting playBase[12], playS[12], subsS[10], audS[7], lookS[6], langS[2], keyS[5], addonS[40], acctS[1], supS[7],
     profS[4];
 static Opt subProviderOpts[ADDONS_MAX + 1];
 static char subProviderKeys[ADDONS_MAX][SUBS_PROVIDER_KEY_SIZE], subProviderNames[ADDONS_MAX][96];
@@ -663,6 +671,8 @@ static int iUsb = 5;
 static void play_layout(void) {
   int on = strcmp(store_get("bgTrailer", "true"), "false") != 0, n = 0;
   playS[n++] = playBase[4]; /* the best stream first */
+  if (best_on())
+    playS[n++] = playBase[10]; /* how it is picked, right under it while it is on */
   for (int i = 0; i < 4; i++) {
     playS[n++] = playBase[i];
     if (i == 1)
@@ -675,8 +685,10 @@ static void play_layout(void) {
   if (on)
     playS[n++] = playBase[6];
   const TvCaps *tc = best_caps();
-  if (tc && tc->dv)
+  if (tc && tc->dv) {
     playS[n++] = playBase[7];
+    playS[n++] = playBase[11];
+  }
 #if SB_HAS_USB
   iUsb = n;
   playS[n++] = playBase[5];
@@ -727,8 +739,15 @@ static void build(void) {
   set_s(&playBase[3], "bgTrailer", "Background trailers", "A trailer plays in the focused card after a few seconds", OO,
         2, "true");
   set_s(&playBase[4], "autoBest", "Play the best stream automatically", "", OO, 2, "false");
+  set_s(&playBase[10], "autoBestMode", "Automatic pick",
+        "Best for this TV ranks the streams itself. First in the addon's list plays the first stream your addons "
+        "return, in the order of your addons",
+        BESTM, 2, "best");
+  playBase[10].sub = 1; /* (right under the best stream's switch while it is on: play_layout) */
   set_s(&playBase[7], "dv7Convert", "Dolby Vision for Blu-ray copies",
         "Their picture is converted on this TV so it shows in Dolby Vision, not HDR10", OO, 2, "true");
+  set_s(&playBase[11], "dv5Convert", "Dolby Vision for profile 5", "Try remuxing when the TV does not report HDR", OO,
+        2, "false");
   set_s(&playBase[6], "bgTrailerVol", "Volume", "The sound comes up softly to this level", SVOL, 10, "70");
   playBase[6].sub = 1; /* (shown right under the trailers while they are on: play_layout; drawn as theirs, set in) */
   usb_row();
@@ -744,7 +763,10 @@ static void build(void) {
   set_s(&subsS[5], "subsOpacity", "Opacity", "Lower lets the picture show through the words", SUBOP, 6, "100");
   set_s(&subsS[6], "subsOutlineColor", "Outline", "", OUTL, 2, "#000000");
   set_s(&subsS[7], "subsBgStyle", "Background", "", BGS, 3, "0");
-  set_s(&subsS[8], "subsAssStyle", "Styled subtitles",
+  set_s(&subsS[8], "subsPos", "Position",
+        "Moves the subtitles up or down. Also in the player. Not for a track the TV draws itself", SUBPOS,
+        sizeof SUBPOS / sizeof *SUBPOS, "0");
+  set_s(&subsS[9], "subsAssStyle", "Styled subtitles",
         "Signs, fonts and effects as the film\xe2\x80\x99s own ASS / SSA subtitles draw them", ASSO, 2, "styled");
   int naud = 0; /* (DTS: only where the app converts it; the startup sound: only where the package has one) */
   set_s(&audS[naud++], "enableDefaultAudioTrack", "Auto audio track",
@@ -764,11 +786,14 @@ static void build(void) {
   set_s(&audS[naud++], "uiSoundVol", "Interface sound level",
         SB_PRECISE_POINTER_NAV ? "Relative to system volume" : "Of the TV\xe2\x80\x99s volume", SVOL, 10, "30");
   set_s(&lookS[0], "accent", "Accent colour", "Dynamic: the colours of the title you open", ACCENT_OPTS, 20, "logo");
-  set_s(&lookS[4], "uiScale", "Interface size", "Smaller fits more on the screen", UISC, 4, "100");
-  set_s(&lookS[1], "catalogueTab", "Catalogue tab",
+  set_s(&lookS[5], "uiScale", "Interface size", "Smaller fits more on the screen", UISC, 4, "100");
+  set_s(&lookS[1], "posterCards", "Poster cards",
+        "The posters your addons give, or each title\xe2\x80\x99s wide picture cut to fit the card", POSC, 2,
+        "original");
+  set_s(&lookS[2], "catalogueTab", "Catalogue tab",
         "Collections and your addons\xe2\x80\x99 catalogues in their own tab", OO, 2, "true");
-  set_s(&lookS[2], "animeTab", "Anime tab", "Anime in its own tab. Uses Anime Kitsu on this device.", OO, 2, "false");
-  set_s(&lookS[3], "ssDelay", "Screensaver", "After a while without a key, the titles of the moment fill the screen",
+  set_s(&lookS[3], "animeTab", "Anime tab", "Anime in its own tab. Uses Anime Kitsu on this device.", OO, 2, "false");
+  set_s(&lookS[4], "ssDelay", "Screensaver", "After a while without a key, the titles of the moment fill the screen",
         SS_OPTS, 5, "5");
   /* language names are shown in their own language, never translated */
   set_s(&langS[0], "uiLang", "Language", "The app restarts in the new language", NULL, 0, "auto");
@@ -824,7 +849,7 @@ static void build(void) {
   Cat c[NCAT] = {
     { "Watch", "Playback", "set_play", "Seek step, next episode, picture size", NULL, playS, 6,
       0 }, /* (the count: play_layout) */
-    { "Watch", "Subtitles", "set_subs", "Language, size, colour, opacity, background", "subs", subsS, 9, 0 },
+    { "Watch", "Subtitles", "set_subs", "Language, size, colour, opacity, background", "subs", subsS, 10, 0 },
     { "Watch", "Audio", "set_aud", "Default audio language, DTS, interface sounds", NULL, audS, naud, 0 },
     { "Watch", "For You", "g_spark", "Recommendations on Home, region, languages", NULL, recsS, nr, 0 },
     { "Screens", "Appearance", "set_look", "Accent colour, Catalogue tab, Anime tab", "look", lookS, NLOOK, 0 },
@@ -1212,7 +1237,8 @@ static float right_w(const Setting *o,
 /* the words under a row: only About's rows and the best stream's (its connection measured) keep them */
 static int keep_ds(const Setting *o) {
   return (o >= supS && o < supS + sizeof supS / sizeof *supS) || !strcmp(o->k, "autoBest") ||
-         !strcmp(o->k, "bgPreview") || !strcmp(o->k, "__tmdbKey") || !strncmp(o->k, "__tmdb", 6);
+         !strcmp(o->k, "autoBestMode") || !strcmp(o->k, "bgPreview") || !strcmp(o->k, "__tmdbKey") ||
+         !strncmp(o->k, "__tmdb", 6);
 } /* (bgPreview: its warning about rate limits has to be read; the TMDB key: how to add it) */
 static int ds_lines(const Setting *o) {
   if (!o->ds[0] || !keep_ds(o))
@@ -1951,7 +1977,9 @@ static void preview_subs(float x, float y, float w, float h) {
   float bo = (float)atof(store_get("subsBgStyle", "0"));
   int opc = atoi(store_get("subsOpacity", "100"));
   float op = opc >= 50 && opc < 100 ? opc / 100.0f : 1;
-  unsigned sig = (unsigned)px * 2654435761u ^ col ^ (ol << 1) ^ (unsigned)(bo * 1000) ^ (unsigned)opc << 20;
+  int pos = SUBPOS_PCT[subpos_id(store_get("subsPos", "0"))];
+  unsigned sig = (unsigned)px * 2654435761u ^ col ^ (ol << 1) ^ (unsigned)(bo * 1000) ^ (unsigned)opc << 20 ^
+                 (unsigned)(pos + 8) << 26;
   if (sig != subSig) {
     if (subSig)
       subAt = app_now();
@@ -1971,7 +1999,7 @@ static void preview_subs(float x, float y, float w, float h) {
     cW = text_width(line, px, 600, 0);
   }
   int n = cN;
-  float ty = y + h - 24 - n * lh;
+  float ty = fmaxf(y + 8.0f, y + h - 24 - h * pos / 100.0f - n * lh); /* (the position, as a share of the picture) */
   float ch =
       subAt > 0 ? ease_apply(EASE_OUT, (float)(app_now() - subAt) / 0.35f) : 1; /* a change: the line settles in */
   gfx_clip_push(x, y, w, h);

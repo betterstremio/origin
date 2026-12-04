@@ -61,7 +61,7 @@ typedef struct Inst {
   double fps;
   unsigned gen;
   int fw, fh, vw, vh;
-  float vx, vy, vww, vhh, scale;
+  float vx, vy, vww, vhh, scale, raise;
   /* to it */
   Frame *pending;
   int slow, fail;
@@ -273,7 +273,7 @@ static long long next_change(ASS_Track *t, long long now, int *anim) {
 static void *run(void *arg) {
   Inst *A = arg;
   plat_thread_background(5); /* (below the drawing and the file reader: at normal priority its heavy renders kept the
-                                reader of the lines it draws waiting) */
+                                reader of the lines it draws waiting). Not batch: its frames are timed, see the slow-frame fallback */
   char font[1200], fam[32];
   int ar = !strncasecmp(A->lang, "ar", 2) || !strncasecmp(A->lang, "fa", 2) || !strncasecmp(A->lang, "per", 3) ||
            !strncasecmp(A->lang, "ur", 2);
@@ -298,7 +298,7 @@ static void *run(void *arg) {
   long long attach = -1;
   unsigned cursor = 0, gen = ~0u;
   int haveHeader = 0, fw = 0, fh = 0, vw = 0, vh = 0;
-  float scale = 0, lastX = 0, lastY = 0, lastW = 0, lastH = 0;
+  float scale = 0, lastX = 0, lastY = 0, lastW = 0, lastH = 0, lastRaise = 0;
   long long nextAt = -1, lastNow = -1;
   int anim = 0;
   double slowSince = 0, warmAt = wall();
@@ -318,7 +318,7 @@ static void *run(void *arg) {
     int playing = A->playing;
     unsigned g = A->gen;
     int nfw = A->fw, nfh = A->fh, nvw = A->vw, nvh = A->vh;
-    float nsc = A->scale, vx = A->vx, vy = A->vy, vww = A->vww, vhh = A->vhh;
+    float nsc = A->scale, vx = A->vx, vy = A->vy, vww = A->vww, vhh = A->vhh, nraise = A->raise;
     int fed = 0;
     if (!haveHeader && mkv_listed(A->mkv)) {
       mkv_style(A->mkv, A->track, 1);
@@ -357,7 +357,7 @@ static void *run(void *arg) {
       }
     }
     int resized = nfw != fw || nfh != fh || nvw != vw || nvh != vh || nsc != scale || vx != lastX || vy != lastY ||
-                  vww != lastW || vhh != lastH;
+                  vww != lastW || vhh != lastH || nraise != lastRaise;
     if (resized) {
       fw = nfw;
       fh = nfh;
@@ -372,10 +372,12 @@ static void *run(void *arg) {
       lastY = vy;
       lastW = vww;
       lastH = vhh;
+      lastRaise = nraise;
       int l = (int)vx, tp = (int)vy, rr = fw - (int)(vx + vww), bb = fh - (int)(vy + vhh);
       ass_set_margins(rd, tp > 0 ? tp : 0, bb > 0 ? bb : 0, l > 0 ? l : 0, rr > 0 ? rr : 0);
       ass_set_use_margins(rd, 0);
       ass_set_font_scale(rd, scale > 0 ? scale : 1);
+      ass_set_line_position(rd, nraise); /* the viewer's subtitle position: lines the script does not place itself */
     }
     long long now = llround(t * 1000);
     int jumped = lastNow >= 0 && now < lastNow - 50; /* (seeks come as a new gen) */
@@ -647,7 +649,7 @@ int asssubs_too_slow(void) {
   return f;
 }
 void asssubs_tick(double t, int playing, double fps, float vx, float vy, float vw, float vh, int videoW, int videoH,
-                  float scale) {
+                  float scale, float raise) {
   Inst *A = cur;
   if (!A)
     return;
@@ -668,7 +670,8 @@ void asssubs_tick(double t, int playing, double fps, float vx, float vy, float v
   pthread_mutex_lock(&A->mu);
   double pred = A->t + (A->playing ? wall() - A->tAt : 0);
   int nudge = fabs(pred - t) > 0.3 || playing != A->playing || fw != A->fw || fh != A->fh || videoW != A->vw ||
-              videoH != A->vh || scale != A->scale || vx != A->vx || vy != A->vy || vw != A->vww || vh != A->vhh;
+              videoH != A->vh || scale != A->scale || vx != A->vx || vy != A->vy || vw != A->vww || vh != A->vhh ||
+              raise != A->raise;
   if (fabs(pred - t) > 0.3)
     A->gen++; /* a seek (or a delay changed): everything again at once */
   A->t = t;
@@ -680,6 +683,7 @@ void asssubs_tick(double t, int playing, double fps, float vx, float vy, float v
   A->vw = videoW;
   A->vh = videoH;
   A->scale = scale;
+  A->raise = raise;
   A->vx = vx;
   A->vy = vy;
   A->vww = vw;

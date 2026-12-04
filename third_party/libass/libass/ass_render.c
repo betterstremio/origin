@@ -2789,6 +2789,8 @@ static void add_background(RenderContext *state, EventImages *event_images)
     }
 }
 
+static void shift_event(ASS_Renderer *render_priv, EventImages *ei, int shift);
+
 /**
  * \brief Main ass rendering function, glues everything together
  * \param event event to render
@@ -2934,7 +2936,8 @@ ass_render_event(RenderContext *state, ASS_Event *event,
                 y2scr_sub(state,
                           render_priv->track->PlayResY - MarginV);
             scr_top = y2scr_top(state, 0); //xxx not always 0?
-            device_y = scr_bottom + (scr_top - scr_bottom) * line_pos / 100.0;
+            device_y = scr_bottom -
+                render_priv->frame_content_height * FFMAX(0, line_pos) / 100.0;
             device_y -= text_info->height;
             device_y += text_info->lines[0].asc;
             // clip to top to avoid confusion if line_position is very high,
@@ -3008,6 +3011,17 @@ ass_render_event(RenderContext *state, ASS_Event *event,
 
     if (state->border_style == 4)
         add_background(state, event_images);
+
+    if (!state->explicit && valign == VALIGN_SUB &&
+        render_priv->settings.line_position < 0) {
+        int edge = FFMIN(state->clip_y1, render_priv->height);
+        int drop = lround(-render_priv->settings.line_position *
+                          render_priv->frame_content_height / 100.0);
+        for (ASS_Image *im = event_images->imgs; im; im = im->next)
+            if (im->w > 0 && im->h > 0 && _a(im->color) != 0xFF)
+                drop = FFMIN(drop, edge - im->dst_y - im->h);
+        shift_event(render_priv, event_images, FFMAX(0, drop));
+    }
 
     ass_shaper_cleanup(state->shaper, text_info);
     free_render_context(state);

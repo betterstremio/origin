@@ -12,3 +12,5 @@ mkdir -p "$OUT"
   "$ROOT/src/core/subs_charset.c" "$ROOT/src/core/subs_lang.c" "$ROOT/third_party/cjson/cJSON.c" \
   $(sdl2-config --libs) -lz -lm -lpthread -o "$OUT/subs_charset_test"
 "$OUT/subs_charset_test"
+"${CC:-cc}" -std=c11 -Wall -Wextra -I"$ROOT/src" "$ROOT/tests/subs/subpos_test.c" -o "$OUT/subpos_test"
+"$OUT/subpos_test"
