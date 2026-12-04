@@ -234,7 +234,7 @@ static const Opt ACCENT_OPTS[] = { { "logo", "From the logo" },
 #define NCAT 11
 #define MAXROWS 48
 static Setting recsS[12 + RECS_MAX_LANGS];
-static Setting playBase[11], playS[11], subsS[10], audS[7], lookS[6], langS[2], keyS[5], addonS[40], acctS[1], supS[7],
+static Setting playBase[12], playS[12], subsS[10], audS[7], lookS[6], langS[2], keyS[5], addonS[40], acctS[1], supS[7],
     profS[4];
 static Opt subProviderOpts[ADDONS_MAX + 1];
 static char subProviderKeys[ADDONS_MAX][SUBS_PROVIDER_KEY_SIZE], subProviderNames[ADDONS_MAX][96];
@@ -685,8 +685,10 @@ static void play_layout(void) {
   if (on)
     playS[n++] = playBase[6];
   const TvCaps *tc = best_caps();
-  if (tc && tc->dv)
+  if (tc && tc->dv) {
     playS[n++] = playBase[7];
+    playS[n++] = playBase[11];
+  }
 #if SB_HAS_USB
   iUsb = n;
   playS[n++] = playBase[5];
@@ -744,6 +746,8 @@ static void build(void) {
   playBase[10].sub = 1; /* (right under the best stream's switch while it is on: play_layout) */
   set_s(&playBase[7], "dv7Convert", "Dolby Vision for Blu-ray copies",
         "Their picture is converted on this TV so it shows in Dolby Vision, not HDR10", OO, 2, "true");
+  set_s(&playBase[11], "dv5Convert", "Dolby Vision for profile 5", "Try remuxing when the TV does not report HDR", OO,
+        2, "false");
   set_s(&playBase[6], "bgTrailerVol", "Volume", "The sound comes up softly to this level", SVOL, 10, "70");
   playBase[6].sub = 1; /* (shown right under the trailers while they are on: play_layout; drawn as theirs, set in) */
   usb_row();

@@ -25,7 +25,7 @@ const TvCaps *best_caps(void); /* the kept answer, or NULL when never asked */
 /* what playback taught about this TV, kept in tvCaps2 (a "no" for 14 days): "dts" (its decoder plays DTS: an error 200
    on its own DTS track, picked by Origin, says no; nothing says yes, as the TV doesn't confirm the track it plays),
    "hlsHevcOk" (HEVC inside the local HLS stream plays), "dv81Hls" (a profile 7 picture converted to 8.1 shows as Dolby
-   Vision, not HDR10). -1 while not known
+   Vision, not HDR10), "dv5Hls" (a profile 5 picture from the local stream shows as Dolby Vision). -1 while not known
  */
 int best_learned(const char *what);
 void best_learn(const char *what, int yes);
