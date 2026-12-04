@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <pthread.h>
+#include <sched.h>
 #include <unistd.h>
 #include <sys/stat.h>
 #include <sys/resource.h>
@@ -236,9 +237,18 @@ int plat_text_input(void) {
 void plat_thread_background(int nice) {
   setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), nice);
 }
+void plat_thread_batch(void) {
+  struct sched_param sp;
+  memset(&sp, 0, sizeof sp);
+  sched_setscheduler(0, SCHED_BATCH, &sp);
+}
 int plat_mem_total_mb(void) {
   if (getenv("SB_MEMMB"))
     return atoi(getenv("SB_MEMMB"));
+  static int cached; /* the RAM total does not change: read once it reads (a failed read is tried again next time) */
+  int mb = __atomic_load_n(&cached, __ATOMIC_RELAXED);
+  if (mb > 0)
+    return mb;
   FILE *f = fopen("/proc/meminfo", "r");
   if (!f)
     return 0;
@@ -248,7 +258,10 @@ int plat_mem_total_mb(void) {
     if (sscanf(line, "MemTotal: %ld kB", &kb) == 1)
       break;
   fclose(f);
-  return (int)(kb / 1024);
+  mb = (int)(kb / 1024);
+  if (mb > 0)
+    __atomic_store_n(&cached, mb, __ATOMIC_RELAXED);
+  return mb;
 }
 /* Home, another app or the screen going off: SDL's app events; only a return after a leave counts */
 int plat_lifecycle(const SDL_Event *e) {

@@ -1166,9 +1166,12 @@ void video_select_text(int idx) {
 }
 void video_set_surface(int w, int h) {
   if (w > 0 && h > 0) {
+    int changed = w != surfW || h != surfH;
     surfW = w;
     surfH = h;
     fprintf(stderr, "[video] plane rectangles in a %dx%d surface\n", w, h);
+    if (changed && expWin[0])
+      apply_plane();
   }
 }
 void video_set_window(float x, float y, float w, float h) {

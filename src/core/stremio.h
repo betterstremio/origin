@@ -176,8 +176,10 @@ unsigned sb_streams(const char *type, const char *vid, StreamPartCb part, Stream
 int sb_stream_is_limit(const Stream *s); /* the entry is an addon saying its rate limit is reached */
 unsigned sb_streams_bg(const char *type, const char *vid, StreamPartCb part, StreamDoneCb done, void *ud);
 void sb_streams_cancel(unsigned tok);
-/* the same, also told after each answer how many addons are still out of how many (the "waiting for N addons" line) */
-typedef void (*StreamAnsCb)(int pending, int count, void *ud);
+/* the same, also told after each answer how many addons are still out of how many (the "waiting for N addons" line)
+   and which one answered: idx, its place among the addons serving the video (the groupIdx of its part, which only
+   comes when it had streams) */
+typedef void (*StreamAnsCb)(int pending, int count, int idx, void *ud);
 unsigned sb_streams_ex(const char *type, const char *vid, StreamPartCb part, StreamDoneCb done, StreamAnsCb ans,
                        void *ud);
 /* the addons that serve streams for this video, in the user's order; then one of them alone, by that
