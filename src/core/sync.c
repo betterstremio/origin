@@ -56,6 +56,7 @@ static void on_addons(int changed, void *ud) {
     return;
   toast(T("Addons updated"), 2600, NULL);
   board_invalidate();
+  board_kinds_stale();
   homeSettingsWanted = 0;
   if (SCR == SCR_HOME && !player_open()) {
     rebuildWanted = 0; /* (this rebuild covers one that was waiting) */
@@ -124,6 +125,7 @@ void sync_tick(void) {
   }
   if (homeSettingsWanted && !nv_addons_pending()) {
     homeSettingsWanted = 0;
+    board_kinds_stale(); /* (the Shows and Movies rows leave out Home's: they follow it) */
     rebuild_soon();
   }
   if (rebuildWanted && (app_idle() >= 0.7 || now - rebuildSince >= 5)) {

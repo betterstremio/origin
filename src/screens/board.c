@@ -122,7 +122,7 @@ typedef struct {
   int dtype; /* what a Discover-kind board holds: 0 everything (phones), 1 Shows, 2 Movies, 3 Catalogue, 4 Anime */
   Row rows[MAXROWS];
   int n, rowIdx, built, winRow;
-  unsigned gen, libVer, animeLibVer;
+  unsigned gen, libVer, animeLibVer, kindsSeen;
   /* Discover's spotlight: this year's films and the trending series, alternating; it moves on every 4 s */
   Item feat[NFEAT];
   int nfeat, featIdx, featOn, featLoad, featGotM, featGotS;
@@ -800,10 +800,15 @@ static int fy_ok(const Board *b) {
   return (b->dtype == 1 || b->dtype == 2) && recs_on() && tmdb_has_key() &&
          recs_page_ready(b->dtype == 1 ? RECS_PG_SHOWS : RECS_PG_MOVIES);
 }
+static unsigned kindsAsk; /* bumped when Home's catalogues changed: the Shows / Movies rows leave out Home's */
+void board_kinds_stale(void) {
+  kindsAsk++;
+}
 /* a Shows / Movies board whose page has changed (or just become ready) since it was built */
 static int kind_stale(const Board *b) {
   return kindb(b) && (b->libVer != lib_version() || (b->recsVer != recs_version() && (b->fy || fy_ok(b))) ||
-                      (b->animeLibVer != lib_anime_version() && app_anime_on()));
+                      (b->animeLibVer != lib_anime_version() && app_anime_on()) ||
+                      ((b->dtype == 1 || b->dtype == 2) && b->kindsSeen != kindsAsk));
 }
 static void rows_window(Board *b) {
   int anchor = b->rowIdx;
@@ -966,6 +971,7 @@ static double catAt; /* when the Catalogue last built: an empty page says so a m
 #define CATDEFS 60 /* the Catalogue: every installed catalogue of every addon, as many as fit the board's rows */
 static void build_catalog_rows(Board *b, int disc, int keep) {
   b->animeLibVer = lib_anime_version();
+  b->kindsSeen = kindsAsk;
   if (b->kind == 2) {
     col_rows(b, colFolder);
     return;
