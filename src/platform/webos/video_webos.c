@@ -107,7 +107,7 @@ static struct {
 /* the requested plane, in layout units; the crop pair (-1 = none) */
 static int winX, winY, winW = 1920, winH = 1080;
 static int cropSX = -1, cropSY, cropSW, cropSH, cropDX, cropDY, cropDW, cropDH;
-static int noCrop;
+static volatile int noCrop;
 static int surfW = 1920, surfH = 1080;
 /* the main thread's own (seek debounce, recovery) */
 static int seekWait;
@@ -274,22 +274,41 @@ static void sleep_ms(int ms) {
   struct timespec t = { ms / 1000, (long)(ms % 1000) * 1000000L };
   nanosleep(&t, NULL);
 }
-/* The TV is told the film's play state (AcbAPI_setState: 2 playing, 3 paused). It was told once, when the film was
-   bound, so a film paused later stayed "playing" for the TV. Its screen saver (com.webos.app.screensaver,
-   checkPIGState) reads that state: over an app whose video "plays" in a window it only masks what lies round the
-   window and leaves it open, so a paused frame stood still on an OLED. Told "paused", it covers the whole screen.
-   What is sent is always the state as it is now (S.pausedByUs), and acbMu keeps the sends in order, so the last one
-   the TV gets is the latest. Before the bind there is nothing to tell: the bind ends with this same call and reads
-   the flag then, so a pause or play asked while it runs is not lost. A session that has ended is ignored: the
-   session is only ever changed with acbMu held (stop_session), so an update either goes out before the film is
-   unloaded or sees the new session and is dropped.
-   Returns what acbState returned, or -1 when nothing was sent */
-static pthread_mutex_t acbMu = PTHREAD_MUTEX_INITIALIZER;
-static unsigned acbBound; /* the session whose film is bound (under acbMu); a new session makes it stale */
+/* One worker thread does everything the TV's ACB (webOS 3/4) is asked, in the order it was asked: the play state
+   (AcbAPI_setState: 2 playing, 3 paused), the bind of the plane, the window or crop, the unload of the film and
+   the load of the next. The calls are answered over the bus and can take a while, so the UI thread only queues
+   a job (never waits for the TV), and a state, window, bind or unload can never overlap another.
+   The play state matters to the TV's screen saver (com.webos.app.screensaver, checkPIGState): over an app whose
+   video "plays" in a window it only masks what lies round the window and leaves it open, so a paused frame stood
+   still on an OLED. Told "paused", it covers the whole screen. What is sent is the state as it is when the job
+   runs (S.pausedByUs), so a burst of presses is told once. The state is only sent for a bound film: the bind
+   ends with this same call and reads the flag then, so a pause or play asked while it runs is not lost.
+   Every job carries the session it was asked in and is dropped if that session has ended, and the unload of a
+   film is queued behind whatever was asked for it, so the TV is never told about a film already unloaded */
+typedef struct {
+  int wx, wy, ww, wh, crop, sx, sy, sw, sh, dx, dy, dw, dh;
+} PlaneRect;
+typedef enum { ACB_BIND, ACB_WINDOW, ACB_STATE, ACB_UNLOAD, ACB_LOAD } AcbKind;
+typedef struct AcbJob {
+  struct AcbJob *next;
+  AcbKind kind;
+  unsigned sess;
+  PlaneRect plane;
+  char mid[64];
+  char *payload;
+} AcbJob;
+static bool on_load(LSHandle *h, LSMessage *m, void *ctx);
+static PlaneRect plane_rect(void) { /* the UI thread's rectangle, copied when the job is queued */
+  PlaneRect p = { winX,   winY,   winW,   winH,   cropSX >= 0 && acbCustomWindow && !noCrop,
+                  cropSX, cropSY, cropSW, cropSH, cropDX,
+                  cropDY, cropDW, cropDH };
+  return p;
+}
+static unsigned acbBound; /* the session whose film is bound; the worker's own: a bind starting makes it stale */
+/* Returns what acbState returned, or -1 when nothing was sent */
 static int acb_tell_state(unsigned sess, int binding) {
   long task = 0;
   int paused, ok, r = -1;
-  pthread_mutex_lock(&acbMu);
   pthread_mutex_lock(&mu);
   ok = acb && acbState && session == sess && S.mediaId[0] && (binding || acbBound == sess);
   paused = S.pausedByUs;
@@ -301,49 +320,16 @@ static int acb_tell_state(unsigned sess, int binding) {
     else
       fprintf(stderr, "[video] the TV told: the film %s (%d)\n", paused ? "is paused" : "plays", r);
   }
-  pthread_mutex_unlock(&acbMu);
   return r;
 }
-/* pause and play only queue the update: the ACB call (answered over the bus) runs on its own thread, so a slow TV
-   never holds the remote. One slot, so a burst of presses is told once, as the state is when the thread gets to it */
-static pthread_mutex_t qMu = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t qCv = PTHREAD_COND_INITIALIZER;
-static int qStarted, qPending;
-static unsigned qSess;
-static void *acb_state_thread(void *u) {
-  (void)u;
-  for (;;) {
-    unsigned sess;
-    pthread_mutex_lock(&qMu);
-    while (!qPending)
-      pthread_cond_wait(&qCv, &qMu);
-    qPending = 0;
-    sess = qSess;
-    pthread_mutex_unlock(&qMu);
-    acb_tell_state(sess, 0);
+static void acb_wait(unsigned sess, int ms) { /* the bind's pauses, cut short when its session ends */
+  while (ms > 0 && session == sess) {
+    int s = ms < 25 ? ms : 25;
+    sleep_ms(s);
+    ms -= s;
   }
-  return NULL;
 }
-static void acb_queue_state(unsigned sess) {
-  if (!acb || !acbState)
-    return;
-  pthread_mutex_lock(&qMu);
-  if (!qStarted) {
-    pthread_t th;
-    if (pthread_create(&th, NULL, acb_state_thread, NULL)) {
-      pthread_mutex_unlock(&qMu);
-      return;
-    }
-    pthread_detach(th);
-    qStarted = 1;
-  }
-  qSess = sess;
-  qPending = 1;
-  pthread_cond_signal(&qCv);
-  pthread_mutex_unlock(&qMu);
-}
-static void *bind_plane(void *u) {
-  unsigned mine = (unsigned)(uintptr_t)u;
+static void bind_plane(unsigned mine, const PlaneRect *p) {
   char mid[64];
   pthread_mutex_lock(&mu);
   snprintf(mid, sizeof mid, "%s", S.mediaId);
@@ -352,19 +338,19 @@ static void *bind_plane(void *u) {
 #define ALIVE() (session == mine && acb)
   fprintf(stderr, "[video] bind %s\n", mid);
   if (!ALIVE())
-    return NULL;
+    return;
   fprintf(stderr, "[video] bind mediaId=%d\n", acbMedia(acb, mid));
-  sleep_ms(200);
+  acb_wait(mine, 200);
   if (!ALIVE())
-    return NULL;
+    return;
   fprintf(stderr, "[video] bind loaded=%d\n", acbState(acb, 1, 1, &task));
-  sleep_ms(200);
+  acb_wait(mine, 200);
   if (!ALIVE())
-    return NULL;
+    return;
   fprintf(stderr, "[video] bind connect=%d\n", acbConnect(acb, 0, &task));
-  sleep_ms(200);
+  acb_wait(mine, 200);
   if (!ALIVE())
-    return NULL;
+    return;
   {
     char vd[2048];
     video_data_json(vd, sizeof vd, mid);
@@ -375,27 +361,186 @@ static void *bind_plane(void *u) {
       fprintf(stderr, "[video] bind audioData=%d\n", acbAudioData(acb, ad, &task));
     }
   }
-  sleep_ms(300);
+  acb_wait(mine, 300);
   if (!ALIVE())
-    return NULL;
-  if (cropSX >= 0 && acbCustomWindow) {
-    SDL_Rect d = to_plane(cropDX, cropDY, cropDW, cropDH);
+    return;
+  if (p->crop) {
+    SDL_Rect d = to_plane(p->dx, p->dy, p->dw, p->dh);
     fprintf(stderr, "[video] bind crop=%d\n",
-            acbCustomWindow(acb, cropSX, cropSY, cropSW, cropSH, d.x, d.y, d.w, d.h,
-                            cropDX == 0 && cropDY == 0 && cropDW == 1920 && cropDH == 1080, &task));
+            acbCustomWindow(acb, p->sx, p->sy, p->sw, p->sh, d.x, d.y, d.w, d.h,
+                            p->dx == 0 && p->dy == 0 && p->dw == 1920 && p->dh == 1080, &task));
   } else {
-    SDL_Rect d = to_plane(winX, winY, winW, winH);
+    SDL_Rect d = to_plane(p->wx, p->wy, p->ww, p->wh);
     fprintf(stderr, "[video] bind window=%d\n",
-            acbWindow(acb, d.x, d.y, d.w, d.h, winX == 0 && winY == 0 && winW == 1920 && winH == 1080, &task));
+            acbWindow(acb, d.x, d.y, d.w, d.h, p->wx == 0 && p->wy == 0 && p->ww == 1920 && p->wh == 1080, &task));
   }
   if (!ALIVE())
-    return NULL;
+    return;
   fprintf(stderr, "[video] bind playing=%d\n", acb_tell_state(mine, 1));
 #undef ALIVE
+}
+static void acb_apply_window(unsigned sess, const PlaneRect *p) {
+  long task = 0;
+  if (p->crop && !noCrop) {
+    SDL_Rect d = to_plane(p->dx, p->dy, p->dw, p->dh);
+    int r = acbCustomWindow(acb, p->sx, p->sy, p->sw, p->sh, d.x, d.y, d.w, d.h,
+                            p->dx == 0 && p->dy == 0 && p->dw == 1920 && p->dh == 1080, &task);
+    fprintf(stderr, "[video] plane crop %d,%d %dx%d -> %d,%d %dx%d: %d\n", p->sx, p->sy, p->sw, p->sh, d.x, d.y, d.w,
+            d.h, r);
+    if (r)
+      return;
+    pthread_mutex_lock(&mu);
+    if (session == sess)
+      noCrop = 1;
+    pthread_mutex_unlock(&mu);
+  }
+  SDL_Rect d = to_plane(p->wx, p->wy, p->ww, p->wh);
+  int r = acbWindow(acb, d.x, d.y, d.w, d.h, p->wx == 0 && p->wy == 0 && p->ww == 1920 && p->wh == 1080, &task);
+  fprintf(stderr, "[video] plane window %d,%d %dx%d: %d\n", d.x, d.y, d.w, d.h, r);
+}
+static void unload_media(const char *mid) {
+  char b[128];
+  snprintf(b, sizeof b, "{\"mediaId\":\"%s\"}", mid);
+  call("unload", b, NULL, NULL);
+}
+static void load_failed(unsigned sess, const char *why) {
+  pthread_mutex_lock(&mu);
+  if (session == sess) {
+    S.st = VID_ERROR;
+    S.error = 1;
+    snprintf(S.err, sizeof S.err, "%s", why);
+  }
+  pthread_mutex_unlock(&mu);
+}
+static void acb_run(const AcbJob *j) {
+  switch (j->kind) {
+  case ACB_BIND:
+    acbBound = 0;
+    if (session == j->sess)
+      bind_plane(j->sess, &j->plane);
+    break;
+  case ACB_WINDOW:
+    if (session == j->sess && acb)
+      acb_apply_window(j->sess, &j->plane);
+    break;
+  case ACB_STATE:
+    acb_tell_state(j->sess, 0);
+    break;
+  case ACB_UNLOAD:
+    unload_media(j->mid);
+    break;
+  case ACB_LOAD:
+    if (session == j->sess && !call("load", j->payload, on_load, (void *)(uintptr_t)j->sess))
+      load_failed(j->sess, "no media service");
+    break;
+  }
+}
+static pthread_mutex_t acbQMu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t acbQCv = PTHREAD_COND_INITIALIZER;
+static AcbJob *acbHead, *acbTail;
+static int acbStarted;
+static void acb_job_free(AcbJob *j) {
+  if (j) {
+    free(j->payload);
+    free(j);
+  }
+}
+static void *acb_worker(void *u) {
+  (void)u;
+  for (;;) {
+    pthread_mutex_lock(&acbQMu);
+    while (!acbHead)
+      pthread_cond_wait(&acbQCv, &acbQMu);
+    AcbJob *j = acbHead;
+    acbHead = j->next;
+    if (!acbHead)
+      acbTail = NULL;
+    pthread_mutex_unlock(&acbQMu);
+    acb_run(j);
+    acb_job_free(j);
+  }
   return NULL;
 }
+/* 1: queued (the job is the queue's now), 0: not, and the caller still owns it. A state not yet sent covers a new one
+   (it reads the flag when it runs); a window not yet sent takes the new rectangle, and so does a bind not yet started
+ */
+static int acb_enqueue(AcbJob *j) {
+  pthread_mutex_lock(&acbQMu);
+  if (!acbStarted) {
+    pthread_t th;
+    if (pthread_create(&th, NULL, acb_worker, NULL)) {
+      pthread_mutex_unlock(&acbQMu);
+      return 0;
+    }
+    pthread_detach(th);
+    acbStarted = 1;
+  }
+  int merged = 0;
+  for (AcbJob *q = acbHead; q && (j->kind == ACB_STATE || j->kind == ACB_WINDOW); q = q->next) {
+    if (q->sess != j->sess)
+      continue;
+    if (j->kind == ACB_STATE && q->kind == ACB_STATE)
+      merged = 1;
+    if (j->kind == ACB_WINDOW && (q->kind == ACB_WINDOW || q->kind == ACB_BIND)) {
+      q->plane = j->plane;
+      merged |= q->kind == ACB_WINDOW;
+    }
+  }
+  if (merged)
+    acb_job_free(j);
+  else {
+    j->next = NULL;
+    if (acbTail)
+      acbTail->next = j;
+    else
+      acbHead = j;
+    acbTail = j;
+    pthread_cond_signal(&acbQCv);
+  }
+  pthread_mutex_unlock(&acbQMu);
+  return 1;
+}
+static void acb_queue(AcbKind kind, unsigned sess) {
+  AcbJob *j = calloc(1, sizeof *j);
+  if (!j)
+    return;
+  j->kind = kind;
+  j->sess = sess;
+  j->plane = plane_rect();
+  if (!acb_enqueue(j))
+    acb_job_free(j);
+}
+static void acb_queue_state(unsigned sess) {
+  if (acb && acbState)
+    acb_queue(ACB_STATE, sess);
+}
+/* the film goes out behind the calls already asked for it, and the next load behind it (the TV's decoder is free
+   by then); with no ACB there is nothing to wait for */
+static void media_unload(const char *mid) {
+  AcbJob *j = acb ? calloc(1, sizeof *j) : NULL;
+  if (j) {
+    j->kind = ACB_UNLOAD;
+    snprintf(j->mid, sizeof j->mid, "%s", mid);
+    if (acb_enqueue(j))
+      return;
+    acb_job_free(j);
+  }
+  unload_media(mid);
+}
+static void media_load(const char *payload, unsigned sess) {
+  AcbJob *j = acb ? calloc(1, sizeof *j) : NULL;
+  if (j) {
+    j->kind = ACB_LOAD;
+    j->sess = sess;
+    j->payload = strdup(payload);
+    if (j->payload && acb_enqueue(j))
+      return;
+    acb_job_free(j);
+  }
+  if (!call("load", payload, on_load, (void *)(uintptr_t)sess))
+    load_failed(sess, "no media service");
+}
 static void apply_plane(void) { /* the window or the crop, now (after the bind, or on the "playing" event) */
-  long task = 0;
   if (expWin[0]) {
     SDL_Rect org = { 0, 0, S.w > 0 ? S.w : 1920, S.h > 0 ? S.h : 1080 };
     if (cropSX >= 0 && sdlExpCrop) {
@@ -411,22 +556,14 @@ static void apply_plane(void) { /* the window or the crop, now (after the bind, 
                 &dst); /* the whole frame as the source, never NULL (some TVs drop the Wayland connection) */
     return;
   }
-  if (!acb || !S.mediaId[0])
+  if (!acb)
     return;
-  if (cropSX >= 0 && acbCustomWindow) {
-    SDL_Rect d = to_plane(cropDX, cropDY, cropDW, cropDH);
-    int r = acbCustomWindow(acb, cropSX, cropSY, cropSW, cropSH, d.x, d.y, d.w, d.h,
-                            cropDX == 0 && cropDY == 0 && cropDW == 1920 && cropDH == 1080, &task);
-    fprintf(stderr, "[video] plane crop %d,%d %dx%d -> %d,%d %dx%d: %d\n", cropSX, cropSY, cropSW, cropSH, d.x, d.y,
-            d.w, d.h, r);
-    if (r)
-      return;
-    noCrop = 1;
-    cropSX = -1;
-  }
-  SDL_Rect d = to_plane(winX, winY, winW, winH);
-  int r = acbWindow(acb, d.x, d.y, d.w, d.h, winX == 0 && winY == 0 && winW == 1920 && winH == 1080, &task);
-  fprintf(stderr, "[video] plane window %d,%d %dx%d: %d\n", d.x, d.y, d.w, d.h, r);
+  pthread_mutex_lock(&mu);
+  int have = S.mediaId[0] != 0;
+  unsigned sess = session;
+  pthread_mutex_unlock(&mu);
+  if (have)
+    acb_queue(ACB_WINDOW, sess);
 }
 
 /* ---- the pipeline's events ---- */
@@ -880,7 +1017,6 @@ int video_init(const char *ignored) {
   return 1;
 }
 static void stop_session(void) {
-  pthread_mutex_lock(&acbMu);
   pthread_mutex_lock(&mu);
   char mid[64];
   snprintf(mid, sizeof mid, "%s", S.mediaId);
@@ -889,18 +1025,14 @@ static void stop_session(void) {
   S.st = VID_IDLE;
   S.curTxt = -1;
   pthread_mutex_unlock(&mu);
-  pthread_mutex_unlock(&acbMu);
   seekTarget = -1;
   seekRefusedTries = 0;
   seekRetryAt = 0;
   seekWait = 0;
   hold = 0;
   lastCT = -1;
-  if (mid[0]) {
-    char b[128];
-    snprintf(b, sizeof b, "{\"mediaId\":\"%s\"}", mid);
-    call("unload", b, NULL, NULL);
-  }
+  if (mid[0])
+    media_unload(mid);
 }
 void video_unload(void) {
   pauseWanted = 0;
@@ -953,13 +1085,7 @@ static void start_load(void) {
   }
   if (expWin[0])
     apply_plane(); /* the exported window gets its frame and place before the load */
-  if (!call("load", payload, on_load, (void *)(uintptr_t)mine)) {
-    pthread_mutex_lock(&mu);
-    S.st = VID_ERROR;
-    S.error = 1;
-    snprintf(S.err, sizeof S.err, "no media service");
-    pthread_mutex_unlock(&mu);
-  }
+  media_load(payload, mine);
 }
 void video_buffer_ahead(int secs) { /* (this player buffers on its own) */
   (void)secs;
@@ -1322,9 +1448,11 @@ void video_pump(void) {
             plat_luna_subscribe(SS_REGISTER, b, on_screensaver_app, NULL) ? "asked" : "not possible");
   }
   int bind = 0, again = 0, died = 0;
+  unsigned sess = 0;
   double pos = 0;
   int aud = 0, txt = -1, loaded = 0;
   pthread_mutex_lock(&mu);
+  sess = session;
   if (S.bindWanted & 1)
     bind = acb != 0;
   if (S.bindWanted & 2)
@@ -1339,11 +1467,8 @@ void video_pump(void) {
   }
   loaded = S.loaded;
   pthread_mutex_unlock(&mu);
-  if (bind) {
-    pthread_t th;
-    if (!pthread_create(&th, NULL, bind_plane, (void *)(uintptr_t)session))
-      pthread_detach(th);
-  } /* every loadCompleted binds the plane again */
+  if (bind)
+    acb_queue(ACB_BIND, sess); /* every loadCompleted binds the plane again */
   else if (again)
     apply_plane();
   if (died && url[0]) {
