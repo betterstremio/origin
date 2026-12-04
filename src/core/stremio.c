@@ -68,6 +68,10 @@ static double tms(const cJSON *v) { /* _mtime as epoch ms or ISO text */
 int sb_is_imdb(const char *id) {
   return id && id[0] == 't' && id[1] == 't';
 }
+/* a file size an addon (or a kept pick) names: none for what no file has (negative, NaN, infinite, 100 TB and up) */
+static double sane_size(double d) {
+  return d > 0 && d < 1e14 ? d : 0;
+}
 static void copy_str(char *dst, size_t cap, const char *s) {
   if (!cap)
     return;
@@ -2701,7 +2705,7 @@ static int stream_parse(Stream *o, const cJSON *s, const char *addon) {
   copy_str(o->filename, sizeof o->filename, js_str(bh, "filename", ""));
   copy_str(o->binge, sizeof o->binge, js_str(bh, "bingeGroup", ""));
   o->notWeb = js_bool(bh, "notWebReady", 0);
-  o->size = js_numstr(bh, "videoSize", 0);
+  o->size = sane_size(js_numstr(bh, "videoSize", 0));
   copy_str(o->hash, sizeof o->hash, js_str(bh, "videoHash", ""));
   const cJSON *ph = js_obj(bh, "proxyHeaders");
   if (o->url[0] && !o->p2p && strncmp(o->url, "ytid:", 5)) {
@@ -3059,7 +3063,7 @@ int sb_resume_stream(const char *id, const char *vid, Stream *out) {
   copy_str(out->binge, sizeof out->binge, js_str(s, "binge", ""));
   copy_str(out->filename, sizeof out->filename, js_str(s, "filename", ""));
   copy_str(out->hash, sizeof out->hash, js_str(s, "hash", ""));
-  out->size = js_num(s, "size", 0);
+  out->size = sane_size(js_num(s, "size", 0));
   /* a stream this device can't play (a 4K or AV1 file remembered from a choice made by hand, a device that changed) is
      not resumed: the best stream for this device is chosen instead */
   {
