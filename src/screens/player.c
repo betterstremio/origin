@@ -1,3 +1,4 @@
+#include "core/subpos.h"
 #include "core/subsize.h"
 #include "screens/player.h"
 #include "screens/board.h"
@@ -265,6 +266,9 @@ typedef struct {
   TItem *items;
   int n;
 } TCol;
+typedef struct {
+  float x, y, w, h;
+} PicRect;
 static float fill_ease(double t);
 typedef struct {
   int k; /* 0 none 1 intro 2 recap 3 outro */
@@ -398,6 +402,7 @@ static struct {
   double errAt;
   int lastVw, lastVh;
   float layoutW, layoutH;
+  PicRect picture;
   double aspRefreshAt;
   /* the pointer: the time bubble over the bar */ int hvOn, barDown;
   float hvP;
@@ -933,6 +938,24 @@ static int size_idx(void) {
   return subsize_id(store_get("subtitleSize", "2"));
 }
 #define SUB_SIZES SUBSIZE_PCT
+static int pos_idx(void) {
+  return subpos_id(store_get("subsPos", "0"));
+}
+/* the picture's rectangle on the screen, as apply_aspect last placed it */
+static void pic_rect(float *px, float *py, float *pw, float *ph) {
+  int set = P.picture.w > 0 && P.picture.h > 0;
+  *px = set ? P.picture.x : 0;
+  *py = set ? P.picture.y : 0;
+  *pw = set ? P.picture.w : SB_W;
+  *ph = set ? P.picture.h : SB_H;
+}
+/* where the lines rest: 8 % above the foot of the screen, moved by the viewer's choice (Settings > Subtitles) as a
+   share of the picture's height */
+static float sub_rest(void) {
+  float px, py, pw, ph;
+  pic_rect(&px, &py, &pw, &ph);
+  return SB_H * 0.08f + ph * SUBPOS_PCT[pos_idx()] / 100.0f;
+}
 /* (the same choices as Settings > Subtitles; silver, grey and soft yellow for dark rooms and OLED screens) */
 static const char *SUB_COLORS[] = { "#ffffff", "#d0d0d0", "#a0a0a0", "#f0e2a8", "#ffe600", "#00e5ff" },
                   *SUB_BGS[] = { "0", "1", ".6" };
@@ -1222,22 +1245,12 @@ static void ass_sync(void) {
     toast(T("Styled subtitles are too heavy here: shown plain"), 4000, NULL);
     return;
   }
-  /* the picture's rectangle: fitted inside the screen (Fill and Zoom: the screen) */
-  float vx = 0, vy = 0, vw = SB_W, vh = SB_H;
+  float vx, vy, vw, vh;
+  pic_rect(&vx, &vy, &vw, &vh);
   int w = video_width(), h = video_height();
-  if (w > 0 && h > 0 && !strcmp(P.aspect, "fit")) {
-    float a = (float)w / h;
-    if (a > SB_W / SB_H) {
-      vh = SB_W / a;
-      vy = (SB_H - vh) / 2;
-    } else {
-      vw = SB_H * a;
-      vx = (SB_W - vw) / 2;
-    }
-  }
   VidState vs = video_state();
   asssubs_tick(video_time() - P.subDelay, vs == VID_PLAYING && !video_settling(), video_fps(), vx, vy, vw, vh, w, h,
-               SUB_SIZES[size_idx()] / 100.0f);
+               SUB_SIZES[size_idx()] / 100.0f, (float)SUBPOS_PCT[pos_idx()]);
 }
 static void sync_auto_arm(void);
 static int auto_candidate(const SubEntry *e, const char *lang) {
@@ -3178,6 +3191,7 @@ static void apply_aspect(void) {
   P.lastVh = vh;
   P.layoutW = W;
   P.layoutH = H;
+  P.picture = (PicRect){ 0, 0, W, H };
   if (!vw || !vh) {
     video_set_window(0, 0, W, H);
     return;
@@ -3189,6 +3203,7 @@ static void apply_aspect(void) {
   else if (!strcmp(P.aspect, "zoom"))
     k = wide ? fit * 2.39f / (W / H) : fill * 1.15f;
   float fw = roundf(vw * fit), fh = roundf(vh * fit), fx = roundf((W - fw) / 2), fy = roundf((H - fh) / 2);
+  P.picture = (PicRect){ fx, fy, fw, fh };
   if (k == fit) {
     video_set_window(fx, fy, fw, fh);
     return;
@@ -3201,7 +3216,9 @@ static void apply_aspect(void) {
     sw = vw - sx;
   if (sy + sh > vh)
     sh = vh - sy;
-  if (!video_set_crop(sx, sy, sw, sh, dx, dy, dw, dh))
+  if (video_set_crop(sx, sy, sw, sh, dx, dy, dw, dh))
+    P.picture = (PicRect){ dx, dy, dw, dh };
+  else
     video_set_window(fx, fy, fw, fh); /* no crop on this TV: the picture stays whole */
 }
 static int aspect_index(void) {
@@ -4392,6 +4409,14 @@ static void tray_data(void) {
     snprintf(x->u, 1024, "op");
     x = col_add(c3, 4);
     x->tool = 1;
+    snprintf(x->lb, 200, "%s", T("Position"));
+    if (pos_idx() == SUBPOS_DEF)
+      snprintf(x->vl, 48, "%s", T("Default"));
+    else
+      snprintf(x->vl, 48, "%+d%%", SUBPOS_PCT[pos_idx()]);
+    snprintf(x->u, 1024, "pos");
+    x = col_add(c3, 4);
+    x->tool = 1;
     snprintf(x->lb, 200, "%s", T("Background"));
     snprintf(x->u, 1024, "bg");
     (void)ci;
@@ -4727,6 +4752,10 @@ static void adjust(const char *k) {
     char v[8];
     snprintf(v, sizeof v, "%d", SUB_OPS[(op_idx() + 1) % NSUBOP]);
     store_set("subsOpacity", v);
+  } else if (!strcmp(k, "pos")) {
+    char v[8];
+    snprintf(v, sizeof v, "%d", SUBPOS_PCT[subpos_next(pos_idx())]);
+    store_set("subsPos", v);
   } else if (!strcmp(k, "bg"))
     store_set("subsBgStyle", SUB_BGS[(bg_idx() + 1) % 3]);
   render_tray(0);
@@ -5720,7 +5749,7 @@ static void prepare(const char *vid, double startAt, int keepSubs) {
   mo_set(&P.in, again ? 1 : 0);
   mo_set(&P.lnA, 1);
   mo_set(&P.prB, 104);
-  mo_set(&P.subB, SB_H * 0.08f);
+  mo_set(&P.subB, sub_rest());
   mo_set(&P.ttlX, -30);
   mo_set(&P.barY, 18);
   mo_set(&P.btnY, 24);
@@ -6559,7 +6588,12 @@ static void css(void) {
   mo_to(&P.prA, P.prompt.k ? 1 : 0, .3f, C_EASE, 0);
   mo_to(&P.prY, P.prompt.k ? 0 : 20, .3f, C_OUT, 0);
   mo_to(&P.prB, P.osd ? (form_touch() ? 200 : 440) : 104, .3f, C_EASE, 0);
-  mo_to(&P.subB, tr ? SB_H * 0.62f : P.osd ? (form_touch() ? 230 : 420) : P.skm ? 200 : SB_H * 0.08f, .3f, C_EASE, 0);
+  mo_to(&P.subB,
+        tr      ? SB_H * 0.62f
+        : P.osd ? fmaxf(form_touch() ? 230 : 420, sub_rest())
+        : P.skm ? fmaxf(200, sub_rest())
+                : sub_rest(),
+        .3f, C_EASE, 0); /* (above the controls, never lower than where the viewer put them) */
   mo_to(&P.hvA, P.hvOn ? 1 : 0, .15f, C_EASE, 0);
   mo_to(&P.ccS, strcmp(P.curSub, "off") ? 0 : 1, .26f, C_OUT, 0);
   mo_to(&P.p2pA, P.isP2p && P.p2pLine[0] && osd ? 1 : 0, .3f, C_EASE, 0);

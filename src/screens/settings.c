@@ -2,6 +2,7 @@
    the end), the focused category's settings on a see-through panel beside them; one accent highlight glides from
    row to row; switches flip with OK, choices drill in (the settings slide out to the left, the choices come in
    from the right); the accent blobs drift behind (app.c, shared with Search); a key-hint bar at the bottom. */
+#include "core/subpos.h"
 #include "core/subsize.h"
 #include "screens/settings.h"
 #include <SDL2/SDL.h>
@@ -197,6 +198,9 @@ static const Opt ASPECT[] = { { "fit", "Original" }, { "fill", "Fill the screen"
 static const Opt SIZES[] = { { "0", "72%" },   { "1", "80%" },   { "7", "90%" },   { "2", "100%" }, { "8", "110%" },
                              { "3", "120%" },  { "9", "130%" },  { "4", "140%" },  { "10", "150%" }, { "5", "160%" },
                              { "11", "170%" }, { "6", "180%" },  { "12", "190%" }, { "13", "200%" } };
+/* where the subtitles sit: percent of the picture's height from where they stand now (core/subpos.h's list) */
+static const Opt SUBPOS[] = { { "-4", "-4%" },  { "-2", "-2%" },  { "0", "Default" }, { "3", "+3%" },  { "6", "+6%" },
+                              { "10", "+10%" }, { "15", "+15%" }, { "20", "+20%" },   { "30", "+30%" } };
 static const Opt COLORS[] = { { "#ffffff", "White" },       { "#d0d0d0", "Silver" }, { "#a0a0a0", "Grey" },
                               { "#f0e2a8", "Soft yellow" }, { "#ffe600", "Yellow" }, { "#00e5ff", "Cyan" } };
 static const Opt SUBOP[] = { { "100", "100%" }, { "90", "90%" }, { "80", "80%" },
@@ -230,7 +234,7 @@ static const Opt ACCENT_OPTS[] = { { "logo", "From the logo" },
 #define NCAT 11
 #define MAXROWS 48
 static Setting recsS[12 + RECS_MAX_LANGS];
-static Setting playBase[11], playS[11], subsS[9], audS[7], lookS[6], langS[2], keyS[5], addonS[40], acctS[1], supS[7],
+static Setting playBase[11], playS[11], subsS[10], audS[7], lookS[6], langS[2], keyS[5], addonS[40], acctS[1], supS[7],
     profS[4];
 static Opt subProviderOpts[ADDONS_MAX + 1];
 static char subProviderKeys[ADDONS_MAX][SUBS_PROVIDER_KEY_SIZE], subProviderNames[ADDONS_MAX][96];
@@ -755,7 +759,10 @@ static void build(void) {
   set_s(&subsS[5], "subsOpacity", "Opacity", "Lower lets the picture show through the words", SUBOP, 6, "100");
   set_s(&subsS[6], "subsOutlineColor", "Outline", "", OUTL, 2, "#000000");
   set_s(&subsS[7], "subsBgStyle", "Background", "", BGS, 3, "0");
-  set_s(&subsS[8], "subsAssStyle", "Styled subtitles",
+  set_s(&subsS[8], "subsPos", "Position",
+        "Moves the subtitles up or down. Also in the player. Not for a track the TV draws itself", SUBPOS,
+        sizeof SUBPOS / sizeof *SUBPOS, "0");
+  set_s(&subsS[9], "subsAssStyle", "Styled subtitles",
         "Signs, fonts and effects as the film\xe2\x80\x99s own ASS / SSA subtitles draw them", ASSO, 2, "styled");
   int naud = 0; /* (DTS: only where the app converts it; the startup sound: only where the package has one) */
   set_s(&audS[naud++], "enableDefaultAudioTrack", "Auto audio track",
@@ -838,7 +845,7 @@ static void build(void) {
   Cat c[NCAT] = {
     { "Watch", "Playback", "set_play", "Seek step, next episode, picture size", NULL, playS, 6,
       0 }, /* (the count: play_layout) */
-    { "Watch", "Subtitles", "set_subs", "Language, size, colour, opacity, background", "subs", subsS, 9, 0 },
+    { "Watch", "Subtitles", "set_subs", "Language, size, colour, opacity, background", "subs", subsS, 10, 0 },
     { "Watch", "Audio", "set_aud", "Default audio language, DTS, interface sounds", NULL, audS, naud, 0 },
     { "Watch", "For You", "g_spark", "Recommendations on Home, region, languages", NULL, recsS, nr, 0 },
     { "Screens", "Appearance", "set_look", "Accent colour, Catalogue tab, Anime tab", "look", lookS, NLOOK, 0 },
@@ -1966,7 +1973,9 @@ static void preview_subs(float x, float y, float w, float h) {
   float bo = (float)atof(store_get("subsBgStyle", "0"));
   int opc = atoi(store_get("subsOpacity", "100"));
   float op = opc >= 50 && opc < 100 ? opc / 100.0f : 1;
-  unsigned sig = (unsigned)px * 2654435761u ^ col ^ (ol << 1) ^ (unsigned)(bo * 1000) ^ (unsigned)opc << 20;
+  int pos = SUBPOS_PCT[subpos_id(store_get("subsPos", "0"))];
+  unsigned sig = (unsigned)px * 2654435761u ^ col ^ (ol << 1) ^ (unsigned)(bo * 1000) ^ (unsigned)opc << 20 ^
+                 (unsigned)(pos + 8) << 26;
   if (sig != subSig) {
     if (subSig)
       subAt = app_now();
@@ -1986,7 +1995,7 @@ static void preview_subs(float x, float y, float w, float h) {
     cW = text_width(line, px, 600, 0);
   }
   int n = cN;
-  float ty = y + h - 24 - n * lh;
+  float ty = fmaxf(y + 8.0f, y + h - 24 - h * pos / 100.0f - n * lh); /* (the position, as a share of the picture) */
   float ch =
       subAt > 0 ? ease_apply(EASE_OUT, (float)(app_now() - subAt) / 0.35f) : 1; /* a change: the line settles in */
   gfx_clip_push(x, y, w, h);
