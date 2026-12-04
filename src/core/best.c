@@ -159,11 +159,19 @@ const char *best_res_of(const char *label) {
     return "SD";
   return "";
 }
+/* Dolby Vision as best_hdr_of and the scoring both read it; s is lower case, "._" already blanked */
+static int dv_named(const char *s) {
+  return has_word(s, "dv") || has_word(s, "dovi") || has_word(s, "dolby vision") || has_word(s, "dolbyvision");
+}
+/* an HDR word, not the letters ("HDRip" is a source): the picture a TV without Dolby Vision falls back to */
+static int hdr_base_named(const char *s) {
+  return has_word(s, "hdr") || has_word(s, "hdr10") || has_word(s, "hdr10plus") || find_w(s, "hdr10p", 0, 1);
+}
 void best_hdr_of(const char *label, char *out, size_t cap) {
   char s[2048];
   lower(label, s, sizeof s);
   blank(s, "._");
-  int dv = has_word(s, "dv") || has_word(s, "dovi") || has_word(s, "dolby vision") || has_word(s, "dolbyvision");
+  int dv = dv_named(s);
   const char *h = (strstr(s, "hdr10+") || strstr(s, "hdr10 +") || strstr(s, "hdr10plus") || strstr(s, "hdr10 plus") ||
                    find_w(s, "hdr10p", 0, 1))
                       ? "HDR10+"
@@ -360,6 +368,14 @@ static double by_res(int r, double r2160, double r1440, double r1080, double r72
 }
 /* Number#toFixed(1): half-way cases round up on the exact decimal value, as the web shows sizes */
 static void to_fixed1(double v, char *out, size_t cap) {
+  if (!isfinite(v) || v < 0) {
+    snprintf(out, cap, "0.0");
+    return;
+  }
+  if (v >= 1e15) { /* "%.20f" below would not fit b */
+    snprintf(out, cap, "%.1f", v);
+    return;
+  }
   char b[64];
   snprintf(b, sizeof b, "%.20f", v);
   char *d = strchr(b, '.');
@@ -736,10 +752,10 @@ static int rate(const Stream *s, const TvCaps *c, double mbps, double dur, BestR
                                                                                                     : 0;
   if (hd[0])
     sc += c->hdr ? 12 : -10;
-  int dv = has_word(l, "dv") || has_word(l, "dovi") || has_word(l, "dolby vision");
+  int dv = dv_named(l), hdrBase = hdr_base_named(l);
+  int weak = dv && !c->dv && !hdrBase;
   if (dv)
-    sc +=
-        c->dv ? 20 : (strstr(l, "hdr") ? -5 : -30); /* the TV's own Dolby Vision first; without it the HDR base plays */
+    sc += c->dv ? 20 : (hdrBase ? -5 : -30); /* the TV's own Dolby Vision first; without it the HDR base plays */
   int dm = best_dts_mode(), dts = dm != 2 && strstr(au, "DTS") != NULL, thd = strstr(au, "TrueHD") != NULL,
       cdts = dm == 1
                  ? 0
@@ -753,9 +769,10 @@ static int rate(const Stream *s, const TvCaps *c, double mbps, double dur, BestR
           l); /* nothing else named: the sound is the one this TV can't decode (DTS set to Convert: it will be) */
   if ((dts && cdts) || (thd && c->truehd))
     sc += 16; /* the TV decodes the special track: the best sound it can give */
-  else if (dts || thd || dd)
+  else if (dts || thd || dd) {
     sc -= 45; /* the file's other tracks have to stand in */
-  else if (!strcmp(a0, "EAC3"))
+    weak = 1;
+  } else if (!strcmp(a0, "EAC3"))
     sc += 14;
   else if (!strcmp(a0, "AC3"))
     sc += 12;
@@ -765,11 +782,16 @@ static int rate(const Stream *s, const TvCaps *c, double mbps, double dur, BestR
     sc -= 15;
   if (strstr(au, "Atmos"))
     sc += 6;
-  if (has_word(l, "av1") && !c->av1)
+  if (has_word(l, "av1") && !c->av1) {
     sc -= 200; /* nothing to fall back to: the picture won't decode */
+    weak = 1;
+  }
   sc += lang_score(t, l); /* the user's languages (settings) */
-  double mb = size_mb(t), need = mb ? mb * 8 / (dur * 60) : by_res(rr, 22, 12, 8, 4, 2);
-  if (mb)
+  double mb = isfinite(s->size) && s->size > 0 && s->size < 1e14 ? s->size / 1e6 : size_mb(t);
+  if (!isfinite(mb) || mb < 0 || mb > 1e8)
+    mb = 0; /* a size no file has (a label's "99999999999 GB" too): none */
+  double need = mb > 0 ? mb * 8 / (dur * 60) : by_res(rr, 22, 12, 8, 4, 2);
+  if (mb > 0)
     sc += fmin(18, need / by_res(rr, 20, 10, 6, 3, 1.5) * 8); /* more bitrate for the same picture: better */
   double line = mbps ? mbps : (p2p ? 40 : 100),
          cap = p2p ? fmin(line, sd > 0 ? 2 + sd * 1.5 : 4) : line; /* a swarm gives roughly 1.5 Mbps a seed */
@@ -782,6 +804,9 @@ static int rate(const Stream *s, const TvCaps *c, double mbps, double dur, BestR
   o->need = need;
   o->cap = cap;
   o->mute = mute;
+  o->res = r;
+  o->weak = weak;
+  o->sized = mb > 0;
   if (resOut)
     *resOut = r;
   /* the summary: "4K  ·  DV HDR10  ·  EAC3 Atmos 5.1  ·  29.3 GB  ·  484 seeds" */
@@ -842,6 +867,23 @@ int best_rate(const Stream *s, const TvCaps *c, double mbps, double durMin, Best
    carries without buffering: a file's average bitrate (its size over the running time) plus 30% headroom must
    fit the speed measured when the setting was switched on. The first resolution with such a stream wins (its
    best one); when nothing fits anywhere, the lightest stream at the TV's resolution. */
+/* A fitting stream always wins. Then prefer the highest resolution, working audio, and the original score.
+   When none fits, the lightest stream in the highest resolution with working audio wins. Keep addon order on ties. */
+static int better_rate(const BestRate *candidate, const BestRate *best) {
+  if (!best->s)
+    return 1;
+  int fits = candidate->need * 1.3 <= candidate->cap;
+  int bestFits = best->need * 1.3 <= best->cap;
+  if (fits != bestFits)
+    return fits;
+  if (candidate->res != best->res)
+    return candidate->res > best->res;
+  if (candidate->mute != best->mute)
+    return candidate->mute < best->mute;
+  if (!fits && candidate->need != best->need)
+    return candidate->need < best->need;
+  return candidate->sc > best->sc;
+}
 const Stream *best_pick(const Stream *const *list, int n, double durMin, const TvCaps *c, double mbps, BestRate *out) {
   if (!c) {
     c = best_caps();
@@ -852,57 +894,17 @@ const Stream *best_pick(const Stream *const *list, int n, double durMin, const T
     mbps = best_net_mbps();
   if (durMin <= 0)
     durMin = 100;
-  int mx = c->maxRes ? c->maxRes : 1080;
-  BestRate *rs = n > 0 && (size_t)n <= SIZE_MAX / sizeof *rs ? malloc((size_t)n * sizeof *rs) : NULL;
-  int *tk = n > 0 && (size_t)n <= SIZE_MAX / sizeof *tk ? malloc((size_t)n * sizeof *tk) : NULL, m = 0;
-  if (n > 0 && (!rs || !tk)) {
-    free(rs);
-    free(tk);
-    return NULL;
-  }
-  for (int i = 0; i < n; i++) {
-    int res = 0;
-    if (!list[i] || !list[i]->url[0] || !rate(list[i], c, mbps, durMin, &rs[m], &res))
-      continue;
-    tk[m++] = res == mx ? 0 : 1 + (mx - res);
-  }
-  const BestRate *best = NULL;
-  /* tiers in order; inside one, the first best score (the web's stable sort) */
-  for (int done = 0, cur = -1; !best && !done;) {
-    int next = -1;
-    for (int i = 0; i < m; i++)
-      if (tk[i] > cur && (next < 0 || tk[i] < next))
-        next = tk[i];
-    if (next < 0) {
-      done = 1;
-      break;
-    }
-    cur = next;
-    for (int i = 0; i < m; i++)
-      if (tk[i] == cur && rs[i].need * 1.3 <= rs[i].cap &&
-          (!best || rs[i].mute < best->mute || (rs[i].mute == best->mute && rs[i].sc > best->sc)))
-        best = &rs[i];
-  }
-  if (!best && m) {
-    int top = tk[0];
-    for (int i = 1; i < m; i++)
-      if (tk[i] < top)
-        top = tk[i];
-    for (int i = 0; i < m; i++)
-      if (tk[i] == top && (!best || rs[i].mute < best->mute ||
-                           (rs[i].mute == best->mute &&
-                            (rs[i].need < best->need || (rs[i].need == best->need && rs[i].sc > best->sc)))))
-        best = &rs[i];
-  }
-  const Stream *s = best ? best->s : NULL;
-  if (best && out)
-    *out = *best;
-  free(rs);
-  free(tk);
-  return s;
+  BestRate best = { 0 }, candidate;
+  for (int i = 0; i < n; i++)
+    if (list[i] && list[i]->url[0] && rate(list[i], c, mbps, durMin, &candidate, NULL) &&
+        better_rate(&candidate, &best))
+      best = candidate;
+  if (best.s && out)
+    *out = best;
+  return best.s;
 }
-const Stream *best_pick_l(const Stream *const *list, int n, double durMin, const TvCaps *c, double mbps,
-                          BestRate *out, const BestLangs *langs) {
+const Stream *best_pick_l(const Stream *const *list, int n, double durMin, const TvCaps *c, double mbps, BestRate *out,
+                          const BestLangs *langs) {
   const BestLangs *was = curLangs;
   curLangs = langs;
   const Stream *s = best_pick(list, n, durMin, c, mbps, out);
@@ -955,6 +957,25 @@ int best_lang_tier(const Stream *s, const BestLangs *langs) {
 int best_langs_eq(const BestLangs *a, const BestLangs *b) {
   return !strcmp(a->pri, b->pri) && !strcmp(a->fb, b->fb) && !strcmp(a->subs, b->subs);
 }
+/* What an early pick has to be (see decide). Each test is the pick's own: the first tier of best_pick (res == the
+   panel's), its "fits the line" rule (need * 1.3 <= cap, here with a measured line), its mute / stand-in flags and its
+   language tier 0. P2P is left out: a debrid stream scores +40 where a swarm reaches +10, so a slow debrid addon would
+   probably have a better one. So are YouTube entries (not an http(s) address), debrid files still being prepared, and
+   a stream whose size is not named (its need is only a guess from the resolution). Subtitles are not asked for: they
+   only nudge the score (+12) of a stream whose audio is not the wanted one */
+int best_pick_is_ideal(const BestRate *r, const TvCaps *c, double mbps, const BestLangs *langs) {
+  if (!r || !r->s || !c || !isfinite(mbps) || mbps <= 0)
+    return 0;
+  if (r->res != (c->maxRes ? c->maxRes : 1080) || r->s->p2p)
+    return 0;
+  if (strncmp(r->s->url, "http://", 7) && strncmp(r->s->url, "https://", 8))
+    return 0;
+  if (r->s->cache == STREAM_CACHE_PENDING || !r->sized)
+    return 0;
+  if (r->mute || r->weak || r->need * 1.3 > r->cap)
+    return 0;
+  return !langs || !langs->pri[0] || best_lang_tier(r->s, langs) == 0;
+}
 
 #ifdef SB_BEST_PURE
 int best_dts_mode(void) {
@@ -991,14 +1012,17 @@ int best_on(void) {
 int best_first_on(void) {
   return !strcmp(store_get("autoBestMode", "best"), "first");
 }
-int best_dur(const cJSON *meta, const char *type) {
+int best_runtime(const cJSON *meta) {
   const cJSON *rt = meta ? cJSON_GetObjectItemCaseSensitive(meta, "runtime") : NULL;
   char b[64] = "";
   if (cJSON_IsString(rt) && rt->valuestring)
     snprintf(b, sizeof b, "%s", rt->valuestring);
   else if (cJSON_IsNumber(rt))
     snprintf(b, sizeof b, "%g", rt->valuedouble);
-  int d = sb_runtime_min(b);
+  return sb_runtime_min(b);
+}
+int best_dur(const cJSON *meta, const char *type) {
+  int d = best_runtime(meta);
   return d ? d : (type && !strcmp(type, "series") ? 45 : 110);
 }
 
@@ -1012,7 +1036,7 @@ static struct {
 
 /* ---- what the TV can show and decode ---------------------------------------------------------------- */
 static TvCaps caps;
-static int capsKnown = -1, capsAsking;
+static int capsKnown = -1, capsAsking, capsTrusted; /* trusted: kept or handed over, not a guess for this run */
 static int capsDtsBase; /* DTS as the TV's config says (or Android's decoders): what playback learned goes over it */
 typedef struct {
   void (*cb)(const TvCaps *, void *);
@@ -1047,6 +1071,7 @@ const TvCaps *best_caps(void) {
     capsDtsBase = c.dts;
     caps = c;
     capsKnown = 1;
+    capsTrusted = 1;
     fprintf(stderr, "[best] device: %dp, HDR %d, Dolby Vision %d, AV1 %d, DTS %d, TrueHD %d, AC3 %d, EAC3 %d\n",
             c.maxRes, c.hdr, c.dv, c.av1, c.dts, c.truehd, !c.noac3, !c.noeac3);
   }
@@ -1061,6 +1086,7 @@ const TvCaps *best_caps(void) {
       caps.av1 = js_bool(n, "av1", 0);
       caps.truehd = js_bool(n, "truehd", 0);
       capsKnown = 1;
+      capsTrusted = 1;
       capsDtsBase = js_bool(n, "dtsCfg", 0);
     }
   } /* the old "dts" (a guess from the webOS release) no longer counts */ /* the old "dts" (a guess from the webOS
@@ -1241,6 +1267,7 @@ void best_caps_probe(void (*cb)(const TvCaps *c, void *ud), void *ud) {
 static void caps_landed(const TvCaps *c, int sure, int dtsCfg) {
   caps = *c;
   capsKnown = 1;
+  capsTrusted = sure;
   capsAsking = 0;
   capsDtsBase = c->dts; /* (what playback learned goes over it in best_caps) */
   if (sure) { /* kept only when the TV answered: a guess serves this run only */
@@ -1422,7 +1449,13 @@ static void speed_landed(int ok, double mbps) {
    uncached files, thin swarms, a picture above the panel and a line too slow are NOT reasons to pass a stream
    over: the addon put it there. Here the pick is made as soon as every addon before the first one with a playable
    stream has answered; the addons after it are not waited for. An earlier addon that is still out holds the
-   pick back until it answers or the 12 s run out, then the first playable stream of what came wins. */
+   pick back until it answers or the 12 s run out, then the first playable stream of what came wins.
+   Ranked mode only: sooner than that, but only for a pick that could hardly be bettered (best_pick_is_ideal: the
+   panel's own resolution, direct, carried by the measured line, sound and wanted language fine) once
+   BEST_EARLY_GRACE seconds have passed since a stream first became usable, so the other quick addons are still
+   heard. A pick short of that, or any doubt (caps only guessed, line never measured, runtime not known), waits
+   exactly as above: the 12 s and 30 s limits do not move. */
+#define BEST_EARLY_GRACE 1.5 /* s from the first usable answer to the earliest early pick */
 static unsigned long long skipped[24];
 static int nSkipped;
 static unsigned long long url_hash(const char *u) {
@@ -1446,13 +1479,17 @@ static int was_skipped(const Stream *s) {
 }
 static struct {
   unsigned tok;
-  int on, done, fin, wait, said3, t12, t30, dur, first;
-  double t0;
+  int on, done, fin, wait, said3, t12, t30, dur, durKnown, first, hasUse, tGrace;
+  double t0, useAt; /* useAt: when a stream was first usable (hasUse) */
   char type[16], vid[80];
   BestLangs langs; /* the languages of this choice, fixed when it starts */
   Stream *all;
   BestFirst fs; /* "first" mode: the one candidate kept and the addons that have answered */
   int n, cap;
+  int graceScanned, ranked, winner, skipRevision;
+  TvCaps rankCaps;
+  double rankMbps;
+  BestRate rank;
   BestStatusCb status;
   BestDoneCb cb;
   void *ud;
@@ -1492,12 +1529,9 @@ static int first_usable_and_fresh(const Stream *s) {
 static void decide(int force) {
   if (!F.on || F.fin)
     return;
-  double el = app_now() - F.t0;
-  if (!F.done && !force && el < 12 && !F.first)
-    return;
+  double now = app_now(), el = now - F.t0;
   BestRate r;
   const Stream *b;
-  const Stream **l = NULL;
   if (F.first) {
     int at = 0;
     b = best_first_ready(&F.fs, F.done || force || el >= 12, &at);
@@ -1511,14 +1545,57 @@ static void decide(int force) {
       fprintf(stderr, "[best] first in the addon's list: %s, place %d of the addons\n", b->addon, at + 1);
     }
   } else {
-    l = F.n > 0 && (size_t)F.n <= SIZE_MAX / sizeof *l ? malloc((size_t)F.n * sizeof *l) : NULL;
-    int nl = 0;
-    for (int i = 0; l && i < F.n; i++)
-      if (!was_skipped(&F.all[i]))
-        l[nl++] = &F.all[i]; /* never one that just failed */
-    b = best_pick_l(l, nl, F.dur, NULL, -1, &r, &F.langs);
+    int early = !F.done && !force && el < 12;
+    double mbps = best_net_mbps();
+    const TvCaps *c = best_caps();
+    const BestLangs *saved = curLangs;
+    curLangs = &F.langs;
+    if (early && !F.hasUse) {
+      /* Start grace at the first usable reply, even if the speed measurement is still running. */
+      for (; F.graceScanned < F.n; F.graceScanned++) {
+        const Stream *s = &F.all[F.graceScanned];
+        if (s->url[0] && !was_skipped(s) && rate(s, c ? c : &FALLBACK, mbps, F.dur, NULL, NULL)) {
+          F.hasUse = 1;
+          F.useAt = now;
+          break;
+        }
+      }
+    }
+    if (early &&
+        (!F.hasUse || now - F.useAt < BEST_EARLY_GRACE || !capsTrusted || !c || !isfinite(mbps) || mbps <= 0)) {
+      curLangs = saved;
+      return;
+    }
+    if (!c)
+      c = &FALLBACK;
+    if (F.ranked && (F.rankMbps != mbps || memcmp(&F.rankCaps, c, sizeof *c) || F.skipRevision != nSkipped))
+      F.ranked = 0;
+    if (!F.ranked) {
+      F.rankCaps = *c;
+      F.rankMbps = mbps;
+      F.skipRevision = nSkipped;
+      F.winner = -1;
+    }
+    /* Reallocation can move the streams. The index survives and supplies the current pointer. */
+    F.rank.s = F.winner >= 0 ? &F.all[F.winner] : NULL;
+    for (; F.ranked < F.n; F.ranked++) {
+      const Stream *s = &F.all[F.ranked];
+      BestRate candidate;
+      if (s->url[0] && !was_skipped(s) && rate(s, c, mbps, F.dur, &candidate, NULL) &&
+          better_rate(&candidate, &F.rank)) {
+        F.rank = candidate;
+        F.winner = F.ranked;
+      }
+    }
+    curLangs = saved;
+    r = F.rank;
+    b = r.s;
+    if (early) {
+      if (!F.durKnown || !best_pick_is_ideal(&r, c, mbps, &F.langs))
+        return;
+      fprintf(stderr, "[best] early pick after %.1f s, %d streams so far\n", el, F.n);
+    }
   }
-  free(l);
   if (!b) {
     if (!F.done && el < 30)
       return;
@@ -1537,9 +1614,9 @@ static void decide(int force) {
   if (strlen(info) > 160)
     info[160] = 0;
   fprintf(stderr, "[best] %s | %s\n", r.sum, info);
+  Stream pick = *b;
   if (F.status)
     F.status(r.sum, F.ud);
-  Stream pick = *b;
   r.s = &pick;
   BestDoneCb cb = F.cb;
   void *ud = F.ud;
@@ -1553,7 +1630,7 @@ static void on_part(StreamGroup *g, int gi, void *ud) {
       best_first_offer(&F.fs, g->items, g->n, gi, first_usable_and_fresh);
       if (g->n > 0 && g->n <= INT_MAX - F.n)
         F.n += g->n;
-    } else if (g->n > 0 && F.n >= 0 && (size_t)g->n <= (size_t)INT_MAX - (size_t)F.n) {
+    } else if (g->n > 0 && g->n <= INT_MAX - F.n) {
       int need = F.n + g->n;
       if (need > F.cap) {
         int cap = need <= INT_MAX / 2 ? need * 2 : need;
@@ -1564,8 +1641,8 @@ static void on_part(StreamGroup *g, int gi, void *ud) {
         }
       }
       if (need <= F.cap) {
-        memcpy(F.all + F.n, g->items, g->n * sizeof *g->items);
-        F.n += g->n;
+        memcpy(F.all + F.n, g->items, (size_t)g->n * sizeof *g->items);
+        F.n = need;
       }
     }
     say();
@@ -1575,7 +1652,7 @@ static void on_part(StreamGroup *g, int gi, void *ud) {
 }
 static void on_ans(int pending, int count, int idx, void *ud) {
   (void)count;
-  if ((unsigned)(uintptr_t)ud != F.tok)
+  if (!F.on || (unsigned)(uintptr_t)ud != F.tok)
     return;
   F.wait = pending;
   if (F.on && !F.fin)
@@ -1608,7 +1685,8 @@ unsigned best_choose(const char *type, const char *vid, int durMin, BestStatusCb
   F.on = 1;
   F.wait = -1;
   F.t0 = app_now();
-  F.dur = durMin > 0 ? durMin : 100;
+  F.durKnown = durMin > 0;
+  F.dur = F.durKnown ? durMin : type && !strcmp(type, "series") ? 45 : 110;
   F.status = status;
   F.cb = done;
   F.ud = ud;
@@ -1647,15 +1725,25 @@ void best_tick(void) {
     mail.speedReady = 0;
   }
   pthread_mutex_unlock(&mailMu);
-  if (cr)
+  if (cr) {
     caps_landed(&c, csure, ccfg);
-  if (sr)
+    if (F.on && F.tGrace)
+      decide(0);
+  }
+  if (sr) {
     speed_landed(sok, mb);
+    if (sok && F.on && F.tGrace)
+      decide(0); /* the line was measured after the grace ended: an ideal pick already in goes now */
+  }
   if (F.on) {
     double el = app_now() - F.t0;
     if (!F.said3 && el >= 3) {
       F.said3 = 1;
       say();
+    }
+    if (F.on && F.hasUse && !F.tGrace && app_now() - F.useAt >= BEST_EARLY_GRACE) {
+      F.tGrace = 1; /* the grace is over: an ideal pick that came meanwhile goes now, not at the next answer */
+      decide(0);
     }
     if (F.on && !F.t12 && el >= 12.1) {
       F.t12 = 1;

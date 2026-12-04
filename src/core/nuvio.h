@@ -50,6 +50,7 @@ const char *nv_user_key(void); /* account and profile: whose a remembered stream
 
 /* the chosen profile's addons and library (with progress and watched history) */
 void nv_addons_force_next(void); /* the next addon sync asks every manifest again (Sync now) */
+int nv_addons_pending(void); /* an addon sync is out */
 void nv_sync_addons(void (*cb)(int changed, void *ud), void *ud);
 void nv_sync_library(void (*cb)(int changed, void *ud), void *ud);
 unsigned nv_lib_sync_age(void); /* ms since the last library sync began (huge when none yet) */
