@@ -1126,10 +1126,12 @@ int main(int argc, char **argv) {
       } else if (e.type == SDL_MOUSEWHEEL) {
 #if SB_WINDOWED
         float wx = e.wheel.preciseX, wy = e.wheel.preciseY;
+#if !SB_WHEEL_SYSTEM_DIRECTION
         if (e.wheel.direction == SDL_MOUSEWHEEL_FLIPPED) {
           wx = -wx;
           wy = -wy;
         }
+#endif
         int shift = (SDL_GetModState() & KMOD_SHIFT) != 0;
         if (shift && !wx) {
           wx = -wy;

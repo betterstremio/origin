@@ -16,12 +16,17 @@
        hidden from it (another Space, covered, a hidden test window) */
 #define SB_POINTER 1 /* a mouse or trackpad: rows hold still under it (board.c) */
 #define SB_WINDOWED 1 /* a desktop window: resized, fullscreen, minimised; a mouse and a keyboard */
+#define SB_WHEEL_SYSTEM_DIRECTION                                                                                      \
+  1 /* the trackpad and the wheel go the way System Settings > Trackpad > Natural scrolling says (SDL's flag for it is \
+       not undone) */
+#define SB_PRECISE_POINTER_NAV 1 /* the pointer and the wheel work where they are, not on the app's own focus */
 #define SB_ADAPTIVE_LAYOUT 1 /* use the entire window without stretching the 16:9 design */
 #define SB_STATIC_CURL 1 /* the system's libcurl, linked */
 #define SB_CACHE_MB 400
-#define SB_IMG_BUDGET_MB 96
-#define SB_UP_BUDGET_KB \
-  4096 /* a desktop GPU takes RGBA uploads at GB/s: the TV's 320 KB a frame (sized for its CPU-side texel swizzle and
+#define SB_IMG_BUDGET_MB 192
+#define SB_IMG_HIQ 1 /* sharper picture sources: a Mac's screen is bigger and finer than a TV's share of it */
+#define SB_UP_BUDGET_KB                                                                                               \
+  4096 /* a desktop GPU takes RGBA uploads at GB/s: the TV's 320 KB a frame (sized for its CPU-side texel swizzle and \
           4-8x smaller ETC pictures) let only about one RGBA poster go up per frame, so rows filled slowly */
 #define SB_UP_PER_FRAME 32 /* (the 3 ms a frame cap in pump_loads still holds) */
 #define SB_MANUAL_UPDATE 1 /* an unsigned app cannot replace itself quietly: the new DMG opens in the browser */

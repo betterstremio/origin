@@ -1101,6 +1101,16 @@ int sb_search_defs(const char *q, CatalogDef *out, int max) {
 const char *sb_poster_of(const Item *it, char *buf, size_t cap) {
   if (it->poster[0]) {
     copy_str(buf, cap, it->poster);
+#if SB_IMG_HIQ /* a desktop: the big size, 780 px of metahub's, TMDB's 500 */
+    if (find_in(buf, "images.metahub.space/poster/")) {
+      replace_in(buf, cap, "/poster/small/", "/poster/large/");
+      replace_in(buf, cap, "/poster/medium/", "/poster/large/");
+    } else if (find_in(buf, "image.tmdb.org/t/p/")) {
+      const char *k[] = { "/t/p/w92/", "/t/p/w154/", "/t/p/w185/", "/t/p/w342/", "/t/p/w780/", "/t/p/original/" };
+      for (int i = 0; i < 6; i++)
+        replace_in(buf, cap, k[i], "/t/p/w500/");
+    }
+#else
     if (find_in(buf, "images.metahub.space/poster/")) {
       replace_in(buf, cap, "/poster/small/", "/poster/medium/");
       replace_in(buf, cap, "/poster/large/", "/poster/medium/"); /* small is WebP; medium is JPEG */
@@ -1109,6 +1119,7 @@ const char *sb_poster_of(const Item *it, char *buf, size_t cap) {
       for (int i = 0; i < 4; i++)
         replace_in(buf, cap, k[i], "/t/p/w342/");
     }
+#endif
     return buf;
   }
   if (sb_is_imdb(it->id)) {
@@ -1129,6 +1140,20 @@ static const char *bg_of(const Item *it, char *buf, size_t cap) {
 }
 const char *sb_bg_small(const Item *it, char *buf, size_t cap) {
   bg_of(it, buf, cap);
+/* a desktop: the cards (Continue Watching, rows of stills) are 350 px wide and more on a fine screen: the 1280 px
+   picture of live.metahub (a tenth of a megabyte) and TMDB's 780 */
+#if SB_IMG_HIQ
+  if (find_in(buf, "images.metahub.space/background/")) {
+    const char *k[] = { "/background/small/", "/background/large/", "/background/medium/" };
+    for (int i = 0; i < 3; i++)
+      replace_in(buf, cap, k[i], "/background/medium/");
+    replace_in(buf, cap, "//images.metahub.space/background/medium/", "//live.metahub.space/background/medium/");
+  } else if (find_in(buf, "image.tmdb.org/t/p/")) {
+    const char *k[] = { "/t/p/w300/", "/t/p/w500/", "/t/p/w1280/", "/t/p/original/" };
+    for (int i = 0; i < 4; i++)
+      replace_in(buf, cap, k[i], "/t/p/w780/");
+  }
+#else
   if (find_in(buf, "images.metahub.space/background/")) {
     const char *k[] = { "/background/medium/", "/background/large/" };
     for (int i = 0; i < 2; i++)
@@ -1138,6 +1163,7 @@ const char *sb_bg_small(const Item *it, char *buf, size_t cap) {
     for (int i = 0; i < 4; i++)
       replace_in(buf, cap, k[i], "/t/p/w300/");
   }
+#endif
   return buf;
 }
 const char *sb_bg_mid(const Item *it, char *buf, size_t cap) {
