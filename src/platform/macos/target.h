@@ -29,6 +29,7 @@
 #define SB_CRASH_TO_SYSTEM 1 /* a crash is logged, then handed to the system (its crash reporter) */
 #define SB_CAPS_FROM_ENV 1 /* what the display and decoders can do arrives in SB_TVCAPS (plat_pre_init sets it) */
 #define SB_P2P_DISK_ONLY 1 /* the P2P window in the data folder as segment files (no RAM-backed /tmp) */
+#define SB_MAC_UI 1 /* the player's controls in the Mac's own way (a glass panel, tooltips), not the TV's */
 #define SB_REMOTE_GUIDE 0 /* the first-start tour leaves out the remote's keys, as on Windows */
 #define SB_PHONE_TYPE 0 /* no "Type on your phone" code in Search: a keyboard types */
 #define SB_FONT_DIR "/System/Library/Fonts"
