@@ -801,9 +801,7 @@ static void *home_request(Row *r, int ri) {
 static void *home_reply(void *ud) {
   Board *b = &boards[0];
   unsigned ri = (uintptr_t)ud & 63;
-  return ri < (unsigned)b->n && b->rows[ri].lazyHome && b->rows[ri].homeRequest == (uintptr_t)ud
-             ? tok(b, ri)
-             : NULL;
+  return ri < (unsigned)b->n && b->rows[ri].lazyHome && b->rows[ri].homeRequest == (uintptr_t)ud ? tok(b, ri) : NULL;
 }
 static void on_home_catalog(ItemList *l, int cached, void *ud) {
   void *reply = home_reply(ud);
@@ -1144,7 +1142,7 @@ static void build_catalog_rows(Board *b, int disc, int keep) {
     nd = 0;
   else if (kb) {
     int mem = plat_mem_total_mb();
-    int low = mem > 0 && mem <= 2048;
+    int low = mem > 0 && mem <= 1200;
     nd = sb_kind_defs(defs, (low ? 20 : 36) - b->n, b->dtype == 1 ? "series" : "movie", low);
     for (int i = 0, hide = app_anime_on(); i < nd; i++)
       defs[i].noAnime = hide;
@@ -1198,11 +1196,20 @@ static void build_catalog_rows(Board *b, int disc, int keep) {
 /* Restore by row title because adding or removing Continue Watching shifts all later rows. */
 static void load_catalog_rows(Board *b, int disc, int keep) {
   static char titles[MAXROWS][96];
-  int cols[MAXROWS], n = b->n, focused = b->rowIdx, hadRecs = 0;
+  int cols[MAXROWS], n = b->n, focused = b->rowIdx, hadRecs = 0, wheel = -1;
   char first[64] = "";
+  float above = 0;
+  unsigned char visible[MAXROWS];
+#if SB_PRECISE_POINTER_NAV
+  if (b->pointerBrowse && b->kind == 0 && !disc)
+    wheel = b->winRow;
+#endif
   for (int i = 0; i < n; i++) {
     Row *r = &b->rows[i];
     hadRecs |= r->recsIdx >= 0;
+    visible[i] = !r->hidden;
+    if (visible[i] && i < wheel)
+      above += row_h(r);
     snprintf(titles[i], sizeof titles[i], "%s", r->title);
     cols[i] = r->col;
     if (r->items.n && !strcmp(r->title, "Continue Watching"))
@@ -1222,6 +1229,10 @@ static void load_catalog_rows(Board *b, int disc, int keep) {
       titles[i][0] = 0;
       if (i == focused)
         b->rowIdx = j;
+      if (wheel >= 0 && r->lazyHome && visible[i])
+        r->hidden = 0;
+      if (i == wheel)
+        b->winRow = j;
       if (strcmp(r->title, "Continue Watching") || (r->items.n && !strcmp(first, r->items.items[0].id))) {
         r->col = cols[i];
         int count = r->ntiles ? r->ntiles : row_n(r);
@@ -1232,6 +1243,13 @@ static void load_catalog_rows(Board *b, int disc, int keep) {
     }
     tween_set(&r->off, r->col * step_of(r));
     tween_set(&r->pos, (float)r->col);
+  }
+  if (wheel >= 0 && b->winRow >= 0) {
+    for (int i = 0; i < b->winRow; i++)
+      if (!b->rows[i].hidden)
+        above -= row_h(&b->rows[i]);
+    tween_set(&b->hostY, b->hostY.v + above);
+    rows_window(b);
   }
   if (!hadRecs && focused == 0 && b->kind == 0) {
     int nowRecs = 0;
@@ -2528,7 +2546,6 @@ void board_home_keyboard(void) {
     return;
   b->rowIdx = row;
   Row *r = &b->rows[row];
-  r->col = (int)ceilf(r->pos.v);
   int last = col_last(r);
   r->col = last < 0 ? 0 : (int)clampf(ceilf(r->pos.v), 0, last);
   slide_row_k(r, 1);
