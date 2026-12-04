@@ -1778,6 +1778,7 @@ static void sync_run(void) {
   } /* pressed again while it runs: it stops */
   if (strncmp(P.curSub, "ext:", 4) || P.isTrailer)
     return;
+  SY.autoWant = 0; /* the viewer's own sync: the app's check, still to come, is not made after it */
   SY.phase = 1;
   SY.t0 = now_();
   SY.nextAt = 0;
