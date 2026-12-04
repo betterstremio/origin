@@ -265,6 +265,9 @@ typedef struct {
   TItem *items;
   int n;
 } TCol;
+typedef struct {
+  float x, y, w, h;
+} PicRect;
 static float fill_ease(double t);
 typedef struct {
   int k; /* 0 none 1 intro 2 recap 3 outro */
@@ -398,7 +401,7 @@ static struct {
   double errAt;
   int lastVw, lastVh;
   float layoutW, layoutH;
-  SDL_FRect picture;
+  PicRect picture;
   double aspRefreshAt;
   /* the pointer: the time bubble over the bar */ int hvOn, barDown;
   float hvP;
@@ -3122,7 +3125,7 @@ static void apply_aspect(void) {
   P.lastVh = vh;
   P.layoutW = W;
   P.layoutH = H;
-  P.picture = (SDL_FRect){ 0, 0, W, H };
+  P.picture = (PicRect){ 0, 0, W, H };
   if (!vw || !vh) {
     video_set_window(0, 0, W, H);
     return;
@@ -3134,7 +3137,7 @@ static void apply_aspect(void) {
   else if (!strcmp(P.aspect, "zoom"))
     k = wide ? fit * 2.39f / (W / H) : fill * 1.15f;
   float fw = roundf(vw * fit), fh = roundf(vh * fit), fx = roundf((W - fw) / 2), fy = roundf((H - fh) / 2);
-  P.picture = (SDL_FRect){ fx, fy, fw, fh };
+  P.picture = (PicRect){ fx, fy, fw, fh };
   if (k == fit) {
     video_set_window(fx, fy, fw, fh);
     return;
@@ -3148,7 +3151,7 @@ static void apply_aspect(void) {
   if (sy + sh > vh)
     sh = vh - sy;
   if (video_set_crop(sx, sy, sw, sh, dx, dy, dw, dh))
-    P.picture = (SDL_FRect){ dx, dy, dw, dh };
+    P.picture = (PicRect){ dx, dy, dw, dh };
   else
     video_set_window(fx, fy, fw, fh); /* no crop on this TV: the picture stays whole */
 }
