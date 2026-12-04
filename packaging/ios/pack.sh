@@ -5,7 +5,7 @@
 #                               looks for it (SB_PKG_KIND). Signed ad hoc here, only so that the app is whole: the
 #                               sideloading tool replaces the signature.
 #   IOS_SLICE=simulator         Origin.app for Xcode's simulator: xcrun simctl install booted dist/Origin.app
-# Run on a Mac. Needs tools/ios/build-deps.sh <slice>. No P2P engine yet: this package hides torrents, plays every other
+# Run on a Mac. Needs tools/apple/build-deps.sh <slice>. No P2P engine yet: this package hides torrents, plays every other
 # stream. There is no App Store build, nor a TestFlight one (this project's licence, the GPL, and the store's terms do
 # not go together, and signing needs a paid Apple developer account the project does not have).
 set -euo pipefail
