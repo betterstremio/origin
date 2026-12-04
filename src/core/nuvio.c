@@ -12,6 +12,7 @@
 #include <strings.h>
 #include "core/stremio.h"
 #include "core/nuvio_merge.h"
+#include "core/nuvio_home.h"
 #include "core/recs.h"
 #include "core/tmdb.h"
 #include "screens/player.h"
@@ -1154,29 +1155,6 @@ void nv_use_tmdb_key(
    is_collection); core/stremio.c applies it to Home. A profile that never set it has no row: Home as before */
 static int homePullGen; /* the profile generation a Home pull is out for: one at a time, so a slower reply never lands
                            after a newer one */
-static int home_str_ok(const cJSON *it, const char *k) {
-  return cJSON_IsString(cJSON_GetObjectItemCaseSensitive(it, k));
-}
-static int home_opt_ok(const cJSON *it, const char *k, int (*is)(const cJSON *)) {
-  const cJSON *v = cJSON_GetObjectItemCaseSensitive(it, k);
-  return !v || cJSON_IsNull(v) || is(v);
-}
-static int home_order_ok(const cJSON *v) {
-  return cJSON_IsNumber(v) && v->valuedouble >= INT_MIN && v->valuedouble <= INT_MAX &&
-         v->valuedouble == (double)(int)v->valuedouble;
-}
-static int home_items_ok(const cJSON *items) {
-  const cJSON *it;
-  if (!cJSON_IsArray(items))
-    return 0;
-  cJSON_ArrayForEach(it, items)
-    if (!cJSON_IsObject(it) || !home_str_ok(it, "addon_id") || !home_str_ok(it, "type") ||
-        !home_str_ok(it, "catalog_id") || !home_opt_ok(it, "enabled", cJSON_IsBool) ||
-        !home_opt_ok(it, "is_collection", cJSON_IsBool) || !home_opt_ok(it, "custom_title", cJSON_IsString) ||
-        !home_opt_ok(it, "order", home_order_ok))
-      return 0;
-  return 1;
-}
 static void on_home_cats(int st, const cJSON *j, void *ud) {
   int gen = (int)(intptr_t)ud;
   if (homePullGen == gen)
@@ -1184,7 +1162,7 @@ static void on_home_cats(int st, const cJSON *j, void *ud) {
   if (gen != syncGen || st != 200 || !cJSON_IsArray(j))
     return; /* (another profile since it was asked, or no answer: what is kept stays) */
   const cJSON *row = cJSON_GetArrayItem(j, 0), *items = js_arr(js_obj(row, "settings_json"), "items");
-  if (!row || !home_items_ok(items))
+  if (!row || !nv_home_items_ok(items))
     return; /* (no row, or one this build cannot read: what is kept stays) */
   cJSON *cur = store_node("nvHomeCats");
   int n = cJSON_GetArraySize(items);

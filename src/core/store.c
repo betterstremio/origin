@@ -150,6 +150,13 @@ int store_set_node(const char *k, cJSON *n) {
   touch();
   return 1;
 }
+cJSON *store_branch(const char *k, int array) {
+  cJSON *n = find(k);
+  if (array ? cJSON_IsArray(n) : cJSON_IsObject(n))
+    return n;
+  n = array ? cJSON_CreateArray() : cJSON_CreateObject();
+  return n && store_set_node(k, n) ? n : NULL;
+}
 void store_remove(const char *k) {
   if (find(k)) {
     cJSON_DeleteItemFromObjectCaseSensitive(root, k);
