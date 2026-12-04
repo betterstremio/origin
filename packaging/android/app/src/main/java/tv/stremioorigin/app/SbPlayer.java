@@ -38,6 +38,7 @@ import androidx.media3.ui.SubtitleView;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /* The player behind src/platform/android/video_android.c. ExoPlayer lives on the main thread; the C side
    calls these static methods from SDL's thread, so every command is posted, and what the C side reads is a
@@ -69,7 +70,7 @@ public final class SbPlayer {
     // Log.i would only reach logcat; the log a user shares is what the process writes to stderr, so the lines wait here
     // (guarded by SbPlayer.class, at most 100) until video_pump on the C side asks for them (flag 8 of poll) and writes them.
     static final StringBuilder xq = new StringBuilder(); static int xqLines;
-    static int seekSeq; static long seekTargetMs, seekAt; static int seekFrames; static boolean watching;   // on the main thread: the seek being watched, where it was aimed, when, the frame count then
+    static int seekSeq; static long seekTargetMs, seekAt; static boolean watching;   // on the main thread: the seek being watched, where it was aimed, when
     static final java.util.concurrent.atomic.AtomicInteger frames = new java.util.concurrent.atomic.AtomicInteger();   // video frames handed to the screen (counted on the playback thread)
     static boolean afterSeek() { return watching && android.os.SystemClock.uptimeMillis() - seekAt < 15000; }
     static final Object seekProbeToken = new Object();
@@ -94,11 +95,13 @@ public final class SbPlayer {
         return "pos=" + sec(p.getCurrentPosition()) + " buf=" + sec(p.getBufferedPosition()) + " " + stateName(p.getPlaybackState())
             + " loading=" + p.isLoading() + " play=" + p.getPlayWhenReady();
     }
-    // 1.5 s and 5 s after a seek: how far the position is from the target and how many frames reached the screen (a frozen picture is one with none)
-    static void seekCheck(int seq, long after) {
+    // 1.5 s and 5 s after a seek: how far the position is from the target and how many frames the renderer released since the seek reached the playback thread (a frozen picture is one with none)
+    static void seekCheck(int seq, long after, AtomicInteger baseline) {
         ui.postAtTime(() -> {
             if (player == null || !afterSeek() || seq != seekSeq) return;
-            xlog("seek#" + seq + " +" + (after / 1000.0) + "s targetOffsetMs=" + (player.getCurrentPosition() - seekTargetMs) + " frames=" + (frames.get() - seekFrames) + " " + where(player));
+            int start = baseline.get();
+            String attempts = start < 0 ? "pending" : Integer.toString(frames.get() - start);
+            xlog("seek#" + seq + " +" + (after / 1000.0) + "s targetOffsetMs=" + (player.getCurrentPosition() - seekTargetMs) + " releaseAttempts=" + attempts + " " + where(player));
         }, seekProbeToken, seekAt + after);
     }
 
@@ -139,7 +142,7 @@ public final class SbPlayer {
                 if (player != null) xlog("state " + stateName(s) + " pos=" + sec(player.getCurrentPosition())); refresh(); }
             @Override public void onPositionDiscontinuity(@NonNull Player.PositionInfo o, @NonNull Player.PositionInfo n, int reason) {
                 if (reason == Player.DISCONTINUITY_REASON_SEEK || reason == Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT)
-                    xlog((reason == Player.DISCONTINUITY_REASON_SEEK ? "seek" : "seek adjusted") + " done: " + sec(o.positionMs) + " -> " + sec(n.positionMs)); }
+                    xlog((reason == Player.DISCONTINUITY_REASON_SEEK ? "seek position discontinuity" : "seek adjustment discontinuity") + ": " + sec(o.positionMs) + " -> " + sec(n.positionMs)); }
             @Override public void onIsLoadingChanged(boolean loading) { if (player != null && afterSeek()) xlog("loading="+ loading + " buf=" + sec(player.getBufferedPosition())); }
             @Override public void onPlayWhenReadyChanged(boolean play, int reason) { xlog("play=" + play + " reason=" + reason); }   // 1 user, 2 focus lost, 3 noisy, 4 remote, 5 end of item, 6 suppressed too long
             @Override public void onPlaybackSuppressionReasonChanged(int r) { xlog("suppression=" + r); }   // 0 none, 1 transient focus loss
@@ -208,9 +211,12 @@ public final class SbPlayer {
     public static void pause() { ui.post(() -> { if (player != null) player.pause(); }); }
     public static void seek(double sec) { ui.post(() -> { if (player != null) {
         endSeek();
-        int seq = ++seekSeq; seekTargetMs = (long) (sec * 1000); seekAt = android.os.SystemClock.uptimeMillis(); seekFrames = frames.get(); watching = true;
-        xlog("seek#" + seq + " to " + sec(seekTargetMs) + " from " + where(player)); seekCheck(seq, 1500); seekCheck(seq, 5000);
-        seeking = true; player.seekTo((long) (sec * 1000)); refresh(); } }); }
+        int seq = ++seekSeq; seekTargetMs = (long) (sec * 1000); seekAt = android.os.SystemClock.uptimeMillis(); watching = true;
+        xlog("seek#" + seq + " to " + sec(seekTargetMs) + " from " + where(player));
+        AtomicInteger baseline = new AtomicInteger(-1);
+        seeking = true; player.seekTo(seekTargetMs);
+        player.createMessage((type, payload) -> baseline.set(frames.get())).send();
+        seekCheck(seq, 1500, baseline); seekCheck(seq, 5000, baseline); refresh(); } }); }
     public static void setVolume(int pct, int easeMs) {
         ui.post(() -> {
             if (player == null) return; if (volAnim != null) volAnim.cancel();

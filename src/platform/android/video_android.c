@@ -2,12 +2,15 @@
    translucent one, as the TV's video plane sits under the app's window on webOS. Everything ExoPlayer knows
    is read on its own thread; SbPlayer.poll() hands over one snapshot, taken once a frame here (video_pump),
    so every getter below is a plain read. Rectangles go over as fractions of SDL's surface. */
+#include "core/applog.h"
 #include "core/video.h"
 #include "ui/gfx.h"
 #include <SDL2/SDL.h>
 #include <jni.h>
+#include <sys/socket.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <unistd.h>
 #include <string.h>
 
 static jclass cls;
@@ -35,7 +38,8 @@ static void clear_exc(JNIEnv *e, const char *where) {
   }
 }
 
-/* Shared logs can block on their pipe. The frame loop drops a batch when the worker is busy or the queue is full. */
+/* Shared logs can block on their pipe. The frame loop drops a batch when the worker is busy or the queue is full,
+   and the worker hands it to the log reader over a socket that drops it when full, so nothing waits on stderr. */
 #define SEEK_LOG_BATCHES 4
 #define SEEK_LOG_BYTES 16384
 static SDL_mutex *seekLogMu;
@@ -52,7 +56,20 @@ static int seek_log_worker(void *ud) {
     seekLogRead = (seekLogRead + 1) % SEEK_LOG_BATCHES;
     seekLogCount--;
     SDL_UnlockMutex(seekLogMu);
-    fputs(batch, stderr);
+    size_t left = strnlen(batch, sizeof batch);
+    int side = applog_side_fd();
+    if (side >= 0) {
+      (void)send(side, batch, left, MSG_DONTWAIT | MSG_NOSIGNAL);
+      continue;
+    }
+    const char *at = batch;
+    while (left) {
+      ssize_t written = write(STDERR_FILENO, at, left);
+      if (written <= 0)
+        break;
+      at += written;
+      left -= (size_t)written;
+    }
   }
   return 0;
 }

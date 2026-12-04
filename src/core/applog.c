@@ -24,6 +24,9 @@
 #include <unistd.h>
 #include <sys/stat.h>
 #include <sys/time.h>
+#ifdef __ANDROID__
+#include <sys/socket.h>
+#endif
 #ifndef SB_APP_ID
 #define SB_APP_ID "io.github.betterstremio.origin"
 #endif
@@ -34,6 +37,7 @@ static int teeFd = -1, fileFd = -1, pipeR = -1;
 static int errFd =
     2; /* stderr's own fd: 2, except in a Windows app started without a console, where it is whatever freopen gave */
 static volatile int exiting, drained;
+static int sideR = -1, sideW = -1;
 /* this build's id: tools/elfstrip.py writes a hash of the linked binary over the dots, so a crash report names the
    exact build its addresses belong to (getlogs.js names them only from that build's symbols) */
 __attribute__((used)) static const char buildId[] = "SBBUILDID:................................";
@@ -125,18 +129,46 @@ static void take_line(const char *line) {
     ring[(ringHead + ringN++) % RING] = e;
   pthread_mutex_unlock(&mu);
 }
+static void feed_lines(const char *buf, size_t n, char *line, size_t *ln) {
+  for (size_t i = 0; i < n; i++) {
+    if (buf[i] == '\n' || *ln == 4095) {
+      line[*ln] = 0;
+      take_line(line);
+      *ln = 0;
+      if (buf[i] == '\n')
+        continue;
+    }
+    line[(*ln)++] = buf[i];
+  }
+}
 static void *reader(void *arg) {
   (void)arg;
-  static char buf[8192], line[4096];
+  static char buf[8192], line[4096], sideBuf[32768];
   size_t ln = 0;
   for (;;) {
-    struct pollfd p = { pipeR, POLLIN, 0 };
-    int r = poll(&p, 1, exiting ? 0 : 250);
+    struct pollfd p[2] = { { pipeR, POLLIN, 0 }, { sideR, POLLIN, 0 } };
+    int r = poll(p, sideR >= 0 ? 2 : 1, exiting ? 0 : 250);
     if (r <= 0) {
       if (exiting)
         break;
       continue;
     }
+#ifdef __ANDROID__
+    if (sideR >= 0 && (p[1].revents & POLLIN)) {
+      ssize_t m;
+      while ((m = recv(sideR, sideBuf, sizeof sideBuf, MSG_DONTWAIT)) > 0) {
+        write_all(teeFd, sideBuf, (size_t)m);
+        size_t sl = 0;
+        feed_lines(sideBuf, (size_t)m, line, &sl);
+        if (sl) {
+          line[sl] = 0;
+          take_line(line);
+        }
+      }
+    }
+#endif
+    if (!(p[0].revents & (POLLIN | POLLHUP | POLLERR)))
+      continue;
     ssize_t n = read(pipeR, buf, sizeof buf);
     if (n == 0)
       break;
@@ -146,16 +178,7 @@ static void *reader(void *arg) {
       break;
     }
     write_all(teeFd, buf, (size_t)n);
-    for (ssize_t i = 0; i < n; i++) {
-      if (buf[i] == '\n' || ln == sizeof line - 1) {
-        line[ln] = 0;
-        take_line(line);
-        ln = 0;
-        if (buf[i] == '\n')
-          continue;
-      }
-      line[ln++] = buf[i];
-    }
+    feed_lines(buf, (size_t)n, line, &ln);
   }
   drained = 1;
   return NULL;
@@ -330,6 +353,15 @@ void applog_start(const char *dataDir) {
         1 << 20); /* room for bursts while the thread writes the file: the main thread must never wait on a log line */
 #endif
   pipeR = p[0];
+#ifdef __ANDROID__
+  {
+    int sp[2];
+    if (socketpair(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0, sp) == 0) {
+      sideR = sp[0];
+      sideW = sp[1];
+    }
+  }
+#endif
   dup2(p[1], errFd);
   close(p[1]);
   setvbuf(stderr, NULL, _IOLBF, 0);
@@ -360,6 +392,10 @@ void applog_start(const char *dataDir) {
     fprintf(
         stderr,
         "[start] the last session ended without its exit line: the TV ended it (memory) or it stopped answering (its last [mem] lines above say how big it was)\n");
+}
+
+int applog_side_fd(void) {
+  return sideW;
 }
 
 /* ---- the bundle ---- */
