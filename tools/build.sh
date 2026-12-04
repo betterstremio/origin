@@ -2,6 +2,7 @@
 # The one compile script, for every package:
 #   tools/build.sh desktop [--run]    Linux, WSL or a Mac: for development and tests
 #   tools/build.sh macos              macOS on Apple Silicon (the binary in Origin.app; packaging/macos/pack.sh)
+#   tools/build.sh ios                iOS, sideloaded (packaging/ios/pack.sh); IOS_SLICE=simulator for Xcode's simulator
 #   tools/build.sh webos              LG webOS
 #   tools/build.sh android [abi...]   Android, per CPU type (default: arm64-v8a armeabi-v7a x86)
 #   tools/build.sh tizen              Samsung Tizen TV (native library)
@@ -61,11 +62,12 @@ app() {
   if [ "$(cat "$B/obj/.appid" 2>/dev/null)" != "$APPID" ]; then rm -f "$B"/obj/*.o; echo "$APPID" > "$B/obj/.appid"; fi
   newh="$(find "$ROOT/src" -name '*.h' -newer "$B/obj/.stamp" 2>/dev/null | head -1 || true)"; [ -f "$B/obj/.stamp" ] || newh=1
   : > "$c"
-  for f in "$TP"/crypto/*.c "$ROOT"/src/core/*.c "$ROOT"/src/ui/*.c "$ROOT"/src/screens/*.c "$ROOT"/src/platform/$PLAT/*.c ${PLAT_SHARED:+"$ROOT"/src/platform/$PLAT_SHARED/*.c} "$ROOT"/src/main.c; do
+  for f in "$TP"/crypto/*.c "$ROOT"/src/core/*.c "$ROOT"/src/ui/*.c "$ROOT"/src/screens/*.c "$ROOT"/src/platform/$PLAT/*.[cm] ${PLAT_SHARED:+"$ROOT"/src/platform/$PLAT_SHARED/*.[cm]} "$ROOT"/src/main.c; do
     [ -f "$f" ] || continue
     case " $MODULES_OFF " in *" ${f#$ROOT/src/} "*) continue;; esac   # code this package leaves out (tools/targets/<target>.sh)
     case "$f" in
       "$TP"/*) o="$B/obj/tp_$(basename "${f%.c}").o"; fl="-w $OPT -I$TP/crypto";;
+      *.m) o="$B/obj/$(echo "${f#$ROOT/src/}" | tr / _).o"; fl="$CFLAGS -fobjc-arc";;   # (Objective-C: UIKit calls, Apple targets)
       *) o="$B/obj/$(echo "${f#$ROOT/src/}" | tr / _).o"; fl="$CFLAGS";;
     esac
     if [ ! -f "$o" ] || [ "$f" -nt "$o" ] || [ -n "$newh" ] || [ "$B/sbkeys.h" -nt "$o" ]; then
@@ -96,9 +98,9 @@ build_one() {   # one target, or one CPU type of Android
 }
 
 case "$TARGET" in
-  desktop|macos|webos|tizen|windows) ABI=""; build_one "$TARGET";;
+  desktop|macos|ios|webos|tizen|windows) ABI=""; build_one "$TARGET";;
   android) [ ${#ABIS[@]} -gt 0 ] || ABIS=(arm64-v8a armeabi-v7a x86); for ABI in "${ABIS[@]}"; do build_one android; done;;
-  *) echo "unknown target $TARGET (desktop, macos, webos, android, tizen or windows)"; exit 1;;
+  *) echo "unknown target $TARGET (desktop, macos, ios, webos, android, tizen or windows)"; exit 1;;
 esac
 echo BUILD_OK
 [ $RUN = 1 ] && [ "$TARGET" = desktop ] && exec "$B/stremioorigin" "$ROOT/assets"
