@@ -205,10 +205,14 @@ static void draw(void) {
     ty += dl * 20 + 8;
   }
   ty += 6;
-  float bw = (W - 2 * pad - 16) / 3;
-  phone_button(T(K.it.cw ? "Resume" : "Play"), "play", X + pad, ty, bw, 44, 1, play_act, 0, 0);
-  phone_button(T("My List"), lib_has(K.it.id) ? "check" : "plus", X + pad + bw + 8, ty, bw, 44, 0, list_act, 0, 0);
-  phone_button(T("Details"), "ph_info", X + pad + 2 * (bw + 8), ty, bw, 44, 0, info_act, 0, 0);
+  int buttons = K.it.up ? 2 : 3;
+  float bw = (W - 2 * pad - 8 * (buttons - 1)) / buttons, bx = X + pad;
+  if (!K.it.up) {
+    phone_button(T(K.it.cw ? "Resume" : "Play"), "play", bx, ty, bw, 44, 1, play_act, 0, 0);
+    bx += bw + 8;
+  }
+  phone_button(T("My List"), lib_has(K.it.id) ? "check" : "plus", bx, ty, bw, 44, 0, list_act, 0, 0);
+  phone_button(T("Details"), "ph_info", bx + bw + 8, ty, bw, 44, K.it.up, info_act, 0, 0);
   gfx_clip_pop();
   gfx_opacity_pop();
 }

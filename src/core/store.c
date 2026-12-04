@@ -433,6 +433,8 @@ void cache_write(const char *key, const unsigned char *data, size_t len) {
   char p[1200];
   cache_path(key, p, sizeof p);
   unsigned char *c = malloc(len ? len : 1);
+  if (!c)
+    return;
   memcpy(c, data, len);
   unsigned long long h1;
   unsigned h2;

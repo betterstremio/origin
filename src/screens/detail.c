@@ -297,27 +297,7 @@ static int select_episode(const char *vid, int focus) {
   return 0;
 }
 static int unreleased(const cJSON *v) {
-  time_t now = time(NULL);
-  const char *keys[2] = { "released", "firstAired" };
-  for (int i = 0; i < 2; i++) {
-    const char *r = js_str(v, keys[i], NULL);
-    if (r && strlen(r) >= 10) {
-      struct tm tm;
-      memset(&tm, 0, sizeof tm);
-      if (sscanf(r, "%d-%d-%d", &tm.tm_year, &tm.tm_mon, &tm.tm_mday) == 3) {
-        tm.tm_year -= 1900;
-        tm.tm_mon -= 1;
-        if (timegm(&tm) > now)
-          return 1;
-      }
-    }
-  }
-  const char *n = js_str(v, "name", "");
-  while (*n == ' ')
-    n++;
-  if (!strncasecmp(n, "TBA", 3) && (n[3] == 0 || n[3] == ' '))
-    return 1;
-  return 0;
+  return sb_video_unreleased(v);
 }
 static void rel_date(const cJSON *v, char *out, size_t cap) {
   out[0] = 0;

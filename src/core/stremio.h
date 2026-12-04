@@ -15,6 +15,7 @@ typedef struct {
   char videoId[80];
   float progress, left;
   int cw;
+  int up, upSe, upEp; /* Continue Watching's "Up next": videoId is the episode after the finished one, numbered so */
   int ep, anime;
   char epName[256]; /* an episode card on a title page: its menu offers the streams */
 } Item;
@@ -92,6 +93,7 @@ void itemlist_clear(ItemList *l); /* the items of a list kept elsewhere */
 void sb_meta(const char *type, const char *id, void (*cb)(cJSON *meta, void *ud),
              void *ud); /* meta belongs to the cache (do not free) */
 cJSON *sb_meta_cached(const char *type, const char *id);
+int sb_video_unreleased(const cJSON *video); /* not aired yet by the title page's rules (a future date, or TBA) */
 void sb_fill_item(Item *it, const cJSON *m, const char *type);
 const char *sb_poster_of(const Item *it, char *buf, size_t cap);
 const char *sb_bg_small(const Item *it, char *buf, size_t cap);

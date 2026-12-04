@@ -585,7 +585,11 @@ void card_prep(CardPrep *cp, const Item *it, int wide, const char *artOverride) 
     return;
   const char *c = strrchr(it->videoId, ':');
   int ep = 0, se = 0;
-  if (c) {
+  if (it->up && it->upEp > 0) {
+    ep = it->upEp;
+    se = it->upSe;
+    c = it->videoId;
+  } else if (c) {
     ep = atoi(c + 1);
     const char *p = c - 1;
     while (p > it->videoId && *p != ':')
@@ -614,6 +618,9 @@ void card_prep(CardPrep *cp, const Item *it, int wide, const char *artOverride) 
       snprintf(l, sizeof l, "%s", T1("{t} left", "t", r));
       snprintf(cp->left, sizeof cp->left, "%s%s", ea, l);
     }
+    cp->leftW = text_width(cp->left, 22, 500, 0) + 16;
+  } else if (it->up) { /* Continue Watching's next episode of a finished one */
+    snprintf(cp->left, sizeof cp->left, "%s%s", ea, T("Up next"));
     cp->leftW = text_width(cp->left, 22, 500, 0) + 16;
   } else if (anime && it->progress <= 0.001f) {
     snprintf(cp->left, sizeof cp->left, "E%d %s", ep, T("next"));
