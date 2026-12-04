@@ -1,6 +1,7 @@
 #include "core/subsize.h"
 #include "screens/player.h"
 #include "screens/board.h"
+#include "screens/streams.h"
 #include "core/app.h"
 #include "core/keys.h"
 #include "core/i18n.h"
@@ -812,11 +813,11 @@ static Item lib_item(void) {
   return it;
 }
 /* A remembered debrid link that has gone stale often plays a short notice clip ("link expired", 20 to 60 s) instead of
- * the title. A debrid link (not P2P, not a plain file) of a film or a series that plays for less than SHORT_CLIP_SEC
- * is taken for such a clip when the title's own runtime is known and is SHORT_CLIP_MIN_RUNTIME_MIN or more (the
- * episode's own runtime when the details give one, else the series'): with no runtime, or a short one, the length
- * played is believed (a real short film, short episodes). A clip is never saved as progress or as "watched", and it
- * does not start the next episode. */
+ * the title. A link the addon reports as debrid (behaviorHints.cached, not P2P, not a plain file) of a film or a
+ * series that plays for less than SHORT_CLIP_SEC is taken for such a clip when the film's or the episode's own
+ * runtime is known and is SHORT_CLIP_MIN_RUNTIME_MIN or more (an episode with none of its own is not given the
+ * series'): with no runtime, or a short one, the length played is believed (a real short film, short episodes). A clip
+ * is never saved as progress or as "watched", and it does not start the next episode. */
 #define SHORT_CLIP_SEC 90
 #define SHORT_CLIP_MIN_RUNTIME_MIN 10
 static int runtime_of(const cJSON *o) {
@@ -829,22 +830,22 @@ static int runtime_of(const cJSON *o) {
   return sb_runtime_min(b);
 }
 static int meta_runtime_min(void) {
-  const cJSON *v = P.meta && episodic() && P.vid[0] ? js_arr(P.meta, "videos") : NULL, *e;
+  if (!P.meta)
+    return 0;
+  if (!episodic())
+    return runtime_of(P.meta);
+  const cJSON *v = P.vid[0] ? js_arr(P.meta, "videos") : NULL, *e;
   cJSON_ArrayForEach(e, v)
-    if (!strcmp(js_str(e, "id", ""), P.vid)) {
-      int mn = runtime_of(e);
-      if (mn > 0)
-        return mn;
-      break;
-    }
-  return runtime_of(P.meta);
-} /* (0: the runtime is not known) */
+    if (!strcmp(js_str(e, "id", ""), P.vid))
+      return runtime_of(e);
+  return 0;
+} /* (0: the runtime is not known; an episode with none of its own is not given the series') */
 static int debrid_link(void) {
-  return !P.st.p2p && !strncmp(P.st.url, "http", 4) && P.st.cache != STREAM_CACHE_UNKNOWN;
+  return !P.st.p2p && P.st.debridVerified && !strncmp(P.st.url, "http", 4);
 }
 static int short_clip(void) {
   double d = dur();
-  if (d <= 0 || d >= SHORT_CLIP_SEC || P.isTrailer)
+  if (!(d > 0 && d < SHORT_CLIP_SEC) || P.isTrailer)
     return 0;
   if (strcmp(P.type, "movie") && strcmp(P.type, "series"))
     return 0; /* channels, trailers and the like can be that short */
@@ -880,6 +881,9 @@ static char resumeMsg[80];
 static void try_resume(void) {
   if (P.didResume || P.isTrailer)
     return;
+  double d = dur();
+  if (debrid_link() && (!isfinite(d) || d <= 0 || (d < SHORT_CLIP_SEC && !P.meta)) && now_() - P.liveT0 < 10)
+    return; /* (the clip check can't decide yet: tried again on the next frame) */
   P.didResume = 1;
   if (short_clip())
     return; /* a stale link's notice clip: no place of the title's is sought in it */
@@ -6745,10 +6749,10 @@ void player_tick(float dt) {
       P.liveT0 = now_();
       P.steadyAt = 0;
       apply_aspect();
-      try_resume();
       auto_audio();
       load_emb_tracks();
     }
+    try_resume();
     int steady = (video_state() == VID_PLAYING || paused()) && !video_settling();
     if (!steady)
       P.steadyAt = 0;
@@ -6766,6 +6770,8 @@ void player_tick(float dt) {
   }
   if (!video_live())
     P.liveT0 = 0;
+  else if (P.live && P.liveT0)
+    try_resume(); /* (still waiting for the clip check: tried again) */
   if (P.live && !P.skipsAsked && dur() > 0)
     load_skips(); /* once the length is known: segments are checked against it */
   if (P.live) {
@@ -6827,6 +6833,7 @@ void player_tick(float dt) {
          * film */
         toast(T("That link played only a short clip. Pick another source"), 6000, NULL);
         sb_forget_stream(P.id, P.vid);
+        streams_invalidate_cache();
         snprintf(closeVid, sizeof closeVid, "%s", P.vid);
         close_player(1, 0);
         return;
@@ -6846,7 +6853,7 @@ void player_tick(float dt) {
         return;
     }
     check_prompt();
-    if (short_clip())
+    if (P.prompt.autoN && short_clip())
       P.prompt.autoN = 0; /* (a notice clip is not skipped through, and no credits start the next episode) */
     if (P.prompt.autoN && (P.prompt.k == 1 || P.prompt.k == 2) && now_() - P.prompt.t0 >= P.prompt.adur && !paused())
       prompt_go(0);

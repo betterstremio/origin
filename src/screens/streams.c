@@ -114,6 +114,9 @@ static struct {
   unsigned langVer;
   int fixOn, fixG, fixOrd; /* the focused row, by addon and order of arrival, while its rows are taken again */
 } S;
+void streams_invalidate_cache(void) {
+  S.key[0] = '\0';
+}
 int streams_open(void) {
   return S.open;
 }

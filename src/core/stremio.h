@@ -158,6 +158,7 @@ typedef struct {
   int notWeb, nsubs;
   unsigned long long addonKey;
   StreamCache cache;
+  int debridVerified; /* the addon said so itself (behaviorHints.cached), not a label's guess */
 } Stream;
 typedef struct {
   char name[96];
