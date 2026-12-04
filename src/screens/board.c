@@ -899,7 +899,7 @@ static void rows_window(Board *b) {
   static int limited = -1;
   if (limited < 0 && !form_touch()) {
     int mem = plat_mem_total_mb();
-    limited = mem > 0 && mem <= 1200;
+    limited = mem > 0 && mem <= 2048;
   }
   if (limited > 0 && anchor >= 0 && anchor < b->n) {
     for (int dir = -1; dir <= 1; dir += 2) {
@@ -908,11 +908,11 @@ static void rows_window(Board *b) {
         Row *r = &b->rows[i];
         if (r->resolved && r->hidden)
           continue;
-        if (++distance <= KIND_ASK + 2 || !r->lazyHome || !r->asked)
+        if (++distance <= KIND_ASK + 2 || !r->lazyHome || !r->asked || !r->resolved || r->paging)
           continue;
         row_clear(r);
         r->homeRequest = 0;
-        r->asked = r->resolved = r->paging = r->more = 0;
+        r->asked = r->resolved = r->more = 0;
         r->skipAt = 0;
         r->pageAt = 0;
       }
@@ -1144,7 +1144,7 @@ static void build_catalog_rows(Board *b, int disc, int keep) {
     nd = 0;
   else if (kb) {
     int mem = plat_mem_total_mb();
-    int low = mem > 0 && mem <= 1200;
+    int low = mem > 0 && mem <= 2048;
     nd = sb_kind_defs(defs, (low ? 20 : 36) - b->n, b->dtype == 1 ? "series" : "movie", low);
     for (int i = 0, hide = app_anime_on(); i < nd; i++)
       defs[i].noAnime = hide;
@@ -1411,7 +1411,7 @@ static void on_meta(cJSON *m, void *ud) {
   Board *b = &boards[(t >> 28) & 7];
   int row = (t >> 0) & 255, col = (t >> 8) & 0xfff;
   unsigned gen = (t >> 20) & 0xff;
-  if (!m || (row != SPOT_ROW && (b->gen & 0xff) != gen))
+  if (!m || (b->gen & 0xff) != gen)
     return;
   Item *it = item_at(b, row, col);
   if (!it || (row != SPOT_ROW && b->rows[row].lazyHome && sb_meta_cached(it->type, it->id) != m))
@@ -2529,8 +2529,8 @@ void board_home_keyboard(void) {
   b->rowIdx = row;
   Row *r = &b->rows[row];
   r->col = (int)ceilf(r->pos.v);
-  if (r->col > col_last(r))
-    r->col = col_last(r);
+  int last = col_last(r);
+  r->col = last < 0 ? 0 : (int)clampf(ceilf(r->pos.v), 0, last);
   slide_row_k(r, 1);
   hero_soon(b, 70);
 }
@@ -3419,6 +3419,8 @@ static void row_page(int ri, int dir) {
   if (!b || ri >= b->n)
     return;
   Row *r = &b->rows[ri];
+  if (!r->items.n && !r->ntiles)
+    return;
 #if SB_PRECISE_POINTER_NAV
   if (SCR == SCR_HOME) {
     board_home_wheel(ri, dir * (SB_W - 160) / 180, 0);
