@@ -1151,6 +1151,13 @@ static void load_catalog_rows(Board *b, int disc, int keep) {
     tween_set(&r->off, r->col * step_of(r));
     tween_set(&r->pos, (float)r->col);
   }
+  if (b->rowIdx >= 0 && b->rowIdx < b->n && b->rows[b->rowIdx].hidden) {
+    int next = first_visible_row(b, b->rowIdx + 1, 1);
+    if (next < 0)
+      next = first_visible_row(b, b->rowIdx - 1, -1);
+    if (next >= 0)
+      b->rowIdx = next;
+  }
   if (!hadRecs && focused == 0 && b->kind == 0) {
     int nowRecs = 0;
     for (int j = 0; j < b->n; j++)
