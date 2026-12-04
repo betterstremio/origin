@@ -141,9 +141,24 @@ static void feed_lines(const char *buf, size_t n, char *line, size_t *ln) {
     line[(*ln)++] = buf[i];
   }
 }
+#ifdef __ANDROID__
+static void take_side(void) {
+  static char sideBuf[32768], sideLine[4096];
+  ssize_t m;
+  while ((m = recv(sideR, sideBuf, sizeof sideBuf, MSG_DONTWAIT)) > 0) {
+    write_all(teeFd, sideBuf, (size_t)m);
+    size_t sl = 0;
+    feed_lines(sideBuf, (size_t)m, sideLine, &sl);
+    if (sl) {
+      sideLine[sl] = 0;
+      take_line(sideLine);
+    }
+  }
+}
+#endif
 static void *reader(void *arg) {
   (void)arg;
-  static char buf[8192], line[4096], sideBuf[32768];
+  static char buf[8192], line[4096];
   size_t ln = 0;
   for (;;) {
     struct pollfd p[2] = { { pipeR, POLLIN, 0 }, { sideR, POLLIN, 0 } };
@@ -154,18 +169,8 @@ static void *reader(void *arg) {
       continue;
     }
 #ifdef __ANDROID__
-    if (sideR >= 0 && (p[1].revents & POLLIN)) {
-      ssize_t m;
-      while ((m = recv(sideR, sideBuf, sizeof sideBuf, MSG_DONTWAIT)) > 0) {
-        write_all(teeFd, sideBuf, (size_t)m);
-        size_t sl = 0;
-        feed_lines(sideBuf, (size_t)m, line, &sl);
-        if (sl) {
-          line[sl] = 0;
-          take_line(line);
-        }
-      }
-    }
+    if (sideR >= 0 && (p[1].revents & POLLIN))
+      take_side();
 #endif
     if (!(p[0].revents & (POLLIN | POLLHUP | POLLERR)))
       continue;
@@ -180,6 +185,10 @@ static void *reader(void *arg) {
     write_all(teeFd, buf, (size_t)n);
     feed_lines(buf, (size_t)n, line, &ln);
   }
+#ifdef __ANDROID__
+  if (sideR >= 0)
+    take_side();
+#endif
   drained = 1;
   return NULL;
 }
@@ -202,6 +211,13 @@ static void drain_now(void) {
   dup2(teeFd, errFd);
   while ((n = read(pipeR, b, sizeof b)) > 0)
     write_all(teeFd, b, (size_t)n);
+#ifdef __ANDROID__
+  if (sideR >= 0) {
+    static char sideBuf[32768];
+    while ((n = recv(sideR, sideBuf, sizeof sideBuf, MSG_DONTWAIT)) > 0)
+      write_all(teeFd, sideBuf, (size_t)n);
+  }
+#endif
 }
 static void on_signal(int sig, siginfo_t *si, void *uc) {
   drain_now();
@@ -368,6 +384,13 @@ void applog_start(const char *dataDir) {
   pthread_t t;
   if (pthread_create(&t, NULL, reader, NULL)) {
     dup2(teeFd, errFd);
+#ifdef __ANDROID__
+    if (sideR >= 0) {
+      close(sideR);
+      close(sideW);
+      sideR = sideW = -1;
+    }
+#endif
     return;
   }
   pthread_detach(t);
