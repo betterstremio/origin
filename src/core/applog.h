@@ -8,6 +8,9 @@
 
 /* the platform calls this once, as early as it knows the data folder */
 void applog_start(const char *dataDir);
+/* a datagram socket (-1 where there is none) whose messages join the log like stderr lines, but a full one drops them
+   (send with MSG_DONTWAIT) instead of making the writer wait on the stderr lock */
+int applog_side_fd(void);
 /* the bundle as shared, before the sharing scrub: device lines and the last 400 app lines (malloc'd) */
 char *applog_bundle(void);
 /* the whole kept log (or its last `tail` lines when tail > 0) with the bundle's device lines first, scrubbed; malloc'd.

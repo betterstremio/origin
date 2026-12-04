@@ -1506,7 +1506,10 @@ void gfx_target_begin(GfxTarget *t, uint32_t c) {
   gfx_flush();
   if (scrDirty) {
     midSwitch++;
-    if (getenv("SB_MIDLOG"))
+    static int midLog = -1;
+    if (midLog < 0)
+      midLog = getenv("SB_MIDLOG") != NULL;
+    if (midLog)
       fprintf(stderr, "[mid] %ux%u at frame %u\n", t->w, t->h, frameCounter);
   }
   tgtOn = 1;
