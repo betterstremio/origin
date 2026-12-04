@@ -12,6 +12,7 @@
 #include "core/anime_addon.h"
 #include "core/nuvio.h"
 #include "core/best.h"
+#include "core/reltime.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1647,41 +1648,13 @@ static int video_is_tba(const cJSON *v) {
     n++;
   return !strncasecmp(n, "TBA", 3) && (n[3] == 0 || n[3] == ' ');
 }
-static int parse_release(const char *r, time_t *out) {
-  struct tm tm;
-  memset(&tm, 0, sizeof tm);
-  if (!r || strlen(r) < 10 || sscanf(r, "%d-%d-%d", &tm.tm_year, &tm.tm_mon, &tm.tm_mday) != 3 || tm.tm_year < 1900 ||
-      tm.tm_mon < 1 || tm.tm_mon > 12 || tm.tm_mday < 1 || tm.tm_mday > 31)
-    return 0;
-  tm.tm_year -= 1900;
-  tm.tm_mon -= 1;
-  long off = 0;
-  const char *p = r + 10;
-  int used = 0;
-  if ((*p == 'T' || *p == ' ') && sscanf(p + 1, "%d:%d%n", &tm.tm_hour, &tm.tm_min, &used) == 2) {
-    p += 1 + used;
-    if (*p == ':') {
-      tm.tm_sec = atoi(++p);
-      while (isdigit((unsigned char)*p))
-        p++;
-    }
-    if (*p == '.')
-      while (isdigit((unsigned char)*++p))
-        ;
-    int oh = 0, om = 0;
-    if ((*p == '+' || *p == '-') && sscanf(p + 1, "%d:%d", &oh, &om) >= 1)
-      off = (*p == '-' ? -1L : 1L) * (oh * 3600L + om * 60L);
-  }
-  *out = timegm(&tm) - (time_t)off;
-  return 1;
-}
 /* the latest valid released or firstAired of an episode, a date alone being midnight UTC */
 static int video_release_at(const cJSON *v, time_t *out) {
   const char *keys[2] = { "released", "firstAired" };
   int found = 0;
   for (int i = 0; i < 2; i++) {
     time_t at;
-    if (parse_release(js_str(v, keys[i], NULL), &at) && (!found || at > *out)) {
+    if (sb_parse_release(js_str(v, keys[i], NULL), &at) && (!found || at > *out)) {
       *out = at;
       found = 1;
     }
@@ -1702,9 +1675,10 @@ int sb_video_unreleased(const cJSON *v) {
    passed and is not TBA; none when the list is not there (yet), the episode is not finished, or no such episode
    exists. The answer is kept for ten minutes per title and episode, until the library or that title's list changes,
    and stays valid when the list has left memory; "list not there yet" is not kept, so its arrival is not ignored.
-   Reading lists costs UP_WORK entries per build, whatever the number of titles: the rest wait for the next one
-   (asked for by the same notice). */
-#define UP_WORK 2000
+   Reading lists is charged what it costs (up_cost: about the comparisons lib_ep_watched_map makes) against UP_WORK per
+   build, whatever the number of titles: the rest wait for the next one (asked for by the same notice). A title that
+   alone costs more than the rest of the build's budget waits until it is the first one read. */
+#define UP_WORK 200000
 #define UP_ASKED 256
 static struct {
   char id[64], cur[80], next[80];
@@ -1717,7 +1691,8 @@ static struct {
   time_t at;
 } upAsked[UP_ASKED]; /* the titles asked for lately, answered or not: one ask per ten minutes each */
 static unsigned upPending; /* asks in flight */
-static int upBudget, upWork; /* asks and list entries left to read for this build */
+static long upWork; /* list reading left for this build, in up_cost units */
+static int upBudget; /* asks left for this build */
 static int upGot, upMore; /* a list came in; a title was left waiting */
 static int upSync; /* the ask being made answered on the spot */
 static void up_settle(void) {
@@ -1765,6 +1740,13 @@ static void up_ask(const char *id) {
   meta_ask("series", id, on_up_meta, NULL, 1);
   upSync = 0;
 }
+static long up_cost(const cJSON *l, int nv) {
+  const cJSON *s = js_obj(l, "state");
+  long n = nv > 1 ? nv : 1, cost = n;
+  if (js_str(s, "watched", "")[0])
+    cost += n * (nv < 1024 ? nv : 1024);
+  return cost + n * (cJSON_GetArraySize(js_arr(s, "nvEps")) + cJSON_GetArraySize(js_arr(s, "watchedEpisodes")));
+}
 static int next_episode(const cJSON *l, CwPick *pick) {
   const cJSON *s = js_obj(l, "state");
   const char *id = js_str(l, "_id", ""), *cur = js_str(s, "video_id", "");
@@ -1790,16 +1772,17 @@ static int next_episode(const cJSON *l, CwPick *pick) {
     up_ask(id);
     return 0;
   }
-  if (upWork <= 0) {
+  const cJSON *videos = js_arr(meta, "videos");
+  int nv = cJSON_GetArraySize(videos);
+  long cost = up_cost(l, nv);
+  if (cost > upWork && upWork < UP_WORK) {
     upMore = 1;
     return 0;
   }
-  const cJSON *videos = js_arr(meta, "videos");
-  int nv = cJSON_GetArraySize(videos);
   int *flags = nv > 0 ? calloc((size_t)nv, sizeof *flags) : NULL;
   if (nv > 0 && !flags)
     return 0;
-  upWork -= nv > 1 ? nv : 1;
+  upWork -= cost;
   if (flags) {
     lib_ep_watched_map(l, videos, flags);
     double cs = -1, ce = 0, bs = 0, be = 0;
@@ -1898,7 +1881,7 @@ int lib_cw_items_k(ItemList *out, int kind) {
   }
   if (n)
     qsort(picks, n, sizeof *picks, cmp_cw);
-  /* the finished episodes' next ones, newest first (two asked for and UP_WORK list entries read per build, the rest on
+  /* the finished episodes' next ones, newest first (two asked for and UP_WORK of list reading per build, the rest on
      the next one); those without one are left out */
   int kept = 0;
   upBudget = 2;
