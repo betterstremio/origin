@@ -92,6 +92,8 @@ typedef struct {
   int hasDef, skipAt, more, paging,
       asked; /* asked: a Shows / Movies row whose catalogue has been asked (near the focus only) */
   int resolved; /* its catalogue request answered, including an empty or failed result */
+  int lazyHome;
+  uintptr_t homeRequest;
   double pageAt;
   /* a collection's row: tiles, not titles (no Item, so no details, trailer or hold menu come near them) */
   const ColFolder *tiles;
@@ -513,6 +515,7 @@ static void *tok(Board *b, int row) {
   return (void *)(uintptr_t)(((uintptr_t)(b - boards) << 28) | ((uintptr_t)(b->gen & 0x3fffff) << 6) | (uintptr_t)row);
 }
 static void col_search(Board *b);
+static void home_ask(Board *b, int anchor);
 static int colPend, colSearched;
 static void on_catalog(ItemList *l, int cached, void *ud) {
   (void)cached;
@@ -533,7 +536,14 @@ static void on_catalog(ItemList *l, int cached, void *ud) {
   r->more = r->hasDef && r->def.skip && r->items.n > 0;
   r->paging = 0;
   r->resolved = 1;
+#if SB_PRECISE_POINTER_NAV
+  int wasHidden = r->hidden;
+#endif
   r->hidden = r->items.n == 0;
+#if SB_PRECISE_POINTER_NAV
+  if (b->pointerBrowse && row < b->winRow && wasHidden != r->hidden)
+    tween_set(&b->hostY, b->hostY.v + (r->hidden ? row_h(r) : -row_h(r)));
+#endif
   if (r->col >= r->items.n)
     r->col = r->items.n ? r->items.n - 1 : 0;
   if (b->kind == 2 && !r->hidden && b->rows[b->rowIdx].hidden)
@@ -556,6 +566,8 @@ static void on_catalog(ItemList *l, int cached, void *ud) {
       b->heroPending = 1;
     }
   }
+  if (b->kind == 0 && b->winRow >= 0)
+    home_ask(b, b->winRow); /* (a row came back empty: the rows past it are asked in its place) */
 }
 static int first_visible_row(Board *b, int from, int dir);
 /* every row of a tile's page came back empty, or none could be made (its addon is not installed, its lists are gone):
@@ -650,6 +662,7 @@ static void pinned_rows(Board *b) {
         return;
       r->def = x[i];
       r->hasDef = 1;
+      r->asked = 1; /* (asked here, whole: Home's window must not ask it again) */
       sb_catalog_url(x[i].url, x[i].type, 60, on_catalog, tok(b, (int)(r - b->rows)));
     }
   }
@@ -789,6 +802,24 @@ static void row_load(Row *r) {
     r->col = r->items.n ? r->items.n - 1 : 0;
 }
 #define KIND_ASK 4 /* Shows / Movies: a row asks its catalogue within this many rows of the focus (6 at entry) */
+/* A row can be loaded again without rebuilding Home. Discard replies for an earlier load of that row. */
+static void *home_request(Row *r, int ri) {
+  static uintptr_t sequence;
+  r->homeRequest = (++sequence << 6) | (unsigned)ri;
+  return (void *)r->homeRequest;
+}
+static void *home_reply(void *ud) {
+  Board *b = &boards[0];
+  unsigned ri = (uintptr_t)ud & 63;
+  return ri < (unsigned)b->n && b->rows[ri].lazyHome && b->rows[ri].homeRequest == (uintptr_t)ud ? tok(b, ri) : NULL;
+}
+static void on_home_catalog(ItemList *l, int cached, void *ud) {
+  void *reply = home_reply(ud);
+  if (reply)
+    on_catalog(l, cached, reply);
+  else
+    itemlist_free(l);
+}
 static void ani_ask(Board *b, int ri);
 static int ani_patch(Item *it);
 static void kind_ask(Board *b, int ri) {
@@ -800,10 +831,38 @@ static void kind_ask(Board *b, int ri) {
   if (!r->hasDef || r->asked)
     return;
   r->asked = 1;
+  int n = b->kind == 0 ? 16 : 20; /* (Home's rows keep the 16 cards they had when every row was asked at once) */
+  void (*cb)(ItemList *, int, void *) = r->lazyHome ? on_home_catalog : on_catalog;
+  void *ud = r->lazyHome ? home_request(r, ri) : tok(b, ri);
   if (r->def.noAnime)
-    sb_catalog_url_no_anime(r->def.url, r->def.type, 20, on_catalog, tok(b, ri));
+    sb_catalog_url_no_anime(r->def.url, r->def.type, n, cb, ud);
   else
-    sb_catalog_url(r->def.url, r->def.type, 20, on_catalog, tok(b, ri));
+    sb_catalog_url(r->def.url, r->def.type, n, cb, ud);
+}
+/* Home's catalogue rows near the anchor: KIND_ASK rows each way that are asked or on screen. A row that came back empty
+   is hidden and takes no place in the count, so it cannot strand the populated rows behind it */
+static void home_ask(Board *b, int anchor) {
+  static int filling;
+  if (form_touch() || filling)
+    return;
+  filling = 1;
+  if (anchor >= b->n)
+    anchor = b->n - 1;
+  if (anchor < 0)
+    anchor = 0;
+  for (int dir = -1; dir <= 1; dir += 2) {
+    int left = dir > 0 ? KIND_ASK + 1 : KIND_ASK;
+    for (int i = dir > 0 ? anchor : anchor - 1; i >= 0 && i < b->n && left > 0; i += dir) {
+      Row *r = &b->rows[i];
+      if (r->resolved && r->hidden)
+        continue;
+      if (r->lazyHome)
+        kind_ask(b, i);
+      if (!r->resolved || !r->hidden)
+        left--;
+    }
+  }
+  filling = 0;
 }
 static int kindb(const Board *b) {
   return b->kind == 1 && (b->dtype == 1 || b->dtype == 2 || b->dtype == 4);
@@ -849,11 +908,34 @@ static void rows_window(Board *b) {
   }
   if (b->kind != 0)
     return;
+  home_ask(b, anchor);
+  static int limited = -1;
+  if (limited < 0 && !form_touch()) {
+    int mem = plat_mem_total_mb();
+    limited = mem > 0 && mem <= 2048;
+  }
+  if (limited > 0 && anchor >= 0 && anchor < b->n) {
+    for (int dir = -1; dir <= 1; dir += 2) {
+      int distance = 0;
+      for (int i = anchor + dir; i >= 0 && i < b->n; i += dir) {
+        Row *r = &b->rows[i];
+        if (r->resolved && r->hidden)
+          continue;
+        if (++distance <= KIND_ASK + 2 || !r->lazyHome || !r->asked || !r->resolved || r->paging)
+          continue;
+        row_clear(r);
+        r->homeRequest = 0;
+        r->asked = r->resolved = r->more = 0;
+        r->skipAt = 0;
+        r->pageAt = 0;
+      }
+    }
+  }
   for (int i = 0; i < b->n; i++) {
     Row *r = &b->rows[i];
+    int d = abs(i - anchor);
     if (r->recsIdx < 0)
       continue;
-    int d = abs(i - anchor);
     if (d <= WIN_LOAD)
       row_load(r);
     else if (d > WIN_DROP && r->items.n) {
@@ -982,6 +1064,7 @@ static void ani_rows(Board *b) {
 }
 static double catAt; /* when the Catalogue last built: an empty page says so a moment after */
 #define CATDEFS 60 /* the Catalogue: every installed catalogue of every addon, as many as fit the board's rows */
+#define HOME_CATS CATDEFS /* a TV's Home: every installed catalogue, as many as the board's rows hold */
 static void build_catalog_rows(Board *b, int disc, int keep) {
   b->animeLibVer = lib_anime_version();
   b->kindsSeen = kindsAsk;
@@ -1067,6 +1150,7 @@ static void build_catalog_rows(Board *b, int disc, int keep) {
     if (fy)
       kind_recs_rows(b, pg);
   }
+  int lazyHome = !disc && !form_touch(); /* a TV's Home asks a catalogue row only as the focus nears it (rows_window) */
   int nd;
   if (an) {
     ani_rows(b);
@@ -1080,7 +1164,9 @@ static void build_catalog_rows(Board *b, int disc, int keep) {
     for (int i = 0, hide = app_anime_on(); i < nd; i++)
       defs[i].noAnime = hide;
   } else
-    nd = !disc ? sb_home_defs(defs, 12) : b->dtype == 3 ? sb_all_defs(defs, CATDEFS) : sb_disc_defs(defs, 12, NULL, 0);
+    nd = !disc           ? (lazyHome ? sb_home_defs_all(defs, HOME_CATS) : sb_home_defs(defs, 12))
+         : b->dtype == 3 ? sb_all_defs(defs, CATDEFS)
+                         : sb_disc_defs(defs, 12, NULL, 0);
   for (int d = 0; d < nd; d++) {
     Row *r = row_add(b, defs[d].title, 0, 0);
     if (!r)
@@ -1088,9 +1174,11 @@ static void build_catalog_rows(Board *b, int disc, int keep) {
     int ri = (int)(r - b->rows);
     r->def = defs[d];
     r->hasDef = 1;
-    if (!kb && !phCat)
+    r->lazyHome = lazyHome;
+    if (!kb && !phCat && !lazyHome) {
+      r->asked = 1;
       sb_catalog(&defs[d], on_catalog, tok(b, ri));
-    else if (ri < 6)
+    } else if (!lazyHome && ri < 6)
       kind_ask(b, ri);
   }
   if (keep) {
@@ -1125,11 +1213,20 @@ static void build_catalog_rows(Board *b, int disc, int keep) {
 /* Restore by row title because adding or removing Continue Watching shifts all later rows. */
 static void load_catalog_rows(Board *b, int disc, int keep) {
   static char titles[MAXROWS][96];
-  int cols[MAXROWS], wasCw[MAXROWS], n = b->n, focused = b->rowIdx, hadRecs = 0;
+  int cols[MAXROWS], wasCw[MAXROWS], n = b->n, focused = b->rowIdx, hadRecs = 0, wheel = -1;
   char first[64] = "";
+  float above = 0;
+  unsigned char visible[MAXROWS];
+#if SB_PRECISE_POINTER_NAV
+  if (b->pointerBrowse && b->kind == 0 && !disc)
+    wheel = b->winRow;
+#endif
   for (int i = 0; i < n; i++) {
     Row *r = &b->rows[i];
     hadRecs |= r->recsIdx >= 0;
+    visible[i] = !r->hidden;
+    if (visible[i] && i < wheel)
+      above += row_h(r);
     snprintf(titles[i], sizeof titles[i], "%s", r->title);
     cols[i] = r->col;
     wasCw[i] = r->isCw;
@@ -1150,6 +1247,10 @@ static void load_catalog_rows(Board *b, int disc, int keep) {
       titles[i][0] = 0;
       if (i == focused)
         b->rowIdx = j;
+      if (wheel >= 0 && r->lazyHome && visible[i])
+        r->hidden = 0;
+      if (i == wheel)
+        b->winRow = j;
       if (!r->isCw || (r->items.n && !strcmp(first, r->items.items[0].id))) {
         r->col = cols[i];
         int count = r->ntiles ? r->ntiles : row_n(r);
@@ -1160,6 +1261,13 @@ static void load_catalog_rows(Board *b, int disc, int keep) {
     }
     tween_set(&r->off, r->col * step_of(r));
     tween_set(&r->pos, (float)r->col);
+  }
+  if (wheel >= 0 && b->winRow >= 0) {
+    for (int i = 0; i < b->winRow; i++)
+      if (!b->rows[i].hidden)
+        above -= row_h(&b->rows[i]);
+    tween_set(&b->hostY, b->hostY.v + above);
+    rows_window(b);
   }
   if (!hadRecs && focused == 0 && b->kind == 0) {
     int nowRecs = 0;
@@ -1339,10 +1447,10 @@ static void on_meta(cJSON *m, void *ud) {
   Board *b = &boards[(t >> 28) & 7];
   int row = (t >> 0) & 255, col = (t >> 8) & 0xfff;
   unsigned gen = (t >> 20) & 0xff;
-  if (!m || (row != 15 && (b->gen & 0xff) != gen))
+  if (!m || (b->gen & 0xff) != gen)
     return;
   Item *it = item_at(b, row, col);
-  if (!it)
+  if (!it || (row != SPOT_ROW && b->rows[row].lazyHome && sb_meta_cached(it->type, it->id) != m))
     return;
   { /* (a late answer never lands on another title: the cards of a row can move while details are out) */
     const char *mid = js_str(m, "id", ""), *mim = js_str(m, "imdb_id", "");
@@ -2372,6 +2480,13 @@ static void on_page(ItemList *l, int more, void *ud) {
             r->more ? "" : " (the end)");
   itemlist_free(l);
 }
+static void on_home_page(ItemList *l, int more, void *ud) {
+  void *reply = home_reply(ud);
+  if (reply)
+    on_page(l, more, reply);
+  else
+    itemlist_free(l);
+}
 static void row_more(Board *b, int ri) {
   if (ri < 0 || ri >= b->n)
     return;
@@ -2384,16 +2499,19 @@ static void row_more(Board *b, int ri) {
   if (!r->more || r->paging || r->items.n - col > 8 || app_now() < r->pageAt)
     return;
   r->paging = 1;
-  sb_catalog_page(&r->def, r->skipAt, on_page, tok(b, ri));
+  sb_catalog_page(&r->def, r->skipAt, r->lazyHome ? on_home_page : on_page,
+                  r->lazyHome ? (void *)r->homeRequest : tok(b, ri));
 }
 static void move_h(Board *b, int dir) {
   Row *r = &b->rows[b->rowIdx];
   int old = r->col;
   r->col = dir > 0 ? (r->col < col_last(r) ? r->col + 1 : r->col) : (r->col > 0 ? r->col - 1 : 0);
   if (r->col == old) {
+    if (dir > 0)
+      row_more(b, b->rowIdx);
     nudge_start(&r->nudge, dir > 0 ? K_RIGHT : K_LEFT);
     return;
-  } /* the row's end */
+  } /* the row's end (a row that came back after being dropped has its first page only: the next one is asked here) */
   slide_row(r);
   hero_soon(b, 150);
   row_more(b, b->rowIdx);
@@ -2448,9 +2566,8 @@ void board_home_keyboard(void) {
     return;
   b->rowIdx = row;
   Row *r = &b->rows[row];
-  r->col = (int)ceilf(r->pos.v);
-  if (r->col > col_last(r))
-    r->col = col_last(r);
+  int last = col_last(r);
+  r->col = last < 0 ? 0 : (int)clampf(ceilf(r->pos.v), 0, last);
   slide_row_k(r, 1);
   hero_soon(b, 70);
 }
@@ -3339,6 +3456,8 @@ static void row_page(int ri, int dir) {
   if (!b || ri >= b->n)
     return;
   Row *r = &b->rows[ri];
+  if (!r->items.n && !r->ntiles)
+    return;
 #if SB_PRECISE_POINTER_NAV
   if (SCR == SCR_HOME) {
     board_home_wheel(ri, dir * (SB_W - 160) / 180, 0);
@@ -4114,6 +4233,8 @@ static int board_warm(Board *b) {
     b->built = 1;
     b->libVer = lib_version();
     load_catalog_rows(b, b->kind == 1, 0);
+    if (b->kind == 0)
+      rows_window(b);
     if (b->kind == 1)
       feat_fill(b);
     return 0;
