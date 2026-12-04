@@ -917,6 +917,12 @@ static void pl_load_resume(const char *u) {
 static void resume_verify(void) {
   if (P.loadAt <= 0 || !video_live())
     return;
+  double dur = video_duration();
+  if (video_start_dropped() || (dur > 0 && P.loadAt >= dur)) {
+    P.loadAt = 0;
+    resumeMsg[0] = 0;
+    return;
+  }
   if (!P.loadAtSeen)
     P.loadAtSeen = now_();
   if (now_() < P.loadAtNext)
@@ -4981,6 +4987,7 @@ static void from_start(void) {
   P.ended = 0;
   P.endGoAt = 0;
   resume_drop();
+  P.lastPos = 0;
   video_seek(0);
   if (paused())
     video_play();
@@ -6670,7 +6677,7 @@ void player_tick(float dt) {
   if (P.started && now_() - P.posTick >= 1.0) {
     P.posTick = now_();
     double t = video_time(), b = video_buffered_end();
-    if (t > 0)
+    if (video_live() && !video_settling() && t >= 0)
       P.lastPos = t;
     if (mkv)
       mkv_set_pos(mkv, t, b > t ? b - t : -1);
@@ -6727,7 +6734,7 @@ void player_tick(float dt) {
       p2p_moved_recently()) { /* the P2P stream's storage moved (a USB drive pulled out): the same stream once more,
                                  same moment */
     P.p2pRetried = 1;
-    P.startAt = P.lastPos > 0 ? P.lastPos : 0;
+    P.startAt = P.loadAt > 0 ? P.loadAt : P.lastPos > 0 ? P.lastPos : 0;
     P.didResume = 0;
     P.loadAt = 0;
     P.live = 0;

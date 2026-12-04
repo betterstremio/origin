@@ -15,7 +15,7 @@ static jclass cls;
 static jmethodID mLoad, mUnload, mPlay, mPause, mSeek, mVol, mPoll, mWin, mCrop, mTracks, mSelA, mSelT, mErr, mHdr,
     mRate;
 static struct {
-  double st, t, dur, buf, w, h, fps, live, media, settling, audioBad, audioCur;
+  double st, t, dur, buf, w, h, fps, live, media, settling, audioBad, audioCur, loadId, rejected;
 } S;
 static char err[256], hdr[32];
 static VidTrack aT[24], tT[24];
@@ -55,11 +55,11 @@ int video_init(const char *appId) {
     clear_exc(e, n);                         \
     return 0;                                \
   }
-  M(mLoad, "load", "(Ljava/lang/String;D)V");
+  M(mLoad, "load", "(Ljava/lang/String;DI)V");
   M(mUnload, "unload", "()V");
   M(mPlay, "play", "()V");
   M(mPause, "pause", "()V");
-  M(mSeek, "seek", "(D)V");
+  M(mSeek, "seek", "(DZ)V");
   M(mVol, "setVolume", "(II)V");
   M(mPoll, "poll", "([D)I");
   M(mWin, "setWindow", "(FFFF)V");
@@ -81,12 +81,13 @@ static void call_v(jmethodID m, const char *n) {
   (*e)->CallStaticVoidMethod(e, cls, m);
   clear_exc(e, n);
 }
+static int requestedLoadId;
 static void load_at(const char *url, double startSec) {
   JNIEnv *e = env();
   if (!cls || !e)
     return;
   jstring s = (*e)->NewStringUTF(e, url);
-  (*e)->CallStaticVoidMethod(e, cls, mLoad, s, startSec);
+  (*e)->CallStaticVoidMethod(e, cls, mLoad, s, startSec, ++requestedLoadId);
   (*e)->DeleteLocalRef(e, s);
   clear_exc(e, "load");
   memset(&S, 0, sizeof S);
@@ -153,7 +154,7 @@ void video_seek(double sec) {
   JNIEnv *e = env();
   if (!cls || !e)
     return;
-  (*e)->CallStaticVoidMethod(e, cls, mSeek, sec);
+  (*e)->CallStaticVoidMethod(e, cls, mSeek, sec, JNI_TRUE);
   clear_exc(e, "seek");
   S.settling = 1;
 }
@@ -176,6 +177,9 @@ int video_load_at(const char *u, double sec) {
 }
 double video_reported_time(void) {
   return S.live != 0 && !S.settling ? S.t + (timedBase[0] ? timedOff : 0) : -1;
+}
+int video_start_dropped(void) {
+  return S.rejected != 0;
 }
 double video_time(void) {
   return S.t + (timedBase[0] ? timedOff : 0);
@@ -377,14 +381,17 @@ void video_pump(void) {
     return;
   static jdoubleArray arr;
   if (!arr) {
-    jdoubleArray a = (*e)->NewDoubleArray(e, 12);
+    jdoubleArray a = (*e)->NewDoubleArray(e, 14);
     arr = (*e)->NewGlobalRef(e, a);
     (*e)->DeleteLocalRef(e, a);
   }
   jint flags = (*e)->CallStaticIntMethod(e, cls, mPoll, arr);
   clear_exc(e, "poll");
-  (*e)->GetDoubleArrayRegion(e, arr, 0, 12, (jdouble *)&S);
-  {
+  double snap[14];
+  (*e)->GetDoubleArrayRegion(e, arr, 0, 14, snap);
+  int current = (int)snap[12] == requestedLoadId;
+  if (current) {
+    memcpy(&S, snap, sizeof S);
     static int lastSt = -1;
     static const char *nm[] = { "idle", "loading", "playing", "paused", "buffering", "ended", "error" };
     int st = (int)S.st;

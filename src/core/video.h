@@ -15,6 +15,8 @@ void video_buffer_ahead(int secs);
 int video_load_at(const char *url,
                   double sec); /* the same, asking to begin at sec; 0: this platform cannot ask (it begins at 0) */
 double video_reported_time(void); /* the position the player last reported for this load, -1 before its first report */
+int video_start_dropped(
+    void); /* 1 when the platform gave up the place this load was asked to begin at and began at 0 */
 /* a stream that can't seek by itself (one continuous local conversion): each seek loads "<base>?t=<seconds>" again,
    times count from that moment, the length is durSec */
 void video_load_timed(const char *base, double durSec);

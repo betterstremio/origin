@@ -298,6 +298,9 @@ void video_seek(double s) {
   if (P.set_play_position) { seeking = 1; seekTo = s; seekAt = now_s(); evSeekDone = 0; q_put(Q_SEEK, pl, (int)(s * 1000), (int)curGen); }
 }
 void video_seek_now(double s) { video_seek(s); }
+int video_start_dropped(void) {
+  return 0;
+}
 double video_reported_time(void) {
   pthread_mutex_lock(&pmu);
   int ms = pl && pub.gen == curGen ? pub.posMs : -1;

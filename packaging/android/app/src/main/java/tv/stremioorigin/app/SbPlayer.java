@@ -53,11 +53,13 @@ public final class SbPlayer {
     static ViewGroup box;
 
     // the snapshot (guarded by SbPlayer.class)
-    static final double[] snap = new double[12];
+    static final double[] snap = new double[14];
     static int flags;                 // 1 tracks changed, 2 error changed, 4 HDR changed
     static String err = "", hdr = "", audioList = "", textList = "";
     // on the main thread
     static boolean everReady, firstFrame, seeking, hasError, audioOff;   // audioOff: the sound was switched off because it can't be played here
+    static int loadId;                // the C side's number for the load now (the snapshot carries it)
+    static boolean startRejected;     // this load's start place was dropped (past the end, or the end came before the length): it began at 0
     static long startMs;              // where the last load was asked to begin (0: at the start); checked against the length once known
     static int vw, vh; static float fps;
     static float[] win = { 0, 0, 1, 1 }; static float[] crop;    // crop: src x,y,w,h (of the frame), dst x,y,w,h (of the box)
@@ -129,8 +131,9 @@ public final class SbPlayer {
     }
 
     // ---- commands from C ----
-    public static void load(String url, double startSec) {
+    public static void load(String url, double startSec, int id) {
         ui.post(() -> {
+            loadId = id; startRejected = false;
             String lu0 = url.toLowerCase();
             boolean preview = lu0.contains("imdb-video.") || lu0.contains("media-imdb.com");
             if (player != null && playerPreview != preview) { player.release(); player = null; } // (the other buffer size)
@@ -163,7 +166,7 @@ public final class SbPlayer {
     public static void setRate(final float r) { rate = r; ui.post(() -> { if (player != null) player.setPlaybackParameters(new androidx.media3.common.PlaybackParameters(r)); }); }
     public static void play() { ui.post(() -> { if (player != null) player.play(); }); }
     public static void pause() { ui.post(() -> { if (player != null) player.pause(); }); }
-    public static void seek(double sec) { ui.post(() -> { if (player != null) { seeking = true; player.seekTo((long) (sec * 1000)); refresh(); } }); }
+    public static void seek(double sec, boolean userInitiated) { ui.post(() -> { if (player != null) { if (userInitiated) startMs = 0; seeking = true; player.seekTo((long) (sec * 1000)); refresh(); } }); }
     public static void setVolume(int pct, int easeMs) {
         ui.post(() -> {
             if (player == null) return; if (volAnim != null) volAnim.cancel();
@@ -190,7 +193,7 @@ public final class SbPlayer {
         long d = player.getDuration();
         if (d == C.TIME_UNSET && player.getPlaybackState() != Player.STATE_ENDED) return;
         long at = startMs; startMs = 0;
-        if (d != C.TIME_UNSET && at >= d) { Log.w(TAG, "player: start place " + at + " ms is past the end: from the start"); player.seekTo(0); }
+        if (d == C.TIME_UNSET || at >= d) { Log.w(TAG, "player: start place " + at + " ms is past the end: from the start"); startRejected = true; player.seekTo(0); }
     }
 
     static void select(int type, List<int[]> map, int idx) {
@@ -224,7 +227,7 @@ public final class SbPlayer {
         }
         synchronized (SbPlayer.class) {
             snap[0] = st; snap[1] = t; snap[2] = dur; snap[3] = buf; snap[4] = vw; snap[5] = vh; snap[6] = fps;
-            snap[7] = firstFrame ? 1 : 0; snap[8] = media ? 1 : 0; snap[9] = seeking ? 1 : 0; snap[10] = audioBad; snap[11] = audioCur;
+            snap[7] = firstFrame ? 1 : 0; snap[8] = media ? 1 : 0; snap[9] = seeking ? 1 : 0; snap[10] = audioBad; snap[11] = audioCur; snap[12] = loadId; snap[13] = startRejected ? 1 : 0;
         }
     }
     static String codec(String mime) {

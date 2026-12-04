@@ -907,6 +907,9 @@ int video_load_at(const char *u, double sec) {
   loadStart = 0;
   return 1;
 }
+int video_start_dropped(void) {
+  return 0;
+}
 double video_reported_time(void) {
   pthread_mutex_lock(&mu);
   double t = lastCT;

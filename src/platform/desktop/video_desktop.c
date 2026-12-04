@@ -78,6 +78,9 @@ int video_load_at(const char *u, double s) {
   video_load(u);
   return 0;
 }
+int video_start_dropped(void) {
+  return 0;
+}
 double video_reported_time(void) {
   return -1;
 }
