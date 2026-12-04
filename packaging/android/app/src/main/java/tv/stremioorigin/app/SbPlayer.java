@@ -28,6 +28,7 @@ import androidx.media3.common.VideoSize;
 import androidx.media3.common.text.CueGroup;
 import androidx.media3.datasource.DefaultDataSource;
 import androidx.media3.datasource.DefaultHttpDataSource;
+import androidx.media3.datasource.HttpDataSource;
 import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
@@ -60,6 +61,7 @@ public final class SbPlayer {
     static String err = "", hdr = "", audioList = "", textList = "";
     // on the main thread
     static boolean everReady, firstFrame, seeking, hasError, audioOff;   // audioOff: the sound was switched off because it can't be played here
+    static boolean seekRetried;       // the seek in flight already had its one second try after a network error
     static int vw, vh; static float fps;
     static float[] win = { 0, 0, 1, 1 }; static float[] crop;    // crop: src x,y,w,h (of the frame), dst x,y,w,h (of the box)
     static final List<int[]> audioMap = new ArrayList<>(), textMap = new ArrayList<>();   // our index -> { group, track }
@@ -159,6 +161,7 @@ public final class SbPlayer {
                     audioOff = true; long pos = player.getCurrentPosition();
                     player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true).build());
                     player.seekTo(pos); player.prepare(); player.play(); refresh(); return; }
+                if (retrySeek(e)) return;
                 hasError = true; String m = e.getErrorCodeName() + (e.getMessage() != null ? ": " + e.getMessage() : "");
                 Throwable c = e.getCause(); if (c != null && c.getMessage() != null) m += " (" + c.getMessage() + ")";
                 Log.w(TAG, "player error " + m); synchronized (SbPlayer.class) { err = m; flags |= 2; } refresh(); }
@@ -170,6 +173,25 @@ public final class SbPlayer {
             @Override public void onDroppedVideoFrames(@NonNull AnalyticsListener.EventTime t, int dropped, long elapsedMs) { if (dropped > 0 && afterSeek()) xlog("dropped " + dropped + " video frames in " + elapsedMs + " ms"); }
         });
         return p;
+    }
+    // a seek past what is buffered opens a new request, and the server may refuse or drop it (a busy link, a second connection to it,
+    // a reset): the same seek is asked once more instead of ending the film. Only while that seek has not landed, only for network
+    // errors that can pass (a codec or format error, or a 4xx, would fail again), and once per seek, so it can't loop
+    static boolean retrySeek(PlaybackException e) {
+        if (player == null || !seeking || seekRetried) return false;
+        int c = e.errorCode;
+        if (c != PlaybackException.ERROR_CODE_IO_UNSPECIFIED && c != PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED
+            && c != PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT && c != PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS) return false;
+        if (c == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS) {
+            // a 4xx other than 429 (401, 403, 404, 416) gets the same answer next time, and every prepare() restarts the whole retry cycle
+            Throwable t = e.getCause();
+            int st = t instanceof HttpDataSource.InvalidResponseCodeException ? ((HttpDataSource.InvalidResponseCodeException) t).responseCode : 0;
+            if (st != 0 && st != 429 && st < 500) return false;
+        }
+        seekRetried = true;
+        Log.w(TAG, "player: " + e.getErrorCodeName() + " while seeking: the seek is tried once more");
+        player.seekTo(player.getCurrentPosition()); player.prepare(); refresh();
+        return true;
     }
     static void keepOn(boolean on) {
         MainActivity a = MainActivity.self; if (a == null) return;
@@ -184,7 +206,7 @@ public final class SbPlayer {
             endSeek();
             if (player != null && playerPreview != preview) { player.release(); player = null; } // (the other buffer size)
             if (player == null) player = make(preview);
-            everReady = firstFrame = seeking = hasError = audioOff = false; vw = vh = 0; fps = 0; textSel = -1;
+            everReady = firstFrame = seeking = hasError = audioOff = seekRetried = false; vw = vh = 0; fps = 0; textSel = -1;
             clip.setVisibility(View.INVISIBLE); subs.setCues(new ArrayList<>());
             synchronized (SbPlayer.class) { err = ""; hdr = ""; audioList = ""; textList = ""; flags |= 7; }
             audioMap.clear(); textMap.clear();
@@ -214,7 +236,7 @@ public final class SbPlayer {
         int seq = ++seekSeq; seekTargetMs = (long) (sec * 1000); seekAt = android.os.SystemClock.uptimeMillis(); watching = true;
         xlog("seek#" + seq + " to " + sec(seekTargetMs) + " from " + where(player));
         AtomicInteger baseline = new AtomicInteger(-1);
-        seeking = true; player.seekTo(seekTargetMs);
+        seeking = true; seekRetried = false; player.seekTo(seekTargetMs);
         player.createMessage((type, payload) -> baseline.set(frames.get())).send();
         seekCheck(seq, 1500, baseline); seekCheck(seq, 5000, baseline); refresh(); } }); }
     public static void setVolume(int pct, int easeMs) {
