@@ -1,0 +1,44 @@
+# What a pull request must not break, built on GitHub's runners without secrets: the Apple packages (the Mac, and iOS
+# for the simulator), unsigned and without the P2P engine (release.yml builds that, and signs). Runs when a pull
+# request touches code the Apple builds compile or the scripts that build them, or by hand (Actions > CI > Run workflow).
+name: CI
+
+on:
+  pull_request:
+    paths:
+      - "src/**"
+      - "assets/**"
+      - "third_party/**"
+      - "tools/build.sh"
+      - "tools/paths.sh"
+      - "tools/targets/macos.sh"
+      - "tools/macos/**"
+      - "packaging/macos/**"
+      - ".github/workflows/ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - name: Tools
+        run: sudo xcode-select -s /Applications/Xcode_26.3.app
+      - name: App keys (placeholders)
+        run: bash tools/ci/keys.sh
+      - uses: actions/cache@v6
+        with:
+          path: ~/mbuild
+          key: mbuild-${{ runner.os }}-${{ hashFiles('tools/macos/build-deps.sh') }}
+      - name: Libraries (SDL2.framework, libmpv, OpenSSL 3.5)
+        run: bash tools/macos/build-deps.sh
+      - name: Origin.app in a DMG (no P2P engine)
+        run: OUT="$RUNNER_TEMP/dist" bash packaging/macos/pack.sh --clean
