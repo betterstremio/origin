@@ -1040,6 +1040,9 @@ void video_silent_start(void) {
   silentNext = 1;
   pthread_mutex_unlock(&mu);
 }
+unsigned video_load_generation(void) {
+  return session;
+}
 int video_silent_ready(void) {
   pthread_mutex_lock(&mu);
   int r = S.silentInFlight == 0 && !S.silentFailed && (!S.muteGate || S.muteOk);
@@ -1166,7 +1169,7 @@ double video_buffered_end(void) {
 }
 VidState video_state(void) {
   pthread_mutex_lock(&mu);
-  VidState s = S.st;
+  VidState s = S.silentFailed ? VID_ERROR : S.st;
   pthread_mutex_unlock(&mu);
   return s;
 }

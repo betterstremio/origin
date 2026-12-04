@@ -312,6 +312,7 @@ const char *video_error(void) { return err; }
 int video_live(void) { return liveShown; }
 void video_silent_start(void) {}
 int video_silent_ready(void) { return 1; }
+unsigned video_load_generation(void) { return 0; }
 int video_has_media(void) { return pl != NULL && prepared; }
 int video_set_rate(float rate) { (void)rate; return 0; }
 int video_rate_supported(void) { return 0; }

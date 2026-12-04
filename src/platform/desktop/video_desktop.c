@@ -57,6 +57,9 @@ void video_silent_start(void) {}
 int video_silent_ready(void) {
   return 1;
 }
+unsigned video_load_generation(void) {
+  return 0;
+}
 int video_has_media(void) {
   return live;
 }

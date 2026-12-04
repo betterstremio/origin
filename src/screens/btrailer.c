@@ -19,6 +19,7 @@
 static struct {
   int own, live, held, resumes, byKey, quiet, hush, endFade, seekWant, checkAt;
   double pauseAt, resumeAt, steadyAt, loadAt, loadT, skipTo; /* skipTo: a trailer's start past its cards */
+  unsigned volGen; /* the load generation the sound was last raised for (0: not raised) */
 } B;
 
 /* the trailer in the expanded card (as Nuvio's expanded_card): the plane goes behind the card's rectangle,
@@ -89,6 +90,7 @@ static void h_load(const char *url, const char *mime, const char *titleId, void 
   B.steadyAt = 0;
   B.seekWant = bgt_clip() || B.skipTo > 0;
   B.hush = 0;
+  B.volGen = 0;
   B.quiet = 1; /* silent until it shows (set once the media is loaded) */
 }
 /* a key: the card shuts at once and the video plays on silent, until the decoder is let go in a pause of the remote.
@@ -245,14 +247,22 @@ played:
           fprintf(stderr, "[btr] showing %dx%d\n", video_width(), video_height());
           B.endFade = 0;
           B.pauseAt = 0;
-          if (!bgt_clip())
+          if (!bgt_clip()) {
+            B.volGen = video_load_generation();
             video_set_volume(atoi(store_get("bgTrailerVol", "70")),
                              1800); /* the sound comes up softly to the chosen level */
+          }
           tween_set(&CD.a, 0);
           tween_to(&CD.a, 1, 0.35f, EASE_CSS_EASE);
         }
       } else
         B.steadyAt = now;
+    }
+    if (B.live && CD.on && !B.endFade && !B.held && B.volGen && B.volGen != video_load_generation() &&
+        vs == VID_PLAYING && video_live() && video_silent_ready()) { /* (a replacement pipeline starts silent: the sound
+                                                                        comes up again once it plays) */
+      B.volGen = video_load_generation();
+      video_set_volume(atoi(store_get("bgTrailerVol", "70")), 1800);
     }
     if (CD.on && now - CD.at < 0.25 && (CD.x != CD.px || CD.y != CD.py || CD.w != CD.pw || CD.h != CD.ph))
       card_place(); /* the card moved under it */
