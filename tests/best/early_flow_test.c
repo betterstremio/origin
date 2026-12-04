@@ -36,9 +36,10 @@ cJSON *store_node(const char *key) {
   (void)key;
   return NULL;
 }
-void store_set_node(const char *key, cJSON *value) {
+int store_set_node(const char *key, cJSON *value) {
   (void)key;
   cJSON_Delete(value);
+  return 1;
 }
 void sb_stream_info(const Stream *s, char *out, size_t cap) {
   snprintf(out, cap, "%s %s", s->name, s->title);
