@@ -7,13 +7,19 @@ static char speed[32];
 static int calls;
 static unsigned frame;
 
-double app_now(void) { return now; }
-unsigned app_frame(void) { return frame; }
+double app_now(void) {
+  return now;
+}
+unsigned app_frame(void) {
+  return frame;
+}
 static void tick(void) {
   frame++;
   best_tick();
 }
-const char *T(const char *en) { return en; }
+const char *T(const char *en) {
+  return en;
+}
 const char *T1(const char *en, const char *k, const char *v) {
   (void)k;
   (void)v;
@@ -37,6 +43,13 @@ void store_set_node(const char *key, cJSON *value) {
 void sb_stream_info(const Stream *s, char *out, size_t cap) {
   snprintf(out, cap, "%s %s", s->name, s->title);
 }
+int sb_stream_is_limit(const Stream *s) {
+  (void)s;
+  return 0;
+}
+int p2p_available(void) {
+  return 0;
+}
 static void picked(const Stream *s, const BestRate *r, void *ud) {
   (void)ud;
   assert(s && r && r->s == s);
@@ -52,10 +65,11 @@ static void start(const char *mbps) {
   F.on = 1;
   F.tok = 1;
   F.dur = 100;
+  F.durKnown = 1;
   F.cb = picked;
 }
 static void offer(void) {
-  StreamGroup g = {0};
+  StreamGroup g = { 0 };
   g.items = calloc(1, sizeof *g.items);
   assert(g.items);
   g.n = 1;
@@ -74,7 +88,7 @@ int main(void) {
   tick();
   assert(calls == 1 && !F.on);
   offer();
-  on_ans(0, 2, (void *)(uintptr_t)1);
+  on_ans(0, 2, 0, (void *)(uintptr_t)1);
   on_done(2, (void *)(uintptr_t)1);
   assert(calls == 1 && !F.on && F.n == 0);
 
@@ -82,6 +96,15 @@ int main(void) {
   offer();
   assert(calls == 0);
   now = 0.5;
+  on_done(1, (void *)(uintptr_t)1);
+  assert(calls == 1 && !F.on);
+
+  start("100");
+  F.durKnown = 0;
+  offer();
+  now = 2;
+  tick();
+  assert(calls == 0 && F.on);
   on_done(1, (void *)(uintptr_t)1);
   assert(calls == 1 && !F.on);
   puts("early autoplay flow passed");

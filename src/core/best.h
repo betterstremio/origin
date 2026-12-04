@@ -44,6 +44,7 @@ void best_speed_run(void (*cb)(int ok, double mbps, void *ud), void *ud);
 void best_speed_cancel(void); /* stops the downloads; cb is not called */
 
 int best_on(void); /* the setting */
+int best_first_on(void); /* Automatic pick (Settings > Playback) is "First in the addon's list" */
 
 /* ---- the score (pure: no state, unit-testable) ---- */
 typedef struct {
@@ -52,8 +53,9 @@ typedef struct {
   int mute, res, weak, sized;
   char sum[192];
 } BestRate; /* mute: its text names only DTS / TrueHD and this TV can't decode it; res: the resolution read from its
-               text (0 none); weak: it plays, but on a stand-in (the sound is another track, or AV1 the TV lacks);
-               sized: its text names a size, so need is its bitrate and not a guess from the resolution */
+               text (0 none); weak: it plays, but on a stand-in (the sound is another track), or not at all (AV1, or
+               Dolby Vision with no HDR fallback, on a TV lacking it); sized: its size is known (Stream.size, else its
+               text), so need is its bitrate and not a guess from the resolution */
 /* 0 = the stream is left out (a cam, an uncached debrid file, a thin swarm, above the panel) */
 int best_rate(const Stream *s, const TvCaps *c, double mbps, double durMin, BestRate *out);
 StreamCache best_stream_cache_label(const char *name, const char *description);
@@ -69,6 +71,21 @@ typedef struct {
 } BestLangs;
 const Stream *best_pick_l(const Stream *const *list, int n, double durMin, const TvCaps *c, double mbps, BestRate *out,
                           const BestLangs *langs);
+/* the "First in the addon's list" pick: no scoring, and one candidate kept however long the lists are. Every addon's
+   answer is offered with its place (gi) in the account's addon order; the candidate is the first playable stream (a url
+   set: a cam or a big file is still taken) of the lowest addon seen. ok (may be NULL) drops streams that cannot work */
+#define BEST_FIRST_ADDONS 128
+typedef struct {
+  Stream pick;
+  int have, at;
+  unsigned char ans[BEST_FIRST_ADDONS]; /* the addons that have answered (with streams or without) */
+} BestFirst;
+void best_first_reset(BestFirst *f);
+void best_first_answered(BestFirst *f, int idx);
+void best_first_offer(BestFirst *f, const Stream *items, int n, int gi, int (*ok)(const Stream *));
+/* the candidate once every addon before its own has answered (or waitedOut: they took too long); else NULL. *at (when
+   given) is the addon it came from */
+const Stream *best_first_ready(const BestFirst *f, int waitedOut, int *at);
 /* how a stream's text fits the languages: 0 names pri, 1 names fb, 2 names none (or English, or "multi"), 3 names only
    others. 2 when langs is NULL or has no pri. For ordering each addon's streams */
 int best_lang_tier(const Stream *s, const BestLangs *langs);
@@ -80,6 +97,8 @@ int best_langs_eq(const BestLangs *a, const BestLangs *b);
    named (when one is set). Anything doubtful says 0: the wait goes on as before */
 int best_pick_is_ideal(const BestRate *r, const TvCaps *c, double mbps, const BestLangs *langs);
 int best_lang_known(const char *code); /* a 3-letter code the stream text is read for ("tam" 1, "xyz" 0) */
+/* the title's own running time in minutes, 0 when the metadata names none */
+int best_runtime(const cJSON *meta);
 /* the running time used for bitrates: the title's own, else 45 min an episode, 110 a film */
 int best_dur(const cJSON *meta, const char *type);
 /* the text a stream is read from (name or addon, title, file name), as the player reads it */
@@ -99,6 +118,7 @@ typedef void (*BestStatusCb)(const char *text, void *ud);
 typedef void (*BestDoneCb)(const Stream *s, const BestRate *r, void *ud);
 void best_set_langs(const char *audio,
                     const char *subs); /* the user's languages: streams in them first, ones naming only others last */
+/* durMin: the title's own running time, 0 when unknown (45 min an episode, 110 a film stand in, and no early pick) */
 unsigned best_choose(const char *type, const char *vid, int durMin, BestStatusCb status, BestDoneCb done, void *ud);
 void best_choose_cancel(unsigned tok);
 void best_skip(

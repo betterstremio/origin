@@ -150,8 +150,13 @@ publish)
     *) die "publish from Git Bash on Windows: the Windows files need a Defender scan first";; esac
   g fetch -q "https://github.com/$SLUG.git" main
   g merge-base --is-ancestor FETCH_HEAD HEAD || die "main on GitHub has commits that are not in this branch: merge them first"
-  g log FETCH_HEAD..HEAD --format='%an <%ae>%n%cn <%ce>' | grep -qvxF "$AUTHOR" && die "a commit is not by $AUTHOR"
-  g log FETCH_HEAD..HEAD --format=%B | grep -qiE 'co-authored|claude' && die "a commit message has an attribution line"
+  allowed="$(g show HEAD:.github/contributors)" || die "no .github/contributors"
+  # the same range as the release workflow: every commit since the last release tag
+  prev="$(g describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' HEAD 2>/dev/null || true)"; range="${prev:+$prev..}HEAD"
+  log="$(g log "$range" --format='%an <%ae>%x09%cn <%ce>')" || die "git log failed"
+  printf '%s\n' "$log" | bash "$ROOT/tools/check-authors.sh" "$AUTHOR" "$allowed" || die "a commit has an author or committer that is not allowed"
+  msgs="$(g log "$range" --format=%B)" || die "git log failed"
+  if grep -qiE 'co-authored|claude' <<< "$msgs"; then die "a commit message has an attribution line"; fi
   was="$(gh api user --jq .login)"
   trap 'gh auth switch -u "$was" >/dev/null 2>&1; echo "gh account: $(gh api user --jq .login)"' EXIT
   if [ -n "${GH_AS:-}" ]; then gh auth switch -u "$GH_AS" >/dev/null 2>&1; [ "$(gh api user --jq .login)" = "$GH_AS" ] || die "could not switch gh to $GH_AS"; fi

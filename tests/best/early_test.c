@@ -69,6 +69,20 @@ int main(void) {
   check("AV1 on a TV without it", &a, 1, &hd, 200, &none, 0);
   a = mk("Movie 2024 1080p WEB-DL EAC3", 0);
   check("no size named: its need is a guess from the resolution", &a, 1, &hd, 200, &none, 0);
+  a = mk("Movie 2024 2160p WEB-DL DV EAC3 18 GB", 0);
+  check("Dolby Vision with no HDR fallback on a TV without it", &a, 1, &(TvCaps){ 2160, 1, 0, 1, 0, 0, 0, 0 }, 200,
+        &none, 0);
+  a = mk("Movie 2024 2160p WEB-DL DV HDR EAC3 18 GB", 0);
+  check("Dolby Vision with an HDR fallback", &a, 1, &(TvCaps){ 2160, 1, 0, 1, 0, 0, 0, 0 }, 200, &none, 1);
+  a = mk("Movie 2024 1080p WEB-DL EAC3", 0);
+  a.size = 6e9;
+  check("size only in Stream.size", &a, 1, &hd, 200, &none, 1);
+  a = mk("Movie 2024 1080p WEB-DL EAC3 1 GB", 0);
+  a.size = 100e9;
+  check("Stream.size outweighs an understated label", &a, 1, &hd, 100, &none, 0);
+  a = mk("Movie 2024 1080p WEB-DL EAC3", 0);
+  a.size = NAN;
+  check("a non-finite Stream.size is no size", &a, 1, &hd, 200, &none, 0);
   a = mk("Movie 2024 1080p WEB-DL EAC3 6 GB", 0);
   snprintf(a.url, sizeof a.url, "ytid:abc123");
   check("a YouTube entry", &a, 1, &hd, 200, &none, 0);

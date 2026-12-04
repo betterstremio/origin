@@ -886,7 +886,10 @@ static void on_catalog(int st, const unsigned char *b, size_t len, void *ud) {
       cat_answer(r, l, 0);
     else
       itemlist_free(l);
-    if (getenv("SB_SLOWLOG"))
+    static int slowLog = -1;
+    if (slowLog < 0)
+      slowLog = getenv("SB_SLOWLOG") != NULL;
+    if (slowLog)
       fprintf(stderr, "[cat] %d metas, %d kept: list %u ms, slim %u ms, page %u ms (%s)\n", cJSON_GetArraySize(metas),
               r->n, tq1 - tq0, tq2 - tq1, SDL_GetTicks() - tq2,
               same    ? "same"
@@ -2773,7 +2776,7 @@ static void stream_part_done(StreamPart *p) {
   StreamReq *r = p->req;
   --r->pending;
   if (!r->cancelled && r->ans)
-    r->ans(r->pending, r->count, r->ud);
+    r->ans(r->pending, r->count, p->idx, r->ud);
   if (r->pending <= 0) {
     if (!r->cancelled)
       r->done(r->total, r->ud);

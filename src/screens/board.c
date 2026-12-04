@@ -82,6 +82,7 @@ typedef struct {
   unsigned char *cpSt;
   int ncp;
   unsigned cpGen, cpLg;
+  int cpCrop; /* poster_cards_crop() when the cards were made: they are made again when the setting moves */
   int pf[3][2];
   unsigned char pfWait[3];
   double pfAt[3]; /* when each range is asked again (an ask nobody repeats for 1.5 s is dropped by the loader) */
@@ -157,7 +158,7 @@ typedef struct {
   HeroView view;
   Tween logoIn;
   TmdbWait hw;
-  int aheadDone;
+  int aheadDone, aheadBg; /* (aheadBg: the cinematic layout's one backdrop, after a longer rest) */
   /* the view is compared with what it would be now only when something it reads moved: the hero item (heroVer), its
      translation, its logo's state */
   unsigned heroVer, inVer, viewVer;
@@ -273,6 +274,18 @@ static float cine_open_after(void) {
   return v;
 }
 #define CARD_OPEN_W 800.0f /* 16:9 at a poster's height */
+/* Settings > Appearance > Poster cards: "wide" cuts a poster card from the title's wide picture (the look
+   since 2.1.10); anything else, and the default, draws the addon's own poster and cuts the wide picture only for a
+   title without one. Read again only when a setting changes. The one place that decides the default. */
+static int poster_cards_crop(void) {
+  static unsigned ser = ~0u;
+  static int v;
+  if (store_serial() != ser) {
+    ser = store_serial();
+    v = !strcmp(store_get("posterCards", "original"), "wide");
+  }
+  return v;
+}
 #define WIDE_SM_W 320
 #define WIDE_SM_H 180
 static int row_n(const Row *r) {
@@ -1373,6 +1386,15 @@ static void logo_src(const Item *it, char *out, size_t cap) {
   else
     sb_logo_of(it, out, cap);
 }
+/* 2 GB or less: fewer logos asked ahead. Decided once (an unknown size counts as large), never read again per frame */
+static int small_tv(void) {
+  static int v = -1;
+  if (v < 0) {
+    int mem = plat_mem_total_mb();
+    v = mem > 0 && mem <= 2048;
+  }
+  return v;
+}
 /* the text art of the titles the hero may show next, asked for well before (at the exact size it is drawn: one
    decode, ready when the hero changes): every spotlight title, and the cards around the focus in its row and the
    rows next to it. Asked again every half second, so translated art that turns up later is fetched too and what
@@ -1385,8 +1407,10 @@ static void logos_ahead(Board *b, int force) {
     return;
   at[bi] = now;
   char lu[512];
-  for (int i = 0; i < b->nfeat; i++) {
-    logo_src(&b->feat[i], lu, sizeof lu);
+  int small = small_tv();
+  /* a TV with 2 GB or less: the shown title's art and the next two (the billboard turns slowly), not every one */
+  for (int k = 0, n = small && b->nfeat > 3 ? 3 : b->nfeat; k < n; k++) {
+    logo_src(&b->feat[small ? (b->featIdx + k) % b->nfeat : k], lu, sizeof lu);
     if (lu[0])
       img_prefetch_pri(lu, 520, 175);
   }
@@ -1397,7 +1421,10 @@ static void logos_ahead(Board *b, int force) {
     if (ri < 0 || ri >= b->n || b->rows[ri].hidden)
       continue;
     Row *r = &b->rows[ri];
-    int lo = ri == b->rowIdx ? r->col - 1 : r->col, hi = ri == b->rowIdx ? r->col + 3 : r->col + 1;    for (int c = lo; c <= hi; c++) {
+    int lo = ri == b->rowIdx ? r->col - 1 : r->col, hi = ri == b->rowIdx ? r->col + 3 : r->col + 1;
+    if (small)
+      hi = ri == b->rowIdx ? r->col + 1 : r->col; /* (the card and one either side; the card in the rows next to it) */
+    for (int c = lo; c <= hi; c++) {
       if (c < 0 || c >= r->items.n)
         continue;
       logo_src(&r->items.items[c], lu, sizeof lu);
@@ -1464,6 +1491,7 @@ static void hero_put(Board *b) {
     tween_set(&b->logoIn, 1);
   b->heroSpot = spotOn(b);
   b->heroShown = 1;
+  b->aheadBg = 0;
   b->aheadDone = 0; /* Discover's layouts come and go with the content, while the hero is invisible */
   if (desc_ready(b, b->view.desc)) {
     b->fadeHold = 0;
@@ -1530,14 +1558,26 @@ static void hero_apply(Board *b) {
       img_prefetch_pri(lu, 520, 175);
   } /* (the view shown keeps its own logo until it has faded out: it swapped in under the old words) */
 }
-/* the neighbours' details and logos while the remote rests: the hero then shows them at once, in one fade */
+/* the neighbours' details and logos while the remote rests: the hero then shows them at once, in one fade. Their
+   backdrops too, for the classic layout's page backdrop; the cinematic layout draws none (its billboard fetches
+   its own next picture), so only the details page of the focused card wants one: that one, after a longer rest, so
+   a run of moves decodes, uploads and encodes nothing for the cards passed */
 static void hero_ahead(Board *b) {
-  if (b->aheadDone || app_idle() < 0.3f || b->rowIdx >= b->n)
+  float idle = app_idle();
+  if (b->rowIdx >= b->n)
+    return;
+  char bu[512];
+  if (b->cine && b->aheadDone && !b->aheadBg && idle >= 1.0f && !spotOn(b)) {
+    b->aheadBg = 1;
+    Row *r = &b->rows[b->rowIdx];
+    if (r->col >= 0 && r->col < r->items.n && sb_bg_mid(&r->items.items[r->col], bu, sizeof bu)[0])
+      img_prefetch(bu, 1280, 720);
+  }
+  if (b->aheadDone || idle < 0.3f)
     return;
   b->aheadDone = 1;
-  char bu[512];
   if (spotOn(b)) {
-    if (b->nfeat > 1) {
+    if (b->nfeat > 1 && !b->cine) {
       const Item *nx = &b->feat[(b->featIdx + 1) % b->nfeat];
       if (sb_bg_mid(nx, bu, sizeof bu)[0])
         img_prefetch(bu, 1280, 720);
@@ -1545,6 +1585,7 @@ static void hero_ahead(Board *b) {
     return;
   } /* the spotlight's next title, before it turns */
   Row *r = &b->rows[b->rowIdx];
+  int small = small_tv(); /* (logos_ahead's window: one card either side) */
   for (int d = -2; d <= 3; d++) {
     int c = r->col + d;
     if (!d || c < 0 || c >= r->items.n)
@@ -1553,11 +1594,13 @@ static void hero_ahead(Board *b) {
     if (d >= -1) {
       meta_ask(b, b->rowIdx, c);
       char lu[512];
-      logo_src(it, lu, sizeof lu);
-      if (lu[0])
-        img_prefetch_pri(lu, 520, 175);
+      if (!small || d <= 1) {
+        logo_src(it, lu, sizeof lu);
+        if (lu[0])
+          img_prefetch_pri(lu, 520, 175);
+      }
     }
-    if (d <= 2 && sb_bg_mid(it, bu, sizeof bu)[0])
+    if (!b->cine && d <= 2 && sb_bg_mid(it, bu, sizeof bu)[0])
       img_prefetch(bu, 1280, 720);
   } /* the backdrops two either side, at the size the backdrop draws them */
 }
@@ -2310,7 +2353,10 @@ static void on_page(ItemList *l, int more, void *ud) {
   r->skipAt += l->total;
   if (!l->total || !add || more == 0 || r->items.n >= SEEALL_AT)
     r->more = 0;
-  if (getenv("SB_SLOWLOG"))
+  static int slowLog = -1;
+  if (slowLog < 0)
+    slowLog = getenv("SB_SLOWLOG") != NULL;
+  if (slowLog)
     fprintf(stderr, "[cat] page of %s: %d new, %d in the row%s\n", r->title, add, r->items.n,
             r->more ? "" : " (the end)");
   itemlist_free(l);
@@ -2511,9 +2557,12 @@ static int board_key(Board *b, int k) {
   row_load(r); /* (the window has it loaded already: this is for a focus that landed some other way) */
   if (k == K_RIGHT)
     move_h(b, 1);
-  else if (k == K_LEFT)
-    move_h(b, -1);
-  else if (k == K_DOWN) {
+  else if (k == K_LEFT) {
+    if (r->col <= 0 && !app_key_held() && (b->kind == 0 || (b->kind == 1 && (b->dtype == 1 || b->dtype == 2))))
+      topnav_focus(); /* Home, Shows, Movies: past the first card, the menu, from any row (a held Left stops there) */
+    else
+      move_h(b, -1);
+  } else if (k == K_DOWN) {
     int n = first_visible_row(b, b->rowIdx + 1, 1);
     if (n >= 0) {
       b->rowIdx = n;
@@ -2996,10 +3045,11 @@ static const char *card_art(Row *r, const Item *it, int near, char *buf, size_t 
 }
 /* the cards' resolved pictures and words start again when the items, the lookups or the language change */
 static void prep_check(Row *r) {
-  if (r->cp && r->ncp == r->items.n && r->cpGen == tmdb_generation() && r->cpLg == i18n_gen())
+  int pc = poster_cards_crop();
+  if (r->cp && r->ncp == r->items.n && r->cpGen == tmdb_generation() && r->cpLg == i18n_gen() && r->cpCrop == pc)
     return;
-  if (r->cp && r->ncp < r->items.n && r->cpGen == tmdb_generation() &&
-      r->cpLg == i18n_gen()) { /* a page came: the cards made so far stay */
+  if (r->cp && r->ncp < r->items.n && r->cpGen == tmdb_generation() && r->cpLg == i18n_gen() &&
+      r->cpCrop == pc) { /* a page came: the cards made so far stay */
     CardPrep *cp = realloc(r->cp, (size_t)r->items.n * sizeof *cp);
     unsigned char *st = cp ? realloc(r->cpSt, (size_t)r->items.n) : NULL;
     if (cp)
@@ -3024,6 +3074,22 @@ static void prep_check(Row *r) {
   r->ncp = r->items.n;
   r->cpGen = tmdb_generation();
   r->cpLg = i18n_gen();
+  r->cpCrop = pc;
+}
+static int card_cuttable(const Row *r, const Item *it) {
+  return !r->wide && !r->ntiles && !r->poster && strncmp(it->id, "anilist:", 8);
+}
+/* the card shows its wide picture cut at the subject (pre: the small picture's crop first, fetched ahead; art: the
+   sharp one when the queue is idle); 0 when the title has no wide picture */
+static int card_cut(CardPrep *cp, const Item *it) {
+  char bu[512];
+  if (!sb_bg_card(it, bu, sizeof bu)[0])
+    return 0;
+  snprintf(cp->art, sizeof cp->art, "%s", bu);
+  if (!sb_bg_small(it, cp->pre, sizeof cp->pre)[0])
+    snprintf(cp->pre, sizeof cp->pre, "%s", bu);
+  cp->crop = 1;
+  return 1;
 }
 /* card i's prepared look (made the first time, again only when its translated poster comes); *changed: made now */
 static const CardPrep *row_prep(Row *r, int i, int near, int *hold, int *changed) {
@@ -3033,23 +3099,24 @@ static const CardPrep *row_prep(Row *r, int i, int near, int *hold, int *changed
   if (!r->cp || i < 0 || i >= r->ncp)
     return NULL;
   CardPrep *cp = &r->cp[i];
-  if (r->cpSt[i] == 1)
+  if (r->cpSt[i] == 1) {
+    if (!cp->crop && cp->art[0] && card_cuttable(r, &r->items.items[i]) &&
+        img_shaped_failed(cp->art, (int)card_w(r), (int)card_h(r), CARD_R, 0) && card_cut(cp, &r->items.items[i]) &&
+        changed)
+      *changed = 1; /* the poster did not load: the title's wide picture takes its place */
     return cp;
+  }
   char lb[512];
   int fin;
   const char *art = card_art(r, &r->items.items[i], near, lb, sizeof lb, hold, &fin);
   if (!r->cpSt[i] || art) {
     card_prep(cp, &r->items.items[i], r->wide, art);
-    char bu[512]; /* as Netflix's: a poster card is its wide picture cut at the subject (opening uncovers the rest) */
+    /* the addon's (or the translated) poster is drawn as it is; the wide picture cut at the subject, as Netflix's
+       (opening uncovers the rest), is for a title without one or when Settings asks for it. The poster made up from the
+       title's id (card_prep) is the last resort, after the wide picture */
     /* (an AniList cover is a portrait: it is not cut, and its thin banner is not a picture to cut) */
-    if (!r->wide && !r->ntiles && !r->poster && strncmp(r->items.items[i].id, "anilist:", 8) &&
-        sb_bg_card(&r->items.items[i], bu, sizeof bu)[0]) {
-      snprintf(cp->art, sizeof cp->art, "%s", bu);
-      if (!sb_bg_small(&r->items.items[i], cp->pre, sizeof cp->pre)[0])
-        snprintf(cp->pre, sizeof cp->pre, "%s", bu);
-      cp->crop =
-          1; /* (pre: the small picture's crop first, fetched ahead; art: the sharp one when the queue is idle) */
-    }
+    if (card_cuttable(r, &r->items.items[i]) && (poster_cards_crop() || !(art || r->items.items[i].poster[0])))
+      card_cut(cp, &r->items.items[i]);
     if (changed)
       *changed = 1;
   }
@@ -3161,9 +3228,13 @@ static void row_ahead(Row *r, int cw, int ch) {
       continue;
     int hold;
     const CardPrep *cp = row_prep(r, i, 1, &hold, NULL);
-    if (cp && !cp->crop && (r->poster || !strncmp(r->items.items[i].id, "anilist:", 8))) {
-      /* a portrait cover: only the open box's picture is asked ahead */
+    if (cp && !cp->crop && !r->wide) {
+      /* a poster drawn as it is (an addon's or AniList's cover, or any poster unless Settings asks for the cut): the
+         open box's picture is asked ahead (the posters of the cards around are row_prefetch's, in no one's way); a
+         neighbour's only while the picture memory is not small and has room, the focused card's always */
       char bu[512];
+      if (d && (img_budget_mb() < 80 || !img_has_room()))
+        continue;
       if (sb_bg_card(&r->items.items[i], bu, sizeof bu)[0])
         img_ahead_shaped(bu, (int)CARD_OPEN_W, ch, CARD_R, 1);
       continue;
@@ -3547,6 +3618,10 @@ static void card_wide(Board *b, const Row *r, const Item *it, const CardPrep *cp
   }
   if (bt)
     gfx_image(bt, wx, cy, (float)fw, ch, 0, WHITE_A(255), 0, 0, 1, 1);
+  if (!crop && !r->wide && cp && cp->art[0] && ek < 0.999f && !ph_hold() &&
+      img_shaped_loaded(cp->art, (int)cw, (int)ch, CARD_R, 0)) /* the poster the card showed fades out as it opens */
+    gfx_image(img_get_shaped(cp->art, (int)cw, (int)ch, CARD_R, 0), rtl ? ox + ow - cw : ox, cy, cw, ch, 0,
+              WHITE_A((int)(255 * (1 - ek))), 0, 0, 1, 1);
   gfx_clip_pop();
   if (fc >= 0)
     crop_logo(it, cp, wx + left, cy, cw, ch, clampf(1 - 3 * ek, 0, 1));
@@ -4068,15 +4143,25 @@ static int board_warm(Board *b) {
    gets 10 s at most */
 void tabs_warm_tick(void) {
   static double t0, next, tabAt;
-  static int step, nsteps;
-  if (!nsteps) {
+  static int step, nsteps, memKnown;
+  static double memAt; /* (a failed RAM read is tried again once a second) */
+  if (!nsteps || (!memKnown && step >= 3 && app_now() - memAt >= 1)) {
+    memAt = app_now();
     int mem = plat_mem_total_mb();
     /* the Catalogue asks every addon catalog at once (up to 60): on a 2 GB TV that filled the request lane the screen
        in front of you waits on, and Shows and Movies "gave up" behind it. It loads when opened there instead */
     nsteps = form_touch() ? 3 : mem == 0 || mem > 2048 ? 5 : mem > 1200 ? 4 : 3;
+#if defined(__ANDROID__) || SB_WEBOS
+    memKnown = mem > 0 || form_touch();
+#ifdef __ANDROID__
+    memKnown = memKnown || getenv("SB_MEMMB"); /* (Android's SB_MEMMB=0, set on purpose: every step) */
+#endif
+#else
+    memKnown = 1; /* (0 here is a computer: every step) */
+#endif
   }
-  if (step >= nsteps || !app_splash_done || SCR == SCR_LOGIN || player_open())
-    return;
+  if (step >= nsteps || (!memKnown && step >= 3) || !app_splash_done || SCR == SCR_LOGIN || player_open())
+    return; /* (a TV whose RAM read failed: the first three only, Movies and the Catalogue once a read works) */
   double now = app_now();
   if (!t0) {
     t0 = now + 1.5;
