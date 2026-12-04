@@ -805,14 +805,11 @@ int main(int argc, char **argv) {
   fprintf(stderr, "[start] %s window %dx%d drawable %dx%d\n", plat_device_name(), w, h, dw, dh);
 #if SB_WEBOS
   {
-    int sw, sh;
-    if (plat_egl_surface_size(&sw, &sh)) {
+    int sw = w, sh = h;
+    if (plat_egl_surface_size(&sw, &sh))
       fprintf(stderr, "[start] EGL surface %dx%d\n", sw, sh);
-      dw = sw;
-      dh = sh;
-    }
-    drawW = dw;
-    drawH = dh;
+    drawW = dw = sw;
+    drawH = dh = sh;
   }
 #endif
   if (!gfx_init(dw, dh))
@@ -934,6 +931,9 @@ int main(int argc, char **argv) {
     pace_init();
 #endif
   unsigned cancelEv = plat_touch_cancel_event();
+#if SB_WEBOS
+  int resizeAfterSwap = 0;
+#endif
   while (!app_quitting()) {
     SDL_Event e;
     Uint32 tEv0 = SDL_GetTicks();
@@ -1152,6 +1152,7 @@ int main(int argc, char **argv) {
         GL_SIZE(win, &gw, &gh);
         int nw = gw, nh = gh, apply = 1;
 #if SB_WEBOS
+        resizeAfterSwap = 1;
         /* A TV's window does not shrink, yet the compositor reports a smaller one at times: 1280x720 for a full-screen
            window whose EGL surface stays 1920x1080 (LG OLED55BX, webOS 5.6.2, after a while in use, #11). The size
            that counts is the EGL surface's, asked of the driver: it is taken when it differs from the drawing size,
@@ -1464,6 +1465,19 @@ int main(int argc, char **argv) {
       glFinish();
     Uint64 tG1 = SDL_GetPerformanceCounter();
     GL_SWAP(win);
+#if SB_WEBOS
+    if (resizeAfterSwap) { /* a resize may be applied by the swap itself: ask the surface again once it has */
+      resizeAfterSwap = 0;
+      int sw, sh;
+      if (plat_egl_surface_size(&sw, &sh) && (sw != dw || sh != dh)) {
+        drawW = dw = sw;
+        drawH = dh = sh;
+        gfx_resize(dw, dh);
+        video_set_surface(dw, dh);
+        form_safe_refresh();
+      }
+    }
+#endif
     Uint32 tSwap = SDL_GetTicks();
     { /* the rate the screen really takes frames at: a webOS 4 TV takes 48 a second, not its panel's 60 (paced at 60, a
          fifth of the frames were never shown and all motion ran at four fifths of its speed). Measured once, at the
