@@ -28,6 +28,7 @@ import androidx.media3.common.VideoSize;
 import androidx.media3.common.text.CueGroup;
 import androidx.media3.datasource.DefaultDataSource;
 import androidx.media3.datasource.DefaultHttpDataSource;
+import androidx.media3.datasource.HttpDataSource;
 import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
@@ -121,12 +122,18 @@ public final class SbPlayer {
     }
     // a seek past what is buffered opens a new request, and the server may refuse or drop it (a busy link, a second connection to it,
     // a reset): the same seek is asked once more instead of ending the film. Only while that seek has not landed, only for network
-    // errors (a codec or format error would fail again), and once per seek, so it can't loop
+    // errors that can pass (a codec or format error, or a 4xx, would fail again), and once per seek, so it can't loop
     static boolean retrySeek(PlaybackException e) {
         if (player == null || !seeking || seekRetried) return false;
         int c = e.errorCode;
         if (c != PlaybackException.ERROR_CODE_IO_UNSPECIFIED && c != PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED
             && c != PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT && c != PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS) return false;
+        if (c == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS) {
+            // a 4xx other than 429 (401, 403, 404, 416) gets the same answer next time, and every prepare() restarts the whole retry cycle
+            Throwable t = e.getCause();
+            int st = t instanceof HttpDataSource.InvalidResponseCodeException ? ((HttpDataSource.InvalidResponseCodeException) t).responseCode : 0;
+            if (st != 0 && st != 429 && st < 500) return false;
+        }
         seekRetried = true;
         Log.w(TAG, "player: " + e.getErrorCodeName() + " while seeking: the seek is tried once more");
         player.seekTo(player.getCurrentPosition()); player.prepare(); refresh();
