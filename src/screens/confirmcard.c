@@ -19,8 +19,8 @@ static struct {
   double at, outAt;
   char title[120], body[480], yes[64], no[64];
   char *full, *page; /* info: the whole text, and the page shown */
-  size_t *start; /* where each page starts in full */
-  int pages, at_page;
+  size_t *start, next; /* where each known page starts in full; where the page after the shown one starts */
+  int pages, cap, at_page, total; /* pages known so far; start's size; the count once the last page has been reached */
   ConfirmCb cb;
   void *ud;
 } C;
@@ -39,13 +39,56 @@ static void finish(int yes) {
   if (cb)
     cb(yes, C.ud);
 }
-static void page_set(int p) {
-  size_t from = C.start[p], to = p + 1 < C.pages ? C.start[p + 1] : strlen(C.full);
+static char *page_cut(const char *full, size_t from, size_t *to) {
+  size_t n;
+  text_wrap_page(full + from, CW - 2 * PAD, INFO_LINES, 28, 400, 0, &n);
+  if (n == 0)
+    n = strlen(full + from);
+  char *page = malloc(n + 1);
+  if (!page)
+    return NULL;
+  memcpy(page, full + from, n);
+  page[n] = 0;
+  *to = from + n;
+  return page;
+}
+static void info_free(void) {
+  free(C.full);
+  C.full = NULL;
+  free(C.start);
+  C.start = NULL;
   free(C.page);
-  C.page = malloc(to - from + 1);
-  memcpy(C.page, C.full + from, to - from);
-  C.page[to - from] = 0;
+  C.page = NULL;
+}
+static void detach(void) {
+  info_free();
+  app_overlay = NULL;
+}
+static int page_set(int p) {
+  size_t to;
+  char *page = page_cut(C.full, C.start[p], &to);
+  if (!page)
+    return 0;
+  int more = C.full[to] != 0;
+  if (more && p + 1 == C.pages) {
+    if (C.pages == C.cap) {
+      size_t *grown = realloc(C.start, 2 * C.cap * sizeof *C.start);
+      if (!grown) {
+        free(page);
+        return 0;
+      }
+      C.start = grown;
+      C.cap *= 2;
+    }
+    C.start[C.pages++] = to;
+  }
+  free(C.page);
+  C.page = page;
+  C.next = to;
   C.at_page = p;
+  if (!more)
+    C.total = p + 1;
+  return 1;
 }
 static void page_step(int d) {
   int p = C.at_page + d;
@@ -54,7 +97,7 @@ static void page_step(int d) {
 }
 static int key(int k) {
   if (!C.open) {
-    app_overlay = NULL;
+    detach();
     app_key(app_mirror_key(k), 1, 0);
     return 1;
   } /* on its way out: the key is the page's */
@@ -72,7 +115,7 @@ static int key(int k) {
 static void tick(float dt) {
   sglass_tick(&glass, dt);
   if (!C.open && app_now() - C.outAt >= 0.32 && app_overlay == &confirmCard)
-    app_overlay = NULL;
+    detach();
 }
 static void on_page(int a, int b) {
   (void)a;
@@ -126,7 +169,10 @@ static void draw(void) {
   float hy = y + CH - P + 6;
   if (C.info) { /* Back closes (OK too); with several pages, the page number says which one and Down turns it */
     char pg[24];
-    snprintf(pg, sizeof pg, "%d / %d", C.at_page + 1, C.pages);
+    if (C.total)
+      snprintf(pg, sizeof pg, "%d / %d", C.at_page + 1, C.total);
+    else
+      snprintf(pg, sizeof pg, "%d", C.at_page + 1);
     float w2 = key_hint(tx, hy, K_BACK, C.no, WHITE_A(220), rtl), px = rtl ? x + P : x + CW - P,
           wp = C.pages > 1 ? key_hint(px, hy, K_DOWN, pg, WHITE_A(200), !rtl) : 0;
     if (C.open) {
@@ -149,26 +195,35 @@ static void draw(void) {
   gfx_opacity_pop();
 }
 Screen confirmCard = { NULL, NULL, key, tick, draw, NULL, NULL, NULL };
-static void pages_build(const char *text) {
-  free(C.full);
-  free(C.start);
-  C.full = strdup(text);
-  size_t cap = 8, off = 0, len = strlen(C.full);
-  C.start = malloc(cap * sizeof *C.start);
-  C.pages = 0;
-  for (;;) {
-    if ((size_t)C.pages == cap)
-      C.start = realloc(C.start, (cap *= 2) * sizeof *C.start);
-    C.start[C.pages++] = off;
-    size_t next;
-    if (!text_wrap_page(C.full + off, CW - 2 * PAD, INFO_LINES, 28, 400, 0, &next) || off + next >= len)
-      break;
-    off += next;
+static int info_load(const char *text) {
+  char *full = strdup(text);
+  size_t *start = malloc(8 * sizeof *start), to = 0;
+  char *page = full && start ? page_cut(full, 0, &to) : NULL;
+  if (!page) {
+    free(full);
+    free(start);
+    return 0;
   }
-  page_set(0);
+  info_free();
+  C.full = full;
+  C.start = start;
+  C.page = page;
+  C.cap = 8;
+  C.start[0] = 0;
+  C.pages = 1;
+  C.at_page = 0;
+  C.next = to;
+  C.total = 0;
+  if (full[to])
+    C.start[C.pages++] = to;
+  else
+    C.total = 1;
+  return 1;
 }
 static void show(int info, const char *title, const char *body, const char *yes, const char *no, ConfirmCb cb,
                  void *ud) {
+  if (info && !info_load(body))
+    return;
   snprintf(C.title, sizeof C.title, "%s", title);
   snprintf(C.yes, sizeof C.yes, "%s", yes);
   snprintf(C.no, sizeof C.no, "%s", no);
@@ -179,7 +234,6 @@ static void show(int info, const char *title, const char *body, const char *yes,
   C.at = app_now();
   C.open = 1;
   if (info) { /* as tall as its first page (the fullest) */
-    pages_build(body);
     int lines = text_wrap_count(C.page, CW - 2 * PAD, INFO_LINES, 28, 400, 0);
     C.ch = 2 * PAD + text_line_height(40) + 18 + lines * 28 * 1.42f + 12;
     if (C.ch > SB_H - 100)
