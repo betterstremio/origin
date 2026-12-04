@@ -3,6 +3,7 @@
 #   tools/build.sh desktop [--run]    Linux, WSL or a Mac: for development and tests
 #   tools/build.sh macos              macOS on Apple Silicon (the binary in Origin.app; packaging/macos/pack.sh)
 #   tools/build.sh ios                iOS, sideloaded (packaging/ios/pack.sh); IOS_SLICE=simulator for Xcode's simulator
+#   tools/build.sh tvos               Apple TV, sideloaded (packaging/tvos/pack.sh); TVOS_SLICE=simulator for Xcode's simulator
 #   tools/build.sh webos              LG webOS
 #   tools/build.sh android [abi...]   Android, per CPU type (default: arm64-v8a armeabi-v7a x86)
 #   tools/build.sh tizen              Samsung Tizen TV (native library)
@@ -98,9 +99,9 @@ build_one() {   # one target, or one CPU type of Android
 }
 
 case "$TARGET" in
-  desktop|macos|ios|webos|tizen|windows) ABI=""; build_one "$TARGET";;
+  desktop|macos|ios|tvos|webos|tizen|windows) ABI=""; build_one "$TARGET";;
   android) [ ${#ABIS[@]} -gt 0 ] || ABIS=(arm64-v8a armeabi-v7a x86); for ABI in "${ABIS[@]}"; do build_one android; done;;
-  *) echo "unknown target $TARGET (desktop, macos, ios, webos, android, tizen or windows)"; exit 1;;
+  *) echo "unknown target $TARGET (desktop, macos, ios, tvos, webos, android, tizen or windows)"; exit 1;;
 esac
 echo BUILD_OK
 [ $RUN = 1 ] && [ "$TARGET" = desktop ] && exec "$B/stremioorigin" "$ROOT/assets"

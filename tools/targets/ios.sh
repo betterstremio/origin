@@ -1,6 +1,6 @@
 # iOS, 15 or later, sideloaded: Origin, the binary in Origin.app (packaging/ios/pack.sh). Sourced by tools/build.sh.
 # IOS_SLICE=device (default: an iPhone or iPad, arm64) or simulator (Xcode's, on an Apple Silicon Mac). Needs
-# tools/ios/build-deps.sh <slice> first. SDL, curl and OpenSSL are linked static; libmpv is loaded at run time from the
+# tools/apple/build-deps.sh <slice> first. SDL, curl and OpenSSL are linked static; libmpv is loaded at run time from the
 # app's Frameworks folder (video_apple.c), so only its headers are used here.
 unset CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH OBJC_INCLUDE_PATH CPPFLAGS LIBRARY_PATH
 IOS_SLICE="${IOS_SLICE:-device}"
@@ -18,7 +18,7 @@ B="$BUILD_ROOT/ios-$IOS_SLICE$BSUF"
 OPT="$OPT -target $TRIPLE -isysroot $SYSROOT"
 MODULES_OFF="core/usb.c core/cast.c core/castlink.c"
 webp_skip() { case "$1" in *_sse*) return 0;; esac; return 1; }
-[ -f "$IBS/lib/libSDL2.a" ] || { echo "no $IBS/lib/libSDL2.a: run tools/ios/build-deps.sh $IOS_SLICE"; exit 1; }
+[ -f "$IBS/lib/libSDL2.a" ] || { echo "no $IBS/lib/libSDL2.a: run tools/apple/build-deps.sh $IOS_SLICE"; exit 1; }
 TFLAGS="-DGL_SILENCE_DEPRECATION -I$IBS/include -Wno-sign-compare -Wno-unused-function -Wno-deprecated-declarations"
 LIBS="-L$IBS/lib -lSDL2 -lcurl -lssl -lcrypto -liconv -lz -lc++ -framework UIKit -framework Foundation \
   -framework OpenGLES -framework QuartzCore -framework CoreGraphics -framework CoreAudio -framework AudioToolbox \
