@@ -398,6 +398,7 @@ static struct {
   double errAt;
   int lastVw, lastVh;
   float layoutW, layoutH;
+  SDL_FRect picture;
   double aspRefreshAt;
   /* the pointer: the time bubble over the bar */ int hvOn, barDown;
   float hvP;
@@ -871,22 +872,13 @@ static int size_idx(void) {
 static int pos_idx(void) {
   return subpos_id(store_get("subsPos", "0"));
 }
-/* the picture's rectangle: fitted inside the screen (Fill and Zoom: the screen) */
+/* the picture's rectangle on the screen, as apply_aspect last placed it */
 static void pic_rect(float *px, float *py, float *pw, float *ph) {
-  *px = *py = 0;
-  *pw = SB_W;
-  *ph = SB_H;
-  int w = video_width(), h = video_height();
-  if (w > 0 && h > 0 && !strcmp(P.aspect, "fit")) {
-    float a = (float)w / h;
-    if (a > SB_W / SB_H) {
-      *ph = SB_W / a;
-      *py = (SB_H - *ph) / 2;
-    } else {
-      *pw = SB_H * a;
-      *px = (SB_W - *pw) / 2;
-    }
-  }
+  int set = P.picture.w > 0 && P.picture.h > 0;
+  *px = set ? P.picture.x : 0;
+  *py = set ? P.picture.y : 0;
+  *pw = set ? P.picture.w : SB_W;
+  *ph = set ? P.picture.h : SB_H;
 }
 /* where the lines rest: 8 % above the foot of the screen, moved by the viewer's choice (Settings > Subtitles) as a
    share of the picture's height */
@@ -3130,6 +3122,7 @@ static void apply_aspect(void) {
   P.lastVh = vh;
   P.layoutW = W;
   P.layoutH = H;
+  P.picture = (SDL_FRect){ 0, 0, W, H };
   if (!vw || !vh) {
     video_set_window(0, 0, W, H);
     return;
@@ -3141,6 +3134,7 @@ static void apply_aspect(void) {
   else if (!strcmp(P.aspect, "zoom"))
     k = wide ? fit * 2.39f / (W / H) : fill * 1.15f;
   float fw = roundf(vw * fit), fh = roundf(vh * fit), fx = roundf((W - fw) / 2), fy = roundf((H - fh) / 2);
+  P.picture = (SDL_FRect){ fx, fy, fw, fh };
   if (k == fit) {
     video_set_window(fx, fy, fw, fh);
     return;
@@ -3153,7 +3147,9 @@ static void apply_aspect(void) {
     sw = vw - sx;
   if (sy + sh > vh)
     sh = vh - sy;
-  if (!video_set_crop(sx, sy, sw, sh, dx, dy, dw, dh))
+  if (video_set_crop(sx, sy, sw, sh, dx, dy, dw, dh))
+    P.picture = (SDL_FRect){ dx, dy, dw, dh };
+  else
     video_set_window(fx, fy, fw, fh); /* no crop on this TV: the picture stays whole */
 }
 static int aspect_index(void) {

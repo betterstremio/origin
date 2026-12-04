@@ -1980,7 +1980,7 @@ static void preview_subs(float x, float y, float w, float h) {
     cW = text_width(line, px, 600, 0);
   }
   int n = cN;
-  float ty = y + h - 24 - h * pos / 100.0f - n * lh; /* (the position, as a share of the picture) */
+  float ty = fmaxf(y + 8.0f, y + h - 24 - h * pos / 100.0f - n * lh); /* (the position, as a share of the picture) */
   float ch =
       subAt > 0 ? ease_apply(EASE_OUT, (float)(app_now() - subAt) / 0.35f) : 1; /* a change: the line settles in */
   gfx_clip_push(x, y, w, h);

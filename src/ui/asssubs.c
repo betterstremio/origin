@@ -15,7 +15,6 @@
    Fonts: the file's own (its Matroska attachments, read once from the file, at most an eighth of the memory free and
    32 MB), else the bundled Inter (Noto Sans Arabic for Arabic, Persian and Urdu tracks) for every family the script
    names. No system fonts are ever scanned. libass's caches are kept small (the weakest TVs have 512 MB). */
-#include "core/subpos.h"
 #include "ui/asssubs.h"
 #include "ui/atlas.h"
 #include "ui/gfx.h"
@@ -229,49 +228,6 @@ static void feed(void *ud, const char *ev, double s, double e) {
   ass_process_chunk((ASS_Track *)ud, (char *)ev, (int)strlen(ev), (long long)llround(s * 1000),
                     (long long)llround((e - s) * 1000));
 }
-/* the viewer's subtitle position: each bottom line the script does not place itself moves by a share of the picture's
-   height through its own margin, so none can be pushed past the picture's edge (libass' line position would move every
-   line alike) */
-typedef struct {
-  int *mv, cap, seen;
-} Margins;
-static int script_places(const ASS_Event *e) {
-  const char *x = e->Text;
-  if (e->Effect && *e->Effect)
-    return 1;
-  if (!x)
-    return 0;
-  if (strstr(x, "\\pos(") || strstr(x, "\\move(") || strstr(x, "\\an"))
-    return 1;
-  for (const char *a = strstr(x, "\\a"); a; a = strstr(a + 2, "\\a"))
-    if (a[2] >= '0' && a[2] <= '9')
-      return 1;
-  return 0;
-}
-static void place_events(ASS_Track *t, Margins *m, float pct, int all) {
-  if (t->n_events > m->cap) {
-    int n = t->n_events + 256;
-    int *g = realloc(m->mv, (size_t)n * sizeof *g);
-    if (!g)
-      return;
-    m->mv = g;
-    m->cap = n;
-  }
-  int from = all ? 0 : m->seen, h = t->PlayResY > 0 ? t->PlayResY : 288;
-  for (int i = m->seen; i < t->n_events; i++)
-    m->mv[i] = t->events[i].MarginV;
-  m->seen = t->n_events;
-  for (int i = from; i < t->n_events; i++) {
-    ASS_Event *e = &t->events[i];
-    e->MarginV = m->mv[i];
-    if (!pct || script_places(e) || e->Style < 0 || e->Style >= t->n_styles)
-      continue;
-    const ASS_Style *st = &t->styles[e->Style];
-    if (st->Alignment & 12)
-      continue;
-    e->MarginV = subpos_margin(m->mv[i] ? m->mv[i] : st->MarginV, h, (int)pct);
-  }
-}
 /* the next moment what shows can change (an event starting or ending), and whether an animated one shows now */
 /* an event animates now: \t, \move and karaoke over its whole time, a plain \fad(in,out) only while it fades (the rest
    of it is still: the fade's end and the fade-out's start count as changes) */
@@ -323,7 +279,6 @@ static void *run(void *arg) {
            !strncasecmp(A->lang, "ur", 2);
   snprintf(font, sizeof font, "%s/fonts/%s", plat_asset_dir(), ar ? "NotoSansArabic.ttf" : "OnestVariable.ttf");
   snprintf(fam, sizeof fam, "%s", ar ? "Noto Sans Arabic" : "Onest");
-  Margins mg = { 0, 0, 0 };
   ASS_Library *lib = ass_library_init();
   if (lib)
     ass_set_message_cb(lib, ass_log, NULL);
@@ -343,7 +298,7 @@ static void *run(void *arg) {
   long long attach = -1;
   unsigned cursor = 0, gen = ~0u;
   int haveHeader = 0, fw = 0, fh = 0, vw = 0, vh = 0;
-  float scale = 0, lastX = 0, lastY = 0, lastW = 0, lastH = 0, lastRaise = 0, placed = 0;
+  float scale = 0, lastX = 0, lastY = 0, lastW = 0, lastH = 0, lastRaise = 0;
   long long nextAt = -1, lastNow = -1;
   int anim = 0;
   double slowSince = 0, warmAt = wall();
@@ -422,10 +377,7 @@ static void *run(void *arg) {
       ass_set_margins(rd, tp > 0 ? tp : 0, bb > 0 ? bb : 0, l > 0 ? l : 0, rr > 0 ? rr : 0);
       ass_set_use_margins(rd, 0);
       ass_set_font_scale(rd, scale > 0 ? scale : 1);
-    }
-    if (fed || nraise != placed) {
-      place_events(tr, &mg, nraise, nraise != placed);
-      placed = nraise;
+      ass_set_line_position(rd, nraise); /* the viewer's subtitle position: lines the script does not place itself */
     }
     long long now = llround(t * 1000);
     int jumped = lastNow >= 0 && now < lastNow - 50; /* (seeks come as a new gen) */
@@ -570,7 +522,6 @@ static void *run(void *arg) {
     }
   }
 out:
-  free(mg.mv);
   if (tr)
     ass_free_track(tr);
   if (rd)

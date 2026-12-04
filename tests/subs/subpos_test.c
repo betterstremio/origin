@@ -20,15 +20,6 @@ int main(void) {
   assert(subpos_id("-99999999999999999999") == SUBPOS_DEF);
   assert(subpos_next(SUBPOS_N - 1) == 0 && subpos_next(0) == 1);
 
-  assert(subpos_margin(30, 1080, 0) == 30);
-  assert(subpos_margin(30, 1080, 10) == 138);
-  assert(subpos_margin(30, 1080, -2) == 30 - 21);
-  assert(subpos_margin(10, 1080, -4) == 1);
-  assert(subpos_margin(0, 1080, -4) == 0);
-  assert(subpos_margin(0, 1080, 6) == 64);
-  assert(subpos_margin(30, 1080, 30) == 354);
-  assert(subpos_margin(500, 1080, 30) == 540);
-  assert(subpos_margin(30, 0, 10) == 30);
   puts("subpos ok");
   return 0;
 }
