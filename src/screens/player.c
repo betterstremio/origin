@@ -818,6 +818,8 @@ static void save_progress(int push) {
   double d = dur();
   if (!P.id[0] || P.isTrailer || d <= 0 || getenv("SB_PLAY_NOSAVE"))
     return; /* (SB_PLAY_NOSAVE: development plays leave the library alone) */
+  if (P.loadAt > 0)
+    return; /* the place asked isn't confirmed yet: the saved one stays */
   Item it = lib_item();
   lib_set_progress(P.id, &it, P.vid, video_time() * 1000, d * 1000, push);
   P.lastSave = now_();
@@ -938,6 +940,9 @@ static void resume_verify(void) {
     video_seek(at);
     return;
   }
+  double reached = rep >= 0 ? rep : at;
+  if (P.lastPos < reached)
+    P.lastPos = reached;
   P.loadAt = 0;
 }
 static void resume_drop(void) {
