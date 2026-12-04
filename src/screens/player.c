@@ -3135,6 +3135,7 @@ static void apply_aspect(void) {
     sw = vw - sx;
   if (sy + sh > vh)
     sh = vh - sy;
+  video_crop_fallback(fx, fy, fw, fh);
   if (!video_set_crop(sx, sy, sw, sh, dx, dy, dw, dh))
     video_set_window(fx, fy, fw, fh); /* no crop on this TV: the picture stays whole */
 }

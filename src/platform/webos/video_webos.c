@@ -107,6 +107,7 @@ static struct {
 /* the requested plane, in layout units; the crop pair (-1 = none) */
 static int winX, winY, winW = 1920, winH = 1080;
 static int cropSX = -1, cropSY, cropSW, cropSH, cropDX, cropDY, cropDW, cropDH;
+static int fbX, fbY, fbW, fbH, fbOn; /* video_crop_fallback: for the next video_set_crop only */
 static volatile int noCrop;
 static int surfW = 1920, surfH = 1080;
 /* the main thread's own (seek debounce, recovery) */
@@ -329,6 +330,12 @@ static void acb_wait(unsigned sess, int ms) { /* the bind's pauses, cut short wh
     ms -= s;
   }
 }
+static void crop_refused(unsigned sess) {
+  pthread_mutex_lock(&mu);
+  if (session == sess)
+    noCrop = 1;
+  pthread_mutex_unlock(&mu);
+}
 static void bind_plane(unsigned mine, const PlaneRect *p) {
   char mid[64];
   pthread_mutex_lock(&mu);
@@ -364,12 +371,17 @@ static void bind_plane(unsigned mine, const PlaneRect *p) {
   acb_wait(mine, 300);
   if (!ALIVE())
     return;
+  int cropped = 0;
   if (p->crop) {
     SDL_Rect d = to_plane(p->dx, p->dy, p->dw, p->dh);
-    fprintf(stderr, "[video] bind crop=%d\n",
-            acbCustomWindow(acb, p->sx, p->sy, p->sw, p->sh, d.x, d.y, d.w, d.h,
-                            p->dx == 0 && p->dy == 0 && p->dw == 1920 && p->dh == 1080, &task));
-  } else {
+    int r = acbCustomWindow(acb, p->sx, p->sy, p->sw, p->sh, d.x, d.y, d.w, d.h,
+                            p->dx == 0 && p->dy == 0 && p->dw == 1920 && p->dh == 1080, &task);
+    fprintf(stderr, "[video] bind crop=%d\n", r);
+    cropped = r;
+    if (!r)
+      crop_refused(mine);
+  }
+  if (!cropped) {
     SDL_Rect d = to_plane(p->wx, p->wy, p->ww, p->wh);
     fprintf(stderr, "[video] bind window=%d\n",
             acbWindow(acb, d.x, d.y, d.w, d.h, p->wx == 0 && p->wy == 0 && p->ww == 1920 && p->wh == 1080, &task));
@@ -389,10 +401,7 @@ static void acb_apply_window(unsigned sess, const PlaneRect *p) {
             d.h, r);
     if (r)
       return;
-    pthread_mutex_lock(&mu);
-    if (session == sess)
-      noCrop = 1;
-    pthread_mutex_unlock(&mu);
+    crop_refused(sess);
   }
   SDL_Rect d = to_plane(p->wx, p->wy, p->ww, p->wh);
   int r = acbWindow(acb, d.x, d.y, d.w, d.h, p->wx == 0 && p->wy == 0 && p->ww == 1920 && p->wh == 1080, &task);
@@ -462,8 +471,8 @@ static void *acb_worker(void *u) {
   return NULL;
 }
 /* 1: queued (the job is the queue's now), 0: not, and the caller still owns it. A state not yet sent covers a new one
-   (it reads the flag when it runs); a window not yet sent takes the new rectangle, and so does a bind not yet started
- */
+   (it reads the flag when it runs); a window not yet sent takes the new rectangle, and so does a bind not yet started,
+   which also covers a new bind of its session */
 static int acb_enqueue(AcbJob *j) {
   pthread_mutex_lock(&acbQMu);
   if (!acbStarted) {
@@ -476,11 +485,15 @@ static int acb_enqueue(AcbJob *j) {
     acbStarted = 1;
   }
   int merged = 0;
-  for (AcbJob *q = acbHead; q && (j->kind == ACB_STATE || j->kind == ACB_WINDOW); q = q->next) {
+  for (AcbJob *q = acbHead; q && (j->kind == ACB_STATE || j->kind == ACB_WINDOW || j->kind == ACB_BIND); q = q->next) {
     if (q->sess != j->sess)
       continue;
     if (j->kind == ACB_STATE && q->kind == ACB_STATE)
       merged = 1;
+    if (j->kind == ACB_BIND && q->kind == ACB_BIND) {
+      q->plane = j->plane;
+      merged = 1;
+    }
     if (j->kind == ACB_WINDOW && (q->kind == ACB_WINDOW || q->kind == ACB_BIND)) {
       q->plane = j->plane;
       merged |= q->kind == ACB_WINDOW;
@@ -1365,7 +1378,7 @@ void video_set_surface(int w, int h) {
     fprintf(stderr, "[video] plane rectangles in a %dx%d surface\n", w, h);
   }
 }
-void video_set_window(float x, float y, float w, float h) {
+static int clamp_to_screen(float x, float y, float w, float h, int *ox, int *oy, int *ow, int *oh) {
   int ix = (int)x, iy = (int)y, iw = (int)w, ih = (int)h;
   if (ix < 0) {
     iw += ix;
@@ -1379,7 +1392,15 @@ void video_set_window(float x, float y, float w, float h) {
     iw = 1920 - ix;
   if (iy + ih > 1080)
     ih = 1080 - iy; /* inside the screen, always */
-  if (iw < 1 || ih < 1)
+  *ox = ix;
+  *oy = iy;
+  *ow = iw;
+  *oh = ih;
+  return iw >= 1 && ih >= 1;
+}
+void video_set_window(float x, float y, float w, float h) {
+  int ix, iy, iw, ih;
+  if (!clamp_to_screen(x, y, w, h, &ix, &iy, &iw, &ih))
     return;
   if (ix == winX && iy == winY && iw == winW && ih == winH && cropSX < 0)
     return;
@@ -1397,25 +1418,18 @@ void video_set_window(float x, float y, float w, float h) {
 int video_partial_plane(void) {
   return expWin[0] != 0;
 } /* the ACB path: whole screen only */
+void video_crop_fallback(float x, float y, float w, float h) {
+  fbOn = clamp_to_screen(x, y, w, h, &fbX, &fbY, &fbW, &fbH);
+}
 int video_set_crop(int sx, int sy, int sw, int sh, float dx, float dy, float dw, float dh) {
+  int useFb = fbOn;
+  fbOn = 0;
   if (noCrop || (!acbCustomWindow && !sdlExpCrop)) {
     video_set_window(dx, dy, dw, dh);
     return 0;
   }
-  int ix = (int)dx, iy = (int)dy, iw = (int)dw, ih = (int)dh;
-  if (ix < 0) {
-    iw += ix;
-    ix = 0;
-  }
-  if (iy < 0) {
-    ih += iy;
-    iy = 0;
-  }
-  if (ix + iw > 1920)
-    iw = 1920 - ix;
-  if (iy + ih > 1080)
-    ih = 1080 - iy;
-  if (sw < 2 || sh < 2 || iw < 1 || ih < 1)
+  int ix, iy, iw, ih;
+  if (!clamp_to_screen(dx, dy, dw, dh, &ix, &iy, &iw, &ih) || sw < 2 || sh < 2)
     return 0;
   if (sx == cropSX && sy == cropSY && sw == cropSW && sh == cropSH && ix == cropDX && iy == cropDY && iw == cropDW &&
       ih == cropDH)
@@ -1428,10 +1442,10 @@ int video_set_crop(int sx, int sy, int sw, int sh, float dx, float dy, float dw,
   cropDY = iy;
   cropDW = iw;
   cropDH = ih;
-  winX = ix;
-  winY = iy;
-  winW = iw;
-  winH = ih;
+  winX = useFb ? fbX : ix;
+  winY = useFb ? fbY : iy;
+  winW = useFb ? fbW : iw;
+  winH = useFb ? fbH : ih;
   pthread_mutex_lock(&mu);
   int have = S.mediaId[0] != 0;
   pthread_mutex_unlock(&mu);
