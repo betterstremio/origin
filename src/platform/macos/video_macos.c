@@ -445,6 +445,9 @@ int video_load_at(const char *u, double sec) {
   start_load(u, sec);
   return 1;
 }
+int video_start_dropped(void) {
+  return 0;
+}
 double video_reported_time(void) {
   return S.reported;
 }

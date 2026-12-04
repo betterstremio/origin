@@ -15,6 +15,8 @@ void video_buffer_ahead(int secs);
 int video_load_at(const char *url,
                   double sec); /* the same, asking to begin at sec; 0: this platform cannot ask (it begins at 0) */
 double video_reported_time(void); /* the position the player last reported for this load, -1 before its first report */
+int video_start_dropped(
+    void); /* 1 when the platform gave up the place this load was asked to begin at and began at 0 */
 /* a stream that can't seek by itself (one continuous local conversion): each seek loads "<base>?t=<seconds>" again,
    times count from that moment, the length is durSec */
 void video_load_timed(const char *base, double durSec);
@@ -60,6 +62,19 @@ void video_set_window(float x, float y, float w, float h);
    whole screen is safe: webOS 3/4 read a partial rectangle in the TV's own display space (1280x720 on a 2018 set,
    whatever the app's surface), one outside it shows sound over a black screen */
 int video_partial_plane(void);
+/* webOS 3/4: the TV answers a crop later, from another thread, and may refuse it. Where the picture goes then (the one
+   whole-picture rectangle the caller would use if video_set_crop returned 0), told just before video_set_crop; without
+   it the picture goes to the crop's box */
+#if SB_WEBOS
+void video_crop_fallback(float x, float y, float w, float h);
+#else
+static inline void video_crop_fallback(float x, float y, float w, float h) {
+  (void)x;
+  (void)y;
+  (void)w;
+  (void)h;
+}
+#endif
 int video_set_crop(int sx, int sy, int sw, int sh, float dx, float dy, float dw, float dh);
 void video_set_surface(int w, int h); /* the drawable's size: the plane's rectangle is read in its pixels */
 int video_audio_unsupported(void); /* 1 when the TV plays the picture but not this audio track */

@@ -146,6 +146,7 @@ typedef struct Req {
   int size;
   double total; /* net_size: only the headers are read (2: net_resolve, the final address kept) */
   int bg; /* the previews' lane */
+  size_t maxBody; /* 0: no limit; a longer answer fails the transfer */
   char *eff;
   int file; /* net_file: url is a local path */
   struct curl_slist *res; /* CURLOPT_RESOLVE for this transfer (fix_apply), freed with it */
@@ -192,6 +193,8 @@ static size_t on_data(char *p, size_t s, size_t n, void *ud) {
   if (r->id && is_cancelled(r))
     return 0;
   if (add > SIZE_MAX - r->len - 1)
+    return 0;
+  if (r->maxBody && (r->len > r->maxBody || add > r->maxBody - r->len))
     return 0;
   size_t need = r->len + add + 1;
   if (need > r->cap) {
@@ -1204,11 +1207,14 @@ static void push_req(Req *r) { /* under mu */
   }
 }
 static int bgNext; /* the next request goes to the previews' lane */
+static size_t maxNext; /* the next request's answer limit */
 static unsigned enqueue_x(const char *url, const char *hdr, const char *post, const char *ctype, long timeoutMs,
                           int size, NetCb cb, void *ud) {
   Req *r = calloc(1, sizeof *r);
   r->bg = bgNext;
   bgNext = 0;
+  r->maxBody = maxNext;
+  maxNext = 0;
   r->url = strdup(url);
   r->hdr = hdr ? strdup(hdr) : NULL;
   r->post = post ? strdup(post) : NULL;
@@ -1253,6 +1259,11 @@ unsigned net_resolve(const char *url, NetCb cb, void *ud) {
 }
 unsigned net_get_bg(const char *url, int timeoutMs, NetCb cb, void *ud) {
   bgNext = 1;
+  return enqueue_x(url, NULL, NULL, NULL, timeoutMs, 0, cb, ud);
+}
+unsigned net_get_bg_max(const char *url, int timeoutMs, size_t maxBody, NetCb cb, void *ud) {
+  bgNext = 1;
+  maxNext = maxBody;
   return enqueue_x(url, NULL, NULL, NULL, timeoutMs, 0, cb, ud);
 }
 unsigned net_post_bg(const char *url, const char *body, const char *contentType, const char *headers, int timeoutMs,
