@@ -2078,13 +2078,15 @@ static int native_shows_dv(void) {
 static int dv7_wanted(void) {
   if (P.isTrailer || P.isHls || strncmp(P.url, "http", 4) || !hls_conv_available())
     return 0;
-  if (!strcmp(store_get("dv7Convert", "true"), "false") || best_learned("hlsHevcOk") == 0)
+  if (best_learned("hlsHevcOk") == 0)
     return 0;
   const TvCaps *c = best_caps();
   if (!c || !c->dv)
     return 0;
   int el = 0, p = mkv_dovi(mkv, &el);
   if (p != 7 && !(p == 5 && !el))
+    return 0;
+  if (p == 7 && !strcmp(store_get("dv7Convert", "true"), "false"))
     return 0;
   if (p == 5) {
     /* (a profile 5 picture that already shows as Dolby Vision stays as it is; when the TV doesn't say, only
@@ -2109,9 +2111,10 @@ static int dv7_convert(const AudioTracks *a, int ord, const char *why) {
 static int dv7_defer_wanted(void) {
   if (P.isTrailer || P.isHls || strncmp(P.url, "http", 4) || !hls_conv_available())
     return 0;
-  /* (the profile isn't known yet: a lesson still open is reason enough to wait) */
-  if (!strcmp(store_get("dv7Convert", "true"), "false") || best_learned("hlsHevcOk") == 0 ||
-      (best_learned("dv81Hls") == 0 && best_learned("dv5Hls") == 0))
+  /* (the profile isn't known yet: waiting pays when either profile could start converted) */
+  int p7 = strcmp(store_get("dv7Convert", "true"), "false") && best_learned("dv81Hls") != 0;
+  int p5 = !strcmp(store_get("dv5Convert", "false"), "true") && best_learned("dv5Hls") != 0;
+  if (best_learned("hlsHevcOk") == 0 || (!p7 && !p5))
     return 0;
   const TvCaps *c = best_caps();
   if (!c || !c->dv)
@@ -2120,7 +2123,7 @@ static int dv7_defer_wanted(void) {
   snprintf(l, sizeof l, "%s %s", P.sname, P.st.filename);
   for (char *q = l; *q; q++)
     *q = (char)tolower((unsigned char)*q);
-  if (best_learned("dv81Hls") == 0 && (has_word(l, "p7") || has_word(l, "dvp7")))
+  if (!p7 && (has_word(l, "p7") || has_word(l, "dvp7")))
     return 0;
   int dv = has_word(l, "dv") || has_word(l, "dovi") || strstr(l, "dolby vision") || has_word(l, "dolbyvision");
   return dv && (strstr(l, "remux") || strstr(l, "bluray") || strstr(l, "blu-ray") || has_word(l, "bdmv") ||
