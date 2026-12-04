@@ -1661,14 +1661,25 @@ static int wrap_lines(const char *utf8, float maxW, int maxLines, int px, int we
       fitEnd = at + cpLimit;
     if (fitEnd > stop)
       fitEnd = stop;
-    while (fitEnd > at + 1) { /* a word wider than the line is cut where it fits */
-      cps_to_utf8(cps + at, fitEnd - at, tmp, sizeof tmp);
-      if (text_width(tmp, px, weight, tracking) <= maxW)
-        break;
-      fitEnd--;
-    }
     if (fitEnd <= at)
       fitEnd = at + 1;
+    cps_to_utf8(cps + at, fitEnd - at, tmp, sizeof tmp);
+    if (fitEnd > at + 1 && text_width(tmp, px, weight, tracking) > maxW) { /* a word wider than the line is cut */
+      int lo = at + 1, hi = fitEnd;
+      while (hi - lo > 1) {
+        int mid = (lo + hi) / 2;
+        cps_to_utf8(cps + at, mid - at, tmp, sizeof tmp);
+        if (text_width(tmp, px, weight, tracking) <= maxW)
+          lo = mid;
+        else
+          hi = mid;
+      }
+      fitEnd = lo;
+    }
+    while (fitEnd > at + 1 && fitEnd < n && cluster_cont(cps, fitEnd))
+      fitEnd--;
+    while (fitEnd < n && fitEnd - at < cpLimit && cluster_cont(cps, fitEnd))
+      fitEnd++;
     int lineAt = at;
     cps_to_utf8(cps + at, fitEnd - at, lines[nl], 1024);
     nl++;
@@ -1748,17 +1759,19 @@ int text_wrap_count(const char *utf8, float maxW, int maxLines, int px, int weig
     return 0;
   return wrap_cached(utf8, maxW, maxLines > 12 ? 12 : maxLines, px, weight, tracking, lines, &ell);
 }
-#define WRAP_PAGE_WINDOW \
-  16384 /* a page is at most 12 lines of 254 code points: the rest of a long text is not decoded */
 int text_wrap_page(const char *utf8, float maxW, int maxLines, int px, int weight, float tracking, size_t *next) {
-  static char tmp[12][1024], win[WRAP_PAGE_WINDOW + 1];
+  static char tmp[12][1024], win[TEXT_PAGE_WINDOW + 1];
   int e = 0, at = 0;
   if (next)
     *next = 0;
   if (!utf8 || !*utf8)
     return 0;
-  size_t len = strnlen(utf8, WRAP_PAGE_WINDOW);
-  if (len == WRAP_PAGE_WINDOW)
+  size_t skip = 0;
+  while (utf8[skip] == ' ' || utf8[skip] == '\n')
+    skip++;
+  utf8 += skip;
+  size_t len = strnlen(utf8, TEXT_PAGE_WINDOW);
+  if (len == TEXT_PAGE_WINDOW)
     while (len > 0 && ((unsigned char)utf8[len] & 0xC0) == 0x80)
       len--;
   memcpy(win, utf8, len);
@@ -1769,7 +1782,7 @@ int text_wrap_page(const char *utf8, float maxW, int maxLines, int px, int weigh
     while (i < (int)len && k < at)
       if (utf8_decode((const unsigned char *)win, (int)len, &i) >= 0)
         k++;
-    *next = (size_t)i;
+    *next = skip + (size_t)i;
   }
   return nl;
 }

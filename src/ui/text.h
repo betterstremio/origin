@@ -61,8 +61,11 @@ int text_wrapped_ready(const char *utf8, float maxW, int maxLines, int px, int w
 /* how many lines the wrap would take (for layout), without drawing */
 int text_wrap_count(const char *utf8, float maxW, int maxLines, int px, int weight, float tracking);
 
-/* one page of a long text: the lines (at most maxLines, up to 12) the wrap fills from its start, with no ellipsis;
- *next is the byte offset the next page starts at (strlen when this is the last), always on a character's start */
+/* one page of a long text: the lines (at most maxLines, up to 12) the wrap fills from its start (leading spaces and
+ * newlines skipped), with no ellipsis; *next is the byte offset the next page starts at (strlen when this is the last),
+ * always on a character's start. A page's text, from its first character to *next, is at most TEXT_PAGE_WINDOW bytes
+ * long once the leading blanks are left out */
+#define TEXT_PAGE_WINDOW 16384 /* a page is at most 12 lines of 254 code points: the rest is not decoded */
 int text_wrap_page(const char *utf8, float maxW, int maxLines, int px, int weight, float tracking, size_t *next);
 
 void text_stats(double *lineMs, double *widthMs, int *raster, int *shape, int *lookups); /* since the last call */

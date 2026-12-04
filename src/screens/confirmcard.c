@@ -18,8 +18,9 @@ static struct {
   float ch;
   double at, outAt;
   char title[120], body[480], yes[64], no[64];
-  char *full, *page; /* info: the whole text, and the page shown */
-  size_t *start, next; /* where each known page starts in full; where the page after the shown one starts */
+  char *full; /* info: the whole text */
+  char page[TEXT_PAGE_WINDOW + 1]; /* the page shown (kept while the card fades out) */
+  size_t *start; /* where each known page starts in full */
   int pages, cap, at_page, total; /* pages known so far; start's size; the count once the last page has been reached */
   ConfirmCb cb;
   void *ud;
@@ -29,70 +30,63 @@ static SGlass glass;
 #define CH0 380.0f /* the question card's height */
 #define PAD 56.0f
 #define INFO_LINES 12 /* a page: text_draw_wrapped's most */
-static void finish(int yes) {
-  if (!C.open)
-    return;
-  C.open = 0;
-  C.outAt = app_now();
-  ConfirmCb cb = C.cb;
-  C.cb = NULL;
-  if (cb)
-    cb(yes, C.ud);
-}
-static char *page_cut(const char *full, size_t from, size_t *to) {
-  size_t n;
-  text_wrap_page(full + from, CW - 2 * PAD, INFO_LINES, 28, 400, 0, &n);
-  if (n == 0)
-    n = strlen(full + from);
-  char *page = malloc(n + 1);
-  if (!page)
-    return NULL;
-  memcpy(page, full + from, n);
-  page[n] = 0;
-  *to = from + n;
-  return page;
-}
 static void info_free(void) {
   free(C.full);
   C.full = NULL;
   free(C.start);
   C.start = NULL;
-  free(C.page);
-  C.page = NULL;
+}
+static void finish(int yes) {
+  if (!C.open)
+    return;
+  C.open = 0;
+  C.outAt = app_now();
+  info_free();
+  ConfirmCb cb = C.cb;
+  C.cb = NULL;
+  if (cb)
+    cb(yes, C.ud);
+}
+static void page_cut(const char *full, size_t from, char *out, size_t *to) {
+  while (full[from] == ' ' || full[from] == '\n')
+    from++;
+  size_t n;
+  text_wrap_page(full + from, CW - 2 * PAD, INFO_LINES, 28, 400, 0, &n);
+  if (n == 0 || n > TEXT_PAGE_WINDOW) {
+    *to = from + strlen(full + from);
+    out[0] = 0;
+    return;
+  }
+  *to = from + n;
+  while (full[from + n - 1] == ' ' || full[from + n - 1] == '\n')
+    n--;
+  memcpy(out, full + from, n);
+  out[n] = 0;
 }
 static void detach(void) {
   info_free();
   app_overlay = NULL;
 }
-static int page_set(int p) {
-  size_t to;
-  char *page = page_cut(C.full, C.start[p], &to);
-  if (!page)
-    return 0;
-  int more = C.full[to] != 0;
-  if (more && p + 1 == C.pages) {
-    if (C.pages == C.cap) {
-      size_t *grown = realloc(C.start, 2 * C.cap * sizeof *C.start);
-      if (!grown) {
-        free(page);
-        return 0;
-      }
-      C.start = grown;
-      C.cap *= 2;
-    }
-    C.start[C.pages++] = to;
+static void page_set(int p) {
+  if (p + 1 == C.pages && C.pages == C.cap) {
+    size_t *grown = realloc(C.start, 2 * C.cap * sizeof *C.start);
+    if (!grown)
+      return;
+    C.start = grown;
+    C.cap *= 2;
   }
-  free(C.page);
-  C.page = page;
-  C.next = to;
-  C.at_page = p;
-  if (!more)
+  size_t to;
+  page_cut(C.full, C.start[p], C.page, &to);
+  if (C.full[to] != 0) {
+    if (p + 1 == C.pages)
+      C.start[C.pages++] = to;
+  } else
     C.total = p + 1;
-  return 1;
+  C.at_page = p;
 }
 static void page_step(int d) {
   int p = C.at_page + d;
-  if (p >= 0 && p < C.pages && p != C.at_page)
+  if (C.full && p >= 0 && p < C.pages && p != C.at_page)
     page_set(p);
 }
 static int key(int k) {
@@ -120,6 +114,8 @@ static void tick(float dt) {
 static void on_page(int a, int b) {
   (void)a;
   (void)b;
+  if (!C.full)
+    return;
   if (C.at_page + 1 < C.pages)
     page_step(1);
   else
@@ -197,9 +193,8 @@ static void draw(void) {
 Screen confirmCard = { NULL, NULL, key, tick, draw, NULL, NULL, NULL };
 static int info_load(const char *text) {
   char *full = strdup(text);
-  size_t *start = malloc(8 * sizeof *start), to = 0;
-  char *page = full && start ? page_cut(full, 0, &to) : NULL;
-  if (!page) {
+  size_t *start = malloc(8 * sizeof *start), to;
+  if (!full || !start) {
     free(full);
     free(start);
     return 0;
@@ -207,13 +202,12 @@ static int info_load(const char *text) {
   info_free();
   C.full = full;
   C.start = start;
-  C.page = page;
   C.cap = 8;
   C.start[0] = 0;
   C.pages = 1;
   C.at_page = 0;
-  C.next = to;
   C.total = 0;
+  page_cut(full, 0, C.page, &to);
   if (full[to])
     C.start[C.pages++] = to;
   else
