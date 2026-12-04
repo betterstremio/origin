@@ -357,12 +357,7 @@ typedef struct {
 } TintJob;
 static TintJob tintJobs[8];
 static cJSON *tint_mem(void) {
-  cJSON *m = store_node("tintMem2");
-  if (!m) {
-    m = cJSON_CreateObject();
-    store_set_node("tintMem2", m);
-  }
-  return m;
+  return store_branch("tintMem2", 0);
 }
 static int tint_for(const char *id, uint32_t out[4]) {
   cJSON *m = cJSON_GetObjectItem(tint_mem(), id);
@@ -394,6 +389,11 @@ static void tint_settle(TintJob *j) {
     cJSON_AddItemToObject(e, "logo", arr);
   } /* a logo in white or grey says nothing: the artwork then */
   cJSON *m = tint_mem();
+  if (!m) {
+    cJSON_Delete(e);
+    j->id[0] = 0;
+    return;
+  }
   cJSON_DeleteItemFromObject(m, j->id);
   cJSON_AddItemToObject(m, j->id, e);
   while (cJSON_GetArraySize(m) > 200)

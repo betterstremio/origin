@@ -15,6 +15,7 @@ void tabs_warm_tick(void);
 void board_invalidate_all(void); /* another account: Discover too */
 void board_invalidate(void); /* the library changed: Home and Library rebuild when shown */
 void board_cw_stale(void); /* Up next changed: Continue Watching is built again where it shows */
+void board_kinds_stale(void); /* Home's catalogues changed: Shows and Movies rebuild */
 void board_rebuild(void); /* the board on screen reloads its rows in place, focus kept */
 int board_disc_type(void); /* 0 Discover (phones), 1 Shows, 2 Movies, 3 Catalogue, 4 Anime */
 void board_anime_off(void); /* the Anime tab went off: its rows and what its page keeps are let go */

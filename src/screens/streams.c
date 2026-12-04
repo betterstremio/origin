@@ -74,7 +74,7 @@ static struct {
   QT chipsX;
   const Stream *items[MAXITEMS];
   int itemGroup[MAXITEMS], kind[MAXITEMS];
-  int n, idx;
+  int n, idx, rev; /* rev: moves on whenever the rows are taken again, so a hit from an older draw can be told */
   QT listY;
   Nudge nudge;
   FPill pill;
@@ -114,6 +114,9 @@ static struct {
   unsigned langVer;
   int fixOn, fixG, fixOrd; /* the focused row, by addon and order of arrival, while its rows are taken again */
 } S;
+void streams_invalidate_cache(void) {
+  S.key[0] = '\0';
+}
 int streams_open(void) {
   return S.open;
 }
@@ -294,6 +297,7 @@ static void rebuild(void) {
         k = i;
   S.idx = k >= 0 ? k : (S.idx < S.n ? S.idx : (S.n ? S.n - 1 : 0));
   S.laid = 0;
+  S.rev++;
 }
 /* ---- each addon's rows, in the user's audio language first ----
    A group keeps what its addon sent (up to SRC_MAX: past that a stream in a better-fitting language takes the place
@@ -508,6 +512,7 @@ void streams_show(const char *type, const char *id, const char *vid, const char 
   snprintf(S.key, sizeof S.key, "%s", k);
   S.t = app_now();
   S.n = 0;
+  S.rev++;
   S.idx = 0;
   S.nseen = 0;
   S.bestShown = 0;
@@ -693,6 +698,22 @@ static void ep_act(int a, int b) {
   S.zone = 2;
   ep_toggle();
 }
+static int chip_cur(void) {
+  for (int i = 0; i < S.nchips; i++)
+    if (S.chips[i] == S.filter)
+      return i;
+  return 0;
+}
+/* the list shows another source's streams (a tab of the filter row), from its first one */
+static void chip_go(int i) {
+  S.chipIdx = i;
+  S.filter = S.chips[i];
+  S.idx = 0;
+  S.n = 0; /* (no focused row to find again: the new list starts at its first one) */
+  qt_set(&S.listY, 0);
+  S.enterAt = app_now();
+  rebuild();
+}
 static int key(int k) {
   if (S.zone == 2) { /* the Watched pill */
     if (k == K_OK)
@@ -729,19 +750,11 @@ static int key(int k) {
         nudge_start(&S.nudge, k);
         return 1;
       }
-      S.chipIdx++;
-      S.filter = S.chips[S.chipIdx];
-      S.idx = 0;
-      S.enterAt = app_now();
-      rebuild();
+      chip_go(S.chipIdx + 1);
     } else if (k == K_LEFT) {
-      if (S.chipIdx > 0) {
-        S.chipIdx--;
-        S.filter = S.chips[S.chipIdx];
-        S.idx = 0;
-        S.enterAt = app_now();
-        rebuild();
-      } else
+      if (S.chipIdx > 0)
+        chip_go(S.chipIdx - 1);
+      else
         streams_close(0);
     } else if (k == K_DOWN || k == K_OK) {
       if (S.n)
@@ -773,9 +786,12 @@ static int key(int k) {
       sound_focus();
     } else
       nudge_start(&S.nudge, k);
-  } else if (k == K_RIGHT)
-    nudge_start(&S.nudge, k);
-  else if (k == K_OK) {
+  } else if (k == K_RIGHT) {
+    if (chip_cur() < S.nchips - 1)
+      chip_go(chip_cur() + 1); /* the next source, without going up to the tabs (#36) */
+    else
+      nudge_start(&S.nudge, k);
+  } else if (k == K_OK) {
     if (S.idx < S.n && S.kind[S.idx] != R_PLAIN) {
       S.holding = 1;
       S.swelled = 0;
@@ -783,7 +799,9 @@ static int key(int k) {
     } /* a tap plays it, held: its details */
     else if (S.idx < S.n)
       play(S.idx);
-  } else if (k == K_LEFT || k == K_BACK)
+  } else if (k == K_LEFT && chip_cur() > 0)
+    chip_go(chip_cur() - 1); /* the previous source; on "All", Left still closes the list */
+  else if (k == K_LEFT || k == K_BACK)
     streams_close(0);
   return 1;
 }
@@ -944,14 +962,16 @@ static void chip_act(int i, int b) {
   }
 }
 static void item_focus(int i, int b) {
-  (void)b;
+  if (b != S.rev || i >= S.n)
+    return;
   if (S.zone != 0 || S.idx != i) {
     S.zone = 0;
     S.idx = i;
   }
 }
 static void item_act(int i, int b) {
-  (void)b;
+  if (b != S.rev || i >= S.n)
+    return;
   S.zone = 0;
   S.idx = i;
   play(i);
@@ -995,9 +1015,14 @@ static void draw_chip_row(float x0, float y, int rtl) {
     xs[i] = x;
     x += ws[i] + 6;
   }
+  int cu = -1;
+  for (int i = 0; i < S.nchips; i++)
+    if (S.chips[i] == S.filter)
+      cu = i;
+  int at = S.zone == 1 ? S.chipIdx : cu;
   float want = 0;
-  if (S.zone == 1 && S.chipIdx < S.nchips) {
-    float e = xs[S.chipIdx] + ws[S.chipIdx];
+  if (at >= 0 && at < S.nchips) {
+    float e = xs[at] + ws[at];
     if (e > LW - 20)
       want = e - LW + 20;
   }
@@ -1008,10 +1033,6 @@ static void draw_chip_row(float x0, float y, int rtl) {
     fpill_to(&S.chipPill, xs[S.chipIdx], 0, ws[S.chipIdx], 56, GLIDE_DUR);
   else
     fpill_hide(&S.chipPill);
-  int cu = -1;
-  for (int i = 0; i < S.nchips; i++)
-    if (S.chips[i] == S.filter)
-      cu = i;
   if (cu >= 0) {
     float ux = xs[cu] + 20, uw = ws[cu] - 40;
     if (!S.ulOn) {
@@ -1256,7 +1277,7 @@ a name line and two lines of words in the waiting look), fading down the list */
       text_draw(S.groups[g].name, rtl ? lx - 22 : lx + 22, S.headY[i] + 26, 24, 600, WHITE_A(184), 0, LW - 44, al);
     int f = S.zone == 0 && i == S.idx;
     float nx = f ? nudge_x(&S.nudge) : 0, ny = f ? nudge_y(&S.nudge) : 0;
-    hit_add(x0, iy, LW, ih, item_focus, item_act, i, 0);
+    hit_add(x0, iy, LW, ih, item_focus, item_act, i, S.rev);
     const char *nm = S.nm[i];
     const char *ds = row_desc(i);
     const char *cache = stream_cache_icon(S.items[i]);

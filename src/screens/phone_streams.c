@@ -199,7 +199,8 @@ static void on_done(int total, void *ud) {
     rebuild();
   }
 }
-static void on_ans(int pending, int count, void *ud) {
+static void on_ans(int pending, int count, int idx, void *ud) {
+  (void)idx;
   if ((unsigned)(uintptr_t)ud == S.tok) {
     S.pending = pending;
     S.asked = count;

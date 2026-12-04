@@ -132,15 +132,30 @@ void store_set(const char *k, const char *val) {
 cJSON *store_node(const char *k) {
   return find(k);
 }
-void store_set_node(const char *k, cJSON *n) {
+int store_set_node(const char *k, cJSON *n) {
   if (n && find(k) == n) {
     touch();
-    return;
+    return 1;
   } /* the store's own node, changed in place */
-  cJSON_DeleteItemFromObjectCaseSensitive(root, k);
-  if (n)
-    cJSON_AddItemToObject(root, k, n);
+  if (!n) {
+    cJSON_DeleteItemFromObjectCaseSensitive(root, k);
+    touch();
+    return 1;
+  }
+  cJSON *old = find(k);
+  if (!(old ? cJSON_ReplaceItemInObjectCaseSensitive(root, k, n) : cJSON_AddItemToObject(root, k, n))) {
+    cJSON_Delete(n);
+    return 0;
+  } /* (what was kept stays when there is no memory for the new one) */
   touch();
+  return 1;
+}
+cJSON *store_branch(const char *k, int array) {
+  cJSON *n = find(k);
+  if (array ? cJSON_IsArray(n) : cJSON_IsObject(n))
+    return n;
+  n = array ? cJSON_CreateArray() : cJSON_CreateObject();
+  return n && store_set_node(k, n) ? n : NULL;
 }
 void store_remove(const char *k) {
   if (find(k)) {

@@ -154,6 +154,36 @@ void plat_post_window(SDL_Window *w) {
                                       "{\"subscribe\":true}", on_foreground, NULL) != 0;
   fprintf(stderr, "[life] SAM foreground subscription: %s\n", foregroundSub ? "on" : "unavailable");
 }
+/* The surface's own size, through libEGL opened by name (the link has only SDL2 and GLESv2; SDL has libEGL loaded
+   already). The constants are EGL's: EGL_DRAW, EGL_HEIGHT, EGL_WIDTH. */
+int plat_egl_surface_size(int *pw, int *ph) {
+  static void *(*curDisplay)(void);
+  static void *(*curSurface)(int);
+  static unsigned (*query)(void *, void *, int, int *);
+  static int asked;
+  if (!asked) {
+    asked = 1;
+    static const char *names[] = { "libEGL.so.1", "libEGL.so", NULL };
+    void *h = NULL;
+    for (int i = 0; names[i] && !h; i++)
+      h = dlopen(names[i], RTLD_LAZY);
+    if (h) {
+      *(void **)(&curDisplay) = dlsym(h, "eglGetCurrentDisplay");
+      *(void **)(&curSurface) = dlsym(h, "eglGetCurrentSurface");
+      *(void **)(&query) = dlsym(h, "eglQuerySurface");
+    }
+    fprintf(stderr, "[win] EGL surface query: %s\n", curDisplay && curSurface && query ? "available" : "unavailable");
+  }
+  if (!curDisplay || !curSurface || !query)
+    return 0;
+  void *dpy = curDisplay(), *surf = curSurface(0x3059);
+  int w = 0, h = 0;
+  if (!dpy || !surf || !query(dpy, surf, 0x3057, &w) || !query(dpy, surf, 0x3056, &h) || w <= 0 || h <= 0)
+    return 0;
+  *pw = w;
+  *ph = h;
+  return 1;
+}
 void plat_cursor_visible(int on) {
   static SDL_bool (*fn)(SDL_bool);
   static int asked;
@@ -271,6 +301,10 @@ void plat_thread_background(int nice) {
   setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), nice);
 } /* per thread on Linux */
 int plat_mem_total_mb(void) {
+  static int cached; /* the RAM total does not change: read once it reads (a failed read is tried again next time) */
+  int mb = __atomic_load_n(&cached, __ATOMIC_RELAXED);
+  if (mb > 0)
+    return mb;
   FILE *f = fopen("/proc/meminfo", "r");
   if (!f)
     return 0;
@@ -280,7 +314,10 @@ int plat_mem_total_mb(void) {
     if (sscanf(line, "MemTotal: %ld kB", &kb) == 1)
       break;
   fclose(f);
-  return (int)(kb / 1024);
+  mb = (int)(kb / 1024);
+  if (mb > 0)
+    __atomic_store_n(&cached, mb, __ATOMIC_RELAXED);
+  return mb;
 }
 /* the TV sends the app to the back for another app, the home launcher or the screen saver, and a relaunch
    (its icon picked while it runs) brings the same process back: the window loses and regains its focus,

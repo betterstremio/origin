@@ -41,6 +41,7 @@ typedef struct {
 typedef struct {
   Item it;
   int openStreams;
+  int reopenStreams;
 } DetailParams;
 
 extern Scr SCR;
