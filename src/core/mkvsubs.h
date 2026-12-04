@@ -37,6 +37,9 @@ MkvSession *mkv_open(const char *url, double startPos, int p2p);
 void mkv_close(MkvSession *s); /* the thread stops and frees itself */
 int mkv_state(MkvSession *s);
 const char *mkv_error(MkvSession *s);
+/* 1 once the file's first read has answered: *size the file's size from it (-1 unknown) and *status its HTTP status (0
+   no answer): the player takes the size label and the reason for a failure from it, with no request of its own */
+int mkv_first_read(MkvSession *s, long long *size, int *status);
 int mkv_listed(MkvSession *s); /* 1 once the file's tracks are read (they can be listed and chosen) */
 int mkv_tracks(MkvSession *s, MkvTrack *out, int max);
 int mkv_audio_tracks(MkvSession *s, MkvAudio *out,

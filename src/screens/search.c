@@ -820,6 +820,10 @@ static int key(int k) {
         S.ri -= C;
       else if (S.nsug)
         S.zone = 1;
+      else {
+        topnav_focus();
+        return 1;
+      }
     } else if (k == K_DOWN) {
       if (S.ri + C < S.items.n)
         S.ri += C;
@@ -1027,30 +1031,24 @@ static void draw(void) {
   /* the right side: hint, suggestions, the grid */
   float rx = rtl ? SB_W - RIGHT_X : RIGHT_X, ry = TOP_Y;
   int al = rtl ? ALIGN_RIGHT : ALIGN_LEFT;
-  if (S.q[0] && !S.items.n && !S.final) { /* the loading line */
-    float lx = rtl ? rx - 220 : rx, ly = ry + 14;
-    gfx_rrect(lx, ly, 220, 3, 2, WHITE_A(31));
-    gfx_clip_push(lx, ly, 220, 3);
-    float ph = fmodf((float)app_now() / 1.1f, 1), p = ease_apply(EASE_IN_OUT, ph),
-          sx = lx + 220 * 0.4f * (-1 + 3.5f * p);
-    gfx_rrect_h(sx, ly, 44, 3, 2, col_alpha(ACC2, 0), ACC2);
-    gfx_rrect_h(sx + 44, ly, 44, 3, 2, ACC2, col_alpha(ACC2, 0));
-    gfx_clip_pop();
-  } else if (S.drawn) {
+  int busy = search_busy(); /* (typing's pause before the search, or answers still out) */
+  if (S.drawn || busy) {
     static char h[160], hq[48];
     static int hn = -1;
-    static unsigned hLg; /* the hint line: made when the query, the results or the language change */
-    int hs = S.items.n ? 1 : S.allFailed ? 2 : 0;
+    static unsigned hLg; /* the hint line: made when the query, the results, the busy state or the language change */
+    int hs = !S.q[0] ? 0 : S.items.n ? 1 : busy ? 3 : S.allFailed ? 2 : 4;
     if (hLg != i18n_gen() || hn != hs || strcmp(hq, S.q)) {
       hLg = i18n_gen();
       hn = hs;
       snprintf(hq, sizeof hq, "%s", S.q);
-      if (!S.q[0])
+      if (hs == 0)
         snprintf(h, sizeof h, "%s", T("Type to search films and series"));
+      else if (hs == 3)
+        snprintf(h, sizeof h, "%s", T("Searching…"));
       else if (hs == 2)
         snprintf(h, sizeof h, "%s", T("Search is unavailable right now. Try again in a moment"));
       else
-        snprintf(h, sizeof h, "%s", T1(S.items.n ? "Results for “{q}”" : "No results for “{q}”", "q", S.q));
+        snprintf(h, sizeof h, "%s", T1(hs == 1 ? "Results for “{q}”" : "No results for “{q}”", "q", S.q));
     }
     text_draw(h, rx, ry, 24, 600, WHITE_A(191), 0, GRID_W, al);
   }
