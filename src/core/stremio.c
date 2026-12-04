@@ -351,11 +351,12 @@ static void ref_def(const CatRef *r, CatalogDef *d) {
   def_set(d, title, ctype, path, ex, addon_cat_extra(r->cat, "skip", NULL, NULL, NULL), key);
 }
 #define HOME_ROWS 8
-/* home: Home's list (a Nuvio account's own settings applied: only the best HOME_ROWS are kept while the catalogues are
-   walked, however many there are); else every catalogue, in addon order. eligible: how many catalogues there were
-   before the settings left some out. skipHome: leave out the ones Home shows */
+#define HOME_MAX 64
+/* home: Home's list (a Nuvio account's own settings applied: only the best max, at most HOME_MAX, are kept while the
+   catalogues are walked, however many there are); else every catalogue, in addon order. eligible: how many catalogues
+   there were before the settings left some out. skipHome: leave out the ones Home shows */
 static int board_defs(CatalogDef *out, int max, int skipHome, int home, int *eligible) {
-  CatRef best[HOME_ROWS];
+  CatRef best[HOME_MAX];
   CatalogDef onHome[HOME_ROWS];
   int nHome = skipHome && !home ? board_defs(onHome, HOME_ROWS, 0, 1, NULL) : 0;
   const cJSON *items = home ? nv_home_items() : NULL;
@@ -366,8 +367,8 @@ static int board_defs(CatalogDef *out, int max, int skipHome, int home, int *eli
     *eligible = 0;
   if (!a)
     return 0;
-  if (max > HOME_ROWS && home)
-    max = HOME_ROWS;
+  if (max > HOME_MAX && home)
+    max = HOME_MAX;
   int ai = 0;
   cJSON_ArrayForEach(ad, a) {
     if (!sb_addon_on(ad) || addon_pinned(ad)) {
@@ -457,8 +458,8 @@ int sb_pinned_defs(CatalogDef *out, int max) {
   }
   return n;
 }
-int sb_home_defs(CatalogDef *out, int max) {
-  int eligible, n = board_defs(out, max < HOME_ROWS ? max : HOME_ROWS, 0, 1, &eligible);
+static int home_defs(CatalogDef *out, int max, int limit) {
+  int eligible, n = board_defs(out, max < limit ? max : limit, 0, 1, &eligible);
   if (!n && !eligible) {
     const char *defs[4][4] = { { "Popular · Movies", "movie", CINEMETA "/catalog/movie/top", "cin_m_top" },
                                { "Popular · Series", "series", CINEMETA "/catalog/series/top", "cin_s_top" },
@@ -468,6 +469,13 @@ int sb_home_defs(CatalogDef *out, int max) {
       def_set(&out[n++], defs[i][0], defs[i][1], defs[i][2], NULL, 1, defs[i][3]);
   }
   return n;
+}
+int sb_home_defs(CatalogDef *out, int max) {
+  return home_defs(out, max, HOME_ROWS);
+}
+/* every catalogue Home can show, for a screen that asks its rows only as the focus nears them */
+int sb_home_defs_all(CatalogDef *out, int max) {
+  return home_defs(out, max, max);
 }
 /* Discover: Cinemeta's trending and top rated, its genres (the ones its manifest offers), then the installed catalogs
    Home has no room for */

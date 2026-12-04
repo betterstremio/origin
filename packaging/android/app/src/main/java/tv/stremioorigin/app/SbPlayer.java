@@ -20,6 +20,7 @@ import androidx.media3.common.MediaItem;
 import androidx.media3.common.MimeTypes;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
+import androidx.media3.common.Timeline;
 import androidx.media3.common.TrackGroup;
 import androidx.media3.common.TrackSelectionOverride;
 import androidx.media3.common.TrackSelectionParameters;
@@ -56,11 +57,14 @@ public final class SbPlayer {
     static ViewGroup box;
 
     // the snapshot (guarded by SbPlayer.class)
-    static final double[] snap = new double[12];
+    static final double[] snap = new double[14];
     static int flags;                 // 1 tracks changed, 2 error changed, 4 HDR changed
     static String err = "", hdr = "", audioList = "", textList = "";
     // on the main thread
     static boolean everReady, firstFrame, seeking, hasError, audioOff;   // audioOff: the sound was switched off because it can't be played here
+    static int loadId;                // the C side's number for the load now (the snapshot carries it)
+    static boolean startRejected;     // this load's start place was dropped (past the end, or the end came before the length): it began at 0
+    static long startMs;              // where the last load was asked to begin (0: at the start); checked against the length once known
     static boolean seekRetried;       // the seek in flight already had its one second try after a network error
     static int vw, vh; static float fps;
     static float[] win = { 0, 0, 1, 1 }; static float[] crop;    // crop: src x,y,w,h (of the frame), dst x,y,w,h (of the box)
@@ -140,8 +144,12 @@ public final class SbPlayer {
         ExoPlayer p = b.build();
         p.setVideoSurfaceView(surface);
         p.addListener(new Player.Listener() {
-            @Override public void onPlaybackStateChanged(int s) { if (s == Player.STATE_READY) { everReady = true; seeking = false; }
-                if (player != null) xlog("state " + stateName(s) + " pos=" + sec(player.getCurrentPosition())); refresh(); }
+            @Override public void onPlaybackStateChanged(int s) {
+                if (s == Player.STATE_READY || s == Player.STATE_ENDED) checkStart();
+                if (s == Player.STATE_READY) { everReady = true; seeking = false; }
+                if (player != null) xlog("state " + stateName(s) + " pos=" + sec(player.getCurrentPosition()));
+                refresh(); }
+            @Override public void onTimelineChanged(@NonNull Timeline t, int reason) { checkStart(); }
             @Override public void onPositionDiscontinuity(@NonNull Player.PositionInfo o, @NonNull Player.PositionInfo n, int reason) {
                 if (reason == Player.DISCONTINUITY_REASON_SEEK || reason == Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT)
                     xlog((reason == Player.DISCONTINUITY_REASON_SEEK ? "seek position discontinuity" : "seek adjustment discontinuity") + ": " + sec(o.positionMs) + " -> " + sec(n.positionMs)); }
@@ -199,8 +207,9 @@ public final class SbPlayer {
     }
 
     // ---- commands from C ----
-    public static void load(String url, double startSec) {
+    public static void load(String url, double startSec, int id) {
         ui.post(() -> {
+            loadId = id; startRejected = false;
             String lu0 = url.toLowerCase();
             boolean preview = lu0.contains("imdb-video.") || lu0.contains("media-imdb.com");
             endSeek();
@@ -216,7 +225,10 @@ public final class SbPlayer {
             else if (lu.contains(".mpd")) mb.setMimeType(MimeTypes.APPLICATION_MPD);
             player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon().clearOverrides()
                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false).build());
-            player.setMediaItem(mb.build(), startSec > 0 ? (long) (startSec * 1000) : C.TIME_UNSET);
+            // the place the film is resumed at goes in with the media item: the first request already asks for it (progressive: a
+            // range, HLS / DASH: the segment there), so the picture comes up at the place and nothing is seeked afterwards
+            startMs = startSec > 0 && startSec <= 7 * 86400.0 ? (long) (startSec * 1000) : 0;
+            player.setMediaItem(mb.build(), startMs > 0 ? startMs : C.TIME_UNSET);
             // a fade left from the last video (a preview's sound coming up or going, frozen while the app was away) must
             // not carry on over this one: it held a film silent for seconds
             if (volAnim != null) { volAnim.cancel(); volAnim = null; }
@@ -231,7 +243,8 @@ public final class SbPlayer {
     public static void setRate(final float r) { rate = r; ui.post(() -> { if (player != null) player.setPlaybackParameters(new androidx.media3.common.PlaybackParameters(r)); }); }
     public static void play() { ui.post(() -> { if (player != null) player.play(); }); }
     public static void pause() { ui.post(() -> { if (player != null) player.pause(); }); }
-    public static void seek(double sec) { ui.post(() -> { if (player != null) {
+    public static void seek(double sec, boolean userInitiated) { ui.post(() -> { if (player != null) {
+        if (userInitiated) startMs = 0;
         endSeek();
         int seq = ++seekSeq; seekTargetMs = (long) (sec * 1000); seekAt = android.os.SystemClock.uptimeMillis(); watching = true;
         xlog("seek#" + seq + " to " + sec(seekTargetMs) + " from " + where(player));
@@ -257,6 +270,16 @@ public final class SbPlayer {
     public static String error() { synchronized (SbPlayer.class) { return err; } }
     public static String hdr() { synchronized (SbPlayer.class) { return hdr; } }
     public static int poll(double[] out) { synchronized (SbPlayer.class) { System.arraycopy(snap, 0, out, 0, snap.length); int f = flags; flags = 0; return f; } }
+
+    // a start place past the end of what was loaded (another file's saved place) is no place in this one: the start.
+    // Pending until the length is known (it can come after the first ready); decided at the latest when the end is reached
+    static void checkStart() {
+        if (startMs <= 0 || player == null) return;
+        long d = player.getDuration();
+        if (d == C.TIME_UNSET && player.getPlaybackState() != Player.STATE_ENDED) return;
+        long at = startMs; startMs = 0;
+        if (d == C.TIME_UNSET || at >= d) { Log.w(TAG, "player: start place " + at + " ms is past the end: from the start"); startRejected = true; player.seekTo(0); }
+    }
 
     static void select(int type, List<int[]> map, int idx) {
         if (player == null || idx < 0 || idx >= map.size()) return;
@@ -289,7 +312,7 @@ public final class SbPlayer {
         }
         synchronized (SbPlayer.class) {
             snap[0] = st; snap[1] = t; snap[2] = dur; snap[3] = buf; snap[4] = vw; snap[5] = vh; snap[6] = fps;
-            snap[7] = firstFrame ? 1 : 0; snap[8] = media ? 1 : 0; snap[9] = seeking ? 1 : 0; snap[10] = audioBad; snap[11] = audioCur;
+            snap[7] = firstFrame ? 1 : 0; snap[8] = media ? 1 : 0; snap[9] = seeking ? 1 : 0; snap[10] = audioBad; snap[11] = audioCur; snap[12] = loadId; snap[13] = startRejected ? 1 : 0;
         }
     }
     static String codec(String mime) {
