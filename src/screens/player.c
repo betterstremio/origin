@@ -851,11 +851,22 @@ static int short_clip(void) {
     return 0; /* channels, trailers and the like can be that short */
   return debrid_link() && meta_runtime_min() >= SHORT_CLIP_MIN_RUNTIME_MIN;
 }
+static int short_clip_undecided(void) {
+  double d = dur();
+  if (!(d > 0 && d < SHORT_CLIP_SEC) || P.isTrailer || P.meta)
+    return 0;
+  if (strcmp(P.type, "movie") && strcmp(P.type, "series"))
+    return 0;
+  return debrid_link(); /* (a short debrid play whose runtime has not arrived: it may be a notice clip) */
+}
+static int clip_suspect(void) {
+  return short_clip() || short_clip_undecided();
+}
 static void save_progress(int push) {
   double d = dur();
   if (!P.id[0] || P.isTrailer || d <= 0 || getenv("SB_PLAY_NOSAVE"))
     return; /* (SB_PLAY_NOSAVE: development plays leave the library alone) */
-  if (short_clip()) {
+  if (clip_suspect()) {
     P.lastSave = now_();
     return;
   }
@@ -864,7 +875,7 @@ static void save_progress(int push) {
   P.lastSave = now_();
 }
 static void mark_watched(void) {
-  if (P.isTrailer || P.marked || getenv("SB_PLAY_NOSAVE") || short_clip())
+  if (P.isTrailer || P.marked || getenv("SB_PLAY_NOSAVE") || clip_suspect())
     return;
   P.marked = 1;
   Item it = lib_item();
@@ -1063,7 +1074,7 @@ static void on_sub_cues(int status_, Cue *cues, int n, void *ud) {
     const char *url = P.curSub + 4;
     FailedSub *bad = malloc(sizeof *bad + strlen(url) + 1);
     if (bad) {
-      strcpy(bad->url, url);
+      strcpy(bad->url,url);
       bad->next = failedSubs;
       failedSubs = bad;
       P.subMode = SUB_SEARCH;
@@ -1233,13 +1244,13 @@ static int auto_candidate(const SubEntry *e, const char *lang) {
   if (strcmp(e->lang, lang))
     return 0;
   for (FailedSub *bad = failedSubs; bad; bad = bad->next)
-    if (!strcmp(e->url, bad->url))
+    if (!strcmp(e->url,bad->url))
       return 0;
   return 1;
 }
 static void auto_external(int list, const SubEntry *e, const char *why) {
-  fprintf(stderr, "[subs] auto: %s -> %s/%s\n", why, e->addon, e->lang);
-  set_ext_sub(list, e, 1);
+  fprintf(stderr, "[subs] auto: %s -> %s/%s\n",why,e->addon,e->lang);
+  set_ext_sub(list,e,1);
   sync_auto_arm();
 }
 static void auto_sub(void) {
@@ -1256,7 +1267,7 @@ static void auto_sub(void) {
             (preferred < 0 || P.adx[i].preferred < P.adx[preferred].preferred))
           preferred = i;
       if (preferred >= 0) {
-        auto_external(2, &P.adx[preferred], "preferred add-on");
+        auto_external(2,&P.adx[preferred],"preferred add-on");
         return;
       }
     }
@@ -1268,8 +1279,7 @@ static void auto_sub(void) {
         em = j;
     if (em >= 0) {
       int interim = P.adxUsePreference && (P.adxPreferredPending || P.adxRetryAt);
-      fprintf(stderr, "[subs] auto: %s -> embedded/%s\n", interim ? "waiting for preferred add-on" : "in file",
-              P.emb[em].lang);
+      fprintf(stderr,"[subs] auto: %s -> embedded/%s\n",interim ? "waiting for preferred add-on" : "in file", P.emb[em].lang);
       set_emb_sub(P.emb[em].idx, interim ? SUB_INTERIM : SUB_AUTO_PICKED);
       return;
     }
@@ -1282,14 +1292,14 @@ static void auto_sub(void) {
       return;
     for (int i = 0; i < P.nExt; i++)
       if (auto_candidate(&P.ext[i], w)) {
-        auto_external(1, &P.ext[i], "external language match");
+        auto_external(1,&P.ext[i],"external language match");
         return;
       }
     if (P.adxUsePreference && P.adxLoading && !P.adxRetryAt)
       return;
     for (int i = 0; i < P.nAdx; i++)
       if (auto_candidate(&P.adx[i], w)) {
-        auto_external(2, &P.adx[i], "add-on language match");
+        auto_external(2,&P.adx[i],"add-on language match");
         return;
       }
     /* Pending lists can still supply the exact regional match. */
@@ -4316,15 +4326,15 @@ static void tray_data(void) {
       /* One shortcut per source, including those with no files in the selected language. */
       for (int i = 0; i < P.nAdx; i++) {
         const SubEntry *e = &P.adx[i];
-        if (i && e->order == P.adx[i - 1].order)
+        if (i && e->order == P.adx[i-1].order)
           continue;
-        x = col_add(c1, 4);
-        snprintf(x->lb, sizeof x->lb, "%s", e->addon);
-        snprintf(x->u, sizeof x->u, "provider:%d", e->order);
+        x = col_add(c1,4);
+        snprintf(x->lb,sizeof x->lb,"%s",e->addon);
+        snprintf(x->u,sizeof x->u,"provider:%d",e->order);
         x->i = e->order;
         x->on = P.browseProvider == e->order + 1;
         if (x->on)
-          snprintf(c2->title, sizeof c2->title, "%s", e->addon);
+          snprintf(c2->title,sizeof c2->title,"%s",e->addon);
       }
       if (!nk) {
         if (P.adxLoading) {
@@ -6130,6 +6140,10 @@ static void close_player(int goNext, int goSim) {
   P.nx.tok = 0;
   P.sk.tok = 0;
   tlogCheckAt = 0;
+  if (!P.ended && short_clip()) {
+    sb_forget_stream(P.id, P.vid);
+    streams_invalidate_cache();
+  }
   save_progress(1);
   video_pause();
   /* the title's own picture fades back over the paused frame, the video goes, then the cover fades onto the app */
@@ -6844,6 +6858,10 @@ void player_tick(float dt) {
         close_player(1, 0);
         return;
       }
+      if (short_clip_undecided()) {
+        close_player(0, 0);
+        return;
+      }
       save_progress(1);
       mark_watched();
       if (strcmp(store_get("bingeWatch", "true"), "false") && strcmp(store_get("enableNextVideo", "true"), "false") &&
@@ -6859,7 +6877,7 @@ void player_tick(float dt) {
         return;
     }
     check_prompt();
-    if (P.prompt.autoN && short_clip())
+    if (P.prompt.autoN && clip_suspect())
       P.prompt.autoN = 0; /* (a notice clip is not skipped through, and no credits start the next episode) */
     if (P.prompt.autoN && (P.prompt.k == 1 || P.prompt.k == 2) && now_() - P.prompt.t0 >= P.prompt.adur && !paused())
       prompt_go(0);
