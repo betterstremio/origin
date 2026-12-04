@@ -67,9 +67,11 @@ namespace StremioOrigin.Host
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] public delegate IntPtr ErrorFn();
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] public delegate void ConfigFn(int waitMs);
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] public delegate int PlayingFn();
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] public delegate void KeysResetFn();
 
         public static InitFn Init; public static FrameFn Frame; public static KeyFn Key; public static LifeFn Life;
         public static WindowFn Window; public static ErrorFn Error; public static ConfigFn Config; public static PlayingFn Playing;
+        public static KeysResetFn KeysReset;
 
         [DllImport("libdl.so.2")] static extern IntPtr dlopen(string path, int flags);
         [DllImport("libdl.so.2")] static extern IntPtr dlsym(IntPtr handle, string name);
@@ -108,6 +110,7 @@ namespace StremioOrigin.Host
             string optional = null;
             Life = Get<LifeFn>(h, "sb_host_life", ref optional); Window = Get<WindowFn>(h, "sb_host_window", ref optional);
             Config = Get<ConfigFn>(h, "sb_host_config", ref optional); Playing = Get<PlayingFn>(h, "sb_host_playing", ref optional);
+            KeysReset = Get<KeysResetFn>(h, "sb_host_keys_reset", ref optional);
             if (miss != null) { reason = Why.MissingExport; return miss; }
             return null;
         }
@@ -208,6 +211,7 @@ namespace StremioOrigin.Host
             if (Build.MainOpaqueState) { try { main.SetOpaqueState(true); } catch { } }
             main.KeyEvent += (o, e) => OnKey(e.Key);
             try { main.VisibilityChanged += (o, e) => { mainVisible = e.Visibility; if (!e.Visibility) ToBack(); }; } catch { }
+            try { main.FocusChanged += (o, e) => { if (!e.FocusGained) KeysLost(); }; } catch { }
 
             // the start before ran 10 s and showed no picture (a black screen): its code first, then this start on a key
             List<string> before = null;
@@ -296,6 +300,9 @@ namespace StremioOrigin.Host
             surface.RegisterGlCallback(GlInit, GlFrame, GlEnd);
             surface.KeyEvent += (o, e) => OnKey(e.Key);
             try { surface.VisibilityChanged += (o, e) => { surfaceVisible = e.Visibility; if (!e.Visibility) ToBack(); }; } catch { }
+#if HOST_B || HOST_C
+            try { surface.FocusChanged += (o, e) => { if (!e.FocusGained) KeysLost(); }; } catch { }
+#endif
             surface.Show();
 #endif
         }
@@ -449,6 +456,8 @@ namespace StremioOrigin.Host
 
         // (a window of ours hidden: the app is told at once, some sets hide the window without a pause)
         void ToBack() { try { if (running && Lib.Life != null) Lib.Life(0); } catch { } }
+        // (a window of ours lost the keyboard while still shown: keys held are forgotten, their keyups go elsewhere)
+        void KeysLost() { try { if (running && Lib.KeysReset != null) Lib.KeysReset(); } catch { } }
 
         // The TV's menu opens and reopens an app with an app control, on some sets without a resume: our windows are
         // brought back then, the main one first when it was hidden (the player's picture is under it), the drawing
