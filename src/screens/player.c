@@ -46,6 +46,57 @@
 #ifndef SB_WINDOWED
 #define SB_WINDOWED 0
 #endif
+#ifndef SB_MAC_UI
+#define SB_MAC_UI 0
+#endif
+/* the Mac's controls: not the TV's (a row of big round buttons under a wide bar, the title large at the bottom left)
+   but one glass panel low in the window with the bar and the buttons in it, the title small at the top left, a button's
+   name in a tooltip over it. The TV, Windows and the phone keep their own (SB_MAC_UI is set in macOS's target.h) */
+#define MAC_UI (SB_MAC_UI)
+#define MAC_TITLE_BOT 150 /* the Mac's title block ends about here: the rating and the peers chips go under it */
+typedef struct {
+  float bx; /* the left margin of the bar and the buttons */
+  float rowTop, rowH; /* the buttons' row */
+  float barTop, barL; /* the bar's row (the times and the track) and the times' height */
+  float tx, tw; /* the track */
+  float timeL, timeR; /* the times' edges: the elapsed one's left, the remaining one's right */
+  float px, py, pw, ph; /* the Mac's panel (0 on the TV) */
+  float tsz; /* the times' text size */
+} OsdGeom;
+static OsdGeom osd_geom(void) {
+  OsdGeom g;
+  memset(&g, 0, sizeof g);
+  float W = SB_W, H = SB_H;
+  if (MAC_UI) {
+    float pad = 30, tw0 = 100;
+    g.tsz = 22;
+    g.barL = text_line_height(22);
+    g.rowH = 64;
+    g.ph = 24 + g.barL + 14 + g.rowH + 22;
+    g.pw = fminf(W - 96, 1320);
+    g.px = (W - g.pw) / 2;
+    g.py = H - 40 - g.ph;
+    g.bx = g.px + pad;
+    g.barTop = g.py + 24;
+    g.rowTop = g.barTop + g.barL + 14;
+    g.timeL = g.px + pad;
+    g.timeR = g.px + g.pw - pad;
+    g.tx = g.px + pad + tw0 + 16;
+    g.tw = g.pw - 2 * (pad + tw0 + 16);
+    return g;
+  }
+  g.tsz = 25;
+  g.bx = 72;
+  g.barL = text_line_height(25);
+  g.rowH = 94;
+  g.rowTop = H - 54 - 94;
+  g.barTop = g.rowTop - 30 - g.barL;
+  g.timeL = g.bx;
+  g.timeR = W - g.bx;
+  g.tx = g.bx + 132 + 20;
+  g.tw = W - 2 * g.bx - 2 * (132 + 20);
+  return g;
+}
 
 /* ---- the stream's text, read for the info chips: resolution, HDR, audio ---- */
 static void lower(const char *s, char *out, size_t cap) {
@@ -3261,26 +3312,27 @@ static void build_btns(void) {
     for (int k = 0; k < i; k++)
       if (!strcmp(P.btns[k].id, fid))
         P.bIdx = k;
+  const OsdGeom og = osd_geom();
   for (int k = 0; k < i; k++) {
-    P.btns[k].lw = P.btns[k].lb[0] ? text_width(P.btns[k].lb, 24, 700, 0) + 22 : 0;
-    P.btns[k].w = P.btns[k].big ? 94 : 78;
+    P.btns[k].lw = P.btns[k].lb[0] && !MAC_UI ? text_width(P.btns[k].lb, 24, 700, 0) + 22 : 0;
+    P.btns[k].w = MAC_UI ? (P.btns[k].big ? 64 : 52) : P.btns[k].big ? 94 : 78;
   }
   /* where they sit before any slides aside (76 / 92 plus a 1 px edge): the left group from the left, the right group
    * from the right */
-  float x = 72;
+  float x = og.bx;
   for (int k = 0; k < P.nL; k++) {
     if (P.btns[k].nx)
-      x += 8;
+      x += MAC_UI ? 4 : 8;
     P.btns[k].x0 = x;
-    P.btns[k].y = SB_H - 54 - 94 + (94 - P.btns[k].w) / 2;
-    x += P.btns[k].w + (P.btns[k].big ? 20 : 0);
+    P.btns[k].y = og.rowTop + (og.rowH - P.btns[k].w) / 2;
+    x += P.btns[k].w + (P.btns[k].big ? (MAC_UI ? 10 : 20) : 0);
   }
-  x = SB_W - 72;
+  x = og.timeR;
   for (int k = i - 1; k >= P.nL; k--) {
     x -= P.btns[k].w;
     P.btns[k].x0 = x;
-    P.btns[k].y = SB_H - 54 - 94 + 8;
-    x -= 18;
+    P.btns[k].y = MAC_UI ? og.rowTop + (og.rowH - P.btns[k].w) / 2 : SB_H - 54 - 94 + 8;
+    x -= MAC_UI ? 8 : 18;
   }
   for (int k = 0; k < i; k++) {
     P.btns[k].x = P.btns[k].x0 + P.btns[k].dx.v;
@@ -4935,8 +4987,9 @@ static void tray_origin(void) {
   if (form_touch() && ph_item_centre(id, &P.tray.ox, &P.tray.oy))
     return; /* a phone: from its item in the row (or the menu's dots, when it moved there) */
   int b = btn_index(id);
-  P.tray.ox = b >= 0 ? P.btns[b].x0 + P.btns[b].w / 2 : SB_W - 72 - 39;
-  P.tray.oy = SB_H - 54 - 47;
+  const OsdGeom og = osd_geom();
+  P.tray.ox = b >= 0 ? P.btns[b].x0 + P.btns[b].w / 2 : og.timeR - 39;
+  P.tray.oy = MAC_UI ? og.py - 20 : SB_H - 54 - 47; /* (the Mac: the tray opens over the panel, not on it) */
 } /* its button's centre, measured again on close: the tray may have grown since */
 static void dly_open(void);
 static void close_tray(void) {
@@ -6860,7 +6913,7 @@ static void foc_update(void) {
   /* the focused button opens into a pill with its name: the others slide aside, the pill and the name follow (0.32 s)
    */
   int show = P.live && ((P.mode == 1 && P.row == 0) || P.mode == 2);
-  float lw = show && P.btns[fi].lb[0] ? P.btns[fi].lw : 0;
+  float lw = show && P.btns[fi].lb[0] ? P.btns[fi].lw : 0; /* (the Mac has no pill opening: lw is 0 there) */
   for (int k = 0; k < P.nbtn; k++) {
     float dx = 0;
     if (fi < P.nL && k < P.nL && k > fi)
@@ -6890,7 +6943,7 @@ static void foc_update(void) {
     snprintf(P.tip, sizeof P.tip, "%s", P.btns[fi].lb);
     P.tipAt = now_();
   } /* a new name: its entrance again */
-  mo_to(&P.tipA, lw > 0 ? 1 : 0, .14f, C_EASE, 0);
+  mo_to(&P.tipA, lw > 0 || (MAC_UI && show && P.mode != 2 && P.btns[fi].lb[0]) ? 1 : 0, .14f, C_EASE, 0);
 }
 static void vol_tick(void);
 static void vol_draw(void);
@@ -7750,26 +7803,66 @@ static void cc_icon(float x, float y, float sz, uint32_t col, uint32_t gap) {
   icon_draw("p_ccslash", x, y, sz, col);
   gfx_clip_pop();
 }
+/* the Mac's title: small, top left: the name, then "S1:E2 · episode" or the year, the genre and the addon, then the
+   stream's facts (resolution, HDR, audio) in one line */
+static void mac_title(float a) {
+  const float x = 48, y0 = 44;
+  char line2[240] = "", line3[240] = "";
+  if (P.isTrailer)
+    snprintf(line2, sizeof line2, "%s", trailer_name());
+  else if (P.episode > 0) {
+    if (P.season >= 0)
+      snprintf(line2, sizeof line2, "S%d:E%d%s%s", P.season, P.episode, P.epTitle[0] ? " · " : "", P.epTitle);
+    else
+      snprintf(line2, sizeof line2, "E%d%s%s", P.episode, P.epTitle[0] ? " · " : "", P.epTitle);
+  } else {
+    const char *y = P.year, *g = P.genre[0] ? T(P.genre) : "";
+    snprintf(line2, sizeof line2, "%s%s%s", y, y[0] && g[0] ? " · " : "", g);
+  }
+  for (int i = 0; i < P.nchip; i++) {
+    if (P.chip[i].sep || !P.chip[i].t[0])
+      continue;
+    size_t n = strlen(line3);
+    snprintf(line3 + n, sizeof line3 - n, "%s%s", n ? "  ·  " : "", P.chip[i].t);
+  }
+  gfx_opacity_push(a);
+  float y = y0;
+  txt_sh(P.name, x, y, 34, 800, WHITE_A(255), 0, 900, ALIGN_LEFT, 153);
+  y += text_line_height(34);
+  if (line2[0]) {
+    txt_sh(line2, x, y + 2, 24, 600, WHITE_A(210), 0, 900, ALIGN_LEFT, 128);
+    y += text_line_height(24) + 2;
+  }
+  if (line3[0])
+    txt_sh(line3, x, y + 4, 20, 500, WHITE_A(160), 0, 900, ALIGN_LEFT, 128);
+  gfx_opacity_pop();
+}
 static void draw_osd(void) {
   {
     float t = (float)now_();
     lglass_light(0.018f * sinf(t * 0.157f) + 0.012f * sinf(t * 0.263f + 1.3f) + 0.008f * sinf(t * 0.411f + 4.1f));
   } /* the glass's light wandering, slowly and a little */
-  float W = SB_W, H = SB_H, bx = 72, rowTop = H - 54 - 94, L25 = text_line_height(25), barTop = rowTop - 30 - L25,
-        trkC = barTop + L25 / 2, ttlBot = barTop - 32;
+  const OsdGeom og = osd_geom();
+  float W = SB_W, H = SB_H, bx = og.bx, rowTop = og.rowTop, L25 = og.barL, barTop = og.barTop, trkC = barTop + L25 / 2,
+        ttlBot = barTop - 32;
+  (void)rowTop;
   bake();
   /* the shades: the bottom for the controls, the top for the clock, the vignette when paused */
   if (form_touch())
     ph_shades();
   if (!form_touch() && P.dim.v > 0.001f) {
     gfx_opacity_push(P.dim.v);
-    gfx_rrect_v(0, H * 0.44f, W, H * 0.56f * 0.54f, 0, BLACK_A(0), BLACK_A(140));
-    gfx_rrect_v(0, H * 0.44f + H * 0.56f * 0.54f, W, H * 0.56f * 0.46f, 0, BLACK_A(140), BLACK_A(224));
+    if (MAC_UI) /* (the panel carries the controls: a light shade under it, not the TV's deep one) */
+      gfx_rrect_v(0, H * 0.62f, W, H * 0.38f, 0, BLACK_A(0), BLACK_A(150));
+    else {
+      gfx_rrect_v(0, H * 0.44f, W, H * 0.56f * 0.54f, 0, BLACK_A(0), BLACK_A(140));
+      gfx_rrect_v(0, H * 0.44f + H * 0.56f * 0.54f, W, H * 0.56f * 0.46f, 0, BLACK_A(140), BLACK_A(224));
+    }
     gfx_opacity_pop();
   }
   if (!form_touch() && P.dimT.v > 0.001f) {
     gfx_opacity_push(P.dimT.v);
-    gfx_rrect_v(0, 0, W, 240, 0, BLACK_A(140), BLACK_A(0));
+    gfx_rrect_v(0, 0, W, MAC_UI ? 200 : 240, 0, BLACK_A(MAC_UI ? 170 : 140), BLACK_A(0));
     gfx_opacity_pop();
   }
   if (P.vig.v > 0.001f)
@@ -7792,7 +7885,8 @@ static void draw_osd(void) {
      peers chip, the age in a small accent badge, then what for, each with three small dots for how much; the reasons
      come in one after the other */
   if (P.pgA.v > 0.001f) {
-    float x = 72 + P.pgY.v, y = 52 + (46 + 14) * P.p2pA.v, h = 52, t = (float)(now_() - P.pg.at);
+    float x = (MAC_UI ? 48 : 72) + P.pgY.v, y = (MAC_UI ? MAC_TITLE_BOT : 52) + (46 + 14) * P.p2pA.v, h = 52,
+          t = (float)(now_() - P.pg.at);
     if (form_touch()) { /* a phone: under the title line, the sides' width in from the edge */
       x = 40 * tdp() + P.pgY.v;
       y = (12 + 52 * P.phA.v) * tdp() + (46 + 14) * P.p2pA.v;
@@ -7843,6 +7937,10 @@ static void draw_osd(void) {
     static TMemo p2W;
     float tw = tm_width(&p2W, P.p2pLine, 24, 600, 0), w = 16 + 10 + 12 + tw + 20 + 4;
     float cx0 = form_touch() ? 40 * tdp() : 72, cy0 = form_touch() ? (12 + 52 * P.phA.v) * tdp() : 52;
+    if (MAC_UI) { /* the Mac's title is at the top left: the chip goes under it */
+      cx0 = 48;
+      cy0 = MAC_TITLE_BOT;
+    }
     lglass_shell(cx0, cy0, w, 46, 23, RGBA(10, 12, 22, 150), 1);
     gfx_circle(cx0 + 2 + 16 + 5, cy0 + 23, 5, RGB(0x4a, 0xde, 0x80));
     xline_draw(&stX[2], P.p2pLine, cx0 + 2 + 16 + 10 + 12, cy0 + (46 - text_line_height(24)) / 2, 24, WHITE_A(255), 0,
@@ -7881,7 +7979,9 @@ static void draw_osd(void) {
   }
   /* bottom left: the title's art, S:E and its name, the info chips, year · genre · via addon (laid out from the bar up)
    */
-  if (!form_touch() && P.ttlA.v > 0.001f) {
+  if (MAC_UI && P.ttlA.v > 0.001f) /* the Mac: the title small, at the top left */
+    mac_title(P.ttlA.v);
+  if (!form_touch() && !MAC_UI && P.ttlA.v > 0.001f) {
     gfx_opacity_push(P.ttlA.v);
     gfx_offset_push(P.ttlX.v, P.ttlY.v);
     static char viaSrc[96], mt2[96];
@@ -8019,6 +8119,13 @@ static void draw_osd(void) {
     gfx_offset_pop();
     gfx_opacity_pop();
   }
+  if (MAC_UI && fmaxf(P.barA.v, P.btnA.v) > 0.001f) { /* the Mac's panel, which the bar and the buttons sit in */
+    gfx_opacity_push(fmaxf(P.barA.v, P.btnA.v));
+    gfx_offset_push(0, P.btnY.v);
+    lglass_shell(og.px, og.py, og.pw, og.ph, 30, RGBA(16, 16, 24, 150), 1);
+    gfx_offset_pop();
+    gfx_opacity_pop();
+  }
   /* the bar: time, buffered, the intro / recap / credits marks, the progress, the knob, the pointer's time and the seek
    * pill */
   if (!form_touch() && P.barA.v > 0.001f) {
@@ -8037,10 +8144,11 @@ static void draw_osd(void) {
     fmt_time(d - t, r, sizeof r);
     snprintf(c2, sizeof c2, "-%s", r);
     int f = P.mode == 1 && P.row == 1, sk = P.skOn;
-    float th = f || sk ? 10 : 6;
-    float tx = bx + 132 + 20, tw = W - 2 * bx - 2 * (132 + 20), ty = trkC - th / 2;
-    text_draw(c1, bx, barTop, 25, 600, WHITE_A(255), 0, 0, ALIGN_LEFT);
-    text_draw(c2, W - bx, barTop, 25, 600, WHITE_A(184), 0, 0, ALIGN_RIGHT);
+    int hov = MAC_UI && P.hvOn; /* the pointer on the bar: the track thickens, as a Mac's slider does */
+    float th = MAC_UI ? (f || sk || hov ? 8 : 5) : f || sk ? 10 : 6;
+    float tx = og.tx, tw = og.tw, ty = trkC - th / 2;
+    text_draw(c1, og.timeL, barTop, og.tsz, 600, WHITE_A(255), 0, 0, ALIGN_LEFT);
+    text_draw(c2, og.timeR, barTop, og.tsz, 600, WHITE_A(184), 0, 0, ALIGN_RIGHT);
     gfx_rrect(tx, ty, tw, th, 3, WHITE_A(51));
     float be = d > 0 ? (float)(video_buffered_end() / d) : 0;
     if (be > p)
@@ -8064,7 +8172,9 @@ static void draw_osd(void) {
     float kx = tx + roundf(tw * p);
     if (P.knA.v > 0.001f) {
       gfx_opacity_push(P.knA.v);
-      if (f || sk) {
+      if (MAC_UI)
+        gfx_circle(kx, trkC, f || sk || hov ? 10 : 7, WHITE_A(255));
+      else if (f || sk) {
         gfx_circle(kx, trkC, 22, acc_a(0.5f));
         gfx_circle(kx, trkC, 15, WHITE_A(255));
       } else
@@ -8114,13 +8224,23 @@ static void draw_osd(void) {
       static float sv, lx;
       lglass_stretch(&sv, &lx, P.focX.v,
                      app_dt()); /* the lit button: accent glass that stretches as it glides and settles round */
-      if (fa > 0.001f) {
+      if (fa > 0.001f && MAC_UI) /* the Mac: a soft round highlight behind the button under the pointer or the keys */
+        gfx_rrect(P.focX.v, P.focY.v, P.focW.v, P.focH.v, P.focH.v / 2, WHITE_A((int)(46 * fa)));
+      else if (fa > 0.001f) {
         float w0 = P.focW.v, h0 = P.focH.v, sw = w0 * (1 + 0.16f * sv), sh = h0 * (1 - 0.08f * sv),
               px = P.focX.v + w0 / 2 - sw / 2, py = P.focY.v + h0 / 2 - sh / 2;
         lglass_accent(px, py, sw, sh, sh / 2, fa);
       }
     }
-    if (P.tipA.v > 0.001f && P.tip[0]) {
+    if (MAC_UI && P.tipA.v > 0.001f && P.tip[0]) { /* the button's name in a tooltip over it */
+      float tw2 = text_width(P.tip, 20, 600, 0) + 28, th2 = 12 + text_line_height(20), tcx = P.focX.v + P.focW.v / 2,
+            tx2 = clampf(tcx - tw2 / 2, 12, W - 12 - tw2), ty2 = P.focY.v - 12 - th2;
+      gfx_opacity_push(P.tipA.v);
+      gfx_rrect(tx2, ty2, tw2, th2, 10, RGBA(14, 12, 22, 226));
+      gfx_ring(tx2, ty2, tw2, th2, 10, 1, WHITE_A(36));
+      text_draw(P.tip, tx2 + 14, ty2 + 6, 20, 600, WHITE_A(240), 0, 0, ALIGN_LEFT);
+      gfx_opacity_pop();
+    } else if (P.tipA.v > 0.001f && P.tip[0]) {
       float ta = P.tipA.v * (P.tipAt && now_() - P.tipAt < .08 ? 0 : fminf(1, kf(P.tipAt, .3f, C_EASE, .08f)));
       int cyc = fi >= 0 && !strcmp(P.btns[fi].id, "asp") &&
                 !strcmp(P.tip, P.btns[fi].lb); /* a button that cycles: one dot per choice under its name, the lit one
@@ -8139,12 +8259,15 @@ static void draw_osd(void) {
     for (int i = 0; i < P.nbtn; i++) {
       float sz = P.btns[i].w, x = P.btns[i].x, y = P.btns[i].y;
       int f = i == fi;
-      if (!f)
+      if (!f && !MAC_UI)
         lglass_shell(x, y, sz, sz, sz / 2, RGBA(16, 16, 24, 90), 0.85f); /* glass at rest */
-      float isz = P.btns[i].big ? 48 : 34, ix = x + sz / 2 - isz / 2, iy = y + sz / 2 - isz / 2;
-      uint32_t ic = f ? ACC_FG : WHITE_A(255);
+      float isz = P.btns[i].big ? 48 : 34;
+      if (MAC_UI)
+        isz = P.btns[i].big ? 38 : 28;
+      float ix = x + sz / 2 - isz / 2, iy = y + sz / 2 - isz / 2;
+      uint32_t ic = f && !MAC_UI ? ACC_FG : WHITE_A(255);
       if (!strcmp(P.btns[i].id, "cc")) {
-        cc_icon(ix, iy, isz, ic, f ? ACC : RGBA(30, 30, 34, 235));
+        cc_icon(ix, iy, isz, ic, f && !MAC_UI ? ACC : RGBA(30, 30, 34, 235));
         continue;
       }
       icon_draw(!strcmp(P.btns[i].id, "pp") ? (paused() ? "p_play" : "p_pause") : P.btns[i].icon, ix, iy, isz, ic);
@@ -8678,6 +8801,11 @@ static void draw_tray(void) {
   }
   x = SB_W - 72 - W;
   y = SB_H - 178 - H;
+  if (MAC_UI) { /* over the panel, its right edge on the panel's */
+    const OsdGeom og = osd_geom();
+    x = og.px + og.pw - W;
+    y = og.py - 14 - H;
+  }
   PG.tray = P.tray.kind > 0 && P.tray.openA.v > 0.5f;
   PG.x = x;
   PG.y = y;
@@ -9045,7 +9173,8 @@ static void ptr_hv(int on, float x) {
   double d = dur();
   on = on && d > 0;
   if (on) {
-    float tx = 72 + 132 + 20, tw = SB_W - 2 * 72 - 2 * (132 + 20), p = (x - tx) / tw;
+    const OsdGeom og = osd_geom();
+    float tx = og.tx, tw = og.tw, p = (x - tx) / tw;
     P.hvP = p < 0 ? 0 : p > 1 ? 1 : p;
   }
   P.hvOn = on;
@@ -9187,10 +9316,16 @@ static float btn_ptr_w(int i) {
 void player_ptr(int type, float x, float y) {
   if (!P.open || P.closing || !P.live)
     return; /* the art is up (resolving): nothing to point at */
-  float L25 = text_line_height(25),
-        barTop =
-            SB_H - 54 - 94 - 30 - L25; /* the bar's row, its times included (the track alone is a few pixels high) */
-  int onBar = y >= barTop && y <= barTop + L25, onBtns = y >= SB_H - 54 - 94 && y <= SB_H - 54;
+  const OsdGeom og = osd_geom();
+  float L25 = og.barL,
+        barTop = og.barTop; /* the bar's row, its times included (the track alone is a few pixels high) */
+  int onBar = y >= barTop - (MAC_UI ? 8 : 0) && y <= barTop + L25 + (MAC_UI ? 8 : 0),
+      onBtns = y >= og.rowTop && y <= og.rowTop + og.rowH;
+  if (MAC_UI) { /* the panel only: the bar and the buttons are not where the TV's are, the picture is the rest */
+    int inPanel = x >= og.px && x <= og.px + og.pw && y >= og.py && y <= og.py + og.ph;
+    onBar = onBar && inPanel;
+    onBtns = onBtns && inPanel;
+  }
 #if SB_WINDOWED
   /* a desktop: the knob follows a held button anywhere on the screen (the bar shows where it will go), the seek on
    * release */
