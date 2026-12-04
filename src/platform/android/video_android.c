@@ -2,17 +2,20 @@
    translucent one, as the TV's video plane sits under the app's window on webOS. Everything ExoPlayer knows
    is read on its own thread; SbPlayer.poll() hands over one snapshot, taken once a frame here (video_pump),
    so every getter below is a plain read. Rectangles go over as fractions of SDL's surface. */
+#include "core/applog.h"
 #include "core/video.h"
 #include "ui/gfx.h"
 #include <SDL2/SDL.h>
 #include <jni.h>
+#include <sys/socket.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <unistd.h>
 #include <string.h>
 
 static jclass cls;
 static jmethodID mLoad, mUnload, mPlay, mPause, mSeek, mVol, mPoll, mWin, mCrop, mTracks, mSelA, mSelT, mErr, mHdr,
-    mRate;
+    mRate, mLog;
 static struct {
   double st, t, dur, buf, w, h, fps, live, media, settling, audioBad, audioCur;
 } S;
@@ -33,6 +36,76 @@ static void clear_exc(JNIEnv *e, const char *where) {
     (*e)->ExceptionClear(e);
     fprintf(stderr, "[video] java exception in %s\n", where);
   }
+}
+
+/* Shared logs can block on their pipe. The frame loop drops a batch when the worker is busy or the queue is full,
+   and the worker hands it to the log reader over a socket that drops it when full, so nothing waits on stderr. */
+#define SEEK_LOG_BATCHES 4
+#define SEEK_LOG_BYTES 16384
+static SDL_mutex *seekLogMu;
+static SDL_sem *seekLogReady;
+static char seekLog[SEEK_LOG_BATCHES][SEEK_LOG_BYTES];
+static unsigned seekLogRead, seekLogCount;
+
+static int seek_log_worker(void *ud) {
+  (void)ud;
+  char batch[SEEK_LOG_BYTES];
+  while (SDL_SemWait(seekLogReady) == 0) {
+    SDL_LockMutex(seekLogMu);
+    memcpy(batch, seekLog[seekLogRead], sizeof batch);
+    seekLogRead = (seekLogRead + 1) % SEEK_LOG_BATCHES;
+    seekLogCount--;
+    SDL_UnlockMutex(seekLogMu);
+    size_t left = strnlen(batch, sizeof batch);
+    int side = applog_side_fd();
+    if (side >= 0) {
+      (void)send(side, batch, left, MSG_DONTWAIT | MSG_NOSIGNAL);
+      continue;
+    }
+    const char *at = batch;
+    while (left) {
+      ssize_t written = write(STDERR_FILENO, at, left);
+      if (written <= 0)
+        break;
+      at += written;
+      left -= (size_t)written;
+    }
+  }
+  return 0;
+}
+static void seek_log_start(void) {
+  if (seekLogMu)
+    return;
+  seekLogMu = SDL_CreateMutex();
+  seekLogReady = SDL_CreateSemaphore(0);
+  SDL_Thread *worker = seekLogMu && seekLogReady ? SDL_CreateThread(seek_log_worker, "seek log", NULL) : NULL;
+  if (worker) {
+    SDL_DetachThread(worker);
+    return;
+  }
+  if (seekLogMu)
+    SDL_DestroyMutex(seekLogMu);
+  if (seekLogReady)
+    SDL_DestroySemaphore(seekLogReady);
+  seekLogMu = NULL;
+  seekLogReady = NULL;
+}
+static void seek_log_push(const char *s) {
+  if (!seekLogMu || SDL_TryLockMutex(seekLogMu) != 0)
+    return;
+  int queued = seekLogCount < SEEK_LOG_BATCHES;
+  if (queued) {
+    char *batch = seekLog[(seekLogRead + seekLogCount) % SEEK_LOG_BATCHES];
+    size_t n = strnlen(s, SEEK_LOG_BYTES - 2);
+    memcpy(batch, s, n);
+    if (n && batch[n - 1] != '\n')
+      batch[n++] = '\n';
+    batch[n] = 0;
+    seekLogCount++;
+  }
+  SDL_UnlockMutex(seekLogMu);
+  if (queued)
+    SDL_SemPost(seekLogReady);
 }
 
 int video_init(const char *appId) {
@@ -70,6 +143,11 @@ int video_init(const char *appId) {
   M(mHdr, "hdr", "()Ljava/lang/String;");
   M(mRate, "setRate", "(F)V");
 #undef M
+  mLog = (*e)->GetStaticMethodID(e, cls, "logLines", "()Ljava/lang/String;"); /* (diagnostics only: not required) */
+  if (!mLog)
+    clear_exc(e, "logLines");
+  if (mLog)
+    seek_log_start();
   fprintf(stderr, "[video] ExoPlayer bridge ready\n");
   return 1;
 }
@@ -390,6 +468,22 @@ void video_pump(void) {
     clear_exc(e, "error");
     const char *s = js ? (*e)->GetStringUTFChars(e, js, NULL) : NULL;
     snprintf(err, sizeof err, "%s", s ? s : "");
+    if (s)
+      (*e)->ReleaseStringUTFChars(e, js, s);
+    if (js)
+      (*e)->DeleteLocalRef(e, js);
+  }
+  if ((flags & 8) && mLog) { /* the player's own "[exo]" lines (seek diagnostics): into the log with the rest */
+    jstring js = (jstring)(*e)->CallStaticObjectMethod(e, cls, mLog);
+    if ((*e)->ExceptionCheck(e)) {
+      (*e)->ExceptionClear(e);
+      js = NULL;
+    }
+    const char *s = js ? (*e)->GetStringUTFChars(e, js, NULL) : NULL;
+    if (js && !s && (*e)->ExceptionCheck(e))
+      (*e)->ExceptionClear(e);
+    if (s && *s)
+      seek_log_push(s);
     if (s)
       (*e)->ReleaseStringUTFChars(e, js, s);
     if (js)
