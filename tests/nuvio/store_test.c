@@ -27,6 +27,10 @@ int main(int argc, char **argv) {
   store_set_node("lib", cJSON_Parse("{\"tt1\":{\"_id\":\"tt1\",\"name\":\"A's film\"}}"));
   store_set_node("addons", cJSON_Parse("[{\"transportUrl\":\"a\"}]"));
   store_set("nvLastSync", "111");
+  CHECK(store_set_node("addons", cJSON_Parse("[{\"transportUrl\":\"b\"}]")) &&
+            !strcmp(js_str(cJSON_GetArrayItem(store_node("addons"), 0), "transportUrl", ""), "b"),
+        "a node is replaced by the new one");
+  store_set_node("addons", cJSON_Parse("[{\"transportUrl\":\"a\"}]"));
   char *before = cJSON_PrintUnformatted(store_node("lib"));
   store_scope_swap("nv-x-p1", "nv-x-p2", K, 3);
   CHECK(!store_node("lib") && !store_node("addons") && !store_get("nvLastSync", NULL),

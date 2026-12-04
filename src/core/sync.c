@@ -14,7 +14,7 @@ static volatile int resumed; /* set from SDL's event watch, read once a frame */
 static volatile int purgeWanted; /* sent away on another thread: webOS lets pictures go after the grace period */
 static double awayAt; /* when it left (main-thread time) */
 #define PURGE_AFTER_S 10.0
-static int rebuildWanted;
+static int rebuildWanted, homeSettingsWanted;
 static double rebuildSince;
 
 /* events are watched here, not taken: the frame loop still sees all of them */
@@ -35,17 +35,20 @@ static int SDLCALL on_event(void *ud, SDL_Event *e) {
 }
 /* a pull that changed the library: applied in a pause of the remote (a rebuild in the middle of a move is a
    hitch), at most 5 s later */
-void sync_home_changed(void) {
+static void rebuild_soon(void) {
   board_invalidate();
   if (!rebuildWanted) {
     rebuildWanted = 1;
     rebuildSince = app_now();
   }
 }
+void sync_home_changed(void) {
+  homeSettingsWanted = 1; /* (held while an addon sync is out: its rebuild covers this one) */
+}
 static void on_lib(int changed, void *ud) {
   (void)ud;
   if (changed)
-    sync_home_changed();
+    rebuild_soon();
 }
 static void on_addons(int changed, void *ud) {
   (void)ud;
@@ -53,6 +56,7 @@ static void on_addons(int changed, void *ud) {
     return;
   toast(T("Addons updated"), 2600, NULL);
   board_invalidate();
+  homeSettingsWanted = 0;
   if (SCR == SCR_HOME && !player_open()) {
     rebuildWanted = 0; /* (this rebuild covers one that was waiting) */
     board_rebuild();
@@ -117,6 +121,10 @@ void sync_tick(void) {
     idleAt = now;
     if (!app_away() && app_idle() > 20 && sb_signed_in())
       sb_sync_soon(0);
+  }
+  if (homeSettingsWanted && !nv_addons_pending()) {
+    homeSettingsWanted = 0;
+    rebuild_soon();
   }
   if (rebuildWanted && (app_idle() >= 0.7 || now - rebuildSince >= 5)) {
     rebuildWanted = 0;

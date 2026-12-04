@@ -7,7 +7,7 @@ void sync_init(void); /* at start, before the first screen */
 void sync_tick(void);
 void sync_away_tick(void); /* webOS-only delayed artwork purge while the main loop is idle */
 void sync_after_switch(void);
-void sync_home_changed(void); /* Home's rows changed (library, Home settings): it rebuilds in a pause of the remote */
+void sync_home_changed(void); /* Nuvio's Home settings changed: Home rebuilds in a pause of the remote */
 /* another profile is in use: its addons and library brought up to date, boards rebuilt if they changed */ /* once a
                                                                                                               frame
                                                                                                             */

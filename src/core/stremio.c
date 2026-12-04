@@ -351,47 +351,64 @@ static const cJSON *nv_home_items(void) {
 static int nv_home_hidden(const cJSON *it) {
   return it && cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(it, "enabled"));
 }
-static int nv_home_cmp(const void *x, const void *y) {
-  const CatRef *a = x, *b = y;
+/* the ones Nuvio lists first, by its order (a whole 32-bit number; any other goes last), then the ones it does not
+   list (a new addon), in addon order */
+static int nv_home_cmp(const CatRef *a, const CatRef *b) {
   if (a->listed != b->listed)
     return b->listed - a->listed;
   if (a->ord != b->ord)
     return a->ord < b->ord ? -1 : 1;
   return a->idx - b->idx;
 }
-/* Home as the Nuvio account has set it: the catalogues it hid left out, the rest in its order and under its titles;
-   the ones it does not list (a new addon) after them, in addon order. An order that is no 32-bit number goes last */
-static void nv_home_apply(CatRef *r, int *n) {
-  const cJSON *items = nv_home_items();
-  int w = 0;
-  if (!items || !*n)
-    return;
-  for (int i = 0; i < *n; i++) {
-    const cJSON *it = nv_home_item(items, r[i].ad, js_str(r[i].cat, "type", ""), js_str(r[i].cat, "id", ""));
-    if (nv_home_hidden(it))
-      continue;
-    const char *ct = it ? js_str(it, "custom_title", "") : "";
-    const cJSON *o = it ? cJSON_GetObjectItemCaseSensitive(it, "order") : NULL;
-    r[i].listed = it != NULL;
-    r[i].ord =
-        cJSON_IsNumber(o) && o->valuedouble >= INT_MIN && o->valuedouble <= INT_MAX ? (int)o->valuedouble : INT_MAX;
-    r[i].title = *ct ? ct : NULL;
-    r[w++] = r[i];
+/* what the settings say of one catalogue: 0 when Nuvio hid it */
+static int nv_home_ref(const cJSON *items, CatRef *r) {
+  const cJSON *it = items ? nv_home_item(items, r->ad, js_str(r->cat, "type", ""), js_str(r->cat, "id", "")) : NULL;
+  if (nv_home_hidden(it))
+    return 0;
+  const char *ct = it ? js_str(it, "custom_title", "") : "";
+  const cJSON *o = it ? cJSON_GetObjectItemCaseSensitive(it, "order") : NULL;
+  r->listed = it != NULL;
+  r->ord = INT_MAX;
+  if (cJSON_IsNumber(o) && o->valuedouble >= INT_MIN && o->valuedouble <= INT_MAX) {
+    int order = (int)o->valuedouble;
+    if (o->valuedouble == (double)order)
+      r->ord = order;
   }
-  qsort(r, (size_t)w, sizeof *r, nv_home_cmp);
-  *n = w;
+  r->title = *ct ? ct : NULL;
+  return 1;
 }
-/* home: Home's list (a Nuvio account's own settings applied); else every catalogue, in addon order. eligible: how many
-   catalogues there were before the settings left some out */
+static void ref_def(const CatRef *r, CatalogDef *d) {
+  const char *ctype = js_str(r->cat, "type", ""), *cid = js_str(r->cat, "id", ""), *nm = js_str(r->cat, "name", "");
+  char base[ADDON_URL_MAX], ex[200], title[96], key[48], path[ADDON_URL_MAX], te[96], ie[300], t[420];
+  addon_base(r->ad, base, sizeof base);
+  addon_cat_default_extra(r->cat, ex, sizeof ex);
+  if (r->title)
+    copy_str(title, sizeof title, r->title);
+  else
+    snprintf(title, sizeof title, "%s%s%s", nm, *nm ? " · " : "", type_label(ctype));
+  snprintf(key, sizeof key, "a%d_%d", r->ai, r->ci);
+  addon_urlenc(ctype, te, sizeof te);
+  addon_urlenc(cid, ie, sizeof ie);
+  snprintf(t, sizeof t, "/catalog/%s/%s", te, ie);
+  addon_join(path, sizeof path, base, t);
+  def_set(d, title, ctype, path, ex, addon_cat_extra(r->cat, "skip", NULL, NULL, NULL), key);
+}
+#define HOME_ROWS 8
+/* home: Home's list (a Nuvio account's own settings applied: only the best HOME_ROWS are kept while the catalogues are
+   walked, however many there are); else every catalogue, in addon order. eligible: how many catalogues there were
+   before the settings left some out */
 static int board_defs(CatalogDef *out, int max, int from, int home, int *eligible) {
-  CatRef *refs = NULL;
-  int nr = 0, cap = 0, n = 0;
+  CatRef best[HOME_ROWS];
+  const cJSON *items = home ? nv_home_items() : NULL;
+  int nb = 0, n = 0, seen = 0;
   cJSON *a = sb_addons();
   const cJSON *ad;
   if (eligible)
     *eligible = 0;
   if (!a)
     return 0;
+  if (max > HOME_ROWS && home)
+    max = HOME_ROWS;
   int ai = 0;
   cJSON_ArrayForEach(ad, a) {
     if (!sb_addon_on(ad) || addon_pinned(ad)) {
@@ -409,42 +426,31 @@ static int board_defs(CatalogDef *out, int max, int from, int home, int *eligibl
           continue;
         } /* a debrid service's own file list (AIOStreams' "TorBox" library): no artwork, no row */
         if (ctype && cid && *ctype && *cid && addon_cat_default_extra(cat, ex, sizeof ex) == 0) {
-          if (nr == cap) {
-            CatRef *g = realloc(refs, sizeof *refs * (size_t)(cap = cap ? cap * 2 : 64));
-            if (!g)
-              goto built;
-            refs = g;
-          }
-          refs[nr] = (CatRef){ ad, cat, ai, ci, nr, 0, 0, NULL };
-          nr++;
+          CatRef ref = { ad, cat, ai, ci, seen, 0, 0, NULL };
+          if (home) {
+            if (nv_home_ref(items, &ref) && max > 0) {
+              int pos = nb;
+              while (pos > 0 && nv_home_cmp(&ref, &best[pos - 1]) < 0)
+                --pos;
+              if (pos < max) {
+                if (nb < max)
+                  ++nb;
+                memmove(best + pos + 1, best + pos, (size_t)(nb - pos - 1) * sizeof *best);
+                best[pos] = ref;
+              }
+            }
+          } else if (seen >= from && n < max)
+            ref_def(&ref, &out[n++]);
+          seen++;
         }
         ci++;
       }
     ai++;
   }
-built:
   if (eligible)
-    *eligible = nr;
-  if (home)
-    nv_home_apply(refs, &nr);
-  for (int i = from; i < nr && n < max; i++) {
-    const cJSON *cat = refs[i].cat;
-    const char *ctype = js_str(cat, "type", ""), *cid = js_str(cat, "id", ""), *nm = js_str(cat, "name", "");
-    char base[ADDON_URL_MAX], ex[200], title[96], key[48], path[ADDON_URL_MAX], te[96], ie[300], t[420];
-    addon_base(refs[i].ad, base, sizeof base);
-    addon_cat_default_extra(cat, ex, sizeof ex);
-    if (refs[i].title)
-      copy_str(title, sizeof title, refs[i].title);
-    else
-      snprintf(title, sizeof title, "%s%s%s", nm, *nm ? " · " : "", type_label(ctype));
-    snprintf(key, sizeof key, "a%d_%d", refs[i].ai, refs[i].ci);
-    addon_urlenc(ctype, te, sizeof te);
-    addon_urlenc(cid, ie, sizeof ie);
-    snprintf(t, sizeof t, "/catalog/%s/%s", te, ie);
-    addon_join(path, sizeof path, base, t);
-    def_set(&out[n++], title, ctype, path, ex, addon_cat_extra(cat, "skip", NULL, NULL, NULL), key);
-  }
-  free(refs);
+    *eligible = seen;
+  for (int i = 0; i < nb; i++)
+    ref_def(&best[i], &out[n++]);
   return n;
 }
 int sb_pinned_defs(CatalogDef *out, int max) {
@@ -485,7 +491,6 @@ int sb_pinned_defs(CatalogDef *out, int max) {
   }
   return n;
 }
-#define HOME_ROWS 8
 int sb_home_defs(CatalogDef *out, int max) {
   int eligible, n = board_defs(out, max < HOME_ROWS ? max : HOME_ROWS, 0, 1, &eligible);
   if (!n && !eligible) {

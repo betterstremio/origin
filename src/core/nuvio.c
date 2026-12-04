@@ -8,6 +8,7 @@
 #include "core/nuvio.h"
 #include "core/app.h"
 #include "core/sync.h"
+#include <limits.h>
 #include <strings.h>
 #include "core/stremio.h"
 #include "core/nuvio_merge.h"
@@ -873,12 +874,16 @@ typedef struct {
   char urls[64][ADDON_URL_MAX], names[64][96];
   cJSON *man[64];
 } AddReq;
-static int addonsForce, addonsRetries;
+static int addonsForce, addonsRetries, addonsOut;
 static double addonsRetryAt;
+int nv_addons_pending(void) {
+  return addonsOut;
+}
 void nv_addons_force_next(void) {
   addonsForce = 1;
 }
 static void add_end(AddReq *r, int changed) {
+  addonsOut--;
   if (r->cb)
     r->cb(changed, r->ud);
   for (int i = 0; i < 64; i++)
@@ -1149,12 +1154,26 @@ void nv_use_tmdb_key(
    is_collection); core/stremio.c applies it to Home. A profile that never set it has no row: Home as before */
 static int homePullGen; /* the profile generation a Home pull is out for: one at a time, so a slower reply never lands
                            after a newer one */
+static int home_str_ok(const cJSON *it, const char *k) {
+  return cJSON_IsString(cJSON_GetObjectItemCaseSensitive(it, k));
+}
+static int home_opt_ok(const cJSON *it, const char *k, int (*is)(const cJSON *)) {
+  const cJSON *v = cJSON_GetObjectItemCaseSensitive(it, k);
+  return !v || cJSON_IsNull(v) || is(v);
+}
+static int home_order_ok(const cJSON *v) {
+  return cJSON_IsNumber(v) && v->valuedouble >= INT_MIN && v->valuedouble <= INT_MAX &&
+         v->valuedouble == (double)(int)v->valuedouble;
+}
 static int home_items_ok(const cJSON *items) {
   const cJSON *it;
   if (!cJSON_IsArray(items))
     return 0;
   cJSON_ArrayForEach(it, items)
-    if (!cJSON_IsObject(it))
+    if (!cJSON_IsObject(it) || !home_str_ok(it, "addon_id") || !home_str_ok(it, "type") ||
+        !home_str_ok(it, "catalog_id") || !home_opt_ok(it, "enabled", cJSON_IsBool) ||
+        !home_opt_ok(it, "is_collection", cJSON_IsBool) || !home_opt_ok(it, "custom_title", cJSON_IsString) ||
+        !home_opt_ok(it, "order", home_order_ok))
       return 0;
   return 1;
 }
@@ -1173,9 +1192,8 @@ static void on_home_cats(int st, const cJSON *j, void *ud) {
     return;
   if (n) {
     cJSON *copy = cJSON_Duplicate(items, 1);
-    if (!copy)
+    if (!copy || !store_set_node("nvHomeCats", copy))
       return;
-    store_set_node("nvHomeCats", copy);
   } else
     store_remove("nvHomeCats");
   store_flush();
@@ -1201,6 +1219,7 @@ void nv_sync_addons(void (*cb)(int, void *), void *ud) {
   r->cb = cb;
   r->ud = ud;
   r->gen = syncGen;
+  addonsOut++;
   char q[300];
   snprintf(q, sizeof q, "user_id=eq.%s&profile_id=eq.%d&select=*&order=sort_order.asc", store_get("nvOwner", ""),
            addon_profile());
