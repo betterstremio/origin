@@ -469,6 +469,7 @@ static struct {
   } pick;
   Cue *cues;
   int ncues;
+  int subEnc; /* the code page the chosen external subtitle is read in when it is not UTF-8: a SUBS_CS_ value */
   double subDelay;
   VidTrack emb[16];
   int nEmb;
@@ -1083,6 +1084,10 @@ static void refresh_tray(int kind) {
     render_tray(0);
 }
 static void sync_stop(int keepTimes);
+static int sync_carry(Cue *cues, int n);
+static void sync_auto_follow(unsigned was);
+static void sync_restart(int was);
+static int sync_running(void);
 static unsigned cueTimesGen; /* bumped when the lines' times change in place (Auto-sync): their index is made again */
 /* The chosen subtitle's progress. A token per choice (an answer for an earlier choice is dropped); while its lines
    load, the tray shows a spinner on it; a file that cannot be read says so. Each choice and its first line on screen
@@ -1090,7 +1095,7 @@ static unsigned cueTimesGen; /* bumped when the lines' times change in place (Au
 static struct {
   unsigned tok;
   double at, checkAt;
-  int wait, tv, mkv, failed, shown, retry, ready;
+  int wait, tv, mkv, failed, shown, retry, ready, pendingEnc;
 } SL;
 static int embKind[16]; /* the listed embedded tracks: 1 plain text, 2 SubStation, 0 unknown (the TV's list) */
 /* an embedded track's name in the lists: its own title, else its language, else "Track 3" and what it is (some files
@@ -1118,7 +1123,7 @@ static void sub_begin(void) {
   SL.at = now_();
   SL.checkAt = 0;
   SL.wait = 1;
-  SL.tv = SL.mkv = SL.failed = SL.shown = SL.retry = SL.ready = 0;
+  SL.tv = SL.mkv = SL.failed = SL.shown = SL.retry = SL.ready = SL.pendingEnc = 0;
 }
 /* Only failed automatic loads need storage. Their URLs survive cumulative list replacements. */
 typedef struct FailedSub {
@@ -1135,6 +1140,7 @@ static void sub_reset(void) {
   unsigned t = SL.tok + 1;
   memset(&SL, 0, sizeof SL);
   SL.tok = t;
+  P.subEnc = SUBS_CS_1252;
   memset(embKind, 0, sizeof embKind);
 }
 static int tv_has_text(int n) {
@@ -1167,10 +1173,18 @@ static void on_sub_cues(int status_, Cue *cues, int n, void *ud) {
     return;
   } /* another choice since */
   if (n > 0) {
+    int was = 0; /* a sync check under way on the old lines: made again on the new ones */
+    if (SL.pendingEnc) { /* the same file in another code page: an Auto-sync's times carry over */
+      was = sync_running();
+      sync_stop(sync_carry(cues, n));
+      P.subEnc = SL.pendingEnc;
+      SL.pendingEnc = 0;
+    }
     subs_free(P.cues, P.ncues);
     P.cues = cues;
     P.ncues = n;
     SL.wait = 0;
+    sync_restart(was);
     fprintf(stderr, "[subs] external: %d lines read in %.1f s\n", n, now_() - SL.at);
     refresh_tray(4);
     return;
@@ -1179,9 +1193,16 @@ static void on_sub_cues(int status_, Cue *cues, int n, void *ud) {
   if (status_ <= 0 && P.subMode == SUB_MANUAL && !SL.retry) {
     SL.retry = 1;
     fprintf(stderr, "[subs] external: no answer, asking once more\n");
-    subs_load(P.curSub + 4, on_sub_cues, (void *)(uintptr_t)SL.tok);
+    subs_load_as(P.curSub + 4, SL.pendingEnc ? SL.pendingEnc : P.subEnc, on_sub_cues, (void *)(uintptr_t)SL.tok);
     return;
   } /* one network hiccup */
+  if (SL.pendingEnc) {
+    SL.pendingEnc = SL.wait = 0;
+    fprintf(stderr, "[subs] external: re-read failed (HTTP %d), keeping the current lines\n", status_);
+    toast(T("Couldn’t load these subtitles"), 3000, NULL);
+    refresh_tray(4);
+    return;
+  }
   fprintf(stderr, "[subs] external: failed (HTTP %d, %s)\n", status_,
           status_ >= 200 && status_ < 300 ? "nothing readable in it" : "no file");
   if (P.subMode == SUB_AUTO_PICKED) {
@@ -1219,6 +1240,7 @@ static void set_ext_sub(int list, const SubEntry *e, int automatic) {
   P.subMode = automatic ? SUB_AUTO_PICKED : SUB_MANUAL;
   sync_stop(0);
   snprintf(P.curSub, sizeof P.curSub, "ext:%s", u);
+  P.subEnc = SUBS_CS_1252;
   P.pick.list = list;
   snprintf(P.pick.addon, sizeof P.pick.addon, "%s", e->addon);
   snprintf(P.pick.lang, sizeof P.pick.lang, "%s", e->lang);
@@ -1230,7 +1252,23 @@ static void set_ext_sub(int list, const SubEntry *e, int automatic) {
     mkv_select(mkv, -1);
   sub_begin();
   fprintf(stderr, "[subs] chose external %s/%s\n", e->addon, e->lang);
-  subs_load(u, on_sub_cues, (void *)(uintptr_t)SL.tok);
+  subs_load_as(u, P.subEnc, on_sub_cues, (void *)(uintptr_t)SL.tok);
+  refresh_tray(4);
+}
+static int enc_page(int enc) {
+  return enc == SUBS_CS_1250 ? 1250 : enc == SUBS_CS_1251 ? 1251 : 1252;
+}
+/* the viewer's choice of code page for the external subtitle on (Windows-1252, 1250 for Central European, 1251 for
+   Cyrillic): the file is read again that way */
+static void set_sub_enc(int enc) {
+  if (strncmp(P.curSub, "ext:", 4) || P.isTrailer || SL.wait)
+    return;
+  unsigned was = SL.tok;
+  sub_begin();
+  sync_auto_follow(was);
+  SL.pendingEnc = enc;
+  fprintf(stderr, "[subs] external read as Windows-%d\n", enc_page(enc));
+  subs_load_as(P.curSub + 4, enc, on_sub_cues, (void *)(uintptr_t)SL.tok);
   refresh_tray(4);
 }
 static void set_emb_sub(int n, int mode) {
@@ -1668,6 +1706,40 @@ static void sync_stop(int keepTimes) {
     SY.nbase = 0;
   }
 }
+/* the same lines read again (another code page): the times an Auto-sync set are copied onto them, line for line, so
+   the sync and its Reset stay. 1 when they were (the caller keeps the sync's original times) */
+static int sync_carry(Cue *cues, int n) {
+  if (!SY.base || SY.nbase != P.ncues || n != P.ncues)
+    return 0;
+  for (int i = 0; i < n; i++)
+    if (cues[i].s != SY.base[2 * i] || cues[i].e != SY.base[2 * i + 1])
+      return 0; /* not the same lines' times (the file changed meanwhile): the new ones stand, Reset has none to go back to */
+  for (int i = 0; i < n; i++) {
+    cues[i].s = P.cues[i].s;
+    cues[i].e = P.cues[i].e;
+  }
+  cueTimesGen++;
+  return 1;
+}
+/* the check the app makes by itself, not made yet for the subtitle's token was: it follows the same subtitle read again
+   (made once the new lines are in) */
+static void sync_auto_follow(unsigned was) {
+  if (SY.autoWant && SY.autoTok == was)
+    SY.autoTok = SL.tok;
+}
+/* 0: no check under way; 1: the app's own (quiet); 2: the viewer's */
+static int sync_running(void) {
+  return SY.phase ? (SY.quiet ? 1 : 2) : 0;
+}
+static void sync_run(void);
+static void sync_restart(int was) {
+  if (was == 1) { /* the app's own check: made again, quietly, once the new lines have settled */
+    SY.autoWant = 1;
+    SY.autoTok = SL.tok;
+    SY.autoAt = now_();
+  } else if (was == 2)
+    sync_run(); /* the viewer's: started again, as if pressed */
+}
 static void sync_end(const char *why) {
   if (SY.job) {
     subsync_drop(SY.job);
@@ -1688,6 +1760,7 @@ static void sync_undo(void) { /* Reset: the lines' own times again */
     }
     cueTimesGen++;
   }
+  SY.autoWant = 0; /* nor does the app's own check come back later */
   sync_stop(0);
 }
 static void sync_run(void) {
@@ -1705,6 +1778,7 @@ static void sync_run(void) {
   } /* pressed again while it runs: it stops */
   if (strncmp(P.curSub, "ext:", 4) || P.isTrailer)
     return;
+  SY.autoWant = 0; /* the viewer's own sync: the app's check, still to come, is not made after it */
   SY.phase = 1;
   SY.t0 = now_();
   SY.nextAt = 0;
@@ -4576,6 +4650,11 @@ static void tray_data(void) {
       snprintf(x->lb, 200, "%s", T("Auto-sync"));
       snprintf(x->sub, 120, "%s", SY.st);
       snprintf(x->u, 1024, "sync");
+      x = col_add(c4, 4);
+      x->tool = 1;
+      snprintf(x->lb, 200, "%s", T("Encoding"));
+      snprintf(x->vl, 48, "%d", enc_page(P.subEnc)); /* the page for text that shows as the wrong letters */
+      snprintf(x->u, 1024, "enc");
     } /* a downloaded subtitle: lined up with the file's own */
     x = col_add(c4, 4);
     x->tool = 1;
@@ -4938,7 +5017,10 @@ static void choose(TItem *it) {
       }
       if (!strcmp(it->u, "sync"))
         sync_run();
-      else if (!strcmp(it->u, "dlyopen")) {
+      else if (!strcmp(it->u, "enc")) {
+        set_sub_enc(P.subEnc == SUBS_CS_1250 ? SUBS_CS_1251 : P.subEnc == SUBS_CS_1251 ? SUBS_CS_1252 : SUBS_CS_1250);
+        render_tray(0);
+      } else if (!strcmp(it->u, "dlyopen")) {
         dly_open();
         return;
       } else if (!strcmp(it->u, "dly")) {

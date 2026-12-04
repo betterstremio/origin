@@ -1,5 +1,6 @@
 #include "platform/plat.h"
 #include "core/subs.h"
+#include "core/subs_charset.h"
 #include "core/net.h"
 #include "core/json.h"
 #include "core/addons.h"
@@ -74,28 +75,11 @@ static size_t put_utf8(char *o, unsigned c) {
   o[3] = (char)(0x80 | (c & 63));
   return 4;
 }
-static int utf8_ok(const unsigned char *b, size_t n) {
-  for (size_t i = 0; i < n;) {
-    unsigned c = b[i];
-    int k = c < 0x80 ? 0 : (c & 0xe0) == 0xc0 ? 1 : (c & 0xf0) == 0xe0 ? 2 : (c & 0xf8) == 0xf0 ? 3 : -1;
-    if (k < 0 || (k == 1 && c < 0xc2) || i + k >= n)
-      return 0;
-    for (int j = 1; j <= k; j++)
-      if ((b[i + j] & 0xc0) != 0x80)
-        return 0;
-    i += k + 1;
-  }
-  return 1;
-}
-/* Windows-1252's 0x80-0x9F (the rest of the byte range is Latin-1 as it stands) */
-static const unsigned short CP1252[32] = { 0x20ac, 0xfffd, 0x201a, 0x0192, 0x201e, 0x2026, 0x2020, 0x2021,
-                                           0x02c6, 0x2030, 0x0160, 0x2039, 0x0152, 0xfffd, 0x017d, 0xfffd,
-                                           0xfffd, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2013, 0x2014,
-                                           0x02dc, 0x2122, 0x0161, 0x203a, 0x0153, 0xfffd, 0x017e, 0x0178 };
 /* subtitle files come in whatever their authors saved: UTF-16 (with a BOM, or told by its zero bytes), UTF-8 (BOM or
-   not), else the Windows code page most old SRT files use. Line ends become "\n" whatever they were. malloc'd */
-static char *to_text(const unsigned char *b, size_t n) {
-  int be = -1; /* UTF-16: 0 little-endian, 1 big-endian */
+   not), else the Windows code page old SRT files use: 1252, or the one the viewer chose for the track (legacy: 1250 or
+   1251). Line ends become "\n" whatever they were. malloc'd */
+static char *to_text(const unsigned char *b, size_t n, int legacy) {
+  int be = -1, utf8_bom = 0; /* UTF-16: 0 little-endian, 1 big-endian */
   if (n >= 2 && b[0] == 0xff && b[1] == 0xfe) {
     be = 0;
     b += 2;
@@ -105,6 +89,7 @@ static char *to_text(const unsigned char *b, size_t n) {
     b += 2;
     n -= 2;
   } else if (n >= 3 && b[0] == 0xef && b[1] == 0xbb && b[2] == 0xbf) {
+    utf8_bom = 1;
     b += 3;
     n -= 3;
   } else if (n >= 4) {
@@ -120,6 +105,8 @@ static char *to_text(const unsigned char *b, size_t n) {
   }
   char *out = malloc(n * 3 + 8);
   size_t o = 0;
+  int cs =
+      be >= 0 || utf8_bom ? SUBS_CS_UTF8 : subs_charset(b, n, legacy); /* not UTF-16: UTF-8 or a Windows code page */
   if (be >= 0)
     for (size_t i = 0; i + 1 < n; i += 2) {
       unsigned c = be ? (unsigned)(b[i] << 8 | b[i + 1]) : (unsigned)(b[i + 1] << 8 | b[i]);
@@ -133,17 +120,14 @@ static char *to_text(const unsigned char *b, size_t n) {
       if (c)
         o += put_utf8(out + o, c);
     }
-  else if (utf8_ok(b, n)) {
+  else if (cs == SUBS_CS_UTF8) {
     for (size_t i = 0; i < n; i++)
       if (b[i])
         out[o++] = (char)b[i];
   } else
-    for (size_t i = 0; i < n; i++) {
-      unsigned c = b[i];
-      if (!c)
-        continue;
-      o += put_utf8(out + o, c >= 0x80 && c < 0xa0 ? CP1252[c - 0x80] : c);
-    }
+    for (size_t i = 0; i < n; i++)
+      if (b[i])
+        o += put_utf8(out + o, subs_charset_cp(cs, b[i]));
   out[o] = 0;
   size_t w = 0;
   for (size_t i = 0; i < o; i++) {
@@ -280,7 +264,7 @@ int subs_parse(const char *txt, Cue **out) {
     return 0;
   if (!strncmp(txt, "\xef\xbb\xbf", 3))
     txt += 3;
-  char *buf = to_text((const unsigned char *)txt, strlen(txt)); /* "\r\n" must not read as a blank line */
+  char *buf = to_text((const unsigned char *)txt, strlen(txt), SUBS_CS_1252); /* "\r\n" must not read as a blank line */
   if (strstr(buf, "[Events]") || strstr(buf, "[events]") || !strncmp(buf, "[Script Info]", 13)) {
     int k = parse_ass(buf, out);
     free(buf);
@@ -369,7 +353,7 @@ void subs_free(Cue *c, int n) {
 
 /* some subtitle hosts hand out the .gz file itself (no Content-Encoding): unpacked here, 16 MB at most; then the
    text's own encoding (UTF-16 has zero bytes, so it is decoded before anything reads it as a C string) */
-int subs_parse_body(const unsigned char *body, size_t len, Cue **out) {
+int subs_parse_body_as(const unsigned char *body, size_t len, int legacy, Cue **out) {
   *out = NULL;
   if (!body)
     return 0;
@@ -405,11 +389,14 @@ int subs_parse_body(const unsigned char *body, size_t len, Cue **out) {
     body = buf;
     len = n;
   }
-  char *txt = to_text(body, len);
+  char *txt = to_text(body, len, legacy);
   free(buf);
   int k = subs_parse_any(txt, out);
   free(txt);
   return k;
+}
+int subs_parse_body(const unsigned char *body, size_t len, Cue **out) {
+  return subs_parse_body_as(body, len, SUBS_CS_1252, out);
 }
 
 /* ---- fetching on a thread of their own ----
@@ -432,7 +419,7 @@ typedef struct SubJob {
   SubEntry *got;
   int ngot, parsed, raw, noUrl, longUrl, langCap, sourceCap;
   Uint32 elapsed;
-  int os;
+  int os, legacy;
 } SubJob; /* list: one addon's answer for a FindQ (src: which); os: the built-in OpenSubtitles list */
 static pthread_mutex_t jmu = PTHREAD_MUTEX_INITIALIZER;
 static SubJob *jdone;
@@ -456,7 +443,7 @@ static void *job_main(void *a) {
   else if (j->list)
     list_parse(j);
   else if (j->body) {
-    j->n = subs_parse_body(j->body, j->len, &j->cues);
+    j->n = subs_parse_body_as(j->body, j->len, j->legacy, &j->cues);
     free(j->body);
     j->body = NULL;
   }
@@ -499,12 +486,16 @@ void subs_pump(void) {
     free(j);
   }
 }
-void subs_load(const char *url, void (*cb)(int status, Cue *cues, int n, void *ud), void *ud) {
+void subs_load_as(const char *url, int legacy, void (*cb)(int status, Cue *cues, int n, void *ud), void *ud) {
   SubJob *j = calloc(1, sizeof *j);
   j->url = strdup(url);
+  j->legacy = legacy;
   j->cb = cb;
   j->ud = ud;
   job_start(j);
+}
+void subs_load(const char *url, void (*cb)(int status, Cue *cues, int n, void *ud), void *ud) {
+  subs_load_as(url, SUBS_CS_1252, cb, ud);
 }
 
 void subs_filename_from_url(const char *url, char *filename, size_t cap) {

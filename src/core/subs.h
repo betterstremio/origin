@@ -4,6 +4,7 @@
 #define SB_SUBS_H
 #include <stddef.h>
 #include "core/stremio.h"
+#include "core/subs_charset.h"
 typedef struct {
   double s, e;
   char *t;
@@ -11,10 +12,14 @@ typedef struct {
 int subs_parse(const char *txt, Cue **out); /* returns the count; free with subs_free */
 int subs_parse_body(const unsigned char *body, size_t len,
                     Cue **out); /* a raw gzip body is unpacked first; UTF-16 / Windows-1252 become UTF-8 */
+/* the same, for a file that is not UTF-8 or UTF-16 read as legacy: SUBS_CS_1250 or SUBS_CS_1251, else Windows-1252 */
+int subs_parse_body_as(const unsigned char *body, size_t len, int legacy, Cue **out);
 /* a subtitle file fetched and read on a thread of its own; the answer comes through subs_pump() on the main thread.
    status: HTTP status (0 = network failure); cues are the callback's (free with subs_free), n = 0 when nothing was
    readable */
 void subs_load(const char *url, void (*cb)(int status, Cue *cues, int n, void *ud), void *ud);
+/* the same, for a file that is neither UTF-8 nor UTF-16 read as legacy (see subs_parse_body_as) */
+void subs_load_as(const char *url, int legacy, void (*cb)(int status, Cue *cues, int n, void *ud), void *ud);
 void subs_pump(void); /* every frame while the player is open */
 void subs_free(Cue *c, int n);
 /* languages: one canonical code per language whatever the source uses (639-2 B/T, 639-1, BCP-47) */
