@@ -1308,9 +1308,9 @@ static void render(void) {
   } else {
     char vid[80];
     snprintf(vid, sizeof vid, "%s", D.p.it.videoId);
-    int oe = D.p.openStreams && vid[0];
+    int oe = D.p.openStreams && D.p.reopenStreams && vid[0];
     D.p.openStreams = 0;
-    paint(); /* (Play is the way in, the best stream on or off; a request that names the video, its sources) */
+    paint(); /* (Play is the way in, the best stream on or off) */
     if (oe)
       detail_open_streams(vid);
   }

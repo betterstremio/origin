@@ -907,6 +907,12 @@ static void try_resume(void) {
     }
   } /* said as the picture comes up, not while it loads behind the art */
 }
+static void say_resume(void) {
+  if (!resumeMsg[0])
+    return;
+  toast(resumeMsg, 2500, NULL);
+  resumeMsg[0] = 0;
+}
 
 /* ---- subtitles ---- */
 static const char *want_sub(void) {
@@ -6146,6 +6152,7 @@ static void close_step(void) {
       p.it = lib_item();
       snprintf(p.it.videoId, sizeof p.it.videoId, "%s", closeVid);
       p.openStreams = 1;
+      p.reopenStreams = 1;
       closeVid[0] = 0;
       app_go(SCR_DETAIL, &p, 0);
     } else if (closeSim) {
@@ -6762,16 +6769,15 @@ void player_tick(float dt) {
       P.live = 1;
       pg_ask();
       fprintf(stderr, "[player] picture running after %.1f s\n", now_() - P.liveT0);
-      if (resumeMsg[0]) {
-        toast(resumeMsg, 2500, NULL);
-        resumeMsg[0] = 0;
-      }
+      say_resume();
     }
   }
   if (!video_live())
     P.liveT0 = 0;
-  else if (P.live && P.liveT0)
+  else if (P.live && P.liveT0) {
     try_resume(); /* (still waiting for the clip check: tried again) */
+    say_resume();
+  }
   if (P.live && !P.skipsAsked && dur() > 0)
     load_skips(); /* once the length is known: segments are checked against it */
   if (P.live) {
