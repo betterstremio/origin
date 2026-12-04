@@ -89,6 +89,11 @@ void plat_gl_interval(int n);
 void plat_gl_size(SDL_Window *w, int *pw, int *ph);
 void plat_gl_destroy(void *ctx);
 #endif
+#if SB_WEBOS
+/* the size in pixels of the EGL surface the app draws to, asked of the driver itself (not of the window): 1 when it
+   answered (*pw and *ph set), 0 when it did not (they stay as they were) */
+int plat_egl_surface_size(int *pw, int *ph);
+#endif
 #if SB_WINDOWED
 void plat_fullscreen_toggle(void); /* a desktop window: fullscreen (borderless, the monitor's own mode) and back */
 int plat_fullscreen_on(void); /* ... and whether it is now */
