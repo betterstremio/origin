@@ -1,11 +1,12 @@
-/* macOS: libmpv draws each new video frame into a texture through its render API, on the drawing thread, in the app's
-   own GL context (VideoToolbox decoding, its pictures handed to GL without copies). At the end of every frame the
-   texture goes under what the app drew (video_frame_under, called by gfx_end): the video shows where the UI is
-   transparent, as on the TVs' video plane, Android's SurfaceView and Windows' composition layer, and the holes a card
-   cuts for its trailer show it too. Its options follow the Windows player (video_win.c) where they apply.
-   libmpv.dylib (Contents/Frameworks in the app, tools/macos/build-deps.sh) is loaded on a background thread 1.2 s after
-   the start, sooner if a video is asked for, so the start never waits for it. Every call into mpv here is asynchronous
-   except the drawing; what mpv knows arrives as events and observed properties, read once a frame in video_pump. */
+/* macOS, iOS and tvOS: libmpv draws each new video frame into a texture through its render API, on the drawing thread,
+   in the app's own GL context (VideoToolbox decoding, its pictures handed to GL without copies). At the end of every
+   frame the texture goes under what the app drew (video_frame_under, called by gfx_end): the video shows where the UI
+   is transparent, as on the TVs' video plane, Android's SurfaceView and Windows' composition layer, and the holes a
+   card cuts for its trailer show it too. Its options follow the Windows player (video_win.c) where they apply.
+   libmpv.dylib (Contents/Frameworks in a Mac app, Frameworks in an iOS or tvOS one; tools/<apple>/build-deps.sh) is
+   loaded on a background thread 1.2 s after the start, sooner if a video is asked for, so the start never waits for it.
+   Every call into mpv here is asynchronous except the drawing; what mpv knows arrives as events and observed
+   properties, read once a frame in video_pump. */
 #include "core/video.h"
 #include "ui/gfx.h"
 #include "platform/plat.h"
@@ -13,8 +14,11 @@
 #include <mpv/client.h>
 #include <mpv/render_gl.h>
 #include <SDL2/SDL.h>
+#include <TargetConditionals.h>
+#if TARGET_OS_OSX
 #include <CoreAudio/CoreAudio.h>
 #include <IOKit/pwr_mgt/IOPMLib.h>
+#endif
 #include <dlfcn.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -49,7 +53,14 @@ static pthread_cond_t wakeC = PTHREAD_COND_INITIALIZER;
 static int woken;
 static int hooked;
 static GfxTarget tgt; /* the picture mpv draws into: the video's rectangle on the screen, in pixels */
+#if TARGET_OS_OSX
 static IOPMAssertionID awakeId;
+#define SB_APPLE_NAME "macOS"
+#elif TARGET_OS_TV
+#define SB_APPLE_NAME "tvOS"
+#else
+#define SB_APPLE_NAME "iOS"
+#endif
 
 /* what the app sees, all on the drawing thread */
 static struct {
@@ -113,6 +124,7 @@ enum { R_LOAD = 1, R_OTHER };
    asked at mpv's start and again on a thread at each video start (headphones plugged in, AirPods). */
 static atomic_int mixCh; /* the default output device's channels; 0 unknown */
 static int afOn = -1; /* the normalised fold-down as last set: -1 never */
+#if TARGET_OS_OSX
 static int device_channels(void) {
   AudioObjectPropertyAddress a = { kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectPropertyScopeGlobal,
                                    kAudioObjectPropertyElementMain };
@@ -132,6 +144,11 @@ static int device_channels(void) {
   free(l);
   return n;
 }
+#else
+static int device_channels(void) { /* (iOS, tvOS: AVAudioSession knows the route's channels; not asked yet) */
+  return 0;
+}
+#endif
 static void *ask_device(void *a) {
   (void)a;
   plat_thread_background(5);
@@ -159,12 +176,18 @@ static void opt(mpv_handle *h, const char *k, const char *v) {
 }
 static void *open_libmpv(void) {
   char p[1200];
-  char *base = SDL_GetBasePath(); /* in the app: Contents/Resources/, the libraries in Contents/Frameworks */
+  char *base = SDL_GetBasePath();
+#if TARGET_OS_OSX /* in the app: Contents/Resources/, the libraries in Contents/Frameworks */
   snprintf(p, sizeof p, "%s../Frameworks/libmpv.dylib", base ? base : "./");
+#else /* the bundle's own folder, the libraries in Frameworks beside the binary */
+  snprintf(p, sizeof p, "%sFrameworks/libmpv.dylib", base ? base : "./");
+#endif
   SDL_free(base);
   void *h = dlopen(p, RTLD_NOW | RTLD_LOCAL);
+#if TARGET_OS_OSX
   if (!h) /* development: a build run from the terminal, Homebrew's mpv */
     h = dlopen(getenv("SB_LIBMPV") ? getenv("SB_LIBMPV") : "/opt/homebrew/lib/libmpv.2.dylib", RTLD_NOW | RTLD_LOCAL);
+#endif
   if (!h)
     fprintf(stderr, "[video] libmpv: %s\n", dlerror());
   return h;
@@ -254,7 +277,7 @@ static void *loader(void *a) {
   opt(h, "demuxer-max-back-bytes", "50MiB");
   opt(h, "demuxer-seekable-cache", "yes");
   opt(h, "network-timeout", "30");
-  opt(h, "user-agent", "StremioOrigin (macOS; native)");
+  opt(h, "user-agent", "StremioOrigin (" SB_APPLE_NAME "; native)");
   opt(h, "stream-lavf-o", "reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=7");
   opt(h, "hr-seek", "no"); /* seeks land on a keyframe: at once, not after decoding up to the exact second */
   opt(h, "audio-client-name", "Origin");
@@ -872,6 +895,7 @@ static void keep_awake(int on) { /* a film playing keeps the display on; a previ
   if (on == awake)
     return;
   awake = on;
+#if TARGET_OS_OSX
   if (on)
     IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleDisplaySleep, kIOPMAssertionLevelOn,
                                 CFSTR("Origin is playing a video"), &awakeId);
@@ -879,6 +903,12 @@ static void keep_awake(int on) { /* a film playing keeps the display on; a previ
     IOPMAssertionRelease(awakeId);
     awakeId = 0;
   }
+#else /* the idle timer: SDL turns it off while a film plays */
+  if (on)
+    SDL_DisableScreenSaver();
+  else
+    SDL_EnableScreenSaver();
+#endif
 }
 void video_pump(void) {
   if (pending && ready()) {

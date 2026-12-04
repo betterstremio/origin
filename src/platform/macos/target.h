@@ -1,5 +1,5 @@
 /* What the macOS package has and how it behaves. The shared code reads these instead of asking which OS it is on;
-   tools/build.sh includes this file in every source file. Apple Silicon, macOS 12 or later. */
+   tools/build.sh includes this file in every source file. Apple Silicon, macOS 11 or later. */
 #ifndef SB_TARGET_H
 #define SB_TARGET_H
 #define SB_PKG_KIND "_macos-arm64.dmg"

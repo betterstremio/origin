@@ -61,7 +61,7 @@ app() {
   if [ "$(cat "$B/obj/.appid" 2>/dev/null)" != "$APPID" ]; then rm -f "$B"/obj/*.o; echo "$APPID" > "$B/obj/.appid"; fi
   newh="$(find "$ROOT/src" -name '*.h' -newer "$B/obj/.stamp" 2>/dev/null | head -1 || true)"; [ -f "$B/obj/.stamp" ] || newh=1
   : > "$c"
-  for f in "$TP"/crypto/*.c "$ROOT"/src/core/*.c "$ROOT"/src/ui/*.c "$ROOT"/src/screens/*.c "$ROOT"/src/platform/$PLAT/*.c "$ROOT"/src/main.c; do
+  for f in "$TP"/crypto/*.c "$ROOT"/src/core/*.c "$ROOT"/src/ui/*.c "$ROOT"/src/screens/*.c "$ROOT"/src/platform/$PLAT/*.c ${PLAT_SHARED:+"$ROOT"/src/platform/$PLAT_SHARED/*.c} "$ROOT"/src/main.c; do
     [ -f "$f" ] || continue
     case " $MODULES_OFF " in *" ${f#$ROOT/src/} "*) continue;; esac   # code this package leaves out (tools/targets/<target>.sh)
     case "$f" in
@@ -82,7 +82,7 @@ build_one() {   # one target, or one CPU type of Android
   OPT="-O2 -fno-strict-aliasing -ffunction-sections -fdata-sections"
   [ -n "${SB_FP:-}" ] && OPT="$OPT -fno-omit-frame-pointer -marm"   # SB_FP=1: frame pointers for the profiler
   [ -n "${SB_ASAN:-}" ] && OPT="-O1 -g -fsanitize=address -fno-omit-frame-pointer"
-  DEP_INC=""; BSUF=""; [ -n "${SB_ASAN:-}" ] && BSUF=-asan; MODULES_OFF=""
+  DEP_INC=""; BSUF=""; [ -n "${SB_ASAN:-}" ] && BSUF=-asan; MODULES_OFF=""; PLAT_SHARED=""   # PLAT_SHARED: a second source folder under src/platform that this target also compiles (Apple: apple)
   unset -f prepare_target 2>/dev/null || true
   source "$ROOT/tools/targets/$1.sh"
   [ $CLEAN = 1 ] && rm -rf "$B"
