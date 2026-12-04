@@ -1086,6 +1086,8 @@ static void refresh_tray(int kind) {
 static void sync_stop(int keepTimes);
 static int sync_carry(Cue *cues, int n);
 static void sync_auto_follow(unsigned was);
+static void sync_restart(int was);
+static int sync_running(void);
 static unsigned cueTimesGen; /* bumped when the lines' times change in place (Auto-sync): their index is made again */
 /* The chosen subtitle's progress. A token per choice (an answer for an earlier choice is dropped); while its lines
    load, the tray shows a spinner on it; a file that cannot be read says so. Each choice and its first line on screen
@@ -1171,7 +1173,9 @@ static void on_sub_cues(int status_, Cue *cues, int n, void *ud) {
     return;
   } /* another choice since */
   if (n > 0) {
+    int was = 0; /* a sync check under way on the old lines: made again on the new ones */
     if (SL.pendingEnc) { /* the same file in another code page: an Auto-sync's times carry over */
+      was = sync_running();
       sync_stop(sync_carry(cues, n));
       P.subEnc = SL.pendingEnc;
       SL.pendingEnc = 0;
@@ -1180,6 +1184,7 @@ static void on_sub_cues(int status_, Cue *cues, int n, void *ud) {
     P.cues = cues;
     P.ncues = n;
     SL.wait = 0;
+    sync_restart(was);
     fprintf(stderr, "[subs] external: %d lines read in %.1f s\n", n, now_() - SL.at);
     refresh_tray(4);
     return;
@@ -1706,6 +1711,9 @@ static void sync_stop(int keepTimes) {
 static int sync_carry(Cue *cues, int n) {
   if (!SY.base || SY.nbase != P.ncues || n != P.ncues)
     return 0;
+  for (int i = 0; i < n; i++)
+    if (cues[i].s != SY.base[2 * i] || cues[i].e != SY.base[2 * i + 1])
+      return 0; /* not the same lines' times (the file changed meanwhile): the new ones stand, Reset has none to go back to */
   for (int i = 0; i < n; i++) {
     cues[i].s = P.cues[i].s;
     cues[i].e = P.cues[i].e;
@@ -1718,6 +1726,19 @@ static int sync_carry(Cue *cues, int n) {
 static void sync_auto_follow(unsigned was) {
   if (SY.autoWant && SY.autoTok == was)
     SY.autoTok = SL.tok;
+}
+/* 0: no check under way; 1: the app's own (quiet); 2: the viewer's */
+static int sync_running(void) {
+  return SY.phase ? (SY.quiet ? 1 : 2) : 0;
+}
+static void sync_run(void);
+static void sync_restart(int was) {
+  if (was == 1) { /* the app's own check: made again, quietly, once the new lines have settled */
+    SY.autoWant = 1;
+    SY.autoTok = SL.tok;
+    SY.autoAt = now_();
+  } else if (was == 2)
+    sync_run(); /* the viewer's: started again, as if pressed */
 }
 static void sync_end(const char *why) {
   if (SY.job) {
@@ -1739,6 +1760,7 @@ static void sync_undo(void) { /* Reset: the lines' own times again */
     }
     cueTimesGen++;
   }
+  SY.autoWant = 0; /* nor does the app's own check come back later */
   sync_stop(0);
 }
 static void sync_run(void) {
