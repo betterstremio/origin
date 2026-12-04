@@ -1,4 +1,5 @@
 #include <ctype.h>
+#include <limits.h>
 #include "core/anime_map.h"
 #include "core/stremio.h"
 #include "core/bgtrailer.h"
@@ -11,6 +12,7 @@
 #include "core/addons.h"
 #include "core/anime_addon.h"
 #include "core/nuvio.h"
+#include "core/nuvio_home.h"
 #include "core/best.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -65,6 +67,10 @@ static double tms(const cJSON *v) { /* _mtime as epoch ms or ISO text */
 }
 int sb_is_imdb(const char *id) {
   return id && id[0] == 't' && id[1] == 't';
+}
+/* a file size an addon (or a kept pick) names: none for what no file has (negative, NaN, infinite, 100 TB and up) */
+static double sane_size(double d) {
+  return d > 0 && d < 1e14 ? d : 0;
 }
 static void copy_str(char *dst, size_t cap, const char *s) {
   if (!cap)
@@ -319,13 +325,49 @@ static int addon_pinned(const cJSON *ad) {
 }
 /* every installed catalog a board can show, in addon order (as the official board): one asked with nothing chosen,
    or with the first option of each required property (Cinemeta's "year" with this year); never one that needs a
-   search or a list of ids. from: how many to pass over first */
-static int board_defs(CatalogDef *out, int max, int from) {
-  int n = 0, seen = 0;
+   search or a list of ids */
+/* the Nuvio account's Home settings, or NULL (another account, or none set: Home as before) */
+static const cJSON *nv_home_items(void) {
+  const cJSON *items = acct_is_nuvio() ? store_node("nvHomeCats") : NULL;
+  return cJSON_IsArray(items) && cJSON_GetArraySize(items) ? items : NULL;
+}
+static void ref_key(const CatRef *r, char *out, size_t cap) {
+  snprintf(out, cap, "a%d_%d", r->ai, r->ci);
+}
+static void ref_def(const CatRef *r, CatalogDef *d) {
+  const char *ctype = js_str(r->cat, "type", ""), *cid = js_str(r->cat, "id", ""), *nm = js_str(r->cat, "name", "");
+  char base[ADDON_URL_MAX], ex[200], title[96], key[48], path[ADDON_URL_MAX], te[96], ie[300], t[420];
+  addon_base(r->ad, base, sizeof base);
+  addon_cat_default_extra(r->cat, ex, sizeof ex);
+  if (r->title)
+    copy_str(title, sizeof title, r->title);
+  else
+    snprintf(title, sizeof title, "%s%s%s", nm, *nm ? " · " : "", type_label(ctype));
+  ref_key(r, key, sizeof key);
+  addon_urlenc(ctype, te, sizeof te);
+  addon_urlenc(cid, ie, sizeof ie);
+  snprintf(t, sizeof t, "/catalog/%s/%s", te, ie);
+  addon_join(path, sizeof path, base, t);
+  def_set(d, title, ctype, path, ex, addon_cat_extra(r->cat, "skip", NULL, NULL, NULL), key);
+}
+#define HOME_ROWS 8
+/* home: Home's list (a Nuvio account's own settings applied: only the best HOME_ROWS are kept while the catalogues are
+   walked, however many there are); else every catalogue, in addon order. eligible: how many catalogues there were
+   before the settings left some out. skipHome: leave out the ones Home shows */
+static int board_defs(CatalogDef *out, int max, int skipHome, int home, int *eligible) {
+  CatRef best[HOME_ROWS];
+  CatalogDef onHome[HOME_ROWS];
+  int nHome = skipHome && !home ? board_defs(onHome, HOME_ROWS, 0, 1, NULL) : 0;
+  const cJSON *items = home ? nv_home_items() : NULL;
+  int nb = 0, n = 0, seen = 0;
   cJSON *a = sb_addons();
   const cJSON *ad;
+  if (eligible)
+    *eligible = 0;
   if (!a)
     return 0;
+  if (max > HOME_ROWS && home)
+    max = HOME_ROWS;
   int ai = 0;
   cJSON_ArrayForEach(ad, a) {
     if (!sb_addon_on(ad) || addon_pinned(ad)) {
@@ -333,8 +375,6 @@ static int board_defs(CatalogDef *out, int max, int from) {
       continue;
     }
     const cJSON *cats = js_arr(js_obj(ad, "manifest"), "catalogs"), *cat;
-    char base[ADDON_URL_MAX];
-    addon_base(ad, base, sizeof base);
     int ci = 0;
     if (cats)
       cJSON_ArrayForEach(cat, cats) {
@@ -344,29 +384,45 @@ static int board_defs(CatalogDef *out, int max, int from) {
           ci++;
           continue;
         } /* a debrid service's own file list (AIOStreams' "TorBox" library): no artwork, no row */
-        if (ctype && cid && *ctype && *cid && addon_cat_default_extra(cat, ex, sizeof ex) == 0 && seen++ >= from &&
-            n < max) {
-          CatalogDef *d = &out[n++];
-          const char *nm = js_str(cat, "name", "");
-          char title[96], key[48], path[ADDON_URL_MAX], te[96], ie[300], t[420];
-          snprintf(title, sizeof title, "%s%s%s", nm, *nm ? " · " : "", type_label(ctype));
-          snprintf(key, sizeof key, "a%d_%d", ai, ci);
-          addon_urlenc(ctype, te, sizeof te);
-          addon_urlenc(cid, ie, sizeof ie);
-          snprintf(t, sizeof t, "/catalog/%s/%s", te, ie);
-          addon_join(path, sizeof path, base, t);
-          def_set(d, title, ctype, path, ex, addon_cat_extra(cat, "skip", NULL, NULL, NULL), key);
+        if (ctype && cid && *ctype && *cid && addon_cat_default_extra(cat, ex, sizeof ex) == 0) {
+          CatRef ref = { ad, cat, ai, ci, seen, 0, 0, NULL };
+          if (home) {
+            if (nv_home_ref(items, &ref) && max > 0) {
+              int pos = nb;
+              while (pos > 0 && nv_home_cmp(&ref, &best[pos - 1]) < 0)
+                --pos;
+              if (pos < max) {
+                if (nb < max)
+                  ++nb;
+                memmove(best + pos + 1, best + pos, (size_t)(nb - pos - 1) * sizeof *best);
+                best[pos] = ref;
+              }
+            }
+          } else if (n < max) {
+            char key[48];
+            int shown = 0;
+            ref_key(&ref, key, sizeof key);
+            for (int i = 0; i < nHome && !shown; i++)
+              shown = !strcmp(onHome[i].key, key);
+            if (!shown)
+              ref_def(&ref, &out[n++]);
+          }
+          seen++;
         }
         ci++;
       }
     ai++;
   }
+  if (eligible)
+    *eligible = seen;
+  for (int i = 0; i < nb; i++)
+    ref_def(&best[i], &out[n++]);
   return n;
 }
 int sb_pinned_defs(CatalogDef *out, int max) {
   int n = 0;
   cJSON *a = sb_addons();
-  const cJSON *ad;
+  const cJSON *ad, *items = nv_home_items();
   if (!a)
     return 0;
   cJSON_ArrayForEach(ad, a) {
@@ -383,7 +439,14 @@ int sb_pinned_defs(CatalogDef *out, int max) {
       if (!ct || !ci || n >= max || addon_cat_default_extra(cat, ex, sizeof ex))
         continue;
       char title[96], key[48], path[ADDON_URL_MAX], te[96], ie[300], t[420];
-      snprintf(title, sizeof title, "%s: %s", nm, type_label(ct));
+      const cJSON *it = items ? nv_home_item(items, ad, ct, ci) : NULL;
+      const char *custom = it ? js_str(it, "custom_title", "") : "";
+      if (nv_home_hidden(it))
+        continue;
+      if (*custom)
+        copy_str(title, sizeof title, custom);
+      else
+        snprintf(title, sizeof title, "%s: %s", nm, type_label(ct));
       snprintf(key, sizeof key, "pin_%d", n);
       addon_urlenc(ct, te, sizeof te);
       addon_urlenc(ci, ie, sizeof ie);
@@ -394,10 +457,9 @@ int sb_pinned_defs(CatalogDef *out, int max) {
   }
   return n;
 }
-#define HOME_ROWS 8
 int sb_home_defs(CatalogDef *out, int max) {
-  int n = board_defs(out, max < HOME_ROWS ? max : HOME_ROWS, 0);
-  if (!n) {
+  int eligible, n = board_defs(out, max < HOME_ROWS ? max : HOME_ROWS, 0, 1, &eligible);
+  if (!n && !eligible) {
     const char *defs[4][4] = { { "Popular · Movies", "movie", CINEMETA "/catalog/movie/top", "cin_m_top" },
                                { "Popular · Series", "series", CINEMETA "/catalog/series/top", "cin_s_top" },
                                { "Top Rated · Movies", "movie", CINEMETA "/catalog/movie/imdbRating", "cin_m_ir" },
@@ -430,7 +492,7 @@ int sb_disc_defs(CatalogDef *out, int max, const char *type, int own) {
   }
   if (n < max &&
       !own) { /* own: the Shows / Movies tabs keep to their own rows; the addons' catalogues are on the Catalogue */
-    int m = board_defs(out + n, max - n, HOME_ROWS), w = n;
+    int m = board_defs(out + n, max - n, 1, 0, NULL), w = n;
     for (int i = 0; i < m; i++)
       if (!type || !strcmp(out[n + i].type, type)) {
         if (w != n + i)
@@ -579,7 +641,7 @@ int sb_kind_defs(CatalogDef *out, int max, const char *type, int lowMem) {
 }
 /* the Catalogue tab: every installed catalogue of every addon, in addon order (Home's first rows too) */
 int sb_all_defs(CatalogDef *out, int max) {
-  return board_defs(out, max, 0);
+  return board_defs(out, max, 0, 0, NULL);
 }
 /* ---- a collection's sources (the order of Nuvio's fetchAddonSourceItems, GPL-3.0) ---- */
 static const cJSON *cat_find(const cJSON *ad, const char *id, const char *type, int comma) {
@@ -886,7 +948,10 @@ static void on_catalog(int st, const unsigned char *b, size_t len, void *ud) {
       cat_answer(r, l, 0);
     else
       itemlist_free(l);
-    if (getenv("SB_SLOWLOG"))
+    static int slowLog = -1;
+    if (slowLog < 0)
+      slowLog = getenv("SB_SLOWLOG") != NULL;
+    if (slowLog)
       fprintf(stderr, "[cat] %d metas, %d kept: list %u ms, slim %u ms, page %u ms (%s)\n", cJSON_GetArraySize(metas),
               r->n, tq1 - tq0, tq2 - tq1, SDL_GetTicks() - tq2,
               same    ? "same"
@@ -1170,10 +1235,11 @@ int sb_runtime_min(const char *s) {
   for (const char *q = buf; *q; q++) {
     if (!(*q >= '0' && *q <= '9') || (q > buf && q[-1] >= '0' && q[-1] <= '9'))
       continue;
-    int v = atoi(q);
+    int v = 0;
     const char *e = q;
-    while (*e >= '0' && *e <= '9')
-      e++;
+    for (; *e >= '0' && *e <= '9'; e++)
+      if (v < 100000)
+        v = v * 10 + (*e - '0'); /* (bounded: an addon's "40000000 h" must not overflow the minutes) */
     while (*e == ' ')
       e++;
     if (h < 0 && unit_at(e, 'h', HL))
@@ -1363,12 +1429,7 @@ void sb_meta(const char *type, const char *id, void (*cb)(cJSON *, void *), void
 
 /* ---- library ------------------------------------------------------------------------------- */
 static cJSON *lib_arr(void) {
-  cJSON *l = store_node("lib");
-  if (!cJSON_IsObject(l)) {
-    l = cJSON_CreateObject();
-    store_set_node("lib", l);
-  }
-  return l;
+  return store_branch("lib", 0);
 }
 cJSON *lib_all(void) {
   return lib_arr();
@@ -1688,13 +1749,9 @@ int lib_cw_remove(const char *id) {
   const cJSON *state = js_obj(lib_get(id), "state");
   if (!state)
     return 0;
-  cJSON *dismissed = store_node("cwDismissed");
-  if (!cJSON_IsObject(dismissed)) {
-    dismissed = cJSON_CreateObject();
-    if (!dismissed)
-      return 0;
-    store_set_node("cwDismissed", dismissed);
-  }
+  cJSON *dismissed = store_branch("cwDismissed", 0);
+  if (!dismissed)
+    return 0;
   double now = (double)time(NULL) * 1000;
   double watched = tms(cJSON_GetObjectItemCaseSensitive(state, "lastWatched"));
   cJSON *mark = cJSON_CreateObject();
@@ -2639,15 +2696,16 @@ static int stream_parse(Stream *o, const cJSON *s, const char *addon) {
   const cJSON *bh = js_obj(s, "behaviorHints");
   const cJSON *cached = cJSON_GetObjectItemCaseSensitive(bh, "cached");
   if (o->url[0] && !o->p2p && strncmp(o->url, "ytid:", 5)) {
-    if (cJSON_IsBool(cached))
+    if (cJSON_IsBool(cached)) {
       o->cache = cJSON_IsTrue(cached) ? STREAM_CACHE_READY : STREAM_CACHE_PENDING;
-    else
+      o->debridVerified = 1;
+    } else
       o->cache = best_stream_cache_label(o->name, o->title);
   }
   copy_str(o->filename, sizeof o->filename, js_str(bh, "filename", ""));
   copy_str(o->binge, sizeof o->binge, js_str(bh, "bingeGroup", ""));
   o->notWeb = js_bool(bh, "notWebReady", 0);
-  o->size = js_numstr(bh, "videoSize", 0);
+  o->size = sane_size(js_numstr(bh, "videoSize", 0));
   copy_str(o->hash, sizeof o->hash, js_str(bh, "videoHash", ""));
   const cJSON *ph = js_obj(bh, "proxyHeaders");
   if (o->url[0] && !o->p2p && strncmp(o->url, "ytid:", 5)) {
@@ -2773,7 +2831,7 @@ static void stream_part_done(StreamPart *p) {
   StreamReq *r = p->req;
   --r->pending;
   if (!r->cancelled && r->ans)
-    r->ans(r->pending, r->count, r->ud);
+    r->ans(r->pending, r->count, p->idx, r->ud);
   if (r->pending <= 0) {
     if (!r->cancelled)
       r->done(r->total, r->ud);
@@ -2994,6 +3052,7 @@ int sb_resume_stream(const char *id, const char *vid, Stream *out) {
   copy_str(out->title, sizeof out->title, js_str(s, "title", ""));
   out->p2p = !strncmp(out->url, "p2p://", 6);
   out->addonKey = strtoull(js_str(s, "addonKey", ""), NULL, 16);
+  out->debridVerified = js_bool(s, "debrid", 0);
   int cache = (int)js_num(s, "cache", STREAM_CACHE_UNKNOWN);
   if (cache == STREAM_CACHE_READY || cache == STREAM_CACHE_PENDING)
     out->cache = cache;
@@ -3004,7 +3063,7 @@ int sb_resume_stream(const char *id, const char *vid, Stream *out) {
   copy_str(out->binge, sizeof out->binge, js_str(s, "binge", ""));
   copy_str(out->filename, sizeof out->filename, js_str(s, "filename", ""));
   copy_str(out->hash, sizeof out->hash, js_str(s, "hash", ""));
-  out->size = js_num(s, "size", 0);
+  out->size = sane_size(js_num(s, "size", 0));
   /* a stream this device can't play (a 4K or AV1 file remembered from a choice made by hand, a device that changed) is
      not resumed: the best stream for this device is chosen instead */
   {
@@ -3020,11 +3079,9 @@ int sb_resume_stream(const char *id, const char *vid, Stream *out) {
 void sb_remember_stream(const char *id, const char *vid, const Stream *s) {
   if (!s->url[0])
     return;
-  cJSON *all = store_node("streams");
-  if (!cJSON_IsObject(all)) {
-    all = cJSON_CreateObject();
-    store_set_node("streams", all);
-  }
+  cJSON *all = store_branch("streams", 0);
+  if (!all)
+    return;
   char k[200];
   snprintf(k, sizeof k, "%s_%s", id, vid);
   cJSON_DeleteItemFromObjectCaseSensitive(all, k);
@@ -3041,6 +3098,8 @@ void sb_remember_stream(const char *id, const char *vid, const Stream *s) {
   }
   if (s->cache != STREAM_CACHE_UNKNOWN)
     cJSON_AddNumberToObject(o, "cache", s->cache);
+  if (s->debridVerified)
+    cJSON_AddBoolToObject(o, "debrid", 1);
   /* what the stream needs again to play the same way: its headers, its group for the next episode, its file's facts */
   if (s->hdrs[0])
     cJSON_AddStringToObject(o, "hdrs", s->hdrs);
@@ -3057,6 +3116,16 @@ void sb_remember_stream(const char *id, const char *vid, const Stream *s) {
   cJSON_AddItemToObject(all, k, o);
   if (cJSON_GetArraySize(all) > 60)
     cJSON_DeleteItemFromArray(all, 0);
+  store_set_node("streams", all);
+}
+
+void sb_forget_stream(const char *id, const char *vid) {
+  cJSON *all = store_node("streams");
+  char k[200];
+  snprintf(k, sizeof k, "%s_%s", id, vid);
+  if (!cJSON_IsObject(all) || !cJSON_GetObjectItemCaseSensitive(all, k))
+    return;
+  cJSON_DeleteItemFromObjectCaseSensitive(all, k);
   store_set_node("streams", all);
 }
 

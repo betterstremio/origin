@@ -6,9 +6,13 @@
    on this TV into what came down, and pushes the merged whole. What came down last time is kept ("nvLibIds",
    "nvW") so a removal on either side can be told from something the other side has not seen yet. */
 #include "core/nuvio.h"
+#include "core/app.h"
+#include "core/sync.h"
+#include <limits.h>
 #include <strings.h>
 #include "core/stremio.h"
 #include "core/nuvio_merge.h"
+#include "core/nuvio_home.h"
 #include "core/recs.h"
 #include "core/tmdb.h"
 #include "screens/player.h"
@@ -266,9 +270,9 @@ const char *nv_email(void) {
   return js_str(store_node("nvUser"), "email", "");
 }
 static int syncGen = 1; /* moves with the profile: anything still out for the old one is dropped */
-static const char *const SCOPED[] = { "addons",    "lib",       "streams",   "recsDismissed", "cwDismissed",
+static const char *const SCOPED[] = { "addons",     "lib",       "streams",   "recsDismissed", "cwDismissed",
                                       "nvLastSync", "recsLang1", "recsLang2", "recsLang3",     "recsLang4",
-                                      "recsLang5",  "recsLang6", "recsLang7", "recsLang8" };
+                                      "recsLang5",  "recsLang6", "recsLang7", "recsLang8",     "nvHomeCats" };
 /* (For You's languages are each profile's own: one watches Hindi and Malayalam, another Tamil. The ones chosen before
    this stay with the profile that was in use; the others start on Automatic. The region stays the TV's) */
 #define NSCOPED ((int)(sizeof SCOPED / sizeof *SCOPED))
@@ -871,12 +875,16 @@ typedef struct {
   char urls[64][ADDON_URL_MAX], names[64][96];
   cJSON *man[64];
 } AddReq;
-static int addonsForce, addonsRetries;
+static int addonsForce, addonsRetries, addonsOut;
 static double addonsRetryAt;
+int nv_addons_pending(void) {
+  return addonsOut;
+}
 void nv_addons_force_next(void) {
   addonsForce = 1;
 }
 static void add_end(AddReq *r, int changed) {
+  addonsOut--;
   if (r->cb)
     r->cb(changed, r->ud);
   for (int i = 0; i < 64; i++)
@@ -1142,6 +1150,34 @@ void nv_use_tmdb_key(
   credsAt = 0;
   pull_creds();
 }
+/* what Nuvio shows on Home: which of the addons' catalogues, in what order, under what titles (its "Catalog order"
+   screen). Kept as the list of items ("nvHomeCats": addon_id, type, catalog_id, enabled, order, custom_title,
+   is_collection); core/stremio.c applies it to Home. A profile that never set it has no row: Home as before */
+static int homePullGen; /* the profile generation a Home pull is out for: one at a time, so a slower reply never lands
+                           after a newer one */
+static void on_home_cats(int st, const cJSON *j, void *ud) {
+  int gen = (int)(intptr_t)ud;
+  if (homePullGen == gen)
+    homePullGen = 0;
+  if (gen != syncGen || st != 200 || !cJSON_IsArray(j))
+    return; /* (another profile since it was asked, or no answer: what is kept stays) */
+  const cJSON *row = cJSON_GetArrayItem(j, 0), *items = js_arr(js_obj(row, "settings_json"), "items");
+  if (!row || !nv_home_items_ok(items))
+    return; /* (no row, or one this build cannot read: what is kept stays) */
+  cJSON *cur = store_node("nvHomeCats");
+  int n = cJSON_GetArraySize(items);
+  if (n ? cur && cJSON_Compare(items, cur, 1) : !cur)
+    return;
+  if (n) {
+    cJSON *copy = cJSON_Duplicate(items, 1);
+    if (!copy || !store_set_node("nvHomeCats", copy))
+      return;
+  } else
+    store_remove("nvHomeCats");
+  store_flush();
+  fprintf(stderr, "[nuvio] Home's catalogue settings: %d entries\n", n);
+  sync_home_changed(); /* Home is asked again with the new order, in a pause of the remote */
+}
 void nv_sync_addons(void (*cb)(int, void *), void *ud) {
   if (!nv_signed_in() || !nv_profile_current() || !store_get("nvOwner", NULL)) {
     if (cb)
@@ -1150,10 +1186,18 @@ void nv_sync_addons(void (*cb)(int, void *), void *ud) {
   }
   if (!tmdb_builtin())
     pull_creds();
+  if (homePullGen != syncGen) {
+    cJSON *hp = cJSON_CreateObject();
+    cJSON_AddNumberToObject(hp, "p_profile_id", nv_profile_current());
+    cJSON_AddStringToObject(hp, "p_platform", "home_catalog_shared");
+    homePullGen = syncGen;
+    rpc("sync_pull_home_catalog_settings", hp, on_home_cats, (void *)(intptr_t)syncGen);
+  }
   AddReq *r = calloc(1, sizeof *r);
   r->cb = cb;
   r->ud = ud;
   r->gen = syncGen;
+  addonsOut++;
   char q[300];
   snprintf(q, sizeof q, "user_id=eq.%s&profile_id=eq.%d&select=*&order=sort_order.asc", store_get("nvOwner", ""),
            addon_profile());

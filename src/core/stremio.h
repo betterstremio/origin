@@ -158,6 +158,7 @@ typedef struct {
   int notWeb, nsubs;
   unsigned long long addonKey;
   StreamCache cache;
+  int debridVerified; /* the addon said so itself (behaviorHints.cached), not a label's guess */
 } Stream;
 typedef struct {
   char name[96];
@@ -176,8 +177,10 @@ unsigned sb_streams(const char *type, const char *vid, StreamPartCb part, Stream
 int sb_stream_is_limit(const Stream *s); /* the entry is an addon saying its rate limit is reached */
 unsigned sb_streams_bg(const char *type, const char *vid, StreamPartCb part, StreamDoneCb done, void *ud);
 void sb_streams_cancel(unsigned tok);
-/* the same, also told after each answer how many addons are still out of how many (the "waiting for N addons" line) */
-typedef void (*StreamAnsCb)(int pending, int count, void *ud);
+/* the same, also told after each answer how many addons are still out of how many (the "waiting for N addons" line)
+   and which one answered: idx, its place among the addons serving the video (the groupIdx of its part, which only
+   comes when it had streams) */
+typedef void (*StreamAnsCb)(int pending, int count, int idx, void *ud);
 unsigned sb_streams_ex(const char *type, const char *vid, StreamPartCb part, StreamDoneCb done, StreamAnsCb ans,
                        void *ud);
 /* the addons that serve streams for this video, in the user's order; then one of them alone, by that
@@ -188,6 +191,7 @@ void sb_stream_info(const Stream *s, char *out, size_t cap);
 /* the last played stream of a title/episode */
 int sb_resume_stream(const char *id, const char *vid, Stream *out);
 void sb_remember_stream(const char *id, const char *vid, const Stream *s);
+void sb_forget_stream(const char *id, const char *vid); /* (the stream remembered for it is not offered again) */
 
 /* ---- subtitles ---- */
 /* from: where it came from (the stream itself, a subtitles addon, the OpenSubtitles fallback); addon: that source's

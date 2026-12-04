@@ -584,11 +584,19 @@ static void p2p_test_tick(int frame) {
     }
   }
 }
+#if SB_WEBOS
+static int drawW, drawH; /* the drawing size the viewport was last given */
+#endif
 /* the mouse's place in layout units through window and drawable pixels */
 static void to_layout(SDL_Window *win, int mx, int my, float *x, float *y) {
   int ww, wh, pw, ph, vx, vy, vw, vh;
   SDL_GetWindowSize(win, &ww, &wh);
+#if SB_WEBOS
+  pw = drawW;
+  ph = drawH;
+#else
   GL_SIZE(win, &pw, &ph);
+#endif
   gfx_viewport(&vx, &vy, &vw, &vh);
   float kx = ww > 0 ? (float)pw / ww : 1, ky = wh > 0 ? (float)ph / wh : 1;
   *x = vw > 0 ? (mx * kx - vx) * SB_W / vw : 0;
@@ -795,6 +803,15 @@ int main(int argc, char **argv) {
   int dw, dh;
   GL_SIZE(win, &dw, &dh);
   fprintf(stderr, "[start] %s window %dx%d drawable %dx%d\n", plat_device_name(), w, h, dw, dh);
+#if SB_WEBOS
+  {
+    int sw = w, sh = h;
+    if (plat_egl_surface_size(&sw, &sh))
+      fprintf(stderr, "[start] EGL surface %dx%d\n", sw, sh);
+    drawW = dw = sw;
+    drawH = dh = sh;
+  }
+#endif
   if (!gfx_init(dw, dh))
     return 1;
   if (form_touch()) { /* a phone or a tablet: layout units are dp */
@@ -914,13 +931,19 @@ int main(int argc, char **argv) {
     pace_init();
 #endif
   unsigned cancelEv = plat_touch_cancel_event();
+#if SB_WEBOS
+  int resizeAfterSwap = 0;
+#endif
   while (!app_quitting()) {
     SDL_Event e;
     Uint32 tEv0 = SDL_GetTicks();
     while (SDL_PollEvent(&e)) {
       if (app_away_take_input_leave())
         away_input_reset(); /* clear gestures before the away guard drops queued touch events */
-      if (getenv("SB_EVLOG") || frame < 120)
+      static int evLog = -1;
+      if (evLog < 0)
+        evLog = getenv("SB_EVLOG") != NULL;
+      if (evLog || frame < 120)
         if (e.type == SDL_QUIT || e.type == SDL_KEYDOWN || e.type == SDL_KEYUP || e.type == SDL_WINDOWEVENT)
           fprintf(stderr, "[ev] type=%d%s sc=%d sym=%d win=%d\n", e.type, e.type == SDL_QUIT ? " QUIT" : "",
                   e.type == SDL_KEYDOWN || e.type == SDL_KEYUP ? e.key.keysym.scancode : 0,
@@ -1128,13 +1151,45 @@ int main(int argc, char **argv) {
         app_pointer_leave();
 #endif
       } else if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED) {
-        GL_SIZE(win, &dw, &dh);
-        gfx_resize(dw, dh);
-        form_safe_refresh();
-        if (form_touch()) {
-          touch_cancel();
-          fingerOn = finger2On = fingerSwallow = 0;
-          fprintf(stderr, "[form] surface %dx%d: canvas %.0fx%.0f\n", dw, dh, SB_W, SB_H);
+        int gw, gh;
+        GL_SIZE(win, &gw, &gh);
+        int nw = gw, nh = gh, apply = 1;
+#if SB_WEBOS
+        resizeAfterSwap = 1;
+        /* A TV's window does not shrink, yet the compositor reports a smaller one at times: 1280x720 for a full-screen
+           window whose EGL surface stays 1920x1080 (LG OLED55BX, webOS 5.6.2, after a while in use, #11). The size
+           that counts is the EGL surface's, asked of the driver: it is taken when it differs from the drawing size,
+           larger or smaller, and when the driver does not answer the drawing size stays as it is. */
+        apply = plat_egl_surface_size(&nw, &nh) && (nw != dw || nh != dh);
+#endif
+        { /* every one is logged, one line a second at most, so one on a TV shows in the log */
+          static Uint32 sizeLogAt;
+          static int sizeSkipped;
+          Uint32 now = SDL_GetTicks();
+          if (!sizeLogAt || now - sizeLogAt >= 1000) {
+            fprintf(stderr, "[win] resize %dx%d (drawable %dx%d, surface %dx%d), drawing %dx%d: %s%s\n", e.window.data1,
+                    e.window.data2, gw, gh, nw, nh, dw, dh, apply ? "applied" : "ignored",
+                    sizeSkipped ? " (more came in between)" : "");
+            sizeLogAt = now;
+            sizeSkipped = 0;
+          } else
+            sizeSkipped = 1;
+        }
+        if (apply) {
+          dw = nw;
+          dh = nh;
+          gfx_resize(dw, dh);
+#if SB_WEBOS
+          video_set_surface(dw, dh); /* the plane's rectangle is read in the drawable's pixels */
+          drawW = dw;
+          drawH = dh;
+#endif
+          form_safe_refresh();
+          if (form_touch()) {
+            touch_cancel();
+            fingerOn = finger2On = fingerSwallow = 0;
+            fprintf(stderr, "[form] surface %dx%d: canvas %.0fx%.0f\n", dw, dh, SB_W, SB_H);
+          }
         }
       }
 #if SB_WINDOWED
@@ -1394,7 +1449,10 @@ int main(int argc, char **argv) {
     static double accTick, accDraw, accEnd, accPump;
     accTick += tA - tCpu0;
     accDraw += tB - tA;
-    if (getenv("SB_STATS")) {
+    static int statsOn = -1;
+    if (statsOn < 0)
+      statsOn = getenv("SB_STATS") != NULL;
+    if (statsOn) {
       char fs[96];
       snprintf(fs, sizeof fs, "%d fps  %d calls  %d quads  %d MB", fps, gfx_draw_calls(), gfx_quads(), img_used_mb());
       text_draw(fs, 1870, 1030, 22, 500, WHITE_A(120), 0, 0, ALIGN_RIGHT);
@@ -1413,6 +1471,19 @@ int main(int argc, char **argv) {
       glFinish();
     Uint64 tG1 = SDL_GetPerformanceCounter();
     GL_SWAP(win);
+#if SB_WEBOS
+    if (resizeAfterSwap) { /* a resize may be applied by the swap itself: ask the surface again once it has */
+      resizeAfterSwap = 0;
+      int sw, sh;
+      if (plat_egl_surface_size(&sw, &sh) && (sw != dw || sh != dh)) {
+        drawW = dw = sw;
+        drawH = dh = sh;
+        gfx_resize(dw, dh);
+        video_set_surface(dw, dh);
+        form_safe_refresh();
+      }
+    }
+#endif
     Uint32 tSwap = SDL_GetTicks();
     { /* the rate the screen really takes frames at: a webOS 4 TV takes 48 a second, not its panel's 60 (paced at 60, a
          fifth of the frames were never shown and all motion ran at four fifths of its speed). Measured once, at the

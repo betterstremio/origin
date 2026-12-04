@@ -634,6 +634,7 @@ static void enc_run(Img *im) {
 static void *encoder(void *a) {
   (void)a;
   plat_thread_background(15); /* the lowest the app uses */
+  plat_thread_batch();
   for (;;) {
     pthread_mutex_lock(&mu);
     while (!ejn)
@@ -843,6 +844,7 @@ static int near_focus(const Img *im) {
 }
 static void *worker(void *a) {
   plat_thread_background(10);
+  plat_thread_batch();
   int wid = (int)(intptr_t)a;
   net_keep_this_thread();
   for (;;) {
@@ -893,6 +895,8 @@ int img_init(const char *dir) {
   long nc = sysconf(_SC_NPROCESSORS_ONLN);
   if (nc >= 4 && (mb <= 0 || mb >= 1500))
     decMax = nc > 5 ? 4 : (int)nc - 1;
+  if (mb > 0 && mb <= 2048 && decMax > 2)
+    decMax = 2; /* 3 decoders on a quad-core 2 GB stick compete with the drawing thread: two at most */
 #if SB_WINDOWED
   if (nc > 6)
     decMax = nc - 2 > 8 ? 8 : (int)nc - 2; /* a desktop CPU: every core but the drawing's and the system's, up to 8 */
