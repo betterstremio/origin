@@ -96,7 +96,8 @@ static struct {
   int ntxt;
   int curAud, curTxt;
   int bindWanted, died;
-  int muteGate, muteOk, silentInFlight, muteTries;
+  int muteGate, muteOk, silentInFlight, silentFailed, muteTries;
+  Uint32 silentSince;
 } S;
 static int silentNext; /* the next load plays only once its volume 0 is confirmed (under mu) */
 static char url[8192];
@@ -569,9 +570,20 @@ static bool on_event(LSHandle *h, LSMessage *m, void *ctx) {
   pthread_mutex_unlock(&mu);
   return true;
 }
-static void start_load(void);
+static void start_load(int requireMute);
 static void media_command_locked(const char *method);
 static void silent_ask(unsigned ses, const char *mid);
+static void silent_begin_locked(void) {
+  if (S.silentInFlight++ == 0)
+    S.silentSince = SDL_GetTicks();
+}
+static void unload_media(const char *mid) {
+  if (!mid[0])
+    return;
+  char b[128];
+  snprintf(b, sizeof b, "{\"mediaId\":\"%s\"}", mid);
+  call("unload", b, NULL, NULL);
+}
 static int txtPending = -2; /* a subtitle choice made before the pipeline had loaded: sent once it has (-2 none) */
 static bool on_load(LSHandle *h, LSMessage *m, void *ctx) {
   (void)h;
@@ -580,23 +592,27 @@ static bool on_load(LSHandle *h, LSMessage *m, void *ctx) {
   char mid[64] = "";
   if (p)
     str_in(p, NULL, "\"mediaId\":\"", mid, sizeof mid);
-  if ((unsigned)(uintptr_t)ctx != session) {
-    if (mid[0]) {
-      char b[128];
-      snprintf(b, sizeof b, "{\"mediaId\":\"%s\"}", mid);
-      call("unload", b, NULL, NULL);
-    }
+  unsigned ses = (unsigned)(uintptr_t)ctx;
+  if (ses != session) {
+    unload_media(mid);
     return true;
   } /* a cancelled load still made a pipeline: free the decoder */
   if (!mid[0]) {
     pthread_mutex_lock(&mu);
-    S.error = 1;
-    S.st = VID_ERROR;
-    snprintf(S.err, sizeof S.err, "load failed");
+    if (ses == session) {
+      S.error = 1;
+      S.st = VID_ERROR;
+      snprintf(S.err, sizeof S.err, "load failed");
+    }
     pthread_mutex_unlock(&mu);
     return true;
   }
   pthread_mutex_lock(&mu);
+  if (ses != session) {
+    pthread_mutex_unlock(&mu);
+    unload_media(mid);
+    return true;
+  }
   snprintf(S.mediaId, sizeof S.mediaId, "%s", mid);
   pthread_mutex_unlock(&mu);
   char b[128];
@@ -605,10 +621,14 @@ static bool on_load(LSHandle *h, LSMessage *m, void *ctx) {
   snprintf(b, sizeof b, "{\"mediaId\":\"%s\"}", mid);
   call("subscribe", b, on_event, ctx);
   pthread_mutex_lock(&mu);
-  if (S.muteGate) {
-    S.silentInFlight++;
+  if (ses != session) {
     pthread_mutex_unlock(&mu);
-    silent_ask(session, mid); /* play waits for the TV to answer that the volume is 0 (silent_settled) */
+    return true;
+  }
+  if (S.muteGate) {
+    silent_begin_locked();
+    pthread_mutex_unlock(&mu);
+    silent_ask(ses, mid); /* play waits for the TV to answer that the volume is 0 (silent_settled) */
     return true;
   }
   media_command_locked(S.pausedByUs ? "pause" : "play");
@@ -669,12 +689,18 @@ static int failed(const char *p) {
     v++;
   return !strncmp(v, "false", 5);
 }
-static void silent_settled(unsigned ses) {
+static void silent_settled(unsigned ses, int ok) {
   pthread_mutex_lock(&mu);
   if (ses == session) {
     if (S.silentInFlight > 0)
       S.silentInFlight--;
-    if (S.muteGate && !S.muteOk && S.silentInFlight == 0) {
+    if (!ok) {
+      S.silentFailed = 1;
+      S.error = 1;
+      S.st = VID_ERROR;
+      snprintf(S.err, sizeof S.err, "volume 0 refused");
+    }
+    if (ok && !S.error && S.muteGate && !S.muteOk && S.silentInFlight == 0) {
       S.muteOk = 1;
       media_command_locked(S.pausedByUs ? "pause" : "play");
     }
@@ -691,6 +717,10 @@ static bool on_silent(LSHandle *h, LSMessage *m, void *ctx) {
   char mid[64] = "";
   int again = 0;
   pthread_mutex_lock(&mu);
+  if (ses != session) {
+    pthread_mutex_unlock(&mu);
+    return true;
+  }
   if (failed(p)) {
     again = ++S.muteTries < 4;
     snprintf(mid, sizeof mid, "%s", S.mediaId);
@@ -701,14 +731,14 @@ static bool on_silent(LSHandle *h, LSMessage *m, void *ctx) {
     silent_ask(ses, mid);
     return true;
   }
-  silent_settled(ses);
+  silent_settled(ses, !failed(p));
   return true;
 }
 static void silent_ask(unsigned ses, const char *mid) {
   char b[160];
   snprintf(b, sizeof b, "{\"mediaId\":\"%s\",\"volume\":0}", mid);
   if (!call("setVolume", b, on_silent, (void *)(uintptr_t)ses))
-    silent_settled(ses);
+    silent_settled(ses, 0);
 }
 #define SS_RESPONSE "luna://com.webos.service.tvpower/power/responseScreenSaverRequest"
 #define SS_REGISTER "luna://com.webos.service.tvpower/power/registerScreenSaverRequest"
@@ -889,7 +919,14 @@ void video_unload(void) {
   url[0] = 0;
   stop_session();
 }
-static void start_load(void) {
+static int take_silent_next(void) {
+  pthread_mutex_lock(&mu);
+  int r = silentNext;
+  silentNext = 0;
+  pthread_mutex_unlock(&mu);
+  return r;
+}
+static void start_load(int requireMute) {
   if (!ready && !video_init(NULL)) {
     pthread_mutex_lock(&mu);
     S.st = VID_ERROR;
@@ -901,8 +938,7 @@ static void start_load(void) {
   stop_session();
   txtPending = -2;
   pthread_mutex_lock(&mu);
-  S.muteGate = silentNext;
-  silentNext = 0;
+  S.muteGate = requireMute;
   S.pausedByUs = pauseWanted;
   S.st = pauseWanted ? VID_PAUSED : VID_LOADING;
   S.curTxt = -1;
@@ -951,7 +987,7 @@ void video_load(const char *u) {
   resume.on = 0;
   timed.on = 0;
   snprintf(url, sizeof url, "%s", u ? u : "");
-  start_load();
+  start_load(take_silent_next());
 }
 int video_load_at(const char *u, double sec) {
   loadStart = sec;
@@ -970,7 +1006,7 @@ void video_load_timed(const char *base, double durSec) {
   timed.dur = durSec;
   snprintf(timed.base, sizeof timed.base, "%s", base);
   snprintf(url, sizeof url, "%s?t=0", base);
-  start_load();
+  start_load(take_silent_next());
 }
 static void media_command_locked(const char *method) {
   if (S.muteGate && !S.muteOk && !strcmp(method, "play"))
@@ -1006,7 +1042,7 @@ void video_silent_start(void) {
 }
 int video_silent_ready(void) {
   pthread_mutex_lock(&mu);
-  int r = S.silentInFlight == 0 && (!S.muteGate || S.muteOk);
+  int r = S.silentInFlight == 0 && !S.silentFailed && (!S.muteGate || S.muteOk);
   pthread_mutex_unlock(&mu);
   return r;
 }
@@ -1014,6 +1050,7 @@ void video_set_volume(int pct, int easeMs) {
   char mid[64];
   pthread_mutex_lock(&mu);
   snprintf(mid, sizeof mid, "%s", S.mediaId);
+  unsigned ses = session;
   pthread_mutex_unlock(&mu);
   if (!mid[0])
     return;
@@ -1023,9 +1060,13 @@ void video_set_volume(int pct, int easeMs) {
     pct = 100;
   if (pct == 0 && easeMs <= 0) {
     pthread_mutex_lock(&mu);
-    S.silentInFlight++;
+    if (ses != session) {
+      pthread_mutex_unlock(&mu);
+      return;
+    }
+    silent_begin_locked();
     pthread_mutex_unlock(&mu);
-    silent_ask(session, mid);
+    silent_ask(ses, mid);
     return;
   }
   char b[200];
@@ -1064,7 +1105,7 @@ void video_seek_now(double sec) {
 static void seek_now(double sec) {
   if (timed.on) { /* the stream starts again from there, with the tracks it had */
     pthread_mutex_lock(&mu);
-    int aud = S.curAud, txt = S.curTxt;
+    int aud = S.curAud, txt = S.curTxt, requireMute = S.muteGate;
     pthread_mutex_unlock(&mu);
     timed.off = sec;
     snprintf(url, sizeof url, "%s?t=%.3f", timed.base, sec);
@@ -1073,7 +1114,7 @@ static void seek_now(double sec) {
     resume.at = 0;
     resume.aud = aud;
     resume.txt = txt;
-    start_load();
+    start_load(requireMute);
     return;
   }
   seekWait = 1;
@@ -1321,8 +1362,14 @@ void video_pump(void) {
   }
   int bind = 0, again = 0, died = 0;
   double pos = 0;
-  int aud = 0, txt = -1, loaded = 0;
+  int aud = 0, txt = -1, loaded = 0, requireMute = 0;
   pthread_mutex_lock(&mu);
+  if (S.silentInFlight && !S.error && SDL_TICKS_PASSED(SDL_GetTicks(), S.silentSince + 2000)) {
+    S.silentFailed = 1;
+    S.error = 1;
+    S.st = VID_ERROR;
+    snprintf(S.err, sizeof S.err, "volume 0 not confirmed");
+  }
   if (S.bindWanted & 1)
     bind = acb != 0;
   if (S.bindWanted & 2)
@@ -1334,6 +1381,7 @@ void video_pump(void) {
     pos = S.pos;
     aud = S.curAud;
     txt = S.curTxt;
+    requireMute = S.muteGate;
   }
   loaded = S.loaded;
   pthread_mutex_unlock(&mu);
@@ -1350,7 +1398,7 @@ void video_pump(void) {
     resume.at = pos;
     resume.aud = aud;
     resume.txt = txt;
-    start_load();
+    start_load(requireMute);
     return;
   }
   if (txtPending != -2 && loaded && !resume.on)
