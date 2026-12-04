@@ -3364,6 +3364,7 @@ static void apply_aspect(void) {
     sw = vw - sx;
   if (sy + sh > vh)
     sh = vh - sy;
+  video_crop_fallback(fx, fy, fw, fh);
   if (video_set_crop(sx, sy, sw, sh, dx, dy, dw, dh))
     P.picture = (PicRect){ dx, dy, dw, dh };
   else
