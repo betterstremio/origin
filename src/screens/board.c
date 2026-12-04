@@ -533,7 +533,14 @@ static void on_catalog(ItemList *l, int cached, void *ud) {
   r->more = r->hasDef && r->def.skip && r->items.n > 0;
   r->paging = 0;
   r->resolved = 1;
+#if SB_PRECISE_POINTER_NAV
+  int wasHidden = r->hidden;
+#endif
   r->hidden = r->items.n == 0;
+#if SB_PRECISE_POINTER_NAV
+  if (b->pointerBrowse && row < b->winRow && wasHidden != r->hidden)
+    tween_set(&b->hostY, b->hostY.v + (r->hidden ? row_h(r) : -row_h(r)));
+#endif
   if (r->col >= r->items.n)
     r->col = r->items.n ? r->items.n - 1 : 0;
   if (b->kind == 2 && !r->hidden && b->rows[b->rowIdx].hidden)
@@ -2489,9 +2496,11 @@ static void move_h(Board *b, int dir) {
   int old = r->col;
   r->col = dir > 0 ? (r->col < col_last(r) ? r->col + 1 : r->col) : (r->col > 0 ? r->col - 1 : 0);
   if (r->col == old) {
+    if (dir > 0)
+      row_more(b, b->rowIdx);
     nudge_start(&r->nudge, dir > 0 ? K_RIGHT : K_LEFT);
     return;
-  } /* the row's end */
+  } /* the row's end (a row that came back after being dropped has its first page only: the next one is asked here) */
   slide_row(r);
   hero_soon(b, 150);
   row_more(b, b->rowIdx);
