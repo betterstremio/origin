@@ -486,6 +486,7 @@ static struct {
     int nOriginal;
     VidTrack original[AUDIO_MAX]; /* platform inventory when Matroska metadata is unavailable */
     int dv, copyA, dvTried, dvSeen; /* dv: the Dolby Vision profile sent through the local stream (7 or 5), else 0 */
+    int dvOut; /* the profile the local stream signals (0 none) */
     double dvAt;
     int fellBack; /* the sound couldn't be converted: the original stream plays the TV's own way, no conversion again */
     int prevPick; /* the file track the TV was playing before one picked in Audio was converted, plus one */
@@ -2035,6 +2036,7 @@ static int audio_convert(int ord, int copy, int dv, const char *why) {
   P.dts.copyA = copy;
   P.dts.outCh = 0;
   P.dts.indexed = P.dts.played = 0;
+  P.dts.dvOut = 0;
   P.dts.dvTried = 1;
   P.autoAudDone = 1;
   if (video_state() != VID_IDLE)
@@ -2118,6 +2120,8 @@ static int dv7_defer_wanted(void) {
   snprintf(l, sizeof l, "%s %s", P.sname, P.st.filename);
   for (char *q = l; *q; q++)
     *q = (char)tolower((unsigned char)*q);
+  if (best_learned("dv81Hls") == 0 && (has_word(l, "p7") || has_word(l, "dvp7")))
+    return 0;
   int dv = has_word(l, "dv") || has_word(l, "dovi") || strstr(l, "dolby vision") || has_word(l, "dolbyvision");
   return dv && (strstr(l, "remux") || strstr(l, "bluray") || strstr(l, "blu-ray") || has_word(l, "bdmv") ||
                 has_word(l, "fel") || has_word(l, "mel") || has_word(l, "p7") || has_word(l, "dvp7"));
@@ -2326,6 +2330,7 @@ static void dts_conv_tick(void) {
     P.dts.okAt = 0;
     fprintf(stderr, "[dts] playing audio track %d (%s, %s; %s) from %.0f s\n", P.dts.convOrd,
             ci.indexed ? "segments" : "one stream", ci.vcodec, ci.path, P.dts.convAt);
+    P.dts.dvOut = ci.dvOut;
     P.dts.dvSeen = 0;
     P.dts.dvAt = 0;
     if (ci.indexed)
@@ -2357,8 +2362,9 @@ static void dts_conv_tick(void) {
           P.dts.dvSeen = 1;
           int yes = strcasestr(h, "dolby") != NULL;
           fprintf(stderr, "[dv] the TV shows the converted picture as %s\n", h);
-          /* (profile 5 shown as anything but Dolby Vision, "none" too: sent this way it brings nothing on this TV) */
-          if (yes || strcasestr(h, "hdr") || P.dts.dv == 5)
+          /* (profile 5 is learned only when the stream went out signalled as profile 5; shown as anything but Dolby
+             Vision, "none" too, it brings nothing on this TV) */
+          if (P.dts.dv == 5 ? P.dts.dvOut == 5 : (yes || strcasestr(h, "hdr")))
             best_learn(dv_lesson(P.dts.dv), yes);
           if (!yes && P.dts.dv == 5 && P.dts.copyA) /* (nothing gained: the original plays on from here; with the
                                                        sound converted the stream stays, the sound needs it) */
@@ -2375,7 +2381,8 @@ static void dts_conv_tick(void) {
    about the TV. videoErr: the TV's player gave an error (not a timeout, not the sound refused) */
 static int hls_video_refused(const char *why, int videoErr) {
   return videoErr && !video_audio_unsupported() &&
-         (tv_code(why, 201, 201) || strstr(why, "Codec") || strstr(why, "codec"));
+         (tv_code(why, 201, 201) || (P.dts.dv == 5 ? strcasestr(why, "video codec or format not supported") != NULL
+                                                   : (strstr(why, "Codec") || strstr(why, "codec"))));
 }
 static void dts_conv_failed(const char *why, int videoErr) {
   fprintf(stderr, "[dts] audio track %d did not play (%s)\n", P.dts.convOrd, why);
@@ -2384,7 +2391,8 @@ static void dts_conv_failed(const char *why, int videoErr) {
     best_learn("dv81Hls", 0);
   /* (profile 5 only when the TV refused the picture before any: a sound refused, another error or a timeout is this
      film's trouble, not the TV's) */
-  else if (P.dts.dv == 5 && !P.dts.played && hls_video_refused(why, videoErr) && best_learned("dv5Hls") != 1)
+  else if (P.dts.dv == 5 && P.dts.dvOut == 5 && !P.dts.played && hls_video_refused(why, videoErr) &&
+           best_learned("dv5Hls") != 1)
     best_learn("dv5Hls", 0);
   if (P.dts.copyA) {
     audio_restore_native(P.dts.convOrd, at);
