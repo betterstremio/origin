@@ -1145,12 +1145,13 @@ void recs_dismiss(const Item *it) {
   pthread_mutex_unlock(&mu);
   if (!key)
     return;
-  cJSON *dm = store_node("recsDismissed");
-  if (!cJSON_IsArray(dm)) {
-    dm = cJSON_CreateArray();
-    store_set_node("recsDismissed", dm);
+  cJSON *dm = store_branch("recsDismissed", 1), *item = dm ? cJSON_CreateNumber(key) : NULL;
+  if (!item)
+    return;
+  if (!cJSON_AddItemToArray(dm, item)) {
+    cJSON_Delete(item);
+    return;
   }
-  cJSON_AddItemToArray(dm, cJSON_CreateNumber(key));
   store_set_node("recsDismissed", dm);
   ver_bump();
   msg_post_type(MG_SAVE, NULL);

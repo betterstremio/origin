@@ -104,6 +104,7 @@ typedef struct {
                         near the focus (rows_window) */
   int rank;
   float extra; /* rank: a Top 10 row (numerals); extra: the details under the open card (cinematic Home) */
+  int isCw; /* the Continue Watching row itself, not a catalogue that has its name */
   int alIdx1, poster; /* the Anime tab: its row's place in the plan (+1; 0 none) and "portrait cover cards, no logo" */
 } Row;
 #define NFEAT 8
@@ -124,7 +125,7 @@ typedef struct {
   int dtype; /* what a Discover-kind board holds: 0 everything (phones), 1 Shows, 2 Movies, 3 Catalogue, 4 Anime */
   Row rows[MAXROWS];
   int n, rowIdx, built, winRow;
-  unsigned gen, libVer, animeLibVer;
+  unsigned gen, libVer, animeLibVer, kindsSeen;
   /* Discover's spotlight: this year's films and the trending series, alternating; it moves on every 4 s */
   Item feat[NFEAT];
   int nfeat, featIdx, featOn, featLoad, featGotM, featGotS;
@@ -459,6 +460,7 @@ static void board_cw_row(Board *b) {
   if (lib_cw_items(&cw) > 0) {
     Row *r = row_add(b, "Continue Watching", 1, 0);
     if (r) {
+      r->isCw = 1;
       r->items = cw;
       r->hidden = 0;
     } else
@@ -500,6 +502,7 @@ static void board_cw_row_kind(Board *b, int kind) {
   if (lib_cw_items_k(&cw, kind | (noAnime ? LIB_CW_NO_ANIME : 0)) > 0) {
     Row *r = row_add(b, "Continue Watching", 1, 0);
     if (r) {
+      r->isCw = 1;
       r->items = cw;
       r->hidden = 0;
     } else
@@ -869,10 +872,15 @@ static int fy_ok(const Board *b) {
   return (b->dtype == 1 || b->dtype == 2) && recs_on() && tmdb_has_key() &&
          recs_page_ready(b->dtype == 1 ? RECS_PG_SHOWS : RECS_PG_MOVIES);
 }
+static unsigned kindsAsk; /* bumped when Home's catalogues changed: the Shows / Movies rows leave out Home's */
+void board_kinds_stale(void) {
+  kindsAsk++;
+}
 /* a Shows / Movies board whose page has changed (or just become ready) since it was built */
 static int kind_stale(const Board *b) {
   return kindb(b) && (b->libVer != lib_version() || (b->recsVer != recs_version() && (b->fy || fy_ok(b))) ||
-                      (b->animeLibVer != lib_anime_version() && app_anime_on()));
+                      (b->animeLibVer != lib_anime_version() && app_anime_on()) ||
+                      ((b->dtype == 1 || b->dtype == 2) && b->kindsSeen != kindsAsk));
 }
 static void rows_window(Board *b) {
   int anchor = b->rowIdx;
@@ -1059,6 +1067,7 @@ static double catAt; /* when the Catalogue last built: an empty page says so a m
 #define HOME_CATS CATDEFS /* a TV's Home: every installed catalogue, as many as the board's rows hold */
 static void build_catalog_rows(Board *b, int disc, int keep) {
   b->animeLibVer = lib_anime_version();
+  b->kindsSeen = kindsAsk;
   if (b->kind == 2) {
     col_rows(b, colFolder);
     return;
@@ -1067,7 +1076,7 @@ static void build_catalog_rows(Board *b, int disc, int keep) {
   int hadN = b->n, oldRow = b->rowIdx;
   Item *was = NULL;
   int nwas = 0; /* Continue Watching as it was, to find one taken out of it */
-  if (keep && !disc && b->n && !strcmp(b->rows[0].title, "Continue Watching") && b->rows[0].items.n) {
+  if (keep && !disc && b->n && b->rows[0].isCw && b->rows[0].items.n) {
     nwas = b->rows[0].items.n;
     was = malloc(sizeof(Item) * (size_t)nwas);
     if (was)
@@ -1089,7 +1098,7 @@ static void build_catalog_rows(Board *b, int disc, int keep) {
   if (!disc && !was)
     pinned_rows(b);
   if (was) {
-    Row *r = b->n && !strcmp(b->rows[0].title, "Continue Watching") ? &b->rows[0] : NULL;
+    Row *r = b->n && b->rows[0].isCw ? &b->rows[0] : NULL;
     if (r && r->items.n == nwas - 1)
       for (int i = 0; i < nwas; i++) {
         int in = 0;
@@ -1108,6 +1117,7 @@ static void build_catalog_rows(Board *b, int disc, int keep) {
           row_add(b, "Continue Watching", 1, 0); /* its last title taken out: the row stays a moment, the title fading
                                                     and shrinking in it, then closes as the rows under it move up */
       if (z) {
+        z->isCw = 1;
         z->hidden = 0;
         z->closing = 1;
         z->closeAt = app_now();
@@ -1203,7 +1213,7 @@ static void build_catalog_rows(Board *b, int disc, int keep) {
 /* Restore by row title because adding or removing Continue Watching shifts all later rows. */
 static void load_catalog_rows(Board *b, int disc, int keep) {
   static char titles[MAXROWS][96];
-  int cols[MAXROWS], n = b->n, focused = b->rowIdx, hadRecs = 0, wheel = -1;
+  int cols[MAXROWS], wasCw[MAXROWS], n = b->n, focused = b->rowIdx, hadRecs = 0, wheel = -1;
   char first[64] = "";
   float above = 0;
   unsigned char visible[MAXROWS];
@@ -1219,7 +1229,8 @@ static void load_catalog_rows(Board *b, int disc, int keep) {
       above += row_h(r);
     snprintf(titles[i], sizeof titles[i], "%s", r->title);
     cols[i] = r->col;
-    if (r->items.n && !strcmp(r->title, "Continue Watching"))
+    wasCw[i] = r->isCw;
+    if (r->items.n && r->isCw)
       snprintf(first, sizeof first, "%s", r->items.items[0].id);
   }
   build_catalog_rows(b, disc, keep);
@@ -1231,7 +1242,7 @@ static void load_catalog_rows(Board *b, int disc, int keep) {
       continue;
     r->col = 0;
     for (int i = 0; i < n; i++) {
-      if (strcmp(titles[i], r->title))
+      if (strcmp(titles[i], r->title) || wasCw[i] != r->isCw)
         continue;
       titles[i][0] = 0;
       if (i == focused)
@@ -1240,7 +1251,7 @@ static void load_catalog_rows(Board *b, int disc, int keep) {
         r->hidden = 0;
       if (i == wheel)
         b->winRow = j;
-      if (strcmp(r->title, "Continue Watching") || (r->items.n && !strcmp(first, r->items.items[0].id))) {
+      if (!r->isCw || (r->items.n && !strcmp(first, r->items.items[0].id))) {
         r->col = cols[i];
         int count = r->ntiles ? r->ntiles : row_n(r);
         if (count && r->col >= count)
@@ -2972,7 +2983,7 @@ static void board_tick(float dt) {
    } else if (b->kind == 0 && b->libVer != lib_version()) {
     ItemList cw;
     lib_cw_items(&cw);
-    Row *r = b->n && !strcmp(b->rows[0].title, "Continue Watching") ? &b->rows[0] : NULL;
+    Row *r = b->n && b->rows[0].isCw ? &b->rows[0] : NULL;
     b->libVer = lib_version();
     if (r && !r->closing && cw.n) {
       int col = r->items.n && !strcmp(cw.items[0].id, r->items.items[0].id) ? r->col : 0;
