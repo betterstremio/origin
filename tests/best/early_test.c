@@ -83,6 +83,50 @@ int main(void) {
   a = mk("Movie 2024 1080p WEB-DL EAC3", 0);
   a.size = NAN;
   check("a non-finite Stream.size is no size", &a, 1, &hd, 200, &none, 0);
+  {
+    TvCaps nodv = { 2160, 1, 0, 1, 0, 0, 0, 0 };
+    static const char *const dvOnly[] = { "Movie 2024 2160p WEB-DL DolbyVision EAC3 18 GB",
+                                          "Movie 2024 2160p WEB-DL Dolby.Vision EAC3 18 GB",
+                                          "Movie 2024 2160p WEB-DL Dolby_Vision EAC3 18 GB",
+                                          "Movie 2024 2160p WEB-DL DoVi EAC3 18 GB",
+                                          "Movie 2024 2160p HDRip DV EAC3 18 GB",
+                                          "Movie 2024 2160p WEB-DL DV HDRip EAC3 18 GB" };
+    for (size_t i = 0; i < sizeof dvOnly / sizeof dvOnly[0]; i++) {
+      a = mk(dvOnly[i], 0);
+      check(dvOnly[i], &a, 1, &nodv, 200, &none, 0);
+    }
+    static const char *const dvHdr[] = { "Movie 2024 2160p WEB-DL DolbyVision HDR EAC3 18 GB",
+                                         "Movie 2024 2160p WEB-DL DV HDR10 EAC3 18 GB",
+                                         "Movie 2024 2160p WEB-DL DV HDR10+ EAC3 18 GB",
+                                         "Movie 2024 2160p WEB-DL DV HDR10Plus EAC3 18 GB",
+                                         "Movie 2024 2160p WEB-DL DV.HDR10P EAC3 18 GB" };
+    for (size_t i = 0; i < sizeof dvHdr / sizeof dvHdr[0]; i++) {
+      a = mk(dvHdr[i], 0);
+      check(dvHdr[i], &a, 1, &nodv, 200, &none, 1);
+    }
+    a = mk("Movie 2024 2160p HDRip EAC3 18 GB", 0);
+    BestRate r;
+    const Stream *l[1] = { &a };
+    best_pick_l(l, 1, 120, &nodv, 200, &r, &none);
+    char hdr[32];
+    best_hdr_of(a.title, hdr, sizeof hdr);
+    if (hdr[0] || r.weak) {
+      printf("FAIL HDRip is a source, not an HDR picture: hdr \"%s\", weak %d\n", hdr, r.weak);
+      fails++;
+    }
+  }
+  a = mk("Movie 2024 1080p WEB-DL EAC3 6 GB", 0);
+  a.size = 1e70;
+  check("a size no file has: the label's", &a, 1, &hd, 200, &none, 1);
+  a = mk("Movie 2024 1080p WEB-DL EAC3", 0);
+  a.size = 1e70;
+  check("a size no file has, none in the label", &a, 1, &hd, 200, &none, 0);
+  a.size = INFINITY;
+  check("an infinite size", &a, 1, &hd, 200, &none, 0);
+  a.size = -5;
+  check("a negative size", &a, 1, &hd, 200, &none, 0);
+  a = mk("Movie 2024 1080p WEB-DL EAC3 99999999999999999999999999999999999999999999 GB", 0);
+  check("a label size no file has", &a, 1, &hd, 200, &none, 0);
   a = mk("Movie 2024 1080p WEB-DL EAC3 6 GB", 0);
   snprintf(a.url, sizeof a.url, "ytid:abc123");
   check("a YouTube entry", &a, 1, &hd, 200, &none, 0);

@@ -159,11 +159,19 @@ const char *best_res_of(const char *label) {
     return "SD";
   return "";
 }
+/* Dolby Vision as best_hdr_of and the scoring both read it; s is lower case, "._" already blanked */
+static int dv_named(const char *s) {
+  return has_word(s, "dv") || has_word(s, "dovi") || has_word(s, "dolby vision") || has_word(s, "dolbyvision");
+}
+/* an HDR word, not the letters ("HDRip" is a source): the picture a TV without Dolby Vision falls back to */
+static int hdr_base_named(const char *s) {
+  return has_word(s, "hdr") || has_word(s, "hdr10") || has_word(s, "hdr10plus") || find_w(s, "hdr10p", 0, 1);
+}
 void best_hdr_of(const char *label, char *out, size_t cap) {
   char s[2048];
   lower(label, s, sizeof s);
   blank(s, "._");
-  int dv = has_word(s, "dv") || has_word(s, "dovi") || has_word(s, "dolby vision") || has_word(s, "dolbyvision");
+  int dv = dv_named(s);
   const char *h = (strstr(s, "hdr10+") || strstr(s, "hdr10 +") || strstr(s, "hdr10plus") || strstr(s, "hdr10 plus") ||
                    find_w(s, "hdr10p", 0, 1))
                       ? "HDR10+"
@@ -360,6 +368,14 @@ static double by_res(int r, double r2160, double r1440, double r1080, double r72
 }
 /* Number#toFixed(1): half-way cases round up on the exact decimal value, as the web shows sizes */
 static void to_fixed1(double v, char *out, size_t cap) {
+  if (!isfinite(v) || v < 0) {
+    snprintf(out, cap, "0.0");
+    return;
+  }
+  if (v >= 1e15) { /* "%.20f" below would not fit b */
+    snprintf(out, cap, "%.1f", v);
+    return;
+  }
   char b[64];
   snprintf(b, sizeof b, "%.20f", v);
   char *d = strchr(b, '.');
@@ -736,11 +752,10 @@ static int rate(const Stream *s, const TvCaps *c, double mbps, double dur, BestR
                                                                                                     : 0;
   if (hd[0])
     sc += c->hdr ? 12 : -10;
-  int dv = has_word(l, "dv") || has_word(l, "dovi") || has_word(l, "dolby vision");
-  int weak = dv && !c->dv && !strstr(l, "hdr");
+  int dv = dv_named(l), hdrBase = hdr_base_named(l);
+  int weak = dv && !c->dv && !hdrBase;
   if (dv)
-    sc +=
-        c->dv ? 20 : (strstr(l, "hdr") ? -5 : -30); /* the TV's own Dolby Vision first; without it the HDR base plays */
+    sc += c->dv ? 20 : (hdrBase ? -5 : -30); /* the TV's own Dolby Vision first; without it the HDR base plays */
   int dm = best_dts_mode(), dts = dm != 2 && strstr(au, "DTS") != NULL, thd = strstr(au, "TrueHD") != NULL,
       cdts = dm == 1
                  ? 0
@@ -772,8 +787,10 @@ static int rate(const Stream *s, const TvCaps *c, double mbps, double dur, BestR
     weak = 1;
   }
   sc += lang_score(t, l); /* the user's languages (settings) */
-  double mb = isfinite(s->size) && s->size > 0 ? s->size / 1e6 : size_mb(t),
-         need = mb > 0 ? mb * 8 / (dur * 60) : by_res(rr, 22, 12, 8, 4, 2);
+  double mb = isfinite(s->size) && s->size > 0 && s->size < 1e14 ? s->size / 1e6 : size_mb(t);
+  if (!isfinite(mb) || mb < 0 || mb > 1e8)
+    mb = 0; /* a size no file has (a label's "99999999999 GB" too): none */
+  double need = mb > 0 ? mb * 8 / (dur * 60) : by_res(rr, 22, 12, 8, 4, 2);
   if (mb > 0)
     sc += fmin(18, need / by_res(rr, 20, 10, 6, 3, 1.5) * 8); /* more bitrate for the same picture: better */
   double line = mbps ? mbps : (p2p ? 40 : 100),
