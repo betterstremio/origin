@@ -904,6 +904,8 @@ static void refresh_tray(int kind) {
     render_tray(0);
 }
 static void sync_stop(int keepTimes);
+static int sync_carry(Cue *cues, int n);
+static void sync_auto_follow(unsigned was);
 static unsigned cueTimesGen; /* bumped when the lines' times change in place (Auto-sync): their index is made again */
 /* The chosen subtitle's progress. A token per choice (an answer for an earlier choice is dropped); while its lines
    load, the tray shows a spinner on it; a file that cannot be read says so. Each choice and its first line on screen
@@ -989,8 +991,8 @@ static void on_sub_cues(int status_, Cue *cues, int n, void *ud) {
     return;
   } /* another choice since */
   if (n > 0) {
-    if (SL.pendingEnc) {
-      sync_stop(0);
+    if (SL.pendingEnc) { /* the same file in another code page: an Auto-sync's times carry over */
+      sync_stop(sync_carry(cues, n));
       P.subEnc = SL.pendingEnc;
       SL.pendingEnc = 0;
     }
@@ -1076,7 +1078,9 @@ static int enc_page(int enc) {
 static void set_sub_enc(int enc) {
   if (strncmp(P.curSub, "ext:", 4) || P.isTrailer || SL.wait)
     return;
+  unsigned was = SL.tok;
   sub_begin();
+  sync_auto_follow(was);
   SL.pendingEnc = enc;
   fprintf(stderr, "[subs] external read as Windows-%d\n", enc_page(enc));
   subs_load_as(P.curSub + 4, enc, on_sub_cues, (void *)(uintptr_t)SL.tok);
@@ -1526,6 +1530,24 @@ static void sync_stop(int keepTimes) {
     SY.base = NULL;
     SY.nbase = 0;
   }
+}
+/* the same lines read again (another code page): the times an Auto-sync set are copied onto them, line for line, so
+   the sync and its Reset stay. 1 when they were (the caller keeps the sync's original times) */
+static int sync_carry(Cue *cues, int n) {
+  if (!SY.base || SY.nbase != P.ncues || n != P.ncues)
+    return 0;
+  for (int i = 0; i < n; i++) {
+    cues[i].s = P.cues[i].s;
+    cues[i].e = P.cues[i].e;
+  }
+  cueTimesGen++;
+  return 1;
+}
+/* the check the app makes by itself, not made yet for the subtitle's token was: it follows the same subtitle read again
+   (made once the new lines are in) */
+static void sync_auto_follow(unsigned was) {
+  if (SY.autoWant && SY.autoTok == was)
+    SY.autoTok = SL.tok;
 }
 static void sync_end(const char *why) {
   if (SY.job) {
