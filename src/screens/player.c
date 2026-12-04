@@ -1,6 +1,7 @@
 #include "core/subsize.h"
 #include "screens/player.h"
 #include "screens/board.h"
+#include "screens/streams.h"
 #include "core/app.h"
 #include "core/keys.h"
 #include "core/i18n.h"
@@ -811,16 +812,70 @@ static Item lib_item(void) {
   snprintf(it.logo, sizeof it.logo, "%s", P.logo);
   return it;
 }
+/* A remembered debrid link that has gone stale often plays a short notice clip ("link expired", 20 to 60 s) instead of
+ * the title. A link the addon reports as debrid (behaviorHints.cached, not P2P, not a plain file) of a film or a
+ * series that plays for less than SHORT_CLIP_SEC is taken for such a clip when the film's or the episode's own
+ * runtime is known and is SHORT_CLIP_MIN_RUNTIME_MIN or more (an episode with none of its own is not given the
+ * series'): with no runtime, or a short one, the length played is believed (a real short film, short episodes). A clip
+ * is never saved as progress or as "watched", and it does not start the next episode. */
+#define SHORT_CLIP_SEC 90
+#define SHORT_CLIP_MIN_RUNTIME_MIN 10
+static int runtime_of(const cJSON *o) {
+  const cJSON *rt = o ? cJSON_GetObjectItemCaseSensitive(o, "runtime") : NULL;
+  char b[64] = "";
+  if (cJSON_IsString(rt) && rt->valuestring)
+    snprintf(b, sizeof b, "%s", rt->valuestring);
+  else if (cJSON_IsNumber(rt) && rt->valuedouble > 0 && rt->valuedouble < 100000)
+    snprintf(b, sizeof b, "%d min", (int)rt->valuedouble);
+  return sb_runtime_min(b);
+}
+static int meta_runtime_min(void) {
+  if (!P.meta)
+    return 0;
+  if (!episodic())
+    return runtime_of(P.meta);
+  const cJSON *v = P.vid[0] ? js_arr(P.meta, "videos") : NULL, *e;
+  cJSON_ArrayForEach(e, v)
+    if (!strcmp(js_str(e, "id", ""), P.vid))
+      return runtime_of(e);
+  return 0;
+} /* (0: the runtime is not known; an episode with none of its own is not given the series') */
+static int debrid_link(void) {
+  return !P.st.p2p && P.st.debridVerified && !strncmp(P.st.url, "http", 4);
+}
+static int short_clip(void) {
+  double d = dur();
+  if (!(d > 0 && d < SHORT_CLIP_SEC) || P.isTrailer)
+    return 0;
+  if (strcmp(P.type, "movie") && strcmp(P.type, "series"))
+    return 0; /* channels, trailers and the like can be that short */
+  return debrid_link() && meta_runtime_min() >= SHORT_CLIP_MIN_RUNTIME_MIN;
+}
+static int short_clip_undecided(void) {
+  double d = dur();
+  if (!(d > 0 && d < SHORT_CLIP_SEC) || P.isTrailer || P.meta)
+    return 0;
+  if (strcmp(P.type, "movie") && strcmp(P.type, "series"))
+    return 0;
+  return debrid_link(); /* (a short debrid play whose runtime has not arrived: it may be a notice clip) */
+}
+static int clip_suspect(void) {
+  return short_clip() || short_clip_undecided();
+}
 static void save_progress(int push) {
   double d = dur();
   if (!P.id[0] || P.isTrailer || d <= 0 || getenv("SB_PLAY_NOSAVE"))
     return; /* (SB_PLAY_NOSAVE: development plays leave the library alone) */
+  if (clip_suspect()) {
+    P.lastSave = now_();
+    return;
+  }
   Item it = lib_item();
   lib_set_progress(P.id, &it, P.vid, video_time() * 1000, d * 1000, push);
   P.lastSave = now_();
 }
 static void mark_watched(void) {
-  if (P.isTrailer || P.marked || getenv("SB_PLAY_NOSAVE"))
+  if (P.isTrailer || P.marked || getenv("SB_PLAY_NOSAVE") || clip_suspect())
     return;
   P.marked = 1;
   Item it = lib_item();
@@ -837,7 +892,12 @@ static char resumeMsg[80];
 static void try_resume(void) {
   if (P.didResume || P.isTrailer)
     return;
+  double d = dur();
+  if (debrid_link() && (!isfinite(d) || d <= 0 || (d < SHORT_CLIP_SEC && !P.meta)) && now_() - P.liveT0 < 10)
+    return; /* (the clip check can't decide yet: tried again on the next frame) */
   P.didResume = 1;
+  if (short_clip())
+    return; /* a stale link's notice clip: no place of the title's is sought in it */
   if (P.startAt < 0)
     return; /* "Watch from the beginning" */
   if (P.startAt > 0) {
@@ -857,6 +917,12 @@ static void try_resume(void) {
       snprintf(resumeMsg, sizeof resumeMsg, "%s%s", T("Resuming from "), ft);
     }
   } /* said as the picture comes up, not while it loads behind the art */
+}
+static void say_resume(void) {
+  if (!resumeMsg[0])
+    return;
+  toast(resumeMsg, 2500, NULL);
+  resumeMsg[0] = 0;
 }
 
 /* ---- subtitles ---- */
@@ -6115,6 +6181,10 @@ static void close_player(int goNext, int goSim) {
   P.nx.tok = 0;
   P.sk.tok = 0;
   tlogCheckAt = 0;
+  if (!P.ended && short_clip()) {
+    sb_forget_stream(P.id, P.vid);
+    streams_invalidate_cache();
+  }
   save_progress(1);
   video_pause();
   /* the title's own picture fades back over the paused frame, the video goes, then the cover fades onto the app */
@@ -6137,6 +6207,7 @@ static void close_step(void) {
       p.it = lib_item();
       snprintf(p.it.videoId, sizeof p.it.videoId, "%s", closeVid);
       p.openStreams = 1;
+      p.reopenStreams = 1;
       closeVid[0] = 0;
       app_go(SCR_DETAIL, &p, 0);
     } else if (closeSim) {
@@ -6754,10 +6825,10 @@ void player_tick(float dt) {
       P.liveT0 = now_();
       P.steadyAt = 0;
       apply_aspect();
-      try_resume();
       auto_audio();
       load_emb_tracks();
     }
+    try_resume();
     int steady = (video_state() == VID_PLAYING || paused()) && !video_settling();
     if (!steady)
       P.steadyAt = 0;
@@ -6767,14 +6838,15 @@ void player_tick(float dt) {
       P.live = 1;
       pg_ask();
       fprintf(stderr, "[player] picture running after %.1f s\n", now_() - P.liveT0);
-      if (resumeMsg[0]) {
-        toast(resumeMsg, 2500, NULL);
-        resumeMsg[0] = 0;
-      }
+      say_resume();
     }
   }
   if (!video_live())
     P.liveT0 = 0;
+  else if (P.live && P.liveT0) {
+    try_resume(); /* (still waiting for the clip check: tried again) */
+    say_resume();
+  }
   if (P.live && !P.skipsAsked && dur() > 0)
     load_skips(); /* once the length is known: segments are checked against it */
   if (P.live) {
@@ -6830,6 +6902,21 @@ void player_tick(float dt) {
     }
     if (vs == VID_ENDED && !P.ended) {
       P.ended = 1;
+      if (short_clip()) {
+        /* a stale link's notice clip, not the title: nothing is saved or marked and the next episode does not start;
+         * the link is forgotten (Resume would play it again) and the title's page opens the sources of that episode or
+         * film */
+        toast(T("That link played only a short clip. Pick another source"), 6000, NULL);
+        sb_forget_stream(P.id, P.vid);
+        streams_invalidate_cache();
+        snprintf(closeVid, sizeof closeVid, "%s", P.vid);
+        close_player(1, 0);
+        return;
+      }
+      if (short_clip_undecided()) {
+        close_player(0, 0);
+        return;
+      }
       save_progress(1);
       mark_watched();
       if (strcmp(store_get("bingeWatch", "true"), "false") && strcmp(store_get("enableNextVideo", "true"), "false") &&
@@ -6845,6 +6932,8 @@ void player_tick(float dt) {
         return;
     }
     check_prompt();
+    if (P.prompt.autoN && clip_suspect())
+      P.prompt.autoN = 0; /* (a notice clip is not skipped through, and no credits start the next episode) */
     if (P.prompt.autoN && (P.prompt.k == 1 || P.prompt.k == 2) && now_() - P.prompt.t0 >= P.prompt.adur && !paused())
       prompt_go(0);
     else if (P.prompt.autoN && P.prompt.k == 3 && now_() - P.prompt.t0 >= 10) {

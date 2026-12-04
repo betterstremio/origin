@@ -1173,10 +1173,11 @@ int sb_runtime_min(const char *s) {
   for (const char *q = buf; *q; q++) {
     if (!(*q >= '0' && *q <= '9') || (q > buf && q[-1] >= '0' && q[-1] <= '9'))
       continue;
-    int v = atoi(q);
+    int v = 0;
     const char *e = q;
-    while (*e >= '0' && *e <= '9')
-      e++;
+    for (; *e >= '0' && *e <= '9'; e++)
+      if (v < 100000)
+        v = v * 10 + (*e - '0'); /* (bounded: an addon's "40000000 h" must not overflow the minutes) */
     while (*e == ' ')
       e++;
     if (h < 0 && unit_at(e, 'h', HL))
@@ -2642,9 +2643,10 @@ static int stream_parse(Stream *o, const cJSON *s, const char *addon) {
   const cJSON *bh = js_obj(s, "behaviorHints");
   const cJSON *cached = cJSON_GetObjectItemCaseSensitive(bh, "cached");
   if (o->url[0] && !o->p2p && strncmp(o->url, "ytid:", 5)) {
-    if (cJSON_IsBool(cached))
+    if (cJSON_IsBool(cached)) {
       o->cache = cJSON_IsTrue(cached) ? STREAM_CACHE_READY : STREAM_CACHE_PENDING;
-    else
+      o->debridVerified = 1;
+    } else
       o->cache = best_stream_cache_label(o->name, o->title);
   }
   copy_str(o->filename, sizeof o->filename, js_str(bh, "filename", ""));
@@ -2997,6 +2999,7 @@ int sb_resume_stream(const char *id, const char *vid, Stream *out) {
   copy_str(out->title, sizeof out->title, js_str(s, "title", ""));
   out->p2p = !strncmp(out->url, "p2p://", 6);
   out->addonKey = strtoull(js_str(s, "addonKey", ""), NULL, 16);
+  out->debridVerified = js_bool(s, "debrid", 0);
   int cache = (int)js_num(s, "cache", STREAM_CACHE_UNKNOWN);
   if (cache == STREAM_CACHE_READY || cache == STREAM_CACHE_PENDING)
     out->cache = cache;
@@ -3044,6 +3047,8 @@ void sb_remember_stream(const char *id, const char *vid, const Stream *s) {
   }
   if (s->cache != STREAM_CACHE_UNKNOWN)
     cJSON_AddNumberToObject(o, "cache", s->cache);
+  if (s->debridVerified)
+    cJSON_AddBoolToObject(o, "debrid", 1);
   /* what the stream needs again to play the same way: its headers, its group for the next episode, its file's facts */
   if (s->hdrs[0])
     cJSON_AddStringToObject(o, "hdrs", s->hdrs);
@@ -3060,6 +3065,16 @@ void sb_remember_stream(const char *id, const char *vid, const Stream *s) {
   cJSON_AddItemToObject(all, k, o);
   if (cJSON_GetArraySize(all) > 60)
     cJSON_DeleteItemFromArray(all, 0);
+  store_set_node("streams", all);
+}
+
+void sb_forget_stream(const char *id, const char *vid) {
+  cJSON *all = store_node("streams");
+  char k[200];
+  snprintf(k, sizeof k, "%s_%s", id, vid);
+  if (!cJSON_IsObject(all) || !cJSON_GetObjectItemCaseSensitive(all, k))
+    return;
+  cJSON_DeleteItemFromObjectCaseSensitive(all, k);
   store_set_node("streams", all);
 }
 
