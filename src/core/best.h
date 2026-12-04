@@ -25,7 +25,7 @@ const TvCaps *best_caps(void); /* the kept answer, or NULL when never asked */
 /* what playback taught about this TV, kept in tvCaps2 (a "no" for 14 days): "dts" (its decoder plays DTS: an error 200
    on its own DTS track, picked by Origin, says no; nothing says yes, as the TV doesn't confirm the track it plays),
    "hlsHevcOk" (HEVC inside the local HLS stream plays), "dv81Hls" (a profile 7 picture converted to 8.1 shows as Dolby
-   Vision, not HDR10). -1 while not known
+   Vision, not HDR10), "dv5Hls" (a profile 5 picture from the local stream shows as Dolby Vision). -1 while not known
  */
 int best_learned(const char *what);
 void best_learn(const char *what, int yes);
@@ -50,9 +50,12 @@ int best_first_on(void); /* Automatic pick (Settings > Playback) is "First in th
 typedef struct {
   const Stream *s;
   double sc, need, cap;
-  int mute;
+  int mute, res, weak, sized;
   char sum[192];
-} BestRate; /* mute: its text names only DTS / TrueHD and this TV can't decode it */
+} BestRate; /* mute: its text names only DTS / TrueHD and this TV can't decode it; res: the resolution read from its
+               text (0 none); weak: it plays, but on a stand-in (the sound is another track), or not at all (AV1, or
+               Dolby Vision with no HDR fallback, on a TV lacking it); sized: its size is known (Stream.size, else its
+               text), so need is its bitrate and not a guess from the resolution */
 /* 0 = the stream is left out (a cam, an uncached debrid file, a thin swarm, above the panel) */
 int best_rate(const Stream *s, const TvCaps *c, double mbps, double durMin, BestRate *out);
 StreamCache best_stream_cache_label(const char *name, const char *description);
@@ -66,8 +69,8 @@ const Stream *best_pick(const Stream *const *list, int n, double durMin, const T
 typedef struct {
   char pri[4], fb[4], subs[4];
 } BestLangs;
-const Stream *best_pick_l(const Stream *const *list, int n, double durMin, const TvCaps *c, double mbps,
-                          BestRate *out, const BestLangs *langs);
+const Stream *best_pick_l(const Stream *const *list, int n, double durMin, const TvCaps *c, double mbps, BestRate *out,
+                          const BestLangs *langs);
 /* the "First in the addon's list" pick: no scoring, and one candidate kept however long the lists are. Every addon's
    answer is offered with its place (gi) in the account's addon order; the candidate is the first playable stream (a url
    set: a cam or a big file is still taken) of the lowest addon seen. ok (may be NULL) drops streams that cannot work */
@@ -87,7 +90,15 @@ const Stream *best_first_ready(const BestFirst *f, int waitedOut, int *at);
    others. 2 when langs is NULL or has no pri. For ordering each addon's streams */
 int best_lang_tier(const Stream *s, const BestLangs *langs);
 int best_langs_eq(const BestLangs *a, const BestLangs *b);
+/* 1 when a pick (r from best_pick_l) is as good as this TV and line allow, so waiting for more addons can only find
+   a marginally better one: the panel's own resolution, a direct (debrid / http) stream, the line measured (mbps > 0)
+   and carrying it with best_pick's 30% headroom by a size the stream names, an http(s) address (no YouTube entry), not
+   a debrid file still being prepared, a sound that plays here, no AV1 stand-in, and the first wanted audio language
+   named (when one is set). Anything doubtful says 0: the wait goes on as before */
+int best_pick_is_ideal(const BestRate *r, const TvCaps *c, double mbps, const BestLangs *langs);
 int best_lang_known(const char *code); /* a 3-letter code the stream text is read for ("tam" 1, "xyz" 0) */
+/* the title's own running time in minutes, 0 when the metadata names none */
+int best_runtime(const cJSON *meta);
 /* the running time used for bitrates: the title's own, else 45 min an episode, 110 a film */
 int best_dur(const cJSON *meta, const char *type);
 /* the text a stream is read from (name or addon, title, file name), as the player reads it */
@@ -107,6 +118,7 @@ typedef void (*BestStatusCb)(const char *text, void *ud);
 typedef void (*BestDoneCb)(const Stream *s, const BestRate *r, void *ud);
 void best_set_langs(const char *audio,
                     const char *subs); /* the user's languages: streams in them first, ones naming only others last */
+/* durMin: the title's own running time, 0 when unknown (45 min an episode, 110 a film stand in, and no early pick) */
 unsigned best_choose(const char *type, const char *vid, int durMin, BestStatusCb status, BestDoneCb done, void *ud);
 void best_choose_cancel(unsigned tok);
 void best_skip(
