@@ -51,12 +51,13 @@ unsigned subs_charset_cp(int cs, unsigned char c) {
   return c < 0xa0 ? CP1252[c - 0x80] : c;
 }
 
-/* Not UTF-8 means Windows-1252 unless the caller says the file is in another code page: telling Windows-1250, 1251 and
+/* Not UTF-8 means Windows-1252 unless the caller says the file is in another code page, which is then honoured for any
+   BOM-less text (a Windows-1251 "В…" is the bytes C2 85, valid UTF-8 to a guess): telling Windows-1250, 1251 and
    1252 apart from the bytes guesses wrong on short or accented Western text (a lone "Été" reads as Cyrillic, two "³"
    as Polish), so the viewer picks the page of a track that needs one. legacy: SUBS_CS_1250 or SUBS_CS_1251; anything
    else is 1252 */
 int subs_charset(const unsigned char *b, size_t n, int legacy) {
-  if (utf8_ok(b, n))
-    return SUBS_CS_UTF8;
-  return legacy == SUBS_CS_1250 || legacy == SUBS_CS_1251 ? legacy : SUBS_CS_1252;
+  if (legacy == SUBS_CS_1250 || legacy == SUBS_CS_1251)
+    return legacy;
+  return utf8_ok(b, n) ? SUBS_CS_UTF8 : SUBS_CS_1252;
 }

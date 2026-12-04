@@ -911,7 +911,7 @@ static unsigned cueTimesGen; /* bumped when the lines' times change in place (Au
 static struct {
   unsigned tok;
   double at, checkAt;
-  int wait, tv, mkv, failed, shown, retry, ready;
+  int wait, tv, mkv, failed, shown, retry, ready, pendingEnc;
 } SL;
 static int embKind[16]; /* the listed embedded tracks: 1 plain text, 2 SubStation, 0 unknown (the TV's list) */
 /* an embedded track's name in the lists: its own title, else its language, else "Track 3" and what it is (some files
@@ -939,7 +939,7 @@ static void sub_begin(void) {
   SL.at = now_();
   SL.checkAt = 0;
   SL.wait = 1;
-  SL.tv = SL.mkv = SL.failed = SL.shown = SL.retry = SL.ready = 0;
+  SL.tv = SL.mkv = SL.failed = SL.shown = SL.retry = SL.ready = SL.pendingEnc = 0;
 }
 /* Only failed automatic loads need storage. Their URLs survive cumulative list replacements. */
 typedef struct FailedSub {
@@ -989,6 +989,11 @@ static void on_sub_cues(int status_, Cue *cues, int n, void *ud) {
     return;
   } /* another choice since */
   if (n > 0) {
+    if (SL.pendingEnc) {
+      sync_stop(0);
+      P.subEnc = SL.pendingEnc;
+      SL.pendingEnc = 0;
+    }
     subs_free(P.cues, P.ncues);
     P.cues = cues;
     P.ncues = n;
@@ -1001,9 +1006,16 @@ static void on_sub_cues(int status_, Cue *cues, int n, void *ud) {
   if (status_ <= 0 && P.subMode == SUB_MANUAL && !SL.retry) {
     SL.retry = 1;
     fprintf(stderr, "[subs] external: no answer, asking once more\n");
-    subs_load_as(P.curSub + 4, P.subEnc, on_sub_cues, (void *)(uintptr_t)SL.tok);
+    subs_load_as(P.curSub + 4, SL.pendingEnc ? SL.pendingEnc : P.subEnc, on_sub_cues, (void *)(uintptr_t)SL.tok);
     return;
   } /* one network hiccup */
+  if (SL.pendingEnc) {
+    SL.pendingEnc = SL.wait = 0;
+    fprintf(stderr, "[subs] external: re-read failed (HTTP %d), keeping the current lines\n", status_);
+    toast(T("Couldn’t load these subtitles"), 3000, NULL);
+    refresh_tray(4);
+    return;
+  }
   fprintf(stderr, "[subs] external: failed (HTTP %d, %s)\n", status_,
           status_ >= 200 && status_ < 300 ? "nothing readable in it" : "no file");
   if (P.subMode == SUB_AUTO_PICKED) {
@@ -1062,14 +1074,10 @@ static int enc_page(int enc) {
 /* the viewer's choice of code page for the external subtitle on (Windows-1252, 1250 for Central European, 1251 for
    Cyrillic): the file is read again that way */
 static void set_sub_enc(int enc) {
-  if (strncmp(P.curSub, "ext:", 4) || P.isTrailer)
+  if (strncmp(P.curSub, "ext:", 4) || P.isTrailer || SL.wait)
     return;
-  P.subEnc = enc;
-  sync_stop(0);
-  subs_free(P.cues, P.ncues);
-  P.cues = NULL;
-  P.ncues = 0;
   sub_begin();
+  SL.pendingEnc = enc;
   fprintf(stderr, "[subs] external read as Windows-%d\n", enc_page(enc));
   subs_load_as(P.curSub + 4, enc, on_sub_cues, (void *)(uintptr_t)SL.tok);
   refresh_tray(4);

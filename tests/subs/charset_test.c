@@ -84,7 +84,8 @@ int main(void) {
   LOAD("utf8 BOM with 1251 chosen", "\xef\xbb\xbf" SRT("\xd0\x9f\xd1\x80\xd0\xb8\xd0\xb2\xd0\xb5\xd1\x82"),
        SUBS_CS_1251, "Привет");
   LOAD("utf8 BOM with 1250 chosen", "\xef\xbb\xbf" SRT("Za\xc5\xbc\xc3\xb3\xc5\x82\xc4\x87"), SUBS_CS_1250, "Zażółć");
-  LOAD("utf8 without BOM with 1250 chosen", SRT("D\xc4\x9bkuji."), SUBS_CS_1250, "Děkuji.");
+  LOAD("1251 chosen: bytes that are valid UTF-8 are still 1251", SRT("\xc2\x85"), SUBS_CS_1251, "В…");
+  LOAD("1250 chosen: bytes that are valid UTF-8 are still 1250", SRT("D\xc4\x9bkuji."), SUBS_CS_1250, "DÄ›kuji.");
   LOAD_DEFAULT("utf8 without BOM by default", SRT("O\xc3\xb9 \xc3\xa7"), "Où ç");
   static const unsigned char le[] = { 0xff, 0xfe, '1', 0,   '\n', 0,   '0',  0,    '0',  0,    ':',  0,   '0', 0,   '0',
                                       0,    ':',  0,   '0', 0,    '1', 0,    ',',  0,    '0',  0,    '0', 0,   '0', 0,
@@ -104,8 +105,9 @@ int main(void) {
   /* the verdict itself */
   assert(subs_charset((const unsigned char *)"\xc9t\xe9", 3, 0) == SUBS_CS_1252);
   assert(subs_charset((const unsigned char *)"\xc9t\xe9", 3, SUBS_CS_1251) == SUBS_CS_1251);
-  assert(subs_charset((const unsigned char *)"\xc3\x89t\xc3\xa9", 5, SUBS_CS_1251) == SUBS_CS_UTF8);
-  assert(subs_charset((const unsigned char *)"Hello", 5, SUBS_CS_1250) == SUBS_CS_UTF8);
+  assert(subs_charset((const unsigned char *)"\xc3\x89t\xc3\xa9", 5, SUBS_CS_1251) == SUBS_CS_1251);
+  assert(subs_charset((const unsigned char *)"\xc3\x89t\xc3\xa9", 5, 0) == SUBS_CS_UTF8);
+  assert(subs_charset((const unsigned char *)"Hello", 5, 0) == SUBS_CS_UTF8);
   /* the known corners of the tables */
   assert(subs_charset_cp(SUBS_CS_1251, 0xa8) == 0x0401 && subs_charset_cp(SUBS_CS_1251, 0xb8) == 0x0451);
   assert(subs_charset_cp(SUBS_CS_1251, 0xc0) == 0x0410 && subs_charset_cp(SUBS_CS_1251, 0xff) == 0x044f);

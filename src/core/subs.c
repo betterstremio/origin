@@ -79,7 +79,7 @@ static size_t put_utf8(char *o, unsigned c) {
    not), else the Windows code page old SRT files use: 1252, or the one the viewer chose for the track (legacy: 1250 or
    1251). Line ends become "\n" whatever they were. malloc'd */
 static char *to_text(const unsigned char *b, size_t n, int legacy) {
-  int be = -1; /* UTF-16: 0 little-endian, 1 big-endian */
+  int be = -1, utf8_bom = 0; /* UTF-16: 0 little-endian, 1 big-endian */
   if (n >= 2 && b[0] == 0xff && b[1] == 0xfe) {
     be = 0;
     b += 2;
@@ -89,6 +89,7 @@ static char *to_text(const unsigned char *b, size_t n, int legacy) {
     b += 2;
     n -= 2;
   } else if (n >= 3 && b[0] == 0xef && b[1] == 0xbb && b[2] == 0xbf) {
+    utf8_bom = 1;
     b += 3;
     n -= 3;
   } else if (n >= 4) {
@@ -104,7 +105,8 @@ static char *to_text(const unsigned char *b, size_t n, int legacy) {
   }
   char *out = malloc(n * 3 + 8);
   size_t o = 0;
-  int cs = be >= 0 ? SUBS_CS_UTF8 : subs_charset(b, n, legacy); /* not UTF-16: UTF-8 or a Windows code page */
+  int cs =
+      be >= 0 || utf8_bom ? SUBS_CS_UTF8 : subs_charset(b, n, legacy); /* not UTF-16: UTF-8 or a Windows code page */
   if (be >= 0)
     for (size_t i = 0; i + 1 < n; i += 2) {
       unsigned c = be ? (unsigned)(b[i] << 8 | b[i + 1]) : (unsigned)(b[i + 1] << 8 | b[i]);
