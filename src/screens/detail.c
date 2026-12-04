@@ -533,13 +533,17 @@ static int restart_target(char *vid, size_t cap, Stream *st) {
   return sb_resume_stream(ID(), vid, st);
 }
 static unsigned rsLib = ~0u;
-static int rsEp = -1; /* what the button was last worked out for (the library's version, the episode in view) */
+static int rsEp = -1;
+static float rsW;
+static unsigned rsGen = ~0u; /* what the buttons were last worked out for: library, episode, width, language */
 static void make_btns(void) {
   char im[32], rv[80];
   int kinds[MAXBTN], n = 0;
   Stream rst;
   rsLib = lib_version();
   rsEp = D.epIdx;
+  rsW = SB_W;
+  rsGen = i18n_gen();
   kinds[n++] = B_PLAY; /* always: the best stream on, it plays it (held: all of them); off, it opens the list */
   if (restart_target(rv, sizeof rv, &rst))
     kinds[n++] = B_RESTART;
@@ -1720,7 +1724,7 @@ static int key_in(int k) {
   return 1;
 }
 static void tick(float dt) {
-  if (D.meta && (rsLib != lib_version() || rsEp != D.epIdx))
+  if (D.meta && (rsLib != lib_version() || rsEp != D.epIdx || rsW != SB_W || rsGen != i18n_gen()))
     make_btns(); /* a place to resume from came or went (back from playing, another episode): the restart button */
   nudge_tick(&D.nudge, dt);
   fpill_tick(&D.pill, dt);

@@ -95,10 +95,9 @@ static int key(int k) {
     app_key(app_mirror_key(k), 1, 0);
     return 1;
   } /* on its way out: the key is the page's */
-  int m = app_mirror_key(k);
-  if (C.info && (k == K_DOWN || m == K_RIGHT))
+  if (C.info && (k == K_DOWN || k == K_RIGHT))
     page_step(1);
-  else if (C.info && (k == K_UP || m == K_LEFT))
+  else if (C.info && (k == K_UP || k == K_LEFT))
     page_step(-1);
   else if (k == K_OK)
     finish(1);
