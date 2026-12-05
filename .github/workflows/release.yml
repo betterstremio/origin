@@ -5,8 +5,9 @@
 #       secrets: the packages are for checking that everything builds, never for publishing.
 #   "Make a release" on, from main: the real thing. The keys come from the repository's secrets (KEYS_ENV,
 #       ANDROID_RELEASE_JKS_B64, ANDROID_RELEASE_PASS), passed to a job only then; the Windows files get Defender's scan, every file is checked against its runner's manifest, and the packages go
-#       into a DRAFT release vX.Y.Z with docs/releases/X.Y.Z.md as its notes. Nothing is public until the maintainer
-#       opens the draft and presses Publish; publish.yml then updates the website's webOS and update listings.
+#       into release vX.Y.Z with docs/releases/X.Y.Z.md as its notes: made as a draft, every file checked on GitHub,
+#       then published, and publish.yml started for the website's webOS and update listings. "Stop at a draft" keeps
+#       it a draft instead, to publish by hand (publish.yml then follows by itself).
 # tools/release.sh build/publish on a PC still works as before.
 name: Release
 
@@ -17,7 +18,7 @@ on:
         description: "X.Y.Z (must be the VERSION file of the branch)"
         required: true
       release:
-        description: "Make a release: real keys, and a draft release to publish (main only)"
+        description: "Make a release: real keys, published once every file checks out (main only)"
         type: boolean
         default: false
       only:
@@ -27,6 +28,10 @@ on:
         options: [all, webos, android, windows, tizen, macos]
       no_mac:
         description: "Release without the Mac's DMG (if the Mac build fails; Macs stay on the last release that had one)"
+        type: boolean
+        default: false
+      draft:
+        description: "Stop at a draft (publish it by hand)"
         type: boolean
         default: false
 
@@ -310,6 +315,9 @@ jobs:
       needs.windows.result == 'success' && needs.tizen.result == 'success' && needs.scan.result == 'success' &&
       (needs.macos.result == 'success' || inputs.no_mac)
     runs-on: ubuntu-24.04
+    outputs:
+      id: ${{ steps.draft.outputs.id }} # the release whose files were checked: the only one publish may publish
+      files: ${{ steps.draft.outputs.files }} # its files' names and digests, as checked
     permissions:
       contents: write
     steps:
@@ -329,6 +337,7 @@ jobs:
           [ "$(tr ';' '\n' <<<"$HASHES" | grep -c .)" = 2 ] || { echo "::error::the scan reported no hashes"; exit 1; }
           (cd "dist/$V" && tr ';' '\n' <<<"$HASHES" | grep . | sha256sum -c -) || { echo "::error::the Windows files are not the ones Defender scanned"; exit 1; }
       - name: Draft release
+        id: draft
         env:
           GH_TOKEN: ${{ github.token }}
           NO_MAC: ${{ inputs.no_mac && '1' || '' }}
@@ -340,8 +349,9 @@ jobs:
           gh release create "v$V" --repo "$GITHUB_REPOSITORY" --draft --target "${{ needs.check.outputs.sha }}" \
             --title "Origin $V" --notes-file "docs/releases/$V.md" "${files[@]}"
           # every file on GitHub by GitHub's own digest, and nothing more (an API error stops here: set -e)
-          inv="$(gh api "repos/$GITHUB_REPOSITORY/releases" --paginate \
-                   --jq ".[] | select(.draft and .tag_name == \"v$V\") | .assets[] | .name + \" \" + .digest")"
+          rid="$(gh api "repos/$GITHUB_REPOSITORY/releases" --paginate --jq ".[] | select(.draft and .tag_name == \"v$V\") | .id")"
+          [ "$(grep -c . <<<"$rid")" = 1 ] || { echo "::error::not exactly one draft v$V"; exit 1; }
+          inv="$(gh api "repos/$GITHUB_REPOSITORY/releases/$rid/assets" --paginate --jq '.[] | .name + " " + .digest')"
           [ "$(grep -c . <<<"$inv")" = "${#names[@]}" ] || { echo "::error::the draft has $(grep -c . <<<"$inv") files, expected ${#names[@]}"; exit 1; }
           bad=0
           for n in "${names[@]}"; do
@@ -349,5 +359,52 @@ jobs:
             if grep -qxF "$n $want" <<<"$inv"; then echo "ok $n"; else echo "::error::$n is missing or differs on GitHub"; bad=1; fi
           done
           [ "$bad" = 0 ] || exit 1
-          echo "### Draft release v$V is ready" >> "$GITHUB_STEP_SUMMARY"
-          echo "Open it under Releases, read it through, and press **Publish release**. The website's listings follow by themselves (publish.yml)." >> "$GITHUB_STEP_SUMMARY"
+          echo "id=$rid" >> "$GITHUB_OUTPUT"
+          echo "files=$(sort <<<"$inv" | base64 -w0)" >> "$GITHUB_OUTPUT"   # the checked files, for publish to see again
+          echo "### Draft release v$V is ready, every file checked" >> "$GITHUB_STEP_SUMMARY"
+          if [ "${{ inputs.draft }}" = true ]; then
+            echo "Open it under Releases, read it through, and press **Publish release**. The website's listings follow by themselves (publish.yml)." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  # the checked draft goes public, then the website's listings (a job of its own: re-run alone if a step fails)
+  publish:
+    needs: [draft]
+    # (the draft job runs on always(): its ancestors may be skipped, the Mac's with no_mac, which plain success() refuses)
+    if: always() && !cancelled() && inputs.release && !inputs.draft && needs.draft.result == 'success'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: write # (publish.yml is started by hand: a release the workflow's own token publishes starts nothing)
+    steps:
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          id="${{ needs.draft.outputs.id }}"   # exactly the release whose files the draft job checked
+          [[ "$id" =~ ^[0-9]+$ ]] || { echo "::error::the draft job gave no release id"; exit 1; }
+          rel="$(gh api "repos/$GITHUB_REPOSITORY/releases/$id" --jq '"\(.tag_name) \(.draft) \(.prerelease)"')" || { echo "::error::release $id is gone (replaced?): nothing is published"; exit 1; }
+          [ "${rel%% *}" = "v$V" ] || { echo "::error::release $id is ${rel%% *}, not v$V"; exit 1; }
+          # its files as they are now: exactly the ones the draft job checked (none changed, added or taken away since)
+          now="$(gh api "repos/$GITHUB_REPOSITORY/releases/$id/assets" --paginate --jq '.[] | .name + " " + .digest' | sort)"
+          want="$(base64 -d <<<"${{ needs.draft.outputs.files }}")"
+          [ -n "$want" ] && [ "$now" = "$want" ] || { echo "::error::v$V's files are not the ones checked: nothing is published"; exit 1; }
+          state="${rel#* }"
+          case "$state" in
+            "false false") echo "v$V is already published" ;;
+            "true false")
+              # make_latest=legacy: GitHub marks the newest version Latest (a late retry of an older draft does not take it)
+              gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$id" -F draft=false -f make_latest=legacy >/dev/null || {
+                echo "::error::GitHub refused to publish v$V (a workflow file changed on main meanwhile?). The draft is checked: open it under Releases and press Publish release; publish.yml then follows by itself."
+                exit 1; } ;;
+            *) echo "::error::no draft v$V to publish (found: '$state')"; exit 1 ;;
+          esac
+          [ "$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/v$V" --jq '"\(.draft) \(.prerelease)"')" = "false false" ] || { echo "::error::v$V does not read as published"; exit 1; }
+          echo "### Release v$V is published" >> "$GITHUB_STEP_SUMMARY"
+      - name: Website listings
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh workflow run publish.yml --repo "$GITHUB_REPOSITORY" --ref main -f version="$V" || {
+            echo "::error::publish.yml did not start. Run it by hand: Actions > Publish > Run workflow, version $V (or re-run this job)."
+            exit 1; }
+          echo "The website's listings are on their way (Actions > Publish, version $V)." >> "$GITHUB_STEP_SUMMARY"
