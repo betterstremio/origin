@@ -86,6 +86,9 @@ extern void (*app_card_menu_hook)(const Item *it); /* the card menu */
 extern void (*app_play_hook)(const Stream *s, const char *type, const char *id, const char *vid,
                              int fromStart); /* the player */
 void app_play(const Stream *s, const char *type, const char *id, const char *vid, int fromStart);
+/* the same for a stream nobody picked from a list (Resume's remembered one): a failure moves on to the next by itself */
+void app_play_auto(const Stream *s, const char *type, const char *id, const char *vid, int fromStart);
+extern int app_play_auto_pick; /* set while app_play_auto() hands the stream to the player */
 void app_play_from_start(const Item *it);
 void app_open_external(
     const char *url,

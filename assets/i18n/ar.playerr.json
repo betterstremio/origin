@@ -1,6 +1,7 @@
 {
   "Not enough peers yet": "لا يوجد عدد كافٍ من النظراء بعد",
   "OK: try the next stream  ·  Back: close": "OK: جرّب البث التالي  ·  رجوع: إغلاق",
+  "Trying the next stream…  ·  Back: close": "جارٍ تجربة البث التالي…  ·  رجوع: إغلاق",
   "The TV couldn’t open the video": "تعذّر على التلفزيون فتح الفيديو",
   "The connection to the stream dropped": "انقطع الاتصال بالبث",
   "The file isn’t in this P2P pack": "الملف غير موجود في حزمة P2P هذه",

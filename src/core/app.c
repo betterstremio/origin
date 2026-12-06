@@ -71,6 +71,13 @@ void app_play(const Stream *s, const char *type, const char *id, const char *vid
   else
     toast(T("Could not play"), 2000, NULL);
 }
+/* a stream nobody picked from a list (the remembered one, on Resume): if it fails the player tries the next by itself */
+int app_play_auto_pick;
+void app_play_auto(const Stream *s, const char *type, const char *id, const char *vid, int fromStart) {
+  app_play_auto_pick = 1;
+  app_play(s, type, id, vid, fromStart);
+  app_play_auto_pick = 0;
+}
 static char fromStartOnce[160];
 /* "Watch from the beginning": the next play of this title/episode ignores the saved position */
 void app_play_from_start(const Item *it) {
@@ -79,7 +86,7 @@ void app_play_from_start(const Item *it) {
   snprintf(fromStartOnce, sizeof fromStartOnce, "%s|%s", it->id, vid);
   Stream st;
   if (sb_resume_stream(it->id, vid, &st)) {
-    app_play(&st, it->type, it->id, vid, 1);
+    app_play_auto(&st, it->type, it->id, vid, 1);
     return;
   }
   if (it->ep) {
@@ -1754,12 +1761,11 @@ void app_open_external(const char *url, const char *name) {
   o.url = url;
   qrcard_show(&o);
 }
-void app_play(const Stream *s, const char *type, const char *id, const char *vid, int fromStart);
 void app_open_item(const Item *it) {
   if (it->cw && !it->up) {
     Stream st;
     if (sb_resume_stream(it->id, it->videoId, &st)) {
-      app_play(&st, it->type, it->id, it->videoId, 0);
+      app_play_auto(&st, it->type, it->id, it->videoId, 0);
       return;
     }
   }

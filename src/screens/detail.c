@@ -430,7 +430,7 @@ static void play_best(void) {
   Stream r;
   if (st && js_num(st, "timeOffset", 0) > 60000 && (!is_series() || !strcmp(js_str(st, "video_id", ""), vid)) &&
       sb_resume_stream(ID(), vid, &r)) {
-    app_play(&r, D.p.it.type, ID(), vid, 0);
+    app_play_auto(&r, D.p.it.type, ID(), vid, 0);
     return;
   }
   play_best_vid(vid);
@@ -646,7 +646,7 @@ static void btn_act(int kind) {
     char vid[80];
     Stream st;
     if (restart_target(vid, sizeof vid, &st))
-      app_play(&st, D.p.it.type, ID(), vid, 1); /* the remembered stream, from 0 */
+      app_play_auto(&st, D.p.it.type, ID(), vid, 1); /* the remembered stream, from 0 */
     else
       make_btns(); /* (nothing to restart any more: the button goes) */
   } else if (kind == B_TRAILER)

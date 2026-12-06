@@ -1,6 +1,7 @@
 {
   "Not enough peers yet": "Pas encore assez de pairs",
   "OK: try the next stream  ·  Back: close": "OK : essayer le flux suivant  ·  Retour : fermer",
+  "Trying the next stream…  ·  Back: close": "Essai du flux suivant…  ·  Retour : fermer",
   "The TV couldn’t open the video": "Le téléviseur n’a pas pu ouvrir la vidéo",
   "The connection to the stream dropped": "La connexion au flux a été interrompue",
   "The file isn’t in this P2P pack": "Le fichier n’est pas dans ce pack P2P",

@@ -574,7 +574,10 @@ void streams_close(int instant) {
 static void play(int i) {
   const Stream *s = S.items[i];
   fpill_press(&S.pill);
-  app_play(s, S.type, S.id, S.vid, 0);
+  if (S.kind[i] != R_PLAIN) /* the last played and the best rows: chosen by the app, a failure moves on by itself */
+    app_play_auto(s, S.type, S.id, S.vid, 0);
+  else
+    app_play(s, S.type, S.id, S.vid, 0);
 }
 /* the best pick's details: the row grows into a panel that hugs the stream's own words (every line as the addon wrote
    it, wrapped, nothing cut), on the sheets' glass; a long one scrolls with Up/Down */

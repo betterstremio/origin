@@ -1519,7 +1519,7 @@ static void say(void) {
 }
 /* "First in the addon's list": a stream that cannot work at all is not a candidate: an addon's rate-limit notice, a P2P
    stream on a build without the P2P engine, one that just failed (the stream's address is also checked by
-   best_first_offer) */
+   best_first_offer); ranked mode checks the same */
 _Static_assert(ADDONS_MAX <= BEST_FIRST_ADDONS, "BestFirst must have a place for every addon");
 static int first_usable_and_fresh(const Stream *s) {
   if (sb_stream_is_limit(s) || was_skipped(s))
@@ -1554,7 +1554,7 @@ static void decide(int force) {
       /* Start grace at the first usable reply, even if the speed measurement is still running. */
       for (; F.graceScanned < F.n; F.graceScanned++) {
         const Stream *s = &F.all[F.graceScanned];
-        if (s->url[0] && !was_skipped(s) && rate(s, c ? c : &FALLBACK, mbps, F.dur, NULL, NULL)) {
+        if (s->url[0] && first_usable_and_fresh(s) && rate(s, c ? c : &FALLBACK, mbps, F.dur, NULL, NULL)) {
           F.hasUse = 1;
           F.useAt = now;
           break;
@@ -1581,7 +1581,7 @@ static void decide(int force) {
     for (; F.ranked < F.n; F.ranked++) {
       const Stream *s = &F.all[F.ranked];
       BestRate candidate;
-      if (s->url[0] && !was_skipped(s) && rate(s, c, mbps, F.dur, &candidate, NULL) &&
+      if (s->url[0] && first_usable_and_fresh(s) && rate(s, c, mbps, F.dur, &candidate, NULL) &&
           better_rate(&candidate, &F.rank)) {
         F.rank = candidate;
         F.winner = F.ranked;

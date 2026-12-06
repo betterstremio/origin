@@ -1,6 +1,7 @@
 {
   "Not enough peers yet": "Nog niet genoeg peers",
   "OK: try the next stream  ·  Back: close": "OK: volgende stream proberen  ·  Terug: sluiten",
+  "Trying the next stream…  ·  Back: close": "Volgende stream wordt geprobeerd…  ·  Terug: sluiten",
   "The TV couldn’t open the video": "De tv kon de video niet openen",
   "The connection to the stream dropped": "De verbinding met de stream is verbroken",
   "The file isn’t in this P2P pack": "Het bestand staat niet in dit P2P-pakket",

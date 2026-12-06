@@ -218,7 +218,7 @@ static void play_vid(const char *vid) {
   Stream r;
   if (st && js_num(st, "timeOffset", 0) > 60000 && (!is_series() || !strcmp(js_str(st, "video_id", ""), vid)) &&
       sb_resume_stream(ID(), vid, &r)) {
-    app_play(&r, D.p.it.type, ID(), vid, 0);
+    app_play_auto(&r, D.p.it.type, ID(), vid, 0);
     return;
   }
   if (best_on())

@@ -276,7 +276,10 @@ static void play_act(int i, int b) {
   if (app_overlay == &sheet)
     app_overlay = NULL;
   tween_set(&S.k, 0);
-  app_play(&s, S.type, S.id, S.vid, 0);
+  if (S.kind[i] != R_PLAIN) /* the last played and the best rows: chosen by the app, a failure moves on by itself */
+    app_play_auto(&s, S.type, S.id, S.vid, 0);
+  else
+    app_play(&s, S.type, S.id, S.vid, 0);
 }
 
 static int key(int k) {

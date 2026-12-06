@@ -1,6 +1,7 @@
 {
   "Not enough peers yet": "Henüz yeterli eş yok",
   "OK: try the next stream  ·  Back: close": "OK: sonraki akışı dene  ·  Geri: kapat",
+  "Trying the next stream…  ·  Back: close": "Sonraki akış deneniyor…  ·  Geri: kapat",
   "The TV couldn’t open the video": "TV videoyu açamadı",
   "The connection to the stream dropped": "Akışla bağlantı kesildi",
   "The file isn’t in this P2P pack": "Dosya bu P2P paketinde yok",

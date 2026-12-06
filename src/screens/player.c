@@ -6149,6 +6149,12 @@ static void play_stream(const Stream *s, const char *vid, double startAt) {
     return;
   } /* a page to open elsewhere: never played here */
   if (!can_play(s)) {
+    if (autoPick && !P.closing) { /* the app's pick: a failure like any other, so the next one is tried */
+      prepare(vid, startAt, 1);
+      P.st = *s;
+      fail(T("Couldn’t start the P2P engine"));
+      return;
+    }
     toast(T("Couldn’t start the P2P engine"), 2500, NULL);
     return;
   }
@@ -7079,6 +7085,7 @@ void player_tick(float dt) {
   VidState vs = video_state();
   if (P.started && !P.failed && !P.pictured && video_live()) {
     P.pictured = 1;
+    autoFromStart = 0; /* (it began from the start: a later retry resumes from where it got to) */
     if (!P.isTrailer && strcmp(P.type, "other"))
       sb_remember_stream(P.id, P.vid, &P.st); /* only a stream that played is Resume's (the P2P one itself, resolved
                                                  again next time) */
