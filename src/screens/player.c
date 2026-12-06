@@ -451,6 +451,10 @@ static struct {
   unsigned sizeTok, sizeReq;
   int httpSt, sizeAns, canNext;
   double errAt;
+  /* pictured: this source's picture has run at least once (a failure after it is not a stream that "didn't play");
+     autoNextAt: an auto-picked stream that failed tries the next one by itself then */
+  int pictured;
+  double autoNextAt;
   int lastVw, lastVh;
   float layoutW, layoutH;
   PicRect picture;
@@ -554,6 +558,11 @@ static struct {
     int pickAlt; /* after a fallback: a track the TV plays is to be chosen once its tracks are known */
     double pickAltAt;
     int indexed, played; /* the converted stream: in HLS segments (not one stream); its picture seen running */
+    /* forced: Settings > Audio > DTS sound is Convert and this HEVC film converts although the TV once refused HEVC
+       from the local stream (shorter waits; a picture that runs clears that "no"). noAlt: after a fallback no track
+       the TV plays was found (1), the note that its sound can't play was shown (2). lateList: none was found before
+       the TV listed its tracks: they are looked at again when it does */
+    int forced, noAlt, lateList;
   } dts;
   int audioFileListed, audioNativeCount, audioFilePick;
   int assPlain; /* styled subtitles were too slow here: plain for the rest of this film */
@@ -773,6 +782,10 @@ static void xline_draw(XLine *x, const char *t, float tx, float y, int px, uint3
 static void set_status(const char *t) {
   snprintf(status, sizeof status, "%s", t ? t : "");
 }
+/* a stream the app chose (the best one, the next episode's, Resume's remembered one) rather than one picked from a
+   list: when it fails before its picture ever ran, the next best is tried by itself, a few times at most */
+#define AUTO_TRIES 5
+static int autoPick, autoTries, autoFromStart; /* autoFromStart: "Watch from the beginning", kept by the retries */
 static void fail(const char *t) {
   fprintf(stderr, "[player] %s | %s %s %s\n", t, P.type, P.id, P.vid);
   P.failed = 1;
@@ -781,9 +794,16 @@ static void fail(const char *t) {
   P.canNext = P.st.url[0] && strcmp(P.type, "other") && !P.isTrailer;
   if (P.canNext)
     best_skip(P.st.url); /* OK picks the best of the others */
+  int autoGo = P.canNext && autoPick && !P.pictured && autoTries < AUTO_TRIES;
+  P.autoNextAt = autoGo ? now_() + 1.5 : 0;
+  if (autoGo)
+    fprintf(stderr, "[player] auto-picked stream failed: the next one by itself (%d of %d)\n", autoTries + 1,
+            AUTO_TRIES);
   char s[400];
   snprintf(s, sizeof s, "%s  ·  %s", t,
-           P.canNext ? T("OK: try the next stream  ·  Back: close") : T("Press Back to close"));
+           autoGo      ? T("Trying the next stream…  ·  Back: close")
+           : P.canNext ? T("OK: try the next stream  ·  Back: close")
+                       : T("Press Back to close"));
   set_status(s);
 }
 /* why a stream did not play, in words: what its server answered, the P2P stream's peers, then the TV's own codes
@@ -2099,7 +2119,7 @@ static void set_audio(int i, int fileOrd) {
   P.curAud = i;
   P.audioFilePick = fileOrd + 1;
   P.autoAudDone = 1;
-  P.dts.pickAlt = 0; /* (a track picked: no other chosen after a fallback) */
+  P.dts.pickAlt = P.dts.lateList = P.dts.noAlt = 0; /* (a track picked: no other chosen after a fallback) */
   P.dts.warned = 0;
   video_select_audio(i);
   if (P.dts.nativeOrd) {
@@ -2321,8 +2341,11 @@ static int audio_convert(int ord, int copy, int dv, const char *why) {
   int hevc = dv || (mkv_video_codec(mkv, vc, sizeof vc)
                         ? strstr(vc, "HEVC") != NULL
                         : has_word(P.sname, "hevc") || has_word(P.sname, "x265") || has_word(P.sname, "h265"));
-  if (hevc && best_learned("hlsHevcOk") == 0)
+  /* (Convert in Settings tries the sound anyway; Auto and a sound copied for Dolby Vision keep the "no") */
+  int forced = hevc && best_learned("hlsHevcOk") == 0;
+  if (forced && (copy || best_dts_mode() != 1))
     return 0;
+  P.dts.forced = forced && mkv_has_index(mkv) == 1; /* (one stream, not segments: not what the "no" is about) */
   P.dts.convAt = audio_position();
   P.dts.conv = 1;
   P.dts.deferUntil = 0;
@@ -2601,7 +2624,7 @@ static void dts_conv_tick(void) {
     HlsConvInfo ci;
     /* the whole opening, a Dolby Vision retry included (convT0 is set once for it); P2P: the file's parts come slower
      */
-    if (now_() - P.dts.convT0 > (P.isP2p ? 60 : 30)) {
+    if (now_() - P.dts.convT0 > (P.isP2p ? 60 : 30) / (P.dts.forced ? 2 : 1)) {
       dts_fallback_native(1, P.dts.convAt, "the converter took too long to open the file");
       return;
     }
@@ -2626,6 +2649,10 @@ static void dts_conv_tick(void) {
     P.dts.played = 0;
     refresh_tray(3);
     P.dts.hevc = strstr(ci.vcodec, "hevc") != NULL;
+    /* (the codec the converter found decides: HEVC known only now clears the "no" all the same when its picture runs;
+       a name that said HEVC for H.264, or one stream rather than segments (not what the "no" is about): the usual
+       wait) */
+    P.dts.forced = P.dts.hevc && P.dts.indexed && best_dts_mode() == 1 && best_learned("hlsHevcOk") == 0;
     P.dts.convT0 = now_();
     P.dts.okAt = 0;
     fprintf(stderr, "[dts] playing audio track %d (%s, %s; %s) from %.0f s\n", P.dts.convOrd,
@@ -2642,12 +2669,15 @@ static void dts_conv_tick(void) {
   if (P.dts.conv == 2 && video_state() == VID_PLAYING && video_live())
     P.dts.played = 1;
   if (P.dts.conv == 2 && P.dts.hevc && P.dts.indexed &&
-      best_learned("hlsHevcOk") < 0) { /* HEVC in local HLS: plays here or not, learned once */
+      best_learned("hlsHevcOk") != 1) { /* HEVC in local HLS: plays here or not, learned once (a conversion that
+                                           plays replaces the "no") */
     if (video_state() == VID_PLAYING && video_live()) {
       if (!P.dts.okAt)
         P.dts.okAt = now_();
-      else if (now_() - P.dts.okAt >= 3)
+      else if (now_() - P.dts.okAt >= 3) {
         best_learn("hlsHevcOk", 1);
+        P.dts.forced = 0;
+      }
     } else
       P.dts.okAt = 0;
   }
@@ -2760,10 +2790,18 @@ static void dts_tick(void) {
       }
   }
   int kind = ord >= 0 ? aud_kind(a.file[ord].codec) : j >= 0 ? aud_kind(a.native[j].codec) : 0;
+  /* the TV listed its tracks only after the 15 s below, with none chosen then: chosen now, once */
+  int late = P.dts.lateList && a.nNative;
+  if (late) {
+    P.dts.lateList = 0;
+    P.dts.pickAlt = 1;
+  }
   /* after a fallback, once the TV lists its tracks (15 s at most; the picture doesn't wait for it) */
   if (P.dts.pickAlt && (a.nNative || now_() - P.dts.pickAltAt > 15)) {
     P.dts.pickAlt = 0;
-    if (kind || j < 0) { /* the sound that couldn't be converted, or a track the TV doesn't list: one it plays */
+    /* the sound that couldn't be converted, or a track the TV doesn't list: one it plays (a late list always: webOS
+       may report a hidden track as its first, so the one shown as current proves nothing) */
+    if (kind || j < 0 || late) {
       int alt = a.nFile ? audio_file_playable(&a) : -1, idx = alt >= 0 ? a.native[a.map[alt]].idx : -1;
       if (alt < 0) /* (none of the file's matched surely: the TV's own list, by its codecs) */
         idx = audio_native_playable(&a);
@@ -2775,9 +2813,19 @@ static void dts_tick(void) {
       }
       P.autoAudDone = 1; /* none: the TV's own choice stays (not switched below to the track that failed) */
       P.audioFilePick = 0;
+      if (P.dts.noAlt != 2)
+        P.dts.noAlt = 1;
+      P.dts.lateList = !a.nNative; /* (the TV's list not there yet: looked at again when it comes) */
       refresh_tray(3);
       return;
     }
+  }
+  /* no track the TV plays in its list, and the TV says so with the picture running: the film plays on without sound
+     (the TV's own choice may still play, on a receiver too: only its refusal says it doesn't) */
+  if (P.dts.noAlt == 1 && !P.dts.lateList && unsup && video_live() && video_state() == VID_PLAYING) {
+    P.dts.noAlt = 2;
+    fprintf(stderr, "[dts] no sound this TV plays: the picture plays on\n");
+    toast(T("This TV can’t play this film’s sound. The picture plays on"), 6000, NULL);
   }
   int hidden = ord >= 0 && j < 0 && (a.nNative || video_live() || unsup);
   int rejected = !P.dts.nativeOrd && unsup && (hidden || (j >= 0 && audio_native_current() == a.native[j].idx));
@@ -3773,6 +3821,8 @@ static void nx_finish(void) {
   P.nx.tok = 0;
   if (P.nx.has) {
     Stream b = P.nx.best;
+    autoPick = 1; /* the next episode's source, chosen by the app */
+    autoTries = autoFromStart = 0;
     play_stream(&b, P.nx.vid, 0);
   } else {
     snprintf(closeVid, sizeof closeVid, "%s", P.nx.vid);
@@ -4461,6 +4511,7 @@ static void src_choose(int i) {
   char v[80];
   snprintf(v, sizeof v, "%s", same ? P.vid : P.tray.epvid);
   Stream s = P.srcs.g[r.g].items[r.i];
+  autoPick = autoFromStart = 0; /* (picked from the tray) */
   play_stream(&s, v, same ? video_time() : 0);
 }
 static void tray_data(void) {
@@ -5113,6 +5164,7 @@ static void choose(TItem *it) {
     int same = P.tray.kind == 2;
     const char *vid = same ? P.vid : P.tray.epvid;
     Stream s = *it->st;
+    autoPick = autoFromStart = 0; /* (picked from the tray) */
     play_stream(&s, vid, same ? video_time() : 0);
   }
 }
@@ -6120,8 +6172,6 @@ static void play_stream(const Stream *s, const char *vid, double startAt) {
   sb_stream_info(s, info, sizeof info);
   snprintf(P.sname, sizeof P.sname, "%s", info);
   snprintf(P.saddon, sizeof P.saddon, "%s", s->addon);
-  if (!P.isTrailer && strcmp(P.type, "other"))
-    sb_remember_stream(P.id, P.vid, s); /* the P2P stream itself, resolved again next time */
   if (!strncmp(P.url, "ytid:", 5)) { /* a YouTube video: found as the trailers are, behind the title art */
     P.resolving = 1;
     set_status("");
@@ -6158,7 +6208,7 @@ static void on_best_done(const Stream *s, const BestRate *r, void *ud) {
   if (r)
     set_status(r->sum);
   Stream c = *s;
-  play_stream(&c, P.vid, 0);
+  play_stream(&c, P.vid, autoFromStart ? -1 : 0);
 }
 /* the logo the page showed (its own address, which can differ from the details' one: a translated logo, a board's):
    the player shows that very picture, already loaded, so it always flies in and is never drawn again */
@@ -6266,12 +6316,17 @@ int player_waiting(void) {
 /* after a failure: the best of the other streams, behind the same art (the failed one is left out) */
 static void try_next(void) {
   fprintf(stderr, "[player] trying the next stream\n");
+  P.autoNextAt = 0;
+  if (autoPick)
+    autoTries++; /* (OK during the wait counts as the try the wait was for) */
   prepare(P.vid, 0, 0);
   set_status(T("Choosing the best stream"));
   bestSess++;
   bestTok = best_choose(P.type, P.vid, best_runtime(P.meta), on_best_status, on_best_done, (void *)(uintptr_t)bestSess);
 }
 void player_choose_best(const char *type, const char *id, const char *vid) {
+  autoPick = 1;
+  autoTries = autoFromStart = 0;
   open_title(type, id);
   prepare(vid, 0, 0);
   set_status(T("Choosing the best stream"));
@@ -6279,6 +6334,9 @@ void player_choose_best(const char *type, const char *id, const char *vid) {
   bestTok = best_choose(type, P.vid, best_runtime(P.meta), on_best_status, on_best_done, (void *)(uintptr_t)bestSess);
 }
 void player_play(const Stream *s, const char *type, const char *id, const char *vid, int fromStart) {
+  autoPick = app_play_auto_pick; /* Resume's remembered stream; one picked from a list asks first */
+  autoTries = 0;
+  autoFromStart = fromStart;
   open_title(type, id);
   play_stream(s, vid, fromStart ? -1 : 0);
 }
@@ -6304,6 +6362,7 @@ void player_next_art(const char *name, const char *poster, const char *bg, const
   snprintf(artLogo, sizeof artLogo, "%s", logo ? logo : "");
 }
 void player_play_at(const Stream *s, const char *type, const char *id, const char *vid, double pos) {
+  autoPick = autoFromStart = 0; /* (a phone casting picked it) */
   open_title(type, id);
   play_stream(s, vid, pos > 0 ? pos : 0);
 }
@@ -6965,6 +7024,10 @@ void player_tick(float dt) {
   video_pump();
   sync_tick();
   css();
+  if (P.failed && !P.closing && P.autoNextAt && now_() >= P.autoNextAt) {
+    try_next(); /* an auto-picked stream that failed: the next one, nobody pressing OK */
+    return;
+  }
   vol_tick();
   Mo *mo[] = { &P.pgA,        &P.pgY,        &P.in,         &P.artA,      &P.ttlA,       &P.ttlX,      &P.ttlY,
                &P.barA,       &P.barY,       &P.btnA,       &P.btnY,      &P.topR,       &P.topY,      &P.dim,
@@ -7014,6 +7077,12 @@ void player_tick(float dt) {
     return;
   } /* the art: nothing for a few seconds, then why it is slow ("Finding peers…", "Getting the file list…") */
   VidState vs = video_state();
+  if (P.started && !P.failed && !P.pictured && video_live()) {
+    P.pictured = 1;
+    if (!P.isTrailer && strcmp(P.type, "other"))
+      sb_remember_stream(P.id, P.vid, &P.st); /* only a stream that played is Resume's (the P2P one itself, resolved
+                                                 again next time) */
+  }
   if (P.started && now_() - P.posTick >= 1.0) {
     P.posTick = now_();
     double t = video_time(), b = video_buffered_end();
@@ -7059,9 +7128,11 @@ void player_tick(float dt) {
   if (P.dts.conv == 2 && video_live())
     P.dts.played = 1; /* (each frame: a picture that ran, however briefly, says the TV plays it) */
   if (P.dts.conv == 2 && !P.failed &&
-      (vs == VID_ERROR || video_audio_unsupported() || (!video_live() && now_() - P.dts.convT0 > 25))) {
+      (vs == VID_ERROR || video_audio_unsupported() ||
+       (!video_live() && now_() - P.dts.convT0 > (P.dts.forced ? 15 : 25)))) {
     dts_conv_failed(vs == VID_ERROR             ? video_error()
                     : video_audio_unsupported() ? "audio refused"
+                    : P.dts.forced              ? "no picture after 15 s"
                                                 : "no picture after 25 s",
                     vs == VID_ERROR);
     return;

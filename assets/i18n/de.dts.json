@@ -1,7 +1,8 @@
 {
 "DTS sound": "DTS-Ton",
-"Auto converts DTS when this TV can’t play it. Convert always does. Off leaves DTS to the TV (TrueHD is still converted)": "Auto wandelt DTS um, wenn dieser TV es nicht abspielt. Umwandeln tut es immer. Aus überlässt DTS dem TV (TrueHD wird weiter umgewandelt)",
+"Auto converts DTS when this TV can’t play it. Convert always tries, and plays the original sound if that fails. Off leaves DTS to the TV (TrueHD is still converted)": "Auto wandelt DTS um, wenn dieser TV es nicht abspielt. Umwandeln versucht es immer und spielt den Originalton, wenn das scheitert. Aus überlässt DTS dem TV (TrueHD wird weiter umgewandelt)",
 "Convert": "Umwandeln",
 "Default audio language, DTS, interface sounds": "Standard-Audiosprache, DTS, Oberflächentöne",
-"Playing the sound as it is: it may be silent on this TV": "Ton wird unverändert abgespielt: auf diesem TV eventuell ohne Ton"
+"Playing the sound as it is: it may be silent on this TV": "Ton wird unverändert abgespielt: auf diesem TV eventuell ohne Ton",
+"This TV can’t play this film’s sound. The picture plays on": "Dieser TV kann den Ton dieses Films nicht abspielen. Das Bild läuft weiter"
 }

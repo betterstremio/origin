@@ -779,8 +779,8 @@ static void build(void) {
         "false");
   if (SB_HAS_DTS)
     set_s(&audS[naud++], "dtsMode", "DTS sound",
-          "Auto converts DTS when this TV can’t play it. Convert always does. Off leaves DTS to the TV (TrueHD is "
-          "still converted)",
+          "Auto converts DTS when this TV can’t play it. Convert always tries, and plays the original sound if that "
+          "fails. Off leaves DTS to the TV (TrueHD is still converted)",
           DTSM, 3, "auto");
   set_s(&audS[naud++], "uiSound", "Interface sounds", "A soft click as you move between titles", OO, 2, "false");
   set_s(&audS[naud++], "uiSoundVol", "Interface sound level",
