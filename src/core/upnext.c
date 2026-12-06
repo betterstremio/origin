@@ -148,6 +148,20 @@ static int setup_bits(Scan *s, const char *str) {
   }
   return 0;
 }
+int sb_watched_bits_any(const char *str) {
+  const char *b64 = str ? strrchr(str, ':') : NULL;
+  if (!b64)
+    return 0;
+  unsigned char comp[4096], bytes[4096];
+  int cn = b64dec(b64 + 1, comp, sizeof comp);
+  uLongf bn = sizeof bytes;
+  if (cn <= 0 || uncompress(bytes, &bn, comp, (uLong)cn) != Z_OK)
+    return 0;
+  for (uLongf i = 0; i < bn; i++)
+    if (bytes[i])
+      return 1;
+  return 0;
+}
 /* 1: the flags are complete; 0: out of budget; -1: no memory */
 static int map_run(Scan *s, const cJSON *st, long *work) {
   if (s->phase == PH_SETUP) {

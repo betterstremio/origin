@@ -207,7 +207,7 @@ static int watched_now(void) {
   cJSON *it = lib_get(ID());
   if (!it)
     return 0;
-  return is_series() ? lib_series_watched(it, js_arr(D.meta, "videos")) : lib_movie_watched(it);
+  return is_series() ? lib_series_marked_all(it, js_arr(D.meta, "videos")) : lib_movie_watched(it);
 }
 static const char *first_unwatched(void) {
   for (int s = 0; s < D.nseasons; s++) {
@@ -581,23 +581,9 @@ static void toggle_watched_all(void) {
   cJSON *l = lib_get(ID());
   if (!l)
     l = lib_new_item(&it);
-  if (is_series()) {
-    const cJSON *vs = js_arr(D.meta, "videos");
-    const char *ids[2048];
-    int n = 0;
-    const cJSON *v;
-    cJSON_ArrayForEach(v, vs) {
-      if (!js_num(v, "season", 0))
-        continue;
-      if (on && unreleased(v))
-        continue;
-      if (n < 2048)
-        ids[n++] = js_str(v, "id", "");
-    } /* only what has aired */
-    if (!n)
-      return;
-    lib_set_eps_watched(l, vs, ids, n, on);
-  } else
+  if (is_series())
+    lib_set_series_aired(l, js_arr(D.meta, "videos"), on); /* only what has aired */
+  else
     lib_set_movie_watched(l, on);
   app_refresh_boards();
   detail_refresh_watched();

@@ -284,7 +284,22 @@ static void watched_act(int a, int b) {
   (void)b;
   if (!D.meta)
     return;
-  lib_toggle_watched(&D.it, js_arr(D.meta, "videos"));
+  if (is_series()) { /* the whole series: every aired episode, as the TV's title page does */
+    cJSON *l = lib_get(ID());
+    const cJSON *vs = js_arr(D.meta, "videos");
+    int on = !lib_series_marked_all(l, vs);
+    if (!l) {
+      Item it = D.it;
+      snprintf(it.id, sizeof it.id, "%s", ID());
+      if (!it.type[0])
+        snprintf(it.type, sizeof it.type, "%s", D.p.it.type);
+      l = lib_new_item(&it);
+    }
+    if (l)
+      lib_set_series_aired(l, vs, on);
+    app_refresh_boards();
+  } else
+    lib_toggle_watched(&D.it, js_arr(D.meta, "videos"));
   D.watchedVer = 0;
 }
 static void back_act(int a, int b) {
@@ -515,11 +530,13 @@ static void draw(void) {
   float iw = 84, ix = PH_M - 14;
   ix += icon_btn(lib_has(ID()) ? "check" : "plus", T("My List"), ix, y, iw, mylist_act);
   ix += icon_btn("trailer", T("Trailer"), ix, y, iw, trailer_act);
-  icon_btn(D.meta && (is_series() ? lib_series_watched(lib_get(ID()), js_arr(D.meta, "videos"))
-                                  : lib_movie_watched(lib_get(ID())))
-               ? "eye"
-               : "eyeOff",
-           T("Watched"), ix, y, iw, watched_act);
+  { /* a series still going with every aired episode seen: "Up to date", not "Watched" (tapping still unmarks them) */
+    int seen = D.meta && (is_series() ? lib_series_marked_all(lib_get(ID()), js_arr(D.meta, "videos"))
+                                      : lib_movie_watched(lib_get(ID())));
+    int upToDate = seen && is_series() && lib_series_watched(lib_get(ID()), js_arr(D.meta, "videos")) &&
+                   sb_series_ended(D.meta) != 1; /* (the strict check: a long series past 1024 is not "up to date") */
+    icon_btn(seen ? "eye" : "eyeOff", T(upToDate ? "Up to date" : "Watched"), ix, y, iw, watched_act);
+  }
   y += 64;
   /* the story (tap for all of it), the cast */
   const char *desc = D.meta ? js_str(D.meta, "description", D.it.description) : D.it.description;

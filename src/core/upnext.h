@@ -19,6 +19,8 @@ int sb_video_release_at(const cJSON *v, time_t *out);
 int sb_ordered_videos(const cJSON *videos, const cJSON **out, int max);
 /* flags[i] (zeroed here) for videos[i]: watched per the library item's bitfield, "nvEps" and "watchedEpisodes" */
 void sb_watched_map(const cJSON *lit, const cJSON *videos, int *flags);
+/* the bitfield string has at least one episode marked (an all-clear one, as unmarking leaves, has none) */
+int sb_watched_bits_any(const char *str);
 
 /* One step of finding the episode after the finished one of library item l, from its episode list. 1: done, pick is
    filled (an empty next when there is none); 0: the budget ran out, the cursors are kept and the next call carries on;

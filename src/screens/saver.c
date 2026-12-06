@@ -10,6 +10,7 @@
 #include "core/app.h"
 #include "core/i18n.h"
 #include "core/store.h"
+#include "core/form.h"
 #include "ui/gfx.h"
 #include "ui/text.h"
 #include "ui/img.h"
@@ -61,6 +62,13 @@ static struct {
 /* elsewhere than Home (a page, the guide, the sign-in): no screensaver, the screen only dims; a key brings it back */
 static int dimOn;
 static Tween dimA;
+int saver_allowed(void) {
+#if SB_WINDOWED
+  return 0; /* a desktop has its own screen saver and sleep */
+#else
+  return !form_touch(); /* a phone or a tablet sleeps by itself */
+#endif
+}
 int saver_on(void) {
   return SS.on || dimOn;
 }
@@ -293,6 +301,8 @@ void saver_tick(float dt) {
     if (now < SS.checkAt)
       return;
     SS.checkAt = now + 10;
+    if (!saver_allowed())
+      return; /* no screensaver and no dimming here */
     double m = atof(store_get("ssDelay", "5"));
     if (m <= 0 || (player_open() && !player_paused()) || app_idle() < m * 60 || dimOn)
       return;

@@ -125,7 +125,12 @@ typedef struct {
   float pct, leftMin;
 } CwInfo;
 int lib_cw_info(const Item *it, CwInfo *out);
-int lib_item_watched(const Item *it); /* the badge */
+int lib_item_watched(const Item *it); /* the badge: a film seen, a series seen to the end of one that has ended */
+int lib_item_caught_up(const Item *it); /* a series still going (or not known to have ended), every aired episode seen */
+void sb_meta_warm(const char *type, const char *id); /* the title's metadata into memory, nothing called back */
+unsigned sb_meta_version(void); /* bumps when a title's metadata comes into (or leaves) memory */
+int sb_series_ended(const cJSON *meta); /* 1 ended, 0 still going, -1 can't tell */
+void lib_set_series_aired(cJSON *lit, const cJSON *videos, int on); /* every aired episode watched / not */
 int lib_is_marked_watched(const Item *it);
 void lib_toggle_watched(const Item *it, const cJSON *videos);
 int lib_movie_watched(const cJSON *lit);
@@ -134,6 +139,7 @@ void lib_anime_tick(void); /* classify older IMDb Continue Watching entries when
 unsigned lib_anime_version(void);
 void lib_anime_changed(void); /* library titles may have changed kind (the anime map came in) */
 int lib_series_watched(const cJSON *lit, const cJSON *videos);
+int lib_series_marked_all(const cJSON *lit, const cJSON *videos); /* the Watched button's state (see stremio.c) */
 void lib_set_eps_watched(cJSON *lit, const cJSON *videos, const char **epIds, int n, int on);
 void lib_set_movie_watched(cJSON *lit, int on);
 void lib_ep_watched_map(const cJSON *lit, const cJSON *videos, int *outFlags); /* flags[i] per videos[i] */

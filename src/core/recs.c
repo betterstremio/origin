@@ -1121,11 +1121,55 @@ int recs_badges(const Item *it) {
   pg_unlock();
   return b;
 }
+static int cmp_int(const void *a, const void *b) {
+  int x = *(const int *)a, y = *(const int *)b;
+  return x < y ? -1 : x > y;
+}
+int recs_dismissed_imdb(char (*out)[16], int max) {
+  const cJSON *dm = store_node("recsDismissed"), *d;
+  int nd = cJSON_GetArraySize(dm), n = 0, k = 0;
+  if (max <= 0)
+    return 0;
+  cJSON_ArrayForEach(d, store_node("recsDismissedTT")) /* kept with the dismissal (from this build on) */
+    if (cJSON_IsString(d) && n < max)
+      snprintf(out[n++], 16, "%s", d->valuestring);
+  if (!nd)
+    return n;
+  int *keys = malloc(sizeof *keys * (size_t)nd);
+  if (!keys)
+    return n;
+  cJSON_ArrayForEach(d, dm)
+    if (cJSON_IsNumber(d) && k < nd)
+      keys[k++] = d->valueint;
+  qsort(keys, (size_t)k, sizeof *keys, cmp_int);
+  char p[1300];
+  FILE *f = fopen(dpath("recsids.bin", p, sizeof p), "rb"); /* (written beside and renamed over: always whole) */
+  unsigned h[2];
+  if (f && fread(h, 4, 2, f) == 2 && h[0] == ID_MAGIC && h[1] <= 4 * ID_KEEP) {
+    IdRec r;
+    for (unsigned i = 0; i < h[1] && n < max && fread(&r, sizeof r, 1, f) == 1; i++) {
+      int tmdb = (int)(r.key >> 1), rk = recs_key(tmdb, (r.key & 1) ? 't' : 'm');
+      if (bsearch(&rk, keys, (size_t)k, sizeof *keys, cmp_int))
+        snprintf(out[n++], 16, "tt%0*u", r.dig, r.num);
+    }
+  }
+  if (f)
+    fclose(f);
+  free(keys);
+  return n;
+}
 void recs_dismiss(const Item *it) {
   unsigned num;
   int dig, key = 0;
   if (!tt_parse(it->id, &num, &dig))
     return;
+  { /* its IMDb id kept too, so lists without TMDB ids (Similar's) leave it out whatever the id file holds */
+    cJSON *tt = store_branch("recsDismissedTT", 1), *s = tt ? cJSON_CreateString(it->id) : NULL;
+    if (s && cJSON_AddItemToArray(tt, s))
+      store_set_node("recsDismissedTT", tt);
+    else
+      cJSON_Delete(s);
+  }
   pthread_mutex_lock(&mu);
   for (int pg = 0; pg < NPG && !key; pg++) /* the title is found on any page, then hidden on all of them */
     if (pgs[pg]) {

@@ -35,6 +35,9 @@ int recs_rank_of(const Item *it); /* 1-10 in a Top 10 row (for its numeral), els
 int recs_badges(const Item *it); /* RECS_NEW | RECS_LOVE: the wide card's badges */
 enum { RECS_NEW = 1, RECS_LOVE = 2 };
 void recs_dismiss(const Item *it); /* "Not interested": hidden and kept out from now on */
+/* the IMDb ids ("tt...") of the titles put away as "Not interested", as far as the id file knows them (it is read from
+   disk here: the worker's copy is not touched). Main thread; out[max][16]; the count */
+int recs_dismissed_imdb(char (*out)[16], int max);
 
 /* settings (kept on this device: the Stremio account has nowhere for them) */
 int recs_on(void);

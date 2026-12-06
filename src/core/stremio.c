@@ -214,6 +214,8 @@ void sb_forget_local(void) {
   store_remove("addons");
   store_remove("lib");
   store_remove("cwDismissed");
+  store_remove("recsDismissed"); /* (the account's "Not interested", as the Nuvio sign-out and the swap treat it) */
+  store_remove("recsDismissedTT");
   store_remove("streams");
   store_flush();
   lib_invalidate();
@@ -1494,6 +1496,13 @@ static void meta_ask(const char *type, const char *id, void (*cb)(cJSON *, void 
 void sb_meta(const char *type, const char *id, void (*cb)(cJSON *, void *), void *ud) {
   meta_ask(type, id, cb, ud, 0);
 }
+static void warm_done(cJSON *m, void *ud) {
+  (void)m;
+  (void)ud;
+}
+void sb_meta_warm(const char *type, const char *id) {
+  meta_ask(type, id, warm_done, NULL, 1); /* (the disk copy when there is one, else the addons) */
+}
 
 /* ---- library ------------------------------------------------------------------------------- */
 static cJSON *lib_arr(void) {
@@ -1518,6 +1527,9 @@ void lib_commit(void) {
 }
 unsigned lib_version(void) {
   return libVer;
+}
+unsigned sb_meta_version(void) {
+  return metaVer;
 }
 static void push_item(cJSON *it) {
   if (acct_is_nuvio()) {
@@ -2180,17 +2192,27 @@ void lib_set_eps_watched(cJSON *lit, const cJSON *videos, const char **epIds, in
       cJSON_DeleteItemFromObjectCaseSensitive(s, "nvEps");
       ne = cJSON_AddArrayToObject(s, "nvEps");
     }
-    while (cJSON_GetArraySize(ne))
-      cJSON_DeleteItemFromArray(ne, 0); /* the whole list again from the flags: Nuvio's watched rows come from it */
+    /* Nuvio's watched rows come from this list: each episode of the list in hand set to its flag, and the marks of
+       episodes this list does not have (an addon's shorter list, a season it leaves out) kept as they were */
     int k2 = 0;
     const cJSON *v2;
     cJSON_ArrayForEach(v2, videos) {
       const cJSON *se = cJSON_GetObjectItemCaseSensitive(v2, "season"),
                   *ep = cJSON_GetObjectItemCaseSensitive(v2, "episode");
-      if (flags[k2] && cJSON_IsNumber(se) && cJSON_IsNumber(ep) && se->valuedouble > 0) {
+      if (cJSON_IsNumber(se) && cJSON_IsNumber(ep) && se->valuedouble >= 0) {
         char key[24];
         snprintf(key, sizeof key, "%d:%d", (int)se->valuedouble, (int)ep->valuedouble);
-        cJSON_AddItemToArray(ne, cJSON_CreateString(key));
+        int at = -1, i = 0;
+        const cJSON *e;
+        cJSON_ArrayForEach(e, ne) {
+          if (at < 0 && cJSON_IsString(e) && !strcmp(e->valuestring, key))
+            at = i;
+          i++;
+        }
+        if (flags[k2] && at < 0 && se->valuedouble > 0) /* (a special is never added, as before; one synced in can go) */
+          cJSON_AddItemToArray(ne, cJSON_CreateString(key));
+        else if (!flags[k2] && at >= 0)
+          cJSON_DeleteItemFromArray(ne, at);
       }
       k2++;
     }
@@ -2247,6 +2269,13 @@ int lib_movie_watched(const cJSON *l) {
         return 1;
   return 0;
 }
+/* an episode that counts for "seen them all": a real season's, not out later (a future date or TBA; one with no date
+   counts, as the title page shows it playable). The same rule for the check and for marking a series watched, so the
+   two always agree */
+static int ep_aired(const cJSON *v) {
+  const cJSON *se = cJSON_GetObjectItemCaseSensitive(v, "season");
+  return cJSON_IsNumber(se) && se->valuedouble != 0 && !sb_video_unreleased(v);
+}
 int lib_series_watched(const cJSON *l, const cJSON *videos) {
   const cJSON *s = js_obj(l, "state");
   if (!s || (!js_str(s, "watched", "")[0] && !js_arr(s, "watchedEpisodes") && !cJSON_GetArraySize(js_arr(s, "nvEps"))))
@@ -2258,34 +2287,62 @@ int lib_series_watched(const cJSON *l, const cJSON *videos) {
   if (!flags)
     return 0;
   lib_ep_watched_map(l, videos, flags);
+  /* every aired episode watched. (A Stremio account's bitfield reaches the first 1024 episodes: a longer series is never
+     "seen them all" there, as before; nothing is left uncounted to say otherwise) */
   int k = 0, n = 0;
   const cJSON *v;
-  time_t now = time(NULL);
   cJSON_ArrayForEach(v, videos) {
-    const cJSON *se = cJSON_GetObjectItemCaseSensitive(v, "season");
-    if (!cJSON_IsNumber(se) || se->valuedouble == 0) {
-      k++;
-      continue;
-    }
-    const char *rel = js_str(v, "released", js_str(v, "firstAired", NULL));
-    double r = 0;
-    if (rel) {
-      cJSON tmp = { 0 };
-      tmp.type = cJSON_String;
-      tmp.valuestring = (char *)rel;
-      r = tms(&tmp);
-    }
-    if (!r || r > (double)now * 1000) {
-      k++;
-      continue;
-    }
-    n++;
-    if (!flags[k]) {
-      free(flags);
-      return 0;
+    if (ep_aired(v)) {
+      n++;
+      if (!flags[k]) {
+        n = 0;
+        break;
+      }
     }
     k++;
   }
+  free(flags);
+  return n > 0;
+}
+/* the Watched button's side: every aired episode the account can keep marked is marked. A Stremio account's bitfield
+   reaches the first 1024 episodes (in order), so on a longer series this is true once those are, and the button then
+   offers to unmark them; the badge (lib_series_watched) still never calls such a series seen */
+int lib_series_marked_all(const cJSON *l, const cJSON *videos) {
+  if (acct_is_nuvio() || cJSON_GetArraySize(videos) <= 1024)
+    return lib_series_watched(l, videos);
+  const cJSON *s = js_obj(l, "state");
+  if (!s)
+    return 0;
+  int nv = cJSON_GetArraySize(videos);
+  int *flags = calloc((size_t)nv, sizeof *flags);
+  const cJSON **vp = malloc(sizeof *vp * (size_t)nv);
+  static const cJSON *ord[1024];
+  if (!flags || !vp) {
+    free(flags);
+    free(vp);
+    return 0;
+  }
+  lib_ep_watched_map(l, videos, flags);
+  int k = 0, n = 0;
+  const cJSON *v;
+  cJSON_ArrayForEach(v, videos) vp[k++] = v;
+  int no = sb_ordered_videos(videos, ord, 1024);
+  for (int i = 0; i < no; i++) {
+    if (!ep_aired(ord[i]))
+      continue;
+    int at = -1;
+    for (int j = 0; j < nv && at < 0; j++)
+      if (vp[j] == ord[i])
+        at = j;
+    if (at < 0)
+      continue;
+    n++;
+    if (!flags[at]) {
+      n = 0;
+      break;
+    }
+  }
+  free(vp);
   free(flags);
   return n > 0;
 }
@@ -2294,13 +2351,110 @@ int lib_series_watched(const cJSON *l, const cJSON *videos) {
    the episodes aired by now). A hit touches the metadata as the lookup did, so the titles on screen stay cached. */
 typedef struct {
   char id[64];
-  unsigned char series, on;
+  unsigned char series, on, caught;
   unsigned lv, mv;
   long mn;
   int slot;
 } WMemo;
 static WMemo wMemo[256];
-int lib_item_watched(const Item *it) {
+/* has the series ended? 1 yes, 0 still going, -1 can't tell. An announced episode (a future date or TBA) means it
+   goes on; else the addon's "status" (Cinemeta: Continuing / Ended; Kitsu: current / finished); else releaseInfo's
+   range ("2022-" still going, "2008-2013" over). A bare year says nothing. */
+int sb_series_ended(const cJSON *meta) {
+  if (!meta)
+    return -1;
+  const cJSON *v;
+  int tba = 0;
+  cJSON_ArrayForEach(v, js_arr(meta, "videos")) {
+    const cJSON *se = cJSON_GetObjectItemCaseSensitive(v, "season");
+    if (!cJSON_IsNumber(se) || se->valuedouble == 0 || !sb_video_unreleased(v))
+      continue;
+    time_t at;
+    if (!sb_video_is_tba(v) || (sb_video_release_at(v, &at) && at > time(NULL)))
+      return 0; /* an episode with a date still to come (also one still named TBA) */
+    tba = 1; /* a TBA placeholder: weaker than the addon's own "Ended" (they linger), stronger than a year range */
+  }
+  static const char *END[] = { "ended", "canceled", "cancelled", "finished", "concluded", "completed" },
+                    *ON[] = { "continuing", "returning series", "returning", "in production", "planned", "pilot",
+                              "upcoming",   "current",          "airing",    "ongoing",       "releasing" };
+  const char *st = js_str(meta, "status", "");
+  for (size_t i = 0; i < sizeof END / sizeof *END; i++)
+    if (!strcasecmp(st, END[i]))
+      return 1;
+  for (size_t i = 0; i < sizeof ON / sizeof *ON; i++)
+    if (!strcasecmp(st, ON[i]))
+      return 0;
+  if (tba)
+    return 0;
+  const char *r = js_str(meta, "releaseInfo", "");
+  while (*r == ' ')
+    r++;
+  for (int i = 0; i < 4; i++)
+    if (r[i] < '0' || r[i] > '9')
+      return -1;
+  r += 4;
+  while (*r == ' ')
+    r++;
+  if (*r == '-')
+    r++;
+  else if (!strncmp(r, "\xe2\x80\x93", 3) || !strncmp(r, "\xe2\x80\x94", 3))
+    r += 3; /* an en or em dash */
+  else
+    return -1;
+  while (*r == ' ')
+    r++;
+  if (!*r)
+    return 0;
+  return r[0] >= '0' && r[0] <= '9' && r[1] >= '0' && r[1] <= '9' && r[2] >= '0' && r[2] <= '9' && r[3] >= '0' &&
+                 r[3] <= '9'
+             ? 1
+             : -1;
+}
+/* a series' last answer given from its episode list, by title: its own table (the memo's slots are shared by every
+   card), 16 places looked at per title; when all are taken the oldest-hashed one is reused */
+typedef struct {
+  char id[64];
+  unsigned stamp; /* the library item's _mtime, hashed: a change to that title (or another profile's copy) ends it */
+  unsigned char on, caught;
+  long long nextAir; /* the next episode's release (0: none known): past it, the kept answer no longer holds */
+} SKeep;
+static SKeep sKeep[2048];
+/* what the watched answer rests on, hashed: the item's _mtime and its watched marks (a Nuvio sync changes "nvEps"
+   without the _mtime) */
+static unsigned stamp_str(unsigned h, const char *p) {
+  for (; p && *p; p++)
+    h = (h ^ (unsigned char)*p) * 16777619u;
+  return (h ^ 0xff) * 16777619u;
+}
+static unsigned lib_stamp(const cJSON *l) {
+  const cJSON *m = cJSON_GetObjectItemCaseSensitive(l, "_mtime"), *s = js_obj(l, "state"), *e;
+  char b[64];
+  if (cJSON_IsNumber(m))
+    snprintf(b, sizeof b, "%.0f", m->valuedouble);
+  else
+    snprintf(b, sizeof b, "%s", cJSON_IsString(m) && m->valuestring ? m->valuestring : "");
+  unsigned h = stamp_str(2166136261u, b);
+  h = stamp_str(h, js_str(s, "watched", ""));
+  cJSON_ArrayForEach(e, js_arr(s, "nvEps"))
+    h = stamp_str(h, cJSON_IsString(e) ? e->valuestring : "");
+  cJSON_ArrayForEach(e, js_arr(s, "watchedEpisodes"))
+    h = stamp_str(h, cJSON_IsString(e) ? e->valuestring : "");
+  snprintf(b, sizeof b, "%.0f|%.0f", js_num(s, "timesWatched", 0), js_num(s, "flaggedWatched", 0));
+  h = stamp_str(h, b);
+  return h ? h : 1;
+}
+static SKeep *skeep_at(const char *id) {
+  unsigned h = 2166136261u;
+  for (const char *p = id; *p; p++)
+    h = (h ^ (unsigned char)*p) * 16777619u;
+  for (int k = 0; k < 16; k++) {
+    SKeep *e = &sKeep[(h + k) & 2047];
+    if (!e->id[0] || !strcmp(e->id, id))
+      return e;
+  }
+  return &sKeep[h & 2047];
+}
+static WMemo *lib_item_memo(const Item *it) {
   int series = !strcmp(it->type, "series");
   long mn = series ? (long)(time(NULL) / 60) : 0;
   unsigned h = 2166136261u;
@@ -2319,25 +2473,105 @@ int lib_item_watched(const Item *it) {
   if (w->id[0] && w->lv == libVer && w->mv == metaVer && w->mn == mn && !strcmp(w->id, it->id) && w->series == series) {
     if (w->slot >= 0)
       metaMem[w->slot].use = ++metaUse;
-    return w->on;
+    return w;
   }
   cJSON *l = lib_get(it->id);
-  int on = 0, slot = -1;
+  int on = 0, caught = 0, slot = -1;
+  SKeep *kp = series ? skeep_at(it->id) : NULL;
+  if (l && kp && !strcmp(kp->id, it->id) && kp->stamp == lib_stamp(l) && meta_slot("series", it->id) < 0 &&
+      (!kp->nextAir || (long long)time(NULL) < kp->nextAir)) {
+    /* its episode list left memory, the library did not move: the last answer stands (a list gone says nothing about
+       what was watched) */
+    copy_str(w->id, sizeof w->id, it->id);
+    w->series = 1;
+    w->on = kp->on;
+    w->caught = kp->caught;
+    w->lv = libVer;
+    w->mv = metaVer;
+    w->mn = -1; /* (never a memo hit: each ask looks at the kept answer again, its next episode may just have aired) */
+    w->slot = -1;
+    return w;
+  }
+  long long nextAir = 0;
   if (l) {
     if (series) {
       slot = meta_slot("series", it->id);
-      on = lib_series_watched(l, js_arr(slot >= 0 ? metaMem[slot].meta : NULL, "videos"));
+      const cJSON *m = slot >= 0 ? metaMem[slot].meta : NULL;
+      /* the next episode to air, read BEFORE the check with one clock: one airing in between counts in both (then the
+         kept answer is looked at again at once). Specials count for nothing; a TBA with a date counts, as in the
+         ended check */
+      time_t now0 = time(NULL);
+      const cJSON *v;
+      cJSON_ArrayForEach(v, js_arr(m, "videos")) {
+        time_t at;
+        if (js_num(v, "season", 0) && sb_video_release_at(v, &at) && at > now0 &&
+            (!nextAir || (long long)at < nextAir))
+          nextAir = (long long)at;
+      }
+      if (lib_series_watched(l, js_arr(m, "videos"))) {
+        on = sb_series_ended(m) == 1; /* a show still going (or one we can't tell) is never "watched" */
+        caught = !on;
+      }
     } else
       on = lib_movie_watched(l);
   }
   copy_str(w->id, sizeof w->id, it->id);
   w->series = (unsigned char)series;
   w->on = (unsigned char)on;
+  w->caught = (unsigned char)caught;
+  if (kp && slot >= 0) { /* answered from the list: kept for when it leaves memory */
+    copy_str(kp->id, sizeof kp->id, it->id);
+    kp->stamp = lib_stamp(l);
+    kp->on = (unsigned char)on;
+    kp->caught = (unsigned char)caught;
+    kp->nextAir = nextAir;
+  }
   w->lv = libVer;
   w->mv = metaVer;
   w->mn = mn;
   w->slot = slot;
-  return on;
+  return w;
+}
+int lib_item_watched(const Item *it) {
+  return lib_item_memo(it)->on;
+}
+int lib_item_caught_up(const Item *it) {
+  return lib_item_memo(it)->caught;
+}
+/* a series' "Mark as watched" / "unwatched": every episode that has aired (not the specials) */
+void lib_set_series_aired(cJSON *lit, const cJSON *videos, int on) {
+  int nv = cJSON_GetArraySize(videos), n = 0;
+  const char **ids = nv ? malloc(sizeof *ids * (size_t)nv) : NULL;
+  if (!ids)
+    return;
+  if (!on) { /* unwatched: an older whole-title mark (a phone's Watched once set it as for a film) goes too */
+    cJSON *s = cJSON_GetObjectItemCaseSensitive(lit, "state");
+    if (s) {
+      cJSON_DeleteItemFromObjectCaseSensitive(s, "timesWatched");
+      cJSON_AddNumberToObject(s, "timesWatched", 0);
+      cJSON_DeleteItemFromObjectCaseSensitive(s, "flaggedWatched");
+      cJSON_AddNumberToObject(s, "flaggedWatched", 0);
+    }
+  }
+  /* a Stremio account keeps marks for the first 1024 episodes (in order) only: the rest are left alone (marking one
+     would also drop its resume point for a mark that is never saved) */
+  static const cJSON *ord[1024];
+  int no = !acct_is_nuvio() && nv > 1024 ? sb_ordered_videos(videos, ord, 1024) : -1;
+  const cJSON *v;
+  cJSON_ArrayForEach(v, videos) {
+    if (!js_num(v, "season", 0))
+      continue;
+    if (on && !ep_aired(v))
+      continue;
+    int in = no < 0;
+    for (int i = 0; i < no && !in; i++)
+      in = ord[i] == v;
+    if (in)
+      ids[n++] = js_str(v, "id", "");
+  }
+  if (n)
+    lib_set_eps_watched(lit, videos, ids, n, on);
+  free(ids);
 }
 int lib_is_marked_watched(const Item *it) {
   cJSON *l = lib_get(it->id);

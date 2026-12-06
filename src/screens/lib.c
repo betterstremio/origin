@@ -43,7 +43,7 @@ static const char *S_LB[4] = { "Recently added", "Recently watched", "A\xe2\x80\
 
 typedef struct {
   Item it;
-  int year, cw, done;
+  int year, cw, done, caught; /* caught: a series still going, every aired episode seen (with Continue) */
   double added, seen;
   float pct, left;
   char poster[512];
@@ -160,7 +160,8 @@ static void load(void) {
       it->progress = ci.pct;
       it->left = ci.leftMin;
     }
-    o->done = lib_item_watched(it);
+    o->done = lib_item_watched(it); /* (a series whose list left memory keeps its last answer: lib_item_watched) */
+    o->caught = !o->done && lib_item_caught_up(it);
     sb_poster_of(it, o->poster, sizeof o->poster);
   }
 }
@@ -173,11 +174,11 @@ static int pass(const LibIt *o, int f) {
   case 2:
     return !strcmp(o->it.type, "series");
   case 3:
-    return o->cw;
+    return o->cw || o->caught;
   case 4:
     return o->done;
   default:
-    return !o->done && !o->cw;
+    return !o->done && !o->cw && !o->caught;
   }
 }
 static int sort_key(void) {
@@ -480,7 +481,63 @@ static int key(int k) {
   paint();
   return 1;
 }
+/* a series' episode list came after the grid was made (or left): its watched / caught-up state may have changed, which
+   moves it between the filters. Looked at every 2 s at most when the metadata moved; rebuilt only if a state differs */
+static int lib_meta_moved(void) {
+  static unsigned seen;
+  static long minute;
+  static double at;
+  long mn = (long)(time(NULL) / 60); /* (an episode airing moves a series too: looked at each minute) */
+  if (!L.built || (seen == sb_meta_version() && minute == mn) || app_now() - at < 2)
+    return 0;
+  seen = sb_meta_version();
+  minute = mn;
+  at = app_now();
+  for (int i = 0; i < L.nall; i++) {
+    LibIt *o = &L.all[i];
+    if (strcmp(o->it.type, "series"))
+      continue; /* (a series whose list left memory answers as the badges do: lib_item_watched keeps its last state) */
+    int d = lib_item_watched(&o->it), c = !d && lib_item_caught_up(&o->it);
+    if (d != o->done || c != o->caught)
+      return 1;
+  }
+  return 0;
+}
+/* a series whose episode list is not in memory (after a start) has no watched answer: its list is fetched, two every
+   2 s, each again after 10 minutes at the soonest; its answer is then kept (lib_item_watched) when the list leaves memory again */
+static void lib_series_warm(void) {
+  static double at;
+  static struct {
+    char id[64];
+    double at;
+  } tried[256]; /* the titles fetched lately (by id): each again after 10 minutes at the soonest */
+  static int nt;
+  if (!L.built || app_now() - at < 2)
+    return;
+  at = app_now();
+  int n = 0;
+  for (int i = 0; i < L.nall && n < 2; i++) {
+    const Item *it = &L.all[i].it;
+    if (strcmp(it->type, "series") || sb_meta_cached("series", it->id))
+      continue;
+    int k = -1;
+    for (int j = 0; j < nt && k < 0; j++)
+      if (!strcmp(tried[j].id, it->id))
+        k = j;
+    if (k >= 0 && app_now() - tried[k].at < 600)
+      continue;
+    if (k < 0)
+      k = nt < 256 ? nt++ : (int)(at * 7) % 256; /* (full: one replaced) */
+    snprintf(tried[k].id, sizeof tried[k].id, "%s", it->id);
+    tried[k].at = app_now();
+    sb_meta_warm("series", it->id);
+    n++;
+  }
+}
 static void tick(float dt) {
+  lib_series_warm();
+  if (lib_meta_moved())
+    L.ver = lib_version() - 1;
   if (L.built && L.ver != lib_version()) {
     L.ver = lib_version();
     int nw = L.n;
@@ -752,6 +809,9 @@ Screen libScreen = { enter, NULL, key, tick, draw, focused, NULL, NULL, origin }
 
 /* ---- phones (screens/phone_lib.c): the same titles, filters and orders, read as data ---- */
 void lib_ph_refresh(void) {
+  lib_series_warm();
+  if (lib_meta_moved())
+    L.ver = lib_version() - 1;
   if (!L.built || L.ver != lib_version()) {
     L.built = 1;
     L.ver = lib_version();

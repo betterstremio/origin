@@ -33,6 +33,7 @@
 #include <time.h>
 #include "core/hit.h"
 #include "core/form.h"
+#include "screens/saver.h"
 #include "screens/phone.h"
 #include "core/tmdb.h"
 #include "core/trakt.h"
@@ -101,11 +102,6 @@ static const Opt OO[] = { { "true", "On" }, { "false", "Off" } };
 static const Opt BUFA[] = { { "0", "Standard" }, { "300", "Up to 5 minutes" }, { "600", "Up to 10 minutes" } };
 static const Opt POSC[] = { { "original", "Original posters" }, { "wide", "Cropped wide picture" } };
 static const Opt UISC[] = { { "100", "100%" }, { "90", "90%" }, { "80", "80%" }, { "70", "70%" } };
-#if SB_WINDOWED
-#define NLOOK 6
-#else
-#define NLOOK 5
-#endif
 static const Opt SVOL[] = { { "10", "10%" }, { "20", "20%" }, { "30", "30%" }, { "40", "40%" }, { "50", "50%" },
                             { "60", "60%" }, { "70", "70%" }, { "80", "80%" }, { "90", "90%" }, { "100", "100%" } };
 static const Opt COMMON_LANGUAGES[] = { { "", "Off" },         { "eng", "English" },    { "ara", "Arabic" },
@@ -785,16 +781,23 @@ static void build(void) {
   set_s(&audS[naud++], "uiSound", "Interface sounds", "A soft click as you move between titles", OO, 2, "false");
   set_s(&audS[naud++], "uiSoundVol", "Interface sound level",
         SB_PRECISE_POINTER_NAV ? "Relative to system volume" : "Of the TV\xe2\x80\x99s volume", SVOL, 10, "30");
-  set_s(&lookS[0], "accent", "Accent colour", "Dynamic: the colours of the title you open", ACCENT_OPTS, 20, "logo");
-  set_s(&lookS[5], "uiScale", "Interface size", "Smaller fits more on the screen", UISC, 4, "100");
-  set_s(&lookS[1], "posterCards", "Poster cards",
+  /* Appearance, row by row: Screensaver only where there is one (a TV), Interface size only on a desktop */
+  int nlook = 0;
+  set_s(&lookS[nlook++], "accent", "Accent colour", "Dynamic: the colours of the title you open", ACCENT_OPTS, 20,
+        "logo");
+  set_s(&lookS[nlook++], "posterCards", "Poster cards",
         "The posters your addons give, or each title\xe2\x80\x99s wide picture cut to fit the card", POSC, 2,
         "original");
-  set_s(&lookS[2], "catalogueTab", "Catalogue tab",
+  set_s(&lookS[nlook++], "catalogueTab", "Catalogue tab",
         "Collections and your addons\xe2\x80\x99 catalogues in their own tab", OO, 2, "true");
-  set_s(&lookS[3], "animeTab", "Anime tab", "Anime in its own tab. Uses Anime Kitsu on this device.", OO, 2, "false");
-  set_s(&lookS[4], "ssDelay", "Screensaver", "After a while without a key, the titles of the moment fill the screen",
-        SS_OPTS, 5, "5");
+  set_s(&lookS[nlook++], "animeTab", "Anime tab", "Anime in its own tab. Uses Anime Kitsu on this device.", OO, 2,
+        "false");
+  if (saver_allowed())
+    set_s(&lookS[nlook++], "ssDelay", "Screensaver",
+          "After a while without a key, the titles of the moment fill the screen", SS_OPTS, 5, "5");
+#if SB_WINDOWED
+  set_s(&lookS[nlook++], "uiScale", "Interface size", "Smaller fits more on the screen", UISC, 4, "100");
+#endif
   /* language names are shown in their own language, never translated */
   set_s(&langS[0], "uiLang", "Language", "The app restarts in the new language", NULL, 0, "auto");
   {
@@ -852,7 +855,7 @@ static void build(void) {
     { "Watch", "Subtitles", "set_subs", "Language, size, colour, opacity, background", "subs", subsS, 10, 0 },
     { "Watch", "Audio", "set_aud", "Default audio language, DTS, interface sounds", NULL, audS, naud, 0 },
     { "Watch", "For You", "g_spark", "Recommendations on Home, region, languages", NULL, recsS, nr, 0 },
-    { "Screens", "Appearance", "set_look", "Accent colour, Catalogue tab, Anime tab", "look", lookS, NLOOK, 0 },
+    { "Screens", "Appearance", "set_look", "Accent colour, Catalogue tab, Anime tab", "look", lookS, nlook, 0 },
     { "Screens", "Language", "set_lang", "The language of the app", NULL, langS, nl, 0 },
     { "Account and system", "Account", "set_acct", "Stremio or Nuvio, and your profiles", NULL, profS, nprof, 0 },
     { "Account and system", "Addons", "set_addon", "", NULL, addonS, na, 0 },
