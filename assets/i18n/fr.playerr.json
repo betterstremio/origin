@@ -17,5 +17,6 @@
   "This TV can’t play HEVC 10-bit video": "Ce téléviseur ne peut pas lire la vidéo HEVC 10 bits",
   "This TV can’t play this video’s sound (DTS or TrueHD)": "Ce téléviseur ne peut pas lire le son de cette vidéo (DTS ou TrueHD)",
   "This TV can’t show HDR video": "Ce téléviseur ne peut pas afficher la vidéo HDR",
-  "The video format isn’t supported by this TV": "Le format vidéo n’est pas pris en charge par ce téléviseur"
+  "The video format isn’t supported by this TV": "Le format vidéo n’est pas pris en charge par ce téléviseur",
+  "No stream in {lang}. Pick one from the list": "Aucun flux en {lang}. Choisissez-en un dans la liste"
 }

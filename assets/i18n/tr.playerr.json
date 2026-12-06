@@ -17,5 +17,6 @@
   "This TV can’t play HEVC 10-bit video": "Bu TV HEVC 10-bit video oynatamıyor",
   "This TV can’t play this video’s sound (DTS or TrueHD)": "Bu TV bu videonun sesini oynatamıyor (DTS veya TrueHD)",
   "This TV can’t show HDR video": "Bu TV HDR video gösteremiyor",
-  "The video format isn’t supported by this TV": "Bu TV'de video biçimi desteklenmiyor"
+  "The video format isn’t supported by this TV": "Bu TV'de video biçimi desteklenmiyor",
+  "No stream in {lang}. Pick one from the list": "{lang} dilinde yayın yok. Listeden birini seçin"
 }

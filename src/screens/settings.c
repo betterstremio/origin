@@ -60,6 +60,7 @@
 #define SUP_H 420.0f
 #define LOOK_H 156.0f
 #define LOOK_PICK_H (LOOK_H + 12.0f)
+#define ORD_HINT_H 64.0f /* the advanced ranking's page: its hint line above the rows */
 #define KEYS_H 446.0f
 #if SB_PRECISE_POINTER_NAV
 enum { SCROLL_CATEGORIES = 1, SCROLL_OPTIONS = 2, SCROLL_CHOICES = 4 };
@@ -82,7 +83,7 @@ typedef struct {
 } Opt;
 typedef struct {
   char k[160];
-  char lb[96], ds[200];
+  char lb[96], ds[320];
   const Opt *opts;
   int nopts;
   const char *d;
@@ -121,10 +122,27 @@ static Osk languageKeyboard;
 static int languageEditing, languageAll;
 static char languageQuery[96], languageDraft[96], savedLanguage[16];
 
+/* the source types the viewer may play first: REMUX, Blu-ray, WEB, HDTV (the ticked ones are stored in this order) */
+static const Opt QUALO[] = { { "remux", "REMUX" }, { "bluray", "Blu-ray" }, { "web", "WEB" }, { "hdtv", "HDTV" } };
+#define QUAL_ALL "remux,bluray,web,hdtv"
+static unsigned qual_mask(const char *list) { /* the ticked types as bits (QUALO's order); nothing stored: all four */
+  unsigned m = 0;
+  for (int i = 0; i < 4; i++) {
+    size_t n = strlen(QUALO[i].v);
+    for (const char *p = list; (p = strstr(p, QUALO[i].v)) != NULL; p += n)
+      if ((p == list || p[-1] == ',') && (p[n] == ',' || !p[n])) {
+        m |= 1u << i;
+        break;
+      }
+  }
+  return m ? m : 15u;
+}
 static int is_track_language(const Setting *o) {
   return !strcmp(o->k, "subsLang") || !strcmp(o->k, "defaultAudioTrack");
 }
 static int choice_selected(const Setting *o, int i, const char *value) {
+  if (!strcmp(o->k, "prefQuality"))
+    return (int)(qual_mask(value) >> i & 1u);
   const char *code = o->opts[i].v;
   return code != searchLanguages && code != allLanguages &&
          (!strcmp(code, value) || (is_track_language(o) && subs_lang_match(code, value)));
@@ -187,8 +205,27 @@ static const Opt DTSM[] = {
   { "auto", "Auto" }, { "convert", "Convert" }, { "off", "Off" }
 }; /* DTS sound: found out by playing, always converted, or left to the TV */
 static const Opt BESTM[] = {
-  { "best", "Best for this TV" }, { "first", "First in the addon's list" }
-}; /* Automatic pick: the app's own ranking, or the first stream of the first addon (the addons sort and filter) */
+  { "best", "My preferences" }, { "first", "First in the addon's list" }
+}; /* Pick: the app's own ranking by the preferences, or the first stream of the first addon (the addons sort and filter) */
+static const Opt RESO[] = { { "auto", "Best this TV can show" }, { "2160", "4K" }, { "1080", "1080p" }, { "720", "720p" } };
+static const Opt STYPEO[] = { { "both", "Debrid and P2P" }, { "debrid", "Debrid only" }, { "p2p", "Prefer P2P" } };
+static const Opt NOLANGM[] = {
+  { "play", "Play the best anyway" }, { "list", "Show the list" }
+}; /* when no stream has the audio language: play the best of the rest, or show the list */
+static const Opt ORDC_OPTS[] = { { "custom", "Advanced ranking" } }; /* (the order row's one value: its words come from val_text) */
+/* the ranking's criteria (ids as core/best.c reads them from autoBestOrder, first = what matters most) */
+typedef struct {
+  const char *id, *lb, *sh;
+} OrdC;
+static const OrdC ORDC[6] = { { "lang", "Audio language", "Language" },
+                              { "res", "Resolution", "Resolution" },
+                              { "quality", "Source quality", "Quality" },
+                              { "size", "Bitrate / size", "Size" },
+                              { "direct", "Stream type", "Direct" },
+                              { "addon", "Addon order", "Addon order" } };
+#define ORD_DEFAULT "res,lang,quality,size,direct,addon"
+#define BEST_FIRST_DS "Plays the first stream your addons return, in the order of your addons"
+#define ORD_LANGFIRST "lang,res,quality,size,direct,addon"
 static const Opt ASPECT[] = { { "fit", "Original" }, { "fill", "Fill the screen" }, { "zoom", "Zoom" } };
 /* the subtitles' size, smallest first; the values are core/subsize.h's ids (0..6 the first sizes, 7.. 10 % steps) */
 static const Opt SIZES[] = { { "0", "72%" },   { "1", "80%" },   { "7", "90%" },   { "2", "100%" }, { "8", "110%" },
@@ -227,10 +264,14 @@ static const Opt ACCENT_OPTS[] = { { "logo", "From the logo" },
                                    { "blue", "Blue" },
                                    { "indigo", "Indigo" },
                                    { "graphite", "Graphite" } };
-#define NCAT 11
+#define NCAT 13
 #define MAXROWS 48
+/* Preferences' and Autoplay's rows (the rows as built; prefS and autoS are the ones shown) */
+enum { PB_AUTO, PB_LANG, PB_BEST, PB_ORIG, PB_SUBS, PB_RES, PB_QUAL, PB_TYPE, PB_N };
+enum { AB_ON, AB_MODE, AB_NOLANG, AB_ORDER, AB_N };
 static Setting recsS[12 + RECS_MAX_LANGS];
-static Setting playBase[12], playS[12], subsS[10], audS[7], lookS[6], langS[2], keyS[5], addonS[40], acctS[1], supS[7],
+static Setting prefBase[PB_N], prefS[PB_N], autoBase[AB_N], autoS[AB_N];
+static Setting playBase[12], playS[12], subsS[9], audS[3], lookS[6], langS[2], keyS[5], addonS[40], acctS[1], supS[7],
     profS[4];
 static Opt subProviderOpts[ADDONS_MAX + 1];
 static char subProviderKeys[ADDONS_MAX][SUBS_PROVIDER_KEY_SIZE], subProviderNames[ADDONS_MAX][96];
@@ -319,7 +360,7 @@ static void subs_provider_opts(void) {
     subProviderOpts[n + 1] = (Opt){ subProviderKeys[n], subProviderNames[n] };
     n++;
   }
-  subsS[1].nopts = n + 1;
+  subsS[0].nopts = n + 1;
 }
 /* a switch per addon: on or off on this TV only */
 static int addon_opts(void) {
@@ -544,10 +585,19 @@ static void recs_rows_again(void) {
     }
   S.dirty = 1;
 }
+static int cat_of(const Setting *o) { /* where a page of settings is among the categories (they come and go) */
+  for (int i = 0; i < ncat; i++)
+    if (cats[i].opts == o)
+      return i;
+  return -1;
+}
 static void relang(void) {
-  cats[4].n = lang_opts();
-  if (S.cat == 4 && S.idx >= cats[4].n)
-    S.idx = cats[4].n - 1;
+  int lc = cat_of(langS);
+  if (lc >= 0) {
+    cats[lc].n = lang_opts();
+    if (S.cat == lc && S.idx >= cats[lc].n)
+      S.idx = cats[lc].n - 1;
+  }
   for (int i = 0; i < ncat; i++)
     if (cats[i].opts == keyS) {
       cats[i].n = keys_opts();
@@ -664,11 +714,267 @@ static unsigned usbSeen;
 /* Playback's rows as shown: the best stream first; the trailers' volume right under the trailers' switch while they are
    on, else not at all; Dolby Vision for Blu-ray copies only on a TV with Dolby Vision */
 static int iUsb = 5;
+/* Ranking order: the page of the six criteria (it takes the choices' place, zone 2): OK lifts a row, Up/Down move it,
+   OK or Back drops it (saved), Back with none lifted closes it; a tap lifts or drops, the arrows move it */
+static int ordMode, ordLift = -1, ordIdx[6], ordOpen[6];
+static Opt ordOpts[8];
+static Setting orderPicker;
+static void close_pick(void);
+static void play_layout(void);
+static int rank_custom(void) {
+  return !strcmp(store_get("autoBestRank", "picture"), "custom");
+}
+/* an order list into dst (core/best.c's own parser, so the ranker and this page read it alike; ORDC is in BEST_C_* order) */
+static void ord_parse(const char *list, int *dst) {
+  BestOrder bo;
+  best_order_parse(list, &bo);
+  for (int i = 0; i < 6; i++)
+    dst[i] = i < bo.n ? bo.c[i] : i;
+}
+static void ord_save(void) {
+  char b[96];
+  size_t n = 0;
+  b[0] = 0;
+  for (int i = 0; i < 6; i++)
+    n += (size_t)snprintf(b + n, sizeof b - n, "%s%s", i ? "," : "", ORDC[ordIdx[i]].id);
+  store_set("autoBestOrder", b);
+  S.dirty = 1;
+}
+static void ord_fill(void) {
+  for (int i = 0; i < 6; i++)
+    ordOpts[i] = (Opt){ ORDC[ordIdx[i]].id, ORDC[ordIdx[i]].lb };
+  ordOpts[6] = (Opt){ "__reset", "Reset to default order" };
+  int n = 7;
+  if (rank_custom())
+    ordOpts[n++] = (Opt){ "__off", "Turn off advanced ranking" };
+  set_s(&orderPicker, "__ordPick", "Advanced ranking", "", ordOpts, n, ordLift >= 0 ? ordOpts[ordLift].v : "");
+}
+/* the page opens on the saved order while Custom is on; else on the order the plain ranking amounts to (nothing is
+   stored, nor is Custom turned on, until a row is moved) */
+static void ord_open(void) {
+  const char *rk = store_get("autoBestRank", "picture");
+  ord_parse(!strcmp(rk, "custom") ? store_get("autoBestOrder", ORD_DEFAULT)
+            : !strcmp(rk, "lang")  ? ORD_LANGFIRST
+                                   : ORD_DEFAULT,
+            ordIdx);
+  memcpy(ordOpen, ordIdx, sizeof ordOpen);
+  ordLift = -1;
+  ord_fill();
+}
+/* a change of the order: saved, and Custom is on from the first one */
+static void ord_commit(void) {
+  if (!rank_custom()) {
+    if (!memcmp(ordIdx, ordOpen, sizeof ordIdx))
+      return;
+    store_set("autoBestRank", "custom");
+  }
+  ord_save();
+  play_layout();
+}
+static void ord_move(int dir) { /* the lifted row moves, wherever the pointer has put the focus */
+  int t = ordLift + dir;
+  if (ordLift < 0 || t < 0 || t > 5)
+    return;
+  int x = ordIdx[t];
+  ordIdx[t] = ordIdx[ordLift];
+  ordIdx[ordLift] = x;
+  S.pick = ordLift = t;
+  ord_fill();
+  sound_play(SND_TOGGLE);
+}
+static void ord_arrow(int dir, int b) {
+  (void)b;
+  ord_move(dir);
+}
+static void ord_drop(void) {
+  if (ordLift < 0)
+    return;
+  ordLift = -1;
+  ord_commit();
+  ord_fill();
+}
+static void ord_off(void) { /* the plain ranking again: the language first if the order had it first */
+  ordLift = -1;
+  store_set("autoBestRank", ordIdx[0] == BEST_C_LANG ? "lang" : "picture");
+  S.dirty = 1;
+  play_layout();
+  sound_play(SND_TOGGLE);
+  close_pick();
+}
+static int ord_key(int k) {
+  if (k == K_UP) {
+    if (ordLift >= 0 && S.pick > 0)
+      ord_move(-1);
+    else if (ordLift < 0 && S.pick > 0)
+      S.pick--;
+    else
+      nudge_start(&S.nudge, k);
+  } else if (k == K_DOWN) {
+    if (ordLift >= 0 && S.pick < 5)
+      ord_move(1);
+    else if (ordLift < 0 && S.pick < orderPicker.nopts - 1)
+      S.pick++;
+    else
+      nudge_start(&S.nudge, k);
+  } else if (k == K_RIGHT)
+    nudge_start(&S.nudge, k);
+  else if (k == K_OK) {
+    if (ordLift >= 0)
+      ord_drop();
+    else if (S.pick == 6) {
+      ord_parse(ORD_DEFAULT, ordIdx);
+      ord_commit();
+      ord_fill();
+      S.dirty = 1;
+      sound_play(SND_TOGGLE);
+    } else if (S.pick == 7)
+      ord_off();
+    else {
+      ordLift = S.pick;
+      ord_fill();
+    }
+  } else if (k == K_LEFT || k == K_BACK) {
+    if (ordLift >= 0)
+      ord_drop();
+    else
+      close_pick();
+  }
+  return 1;
+}
+/* the page's hint line (not a row: it is not selectable) */
+static const char *ord_hint(void) {
+  return T(SB_PRECISE_POINTER_NAV || form_touch() ? "Tap a row to pick it up, then use the arrows"
+                                                  : "OK picks up a row \xc2\xb7 Up and Down move it \xc2\xb7 OK drops it");
+}
+/* a row's words with its place: "1   Resolution" */
+static const char *ord_label(int j, char *b, size_t cap) {
+  if (j < 6)
+    snprintf(b, cap, "%d   %s", j + 1, T(ordOpts[j].lb));
+  else
+    snprintf(b, cap, "%s", T(ordOpts[j].lb));
+  return b;
+}
+static const char *val_text(const Setting *o, char *buf, size_t cap);
+/* ---- the ranking of the best stream: its rows say the audio language they work with (Settings > Preferences) ---- */
+static int rank_lang_wanted(void) { /* a language is wanted: the auto audio track is on, with a language */
+  return !strcmp(store_get("enableDefaultAudioTrack", "true"), "true") && *store_get("defaultAudioTrack", "eng");
+}
+static int rank_orig(void) {
+  return !strcmp(store_get("forceOrigAudio", "false"), "true");
+}
+static int rank_by_lang(void) { /* the plain ranking is picture first: the language rows follow the other two */
+  return strcmp(store_get("autoBestRank", "picture"), "picture") != 0;
+}
+static void rank_name(char *b, size_t cap) { /* the language the rows speak of, translated */
+  char t[96];
+  if (rank_orig())
+    snprintf(b, cap, "%s", T("the original language"));
+  else
+    snprintf(b, cap, "%s", val_text(&prefBase[PB_LANG], t, sizeof t));
+}
+static void rank_set(Setting *s, const char *lb, const char *ds) {
+  snprintf(s->lb, sizeof s->lb, "%s", lb);
+  snprintf(s->ds, sizeof s->ds, "%s", ds);
+  s->raw = 1; /* (said in the language already) */
+}
+/* the picture, source and stream-type preferences as words ("up to 1080p, Blu-ray or better, debrid only"); 0 when
+   they are all at their defaults */
+static int rank_clauses(char *out, size_t cap) {
+  char one[160];
+  size_t n = 0;
+  out[0] = 0;
+#define RANK_ADD() n += (size_t)snprintf(out + n, cap - n, "%s%s", n ? ", " : "", one)
+  const char *r = store_get("prefRes", "auto");
+  for (int i = 1; i < 4; i++)
+    if (!strcmp(r, RESO[i].v)) {
+      snprintf(one, sizeof one, "%s", T1("up to {res}", "res", T(RESO[i].lb)));
+      RANK_ADD();
+    }
+  unsigned m = qual_mask(store_get("prefQuality", QUAL_ALL));
+  if (m != 15u) {
+    int c = 0;
+    char l[120];
+    size_t k = 0;
+    l[0] = 0;
+    for (int i = 0; i < 4; i++)
+      if (m >> i & 1u) {
+        c++;
+        k += (size_t)snprintf(l + k, sizeof l - k, "%s%s", k ? ", " : "", T(QUALO[i].lb));
+      }
+    if ((m & (m + 1u)) == 0 && c >= 2) /* the top ones: "Blu-ray or better" */
+      snprintf(one, sizeof one, "%s", T1("{q} or better", "q", T(QUALO[c - 1].lb)));
+    else
+      snprintf(one, sizeof one, "%s", T1("{q} first", "q", l));
+    RANK_ADD();
+  }
+  const char *t = store_get("prefStreamType", "both");
+  if (!strcmp(t, "debrid")) {
+    snprintf(one, sizeof one, "%s", T("debrid only"));
+    RANK_ADD();
+  } else if (!strcmp(t, "p2p")) {
+    snprintf(one, sizeof one, "%s", T("P2P first"));
+    RANK_ADD();
+  }
+#undef RANK_ADD
+  return n > 0;
+}
+static char rankSig[640];
+/* the rows' words and the live summary, made again when a setting they come from (or the language) changed;
+   returns 1 then */
+static int rank_refresh(void) {
+  char sig[640];
+  snprintf(sig, sizeof sig, "%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%u", store_get("autoBestRank", "picture"),
+           store_get("autoBestOrder", ""), store_get("autoBestNoLang", "play"),
+           store_get("enableDefaultAudioTrack", "true"), store_get("defaultAudioTrack", "eng"),
+           store_get("forceOrigAudio", "false"), store_get("autoBestMode", "best"), store_get("prefRes", "auto"),
+           store_get("prefQuality", QUAL_ALL), store_get("prefStreamType", "both"), i18n_gen());
+  if (!strcmp(sig, rankSig))
+    return 0;
+  snprintf(rankSig, sizeof rankSig, "%s", sig);
+  char nm[96], a[200], b[200], c[200], sum[320], rest[240];
+  rank_name(nm, sizeof nm);
+  int orig = rank_orig();
+  snprintf(a, sizeof a, "%s", orig ? T("Prefer the original language") : T1("Prefer {lang} audio", "lang", nm));
+  snprintf(b, sizeof b, "%s",
+           orig ? T1("Then {lang}, over a higher resolution", "lang", val_text(&prefBase[PB_LANG], c, sizeof c))
+                : T("Over a higher resolution"));
+  rank_set(&prefBase[PB_BEST], a, b);
+  snprintf(a, sizeof a, "%s", orig ? T("No stream in the original language") : T1("No stream in {lang}", "lang", nm));
+  rank_set(&autoBase[AB_NOLANG], a, "");
+  /* the live summary under Pick */
+  const char *rk = store_get("autoBestRank", "picture");
+  int list = !strcmp(store_get("autoBestNoLang", "play"), "list"), lw = rank_lang_wanted();
+  int more = rank_clauses(rest, sizeof rest);
+  snprintf(c, sizeof c, "%s",
+           list ? T1("Without {lang}, the list opens.", "lang", nm)
+                : T1("Without {lang}, it plays the best one anyway.", "lang", nm));
+  if (!strcmp(store_get("autoBestMode", "best"), "first"))
+    snprintf(sum, sizeof sum, "%s", T(BEST_FIRST_DS));
+  else if (!strcmp(rk, "custom")) {
+    int o[6];
+    ord_parse(store_get("autoBestOrder", ORD_DEFAULT), o);
+    snprintf(a, sizeof a, "%s, %s, %s\xe2\x80\xa6", T(ORDC[o[0]].sh), T(ORDC[o[1]].sh), T(ORDC[o[2]].sh));
+    snprintf(b, sizeof b, "%s", T1("Plays by your order: {order}.", "order", a));
+    snprintf(sum, sizeof sum, "%s%s%s%s%s", b, more ? " " : "", more ? T1("Also: {rest}.", "rest", rest) : "",
+             lw ? " " : "", lw ? c : "");
+  } else if (!strcmp(rk, "lang") && lw) {
+    if (more)
+      snprintf(b, sizeof b, "%s", T2("Plays {lang} first, then {rest}.", "lang", nm, "rest", rest));
+    else
+      snprintf(b, sizeof b, "%s",
+               T1("Plays {lang} first, then the highest resolution that streams smoothly.", "lang", nm));
+    snprintf(sum, sizeof sum, "%s %s", b, c);
+  } else if (more)
+    snprintf(sum, sizeof sum, "%s", T1("Plays {rest}.", "rest", rest));
+  else
+    snprintf(sum, sizeof sum, "%s", T("Plays the highest resolution that streams smoothly"));
+  rank_set(&autoBase[AB_MODE], T("Pick"), sum);
+  return 1;
+}
+/* the rows of Playback, Preferences and Autoplay as shown (they come and go with the settings they depend on) */
 static void play_layout(void) {
   int on = strcmp(store_get("bgTrailer", "true"), "false") != 0, n = 0;
-  playS[n++] = playBase[4]; /* the best stream first */
-  if (best_on())
-    playS[n++] = playBase[10]; /* how it is picked, right under it while it is on */
+  rank_refresh();
   for (int i = 0; i < 4; i++) {
     playS[n++] = playBase[i];
     if (i == 1)
@@ -689,12 +995,30 @@ static void play_layout(void) {
   iUsb = n;
   playS[n++] = playBase[5];
 #endif
-  for (int i = 0; i < ncat; i++)
-    if (cats[i].opts == playS) {
-      cats[i].n = n;
-      if (S.cat == i && S.idx >= n)
-        S.idx = n - 1;
+  int lw = rank_lang_wanted(), np = 0, na = 0;
+  prefS[np++] = prefBase[PB_AUTO];
+  prefS[np++] = prefBase[PB_LANG];
+  if (lw && !rank_custom())
+    prefS[np++] = prefBase[PB_BEST]; /* (Custom has its own order: the Advanced ranking row says so) */
+  for (int i = PB_ORIG; i < PB_N; i++)
+    prefS[np++] = prefBase[i];
+  autoS[na++] = autoBase[AB_ON]; /* the best stream first */
+  if (best_on()) {
+    autoS[na++] = autoBase[AB_MODE]; /* how it is picked, right under it while it is on */
+    if (strcmp(store_get("autoBestMode", "best"), "first")) { /* its ranking, only for the app's own pick */
+      if (lw && rank_by_lang())
+        autoS[na++] = autoBase[AB_NOLANG];
+      autoS[na++] = autoBase[AB_ORDER];
     }
+  }
+  for (int i = 0; i < ncat; i++) {
+    int *cnt = cats[i].opts == playS ? &n : cats[i].opts == prefS ? &np : cats[i].opts == autoS ? &na : NULL;
+    if (cnt) {
+      cats[i].n = *cnt;
+      if (S.cat == i && S.idx >= *cnt)
+        S.idx = *cnt - 1;
+    }
+  }
 }
 static void usb_row(void) {
   Setting *s = &playBase[5];
@@ -734,12 +1058,15 @@ static void build(void) {
   set_s(&playBase[2], "aspectMode", "Picture size", "Original, fill the screen or zoom", ASPECT, 3, "fit");
   set_s(&playBase[3], "bgTrailer", "Background trailers", "A trailer plays in the focused card after a few seconds", OO,
         2, "true");
-  set_s(&playBase[4], "autoBest", "Play the best stream automatically", "", OO, 2, "false");
-  set_s(&playBase[10], "autoBestMode", "Automatic pick",
-        "Best for this TV ranks the streams itself. First in the addon's list plays the first stream your addons "
-        "return, in the order of your addons",
-        BESTM, 2, "best");
-  playBase[10].sub = 1; /* (right under the best stream's switch while it is on: play_layout) */
+  set_s(&autoBase[AB_ON], "autoBest", "Play automatically", "", OO, 2, "false");
+  set_s(&autoBase[AB_MODE], "autoBestMode", "Pick", BEST_FIRST_DS, BESTM, 2, "best");
+  autoBase[AB_MODE].sub = 1; /* (right under the best stream's switch while it is on: play_layout) */
+  set_s(&autoBase[AB_NOLANG], "autoBestNoLang", "No stream in the language", "", NOLANGM, 2, "play");
+  autoBase[AB_NOLANG].sub = 1;
+  set_s(&autoBase[AB_ORDER], "autoBestOrder", "Advanced ranking", "Choose what matters most, in order", ORDC_OPTS, 1,
+        ORD_DEFAULT);
+  autoBase[AB_ORDER].sub = 1;
+  rankSig[0] = 0;
   set_s(&playBase[7], "dv7Convert", "Dolby Vision for Blu-ray copies",
         "Their picture is converted on this TV so it shows in Dolby Vision, not HDR10", OO, 2, "true");
   set_s(&playBase[11], "dv5Convert", "Dolby Vision for profile 5", "Try remuxing when the TV does not report HDR", OO,
@@ -747,32 +1074,23 @@ static void build(void) {
   set_s(&playBase[6], "bgTrailerVol", "Volume", "The sound comes up softly to this level", SVOL, 10, "70");
   playBase[6].sub = 1; /* (shown right under the trailers while they are on: play_layout; drawn as theirs, set in) */
   usb_row();
-  set_s(&subsS[0], "subsLang", "Default subtitles", "Chosen by itself when a film starts", COMMON_LANGUAGES, sizeof COMMON_LANGUAGES / sizeof *COMMON_LANGUAGES, "eng");
-  set_s(&subsS[1], "subsProvider", "Preferred subtitle add-on",
+  set_s(&subsS[0], "subsProvider", "Preferred subtitle add-on",
         "A matching track from this add-on takes priority over subtitles in the file", subProviderOpts, 1, "");
   subs_provider_opts();
-  set_s(&subsS[2], "subsOpenSubtitles", "OpenSubtitles v3",
+  set_s(&subsS[1], "subsOpenSubtitles", "OpenSubtitles v3",
         "Include Origin's built-in subtitle results and sync references", OO, 2, "true");
-  set_s(&subsS[3], "subtitleSize", "Size", "Also in the player, under Subtitles", SIZES,
+  set_s(&subsS[2], "subtitleSize", "Size", "Also in the player, under Subtitles", SIZES,
         sizeof SIZES / sizeof *SIZES, "2");
-  set_s(&subsS[4], "subsColor", "Colour", "", COLORS, 6, "#ffffff");
-  set_s(&subsS[5], "subsOpacity", "Opacity", "Lower lets the picture show through the words", SUBOP, 6, "100");
-  set_s(&subsS[6], "subsOutlineColor", "Outline", "", OUTL, 2, "#000000");
-  set_s(&subsS[7], "subsBgStyle", "Background", "", BGS, 3, "0");
-  set_s(&subsS[8], "subsPos", "Position",
+  set_s(&subsS[3], "subsColor", "Colour", "", COLORS, 6, "#ffffff");
+  set_s(&subsS[4], "subsOpacity", "Opacity", "Lower lets the picture show through the words", SUBOP, 6, "100");
+  set_s(&subsS[5], "subsOutlineColor", "Outline", "", OUTL, 2, "#000000");
+  set_s(&subsS[6], "subsBgStyle", "Background", "", BGS, 3, "0");
+  set_s(&subsS[7], "subsPos", "Position",
         "Moves the subtitles up or down. Also in the player. Not for a track the TV draws itself", SUBPOS,
         sizeof SUBPOS / sizeof *SUBPOS, "0");
-  set_s(&subsS[9], "subsAssStyle", "Styled subtitles",
+  set_s(&subsS[8], "subsAssStyle", "Styled subtitles",
         "Signs, fonts and effects as the film\xe2\x80\x99s own ASS / SSA subtitles draw them", ASSO, 2, "styled");
   int naud = 0; /* (DTS: only where the app converts it; the startup sound: only where the package has one) */
-  set_s(&audS[naud++], "enableDefaultAudioTrack", "Auto audio track",
-        "Pick the audio language below when a film has several", OO, 2, "true");
-  set_s(&audS[naud++], "defaultAudioTrack", "Default audio language",
-        "Preferred language for audio tracks", COMMON_LANGUAGES + 1,
-        sizeof COMMON_LANGUAGES / sizeof *COMMON_LANGUAGES - 1, "eng");
-  set_s(&audS[naud++], "forceOrigAudio", "Force original language",
-        "A title in the language it was made in when a stream has it. Otherwise the default language", OO, 2,
-        "false");
   if (SB_HAS_DTS)
     set_s(&audS[naud++], "dtsMode", "DTS sound",
           "Auto converts DTS when this TV can’t play it. Convert always tries, and plays the original sound if that "
@@ -781,6 +1099,22 @@ static void build(void) {
   set_s(&audS[naud++], "uiSound", "Interface sounds", "A soft click as you move between titles", OO, 2, "false");
   set_s(&audS[naud++], "uiSoundVol", "Interface sound level",
         SB_PRECISE_POINTER_NAV ? "Relative to system volume" : "Of the TV\xe2\x80\x99s volume", SVOL, 10, "30");
+  set_s(&prefBase[PB_AUTO], "enableDefaultAudioTrack", "Auto audio track",
+        "Pick the audio language below when a film has several", OO, 2, "true");
+  set_s(&prefBase[PB_LANG], "defaultAudioTrack", "Audio language", "Preferred language for audio tracks",
+        COMMON_LANGUAGES + 1, sizeof COMMON_LANGUAGES / sizeof *COMMON_LANGUAGES - 1, "eng");
+  set_s(&prefBase[PB_BEST], "__bestLang", "Prefer audio", "Over a higher resolution", OO, 2,
+        "false"); /* (no stored key: it is autoBestRank lang / picture) */
+  prefBase[PB_BEST].sub = 1;
+  set_s(&prefBase[PB_ORIG], "forceOrigAudio", "Force original language",
+        "A title in the language it was made in when a stream has it. Otherwise the default language", OO, 2, "false");
+  set_s(&prefBase[PB_SUBS], "subsLang", "Subtitles", "Chosen by itself when a film starts", COMMON_LANGUAGES,
+        sizeof COMMON_LANGUAGES / sizeof *COMMON_LANGUAGES, "eng");
+  set_s(&prefBase[PB_RES], "prefRes", "Resolution", "The highest picture autoplay picks", RESO, 4, "auto");
+  set_s(&prefBase[PB_QUAL], "prefQuality", "Source quality",
+        "Unticked types are only played when nothing else is found", QUALO, 4, QUAL_ALL);
+  set_s(&prefBase[PB_TYPE], "prefStreamType", "Stream type",
+        "Debrid only never autoplays P2P. They stay in the list", STYPEO, 3, "both");
   /* Appearance, row by row: Screensaver only where there is one (a TV), Interface size only on a desktop */
   int nlook = 0;
   set_s(&lookS[nlook++], "accent", "Accent colour", "Dynamic: the colours of the title you open", ACCENT_OPTS, 20,
@@ -850,10 +1184,12 @@ static void build(void) {
   int nab = about_opts();
   /* grouped by task: what you watch, what the screens look like, account and system; Log out on its own, last */
   Cat c[NCAT] = {
-    { "Watch", "Playback", "set_play", "Seek step, next episode, picture size", NULL, playS, 6,
-      0 }, /* (the count: play_layout) */
-    { "Watch", "Subtitles", "set_subs", "Language, size, colour, opacity, background", "subs", subsS, 10, 0 },
-    { "Watch", "Audio", "set_aud", "Default audio language, DTS, interface sounds", NULL, audS, naud, 0 },
+    { "Watch", "Preferences", "g_heart", "Audio, subtitles, resolution, source quality", NULL, prefS, PB_N,
+      0 }, /* (the counts: play_layout) */
+    { "Watch", "Autoplay", "g_bolt", "Plays a stream by itself", NULL, autoS, AB_N, 0 },
+    { "Watch", "Playback", "set_play", "Seek step, next episode, picture size", NULL, playS, 6, 0 },
+    { "Watch", "Subtitles", "set_subs", "Size, colour, opacity, background, provider", "subs", subsS, 9, 0 },
+    { "Watch", "Audio", "set_aud", "DTS, interface sounds", NULL, audS, naud, 0 },
     { "Watch", "For You", "g_spark", "Recommendations on Home, region, languages", NULL, recsS, nr, 0 },
     { "Screens", "Appearance", "set_look", "Accent colour, Catalogue tab, Anime tab", "look", lookS, nlook, 0 },
     { "Screens", "Language", "set_lang", "The language of the app", NULL, langS, nl, 0 },
@@ -872,6 +1208,8 @@ static void build(void) {
   best_caps_probe(caps_known, NULL); /* (the Dolby Vision row, once the TV has said) */
 }
 static const char *cur_val(const Setting *o) {
+  if (!strcmp(o->k, "__bestLang"))
+    return rank_by_lang() ? "true" : "false";
   const char *v = store_get(o->k, o->d);
   return o == &lookS[0] && !strcmp(v, "duo") ? "adaptive" : v;
 }
@@ -881,7 +1219,26 @@ static int is_switch(const Setting *o) {
 static const char *val_text(const Setting *o, char *buf, size_t cap) {
   if (o->off)
     return T("No drive");
+  if (!strcmp(o->k, "autoBestOrder")) {
+    if (!rank_custom())
+      return T("Off");
+    int d[6];
+    ord_parse(store_get("autoBestOrder", ORD_DEFAULT), d);
+    snprintf(buf, cap, "%s, %s, %s\xe2\x80\xa6", T(ORDC[d[0]].sh), T(ORDC[d[1]].sh), T(ORDC[d[2]].sh));
+    return buf;
+  }
   const char *cur = cur_val(o);
+  if (!strcmp(o->k, "prefQuality")) {
+    unsigned m = qual_mask(cur);
+    if (m == 15u)
+      return T("All");
+    size_t n = 0;
+    buf[0] = 0;
+    for (int i = 0; i < 4; i++)
+      if (m >> i & 1u)
+        n += (size_t)snprintf(buf + n, cap - n, "%s%s", n ? ", " : "", T(QUALO[i].lb));
+    return buf;
+  }
   if (!strcmp(o->k, "uiLang")) {
     if (!strcmp(cur, "auto")) {
       snprintf(buf, cap, "%s", T1("Auto ({lang})", "lang", i18n_lang_name(i18n_tv_lang())));
@@ -934,6 +1291,8 @@ static void enter(const void *p) {
     snprintf(prem, sizeof prem, "Nuvio  \xc2\xb7  %s", nv_profile_name());
   snprintf(S.acct, sizeof S.acct, "%s%s%s", email && *email ? email : T("Signed in"), prem[0] ? "  ·  " : "", prem);
   build();
+  ordMode = 0;
+  ordLift = -1;
   S.zone = 0;
   S.cat = 0;
   S.idx = 0;
@@ -987,10 +1346,13 @@ static void on_sync_addons(int changed, void *ud) {
   toast(T(changed ? "Addons updated" : "Addons up to date"), 2000, NULL);
   if (changed)
     board_invalidate();
-  cats[5].n = addon_opts();
+  int ac = cat_of(addonS);
+  if (ac >= 0) {
+    cats[ac].n = addon_opts();
+    if (S.cat == ac && S.idx >= cats[ac].n)
+      S.idx = cats[ac].n - 1;
+  }
   subs_provider_opts();
-  if (S.cat == 5 && S.idx >= cats[5].n)
-    S.idx = cats[5].n - 1;
   S.dirty = 1;
 }
 static void on_sync_lib(int changed, void *ud) {
@@ -1093,7 +1455,10 @@ int settings_apply_pref(const char *k, const char *v) {
   } /* no language twice; the rows for more languages come and go */
   if (!strcmp(k, "bingeWatch"))
     store_set("enableNextVideo", v);
-  if (!strcmp(k, "bgTrailer"))
+  if (!strcmp(k, "bgTrailer") || !strcmp(k, "autoBestMode") || !strcmp(k, "autoBestRank") ||
+      !strcmp(k, "autoBestNoLang") || !strcmp(k, "autoBestOrder") || !strcmp(k, "defaultAudioTrack") ||
+      !strcmp(k, "forceOrigAudio") || !strcmp(k, "enableDefaultAudioTrack") || !strcmp(k, "prefRes") ||
+      !strcmp(k, "prefQuality") || !strcmp(k, "prefStreamType"))
     play_layout();
   if (!strcmp(k, "accent"))
     accent_apply();
@@ -1111,6 +1476,10 @@ static void ab_tick(void) {
     }
   }
   best_tick();
+  if (rank_refresh()) { /* (a setting changed from elsewhere: the casting, the Audio page) */
+    play_layout();
+    S.dirty = 1;
+  }
   /* (the row's words are made here, translated, with the kept speed in them) */
   char d[192];
   if (best_speed_busy())
@@ -1121,14 +1490,31 @@ static void ab_tick(void) {
   else
     snprintf(d, sizeof d, "%s", T(SB_PRECISE_POINTER_NAV ? "Play picks a stream for this PC and your internet speed"
                                                         : "Play starts the best stream for this TV and your internet speed"));
-  if (strcmp(playBase[4].ds, d)) {
-    snprintf(playBase[4].ds, sizeof playBase[4].ds, "%s", d);
-    playBase[4].raw = 0;
+  if (strcmp(autoBase[AB_ON].ds, d)) {
+    snprintf(autoBase[AB_ON].ds, sizeof autoBase[AB_ON].ds, "%s", d);
+    autoBase[AB_ON].raw = 0;
     play_layout();
     S.dirty = 1;
   }
 }
 static void set_val(Setting *o, const char *v, int dir);
+static void qual_toggle(int i) { /* the source types: stored in QUALO's order, never none */
+  unsigned t = qual_mask(store_get("prefQuality", QUAL_ALL)) ^ (1u << i);
+  if (!t) {
+    toast(T("Keep at least one type ticked"), 2000, NULL);
+    return;
+  }
+  char b[48];
+  size_t n = 0;
+  b[0] = 0;
+  for (int j = 0; j < 4; j++)
+    if (t >> j & 1u)
+      n += (size_t)snprintf(b + n, sizeof b - n, "%s%s", n ? "," : "", QUALO[j].v);
+  store_set("prefQuality", b);
+  sound_play(SND_TOGGLE);
+  S.dirty = 1;
+  play_layout();
+}
 static struct {
   Setting *o;
   int dir, ok;
@@ -1155,6 +1541,13 @@ static void set_val(Setting *o, const char *v, int dir) {
   if (strcmp(store_get(o->k, o->d ? o->d : ""), v)) {
     sound_play(SND_TOGGLE);
   } /* a switch or a choice: its own tone, and the glows feel it */
+  if (!strcmp(o->k, "__bestLang")) { /* the switch: the ranking by picture, or by the audio language */
+    store_set("autoBestRank", !strcmp(v, "true") ? "lang" : "picture");
+    sound_play(SND_TOGGLE);
+    S.dirty = 1;
+    play_layout();
+    return;
+  }
   if (!strcmp(o->k, "autoBest") && !strcmp(v, "true") && !best_on()) {
     if (!best_speed_busy()) {
       best_caps_probe(NULL, NULL);
@@ -1191,13 +1584,20 @@ static void set_val(Setting *o, const char *v, int dir) {
     recs_langs_tidy(o->k[8] - '1', v);
     recs_rows_again();
   } /* no language twice (the second list never offers the main one); the rows for more languages come and go */
+  if (!strcmp(o->k, "autoBestMode") || !strcmp(o->k, "autoBestRank") || !strcmp(o->k, "autoBestNoLang") ||
+      !strcmp(o->k, "defaultAudioTrack") || !strcmp(o->k, "forceOrigAudio") ||
+      !strcmp(o->k, "enableDefaultAudioTrack") || !strcmp(o->k, "prefRes") || !strcmp(o->k, "prefQuality") ||
+      !strcmp(o->k, "prefStreamType"))
+    play_layout(); /* the ranking's rows and words come and go with the pick, the ranking and the audio language */
   if (!strcmp(o->k, "bgTrailer"))
     play_layout(); /* its volume row comes and goes with it, right under it */
   if (!strcmp(o->k, "homeLayout"))
     recs_rows_again(); /* "Card opens after" is there only with the cinematic Home */
   if (!strncmp(o->k, "adOn_", 5)) {
     board_invalidate();
-    cats[5].n = addon_opts();
+    int ac = cat_of(addonS);
+    if (ac >= 0)
+      cats[ac].n = addon_opts();
     subs_provider_opts();
     return;
   } /* an addon on/off here: rows, metadata and streams follow */
@@ -1240,7 +1640,9 @@ static float right_w(const Setting *o,
 /* the words under a row: only About's rows and the best stream's (its connection measured) keep them */
 static int keep_ds(const Setting *o) {
   return (o >= supS && o < supS + sizeof supS / sizeof *supS) || !strcmp(o->k, "autoBest") ||
-         !strcmp(o->k, "autoBestMode") || !strcmp(o->k, "bgPreview") || !strcmp(o->k, "__tmdbKey") ||
+         !strcmp(o->k, "autoBestMode") || !strcmp(o->k, "__bestLang") || !strcmp(o->k, "autoBestOrder") ||
+         !strcmp(o->k, "prefRes") || !strcmp(o->k, "prefQuality") || !strcmp(o->k, "prefStreamType") ||
+         !strcmp(o->k, "bgPreview") || !strcmp(o->k, "__tmdbKey") ||
          !strncmp(o->k, "__tmdb", 6);
 } /* (bgPreview: its warning about rate limits has to be read; the TMDB key: how to add it) */
 static int ds_lines(const Setting *o) {
@@ -1452,6 +1854,8 @@ static void hl_draw(const Hl *p, float x, float w, float oy) {
 static Scroller phS[3];
 
 static const Setting *pick_setting(void) {
+  if (ordMode)
+    return &orderPicker;
   const Setting *o = &cats[S.cat].opts[S.idx];
   return is_track_language(o) && languagePicker.nopts ? &languagePicker : o;
 }
@@ -1490,6 +1894,8 @@ static void stop_language_search(int apply) {
   }
 }
 static void leave(void) {
+  ord_drop(); /* a lifted row is saved on every way out */
+  ordMode = 0;
   if (languageEditing)
     stop_language_search(0);
 }
@@ -1512,8 +1918,11 @@ static void open_pick(void) {
   pointerScroll &= ~SCROLL_CHOICES;
 #endif
   const Setting *o = &cats[S.cat].opts[S.idx];
-  if (o == &subsS[1])
+  if (o == &subsS[0])
     subs_provider_opts();
+  ordMode = !strcmp(o->k, "autoBestOrder");
+  if (ordMode)
+    ord_open();
   languagePicker.nopts = 0;
   languageAll = 0;
   languageQuery[0] = 0;
@@ -1533,6 +1942,10 @@ static void open_pick(void) {
   memset(&S.hp, 0, sizeof S.hp);
 }
 static void close_pick(void) {
+  if (ordMode) {
+    ord_drop();
+    S.dirty = 1;
+  } /* (the page stays set while it fades out) */
   S.zone = 1;
   S.pick = -1;
   tween_to(&S.pkA, 0, 0.22f, EASE_CSS_EASE);
@@ -1572,6 +1985,8 @@ static int key(int k) {
   }
   if (k == K_OK)
     hl_press(S.zone == 0 ? &S.hc : S.zone == 2 ? &S.hp : &S.ho);
+  if (S.zone == 2 && ordMode)
+    return ord_key(k);
   if (S.zone == 2) {
     const Setting *o = pick_setting();
     if (k == K_UP) {
@@ -1595,6 +2010,10 @@ static int key(int k) {
       }
       if (v == searchLanguages) {
         start_language_search();
+        return 1;
+      }
+      if (!strcmp(o->k, "prefQuality")) { /* ticks: the page stays; the last tick cannot be taken off */
+        qual_toggle(S.pick);
         return 1;
       }
       close_pick();
@@ -1693,6 +2112,12 @@ static int key(int k) {
       nudge_start(&S.nudge, k);
   } else if (k == K_BACK) {
     S.zone = 0;
+    return 1;
+  } else if ((k == K_LEFT || k == K_RIGHT) && op && (!strcmp(op->k, "autoBestOrder") || !strcmp(op->k, "prefQuality"))) {
+    if (k == K_RIGHT)
+      open_pick();
+    else
+      S.zone = 0;
     return 1;
   } else if ((k == K_LEFT || k == K_RIGHT) && op && op->info) {
     if (k == K_LEFT)
@@ -1846,6 +2271,15 @@ static void tick(float dt) {
   tween_tick(&S.optsY, dt);
   tween_tick(&S.pickY, dt);
   tween_tick(&S.pkA, dt);
+  if (ordMode && (S.idx >= cats[S.cat].n || strcmp(cats[S.cat].opts[S.idx].k, "autoBestOrder"))) {
+    ord_drop(); /* its row went (the ranking is no longer Custom): save a lifted row, close */
+    ordMode = 0;
+    if (S.zone == 2)
+      close_pick();
+  } else if (ordMode && S.zone != 2 && S.pkA.v < 0.001f) {
+    ord_drop();
+    ordMode = 0; /* the page has faded out */
+  }
   tween_tick(&S.pkX, dt);
   tween_tick(&S.loA, dt);
   hl_tick(&S.hc, dt);
@@ -1896,7 +2330,7 @@ static void tick(float dt) {
         oz && S.idx < cats[S.cat].n && cats[S.cat].opts[S.idx].off ? WHITE_A(46) : SET_FOCUS);
   if (S.zone == 2) {
     const Setting *o = pick_setting();
-    float height = PKH - (o == &lookS[0] ? LOOK_PICK_H : 0);
+    float height = PKH - (o == &lookS[0] ? LOOK_PICK_H : ordMode ? ORD_HINT_H : 0);
     float pb = S.pick * 72.0f + 68, pt = o->nopts * 72.0f - ROWGAP + 28, py = 0;
     if (pb > height - 72) {
       py = pb - height + 72;
@@ -2344,6 +2778,8 @@ static void opt_focus(int i, int b) {
 }
 static void pick_focus(int i, int b) {
   (void)b;
+  if (ordMode && ordLift >= 0)
+    return; /* a lifted row keeps the focus (the pointer only reaches its arrows) */
   if (S.pick != i)
     S.pick = i;
 }
@@ -2410,7 +2846,7 @@ void settings_pointer_wheel(float x, float y, float dy) {
   float panel = MX(CLX, CLW), categories = MX(WX, CATW);
   if (S.zone == 2) {
     const Setting *o = pick_setting();
-    float preview = o == &lookS[0] ? LOOK_PICK_H : 0;
+    float preview = o == &lookS[0] ? LOOK_PICK_H : ordMode ? ORD_HINT_H : 0;
     if (over_scroll_pane(x, panel, CLW) && y >= PKY + preview && y < PKY + PKH)
       scroll_pane(&S.pickY, SCROLL_CHOICES, choices_height(o), PKH - preview, dy);
   } else if (over_scroll_pane(x, panel, CLW) && y >= CLY && y < CLY + CLH) {
@@ -2728,6 +3164,11 @@ static void draw_phone(void) {
   } else {
     const Setting *o = pick_setting();
     const char *cur = cur_val(o);
+    if (ordMode) {
+      int hl = text_wrap_count(ord_hint(), W, 3, PH_TX_SMALL, 400, 0);
+      text_draw_wrapped(ord_hint(), PH_M, y + 6, W, 3, PH_TX_SMALL, 400, PH_TXT2, 0, ALIGN_LEFT, 17);
+      y += 12 + hl * 17 + 8;
+    }
     for (int j = 0; j < o->nopts; j++) {
       float h = 52;
       if (y + h < top || y > bottom) {
@@ -2737,12 +3178,20 @@ static void draw_phone(void) {
       int on = choice_selected(o, j, cur), pr = touch_pressed(NULL, ph_pick, j, 0);
       if (pr)
         gfx_rrect(PH_M - 8, y, W + 16, h, 10, WHITE_A(18));
-      const char *lb = !strcmp(o->k, "uiLang") ? i18n_lang_name(o->opts[j].v) : T(o->opts[j].lb);
+      char ob[160];
+      const char *lb = ordMode ? ord_label(j, ob, sizeof ob)
+                       : !strcmp(o->k, "uiLang") ? i18n_lang_name(o->opts[j].v) : T(o->opts[j].lb);
       text_draw(lb, PH_M, y + h / 2 - text_line_height(PH_TX_BODY + 1) / 2.0f, PH_TX_BODY + 1, on ? 700 : 500,
-                on ? PH_TXT : PH_TXT2, 0, W - 40, ALIGN_LEFT);
-      if (on)
-        icon_draw("check", PH_M + W - 22, y + h / 2 - 11, 22, SET_CURRENT);
+                on ? PH_TXT : PH_TXT2, 0, W - (ordMode && on ? 100 : 40), ALIGN_LEFT);
       hit_act(PH_M - 8, y, W + 16, h, ph_pick, j, 0);
+      if (ordMode && on) { /* lifted: the arrows move it */
+        gfx_rrect(PH_M - 8, y, W + 16, h, 10, WHITE_A(30));
+        icon_draw("k_up", PH_M + W - 80, y + h / 2 - 12, 24, j > 0 ? SET_CURRENT : WHITE_A(70));
+        icon_draw("k_down", PH_M + W - 36, y + h / 2 - 12, 24, j < 5 ? SET_CURRENT : WHITE_A(70));
+        hit_act(PH_M + W - 92, y, 48, h, ord_arrow, -1, 0);
+        hit_act(PH_M + W - 48, y, 56, h, ord_arrow, 1, 0);
+      } else if (on)
+        icon_draw("check", PH_M + W - 22, y + h / 2 - 11, 22, SET_CURRENT);
       y += h;
     }
   }
@@ -2909,7 +3358,7 @@ static void draw(void) {
   /* ---- the choices of one setting: drilled into, in the panel's place ---- */
   if (S.pkA.v > 0.001f && S.idx < cats[S.cat].n) {
     const Setting *o = pick_setting();
-    float previewH = o == &lookS[0] ? LOOK_PICK_H : 0, listY = PKY + previewH, listH = PKH - previewH;
+    float previewH = o == &lookS[0] ? LOOK_PICK_H : ordMode ? ORD_HINT_H : 0, listY = PKY + previewH, listH = PKH - previewH;
     float a = S.pkA.v, dx = 56 * (1 - S.pkX.v) * (rtl ? -1 : 1);
     if (S.zone == 2) {
       hit_act(0, 0, SB_W, SB_H, pick_outside, 0, 0);
@@ -2920,8 +3369,11 @@ static void draw(void) {
     line(o->raw ? o->lb : T(o->lb), rtl ? clx + CLW - 24 : clx + 24, CLY, HEADH, 40, 700, SET_CURRENT, -0.5f, CLW - 48,
          al);
     const char *cur = cur_val(o);
-    if (previewH)
+    if (o == &lookS[0])
       preview_look(clx, PKY, CLW, S.pick >= 0 ? o->opts[S.pick].v : cur);
+    else if (ordMode)
+      text_draw_wrapped(ord_hint(), rtl ? clx + CLW - 24 : clx + 24, PKY + 4, CLW - 48, 2, DS_PX, 400, SET_DESC, 0, al,
+                        DS_LH);
     gfx_clip_push(clx, listY, CLW, listH);
     gfx_offset_push(0, listY + S.pickY.v);
     hl_draw(&S.hp, clx, CLW, 0);
@@ -2942,13 +3394,21 @@ static void draw(void) {
         hit_add(clx, y, CLW, 68, pick_focus, NULL, j, 0);
 #endif
       gfx_opacity_push(e);
-      const char *lb = !strcmp(o->k, "uiLang") ? o->opts[j].lb : T(o->opts[j].lb);
+      char ob[160];
+      const char *lb = ordMode ? ord_label(j, ob, sizeof ob) : !strcmp(o->k, "uiLang") ? o->opts[j].lb : T(o->opts[j].lb);
       line(lb, (rtl ? clx + CLW - 24 : clx + 24) + nx + ex, y + ny, 68, 30, on ? 600 : 500,
            f    ? col_alpha(SET_FOCUS_TEXT, 0.7f)
            : on ? SET_CURRENT
                 : SET_VALUE,
-           0, CLW - 48 - 40, al);
-      if (on)
+           0, CLW - 48 - (ordMode && on ? 120 : 40), al);
+      if (ordMode && on) { /* lifted: the arrows (a pointer taps them) show where it can go */
+        uint32_t ac = f ? SET_FOCUS_TEXT : SET_CURRENT;
+        float ax = rtl ? clx + 24 : clx + CLW - 24 - 84;
+        icon_draw("k_up", ax + nx, y + 20 + ny, 28, j > 0 ? ac : col_alpha(ac, 0.3f));
+        icon_draw("k_down", ax + 44 + nx, y + 20 + ny, 28, j < 5 ? ac : col_alpha(ac, 0.3f));
+        hit_act(ax - 8, y, 52, 68, ord_arrow, -1, 0);
+        hit_act(ax + 36, y, 52, 68, ord_arrow, 1, 0);
+      } else if (on)
         icon_draw("check", (rtl ? clx + 24 + 2 : clx + CLW - 24 - 2 - 28) + nx + ex, y + 20 + ny, 28,
                   SET_CURRENT);
       gfx_opacity_pop();
@@ -3000,6 +3460,13 @@ static void draw(void) {
       ks[n].k = K_BACK;
       ks[n].k2 = 0;
       ks[n++].l = T("Go to the categories");
+    } else if (ordMode) {
+      ks[n].k = K_OK;
+      ks[n].k2 = 0;
+      ks[n++].l = ordLift >= 0 ? T("Drop here") : T("Pick up");
+      ks[n].k = K_BACK;
+      ks[n].k2 = 0;
+      ks[n++].l = ordLift >= 0 ? T("Drop here") : T("Back");
     } else {
       ks[n].k = K_OK;
       ks[n].k2 = 0;

@@ -6207,6 +6207,14 @@ static void on_best_done(const Stream *s, const BestRate *r, void *ud) {
     return;
   bestTok = 0;
   if (!s) {
+    if (r && r->sum[0]) {
+      /* "Show the list": no stream in the wanted language: straight to the sources of this title / episode (as after
+         a stale link), with the line (r->sum, already translated) as a toast there */
+      toast(r->sum, 6000, NULL);
+      snprintf(closeVid, sizeof closeVid, "%s", P.vid);
+      close_player(1, 0);
+      return;
+    }
     fail(T("No stream suits this TV. Pick one from the list"));
     return;
   }

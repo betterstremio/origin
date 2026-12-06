@@ -46,7 +46,7 @@ static struct {
   const Stream *items[MAXI];
   int kind[MAXI], group[MAXI], n;
   int filter;
-  char bestSum[192];
+  char bestSum[192], bestBadge[192]; /* bestBadge: "Hindi · 1080p · Blu-ray · Debrid" */
   Scroller list, chips;
   BestLangs langs; /* this title's audio languages */
   unsigned langVer;
@@ -93,6 +93,7 @@ static void rebuild(void) {
       S.group[first] = -1;
       n++;
       snprintf(S.bestSum, sizeof S.bestSum, "%s", r.sum);
+      best_badge(&r, &S.langs, S.bestBadge, sizeof S.bestBadge);
     }
   }
   S.n = n;
@@ -212,7 +213,7 @@ void phone_streams_show(const char *type, const char *id, const char *vid, const
   memset(S.items, 0, sizeof S.items);
   S.n = 0;
   S.filter = -1;
-  S.bestSum[0] = 0;
+  S.bestSum[0] = S.bestBadge[0] = 0;
   S.pending = 0;
   S.asked = 0;
   int na = sb_stream_addons(type, vid, NULL, ADDONS_MAX);
@@ -404,8 +405,9 @@ static void draw(void) {
         int b = text_draw_wrapped(ds, tx, ty, rw, 4, PH_TX_SMALL + 1, 400, PH_TXT2, 0, ALIGN_LEFT, 18);
         ty += b * 18;
       }
-      if (S.kind[i] == R_BEST && S.bestSum[0])
-        text_draw(S.bestSum, tx, ty + 4, PH_TX_SMALL, 600, PH_TXT2, 0, rw, ALIGN_LEFT);
+      if (S.kind[i] == R_BEST && S.bestSum[0]) /* the badge: "Picked: ..." in best mode, else the summary alone */
+        text_draw(best_on() && !best_first_on() ? T1("Picked: {what}", "what", S.bestBadge[0] ? S.bestBadge : S.bestSum) : S.bestSum, tx, ty + 4,
+                  PH_TX_SMALL, 600, PH_TXT2, 0, rw, ALIGN_LEFT);
       hit_act(x0 + PH_M, yy, W - 2 * PH_M, h - 8, play_act, i, 0);
     }
     yy += h;

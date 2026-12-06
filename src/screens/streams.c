@@ -84,7 +84,7 @@ static struct {
   double enterAt; /* the rows rise in one after another from here (opening, a new filter) */
   const Stream *seen[MAXITEMS];
   int nseen;
-  char bestSum[192], resumeSum[192];
+  char bestSum[192], resumeSum[192], bestBadge[192]; /* bestBadge: "Hindi · 1080p · Blu-ray · Debrid" */
   int bestShown;
   /* the tabs: the focus highlight and the current tab's underline glide from tab to tab (in the row's own x) */
   FPill chipPill;
@@ -272,6 +272,7 @@ static void rebuild(void) {
       S.bestShown = 1;
       n++;
       snprintf(S.bestSum, sizeof S.bestSum, "%s", r.sum);
+      best_badge(&r, &S.langs, S.bestBadge, sizeof S.bestBadge);
     }
   }
   for (int i = 0; i < n; i++) {
@@ -840,10 +841,17 @@ static void row_name(int i, char *out, size_t cap) {
   if (!out[0])
     snprintf(out, cap, "%s", s->addon);
 }
+/* the picked row's line: "Picked: <what this TV took>" when the best pick is on (not "First in the addon's list"),
+   else the summary as it was */
 static const char *row_desc(int i) {
   const Stream *s = S.items[i];
-  if (S.kind[i] == R_BEST)
+  if (S.kind[i] == R_BEST) {
+    if (!S.bestSum[0])
+      return "";
+    if (best_on() && !best_first_on())
+      return T1("Picked: {what}", "what", S.bestBadge[0] ? S.bestBadge : S.bestSum);
     return S.bestSum;
+  }
   if (S.kind[i] == R_RESUME && S.resumeSum[0])
     return S.resumeSum;
   if (!s->url[0] && s->ext[0]) {

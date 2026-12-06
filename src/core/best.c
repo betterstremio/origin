@@ -21,6 +21,7 @@
 #include "core/net.h"
 #include "core/p2p.h"
 #include "core/store.h"
+#include "core/subs.h"
 #include "platform/plat.h"
 #include <pthread.h>
 #include <time.h>
@@ -434,6 +435,8 @@ void best_set_langs(const char *audio, const char *subs) {
 /* the languages of the choice being scored, while best_pick_l / best_lang_tier run; NULL: the old pair above, read
    as the web app reads it (its 18 languages, subtitle words not told apart) */
 static const BestLangs *curLangs;
+/* the preferences of the choice being scored (ceiling, source types, stream type); NULL: the defaults */
+static const BestOrder *curOrd;
 static const struct {
   const char *code, *w[9], *flag, *flag2;
   int indian; /* the India flag names Hindi only when no other Indian language is named */
@@ -707,6 +710,37 @@ static int lang_score(const char *raw, const char *l) {
   }
   return sc;
 }
+/* the source a stream's text names: REMUX 4, BluRay 3, WEB 2, HDTV 1, none 0 (l: lowered, blanked text) */
+static int quality_rank(const char *l) {
+  return strstr(l, "remux")                                                                           ? 4
+         : (strstr(l, "bluray") || strstr(l, "blu ray") || strstr(l, "bdrip") || strstr(l, "brrip")) ? 3
+         : (strstr(l, "webdl") || strstr(l, "web dl") || strstr(l, "webrip") || has_word(l, "web"))  ? 2
+         : strstr(l, "hdtv")                                                                         ? 1
+                                                                                                     : 0;
+}
+/* the highest resolution played: the panel's own, or the user's ceiling when lower */
+static int ceiling_of(const TvCaps *c, const BestOrder *o) {
+  int panel = c->maxRes ? c->maxRes : 1080;
+  return o && o->res > 0 && o->res < panel ? o->res : panel;
+}
+static int is_p2p(const Stream *s) {
+  return s->p2p || !strncmp(s->url, "p2p://", 6);
+}
+static unsigned qmask_of(const BestOrder *o) {
+  unsigned m = o ? o->qmask & 15u : 0;
+  return m ? m : 15u;
+}
+/* 1 when the stream's source is a ticked type, or none is named */
+static int qok_of(const BestRate *r, unsigned m) {
+  return r->rank < 1 || r->rank > 4 || ((m >> (4 - r->rank)) & 1u);
+}
+const char *best_source_of(const char *label) {
+  char t[2048];
+  lower(label ? label : "", t, sizeof t);
+  blank(t, "._-[]()");
+  static const char *const N[] = { "", "HDTV", "WEB", "Blu-ray", "REMUX" };
+  return N[quality_rank(t)];
+}
 static int rate(const Stream *s, const TvCaps *c, double mbps, double dur, BestRate *o, int *resOut) {
   char t[2048], l[2048];
   best_stream_info(s, t, sizeof t);
@@ -740,16 +774,14 @@ static int rate(const Stream *s, const TvCaps *c, double mbps, double dur, BestR
     if (sp)
       *sp = 0;
   }
-  if (r > (c->maxRes ? c->maxRes : 1080))
-    return 0; /* above the panel's resolution: the TV fails to play it */
+  if (r > ceiling_of(c, curOrd))
+    return 0; /* above the panel's resolution (or the ceiling the user set): left out */
   double sc = by_res(rr, 400, 340, 300, 200, 80);
   if (!r)
     sc -= 40;
-  sc += strstr(l, "remux")                                                                          ? 30
-        : (strstr(l, "bluray") || strstr(l, "blu ray") || strstr(l, "bdrip") || strstr(l, "brrip")) ? 24
-        : (strstr(l, "webdl") || strstr(l, "web dl") || strstr(l, "webrip") || has_word(l, "web"))  ? 20
-        : strstr(l, "hdtv")                                                                         ? 4
-                                                                                                    : 0;
+  int qrank = quality_rank(l);
+  static const int QSC[] = { 0, 4, 20, 24, 30 };
+  sc += QSC[qrank];
   if (hd[0])
     sc += c->hdr ? 12 : -10;
   int dv = dv_named(l), hdrBase = hdr_base_named(l);
@@ -807,6 +839,9 @@ static int rate(const Stream *s, const TvCaps *c, double mbps, double dur, BestR
   o->res = r;
   o->weak = weak;
   o->sized = mb > 0;
+  o->tier = curLangs ? tier_of(t, l, NULL) : -1;
+  o->rank = qrank;
+  o->place = 0;
   if (resOut)
     *resOut = r;
   /* the summary: "4K  ·  DV HDR10  ·  EAC3 Atmos 5.1  ·  29.3 GB  ·  484 seeds" */
@@ -861,7 +896,15 @@ int best_rate(const Stream *s, const TvCaps *c, double mbps, double durMin, Best
     c = &FALLBACK;
   if (mbps < 0)
     mbps = best_net_mbps();
-  return rate(s, c, mbps, durMin, out, NULL);
+  const BestOrder *was = curOrd;
+  BestOrder prefs;
+  if (!curOrd) { /* the setting as it is now (the ceiling) */
+    best_order_load(&prefs);
+    curOrd = &prefs;
+  }
+  int ok = rate(s, c, mbps, durMin, out, NULL);
+  curOrd = was;
+  return ok;
 }
 /* The TV's own resolution first (never above it), lower pictures only after it, and only among streams the line
    carries without buffering: a file's average bitrate (its size over the running time) plus 30% headroom must
@@ -869,13 +912,29 @@ int best_rate(const Stream *s, const TvCaps *c, double mbps, double durMin, Best
    best one); when nothing fits anywhere, the lightest stream at the TV's resolution. */
 /* A fitting stream always wins. Then prefer the highest resolution, working audio, and the original score.
    When none fits, the lightest stream in the highest resolution with working audio wins. Keep addon order on ties. */
-static int better_rate(const BestRate *candidate, const BestRate *best) {
+/* the preferences' place in the ranking, right after "fits the line": a source type the user unticked loses (1 the
+   candidate wins, -1 loses, 0 level); with p2p set (and p2pFirst) a P2P stream beats a direct one. Defaults: 0 */
+static int pref_cmp(const BestRate *a, const BestRate *b, const BestOrder *ord, int p2pFirst) {
+  unsigned m = qmask_of(ord);
+  if (m != 15u) {
+    int qa = qok_of(a, m), qb = qok_of(b, m);
+    if (qa != qb)
+      return qa > qb ? 1 : -1;
+  }
+  if (p2pFirst && ord && ord->stype == 2 && !!is_p2p(a->s) != !!is_p2p(b->s))
+    return is_p2p(a->s) ? 1 : -1;
+  return 0;
+}
+static int better_rate(const BestRate *candidate, const BestRate *best, const BestOrder *ord) {
   if (!best->s)
     return 1;
   int fits = candidate->need * 1.3 <= candidate->cap;
   int bestFits = best->need * 1.3 <= best->cap;
   if (fits != bestFits)
     return fits;
+  int pd = pref_cmp(candidate, best, ord, 1);
+  if (pd)
+    return pd > 0;
   if (candidate->res != best->res)
     return candidate->res > best->res;
   if (candidate->mute != best->mute)
@@ -884,7 +943,172 @@ static int better_rate(const BestRate *candidate, const BestRate *best) {
     return candidate->need < best->need;
   return candidate->sc > best->sc;
 }
-const Stream *best_pick(const Stream *const *list, int n, double durMin, const TvCaps *c, double mbps, BestRate *out) {
+/* ---- the ranking order ---- */
+static const char *const CRIT[BEST_C_N] = { "lang", "res", "quality", "size", "direct", "addon" };
+static const int CRIT_DEFAULT[BEST_C_N] = { BEST_C_RES,    BEST_C_LANG,   BEST_C_QUALITY,
+                                            BEST_C_SIZE,   BEST_C_DIRECT, BEST_C_ADDON };
+int best_crit_count(void) {
+  return BEST_C_N;
+}
+const char *best_crit_id(int c) {
+  return c >= 0 && c < BEST_C_N ? CRIT[c] : "";
+}
+void best_order_format(const BestOrder *o, char *out, size_t cap) {
+  size_t n = 0;
+  if (!out || !cap)
+    return;
+  out[0] = 0;
+  for (int i = 0; o && i < o->n; i++) {
+    int w = snprintf(out + n, cap - n, "%s%s", i ? "," : "", best_crit_id(o->c[i]));
+    if (w < 0 || (size_t)w >= cap - n)
+      break;
+    n += (size_t)w;
+  }
+}
+void best_order_parse(const char *list, BestOrder *o) {
+  int seen[BEST_C_N] = { 0 };
+  memset(o, 0, sizeof *o);
+  for (const char *p = list ? list : ""; *p;) {
+    while (*p == ',' || *p == ' ')
+      p++;
+    const char *e = p;
+    while (*e && *e != ',')
+      e++;
+    size_t len = (size_t)(e - p);
+    while (len && p[len - 1] == ' ')
+      len--;
+    for (int i = 0; i < BEST_C_N; i++)
+      if (strlen(CRIT[i]) == len && !strncasecmp(p, CRIT[i], len) && !seen[i]) {
+        seen[i] = 1;
+        o->c[o->n++] = i;
+        break;
+      }
+    p = *e ? e + 1 : e;
+  }
+  for (int i = 0; i < BEST_C_N; i++)
+    if (!seen[CRIT_DEFAULT[i]])
+      o->c[o->n++] = CRIT_DEFAULT[i];
+}
+void best_order_for(const char *rank, const char *list, BestOrder *o) {
+  if (rank && !strcmp(rank, "lang")) {
+    best_order_parse("lang,res,quality,size,direct,addon", o);
+  } else if (rank && !strcmp(rank, "custom")) {
+    best_order_parse(list, o);
+  } else {
+    memset(o, 0, sizeof *o);
+    o->picture = 1;
+    return;
+  }
+}
+#ifdef SB_BEST_PURE
+static BestOrder testOrder = { 1, 0, { 0 } };
+void best_set_order(const BestOrder *o) {
+  if (o)
+    testOrder = *o;
+  else
+    best_order_for("picture", "", &testOrder);
+}
+void best_order_load(BestOrder *o) {
+  *o = testOrder;
+}
+#endif
+/* -1 the candidate loses on this criterion, 1 it wins, 0 they are level (or the criterion cannot tell) */
+static int cmp_criterion(int k, const BestRate *a, const BestRate *b, const BestOrder *ord) {
+  int d = 0;
+  switch (k) {
+  case BEST_C_LANG:
+    if (a->tier < 0 || b->tier < 0)
+      return 0; /* no language wanted (Auto audio track off): nothing to order by */
+    d = b->tier - a->tier;
+    break;
+  case BEST_C_RES:
+    d = (a->res ? a->res : 720) - (b->res ? b->res : 720);
+    break;
+  case BEST_C_QUALITY:
+    d = a->rank - b->rank;
+    break;
+  case BEST_C_SIZE:
+    if (a->sized != b->sized)
+      d = a->sized - b->sized;
+    else if (a->sized)
+      d = a->need > b->need ? 1 : a->need < b->need ? -1 : 0;
+    break;
+  case BEST_C_DIRECT: {
+    int pv = ord && ord->stype == 2 ? 3 : 0; /* prefer P2P: it comes first */
+    int ra = is_p2p(a->s) ? pv : a->s->cache == STREAM_CACHE_READY ? 2 : 1;
+    int rb = is_p2p(b->s) ? pv : b->s->cache == STREAM_CACHE_READY ? 2 : 1;
+    d = ra - rb;
+    break;
+  }
+  case BEST_C_ADDON:
+    d = b->place - a->place;
+    break;
+  }
+  return d > 0 ? 1 : d < 0 ? -1 : 0;
+}
+/* The same rules as better_rate, with the user's order: a stream the line carries first (locked), then each criterion
+   in turn, sound that plays here (mute) and a picture that plays here (weak) right after the resolution (or before
+   the first criterion that is not the language or the resolution, so size and quality never rank an unplayable one
+   first); then, when
+   none fits, the lighter one, then the score; a tie keeps the earlier stream. When the language is the FIRST
+   criterion, "fits the line" is not locked first: the language comes, then the fit, then the rest (a stream in the
+   wanted language that does not fit still beats another language that does) */
+static int better_ord(const BestRate *candidate, const BestRate *best, const BestOrder *ord) {
+  if (!best->s)
+    return 1;
+  int fits = candidate->need * 1.3 <= candidate->cap;
+  int bestFits = best->need * 1.3 <= best->cap;
+  int langFirst = ord->n > 0 && ord->c[0] == BEST_C_LANG;
+  if (!langFirst && fits != bestFits)
+    return fits;
+  if (!langFirst) {
+    int pd = pref_cmp(candidate, best, ord, 0);
+    if (pd)
+      return pd > 0;
+  }
+  int playDone = 0;
+  for (int i = 0; i < ord->n; i++) {
+    int k = ord->c[i];
+    if (!playDone && k != BEST_C_LANG && k != BEST_C_RES) { /* size, quality... never before the playable one */
+      playDone = 1;
+      if (candidate->mute != best->mute)
+        return candidate->mute < best->mute;
+      if (candidate->weak != best->weak)
+        return candidate->weak < best->weak;
+    }
+    int d = cmp_criterion(k, candidate, best, ord);
+    if (d)
+      return d > 0;
+    if (i == 0 && langFirst) {
+      if (fits != bestFits)
+        return fits;
+      int pd = pref_cmp(candidate, best, ord, 0);
+      if (pd)
+        return pd > 0;
+    }
+    if (k == BEST_C_RES) {
+      playDone = 1;
+      if (candidate->mute != best->mute)
+        return candidate->mute < best->mute;
+      if (candidate->weak != best->weak)
+        return candidate->weak < best->weak;
+    }
+  }
+  if (!playDone) {
+    if (candidate->mute != best->mute)
+      return candidate->mute < best->mute;
+    if (candidate->weak != best->weak)
+      return candidate->weak < best->weak;
+  }
+  if (!fits && candidate->need != best->need)
+    return candidate->need < best->need;
+  return candidate->sc > best->sc;
+}
+static int better_by(const BestRate *candidate, const BestRate *best, const BestOrder *ord) {
+  return !ord || ord->picture || !ord->n ? better_rate(candidate, best, ord) : better_ord(candidate, best, ord);
+}
+static const Stream *pick_ord(const Stream *const *list, int n, double durMin, const TvCaps *c, double mbps,
+                              BestRate *out, const BestOrder *ord) {
   if (!c) {
     c = best_caps();
     if (!c)
@@ -895,21 +1119,33 @@ const Stream *best_pick(const Stream *const *list, int n, double durMin, const T
   if (durMin <= 0)
     durMin = 100;
   BestRate best = { 0 }, candidate;
+  const BestOrder *wasOrd = curOrd;
+  curOrd = ord;
   for (int i = 0; i < n; i++)
-    if (list[i] && list[i]->url[0] && rate(list[i], c, mbps, durMin, &candidate, NULL) &&
-        better_rate(&candidate, &best))
+    if (list[i] && list[i]->url[0] && !(ord && ord->stype == 1 && is_p2p(list[i])) &&
+        rate(list[i], c, mbps, durMin, &candidate, NULL) && better_by(&candidate, &best, ord))
       best = candidate;
+  curOrd = wasOrd;
   if (best.s && out)
     *out = best;
   return best.s;
 }
-const Stream *best_pick_l(const Stream *const *list, int n, double durMin, const TvCaps *c, double mbps, BestRate *out,
-                          const BestLangs *langs) {
+const Stream *best_pick(const Stream *const *list, int n, double durMin, const TvCaps *c, double mbps, BestRate *out) {
+  return pick_ord(list, n, durMin, c, mbps, out, NULL);
+}
+const Stream *best_pick_o(const Stream *const *list, int n, double durMin, const TvCaps *c, double mbps, BestRate *out,
+                          const BestLangs *langs, const BestOrder *ord) {
   const BestLangs *was = curLangs;
   curLangs = langs;
-  const Stream *s = best_pick(list, n, durMin, c, mbps, out);
+  const Stream *s = pick_ord(list, n, durMin, c, mbps, out, ord);
   curLangs = was;
   return s;
+}
+const Stream *best_pick_l(const Stream *const *list, int n, double durMin, const TvCaps *c, double mbps, BestRate *out,
+                          const BestLangs *langs) {
+  BestOrder ord;
+  best_order_load(&ord); /* the setting as it is now */
+  return best_pick_o(list, n, durMin, c, mbps, out, langs, &ord);
 }
 void best_first_reset(BestFirst *f) {
   memset(f, 0, sizeof *f);
@@ -963,11 +1199,11 @@ int best_langs_eq(const BestLangs *a, const BestLangs *b) {
    probably have a better one. So are YouTube entries (not an http(s) address), debrid files still being prepared, and
    a stream whose size is not named (its need is only a guess from the resolution). Subtitles are not asked for: they
    only nudge the score (+12) of a stream whose audio is not the wanted one */
-int best_pick_is_ideal(const BestRate *r, const TvCaps *c, double mbps, const BestLangs *langs) {
+static int ideal_ord(const BestRate *r, const TvCaps *c, double mbps, const BestLangs *langs, const BestOrder *ord) {
   if (!r || !r->s || !c || !isfinite(mbps) || mbps <= 0)
     return 0;
-  if (r->res != (c->maxRes ? c->maxRes : 1080) || r->s->p2p)
-    return 0;
+  if (r->res != ceiling_of(c, ord) || r->s->p2p || (ord && ord->stype == 2) || !qok_of(r, qmask_of(ord)))
+    return 0; /* (the user's ceiling is the "panel" here; with P2P preferred nothing is ever ideal) */
   if (strncmp(r->s->url, "http://", 7) && strncmp(r->s->url, "https://", 8))
     return 0;
   if (r->s->cache == STREAM_CACHE_PENDING || !r->sized)
@@ -976,6 +1212,66 @@ int best_pick_is_ideal(const BestRate *r, const TvCaps *c, double mbps, const Be
     return 0;
   return !langs || !langs->pri[0] || best_lang_tier(r->s, langs) == 0;
 }
+int best_pick_is_ideal(const BestRate *r, const TvCaps *c, double mbps, const BestLangs *langs) {
+  BestOrder o;
+  best_order_load(&o);
+  return ideal_ord(r, c, mbps, langs, &o);
+}
+int best_pref_res(void) {
+  BestOrder o;
+  best_order_load(&o);
+  if (o.res <= 0)
+    return 0;
+  const TvCaps *c = best_caps();
+  return ceiling_of(c ? c : &FALLBACK, &o);
+}
+unsigned best_pref_quality_mask(void) {
+  BestOrder o;
+  best_order_load(&o);
+  return qmask_of(&o);
+}
+int best_pref_stream_type(void) {
+  BestOrder o;
+  best_order_load(&o);
+  return o.stype == 1 || o.stype == 2 ? o.stype : 0;
+}
+void best_badge(const BestRate *r, const BestLangs *langs, char *out, size_t cap) {
+  if (!out || !cap)
+    return;
+  out[0] = 0;
+  if (!r || !r->s)
+    return;
+  char t[2048], tmp[64];
+  const char *parts[4];
+  int np = 0;
+  best_stream_info(r->s, t, sizeof t);
+  if (langs && langs->pri[0]) {
+    int tier = best_lang_tier(r->s, langs);
+    const char *code = tier == 0 ? langs->pri : tier == 1 ? langs->fb : "";
+    if (code[0]) {
+#ifndef SB_BEST_PURE
+      const char *nm = subs_lang_name(code);
+      snprintf(tmp, sizeof tmp, "%s", nm ? T(nm) : code);
+#else
+      snprintf(tmp, sizeof tmp, "%s", code);
+#endif
+      parts[np++] = tmp;
+    }
+  }
+  const char *res = best_res_of(t), *src = best_source_of(t);
+  if (*res)
+    parts[np++] = res;
+  if (*src)
+    parts[np++] = src;
+  parts[np++] = is_p2p(r->s) ? T("P2P") : (r->s->cache == STREAM_CACHE_READY || r->s->debridVerified) ? T("Debrid") : T("Direct");
+  size_t k = 0;
+  for (int i = 0; i < np && k + 1 < cap; i++) {
+    int w = snprintf(out + k, cap - k, "%s%s", i ? " \xc2\xb7 " : "", parts[i]);
+    if (w < 0 || (size_t)w >= cap - k)
+      break;
+    k += (size_t)w;
+  }
+}
 
 #ifdef SB_BEST_PURE
 int best_dts_mode(void) {
@@ -983,6 +1279,38 @@ int best_dts_mode(void) {
 } /* the scoring test: Auto, as the web app scores */
 #endif
 #ifndef SB_BEST_PURE
+/* the preferences from the store into o (best_order_for cleared them) */
+static void best_prefs_read(BestOrder *o) {
+  const char *pr = store_get("prefRes", "auto");
+  o->res = !strcmp(pr, "2160") ? 2160 : !strcmp(pr, "1080") ? 1080 : !strcmp(pr, "720") ? 720 : 0;
+  const char *pt = store_get("prefStreamType", "both");
+  o->stype = !strcmp(pt, "debrid") ? 1 : !strcmp(pt, "p2p") ? 2 : 0;
+  unsigned m = 0;
+  for (const char *p = store_get("prefQuality", ""); *p;) {
+    while (*p == ',' || *p == ' ')
+      p++;
+    const char *e = p;
+    while (*e && *e != ',')
+      e++;
+    size_t len = (size_t)(e - p);
+    while (len && p[len - 1] == ' ')
+      len--;
+    if (len == 5 && !strncasecmp(p, "remux", 5))
+      m |= BEST_Q_REMUX;
+    else if (len == 6 && !strncasecmp(p, "bluray", 6))
+      m |= BEST_Q_BLURAY;
+    else if (len == 3 && !strncasecmp(p, "web", 3))
+      m |= BEST_Q_WEB;
+    else if (len == 4 && !strncasecmp(p, "hdtv", 4))
+      m |= BEST_Q_HDTV;
+    p = *e ? e + 1 : e;
+  }
+  o->qmask = m == 15u ? 0 : m; /* none (or all) ticked: no effect */
+}
+void best_order_load(BestOrder *o) {
+  best_order_for(store_get("autoBestRank", "picture"), store_get("autoBestOrder", ""), o);
+  best_prefs_read(o);
+}
 #if SB_BEST_ON_BY_DEFAULT
 /* Android: on until switched off. The first time, the line is measured quietly in the background (as switching it on
    in Settings does); until then the choice assumes a fast line */
@@ -1483,6 +1811,10 @@ static struct {
   double t0, useAt; /* useAt: when a stream was first usable (hasUse) */
   char type[16], vid[80];
   BestLangs langs; /* the languages of this choice, fixed when it starts */
+  BestOrder ord; /* the ranking order of this choice, fixed when it starts (the setting may change meanwhile) */
+  int hasLang; /* a rated stream names the wanted language (tier 0, or 1 with a second language) */
+  int noLangList; /* autoBestNoLang "list": no stream in the wanted language is not played, the list is shown */
+  int *place, placeCap; /* each stream of all: its addon's place in the account's addon order */
   Stream *all;
   BestFirst fs; /* "first" mode: the one candidate kept and the addons that have answered */
   int n, cap;
@@ -1497,8 +1829,10 @@ static struct {
 static void flow_end(void) {
   F.on = 0;
   free(F.all);
+  free(F.place);
   F.all = NULL;
-  F.n = F.cap = 0;
+  F.place = NULL;
+  F.n = F.cap = F.placeCap = 0;
 }
 static void say(void) {
   if (!F.on || F.fin || !F.status)
@@ -1524,7 +1858,21 @@ _Static_assert(ADDONS_MAX <= BEST_FIRST_ADDONS, "BestFirst must have a place for
 static int first_usable_and_fresh(const Stream *s) {
   if (sb_stream_is_limit(s) || was_skipped(s))
     return 0;
+  if (F.ord.stype == 1 && is_p2p(s))
+    return 0; /* "Debrid only": a P2P stream is never played automatically (the list still has it) */
   return !(s->p2p || !strncmp(s->url, "p2p://", 6)) || p2p_available();
+}
+/* An early pick (best_pick_is_ideal: the panel's resolution, the wanted language, a direct stream) can hardly be
+   bettered only for the presets: the web app's score and the language preset. A custom order (the addon criterion
+   included) always waits for every addon or the timeout */
+static int order_allows_early(const BestOrder *o) {
+  if (o->stype == 2)
+    return 0; /* P2P preferred: a debrid stream is never ideal */
+  if (o->picture || !o->n)
+    return 1;
+  BestOrder lang;
+  best_order_parse("lang,res,quality,size,direct,addon", &lang);
+  return o->n == lang.n && !memcmp(o->c, lang.c, sizeof(int) * (size_t)lang.n);
 }
 static void decide(int force) {
   if (!F.on || F.fin)
@@ -1548,8 +1896,10 @@ static void decide(int force) {
     int early = !F.done && !force && el < 12;
     double mbps = best_net_mbps();
     const TvCaps *c = best_caps();
+    const BestOrder *savedOrd = curOrd;
     const BestLangs *saved = curLangs;
     curLangs = &F.langs;
+    curOrd = &F.ord;
     if (early && !F.hasUse) {
       /* Start grace at the first usable reply, even if the speed measurement is still running. */
       for (; F.graceScanned < F.n; F.graceScanned++) {
@@ -1564,6 +1914,7 @@ static void decide(int force) {
     if (early &&
         (!F.hasUse || now - F.useAt < BEST_EARLY_GRACE || !capsTrusted || !c || !isfinite(mbps) || mbps <= 0)) {
       curLangs = saved;
+      curOrd = savedOrd;
       return;
     }
     if (!c)
@@ -1575,23 +1926,29 @@ static void decide(int force) {
       F.rankMbps = mbps;
       F.skipRevision = nSkipped;
       F.winner = -1;
+      F.hasLang = 0;
     }
     /* Reallocation can move the streams. The index survives and supplies the current pointer. */
     F.rank.s = F.winner >= 0 ? &F.all[F.winner] : NULL;
     for (; F.ranked < F.n; F.ranked++) {
       const Stream *s = &F.all[F.ranked];
       BestRate candidate;
-      if (s->url[0] && first_usable_and_fresh(s) && rate(s, c, mbps, F.dur, &candidate, NULL) &&
-          better_rate(&candidate, &F.rank)) {
-        F.rank = candidate;
-        F.winner = F.ranked;
+      if (s->url[0] && first_usable_and_fresh(s) && rate(s, c, mbps, F.dur, &candidate, NULL)) {
+        candidate.place = F.ranked < F.placeCap ? F.place[F.ranked] : 0;
+        if (candidate.tier == 0 || candidate.tier == 1)
+          F.hasLang = 1;
+        if (better_by(&candidate, &F.rank, &F.ord)) {
+          F.rank = candidate;
+          F.winner = F.ranked;
+        }
       }
     }
     curLangs = saved;
+    curOrd = savedOrd;
     r = F.rank;
     b = r.s;
     if (early) {
-      if (!F.durKnown || !best_pick_is_ideal(&r, c, mbps, &F.langs))
+      if (!F.durKnown || !ideal_ord(&r, c, mbps, &F.langs, &F.ord) || !order_allows_early(&F.ord))
         return;
       fprintf(stderr, "[best] early pick after %.1f s, %d streams so far\n", el, F.n);
     }
@@ -1607,6 +1964,26 @@ static void decide(int force) {
     if (cb)
       cb(NULL, NULL, ud);
     return;
+  }
+  /* No stream names the wanted language and the user would rather choose (autoBestNoLang "list"): nothing is played.
+     Only here, on the final choice (an early pick has tier 0, so it never gets this far), and only when NO rated
+     stream names it (F.hasLang), not when the winner just is not in it */
+  if (!F.first && F.noLangList && F.langs.pri[0] && best_lang_known(F.langs.pri)) {
+    if (!F.hasLang) {
+      BestRate none;
+      memset(&none, 0, sizeof none);
+      const char *nm = subs_lang_name(F.langs.pri);
+      snprintf(none.sum, sizeof none.sum, "%s",
+               T1("No stream in {lang}. Pick one from the list", "lang", nm ? T(nm) : F.langs.pri));
+      F.fin = 1;
+      BestDoneCb cb = F.cb;
+      void *ud = F.ud;
+      fprintf(stderr, "[best] no stream in %s (%d streams): the list\n", F.langs.pri, F.n);
+      flow_end();
+      if (cb)
+        cb(NULL, &none, ud);
+      return;
+    }
   }
   F.fin = 1;
   char info[2048];
@@ -1633,15 +2010,21 @@ static void on_part(StreamGroup *g, int gi, void *ud) {
     } else if (g->n > 0 && g->n <= INT_MAX - F.n) {
       int need = F.n + g->n;
       if (need > F.cap) {
+        /* the streams and their places grow together: both or neither (the capacities stay equal) */
         int cap = need <= INT_MAX / 2 ? need * 2 : need;
         Stream *all = (size_t)cap <= SIZE_MAX / sizeof *all ? realloc(F.all, (size_t)cap * sizeof *all) : NULL;
-        if (all) {
-          F.all = all;
-          F.cap = cap;
-        }
+        if (all)
+          F.all = all; /* (the old block is gone; its contents are kept, so the old capacity still holds) */
+        int *pl = all ? realloc(F.place, (size_t)cap * sizeof *pl) : NULL;
+        if (pl)
+          F.place = pl;
+        if (all && pl)
+          F.cap = F.placeCap = cap;
       }
-      if (need <= F.cap) {
+      if (need <= F.cap && need <= F.placeCap) {
         memcpy(F.all + F.n, g->items, (size_t)g->n * sizeof *g->items);
+        for (int i = 0; i < g->n; i++)
+          F.place[F.n + i] = gi; /* (the addon's place: ties between equal streams go to the earlier addon) */
         F.n = need;
       }
     }
@@ -1681,6 +2064,8 @@ unsigned best_choose(const char *type, const char *vid, int durMin, BestStatusCb
   audiolang_langs(type, vid, &F.langs); /* the user's audio and subtitle languages, for this choice (from the
                                            arguments: F was just cleared) */
   F.first = best_first_on();
+  best_order_load(&F.ord);
+  F.noLangList = !strcmp(store_get("autoBestNoLang", "play"), "list");
   F.tok = ++tokN;
   F.on = 1;
   F.wait = -1;
