@@ -1,4 +1,7 @@
 {
   "Log code": "Günlük kodu",
-  "Close": "Kapat"
+  "Close": "Kapat",
+  "Couldn’t reach the log service. Your network may block it: set Private DNS to dns.google in the TV’s network settings, or try another network": "Kayıt hizmetine ulaşılamıyor. Ağınız onu engelliyor olabilir: TV'nin ağ ayarlarında Özel DNS'i dns.google olarak ayarlayın veya başka bir ağ deneyin",
+  "The log service didn’t take the logs. Try again in a moment, or on another network": "Kayıt hizmeti kayıtları kabul etmedi. Birazdan veya başka bir ağda tekrar deneyin",
+  "Couldn’t reach the log service. Your network may block it: set the DNS server to 8.8.8.8 in the network settings, or try another network": "Kayıt hizmetine ulaşılamıyor. Ağınız onu engelliyor olabilir: ağ ayarlarında DNS sunucusunu 8.8.8.8 olarak ayarlayın veya başka bir ağ deneyin"
 }

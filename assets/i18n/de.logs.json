@@ -1,4 +1,7 @@
 {
   "Log code": "Log-Code",
-  "Close": "Schließen"
+  "Close": "Schließen",
+  "Couldn’t reach the log service. Your network may block it: set Private DNS to dns.google in the TV’s network settings, or try another network": "Der Protokolldienst ist nicht erreichbar. Dein Netzwerk blockiert ihn vielleicht: Stelle in den Netzwerkeinstellungen des Fernsehers „Privates DNS“ auf dns.google oder versuche ein anderes Netzwerk",
+  "The log service didn’t take the logs. Try again in a moment, or on another network": "Der Protokolldienst hat die Protokolle nicht angenommen. Versuche es gleich noch einmal oder in einem anderen Netzwerk",
+  "Couldn’t reach the log service. Your network may block it: set the DNS server to 8.8.8.8 in the network settings, or try another network": "Der Protokolldienst ist nicht erreichbar. Dein Netzwerk blockiert ihn vielleicht: Stelle in den Netzwerkeinstellungen den DNS-Server auf 8.8.8.8 oder versuche ein anderes Netzwerk"
 }

@@ -1,4 +1,7 @@
 {
   "Log code": "Код логов",
-  "Close": "Закрыть"
+  "Close": "Закрыть",
+  "Couldn’t reach the log service. Your network may block it: set Private DNS to dns.google in the TV’s network settings, or try another network": "Не удаётся связаться со службой журналов. Возможно, её блокирует ваша сеть: укажите dns.google в «Частный DNS-сервер» в настройках сети телевизора или попробуйте другую сеть",
+  "The log service didn’t take the logs. Try again in a moment, or on another network": "Служба журналов не приняла журналы. Повторите попытку чуть позже или в другой сети",
+  "Couldn’t reach the log service. Your network may block it: set the DNS server to 8.8.8.8 in the network settings, or try another network": "Не удаётся связаться со службой журналов. Возможно, её блокирует ваша сеть: укажите DNS-сервер 8.8.8.8 в настройках сети или попробуйте другую сеть"
 }

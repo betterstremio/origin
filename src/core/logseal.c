@@ -545,8 +545,23 @@ char *logseal_seal(const char *code, const unsigned char devPub[65], const char 
   unsigned char *gz = gzip_of(text, len, &gl);
   if (!gz)
     return NULL;
-  if (gl > 40000) { /* the page holds ~64 KB: keep the newest part */
-    size_t keep = (size_t)((double)len * 40000 / gl), from = len - keep;
+  /* the page holds ~64 KB: keep the newest part. Text compresses unevenly (the newest lines may hardly compress), so
+     the cut is estimated again until it fits */
+  size_t from = 0;
+  for (int k = 0; gl > 40000 && k < 12; k++) {
+    size_t have = len - from, keep = (size_t)((double)have * 40000 / gl * (k ? 0.9 : 1.0));
+    if (keep >= have)
+      keep = have - have / 10;
+    from = len - keep;
+    while (from < len && ((unsigned char)text[from] & 0xc0) == 0x80)
+      from++;
+    free(gz);
+    gz = gzip_of(text + from, len - from, &gl);
+    if (!gz)
+      return NULL;
+  }
+  if (gl > 40000) { /* (still over: the newest 39 000 bytes, which gzip cannot grow past 40 000) */
+    from = len > 39000 ? len - 39000 : 0;
     while (from < len && ((unsigned char)text[from] & 0xc0) == 0x80)
       from++;
     free(gz);

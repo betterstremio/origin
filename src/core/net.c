@@ -325,14 +325,17 @@ static int hst_slot(const char *h) { /* under mu */
    connect timeout; after 2 failed connections (or one to a known block range) the host is looked up once over
    DNS-over-HTTPS (Cloudflare, then Google, reached by their own fixed addresses, certificates checked by name), and
    that answer is given to curl (CURLOPT_RESOLVE) until its TTL. Still failing: the host is skipped for 5 minutes, so
-   its requests fail at once instead of holding the quick lane's slots. In memory only. ---- */
-static const char *const FIX_HOSTS[] = { "api.themoviedb.org", "image.tmdb.org" };
+   its requests fail at once instead of holding the quick lane's slots. In memory only.
+   The hosts after the TMDB ones (Share logs' relay) are tried once, so their first failed connection already starts
+   the lookup; net_host_blocked() speaks of TMDB's alone. ---- */
+static const char *const FIX_HOSTS[] = { "api.themoviedb.org", "image.tmdb.org", "api.telegra.ph" };
+#define NTMDB 2 /* FIX_HOSTS[0..NTMDB) are TMDB's */
 #define NFIX ((int)(sizeof FIX_HOSTS / sizeof FIX_HOSTS[0]))
 static pthread_mutex_t fxMu = PTHREAD_MUTEX_INITIALIZER;
 static struct {
   char ip[48];
   unsigned long long until, downUntil, triedAt;
-  int fails, busy, fixed;
+  int fails, busy, fixed, gen; /* gen: DoH answers had so far */
 } fx[NFIX]; /* under fxMu */
 static int fix_idx(const char *host) {
   for (int i = 0; i < NFIX; i++)
@@ -353,8 +356,10 @@ static int block_hint(const char *ip) {
   return ip && !strncmp(ip, "49.44.", 6); /* Jio */
 }
 /* before a request: a 3 s connect timeout for these hosts, and the DoH answer while it is valid. *res: free after */
-static void fix_apply(CURL *c, const char *url, struct curl_slist **res) {
+static void fix_apply(CURL *c, const char *url, struct curl_slist **res, int *gen) {
   int i = fix_idx_url(url);
+  if (gen)
+    *gen = -1; /* (gen: the DoH answers had when this request was made) */
   if (i < 0)
     return;
   f_easy_setopt(c, CURLOPT_CONNECTTIMEOUT_MS, 3000L);
@@ -363,6 +368,8 @@ static void fix_apply(CURL *c, const char *url, struct curl_slist **res) {
   pthread_mutex_lock(&fxMu);
   if (fx[i].ip[0] && ms_now() < fx[i].until)
     snprintf(pair, sizeof pair, "%s:443:%s", FIX_HOSTS[i], fx[i].ip);
+  if (gen)
+    *gen = fx[i].gen;
   pthread_mutex_unlock(&fxMu);
   if (pair[0] && (*res = f_slist_append(NULL, pair)))
     f_easy_setopt(c, CURLOPT_RESOLVE, *res);
@@ -453,6 +460,7 @@ static void *doh_main(void *arg) {
     fx[i].fails = 0;
     fx[i].downUntil = 0;
     fx[i].fixed = 1;
+    fx[i].gen++;
   }
   pthread_mutex_unlock(&fxMu);
   if (ok)
@@ -484,7 +492,8 @@ static void fix_result(const char *host, CURLcode rc, long code, const char *ip)
   } else if (conn) {
     fx[i].fails++;
     int hint = block_hint(ip);
-    if ((fx[i].fails >= 2 || hint) && !fx[i].busy && (!fx[i].triedAt || now - fx[i].triedAt > 60000)) {
+    if ((fx[i].fails >= (i < NTMDB ? 2 : 1) || hint) && !fx[i].busy &&
+        (!fx[i].triedAt || now - fx[i].triedAt > 60000)) {
       fx[i].busy = 1;
       fx[i].triedAt = now;
       start = 1;
@@ -509,15 +518,16 @@ static void fix_result(const char *host, CURLcode rc, long code, const char *ip)
     fprintf(stderr, "[net] %s does not answer on this network: its requests are skipped for 5 minutes\n", h);
 }
 /* a request to one of FIX_HOSTS got no answer: 1 when it is worth one more try, because a DNS-over-HTTPS address is
-   now known (a lookup under way is waited for, 2 s at most). The requests that set off the lookup were already on
-   their way to the blocked address: without this the first ones of a run all failed (For You gave up at 6) */
-static int fix_retry(const char *url) {
+   now known (a lookup under way is waited for, waitMs at most). The requests that set off the lookup were already on
+   their way to the blocked address: without this the first ones of a run all failed (For You gave up at 6). gen0 >= 0:
+   only an answer newer than that one counts (the request already went to the one it had) */
+static int fix_retry_ms(const char *url, int waitMs, int gen0) {
   int i = fix_idx_url(url);
   if (i < 0)
     return 0;
-  for (int k = 0; k < 20; k++) {
+  for (int k = 0; k < waitMs / 100; k++) {
     pthread_mutex_lock(&fxMu);
-    int busy = fx[i].busy, ok = fx[i].ip[0] && ms_now() < fx[i].until;
+    int busy = fx[i].busy, ok = fx[i].ip[0] && ms_now() < fx[i].until && (gen0 < 0 || fx[i].gen != gen0);
     pthread_mutex_unlock(&fxMu);
     if (ok)
       return 1;
@@ -528,12 +538,18 @@ static int fix_retry(const char *url) {
   }
   return 0;
 }
+static int fix_retry(const char *url) {
+  return fix_retry_ms(url, 2000, -1);
+}
+
 int net_host_blocked(void) {
   int r = 0;
   pthread_mutex_lock(&fxMu);
   unsigned long long now = ms_now();
-  for (int i = 0; i < NFIX; i++)
-    r |= now < fx[i].downUntil ? 2 : fx[i].fixed ? 1 : 0;
+  for (int i = 0; i < NTMDB; i++) { /* (the worst of TMDB's hosts: skipped beats fixed) */
+    int v = now < fx[i].downUntil ? 2 : fx[i].fixed ? 1 : 0;
+    r = v > r ? v : r;
+  }
   pthread_mutex_unlock(&fxMu);
   return r;
 }
@@ -648,7 +664,7 @@ static int prepare(CURL *c, Req *r, struct curl_slist **hs) {
     f_slist_free_all(r->res);
     r->res = NULL;
   }
-  fix_apply(c, r->url, &r->res);
+  fix_apply(c, r->url, &r->res, NULL);
   if (r->size) {
     f_easy_setopt(c, CURLOPT_TIMEOUT_MS, 10000L);
     f_easy_setopt(c, CURLOPT_HEADERFUNCTION, on_header);
@@ -1149,6 +1165,7 @@ static void ssl_locks(void) {
   fprintf(stderr, "[net] tls: OpenSSL 1.0 given %d locks for the request threads\n", n);
 }
 #endif
+static int curlReady; /* net_init got libcurl loaded and set up */
 int net_init(const char *ca) {
   (void)ua(); /* made once here, before any worker thread reads it */
   if (!resolve())
@@ -1158,6 +1175,7 @@ int net_init(const char *ca) {
 #endif
   if (f_global_init(CURL_GLOBAL_ALL) != CURLE_OK)
     return 0;
+  __atomic_store_n(&curlReady, 1, __ATOMIC_RELEASE);
   if (ca)
     snprintf(caPath, sizeof caPath, "%s", ca);
   keep_limits();
@@ -1520,14 +1538,31 @@ static CURL *kept_handle(int *kept) {
   return thH;
 }
 #endif
-static unsigned char *fetch_sync_once(const char *url, const char *hdr, size_t *len, int *status, int timeoutMs);
+static unsigned char *fetch_sync_once(const char *url, const char *hdr, const void *post, size_t postLen, size_t *len,
+                                      int *status, int timeoutMs, int *early, int *gen);
 unsigned char *net_fetch_sync_hdr(const char *url, const char *hdr, size_t *len, int *status, int timeoutMs) {
-  unsigned char *b = fetch_sync_once(url, hdr, len, status, timeoutMs);
+  unsigned char *b = fetch_sync_once(url, hdr, NULL, 0, len, status, timeoutMs, NULL, NULL);
   if (!b && *status == 0 && fix_retry(url))
-    b = fetch_sync_once(url, hdr, len, status, timeoutMs); /* (once more, by the DoH address: see fix_retry) */
+    b = fetch_sync_once(url, hdr, NULL, 0, len, status, timeoutMs, NULL, NULL); /* (once more, by the DoH address: see fix_retry) */
   return b;
 }
-static unsigned char *fetch_sync_once(const char *url, const char *hdr, size_t *len, int *status, int timeoutMs) {
+unsigned char *net_post_sync(const char *url, const char *hdr, const void *body, size_t blen, size_t *len, int *status,
+                             int timeoutMs, int *unsent, int *dnsGen) {
+  *unsent = 1;
+  *dnsGen = -1;
+  if (!__atomic_load_n(&curlReady, __ATOMIC_ACQUIRE)) { /* (libcurl not loaded or not set up: no answer) */
+    *status = 0;
+    *len = 0;
+    return NULL;
+  }
+  return fetch_sync_once(url, hdr, body ? body : "", blen, len, status, timeoutMs, unsent, dnsGen);
+}
+int net_dns_retry(const char *url, int waitMs, int gen) {
+  return fix_retry_ms(url, waitMs, gen);
+}
+/* early (when given): 1 when the request failed before anything was sent (no connection, or none made safe) */
+static unsigned char *fetch_sync_once(const char *url, const char *hdr, const void *post, size_t postLen, size_t *len,
+                                      int *status, int timeoutMs, int *early, int *gen) {
   Req r;
   memset(&r, 0, sizeof r);
   r.url = (char *)url;
@@ -1563,17 +1598,30 @@ static unsigned char *fetch_sync_once(const char *url, const char *hdr, size_t *
   f_easy_setopt(c, CURLOPT_TIMEOUT_MS, (long)timeoutMs);
   f_easy_setopt(c, CURLOPT_USERAGENT, ua());
   f_easy_setopt(c, CURLOPT_ACCEPT_ENCODING, "");
+  if (post) {
+    f_easy_setopt(c, CURLOPT_POSTFIELDS, post);
+    f_easy_setopt(c, CURLOPT_POSTFIELDSIZE, (long)postLen);
+    f_easy_setopt(c, CURLOPT_FOLLOWLOCATION, 0L); /* (a POST is sent once: a redirect is its answer) */
+  }
   if (caPath[0])
     f_easy_setopt(c, CURLOPT_CAINFO, caPath);
   char eb[CURL_ERROR_SIZE];
   eb[0] = 0;
   f_easy_setopt(c, CURLOPT_ERRORBUFFER, eb); /* curl's own words for a failure, for the log */
   struct curl_slist *res = NULL;
-  fix_apply(c, url, &res);
+  fix_apply(c, url, &res, gen);
   CURLcode rc = f_easy_perform(c);
   long code = 0;
   f_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &code);
   f_easy_setopt(c, CURLOPT_ERRORBUFFER, (char *)NULL);
+  if (early) { /* (only failures known to come before the request: no address, no connection, no TLS) */
+    double con = 0, tls = 0;
+    f_easy_getinfo(c, CURLINFO_CONNECT_TIME, &con);
+    f_easy_getinfo(c, CURLINFO_APPCONNECT_TIME, &tls);
+    *early = rc == CURLE_COULDNT_RESOLVE_HOST || rc == CURLE_COULDNT_CONNECT || rc == CURLE_SSL_CONNECT_ERROR ||
+             rc == CURLE_PEER_FAILED_VERIFICATION ||
+             (rc == CURLE_OPERATION_TIMEDOUT && (con <= 0 || (!strncmp(url, "https:", 6) && tls <= 0)));
+  }
   if (kept)
     net_stats(c, rc, -1);
   else {
@@ -1589,17 +1637,20 @@ static unsigned char *fetch_sync_once(const char *url, const char *hdr, size_t *
     f_slist_free_all(hs);
   if (res)
     f_slist_free_all(res);
-  *status = rc == CURLE_OK ? (int)code : 0;
+  *status = rc == CURLE_OK || (post && code > 0) ? (int)code : 0; /* (a POST: any status that came, cut short or not) */
   *len = r.len;
-  if (*status != 200 && *status != 206) {
+  if (post ? *status < 200 || *status > 299 || rc != CURLE_OK : *status != 200 && *status != 206) {
     {
       static unsigned nf;
       if (nf++ < 200 || nf % 50 == 0)
-        fprintf(stderr, "[net] fetch failed: curl %d, http %ld, %zu bytes%s%s\n", (int)rc, code, r.len,
-                eb[0] ? ": " : "", eb);
+        fprintf(stderr, "[net] %s failed: curl %d, http %ld, %zu bytes%s%s\n", post ? "post" : "fetch", (int)rc, code,
+                r.len, eb[0] ? ": " : "", eb);
     }
-    free(r.body);
-    return NULL;
+    if (!post || !*status || rc != CURLE_OK) { /* (a POST keeps a whole answer's body: a 201's, an error's reason) */
+      free(r.body);
+      *len = 0;
+      return NULL;
+    }
   }
   return r.body;
 }

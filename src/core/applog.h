@@ -21,4 +21,6 @@ char *applog_text(int tail);
 int applog_share_start(void);
 /* 0 = still working, 1 = done (out: the 4-character code), -1 = failed (out: "net", "relay", "seal") */
 int applog_share_state(char *out, size_t cap);
+/* after a share that is done: where it was left when not on telegra.ph (e.g. "paste.rs/AbC1"), else "" */
+void applog_share_where(char *out, size_t cap);
 #endif

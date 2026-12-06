@@ -1,4 +1,7 @@
 {
   "Log code": "رمز السجل",
-  "Close": "إغلاق"
+  "Close": "إغلاق",
+  "Couldn’t reach the log service. Your network may block it: set Private DNS to dns.google in the TV’s network settings, or try another network": "تعذّر الوصول إلى خدمة السجلات. ربما تحجبها شبكتك: اضبط «DNS الخاص» على dns.google في إعدادات الشبكة بالتلفزيون، أو جرّب شبكة أخرى",
+  "The log service didn’t take the logs. Try again in a moment, or on another network": "لم تقبل خدمة السجلات السجلات. حاول مرة أخرى بعد قليل أو على شبكة أخرى",
+  "Couldn’t reach the log service. Your network may block it: set the DNS server to 8.8.8.8 in the network settings, or try another network": "تعذّر الوصول إلى خدمة السجلات. ربما تحجبها شبكتك: اضبط خادم DNS على 8.8.8.8 في إعدادات الشبكة، أو جرّب شبكة أخرى"
 }

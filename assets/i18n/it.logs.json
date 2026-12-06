@@ -1,4 +1,7 @@
 {
   "Log code": "Codice log",
-  "Close": "Chiudi"
+  "Close": "Chiudi",
+  "Couldn’t reach the log service. Your network may block it: set Private DNS to dns.google in the TV’s network settings, or try another network": "Impossibile raggiungere il servizio dei log. La tua rete potrebbe bloccarlo: imposta «DNS privato» su dns.google nelle impostazioni di rete della TV o prova un'altra rete",
+  "The log service didn’t take the logs. Try again in a moment, or on another network": "Il servizio dei log non ha accettato i log. Riprova tra un momento o su un'altra rete",
+  "Couldn’t reach the log service. Your network may block it: set the DNS server to 8.8.8.8 in the network settings, or try another network": "Impossibile raggiungere il servizio dei log. La tua rete potrebbe bloccarlo: imposta il server DNS su 8.8.8.8 nelle impostazioni di rete o prova un'altra rete"
 }

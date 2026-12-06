@@ -84,6 +84,10 @@ var big = ''; for (i = 0; i < 30000; i++) big += crypto.randomBytes(6).toString(
 fs.writeFileSync(inF, big); run(['seal', code, dev.getPublicKey('base64'), inF, outF]); page = fs.readFileSync(outF, 'utf8');
 try { opened = open(code, page, dev.getPrivateKey('base64')); } catch (e) { opened = ''; }
 ok('a large bundle keeps its newest part', opened.length > 1000 && big.endsWith(opened) && page.length < 64000, page.length + ' chars, ' + opened.length + ' of ' + big.length + ' kept');
+var mixed = 'filler line\n'.repeat(200000); for (i = 0; i < 6000; i++) mixed += crypto.randomBytes(6).toString('hex') + ' line ' + i + '\n'; /* the old part compresses, the newest hardly: one estimate kept too much */
+fs.writeFileSync(inF, mixed); run(['seal', code, dev.getPublicKey('base64'), inF, outF]); page = fs.readFileSync(outF, 'utf8');
+try { opened = open(code, page, dev.getPrivateKey('base64')); } catch (e) { opened = ''; }
+ok('an unevenly compressing bundle still fits the page', opened.length > 1000 && mixed.endsWith(opened) && page.length < 64000, page.length + ' chars, ' + opened.length + ' of ' + mixed.length + ' kept');
 var refused = false; try { open('K7M3', fs.readFileSync(outF, 'utf8'), dev.getPrivateKey('base64')); } catch (e) { refused = true; }
 ok('another code does not open it', refused);
 fs.rmSync(tmp, { recursive: true, force: true });

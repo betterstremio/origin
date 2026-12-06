@@ -686,26 +686,33 @@ char *applog_text(int tail) {
 /* ---- Share logs: the bundle without secrets, sealed to the developer's public key below (only the matching
    private key, which never leaves the developer's computer, opens it) and left on telegra.ph (a free public pages
    service, no account) as a page named after a 4-character code and the day. The code finds the page and works for
-   a week; opened again within 10 minutes, the same code. ---- */
+   a week; opened again within 10 minutes, the same code. Where telegra.ph does not answer (some networks block it:
+   #43), its address is first looked up over DNS-over-HTTPS (net.c, "ISP blocks"); still nothing, the same sealed
+   text goes to paste.rs (no account either), whose address the card shows with the code. All of it on one worker,
+   within SHARE_SECS. ---- */
 static const char *LS_PUB = "BBLuqjwSeO5hnM6w9cOJ5fu1LaoLYGZwGQmg8Y4NMgjzowM43piFkpUO/vwD+aIE/RAGWDaIbeXNIwgVS3Wig34=";
+#define SHARE_SECS 50.0
 static struct {
   int running, state;
   double at;
-  char out[64], code[5], *page;
+  char out[64], code[5], where[48];
 } SH; /* state: 0 working, 1 ok, -1 failed; touched under mu */
-static void share_set(int st, const char *out) {
+static void share_set(int st, const char *out, const char *where) {
   pthread_mutex_lock(&mu);
   SH.state = st;
   snprintf(SH.out, sizeof SH.out, "%s", out);
+  snprintf(SH.where, sizeof SH.where, "%s", where ? where : "");
   SH.running = 0;
-  free(SH.page);
-  SH.page = NULL;
   pthread_mutex_unlock(&mu);
 }
 static const char *api_base(void) {
   const char *r = getenv("SB_LOGS_RELAY");
   return r ? r : "https://api.telegra.ph";
 } /* development: a local stand-in */
+static const char *paste_base(void) {
+  const char *r = getenv("SB_LOGS_RELAY2");
+  return r ? r : "https://paste.rs";
+} /* (the same for the second one) */
 /* application/x-www-form-urlencoded, as querystring.stringify */
 static void form_add(Buf *b, const char *k, const char *v) {
   if (b->n)
@@ -722,77 +729,135 @@ static void form_add(Buf *b, const char *k, const char *v) {
     b_add(b, e);
   }
 }
-static cJSON *api_result(int status, const unsigned char *body) { /* j.ok ? j.result : null */
-  cJSON *j = status == 200 ? cJSON_Parse((const char *)body) : NULL;
+static double now_s(void) {
+  return SDL_GetTicks() / 1000.0;
+}
+/* one POST within what is left of the share's time (15 s at most); *status 0: no answer. The body, malloc'd. Tried
+   again only when nothing was sent and the host's address is now known over DNS-over-HTTPS (net.c, "ISP blocks"), so
+   a page is never left twice */
+static char *share_post(const char *url, const char *ctype, const char *body, double until, int *status, size_t *blen) {
+  char h[96], *b = NULL;
+  snprintf(h, sizeof h, "Content-Type: %s", ctype);
+  *status = 0;
+  for (int attempt = 0; attempt < 2; attempt++) {
+    double left = until - now_s();
+    if (left < 2)
+      break;
+    size_t len = 0;
+    int unsent = 1, gen = -1;
+    free(b);
+    b = (char *)net_post_sync(url, h, body, strlen(body), &len, status, (int)((left < 15 ? left : 15) * 1000), &unsent,
+                              &gen);
+    *blen = b ? len : 0;
+    left = until - now_s(); /* (the lookup: Cloudflare then Google, 8 s each at most, within this part's time) */
+    if (*status || !unsent || attempt || left < 4 || !net_dns_retry(url, (int)((left - 2) * 1000), gen))
+      break;
+    fprintf(stderr, "[logs] trying again by the address DNS-over-HTTPS gave\n");
+  }
+  return b;
+}
+/* telegra.ph's answer: j.ok ? j.result : null */
+static cJSON *api_result(int status, const char *body) {
+  cJSON *j = status == 200 && body ? cJSON_Parse(body) : NULL;
   cJSON *r = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(j, "ok"))
                  ? cJSON_DetachItemFromObjectCaseSensitive(j, "result")
                  : NULL;
   cJSON_Delete(j);
   return r;
 }
-static void api_post(const char *method, const char *form, NetCb cb) {
-  char url[256];
-  snprintf(url, sizeof url, "%s/%s", api_base(), method);
-  net_send("POST", url, "Content-Type: application/x-www-form-urlencoded", form, strlen(form), 30000, cb, NULL);
-}
-static void on_page(int status, const unsigned char *body, size_t len, void *ud) {
-  (void)len;
-  (void)ud;
-  cJSON *r = api_result(status, body);
-  const cJSON *p = cJSON_GetObjectItemCaseSensitive(r, "path");
-  if (cJSON_IsString(p) && *p->valuestring) {
-    fprintf(stderr, "[logs] shared\n");
-    share_set(1, SH.code);
-  } else {
-    fprintf(stderr, "[logs] share failed: %s (%d)\n", r ? "relay" : "net", status);
-    share_set(-1, r ? "relay" : "net");
-  }
-  cJSON_Delete(r);
-}
-static void on_account(int status, const unsigned char *body, size_t len,
-                       void *ud) { /* a throwaway author for this one page */
-  (void)len;
-  (void)ud;
-  cJSON *r = api_result(status, body);
+/* the page on telegra.ph: a throwaway author, then the page. 1 when it is there; *answered: any HTTP answer came */
+static int to_telegraph(const char *page, double until, int *answered) {
+  char url[256], *b;
+  size_t bl;
+  int st, ok = 0;
+  Buf f = { 0 };
+  form_add(&f, "short_name", "Origin");
+  snprintf(url, sizeof url, "%s/createAccount", api_base());
+  b = share_post(url, "application/x-www-form-urlencoded", f.p, until, &st, &bl);
+  free(f.p);
+  *answered |= st > 0;
+  cJSON *r = api_result(st, b);
+  free(b);
   const cJSON *t = cJSON_GetObjectItemCaseSensitive(r, "access_token");
   if (!cJSON_IsString(t) || !*t->valuestring) {
+    fprintf(stderr, "[logs] telegra.ph: no account (http %d)\n", st);
     cJSON_Delete(r);
-    fprintf(stderr, "[logs] share failed: net (%d)\n", status);
-    share_set(-1, "net");
-    return;
+    return 0;
   }
   char title[16], *content;
   snprintf(title, sizeof title, "sbl %s", SH.code);
-  size_t cl = strlen(SH.page) + 64;
+  size_t cl = strlen(page) + 64;
   content = malloc(cl);
-  snprintf(content, cl, "[{\"tag\":\"p\",\"children\":[\"%s\"]}]", SH.page); /* base64 needs no JSON escaping */
-  Buf f = { 0 };
+  snprintf(content, cl, "[{\"tag\":\"p\",\"children\":[\"%s\"]}]", page); /* base64 needs no JSON escaping */
+  f = (Buf){ 0 };
   form_add(&f, "access_token", t->valuestring);
   form_add(&f, "title", title);
   form_add(&f, "content", content);
   free(content);
   cJSON_Delete(r);
-  api_post("createPage", f.p, on_page);
+  snprintf(url, sizeof url, "%s/createPage", api_base());
+  b = share_post(url, "application/x-www-form-urlencoded", f.p, until, &st, &bl);
   free(f.p);
+  *answered |= st > 0;
+  r = api_result(st, b);
+  free(b);
+  const cJSON *p = cJSON_GetObjectItemCaseSensitive(r, "path");
+  ok = cJSON_IsString(p) && *p->valuestring;
+  if (!ok)
+    fprintf(stderr, "[logs] telegra.ph: no page (http %d)\n", st);
+  cJSON_Delete(r);
+  return ok;
+}
+/* the same text on paste.rs: where (e.g. "paste.rs/AbC1") when it is there whole (201; 206 = cut short) */
+static int to_paste(const char *page, double until, int *answered, char *where, size_t cap) {
+  char url[256];
+  int st;
+  snprintf(url, sizeof url, "%s/", paste_base());
+  size_t bl;
+  char *b = share_post(url, "text/plain; charset=utf-8", page, until, &st, &bl);
+  *answered |= st > 0;
+  int ok = 0;
+  if (st == 201 && b && strlen(b) == bl) { /* the answer: the paste's address (text alone) */
+    char *e = b + strlen(b);
+    while (e > b && (e[-1] == '\n' || e[-1] == '\r' || e[-1] == ' '))
+      *--e = 0;
+    char *id = !strncmp(b, "https://paste.rs/", 17) ? b + 17 : NULL; /* (its own address, nothing else) */
+    size_t n = id ? strlen(id) : 0;
+    if (n >= 1 && n <= 24 && strspn(id, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789") == n) {
+      snprintf(where, cap, "paste.rs/%s", id);
+      ok = 1;
+    }
+  }
+  if (!ok)
+    fprintf(stderr, "[logs] paste.rs: not taken (http %d)\n", st);
+  free(b);
+  return ok;
 }
 static void *share_job(void *arg) {
   (void)arg;
+  double until = now_s() + SHARE_SECS;
   char *b = applog_bundle(), *t = logscrub_share(b);
   free(b);
   unsigned char pub[65];
   char *page = logseal_unb64(LS_PUB, pub, sizeof pub) == 65 ? logseal_seal(SH.code, pub, t, strlen(t)) : NULL;
   free(t);
   if (!page) {
-    share_set(-1, "seal");
+    share_set(-1, "seal", NULL);
     return NULL;
   }
-  pthread_mutex_lock(&mu);
-  SH.page = page;
-  pthread_mutex_unlock(&mu);
-  Buf f = { 0 };
-  form_add(&f, "short_name", "Origin");
-  api_post("createAccount", f.p, on_account);
-  free(f.p);
+  int answered = 0;
+  char where[48] = "";
+  if (to_telegraph(page, until - 15, &answered)) { /* (the last 15 s are paste.rs's) */
+    fprintf(stderr, "[logs] shared\n");
+    share_set(1, SH.code, NULL);
+  } else if (to_paste(page, until, &answered, where, sizeof where)) {
+    fprintf(stderr, "[logs] shared on paste.rs\n");
+    share_set(1, SH.code, where);
+  } else {
+    fprintf(stderr, "[logs] share failed: %s\n", answered ? "relay" : "net");
+    share_set(-1, answered ? "relay" : "net", NULL);
+  }
+  free(page);
   return NULL;
 }
 int applog_share_start(void) {
@@ -803,13 +868,14 @@ int applog_share_start(void) {
     return 1; /* the running share answers this one too; opened again soon after: the same code */
   char code[5];
   if (!logseal_code(code)) {
-    share_set(-1, "seal");
+    share_set(-1, "seal", NULL);
     return 1;
   }
   pthread_mutex_lock(&mu);
   SH.running = 1;
   SH.state = 0;
   SH.out[0] = 0;
+  SH.where[0] = 0;
   memcpy(SH.code, code, 5);
   SH.at = SDL_GetTicks() / 1000.0;
   pthread_mutex_unlock(&mu);
@@ -817,7 +883,7 @@ int applog_share_start(void) {
   fflush(stderr); /* the latest lines reach the kept file first */
   pthread_t th;
   if (pthread_create(&th, NULL, share_job, NULL)) {
-    share_set(-1, "seal");
+    share_set(-1, "seal", NULL);
     return 1;
   }
   pthread_detach(th);
@@ -830,4 +896,9 @@ int applog_share_state(char *out, size_t cap) {
     snprintf(out, cap, "%s", SH.out);
   pthread_mutex_unlock(&mu);
   return st;
+}
+void applog_share_where(char *out, size_t cap) {
+  pthread_mutex_lock(&mu);
+  snprintf(out, cap, "%s", SH.state == 1 ? SH.where : "");
+  pthread_mutex_unlock(&mu);
 }

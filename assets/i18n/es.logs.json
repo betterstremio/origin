@@ -1,4 +1,7 @@
 {
   "Log code": "Código de registro",
-  "Close": "Cerrar"
+  "Close": "Cerrar",
+  "Couldn’t reach the log service. Your network may block it: set Private DNS to dns.google in the TV’s network settings, or try another network": "No se puede acceder al servicio de registros. Puede que tu red lo bloquee: configura «DNS privado» como dns.google en los ajustes de red de la TV o prueba otra red",
+  "The log service didn’t take the logs. Try again in a moment, or on another network": "El servicio de registros no aceptó los registros. Inténtalo de nuevo en un momento o en otra red",
+  "Couldn’t reach the log service. Your network may block it: set the DNS server to 8.8.8.8 in the network settings, or try another network": "No se puede acceder al servicio de registros. Puede que tu red lo bloquee: configura el servidor DNS como 8.8.8.8 en los ajustes de red o prueba otra red"
 }

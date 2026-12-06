@@ -1,4 +1,7 @@
 {
   "Log code": "Code du journal",
-  "Close": "Fermer"
+  "Close": "Fermer",
+  "Couldn’t reach the log service. Your network may block it: set Private DNS to dns.google in the TV’s network settings, or try another network": "Impossible de joindre le service de journaux. Votre réseau le bloque peut-être : réglez « DNS privé » sur dns.google dans les paramètres réseau de la TV, ou essayez un autre réseau",
+  "The log service didn’t take the logs. Try again in a moment, or on another network": "Le service de journaux n’a pas accepté les journaux. Réessayez dans un instant, ou sur un autre réseau",
+  "Couldn’t reach the log service. Your network may block it: set the DNS server to 8.8.8.8 in the network settings, or try another network": "Impossible de joindre le service de journaux. Votre réseau le bloque peut-être : réglez le serveur DNS sur 8.8.8.8 dans les paramètres réseau, ou essayez un autre réseau"
 }

@@ -43,11 +43,22 @@ void net_pump(void); /* delivers finished requests; call once per frame */
 struct cJSON *net_json(const unsigned char *body);
 void net_json_free(struct cJSON *j); /* a parsed answer freed off the drawing thread */
 int net_pending(void);
-/* TMDB through an ISP block (net.c, "ISP blocks"): 0 nothing seen, 1 this network's DNS answer for a TMDB host did not
-   connect and a DNS-over-HTTPS answer is used, 2 a TMDB host does not answer at all for now (skipped for 5 minutes) */
+/* TMDB through an ISP block (net.c, "ISP blocks"; TMDB's hosts alone): 0 nothing seen, 1 this network's DNS answer for
+   a TMDB host did not connect and a DNS-over-HTTPS answer is used, 2 a TMDB host does not answer at all for now
+   (skipped for 5 minutes) */
 int net_host_blocked(void);
 /* synchronous fetch for worker threads of other modules (images); returns malloc'd body or NULL */
 unsigned char *net_fetch_sync(const char *url, size_t *len, int *status, int timeoutMs);
+/* a POST the same way (worker threads only: it blocks), tried once; hdr: one header line (Content-Type...) or NULL.
+   The body of a whole answer, any status; NULL when none came or it was cut short (*status: the HTTP status that came,
+   0 for none). *unsent: 1 when it failed before anything was sent, so trying again cannot post it twice. *dnsGen: for
+   net_dns_retry */
+unsigned char *net_post_sync(const char *url, const char *hdr, const void *body, size_t blen, size_t *len, int *status,
+                             int timeoutMs, int *unsent, int *dnsGen);
+/* after a request to one of net.c's ISP-block hosts got no answer: 1 when trying again is worth it, because a new
+   address for it (newer than the request had: net_post_sync's dnsGen) came over DNS-over-HTTPS (a lookup under way is
+   waited for, waitMs at most) */
+int net_dns_retry(const char *url, int waitMs, int gen);
 void net_keep_this_thread(void); /* this worker's net_fetch_sync calls reuse their connections */
 /* the same with one extra request header ("Authorization: Bearer ..."), NULL for none */
 unsigned char *net_fetch_sync_hdr(const char *url, const char *extraHeader, size_t *len, int *status, int timeoutMs);

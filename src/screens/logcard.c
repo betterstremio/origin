@@ -14,6 +14,7 @@
 #include "ui/qr.h"
 #include "ui/widgets.h"
 #include "core/update.h"
+#include "core/form.h"
 #include "platform/plat.h"
 #include <math.h>
 #include <stdio.h>
@@ -22,10 +23,34 @@
 static struct {
   int open, started, state;
   double at, doneAt, outAt;
-  char out[16], err[200], url[600];
+  char out[16], where[48], err[512], url[600];
 } C;
 static SGlass glass;
 #define SB_ISSUES "https://github.com/betterstremio/origin/issues/new" /* where this build's issues go */
+/* the platform, in the issue's text (the device's own name stays on the TV) */
+static const char *plat_label(void) {
+#if SB_WEBOS
+  return "webOS";
+#elif defined(__ANDROID__)
+  return form_touch() ? (form_tablet() ? "Android tablet" : "Android phone") : "Android TV";
+#elif defined(_WIN32)
+  return "Windows";
+#elif defined(__APPLE__)
+  return "Mac";
+#else
+  return strstr(plat_device_name(), "Tizen") ? "Tizen" : "TV";
+#endif
+}
+/* nothing came back: the way round a block where the TV's settings have one (Android's Private DNS takes a name) */
+#ifdef __ANDROID__
+#define DNS_HINT                                                                                                  \
+  "Couldn’t reach the log service. Your network may block it: set Private DNS to dns.google in the TV’s network " \
+  "settings, or try another network"
+#else
+#define DNS_HINT                                                                                             \
+  "Couldn’t reach the log service. Your network may block it: set the DNS server to 8.8.8.8 in the network " \
+  "settings, or try another network"
+#endif
 #define CW 1040.0f
 #define CH 470.0f
 static void close_card(void) {
@@ -61,18 +86,33 @@ static void tick(float dt) {
     if (st == 1 && strlen(o) == 4) {
       C.state = 1;
       snprintf(C.out, sizeof C.out, "%s", o);
+      applog_share_where(C.where, sizeof C.where); /* (left elsewhere than telegra.ph: its address goes along) */
       C.doneAt = app_now();
-      /* the issue, prefilled: its title, the log code and the build in the text */
+      /* the issue, prefilled: its title, the log code (and where it was left) and the build in the text. The parts
+         are letters, digits, dots, dashes, slashes, spaces and brackets: only the spaces need encoding */
+      char ver[40], plat[24] = "", where[64] = "";
+      snprintf(ver, sizeof ver, "%s", update_current());
+      for (char *q = ver; *q; q++)
+        if (!strchr(".-", *q) && !(*q >= '0' && *q <= '9') && !(*q >= 'a' && *q <= 'z') && !(*q >= 'A' && *q <= 'Z'))
+          *q = '-';
+      size_t pn = 0;
+      for (const char *q = plat_label(); *q && pn + 4 < sizeof plat; q++)
+        pn += (size_t)snprintf(plat + pn, sizeof plat - pn, *q == ' ' ? "%%20" : "%c", *q);
+      if (C.where[0])
+        snprintf(where, sizeof where, "%%20(%s)", C.where);
       snprintf(C.url, sizeof C.url,
-               "%s?title=%s&body=Log%%20code%%3A%%20%s%%0AVersion%%3A%%20%s%%20(%s)%%0A%%0AWhat%%20happened%%3A%%20",
-               SB_ISSUES, "Issue%20from%20the%20TV", o, update_current(), "webOS");
-    } else if (st == -1 || (st == 0 && app_now() - C.at > 40.6)) {
+               "%s?title=%s&body=Log%%20code%%3A%%20%s%s%%0AVersion%%3A%%20%s%%20(%s)%%0A%%0AWhat%%20happened%%3A%%20",
+               SB_ISSUES, "Issue%20from%20the%20TV", o, where, ver, plat);
+    } else if (st == -1 || (st == 0 && app_now() - C.at > 90)) { /* (the share ends itself within ~50 s) */
       C.state = -1;
       C.doneAt = app_now();
+      /* "net" (no answer at all): the TV may well be online and its network block the log services (#43); "relay":
+         a service answered but took nothing; "seal": nothing left the TV */
       snprintf(C.err, sizeof C.err, "%s",
-               T(st == -1 && (!strcmp(o, "net") || !strcmp(o, "timeout"))
-                     ? "No internet connection"
-                     : "Couldn’t share the logs. Try again in a moment"));
+               T(st == -1 && !strcmp(o, "relay")
+                     ? "The log service didn’t take the logs. Try again in a moment, or on another network"
+                 : st == -1 && !strcmp(o, "seal") ? "Couldn’t share the logs. Try again in a moment"
+                                                  : DNS_HINT));
     }
   }
 }
@@ -130,12 +170,16 @@ static void draw(void) {
     gfx_opacity_push(k);
     text_draw(C.out, rtl ? tx - w : tx, ty + text_line_height(22) + 4 + 8 * (1 - k), 88, 700, WHITE_A(255), 18, 0,
               ALIGN_LEFT);
+    if (C.where[0]) /* (the code alone does not find a log left on paste.rs) */
+      text_draw(C.where, rtl ? tx - text_width(C.where, 24, 500, 0) : tx,
+                ty + text_line_height(22) + 4 + 8 * (1 - k) + text_line_height(88) + 6, 24, 500, WHITE_A(170), 0, 0,
+                ALIGN_LEFT);
     gfx_opacity_pop();
     gfx_opacity_push(k);
     qr_draw(C.url, qx, qy + 10 * (1 - k), QS, 28, 26);
     gfx_opacity_pop();
-  } else if (C.state == -1) {
-    text_draw_wrapped(C.err, tx, ty, tw, 3, 26, 500, WHITE_A(220), 0, al, plh);
+  } else if (C.state == -1) { /* (no code to show: the reason takes the card's width) */
+    text_draw_wrapped(C.err, tx, ty, CW - 2 * P, 4, 26, 500, WHITE_A(220), 0, al, plh);
   } else { /* the running line: a light that crosses a thin track; the code's place waits, quiet */
     float sx = tx - (rtl ? 220 : 0), sy = ty + 40;
     gfx_rrect(sx, sy, 220, 3, 1.5f, WHITE_A(31));
@@ -159,6 +203,7 @@ static void draw(void) {
 Screen logCard = { NULL, NULL, key, tick, draw, NULL, NULL, NULL };
 void logcard_show(void) {
   C.out[0] = 0;
+  C.where[0] = 0;
   C.err[0] = 0;
   C.url[0] = 0;
   C.state = 0;
