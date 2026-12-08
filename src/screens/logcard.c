@@ -23,7 +23,7 @@
 static struct {
   int open, started, state;
   double at, doneAt, outAt;
-  char out[16], where[48], err[512], url[600];
+  char out[16], where[48], err[512], why[200], url[600];
 } C;
 static SGlass glass;
 #define SB_ISSUES "https://github.com/betterstremio/origin/issues/new" /* where this build's issues go */
@@ -103,9 +103,10 @@ static void tick(float dt) {
       snprintf(C.url, sizeof C.url,
                "%s?title=%s&body=Log%%20code%%3A%%20%s%s%%0AVersion%%3A%%20%s%%20(%s)%%0A%%0AWhat%%20happened%%3A%%20",
                SB_ISSUES, "Issue%20from%20the%20TV", o, where, ver, plat);
-    } else if (st == -1 || (st == 0 && app_now() - C.at > 90)) { /* (the share ends itself within ~50 s) */
+    } else if (st == -1 || (st == 0 && app_now() - C.at > 90)) { /* (the share ends itself within ~80 s) */
       C.state = -1;
       C.doneAt = app_now();
+      applog_share_why(C.why, sizeof C.why); /* what each service came to, under the reason (#43) */
       /* "net" (no answer at all): the TV may well be online and its network block the log services (#43); "relay":
          a service answered but took nothing; "seal": nothing left the TV */
       snprintf(C.err, sizeof C.err, "%s",
@@ -159,11 +160,13 @@ static void draw(void) {
   float ty = y + P;
   text_draw(T("Share logs"), tx, ty, 40, 700, WHITE_A(255), -0.5f, tw, al);
   ty += text_line_height(40) + 14;
-  const char *p = T("Scan the code and describe the issue.");
   float plh = 26 * 1.4f;
-  int pn = text_wrap_count(p, tw, 4, 26, 400, 0);
-  text_draw_wrapped(p, tx, ty, tw, 4, 26, 400, WHITE_A(210), 0, al, plh);
-  ty += pn * plh + 26;
+  if (C.state != -1) { /* (failed: no code to scan) */
+    const char *p = T("Scan the code and describe the issue.");
+    int pn = text_wrap_count(p, tw, 4, 26, 400, 0);
+    text_draw_wrapped(p, tx, ty, tw, 4, 26, 400, WHITE_A(210), 0, al, plh);
+    ty += pn * plh + 26;
+  }
   if (C.state == 1) { /* the code rises in; its letters stand apart, always left to right */
     float t = (float)(app_now() - C.doneAt), k = ease_q(t / 0.3f), w = text_width(C.out, 88, 700, 18);
     text_draw(T("Log code"), tx, ty, 22, 600, WHITE_A(150), 0.6f, tw, al);
@@ -180,6 +183,10 @@ static void draw(void) {
     gfx_opacity_pop();
   } else if (C.state == -1) { /* (no code to show: the reason takes the card's width) */
     text_draw_wrapped(C.err, tx, ty, CW - 2 * P, 4, 26, 500, WHITE_A(220), 0, al, plh);
+    if (C.why[0]) { /* what each service answered, as it came (not translated): a photo of the card tells why */
+      ty += text_wrap_count(C.err, CW - 2 * P, 4, 26, 500, 0) * plh + 18;
+      text_draw_wrapped(C.why, tx, ty, CW - 2 * P, 3, 22, 500, WHITE_A(150), 0, al, 22 * 1.4f);
+    }
   } else { /* the running line: a light that crosses a thin track; the code's place waits, quiet */
     float sx = tx - (rtl ? 220 : 0), sy = ty + 40;
     gfx_rrect(sx, sy, 220, 3, 1.5f, WHITE_A(31));
@@ -205,6 +212,7 @@ void logcard_show(void) {
   C.out[0] = 0;
   C.where[0] = 0;
   C.err[0] = 0;
+  C.why[0] = 0;
   C.url[0] = 0;
   C.state = 0;
   C.started = 0;

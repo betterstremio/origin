@@ -49,16 +49,34 @@ int net_pending(void);
 int net_host_blocked(void);
 /* synchronous fetch for worker threads of other modules (images); returns malloc'd body or NULL */
 unsigned char *net_fetch_sync(const char *url, size_t *len, int *status, int timeoutMs);
+/* a POST's own: the name cache it uses (in) and what it came to besides its body (out) */
+typedef struct {
+  void *cache; /* net_post_cache_new()'s, or NULL */
+  int retryAfter; /* the answer's Retry-After in seconds (0: none, or a libcurl too old to say) */
+  int complete; /* 1 when the transfer ended whole (an empty answer included), 0 when it was cut off or none came */
+  int nameFailed; /* 1 when it failed at the name lookup (not found, or timed out: libcurl may then have waited for the
+                     lookup past the timeout) */
+} NetPost;
 /* a POST the same way (worker threads only: it blocks), tried once; hdr: one header line (Content-Type...) or NULL.
-   The body of a whole answer, any status; NULL when none came or it was cut short (*status: the HTTP status that came,
-   0 for none). *unsent: 1 when it failed before anything was sent, so trying again cannot post it twice. *dnsGen: for
-   net_dns_retry */
+   The body of a whole answer, any status; NULL when none came or it was cut short (*status: the final HTTP status that
+   came, 0 for none). *unsent: 1 when it failed before anything was sent, so trying again cannot post it twice.
+   *dnsGen: for net_dns_retry */
 unsigned char *net_post_sync(const char *url, const char *hdr, const void *body, size_t blen, size_t *len, int *status,
-                             int timeoutMs, int *unsent, int *dnsGen);
+                             int timeoutMs, int *unsent, int *dnsGen, NetPost *np);
+/* a name cache of its own for a run of POSTs on one thread (Share logs): a name looked up once is reused until
+   net_post_cache_free, and a DNS-over-HTTPS address pinned in it leaves with it. NULL when libcurl cannot */
+void *net_post_cache_new(void);
+void net_post_cache_free(void *cache);
+/* 1 when libcurl's name lookups end with a request's timeout; 0: a lookup may outlast it (a system libcurl) */
+int net_dns_async(void);
 /* after a request to one of net.c's ISP-block hosts got no answer: 1 when trying again is worth it, because a new
    address for it (newer than the request had: net_post_sync's dnsGen) came over DNS-over-HTTPS (a lookup under way is
    waited for, waitMs at most) */
 int net_dns_retry(const char *url, int waitMs, int gen);
+/* 1 while one of those hosts is skipped after it kept failing (its requests fail at once for 5 minutes) */
+int net_host_skipped(const char *url);
+/* a request asked for by hand (Share logs): that host is tried again now, not after the 5 minutes */
+void net_host_retry_now(const char *url);
 void net_keep_this_thread(void); /* this worker's net_fetch_sync calls reuse their connections */
 /* the same with one extra request header ("Authorization: Bearer ..."), NULL for none */
 unsigned char *net_fetch_sync_hdr(const char *url, const char *extraHeader, size_t *len, int *status, int timeoutMs);

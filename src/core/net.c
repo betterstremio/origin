@@ -36,6 +36,7 @@ static CURLcode (*f_global_init)(long);
 static void (*f_easy_reset)(CURL *); /* (optional: without it every request opens its own connection, as before) */
 static CURLSH *(*f_share_init)(void);
 static CURLSHcode (*f_share_setopt)(CURLSH *, CURLSHoption, ...); /* (optional too) */
+static CURLSHcode (*f_share_cleanup)(CURLSH *); /* (optional: net_post_cache) */
 static curl_version_info_data *(*f_version_info)(CURLversion); /* optional: without it use blocking workers */
 static CURLM *(*f_multi_init)(void);
 static CURLMcode (*f_multi_cleanup)(CURLM *);
@@ -72,6 +73,7 @@ static int resolve(void) {
   f_easy_reset = curl_easy_reset;
   f_share_init = curl_share_init;
   f_share_setopt = curl_share_setopt;
+  f_share_cleanup = curl_share_cleanup;
   f_version_info = curl_version_info;
   f_multi_init = curl_multi_init;
   f_multi_cleanup = curl_multi_cleanup;
@@ -111,6 +113,7 @@ static int resolve(void) {
   *(void **)(&f_easy_reset) = dlsym(h, "curl_easy_reset");
   *(void **)(&f_share_init) = dlsym(h, "curl_share_init");
   *(void **)(&f_share_setopt) = dlsym(h, "curl_share_setopt");
+  *(void **)(&f_share_cleanup) = dlsym(h, "curl_share_cleanup");
   *(void **)(&f_version_info) = dlsym(h, "curl_version_info");
 #define M(name) *(void **)(&f_multi_##name) = dlsym(h, "curl_multi_" #name)
   M(init);
@@ -1167,6 +1170,7 @@ static void ssl_locks(void) {
 }
 #endif
 static int curlReady; /* net_init got libcurl loaded and set up */
+static int dnsAsync; /* its name lookups end with the request's timeout (CURL_VERSION_ASYNCHDNS) */
 int net_init(const char *ca) {
   (void)ua(); /* made once here, before any worker thread reads it */
   if (!resolve())
@@ -1183,6 +1187,7 @@ int net_init(const char *ca) {
   share_make();
   const curl_version_info_data *version = f_version_info ? f_version_info(CURLVERSION_NOW) : NULL;
   int asyncDns = version && (version->features & CURL_VERSION_ASYNCHDNS);
+  dnsAsync = asyncDns;
   int multi = asyncDns && start_slow_worker();
   if (multi)
     fprintf(stderr, "[net] slow lane: curl multi, up to %d transfers and %d kept connections\n", slowLimit, keepConns);
@@ -1540,30 +1545,63 @@ static CURL *kept_handle(int *kept) {
 }
 #endif
 static unsigned char *fetch_sync_once(const char *url, const char *hdr, const void *post, size_t postLen, size_t *len,
-                                      int *status, int timeoutMs, int *early, int *gen);
+                                      int *status, int timeoutMs, int *early, int *gen, NetPost *np);
 unsigned char *net_fetch_sync_hdr(const char *url, const char *hdr, size_t *len, int *status, int timeoutMs) {
-  unsigned char *b = fetch_sync_once(url, hdr, NULL, 0, len, status, timeoutMs, NULL, NULL);
+  unsigned char *b = fetch_sync_once(url, hdr, NULL, 0, len, status, timeoutMs, NULL, NULL, NULL);
   if (!b && *status == 0 && fix_retry(url))
-    b = fetch_sync_once(url, hdr, NULL, 0, len, status, timeoutMs, NULL, NULL); /* (once more, by the DoH address: see fix_retry) */
+    b = fetch_sync_once(url, hdr, NULL, 0, len, status, timeoutMs, NULL, NULL,
+                        NULL); /* (once more, by the DoH address: see fix_retry) */
   return b;
 }
 unsigned char *net_post_sync(const char *url, const char *hdr, const void *body, size_t blen, size_t *len, int *status,
-                             int timeoutMs, int *unsent, int *dnsGen) {
+                             int timeoutMs, int *unsent, int *dnsGen, NetPost *np) {
   *unsent = 1;
   *dnsGen = -1;
+  np->retryAfter = 0;
+  np->complete = 0;
+  np->nameFailed = 0;
   if (!__atomic_load_n(&curlReady, __ATOMIC_ACQUIRE)) { /* (libcurl not loaded or not set up: no answer) */
     *status = 0;
     *len = 0;
     return NULL;
   }
-  return fetch_sync_once(url, hdr, body ? body : "", blen, len, status, timeoutMs, unsent, dnsGen);
+  return fetch_sync_once(url, hdr, body ? body : "", blen, len, status, timeoutMs, unsent, dnsGen, np);
+}
+void *net_post_cache_new(void) {
+  CURLSH *sh = f_share_init && f_share_setopt && f_share_cleanup ? f_share_init() : NULL;
+  if (sh && f_share_setopt(sh, CURLSHOPT_SHARE, CURL_LOCK_DATA_DNS) != CURLSHE_OK) {
+    f_share_cleanup(sh);
+    sh = NULL;
+  } /* (one thread uses it at a time: no locks) */
+  if (!sh)
+    fprintf(stderr, "[net] no name cache of its own for these requests: each looks its name up\n");
+  return sh;
+}
+void net_post_cache_free(void *cache) {
+  if (cache)
+    f_share_cleanup((CURLSH *)cache);
+}
+int net_dns_async(void) {
+  return dnsAsync;
 }
 int net_dns_retry(const char *url, int waitMs, int gen) {
   return fix_retry_ms(url, waitMs, gen);
 }
+int net_host_skipped(const char *url) {
+  return fix_down(url);
+}
+void net_host_retry_now(const char *url) {
+  int i = fix_idx_url(url);
+  if (i < 0)
+    return;
+  pthread_mutex_lock(&fxMu);
+  fx[i].downUntil = 0;
+  fx[i].fails = 0;
+  pthread_mutex_unlock(&fxMu);
+}
 /* early (when given): 1 when the request failed before anything was sent (no connection, or none made safe) */
 static unsigned char *fetch_sync_once(const char *url, const char *hdr, const void *post, size_t postLen, size_t *len,
-                                      int *status, int timeoutMs, int *early, int *gen) {
+                                      int *status, int timeoutMs, int *early, int *gen, NetPost *np) {
   Req r;
   memset(&r, 0, sizeof r);
   r.url = (char *)url;
@@ -1585,6 +1623,12 @@ static unsigned char *fetch_sync_once(const char *url, const char *hdr, const vo
                                                    worker dropped one for each new host: 25 of 42 slow pictures paid a
                                                    new connection and TLS, about 1 s, before their first byte) */
     f_easy_setopt(c, CURLOPT_DNS_CACHE_TIMEOUT, 300L);
+  }
+  if (np && np->cache) { /* a POST sent again, and telegra.ph's page after its author, take the address looked up a
+                           moment before from the run's own cache, kept as long as the run: no new lookup that could
+                           hang past the timeout (#43); a DoH address pinned in it (CURLOPT_RESOLVE) leaves with it */
+    f_easy_setopt(c, CURLOPT_SHARE, (CURLSH *)np->cache);
+    f_easy_setopt(c, CURLOPT_DNS_CACHE_TIMEOUT, 300L); /* (longer than a run; not -1: 8.11 then prunes all) */
   }
   struct curl_slist *hs = hdr ? f_slist_append(NULL, hdr) : NULL;
   if (hs)
@@ -1615,6 +1659,21 @@ static unsigned char *fetch_sync_once(const char *url, const char *hdr, const vo
   long code = 0;
   f_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &code);
   f_easy_setopt(c, CURLOPT_ERRORBUFFER, (char *)NULL);
+  /* a POST's Retry-After in s (clamped before it narrows), whether the transfer ended whole, whether it failed at the
+     name lookup (a lookup that hung may have outlasted the timeout) */
+  if (np && np->cache && kept)
+    f_easy_setopt(c, CURLOPT_SHARE, (CURLSH *)NULL); /* (a kept handle lets go of the run's cache) */
+  if (np) {
+    np->retryAfter = 0;
+    np->complete = rc == CURLE_OK;
+    np->nameFailed =
+        rc == CURLE_COULDNT_RESOLVE_HOST || (rc == CURLE_OPERATION_TIMEDOUT && !strncmp(eb, "Resolving timed out", 19));
+#if LIBCURL_VERSION_NUM >= 0x074200 /* (a libcurl older than 7.66 does not know it: none) */
+    curl_off_t ra = 0;
+    if (f_easy_getinfo(c, CURLINFO_RETRY_AFTER, &ra) == CURLE_OK && ra > 0)
+      np->retryAfter = ra > 3600 ? 3600 : (int)ra;
+#endif
+  }
   if (early) { /* (only failures known to come before the request: no address, no connection, no TLS) */
     double con = 0, tls = 0;
     f_easy_getinfo(c, CURLINFO_CONNECT_TIME, &con);
@@ -1638,7 +1697,8 @@ static unsigned char *fetch_sync_once(const char *url, const char *hdr, const vo
     f_slist_free_all(hs);
   if (res)
     f_slist_free_all(res);
-  *status = rc == CURLE_OK || (post && code > 0) ? (int)code : 0; /* (a POST: any status that came, cut short or not) */
+  /* (a POST: any final status that came, cut short or not; a 1xx alone is no answer) */
+  *status = rc == CURLE_OK || (post && code >= 200) ? (int)code : 0;
   *len = r.len;
   if (post ? *status < 200 || *status > 299 || rc != CURLE_OK : *status != 200 && *status != 206) {
     {
