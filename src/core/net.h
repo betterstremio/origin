@@ -90,6 +90,10 @@ void net_range_free(NetRange *r);
    the last failure in curl's words (hosts only). net_range_conns: connections opened over the handle's reads.
    net_range_info: once, the libcurl and receive buffer in use, to the log. */
 void net_range_follow(NetRange *r, int on);
+/* Strict (off by default): a read succeeds only as a 206 whose Content-Range starts where asked and ends where asked
+   (or at the file's end), with every byte of it; anything else is NR_NORANGE. For a read whose bytes are trusted as an
+   exact place in the file (mkvsubs' second SeekHead) */
+void net_range_strict(NetRange *r, int on);
 const char *net_range_url(NetRange *r);
 const char *net_range_location(NetRange *r);
 const char *net_range_why(NetRange *r);

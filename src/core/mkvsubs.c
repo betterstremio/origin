@@ -8,6 +8,7 @@
 #include <strings.h>
 #include <ctype.h>
 #include <math.h>
+#include <limits.h>
 #include <time.h>
 #include <errno.h>
 #include <zlib.h>
@@ -245,6 +246,11 @@ typedef struct {
   int npts;
   ClusterT *cls;
   int ncls;
+  /* #81: the FIRST SeekHead read strictly (LG's webOS player reads only that one): the Cues it names (-1 none), the
+     second SeekHead it links to (-1 none); a Cues element met before the first Cluster; the linked head when it lies
+     inside the head's bytes (linkSeen; linkCues the Cues it names) */
+  int headOk, h1Seen, h1Bad, frontCues, linkSeen, linkBad, clusterIn;
+  long long h1Cues, h1Link, linkCues;
 } Info;
 
 /* ---- lines ---- */
@@ -293,6 +299,7 @@ struct MkvSession {
   double jumpAt;
   int moving;
   int sel, wantN, listed;
+  int idxWant, idxKind, idxJob; /* #81: mkv_open_index asked (set before the thread starts); MKV_IDX_* (under mu) */
   Info info;
   TState ts[64];
   int nts;
@@ -685,6 +692,73 @@ static int each_seek(void *c_, unsigned id, long d, long long sz, long at) {
     c->pos = (long long)read_uint(c->b, d, sz);
   return 0;
 }
+/* #81: one SeekHead read strictly: every child complete, each Seek a SeekID (a valid EBML ID of 1-4 bytes) and a
+   SeekPosition (unsigned, 1-8 bytes, inside the Segment and the file). *cues / *link: the absolute places it names for
+   Cues and for another SeekHead (not itself; -1 none). 0 = malformed */
+static int span_ok(const Info *i, long long abs, long long end);
+static int seekhead_strict(cu8 *b, long n, long d, long long sz, const Info *i, long long selfAt, long long *cues,
+                           long long *link) {
+  *cues = *link = -1;
+  long long segLen = i->segEnd >= 0 ? i->segEnd - i->segStart : -1;
+  if (i->size > 0 && (segLen < 0 || i->segStart + segLen > i->size))
+    segLen = i->size - i->segStart;
+  long end = d + (long)sz;
+  if (sz < 0 || end > n)
+    return 0;
+  for (long o = d; o < end;) {
+    unsigned id;
+    long long esz;
+    int il = read_id(b, end, o, &id), sl = il ? read_size(b, end, o + il, &esz) : 0;
+    if (!il || !sl || esz < 0 || o + il + sl + esz > end)
+      return 0;
+    long ed = o + il + sl;
+    o = ed + (long)esz;
+    if (id != ID_SEEK)
+      continue; /* (Void, CRC-32) */
+    long long which = -1, pos = -1;
+    for (long q = ed; q < ed + (long)esz;) {
+      unsigned cid;
+      long long csz;
+      int cil = read_id(b, ed + (long)esz, q, &cid), csl = cil ? read_size(b, ed + (long)esz, q + cil, &csz) : 0;
+      if (!cil || !csl || csz < 0 || q + cil + csl + csz > ed + esz)
+        return 0;
+      long cd = q + cil + csl;
+      q = cd + (long)csz;
+      if (cid == ID_SEEKID) {
+        if (csz < 1 || csz > 4 || which >= 0)
+          return 0;
+        unsigned c0 = b[cd];
+        int l = c0 & 0x80 ? 1 : c0 & 0x40 ? 2 : c0 & 0x20 ? 3 : c0 & 0x10 ? 4 : 0;
+        if (l != csz)
+          return 0; /* not an EBML ID */
+        which = (long long)read_uint(b, cd, (long)csz);
+        unsigned long long bits = (1ull << (7 * l)) - 1, v = (unsigned long long)which & bits;
+        if (v == 0 || v == bits)
+          return 0; /* reserved: all value bits 0 or 1 */
+      } else if (cid == ID_SEEKPOS) {
+        if (csz < 1 || csz > 8 || pos >= 0)
+          return 0;
+        unsigned long long u = read_uint(b, cd, (long)csz);
+        if (u > (unsigned long long)LLONG_MAX - (unsigned long long)i->segStart)
+          return 0;
+        pos = (long long)u;
+      }
+    }
+    if (which < 0 || pos < 0)
+      return 0;
+    if (segLen >= 0 && pos >= segLen)
+      return 0; /* past the Segment or the file */
+    long long abs = i->segStart + pos;
+    if ((unsigned)which == ID_CUES && *cues < 0)
+      *cues = abs;
+    else if ((unsigned)which == ID_SEEKHEAD && *link < 0) {
+      if (abs == selfAt)
+        return 0;
+      *link = abs;
+    }
+  }
+  return 1;
+}
 static int each_seekhead(void *c_, unsigned id, long d, long long sz, long at) {
   Ctx *c = c_;
   (void)at;
@@ -726,6 +800,8 @@ static int each_segment(void *c_, unsigned id, long d, long long sz, long at) {
   Info *i = c->info;
   if (id == ID_CLUSTER) {
     i->firstCluster = at;
+    i->clusterIn = at >= i->segStart && d > at && (i->segEnd < 0 || d <= i->segEnd) && (i->size <= 0 || d <= i->size);
+    /* (#81: its whole header, ID and size, inside the Segment and the file) */
     return 1;
   }
   if (sz < 0) {
@@ -733,9 +809,19 @@ static int each_segment(void *c_, unsigned id, long d, long long sz, long at) {
       i->tracksPos = at;
     return 1;
   }
-  if (id == ID_SEEKHEAD)
+  if (id == ID_SEEKHEAD) {
+    if (!i->h1Seen) {
+      i->h1Seen = 1;
+      if (!span_ok(i, at, d + sz) || !seekhead_strict(c->b, c->n, d, sz, i, at, &i->h1Cues, &i->h1Link))
+        i->h1Bad = 1;
+    } else if (i->h1Link >= 0 && at == i->h1Link && !i->linkSeen) {
+      long long dummy;
+      i->linkSeen = 1;
+      if (!span_ok(i, at, d + sz) || !seekhead_strict(c->b, c->n, d, sz, i, at, &i->linkCues, &dummy))
+        i->linkBad = 1;
+    } /* #81 */
     each(c->b, c->n, d, d + (long)sz, each_seekhead, c);
-  else if (id == ID_INFO)
+  } else if (id == ID_INFO)
     each(c->b, c->n, d, d + (long)sz, each_info, c);
   else if (id == ID_TRACKS)
     parse_tracks(i, c->b, c->n, d, sz);
@@ -743,6 +829,8 @@ static int each_segment(void *c_, unsigned id, long d, long long sz, long at) {
     parse_chapters(i, c->b, c->n, d, sz);
   else if (id == ID_CUES && i->cuesPos < 0)
     i->cuesPos = at; /* the index written at the front */
+  if (id == ID_CUES)
+    i->frontCues = 1; /* #81 */
   else if (id == ID_ATTACHMENTS && i->attachPos < 0)
     i->attachPos = at;
   return 0;
@@ -767,6 +855,7 @@ static int parse_head(Info *i, cu8 *b, long n) {
   i->segEnd = sz < 0 ? -1 : i->segStart + sz;
   i->tscale = 1000000;
   i->cuesPos = i->tracksPos = i->chapPos = i->firstCluster = i->attachPos = -1;
+  i->h1Cues = i->h1Link = i->linkCues = -1;
   Ctx c = { b, n, i, NULL, NULL, 0, 0 };
   each(b, n, (long)i->segStart, n, each_segment, &c);
   i->duration = i->duration * i->tscale / 1e9;
@@ -2148,11 +2237,12 @@ static int probe(MkvSession *s) {
     return e;
   Info *i = &s->info;
   memset(i, 0, sizeof *i);
+  i->size = total; /* (before the head: its SeekHeads are checked against it) */
   if (!parse_head(i, b, n)) {
     free(b);
     return -1;
   }
-  i->size = total;
+  i->headOk = 1;
   if (!i->haveTracks && i->tracksPos >= 0) { /* Tracks past the head: read it where the SeekHead says */
     unsigned char *b2;
     long n2;
@@ -2225,6 +2315,171 @@ static void read_chapters(MkvSession *s) {
     i->haveChapters = 1;
   free(b);
 }
+/* #81: how the Cues index is reached from the FIRST SeekHead, which is all LG's webOS player reads. CHAINED (the first
+   head names no Cues, links a second head that does, no Cues met before the first Cluster) is the layout that player
+   cannot resume or seek in. The linked head is read here only when the player asked (mkv_open_index) and it lies past
+   the head's bytes: one strict read of at most 64 KB, after the subtitle index (the caller's order), not for P2P */
+#define LINK_BYTES (64 * 1024)
+#define LINK_TIMEOUT_MS 4000
+static void session_free(MkvSession *s);
+static const char *const idxName[] = { "pending", "unknown", "direct", "chained", "absent" };
+static void idx_publish(MkvSession *s, int k, const char *how) {
+  lock(s);
+  if (s->idxKind == MKV_IDX_PENDING)
+    s->idxKind = k;
+  s->idxJob = 0;
+  unlock(s);
+  fprintf(stderr, "[mkv] index from the first SeekHead: %s%s%s%s\n", idxName[k], how[0] ? " (" : "", how,
+          how[0] ? ")" : "");
+}
+/* where a SeekHead found at abs (its whole element, end exclusive) may lie: inside the Segment and the file */
+static int span_ok(const Info *i, long long abs, long long end) {
+  return abs >= i->segStart && end > abs && (i->segEnd < 0 || end <= i->segEnd) && (i->size <= 0 || end <= i->size);
+}
+/* the CHAINED verdict from the second head's Cues: positive evidence only (the head walk reached the first Cluster, so
+   no Cues stand before it; the Cues named inside the Segment and the file) */
+static int chained_from(const Info *i, long long linkCues, const char **how) {
+  long long lim = i->size > 0 ? i->size : i->segEnd;
+  if (i->segEnd >= 0 && (lim < 0 || i->segEnd < lim))
+    lim = i->segEnd;
+  if (linkCues < 0) {
+    *how = "no Cues in either SeekHead";
+    return MKV_IDX_UNKNOWN;
+  }
+  if (linkCues < i->segStart || (lim >= 0 && linkCues >= lim)) {
+    *how = "linked Cues out of bounds";
+    return MKV_IDX_UNKNOWN;
+  }
+  return MKV_IDX_CHAINED;
+}
+/* the linked SeekHead past the head's bytes: one strict read of at most 64 KB, on a thread of its own (its own
+   connection: the subtitle reads never wait for it), holding a reference on the session */
+typedef struct {
+  MkvSession *s;
+  Info i; /* (the head's scalar fields only: segStart, segEnd, size, the link) */
+  long long lp;
+  long len;
+} LinkJob;
+static void *link_job(void *arg) {
+  LinkJob *j = arg;
+  MkvSession *s = j->s;
+  const char *how = "";
+  int k = MKV_IDX_UNKNOWN;
+  NetRange *nr = net_range_new();
+  unsigned char *b = NULL;
+  long n = 0;
+  long long t = -1;
+  int st = 0, e = NR_NET;
+  lock(s);
+  int dead = s->dead;
+  unlock(s);
+  if (dead)
+    how = "closed";
+  else if (!nr)
+    how = "no connection";
+  else {
+    net_range_strict(nr, 1);
+    e = net_range_get(nr, s->url, j->lp, j->len, &b, &n, &t, &st, LINK_TIMEOUT_MS);
+    unsigned id;
+    long long sz;
+    int il = !e ? read_id(b, n, 0, &id) : 0, sl = il ? read_size(b, n, il, &sz) : 0;
+    if (!e && j->i.size <= 0 && t > 0)
+      j->i.size = t; /* (the size only this answer gives: it bounds the rest) */
+    if (e)
+      how = errname(e);
+    else if (j->i.size > 0 && t != j->i.size)
+      how = t < 0 ? "no size in the answer" : "the file's size changed";
+    else if (!il || id != ID_SEEKHEAD || !sl || sz < 0 || sz > n - il - sl ||
+             !span_ok(&j->i, j->lp, j->lp + il + sl + sz))
+      how = "linked SeekHead unreadable";
+    else {
+      long long linkCues, dummy;
+      if (!seekhead_strict(b, n, il + sl, sz, &j->i, j->lp, &linkCues, &dummy))
+        how = "linked SeekHead malformed";
+      else
+        k = chained_from(&j->i, linkCues, &how);
+    }
+  }
+  free(b);
+  if (nr)
+    net_range_free(nr);
+  idx_publish(s, k, how);
+  lock(s);
+  int last = --s->refs == 0;
+  unlock(s);
+  if (last)
+    session_free(s);
+  free(j);
+  return NULL;
+}
+/* #81: how the Cues index is reached from the FIRST SeekHead, which is all LG's webOS player reads. CHAINED (the first
+   head names no Cues, links a second head that does, the head walk reached the first Cluster with no Cues before it)
+   is the layout that player cannot resume or seek in. The linked head is read only when the player asked
+   (mkv_open_index) and it lies past the head's bytes; not for P2P */
+static void classify_index(MkvSession *s) {
+  lock(s);
+  int want = s->idxWant, done = s->idxKind != MKV_IDX_PENDING || s->idxJob, dead = s->dead;
+  unlock(s);
+  if (done)
+    return;
+  Info *i = &s->info;
+  int k = MKV_IDX_UNKNOWN;
+  const char *how = "";
+  if (!i->headOk || !i->h1Seen || i->h1Bad)
+    how = !i->headOk ? "no head" : !i->h1Seen ? "no SeekHead in the head" : "first SeekHead malformed";
+  else if (i->h1Cues >= 0 || i->frontCues)
+    k = MKV_IDX_DIRECT;
+  else if (i->firstCluster < 0 || !i->clusterIn)
+    how = "the head ends before the first Cluster";
+  else if (i->h1Link < 0)
+    k = MKV_IDX_ABSENT;
+  else if (i->linkSeen) {
+    if (i->linkBad)
+      how = "linked SeekHead malformed";
+    else
+      k = chained_from(i, i->linkCues, &how);
+  } else {
+    long long lp = i->h1Link, lim = i->size > 0 ? i->size : -1;
+    if (i->segEnd >= 0 && (lim < 0 || i->segEnd < lim))
+      lim = i->segEnd;
+    long len = LINK_BYTES;
+    if (lim >= 0 && lp >= lim)
+      how = "link past the end";
+    else if (lim >= 0 && lim - lp < len)
+      len = (long)(lim - lp);
+    else if (lim < 0 && lp > LLONG_MAX - len)
+      how = "link past the end";
+    if (!how[0] && (!want || s->p2p || dead || len < 4))
+      how = !want ? "not asked" : s->p2p ? "P2P" : dead ? "closed" : "link at the end";
+    if (!how[0]) {
+      LinkJob *j = calloc(1, sizeof *j);
+      pthread_t th;
+      if (j) {
+        j->s = s;
+        j->i.segStart = i->segStart;
+        j->i.segEnd = i->segEnd;
+        j->i.size = i->size;
+        j->lp = lp;
+        j->len = len;
+        lock(s);
+        s->refs++;
+        s->idxJob = 1;
+        unlock(s);
+        if (!pthread_create(&th, NULL, link_job, j)) {
+          pthread_detach(th);
+          return; /* (link_job publishes) */
+        }
+        lock(s);
+        s->refs--;
+        s->idxJob = 0;
+        unlock(s);
+        free(j);
+      }
+      how = "no thread";
+    }
+  }
+  idx_publish(s, k, how);
+}
 static void session_free(MkvSession *s) {
   for (int k = 0; k < s->nts; k++) {
     for (int a = 0; a < s->ts[k].n; a++) {
@@ -2277,6 +2532,7 @@ static void *session_main(void *arg) {
     break;
   } /* a network hiccup (debrid CDN, the engine still starting) is retried */
   if (e) {
+    classify_index(s); /* (a head read but no tracks can still say how its Cues are reached) */
     fallback(s, e == -1 ? "notmkv" : e == -2 ? "notracks" : errname(e));
     goto out;
   }
@@ -2303,6 +2559,7 @@ static void *session_main(void *arg) {
   unlock(s);
   if (!any) {
     read_chapters(s);
+    classify_index(s);
     fallback(s, "notext");
     goto out;
   }
@@ -2317,6 +2574,7 @@ static void *session_main(void *arg) {
     }
     break;
   }
+  classify_index(s); /* after the subtitle index: its lines come first */
   if (e != NR_OK && e != 1) {
     fallback(s, errname(e));
     goto out;
@@ -2469,6 +2727,8 @@ static void *session_main(void *arg) {
   }
 out:
   lock(s);
+  if (s->idxKind == MKV_IDX_PENDING && !s->idxJob)
+    s->idxKind = MKV_IDX_UNKNOWN; /* (ended before it was known; a link read on its way publishes its own) */
   int last = --s->refs == 0;
   unlock(s);
   if (last)
@@ -2478,11 +2738,15 @@ out:
 
 /* ---- the player's side ---- */
 MkvSession *mkv_open(const char *url, double startPos, int p2p) {
+  return mkv_open_index(url, startPos, p2p, 0);
+}
+MkvSession *mkv_open_index(const char *url, double startPos, int p2p, int wantIndex) {
   MkvSession *s = calloc(1, sizeof *s);
   if (!s)
     return NULL;
   s->url = strdup(url);
   s->p2p = p2p;
+  s->idxWant = wantIndex; /* (before the thread: it reads this) */
   s->pos = startPos > 0 ? startPos : 0;
   s->posAt = mono();
   s->buffered = -1;
@@ -2494,6 +2758,7 @@ MkvSession *mkv_open(const char *url, double startPos, int p2p) {
   if (pthread_create(&s->th, NULL, session_main, s)) {
     s->refs = 1;
     s->state = MKV_FALLBACK;
+    s->idxKind = MKV_IDX_UNKNOWN;
     snprintf(s->err, sizeof s->err, "thread");
     return s;
   }
@@ -2718,6 +2983,14 @@ long long mkv_attachments_at(MkvSession *s) {
   long long p = s->listed ? s->info.attachPos : -1;
   unlock(s);
   return p;
+}
+int mkv_index_kind(MkvSession *s) {
+  if (!s)
+    return MKV_IDX_UNKNOWN;
+  lock(s);
+  int k = s->idxKind;
+  unlock(s);
+  return k;
 }
 int mkv_has_index(MkvSession *s) {
   if (!s)

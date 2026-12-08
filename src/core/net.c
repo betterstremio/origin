@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <limits.h>
 #include <strings.h>
 #include <pthread.h>
 #include <stdint.h>
@@ -1808,6 +1809,7 @@ struct NetRange {
   char loc[4096]; /* a redirect not followed: where it pointed */
   char why[256]; /* the last failure in curl's words, for the log (hosts only: debrid links carry tokens) */
   long conns, reads; /* connections opened over this handle's reads */
+  int strict; /* net_range_strict: the next reads must be the exact part asked for */
 };
 static void host_of(const char *u, char *o, size_t n) { /* "https://host" of an address, without its path or token */
   const char *p = u ? strstr(u, "://") : NULL;
@@ -1819,9 +1821,45 @@ typedef struct {
   unsigned char *buf;
   long len, got;
   int status, isRange;
-  long long reqStart, crStart, total;
+  long long reqStart, crStart, crEnd, total;
   int norange;
+  int strict, crSeen, crExact, hdrDone; /* (net_range_strict) Content-Range lines in the last hop's head (not its
+                                           trailers: hdrDone once the blank line ends it); the last one parsed whole */
 } RangeCtx;
+/* "bytes A-B/T", or a star for T, nothing else after the spaces: unsigned decimals that fit, A <= B, B < T */
+static int cr_exact(const char *v, long long *a, long long *b, long long *t) {
+  while (*v == ' ' || *v == '\t')
+    v++;
+  if (strncasecmp(v, "bytes ", 6))
+    return 0;
+  v += 6;
+  long long f[3] = { 0, 0, -1 };
+  for (int k = 0; k < 3; k++) {
+    if (k == 2 && *v == '*') {
+      v++;
+      break;
+    }
+    if (*v < '0' || *v > '9')
+      return 0;
+    long long x = 0;
+    for (; *v >= '0' && *v <= '9'; v++) {
+      if (x > (LLONG_MAX - (*v - '0')) / 10)
+        return 0;
+      x = x * 10 + (*v - '0');
+    }
+    f[k] = x;
+    if (k < 2 && *v++ != (k == 0 ? '-' : '/'))
+      return 0;
+  }
+  while (*v == ' ' || *v == '\t' || *v == '\r' || *v == '\n')
+    v++;
+  if (*v || f[0] > f[1] || (f[2] >= 0 && f[1] >= f[2]))
+    return 0;
+  *a = f[0];
+  *b = f[1];
+  *t = f[2];
+  return 1;
+}
 static size_t range_hdr(char *p, size_t s, size_t n, void *ud) {
   RangeCtx *r = ud;
   size_t l = s * n;
@@ -1830,19 +1868,39 @@ static size_t range_hdr(char *p, size_t s, size_t n, void *ud) {
   memcpy(line, p, k);
   line[k] = 0;
   int code;
+  if (line[0] == '\r' || line[0] == '\n') {
+    r->hdrDone = 1; /* (the head's end: what comes after it in this callback is a trailer) */
+    return l;
+  }
   if (sscanf(line, "HTTP/%*s %d", &code) == 1) {
     r->status = code;
-    r->crStart = -1;
+    r->crStart = r->crEnd = -1;
     r->total = -1;
+    r->crSeen = r->crExact = r->hdrDone = 0;
   } /* each redirect hop starts again (its size too: a hop's length is not the file's) */
   else if (!strncasecmp(line, "content-range:", 14)) {
     long long a, b, t;
+    long long ea, eb, et;
+    if (r->strict) { /* the whole value parsed (a line longer than the copy is not exact), its values kept; a trailer's
+                        line counts as a second one (refused) */
+      r->crSeen += r->hdrDone ? 2 : 1;
+      r->crExact = k == l && cr_exact(line + 14, &ea, &eb, &et) && ea >= 0 && eb >= ea;
+      if (r->crExact) {
+        r->crStart = ea;
+        r->crEnd = eb;
+        r->total = et;
+      }
+      return l;
+    }
     char star[4];
     if (sscanf(line + 14, " bytes %lld-%lld/%lld", &a, &b, &t) == 3) {
       r->crStart = a;
+      r->crEnd = b;
       r->total = t;
-    } else if (sscanf(line + 14, " bytes %lld-%lld/%1s", &a, &b, star) == 3)
+    } else if (sscanf(line + 14, " bytes %lld-%lld/%1s", &a, &b, star) == 3) {
       r->crStart = a;
+      r->crEnd = b;
+    }
   } else if (!strncasecmp(line, "content-length:", 15) && r->status == 200) {
     long long cl = atoll(line + 15);
     if (cl > 0)
@@ -1887,6 +1945,10 @@ NetRange *net_range_new(void) {
   }
   r->follow = 1;
   return r;
+}
+void net_range_strict(NetRange *r, int on) {
+  if (r)
+    r->strict = on;
 }
 void net_range_follow(NetRange *r, int on) {
   if (r)
@@ -1943,15 +2005,16 @@ int net_range_get(NetRange *h, const char *url, long long start, long len, unsig
     *total = -1;
   if (httpStatus)
     *httpStatus = 0;
-  if (!h || len <= 0)
+  if (!h || len <= 0 || start < 0 || start > LLONG_MAX - len)
     return NR_NET;
   RangeCtx r;
   memset(&r, 0, sizeof r);
   r.buf = malloc(len);
   r.len = len;
   r.total = -1;
-  r.crStart = -1;
+  r.crStart = r.crEnd = -1;
   r.reqStart = start;
+  r.strict = h->strict;
   r.isRange = start > 0; /* asked from past the start: a 200 means no Range support */
   char rg[64];
   snprintf(rg, sizeof rg, "%lld-%lld", start, start + len - 1);
@@ -1995,6 +2058,19 @@ int net_range_get(NetRange *h, const char *url, long long start, long len, unsig
     snprintf(h->why, sizeof h->why, "the server sent another part than asked (HTTP %d)", r.status);
     return NR_NORANGE;
   }
+  if (h->strict && r.got > 0) {
+    long long last = start + len - 1; /* (checked above: no overflow) */
+    int ok = rc == CURLE_OK && r.status == 206 && r.crSeen == 1 && r.crExact && r.crStart == start &&
+             r.crEnd >= r.crStart && r.crEnd <= last;
+    /* all of the part: as asked, or shorter only where the file ends (a known total says so) */
+    ok = ok && r.got == r.crEnd - r.crStart + 1 && (r.crEnd == last || (r.total >= 0 && r.crEnd == r.total - 1));
+    if (!ok) {
+      free(r.buf);
+      snprintf(h->why, sizeof h->why, "not the exact part asked for (HTTP %d, %lld-%lld, %ld bytes, curl %d)",
+               r.status, r.crStart, r.crEnd, r.got, (int)rc);
+      return NR_NORANGE;
+    }
+  } /* net_range_strict: a 206 whose Content-Range is the part asked for (or its start to the file's end), all of it */
   if (r.got > 0 && (r.status == 200 || r.status == 206)) {
     char *e = NULL;
     f_easy_getinfo(c, CURLINFO_EFFECTIVE_URL, &e);

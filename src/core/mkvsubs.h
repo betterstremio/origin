@@ -48,6 +48,14 @@ int mkv_video_codec(MkvSession *s, char *out, int cap);
 int mkv_dovi(MkvSession *s, int *el); /* once listed: the first video track's Dolby Vision profile (0 none; *el: an
                                          enhancement layer), -1 not known yet */
 int mkv_has_index(MkvSession *s);
+/* #81: how the Cues index is reached from the file's FIRST SeekHead, the only one LG's webOS player reads. CHAINED:
+   only through a second SeekHead (the layout mkvpropedit leaves after an in-place edit), which that player can neither
+   resume nor seek in. mkv_open_index(..., 1) is mkv_open that may also read the second head (one small strict read,
+   after the subtitle index; never for P2P); without it a second head is only used when it is in the first 64 KB.
+   PENDING until known; UNKNOWN when it could not be told */
+enum { MKV_IDX_PENDING = 0, MKV_IDX_UNKNOWN, MKV_IDX_DIRECT, MKV_IDX_CHAINED, MKV_IDX_ABSENT };
+MkvSession *mkv_open_index(const char *url, double startPos, int p2p, int wantIndex);
+int mkv_index_kind(MkvSession *s);
 /* styled ASS: mkv_style keeps track n's events as the file has them (its lines read so far are read again); new ones
    come from mkv_events_since (cursor starts at 0; fn is called under the session's lock: quick), the script header from
    mkv_track_header (malloc'd, NULL none); the Attachments element (fonts) is at mkv_attachments_at (-1 none) */

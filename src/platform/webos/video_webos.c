@@ -79,12 +79,14 @@ static long acb;
 static char expWin[64];
 static int ready;
 static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
-static volatile unsigned session;
+static _Atomic unsigned session; /* (read without the lock by the main thread and the callbacks) */
 /* shared with the glib thread (under mu) */
 static struct {
   char mediaId[64];
   VidState st;
   int live, loaded, ended, error, playing, pausedByUs, audioUnsup;
+  int loadErr; /* #81: the first failure's errorCode in this session, until video_take_load_error */
+  int clockSeen; /* #81: a position report came for this session (kept when buffering clears lastCT) */
   char err[160];
   double pos, dur, bufEnd, fps;
   int w, h, rate;
@@ -677,6 +679,10 @@ static bool on_event(LSHandle *h, LSMessage *m, void *ctx) {
     }
   } /* the clock events come every ~200 ms: one of them every 30 s in the log */
   pthread_mutex_lock(&mu);
+  if ((unsigned)(uintptr_t)ctx != session) { /* (a new load began since the check above: S is that one's now) */
+    pthread_mutex_unlock(&mu);
+    return true;
+  }
   if (strstr(p, "sourceInfo"))
     parse_tracks(p);
   if (strstr(p, "videoInfo")) {
@@ -759,6 +765,8 @@ static bool on_event(LSHandle *h, LSMessage *m, void *ctx) {
       size_t l = S.error ? strlen(S.err) : 0;
       if (l < sizeof S.err - 8)
         snprintf(S.err + l, sizeof S.err - l, "%s%.0f %s", l ? "; " : "", code, txt);
+      if (!S.error)
+        S.loadErr = (int)code;
       S.error = 1;
       S.playing = 0;
       S.st = VID_ERROR;
@@ -776,6 +784,7 @@ static bool on_event(LSHandle *h, LSMessage *m, void *ctx) {
       if (timed.on)
         v += timed.off;
       lastCT = v;
+      S.clockSeen = 1;
       S.pos = v;
       posAt = SDL_GetTicks() / 1000.0;
     }
@@ -1209,14 +1218,41 @@ double video_reported_time(void) {
   return t;
 }
 void video_load_timed(const char *base, double durSec) {
-  pauseWanted = 0;
+  video_load_timed_at(base, durSec, 0, 0);
+}
+void video_load_timed_at(const char *base, double durSec, double start, int paused) {
+  if (start < 0)
+    start = 0;
+  pauseWanted = paused != 0; /* (start_load turns it into the load's state: no play is sent while it holds) */
   resume.on = 0;
   timed.on = 1;
-  timed.off = 0;
+  timed.off = start;
   timed.dur = durSec;
   snprintf(timed.base, sizeof timed.base, "%s", base);
-  snprintf(url, sizeof url, "%s?t=0", base);
+  snprintf(url, sizeof url, "%s?t=%.3f", base, start);
   start_load(take_silent_next());
+}
+int video_take_load_error(unsigned *gen, char *txt, int cap) {
+  pthread_mutex_lock(&mu);
+  int e = S.loadErr ? S.loadErr : S.error ? -1 : 0; /* (-1: failed with no code, a refused load; kept while it lasts) */
+  S.loadErr = 0;
+  *gen = session;
+  if (cap > 0)
+    snprintf(txt, (size_t)cap, "%s", S.error ? S.err : "");
+  pthread_mutex_unlock(&mu);
+  return e;
+}
+int video_clock_seen(void) {
+  pthread_mutex_lock(&mu);
+  int c = S.clockSeen;
+  pthread_mutex_unlock(&mu);
+  return c;
+}
+int video_pause_intent(void) {
+  pthread_mutex_lock(&mu);
+  int p = pauseWanted;
+  pthread_mutex_unlock(&mu);
+  return p;
 }
 static void media_command_locked(const char *method) {
   if (S.muteGate && !S.muteOk && !strcmp(method, "play"))

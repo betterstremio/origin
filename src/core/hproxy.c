@@ -430,7 +430,7 @@ static int rss_mb(void) {
 }
 typedef struct Conv {
   unsigned id;
-  int ord, flags, state, refs, running;
+  int ord, flags, state, refs, running, continuous;
   volatile int stop, dead;
   char err[160];
   Reader rd;
@@ -524,6 +524,7 @@ void hls_conv_start(const char *url, int audioOrd, int flags) {
   c->rd.size = -1;
   c->running = -100;
   c->ord = audioOrd;
+  c->continuous = (flags & HC_CONTINUOUS) != 0;
   c->flags = (flags & HC_NOINDEX ? SBD_NOINDEX : 0) | (flags & HC_DV81 ? SBD_DV81 : 0) |
              (flags & HC_COPYAUDIO ? SBD_COPYAUDIO : 0);
   c->refs = 2;
@@ -555,13 +556,14 @@ int hls_conv_poll(char *url, size_t cap, char *why, size_t whyCap, HlsConvInfo *
   Conv *c = conv;
   int st = c ? c->state : -1;
   if (c && st > 0) {
-    if (c->info.indexed)
+    if (c->info.indexed && !c->continuous)
       snprintf(url, cap, "http://127.0.0.1:%d/h/%u/index.m3u8", port, c->id);
     else
       snprintf(url, cap, "http://127.0.0.1:%d/h/%u/all.ts", port, c->id);
     if (info) {
       memset(info, 0, sizeof *info);
       info->indexed = c->info.indexed;
+      info->continuous = !c->info.indexed || c->continuous;
       info->dur = c->info.dur;
       info->outCh = c->info.outCh;
       info->dvIn = c->info.dvIn;

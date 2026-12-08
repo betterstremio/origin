@@ -75,6 +75,34 @@ static inline void video_crop_fallback(float x, float y, float w, float h) {
   (void)h;
 }
 #endif
+/* #81 (webOS): the error code (errorCode) of the failure that ended the load now, taken once (0 none, -1 a failure
+   without a code, as long as it lasts; *gen its
+   video_load_generation, txt its words, both read with the code); video_load_timed from start instead of 0, paused if
+   asked (before the TV is told to play); video_pause_intent: the viewer's pause holds (kept across loads) */
+#if SB_WEBOS
+int video_take_load_error(unsigned *gen, char *txt, int cap);
+void video_load_timed_at(const char *base, double durSec, double start, int paused);
+int video_pause_intent(void);
+int video_clock_seen(void); /* the load now has reported its position at least once */
+#else
+static inline int video_take_load_error(unsigned *gen, char *txt, int cap) {
+  *gen = 0;
+  if (cap > 0)
+    txt[0] = 0;
+  return 0;
+}
+static inline int video_pause_intent(void) {
+  return 0;
+}
+static inline int video_clock_seen(void) {
+  return 0;
+}
+static inline void video_load_timed_at(const char *base, double durSec, double start, int paused) {
+  (void)start;
+  (void)paused;
+  video_load_timed(base, durSec);
+}
+#endif
 int video_set_crop(int sx, int sy, int sw, int sh, float dx, float dy, float dw, float dh);
 void video_set_surface(int w, int h); /* the drawable's size: the plane's rectangle is read in its pixels */
 int video_audio_unsupported(void); /* 1 when the TV plays the picture but not this audio track */

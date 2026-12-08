@@ -1,5 +1,8 @@
 #include "core/subpos.h"
 #include "core/subsize.h"
+#ifndef SB_WEBOS
+#define SB_WEBOS 0 /* target.h: 1 on LG webOS */
+#endif
 #include "screens/player.h"
 #include "screens/board.h"
 #include "screens/streams.h"
@@ -579,6 +582,18 @@ static struct {
   int mkvTracksOk, chapWant;
   Nudge nudge;
   double nameAt;
+  /* #81 (webOS): the native load that asked to begin at the saved place (armed: its generation, the place, when it went
+     out). LG's player answers 702 "Resume error" for a Matroska file whose first SeekHead reaches the Cues only through
+     a second one (mkvpropedit's in-place edits leave that), and it can't seek in one either. Such an error is held
+     (holding, err its text) until the file reader says how the index is reached; for that layout the film goes, once,
+     through the local converter as one stream from the place, picture and sound copied (on), each seek a reload */
+  struct {
+    int armed, holding, on, paused, release; /* release: the held error goes to the usual handling, whatever the
+                                                state says now */
+    unsigned gen, clkGen; /* clkGen: the #81 stream's load the no-picture wait was last started for */
+    double target, t0;
+    char err[160];
+  } r81;
 } P;
 /* the film's loads read ahead as Settings > Playback > Buffer ahead says (a desktop's player; #44); a trailer the
    standard way */
@@ -615,6 +630,9 @@ static MkvSession *mkv; /* the subtitle reader of the stream playing (outside P:
 static unsigned p2pTok;
 static void close_player(int goNext, int goSim);
 static void save_progress(int push);
+static int r81_place_sure(void);
+static void r81_retire(void);
+static void r81_watch(void);
 static void show_osd(int keepFocus);
 static void ph_chip_show(void);
 static void hide_osd(void);
@@ -953,8 +971,13 @@ static void save_progress(int push) {
     P.lastSave = now_();
     return;
   }
+  if (!r81_place_sure())
+    return; /* (#81: a seek is a reload; until the new stream's clock reports, the saved place stays) */
+  double at = P.r81.on ? video_reported_time() : video_time();
+  if (P.r81.on && !(at >= 0))
+    return; /* (buffering: no clock this moment) */
   Item it = lib_item();
-  lib_set_progress(P.id, &it, P.vid, video_time() * 1000, d * 1000, push);
+  lib_set_progress(P.id, &it, P.vid, at * 1000, d * 1000, push);
   P.lastSave = now_();
 }
 static void mark_watched(void) {
@@ -1040,6 +1063,13 @@ static void pl_load_resume(const char *u) {
   pl_buffer();
   if (!video_load_at(u, sec))
     return;
+  if (SB_WEBOS && !P.isP2p && !P.isHls && !P.isTrailer && !strncmp(u, "http", 4) && !strcmp(u, P.url)) {
+    P.r81.armed = 1;
+    P.r81.holding = 0;
+    P.r81.gen = video_load_generation();
+    P.r81.target = sec;
+    P.r81.t0 = now_();
+  }
   P.didResume = 1;
   P.loadAt = sec;
   P.loadAtSeen = 0;
@@ -1061,6 +1091,7 @@ static void resume_verify(void) {
   if (video_start_dropped() || (dur > 0 && P.loadAt >= dur)) {
     P.loadAt = 0;
     resumeMsg[0] = 0;
+    r81_retire();
     return;
   }
   if (!P.loadAtSeen)
@@ -1082,9 +1113,13 @@ static void resume_verify(void) {
   if (P.lastPos < reached)
     P.lastPos = reached;
   P.loadAt = 0;
+  r81_retire(); /* (#81: it began where asked) */
 }
 static void resume_drop(void) {
   P.loadAt = 0;
+  if (P.r81.holding)
+    P.r81.release = 1; /* (#81: the viewer moved on: no switch at the old place) */
+  r81_retire(); /* (#81: the viewer's seek: a 702 now is not the resume's) */
 }
 static void say_resume(void) {
   if (!resumeMsg[0])
@@ -2330,21 +2365,30 @@ static void audio_reload_at(double at) {
   P.infoKey[0] = 0;
 }
 static void audio_open_conversion(void) {
+  if (P.r81.on) { /* (#81: the file has Cues, only out of LG's reach; one stream, never segments) */
+    hls_conv_start(P.url, P.dts.convOrd, HC_CONTINUOUS | (P.dts.copyA ? HC_COPYAUDIO : 0));
+    return;
+  }
   hls_conv_start(P.url, P.dts.convOrd,
                  (mkv_has_index(mkv) == 0 ? HC_NOINDEX : 0) | (P.dts.dv == 7 ? HC_DV81 : 0) |
                      (P.dts.copyA ? HC_COPYAUDIO : 0));
 }
+static void r81_fail(const char *why);
 static int audio_convert(int ord, int copy, int dv, const char *why) {
   if (ord < 0 || P.dts.fellBack || P.isTrailer || P.isHls || strncmp(P.url, "http", 4) || !hls_conv_available())
     return 0;
   char vc[32] = "";
+  if (P.r81.on)
+    dv = 0; /* (#81's stream copies the picture as it is) */
   int hevc = dv || (mkv_video_codec(mkv, vc, sizeof vc)
                         ? strstr(vc, "HEVC") != NULL
                         : has_word(P.sname, "hevc") || has_word(P.sname, "x265") || has_word(P.sname, "h265"));
   /* (Convert in Settings tries the sound anyway; Auto and a sound copied for Dolby Vision keep the "no") */
-  int forced = hevc && best_learned("hlsHevcOk") == 0;
+  int forced = hevc && best_learned("hlsHevcOk") == 0 && !P.r81.on; /* (#81's one stream: not HLS) */
   if (forced && (copy || best_dts_mode() != 1))
     return 0;
+  if (P.r81.on)
+    P.r81.paused = video_pause_intent();
   P.dts.forced = forced && mkv_has_index(mkv) == 1; /* (one stream, not segments: not what the "no" is about) */
   P.dts.convAt = audio_position();
   P.dts.conv = 1;
@@ -2450,6 +2494,10 @@ static int dv7_defer_wanted(void) {
                 has_word(l, "fel") || has_word(l, "mel") || has_word(l, "p7") || has_word(l, "dvp7"));
 }
 static void audio_restore_native(int ord, double at) {
+  if (P.r81.on) {
+    r81_fail("the converted stream did not play");
+    return;
+  }
   hls_conv_stop();
   P.dts.conv = 0;
   P.dts.dv = 0;
@@ -2468,6 +2516,10 @@ static void audio_unavailable(void) {
    TV plays; else the picture runs without sound. Once per playback, and nothing is converted again in it. reload: the
    original isn't playing (unloaded for the conversion, or not loaded yet) and is loaded at `at`; else it plays on */
 static void dts_fallback_native(int reload, double at, const char *why) {
+  if (P.r81.on) {
+    r81_fail(why);
+    return;
+  }
   if (P.dts.fellBack)
     return; /* (once: nothing converts after a fallback, so nothing calls it again) */
   hls_conv_stop(); /* (a converter's late answer is dropped with it) */
@@ -2557,6 +2609,10 @@ static void audio_file_select(int ord) {
   if (P.dts.conv) {
     if (aud_copyable(a.file[ord].codec) && audio_convert(ord, 1, P.dts.dv, "selected in Audio"))
       return;
+    if (P.r81.on) { /* (#81: the original stream can't play this file from here) */
+      audio_unavailable();
+      return;
+    }
     audio_restore_native(ord, audio_position());
   } else if (j >= 0) {
     set_audio(a.native[j].idx, ord);
@@ -2631,6 +2687,14 @@ static void dts_conv_tick(void) {
     int st = hls_conv_poll(url, sizeof url, why, sizeof why, &ci);
     if (!st)
       return;
+    if (st < 0 && P.r81.on) {
+      r81_fail(why);
+      return;
+    }
+    if (st > 0 && P.r81.on && (!ci.indexed || P.dts.convAt >= ci.dur)) { /* (#81: seeks need the file's index) */
+      r81_fail(!ci.indexed ? "the converter found no index" : "the place is past the converted stream's end");
+      return;
+    }
     if (st < 0) {
       fprintf(stderr, "[dts] audio track %d: %s\n", P.dts.convOrd, why);
       if (P.dts.copyA) {
@@ -2645,7 +2709,7 @@ static void dts_conv_tick(void) {
     }
     P.dts.conv = 2;
     P.dts.outCh = ci.outCh;
-    P.dts.indexed = ci.indexed;
+    P.dts.indexed = ci.indexed && !ci.continuous; /* (HLS segments) */
     P.dts.played = 0;
     refresh_tray(3);
     P.dts.hevc = strstr(ci.vcodec, "hevc") != NULL;
@@ -2656,11 +2720,20 @@ static void dts_conv_tick(void) {
     P.dts.convT0 = now_();
     P.dts.okAt = 0;
     fprintf(stderr, "[dts] playing audio track %d (%s, %s; %s) from %.0f s\n", P.dts.convOrd,
-            ci.indexed ? "segments" : "one stream", ci.vcodec, ci.path, P.dts.convAt);
+            P.dts.indexed ? "segments" : "one stream", ci.vcodec, ci.path, P.dts.convAt);
     P.dts.dvOut = ci.dvOut;
     P.dts.dvSeen = 0;
     P.dts.dvAt = 0;
-    if (ci.indexed)
+    if (P.r81.on) { /* (#81: begins at the place itself; held as asked until the stream's clock says so) */
+      pl_buffer();
+      video_load_timed_at(url, ci.dur, P.dts.convAt, P.r81.paused);
+      P.didResume = 1;
+      P.loadAt = P.dts.convAt;
+      P.loadAtSeen = P.loadAtNext = 0;
+      P.loadAtTries = 0;
+      fprintf(stderr, "[player] #81: one converted stream (picture copied, %s) from %.0f s\n",
+              P.dts.copyA ? "sound copied" : "sound converted", P.dts.convAt);
+    } else if (P.dts.indexed)
       pl_load(url);
     else
       pl_load_timed(url, ci.dur);
@@ -2715,6 +2788,10 @@ static int hls_video_refused(const char *why, int videoErr) {
                                                    : (strstr(why, "Codec") || strstr(why, "codec"))));
 }
 static void dts_conv_failed(const char *why, int videoErr) {
+  if (P.r81.on) { /* (#81: no retry, no original stream) */
+    r81_fail(why);
+    return;
+  }
   fprintf(stderr, "[dts] audio track %d did not play (%s)\n", P.dts.convOrd, why);
   double at = audio_position();
   if (P.dts.dv == 7)
@@ -3615,8 +3692,8 @@ static void prompt_go(int i) {
 }
 static void check_prompt(void) {
   double d = dur();
-  if (d <= 0 || P.seekT >= 0)
-    return;
+  if (d <= 0 || P.seekT >= 0 || !r81_place_sure())
+    return; /* (#81: the credits card and its autoplay wait for the stream's own clock) */
   double t = video_time();
   int want = 0, big = 0;
   if (in_seg(P.intro.has, P.intro.s, P.intro.e, t, 2) && !P.dismissed[1])
@@ -5466,6 +5543,10 @@ void player_key(int k, int down) {
     try_next();
     return;
   }
+  if (P.r81.on && P.started && !P.live && !P.failed && (k == K_PLAY || k == K_PLAYPAUSE) && video_pause_intent()) {
+    video_play(); /* (#81: the converted stream was loaded paused, as the film was) */
+    return;
+  }
   if (!P.started || !P.live || P.failed) {
     if (k == K_BACK || k == K_EXIT)
       close_player(0, 0);
@@ -5829,6 +5910,169 @@ static void dts_defer_tick(void) {
   }
   pl_load_resume(P.url);
 }
+/* #81: the film through the converter, from the place asked; 0 when it can't (then the TV's error stands, and nothing
+   the switch would have changed is changed). Only a file the converter can take as it is: H.264 or HEVC, its chosen
+   sound one the TV decodes (copied), no Dolby Vision conversion wanted */
+static int r81_start(void) {
+  char vc[32] = "";
+  if (!mkv || !mkv_listed(mkv) || !hls_conv_available() || P.dts.conv || P.dts.fellBack ||
+      !mkv_video_codec(mkv, vc, sizeof vc) || (!strstr(vc, "AVC") && !strstr(vc, "HEVC")) || dv7_wanted())
+    return 0;
+  AudioTracks a;
+  audio_read(&a);
+  int ord = a.nFile ? audio_file_default(&a) : -1;
+  if (ord < 0 || !aud_copyable(a.file[ord].codec) || aud_kind(a.file[ord].codec))
+    return 0; /* (DTS and TrueHD: the conversion's own rules, not this switch) */
+  double startAt = P.startAt; /* (put back if it declines) */
+  P.r81.on = 1;
+  P.r81.paused = video_pause_intent();
+  P.startAt = P.r81.target; /* (where audio_position puts the conversion) */
+  P.didResume = 0;
+  P.loadAt = 0;
+  if (!audio_convert(ord, 1, 0, "#81: the TV can't resume this file")) {
+    P.r81.on = 0;
+    P.startAt = startAt;
+    P.didResume = 1; /* (as the failed load left them: the error is handled as before) */
+    P.loadAt = P.r81.target;
+    return 0;
+  }
+  P.dts.convAt = P.r81.target;
+  P.r81.clkGen = 0;
+  /* a subtitle track the TV was drawing: read from the file instead, else off (the converted stream carries none) */
+  if (!strncmp(P.curSub, "emb:", 4) && SL.tv) {
+    int n = atoi(P.curSub + 4);
+    if (P.mkvTracksOk && mkv)
+      set_emb_sub(n, P.subMode);
+    else {
+      video_select_text(-1);
+      SL.tv = 0;
+      snprintf(P.curSub, sizeof P.curSub, "off");
+      if (mkv)
+        mkv_select(mkv, -1);
+      toast(T("This subtitle can’t be shown here"), 4000, NULL);
+      refresh_tray(4);
+    }
+  }
+  return 1;
+}
+static void r81_fail(const char *why) {
+  fprintf(stderr, "[player] #81: the converted stream failed (%s): the TV's error stands\n", why);
+  hls_conv_stop();
+  P.r81.on = P.r81.armed = P.r81.holding = 0;
+  P.dts.conv = 0;
+  P.dts.copyA = 0;
+  P.dts.dv = 0;
+  P.dts.fellBack = 1; /* (nothing converts again in this film) */
+  P.loadAt = P.r81.target; /* (the saved place stays) */
+  char m[300];
+  snprintf(m, sizeof m, "%s (%s)", T("This TV couldn’t play this video from the saved place"),
+           P.r81.err[0] ? P.r81.err : "702 Resume error");
+  fail(m);
+}
+/* the converted stream's place is its own clock's: not while a seek waits or its reload has not reported yet (saving,
+   marking watched, the credits card and autoplay read it); always 1 off the #81 stream */
+static int r81_place_sure(void) {
+  return !P.r81.on || (P.dts.conv == 2 && P.seekT < 0 && video_clock_seen() && !video_settling());
+}
+/* the #81 stream's wait for a picture: restarted for each load of it (a seek is a reload) and while it is paused
+   before a picture; every frame right after video_pump, before the no-picture check reads it */
+static void r81_watch(void) {
+  if (!P.r81.on || P.dts.conv != 2)
+    return;
+  unsigned g = video_load_generation();
+  if (g != P.r81.clkGen) {
+    P.r81.clkGen = g;
+    P.dts.convT0 = now_();
+  }
+  if (!video_live() && video_pause_intent())
+    P.dts.convT0 = now_();
+}
+/* the native resume load stops being watched for a 702 (a seek by the viewer, the place confirmed, another load) */
+static void r81_retire(void) {
+  P.r81.armed = P.r81.holding = 0;
+}
+/* each frame, with the state the error handling after it reads (one snapshot): 1 when that handling waits this frame
+   (the TV's 702 held, or the #81 stream's own failure dealt with) */
+static int r81_tick(VidState vs) {
+  if (!SB_WEBOS || P.failed)
+    return 0;
+  if (P.r81.on) {
+    r81_watch();
+    if (!r81_place_sure()) { /* (a seek or an audio reload on its way, live or not: no automatic step meanwhile) */
+      if (P.prompt.autoN)
+        P.prompt.t0 = now_();
+      if (P.endGoAt) {
+        P.endGoAt = 0;
+        P.ended = 0;
+      }
+    }
+    if (P.dts.conv == 2) { /* its failure, latched: a pause after it can't hide it */
+      unsigned eg;
+      char et[160];
+      int code = video_take_load_error(&eg, et, sizeof et);
+      if (vs == VID_ERROR || (code && eg == video_load_generation())) {
+        r81_fail(et[0] ? et : "error");
+        return 1;
+      }
+    }
+    if (P.dts.conv == 2 && vs == VID_ENDED && !video_clock_seen() && !video_settling() && P.seekT < 0) { /* ended before its clock ran: a failure, not the end */
+      r81_fail("ended before playing");
+      return 1;
+    }
+    return 0;
+  }
+  if (!P.r81.armed)
+    return 0;
+  if (video_load_generation() != P.r81.gen || P.dts.conv) {
+    r81_retire(); /* (another load took its place) */
+    return 0;
+  }
+  if (P.seekT >= 0) { /* the viewer's seek, queued: it supersedes the resume (a held or latched error goes to the usual
+                        handling, whatever the state says now) */
+    unsigned g;
+    char et[160];
+    int code = video_take_load_error(&g, et, sizeof et);
+    if (P.r81.holding || (code && g == P.r81.gen))
+      P.r81.release = 1;
+    r81_retire();
+    return 0;
+  }
+  int fresh = 0;
+  if (!P.r81.holding) {
+    unsigned g;
+    char et[160];
+    int code = video_take_load_error(&g, et, sizeof et); /* (latched: a pause or a later event can't hide it) */
+    if (!code && vs != VID_ERROR)
+      return 0; /* (retired when its place is confirmed or the viewer seeks) */
+    if (g != P.r81.gen || code != 702) {
+      r81_retire(); /* (another error: the usual handling reads it from the state) */
+      return 0;
+    }
+    fresh = 1;
+    P.r81.holding = 1;
+    snprintf(P.r81.err, sizeof P.r81.err, "%s", et);
+    fprintf(stderr, "[player] #81: the TV's 702 at %.0f s: held while the file's index is read\n", P.r81.target);
+  }
+  /* the deadline, 6 s from the load: a 702 that comes later recovers at once when the answer is already there; a
+     held 702 whose answer comes after it is not switched for */
+  int k = mkv_index_kind(mkv);
+  if (now_() - P.r81.t0 >= 6) {
+    if (k == MKV_IDX_PENDING || (k == MKV_IDX_CHAINED && !fresh))
+      k = -1;
+  } else if (k == MKV_IDX_PENDING && mkv)
+    return 1;
+  r81_retire();
+  if (k == MKV_IDX_CHAINED && r81_start()) {
+    fprintf(stderr, "[player] #81: Cues only through a second SeekHead: through the converter from %.0f s\n",
+            P.r81.target);
+    return 1;
+  }
+  static const char *const kn[] = { "pending", "unknown", "direct", "chained", "absent" };
+  fprintf(stderr, "[player] #81: index %s: the TV's error stands\n",
+          k < 0 ? "not known in time" : k <= 4 ? kn[k] : "?");
+  P.r81.release = 1; /* (handled as any stream's error from here, even if the TV's state has moved on) */
+  return 0;
+}
 static void start_video(void) {
   P.started = 1;
   P.isTrailer = !strcmp(P.type, "other");
@@ -5851,8 +6095,12 @@ static void start_video(void) {
     mkv_close(mkv);
     mkv = NULL;
   }
-  if (!P.isHls && !P.isTrailer && !strncmp(P.url, "http", 4))
-    mkv = mkv_open(P.url, P.startAt > 0 ? P.startAt : 0, P.isP2p); /* not Matroska: it gives up after one small read */
+  if (!P.isHls && !P.isTrailer && !strncmp(P.url, "http", 4)) {
+    int fl, idx = SB_WEBOS && !P.isP2p && hls_conv_available() &&
+                  (P.r81.armed || (P.dts.deferUntil && resume_sec(&fl) > 0)); /* (#81) */
+    mkv = mkv_open_index(P.url, P.startAt > 0 ? P.startAt : 0, P.isP2p, idx); /* not Matroska: it gives up after one
+                                                                                   small read */
+  }
   load_ext_subs(0);
   load_addon_subs(0);
   load_emb_tracks();
@@ -7036,6 +7284,7 @@ void player_tick(float dt) {
   if (!P.open)
     return;
   video_pump();
+  r81_watch(); /* (#81: a reload the pump just sent restarts the converted stream's wait for a picture) */
   sync_tick();
   css();
   if (P.failed && !P.closing && P.autoNextAt && now_() >= P.autoNextAt) {
@@ -7144,7 +7393,7 @@ void player_tick(float dt) {
     P.dts.played = 1; /* (each frame: a picture that ran, however briefly, says the TV plays it) */
   if (P.dts.conv == 2 && !P.failed &&
       (vs == VID_ERROR || video_audio_unsupported() ||
-       (!video_live() && now_() - P.dts.convT0 > (P.dts.forced ? 15 : 25)))) {
+       (!video_live() && !(P.r81.on && video_pause_intent()) && now_() - P.dts.convT0 > (P.dts.forced ? 15 : 25)))) {
     dts_conv_failed(vs == VID_ERROR             ? video_error()
                     : video_audio_unsupported() ? "audio refused"
                     : P.dts.forced              ? "no picture after 15 s"
@@ -7164,7 +7413,9 @@ void player_tick(float dt) {
   }
   if (P.dts.deferUntil)
     dts_defer_tick();
-  vs = video_state();
+  vs = video_state(); /* (one snapshot for #81 and the error handling below) */
+  if (r81_tick(vs))
+    return;
   if (vs == VID_ERROR && P.dts.nativeOrd)
     P.dts.nativeOrd = 0; /* the original stream failed: its error is handled as any stream's, below */
   if (vs == VID_ERROR && !P.failed && P.started && P.isP2p && !P.p2pRetried &&
@@ -7179,9 +7430,10 @@ void player_tick(float dt) {
     pl_load(P.url);
     vs = video_state();
   }
-  if (vs == VID_ERROR && !P.failed && P.started) {
+  if ((vs == VID_ERROR || P.r81.release) && !P.failed && P.started) {
     if (P.alt[0] && !P.altTried) {
       P.altTried = 1;
+      P.r81.release = 0;
       fprintf(stderr, "[player] error, the fallback URL\n");
       /* the place asked and not yet reached, else the last one reached */
       double at = P.loadAt > 0 ? P.loadAt : P.lastPos;
@@ -7316,10 +7568,10 @@ void player_tick(float dt) {
       hide_osd();
     if (vs == VID_PLAYING && now_() - P.lastSave >= 10) {
       save_progress(0);
-      if (dur() > 0 && video_time() / dur() > 0.95)
+      if (dur() > 0 && video_time() / dur() > 0.95 && r81_place_sure())
         mark_watched();
     }
-    if (vs == VID_ENDED && !P.ended) {
+    if (vs == VID_ENDED && !P.ended && r81_place_sure()) { /* (#81: not the end of a stream a seek replaces) */
       P.ended = 1;
       if (short_clip()) {
         /* a stale link's notice clip, not the title: nothing is saved or marked and the next episode does not start;
@@ -7344,6 +7596,10 @@ void player_tick(float dt) {
       else
         close_player(0, 0);
     }
+    if (P.endGoAt && !r81_place_sure()) { /* (#81: a seek after the end: the film goes on from there) */
+      P.endGoAt = 0;
+      P.ended = 0;
+    }
     if (P.endGoAt && now_() >= P.endGoAt) {
       P.endGoAt = 0;
       go_next();
@@ -7351,6 +7607,8 @@ void player_tick(float dt) {
         return;
     }
     check_prompt();
+    if (P.prompt.autoN && !r81_place_sure())
+      P.prompt.t0 = now_(); /* (#81: a seek on its way: the countdown waits for the stream's clock) */
     if (P.prompt.autoN && clip_suspect())
       P.prompt.autoN = 0; /* (a notice clip is not skipped through, and no credits start the next episode) */
     if (P.prompt.autoN && (P.prompt.k == 1 || P.prompt.k == 2) && now_() - P.prompt.t0 >= P.prompt.adur && !paused())
