@@ -1,0 +1,41 @@
+# Labels each new issue so the list can be filtered: needs-triage, a type (bug, enhancement, question), an area and a
+# platform, guessed from the words of the title and body by .github/scripts/triage-labels.sh. The priority (P1: high,
+# P2: medium, P3: low, backlog) is left to a person, who removes needs-triage when they set it.
+name: Triage
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  label:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+      - name: Add labels
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          NUMBER: ${{ github.event.issue.number }}
+          TITLE: ${{ github.event.issue.title }}
+        shell: bash
+        run: |
+          # the body from the event file (it can be too large for the environment), the labels as they are now (a
+          # person may have set some since the issue was opened)
+          BODY_FILE="$RUNNER_TEMP/body"
+          jq -r '.issue.body // "" | .[:65536]' "$GITHUB_EVENT_PATH" > "$BODY_FILE"
+          LABELS=$(gh issue view "$NUMBER" -R "$REPO" --json labels --jq '.labels[].name')
+          export BODY_FILE LABELS
+          out=$(bash .github/scripts/triage-labels.sh)
+          [ -n "$out" ] || exit 0 # (the script prints each label once, never an empty line)
+          mapfile -t labels <<<"$out"
+          printf '%s\n' "${labels[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+          joined=$(IFS=,; echo "${labels[*]}")
+          gh issue edit "$NUMBER" -R "$REPO" --add-label "$joined"
