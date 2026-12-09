@@ -25,6 +25,8 @@ tools/release.sh build X.Y.Z                   # every package from empty folder
 tools/release.sh mac X.Y.Z                     # on a Mac, the same commit: the DMG, then copied into that dist/X.Y.Z
 ```
 
+C tests: `SB_ASAN=1 bash tests/run-all.sh` builds and runs every test that needs only a compiler, SDL2's headers, libcurl and zlib, with AddressSanitizer and UBSan, and lists the ones that fail (the same command runs in `.github/workflows/tests.yml` on every pull request); one test alone is `bash tests/<dir>/run.sh`, `SB_ASAN=1` for the sanitizers. `tests/best/run.sh` (needs the web app's sources), `tests/dts` (a video) and `tests/nuvio/app_test.sh` (the whole app on xvfb) are run by hand. On a Mac, AddressSanitizer aborts in Homebrew SDL2's loader, so run `SKIP="nuvio subs" SB_ASAN=1 bash tests/run-all.sh` there.
+
 Android tests on the emulator: `python tools/android/test/run.py --build` (after `tools/android/test/media.sh`). The script's header says what it needs.
 
 Code style: the C code follows `.clang-format` at the repo root, with clang-format 19.1.7 (`pip install clang-format==19.1.7`). Run `tools/format.sh` before you commit; `tools/format.sh --check` lists the files that still need it. `third_party/` keeps its upstream style.
