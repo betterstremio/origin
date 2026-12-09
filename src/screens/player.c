@@ -1502,24 +1502,29 @@ static void auto_external(int list, const SubEntry *e, const char *why) {
   set_ext_sub(list,e,1);
   sync_auto_arm();
 }
+/* the preferred add-on's track in this language, when it has one */
+static int auto_preferred(const char *w) {
+  int preferred = -1;
+  for (int i = 0; i < P.nAdx; i++)
+    if (P.adx[i].preferred && auto_candidate(&P.adx[i], w) &&
+        (preferred < 0 || P.adx[i].preferred < P.adx[preferred].preferred))
+      preferred = i;
+  if (preferred < 0)
+    return 0;
+  auto_external(2, &P.adx[preferred], "preferred add-on");
+  return 1;
+}
 static void auto_sub(void) {
   if (!P.subAutoReady || P.subMode == SUB_MANUAL || P.subMode == SUB_AUTO_PICKED || P.isTrailer)
     return;
   const char *want = want_sub();
   if (!*want)
     return;
+  /* "Subtitles in the file first": the file's own track in the language wins over the preferred add-on's */
+  int fileFirst = P.adxUsePreference && !strcmp(store_get("subsFileFirst", "false"), "true");
   for (const char *w = want; w; w = w == want ? subs_lang_fallback(want) : NULL) {
-    if (P.adxUsePreference) {
-      int preferred = -1;
-      for (int i = 0; i < P.nAdx; i++)
-        if (P.adx[i].preferred && auto_candidate(&P.adx[i], w) &&
-            (preferred < 0 || P.adx[i].preferred < P.adx[preferred].preferred))
-          preferred = i;
-      if (preferred >= 0) {
-        auto_external(2,&P.adx[preferred],"preferred add-on");
-        return;
-      }
-    }
+    if (P.adxUsePreference && !fileFirst && auto_preferred(w))
+      return;
     if (P.subMode == SUB_INTERIM)
       return;
     int em = -1;
@@ -1527,7 +1532,7 @@ static void auto_sub(void) {
       if (lang_match(P.emb[j].lang, w) && (em < 0 || (P.emb[em].forced && !P.emb[j].forced)))
         em = j;
     if (em >= 0) {
-      int interim = P.adxUsePreference && (P.adxPreferredPending || P.adxRetryAt);
+      int interim = P.adxUsePreference && !fileFirst && (P.adxPreferredPending || P.adxRetryAt);
       fprintf(stderr,"[subs] auto: %s -> embedded/%s\n",interim ? "waiting for preferred add-on" : "in file", P.emb[em].lang);
       set_emb_sub(P.emb[em].idx, interim ? SUB_INTERIM : SUB_AUTO_PICKED);
       return;
@@ -1537,6 +1542,8 @@ static void auto_sub(void) {
         P.embWaitAt = now_() + 8;
       return;
     }
+    if (fileFirst && auto_preferred(w))
+      return;
     if (P.adxUsePreference && (P.adxPreferredPending || (P.extLoading && !P.extRetryAt && !P.nExt)))
       return;
     for (int i = 0; i < P.nExt; i++)
