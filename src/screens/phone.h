@@ -60,6 +60,10 @@ void phone_peek_shut_now(void); /* gone at once, no motion (the app sent to the 
 
 /* the streams sheet */
 void phone_streams_show(const char *type, const char *id, const char *vid, const char *title, const char *label);
+/* from the player's failure screen (videos: the title's, to name the episode) */
+struct cJSON;
+void phone_streams_open_for(const char *type, const char *id, const char *vid, const char *title,
+                            const struct cJSON *videos);
 void phone_streams_close(void);
 int phone_streams_on(void);
 

@@ -13,6 +13,7 @@
 #include "core/audiolang.h"
 #include "core/best.h"
 #include "core/stremio.h"
+#include "core/json.h"
 #include "platform/plat.h"
 #include "ui/gfx.h"
 #include "ui/text.h"
@@ -323,6 +324,20 @@ void phone_streams_show(const char *type, const char *id, const char *vid, const
   rebuild();
   app_overlay = &sheet;
   sb_streams_ex(type, vid, on_part, on_done, on_ans, (void *)(uintptr_t)S.tok);
+}
+/* the player's failure screen asks for the list: the episode's label is read from the videos the player holds */
+void phone_streams_open_for(const char *type, const char *id, const char *vid, const char *title,
+                            const struct cJSON *videos) {
+  char lb[300] = "";
+  const cJSON *v;
+  cJSON_ArrayForEach(v, videos)
+    if (!strcmp(js_str(v, "id", ""), vid) && strcmp(vid, id)) {
+      int sn = (int)js_num(v, "season", 0), ep = (int)js_num(v, "episode", js_num(v, "number", 0));
+      const char *n = js_str(v, "name", js_str(v, "title", ""));
+      snprintf(lb, sizeof lb, "S%d \xc2\xb7 E%d%s%s", sn, ep, *n ? "  \xc2\xb7  " : "", n);
+      break;
+    }
+  phone_streams_show(type, id, vid, title, lb);
 }
 void phone_streams_close(void) {
   if (!S.open || S.closing)
