@@ -102,6 +102,16 @@ const char *best_source_of(const char *label);
    when the stream names the wanted one; the last is "Debrid" (a cached / verified debrid file), "P2P" or "Direct";
    "Debrid", "P2P" and "Direct" go through T()). r from best_rate / best_pick_l, langs may be NULL */
 void best_badge(const BestRate *r, const BestLangs *langs, char *out, size_t cap);
+/* a stream's text read into what a list row shows: the tags the player's info chips read (resolution, HDR, audio), the
+   source, the codec, the size (Stream.size, else the text's), the seeds a P2P stream announces (-1 none), the audio
+   languages as two-letter codes (langs' first and second first, three at most, "+N" for more), and the release's own
+   name tidied (the title, a leading symbol and the extension taken off). langs and title may be NULL */
+typedef struct {
+  char res[8], hdr[32], audio[32], source[12], codec[8], langs[40], release[192];
+  double sizeMB;
+  int seeds, multi;
+} StreamTags;
+void best_stream_tags(const Stream *s, const BestLangs *langs, const char *title, StreamTags *out);
 /* the order from the store: "autoBestRank" picture (default) | lang | custom, and for custom "autoBestOrder", a comma
    list of lang,res,quality,size,direct,addon. Unknown and repeated ids are dropped, missing ones follow in the order
    res,lang,quality,size,direct,addon; empty or garbage gives that order */
