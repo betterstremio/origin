@@ -45,6 +45,7 @@
 #include "ui/nerds.h"
 #include <math.h>
 #include <SDL2/SDL.h>
+#define EMB_MAX 64 /* subtitle tracks listed from the file: a streaming-service pack carries 30 or more */
 
 #ifndef SB_WINDOWED
 #define SB_WINDOWED 0
@@ -529,7 +530,7 @@ static struct {
   int ncues;
   int subEnc; /* the code page the chosen external subtitle is read in when it is not UTF-8: a SUBS_CS_ value */
   double subDelay;
-  VidTrack emb[16];
+  VidTrack emb[EMB_MAX];
   int nEmb;
   int subAutoReady;
   enum { SUB_SEARCH, SUB_INTERIM, SUB_AUTO_PICKED, SUB_MANUAL } subMode;
@@ -1203,7 +1204,7 @@ static struct {
   double at, checkAt;
   int wait, tv, mkv, failed, shown, retry, ready, pendingEnc;
 } SL;
-static int embKind[16]; /* the listed embedded tracks: 1 plain text, 2 SubStation, 0 unknown (the TV's list) */
+static int embKind[EMB_MAX]; /* the listed embedded tracks: 1 plain text, 2 SubStation, 0 unknown (the TV's list) */
 /* an embedded track's name in the lists: its own title, else its language, else "Track 3" and what it is (some files
    name and tag none of their tracks: a bare "#" said nothing) */
 static void emb_label(int i, char *out, size_t cap) {
@@ -1219,7 +1220,7 @@ static void emb_label(int i, char *out, size_t cap) {
     snprintf(out, cap, "%s", t->lang);
   else
     snprintf(out, cap, "%s", T1("Track {n}", "n", num));
-  if (!(t->name[0] && strcmp(t->name, "#")) && i < 16 && embKind[i]) {
+  if (!(t->name[0] && strcmp(t->name, "#")) && i < EMB_MAX && embKind[i]) {
     size_t l = strlen(out);
     snprintf(out + l, cap - l, " · %s", embKind[i] == 2 ? "ASS" : T("Text"));
   } /* (the format's own short name: the column is narrow) */
@@ -1250,8 +1251,8 @@ static void sub_reset(void) {
   memset(embKind, 0, sizeof embKind);
 }
 static int tv_has_text(int n) {
-  VidTrack t[24];
-  int k = video_text_tracks(t, 24);
+  VidTrack t[EMB_MAX];
+  int k = video_text_tracks(t, EMB_MAX);
   for (int i = 0; i < k; i++)
     if (t[i].idx == n)
       return 1;
@@ -1744,9 +1745,9 @@ static void load_emb_tracks(void) {
   if (mkv && st != MKV_FALLBACK && !mkv_listed(mkv))
     return; /* the file's head is still being read */
   if (mkv && st != MKV_FALLBACK) {
-    MkvTrack t[16];
-    int n = mkv_tracks(mkv, t, 16), k = 0;
-    for (int i = 0; i < n && k < 16; i++) {
+    MkvTrack t[EMB_MAX];
+    int n = mkv_tracks(mkv, t, EMB_MAX), k = 0;
+    for (int i = 0; i < n && k < EMB_MAX; i++) {
       if (!t[i].text)
         continue;
       embKind[k] = strstr(t[i].codec, "ASS") || strstr(t[i].codec, "SSA") ? 2 : 1;
@@ -1761,7 +1762,7 @@ static void load_emb_tracks(void) {
     P.embKnown = 1;
     P.mkvTracksOk = 1;
   } else {
-    P.nEmb = video_text_tracks(P.emb, 16);
+    P.nEmb = video_text_tracks(P.emb, EMB_MAX);
     memset(embKind, 0, sizeof embKind);
     P.mkvTracksOk = 0;
     if (P.nEmb || video_live())
