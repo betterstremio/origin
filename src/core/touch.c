@@ -13,6 +13,8 @@
 #define HOLD_S 0.45 /* a long press */
 #define FRICTION 2.1f /* a fling's slowing, per second (about iOS's normal rate) */
 #define VMAX 7000.0f /* dp per second */
+#define EDGE 20.0f /* dp from the screen's side where a swipe in goes Back (iOS's own gesture) */
+#define EDGE_GO 72.0f /* dp it must travel across */
 
 /* ---- the scroller ---- */
 void scroller_limits(Scroller *s, float min, float max) {
@@ -126,6 +128,7 @@ static int reg_has(const Region *r, float x, float y) {
 #define NS 8
 static struct {
   int down, moved, held, caught, axis; /* axis 0 x, 1 y */
+  int edge; /* it landed on the screen's leading edge: a swipe in from there is Back */
   float x0, y0, x, y;
   double t0;
   Hit hit;
@@ -186,6 +189,7 @@ void touch_down(float x, float y) {
   F.x0 = F.x = x;
   F.y0 = F.y = y;
   F.t0 = now_s();
+  F.edge = app_swipe_back_ok() && (app_rtl() ? x > SB_W - EDGE : x < EDGE);
   const Hit *h = hit_at(x, y);
   if (h) {
     F.hit = *h;
@@ -249,7 +253,7 @@ void touch_move(float x, float y) {
     if (dx * dx + dy * dy < SLOP * SLOP)
       return;
     F.moved = 1;
-    if (!F.held)
+    if (!F.held && !F.edge)
       begin_drag();
     app_touch();
   }
@@ -289,6 +293,10 @@ void touch_up(float x, float y) {
     if (getenv("SB_TOUCHLOG"))
       fprintf(stderr, "[touch] fling %.0f dp/s\n", -v);
     F.drag = NULL;
+  } else if (F.edge && F.moved) {
+    float dx = (app_rtl() ? -1 : 1) * (x - F.x0), dy = fabsf(y - F.y0);
+    if (dx >= EDGE_GO && dx > dy * 1.5f)
+      app_back();
   } else if (!F.moved && !F.held && !F.caught)
     tap(F.x0, F.y0);
   F.down = 0;
