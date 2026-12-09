@@ -1441,7 +1441,15 @@ int main(int argc, char **argv) {
           }
       } /* full-screen layers */
       else {
-        app_draw();
+        { /* the start screen of a phone hides the page under it completely: the page still runs (it asks for its
+             pictures as it draws), but nothing of it is painted, which is most of the cost of those frames */
+          int hidden = splash_covers();
+          if (hidden)
+            gfx_clip_push(-8, -8, 1, 1);
+          app_draw();
+          if (hidden)
+            gfx_clip_pop();
+        }
         splash_draw();
         castlink_draw();
         nerds_draw();

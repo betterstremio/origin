@@ -68,6 +68,9 @@ static void splash_end(void) {
 int splash_up(void) {
   return on;
 }
+int splash_covers(void) {
+  return on && !gone && frozenX < 0 && form_touch();
+}
 int splash_signed_in(void) {
   return on && signedAt > 0;
 }
@@ -94,13 +97,22 @@ static void arc_draw(float cx, float cy, float r0, float r1, float a0, float a1,
   if (a1 <= a0 || r1 <= r0)
     return;
   float f = 1.2f / gfx_scale(), span = a1 - a0;
-  int n = (int)(span / (2 * 3.14159265f) * 128) + 2;
+  /* segments by the ring's size on the screen: a chord off the circle by no more than 0.15 of a pixel (a small ring,
+     the O in the word, needs about half of the 128 a huge one has when the camera flies through it) */
+  int full = 128, ph = form_touch();
+  if (ph) {
+    full = (int)(2 * 3.14159265f / sqrtf(1.2f / (r1 * gfx_scale() + 1))) + 1;
+    full = full < 24 ? 24 : full > 128 ? 128 : full;
+  }
+  int n = (int)(span / (2 * 3.14159265f) * full) + 2;
   float rr[4] = { r0 - f > 0 ? r0 - f : 0, r0, r1, r1 + f };
   uint32_t cc[4] = { col_alpha(c, 0), c, c, col_alpha(c, 0) };
   float pc = cosf(a0), ps = sinf(a0);
   for (int i = 1; i <= n; i++) {
     float a = a0 + span * i / n, nc = cosf(a), ns = sinf(a);
     for (int j = 0; j < 3; j++) {
+      if (ph && rr[j + 1] <= rr[j])
+        continue; /* (a disc has no inner soft edge) */
       float px[4] = { cx + rr[j] * pc, cx + rr[j] * nc, cx + rr[j + 1] * nc, cx + rr[j + 1] * pc },
             py[4] = { cy + rr[j] * ps, cy + rr[j] * ns, cy + rr[j + 1] * ns, cy + rr[j + 1] * ps };
       uint32_t q[4] = { cc[j], cc[j], cc[j + 1], cc[j + 1] };
