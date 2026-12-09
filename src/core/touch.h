@@ -22,6 +22,17 @@ int scroller_moving(const Scroller *s);
 void scroller_to(Scroller *s, float off); /* glides there (0.3 s) */
 void scroller_set(Scroller *s, float off); /* there at once */
 
+/* A sheet that follows the finger down (a bottom sheet's body): while a finger drags down from inside the region,
+   dy is how far, and the screen draws the sheet that much lower; when it lifts, end(dy, v) is told how far it is and how
+   fast it was going (dp per second, down is positive) and decides: dismiss or spring back. It takes the drag only
+   while every scroller under the finger is at its start, so a list that is scrolled still scrolls first. */
+typedef struct {
+  float dy;
+  int drag;
+  void (*end)(float dy, float v);
+} Pull;
+void touch_pull(float x, float y, float w, float h, Pull *p); /* registered before the scrollers it covers */
+
 void touch_begin_frame(void); /* with hit_begin: this frame's regions replace the last */
 void touch_region(float x, float y, float w, float h, Scroller *sx,
                   Scroller *sy); /* layout units, through the transform */
