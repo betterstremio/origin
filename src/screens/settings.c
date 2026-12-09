@@ -271,8 +271,11 @@ enum { PB_AUTO, PB_LANG, PB_BEST, PB_ORIG, PB_SUBS, PB_RES, PB_QUAL, PB_TYPE, PB
 enum { AB_ON, AB_MODE, AB_NOLANG, AB_ORDER, AB_N };
 static Setting recsS[12 + RECS_MAX_LANGS];
 static Setting prefBase[PB_N], prefS[PB_N], autoBase[AB_N], autoS[AB_N];
-static Setting playBase[12], playS[12], subsS[9], audS[3], lookS[6], langS[2], keyS[5], addonS[40], acctS[1], supS[7],
-    profS[4];
+/* the addons' switches, and the "Sync addons now" row before them. It was 40, so an account with more than 39 addons had the
+   rest left out of this list (they still ran); a Setting is about 4 KB, so 128 rows are half a megabyte of static memory */
+#define MAX_ADDON_ROWS 128
+static Setting playBase[12], playS[12], subsS[9], audS[3], lookS[6], langS[2], keyS[5], addonS[MAX_ADDON_ROWS],
+    acctS[1], supS[7], profS[4];
 static Opt subProviderOpts[ADDONS_MAX + 1];
 static char subProviderKeys[ADDONS_MAX][SUBS_PROVIDER_KEY_SIZE], subProviderNames[ADDONS_MAX][96];
 static Cat cats[NCAT];
@@ -373,7 +376,7 @@ static int addon_opts(void) {
     cJSON_ArrayForEach(a, l) {
       const cJSON *m = js_obj(a, "manifest");
       const char *nm = js_str(m, "name", "");
-      if (!*nm || n >= 40)
+      if (!*nm || n >= MAX_ADDON_ROWS)
         continue;
       char key[160], ak[150];
       sb_addon_key(a, ak, sizeof ak);
