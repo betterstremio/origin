@@ -1,7 +1,10 @@
-/* A title's streams on a phone: a sheet that rises from the bottom over the page. At its head the name and the
-   episode; then chips (All, and one per addon); then the list, the stream last played first and the best pick for
-   this device next (when that setting is on), each row its addon, its name and its details. A tap plays it; Back,
-   a tap above the sheet or the close button shuts it. The lookups are the TV sheet's (core/stremio.c). */
+/* A title's streams on a phone: a bottom sheet that rises over the page, with a grab handle; a finger drags it down
+   to dismiss, a tap above it, the close button or Back shuts it too. At its head the name, the episode and how many
+   sources came; then chips (All, one per addon) and the sort; then the list, the stream last played first and the best
+   pick for this device next (when that setting is on). A row reads like a source list, not an addon's dump: the
+   resolution as a badge, the release's name, pills for HDR, audio, source and codec, and the size, seeders and
+   languages, all read from the stream's text by the same code the player's info chips use (core/best.c). A tap plays
+   a row; a long press or the (i) opens its raw text. The lookups are the TV sheet's (core/stremio.c). */
 #include "screens/phone.h"
 #include "core/form.h"
 #include "core/i18n.h"
@@ -15,6 +18,7 @@
 #include "ui/text.h"
 #include "ui/icon.h"
 #include "ui/widgets.h"
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -50,6 +54,12 @@ static struct {
   Scroller list, chips;
   BestLangs langs; /* this title's audio languages */
   unsigned langVer;
+  int sort; /* 0 the addons' own order, in sections; 1 best first, one list */
+  int detail; /* the row whose raw text is open, -1 none */
+  char raw[1400];
+  Pull pull; /* the finger dragging the sheet down */
+  Tween rel; /* the sheet springing back up after a short drag */
+  StreamTags tag[MAXI]; /* what each row shows, read once per rebuild */
 } S;
 static Screen sheet;
 
@@ -61,6 +71,28 @@ static void groups_clear(void) {
   memset(S.g, 0, sizeof S.g);
   S.ng = 0;
 }
+typedef struct {
+  const Stream *s;
+  int g, ord;
+  double sc;
+} Ranked;
+static int ranked_cmp(const void *a, const void *b) {
+  const Ranked *x = a, *y = b;
+  return x->sc < y->sc ? 1 : x->sc > y->sc ? -1 : x->ord - y->ord;
+}
+/* best first: the score the automatic pick uses (core/best.c), plus its language tiers; what it would leave out (a
+   cam, a file not cached yet) goes last */
+static double rank_of(const Stream *s, double dur) {
+  BestRate r;
+  if (!best_rate(s, NULL, -1, dur, &r))
+    return -1e9;
+  int t = best_lang_tier(s, &S.langs);
+  return r.sc + (t == 0 ? 60 : t == 1 ? 30 : t == 3 ? -160 : 0);
+}
+static void tags_read(void) {
+  for (int i = 0; i < S.n; i++)
+    best_stream_tags(S.items[i], &S.langs, S.title, &S.tag[i]);
+}
 static void rebuild(void) {
   int n = 0;
   if (S.hasResume && S.filter < 0) {
@@ -70,21 +102,49 @@ static void rebuild(void) {
     n++;
   }
   int first = n;
-  for (int g = 0; g < S.ng && n < MAXI - 1; g++) {
-    if (S.filter >= 0 && g != S.filter)
-      continue;
-    for (int i = 0; i < S.g[g].n && n < MAXI - 1; i++) {
-      S.items[n] = &S.g[g].items[i];
+  if (S.sort == 1) {
+    static Ranked rk[MAXI];
+    int m = 0;
+    double dur = best_dur(sb_meta_cached(S.type, S.id), S.type);
+    for (int g = 0; g < S.ng; g++) {
+      if (S.filter >= 0 && g != S.filter)
+        continue;
+      for (int i = 0; i < S.g[g].n && m < MAXI - 2; i++, m++)
+        rk[m] = (Ranked){ &S.g[g].items[i], g, m, rank_of(&S.g[g].items[i], dur) };
+    }
+    qsort(rk, (size_t)m, sizeof rk[0], ranked_cmp);
+    for (int i = 0; i < m && n < MAXI - 1; i++) {
+      S.items[n] = rk[i].s;
       S.kind[n] = R_PLAIN;
-      S.group[n] = g;
+      S.group[n] = rk[i].g;
       n++;
     }
-  }
+  } else
+    for (int g = 0; g < S.ng && n < MAXI - 1; g++) {
+      if (S.filter >= 0 && g != S.filter)
+        continue;
+      for (int i = 0; i < S.g[g].n && n < MAXI - 1; i++) {
+        S.items[n] = &S.g[g].items[i];
+        S.kind[n] = R_PLAIN;
+        S.group[n] = g;
+        n++;
+      }
+    }
   if (best_on() && S.filter < 0 && n > first) {
     BestRate r;
-    const Stream *b = best_pick_l(S.items + first, n - first, best_dur(sb_meta_cached(S.type, S.id), S.type), NULL, -1,
-                                  &r, &S.langs);
+    const Stream *b =
+        best_pick_l(S.items + first, n - first, best_dur(sb_meta_cached(S.type, S.id), S.type), NULL, -1, &r, &S.langs);
     if (b && n < MAXI) {
+      if (S.sort == 1) { /* one list: the pick leaves its place and goes first */
+        for (int i = first; i < n; i++)
+          if (S.items[i] == b) {
+            memmove(S.items + i, S.items + i + 1, (size_t)(n - i - 1) * sizeof *S.items);
+            memmove(S.kind + i, S.kind + i + 1, (size_t)(n - i - 1) * sizeof *S.kind);
+            memmove(S.group + i, S.group + i + 1, (size_t)(n - i - 1) * sizeof *S.group);
+            n--;
+            break;
+          }
+      }
       memmove(S.items + first + 1, S.items + first, (size_t)(n - first) * sizeof *S.items);
       memmove(S.kind + first + 1, S.kind + first, (size_t)(n - first) * sizeof *S.kind);
       memmove(S.group + first + 1, S.group + first, (size_t)(n - first) * sizeof *S.group);
@@ -97,6 +157,8 @@ static void rebuild(void) {
     }
   }
   S.n = n;
+  S.detail = -1;
+  tags_read();
 }
 /* each addon's rows, the user's audio language first: as the TV sheet takes them (streams.c derive()), from what the
    addon sent, again when the languages change */
@@ -208,11 +270,32 @@ static void on_ans(int pending, int count, int idx, void *ud) {
   }
 }
 
+static float sheet_h(void) {
+  return SB_H * 0.88f;
+}
+/* the finger lifted: a drag past a quarter of the sheet, or a quick flick down, dismisses it from where it is; less
+   springs it back */
+static void pull_end(float dy, float v) {
+  float H = sheet_h();
+  S.pull.dy = 0;
+  if (dy > H * 0.25f || (v > 700 && dy > 12)) {
+    tween_set(&S.rel, 0);
+    tween_set(&S.k, 1 - dy / H);
+    phone_streams_close();
+  } else {
+    tween_set(&S.rel, dy);
+    tween_to(&S.rel, 0, 0.25f, EASE_STD);
+  }
+}
 void phone_streams_show(const char *type, const char *id, const char *vid, const char *title, const char *label) {
   groups_clear();
   memset(S.items, 0, sizeof S.items);
   S.n = 0;
   S.filter = -1;
+  S.detail = -1;
+  S.pull.end = pull_end;
+  S.pull.dy = 0;
+  tween_set(&S.rel, 0);
   S.bestSum[0] = S.bestBadge[0] = 0;
   S.pending = 0;
   S.asked = 0;
@@ -290,6 +373,7 @@ static int key(int k) {
 }
 static void tick(float dt) {
   tween_tick(&S.k, dt);
+  tween_tick(&S.rel, dt);
   scroller_tick(&S.list, dt);
   scroller_tick(&S.chips, dt);
   if (S.open && !S.closing && audiolang_version() != S.langVer)
@@ -303,30 +387,235 @@ static void tick(float dt) {
   }
 }
 
-/* a row's height for its text (the name's lines, the details' lines) */
-static void row_text(int i, const char **name, const char **desc) {
-  const Stream *s = S.items[i];
-  *name = s->name;
-  *desc = s->title[0] ? s->title : s->filename;
-  if (!s->url[0] && s->ext[0])
-    *desc = T("Opens in your browser");
+/* ---- the rows ---- */
+#define ROW_PAD 12.0f
+#define BADGE_W 46.0f
+#define BADGE_H 26.0f
+#define SEC_H 30.0f /* an addon's section head */
+#define PILL_H 20.0f
+
+/* the extra pills a row shows: HDR first (lit), then the sound, the source, the codec */
+typedef struct {
+  char t[24];
+  int hot;
+} RowPill;
+static int pills_of(const StreamTags *g, RowPill *p, int max) {
+  int n = 0;
+  char hdr[32];
+  snprintf(hdr, sizeof hdr, "%s", g->hdr);
+  for (char *q = hdr; *q && n < max;) {
+    char *e = strstr(q, " \xc2\xb7 ");
+    if (e)
+      *e = 0;
+    snprintf(p[n].t, sizeof p[n].t, "%s", q);
+    p[n++].hot = 1;
+    if (!e)
+      break;
+    q = e + 4;
+  }
+  if (g->audio[0] && n < max) { /* "EAC3 Atmos 5.1" as the sound's name on a box: "DD+ Atmos 5.1" */
+    const char *a = g->audio;
+    if (!strncmp(a, "EAC3", 4))
+      snprintf(p[n].t, sizeof p[n].t, "DD+%s", a + 4);
+    else if (!strncmp(a, "AC3", 3))
+      snprintf(p[n].t, sizeof p[n].t, "DD%s", a + 3);
+    else
+      snprintf(p[n].t, sizeof p[n].t, "%s", a);
+    p[n++].hot = 0;
+  }
+  if (g->source[0] && n < max) {
+    snprintf(p[n].t, sizeof p[n].t, "%s", g->source);
+    p[n++].hot = 0;
+  }
+  if (g->codec[0] && n < max) {
+    snprintf(p[n].t, sizeof p[n].t, "%s", g->codec);
+    p[n++].hot = 0;
+  }
+  return n;
 }
-static float row_h(int i, float w) {
-  const char *nm, *ds;
-  row_text(i, &nm, &ds);
-  int a = text_wrap_count(nm, w, 2, PH_TX_BODY + 1, 700, 0),
-      b = *ds ? text_wrap_count(ds, w, 4, PH_TX_SMALL + 1, 400, 0) : 0;
-  return 12 + 18 + a * 20 + (b ? 4 + b * 18 : 0) + (S.kind[i] == R_BEST && S.bestSum[0] ? 22 : 0) + 12;
+static void size_text(double mb, char *out, size_t cap) {
+  if (mb >= 1024)
+    snprintf(out, cap, "%.1f GB", mb / 1024);
+  else if (mb > 0)
+    snprintf(out, cap, "%.0f MB", mb);
+  else
+    out[0] = 0;
+}
+/* the line under the pills: "21.3 GB · 15 seeds · ES · EN · Torrentio" (the addon when rows are not in its section) */
+static void meta_text(int i, int withAddon, char *out, size_t cap) {
+  const Stream *s = S.items[i];
+  const StreamTags *g = &S.tag[i];
+  char b[48], parts[5][96];
+  int n = 0;
+  size_text(g->sizeMB, b, sizeof b);
+  if (b[0])
+    snprintf(parts[n++], 96, "%s", b);
+  if (g->seeds >= 0) {
+    char c[16];
+    snprintf(c, sizeof c, "%d", g->seeds);
+    snprintf(parts[n++], 96, "%s", T1("{n} seeds", "n", c));
+  }
+  if (g->langs[0])
+    snprintf(parts[n++], 96, "%s", g->langs);
+  else if (g->multi)
+    snprintf(parts[n++], 96, "%s", T("Multi"));
+  if (!s->url[0] && s->ext[0])
+    snprintf(parts[n++], 96, "%s", T("Opens in your browser"));
+  if (withAddon && s->addon[0])
+    snprintf(parts[n++], 96, "%s", s->addon);
+  size_t k = 0;
+  out[0] = 0;
+  for (int q = 0; q < n && k + 1 < cap; q++)
+    k += (size_t)snprintf(out + k, cap - k, "%s%s", q ? "  \xc2\xb7  " : "", parts[q]);
+}
+/* the raw text, for the details: the addon's name and description on one line each, without the invisible joiners
+   and selectors addons put between symbols */
+static void raw_of(const Stream *s, char *out, size_t cap) {
+  char src[1200];
+  snprintf(src, sizeof src, "%s\n%s\n%s", s->name, s->title, s->filename);
+  size_t k = 0;
+  int pend = 0;
+  for (const unsigned char *p = (const unsigned char *)src; *p && k + 4 < cap; p++) {
+    if (p[0] == 0xe2 && p[1] == 0x80 && p[2] >= 0x8b && p[2] <= 0x8f) {
+      p += 2;
+      continue;
+    }
+    if (p[0] == 0xef && p[1] == 0xb8 && p[2] >= 0x80 && p[2] <= 0x8f) {
+      p += 2;
+      continue;
+    }
+    if (*p == '\n' || *p == ' ') {
+      pend = pend || *p == '\n' ? 2 : 1;
+      continue;
+    }
+    if (pend && k)
+      k += (size_t)snprintf(out + k, cap - k, "%s", pend == 2 ? "  \xc2\xb7  " : " ");
+    pend = 0;
+    out[k++] = (char)*p;
+  }
+  out[k] = 0;
+}
+static float row_h(int i) {
+  const StreamTags *g = &S.tag[i];
+  RowPill p[8];
+  int np = pills_of(g, p, 8);
+  float h = ROW_PAD + (S.kind[i] != R_PLAIN ? 16 : 0) + 20 + (np ? 4 + PILL_H : 0) + 4 + 18 + ROW_PAD;
+  float min = ROW_PAD + BADGE_H + 6 + 16 + ROW_PAD;
+  if (h < min)
+    h = min;
+  if (S.detail == i) {
+    h += 10 + 4 * 18 + 8;
+  }
+  return h;
+}
+static void sort_act(int a, int b) {
+  (void)a;
+  (void)b;
+  S.sort = !S.sort;
+  rebuild();
+  scroller_set(&S.list, 0);
+}
+static void detail_act(int i, int b) {
+  (void)b;
+  if (i < 0 || i >= S.n)
+    return;
+  S.detail = S.detail == i ? -1 : i;
+  if (S.detail == i)
+    raw_of(S.items[i], S.raw, sizeof S.raw);
+}
+static void retry_act(int a, int b) {
+  (void)a;
+  (void)b;
+  char type[16], id[64], vid[80], title[256], label[300];
+  snprintf(type, sizeof type, "%s", S.type);
+  snprintf(id, sizeof id, "%s", S.id);
+  snprintf(vid, sizeof vid, "%s", S.vid);
+  snprintf(title, sizeof title, "%s", S.title);
+  snprintf(label, sizeof label, "%s", S.label);
+  phone_streams_show(type, id, vid, title, label);
+}
+static void draw_badge(const StreamTags *g, float x, float y) {
+  int k4 = !strcmp(g->res, "4K"), hd = !strcmp(g->res, "1080p") || !strcmp(g->res, "1440p");
+  gfx_rrect(x, y, BADGE_W, BADGE_H, 7, k4 ? ACC : WHITE_A(hd ? 44 : 22));
+  const char *t = g->res[0] ? g->res : "\xe2\x80\x94";
+  text_draw(t, x + BADGE_W / 2, y + BADGE_H / 2 - text_line_height(13) / 2.0f, 13, 800,
+            k4          ? ACC_FG
+            : g->res[0] ? PH_TXT
+                        : PH_TXT2,
+            0, BADGE_W - 6, ALIGN_CENTER);
+}
+static void draw_row(int i, float x, float y, float W, float h, int withAddon) {
+  const Stream *s = S.items[i];
+  const StreamTags *g = &S.tag[i];
+  float cw = W - 2 * PH_M, cx = x + PH_M, tx = cx + ROW_PAD + BADGE_W + 12, rw = cw - (tx - cx) - ROW_PAD - 26;
+  int pr = touch_pressed(NULL, play_act, i, 0), sp = S.kind[i] != R_PLAIN;
+  gfx_rrect(cx, y, cw, h - 8, 12, pr ? WHITE_A(34) : sp ? col_alpha(ACC | 0xff000000u, 0.22f) : WHITE_A(10));
+  draw_badge(g, cx + ROW_PAD, y + ROW_PAD);
+  const char *cache = stream_cache_icon(s);
+  float by = y + ROW_PAD + BADGE_H + 6;
+  if (cache)
+    icon_draw(cache, cx + ROW_PAD + BADGE_W / 2 - 8, by, 16, s->cache == STREAM_CACHE_READY ? ACC : PH_TXT2);
+  else if (s->p2p)
+    text_draw(T("P2P"), cx + ROW_PAD + BADGE_W / 2, by, 11, 700, PH_TXT2, 0, BADGE_W, ALIGN_CENTER);
+  float ty = y + ROW_PAD;
+  if (sp) {
+    text_draw(S.kind[i] == R_RESUME ? T("Last played") : T("Best for this device"), tx, ty, 11, 800,
+              col_mix(ACC, 0xffffffffu, 0.35f), 0.2f, rw, ALIGN_LEFT);
+    ty += 16;
+  }
+  const char *nm = g->release[0] ? g->release : s->name[0] ? s->name : s->addon;
+  text_draw(nm, tx, ty + (20 - text_line_height(14)) / 2.0f, 14, 700, PH_TXT, 0, rw, ALIGN_LEFT);
+  ty += 24;
+  RowPill p[8];
+  int np = pills_of(g, p, 8);
+  if (np) {
+    float px = tx;
+    for (int q = 0; q < np; q++) {
+      float w = text_width(p[q].t, 11, 700, 0) + 14;
+      if (px + w > tx + rw + 24)
+        break;
+      gfx_rrect(px, ty, w, PILL_H, 6, p[q].hot ? col_alpha(ACC | 0xff000000u, 0.34f) : WHITE_A(20));
+      text_draw(p[q].t, px + 7, ty + (PILL_H - text_line_height(11)) / 2.0f, 11, 700, p[q].hot ? PH_TXT : PH_TXT2, 0, 0,
+                ALIGN_LEFT);
+      px += w + 4;
+    }
+    ty += PILL_H + 4;
+  }
+  char meta[300];
+  meta_text(i, withAddon || sp, meta, sizeof meta);
+  text_draw(meta, tx, ty + (18 - text_line_height(PH_TX_SMALL)) / 2.0f, PH_TX_SMALL, 500, PH_TXT2, 0, rw + 24,
+            ALIGN_LEFT);
+  ty += 18;
+  if (S.detail == i) {
+    gfx_rect(tx, ty + 5, rw + 24, 1, WHITE_A(30));
+    text_draw_wrapped(S.raw, tx, ty + 10, rw + 24, 4, PH_TX_SMALL, 400, PH_TXT2, 0, ALIGN_LEFT, 18);
+  }
+  /* the (i): the raw text (a long press does it too) */
+  icon_draw("ph_info", cx + cw - ROW_PAD - 18, y + ROW_PAD + 2, 18, S.detail == i ? PH_TXT : PH_TXT2);
+  hit_add_hold(cx, y, cw, h - 8, NULL, play_act, detail_act, i, 0);
+  hit_act(cx + cw - 52, y, 52, 44, detail_act, i, 0);
+}
+static void draw_skeleton(float x, float y, float W, int n) {
+  for (int q = 0; q < n; q++) {
+    float cx = x + PH_M, cw = W - 2 * PH_M, ty = y + q * 80;
+    gfx_rrect(cx, ty, cw, 72, 12, WHITE_A(10));
+    ph_box(cx + ROW_PAD, ty + ROW_PAD, BADGE_W, BADGE_H, 7);
+    ph_box(cx + ROW_PAD + BADGE_W + 12, ty + 16, (cw - 100) * 0.8f, 12, 6);
+    ph_box(cx + ROW_PAD + BADGE_W + 12, ty + 40, (cw - 100) * 0.5f, 10, 5);
+  }
 }
 static void draw(void) {
   if (!S.open)
     return;
-  float k = S.k.v;
-  gfx_rect(0, 0, SB_W, SB_H, BLACK_A((int)(150 * k)));
-  float H = SB_H * 0.86f, top = SB_H - H * k, W = SB_W, x0 = 0;
+  float k = S.k.v, H = sheet_h();
+  float dy = S.pull.drag ? S.pull.dy : S.rel.v;
+  if (dy < 0)
+    dy = 0;
+  gfx_rect(0, 0, SB_W, SB_H, BLACK_A((int)(150 * k * (1 - dy / H))));
+  float top = SB_H - H * k + dy, W = SB_W, x0 = 0;
   float safeTop = phone_top_inset(), bottom = phone_bottom();
-  if (top < safeTop)
-    top = safeTop;
+  if (top < safeTop + dy)
+    top = safeTop + dy;
   if (W > 640) {
     x0 = (SB_W - 640) / 2;
     W = 640;
@@ -334,92 +623,128 @@ static void draw(void) {
   hit_act(0, 0, SB_W, top, close_act, 0, 0);
   gfx_rrect(x0, top, W, H + 20, 18, PH_SURF);
   hit_shield(x0, top, W, H);
-  gfx_rrect(x0 + W / 2 - 18, top + 8, 36, 4, 2, WHITE_A(60));
-  /* the head */
-  float y = top + 22;
-  text_draw(S.title, x0 + PH_M, y, PH_TX_ROW + 1, 800, PH_TXT, -0.2f, W - 2 * PH_M - 44, ALIGN_LEFT);
+  touch_pull(x0, top, W, H, &S.pull);
+  gfx_rrect(x0 + W / 2 - 18, top + 8, 36, 5, 2.5f, WHITE_A(70)); /* the grab handle */
+  /* the head: the title, then the episode and how many sources came */
+  float y = top + 24;
+  text_draw(S.title, x0 + PH_M, y, PH_TX_ROW + 1, 800, PH_TXT, -0.2f, W - 2 * PH_M - 56, ALIGN_LEFT);
+  float cxb = x0 + W - PH_M - 22, cyb = top + 36;
   int pr = touch_pressed(NULL, close_act, 0, 0);
-  gfx_circle(x0 + W - PH_M - 16, y + 12, 16, pr ? WHITE_A(60) : WHITE_A(22));
-  icon_draw("ph_close", x0 + W - PH_M - 26, y + 2, 20, PH_TXT);
-  hit_act(x0 + W - PH_M - 40, y - 8, 48, 44, close_act, 0, 0);
-  y += 28;
-  if (S.label[0]) {
-    text_draw(S.label, x0 + PH_M, y, PH_TX_SMALL + 1, 500, PH_TXT2, 0, W - 2 * PH_M, ALIGN_LEFT);
+  gfx_circle(cxb, cyb, 16, pr ? WHITE_A(60) : WHITE_A(22));
+  icon_draw("ph_close", cxb - 10, cyb - 10, 20, PH_TXT);
+  hit_act(cxb - 22, cyb - 22, 44, 44, close_act, 0, 0);
+  y += 26;
+  {
+    char sub[340], c[16];
+    int found = 0;
+    for (int i = 0; i < S.n; i++)
+      found += S.kind[i] == R_PLAIN;
+    snprintf(c, sizeof c, "%d", found);
+    if (found > 0)
+      snprintf(sub, sizeof sub, "%s%s%s", S.label, S.label[0] ? "  \xc2\xb7  " : "", T1("{n} found", "n", c));
+    else
+      snprintf(sub, sizeof sub, "%s", S.label);
+    if (sub[0])
+      text_draw(sub, x0 + PH_M, y, PH_TX_SMALL + 1, 500, PH_TXT2, 0, W - 2 * PH_M - 56, ALIGN_LEFT);
     y += 22;
   }
-  /* the chips */
+  /* the chips (a 36 dp look on a 44 dp target) and, at the right, the sort */
   {
+    const char *sl = T(S.sort ? "Best first" : "By addon");
+    float sw = text_width(sl, PH_TX_SMALL + 1, 700, 0) + 38, sx = x0 + W - PH_M - sw, cw = S.n > 1 ? sx - x0 - 8 : W;
     float cx = x0 + PH_M - S.chips.off, c0 = cx;
-    touch_region(x0, y, W, 40, &S.chips, NULL);
-    gfx_clip_push(x0, y - 2, W, 40);
+    touch_region(x0, y - 4, cw, 44, &S.chips, NULL);
+    gfx_clip_push(x0, y - 4, cw, 44);
     for (int g = -1; g < S.ng; g++) {
       if (g >= 0 && !S.g[g].n)
         continue;
       const char *t = g < 0 ? T("All") : S.g[g].name;
-      float w = text_width(t, PH_TX_SMALL + 1, 700, 0) + 26;
+      float w = text_width(t, PH_TX_SMALL + 1, 700, 0) + 28;
       if (w > 200)
         w = 200;
-      if (cx + w > x0 && cx < x0 + W) {
+      if (cx + w > x0 && cx < x0 + cw) {
         int on = S.filter == g, p = touch_pressed(NULL, chip_act, g, 0);
-        gfx_rrect(cx, y, w, 32, 16, on ? WHITE_A(255) : p ? WHITE_A(50) : WHITE_A(22));
-        text_draw(t, cx + w / 2, y + 16 - text_line_height(PH_TX_SMALL + 1) / 2.0f, PH_TX_SMALL + 1, 700,
+        gfx_rrect(cx, y, w, 36, 18, on ? WHITE_A(255) : p ? WHITE_A(50) : WHITE_A(22));
+        text_draw(t, cx + w / 2, y + 18 - text_line_height(PH_TX_SMALL + 1) / 2.0f, PH_TX_SMALL + 1, 700,
                   on ? RGB(18, 18, 20) : PH_TXT, 0, w - 16, ALIGN_CENTER);
-        hit_act(cx, y, w, 32, chip_act, g, 0);
+        hit_act(cx, y - 4, w, 44, chip_act, g, 0);
       }
       cx += w + 8;
     }
     gfx_clip_pop();
-    scroller_limits(&S.chips, 0, cx - c0 - 8 + 2 * PH_M - W);
+    scroller_limits(&S.chips, 0, cx - c0 - 8 + 2 * PH_M - cw);
+    if (S.n > 1) {
+      gfx_rrect_h(sx - 24, y, 24, 36, 0, col_alpha(PH_SURF, 0), PH_SURF);
+      gfx_rect(sx - 2, y, W - (sx - x0) + 2, 36, PH_SURF);
+      int sp = touch_pressed(NULL, sort_act, 0, 0);
+      gfx_rrect(sx, y, sw, 36, 18, sp ? WHITE_A(50) : WHITE_A(22));
+      icon_draw("ph_down", sx + 8, y + 8, 20, PH_TXT2);
+      text_draw(sl, sx + 28, y + 18 - text_line_height(PH_TX_SMALL + 1) / 2.0f, PH_TX_SMALL + 1, 700, PH_TXT, 0,
+                sw - 34, ALIGN_LEFT);
+      hit_act(sx, y - 4, sw, 44, sort_act, 0, 0);
+    }
     y += 44;
   }
+  /* how far the addons have answered: a thin line over the list while it waits, running when none has yet */
+  if (S.loading) {
+    float f = S.asked ? (float)(S.asked - S.pending) / (float)S.asked : 0;
+    gfx_rect(x0 + PH_M, y - 1, W - 2 * PH_M, 2, WHITE_A(18));
+    if (S.asked)
+      gfx_rect(x0 + PH_M, y - 1, (W - 2 * PH_M) * f, 2, ACC);
+    else {
+      float t = (float)fmod(app_now() * 0.9, 1.0), bw = (W - 2 * PH_M) * 0.3f;
+      gfx_clip_push(x0 + PH_M, y - 1, W - 2 * PH_M, 2);
+      gfx_rect(x0 + PH_M + (W - 2 * PH_M + bw) * t - bw, y - 1, bw, 2, ACC);
+      gfx_clip_pop();
+    }
+    touch_note_moving();
+  }
   /* the list */
-  float ly = y, lh = bottom - y, rw = W - 2 * PH_M - 24;
+  float ly = y, lh = bottom - y;
   touch_region(x0, ly, W, lh, NULL, &S.list);
   gfx_clip_push(x0, ly, W, lh);
-  float yy = ly - S.list.off + 4;
+  float yy = ly - S.list.off + 6;
+  int sections = S.sort == 0 && S.filter < 0 && S.ng > 1;
   for (int i = 0; i < S.n; i++) {
-    float h = row_h(i, rw);
-    if (yy + h > ly && yy < bottom) {
-      const Stream *s = S.items[i];
-      const char *nm, *ds;
-      row_text(i, &nm, &ds);
-      int p = touch_pressed(NULL, play_act, i, 0);
-      gfx_rrect(x0 + PH_M, yy, W - 2 * PH_M, h - 8, 12,
-                p                      ? WHITE_A(34)
-                : S.kind[i] != R_PLAIN ? col_alpha(ACC | 0xff000000u, 0.22f)
-                                       : WHITE_A(10));
-      float tx = x0 + PH_M + 12, ty = yy + 10;
-      const char *head = S.kind[i] == R_RESUME ? T("Last played")
-                         : S.kind[i] == R_BEST ? T("Best for this device")
-                                               : s->addon;
-      const char *cache = stream_cache_icon(s);
-      if (cache)
-        icon_draw(cache, tx + rw - 18, ty, 18, PH_TXT2);
-      text_draw(head, tx, ty, PH_TX_SMALL, 700, S.kind[i] != R_PLAIN ? col_mix(ACC, 0xffffffffu, 0.35f) : PH_TXT2, 0.2f,
-                rw - (cache ? 24 : 0), ALIGN_LEFT);
-      ty += 18;
-      int a = text_draw_wrapped(nm, tx, ty, rw, 2, PH_TX_BODY + 1, 700, PH_TXT, 0, ALIGN_LEFT, 20);
-      ty += a * 20;
-      if (*ds) {
-        ty += 4;
-        int b = text_draw_wrapped(ds, tx, ty, rw, 4, PH_TX_SMALL + 1, 400, PH_TXT2, 0, ALIGN_LEFT, 18);
-        ty += b * 18;
-      }
-      if (S.kind[i] == R_BEST && S.bestSum[0]) /* the badge: "Picked: ..." in best mode, else the summary alone */
-        text_draw(best_on() && !best_first_on() ? T1("Picked: {what}", "what", S.bestBadge[0] ? S.bestBadge : S.bestSum) : S.bestSum, tx, ty + 4,
-                  PH_TX_SMALL, 600, PH_TXT2, 0, rw, ALIGN_LEFT);
-      hit_act(x0 + PH_M, yy, W - 2 * PH_M, h - 8, play_act, i, 0);
+    float sh = 0;
+    if (sections && S.kind[i] == R_PLAIN && S.group[i] >= 0 &&
+        (i == 0 || S.group[i] != S.group[i - 1] || S.kind[i - 1] != R_PLAIN))
+      sh = SEC_H;
+    float h = row_h(i) + 8;
+    if (yy + sh + h > ly && yy < bottom) {
+      if (sh)
+        text_draw(S.g[S.group[i]].name, x0 + PH_M + 4, yy + 8, PH_TX_SMALL, 700, PH_TXT2, 0.2f, W - 2 * PH_M,
+                  ALIGN_LEFT);
+      draw_row(i, x0, yy + sh, W, h, !sections);
     }
-    yy += h;
+    yy += sh + h;
   }
-  if (S.loading || !S.n) {
+  if (S.loading && !S.n) {
+    draw_skeleton(x0, yy, W, 4);
+    yy += 4 * 80;
     char m[120];
-    if (S.loading && S.asked)
-      snprintf(m, sizeof m, "%s (%d)", T("Asking your addons"), S.pending);
-    else
-      snprintf(m, sizeof m, "%s", S.loading ? T("Asking your addons") : T("No streams found."));
-    text_draw(m, x0 + W / 2, yy + 14, PH_TX_BODY, 600, PH_TXT2, 0, W - 32, ALIGN_CENTER);
-    yy += 50;
+    snprintf(m, sizeof m, "%s (%d)", T("Asking your addons"), S.pending);
+    text_draw(m, x0 + W / 2, yy + 4, PH_TX_BODY, 600, PH_TXT2, 0, W - 32, ALIGN_CENTER);
+    yy += 36;
+  } else if (S.loading) {
+    char m[120];
+    snprintf(m, sizeof m, "%s (%d)", T("Asking your addons"), S.pending);
+    text_draw(m, x0 + W / 2, yy + 8, PH_TX_BODY, 600, PH_TXT2, 0, W - 32, ALIGN_CENTER);
+    yy += 40;
+  } else if (!S.n) {
+    int none = sb_stream_addons(S.type, S.vid, NULL, ADDONS_MAX) == 0;
+    float cy = yy + 56;
+    text_draw(T("No streams found."), x0 + W / 2, cy, PH_TX_ROW + 1, 800, PH_TXT, 0, W - 48, ALIGN_CENTER);
+    int nl = text_draw_wrapped(
+        none
+            ? T("None of your addons offers streams for this title.")
+            : T("Your addons found nothing for this title, or could not be reached. Check your connection and try again."),
+        x0 + W / 2, cy + 30, W - 64, 4, PH_TX_BODY, 400, PH_TXT2, 0, ALIGN_CENTER, 20);
+    if (!none) {
+      float bw = fmaxf(160, text_width(T("Try again"), PH_TX_BODY, 700, 0) + 64);
+      phone_button(T("Try again"), "restart", x0 + W / 2 - bw / 2, cy + 30 + nl * 20 + 20, bw, 44, 1, retry_act, 0, 0);
+    }
+    yy = cy + 30 + nl * 20 + 90;
   }
   gfx_clip_pop();
   scroller_limits(&S.list, 0, yy + S.list.off - ly + 16 - lh);
