@@ -1,6 +1,7 @@
 #include "screens/splash.h"
 #include "screens/board.h"
 #include "core/app.h"
+#include "core/form.h"
 #include "ui/gfx.h"
 #include "ui/text.h"
 #include "platform/plat.h"
@@ -146,6 +147,24 @@ float splash_wordmark_width(int px) {
   return (O_ADV - O_LSB) * px + text_width("rigin", px, 700, 0);
 }
 
+/* the size of the word: the TV's, and on a phone or a tablet the largest that leaves a margin of an eighth of the
+   canvas on each side (the TV's size is wider than a phone held upright). The width is measured, not guessed: a font's
+   widths do not scale exactly with its size */
+static int word_px(void) {
+  if (!form_touch())
+    return WORD_PX;
+  static float forW = -1;
+  static int px;
+  if (forW == SB_W)
+    return px;
+  forW = SB_W;
+  float room = SB_W * 0.75f;
+  px = WORD_PX;
+  while (px > 24 && splash_wordmark_width(px) > room)
+    px -= px > 60 ? 4 : 1;
+  return px;
+}
+
 /* a flat band round a centre, r0 to r1 */
 static void band_draw(float cx, float cy, float r0, float r1, uint32_t c) {
   arc_draw(cx, cy, r0, r1, 0, 2 * 3.14159265f, c);
@@ -180,7 +199,7 @@ void splash_draw(void) {
     return;
   } /* right after signing in: the same loading carries on, no mark */
   float t = frozen >= 0 ? frozen : animStart > 0 ? (float)(app_now() - animStart) : 0;
-  int px = WORD_PX;
+  int px = word_px();
   float R = O_R * px, Ri = O_IN * px, W = splash_wordmark_width(px), cy = SB_H / 2;
   /* 1. the O draws itself round, at the centre of the screen (0 to 0.42 s) */
   float draw = ease_apply(EASE_OUT, t / 0.42f);
