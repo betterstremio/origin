@@ -23,6 +23,7 @@
 #include "core/nuvio.h"
 #include "screens/profiles.h"
 #include "ui/qrcard.h"
+#include "ui/tedit.h"
 #include "core/recs.h"
 #include "core/anilist.h"
 #include "core/anime_addon.h"
@@ -2519,6 +2520,23 @@ static void key_dispatch(int k, int repeat) {
   }
   if (screens[SCR] && screens[SCR]->key)
     screens[SCR]->key(k);
+}
+int app_edit(int cmd) {
+  Screen *sc = app_overlay ? app_overlay : screens[SCR];
+  if (!sc || player_open() || saver_on())
+    return 0;
+  if (sc->edit && sc->edit(cmd))
+    return 1;
+  if ((cmd & ~TE_SEL) != TE_PASTE)
+    return 0;
+  char c[256];
+  if (sc->text && tedit_clipboard(c, sizeof c)) { /* a line that only takes typed text (the language search) */
+    app_text(c);
+    return 1;
+  }
+  app_key(K_PASTE, 1, 0); /* a code card (TMDB, Trakt) reads the clipboard itself */
+  app_key(K_PASTE, 0, 0);
+  return 1;
 }
 void app_text(const char *utf8) {
   idle_touch();

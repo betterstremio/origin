@@ -263,6 +263,7 @@ static void on_crash(int sig, siginfo_t *si, void *uc) {
 #include "ui/asssubs.h"
 #include "ui/icon.h"
 #include "core/keys.h"
+#include "ui/tedit.h"
 #include "core/app.h"
 #include "core/bgtrailer.h"
 #include "core/pace.h"
@@ -407,6 +408,27 @@ static void run_script(const char *script, int frame) {
       app_pointer_wheel(0, (float)atof(c + 7));
       continue;
     }
+#if SB_MAC_UI
+    if (f == frame &&
+        !strncmp(c + 1, "edit ", 5)) { /* "400:edit +left": an editing command, + for Shift (ui/tedit.h) */
+      static const struct {
+        const char *n;
+        int c;
+      } E[] = {
+        { "left", TE_LEFT },        { "right", TE_RIGHT },      { "wordl", TE_WORD_L },        { "wordr", TE_WORD_R },
+        { "home", TE_HOME },        { "end", TE_END },          { "backspace", TE_BACKSPACE }, { "delete", TE_DELETE },
+        { "delword", TE_DEL_WORD }, { "delline", TE_DEL_LINE }, { "selall", TE_SELALL },       { "copy", TE_COPY },
+        { "cut", TE_CUT },          { "paste", TE_PASTE }
+      };
+      const char *n = c + 6;
+      int sel = *n == '+' ? TE_SEL : 0;
+      n += sel != 0;
+      for (size_t i = 0; i < sizeof E / sizeof E[0]; i++)
+        if (!strcmp(E[i].n, n))
+          app_edit(E[i].c | sel);
+      continue;
+    }
+#endif
     if (f == frame && !strncmp(c + 1, "text ", 5)) {
       app_text(c + 6);
       continue;
@@ -967,6 +989,13 @@ int main(int argc, char **argv) {
           if (e.type == SDL_KEYDOWN && !e.key.repeat)
             login_tab((e.key.keysym.mod & KMOD_SHIFT) != 0);
           continue;
+        }
+#endif
+#if SB_MAC_UI
+        {
+          int ec = plat_edit_key(&e.key); /* a caret key, Select All, Copy...: a text line takes it, or it is no edit */
+          if (ec && app_edit(ec))
+            continue;
         }
 #endif
         int k = plat_map_key(&e.key);

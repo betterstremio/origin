@@ -10,6 +10,7 @@
 #include "ui/img.h"
 #include "ui/icon.h"
 #include "ui/widgets.h"
+#include "ui/tedit.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -330,12 +331,26 @@ static void type_key(int ki) {
 /* a keyboard: typed text goes straight into the query, Backspace ("\b") takes off a character; Enter after typing goes
    to the results instead of pressing the on-screen key under the highlight */
 static int kbTyped;
+/* Select All picks the whole query (the arrows here move over the keys, so there is no caret): the next typed text or
+   Backspace replaces it, Copy and Cut take it. It holds only while the query is as it was when it was picked */
+static char qSelQ[64];
+static int qSel;
+static int sel_on(void) {
+  return qSel && S.q[0] && !strcmp(qSelQ, S.q);
+}
 static void text_in(const char *s) {
   if (s[0] == '\b') {
+    if (sel_on()) {
+      set_q("");
+      kbTyped = 1;
+      return;
+    }
     type_key(NK + 1);
     kbTyped = 1;
     return;
   }
+  if (sel_on())
+    S.q[0] = 0; /* typed over the selection */
   char q[64];
   size_t n = strlen(S.q), m = 0;
   while (s[m] && (unsigned char)s[m] >= ' ')
@@ -346,6 +361,65 @@ static void text_in(const char *s) {
   set_q(q);
   S.zone = 0;
   kbTyped = 1;
+}
+static int edit(int cmd) {
+  char c[256];
+  switch (cmd & ~TE_SEL) {
+  case TE_PROBE:
+    return 1;
+  case TE_SELALL:
+    if (S.q[0]) {
+      qSel = 1;
+      snprintf(qSelQ, sizeof qSelQ, "%s", S.q);
+    }
+    return 1;
+  case TE_COPY:
+  case TE_CUT:
+    if (sel_on()) {
+      SDL_SetClipboardText(S.q);
+      if ((cmd & ~TE_SEL) == TE_CUT)
+        text_in("\b");
+    }
+    return 1;
+  case TE_PASTE: {
+    if (!tedit_clipboard(c, sizeof c))
+      return 1;
+    size_t room = sel_on() ? 40 : 40 - strlen(S.q), m = strlen(c);
+    if (m > room) { /* what fits, whole characters */
+      m = room;
+      while (m && ((unsigned char)c[m] & 0xc0) == 0x80)
+        m--;
+      c[m] = 0;
+    }
+    if (m)
+      text_in(c);
+    return 1;
+  }
+  case TE_BACKSPACE:
+    text_in("\b");
+    return 1;
+  case TE_DELETE:
+    if (sel_on())
+      text_in("\b");
+    return 1;
+  case TE_DEL_LINE:
+    set_q("");
+    return 1;
+  case TE_DEL_WORD: { /* the last word */
+    char q[64];
+    snprintf(q, sizeof q, "%s", S.q);
+    size_t n = strlen(q);
+    while (n && q[n - 1] == ' ')
+      n--;
+    while (n && q[n - 1] != ' ')
+      n--;
+    q[n] = 0;
+    set_q(q);
+    return 1;
+  }
+  default:
+    return 0; /* (the arrows move over the keys) */
+  }
 }
 void search_start_typing(const char *s) {
   S.q[0] = 0;
@@ -960,6 +1034,10 @@ static void draw(void) {
   float tx = rtl ? qx + 552 - 24 - 32 - 16 : qx + 24 + 32 + 16, th = text_line_height(32);
   /* the text cursor: rounded, gliding to where the next letter goes, solid while typing, else a soft slow breath */
   float cw = 0;
+  if (sel_on() && !rtl) {
+    float sw = text_width(S.q, 32, 600, 0);
+    gfx_rect(tx, qy + 20, sw < 552 - 120 ? sw : 552 - 120, 36, col_alpha(ACC | 0xff000000u, 0.4f));
+  }
   if (S.q[0])
     cw = text_draw(S.q, tx, qy + (76 - th) / 2, 32, 600, WHITE_A(255), 0, 552 - 120, rtl ? ALIGN_RIGHT : ALIGN_LEFT);
   else
@@ -1132,7 +1210,7 @@ static void draw(void) {
   gfx_offset_pop();
   gfx_opacity_pop();
 }
-Screen searchScreen = { enter, leave, key, tick, draw, focused, NULL, text_in };
+Screen searchScreen = { enter, leave, key, tick, draw, focused, NULL, text_in, NULL, NULL, NULL, edit };
 
 /* ---- phones (screens/phone_search.c): the same search, typed on the system's keyboard ---- */
 const char *search_query(void) {
