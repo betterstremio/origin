@@ -278,6 +278,17 @@ float phone_button(const char *label, const char *icon, float x, float y, float 
         gap = icon && tw > 0 ? 6 : 0;
   if (w <= 0)
     w = tw + iw + gap + 32;
+  /* the label is held inside the button (a longer translation is cut with an ellipsis, never drawn past its edge) */
+  float room = w - 2 * 12 - iw - gap, maxw = 0;
+  if (tw > 0 && tw > room) {
+    if (room < 16) {
+      tw = 0;
+      gap = 0; /* no room for any of it: the icon alone */
+    } else {
+      tw = room;
+      maxw = room;
+    }
+  }
   int pr = touch_pressed(NULL, act, a, b);
   uint32_t bg = primary ? (pr ? WHITE_A(200) : WHITE_A(255)) : (pr ? WHITE_A(60) : WHITE_A(38)),
            fg = primary ? RGB(18, 18, 20) : PH_TXT;
@@ -286,8 +297,11 @@ float phone_button(const char *label, const char *icon, float x, float y, float 
   if (icon)
     icon_draw(icon, cx, y + h / 2 - 10, 20, fg);
   if (tw > 0)
-    text_draw(label, cx + iw + gap, y + h / 2 - text_line_height(PH_TX_BODY) / 2.0f, PH_TX_BODY, 700, fg, 0, 0,
+    text_draw(label, cx + iw + gap, y + h / 2 - text_line_height(PH_TX_BODY) / 2.0f, PH_TX_BODY, 700, fg, 0, maxw,
               ALIGN_LEFT);
-  hit_act(x, y, w, h, act, a, b);
+  if (h < PH_TOUCH) /* (the finger's target is at least 44 high, the button looks as it did) */
+    hit_act(x, y - (PH_TOUCH - h) / 2, w, PH_TOUCH, act, a, b);
+  else
+    hit_act(x, y, w, h, act, a, b);
   return w;
 }
