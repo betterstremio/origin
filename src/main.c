@@ -867,6 +867,9 @@ int main(int argc, char **argv) {
     img_set_budget_mb(img_budget_mb() * fill_dev_budget_pct() / 100); /* development: SB_DEV_BUDGET_PCT */
   i18n_init(plat_asset_dir(),
             getenv("SB_LANG") ? getenv("SB_LANG") : store_get("uiLang", "auto")); /* SB_LANG=ar: development */
+#if SB_MAC_MENU
+  plat_menu_init(); /* the menu bar, in the app's language */
+#endif
   if (!strcmp(store_get("netLogs", "false"), "true"))
     httpd_net_logs(1); /* "Logs over the network": the server is up from the start */
   if (!text_init(plat_asset_dir(), gfx_scale()))
@@ -936,6 +939,18 @@ int main(int argc, char **argv) {
 #endif
   while (!app_quitting()) {
     SDL_Event e;
+#if SB_MAC_MENU
+    for (int pm; (pm = plat_menu_poll());) {
+      if (pm == PM_SETTINGS)
+        app_menu_settings();
+      else if (pm == PM_FULLSCREEN)
+        plat_fullscreen_toggle();
+      else if (pm == PM_PASTE) { /* the menu took Command+V from the keyboard: the code cards still get it */
+        app_key(K_PASTE, 1, 0);
+        app_key(K_PASTE, 0, 0);
+      }
+    }
+#endif
     Uint32 tEv0 = SDL_GetTicks();
     while (SDL_PollEvent(&e)) {
       if (app_away_take_input_leave())
