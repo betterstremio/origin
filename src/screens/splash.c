@@ -7,6 +7,7 @@
 #include "platform/plat.h"
 #include "screens/login.h"
 #include "screens/welcome.h"
+#include "screens/phone.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -16,7 +17,7 @@
    moves aside as "rigin" slides out from behind it. The word holds, still, until Home is complete; then the camera
    flies through the O's hole and Home opens up inside it. No glow, no picture, no colour: the white of the app's
    focus on the grey of its page. All of it is drawn: nothing to load. */
-static int on, waitHome, gone, frames;
+static int on, waitHome, gone, frames, calm;
 static double t0, cap, signedAt, firstDraw, lastDraw, worstGap, worstAt, animStart;
 static Timer1 out;
 static float frozen = -1, frozenX = -1;
@@ -37,6 +38,7 @@ void splash_start(int waitForHome, double signedInAt) {
   signedAt = signedInAt;
   on = 1;
   gone = 0;
+  calm = 0;
   frames = 0;
   animStart = 0;
   firstDraw = lastDraw = worstGap = worstAt = 0;
@@ -74,6 +76,13 @@ int splash_covers(void) {
 int splash_signed_in(void) {
   return on && signedAt > 0;
 }
+/* Home complete behind the start screen. The TV's Home shows a billboard and its first rows; a phone's is a hero and
+   rows of its own, drawn by phone_home.c, which the TV's measure never sees: it would wait out the whole of `cap`. A
+   phone's Home is complete when its page drew pictures and none was still to come, in four frames running (its rows
+   come in stages, and the page is made again between them) */
+static int home_in(void) {
+  return form_touch() ? calm >= 4 : board_home_ready();
+}
 void splash_tick(float dt) {
   if (!on || frozen >= 0)
     return;
@@ -83,9 +92,11 @@ void splash_tick(float dt) {
     return;
   }
   double el = app_now() - t0;
+  if (form_touch())
+    calm = SCR == SCR_HOME && phone_pictures_in() ? calm + 1 : 0;
   if (signedAt <= 0 && el < cap && (!animStart || app_now() - animStart < MIN_UP))
     return; /* the animation plays out, counted from the frame it first appeared on */
-  if (el < MIN_UP || (waitHome && el < cap && (!board_home_ready() || (signedAt > 0 && !welcome_ready()))))
+  if (el < MIN_UP || (waitHome && el < cap && (!home_in() || (signedAt > 0 && !welcome_ready()))))
     return; /* (signed in: the guide's pictures in too) */
   splash_end();
 }

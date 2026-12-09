@@ -472,6 +472,7 @@ static void row_draw(Ph *p, int ri, const BoardRow *r, float y) {
   scroller_limits(s, 0, n * st - GAP + 2 * PH_M - SB_W);
   touch_region(0, cy - 4, SB_W, ch + 8, s, NULL);
   if (!n && r->loading) {
+    phone_pending();
     for (int i = 0; i * st < SB_W; i++)
       ph_box(PH_M + i * st + rk, cy, cw, ch, PH_R);
     if (a < 1)
@@ -662,6 +663,7 @@ static void draw(void) {
                       PH_M + 8, ey + 36, SB_W - 2 * PH_M - 16, 4, PH_TX_BODY, 400, PH_TXT2, 0, ALIGN_CENTER, 0);
     y = ey + 160;
   } else if (!nr) {
+    phone_pending();
     for (int i = 0; i < 3; i++) {
       ph_text(PH_M, y + 4, 140, 1, PH_TX_ROW, 0, ALIGN_LEFT);
       for (int c = 0; c < 4; c++)
