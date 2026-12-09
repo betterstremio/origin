@@ -1115,6 +1115,10 @@ int main(int argc, char **argv) {
         }
         if (e.button.button == SDL_BUTTON_RIGHT && e.type == SDL_MOUSEBUTTONDOWN && app_pointer_menu(x, y))
           continue; /* right button: the card's menu there ... */
+#if SB_MAC_MENU
+        if (e.button.button == SDL_BUTTON_RIGHT) /* ... else nothing: a two-finger click is not Back on a Mac */
+          continue;
+#endif
         if ((e.button.button == SDL_BUTTON_RIGHT || e.button.button == SDL_BUTTON_X1) &&
             e.type == SDL_MOUSEBUTTONDOWN) {
           app_key(K_BACK, 1, 0);

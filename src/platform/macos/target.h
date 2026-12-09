@@ -15,6 +15,7 @@
   0 /* never the driver's: a swap that waits for the screen blocks for ever while the window is \
        hidden from it (another Space, covered, a hidden test window) */
 #define SB_POINTER 1 /* a mouse or trackpad: rows hold still under it (board.c) */
+#define SB_MAC_MENU 1 /* the menu bar and the right button are a Mac's own (platform/macos/mac_ui.m) */
 #define SB_WINDOWED 1 /* a desktop window: resized, fullscreen, minimised; a mouse and a keyboard */
 #define SB_WHEEL_SYSTEM_DIRECTION                                                                                      \
   1 /* the trackpad and the wheel go the way System Settings > Trackpad > Natural scrolling says (SDL's flag for it is \
