@@ -88,7 +88,7 @@ static void put_uint(Buf *o, unsigned id, unsigned long long v, int bytes) {
   Buf b = { 0 };
   unsigned char t[9];
   for (int i = 0; i < bytes; i++)
-    t[i] = (unsigned char)(v >> (8 * (bytes - 1 - i)));
+    t[i] = bytes - 1 - i >= 8 ? 0 : (unsigned char)(v >> (8 * (bytes - 1 - i))); /* a ninth byte is a zero: no shift by 64 */
   put(&b, t, bytes);
   put_el(o, id, &b);
   free(b.b);
