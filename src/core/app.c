@@ -648,14 +648,18 @@ static void toast_draw(void) {
     gfx_opacity_pop();
   gfx_opacity_pop();
 }
+#if !SB_MAC_UI
 static double exitAt = -10;
+#endif
 void exit_ask(void) {
+#if !SB_MAC_UI /* a Mac app never quits on Escape or Back (Command+Q does) */
   if (NOW - exitAt < 2.5) {
     app_quit();
     return;
   }
   exitAt = NOW;
   toast(T("Press again to exit"), 2500, "\001back");
+#endif
 }
 
 /* ---- the clock ---- */

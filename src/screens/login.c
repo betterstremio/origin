@@ -356,6 +356,13 @@ static int key(int k) {
     return 1;
   }
   if (L.editing) {
+#if SB_MAC_UI
+    if (k == K_BACK) { /* Escape: out of the field (the characters stay) */
+      L.editing = 0;
+      SDL_StopTextInput();
+      return 1;
+    }
+#endif
     if (k == K_BACK) {
       char *f = L.zone ? L.pass : L.email;
       size_t n = strlen(f);
@@ -395,10 +402,12 @@ static int key(int k) {
     }
     return 1;
   }
+#if !SB_MAC_UI
   if (k == K_BACK) {
     app_quit();
     return 1;
-  } /* nowhere to go back to: Back closes the app */
+  } /* nowhere to go back to: Back closes the app (on a Mac only Command+Q does) */
+#endif
 #if SB_PRECISE_POINTER_NAV
   if (L.zone == 4) {
     if (k == K_OK && L.qrOk)
