@@ -7,6 +7,9 @@
 #include <time.h>
 #include <sys/stat.h>
 #include <fcntl.h>
+#ifndef _WIN32
+#include <unistd.h>
+#endif
 #include <dirent.h>
 #include <sys/statvfs.h>
 #include <SDL2/SDL.h>
@@ -43,19 +46,57 @@ static int write_all(const char *p, const void *data, size_t len) {
   if (!f)
     return 0;
   size_t w = fwrite(data, 1, len, f);
+  int ok = w == len && fflush(f) == 0;
+#ifndef _WIN32
+  /* the bytes are on the disk before the name is: a power cut leaves the old file or the new one */
+  if (ok)
+    ok = fsync(fileno(f)) == 0;
+#endif
   fclose(f);
-  if (w != len) {
+  if (!ok) {
     remove(tmp);
     return 0;
   }
   return rename(tmp, p) == 0;
 }
+/* the file as an object; NULL when it is missing or is not valid JSON (*present says which) */
+static cJSON *load_json(const char *p, int *present) {
+  char *t = read_all(p, NULL);
+  if (present)
+    *present = t != NULL;
+  cJSON *r = t ? cJSON_Parse(t) : NULL;
+  free(t);
+  if (r && !cJSON_IsObject(r)) {
+    cJSON_Delete(r);
+    r = NULL;
+  }
+  return r;
+}
 void store_init(const char *dataDir) {
   snprintf(dir, sizeof dir, "%s", dataDir);
   snprintf(path, sizeof path, "%s/state.json", dir);
-  char *t = read_all(path, NULL);
-  root = t ? cJSON_Parse(t) : NULL;
-  free(t);
+  /* A damaged state.json (a cut write, a full disk) used to be replaced by an empty one and the next save wrote over
+     the evidence: the account's sign-in and library were gone. Now it is kept as state.json.corrupt, the last good
+     copy (state.json.bak, made from each start that read a good file) is used, and only without either does the app
+     start empty. */
+  char bak[1120], bad[1120];
+  snprintf(bak, sizeof bak, "%s.bak", path);
+  snprintf(bad, sizeof bad, "%s.corrupt", path);
+  int present = 0;
+  root = load_json(path, &present);
+  if (!root && present) {
+    rename(path, bad);
+    fprintf(stderr, "[store] state.json is damaged: kept as state.json.corrupt\n");
+    root = load_json(bak, NULL);
+    if (root)
+      fprintf(stderr, "[store] using the last good copy, state.json.bak\n");
+  } else if (root) {
+    size_t n = 0;
+    char *good = read_all(path, &n);
+    if (good && !write_all(bak, good, n))
+      fprintf(stderr, "[store] could not write %s\n", bak);
+    free(good);
+  }
   if (!root)
     root = cJSON_CreateObject();
   char c[1100];
@@ -449,8 +490,10 @@ void store_flush(void) {
   char *t = cJSON_PrintUnformatted(root);
   if (!t)
     return;
-  if (!write_all(path, t, strlen(t)))
+  if (!write_all(path, t, strlen(t))) {
     fprintf(stderr, "[store] could not write %s\n", path);
+    dirty = 1; /* (still to save: the next flush tries again) */
+  }
   free(t);
 }
 /* while running, the state is printed here and written by the writer thread (the file is a few hundred KB with a
