@@ -2810,7 +2810,7 @@ static void card_open_tick(Board *b, float dt) {
   if (b->exp.v > 0.001f && (!here || b->expRow != b->rowIdx || b->expCol != r->col))
     tween_set(&b->exp, 0); /* moved: shut at once, the row must not lag behind the remote */
   if (here && (along || app_trailer_idle() > (b->cine ? cine_open_after() : CARD_OPEN_AFTER)) &&
-      (b->cine || strcmp(store_get("bgTrailer", "true"),
+      (b->cine || strcmp(store_get("bgTrailer", bgt_default_on()),
                          "false"))) { /* (the setting read only once it could matter: not every frame) */
     if (b->exp.to < 1) {
       b->expRow = b->rowIdx;

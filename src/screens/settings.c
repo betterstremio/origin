@@ -14,6 +14,7 @@
 #include "platform/plat.h"
 #include "core/keys.h"
 #include "core/i18n.h"
+#include "core/bgtrailer.h"
 #include "core/store.h"
 #include "core/json.h"
 #include "core/addons.h"
@@ -529,7 +530,7 @@ static int recs_opts(void) {
   set_s(
       &recsS[n++], "bgPreview", "Preview on focus",
       "Short clips and trailers come from IMDb and work with any addons. The title itself needs a self-hosted AIOStreams or another provider with no rate limit",
-      PREV, 4, strcmp(store_get("bgTrailer", "true"), "false") ? "imdb" : "off");
+      PREV, 4, strcmp(store_get("bgTrailer", bgt_default_on()), "false") ? "imdb" : "off");
   set_s(&recsS[n++], "recsHideCinema", "Hide films still in cinemas", "Leaves out films out less than 30 days ago", OO,
         2, "false");
   set_s(&recsS[n++], "recsPaused", "Pause history", "What you watch from now on is not used for picks", OO, 2, "false");
@@ -973,7 +974,7 @@ static int rank_refresh(void) {
 }
 /* the rows of Playback, Preferences and Autoplay as shown (they come and go with the settings they depend on) */
 static void play_layout(void) {
-  int on = strcmp(store_get("bgTrailer", "true"), "false") != 0, n = 0;
+  int on = strcmp(store_get("bgTrailer", bgt_default_on()), "false") != 0, n = 0;
   rank_refresh();
   for (int i = 0; i < 4; i++) {
     playS[n++] = playBase[i];
@@ -1057,7 +1058,7 @@ static void build(void) {
         "How much of the film is loaded ahead. Longer uses up to 1 or 2 GB of memory", BUFA, 3, "0");
   set_s(&playBase[2], "aspectMode", "Picture size", "Original, fill the screen or zoom", ASPECT, 3, "fit");
   set_s(&playBase[3], "bgTrailer", "Background trailers", "A trailer plays in the focused card after a few seconds", OO,
-        2, "true");
+        2, bgt_default_on());
   set_s(&autoBase[AB_ON], "autoBest", "Play automatically", "", OO, 2, "false");
   set_s(&autoBase[AB_MODE], "autoBestMode", "Pick", BEST_FIRST_DS, BESTM, 2, "best");
   autoBase[AB_MODE].sub = 1; /* (right under the best stream's switch while it is on: play_layout) */
