@@ -115,8 +115,13 @@ void store_init(const char *dataDir) {
     rename(path, bad);
     fprintf(stderr, "[store] state.json is damaged: kept as state.json.corrupt\n");
     root = load_json(bak, NULL);
-    if (root)
+    if (root) {
       fprintf(stderr, "[store] using the last good copy, state.json.bak\n");
+      /* state.json is not in its place any more: unsaved, the next start would find none, never try the .bak and start
+         signed out. Dirty with dirtyAt 0, so store_pump writes it back at once (its wait has already passed) */
+      dirty = 1;
+      dirtyAt = 0;
+    }
   } else if (!root && present < 0) {
     /* It is there but could not be read (permissions, a folder in its place, a failing disk): that is not an empty
        account. The file is left as it is: moved aside whole when that works (then the last good copy, or nothing,
@@ -127,8 +132,11 @@ void store_init(const char *dataDir) {
       fprintf(stderr, "[store] state.json could not be read or moved: not saving over it\n");
     }
     root = load_json(bak, NULL);
-    if (root)
+    if (root) {
       fprintf(stderr, "[store] using the last good copy, state.json.bak\n");
+      dirty = 1; /* (as above: written back as state.json; with noSave, store_flush first moves the file aside) */
+      dirtyAt = 0;
+    }
   } else if (root) {
     size_t n = 0;
     char *good = read_all(path, &n);
@@ -539,6 +547,16 @@ void store_flush(void) {
     dirty = 1; /* (still to save: the next flush tries again) */
   }
   free(t);
+}
+/* a sign-out: the old copies of state.json (.bak, .corrupt, .unreadable) still hold the account's sign-in key, so they
+   go too. Called after the flush: state.json no longer has the key, and the .bak the next start makes from it has none */
+void store_forget_copies(void) {
+  static const char *const ext[] = { ".bak", ".corrupt", ".unreadable" };
+  for (unsigned i = 0; i < sizeof ext / sizeof *ext; i++) {
+    char p[1160];
+    snprintf(p, sizeof p, "%s%s", path, ext[i]);
+    remove(p);
+  }
 }
 /* while running, the state is printed here and written by the writer thread (the file is a few hundred KB with a
    library); store_flush() at exit writes it at once */

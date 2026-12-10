@@ -298,6 +298,7 @@ void nv_logout(void) {
   syncGen++;
   store_scope_forget("nv-");
   store_flush();
+  store_forget_copies(); /* (the old copies of state.json keep the session) */
   lost = 0;
   lib_invalidate();
   recs_account_changed();

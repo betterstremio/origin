@@ -203,6 +203,61 @@ static void unreadable_state(const char *base) {
   CHECK(has(d, "state.json.corrupt", "{\"uiLang\":") && !exists(d, "state.json.unreadable"),
         "a damaged one still goes to .corrupt");
 }
+/* a state taken from state.json.bak is dirty: a flush writes it back as state.json, so the next start finds it; and a
+   sign-out removes the three side files, which hold the sign-in key */
+static void restored_and_forgotten(const char *base) {
+  const char *keep = "{\"uiLang\":\"de\",\"authKey\":\"secret\"}";
+  char d[1200], p[1300];
+  /* damaged state.json, good copy: restored, and written back with nothing else changed in the session */
+  fresh_dir(base, "r-bak", d, sizeof d);
+  put(d, "state.json", "{\"uiLang\":");
+  put(d, "state.json.bak", keep);
+  store_init(d);
+  CHECK(!strcmp(store_get("authKey", ""), "secret"), "damaged: the last good copy runs");
+  CHECK(!exists(d, "state.json"), "(state.json is not in its place until it is saved)");
+  store_flush();
+  CHECK(has(d, "state.json", keep), "the restored state is dirty: a flush writes it back as state.json");
+  CHECK(has(d, "state.json.bak", keep) && has(d, "state.json.corrupt", "{\"uiLang\":"),
+        "and the good copy and the damaged file stay");
+  store_init(d);
+  CHECK(!strcmp(store_get("authKey", ""), "secret"), "the next start finds the signed-in state");
+  /* the same for an unreadable state.json moved aside */
+  if (geteuid() != 0) {
+    fresh_dir(base, "r-unr", d, sizeof d);
+    put(d, "state.json", "{\"uiLang\":\"fr\"}");
+    put(d, "state.json.bak", keep);
+    snprintf(p, sizeof p, "%s/state.json", d);
+    chmod(p, 0);
+    store_init(d);
+    snprintf(p, sizeof p, "%s/state.json.unreadable", d);
+    chmod(p, 0600);
+    store_flush();
+    CHECK(has(d, "state.json", keep), "unreadable, copy used: it is dirty and written back as state.json too");
+  }
+  /* a copy that cannot be read is not dirty: nothing to write */
+  fresh_dir(base, "r-none", d, sizeof d);
+  put(d, "state.json", "{\"uiLang\":");
+  store_init(d);
+  store_flush();
+  CHECK(!exists(d, "state.json"), "damaged, no copy: starts empty and writes nothing by itself");
+  /* sign-out: state.json without the key, and no side file keeps it */
+  fresh_dir(base, "r-out", d, sizeof d);
+  put(d, "state.json", keep);
+  put(d, "state.json.bak", keep);
+  put(d, "state.json.corrupt", keep);
+  put(d, "state.json.unreadable", keep);
+  store_init(d);
+  store_remove("authKey");
+  store_flush();
+  store_forget_copies();
+  CHECK(!exists(d, "state.json.bak") && !exists(d, "state.json.corrupt") && !exists(d, "state.json.unreadable"),
+        "a sign-out removes state.json.bak, .corrupt and .unreadable");
+  CHECK(has(d, "state.json", "{\"uiLang\":\"de\"}"), "state.json stays, without the key");
+  store_forget_copies(); /* (none there: nothing to do, nothing breaks) */
+  store_init(d);
+  CHECK(!store_get("authKey", NULL) && has(d, "state.json.bak", "{\"uiLang\":\"de\"}"),
+        "the next start makes the .bak from the signed-out state: no key in it");
+}
 /* a state that cannot be printed (no memory) stays dirty: the next flush saves it */
 static void failed_print(const char *base) {
   char d[1200];
@@ -257,6 +312,7 @@ int main(int argc, char **argv) {
   snprintf(p, sizeof p, "%s/acct/nv-x-p1.json", argv[1]);
   CHECK(stat(p, &st) != 0, "sign-out leaves no file behind");
   unreadable_state(argv[1]);
+  restored_and_forgotten(argv[1]);
   failed_print(argv[1]);
   printf("%d checks, %d failed\n", checks, fails);
   return fails != 0;

@@ -218,6 +218,7 @@ void sb_forget_local(void) {
   store_remove("recsDismissedTT");
   store_remove("streams");
   store_flush();
+  store_forget_copies(); /* (the old copies of state.json keep the sign-in key) */
   lib_invalidate();
 }
 /* addons */
