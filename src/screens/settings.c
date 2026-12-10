@@ -289,7 +289,7 @@ static Setting prefBase[PB_N], prefS[PB_N], autoBase[AB_N], autoS[AB_N];
 /* one array per line: a change to one array's size touches only its own line, so pull requests that each add a row to a
    different category do not conflict here */
 static Setting playBase[12], playS[12];
-static Setting subsS[12];
+static Setting subsS[13];
 static Setting audS[3];
 static Setting lookS[6];
 static Setting langS[2];
@@ -1136,6 +1136,9 @@ static void build(void) {
         SHOWO, 2, "all");
   set_s(&subsS[11], "subsEdge", "Text edge", "Outline and drop shadow are drawn in the Outline colour", EDGE,
         sizeof EDGE / sizeof *EDGE, "outline");
+  set_s(&subsS[12], "subsFileFirst", "Subtitles in the file first",
+        "Use the file\xe2\x80\x99s own track in your language before the preferred add-on\xe2\x80\x99s", OO, 2,
+        "false");
   int naud = 0; /* (DTS: only where the app converts it; the startup sound: only where the package has one) */
   if (SB_HAS_DTS)
     set_s(&audS[naud++], "dtsMode", "DTS sound",
@@ -1234,7 +1237,7 @@ static void build(void) {
       0 }, /* (the counts: play_layout) */
     { "Watch", "Autoplay", "g_bolt", "Plays a stream by itself", NULL, autoS, AB_N, 0 },
     { "Watch", "Playback", "set_play", "Seek step, next episode, picture size", NULL, playS, 6, 0 },
-    { "Watch", "Subtitles", "set_subs", "Size, colour, opacity, background, provider", "subs", subsS, 12, 0 },
+    { "Watch", "Subtitles", "set_subs", "Size, colour, opacity, background, provider", "subs", subsS, 13, 0 },
     { "Watch", "Audio", "set_aud", "DTS, interface sounds", NULL, audS, naud, 0 },
     { "Watch", "For You", "g_spark", "Recommendations on Home, region, languages", NULL, recsS, nr, 0 },
     { "Screens", "Appearance", "set_look", "Accent colour, Catalogue tab, Anime tab", "look", lookS, nlook, 0 },
