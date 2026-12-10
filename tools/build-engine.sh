@@ -18,9 +18,9 @@ DEFAULT_WORK="$ORIGIN_BUILD/engine"
 W="${ENGINE_WORK:-$DEFAULT_WORK}"; mkdir -p "$W"
 case "$(uname -s)-$(uname -m)" in Darwin-arm64) ZIGHOST=aarch64-macos;; Linux-aarch64) ZIGHOST=aarch64-linux;; *) ZIGHOST=x86_64-linux;; esac
 ZIG="${ZIG:-$ORIGIN_BUILD/zig-$ZIGHOST-0.17.0/zig}"
-COMMIT=99a1860
+COMMIT=99a18601fa12858cc8c62576dc72b87edbd81b9a
 SRC="$W/src"
-if [ ! -d "$SRC/.git" ]; then git clone -q https://github.com/NuvioMedia/nuvio-engine "$SRC"; fi
+if [ ! -d "$SRC/.git" ]; then git clone -q --no-checkout https://github.com/NuvioMedia/nuvio-engine "$SRC"; fi
 git -C "$SRC" checkout -q "$COMMIT"; git -C "$SRC" reset -q --hard "$COMMIT"; git -C "$SRC" clean -qfd -- src include tests cmake
 git -C "$SRC" apply --whitespace=nowarn "$ROOT/tools/engine/engine.patch"
 # Windows without OpenSSL, as on webOS and Android: peer encryption works, HTTPS trackers do not (the engine's Windows
@@ -32,19 +32,18 @@ if [ ! -f "$DEPS/nuvio_boost-src/boost/version.hpp" ]; then
   echo "1bed88e40401b2cb7a1f76d4bab499e352fa4d0c5f31c0dbae64e24d34d7513b  $DEPS/boost.tar.bz2" | shasum -a 256 -c -
   rm -rf "$DEPS/nuvio_boost-src"; mkdir -p "$DEPS/nuvio_boost-src"; tar -xjf "$DEPS/boost.tar.bz2" -C "$DEPS/nuvio_boost-src" --strip-components 1; rm -f "$DEPS/boost.tar.bz2"
 fi
-if [ ! -d "$DEPS/nuvio_libtorrent-src/.git" ]; then
-  git clone -q https://github.com/arvidn/libtorrent.git "$DEPS/nuvio_libtorrent-src"
-  git -C "$DEPS/nuvio_libtorrent-src" checkout -q 740a0b9aeabe00e762cc0efe4a0f27593db2550b
-  git -C "$DEPS/nuvio_libtorrent-src" submodule update -q --init deps/try_signal
+LT_COMMIT=740a0b9aeabe00e762cc0efe4a0f27593db2550b
+LT_SRC="$DEPS/nuvio_libtorrent-src"
+if [ ! -d "$LT_SRC/.git" ]; then
+  git clone -q --no-checkout https://github.com/arvidn/libtorrent.git "$LT_SRC"
+  git -C "$LT_SRC" checkout -q --detach "$LT_COMMIT"
+  git -C "$LT_SRC" submodule update -q --init --checkout deps/try_signal
 fi
-if [ "$TARGET" = tizen ]; then
-  # The engine CMake applies its pinned libtorrent patches in this checkout during configure.
-  LT_SRC="$DEPS/nuvio_libtorrent-src"
-  if [ "$(git -C "$LT_SRC" rev-parse HEAD)" != 740a0b9aeabe00e762cc0efe4a0f27593db2550b ] ||
-     ! git -C "$LT_SRC" submodule status deps/try_signal | grep -q '^ '; then
-    echo "tizen: libtorrent source in $LT_SRC must match the pinned checkout" >&2
-    exit 1
-  fi
+# Check reused dependencies too. The pinned libtorrent tree records the try_signal gitlink.
+if [ "$(git -C "$LT_SRC" rev-parse HEAD)" != "$LT_COMMIT" ] ||
+   ! git -C "$LT_SRC" submodule status deps/try_signal | grep -q '^ '; then
+  echo "libtorrent source in $LT_SRC must match the pinned checkout and deps/try_signal gitlink" >&2
+  exit 1
 fi
 case "$TARGET" in
   webos) ZT="-target arm-linux-gnueabi.${GLIBC:-2.17} -mcpu=cortex_a9-neon -mfloat-abi=softfp"; OUT="${ENGINE_OUT:-$ROOT/build/webos/libsbengine.so}"; SYS=Linux; PROC=arm ;;   # soft-float ABI like the app; this compiler drops NEON from the assembler there, so libtorrent takes its portable paths
@@ -113,7 +112,7 @@ if [ "$TARGET" = mac ]; then mkdir -p "$W/ossl3"; ln -sfn "$OSSL/include/openssl
 CXXFL="$FL"
 if [ "$TARGET" = windows ]; then CXXFL="$CXXFL -fno-declone-ctor-dtor"; fi   # GCC 16 can leave unresolved C4 symbols when decloning
 [ "$TARGET" = mac ] && [ -n "${ENGINE_MAC_PREBUILT:-}" ] || cmake -S "$SRC" -B "$B" -G Ninja -DNUVIO_ENGINE_ENABLE_LIBTORRENT=ON -DNUVIO_ENGINE_BUILD_TESTS=OFF \
-  -DFETCHCONTENT_SOURCE_DIR_NUVIO_BOOST="$DEPS/nuvio_boost-src" -DFETCHCONTENT_SOURCE_DIR_NUVIO_LIBTORRENT="$DEPS/nuvio_libtorrent-src" \
+  -DFETCHCONTENT_SOURCE_DIR_NUVIO_BOOST="$DEPS/nuvio_boost-src" -DFETCHCONTENT_SOURCE_DIR_NUVIO_LIBTORRENT="$LT_SRC" \
   -DCMAKE_TOOLCHAIN_FILE="$TC/toolchain.cmake" ${TCX[@]+"${TCX[@]}"} -DCMAKE_BUILD_TYPE=MinSizeRel -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
   "${SSL[@]}" -DCMAKE_DISABLE_FIND_PACKAGE_GnuTLS=ON -DCMAKE_DISABLE_FIND_PACKAGE_LibGcrypt=ON \
   -DCMAKE_C_FLAGS="$FL" -DCMAKE_CXX_FLAGS="$CXXFL" >/dev/null
