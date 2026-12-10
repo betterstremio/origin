@@ -7795,26 +7795,47 @@ static int ps_wanted(int *ids) {
 static const char *ps_label(int id) {
   return id == PSB_NEXT ? T("Try the next source") : id == PSB_SRC ? T("Choose another source") : T("Try again");
 }
+/* the buttons' widths, and whether they go in a column: a row that does not fit between the screen's sides (less its
+   margins and insets) stacks, every button as wide as the widest, none wider than the space */
+static int ps_measure(const int *ids, int n, float *ws, float *avail) {
+  float d = tdp(), st, sb, sl, sr, sum = 0, mx = 0;
+  form_safe(&st, &sb, &sl, &sr);
+  *avail = SB_W - 2 * (16 * d + fmaxf(sl, sr));
+  for (int i = 0; i < n; i++) {
+    ws[i] = text_width(ps_label(ids[i]), (int)(15 * d + 0.5f), 700, 0) + 64 * d;
+    sum += ws[i];
+    mx = fmaxf(mx, ws[i]);
+  }
+  int stack = n > 1 && sum + 12 * d * (n - 1) > *avail;
+  if (stack)
+    for (int i = 0; i < n; i++)
+      ws[i] = fminf(mx, *avail);
+  else
+    for (int i = 0; i < n; i++)
+      ws[i] = fminf(ws[i], *avail);
+  return stack;
+}
 /* the buttons' height (with the gap above them) for the block's centring, and the layout from y */
 static float ps_height(void) {
   int ids[4], n = ps_wanted(ids);
   if (!n)
     return 0;
-  float d = tdp();
-  return 24 * d + 48 * d;
+  float d = tdp(), ws[4], avail;
+  int stack = ps_measure(ids, n, ws, &avail);
+  return 24 * d + 48 * d * (stack ? n : 1) + (stack ? 12 * d * (n - 1) : 0);
 }
 static void ps_layout(float y) {
   int ids[4];
   PS.n = ps_wanted(ids);
-  float d = tdp(), W = SB_W, ws[4], sum = 0;
-  for (int i = 0; i < PS.n; i++) {
-    ws[i] = text_width(ps_label(ids[i]), (int)(15 * d + 0.5f), 700, 0) + 64 * d;
+  float d = tdp(), W = SB_W, ws[4], avail, gap = 12 * d;
+  int stack = ps_measure(ids, PS.n, ws, &avail);
+  float sum = 0;
+  for (int i = 0; i < PS.n; i++)
     sum += ws[i];
-  }
-  float gap = 12 * d, x = (W - sum - gap * (PS.n - 1)) / 2;
+  float x = (W - sum - gap * (PS.n - 1)) / 2;
   for (int i = 0; i < PS.n; i++) {
-    PS.b[i].x = x;
-    PS.b[i].y = y;
+    PS.b[i].x = stack ? (W - ws[i]) / 2 : x;
+    PS.b[i].y = stack ? y + i * (48 * d + gap) : y;
     PS.b[i].w = ws[i];
     PS.b[i].h = 48 * d;
     PS.b[i].id = ids[i];
@@ -7836,10 +7857,12 @@ static void ps_draw(void) {
               first ? (pr ? WHITE_A(200) : WHITE_A(255)) : (pr ? WHITE_A(70) : WHITE_A(46)));
     const char *lb = ps_label(id), *ic = id == PSB_NEXT ? "p_next" : id == PSB_SRC ? "p_src" : "restart";
     uint32_t fg = first ? RGB(18, 18, 20) : WHITE_A(255);
-    float tw = text_width(lb, (int)(15 * d + 0.5f), 700, 0), x = PS.b[i].x + PS.b[i].w / 2 - (tw + 28 * d) / 2;
+    float room = PS.b[i].w - 64 * d + 1; /* (a label longer than its button is cut with an ellipsis) */
+    float tw = fminf(text_width(lb, (int)(15 * d + 0.5f), 700, 0), room);
+    float x = PS.b[i].x + PS.b[i].w / 2 - (tw + 28 * d) / 2;
     icon_draw(ic, x, PS.b[i].y + 14 * d, 20 * d, fg);
     text_draw(lb, x + 28 * d, PS.b[i].y + 24 * d - text_line_height((int)(15 * d + 0.5f)) / 2.0f, (int)(15 * d + 0.5f),
-              700, fg, 0, 0, ALIGN_LEFT);
+              700, fg, 0, room, ALIGN_LEFT);
   }
 }
 static void draw_art(void) {
