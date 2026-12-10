@@ -1033,8 +1033,13 @@ static void bld_init(Bld *b, const RecRowCtx *cx, RecRowDef *out, int max) {
   b->likesAnim =
       cx->taste && cx->taste->wsum > 0 && recs_taste_genre(cx->taste, 16) * cx->taste->gmax / cx->taste->wsum >= 0.15;
   size_t o = 0;
-  for (int i = 0; i < cx->nlangs; i++)
-    o += (size_t)snprintf(b->langCsv + o, sizeof b->langCsv - o, "%s%s", i ? "," : "", cx->langs[i].code);
+  /* snprintf says what it would have written, not what fit: a longer list is cut here, not run over */
+  for (int i = 0; i < cx->nlangs; i++) {
+    if (o + 1 >= sizeof b->langCsv)
+      break;
+    int w = snprintf(b->langCsv + o, sizeof b->langCsv - o, "%s%s", i ? "," : "", cx->langs[i].code);
+    o += w < 0 ? 0 : (size_t)w < sizeof b->langCsv - o ? (size_t)w : sizeof b->langCsv - o - 1;
+  }
 }
 
 int recs_mood_count(void) {
