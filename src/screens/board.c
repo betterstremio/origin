@@ -1,3 +1,4 @@
+#include "core/saved_collections.h"
 #include "core/fillstat.h"
 #include "screens/board.h"
 #include "screens/btrailer.h"
@@ -684,6 +685,22 @@ static void pinned_rows(Board *b) {
 }
 /* Discover's head, under its spotlight: the collections, the pinned first */
 static void col_disc_rows(Board *b) {
+  const cJSON *collection;
+  cJSON_ArrayForEach(collection, saved_collections()) {
+    ItemList items;
+    if (!saved_collection_items(collection, &items)) {
+      itemlist_clear(&items);
+      continue;
+    }
+    Row *r = row_add(b, saved_collection_name(collection), 0, 0);
+    if (!r) {
+      itemlist_clear(&items);
+      return;
+    }
+    r->items = items;
+    r->hidden = 0;
+    r->asked = 1;
+  }
   const ColSet *s = colstore();
   for (int pass = 1; pass >= 0; pass--)
     for (int i = 0; i < s->n; i++) {
