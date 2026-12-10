@@ -37,8 +37,8 @@ done
 
 # tvOS: MPVKit's static libraries (name, repository of github.com/mpvkit, release, SHA-256 of the zip), the LGPL set (mpv
 # built with -Dgpl=false, FFmpeg without --enable-gpl), each with tvOS slices (device arm64, simulator arm64). Libmpv
-# last; the rest in link order. This is MPVKit's Package.swift at its tag 1.1.0-n9.0.2 without the GPL targets
-# (Libsmbclient and the -GPL builds) and its macOS-only Libluajit.
+# last; the rest in link order. All 28 URLs and SHA-256 values match the binary targets in MPVKit's Package.swift
+# at tag 1.1.0-n9.0.2. The GPL targets and macOS-only Libluajit are omitted.
 MPVKIT_LIBS="
   Libavcodec           MPVKit             1.1.0-n9.0.2   d516e904490c711c2875dd238d7d8d9f4f46e335829cb8ee7e0e1623e952e372
   Libavdevice          MPVKit             1.1.0-n9.0.2   f29bde9d8f788337996f8b2759645a6e22e9056e4bc1e3494458193405f50a5d
@@ -117,8 +117,8 @@ build_slice() {
   mkdir -p "$O/lib" "$O/include/mpv" "$O/Frameworks" "$W"
   [ -n "$mkslice" ] || cp "$SRC/client.h" "$SRC/render.h" "$SRC/render_gl.h" "$O/include/mpv/"
 
-  if [ -n "$mkslice" ]; then # (linked again when the pinned list changes, not at every run)
-    local stamp; stamp="$(printf '%s' "$MPVKIT_LIBS" | shasum -a 256 | cut -c1-16)"
+  if [ -n "$mkslice" ]; then
+    local stamp; stamp="$( { printf '%s\n' "$MPVKIT_LIBS" "$target"; declare -f mpvkit_link; } | shasum -a 256 | cut -c1-16)"
     if [ ! -f "$O/Frameworks/libmpv.dylib" ] || [ "$(cat "$O/Frameworks/.mpvkit" 2>/dev/null)" != "$stamp" ]; then echo "== libmpv $slice"
       mpvkit_fetch
       rm -f "$O/Frameworks"/*.dylib "$O/Frameworks/.mpvkit"

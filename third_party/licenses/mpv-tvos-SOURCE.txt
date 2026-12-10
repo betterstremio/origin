@@ -7,7 +7,8 @@ release, libplacebo 7.360.1, libass 0.17.5 with FreeType, HarfBuzz, FriBidi and 
 libdovi 3.3.2, lcms2 2.17.0, shaderc 2025.5.0, MoltenVK 1.4.2, uchardet 0.0.8, libbluray 1.4.0, GnuTLS 3.8.11 with
 nettle, hogweed and GMP, OpenSSL 3.3.5) are listed with their URL and SHA-256 in tools/apple/build-deps.sh, which checks
 every one before it links. This dynamic library holds its own copy of these; the app's own OpenSSL is a different one
-(only mpv's client API is exported from libmpv.dylib).
+(only mpv's client API is exported from libmpv.dylib). OpenSSL 3.3 is no longer supported upstream. The pinned MPVKit
+release is the newest published set with tvOS slices and still packages 3.3.5.
 
 It contains mpv 0.41.0 (github.com/mpv-player/mpv), built with -Dgpl=false: under the GNU Lesser General Public License
 version 2.1 or later (the text in ffmpeg-LGPL-2.1.txt). FFmpeg n9.0.2 (ffmpeg.org) is built without --enable-gpl and with
