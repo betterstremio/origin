@@ -1,5 +1,9 @@
 /* The card menu (hold OK on any card or episode): a glass card as tall as its options, centred on its side, the
    accent highlight gliding under the focus. */
+#include "core/saved_collections.h"
+#include "core/form.h"
+#include "platform/plat.h"
+#include "ui/osk.h"
 #include "ui/sound.h"
 #include "ui/orbs.h"
 #include "screens/cwmenu.h"
@@ -28,12 +32,19 @@
 #define CW 640.0f
 #define PX 36.0f
 #define IH 64.0f /* an option, and 4 between them */
-enum { A_STREAMS, A_PLAY, A_RESTART, A_DETAILS, A_WATCHED, A_TRAILER, A_SIMILAR, A_REVIEWS, A_LIB, A_REMOVE_CW };
+#define MENU_ACTIONS 10
+#define COLLECTION_PAGE 6
+enum {
+  A_STREAMS, A_PLAY, A_RESTART, A_DETAILS, A_WATCHED, A_TRAILER, A_SIMILAR, A_REVIEWS, A_LIB, A_REMOVE_CW,
+  A_COLLECTIONS, A_COLLECTION_NEW, A_COLLECTION_PREV, A_COLLECTION_NEXT, A_COLLECTION_ENTRY
+};
+static Screen menu;
 static struct {
   int open, closing, idx, n;
-  int acts[9];
-  char labels[9][96];
-  const char *icons[9];
+  int acts[MENU_ACTIONS], collectionPage, editing;
+  char labels[MENU_ACTIONS][96], collectionName[96];
+  const char *icons[MENU_ACTIONS];
+  Osk keyboard;
   Item it;
   char kind[32], sub[400];
   Tween x,
@@ -49,6 +60,11 @@ static struct {
 static void menu_close(void) {
   if (!M.open)
     return;
+  if (M.editing && form_touch())
+    SDL_StopTextInput();
+  M.editing = 0;
+  menu.text = NULL;
+  osk_close(&M.keyboard);
   M.open = 0;
   M.closing = 1;
   app_occluder_drop();
@@ -59,7 +75,7 @@ static void menu_close(void) {
   tween_to(&M.x, 28, 0.2f, EASE_CSS_EASEOUT);
 }
 static void add(int a, const char *icon, const char *label) {
-  if (M.n >= 9)
+  if (M.n >= MENU_ACTIONS)
     return;
   M.acts[M.n] = a;
   M.icons[M.n] = icon;
@@ -313,10 +329,107 @@ static void fx_draw(void) {
     gfx_opacity_pop();
   }
 }
+static float items_y(void);
+static float card_x(void);
+
+static void collection_rows(void) {
+  const cJSON *all = saved_collections();
+  int total = cJSON_GetArraySize(all);
+  M.n = M.idx = 0;
+  if (M.collectionPage > 0)
+    add(A_COLLECTION_PREV, "k_up", T("Previous"));
+  add(A_COLLECTION_NEW, "plus", T("New collection"));
+  for (int i = 0; i < COLLECTION_PAGE; i++) {
+    int index = M.collectionPage * COLLECTION_PAGE + i;
+    const cJSON *entry = cJSON_GetArrayItem(all, index);
+    if (!entry)
+      break;
+    add(A_COLLECTION_ENTRY + index, saved_collection_has(entry, &M.it) ? "check" : "plus", saved_collection_name(entry));
+  }
+  if ((M.collectionPage + 1) * COLLECTION_PAGE < total)
+    add(A_COLLECTION_NEXT, "k_down", T("Next"));
+  snprintf(M.kind, sizeof M.kind, "%s", T("Collections"));
+  M.h = items_y() + M.n * (IH + 4) + 30;
+  app_occluder_drop();
+  sglass_bake(&M.glass, card_x(), SB_H / 2 - M.h / 2, CW, M.h);
+  fpill_snap(&M.pill);
+}
+
+static void collection_apply(const char *name) {
+  int result = saved_collection_toggle(name, &M.it);
+  menu_close();
+  if (result < 0) {
+    toast(T("Could not save collection"), 3000, NULL);
+    return;
+  }
+  sound_play(SND_TOGGLE);
+  app_refresh_boards();
+  toast(T(result ? "Added to collection" : "Removed from collection"), 2500, NULL);
+}
+
+static void collection_text(const char *text) {
+  if (!M.editing)
+    return;
+  size_t len = strlen(M.collectionName);
+  if (!strcmp(text, "\b")) {
+    if (len) {
+      do {
+        len--;
+      } while (len && ((unsigned char)M.collectionName[len] & 0xc0) == 0x80);
+      M.collectionName[len] = 0;
+    }
+  } else if (strlen(text) < sizeof M.collectionName - len)
+    strcpy(M.collectionName + len, text);
+}
+static void collection_submit(void) {
+  char *start = M.collectionName;
+  while (*start == ' ')
+    start++;
+  size_t len = strlen(start);
+  while (len && start[len - 1] == ' ')
+    start[--len] = 0;
+  if (!*start)
+    return;
+  const cJSON *entry;
+  cJSON_ArrayForEach(entry, saved_collections())
+    if (!strcmp(start, saved_collection_name(entry))) {
+      toast(T("A collection already has this name"), 2500, NULL);
+      return;
+    }
+  collection_apply(start);
+}
 static void act(int a) {
   Item it = M.it;
   fpill_press(&M.pill);
+  if (a >= A_COLLECTION_ENTRY) {
+    const cJSON *entry = cJSON_GetArrayItem(saved_collections(), a - A_COLLECTION_ENTRY);
+    if (entry)
+      collection_apply(saved_collection_name(entry));
+    return;
+  }
   switch (a) {
+  case A_COLLECTIONS:
+    M.collectionPage = 0;
+    collection_rows();
+    break;
+  case A_COLLECTION_PREV:
+    M.collectionPage--;
+    collection_rows();
+    break;
+  case A_COLLECTION_NEXT:
+    M.collectionPage++;
+    collection_rows();
+    break;
+  case A_COLLECTION_NEW:
+    M.editing = 1;
+    menu.text = collection_text;
+    M.collectionName[0] = 0;
+    app_occluder_drop();
+    if (form_touch())
+      SDL_StartTextInput();
+    else
+      osk_open(&M.keyboard);
+    break;
   case A_STREAMS:
     menu_close();
     detail_open_streams(it.videoId);
@@ -395,6 +508,20 @@ static void act(int a) {
   }
 }
 static int key(int k) {
+  if (M.editing) {
+    if (k == K_BACK) {
+      if (form_touch())
+        SDL_StopTextInput();
+      osk_close(&M.keyboard);
+      M.editing = 0;
+      menu.text = NULL;
+    } else if ((form_touch() || (plat_text_input() && !app_ptr_pressing())) && k == K_OK) {
+      collection_submit();
+    } else if (!form_touch() && osk_key(&M.keyboard, k, M.collectionName, sizeof M.collectionName) == 2) {
+      collection_submit();
+    }
+    return 1;
+  }
   int i0 = M.idx;
   if (k == K_DOWN)
     M.idx = M.idx + 1 < M.n ? M.idx + 1 : M.idx;
@@ -415,6 +542,7 @@ static float items_y(void) {
   return 40 + 30 + 6 + M.titleLines * 46 + (M.sub[0] ? 4 + text_line_height(24) : 0) + 26;
 }
 static void tick(float dt) {
+  osk_tick(&M.keyboard, dt);
   tween_tick(&M.x, dt > 0.034f ? 0.034f : dt);
   tween_tick(&M.op, dt > 0.034f ? 0.034f : dt);
   tween_tick(&M.out, dt);
@@ -446,7 +574,29 @@ static float card_x(void) {
   return app_rtl() ? 32 : SB_W - 32 - CW;
 }
 static void draw_menu(void);
+static void collection_done_hit(int a, int b) {
+  (void)a;
+  (void)b;
+  collection_submit();
+}
 static void draw(void) {
+  if (M.editing) {
+    float w = fminf(920, SB_W - 48), x = (SB_W - w) / 2, y = fmaxf(20, (SB_H - osk_height() - 150) / 2);
+    gfx_rect(0, 0, SB_W, SB_H, BLACK_A(180));
+    hit_shield(0, 0, SB_W, SB_H);
+    text_draw(T("New collection"), x + w / 2, y, 34, 700, WHITE_A(255), 0, w, ALIGN_CENTER);
+    gfx_rrect(x, y + 52, w, 62, 16, WHITE_A(32));
+    text_draw(M.collectionName[0] ? M.collectionName : T("Enter a name"), x + 20, y + 66, 27, 600, WHITE_A(230),
+              0, w - 40, ALIGN_START);
+    if (form_touch()) {
+      gfx_rrect(x, y + 130, w, 52, 16, acc_a(0.55f));
+      text_draw(T("Done"), x + w / 2, y + 142, 24, 600, WHITE_A(255), 0, w - 24, ALIGN_CENTER);
+      hit_act(x, y + 130, w, 52, collection_done_hit, 0, 0);
+    } else {
+      osk_draw(&M.keyboard, x, y + 130, w);
+    }
+    return;
+  }
   draw_menu();
   fx_draw();
 } /* (the action's chip outlives the menu) */
@@ -598,6 +748,8 @@ void cwmenu_show(const Item *it) {
     add(A_REVIEWS, "reviews", T("Reviews"));
   int inL = lib_has(it->id);
   add(A_LIB, inL ? "minus" : "plus", T(inL ? "Remove from Library" : "Add to Library"));
+  if (!it->ep && (!strcmp(it->type, "movie") || !strcmp(it->type, "series") || it->anime))
+    add(A_COLLECTIONS, "similar", T("Collections"));
   if (getenv("SB_SLOWLOG"))
     fprintf(stderr, "[menu] options in %u ms\n", SDL_GetTicks() - tm0);
   M.titleLines = (float)text_wrap_count(it->name, CW - 2 * PX, 2, 38, 700, -0.5f);

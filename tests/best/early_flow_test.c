@@ -117,7 +117,45 @@ static void want_lang(const char *pri, int list) {
 static void want_order(const char *rank, const char *l) {
   best_order_for(rank, l, &F.ord);
 }
+static int prefer_episode(const Stream *s) {
+  if (strstr(s->title, "Season pack"))
+    return 2;
+  return strstr(s->title, "Same release") != NULL;
+}
+
+static void next_episode_flow(void) {
+  start("100");
+  F.prefer = prefer_episode;
+  offer_as("Other 1080p WEB-DL 4 GB", 0);
+  now = 2;
+  tick();
+  assert(calls == 0);
+
+  offer_as("Same release 720p WEB-DL 2 GB", 1);
+  assert(calls == 0);
+  offer_as("Season pack 720p WEB-DL 2 GB", 2);
+  assert(calls == 1 && strstr(lastTitle, "Season pack"));
+
+  start("100");
+  F.prefer = prefer_episode;
+  offer_as("Other 1080p WEB-DL 4 GB", 0);
+  offer_as("Same release 720p WEB-DL 2 GB", 1);
+  on_done(2, (void *)(uintptr_t)1);
+  assert(calls == 1 && strstr(lastTitle, "Same release"));
+
+  start("100");
+  F.prefer = prefer_episode;
+  F.first = 1;
+  offer_as("Other 1080p WEB-DL 4 GB", 1);
+  offer_as("First addon 720p WEB-DL 2 GB", 0);
+  assert(calls == 0);
+  now = 13;
+  tick();
+  assert(calls == 1 && strstr(lastTitle, "First addon"));
+}
+
 int main(void) {
+  next_episode_flow();
   start("0");
   offer();
   now = 2;
