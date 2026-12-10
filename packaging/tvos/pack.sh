@@ -4,21 +4,23 @@
 #                                install (Xcode's Devices window, or a sideloading tool that does tvOS). Signed ad hoc
 #                                here, only so that the app is whole: signing again replaces it.
 #   TVOS_SLICE=simulator         Origin.app for Xcode's Apple TV simulator: xcrun simctl install booted dist/Origin.app
-# Run on a Mac. Needs tools/apple/build-deps.sh tvos (or tvsimulator). No player yet (media-kit has no libmpv for tvOS)
-# and no P2P engine. No icon either: tvOS wants a layered image set compiled by Xcode, which a plain script does not
-# make; the app shows as a blank tile. There is no App Store build (the GPL and the store's terms do not go together,
-# and signing needs a paid Apple developer account the project does not have).
+# Run on a Mac. Needs tools/apple/build-deps.sh tvos (or tvsimulator). The player is libmpv (MPVKit's, in
+# Frameworks/libmpv.dylib, loaded at run time); there is no P2P engine. No icon either: tvOS wants a layered image set
+# compiled by Xcode, which a plain script does not make; the app shows as a blank tile. There is no App Store build (the
+# GPL and the store's terms do not go together, and signing needs a paid Apple developer account the project does not have).
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/../../tools/paths.sh"
 [ "$(uname -s)" = Darwin ] || { echo "the iOS package is made on a Mac"; exit 1; }
 export TVOS_SLICE="${TVOS_SLICE:-device}"
 bash "$ROOT/tools/build.sh" tvos "$@"
 V="$(tr -d '[:space:]' < "$ROOT/VERSION")"; B="$BUILD_ROOT/tvos-$TVOS_SLICE"; P="$BUILD_ROOT/tvos-pkg-$TVOS_SLICE"; A="$P/Payload/Origin.app"
-OUT="${OUT:-$ROOT/dist}"; rm -rf "$P"; mkdir -p "$A" "$OUT"
+OUT="${OUT:-$ROOT/dist}"; IBS="$IB/tvos"; [ "$TVOS_SLICE" = simulator ] && IBS="$IB/tvsimulator"
+rm -rf "$P"; mkdir -p "$A/Frameworks" "$OUT"
 
-# the binary; SDL, curl and OpenSSL are inside it
+# the binary, and the library it loads (libmpv with FFmpeg and the rest linked in); SDL, curl and OpenSSL are inside the binary
 cp "$B/Origin" "$A/Origin"
 strip -x "$A/Origin"
+cp "$IBS"/Frameworks/*.dylib "$A/Frameworks/"
 
 # what the app reads: assets, its version (update.c: appinfo.json beside the assets), the licences
 cp -R "$ROOT/assets" "$A/assets"
@@ -30,12 +32,13 @@ PLATFORM=AppleTVOS; [ "$TVOS_SLICE" = simulator ] && PLATFORM=AppleTVSimulator
 sed -e "s/@VERSION@/$V/g" -e "s/@APPID@/$APPID/g" -e "s/@PLATFORM@/$PLATFORM/g" "$ROOT/packaging/tvos/Info.plist" > "$A/Info.plist"
 printf 'APPL????' > "$A/PkgInfo"
 
-# signed ad hoc
+# signed ad hoc, the library first
+for f in "$A"/Frameworks/*.dylib; do codesign --force --sign - --timestamp=none "$f"; done
 codesign --force --sign - --timestamp=none "$A"
 codesign --verify --strict --deep "$A"
 
 # nothing outside the app or the system may be named in a library's links
-for f in "$A/Origin"; do
+for f in "$A/Origin" "$A"/Frameworks/*.dylib; do
   if otool -L "$f" | tail -n +2 | awk '{print $1}' | grep -vE '^(/usr/lib/|/System/Library/|@rpath/|@loader_path/|@executable_path/)'; then
     echo "STOPPED: $(basename "$f") links a library outside the app"; exit 1
   fi

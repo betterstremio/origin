@@ -8,17 +8,20 @@
 # Per slice, in $IB/<slice>:
 #   lib/libSDL2.a          SDL's own source (the release tarball), built with its Xcode project for that SDK
 #   lib/libssl.a libcrypto.a libcurl.a, include/   OpenSSL 3.5 and curl, static (the Mac's system curl has no iOS twin)
-#   Frameworks/*.dylib     (iOS only: media-kit has no tvOS build, so a tvOS package has no player yet)
-#                          libmpv and its FFmpeg, libass and the rest: media-kit's build (github.com/media-kit/
-#                          libmpv-darwin-build, the "video-full" set, mpv 0.36.0), loaded at run time by
-#                          src/platform/apple/video_apple.c from the app's Frameworks folder
-#   include/mpv/           mpv's headers at the same version, for building only (the same files tools/macos uses)
+#   Frameworks/*.dylib     libmpv and its FFmpeg, libass and the rest, loaded at run time by
+#                          src/platform/apple/video_apple.c from the app's Frameworks folder. iOS: media-kit's build
+#                          (github.com/media-kit/libmpv-darwin-build, the "video-full" set, mpv 0.36.0), a dylib per
+#                          library. tvOS: media-kit has none, so MPVKit's (github.com/mpvkit/MPVKit, release
+#                          1.1.0-n9.0.2, the LGPL set: mpv 0.41.0, FFmpeg n9.0.2), which comes as static libraries:
+#                          this script links them into one libmpv.dylib (mpvkit_link below), exporting only mpv's API
+#   include/mpv/           mpv's headers at the same version, for building only (iOS: the files tools/macos uses;
+#                          tvOS: the ones in MPVKit's Libmpv)
 # Sources are pinned and checked. Needs Xcode with the iOS SDK (and the simulator SDK for that slice).
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/../paths.sh"
 unset CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH OBJC_INCLUDE_PATH CPPFLAGS CFLAGS CXXFLAGS LDFLAGS LIBRARY_PATH   # (Homebrew's, not the iOS SDK's)
 SRC="$IB/src"; mkdir -p "$SRC"
-SDL_V=2.32.10; MK_V=v0.7.3; MPV_V=v0.36.0; OSSL_V=3.5.9; CURL_V=8.11.0; MINOS=15.0
+SDL_V=2.32.10; MK_V=v0.7.3; MPV_V=v0.36.0; MPVKIT_V=1.1.0-n9.0.2; OSSL_V=3.5.9; CURL_V=8.11.0; MINOS=15.0
 fetch() { # url sha256 file
   [ -f "$SRC/$3" ] || curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 -o "$SRC/$3" "$1"
   echo "$2  $SRC/$3" | shasum -a 256 -c - >/dev/null || { echo "checksum mismatch: $3"; shasum -a 256 "$SRC/$3"; exit 1; }
@@ -32,22 +35,100 @@ for h in client:287181025de368777fa30f6f636c1915e77cc551ffe132993528f08ff4a64ae4
   fetch https://raw.githubusercontent.com/mpv-player/mpv/$MPV_V/libmpv/${h%%:*}.h "${h#*:}" "${h%%:*}.h"
 done
 
+# tvOS: MPVKit's static libraries (name, repository of github.com/mpvkit, release, SHA-256 of the zip), the LGPL set (mpv
+# built with -Dgpl=false, FFmpeg without --enable-gpl), each with tvOS slices (device arm64, simulator arm64). Libmpv
+# last; the rest in link order. This is MPVKit's Package.swift at its tag 1.1.0-n9.0.2 without the GPL targets
+# (Libsmbclient and the -GPL builds) and its macOS-only Libluajit.
+MPVKIT_LIBS="
+  Libavcodec           MPVKit             1.1.0-n9.0.2   d516e904490c711c2875dd238d7d8d9f4f46e335829cb8ee7e0e1623e952e372
+  Libavdevice          MPVKit             1.1.0-n9.0.2   f29bde9d8f788337996f8b2759645a6e22e9056e4bc1e3494458193405f50a5d
+  Libavformat          MPVKit             1.1.0-n9.0.2   0a840424d7a2d971687d6e96d995e21420cce1b27dae74687ff4f5f31dc36e73
+  Libavfilter          MPVKit             1.1.0-n9.0.2   e764dc3b3d36abb26d6d0ae2f0c6a1de0b80a453f3ca4bf2bb6596c0f6464b19
+  Libavutil            MPVKit             1.1.0-n9.0.2   0ca518d2a3eab22763310d8bcdc977494ddb3daf3dc3b73a2ed84c5eefc13f75
+  Libswresample        MPVKit             1.1.0-n9.0.2   49edabb3c2e7fb97e6458f2e6a2fea66ab567b55258141e598fecfcd29cd9eeb
+  Libswscale           MPVKit             1.1.0-n9.0.2   5aebc8107219d518d8e89f0af97365ff9758f91b3096a7d5c1a16e092745de39
+  Libplacebo           libplacebo-build   7.360.1        2fa3d54cb81f302d6f11c7b2f509af30944381c3b11ee9d35096eb4637a6e2dd
+  Libass               libass-build       0.17.5         3f4c576d2818ceb4544aa2a20e1f55846511c5e706fd19adc3ea9fd842270498
+  Libfreetype          libass-build       0.17.5         496ca62488530e14b1e4624d20ee2b237c0bd675cd70c19da578a5768302d02d
+  Libfribidi           libass-build       0.17.5         bc15e097b892f2f90424e4a27ba287070cc2f98a74a4da10e6d2481d15cf5ff9
+  Libharfbuzz          libass-build       0.17.5         aa8e0b9ca0387dac74e3e93c86e34d11982bb013b28022d0e6966a8427a35b2e
+  Libunibreak          libass-build       0.17.5         940d9833cf4477d0a260d9f2b4066125bc0ff7bbc111ac3c90e774765b77a559
+  Libdav1d             libdav1d-build     1.5.3          d1a32ae6a1f0193e9f05c44c9176844af7f6d2a58cb33843f6f1b8dfd9224083
+  Libuavs3d            libuavs3d-build    1.2.1-fix      bd5256081486d16c51c868d755bf70266c424b54c895269580de44ec6707f789
+  Libdovi              libdovi-build      3.3.2          e693e239808350868e79c5448ef9f02e2716bc822dd8632a41a368a1eae5ca7d
+  lcms2                lcms2-build        2.17.0         dc0dce0606f6ab6841a8ec5a6bd4448e2f3ef00661a050460f806c9393dc6982
+  Libshaderc_combined  libshaderc-build   2025.5.0       758047b615708575b580eb960a2d083f760a29dc462d6eaa360416c946ce433b
+  Libuchardet          libuchardet-build  0.0.8          ea4f548a230a755e059144657cc9e2ff563c1cdeae03974c38f8b6e1a40303fb
+  Libbluray            libbluray-build    1.4.0          bc037d34e2b0b5ab7f202fb371f5fb298136cc66fdf406c2172185d06f53f18d
+  gnutls               gnutls-build       3.8.11         3dbec5809339189bf9679e218c6cff387ebf8fb72745927835afc2678f5c9f4d
+  hogweed              gnutls-build       3.8.11         25727c9fa67287fa0a4f4722f88bb8be669b23cd7e837e2d00870eb8a25d3f27
+  nettle               gnutls-build       3.8.11         0fdf3ebf8bd7b8bc8eee837cf27261cb4c52ae520b6576a2f468656aa1691e02
+  gmp                  gnutls-build       3.8.11         ad33c7a08f4cdcb9924c8f0e6d9a054dad33d7794b97667bf8b6fb2b236ae585
+  Libssl               openssl-build      3.3.5          ff5ffd43d015d7285fd37e4a3145b25cbd8d2842740bd629a711c299a20e226a
+  Libcrypto            openssl-build      3.3.5          593283be2a90f7fd66f6e6ed331b2f099cf403e0926fe3b4ac09a7062b793965
+  MoltenVK             moltenvk-build     1.4.2          aee189c54ad7c62bf734a3dc51eb4cfad5685d1d63b0ec519ecd1b437c332418
+  Libmpv               MPVKit             1.1.0-n9.0.2   1d8651bebfe467bd5408751647de692cdacb1d19ba825e11785d770bc88c3225
+"
+mpvkit_fetch() {
+  local n r t s
+  while read -r n r t s; do
+    [ -n "$n" ] && fetch "https://github.com/mpvkit/$r/releases/download/$t/$n.xcframework.zip" "$s" "mpvkit-$n.zip"
+  done <<< "$MPVKIT_LIBS"
+  return 0
+}
+# One libmpv.dylib for a tvOS slice, from those archives: mpv's own objects all in (its video and audio outputs are
+# found through tables), the others as far as they are used, only mpv's client API exported (so the app's own OpenSSL
+# and the like never meet these), the system's libraries and frameworks left to the system.
+mpvkit_link() { # slice-folder work-folder framework-slice sdk target
+  local O="$1" W="$2" S="$3" sdk="$4" target="$5" n r t s f libs=() mpvlib
+  rm -rf "$W/mpvkit"; mkdir -p "$W/mpvkit"
+  while read -r n r t s; do
+    [ -n "$n" ] || continue
+    unzip -q -d "$W/mpvkit/$n" "$SRC/mpvkit-$n.zip"
+    f="$W/mpvkit/$n/$n.xcframework/$S"
+    if [ "$n" = MoltenVK ]; then f="$f/libMoltenVK.a"; else f="$f/$n.framework/$n"; fi
+    [ -f "$f" ] || { echo "no $f in mpvkit-$n.zip"; exit 1; }
+    if [ "$n" = Libmpv ]; then
+      mpvlib="$f"; cp "$W/mpvkit/$n/$n.xcframework/$S/$n.framework/Headers/mpv"/{client,render,render_gl}.h "$O/include/mpv/"
+    else libs+=("$f"); fi
+  done <<< "$MPVKIT_LIBS"
+  printf '_mpv_*\n' > "$W/mpvkit/exports.txt"
+  xcrun --sdk $sdk clang -dynamiclib -arch arm64 -target "$target" -install_name @rpath/libmpv.dylib -o "$O/Frameworks/libmpv.dylib" \
+    -Wl,-force_load,"$mpvlib" "${libs[@]}" -Wl,-exported_symbols_list,"$W/mpvkit/exports.txt" -Wl,-dead_strip \
+    -framework AudioToolbox -framework AVFoundation -framework CoreAudio -framework CoreVideo -framework CoreFoundation \
+    -framework CoreMedia -framework Metal -framework VideoToolbox -framework QuartzCore -framework OpenGLES \
+    -framework Foundation -framework IOSurface -framework Security -framework CoreGraphics -framework CoreText \
+    -framework UIKit -lc++ -lz -lbz2 -liconv -lexpat -lresolv -lxml2 > "$W/mpvkit-link.log" 2>&1 ||
+    { tail -30 "$W/mpvkit-link.log"; echo "libmpv did not link (all of it: $W/mpvkit-link.log)"; exit 1; }
+  rm -rf "$W/mpvkit"
+}
+
 build_slice() {
-  local slice="$1" sdk target configure_os sdltarget deploy mpv=""
+  local slice="$1" sdk target configure_os sdltarget deploy mpv="" mkslice=""
   case "$slice" in
     device)      sdk=iphoneos;         target="arm64-apple-ios$MINOS";                sdltarget="Static Library-iOS";  deploy=IPHONEOS_DEPLOYMENT_TARGET; mpv=device;;
     simulator)   sdk=iphonesimulator;  target="arm64-apple-ios$MINOS-simulator";      sdltarget="Static Library-iOS";  deploy=IPHONEOS_DEPLOYMENT_TARGET; mpv=simulator;;
-    tvos)        sdk=appletvos;        target="arm64-apple-tvos$MINOS";               sdltarget="Static Library-tvOS"; deploy=TVOS_DEPLOYMENT_TARGET;;
-    tvsimulator) sdk=appletvsimulator; target="arm64-apple-tvos$MINOS-simulator";     sdltarget="Static Library-tvOS"; deploy=TVOS_DEPLOYMENT_TARGET;;
+    tvos)        sdk=appletvos;        target="arm64-apple-tvos$MINOS";               sdltarget="Static Library-tvOS"; deploy=TVOS_DEPLOYMENT_TARGET; mkslice=tvos-arm64_arm64e;;
+    tvsimulator) sdk=appletvsimulator; target="arm64-apple-tvos$MINOS-simulator";     sdltarget="Static Library-tvOS"; deploy=TVOS_DEPLOYMENT_TARGET; mkslice=tvos-arm64_x86_64-simulator;;
     *) echo "unknown slice $slice (device, simulator, tvos or tvsimulator)"; exit 1;;
   esac
   configure_os=darwin64-arm64-cc
   local O="$IB/$slice" W="$IB/work/$slice" SYSROOT; SYSROOT="$(xcrun --sdk $sdk --show-sdk-path)"
   mkdir -p "$O/lib" "$O/include/mpv" "$O/Frameworks" "$W"
-  cp "$SRC/client.h" "$SRC/render.h" "$SRC/render_gl.h" "$O/include/mpv/"
+  [ -n "$mkslice" ] || cp "$SRC/client.h" "$SRC/render.h" "$SRC/render_gl.h" "$O/include/mpv/"
 
-  rm -rf "$O/Frameworks"/*.dylib "$W/mpv"; mkdir -p "$W/mpv"
-  if [ -n "$mpv" ]; then tar -xzf "$SRC/mpv-$mpv.tgz" -C "$W/mpv" --strip-components 1; cp "$W/mpv"/*.dylib "$O/Frameworks/"; fi
+  if [ -n "$mkslice" ]; then # (linked again when the pinned list changes, not at every run)
+    local stamp; stamp="$(printf '%s' "$MPVKIT_LIBS" | shasum -a 256 | cut -c1-16)"
+    if [ ! -f "$O/Frameworks/libmpv.dylib" ] || [ "$(cat "$O/Frameworks/.mpvkit" 2>/dev/null)" != "$stamp" ]; then echo "== libmpv $slice"
+      mpvkit_fetch
+      rm -f "$O/Frameworks"/*.dylib "$O/Frameworks/.mpvkit"
+      mpvkit_link "$O" "$W" "$mkslice" $sdk "$target"
+      echo "$stamp" > "$O/Frameworks/.mpvkit"
+    fi
+  else
+    rm -rf "$O/Frameworks"/*.dylib "$W/mpv"; mkdir -p "$W/mpv"
+    if [ -n "$mpv" ]; then tar -xzf "$SRC/mpv-$mpv.tgz" -C "$W/mpv" --strip-components 1; cp "$W/mpv"/*.dylib "$O/Frameworks/"; fi
+  fi
 
   if [ ! -f "$O/lib/libSDL2.a" ]; then echo "== SDL $slice"
     rm -rf "$W/sdl"; mkdir -p "$W/sdl"; tar -xzf "$SRC/sdl.tgz" -C "$W/sdl" --strip-components 1
@@ -84,7 +165,7 @@ build_slice() {
        make -j"$JOBS" && make install) > "$W/curl.log" 2>&1 ||
       { tail -30 "$W/curl.log"; echo "curl did not build (all of it: $W/curl.log)"; exit 1; }
   fi
-  echo "deps in $O: SDL $SDL_V, libmpv $([ -n "$mpv" ] && echo "$MPV_V (media-kit $MK_V)" || echo "none"), OpenSSL $OSSL_V, curl $CURL_V, $(ls "$O/Frameworks" | wc -l | tr -d ' ') dylibs"
+  echo "deps in $O: SDL $SDL_V, libmpv $([ -n "$mpv" ] && echo "$MPV_V (media-kit $MK_V)" || echo "0.41.0 (MPVKit $MPVKIT_V)"), OpenSSL $OSSL_V, curl $CURL_V, $(ls "$O/Frameworks" | wc -l | tr -d ' ') dylibs"
 }
 
 case "${1:-ios}" in

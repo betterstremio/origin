@@ -82,7 +82,7 @@ jobs:
         with:
           path: ~/ibuild
           key: ibuild-tv-${{ runner.os }}-${{ hashFiles('tools/apple/build-deps.sh', 'tools/apple/sdl-uiscene.patch') }}
-      - name: Libraries (SDL2 with scenes, OpenSSL 3.5, curl), for an Apple TV and the simulator
+      - name: Libraries (SDL2 with scenes, OpenSSL 3.5, curl, libmpv from MPVKit), for an Apple TV and the simulator
         run: bash tools/apple/build-deps.sh tvos
       - name: IPA for an Apple TV
         run: OUT="$RUNNER_TEMP/dist" bash packaging/tvos/pack.sh --clean

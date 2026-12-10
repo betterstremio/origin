@@ -26,7 +26,7 @@ cp "$IBS"/Frameworks/*.dylib "$A/Frameworks/"
 cp -R "$ROOT/assets" "$A/assets"
 printf '{\n  "id": "%s",\n  "version": "%s",\n  "title": "Origin"\n}\n' "$APPID" "$V" > "$A/appinfo.json"
 L="$A/licenses"; cp -R "$ROOT/third_party/licenses" "$L"
-rm -rf "$L/dovi" "$L/mingw-w64-runtime-copyright.txt" "$L/mpv-SOURCE.txt" "$L/mpv-macos-SOURCE.txt"; cp "$ROOT/LICENSE" "$L/Origin-GPL-3.0.txt"
+rm -rf "$L/dovi" "$L/mingw-w64-runtime-copyright.txt" "$L/mpv-SOURCE.txt" "$L/mpv-macos-SOURCE.txt" "$L/mpv-tvos-SOURCE.txt"; cp "$ROOT/LICENSE" "$L/Origin-GPL-3.0.txt"
 
 # the icons, from the 256-pixel PNG every package uses (iPhone 60 pt at 2x and 3x, iPad 76 and 83.5 pt at 2x)
 for spec in "AppIcon60x60@2x:120" "AppIcon60x60@3x:180" "AppIcon76x76@2x:152" "AppIcon83.5x83.5@2x:167"; do

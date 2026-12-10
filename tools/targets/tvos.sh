@@ -1,7 +1,7 @@
 # tvOS, 15 or later, sideloaded: Origin, the binary in Origin.app (packaging/tvos/pack.sh). Sourced by tools/build.sh.
 # TVOS_SLICE=device (default: an Apple TV, arm64) or simulator (Xcode's, on an Apple Silicon Mac). Needs
-# tools/apple/build-deps.sh tvos (or tvsimulator) first. SDL, curl and OpenSSL are linked static. There is no libmpv for
-# tvOS yet (media-kit has none), so the package has no player: video_apple.c finds no library and the app says so.
+# tools/apple/build-deps.sh tvos (or tvsimulator) first. SDL, curl and OpenSSL are linked static. libmpv is not linked: it
+# is Frameworks/libmpv.dylib in the package (MPVKit's mpv, tools/apple/build-deps.sh), which video_apple.c loads at run time.
 unset CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH OBJC_INCLUDE_PATH CPPFLAGS LIBRARY_PATH
 TVOS_SLICE="${TVOS_SLICE:-device}"
 case "$TVOS_SLICE" in
