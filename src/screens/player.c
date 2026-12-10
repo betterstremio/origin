@@ -3738,6 +3738,14 @@ static void paint_prompt(void) {
   if (P.prompt.k)
     P.shown = P.prompt;
 }
+static char (*shuffleIds)[80];
+static int shuffleCount, shufflePos;
+static void shuffle_clear(void) {
+  free(shuffleIds);
+  shuffleIds = NULL;
+  shuffleCount = shufflePos = 0;
+}
+static void choose_prepared(const char *vid, int fromStart);
 static void go_next(void);
 static void next_auto(void);
 static void dismiss_prompt(void) {
@@ -5640,6 +5648,10 @@ void player_key(int k, int down) {
 
 /* ---- open / start / close ---- */
 static void fill_from_meta(void) {
+  if (shuffleIds && shufflePos + 1 < shuffleCount) {
+    P.next.has = 1;
+    snprintf(P.next.vid, sizeof P.next.vid, "%s", shuffleIds[shufflePos + 1]);
+  }
   const cJSON *m = P.meta;
   if (!m)
     return;
@@ -5714,6 +5726,15 @@ static void fill_from_meta(void) {
       }
       if (!nxt)
         nxt = after;
+    }
+    if (shuffleIds) {
+      nxt = NULL;
+      if (shufflePos + 1 < shuffleCount)
+        cJSON_ArrayForEach(v, P.videos)
+          if (!strcmp(js_str(v, "id", ""), P.next.vid)) {
+            nxt = v;
+            break;
+          }
     }
     if (nxt) {
       const char *rel = js_str(nxt, "released", "");
@@ -6441,6 +6462,10 @@ static void next_auto(void) {
   }
   mark_watched();
   save_progress(1);
+  if (shuffleIds && shufflePos + 1 < shuffleCount) {
+    choose_prepared(shuffleIds[++shufflePos], 1);
+    return;
+  }
   char vid[80];
   snprintf(vid, sizeof vid, "%s", P.next.vid);
   Stream previous = P.st;
@@ -6457,6 +6482,7 @@ static void next_auto(void) {
    the player shows that very picture, already loaded, so it always flies in and is never drawn again */
 static char pageLogo[512], pageLogoId[64];
 static void open_title(const char *type, const char *id) {
+  shuffle_clear();
   if (P.open && P.rateI && strcmp(P.id, id)) {
     P.rateI = 0;
     video_set_rate(1);
@@ -6567,14 +6593,63 @@ static void try_next(void) {
   bestSess++;
   bestTok = best_choose(P.type, P.vid, best_runtime(P.meta), on_best_status, on_best_done, (void *)(uintptr_t)bestSess);
 }
-void player_choose_best(const char *type, const char *id, const char *vid) {
+static void choose_prepared(const char *vid, int fromStart) {
   autoPick = 1;
-  autoTries = autoFromStart = 0;
-  open_title(type, id);
+  autoTries = 0;
+  autoFromStart = fromStart;
   prepare(vid, 0, 0);
   set_status(T("Choosing the best stream"));
   bestSess++;
-  bestTok = best_choose(type, P.vid, best_runtime(P.meta), on_best_status, on_best_done, (void *)(uintptr_t)bestSess);
+  bestTok = best_choose(P.type, P.vid, best_runtime(P.meta), on_best_status, on_best_done, (void *)(uintptr_t)bestSess);
+}
+void player_choose_best(const char *type, const char *id, const char *vid) {
+  open_title(type, id);
+  choose_prepared(vid, 0);
+}
+static int compare_episode_ids(const void *a, const void *b) {
+  return strcmp(a, b);
+}
+void player_shuffle_episodes(const char *type, const char *id, const cJSON *videos) {
+  int capacity = cJSON_GetArraySize(videos);
+  if (capacity < 2)
+    return;
+  char (*ids)[80] = calloc((size_t)capacity, sizeof *ids);
+  if (!ids)
+    return;
+  int n = 0;
+  const cJSON *episode;
+  cJSON_ArrayForEach(episode, videos) {
+    const char *vid = js_str(episode, "id", "");
+    if (*vid && strlen(vid) < sizeof *ids && !sb_video_unreleased(episode))
+      snprintf(ids[n++], sizeof *ids, "%s", vid);
+  }
+  qsort(ids, (size_t)n, sizeof *ids, compare_episode_ids);
+  int unique = 0;
+  for (int i = 0; i < n; i++) {
+    if (unique && !strcmp(ids[unique - 1], ids[i]))
+      continue;
+    if (unique != i)
+      memcpy(ids[unique], ids[i], sizeof *ids);
+    unique++;
+  }
+  if (unique < 2) {
+    free(ids);
+    toast(T("Not enough released episodes to shuffle"), 2500, NULL);
+    return;
+  }
+  for (int i = unique - 1; i > 0; i--) {
+    unsigned r = (unsigned)rand();
+    plat_random(&r, sizeof r);
+    unsigned j = r % (unsigned)(i + 1);
+    char temp[80];
+    memcpy(temp, ids[i], sizeof temp);
+    memcpy(ids[i], ids[j], sizeof temp);
+    memcpy(ids[j], temp, sizeof temp);
+  }
+  open_title(type, id);
+  shuffleIds = ids;
+  shuffleCount = unique;
+  choose_prepared(shuffleIds[0], 1);
 }
 void player_play(const Stream *s, const char *type, const char *id, const char *vid, int fromStart) {
   autoPick = app_play_auto_pick; /* Resume's remembered stream; one picked from a list asks first */
@@ -6746,6 +6821,7 @@ int player_cast_state(double *pos, double *du, char *title, int cap) {
   return vs == VID_ENDED ? 4 : vs == VID_ERROR ? 5 : paused() ? 3 : vs == VID_LOADING || vs == VID_BUFFERING ? 1 : 2;
 }
 static void finish_close(void) {
+  shuffle_clear();
   sync_stop(0);
   gfx_target_free(&handSnap);
   gfx_layer_free(&subLayer);
