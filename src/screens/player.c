@@ -1177,8 +1177,19 @@ static const char *SUB_COLORS[] = { "#ffffff", "#d0d0d0", "#a0a0a0", "#f0e2a8", 
 static const int SUB_OPS[] = { 100, 90, 80, 70, 60, 50 };
 #define NSUBOP ((int)(sizeof SUB_OPS / sizeof *SUB_OPS))
 static GfxLayer subLayer; /* (the lines below full opacity: sub_layer_begin) */
+static const char *hdr_sub_opacity(void) {
+#if SB_WEBOS
+  const char *value = store_get("subsHdrOpacity", "sdr");
+  char hdr[32];
+  if (strcmp(value, "sdr") && !P.isTrailer && video_hdr(hdr, sizeof hdr) &&
+      (strcasestr(hdr, "hdr") || strcasestr(hdr, "hlg") || strcasestr(hdr, "dolby")))
+    return value;
+#endif
+  return NULL;
+}
 static int op_idx(void) {
-  int v = atoi(store_get("subsOpacity", "100"));
+  const char *hdr = hdr_sub_opacity();
+  int v = atoi(hdr ? hdr : store_get("subsOpacity", "100"));
   for (int i = 0; i < NSUBOP; i++)
     if (SUB_OPS[i] == v)
       return i;
@@ -5100,7 +5111,7 @@ static void adjust(const char *k) {
   } else if (!strcmp(k, "op")) {
     char v[8];
     snprintf(v, sizeof v, "%d", SUB_OPS[(op_idx() + 1) % NSUBOP]);
-    store_set("subsOpacity", v);
+    store_set(hdr_sub_opacity() ? "subsHdrOpacity" : "subsOpacity", v);
   } else if (!strcmp(k, "pos")) {
     char v[8];
     snprintf(v, sizeof v, "%d", SUBPOS_PCT[subpos_next(pos_idx())]);
@@ -7839,7 +7850,8 @@ typedef struct {
 } SubStyle;
 static const SubStyle *sub_style(void) {
   static SubStyle st;
-  if (st.ser == store_serial() && st.ser)
+  float opacity = SUB_OPS[op_idx()] / 100.0f;
+  if (st.ser == store_serial() && st.ser && st.op == opacity)
     return &st;
   st.ser = store_serial();
   st.px = (int)(38 * SUB_SIZES[size_idx()] / 100.0f + 0.5f);
@@ -7847,7 +7859,7 @@ static const SubStyle *sub_style(void) {
   st.ol = hexcol(store_get("subsOutlineColor", "#000000"));
   st.bo = subbg_alpha(bg_idx());
   st.edge = subedge_flags(store_get("subsEdge", "outline"));
-  st.op = SUB_OPS[op_idx()] / 100.0f;
+  st.op = opacity;
   return &st;
 }
 /* subtitles below full opacity: the lines (outline, letters, box) go into one picture, made again only when what is
@@ -7956,7 +7968,12 @@ static void draw_subs(void) {
   float bottom = P.subB.v; /* the page's bottom: 8 %, above the controls (420), the seek bar (200) or an open tray (62
                               %), gliding 0.3 s */
   if (asssubs_on()) {
+    const char *hdr = hdr_sub_opacity();
+    if (hdr)
+      gfx_opacity_push(SUB_OPS[op_idx()] / 100.0f);
     asssubs_draw();
+    if (hdr)
+      gfx_opacity_pop();
     return;
   } /* styled (libass) */
   if (!strncmp(P.curSub, "emb:", 4) && SL.mkv && !SL.tv &&
