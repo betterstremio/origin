@@ -2218,6 +2218,35 @@ static int audio_matches(const MkvAudio *a, const VidTrack *t) {
   }
   return (!a->lang[0] || !t->lang[0] || lang_match(a->lang, t->lang)) && (!t->channels || a->channels == t->channels);
 }
+#if SB_TPK
+static void audio_map_languages(AudioTracks *a) {
+  /* Some Tizen TVs report extra entries. Match a language only when both lists identify a single track. */
+  for (int i = 0; i < a->nFile; i++) {
+    const char *lang = a->file[i].lang;
+    if (a->map[i] >= 0 || !*lang || !strcasecmp(lang, "und"))
+      continue;
+    int seen = 0;
+    for (int k = 0; k < a->nFile; k++)
+      seen += lang_match(lang, a->file[k].lang);
+    if (seen != 1)
+      continue;
+    int match = -1;
+    seen = 0;
+    for (int j = 0; j < a->nNative; j++)
+      if (lang_match(lang, a->native[j].lang)) {
+        match = j;
+        seen++;
+      }
+    if (seen != 1 || !audio_matches(&a->file[i], &a->native[match]))
+      continue;
+    int taken = 0;
+    for (int k = 0; k < a->nFile; k++)
+      taken |= a->map[k] == match;
+    if (!taken)
+      a->map[i] = match;
+  }
+}
+#endif
 static void audio_read(AudioTracks *a) {
   a->nFile = mkv_audio_tracks(mkv, a->file, AUDIO_MAX);
   a->nNative = P.dts.conv ? 0 : video_audio_tracks(a->native, AUDIO_MAX);
@@ -2234,16 +2263,26 @@ static void audio_read(AudioTracks *a) {
   }
   for (int i = 0; i < a->nFile; i++)
     a->map[i] = a->nFile == a->nNative ? i : -1;
-  if (!a->nNative || a->nNative >= a->nFile)
+  if (!a->nNative || a->nNative == a->nFile)
     return;
+  if (a->nNative > a->nFile) {
+#if SB_TPK
+    audio_map_languages(a);
+#endif
+    return;
+  }
   /* The pipeline keeps the file's order but can omit tracks. A mapping is safe when the earliest and
      latest possible matches agree. The file ordinal is used when the converter reads the source. */
   int first[AUDIO_MAX], i = 0;
   for (int j = 0; j < a->nNative; j++) {
     while (i < a->nFile && !audio_matches(&a->file[i], &a->native[j]))
       i++;
-    if (i == a->nFile)
+    if (i == a->nFile) {
+#if SB_TPK
+      audio_map_languages(a);
+#endif
       return;
+    }
     first[j] = i++;
   }
   i = a->nFile - 1;
@@ -2254,6 +2293,9 @@ static void audio_read(AudioTracks *a) {
       a->map[i] = j;
     i--;
   }
+#if SB_TPK
+  audio_map_languages(a);
+#endif
 }
 /* the languages to look for among the file's tracks, best first: the wanted one, its Portuguese partner (pob / por),
    the next one (Force original language: the default), its partner. Fixed for this playback the first time asked, so
