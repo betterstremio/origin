@@ -235,8 +235,31 @@ void phone_bars_draw(void) {
 }
 
 /* ---- shared pieces ---- */
+/* what the last frame drew of pictures: how many were in, how many still to come. The start screen asks whether the page
+   under it is complete (phone_pictures_in) and a picture is only asked for as the page draws it, so the page's own
+   drawing is where this is counted: exactly the pictures a finger would see, at the sizes it would see them */
+static unsigned picFrame;
+static int picShown, picWaiting;
+static void pic_note(int shown, int waiting) {
+  unsigned f = gfx_frame();
+  if (f != picFrame) {
+    picFrame = f;
+    picShown = picWaiting = 0;
+  }
+  picShown += shown;
+  picWaiting += waiting;
+}
+void phone_pending(void) {
+  pic_note(0, 1);
+}
+int phone_pictures_in(void) {
+  return picFrame == gfx_frame() && picShown > 0 && !picWaiting;
+}
 int phone_art(const char *url, float x, float y, float w, float h, float r) {
-  GLuint t = url && *url ? img_get_shaped(url, (int)(w + 0.5f), (int)(h + 0.5f), r, 1) : 0;
+  int pw = (int)(w + 0.5f), ph = (int)(h + 0.5f);
+  GLuint t = url && *url ? img_get_shaped(url, pw, ph, r, 1) : 0;
+  if (url && *url)
+    pic_note(t != 0, t == 0 && !img_shaped_failed(url, pw, ph, r, 1)); /* (a picture that cannot come is not waited for) */
   return ph_picture(t, x, y, w, h, r, WHITE_A(255));
 }
 void phone_press_scale(int pressed, float x, float y, float w, float h) {

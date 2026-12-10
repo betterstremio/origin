@@ -673,7 +673,19 @@ static void away_input_reset(void) {
   player_touch_cancel();
   fingerOn = finger2On = fingerSwallow = cancelNext = mouseFinger = 0;
 }
+/* where the start's time goes, for the [start] line at the first frame: milliseconds from the top of main() at the end
+   of each step */
+static struct timespec bootT0;
+static char bootBuf[320];
+static void boot_mark(const char *what) {
+  struct timespec t;
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  size_t n = strlen(bootBuf);
+  snprintf(bootBuf + n, sizeof bootBuf - n, "%s%s %.0f", n ? ", " : "", what,
+           (t.tv_sec - bootT0.tv_sec) * 1000.0 + (t.tv_nsec - bootT0.tv_nsec) / 1e6);
+}
 int main(int argc, char **argv) {
+  clock_gettime(CLOCK_MONOTONIC, &bootT0);
   scrollin_launch_params(argc, argv);
   setlocale(LC_NUMERIC, "C");
 #if SB_PREVIEW
@@ -700,6 +712,7 @@ int main(int argc, char **argv) {
   }
 #endif /* development: a stuck run stops itself (under a debugger: with a backtrace) */
   plat_pre_init(APP_ID);
+  boot_mark("platform");
 #if SB_PREVIEW
   if (!getenv("SB_SHOW"))
     SDL_SetHint(SDL_HINT_MAC_BACKGROUND_APP, "1"); /* the preview takes no Dock icon and no focus */
@@ -736,6 +749,7 @@ int main(int argc, char **argv) {
   SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 0);
   migrate_run(plat_data_dir()); /* the first run of a new app id imports the old one's data; else one stat */
   store_init(plat_data_dir()); /* before the window: the drawing size is a setting */
+  boot_mark("store");
 #if SB_WINDOWED
   gfx_set_ui_zoom(atoi(store_get("uiScale", "100")) / 100.0f); /* Interface size, before the first layout */
 #endif
@@ -778,6 +792,7 @@ int main(int argc, char **argv) {
     fprintf(stderr, "context: %s\n", SDL_GetError());
     return 1;
   }
+  boot_mark("gl");
 #if !SB_TV_PACER
   GL_INTERVAL(0); /* the Mac swap blocks for ever on an occluded window with vsync; the loop paces itself */
 #else
@@ -814,6 +829,7 @@ int main(int argc, char **argv) {
 #endif
   if (!gfx_init(dw, dh))
     return 1;
+  boot_mark("gfx");
   if (form_touch()) { /* a phone or a tablet: layout units are dp */
 #if SB_PREVIEW
     form_set_density(w > 0 ? (float)dw / w *
@@ -871,11 +887,13 @@ int main(int argc, char **argv) {
     httpd_net_logs(1); /* "Logs over the network": the server is up from the start */
   if (!text_init(plat_asset_dir(), gfx_scale()))
     return 1;
+  boot_mark("text");
   text_set_rtl(i18n_rtl());
   icon_init(plat_asset_dir());
   sb_init();
   app_init();
   player_init();
+  boot_mark("app");
   app_register(SCR_LOGIN, &loginScreen);
   app_register(SCR_HOME, &homeScreen);
   app_register(SCR_DISC, &discScreen);
@@ -917,6 +935,7 @@ int main(int argc, char **argv) {
     app_go(SCR_LOGIN, NULL, 1);
   }
   profiles_at_start(); /* a Nuvio account: "Who's watching?", with Home built behind it for the last profile */
+  boot_mark("page");
 
   const char *shot = getenv("SB_SHOT");
   int shotAt = shot ? atoi(getenv("SB_SHOT_FRAME") ? getenv("SB_SHOT_FRAME") : "40") : -1;
@@ -1441,7 +1460,15 @@ int main(int argc, char **argv) {
           }
       } /* full-screen layers */
       else {
-        app_draw();
+        { /* the start screen of a phone hides the page under it completely: the page still runs (it asks for its
+             pictures as it draws), but nothing of it is painted, which is most of the cost of those frames */
+          int hidden = splash_covers();
+          if (hidden)
+            gfx_clip_push(-8, -8, 1, 1);
+          app_draw();
+          if (hidden)
+            gfx_clip_pop();
+        }
         splash_draw();
         castlink_draw();
         nerds_draw();
@@ -1631,6 +1658,10 @@ int main(int argc, char **argv) {
 #endif
     frames++;
     frame++;
+    if (frame == 1) {
+      boot_mark("first frame");
+      fprintf(stderr, "[start] ms from main(): %s\n", bootBuf);
+    }
     if (frame == 1 || frame == 10 || frame % 300 == 0) {
       {
         int q, w;
