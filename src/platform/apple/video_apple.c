@@ -145,8 +145,10 @@ static int device_channels(void) {
   return n;
 }
 #else
-static int device_channels(void) { /* (iOS, tvOS: AVAudioSession knows the route's channels; not asked yet) */
-  return 0;
+static int device_channels(void) { /* (iOS, tvOS: the route's channels are not asked yet. A phone's speakers and
+                                        AirPods play stereo, and the normalised fold-down changes nothing when mpv does
+                                        not fold down, so it is always on) */
+  return 2;
 }
 #endif
 static void *ask_device(void *a) {

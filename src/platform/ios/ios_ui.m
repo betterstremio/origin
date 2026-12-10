@@ -74,6 +74,11 @@ void ios_ui_safe_area(SDL_Window *w, float *top, float *bottom, float *left, flo
   *right = (float)i.right;
 }
 int ios_ui_brightness_get(void) {
+  if ([NSThread isMainThread]) { /* (the app's own loop: read it now) */
+    int now = (int)(UIScreen.mainScreen.brightness * 100 + .5);
+    atomic_store(&bright, now);
+    return now;
+  }
   int b = atomic_load(&bright);
   on_main(^{
     atomic_store(&bright, (int)(UIScreen.mainScreen.brightness * 100 + .5));

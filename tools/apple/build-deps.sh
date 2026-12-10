@@ -78,7 +78,7 @@ build_slice() {
     (cd "$W/curl" && PKG_CONFIG_PATH="" PKG_CONFIG_LIBDIR="$O/lib/pkgconfig" CC="$(xcrun -f clang) -target $target -isysroot $SYSROOT" CFLAGS="-O2" \
        ./configure --host=arm64-apple-darwin --prefix="$O" --disable-shared --enable-static --with-openssl="$O" \
        --without-libpsl --without-libidn2 --without-nghttp2 --without-brotli --without-zstd --without-libssh2 \
-       --disable-ldap --disable-ldaps --disable-manual --disable-docs --disable-ntlm --disable-ipv6 --disable-rtsp \
+       --disable-ldap --disable-ldaps --disable-manual --disable-docs --disable-ntlm --disable-rtsp \
        --disable-dict --disable-telnet --disable-tftp --disable-pop3 --disable-imap --disable-smtp --disable-gopher \
        --disable-mqtt --disable-smb --disable-ftp --disable-file --with-ca-bundle=/dev/null --with-ca-path=/dev/null &&
        make -j"$JOBS" && make install) > "$W/curl.log" 2>&1 ||

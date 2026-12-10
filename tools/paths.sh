@@ -5,7 +5,7 @@
 #   AB            what every Android build shares: dependencies, P2P engine, Gradle, test media
 #   WB            the same for the Windows build
 #   MB            the same for the macOS build
-#   IB            the same for the iOS build (tools/ios/build-deps.sh), one folder per slice: device, simulator
+#   IB            the same for the iOS and tvOS builds (tools/apple/build-deps.sh), one folder per slice
 #   BUILD_ROOT    objects and outputs of this checkout. A checkout on a Windows drive (WSL) builds on the Linux side, one
 #                 folder per checkout, so two worktrees never link each other's objects
 ROOT="${ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
@@ -14,7 +14,7 @@ KEYS="${KEYS:-$ORIGIN_BUILD/keys.env}"
 AB="${AB:-$HOME/abuild}"
 WB="${WB:-$HOME/wbuild}"   # the Windows build's dependencies (tools/windows/build-deps.sh)
 MB="${MB:-$HOME/mbuild}"   # the macOS build's dependencies (tools/macos/build-deps.sh)
-IB="${IB:-$HOME/ibuild}"   # the iOS build's dependencies (tools/ios/build-deps.sh)
+IB="${IB:-$HOME/ibuild}"   # the iOS and tvOS builds' dependencies (tools/apple/build-deps.sh)
 case "$ROOT" in /mnt/*) BUILD_ROOT="${BUILD_ROOT:-$HOME/obuild/$(basename "$ROOT")}";; *) BUILD_ROOT="${BUILD_ROOT:-$ROOT/build}";; esac
 APPID="${APPID:-io.github.betterstremio.origin}"   # 3.0.0 on; 2.1.12 was the last tv.stremioorigin.app (Stremio Origin's id)
 JOBS="${JOBS:-$(getconf _NPROCESSORS_ONLN)}"

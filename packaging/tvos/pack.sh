@@ -24,7 +24,7 @@ strip -x "$A/Origin"
 cp -R "$ROOT/assets" "$A/assets"
 printf '{\n  "id": "%s",\n  "version": "%s",\n  "title": "Origin"\n}\n' "$APPID" "$V" > "$A/appinfo.json"
 L="$A/licenses"; cp -R "$ROOT/third_party/licenses" "$L"
-rm -rf "$L/dovi" "$L/mingw-w64-runtime-copyright.txt" "$L/mpv-SOURCE.txt" "$L/mpv-macos-SOURCE.txt"; cp "$ROOT/LICENSE" "$L/Origin-GPL-3.0.txt"
+rm -rf "$L/dovi" "$L/mingw-w64-runtime-copyright.txt" "$L/mpv-SOURCE.txt" "$L/mpv-macos-SOURCE.txt" "$L/mpv-ios-SOURCE.txt"; cp "$ROOT/LICENSE" "$L/Origin-GPL-3.0.txt"
 
 PLATFORM=AppleTVOS; [ "$TVOS_SLICE" = simulator ] && PLATFORM=AppleTVSimulator
 sed -e "s/@VERSION@/$V/g" -e "s/@APPID@/$APPID/g" -e "s/@PLATFORM@/$PLATFORM/g" "$ROOT/packaging/tvos/Info.plist" > "$A/Info.plist"

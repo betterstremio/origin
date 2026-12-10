@@ -110,6 +110,7 @@ int plat_map_key(const SDL_KeyboardEvent *e) {
   case SDLK_MENU:
     return K_BACK;
   case SDLK_AUDIOPLAY:
+  case SDLK_PAUSE: /* the Siri Remote's Play/Pause: SDL sends UIPressTypePlayPause as SDL_SCANCODE_PAUSE */
   case SDLK_SPACE:
     return K_PLAYPAUSE;
   case SDLK_AUDIOSTOP:

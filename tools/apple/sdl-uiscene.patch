@@ -1,6 +1,6 @@
-diff --color -ruN a/src/video/uikit/SDL_uikitappdelegate.h b/src/video/uikit/SDL_uikitappdelegate.h
---- a/src/video/uikit/SDL_uikitappdelegate.h	2026-12-04 13:08:30
-+++ b/src/video/uikit/SDL_uikitappdelegate.h	2026-12-04 13:08:30
+diff --color --color -ruN a/src/video/uikit/SDL_uikitappdelegate.h b/src/video/uikit/SDL_uikitappdelegate.h
+--- a/src/video/uikit/SDL_uikitappdelegate.h	2025-01-01 16:47:53
++++ b/src/video/uikit/SDL_uikitappdelegate.h	2026-12-10 11:20:44
 @@ -29,6 +29,17 @@
  
  @end
@@ -19,9 +19,9 @@ diff --color -ruN a/src/video/uikit/SDL_uikitappdelegate.h b/src/video/uikit/SDL
  @interface SDLUIKitDelegate : NSObject<UIApplicationDelegate>
  
  + (id)sharedAppDelegate;
-diff --color -ruN a/src/video/uikit/SDL_uikitappdelegate.m b/src/video/uikit/SDL_uikitappdelegate.m
---- a/src/video/uikit/SDL_uikitappdelegate.m	2026-12-04 13:08:30
-+++ b/src/video/uikit/SDL_uikitappdelegate.m	2026-12-04 13:08:30
+diff --color --color -ruN a/src/video/uikit/SDL_uikitappdelegate.m b/src/video/uikit/SDL_uikitappdelegate.m
+--- a/src/video/uikit/SDL_uikitappdelegate.m	2025-01-01 16:47:53
++++ b/src/video/uikit/SDL_uikitappdelegate.m	2026-12-10 11:20:51
 @@ -66,7 +66,14 @@
  
      /* Give over control to run loop, SDLUIKitDelegate will handle most things from here */
@@ -38,10 +38,32 @@ diff --color -ruN a/src/video/uikit/SDL_uikitappdelegate.m b/src/video/uikit/SDL
      }
  
      /* free the memory we used to hold copies of argc and argv */
-@@ -348,6 +355,138 @@
+@@ -348,6 +355,170 @@
  #endif /* !TARGET_OS_TV */
  
  @end
++
++static BOOL SDL_main_started;
++
++/* a scene for an external display (a TV over HDMI or AirPlay): left to the system, which mirrors the screen */
++static BOOL SDL_IsExternalDisplayScene(UIScene *scene) API_AVAILABLE(ios(13.0))
++{
++#if !TARGET_OS_TV
++    NSString *role = scene.session.role;
++    if (@available(iOS 16.0, *)) {
++        if ([role isEqualToString:UIWindowSceneSessionRoleExternalDisplayNonInteractive]) {
++            return YES;
++        }
++    }
++#pragma clang diagnostic push
++#pragma clang diagnostic ignored "-Wdeprecated-declarations"
++    if ([role isEqualToString:UIWindowSceneSessionRoleExternalDisplay]) {
++        return YES;
++    }
++#pragma clang diagnostic pop
++#endif
++    return NO;
++}
 +
 +API_AVAILABLE(ios(13.0))
 +@implementation SDLUIKitSceneDelegate {
@@ -58,6 +80,16 @@ diff --color -ruN a/src/video/uikit/SDL_uikitappdelegate.m b/src/video/uikit/SDL
 +    if (![scene isKindOfClass:[UIWindowScene class]]) {
 +        return;
 +    }
++    if (SDL_IsExternalDisplayScene(scene)) {
++        return;
++    }
++    if (SDL_main_started) { /* the app already runs: only pass on the URLs this scene brought */
++        for (UIOpenURLContext *urlContext in connectionOptions.URLContexts) {
++            [self sendDropFileForURL:urlContext.URL];
++        }
++        return;
++    }
++    SDL_main_started = YES;
 +
 +    UIWindowScene *windowScene = (UIWindowScene *)scene;
 +    windowScene.delegate = self;
@@ -177,9 +209,9 @@ diff --color -ruN a/src/video/uikit/SDL_uikitappdelegate.m b/src/video/uikit/SDL
  
  @implementation SDLUIKitDelegate {
      UIWindow *launchWindow;
-diff --color -ruN a/src/video/uikit/SDL_uikitwindow.m b/src/video/uikit/SDL_uikitwindow.m
---- a/src/video/uikit/SDL_uikitwindow.m	2026-12-04 13:08:30
-+++ b/src/video/uikit/SDL_uikitwindow.m	2026-12-04 13:08:30
+diff --color --color -ruN a/src/video/uikit/SDL_uikitwindow.m b/src/video/uikit/SDL_uikitwindow.m
+--- a/src/video/uikit/SDL_uikitwindow.m	2025-01-01 16:47:53
++++ b/src/video/uikit/SDL_uikitwindow.m	2026-12-10 11:20:44
 @@ -207,7 +207,24 @@
  
          /* ignore the size user requested, and make a fullscreen window */

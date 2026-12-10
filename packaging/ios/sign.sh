@@ -25,6 +25,7 @@ security cms -D -i "$IOS_PROFILE" > "$W/profile.plist"
 PREFIX="$(/usr/libexec/PlistBuddy -c 'Print :ApplicationIdentifierPrefix:0' "$W/profile.plist")"
 IDS="$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:application-identifier' "$W/profile.plist")"
 case "$IDS" in "$PREFIX.*") ;; "$PREFIX.$APPID") ;; *) echo "STOPPED: the profile is for $IDS, not for $APPID"; exit 1;; esac
+/usr/libexec/PlistBuddy -c "Set :application-identifier $PREFIX.$APPID" "$W/ent.plist"   # (a wildcard profile allows this id; the app must claim the id itself)
 cp "$IOS_PROFILE" "$A/embedded.mobileprovision"
 rm -rf "$A/_CodeSignature"
 for f in "$A"/Frameworks/*.dylib; do [ -f "$f" ] && codesign --force --sign "$IOS_IDENTITY" --timestamp=none "$f"; done
