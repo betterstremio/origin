@@ -1,4 +1,5 @@
-/* "Who's watching?": a Nuvio account's profiles and a locked profile's PIN, over whatever is on screen. */
+/* "Who's watching?": an account's profiles (Nuvio's, or a Stremio account's kept on this device) and a locked profile's
+   PIN, over whatever is on screen. */
 #ifndef SB_PROFILES_H
 #define SB_PROFILES_H
 enum {
@@ -16,4 +17,9 @@ int profile_avatar_draw_r(const char *av, float x, float y, float D, float r); /
    leaves the pad (the menu takes the keys again) */
 void profiles_switch(int i);
 void profiles_open_pin(int i, void (*back)(void));
+/* Settings, a Stremio account's profiles (kept on this device): the add form at once; the pad that chooses a PIN for
+   the profile in use */
+void profiles_open_add(void);
+void profiles_open_set_pin(void);
+void profiles_open_rename(void); /* the form with the profile in useâs name, to change it */
 #endif

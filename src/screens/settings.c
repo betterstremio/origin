@@ -75,6 +75,8 @@ static int supWant; /* the support row: which code shows (0 the coffee, 1 GitHub
 #include "core/recs_core.h"
 #include "core/anime_addon.h"
 #include "core/nuvio.h"
+#include "core/prof.h"
+#include "core/stprof.h"
 #include "screens/profiles.h"
 #include "core/sync.h"
 
@@ -272,7 +274,7 @@ enum { AB_ON, AB_MODE, AB_NOLANG, AB_ORDER, AB_N };
 static Setting recsS[12 + RECS_MAX_LANGS];
 static Setting prefBase[PB_N], prefS[PB_N], autoBase[AB_N], autoS[AB_N];
 static Setting playBase[12], playS[12], subsS[9], audS[3], lookS[6], langS[2], keyS[5], addonS[40], acctS[1], supS[7],
-    profS[4];
+    profS[16];
 static Opt subProviderOpts[ADDONS_MAX + 1];
 static char subProviderKeys[ADDONS_MAX][SUBS_PROVIDER_KEY_SIZE], subProviderNames[ADDONS_MAX][96];
 static Cat cats[NCAT];
@@ -1047,6 +1049,76 @@ static void caps_known(const TvCaps *c, void *ud) {
   play_layout();
   S.dirty = 1;
 }
+/* the Account page: which service is in use, and the profiles (a Nuvio account's, or this device's for a Stremio one)
+ */
+static char profKeys[SP_MAX][16];
+static const Opt PROFCOL[] = { { "1E88E5", "Blue" },   { "E53935", "Red" },    { "43A047", "Green" },
+                               { "FB8C00", "Orange" }, { "8E24AA", "Purple" }, { "00ACC1", "Teal" } };
+static int prof_opts(void) {
+  int nprof = 0;
+  {
+    const char *svc = acct_is_nuvio() ? "Nuvio" : "Stremio",
+               *other = acct_is_nuvio() ? "Stremio" : "Nuvio"; /* which account is in use, and the way to the other */
+    set_act(&profS[nprof], "__acctinfo", T1("Using {s}", "s", svc), S.acct);
+    profS[nprof++].raw = 1;
+    if (nv_configured()) {
+      int kept = acct_other_kept();
+      set_act(&profS[nprof], kept ? "__acctswitch" : "__acctadd",
+              T1(kept ? "Switch to {s}" : "Add a {s} account", "s", other),
+              T(kept ? "Both stay signed in" : "This account stays signed in"));
+      profS[nprof++].raw = 1;
+    }
+  }
+  if (acct_is_nuvio()) {
+    set_act(&profS[nprof++], "__profiles", "Switch profile", "See who\xe2\x80\x99s watching");
+    set_s(&profS[nprof++], "askProfile", "Ask who\xe2\x80\x99s watching at start",
+          "Off: straight into the last profile", OO, 2, "true");
+  } else if (sb_signed_in()) { /* Stremio has no profiles of its own: these are kept on this device */
+    int np = prof_count(), cur = prof_current();
+    if (np < SP_MAX)
+      set_act(&profS[nprof++], "__profadd", "Add a profile",
+              "Its own list, progress and remembered streams, kept on this device");
+    if (np) {
+      set_act(&profS[nprof++], "__profiles", "Switch profile", "See who\xe2\x80\x99s watching");
+      set_s(&profS[nprof++], "askProfile", "Ask who\xe2\x80\x99s watching at start",
+            "Off: straight into the last profile", OO, 2, "true");
+      NvProfile p;
+      int locked = 0;
+      for (int i = 0; i < np; i++)
+        if (prof_get(i, &p) && p.index == cur)
+          locked = p.pin;
+      set_act(&profS[nprof++], "__profrename", "Rename profile", "");
+      set_s(&profS[nprof++], "__profcolor", "Profile colour", "", PROFCOL, 6, "1E88E5");
+      set_act(&profS[nprof++], "__profpin", T(locked ? "Change PIN" : "Set a PIN"),
+              T1("For {s}: asked before it opens", "s", prof_name()));
+      profS[nprof - 1].raw = 1;
+      if (locked)
+        set_act(&profS[nprof++], "__profpinoff", "Remove PIN", "");
+      for (int i = 0; i < np; i++)
+        if (prof_get(i, &p) && p.index != SP_MAIN && p.index != cur) {
+          snprintf(profKeys[p.index - 1], sizeof profKeys[0], "__profrm%d", p.index);
+          set_act(&profS[nprof++], profKeys[p.index - 1], T1("Remove {s}", "s", p.name),
+                  T("Its list, progress and remembered streams go"));
+          profS[nprof - 1].raw = 1;
+        }
+    }
+  }
+  return nprof;
+}
+static void prof_refresh(void) { /* the profiles changed: the Account page's rows again */
+  int pc = cat_of(profS);
+  if (pc < 0)
+    return;
+  cats[pc].n = prof_opts();
+  if (S.cat == pc && S.idx >= cats[pc].n)
+    S.idx = cats[pc].n - 1;
+  S.dirty = 1;
+}
+static void prof_remove_asked(int yes, void *ud) {
+  if (yes)
+    prof_remove((int)(intptr_t)ud);
+  prof_refresh();
+}
 static void build(void) {
   set_s(&playBase[0], "seekStep", "Seek step", "How far Left / Right jumps in the player", SEEK, 5, "10");
   set_s(&playBase[1], "bingeWatch", "Auto-play next episode", "When an episode ends, the next one starts", OO, 2,
@@ -1162,25 +1234,7 @@ static void build(void) {
   int nl = lang_opts(), nk = keys_opts(), na = addon_opts(), nr = recs_opts();
   set_act(&acctS[0], "__logout", "Log out", S.acct);
   acctS[0].raw = 1;
-  int nprof = 0;
-  {
-    const char *svc = acct_is_nuvio() ? "Nuvio" : "Stremio",
-               *other = acct_is_nuvio() ? "Stremio" : "Nuvio"; /* which account is in use, and the way to the other */
-    set_act(&profS[nprof], "__acctinfo", T1("Using {s}", "s", svc), S.acct);
-    profS[nprof++].raw = 1;
-    if (nv_configured()) {
-      int kept = acct_other_kept();
-      set_act(&profS[nprof], kept ? "__acctswitch" : "__acctadd",
-              T1(kept ? "Switch to {s}" : "Add a {s} account", "s", other),
-              T(kept ? "Both stay signed in" : "This account stays signed in"));
-      profS[nprof++].raw = 1;
-    }
-  }
-  if (acct_is_nuvio()) {
-    set_act(&profS[nprof++], "__profiles", "Switch profile", "See who\xe2\x80\x99s watching");
-    set_s(&profS[nprof++], "askProfile", "Ask who\xe2\x80\x99s watching at start",
-          "Off: straight into the last profile", OO, 2, "true");
-  }
+  int nprof = prof_opts();
   int nab = about_opts();
   /* grouped by task: what you watch, what the screens look like, account and system; Log out on its own, last */
   Cat c[NCAT] = {
@@ -1208,6 +1262,15 @@ static void build(void) {
   best_caps_probe(caps_known, NULL); /* (the Dolby Vision row, once the TV has said) */
 }
 static const char *cur_val(const Setting *o) {
+  if (!strcmp(o->k, "__profcolor")) { /* the colour of the profile in use: kept with the profile, not in the settings */
+    static char c[8];
+    NvProfile p;
+    snprintf(c, sizeof c, "%s", o->d);
+    for (int i = 0; i < prof_count(); i++)
+      if (prof_get(i, &p) && p.index == prof_current())
+        snprintf(c, sizeof c, "%06X", p.color & 0xFFFFFFu);
+    return c;
+  }
   if (!strcmp(o->k, "__bestLang"))
     return rank_by_lang() ? "true" : "false";
   const char *v = store_get(o->k, o->d);
@@ -1288,7 +1351,11 @@ static void enter(const void *p) {
     }
   }
   if (acct_is_nuvio())
-    snprintf(prem, sizeof prem, "Nuvio  \xc2\xb7  %s", nv_profile_name());
+    snprintf(prem, sizeof prem, "Nuvio  \xc2\xb7  %s", prof_name());
+  else if (prof_current()) {
+    size_t l = strlen(prem);
+    snprintf(prem + l, sizeof prem - l, "%s%s", l ? "  \xc2\xb7  " : "", prof_name());
+  } /* (a Stremio account's profile, after its Premium date) */
   snprintf(S.acct, sizeof S.acct, "%s%s%s", email && *email ? email : T("Signed in"), prem[0] ? "  ·  " : "", prem);
   build();
   ordMode = 0;
@@ -1541,6 +1608,11 @@ static void set_val(Setting *o, const char *v, int dir) {
   if (strcmp(store_get(o->k, o->d ? o->d : ""), v)) {
     sound_play(SND_TOGGLE);
   } /* a switch or a choice: its own tone, and the glows feel it */
+  if (!strcmp(o->k, "__profcolor")) {
+    prof_color_set(prof_current(), (unsigned)strtoul(v, NULL, 16));
+    S.dirty = 1;
+    return;
+  }
   if (!strcmp(o->k, "__bestLang")) { /* the switch: the ranking by picture, or by the audio language */
     store_set("autoBestRank", !strcmp(v, "true") ? "lang" : "picture");
     sound_play(SND_TOGGLE);
@@ -2203,7 +2275,25 @@ static int key(int k) {
         sync_now();
       else if (!strcmp(op->k, "__profiles"))
         profiles_open(PF_SWITCH);
-      else if (!strcmp(op->k, "__logs"))
+      else if (!strcmp(op->k, "__profadd"))
+        profiles_open_add();
+      else if (!strcmp(op->k, "__profrename"))
+        profiles_open_rename();
+      else if (!strcmp(op->k, "__profpin"))
+        profiles_open_set_pin();
+      else if (!strcmp(op->k, "__profpinoff")) {
+        prof_pin_set(prof_current(), "");
+        prof_refresh();
+      } else if (!strncmp(op->k, "__profrm", 8)) {
+        int id = atoi(op->k + 8);
+        NvProfile p;
+        for (int i = 0; i < prof_count(); i++)
+          if (prof_get(i, &p) && p.index == id)
+            confirm_show(T1("Remove {s}?", "s", p.name),
+                         T("Its list, watch progress and remembered streams on this device are deleted. The Stremio "
+                           "account and the other profiles are not touched."),
+                         T("Remove"), T("Cancel"), prof_remove_asked, (void *)(intptr_t)id);
+      } else if (!strcmp(op->k, "__logs"))
         logcard_show();
       else if (!strcmp(op->k, "__guide"))
         welcome_show_guide();
@@ -2232,6 +2322,13 @@ static int key(int k) {
 static void tick_phone(float dt);
 static void tick(float dt) {
   osk_tick(&languageKeyboard, dt);
+  {
+    static int profOpen;
+    int o = profiles_is_open();
+    if (profOpen && !o)
+      prof_refresh(); /* (a profile was added, or a PIN chosen, from the Account page) */
+    profOpen = o;
+  }
   if (form_touch())
     tick_phone(dt);
   ab_tick();

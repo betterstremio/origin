@@ -19,6 +19,7 @@
 #include <string.h>
 #include "core/hit.h"
 #include "core/nuvio.h"
+#include "core/prof.h"
 #include "screens/profiles.h"
 #include "core/sync.h"
 #include "screens/board.h"
@@ -183,7 +184,7 @@ void login_finish(const char *ak) {
 void login_profile_go(int index) {
   if (L.done)
     return;
-  nv_profile_select(index);
+  prof_select(index);
   L.done = 1;
   L.editing = 0;
   SDL_StopTextInput();

@@ -307,8 +307,10 @@ void nv_logout(void) {
 /* one is in use (acctKind); the other's own data waits in a file: Stremio's in acct/stremio.json, a Nuvio profile's in
    its usual one. Nuvio's session keys have names of their own and simply stay. A Stremio user who never adds Nuvio
    never comes here */
-static const char *const ACCT_KEYS[] = { "authKey", "user",          "addons",      "lib",
-                                         "streams", "recsDismissed", "recsDismissedTT", "cwDismissed", "nvLastSync" };
+static const char *const ACCT_KEYS[] = {
+  "authKey",         "user",        "addons",     "lib",        "streams",  "recsDismissed",
+  "recsDismissedTT", "cwDismissed", "nvLastSync", "spProfiles", "spProfile"
+}; /* (a Stremio account's profiles go with it) */
 #define NACCT ((int)(sizeof ACCT_KEYS / sizeof *ACCT_KEYS))
 static int stremio_file(void) {
   char p[1400];
