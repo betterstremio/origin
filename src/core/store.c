@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <errno.h>
 #include <sys/stat.h>
 #include <fcntl.h>
 #ifndef _WIN32
@@ -29,9 +30,18 @@ static char *read_all(const char *p, size_t *len) {
   fseek(f, 0, SEEK_END);
   long n = ftell(f);
   fseek(f, 0, SEEK_SET);
-  char *b = malloc(n + 1);
+  char *b = n < 0 ? NULL : malloc(n + 1);
+  if (!b) {
+    fclose(f);
+    return NULL;
+  }
   size_t got = fread(b, 1, n, f);
+  int bad = ferror(f); /* (a folder, a failing disk: opened, but not read) */
   fclose(f);
+  if (bad) {
+    free(b);
+    return NULL;
+  }
   b[got] = 0;
   if (len)
     *len = got;
@@ -59,11 +69,14 @@ static int write_all(const char *p, const void *data, size_t len) {
   }
   return rename(tmp, p) == 0;
 }
-/* the file as an object; NULL when it is missing or is not valid JSON (*present says which) */
+/* the file as an object; NULL when it is missing, cannot be read or is not valid JSON. *present: 0 there is no such
+   file, 1 it was read, -1 it is there and could not be read (permissions, a folder in its place, a failing disk) */
 static cJSON *load_json(const char *p, int *present) {
   char *t = read_all(p, NULL);
-  if (present)
-    *present = t != NULL;
+  if (present) {
+    struct stat st;
+    *present = t ? 1 : (stat(p, &st) != 0 && (errno == ENOENT || errno == ENOTDIR)) ? 0 : -1;
+  }
   cJSON *r = t ? cJSON_Parse(t) : NULL;
   free(t);
   if (r && !cJSON_IsObject(r)) {
@@ -71,6 +84,16 @@ static cJSON *load_json(const char *p, int *present) {
     r = NULL;
   }
   return r;
+}
+static int ixStale = 1; /* the index below is stale */
+static int noSave; /* state.json is there and could not be read or moved aside: nothing is written over it */
+static char unreadable[1130];
+/* the unreadable state.json moved out of the way, whole, so that it is kept and the next save does not replace it */
+static int set_aside(void) {
+  if (rename(path, unreadable) != 0)
+    return 0;
+  fprintf(stderr, "[store] state.json could not be read: kept as state.json.unreadable\n");
+  return 1;
 }
 void store_init(const char *dataDir) {
   snprintf(dir, sizeof dir, "%s", dataDir);
@@ -83,10 +106,26 @@ void store_init(const char *dataDir) {
   snprintf(bak, sizeof bak, "%s.bak", path);
   snprintf(bad, sizeof bad, "%s.corrupt", path);
   int present = 0;
+  dirty = 0;
+  ixStale = 1;
+  noSave = 0;
+  snprintf(unreadable, sizeof unreadable, "%s.unreadable", path);
   root = load_json(path, &present);
-  if (!root && present) {
+  if (!root && present == 1) {
     rename(path, bad);
     fprintf(stderr, "[store] state.json is damaged: kept as state.json.corrupt\n");
+    root = load_json(bak, NULL);
+    if (root)
+      fprintf(stderr, "[store] using the last good copy, state.json.bak\n");
+  } else if (!root && present < 0) {
+    /* It is there but could not be read (permissions, a folder in its place, a failing disk): that is not an empty
+       account. The file is left as it is: moved aside whole when that works (then the last good copy, or nothing,
+       runs and the next save makes a new state.json), and when even that fails nothing is saved this run (store_flush
+       tries to move it again) so the unreadable state.json is never replaced. */
+    if (!set_aside()) {
+      noSave = 1;
+      fprintf(stderr, "[store] state.json could not be read or moved: not saving over it\n");
+    }
     root = load_json(bak, NULL);
     if (root)
       fprintf(stderr, "[store] using the last good copy, state.json.bak\n");
@@ -110,7 +149,6 @@ const char *store_data_dir(void) {
    its keys (the root is a list walked with strcmp, and the library and progress entries make it long) */
 static cJSON **ix;
 static unsigned ixCap;
-static int ixStale = 1;
 static unsigned hstr(const char *s) {
   unsigned h = 2166136261u;
   while (*s)
@@ -486,10 +524,16 @@ void cache_write(const char *key, const unsigned char *data, size_t len) {
 void store_flush(void) {
   if (!dirty)
     return;
+  if (noSave && set_aside())
+    noSave = 0;
+  if (noSave)
+    return; /* (still dirty: the unreadable state.json stays as it is) */
   dirty = 0;
   char *t = cJSON_PrintUnformatted(root);
-  if (!t)
+  if (!t) {
+    dirty = 1; /* (still to save: the next flush tries again) */
     return;
+  }
   if (!write_all(path, t, strlen(t))) {
     fprintf(stderr, "[store] could not write %s\n", path);
     dirty = 1; /* (still to save: the next flush tries again) */
@@ -499,7 +543,7 @@ void store_flush(void) {
 /* while running, the state is printed here and written by the writer thread (the file is a few hundred KB with a
    library); store_flush() at exit writes it at once */
 void store_pump(void) {
-  if (!dirty || SDL_GetTicks() - dirtyAt <= 1500)
+  if (!dirty || noSave || SDL_GetTicks() - dirtyAt <= 1500)
     return;
   dirty = 0;
   char *t = cJSON_PrintUnformatted(root);

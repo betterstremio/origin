@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <unistd.h>
 void plat_thread_background(int nice) {
   (void)nice;
 }
@@ -80,6 +81,144 @@ static void failed_sets(void) {
   store_remove("failedKept");
   cJSON_InitHooks(NULL);
 }
+static void put(const char *dir, const char *name, const char *text) {
+  char p[1300];
+  snprintf(p, sizeof p, "%s/%s", dir, name);
+  FILE *f = fopen(p, "wb");
+  if (f) {
+    fputs(text, f);
+    fclose(f);
+  }
+}
+static int has(const char *dir, const char *name, const char *text) {
+  char p[1300], b[256] = "";
+  snprintf(p, sizeof p, "%s/%s", dir, name);
+  FILE *f = fopen(p, "rb");
+  if (!f)
+    return 0;
+  size_t n = fread(b, 1, sizeof b - 1, f);
+  fclose(f);
+  b[n] = 0;
+  return !strcmp(b, text);
+}
+static int exists(const char *dir, const char *name) {
+  char p[1300];
+  struct stat st;
+  snprintf(p, sizeof p, "%s/%s", dir, name);
+  return stat(p, &st) == 0;
+}
+static void fresh_dir(const char *base, const char *name, char *out, size_t cap) {
+  snprintf(out, cap, "%s/%s", base, name);
+  mkdir(out, 0755);
+}
+/* A state.json that exists but cannot be read is not an empty account: it is kept and never written over. */
+static void unreadable_state(const char *base) {
+  const char *good = "{\"uiLang\":\"fr\",\"user\":\"signed in\"}";
+  char d[1200], p[1300], q[1300];
+  if (geteuid() == 0)
+    printf("(running as root: the chmod 000 cases are skipped)\n");
+  /* no state.json at all: a new start, nothing set aside */
+  fresh_dir(base, "u-none", d, sizeof d);
+  store_init(d);
+  CHECK(!store_get("uiLang", NULL) && !exists(d, "state.json.unreadable") && !exists(d, "state.json.corrupt"),
+        "a missing state.json is a new start, nothing kept aside");
+  store_set("uiLang", "es");
+  store_flush();
+  CHECK(has(d, "state.json", "{\"uiLang\":\"es\"}"), "and it is saved");
+  /* chmod 000, with the last good copy next to it */
+  if (geteuid() != 0) {
+    fresh_dir(base, "u-bak", d, sizeof d);
+    put(d, "state.json", good);
+    put(d, "state.json.bak", "{\"uiLang\":\"de\"}");
+    snprintf(p, sizeof p, "%s/state.json", d);
+    chmod(p, 0);
+    store_init(d);
+    CHECK(!strcmp(store_get("uiLang", ""), "de") && !store_get("user", NULL), "unreadable: the last good copy runs");
+    snprintf(q, sizeof q, "%s/state.json.unreadable", d);
+    chmod(q, 0600);
+    CHECK(!exists(d, "state.json") && has(d, "state.json.unreadable", good),
+          "unreadable: the file is kept whole, moved aside");
+    store_set("uiLang", "it");
+    store_flush();
+    CHECK(has(d, "state.json", "{\"uiLang\":\"it\"}") && has(d, "state.json.unreadable", good) &&
+              has(d, "state.json.bak", "{\"uiLang\":\"de\"}"),
+          "the new state.json is saved, the kept file and the good copy are not touched");
+    /* chmod 000, no copy */
+    fresh_dir(base, "u-nobak", d, sizeof d);
+    put(d, "state.json", good);
+    snprintf(p, sizeof p, "%s/state.json", d);
+    chmod(p, 0);
+    store_init(d);
+    CHECK(!store_get("uiLang", NULL) && !store_get("user", NULL), "unreadable, no copy: starts empty");
+    snprintf(q, sizeof q, "%s/state.json.unreadable", d);
+    chmod(q, 0600);
+    CHECK(has(d, "state.json.unreadable", good) && !exists(d, "state.json"), "and what was there is kept");
+    /* chmod 000 and the place to keep it is taken (a full folder): it is not moved, so nothing is saved over it */
+    fresh_dir(base, "u-stuck", d, sizeof d);
+    put(d, "state.json", good);
+    snprintf(p, sizeof p, "%s/state.json", d);
+    chmod(p, 0);
+    snprintf(q, sizeof q, "%s/state.json.unreadable", d);
+    mkdir(q, 0755);
+    put(d, "state.json.unreadable/x", "x");
+    store_init(d);
+    store_set("uiLang", "pt");
+    store_flush();
+    store_pump();
+    chmod(p, 0600);
+    CHECK(has(d, "state.json", good), "unreadable and not movable: no save replaces it (flush or pump)");
+    chmod(p, 0);
+    store_set("uiLang", "nl");
+    store_flush();
+    chmod(p, 0600);
+    CHECK(has(d, "state.json", good), "and a later flush still leaves it");
+    snprintf(q, sizeof q, "%s/state.json.unreadable/x", d);
+    remove(q);
+    snprintf(q, sizeof q, "%s/state.json.unreadable", d);
+    rmdir(q);
+    chmod(p, 0);
+    store_flush();
+    snprintf(q, sizeof q, "%s/state.json.unreadable", d);
+    chmod(q, 0600);
+    CHECK(has(d, "state.json", "{\"uiLang\":\"nl\"}") && has(d, "state.json.unreadable", good),
+          "once the place is free the file is moved aside and the state is saved");
+  }
+  /* a folder where state.json should be: opened, never read */
+  fresh_dir(base, "u-dir", d, sizeof d);
+  snprintf(p, sizeof p, "%s/state.json", d);
+  mkdir(p, 0755);
+  put(d, "state.json/inside", "keep");
+  put(d, "state.json.bak", "{\"uiLang\":\"sv\"}");
+  store_init(d);
+  CHECK(!strcmp(store_get("uiLang", ""), "sv"), "a folder in place of state.json: not an empty account");
+  CHECK(has(d, "state.json.unreadable/inside", "keep"), "and the folder is kept aside as it was");
+  store_set("uiLang", "da");
+  store_flush();
+  CHECK(has(d, "state.json", "{\"uiLang\":\"da\"}") && has(d, "state.json.unreadable/inside", "keep"),
+        "then a state.json is saved beside it");
+  /* a state.json that reads but is damaged is still moved to .corrupt */
+  fresh_dir(base, "u-bad", d, sizeof d);
+  put(d, "state.json", "{\"uiLang\":");
+  store_init(d);
+  CHECK(has(d, "state.json.corrupt", "{\"uiLang\":") && !exists(d, "state.json.unreadable"),
+        "a damaged one still goes to .corrupt");
+}
+/* a state that cannot be printed (no memory) stays dirty: the next flush saves it */
+static void failed_print(const char *base) {
+  char d[1200];
+  fresh_dir(base, "u-print", d, sizeof d);
+  store_init(d);
+  store_set("uiLang", "ja");
+  cJSON_Hooks hooks = { count_alloc, count_free };
+  cJSON_InitHooks(&hooks);
+  failAlloc = 1;
+  store_flush();
+  failAlloc = 0;
+  cJSON_InitHooks(NULL);
+  CHECK(!exists(d, "state.json"), "no memory to print: nothing written");
+  store_flush();
+  CHECK(has(d, "state.json", "{\"uiLang\":\"ja\"}"), "the failed print left it dirty: the next flush saves it");
+}
 static const char *const K[] = { "lib", "addons", "nvLastSync" };
 int main(int argc, char **argv) {
   if (argc < 2)
@@ -117,6 +256,8 @@ int main(int argc, char **argv) {
   struct stat st;
   snprintf(p, sizeof p, "%s/acct/nv-x-p1.json", argv[1]);
   CHECK(stat(p, &st) != 0, "sign-out leaves no file behind");
+  unreadable_state(argv[1]);
+  failed_print(argv[1]);
   printf("%d checks, %d failed\n", checks, fails);
   return fails != 0;
 }
