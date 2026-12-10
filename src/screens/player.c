@@ -46,6 +46,7 @@
 #include "ui/nerds.h"
 #include <math.h>
 #include <SDL2/SDL.h>
+#define EMB_MAX 64 /* subtitle tracks listed from the file: a streaming-service pack carries 30 or more */
 
 #ifndef SB_WINDOWED
 #define SB_WINDOWED 0
@@ -530,7 +531,7 @@ static struct {
   int ncues;
   int subEnc; /* the code page the chosen external subtitle is read in when it is not UTF-8: a SUBS_CS_ value */
   double subDelay;
-  VidTrack emb[16];
+  VidTrack emb[EMB_MAX];
   int nEmb;
   int subAutoReady;
   enum { SUB_SEARCH, SUB_INTERIM, SUB_AUTO_PICKED, SUB_MANUAL } subMode;
@@ -1221,7 +1222,7 @@ static struct {
   double at, checkAt;
   int wait, tv, mkv, failed, shown, retry, ready, pendingEnc;
 } SL;
-static int embKind[16]; /* the listed embedded tracks: 1 plain text, 2 SubStation, 0 unknown (the TV's list) */
+static int embKind[EMB_MAX]; /* the listed embedded tracks: 1 plain text, 2 SubStation, 0 unknown (the TV's list) */
 /* an embedded track's name in the lists: its own title, else its language, else "Track 3" and what it is (some files
    name and tag none of their tracks: a bare "#" said nothing) */
 static void emb_label(int i, char *out, size_t cap) {
@@ -1237,7 +1238,7 @@ static void emb_label(int i, char *out, size_t cap) {
     snprintf(out, cap, "%s", t->lang);
   else
     snprintf(out, cap, "%s", T1("Track {n}", "n", num));
-  if (!(t->name[0] && strcmp(t->name, "#")) && i < 16 && embKind[i]) {
+  if (!(t->name[0] && strcmp(t->name, "#")) && i < EMB_MAX && embKind[i]) {
     size_t l = strlen(out);
     snprintf(out + l, cap - l, " · %s", embKind[i] == 2 ? "ASS" : T("Text"));
   } /* (the format's own short name: the column is narrow) */
@@ -1268,8 +1269,8 @@ static void sub_reset(void) {
   memset(embKind, 0, sizeof embKind);
 }
 static int tv_has_text(int n) {
-  VidTrack t[24];
-  int k = video_text_tracks(t, 24);
+  VidTrack t[EMB_MAX];
+  int k = video_text_tracks(t, EMB_MAX);
   for (int i = 0; i < k; i++)
     if (t[i].idx == n)
       return 1;
@@ -1519,24 +1520,29 @@ static void auto_external(int list, const SubEntry *e, const char *why) {
   set_ext_sub(list,e,1);
   sync_auto_arm();
 }
+/* the preferred add-on's track in this language, when it has one */
+static int auto_preferred(const char *w) {
+  int preferred = -1;
+  for (int i = 0; i < P.nAdx; i++)
+    if (P.adx[i].preferred && auto_candidate(&P.adx[i], w) &&
+        (preferred < 0 || P.adx[i].preferred < P.adx[preferred].preferred))
+      preferred = i;
+  if (preferred < 0)
+    return 0;
+  auto_external(2, &P.adx[preferred], "preferred add-on");
+  return 1;
+}
 static void auto_sub(void) {
   if (!P.subAutoReady || P.subMode == SUB_MANUAL || P.subMode == SUB_AUTO_PICKED || P.isTrailer)
     return;
   const char *want = want_sub();
   if (!*want)
     return;
+  /* "Subtitles in the file first": the file's own track in the language wins over the preferred add-on's */
+  int fileFirst = P.adxUsePreference && !strcmp(store_get("subsFileFirst", "false"), "true");
   for (const char *w = want; w; w = w == want ? subs_lang_fallback(want) : NULL) {
-    if (P.adxUsePreference) {
-      int preferred = -1;
-      for (int i = 0; i < P.nAdx; i++)
-        if (P.adx[i].preferred && auto_candidate(&P.adx[i], w) &&
-            (preferred < 0 || P.adx[i].preferred < P.adx[preferred].preferred))
-          preferred = i;
-      if (preferred >= 0) {
-        auto_external(2,&P.adx[preferred],"preferred add-on");
-        return;
-      }
-    }
+    if (P.adxUsePreference && !fileFirst && auto_preferred(w))
+      return;
     if (P.subMode == SUB_INTERIM)
       return;
     int em = -1;
@@ -1544,7 +1550,7 @@ static void auto_sub(void) {
       if (lang_match(P.emb[j].lang, w) && (em < 0 || (P.emb[em].forced && !P.emb[j].forced)))
         em = j;
     if (em >= 0) {
-      int interim = P.adxUsePreference && (P.adxPreferredPending || P.adxRetryAt);
+      int interim = P.adxUsePreference && !fileFirst && (P.adxPreferredPending || P.adxRetryAt);
       fprintf(stderr,"[subs] auto: %s -> embedded/%s\n",interim ? "waiting for preferred add-on" : "in file", P.emb[em].lang);
       set_emb_sub(P.emb[em].idx, interim ? SUB_INTERIM : SUB_AUTO_PICKED);
       return;
@@ -1554,6 +1560,8 @@ static void auto_sub(void) {
         P.embWaitAt = now_() + 8;
       return;
     }
+    if (fileFirst && auto_preferred(w))
+      return;
     if (P.adxUsePreference && (P.adxPreferredPending || (P.extLoading && !P.extRetryAt && !P.nExt)))
       return;
     for (int i = 0; i < P.nExt; i++)
@@ -1762,9 +1770,9 @@ static void load_emb_tracks(void) {
   if (mkv && st != MKV_FALLBACK && !mkv_listed(mkv))
     return; /* the file's head is still being read */
   if (mkv && st != MKV_FALLBACK) {
-    MkvTrack t[16];
-    int n = mkv_tracks(mkv, t, 16), k = 0;
-    for (int i = 0; i < n && k < 16; i++) {
+    MkvTrack t[EMB_MAX];
+    int n = mkv_tracks(mkv, t, EMB_MAX), k = 0;
+    for (int i = 0; i < n && k < EMB_MAX; i++) {
       if (!t[i].text)
         continue;
       embKind[k] = strstr(t[i].codec, "ASS") || strstr(t[i].codec, "SSA") ? 2 : 1;
@@ -1779,7 +1787,7 @@ static void load_emb_tracks(void) {
     P.embKnown = 1;
     P.mkvTracksOk = 1;
   } else {
-    P.nEmb = video_text_tracks(P.emb, 16);
+    P.nEmb = video_text_tracks(P.emb, EMB_MAX);
     memset(embKind, 0, sizeof embKind);
     P.mkvTracksOk = 0;
     if (P.nEmb || video_live())
