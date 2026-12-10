@@ -267,14 +267,30 @@ static const Opt ACCENT_OPTS[] = { { "logo", "From the logo" },
                                    { "indigo", "Indigo" },
                                    { "graphite", "Graphite" } };
 #define NCAT 13
-#define MAXROWS 48
 /* Preferences' and Autoplay's rows (the rows as built; prefS and autoS are the ones shown) */
 enum { PB_AUTO, PB_LANG, PB_BEST, PB_ORIG, PB_SUBS, PB_RES, PB_QUAL, PB_TYPE, PB_N };
 enum { AB_ON, AB_MODE, AB_NOLANG, AB_ORDER, AB_N };
 static Setting recsS[12 + RECS_MAX_LANGS];
 static Setting prefBase[PB_N], prefS[PB_N], autoBase[AB_N], autoS[AB_N];
-static Setting playBase[12], playS[12], subsS[11], audS[3], lookS[6], langS[2], keyS[5], addonS[40], acctS[1], supS[8],
-    profS[4];
+/* the addons' switches, and the "Sync addons now" row before them. It was 40, so an account with more than 39 addons
+   had the rest left out of this list (they still ran); a Setting is about 4 KB, so these rows are half a megabyte of
+   static memory: the sync row and a switch for each of the ADDONS_MAX addons an account can hold */
+#define MAX_ADDON_ROWS (ADDONS_MAX + 1)
+/* the rows the panel lays out, animates and scrolls (its position, height, animation and measure arrays): the longest
+   list is the addons', so no other category can reach the cap */
+#define MAXROWS MAX_ADDON_ROWS
+/* one array per line: a change to one array's size touches only its own line, so pull requests that each add a row to a
+   different category do not conflict here */
+static Setting playBase[12], playS[12];
+static Setting subsS[11];
+static Setting audS[3];
+static Setting lookS[6];
+static Setting langS[2];
+static Setting keyS[5];
+static Setting addonS[MAX_ADDON_ROWS];
+static Setting acctS[1];
+static Setting supS[8];
+static Setting profS[4];
 static Opt subProviderOpts[ADDONS_MAX + 1];
 static char subProviderKeys[ADDONS_MAX][SUBS_PROVIDER_KEY_SIZE], subProviderNames[ADDONS_MAX][96];
 static Cat cats[NCAT];
@@ -376,7 +392,7 @@ static int addon_opts(void) {
     cJSON_ArrayForEach(a, l) {
       const cJSON *m = js_obj(a, "manifest");
       const char *nm = js_str(m, "name", "");
-      if (!*nm || n >= 40)
+      if (!*nm || n >= MAX_ADDON_ROWS)
         continue;
       char key[160], ak[150];
       sb_addon_key(a, ak, sizeof ak);
