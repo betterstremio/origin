@@ -170,17 +170,21 @@ static void toggle_filter_language(const char *code) {
 static int is_track_language(const Setting *o) {
   return !strcmp(o->k, "subsLang") || !strcmp(o->k, "defaultAudioTrack") || is_sub_filter(o);
 }
+static int filter_language_selected(const char *code) {
+  const cJSON *list = store_node("subsShownLanguages"), *entry;
+  if (!cJSON_IsArray(list))
+    return 0;
+  cJSON_ArrayForEach(entry, list)
+    if (cJSON_IsString(entry) && subs_lang_match(code, entry->valuestring))
+      return 1;
+  return 0;
+}
 static int choice_selected(const Setting *o, int i, const char *value) {
   if (!strcmp(o->k, "prefQuality"))
     return (int)(qual_mask(value) >> i & 1u);
   const char *code = o->opts[i].v;
-  if (is_sub_filter(o) && !strcmp(value, "custom")) {
-    const cJSON *list = store_node("subsShownLanguages"), *entry;
-    cJSON_ArrayForEach(entry, cJSON_IsArray(list) ? list : NULL)
-      if (cJSON_IsString(entry) && subs_lang_match(code, entry->valuestring))
-        return 1;
-    return 0;
-  }
+  if (is_sub_filter(o) && !strcmp(value, "custom"))
+    return filter_language_selected(code);
   return code != searchLanguages && code != allLanguages &&
          (!strcmp(code, value) || (is_track_language(o) && subs_lang_match(code, value)));
 }
@@ -213,6 +217,19 @@ static int prepare_language_picker(const Setting *o, int all) {
     if (is_sub_filter(o)) {
       for (size_t i = 1; i < sizeof COMMON_LANGUAGES / sizeof *COMMON_LANGUAGES; i++)
         languageChoices[n++] = COMMON_LANGUAGES[i];
+      if (!strcmp(store_get(o->k, o->d), "custom")) {
+        for (int i = 0; i < subs_lang_count(); i++) {
+          const char *name;
+          const char *code = subs_lang_option(i, &name);
+          if (!filter_language_selected(code))
+            continue;
+          int listed = 0;
+          for (int j = 0; j < n && !listed; j++)
+            listed = subs_lang_match(code, languageChoices[j].v);
+          if (!listed)
+            languageChoices[n++] = (Opt){ code, name };
+        }
+      }
     }
     const char *saved = store_get(o->k, o->d);
     const char *name = is_sub_filter(o) ? NULL : subs_lang_name(saved);
