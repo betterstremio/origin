@@ -6,6 +6,7 @@
 #include "core/best.h"
 #include "core/stremio.h"
 #include "platform/mem.h"
+#include "platform/plat.h"
 #include "core/app.h"
 #include "core/i18n.h"
 #include <stdio.h>
@@ -34,9 +35,20 @@ static char tid[64], ttype[16];
    done as soon as a 720p one is in or 0.7 s after the first answer. */
 /* quick: a short clip or trailer from IMDb (Preview on focus, the default): no addon is asked, its address is looked up
  * ahead (trailer.c), it plays from its first frame with its sound */
-#define QUICK_IDLE                                                                                                     \
-  1.0f /* a second at rest on the card (was 0.40, the moment it had opened: scrolling a key every half second loaded  \
+#define QUICK_IDLE_S                                                                                                 \
+  1.0f /* a second at rest on the card (was 0.40, the moment it had opened: scrolling a key every half second loaded \
           and dropped a trailer on nearly every card, about 13 ms a frame and 330 MB more memory on a 2 GB TV) */
+#define QUICK_IDLE_WEAK 2.5f /* the same on a TV with 2200 MB or less: a second decoder opens less often */
+#define WEAK_MB 2200 /* up to this much memory a TV gets the gentler defaults */
+#define LOW_MB 1200 /* under this much, previews are off until someone turns them on */
+static float quick_idle(void) {
+  int mb = plat_mem_total_mb();
+  return mb > 0 && mb <= WEAK_MB ? QUICK_IDLE_WEAK : QUICK_IDLE_S;
+}
+const char *bgt_default_on(void) {
+  int mb = plat_mem_total_mb();
+  return mb > 0 && mb < LOW_MB ? "false" : "true";
+}
 #define QUICK_SECONDS 75
 static int quick;
 static char qFocus[64];
@@ -81,7 +93,7 @@ static const char *preview_mode(void) {
     return "imdb";
   if (m[0])
     return m;
-  return strcmp(store_get("bgTrailer", "true"), "false") ? "imdb" : "off";
+  return strcmp(store_get("bgTrailer", bgt_default_on()), "false") ? "imdb" : "off";
 }
 void bgt_addons_limited(const char *addon, const char *how) {
   double t = now_s();
@@ -506,7 +518,7 @@ void bgt_tick(const BgtView *v) {
       if (v->near[i])
         trailer_clips_want(v->near[i]->id);
   }
-  if (isQuick && !idleOn && st == S_OFF && v->idle > QUICK_IDLE) {
+  if (isQuick && !idleOn && st == S_OFF && v->idle > quick_idle()) {
     char qu[SB_URL_MAX], qn[64];
     int qc = 0;
     if (trailer_clip_ready(v->focused->id, v->hero, qu, sizeof qu, &qc, qn, sizeof qn) > 0 &&
@@ -577,7 +589,7 @@ void bgt_tick(const BgtView *v) {
   if (idle && !idleOn && st == S_OFF) {
     idleOn = 1;
     try_start(v);
-  } else if (!idle && idleOn && !(isClip && v->idle > CLIP_IDLE_READY) && !(isQuick && v->idle > QUICK_IDLE)) {
+  } else if (!idle && idleOn && !(isClip && v->idle > CLIP_IDLE_READY) && !(isQuick && v->idle > quick_idle())) {
     if (st == S_LOAD || st == S_SHOW)
       fprintf(stderr, "[btr] stop: idle %.1f s, board %d, focused %d, blocked %d\n", v->idle, v->browsing,
               v->focused != NULL, v->blocked);
