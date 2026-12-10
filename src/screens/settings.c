@@ -204,6 +204,9 @@ static const Opt SEEK[] = { { "5", "5s" }, { "10", "10s" }, { "15", "15s" }, { "
 static const Opt DTSM[] = {
   { "auto", "Auto" }, { "convert", "Convert" }, { "off", "Off" }
 }; /* DTS sound: found out by playing, always converted, or left to the TV */
+static const Opt DVPM[] = {
+  { "auto", "Auto" }, { "hdr10", "Prefer HDR10" }
+}; /* Dolby Vision: its streams first on a TV that has it, or the HDR10 ones */
 static const Opt BESTM[] = {
   { "best", "My preferences" }, { "first", "First in the addon's list" }
 }; /* Pick: the app's own ranking by the preferences, or the first stream of the first addon (the addons sort and filter) */
@@ -271,7 +274,7 @@ enum { PB_AUTO, PB_LANG, PB_BEST, PB_ORIG, PB_SUBS, PB_RES, PB_QUAL, PB_TYPE, PB
 enum { AB_ON, AB_MODE, AB_NOLANG, AB_ORDER, AB_N };
 static Setting recsS[12 + RECS_MAX_LANGS];
 static Setting prefBase[PB_N], prefS[PB_N], autoBase[AB_N], autoS[AB_N];
-static Setting playBase[12], playS[12], subsS[9], audS[3], lookS[6], langS[2], keyS[5], addonS[40], acctS[1], supS[7],
+static Setting playBase[13], playS[13], subsS[9], audS[3], lookS[6], langS[2], keyS[5], addonS[40], acctS[1], supS[7],
     profS[4];
 static Opt subProviderOpts[ADDONS_MAX + 1];
 static char subProviderKeys[ADDONS_MAX][SUBS_PROVIDER_KEY_SIZE], subProviderNames[ADDONS_MAX][96];
@@ -990,6 +993,7 @@ static void play_layout(void) {
   if (tc && tc->dv) {
     playS[n++] = playBase[7];
     playS[n++] = playBase[11];
+    playS[n++] = playBase[12];
   }
 #if SB_HAS_USB
   iUsb = n;
@@ -1071,6 +1075,10 @@ static void build(void) {
         "Their picture is converted on this TV so it shows in Dolby Vision, not HDR10", OO, 2, "true");
   set_s(&playBase[11], "dv5Convert", "Dolby Vision for profile 5", "Try remuxing when the TV does not report HDR", OO,
         2, "false");
+  set_s(&playBase[12], "dvPrefer", "Dolby Vision",
+        "Auto ranks Dolby Vision streams first. Prefer HDR10 ranks HDR10 ones first and leaves Blu-ray copies as "
+        "they are",
+        DVPM, 2, "auto");
   set_s(&playBase[6], "bgTrailerVol", "Volume", "The sound comes up softly to this level", SVOL, 10, "70");
   playBase[6].sub = 1; /* (shown right under the trailers while they are on: play_layout; drawn as theirs, set in) */
   usb_row();

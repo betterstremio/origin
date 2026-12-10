@@ -786,8 +786,12 @@ static int rate(const Stream *s, const TvCaps *c, double mbps, double dur, BestR
     sc += c->hdr ? 12 : -10;
   int dv = dv_named(l), hdrBase = hdr_base_named(l);
   int weak = dv && !c->dv && !hdrBase;
+  int hdr10First = c->dv && best_dv_prefer(); /* (the setting: HDR10 streams stand where Dolby Vision ones did) */
   if (dv)
-    sc += c->dv ? 20 : (hdrBase ? -5 : -30); /* the TV's own Dolby Vision first; without it the HDR base plays */
+    sc += c->dv ? (hdr10First ? 0 : 20) : (hdrBase ? -5 : -30); /* the TV's own Dolby Vision first; without it the HDR
+                                                                   base plays */
+  else if (hdr10First && hdrBase)
+    sc += 20;
   int dm = best_dts_mode(), dts = dm != 2 && strstr(au, "DTS") != NULL, thd = strstr(au, "TrueHD") != NULL,
       cdts = dm == 1
                  ? 0
@@ -1021,6 +1025,13 @@ void best_set_order(const BestOrder *o) {
 }
 void best_order_load(BestOrder *o) {
   *o = testOrder;
+}
+static int testDvPrefer;
+void best_set_dv_prefer(int on) {
+  testDvPrefer = on;
+}
+int best_dv_prefer(void) {
+  return testDvPrefer;
 }
 #endif
 /* -1 the candidate loses on this criterion, 1 it wins, 0 they are level (or the criterion cannot tell) */
@@ -1445,6 +1456,11 @@ static const char *learned_key(const char *what) {
 int best_dts_mode(void) {
   const char *m = store_get("dtsMode", "auto");
   return !strcmp(m, "convert") ? 1 : !strcmp(m, "off") ? 2 : 0;
+}
+/* Settings > Playback > Dolby Vision: "auto" (its streams first, Blu-ray copies converted to it), "hdr10" (HDR10
+   streams first, nothing converted to Dolby Vision) */
+int best_dv_prefer(void) {
+  return !strcmp(store_get("dvPrefer", "auto"), "hdr10");
 }
 /* a "no" counts for 14 days from when it was learned (its "<key>At", seconds), then the TV is tried again (a firmware
    update, or one bad stream taken for the TV's fault); one with no date (from 3.0.14 and before) no longer counts. A
