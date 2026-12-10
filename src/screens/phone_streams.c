@@ -60,6 +60,8 @@ static struct {
   char raw[1400];
   Pull pull; /* the finger dragging the sheet down */
   Tween rel; /* the sheet springing back up after a short drag */
+  int hasPress, pressSeen; /* a finger is on a row: which one (row_key), seen again this frame */
+  unsigned long long pressKey;
   StreamTags tag[MAXI]; /* what each row shows, read once per rebuild */
 } S;
 static Screen sheet;
@@ -275,11 +277,11 @@ static float sheet_h(void) {
   return SB_H * 0.88f;
 }
 /* the finger lifted: a drag past a quarter of the sheet, or a quick flick down, dismisses it from where it is; less
-   springs it back */
+   springs it back, and so does a touch the system cancelled */
 static void pull_end(float dy, float v) {
   float H = sheet_h();
   S.pull.dy = 0;
-  if (dy > H * 0.25f || (v > 700 && dy > 12)) {
+  if (!S.pull.cancelled && (dy > H * 0.25f || (v > 700 && dy > 12))) {
     tween_set(&S.rel, 0);
     tween_set(&S.k, 1 - dy / H);
     phone_streams_close();
@@ -294,6 +296,7 @@ void phone_streams_show(const char *type, const char *id, const char *vid, const
   S.n = 0;
   S.filter = -1;
   S.detail = -1;
+  S.hasPress = 0;
   S.pull.end = pull_end;
   S.pull.dy = 0;
   tween_set(&S.rel, 0);
@@ -360,8 +363,33 @@ static void chip_act(int g, int b) {
   rebuild();
   scroller_set(&S.list, 0);
 }
+/* Which row a finger is on is a source, not a place: the list re-sorts when a later addon answers, and a tap or a long
+   press is resolved when it lifts, by position. The row drawn under the finger is remembered by what it is (kind and
+   the stream's own text) and the action goes to that one, wherever it is by then; when it is gone the tap does nothing. */
+static unsigned long long row_key(int i) {
+  unsigned long long h = 1469598103934665603ULL ^ (unsigned)S.kind[i];
+  const Stream *s = S.items[i];
+  const char *f[] = { s->addon, s->name, s->title, s->url, s->ext, s->hash };
+  for (size_t q = 0; q < sizeof f / sizeof f[0]; q++) {
+    for (const unsigned char *p = (const unsigned char *)f[q]; *p; p++)
+      h = (h ^ *p) * 1099511628211ULL;
+    h = (h ^ 0xff) * 1099511628211ULL;
+  }
+  return h;
+}
+static int row_now(int i) {
+  if (!S.hasPress)
+    return i;
+  if (i >= 0 && i < S.n && row_key(i) == S.pressKey)
+    return i;
+  for (int j = 0; j < S.n; j++)
+    if (row_key(j) == S.pressKey)
+      return j;
+  return -1;
+}
 static void play_act(int i, int b) {
   (void)b;
+  i = row_now(i);
   if (i < 0 || i >= S.n)
     return;
   Stream s = *S.items[i];
@@ -483,33 +511,6 @@ static void meta_text(int i, int withAddon, char *out, size_t cap) {
   for (int q = 0; q < n && k + 1 < cap; q++)
     k += (size_t)snprintf(out + k, cap - k, "%s%s", q ? "  \xc2\xb7  " : "", parts[q]);
 }
-/* the raw text, for the details: the addon's name and description on one line each, without the invisible joiners
-   and selectors addons put between symbols */
-static void raw_of(const Stream *s, char *out, size_t cap) {
-  char src[1200];
-  snprintf(src, sizeof src, "%s\n%s\n%s", s->name, s->title, s->filename);
-  size_t k = 0;
-  int pend = 0;
-  for (const unsigned char *p = (const unsigned char *)src; *p && k + 4 < cap; p++) {
-    if (p[0] == 0xe2 && p[1] == 0x80 && p[2] >= 0x8b && p[2] <= 0x8f) {
-      p += 2;
-      continue;
-    }
-    if (p[0] == 0xef && p[1] == 0xb8 && p[2] >= 0x80 && p[2] <= 0x8f) {
-      p += 2;
-      continue;
-    }
-    if (*p == '\n' || *p == ' ') {
-      pend = pend || *p == '\n' ? 2 : 1;
-      continue;
-    }
-    if (pend && k)
-      k += (size_t)snprintf(out + k, cap - k, "%s", pend == 2 ? "  \xc2\xb7  " : " ");
-    pend = 0;
-    out[k++] = (char)*p;
-  }
-  out[k] = 0;
-}
 static float row_h(int i) {
   const StreamTags *g = &S.tag[i];
   RowPill p[8];
@@ -532,11 +533,12 @@ static void sort_act(int a, int b) {
 }
 static void detail_act(int i, int b) {
   (void)b;
+  i = row_now(i);
   if (i < 0 || i >= S.n)
     return;
   S.detail = S.detail == i ? -1 : i;
   if (S.detail == i)
-    raw_of(S.items[i], S.raw, sizeof S.raw);
+    best_raw_text(S.items[i], S.raw, sizeof S.raw);
 }
 static void retry_act(int a, int b) {
   (void)a;
@@ -564,6 +566,12 @@ static void draw_row(int i, float x, float y, float W, float h, int withAddon) {
   const StreamTags *g = &S.tag[i];
   float cw = W - 2 * PH_M, cx = x + PH_M, tx = cx + ROW_PAD + BADGE_W + 12, rw = cw - (tx - cx) - ROW_PAD - 26;
   int pr = touch_pressed(NULL, play_act, i, 0), sp = S.kind[i] != R_PLAIN;
+  int on = pr || touch_pressed(NULL, detail_act, i, 0); /* the row, or its (i) */
+  if (on && !S.hasPress) { /* the finger just came down on this row */
+    S.hasPress = 1;
+    S.pressKey = row_key(i);
+  }
+  S.pressSeen |= on;
   gfx_rrect(cx, y, cw, h - 8, 12, pr ? WHITE_A(34) : sp ? col_alpha(ACC | 0xff000000u, 0.22f) : WHITE_A(10));
   draw_badge(g, cx + ROW_PAD, y + ROW_PAD);
   const char *cache = stream_cache_icon(s);
@@ -649,11 +657,11 @@ static void draw(void) {
   icon_draw("ph_close", cxb - 10, cyb - 10, 20, PH_TXT);
   hit_act(cxb - 22, cyb - 22, 44, 44, close_act, 0, 0);
   y += 26;
+  int found = 0; /* the addons' rows: the last played one is there before any addon answers */
+  for (int i = 0; i < S.n; i++)
+    found += S.kind[i] == R_PLAIN;
   {
     char sub[340], c[16];
-    int found = 0;
-    for (int i = 0; i < S.n; i++)
-      found += S.kind[i] == R_PLAIN;
     snprintf(c, sizeof c, "%d", found);
     if (found > 0)
       snprintf(sub, sizeof sub, "%s%s%s", S.label, S.label[0] ? "  \xc2\xb7  " : "", T1("{n} found", "n", c));
@@ -719,6 +727,7 @@ static void draw(void) {
   touch_region(x0, ly, W, lh, NULL, &S.list);
   gfx_clip_push(x0, ly, W, lh);
   float yy = ly - S.list.off + 6;
+  S.pressSeen = 0;
   int sections = S.sort == 0 && S.filter < 0 && S.ng > 1;
   for (int i = 0; i < S.n; i++) {
     float sh = 0;
@@ -734,6 +743,8 @@ static void draw(void) {
     }
     yy += sh + h;
   }
+  if (!S.pressSeen) /* no finger on a row any more */
+    S.hasPress = 0;
   if (S.loading && !S.n) {
     draw_skeleton(x0, yy, W, 4);
     yy += 4 * 80;
@@ -746,7 +757,7 @@ static void draw(void) {
     snprintf(m, sizeof m, "%s (%d)", T("Asking your addons"), S.pending);
     text_draw(m, x0 + W / 2, yy + 8, PH_TX_BODY, 600, PH_TXT2, 0, W - 32, ALIGN_CENTER);
     yy += 40;
-  } else if (!S.n) {
+  } else if (!found) { /* (a last played row alone is not a list) */
     int none = sb_stream_addons(S.type, S.vid, NULL, ADDONS_MAX) == 0;
     float cy = yy + 56;
     text_draw(T("No streams found."), x0 + W / 2, cy, PH_TX_ROW + 1, 800, PH_TXT, 0, W - 48, ALIGN_CENTER);

@@ -112,6 +112,9 @@ typedef struct {
   int seeds, multi;
 } StreamTags;
 void best_stream_tags(const Stream *s, const BestLangs *langs, const char *title, StreamTags *out);
+/* the raw text, for the details: the addon's name and description on one line each, without the invisible joiners and
+   selectors addons put between symbols. Always ends in a terminator inside cap, however many short lines it has */
+void best_raw_text(const Stream *s, char *out, size_t cap);
 /* the order from the store: "autoBestRank" picture (default) | lang | custom, and for custom "autoBestOrder", a comma
    list of lang,res,quality,size,direct,addon. Unknown and repeated ids are dropped, missing ones follow in the order
    res,lang,quality,size,direct,addon; empty or garbage gives that order */

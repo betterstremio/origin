@@ -29,6 +29,7 @@ void scroller_set(Scroller *s, float off); /* there at once */
 typedef struct {
   float dy;
   int drag;
+  int cancelled; /* 1 only inside end() when the system took the finger away: spring back, never dismiss */
   void (*end)(float dy, float v);
 } Pull;
 void touch_pull(float x, float y, float w, float h, Pull *p); /* registered before the scrollers it covers */

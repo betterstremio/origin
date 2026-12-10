@@ -10769,7 +10769,9 @@ static void ps_act(int id) {
     Stream again = P.st;
     char vid[80];
     snprintf(vid, sizeof vid, "%s", P.vid);
-    play_stream(&again, vid, 0);
+    double at = P.loadAt > 0 ? P.loadAt : P.lastPos; /* the place asked and not reached, else the last one reached (a seek
+                                                         moved it past the library's saved place); 0: the library's */
+    play_stream(&again, vid, resume_sane(at) ? at : 0);
   } else if (id == PSB_SRC) { /* the title's list of sources, over the page the player was opened from */
     char type[16], pid[64], vid[80], name[256];
     snprintf(type, sizeof type, "%s", P.type);

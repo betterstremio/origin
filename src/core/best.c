@@ -1293,11 +1293,11 @@ static const char *skip_marks(const char *p) {
     const unsigned char *u = (const unsigned char *)p;
     if (*u == ' ' || *u == '-' || *u == '_' || *u == '.' || *u == '|' || *u == '\n')
       p++;
-    else if (u[0] == 0xf0 && u[1] == 0x9f)
+    else if (u[0] == 0xf0 && u[1] == 0x9f && u[2] && u[3]) /* a field cut inside an emoji: never over its terminator */
       p += 4;
-    else if (u[0] == 0xe2 && u[1] >= 0x80 && u[1] <= 0xaf)
+    else if (u[0] == 0xe2 && u[1] >= 0x80 && u[1] <= 0xaf && u[2])
       p += 3; /* U+2000 to U+2BFF: punctuation, arrows, symbols, dingbats, stars */
-    else if (u[0] == 0xef && u[1] == 0xb8)
+    else if (u[0] == 0xef && u[1] == 0xb8 && u[2])
       p += 3; /* a variation selector */
     else if (u[0] == 0xe3 && u[1] == 0x80 && u[2] >= 0x88 && u[2] <= 0x91)
       p += 3; /* 〈 〉 and such brackets */
@@ -1436,6 +1436,38 @@ void best_stream_tags(const Stream *s, const BestLangs *langs, const char *title
     snprintf(o->langs + k, sizeof o->langs - k, " +%d", total - n);
   const char *name = s->filename[0] ? s->filename : s->title[0] ? s->title : s->name;
   tidy_release(name, title, o->release, sizeof o->release);
+}
+
+void best_raw_text(const Stream *s, char *out, size_t cap) {
+  if (!cap)
+    return;
+  char src[1200];
+  snprintf(src, sizeof src, "%s\n%s\n%s", s->name, s->title, s->filename);
+  size_t k = 0;
+  int pend = 0;
+  for (const unsigned char *p = (const unsigned char *)src; *p; p++) {
+    if (p[0] == 0xe2 && p[1] == 0x80 && p[2] >= 0x8b && p[2] <= 0x8f) {
+      p += 2;
+      continue;
+    }
+    if (p[0] == 0xef && p[1] == 0xb8 && p[2] >= 0x80 && p[2] <= 0x8f) {
+      p += 2;
+      continue;
+    }
+    if (*p == '\n' || *p == ' ') {
+      pend = pend || *p == '\n' ? 2 : 1;
+      continue;
+    }
+    const char *sep = pend == 2 ? "  \xc2\xb7  " : " ";
+    size_t sl = pend && k ? strlen(sep) : 0; /* the separator, the byte and the terminator all have to fit */
+    if (k + sl + 2 > cap)
+      break;
+    memcpy(out + k, sep, sl);
+    k += sl;
+    pend = 0;
+    out[k++] = (char)*p;
+  }
+  out[k] = 0;
 }
 
 #ifdef SB_BEST_PURE

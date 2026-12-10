@@ -344,8 +344,10 @@ void touch_up(float x, float y) {
 void touch_cancel(void) {
   if (F.pull) {
     F.pull->drag = 0;
+    F.pull->cancelled = 1;
     if (F.pull->end)
       F.pull->end(F.pull->dy, 0);
+    F.pull->cancelled = 0;
   }
   if (F.drag) {
     F.drag->drag = 0;

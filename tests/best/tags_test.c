@@ -2,6 +2,7 @@
    release name, read from the three kinds of text addons send. tests/best/tags.sh builds and runs it. */
 #include "core/best.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 const char *T(const char *en) {
@@ -93,6 +94,47 @@ int main(void) {
   eq("d release", t.release, "Some stream");
   num("d size", t.sizeMB, 0);
   num("d seeds", t.seeds, -1);
+  /* a field cut inside an emoji (1, 2, 3 bytes of 4; 1, 2 of the 3-byte ones): the tidied name stops at the terminator
+     and never reads what follows it */
+  static const char *const CUT[] = { "\xf0", "\xf0\x9f", "\xf0\x9f\x8e", "\xe2", "\xe2\x9a", "\xef", "\xef\xb8" };
+  for (size_t i = 0; i < sizeof CUT / sizeof CUT[0]; i++) {
+    Stream e = mk("", "", "", 0);
+    size_t n = strlen(CUT[i]);
+    memcpy(e.filename, CUT[i], n); /* then the terminator, then what would follow it */
+    memcpy(e.filename + n + 1, "LLEAKED", 8);
+    best_stream_tags(&e, NULL, NULL, &t);
+    if (strstr(t.release, "LEAK") || strstr(t.res, "LEAK")) {
+      printf("FAIL cut %zu: read past the terminator: \"%s\"\n", i, t.release);
+      fails++;
+    }
+  }
+  /* the raw text for the details: a thousand bytes of one-letter lines (a 6-byte separator for every letter) fits any cap */
+  {
+    Stream r = mk("", "", "", 0);
+    for (int i = 0; i < 255; i++)
+      strcat(r.title, "a\n");
+    for (int i = 0; i < 127; i++)
+      strcat(r.name, "b\n");
+    for (size_t cap = 1; cap <= 1400; cap += cap < 40 ? 1 : 97) {
+      char *buf = malloc(cap); /* exact size: ASan catches a byte past it */
+      memset(buf, 'X', cap);
+      best_raw_text(&r, buf, cap);
+      if (memchr(buf, 0, cap) == NULL) {
+        printf("FAIL raw cap %zu: no terminator\n", cap);
+        fails++;
+      }
+      free(buf);
+    }
+    char big[1400];
+    best_raw_text(&r, big, sizeof big);
+    if (strncmp(big, "b  \xc2\xb7  b", 8) || strlen(big) >= sizeof big) {
+      printf("FAIL raw: \"%.20s\" (%zu)\n", big, strlen(big));
+      fails++;
+    }
+    Stream w = mk("A\xe2\x80\x8b" "B", "one two\nthree", "f", 0);
+    best_raw_text(&w, big, sizeof big);
+    eq("raw joiners and lines", big, "AB  \xc2\xb7  one two  \xc2\xb7  three  \xc2\xb7  f");
+  }
   printf(fails ? "%d FAILED\n" : "tags: all passed\n", fails);
   return fails != 0;
 }
