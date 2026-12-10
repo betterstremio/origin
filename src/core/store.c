@@ -30,7 +30,8 @@ static char *read_all(const char *p, size_t *len) {
   fseek(f, 0, SEEK_END);
   long n = ftell(f);
   fseek(f, 0, SEEK_SET);
-  char *b = n < 0 ? NULL : malloc(n + 1);
+  /* (ftell of a folder answers LONG_MAX on some systems; no state file is near 1 GB) */
+  char *b = n < 0 || n > (1L << 30) ? NULL : malloc(n + 1);
   if (!b) {
     fclose(f);
     return NULL;
