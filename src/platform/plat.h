@@ -60,6 +60,11 @@ int plat_install_start(const char *url, const char *sha256, const char *version)
 /* where it is: 0 = on its way (msg: progress, may be ""), 1 = with the installer (msg says so), -1 = failed (msg: why)
  */
 int plat_install_poll(char *msg, int cap);
+/* where a setup shows choices (SB_SETUP_PREFS in target.h; for now the update check, updAuto): load takes a choice
+   the setup changed into the settings, right after store_init; save writes a change made in Settings back, so the
+   next setup shows it (0: it could not) */
+void plat_setup_prefs_load(void);
+int plat_setup_prefs_save(void);
 /* n random bytes from the system (tokens, keys); 1 when all came */
 int plat_random(void *buf, int n);
 /* phones and tablets (core/form.h); no-ops elsewhere:
@@ -94,10 +99,16 @@ void plat_gl_destroy(void *ctx);
    answered (*pw and *ph set), 0 when it did not (they stay as they were) */
 int plat_egl_surface_size(int *pw, int *ph);
 #endif
+#if SB_MAC_UI
+/* a key that edits a line of text rather than steering (the arrows with Shift, Option or Command, Home, End, Delete,
+   Command+A/C/X/V): the command for app_edit (ui/tedit.h), or 0 when it is not one. Asked on a key press first; when
+   no text line takes the command the key goes on as the remote's key */
+int plat_edit_key(const SDL_KeyboardEvent *e);
+#endif
 #if SB_MAC_MENU
 /* the Mac's menu bar (mac_ui.m): built once the language is known, kept in that language, and its choices that the app
    itself carries out come back one at a time through plat_menu_poll (0 when there is none) */
-enum { PM_SETTINGS = 1, PM_FULLSCREEN, PM_PASTE };
+enum { PM_SETTINGS = 1, PM_FULLSCREEN, PM_PASTE, PM_CUT, PM_COPY, PM_SELALL };
 void plat_menu_init(void);
 int plat_menu_poll(void);
 #endif

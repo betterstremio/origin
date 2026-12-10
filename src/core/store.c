@@ -43,8 +43,8 @@ static int write_all(const char *p, const void *data, size_t len) {
   if (!f)
     return 0;
   size_t w = fwrite(data, 1, len, f);
-  fclose(f);
-  if (w != len) {
+  int closed = fclose(f) == 0; /* the last buffered bytes are written here: a full disk can show only now */
+  if (w != len || !closed) {
     remove(tmp);
     return 0;
   }
@@ -442,16 +442,18 @@ void cache_write(const char *key, const unsigned char *data, size_t len) {
   cix_put(h1, h2, (long)time(NULL)); /* (the file will be there: asked about at once) */
   write_later_x(p, c, len, 1, h1, h2);
 }
-void store_flush(void) {
+int store_flush(void) {
   if (!dirty)
-    return;
+    return 1;
   dirty = 0;
   char *t = cJSON_PrintUnformatted(root);
   if (!t)
-    return;
-  if (!write_all(path, t, strlen(t)))
+    return 0;
+  int ok = write_all(path, t, strlen(t));
+  if (!ok)
     fprintf(stderr, "[store] could not write %s\n", path);
   free(t);
+  return ok;
 }
 /* while running, the state is printed here and written by the writer thread (the file is a few hundred KB with a
    library); store_flush() at exit writes it at once */
