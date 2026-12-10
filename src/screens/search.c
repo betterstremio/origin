@@ -405,7 +405,11 @@ static int edit(int cmd) {
   case TE_DEL_LINE:
     set_q("");
     return 1;
-  case TE_DEL_WORD: { /* the last word */
+  case TE_DEL_WORD: { /* the last word, or the whole selection (Command+A first) */
+    if (sel_on()) {
+      text_in("\b");
+      return 1;
+    }
     char q[64];
     snprintf(q, sizeof q, "%s", S.q);
     size_t n = strlen(q);
