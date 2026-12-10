@@ -312,6 +312,7 @@ typedef struct {
          */
 static struct {
   int zone; /* 0 cats, 1 opts, 2 pick */
+  int quick; /* the pick was opened from the phone's root (Language): Back and a choice return there */
   int cat, idx, pick, shown;
   char acct[200];
   Nudge nudge;
@@ -1298,6 +1299,7 @@ static void enter(const void *p) {
   ordMode = 0;
   ordLift = -1;
   S.zone = 0;
+  S.quick = 0;
   S.cat = 0;
   S.idx = 0;
   S.pick = -1;
@@ -1950,7 +1952,8 @@ static void close_pick(void) {
     ord_drop();
     S.dirty = 1;
   } /* (the page stays set while it fades out) */
-  S.zone = 1;
+  S.zone = S.quick ? 0 : 1;
+  S.quick = 0;
   S.pick = -1;
   tween_to(&S.pkA, 0, 0.22f, EASE_CSS_EASE);
   tween_to(&S.pkX, 0, 0.26f, EASE_SNAP);
@@ -3047,6 +3050,22 @@ static void ph_cat(int i, int b) {
   show_cat(i, 1);
   scroller_set(&phS[1], 0);
 }
+/* Language, first on the root: its choices open at once (Home, gear, Language, pick) */
+static void ph_lang(int a, int b) {
+  (void)a;
+  (void)b;
+  int lc = cat_of(langS);
+  if (lc < 0)
+    return;
+  S.cat = lc;
+  S.idx = 0;
+  S.zone = 1;
+  key(K_OK);
+  if (S.zone == 2) {
+    S.quick = 1;
+    scroller_set(&phS[2], 0);
+  }
+}
 static void ph_row(int j, int b) {
   (void)b;
   Cat *c = &cats[S.cat];
@@ -3109,8 +3128,31 @@ static void draw_phone(void) {
       text_draw(S.acct, PH_M, y + 4, PH_TX_SMALL + 1, 600, PH_TXT2, 0, W, ALIGN_LEFT);
       y += 32;
     }
+    int lc = cat_of(langS);
+    if (lc >= 0) { /* the language of the app: one tap from the root, its value read at a glance */
+      char vb[160];
+      const char *v = val_text(&langS[0], vb, sizeof vb);
+      float h = 56, vw = text_width(v, PH_TX_BODY + 1, 600, 0);
+      if (vw > W * 0.5f)
+        vw = W * 0.5f;
+      int pr = touch_pressed(NULL, ph_lang, 0, 0);
+      if (pr)
+        gfx_rrect(PH_M - 8, y, W + 16, h, 10, WHITE_A(18));
+      icon_draw(cats[lc].ic, PH_M, y + h / 2 - 12, 24, PH_TXT2);
+      text_draw(T("Language"), PH_M + 40, y + h / 2 - text_line_height(PH_TX_BODY + 2) / 2.0f, PH_TX_BODY + 2, 600,
+                PH_TXT, 0, W - 60 - vw, ALIGN_LEFT);
+      text_draw(v, PH_M + W - 26, y + h / 2 - text_line_height(PH_TX_BODY + 1) / 2.0f, PH_TX_BODY + 1, 600,
+                SET_VALUE, 0, vw + 2, ALIGN_RIGHT);
+      icon_draw_rot("ph_back", PH_M + W - 14, y + h / 2 - 9, 18, WHITE_A(70), 180);
+      hit_act(PH_M - 8, y, W + 16, h, ph_lang, 0, 0);
+      y += h;
+      gfx_rect(PH_M, y, W, 1, WHITE_A(14));
+      y += 9;
+    }
     for (int i = 0; i < ncat; i++) {
       const Cat *c = &cats[i];
+      if (i == lc && c->n == 1)
+        continue; /* only the language itself: the row above is all of it */
       float h = c->ds && *c->ds ? 64 : 52;
       int pr = touch_pressed(NULL, ph_cat, i, 0);
       if (pr)
@@ -3184,7 +3226,11 @@ static void draw_phone(void) {
         gfx_rrect(PH_M - 8, y, W + 16, h, 10, WHITE_A(18));
       char ob[160];
       const char *lb = ordMode ? ord_label(j, ob, sizeof ob)
-                       : !strcmp(o->k, "uiLang") ? i18n_lang_name(o->opts[j].v) : T(o->opts[j].lb);
+                       : !strcmp(o->k, "uiLang")
+                           ? (!strcmp(o->opts[j].v, "auto")
+                                  ? T1("Auto ({lang})", "lang", i18n_lang_name(i18n_tv_lang()))
+                                  : i18n_lang_name(o->opts[j].v))
+                           : T(o->opts[j].lb);
       text_draw(lb, PH_M, y + h / 2 - text_line_height(PH_TX_BODY + 1) / 2.0f, PH_TX_BODY + 1, on ? 700 : 500,
                 on ? PH_TXT : PH_TXT2, 0, W - (ordMode && on ? 100 : 40), ALIGN_LEFT);
       hit_act(PH_M - 8, y, W + 16, h, ph_pick, j, 0);

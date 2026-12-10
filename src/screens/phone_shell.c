@@ -62,8 +62,10 @@ static const struct {
              { SCR_LIB, "ph_lib", "My List" } };
 #define NTABS 3
 static int tab_shown(void) {
-  return !player_open() &&
-         (SCR == SCR_HOME || SCR == SCR_DISC || SCR == SCR_SEARCH || SCR == SCR_LIB || SCR == SCR_SET);
+  /* Settings is a page pushed over the tabs, with its own back arrow: on a phone no tab is lit there, so no bar (the
+     tablet's dock lights its profile) */
+  return !player_open() && (SCR == SCR_HOME || SCR == SCR_DISC || SCR == SCR_SEARCH || SCR == SCR_LIB ||
+                            (SCR == SCR_SET && phone_is_tablet()));
 }
 float phone_content_top(void) {
   return phone_top_inset() + (phone_is_tablet() ? 80 : 0); /* 12 + 56 dock + 12 breathing room */

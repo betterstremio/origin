@@ -1638,6 +1638,9 @@ void app_go_tab(Scr s) {
   if (s != SCR)
     app_go(s, NULL, 1);
 }
+int app_swipe_back_ok(void) {
+  return form_touch() && SCR != SCR_LOGIN && (app_overlay || nback || SCR != SCR_HOME);
+}
 void app_back(void) {
   if (form_touch()) { /* a phone: the sheet, the page's own step back, the last page, Home, then Back twice leaves */
     if (app_overlay) {
