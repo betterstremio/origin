@@ -2217,7 +2217,7 @@ static int audio_matches(const MkvAudio *a, const VidTrack *t) {
   }
   return (!a->lang[0] || !t->lang[0] || lang_match(a->lang, t->lang)) && (!t->channels || a->channels == t->channels);
 }
-#if SB_TIZEN
+#if SB_TPK
 static void audio_map_languages(AudioTracks *a) {
   /* Some Tizen TVs report extra entries. Match a language only when both lists identify a single track. */
   for (int i = 0; i < a->nFile; i++) {
@@ -2265,7 +2265,7 @@ static void audio_read(AudioTracks *a) {
   if (!a->nNative || a->nNative == a->nFile)
     return;
   if (a->nNative > a->nFile) {
-#if SB_TIZEN
+#if SB_TPK
     audio_map_languages(a);
 #endif
     return;
@@ -2277,7 +2277,7 @@ static void audio_read(AudioTracks *a) {
     while (i < a->nFile && !audio_matches(&a->file[i], &a->native[j]))
       i++;
     if (i == a->nFile) {
-#if SB_TIZEN
+#if SB_TPK
       audio_map_languages(a);
 #endif
       return;
@@ -2292,7 +2292,7 @@ static void audio_read(AudioTracks *a) {
       a->map[i] = j;
     i--;
   }
-#if SB_TIZEN
+#if SB_TPK
   audio_map_languages(a);
 #endif
 }
