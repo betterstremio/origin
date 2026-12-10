@@ -17,6 +17,7 @@
 #define PH_TOPBAR 56.0f /* the top bar */
 #define PH_TABBAR 60.0f /* the tab bar at the bottom */
 #define PH_CHIPS 48.0f /* the chips under the top bar on Home and the tab pages */
+#define PH_TOUCH 44.0f /* the least a finger's target is high (a button looks smaller and still has it) */
 #define PH_R 8.0f /* a card's corners */
 /* text sizes */
 #define PH_TX_H1 26
