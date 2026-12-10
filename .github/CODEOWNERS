@@ -1,0 +1,23 @@
+# Build, release, CI, packaging, and vendored code
+/.github/ @betterstremio
+/tools/ @betterstremio
+/packaging/ @betterstremio
+/third_party/ @betterstremio
+/CMakeLists.txt @betterstremio
+
+# Update, transport, account, and platform code
+/src/core/update.* @betterstremio
+/src/core/net* @betterstremio
+/src/core/hproxy.* @betterstremio
+/src/core/httpd.* @betterstremio
+/src/core/p2p.* @betterstremio
+/src/core/stremio.* @betterstremio
+/src/core/nuvio* @betterstremio
+/src/core/cast.* @betterstremio
+/src/core/castlink.* @betterstremio
+/src/core/keys.h @betterstremio
+/src/core/store.* @betterstremio
+/src/core/applog.* @betterstremio
+/src/core/logseal.* @betterstremio
+/src/screens/login.* @betterstremio
+/src/platform/ @betterstremio
