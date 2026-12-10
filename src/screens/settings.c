@@ -266,15 +266,18 @@ static const Opt ACCENT_OPTS[] = { { "logo", "From the logo" },
                                    { "indigo", "Indigo" },
                                    { "graphite", "Graphite" } };
 #define NCAT 13
-#define MAXROWS 48
 /* Preferences' and Autoplay's rows (the rows as built; prefS and autoS are the ones shown) */
 enum { PB_AUTO, PB_LANG, PB_BEST, PB_ORIG, PB_SUBS, PB_RES, PB_QUAL, PB_TYPE, PB_N };
 enum { AB_ON, AB_MODE, AB_NOLANG, AB_ORDER, AB_N };
 static Setting recsS[12 + RECS_MAX_LANGS];
 static Setting prefBase[PB_N], prefS[PB_N], autoBase[AB_N], autoS[AB_N];
-/* the addons' switches, and the "Sync addons now" row before them. It was 40, so an account with more than 39 addons had the
-   rest left out of this list (they still ran); a Setting is about 4 KB, so 128 rows are half a megabyte of static memory */
-#define MAX_ADDON_ROWS 128
+/* the addons' switches, and the "Sync addons now" row before them. It was 40, so an account with more than 39 addons
+   had the rest left out of this list (they still ran); a Setting is about 4 KB, so these rows are half a megabyte of
+   static memory: the sync row and a switch for each of the ADDONS_MAX addons an account can hold */
+#define MAX_ADDON_ROWS (ADDONS_MAX + 1)
+/* the rows the panel lays out, animates and scrolls (its position, height, animation and measure arrays): the longest
+   list is the addons', so no other category can reach the cap */
+#define MAXROWS MAX_ADDON_ROWS
 static Setting playBase[12], playS[12], subsS[10], audS[3], lookS[6], langS[2], keyS[5], addonS[MAX_ADDON_ROWS],
     acctS[1], supS[7], profS[4];
 static Opt subProviderOpts[ADDONS_MAX + 1];
