@@ -1017,6 +1017,10 @@ int main(int argc, char **argv) {
 #endif
     Uint32 tEv0 = SDL_GetTicks();
     while (SDL_PollEvent(&e)) {
+#ifdef _WIN32
+      if (e.type == SDL_CONTROLLERDEVICEADDED)
+        gamepad_device_changed();
+#endif
       if (app_away_take_input_leave())
         away_input_reset(); /* clear gestures before the away guard drops queued touch events */
       static int evLog = -1;

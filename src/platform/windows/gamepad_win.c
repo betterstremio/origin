@@ -6,7 +6,7 @@
 static SDL_GameController *pad;
 static unsigned held, blocked;
 static Uint32 repeatAt[4];
-static int focused;
+static int focused, rescan = 1;
 
 static const struct {
   int key;
@@ -26,6 +26,10 @@ static const struct {
 void gamepad_init(void) {
   if (SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER) < 0)
     fprintf(stderr, "[gamepad] %s\n", SDL_GetError());
+}
+
+void gamepad_device_changed(void) {
+  rescan = 1;
 }
 
 static void dispatch(unsigned pressed) {
@@ -51,11 +55,14 @@ void gamepad_update(SDL_Window *window) {
     dispatch(0);
     SDL_GameControllerClose(pad);
     pad = NULL;
+    rescan = 1;
   }
-  if (!pad)
+  if (!pad && rescan) {
+    rescan = 0;
     for (int i = 0, count = SDL_NumJoysticks(); i < count && !pad; i++)
       if (SDL_IsGameController(i))
         pad = SDL_GameControllerOpen(i);
+  }
   if (!pad)
     return;
 
