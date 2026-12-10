@@ -7843,7 +7843,7 @@ static void draw_art(void) {
 /* the subtitle style, read once while the settings stay as they are */
 typedef struct {
   unsigned ser;
-  int px;
+  int px, weight;
   uint32_t col, ol;
   float bo, op;
   int edge; /* SUBEDGE_ flags: what is drawn around the letters */
@@ -7854,6 +7854,7 @@ static const SubStyle *sub_style(void) {
   if (st.ser == store_serial() && st.ser && st.op == opacity)
     return &st;
   st.ser = store_serial();
+  st.weight = !strcmp(store_get("subsFont", "onest"), "atkinson") ? TEXT_ATKINSON_SEMIBOLD : 600;
   st.px = (int)(38 * SUB_SIZES[size_idx()] / 100.0f + 0.5f);
   st.col = hexcol(store_get("subsColor", "#ffffff"));
   st.ol = hexcol(store_get("subsOutlineColor", "#000000"));
@@ -7925,21 +7926,21 @@ static const CueIx *cue_ix(void) {
 }
 /* one line of letters with the chosen edge (Settings > Subtitles > Text edge): the outline eight times around it, as it
    always was, and/or a drop shadow under it, both in the Outline colour */
-static void sub_text(const char *s, float x, float y, int px, uint32_t col, uint32_t ol, int edge, int align) {
+static void sub_text(const char *s, float x, float y, int px, int weight, uint32_t col, uint32_t ol, int edge, int align) {
   if (edge & SUBEDGE_SHADOW) {
     float off[3][2], al[3];
     subedge_shadow(px, off, al);
     for (int i = 2; i >= 0; i--)
-      text_draw(s, x + off[i][0], y + off[i][1], px, 600, col_alpha(ol, al[i]), 0, 0, align);
+      text_draw(s, x + off[i][0], y + off[i][1], px, weight, col_alpha(ol, al[i]), 0, 0, align);
   }
   if (edge & SUBEDGE_OUTLINE)
     for (int d = 0; d < 8; d++) {
       static const float ox[8] = { -2, 2, 0, 0, -1, 1, -1, 1 }, oy[8] = { 0, 0, -2, 2, -1, 1, 1, -1 };
-      text_draw(s, x + ox[d], y + oy[d], px, 600, ol, 0, 0, align);
+      text_draw(s, x + ox[d], y + oy[d], px, weight, ol, 0, 0, align);
     }
-  text_draw(s, x, y, px, 600, col, 0, 0, align);
+  text_draw(s, x, y, px, weight, col, 0, 0, align);
 }
-static void draw_mkv_line(const MkvLine *l, float bx, float by, int px, uint32_t col, uint32_t ol, float bo, int edge,
+static void draw_mkv_line(const MkvLine *l, float bx, float by, int px, int weight, uint32_t col, uint32_t ol, float bo, int edge,
                           int align) {
   float lh = px * 1.35f;
   char buf[1024];
@@ -7955,12 +7956,12 @@ static void draw_mkv_line(const MkvLine *l, float bx, float by, int px, uint32_t
   if (l->color)
     col = 0xff000000u | (l->color & 0xffffff); /* a sign keeps its own colour */
   for (int i = 0; i < n; i++) {
-    float tw = text_width(lp[i], px, 600, 0), x0 = align == ALIGN_CENTER  ? bx - tw / 2
+    float tw = text_width(lp[i], px, weight, 0), x0 = align == ALIGN_CENTER  ? bx - tw / 2
                                                    : align == ALIGN_RIGHT ? bx - tw
                                                                           : bx;
     if (bo > 0)
       gfx_rrect(x0 - 16, y - 2, tw + 32, lh + 4, 8, BLACK_A((int)(bo * 255)));
-    sub_text(lp[i], bx, y + (lh - text_line_height(px)) / 2, px, col, ol, edge, align);
+    sub_text(lp[i], bx, y + (lh - text_line_height(px)) / 2, px, weight, col, ol, edge, align);
     y += lh;
   }
 }
@@ -8005,19 +8006,19 @@ static void draw_subs(void) {
       const MkvLine *l = &ls[i];
       int an = l->an ? l->an : 2, al = an % 3 == 1 ? ALIGN_LEFT : an % 3 == 0 ? ALIGN_RIGHT : ALIGN_CENTER;
       if (l->x >= 0 && l->y >= 0)
-        draw_mkv_line(l, l->x / 100 * SB_W, l->y / 100 * SB_H, px, col, ol, bo, sst->edge, al); /* placed by the file */
+        draw_mkv_line(l, l->x / 100 * SB_W, l->y / 100 * SB_H, px, sst->weight, col, ol, bo, sst->edge, al); /* placed by the file */
       else if (an >= 7)
         draw_mkv_line(l,
                       al == ALIGN_LEFT    ? 80
                       : al == ALIGN_RIGHT ? SB_W - 80
                                           : SB_W / 2,
-                      70, px, col, ol, bo, sst->edge, al);
+                      70, px, sst->weight, col, ol, bo, sst->edge, al);
       else if (an >= 4)
         draw_mkv_line(l,
                       al == ALIGN_LEFT    ? 80
                       : al == ALIGN_RIGHT ? SB_W - 80
                                           : SB_W / 2,
-                      SB_H / 2, px, col, ol, bo, sst->edge, al);
+                      SB_H / 2, px, sst->weight, col, ol, bo, sst->edge, al);
       else {
         int nl = 1;
         for (const char *c = l->t; *c; c++)
@@ -8027,7 +8028,7 @@ static void draw_subs(void) {
                       al == ALIGN_LEFT    ? 80
                       : al == ALIGN_RIGHT ? SB_W - 80
                                           : SB_W / 2,
-                      stackY, px, col, ol, bo, sst->edge, al);
+                      stackY, px, sst->weight, col, ol, bo, sst->edge, al);
         stackY -= nl * lh;
       }
     } /* the dialogue stacks up from the bottom */
@@ -8092,17 +8093,18 @@ static void draw_subs(void) {
   static struct {
     const Cue *a, *b;
     unsigned gen;
-    int px, lines;
+    int px, weight, lines;
     char buf[4096];
     char *lp[12];
     float mw;
   } SC;
   const Cue *ca = show[0], *cb = ns > 1 ? show[1] : NULL;
-  if (SC.a != ca || SC.b != cb || SC.gen != ix->gen || SC.px != px) {
+  if (SC.a != ca || SC.b != cb || SC.gen != ix->gen || SC.px != px || SC.weight != st->weight) {
     SC.a = ca;
     SC.b = cb;
     SC.gen = ix->gen;
     SC.px = px;
+    SC.weight = st->weight;
     char all[4096] = "";
     for (int i = 0; i < ns; i++) {
       size_t l = strlen(all);
@@ -8114,7 +8116,7 @@ static void draw_subs(void) {
       SC.lp[SC.lines++] = c;
     SC.mw = 0;
     for (int i = 0; i < SC.lines; i++)
-      SC.mw = fmaxf(SC.mw, text_width(SC.lp[i], px, 600, 0));
+      SC.mw = fmaxf(SC.mw, text_width(SC.lp[i], px, st->weight, 0));
   }
   int lines = SC.lines;
   char **lp = SC.lp;
@@ -8128,7 +8130,7 @@ static void draw_subs(void) {
     gfx_rrect(SB_W / 2 - mw / 2 - 16, y - 2, mw + 32, lines * lh + 4, 8, BLACK_A((int)(bo * 255)));
   } /* one box around the lines, as the page's span */
   for (int i = 0; i < lines; i++) {
-    sub_text(lp[i], SB_W / 2, y + (lh - text_line_height(px)) / 2, px, col, ol, st->edge, ALIGN_CENTER);
+    sub_text(lp[i], SB_W / 2, y + (lh - text_line_height(px)) / 2, px, st->weight, col, ol, st->edge, ALIGN_CENTER);
     y += lh;
   }
   sub_layer_end(st, lr);
