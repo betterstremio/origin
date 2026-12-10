@@ -46,6 +46,7 @@
 #include "ui/nerds.h"
 #include <math.h>
 #include <SDL2/SDL.h>
+#define EMB_MAX 64 /* subtitle tracks listed from the file: a streaming-service pack carries 30 or more */
 
 #ifndef SB_WINDOWED
 #define SB_WINDOWED 0
@@ -434,15 +435,8 @@ static struct {
       } g[3];
     } src[4];
   } sk;
-  /* next episode from the closest source */
   int nextTried;
-  struct {
-    unsigned tok;
-    int done, has;
-    double bs, until;
-    char vid[80], info[700], url[SB_URL_MAX], addon[96], binge[96];
-    Stream best;
-  } nx;
+  Stream previousEpisode;
   int ended;
   double endGoAt;
   double metaRetryAt;
@@ -530,7 +524,7 @@ static struct {
   int ncues;
   int subEnc; /* the code page the chosen external subtitle is read in when it is not UTF-8: a SUBS_CS_ value */
   double subDelay;
-  VidTrack emb[16];
+  VidTrack emb[EMB_MAX];
   int nEmb;
   int subAutoReady;
   enum { SUB_SEARCH, SUB_INTERIM, SUB_AUTO_PICKED, SUB_MANUAL } subMode;
@@ -1183,8 +1177,19 @@ static const char *SUB_COLORS[] = { "#ffffff", "#d0d0d0", "#a0a0a0", "#f0e2a8", 
 static const int SUB_OPS[] = { 100, 90, 80, 70, 60, 50 };
 #define NSUBOP ((int)(sizeof SUB_OPS / sizeof *SUB_OPS))
 static GfxLayer subLayer; /* (the lines below full opacity: sub_layer_begin) */
+static const char *hdr_sub_opacity(void) {
+#if SB_WEBOS
+  const char *value = store_get("subsHdrOpacity", "sdr");
+  char hdr[32];
+  if (strcmp(value, "sdr") && !P.isTrailer && video_hdr(hdr, sizeof hdr) &&
+      (strcasestr(hdr, "hdr") || strcasestr(hdr, "hlg") || strcasestr(hdr, "dolby")))
+    return value;
+#endif
+  return NULL;
+}
 static int op_idx(void) {
-  int v = atoi(store_get("subsOpacity", "100"));
+  const char *hdr = hdr_sub_opacity();
+  int v = atoi(hdr ? hdr : store_get("subsOpacity", "100"));
   for (int i = 0; i < NSUBOP; i++)
     if (SUB_OPS[i] == v)
       return i;
@@ -1221,7 +1226,7 @@ static struct {
   double at, checkAt;
   int wait, tv, mkv, failed, shown, retry, ready, pendingEnc;
 } SL;
-static int embKind[16]; /* the listed embedded tracks: 1 plain text, 2 SubStation, 0 unknown (the TV's list) */
+static int embKind[EMB_MAX]; /* the listed embedded tracks: 1 plain text, 2 SubStation, 0 unknown (the TV's list) */
 /* an embedded track's name in the lists: its own title, else its language, else "Track 3" and what it is (some files
    name and tag none of their tracks: a bare "#" said nothing) */
 static void emb_label(int i, char *out, size_t cap) {
@@ -1237,7 +1242,7 @@ static void emb_label(int i, char *out, size_t cap) {
     snprintf(out, cap, "%s", t->lang);
   else
     snprintf(out, cap, "%s", T1("Track {n}", "n", num));
-  if (!(t->name[0] && strcmp(t->name, "#")) && i < 16 && embKind[i]) {
+  if (!(t->name[0] && strcmp(t->name, "#")) && i < EMB_MAX && embKind[i]) {
     size_t l = strlen(out);
     snprintf(out + l, cap - l, " · %s", embKind[i] == 2 ? "ASS" : T("Text"));
   } /* (the format's own short name: the column is narrow) */
@@ -1268,8 +1273,8 @@ static void sub_reset(void) {
   memset(embKind, 0, sizeof embKind);
 }
 static int tv_has_text(int n) {
-  VidTrack t[24];
-  int k = video_text_tracks(t, 24);
+  VidTrack t[EMB_MAX];
+  int k = video_text_tracks(t, EMB_MAX);
   for (int i = 0; i < k; i++)
     if (t[i].idx == n)
       return 1;
@@ -1519,24 +1524,29 @@ static void auto_external(int list, const SubEntry *e, const char *why) {
   set_ext_sub(list,e,1);
   sync_auto_arm();
 }
+/* the preferred add-on's track in this language, when it has one */
+static int auto_preferred(const char *w) {
+  int preferred = -1;
+  for (int i = 0; i < P.nAdx; i++)
+    if (P.adx[i].preferred && auto_candidate(&P.adx[i], w) &&
+        (preferred < 0 || P.adx[i].preferred < P.adx[preferred].preferred))
+      preferred = i;
+  if (preferred < 0)
+    return 0;
+  auto_external(2, &P.adx[preferred], "preferred add-on");
+  return 1;
+}
 static void auto_sub(void) {
   if (!P.subAutoReady || P.subMode == SUB_MANUAL || P.subMode == SUB_AUTO_PICKED || P.isTrailer)
     return;
   const char *want = want_sub();
   if (!*want)
     return;
+  /* "Subtitles in the file first": the file's own track in the language wins over the preferred add-on's */
+  int fileFirst = P.adxUsePreference && !strcmp(store_get("subsFileFirst", "false"), "true");
   for (const char *w = want; w; w = w == want ? subs_lang_fallback(want) : NULL) {
-    if (P.adxUsePreference) {
-      int preferred = -1;
-      for (int i = 0; i < P.nAdx; i++)
-        if (P.adx[i].preferred && auto_candidate(&P.adx[i], w) &&
-            (preferred < 0 || P.adx[i].preferred < P.adx[preferred].preferred))
-          preferred = i;
-      if (preferred >= 0) {
-        auto_external(2,&P.adx[preferred],"preferred add-on");
-        return;
-      }
-    }
+    if (P.adxUsePreference && !fileFirst && auto_preferred(w))
+      return;
     if (P.subMode == SUB_INTERIM)
       return;
     int em = -1;
@@ -1544,7 +1554,7 @@ static void auto_sub(void) {
       if (lang_match(P.emb[j].lang, w) && (em < 0 || (P.emb[em].forced && !P.emb[j].forced)))
         em = j;
     if (em >= 0) {
-      int interim = P.adxUsePreference && (P.adxPreferredPending || P.adxRetryAt);
+      int interim = P.adxUsePreference && !fileFirst && (P.adxPreferredPending || P.adxRetryAt);
       fprintf(stderr,"[subs] auto: %s -> embedded/%s\n",interim ? "waiting for preferred add-on" : "in file", P.emb[em].lang);
       set_emb_sub(P.emb[em].idx, interim ? SUB_INTERIM : SUB_AUTO_PICKED);
       return;
@@ -1554,6 +1564,8 @@ static void auto_sub(void) {
         P.embWaitAt = now_() + 8;
       return;
     }
+    if (fileFirst && auto_preferred(w))
+      return;
     if (P.adxUsePreference && (P.adxPreferredPending || (P.extLoading && !P.extRetryAt && !P.nExt)))
       return;
     for (int i = 0; i < P.nExt; i++)
@@ -1762,9 +1774,9 @@ static void load_emb_tracks(void) {
   if (mkv && st != MKV_FALLBACK && !mkv_listed(mkv))
     return; /* the file's head is still being read */
   if (mkv && st != MKV_FALLBACK) {
-    MkvTrack t[16];
-    int n = mkv_tracks(mkv, t, 16), k = 0;
-    for (int i = 0; i < n && k < 16; i++) {
+    MkvTrack t[EMB_MAX];
+    int n = mkv_tracks(mkv, t, EMB_MAX), k = 0;
+    for (int i = 0; i < n && k < EMB_MAX; i++) {
       if (!t[i].text)
         continue;
       embKind[k] = strstr(t[i].codec, "ASS") || strstr(t[i].codec, "SSA") ? 2 : 1;
@@ -1779,7 +1791,7 @@ static void load_emb_tracks(void) {
     P.embKnown = 1;
     P.mkvTracksOk = 1;
   } else {
-    P.nEmb = video_text_tracks(P.emb, 16);
+    P.nEmb = video_text_tracks(P.emb, EMB_MAX);
     memset(embKind, 0, sizeof embKind);
     P.mkvTracksOk = 0;
     if (P.nEmb || video_live())
@@ -2217,6 +2229,35 @@ static int audio_matches(const MkvAudio *a, const VidTrack *t) {
   }
   return (!a->lang[0] || !t->lang[0] || lang_match(a->lang, t->lang)) && (!t->channels || a->channels == t->channels);
 }
+#if SB_TPK
+static void audio_map_languages(AudioTracks *a) {
+  /* Some Tizen TVs report extra entries. Match a language only when both lists identify a single track. */
+  for (int i = 0; i < a->nFile; i++) {
+    const char *lang = a->file[i].lang;
+    if (a->map[i] >= 0 || !*lang || !strcasecmp(lang, "und"))
+      continue;
+    int seen = 0;
+    for (int k = 0; k < a->nFile; k++)
+      seen += lang_match(lang, a->file[k].lang);
+    if (seen != 1)
+      continue;
+    int match = -1;
+    seen = 0;
+    for (int j = 0; j < a->nNative; j++)
+      if (lang_match(lang, a->native[j].lang)) {
+        match = j;
+        seen++;
+      }
+    if (seen != 1 || !audio_matches(&a->file[i], &a->native[match]))
+      continue;
+    int taken = 0;
+    for (int k = 0; k < a->nFile; k++)
+      taken |= a->map[k] == match;
+    if (!taken)
+      a->map[i] = match;
+  }
+}
+#endif
 static void audio_read(AudioTracks *a) {
   a->nFile = mkv_audio_tracks(mkv, a->file, AUDIO_MAX);
   a->nNative = P.dts.conv ? 0 : video_audio_tracks(a->native, AUDIO_MAX);
@@ -2233,16 +2274,26 @@ static void audio_read(AudioTracks *a) {
   }
   for (int i = 0; i < a->nFile; i++)
     a->map[i] = a->nFile == a->nNative ? i : -1;
-  if (!a->nNative || a->nNative >= a->nFile)
+  if (!a->nNative || a->nNative == a->nFile)
     return;
+  if (a->nNative > a->nFile) {
+#if SB_TPK
+    audio_map_languages(a);
+#endif
+    return;
+  }
   /* The pipeline keeps the file's order but can omit tracks. A mapping is safe when the earliest and
      latest possible matches agree. The file ordinal is used when the converter reads the source. */
   int first[AUDIO_MAX], i = 0;
   for (int j = 0; j < a->nNative; j++) {
     while (i < a->nFile && !audio_matches(&a->file[i], &a->native[j]))
       i++;
-    if (i == a->nFile)
+    if (i == a->nFile) {
+#if SB_TPK
+      audio_map_languages(a);
+#endif
       return;
+    }
     first[j] = i++;
   }
   i = a->nFile - 1;
@@ -2253,6 +2304,9 @@ static void audio_read(AudioTracks *a) {
       a->map[i] = j;
     i--;
   }
+#if SB_TPK
+  audio_map_languages(a);
+#endif
 }
 /* the languages to look for among the file's tracks, best first: the wanted one, its Portuguese partner (pob / por),
    the next one (Force original language: the default), its partner. Fixed for this playback the first time asked, so
@@ -3773,9 +3827,7 @@ static void check_prompt(void) {
   paint_prompt();
 }
 
-/* ---- next episode: played straight away from the source most like the current one (same addon, resolution, HDR,
-   audio, release group, debrid vs P2P stream); the art covers the switch. With no source at all: the title page's list
-   ---- */
+/* ---- next episode: keep the season pack or release when it has the next file ---- */
 static char closeVid[80];
 static void play_stream(const Stream *s, const char *vid, double startAt);
 static void prepare(const char *vid, double startAt, int keepSubs);
@@ -3783,62 +3835,6 @@ static void ph_rate_sync(void);
 static int can_play(const Stream *s) {
   return !(s->p2p || !strncmp(s->url, "p2p://", 6)) || p2p_available();
 } /* P2P streams need the engine library beside the app */
-static void rel_group(const char *s, char *out,
-                      size_t cap) { /* "-GROUP" at the end of a word (before .mkv / .mp4 / .avi) */
-  out[0] = 0;
-  for (const char *p = s; (p = strchr(p, '-')); p++) {
-    const char *q = p + 1;
-    while (isalnum((unsigned char)*q))
-      q++;
-    size_t n = q - p - 1;
-    if (n < 2 || n > 12)
-      continue;
-    const char *r = q;
-    if (*r == '.' && (!strncasecmp(r + 1, "mkv", 3) || !strncasecmp(r + 1, "mp4", 3) || !strncasecmp(r + 1, "avi", 3)))
-      r += 4;
-    if (*r && !isspace((unsigned char)*r)) {
-      if (r == q)
-        continue;
-      r = q;
-      if (*r && !isspace((unsigned char)*r))
-        continue;
-    }
-    snprintf(out, cap, "%.*s", (int)n, p + 1);
-    for (char *c = out; *c; c++)
-      *c = (char)tolower((unsigned char)*c);
-    return;
-  }
-}
-static const char *src_kind(const char *label) {
-  char s[700];
-  lower(label, s, sizeof s);
-  if (strstr(s, "remux"))
-    return "remux";
-  if (strstr(s, "bluray") || strstr(s, "blu-ray") || strstr(s, "bdrip") || strstr(s, "brrip"))
-    return "bluray";
-  int nf = 0;
-  for (const char *p = s; (p = strstr(p, "nf")); p++)
-    if (!isalnum((unsigned char)p[2]) && p[2] != '_')
-      nf = 1;
-  if (strstr(s, "webdl") || strstr(s, "web-dl") || strstr(s, "webrip") || has_word(s, "web") || strstr(s, "amzn") ||
-      nf || strstr(s, "dsnp") || strstr(s, "hmax") || strstr(s, "atvp"))
-    return "web";
-  return strstr(s, "hdtv") ? "tv" : "";
-}
-static int cached_flag(const char *label) {
-  char s[700];
-  lower(label, s, sizeof s);
-  if (strstr(s, "cached") || strstr(s, "\xe2\x9a\xa1"))
-    return 1;
-  for (const char *p = s; (p = strchr(p, '[')); p++) {
-    int n = 0;
-    while (p[1 + n] >= 'a' && p[1 + n] <= 'z')
-      n++;
-    if (n >= 2 && n <= 3 && p[1 + n] == '+' && p[2 + n] == ']')
-      return 1;
-  }
-  return 0;
-}
 static void info_hash(const char *u, char *out) {
   out[0] = 0;
   const char *p = NULL;
@@ -3859,141 +3855,62 @@ static void info_hash(const char *u, char *out) {
     out[40] = 0;
   }
 }
-static int likeness(const Stream *s) {
-  char b[700];
-  sb_stream_info(s, b, sizeof b);
-  const char *a = P.nx.info;
-  int sc = 0;
-  if (P.nx.addon[0] && !strcmp(s->addon, P.nx.addon))
-    sc += 20;
-  static const char *RS[5] = { "SD", "720p", "1080p", "1440p", "4K" };
-  const char *r1 = res_of(a), *r2 = res_of(b);
-  if (*r1 && !strcmp(r1, r2))
-    sc += 30;
-  else if (*r1 && *r2) {
-    int i1 = 0, i2 = 0;
-    for (int i = 0; i < 5; i++) {
-      if (!strcmp(RS[i], r1))
-        i1 = i;
-      if (!strcmp(RS[i], r2))
-        i2 = i;
+/* Compare the name on either side of SxxExx, including the encoding and release group when supplied. */
+static void episode_release(const Stream *s, char out[512]) {
+  const char *name = s->filename[0] ? s->filename : s->title;
+  if (s->filename[0]) {
+    const char *sep = strrchr(name, '/');
+    if (sep)
+      name = sep + 1;
+  }
+  size_t len = strcspn(name, "\r\n");
+  snprintf(out, 512, "%.*s", (int)len, name);
+  char *ext = strrchr(out, '.');
+  if (ext && (!strcasecmp(ext, ".mkv") || !strcasecmp(ext, ".mp4") || !strcasecmp(ext, ".avi")))
+    *ext = 0;
+  size_t n = strlen(out);
+  for (size_t i = 1; i + 6 < n; i++) {
+    char *p = out + i;
+    if (isalnum((unsigned char)p[-1]) || (p[0] != 's' && p[0] != 'S') ||
+        !isdigit((unsigned char)p[1]) || !isdigit((unsigned char)p[2]) || (p[3] != 'e' && p[3] != 'E') ||
+        !isdigit((unsigned char)p[4]) || !isdigit((unsigned char)p[5]))
+      continue;
+    size_t end = i + 6;
+    while (end < n && isdigit((unsigned char)out[end]))
+      end++;
+    if (end < n && !isalnum((unsigned char)out[end])) {
+      memmove(p + 4, out + end, n - end + 1);
+      return;
     }
-    sc -= 12 * abs(i1 - i2);
   }
-  char h1[32], h2[32];
-  hdr_of(a, h1, sizeof h1);
-  hdr_of(b, h2, sizeof h2);
-  if (!strcmp(h1, h2))
-    sc += 12;
-  char a1[48], a2[48];
-  audio_of(a, a1, sizeof a1);
-  audio_of(b, a2, sizeof a2);
-  a1[strcspn(a1, " ")] = 0;
-  a2[strcspn(a2, " ")] = 0;
-  if (*a1 && !strcmp(a1, a2))
-    sc += 10;
-  char g1[16], g2[16];
-  rel_group(a, g1, sizeof g1);
-  rel_group(b, g2, sizeof g2);
-  if (*g1 && !strcmp(g1, g2))
-    sc += 25;
-  const char *k1 = src_kind(a), *k2 = src_kind(b);
-  if (*k1 && !strcmp(k1, k2))
-    sc += 10;
-  int c1 = cached_flag(a), c2 = cached_flag(b);
-  if (c1 == c2)
-    sc += c1 ? 15 : 5;
-  int p1 = !strncmp(P.nx.url, "p2p://", 6), p2 = !strncmp(s->url, "p2p://", 6);
-  sc += p1 == p2 ? 15 : -15;
-  char x1[48], x2[48];
-  info_hash(P.nx.url, x1);
-  info_hash(s->url, x2);
-  if (*x1 && !strcmp(x1, x2))
-    sc += 60; /* the same season pack: the next file of the very same P2P stream */
-  return sc;
+  out[0] = 0;
 }
-static unsigned nxTok;
-static void nx_finish(void) {
-  if (!P.nx.tok || P.nx.done)
-    return;
-  P.nx.done = 1;
-  P.nx.tok = 0;
-  if (P.nx.has) {
-    Stream b = P.nx.best;
-    autoPick = 1; /* the next episode's source, chosen by the app */
-    autoTries = autoFromStart = 0;
-    play_stream(&b, P.nx.vid, 0);
-  } else {
-    snprintf(closeVid, sizeof closeVid, "%s", P.nx.vid);
-    close_player(1, 0);
-  }
-}
-static void nx_part(StreamGroup *g, int gi, void *ud) {
-  (void)gi;
-  if (P.open && P.nx.tok && (unsigned)(uintptr_t)ud == P.nx.tok && !P.nx.done) {
-    /* the same bingeGroup is the addon's own word that it is the same kind of file: taken at once (the official rule)
-     */
-    if (P.nx.binge[0])
-      for (int i = 0; i < g->n; i++) {
-        const Stream *s = &g->items[i];
-        if (s->url[0] && can_play(s) && !strcmp(s->binge, P.nx.binge)) {
-          P.nx.best = *s;
-          P.nx.has = 1;
-          P.nx.bs = 1000;
-          free(g->items);
-          fprintf(stderr, "[player] next episode: same binge group (%s)\n", P.nx.binge);
-          nx_finish();
-          return;
-        }
-      }
-    for (int i = 0; i < g->n; i++) {
-      const Stream *s = &g->items[i];
-      if (!s->url[0] || !can_play(s))
-        continue;
-      int v = likeness(s);
-      if (!P.nx.has || v > P.nx.bs) {
-        P.nx.bs = v;
-        P.nx.best = *s;
-        P.nx.has = 1;
-      }
-    }
-    free(g->items);
-    if (P.nx.has && P.nx.bs >= 95)
-      nx_finish();
-    return;
-  } /* same addon, quality, group: no need to wait for the slow ones */
-  free(g->items);
-}
-static void nx_done(int total, void *ud) {
-  (void)total;
-  if (P.open && P.nx.tok && (unsigned)(uintptr_t)ud == P.nx.tok)
-    nx_finish();
-}
-static void next_auto(void) {
-  if (!P.next.has) {
-    go_next();
-    return;
-  }
-  mark_watched();
-  save_progress(1);
-  char nv[80], info[700], url[SB_URL_MAX], addon[96], binge[96];
-  snprintf(nv, sizeof nv, "%s", P.next.vid);
-  snprintf(info, sizeof info, "%s", P.sname);
-  snprintf(url, sizeof url, "%s", P.st.url[0] ? P.st.url : P.url);
-  snprintf(addon, sizeof addon, "%s", P.saddon);
-  snprintf(binge, sizeof binge, "%s", P.st.binge);
-  prepare(nv, 0, 0);
-  snprintf(P.nx.vid, sizeof P.nx.vid, "%s", nv);
-  snprintf(P.nx.info, sizeof P.nx.info, "%s", info);
-  snprintf(P.nx.binge, sizeof P.nx.binge, "%s", binge);
-  snprintf(P.nx.url, sizeof P.nx.url, "%s", url);
-  snprintf(P.nx.addon, sizeof P.nx.addon, "%s", addon);
-  set_status(T("Finding the closest source\xe2\x80\xa6"));
-  P.nx.tok = ++nxTok;
-  if (!P.nx.tok)
-    P.nx.tok = ++nxTok;
-  P.nx.until = now_() + 15;
-  sb_streams(P.type, nv, nx_part, nx_done, (void *)(uintptr_t)P.nx.tok);
+static int next_release(const Stream *s) {
+  const Stream *prev = &P.previousEpisode;
+  if (!strcmp(prev->url, s->url))
+    return 0;
+  if (!strncmp(prev->url, "p2p://", 6) && !strncmp(s->url, "p2p://", 6) &&
+      !strncasecmp(prev->url, s->url, strcspn(prev->url, "?")) &&
+      strcspn(prev->url, "?") == strcspn(s->url, "?"))
+    return 0; /* the same torrent file with different trackers is still the previous episode */
+
+  char a[41], b[41];
+  info_hash(prev->url, a);
+  info_hash(s->url, b);
+  if (*a && !strcmp(a, b))
+    return 2;
+
+  int sameAddon = prev->addonKey && s->addonKey ? prev->addonKey == s->addonKey
+                                               : prev->addon[0] && !strcmp(prev->addon, s->addon);
+  if (!sameAddon)
+    return 0;
+  if (prev->binge[0] && !strcmp(prev->binge, s->binge))
+    return 1;
+
+  char first[512], next[512];
+  episode_release(prev, first);
+  episode_release(s, next);
+  return *first && !strcasecmp(first, next);
 }
 static void go_next(void) {
   if (P.next.has && !P.nextTried) {
@@ -5194,7 +5111,7 @@ static void adjust(const char *k) {
   } else if (!strcmp(k, "op")) {
     char v[8];
     snprintf(v, sizeof v, "%d", SUB_OPS[(op_idx() + 1) % NSUBOP]);
-    store_set("subsOpacity", v);
+    store_set(hdr_sub_opacity() ? "subsHdrOpacity" : "subsOpacity", v);
   } else if (!strcmp(k, "pos")) {
     char v[8];
     snprintf(v, sizeof v, "%d", SUBPOS_PCT[subpos_next(pos_idx())]);
@@ -6508,6 +6425,34 @@ static void on_best_done(const Stream *s, const BestRate *r, void *ud) {
   Stream c = *s;
   play_stream(&c, P.vid, autoFromStart ? -1 : 0);
 }
+static void next_best_done(const Stream *s, const BestRate *r, void *ud) {
+  if (!s && !r && P.open && !P.closing && (unsigned)(uintptr_t)ud == bestSess) {
+    bestTok = 0;
+    snprintf(closeVid, sizeof closeVid, "%s", P.vid);
+    close_player(1, 0);
+    return;
+  }
+  on_best_done(s, r, ud);
+}
+static void next_auto(void) {
+  if (!P.next.has) {
+    go_next();
+    return;
+  }
+  mark_watched();
+  save_progress(1);
+  char vid[80];
+  snprintf(vid, sizeof vid, "%s", P.next.vid);
+  Stream previous = P.st;
+  prepare(vid, 0, 0);
+  P.previousEpisode = previous;
+  autoPick = 1;
+  autoTries = autoFromStart = 0;
+  set_status(T("Finding the closest source\xe2\x80\xa6"));
+  bestSess++;
+  bestTok = best_choose_preferred(P.type, P.vid, best_runtime(P.meta), on_best_status, next_best_done,
+                                  (void *)(uintptr_t)bestSess, next_release);
+}
 /* the logo the page showed (its own address, which can differ from the details' one: a translated logo, a board's):
    the player shows that very picture, already loaded, so it always flies in and is never drawn again */
 static char pageLogo[512], pageLogoId[64];
@@ -6851,7 +6796,6 @@ static void close_player(int goNext, int goSim) {
   closeNext = goNext;
   closeSim = goSim;
   P.ssOn = 0;
-  P.nx.tok = 0;
   P.sk.tok = 0;
   tlogCheckAt = 0;
   if (!P.ended && short_clip()) {
@@ -7492,8 +7436,6 @@ void player_tick(float dt) {
         fail(fail_reason());
     }
   } /* the first URL failed: the same file the other way; the reason waits for the server's answer (4 s at most) */
-  if (P.nx.tok && !P.nx.done && now_() >= P.nx.until)
-    nx_finish();
   if (P.metaRetryAt && now_() >= P.metaRetryAt) {
     P.metaRetryAt = 0;
     if (!P.next.has || !P.videos)
@@ -7908,7 +7850,8 @@ typedef struct {
 } SubStyle;
 static const SubStyle *sub_style(void) {
   static SubStyle st;
-  if (st.ser == store_serial() && st.ser)
+  float opacity = SUB_OPS[op_idx()] / 100.0f;
+  if (st.ser == store_serial() && st.ser && st.op == opacity)
     return &st;
   st.ser = store_serial();
   st.px = (int)(38 * SUB_SIZES[size_idx()] / 100.0f + 0.5f);
@@ -7916,7 +7859,7 @@ static const SubStyle *sub_style(void) {
   st.ol = hexcol(store_get("subsOutlineColor", "#000000"));
   st.bo = subbg_alpha(bg_idx());
   st.edge = subedge_flags(store_get("subsEdge", "outline"));
-  st.op = SUB_OPS[op_idx()] / 100.0f;
+  st.op = opacity;
   return &st;
 }
 /* subtitles below full opacity: the lines (outline, letters, box) go into one picture, made again only when what is
@@ -8025,7 +7968,12 @@ static void draw_subs(void) {
   float bottom = P.subB.v; /* the page's bottom: 8 %, above the controls (420), the seek bar (200) or an open tray (62
                               %), gliding 0.3 s */
   if (asssubs_on()) {
+    const char *hdr = hdr_sub_opacity();
+    if (hdr)
+      gfx_opacity_push(SUB_OPS[op_idx()] / 100.0f);
     asssubs_draw();
+    if (hdr)
+      gfx_opacity_pop();
     return;
   } /* styled (libass) */
   if (!strncmp(P.curSub, "emb:", 4) && SL.mkv && !SL.tv &&

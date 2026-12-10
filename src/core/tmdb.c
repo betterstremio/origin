@@ -288,19 +288,39 @@ static double now_ms(void) {
   return tv.tv_sec * 1000.0 + tv.tv_usec / 1000.0;
 }
 static const char *
-best_image(const cJSON *list,
-           const char *lang) { /* the most voted one in that language, PNG before SVG (logos are drawn as pictures) */
+best_image_region(const cJSON *list,
+           const char *lang, const char *region) { /* the most voted one in that language, PNG before SVG (logos are drawn as pictures) */
   const cJSON *x, *b = NULL;
   cJSON_ArrayForEach(x, list) {
     const char *fp = js_str(x, "file_path", "");
     size_t n = strlen(fp);
-    if (strcmp(js_str(x, "iso_639_1", ""), lang) || (n >= 4 && !strcasecmp(fp + n - 4, ".svg")))
+    if (strcmp(js_str(x, "iso_639_1", ""), lang) ||
+        (region && strcmp(js_str(x, "iso_3166_1", ""), region)) ||
+        (n >= 4 && !strcasecmp(fp + n - 4, ".svg")))
       continue;
     double va = js_num(x, "vote_average", 0), vb = b ? js_num(b, "vote_average", 0) : 0;
     if (!b || va > vb || (va == vb && js_num(x, "vote_count", 0) > js_num(b, "vote_count", 0)))
       b = x;
   }
   return b ? js_str(b, "file_path", "") : "";
+}
+static const char *best_image(const cJSON *list, const char *lang) {
+  return best_image_region(list, lang, NULL);
+}
+static const char *brazilian_title(const cJSON *details, const char *kind) {
+  const cJSON *alt = js_obj(details, "alternative_titles"), *entry;
+  cJSON_ArrayForEach(entry, js_arr(alt, !strcmp(kind, "tv") ? "results" : "titles")) {
+    const char *title = js_str(entry, "title", "");
+    if (*title && !strcmp(js_str(entry, "iso_3166_1", ""), "BR") && !*js_str(entry, "type", ""))
+      return title;
+  }
+  if (!strcmp(js_str(details, "original_language", ""), "pt")) {
+    const cJSON *country;
+    cJSON_ArrayForEach(country, js_arr(details, "origin_country"))
+      if (cJSON_IsString(country) && !strcmp(country->valuestring, "BR"))
+        return js_str(details, !strcmp(kind, "tv") ? "original_name" : "original_title", "");
+  }
+  return "";
 }
 typedef struct {
   pthread_mutex_t m;
@@ -367,10 +387,16 @@ static cJSON *fetch(const Job *j, int *err, int *none) {
   int tid = (int)js_num(!strcmp(kind, "tv") ? tv : mv, "id", 0);
   cJSON_Delete(f);
   char baseLang[3] = { j->lang[0], j->lang[1], 0 };
+  int br = !strcmp(j->lang, "pt-BR");
   int enOnly = !strcmp(j->lang, "en"); /* English UI: only the title's logo is asked for */
   if (enOnly)
     snprintf(p, sizeof p, "/%s/%d?language=en&append_to_response=images&include_image_language=en,null,ja,zh,ko", kind,
              tid);
+  else if (br)
+    snprintf(p, sizeof p,
+             "/%s/%d?language=pt-BR&append_to_response=images,translations,alternative_titles"
+             "&include_image_language=pt,en,null",
+             kind, tid);
   else if (j->anime)
     snprintf(p, sizeof p,
              "/%s/%d?language=%s&append_to_response=images,translations&include_image_language=%s,en,null,ja,zh,ko",
@@ -405,6 +431,13 @@ static cJSON *fetch(const Job *j, int *err, int *none) {
       ovExact = exact;
     }
   }
+  if (br && !nameExact) {
+    const char *brTitle = brazilian_title(d, kind);
+    if (*brTitle) {
+      name = brTitle;
+      nameExact = 1;
+    }
+  }
   cJSON *v = cJSON_CreateObject(), *gs = cJSON_CreateArray();
   if (enOnly)
     name = ov = "";
@@ -420,7 +453,17 @@ static cJSON *fetch(const Job *j, int *err, int *none) {
   const cJSON *logos = js_arr(im, "logos");
   const char *lg = best_image(logos, baseLang), *po = enOnly ? "" : best_image(js_arr(im, "posters"), baseLang);
   int noLogo = 0;
-  if (j->anime) { /* the UI language, else English, else a language-less one; only another script: show the name */
+  if (br && nameExact) {
+    /* TMDB usually supplies only a language on images. A Portuguese logo does not establish a Brazilian title. */
+    lg = best_image_region(logos, baseLang, "BR");
+    noLogo = !*lg;
+    const cJSON *posters = js_arr(im, "posters");
+    const char *brPoster = best_image_region(posters, baseLang, "BR");
+    const char *neutral = best_image(posters, "");
+    if (*brPoster || *neutral)
+      po = *brPoster ? brPoster : neutral;
+  }
+  if (j->anime && !br) { /* the UI language, else English, else a language-less one; only another script: show the name */
     if (!*lg && strcmp(baseLang, "en"))
       lg = best_image(logos, "en");
     if (!*lg)
@@ -439,8 +482,9 @@ static cJSON *fetch(const Job *j, int *err, int *none) {
       }
       noLogo = other && !usable;
     }
-    cJSON_AddNumberToObject(v, "lv", 3);
   }
+  if (j->anime || br)
+    cJSON_AddNumberToObject(v, "lv", br ? 4 : 3);
   if (noLogo)
     cJSON_AddNumberToObject(v, "nologo", 1);
   char u[600];
@@ -532,8 +576,9 @@ static void run(Job *j) {
   cJSON *c = t ? cJSON_Parse(t) : NULL;
   free(t);
   const cJSON *cv0 = js_obj(c, "v");
+  int version = !strcmp(j->lang, "pt-BR") ? 4 : j->anime ? 3 : 0;
   if (cv0 && now_ms() - js_num(c, "at", 0) < FRESH_MS && (j->light || !js_num(cv0, "lt", 0)) &&
-      (!j->anime || js_num(cv0, "lv", 0) >= 3)) { /* on disk and fresh */
+      js_num(cv0, "lv", 0) >= version) { /* on disk and fresh */
     if (js_num(cv0, "none", 0))
       j->none = 1;
     else
@@ -548,8 +593,8 @@ static void run(Job *j) {
   if (j->none) {
     v = cJSON_CreateObject();
     cJSON_AddNumberToObject(v, "none", 1);
-    if (j->anime)
-      cJSON_AddNumberToObject(v, "lv", 3); /* (kept 3 days like the rest) */
+    if (version)
+      cJSON_AddNumberToObject(v, "lv", version);
   } else
     j->v = loc_from_json(v);
   cJSON *o = cJSON_CreateObject();

@@ -1853,6 +1853,9 @@ static struct {
   TvCaps rankCaps;
   double rankMbps;
   BestRate rank;
+  int (*prefer)(const Stream *s);
+  int preferred;
+  Stream preferredStream;
   BestStatusCb status;
   BestDoneCb cb;
   void *ud;
@@ -1870,7 +1873,8 @@ static void say(void) {
     return;
   int slow = F.wait > 0 && app_now() - F.t0 > 2.8;
   char t[256], n[16]; /* only when it takes a while: some addons are slow */
-  size_t k = snprintf(t, sizeof t, "%s", T("Choosing the best stream"));
+  size_t k = snprintf(t, sizeof t, "%s",
+                      F.prefer ? T("Finding the closest source\xe2\x80\xa6") : T("Choosing the best stream"));
   if (F.n) {
     snprintf(n, sizeof n, "%d", F.n);
     k += snprintf(t + k, sizeof t - k, "  \xc2\xb7  %s", T1("{n} found", "n", n));
@@ -1911,7 +1915,14 @@ static void decide(int force) {
   double now = app_now(), el = now - F.t0;
   BestRate r;
   const Stream *b;
-  if (F.first) {
+  if (F.prefer && !F.done && !force && el < 12 && F.preferred < 2)
+    return; /* another addon may still have the same pack */
+  if (F.preferred && first_usable_and_fresh(&F.preferredStream)) {
+    memset(&r, 0, sizeof r);
+    b = &F.preferredStream;
+    snprintf(r.sum, sizeof r.sum, "%s", b->addon);
+    fprintf(stderr, "[best] next episode: same %s\n", F.preferred == 2 ? "season pack" : "release");
+  } else if (F.first) {
     int at = 0;
     b = best_first_ready(&F.fs, F.done || force || el >= 12, &at);
     if (b) {
@@ -1999,7 +2010,7 @@ static void decide(int force) {
   /* No stream names the wanted language and the user would rather choose (autoBestNoLang "list"): nothing is played.
      Only here, on the final choice (an early pick has tier 0, so it never gets this far), and only when NO rated
      stream names it (F.hasLang), not when the winner just is not in it */
-  if (!F.first && F.noLangList && F.langs.pri[0] && best_lang_known(F.langs.pri)) {
+  if (b != &F.preferredStream && !F.first && F.noLangList && F.langs.pri[0] && best_lang_known(F.langs.pri)) {
     if (!F.hasLang) {
       BestRate none;
       memset(&none, 0, sizeof none);
@@ -2034,6 +2045,17 @@ static void decide(int force) {
 }
 static void on_part(StreamGroup *g, int gi, void *ud) {
   if (F.on && !F.fin && (unsigned)(uintptr_t)ud == F.tok) {
+    if (F.prefer)
+      for (int i = 0; i < g->n; i++) {
+        const Stream *s = &g->items[i];
+        if (!s->url[0] || !first_usable_and_fresh(s))
+          continue;
+        int match = F.prefer(s);
+        if (match > F.preferred) {
+          F.preferred = match;
+          F.preferredStream = *s;
+        }
+      }
     if (F.first) {
       best_first_offer(&F.fs, g->items, g->n, gi, first_usable_and_fresh);
       if (g->n > 0 && g->n <= INT_MAX - F.n)
@@ -2089,6 +2111,10 @@ static void on_caps(const TvCaps *c, void *ud) {
   sb_streams_ex(F.type, F.vid, on_part, on_done, on_ans, ud);
 }
 unsigned best_choose(const char *type, const char *vid, int durMin, BestStatusCb status, BestDoneCb done, void *ud) {
+  return best_choose_preferred(type, vid, durMin, status, done, ud, NULL);
+}
+unsigned best_choose_preferred(const char *type, const char *vid, int durMin, BestStatusCb status, BestDoneCb done,
+                               void *ud, int (*prefer)(const Stream *s)) {
   static unsigned tokN;
   flow_end();
   memset(&F, 0, sizeof F);
@@ -2103,6 +2129,7 @@ unsigned best_choose(const char *type, const char *vid, int durMin, BestStatusCb
   F.t0 = app_now();
   F.durKnown = durMin > 0;
   F.dur = F.durKnown ? durMin : type && !strcmp(type, "series") ? 45 : 110;
+  F.prefer = prefer;
   F.status = status;
   F.cb = done;
   F.ud = ud;

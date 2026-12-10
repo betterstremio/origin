@@ -2,8 +2,9 @@
 # tools/release.sh build X.Y.Z --only <platform>, the Mac's with tools/release.sh mac X.Y.Z. Started by hand
 # (Actions > Release > Run workflow).
 #   "Make a release" off (the default): a dry run. Placeholder Nuvio settings and a throwaway Android signing key, no
-#       secrets: the packages are for checking that everything builds, never for publishing.
-#   "Make a release" on, from main: the real thing. The keys come from the repository's secrets (KEYS_ENV,
+#       release keys: the packages are for checking that everything builds, never for publishing.
+# Both modes run from main and show the build-path changes before the release environment requests approval.
+#   "Make a release" on: the real thing. The keys come from the release environment (KEYS_ENV,
 #       ANDROID_RELEASE_JKS_B64, ANDROID_RELEASE_PASS), passed to a job only then; the Windows files get Defender's scan, every file is checked against its runner's manifest, and the packages go
 #       into release vX.Y.Z with docs/releases/X.Y.Z.md as its notes: made as a draft, every file checked on GitHub,
 #       then published, and publish.yml started for the website's webOS and update listings. "Stop at a draft" keeps
@@ -50,13 +51,17 @@ env:
 jobs:
   check:
     runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
     outputs:
       sha: ${{ steps.c.outputs.sha }}
       suffix: ${{ steps.c.outputs.suffix }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
+          persist-credentials: false
       - id: c
         env:
           GH_TOKEN: ${{ github.token }}
@@ -66,10 +71,10 @@ jobs:
           stop() { echo "::error::$*"; exit 1; }
           [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || stop "version must be X.Y.Z"
           [ "$(cat VERSION)" = "$V" ] || stop "VERSION on $GITHUB_REF_NAME is $(cat VERSION), not $V"
+          [ "$GITHUB_REF" = refs/heads/main ] || stop "the release environment is limited to main"
           sha="$(git rev-parse HEAD)"; echo "sha=$sha" >> "$GITHUB_OUTPUT"
           if [ "$RELEASE" != true ]; then echo "suffix=-dry-run" >> "$GITHUB_OUTPUT"; echo "dry run of $V at ${sha:0:7}"; exit 0; fi
           echo "suffix=" >> "$GITHUB_OUTPUT"
-          [ "$GITHUB_REF" = refs/heads/main ] || stop "a release is made from main, not $GITHUB_REF"
           [ "$ONLY" = all ] || stop "a release builds every platform (only: all)"
           [ "$NO_MAC" = false ] || echo "::warning::no_mac: this release will have no macOS DMG"
           [ -f "docs/releases/$V.md" ] || stop "no docs/releases/$V.md: the release notes"
@@ -87,14 +92,21 @@ jobs:
           msgs="$(git log "$range" --format=%B)" || stop "git log $range failed"
           if grep -qiE 'co-authored|claude' <<< "$msgs"; then stop "a commit message since ${prev:-the start} has an attribution line"; fi
           echo "release $V at ${sha:0:7}: $(git rev-list --count "$range") commits since ${prev:-the start}"
+      - name: Build path review
+        run: python3 tools/ci/release-summary.py
+      - name: Verify release environment protection
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/ci/check-release-environment.py
 
   webos:
     needs: check
     if: inputs.only == 'all' || inputs.only == 'webos'
+    environment: release
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ needs.check.outputs.sha }}
       - name: Tools
@@ -109,7 +121,7 @@ jobs:
         run: ENGINE_OUT="$RUNNER_TEMP/engine/libsbengine.so" bash tools/build-engine.sh webos
       - name: IPK
         run: ENGINE="$RUNNER_TEMP/engine/libsbengine.so" BUILD_ROOT="$RUNNER_TEMP/obuild" bash tools/release.sh build "$V" --only webos
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: webos-${{ inputs.version }}${{ needs.check.outputs.suffix }}
           path: dist/${{ inputs.version }}/
@@ -118,10 +130,11 @@ jobs:
   windows:
     needs: check
     if: inputs.only == 'all' || inputs.only == 'windows'
+    environment: release
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ needs.check.outputs.sha }}
       - name: Tools
@@ -136,7 +149,7 @@ jobs:
         run: bash tools/build-engine.sh windows
       - name: Setup and portable zip
         run: BUILD_ROOT="$RUNNER_TEMP/obuild" bash tools/release.sh build "$V" --only windows
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: windows-${{ inputs.version }}${{ needs.check.outputs.suffix }}
           path: dist/${{ inputs.version }}/
@@ -145,16 +158,17 @@ jobs:
   android:
     needs: check
     if: inputs.only == 'all' || inputs.only == 'android'
+    environment: release
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
       NDK: /usr/local/lib/android/sdk/ndk/27.2.12479018
       ABIS: arm64-v8a armeabi-v7a
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ needs.check.outputs.sha }}
-      - uses: actions/setup-java@v6
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
           distribution: temurin
           java-version: "17"
@@ -176,7 +190,7 @@ jobs:
         run: bash tools/android/build-deps.sh
       - name: P2P engines
         run: bash tools/build-engine.sh android-arm64-v8a && bash tools/build-engine.sh android-armeabi-v7a
-      - uses: actions/cache@v6
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
             ~/.gradle/caches
@@ -188,7 +202,7 @@ jobs:
             BUILD_ROOT="$RUNNER_TEMP/obuild" bash tools/release.sh build "$V" --only android && exit 0
             echo "::warning::APK build failed (try $i of 3)"; sleep $((i * 60))
           done; exit 1
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: android-${{ inputs.version }}${{ needs.check.outputs.suffix }}
           path: dist/${{ inputs.version }}/
@@ -197,13 +211,14 @@ jobs:
   tizen:
     needs: check
     if: inputs.only == 'all' || inputs.only == 'tizen'
+    environment: release
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ needs.check.outputs.sha }}
-      - uses: actions/setup-dotnet@v6
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
           dotnet-version: "8.0.x"
       - name: Tools
@@ -216,7 +231,7 @@ jobs:
         run: bash tools/ci/keys.sh
       - name: TPK (with its P2P engine)
         run: BUILD_ROOT="$RUNNER_TEMP/obuild" bash tools/release.sh build "$V" --only tizen
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: tizen-${{ inputs.version }}${{ needs.check.outputs.suffix }}
           path: dist/${{ inputs.version }}/
@@ -225,10 +240,11 @@ jobs:
   macos:
     needs: check
     if: (inputs.only == 'all' && !inputs.no_mac) || inputs.only == 'macos'
+    environment: release
     runs-on: macos-15
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ needs.check.outputs.sha }}
       - name: Tools
@@ -246,7 +262,7 @@ jobs:
         run: bash tools/build-engine.sh mac
       - name: DMG
         run: bash tools/release.sh mac "$V"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: macos-${{ inputs.version }}${{ needs.check.outputs.suffix }}
           path: dist/${{ inputs.version }}/
@@ -259,10 +275,10 @@ jobs:
     outputs:
       hashes: ${{ steps.s.outputs.hashes }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ needs.check.outputs.sha }}
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: windows-${{ inputs.version }}${{ needs.check.outputs.suffix }}
           path: dist/${{ inputs.version }}
@@ -321,10 +337,10 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ needs.check.outputs.sha }}
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           path: dist/${{ inputs.version }}
           merge-multiple: true

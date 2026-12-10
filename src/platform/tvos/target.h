@@ -1,0 +1,27 @@
+/* What the Apple TV package has and how it behaves: the TV screens with the Siri Remote, as on the other TVs, GL ES
+   through SDL. Sideloaded (an unsigned IPA that Xcode or a sideloading tool signs for the user's own Apple ID): no
+   App Store build, so an update is only announced. tvOS 15 or later. */
+#ifndef SB_TARGET_H
+#define SB_TARGET_H
+#define SB_PKG_KIND "_tvos.ipa"
+#define SB_DL_SUFFIX ".dylib"
+#define SB_HAS_USB 0
+#define SB_HAS_CAST 0
+#define SB_HAS_DTS 0 /* mpv decodes DTS and TrueHD itself */
+#define SB_GL_ES 1
+#define SB_VIDEO_UNDER 1 /* the video is a texture put under each finished frame (video_apple.c) */
+#define SB_TV_PACER 1 /* the frame loop's own pacing */
+#define SB_VSYNC_DEFAULT 1 /* the display link */
+#define SB_ADAPTIVE_LAYOUT 0 /* the TV's 16:9 design, as on every TV */
+#define SB_STATIC_CURL 1 /* libcurl linked in (tools/apple/build-deps.sh) */
+#define SB_CACHE_MB 400
+#define SB_IMG_BUDGET_MB 96
+#define SB_UP_BUDGET_KB 4096
+#define SB_UP_PER_FRAME 32
+#define SB_MANUAL_UPDATE 1 /* a sideloaded app cannot replace itself: the settings say a new version is out */
+#define SB_CRASH_TO_SYSTEM 1 /* a crash is logged, then handed to the system */
+#define SB_CAPS_FROM_ENV 1 /* what the display and decoders can do arrives in SB_TVCAPS (plat_pre_init sets it) */
+#define SB_P2P_DISK_ONLY 1 /* the P2P window in the data folder as segment files */
+#define SB_FONT_DIR "/System/Library/Fonts"
+#define SB_FONTS_EXACT 1
+#endif

@@ -244,6 +244,10 @@ static const Opt COLORS[] = { { "#ffffff", "White" },       { "#d0d0d0", "Silver
                               { "#f0e2a8", "Soft yellow" }, { "#ffe600", "Yellow" }, { "#00e5ff", "Cyan" } };
 static const Opt SUBOP[] = { { "100", "100%" }, { "90", "90%" }, { "80", "80%" },
                              { "70", "70%" },   { "60", "60%" }, { "50", "50%" } };
+#if SB_WEBOS
+static const Opt HDRSUBOP[] = { { "sdr", "Same as SDR" }, { "100", "100%" }, { "90", "90%" }, { "80", "80%" },
+                               { "70", "70%" }, { "60", "60%" }, { "50", "50%" } };
+#endif
 static const Opt OUTL[] = { { "#000000", "Black" }, { "#ffffff", "White" } };
 /* the background's darkness, in tenths (core/subedge.h; "1" and ".6" are what Solid and Transparent saved) */
 static const Opt BGS[] = { { "0", "None" }, { ".1", "10%" }, { ".2", "20%" }, { ".3", "30%" },
@@ -292,9 +296,9 @@ static Setting prefBase[PB_N], prefS[PB_N], autoBase[AB_N], autoS[AB_N];
 /* one array per line: a change to one array's size touches only its own line, so pull requests that each add a row to a
    different category do not conflict here */
 static Setting playBase[13], playS[13];
-static Setting subsS[12];
+static Setting subsS[14];
 static Setting audS[3];
-static Setting lookS[6];
+static Setting lookS[7];
 static Setting langS[2];
 static Setting keyS[5];
 static Setting addonS[MAX_ADDON_ROWS];
@@ -1154,6 +1158,14 @@ static void build(void) {
         SHOWO, 2, "all");
   set_s(&subsS[11], "subsEdge", "Text edge", "Outline and drop shadow are drawn in the Outline colour", EDGE,
         sizeof EDGE / sizeof *EDGE, "outline");
+  set_s(&subsS[12], "subsFileFirst", "Subtitles in the file first",
+        "Use the file\xe2\x80\x99s own track in your language before the preferred add-on\xe2\x80\x99s", OO, 2,
+        "false");
+  int nsubs = 13;
+#if SB_WEBOS
+  set_s(&subsS[nsubs++], "subsHdrOpacity", "HDR subtitle opacity", "",
+        HDRSUBOP, sizeof HDRSUBOP / sizeof *HDRSUBOP, "sdr");
+#endif
   int naud = 0; /* (DTS: only where the app converts it; the startup sound: only where the package has one) */
   if (SB_HAS_DTS)
     set_s(&audS[naud++], "dtsMode", "DTS sound",
@@ -1186,6 +1198,7 @@ static void build(void) {
   set_s(&lookS[nlook++], "posterCards", "Poster cards",
         "The posters your addons give, or each title\xe2\x80\x99s wide picture cut to fit the card", POSC, 2,
         "original");
+  set_s(&lookS[nlook++], "posterShine", "Card shine", "The light that sweeps across a focused card", OO, 2, "true");
   set_s(&lookS[nlook++], "catalogueTab", "Catalogue tab",
         "Collections and your addons\xe2\x80\x99 catalogues in their own tab", OO, 2, "true");
   set_s(&lookS[nlook++], "animeTab", "Anime tab", "Anime in its own tab. Uses Anime Kitsu on this device.", OO, 2,
@@ -1252,7 +1265,7 @@ static void build(void) {
       0 }, /* (the counts: play_layout) */
     { "Watch", "Autoplay", "g_bolt", "Plays a stream by itself", NULL, autoS, AB_N, 0 },
     { "Watch", "Playback", "set_play", "Seek step, next episode, picture size", NULL, playS, 6, 0 },
-    { "Watch", "Subtitles", "set_subs", "Size, colour, opacity, background, provider", "subs", subsS, 12, 0 },
+    { "Watch", "Subtitles", "set_subs", "Size, colour, opacity, background, provider", "subs", subsS, nsubs, 0 },
     { "Watch", "Audio", "set_aud", "DTS, interface sounds", NULL, audS, naud, 0 },
     { "Watch", "For You", "g_spark", "Recommendations on Home, region, languages", NULL, recsS, nr, 0 },
     { "Screens", "Appearance", "set_look", "Accent colour, Catalogue tab, Anime tab", "look", lookS, nlook, 0 },
