@@ -1,0 +1,17 @@
+{
+  "Downloading in your browser: open it and drag Origin to Applications": "Download im Browser: Öffne sie und ziehe Origin in „Programme“",
+  "Origin is not running from an installed app": "Origin läuft nicht aus einer installierten App",
+  "Origin runs from a disk image or a temporary place. Move it to Applications and open it from there": "Origin läuft von einem Disk-Image oder von einem temporären Ort. Verschiebe es in „Programme“ und öffne es von dort",
+  "Origin has no permission to change its own folder": "Origin darf seinen eigenen Ordner nicht ändern",
+  "macOS did not let Origin replace itself": "macOS hat nicht erlaubt, dass Origin sich selbst ersetzt",
+  "The download failed": "Der Download ist fehlgeschlagen",
+  "The download does not match its checksum": "Der Download stimmt nicht mit seiner Prüfsumme überein",
+  "The new version could not be opened": "Die neue Version konnte nicht geöffnet werden",
+  "The new version does not match this app": "Die neue Version passt nicht zu dieser App",
+  "The new version could not be installed": "Die neue Version konnte nicht installiert werden",
+  "The update could not be installed here": "Das Update kann hier nicht installiert werden",
+  "Downloading in your browser: install it the way you installed Origin": "Download im Browser: Installiere sie so, wie du Origin installiert hast",
+  "Opened in AltStore or SideStore: install the update there": "In AltStore oder SideStore geöffnet: Installiere das Update dort",
+  "Opens it in AltStore or SideStore, or in your browser": "Öffnet sie in AltStore oder SideStore oder im Browser",
+  "Install the new version the same way you installed this one": "Installiere die neue Version auf dieselbe Weise wie diese"
+}

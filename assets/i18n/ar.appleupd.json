@@ -1,0 +1,17 @@
+{
+  "Downloading in your browser: open it and drag Origin to Applications": "جارٍ التنزيل في المتصفح: افتحه واسحب Origin إلى مجلد التطبيقات",
+  "Origin is not running from an installed app": "لا يعمل Origin من تطبيق مثبّت",
+  "Origin runs from a disk image or a temporary place. Move it to Applications and open it from there": "يعمل Origin من صورة قرص أو من مكان مؤقت. انقله إلى مجلد التطبيقات وافتحه من هناك",
+  "Origin has no permission to change its own folder": "ليس لدى Origin إذن بتغيير مجلده",
+  "macOS did not let Origin replace itself": "لم يسمح macOS لـ Origin باستبدال نفسه",
+  "The download failed": "فشل التنزيل",
+  "The download does not match its checksum": "التنزيل لا يطابق مجموع التحقق الخاص به",
+  "The new version could not be opened": "تعذّر فتح الإصدار الجديد",
+  "The new version does not match this app": "الإصدار الجديد لا يطابق هذا التطبيق",
+  "The new version could not be installed": "تعذّر تثبيت الإصدار الجديد",
+  "The update could not be installed here": "لا يمكن تثبيت التحديث هنا",
+  "Downloading in your browser: install it the way you installed Origin": "جارٍ التنزيل في المتصفح: ثبّته بالطريقة التي ثبّتّ بها Origin",
+  "Opened in AltStore or SideStore: install the update there": "فُتح في AltStore أو SideStore: ثبّت التحديث هناك",
+  "Opens it in AltStore or SideStore, or in your browser": "يفتحه في AltStore أو SideStore، أو في المتصفح",
+  "Install the new version the same way you installed this one": "ثبّت الإصدار الجديد بالطريقة نفسها التي ثبّتّ بها هذا الإصدار"
+}

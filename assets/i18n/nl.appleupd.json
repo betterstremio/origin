@@ -1,0 +1,17 @@
+{
+  "Downloading in your browser: open it and drag Origin to Applications": "Downloaden in je browser: open hem en sleep Origin naar Programma's",
+  "Origin is not running from an installed app": "Origin draait niet vanuit een geïnstalleerde app",
+  "Origin runs from a disk image or a temporary place. Move it to Applications and open it from there": "Origin draait vanaf een schijfkopie of een tijdelijke plek. Verplaats het naar Programma's en open het van daaruit",
+  "Origin has no permission to change its own folder": "Origin mag zijn eigen map niet wijzigen",
+  "macOS did not let Origin replace itself": "macOS liet Origin zichzelf niet vervangen",
+  "The download failed": "De download is mislukt",
+  "The download does not match its checksum": "De download komt niet overeen met zijn controlesom",
+  "The new version could not be opened": "De nieuwe versie kon niet worden geopend",
+  "The new version does not match this app": "De nieuwe versie hoort niet bij deze app",
+  "The new version could not be installed": "De nieuwe versie kon niet worden geïnstalleerd",
+  "The update could not be installed here": "De update kan hier niet worden geïnstalleerd",
+  "Downloading in your browser: install it the way you installed Origin": "Downloaden in je browser: installeer hem zoals je Origin hebt geïnstalleerd",
+  "Opened in AltStore or SideStore: install the update there": "Geopend in AltStore of SideStore: installeer de update daar",
+  "Opens it in AltStore or SideStore, or in your browser": "Opent hem in AltStore of SideStore, of in je browser",
+  "Install the new version the same way you installed this one": "Installeer de nieuwe versie op dezelfde manier als deze"
+}
