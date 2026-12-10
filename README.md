@@ -65,11 +65,46 @@ Origin then shows up in the Homebrew Channel's app list and installs from there,
 </details>
 
 <details>
-<summary><b>Android TV, Google TV and Fire TV</b></summary>
+<summary><b>Android TV, Google TV, Fire TV and TV boxes (Nokia, Nvidia SHIELD and others)</b></summary>
 
-1. Download the APK. The Downloader app can fetch it from the release link and install it. On Fire TV, first turn on Settings > My Fire TV > Developer options > Install unknown apps for Downloader.
-2. Android asks once to allow installs from the app you open it with.
-3. Open Origin, choose Stremio or Nuvio at the top, and sign in by scanning the code with your phone, or with your email.
+**1. Pick the file.** All of them are on [the latest release](https://github.com/betterstremio/origin/releases/latest), and all need Android 7.0 or later.
+
+| Your device | Take |
+|---|---|
+| Fire TV Stick | `_android-armv7.apk`. Most Fire TV Sticks run a 32-bit system, even where the chip is 64-bit |
+| Nvidia SHIELD, and Android TV or Google TV boxes and TVs with a 64-bit system | `_android-arm64.apk` |
+| Nokia and other TV boxes, or you do not know, or the one above will not install | `_android.apk`. It holds both and works on any of them, but is bigger |
+
+Fire TV needs Fire OS 6 or later (Android 7.1 and up). Look under Settings > My Fire TV > About. Fire OS 5 is Android 5.1, which is too old. Once Origin is installed it checks for new versions itself and fetches the file for its own CPU type, so you choose only the first time.
+
+**2. Allow installs from outside the store.**
+- Fire TV: Settings > My Fire TV > Developer options. If "Developer options" is missing, open About and select the device name 7 times. Then turn on Install unknown apps for the app you install with (Downloader or your file manager). Older Fire OS has one switch called Apps from Unknown Sources instead.
+- Android TV and Google TV: nothing to do first. Android asks the first time you open an APK, and sends you to a settings page where you allow that one app (Downloader, your file manager or your browser).
+
+**3. Install it, by one of these ways.**
+
+*Downloader (no computer).* Install [Downloader](https://www.aftvnews.com/downloader/) (by AFTVnews) from the Amazon Appstore or Google Play. Open it, type this address in the URL box and press Go:
+
+```
+https://github.com/betterstremio/origin/releases/latest
+```
+
+Scroll to Assets, pick the file from step 1, and when the download ends choose Install. Downloader can also take a direct link, which has the version in it: `https://github.com/betterstremio/origin/releases/download/v<version>/io.github.betterstremio.origin_<version>_android-arm64.apk`. Downloader asks to delete the APK afterwards: say yes, it is not needed any more.
+
+*USB stick (a "pen").* Yes, this works. On a computer, download the file from step 1 and copy it to a USB stick (FAT32 or exFAT) and plug it into the TV or box. Install a file manager on it from the store (Fire TV: the Amazon Appstore; Android TV: Google Play), open the stick, select the APK and choose Install. A Fire TV Stick has no USB port for a stick, so it needs an OTG adapter that also takes power. A TV box with a USB port needs nothing.
+
+*ADB over the network (from a computer).* Turn on debugging on the TV: on Fire TV, Developer options > ADB debugging; on Android TV, select Build in Settings > Device Preferences > About 7 times, then in Developer options turn on USB debugging (or Network debugging where there is one). Find the TV's address (Fire TV: Settings > My Fire TV > About > Network; Android TV: Settings > Network). With [adb](https://developer.android.com/tools/releases/platform-tools) on the computer:
+
+```
+adb connect 192.168.1.50:5555
+adb install -r io.github.betterstremio.origin_<version>_android-arm64.apk
+```
+
+Replace the address with the TV's, and approve the "Allow USB debugging?" prompt on the TV the first time.
+
+**4.** Open Origin, choose Stremio or Nuvio at the top, and sign in by scanning the code with your phone, or with your email.
+
+If it will not install, or opens and closes at once, say which device and Fire OS or Android version you have in [Issues](https://github.com/betterstremio/origin/issues). Origin is not yet tested on a real TV box or Fire TV stick (see Tested on below), so that report helps.
 </details>
 
 <details>
