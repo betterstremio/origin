@@ -1,0 +1,17 @@
+libmpv.dylib and the libraries beside it in the iOS package (Origin.app/Frameworks: FFmpeg, libass,
+HarfBuzz, FreeType, FriBidi, dav1d, Mbed TLS, libxml2, libpng, uchardet) are the unmodified
+"libmpv-libs_v0.7.3_ios-arm64-video-full" build of github.com/media-kit/libmpv-darwin-build, release v0.7.3 (SHA-256
+of the archive: bb6f8676172cd5d8e0dd80a8d5867ae5b082525d7ee2a7b0ba7b31b17fd3de01; the iOS simulator's package is the
+"_iossimulator-arm64-" archive of the same release, 6589c0b8b90231daff2d8e86d961001de5b99feab3f55622a202bb043d9cca22;
+both are pinned in tools/apple/build-deps.sh).
+
+It contains mpv 0.36.0 (github.com/mpv-player/mpv) built without its GPL parts, so under the GNU Lesser General Public
+License version 2.1 or later (the text in ffmpeg-LGPL-2.1.txt), with FFmpeg and the libraries above under their own
+licences. Each is a shared library of its own: it can be rebuilt and replaced.
+
+The complete corresponding source: mpv at v0.36.0, and the build recipe with the exact versions of every library in it
+at github.com/media-kit/libmpv-darwin-build (the commit tagged v0.7.3). On request, the maintainers of this app will
+provide a copy of that source for at least three years from the release that shipped this file.
+
+Each library is a file of its own in Origin.app/Frameworks: it can be replaced, and the app signed again with
+packaging/ios/sign.sh or a sideloading tool.

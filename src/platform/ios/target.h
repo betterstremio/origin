@@ -1,0 +1,31 @@
+/* What the iOS package has and how it behaves: a phone or a tablet, the touch screens of core/form.h (SB_FORM, set in
+   plat_pre_init), GL ES through SDL. Sideloaded (an unsigned IPA that AltStore, SideStore or Sideloadly sign for the
+   user's own Apple ID): no App Store build, so the app opens its updates in the browser. iOS 15 or later. */
+#ifndef SB_TARGET_H
+#define SB_TARGET_H
+#define SB_PKG_KIND "_ios.ipa"
+#define SB_DL_SUFFIX ".dylib"
+#define SB_HAS_USB 0
+#define SB_HAS_CAST 0
+#define SB_HAS_DTS 0 /* mpv decodes DTS and TrueHD itself */
+#define SB_GL_ES 1
+#define SB_VIDEO_UNDER 1 /* the video is a texture put under each finished frame (video_apple.c) */
+#define SB_TV_PACER 1 /* the frame loop's own pacing */
+#define SB_VSYNC_DEFAULT 1 /* the display link: the swap waits for the screen, which a phone never hides from the app \
+                            */
+#define SB_ADAPTIVE_LAYOUT 1 /* the layout follows the surface: dp on a phone (core/form.h) */
+#define SB_STATIC_CURL 1 /* libcurl linked in (tools/apple/build-deps.sh) */
+#define SB_CACHE_MB 200
+#define SB_IMG_BUDGET_MB 64
+#define SB_UP_BUDGET_KB 4096
+#define SB_UP_PER_FRAME 32
+#define SB_MANUAL_UPDATE 1 /* a sideloaded app cannot replace itself: the new IPA opens in the browser */
+#define SB_UPDATE_IN_BROWSER 1
+#define SB_CRASH_TO_SYSTEM 1 /* a crash is logged, then handed to the system */
+#define SB_CAPS_FROM_ENV 1 /* what the display and decoders can do arrives in SB_TVCAPS (plat_pre_init sets it) */
+#define SB_P2P_DISK_ONLY 1 /* the P2P window in the data folder as segment files */
+#define SB_REMOTE_GUIDE 0 /* no remote: the first-start tour leaves out its keys */
+#define SB_PHONE_TYPE 0 /* no "Type on your phone" code in Search: the phone's own keyboard types */
+#define SB_FONT_DIR "/System/Library/Fonts"
+#define SB_FONTS_EXACT 1
+#endif

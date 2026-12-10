@@ -870,6 +870,13 @@ int main(int argc, char **argv) {
   }
   video_set_surface(dw,
                     dh); /* the TV reads the video plane's rectangle in the drawable's pixels (720p light: 1280x720) */
+#if defined(__APPLE__) && SB_GL_ES
+  { /* iOS and tvOS: the screen is the framebuffer SDL made and bound, not 0 */
+    GLint fbo = 0;
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &fbo);
+    gfx_set_screen_fbo((GLuint)fbo);
+  }
+#endif
 #if SB_PREVIEW
   if (SDL_GetWindowFlags(win) & SDL_WINDOW_HIDDEN) { /* a hidden window has no screen to draw to: draw into a picture
                                                         the size the window would have */
