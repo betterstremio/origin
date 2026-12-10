@@ -69,7 +69,9 @@ static const char *PK[] = {
   "sign in, then Settings \xe2\x80\xba Your API Apps \xe2\x80\xba New Application. Any name; as the redirect URI paste",
   "then Save and copy the Client ID.",
   "Client ID",
-  "Trakt didn\xe2\x80\x99t accept this id."
+  "Trakt didn\xe2\x80\x99t accept this id.",
+  "The TV could not reach Trakt. Try again in a moment.",
+  "The TV could not save the Trakt Client ID."
 };
 #define NPK (int)(sizeof PK / sizeof PK[0])
 static struct {
@@ -304,6 +306,10 @@ static void trakt_page(Buf *b) {
       ";var x=new XMLHttpRequest();"
       "x.open(\"GET\",location.pathname+\"/set?key=\"+encodeURIComponent(k.value.trim()));x.onload=function(){s.textContent=x.status===204?");
   js(b, pt("Saved. You can close this page."));
+  b_s(b, ":x.status===503?");
+  js(b, pt("The TV could not reach Trakt. Try again in a moment."));
+  b_s(b, ":x.status===507?");
+  js(b, pt("The TV could not save the Trakt Client ID."));
   b_s(b, ":");
   js(b, pt("Trakt didn\xe2\x80\x99t accept this id."));
   b_s(b, ";};"
@@ -577,7 +583,7 @@ static void handle(int fd) {
     int (*fn)(const char *) = rest[1] == 't' && rest[2] == 'm' ? keyFn : traktFn;
     pthread_mutex_unlock(&mu);
     int r = fn ? fn(key) : 0;
-    reply(fd, r > 0 ? 204 : r < 0 ? 503 : 400, NULL, NULL, 0); /* (503: the key was not the problem) */
+    reply(fd, r > 0 ? 204 : r == -2 ? 507 : r < 0 ? 503 : 400, NULL, NULL, 0);
     return;
   }
   if (!strcmp(rest, "/q")) {
