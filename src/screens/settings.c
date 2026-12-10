@@ -207,6 +207,9 @@ static const Opt SEEK[] = { { "5", "5s" }, { "10", "10s" }, { "15", "15s" }, { "
 static const Opt DTSM[] = {
   { "auto", "Auto" }, { "convert", "Convert" }, { "off", "Off" }
 }; /* DTS sound: found out by playing, always converted, or left to the TV */
+static const Opt DVPM[] = {
+  { "auto", "Auto" }, { "hdr10", "Prefer HDR10" }
+}; /* Dolby Vision: its streams first on a TV that has it, or the HDR10 ones */
 static const Opt BESTM[] = {
   { "best", "My preferences" }, { "first", "First in the addon's list" }
 }; /* Pick: the app's own ranking by the preferences, or the first stream of the first addon (the addons sort and filter) */
@@ -292,7 +295,7 @@ static Setting prefBase[PB_N], prefS[PB_N], autoBase[AB_N], autoS[AB_N];
 #define MAXROWS MAX_ADDON_ROWS
 /* one array per line: a change to one array's size touches only its own line, so pull requests that each add a row to a
    different category do not conflict here */
-static Setting playBase[12], playS[12];
+static Setting playBase[13], playS[13];
 static Setting subsS[14];
 static Setting audS[3];
 static Setting lookS[7];
@@ -1013,6 +1016,9 @@ static int rank_refresh(void) {
 /* the rows of Playback, Preferences and Autoplay as shown (they come and go with the settings they depend on) */
 static void play_layout(void) {
   int on = strcmp(store_get("bgTrailer", bgt_default_on()), "false") != 0, n = 0;
+  char held[sizeof playS[0].k] = ""; /* (the row the focus is on, kept when a row above it goes or comes back) */
+  if (ncat > 0 && S.cat >= 0 && S.cat < ncat && cats[S.cat].opts == playS && S.idx >= 0 && S.idx < cats[S.cat].n)
+    snprintf(held, sizeof held, "%s", playS[S.idx].k);
   rank_refresh();
   for (int i = 0; i < 4; i++) {
     playS[n++] = playBase[i];
@@ -1027,8 +1033,10 @@ static void play_layout(void) {
     playS[n++] = playBase[6];
   const TvCaps *tc = best_caps();
   if (tc && tc->dv) {
-    playS[n++] = playBase[7];
+    if (!best_dv_prefer())
+      playS[n++] = playBase[7]; /* (Prefer HDR10 leaves Blu-ray copies as they are: the switch would do nothing) */
     playS[n++] = playBase[11];
+    playS[n++] = playBase[12];
   }
 #if SB_HAS_USB
   iUsb = n;
@@ -1054,6 +1062,12 @@ static void play_layout(void) {
     int *cnt = cats[i].opts == playS ? &n : cats[i].opts == prefS ? &np : cats[i].opts == autoS ? &na : NULL;
     if (cnt) {
       cats[i].n = *cnt;
+      if (S.cat == i && cats[i].opts == playS && *held)
+        for (int j = 0; j < *cnt; j++)
+          if (!strcmp(playS[j].k, held)) {
+            S.idx = j;
+            break;
+          }
       if (S.cat == i && S.idx >= *cnt)
         S.idx = *cnt - 1;
     }
@@ -1110,6 +1124,10 @@ static void build(void) {
         "Their picture is converted on this TV so it shows in Dolby Vision, not HDR10", OO, 2, "true");
   set_s(&playBase[11], "dv5Convert", "Dolby Vision for profile 5", "Try remuxing when the TV does not report HDR", OO,
         2, "false");
+  set_s(&playBase[12], "dvPrefer", "Dolby Vision",
+        "Auto ranks Dolby Vision streams first. Prefer HDR10 ranks HDR10 ones first and leaves Blu-ray copies as "
+        "they are",
+        DVPM, 2, "auto");
   set_s(&playBase[6], "bgTrailerVol", "Volume", "The sound comes up softly to this level", SVOL, 10, "70");
   playBase[6].sub = 1; /* (shown right under the trailers while they are on: play_layout; drawn as theirs, set in) */
   usb_row();
@@ -1531,7 +1549,7 @@ int settings_apply_pref(const char *k, const char *v) {
   if (!strcmp(k, "bgTrailer") || !strcmp(k, "autoBestMode") || !strcmp(k, "autoBestRank") ||
       !strcmp(k, "autoBestNoLang") || !strcmp(k, "autoBestOrder") || !strcmp(k, "defaultAudioTrack") ||
       !strcmp(k, "forceOrigAudio") || !strcmp(k, "enableDefaultAudioTrack") || !strcmp(k, "prefRes") ||
-      !strcmp(k, "prefQuality") || !strcmp(k, "prefStreamType"))
+      !strcmp(k, "prefQuality") || !strcmp(k, "prefStreamType") || !strcmp(k, "dvPrefer"))
     play_layout();
   if (!strcmp(k, "accent"))
     accent_apply();
@@ -1693,6 +1711,8 @@ static void set_val(Setting *o, const char *v, int dir) {
     r->vAt = app_now();
     r->vDir = dir;
   }
+  if (!strcmp(o->k, "dvPrefer"))
+    play_layout(); /* last, the rows move: the Blu-ray copies switch goes with Prefer HDR10 and comes back with Auto */
 }
 
 /* ---- layout ---- */
