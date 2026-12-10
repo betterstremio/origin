@@ -293,7 +293,7 @@ static Setting prefBase[PB_N], prefS[PB_N], autoBase[AB_N], autoS[AB_N];
 /* one array per line: a change to one array's size touches only its own line, so pull requests that each add a row to a
    different category do not conflict here */
 static Setting playBase[12], playS[12];
-static Setting subsS[13];
+static Setting subsS[14];
 static Setting audS[3];
 static Setting lookS[6];
 static Setting langS[2];
@@ -1140,7 +1140,10 @@ static void build(void) {
         SHOWO, 2, "all");
   set_s(&subsS[11], "subsEdge", "Text edge", "Outline and drop shadow are drawn in the Outline colour", EDGE,
         sizeof EDGE / sizeof *EDGE, "outline");
-  int nsubs = 12;
+  set_s(&subsS[12], "subsFileFirst", "Subtitles in the file first",
+        "Use the file\xe2\x80\x99s own track in your language before the preferred add-on\xe2\x80\x99s", OO, 2,
+        "false");
+  int nsubs = 13;
 #if SB_WEBOS
   set_s(&subsS[nsubs++], "subsHdrOpacity", "HDR subtitle opacity", "",
         HDRSUBOP, sizeof HDRSUBOP / sizeof *HDRSUBOP, "sdr");
