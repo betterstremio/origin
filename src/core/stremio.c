@@ -658,6 +658,45 @@ int sb_kind_defs(CatalogDef *out, int max, const char *type, int lowMem) {
 int sb_all_defs(CatalogDef *out, int max) {
   return board_defs(out, max, 0, 0, NULL);
 }
+int sb_live_defs(CatalogDef *out, int max) {
+  if (out && max <= 0)
+    return 0;
+  const cJSON *ad;
+  int ai = 0, n = 0;
+  cJSON_ArrayForEach(ad, sb_addons()) {
+    ai++;
+    if (!sb_addon_on(ad))
+      continue;
+    const cJSON *cat;
+    int ci = 0;
+    cJSON_ArrayForEach(cat, js_arr(js_obj(ad, "manifest"), "catalogs")) {
+      ci++;
+      char ex[200];
+      if (strcmp(js_str(cat, "type", ""), "tv") || !*js_str(cat, "id", "") ||
+          addon_cat_default_extra(cat, ex, sizeof ex) < 0)
+        continue;
+      if (!out)
+        return 1;
+      char title[96];
+      snprintf(title, sizeof title, "%s · %s", js_str(cat, "name", T("Live TV")), addon_name(ad));
+      const CatRef ref = { .ad = ad, .cat = cat, .title = title, .ai = ai, .ci = ci };
+      ref_def(&ref, &out[n++]);
+      if (n >= max)
+        return n;
+    }
+  }
+  return n;
+}
+int sb_live_available(void) {
+  static unsigned seen;
+  static int available;
+  unsigned serial = store_serial();
+  if (!seen || seen != serial) {
+    available = sb_live_defs(NULL, 0);
+    seen = serial;
+  }
+  return available;
+}
 /* ---- a collection's sources (the order of Nuvio's fetchAddonSourceItems, GPL-3.0) ---- */
 static const cJSON *cat_find(const cJSON *ad, const char *id, const char *type, int comma) {
   const cJSON *cats = js_arr(js_obj(ad, "manifest"), "catalogs"), *c;
