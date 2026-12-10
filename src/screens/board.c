@@ -1103,6 +1103,7 @@ static void ani_rows(Board *b) {
   }
 }
 static double catAt; /* when the Catalogue last built: an empty page says so a moment after */
+static double liveAt; /* the same for Live TV */
 #define CATDEFS 60 /* the Catalogue: every installed catalogue of every addon, as many as fit the board's rows */
 #define HOME_CATS CATDEFS /* a TV's Home: every installed catalogue, as many as the board's rows hold */
 static void build_catalog_rows(Board *b, int disc, int keep) {
@@ -1239,6 +1240,8 @@ static void build_catalog_rows(Board *b, int disc, int keep) {
   if (disc && b->dtype && !an) {
     if (b->dtype == 3)
       catAt = app_now();
+    else if (b->dtype == 5)
+      liveAt = app_now();
     fprintf(stderr, "[tabs] %s: %d rows (%s) in %.0f ms\n",
             b->dtype == 1   ? "Shows"
             : b->dtype == 2 ? "Movies"
@@ -4272,8 +4275,15 @@ static void board_draw(void) {
           SB_W / 2, SB_H / 2 + 24, 960, 3, 28, 400, WHITE_A(150), 0, ALIGN_CENTER, 40);
     }
   }
-  if (b->kind == 1 && b->dtype == 5 && first_visible_row(b, 0, 1) < 0)
-    text_draw(T("No live channels"), SB_W / 2, SB_H / 2, 36, 700, WHITE_A(230), 0, SB_W - 96, ALIGN_CENTER);
+  if (b->kind == 1 && b->dtype == 5 && first_visible_row(b, 0, 1) < 0) {
+    /* the rows stay hidden until they load: say there are none only when there is no row, when every row has
+       answered (empty or failed), or a moment after the page was built, as the Catalogue does */
+    int pending = 0;
+    for (int i = 0; i < b->n && !pending; i++)
+      pending = b->rows[i].hasDef && !b->rows[i].resolved;
+    if (!b->n || !pending || app_now() - liveAt > 6)
+      text_draw(T("No live channels"), SB_W / 2, SB_H / 2, 36, 700, WHITE_A(230), 0, SB_W - 96, ALIGN_CENTER);
+  }
   float top = lay0(b) ? b->topY.v : ROWS_TOP;
   float clipTop = top;
   float sy = spotk(b) ? b->spotY.v : 0, ra0 = spotk(b) ? b->rowsA.v : 1;
