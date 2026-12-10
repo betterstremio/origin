@@ -62,8 +62,10 @@ static const struct {
              { SCR_LIB, "ph_lib", "My List" } };
 #define NTABS 3
 static int tab_shown(void) {
-  return !player_open() &&
-         (SCR == SCR_HOME || SCR == SCR_DISC || SCR == SCR_SEARCH || SCR == SCR_LIB || SCR == SCR_SET);
+  /* Settings is a page pushed over the tabs, with its own back arrow: on a phone no tab is lit there, so no bar (the
+     tablet's dock lights its profile) */
+  return !player_open() && (SCR == SCR_HOME || SCR == SCR_DISC || SCR == SCR_SEARCH || SCR == SCR_LIB ||
+                            (SCR == SCR_SET && phone_is_tablet()));
 }
 float phone_content_top(void) {
   return phone_top_inset() + (phone_is_tablet() ? 80 : 0); /* 12 + 56 dock + 12 breathing room */
@@ -233,8 +235,31 @@ void phone_bars_draw(void) {
 }
 
 /* ---- shared pieces ---- */
+/* what the last frame drew of pictures: how many were in, how many still to come. The start screen asks whether the page
+   under it is complete (phone_pictures_in) and a picture is only asked for as the page draws it, so the page's own
+   drawing is where this is counted: exactly the pictures a finger would see, at the sizes it would see them */
+static unsigned picFrame;
+static int picShown, picWaiting;
+static void pic_note(int shown, int waiting) {
+  unsigned f = gfx_frame();
+  if (f != picFrame) {
+    picFrame = f;
+    picShown = picWaiting = 0;
+  }
+  picShown += shown;
+  picWaiting += waiting;
+}
+void phone_pending(void) {
+  pic_note(0, 1);
+}
+int phone_pictures_in(void) {
+  return picFrame == gfx_frame() && picShown > 0 && !picWaiting;
+}
 int phone_art(const char *url, float x, float y, float w, float h, float r) {
-  GLuint t = url && *url ? img_get_shaped(url, (int)(w + 0.5f), (int)(h + 0.5f), r, 1) : 0;
+  int pw = (int)(w + 0.5f), ph = (int)(h + 0.5f);
+  GLuint t = url && *url ? img_get_shaped(url, pw, ph, r, 1) : 0;
+  if (url && *url)
+    pic_note(t != 0, t == 0 && !img_shaped_failed(url, pw, ph, r, 1)); /* (a picture that cannot come is not waited for) */
   return ph_picture(t, x, y, w, h, r, WHITE_A(255));
 }
 void phone_press_scale(int pressed, float x, float y, float w, float h) {
@@ -278,6 +303,17 @@ float phone_button(const char *label, const char *icon, float x, float y, float 
         gap = icon && tw > 0 ? 6 : 0;
   if (w <= 0)
     w = tw + iw + gap + 32;
+  /* the label is held inside the button (a longer translation is cut with an ellipsis, never drawn past its edge) */
+  float room = w - 2 * 12 - iw - gap, maxw = 0;
+  if (tw > 0 && tw > room) {
+    if (room < 16) {
+      tw = 0;
+      gap = 0; /* no room for any of it: the icon alone */
+    } else {
+      tw = room;
+      maxw = room;
+    }
+  }
   int pr = touch_pressed(NULL, act, a, b);
   uint32_t bg = primary ? (pr ? WHITE_A(200) : WHITE_A(255)) : (pr ? WHITE_A(60) : WHITE_A(38)),
            fg = primary ? RGB(18, 18, 20) : PH_TXT;
@@ -286,8 +322,11 @@ float phone_button(const char *label, const char *icon, float x, float y, float 
   if (icon)
     icon_draw(icon, cx, y + h / 2 - 10, 20, fg);
   if (tw > 0)
-    text_draw(label, cx + iw + gap, y + h / 2 - text_line_height(PH_TX_BODY) / 2.0f, PH_TX_BODY, 700, fg, 0, 0,
+    text_draw(label, cx + iw + gap, y + h / 2 - text_line_height(PH_TX_BODY) / 2.0f, PH_TX_BODY, 700, fg, 0, maxw,
               ALIGN_LEFT);
-  hit_act(x, y, w, h, act, a, b);
+  if (h < PH_TOUCH) /* (the finger's target is at least 44 high, the button looks as it did) */
+    hit_act(x, y - (PH_TOUCH - h) / 2, w, PH_TOUCH, act, a, b);
+  else
+    hit_act(x, y, w, h, act, a, b);
   return w;
 }
