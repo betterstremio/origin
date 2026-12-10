@@ -871,9 +871,9 @@ static int addon_profile(void) {
 typedef struct {
   void (*cb)(int, void *);
   void *ud;
-  int n, left, gen, fetched[64];
-  char urls[64][ADDON_URL_MAX], names[64][96];
-  cJSON *man[64];
+  int n, left, gen, fetched[ADDONS_MAX];
+  char urls[ADDONS_MAX][ADDON_URL_MAX], names[ADDONS_MAX][96];
+  cJSON *man[ADDONS_MAX];
 } AddReq;
 static int addonsForce, addonsRetries, addonsOut;
 static double addonsRetryAt;
@@ -887,7 +887,7 @@ static void add_end(AddReq *r, int changed) {
   addonsOut--;
   if (r->cb)
     r->cb(changed, r->ud);
-  for (int i = 0; i < 64; i++)
+  for (int i = 0; i < r->n; i++)
     cJSON_Delete(r->man[i]);
   free(r);
 }
@@ -905,8 +905,8 @@ static void add_done(AddReq *r) {
     return;
   } /* another profile since it was asked */
   cJSON *old = sb_addons_account();
-  cJSON *o[64];
-  int have[64], kept = 0, missing = 0, changed = 0, nOld = old ? cJSON_GetArraySize(old) : 0;
+  cJSON *o[ADDONS_MAX];
+  int have[ADDONS_MAX], kept = 0, missing = 0, changed = 0, nOld = old ? cJSON_GetArraySize(old) : 0;
   double now = (double)time(NULL);
   for (int i = 0; i < r->n; i++) {
     o[i] = old_entry(r->urls[i]);
@@ -1005,7 +1005,7 @@ static void on_manifest(int st, const unsigned char *b, size_t n, void *ud) {
 }
 static void addons_from_rows(AddReq *r, const cJSON *j) {
   /* in Nuvio's order (sort_order / position), each address as a manifest's; switched off in Nuvio: left out */
-  const cJSON *rows[64];
+  const cJSON *rows[ADDONS_MAX];
   int k = 0;
   const cJSON *row;
   int force = addonsForce;
@@ -1014,7 +1014,7 @@ static void addons_from_rows(AddReq *r, const cJSON *j) {
   cJSON_ArrayForEach(row, j) {
     const char *u = js_str(row, "url", js_str(row, "base_url", NULL));
     const cJSON *en = cJSON_GetObjectItemCaseSensitive(row, "enabled");
-    if (k < 64 && u && *u && !cJSON_IsFalse(en))
+    if (k < ADDONS_MAX && u && *u && !cJSON_IsFalse(en))
       rows[k++] = row;
   }
   for (int a = 1; a < k; a++) {
