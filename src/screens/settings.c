@@ -682,9 +682,12 @@ static int about_opts(void) {
   aboutSeen = update_serial();
   if (av) {
     Setting *s = &supS[n++];
-#if SB_UPDATE_IN_BROWSER
-    set_act(s, "__upd", T1("Download version {v}", "v", av),
-            update_msg()[0] ? update_msg() : T("Opens the new version in your browser"));
+#if SB_UPDATE_HANDOFF
+    set_act(s, "__upd", T1("Install version {v}", "v", av),
+            update_msg()[0] ? update_msg() : T("Opens it in AltStore or SideStore, or in your browser"));
+#elif SB_UPDATE_BY_SIDELOAD
+    set_act(s, "__upd", T1("Version {v} is available", "v", av),
+            T("Install the new version the same way you installed this one"));
 #elif SB_MANUAL_UPDATE
     set_act(s, "__upd", T1("Version {v} is available", "v", av), T("Install the update with Apps2Samsung"));
 #else

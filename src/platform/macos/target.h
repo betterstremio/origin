@@ -30,8 +30,9 @@
   4096 /* a desktop GPU takes RGBA uploads at GB/s: the TV's 320 KB a frame (sized for its CPU-side texel swizzle and \
           4-8x smaller ETC pictures) let only about one RGBA poster go up per frame, so rows filled slowly */
 #define SB_UP_PER_FRAME 32 /* (the 3 ms a frame cap in pump_loads still holds) */
-#define SB_MANUAL_UPDATE 1 /* an unsigned app cannot replace itself quietly: the new DMG opens in the browser */
-#define SB_UPDATE_IN_BROWSER 1
+#define SB_PLAT_INSTALLER 1 /* plat_install_start / plat_install_poll (platform/macos/update_macos.c): the app downloads the DMG,
+                               checks its SHA-256 and swaps the new Origin.app in for itself, then opens it */
+#define SB_UPDATE_IN_BROWSER 1 /* where it cannot (not in a writable folder, run from a disk image): the DMG opens in the browser */
 #define SB_CRASH_TO_SYSTEM 1 /* a crash is logged, then handed to the system (its crash reporter) */
 #define SB_CAPS_FROM_ENV 1 /* what the display and decoders can do arrives in SB_TVCAPS (plat_pre_init sets it) */
 #define SB_P2P_DISK_ONLY 1 /* the P2P window in the data folder as segment files (no RAM-backed /tmp) */
