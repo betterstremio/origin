@@ -94,10 +94,16 @@ void plat_gl_destroy(void *ctx);
    answered (*pw and *ph set), 0 when it did not (they stay as they were) */
 int plat_egl_surface_size(int *pw, int *ph);
 #endif
+#if SB_MAC_UI
+/* a key that edits a line of text rather than steering (the arrows with Shift, Option or Command, Home, End, Delete,
+   Command+A/C/X/V): the command for app_edit (ui/tedit.h), or 0 when it is not one. Asked on a key press first; when
+   no text line takes the command the key goes on as the remote's key */
+int plat_edit_key(const SDL_KeyboardEvent *e);
+#endif
 #if SB_MAC_MENU
 /* the Mac's menu bar (mac_ui.m): built once the language is known, kept in that language, and its choices that the app
    itself carries out come back one at a time through plat_menu_poll (0 when there is none) */
-enum { PM_SETTINGS = 1, PM_FULLSCREEN, PM_PASTE };
+enum { PM_SETTINGS = 1, PM_FULLSCREEN, PM_PASTE, PM_CUT, PM_COPY, PM_SELALL };
 void plat_menu_init(void);
 int plat_menu_poll(void);
 #endif

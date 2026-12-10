@@ -1,7 +1,8 @@
 /* The Mac's menu bar: Origin (About, Settings, Hide, Quit), Edit, View, Window and Help, in the app's language. It
    replaces the stock one SDL puts up (English only, no Settings). What the app itself carries out (Settings, full screen,
-   Paste on a code card) goes into a queue the frame loop reads (plat_menu_poll), so nothing runs inside AppKit's event
-   dispatch; the rest are AppKit's own actions (hide, minimise, zoom, quit). */
+   Paste, Cut, Copy and Select All on a text line or a code card) goes into a queue the frame loop reads
+   (plat_menu_poll), so nothing runs inside AppKit's event dispatch; the rest are AppKit's own actions (hide, minimise,
+   zoom, quit). */
 #import <Cocoa/Cocoa.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -9,6 +10,7 @@
 #include "platform/plat.h"
 #include "core/app.h"
 #include "core/i18n.h"
+#include "ui/tedit.h"
 
 #define HELP_URL "https://github.com/betterstremio/origin"
 #define ISSUES_URL "https://github.com/betterstremio/origin/issues/new"
@@ -34,6 +36,15 @@ static NSString *S(const char *en) {
 - (void)paste:(id)sender {
   push(PM_PASTE);
 }
+- (void)cut:(id)sender {
+  push(PM_CUT);
+}
+- (void)copy:(id)sender {
+  push(PM_COPY);
+}
+- (void)selectAll:(id)sender {
+  push(PM_SELALL);
+}
 - (void)help:(id)sender {
   plat_open_url(HELP_URL);
 }
@@ -47,7 +58,9 @@ static NSString *S(const char *en) {
     item.title = S(plat_fullscreen_on() ? "Exit Full Screen" : "Enter Full Screen");
     return YES;
   }
-  return [self respondsToSelector:item.action]; /* Cut, Copy, Select All: nothing takes them, dimmed */
+  if (item.action == @selector(cut:) || item.action == @selector(copy:) || item.action == @selector(selectAll:))
+    return app_edit(TE_PROBE); /* a text line is being edited; else they stay dimmed */
+  return [self respondsToSelector:item.action];
 }
 @end
 
@@ -85,8 +98,8 @@ static void build(void) {
   [a addItem:[NSMenuItem separatorItem]];
   add(a, S("Quit Origin"), @selector(terminate:), @"q", CMD, nil);
 
-  /* Cut, Copy and Select All have nothing to act on (no text line takes them yet), so they stay dimmed; Paste is the
-     code cards' (Command+V as the keyboard always had it) */
+  /* Cut, Copy and Select All act on the text line being edited and are dimmed when there is none; Paste also goes to a
+     card that wants a pasted code. The menu owns these keys, so the app's text lines get them from here */
   NSMenu *e = sub(bar, S("Edit"));
   add(e, S("Cut"), @selector(cut:), @"x", CMD, handler);
   add(e, S("Copy"), @selector(copy:), @"c", CMD, handler);
