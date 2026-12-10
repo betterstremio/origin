@@ -171,6 +171,10 @@ void best_set_langs(const char *audio,
                     const char *subs); /* the user's languages: streams in them first, ones naming only others last */
 /* durMin: the title's own running time, 0 when unknown (45 min an episode, 110 a film stand in, and no early pick) */
 unsigned best_choose(const char *type, const char *vid, int durMin, BestStatusCb status, BestDoneCb done, void *ud);
+/* Try matching streams first. The callback returns 2 for a definitive match, 1 for a likely match, or 0.
+   A likely match or the normal pick waits for the remaining replies, up to the normal selection deadline. */
+unsigned best_choose_preferred(const char *type, const char *vid, int durMin, BestStatusCb status, BestDoneCb done,
+                               void *ud, int (*prefer)(const Stream *s));
 void best_choose_cancel(unsigned tok);
 void best_skip(
     const char *url); /* a stream that failed to play: left out of the next choices (until the app restarts) */
