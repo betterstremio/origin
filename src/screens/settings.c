@@ -289,7 +289,7 @@ static Setting langS[2];
 static Setting keyS[5];
 static Setting addonS[MAX_ADDON_ROWS];
 static Setting acctS[1];
-static Setting supS[7];
+static Setting supS[8];
 static Setting profS[4];
 static Opt subProviderOpts[ADDONS_MAX + 1];
 static char subProviderKeys[ADDONS_MAX][SUBS_PROVIDER_KEY_SIZE], subProviderNames[ADDONS_MAX][96];
@@ -697,6 +697,8 @@ static int about_opts(void) {
                                : "");
     s->raw = 1;
   }
+  set_s(&supS[n++], "updAuto", "Check for updates automatically",
+        "When the app starts and every 6 hours. Off: only when you choose Check for updates", OO, 2, "true");
   set_act(&supS[n++], "__logs", "Share logs", "Share the code and describe the issue");
   if (welcome_support_url()[0])
     set_act(&supS[n++], "__support", "Support the project",
@@ -727,6 +729,13 @@ static void net_logs_set(const char *v) {
         S.idx = cats[i].n - 1;
     }
   S.dirty = 1;
+}
+/* Check for updates automatically: update_tick reads it when a check is due; on Windows the setup shows the same
+   box, so the choice is kept where the setup reads it too */
+static void upd_auto_set(void) {
+#if SB_SETUP_PREFS
+  plat_setup_prefs_save();
+#endif
 }
 /* Cache P2P streams on USB: a switch for the drive there (kept per drive), greyed with "No drive" when there is none */
 static unsigned usbSeen;
@@ -1488,6 +1497,8 @@ int settings_apply_pref(const char *k, const char *v) {
     anime_tab_changed();
   if (!strcmp(k, "netLogs"))
     net_logs_set(v);
+  if (!strcmp(k, "updAuto"))
+    upd_auto_set();
   if (!strncmp(k, "recsLang", 8) && k[8] >= '1' && k[8] <= '8' && !k[9]) {
     recs_langs_tidy(k[8] - '1', v);
     recs_rows_again();
@@ -1619,6 +1630,8 @@ static void set_val(Setting *o, const char *v, int dir) {
     anime_tab_changed();
   if (!strcmp(o->k, "netLogs"))
     net_logs_set(v);
+  if (!strcmp(o->k, "updAuto"))
+    upd_auto_set();
   if (!strncmp(o->k, "recsLang", 8) && o->k[8] >= '1' && o->k[8] <= '8' && !o->k[9]) {
     recs_langs_tidy(o->k[8] - '1', v);
     recs_rows_again();

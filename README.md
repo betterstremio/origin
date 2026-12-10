@@ -194,7 +194,7 @@ Reports are welcome, with your device and system version: [Issues](https://githu
 - Previews from IMDb look up clips on IMDb. When IMDb has none, Origin can fall back to a trailer and ask matching addons for the title's details. Only the optional "The title itself" preview asks your addons for stream links, for the card you rest on and the next one.
 - To find the next episode, Continue Watching can request episode lists for recently watched series from matching addons in the background. For IMDb titles, it may also ask Cinemeta.
 - Logs stay on the device. Sharing them is your choice: the app seals them and shows a short code.
-- Origin checks for a new version about eight seconds after it starts, once it is idle, and then about every 6 hours, on the project's website or GitHub. The check carries nothing about you or what you watch.
+- Origin checks for a new version about eight seconds after it starts, once it is idle, and then about every 6 hours, on the project's website or GitHub. Like any request, it shows your IP address and the app's version, but nothing about your account or what you watch. Turn it off with "Check for updates automatically" in Settings > About, or in the Windows setup.
 
 Every request the app makes, and who receives it: [Privacy](docs/privacy.md).
 

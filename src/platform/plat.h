@@ -60,6 +60,11 @@ int plat_install_start(const char *url, const char *sha256, const char *version)
 /* where it is: 0 = on its way (msg: progress, may be ""), 1 = with the installer (msg says so), -1 = failed (msg: why)
  */
 int plat_install_poll(char *msg, int cap);
+/* where a setup shows choices (SB_SETUP_PREFS in target.h; for now the update check, updAuto): load takes a choice
+   the setup changed into the settings, right after store_init; save writes a change made in Settings back, so the
+   next setup shows it (0: it could not) */
+void plat_setup_prefs_load(void);
+int plat_setup_prefs_save(void);
 /* n random bytes from the system (tokens, keys); 1 when all came */
 int plat_random(void *buf, int n);
 /* phones and tablets (core/form.h); no-ops elsewhere:

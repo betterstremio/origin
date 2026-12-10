@@ -14,7 +14,7 @@ int store_set_node(const char *key, cJSON *node); /* takes ownership; 0: no memo
 cJSON *store_branch(const char *key, int array); /* the array (or object) under key, made if missing; NULL: no memory */
 void store_remove(const char *key);
 unsigned store_serial(void); /* bumps on every change: a value read once stays good while it holds */
-void store_flush(void); /* writes now if dirty */
+int store_flush(void); /* writes now if dirty; 0: it could not be written */
 void store_pump(void); /* writes a little after the last change; call per frame */
 
 /* file caches: bytes under a name (hashed from the key), with an age in seconds */
