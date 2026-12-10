@@ -1,3 +1,4 @@
+#include "core/subedge.h"
 #include "core/subpos.h"
 #include "core/subsize.h"
 #ifndef SB_WEBOS
@@ -1132,6 +1133,28 @@ static void say_resume(void) {
 static const char *want_sub(void) {
   return store_get("subsLang", "eng");
 }
+/* Settings > Subtitles > "Subtitles shown": All lists every language; "My languages" lists the languages this viewer
+   reads: the subtitle language, the audio language (when it is picked by itself) and the app's own. A track with no
+   language is always listed, and so is the one that is playing (tray_data keeps its row). With none of the three set,
+   everything is listed rather than nothing */
+static int sub_lang_shown(const char *lang) {
+  if (strcmp(store_get("subsShown", "all"), "mine") || !lang || !*lang)
+    return 1;
+  const char *mine[3] = { want_sub(),
+                          !strcmp(store_get("enableDefaultAudioTrack", "true"), "true")
+                              ? store_get("defaultAudioTrack", "")
+                              : "",
+                          i18n_lang() };
+  int any = 0;
+  for (int i = 0; i < 3; i++) {
+    if (!mine[i] || !*mine[i])
+      continue;
+    any = 1;
+    if (subs_lang_match(lang, mine[i]))
+      return 1;
+  }
+  return !any;
+}
 static int size_idx(void) {
   return subsize_id(store_get("subtitleSize", "2"));
 }
@@ -1155,8 +1178,7 @@ static float sub_rest(void) {
   return SB_H * 0.08f + ph * SUBPOS_PCT[pos_idx()] / 100.0f;
 }
 /* (the same choices as Settings > Subtitles; silver, grey and soft yellow for dark rooms and OLED screens) */
-static const char *SUB_COLORS[] = { "#ffffff", "#d0d0d0", "#a0a0a0", "#f0e2a8", "#ffe600", "#00e5ff" },
-                  *SUB_BGS[] = { "0", "1", ".6" };
+static const char *SUB_COLORS[] = { "#ffffff", "#d0d0d0", "#a0a0a0", "#f0e2a8", "#ffe600", "#00e5ff" };
 #define NSUBCOL ((int)(sizeof SUB_COLORS / sizeof *SUB_COLORS))
 static const int SUB_OPS[] = { 100, 90, 80, 70, 60, 50 };
 #define NSUBOP ((int)(sizeof SUB_OPS / sizeof *SUB_OPS))
@@ -1168,12 +1190,8 @@ static int op_idx(void) {
       return i;
   return 0;
 }
-static int bg_idx(void) {
-  const char *v = store_get("subsBgStyle", "0");
-  for (int i = 0; i < 3; i++)
-    if (!strcmp(SUB_BGS[i], v))
-      return i;
-  return 0;
+static int bg_idx(void) { /* the background's darkness in tenths (core/subedge.h) */
+  return subbg_id(store_get("subsBgStyle", "0"));
 }
 static int color_idx(void) {
   const char *v = store_get("subsColor", "#ffffff");
@@ -4195,9 +4213,9 @@ static void cycle_dots(int which, int n, int cur, float x, float y, float gap, f
     xx += w[i] + sp;
   }
 }
-/* the subtitles' colour and background as a round swatch: the colour itself; no background a small checkerboard, the
-   transparent one that checkerboard darkened, solid plain black. A new choice comes in over the old one, growing a
-   little into place as the old one fades (one short ease, nothing that repeats) */
+/* the subtitles' colour and background as a round swatch: the colour itself; no background a small checkerboard, that
+   checkerboard darker as the background does, at the last step plain black. A new choice comes in over the old one,
+   growing a little into place as the old one fades (one short ease, nothing that repeats) */
 static GLuint checkTex;
 static void swatch_one(int which, int v, float cx, float cy, float r, float a) {
   if (a <= 0.004f)
@@ -4205,7 +4223,7 @@ static void swatch_one(int which, int v, float cx, float cy, float r, float a) {
   uint32_t A = (uint32_t)(a * 255 + .5f) << 24;
   if (which == 0)
     gfx_circle(cx, cy, r, (hexcol(SUB_COLORS[v]) & 0xffffff) | A);
-  else if (v == 1)
+  else if (v >= SUBBG_N - 1)
     gfx_circle(cx, cy, r, A);
   else {
     if (!checkTex) {
@@ -4217,7 +4235,8 @@ static void swatch_one(int which, int v, float cx, float cy, float r, float a) {
       }
       checkTex = gfx_tex_create(px, 4, 4, 4, 0);
     }
-    uint32_t tint = v == 2 ? RGB(102, 102, 102) : RGB(255, 255, 255); /* (.6 black over it) */
+    int g = (int)(255 * (1 - subbg_alpha(v)) + 0.5f);
+    uint32_t tint = RGB(g, g, g); /* (the black over it, as dark as the background is) */
     gfx_image(checkTex, cx - r, cy - r, 2 * r, 2 * r, r, (tint & 0xffffff) | A, 0, 0, 1, 1);
   }
 }
@@ -4641,19 +4660,27 @@ static void tray_data(void) {
           snprintf(x->lb, 200, "%s", T("None in this file"));
         } else
           for (int i = 0; i < P.nEmb; i++) {
+            char k[16];
+            snprintf(k, sizeof k, "emb:%d", P.emb[i].idx);
+            if (!sub_lang_shown(P.emb[i].lang) && strcmp(P.curSub, k))
+              continue; /* (Subtitles shown: the one on stays) */
             x = col_add(c1, 4);
             emb_label(i, x->lb, 200);
             x->i = P.emb[i].idx;
-            char k[16];
-            snprintf(k, sizeof k, "emb:%d", P.emb[i].idx);
             x->on = !strcmp(P.curSub, k);
             x->spin = x->on && SL.wait;
             snprintf(x->u, 1024, "%s", k);
           }
+        if (P.nEmb && c1->n == 1) { /* only Off: the file's tracks are all in other languages */
+          x = col_add(c1, 0);
+          snprintf(x->lb, 200, "%s", T("None in your languages"));
+        }
       }
       /* the built-in OpenSubtitles list (the addons' are in their own tab) */
       int onExt = sub_row(1, P.ext, P.nExt);
       for (int i = 0; i < P.nExt; i++) {
+        if (!sub_lang_shown(P.ext[i].lang) && i != onExt)
+          continue;
         int same = 0;
         for (int j = 0; j < P.nExt; j++)
           if (!strcmp(P.ext[j].lang, P.ext[i].lang))
@@ -4676,7 +4703,7 @@ static void tray_data(void) {
           col_add(c2, 1);
         } else {
           x = col_add(c2, 0);
-          snprintf(x->lb, 200, "%s", T("None found"));
+          snprintf(x->lb, 200, "%s", T(P.nExt ? "None in your languages" : "None found"));
         }
       }
     } else {
@@ -4690,6 +4717,8 @@ static void tray_data(void) {
       for (int i = 0; i < P.nAdx; i++) {
         const SubEntry *e = &P.adx[i];
         const char *k = e->lang;
+        if (!sub_lang_shown(k) && i != onAdx)
+          continue; /* (Subtitles shown; the language of the one on stays) */
         int f = -1;
         for (int q = 0; q < nk; q++)
           if (!strcmp(keys[q], k))
@@ -4767,8 +4796,8 @@ static void tray_data(void) {
           col_add(c1, 1);
           col_add(c1, 1);
         } else {
-          x = col_add(c1, 0);
-          snprintf(x->lb, 200, "%s", T("None found"));
+          x = col_add(c1, 0); /* (results exist but Subtitles shown hides every one: not "None found") */
+          snprintf(x->lb, 200, "%s", T(P.nAdx ? "None in your languages" : "None found"));
         }
       }
       if (!c2->title[0])
@@ -5170,8 +5199,11 @@ static void adjust(const char *k) {
     char v[8];
     snprintf(v, sizeof v, "%d", SUBPOS_PCT[subpos_next(pos_idx())]);
     store_set("subsPos", v);
-  } else if (!strcmp(k, "bg"))
-    store_set("subsBgStyle", SUB_BGS[(bg_idx() + 1) % 3]);
+  } else if (!strcmp(k, "bg")) {
+    char v[8];
+    subbg_value((bg_idx() + 1) % SUBBG_N, v, sizeof v);
+    store_set("subsBgStyle", v);
+  }
   render_tray(0);
 }
 static void choose(TItem *it) {
@@ -7872,6 +7904,7 @@ typedef struct {
   int px;
   uint32_t col, ol;
   float bo, op;
+  int edge; /* SUBEDGE_ flags: what is drawn around the letters */
 } SubStyle;
 static const SubStyle *sub_style(void) {
   static SubStyle st;
@@ -7881,7 +7914,8 @@ static const SubStyle *sub_style(void) {
   st.px = (int)(38 * SUB_SIZES[size_idx()] / 100.0f + 0.5f);
   st.col = hexcol(store_get("subsColor", "#ffffff"));
   st.ol = hexcol(store_get("subsOutlineColor", "#000000"));
-  st.bo = (float)atof(SUB_BGS[bg_idx()]);
+  st.bo = subbg_alpha(bg_idx());
+  st.edge = subedge_flags(store_get("subsEdge", "outline"));
   st.op = SUB_OPS[op_idx()] / 100.0f;
   return &st;
 }
@@ -7946,7 +7980,23 @@ static const CueIx *cue_ix(void) {
   }
   return &ix;
 }
-static void draw_mkv_line(const MkvLine *l, float bx, float by, int px, uint32_t col, uint32_t ol, float bo,
+/* one line of letters with the chosen edge (Settings > Subtitles > Text edge): the outline eight times around it, as it
+   always was, and/or a drop shadow under it, both in the Outline colour */
+static void sub_text(const char *s, float x, float y, int px, uint32_t col, uint32_t ol, int edge, int align) {
+  if (edge & SUBEDGE_SHADOW) {
+    float off[3][2], al[3];
+    subedge_shadow(px, off, al);
+    for (int i = 2; i >= 0; i--)
+      text_draw(s, x + off[i][0], y + off[i][1], px, 600, col_alpha(ol, al[i]), 0, 0, align);
+  }
+  if (edge & SUBEDGE_OUTLINE)
+    for (int d = 0; d < 8; d++) {
+      static const float ox[8] = { -2, 2, 0, 0, -1, 1, -1, 1 }, oy[8] = { 0, 0, -2, 2, -1, 1, 1, -1 };
+      text_draw(s, x + ox[d], y + oy[d], px, 600, ol, 0, 0, align);
+    }
+  text_draw(s, x, y, px, 600, col, 0, 0, align);
+}
+static void draw_mkv_line(const MkvLine *l, float bx, float by, int px, uint32_t col, uint32_t ol, float bo, int edge,
                           int align) {
   float lh = px * 1.35f;
   char buf[1024];
@@ -7967,11 +8017,7 @@ static void draw_mkv_line(const MkvLine *l, float bx, float by, int px, uint32_t
                                                                           : bx;
     if (bo > 0)
       gfx_rrect(x0 - 16, y - 2, tw + 32, lh + 4, 8, BLACK_A((int)(bo * 255)));
-    for (int d = 0; d < 8; d++) {
-      static const float ox[8] = { -2, 2, 0, 0, -1, 1, -1, 1 }, oy[8] = { 0, 0, -2, 2, -1, 1, 1, -1 };
-      text_draw(lp[i], bx + ox[d], y + oy[d] + (lh - text_line_height(px)) / 2, px, 600, ol, 0, 0, align);
-    }
-    text_draw(lp[i], bx, y + (lh - text_line_height(px)) / 2, px, 600, col, 0, 0, align);
+    sub_text(lp[i], bx, y + (lh - text_line_height(px)) / 2, px, col, ol, edge, align);
     y += lh;
   }
 }
@@ -8011,21 +8057,29 @@ static void draw_subs(void) {
       const MkvLine *l = &ls[i];
       int an = l->an ? l->an : 2, al = an % 3 == 1 ? ALIGN_LEFT : an % 3 == 0 ? ALIGN_RIGHT : ALIGN_CENTER;
       if (l->x >= 0 && l->y >= 0)
-        draw_mkv_line(l, l->x / 100 * SB_W, l->y / 100 * SB_H, px, col, ol, bo, al); /* placed by the file */
+        draw_mkv_line(l, l->x / 100 * SB_W, l->y / 100 * SB_H, px, col, ol, bo, sst->edge, al); /* placed by the file */
       else if (an >= 7)
-        draw_mkv_line(l, al == ALIGN_LEFT ? 80 : al == ALIGN_RIGHT ? SB_W - 80 : SB_W / 2, 70, px, col, ol, bo, al);
+        draw_mkv_line(l,
+                      al == ALIGN_LEFT    ? 80
+                      : al == ALIGN_RIGHT ? SB_W - 80
+                                          : SB_W / 2,
+                      70, px, col, ol, bo, sst->edge, al);
       else if (an >= 4)
         draw_mkv_line(l,
                       al == ALIGN_LEFT    ? 80
                       : al == ALIGN_RIGHT ? SB_W - 80
                                           : SB_W / 2,
-                      SB_H / 2, px, col, ol, bo, al);
+                      SB_H / 2, px, col, ol, bo, sst->edge, al);
       else {
         int nl = 1;
         for (const char *c = l->t; *c; c++)
           if (*c == '\n')
             nl++;
-        draw_mkv_line(l, al == ALIGN_LEFT ? 80 : al == ALIGN_RIGHT ? SB_W - 80 : SB_W / 2, stackY, px, col, ol, bo, al);
+        draw_mkv_line(l,
+                      al == ALIGN_LEFT    ? 80
+                      : al == ALIGN_RIGHT ? SB_W - 80
+                                          : SB_W / 2,
+                      stackY, px, col, ol, bo, sst->edge, al);
         stackY -= nl * lh;
       }
     } /* the dialogue stacks up from the bottom */
@@ -8126,11 +8180,7 @@ static void draw_subs(void) {
     gfx_rrect(SB_W / 2 - mw / 2 - 16, y - 2, mw + 32, lines * lh + 4, 8, BLACK_A((int)(bo * 255)));
   } /* one box around the lines, as the page's span */
   for (int i = 0; i < lines; i++) {
-    for (int d = 0; d < 8; d++) {
-      static const float ox[8] = { -2, 2, 0, 0, -1, 1, -1, 1 }, oy[8] = { 0, 0, -2, 2, -1, 1, 1, -1 };
-      text_draw(lp[i], SB_W / 2 + ox[d], y + oy[d] + (lh - text_line_height(px)) / 2, px, 600, ol, 0, 0, ALIGN_CENTER);
-    }
-    text_draw(lp[i], SB_W / 2, y + (lh - text_line_height(px)) / 2, px, 600, col, 0, 0, ALIGN_CENTER);
+    sub_text(lp[i], SB_W / 2, y + (lh - text_line_height(px)) / 2, px, col, ol, st->edge, ALIGN_CENTER);
     y += lh;
   }
   sub_layer_end(st, lr);

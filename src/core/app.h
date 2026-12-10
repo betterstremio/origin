@@ -35,6 +35,7 @@ typedef struct {
       float k); /* Back: the page drawn once more over the one it returns to, its entrance played backwards (k 0..1) */
   int (*menu)(
       void); /* a desktop's right button / menu key on the focused element: what holding OK does there (1), else 0 */
+  int (*edit)(int cmd); /* a text line's editing command (ui/tedit.h): 1 = taken (the line is edited here) */
 } Screen;
 
 /* parameters for the title page */
@@ -228,6 +229,9 @@ int app_ptr_hovers(void (*focus)(int, int),
 /* ---- toast / notices ---- */
 void toast(const char *msg, int ms, const char *key);
 void exit_ask(void);
+/* an editing command (ui/tedit.h) from the platform: the keyboard's caret keys and the menu bar's Edit items. 1 = a
+   text line took it. Paste with no line to take it goes on to a card that wants a pasted code (K_PASTE) */
+int app_edit(int cmd);
 void app_quit(void);
 int app_quitting(void);
 

@@ -1,6 +1,6 @@
 # Building
 
-One codebase serves every platform, and each package carries only its own platform's code. `src/platform/<target>/target.h` says what a package has, and `tools/targets/<target>.sh` how it is compiled. Everything builds in Linux or WSL except the macOS package, which is made on a Mac; `tools/paths.sh` says where the toolchains, keys and build folders are.
+One codebase serves every platform, and each package carries only its own platform's code. `src/platform/<target>/target.h` says what a package has, and `tools/targets/<target>.sh` how it is compiled. Everything builds in Linux or WSL except the macOS, iOS and tvOS packages, which are made on a Mac (their shared code is in `src/platform/apple`); `tools/paths.sh` says where the toolchains, keys and build folders are.
 
 ```
 tools/build.sh desktop                         # a development build for Linux, WSL or a Mac
@@ -21,9 +21,20 @@ tools/build-engine.sh mac                      # the P2P engine as libsbengine.d
 tools/build.sh macos                           # the Origin binary (Apple Silicon, macOS 11 or later)
 packaging/macos/pack.sh                        # Origin.app in a DMG, signed ad hoc
 
+tools/apple/build-deps.sh                        # iOS, on a Mac: SDL2 (with UIKit scenes), libmpv, OpenSSL, curl; device and simulator
+tools/build.sh ios                             # the Origin binary (iOS 15 or later; IOS_SLICE=simulator for Xcode's simulator)
+packaging/ios/pack.sh                          # the IPA to sideload (unsigned: AltStore, SideStore or Sideloadly sign it)
+IOS_SLICE=simulator packaging/ios/pack.sh      # Origin.app for xcrun simctl install
+
+tools/apple/build-deps.sh tvos                 # tvOS, on a Mac: the same libraries without libmpv (none for tvOS yet)
+tools/build.sh tvos                            # the Origin binary (tvOS 15 or later; TVOS_SLICE=simulator for Xcode's simulator)
+packaging/tvos/pack.sh                         # the IPA for an Apple TV (sign it with your own Apple ID; no player yet)
+
 tools/release.sh build X.Y.Z                   # every package from empty folders, into dist/X.Y.Z
 tools/release.sh mac X.Y.Z                     # on a Mac, the same commit: the DMG, then copied into that dist/X.Y.Z
 ```
+
+C tests: `SB_ASAN=1 bash tests/run-all.sh` builds and runs every test that needs only a compiler, SDL2's headers, libcurl and zlib, with AddressSanitizer and UBSan, and lists the ones that fail (the same command runs in `.github/workflows/tests.yml` on every pull request); one test alone is `bash tests/<dir>/run.sh`, `SB_ASAN=1` for the sanitizers. `tests/best/run.sh` (needs the web app's sources), `tests/dts` (a video) and `tests/nuvio/app_test.sh` (the whole app on xvfb) are run by hand. On a Mac, AddressSanitizer aborts in Homebrew SDL2's loader, so run `SKIP="nuvio subs" SB_ASAN=1 bash tests/run-all.sh` there.
 
 Android tests on the emulator: `python tools/android/test/run.py --build` (after `tools/android/test/media.sh`). The script's header says what it needs.
 

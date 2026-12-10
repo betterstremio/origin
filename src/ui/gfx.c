@@ -1622,7 +1622,16 @@ void gfx_layer_end(GfxLayer *l, float alpha) {
   if (l->open == 1)
     gfx_target_end();
   l->open = 0;
-  gfx_image(l->t.tex, 0, 0, SB_W, SB_H, 0, WHITE_A((int)(alpha * 255 + .5f)), 0, 1, 1, 0);
+  /* what the group drew into the layer is premultiplied (a pixel of alpha a holds a*colour: the blending above, into a
+     cleared picture), so it is shown the premultiplied way, its colour scaled by the opacity too; a straight blend would
+     take the alpha twice and a light edge (a white shadow's faint copies) would come out darker than the picture */
+  /* (an opacity pushed around the layer fades the alpha only, so its share goes into the colour here) */
+  int g = (int)(alpha * 255 + .5f), k = (int)(alpha * curOpac * 255 + .5f);
+  gfx_flush();
+  glBlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+  gfx_image(l->t.tex, 0, 0, SB_W, SB_H, 0, RGBA(k, k, k, g), 0, 1, 1, 0);
+  gfx_flush();
+  glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
 }
 void gfx_layer_free(GfxLayer *l) {
   if (l->t.fbo)

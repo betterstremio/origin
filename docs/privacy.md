@@ -13,8 +13,10 @@ other User-Agents, and a stream request can carry headers that the addon supplie
   no answer for your package, it asks the GitHub API. It checks again about every 6 hours while the app stays open,
   waiting until nothing plays and no key is being pressed, and 10 minutes later if neither answered. The check sends
   nothing about your account or what you watch. An update is downloaded from GitHub only when you choose to download or
-  install it; on a Mac, Origin opens the download in your browser and you install it yourself. You can also check by
-  hand in Settings > About.
+  install it; on a Mac, Origin opens the download in your browser and you install it yourself. To turn these checks
+  off, switch off "Check for updates automatically" in Settings > About. On Windows the setup asks too: untick the
+  box on its Privacy page, or run a silent install with `/NOUPDATECHECK`. With the switch off, Origin checks only
+  when you choose "Check for updates" in Settings > About.
 - **Your account, if you signed in.** Origin uses your session to load your addons at start and to sync your library,
   what you watched and how far, with Stremio (`api.strem.io`) or with Nuvio's account service. The library syncs at
   start, when the app comes back to the foreground, and from time to time while it is idle, and Origin sends your
@@ -87,10 +89,12 @@ other User-Agents, and a stream request can carry headers that the addon supplie
 
 ## On your device
 Settings, sign-in, caches and logs stay on your device. On Windows that is `%LOCALAPPDATA%\io.github.betterstremio.origin`.
-When you uninstall Origin on Windows, the uninstaller asks whether to delete that folder and keeps it unless you choose
-to delete it. A silent uninstall keeps it. If Origin crashes on Windows, it writes a crash report to that folder and
-leaves the crash to Windows. Whether Windows Error Reporting sends anything to Microsoft depends on your Windows
-settings.
+The Windows version also keeps the "Check for updates automatically" choice in the registry
+(`HKEY_CURRENT_USER\Software\io.github.betterstremio.origin`), where the setup can read it.
+When you uninstall Origin on Windows, the uninstaller asks whether to delete that folder and that registry key, and
+keeps them unless you choose to delete them. A silent uninstall keeps them. If Origin crashes on Windows, it writes a
+crash report to that folder and leaves the crash to Windows. Whether Windows Error Reporting sends anything to
+Microsoft depends on your Windows settings.
 
 ## The services' own policies
 What those services do with a request is up to them: [TMDB](https://www.themoviedb.org/privacy-policy),

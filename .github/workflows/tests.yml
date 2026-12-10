@@ -1,0 +1,44 @@
+# The C tests of tests/, built with AddressSanitizer and UBSan and run on every pull request that touches the code and on
+# every push to main. tests/run-all.sh holds the list (the same command runs on a PC: SB_ASAN=1 bash tests/run-all.sh);
+# a test that needs what a CI machine lacks (the web app's sources, a video, the whole app on xvfb, a TV) is not in it.
+# No secrets, no network beyond the apt packages.
+name: Tests
+
+on:
+  pull_request:
+    paths:
+      - "src/**"
+      - "tests/**"
+      - "third_party/**"
+      - "tools/**"
+      - ".github/workflows/tests.yml"
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+    env:
+      SB_ASAN: "1"
+      # Leak reports are left off: they are not what these tests check, and the ones that look for leaks (tests/nuvio)
+      # switch them on for themselves.
+      ASAN_OPTIONS: detect_leaks=0:abort_on_error=0
+      UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+    steps:
+      - uses: actions/checkout@v7
+      - name: Tools
+        run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends build-essential libsdl2-dev libcurl4-openssl-dev zlib1g-dev python3
+      - name: AddressSanitizer needs a lower address randomisation on some runner kernels
+        run: sudo sysctl -w vm.mmap_rnd_bits=28 || true
+      - name: Tests
+        run: bash tests/run-all.sh

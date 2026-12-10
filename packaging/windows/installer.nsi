@@ -1,6 +1,10 @@
 ; Origin's Windows installer (NSIS 3): for the current user, no administrator prompt, into %LOCALAPPDATA%\Programs\Origin.
 ; Built by packaging/windows/pack.sh:  makensis -DVERSION=x.y.z -DSRC=<staged folder> -DICON=<.ico> -DOUT=<setup.exe>
 ; The app's updater runs it as  setup.exe /S /RELAUNCH : silent, and Origin opens again when it is done.
+; Shown, it has a Privacy page with "Check for updates automatically", ticked as the app has it (HKCU\Software\<APPID>
+; AutoUpdateCheck, which the app writes when Settings > About changes it), else on. Only when the box was changed, or
+; with /NOUPDATECHECK (the box then off and greyed), the setup leaves SetAutoUpdateCheck, which the app takes once at
+; its next start (src/platform/windows/plat_win.c plat_setup_prefs_load). A silent install changes nothing.
 ; Settings, sign-in and caches live in %LOCALAPPDATA%\io.github.betterstremio.origin and are never touched by an update.
 Unicode true
 ManifestDPIAware true
@@ -11,6 +15,8 @@ SetCompressor /SOLID lzma
 !define UNKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPID}"
 !include "MUI2.nsh"
 !include "FileFunc.nsh"
+!include "nsDialogs.nsh"
+!include "LogicLib.nsh"
 
 Name "${NAME}"
 OutFile "${OUT}"
@@ -27,13 +33,20 @@ VIAddVersionKey "LegalCopyright" "GPL-3.0"
 !define MUI_UNICON "${ICON}"
 !define MUI_FINISHPAGE_RUN "$INSTDIR\Origin.exe"
 !define MUI_FINISHPAGE_RUN_TEXT "Open ${NAME}"
+Page custom PrivacyPage PrivacyLeave
 !insertmacro MUI_PAGE_INSTFILES
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW FinishShow ; (the next page macro takes it)
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
 
 Var relaunch
+Var autoUpd ; the update check: 1 on, 0 off (as the Privacy page shows it)
+Var saveUpd ; 1 when this run changed it (the box on the Privacy page, or /NOUPDATECHECK): the section saves it
+Var noUpd   ; 1 with /NOUPDATECHECK: off, whatever the box
+Var updFail ; 1 when the choice could not be saved: Origin is not opened at the end
+Var privBox
 
 Function .onInit
   ${GetParameters} $0
@@ -42,6 +55,78 @@ Function .onInit
   StrCpy $relaunch 0
   IfErrors +2
     StrCpy $relaunch 1
+  StrCpy $autoUpd 1
+  StrCpy $saveUpd 0
+  StrCpy $noUpd 0
+  StrCpy $updFail 0
+  ClearErrors
+  ReadRegDWORD $1 HKCU "Software\${APPID}" "SetAutoUpdateCheck" ; a choice the app has not taken yet
+  ${If} ${Errors}
+    ClearErrors
+    ReadRegDWORD $1 HKCU "Software\${APPID}" "AutoUpdateCheck" ; the app's choice
+  ${EndIf}
+  ${IfNot} ${Errors}
+  ${AndIf} $1 == 0
+    StrCpy $autoUpd 0
+  ${EndIf}
+  ClearErrors
+  ${GetOptions} $0 "/NOUPDATECHECK" $1
+  ${IfNot} ${Errors}
+    StrCpy $noUpd 1
+    StrCpy $autoUpd 0
+    StrCpy $saveUpd 1
+  ${EndIf}
+FunctionEnd
+
+; what Origin connects to, in short (the whole list: PRIVACY.md in the install folder, and docs/privacy.md online),
+; and the one request it makes by itself that has nothing to do with what you use: the update check
+Function PrivacyPage
+  !insertmacro MUI_HEADER_TEXT "Privacy" "What Origin connects to, and the update check"
+  nsDialogs::Create 1018
+  Pop $0
+  ${If} $0 == error
+    Abort
+  ${EndIf}
+  ${NSD_CreateLabel} 0 0 100% 84u "Origin has no analytics and no telemetry. It uploads nothing to its developer unless you choose Share logs.$\r$\n$\r$\nIt connects to the services you use with it: your Stremio or Nuvio account, the addons you install, and the sites that supply pictures, details and subtitles (TMDB, IMDb, Cinemeta and others). They see your IP address.$\r$\n$\r$\nTo check for updates, Origin asks the project's website on GitHub for the newest version, when it starts and every 6 hours while it is open. GitHub sees your IP address and Origin's version, but nothing about your account or what you watch."
+  Pop $0
+  ${NSD_CreateCheckbox} 0 90u 100% 12u "&Check for updates automatically (you can change this later in Settings > About)"
+  Pop $privBox
+  ${If} $autoUpd == 1
+    ${NSD_Check} $privBox
+  ${EndIf}
+  ${If} $noUpd == 1
+    EnableWindow $privBox 0 ; /NOUPDATECHECK: off, shown as such
+  ${EndIf}
+  ${NSD_CreateLink} 0 110u 100% 12u "Everything Origin connects to, and when (also in PRIVACY.md in the install folder)"
+  Pop $0
+  ${NSD_OnClick} $0 PrivacyLink
+  nsDialogs::Show
+FunctionEnd
+; the choice could not be saved: "Open Origin" unticked and greyed, so no check runs before the user changes it
+Function FinishShow
+  ${If} $updFail == 1
+    SendMessage $mui.FinishPage.Run ${BM_SETCHECK} ${BST_UNCHECKED} 0
+    EnableWindow $mui.FinishPage.Run 0
+  ${EndIf}
+FunctionEnd
+Function PrivacyLink
+  Pop $0
+  ExecShell "open" "https://github.com/betterstremio/origin/blob/main/docs/privacy.md"
+FunctionEnd
+Function PrivacyLeave
+  ${If} $noUpd == 1
+    Return
+  ${EndIf}
+  ${NSD_GetState} $privBox $0
+  ${If} $0 == ${BST_CHECKED}
+    StrCpy $0 1
+  ${Else}
+    StrCpy $0 0
+  ${EndIf}
+  ${If} $0 != $autoUpd ; changed here: saved (left as shown, a choice made in the app meanwhile stands)
+    StrCpy $autoUpd $0
+    StrCpy $saveUpd 1
+  ${EndIf}
 FunctionEnd
 
 ; Origin still open (an update starts this installer, then the app closes): wait until its files can be replaced
@@ -92,6 +177,20 @@ Section "${NAME}"
   ${GetSize} "$INSTDIR" "/S=0K" $0 $1 $2
   IntFmt $0 "0x%08X" $0
   WriteRegDWORD HKCU "${UNKEY}" "EstimatedSize" "$0"
+  ${If} $noUpd == 1
+    StrCpy $autoUpd 0
+  ${EndIf}
+  ${If} $saveUpd == 1 ; before Origin opens, so its first start already follows the choice
+    ClearErrors
+    WriteRegDWORD HKCU "Software\${APPID}" "SetAutoUpdateCheck" $autoUpd
+    ${If} ${Errors}
+      StrCpy $updFail 1
+      SetErrorLevel 2
+      StrCpy $relaunch 0
+      IfSilent +2
+        MessageBox MB_OK|MB_ICONEXCLAMATION "${NAME} could not save your choice for the update check. Open ${NAME} and change it in Settings > About."
+    ${EndIf}
+  ${EndIf}
   StrCmp $relaunch 1 0 +2
     Exec '"$INSTDIR\Origin.exe"'
 SectionEnd
@@ -107,6 +206,7 @@ Section "Uninstall"
   Delete "$INSTDIR\fallback\vulkan-1.dll"
   RMDir "$INSTDIR\fallback"
   Delete "$INSTDIR\appinfo.json"
+  Delete "$INSTDIR\PRIVACY.md"
   RMDir /r "$INSTDIR\assets"
   RMDir /r "$INSTDIR\licenses"
   Delete "$INSTDIR\Uninstall.exe"
@@ -117,5 +217,6 @@ Section "Uninstall"
   IfSilent un_done
   MessageBox MB_YESNO|MB_DEFBUTTON2 "Also remove your settings, sign-in and caches from this PC?" IDNO un_done
     RMDir /r "$LOCALAPPDATA\${APPID}"
+    DeleteRegKey HKCU "Software\${APPID}" ; the choices the setup showed (the update check)
   un_done:
 SectionEnd

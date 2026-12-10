@@ -616,6 +616,68 @@ int plat_open_url(const char *url) {
     return 0;
   return SDL_OpenURL(url) == 0;
 }
+/* ---- the choices the setup shows (packaging/windows/installer.nsi), under its key HKCU\Software\<its APPID> (the
+   setup's own id, whatever id this build has). For Settings > About "Check for updates automatically" (updAuto):
+   - AutoUpdateCheck (DWORD 0/1): the app's choice, written here when it changes, so the setup ticks its box the same;
+   - SetAutoUpdateCheck (DWORD 0/1): left by the setup when its box was changed, or with /NOUPDATECHECK; taken here at
+     the next start and removed once the settings file holds it, so a choice made in the setup wins once (a start
+     that could not save it takes it again), and a later one in Settings stands (saving it drops a request still
+     waiting).
+   A development run with its own data (SB_DATA) leaves the registry alone, unless SB_SETUP_KEY names a test key ---- */
+static int setup_key(wchar_t *k, int cap) {
+  const char *t = getenv("SB_SETUP_KEY");
+  if (t && *t)
+    return MultiByteToWideChar(CP_UTF8, 0, t, -1, k, cap) > 0;
+  if (getenv("SB_DATA"))
+    return 0;
+  _snwprintf(k, cap, L"%ls", L"Software\\io.github.betterstremio.origin");
+  k[cap - 1] = 0;
+  return 1;
+}
+static int setup_mirror(HKEY k) {
+  DWORD v = strcmp(store_get("updAuto", "true"), "false") != 0;
+  LONG r = RegSetValueExW(k, L"AutoUpdateCheck", 0, REG_DWORD, (const BYTE *)&v, sizeof v);
+  if (r != ERROR_SUCCESS)
+    fprintf(stderr, "[setup] could not save the update choice for the setup (error %ld)\n", (long)r);
+  return r == ERROR_SUCCESS;
+}
+void plat_setup_prefs_load(void) {
+  wchar_t name[200];
+  HKEY k;
+  if (!setup_key(name, 200) ||
+      RegOpenKeyExW(HKEY_CURRENT_USER, name, 0, KEY_QUERY_VALUE | KEY_SET_VALUE, &k) != ERROR_SUCCESS)
+    return;
+  DWORD v = 0, sz = sizeof v, type = 0;
+  if (RegQueryValueExW(k, L"SetAutoUpdateCheck", NULL, &type, (BYTE *)&v, &sz) == ERROR_SUCCESS && type == REG_DWORD &&
+      sz == sizeof v) {
+    store_set("updAuto", v ? "true" : "false");
+    if (!store_flush()) /* followed for now; taken again at the next start */
+      fprintf(stderr, "[setup] check for updates automatically: %s (chosen in the setup; not saved yet)\n",
+              v ? "on" : "off");
+    else {
+      LONG r = RegDeleteValueW(k, L"SetAutoUpdateCheck");
+      fprintf(stderr, "[setup] check for updates automatically: %s (chosen in the setup%s)\n", v ? "on" : "off",
+              r == ERROR_SUCCESS ? "" : "; could not clear it");
+      setup_mirror(k);
+    }
+  }
+  RegCloseKey(k);
+}
+int plat_setup_prefs_save(void) {
+  wchar_t name[200];
+  HKEY k;
+  if (!setup_key(name, 200))
+    return 1;
+  LONG r = RegCreateKeyExW(HKEY_CURRENT_USER, name, 0, NULL, 0, KEY_SET_VALUE, NULL, &k, NULL);
+  if (r != ERROR_SUCCESS) {
+    fprintf(stderr, "[setup] could not open the setup's key (error %ld)\n", (long)r);
+    return 0;
+  }
+  int ok = setup_mirror(k);
+  RegDeleteValueW(k, L"SetAutoUpdateCheck"); /* the choice made here is newer than one the setup left */
+  RegCloseKey(k);
+  return ok;
+}
 /* ---- updates: the release's setup file, downloaded on a thread into %TEMP%, its SHA-256 checked against the one
    GitHub lists, then run silently (/S) with /RELAUNCH; the app closes so the files can be replaced, and the installer
    opens the new version when it is done ---- */

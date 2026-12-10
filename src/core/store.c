@@ -62,8 +62,8 @@ static int write_all(const char *p, const void *data, size_t len) {
   if (ok)
     ok = fsync(fileno(f)) == 0;
 #endif
-  fclose(f);
-  if (!ok) {
+  int closed = fclose(f) == 0; /* the last buffered bytes are written here: a full disk can show only now */
+  if (!ok || !closed) {
     remove(tmp);
     return 0;
   }
@@ -529,24 +529,26 @@ void cache_write(const char *key, const unsigned char *data, size_t len) {
   cix_put(h1, h2, (long)time(NULL)); /* (the file will be there: asked about at once) */
   write_later_x(p, c, len, 1, h1, h2);
 }
-void store_flush(void) {
+int store_flush(void) {
   if (!dirty)
-    return;
+    return 1;
   if (noSave && set_aside())
     noSave = 0;
   if (noSave)
-    return; /* (still dirty: the unreadable state.json stays as it is) */
+    return 0; /* (still dirty: the unreadable state.json stays as it is) */
   dirty = 0;
   char *t = cJSON_PrintUnformatted(root);
   if (!t) {
     dirty = 1; /* (still to save: the next flush tries again) */
-    return;
+    return 0;
   }
-  if (!write_all(path, t, strlen(t))) {
+  int ok = write_all(path, t, strlen(t));
+  if (!ok) {
     fprintf(stderr, "[store] could not write %s\n", path);
     dirty = 1; /* (still to save: the next flush tries again) */
   }
   free(t);
+  return ok;
 }
 /* a sign-out: the old copies of state.json (.bak, .corrupt, .unreadable) still hold the account's sign-in key, so they
    go too. Called after the flush: state.json no longer has the key, and the .bak the next start makes from it has none */

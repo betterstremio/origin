@@ -263,6 +263,7 @@ static void on_crash(int sig, siginfo_t *si, void *uc) {
 #include "ui/asssubs.h"
 #include "ui/icon.h"
 #include "core/keys.h"
+#include "ui/tedit.h"
 #include "core/app.h"
 #include "core/bgtrailer.h"
 #include "core/pace.h"
@@ -407,6 +408,27 @@ static void run_script(const char *script, int frame) {
       app_pointer_wheel(0, (float)atof(c + 7));
       continue;
     }
+#if SB_MAC_UI
+    if (f == frame &&
+        !strncmp(c + 1, "edit ", 5)) { /* "400:edit +left": an editing command, + for Shift (ui/tedit.h) */
+      static const struct {
+        const char *n;
+        int c;
+      } E[] = {
+        { "left", TE_LEFT },        { "right", TE_RIGHT },      { "wordl", TE_WORD_L },        { "wordr", TE_WORD_R },
+        { "home", TE_HOME },        { "end", TE_END },          { "backspace", TE_BACKSPACE }, { "delete", TE_DELETE },
+        { "delword", TE_DEL_WORD }, { "delline", TE_DEL_LINE }, { "selall", TE_SELALL },       { "copy", TE_COPY },
+        { "cut", TE_CUT },          { "paste", TE_PASTE }
+      };
+      const char *n = c + 6;
+      int sel = *n == '+' ? TE_SEL : 0;
+      n += sel != 0;
+      for (size_t i = 0; i < sizeof E / sizeof E[0]; i++)
+        if (!strcmp(E[i].n, n))
+          app_edit(E[i].c | sel);
+      continue;
+    }
+#endif
     if (f == frame && !strncmp(c + 1, "text ", 5)) {
       app_text(c + 6);
       continue;
@@ -750,6 +772,9 @@ int main(int argc, char **argv) {
   migrate_run(plat_data_dir()); /* the first run of a new app id imports the old one's data; else one stat */
   store_init(plat_data_dir()); /* before the window: the drawing size is a setting */
   boot_mark("store");
+#if SB_SETUP_PREFS
+  plat_setup_prefs_load(); /* Windows: the setup's "Check for updates automatically" box, before the first request */
+#endif
 #if SB_WINDOWED
   gfx_set_ui_zoom(atoi(store_get("uiScale", "100")) / 100.0f); /* Interface size, before the first layout */
 #endif
@@ -845,6 +870,13 @@ int main(int argc, char **argv) {
   }
   video_set_surface(dw,
                     dh); /* the TV reads the video plane's rectangle in the drawable's pixels (720p light: 1280x720) */
+#if defined(__APPLE__) && SB_GL_ES
+  { /* iOS and tvOS: the screen is the framebuffer SDL made and bound, not 0 */
+    GLint fbo = 0;
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &fbo);
+    gfx_set_screen_fbo((GLuint)fbo);
+  }
+#endif
 #if SB_PREVIEW
   if (SDL_GetWindowFlags(win) & SDL_WINDOW_HIDDEN) { /* a hidden window has no screen to draw to: draw into a picture
                                                         the size the window would have */
@@ -964,10 +996,17 @@ int main(int argc, char **argv) {
         app_menu_settings();
       else if (pm == PM_FULLSCREEN)
         plat_fullscreen_toggle();
-      else if (pm == PM_PASTE) { /* the menu took Command+V from the keyboard: the code cards still get it */
-        app_key(K_PASTE, 1, 0);
-        app_key(K_PASTE, 0, 0);
-      }
+      else if (pm == PM_PASTE) { /* the menu took Command+V from the keyboard: a text line, else a code card, gets it */
+        if (!app_edit(TE_PASTE)) {
+          app_key(K_PASTE, 1, 0);
+          app_key(K_PASTE, 0, 0);
+        }
+      } else if (pm == PM_CUT) /* ... and Command+X, C and A: the menu took them too, the line being edited gets them */
+        app_edit(TE_CUT);
+      else if (pm == PM_COPY)
+        app_edit(TE_COPY);
+      else if (pm == PM_SELALL)
+        app_edit(TE_SELALL);
     }
 #endif
     Uint32 tEv0 = SDL_GetTicks();
@@ -1001,6 +1040,13 @@ int main(int argc, char **argv) {
           if (e.type == SDL_KEYDOWN && !e.key.repeat)
             login_tab((e.key.keysym.mod & KMOD_SHIFT) != 0);
           continue;
+        }
+#endif
+#if SB_MAC_UI
+        {
+          int ec = plat_edit_key(&e.key); /* a caret key, Select All, Copy...: a text line takes it, or it is no edit */
+          if (ec && app_edit(ec))
+            continue;
         }
 #endif
         int k = plat_map_key(&e.key);

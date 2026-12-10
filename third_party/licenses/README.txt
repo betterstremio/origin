@@ -38,4 +38,12 @@ The macOS build adds (tools/macos/build-deps.sh fetches and pins them; they are 
   (ffmpeg-LGPL-2.1.txt). Sources: mpv-macos-SOURCE.txt.
 - libsbengine.dylib: the torrent engine above, built for macOS, with OpenSSL 3 (Apache-2.0, the same text as
   mbedtls-Apache-2.0.txt) linked in.
+The iOS and tvOS builds add (tools/apple/build-deps.sh fetches and pins them; they are not in third_party/):
+- SDL 2.32.10 (sdl2-zlib.txt), modified by tools/apple/sdl-uiscene.patch (the UIScene life cycle iOS 26 asks for), linked
+  into the app.
+- OpenSSL 3.5.9 (Apache-2.0, the same text as mbedtls-Apache-2.0.txt) and curl 8.11.0 (curl-MIT-like.txt), linked into
+  the app.
+- On iOS, libmpv.dylib with FFmpeg and the libraries it loads: mpv 0.36.0, unmodified, as built by
+  github.com/media-kit/libmpv-darwin-build (release v0.7.3, "video-full"); LGPL-2.1 or later as built
+  (ffmpeg-LGPL-2.1.txt). Sources: mpv-ios-SOURCE.txt. The tvOS package has no player library yet.
 The app itself is GPL-3.0.
