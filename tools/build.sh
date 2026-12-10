@@ -61,11 +61,12 @@ app() {
   if [ "$(cat "$B/obj/.appid" 2>/dev/null)" != "$APPID" ]; then rm -f "$B"/obj/*.o; echo "$APPID" > "$B/obj/.appid"; fi
   newh="$(find "$ROOT/src" -name '*.h' -newer "$B/obj/.stamp" 2>/dev/null | head -1 || true)"; [ -f "$B/obj/.stamp" ] || newh=1
   : > "$c"
-  for f in "$TP"/crypto/*.c "$ROOT"/src/core/*.c "$ROOT"/src/ui/*.c "$ROOT"/src/screens/*.c "$ROOT"/src/platform/$PLAT/*.c "$ROOT"/src/main.c; do
+  for f in "$TP"/crypto/*.c "$ROOT"/src/core/*.c "$ROOT"/src/ui/*.c "$ROOT"/src/screens/*.c "$ROOT"/src/platform/$PLAT/*.c "$ROOT"/src/platform/$PLAT/*.m "$ROOT"/src/main.c; do
     [ -f "$f" ] || continue
     case " $MODULES_OFF " in *" ${f#$ROOT/src/} "*) continue;; esac   # code this package leaves out (tools/targets/<target>.sh)
     case "$f" in
       "$TP"/*) o="$B/obj/tp_$(basename "${f%.c}").o"; fl="-w $OPT -I$TP/crypto";;
+      *.m) o="$B/obj/$(echo "${f#$ROOT/src/}" | tr / _).o"; fl="$CFLAGS -fobjc-arc";;   # Objective-C (the Apple targets)
       *) o="$B/obj/$(echo "${f#$ROOT/src/}" | tr / _).o"; fl="$CFLAGS";;
     esac
     if [ ! -f "$o" ] || [ "$f" -nt "$o" ] || [ -n "$newh" ] || [ "$B/sbkeys.h" -nt "$o" ]; then
