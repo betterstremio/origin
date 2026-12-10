@@ -160,9 +160,11 @@ const char *best_res_of(const char *label) {
     return "SD";
   return "";
 }
-/* Dolby Vision as best_hdr_of and the scoring both read it; s is lower case, "._" already blanked */
+/* Dolby Vision as best_hdr_of and the scoring both read it; s is lower case, "._" already blanked. dvp5, dvp7 and dvp8
+   are the profile tags ("HDR.DVP8" is a hybrid), whole words as "dv" is: "dvp" inside another word never counts */
 static int dv_named(const char *s) {
-  return has_word(s, "dv") || has_word(s, "dovi") || has_word(s, "dolby vision") || has_word(s, "dolbyvision");
+  return has_word(s, "dv") || has_word(s, "dovi") || has_word(s, "dolby vision") || has_word(s, "dolbyvision") ||
+         has_word(s, "dvp5") || has_word(s, "dvp7") || has_word(s, "dvp8");
 }
 /* an HDR word, not the letters ("HDRip" is a source): the picture a TV without Dolby Vision falls back to */
 static int hdr_base_named(const char *s) {
@@ -786,7 +788,9 @@ static int rate(const Stream *s, const TvCaps *c, double mbps, double dur, BestR
     sc += c->hdr ? 12 : -10;
   int dv = dv_named(l), hdrBase = hdr_base_named(l);
   int weak = dv && !c->dv && !hdrBase;
-  int hdr10First = c->dv && best_dv_prefer(); /* (the setting: HDR10 streams stand where Dolby Vision ones did) */
+  int hdr10First =
+      c->dv && c->hdr && best_dv_prefer(); /* (the setting: HDR10 streams stand where Dolby Vision ones did;
+                                              only on a display that reports HDR10 too: else DV stays first) */
   if (dv)
     sc += c->dv ? (hdr10First ? 0 : 20) : (hdrBase ? -5 : -30); /* the TV's own Dolby Vision first; without it the HDR
                                                                    base plays */

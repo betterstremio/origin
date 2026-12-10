@@ -979,6 +979,9 @@ static int rank_refresh(void) {
 /* the rows of Playback, Preferences and Autoplay as shown (they come and go with the settings they depend on) */
 static void play_layout(void) {
   int on = strcmp(store_get("bgTrailer", bgt_default_on()), "false") != 0, n = 0;
+  char held[sizeof playS[0].k] = ""; /* (the row the focus is on, kept when a row above it goes or comes back) */
+  if (ncat > 0 && S.cat >= 0 && S.cat < ncat && cats[S.cat].opts == playS && S.idx >= 0 && S.idx < cats[S.cat].n)
+    snprintf(held, sizeof held, "%s", playS[S.idx].k);
   rank_refresh();
   for (int i = 0; i < 4; i++) {
     playS[n++] = playBase[i];
@@ -993,7 +996,8 @@ static void play_layout(void) {
     playS[n++] = playBase[6];
   const TvCaps *tc = best_caps();
   if (tc && tc->dv) {
-    playS[n++] = playBase[7];
+    if (!best_dv_prefer())
+      playS[n++] = playBase[7]; /* (Prefer HDR10 leaves Blu-ray copies as they are: the switch would do nothing) */
     playS[n++] = playBase[11];
     playS[n++] = playBase[12];
   }
@@ -1021,6 +1025,12 @@ static void play_layout(void) {
     int *cnt = cats[i].opts == playS ? &n : cats[i].opts == prefS ? &np : cats[i].opts == autoS ? &na : NULL;
     if (cnt) {
       cats[i].n = *cnt;
+      if (S.cat == i && cats[i].opts == playS && *held)
+        for (int j = 0; j < *cnt; j++)
+          if (!strcmp(playS[j].k, held)) {
+            S.idx = j;
+            break;
+          }
       if (S.cat == i && S.idx >= *cnt)
         S.idx = *cnt - 1;
     }
@@ -1484,7 +1494,7 @@ int settings_apply_pref(const char *k, const char *v) {
   if (!strcmp(k, "bgTrailer") || !strcmp(k, "autoBestMode") || !strcmp(k, "autoBestRank") ||
       !strcmp(k, "autoBestNoLang") || !strcmp(k, "autoBestOrder") || !strcmp(k, "defaultAudioTrack") ||
       !strcmp(k, "forceOrigAudio") || !strcmp(k, "enableDefaultAudioTrack") || !strcmp(k, "prefRes") ||
-      !strcmp(k, "prefQuality") || !strcmp(k, "prefStreamType"))
+      !strcmp(k, "prefQuality") || !strcmp(k, "prefStreamType") || !strcmp(k, "dvPrefer"))
     play_layout();
   if (!strcmp(k, "accent"))
     accent_apply();
@@ -1644,6 +1654,8 @@ static void set_val(Setting *o, const char *v, int dir) {
     r->vAt = app_now();
     r->vDir = dir;
   }
+  if (!strcmp(o->k, "dvPrefer"))
+    play_layout(); /* last, the rows move: the Blu-ray copies switch goes with Prefer HDR10 and comes back with Auto */
 }
 
 /* ---- layout ---- */
