@@ -4,6 +4,7 @@
 #include "platform/plat.h"
 #include "platform/mem.h"
 #include "core/keys.h"
+#include "ui/tedit.h"
 #include "core/applog.h"
 #include "core/store.h"
 #include <CoreFoundation/CoreFoundation.h>
@@ -270,6 +271,40 @@ int plat_map_key(const SDL_KeyboardEvent *e) {
     return K_CH_DOWN;
   default:
     return K_NONE;
+  }
+}
+/* Text editing as a Mac does it: the arrows with Option (a word) or Command (the line's ends), Shift to select, Home
+   and End, forward Delete, Option+Delete (a word), Command+Delete (to the start), Command+A/C/X/V */
+int plat_edit_key(const SDL_KeyboardEvent *e) {
+  if (e->type != SDL_KEYDOWN)
+    return 0;
+  int mod = e->keysym.mod, cmd = (mod & KMOD_GUI) != 0, alt = (mod & KMOD_ALT) != 0, ctrl = (mod & KMOD_CTRL) != 0,
+      sel = (mod & KMOD_SHIFT) != 0 ? TE_SEL : 0;
+  if (ctrl)
+    return 0;
+  switch (e->keysym.sym) {
+  case SDLK_LEFT:
+    return (cmd ? TE_HOME : alt ? TE_WORD_L : TE_LEFT) | sel;
+  case SDLK_RIGHT:
+    return (cmd ? TE_END : alt ? TE_WORD_R : TE_RIGHT) | sel;
+  case SDLK_HOME:
+    return TE_HOME | sel;
+  case SDLK_END:
+    return TE_END | sel;
+  case SDLK_DELETE:
+    return TE_DELETE;
+  case SDLK_BACKSPACE:
+    return cmd ? TE_DEL_LINE : alt ? TE_DEL_WORD : 0;
+  case SDLK_a:
+    return cmd && !alt ? TE_SELALL : 0;
+  case SDLK_c:
+    return cmd && !alt ? TE_COPY : 0;
+  case SDLK_x:
+    return cmd && !alt ? TE_CUT : 0;
+  case SDLK_v:
+    return cmd && !alt ? TE_PASTE : 0;
+  default:
+    return 0;
   }
 }
 const char *plat_device_name(void) {
