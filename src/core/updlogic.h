@@ -1,0 +1,36 @@
+/* The parts of the Apple updates that need no system call, so that a test can run them (tests/updinst): the version
+   order, the checksum compare, which .app of a mounted disk image is the new one, whether the running app may replace
+   itself where it is, and the AltStore / SideStore install links. */
+#ifndef SB_UPDLOGIC_H
+#define SB_UPDLOGIC_H
+#include <stddef.h>
+
+/* x.y.z compared number by number (a missing or non-numeric part is 0, so "3.1.0-test" is 3.1.0): -1, 0 or 1 */
+int upd_ver_cmp(const char *a, const char *b);
+
+/* 1 when got and want are the same SHA-256 as 64 hex digits (either case) */
+int upd_sha_match(const char *got, const char *want);
+
+/* the new app in a disk image's top folder, from its entry names: the only "*.app" that is not hidden; with several, the
+   one named prefer ("Origin.app"); with none, or several and no match, none. 1 and the name in out, or 0 */
+int upd_pick_app(const char *const *names, int n, const char *prefer, char *out, size_t cap);
+
+/* why a running app cannot replace itself where it is (UPD_BLOCK_*), 0 when it can. path: its bundle's real path;
+   readOnly: its volume is mounted read-only; writable: the folder that holds it is writable by the user */
+enum { UPD_BLOCK_NONE = 0, UPD_BLOCK_NOT_APP, UPD_BLOCK_TEMPORARY, UPD_BLOCK_READONLY, UPD_BLOCK_FOLDER };
+int upd_bundle_blocker(const char *path, int readOnly, int writable);
+
+/* what the new bundle's Info.plist must say for the swap to go on (UPD_REFUSE_*), 0 when it may: the same bundle id as the
+   running app and a version above the running one, and above all the version the release offered */
+enum { UPD_REFUSE_NONE = 0, UPD_REFUSE_ID, UPD_REFUSE_NOT_NEWER, UPD_REFUSE_OFFERED };
+int upd_bundle_refusal(const char *runId, const char *runVer, const char *newId, const char *newVer,
+                       const char *offeredVer);
+
+/* "<scheme>://install?url=<the IPA's address, percent-encoded>": the link that has AltStore (scheme "altstore") or
+   SideStore ("sidestore") fetch and install the IPA. 1 when written, 0 for an address that is not an https .ipa (the
+   hand-off is only tried with the IPA's own address) or a buffer too small */
+int upd_sideload_url(const char *scheme, const char *ipaUrl, char *out, size_t cap);
+
+/* a version a name can hold ("3.1.0"): the characters that are safe in a path, else "0" */
+void upd_safe_name(const char *ver, char *out, size_t cap);
+#endif

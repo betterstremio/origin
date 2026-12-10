@@ -12,6 +12,7 @@
 #include "core/i18n.h"
 #include "core/keys.h"
 #include "core/hit.h"
+#include "core/updlogic.h"
 #include "platform/plat.h"
 #include "screens/settings.h"
 #include "screens/player.h"
@@ -58,7 +59,7 @@ static struct {
   int read;
   Rel avail;
   int has, state;
-  char msg[240];
+  char msg[480];
   unsigned serial;
   int pill, pf;
   double hideAt, openAt;
@@ -153,18 +154,7 @@ unsigned update_serial(void) {
 }
 
 static int ver_cmp(const char *a, const char *b) {
-  for (int i = 0; i < 3; i++) {
-    long x = a ? strtol(a, NULL, 10) : 0, y = b ? strtol(b, NULL, 10) : 0;
-    if (x != y)
-      return x > y ? 1 : -1;
-    a = a ? strchr(a, '.') : NULL;
-    if (a)
-      a++;
-    b = b ? strchr(b, '.') : NULL;
-    if (b)
-      b++;
-  }
-  return 0;
+  return upd_ver_cmp(a, b);
 }
 static int ws(const char *s) {
   return *s == ' ' || *s == '\t' || *s == '\v' || *s == '\f' || *s == '\r' ? 1 : !strncmp(s, "\xc2\xa0", 2) ? 2 : 0;
@@ -553,6 +543,37 @@ static void on_install(const char *payload, void *ud) {
   cJSON_Delete(j);
 }
 static void install_go(void);
+#if SB_UPDATE_IN_BROWSER
+/* the new package in the browser, where the app cannot install it itself (macOS: it cannot replace itself where it is; iOS:
+   no sideloading app took it). why: what stopped the better way, "" for none */
+static void open_in_browser(const char *why) {
+#if SB_UPDATE_HANDOFF
+  const char *how = T("Downloading in your browser: install it the way you installed Origin");
+#else
+  const char *how = T("Downloading in your browser: open it and drag Origin to Applications");
+#endif
+  U.state = UPD_AVAIL;
+  fprintf(stderr, "[update] the package opens in the browser%s%s\n", why[0] ? ": " : "", why);
+  if (!plat_open_url(U.avail.url))
+    snprintf(U.msg, sizeof U.msg, "%s", T("The update failed"));
+  else if (why[0])
+    snprintf(U.msg, sizeof U.msg, "%s. %s", T(why), how);
+  else
+    snprintf(U.msg, sizeof U.msg, "%s", how);
+  changed();
+}
+#endif
+#if SB_UPDATE_HANDOFF
+/* iOS cannot install itself: AltStore, then SideStore, are asked to fetch and install the IPA (plat_update_handoff); with
+   neither, or with no IPA address, the browser */
+static void open_ipa(void) {
+  if (plat_update_handoff(U.avail.url)) {
+    snprintf(U.msg, sizeof U.msg, "%s", T("Opened in AltStore or SideStore: install the update there"));
+    changed();
+  } else
+    open_in_browser("");
+}
+#endif
 void update_install(void) {
   if (app_now() - U.openAt < 0.9)
     return; /* the OK that opened this page */
@@ -562,10 +583,11 @@ void update_install(void) {
   }
   if (U.state == UPD_INSTALLING || U.state == UPD_CHECKING)
     return; /* (a check under way may still change what is offered) */
-#if SB_UPDATE_IN_BROWSER /* (macOS: the DMG downloads in the browser; the user drags the new app over the old one) */
-  snprintf(U.msg, sizeof U.msg, "%s",
-           plat_open_url(U.avail.url) ? T("Downloading in your browser: open it and drag Origin to Applications")
-                                      : T("The update failed"));
+#if SB_UPDATE_HANDOFF /* (iOS: AltStore or SideStore fetch and install the IPA; else the browser downloads it) */
+  open_ipa();
+  return;
+#elif SB_UPDATE_BY_SIDELOAD
+  snprintf(U.msg, sizeof U.msg, "%s", T("Install the new version the same way you installed this one"));
   changed();
   return;
 #elif SB_MANUAL_UPDATE
@@ -586,6 +608,12 @@ void update_install(void) {
 static void install_go(void) {
 #if SB_PLAT_INSTALLER
   if (!plat_install_start(U.avail.url, U.avail.sha, U.avail.ver)) {
+#if SB_UPDATE_IN_BROWSER /* the platform says why it cannot: the browser then (macOS) */
+    char why[200] = "";
+    plat_install_poll(why, sizeof why);
+    open_in_browser(why);
+    return;
+#endif
     U.state = UPD_AVAIL;
     snprintf(U.msg, sizeof U.msg, "%s", T("The update failed"));
     changed();
@@ -773,6 +801,19 @@ void update_pill_draw(float setX) {
   gfx_opacity_pop();
 }
 
+#if SB_PLAT_INSTALLER
+/* the installer's own words ("Downloading… 12 MB", a reason) in the app's language: the part up to the ellipsis is the key */
+static void poll_text(const char *m, char *out, size_t cap) {
+  const char *e = strstr(m, "\xe2\x80\xa6");
+  if (!e) {
+    snprintf(out, cap, "%s", T(m));
+    return;
+  }
+  char key[120];
+  snprintf(key, sizeof key, "%.*s", (int)(e + 3 - m), m);
+  snprintf(out, cap, "%s%s", T(key), e + 3);
+}
+#endif
 void update_tick(float dt) {
   tween_tick(&U.pa, dt);
   tween_tick(&U.slide, dt);
@@ -785,16 +826,23 @@ void update_tick(float dt) {
   }
 #if SB_PLAT_INSTALLER
   if (U.state == UPD_INSTALLING && !U.room) {
-    char m[240];
+    char m[240], tm[300];
     int st = plat_install_poll(m, sizeof m);
+    poll_text(m, tm, sizeof tm);
+#if SB_UPDATE_IN_BROWSER
+    if (st == -2) { /* the install cannot go on here, but the package can be had by hand (macOS) */
+      fprintf(stderr, "[update] cannot install here: %s\n", m);
+      open_in_browser(m);
+    } else
+#endif
     if (st < 0) {
       U.state = UPD_AVAIL;
-      snprintf(U.msg, sizeof U.msg, "%s", T1("The update failed: {e}", "e", m));
+      snprintf(U.msg, sizeof U.msg, "%s", T1("The update failed: {e}", "e", tm));
       fprintf(stderr, "[update] install failed: %s\n", m);
       toast(T("The update failed"), 2500, NULL);
       changed();
-    } else if (m[0] && strcmp(m, U.msg)) {
-      snprintf(U.msg, sizeof U.msg, "%s", m);
+    } else if (m[0] && strcmp(tm, U.msg)) {
+      snprintf(U.msg, sizeof U.msg, "%s", tm);
       fprintf(stderr, "[update] %s\n", m);
       changed();
     }

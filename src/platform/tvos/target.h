@@ -19,6 +19,8 @@
 #define SB_UP_BUDGET_KB 4096
 #define SB_UP_PER_FRAME 32
 #define SB_MANUAL_UPDATE 1 /* a sideloaded app cannot replace itself: the settings say a new version is out */
+#define SB_UPDATE_BY_SIDELOAD 1 /* ... and to install it the way this one was (no app can install a package on tvOS, and
+                                   AltStore and SideStore have no Apple TV app or install link) */
 #define SB_CRASH_TO_SYSTEM 1 /* a crash is logged, then handed to the system */
 #define SB_CAPS_FROM_ENV 1 /* what the display and decoders can do arrives in SB_TVCAPS (plat_pre_init sets it) */
 #define SB_P2P_DISK_ONLY 1 /* the P2P window in the data folder as segment files */
