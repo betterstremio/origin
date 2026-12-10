@@ -2463,6 +2463,18 @@ void app_open_settings(void) {
   topNav.idx = NAV_SET;
   topnav_enter_content();
 }
+#if SB_MAC_MENU
+/* the menu bar's Settings (Command+,): from any page that has the bar, but not over a film, a sheet or the sign-in */
+int app_settings_ok(void) {
+  return SCR != SCR_LOGIN && SCR != SCR_SET && !app_overlay && !player_open() && !saver_on() && !form_touch();
+}
+void app_menu_settings(void) {
+  if (app_settings_ok()) {
+    idle_touch();
+    app_open_settings();
+  }
+}
+#endif
 static void key_dispatch(int k, int repeat) {
   if (k == K_OK && repeat) {
     return;
