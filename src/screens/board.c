@@ -1170,12 +1170,14 @@ static void build_catalog_rows(Board *b, int disc, int keep) {
   if (an) {
     ani_rows(b);
     nd = 0;
-  } else if (fy)
-    nd = 0;
-  else if (kb) {
+  } else if (kb) {
     int mem = plat_mem_total_mb();
     int low = mem > 0 && mem <= 1200;
-    nd = sb_kind_defs(defs, (low ? 20 : 36) - b->n, b->dtype == 1 ? "series" : "movie", low);
+    int room = (low ? 20 : 36) - b->n, addonRows = low ? 4 : 8;
+    const char *type = b->dtype == 1 ? "series" : "movie";
+    nd = sb_addon_genre_defs(defs, room < addonRows ? room : addonRows, type);
+    if (!fy)
+      nd += sb_kind_defs(defs + nd, room - nd, type, low);
     for (int i = 0, hide = app_anime_on(); i < nd; i++)
       defs[i].noAnime = hide;
   } else

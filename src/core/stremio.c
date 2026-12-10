@@ -651,6 +651,51 @@ int sb_kind_defs(CatalogDef *out, int max, const char *type, int lowMem) {
     kind_genre_row(out, &n, cap, home, nh, type, gl[order[i]], order[i], 1);
   return n;
 }
+/* Genre options declared by enabled add-ons. Walk one option per catalogue on each pass so a long genre list
+   doesn't hide the options from the following add-on. Catalogue identities stay in the row key for paging. */
+int sb_addon_genre_defs(CatalogDef *out, int max, const char *type) {
+  const cJSON *addons = sb_addons();
+  const cJSON *ad;
+  const char *const extras[] = { "genre" };
+  int n = 0;
+  for (int pass = 0; n < max; pass++) {
+    int offered = 0, ai = 0;
+    cJSON_ArrayForEach(ad, addons) {
+      ai++;
+      if (!sb_addon_on(ad))
+        continue;
+      const cJSON *manifest = js_obj(ad, "manifest"), *cat;
+      if (!strcmp(js_str(manifest, "id", ""), "com.linvo.cinemeta"))
+        continue;
+      int ci = 0;
+      cJSON_ArrayForEach(cat, js_arr(manifest, "catalogs")) {
+        ci++;
+        if (n >= max || strcmp(js_str(cat, "type", ""), type) || !*js_str(cat, "id", "") ||
+            !addon_cat_accepts(cat, extras, 1))
+          continue;
+        const cJSON *opts = NULL;
+        addon_cat_extra(cat, "genre", NULL, &opts, NULL);
+        const cJSON *opt = cJSON_GetArrayItem(opts, pass);
+        if (!opt)
+          continue;
+        offered = 1;
+        if (!cJSON_IsString(opt) || !*opt->valuestring)
+          continue;
+        char extra[200] = "", title[96], key[48];
+        addon_extra_add(extra, sizeof extra, "genre", opt->valuestring);
+        snprintf(title, sizeof title, "%s · %s", opt->valuestring, addon_name(ad));
+        snprintf(key, sizeof key, "genre_%d_%d_%d", ai, ci, pass);
+        CatalogDef d;
+        const CatRef ref = { .ad = ad, .cat = cat, .title = title, .ai = ai, .ci = ci };
+        ref_def(&ref, &d);
+        def_set(&out[n++], title, type, d.path, extra, d.skip, key);
+      }
+    }
+    if (!offered)
+      break;
+  }
+  return n;
+}
 /* the Catalogue tab: every installed catalogue of every addon, in addon order (Home's first rows too) */
 int sb_all_defs(CatalogDef *out, int max) {
   return board_defs(out, max, 0, 0, NULL);
