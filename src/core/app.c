@@ -21,6 +21,7 @@
 #include "screens/saver.h"
 #include "core/hit.h"
 #include "core/nuvio.h"
+#include "core/prof.h"
 #include "screens/profiles.h"
 #include "ui/qrcard.h"
 #include "ui/tedit.h"
@@ -1044,10 +1045,10 @@ static void initial_draw(const char *name, float cx, float cy, float D) {
   text_draw(ini, cx, cy - text_line_height((int)px) / 2.0f, (int)px, 600, WHITE_A(255), 0, 0, ALIGN_CENTER);
 }
 void app_profile_pic(float x, float y, float D, float r) {
-  if (acct_is_nuvio() && nv_profile_current()) {
+  if (prof_current()) {
     NvProfile p;
-    for (int i = 0; i < nv_profile_count(); i++)
-      if (nv_profile_get(i, &p) && p.index == nv_profile_current()) {
+    for (int i = 0; i < prof_count(); i++)
+      if (prof_get(i, &p) && p.index == prof_current()) {
         gfx_rrect(x, y, D, D, r, RGB((p.color >> 16) & 255, (p.color >> 8) & 255, p.color & 255));
         if (!profile_avatar_draw_r(p.avatar, x, y, D, r))
           initial_draw(p.name, x + D / 2, y + D / 2, D);

@@ -12,6 +12,7 @@
 #include "core/addons.h"
 #include "core/anime_addon.h"
 #include "core/nuvio.h"
+#include "core/stprof.h"
 #include "core/nuvio_home.h"
 #include "core/best.h"
 #include "core/reltime.h"
@@ -217,6 +218,7 @@ void sb_forget_local(void) {
   store_remove("recsDismissed"); /* (the account's "Not interested", as the Nuvio sign-out and the swap treat it) */
   store_remove("recsDismissedTT");
   store_remove("streams");
+  sp_forget(); /* (the profiles made here, and what each of them kept) */
   store_flush();
   store_forget_copies(); /* (the old copies of state.json keep the sign-in key) */
   lib_invalidate();
@@ -1538,8 +1540,8 @@ static void push_item(cJSON *it) {
     return;
   } /* Nuvio takes whole lists: the next sync carries it */
   const char *ak = sb_auth_key();
-  if (!ak)
-    return;
+  if (!ak || sp_local_only())
+    return; /* (a profile that is not the account's own keeps its list on this device) */
   cJSON *o = cJSON_CreateObject();
   cJSON_AddStringToObject(o, "authKey", ak);
   cJSON_AddStringToObject(o, "collection", "libraryItem");
@@ -2844,7 +2846,7 @@ void sb_pull_library(void (*cb)(int, void *), void *ud) {
     return;
   }
   const char *ak = sb_auth_key();
-  if (!ak || libSyncing) {
+  if (!ak || libSyncing || sp_local_only()) { /* (a local profile has nothing to pull and nothing to give) */
     if (cb)
       cb(0, ud);
     return;

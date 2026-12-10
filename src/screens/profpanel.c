@@ -11,6 +11,7 @@
 #include "core/hit.h"
 #include "core/i18n.h"
 #include "core/nuvio.h"
+#include "core/prof.h"
 #include "core/update.h"
 #include "core/stremio.h"
 #include "ui/gfx.h"
@@ -45,18 +46,18 @@ static struct {
 static Screen ov;
 
 static int nuvio(void) {
-  return acct_is_nuvio() && nv_profile_count() > 0;
+  return prof_count() > 0;
 }
 /* the profile rows: [0] the one in use, then the others (their places in the account's list); how many */
 static int profile_rows(int *at) {
   if (!nuvio())
     return 0;
-  int n = nv_profile_count(), k = 1, cur = 0;
+  int n = prof_count(), k = 1, cur = 0;
   NvProfile p;
   if (n > MAXP)
     n = MAXP;
   for (int i = 0; i < n; i++)
-    if (nv_profile_get(i, &p) && p.index == nv_profile_current())
+    if (prof_get(i, &p) && p.index == prof_current())
       cur = i;
   at[0] = cur;
   for (int i = 0; i < n; i++)
@@ -111,7 +112,7 @@ static void act(int i) {
       return;
     }
     NvProfile p;
-    if (!nv_profile_get(at[i], &p))
+    if (!prof_get(at[i], &p))
       return;
     if (p.pin) {
       profiles_open_pin(at[i], back_here);
@@ -220,7 +221,7 @@ static void draw(void) {
   }
   for (int i = 0; i < np; i++) {
     NvProfile p;
-    if (nv_profile_get(at[i], &p)) {
+    if (prof_get(at[i], &p)) {
       float w = text_width(p.name, 28, i ? 500 : 600, 0);
       tw = w > tw ? w : tw;
     }
@@ -288,7 +289,7 @@ static void draw(void) {
     uint32_t ink = on ? INK_ON : WHITE_A(235), sub = on ? col_alpha(INK_ON, 0.72f) : WHITE_A(170);
     if (i < np) {
       NvProfile p;
-      if (!nv_profile_get(at[i], &p))
+      if (!prof_get(at[i], &p))
         continue;
       if (i)
         gfx_opacity_push(ca);
