@@ -392,6 +392,17 @@ static float hero_draw_tablet(Ph *p, float y) {
   hit_add(x, y, w, h, NULL, hero_tap, 0, 0);
   return h + 24;
 }
+/* the colours wash down the page behind the card: only what the card does not cover is drawn (its sides, a strip over
+   the top and one under the foot), as a gradient from `a0` at the page's top to nothing `span` lower */
+static void hero_wash(uint32_t c, float y0, float span, float y1, float y2, float x0, float x1) {
+  /* a piece [y1, y2) of the wash, over [x0, x1) */
+  if (y2 <= y1 || x1 <= x0)
+    return;
+  float f1 = 1 - (y1 - y0) / span, f2 = 1 - (y2 - y0) / span;
+  if (f1 < 0 || f2 < 0)
+    return;
+  gfx_rrect_v(x0, y1, x1 - x0, y2 - y1, 0, c | ((uint32_t)(0x8c * f1) << 24), c | ((uint32_t)(0x8c * f2) << 24));
+}
 static float hero_draw(Ph *p, float y) {
   if (phone_is_tablet())
     return hero_draw_tablet(p, y);
@@ -399,60 +410,79 @@ static float hero_draw(Ph *p, float y) {
     return 0;
   const Item *it = &p->hero;
   int land = SB_W >= 600 || SB_W > SB_H * 0.8f; /* a tablet or a phone turned: the wide picture */
-  float x = 24, w = SB_W - 48, h = land ? w * 0.5f : w * 1.42f;
-  float cap = (phone_bottom() - top_h(p)) * (land ? 0.5f : 0.72f);
-  if (h > cap) {
+  float vis = phone_bottom() - top_h(p);
+  float x = land ? 24 : PH_M, w = SB_W - 2 * x, h = land ? w * 0.5f : w * 1.15f;
+  float cap = vis * (land ? 0.5f : 0.62f); /* the card is as wide as the page and leaves the first row in view */
+  if (land && cap < 150)
+    cap = 150; /* (a phone on its side: the card still has room for its buttons) */
+  if (h > cap)
     h = cap;
-    if (!land) {
-      w = h / 1.42f;
-      x = (SB_W - w) / 2;
-    }
-  }
+  int wideArt = land || h < w * 0.95f; /* too short for a poster: the backdrop, with the title's logo */
   float top = y + top_h(p) + 8, a = p->heroA.v;
-  /* its colours wash down the page behind it */
+  float foot = top + h + 24 - y;
+  if (top + h + 40 < 0)
+    return foot; /* scrolled out of sight: nothing to draw, nothing to touch */
   uint32_t tint[4];
   char pb[512], lb[512];
   const char *pu = sb_poster_of(it, pb, sizeof pb), *lu = sb_logo_of(it, lb, sizeof lb);
   if (accent_tint_of(it->id, pu, lu, tint)) {
     uint32_t c = tint[0] & 0x00ffffffu;
+    float span = top + h + 40 - y, ov = 16; /* (pieces overlap the card by its corner, which is rounded) */
     gfx_opacity_push(a);
-    gfx_rrect_v(0, y, SB_W, top + h + 40 - y, 0, c | 0x8c000000u, c & 0x00ffffffu);
+    hero_wash(c, y, span, y, top + ov, 0, SB_W);
+    hero_wash(c, y, span, top + ov, top + h - ov, 0, x + ov);
+    hero_wash(c, y, span, top + ov, top + h - ov, x + w - ov, SB_W);
+    hero_wash(c, y, span, top + h - ov, top + h + 40, 0, SB_W);
     gfx_opacity_pop();
   }
   int pr = touch_pressed(NULL, hero_tap, 0, 0);
   gfx_opacity_push(a);
   phone_press_scale(pr, x, top, w, h);
-  gfx_shadow(x, top + 10, w, h, 14, 30, BLACK_A(150));
   char bb[512];
-  const char *art = land ? sb_bg_large(it, bb, sizeof bb) : pu;
+  const char *art = wideArt ? sb_bg_large(it, bb, sizeof bb) : pu;
+  if (wideArt && (!art || !*art))
+    art = pu;
   phone_art(art, x, top, w, h, 14);
-  gfx_rrect_v(x, top + h * 0.55f, w, h * 0.45f, 14, BLACK_A(0), BLACK_A(215));
+  gfx_rrect_v(x, top + h * 0.5f, w, h * 0.5f, 14, BLACK_A(0), BLACK_A(215));
   hit_add_hold(x, top, w, h, NULL, hero_tap, hero_hold, 0, 0);
-  float by = top + h - 16 - 42;
-  if (land) {
-    float lw, lh;
-    GLuint lt = lu && *lu ? img_get(lu, 300, 100, NULL) : 0;
-    (void)lw;
-    (void)lh;
+  /* the buttons: Play takes the width that My List (as wide as its label, no more) leaves */
+  float pad = 16, by = top + h - pad - 44, row = w - 2 * pad;
+  const char *plabel = T("Play"), *llabel = T("My List");
+  float lw = text_width(llabel, PH_TX_BODY, 700, 0) + 20 + 6 + 32;
+  if (lw > row * 0.45f)
+    lw = row * 0.45f;
+  float pw = land ? 180 : row - 10 - lw;
+  if (pw > row - 10 - lw)
+    pw = row - 10 - lw;
+  float bx = x + pad;
+  float my = by - 14 - text_line_height(PH_TX_SMALL); /* the line of facts sits over the buttons */
+  if (wideArt) {
+    float ty = it->metaLine[0] ? my - 6 : by - 14, room = ty - (top + 12);
+    GLuint lt = lu && *lu && room >= 24 ? img_get(lu, 300, 100, NULL) : 0;
     if (lt) {
       float asp;
       img_get(lu, 300, 100, &asp);
-      float mh = 64, mw = mh * asp;
-      if (mw > w * 0.4f) {
-        mw = w * 0.4f;
+      float mh = land ? 64 : 48, mw;
+      if (mh > room)
+        mh = room;
+      mw = mh * asp;
+      if (mw > w * 0.5f) {
+        mw = w * 0.5f;
         mh = mw / asp;
       }
-      gfx_image(lt, x + 20, by - 12 - mh, mw, mh, 0, WHITE_A(255), 0, 0, 1, 1);
-    } else
-      text_draw(it->name, x + 20, by - 44, 26, 800, PH_TXT, -0.5f, w * 0.5f, ALIGN_LEFT);
+      gfx_image(lt, bx, ty - mh, mw, mh, 0, WHITE_A(255), 0, 0, 1, 1);
+    } else if (room >= text_line_height(land ? 26 : 22))
+      text_draw(it->name, bx, ty - text_line_height(land ? 26 : 22), land ? 26 : 22, 800, PH_TXT, -0.5f, row,
+                ALIGN_LEFT);
+    if (it->metaLine[0])
+      text_draw(it->metaLine, bx, my, PH_TX_SMALL, 600, PH_TXT2, 0, row, ALIGN_LEFT);
   } else if (it->metaLine[0])
-    text_draw(it->metaLine, x + w / 2, by - 26, PH_TX_SMALL, 600, PH_TXT2, 0, w - 32, ALIGN_CENTER);
-  float bw = land ? 140 : (w - 32 - 10) / 2, bx = land ? x + 20 : x + 16;
-  phone_button(T("Play"), "play", bx, by, bw, 42, 1, hero_play, 0, 0);
-  phone_button(T("My List"), lib_has(it->id) ? "check" : "plus", bx + bw + 10, by, bw, 42, 0, hero_list, 0, 0);
+    text_draw(it->metaLine, x + w / 2, my, PH_TX_SMALL, 600, PH_TXT2, 0, row, ALIGN_CENTER);
+  phone_button(plabel, "play", bx, by, pw, 44, 1, hero_play, 0, 0);
+  phone_button(llabel, lib_has(it->id) ? "check" : "plus", bx + pw + 10, by, lw, 44, 0, hero_list, 0, 0);
   gfx_scale_pop();
   gfx_opacity_pop();
-  return top + h + 24 - y;
+  return foot;
 }
 static void rank_num(int n, float x, float y, float w, float h) {
   char t[8];
@@ -472,6 +502,7 @@ static void row_draw(Ph *p, int ri, const BoardRow *r, float y) {
   scroller_limits(s, 0, n * st - GAP + 2 * PH_M - SB_W);
   touch_region(0, cy - 4, SB_W, ch + 8, s, NULL);
   if (!n && r->loading) {
+    phone_pending();
     for (int i = 0; i * st < SB_W; i++)
       ph_box(PH_M + i * st + rk, cy, cw, ch, PH_R);
     if (a < 1)
@@ -575,10 +606,11 @@ static void topbar_draw(Ph *p) {
     k = 1;
   float ti = phone_top_inset();
   float th = top_h(p);
-  gfx_rect(0, 0, SB_W, th, RGBA(18, 18, 20, (int)(255 * k)));
+  if (k > 0)
+    gfx_rect(0, 0, SB_W, th, RGBA(18, 18, 20, (int)(255 * k)));
   if (k >= 1)
     gfx_rect(0, th - 1, SB_W, 1, WHITE_A(14));
-  if (k < 1)
+  else
     gfx_rrect_v(0, 0, SB_W, th + 24, 0, BLACK_A((int)(120 * (1 - k))), BLACK_A(0));
   if (p->kind == 2) {
     int pr = touch_pressed(NULL, back_act, 0, 0);
@@ -626,7 +658,8 @@ static void draw(void) {
   Ph *p = cur();
   int kind = p->kind;
   float bottom = phone_bottom();
-  gfx_rect(0, 0, SB_W, SB_H, PAGE);
+  if (player_live()) /* (the frame is cleared to the page's colour already, unless a video shows through behind) */
+    gfx_rect(0, 0, SB_W, SB_H, PAGE);
   float th = top_h(p);
   if (phone_is_tablet() && p->hasHero && p->kind != 2) {
     scroller_limits(&p->heroSwipe, -1, 1);
@@ -662,6 +695,7 @@ static void draw(void) {
                       PH_M + 8, ey + 36, SB_W - 2 * PH_M - 16, 4, PH_TX_BODY, 400, PH_TXT2, 0, ALIGN_CENTER, 0);
     y = ey + 160;
   } else if (!nr) {
+    phone_pending();
     for (int i = 0; i < 3; i++) {
       ph_text(PH_M, y + 4, 140, 1, PH_TX_ROW, 0, ALIGN_LEFT);
       for (int c = 0; c < 4; c++)
