@@ -52,7 +52,7 @@ Get the file for your device from [the latest release](https://github.com/better
 
 `_android.apk` holds both Android CPU types and works on any of them.
 
-**Code signing policy:** Origin plans to apply for free Windows code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org). The Windows files are not signed yet. See the [code signing policy](docs/code-signing-policy.md).
+**Code signing policy:** Origin has applied for free Windows code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org). The Windows files are not signed yet. See the [code signing policy](docs/code-signing-policy.md).
 
 <details>
 <summary><b>LG webOS</b></summary>

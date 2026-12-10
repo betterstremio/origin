@@ -20,6 +20,9 @@ enum {
   ALIGN_END = 4
 }; /* START/END follow the UI direction */
 
+/* Font choice for the subtitle renderer, carried through the text caches as a distinct weight. */
+enum { TEXT_ATKINSON_SEMIBOLD = 1600 };
+
 typedef struct {
   GLuint tex; /* alpha texture of the whole line (0 while it is being made) */
   int w, h; /* texture size in layout units (the line box: ascent + descent) */
