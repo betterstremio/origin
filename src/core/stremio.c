@@ -683,7 +683,15 @@ int sb_addon_genre_defs(CatalogDef *out, int max, const char *type) {
           continue;
         char extra[200] = "", title[96], key[48];
         addon_extra_add(extra, sizeof extra, "genre", opt->valuestring);
-        snprintf(title, sizeof title, "%s · %s", opt->valuestring, addon_name(ad));
+        const char *name = js_str(cat, "name", "");
+        if (!*name)
+          name = js_str(cat, "id", "");
+        snprintf(title, sizeof title, "%s · %s · %s", opt->valuestring, addon_name(ad), name);
+        for (int i = 0; i < n; i++)
+          if (!strcmp(title, out[i].title)) {
+            snprintf(title, sizeof title, "%s · %s · %s", opt->valuestring, addon_name(ad), js_str(cat, "id", ""));
+            break;
+          }
         snprintf(key, sizeof key, "genre_%d_%d_%d", ai, ci, pass);
         CatalogDef d;
         const CatRef ref = { .ad = ad, .cat = cat, .title = title, .ai = ai, .ci = ci };

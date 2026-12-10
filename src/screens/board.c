@@ -37,6 +37,7 @@
 #include "core/anime_map.h"
 #include <strings.h>
 
+#define ADDON_GENRE_ROWS 8
 #define MAXROWS 64 /* (a catalog answer packs its row in 6 bits: 64 is the most) */
 #define SPOT_ROW 255 /* (a details answer for a spotlight title, in place of its row) */
 #define ROWS_TOP 478.0f /* a focused row ends ~80 px above the bottom edge */
@@ -1173,8 +1174,9 @@ static void build_catalog_rows(Board *b, int disc, int keep) {
   } else if (kb) {
     int mem = plat_mem_total_mb();
     int low = mem > 0 && mem <= 1200;
-    int room = (low ? 20 : 36) - b->n, addonRows = low ? 4 : 8;
+    int room = (low ? 20 : 36) - b->n, addonRows = low ? 4 : ADDON_GENRE_ROWS;
     const char *type = b->dtype == 1 ? "series" : "movie";
+    /* Add-on genres remain browsable below For You; its recommendations replace the Cinemeta rows. */
     nd = sb_addon_genre_defs(defs, room < addonRows ? room : addonRows, type);
     if (!fy)
       nd += sb_kind_defs(defs + nd, room - nd, type, low);
@@ -1227,9 +1229,11 @@ static void build_catalog_rows(Board *b, int disc, int keep) {
         fprintf(stderr, "[tabs]   %2d %s\n", i + 1, b->rows[i].title);
   }
 }
-/* Restore by row title because adding or removing Continue Watching shifts all later rows. */
+/* Restore genre rows by request URL, and other rows by title. Continue Watching can shift their positions. */
 static void load_catalog_rows(Board *b, int disc, int keep) {
   static char titles[MAXROWS][96];
+  static char genreUrls[ADDON_GENRE_ROWS][sizeof b->rows[0].def.url];
+  int genreSlot[MAXROWS], nGenres = 0;
   int cols[MAXROWS], wasCw[MAXROWS], n = b->n, focused = b->rowIdx, hadRecs = 0, wheel = -1;
   char first[64] = "";
   float above = 0;
@@ -1245,6 +1249,11 @@ static void load_catalog_rows(Board *b, int disc, int keep) {
     if (visible[i] && i < wheel)
       above += row_h(r);
     snprintf(titles[i], sizeof titles[i], "%s", r->title);
+    genreSlot[i] = -1;
+    if (r->hasDef && !strncmp(r->def.key, "genre_", 6) && nGenres < ADDON_GENRE_ROWS) {
+      genreSlot[i] = nGenres++;
+      snprintf(genreUrls[genreSlot[i]], sizeof genreUrls[0], "%s", r->def.url);
+    }
     cols[i] = r->col;
     wasCw[i] = r->isCw;
     if (r->items.n && r->isCw)
@@ -1258,8 +1267,11 @@ static void load_catalog_rows(Board *b, int disc, int keep) {
     if (r->closing)
       continue;
     r->col = 0;
+    int genre = r->hasDef && !strncmp(r->def.key, "genre_", 6);
     for (int i = 0; i < n; i++) {
-      if (strcmp(titles[i], r->title) || wasCw[i] != r->isCw)
+      int slot = genreSlot[i];
+      if (!titles[i][0] || wasCw[i] != r->isCw || genre != (slot >= 0) ||
+          (genre ? strcmp(genreUrls[slot], r->def.url) : strcmp(titles[i], r->title)))
         continue;
       titles[i][0] = 0;
       if (i == focused)
