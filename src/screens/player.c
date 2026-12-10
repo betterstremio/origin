@@ -1,3 +1,6 @@
+#if SB_TPK
+#include "platform/tizen/alternate_audio.h"
+#endif
 #include "core/subedge.h"
 #include "core/subpos.h"
 #include "core/subsize.h"
@@ -436,6 +439,9 @@ static struct {
   } sk;
   /* next episode from the closest source */
   int nextTried;
+#if SB_TPK
+  int altPicking, altDelay;
+#endif
   struct {
     unsigned tok;
     int done, has;
@@ -4592,6 +4598,26 @@ static void src_rows(void) {
         break;
       }
 }
+#if SB_TPK
+static void close_tray(void);
+static void alt_choose(const Stream *source) {
+  if (!strncmp(source->url, "http://", 7) || !strncmp(source->url, "https://", 8)) {
+    char local[SB_URL_MAX] = "";
+    /* The proxy follows redirects and keeps the selected source's own request headers. */
+    const char *url = source->url;
+    if (!strstr(url, ".m3u8") && hproxy_url(url, source->hdrs, source->rhdrs, local, sizeof local))
+      url = local;
+    if ((!source->hdrs[0] || local[0]) && tizen_audio_source_start(url)) {
+      P.altDelay = 0;
+      tizen_audio_source_sync(0);
+      close_tray();
+      toast(T("Opening alternate audio"), 2500, NULL);
+      return;
+    }
+  }
+  toast(T("This source cannot be used for alternate audio"), 3000, NULL);
+}
+#endif
 static void src_choose(int i) {
   if (!src_focusable(i))
     return;
@@ -4611,6 +4637,12 @@ static void src_choose(int i) {
   char v[80];
   snprintf(v, sizeof v, "%s", same ? P.vid : P.tray.epvid);
   Stream s = P.srcs.g[r.g].items[r.i];
+#if SB_TPK
+  if (P.altPicking) {
+    alt_choose(&s);
+    return;
+  }
+#endif
   autoPick = autoFromStart = 0; /* (picked from the tray) */
   play_stream(&s, v, same ? video_time() : 0);
 }
@@ -4907,6 +4939,28 @@ static void tray_data(void) {
       TItem *x = add_item(P.tray.row, &P.tray.n, MAXROW, 0);
       snprintf(x->lb, 200, "%s", T("None"));
     }
+#if SB_TPK
+    if (tizen_audio_source_available() && !P.isTrailer && dur() > 0) {
+      TItem *x = add_item(P.tray.row, &P.tray.n, MAXROW, 4);
+      if (x) {
+        snprintf(x->lb, sizeof x->lb, "%s", T("Audio from another source"));
+        snprintf(x->u, sizeof x->u, "alt-pick");
+      }
+      if (tizen_audio_source_status() > 0) {
+        static const char *const labels[] = { "Original audio", "Sync alternate audio", "Audio earlier", "Audio later" };
+        static const char *const ids[] = { "alt-original", "alt-sync", "alt-earlier", "alt-later" };
+        for (int i = 0; i < 4; i++) {
+          x = add_item(P.tray.row, &P.tray.n, MAXROW, 4);
+          if (!x)
+            break;
+          snprintf(x->lb, sizeof x->lb, "%s", T(labels[i]));
+          snprintf(x->u, sizeof x->u, "%s", ids[i]);
+          if (i > 1)
+            snprintf(x->vl, sizeof x->vl, "%+.2f s", P.altDelay / 1000.0);
+        }
+      }
+    }
+#endif
   } else if (t.kind == 1) { /* episodes: seasons on top, episode cards in a row */
     int ss[40], ns = 0;
     const cJSON *v;
@@ -5016,7 +5070,11 @@ static void tray_data(void) {
     }
   } else if (t.kind == 2 || t.kind == 5) {
     if (t.kind == 2)
-      snprintf(P.tray.title, 300, "%s", T("Sources"));
+      snprintf(P.tray.title, 300, "%s",
+#if SB_TPK
+               P.altPicking ? T("Audio from another source") :
+#endif
+               T("Sources"));
     P.tray.ntabs = 0;
     P.tray.tab = 0;
     srcs_begin(t.kind == 5 ? P.tray.epvid : P.vid);
@@ -5032,6 +5090,9 @@ static void render_tray(int fresh) {
     if (fresh) {
       SR.idx = -1;
       SR.focusPlaying = P.tray.kind == 2;
+#if SB_TPK
+      SR.focusPlaying &= !P.altPicking;
+#endif
     }
     tray_data();
     P.tray.zone = 0;
@@ -5154,6 +5215,9 @@ static void tray_origin(void) {
 } /* its button's centre, measured again on close: the tray may have grown since */
 static void dly_open(void);
 static void close_tray(void) {
+#if SB_TPK
+  P.altPicking = 0;
+#endif
   if (P.tray.kind == 4)
     subTab = P.tray.tab;
   SR.focusPlaying = 0;
@@ -5259,6 +5323,29 @@ static void choose(TItem *it) {
         set_ext_sub(it->ls, &l[k], 0);
     }
   } else if (it->k == 4 && P.tray.kind == 3) {
+#if SB_TPK
+    if (!strcmp(it->u, "alt-pick")) {
+      P.altPicking = 1;
+      open_tray(2);
+      return;
+    }
+    if (!strcmp(it->u, "alt-original")) {
+      tizen_audio_source_stop();
+      render_tray(0);
+      return;
+    }
+    if (!strncmp(it->u, "alt-", 4)) {
+      if (!strcmp(it->u, "alt-earlier") && P.altDelay > -5000)
+        P.altDelay -= 250;
+      if (!strcmp(it->u, "alt-later") && P.altDelay < 5000)
+        P.altDelay += 250;
+      tizen_audio_source_sync(P.altDelay);
+      render_tray(0);
+      return;
+    }
+    if (tizen_audio_source_status() > 0)
+      tizen_audio_source_stop();
+#endif
     audio_select(it->i);
     render_tray(0);
   } else if (it->k == 2) { /* an episode: its sources, right here */
@@ -7305,6 +7392,12 @@ static void foc_update(void) {
 static void vol_tick(void);
 static void vol_draw(void);
 void player_tick(float dt) {
+#if SB_TPK
+  if (P.open && tizen_audio_source_failed()) {
+    toast(T("Alternate audio failed. Original audio restored"), 3500, NULL);
+    refresh_tray(3);
+  }
+#endif
   {
     static float lw, lh;
     if (P.open && (SB_W != lw || SB_H != lh)) {
