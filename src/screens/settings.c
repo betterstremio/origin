@@ -1121,6 +1121,15 @@ static void prof_remove_asked(int yes, void *ud) {
     prof_remove((int)(intptr_t)ud);
   prof_refresh();
 }
+static void prof_remove_confirm(int id) {
+  NvProfile p;
+  for (int i = 0; i < prof_count(); i++)
+    if (prof_get(i, &p) && p.index == id)
+      confirm_show(T1("Remove {s}?", "s", p.name),
+                   T("Its list, watch progress and remembered streams on this device are deleted. The Stremio "
+                     "account and the other profiles are not touched."),
+                   T("Remove"), T("Cancel"), prof_remove_asked, (void *)(intptr_t)id);
+}
 static void build(void) {
   set_s(&playBase[0], "seekStep", "Seek step", "How far Left / Right jumps in the player", SEEK, 5, "10");
   set_s(&playBase[1], "bingeWatch", "Auto-play next episode", "When an episode ends, the next one starts", OO, 2,
@@ -2307,11 +2316,12 @@ static int key(int k) {
         int id = atoi(op->k + 8);
         NvProfile p;
         for (int i = 0; i < prof_count(); i++)
-          if (prof_get(i, &p) && p.index == id)
-            confirm_show(T1("Remove {s}?", "s", p.name),
-                         T("Its list, watch progress and remembered streams on this device are deleted. The Stremio "
-                           "account and the other profiles are not touched."),
-                         T("Remove"), T("Cancel"), prof_remove_asked, (void *)(intptr_t)id);
+          if (prof_get(i, &p) && p.index == id) { /* a locked profile's PIN first, then the confirmation */
+            if (p.pin)
+              profiles_ask_pin(i, prof_remove_confirm);
+            else
+              prof_remove_confirm(id);
+          }
       } else if (!strcmp(op->k, "__logs"))
         logcard_show();
       else if (!strcmp(op->k, "__guide"))

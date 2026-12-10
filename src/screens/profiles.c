@@ -33,7 +33,8 @@ static struct {
   char addName[24];
   Osk osk;
   double at, outAt;
-  char pin[12], err[96];
+  char pin[12], pinFirst[12], err[96]; /* pinFirst: the PIN being chosen, typed once and waiting to be typed again */
+  void (*onPin)(int); /* the pad only proves the PIN (to remove a profile, say): this runs with the profile's index */
   NvProfile pinFor;
   float foc[MAXP];
   void (*back)(void); /* opened by the profile panel: Back out of the pad or the form returns there */
@@ -83,7 +84,14 @@ static void on_pin(int ok, const char *err, void *ud) {
   if (!P.open || !P.pinMode)
     return;
   if (ok) {
-    leave_for(P.pinFor.index);
+    void (*f)(int) = P.onPin;
+    int idx = P.pinFor.index;
+    if (f) {
+      close_now();
+      f(idx);
+      return;
+    }
+    leave_for(idx);
     return;
   }
   P.pin[0] = 0;
@@ -188,6 +196,17 @@ static void pad_press(int k) {
         P.shakeAt = app_now();
         return;
       }
+      if (!P.pinFirst[0]) { /* the first time: the same PIN once more before it is kept (a wrong digit would lock it) */
+        snprintf(P.pinFirst, sizeof P.pinFirst, "%s", P.pin);
+        P.pin[0] = 0;
+        return;
+      }
+      if (strcmp(P.pin, P.pinFirst)) {
+        P.pin[0] = P.pinFirst[0] = 0;
+        snprintf(P.err, sizeof P.err, "%s", T("The PINs don\xe2\x80\x99t match"));
+        P.shakeAt = app_now();
+        return;
+      }
       prof_pin_set(P.pinFor.index, P.pin);
       close_now();
       return;
@@ -251,7 +270,7 @@ static int key(int k) {
       P.err[0] = 0;
       if (P.back)
         back_out();
-      else if (P.setPin)
+      else if (P.setPin || P.onPin)
         close_now();
       return 1;
     }
@@ -438,7 +457,7 @@ static void draw(void) {
     int ph = form_touch();
     float K = ph ? 0.6f : 1; /* a phone: the same pad, smaller, and no highlight (a finger presses the key itself) */
     float KW = 130 * K, KH = 92 * K, G = 14 * K, pw = 3 * KW + 2 * G, x0 = SB_W / 2 - pw / 2, y0 = SB_H / 2 - 110 * K;
-    text_draw(P.setPin ? T("Choose a PIN") : T("Enter PIN"), SB_W / 2, y0 - 240 * K, (int)(52 * K), 700, WHITE_A(255),
+    text_draw(P.setPin ? T(P.pinFirst[0] ? "Enter it again" : "Choose a PIN") : T("Enter PIN"), SB_W / 2, y0 - 240 * K, (int)(52 * K), 700, WHITE_A(255),
               -0.5f, 0, ALIGN_CENTER);
     text_draw(P.pinFor.name, SB_W / 2, y0 - 240 * K + text_line_height((int)(52 * K)) + 4, (int)(30 * K), 500,
               WHITE_A(190), 0, 800, ALIGN_CENTER);
@@ -506,6 +525,8 @@ void profiles_open(int mode) {
   P.was = 1;
   P.back = NULL;
   P.direct = P.setPin = P.rename = 0;
+  P.onPin = NULL;
+  P.pinFirst[0] = 0;
   P.mode = mode;
   P.pinMode = 0;
   P.addMode = 0;
@@ -555,9 +576,17 @@ void profiles_open_set_pin(void) {
       P.pinFor = p;
       P.pinMode = 1;
       P.pad = 0;
-      P.pin[0] = 0;
+      P.pin[0] = P.pinFirst[0] = 0;
       return;
     }
+}
+/* the pad for the profile at list position i, to prove its PIN only: done(index) runs when it is right, Back leaves */
+void profiles_ask_pin(int i, void (*done)(int index)) {
+  NvProfile p;
+  if (!prof_get(i, &p))
+    return;
+  profiles_open_pin(i, NULL);
+  P.onPin = done;
 }
 void profiles_open_rename(void) {
   profiles_open(PF_SWITCH);

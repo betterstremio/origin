@@ -21,5 +21,6 @@ void profiles_open_pin(int i, void (*back)(void));
    the profile in use */
 void profiles_open_add(void);
 void profiles_open_set_pin(void);
-void profiles_open_rename(void); /* the form with the profile in useâs name, to change it */
+void profiles_ask_pin(int i, void (*done)(int index)); /* a locked profile's pad, to prove the PIN: done(index) when right */
+void profiles_open_rename(void); /* the form with the profile in use's name, to change it */
 #endif
