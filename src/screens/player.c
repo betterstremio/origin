@@ -1138,7 +1138,22 @@ static const char *want_sub(void) {
    language is always listed, and so is the one that is playing (tray_data keeps its row). With none of the three set,
    everything is listed rather than nothing */
 static int sub_lang_shown(const char *lang) {
-  if (strcmp(store_get("subsShown", "all"), "mine") || !lang || !*lang)
+  if (!lang || !*lang)
+    return 1;
+  const char *mode = store_get("subsShown", "all");
+  if (!strcmp(mode, "custom")) {
+    const cJSON *list = store_node("subsShownLanguages"), *entry;
+    int any = 0;
+    cJSON_ArrayForEach(entry, cJSON_IsArray(list) ? list : NULL) {
+      if (!cJSON_IsString(entry) || !*entry->valuestring)
+        continue;
+      any = 1;
+      if (subs_lang_match(lang, entry->valuestring))
+        return 1;
+    }
+    return !any;
+  }
+  if (strcmp(mode, "mine"))
     return 1;
   const char *mine[3] = { want_sub(),
                           !strcmp(store_get("enableDefaultAudioTrack", "true"), "true")
