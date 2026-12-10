@@ -249,6 +249,7 @@ static const Opt BGS[] = { { "0", "None" }, { ".1", "10%" }, { ".2", "20%" }, { 
 static const Opt EDGE[] = {
   { "outline", "Outline" }, { "shadow", "Drop shadow" }, { "both", "Outline and shadow" }, { "none", "None" }
 };
+static const Opt SUBFONT[] = { { "onest", "Onest" }, { "atkinson", "Atkinson Hyperlegible Next" } };
 static const Opt ASSO[] = { { "styled", "Styled" }, { "plain", "Plain" } };
 static const Opt SS_OPTS[] = {
   { "0", "Off" }, { "1", "1 min" }, { "2", "2 min" }, { "5", "5 min" }, { "10", "10 min" }
@@ -289,7 +290,7 @@ static Setting prefBase[PB_N], prefS[PB_N], autoBase[AB_N], autoS[AB_N];
 /* one array per line: a change to one array's size touches only its own line, so pull requests that each add a row to a
    different category do not conflict here */
 static Setting playBase[12], playS[12];
-static Setting subsS[12];
+static Setting subsS[13];
 static Setting audS[3];
 static Setting lookS[6];
 static Setting langS[2];
@@ -1136,6 +1137,7 @@ static void build(void) {
         SHOWO, 2, "all");
   set_s(&subsS[11], "subsEdge", "Text edge", "Outline and drop shadow are drawn in the Outline colour", EDGE,
         sizeof EDGE / sizeof *EDGE, "outline");
+  set_s(&subsS[12], "subsFont", "Subtitle font", "", SUBFONT, 2, "onest");
   int naud = 0; /* (DTS: only where the app converts it; the startup sound: only where the package has one) */
   if (SB_HAS_DTS)
     set_s(&audS[naud++], "dtsMode", "DTS sound",
@@ -1234,7 +1236,7 @@ static void build(void) {
       0 }, /* (the counts: play_layout) */
     { "Watch", "Autoplay", "g_bolt", "Plays a stream by itself", NULL, autoS, AB_N, 0 },
     { "Watch", "Playback", "set_play", "Seek step, next episode, picture size", NULL, playS, 6, 0 },
-    { "Watch", "Subtitles", "set_subs", "Size, colour, opacity, background, provider", "subs", subsS, 12, 0 },
+    { "Watch", "Subtitles", "set_subs", "Size, colour, opacity, background, provider", "subs", subsS, 13, 0 },
     { "Watch", "Audio", "set_aud", "DTS, interface sounds", NULL, audS, naud, 0 },
     { "Watch", "For You", "g_spark", "Recommendations on Home, region, languages", NULL, recsS, nr, 0 },
     { "Screens", "Appearance", "set_look", "Accent colour, Catalogue tab, Anime tab", "look", lookS, nlook, 0 },
@@ -2476,11 +2478,12 @@ static void preview_subs(float x, float y, float w, float h) {
   uint32_t col = hexcol(store_get("subsColor", "#ffffff")), ol = hexcol(store_get("subsOutlineColor", "#000000"));
   float bo = subbg_alpha(subbg_id(store_get("subsBgStyle", "0")));
   int edge = subedge_flags(store_get("subsEdge", "outline"));
+  int weight = !strcmp(store_get("subsFont", "onest"), "atkinson") ? TEXT_ATKINSON_SEMIBOLD : 600;
   int opc = atoi(store_get("subsOpacity", "100"));
   float op = opc >= 50 && opc < 100 ? opc / 100.0f : 1;
   int pos = SUBPOS_PCT[subpos_id(store_get("subsPos", "0"))];
   unsigned sig = (unsigned)px * 2654435761u ^ col ^ (ol << 1) ^ (unsigned)(bo * 1000) ^ (unsigned)opc << 20 ^
-                 (unsigned)(pos + 8) << 26 ^ (unsigned)edge * 40503u;
+                 (unsigned)(pos + 8) << 26 ^ (unsigned)edge * 40503u ^ (unsigned)weight * 7919u;
   if (sig != subSig) {
     if (subSig)
       subAt = app_now();
@@ -2489,15 +2492,16 @@ static void preview_subs(float x, float y, float w, float h) {
   gfx_rrect_v(x, y, w, h, 18, BLACK_A(0), BLACK_A(170)); /* the player's shade at the foot */
   const char *line = T("I came back to tell you something.");
   float maxW = w - 80, lh = text_line_height(px) * 1.1f;
-  static int cPx, cN;
+  static int cPx, cWeight, cN;
   static float cW, cMax;
   static unsigned cLg; /* measured once per size and language */
-  if (cPx != px || cLg != i18n_gen() || cMax != maxW) {
+  if (cPx != px || cWeight != weight || cLg != i18n_gen() || cMax != maxW) {
     cPx = px;
+    cWeight = weight;
     cLg = i18n_gen();
     cMax = maxW;
-    cN = text_wrap_count(line, maxW, 2, px, 600, 0);
-    cW = text_width(line, px, 600, 0);
+    cN = text_wrap_count(line, maxW, 2, px, weight, 0);
+    cW = text_width(line, px, weight, 0);
   }
   int n = cN;
   float ty = fmaxf(y + 8.0f, y + h - 24 - h * pos / 100.0f - n * lh); /* (the position, as a share of the picture) */
@@ -2522,15 +2526,15 @@ static void preview_subs(float x, float y, float w, float h) {
       float so[3][2], sa[3];
       subedge_shadow(px, so, sa);
       for (int d = 2; d >= 0; d--)
-        text_draw_wrapped(line, x + dx + w / 2 + so[d][0], ty + dy + so[d][1], maxW, 2, px, 600, col_alpha(ol, sa[d]),
+        text_draw_wrapped(line, x + dx + w / 2 + so[d][0], ty + dy + so[d][1], maxW, 2, px, weight, col_alpha(ol, sa[d]),
                           0, ALIGN_CENTER, lh);
     }
     for (int d = 0; d < 8 && (edge & SUBEDGE_OUTLINE); d++) {
       float an = d * 0.785f, ox = cosf(an) * 2.2f, oy = sinf(an) * 2.2f;
-      text_draw_wrapped(line, x + dx + w / 2 + ox, ty + dy + oy, maxW, 2, px, 600, col_alpha(ol, 0.9f), 0, ALIGN_CENTER,
+      text_draw_wrapped(line, x + dx + w / 2 + ox, ty + dy + oy, maxW, 2, px, weight, col_alpha(ol, 0.9f), 0, ALIGN_CENTER,
                         lh);
     }
-    text_draw_wrapped(line, x + dx + w / 2, ty + dy, maxW, 2, px, 600, col, 0, ALIGN_CENTER, lh);
+    text_draw_wrapped(line, x + dx + w / 2, ty + dy, maxW, 2, px, weight, col, 0, ALIGN_CENTER, lh);
   }
   if (lr == -1)
     gfx_opacity_pop();
