@@ -474,7 +474,8 @@ static struct {
   /* the stream as its addon gave it (headers, group, file facts); the subtitles addons installed for this video, the
      language chosen in their tab */
   Stream st;
-  int nSubAddons;
+  SubFindSource adxSources[SUBS_ADDONS_MAX];
+  int nAdxSources;
   char subLang[24];
   int browseProvider; /* source order + 1, or zero to browse by language */
   unsigned ytTok;
@@ -1645,16 +1646,21 @@ static void on_subs(SubEntry *subs, int n, int ok, void *ud) {
 }
 /* the addons' lists (the stream's own, every subtitles addon's): each answer replaces the list with all that came so
    far; nothing from anyone: asked again 15, 30 and 45 s later */
-static void on_adx(SubEntry *subs, int n, int final, int ok, int preferredPending, void *ud) {
+static void on_adx(SubEntry *subs, int n, int final, int ok, int preferredPending,
+                   const SubFindSource *sources, int nsrc, void *ud) {
   if (!P.open || (unsigned)(uintptr_t)ud != P.adxReq) {
     free(subs);
     return;
   }
   P.adxPreferredPending = preferredPending;
-  if (final && !ok && !n && P.adxTry < 3 && P.nSubAddons) {
+  P.nAdxSources = nsrc;
+  if (nsrc)
+    memcpy(P.adxSources, sources, nsrc * sizeof *sources);
+  if (final && !ok && !n && P.adxTry < 3 && nsrc) {
     free(subs);
     P.adxRetryAt = now_() + (P.adxTry + 1) * 15;
     auto_sub();
+    refresh_tray(4);
     return;
   }
   free(P.adx);
@@ -1740,7 +1746,7 @@ static void load_addon_subs(int n) {
   P.adxUsePreference = !!*preferred;
   P.adxTry = n;
   P.adxReq = ++subtitleRequest;
-  P.nSubAddons = subs_addons_for(P.type, P.vid);
+  P.browseProvider = 0;
   SubQuery q;
   fill_sub_query(&q);
   SubEntry *own = NULL;
@@ -4627,7 +4633,7 @@ static void tray_data(void) {
     TCol *c1 = &P.tray.cols[0], *c2 = &P.tray.cols[1], *c3 = &P.tray.cols[2], *c4 = &P.tray.cols[3];
     P.tray.ncols = 4;
     int addonsTab = 0;
-    if (!P.isTrailer && (P.nSubAddons > 0 || P.nAdx > 0)) {
+    if (!P.isTrailer && (P.nAdxSources > 0 || P.nAdx > 0)) {
       P.tray.ntabs = 2;
       snprintf(P.tray.tabs[0], 48, "%s", T("Subtitles"));
       snprintf(P.tray.tabs[1], 48, "%s", T("Addons"));
@@ -4777,20 +4783,19 @@ static void tray_data(void) {
         if (onKey[0] && !strcmp(onKey, keys[q]))
           x->d = 1;
       } /* d: the tick (a subtitle of this language is on); on: the language shown beside */
-      /* List installed providers themselves, even before they answer or if there is no subtitle for this file. */
-      const cJSON *addon;
-      int order = 0;
-      cJSON_ArrayForEach(addon, sb_addons()) {
-        order++;
-        if (!addon_serves_subs(addon, P.type, P.vid))
-          continue;
+      int pending = P.browseProvider ? 0 : P.adxLoading;
+      for (int i = 0; i < P.nAdxSources; i++) {
+        const SubFindSource *source = &P.adxSources[i];
+        int order = source->order;
         x = col_add(c1, 4);
-        snprintf(x->lb, sizeof x->lb, "%s", addon_name(addon));
+        snprintf(x->lb, sizeof x->lb, "%s", source->name);
         snprintf(x->u, sizeof x->u, "provider:%d", order);
         x->i = order;
         x->on = P.browseProvider == order + 1;
-        if (x->on)
+        if (x->on) {
+          pending = source->pending;
           snprintf(c2->title, sizeof c2->title, "%s", x->lb);
+        }
       }
       for (int i = 0; i < P.nAdx; i++) {
         const SubEntry *e = &P.adx[i];
@@ -4835,7 +4840,7 @@ static void tray_data(void) {
         x->i = i;
         snprintf(x->u, 1024, "%s", e->url);
       }
-      if (!c2->n && P.adxLoading) {
+      if (!c2->n && pending) {
         col_add(c2, 1);
         col_add(c2, 1);
       } else if (!c2->n && (nk || P.browseProvider)) {
