@@ -1133,6 +1133,28 @@ static void say_resume(void) {
 static const char *want_sub(void) {
   return store_get("subsLang", "eng");
 }
+/* Settings > Subtitles > "Subtitles shown": All lists every language; "My languages" lists the languages this viewer
+   reads: the subtitle language, the audio language (when it is picked by itself) and the app's own. A track with no
+   language is always listed, and so is the one that is playing (tray_data keeps its row). With none of the three set,
+   everything is listed rather than nothing */
+static int sub_lang_shown(const char *lang) {
+  if (strcmp(store_get("subsShown", "all"), "mine") || !lang || !*lang)
+    return 1;
+  const char *mine[3] = { want_sub(),
+                          !strcmp(store_get("enableDefaultAudioTrack", "true"), "true")
+                              ? store_get("defaultAudioTrack", "")
+                              : "",
+                          i18n_lang() };
+  int any = 0;
+  for (int i = 0; i < 3; i++) {
+    if (!mine[i] || !*mine[i])
+      continue;
+    any = 1;
+    if (subs_lang_match(lang, mine[i]))
+      return 1;
+  }
+  return !any;
+}
 static int size_idx(void) {
   return subsize_id(store_get("subtitleSize", "2"));
 }
@@ -4638,19 +4660,27 @@ static void tray_data(void) {
           snprintf(x->lb, 200, "%s", T("None in this file"));
         } else
           for (int i = 0; i < P.nEmb; i++) {
+            char k[16];
+            snprintf(k, sizeof k, "emb:%d", P.emb[i].idx);
+            if (!sub_lang_shown(P.emb[i].lang) && strcmp(P.curSub, k))
+              continue; /* (Subtitles shown: the one on stays) */
             x = col_add(c1, 4);
             emb_label(i, x->lb, 200);
             x->i = P.emb[i].idx;
-            char k[16];
-            snprintf(k, sizeof k, "emb:%d", P.emb[i].idx);
             x->on = !strcmp(P.curSub, k);
             x->spin = x->on && SL.wait;
             snprintf(x->u, 1024, "%s", k);
           }
+        if (P.nEmb && c1->n == 1) { /* only Off: the file's tracks are all in other languages */
+          x = col_add(c1, 0);
+          snprintf(x->lb, 200, "%s", T("None in your languages"));
+        }
       }
       /* the built-in OpenSubtitles list (the addons' are in their own tab) */
       int onExt = sub_row(1, P.ext, P.nExt);
       for (int i = 0; i < P.nExt; i++) {
+        if (!sub_lang_shown(P.ext[i].lang) && i != onExt)
+          continue;
         int same = 0;
         for (int j = 0; j < P.nExt; j++)
           if (!strcmp(P.ext[j].lang, P.ext[i].lang))
@@ -4673,7 +4703,7 @@ static void tray_data(void) {
           col_add(c2, 1);
         } else {
           x = col_add(c2, 0);
-          snprintf(x->lb, 200, "%s", T("None found"));
+          snprintf(x->lb, 200, "%s", T(P.nExt ? "None in your languages" : "None found"));
         }
       }
     } else {
@@ -4687,6 +4717,8 @@ static void tray_data(void) {
       for (int i = 0; i < P.nAdx; i++) {
         const SubEntry *e = &P.adx[i];
         const char *k = e->lang;
+        if (!sub_lang_shown(k) && i != onAdx)
+          continue; /* (Subtitles shown; the language of the one on stays) */
         int f = -1;
         for (int q = 0; q < nk; q++)
           if (!strcmp(keys[q], k))
@@ -4764,8 +4796,8 @@ static void tray_data(void) {
           col_add(c1, 1);
           col_add(c1, 1);
         } else {
-          x = col_add(c1, 0);
-          snprintf(x->lb, 200, "%s", T("None found"));
+          x = col_add(c1, 0); /* (results exist but Subtitles shown hides every one: not "None found") */
+          snprintf(x->lb, 200, "%s", T(P.nAdx ? "None in your languages" : "None found"));
         }
       }
       if (!c2->title[0])

@@ -323,6 +323,10 @@ static void done(const Rel *best, int manual) {
   }
   changed();
 }
+/* Settings > About "Check for updates automatically" (updAuto; on Windows the setup's box too) */
+static int auto_on(void) {
+  return strcmp(store_get("updAuto", "true"), "false") != 0;
+}
 static void on_releases(int st, const unsigned char *body, size_t len, void *ud);
 static void on_manifest(int st, const unsigned char *body, size_t len, void *ud) {
   (void)len;
@@ -360,7 +364,10 @@ static void on_manifest(int st, const unsigned char *body, size_t len, void *ud)
   cJSON_Delete(m);
   if (ok)
     done(&r, manual);
-  else {
+  else if (!manual && !auto_on()) { /* switched off while the website answered: no second request */
+    U.state = UPD_IDLE;
+    changed();
+  } else {
     const char *gh = getenv("SB_UPD_GH");
     net_get_timeout(gh ? gh : UPD_GH, 15000, on_releases, ud);
   } /* no manifest, or none for this package: the release list */
@@ -813,15 +820,16 @@ void update_tick(float dt) {
   }
   /* the check, once the start is over and calm: 8 s in, the splash gone, no film, no key for a moment */
   /* every start checks (one small request), then every 6 hours while the app stays open, 10 minutes after a check
-     that got no answer; each when nothing plays and nothing is being pressed */
-  if (!U.started && app_now() > 8 && app_splash_done && !player_open() && app_idle() > 1) {
+     that got no answer; each when nothing plays and nothing is being pressed. Settings > About "Check for updates
+     automatically" off (updAuto, or the Windows setup's box): none of these; Check for updates still asks */
+  if (!U.started && app_now() > 8 && app_splash_done && !player_open() && app_idle() > 1 && auto_on()) {
     U.started = 1;
     nextAt = app_now() + 6 * 3600;
     forceCheck = 1;
     update_check(0);
     forceCheck = 0;
   } else if (U.started && nextAt && app_now() >= nextAt && !player_open() && app_idle() > 1 &&
-             U.state != UPD_CHECKING && U.state != UPD_INSTALLING) {
+             U.state != UPD_CHECKING && U.state != UPD_INSTALLING && auto_on()) {
     nextAt = app_now() + 6 * 3600;
     forceCheck = 1;
     update_check(0);
