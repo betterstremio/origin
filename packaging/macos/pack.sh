@@ -31,7 +31,7 @@ else echo "WARNING: no P2P engine at $ENGINE (tools/build-engine.sh mac): this p
 cp -R "$ROOT/assets" "$A/Contents/Resources/assets"
 printf '{\n  "id": "%s",\n  "version": "%s",\n  "title": "Origin"\n}\n' "$APPID" "$V" > "$A/Contents/Resources/appinfo.json"
 L="$A/Contents/Resources/licenses"; cp -R "$ROOT/third_party/licenses" "$L"
-rm -rf "$L/dovi" "$L/mingw-w64-runtime-copyright.txt" "$L/mpv-SOURCE.txt" "$L/mpv-ios-SOURCE.txt"; cp "$ROOT/LICENSE" "$L/Origin-GPL-3.0.txt"
+rm -rf "$L/dovi" "$L/mingw-w64-runtime-copyright.txt" "$L/mpv-SOURCE.txt" "$L/mpv-ios-SOURCE.txt" "$L/mpv-tvos-SOURCE.txt"; cp "$ROOT/LICENSE" "$L/Origin-GPL-3.0.txt"
 
 # the icon, from the 256-pixel PNG every package uses
 I="$P/Origin.iconset"; mkdir -p "$I"

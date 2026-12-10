@@ -26,9 +26,9 @@ tools/build.sh ios                             # the Origin binary (iOS 15 or la
 packaging/ios/pack.sh                          # the IPA to sideload (unsigned: AltStore, SideStore or Sideloadly sign it)
 IOS_SLICE=simulator packaging/ios/pack.sh      # Origin.app for xcrun simctl install
 
-tools/apple/build-deps.sh tvos                 # tvOS, on a Mac: the same libraries without libmpv (none for tvOS yet)
+tools/apple/build-deps.sh tvos                 # tvOS, on a Mac: the same libraries; libmpv is MPVKit's, linked into one dylib (about 400 MB fetched)
 tools/build.sh tvos                            # the Origin binary (tvOS 15 or later; TVOS_SLICE=simulator for Xcode's simulator)
-packaging/tvos/pack.sh                         # the IPA for an Apple TV (sign it with your own Apple ID; no player yet)
+packaging/tvos/pack.sh                         # the IPA for an Apple TV (sign it with your own Apple ID)
 
 tools/release.sh build X.Y.Z                   # every package from empty folders, into dist/X.Y.Z
 tools/release.sh mac X.Y.Z                     # on a Mac, the same commit: the DMG, then copied into that dist/X.Y.Z
