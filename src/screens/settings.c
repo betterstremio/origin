@@ -14,6 +14,7 @@
 #include "platform/plat.h"
 #include "core/keys.h"
 #include "core/i18n.h"
+#include "core/bgtrailer.h"
 #include "core/store.h"
 #include "core/json.h"
 #include "core/addons.h"
@@ -274,7 +275,7 @@ enum { PB_AUTO, PB_LANG, PB_BEST, PB_ORIG, PB_SUBS, PB_RES, PB_QUAL, PB_TYPE, PB
 enum { AB_ON, AB_MODE, AB_NOLANG, AB_ORDER, AB_N };
 static Setting recsS[12 + RECS_MAX_LANGS];
 static Setting prefBase[PB_N], prefS[PB_N], autoBase[AB_N], autoS[AB_N];
-static Setting playBase[13], playS[13], subsS[9], audS[3], lookS[6], langS[2], keyS[5], addonS[40], acctS[1], supS[7],
+static Setting playBase[13], playS[13], subsS[10], audS[3], lookS[6], langS[2], keyS[5], addonS[40], acctS[1], supS[7],
     profS[4];
 static Opt subProviderOpts[ADDONS_MAX + 1];
 static char subProviderKeys[ADDONS_MAX][SUBS_PROVIDER_KEY_SIZE], subProviderNames[ADDONS_MAX][96];
@@ -315,6 +316,7 @@ typedef struct {
          */
 static struct {
   int zone; /* 0 cats, 1 opts, 2 pick */
+  int quick; /* the pick was opened from the phone's root (Language): Back and a choice return there */
   int cat, idx, pick, shown;
   char acct[200];
   Nudge nudge;
@@ -532,7 +534,7 @@ static int recs_opts(void) {
   set_s(
       &recsS[n++], "bgPreview", "Preview on focus",
       "Short clips and trailers come from IMDb and work with any addons. The title itself needs a self-hosted AIOStreams or another provider with no rate limit",
-      PREV, 4, strcmp(store_get("bgTrailer", "true"), "false") ? "imdb" : "off");
+      PREV, 4, strcmp(store_get("bgTrailer", bgt_default_on()), "false") ? "imdb" : "off");
   set_s(&recsS[n++], "recsHideCinema", "Hide films still in cinemas", "Leaves out films out less than 30 days ago", OO,
         2, "false");
   set_s(&recsS[n++], "recsPaused", "Pause history", "What you watch from now on is not used for picks", OO, 2, "false");
@@ -976,7 +978,7 @@ static int rank_refresh(void) {
 }
 /* the rows of Playback, Preferences and Autoplay as shown (they come and go with the settings they depend on) */
 static void play_layout(void) {
-  int on = strcmp(store_get("bgTrailer", "true"), "false") != 0, n = 0;
+  int on = strcmp(store_get("bgTrailer", bgt_default_on()), "false") != 0, n = 0;
   rank_refresh();
   for (int i = 0; i < 4; i++) {
     playS[n++] = playBase[i];
@@ -1061,7 +1063,7 @@ static void build(void) {
         "How much of the film is loaded ahead. Longer uses up to 1 or 2 GB of memory", BUFA, 3, "0");
   set_s(&playBase[2], "aspectMode", "Picture size", "Original, fill the screen or zoom", ASPECT, 3, "fit");
   set_s(&playBase[3], "bgTrailer", "Background trailers", "A trailer plays in the focused card after a few seconds", OO,
-        2, "true");
+        2, bgt_default_on());
   set_s(&autoBase[AB_ON], "autoBest", "Play automatically", "", OO, 2, "false");
   set_s(&autoBase[AB_MODE], "autoBestMode", "Pick", BEST_FIRST_DS, BESTM, 2, "best");
   autoBase[AB_MODE].sub = 1; /* (right under the best stream's switch while it is on: play_layout) */
@@ -1098,6 +1100,10 @@ static void build(void) {
         sizeof SUBPOS / sizeof *SUBPOS, "0");
   set_s(&subsS[8], "subsAssStyle", "Styled subtitles",
         "Signs, fonts and effects as the film\xe2\x80\x99s own ASS / SSA subtitles draw them", ASSO, 2, "styled");
+  set_s(&subsS[9], "subsAutoSync", "Sync subtitles automatically",
+        "Lines up a downloaded subtitle that is out of time with the film. Off keeps the timing it comes with, for "
+        "add-ons that already sync theirs. You can still sync by hand in the player",
+        OO, 2, "true");
   int naud = 0; /* (DTS: only where the app converts it; the startup sound: only where the package has one) */
   if (SB_HAS_DTS)
     set_s(&audS[naud++], "dtsMode", "DTS sound",
@@ -1196,7 +1202,7 @@ static void build(void) {
       0 }, /* (the counts: play_layout) */
     { "Watch", "Autoplay", "g_bolt", "Plays a stream by itself", NULL, autoS, AB_N, 0 },
     { "Watch", "Playback", "set_play", "Seek step, next episode, picture size", NULL, playS, 6, 0 },
-    { "Watch", "Subtitles", "set_subs", "Size, colour, opacity, background, provider", "subs", subsS, 9, 0 },
+    { "Watch", "Subtitles", "set_subs", "Size, colour, opacity, background, provider", "subs", subsS, 10, 0 },
     { "Watch", "Audio", "set_aud", "DTS, interface sounds", NULL, audS, naud, 0 },
     { "Watch", "For You", "g_spark", "Recommendations on Home, region, languages", NULL, recsS, nr, 0 },
     { "Screens", "Appearance", "set_look", "Accent colour, Catalogue tab, Anime tab", "look", lookS, nlook, 0 },
@@ -1302,6 +1308,7 @@ static void enter(const void *p) {
   ordMode = 0;
   ordLift = -1;
   S.zone = 0;
+  S.quick = 0;
   S.cat = 0;
   S.idx = 0;
   S.pick = -1;
@@ -1362,6 +1369,17 @@ static void on_sync_addons(int changed, void *ud) {
   }
   subs_provider_opts();
   S.dirty = 1;
+}
+static void on_logout_asked(int yes, void *ud) {
+  (void)ud;
+  if (yes)
+    logout();
+}
+/* signing out takes the sign-in off this device: asked first, as the other things with a cost are (a press of OK on the
+   row, or a tap on a phone, is easy to make by mistake) */
+static void ask_logout(void) {
+  confirm_show(T("Log out?"), T("You will need to sign in again on this device."), T("Log out"), T("Cancel"),
+               on_logout_asked, NULL);
 }
 static void on_sync_lib(int changed, void *ud) {
   (void)ud;
@@ -1954,7 +1972,8 @@ static void close_pick(void) {
     ord_drop();
     S.dirty = 1;
   } /* (the page stays set while it fades out) */
-  S.zone = 1;
+  S.zone = S.quick ? 0 : 1;
+  S.quick = 0;
   S.pick = -1;
   tween_to(&S.pkA, 0, 0.22f, EASE_CSS_EASE);
   tween_to(&S.pkX, 0, 0.26f, EASE_SNAP);
@@ -2037,7 +2056,7 @@ static int key(int k) {
     int c = S.cat;
     if (cats[c].out && (k == K_OK || k == K_RIGHT)) {
       if (k == K_OK)
-        logout();
+        ask_logout();
       else
         nudge_start(&S.nudge, k);
       return 1;
@@ -2225,7 +2244,7 @@ static int key(int k) {
       else if (!strcmp(op->k, "__check"))
         update_check(1);
       else if (!strcmp(op->k, "__logout"))
-        logout();
+        ask_logout();
       return 1;
     } /* (only Log out signs out: a row with no action of its own does nothing) */
     if (is_switch(op)) {
@@ -3042,7 +3061,7 @@ static void ph_cat(int i, int b) {
   if (i < 0 || i >= ncat)
     return;
   if (cats[i].out) {
-    logout();
+    ask_logout();
     return;
   }
   S.cat = i;
@@ -3050,6 +3069,22 @@ static void ph_cat(int i, int b) {
   S.idx = 0;
   show_cat(i, 1);
   scroller_set(&phS[1], 0);
+}
+/* Language, first on the root: its choices open at once (Home, gear, Language, pick) */
+static void ph_lang(int a, int b) {
+  (void)a;
+  (void)b;
+  int lc = cat_of(langS);
+  if (lc < 0)
+    return;
+  S.cat = lc;
+  S.idx = 0;
+  S.zone = 1;
+  key(K_OK);
+  if (S.zone == 2) {
+    S.quick = 1;
+    scroller_set(&phS[2], 0);
+  }
 }
 static void ph_row(int j, int b) {
   (void)b;
@@ -3113,8 +3148,31 @@ static void draw_phone(void) {
       text_draw(S.acct, PH_M, y + 4, PH_TX_SMALL + 1, 600, PH_TXT2, 0, W, ALIGN_LEFT);
       y += 32;
     }
+    int lc = cat_of(langS);
+    if (lc >= 0) { /* the language of the app: one tap from the root, its value read at a glance */
+      char vb[160];
+      const char *v = val_text(&langS[0], vb, sizeof vb);
+      float h = 56, vw = text_width(v, PH_TX_BODY + 1, 600, 0);
+      if (vw > W * 0.5f)
+        vw = W * 0.5f;
+      int pr = touch_pressed(NULL, ph_lang, 0, 0);
+      if (pr)
+        gfx_rrect(PH_M - 8, y, W + 16, h, 10, WHITE_A(18));
+      icon_draw(cats[lc].ic, PH_M, y + h / 2 - 12, 24, PH_TXT2);
+      text_draw(T("Language"), PH_M + 40, y + h / 2 - text_line_height(PH_TX_BODY + 2) / 2.0f, PH_TX_BODY + 2, 600,
+                PH_TXT, 0, W - 60 - vw, ALIGN_LEFT);
+      text_draw(v, PH_M + W - 26, y + h / 2 - text_line_height(PH_TX_BODY + 1) / 2.0f, PH_TX_BODY + 1, 600,
+                SET_VALUE, 0, vw + 2, ALIGN_RIGHT);
+      icon_draw_rot("ph_back", PH_M + W - 14, y + h / 2 - 9, 18, WHITE_A(70), 180);
+      hit_act(PH_M - 8, y, W + 16, h, ph_lang, 0, 0);
+      y += h;
+      gfx_rect(PH_M, y, W, 1, WHITE_A(14));
+      y += 9;
+    }
     for (int i = 0; i < ncat; i++) {
       const Cat *c = &cats[i];
+      if (i == lc && c->n == 1)
+        continue; /* only the language itself: the row above is all of it */
       float h = c->ds && *c->ds ? 64 : 52;
       int pr = touch_pressed(NULL, ph_cat, i, 0);
       if (pr)
@@ -3188,7 +3246,11 @@ static void draw_phone(void) {
         gfx_rrect(PH_M - 8, y, W + 16, h, 10, WHITE_A(18));
       char ob[160];
       const char *lb = ordMode ? ord_label(j, ob, sizeof ob)
-                       : !strcmp(o->k, "uiLang") ? i18n_lang_name(o->opts[j].v) : T(o->opts[j].lb);
+                       : !strcmp(o->k, "uiLang")
+                           ? (!strcmp(o->opts[j].v, "auto")
+                                  ? T1("Auto ({lang})", "lang", i18n_lang_name(i18n_tv_lang()))
+                                  : i18n_lang_name(o->opts[j].v))
+                           : T(o->opts[j].lb);
       text_draw(lb, PH_M, y + h / 2 - text_line_height(PH_TX_BODY + 1) / 2.0f, PH_TX_BODY + 1, on ? 700 : 500,
                 on ? PH_TXT : PH_TXT2, 0, W - (ordMode && on ? 100 : 40), ALIGN_LEFT);
       hit_act(PH_M - 8, y, W + 16, h, ph_pick, j, 0);
