@@ -35,6 +35,7 @@
 #include <strings.h>
 #include <time.h>
 #include "core/hit.h"
+#include "core/reltime.h"
 
 #define EP_W 617.0f /* episode card 589 + gap */
 #define MAXBTN 8
@@ -73,6 +74,7 @@ static struct {
   float pplY, btnsY0;
   char facts[2][160];
   int nfacts;
+  time_t liveFactsAt;
   Btn btn[MAXBTN];
   int btnIdx, nbtn;
   FPill pill;
@@ -141,6 +143,8 @@ const char *detail_id(void) {
 /* episodic: a series, or a title of another kind whose details list videos of their own (an addon's anime, a channel);
    a title whose details name a default video plays that one, as a film */
 static int is_series(void) {
+  if (!strcmp(D.p.it.type, "tv"))
+    return 0;
   if (!strcmp(D.p.it.type, "series"))
     return 1;
   if (!D.meta || !strcmp(D.p.it.type, "movie") || js_str(js_obj(D.meta, "behaviorHints"), "defaultVideoId", NULL))
@@ -154,6 +158,8 @@ static int is_series(void) {
   return 0;
 }
 static const char *film_vid(void) {
+  if (!strcmp(D.p.it.type, "tv"))
+    return D.p.it.id;
   const char *dv = js_str(js_obj(D.meta, "behaviorHints"), "defaultVideoId", NULL);
   return dv && *dv ? dv : D.p.it.id;
 }
@@ -621,7 +627,7 @@ static int eye_ep(const char **lbl, const char **icon, float *w) {
 }
 static void btn_act(int kind) {
   if (kind == B_PLAY) {
-    if (best_on())
+    if (best_on() && strcmp(D.p.it.type, "tv"))
       play_best();
     else {
       char vid[80];
@@ -807,9 +813,38 @@ static int num_after(const char *s, const char *pre, const char *post) { /* "won
   }
   return -1;
 }
+static void programme_facts(void) {
+  time_t now = time(NULL), nextAt = 0, currentAt = 0;
+  const char *current = "", *next = "";
+  const cJSON *programme;
+  cJSON_ArrayForEach(programme, js_arr(D.meta, "videos")) {
+    const char *name = js_str(programme, "title", js_str(programme, "name", ""));
+    time_t start, end;
+    if (!*name || !sb_parse_release(js_str(programme, "startTime", ""), &start) ||
+        !sb_parse_release(js_str(programme, "endTime", ""), &end) || end <= start)
+      continue;
+    if (start <= now && now < end && (!currentAt || start > currentAt)) {
+      current = name;
+      currentAt = start;
+    } else if (start > now && (!nextAt || start < nextAt)) {
+      next = name;
+      nextAt = start;
+    }
+  }
+  if (*current)
+    snprintf(D.facts[0], sizeof D.facts[0], "%s", T1("On now: {name}", "name", current));
+  if (*next)
+    snprintf(D.facts[1], sizeof D.facts[1], "%s", T1("Up next: {name}", "name", next));
+  D.nfacts = *current || *next;
+  D.liveFactsAt = now + 30;
+}
 static void facts_build(void) {
   D.nfacts = 0;
   D.facts[0][0] = D.facts[1][0] = 0;
+  if (!strcmp(D.p.it.type, "tv")) {
+    programme_facts();
+    return;
+  }
   const char *as = js_str(D.meta, "awards", "");
   int n;
   char ns[16];
@@ -1697,6 +1732,8 @@ static int key_in(int k) {
   return 1;
 }
 static void tick(float dt) {
+  if (D.meta && !strcmp(D.p.it.type, "tv") && time(NULL) >= D.liveFactsAt)
+    facts_build();
   if (D.meta && (rsLib != lib_version() || rsEp != D.epIdx || rsW != SB_W || rsGen != i18n_gen()))
     make_btns(); /* a place to resume from came or went (back from playing, another episode): the restart button */
   nudge_tick(&D.nudge, dt);
