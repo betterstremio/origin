@@ -27,9 +27,9 @@ other User-Agents, and a stream request can carry headers that the addon supplie
   addons, or Cinemeta, for the episode lists of series you watched recently. With the Anime tab on, Origin uses its
   copy of the Anime Kitsu addon's description while it is under seven days old, and otherwise loads it from
   `anime-kitsu.strem.fun`.
-- **DNS fallback.** Some internet providers block TMDB. If a connection to `api.themoviedb.org`, `image.tmdb.org`, or
-  the Share logs service at `api.telegra.ph` fails, Origin may look up that host name over DNS-over-HTTPS: first at
-  Cloudflare (`cloudflare-dns.com`), then at Google (`dns.google`). They see the host name and Origin's User-Agent.
+- **DNS fallback.** If a connection to `api.themoviedb.org`, `image.tmdb.org`, `api.trakt.tv`, or the Share logs
+  service at `api.telegra.ph` fails, Origin may look up that host name over DNS-over-HTTPS, first at Cloudflare
+  (`cloudflare-dns.com`), then at Google (`dns.google`). They see the host name and Origin's User-Agent.
 - **Android only:** choosing the best stream is on by default. The first time Origin checks that setting, it can
   measure your connection in the background, even before you play anything (see "Play the best stream automatically"
   below).
