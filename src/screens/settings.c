@@ -142,13 +142,51 @@ static unsigned qual_mask(const char *list) { /* the ticked types as bits (QUALO
   }
   return m ? m : 15u;
 }
+static int is_sub_filter(const Setting *o) {
+  return !strcmp(o->k, "subsShown");
+}
+static void toggle_filter_language(const char *code) {
+  const cJSON *saved = store_node("subsShownLanguages"), *entry;
+  cJSON *list = cJSON_CreateArray();
+  if (!list)
+    return;
+  int removed = 0;
+  cJSON_ArrayForEach(entry, cJSON_IsArray(saved) ? saved : NULL) {
+    if (!cJSON_IsString(entry))
+      continue;
+    if (subs_lang_match(code, entry->valuestring)) {
+      removed = 1;
+    } else if (!cJSON_AddItemToArray(list, cJSON_CreateString(entry->valuestring))) {
+      cJSON_Delete(list);
+      return;
+    }
+  }
+  if (!removed && !cJSON_AddItemToArray(list, cJSON_CreateString(code))) {
+    cJSON_Delete(list);
+    return;
+  }
+  int count = cJSON_GetArraySize(list);
+  if (store_set_node("subsShownLanguages", list))
+    store_set("subsShown", count ? "custom" : "all");
+}
 static int is_track_language(const Setting *o) {
-  return !strcmp(o->k, "subsLang") || !strcmp(o->k, "defaultAudioTrack");
+  return !strcmp(o->k, "subsLang") || !strcmp(o->k, "defaultAudioTrack") || is_sub_filter(o);
+}
+static int filter_language_selected(const char *code) {
+  const cJSON *list = store_node("subsShownLanguages"), *entry;
+  if (!cJSON_IsArray(list))
+    return 0;
+  cJSON_ArrayForEach(entry, list)
+    if (cJSON_IsString(entry) && subs_lang_match(code, entry->valuestring))
+      return 1;
+  return 0;
 }
 static int choice_selected(const Setting *o, int i, const char *value) {
   if (!strcmp(o->k, "prefQuality"))
     return (int)(qual_mask(value) >> i & 1u);
   const char *code = o->opts[i].v;
+  if (is_sub_filter(o) && !strcmp(value, "custom"))
+    return filter_language_selected(code);
   return code != searchLanguages && code != allLanguages &&
          (!strcmp(code, value) || (is_track_language(o) && subs_lang_match(code, value)));
 }
@@ -165,7 +203,7 @@ static int contains_folded(const char *text, const char *query) {
 }
 static int prepare_language_picker(const Setting *o, int all) {
   if (!languageChoices) {
-    size_t capacity = subs_lang_count() + sizeof COMMON_LANGUAGES / sizeof *COMMON_LANGUAGES + 2;
+    size_t capacity = subs_lang_count() + sizeof COMMON_LANGUAGES / sizeof *COMMON_LANGUAGES + 4;
     languageChoices = malloc(capacity * sizeof *languageChoices);
   }
   if (!languageChoices)
@@ -178,8 +216,25 @@ static int prepare_language_picker(const Setting *o, int all) {
     languageChoices[n++] = (Opt){ allLanguages, allLanguages };
     for (int i = 0; i < o->nopts; i++)
       languageChoices[n++] = o->opts[i];
+    if (is_sub_filter(o)) {
+      for (size_t i = 1; i < sizeof COMMON_LANGUAGES / sizeof *COMMON_LANGUAGES; i++)
+        languageChoices[n++] = COMMON_LANGUAGES[i];
+      if (!strcmp(store_get(o->k, o->d), "custom")) {
+        for (int i = 0; i < subs_lang_count(); i++) {
+          const char *name;
+          const char *code = subs_lang_option(i, &name);
+          if (!filter_language_selected(code))
+            continue;
+          int listed = 0;
+          for (int j = 0; j < n && !listed; j++)
+            listed = subs_lang_match(code, languageChoices[j].v);
+          if (!listed)
+            languageChoices[n++] = (Opt){ code, name };
+        }
+      }
+    }
     const char *saved = store_get(o->k, o->d);
-    const char *name = subs_lang_name(saved);
+    const char *name = is_sub_filter(o) ? NULL : subs_lang_name(saved);
     int listed = 0;
     for (int i = 0; i < o->nopts; i++)
       listed |= choice_selected(o, i, saved);
@@ -1238,8 +1293,7 @@ static void build(void) {
         "add-ons that already sync theirs. You can still sync by hand in the player",
         OO, 2, "true");
   set_s(&subsS[10], "subsShown", "Subtitles shown",
-        "My languages lists only your subtitle language, your audio language and the app\xe2\x80\x99s. The one playing "
-        "is always listed",
+        "Choose My languages or tick the languages to show. The one playing is always listed",
         SHOWO, 2, "all");
   set_s(&subsS[11], "subsEdge", "Text edge", "Outline and drop shadow are drawn in the Outline colour", EDGE,
         sizeof EDGE / sizeof *EDGE, "outline");
@@ -1382,6 +1436,8 @@ static const char *val_text(const Setting *o, char *buf, size_t cap) {
     return buf;
   }
   const char *cur = cur_val(o);
+  if (is_sub_filter(o) && !strcmp(cur, "custom"))
+    return T("Custom");
   if (!strcmp(o->k, "prefQuality")) {
     unsigned m = qual_mask(cur);
     if (m == 15u)
@@ -2192,6 +2248,10 @@ static int key(int k) {
       }
       if (v == searchLanguages) {
         start_language_search();
+        return 1;
+      }
+      if (is_sub_filter(o) && strcmp(v, "all") && strcmp(v, "mine")) {
+        toggle_filter_language(v);
         return 1;
       }
       if (!strcmp(o->k, "prefQuality")) { /* ticks: the page stays; the last tick cannot be taken off */
