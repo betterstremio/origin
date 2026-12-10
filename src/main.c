@@ -772,6 +772,9 @@ int main(int argc, char **argv) {
   migrate_run(plat_data_dir()); /* the first run of a new app id imports the old one's data; else one stat */
   store_init(plat_data_dir()); /* before the window: the drawing size is a setting */
   boot_mark("store");
+#if SB_SETUP_PREFS
+  plat_setup_prefs_load(); /* Windows: the setup's "Check for updates automatically" box, before the first request */
+#endif
 #if SB_WINDOWED
   gfx_set_ui_zoom(atoi(store_get("uiScale", "100")) / 100.0f); /* Interface size, before the first layout */
 #endif

@@ -273,7 +273,7 @@ enum { PB_AUTO, PB_LANG, PB_BEST, PB_ORIG, PB_SUBS, PB_RES, PB_QUAL, PB_TYPE, PB
 enum { AB_ON, AB_MODE, AB_NOLANG, AB_ORDER, AB_N };
 static Setting recsS[12 + RECS_MAX_LANGS];
 static Setting prefBase[PB_N], prefS[PB_N], autoBase[AB_N], autoS[AB_N];
-static Setting playBase[12], playS[12], subsS[11], audS[3], lookS[6], langS[2], keyS[5], addonS[40], acctS[1], supS[7],
+static Setting playBase[12], playS[12], subsS[11], audS[3], lookS[6], langS[2], keyS[5], addonS[40], acctS[1], supS[8],
     profS[4];
 static Opt subProviderOpts[ADDONS_MAX + 1];
 static char subProviderKeys[ADDONS_MAX][SUBS_PROVIDER_KEY_SIZE], subProviderNames[ADDONS_MAX][96];
@@ -681,6 +681,8 @@ static int about_opts(void) {
                                : "");
     s->raw = 1;
   }
+  set_s(&supS[n++], "updAuto", "Check for updates automatically",
+        "When the app starts and every 6 hours. Off: only when you choose Check for updates", OO, 2, "true");
   set_act(&supS[n++], "__logs", "Share logs", "Share the code and describe the issue");
   if (welcome_support_url()[0])
     set_act(&supS[n++], "__support", "Support the project",
@@ -711,6 +713,13 @@ static void net_logs_set(const char *v) {
         S.idx = cats[i].n - 1;
     }
   S.dirty = 1;
+}
+/* Check for updates automatically: update_tick reads it when a check is due; on Windows the setup shows the same
+   box, so the choice is kept where the setup reads it too */
+static void upd_auto_set(void) {
+#if SB_SETUP_PREFS
+  plat_setup_prefs_save();
+#endif
 }
 /* Cache P2P streams on USB: a switch for the drive there (kept per drive), greyed with "No drive" when there is none */
 static unsigned usbSeen;
@@ -1472,6 +1481,8 @@ int settings_apply_pref(const char *k, const char *v) {
     anime_tab_changed();
   if (!strcmp(k, "netLogs"))
     net_logs_set(v);
+  if (!strcmp(k, "updAuto"))
+    upd_auto_set();
   if (!strncmp(k, "recsLang", 8) && k[8] >= '1' && k[8] <= '8' && !k[9]) {
     recs_langs_tidy(k[8] - '1', v);
     recs_rows_again();
@@ -1603,6 +1614,8 @@ static void set_val(Setting *o, const char *v, int dir) {
     anime_tab_changed();
   if (!strcmp(o->k, "netLogs"))
     net_logs_set(v);
+  if (!strcmp(o->k, "updAuto"))
+    upd_auto_set();
   if (!strncmp(o->k, "recsLang", 8) && o->k[8] >= '1' && o->k[8] <= '8' && !o->k[9]) {
     recs_langs_tidy(o->k[8] - '1', v);
     recs_rows_again();
