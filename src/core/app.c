@@ -24,6 +24,7 @@
 #include "core/prof.h"
 #include "screens/profiles.h"
 #include "ui/qrcard.h"
+#include "ui/tedit.h"
 #include "core/recs.h"
 #include "core/anilist.h"
 #include "core/anime_addon.h"
@@ -649,14 +650,18 @@ static void toast_draw(void) {
     gfx_opacity_pop();
   gfx_opacity_pop();
 }
+#if !SB_MAC_UI
 static double exitAt = -10;
+#endif
 void exit_ask(void) {
+#if !SB_MAC_UI /* a Mac app never quits on Escape or Back (Command+Q does) */
   if (NOW - exitAt < 2.5) {
     app_quit();
     return;
   }
   exitAt = NOW;
   toast(T("Press again to exit"), 2500, "\001back");
+#endif
 }
 
 /* ---- the clock ---- */
@@ -2531,6 +2536,23 @@ static void key_dispatch(int k, int repeat) {
   }
   if (screens[SCR] && screens[SCR]->key)
     screens[SCR]->key(k);
+}
+int app_edit(int cmd) {
+  Screen *sc = app_overlay ? app_overlay : screens[SCR];
+  if (!sc || player_open() || saver_on())
+    return 0;
+  if (sc->edit && sc->edit(cmd))
+    return 1;
+  if ((cmd & ~TE_SEL) != TE_PASTE)
+    return 0;
+  char c[256];
+  if (sc->text && tedit_clipboard(c, sizeof c)) { /* a line that only takes typed text (the language search) */
+    app_text(c);
+    return 1;
+  }
+  app_key(K_PASTE, 1, 0); /* a code card (TMDB, Trakt) reads the clipboard itself */
+  app_key(K_PASTE, 0, 0);
+  return 1;
 }
 void app_text(const char *utf8) {
   idle_touch();

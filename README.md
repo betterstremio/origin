@@ -67,11 +67,47 @@ Origin then shows up in the Homebrew Channel's app list and installs from there,
 </details>
 
 <details>
-<summary><b>Android TV, Google TV and Fire TV</b></summary>
+<summary><b>Android TV, Google TV, Fire TV and TV boxes (Nokia, Nvidia SHIELD and others)</b></summary>
 
-1. Download the APK. The Downloader app can fetch it from the release link and install it. On Fire TV, first turn on Settings > My Fire TV > Developer options > Install unknown apps for Downloader.
-2. Android asks once to allow installs from the app you open it with.
-3. Open Origin, choose Stremio or Nuvio at the top, and sign in by scanning the code with your phone, or with your email.
+**1. Pick the file.** All of them are on [the latest release](https://github.com/betterstremio/origin/releases/latest), and all need Android 7.0 or later.
+
+| Your device | Take |
+|---|---|
+| Fire TV Stick | `_android-armv7.apk`. Most Fire TV Sticks run a 32-bit system, even where the chip is 64-bit |
+| Nvidia SHIELD TV Pro, and Android TV or Google TV boxes and TVs with a 64-bit system | `_android-arm64.apk` |
+| Nvidia SHIELD TV (2019, the tube, not the Pro) | `_android.apk`. This model is often reported to run a 32-bit system, so the arm64 file may not install. The row below covers it |
+| Nokia and other TV boxes, or you do not know, or the one above will not install | `_android.apk`. It holds both and works on any of them, but is bigger |
+
+Fire TV needs Fire OS 6 or later (Android 7.1 and up). Look under Settings > My Fire TV > About. Fire OS 5 is Android 5.1, which is too old. Fire TV devices that run Vega OS instead of Fire OS (first the Fire TV Stick 4K Select, 2025) are reported not to install Android apps at all, so none of these files would work there. That is reported, not tried by us. Once Origin is installed it checks for new versions itself and fetches the file for its own CPU type, so you choose only the first time.
+
+**2. Allow installs from outside the store.**
+- Fire TV: Settings > My Fire TV > Developer options. If "Developer options" is missing, open About and select the device name 7 times. Then turn on Install unknown apps for the app you install with (Downloader or your file manager). If that app is not in the list yet, install it first (step 3) and come back, because on a fresh Fire TV the list shows only apps that are already installed. Older Fire OS has one switch called Apps from Unknown Sources instead.
+- Android TV and Google TV: nothing to do first. Android asks the first time you open an APK, and sends you to a settings page where you allow that one app (Downloader, your file manager or your browser).
+
+**3. Install it, by one of these ways.**
+
+*Downloader (no computer).* Install [Downloader](https://www.aftvnews.com/downloader/) (by AFTVnews) from the Amazon Appstore or Google Play. Open it, type this address in the URL box and press Go:
+
+```
+https://github.com/betterstremio/origin/releases/latest
+```
+
+Scroll to Assets, pick the file from step 1, and when the download ends choose Install. Downloader can also take a direct link, which has the version in it (use the file name from step 1, not always the arm64 one): `https://github.com/betterstremio/origin/releases/download/v<version>/io.github.betterstremio.origin_<version>_android-arm64.apk`. Downloader asks to delete the APK afterwards: say yes, it is not needed any more.
+
+*USB stick (a "pen").* Yes, this works. On a computer, download the file from step 1 and copy it to a USB stick (FAT32 first: not every Fire TV mounts exFAT) and plug it into the TV or box. Install a file manager on it from the store (Fire TV: the Amazon Appstore; Android TV: Google Play), open the stick, select the APK and choose Install. A Fire TV Stick has no USB port for a stick, so it needs an OTG adapter that also takes power. A TV box with a USB port needs nothing.
+
+*ADB over the network (from a computer).* Turn on debugging on the TV: on Fire TV, Developer options > ADB debugging; on Android TV, select Build in Settings > Device Preferences > About 7 times, then in Developer options turn on USB debugging (or Network debugging where there is one). Find the TV's address (Fire TV: Settings > My Fire TV > About > Network; Android TV: Settings > Network). With [adb](https://developer.android.com/tools/releases/platform-tools) on the computer:
+
+```
+adb connect 192.168.1.50:5555
+adb install -r path/to/the-file-from-step-1.apk
+```
+
+Replace the address with the TV's, and `path/to/the-file-from-step-1.apk` with the file you downloaded in step 1 (for a Fire TV Stick, the `_android-armv7.apk`). Approve the "Allow USB debugging?" prompt on the TV the first time. The 5555 port is for older Android TV and for Fire TV. On Google TV with Android 11 or later, Wireless debugging uses other ports: on the TV open Developer options > Wireless debugging > Pair device with pairing code, run `adb pair <ip:pairing-port>` with the address and pairing code shown there, then `adb connect` to the IP and port shown on the main Wireless debugging screen (not 5555).
+
+**4.** Open Origin, choose Stremio or Nuvio at the top, and sign in by scanning the code with your phone, or with your email.
+
+If it will not install, or opens and closes at once, say which device and Fire OS or Android version you have in [Issues](https://github.com/betterstremio/origin/issues). Origin is not yet tested on a real TV box or Fire TV stick (see Tested on below), so that report helps.
 </details>
 
 <details>
@@ -158,7 +194,7 @@ Reports are welcome, with your device and system version: [Issues](https://githu
 - Previews from IMDb look up clips on IMDb. When IMDb has none, Origin can fall back to a trailer and ask matching addons for the title's details. Only the optional "The title itself" preview asks your addons for stream links, for the card you rest on and the next one.
 - To find the next episode, Continue Watching can request episode lists for recently watched series from matching addons in the background. For IMDb titles, it may also ask Cinemeta.
 - Logs stay on the device. Sharing them is your choice: the app seals them and shows a short code.
-- Origin checks for a new version about eight seconds after it starts, once it is idle, and then about every 6 hours, on the project's website or GitHub. The check carries nothing about you or what you watch.
+- Origin checks for a new version about eight seconds after it starts, once it is idle, and then about every 6 hours, on the project's website or GitHub. Like any request, it shows your IP address and the app's version, but nothing about your account or what you watch. Turn it off with "Check for updates automatically" in Settings > About, or in the Windows setup.
 
 Every request the app makes, and who receives it: [Privacy](docs/privacy.md).
 

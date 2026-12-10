@@ -298,9 +298,11 @@ static int key(int k) {
     if (P.mode == PF_SIGNIN) {
       close_now();
       login_back_to_form();
-    } else if (P.mode == PF_START && current_locked())
+    } else if (P.mode == PF_START && current_locked()) {
+#if !SB_MAC_UI
       app_quit();
-    else
+#endif
+    } else
       close_now();
   }
   return 1;

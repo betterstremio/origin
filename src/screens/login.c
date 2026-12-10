@@ -13,6 +13,7 @@
 #include "ui/glass.h"
 #include "ui/widgets.h"
 #include "ui/osk.h"
+#include "ui/tedit.h"
 #include "platform/plat.h"
 #include <SDL2/SDL.h>
 #include <stdio.h>
@@ -50,6 +51,8 @@ static struct {
   Nudge nudge;
   double t0;
   Osk osk;
+  TEdit te; /* the caret and selection in the field being edited (email or password) */
+  int teZone; /* the field te belongs to */
 } L;
 
 static void reveal(void) {
@@ -335,6 +338,43 @@ void login_tab(int reverse) {
 }
 #endif
 
+/* the line being edited and its caret: the caret goes to the end when another field starts (or the text was changed
+   under it, as the TV's keyboard does) */
+static char *edit_line(void) {
+  char *f = L.zone ? L.pass : L.email;
+  if (!L.editing)
+    L.teZone = -1;
+  else if (L.teZone != L.zone) {
+    L.teZone = L.zone;
+    L.te.len = -1;
+  }
+  tedit_sync(&L.te, f);
+  return f;
+}
+#if SB_MAC_UI
+/* a keyboard types into the field the focus is on: no OK needed first (Command+V and a password manager's typing
+   need none either) */
+static int field_start(void) {
+  if (L.done || L.loadingProfiles || L.zone > 1 || L.osk.open)
+    return 0;
+  if (!L.editing) {
+    L.editing = 1;
+    SDL_StartTextInput();
+  }
+  return 1;
+}
+#endif
+static int edit(int cmd) {
+#if SB_MAC_UI
+  if (!field_start())
+    return 0;
+  char *f = edit_line();
+  return tedit_cmd(&L.te, f, 126, cmd, L.zone == 1);
+#else
+  (void)cmd;
+  return 0;
+#endif
+}
 static int key(int k) {
   if (L.done)
     return 1;
@@ -357,6 +397,13 @@ static int key(int k) {
     return 1;
   }
   if (L.editing) {
+#if SB_MAC_UI
+    if (k == K_BACK) { /* Escape: out of the field (the characters stay) */
+      L.editing = 0;
+      SDL_StopTextInput();
+      return 1;
+    }
+#endif
     if (k == K_BACK) {
       char *f = L.zone ? L.pass : L.email;
       size_t n = strlen(f);
@@ -396,10 +443,12 @@ static int key(int k) {
     }
     return 1;
   }
+#if !SB_MAC_UI
   if (k == K_BACK) {
     app_quit();
     return 1;
-  } /* nowhere to go back to: Back closes the app */
+  } /* nowhere to go back to: Back closes the app (on a Mac only Command+Q does) */
+#endif
 #if SB_PRECISE_POINTER_NAV
   if (L.zone == 4) {
     if (k == K_OK && L.qrOk)
@@ -453,21 +502,18 @@ static int key(int k) {
   return 1;
 }
 static void text(const char *s) {
+#if SB_MAC_UI
+  if (s[0] != '\b' && (unsigned char)s[0] >= ' ')
+    field_start(); /* typing on a field starts it */
+#endif
   if (!L.editing || L.done)
     return;
-  char *f = L.zone ? L.pass : L.email;
+  char *f = edit_line();
   if (s[0] == '\b') {
-    size_t n = strlen(f);
-    if (n) {
-      n--;
-      while (n && (f[n] & 0xc0) == 0x80)
-        n--;
-      f[n] = 0;
-    }
+    tedit_cmd(&L.te, f, 126, TE_BACKSPACE, 0);
     return;
-  } /* a keyboard's Backspace */
-  if (strlen(f) + strlen(s) < 127)
-    strcat(f, s);
+  } /* a keyboard's Backspace (or the selection) */
+  tedit_insert(&L.te, f, 126, s);
 }
 static void tick(float dt) {
   timer_tick(&L.in, dt);
@@ -694,6 +740,20 @@ static void draw_phone(void) {
   if (L.err[0])
     text_draw_wrapped(L.err, SB_W / 2, y, W, 3, PH_TX_SMALL + 1, 600, RGB(0xff, 0x8a, 0x8a), 0, ALIGN_CENTER, 18);
 }
+/* the width of what is shown (the words, or one bullet for each character of a password) before byte `at` of the
+   field's text */
+static float shown_width(const char *shown, const char *line, int at, int secret) {
+  char t[256];
+  int n = at;
+  if (secret) {
+    n = 0;
+    for (int i = 0; i < at; i++)
+      n += (line[i] & 0xc0) != 0x80;
+    n *= 3;
+  }
+  snprintf(t, sizeof t, "%.*s", n, shown);
+  return text_width(t, 28, 500, 0);
+}
 static void draw(void) {
   if (form_touch()) {
     draw_phone();
@@ -826,6 +886,15 @@ static void draw(void) {
       float nx = foc ? nudge_x(&L.nudge) : 0, ny = foc ? nudge_y(&L.nudge) : 0;
       hit_add(fx, y, fW, lin, zone_focus, NULL, f, 0);
       lpill(fx + nx, y + ny, fW, lin, 14, foc, 4 + f);
+      if (foc && L.editing && !rtl) { /* what is selected, under the words */
+        const char *line = edit_line();
+        int a, b;
+        tedit_span(&L.te, &a, &b);
+        if (a != b) {
+          float x0 = shown_width(shown, line, a, f), x1 = shown_width(shown, line, b, f);
+          gfx_rect(fx + 26 + nx + x0, y + 18 + ny, x1 - x0, text_line_height(28), col_alpha(ACC | 0xff000000u, 0.35f));
+        }
+      }
       if (shown[0])
         text_draw(shown, rtl ? fx + fW - 26 + nx : fx + 26 + nx, y + 18 + ny, 28, foc ? 500 : 400,
                   foc ? INK : WHITE_A(255), 0, fW - 52, rtl ? ALIGN_RIGHT : ALIGN_LEFT);
@@ -833,7 +902,7 @@ static void draw(void) {
         text_draw(T(f ? "Password" : "Email"), rtl ? fx + fW - 26 + nx : fx + 26 + nx, y + 18 + ny, 28, 400,
                   foc ? col_alpha(INK, 0.6f) : WHITE_A(150), 0, fW - 52, rtl ? ALIGN_RIGHT : ALIGN_LEFT);
       if (foc && L.editing && ((int)(app_now() * 2) & 1)) {
-        float cw = text_width(shown, 28, 500, 0);
+        float cw = rtl ? text_width(shown, 28, 500, 0) : shown_width(shown, edit_line(), L.te.caret, f);
         gfx_rect((rtl ? fx + fW - 26 - cw - 3 : fx + 26 + cw + 2) + nx, y + 18 + 2 + ny, 3, text_line_height(28) - 4,
                  INK);
       }
@@ -882,4 +951,4 @@ void login_loading_draw(double since, float a) {
   gfx_clip_pop();
   gfx_opacity_pop();
 }
-Screen loginScreen = { enter, leave, key, tick, draw, NULL, NULL, text };
+Screen loginScreen = { enter, leave, key, tick, draw, NULL, NULL, text, NULL, NULL, NULL, edit };

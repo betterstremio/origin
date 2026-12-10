@@ -2,6 +2,7 @@
    the end), the focused category's settings on a see-through panel beside them; one accent highlight glides from
    row to row; switches flip with OK, choices drill in (the settings slide out to the left, the choices come in
    from the right); the accent blobs drift behind (app.c, shared with Search); a key-hint bar at the bottom. */
+#include "core/subedge.h"
 #include "core/subpos.h"
 #include "core/subsize.h"
 #include "screens/settings.h"
@@ -102,6 +103,7 @@ typedef struct {
   int out;
 } Cat;
 static const Opt OO[] = { { "true", "On" }, { "false", "Off" } };
+static const Opt SHOWO[] = { { "all", "All" }, { "mine", "My languages" } };
 /* a desktop (#44): how far the player reads ahead, and the interface's size */
 static const Opt BUFA[] = { { "0", "Standard" }, { "300", "Up to 5 minutes" }, { "600", "Up to 10 minutes" } };
 static const Opt POSC[] = { { "original", "Original posters" }, { "wide", "Cropped wide picture" } };
@@ -242,7 +244,13 @@ static const Opt COLORS[] = { { "#ffffff", "White" },       { "#d0d0d0", "Silver
 static const Opt SUBOP[] = { { "100", "100%" }, { "90", "90%" }, { "80", "80%" },
                              { "70", "70%" },   { "60", "60%" }, { "50", "50%" } };
 static const Opt OUTL[] = { { "#000000", "Black" }, { "#ffffff", "White" } };
-static const Opt BGS[] = { { "0", "None" }, { "1", "Solid" }, { ".6", "Transparent" } };
+/* the background's darkness, in tenths (core/subedge.h; "1" and ".6" are what Solid and Transparent saved) */
+static const Opt BGS[] = { { "0", "None" }, { ".1", "10%" }, { ".2", "20%" }, { ".3", "30%" },
+                           { ".4", "40%" }, { ".5", "50%" }, { ".6", "60%" }, { ".7", "70%" },
+                           { ".8", "80%" }, { ".9", "90%" }, { "1", "100%" } };
+static const Opt EDGE[] = {
+  { "outline", "Outline" }, { "shadow", "Drop shadow" }, { "both", "Outline and shadow" }, { "none", "None" }
+};
 static const Opt ASSO[] = { { "styled", "Styled" }, { "plain", "Plain" } };
 static const Opt SS_OPTS[] = {
   { "0", "Off" }, { "1", "1 min" }, { "2", "2 min" }, { "5", "5 min" }, { "10", "10 min" }
@@ -268,14 +276,30 @@ static const Opt ACCENT_OPTS[] = { { "logo", "From the logo" },
                                    { "indigo", "Indigo" },
                                    { "graphite", "Graphite" } };
 #define NCAT 13
-#define MAXROWS 48
 /* Preferences' and Autoplay's rows (the rows as built; prefS and autoS are the ones shown) */
 enum { PB_AUTO, PB_LANG, PB_BEST, PB_ORIG, PB_SUBS, PB_RES, PB_QUAL, PB_TYPE, PB_N };
 enum { AB_ON, AB_MODE, AB_NOLANG, AB_ORDER, AB_N };
 static Setting recsS[12 + RECS_MAX_LANGS];
 static Setting prefBase[PB_N], prefS[PB_N], autoBase[AB_N], autoS[AB_N];
-static Setting playBase[12], playS[12], subsS[10], audS[3], lookS[6], langS[2], keyS[5], addonS[40], acctS[1], supS[7],
-    profS[16];
+/* the addons' switches, and the "Sync addons now" row before them. It was 40, so an account with more than 39 addons
+   had the rest left out of this list (they still ran); a Setting is about 4 KB, so these rows are half a megabyte of
+   static memory: the sync row and a switch for each of the ADDONS_MAX addons an account can hold */
+#define MAX_ADDON_ROWS (ADDONS_MAX + 1)
+/* the rows the panel lays out, animates and scrolls (its position, height, animation and measure arrays): the longest
+   list is the addons', so no other category can reach the cap */
+#define MAXROWS MAX_ADDON_ROWS
+/* one array per line: a change to one array's size touches only its own line, so pull requests that each add a row to a
+   different category do not conflict here */
+static Setting playBase[12], playS[12];
+static Setting subsS[12];
+static Setting audS[3];
+static Setting lookS[6];
+static Setting langS[2];
+static Setting keyS[5];
+static Setting addonS[MAX_ADDON_ROWS];
+static Setting acctS[1];
+static Setting supS[8];
+static Setting profS[16];
 static Opt subProviderOpts[ADDONS_MAX + 1];
 static char subProviderKeys[ADDONS_MAX][SUBS_PROVIDER_KEY_SIZE], subProviderNames[ADDONS_MAX][96];
 static Cat cats[NCAT];
@@ -377,7 +401,7 @@ static int addon_opts(void) {
     cJSON_ArrayForEach(a, l) {
       const cJSON *m = js_obj(a, "manifest");
       const char *nm = js_str(m, "name", "");
-      if (!*nm || n >= 40)
+      if (!*nm || n >= MAX_ADDON_ROWS)
         continue;
       char key[160], ak[150];
       sb_addon_key(a, ak, sizeof ak);
@@ -682,6 +706,8 @@ static int about_opts(void) {
                                : "");
     s->raw = 1;
   }
+  set_s(&supS[n++], "updAuto", "Check for updates automatically",
+        "When the app starts and every 6 hours. Off: only when you choose Check for updates", OO, 2, "true");
   set_act(&supS[n++], "__logs", "Share logs", "Share the code and describe the issue");
   if (welcome_support_url()[0])
     set_act(&supS[n++], "__support", "Support the project",
@@ -712,6 +738,13 @@ static void net_logs_set(const char *v) {
         S.idx = cats[i].n - 1;
     }
   S.dirty = 1;
+}
+/* Check for updates automatically: update_tick reads it when a check is due; on Windows the setup shows the same
+   box, so the choice is kept where the setup reads it too */
+static void upd_auto_set(void) {
+#if SB_SETUP_PREFS
+  plat_setup_prefs_save();
+#endif
 }
 /* Cache P2P streams on USB: a switch for the drive there (kept per drive), greyed with "No drive" when there is none */
 static unsigned usbSeen;
@@ -1167,7 +1200,8 @@ static void build(void) {
   set_s(&subsS[3], "subsColor", "Colour", "", COLORS, 6, "#ffffff");
   set_s(&subsS[4], "subsOpacity", "Opacity", "Lower lets the picture show through the words", SUBOP, 6, "100");
   set_s(&subsS[5], "subsOutlineColor", "Outline", "", OUTL, 2, "#000000");
-  set_s(&subsS[6], "subsBgStyle", "Background", "", BGS, 3, "0");
+  set_s(&subsS[6], "subsBgStyle", "Background", "How dark the box behind the words is", BGS, sizeof BGS / sizeof *BGS,
+        "0");
   set_s(&subsS[7], "subsPos", "Position",
         "Moves the subtitles up or down. Also in the player. Not for a track the TV draws itself", SUBPOS,
         sizeof SUBPOS / sizeof *SUBPOS, "0");
@@ -1177,6 +1211,12 @@ static void build(void) {
         "Lines up a downloaded subtitle that is out of time with the film. Off keeps the timing it comes with, for "
         "add-ons that already sync theirs. You can still sync by hand in the player",
         OO, 2, "true");
+  set_s(&subsS[10], "subsShown", "Subtitles shown",
+        "My languages lists only your subtitle language, your audio language and the app\xe2\x80\x99s. The one playing "
+        "is always listed",
+        SHOWO, 2, "all");
+  set_s(&subsS[11], "subsEdge", "Text edge", "Outline and drop shadow are drawn in the Outline colour", EDGE,
+        sizeof EDGE / sizeof *EDGE, "outline");
   int naud = 0; /* (DTS: only where the app converts it; the startup sound: only where the package has one) */
   if (SB_HAS_DTS)
     set_s(&audS[naud++], "dtsMode", "DTS sound",
@@ -1257,7 +1297,7 @@ static void build(void) {
       0 }, /* (the counts: play_layout) */
     { "Watch", "Autoplay", "g_bolt", "Plays a stream by itself", NULL, autoS, AB_N, 0 },
     { "Watch", "Playback", "set_play", "Seek step, next episode, picture size", NULL, playS, 6, 0 },
-    { "Watch", "Subtitles", "set_subs", "Size, colour, opacity, background, provider", "subs", subsS, 10, 0 },
+    { "Watch", "Subtitles", "set_subs", "Size, colour, opacity, background, provider", "subs", subsS, 12, 0 },
     { "Watch", "Audio", "set_aud", "DTS, interface sounds", NULL, audS, naud, 0 },
     { "Watch", "For You", "g_spark", "Recommendations on Home, region, languages", NULL, recsS, nr, 0 },
     { "Screens", "Appearance", "set_look", "Accent colour, Catalogue tab, Anime tab", "look", lookS, nlook, 0 },
@@ -1543,6 +1583,8 @@ int settings_apply_pref(const char *k, const char *v) {
     anime_tab_changed();
   if (!strcmp(k, "netLogs"))
     net_logs_set(v);
+  if (!strcmp(k, "updAuto"))
+    upd_auto_set();
   if (!strncmp(k, "recsLang", 8) && k[8] >= '1' && k[8] <= '8' && !k[9]) {
     recs_langs_tidy(k[8] - '1', v);
     recs_rows_again();
@@ -1679,6 +1721,8 @@ static void set_val(Setting *o, const char *v, int dir) {
     anime_tab_changed();
   if (!strcmp(o->k, "netLogs"))
     net_logs_set(v);
+  if (!strcmp(o->k, "updAuto"))
+    upd_auto_set();
   if (!strncmp(o->k, "recsLang", 8) && o->k[8] >= '1' && o->k[8] <= '8' && !o->k[9]) {
     recs_langs_tidy(o->k[8] - '1', v);
     recs_rows_again();
@@ -2537,12 +2581,13 @@ static void preview_subs(float x, float y, float w, float h) {
   prev_frame(x, y, w, h, 0.25f);
   int px = (int)(34 * SUBSIZE_PCT[subsize_id(store_get("subtitleSize", "2"))] / 100.0f + 0.5f);
   uint32_t col = hexcol(store_get("subsColor", "#ffffff")), ol = hexcol(store_get("subsOutlineColor", "#000000"));
-  float bo = (float)atof(store_get("subsBgStyle", "0"));
+  float bo = subbg_alpha(subbg_id(store_get("subsBgStyle", "0")));
+  int edge = subedge_flags(store_get("subsEdge", "outline"));
   int opc = atoi(store_get("subsOpacity", "100"));
   float op = opc >= 50 && opc < 100 ? opc / 100.0f : 1;
   int pos = SUBPOS_PCT[subpos_id(store_get("subsPos", "0"))];
   unsigned sig = (unsigned)px * 2654435761u ^ col ^ (ol << 1) ^ (unsigned)(bo * 1000) ^ (unsigned)opc << 20 ^
-                 (unsigned)(pos + 8) << 26;
+                 (unsigned)(pos + 8) << 26 ^ (unsigned)edge * 40503u;
   if (sig != subSig) {
     if (subSig)
       subAt = app_now();
@@ -2580,7 +2625,14 @@ static void preview_subs(float x, float y, float w, float h) {
       float tw = cW > maxW ? maxW : cW;
       gfx_rrect(x + dx + w / 2 - tw / 2 - 18, ty + dy - 4, tw + 36, n * lh + 8, 10, BLACK_A((int)(bo * 220)));
     }
-    for (int d = 0; d < 8; d++) {
+    if (edge & SUBEDGE_SHADOW) {
+      float so[3][2], sa[3];
+      subedge_shadow(px, so, sa);
+      for (int d = 2; d >= 0; d--)
+        text_draw_wrapped(line, x + dx + w / 2 + so[d][0], ty + dy + so[d][1], maxW, 2, px, 600, col_alpha(ol, sa[d]),
+                          0, ALIGN_CENTER, lh);
+    }
+    for (int d = 0; d < 8 && (edge & SUBEDGE_OUTLINE); d++) {
       float an = d * 0.785f, ox = cosf(an) * 2.2f, oy = sinf(an) * 2.2f;
       text_draw_wrapped(line, x + dx + w / 2 + ox, ty + dy + oy, maxW, 2, px, 600, col_alpha(ol, 0.9f), 0, ALIGN_CENTER,
                         lh);
