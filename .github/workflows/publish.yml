@@ -1,8 +1,8 @@
 # After the maintainer publishes a draft that release.yml made: the website's webOS listing and update files
 # (tools/webos-feed.sh), which the apps read before GitHub's release list. Releases published from a PC with
 # tools/release.sh publish push these files themselves, so this runs only for releases the workflow made.
-# Can be run again by hand for a version, from main only (Actions > Publish > Run workflow), e.g. when the push failed:
-# no other branch's code ever runs with the website's key.
+# Publishing a draft by hand dispatches this workflow on main, where the release environment can approve the push.
+# It can also be run again by hand for a version (Actions > Publish > Run workflow).
 name: Publish
 
 on:
@@ -17,33 +17,76 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: site-feed
-  cancel-in-progress: false
-
 jobs:
-  feed:
+  dispatch:
     if: >-
-      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
-      (github.event.release.author.login == 'github-actions[bot]' && !github.event.release.prerelease && !github.event.release.draft)
+      github.event_name == 'release' && github.event.release.author.login == 'github-actions[bot]' &&
+      !github.event.release.prerelease && !github.event.release.draft
     runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+    steps:
+      - name: Dispatch publish from main
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && "$GITHUB_REF" == "refs/tags/$TAG" ]] ||
+            { echo "::error::invalid release tag"; exit 1; }
+          gh workflow run publish.yml --repo "$GITHUB_REPOSITORY" --ref main -f version="${TAG#v}"
+
+  review:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Validate publish request
+        env:
+          V: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::publish runs from main"; exit 1; }
+          V="${V#v}"
+          [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::version must be X.Y.Z"; exit 1; }
+          state="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/v$V" --jq '"\(.draft) \(.prerelease)"')"
+          [ "$state" = "false false" ] || { echo "::error::v$V must be a published stable release"; exit 1; }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Build path review
+        env:
+          V: ${{ inputs.version }}
+        run: python3 tools/ci/release-summary.py "v${V#v}"
+      - name: Verify release environment protection
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/ci/check-release-environment.py
+
+  feed:
+    needs: review
+    environment: release
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: site-feed
+      cancel-in-progress: false
     env:
-      V: ${{ inputs.version || github.event.release.tag_name }}
+      V: ${{ inputs.version }}
       GH_TOKEN: ${{ github.token }}
     steps:
-      - name: Only main's code or a release's
-        run: |   # (exact: the job condition compares refs ignoring case, so a branch "Main" would pass it)
-          case "$GITHUB_EVENT_NAME:$GITHUB_REF" in workflow_dispatch:refs/heads/main|release:refs/tags/v*) ;;
-            *) echo "::error::not run from main or a release tag ($GITHUB_REF)"; exit 1;; esac
-      - uses: actions/checkout@v7
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: betterstremio/betterstremio.github.io
           ssh-key: ${{ secrets.SITE_DEPLOY_KEY }}
           path: site
       - name: Website listings
         run: |
-          V="${V#v}"; [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::no version X.Y.Z"; exit 1; }
+          V="${V#v}"
           rel="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/v$V")" || { echo "::error::no published release v$V"; exit 1; }
           [ "$(jq -r '"\(.draft) \(.prerelease)"' <<<"$rel")" = "false false" ] || { echo "::error::v$V is a draft or a prerelease, not published"; exit 1; }
           # never an older release over a newer one (a late retry)
