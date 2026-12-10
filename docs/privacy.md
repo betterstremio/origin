@@ -13,7 +13,10 @@ other User-Agents, and a stream request can carry headers that the addon supplie
   no answer for your package, it asks the GitHub API. It checks again about every 6 hours while the app stays open,
   waiting until nothing plays and no key is being pressed, and 10 minutes later if neither answered. The check sends
   nothing about your account or what you watch. An update is downloaded from GitHub only when you choose to download or
-  install it; on a Mac, Origin opens the download in your browser and you install it yourself. To turn these checks
+  install it. On a Mac, Origin checks the DMG against the SHA-256 digest from the GitHub update listing before
+  replacing the app. The ad-hoc signature checks the integrity of the copied bundle. On an iPhone or iPad, Origin
+  hands off only IPA URLs from Origin's GitHub releases to AltStore or SideStore, which downloads the IPA. The
+  download opens in your browser when the in-app install or hand-off is unavailable. To turn these checks
   off, switch off "Check for updates automatically" in Settings > About. On Windows the setup asks too: untick the
   box on its Privacy page, or run a silent install with `/NOUPDATECHECK`. With the switch off, Origin checks only
   when you choose "Check for updates" in Settings > About.
@@ -27,9 +30,9 @@ other User-Agents, and a stream request can carry headers that the addon supplie
   addons, or Cinemeta, for the episode lists of series you watched recently. With the Anime tab on, Origin uses its
   copy of the Anime Kitsu addon's description while it is under seven days old, and otherwise loads it from
   `anime-kitsu.strem.fun`.
-- **DNS fallback.** Some internet providers block TMDB. If a connection to `api.themoviedb.org`, `image.tmdb.org`, or
-  the Share logs service at `api.telegra.ph` fails, Origin may look up that host name over DNS-over-HTTPS: first at
-  Cloudflare (`cloudflare-dns.com`), then at Google (`dns.google`). They see the host name and Origin's User-Agent.
+- **DNS fallback.** If a connection to `api.themoviedb.org`, `image.tmdb.org`, `api.trakt.tv`, or the Share logs
+  service at `api.telegra.ph` fails, Origin may look up that host name over DNS-over-HTTPS, first at Cloudflare
+  (`cloudflare-dns.com`), then at Google (`dns.google`). They see the host name and Origin's User-Agent.
 - **Android only:** choosing the best stream is on by default. The first time Origin checks that setting, it can
   measure your connection in the background, even before you play anything (see "Play the best stream automatically"
   below).

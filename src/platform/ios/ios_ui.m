@@ -106,3 +106,25 @@ int ios_ui_open_url(const char *url) {
   });
   return 1;
 }
+/* another app's own link (altstore://, sidestore://), opened only when an app that handles it is installed: canOpenURL
+   knows the scheme only when the Info.plist lists it under LSApplicationQueriesSchemes (packaging/ios/Info.plist).
+   1 when it was opened */
+int ios_ui_open_if_handled(const char *url) {
+  NSURL *u = [NSURL URLWithString:[NSString stringWithUTF8String:url]];
+  if (!u)
+    return 0;
+  __block BOOL can = NO;
+  void (^ask)(void) = ^{
+    can = [UIApplication.sharedApplication canOpenURL:u];
+  };
+  if ([NSThread isMainThread])
+    ask();
+  else
+    dispatch_sync(dispatch_get_main_queue(), ask);
+  if (!can)
+    return 0;
+  on_main(^{
+    [UIApplication.sharedApplication openURL:u options:@{} completionHandler:nil];
+  });
+  return 1;
+}

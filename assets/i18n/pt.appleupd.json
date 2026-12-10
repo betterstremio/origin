@@ -1,0 +1,19 @@
+{
+  "The copied app did not pass its integrity check": "A cópia da aplicação não passou na verificação de integridade",
+  "Installed: restart Origin to use the update": "Atualização instalada. Reinicia o Origin para a usar",
+  "Downloading in your browser: open it and drag Origin to Applications": "A transferir no navegador: abre-a e arrasta o Origin para Aplicações",
+  "Origin is not running from an installed app": "O Origin não está a ser executado a partir de uma app instalada",
+  "Origin runs from a disk image or a temporary place. Move it to Applications and open it from there": "O Origin está a ser executado a partir de uma imagem de disco ou de um local temporário. Move-o para Aplicações e abre-o a partir daí",
+  "Origin has no permission to change its own folder": "O Origin não tem permissão para alterar a sua própria pasta",
+  "macOS did not let Origin replace itself": "O macOS não deixou o Origin substituir-se a si mesmo",
+  "The download failed": "A transferência falhou",
+  "The download does not match its checksum": "A transferência não corresponde à sua soma de verificação",
+  "The new version could not be opened": "Não foi possível abrir a nova versão",
+  "The new version does not match this app": "A nova versão não corresponde a esta app",
+  "The new version could not be installed": "Não foi possível instalar a nova versão",
+  "The update could not be installed here": "A atualização não pode ser instalada aqui",
+  "Downloading in your browser: install it the way you installed Origin": "A transferir no navegador: instala-a como instalaste o Origin",
+  "Opened in AltStore or SideStore: install the update there": "Aberto no AltStore ou no SideStore: instala lá a atualização",
+  "Opens it in AltStore or SideStore, or in your browser": "Abre-a no AltStore ou no SideStore, ou no navegador",
+  "Install the new version the same way you installed this one": "Instala a nova versão da mesma forma que instalaste esta"
+}

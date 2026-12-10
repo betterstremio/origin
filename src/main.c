@@ -255,6 +255,9 @@ static void on_crash(int sig, siginfo_t *si, void *uc) {
 #include "core/applog.h"
 #include "core/httpd.h"
 #include "platform/plat.h"
+#ifdef _WIN32
+#include "platform/windows/gamepad_win.h"
+#endif
 #include "ui/gfx.h"
 #include "ui/text.h"
 #include "ui/img.h"
@@ -822,6 +825,9 @@ int main(int argc, char **argv) {
     fprintf(stderr, "context: %s\n", SDL_GetError());
     return 1;
   }
+#ifdef _WIN32
+  gamepad_init();
+#endif
   boot_mark("gl");
 #if !SB_TV_PACER
   GL_INTERVAL(0); /* the Mac swap blocks for ever on an occluded window with vsync; the loop paces itself */
@@ -1021,6 +1027,10 @@ int main(int argc, char **argv) {
 #endif
     Uint32 tEv0 = SDL_GetTicks();
     while (SDL_PollEvent(&e)) {
+#ifdef _WIN32
+      if (e.type == SDL_CONTROLLERDEVICEADDED)
+        gamepad_device_changed();
+#endif
       if (app_away_take_input_leave())
         away_input_reset(); /* clear gestures before the away guard drops queued touch events */
       static int evLog = -1;
@@ -1311,6 +1321,9 @@ int main(int argc, char **argv) {
     }
 #endif
     app_away_tick();
+#ifdef _WIN32
+    gamepad_update(win);
+#endif
 #if SB_WEBOS
     if (app_away() && plat_lifecycle(NULL) > 0)
       app_away_set(0); /* SAM can answer before focus loss; SDL focus is the final webOS backstop */
@@ -1858,6 +1871,9 @@ int main(int argc, char **argv) {
   store_flush();
   GL_FREE(ctx);
   SDL_DestroyWindow(win);
+#ifdef _WIN32
+  gamepad_quit();
+#endif
   SDL_Quit();
   return 0;
 }

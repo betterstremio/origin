@@ -42,6 +42,7 @@
 #include "core/subsync.h"
 #include "ui/asssubs.h"
 #include "core/form.h"
+#include "screens/phone.h"
 #include "platform/plat.h"
 #include "ui/nerds.h"
 #include <math.h>
@@ -813,10 +814,13 @@ static void fail(const char *t) {
     fprintf(stderr, "[player] auto-picked stream failed: the next one by itself (%d of %d)\n", autoTries + 1,
             AUTO_TRIES);
   char s[400];
-  snprintf(s, sizeof s, "%s  ·  %s", t,
-           autoGo      ? T("Trying the next stream…  ·  Back: close")
-           : P.canNext ? T("OK: try the next stream  ·  Back: close")
-                       : T("Press Back to close"));
+  if (form_touch()) /* a phone has buttons for these (ps_draw): the line says only what happened */
+    snprintf(s, sizeof s, "%s", autoGo ? T("Trying the next stream…") : t);
+  else
+    snprintf(s, sizeof s, "%s  ·  %s", t,
+             autoGo      ? T("Trying the next stream…  ·  Back: close")
+             : P.canNext ? T("OK: try the next stream  ·  Back: close")
+                         : T("Press Back to close"));
   set_status(s);
 }
 /* why a stream did not play, in words: what its server answered, the P2P stream's peers, then the TV's own codes
@@ -862,25 +866,27 @@ static const char *fail_reason(void) {
   best_hdr_of(P.sname, hdr, sizeof hdr);
   const char *res = best_res_of(P.sname);
   if (c && has_word(lab, "av1") && !c->av1)
-    return T("This TV can’t play AV1 video");
+    return T(form_touch() ? "This device can’t play AV1 video" : "This TV can’t play AV1 video");
   if (c && hevc && ten && !c->hdr)
-    return T("This TV can’t play HEVC 10-bit video");
+    return T(form_touch() ? "This device can’t play HEVC 10-bit video" : "This TV can’t play HEVC 10-bit video");
   if (c && strstr(hdr, "DV") && !strstr(hdr, "HDR") && !c->dv)
-    return T("This TV can’t play Dolby Vision video");
+    return T(form_touch() ? "This device can’t play Dolby Vision video" : "This TV can’t play Dolby Vision video");
   if (c && res && !strcmp(res, "4K") && c->maxRes && c->maxRes < 2160)
-    return T("This TV can’t play 4K video");
+    return T(form_touch() ? "This device can’t play 4K video" : "This TV can’t play 4K video");
   int hdrS = has_word(lab, "hdr") || has_word(lab, "hdr10") || strstr(lab, "hdr10+") || has_word(lab, "hlg");
   if (c && hdrS && !c->hdr)
-    return T("This TV can’t show HDR video");
+    return T(form_touch() ? "This device can’t show HDR video" : "This TV can’t show HDR video");
   if (video_audio_unsupported() ||
       (c && ((strstr(lab, "truehd") && !c->truehd) ||
              ((has_word(lab, "dts") || strstr(lab, "dts-hd") || strstr(lab, "dts-x")) && !c->dts))))
     if (tv_code(tv, 200, 200) || tv_code(tv, 203, 203) || video_audio_unsupported())
-      return T("This TV can’t play this video’s sound (DTS or TrueHD)");
+      return T(form_touch() ? "This device can’t play this video’s sound (DTS or TrueHD)"
+                            : "This TV can’t play this video’s sound (DTS or TrueHD)");
   if (tv_code(tv, 201, 201) || tv_code(tv, 203, 203) || strstr(tv, "Codec"))
-    return T("The video format isn’t supported by this TV");
+    return T(form_touch() ? "The video format isn’t supported by this device"
+                          : "The video format isn’t supported by this TV");
   if (tv_code(tv, 202, 202))
-    return T("The TV couldn’t open the video");
+    return T(form_touch() ? "The device couldn’t open the video" : "The TV couldn’t open the video");
   return T("Playback error");
 }
 
@@ -958,7 +964,7 @@ static int clip_suspect(void) {
 }
 static void save_progress(int push) {
   double d = dur();
-  if (!P.id[0] || P.isTrailer || d <= 0 || getenv("SB_PLAY_NOSAVE"))
+  if (!P.id[0] || P.isTrailer || !strcmp(P.type, "tv") || d <= 0 || getenv("SB_PLAY_NOSAVE"))
     return; /* (SB_PLAY_NOSAVE: development plays leave the library alone) */
   if (P.loadAt > 0)
     return; /* the place asked isn't confirmed yet: the saved one stays */
@@ -976,7 +982,7 @@ static void save_progress(int push) {
   P.lastSave = now_();
 }
 static void mark_watched(void) {
-  if (P.isTrailer || P.marked || getenv("SB_PLAY_NOSAVE") || clip_suspect())
+  if (P.isTrailer || P.marked || !strcmp(P.type, "tv") || getenv("SB_PLAY_NOSAVE") || clip_suspect())
     return;
   P.marked = 1;
   Item it = lib_item();
@@ -1132,7 +1138,22 @@ static const char *want_sub(void) {
    language is always listed, and so is the one that is playing (tray_data keeps its row). With none of the three set,
    everything is listed rather than nothing */
 static int sub_lang_shown(const char *lang) {
-  if (strcmp(store_get("subsShown", "all"), "mine") || !lang || !*lang)
+  if (!lang || !*lang)
+    return 1;
+  const char *mode = store_get("subsShown", "all");
+  if (!strcmp(mode, "custom")) {
+    const cJSON *list = store_node("subsShownLanguages"), *entry;
+    int any = 0;
+    cJSON_ArrayForEach(entry, cJSON_IsArray(list) ? list : NULL) {
+      if (!cJSON_IsString(entry) || !*entry->valuestring)
+        continue;
+      any = 1;
+      if (subs_lang_match(lang, entry->valuestring))
+        return 1;
+    }
+    return !any;
+  }
+  if (strcmp(mode, "mine"))
     return 1;
   const char *mine[3] = { want_sub(),
                           !strcmp(store_get("enableDefaultAudioTrack", "true"), "true")
@@ -5670,7 +5691,8 @@ static void fill_from_meta(void) {
   {
     const cJSON *vv = js_arr(m, "videos");
     if (!strcmp(P.type, "series") ||
-        (vv && cJSON_GetArraySize(vv) > 1 && strcmp(P.type, "movie") && strcmp(P.type, "other")))
+        (vv && cJSON_GetArraySize(vv) > 1 && strcmp(P.type, "movie") && strcmp(P.type, "other") &&
+         strcmp(P.type, "tv")))
       P.videos = (cJSON *)vv;
   }
   if (P.videos && strcmp(P.vid, P.id)) {
@@ -7812,6 +7834,105 @@ static GLuint logo_fit(float mw, float mh, float *w, float *h) {
 static const char *trailer_name(void) {
   return P.trName[0] ? P.trName : T("Trailer");
 }
+/* ---- a phone's loading and failure screens: a Back chevron always, and when a stream failed (or loading takes long)
+   buttons in place of the TV's key hints: try the next source, choose another one from the list, try this one again.
+   draw_art lays them out and keeps the rectangles; ph_start_touch reads them ---- */
+enum { PSB_NONE, PSB_NEXT, PSB_SRC, PSB_RETRY, PSB_BACK };
+static struct {
+  struct {
+    float x, y, w, h;
+    int id;
+  } b[4], back;
+  int n, down;
+} PS;
+static int ps_wanted(int *ids) {
+  int n = 0, src = !P.isTrailer && strcmp(P.type, "other");
+  if (P.failed) {
+    if (P.autoNextAt)
+      return 0; /* the app is already trying the next one */
+    if (P.canNext)
+      ids[n++] = PSB_NEXT;
+    if (src)
+      ids[n++] = PSB_SRC;
+    if (P.st.url[0])
+      ids[n++] = PSB_RETRY;
+  } else if (src && !P.live && now_() - P.openedAt > 8)
+    ids[n++] = PSB_SRC; /* a long wait: the list is one tap away */
+  return n;
+}
+static const char *ps_label(int id) {
+  return id == PSB_NEXT ? T("Try the next source") : id == PSB_SRC ? T("Choose another source") : T("Try again");
+}
+/* the buttons' widths, and whether they go in a column: a row that does not fit between the screen's sides (less its
+   margins and insets) stacks, every button as wide as the widest, none wider than the space */
+static int ps_measure(const int *ids, int n, float *ws, float *avail) {
+  float d = tdp(), st, sb, sl, sr, sum = 0, mx = 0;
+  form_safe(&st, &sb, &sl, &sr);
+  *avail = SB_W - 2 * (16 * d + fmaxf(sl, sr));
+  for (int i = 0; i < n; i++) {
+    ws[i] = text_width(ps_label(ids[i]), (int)(15 * d + 0.5f), 700, 0) + 64 * d;
+    sum += ws[i];
+    mx = fmaxf(mx, ws[i]);
+  }
+  int stack = n > 1 && sum + 12 * d * (n - 1) > *avail;
+  if (stack)
+    for (int i = 0; i < n; i++)
+      ws[i] = fminf(mx, *avail);
+  else
+    for (int i = 0; i < n; i++)
+      ws[i] = fminf(ws[i], *avail);
+  return stack;
+}
+/* the buttons' height (with the gap above them) for the block's centring, and the layout from y */
+static float ps_height(void) {
+  int ids[4], n = ps_wanted(ids);
+  if (!n)
+    return 0;
+  float d = tdp(), ws[4], avail;
+  int stack = ps_measure(ids, n, ws, &avail);
+  return 24 * d + 48 * d * (stack ? n : 1) + (stack ? 12 * d * (n - 1) : 0);
+}
+static void ps_layout(float y) {
+  int ids[4];
+  PS.n = ps_wanted(ids);
+  float d = tdp(), W = SB_W, ws[4], avail, gap = 12 * d;
+  int stack = ps_measure(ids, PS.n, ws, &avail);
+  float sum = 0;
+  for (int i = 0; i < PS.n; i++)
+    sum += ws[i];
+  float x = (W - sum - gap * (PS.n - 1)) / 2;
+  for (int i = 0; i < PS.n; i++) {
+    PS.b[i].x = stack ? (W - ws[i]) / 2 : x;
+    PS.b[i].y = stack ? y + i * (48 * d + gap) : y;
+    PS.b[i].w = ws[i];
+    PS.b[i].h = 48 * d;
+    PS.b[i].id = ids[i];
+    x += ws[i] + gap;
+  }
+}
+static void ps_draw(void) {
+  float d = tdp(), st = 0, sb = 0, sl = 0, sr = 0;
+  form_safe(&st, &sb, &sl, &sr);
+  PS.back.x = fmaxf(40 * d, sl) - 12 * d;
+  PS.back.y = st + 8 * d;
+  PS.back.w = PS.back.h = 48 * d;
+  PS.back.id = PSB_BACK;
+  gfx_circle(PS.back.x + 24 * d, PS.back.y + 24 * d, 20 * d, PS.down == PSB_BACK ? WHITE_A(70) : BLACK_A(110));
+  icon_draw("ph_back", PS.back.x + 12 * d, PS.back.y + 12 * d, 24 * d, WHITE_A(255));
+  for (int i = 0; i < PS.n; i++) {
+    int id = PS.b[i].id, pr = PS.down == id, first = i == 0 && id == PSB_NEXT;
+    gfx_rrect(PS.b[i].x, PS.b[i].y, PS.b[i].w, PS.b[i].h, PS.b[i].h / 2,
+              first ? (pr ? WHITE_A(200) : WHITE_A(255)) : (pr ? WHITE_A(70) : WHITE_A(46)));
+    const char *lb = ps_label(id), *ic = id == PSB_NEXT ? "p_next" : id == PSB_SRC ? "p_src" : "restart";
+    uint32_t fg = first ? RGB(18, 18, 20) : WHITE_A(255);
+    float room = PS.b[i].w - 64 * d + 1; /* (a label longer than its button is cut with an ellipsis) */
+    float tw = fminf(text_width(lb, (int)(15 * d + 0.5f), 700, 0), room);
+    float x = PS.b[i].x + PS.b[i].w / 2 - (tw + 28 * d) / 2;
+    icon_draw(ic, x, PS.b[i].y + 14 * d, 20 * d, fg);
+    text_draw(lb, x + 28 * d, PS.b[i].y + 24 * d - text_line_height((int)(15 * d + 0.5f)) / 2.0f, (int)(15 * d + 0.5f),
+              700, fg, 0, room, ALIGN_LEFT);
+  }
+}
 static void draw_art(void) {
   float a = P.artA.v;
   if (a <= 0.001f)
@@ -7857,7 +7978,9 @@ static void draw_art(void) {
     }
     int tag = P.isTrailer || !strcmp(P.type, "other"), ln = !ss && !P.failed;
     float L24 = text_line_height(24), L25 = text_line_height(25);
-    float tot = lh + (tag && !ss ? 28 + L24 : 0) + (ln ? 49 : 0) + (ss ? 0 : 20 + fmaxf(34, L25)),
+    PS.n = 0;
+    float psH = form_touch() && !ss ? ps_height() : 0;
+    float tot = lh + (tag && !ss ? 28 + L24 : 0) + (ln ? 49 : 0) + (ss ? 0 : 20 + fmaxf(34, L25)) + psH,
           y = SB_H / 2 - tot / 2;
     float o = 1;
     if (!P.live && !ss) {
@@ -7912,10 +8035,14 @@ static void draw_art(void) {
       y += 20;
       xline_draw(&stX[0], loading_line(status), SB_W / 2, y, 25, P.failed ? RGB(0xff, 0xb9, 0xb9) : WHITE_A(168),
                  SB_W - 200, ALIGN_CENTER);
+      if (psH)
+        ps_layout(y + fmaxf(34, L25) + 24 * tdp());
     }
     if (bk < 1)
       gfx_opacity_pop();
   }
+  if (form_touch() && !P.live && !P.closing && !P.ssOn)
+    ps_draw();
   gfx_opacity_pop();
 }
 /* the subtitle style, read once while the settings stay as they are */
@@ -10726,9 +10853,61 @@ static void ph_gest_draw(void) {
     gfx_opacity_pop();
   }
 }
+/* what the loading and failure screens' buttons do (ps_layout keeps the rectangles) */
+static void ps_act(int id) {
+  if (id == PSB_BACK) {
+    close_player(0, 0);
+  } else if (id == PSB_NEXT) {
+    try_next();
+  } else if (id == PSB_RETRY) { /* this stream again, from where it was */
+    Stream again = P.st;
+    char vid[80];
+    snprintf(vid, sizeof vid, "%s", P.vid);
+    double at = P.loadAt > 0 ? P.loadAt : P.lastPos; /* the place asked and not reached, else the last one reached (a seek
+                                                         moved it past the library's saved place); 0: the library's */
+    play_stream(&again, vid, resume_sane(at) ? at : 0);
+  } else if (id == PSB_SRC) { /* the title's list of sources, over the page the player was opened from */
+    char type[16], pid[64], vid[80], name[256];
+    snprintf(type, sizeof type, "%s", P.type);
+    snprintf(pid, sizeof pid, "%s", P.id);
+    snprintf(vid, sizeof vid, "%s", P.vid);
+    snprintf(name, sizeof name, "%s", P.name);
+    const cJSON *videos = P.videos ? cJSON_Duplicate(P.videos, 1) : NULL;
+    close_player(0, 0);
+    phone_streams_open_for(type, pid, vid, name, videos);
+    cJSON_Delete((cJSON *)videos);
+  }
+}
+static int ps_at(float x, float y) {
+  if (x >= PS.back.x && x <= PS.back.x + PS.back.w && y >= PS.back.y && y <= PS.back.y + PS.back.h)
+    return PSB_BACK;
+  for (int i = 0; i < PS.n; i++)
+    if (x >= PS.b[i].x && x <= PS.b[i].x + PS.b[i].w && y >= PS.b[i].y && y <= PS.b[i].y + PS.b[i].h)
+      return PS.b[i].id;
+  return PSB_NONE;
+}
+/* a finger on the loading or failure screen: a tap on a button, pressed on it and lifted on it */
+static void ph_start_touch(int type, float x, float y) {
+  if (type == 0)
+    PS.down = ps_at(x, y);
+  else if (type == 1) {
+    if (PS.down && ps_at(x, y) != PS.down)
+      PS.down = PSB_NONE; /* it slid off: no tap */
+  } else {
+    int id = PS.down && ps_at(x, y) == PS.down ? PS.down : PSB_NONE;
+    PS.down = PSB_NONE;
+    if (id)
+      ps_act(id);
+  }
+}
 void player_touch(int type, float x, float y) {
-  if (!P.open || P.closing || !P.live)
+  if (!P.open || P.closing)
     return;
+  if (!P.live) {
+    if (form_touch())
+      ph_start_touch(type, x, y);
+    return;
+  }
   float d = tdp();
   if (tlog() && type != 1)
     fprintf(stderr, "[touch] %s t=%u ms (frame %.3f) at %.0f,%.0f osd %d mode %d dur %.1f\n", type ? "up" : "down",

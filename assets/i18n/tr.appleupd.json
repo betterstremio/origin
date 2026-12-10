@@ -1,0 +1,19 @@
+{
+  "The copied app did not pass its integrity check": "Kopyalanan uygulama bütünlük denetiminden geçemedi",
+  "Installed: restart Origin to use the update": "Güncelleme yüklendi. Kullanmak için Origin’i yeniden başlatın",
+  "Downloading in your browser: open it and drag Origin to Applications": "Tarayıcıda indiriliyor: Aç ve Origin'i Uygulamalar klasörüne sürükle",
+  "Origin is not running from an installed app": "Origin yüklü bir uygulamadan çalışmıyor",
+  "Origin runs from a disk image or a temporary place. Move it to Applications and open it from there": "Origin bir disk görüntüsünden veya geçici bir konumdan çalışıyor. Uygulamalar klasörüne taşıyıp oradan aç",
+  "Origin has no permission to change its own folder": "Origin'in kendi klasörünü değiştirme izni yok",
+  "macOS did not let Origin replace itself": "macOS, Origin'in kendini değiştirmesine izin vermedi",
+  "The download failed": "İndirme başarısız oldu",
+  "The download does not match its checksum": "İndirilen dosya sağlama toplamıyla eşleşmiyor",
+  "The new version could not be opened": "Yeni sürüm açılamadı",
+  "The new version does not match this app": "Yeni sürüm bu uygulamaya uymuyor",
+  "The new version could not be installed": "Yeni sürüm yüklenemedi",
+  "The update could not be installed here": "Güncelleme burada yüklenemiyor",
+  "Downloading in your browser: install it the way you installed Origin": "Tarayıcıda indiriliyor: Origin'i nasıl yüklediysen öyle yükle",
+  "Opened in AltStore or SideStore: install the update there": "AltStore veya SideStore'da açıldı: güncellemeyi orada yükle",
+  "Opens it in AltStore or SideStore, or in your browser": "Onu AltStore veya SideStore'da ya da tarayıcıda açar",
+  "Install the new version the same way you installed this one": "Yeni sürümü bunu yüklediğin şekilde yükle"
+}

@@ -12,6 +12,7 @@
 #include "core/addons.h"
 #include "core/anime_addon.h"
 #include "core/nuvio.h"
+#include "core/stprof.h"
 #include "core/nuvio_home.h"
 #include "core/best.h"
 #include "core/reltime.h"
@@ -217,6 +218,7 @@ void sb_forget_local(void) {
   store_remove("recsDismissed"); /* (the account's "Not interested", as the Nuvio sign-out and the swap treat it) */
   store_remove("recsDismissedTT");
   store_remove("streams");
+  sp_forget(); /* (the profiles made here, and what each of them kept) */
   store_flush();
   store_forget_copies(); /* (the old copies of state.json keep the sign-in key) */
   lib_invalidate();
@@ -655,6 +657,45 @@ int sb_kind_defs(CatalogDef *out, int max, const char *type, int lowMem) {
 /* the Catalogue tab: every installed catalogue of every addon, in addon order (Home's first rows too) */
 int sb_all_defs(CatalogDef *out, int max) {
   return board_defs(out, max, 0, 0, NULL);
+}
+int sb_live_defs(CatalogDef *out, int max) {
+  if (out && max <= 0)
+    return 0;
+  const cJSON *ad;
+  int ai = 0, n = 0;
+  cJSON_ArrayForEach(ad, sb_addons()) {
+    ai++;
+    if (!sb_addon_on(ad))
+      continue;
+    const cJSON *cat;
+    int ci = 0;
+    cJSON_ArrayForEach(cat, js_arr(js_obj(ad, "manifest"), "catalogs")) {
+      ci++;
+      char ex[200];
+      if (strcmp(js_str(cat, "type", ""), "tv") || !*js_str(cat, "id", "") ||
+          addon_cat_default_extra(cat, ex, sizeof ex) < 0)
+        continue;
+      if (!out)
+        return 1;
+      char title[96];
+      snprintf(title, sizeof title, "%s · %s", js_str(cat, "name", T("Live TV")), addon_name(ad));
+      const CatRef ref = { .ad = ad, .cat = cat, .title = title, .ai = ai, .ci = ci };
+      ref_def(&ref, &out[n++]);
+      if (n >= max)
+        return n;
+    }
+  }
+  return n;
+}
+int sb_live_available(void) {
+  static unsigned seen;
+  static int available;
+  unsigned serial = store_serial();
+  if (!seen || seen != serial) {
+    available = sb_live_defs(NULL, 0);
+    seen = serial;
+  }
+  return available;
 }
 /* ---- a collection's sources (the order of Nuvio's fetchAddonSourceItems, GPL-3.0) ---- */
 static const cJSON *cat_find(const cJSON *ad, const char *id, const char *type, int comma) {
@@ -1538,8 +1579,8 @@ static void push_item(cJSON *it) {
     return;
   } /* Nuvio takes whole lists: the next sync carries it */
   const char *ak = sb_auth_key();
-  if (!ak)
-    return;
+  if (!ak || sp_local_only())
+    return; /* (a profile that is not the account's own keeps its list on this device) */
   cJSON *o = cJSON_CreateObject();
   cJSON_AddStringToObject(o, "authKey", ak);
   cJSON_AddStringToObject(o, "collection", "libraryItem");
@@ -2844,7 +2885,7 @@ void sb_pull_library(void (*cb)(int, void *), void *ud) {
     return;
   }
   const char *ak = sb_auth_key();
-  if (!ak || libSyncing) {
+  if (!ak || libSyncing || sp_local_only()) { /* (a local profile has nothing to pull and nothing to give) */
     if (cb)
       cb(0, ud);
     return;

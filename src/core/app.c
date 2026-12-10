@@ -21,6 +21,7 @@
 #include "screens/saver.h"
 #include "core/hit.h"
 #include "core/nuvio.h"
+#include "core/prof.h"
 #include "screens/profiles.h"
 #include "ui/qrcard.h"
 #include "ui/tedit.h"
@@ -760,9 +761,10 @@ static const char *chipLabel(int i) {
          : i == NAV_MOVIES    ? T("Movies")
          : i == NAV_ANIME     ? T("Anime")
          : i == NAV_CATALOGUE ? T("Catalogue")
+         : i == NAV_LIVE      ? T("Live TV")
                               : T("My List");
 }
-static int catVis = 1, aniVis; /* the Catalogue / Anime words are on the bar (read once per layout and frame) */
+static int catVis = 1, aniVis, liveVis; /* the Catalogue / Anime words are on the bar (read once per layout and frame) */
 int app_catalogue_on(void) {
   return strcmp(store_get("catalogueTab", "true"), "false") != 0;
 }
@@ -770,7 +772,7 @@ int app_anime_on(void) {
   return strcmp(store_get("animeTab", "false"), "true") == 0;
 }
 static int chipOn(int i) {
-  return i == NAV_CATALOGUE ? catVis : i == NAV_ANIME ? aniVis : 1;
+  return i == NAV_CATALOGUE ? catVis : i == NAV_ANIME ? aniVis : i == NAV_LIVE ? liveVis : 1;
 }
 /* the tab a page belongs to: a collection tile's page is the Catalogue's, the other pages under a tab are counted as
    Home's */
@@ -783,6 +785,7 @@ static int tab_of(Scr s) { /* the bar's item for a page, -1 none */
          : s == SCR_DISC ? (board_disc_type() == 2   ? NAV_MOVIES
                             : board_disc_type() == 3 ? NAV_CATALOGUE
                             : board_disc_type() == 4 ? NAV_ANIME
+                            : board_disc_type() == 5 ? NAV_LIVE
                                                      : NAV_SHOWS)
          : s == SCR_COL  ? NAV_CATALOGUE
          : s == SCR_LIB  ? NAV_LIB
@@ -792,7 +795,7 @@ static int tab_of(Scr s) { /* the bar's item for a page, -1 none */
 static Scr chipScr(int i) {
   return i == NAV_SEARCH                                                             ? SCR_SEARCH
          : i == NAV_HOME                                                             ? SCR_HOME
-         : i == NAV_SHOWS || i == NAV_MOVIES || i == NAV_ANIME || i == NAV_CATALOGUE ? SCR_DISC
+         : i == NAV_SHOWS || i == NAV_MOVIES || i == NAV_ANIME || i == NAV_CATALOGUE || i == NAV_LIVE ? SCR_DISC
          : i == NAV_LIB                                                              ? SCR_LIB
                                                                                      : SCR_SET;
 }
@@ -808,6 +811,7 @@ static void topnav_layout(void) {
   float pad = 36, w[NAV_N] = { 0 }, tot = 0;
   catVis = app_catalogue_on();
   aniVis = app_anime_on();
+  liveVis = sb_live_available();
   for (int pass = 0; pass < 3; pass++) {
     tot = BAR_H;
     w[NAV_SEARCH] = BAR_H;
@@ -884,8 +888,8 @@ void topnav_leave(void) {
 } /* the pointer went into the page: the bar's pill lets go too */
 void topnav_switch(int i) {
   i = i < 0 ? 0 : i > NAV_SET ? NAV_SET : i;
-  if (i == NAV_SHOWS || i == NAV_MOVIES || i == NAV_ANIME || i == NAV_CATALOGUE)
-    board_disc_type_set(i == NAV_SHOWS ? 1 : i == NAV_MOVIES ? 2 : i == NAV_ANIME ? 4 : 3); /* a board per tab */
+  if (i == NAV_SHOWS || i == NAV_MOVIES || i == NAV_ANIME || i == NAV_CATALOGUE || i == NAV_LIVE)
+    board_disc_type_set(i == NAV_SHOWS ? 1 : i == NAV_MOVIES ? 2 : i == NAV_ANIME ? 4 : i == NAV_LIVE ? 5 : 3); /* a board per tab */
   if (i == topNav.idx && (app_is_board(SCR) || SCR == SCR_SEARCH || SCR == SCR_SET) && tab_of(tab_scr()) == i)
     return;
   {
@@ -944,8 +948,8 @@ static int topnav_key(int k) {
   } /* past Search: the profiles and the app's own items, out of the left edge */
   if (k == K_LEFT || k == K_RIGHT) {
     int i = topNav.idx + (k == K_RIGHT ? 1 : -1);
-    for (int g = 0; g < 2 && (i == NAV_ANIME || i == NAV_CATALOGUE) && !chipOn(i); g++)
-      i += k == K_RIGHT ? 1 : -1; /* (a hidden Anime or Catalogue is stepped over) */
+    while (i >= NAV_SEARCH && i <= NAV_LIB && !chipOn(i))
+      i += k == K_RIGHT ? 1 : -1;
     if (i < 0)
       i = 0;
     if (i > NAV_LIB)
@@ -1044,10 +1048,10 @@ static void initial_draw(const char *name, float cx, float cy, float D) {
   text_draw(ini, cx, cy - text_line_height((int)px) / 2.0f, (int)px, 600, WHITE_A(255), 0, 0, ALIGN_CENTER);
 }
 void app_profile_pic(float x, float y, float D, float r) {
-  if (acct_is_nuvio() && nv_profile_current()) {
+  if (prof_current()) {
     NvProfile p;
-    for (int i = 0; i < nv_profile_count(); i++)
-      if (nv_profile_get(i, &p) && p.index == nv_profile_current()) {
+    for (int i = 0; i < prof_count(); i++)
+      if (prof_get(i, &p) && p.index == prof_current()) {
         gfx_rrect(x, y, D, D, r, RGB((p.color >> 16) & 255, (p.color >> 8) & 255, p.color & 255));
         if (!profile_avatar_draw_r(p.avatar, x, y, D, r))
           initial_draw(p.name, x + D / 2, y + D / 2, D);
@@ -1063,6 +1067,8 @@ static void caret_draw(float x, float cy, uint32_t c) {
   gfx_quad_pts(px, py, cc);
 } /* a small down caret beside the picture */
 void topnav_draw(void) {
+  if (liveVis != sb_live_available())
+    topNav.laidOut = 0;
   catVis = app_catalogue_on();
   aniVis = app_anime_on();
   if (!topNav.laidOut)

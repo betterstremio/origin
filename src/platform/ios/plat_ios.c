@@ -7,6 +7,7 @@
 #include "core/keys.h"
 #include "core/applog.h"
 #include "core/form.h"
+#include "core/updlogic.h"
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -27,6 +28,7 @@ int ios_ui_brightness_get(void);
 int ios_ui_brightness_set(int pct);
 int ios_ui_volume_get(void);
 int ios_ui_open_url(const char *url);
+int ios_ui_open_if_handled(const char *url);
 
 static void mkdirs(const char *p) {
   char b[1024];
@@ -196,6 +198,21 @@ int plat_open_url(const char *url) {
     return 0;
   fprintf(stderr, "[open] %.200s\n", url);
   return ios_ui_open_url(url);
+}
+/* the update: iOS cannot install it, so AltStore, then SideStore, are asked to fetch the IPA and install it (the links are
+   those their docs give; SideStore's is the same form, not checked against SideStore itself) */
+int plat_update_handoff(const char *ipaUrl) {
+  static const char *const apps[] = { "altstore", "sidestore" };
+  char link[1700];
+  for (int i = 0; i < 2; i++) {
+    if (!upd_sideload_url(apps[i], ipaUrl, link, sizeof link))
+      return 0;
+    if (ios_ui_open_if_handled(link)) {
+      fprintf(stderr, "[open] %s: the update is handed over\n", apps[i]);
+      return 1;
+    }
+  }
+  return 0;
 }
 /* iOS has one brightness, the screen's: the app moves it and does not give it back (the swipe is the user's own) */
 int plat_brightness_get(void) {

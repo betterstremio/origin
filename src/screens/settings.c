@@ -77,6 +77,8 @@ static int supWant; /* the support row: which code shows (0 the coffee, 1 GitHub
 #include "core/recs_core.h"
 #include "core/anime_addon.h"
 #include "core/nuvio.h"
+#include "core/prof.h"
+#include "core/stprof.h"
 #include "screens/profiles.h"
 #include "core/sync.h"
 
@@ -140,13 +142,51 @@ static unsigned qual_mask(const char *list) { /* the ticked types as bits (QUALO
   }
   return m ? m : 15u;
 }
+static int is_sub_filter(const Setting *o) {
+  return !strcmp(o->k, "subsShown");
+}
+static void toggle_filter_language(const char *code) {
+  const cJSON *saved = store_node("subsShownLanguages"), *entry;
+  cJSON *list = cJSON_CreateArray();
+  if (!list)
+    return;
+  int removed = 0;
+  cJSON_ArrayForEach(entry, cJSON_IsArray(saved) ? saved : NULL) {
+    if (!cJSON_IsString(entry))
+      continue;
+    if (subs_lang_match(code, entry->valuestring)) {
+      removed = 1;
+    } else if (!cJSON_AddItemToArray(list, cJSON_CreateString(entry->valuestring))) {
+      cJSON_Delete(list);
+      return;
+    }
+  }
+  if (!removed && !cJSON_AddItemToArray(list, cJSON_CreateString(code))) {
+    cJSON_Delete(list);
+    return;
+  }
+  int count = cJSON_GetArraySize(list);
+  if (store_set_node("subsShownLanguages", list))
+    store_set("subsShown", count ? "custom" : "all");
+}
 static int is_track_language(const Setting *o) {
-  return !strcmp(o->k, "subsLang") || !strcmp(o->k, "defaultAudioTrack");
+  return !strcmp(o->k, "subsLang") || !strcmp(o->k, "defaultAudioTrack") || is_sub_filter(o);
+}
+static int filter_language_selected(const char *code) {
+  const cJSON *list = store_node("subsShownLanguages"), *entry;
+  if (!cJSON_IsArray(list))
+    return 0;
+  cJSON_ArrayForEach(entry, list)
+    if (cJSON_IsString(entry) && subs_lang_match(code, entry->valuestring))
+      return 1;
+  return 0;
 }
 static int choice_selected(const Setting *o, int i, const char *value) {
   if (!strcmp(o->k, "prefQuality"))
     return (int)(qual_mask(value) >> i & 1u);
   const char *code = o->opts[i].v;
+  if (is_sub_filter(o) && !strcmp(value, "custom"))
+    return filter_language_selected(code);
   return code != searchLanguages && code != allLanguages &&
          (!strcmp(code, value) || (is_track_language(o) && subs_lang_match(code, value)));
 }
@@ -163,7 +203,7 @@ static int contains_folded(const char *text, const char *query) {
 }
 static int prepare_language_picker(const Setting *o, int all) {
   if (!languageChoices) {
-    size_t capacity = subs_lang_count() + sizeof COMMON_LANGUAGES / sizeof *COMMON_LANGUAGES + 2;
+    size_t capacity = subs_lang_count() + sizeof COMMON_LANGUAGES / sizeof *COMMON_LANGUAGES + 4;
     languageChoices = malloc(capacity * sizeof *languageChoices);
   }
   if (!languageChoices)
@@ -176,8 +216,25 @@ static int prepare_language_picker(const Setting *o, int all) {
     languageChoices[n++] = (Opt){ allLanguages, allLanguages };
     for (int i = 0; i < o->nopts; i++)
       languageChoices[n++] = o->opts[i];
+    if (is_sub_filter(o)) {
+      for (size_t i = 1; i < sizeof COMMON_LANGUAGES / sizeof *COMMON_LANGUAGES; i++)
+        languageChoices[n++] = COMMON_LANGUAGES[i];
+      if (!strcmp(store_get(o->k, o->d), "custom")) {
+        for (int i = 0; i < subs_lang_count(); i++) {
+          const char *name;
+          const char *code = subs_lang_option(i, &name);
+          if (!filter_language_selected(code))
+            continue;
+          int listed = 0;
+          for (int j = 0; j < n && !listed; j++)
+            listed = subs_lang_match(code, languageChoices[j].v);
+          if (!listed)
+            languageChoices[n++] = (Opt){ code, name };
+        }
+      }
+    }
     const char *saved = store_get(o->k, o->d);
-    const char *name = subs_lang_name(saved);
+    const char *name = is_sub_filter(o) ? NULL : subs_lang_name(saved);
     int listed = 0;
     for (int i = 0; i < o->nopts; i++)
       listed |= choice_selected(o, i, saved);
@@ -305,7 +362,7 @@ static Setting keyS[5];
 static Setting addonS[MAX_ADDON_ROWS];
 static Setting acctS[1];
 static Setting supS[8];
-static Setting profS[4];
+static Setting profS[16];
 static Opt subProviderOpts[ADDONS_MAX + 1];
 static char subProviderKeys[ADDONS_MAX][SUBS_PROVIDER_KEY_SIZE], subProviderNames[ADDONS_MAX][96];
 static Cat cats[NCAT];
@@ -690,9 +747,12 @@ static int about_opts(void) {
   aboutSeen = update_serial();
   if (av) {
     Setting *s = &supS[n++];
-#if SB_UPDATE_IN_BROWSER
-    set_act(s, "__upd", T1("Download version {v}", "v", av),
-            update_msg()[0] ? update_msg() : T("Opens the new version in your browser"));
+#if SB_UPDATE_HANDOFF
+    set_act(s, "__upd", T1("Install version {v}", "v", av),
+            update_msg()[0] ? update_msg() : T("Opens it in AltStore or SideStore, or in your browser"));
+#elif SB_UPDATE_BY_SIDELOAD
+    set_act(s, "__upd", T1("Version {v} is available", "v", av),
+            T("Install the new version the same way you installed this one"));
 #elif SB_MANUAL_UPDATE
     set_act(s, "__upd", T1("Version {v} is available", "v", av), T("Install the update with Apps2Samsung"));
 #else
@@ -1101,6 +1161,85 @@ static void caps_known(const TvCaps *c, void *ud) {
   play_layout();
   S.dirty = 1;
 }
+/* the Account page: which service is in use, and the profiles (a Nuvio account's, or this device's for a Stremio one)
+ */
+static char profKeys[SP_MAX][16];
+static const Opt PROFCOL[] = { { "1E88E5", "Blue" },   { "E53935", "Red" },    { "43A047", "Green" },
+                               { "FB8C00", "Orange" }, { "8E24AA", "Purple" }, { "00ACC1", "Teal" } };
+static int prof_opts(void) {
+  int nprof = 0;
+  {
+    const char *svc = acct_is_nuvio() ? "Nuvio" : "Stremio",
+               *other = acct_is_nuvio() ? "Stremio" : "Nuvio"; /* which account is in use, and the way to the other */
+    set_act(&profS[nprof], "__acctinfo", T1("Using {s}", "s", svc), S.acct);
+    profS[nprof++].raw = 1;
+    if (nv_configured()) {
+      int kept = acct_other_kept();
+      set_act(&profS[nprof], kept ? "__acctswitch" : "__acctadd",
+              T1(kept ? "Switch to {s}" : "Add a {s} account", "s", other),
+              T(kept ? "Both stay signed in" : "This account stays signed in"));
+      profS[nprof++].raw = 1;
+    }
+  }
+  if (acct_is_nuvio()) {
+    set_act(&profS[nprof++], "__profiles", "Switch profile", "See who\xe2\x80\x99s watching");
+    set_s(&profS[nprof++], "askProfile", "Ask who\xe2\x80\x99s watching at start",
+          "Off: straight into the last profile", OO, 2, "true");
+  } else if (sb_signed_in()) { /* Stremio has no profiles of its own: these are kept on this device */
+    int np = prof_count(), cur = prof_current();
+    if (np < SP_MAX)
+      set_act(&profS[nprof++], "__profadd", "Add a profile",
+              "Its own list, progress and remembered streams, kept on this device");
+    if (np) {
+      set_act(&profS[nprof++], "__profiles", "Switch profile", "See who\xe2\x80\x99s watching");
+      set_s(&profS[nprof++], "askProfile", "Ask who\xe2\x80\x99s watching at start",
+            "Off: straight into the last profile", OO, 2, "true");
+      NvProfile p;
+      int locked = 0;
+      for (int i = 0; i < np; i++)
+        if (prof_get(i, &p) && p.index == cur)
+          locked = p.pin;
+      set_act(&profS[nprof++], "__profrename", "Rename profile", "");
+      set_s(&profS[nprof++], "__profcolor", "Profile colour", "", PROFCOL, 6, "1E88E5");
+      set_act(&profS[nprof++], "__profpin", T(locked ? "Change PIN" : "Set a PIN"),
+              T1("For {s}: asked before it opens", "s", prof_name()));
+      profS[nprof - 1].raw = 1;
+      if (locked)
+        set_act(&profS[nprof++], "__profpinoff", "Remove PIN", "");
+      for (int i = 0; i < np; i++)
+        if (prof_get(i, &p) && p.index != SP_MAIN && p.index != cur) {
+          snprintf(profKeys[p.index - 1], sizeof profKeys[0], "__profrm%d", p.index);
+          set_act(&profS[nprof++], profKeys[p.index - 1], T1("Remove {s}", "s", p.name),
+                  T("Its list, progress and remembered streams go"));
+          profS[nprof - 1].raw = 1;
+        }
+    }
+  }
+  return nprof;
+}
+static void prof_refresh(void) { /* the profiles changed: the Account page's rows again */
+  int pc = cat_of(profS);
+  if (pc < 0)
+    return;
+  cats[pc].n = prof_opts();
+  if (S.cat == pc && S.idx >= cats[pc].n)
+    S.idx = cats[pc].n - 1;
+  S.dirty = 1;
+}
+static void prof_remove_asked(int yes, void *ud) {
+  if (yes)
+    prof_remove((int)(intptr_t)ud);
+  prof_refresh();
+}
+static void prof_remove_confirm(int id) {
+  NvProfile p;
+  for (int i = 0; i < prof_count(); i++)
+    if (prof_get(i, &p) && p.index == id)
+      confirm_show(T1("Remove {s}?", "s", p.name),
+                   T("Its list, watch progress and remembered streams on this device are deleted. The Stremio "
+                     "account and the other profiles are not touched."),
+                   T("Remove"), T("Cancel"), prof_remove_asked, (void *)(intptr_t)id);
+}
 static void build(void) {
   set_s(&playBase[0], "seekStep", "Seek step", "How far Left / Right jumps in the player", SEEK, 5, "10");
   set_s(&playBase[1], "bingeWatch", "Auto-play next episode", "When an episode ends, the next one starts", OO, 2,
@@ -1154,8 +1293,7 @@ static void build(void) {
         "add-ons that already sync theirs. You can still sync by hand in the player",
         OO, 2, "true");
   set_s(&subsS[10], "subsShown", "Subtitles shown",
-        "My languages lists only your subtitle language, your audio language and the app\xe2\x80\x99s. The one playing "
-        "is always listed",
+        "Choose My languages or tick the languages to show. The one playing is always listed",
         SHOWO, 2, "all");
   set_s(&subsS[11], "subsEdge", "Text edge", "Outline and drop shadow are drawn in the Outline colour", EDGE,
         sizeof EDGE / sizeof *EDGE, "outline");
@@ -1241,25 +1379,7 @@ static void build(void) {
   int nl = lang_opts(), nk = keys_opts(), na = addon_opts(), nr = recs_opts();
   set_act(&acctS[0], "__logout", "Log out", S.acct);
   acctS[0].raw = 1;
-  int nprof = 0;
-  {
-    const char *svc = acct_is_nuvio() ? "Nuvio" : "Stremio",
-               *other = acct_is_nuvio() ? "Stremio" : "Nuvio"; /* which account is in use, and the way to the other */
-    set_act(&profS[nprof], "__acctinfo", T1("Using {s}", "s", svc), S.acct);
-    profS[nprof++].raw = 1;
-    if (nv_configured()) {
-      int kept = acct_other_kept();
-      set_act(&profS[nprof], kept ? "__acctswitch" : "__acctadd",
-              T1(kept ? "Switch to {s}" : "Add a {s} account", "s", other),
-              T(kept ? "Both stay signed in" : "This account stays signed in"));
-      profS[nprof++].raw = 1;
-    }
-  }
-  if (acct_is_nuvio()) {
-    set_act(&profS[nprof++], "__profiles", "Switch profile", "See who\xe2\x80\x99s watching");
-    set_s(&profS[nprof++], "askProfile", "Ask who\xe2\x80\x99s watching at start",
-          "Off: straight into the last profile", OO, 2, "true");
-  }
+  int nprof = prof_opts();
   int nab = about_opts();
   /* grouped by task: what you watch, what the screens look like, account and system; Log out on its own, last */
   Cat c[NCAT] = {
@@ -1287,6 +1407,15 @@ static void build(void) {
   best_caps_probe(caps_known, NULL); /* (the Dolby Vision row, once the TV has said) */
 }
 static const char *cur_val(const Setting *o) {
+  if (!strcmp(o->k, "__profcolor")) { /* the colour of the profile in use: kept with the profile, not in the settings */
+    static char c[8];
+    NvProfile p;
+    snprintf(c, sizeof c, "%s", o->d);
+    for (int i = 0; i < prof_count(); i++)
+      if (prof_get(i, &p) && p.index == prof_current())
+        snprintf(c, sizeof c, "%06X", p.color & 0xFFFFFFu);
+    return c;
+  }
   if (!strcmp(o->k, "__bestLang"))
     return rank_by_lang() ? "true" : "false";
   const char *v = store_get(o->k, o->d);
@@ -1307,6 +1436,8 @@ static const char *val_text(const Setting *o, char *buf, size_t cap) {
     return buf;
   }
   const char *cur = cur_val(o);
+  if (is_sub_filter(o) && !strcmp(cur, "custom"))
+    return T("Custom");
   if (!strcmp(o->k, "prefQuality")) {
     unsigned m = qual_mask(cur);
     if (m == 15u)
@@ -1367,7 +1498,11 @@ static void enter(const void *p) {
     }
   }
   if (acct_is_nuvio())
-    snprintf(prem, sizeof prem, "Nuvio  \xc2\xb7  %s", nv_profile_name());
+    snprintf(prem, sizeof prem, "Nuvio  \xc2\xb7  %s", prof_name());
+  else if (prof_current()) {
+    size_t l = strlen(prem);
+    snprintf(prem + l, sizeof prem - l, "%s%s", l ? "  \xc2\xb7  " : "", prof_name());
+  } /* (a Stremio account's profile, after its Premium date) */
   snprintf(S.acct, sizeof S.acct, "%s%s%s", email && *email ? email : T("Signed in"), prem[0] ? "  ·  " : "", prem);
   build();
   ordMode = 0;
@@ -1634,6 +1769,11 @@ static void set_val(Setting *o, const char *v, int dir) {
   if (strcmp(store_get(o->k, o->d ? o->d : ""), v)) {
     sound_play(SND_TOGGLE);
   } /* a switch or a choice: its own tone, and the glows feel it */
+  if (!strcmp(o->k, "__profcolor")) {
+    prof_color_set(prof_current(), (unsigned)strtoul(v, NULL, 16));
+    S.dirty = 1;
+    return;
+  }
   if (!strcmp(o->k, "__bestLang")) { /* the switch: the ranking by picture, or by the audio language */
     store_set("autoBestRank", !strcmp(v, "true") ? "lang" : "picture");
     sound_play(SND_TOGGLE);
@@ -2110,6 +2250,10 @@ static int key(int k) {
         start_language_search();
         return 1;
       }
+      if (is_sub_filter(o) && strcmp(v, "all") && strcmp(v, "mine")) {
+        toggle_filter_language(v);
+        return 1;
+      }
       if (!strcmp(o->k, "prefQuality")) { /* ticks: the page stays; the last tick cannot be taken off */
         qual_toggle(S.pick);
         return 1;
@@ -2301,7 +2445,26 @@ static int key(int k) {
         sync_now();
       else if (!strcmp(op->k, "__profiles"))
         profiles_open(PF_SWITCH);
-      else if (!strcmp(op->k, "__logs"))
+      else if (!strcmp(op->k, "__profadd"))
+        profiles_open_add();
+      else if (!strcmp(op->k, "__profrename"))
+        profiles_open_rename();
+      else if (!strcmp(op->k, "__profpin"))
+        profiles_open_set_pin();
+      else if (!strcmp(op->k, "__profpinoff")) {
+        prof_pin_set(prof_current(), "");
+        prof_refresh();
+      } else if (!strncmp(op->k, "__profrm", 8)) {
+        int id = atoi(op->k + 8);
+        NvProfile p;
+        for (int i = 0; i < prof_count(); i++)
+          if (prof_get(i, &p) && p.index == id) { /* a locked profile's PIN first, then the confirmation */
+            if (p.pin)
+              profiles_ask_pin(i, prof_remove_confirm);
+            else
+              prof_remove_confirm(id);
+          }
+      } else if (!strcmp(op->k, "__logs"))
         logcard_show();
       else if (!strcmp(op->k, "__guide"))
         welcome_show_guide();
@@ -2330,6 +2493,13 @@ static int key(int k) {
 static void tick_phone(float dt);
 static void tick(float dt) {
   osk_tick(&languageKeyboard, dt);
+  {
+    static int profOpen;
+    int o = profiles_is_open();
+    if (profOpen && !o)
+      prof_refresh(); /* (a profile was added, or a PIN chosen, from the Account page) */
+    profOpen = o;
+  }
   if (form_touch())
     tick_phone(dt);
   ab_tick();

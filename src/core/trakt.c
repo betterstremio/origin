@@ -62,10 +62,12 @@ static int key_from_phone(const char *raw) {
   int st = 0;
   unsigned char *b = net_fetch_sync_hdr(TRAKT_API "/movies/trending?limit=1", h, &len, &st, 12000);
   free(b);
+  if (st == 401 || st == 403)
+    return 0;
   if (st != 200)
-    return 0;
+    return -1;
   if (!write_file(keyPath, k, strlen(k)))
-    return 0;
+    return -2;
   pthread_mutex_lock(&mu);
   snprintf(phoneKey, sizeof phoneKey, "%s", k);
   phoneKeyGen++;

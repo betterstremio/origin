@@ -1,0 +1,13 @@
+{
+  "Try the next source": "Probar la siguiente fuente",
+  "Choose another source": "Elegir otra fuente",
+  "Trying the next stream…": "Probando la siguiente fuente…",
+  "This device can’t play AV1 video": "Este dispositivo no puede reproducir vídeo AV1",
+  "This device can’t play HEVC 10-bit video": "Este dispositivo no puede reproducir vídeo HEVC 10-bit",
+  "This device can’t play Dolby Vision video": "Este dispositivo no puede reproducir vídeo Dolby Vision",
+  "This device can’t play 4K video": "Este dispositivo no puede reproducir vídeo 4K",
+  "This device can’t show HDR video": "Este dispositivo no puede mostrar vídeo HDR",
+  "This device can’t play this video’s sound (DTS or TrueHD)": "Este dispositivo no puede reproducir el sonido de este vídeo (DTS o TrueHD)",
+  "The video format isn’t supported by this device": "Este dispositivo no admite el formato del vídeo",
+  "The device couldn’t open the video": "El dispositivo no pudo abrir el vídeo"
+}

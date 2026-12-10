@@ -1,0 +1,33 @@
+Frameworks/libmpv.dylib in the tvOS package (Origin.app/Frameworks) is mpv with FFmpeg, libass, libplacebo and the other
+libraries it needs, linked into one dynamic library by tools/apple/build-deps.sh (the function mpvkit_link) from the
+unmodified static libraries of the LGPL build (not the "-GPL" one) of MPVKit, github.com/mpvkit/MPVKit, release
+1.1.0-n9.0.2. The main archive is Libmpv.xcframework.zip (SHA-256:
+1d8651bebfe467bd5408751647de692cdacb1d19ba825e11785d770bc88c3225); the 27 others (FFmpeg's libraries from the same
+release, libplacebo 7.360.1, libass 0.17.5 with FreeType, HarfBuzz, FriBidi and libunibreak, dav1d 1.5.3, libuavs3d,
+libdovi 3.3.2, lcms2 2.17.0, shaderc 2025.5.0, MoltenVK 1.4.2, uchardet 0.0.8, libbluray 1.4.0, GnuTLS 3.8.11 with
+nettle, hogweed and GMP, OpenSSL 3.3.5) are listed with their URL and SHA-256 in tools/apple/build-deps.sh, which checks
+every one before it links. This dynamic library holds its own copy of these; the app's own OpenSSL is a different one
+(only mpv's client API is exported from libmpv.dylib). OpenSSL 3.3 is no longer supported upstream. The pinned MPVKit
+release is the newest published set with tvOS slices and still packages 3.3.5.
+
+It contains mpv 0.41.0 (github.com/mpv-player/mpv), built with -Dgpl=false: under the GNU Lesser General Public License
+version 2.1 or later (the text in ffmpeg-LGPL-2.1.txt). FFmpeg n9.0.2 (ffmpeg.org) is built without --enable-gpl and with
+--enable-version3, so under the GNU Lesser General Public License version 3 or later (the text in LGPL-3.0.txt, which
+adds to the GNU General Public License version 3 in Origin-GPL-3.0.txt); libavutil reports "LGPL version 3 or later".
+The libraries above are under their own licences (libplacebo and GnuTLS: LGPL 2.1 or later; GMP and nettle: LGPL 3 or
+later; libass: ISC; dav1d: BSD 2-clause; MoltenVK, shaderc and OpenSSL 3: Apache 2.0; the others: see their sources).
+The app itself is GPL-3.0, which all of these licences allow.
+
+MPVKit builds mpv with its three patches (a MoltenVK context, a static-library build, and the AVFoundation audio output
+for tvOS: Sources/BuildScripts/patch/libmpv in the MPVKit repository), and FFmpeg with the changes in its build script
+(Sources/BuildScripts/XCFrameworkBuild/main.swift).
+
+The complete corresponding source: mpv at v0.41.0 and FFmpeg at n9.0.2, with the patches and the build recipe (the exact
+version and build flags of every library in it) at github.com/mpvkit/MPVKit (the tag 1.1.0-n9.0.2) and the repositories
+of github.com/mpvkit that its Package.swift names. On request, the maintainers of this app will provide a copy of that
+source for at least three years from the release that shipped this file.
+
+The library can be rebuilt and replaced: it is a file of its own, Origin.app/Frameworks/libmpv.dylib. Change the pinned
+archives in tools/apple/build-deps.sh (or link your own build of any of them in mpvkit_link), run
+tools/apple/build-deps.sh and packaging/tvos/pack.sh, or put your own libmpv.dylib into the package. Then sign the app
+again with Xcode or a sideloading tool (the package is signed ad hoc only so that it is whole).

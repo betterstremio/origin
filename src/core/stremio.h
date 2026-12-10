@@ -66,6 +66,8 @@ int sb_home_defs(CatalogDef *out, int max); /* the first 8: every row is asked a
 int sb_home_defs_all(CatalogDef *out, int max); /* all of them, up to max: the rows are asked as the focus nears */
 int sb_disc_defs(CatalogDef *out, int max, const char *type,
                  int own); /* type NULL, "series" or "movie"; own: Cinemeta's rows only (no installed addon's) */
+int sb_live_defs(CatalogDef *out, int max);
+int sb_live_available(void);
 int sb_all_defs(CatalogDef *out, int max); /* every installed catalogue (the Catalogue tab) */
 int sb_kind_defs(CatalogDef *out, int max, const char *type,
                  int lowMem); /* "series" or "movie": Cinemeta by genre, 36 rows (20 lowMem) */
