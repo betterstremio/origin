@@ -37,7 +37,7 @@
 #include "core/hit.h"
 
 #define EP_W 617.0f /* episode card 589 + gap */
-#define MAXBTN 8
+#define MAXBTN 9
 #define MAXSEASON 64
 #define MAXPPL 9
 #define PP_STEP 154.0f /* a face's column 140 + 14 */
@@ -437,7 +437,7 @@ static void play_best(void) {
 }
 
 /* ---- buttons: Play (best stream on), Trailer, Similar, Library, Reviews, the watched eye ---- */
-enum { B_PLAY, B_TRAILER, B_SIMILAR, B_LIB, B_EYE, B_REVIEWS, B_RESTART, B_SYNOPSIS, NB_KIND };
+enum { B_PLAY, B_TRAILER, B_SIMILAR, B_LIB, B_EYE, B_REVIEWS, B_RESTART, B_SYNOPSIS, B_SHUFFLE, NB_KIND };
 static const char *desc_text(void);
 static int desc_cut(void);
 static void btn_label_now(int kind, char *out, size_t cap, const char **icon) {
@@ -449,6 +449,10 @@ static void btn_label_now(int kind, char *out, size_t cap, const char **icon) {
     snprintf(out, cap, "%s", T(rs ? "Resume" : "Play"));
     break;
   }
+  case B_SHUFFLE:
+    *icon = "shuffle";
+    snprintf(out, cap, "%s", T("Shuffle episodes"));
+    break;
   case B_TRAILER:
     *icon = "trailer";
     snprintf(out, cap, "%s", T("Trailer"));
@@ -527,6 +531,8 @@ static void make_btns(void) {
   kinds[n++] = B_PLAY; /* always: the best stream on, it plays it (held: all of them); off, it opens the list */
   if (restart_target(rv, sizeof rv, &rst))
     kinds[n++] = B_RESTART;
+  if (is_series() && cJSON_GetArraySize(js_arr(D.meta, "videos")) > 1)
+    kinds[n++] = B_SHUFFLE;
   if (trailer_available(D.meta, ID()))
     kinds[n++] = B_TRAILER;
   if (desc_cut())
@@ -628,6 +634,8 @@ static void btn_act(int kind) {
       if (play_target(vid, sizeof vid))
         detail_open_streams(vid);
     }
+  } else if (kind == B_SHUFFLE) {
+    player_shuffle_episodes(D.p.it.type, ID(), js_arr(D.meta, "videos"));
   } else if (kind == B_RESTART) {
     char vid[80];
     Stream st;
