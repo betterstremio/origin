@@ -2,7 +2,7 @@
 
 <p align="center">A fast, native app for your Stremio and Nuvio accounts and addons, written in C.<br>For LG webOS TVs, Android TV, Google TV, Fire TV, Android phones (beta), Windows, Macs (beta) and Samsung TVs (preview).</p>
 
-<p align="center"><a href="https://github.com/betterstremio/origin/releases/latest"><b>Download</b></a> · <a href="https://betterstremio.github.io/">Website</a> · <a href="docs/releases/3.0.0.md">What's new in 3.0.0</a> · <a href="https://github.com/betterstremio/origin/issues">Issues</a></p>
+<p align="center"><a href="https://github.com/betterstremio/origin/releases/latest"><b>Download</b></a> · <a href="https://betterstremio.github.io/">Website</a> · <a href="docs/releases/3.0.0.md">What's new in 3.0.0</a> · <a href="https://github.com/betterstremio/origin/issues">Issues</a> · <a href="docs/code-signing-policy.md">Code signing policy</a> · <a href="docs/privacy.md">Privacy</a></p>
 
 ![Home, with the top bar, a billboard and Continue Watching](docs/shots/home.jpg)
 
@@ -52,6 +52,8 @@ Get the file for your device from [the latest release](https://github.com/better
 
 `_android.apk` holds both Android CPU types and works on any of them.
 
+**Code signing policy:** Origin plans to apply for free Windows code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org). The Windows files are not signed yet. See the [code signing policy](docs/code-signing-policy.md).
+
 <details>
 <summary><b>LG webOS</b></summary>
 
@@ -86,10 +88,10 @@ It is the same app as the TV one, with its own touch screens: rows you swipe, a 
 <summary><b>Windows</b></summary>
 
 1. Run the setup. It installs for your user only, without an administrator prompt, to `%LOCALAPPDATA%\Programs\Origin`, and adds Origin to the Start menu. Or extract the portable zip anywhere and run `Origin.exe`.
-2. The files are not code-signed, so SmartScreen says the publisher is unknown. Choose More info, then Run anyway. To check a download, compare its SHA-256 with the `.sha256` file next to it in the release.
-3. Every Windows file is scanned with Microsoft Defender before it is published. If Defender still stops it on your PC, please say so in [Issues](https://github.com/betterstremio/origin/issues).
+2. The files are not code-signed yet (see the [code signing policy](docs/code-signing-policy.md)), so SmartScreen may say the publisher is unknown. Choose More info, then Run anyway. To check the setup, compare its SHA-256 with the `.sha256` file next to it in the release. For the portable zip, compare it with the SHA-256 that GitHub shows for the file in the release.
+3. The setup and the portable zip are scanned with Microsoft Defender before they are published. If Defender still stops it on your PC, please say so in [Issues](https://github.com/betterstremio/origin/issues).
 
-Settings and sign-in are kept in `%LOCALAPPDATA%\io.github.betterstremio.origin`. Uninstalling asks whether to remove them too.
+Settings and sign-in are kept in `%LOCALAPPDATA%\io.github.betterstremio.origin`. Uninstalling asks whether to remove them too, and keeps them unless you say so; a silent uninstall keeps them.
 </details>
 
 <details>
@@ -153,9 +155,12 @@ Reports are welcome, with your device and system version: [Issues](https://githu
 - Sign-in goes directly to Stremio or Nuvio. Your accounts stay on the device.
 - No analytics. Nothing is sent to the developer.
 - Recommendations are worked out on your device. It asks TMDB about titles in your library, using your key.
-- Previews from IMDb ask your addons for nothing. Only the optional "The title itself" preview asks your addons for links when you rest on a card.
+- Previews from IMDb look up clips on IMDb. When IMDb has none, Origin can fall back to a trailer and ask matching addons for the title's details. Only the optional "The title itself" preview asks your addons for stream links, for the card you rest on and the next one.
 - To find the next episode, Continue Watching can request episode lists for recently watched series from matching addons in the background. For IMDb titles, it may also ask Cinemeta.
 - Logs stay on the device. Sharing them is your choice: the app seals them and shows a short code.
+- Origin checks for a new version about eight seconds after it starts, once it is idle, and then about every 6 hours, on the project's website or GitHub. The check carries nothing about you or what you watch.
+
+Every request the app makes, and who receives it: [Privacy](docs/privacy.md).
 
 ## Building
 One codebase serves every platform, and everything builds in Linux or WSL. `tools/release.sh build X.Y.Z` makes every package. See [Building](docs/building.md) for each platform, the tests and the code style.

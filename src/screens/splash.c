@@ -1,11 +1,13 @@
 #include "screens/splash.h"
 #include "screens/board.h"
 #include "core/app.h"
+#include "core/form.h"
 #include "ui/gfx.h"
 #include "ui/text.h"
 #include "platform/plat.h"
 #include "screens/login.h"
 #include "screens/welcome.h"
+#include "screens/phone.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -15,7 +17,7 @@
    moves aside as "rigin" slides out from behind it. The word holds, still, until Home is complete; then the camera
    flies through the O's hole and Home opens up inside it. No glow, no picture, no colour: the white of the app's
    focus on the grey of its page. All of it is drawn: nothing to load. */
-static int on, waitHome, gone, frames;
+static int on, waitHome, gone, frames, calm;
 static double t0, cap, signedAt, firstDraw, lastDraw, worstGap, worstAt, animStart;
 static Timer1 out;
 static float frozen = -1, frozenX = -1;
@@ -36,6 +38,7 @@ void splash_start(int waitForHome, double signedInAt) {
   signedAt = signedInAt;
   on = 1;
   gone = 0;
+  calm = 0;
   frames = 0;
   animStart = 0;
   firstDraw = lastDraw = worstGap = worstAt = 0;
@@ -67,8 +70,18 @@ static void splash_end(void) {
 int splash_up(void) {
   return on;
 }
+int splash_covers(void) {
+  return on && !gone && frozenX < 0 && form_touch();
+}
 int splash_signed_in(void) {
   return on && signedAt > 0;
+}
+/* Home complete behind the start screen. The TV's Home shows a billboard and its first rows; a phone's is a hero and
+   rows of its own, drawn by phone_home.c, which the TV's measure never sees: it would wait out the whole of `cap`. A
+   phone's Home is complete when its page drew pictures and none was still to come, in four frames running (its rows
+   come in stages, and the page is made again between them) */
+static int home_in(void) {
+  return form_touch() ? calm >= 4 : board_home_ready();
 }
 void splash_tick(float dt) {
   if (!on || frozen >= 0)
@@ -79,9 +92,11 @@ void splash_tick(float dt) {
     return;
   }
   double el = app_now() - t0;
+  if (form_touch())
+    calm = SCR == SCR_HOME && phone_pictures_in() ? calm + 1 : 0;
   if (signedAt <= 0 && el < cap && (!animStart || app_now() - animStart < MIN_UP))
     return; /* the animation plays out, counted from the frame it first appeared on */
-  if (el < MIN_UP || (waitHome && el < cap && (!board_home_ready() || (signedAt > 0 && !welcome_ready()))))
+  if (el < MIN_UP || (waitHome && el < cap && (!home_in() || (signedAt > 0 && !welcome_ready()))))
     return; /* (signed in: the guide's pictures in too) */
   splash_end();
 }
@@ -93,13 +108,22 @@ static void arc_draw(float cx, float cy, float r0, float r1, float a0, float a1,
   if (a1 <= a0 || r1 <= r0)
     return;
   float f = 1.2f / gfx_scale(), span = a1 - a0;
-  int n = (int)(span / (2 * 3.14159265f) * 128) + 2;
+  /* segments by the ring's size on the screen: a chord off the circle by no more than 0.15 of a pixel (a small ring,
+     the O in the word, needs about half of the 128 a huge one has when the camera flies through it) */
+  int full = 128, ph = form_touch();
+  if (ph) {
+    full = (int)(2 * 3.14159265f / sqrtf(1.2f / (r1 * gfx_scale() + 1))) + 1;
+    full = full < 24 ? 24 : full > 128 ? 128 : full;
+  }
+  int n = (int)(span / (2 * 3.14159265f) * full) + 2;
   float rr[4] = { r0 - f > 0 ? r0 - f : 0, r0, r1, r1 + f };
   uint32_t cc[4] = { col_alpha(c, 0), c, c, col_alpha(c, 0) };
   float pc = cosf(a0), ps = sinf(a0);
   for (int i = 1; i <= n; i++) {
     float a = a0 + span * i / n, nc = cosf(a), ns = sinf(a);
     for (int j = 0; j < 3; j++) {
+      if (ph && rr[j + 1] <= rr[j])
+        continue; /* (a disc has no inner soft edge) */
       float px[4] = { cx + rr[j] * pc, cx + rr[j] * nc, cx + rr[j + 1] * nc, cx + rr[j + 1] * pc },
             py[4] = { cy + rr[j] * ps, cy + rr[j] * ns, cy + rr[j + 1] * ns, cy + rr[j + 1] * ps };
       uint32_t q[4] = { cc[j], cc[j], cc[j + 1], cc[j + 1] };
@@ -146,6 +170,24 @@ float splash_wordmark_width(int px) {
   return (O_ADV - O_LSB) * px + text_width("rigin", px, 700, 0);
 }
 
+/* the size of the word: the TV's, and on a phone or a tablet the largest that leaves a margin of an eighth of the
+   canvas on each side (the TV's size is wider than a phone held upright). The width is measured, not guessed: a font's
+   widths do not scale exactly with its size */
+static int word_px(void) {
+  if (!form_touch())
+    return WORD_PX;
+  static float forW = -1;
+  static int px;
+  if (forW == SB_W)
+    return px;
+  forW = SB_W;
+  float room = SB_W * 0.75f;
+  px = WORD_PX;
+  while (px > 24 && splash_wordmark_width(px) > room)
+    px -= px > 60 ? 4 : 1;
+  return px;
+}
+
 /* a flat band round a centre, r0 to r1 */
 static void band_draw(float cx, float cy, float r0, float r1, uint32_t c) {
   arc_draw(cx, cy, r0, r1, 0, 2 * 3.14159265f, c);
@@ -180,7 +222,7 @@ void splash_draw(void) {
     return;
   } /* right after signing in: the same loading carries on, no mark */
   float t = frozen >= 0 ? frozen : animStart > 0 ? (float)(app_now() - animStart) : 0;
-  int px = WORD_PX;
+  int px = word_px();
   float R = O_R * px, Ri = O_IN * px, W = splash_wordmark_width(px), cy = SB_H / 2;
   /* 1. the O draws itself round, at the centre of the screen (0 to 0.42 s) */
   float draw = ease_apply(EASE_OUT, t / 0.42f);

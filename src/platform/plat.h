@@ -100,6 +100,13 @@ int plat_egl_surface_size(int *pw, int *ph);
    no text line takes the command the key goes on as the remote's key */
 int plat_edit_key(const SDL_KeyboardEvent *e);
 #endif
+#if SB_MAC_MENU
+/* the Mac's menu bar (mac_ui.m): built once the language is known, kept in that language, and its choices that the app
+   itself carries out come back one at a time through plat_menu_poll (0 when there is none) */
+enum { PM_SETTINGS = 1, PM_FULLSCREEN, PM_PASTE, PM_CUT, PM_COPY, PM_SELALL };
+void plat_menu_init(void);
+int plat_menu_poll(void);
+#endif
 #if SB_WINDOWED
 void plat_fullscreen_toggle(void); /* a desktop window: fullscreen (borderless, the monitor's own mode) and back */
 int plat_fullscreen_on(void); /* ... and whether it is now */

@@ -74,6 +74,7 @@ void app_away_tick(void); /* stop private playback once, before the away loop wa
 void app_register(Scr s, Screen *sc);
 void app_go(Scr s, const void *params, int noStack);
 void app_back(void);
+int app_swipe_back_ok(void); /* a phone: Back has somewhere to go (the edge swipe is armed) */
 void app_key(int k, int down, int repeat);
 void app_text(const char *utf8);
 void app_tick(float dt);
@@ -169,6 +170,10 @@ void topnav_tick(float dt);
 void topnav_switch(int idx);
 void app_color_key(int k); /* the remote's red (Settings, or the notice out) and green (Search) keys */
 void app_open_settings(void); /* Settings (the profile panel's row) */
+#if SB_MAC_MENU
+int app_settings_ok(void); /* the Mac menu's Settings can open now */
+void app_menu_settings(void); /* ... and opens it */
+#endif
 void app_profile_pic(float x, float y, float D, float r); /* the profile in use: its picture, or colour + initial */
 int profpanel_open(void); /* the profile menu out of the picture (screens/profpanel.c); 0 when it cannot open */
 float profpanel_k(void); /* 0 closed .. 1 open: the bar leaves its picture to the menu meanwhile */

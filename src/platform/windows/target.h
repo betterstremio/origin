@@ -18,6 +18,9 @@
 #define SB_STATIC_CURL 1
 #define SB_CACHE_MB 400
 #define SB_IMG_BUDGET_MB 96
+#define SB_IMG_WIDE_SHARP                                                                                             \
+  1 /* wide cards at rest (Continue Watching) take the open card's sharp picture (sb_bg_card), not the small one: a \
+       PC's 500x281 card showed TMDB's 300 px picture stretched (widgets.c card_prep) */
 #define SB_UP_BUDGET_KB \
   4096 /* a desktop GPU takes RGBA uploads at GB/s: the TV's 320 KB a frame (sized for its CPU-side texel swizzle and
           4-8x smaller ETC pictures) let only about one RGBA poster go up per frame, so rows filled slowly */
