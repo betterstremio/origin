@@ -1,6 +1,7 @@
 /* What the iOS package has and how it behaves: a phone or a tablet, the touch screens of core/form.h (SB_FORM, set in
    plat_pre_init), GL ES through SDL. Sideloaded (an unsigned IPA that AltStore, SideStore or Sideloadly sign for the
-   user's own Apple ID): no App Store build, so the app opens its updates in the browser. iOS 15 or later. */
+   user's own Apple ID): no App Store build and no way for an app to install itself, so an update is handed to AltStore or
+   SideStore, or opened in the browser. iOS 15 or later. */
 #ifndef SB_TARGET_H
 #define SB_TARGET_H
 #define SB_PKG_KIND "_ios.ipa"
@@ -19,8 +20,9 @@
 #define SB_IMG_BUDGET_MB 64
 #define SB_UP_BUDGET_KB 4096
 #define SB_UP_PER_FRAME 32
-#define SB_MANUAL_UPDATE 1 /* a sideloaded app cannot replace itself: the new IPA opens in the browser */
-#define SB_UPDATE_IN_BROWSER 1
+#define SB_MANUAL_UPDATE 1 /* a sideloaded app cannot replace itself */
+#define SB_UPDATE_HANDOFF 1 /* the update is handed to AltStore or SideStore (plat_update_handoff) ... */
+#define SB_UPDATE_IN_BROWSER 1 /* ... and when neither is there, the new IPA opens in the browser */
 #define SB_CRASH_TO_SYSTEM 1 /* a crash is logged, then handed to the system */
 #define SB_CAPS_FROM_ENV 1 /* what the display and decoders can do arrives in SB_TVCAPS (plat_pre_init sets it) */
 #define SB_P2P_DISK_ONLY 1 /* the P2P window in the data folder as segment files */
