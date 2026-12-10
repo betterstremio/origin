@@ -10,6 +10,7 @@
 #include "core/hit.h"
 #include "core/json.h"
 #include "core/best.h"
+#include "core/tmdb.h"
 #include "core/stremio.h"
 #include "ui/gfx.h"
 #include "ui/text.h"
@@ -39,9 +40,11 @@ static struct {
   const cJSON *const *vids;
   int nvids;
   Scroller page, seasons;
-  int descOpen;
+  int descOpen, locDone, failed;
+  TmdbWait tw;
   char cast[400];
 } D;
+static float CL = PH_M, CW = 360; /* the column the page's words and rows sit in: the page's width, to 680 dp */
 static int is_series(void) {
   if (!strcmp(D.p.it.type, "series"))
     return 1;
@@ -170,12 +173,36 @@ static void make_cast(void) {
         break;
     }
 }
-static void on_meta(cJSON *m, void *ud) {
-  if ((unsigned)(uintptr_t)ud != D.gen || SCR != SCR_DETAIL || !m)
+/* the details in the app's language (the TV page does the same): the story, the genres and the episodes' names are
+   changed in place; the name and the logo come beside the English ones */
+static void loc_apply(void) {
+  if (!D.meta || D.locDone)
     return;
+  int st = tmdb_state(D.p.it.type, ID(), 0);
+  const TmdbLoc *L = st == TMDB_READY ? tmdb_loc(D.p.it.type, ID(), 0) : NULL;
+  if (L) {
+    tmdb_apply_meta(D.meta, L);
+    D.locDone = 1;
+    const char *d = js_str(D.meta, "description", NULL);
+    if (d)
+      snprintf(D.it.description, sizeof D.it.description, "%s", d);
+    make_cast();
+  } else if (st == TMDB_NONE || st == TMDB_OFF)
+    D.locDone = 1;
+}
+static void on_meta(cJSON *m, void *ud) {
+  if ((unsigned)(uintptr_t)ud != D.gen || SCR != SCR_DETAIL)
+    return;
+  if (!m) { /* the details did not come: a card says so, with Retry (what the page holds already stays) */
+    if (!D.meta)
+      D.failed = 1;
+    return;
+  }
+  D.failed = 0;
   if (D.meta)
     cJSON_Delete(D.meta);
   D.meta = cJSON_Duplicate(m, 1);
+  D.locDone = 0;
   Item it = D.p.it;
   sb_fill_item(&it, D.meta, D.p.it.type);
   snprintf(it.id, sizeof it.id, "%s", ID());
@@ -184,6 +211,7 @@ static void on_meta(cJSON *m, void *ud) {
     build_seasons();
   D.watchedVer = 0;
   make_cast();
+  loc_apply();
 }
 
 /* ---- playing ---- */
@@ -307,6 +335,13 @@ static void back_act(int a, int b) {
   (void)b;
   app_back();
 }
+static void retry_act(int a, int b) {
+  (void)a;
+  (void)b;
+  D.failed = 0;
+  D.gen++;
+  sb_meta(D.p.it.type, ID(), on_meta, (void *)(uintptr_t)D.gen);
+}
 static void more_act(int a, int b) {
   (void)a;
   (void)b;
@@ -340,6 +375,9 @@ static void enter(const void *pp) {
   D.it = D.p.it;
   D.cast[0] = 0;
   D.descOpen = 0;
+  D.failed = 0;
+  D.locDone = 0;
+  memset(&D.tw, 0, sizeof D.tw);
   scroller_set(&D.page, 0);
   scroller_set(&D.seasons, 0);
   cJSON *mm = sb_meta_cached(D.p.it.type, ID());
@@ -362,6 +400,7 @@ static void tick(float dt) {
   scroller_tick(&D.page, dt);
   scroller_tick(&D.seasons, dt);
   watched_check();
+  loc_apply();
   if (D.p.openStreams == 2 && D.meta) {
     D.p.openStreams = 0;
     play_act(0, 0);
@@ -369,20 +408,79 @@ static void tick(float dt) {
 }
 
 /* ---- drawing ---- */
-static float icon_btn(const char *icon, const char *label, float x, float y, float w, HitFn act) {
-  int pr = touch_pressed(NULL, act, 0, 0);
-  uint32_t c = pr ? WHITE_A(150) : PH_TXT;
-  icon_draw(icon, x + w / 2 - 12, y + 4, 24, c);
-  text_draw(label, x + w / 2, y + 34, PH_TX_SMALL - 1, 600, pr ? WHITE_A(150) : PH_TXT2, 0, w - 4, ALIGN_CENTER);
-  hit_act(x, y - 4, w, 58, act, 0, 0);
+/* one small tag of the facts line (year, length): a soft box */
+static float chip(const char *t, float x, float y) {
+  float w = text_width(t, PH_TX_SMALL, 700, 0) + 16;
+  gfx_rrect(x, y, w, 24, 6, WHITE_A(28));
+  text_draw(t, x + 8, y + 12 - text_line_height(PH_TX_SMALL) / 2.0f, PH_TX_SMALL, 700, PH_TXT, 0, 0, ALIGN_LEFT);
   return w;
+}
+static float imdb_chip(const char *v, float x, float y) { /* IMDb's yellow tag, then the score */
+  float w = text_width("IMDb", PH_TX_SMALL - 1, 800, 0) + 12;
+  gfx_rrect(x, y, w, 24, 6, RGB(0xf5, 0xc5, 0x18));
+  text_draw("IMDb", x + 6, y + 12 - text_line_height(PH_TX_SMALL - 1) / 2.0f, PH_TX_SMALL - 1, 800, RGB(18, 18, 20), 0,
+            0, ALIGN_LEFT);
+  float vw = text_width(v, PH_TX_BODY, 700, 0);
+  text_draw(v, x + w + 6, y + 12 - text_line_height(PH_TX_BODY) / 2.0f, PH_TX_BODY, 700, PH_TXT, 0, 0, ALIGN_LEFT);
+  return w + 6 + vw;
+}
+/* the facts line: year, length, IMDb's score; the first two lines of it wrap when the column is narrow */
+static float facts_draw(float y) {
+  char yr[40] = "", rt[40] = "", ir[16] = "";
+  if (D.meta) {
+    const char *rel = js_str(D.meta, "releaseInfo", NULL);
+    if (rel)
+      snprintf(yr, sizeof yr, "%s", rel);
+    else if (js_num(D.meta, "year", 0))
+      snprintf(yr, sizeof yr, "%d", (int)js_num(D.meta, "year", 0));
+    else
+      snprintf(yr, sizeof yr, "%s", js_str(D.meta, "year", ""));
+    snprintf(rt, sizeof rt, "%s", js_str(D.meta, "runtime", ""));
+    const cJSON *r = cJSON_GetObjectItemCaseSensitive(D.meta, "imdbRating");
+    if (cJSON_IsNumber(r))
+      snprintf(ir, sizeof ir, "%.1f", r->valuedouble);
+    else if (cJSON_IsString(r))
+      snprintf(ir, sizeof ir, "%s", r->valuestring);
+  } else if (D.it.metaLine[0]) { /* the card's line until the details are in */
+    text_draw(D.it.metaLine, CL, y + 2, PH_TX_BODY, 600, PH_TXT2, 0, CW, ALIGN_LEFT);
+    return y + 30;
+  }
+  float x = CL, x1 = CL + CW;
+  if (*yr) {
+    x += chip(yr, x, y) + 8;
+  }
+  if (*rt) {
+    float w = text_width(rt, PH_TX_SMALL, 700, 0) + 16;
+    if (x + w > x1 && x > CL) {
+      x = CL;
+      y += 30;
+    }
+    x += chip(rt, x, y) + 8;
+  }
+  if (*ir) {
+    float w = text_width(ir, PH_TX_BODY, 700, 0) + text_width("IMDb", PH_TX_SMALL - 1, 800, 0) + 18;
+    if (x + w > x1 && x > CL) {
+      x = CL;
+      y += 30;
+    }
+    imdb_chip(ir, x, y);
+  }
+  return y + (*yr || *rt || *ir ? 32 : 0);
+}
+/* a labelled action: its icon above its name, the whole tile 56 dp high */
+static void action_tile(const char *icon, const char *label, float x, float y, float w, int on, HitFn act) {
+  int pr = touch_pressed(NULL, act, 0, 0);
+  gfx_rrect(x, y, w, 56, 12, on ? WHITE_A(46) : pr ? WHITE_A(60) : WHITE_A(26));
+  icon_draw(icon, x + w / 2 - 11, y + 8, 22, pr ? WHITE_A(150) : PH_TXT);
+  text_draw(label, x + w / 2, y + 36, PH_TX_SMALL - 1, 600, pr ? WHITE_A(150) : PH_TXT2, 0, w - 8, ALIGN_CENTER);
+  hit_act(x, y, w, 56, act, 0, 0);
 }
 static float episodes_draw(float y, float bottom) {
   if (!D.ns)
     return y;
   /* the seasons: a strip of pills */
   if (D.ns > 1) {
-    float x = PH_M - D.seasons.off, x0 = x;
+    float x = CL - D.seasons.off, x0 = x;
     touch_region(0, y - 4, SB_W, 44, &D.seasons, NULL);
     for (int i = 0; i < D.ns; i++) {
       char t[48];
@@ -400,12 +498,12 @@ static float episodes_draw(float y, float bottom) {
       }
       x += w + 8;
     }
-    scroller_limits(&D.seasons, 0, x - x0 - 8 + 2 * PH_M - SB_W);
+    scroller_limits(&D.seasons, 0, x - x0 - 8 + 2 * CL - SB_W);
     y += 52;
   } else {
     char t[48];
     snprintf(t, sizeof t, "%s", D.s[0].n ? T("Episodes") : T("Specials"));
-    text_draw(t, PH_M, y, PH_TX_ROW, 700, PH_TXT, 0, 0, ALIGN_LEFT);
+    text_draw(t, CL, y, PH_TX_ROW, 700, PH_TXT, 0, 0, ALIGN_LEFT);
     y += 34;
   }
   Season *s = &D.s[D.si];
@@ -416,18 +514,18 @@ static float episodes_draw(float y, float bottom) {
     if (y + rowH > 0 && y < bottom) {
       int pr = touch_pressed(NULL, ep_tap, D.si, e);
       if (pr)
-        gfx_rrect(PH_M - 6, y - 6, SB_W - 2 * PH_M + 12, rowH - 4, 10, WHITE_A(14));
+        gfx_rrect(CL - 6, y - 6, CW + 12, rowH - 4, 10, WHITE_A(14));
       const char *thumb = js_str(v, "thumbnail", "");
       char bb[512];
       if (!*thumb)
         thumb = sb_bg_mid(&D.it, bb, sizeof bb);
-      phone_art(thumb, PH_M, y, tw, th, 6);
+      phone_art(thumb, CL, y, tw, th, 6);
       if (unreleased(v)) {
-        gfx_rrect(PH_M, y, tw, th, 6, BLACK_A(140));
-        text_draw(T("Soon"), PH_M + tw / 2, y + th / 2 - 8, PH_TX_SMALL, 700, PH_TXT, 0, 0, ALIGN_CENTER);
+        gfx_rrect(CL, y, tw, th, 6, BLACK_A(140));
+        text_draw(T("Soon"), CL + tw / 2, y + th / 2 - 8, PH_TX_SMALL, 700, PH_TXT, 0, 0, ALIGN_CENTER);
       } else {
-        gfx_circle(PH_M + tw / 2, y + th / 2, 16, BLACK_A(120));
-        icon_draw("play", PH_M + tw / 2 - 10, y + th / 2 - 10, 20, WHITE_A(235));
+        gfx_circle(CL + tw / 2, y + th / 2, 16, BLACK_A(120));
+        icon_draw("play", CL + tw / 2 - 10, y + th / 2 - 10, 20, WHITE_A(235));
       }
       if (!strcmp(cur, js_str(v, "id", ""))) {
         double off = js_num(js_obj(lib_get(ID()), "state"), "timeOffset", 0),
@@ -436,18 +534,18 @@ static float episodes_draw(float y, float bottom) {
           float k = (float)(off / dur);
           if (k > 1)
             k = 1;
-          gfx_rrect(PH_M + 6, y + th - 7, tw - 12, 3, 1.5f, WHITE_A(80));
-          gfx_rrect(PH_M + 6, y + th - 7, (tw - 12) * k, 3, 1.5f, ACC | 0xff000000u);
+          gfx_rrect(CL + 6, y + th - 7, tw - 12, 3, 1.5f, WHITE_A(80));
+          gfx_rrect(CL + 6, y + th - 7, (tw - 12) * k, 3, 1.5f, ACC | 0xff000000u);
         }
       }
       if (ep_watched(v)) {
-        gfx_circle(PH_M + tw - 12, y + 12, 9, BLACK_A(170));
-        icon_draw("check", PH_M + tw - 19, y + 5, 14, WHITE_A(240));
+        gfx_circle(CL + tw - 12, y + 12, 9, BLACK_A(170));
+        icon_draw("check", CL + tw - 19, y + 5, 14, WHITE_A(240));
       }
       char t[300];
       int num = (int)js_num(v, "episode", js_num(v, "number", e + 1));
       snprintf(t, sizeof t, "%d. %s", num, js_str(v, "name", js_str(v, "title", "")));
-      float tx = PH_M + tw + 12, tww = SB_W - tx - PH_M;
+      float tx = CL + tw + 12, tww = CL + CW - tx;
       text_draw_wrapped(t, tx, y + 2, tww, 2, PH_TX_BODY, 700, PH_TXT, 0, ALIGN_LEFT, 19);
       char rel[32] = "";
       const char *r = js_str(v, "released", js_str(v, "firstAired", ""));
@@ -457,128 +555,170 @@ static float episodes_draw(float y, float bottom) {
         text_draw(rel, tx, y + 44, PH_TX_SMALL, 500, PH_TXT2, 0, tww, ALIGN_LEFT);
       const char *ov = js_str(v, "overview", js_str(v, "description", ""));
       if (*ov)
-        text_draw_wrapped(ov, PH_M, y + th + 8, SB_W - 2 * PH_M, 2, PH_TX_SMALL + 1, 400, PH_TXT2, 0, ALIGN_LEFT, 18);
-      hit_add_hold(PH_M - 6, y - 6, SB_W - 2 * PH_M + 12, rowH - 4, NULL, ep_tap, ep_hold, D.si, e);
+        text_draw_wrapped(ov, CL, y + th + 8, CW, 2, PH_TX_SMALL + 1, 400, PH_TXT2, 0, ALIGN_LEFT, 18);
+      hit_add_hold(CL - 6, y - 6, CW + 12, rowH - 4, NULL, ep_tap, ep_hold, D.si, e);
     }
     y += *js_str(v, "overview", js_str(v, "description", "")) ? rowH : th + 18;
   }
   return y;
 }
 static void draw(void) {
-  float top = phone_top_inset(), bottom = phone_bottom();
-  gfx_rect(0, 0, SB_W, SB_H, PAGE);
-  touch_region(0, top, SB_W, bottom - top, NULL, &D.page);
-  float y0 = top - D.page.off, y = y0, W = SB_W;
-  /* the picture, its lower half fading into the page; it moves at half speed as the page scrolls */
-  float ph = W * 9 / 16;
-  if (ph > SB_H * 0.45f)
-    ph = SB_H * 0.45f;
-  float par = D.page.off > 0 ? D.page.off * 0.5f : D.page.off;
+  float top = phone_top_inset(), bottom = phone_bottom(), W = SB_W;
+  CW = (W < 680 ? W : 680) - 2 * PH_M;
+  CL = (W - CW) / 2;
+  gfx_rect(0, 0, W, SB_H, PAGE);
+  touch_region(0, 0, W, bottom, NULL, &D.page);
+  float y0 = -D.page.off, y = y0;
+  /* the picture, from the very top of the screen, its lower part fading into the page; at half the page's speed */
+  float ph = top + W * 9 / 16, cap = SB_H * 0.45f > 240 ? SB_H * 0.45f : 240;
+  if (ph > cap)
+    ph = cap;
+  float ay = D.page.off > 0 ? -D.page.off * 0.5f : y0;
   char bb[512];
   const char *bu = sb_bg_large(&D.it, bb, sizeof bb);
   if (!*bu)
     bu = sb_poster_of(&D.it, bb, sizeof bb);
-  gfx_clip_push(0, top, W, y0 + ph > top ? y0 + ph - top : 0);
-  phone_art(bu, 0, -par, W, ph, 0);
-  gfx_clip_pop();
-  gfx_rrect_v(0, y0 + ph * 0.45f, W, ph * 0.55f + 1, 0, PAGE & 0x00ffffffu, PAGE);
-  y += ph - 30;
-  /* the name: its logo, else its words */
+  if (y0 + ph > 0) {
+    gfx_clip_push(0, 0, W, y0 + ph);
+    phone_art(bu, 0, ay, W, ph, 0);
+    gfx_clip_pop();
+  }
+  gfx_rrect_v(0, y0, W, top + PH_TOPBAR + 30, 0, BLACK_A(150), BLACK_A(0)); /* the status bar and Back stay legible */
+  gfx_rrect_v(0, y0 + ph * 0.4f, W, ph * 0.6f + 1, 0, PAGE & 0x00ffffffu, PAGE);
+  y += ph - 34;
+  /* the name: its logo, else its words (translated when TMDB has it) */
+  const char *ln = D.meta ? js_str(D.meta, "locName", "") : "";
+  const char *nm = *ln ? ln : D.it.name[0] ? D.it.name : D.p.it.name;
+  Item li = D.it;
+  const char *ll = D.meta ? js_str(D.meta, "locLogo", "") : "";
+  if (*ll)
+    snprintf(li.logo, sizeof li.logo, "%s", ll);
   char lb[512];
-  const char *lu = sb_logo_of(&D.it, lb, sizeof lb);
+  const char *lu = D.meta && js_bool(D.meta, "locNoLogo", 0) ? "" : sb_logo_of(&li, lb, sizeof lb);
   float asp;
   GLuint lt = lu && *lu ? img_get(lu, 400, 140, &asp) : 0;
   if (lt && asp > 0) {
     float lh = 64, lw = lh * asp;
-    if (lw > W * 0.7f) {
-      lw = W * 0.7f;
+    if (lw > CW * 0.75f) {
+      lw = CW * 0.75f;
       lh = lw / asp;
     }
-    gfx_image(lt, PH_M, y + 64 - lh, lw, lh, 0, WHITE_A(255), 0, 0, 1, 1);
+    gfx_image(lt, CL, y + 64 - lh, lw, lh, 0, WHITE_A(255), 0, 0, 1, 1);
     y += 76;
   } else {
-    int n = text_wrap_count(D.it.name, W - 2 * PH_M, 2, PH_TX_H1, 800, -0.4f);
-    text_draw_wrapped(D.it.name, PH_M, y, W - 2 * PH_M, 2, PH_TX_H1, 800, PH_TXT, -0.4f, ALIGN_LEFT, 32);
+    int n = text_wrap_count(nm, CW, 2, PH_TX_H1, 800, -0.4f);
+    text_draw_wrapped(nm, CL, y, CW, 2, PH_TX_H1, 800, PH_TXT, -0.4f, ALIGN_LEFT, 32);
     y += n * 32 + 8;
   }
-  if (D.it.metaLine[0]) {
-    text_draw(D.it.metaLine, PH_M, y, PH_TX_BODY, 600, PH_TXT2, 0, W - 2 * PH_M, ALIGN_LEFT);
-    y += 26;
+  y = facts_draw(y);
+  if (D.meta) { /* the genres, up to three */
+    char gen[200] = "";
+    int n = 0;
+    const cJSON *g;
+    cJSON_ArrayForEach(g, js_arr(D.meta, "genres")) {
+      if (n >= 3 || !cJSON_IsString(g))
+        break;
+      size_t l = strlen(gen);
+      snprintf(gen + l, sizeof gen - l, "%s%s", n ? "  ·  " : "", T(g->valuestring));
+      n++;
+    }
+    if (*gen) {
+      text_draw(gen, CL, y, PH_TX_BODY, 500, PH_TXT2, 0, CW, ALIGN_LEFT);
+      y += 26;
+    }
   }
-  /* Play, and the list of streams */
-  char vid[80] = "";
-  int has = D.meta && play_target(vid, sizeof vid);
-  char pl[160];
-  const cJSON *st = js_obj(lib_get(ID()), "state");
-  int resume = st && js_num(st, "timeOffset", 0) > 60000 && (!is_series() || !strcmp(js_str(st, "video_id", ""), vid));
-  if (is_series() && has) {
-    const cJSON *v = video_of(vid);
-    snprintf(pl, sizeof pl, "%s S%d:E%d", T(resume ? "Resume" : "Play"), (int)js_num(v, "season", 0),
-             (int)js_num(v, "episode", js_num(v, "number", 0)));
-  } else
-    snprintf(pl, sizeof pl, "%s", T(resume ? "Resume" : "Play"));
-  float bw = W - 2 * PH_M;
-  if (bw > 520)
-    bw = 520;
-  gfx_opacity_push(has || !D.meta ? 1 : 0.4f);
-  phone_button(pl, "play", PH_M, y, bw, 46, 1, play_act, 0, 0);
-  gfx_opacity_pop();
-  y += 54;
-  phone_button(T("Streams"), "p_src", PH_M, y, bw, 42, 0, list_streams_act, 0, 0);
-  y += 56;
-  /* My List, Trailer, Watched */
-  float iw = 84, ix = PH_M - 14;
-  ix += icon_btn(lib_has(ID()) ? "check" : "plus", T("My List"), ix, y, iw, mylist_act);
-  ix += icon_btn("trailer", T("Trailer"), ix, y, iw, trailer_act);
-  { /* a series still going with every aired episode seen: "Up to date", not "Watched" (tapping still unmarks them) */
+  y += 6;
+  if (D.failed && !D.meta) { /* the details did not come */
+    gfx_rrect(CL, y, CW, 132, 12, PH_SURF);
+    text_draw(T("Could not load title"), CL + CW / 2, y + 26, PH_TX_ROW, 700, PH_TXT, 0, CW - 32, ALIGN_CENTER);
+    text_draw(T("No internet connection"), CL + CW / 2, y + 54, PH_TX_BODY, 400, PH_TXT2, 0, CW - 32, ALIGN_CENTER);
+    phone_button(T("Retry"), NULL, CL + CW / 2 - 70, y + 80, 140, 44, 1, retry_act, 0, 0);
+    y += 132 + 16;
+  } else {
+    /* Play, then the four actions */
+    char vid[80] = "";
+    int has = D.meta && play_target(vid, sizeof vid);
+    char pl[160];
+    const cJSON *st = js_obj(lib_get(ID()), "state");
+    int resume =
+        st && js_num(st, "timeOffset", 0) > 60000 && (!is_series() || !strcmp(js_str(st, "video_id", ""), vid));
+    if (is_series() && has) {
+      const cJSON *v = video_of(vid);
+      snprintf(pl, sizeof pl, "%s S%d:E%d", T(resume ? "Resume" : "Play"), (int)js_num(v, "season", 0),
+               (int)js_num(v, "episode", js_num(v, "number", 0)));
+    } else
+      snprintf(pl, sizeof pl, "%s", T(resume ? "Resume" : "Play"));
+    gfx_opacity_push(has || !D.meta ? 1 : 0.4f);
+    phone_button(pl, "play", CL, y, CW, 48, 1, play_act, 0, 0);
+    gfx_opacity_pop();
+    y += 48 + 10;
+    float tw4 = (CW - 3 * 8) / 4;
     int seen = D.meta && (is_series() ? lib_series_marked_all(lib_get(ID()), js_arr(D.meta, "videos"))
                                       : lib_movie_watched(lib_get(ID())));
+    /* a series still going with every aired episode seen: "Up to date", not "Watched" (tapping still unmarks them) */
     int upToDate = seen && is_series() && lib_series_watched(lib_get(ID()), js_arr(D.meta, "videos")) &&
                    sb_series_ended(D.meta) != 1; /* (the strict check: a long series past 1024 is not "up to date") */
-    icon_btn(seen ? "eye" : "eyeOff", T(upToDate ? "Up to date" : "Watched"), ix, y, iw, watched_act);
-  }
-  y += 64;
-  /* the story (tap for all of it), the cast */
-  const char *desc = D.meta ? js_str(D.meta, "description", D.it.description) : D.it.description;
-  if (*desc) {
-    int lines = D.descOpen ? 20 : 3, n = text_wrap_count(desc, W - 2 * PH_M, lines, PH_TX_BODY, 400, 0);
-    text_draw_wrapped(desc, PH_M, y, W - 2 * PH_M, lines, PH_TX_BODY, 400, RGBA(0xf2, 0xf1, 0xf6, 215), 0, ALIGN_LEFT,
-                      21);
-    hit_act(PH_M, y, W - 2 * PH_M, n * 21, more_act, 0, 0);
-    y += n * 21 + 12;
-  }
-  if (D.cast[0]) {
-    char c[480];
-    snprintf(c, sizeof c, "%s: %s", T("Cast"), D.cast);
-    text_draw_wrapped(c, PH_M, y, W - 2 * PH_M, 2, PH_TX_SMALL + 1, 500, PH_TXT2, 0, ALIGN_LEFT, 19);
-    y += 2 * 19 + 14;
-  }
-  if (is_series()) {
-    y += 8;
-    y = episodes_draw(y, bottom);
-  }
-  if (!D.meta) {
-    ph_text(PH_M, y, W - 2 * PH_M, 3, PH_TX_BODY, 21, ALIGN_LEFT);
-    y += 80;
+    int inlib = lib_has(ID());
+    action_tile(inlib ? "check" : "plus", T("My List"), CL, y, tw4, inlib, mylist_act);
+    action_tile("trailer", T("Trailer"), CL + (tw4 + 8), y, tw4, 0, trailer_act);
+    action_tile(seen ? "eye" : "eyeOff", T(upToDate ? "Up to date" : "Watched"), CL + 2 * (tw4 + 8), y, tw4, seen,
+                watched_act);
+    action_tile("p_src", T("Streams"), CL + 3 * (tw4 + 8), y, tw4, 0, list_streams_act);
+    y += 56 + 18;
+    /* the story (tap for all of it) */
+    int txt = D.meta && (D.locDone || tmdb_wait(&D.tw, D.p.it.type, ID(), 0, TMDB_WAIT_PAGE));
+    const char *desc = D.meta ? js_str(D.meta, "description", D.it.description) : D.it.description;
+    if (D.meta && !txt) {
+      ph_text(CL, y, CW, 3, PH_TX_BODY, 21, ALIGN_LEFT);
+      y += 80;
+    } else if (*desc) {
+      int all = text_wrap_count(desc, CW, 20, PH_TX_BODY, 400, 0), lines = D.descOpen ? 20 : 3,
+          n = text_wrap_count(desc, CW, lines, PH_TX_BODY, 400, 0);
+      text_draw_wrapped(desc, CL, y, CW, lines, PH_TX_BODY, 400, RGBA(0xf2, 0xf1, 0xf6, 215), 0, ALIGN_LEFT, 21);
+      hit_act(CL, y, CW, n * 21, more_act, 0, 0);
+      y += n * 21;
+      if (all > 3) { /* the way to the rest, and back */
+        const char *ml = T(D.descOpen ? "Show less" : "Show more");
+        text_draw(ml, CL, y + 14 - text_line_height(PH_TX_BODY) / 2.0f, PH_TX_BODY, 700, ACC | 0xff000000u, 0, CW,
+                  ALIGN_LEFT);
+        hit_act(CL, y, text_width(ml, PH_TX_BODY, 700, 0) + 24, PH_TOUCH, more_act, 0, 0);
+        y += PH_TOUCH - 6;
+      }
+      y += 14;
+    } else if (!D.meta) {
+      ph_text(CL, y, CW, 3, PH_TX_BODY, 21, ALIGN_LEFT);
+      y += 80;
+    }
+    if (D.cast[0]) {
+      char c[480];
+      snprintf(c, sizeof c, "%s: %s", T("Cast"), D.cast);
+      text_draw_wrapped(c, CL, y, CW, 2, PH_TX_SMALL + 1, 500, PH_TXT2, 0, ALIGN_LEFT, 19);
+      y += 2 * 19 + 14;
+    }
+    if (is_series()) {
+      y += 8;
+      y = episodes_draw(y, bottom);
+    }
   }
   scroller_limits(&D.page, 0, y - y0 + 24 - bottom);
-  /* Back, over the picture */
+  /* the bar: clear over the picture, filling in as the page goes up under it; Back is always there */
   {
-    float k = D.page.off / (ph * 0.6f);
+    float full = ph - top - PH_TOPBAR, k = (D.page.off - (full - 60)) / 60;
     if (k < 0)
       k = 0;
     if (k > 1)
       k = 1;
+    float bh = top + PH_TOPBAR;
     if (k > 0) {
-      gfx_rect(0, top, W, PH_TOPBAR, RGBA(18, 18, 20, (int)(255 * k)));
-      text_draw(D.it.name, 60, top + PH_TOPBAR / 2 - text_line_height(PH_TX_ROW) / 2.0f, PH_TX_ROW, 700,
-                RGBA(0xf2, 0xf1, 0xf6, (int)(255 * k)), 0, W - 76, ALIGN_LEFT);
-      hit_shield(0, top, W, PH_TOPBAR);
+      gfx_rect(0, 0, W, bh, RGBA(18, 18, 20, (int)(255 * k)));
+      text_draw(nm, CL + 52, top + PH_TOPBAR / 2 - text_line_height(PH_TX_ROW) / 2.0f, PH_TX_ROW, 700,
+                RGBA(0xf2, 0xf1, 0xf6, (int)(255 * k)), 0, CW - 52, ALIGN_LEFT);
+      hit_shield(0, 0, W, bh);
     }
     int pr = touch_pressed(NULL, back_act, 0, 0);
-    gfx_circle(PH_M + 18, top + PH_TOPBAR / 2, 18, pr ? WHITE_A(70) : BLACK_A(110));
-    icon_draw("ph_back", PH_M + 6, top + PH_TOPBAR / 2 - 12, 24, PH_TXT);
-    hit_act(0, top, 64, PH_TOPBAR, back_act, 0, 0);
+    gfx_circle(CL + 20, top + PH_TOPBAR / 2, 20, pr ? WHITE_A(70) : BLACK_A(110));
+    icon_draw("ph_back", CL + 8, top + PH_TOPBAR / 2 - 12, 24, PH_TXT);
+    hit_act(CL - PH_M, top, 64, PH_TOPBAR, back_act, 0, 0);
   }
 }
 static int key(int k) {
