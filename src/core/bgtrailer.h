@@ -43,6 +43,9 @@ void bgt_release_now(void); /* the player is about to load: hidden and unloaded 
 void bgt_playing(void); /* the backend shows its first frame */
 void bgt_ended(void); /* it ended or failed */
 BgtState bgt_state(void);
+/* "true" or "false": whether previews are on for someone who never chose. A TV under 1200 MB has them off (a second
+   decoder, big textures and the poster cache together run it out of memory); up to 2200 MB they start later */
+const char *bgt_default_on(void);
 void bgt_addons_limited(
     const char *addon,
     const char *how); /* an addon said its rate limit is reached: its previews pause, IMDb plays instead */
