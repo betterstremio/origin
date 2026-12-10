@@ -1,4 +1,6 @@
 {
+  "The copied app did not pass its integrity check": "Kopyalanan uygulama bütünlük denetiminden geçemedi",
+  "Installed: restart Origin to use the update": "Güncelleme yüklendi. Kullanmak için Origin’i yeniden başlatın",
   "Downloading in your browser: open it and drag Origin to Applications": "Tarayıcıda indiriliyor: Aç ve Origin'i Uygulamalar klasörüne sürükle",
   "Origin is not running from an installed app": "Origin yüklü bir uygulamadan çalışmıyor",
   "Origin runs from a disk image or a temporary place. Move it to Applications and open it from there": "Origin bir disk görüntüsünden veya geçici bir konumdan çalışıyor. Uygulamalar klasörüne taşıyıp oradan aç",

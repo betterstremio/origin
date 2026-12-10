@@ -41,7 +41,7 @@ static struct {
   char runId[160], runVer[24];
   volatile int st, stage, mb;
   char why[200];
-  int quit, refused;
+  int quit, refused, manualRestart;
 } UP;
 
 static void set_why(const char *w) {
@@ -280,8 +280,10 @@ static void *up_thread(void *a) {
       goto done;
     }
     char *cv[] = { "/usr/bin/codesign", "--verify", "--strict", "--deep", fresh, NULL };
+    /* The ad-hoc signature checks the copied bundle's integrity. The download is checked against the digest
+       from the GitHub release listing. */
     if (run(cv, 120) != 0) {
-      why = "The new version does not match this app";
+      why = "The copied app did not pass its integrity check";
       goto done;
     }
     char *xa[] = { "/usr/bin/xattr", "-dr", "com.apple.quarantine", fresh, NULL };
@@ -333,8 +335,11 @@ static void *up_thread(void *a) {
     int r = posix_spawn(&hp, sh[0], &fa, &at, sh, environ);
     posix_spawn_file_actions_destroy(&fa);
     posix_spawnattr_destroy(&at);
-    if (r)
-      fprintf(stderr, "[update] relaunch helper not started: %s (the new version opens at the next start)\n", strerror(r));
+    if (r) {
+      fprintf(stderr, "[update] relaunch helper not started: %s\n", strerror(r));
+      remove_tree(old);
+      UP.manualRestart = 1;
+    }
   }
   fprintf(stderr, "[update] %s checked and swapped in at %s\n", UP.ver, UP.app);
   code = 1;
@@ -357,9 +362,9 @@ done:
 }
 
 int plat_install_start(const char *url, const char *sha256, const char *version) {
-  if (!url || !url[0] || !sha256 || strlen(sha256) != 64)
-    return 0;
   memset(&UP, 0, sizeof UP);
+  if (!url || !url[0] || !sha256 || !upd_sha_match(sha256, sha256))
+    return refuse("The update could not be installed here");
   snprintf(UP.url, sizeof UP.url, "%s", url);
   snprintf(UP.sha, sizeof UP.sha, "%s", sha256);
   snprintf(UP.ver, sizeof UP.ver, "%s", version ? version : "0");
@@ -398,6 +403,10 @@ int plat_install_poll(char *msg, int cap) {
     return st;
   }
   if (st == 1) {
+    if (UP.manualRestart) {
+      snprintf(msg, (size_t)cap, "Installed: restart Origin to use the update");
+      return 1;
+    }
     snprintf(msg, (size_t)cap, "Installed: the app opens again in a moment");
     if (!UP.quit) {
       UP.quit = 1;

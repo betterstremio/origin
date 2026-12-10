@@ -1,4 +1,6 @@
 {
+  "The copied app did not pass its integrity check": "لم تجتز النسخة المنسوخة من التطبيق فحص السلامة",
+  "Installed: restart Origin to use the update": "تم التثبيت. أعد تشغيل Origin لاستخدام التحديث",
   "Downloading in your browser: open it and drag Origin to Applications": "جارٍ التنزيل في المتصفح: افتحه واسحب Origin إلى مجلد التطبيقات",
   "Origin is not running from an installed app": "لا يعمل Origin من تطبيق مثبّت",
   "Origin runs from a disk image or a temporary place. Move it to Applications and open it from there": "يعمل Origin من صورة قرص أو من مكان مؤقت. انقله إلى مجلد التطبيقات وافتحه من هناك",

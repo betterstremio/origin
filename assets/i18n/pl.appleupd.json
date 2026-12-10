@@ -1,4 +1,6 @@
 {
+  "The copied app did not pass its integrity check": "Kopia aplikacji nie przeszła kontroli integralności",
+  "Installed: restart Origin to use the update": "Zainstalowano. Uruchom ponownie Origin, aby użyć aktualizacji",
   "Downloading in your browser: open it and drag Origin to Applications": "Pobieranie w przeglądarce: otwórz je i przeciągnij Origin do Programów",
   "Origin is not running from an installed app": "Origin nie działa z zainstalowanej aplikacji",
   "Origin runs from a disk image or a temporary place. Move it to Applications and open it from there": "Origin działa z obrazu dysku lub z miejsca tymczasowego. Przenieś go do Programów i otwórz stamtąd",

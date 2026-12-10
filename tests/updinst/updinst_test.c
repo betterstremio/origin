@@ -93,7 +93,11 @@ int main(void) {
   check(upd_sideload_url("altstore", ipa, ob, sizeof ob) && !strcmp(ob, big), "altstore link of a release IPA");
   snprintf(big, sizeof big, "sidestore://install?url=%s", enc);
   check(upd_sideload_url("sidestore", ipa, ob, sizeof ob) && !strcmp(ob, big), "sidestore link of a release IPA");
-  url("altstore", "https://example.com/a b&c.ipa", "altstore://install?url=https%3A%2F%2Fexample.com%2Fa%20b%26c.ipa");
+  url("altstore", "https://example.com/a b&c.ipa", NULL);
+  url("altstore", "https://github.com/another/origin/releases/download/v3.1.0/Origin.ipa", NULL);
+  url("altstore", "https://github.com/betterstremio/origin/releases/download/../Origin.ipa", NULL);
+  url("altstore", "https://github.com/betterstremio/origin/releases/download/%2e%2e/Origin.ipa", NULL);
+  url("altstore", "https://github.com/betterstremio/origin/releases/download/v3.1.0/Origin.ipa?x=.ipa", NULL);
   url("altstore", "https://example.com/a.ipa?x=1", NULL); /* (not ending in .ipa) */
   url("altstore", "http://example.com/a.ipa", NULL);
   url("altstore", "https://example.com/a.dmg", NULL);

@@ -73,10 +73,17 @@ int upd_bundle_refusal(const char *runId, const char *runVer, const char *newId,
 }
 
 int upd_sideload_url(const char *scheme, const char *ipaUrl, char *out, size_t cap) {
-  if (!scheme || !*scheme || !ipaUrl || strncmp(ipaUrl, "https://", 8))
+  static const char releasePath[] = "https://github.com/betterstremio/origin/releases/download/";
+  if (!scheme || !*scheme || !ipaUrl || strncmp(ipaUrl, releasePath, sizeof releasePath - 1))
     return 0;
-  size_t l = strlen(ipaUrl);
-  if (l < 13 || l > 1000 || strcmp(ipaUrl + l - 4, ".ipa"))
+  const char *tag = ipaUrl + sizeof releasePath - 1;
+  size_t l = strlen(ipaUrl), tagLen = strcspn(tag, "/");
+  if (l > 1000 || !tagLen || tag[tagLen] != '/' ||
+      tag[strspn(tag, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~/")] ||
+      (tag[0] == '.' && (tagLen == 1 || (tagLen == 2 && tag[1] == '.'))))
+    return 0;
+  const char *asset = tag + tagLen + 1;
+  if (strlen(asset) <= 4 || strchr(asset, '/') || strcmp(ipaUrl + l - 4, ".ipa"))
     return 0;
   size_t o = (size_t)snprintf(out, cap, "%s://install?url=", scheme);
   if (o >= cap)

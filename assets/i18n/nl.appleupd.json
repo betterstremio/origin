@@ -1,4 +1,6 @@
 {
+  "The copied app did not pass its integrity check": "De gekopieerde app heeft de integriteitscontrole niet doorstaan",
+  "Installed: restart Origin to use the update": "Geïnstalleerd. Herstart Origin om de update te gebruiken",
   "Downloading in your browser: open it and drag Origin to Applications": "Downloaden in je browser: open hem en sleep Origin naar Programma's",
   "Origin is not running from an installed app": "Origin draait niet vanuit een geïnstalleerde app",
   "Origin runs from a disk image or a temporary place. Move it to Applications and open it from there": "Origin draait vanaf een schijfkopie of een tijdelijke plek. Verplaats het naar Programma's en open het van daaruit",

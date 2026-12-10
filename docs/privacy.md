@@ -13,10 +13,10 @@ other User-Agents, and a stream request can carry headers that the addon supplie
   no answer for your package, it asks the GitHub API. It checks again about every 6 hours while the app stays open,
   waiting until nothing plays and no key is being pressed, and 10 minutes later if neither answered. The check sends
   nothing about your account or what you watch. An update is downloaded from GitHub only when you choose to download or
-  install it; on a Mac Origin downloads the DMG itself from the same address and replaces the app with it. Where it
-  cannot (and on an iPhone or iPad without AltStore or SideStore) it opens the download in your browser. With
-  AltStore or SideStore on an iPhone or iPad, Origin opens that app with the address of the new IPA, and that app
-  downloads it. To turn these checks
+  install it. On a Mac, Origin checks the DMG against the SHA-256 digest from the GitHub update listing before
+  replacing the app. The ad-hoc signature checks the integrity of the copied bundle. On an iPhone or iPad, Origin
+  hands off only IPA URLs from Origin's GitHub releases to AltStore or SideStore, which downloads the IPA. The
+  download opens in your browser when the in-app install or hand-off is unavailable. To turn these checks
   off, switch off "Check for updates automatically" in Settings > About. On Windows the setup asks too: untick the
   box on its Privacy page, or run a silent install with `/NOUPDATECHECK`. With the switch off, Origin checks only
   when you choose "Check for updates" in Settings > About.

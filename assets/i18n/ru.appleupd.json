@@ -1,4 +1,6 @@
 {
+  "The copied app did not pass its integrity check": "Копия приложения не прошла проверку целостности",
+  "Installed: restart Origin to use the update": "Обновление установлено. Перезапустите Origin, чтобы его использовать",
   "Downloading in your browser: open it and drag Origin to Applications": "Загрузка в браузере: откройте её и перетащите Origin в «Программы»",
   "Origin is not running from an installed app": "Origin запущен не из установленного приложения",
   "Origin runs from a disk image or a temporary place. Move it to Applications and open it from there": "Origin запущен из образа диска или из временного места. Перенесите его в «Программы» и откройте оттуда",
