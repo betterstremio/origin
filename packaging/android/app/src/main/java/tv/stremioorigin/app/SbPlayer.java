@@ -111,6 +111,45 @@ public final class SbPlayer {
         }, seekProbeToken, seekAt + after);
     }
 
+    // ExoPlayer can stay in BUFFERING without reporting a PlaybackException. Sample progress twice
+    // before reopening the item so a slow request that is still filling the buffer can finish.
+    static void seekWatchdog(int seq, AtomicInteger baseline, boolean mayRetry) {
+        ui.postAtTime(() -> {
+            ExoPlayer p = player;
+            if (p == null || !watching || seq != seekSeq || hasError) return;
+            final long buffered = p.getBufferedPosition();
+            final int previousFrames = frames.get();
+            ui.postAtTime(() -> {
+                if (p != player || !watching || seq != seekSeq || hasError || !p.getPlayWhenReady()
+                    || p.getPlaybackSuppressionReason() != Player.PLAYBACK_SUPPRESSION_REASON_NONE) return;
+                int state = p.getPlaybackState();
+                boolean bufferingWithoutProgress = state == Player.STATE_BUFFERING
+                    && p.getBufferedPosition() <= buffered;
+                boolean stoppedVideo = state == Player.STATE_READY && p.getVideoFormat() != null
+                    && baseline.get() >= 0 && frames.get() == baseline.get() && frames.get() == previousFrames;
+                if (!bufferingWithoutProgress && !stoppedVideo) return;
+                if (mayRetry && !seekRetried) {
+                    seekRetried = true;
+                    seeking = true;
+                    xlog("seek#" + seq + " stalled: reopening at " + sec(seekTargetMs));
+                    p.stop();
+                    p.seekTo(seekTargetMs);
+                    p.prepare();
+                    p.createMessage((type, payload) -> baseline.set(frames.get())).send();
+                    seekWatchdog(seq, baseline, false);
+                } else {
+                    xlog("seek#" + seq + " stalled after retry " + where(p));
+                    endSeek();
+                    seeking = false;
+                    hasError = true;
+                    synchronized (SbPlayer.class) { err = "ERROR_CODE_TIMEOUT"; flags |= 2; }
+                    p.stop();
+                }
+                refresh();
+            }, seekProbeToken, android.os.SystemClock.uptimeMillis() + 7000);
+        }, seekProbeToken, android.os.SystemClock.uptimeMillis() + 5000);
+    }
+
     static void attach(Context c, ViewGroup b) {
         ctx = c; box = b;
         clip = new FrameLayout(c); clip.setClipChildren(true);
@@ -251,7 +290,9 @@ public final class SbPlayer {
         AtomicInteger baseline = new AtomicInteger(-1);
         seeking = true; seekRetried = false; player.seekTo(seekTargetMs);
         player.createMessage((type, payload) -> baseline.set(frames.get())).send();
-        seekCheck(seq, 1500, baseline); seekCheck(seq, 5000, baseline); refresh(); } }); }
+        seekCheck(seq, 1500, baseline); seekCheck(seq, 5000, baseline);
+        if (userInitiated && !playerPreview) seekWatchdog(seq, baseline, true);
+        refresh(); } }); }
     public static void setVolume(int pct, int easeMs) {
         ui.post(() -> {
             if (player == null) return; if (volAnim != null) volAnim.cancel();
