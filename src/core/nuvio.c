@@ -1070,7 +1070,7 @@ static void addons_from_rows(AddReq *r, const cJSON *j) {
       AddOne *o = malloc(sizeof *o);
       o->r = r;
       o->i = i;
-      net_get_timeout(r->urls[i], 15000, on_manifest, o);
+      net_get_bg(r->urls[i], 15000, on_manifest, o);
     }
 }
 static void on_addons_rpc(int st, const cJSON *j, void *ud) {
