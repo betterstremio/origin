@@ -4799,8 +4799,8 @@ static void tray_data(void) {
           col_add(c1, 1);
           col_add(c1, 1);
         } else {
-          x = col_add(c1, 0);
-          snprintf(x->lb, 200, "%s", T("None found"));
+          x = col_add(c1, 0); /* (results exist but Subtitles shown hides every one: not "None found") */
+          snprintf(x->lb, 200, "%s", T(P.nAdx ? "None in your languages" : "None found"));
         }
       }
       if (!c2->title[0])
