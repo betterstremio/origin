@@ -2,8 +2,9 @@
 
 Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
 
-> Origin plans to apply to the SignPath Foundation for free Windows code signing. This page describes how Origin will
-> sign its Windows files once it is accepted. Until the first signed release, the Windows files are not signed.
+> Origin applied to the SignPath Foundation for free Windows code signing in December 2026. This page describes how
+> Origin will sign its Windows files once it is accepted. Until the first signed release, the Windows files are not
+> signed.
 
 ## What will be signed
 Windows only. Each release will sign:
