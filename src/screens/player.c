@@ -4777,18 +4777,32 @@ static void tray_data(void) {
         if (onKey[0] && !strcmp(onKey, keys[q]))
           x->d = 1;
       } /* d: the tick (a subtitle of this language is on); on: the language shown beside */
-      /* One shortcut per source, including those with no files in the selected language. */
+      /* List installed providers themselves, even before they answer or if there is no subtitle for this file. */
+      const cJSON *addon;
+      int order = 0;
+      cJSON_ArrayForEach(addon, sb_addons()) {
+        order++;
+        if (!addon_serves_subs(addon, P.type, P.vid))
+          continue;
+        x = col_add(c1, 4);
+        snprintf(x->lb, sizeof x->lb, "%s", addon_name(addon));
+        snprintf(x->u, sizeof x->u, "provider:%d", order);
+        x->i = order;
+        x->on = P.browseProvider == order + 1;
+        if (x->on)
+          snprintf(c2->title, sizeof c2->title, "%s", x->lb);
+      }
       for (int i = 0; i < P.nAdx; i++) {
         const SubEntry *e = &P.adx[i];
-        if (i && e->order == P.adx[i-1].order)
+        if (e->from != SUB_STREAM || (i && P.adx[i - 1].from == SUB_STREAM && e->order == P.adx[i - 1].order))
           continue;
-        x = col_add(c1,4);
-        snprintf(x->lb,sizeof x->lb,"%s",e->addon);
-        snprintf(x->u,sizeof x->u,"provider:%d",e->order);
+        x = col_add(c1, 4);
+        snprintf(x->lb, sizeof x->lb, "%s", e->addon);
+        snprintf(x->u, sizeof x->u, "provider:%d", e->order);
         x->i = e->order;
         x->on = P.browseProvider == e->order + 1;
         if (x->on)
-          snprintf(c2->title,sizeof c2->title,"%s",e->addon);
+          snprintf(c2->title, sizeof c2->title, "%s", x->lb);
       }
       if (!nk) {
         if (P.adxLoading) {
@@ -4821,12 +4835,12 @@ static void tray_data(void) {
         x->i = i;
         snprintf(x->u, 1024, "%s", e->url);
       }
-      if (!c2->n && nk) {
+      if (!c2->n && P.adxLoading) {
+        col_add(c2, 1);
+        col_add(c2, 1);
+      } else if (!c2->n && (nk || P.browseProvider)) {
         x = col_add(c2, 0);
         snprintf(x->lb, 200, "%s", T("None found"));
-      } else if (!c2->n && P.adxLoading) {
-        col_add(c2, 1);
-        col_add(c2, 1);
       }
     }
     int ci = color_idx();
