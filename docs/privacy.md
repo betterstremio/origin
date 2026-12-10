@@ -1,0 +1,100 @@
+# Privacy
+
+Origin has no analytics and no telemetry. It has no server of its own, and it uploads nothing to the developer unless
+you choose **Share logs**. This page lists every kind of request the app makes, who receives it, and when.
+
+Every request carries your IP address, as any internet request does. Most of Origin's requests also name the app, its
+version and the platform (`StremioOrigin/<version> (<platform>; native)`). Video playback and update downloads can send
+other User-Agents, and a stream request can carry headers that the addon supplied.
+
+## Without you doing anything
+- **The update check.** About eight seconds after Origin starts, once the start screen is gone and the app is idle, it
+  asks the project's website (`betterstremio.github.io`, on GitHub Pages) for the newest version. If the website has
+  no answer for your package, it asks the GitHub API. It checks again about every 6 hours while the app stays open,
+  waiting until nothing plays and no key is being pressed, and 10 minutes later if neither answered. The check sends
+  nothing about your account or what you watch. An update is downloaded from GitHub only when you choose to download or
+  install it; on a Mac, Origin opens the download in your browser and you install it yourself. You can also check by
+  hand in Settings > About.
+- **Your account, if you signed in.** Origin uses your session to load your addons at start and to sync your library,
+  what you watched and how far, with Stremio (`api.strem.io`) or with Nuvio's account service. The library syncs at
+  start, when the app comes back to the foreground, and from time to time while it is idle, and Origin sends your
+  changes back. With Nuvio it also loads your profiles and their locks, your Home settings and, if you saved one there,
+  your TMDB key, and it can load Nuvio's avatar catalogue and profile pictures from Nuvio or from the image address
+  Nuvio gives.
+- **Getting screens ready.** Origin can load rows and pictures before you open a tab. Continue Watching can ask matching
+  addons, or Cinemeta, for the episode lists of series you watched recently. With the Anime tab on, Origin uses its
+  copy of the Anime Kitsu addon's description while it is under seven days old, and otherwise loads it from
+  `anime-kitsu.strem.fun`.
+- **DNS fallback.** Some internet providers block TMDB. If a connection to `api.themoviedb.org`, `image.tmdb.org`, or
+  the Share logs service at `api.telegra.ph` fails, Origin may look up that host name over DNS-over-HTTPS: first at
+  Cloudflare (`cloudflare-dns.com`), then at Google (`dns.google`). They see the host name and Origin's User-Agent.
+- **Android only:** choosing the best stream is on by default. The first time Origin checks that setting, it can
+  measure your connection in the background, even before you play anything (see "Play the best stream automatically"
+  below).
+- **Casting, on LG TVs and Android:** Origin answers phones on your local network that look for a screen to cast to.
+  The answer includes the device's name, a cast id that stays the same, the platform, Origin's version, its port,
+  whether a phone is paired, and the device's network (MAC) address when it has one. A paired phone receives the
+  current title and position, and can control playback or send a Stremio sign-in. The Windows, Mac and Samsung
+  versions don't include this.
+
+## When you use a feature
+- **Signing in.** Opening the sign-in screen starts a QR sign-in with Stremio (`link.stremio.com`) or with Nuvio's
+  account service, whichever is selected, and Origin asks it every few seconds whether you approved. Nuvio also
+  receives the device's name and type. If you type your email and password instead, they go to that service. The
+  session is then kept on your device. Unlocking a Nuvio profile sends the profile and the PIN you typed to Nuvio.
+- **Addons and catalogues.** Catalogues, details, streams and subtitles come from the addons you installed, and from
+  Cinemeta (`v3-cinemeta.strem.io`) and OpenSubtitles (`opensubtitles-v3.strem.io`), which Origin includes. TMDB (when
+  you have a key) and AniList also supply rows such as trending films and seasonal anime. Addons see what you
+  browse, search and play. A subtitles lookup sends the video's id. To sync subtitles, Origin can also send
+  OpenSubtitles the video's size and a hash of its first and last 64 KB, which it reads from the video's server.
+  Subtitle addons can receive the id, the hash, the size and the file name. Addons can point to pictures, streams and
+  subtitles on other servers, which Origin then contacts.
+- **Search.** What you type goes to IMDb's suggestions (`v3.sg.media-imdb.com`) and to your addons that search. When
+  Search opens, Origin sends IMDb a sample query and loads those addons' descriptions, so the first results come
+  faster. If a Collection's sources return nothing, Origin can search your addons for the Collection's name.
+- **Pictures and details** for the titles on screen: TMDB (with your own key, or the one saved in your Nuvio profile;
+  Origin has none built in), IMDb, Stremio's image services (`images.metahub.space`, `episodes.metahub.space`),
+  Wikidata and Wikipedia (ratings, reviews, cast pictures), AniList, Kitsu and `arm.haglund.dev` (anime), and Tiffara
+  (the parents guide for IMDb titles, when you open a title or start playing it). They receive the title's id, and
+  sometimes its name, cast names or your language.
+- **Recommendations and key checks.** Recommendations are worked out on your device, by asking TMDB and AniList about
+  titles in your library and what you watched. A TMDB key you add is checked with TMDB.
+- **Previews and trailers.** With previews on, Origin can look up clips for the card you rest on and the ones next to
+  it. Choosing Trailer looks one up too. Origin may ask IMDb, Cinemeta, YouTube, public Piped servers, or matching
+  addons and the trailer hosts they name. "The title itself" previews ask matching addons for stream links.
+- **Skip markers.** For films and episodes with an IMDb id, Origin asks IntroDB and TheIntroDB where the intro is. For
+  anime episodes with a Kitsu id, it asks Kitsu for the MyAnimeList id, then AniSkip. The "Skip intros by themselves"
+  switch decides only whether Origin skips; the lookup happens either way.
+- **P2P streams.** Like any BitTorrent app, Origin finds peers through trackers (the addon's own and a list of public
+  ones), the DHT and other devices on your local network. Peers and trackers see your IP address and what is being
+  downloaded, and Origin uploads pieces to other peers while it plays.
+- **Trakt**: only if you add your own Trakt client id. Origin then asks `api.trakt.tv` for ratings and reviews, and
+  checks the id once when you save it from your phone. It does not sign in to a Trakt account.
+- **"Play the best stream automatically"**: switching it on measures your connection for about seven seconds, with up to
+  three downloads at a time from Cloudflare (`speed.cloudflare.com`); one that finishes early can be followed by another. Switching it off and on again measures again.
+- **Share logs**: only when you choose it. Origin removes sign-in details from the logs (and any crash report kept on
+  the device), encrypts them so only the developer can read them, uploads them to `api.telegra.ph` (or to `paste.rs`
+  or `bpa.st` when that fails), and shows you a short code to pass on. If you scan the card's QR code, your browser
+  opens a GitHub issue form with that code, where the logs are when needed, and your Origin version and platform filled
+  in.
+- **Samsung start-up errors.** If Origin can't start on a Samsung TV, it can show a QR code for a report. Opening it
+  sends GitHub the error code and diagnostic text in the issue form's address, which can include the TV model, the Tizen
+  version and which start-up steps ran.
+- **Pages on your local network.** To type a search, enter a key or bring in Collections from your phone, Origin
+  serves pages on your network at an address with a random code in it that it shows you. They use plain HTTP within
+  your network. While **Logs over the network** is on (it stays on after a restart), Origin serves its scrubbed logs to
+  any device on your network, also at `/logs` without the code.
+
+## On your device
+Settings, sign-in, caches and logs stay on your device. On Windows that is `%LOCALAPPDATA%\io.github.betterstremio.origin`.
+When you uninstall Origin on Windows, the uninstaller asks whether to delete that folder and keeps it unless you choose
+to delete it. A silent uninstall keeps it. If Origin crashes on Windows, it writes a crash report to that folder and
+leaves the crash to Windows. Whether Windows Error Reporting sends anything to Microsoft depends on your Windows
+settings.
+
+## The services' own policies
+What those services do with a request is up to them: [TMDB](https://www.themoviedb.org/privacy-policy),
+[Stremio](https://www.stremio.com/privacy), [Trakt](https://trakt.tv/privacy),
+[GitHub](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement),
+[Cloudflare](https://www.cloudflare.com/privacypolicy/),
+[Wikimedia](https://foundation.wikimedia.org/wiki/Policy:Privacy_policy). Your addons have their own.
