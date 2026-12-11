@@ -821,30 +821,38 @@ static int num_after(const char *s, const char *pre, const char *post) { /* "won
   }
   return -1;
 }
-static void programme_facts(void) {
+/* the programme on now and the next one, from a channel's videos (startTime / endTime); 1 when either is known */
+int detail_programmes(const cJSON *videos, char *current, size_t ccap, char *next, size_t ncap) {
   time_t now = time(NULL), nextAt = 0, currentAt = 0;
-  const char *current = "", *next = "";
+  const char *cn = "", *nn = "";
   const cJSON *programme;
-  cJSON_ArrayForEach(programme, js_arr(D.meta, "videos")) {
+  cJSON_ArrayForEach(programme, videos) {
     const char *name = js_str(programme, "title", js_str(programme, "name", ""));
     time_t start, end;
     if (!*name || !sb_parse_release(js_str(programme, "startTime", ""), &start) ||
         !sb_parse_release(js_str(programme, "endTime", ""), &end) || end <= start)
       continue;
     if (start <= now && now < end && (!currentAt || start > currentAt)) {
-      current = name;
+      cn = name;
       currentAt = start;
     } else if (start > now && (!nextAt || start < nextAt)) {
-      next = name;
+      nn = name;
       nextAt = start;
     }
   }
+  snprintf(current, ccap, "%s", cn);
+  snprintf(next, ncap, "%s", nn);
+  return *cn || *nn;
+}
+static void programme_facts(void) {
+  char current[200], next[200];
+  detail_programmes(js_arr(D.meta, "videos"), current, sizeof current, next, sizeof next);
   if (*current)
     snprintf(D.facts[0], sizeof D.facts[0], "%s", T1("On now: {name}", "name", current));
   if (*next)
     snprintf(D.facts[1], sizeof D.facts[1], "%s", T1("Up next: {name}", "name", next));
   D.nfacts = *current || *next;
-  D.liveFactsAt = now + 30;
+  D.liveFactsAt = time(NULL) + 30;
 }
 static void facts_build(void) {
   D.nfacts = 0;

@@ -36,13 +36,14 @@ typedef struct {
 } Ph;
 /* one page each, every one keeping its own scroll and row positions: Home, a collection tile's page, Shows, Movies,
    the Catalogue, Anime (the board's kind: 0 Home, 2 a collection, 1 the tabs, which board.c picks by the type) */
-enum { PG_HOME, PG_COL, PG_SHOWS, PG_MOVIES, PG_CAT, PG_ANIME, NPG };
+enum { PG_HOME, PG_COL, PG_SHOWS, PG_MOVIES, PG_CAT, PG_ANIME, PG_LIVE, NPG };
 static Ph P[NPG] = { { .kind = 0 },
                      { .kind = 2 },
                      { .kind = 1 },
                      { .kind = 1 },
                      { .kind = 1, .noHero = 1 },
-                     { .kind = 1 } };
+                     { .kind = 1 },
+                     { .kind = 1, .noHero = 1 } };
 static Scroller chipsS;
 static int tabGone; /* a tab was hidden in Settings while its page was open or the one Back returns to */
 static Ph *cur(void) {
@@ -57,6 +58,8 @@ static Ph *cur(void) {
     return &P[PG_CAT];
   case 4:
     return &P[PG_ANIME];
+  case 5:
+    return &P[PG_LIVE];
   default:
     return &P[PG_SHOWS];
   }
@@ -294,6 +297,8 @@ static void chips_close(int a, int b) {
 }
 
 static void tick(float dt) {
+  if (SCR == SCR_DISC && board_disc_type() == 5 && !sb_live_available()) /* the last Live TV catalogue went */
+    tabGone = 1;
   if (SCR == SCR_DISC && tabGone) {
     tabGone = 0;
     phone_go_tab(SCR_HOME);
@@ -549,17 +554,17 @@ static void row_draw(Ph *p, int ri, const BoardRow *r, float y) {
   if (a < 1)
     gfx_opacity_pop();
 }
-/* the chips under the top bar: Shows, Movies, Anime, Catalogue (a tab page starts with a round X, back to Home) */
+/* the chips under the top bar: Shows, Movies, Anime, Catalogue, Live TV (a tab page starts with a round X, back to Home) */
 static void chips_draw(Ph *p, int onTab, float k) {
   float ti = phone_top_inset(), y = ti + PH_TOPBAR + (PH_CHIPS - 36) / 2, x0 = PH_M;
   static const struct {
     int t;
     const char *w;
-  } C[] = { { 1, "Shows" }, { 2, "Movies" }, { 4, "Anime" }, { 3, "Catalogue" } };
+  } C[] = { { 1, "Shows" }, { 2, "Movies" }, { 4, "Anime" }, { 3, "Catalogue" }, { 5, "Live TV" } };
   (void)p;
   (void)k;
   hit_shield(0, ti + PH_TOPBAR, SB_W, PH_CHIPS);
-  float cx = x0 - chipsS.off, c0 = cx;
+  float cx = x0 - chipsS.off, c0 = cx, onX = -1, onW = 0;
   touch_region(0, y, SB_W, 36, &chipsS, NULL);
   gfx_clip_push(0, y - 2, SB_W, 40);
   if (onTab) {
@@ -570,11 +575,16 @@ static void chips_draw(Ph *p, int onTab, float k) {
     cx += 36 + 8;
   }
   for (size_t i = 0; i < sizeof C / sizeof *C; i++) {
-    if ((C[i].t == 4 && !app_anime_on()) || (C[i].t == 3 && !app_catalogue_on()))
+    if ((C[i].t == 4 && !app_anime_on()) || (C[i].t == 3 && !app_catalogue_on()) ||
+        (C[i].t == 5 && !sb_live_available()))
       continue;
     const char *w = T(C[i].w);
     float cw = text_width(w, PH_TX_BODY, 600, 0) + 28;
     int on = onTab && board_disc_type() == C[i].t, pr = touch_pressed(NULL, chip_act, C[i].t, 0);
+    if (on) {
+      onX = cx + chipsS.off;
+      onW = cw;
+    }
     gfx_rrect(cx, y, cw, 36, 18, on ? RGB(0xd9, 0xd9, 0xd9) : pr ? WHITE_A(70) : WHITE_A(46));
     text_draw(w, cx + cw / 2, y + 18 - text_line_height(PH_TX_BODY) / 2.0f, PH_TX_BODY, 600,
               on ? RGB(0x14, 0x14, 0x14) : PH_TXT, 0, 0, ALIGN_CENTER);
@@ -583,6 +593,14 @@ static void chips_draw(Ph *p, int onTab, float k) {
   }
   gfx_clip_pop();
   scroller_limits(&chipsS, 0, cx - c0 - 8 + 2 * PH_M - SB_W);
+  /* a page opened from a chip that was out of sight (the last ones on a narrow phone): the strip brings it in */
+  static int shownType;
+  int type = onTab ? board_disc_type() : 0;
+  if (type != shownType) {
+    shownType = type;
+    if (onX >= 0 && onX + onW + PH_M > chipsS.off + SB_W)
+      scroller_to(&chipsS, onX + onW + PH_M - SB_W);
+  }
 }
 static const char *tab_name(void) {
   switch (board_disc_type()) {
@@ -592,6 +610,8 @@ static const char *tab_name(void) {
     return "Catalogue";
   case 4:
     return "Anime";
+  case 5:
+    return "Live TV";
   default:
     return "Shows";
   }
@@ -671,7 +691,7 @@ static void draw(void) {
   y += hero_draw(p, y);
   if (!p->hasHero)
     y += top_h(p) + 8;
-  int nr = board_ph_nrows(kind), r0 = -1, r1 = -1;
+  int nr = board_ph_nrows(kind), r0 = -1, r1 = -1, shown = 0;
   for (int i = 0; i < nr; i++) {
     BoardRow r;
     if (!board_ph_row(kind, i, &r))
@@ -679,6 +699,7 @@ static void draw(void) {
     float h = row_h(&r);
     if (h <= 0)
       continue;
+    shown++;
     if (y + h > 0 && y < bottom) {
       if (r0 < 0)
         r0 = i;
@@ -694,7 +715,11 @@ static void draw(void) {
                         "your phone show here too."),
                       PH_M + 8, ey + 36, SB_W - 2 * PH_M - 16, 4, PH_TX_BODY, 400, PH_TXT2, 0, ALIGN_CENTER, 0);
     y = ey + 160;
-  } else if (!nr) {
+  } else if (kind == 1 && board_disc_type() == 5 && board_ph_empty(kind)) {
+    text_draw(T("No live channels"), SB_W / 2, y0 + th + 120, PH_TX_ROW + 5, 700, PH_TXT, 0, SB_W - 2 * PH_M,
+              ALIGN_CENTER);
+    y = y0 + th + 200;
+  } else if (!nr || (!shown && board_disc_type() == 5 && kind == 1)) {
     phone_pending();
     for (int i = 0; i < 3; i++) {
       ph_text(PH_M, y + 4, 140, 1, PH_TX_ROW, 0, ALIGN_LEFT);

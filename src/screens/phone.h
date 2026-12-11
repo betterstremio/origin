@@ -44,6 +44,8 @@ void phone_tab_gone(int dtype); /* Settings hid that tab (settings.c): if it is 
 /* pieces every phone page draws */
 int phone_art(const char *url, float x, float y, float w, float h,
               float r); /* a picture (cover-cropped), the waiting look until it is in; 1 when in */
+int phone_art_fit(const char *url, float x, float y, float w, float h, float r,
+                  int fit); /* the same with a fit (4: a channel's logo, contained on its plate) */
 void phone_pending(void); /* a page draws a placeholder for rows that have not come: its pictures are not all in */
 int phone_pictures_in(void); /* the last frame drew pictures and none was still to come (for the start screen) */
 void phone_poster(const Item *it, float x, float y, float w, float h); /* a title's poster card */

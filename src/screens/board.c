@@ -4844,6 +4844,15 @@ int board_ph_feat(int kind, const Item **out, int max) {
 }
 int board_ph_empty(int kind) {
   Board *b = phb(kind);
+  if (b->kind == 1 && b->dtype == 5) { /* Live TV: no row shown, and every one answered (or a moment after the page) */
+    int pending = 0;
+    for (int i = 0; i < b->n; i++)
+      if (!b->rows[i].hidden)
+        return 0;
+      else if (b->rows[i].hasDef && !b->rows[i].resolved)
+        pending = 1;
+    return !b->n || !pending || app_now() - liveAt > 6;
+  }
   if (b->kind != 1 || b->dtype != 3)
     return 0;
   int eligible = 0;
