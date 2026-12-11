@@ -1,0 +1,10 @@
+{
+  "Audio from another source": "الصوت من مصدر آخر",
+  "Original audio": "الصوت الأصلي",
+  "Sync alternate audio": "مزامنة الصوت البديل",
+  "Audio earlier": "تقديم الصوت",
+  "Audio later": "تأخير الصوت",
+  "Opening alternate audio": "جارٍ فتح الصوت البديل",
+  "This source cannot be used for alternate audio": "لا يمكن استخدام هذا المصدر للصوت البديل",
+  "Alternate audio failed. Original audio restored": "تعذر تشغيل الصوت البديل. تمت استعادة الصوت الأصلي."
+}
