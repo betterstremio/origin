@@ -65,7 +65,6 @@ public final class SbPlayer {
     static int loadId;                // the C side's number for the load now (the snapshot carries it)
     static boolean startRejected;     // this load's start place was dropped (past the end, or the end came before the length): it began at 0
     static long startMs;              // where the last load was asked to begin (0: at the start); checked against the length once known
-    static boolean seekRetried;       // the seek in flight already had its one second try after a network error
     static int vw, vh; static float fps;
     static float[] win = { 0, 0, 1, 1 }; static float[] crop;    // crop: src x,y,w,h (of the frame), dst x,y,w,h (of the box)
     static final List<int[]> audioMap = new ArrayList<>(), textMap = new ArrayList<>();   // our index -> { group, track }
@@ -76,14 +75,18 @@ public final class SbPlayer {
     // Log.i would only reach logcat; the log a user shares is what the process writes to stderr, so the lines wait here
     // (guarded by SbPlayer.class, at most 100) until video_pump on the C side asks for them (flag 8 of poll) and writes them.
     static final StringBuilder xq = new StringBuilder(); static int xqLines;
-    static int seekSeq; static long seekTargetMs, seekAt; static boolean watching;   // on the main thread: the seek being watched, where it was aimed, when
     static final java.util.concurrent.atomic.AtomicInteger frames = new java.util.concurrent.atomic.AtomicInteger();   // video frames handed to the screen (counted on the playback thread)
-    static boolean afterSeek() { return watching && android.os.SystemClock.uptimeMillis() - seekAt < 15000; }
-    static final Object seekProbeToken = new Object();
-    static void endSeek() {
-        watching = monitorSeek = false;
-        ui.removeCallbacksAndMessages(seekProbeToken);
-    }
+    static final SeekWatchdog seekWd = new SeekWatchdog(new SeekWatchdog.Host() {
+        @Override public ExoPlayer player() { return player; }
+        @Override public boolean seeking() { return seeking; }
+        @Override public void setSeeking(boolean v) { seeking = v; }
+        @Override public boolean hasError() { return hasError; }
+        @Override public void fail(String message) { SbPlayer.fail(message); }
+        @Override public void refresh() { SbPlayer.refresh(); }
+        @Override public void log(String line) { xlog(line); }
+        @Override public String where(ExoPlayer p) { return SbPlayer.where(p); }
+        @Override public String sec(long ms) { return SbPlayer.sec(ms); }
+    }, ui, frames);
     static void xlog(String s) {
         synchronized (SbPlayer.class) {
             if (xqLines >= 100) { int k = xq.indexOf("\n"); if (k >= 0) { xq.delete(0, k + 1); xqLines--; } }
@@ -101,92 +104,12 @@ public final class SbPlayer {
         return "pos=" + sec(p.getCurrentPosition()) + " buf=" + sec(p.getBufferedPosition()) + " " + stateName(p.getPlaybackState())
             + " loading=" + p.isLoading() + " play=" + p.getPlayWhenReady();
     }
-    // 1.5 s and 5 s after a seek: how far the position is from the target and how many frames the renderer released since the seek reached the playback thread (a frozen picture is one with none)
-    static void seekCheck(int seq, long after, AtomicInteger baseline) {
-        ui.postAtTime(() -> {
-            if (player == null || !afterSeek() || seq != seekSeq) return;
-            int start = baseline.get();
-            String attempts = start < 0 ? "pending" : Integer.toString(frames.get() - start);
-            xlog("seek#" + seq + " +" + (after / 1000.0) + "s targetOffsetMs=" + (player.getCurrentPosition() - seekTargetMs) + " releaseAttempts=" + attempts + " " + where(player));
-        }, seekProbeToken, seekAt + after);
-    }
-
     static final int HTTP_READ_TIMEOUT_MS = 30000;
-    static final long SEEK_QUIET_MS = 10000;
-    static boolean monitorSeek;
-
-    static boolean canProbeSeek(ExoPlayer p, int seq) {
-        // a TV keeps playing behind Home (no surface, no frames): that is not a frozen picture
-        return p != null && p == player && watching && seq == seekSeq && !hasError && p.getPlayWhenReady() && MainActivity.resumed
-            && p.getPlaybackSuppressionReason() == Player.PLAYBACK_SUPPRESSION_REASON_NONE;
-    }
-
-    // Sample the seek's own buffering and frames. Once it reaches READY, a later rebuffer does not count.
-    // Timeline: a sample at 5 s, a check SEEK_QUIET_MS later (10 s), +20 s more if the load is still running, then the item
-    // is reopened once; the same again with a whole HTTP read timeout (30 s) for the check, so a dead stream shows an error
-    // after about 70 s at most.
-    static void seekWatchdog(int seq, AtomicInteger baseline, boolean mayRetry) {
-        ui.postAtTime(() -> {
-            ExoPlayer p = player;
-            if (!canProbeSeek(p, seq)) return;
-            long buffered = p.getBufferedPosition(), duration = p.getTotalBufferedDuration();
-            probeSeek(p, seq, baseline, mayRetry, buffered, duration, mayRetry ? SEEK_QUIET_MS : HTTP_READ_TIMEOUT_MS);
-        }, seekProbeToken, android.os.SystemClock.uptimeMillis() + 5000);
-    }
-
-    static void probeSeek(ExoPlayer p, int seq, AtomicInteger baseline, boolean mayRetry, long buffered,
-                          long duration, long waitMs) {
-        ui.postAtTime(() -> {
-            if (!canProbeSeek(p, seq)) return;
-            int start = baseline.get();
-            if (start < 0 || frames.get() != start) return;
-            int state = p.getPlaybackState();
-            boolean stuckBuffering = seeking && state == Player.STATE_BUFFERING
-                && p.getBufferedPosition() <= buffered && p.getTotalBufferedDuration() <= duration;
-            boolean stoppedVideo = state == Player.STATE_READY && p.getVideoFormat() != null;
-            if (!stuckBuffering && !stoppedVideo) return;
-            if (stuckBuffering && p.isLoading() && waitMs == SEEK_QUIET_MS) {
-                probeSeek(p, seq, baseline, mayRetry, buffered, duration, HTTP_READ_TIMEOUT_MS - SEEK_QUIET_MS);
-                return;
-            }
-            if (mayRetry) {
-                xlog("seek#" + seq + " stalled: reopening at " + sec(seekTargetMs));
-                retrySeekOnce(p, seekTargetMs, true);
-                return;
-            } else {
-                xlog("seek#" + seq + " stalled after retry " + where(p));
-                endSeek();
-                seeking = false;
-                fail("ERROR_CODE_TIMEOUT");   // before stop(): its IDLE callback refreshes, and must already see the error
-                p.stop();
-            }
-            refresh();
-        }, seekProbeToken, android.os.SystemClock.uptimeMillis() + waitMs);
-    }
-
-    // the seek's one second try; reopen = stop() first, so a load that is stuck is dropped and not just asked again
-    static void retrySeekOnce(ExoPlayer p, long posMs, boolean reopen) {
-        seekRetried = true;
-        seeking = true;
-        if (reopen) p.stop();
-        p.seekTo(posMs);
-        p.prepare();
-        watchRetry(p);
-        refresh();
-    }
     // the error the C side reads as a unit: the flag, the text and the state
     static void fail(String m) {
         hasError = true;
         synchronized (SbPlayer.class) { err = m; flags |= 2; }
         refresh();
-    }
-
-    static void watchRetry(ExoPlayer p) {
-        if (!monitorSeek) return;
-        ui.removeCallbacksAndMessages(seekProbeToken);
-        AtomicInteger baseline = new AtomicInteger(-1);
-        p.createMessage((type, payload) -> baseline.set(frames.get())).send();
-        seekWatchdog(seekSeq, baseline, false);
     }
 
     static void attach(Context c, ViewGroup b) {
@@ -231,7 +154,7 @@ public final class SbPlayer {
             @Override public void onPositionDiscontinuity(@NonNull Player.PositionInfo o, @NonNull Player.PositionInfo n, int reason) {
                 if (reason == Player.DISCONTINUITY_REASON_SEEK || reason == Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT)
                     xlog((reason == Player.DISCONTINUITY_REASON_SEEK ? "seek position discontinuity" : "seek adjustment discontinuity") + ": " + sec(o.positionMs) + " -> " + sec(n.positionMs)); }
-            @Override public void onIsLoadingChanged(boolean loading) { if (player != null && afterSeek()) xlog("loading="+ loading + " buf=" + sec(player.getBufferedPosition())); }
+            @Override public void onIsLoadingChanged(boolean loading) { if (player != null && seekWd.afterSeek()) xlog("loading="+ loading + " buf=" + sec(player.getBufferedPosition())); }
             @Override public void onPlayWhenReadyChanged(boolean play, int reason) { xlog("play=" + play + " reason=" + reason); }   // 1 user, 2 focus lost, 3 noisy, 4 remote, 5 end of item, 6 suppressed too long
             @Override public void onPlaybackSuppressionReasonChanged(int r) { xlog("suppression=" + r); }   // 0 none, 1 transient focus loss
             @Override public void onIsPlayingChanged(boolean playing) { keepOn(playing); refresh(); }
@@ -256,7 +179,7 @@ public final class SbPlayer {
         p.setVideoFrameMetadataListener((long pts, long releaseNs, @NonNull androidx.media3.common.Format f, android.media.MediaFormat mf) -> frames.incrementAndGet());
         p.addAnalyticsListener(new AnalyticsListener() {
             @Override public void onVideoDecoderInitialized(@NonNull AnalyticsListener.EventTime t, @NonNull String name, long at, long initMs) { xlog("video decoder " + name + " ready in " + initMs + " ms"); }
-            @Override public void onDroppedVideoFrames(@NonNull AnalyticsListener.EventTime t, int dropped, long elapsedMs) { if (dropped > 0 && afterSeek()) xlog("dropped " + dropped + " video frames in " + elapsedMs + " ms"); }
+            @Override public void onDroppedVideoFrames(@NonNull AnalyticsListener.EventTime t, int dropped, long elapsedMs) { if (dropped > 0 && seekWd.afterSeek()) xlog("dropped " + dropped + " video frames in " + elapsedMs + " ms"); }
         });
         return p;
     }
@@ -264,7 +187,7 @@ public final class SbPlayer {
     // a reset): the same seek is asked once more instead of ending the film. Only while that seek has not landed, only for network
     // errors that can pass (a codec or format error, or a 4xx, would fail again), and once per seek, so it can't loop
     static boolean retrySeek(PlaybackException e) {
-        if (player == null || !seeking || seekRetried) return false;
+        if (player == null || !seeking || seekWd.retried) return false;
         int c = e.errorCode;
         if (c != PlaybackException.ERROR_CODE_IO_UNSPECIFIED && c != PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED
             && c != PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT && c != PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS) return false;
@@ -275,7 +198,7 @@ public final class SbPlayer {
             if (st != 0 && st != 429 && st < 500) return false;
         }
         Log.w(TAG, "player: " + e.getErrorCodeName() + " while seeking: the seek is tried once more");
-        retrySeekOnce(player, player.getCurrentPosition(), false);
+        seekWd.retryOnce(player, player.getCurrentPosition(), false);
         return true;
     }
     static void keepOn(boolean on) {
@@ -289,10 +212,10 @@ public final class SbPlayer {
             loadId = id; startRejected = false;
             String lu0 = url.toLowerCase();
             boolean preview = lu0.contains("imdb-video.") || lu0.contains("media-imdb.com");
-            endSeek();
+            seekWd.end();
             if (player != null && playerPreview != preview) { player.release(); player = null; } // (the other buffer size)
             if (player == null) player = make(preview);
-            everReady = firstFrame = seeking = hasError = audioOff = seekRetried = false; vw = vh = 0; fps = 0; textSel = -1;
+            everReady = firstFrame = seeking = hasError = audioOff = seekWd.retried = false; vw = vh = 0; fps = 0; textSel = -1;
             clip.setVisibility(View.INVISIBLE); subs.setCues(new ArrayList<>());
             synchronized (SbPlayer.class) { err = ""; hdr = ""; audioList = ""; textList = ""; flags |= 7; }
             audioMap.clear(); textMap.clear();
@@ -315,22 +238,22 @@ public final class SbPlayer {
             refresh();
         });
     }
-    public static void unload() { ui.post(() -> { endSeek(); if (volAnim != null) { volAnim.cancel(); volAnim = null; } if (player != null) { player.stop(); player.clearMediaItems(); } clip.setVisibility(View.INVISIBLE); subs.setCues(new ArrayList<>()); keepOn(false); everReady = firstFrame = false; refresh(); }); }
+    public static void unload() { ui.post(() -> { seekWd.end(); if (volAnim != null) { volAnim.cancel(); volAnim = null; } if (player != null) { player.stop(); player.clearMediaItems(); } clip.setVisibility(View.INVISIBLE); subs.setCues(new ArrayList<>()); keepOn(false); everReady = firstFrame = false; refresh(); }); }
     static volatile float rate = 1;   // the app sets 1 when a film opens or closes
     public static void setRate(final float r) { rate = r; ui.post(() -> { if (player != null) player.setPlaybackParameters(new androidx.media3.common.PlaybackParameters(r)); }); }
     public static void play() { ui.post(() -> { if (player != null) player.play(); }); }
     public static void pause() { ui.post(() -> { if (player != null) player.pause(); }); }
     public static void seek(double sec, boolean userInitiated) { ui.post(() -> { if (player != null) {
         if (userInitiated) startMs = 0;
-        endSeek();
-        int seq = ++seekSeq; seekTargetMs = (long) (sec * 1000); seekAt = android.os.SystemClock.uptimeMillis(); watching = true;
-        xlog("seek#" + seq + " to " + sec(seekTargetMs) + " from " + where(player));
+        seekWd.end();
+        int seq = seekWd.begin((long) (sec * 1000));
+        xlog("seek#" + seq + " to " + sec(seekWd.targetMs) + " from " + where(player));
         AtomicInteger baseline = new AtomicInteger(-1);
-        seeking = true; seekRetried = false; player.seekTo(seekTargetMs);
+        seeking = true; seekWd.retried = false; player.seekTo(seekWd.targetMs);
         player.createMessage((type, payload) -> baseline.set(frames.get())).send();
-        seekCheck(seq, 1500, baseline); seekCheck(seq, 5000, baseline);
-        monitorSeek = userInitiated && !playerPreview;
-        if (monitorSeek) seekWatchdog(seq, baseline, true);
+        seekWd.check(seq, 1500, baseline); seekWd.check(seq, 5000, baseline);
+        seekWd.monitor = userInitiated && !playerPreview;
+        if (seekWd.monitor) seekWd.start(seq, baseline, true);
         refresh(); } }); }
     public static void setVolume(int pct, int easeMs) {
         ui.post(() -> {
