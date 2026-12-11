@@ -6653,7 +6653,7 @@ void player_shuffle_episodes(const char *type, const char *id, const cJSON *vide
   cJSON_ArrayForEach(episode, videos) {
     const char *vid = js_str(episode, "id", "");
     /* Only explicit season zero is a special here. Some add-ons omit seasons for every playable episode. */
-    if (*vid && strlen(vid) < sizeof *ids && js_num(episode, "season", -1) != 0 && !sb_video_unreleased(episode))
+    if (*vid && strlen(vid) < sizeof *ids && !sb_video_special(episode) && !sb_video_unreleased(episode))
       snprintf(ids[n++], sizeof *ids, "%s", vid);
   }
   qsort(ids, (size_t)n, sizeof *ids, compare_episode_ids);
