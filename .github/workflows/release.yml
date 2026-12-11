@@ -1,5 +1,6 @@
 # The release packages, built on GitHub's runners, one per platform: webOS, Android, Windows and Samsung with
-# tools/release.sh build X.Y.Z --only <platform>, the Mac's with tools/release.sh mac X.Y.Z. Started by hand
+# tools/release.sh build X.Y.Z --only <platform>, the Mac's with tools/release.sh mac X.Y.Z, the iPhone and iPad IPA and
+# the Apple TV one (sideloaded with AltStore, SideStore or Sideloadly) with tools/release.sh ios|tvos X.Y.Z. Started by hand
 # (Actions > Release > Run workflow).
 #   "Make a release" off (the default): a dry run. Placeholder Nuvio settings and a throwaway Android signing key, no
 #       release keys: the packages are for checking that everything builds, never for publishing.
@@ -26,9 +27,13 @@ on:
         description: "One platform only (a dry run, to try a fix again), or all"
         type: choice
         default: all
-        options: [all, webos, android, windows, tizen, macos]
+        options: [all, webos, android, windows, tizen, macos, ios, tvos]
       no_mac:
         description: "Release without the Mac's DMG (if the Mac build fails; Macs stay on the last release that had one)"
+        type: boolean
+        default: false
+      no_apple:
+        description: "Release without the iPhone/iPad and Apple TV IPAs (if their build fails; those apps stay on the last release that had them)"
         type: boolean
         default: false
       draft:
@@ -67,6 +72,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           ONLY: ${{ inputs.only }}
           NO_MAC: ${{ inputs.no_mac }}
+          NO_APPLE: ${{ inputs.no_apple }}
         run: |
           stop() { echo "::error::$*"; exit 1; }
           [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || stop "version must be X.Y.Z"
@@ -77,6 +83,7 @@ jobs:
           echo "suffix=" >> "$GITHUB_OUTPUT"
           [ "$ONLY" = all ] || stop "a release builds every platform (only: all)"
           [ "$NO_MAC" = false ] || echo "::warning::no_mac: this release will have no macOS DMG"
+          [ "$NO_APPLE" = false ] || echo "::warning::no_apple: this release will have no iOS or tvOS IPA"
           [ -f "docs/releases/$V.md" ] || stop "no docs/releases/$V.md: the release notes"
           ! git ls-remote --exit-code --tags origin "refs/tags/v$V" >/dev/null || stop "the tag v$V already exists"
           ! gh release view "v$V" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || stop "a release v$V (or its draft) already exists"
@@ -268,6 +275,58 @@ jobs:
           path: dist/${{ inputs.version }}/
           if-no-files-found: error
 
+  ios:   # the iPhone and iPad IPA (one file serves both), unsigned: the user's sideloading tool signs it. No P2P engine yet (packaging/ios/pack.sh), so no engine step
+    needs: check
+    if: (inputs.only == 'all' && !inputs.no_apple) || inputs.only == 'ios'
+    environment: release
+    runs-on: macos-15
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.check.outputs.sha }}
+      - name: Tools
+        run: sudo xcode-select -s /Applications/Xcode_26.3.app
+      - name: App keys
+        env:
+          KEYS_ENV: ${{ inputs.release && secrets.KEYS_ENV || '' }}
+        run: bash tools/ci/keys.sh
+      - name: Libraries (SDL2 with scenes, libmpv, OpenSSL 3.5, curl), for a phone
+        run: bash tools/apple/build-deps.sh device
+      - name: IPA
+        run: bash tools/release.sh ios "$V"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ios-${{ inputs.version }}${{ needs.check.outputs.suffix }}
+          path: dist/${{ inputs.version }}/
+          if-no-files-found: error
+
+  tvos:   # the Apple TV IPA, unsigned like the iPhone's. No P2P engine yet (packaging/tvos/pack.sh), so no engine step
+    needs: check
+    if: (inputs.only == 'all' && !inputs.no_apple) || inputs.only == 'tvos'
+    environment: release
+    runs-on: macos-15
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.check.outputs.sha }}
+      - name: Tools
+        run: sudo xcode-select -s /Applications/Xcode_26.3.app
+      - name: App keys
+        env:
+          KEYS_ENV: ${{ inputs.release && secrets.KEYS_ENV || '' }}
+        run: bash tools/ci/keys.sh
+      - name: Libraries (SDL2 with scenes, OpenSSL 3.5, curl, libmpv from MPVKit), for an Apple TV
+        run: bash tools/apple/build-deps.sh tvos
+      - name: IPA
+        run: bash tools/release.sh tvos "$V"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: tvos-${{ inputs.version }}${{ needs.check.outputs.suffix }}
+          path: dist/${{ inputs.version }}/
+          if-no-files-found: error
+
   scan:   # Defender's verdict on the unsigned Windows files (it once took a build for a trojan): nothing it flags goes out
     needs: [check, windows]
     runs-on: windows-latest
@@ -324,12 +383,13 @@ jobs:
           echo "hashes=$(cd "dist/$V" && sha256sum "${f[@]}" | sed 's/ \*/  /' | tr '\n' ';')" >> "$GITHUB_OUTPUT"
 
   draft:
-    needs: [check, webos, android, windows, tizen, macos, scan]
+    needs: [check, webos, android, windows, tizen, macos, ios, tvos, scan]
     if: >-
       always() && inputs.release &&
       needs.check.result == 'success' && needs.webos.result == 'success' && needs.android.result == 'success' &&
       needs.windows.result == 'success' && needs.tizen.result == 'success' && needs.scan.result == 'success' &&
-      (needs.macos.result == 'success' || inputs.no_mac)
+      (needs.macos.result == 'success' || inputs.no_mac) &&
+      ((needs.ios.result == 'success' && needs.tvos.result == 'success') || inputs.no_apple)
     runs-on: ubuntu-24.04
     outputs:
       id: ${{ steps.draft.outputs.id }} # the release whose files were checked: the only one publish may publish
@@ -347,6 +407,7 @@ jobs:
       - name: Check every file
         env:
           NO_MAC: ${{ inputs.no_mac && '1' || '' }}
+          NO_APPLE: ${{ inputs.no_apple && '1' || '' }}
           HASHES: ${{ needs.scan.outputs.hashes }}
         run: |
           VERIFY_COMMIT="${{ needs.check.outputs.sha }}" bash tools/release.sh verify "$V"
@@ -357,10 +418,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           NO_MAC: ${{ inputs.no_mac && '1' || '' }}
+          NO_APPLE: ${{ inputs.no_apple && '1' || '' }}
         run: |
           # exactly the release's files (release.sh list), nothing else from the runners
           D="dist/$V"; list="$(bash tools/release.sh list "$V")"; mapfile -t names <<<"$list"; files=()
-          [ "${#names[@]}" -ge 11 ] || { echo "::error::release.sh list gave ${#names[@]} files"; exit 1; }
+          # 11 files with the Mac's and the Apple IPAs left out, 13 with the Mac's, 17 with every platform's
+          want=11; [ -n "$NO_MAC" ] || want=$((want + 2)); [ -n "$NO_APPLE" ] || want=$((want + 4))
+          [ "${#names[@]}" = "$want" ] || { echo "::error::release.sh list gave ${#names[@]} files, expected $want"; exit 1; }
           for n in "${names[@]}"; do [ -f "$D/$n" ] || { echo "::error::missing $n"; exit 1; }; files+=("$D/$n"); done
           gh release create "v$V" --repo "$GITHUB_REPOSITORY" --draft --target "${{ needs.check.outputs.sha }}" \
             --title "Origin $V" --notes-file "docs/releases/$V.md" "${files[@]}"
@@ -385,7 +449,7 @@ jobs:
   # the checked draft goes public, then the website's listings (a job of its own: re-run alone if a step fails)
   publish:
     needs: [draft]
-    # (the draft job runs on always(): its ancestors may be skipped, the Mac's with no_mac, which plain success() refuses)
+    # (the draft job runs on always(): its ancestors may be skipped, the Mac's with no_mac and the IPAs' with no_apple, which plain success() refuses)
     if: always() && !cancelled() && inputs.release && !inputs.draft && needs.draft.result == 'success'
     runs-on: ubuntu-24.04
     permissions:
