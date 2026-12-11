@@ -13,6 +13,7 @@
 #include "core/audiolang.h"
 #include "core/best.h"
 #include "core/stremio.h"
+#include "core/streamid.h"
 #include "core/json.h"
 #include "platform/plat.h"
 #include "ui/gfx.h"
@@ -48,6 +49,7 @@ static struct {
   int ng, per, extra;
   Stream resume;
   int hasResume;
+  unsigned resumeVer; /* sb_resume_version() when S.resume was read */
   const Stream *items[MAXI];
   int kind[MAXI], group[MAXI], n;
   int filter;
@@ -259,9 +261,23 @@ static void langs_refresh(void) {
   }
   rebuild();
 }
+static void resume_load(void) {
+  S.resumeVer = sb_resume_version();
+  Stream r;
+  if (!sb_resume_stream(S.id, S.vid, &r)) {
+    S.hasResume = 0;
+    return;
+  }
+  S.resume = r;
+  S.hasResume = 1;
+  snprintf(S.resume.name, sizeof S.resume.name, "%s", T("Resume last stream"));
+}
 static void on_part(StreamGroup *g, int gi, void *ud) {
-  if ((unsigned)(uintptr_t)ud == S.tok)
+  if ((unsigned)(uintptr_t)ud == S.tok) {
+    if (S.hasResume && sb_resume_version() != S.resumeVer) /* core refreshed the saved stream before this part */
+      resume_load();
     add(g->items, g->n, gi, g->name);
+  }
   free(g->items);
 }
 static void on_done(int total, void *ud) {
@@ -322,9 +338,7 @@ void phone_streams_show(const char *type, const char *id, const char *vid, const
   S.langVer = audiolang_version();
   snprintf(S.title, sizeof S.title, "%s", title ? title : "");
   snprintf(S.label, sizeof S.label, "%s", label ? label : "");
-  S.hasResume = sb_resume_stream(id, vid, &S.resume);
-  if (S.hasResume)
-    snprintf(S.resume.name, sizeof S.resume.name, "%s", T("Resume last stream"));
+  resume_load();
   S.open = 1;
   S.closing = 0;
   S.loading = 1;
