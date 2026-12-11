@@ -281,6 +281,11 @@ static int play_target(char *vid, size_t cap) {
   }
   return 0;
 }
+static void shuffle_act(int a, int b) {
+  (void)a;
+  (void)b;
+  player_shuffle_episodes(D.p.it.type, ID(), js_arr(D.meta, "videos"));
+}
 static void play_act(int a, int b) {
   (void)a;
   (void)b;
@@ -665,6 +670,10 @@ static void draw(void) {
                 watched_act);
     action_tile("p_src", T("Streams"), CL + 3 * (tw4 + 8), y, tw4, 0, list_streams_act);
     y += 56 + 18;
+    if (is_series() && cJSON_GetArraySize(js_arr(D.meta, "videos")) > 1) {
+      action_tile("shuffle", T("Shuffle episodes"), CL, y, CW, 0, shuffle_act);
+      y += 56 + 18;
+    }
     /* the story (tap for all of it) */
     int txt = D.meta && (D.locDone || tmdb_wait(&D.tw, D.p.it.type, ID(), 0, TMDB_WAIT_PAGE));
     const char *desc = D.meta ? js_str(D.meta, "description", D.it.description) : D.it.description;

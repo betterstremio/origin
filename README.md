@@ -52,7 +52,7 @@ Get the file for your device from [the latest release](https://github.com/better
 
 `_android.apk` holds both Android CPU types and works on any of them.
 
-**Code signing policy:** Origin plans to apply for free Windows code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org). The Windows files are not signed yet. See the [code signing policy](docs/code-signing-policy.md).
+**Code signing policy:** Origin has applied for free Windows code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org). The Windows files are not signed yet. See the [code signing policy](docs/code-signing-policy.md).
 
 <details>
 <summary><b>LG webOS</b></summary>
@@ -146,7 +146,7 @@ Settings and sign-in are kept in `~/Library/Application Support/io.github.better
 A first Samsung build, not yet run on a Samsung TV. You install it with Apps2Samsung on a TV in Developer Mode, and install updates the same way. It builds on Stremio Origin's Samsung port, which so far works best on TVs from about 2018 to 2020. See the [Samsung guide](docs/tizen.md).
 </details>
 
-**Updates:** Settings > About shows a new version when there is one. The app downloads it and checks its SHA-256 before installing. On Windows it closes, installs the new version and opens again. On a Mac it downloads the new DMG in your browser: drag Origin to Applications again to replace the old one, then run the `xattr` command from step 2 again.
+**Updates:** Settings > About shows a new version when there is one. The app downloads it and checks its SHA-256 before installing. On Windows and on a Mac it closes, installs the new version and opens again. On a Mac, Origin replaces itself where it is, so it must sit in a folder you can write to, such as Applications; the download does not go through the browser, so there is nothing to run again from step 2. If Origin runs from the DMG or from a folder it cannot change, it opens the new DMG in your browser instead and says why: drag Origin to Applications as the first time. On an iPhone or iPad, an app cannot install itself: Origin hands the new IPA to AltStore or SideStore if one of them is installed, and opens it in your browser if not. On an Apple TV, Origin only says a new version is out: install the new IPA the way you installed the old one.
 
 ## Coming from 2.x or from Stremio Origin
 From 3.0.0 the app id is `io.github.betterstremio.origin`. Origin and Stremio Origin no longer replace each other, so both can be installed on one TV.
@@ -166,7 +166,7 @@ From 3.0.0 the app id is `io.github.betterstremio.origin`. Origin and Stremio Or
 
 **Watching:** the best stream for your device and connection in one press. Episodes, sources, subtitles and audio, skip intro and recap, a next-episode card, styled subtitles and subtitle sync, HDR and Dolby Vision where your screen supports them, and P2P with a buffer sized to your device.
 
-**Accounts and profiles:** sign in to Stremio or Nuvio with a QR code or your email, or keep both signed in and switch under Settings > Account. Each keeps its own library, addons and sign-in on the device. Nuvio profiles have their own addons, library and rows, with PIN locks, and you can add one from the picker, up to Nuvio's limit of 6.
+**Accounts and profiles:** sign in to Stremio or Nuvio with a QR code or your email, or keep both signed in and switch under Settings > Account. Each keeps its own library, addons and sign-in on the device. Nuvio profiles have their own addons, library and rows, with PIN locks, and you can add one from the picker, up to Nuvio's limit of 6. A Stremio account has none of its own, so Settings > Account > Add a profile makes them on this device (up to 6, with an optional PIN, a name and a colour each): each keeps its own list, watch progress and remembered streams, shares the account's addons, and only the first one syncs with Stremio.
 
 **Everywhere:** made for a remote: the arrows, OK and Back do everything. 11 languages, including Arabic (right to left). Collections imported from your phone, in the Catalogue tab. Updates from inside the app.
 

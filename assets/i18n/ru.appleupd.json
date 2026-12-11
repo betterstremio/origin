@@ -1,0 +1,19 @@
+{
+  "The copied app did not pass its integrity check": "Копия приложения не прошла проверку целостности",
+  "Installed: restart Origin to use the update": "Обновление установлено. Перезапустите Origin, чтобы его использовать",
+  "Downloading in your browser: open it and drag Origin to Applications": "Загрузка в браузере: откройте её и перетащите Origin в «Программы»",
+  "Origin is not running from an installed app": "Origin запущен не из установленного приложения",
+  "Origin runs from a disk image or a temporary place. Move it to Applications and open it from there": "Origin запущен из образа диска или из временного места. Перенесите его в «Программы» и откройте оттуда",
+  "Origin has no permission to change its own folder": "У Origin нет прав на изменение собственной папки",
+  "macOS did not let Origin replace itself": "macOS не позволила Origin заменить самого себя",
+  "The download failed": "Не удалось загрузить",
+  "The download does not match its checksum": "Загруженный файл не совпадает с контрольной суммой",
+  "The new version could not be opened": "Не удалось открыть новую версию",
+  "The new version does not match this app": "Новая версия не подходит к этому приложению",
+  "The new version could not be installed": "Не удалось установить новую версию",
+  "The update could not be installed here": "Обновление нельзя установить здесь",
+  "Downloading in your browser: install it the way you installed Origin": "Загрузка в браузере: установите её так же, как устанавливали Origin",
+  "Opened in AltStore or SideStore: install the update there": "Открыто в AltStore или SideStore: установите обновление там",
+  "Opens it in AltStore or SideStore, or in your browser": "Открывает её в AltStore или SideStore либо в браузере",
+  "Install the new version the same way you installed this one": "Установите новую версию так же, как устанавливали эту"
+}

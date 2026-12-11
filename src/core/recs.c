@@ -10,6 +10,7 @@
 #include "core/tmdb.h"
 #include "core/stremio.h"
 #include "core/nuvio.h"
+#include "core/prof.h"
 #include "platform/plat.h"
 #include <pthread.h>
 #include <stdio.h>
@@ -277,12 +278,11 @@ static unsigned settings_sig(char *buf, size_t cap) {
     snprintf(buf + l, cap - l, "|L%s", ch);
   } /* a third language or more: part of the page (with one or two, the signature stays as it was, so a saved page
        still fits) */
-  if (acct_is_nuvio() && nv_profile_current()) {
+  char s[160];
+  if (prof_scope(s, sizeof s)) {
     size_t l = strlen(buf);
-    char s[160];
-    nv_scope(nv_profile_current(), s, sizeof s);
     snprintf(buf + l, cap - l, "|%s", s);
-  } /* each profile its own page (a Stremio account: as it always was) */
+  } /* each profile its own page (an account with none: as it always was) */
   return fnv(buf);
 }
 
@@ -493,11 +493,9 @@ static void page_file(int pg, char *out, size_t cap) {
 }
 static void page_file_set(void) {
   char n[220] = "recspage.bin";
-  if (acct_is_nuvio() && nv_profile_current()) {
-    char s[160];
-    nv_scope(nv_profile_current(), s, sizeof s);
+  char s[160];
+  if (prof_scope(s, sizeof s))
     snprintf(n, sizeof n, "acct/%s.page.bin", s);
-  }
   pthread_mutex_lock(&mu);
   snprintf(pageName, sizeof pageName, "%s", n);
   pthread_mutex_unlock(&mu);

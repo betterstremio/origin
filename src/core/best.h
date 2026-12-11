@@ -29,6 +29,8 @@ const TvCaps *best_caps(void); /* the kept answer, or NULL when never asked */
  */
 int best_learned(const char *what);
 void best_learn(const char *what, int yes);
+int best_dv_prefer(void); /* Settings > Playback > Dolby Vision: 1 prefer HDR10 over Dolby Vision, 0 auto */
+void best_set_dv_prefer(int on); /* (the pure test build: what best_dv_prefer says) */
 int best_dts_mode(void); /* Settings > Audio > DTS sound: 0 auto, 1 convert, 2 off (the TV plays it) */
 /* asks once (two luna calls on a worker, then kept); cb on the main thread, at once when already known */
 void best_caps_probe(void (*cb)(const TvCaps *c, void *ud), void *ud);
@@ -102,6 +104,19 @@ const char *best_source_of(const char *label);
    when the stream names the wanted one; the last is "Debrid" (a cached / verified debrid file), "P2P" or "Direct";
    "Debrid", "P2P" and "Direct" go through T()). r from best_rate / best_pick_l, langs may be NULL */
 void best_badge(const BestRate *r, const BestLangs *langs, char *out, size_t cap);
+/* a stream's text read into what a list row shows: the tags the player's info chips read (resolution, HDR, audio), the
+   source, the codec, the size (Stream.size, else the text's), the seeds a P2P stream announces (-1 none), the audio
+   languages as two-letter codes (langs' first and second first, three at most, "+N" for more), and the release's own
+   name tidied (the title, a leading symbol and the extension taken off). langs and title may be NULL */
+typedef struct {
+  char res[8], hdr[32], audio[32], source[12], codec[8], langs[40], release[192];
+  double sizeMB;
+  int seeds, multi;
+} StreamTags;
+void best_stream_tags(const Stream *s, const BestLangs *langs, const char *title, StreamTags *out);
+/* the raw text, for the details: the addon's name and description on one line each, without the invisible joiners and
+   selectors addons put between symbols. Always ends in a terminator inside cap, however many short lines it has */
+void best_raw_text(const Stream *s, char *out, size_t cap);
 /* the order from the store: "autoBestRank" picture (default) | lang | custom, and for custom "autoBestOrder", a comma
    list of lang,res,quality,size,direct,addon. Unknown and repeated ids are dropped, missing ones follow in the order
    res,lang,quality,size,direct,addon; empty or garbage gives that order */
@@ -171,6 +186,10 @@ void best_set_langs(const char *audio,
                     const char *subs); /* the user's languages: streams in them first, ones naming only others last */
 /* durMin: the title's own running time, 0 when unknown (45 min an episode, 110 a film stand in, and no early pick) */
 unsigned best_choose(const char *type, const char *vid, int durMin, BestStatusCb status, BestDoneCb done, void *ud);
+/* Try matching streams first. The callback returns 2 for a definitive match, 1 for a likely match, or 0.
+   A likely match or the normal pick waits for the remaining replies, up to the normal selection deadline. */
+unsigned best_choose_preferred(const char *type, const char *vid, int durMin, BestStatusCb status, BestDoneCb done,
+                               void *ud, int (*prefer)(const Stream *s));
 void best_choose_cancel(unsigned tok);
 void best_skip(
     const char *url); /* a stream that failed to play: left out of the next choices (until the app restarts) */

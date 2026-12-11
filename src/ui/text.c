@@ -32,7 +32,7 @@
    One FT_Face per (family, weight): the variable fonts are set to that weight once, and glyph
    rendering never changes the coordinates again (changing them per glyph is what makes variable
    fonts slow). Sizes are set per line with FT_Set_Pixel_Sizes. */
-enum { FAM_LATIN = 0, FAM_ARABIC = 1, FAM_FB = 2 }; /* fam >= FAM_FB: the fallback file fam - FAM_FB */
+enum { FAM_LATIN = 0, FAM_ARABIC = 1, FAM_ATKINSON = 2, FAM_FB = 3 }; /* fam >= FAM_FB: the fallback file fam - FAM_FB */
 enum { FID_NONE = -1, FID_TAG = -2 }; /* a run's font: no font has it (dropped); a flag drawn as a tag */
 /* bitmap: 1 = colour PNG glyphs only (drawn as a mask), -1 = FreeType could not open it; ftpx: the FT size of a
  * fallback face */
@@ -96,8 +96,8 @@ static _Thread_local int shapeRtl;
 #define fonts (FS->f)
 #define nfonts (FS->n)
 #define ft (FS->lib)
-static unsigned char *fontData[2];
-static long fontLen[2];
+static unsigned char *fontData[FAM_FB];
+static long fontLen[FAM_FB];
 static float sscale = 1.0f; /* surface pixels per layout unit: glyphs are rasterised at that resolution */
 static int uiRtl;
 static int budgetLines; /* lines rasterised this frame */
@@ -484,6 +484,8 @@ int text_init(const char *assetDir, float surfaceScale) {
   fontLen[0] = read_file(p, &fontData[0]);
   snprintf(p, sizeof p, "%s/fonts/NotoSansArabic.ttf", assetDir);
   fontLen[1] = read_file(p, &fontData[1]);
+  snprintf(p, sizeof p, "%s/fonts/AtkinsonHyperlegibleNext.ttf", assetDir);
+  fontLen[FAM_ATKINSON] = read_file(p, &fontData[FAM_ATKINSON]);
   if (!fontLen[0]) {
     fprintf(stderr, "[text] no font at %s\n", p);
     return 0;
@@ -853,6 +855,11 @@ static float shape_line(Shaped *out, const uint32_t *cps, int n, int px, int wei
     for (int i = 0; i < n; i++)
       levels[i] = 0;
   }
+  Font *atkinson = NULL;
+  if (weight == TEXT_ATKINSON_SEMIBOLD) {
+    weight = 600;
+    atkinson = font_get(FAM_ATKINSON, weight);
+  }
   /* runs: same level, same font, and (for fallback fonts) one script; a Latin line is one cluster per letter, all Inter
    */
   typedef struct {
@@ -879,6 +886,13 @@ static float shape_line(Shaped *out, const uint32_t *cps, int n, int px, int wei
     if (fid == FID_NONE) {
       i = j;
       continue;
+    }
+    if (atkinson && fid == FAM_LATIN) {
+      int covered = 1;
+      for (int k = i; k < j && covered; k++)
+        covered = is_ign(cps[k]) || font_has(atkinson, cps[k]);
+      if (covered)
+        fid = FAM_ATKINSON;
     }
     if (fid >= FAM_FB) {
       sc = hb_unicode_script(uf, c);

@@ -1,3 +1,4 @@
+#include "core/saved_collections.h"
 #include "core/fillstat.h"
 #include "screens/board.h"
 #include "screens/btrailer.h"
@@ -187,9 +188,10 @@ typedef struct {
   double billSwitch;
 } Board;
 enum { HP_IDLE, HP_GATHER, HP_LATER_WAIT, HP_LATER_OUT };
-#define NBOARDS 6 /* (a catalog answer's token keeps the board in 3 bits: 8 at most) */
+#define NBOARDS 7 /* (a catalog answer's token keeps the board in 3 bits: 8 at most) */
 #define B_CATALOGUE 4
 #define B_ANIME 5
+#define B_LIVE 6
 #if SB_PRECISE_POINTER_NAV
 static int clickedHomeRow = -1, clickedHomeCol;
 #endif
@@ -683,7 +685,47 @@ static void pinned_rows(Board *b) {
   }
 }
 /* Discover's head, under its spotlight: the collections, the pinned first */
+static void live_favourites(Board *b) {
+  const cJSON *item, *library = lib_all();
+  int n = 0;
+  cJSON_ArrayForEach(item, library)
+    if (!strcmp(js_str(item, "type", ""), "tv") && !js_bool(item, "removed", 0) && !js_bool(item, "temp", 0))
+      n++;
+  if (!n)
+    return;
+  Item *items = calloc((size_t)n, sizeof *items);
+  if (!items)
+    return;
+  Row *r = row_add(b, T("Favourite channels"), 0, 0);
+  if (!r) {
+    free(items);
+    return;
+  }
+  int j = 0;
+  cJSON_ArrayForEach(item, library)
+    if (!strcmp(js_str(item, "type", ""), "tv") && !js_bool(item, "removed", 0) && !js_bool(item, "temp", 0))
+      sb_fill_item(&items[j++], item, "tv");
+  r->items = (ItemList){ .items = items, .n = j, .total = j };
+  r->hidden = 0;
+  r->asked = 1;
+}
 static void col_disc_rows(Board *b) {
+  const cJSON *collection;
+  cJSON_ArrayForEach(collection, saved_collections()) {
+    ItemList items;
+    if (!saved_collection_items(collection, &items)) {
+      itemlist_clear(&items);
+      continue;
+    }
+    Row *r = row_add(b, saved_collection_name(collection), 0, 0);
+    if (!r) {
+      itemlist_clear(&items);
+      return;
+    }
+    r->items = items;
+    r->hidden = 0;
+    r->asked = 1;
+  }
   const ColSet *s = colstore();
   for (int pass = 1; pass >= 0; pass--)
     for (int i = 0; i < s->n; i++) {
@@ -880,7 +922,7 @@ static void home_ask(Board *b, int anchor) {
   filling = 0;
 }
 static int kindb(const Board *b) {
-  return b->kind == 1 && (b->dtype == 1 || b->dtype == 2 || b->dtype == 4);
+  return b->kind == 1 && (b->dtype == 1 || b->dtype == 2 || b->dtype == 4 || b->dtype == 5);
 }
 /* Shows / Movies with For You on, a TMDB key and the kind's page built: its rows come from that page */
 static int fy_ok(const Board *b) {
@@ -895,7 +937,7 @@ void board_kinds_stale(void) {
 static int kind_stale(const Board *b) {
   return kindb(b) && (b->libVer != lib_version() || (b->recsVer != recs_version() && (b->fy || fy_ok(b))) ||
                       (b->animeLibVer != lib_anime_version() && app_anime_on()) ||
-                      ((b->dtype == 1 || b->dtype == 2) && b->kindsSeen != kindsAsk));
+                      ((b->dtype == 1 || b->dtype == 2 || b->dtype == 5) && b->kindsSeen != kindsAsk));
 }
 static void rows_window(Board *b) {
   int anchor = b->rowIdx;
@@ -1078,6 +1120,7 @@ static void ani_rows(Board *b) {
   }
 }
 static double catAt; /* when the Catalogue last built: an empty page says so a moment after */
+static double liveAt; /* the same for Live TV */
 #define CATDEFS 60 /* the Catalogue: every installed catalogue of every addon, as many as fit the board's rows */
 #define HOME_CATS CATDEFS /* a TV's Home: every installed catalogue, as many as the board's rows hold */
 static void build_catalog_rows(Board *b, int disc, int keep) {
@@ -1152,6 +1195,7 @@ static void build_catalog_rows(Board *b, int disc, int keep) {
       col_disc_rows(b); /* (the collections live on the Catalogue now; phones' Discover keeps them) */
   }
   int kb = disc && (b->dtype == 1 || b->dtype == 2), an = disc && b->dtype == 4;
+  int live = disc && b->dtype == 5;
   int phCat = disc && b->dtype == 3 && form_touch(); /* (a phone's Catalogue asks its rows as they come near) */
   int fy = kb && fy_ok(b), pg = b->dtype == 1 ? RECS_PG_SHOWS : RECS_PG_MOVIES;
   b->fy = fy;
@@ -1170,6 +1214,9 @@ static void build_catalog_rows(Board *b, int disc, int keep) {
   if (an) {
     ani_rows(b);
     nd = 0;
+  } else if (live) {
+    live_favourites(b);
+    nd = sb_live_defs(defs, MAXROWS - b->n);
   } else if (fy)
     nd = 0;
   else if (kb) {
@@ -1190,7 +1237,7 @@ static void build_catalog_rows(Board *b, int disc, int keep) {
     r->def = defs[d];
     r->hasDef = 1;
     r->lazyHome = lazyHome;
-    if (!kb && !phCat && !lazyHome) {
+    if (!kb && !live && !phCat && !lazyHome) {
       r->asked = 1;
       sb_catalog(&defs[d], on_catalog, tok(b, ri));
     } else if (!lazyHome && ri < 6)
@@ -1210,9 +1257,12 @@ static void build_catalog_rows(Board *b, int disc, int keep) {
   if (disc && b->dtype && !an) {
     if (b->dtype == 3)
       catAt = app_now();
+    else if (b->dtype == 5)
+      liveAt = app_now();
     fprintf(stderr, "[tabs] %s: %d rows (%s) in %.0f ms\n",
             b->dtype == 1   ? "Shows"
             : b->dtype == 2 ? "Movies"
+            : b->dtype == 5 ? "Live TV"
                             : "Catalogue",
             b->n,
             fy              ? "foryou"
@@ -1412,7 +1462,7 @@ static void feat_fill(Board *b) {
     ani_feat_fill(b);
     return;
   }
-  if (b->kind != 1 || b->dtype == 3 || b->nfeat || b->featLoad)
+  if (b->kind != 1 || b->dtype == 3 || b->dtype == 5 || b->nfeat || b->featLoad)
     return;
   b->featLoad = 1;
   b->featGotM = b->featGotS = 0;
@@ -2393,7 +2443,7 @@ int board_disc_type(void) {
 }
 /* selects the board SCR_DISC shows; the other tabs' boards keep their rows (Shows -> Movies -> Shows builds nothing) */
 void board_disc_type_set(int t) {
-  int bi = t == 2 ? 3 : t == 3 ? B_CATALOGUE : t == 4 ? B_ANIME : 1;
+  int bi = t == 2 ? 3 : t == 3 ? B_CATALOGUE : t == 4 ? B_ANIME : t == 5 ? B_LIVE : 1;
   discBoard = bi;
   Board *b = &boards[bi];
   if (b->dtype == t)
@@ -4242,6 +4292,15 @@ static void board_draw(void) {
           SB_W / 2, SB_H / 2 + 24, 960, 3, 28, 400, WHITE_A(150), 0, ALIGN_CENTER, 40);
     }
   }
+  if (b->kind == 1 && b->dtype == 5 && first_visible_row(b, 0, 1) < 0) {
+    /* the rows stay hidden until they load: say there are none only when there is no row, when every row has
+       answered (empty or failed), or a moment after the page was built, as the Catalogue does */
+    int pending = 0;
+    for (int i = 0; i < b->n && !pending; i++)
+      pending = b->rows[i].hasDef && !b->rows[i].resolved;
+    if (!b->n || !pending || app_now() - liveAt > 6)
+      text_draw(T("No live channels"), SB_W / 2, SB_H / 2, 36, 700, WHITE_A(230), 0, SB_W - 96, ALIGN_CENTER);
+  }
   float top = lay0(b) ? b->topY.v : ROWS_TOP;
   float clipTop = top;
   float sy = spotk(b) ? b->spotY.v : 0, ra0 = spotk(b) ? b->rowsA.v : 1;
@@ -4592,6 +4651,9 @@ __attribute__((constructor)) static void board_kinds(void) {
   boards[B_CATALOGUE].dtype = 3;
   boards[B_ANIME].kind = 1;
   boards[B_ANIME].dtype = 4;
+  boards[B_LIVE].kind = 1;
+  boards[B_LIVE].dtype = 5;
+  tween_set(&boards[B_LIVE].rowsA, 1);
   boards[1].featOn = boards[3].featOn = boards[B_ANIME].featOn = 1;
   tween_set(&boards[B_ANIME].rowsA, 1);
   tween_set(&boards[1].rowsA, 1);

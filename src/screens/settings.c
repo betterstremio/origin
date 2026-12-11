@@ -77,6 +77,8 @@ static int supWant; /* the support row: which code shows (0 the coffee, 1 GitHub
 #include "core/recs_core.h"
 #include "core/anime_addon.h"
 #include "core/nuvio.h"
+#include "core/prof.h"
+#include "core/stprof.h"
 #include "screens/profiles.h"
 #include "core/sync.h"
 
@@ -140,13 +142,51 @@ static unsigned qual_mask(const char *list) { /* the ticked types as bits (QUALO
   }
   return m ? m : 15u;
 }
+static int is_sub_filter(const Setting *o) {
+  return !strcmp(o->k, "subsShown");
+}
+static void toggle_filter_language(const char *code) {
+  const cJSON *saved = store_node("subsShownLanguages"), *entry;
+  cJSON *list = cJSON_CreateArray();
+  if (!list)
+    return;
+  int removed = 0;
+  cJSON_ArrayForEach(entry, cJSON_IsArray(saved) ? saved : NULL) {
+    if (!cJSON_IsString(entry))
+      continue;
+    if (subs_lang_match(code, entry->valuestring)) {
+      removed = 1;
+    } else if (!cJSON_AddItemToArray(list, cJSON_CreateString(entry->valuestring))) {
+      cJSON_Delete(list);
+      return;
+    }
+  }
+  if (!removed && !cJSON_AddItemToArray(list, cJSON_CreateString(code))) {
+    cJSON_Delete(list);
+    return;
+  }
+  int count = cJSON_GetArraySize(list);
+  if (store_set_node("subsShownLanguages", list))
+    store_set("subsShown", count ? "custom" : "all");
+}
 static int is_track_language(const Setting *o) {
-  return !strcmp(o->k, "subsLang") || !strcmp(o->k, "defaultAudioTrack");
+  return !strcmp(o->k, "subsLang") || !strcmp(o->k, "defaultAudioTrack") || is_sub_filter(o);
+}
+static int filter_language_selected(const char *code) {
+  const cJSON *list = store_node("subsShownLanguages"), *entry;
+  if (!cJSON_IsArray(list))
+    return 0;
+  cJSON_ArrayForEach(entry, list)
+    if (cJSON_IsString(entry) && subs_lang_match(code, entry->valuestring))
+      return 1;
+  return 0;
 }
 static int choice_selected(const Setting *o, int i, const char *value) {
   if (!strcmp(o->k, "prefQuality"))
     return (int)(qual_mask(value) >> i & 1u);
   const char *code = o->opts[i].v;
+  if (is_sub_filter(o) && !strcmp(value, "custom"))
+    return filter_language_selected(code);
   return code != searchLanguages && code != allLanguages &&
          (!strcmp(code, value) || (is_track_language(o) && subs_lang_match(code, value)));
 }
@@ -163,7 +203,7 @@ static int contains_folded(const char *text, const char *query) {
 }
 static int prepare_language_picker(const Setting *o, int all) {
   if (!languageChoices) {
-    size_t capacity = subs_lang_count() + sizeof COMMON_LANGUAGES / sizeof *COMMON_LANGUAGES + 2;
+    size_t capacity = subs_lang_count() + sizeof COMMON_LANGUAGES / sizeof *COMMON_LANGUAGES + 4;
     languageChoices = malloc(capacity * sizeof *languageChoices);
   }
   if (!languageChoices)
@@ -176,8 +216,25 @@ static int prepare_language_picker(const Setting *o, int all) {
     languageChoices[n++] = (Opt){ allLanguages, allLanguages };
     for (int i = 0; i < o->nopts; i++)
       languageChoices[n++] = o->opts[i];
+    if (is_sub_filter(o)) {
+      for (size_t i = 1; i < sizeof COMMON_LANGUAGES / sizeof *COMMON_LANGUAGES; i++)
+        languageChoices[n++] = COMMON_LANGUAGES[i];
+      if (!strcmp(store_get(o->k, o->d), "custom")) {
+        for (int i = 0; i < subs_lang_count(); i++) {
+          const char *name;
+          const char *code = subs_lang_option(i, &name);
+          if (!filter_language_selected(code))
+            continue;
+          int listed = 0;
+          for (int j = 0; j < n && !listed; j++)
+            listed = subs_lang_match(code, languageChoices[j].v);
+          if (!listed)
+            languageChoices[n++] = (Opt){ code, name };
+        }
+      }
+    }
     const char *saved = store_get(o->k, o->d);
-    const char *name = subs_lang_name(saved);
+    const char *name = is_sub_filter(o) ? NULL : subs_lang_name(saved);
     int listed = 0;
     for (int i = 0; i < o->nopts; i++)
       listed |= choice_selected(o, i, saved);
@@ -207,6 +264,9 @@ static const Opt SEEK[] = { { "5", "5s" }, { "10", "10s" }, { "15", "15s" }, { "
 static const Opt DTSM[] = {
   { "auto", "Auto" }, { "convert", "Convert" }, { "off", "Off" }
 }; /* DTS sound: found out by playing, always converted, or left to the TV */
+static const Opt DVPM[] = {
+  { "auto", "Auto" }, { "hdr10", "Prefer HDR10" }
+}; /* Dolby Vision: its streams first on a TV that has it, or the HDR10 ones */
 static const Opt BESTM[] = {
   { "best", "My preferences" }, { "first", "First in the addon's list" }
 }; /* Pick: the app's own ranking by the preferences, or the first stream of the first addon (the addons sort and filter) */
@@ -241,6 +301,10 @@ static const Opt COLORS[] = { { "#ffffff", "White" },       { "#d0d0d0", "Silver
                               { "#f0e2a8", "Soft yellow" }, { "#ffe600", "Yellow" }, { "#00e5ff", "Cyan" } };
 static const Opt SUBOP[] = { { "100", "100%" }, { "90", "90%" }, { "80", "80%" },
                              { "70", "70%" },   { "60", "60%" }, { "50", "50%" } };
+#if SB_WEBOS
+static const Opt HDRSUBOP[] = { { "sdr", "Same as SDR" }, { "100", "100%" }, { "90", "90%" }, { "80", "80%" },
+                               { "70", "70%" }, { "60", "60%" }, { "50", "50%" } };
+#endif
 static const Opt OUTL[] = { { "#000000", "Black" }, { "#ffffff", "White" } };
 /* the background's darkness, in tenths (core/subedge.h; "1" and ".6" are what Solid and Transparent saved) */
 static const Opt BGS[] = { { "0", "None" }, { ".1", "10%" }, { ".2", "20%" }, { ".3", "30%" },
@@ -249,6 +313,7 @@ static const Opt BGS[] = { { "0", "None" }, { ".1", "10%" }, { ".2", "20%" }, { 
 static const Opt EDGE[] = {
   { "outline", "Outline" }, { "shadow", "Drop shadow" }, { "both", "Outline and shadow" }, { "none", "None" }
 };
+static const Opt SUBFONT[] = { { "onest", "Onest" }, { "atkinson", "Atkinson Hyperlegible Next" } };
 static const Opt ASSO[] = { { "styled", "Styled" }, { "plain", "Plain" } };
 static const Opt SS_OPTS[] = {
   { "0", "Off" }, { "1", "1 min" }, { "2", "2 min" }, { "5", "5 min" }, { "10", "10 min" }
@@ -288,16 +353,16 @@ static Setting prefBase[PB_N], prefS[PB_N], autoBase[AB_N], autoS[AB_N];
 #define MAXROWS MAX_ADDON_ROWS
 /* one array per line: a change to one array's size touches only its own line, so pull requests that each add a row to a
    different category do not conflict here */
-static Setting playBase[12], playS[12];
-static Setting subsS[12];
+static Setting playBase[13], playS[13];
+static Setting subsS[15];
 static Setting audS[3];
-static Setting lookS[6];
+static Setting lookS[7];
 static Setting langS[2];
 static Setting keyS[5];
 static Setting addonS[MAX_ADDON_ROWS];
 static Setting acctS[1];
 static Setting supS[8];
-static Setting profS[4];
+static Setting profS[16];
 static Opt subProviderOpts[ADDONS_MAX + 1];
 static char subProviderKeys[ADDONS_MAX][SUBS_PROVIDER_KEY_SIZE], subProviderNames[ADDONS_MAX][96];
 static Cat cats[NCAT];
@@ -682,9 +747,12 @@ static int about_opts(void) {
   aboutSeen = update_serial();
   if (av) {
     Setting *s = &supS[n++];
-#if SB_UPDATE_IN_BROWSER
-    set_act(s, "__upd", T1("Download version {v}", "v", av),
-            update_msg()[0] ? update_msg() : T("Opens the new version in your browser"));
+#if SB_UPDATE_HANDOFF
+    set_act(s, "__upd", T1("Install version {v}", "v", av),
+            update_msg()[0] ? update_msg() : T("Opens it in AltStore or SideStore, or in your browser"));
+#elif SB_UPDATE_BY_SIDELOAD
+    set_act(s, "__upd", T1("Version {v} is available", "v", av),
+            T("Install the new version the same way you installed this one"));
 #elif SB_MANUAL_UPDATE
     set_act(s, "__upd", T1("Version {v} is available", "v", av), T("Install the update with Apps2Samsung"));
 #else
@@ -1009,6 +1077,9 @@ static int rank_refresh(void) {
 /* the rows of Playback, Preferences and Autoplay as shown (they come and go with the settings they depend on) */
 static void play_layout(void) {
   int on = strcmp(store_get("bgTrailer", bgt_default_on()), "false") != 0, n = 0;
+  char held[sizeof playS[0].k] = ""; /* (the row the focus is on, kept when a row above it goes or comes back) */
+  if (ncat > 0 && S.cat >= 0 && S.cat < ncat && cats[S.cat].opts == playS && S.idx >= 0 && S.idx < cats[S.cat].n)
+    snprintf(held, sizeof held, "%s", playS[S.idx].k);
   rank_refresh();
   for (int i = 0; i < 4; i++) {
     playS[n++] = playBase[i];
@@ -1023,8 +1094,10 @@ static void play_layout(void) {
     playS[n++] = playBase[6];
   const TvCaps *tc = best_caps();
   if (tc && tc->dv) {
-    playS[n++] = playBase[7];
+    if (!best_dv_prefer())
+      playS[n++] = playBase[7]; /* (Prefer HDR10 leaves Blu-ray copies as they are: the switch would do nothing) */
     playS[n++] = playBase[11];
+    playS[n++] = playBase[12];
   }
 #if SB_HAS_USB
   iUsb = n;
@@ -1050,6 +1123,12 @@ static void play_layout(void) {
     int *cnt = cats[i].opts == playS ? &n : cats[i].opts == prefS ? &np : cats[i].opts == autoS ? &na : NULL;
     if (cnt) {
       cats[i].n = *cnt;
+      if (S.cat == i && cats[i].opts == playS && *held)
+        for (int j = 0; j < *cnt; j++)
+          if (!strcmp(playS[j].k, held)) {
+            S.idx = j;
+            break;
+          }
       if (S.cat == i && S.idx >= *cnt)
         S.idx = *cnt - 1;
     }
@@ -1082,6 +1161,85 @@ static void caps_known(const TvCaps *c, void *ud) {
   play_layout();
   S.dirty = 1;
 }
+/* the Account page: which service is in use, and the profiles (a Nuvio account's, or this device's for a Stremio one)
+ */
+static char profKeys[SP_MAX][16];
+static const Opt PROFCOL[] = { { "1E88E5", "Blue" },   { "E53935", "Red" },    { "43A047", "Green" },
+                               { "FB8C00", "Orange" }, { "8E24AA", "Purple" }, { "00ACC1", "Teal" } };
+static int prof_opts(void) {
+  int nprof = 0;
+  {
+    const char *svc = acct_is_nuvio() ? "Nuvio" : "Stremio",
+               *other = acct_is_nuvio() ? "Stremio" : "Nuvio"; /* which account is in use, and the way to the other */
+    set_act(&profS[nprof], "__acctinfo", T1("Using {s}", "s", svc), S.acct);
+    profS[nprof++].raw = 1;
+    if (nv_configured()) {
+      int kept = acct_other_kept();
+      set_act(&profS[nprof], kept ? "__acctswitch" : "__acctadd",
+              T1(kept ? "Switch to {s}" : "Add a {s} account", "s", other),
+              T(kept ? "Both stay signed in" : "This account stays signed in"));
+      profS[nprof++].raw = 1;
+    }
+  }
+  if (acct_is_nuvio()) {
+    set_act(&profS[nprof++], "__profiles", "Switch profile", "See who\xe2\x80\x99s watching");
+    set_s(&profS[nprof++], "askProfile", "Ask who\xe2\x80\x99s watching at start",
+          "Off: straight into the last profile", OO, 2, "true");
+  } else if (sb_signed_in()) { /* Stremio has no profiles of its own: these are kept on this device */
+    int np = prof_count(), cur = prof_current();
+    if (np < SP_MAX)
+      set_act(&profS[nprof++], "__profadd", "Add a profile",
+              "Its own list, progress and remembered streams, kept on this device");
+    if (np) {
+      set_act(&profS[nprof++], "__profiles", "Switch profile", "See who\xe2\x80\x99s watching");
+      set_s(&profS[nprof++], "askProfile", "Ask who\xe2\x80\x99s watching at start",
+            "Off: straight into the last profile", OO, 2, "true");
+      NvProfile p;
+      int locked = 0;
+      for (int i = 0; i < np; i++)
+        if (prof_get(i, &p) && p.index == cur)
+          locked = p.pin;
+      set_act(&profS[nprof++], "__profrename", "Rename profile", "");
+      set_s(&profS[nprof++], "__profcolor", "Profile colour", "", PROFCOL, 6, "1E88E5");
+      set_act(&profS[nprof++], "__profpin", T(locked ? "Change PIN" : "Set a PIN"),
+              T1("For {s}: asked before it opens", "s", prof_name()));
+      profS[nprof - 1].raw = 1;
+      if (locked)
+        set_act(&profS[nprof++], "__profpinoff", "Remove PIN", "");
+      for (int i = 0; i < np; i++)
+        if (prof_get(i, &p) && p.index != SP_MAIN && p.index != cur) {
+          snprintf(profKeys[p.index - 1], sizeof profKeys[0], "__profrm%d", p.index);
+          set_act(&profS[nprof++], profKeys[p.index - 1], T1("Remove {s}", "s", p.name),
+                  T("Its list, progress and remembered streams go"));
+          profS[nprof - 1].raw = 1;
+        }
+    }
+  }
+  return nprof;
+}
+static void prof_refresh(void) { /* the profiles changed: the Account page's rows again */
+  int pc = cat_of(profS);
+  if (pc < 0)
+    return;
+  cats[pc].n = prof_opts();
+  if (S.cat == pc && S.idx >= cats[pc].n)
+    S.idx = cats[pc].n - 1;
+  S.dirty = 1;
+}
+static void prof_remove_asked(int yes, void *ud) {
+  if (yes)
+    prof_remove((int)(intptr_t)ud);
+  prof_refresh();
+}
+static void prof_remove_confirm(int id) {
+  NvProfile p;
+  for (int i = 0; i < prof_count(); i++)
+    if (prof_get(i, &p) && p.index == id)
+      confirm_show(T1("Remove {s}?", "s", p.name),
+                   T("Its list, watch progress and remembered streams on this device are deleted. The Stremio "
+                     "account and the other profiles are not touched."),
+                   T("Remove"), T("Cancel"), prof_remove_asked, (void *)(intptr_t)id);
+}
 static void build(void) {
   set_s(&playBase[0], "seekStep", "Seek step", "How far Left / Right jumps in the player", SEEK, 5, "10");
   set_s(&playBase[1], "bingeWatch", "Auto-play next episode", "When an episode ends, the next one starts", OO, 2,
@@ -1106,6 +1264,10 @@ static void build(void) {
         "Their picture is converted on this TV so it shows in Dolby Vision, not HDR10", OO, 2, "true");
   set_s(&playBase[11], "dv5Convert", "Dolby Vision for profile 5", "Try remuxing when the TV does not report HDR", OO,
         2, "false");
+  set_s(&playBase[12], "dvPrefer", "Dolby Vision",
+        "Auto ranks Dolby Vision streams first. Prefer HDR10 ranks HDR10 ones first and leaves Blu-ray copies as "
+        "they are",
+        DVPM, 2, "auto");
   set_s(&playBase[6], "bgTrailerVol", "Volume", "The sound comes up softly to this level", SVOL, 10, "70");
   playBase[6].sub = 1; /* (shown right under the trailers while they are on: play_layout; drawn as theirs, set in) */
   usb_row();
@@ -1131,11 +1293,19 @@ static void build(void) {
         "add-ons that already sync theirs. You can still sync by hand in the player",
         OO, 2, "true");
   set_s(&subsS[10], "subsShown", "Subtitles shown",
-        "My languages lists only your subtitle language, your audio language and the app\xe2\x80\x99s. The one playing "
-        "is always listed",
+        "Choose My languages or tick the languages to show. The one playing is always listed",
         SHOWO, 2, "all");
   set_s(&subsS[11], "subsEdge", "Text edge", "Outline and drop shadow are drawn in the Outline colour", EDGE,
         sizeof EDGE / sizeof *EDGE, "outline");
+  set_s(&subsS[12], "subsFileFirst", "Subtitles in the file first",
+        "Use the file\xe2\x80\x99s own track in your language before the preferred add-on\xe2\x80\x99s", OO, 2,
+        "false");
+  set_s(&subsS[13], "subsFont", "Subtitle font", "", SUBFONT, 2, "onest");
+  int nsubs = 14;
+#if SB_WEBOS
+  set_s(&subsS[nsubs++], "subsHdrOpacity", "HDR subtitle opacity", "",
+        HDRSUBOP, sizeof HDRSUBOP / sizeof *HDRSUBOP, "sdr");
+#endif
   int naud = 0; /* (DTS: only where the app converts it; the startup sound: only where the package has one) */
   if (SB_HAS_DTS)
     set_s(&audS[naud++], "dtsMode", "DTS sound",
@@ -1168,6 +1338,7 @@ static void build(void) {
   set_s(&lookS[nlook++], "posterCards", "Poster cards",
         "The posters your addons give, or each title\xe2\x80\x99s wide picture cut to fit the card", POSC, 2,
         "original");
+  set_s(&lookS[nlook++], "posterShine", "Card shine", "The light that sweeps across a focused card", OO, 2, "true");
   set_s(&lookS[nlook++], "catalogueTab", "Catalogue tab",
         "Collections and your addons\xe2\x80\x99 catalogues in their own tab", OO, 2, "true");
   set_s(&lookS[nlook++], "animeTab", "Anime tab", "Anime in its own tab. Uses Anime Kitsu on this device.", OO, 2,
@@ -1208,25 +1379,7 @@ static void build(void) {
   int nl = lang_opts(), nk = keys_opts(), na = addon_opts(), nr = recs_opts();
   set_act(&acctS[0], "__logout", "Log out", S.acct);
   acctS[0].raw = 1;
-  int nprof = 0;
-  {
-    const char *svc = acct_is_nuvio() ? "Nuvio" : "Stremio",
-               *other = acct_is_nuvio() ? "Stremio" : "Nuvio"; /* which account is in use, and the way to the other */
-    set_act(&profS[nprof], "__acctinfo", T1("Using {s}", "s", svc), S.acct);
-    profS[nprof++].raw = 1;
-    if (nv_configured()) {
-      int kept = acct_other_kept();
-      set_act(&profS[nprof], kept ? "__acctswitch" : "__acctadd",
-              T1(kept ? "Switch to {s}" : "Add a {s} account", "s", other),
-              T(kept ? "Both stay signed in" : "This account stays signed in"));
-      profS[nprof++].raw = 1;
-    }
-  }
-  if (acct_is_nuvio()) {
-    set_act(&profS[nprof++], "__profiles", "Switch profile", "See who\xe2\x80\x99s watching");
-    set_s(&profS[nprof++], "askProfile", "Ask who\xe2\x80\x99s watching at start",
-          "Off: straight into the last profile", OO, 2, "true");
-  }
+  int nprof = prof_opts();
   int nab = about_opts();
   /* grouped by task: what you watch, what the screens look like, account and system; Log out on its own, last */
   Cat c[NCAT] = {
@@ -1234,7 +1387,7 @@ static void build(void) {
       0 }, /* (the counts: play_layout) */
     { "Watch", "Autoplay", "g_bolt", "Plays a stream by itself", NULL, autoS, AB_N, 0 },
     { "Watch", "Playback", "set_play", "Seek step, next episode, picture size", NULL, playS, 6, 0 },
-    { "Watch", "Subtitles", "set_subs", "Size, colour, opacity, background, provider", "subs", subsS, 12, 0 },
+    { "Watch", "Subtitles", "set_subs", "Size, colour, opacity, background, provider", "subs", subsS, nsubs, 0 },
     { "Watch", "Audio", "set_aud", "DTS, interface sounds", NULL, audS, naud, 0 },
     { "Watch", "For You", "g_spark", "Recommendations on Home, region, languages", NULL, recsS, nr, 0 },
     { "Screens", "Appearance", "set_look", "Accent colour, Catalogue tab, Anime tab", "look", lookS, nlook, 0 },
@@ -1254,6 +1407,15 @@ static void build(void) {
   best_caps_probe(caps_known, NULL); /* (the Dolby Vision row, once the TV has said) */
 }
 static const char *cur_val(const Setting *o) {
+  if (!strcmp(o->k, "__profcolor")) { /* the colour of the profile in use: kept with the profile, not in the settings */
+    static char c[8];
+    NvProfile p;
+    snprintf(c, sizeof c, "%s", o->d);
+    for (int i = 0; i < prof_count(); i++)
+      if (prof_get(i, &p) && p.index == prof_current())
+        snprintf(c, sizeof c, "%06X", p.color & 0xFFFFFFu);
+    return c;
+  }
   if (!strcmp(o->k, "__bestLang"))
     return rank_by_lang() ? "true" : "false";
   const char *v = store_get(o->k, o->d);
@@ -1274,6 +1436,8 @@ static const char *val_text(const Setting *o, char *buf, size_t cap) {
     return buf;
   }
   const char *cur = cur_val(o);
+  if (is_sub_filter(o) && !strcmp(cur, "custom"))
+    return T("Custom");
   if (!strcmp(o->k, "prefQuality")) {
     unsigned m = qual_mask(cur);
     if (m == 15u)
@@ -1334,7 +1498,11 @@ static void enter(const void *p) {
     }
   }
   if (acct_is_nuvio())
-    snprintf(prem, sizeof prem, "Nuvio  \xc2\xb7  %s", nv_profile_name());
+    snprintf(prem, sizeof prem, "Nuvio  \xc2\xb7  %s", prof_name());
+  else if (prof_current()) {
+    size_t l = strlen(prem);
+    snprintf(prem + l, sizeof prem - l, "%s%s", l ? "  \xc2\xb7  " : "", prof_name());
+  } /* (a Stremio account's profile, after its Premium date) */
   snprintf(S.acct, sizeof S.acct, "%s%s%s", email && *email ? email : T("Signed in"), prem[0] ? "  ·  " : "", prem);
   build();
   ordMode = 0;
@@ -1518,7 +1686,7 @@ int settings_apply_pref(const char *k, const char *v) {
   if (!strcmp(k, "bgTrailer") || !strcmp(k, "autoBestMode") || !strcmp(k, "autoBestRank") ||
       !strcmp(k, "autoBestNoLang") || !strcmp(k, "autoBestOrder") || !strcmp(k, "defaultAudioTrack") ||
       !strcmp(k, "forceOrigAudio") || !strcmp(k, "enableDefaultAudioTrack") || !strcmp(k, "prefRes") ||
-      !strcmp(k, "prefQuality") || !strcmp(k, "prefStreamType"))
+      !strcmp(k, "prefQuality") || !strcmp(k, "prefStreamType") || !strcmp(k, "dvPrefer"))
     play_layout();
   if (!strcmp(k, "accent"))
     accent_apply();
@@ -1601,6 +1769,11 @@ static void set_val(Setting *o, const char *v, int dir) {
   if (strcmp(store_get(o->k, o->d ? o->d : ""), v)) {
     sound_play(SND_TOGGLE);
   } /* a switch or a choice: its own tone, and the glows feel it */
+  if (!strcmp(o->k, "__profcolor")) {
+    prof_color_set(prof_current(), (unsigned)strtoul(v, NULL, 16));
+    S.dirty = 1;
+    return;
+  }
   if (!strcmp(o->k, "__bestLang")) { /* the switch: the ranking by picture, or by the audio language */
     store_set("autoBestRank", !strcmp(v, "true") ? "lang" : "picture");
     sound_play(SND_TOGGLE);
@@ -1680,6 +1853,8 @@ static void set_val(Setting *o, const char *v, int dir) {
     r->vAt = app_now();
     r->vDir = dir;
   }
+  if (!strcmp(o->k, "dvPrefer"))
+    play_layout(); /* last, the rows move: the Blu-ray copies switch goes with Prefer HDR10 and comes back with Auto */
 }
 
 /* ---- layout ---- */
@@ -2075,6 +2250,10 @@ static int key(int k) {
         start_language_search();
         return 1;
       }
+      if (is_sub_filter(o) && strcmp(v, "all") && strcmp(v, "mine")) {
+        toggle_filter_language(v);
+        return 1;
+      }
       if (!strcmp(o->k, "prefQuality")) { /* ticks: the page stays; the last tick cannot be taken off */
         qual_toggle(S.pick);
         return 1;
@@ -2266,7 +2445,26 @@ static int key(int k) {
         sync_now();
       else if (!strcmp(op->k, "__profiles"))
         profiles_open(PF_SWITCH);
-      else if (!strcmp(op->k, "__logs"))
+      else if (!strcmp(op->k, "__profadd"))
+        profiles_open_add();
+      else if (!strcmp(op->k, "__profrename"))
+        profiles_open_rename();
+      else if (!strcmp(op->k, "__profpin"))
+        profiles_open_set_pin();
+      else if (!strcmp(op->k, "__profpinoff")) {
+        prof_pin_set(prof_current(), "");
+        prof_refresh();
+      } else if (!strncmp(op->k, "__profrm", 8)) {
+        int id = atoi(op->k + 8);
+        NvProfile p;
+        for (int i = 0; i < prof_count(); i++)
+          if (prof_get(i, &p) && p.index == id) { /* a locked profile's PIN first, then the confirmation */
+            if (p.pin)
+              profiles_ask_pin(i, prof_remove_confirm);
+            else
+              prof_remove_confirm(id);
+          }
+      } else if (!strcmp(op->k, "__logs"))
         logcard_show();
       else if (!strcmp(op->k, "__guide"))
         welcome_show_guide();
@@ -2295,6 +2493,13 @@ static int key(int k) {
 static void tick_phone(float dt);
 static void tick(float dt) {
   osk_tick(&languageKeyboard, dt);
+  {
+    static int profOpen;
+    int o = profiles_is_open();
+    if (profOpen && !o)
+      prof_refresh(); /* (a profile was added, or a PIN chosen, from the Account page) */
+    profOpen = o;
+  }
   if (form_touch())
     tick_phone(dt);
   ab_tick();
@@ -2476,11 +2681,12 @@ static void preview_subs(float x, float y, float w, float h) {
   uint32_t col = hexcol(store_get("subsColor", "#ffffff")), ol = hexcol(store_get("subsOutlineColor", "#000000"));
   float bo = subbg_alpha(subbg_id(store_get("subsBgStyle", "0")));
   int edge = subedge_flags(store_get("subsEdge", "outline"));
+  int weight = !strcmp(store_get("subsFont", "onest"), "atkinson") ? TEXT_ATKINSON_SEMIBOLD : 600;
   int opc = atoi(store_get("subsOpacity", "100"));
   float op = opc >= 50 && opc < 100 ? opc / 100.0f : 1;
   int pos = SUBPOS_PCT[subpos_id(store_get("subsPos", "0"))];
   unsigned sig = (unsigned)px * 2654435761u ^ col ^ (ol << 1) ^ (unsigned)(bo * 1000) ^ (unsigned)opc << 20 ^
-                 (unsigned)(pos + 8) << 26 ^ (unsigned)edge * 40503u;
+                 (unsigned)(pos + 8) << 26 ^ (unsigned)edge * 40503u ^ (unsigned)weight * 7919u;
   if (sig != subSig) {
     if (subSig)
       subAt = app_now();
@@ -2489,15 +2695,16 @@ static void preview_subs(float x, float y, float w, float h) {
   gfx_rrect_v(x, y, w, h, 18, BLACK_A(0), BLACK_A(170)); /* the player's shade at the foot */
   const char *line = T("I came back to tell you something.");
   float maxW = w - 80, lh = text_line_height(px) * 1.1f;
-  static int cPx, cN;
+  static int cPx, cWeight, cN;
   static float cW, cMax;
   static unsigned cLg; /* measured once per size and language */
-  if (cPx != px || cLg != i18n_gen() || cMax != maxW) {
+  if (cPx != px || cWeight != weight || cLg != i18n_gen() || cMax != maxW) {
     cPx = px;
+    cWeight = weight;
     cLg = i18n_gen();
     cMax = maxW;
-    cN = text_wrap_count(line, maxW, 2, px, 600, 0);
-    cW = text_width(line, px, 600, 0);
+    cN = text_wrap_count(line, maxW, 2, px, weight, 0);
+    cW = text_width(line, px, weight, 0);
   }
   int n = cN;
   float ty = fmaxf(y + 8.0f, y + h - 24 - h * pos / 100.0f - n * lh); /* (the position, as a share of the picture) */
@@ -2522,15 +2729,15 @@ static void preview_subs(float x, float y, float w, float h) {
       float so[3][2], sa[3];
       subedge_shadow(px, so, sa);
       for (int d = 2; d >= 0; d--)
-        text_draw_wrapped(line, x + dx + w / 2 + so[d][0], ty + dy + so[d][1], maxW, 2, px, 600, col_alpha(ol, sa[d]),
+        text_draw_wrapped(line, x + dx + w / 2 + so[d][0], ty + dy + so[d][1], maxW, 2, px, weight, col_alpha(ol, sa[d]),
                           0, ALIGN_CENTER, lh);
     }
     for (int d = 0; d < 8 && (edge & SUBEDGE_OUTLINE); d++) {
       float an = d * 0.785f, ox = cosf(an) * 2.2f, oy = sinf(an) * 2.2f;
-      text_draw_wrapped(line, x + dx + w / 2 + ox, ty + dy + oy, maxW, 2, px, 600, col_alpha(ol, 0.9f), 0, ALIGN_CENTER,
+      text_draw_wrapped(line, x + dx + w / 2 + ox, ty + dy + oy, maxW, 2, px, weight, col_alpha(ol, 0.9f), 0, ALIGN_CENTER,
                         lh);
     }
-    text_draw_wrapped(line, x + dx + w / 2, ty + dy, maxW, 2, px, 600, col, 0, ALIGN_CENTER, lh);
+    text_draw_wrapped(line, x + dx + w / 2, ty + dy, maxW, 2, px, weight, col, 0, ALIGN_CENTER, lh);
   }
   if (lr == -1)
     gfx_opacity_pop();

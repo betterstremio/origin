@@ -41,4 +41,5 @@ const char *store_data_dir(void);
    The old data is written by a thread; the new one is read here (a deliberate switch, a few ms) */
 void store_scope_swap(const char *from, const char *to, const char *const *keys, int n);
 void store_scope_forget(const char *prefix); /* removes every acct/ file starting with prefix */
+void store_forget_copies(void); /* a sign-out: removes state.json.bak, .corrupt and .unreadable (they keep the sign-in key) */
 #endif

@@ -236,7 +236,7 @@ typedef struct {
 typedef struct {
   long long segStart, segEnd, size, cuesPos, tracksPos, chapPos, firstCluster, attachPos;
   double tscale, duration;
-  Track tr[64];
+  Track tr[128];
   int ntr;
   int haveTracks;
   MkvChapter ch[64];
@@ -548,7 +548,7 @@ static int each_track(void *c_, unsigned id, long d, long long sz, long at) {
 static int each_tracks(void *c_, unsigned id, long d, long long sz, long at) {
   Ctx *c = c_;
   (void)at;
-  if (id != ID_TRACKENTRY || sz < 0 || c->info->ntr >= 64)
+  if (id != ID_TRACKENTRY || sz < 0 || c->info->ntr >= 128)
     return 0;
   Track *t = &c->info->tr[c->info->ntr];
   memset(t, 0, sizeof *t);

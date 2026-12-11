@@ -11,6 +11,7 @@
 #include "core/hit.h"
 #include "core/i18n.h"
 #include "core/nuvio.h"
+#include "core/prof.h"
 #include "core/sync.h"
 #include "core/stremio.h"
 #include "core/store.h"
@@ -28,10 +29,12 @@
 #define MAXP 8
 static struct {
   int open, was, mode, idx, pinMode, addMode, pad, busy;
+  int direct, setPin, rename; /* opened straight on the add form, or on the pad that chooses the PIN (Settings) */
   char addName[24];
   Osk osk;
   double at, outAt;
-  char pin[12], err[96];
+  char pin[12], pinFirst[12], err[96]; /* pinFirst: the PIN being chosen, typed once and waiting to be typed again */
+  void (*onPin)(int); /* the pad only proves the PIN (to remove a profile, say): this runs with the profile's index */
   NvProfile pinFor;
   float foc[MAXP];
   void (*back)(void); /* opened by the profile panel: Back out of the pad or the form returns there */
@@ -57,16 +60,16 @@ static void leave_for(int index) {
     login_profile_go(index);
     return;
   }
-  if (index == nv_profile_current())
+  if (index == prof_current())
     return; /* the one already behind */
-  if (!nv_profile_kept(index)) {
+  if (!prof_kept(index)) {
     static char arg[32];
     snprintf(arg, sizeof arg, "load:%d", index);
     board_invalidate();
     app_go(SCR_LOGIN, arg, 1);
     return;
   } /* first time on this device: the loading screen while it comes down */
-  nv_profile_select(index);
+  prof_select(index);
   board_invalidate();
   topNav.idx = NAV_HOME;
   if (SCR == SCR_HOME)
@@ -81,7 +84,14 @@ static void on_pin(int ok, const char *err, void *ud) {
   if (!P.open || !P.pinMode)
     return;
   if (ok) {
-    leave_for(P.pinFor.index);
+    void (*f)(int) = P.onPin;
+    int idx = P.pinFor.index;
+    if (f) {
+      close_now();
+      f(idx);
+      return;
+    }
+    leave_for(idx);
     return;
   }
   P.pin[0] = 0;
@@ -89,8 +99,8 @@ static void on_pin(int ok, const char *err, void *ud) {
   P.shakeAt = app_now();
 }
 static int can_add(void) {
-  return nv_profile_count() < 6;
-} /* (Nuvio's limit) */
+  return prof_can_add();
+}
 static void back_out(void) {
   void (*b)(void) = P.back;
   P.back = NULL;
@@ -99,7 +109,7 @@ static void back_out(void) {
     b();
 } /* Back out of the pad or the form opened by the panel: the panel again */
 static int tile_count(void) {
-  int n = nv_profile_count();
+  int n = prof_count();
   if (n > MAXP)
     n = MAXP;
   return n + can_add();
@@ -117,8 +127,8 @@ static void on_added(int ok, const char *err, void *ud) {
   P.err[0] = 0;
   osk_close(&P.osk);
   NvProfile p;
-  for (int i = 0; i < nv_profile_count() && i < MAXP; i++)
-    if (nv_profile_get(i, &p) && !strcasecmp(p.name, P.addName))
+  for (int i = 0; i < prof_count() && i < MAXP; i++)
+    if (prof_get(i, &p) && !strcasecmp(p.name, P.addName))
       P.idx = i;
 }
 static void add_open(void) {
@@ -140,16 +150,24 @@ static void add_submit(void) {
     snprintf(P.err, sizeof P.err, "%s", T("Enter a name"));
     return;
   }
+  if (P.rename) { /* the profile in use gets this name */
+    if (!prof_rename(prof_current(), P.addName)) {
+      snprintf(P.err, sizeof P.err, "%s", T("Another profile has that name"));
+      return;
+    }
+    close_now();
+    return;
+  }
   P.busy = 1;
-  nv_profile_add(P.addName, on_added, NULL);
+  prof_add(P.addName, on_added, NULL);
 }
 static void choose(int i) {
-  if (i >= nv_profile_count()) {
+  if (i >= prof_count()) {
     add_open();
     return;
   }
   NvProfile p;
-  if (!nv_profile_get(i, &p))
+  if (!prof_get(i, &p))
     return;
   if (!p.pin) {
     leave_for(p.index);
@@ -172,9 +190,30 @@ static void pad_press(int k) {
     return;
   }
   if (k == 11) {
+    if (P.setPin) { /* choosing the PIN of the profile in use: this device keeps it */
+      if (n < 4) {
+        snprintf(P.err, sizeof P.err, "%s", T("Use 4 to 8 digits"));
+        P.shakeAt = app_now();
+        return;
+      }
+      if (!P.pinFirst[0]) { /* the first time: the same PIN once more before it is kept (a wrong digit would lock it) */
+        snprintf(P.pinFirst, sizeof P.pinFirst, "%s", P.pin);
+        P.pin[0] = 0;
+        return;
+      }
+      if (strcmp(P.pin, P.pinFirst)) {
+        P.pin[0] = P.pinFirst[0] = 0;
+        snprintf(P.err, sizeof P.err, "%s", T("The PINs don\xe2\x80\x99t match"));
+        P.shakeAt = app_now();
+        return;
+      }
+      prof_pin_set(P.pinFor.index, P.pin);
+      close_now();
+      return;
+    }
     if (n) {
       P.busy = 1;
-      nv_profile_verify_pin(P.pinFor.index, P.pin, on_pin, NULL);
+      prof_verify_pin(P.pinFor.index, P.pin, on_pin, NULL);
     }
     return;
   }
@@ -185,8 +224,8 @@ static void pad_press(int k) {
 }
 static int current_locked(void) {
   NvProfile p;
-  for (int i = 0; i < nv_profile_count(); i++)
-    if (nv_profile_get(i, &p) && p.index == nv_profile_current())
+  for (int i = 0; i < prof_count(); i++)
+    if (prof_get(i, &p) && p.index == prof_current())
       return p.pin;
   return 0;
 }
@@ -202,6 +241,8 @@ static int key(int k) {
       osk_close(&P.osk);
       if (form_touch())
         SDL_StopTextInput();
+      if (P.direct)
+        close_now();
       return 1;
     }
     if (form_touch()) {
@@ -229,6 +270,8 @@ static int key(int k) {
       P.err[0] = 0;
       if (P.back)
         back_out();
+      else if (P.setPin || P.onPin)
+        close_now();
       return 1;
     }
     int c = P.pad % 3, r = P.pad / 3;
@@ -366,7 +409,8 @@ static void draw(void) {
     float kw = ph ? SB_W - 32 : 10 * 76 + 9 * 8, fx = SB_W / 2 - kw / 2, fy = ph ? 120 : 270, fh = ph ? 52 : 92;
     char shown[32];
     snprintf(shown, sizeof shown, "%s|", P.addName);
-    text_draw(T("Add profile"), SB_W / 2, ph ? 50 : 130, ph ? 26 : 60, 700, WHITE_A(255), -0.5f, 0, ALIGN_CENTER);
+    text_draw(P.rename ? T("Rename profile") : T("Add profile"), SB_W / 2, ph ? 50 : 130, ph ? 26 : 60, 700,
+              WHITE_A(255), -0.5f, 0, ALIGN_CENTER);
     gfx_rrect(fx, fy, kw, fh, ph ? 12 : 20, WHITE_A(26));
     text_draw(shown, SB_W / 2, fy + fh / 2 - text_line_height(ph ? 18 : 38) / 2, ph ? 18 : 38, 600, WHITE_A(240), 0,
               kw - 40, ALIGN_CENTER);
@@ -382,7 +426,7 @@ static void draw(void) {
               ALIGN_CENTER);
     for (int i = 0; i < n; i++) {
       NvProfile p;
-      int real = nv_profile_get(i, &p);
+      int real = prof_get(i, &p);
       int r = i / 3, c = i % 3, inRow = r == rows - 1 ? n - r * 3 : cols;
       float rw = inRow * D + (inRow - 1) * G;
       float px = SB_W / 2 - rw / 2 + c * (D + G), py = y0 + r * RH;
@@ -401,7 +445,7 @@ static void draw(void) {
     text_draw(T("Who\xe2\x80\x99s watching?"), SB_W / 2, y - 150, 56, 600, WHITE_A(255), -0.4f, 0, ALIGN_CENTER);
     for (int i = 0; i < n; i++) {
       NvProfile p;
-      int real = nv_profile_get(i, &p);
+      int real = prof_get(i, &p);
       float px = app_rtl() ? x + W - D - i * (D + G) : x + i * (D + G);
       if (real)
         disc(px, y, D, p.color, p.name, p.avatar, P.foc[i], p.pin);
@@ -415,7 +459,8 @@ static void draw(void) {
     int ph = form_touch();
     float K = ph ? 0.6f : 1; /* a phone: the same pad, smaller, and no highlight (a finger presses the key itself) */
     float KW = 130 * K, KH = 92 * K, G = 14 * K, pw = 3 * KW + 2 * G, x0 = SB_W / 2 - pw / 2, y0 = SB_H / 2 - 110 * K;
-    text_draw(T("Enter PIN"), SB_W / 2, y0 - 240 * K, (int)(52 * K), 700, WHITE_A(255), -0.5f, 0, ALIGN_CENTER);
+    text_draw(P.setPin ? T(P.pinFirst[0] ? "Enter it again" : "Choose a PIN") : T("Enter PIN"), SB_W / 2, y0 - 240 * K, (int)(52 * K), 700, WHITE_A(255),
+              -0.5f, 0, ALIGN_CENTER);
     text_draw(P.pinFor.name, SB_W / 2, y0 - 240 * K + text_line_height((int)(52 * K)) + 4, (int)(30 * K), 500,
               WHITE_A(190), 0, 800, ALIGN_CENTER);
     size_t n = strlen(P.pin);
@@ -471,9 +516,9 @@ static void text_in(const char *u) {
 }
 static Screen overlay = { NULL, NULL, key, tick, draw, NULL, NULL, text_in };
 void profiles_at_start(void) {
-  if (!acct_is_nuvio() || !sb_signed_in())
+  if (!sb_signed_in())
     return;
-  if ((nv_profile_count() > 1 && strcmp(store_get("askProfile", "true"), "false")) || current_locked())
+  if ((prof_count() > 1 && strcmp(store_get("askProfile", "true"), "false")) || current_locked())
     profiles_open(PF_START);
 }
 void profiles_open(int mode) {
@@ -481,6 +526,9 @@ void profiles_open(int mode) {
   P.open = 1;
   P.was = 1;
   P.back = NULL;
+  P.direct = P.setPin = P.rename = 0;
+  P.onPin = NULL;
+  P.pinFirst[0] = 0;
   P.mode = mode;
   P.pinMode = 0;
   P.addMode = 0;
@@ -491,20 +539,20 @@ void profiles_open(int mode) {
   P.idx = 0;
   P.at = app_now();
   NvProfile p;
-  for (int i = 0; i < nv_profile_count() && i < MAXP; i++)
-    if (nv_profile_get(i, &p) && p.index == nv_profile_current())
+  for (int i = 0; i < prof_count() && i < MAXP; i++)
+    if (prof_get(i, &p) && p.index == prof_current())
       P.idx = i;
   app_overlay = &overlay;
 }
 /* ---- the profile panel's way in (screens/profpanel.c) ---- */
 void profiles_switch(int i) {
   NvProfile p;
-  if (nv_profile_get(i, &p))
+  if (prof_get(i, &p))
     leave_for(p.index);
 }
 void profiles_open_pin(int i, void (*back)(void)) {
   NvProfile p;
-  if (!nv_profile_get(i, &p))
+  if (!prof_get(i, &p))
     return;
   profiles_open(PF_SWITCH);
   P.back = back;
@@ -514,4 +562,38 @@ void profiles_open_pin(int i, void (*back)(void)) {
   P.pad = 0;
   P.pin[0] = 0;
   P.err[0] = 0;
+}
+/* Settings, for a Stremio account: the add form straight away, or the pad that chooses the PIN of the profile in use */
+void profiles_open_add(void) {
+  profiles_open(PF_SWITCH);
+  P.direct = 1;
+  add_open();
+}
+void profiles_open_set_pin(void) {
+  NvProfile p;
+  for (int i = 0; i < prof_count(); i++)
+    if (prof_get(i, &p) && p.index == prof_current()) {
+      profiles_open(PF_SWITCH);
+      P.setPin = 1;
+      P.pinFor = p;
+      P.pinMode = 1;
+      P.pad = 0;
+      P.pin[0] = P.pinFirst[0] = 0;
+      return;
+    }
+}
+/* the pad for the profile at list position i, to prove its PIN only: done(index) runs when it is right, Back leaves */
+void profiles_ask_pin(int i, void (*done)(int index)) {
+  NvProfile p;
+  if (!prof_get(i, &p))
+    return;
+  profiles_open_pin(i, NULL);
+  P.onPin = done;
+}
+void profiles_open_rename(void) {
+  profiles_open(PF_SWITCH);
+  P.direct = P.rename = 1;
+  add_open();
+  snprintf(P.addName, sizeof P.addName, "%s", prof_name());
+  P.osk.shift = 0;
 }

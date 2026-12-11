@@ -55,10 +55,13 @@ int plat_panel_lines(void);
    the guide and the notices name them only then */
 int plat_color_keys(void);
 /* where the platform has its own package installer (SB_PLAT_INSTALLER in target.h): downloads the package, checks its
-   SHA-256 (lower-case hex) and hands it to the installer, which may ask the user once; 0 = could not start */
+   SHA-256 (lower-case hex) and hands it to the installer, which may ask the user once; 0 = could not start (a following
+   plat_install_poll then says why, as for -2) */
 int plat_install_start(const char *url, const char *sha256, const char *version);
-/* where it is: 0 = on its way (msg: progress, may be ""), 1 = with the installer (msg says so), -1 = failed (msg: why)
- */
+/* where it is: 0 = on its way (msg: progress, may be ""), 1 = with the installer (msg says so), -1 = failed (msg: why),
+   -2 = it cannot be installed from here but the package can still be had by hand (macOS: the app may not replace itself
+   where it is; msg: why). A progress line may end in a number after an ellipsis ("Downloading… 12 MB"): what comes before
+   the ellipsis and every why is an English key of the translations, which update.c shows in the app's language */
 int plat_install_poll(char *msg, int cap);
 /* where a setup shows choices (SB_SETUP_PREFS in target.h; for now the update check, updAuto): load takes a choice
    the setup changed into the settings, right after store_init; save writes a change made in Settings back, so the
@@ -76,6 +79,10 @@ void plat_immersive(int on);
 void plat_haptic(void);
 void plat_safe_area(int *top, int *bottom, int *left, int *right);
 int plat_open_url(const char *url);
+/* where the app cannot install its own update but a sideloading app can (SB_UPDATE_HANDOFF in target.h; iOS): asks
+   AltStore, then SideStore, to fetch and install the IPA at ipaUrl (https, ending .ipa). 1 when one of them was opened,
+   0 when none is installed or the address is not an IPA's (the caller then opens the browser) */
+int plat_update_handoff(const char *ipaUrl);
 /* the window's brightness and the system's media volume, for a phone's swipes on the film (0-100; stubs elsewhere) */
 int plat_brightness_get(void); /* this window's brightness 0-100; when it follows the system, the system's level (0-100); -1 unknown/unsupported */
 int plat_brightness_set(int pct); /* 0-100 for this window; -1 = follow the system again; returns 1 done, 0 unsupported */

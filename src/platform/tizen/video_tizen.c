@@ -76,13 +76,15 @@ static void *q_run(void *a);
 
 /* Only the worker touches the secondary handle. Main-thread requests replace the pending URL under qmu. */
 static char altUrl[4096];
-static int altRequestedVolume;
+static int altRequestedVolume, altResolving;
 static atomic_uint altGen, altReady, altFailed, altSeekDone;
 static atomic_int altStatus, altDelay, altResync;
 static void *altPlayer;
 static unsigned altWorkerGen, altPrimaryGen;
 static int altVolume, altMuted, altSeeking;
-static double altDeadline, altLastSync;
+static double altDeadline, altLastSync, altPrimarySeekUntil;
+static int altPrimaryTarget;
+static int resolve_source(const char *url, int gen, unsigned altRequest);
 
 int tizen_audio_source_available(void) {
   return P.set_audio_only && P.set_volume && P.get_play_position && P.set_play_position &&
@@ -135,7 +137,8 @@ int tizen_audio_source_start(const char *url) {
   snprintf(altUrl, sizeof altUrl, "%s", url);
   altRequestedVolume = vol;
   atomic_store(&altStatus, 1);
-  atomic_fetch_add(&altGen, 1);
+  unsigned gen = atomic_fetch_add(&altGen, 1) + 1;
+  altResolving = resolve_source(url, 0, gen);
   pthread_cond_signal(&qcv);
   pthread_mutex_unlock(&qmu);
   return 1;
@@ -143,6 +146,7 @@ int tizen_audio_source_start(const char *url) {
 void tizen_audio_source_stop(void) {
   pthread_mutex_lock(&qmu);
   altUrl[0] = 0;
+  altResolving = 0;
   atomic_store(&altStatus, 0);
   atomic_fetch_add(&altGen, 1);
   pthread_cond_signal(&qcv);
@@ -259,6 +263,10 @@ static void alt_update(void *primary, unsigned primaryGen, int state, int positi
     char url[sizeof altUrl];
     pthread_mutex_lock(&qmu);
     gen = atomic_load(&altGen);
+    if (altResolving) {
+      pthread_mutex_unlock(&qmu);
+      return;
+    }
     snprintf(url, sizeof url, "%s", altUrl);
     altVolume = altRequestedVolume;
     pthread_mutex_unlock(&qmu);
@@ -266,6 +274,7 @@ static void alt_update(void *primary, unsigned primaryGen, int state, int positi
     altPrimaryGen = primaryGen;
     if (!primary || !*url)
       return;
+    /* Without a display the native player processes only audio. Audio-only mode is valid once READY. */
     void *token = (void *)(uintptr_t)gen;
     if (P.create(&altPlayer) || !altPlayer || P.set_uri(altPlayer, url) ||
         (P.set_error_cb && P.set_error_cb(altPlayer, alt_error, token)) ||
@@ -281,6 +290,10 @@ static void alt_update(void *primary, unsigned primaryGen, int state, int positi
   if (!altPlayer || altPrimaryGen != primaryGen)
     return;
   double now = now_s();
+  int running = state == PS_PLAYING && st == VID_PLAYING && position >= 0;
+  int waitingForPrimary = altPrimarySeekUntil > now && abs(position - altPrimaryTarget) > 250;
+  if (altSeeking && (!running || waitingForPrimary))
+    altDeadline = now + 8;
   if (atomic_load(&altFailed) == gen || (altDeadline > 0 && now > altDeadline)) {
     alt_abort(primary);
     return;
@@ -302,13 +315,18 @@ static void alt_update(void *primary, unsigned primaryGen, int state, int positi
     alt_abort(primary);
     return;
   }
-  int running = state == PS_PLAYING && st == VID_PLAYING;
   if (!running && altState == PS_PLAYING) {
     P.pause(altPlayer);
     atomic_store(&altResync, 1);
   }
-  if (!running || position < 0)
+  if (!running)
     return;
+  if (altPrimarySeekUntil > 0) {
+    if (waitingForPrimary)
+      return; /* the asynchronous primary seek is still reporting its old position */
+    altPrimarySeekUntil = 0;
+    atomic_store(&altResync, 1);
+  }
 
   int target = position - atomic_load(&altDelay), actual = 0;
   if (target < 0)
@@ -317,7 +335,7 @@ static void alt_update(void *primary, unsigned primaryGen, int state, int positi
   if (altSeeking && (atomic_exchange(&altSeekDone, 0) == gen || (read && abs(target - actual) < 500))) {
     altSeeking = 0;
     altDeadline = 0;
-    if (altMuted)
+    if (altMuted && !atomic_load(&altResync))
       alt_set_volume(altPlayer, altVolume);
   }
   if (altSeeking)
@@ -347,7 +365,10 @@ static void alt_update(void *primary, unsigned primaryGen, int state, int positi
       return;
     }
     altMuted = 1;
-    atomic_store(&altStatus, 2);
+    pthread_mutex_lock(&qmu);
+    if (atomic_load(&altGen) == gen)
+      atomic_store(&altStatus, 2);
+    pthread_mutex_unlock(&qmu);
   }
 }
 static void *q_run(void *a) { (void)a;
@@ -362,7 +383,7 @@ static void *q_run(void *a) { (void)a;
           if (P.get_streaming_download_progress && TC("get_streaming_download_progress", P.get_streaming_download_progress(ph, &b0, &b1)) != 0) b1 = -1;
           pthread_mutex_lock(&pmu); if (ok) pub.posMs = ms; else if (pub.gen != pg) pub.posMs = -1; pub.pstate = s; pub.buf = b1; pub.gen = pg; pub.at = now_s(); pthread_mutex_unlock(&pmu);
           alt_update(ph, pg, s, ok ? ms : -1); } break; /* (the stream's position, state and download, every 0.25 s) */
-      case Q_DROP: { alt_close(h); int s = 0; if (P.get_state) TC("get_state", P.get_state(h, &s));
+      case Q_DROP: { alt_close(h); altPrimarySeekUntil = 0; int s = 0; if (P.get_state) TC("get_state", P.get_state(h, &s));
         if (P.stop && (s == PS_PLAYING || s == PS_PAUSED)) TC("stop", P.stop(h));
         if (s >= PS_READY && P.unprepare) TC("unprepare", P.unprepare(h));
         if (P.destroy) TC("destroy", P.destroy(h)); break; }
@@ -371,10 +392,19 @@ static void *q_run(void *a) { (void)a;
         if (P.pause) TC("pause", P.pause(h));
         if (altPlayer && altMuted) { P.pause(altPlayer); atomic_store(&altResync, 1); }
         break;
-      case Q_SEEK: if (altPlayer) atomic_store(&altResync, 1); if (P.set_play_position) TC("set_play_position", P.set_play_position(h, c.i, false, on_seek, (void *)(uintptr_t)(unsigned)c.j)); break;
+      case Q_SEEK:
+        if (P.set_play_position &&
+            TC("set_play_position", P.set_play_position(h, c.i, false, on_seek, (void *)(uintptr_t)(unsigned)c.j)) == 0 &&
+            atomic_load(&altStatus) > 0) {
+          altPrimaryTarget = c.i;
+          altPrimarySeekUntil = now_s() + 10;
+          if (altMuted)
+            alt_set_volume(altPlayer, 0);
+        }
+        break;
       case Q_VOL:
         altVolume = c.i;
-        alt_set_volume(altMuted ? altPlayer : h, altMuted && altSeeking ? 0 : c.i);
+        alt_set_volume(altMuted ? altPlayer : h, altMuted && (altSeeking || altPrimarySeekUntil > 0) ? 0 : c.i);
         break;
       case Q_TRACK: if (P.select_track) TC("select_track", P.select_track(h, c.i, c.j)); break;
       case Q_SUBOFF: if (P.set_subtitle_silent) TC("set_subtitle_silent", P.set_subtitle_silent(h, 1)); break;
@@ -400,7 +430,7 @@ static int cancel_resolve(void) {
   pthread_mutex_unlock(&rsMu);
   return gen;
 }
-typedef struct { char cur[4096], last[4096], in[4096]; int status, gen; } RsHop; /* (each lookup its own: an older one may still be running) */
+typedef struct { char cur[4096], last[4096], in[4096]; int status, gen; unsigned altRequest; } RsHop; /* (each lookup its own: an older one may still be running) */
 static void rs_hdr(const char *line, void *ud) {
   RsHop *h = ud; int code;
   if (sscanf(line, "HTTP/%*s %d", &code) == 1) { h->status = code; return; }
@@ -415,6 +445,17 @@ static void rs_hdr(const char *line, void *ud) {
 static int rs_sink(const unsigned char *p, size_t n, void *ud) { (void)p; (void)n; (void)ud; return -1; } /* (the first bytes are enough) */
 static void *rs_thread(void *a) {
   RsHop *h = a; Uint32 t0 = SDL_GetTicks(); int r = net_pipe_sync(h->in, "Range: bytes=0-0", 0, rs_hdr, rs_sink, h, 8);
+  if (h->altRequest) {
+    pthread_mutex_lock(&qmu);
+    if (atomic_load(&altGen) == h->altRequest) {
+      snprintf(altUrl, sizeof altUrl, "%s", h->last[0] ? h->last : h->in);
+      altResolving = 0;
+      pthread_cond_signal(&qcv);
+    }
+    pthread_mutex_unlock(&qmu);
+    free(h);
+    return NULL;
+  }
   pthread_mutex_lock(&rsMu);
   if (h->gen == rsGen) {
     snprintf(rsOut, sizeof rsOut, "%s", h->last[0] ? h->last : h->in);
@@ -424,17 +465,33 @@ static void *rs_thread(void *a) {
   pthread_mutex_unlock(&rsMu);
   free(h); return NULL;
 }
+static int resolve_source(const char *url, int gen, unsigned altRequest) {
+  if ((strncmp(url, "http://", 7) && strncmp(url, "https://", 8)) ||
+      strstr(url, "://127.0.0.1") || strstr(url, "://localhost"))
+    return 0;
+  RsHop *h = calloc(1, sizeof *h);
+  if (!h)
+    return 0;
+  h->gen = gen;
+  h->altRequest = altRequest;
+  snprintf(h->in, sizeof h->in, "%s", url);
+  snprintf(h->cur, sizeof h->cur, "%s", url);
+  pthread_t t;
+  if (pthread_create(&t, NULL, rs_thread, h)) {
+    free(h);
+    return 0;
+  }
+  pthread_detach(t);
+  return 1;
+}
 static char deferUrl[4096]; static int deferMs, deferOn; /* (a stream waiting for the worker to close the one before) */
 static void start_player(const char *u, int startMs);
 static void open_url(const char *u, int startMs) {
   int gen = cancel_resolve();
   drop(); deferOn = 0; st = VID_LOADING; err[0] = 0; posSec = startMs > 0 ? startMs / 1000.0 : 0; durSec = 0; liveShown = 0; seeking = 0; pendingSeekMs = startMs > 0 ? startMs : -1; /* (the new stream from its open: while it waits for the one before to close, nothing of that one shows as its: its live picture made the player resume early, and the start wiped that jump) */
-  if ((!strncmp(u, "http://", 7) || !strncmp(u, "https://", 8)) && !strstr(u, "://127.0.0.1") && !strstr(u, "://localhost")) {
-    RsHop *h = calloc(1, sizeof *h);
-    if (h) { h->gen = gen; rsStart = startMs; snprintf(h->in, sizeof h->in, "%s", u); snprintf(h->cur, sizeof h->cur, "%s", u);
-      pthread_t t; if (pthread_create(&t, NULL, rs_thread, h) == 0) { pthread_detach(t); return; } free(h); }
-  }
-  start_player(u, startMs);
+  rsStart = startMs;
+  if (!resolve_source(u, gen, 0))
+    start_player(u, startMs);
 }
 static void start_player(const char *u, int startMs) {
   drop(); if (!q_idle()) { snprintf(deferUrl, sizeof deferUrl, "%s", u); deferMs = startMs; deferOn = 1; st = VID_LOADING; err[0] = 0; posSec = startMs > 0 ? startMs / 1000.0 : 0; durSec = 0; return; } deferOn = 0;

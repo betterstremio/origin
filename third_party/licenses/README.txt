@@ -45,5 +45,9 @@ The iOS and tvOS builds add (tools/apple/build-deps.sh fetches and pins them; th
   the app.
 - On iOS, libmpv.dylib with FFmpeg and the libraries it loads: mpv 0.36.0, unmodified, as built by
   github.com/media-kit/libmpv-darwin-build (release v0.7.3, "video-full"); LGPL-2.1 or later as built
-  (ffmpeg-LGPL-2.1.txt). Sources: mpv-ios-SOURCE.txt. The tvOS package has no player library yet.
+  (ffmpeg-LGPL-2.1.txt). Sources: mpv-ios-SOURCE.txt.
+- On tvOS, libmpv.dylib: mpv 0.41.0 and FFmpeg n9.0.2, with libass, libplacebo, MoltenVK and the others they need, linked
+  into one library by tools/apple/build-deps.sh from the unmodified static libraries of github.com/mpvkit/MPVKit (release
+  1.1.0-n9.0.2, the LGPL build); LGPL 2.1 or later for mpv, LGPL 3 or later for FFmpeg (ffmpeg-LGPL-2.1.txt,
+  LGPL-3.0.txt). Sources: mpv-tvos-SOURCE.txt.
 The app itself is GPL-3.0.

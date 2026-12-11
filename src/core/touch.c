@@ -82,6 +82,7 @@ void scroller_tick(Scroller *s, float dt) {
 typedef struct {
   float x, y, w, h;
   Scroller *sx, *sy;
+  Pull *pull;
 } Region;
 #define MAXREG 128
 static Region reg[MAXREG];
@@ -119,6 +120,13 @@ void touch_region(float x, float y, float w, float h, Scroller *sx, Scroller *sy
   r->h = y1 - y0;
   r->sx = sx;
   r->sy = sy;
+  r->pull = NULL;
+}
+void touch_pull(float x, float y, float w, float h, Pull *p) {
+  int at = nreg;
+  touch_region(x, y, w, h, NULL, NULL);
+  if (nreg > at)
+    reg[at].pull = p;
 }
 static int reg_has(const Region *r, float x, float y) {
   return x >= r->x && x < r->x + r->w && y >= r->y && y < r->y + r->h;
@@ -134,6 +142,8 @@ static struct {
   Hit hit;
   int hasHit;
   Scroller *drag;
+  Pull *pull;
+  float pullY0;
   float dragOff0, dragExtent;
   float sp[NS], st[NS];
   int ns; /* recent positions along the dragged axis, and when */
@@ -210,6 +220,24 @@ void touch_down(float x, float y) {
 static void begin_drag(void) {
   float dx = F.x - F.x0, dy = F.y - F.y0;
   F.axis = fabsf(dy) >= fabsf(dx) ? 1 : 0;
+  if (F.axis && dy > 0) { /* down: a sheet's body takes it, unless a scroller over it is not at its start */
+    for (int i = nreg - 1; i >= 0; i--) {
+      Region *r = &reg[i];
+      if (!reg_has(r, F.x0, F.y0))
+        continue;
+      if (r->pull) {
+        F.pull = r->pull;
+        F.pull->drag = 1;
+        F.pull->dy = 0;
+        F.pullY0 = F.y;
+        F.ns = 0;
+        sample(F.y);
+        return;
+      }
+      if (r->sy && r->sy->off > r->sy->min + 0.5f)
+        break;
+    }
+  }
   for (int pass = 0; pass < 2 && !F.drag; pass++) {
     int ax = pass ? !F.axis : F.axis; /* the way it moved most; else the other way, when only that one scrolls here */
     for (int i = nreg - 1; i >= 0; i--) {
@@ -257,6 +285,11 @@ void touch_move(float x, float y) {
       begin_drag();
     app_touch();
   }
+  if (F.pull) {
+    sample(y);
+    F.pull->dy = y > F.pullY0 ? y - F.pullY0 : 0;
+    return;
+  }
   if (!F.drag)
     return;
   float p = F.axis ? y : x, p0 = F.axis ? F.y0 : F.x0;
@@ -285,7 +318,14 @@ void touch_up(float x, float y) {
     return;
   F.x = x;
   F.y = y;
-  if (F.drag) {
+  if (F.pull) {
+    Pull *p = F.pull;
+    float v = velocity();
+    F.pull = NULL;
+    p->drag = 0;
+    if (p->end)
+      p->end(p->dy, v);
+  } else if (F.drag) {
     Scroller *s = F.drag;
     s->drag = 0;
     float v = velocity();
@@ -302,6 +342,13 @@ void touch_up(float x, float y) {
   F.down = 0;
 }
 void touch_cancel(void) {
+  if (F.pull) {
+    F.pull->drag = 0;
+    F.pull->cancelled = 1;
+    if (F.pull->end)
+      F.pull->end(F.pull->dy, 0);
+    F.pull->cancelled = 0;
+  }
   if (F.drag) {
     F.drag->drag = 0;
     F.drag->vel = 0;

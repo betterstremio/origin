@@ -255,6 +255,9 @@ static void on_crash(int sig, siginfo_t *si, void *uc) {
 #include "core/applog.h"
 #include "core/httpd.h"
 #include "platform/plat.h"
+#ifdef _WIN32
+#include "platform/windows/gamepad_win.h"
+#endif
 #include "ui/gfx.h"
 #include "ui/text.h"
 #include "ui/img.h"
@@ -608,6 +611,11 @@ static void p2p_test_tick(int frame) {
 }
 #if SB_WEBOS
 static int drawW, drawH; /* the drawing size the viewport was last given */
+/* LG can report a smaller fullscreen EGL surface while keeping the same backing buffer (#112).
+   A launch at 720p has its own requested size, as does a development SB_WIN override. */
+static int webos_surface_grew(int w, int h, int oldW, int oldH) {
+  return w >= oldW && h >= oldH && (w > oldW || h > oldH);
+}
 #endif
 /* the mouse's place in layout units through window and drawable pixels */
 static void to_layout(SDL_Window *win, int mx, int my, float *x, float *y) {
@@ -817,6 +825,9 @@ int main(int argc, char **argv) {
     fprintf(stderr, "context: %s\n", SDL_GetError());
     return 1;
   }
+#ifdef _WIN32
+  gamepad_init();
+#endif
   boot_mark("gl");
 #if !SB_TV_PACER
   GL_INTERVAL(0); /* the Mac swap blocks for ever on an occluded window with vsync; the loop paces itself */
@@ -846,10 +857,15 @@ int main(int argc, char **argv) {
 #if SB_WEBOS
   {
     int sw = w, sh = h;
-    if (plat_egl_surface_size(&sw, &sh))
+    int queried = plat_egl_surface_size(&sw, &sh);
+    if (queried)
       fprintf(stderr, "[start] EGL surface %dx%d\n", sw, sh);
-    drawW = dw = sw;
-    drawH = dh = sh;
+    if (queried && webos_surface_grew(sw, sh, w, h)) {
+      w = sw;
+      h = sh;
+    }
+    drawW = dw = w;
+    drawH = dh = h;
   }
 #endif
   if (!gfx_init(dw, dh))
@@ -1011,6 +1027,10 @@ int main(int argc, char **argv) {
 #endif
     Uint32 tEv0 = SDL_GetTicks();
     while (SDL_PollEvent(&e)) {
+#ifdef _WIN32
+      if (e.type == SDL_CONTROLLERDEVICEADDED)
+        gamepad_device_changed();
+#endif
       if (app_away_take_input_leave())
         away_input_reset(); /* clear gestures before the away guard drops queued touch events */
       static int evLog = -1;
@@ -1242,11 +1262,7 @@ int main(int argc, char **argv) {
         int nw = gw, nh = gh, apply = 1;
 #if SB_WEBOS
         resizeAfterSwap = 1;
-        /* A TV's window does not shrink, yet the compositor reports a smaller one at times: 1280x720 for a full-screen
-           window whose EGL surface stays 1920x1080 (LG OLED55BX, webOS 5.6.2, after a while in use, #11). The size
-           that counts is the EGL surface's, asked of the driver: it is taken when it differs from the drawing size,
-           larger or smaller, and when the driver does not answer the drawing size stays as it is. */
-        apply = plat_egl_surface_size(&nw, &nh) && (nw != dw || nh != dh);
+        apply = plat_egl_surface_size(&nw, &nh) && webos_surface_grew(nw, nh, dw, dh);
 #endif
         { /* every one is logged, one line a second at most, so one on a TV shows in the log */
           static Uint32 sizeLogAt;
@@ -1305,6 +1321,9 @@ int main(int argc, char **argv) {
     }
 #endif
     app_away_tick();
+#ifdef _WIN32
+    gamepad_update(win);
+#endif
 #if SB_WEBOS
     if (app_away() && plat_lifecycle(NULL) > 0)
       app_away_set(0); /* SAM can answer before focus loss; SDL focus is the final webOS backstop */
@@ -1569,7 +1588,7 @@ int main(int argc, char **argv) {
     if (resizeAfterSwap) { /* a resize may be applied by the swap itself: ask the surface again once it has */
       resizeAfterSwap = 0;
       int sw, sh;
-      if (plat_egl_surface_size(&sw, &sh) && (sw != dw || sh != dh)) {
+      if (plat_egl_surface_size(&sw, &sh) && webos_surface_grew(sw, sh, dw, dh)) {
         drawW = dw = sw;
         drawH = dh = sh;
         gfx_resize(dw, dh);
@@ -1852,6 +1871,9 @@ int main(int argc, char **argv) {
   store_flush();
   GL_FREE(ctx);
   SDL_DestroyWindow(win);
+#ifdef _WIN32
+  gamepad_quit();
+#endif
   SDL_Quit();
   return 0;
 }

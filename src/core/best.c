@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <ctype.h>
 #include <math.h>
 #include <stdint.h>
 #include <limits.h>
@@ -160,9 +161,11 @@ const char *best_res_of(const char *label) {
     return "SD";
   return "";
 }
-/* Dolby Vision as best_hdr_of and the scoring both read it; s is lower case, "._" already blanked */
+/* Dolby Vision as best_hdr_of and the scoring both read it; s is lower case, "._" already blanked. dvp5, dvp7 and dvp8
+   are the profile tags ("HDR.DVP8" is a hybrid), whole words as "dv" is: "dvp" inside another word never counts */
 static int dv_named(const char *s) {
-  return has_word(s, "dv") || has_word(s, "dovi") || has_word(s, "dolby vision") || has_word(s, "dolbyvision");
+  return has_word(s, "dv") || has_word(s, "dovi") || has_word(s, "dolby vision") || has_word(s, "dolbyvision") ||
+         has_word(s, "dvp5") || has_word(s, "dvp7") || has_word(s, "dvp8");
 }
 /* an HDR word, not the letters ("HDRip" is a source): the picture a TV without Dolby Vision falls back to */
 static int hdr_base_named(const char *s) {
@@ -786,8 +789,14 @@ static int rate(const Stream *s, const TvCaps *c, double mbps, double dur, BestR
     sc += c->hdr ? 12 : -10;
   int dv = dv_named(l), hdrBase = hdr_base_named(l);
   int weak = dv && !c->dv && !hdrBase;
+  int hdr10First =
+      c->dv && c->hdr && best_dv_prefer(); /* (the setting: HDR10 streams stand where Dolby Vision ones did;
+                                              only on a display that reports HDR10 too: else DV stays first) */
   if (dv)
-    sc += c->dv ? 20 : (hdrBase ? -5 : -30); /* the TV's own Dolby Vision first; without it the HDR base plays */
+    sc += c->dv ? (hdr10First ? 0 : 20) : (hdrBase ? -5 : -30); /* the TV's own Dolby Vision first; without it the HDR
+                                                                   base plays */
+  else if (hdr10First && hdrBase)
+    sc += 20;
   int dm = best_dts_mode(), dts = dm != 2 && strstr(au, "DTS") != NULL, thd = strstr(au, "TrueHD") != NULL,
       cdts = dm == 1
                  ? 0
@@ -1021,6 +1030,13 @@ void best_set_order(const BestOrder *o) {
 }
 void best_order_load(BestOrder *o) {
   *o = testOrder;
+}
+static int testDvPrefer;
+void best_set_dv_prefer(int on) {
+  testDvPrefer = on;
+}
+int best_dv_prefer(void) {
+  return testDvPrefer;
 }
 #endif
 /* -1 the candidate loses on this criterion, 1 it wins, 0 they are level (or the criterion cannot tell) */
@@ -1284,6 +1300,191 @@ void best_badge(const BestRate *r, const BestLangs *langs, char *out, size_t cap
   }
 }
 
+/* ---- a row's tags ---------------------------------------------------------------------------------- */
+/* skips what addons put before a name: spaces, dashes, brackets, and symbols and emoji (✎ ▣ 🎬, their variation
+   selectors and zero-width joiners), none of which every font draws */
+static const char *skip_marks(const char *p) {
+  for (;;) {
+    const unsigned char *u = (const unsigned char *)p;
+    if (*u == ' ' || *u == '-' || *u == '_' || *u == '.' || *u == '|' || *u == '\n')
+      p++;
+    else if (u[0] == 0xf0 && u[1] == 0x9f && u[2] && u[3]) /* a field cut inside an emoji: never over its terminator */
+      p += 4;
+    else if (u[0] == 0xe2 && u[1] >= 0x80 && u[1] <= 0xaf && u[2])
+      p += 3; /* U+2000 to U+2BFF: punctuation, arrows, symbols, dingbats, stars */
+    else if (u[0] == 0xef && u[1] == 0xb8 && u[2])
+      p += 3; /* a variation selector */
+    else if (u[0] == 0xe3 && u[1] == 0x80 && u[2] >= 0x88 && u[2] <= 0x91)
+      p += 3; /* 〈 〉 and such brackets */
+    else
+      return p;
+  }
+}
+/* "Clayface.2026.2160p.AMZN.WEB-DL.DDP5.1.HDR.H.265-CHORTLE.mkv" read as "2026 2160p AMZN WEB-DL DDP5.1 HDR H 265-
+   CHORTLE": the title the page already shows is cut off the front, the extension and the dots go */
+static void tidy_release(const char *src, const char *title, char *out, size_t cap) {
+  char b[300];
+  size_t o = 0;
+  const char *p = skip_marks(src);
+  for (; *p && *p != '\n' && o + 1 < sizeof b; p++) {
+    unsigned char c = (unsigned char)*p;
+    if (c == '.' || c == '_')
+      b[o++] = (p > src && is_dig((unsigned char)p[-1]) && is_dig((unsigned char)p[1]) &&
+                !is_dig((unsigned char)p[2]) && (p - 1 == src || !is_dig((unsigned char)p[-2])))
+                   ? '.'
+                   : ' '; /* "5.1" keeps its dot */
+    else if ((c == 0xf0 || c == 0xe2 || c == 0xef || c == 0xe3) && skip_marks(p) != p) {
+      p = skip_marks(p) - 1; /* a symbol in the middle: a space instead */
+      b[o++] = ' ';
+    } else
+      b[o++] = (char)c;
+  }
+  b[o] = 0;
+  static const char *const EXT[] = { " mkv", " mp4", " avi", " m4v", " ts", " webm", " mov" };
+  for (size_t i = 0; i < sizeof EXT / sizeof EXT[0]; i++) {
+    size_t n = strlen(EXT[i]);
+    if (o > n && !strcasecmp(b + o - n, EXT[i])) {
+      o -= n;
+      b[o] = 0;
+      break;
+    }
+  }
+  const char *r = b;
+  if (title && *title) { /* the title's letters and digits, in order, are the start of the name: drop them */
+    const char *t = title, *q = b;
+    for (;;) {
+      while (*t && !isalnum((unsigned char)*t))
+        t++;
+      if (!*t)
+        break;
+      while (*q && !isalnum((unsigned char)*q))
+        q++;
+      if (!*q || tolower((unsigned char)*t) != tolower((unsigned char)*q))
+        break;
+      t++;
+      q++;
+    }
+    if (!*t) {
+      while (*q == ' ' || *q == '-')
+        q++;
+      if (*q)
+        r = q;
+    }
+  }
+  char yr[300];
+  if (r[0] == '(' && is_dig((unsigned char)r[1]) && is_dig((unsigned char)r[2]) && is_dig((unsigned char)r[3]) &&
+      is_dig((unsigned char)r[4]) && r[5] == ')') { /* "(2026)" as "2026" */
+    snprintf(yr, sizeof yr, "%.4s%s", r + 1, r + 6);
+    r = yr;
+  }
+  size_t k = 0;
+  int sp = 1;
+  for (; *r && k + 1 < cap; r++) {
+    if (*r == ' ') {
+      if (!sp)
+        out[k++] = ' ';
+      sp = 1;
+    } else {
+      out[k++] = *r;
+      sp = 0;
+    }
+  }
+  while (k && out[k - 1] == ' ')
+    k--;
+  out[k] = 0;
+}
+static const char *codec_of(const char *l) {
+  if (has_word(l, "av1"))
+    return "AV1";
+  if (has_word(l, "hevc") || has_word(l, "x265") || has_word(l, "h265") || strstr(l, "h 265") || has_word(l, "h.265"))
+    return "HEVC";
+  if (has_word(l, "avc") || has_word(l, "x264") || has_word(l, "h264") || strstr(l, "h 264") || has_word(l, "h.264"))
+    return "AVC";
+  return "";
+}
+void best_stream_tags(const Stream *s, const BestLangs *langs, const char *title, StreamTags *o) {
+  memset(o, 0, sizeof *o);
+  o->seeds = -1;
+  if (!s)
+    return;
+  char t[2048], l[2048];
+  best_stream_info(s, t, sizeof t);
+  lower(t, l, sizeof l);
+  const char *r = best_res_of(t);
+  snprintf(o->res, sizeof o->res, "%s", r);
+  best_hdr_of(t, o->hdr, sizeof o->hdr);
+  best_audio_of(t, o->audio, sizeof o->audio);
+  snprintf(o->source, sizeof o->source, "%s", best_source_of(t));
+  char b[2048];
+  snprintf(b, sizeof b, "%s", l);
+  blank(b, "._-[]()");
+  snprintf(o->codec, sizeof o->codec, "%s", codec_of(b));
+  double mb = isfinite(s->size) && s->size > 0 && s->size < 1e14 ? s->size / 1e6 : size_mb(t);
+  o->sizeMB = isfinite(mb) && mb > 0 && mb <= 1e8 ? mb : 0;
+  o->seeds = seeds_of(t);
+  /* the audio languages named, the user's first (those only as subtitles are left out by langs_named) */
+  static const BestLangs none;
+  const BestLangs *was = curLangs;
+  curLangs = langs ? langs : &none;
+  LangMask m = langs_named(t, b);
+  curLangs = was;
+  int first[2] = { langs ? lang_index(langs->pri) : -1, langs ? lang_index(langs->fb) : -1 }, n = 0, total = 0;
+  for (int i = 0; i < NLANG; i++)
+    total += (m >> i) & 1;
+  o->multi = has_word(b, "multi") || has_word(b, "dual") || strstr(b, "multi audio") != NULL;
+  size_t k = 0;
+  for (int pass = 0; pass < 3 && n < 3; pass++)
+    for (int i = 0; i < NLANG && n < 3; i++) {
+      if (!((m >> i) & 1))
+        continue;
+      int rank = i == first[0] ? 0 : i == first[1] ? 1 : 2;
+      if (rank != pass)
+        continue;
+      for (size_t q = 0; q < sizeof ISO2 / sizeof ISO2[0]; q++)
+        if (!strcmp(ISO2[q][0], LANG[i].code)) {
+          k += (size_t)snprintf(o->langs + k, sizeof o->langs - k, "%s%s", n ? " \xc2\xb7 " : "", ISO2[q][1]);
+          n++;
+          break;
+        }
+    }
+  if (total > n)
+    snprintf(o->langs + k, sizeof o->langs - k, " +%d", total - n);
+  const char *name = s->filename[0] ? s->filename : s->title[0] ? s->title : s->name;
+  tidy_release(name, title, o->release, sizeof o->release);
+}
+
+void best_raw_text(const Stream *s, char *out, size_t cap) {
+  if (!cap)
+    return;
+  char src[1200];
+  snprintf(src, sizeof src, "%s\n%s\n%s", s->name, s->title, s->filename);
+  size_t k = 0;
+  int pend = 0;
+  for (const unsigned char *p = (const unsigned char *)src; *p; p++) {
+    if (p[0] == 0xe2 && p[1] == 0x80 && p[2] >= 0x8b && p[2] <= 0x8f) {
+      p += 2;
+      continue;
+    }
+    if (p[0] == 0xef && p[1] == 0xb8 && p[2] >= 0x80 && p[2] <= 0x8f) {
+      p += 2;
+      continue;
+    }
+    if (*p == '\n' || *p == ' ') {
+      pend = pend || *p == '\n' ? 2 : 1;
+      continue;
+    }
+    const char *sep = pend == 2 ? "  \xc2\xb7  " : " ";
+    size_t sl = pend && k ? strlen(sep) : 0; /* the separator, the byte and the terminator all have to fit */
+    if (k + sl + 2 > cap)
+      break;
+    memcpy(out + k, sep, sl);
+    k += sl;
+    pend = 0;
+    out[k++] = (char)*p;
+  }
+  out[k] = 0;
+}
+
 #ifdef SB_BEST_PURE
 int best_dts_mode(void) {
   return 0;
@@ -1445,6 +1646,11 @@ static const char *learned_key(const char *what) {
 int best_dts_mode(void) {
   const char *m = store_get("dtsMode", "auto");
   return !strcmp(m, "convert") ? 1 : !strcmp(m, "off") ? 2 : 0;
+}
+/* Settings > Playback > Dolby Vision: "auto" (its streams first, Blu-ray copies converted to it), "hdr10" (HDR10
+   streams first, nothing converted to Dolby Vision) */
+int best_dv_prefer(void) {
+  return !strcmp(store_get("dvPrefer", "auto"), "hdr10");
 }
 /* a "no" counts for 14 days from when it was learned (its "<key>At", seconds), then the TV is tried again (a firmware
    update, or one bad stream taken for the TV's fault); one with no date (from 3.0.14 and before) no longer counts. A
@@ -1833,6 +2039,9 @@ static struct {
   TvCaps rankCaps;
   double rankMbps;
   BestRate rank;
+  int (*prefer)(const Stream *s);
+  int preferred;
+  Stream preferredStream;
   BestStatusCb status;
   BestDoneCb cb;
   void *ud;
@@ -1850,7 +2059,8 @@ static void say(void) {
     return;
   int slow = F.wait > 0 && app_now() - F.t0 > 2.8;
   char t[256], n[16]; /* only when it takes a while: some addons are slow */
-  size_t k = snprintf(t, sizeof t, "%s", T("Choosing the best stream"));
+  size_t k = snprintf(t, sizeof t, "%s",
+                      F.prefer ? T("Finding the closest source\xe2\x80\xa6") : T("Choosing the best stream"));
   if (F.n) {
     snprintf(n, sizeof n, "%d", F.n);
     k += snprintf(t + k, sizeof t - k, "  \xc2\xb7  %s", T1("{n} found", "n", n));
@@ -1891,7 +2101,14 @@ static void decide(int force) {
   double now = app_now(), el = now - F.t0;
   BestRate r;
   const Stream *b;
-  if (F.first) {
+  if (F.prefer && !F.done && !force && el < 12 && F.preferred < 2)
+    return; /* another addon may still have the same pack */
+  if (F.preferred && first_usable_and_fresh(&F.preferredStream)) {
+    memset(&r, 0, sizeof r);
+    b = &F.preferredStream;
+    snprintf(r.sum, sizeof r.sum, "%s", b->addon);
+    fprintf(stderr, "[best] next episode: same %s\n", F.preferred == 2 ? "season pack" : "release");
+  } else if (F.first) {
     int at = 0;
     b = best_first_ready(&F.fs, F.done || force || el >= 12, &at);
     if (b) {
@@ -1979,7 +2196,7 @@ static void decide(int force) {
   /* No stream names the wanted language and the user would rather choose (autoBestNoLang "list"): nothing is played.
      Only here, on the final choice (an early pick has tier 0, so it never gets this far), and only when NO rated
      stream names it (F.hasLang), not when the winner just is not in it */
-  if (!F.first && F.noLangList && F.langs.pri[0] && best_lang_known(F.langs.pri)) {
+  if (b != &F.preferredStream && !F.first && F.noLangList && F.langs.pri[0] && best_lang_known(F.langs.pri)) {
     if (!F.hasLang) {
       BestRate none;
       memset(&none, 0, sizeof none);
@@ -2014,6 +2231,17 @@ static void decide(int force) {
 }
 static void on_part(StreamGroup *g, int gi, void *ud) {
   if (F.on && !F.fin && (unsigned)(uintptr_t)ud == F.tok) {
+    if (F.prefer)
+      for (int i = 0; i < g->n; i++) {
+        const Stream *s = &g->items[i];
+        if (!s->url[0] || !first_usable_and_fresh(s))
+          continue;
+        int match = F.prefer(s);
+        if (match > F.preferred) {
+          F.preferred = match;
+          F.preferredStream = *s;
+        }
+      }
     if (F.first) {
       best_first_offer(&F.fs, g->items, g->n, gi, first_usable_and_fresh);
       if (g->n > 0 && g->n <= INT_MAX - F.n)
@@ -2069,6 +2297,10 @@ static void on_caps(const TvCaps *c, void *ud) {
   sb_streams_ex(F.type, F.vid, on_part, on_done, on_ans, ud);
 }
 unsigned best_choose(const char *type, const char *vid, int durMin, BestStatusCb status, BestDoneCb done, void *ud) {
+  return best_choose_preferred(type, vid, durMin, status, done, ud, NULL);
+}
+unsigned best_choose_preferred(const char *type, const char *vid, int durMin, BestStatusCb status, BestDoneCb done,
+                               void *ud, int (*prefer)(const Stream *s)) {
   static unsigned tokN;
   flow_end();
   memset(&F, 0, sizeof F);
@@ -2083,6 +2315,7 @@ unsigned best_choose(const char *type, const char *vid, int durMin, BestStatusCb
   F.t0 = app_now();
   F.durKnown = durMin > 0;
   F.dur = F.durKnown ? durMin : type && !strcmp(type, "series") ? 45 : 110;
+  F.prefer = prefer;
   F.status = status;
   F.cb = done;
   F.ud = ud;
