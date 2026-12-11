@@ -395,14 +395,14 @@ static void small_save(const Img *im, const unsigned char *px, int w, int h) {
     ok = stbi_write_png_to_func(wbuf_put, &b, w, h, 4, px, w * 4);
   if (ok && b.n) {
     char key[2400];
-    snprintf(key, sizeof key, "sm:%dx%d:%s", im->w, im->h, im->url);
+    snprintf(key, sizeof key, "%s:%dx%d:%s", im->fit == 4 ? "smc" : "sm", im->w, im->h, im->url);
     cache_write(key, b.b, b.n);
   }
   free(b.b);
 }
 static int small_load(Img *im) {
   char key[2400];
-  snprintf(key, sizeof key, "sm:%dx%d:%s", im->w, im->h, im->url);
+  snprintf(key, sizeof key, "%s:%dx%d:%s", im->fit == 4 ? "smc" : "sm", im->w, im->h, im->url);
   size_t len = 0;
   if (im->fit == 3 && (im->focal = focal_read(im->src)) < 0)
     return 0; /* (a crop without its subject's place: made again from the picture) */
@@ -577,7 +577,7 @@ static int loader_busy(void) { /* under mu: something on screen is loading or wa
 static void enc_run(Img *im) {
   int w = im->pw, h = im->ph, caps = gfx_etc_caps();
   char key[2400];
-  snprintf(key, sizeof key, "sm:%dx%d:%s", im->w, im->h, im->url);
+  snprintf(key, sizeof key, "%s:%dx%d:%s", im->fit == 4 ? "smc" : "sm", im->w, im->h, im->url);
   size_t len = 0;
   unsigned char *data = cache_read(key, 14 * 86400, &len);
   if (!data)
@@ -797,7 +797,25 @@ static void decode_part(Img *im, unsigned char *data, size_t len, int fromNet, c
         cy = im->fit == 2 ? 0 : (h - ch) / 2;
       }
     }
-    unsigned char *out = resample(px, w, h, cx, cy, cw, ch, im->w, im->h);
+    unsigned char *out;
+    if (im->fit == 4) { /* contain: the whole picture at its own aspect, centred, the rest of the box clear */
+      int dw = im->w, dh = im->h;
+      if (ta > ba)
+        dh = (int)(im->w / ta + 0.5f);
+      else
+        dw = (int)(im->h * ta + 0.5f);
+      dw = dw < 1 ? 1 : dw > im->w ? im->w : dw;
+      dh = dh < 1 ? 1 : dh > im->h ? im->h : dh;
+      unsigned char *in = resample(px, w, h, 0, 0, (float)w, (float)h, dw, dh);
+      out = in ? calloc((size_t)im->w * im->h, 4) : NULL;
+      if (out) {
+        int ox = (im->w - dw) / 2, oy = (im->h - dh) / 2;
+        for (int y = 0; y < dh; y++)
+          memcpy(out + ((size_t)(oy + y) * im->w + ox) * 4, in + (size_t)y * dw * 4, (size_t)dw * 4);
+      }
+      free(in);
+    } else
+      out = resample(px, w, h, cx, cy, cw, ch, im->w, im->h);
     free(px);
     if (!out) {
       im->state = 3;

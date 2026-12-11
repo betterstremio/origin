@@ -3396,7 +3396,8 @@ static const CardPrep *row_prep(Row *r, int i, int near, int *hold, int *changed
   CardPrep *cp = &r->cp[i];
   if (r->cpSt[i] == 1) {
     if (!cp->crop && cp->art[0] && card_cuttable(r, &r->items.items[i]) &&
-        img_shaped_failed(cp->art, (int)card_w(r), (int)card_h(r), CARD_R, 0) && card_cut(cp, &r->items.items[i]) &&
+        img_shaped_failed(cp->art, (int)card_w(r), (int)card_h(r), CARD_R, card_fit(&r->items.items[i], 0)) &&
+        card_cut(cp, &r->items.items[i]) &&
         changed)
       *changed = 1; /* the poster did not load: the title's wide picture takes its place */
     return cp;
@@ -3439,7 +3440,7 @@ static void row_prefetch(Row *r, int slot, int from, int to) {
   r->pf[slot][0] = from;
   r->pf[slot][1] = to;
   int wait = 0;
-  int cw = (int)card_w(r), ch = (int)card_h(r), fit = r->wide ? 1 : 0;
+  int cw = (int)card_w(r), ch = (int)card_h(r);
   img_prefetch_mode(1);
   for (int i = from; i <= to; i++) {
     int hold, ch2;
@@ -3448,6 +3449,7 @@ static void row_prefetch(Row *r, int slot, int from, int to) {
       continue;
     if (r->cpSt[i] != 1)
       wait = 1;
+    int fit = card_fit(&r->items.items[i], r->wide);
     int back =
         cp->crop && img_back_shaped(cp->art, cw, ch, CARD_R, 3); /* shown before: the sharp one comes straight back */
     if ((!same || ch2 || again) && cp->pre[0] && !(cp->crop && img_shaped_loaded(cp->art, cw, ch, CARD_R, 3)))
@@ -3482,8 +3484,9 @@ static void row_far_ahead(Row *r) {
     if (!cp || hold)
       continue;
     if (!cp->crop) {
-      if (img_seen_shaped(cp->art, cw, ch, CARD_R, r->wide ? 1 : 0))
-        img_ahead_shaped(cp->art, cw, ch, CARD_R, r->wide ? 1 : 0);
+      int fit = card_fit(&r->items.items[i], r->wide);
+      if (img_seen_shaped(cp->art, cw, ch, CARD_R, fit))
+        img_ahead_shaped(cp->art, cw, ch, CARD_R, fit);
       continue;
     }
     if (img_seen_shaped(cp->art, cw, ch, CARD_R, 3)) {
@@ -3916,8 +3919,8 @@ static void card_wide(Board *b, const Row *r, const Item *it, const CardPrep *cp
   if (bt)
     gfx_image(bt, wx, cy, (float)fw, ch, 0, WHITE_A(255), 0, 0, 1, 1);
   if (!crop && !r->wide && cp && cp->art[0] && ek < 0.999f && !ph_hold() &&
-      img_shaped_loaded(cp->art, (int)cw, (int)ch, CARD_R, 0)) /* the poster the card showed fades out as it opens */
-    gfx_image(img_get_shaped(cp->art, (int)cw, (int)ch, CARD_R, 0), rtl ? ox + ow - cw : ox, cy, cw, ch, 0,
+      img_shaped_loaded(cp->art, (int)cw, (int)ch, CARD_R, card_fit(it, 0))) /* the poster the card showed fades out as it opens */
+    gfx_image(img_get_shaped(cp->art, (int)cw, (int)ch, CARD_R, card_fit(it, 0)), rtl ? ox + ow - cw : ox, cy, cw, ch, 0,
               WHITE_A((int)(255 * (1 - ek))), 0, 0, 1, 1);
   gfx_clip_pop();
   if (fc >= 0)
@@ -4219,7 +4222,7 @@ static void home_pin(Board *b) {
         card_logo_src(&r->items.items[c], lu, sizeof lu);
         img_pin_shaped(lu, CROP_LOGO_W, CROP_LOGO_H, 0, -1);
       } else
-        img_pin_shaped(cp->art, cw, ch, CARD_R, r->wide ? 1 : 0);
+        img_pin_shaped(cp->art, cw, ch, CARD_R, card_fit(&r->items.items[c], r->wide));
     }
   }
 }
@@ -4375,7 +4378,7 @@ static int first_cards(Board *b, int nrows) {
         got++;
         continue;
       }
-      int cw = (int)card_w(row), ch = (int)card_h(row), fit = row->wide ? 1 : cp->crop ? 3 : 0;
+      int cw = (int)card_w(row), ch = (int)card_h(row), fit = cp->crop ? 3 : card_fit(&row->items.items[c], row->wide);
       /* Once a sharp crop is ready, drawing drops the preview. Checking for that preview would keep loading it again.
        */
       const char *src = cp->crop && img_back_shaped(cp->art, cw, ch, CARD_R, 3) ? cp->art : cp->pre;

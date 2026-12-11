@@ -372,8 +372,9 @@ int lib_warm(void) {
     const char *src = at(i)->poster;
     if (!src[0])
       continue;
-    img_get_shaped(src, (int)LW, (int)LH, CARD_R, 0);
-    if (!img_shaped_loaded(src, (int)LW, (int)LH, CARD_R, 0) && !img_shaped_failed(src, (int)LW, (int)LH, CARD_R, 0))
+    int fit = card_fit(&at(i)->it, 0);
+    img_get_shaped(src, (int)LW, (int)LH, CARD_R, fit);
+    if (!img_shaped_loaded(src, (int)LW, (int)LH, CARD_R, fit) && !img_shaped_failed(src, (int)LW, (int)LH, CARD_R, fit))
       ok = 0;
   }
   const LibIt *o = at(0);
@@ -613,10 +614,13 @@ static void card_focus(int i, int b) {
 }
 static void draw_card(const LibIt *o, float x, float y, int load) {
   const char *src = o->poster;
-  GLuint t = src[0] && (load || img_shaped_loaded(src, (int)LW, (int)LH, CARD_R, 0))
-                 ? img_get_shaped(src, (int)LW, (int)LH, CARD_R, 0)
+  int fit = card_fit(&o->it, 0);
+  GLuint t = src[0] && (load || img_shaped_loaded(src, (int)LW, (int)LH, CARD_R, fit))
+                 ? img_get_shaped(src, (int)LW, (int)LH, CARD_R, fit)
                  : 0;
-  int failed = !t && (!src[0] || img_shaped_failed(src, (int)LW, (int)LH, CARD_R, 0));
+  int failed = !t && (!src[0] || img_shaped_failed(src, (int)LW, (int)LH, CARD_R, fit));
+  if (!failed && fit == 4 && t)
+    ph_surface(x, y, LW, LH, CARD_R);
   if (!failed)
     ph_picture(t, x, y, LW, LH, CARD_R,
                WHITE_A(255)); /* the waiting look until the poster has faded in over it (corners are in the picture) */

@@ -48,6 +48,9 @@ typedef struct {
               the cut: pre the small one (quick, first), art the sharp one (asked only while no picture waits); the
               poster if neither can be had. 0: art is the poster itself, drawn and fetched ahead as one */
 } CardPrep;
+/* how a card's picture is fitted to its box (img_get_shaped's fit): wide art 1; a poster 0 (it is the box's own shape);
+   a Live TV channel's logo 4 (contained, never stretched) */
+int card_fit(const Item *it, int wide);
 void card_prep(CardPrep *cp, const Item *it, int wide, const char *artOverride);
 int card_draw_prep(const Item *it, const CardPrep *cp, float x, float y, float w, float h, int wide, int label,
                    int loadArt);

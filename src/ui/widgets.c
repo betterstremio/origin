@@ -556,8 +556,13 @@ static void card_art(const char *src, float x, float y, float w, float h, float 
     *shown = 1;
     return;
   } /* named: it can fly */
+  if (fit == 4 && tex)
+    ph_surface(x, y, w, h, r); /* a contained logo leaves the box's edges clear: the card's own surface shows there */
   if (ph_picture(tex, x, y, w, h, r, WHITE_A(255)))
     *shown = 1; /* corners are in the picture: the plain program */
+}
+int card_fit(const Item *it, int wide) {
+  return wide ? 1 : it && !strcmp(it->type, "tv") ? 4 : 0;
 }
 void card_prep(CardPrep *cp, const Item *it, int wide, const char *artOverride) {
   cp->lg = i18n_gen();
@@ -656,13 +661,13 @@ static int card_body(const Item *it, const CardPrep *cp, float x, float y, float
         fill_why(img_why_shaped(cp->art, (int)w, (int)h, CARD_R, 3));
     }
   } else {
-    card_art(cp->art, x, y, w, h, CARD_R, cp->crop ? 3 : wide ? 1 : 0, loadArt, &shown);
+    card_art(cp->art, x, y, w, h, CARD_R, cp->crop ? 3 : card_fit(it, wide), loadArt, &shown);
     if (cp->crop && strcmp(cp->pre, cp->art))
       img_drop_shaped(cp->pre, (int)w, (int)h, CARD_R, 3); /* the sharp one is in: the quick one goes */
   }
   if (shown < 0 && cp->crop) { /* no wide picture to cut it from: the poster */
     char pu[512];
-    card_art(sb_poster_of(it, pu, sizeof pu), x, y, w, h, CARD_R, 0, loadArt, &shown);
+    card_art(sb_poster_of(it, pu, sizeof pu), x, y, w, h, CARD_R, card_fit(it, 0), loadArt, &shown);
   }
   gfx_clip_push(x, y, w, h);
   if (shown < 0)
