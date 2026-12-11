@@ -1594,12 +1594,17 @@ int main(int argc, char **argv) {
          is sent as the resize event it should have been. */
       int gw, gh;
       GL_SIZE(win, &gw, &gh);
-      if (gw > 0 && gh > 0 && (gw != dw || gh != dh)) {
+      int ww = 0, wh = 0;
+      SDL_GetWindowSize(win, &ww, &wh);
+      /* only a surface of the window's own shape is believed: while the windowing is mid-change the surface can report
+         a size that belongs to neither orientation (474x1554 on a 834x1194 iPad), and following it blanks the screen */
+      if (gw > 0 && gh > 0 && ww > 0 && wh > 0 && (gw != dw || gh != dh) && abs(gw * wh - gh * ww) * 50 <= gh * ww) {
         SDL_Event r;
         SDL_zero(r);
         r.type = SDL_WINDOWEVENT;
         r.window.event = SDL_WINDOWEVENT_SIZE_CHANGED;
-        SDL_GetWindowSize(win, &r.window.data1, &r.window.data2);
+        r.window.data1 = ww;
+        r.window.data2 = wh;
         SDL_PushEvent(&r);
       }
     }
