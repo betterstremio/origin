@@ -3,6 +3,7 @@
 #include "core/form.h"
 #include "core/touch.h"
 #include "screens/phone.h"
+#include "core/swipe.h"
 #include <stdint.h>
 #include <math.h>
 /* Origin, native. The window, the GL context, the frame loop; everything else is in
@@ -698,7 +699,19 @@ static int fingerOn, mouseFinger;
 static SDL_FingerID fingerId2;
 static int finger2On, fingerSwallow, cancelNext; /* cancelNext: the system took the fingers; their lifts follow */
 static float fingerX[2], fingerY[2];
+#if SB_REMOTE_PAD
+static Swipe pad; /* the Siri Remote's touch surface */
+static SDL_FingerID padFinger;
+static int padKey(int k) { /* a step of the focus, as the arrow's own press and release */
+  app_key(k, 1, 0);
+  app_key(k, 0, 0);
+  return 1;
+}
+#endif
 static void away_input_reset(void) {
+#if SB_REMOTE_PAD
+  swipe_reset(&pad);
+#endif
   touch_cancel();
   player_touch_cancel();
   fingerOn = finger2On = fingerSwallow = cancelNext = mouseFinger = 0;
@@ -1074,6 +1087,10 @@ int main(int argc, char **argv) {
         }
 #endif
         int k = plat_map_key(&e.key);
+#if SB_REMOTE_PAD
+        if (e.type == SDL_KEYDOWN && ((k >= K_LEFT && k <= K_DOWN) || k == K_OK))
+          swipe_cancel(&pad); /* a click on the surface (its edge is an arrow, its middle Select): not a swipe too */
+#endif
 #if !SB_WINDOWED
         if (k == K_BACK && e.key.keysym.sym == SDLK_ESCAPE && e.type == SDL_KEYDOWN && SCR == SCR_LOGIN)
           app_quit(); /* (a desktop window has its own close button) */
@@ -1082,6 +1099,22 @@ int main(int argc, char **argv) {
           app_key(k, e.type == SDL_KEYDOWN, e.key.repeat);
       } else if (e.type == SDL_TEXTINPUT)
         app_text(e.text.text);
+#if SB_REMOTE_PAD
+      else if (e.type == SDL_FINGERDOWN || e.type == SDL_FINGERMOTION || e.type == SDL_FINGERUP) {
+        if (e.type == SDL_FINGERDOWN) {
+          padFinger = e.tfinger.fingerId;
+          swipe_down(&pad, e.tfinger.x, e.tfinger.y, e.tfinger.timestamp);
+        } else if (e.tfinger.fingerId == padFinger) { /* (one finger: a second is not a swipe) */
+          if (e.type == SDL_FINGERMOTION)
+            swipe_move(&pad, e.tfinger.x, e.tfinger.y, e.tfinger.timestamp);
+          else
+            swipe_up(&pad, e.tfinger.x, e.tfinger.y, e.tfinger.timestamp);
+        }
+      } else if ((e.type == SDL_MOUSEMOTION && e.motion.which == SDL_TOUCH_MOUSEID) ||
+                 ((e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEBUTTONUP) &&
+                  e.button.which == SDL_TOUCH_MOUSEID)) {
+      } /* (the surface is no mouse: a touch that SDL made a click of would press what the finger's place maps to) */
+#endif
       else if (form_touch() && cancelEv && e.type == cancelEv) { /* (queued ahead of the lifts SDL makes of it) */
         if (fingerOn || finger2On || fingerSwallow)
           cancelNext = 1;
@@ -1303,6 +1336,14 @@ int main(int argc, char **argv) {
         desktop_rate(win);
 #endif
     }
+#if SB_REMOTE_PAD
+    {
+      int dx, dy;
+      if (!script && !app_away() &&
+          swipe_take(&pad, SDL_GetTicks(), &dx, &dy)) /* (one step a frame, spaced by the swipe) */
+        padKey(dx < 0 ? K_LEFT : dx > 0 ? K_RIGHT : dy < 0 ? K_UP : K_DOWN);
+    }
+#endif
     /* Development lifecycle proof: minimise at a drawn frame and restore after a wall-clock interval. */
 #if SB_WINDOWED
     {
