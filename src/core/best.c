@@ -1217,6 +1217,76 @@ int best_lang_tier(const Stream *s, const BestLangs *langs) {
   curLangs = was;
   return r < 0 ? 2 : r;
 }
+/* ---- Sources in these languages only (Settings > Playback): a stream is hidden only when its text clearly names an
+   audio language and none of the chosen ones. Left in: a stream naming none (the original, whatever it is), one that
+   names a chosen language (also with others: "Spanish English"), and any MULTI / dual-audio release, whose tracks the
+   text rarely lists. Subtitles never count: "ENG SUB ESP" names English audio and is hidden for Spanish only. Codes
+   this reader does not know are ignored; with none known nothing is hidden */
+int best_audio_hidden(const Stream *s, const char *const *codes, int n) {
+  LangMask want = 0;
+  for (int i = 0; s && i < n; i++) {
+    int k = lang_index(codes[i]);
+    if (k >= 0)
+      want |= LBIT(k);
+  }
+  if (!want)
+    return 0;
+  char t[2048], l[2048];
+  best_stream_info(s, t, sizeof t);
+  lower(t, l, sizeof l);
+  blank(l, "._-[]()");
+  static const BestLangs strict = { "eng", "", "" }; /* (any languages: the strict reading of audio words) */
+  const BestLangs *was = curLangs;
+  curLangs = &strict;
+  LangMask m = langs_named(t, l);
+  curLangs = was;
+  int multi = has_word(l, "multi") || has_word(l, "dual") || strstr(l, "multi audio") != NULL;
+  return m && !(m & want) && !multi;
+}
+#ifndef SB_BEST_PURE
+/* the chosen languages from the store ("streamOnlyLangs" while "streamOnly" is "custom"); the count, 0 = no filter */
+static int only_codes(const char *out[16], char sig[96]) {
+  int n = 0;
+  size_t k = 0;
+  if (sig)
+    sig[0] = 0;
+  if (strcmp(store_get("streamOnly", "all"), "custom"))
+    return 0;
+  const cJSON *list = store_node("streamOnlyLangs"), *e;
+  cJSON_ArrayForEach(e, cJSON_IsArray(list) ? list : NULL) {
+    if (!cJSON_IsString(e) || !e->valuestring[0] || n >= 16)
+      continue;
+    out[n++] = e->valuestring;
+    if (sig)
+      k += (size_t)snprintf(sig + k, 96 - k, "%s%s", k ? "," : "", e->valuestring);
+  }
+  return n;
+}
+int best_only_langs_on(void) {
+  const char *c[16];
+  return only_codes(c, NULL) > 0;
+}
+void best_only_langs_sig(char sig[96]) {
+  const char *c[16];
+  only_codes(c, sig);
+}
+int best_stream_hidden(const Stream *s) {
+  const char *c[16];
+  int n = only_codes(c, NULL);
+  return n > 0 && best_audio_hidden(s, c, n);
+}
+/* drops from items (n of them, kept in order) what the setting hides; the new count */
+int best_hide_filter(Stream *items, int n) {
+  const char *c[16];
+  int cnt = only_codes(c, NULL), k = 0;
+  if (cnt <= 0)
+    return n;
+  for (int i = 0; i < n; i++)
+    if (!best_audio_hidden(&items[i], c, cnt))
+      items[k++] = items[i];
+  return k;
+}
+#endif
 int best_langs_eq(const BestLangs *a, const BestLangs *b) {
   return !strcmp(a->pri, b->pri) && !strcmp(a->fb, b->fb) && !strcmp(a->subs, b->subs);
 }
@@ -2231,6 +2301,7 @@ static void decide(int force) {
 }
 static void on_part(StreamGroup *g, int gi, void *ud) {
   if (F.on && !F.fin && (unsigned)(uintptr_t)ud == F.tok) {
+    g->n = best_hide_filter(g->items, g->n); /* a source in another audio language is never a candidate */
     if (F.prefer)
       for (int i = 0; i < g->n; i++) {
         const Stream *s = &g->items[i];

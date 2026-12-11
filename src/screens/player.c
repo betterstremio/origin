@@ -4278,6 +4278,13 @@ static void on_src_part(StreamGroup *g, int gi, void *ud) {
     free(g->items);
     return;
   } /* a list for a tray since closed: dropped */
+  { /* "Sources in these languages only": the tray lists no other audio language (the stream playing stays) */
+    int keep = 0, playing = k == src_playing_group() && P.st.url[0];
+    for (int i = 0; i < g->n; i++)
+      if (!best_stream_hidden(&g->items[i]) || (playing && src_match(&g->items[i])))
+        g->items[keep++] = g->items[i];
+    g->n = keep;
+  }
   free(P.srcs.g[k].items);
   free(P.srcs.g[k].h);
   P.srcs.g[k].items = g->items;

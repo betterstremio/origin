@@ -3435,6 +3435,10 @@ int sb_resume_stream(const char *id, const char *vid, Stream *out) {
       return 0;
     }
   }
+  if (out->url[0] && best_stream_hidden(out)) { /* the audio language is not one of "Sources in these languages only" */
+    fprintf(stderr, "[resume] %s: the remembered stream is in a language the sources are limited away from: choosing again\n", k);
+    return 0;
+  }
   return out->url[0] != 0;
 }
 void sb_remember_stream(const char *id, const char *vid, const Stream *s) {
