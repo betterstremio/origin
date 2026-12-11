@@ -2,8 +2,8 @@
 #include <stdlib.h>
 #include "ui/img_contain.h"
 
-/* a contained logo sits on a light plate. A wide card (the open one, a landscape row) keeps a band at its foot for the title
-   and the progress line, so the plate and the logo stay above it; the inner margin keeps a logo off the edges */
+/* a contained logo sits on a light plate. A wide card (the open one, a landscape row) keeps a band at its foot for the
+   title and the progress line, so the plate and the logo stay above it; the inner margin keeps a logo off the edges */
 #define PLATE_R 244
 #define PLATE_G 244
 #define PLATE_B 246
@@ -76,9 +76,9 @@ static unsigned char *contain_scale(const unsigned char *src, int w, int h, int 
     }
   return out;
 }
-/* the plate fills the box (a wide one: the part above its text band, the band stays transparent for the card's own surface); the
-   logo is centred in it with an inner margin, never more than three times its own pixels (past that a small logo only turns to
-   blocks) */
+/* the plate fills the box (a wide one: the part above its text band, the band stays transparent for the card's own
+   surface); the logo is centred in it with an inner margin, never more than three times its own pixels (past that a
+   small logo only turns to blocks) */
 unsigned char *contain_on_plate(const unsigned char *px, int w, int h, int boxw, int boxh) {
   if (!px || w < 1 || h < 1 || boxw < 1 || boxh < 1)
     return NULL;

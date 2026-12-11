@@ -3375,7 +3375,8 @@ static void prep_check(Row *r) {
   r->cpCrop = pc;
 }
 static int card_cuttable(const Row *r, const Item *it) {
-  return !r->wide && !r->ntiles && !r->poster && strncmp(it->id, "anilist:", 8) && !card_is_channel(it); /* (a channel's logo is never cut) */
+  return !r->wide && !r->ntiles && !r->poster && strncmp(it->id, "anilist:", 8) &&
+         !card_is_channel(it); /* (a channel's logo is never cut) */
 }
 /* the card shows its wide picture cut at the subject (pre: the small picture's crop first, fetched ahead; art: the
    sharp one when the queue is idle); 0 when the title has no wide picture */
@@ -3400,8 +3401,7 @@ static const CardPrep *row_prep(Row *r, int i, int near, int *hold, int *changed
   if (r->cpSt[i] == 1) {
     if (!cp->crop && cp->art[0] && card_cuttable(r, &r->items.items[i]) &&
         img_shaped_failed(cp->art, (int)card_w(r), (int)card_h(r), CARD_R, card_fit(&r->items.items[i], 0)) &&
-        card_cut(cp, &r->items.items[i]) &&
-        changed)
+        card_cut(cp, &r->items.items[i]) && changed)
       *changed = 1; /* the poster did not load: the title's wide picture takes its place */
     return cp;
   }
@@ -3962,7 +3962,8 @@ static void row_draw(Board *b, Row *r, int ri, float y, int near, float rowA) {
   if (i1 > r->items.n - 1)
     i1 = r->items.n - 1;
   float ek = active && ri == b->expRow && r->col == b->expCol && !r->ntiles &&
-                     !(r->col < r->items.n && card_is_channel(&r->items.items[r->col])) /* a channel's tile never opens */
+                     !(r->col < r->items.n &&
+                       card_is_channel(&r->items.items[r->col])) /* a channel's tile never opens */
                  ? b->exp.v * (r->wide ? 1 : lay_w(&L, r->col))
                  : 0,
         ex = r->wide ? 0 : lay_ex(&L, r->col); /* the card open: this much wider; the ones after it make room */
