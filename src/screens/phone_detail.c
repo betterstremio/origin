@@ -43,9 +43,16 @@ static struct {
   int descOpen, locDone, failed;
   TmdbWait tw;
   char cast[400];
+  char now[2][160]; /* a channel: the programme on now and the next one */
+  time_t nowAt;
 } D;
 static float CL = PH_M, CW = 360; /* the column the page's words and rows sit in: the page's width, to 680 dp */
+static int is_tv(void) { /* a channel: no seasons (its videos are the programme), no trailer, nothing to mark watched */
+  return !strcmp(D.p.it.type, "tv");
+}
 static int is_series(void) {
+  if (is_tv())
+    return 0;
   if (!strcmp(D.p.it.type, "series"))
     return 1;
   if (!D.meta || !strcmp(D.p.it.type, "movie") || js_str(js_obj(D.meta, "behaviorHints"), "defaultVideoId", NULL))
@@ -62,6 +69,8 @@ static const char *ID(void) {
   return D.p.it.id;
 }
 static const char *film_vid(void) {
+  if (is_tv())
+    return ID();
   const char *dv = js_str(js_obj(D.meta, "behaviorHints"), "defaultVideoId", NULL);
   return dv && *dv ? dv : ID();
 }
@@ -210,6 +219,7 @@ static void on_meta(cJSON *m, void *ud) {
   if (is_series())
     build_seasons();
   D.watchedVer = 0;
+  D.nowAt = 0;
   make_cast();
   loc_apply();
 }
@@ -236,13 +246,16 @@ static void open_list(const char *vid) {
   ep_label(is_series() ? video_of(vid) : NULL, lb, sizeof lb);
   phone_streams_show(D.p.it.type, ID(), vid, D.it.name[0] ? D.it.name : D.p.it.name, lb);
 }
+static const cJSON *resume_state(void) { /* a live channel has nothing to resume */
+  return is_tv() ? NULL : js_obj(lib_get(ID()), "state");
+}
 static void play_vid(const char *vid) {
   const cJSON *v = is_series() ? video_of(vid) : NULL;
   if (v && unreleased(v)) {
     toast(T("This episode has not aired yet"), 2200, NULL);
     return;
   }
-  const cJSON *st = js_obj(lib_get(ID()), "state");
+  const cJSON *st = resume_state();
   Stream r;
   if (st && js_num(st, "timeOffset", 0) > 60000 && (!is_series() || !strcmp(js_str(st, "video_id", ""), vid)) &&
       sb_resume_stream(ID(), vid, &r)) {
@@ -378,6 +391,8 @@ static void enter(const void *pp) {
   D.watched = NULL;
   D.watchedVer = 0;
   D.it = D.p.it;
+  D.nowAt = 0;
+  D.now[0][0] = D.now[1][0] = 0;
   D.cast[0] = 0;
   D.descOpen = 0;
   D.failed = 0;
@@ -429,8 +444,24 @@ static float imdb_chip(const char *v, float x, float y) { /* IMDb's yellow tag, 
   text_draw(v, x + w + 6, y + 12 - text_line_height(PH_TX_BODY) / 2.0f, PH_TX_BODY, 700, PH_TXT, 0, 0, ALIGN_LEFT);
   return w + 6 + vw;
 }
+static float programme_draw(float y) { /* a channel: On now / Up next, read again every 30 s */
+  time_t t = time(NULL);
+  if (D.meta && t >= D.nowAt) {
+    detail_programme_facts(js_arr(D.meta, "videos"), D.now);
+    D.nowAt = t + 30;
+  }
+  for (int i = 0; i < 2; i++)
+    if (D.now[i][0]) {
+      int w = i ? 500 : 700, n = text_wrap_count(D.now[i], CW, 2, PH_TX_BODY, w, 0);
+      text_draw_wrapped(D.now[i], CL, y, CW, 2, PH_TX_BODY, w, i ? PH_TXT2 : PH_TXT, 0, ALIGN_LEFT, 20);
+      y += n * 20 + 6;
+    }
+  return y;
+}
 /* the facts line: year, length, IMDb's score; the first two lines of it wrap when the column is narrow */
 static float facts_draw(float y) {
+  if (is_tv())
+    return programme_draw(y);
   char yr[40] = "", rt[40] = "", ir[16] = "";
   if (D.meta) {
     const char *rel = js_str(D.meta, "releaseInfo", NULL);
@@ -567,14 +598,17 @@ static float episodes_draw(float y, float bottom) {
   }
   return y;
 }
-static void draw(void) {
-  float top = phone_top_inset(), bottom = phone_bottom(), W = SB_W;
-  CW = (W < 680 ? W : 680) - 2 * PH_M;
-  CL = (W - CW) / 2;
-  gfx_rect(0, 0, W, SB_H, PAGE);
-  touch_region(0, 0, W, bottom, NULL, &D.page);
-  float y0 = -D.page.off, y = y0;
-  /* the picture, from the very top of the screen, its lower part fading into the page; at half the page's speed */
+/* a channel has no backdrop: its tile, as the rows draw it (logo on the plate, the name in the band) */
+static float channel_head(float y0, float top, float W, float *ph) {
+  float cw = CW > 420 ? 420 : CW, ch = cw * 9 / 16;
+  *ph = top + PH_TOPBAR + 8 + ch;
+  if (y0 + *ph > 0)
+    phone_wide(&D.it, (W - cw) / 2, y0 + top + PH_TOPBAR + 8, cw, ch);
+  return *ph + 18;
+}
+/* a title: the picture from the very top of the screen, its lower part fading into the page; at half the page's speed
+ */
+static float title_head(float y0, float top, float W, float *phOut) {
   float ph = top + W * 9 / 16, cap = SB_H * 0.45f > 240 ? SB_H * 0.45f : 240;
   if (ph > cap)
     ph = cap;
@@ -590,10 +624,11 @@ static void draw(void) {
   }
   gfx_rrect_v(0, y0, W, top + PH_TOPBAR + 30, 0, BLACK_A(150), BLACK_A(0)); /* the status bar and Back stay legible */
   gfx_rrect_v(0, y0 + ph * 0.4f, W, ph * 0.6f + 1, 0, PAGE & 0x00ffffffu, PAGE);
-  y += ph - 34;
-  /* the name: its logo, else its words (translated when TMDB has it) */
-  const char *ln = D.meta ? js_str(D.meta, "locName", "") : "";
-  const char *nm = *ln ? ln : D.it.name[0] ? D.it.name : D.p.it.name;
+  *phOut = ph;
+  return ph - 34;
+}
+/* a title's name: its logo, else its words (translated when TMDB has it) */
+static float title_name(float y, const char *nm) {
   Item li = D.it;
   const char *ll = D.meta ? js_str(D.meta, "locLogo", "") : "";
   if (*ll)
@@ -609,12 +644,51 @@ static void draw(void) {
       lh = lw / asp;
     }
     gfx_image(lt, CL, y + 64 - lh, lw, lh, 0, WHITE_A(255), 0, 0, 1, 1);
-    y += 76;
-  } else {
-    int n = text_wrap_count(nm, CW, 2, PH_TX_H1, 800, -0.4f);
-    text_draw_wrapped(nm, CL, y, CW, 2, PH_TX_H1, 800, PH_TXT, -0.4f, ALIGN_LEFT, 32);
-    y += n * 32 + 8;
+    return y + 76;
   }
+  int n = text_wrap_count(nm, CW, 2, PH_TX_H1, 800, -0.4f);
+  text_draw_wrapped(nm, CL, y, CW, 2, PH_TX_H1, 800, PH_TXT, -0.4f, ALIGN_LEFT, 32);
+  return y + n * 32 + 8;
+}
+/* a channel: favourite it, or pick its stream; no trailer, nothing to mark watched */
+static float channel_actions(float y) {
+  float tw4 = (CW - 8) / 2;
+  int inlib = lib_has(ID());
+  action_tile(inlib ? "check" : "plus", T("My List"), CL, y, tw4, inlib, mylist_act);
+  action_tile("p_src", T("Streams"), CL + (tw4 + 8), y, tw4, 0, list_streams_act);
+  return y + 56 + 18;
+}
+/* a title: My List, Trailer, Watched, Streams */
+static float title_actions(float y) {
+  float tw4 = (CW - 3 * 8) / 4;
+  int seen = D.meta && (is_series() ? lib_series_marked_all(lib_get(ID()), js_arr(D.meta, "videos"))
+                                    : lib_movie_watched(lib_get(ID())));
+  /* a series still going with every aired episode seen: "Up to date", not "Watched" (tapping still unmarks them) */
+  int upToDate = seen && is_series() && lib_series_watched(lib_get(ID()), js_arr(D.meta, "videos")) &&
+                 sb_series_ended(D.meta) != 1; /* (the strict check: a long series past 1024 is not "up to date") */
+  int inlib = lib_has(ID());
+  action_tile(inlib ? "check" : "plus", T("My List"), CL, y, tw4, inlib, mylist_act);
+  action_tile("trailer", T("Trailer"), CL + (tw4 + 8), y, tw4, 0, trailer_act);
+  action_tile(seen ? "eye" : "eyeOff", T(upToDate ? "Up to date" : "Watched"), CL + 2 * (tw4 + 8), y, tw4, seen,
+              watched_act);
+  action_tile("p_src", T("Streams"), CL + 3 * (tw4 + 8), y, tw4, 0, list_streams_act);
+  return y + 56 + 18;
+}
+static void draw(void) {
+  float top = phone_top_inset(), bottom = phone_bottom(), W = SB_W;
+  CW = (W < 680 ? W : 680) - 2 * PH_M;
+  CL = (W - CW) / 2;
+  gfx_rect(0, 0, W, SB_H, PAGE);
+  touch_region(0, 0, W, bottom, NULL, &D.page);
+  float y0 = -D.page.off, y = y0;
+  int tv = is_tv();
+  float ph;
+  y += tv ? channel_head(y0, top, W, &ph) : title_head(y0, top, W, &ph);
+  /* the name: its logo, else its words (translated when TMDB has it) */
+  const char *ln = D.meta ? js_str(D.meta, "locName", "") : "";
+  const char *nm = *ln ? ln : D.it.name[0] ? D.it.name : D.p.it.name;
+  if (!tv) /* (a channel's name is in its tile) */
+    y = title_name(y, nm);
   y = facts_draw(y);
   if (D.meta) { /* the genres, up to three */
     char gen[200] = "";
@@ -644,7 +718,7 @@ static void draw(void) {
     char vid[80] = "";
     int has = D.meta && play_target(vid, sizeof vid);
     char pl[160];
-    const cJSON *st = js_obj(lib_get(ID()), "state");
+    const cJSON *st = resume_state();
     int resume =
         st && js_num(st, "timeOffset", 0) > 60000 && (!is_series() || !strcmp(js_str(st, "video_id", ""), vid));
     if (is_series() && has) {
@@ -657,19 +731,7 @@ static void draw(void) {
     phone_button(pl, "play", CL, y, CW, 48, 1, play_act, 0, 0);
     gfx_opacity_pop();
     y += 48 + 10;
-    float tw4 = (CW - 3 * 8) / 4;
-    int seen = D.meta && (is_series() ? lib_series_marked_all(lib_get(ID()), js_arr(D.meta, "videos"))
-                                      : lib_movie_watched(lib_get(ID())));
-    /* a series still going with every aired episode seen: "Up to date", not "Watched" (tapping still unmarks them) */
-    int upToDate = seen && is_series() && lib_series_watched(lib_get(ID()), js_arr(D.meta, "videos")) &&
-                   sb_series_ended(D.meta) != 1; /* (the strict check: a long series past 1024 is not "up to date") */
-    int inlib = lib_has(ID());
-    action_tile(inlib ? "check" : "plus", T("My List"), CL, y, tw4, inlib, mylist_act);
-    action_tile("trailer", T("Trailer"), CL + (tw4 + 8), y, tw4, 0, trailer_act);
-    action_tile(seen ? "eye" : "eyeOff", T(upToDate ? "Up to date" : "Watched"), CL + 2 * (tw4 + 8), y, tw4, seen,
-                watched_act);
-    action_tile("p_src", T("Streams"), CL + 3 * (tw4 + 8), y, tw4, 0, list_streams_act);
-    y += 56 + 18;
+    y = tv ? channel_actions(y) : title_actions(y);
     if (is_series() && cJSON_GetArraySize(js_arr(D.meta, "videos")) > 1) {
       action_tile("shuffle", T("Shuffle episodes"), CL, y, CW, 0, shuffle_act);
       y += 56 + 18;

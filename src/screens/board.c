@@ -1500,6 +1500,19 @@ static int first_visible_row(Board *b, int from, int dir) {
   return -1;
 }
 
+/* Live TV shows no row yet and none is still to come: the rows stay hidden until they load, so there are none only when
+   there is no row, when every row has answered (empty or failed), or a moment after the page was built (as the
+   Catalogue does) */
+static int live_nothing(const Board *b) {
+  int pending = 0;
+  for (int i = 0; i < b->n; i++)
+    if (!b->rows[i].hidden)
+      return 0;
+    else if (b->rows[i].hasDef && !b->rows[i].resolved)
+      pending = 1;
+  return !b->n || !pending || app_now() - liveAt > 6;
+}
+
 /* ---- the hero ---- */
 static void hero_soon(Board *b, int ms) {
   b->heroAt = app_now() + ms / 1000.0;
@@ -4303,12 +4316,7 @@ static void board_draw(void) {
     }
   }
   if (b->kind == 1 && b->dtype == 5 && first_visible_row(b, 0, 1) < 0) {
-    /* the rows stay hidden until they load: say there are none only when there is no row, when every row has
-       answered (empty or failed), or a moment after the page was built, as the Catalogue does */
-    int pending = 0;
-    for (int i = 0; i < b->n && !pending; i++)
-      pending = b->rows[i].hasDef && !b->rows[i].resolved;
-    if (!b->n || !pending || app_now() - liveAt > 6)
+    if (live_nothing(b))
       text_draw(T("No live channels"), SB_W / 2, SB_H / 2, 36, 700, WHITE_A(230), 0, SB_W - 96, ALIGN_CENTER);
   }
   float top = lay0(b) ? b->topY.v : ROWS_TOP;
@@ -4818,8 +4826,19 @@ int board_ph_feat(int kind, const Item **out, int max) {
     out[n++] = &b->feat[i];
   return n;
 }
+int board_ph_waiting(int kind) {
+  Board *b = phb(kind);
+  if (b->kind != 1 || b->dtype != 5)
+    return 0;
+  for (int i = 0; i < b->n; i++)
+    if (!b->rows[i].hidden)
+      return 0;
+  return !live_nothing(b);
+}
 int board_ph_empty(int kind) {
   Board *b = phb(kind);
+  if (b->kind == 1 && b->dtype == 5)
+    return live_nothing(b);
   if (b->kind != 1 || b->dtype != 3)
     return 0;
   int eligible = 0;

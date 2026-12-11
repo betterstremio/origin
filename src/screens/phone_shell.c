@@ -96,7 +96,7 @@ void phone_go_tab(int scr) {
   app_go_tab((Scr)scr);
 }
 
-enum { DOCK_SEARCH, DOCK_HOME, DOCK_SHOWS, DOCK_MOVIES, DOCK_ANIME, DOCK_CATALOGUE, DOCK_LIB, DOCK_PROFILE };
+enum { DOCK_SEARCH, DOCK_HOME, DOCK_SHOWS, DOCK_MOVIES, DOCK_ANIME, DOCK_CATALOGUE, DOCK_LIVE, DOCK_LIB, DOCK_PROFILE };
 typedef struct {
   int id, type;
   const char *label, *icon;
@@ -118,7 +118,7 @@ static int dock_current(int id) {
     return 0;
   return (id == DOCK_SHOWS && board_disc_type() == 1) || (id == DOCK_MOVIES && board_disc_type() == 2) ||
          (id == DOCK_ANIME && board_disc_type() == 4) ||
-         (id == DOCK_CATALOGUE && board_disc_type() == 3);
+         (id == DOCK_CATALOGUE && board_disc_type() == 3) || (id == DOCK_LIVE && board_disc_type() == 5);
 }
 static void dock_act(int id, int b) {
   (void)b;
@@ -138,7 +138,7 @@ static void dock_act(int id, int b) {
     phone_go_tab(SCR_LIB);
     return;
   }
-  int type = id == DOCK_MOVIES ? 2 : id == DOCK_ANIME ? 4 : id == DOCK_CATALOGUE ? 3 : 1;
+  int type = id == DOCK_MOVIES ? 2 : id == DOCK_ANIME ? 4 : id == DOCK_CATALOGUE ? 3 : id == DOCK_LIVE ? 5 : 1;
   if (SCR == SCR_DISC && board_disc_type() == type)
     return;
   board_disc_type_set(type);
@@ -154,17 +154,21 @@ static float dock_item_width(const DockItem *it) {
     return 56;
   return text_width(T(it->label), 15, 600, 0) + 32;
 }
+int phone_tab_on(int type) { /* the tab's add-on or setting is on (Shows, Movies and the rest always are) */
+  return type == 4 ? app_anime_on() : type == 3 ? app_catalogue_on() : type == 5 ? sb_live_available() : 1;
+}
 int phone_dock_bounds(float *x, float *y, float *w, float *h) {
   static const DockItem all[] = {
       { DOCK_SEARCH, 0, "Search", "ph_search" }, { DOCK_HOME, 0, "Home", NULL },
       { DOCK_SHOWS, 1, "Shows", NULL },          { DOCK_MOVIES, 2, "Movies", NULL },
       { DOCK_ANIME, 4, "Anime", NULL },          { DOCK_CATALOGUE, 3, "Catalogue", NULL },
-      { DOCK_LIB, 0, "My List", NULL },          { DOCK_PROFILE, 0, NULL, NULL } };
+      { DOCK_LIVE, 5, "Live TV", NULL },         { DOCK_LIB, 0, "My List", NULL },
+      { DOCK_PROFILE, 0, NULL, NULL } };
   if (!phone_is_tablet() || !dock_shown())
     return 0;
   float total = 8;
   for (size_t i = 0; i < sizeof all / sizeof *all; i++)
-    if (!((all[i].id == DOCK_ANIME && !app_anime_on()) || (all[i].id == DOCK_CATALOGUE && !app_catalogue_on())))
+    if (phone_tab_on(all[i].type))
       total += dock_item_width(&all[i]);
   *x = SB_W / 2 - total / 2;
   *y = phone_top_inset() + 12;
@@ -177,11 +181,12 @@ static void dock_draw(void) {
       { DOCK_SEARCH, 0, "Search", "ph_search" }, { DOCK_HOME, 0, "Home", NULL },
       { DOCK_SHOWS, 1, "Shows", NULL },          { DOCK_MOVIES, 2, "Movies", NULL },
       { DOCK_ANIME, 4, "Anime", NULL },          { DOCK_CATALOGUE, 3, "Catalogue", NULL },
-      { DOCK_LIB, 0, "My List", NULL },          { DOCK_PROFILE, 0, NULL, NULL } };
+      { DOCK_LIVE, 5, "Live TV", NULL },         { DOCK_LIB, 0, "My List", NULL },
+      { DOCK_PROFILE, 0, NULL, NULL } };
   DockItem items[sizeof all / sizeof *all];
   int n = 0, rtl = app_rtl();
   for (size_t i = 0; i < sizeof all / sizeof *all; i++) {
-    if ((all[i].id == DOCK_ANIME && !app_anime_on()) || (all[i].id == DOCK_CATALOGUE && !app_catalogue_on()))
+    if (!phone_tab_on(all[i].type))
       continue;
     items[n++] = all[i];
   }
