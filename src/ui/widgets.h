@@ -6,6 +6,7 @@
 #include "core/anim.h"
 #include "core/stremio.h"
 #include "ui/gl.h"
+#include "ui/img.h"
 
 const char *stream_cache_icon(const Stream *s); /* NULL when the addon gave no cache status */
 
@@ -48,6 +49,7 @@ typedef struct {
               the cut: pre the small one (quick, first), art the sharp one (asked only while no picture waits); the
               poster if neither can be had. 0: art is the poster itself, drawn and fetched ahead as one */
 } CardPrep;
+int card_is_channel(const Item *it); /* a Live TV channel: a 16:9 tile that never opens */
 /* how a card's picture is fitted to its box (img_get_shaped's fit): wide art 1; a poster 0 (it is the box's own shape);
    a Live TV channel's logo 4 (contained, never stretched) */
 int card_fit(const Item *it, int wide);

@@ -30,6 +30,7 @@
 #define STBI_NO_GIF
 #include "stb_image.h"
 #include "ui/palette.h"
+#include "ui/img_contain.h"
 #include "stb_image_write.h"
 #include "src/webp/decode.h"
 
@@ -80,80 +81,6 @@ static unsigned char *resample(const unsigned char *src, int w, int h, float cx,
 }
 static unsigned char *downscale(const unsigned char *src, int w, int h, int nw, int nh) {
   return resample(src, w, h, 0, 0, (float)w, (float)h, nw, nh);
-}
-/* a contained logo (fit 4) sits on a light plate. A wide card (the open one, a landscape row) keeps a band at its foot for
-   the title and the progress line, so the plate and the logo stay above it; the inner margin keeps a logo off the edges */
-#define PLATE_R 244
-#define PLATE_G 244
-#define PLATE_B 246
-static int contain_band(int w, int h) {
-  return w * 10 >= h * 13 ? (int)(h * 0.32f + 0.5f) : 0;
-}
-static int contain_margin(int w, int h) {
-  return (int)((w < h ? w : h) * 0.11f + 0.5f);
-}
-/* fit 4 (a logo, contained): the colour weighted by its alpha so a transparent border leaves no dark or light rim; a
-   shrink is the area average, a growth (never past 3x) is bilinear, not repeated pixels */
-static unsigned char *contain_scale(const unsigned char *src, int w, int h, int nw, int nh) {
-  unsigned char *out = malloc((size_t)nw * nh * 4);
-  if (!out)
-    return NULL;
-  float fx = (float)w / nw, fy = (float)h / nh;
-  for (int y = 0; y < nh; y++)
-    for (int x = 0; x < nw; x++) {
-      float r = 0, g = 0, b = 0, a = 0, n = 0;
-      float sx0, sx1, sy0, sy1;
-      if (fx > 1 || fy > 1) { /* the source span of this pixel */
-        sx0 = x * fx, sx1 = (x + 1) * fx, sy0 = y * fy, sy1 = (y + 1) * fy;
-      } else { /* bilinear: the 2x2 around the pixel's centre */
-        float cx = (x + 0.5f) * fx - 0.5f, cy = (y + 0.5f) * fy - 0.5f;
-        int x0 = (int)floorf(cx), y0 = (int)floorf(cy);
-        float tx = cx - x0, ty = cy - y0;
-        for (int j = 0; j < 2; j++)
-          for (int i = 0; i < 2; i++) {
-            int xx = x0 + i, yy = y0 + j;
-            xx = xx < 0 ? 0 : xx >= w ? w - 1 : xx;
-            yy = yy < 0 ? 0 : yy >= h ? h - 1 : yy;
-            const unsigned char *p = src + ((size_t)yy * w + xx) * 4;
-            float k = (i ? tx : 1 - tx) * (j ? ty : 1 - ty), pa = p[3] * k;
-            r += p[0] * pa;
-            g += p[1] * pa;
-            b += p[2] * pa;
-            a += pa;
-          }
-        unsigned char *o = out + ((size_t)y * nw + x) * 4;
-        if (a > 0.001f) {
-          o[0] = (unsigned char)(r / a + 0.5f);
-          o[1] = (unsigned char)(g / a + 0.5f);
-          o[2] = (unsigned char)(b / a + 0.5f);
-        } else
-          o[0] = o[1] = o[2] = 0;
-        o[3] = (unsigned char)(a + 0.5f);
-        continue;
-      }
-      int x0 = (int)sx0, x1 = (int)ceilf(sx1), y0 = (int)sy0, y1 = (int)ceilf(sy1);
-      x1 = x1 > w ? w : x1 <= x0 ? x0 + 1 : x1;
-      y1 = y1 > h ? h : y1 <= y0 ? y0 + 1 : y1;
-      for (int yy = y0; yy < y1 && yy < h; yy++)
-        for (int xx = x0; xx < x1 && xx < w; xx++) {
-          const unsigned char *p = src + ((size_t)yy * w + xx) * 4;
-          float pa = (float)p[3];
-          r += p[0] * pa;
-          g += p[1] * pa;
-          b += p[2] * pa;
-          a += pa;
-          n++;
-        }
-      unsigned char *o = out + ((size_t)y * nw + x) * 4;
-      if (a > 0.001f) {
-        o[0] = (unsigned char)(r / a + 0.5f);
-        o[1] = (unsigned char)(g / a + 0.5f);
-        o[2] = (unsigned char)(b / a + 0.5f);
-        o[3] = (unsigned char)(a / (n ? n : 1) + 0.5f);
-      } else
-        o[0] = o[1] = o[2] = o[3] = 0;
-    }
-  return out;
 }
 /* rounded corners into the alpha (1 px of smoothing, the colour is kept so filtering leaves no dark rim) */
 static void round_corners(unsigned char *px, int w, int h, float r) {
@@ -469,14 +396,14 @@ static void small_save(const Img *im, const unsigned char *px, int w, int h) {
     ok = stbi_write_png_to_func(wbuf_put, &b, w, h, 4, px, w * 4);
   if (ok && b.n) {
     char key[2400];
-    snprintf(key, sizeof key, "%s:%dx%d:%s", im->fit == 4 ? "smp" : "sm", im->w, im->h, im->url);
+    snprintf(key, sizeof key, "%s:%dx%d:%s", im->fit == FIT_CONTAIN ? "smp" : "sm", im->w, im->h, im->url);
     cache_write(key, b.b, b.n);
   }
   free(b.b);
 }
 static int small_load(Img *im) {
   char key[2400];
-  snprintf(key, sizeof key, "%s:%dx%d:%s", im->fit == 4 ? "smp" : "sm", im->w, im->h, im->url);
+  snprintf(key, sizeof key, "%s:%dx%d:%s", im->fit == FIT_CONTAIN ? "smp" : "sm", im->w, im->h, im->url);
   size_t len = 0;
   if (im->fit == 3 && (im->focal = focal_read(im->src)) < 0)
     return 0; /* (a crop without its subject's place: made again from the picture) */
@@ -561,7 +488,7 @@ static void etc_write(const Img *im, int fmt, int w, int h, const unsigned char 
   memcpy(b + 24, &corner, 4);
   memcpy(b + ETC_HDR, blocks, sz);
   char key[2400];
-  snprintf(key, sizeof key, "%s:%dx%d:%s", im->fit == 4 ? "etp" : "etc", im->w, im->h, im->url);
+  snprintf(key, sizeof key, "%s:%dx%d:%s", im->fit == FIT_CONTAIN ? "etp" : "etc", im->w, im->h, im->url);
   cache_write(key, b, ETC_HDR + sz);
   free(b);
 }
@@ -570,7 +497,7 @@ static int etc_load(Img *im) {
   if (!caps || (im->wantPal && !im->palReady))
     return 0; /* (the colours are made from RGBA: the old way) */
   char key[2400];
-  snprintf(key, sizeof key, "%s:%dx%d:%s", im->fit == 4 ? "etp" : "etc", im->w, im->h, im->url);
+  snprintf(key, sizeof key, "%s:%dx%d:%s", im->fit == FIT_CONTAIN ? "etp" : "etc", im->w, im->h, im->url);
   size_t len = 0;
   unsigned char *d = cache_read(key, 14 * 86400, &len);
   if (!d)
@@ -651,7 +578,7 @@ static int loader_busy(void) { /* under mu: something on screen is loading or wa
 static void enc_run(Img *im) {
   int w = im->pw, h = im->ph, caps = gfx_etc_caps();
   char key[2400];
-  snprintf(key, sizeof key, "%s:%dx%d:%s", im->fit == 4 ? "smp" : "sm", im->w, im->h, im->url);
+  snprintf(key, sizeof key, "%s:%dx%d:%s", im->fit == FIT_CONTAIN ? "smp" : "sm", im->w, im->h, im->url);
   size_t len = 0;
   unsigned char *data = cache_read(key, 14 * 86400, &len);
   if (!data)
@@ -871,45 +798,8 @@ static void decode_part(Img *im, unsigned char *data, size_t len, int fromNet, c
         cy = im->fit == 2 ? 0 : (h - ch) / 2;
       }
     }
-    unsigned char *out;
-    if (im->fit == 4) { /* contain: the whole logo at its own aspect, on a light plate, clear of the card's edges */
-      /* the plate fills the card (a wide card: the part above its text band, the band keeps the card's own surface); the
-         logo is centred in it with an inner margin, never more than three times its own pixels (past that a small logo only
-         turns to blocks) */
-      int band = contain_band(im->w, im->h), pm = contain_margin(im->w, im->h);
-      int aw = im->w - 2 * pm, ah = im->h - band - 2 * pm;
-      if (aw < 1)
-        aw = 1;
-      if (ah < 1)
-        ah = 1;
-      float sc = (float)aw / w < (float)ah / h ? (float)aw / w : (float)ah / h;
-      if (sc > 3.0f)
-        sc = 3.0f;
-      int dw = (int)(w * sc + 0.5f), dh = (int)(h * sc + 0.5f);
-      dw = dw < 1 ? 1 : dw > aw ? aw : dw;
-      dh = dh < 1 ? 1 : dh > ah ? ah : dh;
-      unsigned char *in = contain_scale(px, w, h, dw, dh);
-      out = in ? calloc((size_t)im->w * im->h, 4) : NULL;
-      if (out) {
-        for (long i = 0, n = (long)im->w * (im->h - band); i < n; i++) {
-          out[i * 4] = PLATE_R;
-          out[i * 4 + 1] = PLATE_G;
-          out[i * 4 + 2] = PLATE_B;
-          out[i * 4 + 3] = 255;
-        }
-        int ox = (im->w - dw) / 2, oy = (im->h - band - dh) / 2;
-        for (int y = 0; y < dh; y++)
-          for (int x = 0; x < dw; x++) {
-            const unsigned char *p = in + ((size_t)y * dw + x) * 4;
-            unsigned char *o = out + ((size_t)(oy + y) * im->w + ox + x) * 4;
-            int a = p[3];
-            for (int c = 0; c < 3; c++)
-              o[c] = (unsigned char)((p[c] * a + o[c] * (255 - a) + 127) / 255);
-          }
-      }
-      free(in);
-    } else
-      out = resample(px, w, h, cx, cy, cw, ch, im->w, im->h);
+    unsigned char *out = im->fit == FIT_CONTAIN ? contain_on_plate(px, w, h, im->w, im->h) /* (a channel's logo, whole, on a plate) */
+                                                : resample(px, w, h, cx, cy, cw, ch, im->w, im->h);
     free(px);
     if (!out) {
       im->state = 3;

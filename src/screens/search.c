@@ -1314,10 +1314,11 @@ static void draw(void) {
       }
       if (!t && (!src || !*src || img_shaped_failed(src, 236, 354, 16, card_fit(it, 0))))
         ph_surface(x, y, 236, 354, 16);
-      else
-        if (t && card_fit(it, 0) == 4)
+      else {
+        if (t && card_is_channel(it))
           ph_surface(x, y, 236, 354, 16);
         ph_picture(t, x, y, 236, 354, 16, WHITE_A(255));
+      }
       if (pass && hp > 0)
         hold_trace_draw(x, y, 236, 354, 16, ease_apply(EASE_IN_OUT, hp));
       lift_end(lk, x, y, 236, 354, 16);

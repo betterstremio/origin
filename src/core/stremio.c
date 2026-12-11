@@ -1180,7 +1180,7 @@ const char *sb_poster_of(const Item *it, char *buf, size_t cap) {
     snprintf(buf, cap, "https://images.metahub.space/poster/medium/%s/img", it->id);
     return buf;
   }
-  if (!strcmp(it->type, "tv") && it->logo[0]) {
+  if (sb_is_channel(it) && it->logo[0]) {
     copy_str(buf, cap, it->logo); /* a channel with no poster: its logo is the picture it has */
     return buf;
   }
@@ -1192,13 +1192,18 @@ static const char *bg_of(const Item *it, char *buf, size_t cap) {
     copy_str(buf, cap, it->background);
   else if (sb_is_imdb(it->id))
     snprintf(buf, cap, "https://images.metahub.space/background/medium/%s/img", it->id);
-  else if (!strcmp(it->type, "tv") && it->logo[0] && !it->poster[0])
-    copy_str(buf, cap, it->logo); /* a channel with no poster: its logo is the picture it has */
   else
     copy_str(buf, cap, it->poster);
   return buf;
 }
+int sb_is_channel(const Item *it) {
+  return it && !strcmp(it->type, "tv");
+}
 const char *sb_bg_small(const Item *it, char *buf, size_t cap) {
+  if (sb_is_channel(it)) { /* a channel has no wide picture: its card is the logo on a plate */
+    buf[0] = 0;
+    return buf;
+  }
   bg_of(it, buf, cap);
 /* a desktop: the cards (Continue Watching, rows of stills) are 350 px wide and more on a fine screen: the 1280 px
    picture of live.metahub (a tenth of a megabyte) and TMDB's 780 */
@@ -1241,6 +1246,10 @@ const char *sb_bg_mid(const Item *it, char *buf, size_t cap) {
 }
 /* a card open wide (800 px): TMDB's 780 px picture, a third of the pixels of 1280 to fetch and decode */
 const char *sb_bg_card(const Item *it, char *buf, size_t cap) {
+  if (sb_is_channel(it)) { /* a channel has no wide picture: its card is the logo on a plate */
+    buf[0] = 0;
+    return buf;
+  }
   sb_bg_mid(it, buf, cap);
   if (find_in(buf, "image.tmdb.org/t/p/"))
     replace_in(buf, cap, "/t/p/w1280/", "/t/p/w780/");

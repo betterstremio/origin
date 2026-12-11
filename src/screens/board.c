@@ -249,21 +249,6 @@ int board_focus_pos(int *row, int *col, int *nrows) {
   *nrows = n;
   return SCR == SCR_HOME;
 }
-/* a channel has no wide picture to open into: its card is a 16:9 tile with the logo on a plate, in a row of its own */
-static const char *bg_card(const Item *it, char *buf, size_t cap) {
-  if (card_fit(it, 1) == 4) {
-    buf[0] = 0;
-    return buf;
-  }
-  return sb_bg_card(it, buf, cap);
-}
-static const char *bg_small(const Item *it, char *buf, size_t cap) {
-  if (card_fit(it, 1) == 4) {
-    buf[0] = 0;
-    return buf;
-  }
-  return sb_bg_small(it, buf, cap);
-}
 static float card_w(const Row *r) {
   return r->wide ? RW_W : RC_W;
 }
@@ -458,6 +443,13 @@ static Row *row_add(Board *b, const char *title, int wide, int label) {
   tween_set(&r->a, 1);
   return r;
 }
+/* a catalog row from its definition: channels are 16:9 tiles, everything else keeps the shape the row was added with */
+static void row_set_def(Row *r, const CatalogDef *def) {
+  r->def = *def;
+  if (!strcmp(def->type, "tv")) /* (the one place a catalog row learns it holds channels) */
+    r->wide = 1;
+  r->hasDef = 1;
+}
 /* as on Netflix: the focused card keeps its place at the row's start and the row slides under it, one card a press,
    all the way to its last card. A pointer's hover moves no row: the card opens where it is (a hovered card would
    otherwise slide away from under the pointer, and the next one under it would take the focus, and so on) */
@@ -619,10 +611,7 @@ static void col_search(Board *b) {
     Row *r = row_add(b, ti, 0, 0);
     if (!r)
       break;
-    r->def = x[i];
-    if (!strcmp(r->def.type, "tv"))
-      r->wide = 1; /* channels are 16:9 tiles */
-    r->hasDef = 1;
+    row_set_def(r, &x[i]);
     colPend++;
     sb_catalog_url(x[i].url, x[i].type, 60, on_catalog, tok(b, (int)(r - b->rows)));
   }
@@ -678,10 +667,7 @@ static void col_rows(Board *b, const ColFolder *f) {
     Row *r = row_add(b, x[i].title, 0, 0);
     if (!r)
       break;
-    r->def = x[i];
-    if (!strcmp(r->def.type, "tv"))
-      r->wide = 1; /* channels are 16:9 tiles */
-    r->hasDef = 1;
+    row_set_def(r, &x[i]);
     sb_catalog_url(x[i].url, x[i].type, 60, on_catalog, tok(b, (int)(r - b->rows)));
   }
   if (!nx)
@@ -696,10 +682,7 @@ static void pinned_rows(Board *b) {
       Row *r = row_add(b, x[i].title, 0, 0);
       if (!r)
         return;
-      r->def = x[i];
-      if (!strcmp(r->def.type, "tv"))
-        r->wide = 1; /* channels are 16:9 tiles */
-      r->hasDef = 1;
+      row_set_def(r, &x[i]);
       r->asked = 1; /* (asked here, whole: Home's window must not ask it again) */
       sb_catalog_url(x[i].url, x[i].type, 60, on_catalog, tok(b, (int)(r - b->rows)));
     }
@@ -1255,10 +1238,7 @@ static void build_catalog_rows(Board *b, int disc, int keep) {
     if (!r)
       break;
     int ri = (int)(r - b->rows);
-    r->def = defs[d];
-    if (!strcmp(r->def.type, "tv"))
-      r->wide = 1; /* channels are 16:9 tiles */
-    r->hasDef = 1;
+    row_set_def(r, &defs[d]);
     r->lazyHome = lazyHome;
     if (!kb && !live && !phCat && !lazyHome) {
       r->asked = 1;
@@ -2138,7 +2118,7 @@ static void bill_draw(Board *b) {
   if (k < 1) {
     GLuint under = bill_art(b->billPrev);
     char small[512];
-    if (!under && !cur && b->kind == 1 && bg_small(it, small, sizeof small)[0] && strcmp(small, bu))
+    if (!under && !cur && b->kind == 1 && sb_bg_small(it, small, sizeof small)[0] && strcmp(small, bu))
       under = img_get_shaped(small, 320, 144, 5, 2);
     if (under)
       ph_picture(under, X, Y, W, H, 28, WHITE_A(255));
@@ -2278,15 +2258,12 @@ static void crop_logo(const Item *it, const CardPrep *cp, float x, float y, floa
 }
 /* the open card's own logo and badges (cinematic Home) */
 static void cine_card_art(const Item *it, float ox, float cy, float ow, float ch, float ek, int rtl) {
-  int tv = card_fit(it, 1) == 4; /* a channel: its logo sits on a light plate above a band of the card's own surface, the
-                                    title in that band (no fade over the plate, nothing taller than the band) */
-  if (!tv)
-    gfx_rrect_v(ox, cy + ch * 0.45f, ow, ch * 0.55f, CARD_R, RGBA(0, 0, 0, 0), RGBA(0, 0, 0, (int)(190 * ek)));
+  gfx_rrect_v(ox, cy + ch * 0.45f, ow, ch * 0.55f, CARD_R, RGBA(0, 0, 0, 0), RGBA(0, 0, 0, (int)(190 * ek)));
   char lu[512];
   logo_src(it, lu, sizeof lu);
   float lw, lh;
   GLuint lt;
-  if (logo_fit(lu, 360, tv ? (int)(ch * 0.32f) - 36 : 130, &lw, &lh, &lt))
+  if (logo_fit(lu, 360, 130, &lw, &lh, &lt))
     gfx_image(lt, rtl ? ox + ow - 28 - lw : ox + 28, cy + ch - 28 - lh, lw, lh, 0, WHITE_A((int)(255 * ek)), 0, 0, 1,
               1);
   else if ((!lu[0] || img_failed(lu)) && it->name[0])
@@ -3398,16 +3375,16 @@ static void prep_check(Row *r) {
   r->cpCrop = pc;
 }
 static int card_cuttable(const Row *r, const Item *it) {
-  return !r->wide && !r->ntiles && !r->poster && strncmp(it->id, "anilist:", 8) && strcmp(it->type, "tv"); /* (a channel's logo is never cut) */
+  return !r->wide && !r->ntiles && !r->poster && strncmp(it->id, "anilist:", 8) && !card_is_channel(it); /* (a channel's logo is never cut) */
 }
 /* the card shows its wide picture cut at the subject (pre: the small picture's crop first, fetched ahead; art: the
    sharp one when the queue is idle); 0 when the title has no wide picture */
 static int card_cut(CardPrep *cp, const Item *it) {
   char bu[512];
-  if (!bg_card(it, bu, sizeof bu)[0])
+  if (!sb_bg_card(it, bu, sizeof bu)[0])
     return 0;
   snprintf(cp->art, sizeof cp->art, "%s", bu);
-  if (!bg_small(it, cp->pre, sizeof cp->pre)[0])
+  if (!sb_bg_small(it, cp->pre, sizeof cp->pre)[0])
     snprintf(cp->pre, sizeof cp->pre, "%s", bu);
   cp->crop = 1;
   return 1;
@@ -3528,8 +3505,8 @@ static void row_far_ahead(Row *r) {
   if (r->col >= 0 && r->col < n) {
     char bu[512];
     int fw = r->wide ? cw : (int)CARD_OPEN_W;
-    if (bg_card(&r->items.items[r->col], bu, sizeof bu)[0] && img_seen_shaped(bu, fw, ch, CARD_R, card_fit(&r->items.items[r->col], 1)))
-      img_ahead_shaped(bu, fw, ch, CARD_R, card_fit(&r->items.items[r->col], 1)); /* the one the box shows, including in landscape rows */
+    if (sb_bg_card(&r->items.items[r->col], bu, sizeof bu)[0] && img_seen_shaped(bu, fw, ch, CARD_R, 1))
+      img_ahead_shaped(bu, fw, ch, CARD_R, 1); /* the one the box shows, including in landscape rows */
   }
   img_prefetch_mode(0);
   fill_far(asked, have);
@@ -3559,8 +3536,8 @@ static void row_ahead(Row *r, int cw, int ch) {
       char bu[512];
       if (d && (img_budget_mb() < 80 || !img_has_room()))
         continue;
-      if (bg_card(&r->items.items[i], bu, sizeof bu)[0])
-        img_ahead_shaped(bu, (int)CARD_OPEN_W, ch, CARD_R, card_fit(&r->items.items[i], 1));
+      if (sb_bg_card(&r->items.items[i], bu, sizeof bu)[0])
+        img_ahead_shaped(bu, (int)CARD_OPEN_W, ch, CARD_R, 1);
       continue;
     }
     if (!cp || !cp->crop)
@@ -3866,7 +3843,7 @@ static float lay_w(const RowLay *L, int i) {
 static void card_wide(Board *b, const Row *r, const Item *it, const CardPrep *cp, float x, float ox, float ow, float cy,
                       float cw, float ch, float ek, int rtl, int focused) {
   char bu[512];
-  if (ek <= 0.001f || !bg_card(it, bu, sizeof bu)[0]) {
+  if (ek <= 0.001f || !sb_bg_card(it, bu, sizeof bu)[0]) {
     card_draw_prep(it, cp, x, cy, cw, ch, r->wide, row_label(r, it), 1);
     crop_logo(it, cp, x, cy, cw, ch, 1);
     if (focused) {
@@ -3882,14 +3859,14 @@ static void card_wide(Board *b, const Row *r, const Item *it, const CardPrep *cp
   const char *cu = crop && img_shaped_loaded(cp->art, (int)cw, (int)ch, CARD_R, 3) ? cp->art : crop ? cp->pre : "";
   float fc = crop ? img_shaped_focal(cu, (int)cw, (int)ch, CARD_R, 3) : -1; /* (the same from either: 64 columns) */
   int fw = r->wide ? (int)cw : (int)CARD_OPEN_W;
-  GLuint bt = img_get_shaped(bu, fw, (int)ch, CARD_R, card_fit(it, 1));
+  GLuint bt = img_get_shaped(bu, fw, (int)ch, CARD_R, 1);
   if (ph_hold())
     bt = 0;
   float fade = bt ? gfx_tex_fade(bt) : 0;
   char su[512];
   GLuint sm = 0;
-  if (fade < 1 && !r->wide && bg_small(it, su, sizeof su)[0] && strcmp(su, bu)) {
-    sm = img_get_shaped(su, WIDE_SM_W, WIDE_SM_H, CARD_R * 0.4f, card_fit(it, 1));
+  if (fade < 1 && !r->wide && sb_bg_small(it, su, sizeof su)[0] && strcmp(su, bu)) {
+    sm = img_get_shaped(su, WIDE_SM_W, WIDE_SM_H, CARD_R * 0.4f, 1);
     if (ph_hold())
       sm = 0;
   }
@@ -3930,14 +3907,12 @@ static void card_wide(Board *b, const Row *r, const Item *it, const CardPrep *cp
     wx = rtl ? ox + ow - fw + ((float)fw - cw - left) * (1 - t) : ox - left * (1 - t);
   }
   if (fade < 1 && (!sm || gfx_tex_fade(sm) < 1 || ek < 0.999f)) {
-    if (img_shaped_failed(bu, fw, (int)ch, CARD_R, card_fit(it, 1)) && !ph_hold())
+    if (img_shaped_failed(bu, fw, (int)ch, CARD_R, 1) && !ph_hold())
       ph_surface(ox, cy, ow, ch, CARD_R);
     else
       ph_box(ox, cy, ow, ch, CARD_R);
   }
   gfx_clip_push(ox, cy, ow, ch);
-  if (bt && card_fit(it, 1) == 4)
-    ph_surface(ox, cy, ow, ch, CARD_R); /* a contained logo: the card's own surface shows around it */
   if (sm)
     gfx_image(sm, wx, cy, (float)fw, ch, 0, WHITE_A((int)(255 * ek)), 0, 0, 1, 1);
   if (fc >= 0 && fade < 1 && ek < 0.999f && !ph_hold()) {
@@ -3947,8 +3922,8 @@ static void card_wide(Board *b, const Row *r, const Item *it, const CardPrep *cp
   if (bt)
     gfx_image(bt, wx, cy, (float)fw, ch, 0, WHITE_A(255), 0, 0, 1, 1);
   if (!crop && !r->wide && cp && cp->art[0] && ek < 0.999f && !ph_hold() &&
-      img_shaped_loaded(cp->art, (int)cw, (int)ch, CARD_R, card_fit(it, 0))) /* the poster the card showed fades out as it opens */
-    gfx_image(img_get_shaped(cp->art, (int)cw, (int)ch, CARD_R, card_fit(it, 0)), rtl ? ox + ow - cw : ox, cy, cw, ch, 0,
+      img_shaped_loaded(cp->art, (int)cw, (int)ch, CARD_R, 0)) /* the poster the card showed fades out as it opens */
+    gfx_image(img_get_shaped(cp->art, (int)cw, (int)ch, CARD_R, 0), rtl ? ox + ow - cw : ox, cy, cw, ch, 0,
               WHITE_A((int)(255 * (1 - ek))), 0, 0, 1, 1);
   gfx_clip_pop();
   if (fc >= 0)
@@ -3987,7 +3962,7 @@ static void row_draw(Board *b, Row *r, int ri, float y, int near, float rowA) {
   if (i1 > r->items.n - 1)
     i1 = r->items.n - 1;
   float ek = active && ri == b->expRow && r->col == b->expCol && !r->ntiles &&
-                     !(r->col < r->items.n && card_fit(&r->items.items[r->col], 1) == 4) /* a channel's tile never opens */
+                     !(r->col < r->items.n && card_is_channel(&r->items.items[r->col])) /* a channel's tile never opens */
                  ? b->exp.v * (r->wide ? 1 : lay_w(&L, r->col))
                  : 0,
         ex = r->wide ? 0 : lay_ex(&L, r->col); /* the card open: this much wider; the ones after it make room */
@@ -4078,15 +4053,15 @@ static void row_draw(Board *b, Row *r, int ri, float y, int near, float rowA) {
       if (i < 0 || i >= r->items.n)
         continue;
       const Item *wi = &r->items.items[i];
-      if (!bg_card(wi, wideSrc, sizeof wideSrc)[0] || img_shaped_loaded(wideSrc, fw0, (int)ch, CARD_R, card_fit(wi, 1)))
+      if (!sb_bg_card(wi, wideSrc, sizeof wideSrc)[0] || img_shaped_loaded(wideSrc, fw0, (int)ch, CARD_R, 1))
         continue;
       img_prefetch_mode(d != 0 || !active);
-      if (!r->wide && bg_small(wi, smallSrc, sizeof smallSrc)[0] && strcmp(smallSrc, wideSrc))
-        img_get_shaped(smallSrc, WIDE_SM_W, WIDE_SM_H, CARD_R * 0.4f, card_fit(wi, 1));
+      if (!r->wide && sb_bg_small(wi, smallSrc, sizeof smallSrc)[0] && strcmp(smallSrc, wideSrc))
+        img_get_shaped(smallSrc, WIDE_SM_W, WIDE_SM_H, CARD_R * 0.4f, 1);
       if (landed && d == 0)
-        img_urgent_shaped(wideSrc, fw0, (int)ch, CARD_R, card_fit(wi, 1));
+        img_urgent_shaped(wideSrc, fw0, (int)ch, CARD_R, 1);
       else if (d == 0 || (active && d <= 2 && img_has_room()))
-        img_get_shaped(wideSrc, fw0, (int)ch, CARD_R, card_fit(wi, 1));
+        img_get_shaped(wideSrc, fw0, (int)ch, CARD_R, 1);
     }
     img_prefetch_mode(0);
   }
@@ -4129,7 +4104,7 @@ static void row_draw(Board *b, Row *r, int ri, float y, int near, float rowA) {
       gfx_opacity_pop();
     if (hp > 0)
       hold_trace_draw(x, cy, cw, ch, CARD_R, ease_apply(EASE_IN_OUT, hp));
-    if (card_fit(&r->items.items[r->col], 1) == 4)
+    if (card_is_channel(&r->items.items[r->col]))
       lift_ring(lk, ox, cy, ow, ch, CARD_R); /* a channel's tile does not open: its focus is the lift and the ring */
     lift_end(lk, ox, cy, ow, ch, CARD_R);
     if (b->cine && ek > 0.001f)
@@ -4239,8 +4214,8 @@ static void home_pin(Board *b) {
     int cw = (int)card_w(r), ch = (int)card_h(r);
     if (r->col >= 0 && r->col < r->items.n) {
       char bu[512];
-      img_pin_shaped(bg_card(&r->items.items[r->col], bu, sizeof bu), r->wide ? cw : (int)CARD_OPEN_W, ch, CARD_R,
-                     card_fit(&r->items.items[r->col], 1));
+      img_pin_shaped(sb_bg_card(&r->items.items[r->col], bu, sizeof bu), r->wide ? cw : (int)CARD_OPEN_W, ch, CARD_R,
+                     1);
     }
     for (int c = 0; c < 14 && c < r->items.n; c++) {
       int hold;

@@ -260,7 +260,7 @@ static int phone_art_fit(const char *url, float x, float y, float w, float h, fl
   GLuint t = url && *url ? img_get_shaped(url, pw, ph, r, fit) : 0;
   if (url && *url)
     pic_note(t != 0, t == 0 && !img_shaped_failed(url, pw, ph, r, fit)); /* (a picture that cannot come is not waited for) */
-  if (fit == 4 && t)
+  if (fit == FIT_CONTAIN && t)
     gfx_rrect(x, y, w, h, r, PH_SURF); /* a contained logo leaves the card's edges clear */
   return ph_picture(t, x, y, w, h, r, WHITE_A(255));
 }
@@ -274,7 +274,7 @@ void phone_press_scale(int pressed, float x, float y, float w, float h) {
 void phone_poster(const Item *it, float x, float y, float w, float h) {
   char pb[512];
   const char *u = sb_poster_of(it, pb, sizeof pb);
-  if (!phone_art_fit(u, x, y, w, h, PH_R, card_fit(it, 0) == 4 ? 4 : 1) && !(u && *u)) { /* no poster at all: its name on the card */
+  if (!phone_art_fit(u, x, y, w, h, PH_R, card_is_channel(it) ? FIT_CONTAIN : 1) && !(u && *u)) { /* no poster at all: its name on the card */
     gfx_rrect(x, y, w, h, PH_R, PH_SURF);
     text_draw_wrapped(it->name, x + 8, y + h / 2 - 18, w - 16, 3, PH_TX_SMALL, 600, PH_TXT2, 0, ALIGN_CENTER, 0);
   }
@@ -285,10 +285,8 @@ void phone_poster(const Item *it, float x, float y, float w, float h) {
 }
 void phone_wide(const Item *it, float x, float y, float w, float h) {
   char bb[512];
-  if (card_fit(it, 1) == 4) { /* a channel: its logo on the plate above the name's band (no wide picture to cut) */
-    const char *lu = sb_poster_of(it, bb, sizeof bb);
-    gfx_rrect(x, y, w, h, PH_R, PH_SURF);
-    phone_art_fit(lu, x, y, w, h, PH_R, 4);
+  if (card_is_channel(it)) { /* a channel: its logo on the plate (phone_art_fit draws it) above the name (no wide picture) */
+    phone_art_fit(sb_poster_of(it, bb, sizeof bb), x, y, w, h, PH_R, FIT_CONTAIN);
     text_draw(it->name, x + 10, y + h - 30, PH_TX_SMALL + 1, 700, PH_TXT, 0, w - 20, ALIGN_LEFT);
     return;
   }
