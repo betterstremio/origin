@@ -3766,6 +3766,15 @@ static void shuffle_clear(void) {
   shuffleIds = NULL;
   shuffleCount = shufflePos = 0;
 }
+/* the queue follows whatever episode is loaded: a queued one moves the position, any other leaves the shuffle */
+static void shuffle_follow(const char *vid) {
+  for (int i = 0; shuffleIds && i < shuffleCount; i++)
+    if (!strcmp(vid, shuffleIds[i])) {
+      shufflePos = i;
+      return;
+    }
+  shuffle_clear();
+}
 static void choose_prepared(const char *vid, int fromStart);
 static void go_next(void);
 static void next_auto(void);
@@ -5669,15 +5678,6 @@ void player_key(int k, int down) {
 
 /* ---- open / start / close ---- */
 static void fill_from_meta(void) {
-  if (shuffleIds && strcmp(P.vid, shuffleIds[shufflePos])) {
-    int pos = 0;
-    while (pos < shuffleCount && strcmp(P.vid, shuffleIds[pos]))
-      pos++;
-    if (pos < shuffleCount)
-      shufflePos = pos;
-    else
-      shuffle_clear(); /* an episode outside the queue returns to normal episode order */
-  }
   if (shuffleIds && shufflePos + 1 < shuffleCount) {
     P.next.has = 1;
     snprintf(P.next.vid, sizeof P.next.vid, "%s", shuffleIds[shufflePos + 1]);
@@ -6306,6 +6306,7 @@ static void prepare(const char *vid, double startAt, int keepSubs) {
   snprintf(P.type, sizeof P.type, "%s", type);
   snprintf(P.id, sizeof P.id, "%s", id);
   snprintf(P.vid, sizeof P.vid, "%s", v);
+  shuffle_follow(P.vid);
   snprintf(P.name, sizeof P.name, "%s", name);
   snprintf(P.poster, sizeof P.poster, "%s", poster);
   snprintf(P.bg, sizeof P.bg, "%s", bg);
@@ -6494,7 +6495,7 @@ static void next_auto(void) {
   mark_watched();
   save_progress(1);
   if (shuffleIds && shufflePos + 1 < shuffleCount) {
-    choose_prepared(shuffleIds[++shufflePos], 1);
+    choose_prepared(shuffleIds[shufflePos + 1], 1); /* prepare() moves the position */
     return;
   }
   char vid[80];
