@@ -765,15 +765,29 @@ static const char *chipLabel(int i) {
          : i == NAV_LIVE      ? T("Live TV")
                               : T("My List");
 }
-static int catVis = 1, aniVis, liveVis; /* the Catalogue / Anime words are on the bar (read once per layout and frame) */
 int app_catalogue_on(void) {
   return strcmp(store_get("catalogueTab", "true"), "false") != 0;
 }
 int app_anime_on(void) {
   return strcmp(store_get("animeTab", "false"), "true") == 0;
 }
+int app_disc_tab_on(int t) {
+  return t == 1   ? strcmp(store_get("showsTab", "true"), "false") != 0
+         : t == 2 ? strcmp(store_get("moviesTab", "true"), "false") != 0
+         : t == 3 ? app_catalogue_on()
+         : t == 4 ? app_anime_on()
+         : t == 5 ? !strcmp(store_get("liveTab", "false"), "true") && sb_live_available()
+                  : 0;
+}
+static int liveVis; /* Live TV was on the bar at its last layout (its addon can come or go) */
 static int chipOn(int i) {
-  return i == NAV_CATALOGUE ? catVis : i == NAV_ANIME ? aniVis : i == NAV_LIVE ? liveVis : 1;
+  int t = i == NAV_SHOWS       ? 1
+          : i == NAV_MOVIES    ? 2
+          : i == NAV_CATALOGUE ? 3
+          : i == NAV_ANIME     ? 4
+          : i == NAV_LIVE      ? 5
+                               : 0;
+  return !t || app_disc_tab_on(t);
 }
 /* the tab a page belongs to: a collection tile's page is the Catalogue's, the other pages under a tab are counted as
    Home's */
@@ -810,9 +824,7 @@ static int chipFocused(int i) {
 #endif
 static void topnav_layout(void) {
   float pad = 36, w[NAV_N] = { 0 }, tot = 0;
-  catVis = app_catalogue_on();
-  aniVis = app_anime_on();
-  liveVis = sb_live_available();
+  liveVis = app_disc_tab_on(5);
   for (int pass = 0; pass < 3; pass++) {
     tot = BAR_H;
     w[NAV_SEARCH] = BAR_H;
@@ -918,6 +930,12 @@ static void topnav_flush(int drop) {
   topNav.want = -1;
   if (drop)
     return;
+  if (!chipOn(w)) { /* Live TV's addon went while the pill travelled: the pill back on the page's own tab */
+    int c = tab_of(tab_scr());
+    topNav.idx = c >= 0 && chipOn(c) ? c : NAV_HOME;
+    topnav_paint();
+    return;
+  }
   topNav.idx = -1;
   topnav_switch(w);
 }
@@ -1072,10 +1090,8 @@ static void caret_draw(float x, float cy, uint32_t c) {
   gfx_quad_pts(px, py, cc);
 } /* a small down caret beside the picture */
 void topnav_draw(void) {
-  if (liveVis != sb_live_available())
-    topNav.laidOut = 0;
-  catVis = app_catalogue_on();
-  aniVis = app_anime_on();
+  if (liveVis != app_disc_tab_on(5))
+    topNav.laidOut = 0; /* Live TV's addon came or went */
   if (!topNav.laidOut)
     topnav_paint();
   int signin = SCR == SCR_LOGIN;
@@ -1557,11 +1573,19 @@ void app_touch(void) {
 /* the page Settings or Search was opened from: its colour key pressed again there goes back to it */
 static Scr colorFrom;
 static int colorFromSet;
+/* the Discover tab on show (the first, mixed board is counted as Shows, as the bar does) */
+static int disc_cur(void) {
+  int t = board_disc_type();
+  return t ? t : 1;
+}
 void app_go(Scr s, const void *params, int noStack) {
 #if SB_PRECISE_POINTER_NAV
   wheelPage++;
 #endif
   idle_touch();
+  int gone = s == SCR_DISC && !app_disc_tab_on(disc_cur());
+  if (gone)
+    s = SCR_HOME; /* a tab no longer shown (Settings > Tabs, Live TV's addon gone), from Back or a colour key: Home */
   if (!noStack && SCR != s) {
     float ox, oy;
     int has = 1;
@@ -1628,6 +1652,8 @@ void app_go(Scr s, const void *params, int noStack) {
       xmvT.on = 0;
   }
   navf.kind = NAV_NONE;
+  if (gone)
+    topNav.idx = NAV_HOME; /* (the caller lit the tab it asked for) */
   if (screens[s] && screens[s]->enter)
     screens[s]->enter(params);
   text_gc();
@@ -2690,6 +2716,8 @@ void app_tick(float dt) {
     login_glow_bake(); /* (the sign-in's glass: the glows under it) */
   amb_bake();
   topnav_tick(dt);
+  if (SCR == SCR_DISC && app_splash_done && !player_open() && !app_overlay && !app_disc_tab_on(disc_cur()))
+    app_go(SCR_DISC, NULL, 1); /* the page's tab went (switched off from the phone app, its addon gone): Home */
   bg_tick(dt);
   sync_tick();
   recs_tick();

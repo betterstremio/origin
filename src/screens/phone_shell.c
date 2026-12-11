@@ -154,8 +154,8 @@ static float dock_item_width(const DockItem *it) {
     return 56;
   return text_width(T(it->label), 15, 600, 0) + 32;
 }
-int phone_tab_on(int type) { /* the tab's add-on or setting is on (Shows, Movies and the rest always are) */
-  return type == 4 ? app_anime_on() : type == 3 ? app_catalogue_on() : type == 5 ? sb_live_available() : 1;
+int phone_tab_on(int type) { /* Search, Home, My List (no type) always are */
+  return !type || app_disc_tab_on(type);
 }
 int phone_dock_bounds(float *x, float *y, float *w, float *h) {
   static const DockItem all[] = {
