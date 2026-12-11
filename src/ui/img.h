@@ -6,14 +6,17 @@
 #include <stddef.h>
 #include "ui/gl.h"
 #include "ui/palette.h"
+#define FIT_CONTAIN \
+  4 /* img_get_shaped's fit 4: the whole picture at its own aspect, centred, on a plate (a channel's logo) */
 
 int img_init(const char *cacheDir);
 /* w,h = the size the picture is shown at (layout units); the decode scales to cover it. Returns the
    texture or 0. Also reports the texture's own aspect so the caller can cover-crop. */
 GLuint img_get(const char *url, int w, int h, float *aspect);
 /* the same picture made to fit the box exactly (fit 0: stretched to it, 1: cover-cropped at the
-   centre, 2: cover-cropped from the top) with its corners rounded by `radius` (layout units), so it
-   draws with the plain image program. A variant of its own; shares the download with img_get. */
+   centre, 2: cover-cropped from the top, FIT_CONTAIN: contained whole at its own aspect, centred, the rest clear: a
+   channel's logo) with its corners rounded by `radius` (layout units), so it draws with the plain image program. A
+   variant of its own; shares the download with img_get. */
 GLuint img_get_shaped(const char *url, int w, int h, float radius, int fit);
 int img_shaped_loaded(const char *url, int w, int h, float radius, int fit);
 int img_shaped_failed(const char *url, int w, int h, float radius, int fit);

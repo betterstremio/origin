@@ -115,6 +115,14 @@ int main(void) {
     printf("FAIL best_lang_known\n");
     fails++;
   }
+  /* the Sources-only picker lists a code only if it is known: the ones it offers all are */
+  static const char *const offered[] = { "eng", "ara", "fre", "spa", "ger", "ita", "por", "pob", "rus", "tur", "pol", "dut",
+                                         "swe", "heb", "hin", "tam", "tel", "mal", "kan", "ben", "mar", "pan", "jpn", "kor", "chi" };
+  for (size_t i = 0; i < sizeof offered / sizeof *offered; i++)
+    if (!best_lang_known(offered[i])) {
+      printf("FAIL picker language %s not known\n", offered[i]);
+      fails++;
+    }
   /* the pick: same quality, the wanted language wins */
   Stream a = mk("Addon", "Parasite 2019 1080p WEB-DL ENG"), b = mk("Addon", "Parasite 2019 1080p WEB-DL KOR");
   const Stream *l[2] = { &a, &b };

@@ -31,7 +31,7 @@ static Uint32 libSyncT;
 static int libSyncing;
 
 /* ---- small helpers ------------------------------------------------------------------------ */
-static void urlenc(const char *s, char *out, size_t cap) {
+static int urlenc(const char *s, char *out, size_t cap) { /* 1: all of s fitted; 0: cut short */
   size_t o = 0;
   static const char *hex = "0123456789ABCDEF";
   for (; *s && o + 4 < cap; s++) {
@@ -46,6 +46,7 @@ static void urlenc(const char *s, char *out, size_t cap) {
     }
   }
   out[o] = 0;
+  return !*s;
 }
 static void now_iso(char *out, size_t cap) {
   time_t t = time(NULL);
@@ -1181,6 +1182,10 @@ const char *sb_poster_of(const Item *it, char *buf, size_t cap) {
     snprintf(buf, cap, "https://images.metahub.space/poster/medium/%s/img", it->id);
     return buf;
   }
+  if (sb_is_channel(it) && it->logo[0]) {
+    copy_str(buf, cap, it->logo); /* a channel with no poster: its logo is the picture it has */
+    return buf;
+  }
   buf[0] = 0;
   return buf;
 }
@@ -1193,7 +1198,14 @@ static const char *bg_of(const Item *it, char *buf, size_t cap) {
     copy_str(buf, cap, it->poster);
   return buf;
 }
+int sb_is_channel(const Item *it) {
+  return it && !strcmp(it->type, "tv");
+}
 const char *sb_bg_small(const Item *it, char *buf, size_t cap) {
+  if (sb_is_channel(it)) { /* a channel has no wide picture: its card is the logo on a plate */
+    buf[0] = 0;
+    return buf;
+  }
   bg_of(it, buf, cap);
 /* a desktop: the cards (Continue Watching, rows of stills) are 350 px wide and more on a fine screen: the 1280 px
    picture of live.metahub (a tenth of a megabyte) and TMDB's 780 */
@@ -1236,6 +1248,10 @@ const char *sb_bg_mid(const Item *it, char *buf, size_t cap) {
 }
 /* a card open wide (800 px): TMDB's 780 px picture, a third of the pixels of 1280 to fetch and decode */
 const char *sb_bg_card(const Item *it, char *buf, size_t cap) {
+  if (sb_is_channel(it)) { /* a channel has no wide picture: its card is the logo on a plate */
+    buf[0] = 0;
+    return buf;
+  }
   sb_bg_mid(it, buf, cap);
   if (find_in(buf, "image.tmdb.org/t/p/"))
     replace_in(buf, cap, "/t/p/w1280/", "/t/p/w780/");
@@ -3040,9 +3056,14 @@ static int stream_parse(Stream *o, const cJSON *s, const char *addon) {
   else if (yt && *yt)
     snprintf(o->url, sizeof o->url, "ytid:%s", yt); /* played through the trailers' YouTube path */
   else if (ih && *ih) {
+    for (int k = 0; k < 40; k++)
+      if (!isxdigit((unsigned char)ih[k]))
+        return 0; /* a v1 info-hash is 40 hex digits; the engine takes those 40 and nothing else (p2p.c) */
     const cJSON *fi = cJSON_GetObjectItemCaseSensitive(s, "fileIdx");
-    int o2 = cJSON_IsNumber(fi) ? snprintf(o->url, sizeof o->url, "p2p://%s/%d?", ih, (int)fi->valuedouble)
-                                : snprintf(o->url, sizeof o->url, "p2p://%s/?", ih);
+    double fv = cJSON_IsNumber(fi) ? fi->valuedouble : 0;
+    int idx = fv > INT_MIN && fv < INT_MAX ? (int)fv : fv > 0 ? INT_MAX : -1; /* (as before for every number an int holds) */
+    size_t o2 = (size_t)(cJSON_IsNumber(fi) ? snprintf(o->url, sizeof o->url, "p2p://%.40s/%d?", ih, idx)
+                                            : snprintf(o->url, sizeof o->url, "p2p://%.40s/?", ih));
     const cJSON *src = js_arr(s, "sources"), *t;
     int nt = 0;
     if (src)
@@ -3051,8 +3072,12 @@ static int stream_parse(Stream *o, const cJSON *s, const char *addon) {
           continue;
         if (!strncmp(t->valuestring, "tracker:", 8)) {
           char e[512];
-          urlenc(t->valuestring + 8, e, sizeof e);
-          o2 += snprintf(o->url + o2, sizeof o->url - o2, "%str=%s", nt ? "&" : "", e);
+          if (!urlenc(t->valuestring + 8, e, sizeof e))
+            continue; /* cut short it would name another address */
+          size_t el = strlen(e);
+          if (o2 + el + 5 >= sizeof o->url)
+            continue; /* ("&tr=", the address and the end): a shorter one further on may still fit */
+          o2 += (size_t)snprintf(o->url + o2, sizeof o->url - o2, "%str=%s", nt ? "&" : "", e);
           nt++;
         }
       }

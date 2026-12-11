@@ -1307,15 +1307,18 @@ static void draw(void) {
       const char *src = L && L->poster && L->poster[0] ? L->poster : i < SMAX ? S.pu[i] : "";
       unsigned long long lk = lift_key(&S, i);
       lift_begin(lk, pass, pass ? hp : 0, x, y, 236, 354, 16);
-      GLuint t = src && *src ? img_get_shaped(src, 236, 354, 16, 0) : 0;
+      GLuint t = src && *src ? img_get_shaped(src, 236, 354, 16, card_fit(it, 0)) : 0;
       if (t && i == 0 && (qLogged & 6) == 4) {
         qLogged |= 2;
         SSTAT("first poster on screen");
       }
-      if (!t && (!src || !*src || img_shaped_failed(src, 236, 354, 16, 0)))
+      if (!t && (!src || !*src || img_shaped_failed(src, 236, 354, 16, card_fit(it, 0))))
         ph_surface(x, y, 236, 354, 16);
-      else
+      else {
+        if (t && card_is_channel(it))
+          ph_surface(x, y, 236, 354, 16);
         ph_picture(t, x, y, 236, 354, 16, WHITE_A(255));
+      }
       if (pass && hp > 0)
         hold_trace_draw(x, y, 236, 354, 16, ease_apply(EASE_IN_OUT, hp));
       lift_end(lk, x, y, 236, 354, 16);

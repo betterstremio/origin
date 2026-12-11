@@ -39,6 +39,7 @@ float phone_content_top(void); /* the first clear content line below the tablet 
 float phone_bottom(void); /* where the page ends: the tab bar's top and navigation-bar safe area */
 int phone_back(void); /* Back on a phone (app.c): 1 when handled */
 void phone_go_tab(int scr); /* a tab: the page stack starts again from it */
+int phone_tab_on(int type); /* a tab (a board type: 3 Catalogue, 4 Anime, 5 Live TV) is available */
 void phone_tab_gone(int dtype); /* Settings hid that tab (settings.c): if it is open or Back's page, Home is shown */
 
 /* pieces every phone page draws */

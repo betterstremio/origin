@@ -556,8 +556,16 @@ static void card_art(const char *src, float x, float y, float w, float h, float 
     *shown = 1;
     return;
   } /* named: it can fly */
+  if (fit == FIT_CONTAIN && tex)
+    ph_surface(x, y, w, h, r); /* a contained logo leaves the box's edges clear: the card's own surface shows there */
   if (ph_picture(tex, x, y, w, h, r, WHITE_A(255)))
     *shown = 1; /* corners are in the picture: the plain program */
+}
+int card_is_channel(const Item *it) {
+  return sb_is_channel(it);
+}
+int card_fit(const Item *it, int wide) {
+  return card_is_channel(it) ? FIT_CONTAIN : wide ? 1 : 0; /* a channel's logo is contained */
 }
 void card_prep(CardPrep *cp, const Item *it, int wide, const char *artOverride) {
   cp->lg = i18n_gen();
@@ -576,7 +584,7 @@ void card_prep(CardPrep *cp, const Item *it, int wide, const char *artOverride) 
     snprintf(cp->pre, sizeof cp->pre, "%s", artOverride);
   } /* the card shows the address as a poster; the fetch ahead asks for it as given */
   else {
-    if (wide)
+    if (wide && !card_is_channel(it))
 #if SB_IMG_WIDE_SHARP
       /* Windows: the open card's picture (TMDB's 780, live.metahub's 1280x720). The small one (TMDB's 300, metahub's
          480x270) showed soft on Continue Watching's 500x281 cards, sharp only when one opened; now both share one */
@@ -656,13 +664,13 @@ static int card_body(const Item *it, const CardPrep *cp, float x, float y, float
         fill_why(img_why_shaped(cp->art, (int)w, (int)h, CARD_R, 3));
     }
   } else {
-    card_art(cp->art, x, y, w, h, CARD_R, cp->crop ? 3 : wide ? 1 : 0, loadArt, &shown);
+    card_art(cp->art, x, y, w, h, CARD_R, cp->crop ? 3 : card_fit(it, wide), loadArt, &shown);
     if (cp->crop && strcmp(cp->pre, cp->art))
       img_drop_shaped(cp->pre, (int)w, (int)h, CARD_R, 3); /* the sharp one is in: the quick one goes */
   }
   if (shown < 0 && cp->crop) { /* no wide picture to cut it from: the poster */
     char pu[512];
-    card_art(sb_poster_of(it, pu, sizeof pu), x, y, w, h, CARD_R, 0, loadArt, &shown);
+    card_art(sb_poster_of(it, pu, sizeof pu), x, y, w, h, CARD_R, card_fit(it, 0), loadArt, &shown);
   }
   gfx_clip_push(x, y, w, h);
   if (shown < 0)
@@ -830,6 +838,11 @@ float lift_begin_z(unsigned long long key, int focused, float hold, float x, flo
   if (k > 0.002f)
     gfx_shadow(x, y + 14, w, h, r, 34, BLACK_A((int)(160 * k)));
   return k;
+}
+void lift_ring(unsigned long long key, float x, float y, float w, float h, float r) {
+  LiftE *e = lift_find(key, 0);
+  if (e && e->k.v > 0.002f)
+    gfx_ring_out(x, y, w, h, r, 3, acc_a(0.95f * e->k.v));
 }
 void lift_end(unsigned long long key, float x, float y, float w, float h, float r) {
   LiftE *e = lift_find(key, 0);

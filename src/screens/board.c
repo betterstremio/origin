@@ -443,6 +443,13 @@ static Row *row_add(Board *b, const char *title, int wide, int label) {
   tween_set(&r->a, 1);
   return r;
 }
+/* a catalog row from its definition: channels are 16:9 tiles, everything else keeps the shape the row was added with */
+static void row_set_def(Row *r, const CatalogDef *def) {
+  r->def = *def;
+  if (!strcmp(def->type, "tv")) /* (the one place a catalog row learns it holds channels) */
+    r->wide = 1;
+  r->hasDef = 1;
+}
 /* as on Netflix: the focused card keeps its place at the row's start and the row slides under it, one card a press,
    all the way to its last card. A pointer's hover moves no row: the card opens where it is (a hovered card would
    otherwise slide away from under the pointer, and the next one under it would take the focus, and so on) */
@@ -604,8 +611,7 @@ static void col_search(Board *b) {
     Row *r = row_add(b, ti, 0, 0);
     if (!r)
       break;
-    r->def = x[i];
-    r->hasDef = 1;
+    row_set_def(r, &x[i]);
     colPend++;
     sb_catalog_url(x[i].url, x[i].type, 60, on_catalog, tok(b, (int)(r - b->rows)));
   }
@@ -661,8 +667,7 @@ static void col_rows(Board *b, const ColFolder *f) {
     Row *r = row_add(b, x[i].title, 0, 0);
     if (!r)
       break;
-    r->def = x[i];
-    r->hasDef = 1;
+    row_set_def(r, &x[i]);
     sb_catalog_url(x[i].url, x[i].type, 60, on_catalog, tok(b, (int)(r - b->rows)));
   }
   if (!nx)
@@ -677,8 +682,7 @@ static void pinned_rows(Board *b) {
       Row *r = row_add(b, x[i].title, 0, 0);
       if (!r)
         return;
-      r->def = x[i];
-      r->hasDef = 1;
+      row_set_def(r, &x[i]);
       r->asked = 1; /* (asked here, whole: Home's window must not ask it again) */
       sb_catalog_url(x[i].url, x[i].type, 60, on_catalog, tok(b, (int)(r - b->rows)));
     }
@@ -696,7 +700,7 @@ static void live_favourites(Board *b) {
   Item *items = calloc((size_t)n, sizeof *items);
   if (!items)
     return;
-  Row *r = row_add(b, T("Favourite channels"), 0, 0);
+  Row *r = row_add(b, T("Favourite channels"), 1, 0);
   if (!r) {
     free(items);
     return;
@@ -1234,8 +1238,7 @@ static void build_catalog_rows(Board *b, int disc, int keep) {
     if (!r)
       break;
     int ri = (int)(r - b->rows);
-    r->def = defs[d];
-    r->hasDef = 1;
+    row_set_def(r, &defs[d]);
     r->lazyHome = lazyHome;
     if (!kb && !live && !phCat && !lazyHome) {
       r->asked = 1;
@@ -1495,6 +1498,19 @@ static int first_visible_row(Board *b, int from, int dir) {
     if (!b->rows[i].hidden && !b->rows[i].closing)
       return i;
   return -1;
+}
+
+/* Live TV shows no row yet and none is still to come: the rows stay hidden until they load, so there are none only when
+   there is no row, when every row has answered (empty or failed), or a moment after the page was built (as the
+   Catalogue does) */
+static int live_nothing(const Board *b) {
+  int pending = 0;
+  for (int i = 0; i < b->n; i++)
+    if (!b->rows[i].hidden)
+      return 0;
+    else if (b->rows[i].hasDef && !b->rows[i].resolved)
+      pending = 1;
+  return !b->n || !pending || app_now() - liveAt > 6;
 }
 
 /* ---- the hero ---- */
@@ -3372,7 +3388,8 @@ static void prep_check(Row *r) {
   r->cpCrop = pc;
 }
 static int card_cuttable(const Row *r, const Item *it) {
-  return !r->wide && !r->ntiles && !r->poster && strncmp(it->id, "anilist:", 8);
+  return !r->wide && !r->ntiles && !r->poster && strncmp(it->id, "anilist:", 8) &&
+         !card_is_channel(it); /* (a channel's logo is never cut) */
 }
 /* the card shows its wide picture cut at the subject (pre: the small picture's crop first, fetched ahead; art: the
    sharp one when the queue is idle); 0 when the title has no wide picture */
@@ -3396,8 +3413,8 @@ static const CardPrep *row_prep(Row *r, int i, int near, int *hold, int *changed
   CardPrep *cp = &r->cp[i];
   if (r->cpSt[i] == 1) {
     if (!cp->crop && cp->art[0] && card_cuttable(r, &r->items.items[i]) &&
-        img_shaped_failed(cp->art, (int)card_w(r), (int)card_h(r), CARD_R, 0) && card_cut(cp, &r->items.items[i]) &&
-        changed)
+        img_shaped_failed(cp->art, (int)card_w(r), (int)card_h(r), CARD_R, card_fit(&r->items.items[i], 0)) &&
+        card_cut(cp, &r->items.items[i]) && changed)
       *changed = 1; /* the poster did not load: the title's wide picture takes its place */
     return cp;
   }
@@ -3439,7 +3456,7 @@ static void row_prefetch(Row *r, int slot, int from, int to) {
   r->pf[slot][0] = from;
   r->pf[slot][1] = to;
   int wait = 0;
-  int cw = (int)card_w(r), ch = (int)card_h(r), fit = r->wide ? 1 : 0;
+  int cw = (int)card_w(r), ch = (int)card_h(r);
   img_prefetch_mode(1);
   for (int i = from; i <= to; i++) {
     int hold, ch2;
@@ -3448,6 +3465,7 @@ static void row_prefetch(Row *r, int slot, int from, int to) {
       continue;
     if (r->cpSt[i] != 1)
       wait = 1;
+    int fit = card_fit(&r->items.items[i], r->wide);
     int back =
         cp->crop && img_back_shaped(cp->art, cw, ch, CARD_R, 3); /* shown before: the sharp one comes straight back */
     if ((!same || ch2 || again) && cp->pre[0] && !(cp->crop && img_shaped_loaded(cp->art, cw, ch, CARD_R, 3)))
@@ -3482,8 +3500,9 @@ static void row_far_ahead(Row *r) {
     if (!cp || hold)
       continue;
     if (!cp->crop) {
-      if (img_seen_shaped(cp->art, cw, ch, CARD_R, r->wide ? 1 : 0))
-        img_ahead_shaped(cp->art, cw, ch, CARD_R, r->wide ? 1 : 0);
+      int fit = card_fit(&r->items.items[i], r->wide);
+      if (img_seen_shaped(cp->art, cw, ch, CARD_R, fit))
+        img_ahead_shaped(cp->art, cw, ch, CARD_R, fit);
       continue;
     }
     if (img_seen_shaped(cp->art, cw, ch, CARD_R, 3)) {
@@ -3955,7 +3974,9 @@ static void row_draw(Board *b, Row *r, int ri, float y, int near, float rowA) {
     i0 = 0;
   if (i1 > r->items.n - 1)
     i1 = r->items.n - 1;
-  float ek = active && ri == b->expRow && r->col == b->expCol && !r->ntiles
+  float ek = active && ri == b->expRow && r->col == b->expCol && !r->ntiles &&
+                     !(r->col < r->items.n &&
+                       card_is_channel(&r->items.items[r->col])) /* a channel's tile never opens */
                  ? b->exp.v * (r->wide ? 1 : lay_w(&L, r->col))
                  : 0,
         ex = r->wide ? 0 : lay_ex(&L, r->col); /* the card open: this much wider; the ones after it make room */
@@ -4097,6 +4118,8 @@ static void row_draw(Board *b, Row *r, int ri, float y, int near, float rowA) {
       gfx_opacity_pop();
     if (hp > 0)
       hold_trace_draw(x, cy, cw, ch, CARD_R, ease_apply(EASE_IN_OUT, hp));
+    if (card_is_channel(&r->items.items[r->col]))
+      lift_ring(lk, ox, cy, ow, ch, CARD_R); /* a channel's tile does not open: its focus is the lift and the ring */
     lift_end(lk, ox, cy, ow, ch, CARD_R);
     if (b->cine && ek > 0.001f)
       cine_card_art(&r->items.items[r->col], ox, cy, ow, ch, ek * (1 - sd), rtl);
@@ -4219,7 +4242,7 @@ static void home_pin(Board *b) {
         card_logo_src(&r->items.items[c], lu, sizeof lu);
         img_pin_shaped(lu, CROP_LOGO_W, CROP_LOGO_H, 0, -1);
       } else
-        img_pin_shaped(cp->art, cw, ch, CARD_R, r->wide ? 1 : 0);
+        img_pin_shaped(cp->art, cw, ch, CARD_R, card_fit(&r->items.items[c], r->wide));
     }
   }
 }
@@ -4293,12 +4316,7 @@ static void board_draw(void) {
     }
   }
   if (b->kind == 1 && b->dtype == 5 && first_visible_row(b, 0, 1) < 0) {
-    /* the rows stay hidden until they load: say there are none only when there is no row, when every row has
-       answered (empty or failed), or a moment after the page was built, as the Catalogue does */
-    int pending = 0;
-    for (int i = 0; i < b->n && !pending; i++)
-      pending = b->rows[i].hasDef && !b->rows[i].resolved;
-    if (!b->n || !pending || app_now() - liveAt > 6)
+    if (live_nothing(b))
       text_draw(T("No live channels"), SB_W / 2, SB_H / 2, 36, 700, WHITE_A(230), 0, SB_W - 96, ALIGN_CENTER);
   }
   float top = lay0(b) ? b->topY.v : ROWS_TOP;
@@ -4375,7 +4393,7 @@ static int first_cards(Board *b, int nrows) {
         got++;
         continue;
       }
-      int cw = (int)card_w(row), ch = (int)card_h(row), fit = row->wide ? 1 : cp->crop ? 3 : 0;
+      int cw = (int)card_w(row), ch = (int)card_h(row), fit = cp->crop ? 3 : card_fit(&row->items.items[c], row->wide);
       /* Once a sharp crop is ready, drawing drops the preview. Checking for that preview would keep loading it again.
        */
       const char *src = cp->crop && img_back_shaped(cp->art, cw, ch, CARD_R, 3) ? cp->art : cp->pre;
@@ -4808,8 +4826,19 @@ int board_ph_feat(int kind, const Item **out, int max) {
     out[n++] = &b->feat[i];
   return n;
 }
+int board_ph_waiting(int kind) {
+  Board *b = phb(kind);
+  if (b->kind != 1 || b->dtype != 5)
+    return 0;
+  for (int i = 0; i < b->n; i++)
+    if (!b->rows[i].hidden)
+      return 0;
+  return !live_nothing(b);
+}
 int board_ph_empty(int kind) {
   Board *b = phb(kind);
+  if (b->kind == 1 && b->dtype == 5)
+    return live_nothing(b);
   if (b->kind != 1 || b->dtype != 3)
     return 0;
   int eligible = 0;

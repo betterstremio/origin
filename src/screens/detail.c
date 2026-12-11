@@ -821,30 +821,43 @@ static int num_after(const char *s, const char *pre, const char *post) { /* "won
   }
   return -1;
 }
-static void programme_facts(void) {
+/* the programme on now and the next one, from a channel's videos (startTime / endTime); 1 when either is known */
+static int detail_programmes(const cJSON *videos, char *current, size_t ccap, char *next, size_t ncap) {
   time_t now = time(NULL), nextAt = 0, currentAt = 0;
-  const char *current = "", *next = "";
+  const char *cn = "", *nn = "";
   const cJSON *programme;
-  cJSON_ArrayForEach(programme, js_arr(D.meta, "videos")) {
+  cJSON_ArrayForEach(programme, videos) {
     const char *name = js_str(programme, "title", js_str(programme, "name", ""));
     time_t start, end;
     if (!*name || !sb_parse_release(js_str(programme, "startTime", ""), &start) ||
         !sb_parse_release(js_str(programme, "endTime", ""), &end) || end <= start)
       continue;
     if (start <= now && now < end && (!currentAt || start > currentAt)) {
-      current = name;
+      cn = name;
       currentAt = start;
     } else if (start > now && (!nextAt || start < nextAt)) {
-      next = name;
+      nn = name;
       nextAt = start;
     }
   }
+  snprintf(current, ccap, "%s", cn);
+  snprintf(next, ncap, "%s", nn);
+  return *cn || *nn;
+}
+/* "On now: ..." / "Up next: ..." into out[0] / out[1] (empty when unknown); 1 when either is known */
+int detail_programme_facts(const cJSON *videos, char out[2][160]) {
+  char current[200], next[200];
+  out[0][0] = out[1][0] = 0;
+  int any = detail_programmes(videos, current, sizeof current, next, sizeof next);
   if (*current)
-    snprintf(D.facts[0], sizeof D.facts[0], "%s", T1("On now: {name}", "name", current));
+    snprintf(out[0], 160, "%s", T1("On now: {name}", "name", current));
   if (*next)
-    snprintf(D.facts[1], sizeof D.facts[1], "%s", T1("Up next: {name}", "name", next));
-  D.nfacts = *current || *next;
-  D.liveFactsAt = now + 30;
+    snprintf(out[1], 160, "%s", T1("Up next: {name}", "name", next));
+  return any;
+}
+static void programme_facts(void) {
+  D.nfacts = detail_programme_facts(js_arr(D.meta, "videos"), D.facts);
+  D.liveFactsAt = time(NULL) + 30;
 }
 static void facts_build(void) {
   D.nfacts = 0;
@@ -951,6 +964,7 @@ static struct {
   float btnW[NB_KIND];
   int wNow; /* the buttons by kind */
   char cover[512], fb[512];
+  int coverFit; /* card_fit of the title: a channel's logo is contained, not stretched */
   const char *name, *desc;
   int nameN;
   float descH, namesH;
@@ -989,6 +1003,7 @@ static void dc_check(void) {
       const char *lp = js_str(D.meta, "locPoster", NULL);
       const char *src = lp && *lp ? lp : sb_poster_of(it, pu, sizeof pu);
       snprintf(DC.cover, sizeof DC.cover, "%s", src ? src : "");
+      DC.coverFit = card_fit(it, 0);
       char b[512];
       const char *bu = it->background[0] ? sb_bg_small(it, b, sizeof b) : sb_poster_of(it, b, sizeof b);
       snprintf(DC.fb, sizeof DC.fb, "%s", bu ? bu : "");
@@ -2274,7 +2289,7 @@ static void draw(void) {
   dc_check();
   if (D.posterA.v > 0.001f) {
     const char *src = DC.cover;
-    GLuint t = src && *src ? img_get_shaped(src, 330, 495, 16, 0) : 0;
+    GLuint t = src && *src ? img_get_shaped(src, 330, 495, 16, DC.coverFit) : 0;
     if (ph_hold())
       t = 0;
     if (t && !D.posterSeen) {
@@ -2289,7 +2304,7 @@ static void draw(void) {
                                 : 1;
     pin = pin < 0.5f ? 2 * pin * pin : 1 - powf(-2 * pin + 2, 2) / 2;
     /* late (half a second in): it will fade in in place, no slide */
-    if (!t && src && *src && now - D.openAt > 0.5 && !img_shaped_failed(src, 330, 495, 16, 0))
+    if (!t && src && *src && now - D.openAt > 0.5 && !img_shaped_failed(src, 330, 495, 16, DC.coverFit))
       D.posterPh = 1;
     int wait = 0; /* (no waiting look: a late cover simply fades in, in its place) */
     if (t || wait) {
