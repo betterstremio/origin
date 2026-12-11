@@ -2611,6 +2611,7 @@ void app_cw_stale(void) {
   board_cw_stale();
 }
 void app_init(void) {
+  nv_log_keys();
   vig_tex(0);
   vig_tex(1); /* both shadings made at start: the first title page would make its own mid-zoom */
   topNav.want = -1;

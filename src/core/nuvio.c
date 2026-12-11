@@ -65,6 +65,22 @@ int nv_configured(void) {
   init();
   return nvUrl[0] && nvKey[0];
 }
+/* the keys of a local build are placeholders (tools/sbkeys.py without the maintainers' keys file): the server's name
+   ends in
+   ".invalid" (RFC 2606: it never resolves) or the anon key is under 20 bytes (a real one is a 40+ character token).
+   Nothing real is stored or compared here */
+int nv_no_keys(void) {
+  init();
+  const char *h = strstr(nvUrl, "://");
+  h = h ? h + 3 : nvUrl;
+  size_t n = strcspn(h, "/:");
+  int invalid = n >= 8 && !strncmp(h + n - 8, ".invalid", 8);
+  return !nvUrl[0] || invalid || strlen(nvKey) < 20;
+}
+void nv_log_keys(void) {
+  if (nv_no_keys())
+    fprintf(stderr, "[nuvio] this build has no Nuvio keys\n");
+}
 
 /* ---- time ------------------------------------------------------------------------------------ */
 static double now_ms(void) {
@@ -73,6 +89,8 @@ static double now_ms(void) {
 
 /* ---- requests -------------------------------------------------------------------------------- */
 /* no answer at all (HTTP 0): the network, not the account. A wrong password is HTTP 400 and says so */
+#define NV_NO_KEYS \
+  "This build has no Nuvio keys, so it cannot sign in to Nuvio. Use the official release or add your keys (docs/building.md)"
 #define NV_NO_ROUTE \
   "Can\xe2\x80\x99t reach Nuvio from this network. Check the connection or try another network, then try again"
 enum { BEAR_KEY, BEAR_USER, BEAR_QR };
@@ -142,7 +160,7 @@ static void post_str(const char *path, char *bodyOwned, int bear, RawCb cb, Body
   r->cb = cb;
   r->bcb = bcb;
   r->ud = ud;
-  if (!nv_configured()) {
+  if (!nv_configured() || nv_no_keys()) { /* no keys: no request at all (it could only fail with HTTP 0) */
     finish(r, 0, NULL);
     return;
   }
@@ -171,7 +189,7 @@ static void table_get(const char *table, const char *query, RawCb cb,
   r->bear = BEAR_USER;
   r->cb = cb;
   r->ud = ud;
-  if (!nv_configured() || !store_get("nvRefresh", NULL) || lost) {
+  if (!nv_configured() || nv_no_keys() || !store_get("nvRefresh", NULL) || lost) {
     finish(r, 401, NULL);
     return;
   }
@@ -450,8 +468,8 @@ void nv_qr_start(NvDoneCb cb, void *ud) {
   x->cb = cb;
   x->ud = ud;
   qrUser[0] = qrLink[0] = 0;
-  if (!nv_configured()) {
-    cb(0, "This build has no Nuvio settings", ud);
+  if (!nv_configured() || nv_no_keys()) {
+    cb(0, NV_NO_KEYS, ud);
     free(x);
     return;
   }
@@ -526,6 +544,11 @@ void nv_login_email(const char *email, const char *password, NvDoneCb cb, void *
   Box *x = calloc(1, sizeof *x);
   x->cb = cb;
   x->ud = ud;
+  if (nv_no_keys()) {
+    cb(0, NV_NO_KEYS, ud);
+    free(x);
+    return;
+  }
   cJSON *b = cJSON_CreateObject();
   cJSON_AddStringToObject(b, "email", email);
   cJSON_AddStringToObject(b, "password", password);

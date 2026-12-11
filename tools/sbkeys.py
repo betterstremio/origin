@@ -6,7 +6,8 @@ import hashlib, os, sys
 
 NAMES = ('TRAKT_CLIENT_ID', 'TMDB_API_KEY', 'NUVIO_SUPABASE_URL', 'NUVIO_SUPABASE_FALLBACK_URL', 'NUVIO_SUPABASE_ANON_KEY', 'DEVICE_LOGIN_WEB_BASE_URL')
 
-src, out = sys.argv[1], sys.argv[2]
+check = sys.argv[1] == '--check'   # --check KEYS_FILE: exit 1 when the Nuvio keys are missing or placeholders (as src/core/nuvio.c tests)
+src, out = sys.argv[-2], sys.argv[-1]
 kv = {}
 if os.path.isfile(src):
     for ln in open(src):
@@ -14,6 +15,10 @@ if os.path.isfile(src):
         if ln and not ln.startswith('#') and '=' in ln:
             k, v = ln.split('=', 1)
             kv[k.strip()] = v.strip().strip('"\'')
+
+if check:
+    host = kv.get('NUVIO_SUPABASE_URL', '').split('://')[-1].split('/')[0].split(':')[0]
+    sys.exit(1 if not host or host.endswith('.invalid') or len(kv.get('NUVIO_SUPABASE_ANON_KEY', '')) < 20 else 0)
 
 def arr(name):
     v = kv.get(name, '').encode()

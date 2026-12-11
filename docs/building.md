@@ -36,6 +36,19 @@ tools/release.sh ios X.Y.Z                     # on a Mac, the same commit: the 
 tools/release.sh tvos X.Y.Z                    # on a Mac, the same commit: the Apple TV IPA (tools/apple/build-deps.sh tvos first)
 ```
 
+Keys: the app's own service keys (Nuvio's server address and anon key, and the Trakt, TMDB and device-login ones) are not in the repo. `tools/build.sh` reads them from the private file `$KEYS` (`~/origin-build/keys.env` by default, see `tools/paths.sh`), plain `NAME=value` lines, and `tools/sbkeys.py` turns them into `build/<target>/sbkeys.h`:
+
+```
+NUVIO_SUPABASE_URL=...
+NUVIO_SUPABASE_FALLBACK_URL=...
+NUVIO_SUPABASE_ANON_KEY=...
+DEVICE_LOGIN_WEB_BASE_URL=...
+TRAKT_CLIENT_ID=...
+TMDB_API_KEY=...
+```
+
+Without that file, or with placeholder values (an address ending in `.invalid`, an anon key under 20 characters), the build works but cannot sign in to Nuvio: the sign-in screens say so, nothing is sent to Nuvio, `[nuvio] this build has no Nuvio keys` is logged at start, and `tools/build.sh` ends with a warning. The real values are held only by the maintainers, in their private keys file; they never go in the repo, an issue or a pull request. The official release has them.
+
 C tests: `SB_ASAN=1 bash tests/run-all.sh` builds and runs every test that needs only a compiler, SDL2's headers, libcurl and zlib, with AddressSanitizer and UBSan, and lists the ones that fail (the same command runs in `.github/workflows/tests.yml` on every pull request); one test alone is `bash tests/<dir>/run.sh`, `SB_ASAN=1` for the sanitizers. `tests/best/run.sh` (needs the web app's sources), `tests/dts` (a video) and `tests/nuvio/app_test.sh` (the whole app on xvfb) are run by hand. On a Mac, AddressSanitizer aborts in Homebrew SDL2's loader, so run `SKIP="nuvio subs" SB_ASAN=1 bash tests/run-all.sh` there.
 
 Android tests on the emulator: `python tools/android/test/run.py --build` (after `tools/android/test/media.sh`). The script's header says what it needs.

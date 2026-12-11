@@ -872,7 +872,7 @@ static void draw(void) {
     y += 300 + 20;
     text_draw(L.code, qcx + 4.5f, y, 46, 800, WHITE_A(255), 9, 0, ALIGN_CENTER);
     y += text_line_height(46) + 14;
-    text_draw(L.stat, qcx, y, 24, 400, WHITE_A(191), 0, qrW, ALIGN_CENTER);
+    text_draw_wrapped(L.stat, qcx, y, qrW, 6, 24, 400, WHITE_A(191), 0, ALIGN_CENTER, 30);
     gfx_offset_pop();
     gfx_opacity_pop();
     /* the divider */
@@ -938,7 +938,8 @@ static void draw(void) {
       y += bh + 16;
     }
     if (L.err[0])
-      text_draw(L.err, rtl ? fx + fW : fx, y, 24, 400, RGB(0xff, 0x9a, 0x9a), 0, fW, rtl ? ALIGN_RIGHT : ALIGN_LEFT);
+      text_draw_wrapped(L.err, rtl ? fx + fW : fx, y, fW, 4, 24, 400, RGB(0xff, 0x9a, 0x9a), 0,
+                        rtl ? ALIGN_RIGHT : ALIGN_LEFT, 30);
     if (L.osk.a.v > 0.001f) {
       float kw = 10 * 76 + 9 * 8;
       osk_draw(&L.osk, fx + fW / 2 - kw / 2 + (L.osk.a.v < 1 ? 0 : 0), by + boxH + 30, kw);

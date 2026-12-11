@@ -1,4 +1,5 @@
 {
 "Can’t reach Nuvio from this network. Check the connection or try another network, then try again": "Bu ağdan Nuvio'ya ulaşılamıyor. Bağlantıyı kontrol edin veya başka bir ağ deneyin, ardından tekrar deneyin",
-"Tap to try again": "Tekrar denemek için dokunun"
+"Tap to try again": "Tekrar denemek için dokunun",
+"This build has no Nuvio keys, so it cannot sign in to Nuvio. Use the official release or add your keys (docs/building.md)": "Bu sürümde Nuvio anahtarları yok, bu yüzden Nuvio'da oturum açamaz. Resmi sürümü kullanın ya da kendi anahtarlarınızı ekleyin (docs/building.md)"
 }
