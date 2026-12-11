@@ -116,23 +116,26 @@ public final class SbPlayer {
     static boolean monitorSeek;
 
     static boolean canProbeSeek(ExoPlayer p, int seq) {
-        return p != null && p == player && watching && seq == seekSeq && !hasError && p.getPlayWhenReady()
+        // a TV keeps playing behind Home (no surface, no frames): that is not a frozen picture
+        return p != null && p == player && watching && seq == seekSeq && !hasError && p.getPlayWhenReady() && MainActivity.resumed
             && p.getPlaybackSuppressionReason() == Player.PLAYBACK_SUPPRESSION_REASON_NONE;
     }
 
     // Sample the seek's own buffering and frames. Once it reaches READY, a later rebuffer does not count.
+    // Timeline: a sample at 5 s, a check SEEK_QUIET_MS later (10 s), +20 s more if the load is still running, then the item
+    // is reopened once; the same again with a whole HTTP read timeout (30 s) for the check, so a dead stream shows an error
+    // after about 70 s at most.
     static void seekWatchdog(int seq, AtomicInteger baseline, boolean mayRetry) {
         ui.postAtTime(() -> {
             ExoPlayer p = player;
             if (!canProbeSeek(p, seq)) return;
             long buffered = p.getBufferedPosition(), duration = p.getTotalBufferedDuration();
-            probeSeek(p, seq, baseline, mayRetry, buffered, duration, !mayRetry);
+            probeSeek(p, seq, baseline, mayRetry, buffered, duration, mayRetry ? SEEK_QUIET_MS : HTTP_READ_TIMEOUT_MS);
         }, seekProbeToken, android.os.SystemClock.uptimeMillis() + 5000);
     }
 
     static void probeSeek(ExoPlayer p, int seq, AtomicInteger baseline, boolean mayRetry, long buffered,
-                          long duration, boolean waitedForRead) {
-        long delay = !mayRetry ? HTTP_READ_TIMEOUT_MS : waitedForRead ? HTTP_READ_TIMEOUT_MS - SEEK_QUIET_MS : SEEK_QUIET_MS;
+                          long duration, long waitMs) {
         ui.postAtTime(() -> {
             if (!canProbeSeek(p, seq)) return;
             int start = baseline.get();
@@ -142,28 +145,40 @@ public final class SbPlayer {
                 && p.getBufferedPosition() <= buffered && p.getTotalBufferedDuration() <= duration;
             boolean stoppedVideo = state == Player.STATE_READY && p.getVideoFormat() != null;
             if (!stuckBuffering && !stoppedVideo) return;
-            if (stuckBuffering && p.isLoading() && !waitedForRead) {
-                probeSeek(p, seq, baseline, mayRetry, buffered, duration, true);
+            if (stuckBuffering && p.isLoading() && waitMs == SEEK_QUIET_MS) {
+                probeSeek(p, seq, baseline, mayRetry, buffered, duration, HTTP_READ_TIMEOUT_MS - SEEK_QUIET_MS);
                 return;
             }
             if (mayRetry) {
-                seekRetried = true;
-                seeking = true;
                 xlog("seek#" + seq + " stalled: reopening at " + sec(seekTargetMs));
-                p.stop();
-                p.seekTo(seekTargetMs);
-                p.prepare();
-                watchRetry(p);
+                retrySeekOnce(p, seekTargetMs, true);
+                return;
             } else {
                 xlog("seek#" + seq + " stalled after retry " + where(p));
                 endSeek();
                 seeking = false;
-                hasError = true;
-                synchronized (SbPlayer.class) { err = "ERROR_CODE_TIMEOUT"; flags |= 2; }
+                fail("ERROR_CODE_TIMEOUT");   // before stop(): its IDLE callback refreshes, and must already see the error
                 p.stop();
             }
             refresh();
-        }, seekProbeToken, android.os.SystemClock.uptimeMillis() + delay);
+        }, seekProbeToken, android.os.SystemClock.uptimeMillis() + waitMs);
+    }
+
+    // the seek's one second try; reopen = stop() first, so a load that is stuck is dropped and not just asked again
+    static void retrySeekOnce(ExoPlayer p, long posMs, boolean reopen) {
+        seekRetried = true;
+        seeking = true;
+        if (reopen) p.stop();
+        p.seekTo(posMs);
+        p.prepare();
+        watchRetry(p);
+        refresh();
+    }
+    // the error the C side reads as a unit: the flag, the text and the state
+    static void fail(String m) {
+        hasError = true;
+        synchronized (SbPlayer.class) { err = m; flags |= 2; }
+        refresh();
     }
 
     static void watchRetry(ExoPlayer p) {
@@ -233,9 +248,9 @@ public final class SbPlayer {
                     player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true).build());
                     player.seekTo(pos); player.prepare(); player.play(); refresh(); return; }
                 if (retrySeek(e)) return;
-                hasError = true; String m = e.getErrorCodeName() + (e.getMessage() != null ? ": " + e.getMessage() : "");
+                String m = e.getErrorCodeName() + (e.getMessage() != null ? ": " + e.getMessage() : "");
                 Throwable c = e.getCause(); if (c != null && c.getMessage() != null) m += " (" + c.getMessage() + ")";
-                Log.w(TAG, "player error " + m); synchronized (SbPlayer.class) { err = m; flags |= 2; } refresh(); }
+                Log.w(TAG, "player error " + m); fail(m); }
             @Override public void onCues(@NonNull CueGroup g) { subs.setCues(g.cues); }
         });
         p.setVideoFrameMetadataListener((long pts, long releaseNs, @NonNull androidx.media3.common.Format f, android.media.MediaFormat mf) -> frames.incrementAndGet());
@@ -259,11 +274,8 @@ public final class SbPlayer {
             int st = t instanceof HttpDataSource.InvalidResponseCodeException ? ((HttpDataSource.InvalidResponseCodeException) t).responseCode : 0;
             if (st != 0 && st != 429 && st < 500) return false;
         }
-        seekRetried = true;
         Log.w(TAG, "player: " + e.getErrorCodeName() + " while seeking: the seek is tried once more");
-        player.seekTo(player.getCurrentPosition()); player.prepare();
-        watchRetry(player);
-        refresh();
+        retrySeekOnce(player, player.getCurrentPosition(), false);
         return true;
     }
     static void keepOn(boolean on) {

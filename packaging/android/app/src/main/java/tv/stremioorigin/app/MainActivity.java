@@ -46,6 +46,7 @@ public class MainActivity extends SDLActivity {
     /* a phone or a tablet (SB_FORM): the screen is the app's whole, it stands upright (a tablet turns freely), the
        system bars show while browsing and hide for a film; a TV keeps its 16:9 box and landscape */
     static boolean touch, tablet;
+    static boolean resumed;   // in front: a TV player goes on behind Home, with no surface to show frames on
     static volatile int film;   /* the C side asked for a film's full screen */
     /* every variable set for the C side, also handed over by envList(): native code running under a translation layer
        (an ARM build on an x86 emulator) has its own copy of the environment, which Os.setenv does not reach */
@@ -149,9 +150,9 @@ public class MainActivity extends SDLActivity {
 
     /* a phone sent to the back (Home, another app, the screen off): whatever plays stops at once, the film or a card's
        preview (the app's own loop sleeps while it is away, so it is done here) */
-    @Override protected void onPause() { super.onPause(); if (touch) SbPlayer.pause(); }
+    @Override protected void onPause() { super.onPause(); resumed = false; if (touch) SbPlayer.pause(); }
     @Override protected void onStop() { super.onStop(); if (touch) SbPlayer.pause(); }
-    @Override protected void onResume() { super.onResume(); SbUpdater.onResume(this); if (touch && film == 1) applyFilm(true); }
+    @Override protected void onResume() { super.onResume(); resumed = true; SbUpdater.onResume(this); if (touch && film == 1) applyFilm(true); }
 
     // ---- phones and tablets (src/platform/android/bridge_android.c calls these from the app's thread) ----
     static final int PAGE = 0xff0c0b11;   /* the app's page colour (app.h PAGE): the bars blend into it */
