@@ -137,7 +137,8 @@ static void draw(void) {
     icon_draw("ph_close", fx + fw - 30, fy + fh / 2 - 8, 16, PAGE | 0xff000000u);
     hit_act(fx + fw - 44, fy, 44, fh, clear_act, 0, 0);
   } else {
-    text_draw(search_live_only() ? T("Search channels") : T("Films, series, people"), tx, ty, PH_TX_BODY + 2, 500, PH_TXT2, 0, fw - 60, ALIGN_LEFT);
+    text_draw(search_live_only() ? T("Search channels") : T("Films, series, people"), tx, ty, PH_TX_BODY + 2, 500,
+              PH_TXT2, 0, fw - 60, ALIGN_LEFT);
     if (Q.typing && fmod(app_now(), 1.0) < 0.6)
       gfx_rect(tx, fy + 12, 2, fh - 24, ACC | 0xff000000u);
   }
@@ -205,9 +206,8 @@ static void draw(void) {
   }
   float end = gy + ((l->n + cols - 1) / cols) * rowH;
   if (!l->n) {
-    const char *m = live && !sb_live_search_available()
-                        ? T("None of your Live TV addons can search channels")
-                    : !*q ? (live ? T("Search channels") : T("Search your addons and IMDb"))
+    const char *m = live && !sb_live_search_available() ? T("None of your Live TV addons can search channels")
+                    : !*q           ? (live ? T("Search channels") : T("Search your addons and IMDb"))
                     : search_busy() ? T("Searching…")
                                     : T("Nothing found.");
     text_draw_wrapped(m, SB_W / 2, top + 40, SB_W - 32, 3, PH_TX_BODY, 600, PH_TXT2, 0, ALIGN_CENTER, 0);

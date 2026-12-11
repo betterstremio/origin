@@ -555,7 +555,8 @@ static void row_draw(Ph *p, int ri, const BoardRow *r, float y) {
   if (a < 1)
     gfx_opacity_pop();
 }
-/* the chips under the top bar: Shows, Movies, Anime, Catalogue, Live TV (a tab page starts with a round X, back to Home) */
+/* the chips under the top bar: Shows, Movies, Anime, Catalogue, Live TV (a tab page starts with a round X, back to
+ * Home) */
 static void chips_draw(Ph *p, int onTab, float k) {
   float ti = phone_top_inset(), y = ti + PH_TOPBAR + (PH_CHIPS - 36) / 2, x0 = PH_M;
   static const struct {

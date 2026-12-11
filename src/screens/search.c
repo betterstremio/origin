@@ -1246,8 +1246,8 @@ static void draw(void) {
   if (S.q[0])
     cw = text_draw(S.q, tx, qy + (76 - th) / 2, 32, 600, WHITE_A(255), 0, 552 - 120, rtl ? ALIGN_RIGHT : ALIGN_LEFT);
   else
-    text_draw(liveOnly ? T("Search channels") : T("Search films and series"), rtl ? tx - 14 : tx + 14, qy + (76 - th) / 2, 32, 500, WHITE_A(133), 0,
-              552 - 120, rtl ? ALIGN_RIGHT : ALIGN_LEFT);
+    text_draw(liveOnly ? T("Search channels") : T("Search films and series"), rtl ? tx - 14 : tx + 14,
+              qy + (76 - th) / 2, 32, 500, WHITE_A(133), 0, 552 - 120, rtl ? ALIGN_RIGHT : ALIGN_LEFT);
   {
     float want = S.q[0] ? cw + 4 : 0;
     if (S.caretX.to != want) {
@@ -1352,8 +1352,8 @@ static void draw(void) {
     gfx_rrect(cx + nx, cy, cwid, chh, chh / 2, liveOnly ? ACC : WHITE_A(18));
     if (f)
       gfx_ring(cx + nx - 3, cy - 3, cwid + 6, chh + 6, chh / 2 + 3, 3, WHITE_A(255));
-    text_draw(cl, cx + nx + cwid / 2, cy + (chh - text_line_height(24)) / 2, 24, 600,
-              liveOnly ? ACC_FG : WHITE_A(209), 0, cwid - 24, ALIGN_CENTER);
+    text_draw(cl, cx + nx + cwid / 2, cy + (chh - text_line_height(24)) / 2, 24, 600, liveOnly ? ACC_FG : WHITE_A(209),
+              0, cwid - 24, ALIGN_CENTER);
   }
   ry += text_line_height(24) + 18 + (chip_shown() ? 8 : 0);
   if (S.nsug) {
