@@ -798,8 +798,9 @@ static void decode_part(Img *im, unsigned char *data, size_t len, int fromNet, c
         cy = im->fit == 2 ? 0 : (h - ch) / 2;
       }
     }
-    unsigned char *out = im->fit == FIT_CONTAIN ? contain_on_plate(px, w, h, im->w, im->h) /* (a channel's logo, whole, on a plate) */
-                                                : resample(px, w, h, cx, cy, cw, ch, im->w, im->h);
+    unsigned char *out = im->fit == FIT_CONTAIN
+                             ? contain_on_plate(px, w, h, im->w, im->h) /* (a channel's logo, whole, on a plate) */
+                             : resample(px, w, h, cx, cy, cw, ch, im->w, im->h);
     free(px);
     if (!out) {
       im->state = 3;

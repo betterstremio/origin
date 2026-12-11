@@ -1,16 +1,24 @@
-/* tests/contain/contain_test.c : contain_on_plate (src/ui/img_contain.c): a logo whole on a light plate, never stretched */
+/* tests/contain/contain_test.c : contain_on_plate (src/ui/img_contain.c): a logo whole on a light plate, never
+ * stretched */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "ui/img_contain.h"
 
 static int fails;
-#define CHECK(c) do { if (!(c)) { printf("FAIL line %d: %s\n", __LINE__, #c); fails++; } } while (0)
+#define CHECK(c)                                  \
+  do {                                            \
+    if (!(c)) {                                   \
+      printf("FAIL line %d: %s\n", __LINE__, #c); \
+      fails++;                                    \
+    }                                             \
+  } while (0)
 
 static unsigned char *solid(int w, int h, int r, int g, int b, int a) {
   unsigned char *p = malloc((size_t)w * h * 4);
   for (int i = 0; i < w * h; i++) {
-    p[i * 4] = (unsigned char)r, p[i * 4 + 1] = (unsigned char)g, p[i * 4 + 2] = (unsigned char)b, p[i * 4 + 3] = (unsigned char)a;
+    p[i * 4] = (unsigned char)r, p[i * 4 + 1] = (unsigned char)g, p[i * 4 + 2] = (unsigned char)b,
+          p[i * 4 + 3] = (unsigned char)a;
   }
   return p;
 }
@@ -24,10 +32,14 @@ static int logo_box(const unsigned char *o, int bw, int bh, int *x0, int *y0, in
     for (int x = 0; x < bw; x++) {
       const unsigned char *p = px(o, bw, x, y);
       if (p[3] == 255 && p[0] < 100) {
-        if (x < *x0) *x0 = x;
-        if (x > *x1) *x1 = x;
-        if (y < *y0) *y0 = y;
-        if (y > *y1) *y1 = y;
+        if (x < *x0)
+          *x0 = x;
+        if (x > *x1)
+          *x1 = x;
+        if (y < *y0)
+          *y0 = y;
+        if (y > *y1)
+          *y1 = y;
       }
     }
   return *x1 >= 0;
@@ -105,7 +117,8 @@ int main(void) {
     const unsigned char *c = px(o, bw, bw / 2, (bh - contain_band(bw, bh)) / 2);
     CHECK(c[0] > 150 && c[1] < 60); /* the red core */
     int pm = contain_margin(bw, bh);
-    const unsigned char *e = px(o, bw, bw / 2 - 40, pm + 2); /* near the logo's top-left transparent border, still on the plate */
+    const unsigned char *e =
+        px(o, bw, bw / 2 - 40, pm + 2); /* near the logo's top-left transparent border, still on the plate */
     CHECK(e[0] > 200 && e[1] > 200);
     free(o);
     free(in);

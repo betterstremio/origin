@@ -154,6 +154,9 @@ static float dock_item_width(const DockItem *it) {
     return 56;
   return text_width(T(it->label), 15, 600, 0) + 32;
 }
+int phone_tab_on(int type) { /* the tab's add-on or setting is on (Shows, Movies and the rest always are) */
+  return type == 4 ? app_anime_on() : type == 3 ? app_catalogue_on() : type == 5 ? sb_live_available() : 1;
+}
 int phone_dock_bounds(float *x, float *y, float *w, float *h) {
   static const DockItem all[] = {
       { DOCK_SEARCH, 0, "Search", "ph_search" }, { DOCK_HOME, 0, "Home", NULL },
@@ -165,8 +168,7 @@ int phone_dock_bounds(float *x, float *y, float *w, float *h) {
     return 0;
   float total = 8;
   for (size_t i = 0; i < sizeof all / sizeof *all; i++)
-    if (!((all[i].id == DOCK_ANIME && !app_anime_on()) || (all[i].id == DOCK_CATALOGUE && !app_catalogue_on()) ||
-          (all[i].id == DOCK_LIVE && !sb_live_available())))
+    if (phone_tab_on(all[i].type))
       total += dock_item_width(&all[i]);
   *x = SB_W / 2 - total / 2;
   *y = phone_top_inset() + 12;
@@ -184,7 +186,7 @@ static void dock_draw(void) {
   DockItem items[sizeof all / sizeof *all];
   int n = 0, rtl = app_rtl();
   for (size_t i = 0; i < sizeof all / sizeof *all; i++) {
-    if ((all[i].id == DOCK_ANIME && !app_anime_on()) || (all[i].id == DOCK_CATALOGUE && !app_catalogue_on()) || (all[i].id == DOCK_LIVE && !sb_live_available()))
+    if (!phone_tab_on(all[i].type))
       continue;
     items[n++] = all[i];
   }
@@ -258,7 +260,7 @@ void phone_pending(void) {
 int phone_pictures_in(void) {
   return picFrame == gfx_frame() && picShown > 0 && !picWaiting;
 }
-int phone_art_fit(const char *url, float x, float y, float w, float h, float r, int fit) {
+static int phone_art_fit(const char *url, float x, float y, float w, float h, float r, int fit) {
   int pw = (int)(w + 0.5f), ph = (int)(h + 0.5f);
   GLuint t = url && *url ? img_get_shaped(url, pw, ph, r, fit) : 0;
   if (url && *url)

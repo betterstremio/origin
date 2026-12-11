@@ -297,7 +297,7 @@ static void chips_close(int a, int b) {
 }
 
 static void tick(float dt) {
-  if (SCR == SCR_DISC && board_disc_type() == 5 && !sb_live_available()) /* the last Live TV catalogue went */
+  if (SCR == SCR_DISC && board_disc_type() == 5 && !phone_tab_on(5)) /* the last Live TV catalogue went */
     tabGone = 1;
   if (SCR == SCR_DISC && tabGone) {
     tabGone = 0;
@@ -575,8 +575,7 @@ static void chips_draw(Ph *p, int onTab, float k) {
     cx += 36 + 8;
   }
   for (size_t i = 0; i < sizeof C / sizeof *C; i++) {
-    if ((C[i].t == 4 && !app_anime_on()) || (C[i].t == 3 && !app_catalogue_on()) ||
-        (C[i].t == 5 && !sb_live_available()))
+    if (!phone_tab_on(C[i].t))
       continue;
     const char *w = T(C[i].w);
     float cw = text_width(w, PH_TX_BODY, 600, 0) + 28;
@@ -691,7 +690,7 @@ static void draw(void) {
   y += hero_draw(p, y);
   if (!p->hasHero)
     y += top_h(p) + 8;
-  int nr = board_ph_nrows(kind), r0 = -1, r1 = -1, shown = 0;
+  int nr = board_ph_nrows(kind), r0 = -1, r1 = -1;
   for (int i = 0; i < nr; i++) {
     BoardRow r;
     if (!board_ph_row(kind, i, &r))
@@ -699,7 +698,6 @@ static void draw(void) {
     float h = row_h(&r);
     if (h <= 0)
       continue;
-    shown++;
     if (y + h > 0 && y < bottom) {
       if (r0 < 0)
         r0 = i;
@@ -719,7 +717,7 @@ static void draw(void) {
     text_draw(T("No live channels"), SB_W / 2, y0 + th + 120, PH_TX_ROW + 5, 700, PH_TXT, 0, SB_W - 2 * PH_M,
               ALIGN_CENTER);
     y = y0 + th + 200;
-  } else if (!nr || (!shown && board_disc_type() == 5 && kind == 1)) {
+  } else if (!nr || board_ph_waiting(kind)) {
     phone_pending();
     for (int i = 0; i < 3; i++) {
       ph_text(PH_M, y + 4, 140, 1, PH_TX_ROW, 0, ALIGN_LEFT);
