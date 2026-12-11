@@ -1296,6 +1296,12 @@ int main(int argc, char **argv) {
             fingerOn = finger2On = fingerSwallow = 0;
             fprintf(stderr, "[form] surface %dx%d: canvas %.0fx%.0f\n", dw, dh, SB_W, SB_H);
           }
+#if SB_FOLLOW_DRAWABLE
+          {
+            extern void plat_log_geometry(int dw, int dh);
+            plat_log_geometry(dw, dh);
+          }
+#endif
         }
       }
 #if SB_WINDOWED
