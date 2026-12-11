@@ -951,6 +951,7 @@ static struct {
   float btnW[NB_KIND];
   int wNow; /* the buttons by kind */
   char cover[512], fb[512];
+  int coverFit; /* card_fit of the title: a channel's logo is contained, not stretched */
   const char *name, *desc;
   int nameN;
   float descH, namesH;
@@ -989,6 +990,7 @@ static void dc_check(void) {
       const char *lp = js_str(D.meta, "locPoster", NULL);
       const char *src = lp && *lp ? lp : sb_poster_of(it, pu, sizeof pu);
       snprintf(DC.cover, sizeof DC.cover, "%s", src ? src : "");
+      DC.coverFit = card_fit(it, 0);
       char b[512];
       const char *bu = it->background[0] ? sb_bg_small(it, b, sizeof b) : sb_poster_of(it, b, sizeof b);
       snprintf(DC.fb, sizeof DC.fb, "%s", bu ? bu : "");
@@ -2274,7 +2276,7 @@ static void draw(void) {
   dc_check();
   if (D.posterA.v > 0.001f) {
     const char *src = DC.cover;
-    GLuint t = src && *src ? img_get_shaped(src, 330, 495, 16, 0) : 0;
+    GLuint t = src && *src ? img_get_shaped(src, 330, 495, 16, DC.coverFit) : 0;
     if (ph_hold())
       t = 0;
     if (t && !D.posterSeen) {
@@ -2289,7 +2291,7 @@ static void draw(void) {
                                 : 1;
     pin = pin < 0.5f ? 2 * pin * pin : 1 - powf(-2 * pin + 2, 2) / 2;
     /* late (half a second in): it will fade in in place, no slide */
-    if (!t && src && *src && now - D.openAt > 0.5 && !img_shaped_failed(src, 330, 495, 16, 0))
+    if (!t && src && *src && now - D.openAt > 0.5 && !img_shaped_failed(src, 330, 495, 16, DC.coverFit))
       D.posterPh = 1;
     int wait = 0; /* (no waiting look: a late cover simply fades in, in its place) */
     if (t || wait) {

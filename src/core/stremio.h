@@ -99,6 +99,7 @@ int sb_video_special(const cJSON *video); /* an explicit season 0 (a missing sea
 int sb_video_unreleased(const cJSON *video); /* not aired yet by the title page's rules (a future date, or TBA) */
 void sb_fill_item(Item *it, const cJSON *m, const char *type);
 const char *sb_poster_of(const Item *it, char *buf, size_t cap);
+int sb_is_channel(const Item *it); /* a Live TV channel (type "tv") */
 const char *sb_bg_small(const Item *it, char *buf, size_t cap);
 const char *sb_bg_mid(const Item *it, char *buf, size_t cap);
 const char *sb_bg_card(const Item *it, char *buf, size_t cap);

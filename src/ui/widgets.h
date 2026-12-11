@@ -6,6 +6,7 @@
 #include "core/anim.h"
 #include "core/stremio.h"
 #include "ui/gl.h"
+#include "ui/img.h"
 
 const char *stream_cache_icon(const Stream *s); /* NULL when the addon gave no cache status */
 
@@ -48,6 +49,10 @@ typedef struct {
               the cut: pre the small one (quick, first), art the sharp one (asked only while no picture waits); the
               poster if neither can be had. 0: art is the poster itself, drawn and fetched ahead as one */
 } CardPrep;
+int card_is_channel(const Item *it); /* a Live TV channel: a 16:9 tile that never opens */
+/* how a card's picture is fitted to its box (img_get_shaped's fit): wide art 1; a poster 0 (it is the box's own shape);
+   a Live TV channel's logo 4 (contained, never stretched) */
+int card_fit(const Item *it, int wide);
 void card_prep(CardPrep *cp, const Item *it, int wide, const char *artOverride);
 int card_draw_prep(const Item *it, const CardPrep *cp, float x, float y, float w, float h, int wide, int label,
                    int loadArt);
@@ -95,6 +100,8 @@ float lift_begin(unsigned long long key, int focused, float hold, float x, float
 float lift_begin_z(unsigned long long key, int focused, float hold, float x, float y, float w, float h, float r,
                    float zoom); /* the same, growing by `zoom` (0.06 by default) */
 void lift_end(unsigned long long key, float x, float y, float w, float h, float r);
+/* the accent outline of a focused tile, fading in with its lift (between lift_begin and lift_end) */
+void lift_ring(unsigned long long key, float x, float y, float w, float h, float r);
 void lift_tick(float dt); /* once a frame, from the app */
 
 /* the hold-OK line: runs once around a rounded box, a few px outside its edge, over a faint track */
