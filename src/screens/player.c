@@ -471,7 +471,8 @@ static struct {
   /* the stream as its addon gave it (headers, group, file facts); the subtitles addons installed for this video, the
      language chosen in their tab */
   Stream st;
-  int nSubAddons;
+  SubFindSource adxSources[SUBS_ADDONS_MAX];
+  int nAdxSources;
   char subLang[24];
   int browseProvider; /* source order + 1, or zero to browse by language */
   unsigned ytTok;
@@ -1680,16 +1681,28 @@ static void on_subs(SubEntry *subs, int n, int ok, void *ud) {
 }
 /* the addons' lists (the stream's own, every subtitles addon's): each answer replaces the list with all that came so
    far; nothing from anyone: asked again 15, 30 and 45 s later */
-static void on_adx(SubEntry *subs, int n, int final, int ok, int preferredPending, void *ud) {
+static void on_adx(SubEntry *subs, int n, int final, int ok, int preferredPending,
+                   const SubFindSource *sources, int nsrc, void *ud) {
   if (!P.open || (unsigned)(uintptr_t)ud != P.adxReq) {
     free(subs);
     return;
   }
   P.adxPreferredPending = preferredPending;
-  if (final && !ok && !n && P.adxTry < 3 && P.nSubAddons) {
+  P.nAdxSources = nsrc;
+  if (nsrc)
+    memcpy(P.adxSources, sources, nsrc * sizeof *sources);
+  if (P.browseProvider > 1) { /* order 0 is the stream's own shortcut, always valid */
+    int still = 0;
+    for (int i = 0; i < nsrc; i++)
+      still |= sources[i].order + 1 == P.browseProvider;
+    if (!still)
+      P.browseProvider = 0;
+  }
+  if (final && !ok && !n && P.adxTry < 3 && nsrc) {
     free(subs);
     P.adxRetryAt = now_() + (P.adxTry + 1) * 15;
     auto_sub();
+    refresh_tray(4);
     return;
   }
   free(P.adx);
@@ -1775,7 +1788,8 @@ static void load_addon_subs(int n) {
   P.adxUsePreference = !!*preferred;
   P.adxTry = n;
   P.adxReq = ++subtitleRequest;
-  P.nSubAddons = subs_addons_for(P.type, P.vid);
+  if (!n) /* a retry keeps the provider pane the viewer is in; on_adx drops it if that provider is gone */
+    P.browseProvider = 0;
   SubQuery q;
   fill_sub_query(&q);
   SubEntry *own = NULL;
@@ -3768,6 +3782,15 @@ static void shuffle_clear(void) {
   shuffleIds = NULL;
   shuffleCount = shufflePos = 0;
 }
+/* the queue follows whatever episode is loaded: a queued one moves the position, any other leaves the shuffle */
+static void shuffle_follow(const char *vid) {
+  for (int i = 0; shuffleIds && i < shuffleCount; i++)
+    if (!strcmp(vid, shuffleIds[i])) {
+      shufflePos = i;
+      return;
+    }
+  shuffle_clear();
+}
 static void choose_prepared(const char *vid, int fromStart);
 static void go_next(void);
 static void next_auto(void);
@@ -4607,6 +4630,17 @@ static void alt_tray_rows(void) {
     }
   }
 }
+/* one "provider:N" shortcut in the Addons tab; returns whether it is the provider being browsed */
+static int provider_shortcut(TCol *c1, TCol *c2, const char *name, int order) {
+  TItem *x = col_add(c1, 4);
+  snprintf(x->lb, sizeof x->lb, "%s", name);
+  snprintf(x->u, sizeof x->u, "provider:%d", order);
+  x->i = order;
+  x->on = P.browseProvider == order + 1;
+  if (x->on)
+    snprintf(c2->title, sizeof c2->title, "%s", name);
+  return x->on;
+}
 static void tray_data(void) {
   struct {
     int kind;
@@ -4620,7 +4654,7 @@ static void tray_data(void) {
     TCol *c1 = &P.tray.cols[0], *c2 = &P.tray.cols[1], *c3 = &P.tray.cols[2], *c4 = &P.tray.cols[3];
     P.tray.ncols = 4;
     int addonsTab = 0;
-    if (!P.isTrailer && (P.nSubAddons > 0 || P.nAdx > 0)) {
+    if (!P.isTrailer && (P.nAdxSources > 0 || P.nAdx > 0)) {
       P.tray.ntabs = 2;
       snprintf(P.tray.tabs[0], 48, "%s", T("Subtitles"));
       snprintf(P.tray.tabs[1], 48, "%s", T("Addons"));
@@ -4770,19 +4804,12 @@ static void tray_data(void) {
         if (onKey[0] && !strcmp(onKey, keys[q]))
           x->d = 1;
       } /* d: the tick (a subtitle of this language is on); on: the language shown beside */
-      /* One shortcut per source, including those with no files in the selected language. */
-      for (int i = 0; i < P.nAdx; i++) {
-        const SubEntry *e = &P.adx[i];
-        if (i && e->order == P.adx[i-1].order)
-          continue;
-        x = col_add(c1,4);
-        snprintf(x->lb,sizeof x->lb,"%s",e->addon);
-        snprintf(x->u,sizeof x->u,"provider:%d",e->order);
-        x->i = e->order;
-        x->on = P.browseProvider == e->order + 1;
-        if (x->on)
-          snprintf(c2->title,sizeof c2->title,"%s",e->addon);
-      }
+      int pending = P.browseProvider ? 0 : P.adxLoading;
+      for (int i = 0; i < P.nAdxSources; i++)
+        if (provider_shortcut(c1, c2, P.adxSources[i].name, P.adxSources[i].order))
+          pending = P.adxSources[i].pending;
+      if (P.nAdx && P.adx[0].from == SUB_STREAM) /* stream entries sort first, all with order 0 */
+        provider_shortcut(c1, c2, P.adx[0].addon, P.adx[0].order);
       if (!nk) {
         if (P.adxLoading) {
           col_add(c1, 1);
@@ -4814,12 +4841,12 @@ static void tray_data(void) {
         x->i = i;
         snprintf(x->u, 1024, "%s", e->url);
       }
-      if (!c2->n && nk) {
+      if (!c2->n && pending) {
+        col_add(c2, 1);
+        col_add(c2, 1);
+      } else if (!c2->n && (nk || P.browseProvider)) {
         x = col_add(c2, 0);
         snprintf(x->lb, 200, "%s", T("None found"));
-      } else if (!c2->n && P.adxLoading) {
-        col_add(c2, 1);
-        col_add(c2, 1);
       }
     }
     int ci = color_idx();
@@ -6375,6 +6402,7 @@ static void prepare(const char *vid, double startAt, int keepSubs) {
   snprintf(P.type, sizeof P.type, "%s", type);
   snprintf(P.id, sizeof P.id, "%s", id);
   snprintf(P.vid, sizeof P.vid, "%s", v);
+  shuffle_follow(P.vid);
   snprintf(P.name, sizeof P.name, "%s", name);
   snprintf(P.poster, sizeof P.poster, "%s", poster);
   snprintf(P.bg, sizeof P.bg, "%s", bg);
@@ -6563,7 +6591,7 @@ static void next_auto(void) {
   mark_watched();
   save_progress(1);
   if (shuffleIds && shufflePos + 1 < shuffleCount) {
-    choose_prepared(shuffleIds[++shufflePos], 1);
+    choose_prepared(shuffleIds[shufflePos + 1], 1); /* prepare() moves the position */
     return;
   }
   char vid[80];
@@ -6720,7 +6748,8 @@ void player_shuffle_episodes(const char *type, const char *id, const cJSON *vide
   const cJSON *episode;
   cJSON_ArrayForEach(episode, videos) {
     const char *vid = js_str(episode, "id", "");
-    if (*vid && strlen(vid) < sizeof *ids && !sb_video_unreleased(episode))
+    /* Only explicit season zero is a special here. Some add-ons omit seasons for every playable episode. */
+    if (*vid && strlen(vid) < sizeof *ids && !sb_video_special(episode) && !sb_video_unreleased(episode))
       snprintf(ids[n++], sizeof *ids, "%s", vid);
   }
   qsort(ids, (size_t)n, sizeof *ids, compare_episode_ids);

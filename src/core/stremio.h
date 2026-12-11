@@ -95,6 +95,7 @@ void itemlist_clear(ItemList *l); /* the items of a list kept elsewhere */
 void sb_meta(const char *type, const char *id, void (*cb)(cJSON *meta, void *ud),
              void *ud); /* meta belongs to the cache (do not free) */
 cJSON *sb_meta_cached(const char *type, const char *id);
+int sb_video_special(const cJSON *video); /* an explicit season 0 (a missing season is NOT a special) */
 int sb_video_unreleased(const cJSON *video); /* not aired yet by the title page's rules (a future date, or TBA) */
 void sb_fill_item(Item *it, const cJSON *m, const char *type);
 const char *sb_poster_of(const Item *it, char *buf, size_t cap);

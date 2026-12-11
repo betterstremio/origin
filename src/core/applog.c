@@ -517,8 +517,15 @@ static void bundle_head(Buf *bp) {
 }
 char *applog_bundle(void) {
   Buf b = { 0 };
-  char l[512];
   bundle_head(&b);
+#ifdef __ANDROID__
+  const char *lastExit = getenv("SB_ANDROID_LAST_EXIT");
+  if (lastExit && *lastExit) {
+    char l[512];
+    snprintf(l, sizeof l, "\n\n[android] previous process exit: %s", lastExit);
+    b_add(&b, l);
+  }
+#endif
   b_add(&b, "\n\n== app ==\n");
   /* the last 400 lines of the kept file (each scrubbed again, as the helper did), else the ones in memory */
   char *f = fileFd >= 0 ? read_file(filePath, APPLOG_MAX + 65536) : NULL, *p = NULL;
