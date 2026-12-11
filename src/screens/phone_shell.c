@@ -1,6 +1,7 @@
 /* The phone's frame around its pages: the tab bar or tablet dock, the pieces the pages share. See phone.h. */
 #include "screens/phone.h"
 #include "screens/board.h"
+#include "screens/search.h"
 #include "screens/player.h"
 #include "core/form.h"
 #include "core/i18n.h"
@@ -93,6 +94,9 @@ static void tab_act(int scr, int b) {
 }
 void phone_go_tab(int scr) {
   extern void app_go_tab(Scr s);
+  if (scr == SCR_SEARCH &&
+      SCR != SCR_SEARCH) /* from Live TV, Search looks among the channels; from anywhere else not */
+    search_set_live_only(SCR == SCR_DISC && board_is_live());
   app_go_tab((Scr)scr);
 }
 
@@ -117,8 +121,8 @@ static int dock_current(int id) {
   if (SCR != SCR_DISC)
     return 0;
   return (id == DOCK_SHOWS && board_disc_type() == 1) || (id == DOCK_MOVIES && board_disc_type() == 2) ||
-         (id == DOCK_ANIME && board_disc_type() == 4) ||
-         (id == DOCK_CATALOGUE && board_disc_type() == 3) || (id == DOCK_LIVE && board_disc_type() == 5);
+         (id == DOCK_ANIME && board_disc_type() == 4) || (id == DOCK_CATALOGUE && board_disc_type() == 3) ||
+         (id == DOCK_LIVE && board_is_live());
 }
 static void dock_act(int id, int b) {
   (void)b;

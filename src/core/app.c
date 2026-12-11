@@ -800,7 +800,7 @@ static int tab_of(Scr s) { /* the bar's item for a page, -1 none */
          : s == SCR_DISC ? (board_disc_type() == 2   ? NAV_MOVIES
                             : board_disc_type() == 3 ? NAV_CATALOGUE
                             : board_disc_type() == 4 ? NAV_ANIME
-                            : board_disc_type() == 5 ? NAV_LIVE
+                            : board_is_live()        ? NAV_LIVE
                                                      : NAV_SHOWS)
          : s == SCR_COL  ? NAV_CATALOGUE
          : s == SCR_LIB  ? NAV_LIB
@@ -883,13 +883,18 @@ static void topnav_paint(void) {
 static int contentWheel;
 static unsigned wheelPage;
 #endif
-static int bodyLive; /* the page under the bar, the last time the focus was on it, was Live TV: on the way to the
-                        Search button the bar passes over other tabs, and each shows its page */
+static int bodyLive; /* the page the focus left for the bar was Live TV: on the way to the Search button the bar passes
+                        over other tabs, and each shows its page */
+static void body_seen(void) { /* the focus is about to go from the page to the bar */
+  if (!topNav.active)
+    bodyLive = SCR == SCR_DISC && board_is_live();
+}
 void topnav_focus(void) {
 #if SB_PRECISE_POINTER_NAV
   if (contentWheel)
     return;
 #endif
+  body_seen();
   topNav.active = 1;
   if (topNav.idx < 0 || topNav.idx > NAV_LIB || !chipOn(topNav.idx))
     topNav.idx = NAV_HOME; /* Settings has no item: up from it lands on Home */
@@ -902,6 +907,7 @@ void topnav_leave(void) {
   topnav_paint();
 } /* the pointer went into the page: the bar's pill lets go too */
 void topnav_switch(int i) {
+  body_seen();
   i = i < 0 ? 0 : i > NAV_SET ? NAV_SET : i;
   if (i == NAV_SHOWS || i == NAV_MOVIES || i == NAV_ANIME || i == NAV_CATALOGUE || i == NAV_LIVE)
     board_disc_type_set(i == NAV_SHOWS ? 1 : i == NAV_MOVIES ? 2 : i == NAV_ANIME ? 4 : i == NAV_LIVE ? 5 : 3); /* a board per tab */
@@ -997,8 +1003,7 @@ static int topnav_key(int k) {
         navf.kind = NAV_ZOOM;
         navf.x = topNav.chipX[NAV_SEARCH] + BAR_H / 2;
         navf.y = BAR_Y;
-        if (bodyLive)
-          search_set_live_only(1); /* from the Live TV page: Search looks among the channels (the chip turns it off) */
+        search_set_live_only(bodyLive); /* from Live TV, Search looks among the channels (the chip turns it off) */
         app_go(SCR_SEARCH, NULL, 1);
         topnav_enter_content();
         return 1;
@@ -1030,6 +1035,7 @@ static void chip_focus(int i, int b) {
   if (i == NAV_SET)
     return; /* the picture: a ring while pointed at (drawn), the panel on a click */
   if (!topNav.active || topNav.idx != i) {
+    body_seen();
     topnav_flush(1);
     topNav.active = 1;
     topNav.idx = i;
@@ -1047,6 +1053,7 @@ static void chip_act(int i, int b) {
     profpanel_open();
     return;
   }
+  body_seen();
   topnav_flush(1);
   topNav.active = 1;
   topNav.idx = i;
@@ -2685,8 +2692,6 @@ void app_tick(float dt) {
   DT = dt;
   NOW = SDL_GetTicks() / 1000.0;
   FRAME++;
-  if (!topNav.active && SCR != SCR_SEARCH)
-    bodyLive = SCR == SCR_DISC && board_disc_type() == 5;
   ptr_frame();
   touch_tick();
   {

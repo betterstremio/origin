@@ -689,14 +689,19 @@ int sb_live_defs(CatalogDef *out, int max) {
   }
   return n;
 }
+static int
+store_changed(unsigned *seen) { /* 1 the first time and whenever the addons changed since: a cache is stale */
+  unsigned serial = store_serial();
+  if (*seen && *seen == serial)
+    return 0;
+  *seen = serial;
+  return 1;
+}
 int sb_live_available(void) {
   static unsigned seen;
   static int available;
-  unsigned serial = store_serial();
-  if (!seen || seen != serial) {
+  if (store_changed(&seen))
     available = sb_live_defs(NULL, 0);
-    seen = serial;
-  }
   return available;
 }
 /* ---- a collection's sources (the order of Nuvio's fetchAddonSourceItems, GPL-3.0) ---- */
@@ -1153,18 +1158,13 @@ int sb_search_defs_type(const char *q, CatalogDef *out, int max, const char *typ
   }
   return n;
 }
-int sb_search_defs(const char *q, CatalogDef *out, int max) {
-  return sb_search_defs_type(q, out, max, NULL);
-}
 /* some installed Live TV catalogue takes a search (kept until the addons change) */
 int sb_live_search_available(void) {
   static unsigned seen;
   static int available;
-  unsigned serial = store_serial();
-  if (!seen || seen != serial) {
+  if (store_changed(&seen)) {
     CatalogDef d[1];
     available = sb_search_defs_type("a", d, 1, "tv") > 0;
-    seen = serial;
   }
   return available;
 }

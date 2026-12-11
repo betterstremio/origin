@@ -39,20 +39,19 @@ static int liveOnly;
 #define LV_H 202.5f
 #define LV_PX 388.0f /* a tile and the space beside it */
 #define LV_PY 232.0f
-static int gcols(void) {
-  return liveOnly ? 3 : SGC;
+typedef struct {
+  int cols;
+  float w, h, px, py, scroll; /* a tile, the step to the next one across and down, the scroll step per row */
+} Grid;
+static const Grid GRID_POSTER = { SGC, 236, 354, 272, SPITCH, SROWH };
+static const Grid GRID_CHANNEL = { 3, LV_W, LV_H, LV_PX, LV_PY, LV_PY };
+static const Grid *grid(void) {
+  return liveOnly ? &GRID_CHANNEL : &GRID_POSTER;
 }
-static float tile_w(void) {
-  return liveOnly ? LV_W : 236;
-}
-static float tile_h(void) {
-  return liveOnly ? LV_H : 354;
-}
-static float pitch_x(void) {
-  return liveOnly ? LV_PX : 272;
-}
-static float pitch_y(void) {
-  return liveOnly ? LV_PY : SPITCH;
+static float tile_x(int i, int rtl) { /* the RTL mirror, once (tick() and draw() both place a tile by it) */
+  const Grid *g = grid();
+  float off = (i % g->cols) * g->px;
+  return rtl ? SB_W - RIGHT_X - g->w - off : RIGHT_X + off;
 }
 static int chip_shown(void) {
   return liveOnly || sb_live_available();
@@ -285,16 +284,19 @@ static void cancel_asked(void) {
     S.reqCat[c] = 0;
   }
 }
-static int from_memory(void) {
-  const SMem *m = smem_get(S.q);
-  if (!m)
-    return 0;
+static void drop_asked(void) { /* nothing asked or answered stays: its token is dead, the lists are empty */
   cancel_asked();
   S.tok++;
   itemlist_clear(&S.top);
   for (int c = 0; c < S.ncat; c++)
     itemlist_clear(&S.cat[c]);
   S.ncat = 0;
+}
+static int from_memory(void) {
+  const SMem *m = smem_get(S.q);
+  if (!m)
+    return 0;
+  drop_asked();
   S.livePending = S.catPending = 0;
   itemlist_clear(&S.items);
   S.items.items = malloc(m->n * sizeof(Item));
@@ -750,9 +752,7 @@ static void cat_go(void) {
   CatalogDef defs[NCAT];
   int n = sb_search_defs_type(p, defs, NCAT, liveOnly ? "tv" : NULL);
   if (!n && liveOnly) { /* no Live TV catalogue searches: nothing to ask (the page says so) */
-    for (int c = 0; c < S.ncat; c++)
-      itemlist_clear(&S.cat[c]);
-    S.ncat = 0;
+    drop_asked();
     S.catGone = 1;
     merge();
     return;
@@ -893,7 +893,7 @@ static const Item *focused(void) {
   return S.zone == 2 && S.ri < S.items.n ? &S.items.items[S.ri] : NULL;
 }
 static int key(int k) {
-  int rows = rows_of(), C = gcols();
+  int rows = rows_of(), C = grid()->cols;
   int z0 = S.zone, kr0 = S.kr, kc0 = S.kc, si0 = S.si, ri0 = S.ri;
   if (native_field() && SDL_IsTextInputActive()) {
     if (k == K_OK || k == K_BACK) {
@@ -1095,7 +1095,7 @@ static void logos_ahead(void) {
   if (now - at0 < 0.5 || S.zone != 2 || liveOnly)
     return;
   at0 = now;
-  for (int i = S.ri - SGC; i <= S.ri + SGC; i++) {
+  for (int i = S.ri - GRID_POSTER.cols; i <= S.ri + GRID_POSTER.cols; i++) {
     if (i < 0 || i >= S.items.n)
       continue;
     char lu[512];
@@ -1147,14 +1147,13 @@ static void tick(float dt) {
     tween_to(&S.kfy, y, 0.14f, EASE_OUT);
     tween_to(&S.kfw, w, 0.14f, EASE_OUT);
   }
-  int row = S.ri / gcols();
+  const Grid *g = grid();
+  int row = S.ri / g->cols;
   if (!app_scroll_hold())
-    tween_to(&S.gridY, -(row > 1 ? (row - 1) * (liveOnly ? LV_PY : SROWH) : 0), 0.3f,
+    tween_to(&S.gridY, -(row > 1 ? (row - 1) * g->scroll : 0), 0.3f,
              EASE_OUT); /* (a desktop's hover: the results stay put) */
   if (act && S.zone == 2 && S.ri < S.items.n) {
-    float gx = (app_rtl() ? SB_W - RIGHT_X - tile_w() - (S.ri % gcols()) * pitch_x()
-                          : RIGHT_X + (S.ri % gcols()) * pitch_x()),
-          gy = row * pitch_y();
+    float gx = tile_x(S.ri, app_rtl()), gy = row * g->py;
     ring_to(&S.ring, gx, gy, 0);
   } else
     ring_hide(&S.ring);
@@ -1317,17 +1316,17 @@ static void draw(void) {
   float rx = rtl ? SB_W - RIGHT_X : RIGHT_X, ry = TOP_Y;
   int al = rtl ? ALIGN_RIGHT : ALIGN_LEFT;
   int busy = search_busy(); /* (typing's pause before the search, or answers still out) */
+  float chipW = chip_shown() ? text_width(T("Live TV only"), 24, 600, 0) + 56 : 0; /* (the hint leaves room for it) */
   if (S.drawn || busy) {
     static char h[160], hq[48];
-    static int hn = -1;
+    static int hn = -1, hLive;
     static unsigned hLg; /* the hint line: made when the query, the results, the busy state or the language change */
     int noLive = liveOnly && !sb_live_search_available();
     int hs = noLive ? 5 : !S.q[0] ? 0 : S.items.n ? 1 : busy ? 3 : S.allFailed ? 2 : 4;
-    hs += liveOnly ? 10 : 0;
-    if (hLg != i18n_gen() || hn != hs || strcmp(hq, S.q)) {
+    if (hLg != i18n_gen() || hn != hs || hLive != liveOnly || strcmp(hq, S.q)) {
       hLg = i18n_gen();
       hn = hs;
-      hs %= 10;
+      hLive = liveOnly;
       snprintf(hq, sizeof hq, "%s", S.q);
       if (hs == 5)
         h[0] = 0; /* the empty state below says it */
@@ -1340,11 +1339,11 @@ static void draw(void) {
       else
         snprintf(h, sizeof h, "%s", T1(hs == 1 ? "Results for “{q}”" : "No results for “{q}”", "q", S.q));
     }
-    text_draw(h, rx, ry, 24, 600, WHITE_A(191), 0, chip_shown() ? GRID_W - 340 : GRID_W, al);
+    text_draw(h, rx, ry, 24, 600, WHITE_A(191), 0, GRID_W - (chipW ? chipW + 16 : 0), al);
   }
   if (chip_shown()) { /* the Live TV scope: a chip at the end of the hint's line */
     const char *cl = T("Live TV only");
-    float cwid = text_width(cl, 24, 600, 0) + 56, chh = 20 + text_line_height(24) + 4;
+    float cwid = chipW, chh = 20 + text_line_height(24) + 4;
     float cx = rtl ? rx - GRID_W : rx + GRID_W - cwid, cy = ry - 12;
     int f = act && S.zone == LIVE_CHIP;
     float nx = f ? nudge_x(&S.nudge) : 0;
@@ -1405,10 +1404,8 @@ static void draw(void) {
     for (int i = 0; i < S.items.n; i++) {
       if ((i == fi) != pass)
         continue; /* the focused poster last, over its neighbours as it grows */
-      int row = i / gcols();
-      float tw = tile_w(), th = tile_h();
-      float x = rtl ? SB_W - RIGHT_X - tw - (i % gcols()) * pitch_x() : RIGHT_X + (i % gcols()) * pitch_x(),
-            y = row * pitch_y();
+      const Grid *g = grid();
+      float tw = g->w, th = g->h, x = tile_x(i, rtl), y = i / g->cols * g->py;
       const Item *it = &S.items.items[i];
       if (liveOnly) { /* a channel: its 16:9 tile, the logo on its plate and the name in the band (as the rows') */
         unsigned long long lk = lift_key(&S, i);
@@ -1423,24 +1420,24 @@ static void draw(void) {
       const TmdbLoc *L = tmdb_loc(it->type, it->id, 1); /* translated poster and name, in place when they land */
       const char *src = L && L->poster && L->poster[0] ? L->poster : i < SMAX ? S.pu[i] : "";
       unsigned long long lk = lift_key(&S, i);
-      lift_begin(lk, pass, pass ? hp : 0, x, y, 236, 354, 16);
-      GLuint t = src && *src ? img_get_shaped(src, 236, 354, 16, card_fit(it, 0)) : 0;
+      lift_begin(lk, pass, pass ? hp : 0, x, y, tw, th, 16);
+      GLuint t = src && *src ? img_get_shaped(src, tw, th, 16, card_fit(it, 0)) : 0;
       if (t && i == 0 && (qLogged & 6) == 4) {
         qLogged |= 2;
         SSTAT("first poster on screen");
       }
-      if (!t && (!src || !*src || img_shaped_failed(src, 236, 354, 16, card_fit(it, 0))))
-        ph_surface(x, y, 236, 354, 16);
+      if (!t && (!src || !*src || img_shaped_failed(src, tw, th, 16, card_fit(it, 0))))
+        ph_surface(x, y, tw, th, 16);
       else {
         if (t && card_is_channel(it))
-          ph_surface(x, y, 236, 354, 16);
-        ph_picture(t, x, y, 236, 354, 16, WHITE_A(255));
+          ph_surface(x, y, tw, th, 16);
+        ph_picture(t, x, y, tw, th, 16, WHITE_A(255));
       }
       if (pass && hp > 0)
-        hold_trace_draw(x, y, 236, 354, 16, ease_apply(EASE_IN_OUT, hp));
-      lift_end(lk, x, y, 236, 354, 16);
-      hit_add(x, y, 236, 354 + 12 + 32, res_focus, NULL, i, 0);
-      text_draw(L && L->name && L->name[0] ? L->name : it->name, rtl ? x + 236 - 2 : x + 2, y + 354 + 12, 25, 600,
+        hold_trace_draw(x, y, tw, th, 16, ease_apply(EASE_IN_OUT, hp));
+      lift_end(lk, x, y, tw, th, 16);
+      hit_add(x, y, tw, th + 12 + 32, res_focus, NULL, i, 0);
+      text_draw(L && L->name && L->name[0] ? L->name : it->name, rtl ? x + tw - 2 : x + 2, y + th + 12, 25, 600,
                 pass ? WHITE_A(255) : WHITE_A(217), 0, 232, al);
     }
 
@@ -1466,13 +1463,8 @@ void search_set_live_only(int on) {
   if (on == liveOnly)
     return;
   liveOnly = on;
-  cancel_asked();
-  S.tok++;
+  drop_asked();
   itemlist_clear(&S.items);
-  itemlist_clear(&S.top);
-  for (int c = 0; c < S.ncat; c++)
-    itemlist_clear(&S.cat[c]);
-  S.ncat = 0;
   S.nsug = 0;
   S.ri = S.si = 0;
   if (S.zone == 1 || S.zone == 2)

@@ -87,7 +87,6 @@ void sb_catalog_page(const CatalogDef *def, int skip, void (*cb)(ItemList *list,
 int sb_source_def(const char *addonId, const char *base, const char *type, const char *catalog, const char *genre,
                   const char *title, CatalogDef *d);
 int sb_name_defs(const char *title, CatalogDef *out, int max);
-int sb_search_defs(const char *q, CatalogDef *out, int max);
 int sb_search_defs_type(const char *q, CatalogDef *out, int max, const char *type); /* only that type's ("tv") */
 int sb_live_search_available(void); /* an installed Live TV catalogue that takes a search */
 void itemlist_free(ItemList *l); /* a malloc'd list (catalog answers) */
