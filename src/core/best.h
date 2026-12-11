@@ -154,6 +154,19 @@ const Stream *best_first_ready(const BestFirst *f, int waitedOut, int *at);
    others. 2 when langs is NULL or has no pri. For ordering each addon's streams */
 int best_lang_tier(const Stream *s, const BestLangs *langs);
 int best_langs_eq(const BestLangs *a, const BestLangs *b);
+#define BEST_TIER_HIDDEN 4 /* best_lang_tier's 0..3, then "kept but not listed" (Sources in these languages only) */
+/* the tier a list files a stream under: best_lang_tier, or BEST_TIER_HIDDEN while the setting hides it (not showAll) */
+int best_src_tier(const Stream *s, const BestLangs *langs, int showAll);
+int best_tiers_hidden(const signed char *tier, int n); /* how many of n tiers are BEST_TIER_HIDDEN */
+/* "Sources in these languages only": 1 when the stream's text clearly names an audio language and none of codes (n
+   3-letter codes). Not hidden: no language named, a chosen one named, MULTI / dual audio, subtitles only */
+int best_audio_hidden(const Stream *s, const char *const *codes, int n);
+#ifndef SB_BEST_PURE
+int best_only_langs_on(void);        /* the setting has languages chosen */
+void best_only_langs_sig(char sig[96]); /* the chosen ones as "spa,eng", for noticing a change */
+int best_stream_hidden(const Stream *s);
+int best_hide_filter(Stream *items, int n, int (*keep)(const Stream *)); /* without the hidden ones (but keep()): new count */
+#endif
 /* 1 when a pick (r from best_pick_l) is as good as this TV and line allow, so waiting for more addons can only find
    a marginally better one: the panel's own resolution, a direct (debrid / http) stream, the line measured (mbps > 0)
    and carrying it with best_pick's headroom (2.5 times its average bitrate) by a size the stream names, an http(s)

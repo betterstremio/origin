@@ -4303,6 +4303,8 @@ static void on_src_part(StreamGroup *g, int gi, void *ud) {
     free(g->items);
     return;
   } /* a list for a tray since closed: dropped */
+  /* "Sources in these languages only": the tray lists no other audio language (the stream playing stays) */
+  g->n = best_hide_filter(g->items, g->n, k == src_playing_group() && P.st.url[0] ? src_match : NULL);
   free(P.srcs.g[k].items);
   free(P.srcs.g[k].h);
   P.srcs.g[k].items = g->items;
