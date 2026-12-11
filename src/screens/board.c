@@ -249,6 +249,21 @@ int board_focus_pos(int *row, int *col, int *nrows) {
   *nrows = n;
   return SCR == SCR_HOME;
 }
+/* a channel has no wide picture to open into: its card is a 16:9 tile with the logo on a plate, in a row of its own */
+static const char *bg_card(const Item *it, char *buf, size_t cap) {
+  if (card_fit(it, 1) == 4) {
+    buf[0] = 0;
+    return buf;
+  }
+  return sb_bg_card(it, buf, cap);
+}
+static const char *bg_small(const Item *it, char *buf, size_t cap) {
+  if (card_fit(it, 1) == 4) {
+    buf[0] = 0;
+    return buf;
+  }
+  return sb_bg_small(it, buf, cap);
+}
 static float card_w(const Row *r) {
   return r->wide ? RW_W : RC_W;
 }
@@ -605,6 +620,8 @@ static void col_search(Board *b) {
     if (!r)
       break;
     r->def = x[i];
+    if (!strcmp(r->def.type, "tv"))
+      r->wide = 1; /* channels are 16:9 tiles */
     r->hasDef = 1;
     colPend++;
     sb_catalog_url(x[i].url, x[i].type, 60, on_catalog, tok(b, (int)(r - b->rows)));
@@ -662,6 +679,8 @@ static void col_rows(Board *b, const ColFolder *f) {
     if (!r)
       break;
     r->def = x[i];
+    if (!strcmp(r->def.type, "tv"))
+      r->wide = 1; /* channels are 16:9 tiles */
     r->hasDef = 1;
     sb_catalog_url(x[i].url, x[i].type, 60, on_catalog, tok(b, (int)(r - b->rows)));
   }
@@ -678,6 +697,8 @@ static void pinned_rows(Board *b) {
       if (!r)
         return;
       r->def = x[i];
+      if (!strcmp(r->def.type, "tv"))
+        r->wide = 1; /* channels are 16:9 tiles */
       r->hasDef = 1;
       r->asked = 1; /* (asked here, whole: Home's window must not ask it again) */
       sb_catalog_url(x[i].url, x[i].type, 60, on_catalog, tok(b, (int)(r - b->rows)));
@@ -696,7 +717,7 @@ static void live_favourites(Board *b) {
   Item *items = calloc((size_t)n, sizeof *items);
   if (!items)
     return;
-  Row *r = row_add(b, T("Favourite channels"), 0, 0);
+  Row *r = row_add(b, T("Favourite channels"), 1, 0);
   if (!r) {
     free(items);
     return;
@@ -1235,6 +1256,8 @@ static void build_catalog_rows(Board *b, int disc, int keep) {
       break;
     int ri = (int)(r - b->rows);
     r->def = defs[d];
+    if (!strcmp(r->def.type, "tv"))
+      r->wide = 1; /* channels are 16:9 tiles */
     r->hasDef = 1;
     r->lazyHome = lazyHome;
     if (!kb && !live && !phCat && !lazyHome) {
@@ -2115,7 +2138,7 @@ static void bill_draw(Board *b) {
   if (k < 1) {
     GLuint under = bill_art(b->billPrev);
     char small[512];
-    if (!under && !cur && b->kind == 1 && sb_bg_small(it, small, sizeof small)[0] && strcmp(small, bu))
+    if (!under && !cur && b->kind == 1 && bg_small(it, small, sizeof small)[0] && strcmp(small, bu))
       under = img_get_shaped(small, 320, 144, 5, 2);
     if (under)
       ph_picture(under, X, Y, W, H, 28, WHITE_A(255));
@@ -3381,10 +3404,10 @@ static int card_cuttable(const Row *r, const Item *it) {
    sharp one when the queue is idle); 0 when the title has no wide picture */
 static int card_cut(CardPrep *cp, const Item *it) {
   char bu[512];
-  if (!sb_bg_card(it, bu, sizeof bu)[0])
+  if (!bg_card(it, bu, sizeof bu)[0])
     return 0;
   snprintf(cp->art, sizeof cp->art, "%s", bu);
-  if (!sb_bg_small(it, cp->pre, sizeof cp->pre)[0])
+  if (!bg_small(it, cp->pre, sizeof cp->pre)[0])
     snprintf(cp->pre, sizeof cp->pre, "%s", bu);
   cp->crop = 1;
   return 1;
@@ -3505,7 +3528,7 @@ static void row_far_ahead(Row *r) {
   if (r->col >= 0 && r->col < n) {
     char bu[512];
     int fw = r->wide ? cw : (int)CARD_OPEN_W;
-    if (sb_bg_card(&r->items.items[r->col], bu, sizeof bu)[0] && img_seen_shaped(bu, fw, ch, CARD_R, card_fit(&r->items.items[r->col], 1)))
+    if (bg_card(&r->items.items[r->col], bu, sizeof bu)[0] && img_seen_shaped(bu, fw, ch, CARD_R, card_fit(&r->items.items[r->col], 1)))
       img_ahead_shaped(bu, fw, ch, CARD_R, card_fit(&r->items.items[r->col], 1)); /* the one the box shows, including in landscape rows */
   }
   img_prefetch_mode(0);
@@ -3536,7 +3559,7 @@ static void row_ahead(Row *r, int cw, int ch) {
       char bu[512];
       if (d && (img_budget_mb() < 80 || !img_has_room()))
         continue;
-      if (sb_bg_card(&r->items.items[i], bu, sizeof bu)[0])
+      if (bg_card(&r->items.items[i], bu, sizeof bu)[0])
         img_ahead_shaped(bu, (int)CARD_OPEN_W, ch, CARD_R, card_fit(&r->items.items[i], 1));
       continue;
     }
@@ -3843,7 +3866,7 @@ static float lay_w(const RowLay *L, int i) {
 static void card_wide(Board *b, const Row *r, const Item *it, const CardPrep *cp, float x, float ox, float ow, float cy,
                       float cw, float ch, float ek, int rtl, int focused) {
   char bu[512];
-  if (ek <= 0.001f || !sb_bg_card(it, bu, sizeof bu)[0]) {
+  if (ek <= 0.001f || !bg_card(it, bu, sizeof bu)[0]) {
     card_draw_prep(it, cp, x, cy, cw, ch, r->wide, row_label(r, it), 1);
     crop_logo(it, cp, x, cy, cw, ch, 1);
     if (focused) {
@@ -3865,7 +3888,7 @@ static void card_wide(Board *b, const Row *r, const Item *it, const CardPrep *cp
   float fade = bt ? gfx_tex_fade(bt) : 0;
   char su[512];
   GLuint sm = 0;
-  if (fade < 1 && !r->wide && sb_bg_small(it, su, sizeof su)[0] && strcmp(su, bu)) {
+  if (fade < 1 && !r->wide && bg_small(it, su, sizeof su)[0] && strcmp(su, bu)) {
     sm = img_get_shaped(su, WIDE_SM_W, WIDE_SM_H, CARD_R * 0.4f, card_fit(it, 1));
     if (ph_hold())
       sm = 0;
@@ -3963,7 +3986,8 @@ static void row_draw(Board *b, Row *r, int ri, float y, int near, float rowA) {
     i0 = 0;
   if (i1 > r->items.n - 1)
     i1 = r->items.n - 1;
-  float ek = active && ri == b->expRow && r->col == b->expCol && !r->ntiles
+  float ek = active && ri == b->expRow && r->col == b->expCol && !r->ntiles &&
+                     !(r->col < r->items.n && card_fit(&r->items.items[r->col], 1) == 4) /* a channel's tile never opens */
                  ? b->exp.v * (r->wide ? 1 : lay_w(&L, r->col))
                  : 0,
         ex = r->wide ? 0 : lay_ex(&L, r->col); /* the card open: this much wider; the ones after it make room */
@@ -4054,10 +4078,10 @@ static void row_draw(Board *b, Row *r, int ri, float y, int near, float rowA) {
       if (i < 0 || i >= r->items.n)
         continue;
       const Item *wi = &r->items.items[i];
-      if (!sb_bg_card(wi, wideSrc, sizeof wideSrc)[0] || img_shaped_loaded(wideSrc, fw0, (int)ch, CARD_R, card_fit(wi, 1)))
+      if (!bg_card(wi, wideSrc, sizeof wideSrc)[0] || img_shaped_loaded(wideSrc, fw0, (int)ch, CARD_R, card_fit(wi, 1)))
         continue;
       img_prefetch_mode(d != 0 || !active);
-      if (!r->wide && sb_bg_small(wi, smallSrc, sizeof smallSrc)[0] && strcmp(smallSrc, wideSrc))
+      if (!r->wide && bg_small(wi, smallSrc, sizeof smallSrc)[0] && strcmp(smallSrc, wideSrc))
         img_get_shaped(smallSrc, WIDE_SM_W, WIDE_SM_H, CARD_R * 0.4f, card_fit(wi, 1));
       if (landed && d == 0)
         img_urgent_shaped(wideSrc, fw0, (int)ch, CARD_R, card_fit(wi, 1));
@@ -4213,7 +4237,7 @@ static void home_pin(Board *b) {
     int cw = (int)card_w(r), ch = (int)card_h(r);
     if (r->col >= 0 && r->col < r->items.n) {
       char bu[512];
-      img_pin_shaped(sb_bg_card(&r->items.items[r->col], bu, sizeof bu), r->wide ? cw : (int)CARD_OPEN_W, ch, CARD_R,
+      img_pin_shaped(bg_card(&r->items.items[r->col], bu, sizeof bu), r->wide ? cw : (int)CARD_OPEN_W, ch, CARD_R,
                      card_fit(&r->items.items[r->col], 1));
     }
     for (int c = 0; c < 14 && c < r->items.n; c++) {

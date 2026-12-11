@@ -581,7 +581,7 @@ void card_prep(CardPrep *cp, const Item *it, int wide, const char *artOverride) 
     snprintf(cp->pre, sizeof cp->pre, "%s", artOverride);
   } /* the card shows the address as a poster; the fetch ahead asks for it as given */
   else {
-    if (wide)
+    if (wide && card_fit(it, 0) != 4)
 #if SB_IMG_WIDE_SHARP
       /* Windows: the open card's picture (TMDB's 780, live.metahub's 1280x720). The small one (TMDB's 300, metahub's
          480x270) showed soft on Continue Watching's 500x281 cards, sharp only when one opened; now both share one */
