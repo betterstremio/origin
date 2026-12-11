@@ -5669,8 +5669,15 @@ void player_key(int k, int down) {
 
 /* ---- open / start / close ---- */
 static void fill_from_meta(void) {
-  if (shuffleIds && strcmp(P.vid, shuffleIds[shufflePos]))
-    shuffle_clear(); /* manually choosing another episode returns to normal episode order */
+  if (shuffleIds && strcmp(P.vid, shuffleIds[shufflePos])) {
+    int pos = 0;
+    while (pos < shuffleCount && strcmp(P.vid, shuffleIds[pos]))
+      pos++;
+    if (pos < shuffleCount)
+      shufflePos = pos;
+    else
+      shuffle_clear(); /* an episode outside the queue returns to normal episode order */
+  }
   if (shuffleIds && shufflePos + 1 < shuffleCount) {
     P.next.has = 1;
     snprintf(P.next.vid, sizeof P.next.vid, "%s", shuffleIds[shufflePos + 1]);
@@ -6644,6 +6651,7 @@ void player_shuffle_episodes(const char *type, const char *id, const cJSON *vide
   const cJSON *episode;
   cJSON_ArrayForEach(episode, videos) {
     const char *vid = js_str(episode, "id", "");
+    /* Only explicit season zero is a special here. Some add-ons omit seasons for every playable episode. */
     if (*vid && strlen(vid) < sizeof *ids && js_num(episode, "season", -1) != 0 && !sb_video_unreleased(episode))
       snprintf(ids[n++], sizeof *ids, "%s", vid);
   }
