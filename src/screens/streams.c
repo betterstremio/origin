@@ -22,6 +22,7 @@
 #include <string.h>
 #include "core/hit.h"
 #include "core/stremio.h"
+#include "core/streamid.h"
 #include "core/json.h"
 
 #define MAXG (ADDONS_MAX + 1) /* "Last used", then one group per addon */
@@ -63,7 +64,7 @@ static struct {
   SGlass glass;
   Group groups[MAXG];
   int ng, per, extra; /* streams kept per addon, plus one for the first extra addons */
-  unsigned tok;
+  unsigned tok, resumeVer; /* resumeVer: sb_resume_version() when the Resume row was read */
   int loading;
   double t;
   char key[160];
@@ -112,6 +113,8 @@ static struct {
   unsigned chLg;
   BestLangs langs; /* this title's audio languages, for the order and the best pick */
   unsigned langVer;
+  int showAll, hidden; /* showAll: "Show all sources" was chosen for this list; hidden: the sources the language setting hides */
+  char onlySig[96];
   int fixOn, fixG, fixOrd; /* the focused row, by addon and order of arrival, while its rows are taken again */
 } S;
 void streams_invalidate_cache(void) {
@@ -122,9 +125,12 @@ int streams_open(void) {
 }
 static void count_redo(void) {
   int n = 0;
+  S.hidden = 0;
   for (int g = 0; g < S.ng; g++)
-    if (!S.groups[g].resume)
+    if (!S.groups[g].resume) {
       n += S.groups[g].n;
+      S.hidden += best_tiers_hidden(S.groups[g].tier, S.groups[g].nsrc);
+    }
   S.total = n;
   S.chipsLaid = 0;
 }
@@ -324,7 +330,7 @@ static void focus_save(void) {
 }
 static int src_add(Group *g, const Stream *arr, int n) {
   for (int i = 0; i < n; i++) {
-    int t = best_lang_tier(&arr[i], &S.langs), at = g->nsrc;
+    int t = best_src_tier(&arr[i], &S.langs, S.showAll), at = g->nsrc;
     if (g->nsrc >= SRC_MAX) {
       at = -1; /* full: it takes the place of the last one in the worst tier, if that is worse than its own */
       for (int q = 0; q < g->nsrc; q++)
@@ -349,7 +355,7 @@ static int src_add(Group *g, const Stream *arr, int n) {
 static void derive(int gIdx) {
   Group *g = &S.groups[gIdx];
   int lim = S.per + (gIdx <= S.extra), ord[SRC_MAX], m = 0;
-  for (int t = 0; t <= 3; t++) /* each tier in the order the addon sent it */
+  for (int t = 0; t < BEST_TIER_HIDDEN; t++) /* each tier in the order the addon sent it */
     for (int pass = 0, last = -1; pass < g->nsrc; pass++) {
       int pick = -1;
       for (int i = 0; i < g->nsrc; i++)
@@ -363,10 +369,12 @@ static void derive(int gIdx) {
   int k = m < lim ? m : lim;
   if (k < m && best_on()) {
     const Stream *all[SRC_MAX];
+    int na = 0;
     for (int i = 0; i < g->nsrc; i++)
-      all[i] = &g->src[i];
+      if (g->tier[i] != BEST_TIER_HIDDEN)
+        all[na++] = &g->src[i];
     const Stream *b =
-        best_pick_l(all, g->nsrc, best_dur(sb_meta_cached(S.type, S.id), S.type), NULL, -1, NULL, &S.langs);
+        best_pick_l(all, na, best_dur(sb_meta_cached(S.type, S.id), S.type), NULL, -1, NULL, &S.langs);
     int bi = b ? (int)(b - g->src) : -1, kept = 0;
     for (int i = 0; i < k; i++)
       if (ord[i] == bi)
@@ -397,8 +405,11 @@ static int langs_refresh(void) {
   BestLangs L;
   audiolang_langs(S.type, S.id, &L);
   S.langVer = audiolang_version();
-  if (best_langs_eq(&L, &S.langs))
+  char sig[96];
+  best_only_langs_sig(sig);
+  if (best_langs_eq(&L, &S.langs) && !strcmp(sig, S.onlySig))
     return 0;
+  snprintf(S.onlySig, sizeof S.onlySig, "%s", sig);
   S.langs = L;
   fprintf(stderr, "[streams] audio languages now %s%s%s: rows taken again\n", L.pri[0] ? L.pri : "(none)",
           L.fb[0] ? ", then " : "", L.fb);
@@ -408,12 +419,34 @@ static int langs_refresh(void) {
     if (G->resume)
       continue;
     for (int i = 0; i < G->nsrc; i++)
-      G->tier[i] = (signed char)best_lang_tier(&G->src[i], &S.langs);
+      G->tier[i] = (signed char)best_src_tier(&G->src[i], &S.langs, S.showAll);
     G->bestOk = 0;
     if (G->nsrc)
       derive(g);
   }
   return 1;
+}
+/* "Show all sources": the streams the language setting hid are listed for this list (the setting itself is kept) */
+static void show_all(void) {
+  S.showAll = 1;
+  for (int g = 0; g < S.ng; g++) {
+    Group *G = &S.groups[g];
+    if (G->resume)
+      continue;
+    for (int i = 0; i < G->nsrc; i++)
+      G->tier[i] = (signed char)best_src_tier(&G->src[i], &S.langs, S.showAll);
+    G->bestOk = 0;
+    if (G->nsrc)
+      derive(g);
+  }
+  count_redo();
+  render_chips();
+  S.enterAt = app_now();
+  rebuild();
+}
+/* nothing is listed because the language setting hid every stream that came (not while still asking the addons) */
+static int all_hidden(void) {
+  return !S.loading && !S.n && S.filter < 0 && S.hidden > 0 && !S.showAll;
 }
 static void add(const Stream *arr, int n, int gIdx, const char *gName, int resume) {
   if (gIdx < 0 || gIdx >= MAXG) {
@@ -449,9 +482,30 @@ static void add(const Stream *arr, int n, int gIdx, const char *gName, int resum
     rebuild();
   }
 }
+/* the Resume row: the saved stream, its specs laid out as the best fit's are; 0 when there is none */
+static int resume_load(Stream *r) {
+  S.resumeVer = sb_resume_version();
+  if (!sb_resume_stream(S.id, S.vid, r))
+    return 0;
+  BestRate br;
+  memset(&br, 0, sizeof br);
+  best_rate(r, NULL, -1, 100, &br);
+  snprintf(S.resumeSum, sizeof S.resumeSum, "%s", br.sum);
+  snprintf(r->name, sizeof r->name, "%s", T("Resume last stream"));
+  return 1;
+}
 static void on_part(StreamGroup *g, int gi, void *ud) {
-  if ((unsigned)(uintptr_t)ud == S.tok)
+  if ((unsigned)(uintptr_t)ud == S.tok) {
+    /* core refreshed the saved stream (a file that was still downloading when chosen) before this part: read it again */
+    if (sb_resume_version() != S.resumeVer)
+      for (int k = 0; k < S.ng; k++)
+        if (S.groups[k].resume && S.groups[k].n) {
+          Stream r;
+          if (resume_load(&r))
+            S.groups[k].items[0] = r;
+        }
     add(g->items, g->n, gi + 1, g->name, 0);
+  }
   free(g->items);
 } /* the part is ours: add() keeps copies */
 static void on_done(int total, void *ud) {
@@ -464,6 +518,20 @@ static void on_done(int total, void *ud) {
 }
 static int key(int k);
 static void tick(float dt);
+/* a rounded pill with an icon and a word: focused (accent) or resting (rest); w is the width it needs */
+static void draw_pill(float px, float py, float w, float h, int focused, uint32_t rest, const char *icon, const char *lb,
+                      int rtl, int al) {
+  uint32_t fg = focused ? ACC_FG : WHITE_A(240);
+  if (focused) {
+    gfx_rrect(px, py, w, h, h / 2, ACC | 0xff000000u);
+    gfx_ring_out(px, py, w, h, h / 2, 4, acc_a(0.34f));
+  } else {
+    gfx_rrect(px, py, w, h, h / 2, rest);
+    gfx_ring(px, py, w, h, h / 2, 1, WHITE_A(46));
+  }
+  icon_draw(icon, rtl ? px + w - 14 - 24 : px + 14, py + 8, 24, fg);
+  text_draw(lb, rtl ? px + w - 46 : px + 46, py + (h - text_line_height(21)) / 2, 21, 600, fg, 0, 0, al);
+}
 static void draw(void);
 static int sheet_menu(void);
 static Screen sheet = { NULL, NULL, key, tick, draw, NULL, NULL, NULL, NULL, NULL, sheet_menu };
@@ -517,6 +585,8 @@ void streams_show(const char *type, const char *id, const char *vid, const char 
   S.idx = 0;
   S.nseen = 0;
   S.bestShown = 0;
+  S.showAll = 0;
+  best_only_langs_sig(S.onlySig);
   groups_clear();
   snprintf(S.type, sizeof S.type, "%s", type);
   snprintf(S.id, sizeof S.id, "%s", id);
@@ -538,15 +608,8 @@ void streams_show(const char *type, const char *id, const char *vid, const char 
   qt_set(&S.chipsX, 0);
   qt_set(&S.listY, 0);
   Stream r;
-  if (sb_resume_stream(id, vid, &r)) {
-    S.resumeSum[0] = 0;
-    {
-      BestRate br;
-      memset(&br, 0, sizeof br);
-      best_rate(&r, NULL, -1, 100, &br);
-      snprintf(S.resumeSum, sizeof S.resumeSum, "%s", br.sum);
-    } /* its specs laid out as the best fit's are */
-    snprintf(r.name, sizeof r.name, "%s", T("Resume last stream"));
+  S.resumeSum[0] = 0;
+  if (resume_load(&r)) {
     add(&r, 1, 0, T("Last used"), 1);
   } else
     rebuild();
@@ -718,6 +781,11 @@ static void chip_go(int i) {
   S.enterAt = app_now();
   rebuild();
 }
+static void show_all_act(int a, int b) {
+  (void)a;
+  (void)b;
+  show_all();
+}
 static int key(int k) {
   if (S.zone == 2) { /* the Watched pill */
     if (k == K_OK)
@@ -763,6 +831,8 @@ static int key(int k) {
     } else if (k == K_DOWN || k == K_OK) {
       if (S.n)
         S.zone = 0;
+      else if (k == K_OK && all_hidden())
+        show_all();
       else if (k == K_DOWN)
         nudge_start(&S.nudge, k);
     } else if (k == K_UP) {
@@ -803,6 +873,8 @@ static int key(int k) {
     } /* a tap plays it, held: its details */
     else if (S.idx < S.n)
       play(S.idx);
+    else if (all_hidden())
+      show_all();
   } else if (k == K_LEFT && chip_cur() > 0)
     chip_go(chip_cur() - 1); /* the previous source; on "All", Left still closes the list */
   else if (k == K_LEFT || k == K_BACK)
@@ -1202,16 +1274,7 @@ static void draw(void) {
             px = rtl ? lx - ew - 20 - w : lx + ew + 20, py = y + th / 2 - h / 2, nx = f ? nudge_x(&S.nudge) : 0;
       hit_add(px, py, w, h, NULL, ep_act, 0, 0);
       gfx_offset_push(nx, 0);
-      if (f) {
-        gfx_rrect(px, py, w, h, h / 2, ACC | 0xff000000u);
-        gfx_ring_out(px, py, w, h, h / 2, 4, acc_a(0.34f));
-      } else {
-        gfx_rrect(px, py, w, h, h / 2, on ? acc_a(0.4f) : WHITE_A(20));
-        gfx_ring(px, py, w, h, h / 2, 1, WHITE_A(46));
-      }
-      uint32_t fg = f ? ACC_FG : WHITE_A(240);
-      icon_draw(on ? "check" : "eye", rtl ? px + w - 14 - 24 : px + 14, py + 8, 24, fg);
-      text_draw(lb, rtl ? px + w - 46 : px + 46, py + (h - text_line_height(21)) / 2, 21, 600, fg, 0, 0, al);
+      draw_pill(px, py, w, h, f, on ? acc_a(0.4f) : WHITE_A(20), on ? "check" : "eye", lb, rtl, al);
       gfx_offset_pop();
     }
   }
@@ -1224,8 +1287,20 @@ static void draw(void) {
     const char *m = S.filter >= 0  ? T("No streams from this provider yet…")
                     : emptyNote[0] ? emptyNote
                                    : T("No streams found.");
-    text_draw(m, rtl ? lx - 22 : lx + 22, 28 + 8 * (1 - S.msgA.v), 26, 400, WHITE_A((int)(199 * S.msgA.v)), 0, LW - 44,
-              al);
+    if (all_hidden()) { /* every source is in a language the setting leaves out: said, with the way to see them */
+      char cnt[16];
+      snprintf(cnt, sizeof cnt, "%d", S.hidden);
+      float my = 28 + 8 * (1 - S.msgA.v), tx = rtl ? lx - 22 : lx + 22;
+      int nl = text_draw_wrapped(T1("All {n} sources are in other languages than the ones you chose in Settings", "n", cnt), tx,
+                                 my, LW - 44, 4, 26, 400, WHITE_A((int)(199 * S.msgA.v)), 0, al, 36);
+      const char *lb = T("Show all sources");
+      float th = 40, w = 36 + 10 + text_width(lb, 21, 600, 0) + 22, py = my + nl * 36 + 18,
+            px = rtl ? lx - w : lx;
+      hit_act(px, py, w, th, show_all_act, 0, 0);
+      draw_pill(px, py, w, th, S.zone != 2, WHITE_A(20), "eye", lb, rtl, al); /* (focused unless the Watched pill is) */
+    } else
+      text_draw(m, rtl ? lx - 22 : lx + 22, 28 + 8 * (1 - S.msgA.v), 26, 400, WHITE_A((int)(199 * S.msgA.v)), 0,
+                LW - 44, al);
   }
   if (S.phA.v > 0.001f) {
     gfx_opacity_push(S.phA.v); /* rows on their way: an addon's header and rows laid out as the real ones (their plates,

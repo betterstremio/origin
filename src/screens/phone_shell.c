@@ -154,6 +154,9 @@ static float dock_item_width(const DockItem *it) {
     return 56;
   return text_width(T(it->label), 15, 600, 0) + 32;
 }
+int phone_tab_on(int type) { /* the tab's add-on or setting is on (Shows, Movies and the rest always are) */
+  return type == 4 ? app_anime_on() : type == 3 ? app_catalogue_on() : type == 5 ? sb_live_available() : 1;
+}
 int phone_dock_bounds(float *x, float *y, float *w, float *h) {
   static const DockItem all[] = {
       { DOCK_SEARCH, 0, "Search", "ph_search" }, { DOCK_HOME, 0, "Home", NULL },
@@ -165,8 +168,7 @@ int phone_dock_bounds(float *x, float *y, float *w, float *h) {
     return 0;
   float total = 8;
   for (size_t i = 0; i < sizeof all / sizeof *all; i++)
-    if (!((all[i].id == DOCK_ANIME && !app_anime_on()) || (all[i].id == DOCK_CATALOGUE && !app_catalogue_on()) ||
-          (all[i].id == DOCK_LIVE && !sb_live_available())))
+    if (phone_tab_on(all[i].type))
       total += dock_item_width(&all[i]);
   *x = SB_W / 2 - total / 2;
   *y = phone_top_inset() + 12;
@@ -184,7 +186,7 @@ static void dock_draw(void) {
   DockItem items[sizeof all / sizeof *all];
   int n = 0, rtl = app_rtl();
   for (size_t i = 0; i < sizeof all / sizeof *all; i++) {
-    if ((all[i].id == DOCK_ANIME && !app_anime_on()) || (all[i].id == DOCK_CATALOGUE && !app_catalogue_on()) || (all[i].id == DOCK_LIVE && !sb_live_available()))
+    if (!phone_tab_on(all[i].type))
       continue;
     items[n++] = all[i];
   }
@@ -258,12 +260,13 @@ void phone_pending(void) {
 int phone_pictures_in(void) {
   return picFrame == gfx_frame() && picShown > 0 && !picWaiting;
 }
-int phone_art_fit(const char *url, float x, float y, float w, float h, float r, int fit) {
+static int phone_art_fit(const char *url, float x, float y, float w, float h, float r, int fit) {
   int pw = (int)(w + 0.5f), ph = (int)(h + 0.5f);
   GLuint t = url && *url ? img_get_shaped(url, pw, ph, r, fit) : 0;
   if (url && *url)
-    pic_note(t != 0, t == 0 && !img_shaped_failed(url, pw, ph, r, fit)); /* (a picture that cannot come is not waited for) */
-  if (fit == 4 && t)
+    pic_note(t != 0,
+             t == 0 && !img_shaped_failed(url, pw, ph, r, fit)); /* (a picture that cannot come is not waited for) */
+  if (fit == FIT_CONTAIN && t)
     gfx_rrect(x, y, w, h, r, PH_SURF); /* a contained logo leaves the card's edges clear */
   return ph_picture(t, x, y, w, h, r, WHITE_A(255));
 }
@@ -277,7 +280,8 @@ void phone_press_scale(int pressed, float x, float y, float w, float h) {
 void phone_poster(const Item *it, float x, float y, float w, float h) {
   char pb[512];
   const char *u = sb_poster_of(it, pb, sizeof pb);
-  if (!phone_art_fit(u, x, y, w, h, PH_R, card_fit(it, 0) == 4 ? 4 : 1) && !(u && *u)) { /* no poster at all: its name on the card */
+  if (!phone_art_fit(u, x, y, w, h, PH_R, card_is_channel(it) ? FIT_CONTAIN : 1) &&
+      !(u && *u)) { /* no poster at all: its name on the card */
     gfx_rrect(x, y, w, h, PH_R, PH_SURF);
     text_draw_wrapped(it->name, x + 8, y + h / 2 - 18, w - 16, 3, PH_TX_SMALL, 600, PH_TXT2, 0, ALIGN_CENTER, 0);
   }
@@ -288,10 +292,9 @@ void phone_poster(const Item *it, float x, float y, float w, float h) {
 }
 void phone_wide(const Item *it, float x, float y, float w, float h) {
   char bb[512];
-  if (card_fit(it, 1) == 4) { /* a channel: its logo on the plate above the name's band (no wide picture to cut) */
-    const char *lu = sb_poster_of(it, bb, sizeof bb);
-    gfx_rrect(x, y, w, h, PH_R, PH_SURF);
-    phone_art_fit(lu, x, y, w, h, PH_R, 4);
+  if (card_is_channel(
+          it)) { /* a channel: its logo on the plate (phone_art_fit draws it) above the name (no wide picture) */
+    phone_art_fit(sb_poster_of(it, bb, sizeof bb), x, y, w, h, PH_R, FIT_CONTAIN);
     text_draw(it->name, x + 10, y + h - 30, PH_TX_SMALL + 1, 700, PH_TXT, 0, w - 20, ALIGN_LEFT);
     return;
   }

@@ -36,7 +36,43 @@ static void tier(const char *title, const BestLangs *L, int want) {
     fails++;
   }
 }
+/* "Sources in these languages only": 1 when the stream is hidden for the chosen codes */
+static void hidden(const char *title, const char *const *codes, int n, int want) {
+  Stream s = mk("Addon", title);
+  int got = best_audio_hidden(&s, codes, n);
+  if (got != want) {
+    printf("FAIL hidden(\"%s\", %s...) = %d, want %d\n", title, codes[0], got, want);
+    fails++;
+  }
+}
+static void only_tests(void) {
+  const char *es[] = { "spa" }, *esen[] = { "spa", "eng" }, *none[] = { "xyz" }, *br[] = { "pob" };
+  hidden("Movie 2024 1080p BluRay ENG DTS", es, 1, 1);
+  hidden("Movie 2024 1080p BluRay English", es, 1, 1);
+  hidden("Movie 2024 1080p BluRay Castellano", es, 1, 0);
+  hidden("Movie 2024 1080p WEB-DL Latino DD5.1", es, 1, 0);
+  hidden("Movie 2024 1080p WEB-DL Spanish", es, 1, 0);
+  hidden("Movie 2024 1080p \xf0\x9f\x87\xaa\xf0\x9f\x87\xb8", es, 1, 0); /* the flag */
+  hidden("Movie 2024 1080p \xf0\x9f\x87\xac\xf0\x9f\x87\xa7", es, 1, 1);
+  hidden("Movie 2024 1080p \xe2\x9c\x93 ES \xc2\xb7 SUB (EN)", es, 1, 0);
+  hidden("Movie 2024 1080p \xe2\x9c\x93 EN \xc2\xb7 SUB (ES)", es, 1, 1); /* Spanish only as subtitles */
+  hidden("Movie 2024 1080p English Spanish subs", es, 1, 1); /* "Spanish subs" are subtitles */
+  hidden("Movie 2024 1080p ENG SUB ESP", es, 1, 0); /* "ENG SUB" reads as subtitles too: no audio named, kept */
+  hidden("Movie 2024 1080p Spanish English", es, 1, 0); /* names a chosen one beside another */
+  hidden("Movie 2024 1080p BluRay x264", es, 1, 0); /* names no language: kept */
+  hidden("Movie 2024 1080p MULTI", es, 1, 0);
+  hidden("Movie 2024 1080p MULTI FRENCH ENGLISH", es, 1, 0); /* multi audio: tracks rarely listed, kept */
+  hidden("Movie 2024 1080p Dual Audio", es, 1, 0);
+  hidden("Movie 2024 1080p Russian Dub", es, 1, 1);
+  hidden("Movie 2024 1080p ENG", esen, 2, 0); /* English chosen too */
+  hidden("Movie 2024 1080p French", esen, 2, 1);
+  hidden("Movie 2024 1080p ENG", none, 1, 0); /* only unknown codes: no filter */
+  hidden("Movie 2024 1080p Portuguese", br, 1, 0); /* Brazilian counts as Portuguese */
+  hidden("Movie 2024 1080p ENG", br, 1, 1);
+  hidden("Movie 2024 1080p ENG", es, 0, 0); /* nothing chosen: no filter */
+}
 int main(void) {
+  only_tests();
   BestLangs kor = { "kor", "eng", "" }, hin = { "hin", "", "" }, tel = { "tel", "hin", "" }, off = { "", "", "" };
   /* Force original language on a Korean film, English the default */
   tier("Parasite 2019 1080p KOR WEB-DL", &kor, 0);

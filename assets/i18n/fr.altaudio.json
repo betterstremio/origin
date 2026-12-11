@@ -1,0 +1,10 @@
+{
+  "Audio from another source": "Audio d’une autre source",
+  "Original audio": "Audio d’origine",
+  "Sync alternate audio": "Synchroniser l’audio alternatif",
+  "Audio earlier": "Avancer l’audio",
+  "Audio later": "Retarder l’audio",
+  "Opening alternate audio": "Ouverture de l’audio alternatif",
+  "This source cannot be used for alternate audio": "Cette source ne peut pas servir d’audio alternatif",
+  "Alternate audio failed. Original audio restored": "Échec de l’audio alternatif. Audio d’origine rétabli."
+}

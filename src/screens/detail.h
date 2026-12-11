@@ -10,6 +10,6 @@ const char *detail_id(void);
 void detail_trailer(const char *type, const char *id, const char *name);
 int detail_page_btn_key(int k); /* the reviews risen into the page: Left / Right / OK on the buttons held at the top */
 struct cJSON;
-/* the programme on now and the one after it, from a channel's videos (startTime / endTime); 1 when either is known */
-int detail_programmes(const struct cJSON *videos, char *current, size_t ccap, char *next, size_t ncap);
+/* "On now: ..." / "Up next: ..." into out[0] / out[1] (empty when unknown); 1 when either is known */
+int detail_programme_facts(const struct cJSON *videos, char out[2][160]);
 #endif

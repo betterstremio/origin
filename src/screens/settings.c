@@ -104,6 +104,7 @@ typedef struct {
 } Cat;
 static const Opt OO[] = { { "true", "On" }, { "false", "Off" } };
 static const Opt SHOWO[] = { { "all", "All" }, { "mine", "My languages" } };
+static const Opt ONLYO[] = { { "all", "Off" } }; /* Sources in these languages only: off, or the languages ticked */
 /* a desktop (#44): how far the player reads ahead, and the interface's size */
 static const Opt BUFA[] = { { "0", "Standard" }, { "300", "Up to 5 minutes" }, { "600", "Up to 10 minutes" } };
 static const Opt POSC[] = { { "original", "Original posters" }, { "wide", "Cropped wide picture" } };
@@ -145,8 +146,17 @@ static unsigned qual_mask(const char *list) { /* the ticked types as bits (QUALO
 static int is_sub_filter(const Setting *o) {
   return !strcmp(o->k, "subsShown");
 }
-static void toggle_filter_language(const char *code) {
-  const cJSON *saved = store_node("subsShownLanguages"), *entry;
+static int is_only_filter(const Setting *o) { /* Sources in these languages only */
+  return !strcmp(o->k, "streamOnly");
+}
+static int is_lang_filter(const Setting *o) { /* a row ticking languages: the subtitles shown, the sources kept */
+  return is_sub_filter(o) || is_only_filter(o);
+}
+static const char *filter_list_key(const Setting *o) {
+  return is_only_filter(o) ? "streamOnlyLangs" : "subsShownLanguages";
+}
+static void toggle_filter_language(const Setting *o, const char *code) {
+  const cJSON *saved = store_node(filter_list_key(o)), *entry;
   cJSON *list = cJSON_CreateArray();
   if (!list)
     return;
@@ -166,14 +176,14 @@ static void toggle_filter_language(const char *code) {
     return;
   }
   int count = cJSON_GetArraySize(list);
-  if (store_set_node("subsShownLanguages", list))
-    store_set("subsShown", count ? "custom" : "all");
+  if (store_set_node(filter_list_key(o), list))
+    store_set(o->k, count ? "custom" : "all");
 }
 static int is_track_language(const Setting *o) {
-  return !strcmp(o->k, "subsLang") || !strcmp(o->k, "defaultAudioTrack") || is_sub_filter(o);
+  return !strcmp(o->k, "subsLang") || !strcmp(o->k, "defaultAudioTrack") || is_lang_filter(o);
 }
-static int filter_language_selected(const char *code) {
-  const cJSON *list = store_node("subsShownLanguages"), *entry;
+static int filter_language_selected(const Setting *o, const char *code) {
+  const cJSON *list = store_node(filter_list_key(o)), *entry;
   if (!cJSON_IsArray(list))
     return 0;
   cJSON_ArrayForEach(entry, list)
@@ -185,8 +195,8 @@ static int choice_selected(const Setting *o, int i, const char *value) {
   if (!strcmp(o->k, "prefQuality"))
     return (int)(qual_mask(value) >> i & 1u);
   const char *code = o->opts[i].v;
-  if (is_sub_filter(o) && !strcmp(value, "custom"))
-    return filter_language_selected(code);
+  if (is_lang_filter(o) && !strcmp(value, "custom"))
+    return filter_language_selected(o, code);
   return code != searchLanguages && code != allLanguages &&
          (!strcmp(code, value) || (is_track_language(o) && subs_lang_match(code, value)));
 }
@@ -216,14 +226,14 @@ static int prepare_language_picker(const Setting *o, int all) {
     languageChoices[n++] = (Opt){ allLanguages, allLanguages };
     for (int i = 0; i < o->nopts; i++)
       languageChoices[n++] = o->opts[i];
-    if (is_sub_filter(o)) {
+    if (is_lang_filter(o)) {
       for (size_t i = 1; i < sizeof COMMON_LANGUAGES / sizeof *COMMON_LANGUAGES; i++)
         languageChoices[n++] = COMMON_LANGUAGES[i];
       if (!strcmp(store_get(o->k, o->d), "custom")) {
         for (int i = 0; i < subs_lang_count(); i++) {
           const char *name;
           const char *code = subs_lang_option(i, &name);
-          if (!filter_language_selected(code))
+          if (!filter_language_selected(o, code))
             continue;
           int listed = 0;
           for (int j = 0; j < n && !listed; j++)
@@ -234,7 +244,7 @@ static int prepare_language_picker(const Setting *o, int all) {
       }
     }
     const char *saved = store_get(o->k, o->d);
-    const char *name = is_sub_filter(o) ? NULL : subs_lang_name(saved);
+    const char *name = is_lang_filter(o) ? NULL : subs_lang_name(saved);
     int listed = 0;
     for (int i = 0; i < o->nopts; i++)
       listed |= choice_selected(o, i, saved);
@@ -340,7 +350,7 @@ static const Opt ACCENT_OPTS[] = { { "logo", "From the logo" },
                                    { "graphite", "Graphite" } };
 #define NCAT 13
 /* Preferences' and Autoplay's rows (the rows as built; prefS and autoS are the ones shown) */
-enum { PB_AUTO, PB_LANG, PB_BEST, PB_ORIG, PB_SUBS, PB_RES, PB_QUAL, PB_TYPE, PB_N };
+enum { PB_AUTO, PB_LANG, PB_BEST, PB_ORIG, PB_SUBS, PB_RES, PB_QUAL, PB_TYPE, PB_ONLY, PB_N };
 enum { AB_ON, AB_MODE, AB_NOLANG, AB_ORDER, AB_N };
 static Setting recsS[12 + RECS_MAX_LANGS];
 static Setting prefBase[PB_N], prefS[PB_N], autoBase[AB_N], autoS[AB_N];
@@ -1331,6 +1341,8 @@ static void build(void) {
         "Unticked types are only played when nothing else is found", QUALO, 4, QUAL_ALL);
   set_s(&prefBase[PB_TYPE], "prefStreamType", "Stream type",
         "Debrid only never autoplays P2P. They stay in the list", STYPEO, 3, "both");
+  set_s(&prefBase[PB_ONLY], "streamOnly", "Sources in these languages only",
+        "Tick the languages to list and play. Sources that name no language, or are multi-audio, stay", ONLYO, 1, "all");
   /* Appearance, row by row: Screensaver only where there is one (a TV), Interface size only on a desktop */
   int nlook = 0;
   set_s(&lookS[nlook++], "accent", "Accent colour", "Dynamic: the colours of the title you open", ACCENT_OPTS, 20,
@@ -1436,6 +1448,17 @@ static const char *val_text(const Setting *o, char *buf, size_t cap) {
     return buf;
   }
   const char *cur = cur_val(o);
+  if (is_only_filter(o) && !strcmp(cur, "custom")) { /* the languages chosen, by name */
+    const cJSON *list = store_node("streamOnlyLangs"), *e;
+    size_t n = 0;
+    buf[0] = 0;
+    cJSON_ArrayForEach(e, cJSON_IsArray(list) ? list : NULL) {
+      const char *nm = cJSON_IsString(e) ? subs_lang_name(e->valuestring) : NULL;
+      if (cJSON_IsString(e) && n + 8 < cap)
+        n += (size_t)snprintf(buf + n, cap - n, "%s%s", n ? ", " : "", nm ? T(nm) : e->valuestring);
+    }
+    return buf[0] ? buf : T("Custom");
+  }
   if (is_sub_filter(o) && !strcmp(cur, "custom"))
     return T("Custom");
   if (!strcmp(o->k, "prefQuality")) {
@@ -2250,10 +2273,12 @@ static int key(int k) {
         start_language_search();
         return 1;
       }
-      if (is_sub_filter(o) && strcmp(v, "all") && strcmp(v, "mine")) {
-        toggle_filter_language(v);
+      if (is_lang_filter(o) && strcmp(v, "all") && strcmp(v, "mine")) {
+        toggle_filter_language(o, v);
         return 1;
       }
+      if (is_only_filter(o)) /* Off: the languages ticked are forgotten, so the next choice starts clean */
+        store_set_node("streamOnlyLangs", cJSON_CreateArray());
       if (!strcmp(o->k, "prefQuality")) { /* ticks: the page stays; the last tick cannot be taken off */
         qual_toggle(S.pick);
         return 1;

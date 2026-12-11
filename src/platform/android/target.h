@@ -2,6 +2,7 @@
    tools/build.sh includes this file in every source file. */
 #ifndef SB_TARGET_H
 #define SB_TARGET_H
+#define SB_SEARCH_IME 1
 #if defined(__aarch64__)
 #define SB_PKG_KIND "_android-arm64.apk"
 #elif defined(__arm__)

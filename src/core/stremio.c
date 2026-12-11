@@ -2,6 +2,7 @@
 #include <limits.h>
 #include "core/anime_map.h"
 #include "core/stremio.h"
+#include "core/streamid.h"
 #include "core/bgtrailer.h"
 #include "core/app.h"
 #include <strings.h>
@@ -1196,7 +1197,7 @@ const char *sb_poster_of(const Item *it, char *buf, size_t cap) {
     snprintf(buf, cap, "https://images.metahub.space/poster/medium/%s/img", it->id);
     return buf;
   }
-  if (!strcmp(it->type, "tv") && it->logo[0]) {
+  if (sb_is_channel(it) && it->logo[0]) {
     copy_str(buf, cap, it->logo); /* a channel with no poster: its logo is the picture it has */
     return buf;
   }
@@ -1208,13 +1209,18 @@ static const char *bg_of(const Item *it, char *buf, size_t cap) {
     copy_str(buf, cap, it->background);
   else if (sb_is_imdb(it->id))
     snprintf(buf, cap, "https://images.metahub.space/background/medium/%s/img", it->id);
-  else if (!strcmp(it->type, "tv") && it->logo[0] && !it->poster[0])
-    copy_str(buf, cap, it->logo); /* a channel with no poster: its logo is the picture it has */
   else
     copy_str(buf, cap, it->poster);
   return buf;
 }
+int sb_is_channel(const Item *it) {
+  return it && !strcmp(it->type, "tv");
+}
 const char *sb_bg_small(const Item *it, char *buf, size_t cap) {
+  if (sb_is_channel(it)) { /* a channel has no wide picture: its card is the logo on a plate */
+    buf[0] = 0;
+    return buf;
+  }
   bg_of(it, buf, cap);
 /* a desktop: the cards (Continue Watching, rows of stills) are 350 px wide and more on a fine screen: the 1280 px
    picture of live.metahub (a tenth of a megabyte) and TMDB's 780 */
@@ -1257,6 +1263,10 @@ const char *sb_bg_mid(const Item *it, char *buf, size_t cap) {
 }
 /* a card open wide (800 px): TMDB's 780 px picture, a third of the pixels of 1280 to fetch and decode */
 const char *sb_bg_card(const Item *it, char *buf, size_t cap) {
+  if (sb_is_channel(it)) { /* a channel has no wide picture: its card is the logo on a plate */
+    buf[0] = 0;
+    return buf;
+  }
   sb_bg_mid(it, buf, cap);
   if (find_in(buf, "image.tmdb.org/t/p/"))
     replace_in(buf, cap, "/t/p/w1280/", "/t/p/w780/");
@@ -3087,7 +3097,7 @@ static int stream_parse(Stream *o, const cJSON *s, const char *addon) {
   copy_str(o->title, sizeof o->title, js_str(s, "description", js_str(s, "title", "")));
   const cJSON *bh = js_obj(s, "behaviorHints");
   const cJSON *cached = cJSON_GetObjectItemCaseSensitive(bh, "cached");
-  if (o->url[0] && !o->p2p && strncmp(o->url, "ytid:", 5)) {
+  if (sb_stream_is_debrid_link(o)) {
     if (cJSON_IsBool(cached)) {
       o->cache = cJSON_IsTrue(cached) ? STREAM_CACHE_READY : STREAM_CACHE_PENDING;
       o->debridVerified = 1;
@@ -3100,7 +3110,7 @@ static int stream_parse(Stream *o, const cJSON *s, const char *addon) {
   o->size = sane_size(js_numstr(bh, "videoSize", 0));
   copy_str(o->hash, sizeof o->hash, js_str(bh, "videoHash", ""));
   const cJSON *ph = js_obj(bh, "proxyHeaders");
-  if (o->url[0] && !o->p2p && strncmp(o->url, "ytid:", 5)) {
+  if (sb_stream_is_debrid_link(o)) {
     hdr_lines(js_obj(ph, "request"), o->hdrs, sizeof o->hdrs);
     hdr_lines(js_obj(ph, "response"), o->rhdrs, sizeof o->rhdrs);
   }
@@ -3134,6 +3144,7 @@ typedef struct {
   void *ud;
   cJSON *own;
   int bg, nids;
+  char vid[80];
   unsigned ids[ADDONS_MAX];
 } StreamReq;
 /* previews: the requests still out (to cancel), and the addons that gave no answer twice running (left out 10 min) */
@@ -3187,6 +3198,93 @@ static unsigned long long stream_addon_key(const cJSON *addon) {
   return url[0] ? str_hash(url) : 0;
 }
 static unsigned streamTok;
+/* the saved record of a remembered stream: one reader and one writer, used by resume, remember and the refresh */
+static void stream_from_saved(Stream *out, const cJSON *s) {
+  memset(out, 0, sizeof *out);
+  copy_str(out->url, sizeof out->url, js_str(s, "url", ""));
+  copy_str(out->name, sizeof out->name, js_str(s, "name", ""));
+  copy_str(out->addon, sizeof out->addon, js_str(s, "addon", ""));
+  copy_str(out->title, sizeof out->title, js_str(s, "title", ""));
+  out->p2p = !strncmp(out->url, "p2p://", 6);
+  out->addonKey = strtoull(js_str(s, "addonKey", ""), NULL, 16);
+  out->debridVerified = js_bool(s, "debrid", 0);
+  int cache = (int)js_num(s, "cache", STREAM_CACHE_UNKNOWN);
+  if (cache == STREAM_CACHE_READY || cache == STREAM_CACHE_PENDING)
+    out->cache = cache;
+  else if (sb_stream_is_debrid_link(out))
+    out->cache = best_stream_cache_label(out->name, out->title);
+  copy_str(out->hdrs, sizeof out->hdrs, js_str(s, "hdrs", ""));
+  copy_str(out->rhdrs, sizeof out->rhdrs, js_str(s, "rhdrs", ""));
+  copy_str(out->binge, sizeof out->binge, js_str(s, "binge", ""));
+  copy_str(out->filename, sizeof out->filename, js_str(s, "filename", ""));
+  copy_str(out->hash, sizeof out->hash, js_str(s, "hash", ""));
+  out->size = sane_size(js_num(s, "size", 0));
+}
+static void stream_to_saved(const Stream *s, cJSON *o) {
+  cJSON_AddStringToObject(o, "url", s->url);
+  cJSON_AddStringToObject(o, "name", s->name);
+  cJSON_AddStringToObject(o, "addon", s->addon);
+  cJSON_AddStringToObject(o, "title", s->title);
+  if (s->addonKey) {
+    char key[17];
+    snprintf(key, sizeof key, "%llx", s->addonKey);
+    cJSON_AddStringToObject(o, "addonKey", key);
+  }
+  if (s->cache != STREAM_CACHE_UNKNOWN)
+    cJSON_AddNumberToObject(o, "cache", s->cache);
+  if (s->debridVerified)
+    cJSON_AddBoolToObject(o, "debrid", 1);
+  /* what the stream needs again to play the same way: its headers, its group for the next episode, its file's facts */
+  if (s->hdrs[0])
+    cJSON_AddStringToObject(o, "hdrs", s->hdrs);
+  if (s->rhdrs[0])
+    cJSON_AddStringToObject(o, "rhdrs", s->rhdrs);
+  if (s->binge[0])
+    cJSON_AddStringToObject(o, "binge", s->binge);
+  if (s->filename[0])
+    cJSON_AddStringToObject(o, "filename", s->filename);
+  if (s->hash[0])
+    cJSON_AddStringToObject(o, "hash", s->hash);
+  if (s->size > 0)
+    cJSON_AddNumberToObject(o, "size", s->size);
+}
+static unsigned resumeVer;
+unsigned sb_resume_version(void) {
+  return resumeVer;
+}
+/* The remembered stream of this video (Resume last stream, Continue Watching) keeps what its addon said when it was
+   chosen: "[AD download]" for a file AllDebrid still had to fetch. When that same file comes back in a fresh answer, the
+   saved copy takes the fresh cached state and words, or it would show (and be judged) as not ready forever. */
+static void resume_refresh(const char *vid, const StreamGroup *g) {
+  cJSON *all = vid[0] ? store_branch("streams", 0) : NULL;
+  if (!all)
+    return;
+  size_t vl = strlen(vid);
+  int changed = 0;
+  for (cJSON *o = all->child; o; o = o->next) {
+    size_t kl = o->string ? strlen(o->string) : 0;
+    if (kl <= vl || o->string[kl - vl - 1] != '_' || strcmp(o->string + kl - vl, vid))
+      continue;
+    Stream old;
+    stream_from_saved(&old, o);
+    if (!sb_stream_refresh_first(&old, g->items, g->n))
+      continue; /* the first listing of this stream decides; nothing to store when it did not change */
+    fprintf(stderr, "[resume] %s: the addon now says %s: remembered copy updated\n", o->string,
+            old.cache == STREAM_CACHE_READY ? "ready" : old.cache == STREAM_CACHE_PENDING ? "still downloading" : "no flag");
+    cJSON *n = cJSON_CreateObject();
+    stream_to_saved(&old, n);
+    cJSON_AddStringToObject(n, "acct", js_str(o, "acct", ""));
+    char key[200];
+    snprintf(key, sizeof key, "%s", o->string);
+    cJSON_ReplaceItemInObjectCaseSensitive(all, key, n); /* same place in the object; o is freed */
+    o = n;
+    changed = 1;
+  }
+  if (changed) {
+    resumeVer++;
+    store_set_node("streams", all);
+  }
+}
 static void streams_answer(StreamPart *p, const cJSON *arr) {
   StreamReq *r = p->req;
   const cJSON *s;
@@ -3214,6 +3312,10 @@ static void streams_answer(StreamPart *p, const cJSON *arr) {
       break;
     }
   r->total += g.n;
+  /* a title's own streams (meta.videos[].streams) carry no addon identity to match; previews and the background pick
+     are not looking at the Resume row, so they do not write the store */
+  if (g.n && !r->own && !r->bg)
+    resume_refresh(r->vid, &g);
   if (g.n)
     r->part(&g, p->idx, r->ud);
   else
@@ -3344,6 +3446,7 @@ static unsigned streams_req(const char *type, const char *vid, int only, StreamP
   r->done = done;
   r->ans = ans;
   r->ud = ud;
+  copy_str(r->vid, sizeof r->vid, vid);
   r->bg = bgReq;
   bgReq = 0;
   const cJSON *own = video_streams(type, vid);
@@ -3437,25 +3540,7 @@ int sb_resume_stream(const char *id, const char *vid, Stream *out) {
             js_str(s, "addon", "?"));
     return 0;
   }
-  memset(out, 0, sizeof *out);
-  copy_str(out->url, sizeof out->url, js_str(s, "url", ""));
-  copy_str(out->name, sizeof out->name, js_str(s, "name", ""));
-  copy_str(out->addon, sizeof out->addon, js_str(s, "addon", ""));
-  copy_str(out->title, sizeof out->title, js_str(s, "title", ""));
-  out->p2p = !strncmp(out->url, "p2p://", 6);
-  out->addonKey = strtoull(js_str(s, "addonKey", ""), NULL, 16);
-  out->debridVerified = js_bool(s, "debrid", 0);
-  int cache = (int)js_num(s, "cache", STREAM_CACHE_UNKNOWN);
-  if (cache == STREAM_CACHE_READY || cache == STREAM_CACHE_PENDING)
-    out->cache = cache;
-  else if (out->url[0] && !out->p2p && strncmp(out->url, "ytid:", 5))
-    out->cache = best_stream_cache_label(out->name, out->title);
-  copy_str(out->hdrs, sizeof out->hdrs, js_str(s, "hdrs", ""));
-  copy_str(out->rhdrs, sizeof out->rhdrs, js_str(s, "rhdrs", ""));
-  copy_str(out->binge, sizeof out->binge, js_str(s, "binge", ""));
-  copy_str(out->filename, sizeof out->filename, js_str(s, "filename", ""));
-  copy_str(out->hash, sizeof out->hash, js_str(s, "hash", ""));
-  out->size = sane_size(js_num(s, "size", 0));
+  stream_from_saved(out, s);
   /* a stream this device can't play (a 4K or AV1 file remembered from a choice made by hand, a device that changed) is
      not resumed: the best stream for this device is chosen instead */
   {
@@ -3465,6 +3550,10 @@ int sb_resume_stream(const char *id, const char *vid, Stream *out) {
               c->maxRes);
       return 0;
     }
+  }
+  if (out->url[0] && best_stream_hidden(out)) { /* the audio language is not one of "Sources in these languages only" */
+    fprintf(stderr, "[resume] %s: the remembered stream is in a language the sources are limited away from: choosing again\n", k);
+    return 0;
   }
   return out->url[0] != 0;
 }
@@ -3478,33 +3567,8 @@ void sb_remember_stream(const char *id, const char *vid, const Stream *s) {
   snprintf(k, sizeof k, "%s_%s", id, vid);
   cJSON_DeleteItemFromObjectCaseSensitive(all, k);
   cJSON *o = cJSON_CreateObject();
-  cJSON_AddStringToObject(o, "url", s->url);
-  cJSON_AddStringToObject(o, "name", s->name);
-  cJSON_AddStringToObject(o, "addon", s->addon);
-  cJSON_AddStringToObject(o, "title", s->title);
+  stream_to_saved(s, o);
   cJSON_AddStringToObject(o, "acct", sb_user_id()); /* whose it is */
-  if (s->addonKey) {
-    char key[17];
-    snprintf(key, sizeof key, "%llx", s->addonKey);
-    cJSON_AddStringToObject(o, "addonKey", key);
-  }
-  if (s->cache != STREAM_CACHE_UNKNOWN)
-    cJSON_AddNumberToObject(o, "cache", s->cache);
-  if (s->debridVerified)
-    cJSON_AddBoolToObject(o, "debrid", 1);
-  /* what the stream needs again to play the same way: its headers, its group for the next episode, its file's facts */
-  if (s->hdrs[0])
-    cJSON_AddStringToObject(o, "hdrs", s->hdrs);
-  if (s->rhdrs[0])
-    cJSON_AddStringToObject(o, "rhdrs", s->rhdrs);
-  if (s->binge[0])
-    cJSON_AddStringToObject(o, "binge", s->binge);
-  if (s->filename[0])
-    cJSON_AddStringToObject(o, "filename", s->filename);
-  if (s->hash[0])
-    cJSON_AddStringToObject(o, "hash", s->hash);
-  if (s->size > 0)
-    cJSON_AddNumberToObject(o, "size", s->size);
   cJSON_AddItemToObject(all, k, o);
   if (cJSON_GetArraySize(all) > 60)
     cJSON_DeleteItemFromArray(all, 0);

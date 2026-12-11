@@ -13,6 +13,7 @@
 #include "core/audiolang.h"
 #include "core/best.h"
 #include "core/stremio.h"
+#include "core/streamid.h"
 #include "core/json.h"
 #include "platform/plat.h"
 #include "ui/gfx.h"
@@ -48,6 +49,7 @@ static struct {
   int ng, per, extra;
   Stream resume;
   int hasResume;
+  unsigned resumeVer; /* sb_resume_version() when S.resume was read */
   const Stream *items[MAXI];
   int kind[MAXI], group[MAXI], n;
   int filter;
@@ -55,6 +57,7 @@ static struct {
   Scroller list, chips;
   BestLangs langs; /* this title's audio languages */
   unsigned langVer;
+  int showAll, hidden; /* showAll: "Show all sources" was tapped for this list; hidden: what the language setting hides */
   int sort; /* 0 the addons' own order, in sections; 1 best first, one list */
   int detail; /* the row whose raw text is open, -1 none */
   char raw[1400];
@@ -98,6 +101,9 @@ static void tags_read(void) {
 }
 static void rebuild(void) {
   int n = 0;
+  S.hidden = 0;
+  for (int g = 0; g < S.ng; g++)
+    S.hidden += best_tiers_hidden(S.g[g].tier, S.g[g].nsrc);
   if (S.hasResume && S.filter < 0) {
     S.items[n] = &S.resume;
     S.kind[n] = R_RESUME;
@@ -167,7 +173,7 @@ static void rebuild(void) {
    addon sent, again when the languages change */
 static int src_add(Group *g, const Stream *arr, int n) {
   for (int i = 0; i < n; i++) {
-    int t = best_lang_tier(&arr[i], &S.langs), at = g->nsrc;
+    int t = best_src_tier(&arr[i], &S.langs, S.showAll), at = g->nsrc;
     if (g->nsrc >= SRC_MAX) {
       at = -1; /* full: it takes the place of the last one in the worst tier, if that is worse than its own */
       for (int q = 0; q < g->nsrc; q++)
@@ -192,7 +198,7 @@ static int src_add(Group *g, const Stream *arr, int n) {
 static void derive(int gi) {
   Group *g = &S.g[gi];
   int lim = S.per + (gi < S.extra), ord[SRC_MAX], m = 0;
-  for (int t = 0; t <= 3; t++)
+  for (int t = 0; t < BEST_TIER_HIDDEN; t++)
     for (int last = -1;;) {
       int pick = -1;
       for (int i = 0; i < g->nsrc; i++)
@@ -206,10 +212,12 @@ static void derive(int gi) {
   int k = m < lim ? m : lim;
   if (k < m && best_on()) {
     const Stream *all[SRC_MAX];
+    int na = 0;
     for (int i = 0; i < g->nsrc; i++)
-      all[i] = &g->src[i];
+      if (g->tier[i] != BEST_TIER_HIDDEN)
+        all[na++] = &g->src[i];
     const Stream *b =
-        best_pick_l(all, g->nsrc, best_dur(sb_meta_cached(S.type, S.id), S.type), NULL, -1, NULL, &S.langs);
+        best_pick_l(all, na, best_dur(sb_meta_cached(S.type, S.id), S.type), NULL, -1, NULL, &S.langs);
     int bi = b ? (int)(b - g->src) : -1, kept = 0;
     for (int i = 0; i < k; i++)
       if (ord[i] == bi)
@@ -247,15 +255,29 @@ static void langs_refresh(void) {
   S.langs = L;
   for (int g = 0; g < S.ng; g++) {
     for (int i = 0; i < S.g[g].nsrc; i++)
-      S.g[g].tier[i] = (signed char)best_lang_tier(&S.g[g].src[i], &S.langs);
+      S.g[g].tier[i] = (signed char)best_src_tier(&S.g[g].src[i], &S.langs, S.showAll);
     if (S.g[g].nsrc)
       derive(g);
   }
   rebuild();
 }
+static void resume_load(void) {
+  S.resumeVer = sb_resume_version();
+  Stream r;
+  if (!sb_resume_stream(S.id, S.vid, &r)) {
+    S.hasResume = 0;
+    return;
+  }
+  S.resume = r;
+  S.hasResume = 1;
+  snprintf(S.resume.name, sizeof S.resume.name, "%s", T("Resume last stream"));
+}
 static void on_part(StreamGroup *g, int gi, void *ud) {
-  if ((unsigned)(uintptr_t)ud == S.tok)
+  if ((unsigned)(uintptr_t)ud == S.tok) {
+    if (S.hasResume && sb_resume_version() != S.resumeVer) /* core refreshed the saved stream before this part */
+      resume_load();
     add(g->items, g->n, gi, g->name);
+  }
   free(g->items);
 }
 static void on_done(int total, void *ud) {
@@ -292,6 +314,8 @@ static void pull_end(float dy, float v) {
 }
 void phone_streams_show(const char *type, const char *id, const char *vid, const char *title, const char *label) {
   groups_clear();
+  S.showAll = 0;
+  S.hidden = 0;
   memset(S.items, 0, sizeof S.items);
   S.n = 0;
   S.filter = -1;
@@ -314,9 +338,7 @@ void phone_streams_show(const char *type, const char *id, const char *vid, const
   S.langVer = audiolang_version();
   snprintf(S.title, sizeof S.title, "%s", title ? title : "");
   snprintf(S.label, sizeof S.label, "%s", label ? label : "");
-  S.hasResume = sb_resume_stream(id, vid, &S.resume);
-  if (S.hasResume)
-    snprintf(S.resume.name, sizeof S.resume.name, "%s", T("Resume last stream"));
+  resume_load();
   S.open = 1;
   S.closing = 0;
   S.loading = 1;
@@ -540,6 +562,19 @@ static void detail_act(int i, int b) {
   if (S.detail == i)
     best_raw_text(S.items[i], S.raw, sizeof S.raw);
 }
+/* "Show all sources": what the language setting hid is listed for this list (the setting itself is kept) */
+static void show_all_act(int a, int b) {
+  (void)a;
+  (void)b;
+  S.showAll = 1;
+  for (int g = 0; g < S.ng; g++) {
+    for (int i = 0; i < S.g[g].nsrc; i++)
+      S.g[g].tier[i] = (signed char)best_src_tier(&S.g[g].src[i], &S.langs, S.showAll);
+    if (S.g[g].nsrc)
+      derive(g);
+  }
+  rebuild();
+}
 static void retry_act(int a, int b) {
   (void)a;
   (void)b;
@@ -757,6 +792,16 @@ static void draw(void) {
     snprintf(m, sizeof m, "%s (%d)", T("Asking your addons"), S.pending);
     text_draw(m, x0 + W / 2, yy + 8, PH_TX_BODY, 600, PH_TXT2, 0, W - 32, ALIGN_CENTER);
     yy += 40;
+  } else if (!found && S.filter < 0 && S.hidden > 0 && !S.showAll) { /* every stream that came is in a language left out by Settings */
+    char cnt[16];
+    snprintf(cnt, sizeof cnt, "%d", S.hidden);
+    float cy = yy + 56;
+    text_draw(T("No sources in your languages"), x0 + W / 2, cy, PH_TX_ROW + 1, 800, PH_TXT, 0, W - 48, ALIGN_CENTER);
+    int nl = text_draw_wrapped(T1("All {n} sources are in other languages than the ones you chose in Settings", "n", cnt),
+                               x0 + W / 2, cy + 30, W - 64, 4, PH_TX_BODY, 400, PH_TXT2, 0, ALIGN_CENTER, 20);
+    float bw = fmaxf(160, text_width(T("Show all sources"), PH_TX_BODY, 700, 0) + 64);
+    phone_button(T("Show all sources"), "eye", x0 + W / 2 - bw / 2, cy + 30 + nl * 20 + 20, bw, 44, 1, show_all_act, 0, 0);
+    yy = cy + 30 + nl * 20 + 90;
   } else if (!found) { /* (a last played row alone is not a list) */
     int none = sb_stream_addons(S.type, S.vid, NULL, ADDONS_MAX) == 0;
     float cy = yy + 56;

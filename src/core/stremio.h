@@ -101,6 +101,7 @@ int sb_video_special(const cJSON *video); /* an explicit season 0 (a missing sea
 int sb_video_unreleased(const cJSON *video); /* not aired yet by the title page's rules (a future date, or TBA) */
 void sb_fill_item(Item *it, const cJSON *m, const char *type);
 const char *sb_poster_of(const Item *it, char *buf, size_t cap);
+int sb_is_channel(const Item *it); /* a Live TV channel (type "tv") */
 const char *sb_bg_small(const Item *it, char *buf, size_t cap);
 const char *sb_bg_mid(const Item *it, char *buf, size_t cap);
 const char *sb_bg_card(const Item *it, char *buf, size_t cap);
@@ -203,6 +204,7 @@ int sb_stream_addons(const char *type, const char *vid, StreamAddon *out, int ma
 unsigned sb_streams_one(const char *type, const char *vid, int which, StreamPartCb part, StreamDoneCb done, void *ud);
 void sb_stream_info(const Stream *s, char *out, size_t cap);
 /* the last played stream of a title/episode */
+unsigned sb_resume_version(void); /* bumps when a fresh addon answer updated a remembered stream */
 int sb_resume_stream(const char *id, const char *vid, Stream *out);
 void sb_remember_stream(const char *id, const char *vid, const Stream *s);
 void sb_forget_stream(const char *id, const char *vid); /* (the stream remembered for it is not offered again) */

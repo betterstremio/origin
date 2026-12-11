@@ -619,7 +619,7 @@ static void draw_card(const LibIt *o, float x, float y, int load) {
                  ? img_get_shaped(src, (int)LW, (int)LH, CARD_R, fit)
                  : 0;
   int failed = !t && (!src[0] || img_shaped_failed(src, (int)LW, (int)LH, CARD_R, fit));
-  if (!failed && fit == 4 && t)
+  if (!failed && fit == FIT_CONTAIN && t)
     ph_surface(x, y, LW, LH, CARD_R);
   if (!failed)
     ph_picture(t, x, y, LW, LH, CARD_R,
