@@ -65,7 +65,6 @@ public final class SbPlayer {
     static int loadId;                // the C side's number for the load now (the snapshot carries it)
     static boolean startRejected;     // this load's start place was dropped (past the end, or the end came before the length): it began at 0
     static long startMs;              // where the last load was asked to begin (0: at the start); checked against the length once known
-    static boolean seekRetried;       // the seek in flight already had its one second try after a network error
     static int vw, vh; static float fps;
     static float[] win = { 0, 0, 1, 1 }; static float[] crop;    // crop: src x,y,w,h (of the frame), dst x,y,w,h (of the box)
     static final List<int[]> audioMap = new ArrayList<>(), textMap = new ArrayList<>();   // our index -> { group, track }
@@ -76,14 +75,8 @@ public final class SbPlayer {
     // Log.i would only reach logcat; the log a user shares is what the process writes to stderr, so the lines wait here
     // (guarded by SbPlayer.class, at most 100) until video_pump on the C side asks for them (flag 8 of poll) and writes them.
     static final StringBuilder xq = new StringBuilder(); static int xqLines;
-    static int seekSeq; static long seekTargetMs, seekAt; static boolean watching;   // on the main thread: the seek being watched, where it was aimed, when
     static final java.util.concurrent.atomic.AtomicInteger frames = new java.util.concurrent.atomic.AtomicInteger();   // video frames handed to the screen (counted on the playback thread)
-    static boolean afterSeek() { return watching && android.os.SystemClock.uptimeMillis() - seekAt < 15000; }
-    static final Object seekProbeToken = new Object();
-    static void endSeek() {
-        watching = false;
-        ui.removeCallbacksAndMessages(seekProbeToken);
-    }
+    static final SeekWatchdog seekWd = new SeekWatchdog();
     static void xlog(String s) {
         synchronized (SbPlayer.class) {
             if (xqLines >= 100) { int k = xq.indexOf("\n"); if (k >= 0) { xq.delete(0, k + 1); xqLines--; } }
@@ -101,14 +94,12 @@ public final class SbPlayer {
         return "pos=" + sec(p.getCurrentPosition()) + " buf=" + sec(p.getBufferedPosition()) + " " + stateName(p.getPlaybackState())
             + " loading=" + p.isLoading() + " play=" + p.getPlayWhenReady();
     }
-    // 1.5 s and 5 s after a seek: how far the position is from the target and how many frames the renderer released since the seek reached the playback thread (a frozen picture is one with none)
-    static void seekCheck(int seq, long after, AtomicInteger baseline) {
-        ui.postAtTime(() -> {
-            if (player == null || !afterSeek() || seq != seekSeq) return;
-            int start = baseline.get();
-            String attempts = start < 0 ? "pending" : Integer.toString(frames.get() - start);
-            xlog("seek#" + seq + " +" + (after / 1000.0) + "s targetOffsetMs=" + (player.getCurrentPosition() - seekTargetMs) + " releaseAttempts=" + attempts + " " + where(player));
-        }, seekProbeToken, seekAt + after);
+    static final int HTTP_READ_TIMEOUT_MS = 30000;
+    // the error the C side reads as a unit: the flag, the text and the state
+    static void fail(String m) {
+        hasError = true;
+        synchronized (SbPlayer.class) { err = m; flags |= 2; }
+        refresh();
     }
 
     static void attach(Context c, ViewGroup b) {
@@ -132,7 +123,7 @@ public final class SbPlayer {
     static boolean playerPreview; // the player was made for a preview (a trailer behind a card): its small buffer
     static ExoPlayer make(boolean preview) {
         DefaultHttpDataSource.Factory http = new DefaultHttpDataSource.Factory()
-            .setAllowCrossProtocolRedirects(true).setConnectTimeoutMs(15000).setReadTimeoutMs(30000)
+            .setAllowCrossProtocolRedirects(true).setConnectTimeoutMs(15000).setReadTimeoutMs(HTTP_READ_TIMEOUT_MS)
             .setUserAgent("StremioOrigin (Android; native)");
         DefaultRenderersFactory rf = new DefaultRenderersFactory(ctx).setEnableDecoderFallback(true)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER);
@@ -153,7 +144,7 @@ public final class SbPlayer {
             @Override public void onPositionDiscontinuity(@NonNull Player.PositionInfo o, @NonNull Player.PositionInfo n, int reason) {
                 if (reason == Player.DISCONTINUITY_REASON_SEEK || reason == Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT)
                     xlog((reason == Player.DISCONTINUITY_REASON_SEEK ? "seek position discontinuity" : "seek adjustment discontinuity") + ": " + sec(o.positionMs) + " -> " + sec(n.positionMs)); }
-            @Override public void onIsLoadingChanged(boolean loading) { if (player != null && afterSeek()) xlog("loading="+ loading + " buf=" + sec(player.getBufferedPosition())); }
+            @Override public void onIsLoadingChanged(boolean loading) { if (player != null && seekWd.afterSeek()) xlog("loading="+ loading + " buf=" + sec(player.getBufferedPosition())); }
             @Override public void onPlayWhenReadyChanged(boolean play, int reason) { xlog("play=" + play + " reason=" + reason); }   // 1 user, 2 focus lost, 3 noisy, 4 remote, 5 end of item, 6 suppressed too long
             @Override public void onPlaybackSuppressionReasonChanged(int r) { xlog("suppression=" + r); }   // 0 none, 1 transient focus loss
             @Override public void onIsPlayingChanged(boolean playing) { keepOn(playing); refresh(); }
@@ -170,15 +161,15 @@ public final class SbPlayer {
                     player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true).build());
                     player.seekTo(pos); player.prepare(); player.play(); refresh(); return; }
                 if (retrySeek(e)) return;
-                hasError = true; String m = e.getErrorCodeName() + (e.getMessage() != null ? ": " + e.getMessage() : "");
+                String m = e.getErrorCodeName() + (e.getMessage() != null ? ": " + e.getMessage() : "");
                 Throwable c = e.getCause(); if (c != null && c.getMessage() != null) m += " (" + c.getMessage() + ")";
-                Log.w(TAG, "player error " + m); synchronized (SbPlayer.class) { err = m; flags |= 2; } refresh(); }
+                Log.w(TAG, "player error " + m); fail(m); }
             @Override public void onCues(@NonNull CueGroup g) { subs.setCues(g.cues); }
         });
         p.setVideoFrameMetadataListener((long pts, long releaseNs, @NonNull androidx.media3.common.Format f, android.media.MediaFormat mf) -> frames.incrementAndGet());
         p.addAnalyticsListener(new AnalyticsListener() {
             @Override public void onVideoDecoderInitialized(@NonNull AnalyticsListener.EventTime t, @NonNull String name, long at, long initMs) { xlog("video decoder " + name + " ready in " + initMs + " ms"); }
-            @Override public void onDroppedVideoFrames(@NonNull AnalyticsListener.EventTime t, int dropped, long elapsedMs) { if (dropped > 0 && afterSeek()) xlog("dropped " + dropped + " video frames in " + elapsedMs + " ms"); }
+            @Override public void onDroppedVideoFrames(@NonNull AnalyticsListener.EventTime t, int dropped, long elapsedMs) { if (dropped > 0 && seekWd.afterSeek()) xlog("dropped " + dropped + " video frames in " + elapsedMs + " ms"); }
         });
         return p;
     }
@@ -186,7 +177,7 @@ public final class SbPlayer {
     // a reset): the same seek is asked once more instead of ending the film. Only while that seek has not landed, only for network
     // errors that can pass (a codec or format error, or a 4xx, would fail again), and once per seek, so it can't loop
     static boolean retrySeek(PlaybackException e) {
-        if (player == null || !seeking || seekRetried) return false;
+        if (player == null || !seeking || seekWd.retried) return false;
         int c = e.errorCode;
         if (c != PlaybackException.ERROR_CODE_IO_UNSPECIFIED && c != PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED
             && c != PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT && c != PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS) return false;
@@ -196,9 +187,8 @@ public final class SbPlayer {
             int st = t instanceof HttpDataSource.InvalidResponseCodeException ? ((HttpDataSource.InvalidResponseCodeException) t).responseCode : 0;
             if (st != 0 && st != 429 && st < 500) return false;
         }
-        seekRetried = true;
         Log.w(TAG, "player: " + e.getErrorCodeName() + " while seeking: the seek is tried once more");
-        player.seekTo(player.getCurrentPosition()); player.prepare(); refresh();
+        seekWd.retryOnce(player, player.getCurrentPosition(), false);
         return true;
     }
     static void keepOn(boolean on) {
@@ -212,10 +202,10 @@ public final class SbPlayer {
             loadId = id; startRejected = false;
             String lu0 = url.toLowerCase();
             boolean preview = lu0.contains("imdb-video.") || lu0.contains("media-imdb.com");
-            endSeek();
+            seekWd.end();
             if (player != null && playerPreview != preview) { player.release(); player = null; } // (the other buffer size)
             if (player == null) player = make(preview);
-            everReady = firstFrame = seeking = hasError = audioOff = seekRetried = false; vw = vh = 0; fps = 0; textSel = -1;
+            everReady = firstFrame = seeking = hasError = audioOff = false; vw = vh = 0; fps = 0; textSel = -1;
             clip.setVisibility(View.INVISIBLE); subs.setCues(new ArrayList<>());
             synchronized (SbPlayer.class) { err = ""; hdr = ""; audioList = ""; textList = ""; flags |= 7; }
             audioMap.clear(); textMap.clear();
@@ -238,20 +228,22 @@ public final class SbPlayer {
             refresh();
         });
     }
-    public static void unload() { ui.post(() -> { endSeek(); if (volAnim != null) { volAnim.cancel(); volAnim = null; } if (player != null) { player.stop(); player.clearMediaItems(); } clip.setVisibility(View.INVISIBLE); subs.setCues(new ArrayList<>()); keepOn(false); everReady = firstFrame = false; refresh(); }); }
+    public static void unload() { ui.post(() -> { seekWd.end(); if (volAnim != null) { volAnim.cancel(); volAnim = null; } if (player != null) { player.stop(); player.clearMediaItems(); } clip.setVisibility(View.INVISIBLE); subs.setCues(new ArrayList<>()); keepOn(false); everReady = firstFrame = false; refresh(); }); }
     static volatile float rate = 1;   // the app sets 1 when a film opens or closes
     public static void setRate(final float r) { rate = r; ui.post(() -> { if (player != null) player.setPlaybackParameters(new androidx.media3.common.PlaybackParameters(r)); }); }
     public static void play() { ui.post(() -> { if (player != null) player.play(); }); }
     public static void pause() { ui.post(() -> { if (player != null) player.pause(); }); }
     public static void seek(double sec, boolean userInitiated) { ui.post(() -> { if (player != null) {
         if (userInitiated) startMs = 0;
-        endSeek();
-        int seq = ++seekSeq; seekTargetMs = (long) (sec * 1000); seekAt = android.os.SystemClock.uptimeMillis(); watching = true;
-        xlog("seek#" + seq + " to " + sec(seekTargetMs) + " from " + where(player));
+        seekWd.end();
+        int seq = seekWd.begin((long) (sec * 1000), userInitiated && !playerPreview);
+        xlog("seek#" + seq + " to " + sec(seekWd.targetMs) + " from " + where(player));
         AtomicInteger baseline = new AtomicInteger(-1);
-        seeking = true; seekRetried = false; player.seekTo(seekTargetMs);
+        seeking = true; player.seekTo(seekWd.targetMs);
         player.createMessage((type, payload) -> baseline.set(frames.get())).send();
-        seekCheck(seq, 1500, baseline); seekCheck(seq, 5000, baseline); refresh(); } }); }
+        seekWd.check(seq, 1500, baseline); seekWd.check(seq, 5000, baseline);
+        if (seekWd.monitor) seekWd.start(seq, baseline, true);
+        refresh(); } }); }
     public static void setVolume(int pct, int easeMs) {
         ui.post(() -> {
             if (player == null) return; if (volAnim != null) volAnim.cancel();
