@@ -247,7 +247,7 @@ static void search_page(Buf *b) {
       "q.addEventListener(\"compositionstart\",function(){composing=true;clearTimeout(t);});"
       "q.addEventListener(\"compositionend\",function(){composing=false;queue();});"
       "q.addEventListener(\"input\",function(e){if(!e.isComposing)queue();});"
-      "q.addEventListener(\"keydown\",function(e){if(e.key===\"Enter\"&&!composing&&!e.isComposing){clearTimeout(t);send();q.blur();}});</script></body></html>");
+      "q.addEventListener(\"keydown\",function(e){if(e.key===\"Enter\"&&!composing&&!e.isComposing&&e.keyCode!==229){clearTimeout(t);send();q.blur();}});</script></body></html>");
 }
 static void tmdb_page(Buf *b) {
   head(b, pt("Titles and descriptions"));

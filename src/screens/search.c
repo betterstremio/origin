@@ -19,9 +19,7 @@
 #include "core/net.h"
 #include "platform/plat.h"
 #include "core/form.h"
-#if SB_MAC_UI
 #include "core/gamepad.h"
-#endif
 
 #define SKEYS SEARCH_KEYS
 #define NK SEARCH_NK
@@ -352,11 +350,15 @@ static int native_field(void) {
 #endif
 }
 static int show_keys(void) {
-#if SB_MAC_UI
+#if SB_KEYS_NEED_GAMEPAD
   return gamepad_connected();
 #else
   return 1;
 #endif
+}
+/* the query box is the focus target (zone 3), not a row of keys: the system keyboard types it, or no keys are shown */
+static int query_is_field(void) {
+  return native_field() || !show_keys();
 }
 static void native_input(void) {
   SDL_Rect rect = { 0, 0, 10, 10 };
@@ -404,7 +406,8 @@ static void text_in(const char *s) {
     return;
   snprintf(q, sizeof q, "%.*s%.*s", (int)n, S.q, (int)m, s);
   set_q(q);
-  S.zone = native_field() && SDL_IsTextInputActive() ? QUERY_FIELD : 0;
+  S.zone = (native_field() && SDL_IsTextInputActive()) || !show_keys() ? QUERY_FIELD : 0; /* (a hardware keyboard on
+                                                                                             Android TV still lands on the keys) */
   kbTyped = 1;
 }
 static int edit(int cmd) {
@@ -483,6 +486,8 @@ static void results_draw_state(void) {
     S.zone = 0;
   if (S.zone == 1 && !S.nsug)
     S.zone = 0;
+  if (S.zone == 0 && !show_keys())
+    S.zone = QUERY_FIELD; /* (no keys drawn: a gamepad was unplugged, or the focus came back from the results) */
 }
 /* the same title from two sources (an IMDb id and another addon's id): the same kind, name and year */
 static int same_title(const Item *a, const Item *b) {
@@ -827,7 +832,7 @@ static void warm_hosts(void) {
 static void enter(const void *p) {
   (void)p;
   warm_hosts();
-  S.zone = (S.zone == 2 && S.items.n) ? 2 : native_field() ? QUERY_FIELD : 0;
+  S.zone = (S.zone == 2 && S.items.n) ? 2 : query_is_field() ? QUERY_FIELD : 0;
   timer_start(&S.in, 0.42f);
   results_draw_state();
   S.typedAt = app_now() - 0.8;
@@ -851,15 +856,16 @@ static int key(int k) {
     }
     return 1;
   }
-  if (S.zone == QUERY_FIELD || (S.zone == 0 && !show_keys())) {
+  results_draw_state(); /* (the keys may have gone since the last key) */
+  if (S.zone == QUERY_FIELD) {
     if (k == K_OK) {
-      if (S.zone == QUERY_FIELD)
+      if (native_field())
         native_input();
       else
         submit_query();
     } else if (k == K_UP) {
       topnav_focus();
-    } else if (k == K_DOWN && S.zone == QUERY_FIELD) {
+    } else if (k == K_DOWN && show_keys()) {
       S.zone = 0;
       S.kr = S.kc = 0;
     } else if (k == K_DOWN || k == (app_rtl() ? K_LEFT : K_RIGHT)) {
@@ -907,7 +913,7 @@ static int key(int k) {
       if (S.kr > 0) {
         S.kr--;
         S.kc = key_near(S.kr, mx);
-      } else if (native_field()) {
+      } else if (query_is_field()) {
         S.zone = QUERY_FIELD;
       } else {
         topnav_focus();
@@ -1101,7 +1107,7 @@ static void query_focus(int a, int b) {
   (void)a;
   (void)b;
   ptr_off();
-  S.zone = native_field() ? QUERY_FIELD : 0;
+  S.zone = query_is_field() ? QUERY_FIELD : 0;
 }
 static void query_activate(int a, int b) {
   query_focus(a, b);
@@ -1121,9 +1127,9 @@ static void draw(void) {
   /* the query box */
   float qx = rtl ? SB_W - LEFT_X - 552 : LEFT_X, qy = TOP_Y;
   gfx_rrect(qx, qy, 552, 76, 20, WHITE_A(18));
-  int field = native_field(), keys = show_keys();
+  int keys = show_keys();
   gfx_ring(qx, qy, 552, 76, 20, act && S.zone == QUERY_FIELD ? 3 : 1, act && S.zone == QUERY_FIELD ? ACC : WHITE_A(26));
-  if (field || !keys)
+  if (query_is_field())
     hit_add(qx, qy, 552, 76, query_focus, query_activate, 0, 0);
   if (!keys && S.q[0]) {
     float bx = rtl ? qx : qx + 500;
@@ -1192,7 +1198,7 @@ static void draw(void) {
   }
   /* the QR for typing on the phone, under the keyboard (the code only where the TV has a network address) */
   if (S.qrOk) {
-    float qy = TOP_Y + 76 + 18 + (rows_of() + 1) * 74 + 30, qx = rtl ? SB_W - LEFT_X - 150 : LEFT_X;
+    float qy = TOP_Y + 76 + 18 + (keys ? (rows_of() + 1) * 74 : 0) + 30, qx = rtl ? SB_W - LEFT_X - 150 : LEFT_X;
     if (!qr_draw(S.qrUrl, qx, qy, 150, 14, 8))
       gfx_rrect(qx, qy, 150, 150, 14, WHITE_A(20));
     const char *t1 = T("Type on your phone"), *t2 = T("Scan to type or dictate on your phone");
