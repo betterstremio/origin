@@ -836,6 +836,11 @@ float lift_begin_z(unsigned long long key, int focused, float hold, float x, flo
     gfx_shadow(x, y + 14, w, h, r, 34, BLACK_A((int)(160 * k)));
   return k;
 }
+void lift_ring(unsigned long long key, float x, float y, float w, float h, float r) {
+  LiftE *e = lift_find(key, 0);
+  if (e && e->k.v > 0.002f)
+    gfx_ring_out(x, y, w, h, r, 3, acc_a(0.95f * e->k.v));
+}
 void lift_end(unsigned long long key, float x, float y, float w, float h, float r) {
   LiftE *e = lift_find(key, 0);
   if (e && e->k.v > 0.002f && strcmp(store_get("posterShine", "true"), "false")) {

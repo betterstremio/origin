@@ -93,7 +93,7 @@ static int contain_margin(int w, int h) {
   return (int)((w < h ? w : h) * 0.11f + 0.5f);
 }
 /* fit 4 (a logo, contained): the colour weighted by its alpha so a transparent border leaves no dark or light rim; a
-   shrink is the area average, a growth (never past 2x) is bilinear, not repeated pixels */
+   shrink is the area average, a growth (never past 3x) is bilinear, not repeated pixels */
 static unsigned char *contain_scale(const unsigned char *src, int w, int h, int nw, int nh) {
   unsigned char *out = malloc((size_t)nw * nh * 4);
   if (!out)
@@ -874,7 +874,7 @@ static void decode_part(Img *im, unsigned char *data, size_t len, int fromNet, c
     unsigned char *out;
     if (im->fit == 4) { /* contain: the whole logo at its own aspect, on a light plate, clear of the card's edges */
       /* the plate fills the card (a wide card: the part above its text band, the band keeps the card's own surface); the
-         logo is centred in it with an inner margin, never more than twice its own pixels (past that a small logo only
+         logo is centred in it with an inner margin, never more than three times its own pixels (past that a small logo only
          turns to blocks) */
       int band = contain_band(im->w, im->h), pm = contain_margin(im->w, im->h);
       int aw = im->w - 2 * pm, ah = im->h - band - 2 * pm;
@@ -883,8 +883,8 @@ static void decode_part(Img *im, unsigned char *data, size_t len, int fromNet, c
       if (ah < 1)
         ah = 1;
       float sc = (float)aw / w < (float)ah / h ? (float)aw / w : (float)ah / h;
-      if (sc > 2.0f)
-        sc = 2.0f;
+      if (sc > 3.0f)
+        sc = 3.0f;
       int dw = (int)(w * sc + 0.5f), dh = (int)(h * sc + 0.5f);
       dw = dw < 1 ? 1 : dw > aw ? aw : dw;
       dh = dh < 1 ? 1 : dh > ah ? ah : dh;

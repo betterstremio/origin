@@ -285,6 +285,13 @@ void phone_poster(const Item *it, float x, float y, float w, float h) {
 }
 void phone_wide(const Item *it, float x, float y, float w, float h) {
   char bb[512];
+  if (card_fit(it, 1) == 4) { /* a channel: its logo on the plate above the name's band (no wide picture to cut) */
+    const char *lu = sb_poster_of(it, bb, sizeof bb);
+    gfx_rrect(x, y, w, h, PH_R, PH_SURF);
+    phone_art_fit(lu, x, y, w, h, PH_R, 4);
+    text_draw(it->name, x + 10, y + h - 30, PH_TX_SMALL + 1, 700, PH_TXT, 0, w - 20, ALIGN_LEFT);
+    return;
+  }
   const char *u = sb_bg_card(it, bb, sizeof bb);
   if (!u || !*u)
     u = sb_bg_mid(it, bb, sizeof bb);
