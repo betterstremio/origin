@@ -44,7 +44,7 @@ void subs_list(const char *type, const char *vid, void (*cb)(SubEntry *subs, int
 #define SUBS_ADDONS_MAX 16
 typedef struct {
   char name[64];
-  int order, pending;
+  int order, pending, preferred; /* preferred: the add-on picked as the default provider */
 } SubFindSource;
 typedef void (*SubFindCb)(SubEntry *subs, int n, int final, int ok, int preferredPending,
                           const SubFindSource *sources, int nsrc, void *ud);

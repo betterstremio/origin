@@ -697,14 +697,10 @@ void subs_list(const char *type, const char *vid, void (*cb)(SubEntry *, int, in
    first. The built-in list above is never mixed in. ---- */
 /* subtitle addons asked per video: 16, not ADDONS_MAX, since find_add's duplicate check compares every new file with
    all kept so far on the player's thread (64 addons of 400 files each would stall a weak TV) */
-typedef struct {
-  char base[ADDON_URL_MAX];
-  int preferred;
-} FindSrc;
 struct FindQ {
   unsigned tok;
   SubQuery q;
-  FindSrc src[SUBS_ADDONS_MAX];
+  char base[SUBS_ADDONS_MAX][ADDON_URL_MAX]; /* beside sources[]: same index */
   SubFindSource sources[SUBS_ADDONS_MAX];
   int nsrc, pending, nok, preferredPending;
   SubEntry *all;
@@ -776,7 +772,7 @@ static void list_parse(SubJob *j) {
       e->from = SUB_ADDON;
       e->order = source->order;
       e->n = per[li];
-      e->preferred = j->fq->src[j->src].preferred ? e->n : 0;
+      e->preferred = j->fq->sources[j->src].preferred ? e->n : 0;
       subs_entry_facts(e, s);
     }
   cJSON_Delete(js);
@@ -855,12 +851,12 @@ static void find_answer(SubJob *j) {
   FindQ *f = j->fq;
   f->pending--;
   f->sources[j->src].pending = 0;
-  if (f->src[j->src].preferred)
+  if (f->sources[j->src].preferred)
     f->preferredPending = 0;
   int before = f->n, dup = find_add(f, j->got, j->ngot);
   char host[128];
   const char *name = f->sources[j->src].name;
-  addon_host(f->src[j->src].base, host, sizeof host);
+  addon_host(f->base[j->src], host, sizeof host);
   if (j->parsed)
     f->nok++;
   if (j->status > 0)
@@ -899,7 +895,7 @@ static void *find_main(void *a) {
   for (int i = 0; i < ns; i++) {
     SubJob *j = calloc(1, sizeof *j);
     char url[ADDON_URL_MAX + 2000];
-    addon_url(url, sizeof url, f->src[i].base, "subtitles", q->type, q->vid, ex);
+    addon_url(url, sizeof url, f->base[i], "subtitles", q->type, q->vid, ex);
     j->url = strdup(url);
     j->list = 1;
     j->fq = f;
@@ -941,16 +937,15 @@ void subs_find(const SubQuery *q, const SubEntry *own, int nown, const char *pre
           continue;
         }
         int last = SUBS_ADDONS_MAX - 1;
-        log_skipped(f->sources[last].name, f->src[last].base, "over the 16-provider cap");
+        log_skipped(f->sources[last].name, f->base[last], "over the 16-provider cap");
       }
       int index = f->nsrc < SUBS_ADDONS_MAX ? f->nsrc++ : SUBS_ADDONS_MAX - 1;
-      FindSrc *s = &f->src[index];
       SubFindSource *source = &f->sources[index];
       snprintf(source->name, sizeof source->name, "%s", addon_name(ad));
       source->order = order;
       source->pending = 1;
-      addon_base(ad, s->base, sizeof s->base);
-      s->preferred = selected;
+      addon_base(ad, f->base[index], sizeof f->base[index]);
+      source->preferred = selected;
       f->preferredPending |= selected;
     }
   if (nown)

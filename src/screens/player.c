@@ -1656,6 +1656,13 @@ static void on_adx(SubEntry *subs, int n, int final, int ok, int preferredPendin
   P.nAdxSources = nsrc;
   if (nsrc)
     memcpy(P.adxSources, sources, nsrc * sizeof *sources);
+  if (P.browseProvider > 1) { /* order 0 is the stream's own shortcut, always valid */
+    int still = 0;
+    for (int i = 0; i < nsrc; i++)
+      still |= sources[i].order + 1 == P.browseProvider;
+    if (!still)
+      P.browseProvider = 0;
+  }
   if (final && !ok && !n && P.adxTry < 3 && nsrc) {
     free(subs);
     P.adxRetryAt = now_() + (P.adxTry + 1) * 15;
@@ -1746,7 +1753,8 @@ static void load_addon_subs(int n) {
   P.adxUsePreference = !!*preferred;
   P.adxTry = n;
   P.adxReq = ++subtitleRequest;
-  P.browseProvider = 0;
+  if (!n) /* a retry keeps the provider pane the viewer is in; on_adx drops it if that provider is gone */
+    P.browseProvider = 0;
   SubQuery q;
   fill_sub_query(&q);
   SubEntry *own = NULL;
@@ -4620,6 +4628,17 @@ static void src_choose(int i) {
   autoPick = autoFromStart = 0; /* (picked from the tray) */
   play_stream(&s, v, same ? video_time() : 0);
 }
+/* one "provider:N" shortcut in the Addons tab; returns whether it is the provider being browsed */
+static int provider_shortcut(TCol *c1, TCol *c2, const char *name, int order) {
+  TItem *x = col_add(c1, 4);
+  snprintf(x->lb, sizeof x->lb, "%s", name);
+  snprintf(x->u, sizeof x->u, "provider:%d", order);
+  x->i = order;
+  x->on = P.browseProvider == order + 1;
+  if (x->on)
+    snprintf(c2->title, sizeof c2->title, "%s", name);
+  return x->on;
+}
 static void tray_data(void) {
   struct {
     int kind;
@@ -4784,31 +4803,11 @@ static void tray_data(void) {
           x->d = 1;
       } /* d: the tick (a subtitle of this language is on); on: the language shown beside */
       int pending = P.browseProvider ? 0 : P.adxLoading;
-      for (int i = 0; i < P.nAdxSources; i++) {
-        const SubFindSource *source = &P.adxSources[i];
-        int order = source->order;
-        x = col_add(c1, 4);
-        snprintf(x->lb, sizeof x->lb, "%s", source->name);
-        snprintf(x->u, sizeof x->u, "provider:%d", order);
-        x->i = order;
-        x->on = P.browseProvider == order + 1;
-        if (x->on) {
-          pending = source->pending;
-          snprintf(c2->title, sizeof c2->title, "%s", x->lb);
-        }
-      }
-      for (int i = 0; i < P.nAdx; i++) {
-        const SubEntry *e = &P.adx[i];
-        if (e->from != SUB_STREAM || (i && P.adx[i - 1].from == SUB_STREAM && e->order == P.adx[i - 1].order))
-          continue;
-        x = col_add(c1, 4);
-        snprintf(x->lb, sizeof x->lb, "%s", e->addon);
-        snprintf(x->u, sizeof x->u, "provider:%d", e->order);
-        x->i = e->order;
-        x->on = P.browseProvider == e->order + 1;
-        if (x->on)
-          snprintf(c2->title, sizeof c2->title, "%s", x->lb);
-      }
+      for (int i = 0; i < P.nAdxSources; i++)
+        if (provider_shortcut(c1, c2, P.adxSources[i].name, P.adxSources[i].order))
+          pending = P.adxSources[i].pending;
+      if (P.nAdx && P.adx[0].from == SUB_STREAM) /* stream entries sort first, all with order 0 */
+        provider_shortcut(c1, c2, P.adx[0].addon, P.adx[0].order);
       if (!nk) {
         if (P.adxLoading) {
           col_add(c1, 1);
