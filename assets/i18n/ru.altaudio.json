@@ -1,0 +1,10 @@
+{
+  "Audio from another source": "Звук из другого источника",
+  "Original audio": "Исходный звук",
+  "Sync alternate audio": "Синхронизировать другой звук",
+  "Audio earlier": "Звук раньше",
+  "Audio later": "Звук позже",
+  "Opening alternate audio": "Открывается другой источник звука",
+  "This source cannot be used for alternate audio": "Этот источник нельзя использовать для звука",
+  "Alternate audio failed. Original audio restored": "Не удалось воспроизвести другой звук. Исходный звук восстановлен."
+}
