@@ -3780,6 +3780,15 @@ static void shuffle_clear(void) {
   shuffleIds = NULL;
   shuffleCount = shufflePos = 0;
 }
+/* the queue follows whatever episode is loaded: a queued one moves the position, any other leaves the shuffle */
+static void shuffle_follow(const char *vid) {
+  for (int i = 0; shuffleIds && i < shuffleCount; i++)
+    if (!strcmp(vid, shuffleIds[i])) {
+      shufflePos = i;
+      return;
+    }
+  shuffle_clear();
+}
 static void choose_prepared(const char *vid, int fromStart);
 static void go_next(void);
 static void next_auto(void);
@@ -6315,6 +6324,7 @@ static void prepare(const char *vid, double startAt, int keepSubs) {
   snprintf(P.type, sizeof P.type, "%s", type);
   snprintf(P.id, sizeof P.id, "%s", id);
   snprintf(P.vid, sizeof P.vid, "%s", v);
+  shuffle_follow(P.vid);
   snprintf(P.name, sizeof P.name, "%s", name);
   snprintf(P.poster, sizeof P.poster, "%s", poster);
   snprintf(P.bg, sizeof P.bg, "%s", bg);
@@ -6503,7 +6513,7 @@ static void next_auto(void) {
   mark_watched();
   save_progress(1);
   if (shuffleIds && shufflePos + 1 < shuffleCount) {
-    choose_prepared(shuffleIds[++shufflePos], 1);
+    choose_prepared(shuffleIds[shufflePos + 1], 1); /* prepare() moves the position */
     return;
   }
   char vid[80];
@@ -6660,7 +6670,8 @@ void player_shuffle_episodes(const char *type, const char *id, const cJSON *vide
   const cJSON *episode;
   cJSON_ArrayForEach(episode, videos) {
     const char *vid = js_str(episode, "id", "");
-    if (*vid && strlen(vid) < sizeof *ids && !sb_video_unreleased(episode))
+    /* Only explicit season zero is a special here. Some add-ons omit seasons for every playable episode. */
+    if (*vid && strlen(vid) < sizeof *ids && !sb_video_special(episode) && !sb_video_unreleased(episode))
       snprintf(ids[n++], sizeof *ids, "%s", vid);
   }
   qsort(ids, (size_t)n, sizeof *ids, compare_episode_ids);
