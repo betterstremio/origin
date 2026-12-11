@@ -1,0 +1,10 @@
+{
+  "Audio from another source": "Başka kaynaktan ses",
+  "Original audio": "Orijinal ses",
+  "Sync alternate audio": "Alternatif sesi eşitle",
+  "Audio earlier": "Sesi öne al",
+  "Audio later": "Sesi geciktir",
+  "Opening alternate audio": "Alternatif ses açılıyor",
+  "This source cannot be used for alternate audio": "Bu kaynak alternatif ses için kullanılamıyor",
+  "Alternate audio failed. Original audio restored": "Alternatif ses başarısız oldu. Orijinal ses geri yüklendi."
+}

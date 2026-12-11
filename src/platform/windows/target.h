@@ -2,6 +2,7 @@
    tools/build.sh includes this file in every source file (after compat/compat.h, which fills in the POSIX calls). */
 #ifndef SB_TARGET_H
 #define SB_TARGET_H
+#define SB_GAMEPAD 1
 #define SB_PKG_KIND "_windows_setup.exe"
 #define SB_DL_SUFFIX ".dll"
 #define SB_HAS_USB 0

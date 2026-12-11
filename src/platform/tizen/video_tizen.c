@@ -3,6 +3,8 @@
    (dlopen), so the app still starts on a set without it. Its callbacks come on the player's threads: they only set
    flags; everything else runs on the app's thread in video_pump(). */
 #include "core/video.h"
+#include "alternate_audio.h"
+#include "alternate_audio_worker.h"
 #include <dlfcn.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -31,6 +33,7 @@ static struct {
   int (*set_play_position)(void *, int, bool, cb0, void *); int (*get_play_position)(void *, int *); int (*get_duration)(void *, int *); int (*get_state)(void *, int *);
   int (*set_completed_cb)(void *, cb0, void *); int (*set_error_cb)(void *, cbi, void *); int (*set_buffering_cb)(void *, cbi, void *);
   int (*get_track_count)(void *, int, int *); int (*get_track_language_code)(void *, int, int, char **); int (*get_current_track)(void *, int, int *); int (*select_track)(void *, int, int);
+  int (*set_audio_only)(void *, bool);
   int (*set_volume)(void *, float, float); int (*get_video_size)(void *, int *, int *); int (*get_streaming_download_progress)(void *, int *, int *);
   int (*get_codec_info)(void *, char **, char **); int (*set_subtitle_silent)(void *, int);
   int (*set_video_roi)(void *, double, double, double, double);
@@ -71,6 +74,10 @@ static void *volatile polH; static volatile unsigned polGen; /* the stream the w
 static pthread_mutex_t pmu = PTHREAD_MUTEX_INITIALIZER;
 static struct { unsigned gen; int posMs, pstate, buf; double at; unsigned infoGen; double dur; int w, h; char ac[32], vc[32]; unsigned trGen; double trAt; int nAud, curAud; VidTrack aud[16]; } pub;
 static void *q_run(void *a);
+
+struct RsHop;
+static void rs_done_alt(struct RsHop *h, int status, Uint32 t0);
+static int resolve_source(const char *url, int gen, void (*done)(struct RsHop *, int, Uint32));
 static void q_put_locked(int op, void *h, int i, int j) {
   if (!h)
     return;
@@ -100,6 +107,11 @@ static int q_idle(void) { pthread_mutex_lock(&qmu); int r = !qn && !qBusy; pthre
 static double volFrom = 100, volTo = 100, volT0, volMs; static int volSent = -1;
 static int startSilent;
 static int prepared;
+int tizen_audio_source_start(const char *url) {
+  if (!tizen_audio_source_available() || !pl || !prepared)
+    return 0;
+  return alt_request(url, vol);
+}
 static void vol_apply(int v) { vol = v; if (pl && prepared && P.set_volume && v != volSent) { volSent = v; q_put(Q_VOL, pl, v, 0); } } /* (while it prepares: kept, sent once it starts; the service holds a volume until it is ready, seconds, and everything after it waited) */
 void video_set_volume(int pct, int easeMs) { pct = pct < 0 ? 0 : pct > 100 ? 100 : pct; volFrom = vol; volTo = pct; volT0 = now_s(); volMs = easeMs > 0 ? easeMs : 0; if (!volMs) vol_apply(pct); }
 static void vol_tick(void) { if (vol == (int)volTo) return; double k = volMs > 0 ? (now_s() - volT0) * 1000.0 / volMs : 1; if (k >= 1) k = 1; vol_apply((int)(volFrom + (volTo - volFrom) * k + 0.5)); }
@@ -108,7 +120,7 @@ static void on_prepared(void *u) { if (MINE(u)) evPrepared = 1; }
 static void on_completed(void *u) { if (MINE(u)) evCompleted = 1; }
 static void on_error(int code, void *u) { if (MINE(u)) evError = code ? code : -1; }
 static void on_buffering(int pct, void *u) { if (MINE(u)) evBuffering = pct; }
-static void on_seek(void *u) { if (MINE(u)) evSeekDone = 1; }
+static void on_seek(void *u) { if (MINE(u)) { evSeekDone = 1; alt_primary_seek_done(); } }
 
 #define SYM(n) (*(void **)&P.n = dlsym(lib, "player_" #n))
 static void *find_window(void) {
@@ -118,6 +130,14 @@ static void *find_window(void) {
   for (unsigned id = 0; id < 64; id++) { void *w = f1 ? f1(id) : NULL; if (!w && f2) w = f2(id); if (w) { fprintf(stderr, "[video-tizen] window %u (%s)\n", id, f1 && f1(id) ? "ecore_wl" : "ecore_wl2"); return w; } }
   return NULL;
 }
+static void alt_wake(void) { pthread_mutex_lock(&qmu); pthread_cond_signal(&qcv); pthread_mutex_unlock(&qmu); }
+static int alt_resolve(const char *url, int gen) { return resolve_source(url, gen, rs_done_alt); }
+static void alt_setup(void) { /* (the alternate audio gets the player calls now that they are found) */
+  AltPlayerOps o = { P.create, P.destroy, P.set_uri, P.set_error_cb, P.set_completed_cb, P.prepare_async, P.unprepare, P.start, P.stop, P.pause,
+                     P.set_play_position, P.get_play_position, P.get_state, P.get_track_count, P.set_volume, P.set_audio_only };
+  AltHost h = { now_s, alt_wake, alt_resolve };
+  alt_init(&o, &h);
+}
 int video_init(const char *appId) {
   (void)appId;
   const char *names[] = { "libcapi-media-player.so.0", "libcapi-media-player.so", NULL };
@@ -126,11 +146,13 @@ int video_init(const char *appId) {
   SYM(create); SYM(destroy); SYM(set_uri); SYM(set_ecore_wl_display); SYM(set_display_mode); SYM(set_display_roi_area); SYM(prepare_async); SYM(unprepare);
   SYM(start); SYM(stop); SYM(pause); SYM(set_play_position); SYM(get_play_position); SYM(get_duration); SYM(get_state); SYM(set_completed_cb); SYM(set_error_cb);
   SYM(set_buffering_cb); SYM(get_track_count); SYM(get_track_language_code); SYM(get_current_track); SYM(select_track); SYM(set_volume); SYM(get_video_size);
-  SYM(get_streaming_download_progress); SYM(get_codec_info); SYM(set_subtitle_silent);
+  SYM(get_streaming_download_progress); SYM(get_codec_info); SYM(set_subtitle_silent); SYM(set_audio_only);
   *(void **)&P.set_video_roi = dlsym(lib, "player_set_video_roi_area"); if (!P.set_video_roi) SYM(set_video_roi); /* (the source crop: its Tizen name, an older one) */
   fprintf(stderr, "[video-tizen] player library in: create %d prepare %d wl-display %d crop %d\n", !!P.create, !!P.prepare_async, !!P.set_ecore_wl_display, !!P.set_video_roi);
-  if (P.create && P.destroy && P.set_uri && P.prepare_async && P.start)
+  if (P.create && P.destroy && P.set_uri && P.prepare_async && P.start) {
+    alt_setup();
     return 1;
+  }
   lib = NULL;
   return 0;
 }
@@ -165,15 +187,25 @@ static void *q_run(void *a) { (void)a;
     switch (c.op) {
       case 0: if (ph) { int ms = 0, s = 0, b0 = 0, b1 = 0, ok = P.get_play_position && TC("get_play_position", P.get_play_position(ph, &ms)) == 0; if (P.get_state) TC("get_state", P.get_state(ph, &s));
           if (P.get_streaming_download_progress && TC("get_streaming_download_progress", P.get_streaming_download_progress(ph, &b0, &b1)) != 0) b1 = -1;
-          pthread_mutex_lock(&pmu); if (ok) pub.posMs = ms; else if (pub.gen != pg) pub.posMs = -1; pub.pstate = s; pub.buf = b1; pub.gen = pg; pub.at = now_s(); pthread_mutex_unlock(&pmu); } break; /* (the stream's position, state and download, every 0.25 s) */
-      case Q_DROP: { int s = 0; if (P.get_state) TC("get_state", P.get_state(h, &s));
+          pthread_mutex_lock(&pmu); if (ok) pub.posMs = ms; else if (pub.gen != pg) pub.posMs = -1; pub.pstate = s; pub.buf = b1; pub.gen = pg; pub.at = now_s(); pthread_mutex_unlock(&pmu);
+          alt_update(ph, pg, s, ok ? ms : -1, st == VID_PLAYING); } break; /* (the stream's position, state and download, every 0.25 s) */
+      case Q_DROP: { alt_primary_dropped(h); int s = 0; if (P.get_state) TC("get_state", P.get_state(h, &s));
         if (P.stop && (s == PS_PLAYING || s == PS_PAUSED)) TC("stop", P.stop(h));
         if (s >= PS_READY && P.unprepare) TC("unprepare", P.unprepare(h));
         if (P.destroy) TC("destroy", P.destroy(h)); break; }
       case Q_START: r = TC("start", P.start(h)); if (r) { fprintf(stderr, "[video-tizen] the player would not start (%d)\n", r); startFailGen = c.i; } else startedGen = (unsigned)c.i; break;
-      case Q_PAUSE: if (P.pause) TC("pause", P.pause(h)); break;
-      case Q_SEEK: if (P.set_play_position) TC("set_play_position", P.set_play_position(h, c.i, false, on_seek, (void *)(uintptr_t)(unsigned)c.j)); break;
-      case Q_VOL: if (P.set_volume) TC("set_volume", P.set_volume(h, c.i / 100.0f, c.i / 100.0f)); break;
+      case Q_PAUSE:
+        if (P.pause) TC("pause", P.pause(h));
+        alt_primary_paused();
+        break;
+      case Q_SEEK:
+        alt_primary_seek_begin(); /* (before the call: its callback may come at once) */
+        if (P.set_play_position && TC("set_play_position", P.set_play_position(h, c.i, false, on_seek, (void *)(uintptr_t)(unsigned)c.j)) == 0)
+          alt_primary_seek_issued();
+        break;
+      case Q_VOL:
+        alt_volume(h, c.i);
+        break;
       case Q_TRACK: if (P.select_track) TC("select_track", P.select_track(h, c.i, c.j)); break;
       case Q_SUBOFF: if (P.set_subtitle_silent) TC("set_subtitle_silent", P.set_subtitle_silent(h, 1)); break;
       case Q_SUBON: if (P.select_track) TC("select_track", P.select_track(h, ST_TEXT, c.i)); if (P.set_subtitle_silent) TC("set_subtitle_silent", P.set_subtitle_silent(h, 0)); break;
@@ -184,7 +216,7 @@ static void *q_run(void *a) { (void)a;
       case Q_TRACKS: tracks_read(h, (unsigned)c.i); break; }
     pthread_mutex_lock(&qmu); qBusy = 0; pthread_mutex_unlock(&qmu); }
   return NULL; }
-static void drop(void) { if (!pl) return; curGen++; pthread_mutex_lock(&qmu); polH = NULL; pthread_mutex_unlock(&qmu); q_put(Q_DROP, pl, 0, 0); pl = NULL; prepared = 0; infoWait = 0; } /* (closed by the worker; its callbacks from now on are ignored) */
+static void drop(void) { if (!pl) return; tizen_audio_source_stop(); curGen++; pthread_mutex_lock(&qmu); polH = NULL; pthread_mutex_unlock(&qmu); q_put(Q_DROP, pl, 0, 0); pl = NULL; prepared = 0; infoWait = 0; } /* (closed by the worker; its callbacks from now on are ignored) */
 /* The TV's player follows no redirect (a debrid link answers with one): the final address is found first, on a worker
    thread (the first byte asked for, every hop's Location read), then the player is given it */
 static pthread_mutex_t rsMu = PTHREAD_MUTEX_INITIALIZER;
@@ -198,7 +230,7 @@ static int cancel_resolve(void) {
   pthread_mutex_unlock(&rsMu);
   return gen;
 }
-typedef struct { char cur[4096], last[4096], in[4096]; int status, gen; } RsHop; /* (each lookup its own: an older one may still be running) */
+typedef struct RsHop { char cur[4096], last[4096], in[4096]; int status, gen; void (*done)(struct RsHop *, int, Uint32); } RsHop; /* (each lookup its own: an older one may still be running) */
 static void rs_hdr(const char *line, void *ud) {
   RsHop *h = ud; int code;
   if (sscanf(line, "HTTP/%*s %d", &code) == 1) { h->status = code; return; }
@@ -213,6 +245,15 @@ static void rs_hdr(const char *line, void *ud) {
 static int rs_sink(const unsigned char *p, size_t n, void *ud) { (void)p; (void)n; (void)ud; return -1; } /* (the first bytes are enough) */
 static void *rs_thread(void *a) {
   RsHop *h = a; Uint32 t0 = SDL_GetTicks(); int r = net_pipe_sync(h->in, "Range: bytes=0-0", 0, rs_hdr, rs_sink, h, 8);
+  h->done(h, r, t0);
+  free(h);
+  return NULL;
+}
+static void rs_done_alt(RsHop *h, int r, Uint32 t0) { /* the alternate source: its address goes to the worker */
+  (void)r; (void)t0;
+  alt_source_resolved(h->gen, h->last[0] ? h->last : h->in);
+}
+static void rs_done_primary(RsHop *h, int r, Uint32 t0) { /* the picture: its address goes to the starter */
   pthread_mutex_lock(&rsMu);
   if (h->gen == rsGen) {
     snprintf(rsOut, sizeof rsOut, "%s", h->last[0] ? h->last : h->in);
@@ -220,19 +261,34 @@ static void *rs_thread(void *a) {
     rsDone = 1;
   }
   pthread_mutex_unlock(&rsMu);
-  free(h); return NULL;
+}
+static int resolve_source(const char *url, int gen, void (*done)(RsHop *, int, Uint32)) {
+  if ((strncmp(url, "http://", 7) && strncmp(url, "https://", 8)) ||
+      strstr(url, "://127.0.0.1") || strstr(url, "://localhost"))
+    return 0;
+  RsHop *h = calloc(1, sizeof *h);
+  if (!h)
+    return 0;
+  h->gen = gen;
+  h->done = done;
+  snprintf(h->in, sizeof h->in, "%s", url);
+  snprintf(h->cur, sizeof h->cur, "%s", url);
+  pthread_t t;
+  if (pthread_create(&t, NULL, rs_thread, h)) {
+    free(h);
+    return 0;
+  }
+  pthread_detach(t);
+  return 1;
 }
 static char deferUrl[4096]; static int deferMs, deferOn; /* (a stream waiting for the worker to close the one before) */
 static void start_player(const char *u, int startMs);
 static void open_url(const char *u, int startMs) {
   int gen = cancel_resolve();
   drop(); deferOn = 0; st = VID_LOADING; err[0] = 0; posSec = startMs > 0 ? startMs / 1000.0 : 0; durSec = 0; liveShown = 0; seeking = 0; pendingSeekMs = startMs > 0 ? startMs : -1; /* (the new stream from its open: while it waits for the one before to close, nothing of that one shows as its: its live picture made the player resume early, and the start wiped that jump) */
-  if ((!strncmp(u, "http://", 7) || !strncmp(u, "https://", 8)) && !strstr(u, "://127.0.0.1") && !strstr(u, "://localhost")) {
-    RsHop *h = calloc(1, sizeof *h);
-    if (h) { h->gen = gen; rsStart = startMs; snprintf(h->in, sizeof h->in, "%s", u); snprintf(h->cur, sizeof h->cur, "%s", u);
-      pthread_t t; if (pthread_create(&t, NULL, rs_thread, h) == 0) { pthread_detach(t); return; } free(h); }
-  }
-  start_player(u, startMs);
+  rsStart = startMs;
+  if (!resolve_source(u, gen, rs_done_primary))
+    start_player(u, startMs);
 }
 static void start_player(const char *u, int startMs) {
   drop(); if (!q_idle()) { snprintf(deferUrl, sizeof deferUrl, "%s", u); deferMs = startMs; deferOn = 1; st = VID_LOADING; err[0] = 0; posSec = startMs > 0 ? startMs / 1000.0 : 0; durSec = 0; return; } deferOn = 0;

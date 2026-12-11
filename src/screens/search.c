@@ -1,7 +1,5 @@
-/* Search: our own keyboard on the left (no system keyboard over the app), suggestions under
-   it, a small results grid on the right. Results follow the typing: IMDb's suggestions first
-   (its first answer is nearly always the one meant), then every installed catalog that searches (Cinemeta's films and
-   series when none does), each answering on its own time. */
+/* Search shows suggestions and results alongside the platform's available text input.
+   IMDb answers first, then the installed catalogues. */
 #include "screens/search.h"
 #include "core/keys.h"
 #include "core/i18n.h"
@@ -21,6 +19,7 @@
 #include "core/net.h"
 #include "platform/plat.h"
 #include "core/form.h"
+#include "core/gamepad.h"
 
 #define SKEYS SEARCH_KEYS
 #define NK SEARCH_NK
@@ -33,8 +32,9 @@
 #define TOP_Y 132.0f
 #define RIGHT_X (72.0f + 620)
 #define GRID_W (SB_W - 72 - RIGHT_X)
+enum { QUERY_FIELD = 3 };
 static struct {
-  int zone; /* 0 kb, 1 sug, 2 res */
+  int zone; /* 0 keyboard, 1 suggestions, 2 results, 3 native input field */
   int kr, kc, si, ri;
   char q[48];
   unsigned tok;
@@ -290,8 +290,19 @@ static int from_memory(void) {
   SSTAT("from memory for \"%s\", %d results", S.q, m->n);
   return 1;
 }
+static size_t query_prefix(const char *text, size_t limit) {
+  size_t len = strnlen(text, limit);
+  while (len && ((unsigned char)text[len] & 0xc0) == 0x80)
+    len--;
+  return len;
+}
+static void copy_query(const char *query) {
+  size_t len = query_prefix(query, 40);
+  memcpy(S.q, query, len);
+  S.q[len] = 0;
+}
 static void set_q(const char *q) {
-  snprintf(S.q, sizeof S.q, "%.40s", q);
+  copy_query(q);
   qAt = app_now();
   qLogged = 0;
   if (from_memory())
@@ -311,7 +322,7 @@ static void type_key(int ki) {
       q[n + 1] = 0;
     }
   } else if (ki == NK) {
-    if (n && q[n - 1] != ' ') {
+    if (n && n < 40 && q[n - 1] != ' ') {
       q[n] = ' ';
       q[n + 1] = 0;
     }
@@ -331,6 +342,45 @@ static void type_key(int ki) {
 /* a keyboard: typed text goes straight into the query, Backspace ("\b") takes off a character; Enter after typing goes
    to the results instead of pressing the on-screen key under the highlight */
 static int kbTyped;
+static int nativeTyped; /* text came in since the system keyboard was opened */
+static int native_field(void) {
+#if SB_SEARCH_IME
+  return !form_touch() && SDL_HasScreenKeyboardSupport();
+#else
+  return 0;
+#endif
+}
+static int show_keys(void) {
+#if SB_KEYS_NEED_GAMEPAD
+  return gamepad_connected();
+#else
+  return 1;
+#endif
+}
+/* the query box is the focus target (zone 3), not a row of keys: the system keyboard types it, or no keys are shown */
+static int query_is_field(void) {
+  return native_field() || !show_keys();
+}
+static void native_input(void) {
+  SDL_Rect rect = { 0, 0, 10, 10 };
+  SDL_SetTextInputRect(&rect);
+  nativeTyped = 0;
+  SDL_StartTextInput();
+}
+static void cat_now(void);
+static void submit_query(void) {
+  kbTyped = 0;
+  if (S.livePending) {
+    S.livePending = 0;
+    live();
+  }
+  cat_now();
+  if (S.items.n) {
+    S.zone = 2;
+    S.ri = 0;
+  }
+}
+
 /* Select All picks the whole query (the arrows here move over the keys, so there is no caret): the next typed text or
    Backspace replaces it, Copy and Cut take it. It holds only while the query is as it was when it was picked */
 static char qSelQ[64];
@@ -349,18 +399,19 @@ static void text_in(const char *s) {
     kbTyped = 1;
     return;
   }
-  if (sel_on())
-    S.q[0] = 0; /* typed over the selection */
   char q[64];
-  size_t n = strlen(S.q), m = 0;
-  while (s[m] && (unsigned char)s[m] >= ' ')
+  size_t n = sel_on() ? 0 : strlen(S.q), m = 0;
+  while (m < 40 - n && (unsigned char)s[m] >= ' ')
     m++;
-  if (!m || n + m > 40)
+  m = query_prefix(s, m);
+  if (!m)
     return;
-  snprintf(q, sizeof q, "%s%.*s", S.q, (int)m, s);
+  snprintf(q, sizeof q, "%.*s%.*s", (int)n, S.q, (int)m, s);
   set_q(q);
-  S.zone = 0;
+  S.zone = (native_field() && SDL_IsTextInputActive()) || !show_keys() ? QUERY_FIELD : 0; /* (a hardware keyboard on
+                                                                                             Android TV still lands on the keys) */
   kbTyped = 1;
+  nativeTyped = 1;
 }
 static int edit(int cmd) {
   char c[256];
@@ -438,6 +489,8 @@ static void results_draw_state(void) {
     S.zone = 0;
   if (S.zone == 1 && !S.nsug)
     S.zone = 0;
+  if (S.zone == 0 && !show_keys())
+    S.zone = QUERY_FIELD; /* (no keys drawn: a gamepad was unplugged, or the focus came back from the results) */
 }
 /* the same title from two sources (an IMDb id and another addon's id): the same kind, name and year */
 static int same_title(const Item *a, const Item *b) {
@@ -725,7 +778,7 @@ static void phone_tick(void) {
     S.seq = sq;
     S.phone = 1;
     app_glow_kick();
-    snprintf(S.q, sizeof S.q, "%.40s", t);
+    copy_query(t);
     qAt = app_now();
     qLogged = 0;
     S.livePending = 0;
@@ -782,30 +835,66 @@ static void warm_hosts(void) {
 static void enter(const void *p) {
   (void)p;
   warm_hosts();
-  S.zone = (S.zone == 2 && S.items.n) ? 2 : 0;
+  S.zone = (S.zone == 2 && S.items.n) ? 2 : query_is_field() ? QUERY_FIELD : 0;
   timer_start(&S.in, 0.42f);
   results_draw_state();
   S.typedAt = app_now() - 0.8;
   phone_ask();
 }
-static void leave(void) {} /* Search keeps its query and results for when you come back */
+static void leave(void) {
+  if (native_field() && SDL_IsTextInputActive())
+    SDL_StopTextInput();
+} /* Search keeps its query and results for when you come back */
 static const Item *focused(void) {
   return S.zone == 2 && S.ri < S.items.n ? &S.items.items[S.ri] : NULL;
 }
 static int key(int k) {
   int rows = rows_of(), C = SGC;
   int z0 = S.zone, kr0 = S.kr, kc0 = S.kc, si0 = S.si, ri0 = S.ri;
+  if (native_field() && SDL_IsTextInputActive()) {
+    if (k == K_OK || k == K_BACK) {
+      SDL_StopTextInput();
+      if (k == K_OK)
+        submit_query();
+      return 1;
+    }
+    /* A D-pad key that gets here was not eaten by the system keyboard: it was dismissed some other way (Android and
+       tvOS leave SDL's text input on) or never showed, so the keys must not stay dead until Back.
+       "Shown" only counts once text came in: before the first character the flag can be stale (the keyboard is still
+       animating in or was dismissed with text input left on), so an arrow then ends the input instead of staying dead.
+       Once something was typed the keyboard is really up and the arrow belongs to it. */
+    int arrow = k == K_UP || k == K_DOWN || k == K_LEFT || k == K_RIGHT;
+    if (!arrow || (nativeTyped && SDL_IsScreenKeyboardShown(SDL_GetKeyboardFocus())))
+      return 1;
+    SDL_StopTextInput();
+  }
+  results_draw_state(); /* (the keys may have gone since the last key) */
+  if (S.zone == QUERY_FIELD) {
+    if (k == K_OK) {
+      if (native_field())
+        native_input();
+      else
+        submit_query();
+    } else if (k == K_UP) {
+      topnav_focus();
+    } else if (k == K_DOWN && show_keys()) {
+      S.zone = 0;
+      S.kr = S.kc = 0;
+    } else if (k == K_DOWN || k == (app_rtl() ? K_LEFT : K_RIGHT)) {
+      if (S.nsug) {
+        S.zone = 1;
+        S.si = 0;
+      } else if (S.items.n) {
+        S.zone = 2;
+        S.ri = 0;
+      }
+    } else if (k == K_BACK) {
+      return 0;
+    }
+    return 1;
+  }
   if (kbTyped && k == K_OK && S.zone == 0) {
-    kbTyped = 0;
-    if (S.livePending) {
-      S.livePending = 0;
-      live();
-    }
-    cat_now();
-    if (S.items.n) {
-      S.zone = 2;
-      S.ri = 0;
-    }
+    submit_query();
     return 1;
   }
   if (k != K_OK)
@@ -836,6 +925,8 @@ static int key(int k) {
       if (S.kr > 0) {
         S.kr--;
         S.kc = key_near(S.kr, mx);
+      } else if (query_is_field()) {
+        S.zone = QUERY_FIELD;
       } else {
         topnav_focus();
         return 1;
@@ -869,7 +960,7 @@ static int key(int k) {
       topnav_focus();
       return 1;
     } else if (k == K_OK) {
-      snprintf(S.q, sizeof S.q, "%.40s", S.sug[S.si]);
+      copy_query(S.sug[S.si]);
       qAt = app_now();
       qLogged = 0;
       S.livePending = 0;
@@ -1024,6 +1115,21 @@ static void res_focus(int i, int b) {
     S.ri = i;
   }
 }
+static void query_focus(int a, int b) {
+  (void)a;
+  (void)b;
+  ptr_off();
+  S.zone = query_is_field() ? QUERY_FIELD : 0;
+}
+static void query_activate(int a, int b) {
+  query_focus(a, b);
+  if (native_field())
+    native_input();
+}
+static void query_clear(int a, int b) {
+  query_focus(a, b);
+  type_key(NK + 2);
+}
 static void draw(void) {
   int rtl = app_rtl();
   float ia = ease_apply(EASE_CSS_EASE, timer_x(&S.in)), iy = 22 * (1 - ia);
@@ -1033,7 +1139,15 @@ static void draw(void) {
   /* the query box */
   float qx = rtl ? SB_W - LEFT_X - 552 : LEFT_X, qy = TOP_Y;
   gfx_rrect(qx, qy, 552, 76, 20, WHITE_A(18));
-  gfx_ring(qx, qy, 552, 76, 20, 1, WHITE_A(26));
+  int keys = show_keys();
+  gfx_ring(qx, qy, 552, 76, 20, act && S.zone == QUERY_FIELD ? 3 : 1, act && S.zone == QUERY_FIELD ? ACC : WHITE_A(26));
+  if (query_is_field())
+    hit_add(qx, qy, 552, 76, query_focus, query_activate, 0, 0);
+  if (!keys && S.q[0]) {
+    float bx = rtl ? qx : qx + 500;
+    icon_draw("ph_close", bx + 14, qy + 26, 24, WHITE_A(191));
+    hit_act(bx, qy, 52, 76, query_clear, 0, 0);
+  }
   icon_draw("search_box", rtl ? qx + 552 - 24 - 32 : qx + 24, qy + 22, 32, WHITE_A(153));
   float tx = rtl ? qx + 552 - 24 - 32 - 16 : qx + 24 + 32 + 16, th = text_line_height(32);
   /* the text cursor: rounded, gliding to where the next letter goes, solid while typing, else a soft slow breath */
@@ -1062,42 +1176,44 @@ static void draw(void) {
     float cx = rtl ? tx - S.caretX.v - 3 : tx + S.caretX.v;
     gfx_rrect(cx, qy + 20, 3, 36, 1.5f, col_alpha(ACC2 | 0xff000000u, ca));
   }
-  /* the keyboard: the accent block slides under the focused key */
-  for (int i = 0; i < NK + 3; i++) {
-    float x, y, w;
-    key_rect(i, &x, &y, &w);
-    hit_add(x, y, w, 66, key_focus, NULL, i, 0);
-    gfx_rrect(x, y, w, 66, 14, WHITE_A(15));
-  } /* every key's plate, under the accent too: no hole where it glides to */
-  if (act && S.zone == 0) {
-    gfx_offset_push(nudge_x(&S.nudge), nudge_y(&S.nudge));
-    gfx_rrect(S.kfx.v, S.kfy.v, S.kfw.v, 66, 14, ACC);
-    gfx_offset_pop();
-  }
-  for (int i = 0; i < NK + 3; i++) {
-    float x, y, w;
-    key_rect(i, &x, &y, &w);
-    int f = act && S.zone == 0 && key_at(S.kr, S.kc) == i;
-    float nx = f ? nudge_x(&S.nudge) : 0, ny = f ? nudge_y(&S.nudge) : 0;
-    uint32_t fg = f ? ACC_FG : WHITE_A(219);
-    if (i < NK) {
-      char s[2] = { (char)(SKEYS[i] >= 'a' ? SKEYS[i] - 32 : SKEYS[i]), 0 };
-      text_draw(s, x + w / 2 + nx, y + (66 - text_line_height(28)) / 2 + ny, 28, 700, fg, 0, 0, ALIGN_CENTER);
-    } else if (i == NK + 2)
-      text_draw(T("Clear"), x + w / 2 + nx, y + (66 - text_line_height(24)) / 2 + ny, 24, 700, fg, 0.4f, w - 16,
-                ALIGN_CENTER);
-    else if (i == NK)
-      text_draw(T("Space"), x + w / 2 + nx, y + (66 - text_line_height(24)) / 2 + ny, 24, 700, fg, 0.4f, w - 16,
-                ALIGN_CENTER);
-    else
-      icon_draw("backspace", x + w / 2 - 15 + nx, y + 18 + ny, 30, fg);
+  if (keys) {
+    /* the keyboard: the accent block slides under the focused key */
+    for (int i = 0; i < NK + 3; i++) {
+      float x, y, w;
+      key_rect(i, &x, &y, &w);
+      hit_add(x, y, w, 66, key_focus, NULL, i, 0);
+      gfx_rrect(x, y, w, 66, 14, WHITE_A(15));
+    } /* every key's plate, under the accent too: no hole where it glides to */
+    if (act && S.zone == 0) {
+      gfx_offset_push(nudge_x(&S.nudge), nudge_y(&S.nudge));
+      gfx_rrect(S.kfx.v, S.kfy.v, S.kfw.v, 66, 14, ACC);
+      gfx_offset_pop();
+    }
+    for (int i = 0; i < NK + 3; i++) {
+      float x, y, w;
+      key_rect(i, &x, &y, &w);
+      int f = act && S.zone == 0 && key_at(S.kr, S.kc) == i;
+      float nx = f ? nudge_x(&S.nudge) : 0, ny = f ? nudge_y(&S.nudge) : 0;
+      uint32_t fg = f ? ACC_FG : WHITE_A(219);
+      if (i < NK) {
+        char s[2] = { (char)(SKEYS[i] >= 'a' ? SKEYS[i] - 32 : SKEYS[i]), 0 };
+        text_draw(s, x + w / 2 + nx, y + (66 - text_line_height(28)) / 2 + ny, 28, 700, fg, 0, 0, ALIGN_CENTER);
+      } else if (i == NK + 2)
+        text_draw(T("Clear"), x + w / 2 + nx, y + (66 - text_line_height(24)) / 2 + ny, 24, 700, fg, 0.4f, w - 16,
+                  ALIGN_CENTER);
+      else if (i == NK)
+        text_draw(T("Space"), x + w / 2 + nx, y + (66 - text_line_height(24)) / 2 + ny, 24, 700, fg, 0.4f, w - 16,
+                  ALIGN_CENTER);
+      else
+        icon_draw("backspace", x + w / 2 - 15 + nx, y + 18 + ny, 30, fg);
+    }
   }
   /* the QR for typing on the phone, under the keyboard (the code only where the TV has a network address) */
   if (S.qrOk) {
-    float qy = TOP_Y + 76 + 18 + (rows_of() + 1) * 74 + 30, qx = rtl ? SB_W - LEFT_X - 150 : LEFT_X;
+    float qy = TOP_Y + 76 + 18 + (keys ? (rows_of() + 1) * 74 : 0) + 30, qx = rtl ? SB_W - LEFT_X - 150 : LEFT_X;
     if (!qr_draw(S.qrUrl, qx, qy, 150, 14, 8))
       gfx_rrect(qx, qy, 150, 150, 14, WHITE_A(20));
-    const char *t1 = T("Type on your phone"), *t2 = T("Scan with your phone's camera, then type there");
+    const char *t1 = T("Type on your phone"), *t2 = T("Scan to type or dictate on your phone");
     float tw = 552 - 150 - 22, lh2 = 31;
     static int n2;
     static unsigned n2Lg;
