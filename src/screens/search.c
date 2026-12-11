@@ -342,6 +342,7 @@ static void type_key(int ki) {
 /* a keyboard: typed text goes straight into the query, Backspace ("\b") takes off a character; Enter after typing goes
    to the results instead of pressing the on-screen key under the highlight */
 static int kbTyped;
+static int nativeTyped; /* text came in since the system keyboard was opened */
 static int native_field(void) {
 #if SB_SEARCH_IME
   return !form_touch() && SDL_HasScreenKeyboardSupport();
@@ -363,6 +364,7 @@ static int query_is_field(void) {
 static void native_input(void) {
   SDL_Rect rect = { 0, 0, 10, 10 };
   SDL_SetTextInputRect(&rect);
+  nativeTyped = 0;
   SDL_StartTextInput();
 }
 static void cat_now(void);
@@ -409,6 +411,7 @@ static void text_in(const char *s) {
   S.zone = (native_field() && SDL_IsTextInputActive()) || !show_keys() ? QUERY_FIELD : 0; /* (a hardware keyboard on
                                                                                              Android TV still lands on the keys) */
   kbTyped = 1;
+  nativeTyped = 1;
 }
 static int edit(int cmd) {
   char c[256];
@@ -853,8 +856,14 @@ static int key(int k) {
       SDL_StopTextInput();
       if (k == K_OK)
         submit_query();
+      return 1;
     }
-    return 1;
+    /* A D-pad key that gets here was not eaten by the system keyboard: it was dismissed some other way (Android and
+       tvOS leave SDL's text input on) or never showed, so the keys must not stay dead until Back. */
+    int arrow = k == K_UP || k == K_DOWN || k == K_LEFT || k == K_RIGHT;
+    if (!arrow || (nativeTyped && SDL_IsScreenKeyboardShown(SDL_GetKeyboardFocus())))
+      return 1;
+    SDL_StopTextInput();
   }
   results_draw_state(); /* (the keys may have gone since the last key) */
   if (S.zone == QUERY_FIELD) {
