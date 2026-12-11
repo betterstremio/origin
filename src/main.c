@@ -255,8 +255,8 @@ static void on_crash(int sig, siginfo_t *si, void *uc) {
 #include "core/applog.h"
 #include "core/httpd.h"
 #include "platform/plat.h"
-#ifdef _WIN32
-#include "platform/windows/gamepad_win.h"
+#if SB_GAMEPAD
+#include "core/gamepad.h"
 #endif
 #include "ui/gfx.h"
 #include "ui/text.h"
@@ -825,7 +825,7 @@ int main(int argc, char **argv) {
     fprintf(stderr, "context: %s\n", SDL_GetError());
     return 1;
   }
-#ifdef _WIN32
+#if SB_GAMEPAD
   gamepad_init();
 #endif
   boot_mark("gl");
@@ -1027,7 +1027,7 @@ int main(int argc, char **argv) {
 #endif
     Uint32 tEv0 = SDL_GetTicks();
     while (SDL_PollEvent(&e)) {
-#ifdef _WIN32
+#if SB_GAMEPAD
       if (e.type == SDL_CONTROLLERDEVICEADDED)
         gamepad_device_changed();
 #endif
@@ -1321,7 +1321,7 @@ int main(int argc, char **argv) {
     }
 #endif
     app_away_tick();
-#ifdef _WIN32
+#if SB_GAMEPAD
     gamepad_update(win);
 #endif
 #if SB_WEBOS
@@ -1871,7 +1871,7 @@ int main(int argc, char **argv) {
   store_flush();
   GL_FREE(ctx);
   SDL_DestroyWindow(win);
-#ifdef _WIN32
+#if SB_GAMEPAD
   gamepad_quit();
 #endif
   SDL_Quit();

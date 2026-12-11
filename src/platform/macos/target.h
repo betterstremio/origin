@@ -2,6 +2,7 @@
    tools/build.sh includes this file in every source file. Apple Silicon, macOS 11 or later. */
 #ifndef SB_TARGET_H
 #define SB_TARGET_H
+#define SB_GAMEPAD 1
 #define SB_PKG_KIND "_macos-arm64.dmg"
 #define SB_DL_SUFFIX ".dylib"
 #define SB_HAS_USB 0
