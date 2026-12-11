@@ -64,7 +64,7 @@ static struct {
   SGlass glass;
   Group groups[MAXG];
   int ng, per, extra; /* streams kept per addon, plus one for the first extra addons */
-  unsigned tok;
+  unsigned tok, resumeVer; /* resumeVer: sb_resume_version() when the Resume row was read */
   int loading;
   double t;
   char key[160];
@@ -450,21 +450,29 @@ static void add(const Stream *arr, int n, int gIdx, const char *gName, int resum
     rebuild();
   }
 }
+/* the Resume row: the saved stream, its specs laid out as the best fit's are; 0 when there is none */
+static int resume_load(Stream *r) {
+  S.resumeVer = sb_resume_version();
+  if (!sb_resume_stream(S.id, S.vid, r))
+    return 0;
+  BestRate br;
+  memset(&br, 0, sizeof br);
+  best_rate(r, NULL, -1, 100, &br);
+  snprintf(S.resumeSum, sizeof S.resumeSum, "%s", br.sum);
+  snprintf(r->name, sizeof r->name, "%s", T("Resume last stream"));
+  return 1;
+}
 static void on_part(StreamGroup *g, int gi, void *ud) {
   if ((unsigned)(uintptr_t)ud == S.tok) {
-    /* the Resume row was saved when the stream was chosen: a file that was still downloading then may be ready now */
-    int fresh = 0;
-    for (int k = 0; k < S.ng; k++)
-      if (S.groups[k].resume && S.groups[k].n)
-        for (int i = 0; i < g->n; i++) {
-          char nm[sizeof S.groups[k].items[0].name];
-          memcpy(nm, S.groups[k].items[0].name, sizeof nm); /* the row's own name ("Resume last stream") stays */
-          fresh |= sb_stream_refresh(&S.groups[k].items[0], &g->items[i]);
-          memcpy(S.groups[k].items[0].name, nm, sizeof nm);
+    /* core refreshed the saved stream (a file that was still downloading when chosen) before this part: read it again */
+    if (sb_resume_version() != S.resumeVer)
+      for (int k = 0; k < S.ng; k++)
+        if (S.groups[k].resume && S.groups[k].n) {
+          Stream r;
+          if (resume_load(&r))
+            S.groups[k].items[0] = r;
         }
     add(g->items, g->n, gi + 1, g->name, 0);
-    if (fresh && S.open)
-      rebuild();
   }
   free(g->items);
 } /* the part is ours: add() keeps copies */
@@ -552,15 +560,8 @@ void streams_show(const char *type, const char *id, const char *vid, const char 
   qt_set(&S.chipsX, 0);
   qt_set(&S.listY, 0);
   Stream r;
-  if (sb_resume_stream(id, vid, &r)) {
-    S.resumeSum[0] = 0;
-    {
-      BestRate br;
-      memset(&br, 0, sizeof br);
-      best_rate(&r, NULL, -1, 100, &br);
-      snprintf(S.resumeSum, sizeof S.resumeSum, "%s", br.sum);
-    } /* its specs laid out as the best fit's are */
-    snprintf(r.name, sizeof r.name, "%s", T("Resume last stream"));
+  S.resumeSum[0] = 0;
+  if (resume_load(&r)) {
     add(&r, 1, 0, T("Last used"), 1);
   } else
     rebuild();

@@ -59,6 +59,17 @@ int main(void) {
   Stream e;
   memset(&e, 0, sizeof e);
   CHECK(!sb_stream_same(&e, &e));
+  /* a pack: one hash, two files; and the first same item decides */
+  Stream pk1 = mk("T", "https://t.example/r/K/" H1 "/null/0/ep1.mkv", "ep1.mkv", STREAM_CACHE_PENDING, "x");
+  Stream pk2[2] = {mk("T", "https://t.example/r/K/" H1 "/null/1/ep2.mkv", "ep2.mkv", STREAM_CACHE_READY, "y"),
+                   mk("T", "https://t.example/r/K/" H1 "/null/0/ep1.mkv", "ep1.mkv", STREAM_CACHE_READY, "z")};
+  CHECK(!sb_stream_same(&pk1, &pk2[0]));
+  CHECK(sb_stream_refresh_first(&pk1, pk2, 2) && !strcmp(pk1.title, "z"));
+  Stream dup[2] = {pk2[1], pk2[1]};
+  snprintf(dup[1].title, sizeof dup[1].title, "later");
+  Stream pk3 = pk1;
+  pk3.cache = STREAM_CACHE_PENDING;
+  CHECK(sb_stream_refresh_first(&pk3, dup, 2) && !strcmp(pk3.title, "z")); /* first listing wins */
   if (fails)
     return 1;
   puts("streamid: ok");

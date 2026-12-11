@@ -24,17 +24,17 @@ static int url_hash(const char *u, char out[41]) {
 static size_t path_len(const char *u) {
   return strcspn(u, "?#");
 }
-static int debrid_link(const Stream *s) {
+int sb_stream_is_debrid_link(const Stream *s) {
   return s->url[0] && !s->p2p && strncmp(s->url, "ytid:", 5);
 }
 int sb_stream_same(const Stream *a, const Stream *b) {
-  if (!debrid_link(a) || !debrid_link(b))
+  if (!sb_stream_is_debrid_link(a) || !sb_stream_is_debrid_link(b))
     return 0;
   if (a->addonKey && b->addonKey ? a->addonKey != b->addonKey : strcmp(a->addon, b->addon))
     return 0;
   char ha[41], hb[41];
   if (url_hash(a->url, ha) && url_hash(b->url, hb))
-    return !strcmp(ha, hb);
+    return !strcmp(ha, hb) && (!a->filename[0] || !b->filename[0] || !strcmp(a->filename, b->filename)); /* a pack: one hash, many files */
   if (a->filename[0] && b->filename[0])
     return !strcmp(a->filename, b->filename);
   size_t n = path_len(a->url);
@@ -50,4 +50,10 @@ int sb_stream_refresh(Stream *old, const Stream *fresh) {
   memcpy(old->title, fresh->title, sizeof old->title);
   memcpy(old->name, fresh->name, sizeof old->name);
   return changed;
+}
+int sb_stream_refresh_first(Stream *old, const Stream *items, int n) {
+  for (int i = 0; i < n; i++)
+    if (sb_stream_same(old, &items[i]))
+      return sb_stream_refresh(old, &items[i]);
+  return 0;
 }
