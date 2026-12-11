@@ -1,4 +1,5 @@
-#include "gamepad_win.h"
+#if SB_GAMEPAD
+#include "core/gamepad.h"
 #include "core/app.h"
 #include "core/keys.h"
 #include <stdio.h>
@@ -95,8 +96,14 @@ void gamepad_update(SDL_Window *window) {
   dispatch(active ? pressed & ~blocked : 0);
 }
 
+int gamepad_connected(void) {
+  return pad != NULL;
+}
+
 void gamepad_quit(void) {
   if (pad)
     SDL_GameControllerClose(pad);
   pad = NULL;
 }
+
+#endif

@@ -47,7 +47,7 @@ static int (*keyFn)(const char *key), (*traktFn)(const char *key);
 static const char *PK[] = {
   "Search on TV",
   "Search on your TV",
-  "What you type shows up on the TV as you type.",
+  "What you type or dictate appears on the TV.",
   "Film or series",
   "Sent",
   "Can\xe2\x80\x99t reach the TV",
@@ -226,13 +226,13 @@ static void search_page(Buf *b) {
   b_s(b, "<h1>");
   hx(b, pt("Search on your TV"));
   b_s(b, "</h1><p>");
-  hx(b, pt("What you type shows up on the TV as you type."));
+  hx(b, pt("What you type or dictate appears on the TV."));
   b_s(b, "</p>");
-  b_s(b, "<input id=\"q\" autofocus autocomplete=\"off\" placeholder=\"");
+  b_s(b, "<input id=\"q\" inputmode=\"search\" enterkeyhint=\"search\" autofocus autocomplete=\"off\" placeholder=\"");
   hx(b, pt("Film or series"));
   b_s(b,
       "\"><small id=\"s\"></small><script>"
-      "var q=document.getElementById(\"q\"),s=document.getElementById(\"s\"),t=null;function send(){var x=new XMLHttpRequest();x.open(\"GET\",location.pathname+\"/q?text=\"+encodeURIComponent(q.value));"
+      "var q=document.getElementById(\"q\"),s=document.getElementById(\"s\"),t=null,composing=false;function send(){var x=new XMLHttpRequest();x.open(\"GET\",location.pathname+\"/q?text=\"+encodeURIComponent(q.value));"
       "var d=document.body;d.classList.remove(\"go\");void d.offsetWidth;d.classList.add(\"go\");" /* the glows sweep up
                                                                                                       towards the TV */
       "x.onload=function(){s.textContent=");
@@ -243,7 +243,11 @@ static void search_page(Buf *b) {
       ";};x.send();}"
       "setTimeout(function(){document.body.classList.add(\"go\");},250);" /* opened: the glows sweep up once, towards
                                                                              the TV */
-      "q.addEventListener(\"input\",function(){clearTimeout(t);t=setTimeout(send,250);});q.addEventListener(\"keydown\",function(e){if(e.keyCode===13){clearTimeout(t);send();q.blur();}});</script></body></html>");
+      "function queue(){clearTimeout(t);if(!composing)t=setTimeout(send,250);}"
+      "q.addEventListener(\"compositionstart\",function(){composing=true;clearTimeout(t);});"
+      "q.addEventListener(\"compositionend\",function(){composing=false;queue();});"
+      "q.addEventListener(\"input\",function(e){if(!e.isComposing)queue();});"
+      "q.addEventListener(\"keydown\",function(e){if(e.key===\"Enter\"&&!composing&&!e.isComposing&&e.keyCode!==229){clearTimeout(t);send();q.blur();}});</script></body></html>");
 }
 static void tmdb_page(Buf *b) {
   head(b, pt("Titles and descriptions"));

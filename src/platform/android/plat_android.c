@@ -199,7 +199,7 @@ int plat_map_key(const SDL_KeyboardEvent *e) {
     static int ph = -1;
     if (ph < 0)
       ph = getenv("SB_FORM") && strcmp(getenv("SB_FORM"), "tv");
-    return ph ? K_ERASE : K_BACK;
+    return ph || SDL_IsTextInputActive() ? K_ERASE : K_BACK;
   } /* a phone's keyboard deletes */
   case SDLK_AUDIOPLAY:
   case SDLK_SPACE:
