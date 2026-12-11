@@ -72,6 +72,9 @@ static double now_ms(void) {
 }
 
 /* ---- requests -------------------------------------------------------------------------------- */
+/* no answer at all (HTTP 0): the network, not the account. A wrong password is HTTP 400 and says so */
+#define NV_NO_ROUTE \
+  "Can\xe2\x80\x99t reach Nuvio from this network. Check the connection or try another network, then try again"
 enum { BEAR_KEY, BEAR_USER, BEAR_QR };
 typedef void (*RawCb)(int st, const cJSON *j, void *ud);
 typedef void (*BodyCb)(int st, const unsigned char *b, size_t n,
@@ -439,7 +442,7 @@ static void on_anon(int st, const cJSON *j, void *ud) {
     post("/auth/v1/token?grant_type=anonymous", NULL, BEAR_KEY, on_anon, x);
     return;
   } /* (the second way in, once) */
-  x->cb(0, "Couldn\xe2\x80\x99t reach Nuvio", x->ud);
+  x->cb(0, st ? "Couldn\xe2\x80\x99t reach Nuvio" : NV_NO_ROUTE, x->ud);
   free(x);
 }
 void nv_qr_start(NvDoneCb cb, void *ud) {
@@ -515,7 +518,7 @@ static void on_password(int st, const cJSON *j, void *ud) {
     x->cb(1, NULL, x->ud);
   } else {
     const char *m = js_str(j, "error_description", js_str(j, "msg", NULL));
-    x->cb(0, st == 400 ? "Wrong email or password" : m ? m : st ? "Sign-in failed" : "No connection", x->ud);
+    x->cb(0, st == 400 ? "Wrong email or password" : m ? m : st ? "Sign-in failed" : NV_NO_ROUTE, x->ud);
   }
   free(x);
 }

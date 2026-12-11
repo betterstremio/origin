@@ -648,6 +648,13 @@ static void ph_svc(int v, int b) {
   (void)b;
   set_service(v);
 }
+static void ph_qr_retry(int a, int b) {
+  (void)a;
+  (void)b;
+  L.started = 0;
+  L.stat[0] = 0;
+  start_qr();
+}
 static void ph_input(float x, float y, float w, int z, const char *ph, const char *val, int secret) {
   int on = L.editing && L.zone == z;
   gfx_rrect(x, y, w, 50, 12, on ? WHITE_A(36) : WHITE_A(20));
@@ -716,9 +723,19 @@ static void draw_phone(void) {
     text_draw(c, SB_W / 2, y, PH_TX_SMALL + 1, 600, PH_TXT2, 0.5f, W, ALIGN_CENTER);
     y += 30;
   } else {
-    text_draw(L.stat[0] ? L.stat : T("Getting a sign-in code…"), SB_W / 2, y + 14, PH_TX_SMALL + 1, 600, PH_TXT2, 0, W,
-              ALIGN_CENTER);
-    y += 44;
+    if (L.stat[0]) { /* (a reason can be long: the network's, in the language) */
+      int ln = text_draw_wrapped(L.stat, SB_W / 2, y + 14, W, 4, PH_TX_SMALL + 1, 600, PH_TXT2, 0, ALIGN_CENTER, 18);
+      if (L.svc && !L.qrOk) { /* Nuvio's code did not come: a tap on the reason asks again */
+        float rh = 44 + (ln > 1 ? (ln - 1) * 18 : 0);
+        hit_act(x, y, W, rh, ph_qr_retry, 0, 0);
+        text_draw(T("Tap to try again"), SB_W / 2, y + 14 + ln * 18 + 2, PH_TX_SMALL, 600, PH_TXT2, 0, W, ALIGN_CENTER);
+        y += 22;
+      }
+      y += 44 + (ln > 1 ? (ln - 1) * 18 : 0);
+    } else {
+      text_draw(T("Getting a sign-in code…"), SB_W / 2, y + 14, PH_TX_SMALL + 1, 600, PH_TXT2, 0, W, ALIGN_CENTER);
+      y += 44;
+    }
   }
   gfx_rect(x, y + 10, W / 2 - 24, 1, WHITE_A(40));
   gfx_rect(x + W / 2 + 24, y + 10, W / 2 - 24, 1, WHITE_A(40));
