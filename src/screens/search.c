@@ -859,7 +859,10 @@ static int key(int k) {
       return 1;
     }
     /* A D-pad key that gets here was not eaten by the system keyboard: it was dismissed some other way (Android and
-       tvOS leave SDL's text input on) or never showed, so the keys must not stay dead until Back. */
+       tvOS leave SDL's text input on) or never showed, so the keys must not stay dead until Back.
+       "Shown" only counts once text came in: before the first character the flag can be stale (the keyboard is still
+       animating in or was dismissed with text input left on), so an arrow then ends the input instead of staying dead.
+       Once something was typed the keyboard is really up and the arrow belongs to it. */
     int arrow = k == K_UP || k == K_DOWN || k == K_LEFT || k == K_RIGHT;
     if (!arrow || (nativeTyped && SDL_IsScreenKeyboardShown(SDL_GetKeyboardFocus())))
       return 1;
