@@ -135,8 +135,8 @@ static void add_open(void) {
   P.addMode = 1;
   P.addName[0] = 0;
   P.err[0] = 0;
-  if (form_touch()) {
-    SDL_StartTextInput();
+  if (osk_system()) {
+    osk_system_open();
     return;
   }
   osk_open(&P.osk);
@@ -235,23 +235,25 @@ static int key(int k) {
   if (P.addMode) {
     if (P.busy)
       return 1;
-    if (k == K_BACK && (!P.addName[0] || form_touch())) {
+    if (k == K_BACK && (!P.addName[0] || osk_system())) {
       P.addMode = 0;
       P.err[0] = 0;
       osk_close(&P.osk);
-      if (form_touch())
-        SDL_StopTextInput();
+      if (osk_system())
+        nkb_close();
       if (P.direct)
         close_now();
       return 1;
     }
-    if (form_touch()) {
-      if (k == K_OK) {
+    if (osk_system()) {
+      if (k == K_OK && nkb_on() && !P.addName[0] && !SDL_IsTextInputActive())
+        osk_system_open(); /* the TV's keyboard went (Menu) with nothing typed: OK brings it back */
+      else if (k == K_OK) {
         P.err[0] = 0;
         add_submit();
       }
       return 1;
-    } /* a phone's keyboard: Enter adds it */
+    } /* a phone's or a TV's system keyboard: Enter (Done) adds it */
 #if SB_WINDOWED
     if (k == K_OK && plat_text_input() && !app_ptr_pressing()) {
       P.err[0] = 0;
@@ -308,6 +310,8 @@ static int key(int k) {
   return 1;
 }
 static void tick(float dt) {
+  if (P.open && P.addMode && nkb_on() && SDL_IsTextInputActive() && nkb_lost())
+    nkb_close(); /* the TV's keyboard went (Done, Menu) */
   osk_tick(&P.osk, dt);
   float a = dt * 14 > 1 ? 1 : dt * 14;
   for (int i = 0; i < MAXP; i++)

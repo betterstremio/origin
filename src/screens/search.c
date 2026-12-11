@@ -18,6 +18,7 @@
 #include "ui/qr.h"
 #include "core/net.h"
 #include "platform/plat.h"
+#include "ui/osk.h"
 #include "core/form.h"
 #include "core/gamepad.h"
 
@@ -362,10 +363,8 @@ static int query_is_field(void) {
   return native_field() || !show_keys();
 }
 static void native_input(void) {
-  SDL_Rect rect = { 0, 0, 10, 10 };
-  SDL_SetTextInputRect(&rect);
   nativeTyped = 0;
-  SDL_StartTextInput();
+  nkb_open();
 }
 static void cat_now(void);
 static void submit_query(void) {
@@ -1032,6 +1031,8 @@ static void logos_ahead(void) {
   }
 }
 static void tick(float dt) {
+  if (native_field() && SDL_IsTextInputActive() && nkb_lost())
+    nkb_close(); /* the system keyboard went (Done, Menu): the box is for OK again */
   {
     static unsigned seen;
     unsigned h = httpd_hits();
