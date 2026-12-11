@@ -70,7 +70,8 @@ void tizen_audio_source_stop(void) {
   atomic_store(&altStatus, 0);
   atomic_fetch_add(&altGen, 1);
   pthread_mutex_unlock(&altMu);
-  H.wake();
+  if (H.wake) /* (alt_init runs only once the player library loaded) */
+    H.wake();
 }
 void alt_source_resolved(int gen, const char *url) {
   pthread_mutex_lock(&altMu);
@@ -242,10 +243,10 @@ void alt_update(void *primary, unsigned primaryGen, int state, int position, int
     } else
       altDriftGap = SYNC_MIN_S;
     altLastSync = now;
-    atomic_store(&altSeekDone, 0);
+    atomic_store(&altSeekDone, 0); /* (exact seek only when asked for; drift correction stays on keyframes) */
     if (altMuted)
       alt_set_volume(altPlayer, 0);
-    if (O.set_play_position(altPlayer, target, false, alt_seek_done, (void *)(uintptr_t)gen)) {
+    if (O.set_play_position(altPlayer, target, sync != 0, alt_seek_done, (void *)(uintptr_t)gen)) {
       alt_abort(primary);
       return;
     }
