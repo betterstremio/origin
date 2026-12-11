@@ -1120,8 +1120,9 @@ void sb_catalog_page(const CatalogDef *d, int skip, void (*cb)(ItemList *, int, 
   r->ud = ud;
   net_get(url, on_page, r);
 }
-/* every catalog that takes a search (and needs nothing else), in addon order */
-int sb_search_defs(const char *q, CatalogDef *out, int max) {
+/* every catalog that takes a search (and needs nothing else), in addon order; type NULL: of any type, else only that
+   type's (Live TV's search: "tv") */
+int sb_search_defs_type(const char *q, CatalogDef *out, int max, const char *type) {
   int n = 0;
   cJSON *a = sb_addons();
   const cJSON *ad;
@@ -1137,7 +1138,7 @@ int sb_search_defs(const char *q, CatalogDef *out, int max) {
     if (cats)
       cJSON_ArrayForEach(cat, cats) {
         const char *ctype = js_str(cat, "type", NULL), *cid = js_str(cat, "id", NULL);
-        if (!ctype || !cid || !addon_cat_accepts(cat, SN, 1) || n >= max)
+        if (!ctype || !cid || (type && strcmp(ctype, type)) || !addon_cat_accepts(cat, SN, 1) || n >= max)
           continue;
         char path[ADDON_URL_MAX], te[96], ie[300], t[420], ex[300] = "";
         addon_urlenc(ctype, te, sizeof te);
@@ -1149,6 +1150,21 @@ int sb_search_defs(const char *q, CatalogDef *out, int max) {
       }
   }
   return n;
+}
+int sb_search_defs(const char *q, CatalogDef *out, int max) {
+  return sb_search_defs_type(q, out, max, NULL);
+}
+/* some installed Live TV catalogue takes a search (kept until the addons change) */
+int sb_live_search_available(void) {
+  static unsigned seen;
+  static int available;
+  unsigned serial = store_serial();
+  if (!seen || seen != serial) {
+    CatalogDef d[1];
+    available = sb_search_defs_type("a", d, 1, "tv") > 0;
+    seen = serial;
+  }
+  return available;
 }
 
 /* ---- pictures ------------------------------------------------------------------------------ */

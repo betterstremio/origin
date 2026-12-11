@@ -33,6 +33,31 @@
 #define TOP_Y 132.0f
 #define RIGHT_X (72.0f + 620)
 #define GRID_W (SB_W - 72 - RIGHT_X)
+/* the Live TV scope: only the channels of the installed Live TV catalogues, no IMDb, in 16:9 tiles of 3 a row. Kept for
+   the session (not across restarts) */
+static int liveOnly;
+#define LV_W 360.0f
+#define LV_H 202.5f
+#define LV_PX 388.0f /* a tile and the space beside it */
+#define LV_PY 232.0f
+static int gcols(void) {
+  return liveOnly ? 3 : SGC;
+}
+static float tile_w(void) {
+  return liveOnly ? LV_W : 236;
+}
+static float tile_h(void) {
+  return liveOnly ? LV_H : 354;
+}
+static float pitch_x(void) {
+  return liveOnly ? LV_PX : 272;
+}
+static float pitch_y(void) {
+  return liveOnly ? LV_PY : SPITCH;
+}
+static int chip_shown(void) {
+  return liveOnly || sb_live_available();
+}
 static struct {
   int zone; /* 0 kb, 1 sug, 2 res */
   int kr, kc, si, ri;
@@ -158,15 +183,17 @@ typedef struct {
 } SMem;
 static SMem smem[12];
 static int smemN = -1;
-static void q_key(const char *q, char *out, size_t cap) { /* trimmed, lower case */
+static void q_key(const char *q, char *out, size_t cap) { /* trimmed, lower case; a Live TV search is its own */
   while (*q == ' ')
     q++;
-  size_t n = 0;
+  size_t n = liveOnly ? 1 : 0, n0 = n;
+  if (liveOnly)
+    out[0] = 1;
   for (; *q && n + 1 < cap; q++)
     out[n++] = (*q >= 'A' && *q <= 'Z') ? *q + 32 : *q;
-  while (n && out[n - 1] == ' ')
+  while (n > n0 && out[n - 1] == ' ')
     n--;
-  out[n] = 0;
+  out[n > n0 ? n : 0] = 0;
 }
 static void smem_put(const char *q, const ItemList *l) {
   if (smemN < 0) {
@@ -438,6 +465,8 @@ static void results_draw_state(void) {
     S.zone = 0;
   if (S.zone == 1 && !S.nsug)
     S.zone = 0;
+  if (S.zone == 3 && !chip_shown())
+    S.zone = 0;
 }
 /* the same title from two sources (an IMDb id and another addon's id): the same kind, name and year */
 static int same_title(const Item *a, const Item *b) {
@@ -644,8 +673,15 @@ static void live(void) {
   }
   S.loading = 1;
   S.final = 0;
-  SSTAT("asked imdb for \"%s\"", p);
-  S.reqSug = sb_suggest(p, on_sug, (void *)(uintptr_t)S.tok);
+  if (liveOnly) { /* channels only: IMDb knows none */
+    itemlist_clear(&S.top);
+    S.nsug = 0;
+    S.topDone = 1;
+    S.reqSug = 0;
+  } else {
+    SSTAT("asked imdb for \"%s\"", p);
+    S.reqSug = sb_suggest(p, on_sug, (void *)(uintptr_t)S.tok);
+  }
   S.catAt = qAt + CAT_PAUSE;
   S.catPending = 1; /* (cat_go at once when the query came whole: a suggestion, the phone, Enter) */
 }
@@ -659,7 +695,15 @@ static void cat_go(void) {
   while (*p == ' ')
     p++;
   CatalogDef defs[NCAT];
-  int n = sb_search_defs(p, defs, NCAT);
+  int n = sb_search_defs_type(p, defs, NCAT, liveOnly ? "tv" : NULL);
+  if (!n && liveOnly) { /* no Live TV catalogue searches: nothing to ask (the page says so) */
+    for (int c = 0; c < S.ncat; c++)
+      itemlist_clear(&S.cat[c]);
+    S.ncat = 0;
+    S.catGone = 1;
+    merge();
+    return;
+  }
   if (!n) {
     char enc[200];
     urlenc(p, enc, sizeof enc);
@@ -751,7 +795,7 @@ static void warm_hosts(void) {
   net_get_bg("https://v3.sg.media-imdb.com/suggestion/a/a.json", 5000, warm_done,
              NULL); /* (on the previews' lane: never ahead of a query) */
   CatalogDef d[NCAT];
-  int n = sb_search_defs("a", d, NCAT);
+  int n = sb_search_defs_type("a", d, NCAT, liveOnly ? "tv" : NULL);
   char seen[8][128];
   int ns = 0;
   for (int i = 0; i < n && ns < 8; i++) {
@@ -793,7 +837,7 @@ static const Item *focused(void) {
   return S.zone == 2 && S.ri < S.items.n ? &S.items.items[S.ri] : NULL;
 }
 static int key(int k) {
-  int rows = rows_of(), C = SGC;
+  int rows = rows_of(), C = gcols();
   int z0 = S.zone, kr0 = S.kr, kc0 = S.kc, si0 = S.si, ri0 = S.ri;
   if (kbTyped && k == K_OK && S.zone == 0) {
     kbTyped = 0;
@@ -825,7 +869,8 @@ static int key(int k) {
       } else if (S.items.n) {
         S.zone = 2;
         S.ri = 0;
-      }
+      } else if (chip_shown())
+        S.zone = 3;
     } else if (vk == K_LEFT) {
       if (S.kc > 0)
         S.kc--;
@@ -866,8 +911,12 @@ static int key(int k) {
         S.ri = 0;
       }
     } else if (k == K_UP) {
-      topnav_focus();
-      return 1;
+      if (chip_shown())
+        S.zone = 3;
+      else {
+        topnav_focus();
+        return 1;
+      }
     } else if (k == K_OK) {
       snprintf(S.q, sizeof S.q, "%.40s", S.sug[S.si]);
       qAt = app_now();
@@ -882,6 +931,28 @@ static int key(int k) {
       return 1;
     }
     if (k != K_OK && z0 == S.zone && si0 == S.si)
+      nudge_start(&S.nudge, k);
+  } else if (S.zone == 3) { /* the Live TV scope's chip, above the suggestions */
+    if (k == K_LEFT)
+      S.zone = 0;
+    else if (k == K_DOWN) {
+      if (S.nsug) {
+        S.zone = 1;
+        S.si = 0;
+      } else if (S.items.n) {
+        S.zone = 2;
+        S.ri = 0;
+      } else
+        nudge_start(&S.nudge, k);
+    } else if (k == K_UP) {
+      topnav_focus();
+      return 1;
+    } else if (k == K_OK)
+      search_set_live_only(!liveOnly);
+    else if (k == K_BACK) {
+      S.zone = 0;
+      return 1;
+    } else
       nudge_start(&S.nudge, k);
   } else {
     int r = S.ri / C, c = S.ri % C;
@@ -898,6 +969,8 @@ static int key(int k) {
         S.ri -= C;
       else if (S.nsug)
         S.zone = 1;
+      else if (chip_shown())
+        S.zone = 3;
       else {
         topnav_focus();
         return 1;
@@ -928,7 +1001,7 @@ static void key_rect(int ki, float *x, float *y, float *w) {
 static void logos_ahead(void) {
   static double at0;
   double now = app_now();
-  if (now - at0 < 0.5 || S.zone != 2)
+  if (now - at0 < 0.5 || S.zone != 2 || liveOnly)
     return;
   at0 = now;
   for (int i = S.ri - SGC; i <= S.ri + SGC; i++) {
@@ -983,13 +1056,14 @@ static void tick(float dt) {
     tween_to(&S.kfy, y, 0.14f, EASE_OUT);
     tween_to(&S.kfw, w, 0.14f, EASE_OUT);
   }
-  int row = S.ri / SGC;
+  int row = S.ri / gcols();
   if (!app_scroll_hold())
-    tween_to(&S.gridY, -(row > 1 ? (row - 1) * SROWH : 0), 0.3f,
+    tween_to(&S.gridY, -(row > 1 ? (row - 1) * (liveOnly ? LV_PY : SROWH) : 0), 0.3f,
              EASE_OUT); /* (a desktop's hover: the results stay put) */
   if (act && S.zone == 2 && S.ri < S.items.n) {
-    float gx = (app_rtl() ? SB_W - RIGHT_X - 236 - (S.ri % SGC) * 272 : RIGHT_X + (S.ri % SGC) * 272),
-          gy = row * SPITCH;
+    float gx = (app_rtl() ? SB_W - RIGHT_X - tile_w() - (S.ri % gcols()) * pitch_x()
+                          : RIGHT_X + (S.ri % gcols()) * pitch_x()),
+          gy = row * pitch_y();
     ring_to(&S.ring, gx, gy, 0);
   } else
     ring_hide(&S.ring);
@@ -1015,6 +1089,19 @@ static void sug_focus(int i, int b) {
     S.zone = 1;
     S.si = i;
   }
+}
+static void chip_focus(int i, int b) {
+  (void)i;
+  (void)b;
+  ptr_off();
+  S.zone = 3;
+}
+static void chip_click(int i, int b) {
+  (void)i;
+  (void)b;
+  ptr_off();
+  S.zone = 3;
+  search_set_live_only(!liveOnly);
 }
 static void res_focus(int i, int b) {
   (void)b;
@@ -1045,7 +1132,7 @@ static void draw(void) {
   if (S.q[0])
     cw = text_draw(S.q, tx, qy + (76 - th) / 2, 32, 600, WHITE_A(255), 0, 552 - 120, rtl ? ALIGN_RIGHT : ALIGN_LEFT);
   else
-    text_draw(T("Search films and series"), rtl ? tx - 14 : tx + 14, qy + (76 - th) / 2, 32, 500, WHITE_A(133), 0,
+    text_draw(liveOnly ? T("Search channels") : T("Search films and series"), rtl ? tx - 14 : tx + 14, qy + (76 - th) / 2, 32, 500, WHITE_A(133), 0,
               552 - 120, rtl ? ALIGN_RIGHT : ALIGN_LEFT);
   {
     float want = S.q[0] ? cw + 4 : 0;
@@ -1118,13 +1205,18 @@ static void draw(void) {
     static char h[160], hq[48];
     static int hn = -1;
     static unsigned hLg; /* the hint line: made when the query, the results, the busy state or the language change */
-    int hs = !S.q[0] ? 0 : S.items.n ? 1 : busy ? 3 : S.allFailed ? 2 : 4;
+    int noLive = liveOnly && !sb_live_search_available();
+    int hs = noLive ? 5 : !S.q[0] ? 0 : S.items.n ? 1 : busy ? 3 : S.allFailed ? 2 : 4;
+    hs += liveOnly ? 10 : 0;
     if (hLg != i18n_gen() || hn != hs || strcmp(hq, S.q)) {
       hLg = i18n_gen();
       hn = hs;
+      hs %= 10;
       snprintf(hq, sizeof hq, "%s", S.q);
-      if (hs == 0)
-        snprintf(h, sizeof h, "%s", T("Type to search films and series"));
+      if (hs == 5)
+        h[0] = 0; /* the empty state below says it */
+      else if (hs == 0)
+        snprintf(h, sizeof h, "%s", liveOnly ? T("Search channels") : T("Type to search films and series"));
       else if (hs == 3)
         snprintf(h, sizeof h, "%s", T("Searching…"));
       else if (hs == 2)
@@ -1132,9 +1224,22 @@ static void draw(void) {
       else
         snprintf(h, sizeof h, "%s", T1(hs == 1 ? "Results for “{q}”" : "No results for “{q}”", "q", S.q));
     }
-    text_draw(h, rx, ry, 24, 600, WHITE_A(191), 0, GRID_W, al);
+    text_draw(h, rx, ry, 24, 600, WHITE_A(191), 0, chip_shown() ? GRID_W - 340 : GRID_W, al);
   }
-  ry += text_line_height(24) + 18;
+  if (chip_shown()) { /* the Live TV scope: a chip at the end of the hint's line */
+    const char *cl = T("Live TV only");
+    float cwid = text_width(cl, 24, 600, 0) + 56, chh = 20 + text_line_height(24) + 4;
+    float cx = rtl ? rx - GRID_W : rx + GRID_W - cwid, cy = ry - 12;
+    int f = act && S.zone == 3;
+    float nx = f ? nudge_x(&S.nudge) : 0;
+    hit_add(cx, cy, cwid, chh, chip_focus, chip_click, 0, 0);
+    gfx_rrect(cx + nx, cy, cwid, chh, chh / 2, liveOnly ? ACC : WHITE_A(18));
+    if (f)
+      gfx_ring(cx + nx - 3, cy - 3, cwid + 6, chh + 6, chh / 2 + 3, 3, WHITE_A(255));
+    text_draw(cl, cx + nx + cwid / 2, cy + (chh - text_line_height(24)) / 2, 24, 600,
+              liveOnly ? ACC_FG : WHITE_A(209), 0, cwid - 24, ALIGN_CENTER);
+  }
+  ry += text_line_height(24) + 18 + (chip_shown() ? 8 : 0);
   if (S.nsug) {
     float cx = 0, xs[6], ws[6];
     static char sw[6][128];
@@ -1184,9 +1289,21 @@ static void draw(void) {
     for (int i = 0; i < S.items.n; i++) {
       if ((i == fi) != pass)
         continue; /* the focused poster last, over its neighbours as it grows */
-      int row = i / SGC;
-      float x = rtl ? SB_W - RIGHT_X - 236 - (i % SGC) * 272 : RIGHT_X + (i % SGC) * 272, y = row * SPITCH;
+      int row = i / gcols();
+      float tw = tile_w(), th = tile_h();
+      float x = rtl ? SB_W - RIGHT_X - tw - (i % gcols()) * pitch_x() : RIGHT_X + (i % gcols()) * pitch_x(),
+            y = row * pitch_y();
       const Item *it = &S.items.items[i];
+      if (liveOnly) { /* a channel: its 16:9 tile, the logo on its plate and the name in the band (as the rows') */
+        unsigned long long lk = lift_key(&S, i);
+        lift_begin(lk, pass, pass ? hp : 0, x, y, tw, th, 16);
+        card_draw_wh(it, x, y, tw, th, 1, 1, 1);
+        if (pass && hp > 0)
+          hold_trace_draw(x, y, tw, th, 16, ease_apply(EASE_IN_OUT, hp));
+        lift_end(lk, x, y, tw, th, 16);
+        hit_add(x, y, tw, th, res_focus, NULL, i, 0);
+        continue;
+      }
       const TmdbLoc *L = tmdb_loc(it->type, it->id, 1); /* translated poster and name, in place when they land */
       const char *src = L && L->poster && L->poster[0] ? L->poster : i < SMAX ? S.pu[i] : "";
       unsigned long long lk = lift_key(&S, i);
@@ -1215,10 +1332,36 @@ static void draw(void) {
   gfx_clip_pop();
   gfx_offset_pop();
   gfx_opacity_pop();
+  if (liveOnly && !sb_live_search_available()) { /* nothing to ask: said, not an empty page */
+    float ex = rtl ? rx - GRID_W : rx;
+    text_draw_wrapped(T("None of your Live TV addons can search channels"), ex, TOP_Y + 120, GRID_W - 80, 3, 30, 600,
+                      WHITE_A(191), 0, al, 40);
+  }
 }
 Screen searchScreen = { enter, leave, key, tick, draw, focused, NULL, text_in, NULL, NULL, NULL, edit };
 
 /* ---- phones (screens/phone_search.c): the same search, typed on the system's keyboard ---- */
+int search_live_only(void) {
+  return liveOnly;
+}
+void search_set_live_only(int on) {
+  on = on != 0;
+  if (on == liveOnly)
+    return;
+  liveOnly = on;
+  cancel_asked();
+  S.tok++;
+  itemlist_clear(&S.items);
+  itemlist_clear(&S.top);
+  for (int c = 0; c < S.ncat; c++)
+    itemlist_clear(&S.cat[c]);
+  S.ncat = 0;
+  S.nsug = 0;
+  S.ri = S.si = 0;
+  if (S.zone == 1 || S.zone == 2)
+    S.zone = 0;
+  set_q(S.q); /* the same words in the new scope */
+}
 const char *search_query(void) {
   return S.q;
 }

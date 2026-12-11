@@ -32,6 +32,7 @@
 #include "core/update.h"
 #include "screens/btrailer.h"
 #include "screens/board.h"
+#include "screens/search.h"
 #include "screens/login.h"
 #include "screens/splash.h"
 #include "screens/settings.h"
@@ -870,6 +871,8 @@ static void topnav_paint(void) {
 static int contentWheel;
 static unsigned wheelPage;
 #endif
+static int bodyLive; /* the page under the bar, the last time the focus was on it, was Live TV: on the way to the
+                        Search button the bar passes over other tabs, and each shows its page */
 void topnav_focus(void) {
 #if SB_PRECISE_POINTER_NAV
   if (contentWheel)
@@ -976,6 +979,8 @@ static int topnav_key(int k) {
         navf.kind = NAV_ZOOM;
         navf.x = topNav.chipX[NAV_SEARCH] + BAR_H / 2;
         navf.y = BAR_Y;
+        if (bodyLive)
+          search_set_live_only(1); /* from the Live TV page: Search looks among the channels (the chip turns it off) */
         app_go(SCR_SEARCH, NULL, 1);
         topnav_enter_content();
         return 1;
@@ -2654,6 +2659,8 @@ void app_tick(float dt) {
   DT = dt;
   NOW = SDL_GetTicks() / 1000.0;
   FRAME++;
+  if (!topNav.active && SCR != SCR_SEARCH)
+    bodyLive = SCR == SCR_DISC && board_disc_type() == 5;
   ptr_frame();
   touch_tick();
   {
