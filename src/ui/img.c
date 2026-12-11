@@ -81,6 +81,17 @@ static unsigned char *resample(const unsigned char *src, int w, int h, float cx,
 static unsigned char *downscale(const unsigned char *src, int w, int h, int nw, int nh) {
   return resample(src, w, h, 0, 0, (float)w, (float)h, nw, nh);
 }
+/* a contained logo (fit 4) sits on a light plate. A wide card (the open one, a landscape row) keeps a band at its foot for
+   the title and the progress line, so the plate and the logo stay above it; the inner margin keeps a logo off the edges */
+#define PLATE_R 244
+#define PLATE_G 244
+#define PLATE_B 246
+static int contain_band(int w, int h) {
+  return w * 10 >= h * 13 ? (int)(h * 0.32f + 0.5f) : 0;
+}
+static int contain_margin(int w, int h) {
+  return (int)((w < h ? w : h) * 0.11f + 0.5f);
+}
 /* fit 4 (a logo, contained): the colour weighted by its alpha so a transparent border leaves no dark or light rim; a
    shrink is the area average, a growth (never past 2x) is bilinear, not repeated pixels */
 static unsigned char *contain_scale(const unsigned char *src, int w, int h, int nw, int nh) {
@@ -458,14 +469,14 @@ static void small_save(const Img *im, const unsigned char *px, int w, int h) {
     ok = stbi_write_png_to_func(wbuf_put, &b, w, h, 4, px, w * 4);
   if (ok && b.n) {
     char key[2400];
-    snprintf(key, sizeof key, "%s:%dx%d:%s", im->fit == 4 ? "smd" : "sm", im->w, im->h, im->url);
+    snprintf(key, sizeof key, "%s:%dx%d:%s", im->fit == 4 ? "smp" : "sm", im->w, im->h, im->url);
     cache_write(key, b.b, b.n);
   }
   free(b.b);
 }
 static int small_load(Img *im) {
   char key[2400];
-  snprintf(key, sizeof key, "%s:%dx%d:%s", im->fit == 4 ? "smd" : "sm", im->w, im->h, im->url);
+  snprintf(key, sizeof key, "%s:%dx%d:%s", im->fit == 4 ? "smp" : "sm", im->w, im->h, im->url);
   size_t len = 0;
   if (im->fit == 3 && (im->focal = focal_read(im->src)) < 0)
     return 0; /* (a crop without its subject's place: made again from the picture) */
@@ -550,7 +561,7 @@ static void etc_write(const Img *im, int fmt, int w, int h, const unsigned char 
   memcpy(b + 24, &corner, 4);
   memcpy(b + ETC_HDR, blocks, sz);
   char key[2400];
-  snprintf(key, sizeof key, "etc:%dx%d:%s", im->w, im->h, im->url);
+  snprintf(key, sizeof key, "%s:%dx%d:%s", im->fit == 4 ? "etp" : "etc", im->w, im->h, im->url);
   cache_write(key, b, ETC_HDR + sz);
   free(b);
 }
@@ -559,7 +570,7 @@ static int etc_load(Img *im) {
   if (!caps || (im->wantPal && !im->palReady))
     return 0; /* (the colours are made from RGBA: the old way) */
   char key[2400];
-  snprintf(key, sizeof key, "etc:%dx%d:%s", im->w, im->h, im->url);
+  snprintf(key, sizeof key, "%s:%dx%d:%s", im->fit == 4 ? "etp" : "etc", im->w, im->h, im->url);
   size_t len = 0;
   unsigned char *d = cache_read(key, 14 * 86400, &len);
   if (!d)
@@ -640,7 +651,7 @@ static int loader_busy(void) { /* under mu: something on screen is loading or wa
 static void enc_run(Img *im) {
   int w = im->pw, h = im->ph, caps = gfx_etc_caps();
   char key[2400];
-  snprintf(key, sizeof key, "%s:%dx%d:%s", im->fit == 4 ? "smd" : "sm", im->w, im->h, im->url);
+  snprintf(key, sizeof key, "%s:%dx%d:%s", im->fit == 4 ? "smp" : "sm", im->w, im->h, im->url);
   size_t len = 0;
   unsigned char *data = cache_read(key, 14 * 86400, &len);
   if (!data)
@@ -861,20 +872,40 @@ static void decode_part(Img *im, unsigned char *data, size_t len, int fromNet, c
       }
     }
     unsigned char *out;
-    if (im->fit == 4) { /* contain: the whole picture at its own aspect, centred, the rest of the box clear */
-      /* never more than twice its own pixels (past that a small logo only turns to blocks), the rest of the box clear */
-      float sc = ta > ba ? (float)im->w / w : (float)im->h / h;
+    if (im->fit == 4) { /* contain: the whole logo at its own aspect, on a light plate, clear of the card's edges */
+      /* the plate fills the card (a wide card: the part above its text band, the band keeps the card's own surface); the
+         logo is centred in it with an inner margin, never more than twice its own pixels (past that a small logo only
+         turns to blocks) */
+      int band = contain_band(im->w, im->h), pm = contain_margin(im->w, im->h);
+      int aw = im->w - 2 * pm, ah = im->h - band - 2 * pm;
+      if (aw < 1)
+        aw = 1;
+      if (ah < 1)
+        ah = 1;
+      float sc = (float)aw / w < (float)ah / h ? (float)aw / w : (float)ah / h;
       if (sc > 2.0f)
         sc = 2.0f;
       int dw = (int)(w * sc + 0.5f), dh = (int)(h * sc + 0.5f);
-      dw = dw < 1 ? 1 : dw > im->w ? im->w : dw;
-      dh = dh < 1 ? 1 : dh > im->h ? im->h : dh;
+      dw = dw < 1 ? 1 : dw > aw ? aw : dw;
+      dh = dh < 1 ? 1 : dh > ah ? ah : dh;
       unsigned char *in = contain_scale(px, w, h, dw, dh);
       out = in ? calloc((size_t)im->w * im->h, 4) : NULL;
       if (out) {
-        int ox = (im->w - dw) / 2, oy = (im->h - dh) / 2;
+        for (long i = 0, n = (long)im->w * (im->h - band); i < n; i++) {
+          out[i * 4] = PLATE_R;
+          out[i * 4 + 1] = PLATE_G;
+          out[i * 4 + 2] = PLATE_B;
+          out[i * 4 + 3] = 255;
+        }
+        int ox = (im->w - dw) / 2, oy = (im->h - band - dh) / 2;
         for (int y = 0; y < dh; y++)
-          memcpy(out + ((size_t)(oy + y) * im->w + ox) * 4, in + (size_t)y * dw * 4, (size_t)dw * 4);
+          for (int x = 0; x < dw; x++) {
+            const unsigned char *p = in + ((size_t)y * dw + x) * 4;
+            unsigned char *o = out + ((size_t)(oy + y) * im->w + ox + x) * 4;
+            int a = p[3];
+            for (int c = 0; c < 3; c++)
+              o[c] = (unsigned char)((p[c] * a + o[c] * (255 - a) + 127) / 255);
+          }
       }
       free(in);
     } else

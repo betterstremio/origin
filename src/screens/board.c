@@ -2255,12 +2255,15 @@ static void crop_logo(const Item *it, const CardPrep *cp, float x, float y, floa
 }
 /* the open card's own logo and badges (cinematic Home) */
 static void cine_card_art(const Item *it, float ox, float cy, float ow, float ch, float ek, int rtl) {
-  gfx_rrect_v(ox, cy + ch * 0.45f, ow, ch * 0.55f, CARD_R, RGBA(0, 0, 0, 0), RGBA(0, 0, 0, (int)(190 * ek)));
+  int tv = card_fit(it, 1) == 4; /* a channel: its logo sits on a light plate above a band of the card's own surface, the
+                                    title in that band (no fade over the plate, nothing taller than the band) */
+  if (!tv)
+    gfx_rrect_v(ox, cy + ch * 0.45f, ow, ch * 0.55f, CARD_R, RGBA(0, 0, 0, 0), RGBA(0, 0, 0, (int)(190 * ek)));
   char lu[512];
   logo_src(it, lu, sizeof lu);
   float lw, lh;
   GLuint lt;
-  if (logo_fit(lu, 360, 130, &lw, &lh, &lt))
+  if (logo_fit(lu, 360, tv ? (int)(ch * 0.32f) - 36 : 130, &lw, &lh, &lt))
     gfx_image(lt, rtl ? ox + ow - 28 - lw : ox + 28, cy + ch - 28 - lh, lw, lh, 0, WHITE_A((int)(255 * ek)), 0, 0, 1,
               1);
   else if ((!lu[0] || img_failed(lu)) && it->name[0])
