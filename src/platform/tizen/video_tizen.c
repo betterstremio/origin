@@ -81,10 +81,14 @@ static atomic_uint altGen, altReady, altFailed, altSeekDone;
 static atomic_int altStatus, altDelay, altResync;
 static void *altPlayer;
 static unsigned altWorkerGen, altPrimaryGen;
+static atomic_int altPrimarySeekDone;
+static atomic_uint altEnded;
 static int altVolume, altMuted, altSeeking;
 static double altDeadline, altLastSync, altPrimarySeekUntil;
-static int altPrimaryTarget;
-static int resolve_source(const char *url, int gen, unsigned altRequest);
+struct RsHop;
+static void rs_done_primary(struct RsHop *h, int status, Uint32 t0);
+static void rs_done_alt(struct RsHop *h, int status, Uint32 t0);
+static int resolve_source(const char *url, int gen, void (*done)(struct RsHop *, int, Uint32));
 
 int tizen_audio_source_available(void) {
   return P.set_audio_only && P.set_volume && P.get_play_position && P.set_play_position &&
@@ -138,7 +142,7 @@ int tizen_audio_source_start(const char *url) {
   altRequestedVolume = vol;
   atomic_store(&altStatus, 1);
   unsigned gen = atomic_fetch_add(&altGen, 1) + 1;
-  altResolving = resolve_source(url, 0, gen);
+  altResolving = resolve_source(url, (int)gen, rs_done_alt);
   pthread_cond_signal(&qcv);
   pthread_mutex_unlock(&qmu);
   return 1;
@@ -160,7 +164,7 @@ static void on_prepared(void *u) { if (MINE(u)) evPrepared = 1; }
 static void on_completed(void *u) { if (MINE(u)) evCompleted = 1; }
 static void on_error(int code, void *u) { if (MINE(u)) evError = code ? code : -1; }
 static void on_buffering(int pct, void *u) { if (MINE(u)) evBuffering = pct; }
-static void on_seek(void *u) { if (MINE(u)) evSeekDone = 1; }
+static void on_seek(void *u) { if (MINE(u)) { evSeekDone = 1; atomic_store(&altPrimarySeekDone, 1); } }
 
 #define SYM(n) (*(void **)&P.n = dlsym(lib, "player_" #n))
 static void *find_window(void) {
@@ -219,8 +223,10 @@ static void alt_error(int code, void *ud) {
     atomic_store(&altFailed, gen);
   }
 }
-static void alt_ended(void *ud) {
-  alt_error(0, ud);
+static void alt_ended(void *ud) { /* a shorter alternate stream that played to its end: back to the original, no failure */
+  unsigned gen = (unsigned)(uintptr_t)ud;
+  if (gen == atomic_load(&altGen))
+    atomic_store(&altEnded, gen);
 }
 static void alt_seek_done(void *ud) {
   unsigned gen = (unsigned)(uintptr_t)ud;
@@ -291,9 +297,17 @@ static void alt_update(void *primary, unsigned primaryGen, int state, int positi
     return;
   double now = now_s();
   int running = state == PS_PLAYING && st == VID_PLAYING && position >= 0;
-  int waitingForPrimary = altPrimarySeekUntil > now && abs(position - altPrimaryTarget) > 250;
+  int waitingForPrimary = altPrimarySeekUntil > now && !atomic_load(&altPrimarySeekDone);
   if (altSeeking && (!running || waitingForPrimary))
     altDeadline = now + 8;
+  if (atomic_load(&altEnded) == gen) {
+    alt_close(primary);
+    pthread_mutex_lock(&qmu);
+    if (atomic_load(&altGen) == gen)
+      atomic_store(&altStatus, 0);
+    pthread_mutex_unlock(&qmu);
+    return;
+  }
   if (atomic_load(&altFailed) == gen || (altDeadline > 0 && now > altDeadline)) {
     alt_abort(primary);
     return;
@@ -393,10 +407,10 @@ static void *q_run(void *a) { (void)a;
         if (altPlayer && altMuted) { P.pause(altPlayer); atomic_store(&altResync, 1); }
         break;
       case Q_SEEK:
+        atomic_store(&altPrimarySeekDone, 0); /* (before the call: its callback may come at once) */
         if (P.set_play_position &&
             TC("set_play_position", P.set_play_position(h, c.i, false, on_seek, (void *)(uintptr_t)(unsigned)c.j)) == 0 &&
             atomic_load(&altStatus) > 0) {
-          altPrimaryTarget = c.i;
           altPrimarySeekUntil = now_s() + 10;
           if (altMuted)
             alt_set_volume(altPlayer, 0);
@@ -430,7 +444,7 @@ static int cancel_resolve(void) {
   pthread_mutex_unlock(&rsMu);
   return gen;
 }
-typedef struct { char cur[4096], last[4096], in[4096]; int status, gen; unsigned altRequest; } RsHop; /* (each lookup its own: an older one may still be running) */
+typedef struct RsHop { char cur[4096], last[4096], in[4096]; int status, gen; void (*done)(struct RsHop *, int, Uint32); } RsHop; /* (each lookup its own: an older one may still be running) */
 static void rs_hdr(const char *line, void *ud) {
   RsHop *h = ud; int code;
   if (sscanf(line, "HTTP/%*s %d", &code) == 1) { h->status = code; return; }
@@ -445,17 +459,21 @@ static void rs_hdr(const char *line, void *ud) {
 static int rs_sink(const unsigned char *p, size_t n, void *ud) { (void)p; (void)n; (void)ud; return -1; } /* (the first bytes are enough) */
 static void *rs_thread(void *a) {
   RsHop *h = a; Uint32 t0 = SDL_GetTicks(); int r = net_pipe_sync(h->in, "Range: bytes=0-0", 0, rs_hdr, rs_sink, h, 8);
-  if (h->altRequest) {
-    pthread_mutex_lock(&qmu);
-    if (atomic_load(&altGen) == h->altRequest) {
-      snprintf(altUrl, sizeof altUrl, "%s", h->last[0] ? h->last : h->in);
-      altResolving = 0;
-      pthread_cond_signal(&qcv);
-    }
-    pthread_mutex_unlock(&qmu);
-    free(h);
-    return NULL;
+  h->done(h, r, t0);
+  free(h);
+  return NULL;
+}
+static void rs_done_alt(RsHop *h, int r, Uint32 t0) { /* the alternate source: its address goes to the worker */
+  (void)r; (void)t0;
+  pthread_mutex_lock(&qmu);
+  if (atomic_load(&altGen) == (unsigned)h->gen) {
+    snprintf(altUrl, sizeof altUrl, "%s", h->last[0] ? h->last : h->in);
+    altResolving = 0;
+    pthread_cond_signal(&qcv);
   }
+  pthread_mutex_unlock(&qmu);
+}
+static void rs_done_primary(RsHop *h, int r, Uint32 t0) { /* the picture: its address goes to the starter */
   pthread_mutex_lock(&rsMu);
   if (h->gen == rsGen) {
     snprintf(rsOut, sizeof rsOut, "%s", h->last[0] ? h->last : h->in);
@@ -463,9 +481,8 @@ static void *rs_thread(void *a) {
     rsDone = 1;
   }
   pthread_mutex_unlock(&rsMu);
-  free(h); return NULL;
 }
-static int resolve_source(const char *url, int gen, unsigned altRequest) {
+static int resolve_source(const char *url, int gen, void (*done)(RsHop *, int, Uint32)) {
   if ((strncmp(url, "http://", 7) && strncmp(url, "https://", 8)) ||
       strstr(url, "://127.0.0.1") || strstr(url, "://localhost"))
     return 0;
@@ -473,7 +490,7 @@ static int resolve_source(const char *url, int gen, unsigned altRequest) {
   if (!h)
     return 0;
   h->gen = gen;
-  h->altRequest = altRequest;
+  h->done = done;
   snprintf(h->in, sizeof h->in, "%s", url);
   snprintf(h->cur, sizeof h->cur, "%s", url);
   pthread_t t;
@@ -490,7 +507,7 @@ static void open_url(const char *u, int startMs) {
   int gen = cancel_resolve();
   drop(); deferOn = 0; st = VID_LOADING; err[0] = 0; posSec = startMs > 0 ? startMs / 1000.0 : 0; durSec = 0; liveShown = 0; seeking = 0; pendingSeekMs = startMs > 0 ? startMs : -1; /* (the new stream from its open: while it waits for the one before to close, nothing of that one shows as its: its live picture made the player resume early, and the start wiped that jump) */
   rsStart = startMs;
-  if (!resolve_source(u, gen, 0))
+  if (!resolve_source(u, gen, rs_done_primary))
     start_player(u, startMs);
 }
 static void start_player(const char *u, int startMs) {
