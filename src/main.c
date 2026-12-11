@@ -807,7 +807,11 @@ int main(int argc, char **argv) {
       flags &= ~SDL_WINDOW_ALLOW_HIGHDPI;
     } /* the preview shows the real 1280x720 drawing */
 #endif
-    fprintf(stderr, "[start] %d MB of RAM, drawing size %s%s\n", memMb, light ? "720p light" : "full", "");
+#ifdef __ANDROID__
+    fprintf(stderr, "[start] %d MB of RAM\n", memMb);
+#else
+    fprintf(stderr, "[start] %d MB of RAM, drawing size %s\n", memMb, light ? "720p light" : "full");
+#endif
   }
   SDL_Window *win = SDL_CreateWindow("Origin", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, w, h, flags);
 #if SB_PREVIEW

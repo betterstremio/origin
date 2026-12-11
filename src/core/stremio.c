@@ -1807,6 +1807,10 @@ void lib_anime_tick(void) {
   animeProbeOffset = 0;
   animeProbeAt = now + 60000;
 }
+int sb_video_special(const cJSON *v) {
+  const cJSON *se = v ? cJSON_GetObjectItemCaseSensitive(v, "season") : NULL;
+  return cJSON_IsNumber(se) && se->valuedouble == 0;
+}
 int sb_video_unreleased(const cJSON *v) {
   time_t at;
   return sb_video_is_tba(v) || (sb_video_release_at(v, &at) && at > time(NULL));
@@ -2321,8 +2325,10 @@ int lib_movie_watched(const cJSON *l) {
    counts, as the title page shows it playable). The same rule for the check and for marking a series watched, so the
    two always agree */
 static int ep_aired(const cJSON *v) {
-  const cJSON *se = cJSON_GetObjectItemCaseSensitive(v, "season");
-  return cJSON_IsNumber(se) && se->valuedouble != 0 && !sb_video_unreleased(v);
+  /* a missing season is left out here too (not only season 0): it is not a special, but it does not count for "seen
+     them all" either, and that is kept as it was */
+  return cJSON_IsNumber(cJSON_GetObjectItemCaseSensitive(v, "season")) && !sb_video_special(v) &&
+         !sb_video_unreleased(v);
 }
 int lib_series_watched(const cJSON *l, const cJSON *videos) {
   const cJSON *s = js_obj(l, "state");
@@ -2414,8 +2420,9 @@ int sb_series_ended(const cJSON *meta) {
   const cJSON *v;
   int tba = 0;
   cJSON_ArrayForEach(v, js_arr(meta, "videos")) {
-    const cJSON *se = cJSON_GetObjectItemCaseSensitive(v, "season");
-    if (!cJSON_IsNumber(se) || se->valuedouble == 0 || !sb_video_unreleased(v))
+    /* a missing season is skipped as well as season 0 (kept as it was; see ep_aired) */
+    if (!cJSON_IsNumber(cJSON_GetObjectItemCaseSensitive(v, "season")) || sb_video_special(v) ||
+        !sb_video_unreleased(v))
       continue;
     time_t at;
     if (!sb_video_is_tba(v) || (sb_video_release_at(v, &at) && at > time(NULL)))
@@ -2552,6 +2559,7 @@ static WMemo *lib_item_memo(const Item *it) {
       const cJSON *v;
       cJSON_ArrayForEach(v, js_arr(m, "videos")) {
         time_t at;
+        /* js_num with 0: a missing season is skipped here as well as season 0 (not sb_video_special on purpose) */
         if (js_num(v, "season", 0) && sb_video_release_at(v, &at) && at > now0 &&
             (!nextAir || (long long)at < nextAir))
           nextAir = (long long)at;
@@ -2607,6 +2615,7 @@ void lib_set_series_aired(cJSON *lit, const cJSON *videos, int on) {
   int no = !acct_is_nuvio() && nv > 1024 ? sb_ordered_videos(videos, ord, 1024) : -1;
   const cJSON *v;
   cJSON_ArrayForEach(v, videos) {
+    /* a missing season is skipped as well as season 0 (not sb_video_special on purpose) */
     if (!js_num(v, "season", 0))
       continue;
     if (on && !ep_aired(v))
