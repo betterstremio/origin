@@ -76,17 +76,7 @@ public final class SbPlayer {
     // (guarded by SbPlayer.class, at most 100) until video_pump on the C side asks for them (flag 8 of poll) and writes them.
     static final StringBuilder xq = new StringBuilder(); static int xqLines;
     static final java.util.concurrent.atomic.AtomicInteger frames = new java.util.concurrent.atomic.AtomicInteger();   // video frames handed to the screen (counted on the playback thread)
-    static final SeekWatchdog seekWd = new SeekWatchdog(new SeekWatchdog.Host() {
-        @Override public ExoPlayer player() { return player; }
-        @Override public boolean seeking() { return seeking; }
-        @Override public void setSeeking(boolean v) { seeking = v; }
-        @Override public boolean hasError() { return hasError; }
-        @Override public void fail(String message) { SbPlayer.fail(message); }
-        @Override public void refresh() { SbPlayer.refresh(); }
-        @Override public void log(String line) { xlog(line); }
-        @Override public String where(ExoPlayer p) { return SbPlayer.where(p); }
-        @Override public String sec(long ms) { return SbPlayer.sec(ms); }
-    }, ui, frames);
+    static final SeekWatchdog seekWd = new SeekWatchdog();
     static void xlog(String s) {
         synchronized (SbPlayer.class) {
             if (xqLines >= 100) { int k = xq.indexOf("\n"); if (k >= 0) { xq.delete(0, k + 1); xqLines--; } }
@@ -215,7 +205,7 @@ public final class SbPlayer {
             seekWd.end();
             if (player != null && playerPreview != preview) { player.release(); player = null; } // (the other buffer size)
             if (player == null) player = make(preview);
-            everReady = firstFrame = seeking = hasError = audioOff = seekWd.retried = false; vw = vh = 0; fps = 0; textSel = -1;
+            everReady = firstFrame = seeking = hasError = audioOff = false; vw = vh = 0; fps = 0; textSel = -1;
             clip.setVisibility(View.INVISIBLE); subs.setCues(new ArrayList<>());
             synchronized (SbPlayer.class) { err = ""; hdr = ""; audioList = ""; textList = ""; flags |= 7; }
             audioMap.clear(); textMap.clear();
@@ -246,13 +236,12 @@ public final class SbPlayer {
     public static void seek(double sec, boolean userInitiated) { ui.post(() -> { if (player != null) {
         if (userInitiated) startMs = 0;
         seekWd.end();
-        int seq = seekWd.begin((long) (sec * 1000));
+        int seq = seekWd.begin((long) (sec * 1000), userInitiated && !playerPreview);
         xlog("seek#" + seq + " to " + sec(seekWd.targetMs) + " from " + where(player));
         AtomicInteger baseline = new AtomicInteger(-1);
-        seeking = true; seekWd.retried = false; player.seekTo(seekWd.targetMs);
+        seeking = true; player.seekTo(seekWd.targetMs);
         player.createMessage((type, payload) -> baseline.set(frames.get())).send();
         seekWd.check(seq, 1500, baseline); seekWd.check(seq, 5000, baseline);
-        seekWd.monitor = userInitiated && !playerPreview;
         if (seekWd.monitor) seekWd.start(seq, baseline, true);
         refresh(); } }); }
     public static void setVolume(int pct, int easeMs) {
