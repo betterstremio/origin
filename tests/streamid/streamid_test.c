@@ -1,0 +1,66 @@
+/* A stream remembered while its debrid file was still downloading is the same stream when the addon lists it again as
+   cached: it is found by info hash / file name / link path, and takes the fresh state. */
+#include "core/streamid.h"
+#include <stdio.h>
+#include <string.h>
+
+static int fails;
+#define CHECK(c)                                                    \
+  do {                                                              \
+    if (!(c)) {                                                     \
+      fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #c);          \
+      fails++;                                                      \
+    }                                                               \
+  } while (0)
+
+static Stream mk(const char *addon, const char *url, const char *file, StreamCache c, const char *title) {
+  Stream s;
+  memset(&s, 0, sizeof s);
+  snprintf(s.addon, sizeof s.addon, "%s", addon);
+  snprintf(s.url, sizeof s.url, "%s", url);
+  snprintf(s.filename, sizeof s.filename, "%s", file);
+  snprintf(s.title, sizeof s.title, "%s", title);
+  s.cache = c;
+  return s;
+}
+#define H1 "0123456789abcdef0123456789ABCDEF01234567"
+#define H2 "ffffffffffffffffffffffffffffffffffffffff"
+
+int main(void) {
+  Stream old = mk("Torrentio", "https://t.example/resolve/alldebrid/KEY/" H1 "/null/0/film.mkv", "film.mkv",
+                  STREAM_CACHE_PENDING, "[AD download]");
+  Stream now = mk("Torrentio", "https://t.example/resolve/alldebrid/KEY/" H1 "/null/0/film.mkv?x=1", "film.mkv",
+                  STREAM_CACHE_READY, "[AD+]");
+  CHECK(sb_stream_same(&old, &now));
+  CHECK(sb_stream_refresh(&old, &now) == 1);
+  CHECK(old.cache == STREAM_CACHE_READY && !strcmp(old.title, "[AD+]"));
+  CHECK(sb_stream_refresh(&old, &now) == 0); /* nothing left to change */
+
+  Stream other = mk("Torrentio", "https://t.example/resolve/alldebrid/KEY/" H2 "/null/0/film.mkv", "film.mkv",
+                    STREAM_CACHE_READY, "");
+  CHECK(!sb_stream_same(&old, &other)); /* another torrent, same file name */
+  Stream addon2 = now;
+  snprintf(addon2.addon, sizeof addon2.addon, "Comet");
+  CHECK(!sb_stream_same(&old, &addon2)); /* another addon */
+  addon2 = now;
+  addon2.addonKey = 7;
+  old.addonKey = 7;
+  CHECK(sb_stream_same(&old, &addon2)); /* the key decides when both have one */
+
+  Stream a = mk("X", "https://x.example/dl/abc/file.mkv?t=1", "", STREAM_CACHE_PENDING, "");
+  Stream b = mk("X", "https://x.example/dl/abc/file.mkv?t=2", "", STREAM_CACHE_UNKNOWN, "");
+  CHECK(sb_stream_same(&a, &b)); /* no hash, no file name: the path */
+  CHECK(sb_stream_refresh(&a, &b) && a.cache == STREAM_CACHE_UNKNOWN); /* the "download" mark is gone */
+  Stream c = mk("X", "https://x.example/dl/zzz/file.mkv", "", STREAM_CACHE_READY, "");
+  CHECK(!sb_stream_same(&a, &c));
+  Stream p = mk("X", "p2p://" H1 "/0?", "", STREAM_CACHE_UNKNOWN, "");
+  p.p2p = 1;
+  CHECK(!sb_stream_same(&p, &p));
+  Stream e;
+  memset(&e, 0, sizeof e);
+  CHECK(!sb_stream_same(&e, &e));
+  if (fails)
+    return 1;
+  puts("streamid: ok");
+  return 0;
+}

@@ -2,6 +2,7 @@
 #include <limits.h>
 #include "core/anime_map.h"
 #include "core/stremio.h"
+#include "core/streamid.h"
 #include "core/bgtrailer.h"
 #include "core/app.h"
 #include <strings.h>
@@ -3103,6 +3104,7 @@ typedef struct {
   void *ud;
   cJSON *own;
   int bg, nids;
+  char vid[80];
   unsigned ids[ADDONS_MAX];
 } StreamReq;
 /* previews: the requests still out (to cancel), and the addons that gave no answer twice running (left out 10 min) */
@@ -3156,6 +3158,50 @@ static unsigned long long stream_addon_key(const cJSON *addon) {
   return url[0] ? str_hash(url) : 0;
 }
 static unsigned streamTok;
+/* The remembered stream of this video (Resume last stream, Continue Watching) keeps what its addon said when it was
+   chosen: "[AD download]" for a file AllDebrid still had to fetch. When that same file comes back in a fresh answer, the
+   saved copy takes the fresh cached state and words, or it would show (and be judged) as not ready forever. */
+static void resume_refresh(const char *vid, const StreamGroup *g) {
+  cJSON *all = vid[0] ? store_branch("streams", 0) : NULL;
+  if (!all)
+    return;
+  size_t vl = strlen(vid);
+  int changed = 0;
+  for (cJSON *o = all->child; o; o = o->next) {
+    size_t kl = o->string ? strlen(o->string) : 0;
+    if (kl <= vl || o->string[kl - vl - 1] != '_' || strcmp(o->string + kl - vl, vid))
+      continue;
+    Stream old;
+    memset(&old, 0, sizeof old);
+    copy_str(old.url, sizeof old.url, js_str(o, "url", ""));
+    copy_str(old.addon, sizeof old.addon, js_str(o, "addon", ""));
+    copy_str(old.name, sizeof old.name, js_str(o, "name", ""));
+    copy_str(old.title, sizeof old.title, js_str(o, "title", ""));
+    copy_str(old.filename, sizeof old.filename, js_str(o, "filename", ""));
+    old.p2p = !strncmp(old.url, "p2p://", 6);
+    old.addonKey = strtoull(js_str(o, "addonKey", ""), NULL, 16);
+    old.cache = (int)js_num(o, "cache", STREAM_CACHE_UNKNOWN);
+    old.debridVerified = js_bool(o, "debrid", 0);
+    for (int i = 0; i < g->n; i++) {
+      if (!sb_stream_refresh(&old, &g->items[i]))
+        continue;
+      fprintf(stderr, "[resume] %s: the addon now says %s: remembered copy updated\n", o->string,
+              old.cache == STREAM_CACHE_READY ? "ready" : old.cache == STREAM_CACHE_PENDING ? "still downloading" : "no flag");
+      cJSON_ReplaceItemInObjectCaseSensitive(o, "name", cJSON_CreateString(old.name));
+      cJSON_ReplaceItemInObjectCaseSensitive(o, "title", cJSON_CreateString(old.title));
+      cJSON_DeleteItemFromObjectCaseSensitive(o, "cache");
+      cJSON_DeleteItemFromObjectCaseSensitive(o, "debrid");
+      if (old.cache != STREAM_CACHE_UNKNOWN)
+        cJSON_AddNumberToObject(o, "cache", old.cache);
+      if (old.debridVerified)
+        cJSON_AddBoolToObject(o, "debrid", 1);
+      changed = 1;
+      break;
+    }
+  }
+  if (changed)
+    store_set_node("streams", all);
+}
 static void streams_answer(StreamPart *p, const cJSON *arr) {
   StreamReq *r = p->req;
   const cJSON *s;
@@ -3183,6 +3229,8 @@ static void streams_answer(StreamPart *p, const cJSON *arr) {
       break;
     }
   r->total += g.n;
+  if (g.n && !r->own)
+    resume_refresh(r->vid, &g);
   if (g.n)
     r->part(&g, p->idx, r->ud);
   else
@@ -3313,6 +3361,7 @@ static unsigned streams_req(const char *type, const char *vid, int only, StreamP
   r->done = done;
   r->ans = ans;
   r->ud = ud;
+  copy_str(r->vid, sizeof r->vid, vid);
   r->bg = bgReq;
   bgReq = 0;
   const cJSON *own = video_streams(type, vid);

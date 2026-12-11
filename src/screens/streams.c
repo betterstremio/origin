@@ -22,6 +22,7 @@
 #include <string.h>
 #include "core/hit.h"
 #include "core/stremio.h"
+#include "core/streamid.h"
 #include "core/json.h"
 
 #define MAXG (ADDONS_MAX + 1) /* "Last used", then one group per addon */
@@ -450,8 +451,21 @@ static void add(const Stream *arr, int n, int gIdx, const char *gName, int resum
   }
 }
 static void on_part(StreamGroup *g, int gi, void *ud) {
-  if ((unsigned)(uintptr_t)ud == S.tok)
+  if ((unsigned)(uintptr_t)ud == S.tok) {
+    /* the Resume row was saved when the stream was chosen: a file that was still downloading then may be ready now */
+    int fresh = 0;
+    for (int k = 0; k < S.ng; k++)
+      if (S.groups[k].resume && S.groups[k].n)
+        for (int i = 0; i < g->n; i++) {
+          char nm[sizeof S.groups[k].items[0].name];
+          memcpy(nm, S.groups[k].items[0].name, sizeof nm); /* the row's own name ("Resume last stream") stays */
+          fresh |= sb_stream_refresh(&S.groups[k].items[0], &g->items[i]);
+          memcpy(S.groups[k].items[0].name, nm, sizeof nm);
+        }
     add(g->items, g->n, gi + 1, g->name, 0);
+    if (fresh && S.open)
+      rebuild();
+  }
   free(g->items);
 } /* the part is ours: add() keeps copies */
 static void on_done(int total, void *ud) {

@@ -13,6 +13,7 @@
 #include "core/audiolang.h"
 #include "core/best.h"
 #include "core/stremio.h"
+#include "core/streamid.h"
 #include "core/json.h"
 #include "platform/plat.h"
 #include "ui/gfx.h"
@@ -254,8 +255,12 @@ static void langs_refresh(void) {
   rebuild();
 }
 static void on_part(StreamGroup *g, int gi, void *ud) {
-  if ((unsigned)(uintptr_t)ud == S.tok)
+  if ((unsigned)(uintptr_t)ud == S.tok) {
+    for (int i = 0; S.hasResume && i < g->n; i++) /* saved when chosen: a file still downloading then may be ready now */
+      if (sb_stream_refresh(&S.resume, &g->items[i]))
+        snprintf(S.resume.name, sizeof S.resume.name, "%s", T("Resume last stream"));
     add(g->items, g->n, gi, g->name);
+  }
   free(g->items);
 }
 static void on_done(int total, void *ud) {
