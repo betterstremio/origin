@@ -7,16 +7,22 @@
 #   tools/release.sh mac X.Y.Z                 on a Mac, from the same commit: the macOS DMG into dist/X.Y.Z/ (copy
 #                                              it, its .sha256 and COMMIT.macos to the publishing machine's dist/X.Y.Z/;
 #                                              build leaves them there)
+#   tools/release.sh ios X.Y.Z                 on a Mac, from the same commit: the iPhone and iPad IPA (one file serves both)
+#   tools/release.sh tvos X.Y.Z                on a Mac, from the same commit: the Apple TV IPA
+#                                              (both write their .sha256, COMMIT.<p> and MANIFEST.<p>.sha256 into dist/X.Y.Z/)
 #   tools/release.sh verify X.Y.Z              the release workflow's check before its draft: dist/X.Y.Z holds each
-#                                              platform's MANIFEST.<platform>.sha256 (the Mac's too, unless NO_MAC=1), each
+#                                              platform's MANIFEST.<platform>.sha256 (the Mac's, unless NO_MAC=1, and the
+#                                              Apple IPAs', unless NO_APPLE=1), each
 #                                              from this commit (or VERIFY_COMMIT), naming exactly that platform's files,
 #                                              every file matching it and its .sha256
-#   tools/release.sh list X.Y.Z                the release's file names, one a line (the Mac's unless NO_MAC=1)
+#   tools/release.sh list X.Y.Z                the release's file names, one a line (the Mac's unless NO_MAC=1, the IPAs'
+#                                              unless NO_APPLE=1)
 #   tools/release.sh publish X.Y.Z NOTES.md    where git and gh are signed in: the checks, main pushed, one GitHub release
 #                                              with every package as its own file
 # Each platform's updater picks its own file from the release (src/platform/<target>/target.h, SB_PKG_KIND).
 # GH_AS=<account>: gh switches to that account for the push and the release, and back to the one it was on afterwards.
 # NO_MAC=1: publish without the macOS DMG (as 3.0.10 on); Macs keep the last release that had one.
+# NO_APPLE=1: publish without the iOS and tvOS IPAs; those apps keep the last release that had them.
 # ANDROID_CERT_SHA256=<sha>: build checks the APKs against this certificate instead of the release one. Only for the
 # release workflow's dry runs, which sign with a throwaway key: such APKs never install over a released one.
 # Publish only when the maintainer says so.
@@ -27,7 +33,7 @@ SLUG="${REPO_SLUG:-betterstremio/origin}"
 AUTHOR="${RELEASE_AUTHOR:-Better Stremio <better-stremio@users.noreply.github.com>}"
 D="$ROOT/dist/$V"
 die() { echo "STOPPED: $*"; exit 1; }
-[[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "usage: tools/release.sh build|mac|verify|list|publish X.Y.Z [NOTES.md]"
+[[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "usage: tools/release.sh build|mac|ios|tvos|verify|list|publish X.Y.Z [NOTES.md]"
 g() {   # git for this checkout, also from WSL when the worktree's link is a Windows path
   if git -C "$ROOT" rev-parse >/dev/null 2>&1; then git -C "$ROOT" "$@"
   else git --git-dir="$(sed -n 's/^gitdir: //p' "$ROOT/.git" | sed -E 's#^([A-Za-z]):#/mnt/\L\1#')" --work-tree="$ROOT" "$@"; fi
@@ -41,6 +47,10 @@ FILES+=("${APPID}_${V}_android-phone-beta.apk")
 FILES+=("${APPID}_${V}_tizen-beta.tpk" "${APPID}_${V}_tizen-beta.tpk.sha256")
 # Macs (from 3.0.2, beta): made on a Mac (mac below), so build does not make or check them; publish needs them
 MAC_FILES=("${APPID}_${V}_macos-arm64.dmg" "${APPID}_${V}_macos-arm64.dmg.sha256")
+# iPhones and iPads (one IPA serves both) and Apple TVs: sideloaded (AltStore, SideStore, Sideloadly), made on a Mac (ios and
+# tvos below), so build does not make or check them; publish needs them
+IOS_FILES=("${APPID}_${V}_ios.ipa" "${APPID}_${V}_ios.ipa.sha256")
+TVOS_FILES=("${APPID}_${V}_tvos.ipa" "${APPID}_${V}_tvos.ipa.sha256")
 # the same files, per platform (build --only)
 WEBOS_FILES=("${FILES[@]:0:2}"); ANDROID_FILES=("${FILES[@]:2:3}" "${FILES[8]}"); WINDOWS_FILES=("${FILES[@]:5:3}"); TIZEN_FILES=("${FILES[@]:9:2}")
 
@@ -62,7 +72,7 @@ build)
   fi
   grep -q "\"version\": \"$V\"" "$ROOT/assets/whatsnew.json" || echo "note: assets/whatsnew.json is not $V, so no What's new card shows for this version"
   mkdir -p "$D"
-  if [ -z "$ONLY" ]; then find "$D" -mindepth 1 ! -name "${MAC_FILES[0]}*" ! -name COMMIT.macos -exec rm -rf {} +   # (the Mac's files stay)
+  if [ -z "$ONLY" ]; then find "$D" -mindepth 1 ! -name "${MAC_FILES[0]}*" ! -name COMMIT.macos ! -name "${IOS_FILES[0]}*" ! -name "${TVOS_FILES[0]}*" ! -name COMMIT.ios ! -name COMMIT.tvos -exec rm -rf {} +   # (the Mac's and the IPAs' files stay)
   else rm -f "$D/COMMIT" "$D/MANIFEST.$ONLY.sha256"; fi
   if want webos; then
     rm -f "$D"/*_arm.ipk*
@@ -96,7 +106,7 @@ build)
   fi
   g rev-parse HEAD > "$D/COMMIT"
   ls -l "$D" | awk 'NR>1 {printf "  %-48s %6.1f MB\n", $NF, $5/1048576}'
-  echo "built $V from $(cut -c1-7 "$D/COMMIT"): check them, add the Mac's (tools/release.sh mac $V), then tools/release.sh publish $V NOTES.md"
+  echo "built $V from $(cut -c1-7 "$D/COMMIT"): check them, add the Mac's and the IPAs' (tools/release.sh mac|ios|tvos $V), then tools/release.sh publish $V NOTES.md"
   ;;
 mac)
   [ "$(uname -s)" = Darwin ] || die "the macOS package is made on a Mac"
@@ -111,11 +121,26 @@ mac)
   { echo "# commit $(g rev-parse HEAD)"; (cd "$D" && shasum -a 256 "${MAC_FILES[@]}"); } > "$D/MANIFEST.macos.sha256"
   echo "built the Mac's $V from $(cut -c1-7 "$D/COMMIT.macos"): copy ${MAC_FILES[0]}, its .sha256 and COMMIT.macos to dist/$V where the release is published"
   ;;
+ios|tvos)   # (the two IPAs, made like the Mac's DMG: on a Mac, with shasum; no P2P engine in either yet)
+  [ "$(uname -s)" = Darwin ] || die "the $CMD package is made on a Mac"
+  [ -z "$(g status --porcelain)" ] || die "uncommitted changes"
+  [ "$(cat "$ROOT/VERSION")" = "$V" ] || die "VERSION says $(cat "$ROOT/VERSION"): commit the new version first"
+  grep -q '^NUVIO_SUPABASE_URL=.' "$KEYS" && grep -q '^NUVIO_SUPABASE_ANON_KEY=.' "$KEYS" || die "no Nuvio settings in $KEYS: the package would have no Nuvio sign-in"
+  if [ "$CMD" = ios ]; then LIST=("${IOS_FILES[@]}"); else LIST=("${TVOS_FILES[@]}"); fi
+  mkdir -p "$D"; rm -f "$D/${LIST[0]}" "$D/${LIST[1]}" "$D/COMMIT.$CMD" "$D/MANIFEST.$CMD.sha256"
+  OUT="$D" bash "$ROOT/packaging/$CMD/pack.sh" --clean
+  for f in "${LIST[@]}"; do [ -f "$D/$f" ] || die "missing $f"; done
+  [ "$(shasum -a 256 "$D/${LIST[0]}" | cut -c1-64)" = "$(cut -c1-64 "$D/${LIST[1]}")" ] || die "${LIST[0]} does not match its .sha256"
+  g rev-parse HEAD > "$D/COMMIT.$CMD"
+  { echo "# commit $(g rev-parse HEAD)"; (cd "$D" && shasum -a 256 "${LIST[@]}"); } > "$D/MANIFEST.$CMD.sha256"
+  echo "built the $CMD IPA $V from $(cut -c1-7 "$D/COMMIT.$CMD"): copy ${LIST[0]}, its .sha256 and COMMIT.$CMD to dist/$V where the release is published"
+  ;;
 verify)
   c="${VERIFY_COMMIT:-$(g rev-parse HEAD)}"; PLATS=(webos android windows tizen); [ "${NO_MAC:-}" = 1 ] || PLATS+=(macos)
+  [ "${NO_APPLE:-}" = 1 ] || PLATS+=(ios tvos)
   for p in "${PLATS[@]}"; do
     case "$p" in webos) LIST=("${WEBOS_FILES[@]}");; android) LIST=("${ANDROID_FILES[@]}");; windows) LIST=("${WINDOWS_FILES[@]}");;
-      tizen) LIST=("${TIZEN_FILES[@]}");; macos) LIST=("${MAC_FILES[@]}");; esac
+      tizen) LIST=("${TIZEN_FILES[@]}");; macos) LIST=("${MAC_FILES[@]}");; ios) LIST=("${IOS_FILES[@]}");; tvos) LIST=("${TVOS_FILES[@]}");; esac
     m="$D/MANIFEST.$p.sha256"; [ -f "$m" ] || die "no MANIFEST.$p.sha256 in dist/$V"
     [ "$(sed -n 's/^# commit //p' "$m")" = "$c" ] || die "MANIFEST.$p.sha256 is from another commit"
     ! grep -v '^#' "$m" | grep -qvE '^[0-9a-f]{64}  [^ /]+$' || die "MANIFEST.$p.sha256 has a line that is not <sha256>  <name>"
@@ -127,7 +152,7 @@ verify)
   echo "verified $V: ${PLATS[*]} from $(cut -c1-7 <<<"$c")"
   ;;
 list)
-  LIST=("${FILES[@]}"); [ "${NO_MAC:-}" = 1 ] || LIST+=("${MAC_FILES[@]}"); printf '%s\n' "${LIST[@]}"
+  LIST=("${FILES[@]}"); [ "${NO_MAC:-}" = 1 ] || LIST+=("${MAC_FILES[@]}"); [ "${NO_APPLE:-}" = 1 ] || LIST+=("${IOS_FILES[@]}" "${TVOS_FILES[@]}"); printf '%s\n' "${LIST[@]}"
   ;;
 publish)
   NOTES="${3:-}"; [ -f "$NOTES" ] || die "no notes file"
@@ -139,6 +164,16 @@ publish)
     [ "$(cat "$D/COMMIT.macos" 2>/dev/null)" = "$(g rev-parse HEAD)" ] || die "the Mac's DMG was not built from this commit: run mac again"
     [ "$(sha256sum "$D/${MAC_FILES[0]}" | cut -c1-64)" = "$(cut -c1-64 "$D/${MAC_FILES[1]}")" ] || die "the Mac DMG does not match its .sha256"
     FILES+=("${MAC_FILES[@]}")
+  fi
+  if [ "${NO_APPLE:-}" = 1 ]; then echo "NO_APPLE=1: no iOS or tvOS IPA in this release (those apps stay on the last one that had them)"
+  else
+    for p in ios tvos; do
+      if [ "$p" = ios ]; then AL=("${IOS_FILES[@]}"); else AL=("${TVOS_FILES[@]}"); fi
+      for f in "${AL[@]}"; do [ -f "$D/$f" ] || die "missing dist/$V/$f: run tools/release.sh $p $V on a Mac and copy it here (or NO_APPLE=1)"; done
+      [ "$(cat "$D/COMMIT.$p" 2>/dev/null)" = "$(g rev-parse HEAD)" ] || die "the $p IPA was not built from this commit: run $p again"
+      [ "$(sha256sum "$D/${AL[0]}" | cut -c1-64)" = "$(cut -c1-64 "$D/${AL[1]}")" ] || die "the $p IPA does not match its .sha256"
+      FILES+=("${AL[@]}")
+    done
   fi
   [ -z "$(g status --porcelain)" ] || die "uncommitted changes"
   [ "$(sha256sum "$D/${FILES[0]}" | cut -c1-64)" = "$(cut -c1-64 "$D/${FILES[1]}")" ] || die "the IPK does not match its .sha256"
@@ -177,5 +212,5 @@ publish)
     git -C "$SITE" -c credential.helper= -c credential.helper='!gh auth git-credential' push -q "https://github.com/${SITE_SLUG:-betterstremio/betterstremio.github.io}.git" HEAD:main && echo "site: webOS listing $V pushed"
   else echo "NOTE: no site clone at $SITE: run tools/webos-feed.sh $V $NOTES <site> and push it, or TVs fall back to GitHub's API"; fi
   ;;
-*) die "usage: tools/release.sh build|mac|verify|list|publish X.Y.Z [NOTES.md]";;
+*) die "usage: tools/release.sh build|mac|ios|tvos|verify|list|publish X.Y.Z [NOTES.md]";;
 esac

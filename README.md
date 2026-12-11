@@ -48,6 +48,8 @@ Get the file for your device from [the latest release](https://github.com/better
 | Android phones and tablets (beta) | `_android-phone-beta.apk` | Android 7.0 or later |
 | Windows PC | `_windows_setup.exe`, or `_windows_portable.zip` | Windows 10 or 11, 64-bit |
 | Mac (beta) | `_macos-arm64.dmg` | Apple Silicon (M1 or newer), macOS 11 or later |
+| iPhone and iPad (sideloaded) | `_ios.ipa` | iOS 15 or later; sign it with AltStore, SideStore or Sideloadly |
+| Apple TV (sideloaded) | `_tvos.ipa` | tvOS 15 or later; sign it with your own Apple ID (Xcode's Devices window or a sideloading tool that does tvOS) |
 | Samsung TV (preview, not yet run on a Samsung TV) | `_tizen-beta.tpk` | Tizen 4 or later |
 
 `_android.apk` holds both Android CPU types and works on any of them.
