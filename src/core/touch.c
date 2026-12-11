@@ -83,6 +83,7 @@ typedef struct {
   float x, y, w, h;
   Scroller *sx, *sy;
   Pull *pull;
+  void (*track)(float frac);
 } Region;
 #define MAXREG 128
 static Region reg[MAXREG];
@@ -121,6 +122,13 @@ void touch_region(float x, float y, float w, float h, Scroller *sx, Scroller *sy
   r->sx = sx;
   r->sy = sy;
   r->pull = NULL;
+  r->track = NULL;
+}
+void touch_track(float x, float y, float w, float h, void (*fn)(float frac)) {
+  int at = nreg;
+  touch_region(x, y, w, h, NULL, NULL);
+  if (nreg > at)
+    reg[at].track = fn;
 }
 void touch_pull(float x, float y, float w, float h, Pull *p) {
   int at = nreg;
@@ -143,6 +151,8 @@ static struct {
   int hasHit;
   Scroller *drag;
   Pull *pull;
+  void (*track)(float frac);
+  float trackX, trackW; /* the rectangle's left edge and width, kept: the regions are made again each frame */
   float pullY0;
   float dragOff0, dragExtent;
   float sp[NS], st[NS];
@@ -200,6 +210,16 @@ void touch_down(float x, float y) {
   F.y0 = F.y = y;
   F.t0 = now_s();
   F.edge = app_swipe_back_ok() && (app_rtl() ? x > SB_W - EDGE : x < EDGE);
+  for (int i = nreg - 1; i >= 0; i--)
+    if (reg[i].track && reg_has(&reg[i], x, y)) { /* a segmented control: it follows the finger from the first touch */
+      F.track = reg[i].track;
+      F.trackX = reg[i].x;
+      F.trackW = reg[i].w;
+      F.caught = 1; /* (no tap, no long press, no scroll after it) */
+      F.track(fminf(1, fmaxf(0, (x - reg[i].x) / reg[i].w)));
+      app_touch();
+      return;
+    }
   const Hit *h = hit_at(x, y);
   if (h) {
     F.hit = *h;
@@ -276,6 +296,12 @@ void touch_move(float x, float y) {
     return;
   F.x = x;
   F.y = y;
+  if (F.track) {
+    F.moved = 1;
+    F.track(fminf(1, fmaxf(0, (x - F.trackX) / F.trackW)));
+    app_touch();
+    return;
+  }
   if (!F.moved) {
     float dx = x - F.x0, dy = y - F.y0;
     if (dx * dx + dy * dy < SLOP * SLOP)
@@ -318,6 +344,11 @@ void touch_up(float x, float y) {
     return;
   F.x = x;
   F.y = y;
+  if (F.track) {
+    F.track = NULL;
+    F.down = 0;
+    return;
+  }
   if (F.pull) {
     Pull *p = F.pull;
     float v = velocity();
