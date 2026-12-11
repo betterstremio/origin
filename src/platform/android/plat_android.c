@@ -133,6 +133,9 @@ void plat_pre_init(const char *appId) {
   SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, touch ? "0" : "1"); /* a TV's touch screen (rare): taps act as the pointer */
   SDL_SetHint(SDL_HINT_ACCELEROMETER_AS_JOYSTICK, "0");
   applog_start(dataDir);
+  const char *lastExit = getenv("SB_ANDROID_LAST_EXIT");
+  if (lastExit && *lastExit)
+    fprintf(stderr, "[android] previous process exit: %s\n", lastExit);
   fprintf(stderr, "[store] data in %s, assets in %s\n", dataDir, assetDir);
 }
 void plat_post_window(SDL_Window *w) {

@@ -82,9 +82,11 @@ public class MainActivity extends SDLActivity {
         setContentView(box);
     }
 
-    // the drawing's largest size: 1080p; SB_RES=720 (the launch intent, for testing) draws at 1280x720 and lets the TV's
-    // scaler stretch it, films keeping their own surface at full size. (Not the default: the slow frames on a 2 GB TV
-    // were the driver copying the vertex buffer, not the pixels - see SB_VTX_CLIENT_ARRAYS in target.h)
+    // Low-memory TVs (under 1200 MB, the same cut-off as the C-side tiers) draw the interface at 720p: it saves about
+    // 4.6 MB per 32-bit buffer and costs some sharpness through the TV scaler. Whether that is what stops the 1 GB
+    // sticks being killed is still unconfirmed (#47). It is no cure for slow frames on a 2 GB TV, where the cost was the
+    // driver copying the vertex buffer, not the pixels (see SB_VTX_CLIENT_ARRAYS in target.h).
+    // Video keeps its own full-size surface. The development launch option can still select a drawing size explicitly.
     static int maxW = 1920, maxH = 1080;
     static void pickDrawSize(Context c, Intent in) {
         String res = in != null ? in.getStringExtra("SB_RES") : null;
@@ -95,8 +97,11 @@ public class MainActivity extends SDLActivity {
             am.getMemoryInfo(mi);
             totalMb = mi.totalMem / (1024 * 1024);
         } catch (Exception e) { /* unknown: full size */ }
-        boolean light = "720".equals(res);
-        if (light) { maxW = 1280; maxH = 720; }
+        String memOverride = env.get("SB_MEMMB"); // the same development override plat_mem_total_mb() honours
+        if (memOverride != null) try { totalMb = Long.parseLong(memOverride.trim()); } catch (NumberFormatException e) { }
+        boolean light = "720".equals(res) || (res == null && !touch && totalMb > 0 && totalMb < 1200);
+        maxW = light ? 1280 : 1920;
+        maxH = light ? 720 : 1080;
         Log.i("StremioOrigin", "drawing at most " + maxW + "x" + maxH + " (" + totalMb + " MB)");
     }
 
@@ -334,6 +339,22 @@ public class MainActivity extends SDLActivity {
         return super.dispatchKeyEvent(e);
     }
 
+    void noteLastExit() {
+        env.remove("SB_ANDROID_LAST_EXIT");
+        if (android.os.Build.VERSION.SDK_INT < 30) return;
+        try {
+            android.app.ActivityManager am = getSystemService(android.app.ActivityManager.class);
+            java.util.List<android.app.ApplicationExitInfo> records = am.getHistoricalProcessExitReasons(null, 0, 1);
+            if (records.isEmpty()) return;
+            android.app.ApplicationExitInfo info = records.get(0);
+            setenv("SB_ANDROID_LAST_EXIT", ("reason=" + info.getReason() + " status=" + info.getStatus()
+                + " importance=" + info.getImportance() + " rssKb=" + info.getRss() + " at=" + info.getTimestamp()
+                + " desc=" + info.getDescription()).replace('\n', ' '));
+        } catch (Exception e) {
+            Log.d("StremioOrigin", "Previous process exit information unavailable");
+        }
+    }
+
     // ---- before SDL starts ----
     void prepareEnvironment(Intent intent) {
         try {
@@ -344,6 +365,7 @@ public class MainActivity extends SDLActivity {
             setenv("SB_DATA", data.getAbsolutePath());
             setenv("SB_LIBDIR", getApplicationInfo().nativeLibraryDir);
             setenv("SB_DEVICE", deviceName());
+            noteLastExit();
             Locale l = getResources().getConfiguration().getLocales().get(0);
             setenv("SB_LOCALE", l.getLanguage() + (l.getCountry().isEmpty() ? "" : "-" + l.getCountry()));
             setenv("SB_VSYNC", "1");          // Android's buffer queue paces frames to the display
