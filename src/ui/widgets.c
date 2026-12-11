@@ -556,13 +556,16 @@ static void card_art(const char *src, float x, float y, float w, float h, float 
     *shown = 1;
     return;
   } /* named: it can fly */
-  if (fit == 4 && tex)
+  if (fit == FIT_CONTAIN && tex)
     ph_surface(x, y, w, h, r); /* a contained logo leaves the box's edges clear: the card's own surface shows there */
   if (ph_picture(tex, x, y, w, h, r, WHITE_A(255)))
     *shown = 1; /* corners are in the picture: the plain program */
 }
+int card_is_channel(const Item *it) {
+  return sb_is_channel(it);
+}
 int card_fit(const Item *it, int wide) {
-  return it && !strcmp(it->type, "tv") ? 4 : wide ? 1 : 0; /* a channel's logo is contained, open or not */
+  return card_is_channel(it) ? FIT_CONTAIN : wide ? 1 : 0; /* a channel's logo is contained */
 }
 void card_prep(CardPrep *cp, const Item *it, int wide, const char *artOverride) {
   cp->lg = i18n_gen();
@@ -581,7 +584,7 @@ void card_prep(CardPrep *cp, const Item *it, int wide, const char *artOverride) 
     snprintf(cp->pre, sizeof cp->pre, "%s", artOverride);
   } /* the card shows the address as a poster; the fetch ahead asks for it as given */
   else {
-    if (wide && card_fit(it, 0) != 4)
+    if (wide && !card_is_channel(it))
 #if SB_IMG_WIDE_SHARP
       /* Windows: the open card's picture (TMDB's 780, live.metahub's 1280x720). The small one (TMDB's 300, metahub's
          480x270) showed soft on Continue Watching's 500x281 cards, sharp only when one opened; now both share one */
