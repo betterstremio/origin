@@ -45,7 +45,6 @@ static Ph P[NPG] = { { .kind = 0 },
                      { .kind = 1 },
                      { .kind = 1, .noHero = 1 } };
 static Scroller chipsS;
-static int tabGone; /* a tab was hidden in Settings while its page was open or the one Back returns to */
 static Ph *cur(void) {
   if (SCR == SCR_COL)
     return &P[PG_COL];
@@ -64,11 +63,17 @@ static Ph *cur(void) {
     return &P[PG_SHOWS];
   }
 }
+static int chips_any(void) { /* every tab off: no strip */
+  for (int t = 1; t <= 5; t++)
+    if (phone_tab_on(t))
+      return 1;
+  return 0;
+}
 /* where the page's own content begins: under the top bar and, on Home and the tab pages, the chips */
 static float top_h(const Ph *p) {
   if (phone_is_tablet())
     return p->kind == 2 ? phone_top_inset() + PH_TOPBAR : phone_content_top();
-  return phone_top_inset() + PH_TOPBAR + (p->kind == 2 ? 0 : PH_CHIPS);
+  return phone_top_inset() + PH_TOPBAR + (p->kind == 2 || !chips_any() ? 0 : PH_CHIPS);
 }
 
 /* the sizes, from the canvas: about three and a third posters across a phone, more on a tablet */
@@ -272,16 +277,10 @@ void phone_home_top(int scr) {
   if (scr == SCR_HOME || scr == SCR_DISC)
     scroller_to(&(scr == SCR_DISC ? cur() : &P[PG_HOME])->page, 0);
 }
-/* Settings hid a tab that is open (or that Back would return to): the next time that page is shown, Home is */
-void phone_tab_gone(int dtype) {
-  if (board_disc_type() == dtype)
-    tabGone = 1;
-}
 /* the chips: a tap on one opens its page; from Home it is a new page (Back then lands on Home), from another tab it
    replaces the page */
 static void chip_act(int t, int b) {
   (void)b;
-  tabGone = 0;
   if (SCR == SCR_DISC && board_disc_type() == t)
     return;
   board_disc_type_set(t);
@@ -297,13 +296,6 @@ static void chips_close(int a, int b) {
 }
 
 static void tick(float dt) {
-  if (SCR == SCR_DISC && board_disc_type() == 5 && !phone_tab_on(5)) /* the last Live TV catalogue went */
-    tabGone = 1;
-  if (SCR == SCR_DISC && tabGone) {
-    tabGone = 0;
-    phone_go_tab(SCR_HOME);
-    return;
-  }
   Ph *p = cur();
   int kind = p->kind;
   if (p->gen != board_ph_gen(kind))
@@ -563,6 +555,8 @@ static void chips_draw(Ph *p, int onTab, float k) {
   } C[] = { { 1, "Shows" }, { 2, "Movies" }, { 4, "Anime" }, { 3, "Catalogue" }, { 5, "Live TV" } };
   (void)p;
   (void)k;
+  if (!chips_any())
+    return;
   hit_shield(0, ti + PH_TOPBAR, SB_W, PH_CHIPS);
   float cx = x0 - chipsS.off, c0 = cx, onX = -1, onW = 0;
   touch_region(0, y, SB_W, 36, &chipsS, NULL);

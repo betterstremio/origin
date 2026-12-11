@@ -161,9 +161,12 @@ typedef struct {
   int laidOut;
 } TopNav;
 extern TopNav topNav;
-int app_catalogue_on(void); /* the Catalogue tab is shown (Settings > Appearance) */
-int app_anime_on(void); /* the Anime tab is shown (Settings > Appearance, off by default) */
-void topnav_relayout(void); /* the bar's words changed (the Catalogue switch): laid out again */
+int app_catalogue_on(void); /* the Catalogue tab is shown (Settings > Tabs) */
+int app_anime_on(void); /* the Anime tab is shown (Settings > Tabs, off by default) */
+/* a Discover tab, by board_disc_type (1 Shows, 2 Movies, 3 Catalogue, 4 Anime, 5 Live TV), is shown: its switch in
+   Settings > Tabs is on and, for Live TV, an addon offers a live catalogue */
+int app_disc_tab_on(int dtype);
+void topnav_relayout(void); /* the bar's words changed (a Tabs switch): laid out again */
 void topnav_focus(void);
 void topnav_leave(void); /* the content takes the focus (the pointer): the bar unlit */
 void topnav_draw(void);

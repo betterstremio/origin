@@ -358,7 +358,7 @@ static const Opt ACCENT_OPTS[] = { { "logo", "From the logo" },
                                    { "blue", "Blue" },
                                    { "indigo", "Indigo" },
                                    { "graphite", "Graphite" } };
-#define NCAT 13
+#define NCAT 14
 /* Preferences' and Autoplay's rows (the rows as built; prefS and autoS are the ones shown) */
 enum { PB_AUTO, PB_LANG, PB_BEST, PB_ORIG, PB_SUBS, PB_RES, PB_QUAL, PB_TYPE, PB_ONLY, PB_N };
 enum { AB_ON, AB_MODE, AB_NOLANG, AB_ORDER, AB_N };
@@ -377,6 +377,7 @@ static Setting playBase[13], playS[13];
 static Setting subsS[15];
 static Setting audS[3];
 static Setting lookS[7];
+static Setting tabS[5];
 static Setting langS[2];
 static Setting keyS[5];
 static Setting addonS[MAX_ADDON_ROWS];
@@ -1361,16 +1362,20 @@ static void build(void) {
         "The posters your addons give, or each title\xe2\x80\x99s wide picture cut to fit the card", POSC, 2,
         "original");
   set_s(&lookS[nlook++], "posterShine", "Card shine", "The light that sweeps across a focused card", OO, 2, "true");
-  set_s(&lookS[nlook++], "catalogueTab", "Catalogue tab",
-        "Collections and your addons\xe2\x80\x99 catalogues in their own tab", OO, 2, "true");
-  set_s(&lookS[nlook++], "animeTab", "Anime tab", "Anime in its own tab. Uses Anime Kitsu on this device.", OO, 2,
-        "false");
   if (saver_allowed())
     set_s(&lookS[nlook++], "ssDelay", "Screensaver",
           "After a while without a key, the titles of the moment fill the screen", SS_OPTS, 5, "5");
 #if SB_WINDOWED
   set_s(&lookS[nlook++], "uiScale", "Interface size", "Smaller fits more on the screen", UISC, 4, "100");
 #endif
+  /* Tabs: each Discover tab, in the bar's order (Home, Search and My List are always there). Catalogue and Anime keep
+     the keys they had under Appearance, so a choice made there stays */
+  set_s(&tabS[0], "showsTab", "Shows", "", OO, 2, "true");
+  set_s(&tabS[1], "moviesTab", "Movies", "", OO, 2, "true");
+  set_s(&tabS[2], "animeTab", "Anime", "Anime in its own tab. Uses Anime Kitsu on this device.", OO, 2, "false");
+  set_s(&tabS[3], "catalogueTab", "Catalogue", "Collections and your addons\xe2\x80\x99 catalogues in their own tab",
+        OO, 2, "true");
+  set_s(&tabS[4], "liveTab", "Live TV", "Shown when an addon offers a Live TV catalogue", OO, 2, "false");
   /* language names are shown in their own language, never translated */
   set_s(&langS[0], "uiLang", "Language", "The app restarts in the new language", NULL, 0, "auto");
   {
@@ -1412,7 +1417,8 @@ static void build(void) {
     { "Watch", "Subtitles", "set_subs", "Size, colour, opacity, background, provider", "subs", subsS, nsubs, 0 },
     { "Watch", "Audio", "set_aud", "DTS, interface sounds", NULL, audS, naud, 0 },
     { "Watch", "For You", "g_spark", "Recommendations on Home, region, languages", NULL, recsS, nr, 0 },
-    { "Screens", "Appearance", "set_look", "Accent colour, Catalogue tab, Anime tab", "look", lookS, nlook, 0 },
+    { "Screens", "Appearance", "set_look", "Accent colour, poster cards, card shine", "look", lookS, nlook, 0 },
+    { "Screens", "Tabs", "set_tabs", "Choose which tabs to show", NULL, tabS, 5, 0 },
     { "Screens", "Language", "set_lang", "The language of the app", NULL, langS, nl, 0 },
     { "Account and system", "Account", "set_acct", "Stremio or Nuvio, and your profiles", NULL, profS, nprof, 0 },
     { "Account and system", "Addons", "set_addon", "", NULL, addonS, na, 0 },
@@ -1640,31 +1646,22 @@ static void on_speed(int ok, double mbps, void *ud) {
   store_set("autoBest", "true");
   toast(T1("Your connection: {n} Mbps. Play now starts the best stream", "n", store_get("netMbps", "0")), 3800, NULL);
 }
-/* the bar's words change; the tab's page, were it the one to go back to, becomes Shows */
-static void catalogue_tab_changed(void) {
+/* Settings > Tabs: the bar's words come and go (a tab's page that was open, or that Back returns to, is left by
+   app_go). The Anime tab also keeps the Kitsu addon on this device (not in the account), and the recommendations
+   leave anime out of Shows and Movies */
+static void tabs_changed(const char *k) {
+  if (strcmp(k, "showsTab") && strcmp(k, "moviesTab") && strcmp(k, "animeTab") && strcmp(k, "catalogueTab") &&
+      strcmp(k, "liveTab"))
+    return;
   topnav_relayout();
-  if (!app_catalogue_on() && board_disc_type() == 3) {
-    if (form_touch())
-      phone_tab_gone(3);
-    board_disc_type_set(1);
-  }
-}
-/* the Anime tab: its word on the bar, the Kitsu addon kept on this device (not in the account), the recommendations
-   leaving anime out of Shows and Movies */
-static void anime_tab_changed(void) {
+  if (strcmp(k, "animeTab"))
+    return;
   int on = app_anime_on();
-  topnav_relayout();
   anime_addon_set(on);
   recs_set_no_anime(on);
   board_anime_changed();
-  if (!on) {
-    if (board_disc_type() == 4) {
-      if (form_touch())
-        phone_tab_gone(4);
-      board_disc_type_set(1);
-    }
+  if (!on)
     board_anime_off();
-  }
 }
 int settings_apply_pref(const char *k, const char *v) {
   if (!strcmp(store_get(k, ""), v))
@@ -1702,10 +1699,7 @@ int settings_apply_pref(const char *k, const char *v) {
     form_safe_refresh();
   }
 #endif
-  if (!strcmp(k, "catalogueTab"))
-    catalogue_tab_changed();
-  if (!strcmp(k, "animeTab"))
-    anime_tab_changed();
+  tabs_changed(k);
   if (!strcmp(k, "netLogs"))
     net_logs_set(v);
   if (!strcmp(k, "updAuto"))
@@ -1840,10 +1834,7 @@ static void set_val(Setting *o, const char *v, int dir) {
   } /* the same place, in the new language */
   store_set(o->k, v);
   S.dirty = 1;
-  if (!strcmp(o->k, "catalogueTab"))
-    catalogue_tab_changed();
-  if (!strcmp(o->k, "animeTab"))
-    anime_tab_changed();
+  tabs_changed(o->k);
   if (!strcmp(o->k, "netLogs"))
     net_logs_set(v);
   if (!strcmp(o->k, "updAuto"))
