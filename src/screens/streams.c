@@ -37,7 +37,6 @@
 #define DS_MAX 6 /* a row's words: at most this many lines, then an ellipsis */
 enum { R_PLAIN, R_RESUME, R_BEST };
 #define SRC_MAX 40 /* streams kept per addon (the most it can show) */
-#define TIER_HIDDEN 4 /* a stream in another audio language than "Sources in these languages only" allows: kept, not listed */
 typedef struct {
   char name[96];
   Stream *items;
@@ -124,14 +123,13 @@ int streams_open(void) {
   return S.open;
 }
 static void count_redo(void) {
-  int n = 0, hid = 0;
+  int n = 0;
+  S.hidden = 0;
   for (int g = 0; g < S.ng; g++)
     if (!S.groups[g].resume) {
       n += S.groups[g].n;
-      for (int i = 0; i < S.groups[g].nsrc; i++)
-        hid += S.groups[g].tier[i] == TIER_HIDDEN;
+      S.hidden += best_tiers_hidden(S.groups[g].tier, S.groups[g].nsrc);
     }
-  S.hidden = hid;
   S.total = n;
   S.chipsLaid = 0;
 }
@@ -329,12 +327,9 @@ static void focus_save(void) {
       S.fixOrd = S.groups[g].iord[j];
     }
 }
-static int src_tier(const Stream *s) {
-  return !S.showAll && best_stream_hidden(s) ? TIER_HIDDEN : best_lang_tier(s, &S.langs);
-}
 static int src_add(Group *g, const Stream *arr, int n) {
   for (int i = 0; i < n; i++) {
-    int t = src_tier(&arr[i]), at = g->nsrc;
+    int t = best_src_tier(&arr[i], &S.langs, S.showAll), at = g->nsrc;
     if (g->nsrc >= SRC_MAX) {
       at = -1; /* full: it takes the place of the last one in the worst tier, if that is worse than its own */
       for (int q = 0; q < g->nsrc; q++)
@@ -359,7 +354,7 @@ static int src_add(Group *g, const Stream *arr, int n) {
 static void derive(int gIdx) {
   Group *g = &S.groups[gIdx];
   int lim = S.per + (gIdx <= S.extra), ord[SRC_MAX], m = 0;
-  for (int t = 0; t <= 3; t++) /* each tier in the order the addon sent it */
+  for (int t = 0; t < BEST_TIER_HIDDEN; t++) /* each tier in the order the addon sent it */
     for (int pass = 0, last = -1; pass < g->nsrc; pass++) {
       int pick = -1;
       for (int i = 0; i < g->nsrc; i++)
@@ -375,7 +370,7 @@ static void derive(int gIdx) {
     const Stream *all[SRC_MAX];
     int na = 0;
     for (int i = 0; i < g->nsrc; i++)
-      if (g->tier[i] != TIER_HIDDEN)
+      if (g->tier[i] != BEST_TIER_HIDDEN)
         all[na++] = &g->src[i];
     const Stream *b =
         best_pick_l(all, na, best_dur(sb_meta_cached(S.type, S.id), S.type), NULL, -1, NULL, &S.langs);
@@ -423,7 +418,7 @@ static int langs_refresh(void) {
     if (G->resume)
       continue;
     for (int i = 0; i < G->nsrc; i++)
-      G->tier[i] = (signed char)src_tier(&G->src[i]);
+      G->tier[i] = (signed char)best_src_tier(&G->src[i], &S.langs, S.showAll);
     G->bestOk = 0;
     if (G->nsrc)
       derive(g);
@@ -438,7 +433,7 @@ static void show_all(void) {
     if (G->resume)
       continue;
     for (int i = 0; i < G->nsrc; i++)
-      G->tier[i] = (signed char)src_tier(&G->src[i]);
+      G->tier[i] = (signed char)best_src_tier(&G->src[i], &S.langs, S.showAll);
     G->bestOk = 0;
     if (G->nsrc)
       derive(g);
@@ -501,6 +496,20 @@ static void on_done(int total, void *ud) {
 }
 static int key(int k);
 static void tick(float dt);
+/* a rounded pill with an icon and a word: focused (accent) or resting (rest); w is the width it needs */
+static void draw_pill(float px, float py, float w, float h, int focused, uint32_t rest, const char *icon, const char *lb,
+                      int rtl, int al) {
+  uint32_t fg = focused ? ACC_FG : WHITE_A(240);
+  if (focused) {
+    gfx_rrect(px, py, w, h, h / 2, ACC | 0xff000000u);
+    gfx_ring_out(px, py, w, h, h / 2, 4, acc_a(0.34f));
+  } else {
+    gfx_rrect(px, py, w, h, h / 2, rest);
+    gfx_ring(px, py, w, h, h / 2, 1, WHITE_A(46));
+  }
+  icon_draw(icon, rtl ? px + w - 14 - 24 : px + 14, py + 8, 24, fg);
+  text_draw(lb, rtl ? px + w - 46 : px + 46, py + (h - text_line_height(21)) / 2, 21, 600, fg, 0, 0, al);
+}
 static void draw(void);
 static int sheet_menu(void);
 static Screen sheet = { NULL, NULL, key, tick, draw, NULL, NULL, NULL, NULL, NULL, sheet_menu };
@@ -1250,16 +1259,7 @@ static void draw(void) {
             px = rtl ? lx - ew - 20 - w : lx + ew + 20, py = y + th / 2 - h / 2, nx = f ? nudge_x(&S.nudge) : 0;
       hit_add(px, py, w, h, NULL, ep_act, 0, 0);
       gfx_offset_push(nx, 0);
-      if (f) {
-        gfx_rrect(px, py, w, h, h / 2, ACC | 0xff000000u);
-        gfx_ring_out(px, py, w, h, h / 2, 4, acc_a(0.34f));
-      } else {
-        gfx_rrect(px, py, w, h, h / 2, on ? acc_a(0.4f) : WHITE_A(20));
-        gfx_ring(px, py, w, h, h / 2, 1, WHITE_A(46));
-      }
-      uint32_t fg = f ? ACC_FG : WHITE_A(240);
-      icon_draw(on ? "check" : "eye", rtl ? px + w - 14 - 24 : px + 14, py + 8, 24, fg);
-      text_draw(lb, rtl ? px + w - 46 : px + 46, py + (h - text_line_height(21)) / 2, 21, 600, fg, 0, 0, al);
+      draw_pill(px, py, w, h, f, on ? acc_a(0.4f) : WHITE_A(20), on ? "check" : "eye", lb, rtl, al);
       gfx_offset_pop();
     }
   }
@@ -1282,17 +1282,7 @@ static void draw(void) {
       float th = 40, w = 36 + 10 + text_width(lb, 21, 600, 0) + 22, py = my + nl * 36 + 18,
             px = rtl ? lx - w : lx;
       hit_act(px, py, w, th, show_all_act, 0, 0);
-      int f = S.zone != 2; /* (the only thing to press: focused unless the Watched pill has the focus) */
-      uint32_t fg = f ? ACC_FG : WHITE_A(240);
-      if (f) {
-        gfx_rrect(px, py, w, th, th / 2, ACC | 0xff000000u);
-        gfx_ring_out(px, py, w, th, th / 2, 4, acc_a(0.34f));
-      } else {
-        gfx_rrect(px, py, w, th, th / 2, WHITE_A(20));
-        gfx_ring(px, py, w, th, th / 2, 1, WHITE_A(46));
-      }
-      icon_draw("eye", rtl ? px + w - 14 - 24 : px + 14, py + 8, 24, fg);
-      text_draw(lb, rtl ? px + w - 46 : px + 46, py + (th - text_line_height(21)) / 2, 21, 600, fg, 0, 0, al);
+      draw_pill(px, py, w, th, S.zone != 2, WHITE_A(20), "eye", lb, rtl, al); /* (focused unless the Watched pill is) */
     } else
       text_draw(m, rtl ? lx - 22 : lx + 22, 28 + 8 * (1 - S.msgA.v), 26, 400, WHITE_A((int)(199 * S.msgA.v)), 0,
                 LW - 44, al);

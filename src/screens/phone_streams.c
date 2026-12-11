@@ -29,7 +29,6 @@
 #define MAXI (STREAMS_MAX_KEPT + 2) /* resume and best-pick rows */
 enum { R_PLAIN, R_RESUME, R_BEST };
 #define SRC_MAX 60 /* streams kept per addon (the most it can show) */
-#define TIER_HIDDEN 4 /* in another audio language than "Sources in these languages only" allows: kept, not listed */
 typedef struct {
   char name[96];
   Stream *items;
@@ -57,7 +56,6 @@ static struct {
   BestLangs langs; /* this title's audio languages */
   unsigned langVer;
   int showAll, hidden; /* showAll: "Show all sources" was tapped for this list; hidden: what the language setting hides */
-  char onlySig[96];
   int sort; /* 0 the addons' own order, in sections; 1 best first, one list */
   int detail; /* the row whose raw text is open, -1 none */
   char raw[1400];
@@ -99,15 +97,11 @@ static void tags_read(void) {
   for (int i = 0; i < S.n; i++)
     best_stream_tags(S.items[i], &S.langs, S.title, &S.tag[i]);
 }
-static int src_tier(const Stream *s) {
-  return !S.showAll && best_stream_hidden(s) ? TIER_HIDDEN : best_lang_tier(s, &S.langs);
-}
 static void rebuild(void) {
   int n = 0;
   S.hidden = 0;
   for (int g = 0; g < S.ng; g++)
-    for (int i = 0; i < S.g[g].nsrc; i++)
-      S.hidden += S.g[g].tier[i] == TIER_HIDDEN;
+    S.hidden += best_tiers_hidden(S.g[g].tier, S.g[g].nsrc);
   if (S.hasResume && S.filter < 0) {
     S.items[n] = &S.resume;
     S.kind[n] = R_RESUME;
@@ -177,7 +171,7 @@ static void rebuild(void) {
    addon sent, again when the languages change */
 static int src_add(Group *g, const Stream *arr, int n) {
   for (int i = 0; i < n; i++) {
-    int t = src_tier(&arr[i]), at = g->nsrc;
+    int t = best_src_tier(&arr[i], &S.langs, S.showAll), at = g->nsrc;
     if (g->nsrc >= SRC_MAX) {
       at = -1; /* full: it takes the place of the last one in the worst tier, if that is worse than its own */
       for (int q = 0; q < g->nsrc; q++)
@@ -202,7 +196,7 @@ static int src_add(Group *g, const Stream *arr, int n) {
 static void derive(int gi) {
   Group *g = &S.g[gi];
   int lim = S.per + (gi < S.extra), ord[SRC_MAX], m = 0;
-  for (int t = 0; t <= 3; t++)
+  for (int t = 0; t < BEST_TIER_HIDDEN; t++)
     for (int last = -1;;) {
       int pick = -1;
       for (int i = 0; i < g->nsrc; i++)
@@ -218,7 +212,7 @@ static void derive(int gi) {
     const Stream *all[SRC_MAX];
     int na = 0;
     for (int i = 0; i < g->nsrc; i++)
-      if (g->tier[i] != TIER_HIDDEN)
+      if (g->tier[i] != BEST_TIER_HIDDEN)
         all[na++] = &g->src[i];
     const Stream *b =
         best_pick_l(all, na, best_dur(sb_meta_cached(S.type, S.id), S.type), NULL, -1, NULL, &S.langs);
@@ -259,7 +253,7 @@ static void langs_refresh(void) {
   S.langs = L;
   for (int g = 0; g < S.ng; g++) {
     for (int i = 0; i < S.g[g].nsrc; i++)
-      S.g[g].tier[i] = (signed char)src_tier(&S.g[g].src[i]);
+      S.g[g].tier[i] = (signed char)best_src_tier(&S.g[g].src[i], &S.langs, S.showAll);
     if (S.g[g].nsrc)
       derive(g);
   }
@@ -561,7 +555,7 @@ static void show_all_act(int a, int b) {
   S.showAll = 1;
   for (int g = 0; g < S.ng; g++) {
     for (int i = 0; i < S.g[g].nsrc; i++)
-      S.g[g].tier[i] = (signed char)src_tier(&S.g[g].src[i]);
+      S.g[g].tier[i] = (signed char)best_src_tier(&S.g[g].src[i], &S.langs, S.showAll);
     if (S.g[g].nsrc)
       derive(g);
   }
@@ -784,7 +778,7 @@ static void draw(void) {
     snprintf(m, sizeof m, "%s (%d)", T("Asking your addons"), S.pending);
     text_draw(m, x0 + W / 2, yy + 8, PH_TX_BODY, 600, PH_TXT2, 0, W - 32, ALIGN_CENTER);
     yy += 40;
-  } else if (!found && S.hidden > 0 && !S.showAll) { /* every stream that came is in a language left out by Settings */
+  } else if (!found && S.filter < 0 && S.hidden > 0 && !S.showAll) { /* every stream that came is in a language left out by Settings */
     char cnt[16];
     snprintf(cnt, sizeof cnt, "%d", S.hidden);
     float cy = yy + 56;
