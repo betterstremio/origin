@@ -1588,6 +1588,22 @@ int main(int argc, char **argv) {
       glFinish();
     Uint64 tG1 = SDL_GetPerformanceCounter();
     GL_SWAP(win);
+#if SB_FOLLOW_DRAWABLE
+    { /* iOS lays the GL surface out a moment after it reports the window's new size (a turn of the iPad): the size
+         asked at the event was the old one, and no event follows. It is asked again every frame, and a different answer
+         is sent as the resize event it should have been. */
+      int gw, gh;
+      GL_SIZE(win, &gw, &gh);
+      if (gw > 0 && gh > 0 && (gw != dw || gh != dh)) {
+        SDL_Event r;
+        SDL_zero(r);
+        r.type = SDL_WINDOWEVENT;
+        r.window.event = SDL_WINDOWEVENT_SIZE_CHANGED;
+        SDL_GetWindowSize(win, &r.window.data1, &r.window.data2);
+        SDL_PushEvent(&r);
+      }
+    }
+#endif
 #if SB_WEBOS
     if (resizeAfterSwap) { /* a resize may be applied by the swap itself: ask the surface again once it has */
       resizeAfterSwap = 0;

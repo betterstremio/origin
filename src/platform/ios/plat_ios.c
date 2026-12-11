@@ -85,11 +85,14 @@ void plat_pre_init(const char *appId) {
 }
 void plat_post_window(SDL_Window *w) {
   sw = w;
-  int ww = 0, pw = 0, ph = 0;
-  SDL_GetWindowSize(w, &ww, &ph);
+  int ww = 0, wh = 0, pw = 0, ph = 0;
+  SDL_GetWindowSize(w, &ww, &wh);
   SDL_GL_GetDrawableSize(w, &pw, &ph);
-  if (ww > 0 && pw > 0) /* surface pixels per point: iOS's point is about Android's dp */
-    form_set_density((float)pw / (float)ww);
+  /* the long sides are compared: at the start the window can still be in the other orientation than the surface (an
+     iPad reports 834x1194 points while the surface is already 2388x1668) */
+  int wl = ww > wh ? ww : wh, pl = pw > ph ? pw : ph;
+  if (wl > 0 && pl > 0) /* surface pixels per point: iOS's point is about Android's dp */
+    form_set_density((float)pl / (float)wl);
   SDL_ShowWindow(w);
 }
 void plat_cursor_visible(int on) {
