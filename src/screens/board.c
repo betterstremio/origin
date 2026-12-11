@@ -3372,7 +3372,7 @@ static void prep_check(Row *r) {
   r->cpCrop = pc;
 }
 static int card_cuttable(const Row *r, const Item *it) {
-  return !r->wide && !r->ntiles && !r->poster && strncmp(it->id, "anilist:", 8);
+  return !r->wide && !r->ntiles && !r->poster && strncmp(it->id, "anilist:", 8) && strcmp(it->type, "tv"); /* (a channel's logo is never cut) */
 }
 /* the card shows its wide picture cut at the subject (pre: the small picture's crop first, fetched ahead; art: the
    sharp one when the queue is idle); 0 when the title has no wide picture */
@@ -3502,8 +3502,8 @@ static void row_far_ahead(Row *r) {
   if (r->col >= 0 && r->col < n) {
     char bu[512];
     int fw = r->wide ? cw : (int)CARD_OPEN_W;
-    if (sb_bg_card(&r->items.items[r->col], bu, sizeof bu)[0] && img_seen_shaped(bu, fw, ch, CARD_R, 1))
-      img_ahead_shaped(bu, fw, ch, CARD_R, 1); /* the one the box shows, including in landscape rows */
+    if (sb_bg_card(&r->items.items[r->col], bu, sizeof bu)[0] && img_seen_shaped(bu, fw, ch, CARD_R, card_fit(&r->items.items[r->col], 1)))
+      img_ahead_shaped(bu, fw, ch, CARD_R, card_fit(&r->items.items[r->col], 1)); /* the one the box shows, including in landscape rows */
   }
   img_prefetch_mode(0);
   fill_far(asked, have);
@@ -3534,7 +3534,7 @@ static void row_ahead(Row *r, int cw, int ch) {
       if (d && (img_budget_mb() < 80 || !img_has_room()))
         continue;
       if (sb_bg_card(&r->items.items[i], bu, sizeof bu)[0])
-        img_ahead_shaped(bu, (int)CARD_OPEN_W, ch, CARD_R, 1);
+        img_ahead_shaped(bu, (int)CARD_OPEN_W, ch, CARD_R, card_fit(&r->items.items[i], 1));
       continue;
     }
     if (!cp || !cp->crop)
@@ -3856,14 +3856,14 @@ static void card_wide(Board *b, const Row *r, const Item *it, const CardPrep *cp
   const char *cu = crop && img_shaped_loaded(cp->art, (int)cw, (int)ch, CARD_R, 3) ? cp->art : crop ? cp->pre : "";
   float fc = crop ? img_shaped_focal(cu, (int)cw, (int)ch, CARD_R, 3) : -1; /* (the same from either: 64 columns) */
   int fw = r->wide ? (int)cw : (int)CARD_OPEN_W;
-  GLuint bt = img_get_shaped(bu, fw, (int)ch, CARD_R, 1);
+  GLuint bt = img_get_shaped(bu, fw, (int)ch, CARD_R, card_fit(it, 1));
   if (ph_hold())
     bt = 0;
   float fade = bt ? gfx_tex_fade(bt) : 0;
   char su[512];
   GLuint sm = 0;
   if (fade < 1 && !r->wide && sb_bg_small(it, su, sizeof su)[0] && strcmp(su, bu)) {
-    sm = img_get_shaped(su, WIDE_SM_W, WIDE_SM_H, CARD_R * 0.4f, 1);
+    sm = img_get_shaped(su, WIDE_SM_W, WIDE_SM_H, CARD_R * 0.4f, card_fit(it, 1));
     if (ph_hold())
       sm = 0;
   }
@@ -3904,12 +3904,14 @@ static void card_wide(Board *b, const Row *r, const Item *it, const CardPrep *cp
     wx = rtl ? ox + ow - fw + ((float)fw - cw - left) * (1 - t) : ox - left * (1 - t);
   }
   if (fade < 1 && (!sm || gfx_tex_fade(sm) < 1 || ek < 0.999f)) {
-    if (img_shaped_failed(bu, fw, (int)ch, CARD_R, 1) && !ph_hold())
+    if (img_shaped_failed(bu, fw, (int)ch, CARD_R, card_fit(it, 1)) && !ph_hold())
       ph_surface(ox, cy, ow, ch, CARD_R);
     else
       ph_box(ox, cy, ow, ch, CARD_R);
   }
   gfx_clip_push(ox, cy, ow, ch);
+  if (bt && card_fit(it, 1) == 4)
+    ph_surface(ox, cy, ow, ch, CARD_R); /* a contained logo: the card's own surface shows around it */
   if (sm)
     gfx_image(sm, wx, cy, (float)fw, ch, 0, WHITE_A((int)(255 * ek)), 0, 0, 1, 1);
   if (fc >= 0 && fade < 1 && ek < 0.999f && !ph_hold()) {
@@ -4049,15 +4051,15 @@ static void row_draw(Board *b, Row *r, int ri, float y, int near, float rowA) {
       if (i < 0 || i >= r->items.n)
         continue;
       const Item *wi = &r->items.items[i];
-      if (!sb_bg_card(wi, wideSrc, sizeof wideSrc)[0] || img_shaped_loaded(wideSrc, fw0, (int)ch, CARD_R, 1))
+      if (!sb_bg_card(wi, wideSrc, sizeof wideSrc)[0] || img_shaped_loaded(wideSrc, fw0, (int)ch, CARD_R, card_fit(wi, 1)))
         continue;
       img_prefetch_mode(d != 0 || !active);
       if (!r->wide && sb_bg_small(wi, smallSrc, sizeof smallSrc)[0] && strcmp(smallSrc, wideSrc))
-        img_get_shaped(smallSrc, WIDE_SM_W, WIDE_SM_H, CARD_R * 0.4f, 1);
+        img_get_shaped(smallSrc, WIDE_SM_W, WIDE_SM_H, CARD_R * 0.4f, card_fit(wi, 1));
       if (landed && d == 0)
-        img_urgent_shaped(wideSrc, fw0, (int)ch, CARD_R, 1);
+        img_urgent_shaped(wideSrc, fw0, (int)ch, CARD_R, card_fit(wi, 1));
       else if (d == 0 || (active && d <= 2 && img_has_room()))
-        img_get_shaped(wideSrc, fw0, (int)ch, CARD_R, 1);
+        img_get_shaped(wideSrc, fw0, (int)ch, CARD_R, card_fit(wi, 1));
     }
     img_prefetch_mode(0);
   }
@@ -4209,7 +4211,7 @@ static void home_pin(Board *b) {
     if (r->col >= 0 && r->col < r->items.n) {
       char bu[512];
       img_pin_shaped(sb_bg_card(&r->items.items[r->col], bu, sizeof bu), r->wide ? cw : (int)CARD_OPEN_W, ch, CARD_R,
-                     1);
+                     card_fit(&r->items.items[r->col], 1));
     }
     for (int c = 0; c < 14 && c < r->items.n; c++) {
       int hold;

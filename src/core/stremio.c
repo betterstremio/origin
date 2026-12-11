@@ -1180,6 +1180,10 @@ const char *sb_poster_of(const Item *it, char *buf, size_t cap) {
     snprintf(buf, cap, "https://images.metahub.space/poster/medium/%s/img", it->id);
     return buf;
   }
+  if (!strcmp(it->type, "tv") && it->logo[0]) {
+    copy_str(buf, cap, it->logo); /* a channel with no poster: its logo is the picture it has */
+    return buf;
+  }
   buf[0] = 0;
   return buf;
 }
@@ -1188,6 +1192,8 @@ static const char *bg_of(const Item *it, char *buf, size_t cap) {
     copy_str(buf, cap, it->background);
   else if (sb_is_imdb(it->id))
     snprintf(buf, cap, "https://images.metahub.space/background/medium/%s/img", it->id);
+  else if (!strcmp(it->type, "tv") && it->logo[0] && !it->poster[0])
+    copy_str(buf, cap, it->logo); /* a channel with no poster: its logo is the picture it has */
   else
     copy_str(buf, cap, it->poster);
   return buf;

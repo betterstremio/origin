@@ -81,6 +81,69 @@ static unsigned char *resample(const unsigned char *src, int w, int h, float cx,
 static unsigned char *downscale(const unsigned char *src, int w, int h, int nw, int nh) {
   return resample(src, w, h, 0, 0, (float)w, (float)h, nw, nh);
 }
+/* fit 4 (a logo, contained): the colour weighted by its alpha so a transparent border leaves no dark or light rim; a
+   shrink is the area average, a growth (never past 2x) is bilinear, not repeated pixels */
+static unsigned char *contain_scale(const unsigned char *src, int w, int h, int nw, int nh) {
+  unsigned char *out = malloc((size_t)nw * nh * 4);
+  if (!out)
+    return NULL;
+  float fx = (float)w / nw, fy = (float)h / nh;
+  for (int y = 0; y < nh; y++)
+    for (int x = 0; x < nw; x++) {
+      float r = 0, g = 0, b = 0, a = 0, n = 0;
+      float sx0, sx1, sy0, sy1;
+      if (fx > 1 || fy > 1) { /* the source span of this pixel */
+        sx0 = x * fx, sx1 = (x + 1) * fx, sy0 = y * fy, sy1 = (y + 1) * fy;
+      } else { /* bilinear: the 2x2 around the pixel's centre */
+        float cx = (x + 0.5f) * fx - 0.5f, cy = (y + 0.5f) * fy - 0.5f;
+        int x0 = (int)floorf(cx), y0 = (int)floorf(cy);
+        float tx = cx - x0, ty = cy - y0;
+        for (int j = 0; j < 2; j++)
+          for (int i = 0; i < 2; i++) {
+            int xx = x0 + i, yy = y0 + j;
+            xx = xx < 0 ? 0 : xx >= w ? w - 1 : xx;
+            yy = yy < 0 ? 0 : yy >= h ? h - 1 : yy;
+            const unsigned char *p = src + ((size_t)yy * w + xx) * 4;
+            float k = (i ? tx : 1 - tx) * (j ? ty : 1 - ty), pa = p[3] * k;
+            r += p[0] * pa;
+            g += p[1] * pa;
+            b += p[2] * pa;
+            a += pa;
+          }
+        unsigned char *o = out + ((size_t)y * nw + x) * 4;
+        if (a > 0.001f) {
+          o[0] = (unsigned char)(r / a + 0.5f);
+          o[1] = (unsigned char)(g / a + 0.5f);
+          o[2] = (unsigned char)(b / a + 0.5f);
+        } else
+          o[0] = o[1] = o[2] = 0;
+        o[3] = (unsigned char)(a + 0.5f);
+        continue;
+      }
+      int x0 = (int)sx0, x1 = (int)ceilf(sx1), y0 = (int)sy0, y1 = (int)ceilf(sy1);
+      x1 = x1 > w ? w : x1 <= x0 ? x0 + 1 : x1;
+      y1 = y1 > h ? h : y1 <= y0 ? y0 + 1 : y1;
+      for (int yy = y0; yy < y1 && yy < h; yy++)
+        for (int xx = x0; xx < x1 && xx < w; xx++) {
+          const unsigned char *p = src + ((size_t)yy * w + xx) * 4;
+          float pa = (float)p[3];
+          r += p[0] * pa;
+          g += p[1] * pa;
+          b += p[2] * pa;
+          a += pa;
+          n++;
+        }
+      unsigned char *o = out + ((size_t)y * nw + x) * 4;
+      if (a > 0.001f) {
+        o[0] = (unsigned char)(r / a + 0.5f);
+        o[1] = (unsigned char)(g / a + 0.5f);
+        o[2] = (unsigned char)(b / a + 0.5f);
+        o[3] = (unsigned char)(a / (n ? n : 1) + 0.5f);
+      } else
+        o[0] = o[1] = o[2] = o[3] = 0;
+    }
+  return out;
+}
 /* rounded corners into the alpha (1 px of smoothing, the colour is kept so filtering leaves no dark rim) */
 static void round_corners(unsigned char *px, int w, int h, float r) {
   if (r <= 0)
@@ -395,14 +458,14 @@ static void small_save(const Img *im, const unsigned char *px, int w, int h) {
     ok = stbi_write_png_to_func(wbuf_put, &b, w, h, 4, px, w * 4);
   if (ok && b.n) {
     char key[2400];
-    snprintf(key, sizeof key, "%s:%dx%d:%s", im->fit == 4 ? "smc" : "sm", im->w, im->h, im->url);
+    snprintf(key, sizeof key, "%s:%dx%d:%s", im->fit == 4 ? "smd" : "sm", im->w, im->h, im->url);
     cache_write(key, b.b, b.n);
   }
   free(b.b);
 }
 static int small_load(Img *im) {
   char key[2400];
-  snprintf(key, sizeof key, "%s:%dx%d:%s", im->fit == 4 ? "smc" : "sm", im->w, im->h, im->url);
+  snprintf(key, sizeof key, "%s:%dx%d:%s", im->fit == 4 ? "smd" : "sm", im->w, im->h, im->url);
   size_t len = 0;
   if (im->fit == 3 && (im->focal = focal_read(im->src)) < 0)
     return 0; /* (a crop without its subject's place: made again from the picture) */
@@ -577,7 +640,7 @@ static int loader_busy(void) { /* under mu: something on screen is loading or wa
 static void enc_run(Img *im) {
   int w = im->pw, h = im->ph, caps = gfx_etc_caps();
   char key[2400];
-  snprintf(key, sizeof key, "%s:%dx%d:%s", im->fit == 4 ? "smc" : "sm", im->w, im->h, im->url);
+  snprintf(key, sizeof key, "%s:%dx%d:%s", im->fit == 4 ? "smd" : "sm", im->w, im->h, im->url);
   size_t len = 0;
   unsigned char *data = cache_read(key, 14 * 86400, &len);
   if (!data)
@@ -799,14 +862,14 @@ static void decode_part(Img *im, unsigned char *data, size_t len, int fromNet, c
     }
     unsigned char *out;
     if (im->fit == 4) { /* contain: the whole picture at its own aspect, centred, the rest of the box clear */
-      int dw = im->w, dh = im->h;
-      if (ta > ba)
-        dh = (int)(im->w / ta + 0.5f);
-      else
-        dw = (int)(im->h * ta + 0.5f);
+      /* never more than twice its own pixels (past that a small logo only turns to blocks), the rest of the box clear */
+      float sc = ta > ba ? (float)im->w / w : (float)im->h / h;
+      if (sc > 2.0f)
+        sc = 2.0f;
+      int dw = (int)(w * sc + 0.5f), dh = (int)(h * sc + 0.5f);
       dw = dw < 1 ? 1 : dw > im->w ? im->w : dw;
       dh = dh < 1 ? 1 : dh > im->h ? im->h : dh;
-      unsigned char *in = resample(px, w, h, 0, 0, (float)w, (float)h, dw, dh);
+      unsigned char *in = contain_scale(px, w, h, dw, dh);
       out = in ? calloc((size_t)im->w * im->h, 4) : NULL;
       if (out) {
         int ox = (im->w - dw) / 2, oy = (im->h - dh) / 2;

@@ -562,7 +562,7 @@ static void card_art(const char *src, float x, float y, float w, float h, float 
     *shown = 1; /* corners are in the picture: the plain program */
 }
 int card_fit(const Item *it, int wide) {
-  return wide ? 1 : it && !strcmp(it->type, "tv") ? 4 : 0;
+  return it && !strcmp(it->type, "tv") ? 4 : wide ? 1 : 0; /* a channel's logo is contained, open or not */
 }
 void card_prep(CardPrep *cp, const Item *it, int wide, const char *artOverride) {
   cp->lg = i18n_gen();
