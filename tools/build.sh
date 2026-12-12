@@ -107,5 +107,6 @@ case "$TARGET" in
   *) echo "unknown target $TARGET (desktop, macos, ios, tvos, webos, android, tizen or windows)"; exit 1;;
 esac
 echo BUILD_OK
+python3 "$ROOT/tools/sbkeys.py" --check "$KEYS" - || echo "built without Nuvio keys: signing in to Nuvio will not work (docs/building.md, Keys)"
 [ $RUN = 1 ] && [ "$TARGET" = desktop ] && exec "$B/stremioorigin" "$ROOT/assets"
 exit 0

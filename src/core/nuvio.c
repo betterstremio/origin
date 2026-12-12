@@ -43,6 +43,12 @@ static void unscr(const unsigned char *s, const unsigned char *pad, int n, char 
   while (l && out[l - 1] == '/')
     out[--l] = 0;
 }
+/* Built-in URLs must point to a real endpoint. Development overrides can use a local server. */
+static int usable_url(const char *url) {
+  const char *host = !strncmp(url, "https://", 8) ? url + 8 : !strncmp(url, "http://", 7) ? url + 7 : "";
+  size_t n = strcspn(host, "/:?#");
+  return n && !(n >= 8 && !strncasecmp(host + n - 8, ".invalid", 8));
+}
 static void init(void) {
   if (nvInit)
     return;
@@ -56,6 +62,12 @@ static void init(void) {
         sizeof nvLinkBase);
   if (!nvLinkBase[0])
     snprintf(nvLinkBase, sizeof nvLinkBase, "https://nuvio.tv/link");
+  if (!usable_url(nvFallback))
+    nvFallback[0] = 0;
+  if (!usable_url(nvUrl)) {
+    snprintf(nvUrl, sizeof nvUrl, "%s", nvFallback);
+    nvFallback[0] = 0;
+  }
   if (getenv("SB_NV_URL")) {
     snprintf(nvUrl, sizeof nvUrl, "%s", getenv("SB_NV_URL"));
     snprintf(nvKey, sizeof nvKey, "%s", getenv("SB_NV_KEY") ? getenv("SB_NV_KEY") : "k");
@@ -66,6 +78,18 @@ int nv_configured(void) {
   init();
   return nvUrl[0] && nvKey[0];
 }
+/* the keys of a local build are placeholders (tools/sbkeys.py without the maintainers' keys file): the server's name
+   ends in
+   ".invalid" (RFC 2606: it never resolves) or the anon key is under 20 bytes (a real one is a 40+ character token).
+   Nothing real is stored or compared here */
+int nv_no_keys(void) {
+  init();
+  return !nvUrl[0] || (!getenv("SB_NV_URL") && strlen(nvKey) < 20); /* a test server's key is its own */
+}
+void nv_log_keys(void) {
+  if (nv_no_keys())
+    fprintf(stderr, "[nuvio] this build has no Nuvio keys\n");
+}
 
 /* ---- time ------------------------------------------------------------------------------------ */
 static double now_ms(void) {
@@ -73,6 +97,11 @@ static double now_ms(void) {
 }
 
 /* ---- requests -------------------------------------------------------------------------------- */
+/* no answer at all (HTTP 0): the network, not the account. A wrong password is HTTP 400 and says so */
+#define NV_NO_KEYS \
+  "This build has no Nuvio keys, so it cannot sign in to Nuvio. Use the official release or add your keys (docs/building.md)"
+#define NV_NO_ROUTE \
+  "Can\xe2\x80\x99t reach Nuvio from this network. Check the connection or try another network, then try again"
 enum { BEAR_KEY, BEAR_USER, BEAR_QR };
 typedef void (*RawCb)(int st, const cJSON *j, void *ud);
 typedef void (*BodyCb)(int st, const unsigned char *b, size_t n,
@@ -140,7 +169,7 @@ static void post_str(const char *path, char *bodyOwned, int bear, RawCb cb, Body
   r->cb = cb;
   r->bcb = bcb;
   r->ud = ud;
-  if (!nv_configured()) {
+  if (!nv_configured() || nv_no_keys()) { /* no keys: no request at all (it could only fail with HTTP 0) */
     finish(r, 0, NULL);
     return;
   }
@@ -169,7 +198,7 @@ static void table_get(const char *table, const char *query, RawCb cb,
   r->bear = BEAR_USER;
   r->cb = cb;
   r->ud = ud;
-  if (!nv_configured() || !store_get("nvRefresh", NULL) || lost) {
+  if (!nv_configured() || nv_no_keys() || !store_get("nvRefresh", NULL) || lost) {
     finish(r, 401, NULL);
     return;
   }
@@ -440,7 +469,7 @@ static void on_anon(int st, const cJSON *j, void *ud) {
     post("/auth/v1/token?grant_type=anonymous", NULL, BEAR_KEY, on_anon, x);
     return;
   } /* (the second way in, once) */
-  x->cb(0, "Couldn\xe2\x80\x99t reach Nuvio", x->ud);
+  x->cb(0, st ? "Couldn\xe2\x80\x99t reach Nuvio" : NV_NO_ROUTE, x->ud);
   free(x);
 }
 void nv_qr_start(NvDoneCb cb, void *ud) {
@@ -448,8 +477,8 @@ void nv_qr_start(NvDoneCb cb, void *ud) {
   x->cb = cb;
   x->ud = ud;
   qrUser[0] = qrLink[0] = 0;
-  if (!nv_configured()) {
-    cb(0, "This build has no Nuvio settings", ud);
+  if (!nv_configured() || nv_no_keys()) {
+    cb(0, NV_NO_KEYS, ud);
     free(x);
     return;
   }
@@ -516,7 +545,7 @@ static void on_password(int st, const cJSON *j, void *ud) {
     x->cb(1, NULL, x->ud);
   } else {
     const char *m = js_str(j, "error_description", js_str(j, "msg", NULL));
-    x->cb(0, st == 400 ? "Wrong email or password" : m ? m : st ? "Sign-in failed" : "No connection", x->ud);
+    x->cb(0, st == 400 ? "Wrong email or password" : m ? m : st ? "Sign-in failed" : NV_NO_ROUTE, x->ud);
   }
   free(x);
 }
@@ -524,6 +553,11 @@ void nv_login_email(const char *email, const char *password, NvDoneCb cb, void *
   Box *x = calloc(1, sizeof *x);
   x->cb = cb;
   x->ud = ud;
+  if (nv_no_keys()) {
+    cb(0, NV_NO_KEYS, ud);
+    free(x);
+    return;
+  }
   cJSON *b = cJSON_CreateObject();
   cJSON_AddStringToObject(b, "email", email);
   cJSON_AddStringToObject(b, "password", password);

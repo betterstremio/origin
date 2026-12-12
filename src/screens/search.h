@@ -23,6 +23,8 @@ const char *search_query(void);
 void search_set_query(const char *q);
 const ItemList *search_results(void);
 int search_busy(void);
+int search_live_only(void); /* the Live TV scope: only channels (kept for the session) */
+void search_set_live_only(int on); /* it re-asks the query on screen in the new scope */
 int search_sug_list(const char **out, int max);
 void search_now(void); /* Enter: ask at once, without waiting for the typing to pause */
 #endif
