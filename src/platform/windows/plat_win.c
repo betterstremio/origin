@@ -653,9 +653,15 @@ static int setup_mirror(HKEY k) {
     fprintf(stderr, "[setup] could not save the update choice for the setup (error %ld)\n", (long)r);
   return r == ERROR_SUCCESS;
 }
+static void *sweep_setups(void *a);
 void plat_setup_prefs_load(void) {
   wchar_t name[200];
   HKEY k;
+  if (!getenv("SB_DATA")) { /* (a development run leaves the user's files alone) */
+    pthread_t t;
+    if (!pthread_create(&t, NULL, sweep_setups, NULL))
+      pthread_detach(t);
+  }
   if (!setup_key(name, 200) ||
       RegOpenKeyExW(HKEY_CURRENT_USER, name, 0, KEY_QUERY_VALUE | KEY_SET_VALUE, &k) != ERROR_SUCCESS)
     return;
@@ -690,14 +696,12 @@ int plat_setup_prefs_save(void) {
   RegCloseKey(k);
   return ok;
 }
-/* ---- updates: the release's setup file, downloaded on a thread into %TEMP%, its SHA-256 checked against the one
+/* ---- updates: the release's setup file, staged in the app's data directory, its SHA-256 checked against the one
    GitHub lists, then run silently (/S) with /RELAUNCH; the app closes so the files can be replaced, and the installer
    opens the new version when it is done ---- */
 static struct {
   char url[600], sha[72], ver[24];
-  wchar_t path[MAX_PATH];
-  volatile LONG st;
-  int pct;
+  volatile LONG st, pct;
   char why[160];
   int quit;
 } UP; /* st: 0 working, 1 handed over, -1 failed */
@@ -706,28 +710,82 @@ static int up_progress(void *ud, curl_off_t total, curl_off_t now, curl_off_t ut
   (void)ut;
   (void)un;
   if (total > 0)
-    UP.pct = (int)(now * 100 / total);
+    InterlockedExchange(&UP.pct, (LONG)(now * 100 / total));
   return 0;
 }
 static size_t up_write(char *p, size_t s, size_t n, void *ud) {
   return fwrite(p, s, n, ud);
 }
+/* One reserved installer and one exclusive lock per data directory. Both the delayed sweep and an update
+   hold the lock while touching the staged installer, including verification and the handoff to Windows. */
+static HANDLE lock_update_stage(wchar_t setup[MAX_PATH]) {
+  wchar_t base[MAX_PATH], dir[MAX_PATH], lockPath[MAX_PATH];
+  if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, dataDir, -1, base, MAX_PATH))
+    return INVALID_HANDLE_VALUE;
+  if (swprintf(dir, MAX_PATH, L"%ls\\updater", base) < 0 ||
+      swprintf(setup, MAX_PATH, L"%ls\\Origin-update.exe", dir) < 0 ||
+      swprintf(lockPath, MAX_PATH, L"%ls\\stage.lock", dir) < 0)
+    return INVALID_HANDLE_VALUE;
+  if (!CreateDirectoryW(dir, NULL) && GetLastError() != ERROR_ALREADY_EXISTS)
+    return INVALID_HANDLE_VALUE;
+  DWORD attrs = GetFileAttributesW(dir);
+  if (attrs == INVALID_FILE_ATTRIBUTES || !(attrs & FILE_ATTRIBUTE_DIRECTORY) || (attrs & FILE_ATTRIBUTE_REPARSE_POINT))
+    return INVALID_HANDLE_VALUE;
+  return CreateFileW(lockPath, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_ALWAYS, FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+}
+static int remove_staged_setup(const wchar_t *path, int *removed) {
+  *removed = 0;
+  DWORD attrs = GetFileAttributesW(path);
+  if (attrs == INVALID_FILE_ATTRIBUTES)
+    return GetLastError() == ERROR_FILE_NOT_FOUND;
+  if (attrs & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))
+    return 0;
+  *removed = DeleteFileW(path) != 0; /* Windows keeps an installer that is still running mapped. */
+  return *removed;
+}
+static FILE *open_staged_setup(const wchar_t *path) {
+  HANDLE file = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+  if (file == INVALID_HANDLE_VALUE)
+    return NULL;
+  int fd = _open_osfhandle((intptr_t)file, _O_BINARY | _O_WRONLY);
+  if (fd < 0) {
+    CloseHandle(file);
+    DeleteFileW(path);
+    return NULL;
+  }
+  FILE *stream = _fdopen(fd, "wb");
+  if (!stream) {
+    _close(fd);
+    DeleteFileW(path);
+  }
+  return stream;
+}
 static void *up_thread(void *a) {
   (void)a;
   plat_thread_background(5);
-  wchar_t tmp[MAX_PATH];
-  GetTempPathW(MAX_PATH, tmp);
-  wchar_t wv[24];
-  MultiByteToWideChar(CP_UTF8, 0, UP.ver, -1, wv, 24);
-  _snwprintf(UP.path, MAX_PATH, L"%lsOrigin-setup-%ls.exe", tmp, wv);
-  UP.path[MAX_PATH - 1] = 0;
-  FILE *f = _wfopen(UP.path, L"wb");
+  wchar_t path[MAX_PATH];
+  HANDLE lock = lock_update_stage(path);
+  int result = -1;
+  if (lock == INVALID_HANDLE_VALUE) {
+    snprintf(UP.why, sizeof UP.why, "cannot access the update folder or another update is in progress");
+    goto done;
+  }
+  int removed;
+  if (!remove_staged_setup(path, &removed)) {
+    snprintf(UP.why, sizeof UP.why, "cannot replace the previous download; an installer may still be running");
+    goto done;
+  }
+  FILE *f = open_staged_setup(path);
   if (!f) {
     snprintf(UP.why, sizeof UP.why, "cannot write the download");
-    InterlockedExchange(&UP.st, -1);
-    return NULL;
+    goto done;
   }
   CURL *c = curl_easy_init();
+  if (!c) {
+    snprintf(UP.why, sizeof UP.why, "cannot start the download");
+    fclose(f);
+    goto discard;
+  }
   char ca[1100];
   snprintf(ca, sizeof ca, "%s/cacert.pem", assetDir);
   long code = 0;
@@ -745,36 +803,43 @@ static void *up_thread(void *a) {
   CURLcode r = curl_easy_perform(c);
   curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &code);
   curl_easy_cleanup(c);
-  fclose(f);
+  int closed = fclose(f) == 0;
   if (r != CURLE_OK || code != 200) {
     snprintf(UP.why, sizeof UP.why, "download failed (%s, http %ld)", curl_easy_strerror(r), code);
-    _wremove(UP.path);
-    InterlockedExchange(&UP.st, -1);
-    return NULL;
+    goto discard;
+  }
+  if (!closed) {
+    snprintf(UP.why, sizeof UP.why, "cannot finish writing the download");
+    goto discard;
   }
   /* the file as GitHub listed it, or nothing runs */
   char hex[65] = "";
-  if (!win_sha256_file(UP.path, hex) || _stricmp(hex, UP.sha)) {
+  if (!win_sha256_file(path, hex) || _stricmp(hex, UP.sha)) {
     snprintf(UP.why, sizeof UP.why, "the download does not match its checksum");
     fprintf(stderr, "[update] checksum %s, expected %s\n", hex, UP.sha);
-    _wremove(UP.path);
-    InterlockedExchange(&UP.st, -1);
-    return NULL;
+    goto discard;
   }
   wchar_t cmd[MAX_PATH + 40];
-  _snwprintf(cmd, MAX_PATH + 40, L"\"%ls\" /S /RELAUNCH", UP.path);
+  _snwprintf(cmd, MAX_PATH + 40, L"\"%ls\" /S /RELAUNCH", path);
   cmd[MAX_PATH + 39] = 0;
   STARTUPINFOW si = { sizeof si };
   PROCESS_INFORMATION pi;
-  if (!CreateProcessW(UP.path, cmd, NULL, NULL, FALSE, DETACHED_PROCESS, NULL, NULL, &si, &pi)) {
+  if (!CreateProcessW(path, cmd, NULL, NULL, FALSE, DETACHED_PROCESS, NULL, NULL, &si, &pi)) {
     snprintf(UP.why, sizeof UP.why, "the installer did not start (error %lu)", GetLastError());
-    InterlockedExchange(&UP.st, -1);
-    return NULL;
+    goto discard;
   }
   CloseHandle(pi.hThread);
   CloseHandle(pi.hProcess);
   fprintf(stderr, "[update] %s checked and handed to the installer\n", UP.ver);
-  InterlockedExchange(&UP.st, 1);
+  result = 1;
+  goto done;
+
+discard:
+  DeleteFileW(path);
+done:
+  if (lock != INVALID_HANDLE_VALUE)
+    CloseHandle(lock);
+  InterlockedExchange(&UP.st, result);
   return NULL;
 }
 int plat_install_start(const char *url, const char *sha256, const char *version) {
@@ -808,11 +873,28 @@ int plat_install_poll(char *msg, int cap) {
     } /* (the installer waits for the app to close) */
     return 1;
   }
-  if (UP.pct > 0)
-    snprintf(msg, (size_t)cap, "Downloading… %d%%", UP.pct);
+  LONG pct = InterlockedCompareExchange(&UP.pct, 0, 0);
+  if (pct > 0)
+    snprintf(msg, (size_t)cap, "Downloading… %ld%%", (long)pct);
   else
     msg[0] = 0;
   return 0;
+}
+
+/* The installer can outlive the app. Clear its reserved staging file on a later launch, under the same lock. */
+static void *sweep_setups(void *a) {
+  (void)a;
+  plat_thread_background(15);
+  Sleep(20000);
+  wchar_t path[MAX_PATH];
+  HANDLE lock = lock_update_stage(path);
+  if (lock == INVALID_HANDLE_VALUE)
+    return NULL;
+  int removed;
+  if (remove_staged_setup(path, &removed) && removed)
+    fprintf(stderr, "[update] removed the previous staged installer\n");
+  CloseHandle(lock);
+  return NULL;
 }
 
 /* ---- the GL surface: ANGLE on Direct3D 11, as a DirectComposition layer ----
