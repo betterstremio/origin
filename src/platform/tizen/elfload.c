@@ -97,8 +97,14 @@ static Mod *load(const char *path) {
   unsigned char *file = malloc((size_t)fsz); if (!file || fread(file, 1, (size_t)fsz, f) != (size_t)fsz) { fclose(f); free(file); snprintf(lastErr, sizeof lastErr, "%s: read failed", path); return NULL; } fclose(f);
   Elf32_Ehdr *eh = (Elf32_Ehdr *)file;
   if (fsz < (long)sizeof *eh || memcmp(eh->e_ident, ELFMAG, SELFMAG) || eh->e_ident[EI_CLASS] != ELFCLASS32 || eh->e_machine != EM_ARM) { free(file); snprintf(lastErr, sizeof lastErr, "%s: not a 32-bit ARM library", path); return NULL; }
+  /* the program headers, and what each one points at, lie inside the file (a short or damaged download must fail here, not
+     read past the buffer) */
+  if (eh->e_phentsize != sizeof(Elf32_Phdr) || (uint64_t)eh->e_phoff + (uint64_t)eh->e_phnum * sizeof(Elf32_Phdr) > (uint64_t)fsz) { free(file); snprintf(lastErr, sizeof lastErr, "%s: program headers outside the file", path); return NULL; }
   Elf32_Phdr *ph = (Elf32_Phdr *)(file + eh->e_phoff); uintptr_t lo = UINTPTR_MAX, hi = 0; long pg = sysconf(_SC_PAGESIZE);
+  for (int i = 0; i < eh->e_phnum; i++) if (ph[i].p_type == PT_LOAD || ph[i].p_type == PT_TLS) {
+    if (ph[i].p_filesz > ph[i].p_memsz || (uint64_t)ph[i].p_offset + ph[i].p_filesz > (uint64_t)fsz || (uint64_t)ph[i].p_vaddr + ph[i].p_memsz + (uint64_t)pg > UINT32_MAX) { free(file); snprintf(lastErr, sizeof lastErr, "%s: a segment outside the file", path); return NULL; } }
   for (int i = 0; i < eh->e_phnum; i++) if (ph[i].p_type == PT_LOAD) { if (ph[i].p_vaddr < lo) lo = ph[i].p_vaddr; if (ph[i].p_vaddr + ph[i].p_memsz > hi) hi = ph[i].p_vaddr + ph[i].p_memsz; }
+  if (lo >= hi) { free(file); snprintf(lastErr, sizeof lastErr, "%s: nothing to load", path); return NULL; }
   lo &= ~(uintptr_t)(pg - 1); hi = (hi + pg - 1) & ~(uintptr_t)(pg - 1);
   unsigned char *base = mmap(NULL, hi - lo, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
   if (base == MAP_FAILED) { free(file); snprintf(lastErr, sizeof lastErr, "%s: no memory", path); return NULL; }
@@ -173,7 +179,8 @@ static Mod *load(const char *path) {
   fprintf(stderr, "[elf] %s laid out by the app (%zu KB, %u symbols%s)\n", path, m->span / 1024, m->ntab, m->tlsSz ? ", thread-local data" : "");
   return m;
 fail:
-  free(file); munmap(base, hi - lo); free(m->tab); free(m->phdr); free(m); return NULL;
+  if (m->tlsId) pthread_key_delete(m->tlsKey); /* (made only with the thread-local data; no thread has used it yet) */
+  free((void *)m->tlsInit); free(file); munmap(base, hi - lo); free(m->tab); free(m->phdr); free(m); return NULL;
 }
 
 static void setup(void) {
@@ -183,6 +190,19 @@ static void setup(void) {
   real_find_exidx = (uintptr_t (*)(uintptr_t, int *))sys_dlsym(RTLD_DEFAULT, "__gnu_Unwind_Find_exidx");
 }
 static int ours(void *h) { for (Mod *m = mods; m; m = m->next) if (m == h) return 1; return 0; }
+/* One library is laid out at a time, and one path once: two threads asking for the same library would otherwise both lay
+   it out (two copies, its initialisers run twice). The thread laying one out may ask again, from an initialiser (it
+   sees its own library, already listed): the lock is its own to take again. */
+static pthread_mutex_t loadMu = PTHREAD_MUTEX_INITIALIZER; static pthread_t loadOwner; static int loadDepth; /* (the last two under mu) */
+static void load_enter(void) {
+  pthread_t me = pthread_self(); pthread_mutex_lock(&mu); int again = loadDepth && pthread_equal(loadOwner, me); if (again) loadDepth++; pthread_mutex_unlock(&mu);
+  if (again) return;
+  pthread_mutex_lock(&loadMu); pthread_mutex_lock(&mu); loadOwner = me; loadDepth = 1; pthread_mutex_unlock(&mu);
+}
+static void load_leave(void) {
+  pthread_mutex_lock(&mu); int last = --loadDepth == 0; pthread_mutex_unlock(&mu);
+  if (last) pthread_mutex_unlock(&loadMu);
+}
 static void *my_dlopen(const char *p, int fl) { return tpk_dlopen(p, fl); }
 static void *my_dlsym(void *h, const char *n) { return tpk_dlsym(h, n); }
 static char *my_dlerror(void) { return tpk_dlerror(); }
@@ -190,9 +210,10 @@ static char *my_dlerror(void) { return tpk_dlerror(); }
 void *tpk_dlopen(const char *path, int flags) {
   void *h = sys_dlopen(path, flags); if (h || !path || !strchr(path, '/')) { if (!h) snprintf(lastErr, sizeof lastErr, "%s", sys_dlerror()); return h; } /* (a system library by name: the system's loader alone) */
   char why[300]; snprintf(why, sizeof why, "%s", sys_dlerror());
-  pthread_mutex_lock(&mu); for (Mod *m = mods; m; m = m->next) if (!strcmp(m->path, path)) { pthread_mutex_unlock(&mu); return m; } pthread_mutex_unlock(&mu);
+  load_enter(); /* (a path another thread is laying out now is waited for, then found below) */
+  pthread_mutex_lock(&mu); for (Mod *m = mods; m; m = m->next) if (!strcmp(m->path, path)) { pthread_mutex_unlock(&mu); load_leave(); return m; } pthread_mutex_unlock(&mu);
   setup(); fprintf(stderr, "[elf] the system would not load %s (%s): laid out by the app\n", path, why);
-  return load(path);
+  Mod *m = load(path); load_leave(); return m;
 }
 void *tpk_dlsym(void *h, const char *name) {
   if (h && ours(h)) { uintptr_t v = own((Mod *)h, name); if (!v) snprintf(lastErr, sizeof lastErr, "undefined symbol %s", name); return (void *)v; }
