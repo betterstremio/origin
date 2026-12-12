@@ -9,6 +9,8 @@
 typedef void (*NvDoneCb)(int ok, const char *err, void *ud);
 
 int nv_configured(void); /* this build carries Nuvio's server settings */
+int nv_no_keys(void); /* ...but with placeholder keys (a local build): sign-in cannot work, and no request is sent */
+void nv_log_keys(void); /* one line on stderr when so */
 int nv_signed_in(void); /* a session is kept on this device */
 const char *nv_email(void); /* the account's email ("" when unknown) */
 void nv_logout(void); /* ends the session and forgets everything kept for it here */
