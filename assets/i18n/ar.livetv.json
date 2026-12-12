@@ -3,5 +3,8 @@
   "Favourite channels": "القنوات المفضلة",
   "No live channels": "لا توجد قنوات مباشرة",
   "On now: {name}": "الآن: {name}",
-  "Up next: {name}": "التالي: {name}"
+  "Up next: {name}": "التالي: {name}",
+  "Live TV only": "البث المباشر فقط",
+  "Search channels": "ابحث عن القنوات",
+  "None of your Live TV addons can search channels": "لا توجد إضافة بث مباشر مثبتة تدعم البحث عن القنوات"
 }
