@@ -14,6 +14,8 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <dlfcn.h>
+#include <pthread.h>
+#include <time.h>
 
 static char assetDir[1024], dataDir[1024], devName[160];
 /* Which app is in front: SAM (getForegroundAppInfo, subscribed) decides when it answers. Measured on the C1
@@ -148,11 +150,88 @@ void plat_pre_init(const char *appId) {
   }
   snprintf(devName, sizeof devName, "LG webOS %s", rel);
 }
+/* Settings > Language "Auto": the TV's UI language, from its settings service, as the system apps read it. The call
+   runs on a worker of its own, started with the window (plat_post_window), so it overlaps the rest of the start-up;
+   plat_ui_locale waits for it at most LOC_WAIT_MS. A silent service costs that much, no more: the language then comes
+   from what the TV's SDL reports, and an answer that arrives later is what the later calls return. */
+#define LOC_WAIT_MS 400
+static pthread_mutex_t locMu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t locCv = PTHREAD_COND_INITIALIZER;
+static int locState; /* 0 not asked, 1 asked, 2 answered or given up (locMu) */
+static char locAns[24]; /* the service's answer; written once, when locState becomes 2 (locMu) */
+static char locSdl[24]; /* the SDL fallback; written once (locMu) */
+static int locSdlDone;
+static void *locale_worker(void *arg) {
+  (void)arg;
+  char tmp[24] = "";
+  char *r = plat_luna_call("luna://com.webos.settingsservice/getSystemSettings", "{\"keys\":[\"localeInfo\"]}", 1500);
+  cJSON *j = r ? cJSON_Parse(r) : NULL;
+  free(r);
+  cJSON *u = cJSON_GetObjectItemCaseSensitive(
+      cJSON_GetObjectItemCaseSensitive(
+          cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(j, "settings"), "localeInfo"), "locales"),
+      "UI");
+  if (cJSON_IsString(u) && u->valuestring)
+    snprintf(tmp, sizeof tmp, "%s", u->valuestring);
+  cJSON_Delete(j);
+  pthread_mutex_lock(&locMu);
+  snprintf(locAns, sizeof locAns, "%s", tmp);
+  locState = 2;
+  pthread_cond_broadcast(&locCv);
+  pthread_mutex_unlock(&locMu);
+  fprintf(stderr, "[i18n] TV language from the settings service: %s\n", tmp[0] ? tmp : "(no answer)");
+  return NULL;
+}
+static void locale_start(void) { /* locMu held */
+  if (locState)
+    return;
+  pthread_t t;
+  pthread_attr_t at;
+  pthread_attr_init(&at);
+  pthread_attr_setdetachstate(&at, PTHREAD_CREATE_DETACHED);
+  locState = pthread_create(&t, &at, locale_worker, NULL) ? 2 : 1; /* no worker: the fallback only */
+  pthread_attr_destroy(&at);
+}
+const char *plat_ui_locale(void) {
+  pthread_mutex_lock(&locMu);
+  locale_start();
+  if (locState == 1) {
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    ts.tv_nsec += (long)LOC_WAIT_MS * 1000000L;
+    ts.tv_sec += ts.tv_nsec / 1000000000L;
+    ts.tv_nsec %= 1000000000L;
+    while (locState == 1)
+      if (pthread_cond_timedwait(&locCv, &locMu, &ts) == ETIMEDOUT)
+        break;
+  }
+  if (locState == 2 && locAns[0]) {
+    pthread_mutex_unlock(&locMu);
+    return locAns;
+  }
+  if (!locSdlDone) { /* silent (or late) service: what the TV's SDL reports, when it has the call (SDL 2.0.14 on) */
+    locSdlDone = 1;
+    SDL_Locale *(*pref)(void) = NULL;
+    *(void **)(&pref) = dlsym(RTLD_DEFAULT, "SDL_GetPreferredLocales");
+    SDL_Locale *l = pref ? pref() : NULL;
+    if (l && l[0].language && strcmp(l[0].language, "C") && strcmp(l[0].language, "POSIX"))
+      snprintf(locSdl, sizeof locSdl, "%s%s%s", l[0].language, l[0].country ? "-" : "",
+               l[0].country ? l[0].country : "");
+    if (l)
+      SDL_free(l);
+    fprintf(stderr, "[i18n] TV language: %s\n", locSdl[0] ? locSdl : "(no answer)");
+  }
+  pthread_mutex_unlock(&locMu);
+  return locSdl[0] ? locSdl : NULL;
+}
 void plat_post_window(SDL_Window *w) {
   (void)w;
   foregroundSub = plat_luna_subscribe("luna://com.webos.applicationManager/getForegroundAppInfo",
                                       "{\"subscribe\":true}", on_foreground, NULL) != 0;
   fprintf(stderr, "[life] SAM foreground subscription: %s\n", foregroundSub ? "on" : "unavailable");
+  pthread_mutex_lock(&locMu);
+  locale_start(); /* the TV's language is asked now, and answered by the time the language is chosen */
+  pthread_mutex_unlock(&locMu);
 }
 /* The surface's own size, through libEGL opened by name (the link has only SDL2 and GLESv2; SDL has libEGL loaded
    already). The constants are EGL's: EGL_DRAW, EGL_HEIGHT, EGL_WIDTH. */
@@ -372,37 +451,6 @@ int plat_lifecycle(const SDL_Event *e) {
     return 1;
   }
   return 0;
-}
-/* Settings > Language "Auto": the TV's UI language, from its settings service, as the system apps read it */
-const char *plat_ui_locale(void) {
-  static char loc[24];
-  static int asked;
-  if (asked)
-    return loc[0] ? loc : NULL;
-  asked = 1;
-  char *r = plat_luna_call("luna://com.webos.settingsservice/getSystemSettings", "{\"keys\":[\"localeInfo\"]}", 1500);
-  cJSON *j = r ? cJSON_Parse(r) : NULL;
-  free(r);
-  cJSON *u = cJSON_GetObjectItemCaseSensitive(
-      cJSON_GetObjectItemCaseSensitive(
-          cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(j, "settings"), "localeInfo"), "locales"),
-      "UI");
-  if (cJSON_IsString(u) && u->valuestring)
-    snprintf(loc, sizeof loc, "%s", u->valuestring);
-  cJSON_Delete(j);
-  if (!loc[0]) { /* refused or silent: what the TV's SDL reports, when it has the call (SDL 2.0.14 on) */
-    SDL_Locale *(*pref)(void) = NULL;
-    *(void **)(&pref) = dlsym(RTLD_DEFAULT, "SDL_GetPreferredLocales");
-    SDL_Locale *l = pref ? pref() : NULL;
-    if (l && l[0].language && strcmp(l[0].language, "C") && strcmp(l[0].language, "POSIX"))
-      snprintf(loc, sizeof loc, "%s%s%s", l[0].language, l[0].country ? "-" : "", l[0].country ? l[0].country : "");
-    if (l)
-      SDL_free(l);
-    if (loc[0])
-      fprintf(stderr, "[i18n] TV language from SDL: %s\n", loc);
-  }
-  fprintf(stderr, "[i18n] TV language: %s\n", loc[0] ? loc : "(no answer)");
-  return loc[0] ? loc : NULL;
 }
 /* the TV's SDL knows the panel without a system service (a refused systemproperty call leaves 4K sets at 1080p) */
 int plat_panel_lines(void) {
