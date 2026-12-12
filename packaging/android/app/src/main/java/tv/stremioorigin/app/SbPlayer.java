@@ -13,6 +13,7 @@ import android.view.WindowManager;
 import android.widget.FrameLayout;
 
 import androidx.annotation.NonNull;
+import androidx.media3.common.AudioAttributes;
 import androidx.media3.common.C;
 import androidx.media3.common.ColorInfo;
 import androidx.media3.common.Format;
@@ -131,6 +132,10 @@ public final class SbPlayer {
         // a preview buffers 10 s at most, not the default 50 s: it downloaded several MB at full speed the moment a card
         // was rested on, and the posters of the rows being scrolled waited behind it (3x slower in the scroll test)
         if (preview) b.setLoadControl(new DefaultLoadControl.Builder().setBufferDurationsMs(4000, 10000, 1500, 3000).build());
+        // a film asks for audio focus and stops when the headphones come out: without these another app's sound (music, a call, the
+        // assistant) played over it, and a Bluetooth headset going away moved the film's sound to the loudspeaker. A preview is
+        // left out: it is a trailer behind a card, and taking the focus would silence the user's music at every card
+        if (!preview) b.setAudioAttributes(AudioAttributes.DEFAULT, true).setHandleAudioBecomingNoisy(true);
         playerPreview = preview;
         ExoPlayer p = b.build();
         p.setVideoSurfaceView(surface);
