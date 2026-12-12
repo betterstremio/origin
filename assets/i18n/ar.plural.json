@@ -1,0 +1,8 @@
+{
+"{n} days ago#two": "قبل يومين",
+"{n} days ago#few": "قبل {n} أيام",
+"{n} months ago#two": "قبل شهرين",
+"{n} months ago#few": "قبل {n} أشهر",
+"{n} years ago#two": "قبل سنتين",
+"{n} years ago#few": "قبل {n} سنوات"
+}

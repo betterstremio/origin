@@ -9,12 +9,18 @@
 #include <strings.h>
 #include <dirent.h>
 
-static cJSON *dict;
 static char lang[8] = "en";
 static int rtl;
-/* T() runs for every label in every frame: a hash index over the dictionary (a cJSON object is a list walked with
-   strcmp, thousands of entries in a translated build) */
-static const cJSON **idx;
+/* The dictionary: the strings in the order they were first read (T() and i18n_key_of look them up), and a hash index
+   over them, so that a string read again replaces the value in place and the load is linear in the strings, not
+   quadratic (a cJSON object is a list: deleting and appending each string walked it). T() runs for every label in every
+   frame. */
+typedef struct {
+  char *key, *val;
+} Ent;
+static Ent *ents;
+static unsigned entN, entCap;
+static int *idx; /* entry number + 1, 0 = empty */
 static unsigned idxCap;
 static unsigned hash_str(const char *s) {
   unsigned h = 2166136261u;
@@ -22,25 +28,80 @@ static unsigned hash_str(const char *s) {
     h = (h ^ (unsigned char)*s++) * 16777619u;
   return h;
 }
-static void index_build(void) {
+static void dict_free(void) {
+  for (unsigned i = 0; i < entN; i++) {
+    free(ents[i].key);
+    free(ents[i].val);
+  }
+  free(ents);
   free(idx);
+  ents = NULL;
   idx = NULL;
-  idxCap = 0;
-  if (!dict)
-    return;
-  unsigned n = (unsigned)cJSON_GetArraySize(dict);
-  idxCap = 64;
-  while (idxCap < n * 2)
-    idxCap <<= 1;
-  idx = calloc(idxCap, sizeof *idx);
-  const cJSON *it;
-  cJSON_ArrayForEach(it, dict)
-    if (it->string) {
-      unsigned i = hash_str(it->string) & (idxCap - 1);
-      while (idx[i] && strcmp(idx[i]->string, it->string))
-        i = (i + 1) & (idxCap - 1);
-      idx[i] = it;
+  entN = entCap = idxCap = 0;
+}
+static int dict_reindex(unsigned want) {
+  unsigned cap = 64;
+  while (cap < want * 2)
+    cap <<= 1;
+  int *ni = calloc(cap, sizeof *ni);
+  if (!ni)
+    return 0;
+  for (unsigned e = 0; e < entN; e++) {
+    unsigned i = hash_str(ents[e].key) & (cap - 1);
+    while (ni[i])
+      i = (i + 1) & (cap - 1);
+    ni[i] = (int)e + 1;
+  }
+  free(idx);
+  idx = ni;
+  idxCap = cap;
+  return 1;
+}
+static const Ent *dict_find(const char *key) {
+  if (!idx)
+    return NULL;
+  unsigned i = hash_str(key) & (idxCap - 1);
+  while (idx[i]) {
+    if (!strcmp(ents[idx[i] - 1].key, key))
+      return &ents[idx[i] - 1];
+    i = (i + 1) & (idxCap - 1);
+  }
+  return NULL;
+}
+/* a string read again takes the value of the one read last */
+static void dict_put(const char *key, const char *val) {
+  Ent *e = (Ent *)dict_find(key);
+  if (e) {
+    char *v = strdup(val);
+    if (v) {
+      free(e->val);
+      e->val = v;
     }
+    return;
+  }
+  if (entN == entCap) {
+    unsigned nc = entCap ? entCap * 2 : 256;
+    Ent *g = realloc(ents, nc * sizeof *ents);
+    if (!g)
+      return;
+    ents = g;
+    entCap = nc;
+  }
+  if ((entN + 1) * 2 > idxCap && !dict_reindex(entN + 1))
+    return;
+  char *k = strdup(key), *v = strdup(val);
+  if (!k || !v) {
+    free(k);
+    free(v);
+    return;
+  }
+  ents[entN].key = k;
+  ents[entN].val = v;
+  entN++;
+  unsigned i = hash_str(k) & (idxCap - 1);
+  while (idx[i])
+    i = (i + 1) & (idxCap - 1);
+  idx[i] = (int)entN;
 }
 static const struct {
   const char *code, *name;
@@ -139,10 +200,8 @@ static void merge_strings(const char *path) {
   }
   const cJSON *it;
   cJSON_ArrayForEach(it, part)
-    if (cJSON_IsString(it) && it->string) {
-      cJSON_DeleteItemFromObjectCaseSensitive(dict, it->string);
-      cJSON_AddStringToObject(dict, it->string, it->valuestring);
-    }
+    if (cJSON_IsString(it) && it->string && it->valuestring)
+      dict_put(it->string, it->valuestring);
   cJSON_Delete(part);
 }
 static int name_cmp(const void *a, const void *b) {
@@ -198,19 +257,15 @@ static int init_(const char *assetDir, const char *want) {
     snprintf(lang, sizeof lang, "%s", lang_name(tv) ? tv : "en");
   }
   first_run_defaults();
-  cJSON_Delete(dict);
-  dict = NULL;
+  dict_free();
   if (strcmp(lang, "en")) {
     char dir[1100];
     snprintf(dir, sizeof dir, "%s/i18n", assetDir);
-    dict = cJSON_CreateObject();
-    if (dict) {
-      if (!strcmp(lang, "pt-BR"))
-        load_strings(dir, "pt");
-      load_strings(dir, lang);
-    }
+    dict_reindex(1024);
+    if (!strcmp(lang, "pt-BR"))
+      load_strings(dir, "pt");
+    load_strings(dir, lang);
   }
-  index_build();
   rtl = !strcmp(lang, "ar");
   return 1;
 }
@@ -236,22 +291,33 @@ int i18n_rtl(void) {
   return rtl;
 }
 const char *T(const char *en) {
-  if (!idx || !en)
+  if (!en)
     return en;
-  unsigned i = hash_str(en) & (idxCap - 1);
-  const cJSON *v;
-  while ((v = idx[i]) && strcmp(v->string, en))
-    i = (i + 1) & (idxCap - 1);
-  return cJSON_IsString(v) && v->valuestring && v->valuestring[0] ? v->valuestring : en;
+  const Ent *e = dict_find(en);
+  return e && e->val[0] ? e->val : en;
 }
 const char *i18n_key_of(const char *tr) {
-  if (!dict || !tr)
+  if (!tr)
     return NULL;
-  const cJSON *it;
-  cJSON_ArrayForEach(it, dict)
-    if (cJSON_IsString(it) && it->valuestring && !strcmp(it->valuestring, tr))
-      return it->string;
+  for (unsigned i = 0; i < entN; i++)
+    if (!strcmp(ents[i].val, tr))
+      return ents[i].key;
   return NULL;
+}
+int i18n_plural(const char *l, long count) {
+  unsigned long n = count < 0 ? 0UL - (unsigned long)count : (unsigned long)count;
+  unsigned long m10 = n % 10, m100 = n % 100;
+  if (!strcmp(l, "ru"))
+    return m10 == 1 && m100 != 11 ? PLURAL_ONE : m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14) ? PLURAL_FEW : PLURAL_MANY;
+  if (!strcmp(l, "pl"))
+    return n == 1 ? PLURAL_ONE : m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14) ? PLURAL_FEW : PLURAL_MANY;
+  if (!strcmp(l, "ar"))
+    return n == 0 ? PLURAL_ZERO : n == 1 ? PLURAL_ONE : n == 2 ? PLURAL_TWO : m100 >= 3 && m100 <= 10 ? PLURAL_FEW
+           : m100 >= 11                                                                                  ? PLURAL_MANY
+                                                                                                         : PLURAL_OTHER;
+  if (!strncmp(l, "fr", 2) || !strncmp(l, "pt", 2))
+    return n <= 1 ? PLURAL_ONE : PLURAL_OTHER;
+  return n == 1 ? PLURAL_ONE : PLURAL_OTHER;
 }
 static char bufs[8][1024];
 static int bi;
@@ -287,6 +353,15 @@ const char *T1(const char *en, const char *k1, const char *v1) {
   char *b = bufs[bi++ & 7];
   subst(b, 1024, T(en), k1, v1 ? v1 : "", NULL, NULL);
   return b;
+}
+const char *Tn(const char *en, long n) {
+  static const char *const cat[] = { "", "#zero", "#one", "#two", "#few", "#many" };
+  char num[24], key[512];
+  snprintf(num, sizeof num, "%ld", n);
+  int c = i18n_plural(lang, n);
+  if (c != PLURAL_OTHER && en && snprintf(key, sizeof key, "%s%s", en, cat[c]) < (int)sizeof key && dict_find(key))
+    return T1(key, "n", num);
+  return T1(en, "n", num);
 }
 const char *T2(const char *en, const char *k1, const char *v1, const char *k2, const char *v2) {
   char *b = bufs[bi++ & 7];
