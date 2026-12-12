@@ -1,13 +1,35 @@
-/* Memory on macOS: what the machine can still give (free, inactive and purgeable pages: what it hands out before it
-   compresses or swaps), and this process's resident size. */
+/* Memory on macOS, iOS and tvOS: what the machine can still give (free, inactive and purgeable pages: what it hands out
+   before it compresses or swaps), and this process's resident size. */
 #include "platform/mem.h"
 #include <mach/mach.h>
+#include <stdatomic.h>
+#include <stdint.h>
 #include <stdlib.h>
+#include <time.h>
+
+/* Keep the warning queued while the app is away. Only the frame loop may consume it and start the trim window. */
+#define WARN_NS 8000000000ull
+static _Atomic int warningPending;
+static _Atomic uint64_t trimAt;
+
+void plat_mem_warning(void) {
+  atomic_store(&warningPending, 1);
+}
+
+int plat_mem_warning_take(void) {
+  if (!atomic_exchange(&warningPending, 0))
+    return 0;
+  atomic_store(&trimAt, clock_gettime_nsec_np(CLOCK_UPTIME_RAW));
+  return 1;
+}
 
 int plat_mem_free_mb(void) {
   const char *e = getenv("SB_MEMFREE"); /* development: act like a TV short of memory */
   if (e)
     return atoi(e);
+  uint64_t w = atomic_load(&trimAt);
+  if (w && clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - w < WARN_NS)
+    return 0;
   vm_statistics64_data_t v;
   mach_msg_type_number_t n = HOST_VM_INFO64_COUNT;
   vm_size_t page;

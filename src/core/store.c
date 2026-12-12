@@ -10,6 +10,8 @@
 #include <fcntl.h>
 #ifndef _WIN32
 #include <unistd.h>
+#else
+#include <io.h>
 #endif
 #include <dirent.h>
 #include <sys/statvfs.h>
@@ -22,6 +24,22 @@ static char dir[1024], path[1100];
 static cJSON *root;
 static int dirty;
 static Uint32 dirtyAt;
+static pthread_mutex_t stateMu = PTHREAD_MUTEX_INITIALIZER;
+static unsigned long long stateGeneration; /* main thread: most recent submitted snapshot */
+static unsigned long long statePersisted; /* under stateMu: most recent durable snapshot */
+#define SAVE_WAIT_MS 1500u
+#define SAVE_RETRY_MAX_MS 60000u
+static Uint32 saveWait = SAVE_WAIT_MS;
+static unsigned long long stateReport; /* atomic: generation and a low bit indicating failure */
+static unsigned long long handledReport; /* main thread only */
+
+static void report_state(unsigned long long generation, int ok) {
+  unsigned long long report = (generation << 1) | (unsigned)!ok;
+  unsigned long long prior = __atomic_load_n(&stateReport, __ATOMIC_RELAXED);
+  while (report > prior &&
+         !__atomic_compare_exchange_n(&stateReport, &prior, report, 1, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
+  }
+}
 
 static char *read_all(const char *p, size_t *len) {
   FILE *f = fopen(p, "rb");
@@ -48,7 +66,7 @@ static char *read_all(const char *p, size_t *len) {
     *len = got;
   return b;
 }
-static int write_all(const char *p, const void *data, size_t len) {
+static int write_file(const char *p, const void *data, size_t len, int durable) {
   static unsigned seq;
   char tmp[1240];
   snprintf(tmp, sizeof tmp, "%s.%u.tmp", p,
@@ -59,16 +77,26 @@ static int write_all(const char *p, const void *data, size_t len) {
   size_t w = fwrite(data, 1, len, f);
   int ok = w == len && fflush(f) == 0;
 #ifndef _WIN32
-  /* the bytes are on the disk before the name is: a power cut leaves the old file or the new one */
+  (void)durable;
   if (ok)
     ok = fsync(fileno(f)) == 0;
+#else
+  /* Windows flushes saved user data without making each cache write wait for the disk. */
+  if (ok && durable)
+    ok = _commit(_fileno(f)) == 0;
 #endif
   int closed = fclose(f) == 0; /* the last buffered bytes are written here: a full disk can show only now */
   if (!ok || !closed) {
     remove(tmp);
     return 0;
   }
-  return rename(tmp, p) == 0;
+  if (rename(tmp, p) == 0)
+    return 1;
+  remove(tmp);
+  return 0;
+}
+static int write_all(const char *p, const void *data, size_t len) {
+  return write_file(p, data, len, 1);
 }
 /* the file as an object; NULL when it is missing, cannot be read or is not valid JSON. *present: 0 there is no such
    file, 1 it was read, -1 it is there and could not be read (permissions, a folder in its place, a failing disk) */
@@ -97,8 +125,13 @@ static int set_aside(void) {
   return 1;
 }
 void store_init(const char *dataDir) {
+  pthread_mutex_lock(&stateMu);
+  statePersisted = ++stateGeneration; /* retire snapshots belonging to the previous store */
+  report_state(stateGeneration, 1);
+  saveWait = SAVE_WAIT_MS;
   snprintf(dir, sizeof dir, "%s", dataDir);
   snprintf(path, sizeof path, "%s/state.json", dir);
+  pthread_mutex_unlock(&stateMu);
   /* A damaged state.json (a cut write, a full disk) used to be replaced by an empty one and the next save wrote over
      the evidence: the account's sign-in and library were gone. Now it is kept as state.json.corrupt, the last good
      copy (state.json.bak, made from each start that read a good file) is used, and only without either does the app
@@ -371,6 +404,7 @@ int cache_known(const char *key, long maxAge) {
 #include <pthread.h>
 typedef struct CW {
   int ix; /* a cache file: indexed (taken out again if the write fails) */
+  unsigned long long generation; /* zero for cache jobs */
   unsigned long long h1;
   unsigned h2;
   char path[1200];
@@ -448,6 +482,31 @@ static void cw_wrote(size_t len) {
     cw_prune();
 }
 static volatile int roomDone;
+static int write_state(const char *p, const void *data, size_t len, unsigned long long generation) {
+  pthread_mutex_lock(&stateMu);
+  int ok = 1;
+  if (generation > statePersisted) {
+    ok = write_all(p, data, len);
+#ifndef _WIN32
+    if (ok) { /* persist the newly renamed entry as well as the file bytes */
+      int dfd = open(dir, O_RDONLY | O_DIRECTORY);
+      ok = dfd >= 0 && fsync(dfd) == 0;
+      if (dfd >= 0)
+        close(dfd);
+    }
+#endif
+    if (ok)
+      statePersisted = generation;
+    report_state(generation, ok);
+  }
+  pthread_mutex_unlock(&stateMu);
+  return ok;
+}
+static int write_job(const CW *w) {
+  if (w->generation)
+    return write_state(w->path, w->data, w->len, w->generation);
+  return write_file(w->path, w->data, w->len, 0);
+}
 static void *cw_run(void *a) {
   plat_thread_background(15);
   (void)a;
@@ -468,7 +527,7 @@ static void *cw_run(void *a) {
       __atomic_store_n(&roomDone, 1, __ATOMIC_RELEASE);
     } else if (w->ix && cw_full(w->len)) { /* no room: the copy is not written */
       cix_del(w->h1, w->h2);
-    } else if (!write_all(w->path, w->data, w->len)) {
+    } else if (!write_job(w)) {
       if (w->ix)
         cix_del(w->h1, w->h2);
     } else if (w->ix) {
@@ -480,9 +539,18 @@ static void *cw_run(void *a) {
   return NULL;
 }
 static void write_later_x(const char *path, unsigned char *own, size_t len, int ix, unsigned long long h1,
-                          unsigned h2) {
+                          unsigned h2, unsigned long long generation) {
   CW *w = malloc(sizeof *w); /* (own: malloc'd, taken) */
+  if (!w) {
+    if (ix)
+      cix_del(h1, h2);
+    if (generation)
+      report_state(generation, 0);
+    free(own);
+    return;
+  }
   w->ix = ix;
+  w->generation = generation;
   w->h1 = h1;
   w->h2 = h2;
   snprintf(w->path, sizeof w->path, "%s", path);
@@ -499,22 +567,38 @@ static void write_later_x(const char *path, unsigned char *own, size_t len, int 
   }
   if (!cwThread) {
     pthread_mutex_unlock(&cwMu);
-    if (!write_all(w->path, w->data, w->len) && ix)
+    if (!write_job(w) && ix)
       cix_del(h1, h2);
     free(w->data);
     free(w);
     return;
   }
-  if (cwTail)
-    cwTail->next = w;
-  else
+  if (generation) {
+    /* The state is a few hundred KB the sign-in and settings live in: it goes ahead of the pictures waiting to be
+       written (each with its own fsync, a long queue on a TV's flash), and only the newest copy is kept waiting */
+    for (CW **pp = &cwHead, *q = NULL; *pp; q = *pp, pp = &(*pp)->next) {
+      if ((*pp)->generation) {
+        CW *old = *pp;
+        *pp = old->next;
+        if (cwTail == old)
+          cwTail = q;
+        free(old->data);
+        free(old);
+        break;
+      }
+    }
+    w->next = cwHead;
     cwHead = w;
-  cwTail = w;
+    if (!cwTail)
+      cwTail = w;
+  } else if (cwTail) {
+    cwTail->next = w;
+    cwTail = w;
+  } else {
+    cwHead = cwTail = w;
+  }
   pthread_cond_signal(&cwCv);
   pthread_mutex_unlock(&cwMu);
-}
-static void write_later(const char *path, unsigned char *own, size_t len) {
-  write_later_x(path, own, len, 0, 0, 0);
 }
 static void cache_path(const char *key, char *out, size_t cap);
 void cache_write(const char *key, const unsigned char *data, size_t len) {
@@ -528,11 +612,16 @@ void cache_write(const char *key, const unsigned char *data, size_t len) {
   unsigned h2;
   cache_hash(key, &h1, &h2);
   cix_put(h1, h2, (long)time(NULL)); /* (the file will be there: asked about at once) */
-  write_later_x(p, c, len, 1, h1, h2);
+  write_later_x(p, c, len, 1, h1, h2, 0);
 }
 int store_flush(void) {
-  if (!dirty)
-    return 1;
+  if (!dirty) {
+    pthread_mutex_lock(&stateMu);
+    int current = statePersisted == stateGeneration;
+    pthread_mutex_unlock(&stateMu);
+    if (current)
+      return 1;
+  }
   if (noSave && set_aside())
     noSave = 0;
   if (noSave)
@@ -543,7 +632,7 @@ int store_flush(void) {
     dirty = 1; /* (still to save: the next flush tries again) */
     return 0;
   }
-  int ok = write_all(path, t, strlen(t));
+  int ok = write_state(path, t, strlen(t), ++stateGeneration);
   if (!ok) {
     fprintf(stderr, "[store] could not write %s\n", path);
     dirty = 1; /* (still to save: the next flush tries again) */
@@ -564,12 +653,29 @@ void store_forget_copies(void) {
 /* while running, the state is printed here and written by the writer thread (the file is a few hundred KB with a
    library); store_flush() at exit writes it at once */
 void store_pump(void) {
-  if (!dirty || noSave || SDL_GetTicks() - dirtyAt <= 1500)
+  unsigned long long report = __atomic_load_n(&stateReport, __ATOMIC_RELAXED);
+  if (report != handledReport) {
+    handledReport = report;
+    if ((report >> 1) == stateGeneration) {
+      if (report & 1) {
+        dirty = 1;
+        dirtyAt = SDL_GetTicks();
+        saveWait = saveWait >= SAVE_RETRY_MAX_MS / 2 ? SAVE_RETRY_MAX_MS : saveWait * 2;
+      } else {
+        saveWait = SAVE_WAIT_MS;
+      }
+    }
+  }
+  if (!dirty || noSave || SDL_GetTicks() - dirtyAt <= saveWait)
     return;
-  dirty = 0;
+  unsigned long long generation = ++stateGeneration;
   char *t = cJSON_PrintUnformatted(root);
-  if (t)
-    write_later(path, (unsigned char *)t, strlen(t));
+  if (t) {
+    dirty = 0;
+    write_later_x(path, (unsigned char *)t, strlen(t), 0, 0, 0, generation);
+  } else {
+    report_state(generation, 0);
+  }
 }
 
 /* ---- an account's own data, set aside (profiles) ------------------------------------------- */

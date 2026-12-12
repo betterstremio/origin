@@ -7,6 +7,45 @@
 #include <stdio.h>
 #include <string.h>
 #include "core/hit.h"
+#include "core/form.h"
+#include "platform/plat.h"
+#include <SDL2/SDL.h>
+
+static int nkbSeen; /* the keyboard was seen up since it was opened */
+int nkb_on(void) {
+#if SB_NATIVE_KEYBOARD
+  return SDL_HasScreenKeyboardSupport();
+#else
+  return 0;
+#endif
+}
+int osk_system(void) {
+  return form_touch() || nkb_on();
+}
+void nkb_open(void) {
+  SDL_Rect rect = { 0, 0, 10, 10 }; /* (nothing of the page needs to be lifted above a keyboard: it fills the screen) */
+  SDL_SetTextInputRect(&rect);
+  nkbSeen = 0;
+  SDL_StartTextInput();
+}
+void osk_system_open(void) {
+  if (nkb_on())
+    nkb_open();
+  else
+    SDL_StartTextInput();
+}
+void nkb_close(void) {
+  if (SDL_IsTextInputActive())
+    SDL_StopTextInput();
+}
+int nkb_lost(void) {
+  if (!SDL_IsTextInputActive())
+    return 1;
+  int up = plat_keyboard_shown();
+  if (up > 0)
+    nkbSeen = 1;
+  return up == 0 && nkbSeen; /* (never seen up: the platform's answer is not trusted, the arrow key's rule stays) */
+}
 
 /* 10 keys a row, QWERTY: digits, the letters, the address symbols at the ends; a last row of Shift, Space, Backspace,
  * Done */

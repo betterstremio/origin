@@ -1,6 +1,7 @@
 /* The player: plays over the app (the app rests behind the title art), Back fades straight
    back to the exact screen. OSD, seeking, trays (episodes, sources, subtitles, audio), skip
-   prompts, the next-up card, subtitles. */
+   prompts, the next-up card, subtitles. Seek feedback is relative to the first press,
+   independent of the playback clock; rapid consecutive presses retain seek acceleration. */
 #ifndef SB_PLAYER_H
 #define SB_PLAYER_H
 #include "core/stremio.h"

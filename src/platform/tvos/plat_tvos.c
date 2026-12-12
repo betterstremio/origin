@@ -1,9 +1,13 @@
 /* tvOS: an Apple TV, the TV screens with the Siri Remote (or a keyboard or a game controller). SDL turns the remote's
-   presses into keys: the arrows, Select as Return, Menu as Escape and Play/Pause as the media key. The app runs from
+   presses into keys: the arrows, Select as Return, Menu as Escape and Play/Pause as the media key (a click on the
+   surface's edge is an arrow press). A swipe on the surface comes as touches, which main.c turns into steps of the
+   focus (core/swipe.c); SDL's own touch to mouse and swipe to key paths are off (the mouse would click where the finger
+   lies). The app runs from
    Origin.app: assets in the bundle's folder; data in Library/Caches, the only folder tvOS lets an app keep files in
    (the system may clear it when space is short: signing in again is a code scanned with a phone). What every Apple
    device answers the same way is in src/platform/apple/plat_apple.c. */
 #include "platform/plat.h"
+#include "platform/mem.h"
 #include "core/keys.h"
 #include "core/applog.h"
 #include <stdio.h>
@@ -57,6 +61,9 @@ void plat_pre_init(const char *appId) {
   SDL_SetHint(SDL_HINT_VIDEO_ALLOW_SCREENSAVER, "1"); /* the TV may sleep while nothing plays (video_apple.c) */
   SDL_SetHint(SDL_HINT_APPLE_TV_REMOTE_ALLOW_ROTATION, "0"); /* the remote's up is up, held either way */
   SDL_SetHint(SDL_HINT_APPLE_TV_CONTROLLER_UI_EVENTS, "1"); /* the remote's presses arrive as keys */
+  SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0"); /* else a touch is a mouse press where it lies: a click on whatever the
+                                                    finger's place on the surface maps to on the screen */
+  SDL_SetHint(SDL_HINT_MOUSE_TOUCH_EVENTS, "0");
   applog_start(dataDir);
   { /* what the screen and decoders can do, for choosing streams (best.c): mpv decodes everything in software if it
        must, so only the screen limits the size; HDR is tone-mapped to SDR for now */
@@ -68,8 +75,10 @@ void plat_pre_init(const char *appId) {
   }
   fprintf(stderr, "[start] %s, data %s, assets %s\n", devName, dataDir, assetDir);
 }
+extern void tvos_remote_prepare(SDL_Window *w); /* remote_tvos.m */
 void plat_post_window(SDL_Window *w) {
   SDL_ShowWindow(w);
+  tvos_remote_prepare(w);
 }
 void plat_cursor_visible(int on) {
   (void)on;
@@ -134,6 +143,11 @@ int plat_text_input(void) {
 /* the app going to the back (the Home button, another app) and coming back; only a return after a leave counts */
 int plat_lifecycle(const SDL_Event *e) {
   static int away;
+  if (e->type == SDL_APP_LOWMEMORY) { /* the system's memory warning: pictures go (mem_apple.c) */
+    fprintf(stderr, "[life] the system warned of low memory\n");
+    plat_mem_warning();
+    return 0;
+  }
   if (e->type == SDL_APP_WILLENTERBACKGROUND || e->type == SDL_APP_DIDENTERBACKGROUND) {
     if (!away)
       fprintf(stderr, "[life] to the back\n");
