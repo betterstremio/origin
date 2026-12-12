@@ -23,6 +23,7 @@
      "no" while a film plays. */
 #include "core/video.h"
 #include "platform/plat.h"
+#include "loadjson.h"
 #include <SDL2/SDL.h>
 #include <dlfcn.h>
 #include <pthread.h>
@@ -1169,28 +1170,25 @@ static void start_load(int requireMute) {
   unsigned mine = session;
   cropSX = -1;
   noCrop = 0;
-  char payload[8192 + 512];
   const char *win = expWin[0] ? expWin : "window_id_dummy";
   char startOpt[80] = "";
   if (loadStart > 0 && loadStart <= 7 * 86400.0) {
     snprintf(startOpt, sizeof startOpt, "\"transmission\":{\"playTime\":{\"start\":%ld}},", (long)(loadStart * 1000));
     fprintf(stderr, "[video] load asks to start at %.0f s\n", loadStart);
   }
-  int n = snprintf(
-      payload, sizeof payload,
-      "{\"payload\":{\"option\":{%s\"useSeekableRanges\":true,\"appId\":\"%s\",\"bufferControl\":{\"userBufferCtrl\":false},\"windowId\":\"%s\"}},\"uri\":\"%s\",\"type\":\"media\"}",
-      startOpt, SB_APP_ID, win, url);
-  if (n >= (int)sizeof payload) {
+  char *payload = webos_load_json(startOpt, SB_APP_ID, win, url);
+  if (!payload) {
     pthread_mutex_lock(&mu);
     S.st = VID_ERROR;
     S.error = 1;
-    snprintf(S.err, sizeof S.err, "address too long");
+    snprintf(S.err, sizeof S.err, "out of memory");
     pthread_mutex_unlock(&mu);
     return;
   }
   if (expWin[0])
     apply_plane(); /* the exported window gets its frame and place before the load */
   media_load(payload, mine);
+  free(payload);
 }
 void video_buffer_ahead(int secs) { /* (this player buffers on its own) */
   (void)secs;

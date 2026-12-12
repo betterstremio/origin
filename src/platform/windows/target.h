@@ -35,7 +35,8 @@
 #define SB_REMOTE_GUIDE 0 /* the first-start tour leaves out the remote's keys (user, 2026-11-10) */
 #define SB_BEST_ON_BY_DEFAULT 1 /* autoplay: no first-start guide here to switch it on, so on until switched off */
 #define SB_PHONE_TYPE 0 /* no "Type on your phone" code in Search: a keyboard types (user, 2026-11-11) */
-#define SB_FONT_DIR "C:/Windows/Fonts"
+const char *win_font_dir(void); /* (plat_win.c: where Windows keeps its fonts) */
+#define SB_FONT_DIR win_font_dir()
 #define SB_FONTS_EXACT 1
 #define SB_FONT_TABLE "fonts_win.h" /* the exact list of system fonts to use, by file name */
 #endif
