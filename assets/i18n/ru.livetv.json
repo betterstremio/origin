@@ -3,5 +3,8 @@
   "Favourite channels": "Избранные каналы",
   "No live channels": "Нет каналов в прямом эфире",
   "On now: {name}": "Сейчас: {name}",
-  "Up next: {name}": "Далее: {name}"
+  "Up next: {name}": "Далее: {name}",
+  "Live TV only": "Только эфирное ТВ",
+  "Search channels": "Поиск каналов",
+  "None of your Live TV addons can search channels": "Ни одно из ваших дополнений Live TV не умеет искать каналы"
 }
