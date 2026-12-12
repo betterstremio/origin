@@ -4,10 +4,31 @@
 #include "core/json.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <limits.h>
 #include <string.h>
 #include <time.h>
 
 #define EP_PREFIX "__nuvio_episode__:"
+
+/* ---- numbers from rows (any size a server cares to send: 1e308, NaN) ------------------------- */
+static int clamp_int(double d) {
+  if (!(d == d))
+    return 0;
+  if (d >= (double)INT_MAX)
+    return INT_MAX;
+  if (d <= (double)INT_MIN)
+    return INT_MIN;
+  return (int)d;
+}
+static long long clamp_ll(double d) {
+  if (!(d == d))
+    return 0;
+  if (d >= 9223372036854775807.0) /* (2^63, as a double) */
+    return LLONG_MAX;
+  if (d <= -9223372036854775808.0)
+    return LLONG_MIN;
+  return (long long)d;
+}
 
 /* ---- times ----------------------------------------------------------------------------------- */
 static double iso_ms(const char *s) { /* "2026-11-06T02:08:43.43+00:00" or "...Z": the UTC part, to the second */
@@ -16,15 +37,28 @@ static double iso_ms(const char *s) { /* "2026-11-06T02:08:43.43+00:00" or "...Z
   if (!s ||
       sscanf(s, "%d-%d-%dT%d:%d:%d", &tm.tm_year, &tm.tm_mon, &tm.tm_mday, &tm.tm_hour, &tm.tm_min, &tm.tm_sec) < 3)
     return 0;
+  /* (a year of 12 digits would overflow the int below: a date out of these ranges is no date) */
+  if (tm.tm_year < 1 || tm.tm_year > 9999 || tm.tm_mon < 1 || tm.tm_mon > 12 || tm.tm_mday < 1 || tm.tm_mday > 31 ||
+      tm.tm_hour < 0 || tm.tm_hour > 24 || tm.tm_min < 0 || tm.tm_min > 59 || tm.tm_sec < 0 || tm.tm_sec > 60)
+    return 0;
   tm.tm_year -= 1900;
   tm.tm_mon--;
   return (double)timegm(&tm) * 1000.0;
 }
 void nm_ms_iso(double ms, char *out, size_t cap) {
-  time_t t = (time_t)(ms / 1000);
+  /* years 0001 to 9999: the range strftime and a 4 digit year can print (and a time_t can hold) */
+  double sec = ms / 1000;
+  if (!(sec == sec))
+    sec = 0;
+  if (sec < -62135596800.0)
+    sec = -62135596800.0;
+  if (sec > 253402300799.0)
+    sec = 253402300799.0;
+  time_t t = (time_t)sec;
   struct tm tm;
-  gmtime_r(&t, &tm);
-  strftime(out, cap, "%Y-%m-%dT%H:%M:%S.000Z", &tm);
+  memset(&tm, 0, sizeof tm);
+  if (!gmtime_r(&t, &tm) || !strftime(out, cap, "%Y-%m-%dT%H:%M:%S.000Z", &tm))
+    snprintf(out, cap, "1970-01-01T00:00:00.000Z");
 }
 double nm_row_ms(const cJSON *v) {
   if (cJSON_IsNumber(v))
@@ -218,8 +252,8 @@ static int vid_se(const char *vid, int *se, int *ep) {
   long s = strtol(a + 1, &e1, 10), e = strtol(b + 1, &e2, 10);
   if (e1 != b || *e2)
     return 0;
-  *se = (int)s;
-  *ep = (int)e;
+  *se = clamp_int((double)s);
+  *ep = clamp_int((double)e);
   return 1;
 }
 static int eps_has(const cJSON *s, int se, int ep) {
@@ -421,7 +455,7 @@ static void merge_prog(Cx *c) {
     else if (*vid)
       snprintf(v, sizeof v, "%s", vid);
     else if (cJSON_IsNumber(fld(row, "season")))
-      snprintf(v, sizeof v, "%s:%d:%d", id, (int)js_num(row, "season", 0), (int)js_num(row, "episode", 0));
+      snprintf(v, sizeof v, "%s:%d:%d", id, clamp_int(js_num(row, "season", 0)), clamp_int(js_num(row, "episode", 0)));
     else
       snprintf(v, sizeof v, "%s", id);
     double pos = js_num(row, "position_ms", js_num(row, "position", 0)),
@@ -450,8 +484,8 @@ static void merge_prog(Cx *c) {
       char key[260];
       const char *id = js_str(e, "content_id", "");
       const cJSON *se = fld(e, "season"), *ep = fld(e, "episode");
-      prog_key(id, cJSON_IsNumber(se) && cJSON_IsNumber(ep), (int)js_num(e, "season", 0), (int)js_num(e, "episode", 0),
-               key, sizeof key);
+      prog_key(id, cJSON_IsNumber(se) && cJSON_IsNumber(ep), clamp_int(js_num(e, "season", 0)),
+               clamp_int(js_num(e, "episode", 0)), key, sizeof key);
       cJSON_AddStringToObject(e, "progress_key", key);
       pk = js_str(e, "progress_key", "");
     }
@@ -496,8 +530,8 @@ static void merge_prog(Cx *c) {
       cJSON_AddNullToObject(r, "season");
       cJSON_AddNullToObject(r, "episode");
     }
-    cJSON_AddNumberToObject(r, "position", (double)(long long)off);
-    cJSON_AddNumberToObject(r, "duration", (double)(long long)dur);
+    cJSON_AddNumberToObject(r, "position", (double)clamp_ll(off));
+    cJSON_AddNumberToObject(r, "duration", (double)clamp_ll(dur));
     cJSON_AddNumberToObject(r, "last_watched", lt);
     cJSON_AddStringToObject(r, "progress_key", key);
     if (ex) {
@@ -590,8 +624,8 @@ static void merge_watched(Cx *c, Map *prevW) {
     if (!id || !*id)
       continue;
     const cJSON *se = fld(row, "season"), *ep = fld(row, "episode");
-    int isEp = cJSON_IsNumber(se) && cJSON_IsNumber(ep), sn = isEp ? (int)se->valuedouble : 0,
-        en = isEp ? (int)ep->valuedouble : 0;
+    int isEp = cJSON_IsNumber(se) && cJSON_IsNumber(ep), sn = isEp ? clamp_int(se->valuedouble) : 0,
+        en = isEp ? clamp_int(ep->valuedouble) : 0;
     w_key(key, sizeof key, id, isEp, sn, en);
     cJSON *l = map_get(&c->items, id);
     cJSON *s = l ? state_of(l) : NULL;
