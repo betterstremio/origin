@@ -91,6 +91,23 @@ int main(int argc, char **argv) {
   CHECK(tmp_left(d) == 0, "no .tmp is left behind");
   store_init(d);
   CHECK(!strcmp(store_get("marker", ""), "v3"), "a new start reads the newest state back");
+  /* a write that fails (a folder that takes no new file) is tried again, and the state is saved once the folder allows
+   * it */
+  if (geteuid() != 0) { /* (root writes in a folder whatever its mode) */
+    store_set("marker", "v4");
+    chmod(d, 0555);
+    SDL_Delay(1600);
+    store_pump(); /* the writer thread fails to write it */
+    SDL_Delay(300);
+    store_pump(); /* takes the failure: the state is to be saved again, after 3 s */
+    chmod(d, 0755);
+    SDL_Delay(3100);
+    store_pump();
+    for (int w = 0; w < 30 && !state_has(d, "\"marker\":\"v4\""); w++)
+      SDL_Delay(100);
+    CHECK(state_has(d, "\"marker\":\"v4\""), "a failed write is made again, and the last state reaches the disk");
+    CHECK(tmp_left(d) == 0, "no .tmp is left behind by the failed writes");
+  }
   free(pic);
   printf(fails ? "FAILED\n" : "ALL PASSED\n");
   return fails != 0;
