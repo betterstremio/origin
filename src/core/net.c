@@ -47,15 +47,40 @@ static CURLMcode (*f_multi_perform)(CURLM *, int *);
 static CURLMcode (*f_multi_wait)(CURLM *, struct curl_waitfd *, unsigned int, int, int *);
 static CURLMsg *(*f_multi_info_read)(CURLM *, int *);
 static char caPath[1024];
+/* the platform's name in the User-Agent, from plat_device_name() ("LG webOS 6", "tvOS 17.2 AppleTV14,1", "Windows
+   10.0.19045", "macOS 15.1 Mac14,2"...): what it begins with or says. Mac is what a name with none of these gets */
+static const char *plat_ua_name(void) {
+  const char *d = plat_device_name();
+  if (!d)
+    d = "";
+  if (strstr(d, "webOS"))
+    return "webOS";
+  if (strstr(d, "Tizen"))
+    return "Tizen";
+  if (strstr(d, "Android"))
+    return "Android TV";
+  if (!strncmp(d, "tvOS", 4))
+    return "tvOS";
+  if (!strncmp(d, "iOS", 3))
+    return "iOS";
+  if (!strncmp(d, "Windows", 7))
+    return "Windows";
+  return "Mac";
+}
 /* "StremioOrigin/1.0.0 (webOS; native)": the running version, the platform it runs on */
 static const char *ua(void) {
   static char u[96];
+  if (!u[0])
+    snprintf(u, sizeof u, "StremioOrigin/%s (%s; native)", update_current(), plat_ua_name());
+  return u;
+}
+/* the same for a server that wants a browser's look: "Mozilla/5.0 (Web0S; Linux) StremioOrigin" on webOS, and the
+   platform's own name elsewhere */
+static const char *web_ua(void) {
+  static char u[96];
   if (!u[0]) {
-    const char *d = plat_device_name();
-    snprintf(u, sizeof u, "StremioOrigin/%s (%s; native)", update_current(),
-             strstr(d, "webOS")     ? "webOS"
-             : strstr(d, "Android") ? "Android TV"
-                                    : "Mac");
+    const char *n = plat_ua_name();
+    snprintf(u, sizeof u, "Mozilla/5.0 (%s; Linux) StremioOrigin", !strcmp(n, "webOS") ? "Web0S" : n);
   }
   return u;
 }
@@ -1922,7 +1947,7 @@ int net_pipe_sync(const char *url, const char *headers, int head, NetHdrSink hs,
   f_easy_setopt(c, CURLOPT_LOW_SPEED_LIMIT, 1L);
   f_easy_setopt(c, CURLOPT_LOW_SPEED_TIME, (long)(stallSec > 0 ? stallSec : 60));
   f_easy_setopt(c, CURLOPT_USERAGENT,
-                "Mozilla/5.0 (Web0S; Linux) StremioOrigin"); /* a User-Agent among the headers replaces it */
+                web_ua()); /* a User-Agent among the headers replaces it */
   if (head)
     f_easy_setopt(c, CURLOPT_NOBODY, 1L);
   if (sl)
@@ -2180,7 +2205,7 @@ int net_range_get(NetRange *h, const char *url, long long start, long len, unsig
   f_easy_setopt(c, CURLOPT_LOW_SPEED_LIMIT, 32768L); /* a stalled body gives up after 10 s under 32 KB/s */
   f_easy_setopt(c, CURLOPT_LOW_SPEED_TIME, 10L);
   f_easy_setopt(c, CURLOPT_BUFFERSIZE, 262144L); /* fewer callbacks on the TV's CPU at 100+ Mb/s */
-  f_easy_setopt(c, CURLOPT_USERAGENT, "Mozilla/5.0 (Web0S; Linux) StremioOrigin");
+  f_easy_setopt(c, CURLOPT_USERAGENT, web_ua());
   f_easy_setopt(c, CURLOPT_TCP_KEEPALIVE, 1L);
   if (share)
     f_easy_setopt(c, CURLOPT_SHARE, share); /* a reconnect then skips the DNS lookup and resumes TLS */
