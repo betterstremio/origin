@@ -34,6 +34,10 @@ typedef struct {
 } Pull;
 void touch_pull(float x, float y, float w, float h, Pull *p); /* registered before the scrollers it covers */
 
+/* A segmented control or a slider: while a finger is on it (from the first touch, through every move, whether it
+   began on it or slid in is the same) fn gets how far across it the finger is, 0..1 from the left edge of the
+   rectangle; it is no tap, no long press and no scroll. Registered like the scrollers' regions. */
+void touch_track(float x, float y, float w, float h, void (*fn)(float frac));
 void touch_begin_frame(void); /* with hit_begin: this frame's regions replace the last */
 void touch_region(float x, float y, float w, float h, Scroller *sx,
                   Scroller *sy); /* layout units, through the transform */

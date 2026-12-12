@@ -1,9 +1,13 @@
 /* What the macOS package has and how it behaves. The shared code reads these instead of asking which OS it is on;
-   tools/build.sh includes this file in every source file. Apple Silicon, macOS 11 or later. */
+   tools/build.sh includes this file in every source file. Apple Silicon or Intel, macOS 11 or later. */
 #ifndef SB_TARGET_H
 #define SB_TARGET_H
 #define SB_GAMEPAD 1
+#if defined(__x86_64__)
+#define SB_PKG_KIND "_macos-intel.dmg" /* Intel Macs (packaging/macos/pack.sh with MAC_ARCH=x86_64) */
+#else
 #define SB_PKG_KIND "_macos-arm64.dmg"
+#endif
 #define SB_DL_SUFFIX ".dylib"
 #define SB_HAS_USB 0
 #define SB_HAS_CAST 0 /* the receiver would listen on every network at start: macOS asks for network access first */
@@ -40,6 +44,7 @@
 #define SB_MAC_UI 1 /* the player's controls in the Mac's own way (a glass panel, tooltips), not the TV's */
 #define SB_KEYS_NEED_GAMEPAD 1 /* Search: the on-screen keys only while a gamepad is connected (a keyboard and pointer type here) */
 #define SB_REMOTE_GUIDE 0 /* the first-start tour leaves out the remote's keys, as on Windows */
+#define SB_BEST_ON_BY_DEFAULT 1 /* autoplay: no first-start guide here to switch it on, so on until switched off */
 #define SB_PHONE_TYPE 0 /* no "Type on your phone" code in Search: a keyboard types */
 #define SB_FONT_DIR "/System/Library/Fonts"
 #define SB_FONTS_EXACT 1

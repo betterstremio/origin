@@ -4,9 +4,9 @@
 #   tools/release.sh build X.Y.Z --only P      one platform's packages (webos, android, windows or tizen), the others'
 #                                              files left as they are, and MANIFEST.P.sha256 (the commit, every file's
 #                                              sha256): what the release workflow builds on each runner
-#   tools/release.sh mac X.Y.Z                 on a Mac, from the same commit: the macOS DMG into dist/X.Y.Z/ (copy
-#                                              it, its .sha256 and COMMIT.macos to the publishing machine's dist/X.Y.Z/;
-#                                              build leaves them there)
+#   tools/release.sh mac X.Y.Z                 on a Mac, from the same commit: the macOS DMGs (Apple Silicon and Intel)
+#                                              into dist/X.Y.Z/ (copy them, their .sha256 and COMMIT.macos to the
+#                                              publishing machine's dist/X.Y.Z/; build leaves them there)
 #   tools/release.sh ios X.Y.Z                 on a Mac, from the same commit: the iPhone and iPad IPA (one file serves both)
 #   tools/release.sh tvos X.Y.Z                on a Mac, from the same commit: the Apple TV IPA
 #                                              (both write their .sha256, COMMIT.<p> and MANIFEST.<p>.sha256 into dist/X.Y.Z/)
@@ -47,7 +47,7 @@ FILES+=("${APPID}_${V}_android-phone-beta.apk")
 # Samsung TVs (from 3.0.0, preview): installed by hand with Apps2Samsung; the app only says a newer one is out
 FILES+=("${APPID}_${V}_tizen-beta.tpk" "${APPID}_${V}_tizen-beta.tpk.sha256")
 # Macs (from 3.0.2, beta): made on a Mac (mac below), so build does not make or check them; publish needs them
-MAC_FILES=("${APPID}_${V}_macos-arm64.dmg" "${APPID}_${V}_macos-arm64.dmg.sha256")
+MAC_FILES=("${APPID}_${V}_macos-arm64.dmg" "${APPID}_${V}_macos-arm64.dmg.sha256" "${APPID}_${V}_macos-intel.dmg" "${APPID}_${V}_macos-intel.dmg.sha256")
 # iPhones and iPads (one IPA serves both) and Apple TVs: sideloaded (AltStore, SideStore, Sideloadly), made on a Mac (ios and
 # tvos below), so build does not make or check them; publish needs them
 IOS_FILES=("${APPID}_${V}_ios.ipa" "${APPID}_${V}_ios.ipa.sha256")
@@ -73,7 +73,7 @@ build)
   fi
   grep -q "\"version\": \"$V\"" "$ROOT/assets/whatsnew.json" || echo "note: assets/whatsnew.json is not $V, so no What's new card shows for this version"
   mkdir -p "$D"
-  if [ -z "$ONLY" ]; then find "$D" -mindepth 1 ! -name "${MAC_FILES[0]}*" ! -name COMMIT.macos ! -name "${IOS_FILES[0]}*" ! -name "${TVOS_FILES[0]}*" ! -name COMMIT.ios ! -name COMMIT.tvos -exec rm -rf {} +   # (the Mac's and the IPAs' files stay)
+  if [ -z "$ONLY" ]; then find "$D" -mindepth 1 ! -name "${MAC_FILES[0]}*" ! -name "${MAC_FILES[2]}*" ! -name COMMIT.macos ! -name "${IOS_FILES[0]}*" ! -name "${TVOS_FILES[0]}*" ! -name COMMIT.ios ! -name COMMIT.tvos -exec rm -rf {} +   # (the Mac's and the IPAs' files stay)
   else rm -f "$D/COMMIT" "$D/MANIFEST.$ONLY.sha256"; fi
   if want webos; then
     rm -f "$D"/*_arm.ipk*
@@ -115,12 +115,14 @@ mac)
   [ "$(cat "$ROOT/VERSION")" = "$V" ] || die "VERSION says $(cat "$ROOT/VERSION"): commit the new version first"
   grep -q '^NUVIO_SUPABASE_URL=.' "$KEYS" && grep -q '^NUVIO_SUPABASE_ANON_KEY=.' "$KEYS" || die "no Nuvio settings in $KEYS: the package would have no Nuvio sign-in"
   [ -f "$ROOT/build/mac/libsbengine.dylib" ] || die "no P2P engine: tools/build-engine.sh mac"
-  mkdir -p "$D"; rm -f "$D/${MAC_FILES[0]}" "$D/${MAC_FILES[1]}" "$D/COMMIT.macos"
-  OUT="$D" bash "$ROOT/packaging/macos/pack.sh" --clean
+  [ -f "$ROOT/build/mac-x86_64/libsbengine.dylib" ] || die "no Intel P2P engine: MAC_ARCH=x86_64 tools/build-engine.sh mac"
+  mkdir -p "$D"; (cd "$D" && rm -f "${MAC_FILES[@]}" COMMIT.macos)
+  MAC_ARCH=arm64 OUT="$D" bash "$ROOT/packaging/macos/pack.sh" --clean
+  MAC_ARCH=x86_64 OUT="$D" bash "$ROOT/packaging/macos/pack.sh" --clean   # (Intel Macs: MAC_ARCH=x86_64 tools/macos/build-deps.sh first)
   for f in "${MAC_FILES[@]}"; do [ -f "$D/$f" ] || die "missing $f"; done
   g rev-parse HEAD > "$D/COMMIT.macos"
   { echo "# commit $(g rev-parse HEAD)"; (cd "$D" && shasum -a 256 "${MAC_FILES[@]}"); } > "$D/MANIFEST.macos.sha256"
-  echo "built the Mac's $V from $(cut -c1-7 "$D/COMMIT.macos"): copy ${MAC_FILES[0]}, its .sha256 and COMMIT.macos to dist/$V where the release is published"
+  echo "built the Mac's $V from $(cut -c1-7 "$D/COMMIT.macos"): copy ${MAC_FILES[0]}, ${MAC_FILES[2]}, their .sha256 and COMMIT.macos to dist/$V where the release is published"
   ;;
 ios|tvos)   # (the two IPAs, made like the Mac's DMG: on a Mac, with shasum; no P2P engine in either yet)
   [ "$(uname -s)" = Darwin ] || die "the $CMD package is made on a Mac"
@@ -163,7 +165,7 @@ publish)
   else
     for f in "${MAC_FILES[@]}"; do [ -f "$D/$f" ] || die "missing dist/$V/$f: run tools/release.sh mac $V on a Mac and copy it here (or NO_MAC=1)"; done
     [ "$(cat "$D/COMMIT.macos" 2>/dev/null)" = "$(g rev-parse HEAD)" ] || die "the Mac's DMG was not built from this commit: run mac again"
-    [ "$(sha256sum "$D/${MAC_FILES[0]}" | cut -c1-64)" = "$(cut -c1-64 "$D/${MAC_FILES[1]}")" ] || die "the Mac DMG does not match its .sha256"
+    for i in 0 2; do [ "$(sha256sum "$D/${MAC_FILES[$i]}" | cut -c1-64)" = "$(cut -c1-64 "$D/${MAC_FILES[$i + 1]}")" ] || die "${MAC_FILES[$i]} does not match its .sha256"; done
     FILES+=("${MAC_FILES[@]}")
   fi
   if [ "${NO_APPLE:-}" = 1 ]; then echo "NO_APPLE=1: no iOS or tvOS IPA in this release (those apps stay on the last one that had them)"

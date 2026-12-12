@@ -1607,7 +1607,8 @@ static int key_in(int k) {
       return 1;
     } /* Up: the people, then the top tabs */
     else if (k == K_OK) {
-      if (D.btnIdx < D.nbtn && D.btn[D.btnIdx].kind == B_PLAY && best_on()) {
+      if (D.btnIdx < D.nbtn && D.btn[D.btnIdx].kind == B_PLAY && best_on() &&
+          strcmp(D.p.it.type, "tv")) { /* (a channel: its sources, as btn_act) */
         if (!D.playHold) {
           D.playHold = 1;
           D.holdSwell = 0;

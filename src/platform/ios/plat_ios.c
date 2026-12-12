@@ -21,6 +21,8 @@ static SDL_Window *sw;
 
 /* ios_ui.m */
 void ios_ui_orientation(int landscape);
+void ios_ui_install(void);
+void ios_ui_log_geometry(SDL_Window *w, const char *why, int dw, int dh);
 void ios_ui_immersive(SDL_Window *w, int on);
 void ios_ui_haptic(void);
 void ios_ui_safe_area(SDL_Window *w, float *top, float *bottom, float *left, float *right);
@@ -73,6 +75,7 @@ void plat_pre_init(const char *appId) {
   mkdirs(dataDir);
   SDL_SetHint(SDL_HINT_VIDEO_ALLOW_SCREENSAVER, "1"); /* the screen may sleep while nothing plays (video_apple.c) */
   SDL_SetHint(SDL_HINT_ORIENTATIONS, "Portrait LandscapeLeft LandscapeRight");
+  ios_ui_install();
   SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0"); /* fingers are fingers (core/form.h) */
   SDL_SetHint(SDL_HINT_ACCELEROMETER_AS_JOYSTICK, "0");
   applog_start(dataDir);
@@ -81,16 +84,24 @@ void plat_pre_init(const char *appId) {
        for; HDR is tone-mapped to SDR for now */
     setenv("SB_TVCAPS", "maxRes=1080,hdr=0,dv=0,av1=0,dts=1,truehd=1,ac3=1,eac3=1", 0);
   }
-  fprintf(stderr, "[start] %s, data %s, assets %s\n", devName, dataDir, assetDir);
+  fprintf(stderr, "[start] %s, build %s %s, data %s, assets %s\n", devName, __DATE__, __TIME__, dataDir, assetDir);
 }
 void plat_post_window(SDL_Window *w) {
   sw = w;
-  int ww = 0, pw = 0, ph = 0;
-  SDL_GetWindowSize(w, &ww, &ph);
+  int ww = 0, wh = 0, pw = 0, ph = 0;
+  SDL_GetWindowSize(w, &ww, &wh);
   SDL_GL_GetDrawableSize(w, &pw, &ph);
-  if (ww > 0 && pw > 0) /* surface pixels per point: iOS's point is about Android's dp */
-    form_set_density((float)pw / (float)ww);
+  /* the long sides are compared: at the start the window can still be in the other orientation than the surface (an
+     iPad reports 834x1194 points while the surface is already 2388x1668) */
+  int wl = ww > wh ? ww : wh, pl = pw > ph ? pw : ph;
+  if (wl > 0 && pl > 0) /* surface pixels per point: iOS's point is about Android's dp */
+    form_set_density((float)pl / (float)wl);
   SDL_ShowWindow(w);
+  ios_ui_log_geometry(w, "shown", pw, ph);
+}
+void plat_log_geometry(int dw, int dh) {
+  if (sw)
+    ios_ui_log_geometry(sw, "resized", dw, dh);
 }
 void plat_cursor_visible(int on) {
   (void)on;

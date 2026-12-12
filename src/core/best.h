@@ -45,7 +45,11 @@ double best_speed_since(void); /* seconds since the running test began (-1 when 
 void best_speed_run(void (*cb)(int ok, double mbps, void *ud), void *ud);
 void best_speed_cancel(void); /* stops the downloads; cb is not called */
 
-int best_on(void); /* the setting */
+#ifndef SB_BEST_ON_BY_DEFAULT
+#define SB_BEST_ON_BY_DEFAULT 0 /* target.h: 1 where autoplay is on until switched off (no guide turns it on) */
+#endif
+int best_on(void); /* the setting; where it is on by default, the first call also measures the line */
+int best_switch_on(void); /* the setting as it stands (unset: the platform's default), nothing started */
 int best_first_on(void); /* Automatic pick (Settings > Playback) is "First in the addon's list" */
 
 /* ---- the score (pure: no state, unit-testable) ---- */

@@ -20,6 +20,7 @@ tools/macos/build-deps.sh                      # macOS, on a Mac: SDL2.framework
 tools/build-engine.sh mac                      # the P2P engine as libsbengine.dylib
 tools/build.sh macos                           # the Origin binary (Apple Silicon, macOS 11 or later)
 packaging/macos/pack.sh                        # Origin.app in a DMG, signed ad hoc
+MAC_ARCH=x86_64 packaging/macos/pack.sh        # the same for Intel Macs (its build-deps.sh and build-engine.sh with MAC_ARCH=x86_64 first)
 
 tools/apple/build-deps.sh                        # iOS, on a Mac: SDL2 (with UIKit scenes), libmpv, OpenSSL, curl; device and simulator
 tools/build.sh ios                             # the Origin binary (iOS 15 or later; IOS_SLICE=simulator for Xcode's simulator)
