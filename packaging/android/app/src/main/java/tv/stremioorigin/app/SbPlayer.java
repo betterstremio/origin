@@ -139,15 +139,15 @@ public final class SbPlayer {
                 if (s == Player.STATE_READY || s == Player.STATE_ENDED) checkStart();
                 if (s == Player.STATE_READY) { everReady = true; seeking = false; }
                 if (player != null) xlog("state " + stateName(s) + " pos=" + sec(player.getCurrentPosition()));
-                refresh(); }
+                keepAwake(); refresh(); }
             @Override public void onTimelineChanged(@NonNull Timeline t, int reason) { checkStart(); }
             @Override public void onPositionDiscontinuity(@NonNull Player.PositionInfo o, @NonNull Player.PositionInfo n, int reason) {
                 if (reason == Player.DISCONTINUITY_REASON_SEEK || reason == Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT)
                     xlog((reason == Player.DISCONTINUITY_REASON_SEEK ? "seek position discontinuity" : "seek adjustment discontinuity") + ": " + sec(o.positionMs) + " -> " + sec(n.positionMs)); }
             @Override public void onIsLoadingChanged(boolean loading) { if (player != null && seekWd.afterSeek()) xlog("loading="+ loading + " buf=" + sec(player.getBufferedPosition())); }
-            @Override public void onPlayWhenReadyChanged(boolean play, int reason) { xlog("play=" + play + " reason=" + reason); }   // 1 user, 2 focus lost, 3 noisy, 4 remote, 5 end of item, 6 suppressed too long
+            @Override public void onPlayWhenReadyChanged(boolean play, int reason) { keepAwake(); xlog("play=" + play + " reason=" + reason); }   // 1 user, 2 focus lost, 3 noisy, 4 remote, 5 end of item, 6 suppressed too long
             @Override public void onPlaybackSuppressionReasonChanged(int r) { xlog("suppression=" + r); }   // 0 none, 1 transient focus loss
-            @Override public void onIsPlayingChanged(boolean playing) { keepOn(playing); refresh(); }
+            @Override public void onIsPlayingChanged(boolean playing) { keepAwake(); refresh(); }
             @Override public void onRenderedFirstFrame() { firstFrame = true; clip.setVisibility(View.VISIBLE); refresh(); }
             @Override public void onVideoSizeChanged(@NonNull VideoSize v) { vw = v.width; vh = v.height; place(); refresh(); }
             @Override public void onTracksChanged(@NonNull Tracks t) { tracksChanged(t); }
@@ -190,6 +190,14 @@ public final class SbPlayer {
         Log.w(TAG, "player: " + e.getErrorCodeName() + " while seeking: the seek is tried once more");
         seekWd.retryOnce(player, player.getCurrentPosition(), false);
         return true;
+    }
+    // the screen stays on from the moment a film is asked to play until it ends, a pause or an error: not only while frames run
+    // (isPlaying is false while it loads), or a slow start, which takes longer than a phone's screen timeout, let the screen go
+    // off and the film was paused behind it (a phone stops what plays when it goes to the back)
+    static void keepAwake() {
+        ExoPlayer p = player;
+        int s = p != null ? p.getPlaybackState() : Player.STATE_IDLE;
+        keepOn(p != null && p.getPlayWhenReady() && s != Player.STATE_IDLE && s != Player.STATE_ENDED);
     }
     static void keepOn(boolean on) {
         MainActivity a = MainActivity.self; if (a == null) return;
