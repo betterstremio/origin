@@ -908,6 +908,8 @@ void topnav_leave(void) {
 } /* the pointer went into the page: the bar's pill lets go too */
 void topnav_switch(int i) {
   body_seen();
+  if (i == NAV_SEARCH && SCR != SCR_SEARCH)
+    search_set_live_only(bodyLive); /* the green key comes in here: same rule as the bar's Search and the phone tab */
   i = i < 0 ? 0 : i > NAV_SET ? NAV_SET : i;
   if (i == NAV_SHOWS || i == NAV_MOVIES || i == NAV_ANIME || i == NAV_CATALOGUE || i == NAV_LIVE)
     board_disc_type_set(i == NAV_SHOWS ? 1 : i == NAV_MOVIES ? 2 : i == NAV_ANIME ? 4 : i == NAV_LIVE ? 5 : 3); /* a board per tab */
