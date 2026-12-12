@@ -427,7 +427,7 @@ static void on_msg(Client *c, const char *s) {
                                  "aspectMode",   "bgTrailer",       "bgTrailerVol",      "uiSound",
                                  "uiSoundVol",   "accent",          "ssDelay",           "uiLang",
                                  "subsOpacity",  "forceOrigAudio",  "autoSkipIntro",     "subsEdge",
-                                 "holdToBoost" };
+                                 "instantSeek",  "holdToBoost" };
       /* (every setting the phone and the TV share, the language too; never one of this TV's own: its USB drive, Dolby
        * Vision conversion) */
       const cJSON *pr = cJSON_GetObjectItemCaseSensitive(j, "prefs");

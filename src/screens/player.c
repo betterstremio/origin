@@ -401,7 +401,7 @@ static struct {
     float delay, oldW;
   } chip[8];
   int nchip; /* old, xAt, oldW: the words before a change, crossfading */
-  double seekT, seekFrom, seekCommitAt, lastKeyAt;
+  double seekT, seekCommitAt, lastKeyAt, seekLast, seekOffset;
   int seekDir, rep, skm, skOn;
   char seekTxt[48];
   double seekTxtUntil;
@@ -1132,6 +1132,7 @@ static void resume_verify(void) {
 }
 static void resume_drop(void) {
   P.loadAt = 0;
+  P.seekLast = -1;
   if (P.r81.holding)
     P.r81.release = 1; /* (#81: the viewer moved on: no switch at the old place) */
   r81_retire(); /* (#81: the viewer's seek: a 702 now is not the resume's) */
@@ -3631,15 +3632,19 @@ static void toggle(void) {
   }
 }
 
-/* ---- seeking: feedback from the run's starting position, committed 1.2 s after the last press ---- */
-static void seek_by(int dir) {
+/* ---- seeking: presses add up and commit after 1.2 s, or on every press with Instant seeking ---- */
+static void commit_seek_mode(int instant);
+static double seek_by(int dir) {
+  if (P.barDown)
+    return -1; /* the held scrub owns the target until release */
   double d = dur();
   if (d <= 0) {
     if (tlog())
       fprintf(stderr, "[touch] seek %+d NOT done: the length is unknown (dur %.1f)\n", dir, d);
-    return;
+    return -1;
   }
   double n = now_();
+  int instant = !strcmp(store_get("instantSeek", "false"), "true");
   int step = atoi(store_get("seekStep", "10"));
   if (!step)
     step = 10;
@@ -3647,9 +3652,11 @@ static void seek_by(int dir) {
   P.lastKeyAt = n;
   P.seekDir = dir;
   step *= P.rep < 4 ? 1 : P.rep < 10 ? 3 : 6;
-  if (P.seekT < 0)
-    P.seekFrom = video_time();
-  double base = P.seekT >= 0 ? P.seekT : P.seekFrom;
+  double base = P.seekT >= 0 ? P.seekT : video_time();
+  if (instant && P.seekT < 0 && P.seekLast >= 0 && video_settling())
+    base = P.seekLast; /* some players still report the old position while a seek is in flight */
+  if (P.seekT < 0 && (!instant || !P.skOn || n >= P.seekTxtUntil))
+    P.seekOffset = 0;
   P.seekT = base + dir * step;
   if (P.seekT < 0)
     P.seekT = 0;
@@ -3659,7 +3666,8 @@ static void seek_by(int dir) {
     P.skm = 1;
   else
     arm_hide();
-  double delta = P.seekT - P.seekFrom;
+  P.seekOffset += P.seekT - base;
+  double delta = P.seekOffset;
   int dd = (int)(delta + (delta >= 0 ? 0.5 : -0.5)), a = dd < 0 ? -dd : dd;
   char m[16], s[16];
   snprintf(m, sizeof m, "%d", a / 60);
@@ -3672,14 +3680,22 @@ static void seek_by(int dir) {
   P.skOn = 1; /* the pill stays put while it is up: only its number changes */
   P.seekTxtUntil = 0;
   P.seekCommitAt = n + 1.2;
+  double target = P.seekT;
+  if (instant)
+    commit_seek_mode(instant);
+  return target;
 }
-static void commit_seek(void) {
+static void commit_seek_mode(int instant) {
   if (P.seekT < 0)
     return;
   double t = P.seekT, was = tlog() ? video_time() : 0;
   P.seekT = -1;
   resume_drop();
-  video_seek(t);
+  P.seekLast = t;
+  if (instant)
+    video_seek_now(t, 1);
+  else
+    video_seek(t);
   if (tlog()) {
     fprintf(stderr, "[touch] seek sent: %.1f -> %.1f\n", was, t);
     tlogTarget = t;
@@ -3687,8 +3703,14 @@ static void commit_seek(void) {
   }
   P.seekTxtUntil = now_() + 0.9;
 }
+static void commit_seek(void) {
+  if (P.seekT >= 0)
+    P.seekOffset = 0;
+  commit_seek_mode(0);
+}
 static void cancel_seek(void) {
   P.seekT = -1;
+  P.seekLast = -1;
   P.skm = 0;
   P.skOn = 0;
   P.seekTxtUntil = 0;
@@ -6442,6 +6464,7 @@ static void prepare(const char *vid, double startAt, int keepSubs) {
   P.openedAt = now_();
   tlogCheckAt = 0; /* (a seek's check from the last film) */
   P.seekT = -1;
+  P.seekLast = -1;
   P.curAud = -1;
   snprintf(P.curSub, sizeof P.curSub, "off");
   snprintf(P.type, sizeof P.type, "%s", type);
@@ -7794,6 +7817,8 @@ void player_tick(float dt) {
       P.pausedAt = 0;
       P.pausedShown = 0;
     }
+    if (!video_settling())
+      P.seekLast = -1;
     if (P.seekT >= 0 && now_() >= P.seekCommitAt)
       commit_seek();
     if (tlogCheckAt && now_() >= tlogCheckAt) {
@@ -10844,11 +10869,11 @@ static void ph_hold_end(void) {
     fprintf(stderr, "[touch] hold ended: rate back to %.2f\n", PH_RATES[P.rateI]);
 }
 /* the double-tap ripple: the run's total and the time it lands on */
-static void ph_ripple_step(int side) {
-  if (P.seekT < 0)
+static void ph_ripple_step(int side, double target) {
+  if (target < 0)
     return;
   snprintf(GS.rpTot, sizeof GS.rpTot, "%s", P.seekTxt);
-  ph_clock(P.seekT, GS.rpTime, sizeof GS.rpTime);
+  ph_clock(target, GS.rpTime, sizeof GS.rpTime);
   if (GS.rpA.v < 0.05f || GS.rpSide != side) {
     mo_set(&GS.rpG, 0);
     mo_to(&GS.rpG, 1, .3f, C_OUT, 0);
@@ -11314,10 +11339,11 @@ void player_touch(int type, float x, float y) {
   if (TP.quick) { /* a double tap on a side (or one more tap of it): a step back or on, each tap the same step */
     TP.lastUpMs = touch_evt_ms;
     P.rep = 0;
-    seek_by(side);
-    if (P.seekT >= 0) {
-      P.seekCommitAt = now_() + 0.6; /* a finger's run of taps lands sooner than a remote's presses */
-      ph_ripple_step(side);
+    double target = seek_by(side);
+    if (target >= 0) {
+      if (P.seekT >= 0)
+        P.seekCommitAt = now_() + 0.6; /* a finger's run of taps lands sooner than a remote's presses */
+      ph_ripple_step(side, target);
     }
     if (TP.osdBefore)
       show_osd(1);
