@@ -3,6 +3,7 @@
 # dist/):
 #   <appid>_<version>_macos-arm64.dmg (+ .sha256)   Origin.app to drag to Applications; the app's updater looks for it
 #                                                    (SB_PKG_KIND)
+#   <appid>_<version>_macos-intel.dmg (+ .sha256)   the same for Intel Macs, with MAC_ARCH=x86_64
 # Run on a Mac. Needs tools/macos/build-deps.sh, and tools/build-engine.sh mac for torrents (without it the app plays
 # every other stream and hides torrents). Use --clean for a release.
 # Not signed with a Developer ID: the app is signed ad hoc (Apple Silicon runs nothing unsigned), so macOS asks once
@@ -11,9 +12,9 @@ set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/../../tools/paths.sh"
 [ "$(uname -s)" = Darwin ] || { echo "the macOS package is made on a Mac"; exit 1; }
 bash "$ROOT/tools/build.sh" macos "$@"
-V="$(tr -d '[:space:]' < "$ROOT/VERSION")"; B="$BUILD_ROOT/macos"; P="$BUILD_ROOT/macos-pkg"; A="$P/dmg/Origin.app"
+V="$(tr -d '[:space:]' < "$ROOT/VERSION")"; B="$BUILD_ROOT/macos$MSUF"; P="$BUILD_ROOT/macos-pkg$MSUF"; A="$P/dmg/Origin.app"
 OUT="${OUT:-$ROOT/dist}"
-ENGINE="${ENGINE:-$ROOT/build/mac/libsbengine.dylib}"   # (tools/build-engine.sh mac)
+ENGINE="${ENGINE:-$ROOT/build/mac$MSUF/libsbengine.dylib}"   # (tools/build-engine.sh mac)
 rm -rf "$P"; mkdir -p "$A/Contents/MacOS" "$A/Contents/Resources" "$A/Contents/Frameworks" "$OUT"
 
 # the binary, and the libraries it links (SDL2) or loads (libmpv and its own)
@@ -40,7 +41,7 @@ for s in 16 32 128; do cp "$I/icon_$((s * 2))x$((s * 2)).png" "$I/icon_${s}x${s}
 rm -f "$I/icon_64x64.png"
 iconutil -c icns "$I" -o "$A/Contents/Resources/Origin.icns"
 
-sed -e "s/@VERSION@/$V/g" -e "s/@APPID@/$APPID/g" "$ROOT/packaging/macos/Info.plist" > "$A/Contents/Info.plist"
+sed -e "s/@VERSION@/$V/g" -e "s/@APPID@/$APPID/g" -e "s/@ARCH@/$MAC_ARCH/g" "$ROOT/packaging/macos/Info.plist" > "$A/Contents/Info.plist"
 printf 'APPL????' > "$A/Contents/PkgInfo"
 
 # signed ad hoc, inside out (each library, the framework, then the app)
@@ -57,7 +58,8 @@ for f in "$A/Contents/MacOS/Origin" "$A"/Contents/Frameworks/*.dylib; do
 done
 
 ln -s /Applications "$P/dmg/Applications"
-DMG="$OUT/${APPID}_${V}_macos-arm64.dmg"; rm -f "$DMG"
+KIND=macos-arm64; [ "$MAC_ARCH" = arm64 ] || KIND=macos-intel   # (SB_PKG_KIND in src/platform/macos/target.h)
+DMG="$OUT/${APPID}_${V}_$KIND.dmg"; rm -f "$DMG"
 hdiutil create -quiet -volname "Origin $V" -srcfolder "$P/dmg" -fs HFS+ -format ULFO -ov "$DMG"
 (cd "$OUT" && shasum -a 256 "$(basename "$DMG")" > "$(basename "$DMG").sha256")
 ls -l "$DMG" | awk '{printf "  %-62s %6.1f MB\n", $NF, $5/1048576}'

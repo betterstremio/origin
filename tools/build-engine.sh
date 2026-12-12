@@ -2,7 +2,7 @@
 # Builds the torrent engine library the app loads when a torrent is first played:
 #   tools/build-engine.sh webos  -> build/webos/libsbengine.so     (ARMv7 soft-float, glibc, libc++ inside; ENGINE_OUT= elsewhere)
 #   tools/build-engine.sh tizen -> $BUILD_ROOT/tizen/libsbengine.so (ARMv7 soft-float)
-#   tools/build-engine.sh mac    -> build/mac/libsbengine.dylib    (the Mac preview)
+#   tools/build-engine.sh mac    -> build/mac/libsbengine.dylib    (the Mac; MAC_ARCH=x86_64: build/mac-x86_64/, Intel Macs)
 #   tools/build-engine.sh windows -> $WB/engine/libsbengine.dll    (x64, mingw-w64)
 #   tools/build-engine.sh android-<abi> -> $AB/engine/<abi>/libsbengine.so   (arm64-v8a, armeabi-v7a, x86; where the APK build reads it)
 # Engine: github.com/NuvioMedia/nuvio-engine (GPL-3.0) at a pinned commit, libtorrent 2.0.12, Boost
@@ -48,12 +48,12 @@ fi
 case "$TARGET" in
   webos) ZT="-target arm-linux-gnueabi.${GLIBC:-2.17} -mcpu=cortex_a9-neon -mfloat-abi=softfp"; OUT="${ENGINE_OUT:-$ROOT/build/webos/libsbengine.so}"; SYS=Linux; PROC=arm ;;   # soft-float ABI like the app; this compiler drops NEON from the assembler there, so libtorrent takes its portable paths
   tizen) ZT="-target arm-linux-gnueabi.2.24 -mcpu=cortex_a9-neon -mfloat-abi=softfp"; OUT="$BUILD_ROOT/tizen/libsbengine.so"; SYS=Linux; PROC=arm ;;
-  mac)   ZT=""; OUT="$ROOT/build/mac/libsbengine.dylib"; SYS=Darwin; PROC=aarch64 ;;
+  mac)   ZT=""; OUT="$ROOT/build/mac$MSUF/libsbengine.dylib"; SYS=Darwin; PROC="${MAC_ARCH/arm64/aarch64}"; ESUF="$MSUF" ;;
   android-*) ABI="${TARGET#android-}"; OUT="${ENGINE_OUT:-$AB/engine/$ABI/libsbengine.so}"; NDK="${NDK:-$HOME/android-sdk/ndk/27.2.12479018}"; API="${API:-24}" ;;   # arm64-v8a, armeabi-v7a, x86 (the emulator)
   windows) OUT="${ENGINE_OUT:-${WB:-$HOME/wbuild}/engine/libsbengine.dll}"; SYS=Windows; PROC=x86_64 ;;   # mingw-w64 (posix threads), as the app
   *) echo "unknown target $TARGET"; exit 1 ;;
 esac
-TC="$W/tc-$TARGET"; mkdir -p "$TC"
+TC="$W/tc-$TARGET${ESUF:-}"; mkdir -p "$TC"
 if [[ "$TARGET" == android-* ]]; then   # the NDK's own toolchain file; its clang links the library
   case "$ABI" in arm64-v8a) TRIPLE=aarch64-linux-android;; armeabi-v7a) TRIPLE=armv7a-linux-androideabi;; x86) TRIPLE=i686-linux-android;; x86_64) TRIPLE=x86_64-linux-android;; *) echo "unknown ABI $ABI"; exit 1;; esac
   NDKBIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
@@ -85,7 +85,7 @@ TCX=()   # (empty arrays below are written ${A[@]+"${A[@]}"}: macOS's bash 3.2 c
 printf '#!/bin/sh\nexec "%s" cc %s "$@"\n' "$ZIG" "$ZT" > "$TC/cc"; printf '#!/bin/sh\nexec "%s" c++ %s "$@"\n' "$ZIG" "$ZT" > "$TC/c++"
 printf '#!/bin/sh\nexec "%s" ar "$@"\n' "$ZIG" > "$TC/ar"; printf '#!/bin/sh\nexec "%s" ranlib "$@"\n' "$ZIG" > "$TC/ranlib"
 if [ "$TARGET" = mac ]; then   # Apple's compiler: the macOS SDK's frameworks, and the macOS package's oldest system (not this Mac's)
-  printf '#!/bin/sh\nexec clang -arch arm64 -mmacosx-version-min=11.0 "$@"\n' > "$TC/cc"; printf '#!/bin/sh\nexec clang++ -arch arm64 -mmacosx-version-min=11.0 "$@"\n' > "$TC/c++"
+  printf '#!/bin/sh\nexec clang -arch %s -mmacosx-version-min=11.0 "$@"\n' "$MAC_ARCH" > "$TC/cc"; printf '#!/bin/sh\nexec clang++ -arch %s -mmacosx-version-min=11.0 "$@"\n' "$MAC_ARCH" > "$TC/c++"
   printf '#!/bin/sh\nexec ar "$@"\n' > "$TC/ar"; printf '#!/bin/sh\nexec ranlib "$@"\n' > "$TC/ranlib"
 fi
 chmod 755 "$TC/cc" "$TC/c++" "$TC/ar" "$TC/ranlib"
@@ -102,13 +102,13 @@ set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
 set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
 T
 fi
-B="$W/build-$TARGET"
+B="$W/build-$TARGET${ESUF:-}"
 SSL=(-DCMAKE_DISABLE_FIND_PACKAGE_OpenSSL=ON); SSLLIB=()
 if [ "$TARGET" = mac ]; then OSSL="${ENGINE_OPENSSL:-$MB/openssl}"; [ -f "$OSSL/lib/libssl.a" ] || OSSL="$(brew --prefix openssl@3)"; SSL=(-DOPENSSL_ROOT_DIR="$OSSL"); SSLLIB=("$OSSL/lib/libssl.a" "$OSSL/lib/libcrypto.a"); export PKG_CONFIG_PATH="$OSSL/lib/pkgconfig"; fi   # the engine needs it on macOS (system trust store)
 FL="-ffunction-sections -fdata-sections -fvisibility=hidden -fvisibility-inlines-hidden -D_LARGEFILE64_SOURCE -D_LARGEFILE_SOURCE -D_FILE_OFFSET_BITS=64 -ffile-prefix-map=$W=/engine -ffile-prefix-map=$HOME=/src -ffile-prefix-map=$ROOT=/app"   # no local paths in the library (source names in asserts)
 if [[ "$TARGET" == android-* ]]; then FL="$FL -fexperimental-library"; fi   # the NDK's libc++ 18 keeps std::stop_token behind it
 if [ "$TARGET" = windows ]; then FL="$FL -DESTALE=10070"; fi   # (mingw has no ESTALE: Winsock's WSAESTALE; it only marks a vanished drive)
-if [ "$TARGET" = mac ]; then mkdir -p "$W/ossl3"; ln -sfn "$OSSL/include/openssl" "$W/ossl3/openssl"; FL="$FL -I$W/ossl3"; fi   # OpenSSL 3 ahead of the compiler's own /opt/homebrew/include (OpenSSL 4 there does not build the pinned libtorrent; the same folder given twice is dropped, hence the link)
+if [ "$TARGET" = mac ]; then mkdir -p "$W/ossl3$ESUF"; ln -sfn "$OSSL/include/openssl" "$W/ossl3$ESUF/openssl"; FL="$FL -I$W/ossl3$ESUF"; fi   # OpenSSL 3 ahead of the compiler's own /opt/homebrew/include (OpenSSL 4 there does not build the pinned libtorrent; the same folder given twice is dropped, hence the link)
 CXXFL="$FL"
 if [ "$TARGET" = windows ]; then CXXFL="$CXXFL -fno-declone-ctor-dtor"; fi   # GCC 16 can leave unresolved C4 symbols when decloning
 [ "$TARGET" = mac ] && [ -n "${ENGINE_MAC_PREBUILT:-}" ] || cmake -S "$SRC" -B "$B" -G Ninja -DNUVIO_ENGINE_ENABLE_LIBTORRENT=ON -DNUVIO_ENGINE_BUILD_TESTS=OFF \

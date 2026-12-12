@@ -1,9 +1,13 @@
 /* What the macOS package has and how it behaves. The shared code reads these instead of asking which OS it is on;
-   tools/build.sh includes this file in every source file. Apple Silicon, macOS 11 or later. */
+   tools/build.sh includes this file in every source file. Apple Silicon or Intel, macOS 11 or later. */
 #ifndef SB_TARGET_H
 #define SB_TARGET_H
 #define SB_GAMEPAD 1
+#if defined(__x86_64__)
+#define SB_PKG_KIND "_macos-intel.dmg" /* Intel Macs (packaging/macos/pack.sh with MAC_ARCH=x86_64) */
+#else
 #define SB_PKG_KIND "_macos-arm64.dmg"
+#endif
 #define SB_DL_SUFFIX ".dylib"
 #define SB_HAS_USB 0
 #define SB_HAS_CAST 0 /* the receiver would listen on every network at start: macOS asks for network access first */
