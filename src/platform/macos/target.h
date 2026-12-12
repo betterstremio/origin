@@ -44,6 +44,7 @@
 #define SB_MAC_UI 1 /* the player's controls in the Mac's own way (a glass panel, tooltips), not the TV's */
 #define SB_KEYS_NEED_GAMEPAD 1 /* Search: the on-screen keys only while a gamepad is connected (a keyboard and pointer type here) */
 #define SB_REMOTE_GUIDE 0 /* the first-start tour leaves out the remote's keys, as on Windows */
+#define SB_BEST_ON_BY_DEFAULT 1 /* autoplay: no first-start guide here to switch it on, so on until switched off */
 #define SB_PHONE_TYPE 0 /* no "Type on your phone" code in Search: a keyboard types */
 #define SB_FONT_DIR "/System/Library/Fonts"
 #define SB_FONTS_EXACT 1

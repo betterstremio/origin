@@ -1619,9 +1619,14 @@ void best_order_load(BestOrder *o) {
   best_order_for(store_get("autoBestRank", "picture"), store_get("autoBestOrder", ""), o);
   best_prefs_read(o);
 }
+int best_switch_on(void) {
+  const char *v = store_get("autoBest", "");
+  return *v ? !strcmp(v, "true") : SB_BEST_ON_BY_DEFAULT;
+}
 #if SB_BEST_ON_BY_DEFAULT
-/* Android: on until switched off. The first time, the line is measured quietly in the background (as switching it on
-   in Settings does); until then the choice assumes a fast line */
+/* Android, Windows and macOS (no first-start guide there to switch it on): on until switched off. The first time, the
+   line is measured quietly in the background (as switching it on in Settings does); until then the choice assumes a
+   fast line */
 static void on_default_speed(int ok, double mbps, void *ud) {
   (void)mbps;
   (void)ud;
@@ -1636,13 +1641,12 @@ int best_on(void) {
       best_caps_probe(NULL, NULL);
       best_speed_run(on_default_speed, NULL);
     }
-    return 1;
   }
-  return !strcmp(store_get("autoBest", "false"), "true");
+  return best_switch_on();
 }
 #else
 int best_on(void) {
-  return !strcmp(store_get("autoBest", "false"), "true");
+  return best_switch_on();
 }
 #endif
 int best_first_on(void) {
