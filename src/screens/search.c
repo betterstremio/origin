@@ -17,6 +17,7 @@
 #include "core/tmdb.h"
 #include "ui/qr.h"
 #include "core/net.h"
+#include "core/store.h"
 #include "platform/plat.h"
 #include "core/form.h"
 #include "core/gamepad.h"
@@ -35,6 +36,7 @@
 /* the Live TV scope: only the channels of the installed Live TV catalogues, no IMDb, in 16:9 tiles of 3 a row. Kept for
    the session (not across restarts) */
 static int liveOnly;
+static unsigned channelSearchSerial;
 #define LV_W 360.0f
 #define LV_H 202.5f
 #define LV_PX 388.0f /* a tile and the space beside it */
@@ -178,6 +180,7 @@ typedef struct {
   int n;
   char sug[6][128];
   int nsug;
+  unsigned storeSerial;
   double at;
 } SMem;
 static SMem smem[12];
@@ -201,7 +204,7 @@ static void smem_put(const char *q, const ItemList *l) {
   } /* about 85 KB each; a Firestick keeps half */
   char k[48];
   q_key(q, k, sizeof k);
-  if (!*k || !l->n)
+  if (!*k || !l->n || (liveOnly && channelSearchSerial != store_serial()))
     return;
   int at = 0;
   for (int i = 0; i < smemN; i++) {
@@ -220,6 +223,7 @@ static void smem_put(const char *q, const ItemList *l) {
   snprintf(m->q, sizeof m->q, "%s", k);
   memcpy(m->sug, S.sug, sizeof m->sug);
   m->nsug = S.nsug;
+  m->storeSerial = liveOnly ? channelSearchSerial : 0;
   m->at = app_now();
 }
 static const SMem *smem_get(const char *q) {
@@ -228,7 +232,8 @@ static const SMem *smem_get(const char *q) {
   if (!*k)
     return NULL;
   for (int i = 0; i < 12; i++)
-    if (smem[i].items && !strcmp(smem[i].q, k) && app_now() - smem[i].at < 600)
+    if (smem[i].items && !strcmp(smem[i].q, k) && app_now() - smem[i].at < 600 &&
+        (!liveOnly || smem[i].storeSerial == store_serial()))
       return &smem[i];
   return NULL;
 } /* (10 minutes) */
@@ -304,6 +309,8 @@ static int from_memory(void) {
   S.items.n = m->n;
   for (int i = 0; i < m->n && i < SMAX; i++)
     sb_poster_of(&S.items.items[i], S.pu[i], sizeof S.pu[i]);
+  if (liveOnly)
+    channelSearchSerial = m->storeSerial;
   memcpy(S.sug, m->sug, sizeof S.sug);
   S.nsug = m->nsug;
   snprintf(S.askedQ, sizeof S.askedQ, "%s", S.q);
@@ -336,6 +343,12 @@ static void set_q(const char *q) {
   qLogged = 0;
   if (from_memory())
     return;
+  if (liveOnly && channelSearchSerial != store_serial()) {
+    drop_asked();
+    itemlist_clear(&S.items);
+    S.nsug = 0;
+    S.ri = S.si = 0;
+  }
   keep_fitting();
   S.liveAt = app_now() + TYPE_PAUSE;
   S.livePending = 1;
@@ -750,6 +763,7 @@ static void cat_go(void) {
   while (*p == ' ')
     p++;
   CatalogDef defs[NCAT];
+  channelSearchSerial = store_serial();
   int n = sb_search_defs_type(p, defs, NCAT, liveOnly ? "tv" : NULL);
   if (!n && liveOnly) { /* no Live TV catalogue searches: nothing to ask (the page says so) */
     drop_asked();
@@ -841,12 +855,15 @@ static void warm_done(int st, const unsigned char *b, size_t n, void *ud) {
   (void)ud;
 }
 static void warm_hosts(void) {
-  static double at = -100;
-  if (app_now() - at < 60)
+  static double imdbAt = -100, catalogAt[2] = { -100, -100 };
+  double now = app_now();
+  if (!liveOnly && now - imdbAt >= 60) {
+    imdbAt = now;
+    net_get_bg("https://v3.sg.media-imdb.com/suggestion/a/a.json", 5000, warm_done, NULL);
+  }
+  if (now - catalogAt[liveOnly] < 60)
     return;
-  at = app_now();
-  net_get_bg("https://v3.sg.media-imdb.com/suggestion/a/a.json", 5000, warm_done,
-             NULL); /* (on the previews' lane: never ahead of a query) */
+  catalogAt[liveOnly] = now;
   CatalogDef d[NCAT];
   int n = sb_search_defs_type("a", d, NCAT, liveOnly ? "tv" : NULL);
   char seen[8][128];
@@ -879,6 +896,8 @@ static void warm_hosts(void) {
 static void enter(const void *p) {
   (void)p;
   warm_hosts();
+  if (liveOnly && channelSearchSerial != store_serial())
+    set_q(S.q);
   S.zone = (S.zone == 2 && S.items.n) ? 2 : query_is_field() ? QUERY_FIELD : 0;
   timer_start(&S.in, 0.42f);
   results_draw_state();
@@ -1463,6 +1482,8 @@ void search_set_live_only(int on) {
   if (on == liveOnly)
     return;
   liveOnly = on;
+  if (SCR == SCR_SEARCH)
+    warm_hosts();
   drop_asked();
   itemlist_clear(&S.items);
   S.nsug = 0;
