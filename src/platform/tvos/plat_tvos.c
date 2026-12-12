@@ -131,9 +131,15 @@ const char *plat_device_name(void) {
 int plat_text_input(void) {
   return 0;
 } /* no keyboard on the remote: the app draws its own */
+void plat_mem_warning(void); /* mem_apple.c */
 /* the app going to the back (the Home button, another app) and coming back; only a return after a leave counts */
 int plat_lifecycle(const SDL_Event *e) {
   static int away;
+  if (e->type == SDL_APP_LOWMEMORY) { /* the system's memory warning: pictures go (mem_apple.c) */
+    fprintf(stderr, "[life] the system warned of low memory\n");
+    plat_mem_warning();
+    return 0;
+  }
   if (e->type == SDL_APP_WILLENTERBACKGROUND || e->type == SDL_APP_DIDENTERBACKGROUND) {
     if (!away)
       fprintf(stderr, "[life] to the back\n");

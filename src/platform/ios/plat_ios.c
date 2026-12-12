@@ -156,9 +156,15 @@ const char *plat_device_name(void) {
 int plat_text_input(void) {
   return 1;
 } /* the phone's own keyboard types (core/form.h opens it per field) */
+void plat_mem_warning(void); /* mem_apple.c */
 /* the app going to the back (Home, another app, the lock) and coming back; only a return after a leave counts */
 int plat_lifecycle(const SDL_Event *e) {
   static int away;
+  if (e->type == SDL_APP_LOWMEMORY) { /* the system's memory warning: pictures go (mem_apple.c) */
+    fprintf(stderr, "[life] the system warned of low memory\n");
+    plat_mem_warning();
+    return 0;
+  }
   if (e->type == SDL_APP_WILLENTERBACKGROUND || e->type == SDL_APP_DIDENTERBACKGROUND) {
     if (!away)
       fprintf(stderr, "[life] to the back\n");
