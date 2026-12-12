@@ -698,7 +698,13 @@ static int fingerOn, mouseFinger;
 static SDL_FingerID fingerId2;
 static int finger2On, fingerSwallow, cancelNext; /* cancelNext: the system took the fingers; their lifts follow */
 static float fingerX[2], fingerY[2];
+#if SB_REMOTE_PAD
+#include "platform/tvos/remote.h" /* the Siri Remote's touch surface */
+#endif
 static void away_input_reset(void) {
+#if SB_REMOTE_PAD
+  remote_pad_reset();
+#endif
   touch_cancel();
   player_touch_cancel();
   fingerOn = finger2On = fingerSwallow = cancelNext = mouseFinger = 0;
@@ -1048,6 +1054,10 @@ int main(int argc, char **argv) {
                   e.type == SDL_WINDOWEVENT ? e.window.event : 0);
       if (app_away() && e.type != SDL_QUIT)
         continue; /* lifecycle return was already reflected by the event watch; do not let queued input start playback */
+#if SB_REMOTE_PAD
+      if (remote_pad_event(&e))
+        continue;
+#endif
       if (e.type == SDL_QUIT) {
         fprintf(stderr, "[exit] SDL_QUIT\n");
         app_quit();
@@ -1309,6 +1319,10 @@ int main(int argc, char **argv) {
         desktop_rate(win);
 #endif
     }
+#if SB_REMOTE_PAD
+    if (!script && !app_away())
+      remote_pad_tick();
+#endif
     /* Development lifecycle proof: minimise at a drawn frame and restore after a wall-clock interval. */
 #if SB_WINDOWED
     {
