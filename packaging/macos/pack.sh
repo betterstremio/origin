@@ -55,6 +55,7 @@ for f in "$A/Contents/MacOS/Origin" "$A"/Contents/Frameworks/*.dylib; do
   if otool -L "$f" | tail -n +2 | awk '{print $1}' | grep -vE '^(/usr/lib/|/System/Library/|@rpath/|@loader_path/|@executable_path/)'; then
     echo "STOPPED: $(basename "$f") links a library outside the app"; exit 1
   fi
+  lipo "$f" -verify_arch "$MAC_ARCH" || { echo "STOPPED: $(basename "$f") has no $MAC_ARCH code (MB or ENGINE of the other Mac?)"; exit 1; }
 done
 
 ln -s /Applications "$P/dmg/Applications"
