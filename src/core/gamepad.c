@@ -4,6 +4,14 @@
 #include "core/keys.h"
 #include <stdio.h>
 
+/* The buttons (by their place in the table below) a platform already turns into keys by itself and which would then
+   arrive twice: tvOS does it for a game controller as it does for the Siri Remote (D-pad, A, B, Start). */
+#ifdef SB_GAMEPAD_SYSTEM_KEYS
+#define SYSTEM_MASK 0x7fu
+#else
+#define SYSTEM_MASK 0u
+#endif
+
 static SDL_GameController *pad;
 static unsigned held, blocked;
 static Uint32 repeatAt[4];
@@ -25,6 +33,10 @@ static const struct {
 };
 
 void gamepad_init(void) {
+#ifdef SDL_HINT_TV_REMOTE_AS_JOYSTICK
+  /* the Apple TV's Siri Remote is not a game controller here: opened as one, SDL stops sending its presses as keys */
+  SDL_SetHint(SDL_HINT_TV_REMOTE_AS_JOYSTICK, "0");
+#endif
   if (SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER) < 0)
     fprintf(stderr, "[gamepad] %s\n", SDL_GetError());
 }
@@ -85,7 +97,9 @@ void gamepad_update(SDL_Window *window) {
       direction = 1u << i;
     }
   stick = direction;
-  if (!(pressed & 15u))
+  unsigned dpad = pressed & 15u;
+  pressed &= ~SYSTEM_MASK;
+  if (!dpad)
     pressed |= stick; /* the D-pad takes precedence when both are pressed */
 
   int active = (SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS) && !app_away();

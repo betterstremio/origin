@@ -12,6 +12,7 @@
    an empty folder inside the jail while the TV has it mounted. The physical device service still names it, so
    the app can say why it cannot use it instead of retrying it every few seconds. */
 #include "core/usb.h"
+#include "core/usbmnt.h"
 #include "core/app.h"
 #include "screens/settings.h"
 #include "core/keys.h"
@@ -104,6 +105,16 @@ static int dev_alive(const char *p) {
   struct stat sb;
   if (stat("/sys/dev/block", &sb) || !S_ISDIR(sb.st_mode))
     return 1;
+  DIR *d = opendir("/sys/dev/block"); /* a sandbox may show an empty (or no) sysfs: then it says nothing */
+  int any = 0;
+  if (d) {
+    struct dirent *e;
+    while (!any && (e = readdir(d)))
+      any = e->d_name[0] != '.';
+    closedir(d);
+  }
+  if (!any)
+    return 1;
   if (major(a.st_dev) == 0)
     return 1; /* not a block device (tmpfs, fuse…): nothing to look up */
   char q[64];
@@ -126,6 +137,8 @@ static int probe(const char *mnt, int *punch) {
   int ok = 1;
   for (int i = 0; i < 16 && ok; i++)
     ok = write(fd, buf, sizeof buf) == (ssize_t)sizeof buf;
+  if (ok && fsync(fd))
+    ok = 0; /* a drive pulled out takes the write into the page cache, and says no here */
   *punch = 0;
   if (ok) {
 #ifdef __linux__
@@ -144,6 +157,27 @@ static int probe(const char *mnt, int *punch) {
   errno = er;
   return ok;
 }
+
+/* why a drive in view is not used, said once per appearance (not every look): the reasons of the last look are
+   kept, a line is written only for a path or reason that was not in it */
+enum { WHY_WRITE = 1, WHY_STALE, WHY_JAIL, WHY_RO, WHY_FS, WHY_STAT, WHY_SAME, WHY_ALT, WHY_SMALL };
+static struct {
+  char path[512];
+  int why;
+} said[16], saying[16];
+static int nsaid, nsaying;
+static int note(const char *path, int why) {
+  if (nsaying < 16) {
+    snprintf(saying[nsaying].path, sizeof saying[nsaying].path, "%s", path);
+    saying[nsaying++].why = why;
+  }
+  for (int i = 0; i < nsaid; i++)
+    if (said[i].why == why && !strcmp(said[i].path, path))
+      return 0;
+  return 1;
+}
+static int unreach;
+static char unreachName[64]; /* under mu: the TV has a drive the app cannot reach */
 
 /* the candidates of one look: path, the type the source gave, uuid and label when the source knows them */
 typedef struct {
@@ -187,42 +221,22 @@ static int add(Cand *c, int n, int max, const char *path, const char *fs, const 
   return n + 1;
 }
 #ifdef __linux__
-static void unescape(char *s) {
-  char *o = s;
-  while (*s) {
-    if (s[0] == '\\' && s[1] >= '0' && s[1] <= '7' && s[2] && s[3]) {
-      *o++ = (char)((s[1] - '0') * 64 + (s[2] - '0') * 8 + (s[3] - '0'));
-      s += 4;
-    } else
-      *o++ = *s++;
-  }
-  *o = 0;
-}
 static int from_mounts(Cand *c, int n, int max) {
   FILE *f = fopen("/proc/mounts", "r");
   if (!f)
     return n;
   char ln[1200];
   while (fgets(ln, sizeof ln, f)) {
-    char dev[256], mnt[512], fs[32], opt[256];
-    if (sscanf(ln, "%255s %511s %31s %255s", dev, mnt, fs, opt) != 4)
+    char mnt[512], fs[32];
+    UsbMountVerdict v = usb_mount_line(ln, mnt, sizeof mnt, fs, sizeof fs);
+    if (v == UM_READONLY || v == UM_FS) {
+      if (note(mnt, v == UM_READONLY ? WHY_RO : WHY_FS))
+        fprintf(stderr, "[usb] %s, not used\n",
+                v == UM_READONLY ? "mounted read-only" : "a filesystem this app does not know");
       continue;
-    unescape(mnt);
-    if (!strcmp(opt, "ro") || !strncmp(opt, "ro,", 3))
-      continue;
-    int usbPath = !strncmp(mnt, "/tmp/usb/", 9) || !strncmp(mnt, "/mnt/usb", 8) || !strncmp(mnt, "/media/usb", 10) ||
-                  !strncmp(mnt, "/run/media/", 11);
-    if (!usbPath && !(!strncmp(dev, "/dev/sd", 7) && strcmp(mnt, "/")))
-      continue; /* USB mass storage is sdX on a TV (its own flash is mmcblk) */
-    static const char *ok[] = { "vfat", "msdos", "exfat", "texfat",  "ntfs", "ntfs3", "tntfs", "fuseblk",
-                                "ext2", "ext3",  "ext4",  "hfsplus", "f2fs", "btrfs", "xfs" };
-    int good = 0;
-    for (unsigned i = 0; i < sizeof ok / sizeof *ok; i++)
-      if (!strcmp(fs, ok[i]))
-        good = 1;
-    if (!good)
-      continue;
-    n = add(c, n, max, mnt, fs, NULL, NULL);
+    }
+    if (v == UM_OK)
+      n = add(c, n, max, mnt, fs, NULL, NULL);
   }
   fclose(f);
   return n;
@@ -281,8 +295,10 @@ static int from_walk(Cand *c, int n,
 }
 /* the physical device service: what the TV has mounted (USB storage only, not its own flash), with the
    filesystem's UUID and label */
+static int pdmAnswered;
 static int from_pdm(Cand *c, int n, int max) {
   char *r = plat_luna_call("luna://com.webos.service.pdm/getAttachedStorageDeviceList", "{\"subscribe\":false}", 2000);
+  pdmAnswered = r != NULL;
   if (!r)
     return n;
   cJSON *j = cJSON_Parse(r);
@@ -294,7 +310,7 @@ static int from_pdm(Cand *c, int n, int max) {
       continue;
     const cJSON *vl = js_arr(d, "storageDriveList"), *v;
     cJSON_ArrayForEach(v, vl) {
-      if (!cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(v, "isMounted")))
+      if (cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(v, "isMounted"))) /* (absent: say mounted) */
         continue;
       const char *mn = js_str(v, "mountName", "");
       int m = add(c, n, max, mn, js_str(v, "fsType", ""), js_str(v, "uuid", ""), js_str(v, "volumeLabel", ""));
@@ -309,27 +325,27 @@ static int from_pdm(Cand *c, int n, int max) {
 }
 #endif
 
-/* why a drive in view is not used, said once per appearance (not every look): the reasons of the last look are
-   kept, a line is written only for a path or reason that was not in it */
-enum { WHY_WRITE = 1, WHY_STALE, WHY_JAIL };
-static struct {
-  char path[512];
-  int why;
-} said[16], saying[16];
-static int nsaid, nsaying;
-static int note(const char *path, int why) {
-  if (nsaying < 16) {
-    snprintf(saying[nsaying].path, sizeof saying[nsaying].path, "%s", path);
-    saying[nsaying++].why = why;
+#ifdef __linux__
+/* Keep shareable diagnostics to counts and whether each source is visible. */
+static void log_sources(int ncand) {
+  FILE *mounts = fopen("/proc/mounts", "r");
+  DIR *usb = opendir("/tmp/usb");
+  unsigned sources = (pdmAnswered ? 1u : 0u) | (mounts ? 2u : 0u) | (usb ? 4u : 0u);
+  if (mounts)
+    fclose(mounts);
+  if (usb)
+    closedir(usb);
+  static int lastCount = -1;
+  static unsigned lastSources;
+  if (lastCount != ncand || lastSources != sources) {
+    lastCount = ncand;
+    lastSources = sources;
+    fprintf(stderr, "[usb] no usable drive: %d candidates, device service %s, mounts %s, USB directory %s\n",
+            ncand, sources & 1 ? "answered" : "unavailable", sources & 2 ? "visible" : "unavailable",
+            sources & 4 ? "visible" : "unavailable");
   }
-  for (int i = 0; i < nsaid; i++)
-    if (said[i].why == why && !strcmp(said[i].path, path))
-      return 0;
-  return 1;
 }
-static int unreach;
-static char unreachName[64]; /* under mu: the TV has a drive the app cannot reach */
-
+#endif
 /* one look: the writable drive with the most room, or none */
 static int look(UsbDrive *best, const UsbDrive *prev, int hadPrev) {
   Cand c[16];
@@ -349,29 +365,48 @@ static int look(UsbDrive *best, const UsbDrive *prev, int hadPrev) {
   for (int i = 0; i < n; i++) {
     int devDir = dev && !strcmp(c[i].path, dev);
     struct statvfs v;
-    if (statvfs(c[i].path, &v))
+    if (statvfs(c[i].path, &v)) {
+      if (note(c[i].path, WHY_STAT))
+        fprintf(stderr, "[usb] candidate cannot be read (%s), not used\n", strerror(errno));
       continue;
+    }
+    if (!devDir && same_dev_as_parent(c[i].path) && c[i].tvHas) {
+      /* the TV has it, the app sees an empty folder (an app sandbox that did not get the mount): the same path seen
+         from the TV's own root (a process that may look there, a rooted app) is the drive itself */
+      char alt[600];
+      snprintf(alt, sizeof alt, "/proc/1/root%s", c[i].path);
+      struct statvfs av;
+      if (strncmp(c[i].path, "/proc/", 6) && !statvfs(alt, &av) && !same_dev_as_parent(alt)) {
+        if (note(c[i].path, WHY_ALT))
+          fprintf(stderr, "[usb] mount visible through the TV root\n");
+        snprintf(c[i].path, sizeof c[i].path, "%s", alt);
+        v = av;
+      }
+    }
     if (!devDir && same_dev_as_parent(c[i].path)) {
-      /* the TV has it mounted there, and the app sees an empty folder: plugged in after the app's jail was made */
+      if (!c[i].tvHas && note(c[i].path, WHY_SAME))
+        fprintf(stderr, "[usb] candidate is on its parent's device, not used\n");
       if (c[i].tvHas) {
         jail = 1;
         snprintf(jailName, sizeof jailName, "%s", c[i].label);
         if (note(c[i].path, WHY_JAIL))
-          fprintf(
-              stderr,
-              "[usb] the TV has a drive at %s%s%s, but this app does not see it there (plugged in after the app's sandbox was set up: it shows after the TV restarts)\n",
-              c[i].path, c[i].label[0] ? ", label " : "", c[i].label);
+          fprintf(stderr, "[usb] TV reports a drive that the app sandbox cannot see\n");
       }
       continue;
     }
     if (!devDir && !dev_alive(c[i].path)) {
       if (note(c[i].path, WHY_STALE))
-        fprintf(stderr, "[usb] %s: its drive was pulled out (only the mount is left), not used\n", c[i].path);
+        fprintf(stderr, "[usb] candidate block device is gone, not used\n");
       continue;
     }
     long fr = (long)((unsigned long long)v.f_bavail * v.f_frsize >> 20),
          tot = (long)((unsigned long long)v.f_blocks * v.f_frsize >> 20);
-    if (fr < MIN_FREE_MB || (found && fr <= best->freeMb))
+    if (fr < MIN_FREE_MB) {
+      if (note(c[i].path, WHY_SMALL))
+        fprintf(stderr, "[usb] %ld MB free, less than %d MB, not used\n", fr, MIN_FREE_MB);
+      continue;
+    }
+    if (found && fr <= best->freeMb)
       continue;
     UsbDrive d;
     memset(&d, 0, sizeof d);
@@ -388,13 +423,16 @@ static int look(UsbDrive *best, const UsbDrive *prev, int hadPrev) {
       d.punch = prev->punch; /* the same drive: probed already */
     else if (!probe(d.mnt, &d.punch)) {
       if (note(d.mnt, WHY_WRITE))
-        fprintf(stderr, "[usb] %s (%s, %ld MB free): cannot write there (%s), not used\n", d.mnt, d.fs, fr,
-                strerror(errno));
+        fprintf(stderr, "[usb] candidate write failed (%s), not used\n", strerror(errno));
       continue;
     }
     *best = d;
     found = 1;
   }
+#ifdef __linux__
+  if (!found)
+    log_sources(n);
+#endif
   memcpy(said, saying, sizeof said);
   nsaid = nsaying;
   int u = found ? 0 : jail;
@@ -418,10 +456,9 @@ static void *watch(void *a) {
     UsbDrive d;
     int got = look(&d, &prev, had);
     if (got && (!had || strcmp(d.mnt, prev.mnt) || strcmp(d.id, prev.id)))
-      fprintf(stderr, "[usb] found %s %s %ld MB free of %ld MB%s%s%s\n", d.mnt, d.fs, d.freeMb, d.totalMb,
-              d.punch ? "" : " (no hole punching: segment files)", d.name[0] ? ", label " : "", d.name);
+      fprintf(stderr, "[usb] drive selected: %ld MB free, hole punching %s\n", d.freeMb, d.punch ? "yes" : "no");
     else if (!got && had)
-      fprintf(stderr, "[usb] removed %s\n", prev.mnt);
+      fprintf(stderr, "[usb] selected drive unavailable\n");
     pthread_mutex_lock(&mu);
     int changed = got != had || (got && (strcmp(d.mnt, cur.mnt) || strcmp(d.id, cur.id)));
     if (got)
@@ -531,11 +568,11 @@ void usb_pump(void) {
     } else if (!dev && !store_get(key, NULL) && strcmp(askedFor, d.id)) {
       ask = 1;
       snprintf(askedFor, sizeof askedFor, "%s", d.id);
-      fprintf(stderr, "[usb] %s never answered: the notice comes once the app is calm\n", key);
+      fprintf(stderr, "[usb] first notice for the selected drive queued\n");
     } /* never answered: asked once while it stays */
     else if (!dev && strcmp(askedFor, d.id)) {
       snprintf(askedFor, sizeof askedFor, "%s", d.id);
-      fprintf(stderr, "[usb] %s answered before (%s): no notice\n", key, store_get(key, ""));
+      fprintf(stderr, "[usb] already answered for the selected drive\n");
     }
     /* the TV has a drive this app cannot reach: said once while it stays */
     char nm[64];
