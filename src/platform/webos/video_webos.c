@@ -1349,7 +1349,8 @@ void video_seek(double sec) {
   seekTarget = sec;
   seekAt = SDL_GetTicks() + 350;
 }
-void video_seek_now(double sec) {
+void video_seek_now(double sec, int exact) {
+  (void)exact;
   video_seek(sec);
   seekAt = SDL_GetTicks();
 }

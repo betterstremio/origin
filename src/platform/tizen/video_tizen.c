@@ -353,7 +353,10 @@ void video_seek(double s) {
   if (!pl || !prepared) { pendingSeekMs = (int)(s * 1000); return; }
   if (P.set_play_position) { seeking = 1; seekTo = s; seekAt = now_s(); evSeekDone = 0; q_put(Q_SEEK, pl, (int)(s * 1000), (int)curGen); }
 }
-void video_seek_now(double s) { video_seek(s); }
+void video_seek_now(double s, int exact) {
+  (void)exact;
+  video_seek(s);
+}
 int video_start_dropped(void) {
   return 0;
 }
