@@ -601,7 +601,7 @@ static void col_search(Board *b) {
     return;
   colSearched = 1;
   static CatalogDef x[8];
-  int n = sb_search_defs(colFolder->title, x, 8);
+  int n = sb_search_defs_type(colFolder->title, x, 8, NULL);
   for (int i = 0; i < n; i++) {
     char ti[96];
     snprintf(ti, sizeof ti, "%s Â· %s", colFolder->title,
@@ -2453,6 +2453,9 @@ static void enter_home(const void *p) {
   (void)p;
   board_leave();
   board_enter_k(&boards[0]);
+}
+int board_is_live(void) {
+  return board_disc_type() == 5;
 }
 int board_disc_type(void) {
   return boards[discBoard].dtype;

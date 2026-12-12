@@ -135,8 +135,8 @@ static void add_open(void) {
   P.addMode = 1;
   P.addName[0] = 0;
   P.err[0] = 0;
-  if (form_touch()) {
-    SDL_StartTextInput();
+  if (osk_system()) {
+    osk_system_open();
     return;
   }
   osk_open(&P.osk);
@@ -235,23 +235,27 @@ static int key(int k) {
   if (P.addMode) {
     if (P.busy)
       return 1;
-    if (k == K_BACK && (!P.addName[0] || form_touch())) {
+    if (k == K_BACK && (!P.addName[0] || osk_system())) {
       P.addMode = 0;
       P.err[0] = 0;
       osk_close(&P.osk);
-      if (form_touch())
-        SDL_StopTextInput();
+      if (osk_system())
+        nkb_close();
       if (P.direct)
         close_now();
       return 1;
     }
-    if (form_touch()) {
-      if (k == K_OK) {
+    if (osk_system()) {
+      if (k == K_OK && nkb_on() && !SDL_IsTextInputActive() && (!P.addName[0] || P.err[0]))
+        osk_system_open(); /* OK reopens the field after a validation or server error. */
+      else if (k == K_OK) {
+        if (nkb_on())
+          nkb_close();
         P.err[0] = 0;
         add_submit();
       }
       return 1;
-    } /* a phone's keyboard: Enter adds it */
+    } /* a phone's or a TV's system keyboard: Enter (Done) adds it */
 #if SB_WINDOWED
     if (k == K_OK && plat_text_input() && !app_ptr_pressing()) {
       P.err[0] = 0;
