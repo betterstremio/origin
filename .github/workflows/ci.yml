@@ -1,5 +1,6 @@
-# What a pull request must not break, built on GitHub's runners without secrets: the Apple packages (the Mac, and iOS
-# as the IPA for a phone and the app for the simulator, and tvOS the same), unsigned and without the P2P engine (release.yml builds that).
+# What a pull request must not break, built on GitHub's runners without secrets: the Apple packages (the Mac, Apple
+# Silicon and Intel, and iOS as the IPA for a phone and the app for the simulator, and tvOS the same), unsigned and
+# without the P2P engine (release.yml builds that).
 # Runs when a pull request touches code the Apple builds compile or the scripts that build them, or by hand
 # (Actions > CI > Run workflow).
 name: CI
@@ -42,12 +43,16 @@ jobs:
         run: bash tools/ci/keys.sh
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
-          path: ~/mbuild
+          path: |
+            ~/mbuild
+            ~/mbuild-x86_64
           key: mbuild-${{ runner.os }}-${{ hashFiles('tools/macos/build-deps.sh') }}
       - name: Libraries (SDL2.framework, libmpv, OpenSSL 3.5)
         run: bash tools/macos/build-deps.sh
       - name: Origin.app in a DMG (no P2P engine)
         run: OUT="$RUNNER_TEMP/dist" bash packaging/macos/pack.sh --clean
+      - name: The same for Intel Macs (x86_64)
+        run: MAC_ARCH=x86_64 bash tools/macos/build-deps.sh && MAC_ARCH=x86_64 OUT="$RUNNER_TEMP/dist" bash packaging/macos/pack.sh --clean
 
   ios:
     runs-on: macos-15
