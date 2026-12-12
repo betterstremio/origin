@@ -104,7 +104,7 @@ T
 fi
 B="$W/build-$TARGET${ESUF:-}"
 SSL=(-DCMAKE_DISABLE_FIND_PACKAGE_OpenSSL=ON); SSLLIB=()
-if [ "$TARGET" = mac ]; then OSSL="${ENGINE_OPENSSL:-$MB/openssl}"; [ -f "$OSSL/lib/libssl.a" ] || OSSL="$(brew --prefix openssl@3)"; SSL=(-DOPENSSL_ROOT_DIR="$OSSL"); SSLLIB=("$OSSL/lib/libssl.a" "$OSSL/lib/libcrypto.a"); export PKG_CONFIG_PATH="$OSSL/lib/pkgconfig"; fi   # the engine needs it on macOS (system trust store)
+if [ "$TARGET" = mac ]; then OSSL="${ENGINE_OPENSSL:-$MB/openssl}"; [ -f "$OSSL/lib/libssl.a" ] || { [ "$MAC_ARCH" = arm64 ] || { echo "no Intel OpenSSL in $OSSL: MAC_ARCH=x86_64 tools/macos/build-deps.sh (Homebrew's is arm64)"; exit 1; }; OSSL="$(brew --prefix openssl@3)"; }; SSL=(-DOPENSSL_ROOT_DIR="$OSSL"); SSLLIB=("$OSSL/lib/libssl.a" "$OSSL/lib/libcrypto.a"); export PKG_CONFIG_PATH="$OSSL/lib/pkgconfig"; fi   # the engine needs it on macOS (system trust store)
 FL="-ffunction-sections -fdata-sections -fvisibility=hidden -fvisibility-inlines-hidden -D_LARGEFILE64_SOURCE -D_LARGEFILE_SOURCE -D_FILE_OFFSET_BITS=64 -ffile-prefix-map=$W=/engine -ffile-prefix-map=$HOME=/src -ffile-prefix-map=$ROOT=/app"   # no local paths in the library (source names in asserts)
 if [[ "$TARGET" == android-* ]]; then FL="$FL -fexperimental-library"; fi   # the NDK's libc++ 18 keeps std::stop_token behind it
 if [ "$TARGET" = windows ]; then FL="$FL -DESTALE=10070"; fi   # (mingw has no ESTALE: Winsock's WSAESTALE; it only marks a vanished drive)
