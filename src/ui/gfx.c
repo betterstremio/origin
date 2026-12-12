@@ -589,6 +589,9 @@ static void mir(float *x0, float *x1) {
     *x1 = b;
   }
 }
+void gfx_mirror_span(float *x0, float *x1) {
+  mir(x0, x1);
+}
 static int sdfFull;
 static float sdfR[4];
 static void mir(float *x0, float *x1);

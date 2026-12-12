@@ -674,7 +674,7 @@ static float title_actions(float y) {
   action_tile("p_src", T("Streams"), CL + 3 * (tw4 + 8), y, tw4, 0, list_streams_act);
   return y + 56 + 18;
 }
-static void draw(void) {
+static void draw_page(void) {
   float top = phone_top_inset(), bottom = phone_bottom(), W = SB_W;
   CW = (W < 680 ? W : 680) - 2 * PH_M;
   CL = (W - CW) / 2;
@@ -788,12 +788,17 @@ static void draw(void) {
     }
     int pr = touch_pressed(NULL, back_act, 0, 0);
     gfx_circle(CL + 20, top + PH_TOPBAR / 2, 20, pr ? WHITE_A(70) : BLACK_A(110));
-    icon_draw("ph_back", CL + 8, top + PH_TOPBAR / 2 - 12, 24, PH_TXT);
+    ph_icon_dir("ph_back", CL + 8, top + PH_TOPBAR / 2 - 12, 24, PH_TXT);
     hit_act(CL - PH_M, top, 64, PH_TOPBAR, back_act, 0, 0);
   }
 }
 static int key(int k) {
   (void)k;
   return 0;
+}
+static void draw(void) {
+  int m = ph_mirror_begin();
+  draw_page();
+  ph_mirror_end(m);
 }
 Screen phoneDetail = { enter, leave, key, tick, draw, NULL, NULL, NULL, NULL };

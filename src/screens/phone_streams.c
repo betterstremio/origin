@@ -662,7 +662,7 @@ static void draw_skeleton(float x, float y, float W, int n) {
     ph_box(cx + ROW_PAD + BADGE_W + 12, ty + 40, (cw - 100) * 0.5f, 10, 5);
   }
 }
-static void draw(void) {
+static void draw_page(void) {
   if (!S.open)
     return;
   float k = S.k.v, H = sheet_h();
@@ -819,5 +819,10 @@ static void draw(void) {
   }
   gfx_clip_pop();
   scroller_limits(&S.list, 0, yy + S.list.off - ly + 16 - lh);
+}
+static void draw(void) {
+  int m = ph_mirror_begin();
+  draw_page();
+  ph_mirror_end(m);
 }
 static Screen sheet = { NULL, NULL, key, tick, draw, NULL, NULL, NULL, NULL };
