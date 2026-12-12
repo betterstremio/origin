@@ -1,0 +1,87 @@
+/* An answer kept in memory stops at a limit (net.c, NET_BODY_MAX): a body a few MB long comes whole, one of 40 MB (or
+   a few KB of gzip that unpacks to it) fails the transfer, however it is fetched; a request that names a smaller limit
+   keeps it. Against tests/netcap/server.py. Run by tests/netcap/run.sh. */
+#include "core/net.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+/* what net.c takes from the rest of the app */
+unsigned SDL_GetTicks(void) {
+  struct timespec t;
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return (unsigned)(t.tv_sec * 1000 + t.tv_nsec / 1000000);
+}
+const char *plat_device_name(void) {
+  return "test";
+}
+int plat_mem_total_mb(void) {
+  return 2048;
+}
+void plat_thread_background(int level) {
+  (void)level;
+}
+const char *update_current(void) {
+  return "0";
+}
+static int fails;
+static void verdict(const char *what, int ok) {
+  printf("  %-52s %s\n", what, ok ? "ok" : "FAIL");
+  if (!ok)
+    fails++;
+}
+static int async_status = -2;
+static size_t async_len;
+static void on_async(int st, const unsigned char *b, size_t n, void *ud) {
+  (void)b;
+  (void)ud;
+  async_status = st;
+  async_len = n;
+}
+static int wait_async(void) {
+  for (int i = 0; i < 10000 && async_status == -2; i++) {
+    net_pump();
+    struct timespec ts = { 0, 2000000 };
+    nanosleep(&ts, NULL);
+  }
+  return async_status;
+}
+static size_t sync_len(const char *url, int *st) {
+  size_t len = 0;
+  unsigned char *b = net_fetch_sync(url, &len, st, 10000);
+  size_t got = b ? len : 0;
+  free(b);
+  return got;
+}
+int main(int argc, char **argv) {
+  int port = argc > 1 ? atoi(argv[1]) : 8083;
+  char u[160];
+  if (!net_init(NULL)) {
+    printf("net_init failed\n");
+    return 1;
+  }
+  int st = 0;
+  snprintf(u, sizeof u, "http://127.0.0.1:%d/small", port);
+  verdict("1 MB comes whole (sync)", sync_len(u, &st) == (1u << 20) && st == 200);
+  async_status = -2;
+  net_get(u, on_async, NULL);
+  verdict("1 MB comes whole (queue)", wait_async() == 200 && async_len == (1u << 20));
+  snprintf(u, sizeof u, "http://127.0.0.1:%d/big", port);
+  verdict("40 MB fails (sync)", sync_len(u, &st) == 0 && st != 200);
+  async_status = -2;
+  net_get(u, on_async, NULL);
+  verdict("40 MB fails (queue)", wait_async() == 0);
+  snprintf(u, sizeof u, "http://127.0.0.1:%d/bomb", port);
+  verdict("gzip that unpacks to 40 MB fails (sync)", sync_len(u, &st) == 0 && st != 200);
+  async_status = -2;
+  net_get(u, on_async, NULL);
+  verdict("gzip that unpacks to 40 MB fails (queue)", wait_async() == 0);
+  snprintf(u, sizeof u, "http://127.0.0.1:%d/small", port);
+  async_status = -2;
+  net_get_bg_max(u, 10000, 1000, on_async, NULL);
+  verdict("a smaller limit by the caller is kept", wait_async() == 0);
+  snprintf(u, sizeof u, "http://127.0.0.1:%d/ok", port);
+  verdict("the next request is not hurt", sync_len(u, &st) == 2 && st == 200);
+  printf(fails ? "netcap: %d FAILED\n" : "netcap: all passed\n", fails);
+  return fails != 0;
+}

@@ -191,6 +191,11 @@ static int is_cancelled(const Req *r) {
   return cancelled;
 }
 
+/* What an answer kept in memory may grow to when its request names no limit: the catalogs, metadata, streams, subtitle
+   files, pictures and pages the app asks for are a few MB at most, while a server that never stops sending (or a
+   compressed answer that unpacks to gigabytes) held its transfer until the timeout, 20 to 45 s, and on a TV with 1 GB
+   that is the app killed for memory. Over it the transfer fails like any other. */
+#define NET_BODY_MAX ((size_t)32 << 20)
 static size_t on_data(char *p, size_t s, size_t n, void *ud) {
   Req *r = ud;
   size_t add = s * n;
@@ -198,7 +203,8 @@ static size_t on_data(char *p, size_t s, size_t n, void *ud) {
     return 0;
   if (add > SIZE_MAX - r->len - 1)
     return 0;
-  if (r->maxBody && (r->len > r->maxBody || add > r->maxBody - r->len))
+  size_t limit = r->maxBody ? r->maxBody : NET_BODY_MAX;
+  if (r->len > limit || add > limit - r->len)
     return 0;
   size_t need = r->len + add + 1;
   if (need > r->cap) {
