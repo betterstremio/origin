@@ -194,7 +194,7 @@ publish)
   log="$(g log "$range" --format='%an <%ae>%x09%cn <%ce>')" || die "git log failed"
   printf '%s\n' "$log" | bash "$ROOT/tools/check-authors.sh" "$AUTHOR" "$allowed" || die "a commit has an author or committer that is not allowed"
   msgs="$(g log "$range" --format=%B)" || die "git log failed"
-  if grep -qiE 'co-authored|claude' <<< "$msgs"; then die "a commit message has an attribution line"; fi
+  printf '%s\n' "$msgs" | bash "$ROOT/tools/check-messages.sh" "$AUTHOR" "$allowed" || die "a commit message names Claude or a co-author that is not allowed"
   was="$(gh api user --jq .login)"
   trap 'gh auth switch -u "$was" >/dev/null 2>&1; echo "gh account: $(gh api user --jq .login)"' EXIT
   if [ -n "${GH_AS:-}" ]; then gh auth switch -u "$GH_AS" >/dev/null 2>&1; [ "$(gh api user --jq .login)" = "$GH_AS" ] || die "could not switch gh to $GH_AS"; fi
