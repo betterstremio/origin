@@ -37,7 +37,10 @@ static const char *plat_label(void) {
 #elif defined(_WIN32)
   return "Windows";
 #elif defined(__APPLE__)
-  return "Mac";
+  /* the device's name starts with the system's: "iOS 27.2 iPhone18,1", "tvOS 27.2 AppleTV14,1" */
+  return !strncmp(plat_device_name(), "tvOS", 4)  ? "Apple TV"
+         : !strncmp(plat_device_name(), "iOS", 3) ? (form_tablet() ? "iPad" : "iPhone")
+                                                  : "Mac";
 #else
   return strstr(plat_device_name(), "Tizen") ? "Tizen" : "TV";
 #endif

@@ -5,8 +5,8 @@
 #include <string.h>
 
 static struct {
-  double seekT, seekFrom, seekCommitAt, seekTxtUntil;
-  int seekDir, skm, skOn, mode;
+  double seekT, seekFrom, seekCommitAt, seekTxtUntil, lastKeyAt;
+  int seekDir, rep, skm, skOn, mode;
   char seekTxt[48];
 } P;
 static double clock_at, position, duration, sent, tlogTarget, tlogCheckAt;
@@ -74,16 +74,13 @@ int main(void) {
   tap(1, .2, 210.5, "+10s");
 
   reset(100);
+  const int offsets[] = { 10, 20, 30, 40, 70, 100, 130, 160, 190, 220, 280, 340, 400, 460, 520 };
+  const char *feedback[] = { "+10s",    "+20s",    "+30s",    "+40s",    "+1m 10s", "+1m 40s", "+2m 10s", "+2m 40s",
+                             "+3m 10s", "+3m 40s", "+4m 40s", "+5m 40s", "+6m 40s", "+7m 40s", "+8m 40s" };
   for (int i = 1; i <= 15; i++) {
-    char expected[32];
-    if (i >= 6 && i % 6)
-      snprintf(expected, sizeof expected, "+%dm %ds", i / 6, (i % 6) * 10);
-    else if (i >= 6)
-      snprintf(expected, sizeof expected, "+%dm", i / 6);
-    else
-      snprintf(expected, sizeof expected, "+%ds", i * 10);
-    tap(1, .1, 100.1 + i * 10, expected);
+    tap(1, .1, 100.1 + offsets[i - 1], feedback[i - 1]);
   }
+  tap(-1, .1, 610.1, "+8m 30s");
 
   reset(5);
   tap(-1, 0, 0, "-5s");

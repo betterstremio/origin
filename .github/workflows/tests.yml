@@ -19,8 +19,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: tests-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  # GitHub can replace a pending run in a shared group even with cancel-in-progress disabled.
+  group: tests-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   tests:
@@ -42,3 +43,16 @@ jobs:
         run: sudo sysctl -w vm.mmap_rnd_bits=28 || true
       - name: Tests
         run: bash tests/run-all.sh
+
+  windows-syntax:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: MinGW-w64
+        run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends gcc-mingw-w64-x86-64-posix
+      - name: Windows syntax check
+        run: bash tools/ci/win-syntax.sh
