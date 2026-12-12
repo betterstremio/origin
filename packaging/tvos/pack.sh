@@ -32,6 +32,14 @@ PLATFORM=AppleTVOS; [ "$TVOS_SLICE" = simulator ] && PLATFORM=AppleTVSimulator
 sed -e "s/@VERSION@/$V/g" -e "s/@APPID@/$APPID/g" -e "s/@PLATFORM@/$PLATFORM/g" "$ROOT/packaging/tvos/Info.plist" > "$A/Info.plist"
 printf 'APPL????' > "$A/PkgInfo"
 
+# the icon: Assets.car, and the Info.plist keys that name it
+IC="$P/icon"; mkdir -p "$IC"
+xcrun actool "$ROOT/packaging/tvos/Assets.xcassets" --platform "$(echo "$PLATFORM" | tr 'A-Z' 'a-z')" --target-device tv \
+  --minimum-deployment-target 15.0 --app-icon 'App Icon & Top Shelf Image' --output-format human-readable-text \
+  --errors --warnings --output-partial-info-plist "$IC/icon.plist" --compile "$A" >/dev/null
+[ -f "$A/Assets.car" ] || { echo "STOPPED: actool made no Assets.car"; exit 1; }
+/usr/libexec/PlistBuddy -c "Merge $IC/icon.plist" "$A/Info.plist"
+
 # signed ad hoc, the library first
 for f in "$A"/Frameworks/*.dylib; do codesign --force --sign - --timestamp=none "$f"; done
 codesign --force --sign - --timestamp=none "$A"
