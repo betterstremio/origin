@@ -17,6 +17,7 @@ int win_private_mb(void); /* (mem_win.c) */
 #define NOGDI
 #define NOMINMAX
 #include <windows.h>
+#include <math.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -78,6 +79,7 @@ static struct {
 } V = { 100, 100, 100, 0, 0, 0 };
 static int awake;
 static int pauseWanted;
+static double playbackRate = 1;
 
 enum {
   P_TIME = 1,
@@ -347,6 +349,8 @@ static int ready(void) {
     for (size_t i = 0; i < sizeof O / sizeof O[0]; i++)
       M.observe_property(H, (uint64_t)O[i].id, O[i].n, O[i].f);
     M.request_log_messages(H, "warn");
+    if (playbackRate != 1)
+      M.set_property_async(H, R_OTHER, "speed", MPV_FORMAT_DOUBLE, &playbackRate);
     EnumChildWindows(plane, disable_child, 0);
     int rss, sw;
     plat_mem_self(&rss, &sw);
@@ -547,11 +551,18 @@ int video_has_media(void) {
   return S.active && (S.started || S.pendingStarts > 0);
 }
 int video_set_rate(float rate) {
-  (void)rate;
-  return 0;
+  if (!isfinite(rate) || rate < 0.01f || rate > 100 || loaderState < 0)
+    return 0;
+  if (hooked) {
+    double value = rate;
+    if (M.set_property_async(H, R_OTHER, "speed", MPV_FORMAT_DOUBLE, &value) < 0)
+      return 0;
+  }
+  playbackRate = rate;
+  return 1;
 }
 int video_rate_supported(void) {
-  return 0;
+  return loaderState >= 0;
 }
 int video_settling(void) {
   return seekTarget >= 0 || S.seeking;
@@ -866,6 +877,24 @@ static void keep_awake(int on) { /* a film playing keeps the screen on; a previe
   awake = on;
   SetThreadExecutionState(ES_CONTINUOUS | (on ? ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED : 0));
 }
+/* Keep distinct warnings and all errors. Identical consecutive warnings are logged at most once every five seconds. */
+static void log_mpv(const mpv_event_log_message *message) {
+  static char prefix[64], text[512];
+  static Uint32 printedAt;
+  Uint32 now = SDL_GetTicks();
+  if (message->log_level == MPV_LOG_LEVEL_WARN && strlen(message->prefix) < sizeof prefix &&
+      strlen(message->text) < sizeof text) {
+    if (!strcmp(prefix, message->prefix) && !strcmp(text, message->text) && now - printedAt < 5000)
+      return;
+    strcpy(prefix, message->prefix);
+    strcpy(text, message->text);
+    printedAt = now;
+  } else {
+    prefix[0] = text[0] = 0;
+  }
+  fprintf(stderr, "[mpv] %s: %s", message->prefix, message->text);
+}
+
 void video_pump(void) {
   if (pending && ready()) {
     char u[4200];
@@ -930,11 +959,9 @@ void video_pump(void) {
       if (S.pendingStarts == 0 || e->reply_userdata == P_PAUSE)
         on_prop(e->data, (int)e->reply_userdata);
       break;
-    case MPV_EVENT_LOG_MESSAGE: {
-      mpv_event_log_message *l = e->data;
-      fprintf(stderr, "[mpv] %s: %s", l->prefix, l->text);
+    case MPV_EVENT_LOG_MESSAGE:
+      log_mpv(e->data);
       break;
-    }
     default:
       break;
     }
