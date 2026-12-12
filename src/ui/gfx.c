@@ -283,6 +283,25 @@ void gfx_resize(int w, int h) {
   scl = (float)vw / SB_W;
   glViewport(vpX, vpY, vw, vh);
 }
+#if SB_WEBOS
+/* On the LG G1 (#112), a smaller surface report resized the whole drawing. #125 fixed that in 3.1.0.
+   A viewport change outside gfx_resize could look the same, but there is no confirmed recurrence in #164. */
+static void viewport_reassert(void) {
+  if (vpW <= 0 || vpH <= 0)
+    return;
+  GLint v[4];
+  glGetIntegerv(GL_VIEWPORT, v);
+  if (v[0] == vpX && v[1] == vpY && v[2] == vpW && v[3] == vpH)
+    return;
+
+  glViewport(vpX, vpY, vpW, vpH);
+  /* Record the first five corrections, then 8, 16, 32, etc., to leave room for the resize diagnostics. */
+  static unsigned fixes;
+  if (++fixes <= 5 || !(fixes & (fixes - 1)))
+    fprintf(stderr, "[gfx] viewport was %d,%d %dx%d, restored to %d,%d %dx%d (%u corrections)\n", v[0], v[1], v[2],
+            v[3], vpX, vpY, vpW, vpH, fixes);
+}
+#endif
 void gfx_viewport(int *x, int *y, int *w, int *h) {
   *x = vpX;
   *y = winH - vpY - vpH;
@@ -523,6 +542,9 @@ void gfx_set_screen_fbo(GLuint fbo) {
 }
 void gfx_begin(uint32_t c) {
   glBindFramebuffer(GL_FRAMEBUFFER, screenFbo);
+#if SB_WEBOS
+  viewport_reassert();
+#endif
   scrDirty = 0;
   frameCounter++;
   pool_age();
