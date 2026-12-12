@@ -7,6 +7,7 @@
 #define SB_PKG_KIND "_ios.ipa"
 #define SB_DL_SUFFIX ".dylib"
 #define SB_HAS_USB 0
+#define SB_NOWPLAYING 1 /* Now Playing and the system media commands (platform/apple/nowplaying.h) */
 #define SB_HAS_CAST 0
 #define SB_HAS_DTS 0 /* mpv decodes DTS and TrueHD itself */
 #define SB_GL_ES 1
