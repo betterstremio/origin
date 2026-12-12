@@ -196,8 +196,12 @@ public final class SbPlayer {
     // off and the film was paused behind it (a phone stops what plays when it goes to the back)
     static void keepAwake() {
         ExoPlayer p = player;
-        int s = p != null ? p.getPlaybackState() : Player.STATE_IDLE;
-        keepOn(p != null && p.getPlayWhenReady() && s != Player.STATE_IDLE && s != Player.STATE_ENDED);
+        if (p == null || playerPreview) {
+            keepOn(p != null && p.isPlaying()); // A card preview only keeps the screen on while it plays.
+            return;
+        }
+        int s = p.getPlaybackState();
+        keepOn(p.getPlayWhenReady() && s != Player.STATE_IDLE && s != Player.STATE_ENDED);
     }
     static void keepOn(boolean on) {
         MainActivity a = MainActivity.self; if (a == null) return;
