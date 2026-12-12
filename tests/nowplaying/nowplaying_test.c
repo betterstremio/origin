@@ -1,0 +1,103 @@
+/* The system's media commands (platform/apple/nowplaying_queue.c): they run in the order they arrived, none is merged
+   or given priority, and none noted while the app is away (or before it left) ever reaches the player that comes back.
+ */
+#include "platform/apple/nowplaying_queue.h"
+#include <stdio.h>
+#include <string.h>
+
+static int fails;
+#define CHECK(c, ...)                     \
+  do {                                    \
+    if (!(c)) {                           \
+      printf("FAIL line %d: ", __LINE__); \
+      printf(__VA_ARGS__);                \
+      printf("\n");                       \
+      fails++;                            \
+    }                                     \
+  } while (0)
+
+static struct {
+  int cmd;
+  double pos;
+} casts[64];
+static int ncasts;
+static void cast(int cmd, double pos) {
+  if (ncasts < 64) {
+    casts[ncasts].cmd = cmd;
+    casts[ncasts].pos = pos;
+  }
+  ncasts++;
+}
+static void run(NpqCommand *c, unsigned n, int state, double pos, double dur) {
+  ncasts = 0;
+  npq_run(c, n, state, pos, dur, cast);
+}
+
+int main(void) {
+  NpqCommand out[NPQ_SIZE];
+  /* nothing is kept before the player allows it */
+  CHECK(!npq_note(NPQ_PLAY, 0), "a command was kept before any tick");
+  CHECK(npq_take(out, 1) == 0, "commands before the first allowed take");
+  /* in arrival order: Pause then Play ends playing, Play then Pause ends paused */
+  CHECK(npq_note(NPQ_PAUSE, 0) && npq_note(NPQ_PLAY, 0), "refused while accepting");
+  unsigned n = npq_take(out, 1);
+  CHECK(n == 2 && out[0].kind == NPQ_PAUSE && out[1].kind == NPQ_PLAY, "order kept: %u", n);
+  run(out, n, 2, 100, 1000);
+  CHECK(ncasts == 2 && casts[0].cmd == 1 && casts[1].cmd == 2, "pause then play: %d casts", ncasts);
+  CHECK(npq_note(NPQ_PLAY, 0) && npq_note(NPQ_PAUSE, 0), "refused");
+  n = npq_take(out, 1);
+  run(out, n, 3, 100, 1000);
+  CHECK(ncasts == 2 && casts[0].cmd == 2 && casts[1].cmd == 1, "play then pause ends paused");
+  /* a toggle follows the state the commands before it left */
+  npq_note(NPQ_PAUSE, 0);
+  npq_note(NPQ_TOGGLE, 0);
+  npq_note(NPQ_TOGGLE, 0);
+  n = npq_take(out, 1);
+  run(out, n, 2, 0, 0);
+  CHECK(ncasts == 3 && casts[0].cmd == 1 && casts[1].cmd == 2 && casts[2].cmd == 1, "toggles: %d casts", ncasts);
+  /* two Skip Forward presses move twice; skips and a seek chain on the position they leave */
+  npq_note(NPQ_SKIP_FWD, 0);
+  npq_note(NPQ_SKIP_FWD, 0);
+  n = npq_take(out, 1);
+  run(out, n, 2, 100, 1000);
+  CHECK(ncasts == 2 && casts[0].cmd == 3 && casts[0].pos == 110 && casts[1].pos == 120, "two skips: %d casts", ncasts);
+  npq_note(NPQ_SEEK, 500);
+  npq_note(NPQ_SKIP_BACK, 0);
+  n = npq_take(out, 1);
+  run(out, n, 2, 100, 1000);
+  CHECK(ncasts == 2 && casts[0].pos == 500 && casts[1].pos == 490, "seek then skip: %g %g", casts[0].pos, casts[1].pos);
+  /* the ends of the film */
+  npq_note(NPQ_SKIP_BACK, 0);
+  n = npq_take(out, 1);
+  run(out, n, 2, 4, 1000);
+  CHECK(casts[0].pos == 0, "skip back below 0: %g", casts[0].pos);
+  npq_note(NPQ_SEEK, 5000);
+  n = npq_take(out, 1);
+  run(out, n, 2, 4, 1000);
+  CHECK(casts[0].pos == 999, "seek past the end: %g", casts[0].pos);
+  /* the queue is bounded: the extra command is refused, the kept ones stay in order */
+  for (int i = 0; i < NPQ_SIZE; i++)
+    CHECK(npq_note(NPQ_SEEK, i), "refused at %d", i);
+  CHECK(!npq_note(NPQ_SEEK, 99), "a command past the bound was kept");
+  n = npq_take(out, 1);
+  CHECK(n == NPQ_SIZE && out[0].position == 0 && out[NPQ_SIZE - 1].position == NPQ_SIZE - 1, "bounded queue order");
+  /* away: commands noted before the next tick are dropped, then none are kept */
+  npq_note(NPQ_PLAY, 0);
+  npq_note(NPQ_SKIP_FWD, 0);
+  CHECK(npq_take(out, 0) == 0, "commands taken while away");
+  CHECK(!npq_note(NPQ_PLAY, 0), "a play command was kept while away");
+  CHECK(npq_take(out, 0) == 0, "commands taken while still away");
+  /* back: the stale ones are gone, new ones are kept */
+  CHECK(npq_take(out, 1) == 0, "a stale command reached the resumed player");
+  CHECK(npq_note(NPQ_PLAY, 0), "a command was refused after the return");
+  CHECK(npq_take(out, 1) == 1 && out[0].kind == NPQ_PLAY, "the command after the return");
+  /* the film ends: the commands dropped, and none kept until another film allows them */
+  npq_note(NPQ_PLAY, 0);
+  CHECK(npq_take(out, 0) == 0 && !npq_note(NPQ_PLAY, 0), "commands kept with no film");
+  if (fails) {
+    printf("%d FAILED\n", fails);
+    return 1;
+  }
+  printf("nowplaying: ok\n");
+  return 0;
+}

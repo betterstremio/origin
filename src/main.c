@@ -258,6 +258,9 @@ static void on_crash(int sig, siginfo_t *si, void *uc) {
 #if SB_GAMEPAD
 #include "core/gamepad.h"
 #endif
+#if SB_NOWPLAYING
+#include "platform/apple/nowplaying.h"
+#endif
 #include "ui/gfx.h"
 #include "ui/text.h"
 #include "ui/img.h"
@@ -838,6 +841,9 @@ int main(int argc, char **argv) {
 #if SB_GAMEPAD
   gamepad_init();
 #endif
+#if SB_NOWPLAYING
+  nowplaying_init();
+#endif
   boot_mark("gl");
 #if !SB_TV_PACER
   GL_INTERVAL(0); /* the Mac swap blocks for ever on an occluded window with vsync; the loop paces itself */
@@ -1347,6 +1353,9 @@ int main(int argc, char **argv) {
     app_away_tick();
 #if SB_GAMEPAD
     gamepad_update(win);
+#endif
+#if SB_NOWPLAYING
+    nowplaying_tick(app_away());
 #endif
 #if SB_WEBOS
     if (app_away() && plat_lifecycle(NULL) > 0)
