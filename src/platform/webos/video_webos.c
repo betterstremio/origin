@@ -23,6 +23,7 @@
      "no" while a film plays. */
 #include "core/video.h"
 #include "platform/plat.h"
+#include "loadjson.h"
 #include <SDL2/SDL.h>
 #include <dlfcn.h>
 #include <pthread.h>
@@ -119,7 +120,8 @@ static int surfW = 1920, surfH = 1080;
 static int seekWait;
 static Uint32 seekWaitAt; /* a seek sent, its seekDone not yet seen */
 static double seekTarget = -1;
-static Uint32 seekAt;
+static Uint32 seekAt, seekSentAt;
+static int seekSent;
 static int seekRefusedTries;
 static Uint32 seekRetryAt;
 static struct {
@@ -1128,6 +1130,7 @@ static void stop_session(void) {
   seekRetryAt = 0;
   seekWait = 0;
   hold = 0;
+  seekSent = 0;
   if (mid[0])
     media_unload(mid);
 }
@@ -1169,28 +1172,25 @@ static void start_load(int requireMute) {
   unsigned mine = session;
   cropSX = -1;
   noCrop = 0;
-  char payload[8192 + 512];
   const char *win = expWin[0] ? expWin : "window_id_dummy";
   char startOpt[80] = "";
   if (loadStart > 0 && loadStart <= 7 * 86400.0) {
     snprintf(startOpt, sizeof startOpt, "\"transmission\":{\"playTime\":{\"start\":%ld}},", (long)(loadStart * 1000));
     fprintf(stderr, "[video] load asks to start at %.0f s\n", loadStart);
   }
-  int n = snprintf(
-      payload, sizeof payload,
-      "{\"payload\":{\"option\":{%s\"useSeekableRanges\":true,\"appId\":\"%s\",\"bufferControl\":{\"userBufferCtrl\":false},\"windowId\":\"%s\"}},\"uri\":\"%s\",\"type\":\"media\"}",
-      startOpt, SB_APP_ID, win, url);
-  if (n >= (int)sizeof payload) {
+  char *payload = webos_load_json(startOpt, SB_APP_ID, win, url);
+  if (!payload) {
     pthread_mutex_lock(&mu);
     S.st = VID_ERROR;
     S.error = 1;
-    snprintf(S.err, sizeof S.err, "address too long");
+    snprintf(S.err, sizeof S.err, "out of memory");
     pthread_mutex_unlock(&mu);
     return;
   }
   if (expWin[0])
     apply_plane(); /* the exported window gets its frame and place before the load */
   media_load(payload, mine);
+  free(payload);
 }
 void video_buffer_ahead(int secs) { /* (this player buffers on its own) */
   (void)secs;
@@ -1351,9 +1351,11 @@ void video_seek(double sec) {
   seekTarget = sec;
   seekAt = SDL_GetTicks() + 350;
 }
-void video_seek_now(double sec) {
+void video_seek_now(double sec, int exact) {
+  (void)exact;
   video_seek(sec);
-  seekAt = SDL_GetTicks();
+  Uint32 t = SDL_GetTicks(), next = seekSentAt + 350;
+  seekAt = seekSent && !SDL_TICKS_PASSED(t, next) ? next : t;
 }
 static void seek_now(double sec) {
   if (timed.on) { /* the stream starts again from there, with the tracks it had */
@@ -1378,6 +1380,8 @@ static void seek_now(double sec) {
   pthread_mutex_unlock(&mu);
   if (!mid[0])
     return;
+  seekSent = 1;
+  seekSentAt = SDL_GetTicks(); /* instant presses must not flood the TV's pipeline */
   char b[160];
   snprintf(b, sizeof b, "{\"mediaId\":\"%s\",\"position\":%d}", mid, (int)(sec * 1000));
   call("seek", b, NULL, NULL);
@@ -1424,7 +1428,11 @@ VidState video_state(void) {
   return s;
 }
 const char *video_error(void) {
-  return S.err;
+  static char copy[sizeof S.err]; /* (S.err is rewritten by the glib thread: the caller gets a copy taken under mu) */
+  pthread_mutex_lock(&mu);
+  snprintf(copy, sizeof copy, "%s", S.err);
+  pthread_mutex_unlock(&mu);
+  return copy;
 }
 int video_live(void) {
   pthread_mutex_lock(&mu);
@@ -1443,10 +1451,16 @@ int video_settling(void) {
   return seekTarget >= 0 || (seekWait && SDL_GetTicks() - seekWaitAt < 8000);
 }
 int video_width(void) {
-  return S.w;
+  pthread_mutex_lock(&mu);
+  int w = S.w;
+  pthread_mutex_unlock(&mu);
+  return w;
 }
 int video_height(void) {
-  return S.h;
+  pthread_mutex_lock(&mu);
+  int h = S.h;
+  pthread_mutex_unlock(&mu);
+  return h;
 }
 float video_frame_rate(void) {
   pthread_mutex_lock(&mu);
@@ -1467,7 +1481,10 @@ int video_hdr(char *out, int cap) {
   return out[0] != 0;
 }
 int video_audio_unsupported(void) {
-  return S.audioUnsup;
+  pthread_mutex_lock(&mu);
+  int u = S.audioUnsup;
+  pthread_mutex_unlock(&mu);
+  return u;
 }
 int video_audio_tracks(VidTrack *out, int max) {
   pthread_mutex_lock(&mu);
@@ -1477,7 +1494,10 @@ int video_audio_tracks(VidTrack *out, int max) {
   return n;
 }
 int video_audio_current(void) {
-  return S.curAud;
+  pthread_mutex_lock(&mu);
+  int a = S.curAud;
+  pthread_mutex_unlock(&mu);
+  return a;
 }
 void video_select_audio(int idx) {
   char mid[64];

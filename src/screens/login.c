@@ -35,7 +35,7 @@ static struct {
       adding; /* svc: 0 Stremio, 1 Nuvio; adding: the other account waits, Back returns to it */
   int editing; /* OK on a field: typing goes in */
   char email[128], pass[128], err[256];
-  char code[32], link[400], stat[128];
+  char code[32], link[400], stat[256]; /* (a reason in the language: Russian's no-keys one is 222 bytes) */
   int qrOk, started;
   double pollAt;
   unsigned pollReq;
@@ -383,6 +383,17 @@ static int key(int k) {
     SDL_StopTextInput();
     return 1;
   } /* a phone: Back puts the keyboard away */
+  if (L.editing && nkb_on() && !L.osk.open) { /* the TV's system keyboard types; a key that gets here is Done, or the
+                                                 keyboard is gone and this key is the app's again */
+    nkb_close();
+    L.editing = 0;
+    if (k == K_OK || k == K_DOWN) {
+      L.zone = L.zone == 0 ? 1 : 2;
+      return 1;
+    }
+    if (k == K_BACK || k == K_UP)
+      return 1;
+  }
   if (L.editing && L.osk.open) {
     char *f = L.zone ? L.pass : L.email;
     int r = osk_key(&L.osk, k, f, 128);
@@ -492,7 +503,10 @@ static int key(int k) {
   else if (k == K_OK) {
     if (L.zone < 2) {
       L.editing = 1;
-      if (plat_text_input())
+      if (nkb_on() && L.zone == 0)
+        nkb_open(); /* the system's keyboard for the email (an iPhone can type on it); the password keeps the drawn,
+                       masked one until SDL's field can be made secure */
+      else if (plat_text_input())
         SDL_StartTextInput();
       else
         osk_open(&L.osk);
@@ -516,6 +530,8 @@ static void text(const char *s) {
   tedit_insert(&L.te, f, 126, s);
 }
 static void tick(float dt) {
+  if (L.editing && !L.osk.open && nkb_on() && !SDL_IsTextInputActive())
+    L.editing = 0; /* the TV's keyboard went: the field is for OK again */
   timer_tick(&L.in, dt);
   nudge_tick(&L.nudge, dt);
   osk_tick(&L.osk, dt);
@@ -648,6 +664,13 @@ static void ph_svc(int v, int b) {
   (void)b;
   set_service(v);
 }
+static void ph_qr_retry(int a, int b) {
+  (void)a;
+  (void)b;
+  L.started = 0;
+  L.stat[0] = 0;
+  start_qr();
+}
 static void ph_svc_track(float frac) {
   set_service(frac >= 0.5f);
 }
@@ -720,9 +743,19 @@ static void draw_phone(void) {
     text_draw(c, SB_W / 2, y, PH_TX_SMALL + 1, 600, PH_TXT2, 0.5f, W, ALIGN_CENTER);
     y += 30;
   } else {
-    text_draw(L.stat[0] ? L.stat : T("Getting a sign-in code…"), SB_W / 2, y + 14, PH_TX_SMALL + 1, 600, PH_TXT2, 0, W,
-              ALIGN_CENTER);
-    y += 44;
+    if (L.stat[0]) { /* (a reason can be long: the network's, in the language) */
+      int ln = text_draw_wrapped(L.stat, SB_W / 2, y + 14, W, 4, PH_TX_SMALL + 1, 600, PH_TXT2, 0, ALIGN_CENTER, 18);
+      if (L.svc && !L.qrOk) { /* Nuvio's code did not come: a tap on the reason asks again */
+        float rh = 44 + (ln > 1 ? (ln - 1) * 18 : 0);
+        hit_act(x, y, W, rh, ph_qr_retry, 0, 0);
+        text_draw(T("Tap to try again"), SB_W / 2, y + 14 + ln * 18 + 2, PH_TX_SMALL, 600, PH_TXT2, 0, W, ALIGN_CENTER);
+        y += 22;
+      }
+      y += 44 + (ln > 1 ? (ln - 1) * 18 : 0);
+    } else {
+      text_draw(T("Getting a sign-in code…"), SB_W / 2, y + 14, PH_TX_SMALL + 1, 600, PH_TXT2, 0, W, ALIGN_CENTER);
+      y += 44;
+    }
   }
   gfx_rect(x, y + 10, W / 2 - 24, 1, WHITE_A(40));
   gfx_rect(x + W / 2 + 24, y + 10, W / 2 - 24, 1, WHITE_A(40));
@@ -859,7 +892,7 @@ static void draw(void) {
     y += 300 + 20;
     text_draw(L.code, qcx + 4.5f, y, 46, 800, WHITE_A(255), 9, 0, ALIGN_CENTER);
     y += text_line_height(46) + 14;
-    text_draw(L.stat, qcx, y, 24, 400, WHITE_A(191), 0, qrW, ALIGN_CENTER);
+    text_draw_wrapped(L.stat, qcx, y, qrW, 6, 24, 400, WHITE_A(191), 0, ALIGN_CENTER, 30);
     gfx_offset_pop();
     gfx_opacity_pop();
     /* the divider */
@@ -925,7 +958,8 @@ static void draw(void) {
       y += bh + 16;
     }
     if (L.err[0])
-      text_draw(L.err, rtl ? fx + fW : fx, y, 24, 400, RGB(0xff, 0x9a, 0x9a), 0, fW, rtl ? ALIGN_RIGHT : ALIGN_LEFT);
+      text_draw_wrapped(L.err, rtl ? fx + fW : fx, y, fW, 4, 24, 400, RGB(0xff, 0x9a, 0x9a), 0,
+                        rtl ? ALIGN_RIGHT : ALIGN_LEFT, 30);
     if (L.osk.a.v > 0.001f) {
       float kw = 10 * 76 + 9 * 8;
       osk_draw(&L.osk, fx + fW / 2 - kw / 2 + (L.osk.a.v < 1 ? 0 : 0), by + boxH + 30, kw);

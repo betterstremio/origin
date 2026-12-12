@@ -2,6 +2,7 @@
    language and region, the system random numbers, and the calls only webOS has (no-ops here). What differs per
    device is in src/platform/<macos|ios|tvos>/plat_*.c. */
 #include "platform/plat.h"
+#include "platform/apple/loctag.h"
 #include <CoreFoundation/CoreFoundation.h>
 #include <pthread.h>
 #include <stdint.h>
@@ -36,33 +37,41 @@ int plat_mem_total_mb(void) {
 static int cf_str(CFStringRef s, char *out, int cap) {
   return s && CFStringGetCString(s, out, cap, kCFStringEncodingUTF8);
 }
-#if SB_WINDOWED
 /* the region set in System Settings > General > Language & Region: the picks' region (Top 10, where titles stream)
    follows it */
-const char *plat_country(void) {
-  static char cc[4];
-  static int done;
-  if (done)
-    return cc[0] ? cc : NULL;
-  done = 1;
+static const char *region_set(char *cc, size_t cap) {
   CFLocaleRef l = CFLocaleCopyCurrent();
   char b[8] = "";
+  cc[0] = 0;
   if (l && cf_str(CFLocaleGetValue(l, kCFLocaleCountryCode), b, sizeof b) && strlen(b) == 2)
-    snprintf(cc, sizeof cc, "%s", b);
+    snprintf(cc, cap, "%s", b);
   if (l)
     CFRelease(l);
   return cc[0] ? cc : NULL;
 }
+#if SB_WINDOWED
+const char *plat_country(void) {
+  static char cc[4];
+  static int done;
+  if (!done) {
+    done = 1;
+    region_set(cc, sizeof cc);
+  }
+  return cc[0] ? cc : NULL;
+}
 #endif
 static char locale[32];
-/* the first of the user's preferred languages ("en-GB") */
+/* the first of the user's preferred languages, as "en-GB" (loctag.h: a script or a numeric region is dropped; no region
+   in it: the one set in the system) */
 const char *plat_ui_locale(void) {
   if (!locale[0]) {
     CFArrayRef a = CFLocaleCopyPreferredLanguages();
+    char tag[48] = "", cc[4];
     if (a && CFArrayGetCount(a) > 0)
-      cf_str(CFArrayGetValueAtIndex(a, 0), locale, sizeof locale);
+      cf_str(CFArrayGetValueAtIndex(a, 0), tag, sizeof tag);
     if (a)
       CFRelease(a);
+    loctag_normalise(tag, region_set(cc, sizeof cc), locale, sizeof locale);
   }
   return locale[0] ? locale : NULL;
 }

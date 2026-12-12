@@ -60,8 +60,8 @@ static struct {
 static void menu_close(void) {
   if (!M.open)
     return;
-  if (M.editing && form_touch())
-    SDL_StopTextInput();
+  if (M.editing && osk_system())
+    nkb_close();
   M.editing = 0;
   menu.text = NULL;
   osk_close(&M.keyboard);
@@ -425,8 +425,8 @@ static void act(int a) {
     menu.text = collection_text;
     M.collectionName[0] = 0;
     app_occluder_drop();
-    if (form_touch())
-      SDL_StartTextInput();
+    if (osk_system())
+      osk_system_open();
     else
       osk_open(&M.keyboard);
     break;
@@ -510,14 +510,16 @@ static void act(int a) {
 static int key(int k) {
   if (M.editing) {
     if (k == K_BACK) {
-      if (form_touch())
-        SDL_StopTextInput();
+      if (osk_system())
+        nkb_close();
       osk_close(&M.keyboard);
       M.editing = 0;
       menu.text = NULL;
-    } else if ((form_touch() || (plat_text_input() && !app_ptr_pressing())) && k == K_OK) {
+    } else if (k == K_OK && nkb_on() && !M.collectionName[0] && !SDL_IsTextInputActive()) {
+      osk_system_open(); /* the TV's keyboard went (Menu) with nothing typed: OK brings it back */
+    } else if ((osk_system() || (plat_text_input() && !app_ptr_pressing())) && k == K_OK) {
       collection_submit();
-    } else if (!form_touch() && osk_key(&M.keyboard, k, M.collectionName, sizeof M.collectionName) == 2) {
+    } else if (!osk_system() && osk_key(&M.keyboard, k, M.collectionName, sizeof M.collectionName) == 2) {
       collection_submit();
     }
     return 1;

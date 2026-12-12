@@ -17,5 +17,20 @@ void osk_close(Osk *k);
 int osk_key(Osk *k, int key, char *buf, size_t cap);
 void osk_tick(Osk *k, float dt);
 float osk_height(void);
+/* The system's own keyboard in place of the drawn one, where there is one for a TV (tvOS: SDL_StartTextInput opens
+   Apple's, and an iPhone can type on it). Every field that opens the drawn keyboard opens this instead when nkb_on().
+ */
+int nkb_on(void);
+/* a field that the system types: a phone's keyboard (core/form.h) or this one; the drawn keyboard is not used */
+int osk_system(void);
+void nkb_open(void);
+/* the system keyboard of a field that is not Search: nkb_open on a TV that has one, else a phone's (SDL_StartTextInput)
+ */
+void osk_system_open(void);
+void nkb_close(void);
+/* 1 when the keyboard that nkb_open showed has gone without the app closing it (Done, Menu); the app then ends the
+   typing. 0 while it is up, and where the platform cannot say: SDL stays "text input active" after the system closed
+   it, and a D-pad key that gets to the app is then what ends it (search.c) */
+int nkb_lost(void);
 void osk_draw(Osk *k, float x, float y, float w); /* x, y = the top-left of the keyboard area */
 #endif

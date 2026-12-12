@@ -88,7 +88,7 @@ jobs:
           ! git ls-remote --exit-code --tags origin "refs/tags/v$V" >/dev/null || stop "the tag v$V already exists"
           ! gh release view "v$V" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || stop "a release v$V (or its draft) already exists"
           grep -q "\"version\": \"$V\"" assets/whatsnew.json || echo "::warning::assets/whatsnew.json is not $V: no What's new card for this version"
-          # what release.sh publish checks: every commit since the last release committed by Better Stremio (or GitHub, for a PR squash-merged there), none with an attribution line
+          # what release.sh publish checks: every commit since the last release committed by Better Stremio (or GitHub, for a PR squash-merged there), no message naming Claude, co-authors only from the same list
           prev="$(git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' HEAD 2>/dev/null || true)"
           range="${prev:+$prev..}HEAD"; author="Better Stremio <better-stremio@users.noreply.github.com>"
           # contributors' squashed PRs keep their author (listed in .github/contributors); every commit is committed by
@@ -97,7 +97,7 @@ jobs:
           log="$(git log "$range" --format='%an <%ae>%x09%cn <%ce>')" || stop "git log $range failed"
           printf '%s\n' "$log" | bash tools/check-authors.sh "$author" "$allowed" || stop "a commit since ${prev:-the start} has an author or committer that is not allowed"
           msgs="$(git log "$range" --format=%B)" || stop "git log $range failed"
-          if grep -qiE 'co-authored|claude' <<< "$msgs"; then stop "a commit message since ${prev:-the start} has an attribution line"; fi
+          printf '%s\n' "$msgs" | bash tools/check-messages.sh "$author" "$allowed" || stop "a commit message since ${prev:-the start} names Claude or a co-author that is not allowed"
           echo "release $V at ${sha:0:7}: $(git rev-list --count "$range") commits since ${prev:-the start}"
       - name: Build path review
         run: python3 tools/ci/release-summary.py

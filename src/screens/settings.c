@@ -1107,6 +1107,8 @@ static void play_layout(void) {
   rank_refresh();
   for (int i = 0; i < 4; i++) {
     playS[n++] = playBase[i];
+    if (i == 0)
+      playS[n++] = playBase[10];
     if (i == 1)
       playS[n++] = playBase[8]; /* skip intro by itself: beside the next episode's */
 #if SB_WINDOWED
@@ -1266,6 +1268,8 @@ static void prof_remove_confirm(int id) {
 }
 static void build(void) {
   set_s(&playBase[0], "seekStep", "Seek step", "How far Left / Right jumps in the player", SEEK, 5, "10");
+  set_s(&playBase[10], "instantSeek", "Instant seeking", "Seek on each press instead of waiting for more presses", OO,
+        2, "false");
   set_s(&playBase[1], "bingeWatch", "Auto-play next episode", "When an episode ends, the next one starts", OO, 2,
         "true");
   set_s(&playBase[8], "autoSkipIntro", "Skip intros by themselves",
@@ -2133,8 +2137,8 @@ static void start_language_search(void) {
   snprintf(languageDraft, sizeof languageDraft, "%s", languageQuery);
   languageEditing = 1;
   setScreen.text = language_text;
-  if (form_touch())
-    SDL_StartTextInput();
+  if (osk_system())
+    osk_system_open();
   else
     osk_open(&languageKeyboard);
 }
@@ -2152,8 +2156,8 @@ static void show_language_choices(int all, int first) {
 static void stop_language_search(int apply) {
   languageEditing = 0;
   setScreen.text = NULL;
-  if (form_touch())
-    SDL_StopTextInput();
+  if (osk_system())
+    nkb_close();
   else
     osk_close(&languageKeyboard);
   if (apply) {
@@ -2230,9 +2234,11 @@ static int key(int k) {
   if (languageEditing) {
     if (k == K_BACK) {
       stop_language_search(0);
-    } else if ((form_touch() || (plat_text_input() && !app_ptr_pressing())) && k == K_OK) {
+    } else if (k == K_OK && nkb_on() && !languageDraft[0] && !SDL_IsTextInputActive()) {
+      osk_system_open(); /* the TV's keyboard went (Menu) with nothing typed: OK brings it back */
+    } else if ((osk_system() || (plat_text_input() && !app_ptr_pressing())) && k == K_OK) {
       stop_language_search(1);
-    } else if (!form_touch() && osk_key(&languageKeyboard, k, languageDraft, sizeof languageDraft) == 2) {
+    } else if (!osk_system() && osk_key(&languageKeyboard, k, languageDraft, sizeof languageDraft) == 2) {
       stop_language_search(1);
     }
     return 1;

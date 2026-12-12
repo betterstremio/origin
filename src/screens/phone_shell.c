@@ -1,6 +1,7 @@
 /* The phone's frame around its pages: the tab bar or tablet dock, the pieces the pages share. See phone.h. */
 #include "screens/phone.h"
 #include "screens/board.h"
+#include "screens/search.h"
 #include "screens/player.h"
 #include "core/form.h"
 #include "core/i18n.h"
@@ -93,6 +94,9 @@ static void tab_act(int scr, int b) {
 }
 void phone_go_tab(int scr) {
   extern void app_go_tab(Scr s);
+  if (scr == SCR_SEARCH &&
+      SCR != SCR_SEARCH) /* from Live TV, Search looks among the channels; from anywhere else not */
+    search_set_live_only(SCR == SCR_DISC && board_is_live());
   app_go_tab((Scr)scr);
 }
 
@@ -117,8 +121,8 @@ static int dock_current(int id) {
   if (SCR != SCR_DISC)
     return 0;
   return (id == DOCK_SHOWS && board_disc_type() == 1) || (id == DOCK_MOVIES && board_disc_type() == 2) ||
-         (id == DOCK_ANIME && board_disc_type() == 4) ||
-         (id == DOCK_CATALOGUE && board_disc_type() == 3) || (id == DOCK_LIVE && board_disc_type() == 5);
+         (id == DOCK_ANIME && board_disc_type() == 4) || (id == DOCK_CATALOGUE && board_disc_type() == 3) ||
+         (id == DOCK_LIVE && board_is_live());
 }
 static void dock_act(int id, int b) {
   (void)b;
@@ -283,7 +287,7 @@ void phone_poster(const Item *it, float x, float y, float w, float h) {
   if (!phone_art_fit(u, x, y, w, h, PH_R, card_is_channel(it) ? FIT_CONTAIN : 1) &&
       !(u && *u)) { /* no poster at all: its name on the card */
     gfx_rrect(x, y, w, h, PH_R, PH_SURF);
-    text_draw_wrapped(it->name, x + 8, y + h / 2 - 18, w - 16, 3, PH_TX_SMALL, 600, PH_TXT2, 0, ALIGN_CENTER, 0);
+    text_draw_wrapped(it->name, x + w / 2, y + h / 2 - 18, w - 16, 3, PH_TX_SMALL, 600, PH_TXT2, 0, ALIGN_CENTER, 0);
   }
   if (lib_item_watched(it)) {
     gfx_circle(x + w - 13, y + 13, 9, RGBA(0, 0, 0, 160));

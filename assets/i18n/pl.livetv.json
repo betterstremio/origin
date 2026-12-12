@@ -3,5 +3,8 @@
   "Favourite channels": "Ulubione kanały",
   "No live channels": "Brak kanałów na żywo",
   "On now: {name}": "Teraz: {name}",
-  "Up next: {name}": "Następnie: {name}"
+  "Up next: {name}": "Następnie: {name}",
+  "Live TV only": "Tylko telewizja na żywo",
+  "Search channels": "Szukaj kanałów",
+  "None of your Live TV addons can search channels": "Żaden z Twoich dodatków TV na żywo nie umie szukać kanałów"
 }
