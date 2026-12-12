@@ -33,7 +33,7 @@ static int tc(const char *s, double *out, const char **end) {
     ms[i] = 0;
   }
   double frac = ms[0] ? atof(ms) / pow(10, strlen(ms)) : 0;
-  *out = h * 3600 + m * 60 + sec + frac;
+  *out = h * 3600.0 + m * 60.0 + sec + frac; /* (doubles: a file's "99999999:00:00" is far off, not an overflow) */
   *end = p;
   return 1;
 }
@@ -148,7 +148,7 @@ static double ass_time(const char *s) {
   double sec = 0;
   if (sscanf(s, " %d:%d:%lf", &h, &m, &sec) != 3)
     return -1;
-  return h * 3600 + m * 60 + sec;
+  return h * 3600.0 + m * 60.0 + sec;
 }
 static int parse_ass(const char *txt, Cue **out) {
   Cue *cues = NULL;
