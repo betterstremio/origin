@@ -15,6 +15,12 @@ i18n_key_of(const char *translated); /* the English key of a translated string, 
 /* fills {k1} -> v1 (and {k2} -> v2); returns a rotating static buffer */
 const char *T1(const char *en, const char *k1, const char *v1);
 const char *T2(const char *en, const char *k1, const char *v1, const char *k2, const char *v2);
+/* a counted string: Tn("{n} years ago", n) fills {n} and, for a language that spells a count differently (Russian, Polish,
+   Arabic: 2 to 4, 21, "two"), picks the entry named "{n} years ago#few" (#zero, #one, #two, #few, #many) when the
+   dictionary has it, else the plain one. English needs nothing: its dictionary is the code. */
+const char *Tn(const char *en, long n);
+enum { PLURAL_OTHER, PLURAL_ZERO, PLURAL_ONE, PLURAL_TWO, PLURAL_FEW, PLURAL_MANY };
+int i18n_plural(const char *lang, long n); /* the CLDR category of a whole number n in a language ("ru", "pl", "ar"...) */
 const char *i18n_lang_name(const char *code); /* the language's own name for the picker */
 int i18n_lang_count(void);
 const char *i18n_lang_code(int i);

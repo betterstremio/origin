@@ -1,0 +1,8 @@
+{
+  "On. 1 pick on Home": "Wł. 1 propozycja na Starcie",
+  "On. {n} picks on Home": "Wł. {n} propozycji na Starcie",
+  "On. {n} picks on Home#few": "Wł. {n} propozycje na Starcie",
+  "{n} min ago": "{n} min temu",
+  "{n} h ago": "{n} godz. temu",
+  "{picks}, {when}": "{picks}, {when}"
+}
