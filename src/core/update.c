@@ -46,6 +46,8 @@ float key_hint(float x, float y, int key, const char *label, uint32_t col,
    an hour per address without an account, and a home's TV shares that with every other device there. It names only the
    webOS IPK; every other package has its own file in the same form (from 3.0.9: updates/<appid>/<kind>.json, e.g.
    windows_setup.exe.json). The release list is asked only when the website has nothing for this package. */
+#define UPD_PAGE \
+  "https://github.com/betterstremio/origin/releases/tag/v%s" /* a release's page: its files, setup and portable zip */
 #define UPD_MAN "https://betterstremio.github.io/webos/api/apps/" SB_APP_ID "/manifest.json"
 #define UPD_PKG "https://betterstremio.github.io/updates/" SB_APP_ID "/%s.json" /* %s: PKG_KIND without its "_" */
 typedef struct {
@@ -611,7 +613,23 @@ void update_install(void) {
 }
 static void install_go(void) {
 #if SB_PLAT_INSTALLER
-  if (!plat_install_start(U.avail.url, U.avail.sha, U.avail.ver)) {
+  int result = plat_install_start(U.avail.url, U.avail.sha, U.avail.ver);
+#if SB_UPDATE_PAGE
+  if (result == PLAT_INSTALL_PORTABLE || result == PLAT_INSTALL_RELEASE_PAGE) {
+    char url[600];
+    snprintf(url, sizeof url, UPD_PAGE, U.avail.ver);
+    U.state = UPD_AVAIL;
+    if (plat_open_url(url))
+      snprintf(U.msg, sizeof U.msg, "%s", result == PLAT_INSTALL_PORTABLE
+                  ? T("Opening the download page in your browser: get the new portable zip there")
+                  : T("Opening the release page in your browser"));
+    else
+      snprintf(U.msg, sizeof U.msg, "%s", T("The update failed"));
+    changed();
+    return;
+  }
+#endif
+  if (!result) {
 #if SB_UPDATE_IN_BROWSER /* the platform says why it cannot: the browser then (macOS) */
     char why[200] = "";
     plat_install_poll(why, sizeof why);
