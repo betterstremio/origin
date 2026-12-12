@@ -32,6 +32,9 @@ void hls_conv_start(const char *url, int audioOrd,
 int hls_conv_poll(char *url, size_t cap, char *why, size_t whyCap,
                   HlsConvInfo *info); /* 0 opening, 1 ready (url to load), -1 failed (why) */
 void hls_conv_stop(void);
+/* one line on what the converter is doing and how fast (for the log when the TV's player runs out of film); 0 when no
+   conversion is running. Any thread */
+int hls_conv_state(char *out, size_t cap);
 #else
 static inline int hls_conv_available(void) {
   return 0;
@@ -50,5 +53,10 @@ static inline int hls_conv_poll(char *url, size_t cap, char *why, size_t whyCap,
   return -1;
 }
 static inline void hls_conv_stop(void) {}
+static inline int hls_conv_state(char *out, size_t cap) {
+  (void)out;
+  (void)cap;
+  return 0;
+}
 #endif
 #endif

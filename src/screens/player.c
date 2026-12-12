@@ -2958,6 +2958,45 @@ static int dts_native_sure(const AudioTracks *a, int j) {
       return 0;
   return 1;
 }
+/* The log's account of what plays, for a stalled film to be read against: the file's audio tracks once they are read
+   (one line), and, when the picture first runs, which sound plays, how (converted, copied, or the TV's own decoder) and
+   what happens to the picture */
+static void log_audio_tracks(void) {
+  MkvAudio t[AUDIO_MAX];
+  int n = mkv_audio_tracks(mkv, t, AUDIO_MAX);
+  char l[600] = "";
+  size_t k = 0;
+  for (int i = 0; i < n && k + 80 < sizeof l; i++) {
+    char f[48];
+    aud_format(t[i].codec, t[i].channels, f, sizeof f);
+    k += (size_t)snprintf(l + k, sizeof l - k, "%s%d %s %s%s", i ? ", " : "", i, t[i].lang[0] ? t[i].lang : "und", f,
+                          t[i].def ? " (default)" : "");
+  }
+  char vc[32] = "";
+  int el = 0, dv = mkv_dovi(mkv, &el);
+  fprintf(stderr, "[audio] the file's %d track(s): %s; picture %s, Dolby Vision %s\n", n, l,
+          mkv_video_codec(mkv, vc, sizeof vc) ? vc : "?",
+          dv > 0 ? (dv == 7 ? (el ? "profile 7 with an enhancement layer" : "profile 7") : "profile 5 or 8") : "no");
+}
+static void log_play_path(void) {
+  AudioTracks a;
+  audio_read(&a);
+  int ord = a.nFile ? audio_file_current(&a) : -1;
+  char f[48] = "not known", lang[8] = "";
+  if (ord >= 0 && ord < a.nFile) {
+    aud_format(a.file[ord].codec, a.file[ord].channels, f, sizeof f);
+    snprintf(lang, sizeof lang, "%s", a.file[ord].lang);
+  }
+  const char *snd = P.dts.conv == 2
+                        ? (P.dts.copyA ? "copied into the local stream" : "converted to Dolby Digital by Origin")
+                        : "decoded by the TV itself";
+  const char *pic = P.dts.conv == 2 ? (P.dts.dv == 7   ? "Dolby Vision 7 rewritten as 8.1 by Origin"
+                                       : P.dts.dv == 5 ? "Dolby Vision 5 by Origin"
+                                                       : "copied by Origin")
+                                    : "the TV's own player, as it is";
+  fprintf(stderr, "[play] picture runs: sound track %d %s %s, %s; picture %s; %s\n", ord, lang[0] ? lang : "?", f, snd,
+          pic, P.isP2p ? "from the P2P stream" : "from the link");
+}
 static void dts_tick(void) {
   if (P.failed || P.isTrailer)
     return;
@@ -2966,6 +3005,8 @@ static void dts_tick(void) {
     P.audioFileListed = listed;
     P.infoKey[0] = 0;
     refresh_tray(3);
+    if (listed)
+      log_audio_tracks();
   }
   if (P.dts.conv) {
     dts_conv_tick();
@@ -7760,6 +7801,7 @@ void player_tick(float dt) {
     if (!P.liveT0) {
       P.liveT0 = now_();
       P.steadyAt = 0;
+      log_play_path();
       apply_aspect();
       auto_audio();
       load_emb_tracks();
