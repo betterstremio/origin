@@ -43,6 +43,12 @@ static void unscr(const unsigned char *s, const unsigned char *pad, int n, char 
   while (l && out[l - 1] == '/')
     out[--l] = 0;
 }
+/* Built-in URLs must point to a real endpoint. Development overrides can use a local server. */
+static int usable_url(const char *url) {
+  const char *host = !strncmp(url, "https://", 8) ? url + 8 : !strncmp(url, "http://", 7) ? url + 7 : "";
+  size_t n = strcspn(host, "/:?#");
+  return n && !(n >= 8 && !strncasecmp(host + n - 8, ".invalid", 8));
+}
 static void init(void) {
   if (nvInit)
     return;
@@ -56,6 +62,12 @@ static void init(void) {
         sizeof nvLinkBase);
   if (!nvLinkBase[0])
     snprintf(nvLinkBase, sizeof nvLinkBase, "https://nuvio.tv/link");
+  if (!usable_url(nvFallback))
+    nvFallback[0] = 0;
+  if (!usable_url(nvUrl)) {
+    snprintf(nvUrl, sizeof nvUrl, "%s", nvFallback);
+    nvFallback[0] = 0;
+  }
   if (getenv("SB_NV_URL")) {
     snprintf(nvUrl, sizeof nvUrl, "%s", getenv("SB_NV_URL"));
     snprintf(nvKey, sizeof nvKey, "%s", getenv("SB_NV_KEY") ? getenv("SB_NV_KEY") : "k");
@@ -72,11 +84,7 @@ int nv_configured(void) {
    Nothing real is stored or compared here */
 int nv_no_keys(void) {
   init();
-  const char *h = strstr(nvUrl, "://");
-  h = h ? h + 3 : nvUrl;
-  size_t n = strcspn(h, "/:");
-  int invalid = n >= 8 && !strncmp(h + n - 8, ".invalid", 8);
-  return !nvUrl[0] || (!getenv("SB_NV_URL") && (invalid || strlen(nvKey) < 20)); /* (a test server's key is its own) */
+  return !nvUrl[0] || (!getenv("SB_NV_URL") && strlen(nvKey) < 20); /* a test server's key is its own */
 }
 void nv_log_keys(void) {
   if (nv_no_keys())
