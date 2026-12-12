@@ -150,6 +150,18 @@ jobs:
         env:
           KEYS_ENV: ${{ inputs.release && secrets.KEYS_ENV || '' }}
         run: bash tools/ci/keys.sh
+      - name: Toolchain version (part of the libraries' cache key)
+        id: wtool
+        run: echo "id=${ImageVersion:-unknown}-$(x86_64-w64-mingw32-gcc-posix -dumpfullversion)-$(cmake --version | sed -n '1s/.* //p')" >> "$GITHUB_OUTPUT"
+      # The libraries as tools/windows/build-deps.sh leaves them, and the sources it downloaded (it checks every source's
+      # SHA-256 again on each run). The key holds the script (every version, checksum and build flag in it), the runner image
+      # and the compiler's version, so a change to any of them builds the libraries again from the pinned sources.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/wbuild/deps
+            ~/wbuild/src
+          key: wbuild-${{ runner.os }}-${{ steps.wtool.outputs.id }}-${{ hashFiles('tools/windows/build-deps.sh') }}
       - name: Libraries (SDL2, curl, ANGLE, libmpv, Vulkan loader)
         run: bash tools/windows/build-deps.sh
       - name: P2P engine
