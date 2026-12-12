@@ -67,7 +67,8 @@ static unsigned tGen = 1; /* (the stream and its track choice) */
    callbacks carry their stream's number: an old stream's late word is ignored. */
 enum { Q_DROP = 1, Q_START, Q_PAUSE, Q_SEEK, Q_VOL, Q_TRACK, Q_SUBOFF, Q_SUBON, Q_PLACE, Q_INFO, Q_TRACKS };
 typedef struct { int op; void *h; int i, j; } QCmd;
-static QCmd q[64]; static int qn, qBusy, qStarted; static pthread_mutex_t qmu = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t qcv = PTHREAD_COND_INITIALIZER;
+enum { Q_SOFT = 64, Q_HARD = 128 }; /* (a command other than a close is dropped from Q_SOFT on; a close is kept up to Q_HARD) */
+static QCmd q[Q_HARD]; static int qn, qBusy, qStarted; static pthread_mutex_t qmu = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t qcv = PTHREAD_COND_INITIALIZER;
 static volatile unsigned curGen = 1; static volatile int startFailGen; static volatile unsigned startedGen; /* (the stream the worker last started: playing only from then, as before the worker) */
 static void *volatile polH; static volatile unsigned polGen; /* the stream the worker keeps an eye on (its position every 0.25 s) */
 /* what the worker last read, for the drawing thread */
@@ -91,7 +92,13 @@ static void q_put_locked(int op, void *h, int i, int j) {
     pthread_detach(qThread);
   }
   if (op == Q_SEEK || op == Q_VOL || op == Q_PLACE || op == Q_TRACKS) for (int k = 0; k < qn; k++) if (q[k].op == op && q[k].h == h) { q[k].i = i; q[k].j = j; return; } /* (still waiting: the newer one) */
-  if (qn >= 64) { fprintf(stderr, "[video-tizen] the player's queue is full: %d dropped\n", op); return; }
+  if (qn >= Q_SOFT && op != Q_DROP) { fprintf(stderr, "[video-tizen] the player's queue is full: %d dropped\n", op); return; }
+  if (qn >= Q_HARD) { /* (a close is never dropped: it frees the player and its decoder; the oldest other command makes room) */
+    int k = 0; while (k < qn && q[k].op == Q_DROP) k++;
+    if (k == qn) { fprintf(stderr, "[video-tizen] the player's queue holds only closes: this one is lost\n"); return; }
+    fprintf(stderr, "[video-tizen] the player's queue is full: %d dropped for a close\n", q[k].op);
+    memmove(q + k, q + k + 1, sizeof(QCmd) * (size_t)(qn - k - 1)); qn--;
+  }
   int at = qn; if (op == Q_START) for (int k = 0; k < qn; k++) if (q[k].op == Q_VOL && q[k].h == h) { at = k; break; } /* (the picture first, its sound a moment after) */
   memmove(q + at + 1, q + at, sizeof(QCmd) * (size_t)(qn - at)); q[at] = (QCmd){ op, h, i, j }; qn++;
   pthread_cond_signal(&qcv);
