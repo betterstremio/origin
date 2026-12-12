@@ -1372,11 +1372,11 @@ int main(int argc, char **argv) {
     }
 #if SB_WEBOS
     if (plat_take_locale_change()) {
-      i18n_refresh_tv_lang();
+      int changed = i18n_refresh_tv_lang();
       const char *want = getenv("SB_LANG");
       if (!want)
         want = store_get("uiLang", "auto");
-      if (!strcmp(want, "auto"))
+      if (changed && !strcmp(want, "auto"))
         settings_reload_language(want);
     }
 #endif

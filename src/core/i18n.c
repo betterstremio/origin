@@ -94,9 +94,30 @@ const char *i18n_tv_lang(void) {
   tvLang[2] = 0;
   return tvLang;
 }
-void i18n_refresh_tv_lang(void) {
+static void first_run_again(void);
+int i18n_refresh_tv_lang(void) { /* 1 when the TV's language is not the one used so far */
+  char old[sizeof tvLang];
+  snprintf(old, sizeof old, "%s", tvLang);
   tvLang[0] = 0;
-  i18n_tv_lang(); /* refresh and persist the TV language even when the UI uses a manual preference */
+  const char *now = i18n_tv_lang(); /* (also persists it when the UI uses a manual preference) */
+  if (!strcmp(old, now))
+    return 0;
+  first_run_again();
+  return 1;
+}
+static char wroteSubs[8], wroteAudio[8]; /* what this run stored as the first-run defaults */
+/* the subtitle and audio languages for the TV's language (NULL: none known for it) */
+static void default_languages(const char **sub, const char **audio) {
+  static const char *M[][2] = { { "en", "eng" }, { "ar", "ara" }, { "fr", "fre" }, { "es", "spa" }, { "de", "ger" },
+                                { "it", "ita" }, { "pt", "por" }, { "ru", "rus" }, { "tr", "tur" }, { "pl", "pol" },
+                                { "nl", "dut" }, { "sv", "swe" }, { "he", "heb" }, { "hi", "hin" }, { "ja", "jpn" },
+                                { "ko", "kor" }, { "zh", "chi" } };
+  const char *tv = i18n_tv_lang(), *c = NULL;
+  for (size_t i = 0; i < sizeof M / sizeof M[0]; i++)
+    if (!strncmp(M[i][0], tv, 2))
+      c = M[i][1];
+  *sub = !strcmp(lang, "pt-BR") || !strcmp(tv, "pt-BR") ? "pob" : c;
+  *audio = c;
 }
 /* first run: the subtitle and audio languages follow the TV's language too (only while never chosen: a choice
    made in Settings is never overridden) */
@@ -112,19 +133,32 @@ static void first_run_defaults(void) {
   }
   if (store_get("subsLang", NULL) && store_get("defaultAudioTrack", NULL))
     return;
-  static const char *M[][2] = { { "en", "eng" }, { "ar", "ara" }, { "fr", "fre" }, { "es", "spa" }, { "de", "ger" },
-                                { "it", "ita" }, { "pt", "por" }, { "ru", "rus" }, { "tr", "tur" }, { "pl", "pol" },
-                                { "nl", "dut" }, { "sv", "swe" }, { "he", "heb" }, { "hi", "hin" }, { "ja", "jpn" },
-                                { "ko", "kor" }, { "zh", "chi" } };
-  const char *tv = i18n_tv_lang(), *c = NULL;
-  for (size_t i = 0; i < sizeof M / sizeof M[0]; i++)
-    if (!strncmp(M[i][0], tv, 2))
-      c = M[i][1];
-  const char *sub = !strcmp(lang, "pt-BR") || !strcmp(tv, "pt-BR") ? "pob" : c;
-  if (sub && !store_get("subsLang", NULL))
+  const char *sub, *audio;
+  default_languages(&sub, &audio);
+  if (sub && !store_get("subsLang", NULL)) {
     store_set("subsLang", sub);
-  if (c && !store_get("defaultAudioTrack", NULL))
-    store_set("defaultAudioTrack", c);
+    snprintf(wroteSubs, sizeof wroteSubs, "%s", sub);
+  }
+  if (audio && !store_get("defaultAudioTrack", NULL)) {
+    store_set("defaultAudioTrack", audio);
+    snprintf(wroteAudio, sizeof wroteAudio, "%s", audio);
+  }
+}
+/* the TV's language arrived after the first start chose these: they are chosen again, but only where the stored value
+   is still the one this run wrote (a choice made in Settings since is never overridden) */
+static void first_run_again(void) {
+  const char *sub, *audio;
+  default_languages(&sub, &audio);
+  const char *cur = store_get("subsLang", NULL);
+  if (sub && wroteSubs[0] && cur && !strcmp(cur, wroteSubs)) {
+    store_set("subsLang", sub);
+    snprintf(wroteSubs, sizeof wroteSubs, "%s", sub);
+  }
+  cur = store_get("defaultAudioTrack", NULL);
+  if (audio && wroteAudio[0] && cur && !strcmp(cur, wroteAudio)) {
+    store_set("defaultAudioTrack", audio);
+    snprintf(wroteAudio, sizeof wroteAudio, "%s", audio);
+  }
 }
 static unsigned langGen = 1;
 unsigned i18n_gen(void) {

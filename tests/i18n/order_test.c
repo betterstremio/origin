@@ -9,13 +9,21 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+static struct {
+  char k[40], v[40];
+} kv[16];
 const char *store_get(const char *k, const char *d) {
-  (void)k;
+  for (int i = 0; i < 16; i++)
+    if (!strcmp(kv[i].k, k))
+      return kv[i].v;
   return d;
 }
 void store_set(const char *k, const char *v) {
-  (void)k;
-  (void)v;
+  int i = 0;
+  while (i < 15 && kv[i].k[0] && strcmp(kv[i].k, k))
+    i++;
+  snprintf(kv[i].k, sizeof kv[i].k, "%s", k);
+  snprintf(kv[i].v, sizeof kv[i].v, "%s", v);
 }
 static const char *platform_locale = "en-US";
 const char *plat_ui_locale(void) {
@@ -51,10 +59,23 @@ int main(void) {
   assert(!strcmp(T("Not there"), "Not there"));
   assert(i18n_init(dir, "en"));
   assert(!strcmp(i18n_tv_lang(), "en"));
+  /* the first start (TV language en) chose the subtitle and audio languages */
+  assert(!strcmp(store_get("subsLang", ""), "eng") && !strcmp(store_get("defaultAudioTrack", ""), "eng"));
+  assert(!i18n_refresh_tv_lang()); /* the same answer again: nothing changed */
+  platform_locale = "en-GB";
+  assert(!i18n_refresh_tv_lang()); /* another region of the same language: nothing changed */
   platform_locale = "de-DE"; /* the settings service replies after the fallback was cached */
-  i18n_refresh_tv_lang();
+  assert(i18n_refresh_tv_lang());
   assert(!strcmp(i18n_tv_lang(), "de"));
   assert(!strcmp(i18n_lang(), "en")); /* refreshing the device locale leaves a manual preference alone */
+  /* the defaults the first start chose follow the late answer */
+  assert(!strcmp(store_get("subsLang", ""), "ger") && !strcmp(store_get("defaultAudioTrack", ""), "ger"));
+  store_set("subsLang", "spa"); /* a choice made in Settings is not overridden by a later answer */
+  platform_locale = "fr-FR";
+  assert(i18n_refresh_tv_lang());
+  assert(!strcmp(store_get("subsLang", ""), "spa") && !strcmp(store_get("defaultAudioTrack", ""), "fre"));
+  platform_locale = "de-DE";
+  assert(i18n_refresh_tv_lang());
   assert(i18n_init(dir, "auto"));
   assert(!strcmp(i18n_lang(), "de"));
   assert(!strcmp(T("Word"), "zeta"));
