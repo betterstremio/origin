@@ -4,24 +4,29 @@
 #include <stdio.h>
 #include <time.h>
 
-/* Android's onTrimMemory (running low or worse) and onLowMemory (MainActivity, plat_android.c) come before it ends an
-   app that holds too much. The memory guard (main.c) reads plat_mem_free_mb every 2 s and lets go of pictures when it
-   is short, so for the 8 seconds after a warning the answer is "none": the guard sees it on its next look and the
-   pictures go at once */
+/* Keep trim notifications queued until the foreground frame loop can release cached pictures. */
 #define WARN_NS 8000000000ull
-static _Atomic uint64_t warnAt;
+static _Atomic int warningPending;
+static _Atomic uint64_t trimAt;
 static uint64_t now_ns(void) {
   struct timespec t;
   clock_gettime(CLOCK_MONOTONIC, &t);
   return (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec;
 }
 void plat_mem_warning(void) {
-  atomic_store(&warnAt, now_ns() | 1);
+  atomic_store(&warningPending, 1);
+}
+
+int plat_mem_warning_take(void) {
+  if (!atomic_exchange(&warningPending, 0))
+    return 0;
+  atomic_store(&trimAt, now_ns());
+  return 1;
 }
 
 /* a small read of a kernel file (no disk): fine once every few seconds on the main thread */
 int plat_mem_free_mb(void) {
-  uint64_t w = atomic_load(&warnAt);
+  uint64_t w = atomic_load(&trimAt);
   if (w && now_ns() - w < WARN_NS)
     return 0;
   FILE *f = fopen("/proc/meminfo", "r");

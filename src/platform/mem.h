@@ -3,6 +3,9 @@
 #ifndef SB_PLAT_MEM_H
 #define SB_PLAT_MEM_H
 int plat_mem_free_mb(void); /* -1 when unknown */
-void plat_mem_warning(void); /* the system asked for memory back (Android: onTrimMemory/onLowMemory): plat_mem_free_mb says 0 for a few seconds */
+#ifdef __ANDROID__
+void plat_mem_warning(void);
+int plat_mem_warning_take(void); /* rendering thread only, when the cache can be trimmed */
+#endif
 void plat_mem_self(int *rssMb, int *swapMb); /* this process: resident and swapped out (-1 when unknown) */
 #endif
