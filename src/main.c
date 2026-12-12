@@ -1341,7 +1341,7 @@ int main(int argc, char **argv) {
     gamepad_update(win);
 #endif
 #if SB_NOWPLAYING
-    nowplaying_tick();
+    nowplaying_tick(app_away());
 #endif
 #if SB_WEBOS
     if (app_away() && plat_lifecycle(NULL) > 0)

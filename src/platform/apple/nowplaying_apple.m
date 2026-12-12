@@ -10,19 +10,27 @@
 #include "screens/player.h"
 #include <SDL2/SDL.h>
 #include <math.h>
-#include <stdatomic.h>
+#include <pthread.h>
 #include <string.h>
 
-enum { CMD_PLAY = 1, CMD_PAUSE = 2, CMD_TOGGLE = 4, CMD_SKIP_BACK = 8, CMD_SKIP_FWD = 16, CMD_SEEK = 32 };
+typedef enum { CMD_PLAY, CMD_PAUSE, CMD_TOGGLE, CMD_SKIP_BACK, CMD_SKIP_FWD, CMD_SEEK } CommandKind;
+typedef struct { CommandKind kind; double position; } Command;
 #define SKIP_S 10.0
+#define QUEUE_SIZE 32
 
-static _Atomic unsigned queued;
-static _Atomic long seekMs;
+static pthread_mutex_t commandMu = PTHREAD_MUTEX_INITIALIZER;
+static Command queued[QUEUE_SIZE];
+static unsigned queueCount;
+static int accepting;
 static int started;
 
-static MPRemoteCommandHandlerStatus note(unsigned bit) {
-  atomic_fetch_or(&queued, bit);
-  return MPRemoteCommandHandlerStatusSuccess;
+static MPRemoteCommandHandlerStatus note(CommandKind kind, double position) {
+  pthread_mutex_lock(&commandMu);
+  int ok = accepting && queueCount < QUEUE_SIZE;
+  if (ok)
+    queued[queueCount++] = (Command){ kind, position };
+  pthread_mutex_unlock(&commandMu);
+  return ok ? MPRemoteCommandHandlerStatusSuccess : MPRemoteCommandHandlerStatusCommandFailed;
 }
 
 static void audio_session(int on) {
@@ -52,27 +60,27 @@ void nowplaying_init(void) {
 #endif
   MPRemoteCommandCenter *c = [MPRemoteCommandCenter sharedCommandCenter];
   [c.playCommand addTargetWithHandler:^MPRemoteCommandHandlerStatus(MPRemoteCommandEvent *e) {
-    return note(CMD_PLAY);
+    return note(CMD_PLAY, 0);
   }];
   [c.pauseCommand addTargetWithHandler:^MPRemoteCommandHandlerStatus(MPRemoteCommandEvent *e) {
-    return note(CMD_PAUSE);
+    return note(CMD_PAUSE, 0);
   }];
   [c.togglePlayPauseCommand addTargetWithHandler:^MPRemoteCommandHandlerStatus(MPRemoteCommandEvent *e) {
-    return note(CMD_TOGGLE);
+    return note(CMD_TOGGLE, 0);
   }];
   c.skipBackwardCommand.preferredIntervals = @[ @(SKIP_S) ];
   c.skipForwardCommand.preferredIntervals = @[ @(SKIP_S) ];
   [c.skipBackwardCommand addTargetWithHandler:^MPRemoteCommandHandlerStatus(MPRemoteCommandEvent *e) {
-    return note(CMD_SKIP_BACK);
+    return note(CMD_SKIP_BACK, 0);
   }];
   [c.skipForwardCommand addTargetWithHandler:^MPRemoteCommandHandlerStatus(MPRemoteCommandEvent *e) {
-    return note(CMD_SKIP_FWD);
+    return note(CMD_SKIP_FWD, 0);
   }];
   [c.changePlaybackPositionCommand addTargetWithHandler:^MPRemoteCommandHandlerStatus(MPRemoteCommandEvent *e) {
     if (![e isKindOfClass:[MPChangePlaybackPositionCommandEvent class]])
       return MPRemoteCommandHandlerStatusCommandFailed;
-    atomic_store(&seekMs, (long)(((MPChangePlaybackPositionCommandEvent *)e).positionTime * 1000.0));
-    return note(CMD_SEEK);
+    double position = ((MPChangePlaybackPositionCommandEvent *)e).positionTime;
+    return isfinite(position) && position >= 0 ? note(CMD_SEEK, position) : MPRemoteCommandHandlerStatusCommandFailed;
   }];
   /* off until a film plays; the ones this app has no use for are never on */
   c.nextTrackCommand.enabled = c.previousTrackCommand.enabled = c.stopCommand.enabled = NO;
@@ -87,52 +95,73 @@ static void commands_enable(int on) {
   c.skipBackwardCommand.enabled = c.skipForwardCommand.enabled = c.changePlaybackPositionCommand.enabled = on;
 }
 
-static void run_queued(int state, double pos, double dur) {
-  unsigned q = atomic_exchange(&queued, 0);
-  if (!q || state < 1)
-    return; /* no film: nothing to do (the system had it switched off, a command in flight is dropped) */
-  if (q & CMD_TOGGLE)
-    player_cast(state == 3 ? 2 : 1, 0);
-  else if (q & CMD_PLAY)
-    player_cast(2, 0);
-  else if (q & CMD_PAUSE)
-    player_cast(1, 0);
-  double to = -1;
-  if (q & CMD_SEEK)
-    to = atomic_load(&seekMs) / 1000.0;
-  else if (q & CMD_SKIP_BACK)
-    to = pos - SKIP_S;
-  else if (q & CMD_SKIP_FWD)
-    to = pos + SKIP_S;
-  if (to >= 0 || (q & CMD_SKIP_BACK)) {
-    if (to < 0)
-      to = 0;
-    if (dur > 1 && to > dur - 1)
-      to = dur - 1;
-    player_cast(3, to);
+static unsigned take_commands(Command out[QUEUE_SIZE], int allow) {
+  pthread_mutex_lock(&commandMu);
+  /* Drop commands from the previous foreground session before enabling the resumed player. */
+  unsigned count = allow && accepting ? queueCount : 0;
+  memcpy(out, queued, count * sizeof *out);
+  queueCount = 0;
+  accepting = allow;
+  pthread_mutex_unlock(&commandMu);
+  return count;
+}
+
+static void run_queued(const Command *cmds, unsigned count, int state, double pos, double dur) {
+  int paused = state == 3;
+  for (unsigned i = 0; i < count; i++) {
+    Command c = cmds[i];
+    switch (c.kind) {
+    case CMD_PLAY:
+    case CMD_PAUSE:
+    case CMD_TOGGLE:
+      paused = c.kind == CMD_TOGGLE ? !paused : c.kind == CMD_PAUSE;
+      player_cast(paused ? 1 : 2, 0);
+      continue;
+    case CMD_SKIP_BACK:
+      pos -= SKIP_S;
+      break;
+    case CMD_SKIP_FWD:
+      pos += SKIP_S;
+      break;
+    case CMD_SEEK:
+      pos = c.position;
+      break;
+    }
+    if (pos < 0)
+      pos = 0;
+    if (dur > 1 && pos > dur - 1)
+      pos = dur - 1;
+    player_cast(3, pos);
   }
 }
 
-void nowplaying_tick(void) {
+void nowplaying_tick(int away) {
   if (!started)
     return;
-  static int lastState = -1, active;
+  static int lastState = -1, active, commandsOn;
   static char lastTitle[160];
   static double shownPos, shownDur;
   static Uint32 shownAt;
   double pos, dur;
   char title[160];
   int state = player_cast_state(&pos, &dur, title, sizeof title);
-  if (atomic_load(&queued)) {
-    run_queued(state, pos, dur);
-    state = player_cast_state(&pos, &dur, title, sizeof title); /* (a command changes what is told) */
+  int on = state >= 1 && state <= 3; /* loading, playing, paused */
+  int allow = on && !away;
+  Command cmds[QUEUE_SIZE];
+  unsigned count = take_commands(cmds, allow);
+  if (allow != commandsOn) {
+    commandsOn = allow;
+    commands_enable(allow);
   }
-  int on = state >= 1 && state <= 3; /* loading, playing, paused: the others (ended, failed, none) tell nothing */
+  if (count) {
+    run_queued(cmds, count, state, pos, dur);
+    state = player_cast_state(&pos, &dur, title, sizeof title);
+    on = state >= 1 && state <= 3;
+  }
   Uint32 now = SDL_GetTicks();
   if (!on) {
     if (active) {
       active = 0;
-      commands_enable(0);
       [MPNowPlayingInfoCenter defaultCenter].nowPlayingInfo = nil;
       [MPNowPlayingInfoCenter defaultCenter].playbackState = MPNowPlayingPlaybackStateStopped;
       audio_session(0);
@@ -150,7 +179,6 @@ void nowplaying_tick(void) {
     return;
   if (!active) {
     active = 1;
-    commands_enable(1);
     audio_session(1);
   }
   snprintf(lastTitle, sizeof lastTitle, "%s", title);
