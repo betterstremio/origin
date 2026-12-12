@@ -95,6 +95,9 @@ void itemlist_clear(ItemList *l); /* the items of a list kept elsewhere */
 /* ---- metadata ---- */
 void sb_meta(const char *type, const char *id, void (*cb)(cJSON *meta, void *ud),
              void *ud); /* meta belongs to the cache (do not free) */
+/* The tree belongs to the cache and is valid only until the next answer for a title is stored (the next net_pump):
+   use it at once, on the main thread, or cJSON_Duplicate it. A kept pointer may only be compared (as detail.c's D.src
+   is), never read. */
 cJSON *sb_meta_cached(const char *type, const char *id);
 int sb_video_special(const cJSON *video); /* an explicit season 0 (a missing season is NOT a special) */
 int sb_video_unreleased(const cJSON *video); /* not aired yet by the title page's rules (a future date, or TBA) */

@@ -137,8 +137,12 @@ typedef struct {
 } Buf;
 static void b_put(Buf *b, const char *s, size_t n) {
   if (b->n + n + 1 > b->cap) {
-    b->cap = (b->n + n + 1) * 2;
-    b->p = realloc(b->p, b->cap);
+    size_t cap = (b->n + n + 1) * 2;
+    char *np = realloc(b->p, cap);
+    if (!np)
+      return; /* no memory: the page stops here */
+    b->p = np;
+    b->cap = cap;
   }
   memcpy(b->p + b->n, s, n);
   b->n += n;

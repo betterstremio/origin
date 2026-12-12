@@ -43,12 +43,19 @@ static int cmp_cue(const void *a, const void *b) {
 }
 static void cue_add(Cue **cues, int *n, int *cap, double s, double e, const char *t) {
   if (*n == *cap) {
-    *cap = *cap ? *cap * 2 : 256;
-    *cues = realloc(*cues, *cap * sizeof **cues);
+    int cap2 = *cap ? *cap * 2 : 256;
+    Cue *grown = realloc(*cues, (size_t)cap2 * sizeof **cues);
+    if (!grown)
+      return; /* no memory: this cue is left out, the ones kept stay */
+    *cues = grown;
+    *cap = cap2;
   }
+  char *text = strdup(t);
+  if (!text)
+    return;
   (*cues)[*n].s = s;
   (*cues)[*n].e = e;
-  (*cues)[*n].t = strdup(t);
+  (*cues)[*n].t = text;
   (*n)++;
 }
 
