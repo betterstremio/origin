@@ -45,6 +45,7 @@
 #include "core/form.h"
 #include "screens/phone.h"
 #include "platform/plat.h"
+#include "platform/mem.h"
 #include "ui/nerds.h"
 #include <math.h>
 #include <SDL2/SDL.h>
@@ -346,7 +347,8 @@ static struct {
       alt[SB_URL_MAX];
   int altTried, p2pRetried;
   double lastPos;
-  int isTrailer, isHls;
+  int isTrailer, isHls, liveCh;
+  double memLogAt;
   cJSON *meta;
   const cJSON *videos;
   int season, episode;
@@ -399,10 +401,15 @@ static struct {
     float delay, oldW;
   } chip[8];
   int nchip; /* old, xAt, oldW: the words before a change, crossfading */
-  double seekT, seekCommitAt, lastKeyAt;
+  double seekT, seekCommitAt, lastKeyAt, seekLast, seekOffset;
   int seekDir, rep, skm, skOn;
   char seekTxt[48];
   double seekTxtUntil;
+  struct {
+    double at;
+    int down, longPress, active;
+  } playHold;
+  Mo playHoldA;
   /* the focus pill under the buttons and its name */
   Mo focX, focY, focW, focH, focA, tipA;
   char tip[48];
@@ -637,6 +644,8 @@ static void ph_chip_show(void);
 static void hide_osd(void);
 static void render_tray(int fresh);
 static void tray_origin(void);
+static int play_hold_key(int down);
+static void play_hold_tick(void);
 static double now_(void) {
   return app_now();
 }
@@ -657,6 +666,7 @@ int player_open(void) {
   return P.open;
 }
 int player_away(void) {
+  player_key_cancel();
   if (!P.open || P.closing)
     return 0;
   VidState s = video_state();
@@ -804,6 +814,7 @@ static void set_status(const char *t) {
 #define AUTO_TRIES 5
 static int autoPick, autoTries, autoFromStart; /* autoFromStart: "Watch from the beginning", kept by the retries */
 static void fail(const char *t) {
+  player_key_cancel();
   fprintf(stderr, "[player] %s | %s %s %s\n", t, P.type, P.id, P.vid);
   P.failed = 1;
   video_unload();
@@ -1121,6 +1132,7 @@ static void resume_verify(void) {
 }
 static void resume_drop(void) {
   P.loadAt = 0;
+  P.seekLast = -1;
   if (P.r81.holding)
     P.r81.release = 1; /* (#81: the viewer moved on: no switch at the old place) */
   r81_retire(); /* (#81: the viewer's seek: a 702 now is not the resume's) */
@@ -3611,6 +3623,7 @@ static void hide_osd(void) {
   P.menu = 0;
 }
 static void toggle(void) {
+  player_key_cancel();
   if (paused())
     video_play();
   else {
@@ -3619,15 +3632,19 @@ static void toggle(void) {
   }
 }
 
-/* ---- seeking: presses add up and commit 1.2 s after the last one ---- */
-static void seek_by(int dir) {
+/* ---- seeking: presses add up and commit after 1.2 s, or on every press with Instant seeking ---- */
+static void commit_seek_mode(int instant);
+static double seek_by(int dir) {
+  if (P.barDown)
+    return -1; /* the held scrub owns the target until release */
   double d = dur();
   if (d <= 0) {
     if (tlog())
       fprintf(stderr, "[touch] seek %+d NOT done: the length is unknown (dur %.1f)\n", dir, d);
-    return;
+    return -1;
   }
   double n = now_();
+  int instant = !strcmp(store_get("instantSeek", "false"), "true");
   int step = atoi(store_get("seekStep", "10"));
   if (!step)
     step = 10;
@@ -3636,6 +3653,10 @@ static void seek_by(int dir) {
   P.seekDir = dir;
   step *= P.rep < 4 ? 1 : P.rep < 10 ? 3 : 6;
   double base = P.seekT >= 0 ? P.seekT : video_time();
+  if (instant && P.seekT < 0 && P.seekLast >= 0 && video_settling())
+    base = P.seekLast; /* some players still report the old position while a seek is in flight */
+  if (P.seekT < 0 && (!instant || !P.skOn || n >= P.seekTxtUntil))
+    P.seekOffset = 0;
   P.seekT = base + dir * step;
   if (P.seekT < 0)
     P.seekT = 0;
@@ -3645,7 +3666,9 @@ static void seek_by(int dir) {
     P.skm = 1;
   else
     arm_hide();
-  int dd = (int)(P.seekT - video_time() + (P.seekT >= video_time() ? 0.5 : -0.5)), a = dd < 0 ? -dd : dd;
+  P.seekOffset += P.seekT - base;
+  double delta = P.seekOffset;
+  int dd = (int)(delta + (delta >= 0 ? 0.5 : -0.5)), a = dd < 0 ? -dd : dd;
   char m[16], s[16];
   snprintf(m, sizeof m, "%d", a / 60);
   snprintf(s, sizeof s, "%d", a % 60);
@@ -3657,14 +3680,22 @@ static void seek_by(int dir) {
   P.skOn = 1; /* the pill stays put while it is up: only its number changes */
   P.seekTxtUntil = 0;
   P.seekCommitAt = n + 1.2;
+  double target = P.seekT;
+  if (instant)
+    commit_seek_mode(instant);
+  return target;
 }
-static void commit_seek(void) {
+static void commit_seek_mode(int instant) {
   if (P.seekT < 0)
     return;
   double t = P.seekT, was = tlog() ? video_time() : 0;
   P.seekT = -1;
   resume_drop();
-  video_seek(t);
+  P.seekLast = t;
+  if (instant)
+    video_seek_now(t, 1);
+  else
+    video_seek(t);
   if (tlog()) {
     fprintf(stderr, "[touch] seek sent: %.1f -> %.1f\n", was, t);
     tlogTarget = t;
@@ -3672,8 +3703,14 @@ static void commit_seek(void) {
   }
   P.seekTxtUntil = now_() + 0.9;
 }
+static void commit_seek(void) {
+  if (P.seekT >= 0)
+    P.seekOffset = 0;
+  commit_seek_mode(0);
+}
 static void cancel_seek(void) {
   P.seekT = -1;
+  P.seekLast = -1;
   P.skm = 0;
   P.skOn = 0;
   P.seekTxtUntil = 0;
@@ -5620,8 +5657,13 @@ static void ss_exit(void) {
 }
 static void try_next(void);
 void player_key(int k, int down) {
-  if (!down || !P.open)
+  if (!P.open)
     return;
+  if (!down) {
+    if (k == K_PLAYPAUSE)
+      play_hold_key(0);
+    return;
+  }
   app_touch();
   P.lastAct = now_();
   if (P.ssOn) {
@@ -5642,6 +5684,8 @@ void player_key(int k, int down) {
     return;
   } /* the art is up (resolving): only Back does anything */
   P.hvOn = 0;
+  if (k == K_PLAYPAUSE && play_hold_key(1))
+    return;
   if (P.mode == 4 && (k == K_PLAY || k == K_PAUSE || k == K_PLAYPAUSE)) {
     if (k == K_PLAYPAUSE || (k == K_PLAY) == paused())
       toggle();
@@ -5654,6 +5698,7 @@ void player_key(int k, int down) {
     return;
   }
   if (k == K_PAUSE) {
+    player_key_cancel();
     if (!paused()) {
       video_pause();
       save_progress(1);
@@ -6180,6 +6225,25 @@ static void start_video(void) {
   P.started = 1;
   P.isTrailer = !strcmp(P.type, "other");
   P.isHls = strstr(P.url, ".m3u8") != NULL;
+  P.liveCh = 0;
+  if (SB_WEBOS && !strcmp(P.type, "tv") && !P.isHls) {
+    /* A live channel is an endless stream, not a file: its address often has no ".m3u8" (a transport stream, an
+       address that redirects), and it then went down the file path: the sound conversion, a Matroska reader and the
+       size probe, each with buffers sized for a film, on a TV with 1 GB or less. Read as the live stream it is */
+    P.isHls = 1;
+    P.liveCh = 1;
+  }
+  if (SB_WEBOS && !strcmp(P.type, "tv")) {
+    int rss, swp;
+    plat_mem_self(&rss, &swp);
+    if (!store_flush()) {
+      fail(T("Could not save your settings before starting Live TV"));
+      return;
+    }
+    fprintf(stderr, "[player] live channel (%s): %d MB free of %d, this app %d MB (swap %d MB)\n",
+            strstr(P.url, ".m3u8") ? "m3u8" : "no .m3u8 in the address", plat_mem_free_mb(), plat_mem_total_mb(), rss,
+            swp);
+  }
   best_caps_probe(NULL, NULL); /* (once: kept) */
   if (dts_defer_wanted() || dv7_defer_wanted())
     P.dts.deferUntil = now_() + 4;
@@ -6338,6 +6402,7 @@ static void hand_draw(void) {
     gfx_image(handSnap.tex, 0, 0, SB_W, SB_H, 0, WHITE_A((int)(255 * handA.v + .5f)), 0, 1, 1, 0);
 }
 static void prepare(const char *vid, double startAt, int keepSubs) {
+  player_key_cancel();
   resumeMsg[0] = 0;
   loadGen++;
   int again = P.open;
@@ -6399,6 +6464,7 @@ static void prepare(const char *vid, double startAt, int keepSubs) {
   P.openedAt = now_();
   tlogCheckAt = 0; /* (a seek's check from the last film) */
   P.seekT = -1;
+  P.seekLast = -1;
   P.curAud = -1;
   snprintf(P.curSub, sizeof P.curSub, "off");
   snprintf(P.type, sizeof P.type, "%s", type);
@@ -6986,6 +7052,7 @@ static double closeAt,
 static void close_player(int goNext, int goSim) {
   if (!P.open || P.closing)
     return;
+  player_key_cancel();
   if (bestTok) {
     best_choose_cancel(bestTok);
     bestTok = 0;
@@ -7475,6 +7542,7 @@ void player_tick(float dt) {
   if (!P.open)
     return;
   video_pump();
+  play_hold_tick();
   r81_watch(); /* (#81: a reload the pump just sent restarts the converted stream's wait for a picture) */
   sync_tick();
   css();
@@ -7490,7 +7558,7 @@ void player_tick(float dt) {
                &P.dlyR,       &P.p2pA,       &P.focX,       &P.focY,      &P.focW,       &P.focH,      &P.focA,
                &P.tipA,       &P.hvA,        &P.volA,       &P.tray.open, &P.tray.openA, &P.tray.rowX, &P.tray.tabsX,
                &P.tray.ringX, &P.tray.ringY, &P.tray.ringA, &RL.t,        &P.phA,        &P.phS,       &P.phC,
-               &P.phM };
+               &P.phM,        &P.playHoldA };
   if (P.skA.v <= 0.001f && !P.skOn)
     RL.key[0] = 0; /* the pill gone: its next time shows at once */
   for (size_t i = 0; i < sizeof mo / sizeof *mo; i++)
@@ -7604,6 +7672,14 @@ void player_tick(float dt) {
   }
   if (P.dts.deferUntil)
     dts_defer_tick();
+  if (SB_WEBOS && P.started && !strcmp(P.type, "tv") && now_() - P.memLogAt >= 5) {
+    /* a live channel that takes the TV down leaves its last lines in the log: how the memory went until then */
+    int rss, swp;
+    P.memLogAt = now_();
+    plat_mem_self(&rss, &swp);
+    fprintf(stderr, "[player] live channel: %d MB free, this app %d MB (swap %d MB), %.0f s ahead\n",
+            plat_mem_free_mb(), rss, swp, video_buffered_end() - video_time());
+  }
   vs = video_state(); /* (one snapshot for #81 and the error handling below) */
   if (r81_tick(vs))
     return;
@@ -7741,6 +7817,8 @@ void player_tick(float dt) {
       P.pausedAt = 0;
       P.pausedShown = 0;
     }
+    if (!video_settling())
+      P.seekLast = -1;
     if (P.seekT >= 0 && now_() >= P.seekCommitAt)
       commit_seek();
     if (tlogCheckAt && now_() >= tlogCheckAt) {
@@ -10191,8 +10269,60 @@ static const float PH_RATES[6] = {
   1, 1.25f, 1.5f, 2, 0.5f, 0.75f
 }; /* a tap on Speed steps through them in this order */
 static void ph_rate_sync(void) {
-  video_set_rate(PH_RATES[P.rateI]);
+  video_set_rate(GS.holdOn || P.playHold.active ? 2 : PH_RATES[P.rateI]);
 }
+/* ---- Play/Pause hold: a short release toggles; a long press temporarily plays at 2x ---- */
+void player_key_cancel(void) {
+  int active = P.playHold.active;
+  memset(&P.playHold, 0, sizeof P.playHold);
+  mo_to(&P.playHoldA, 0, .3f, C_EASE, 0);
+  if (active && !video_set_rate(GS.holdOn ? 2 : PH_RATES[P.rateI]))
+    toast(T("Could not change playback speed"), 3000, NULL);
+}
+static int play_hold_key(int down) {
+  if (!down) {
+    if (!P.playHold.down)
+      return 0;
+    int tap = !P.playHold.longPress && now_() - P.playHold.at < .45 && P.started && P.live && !P.failed && !P.closing;
+    player_key_cancel();
+    if (tap) {
+      toggle();
+      if (P.mode != 4)
+        show_osd(1);
+    }
+    return 1;
+  }
+  if (P.playHold.down)
+    return 1;
+  if (strcmp(store_get("holdToBoost", "false"), "true") || !video_rate_supported())
+    return 0;
+  if (!app_key_held()) {
+    P.playHold.down = 1;
+    P.playHold.at = now_();
+  }
+  return 1;
+}
+static void play_hold_tick(void) {
+  if (!P.playHold.down)
+    return;
+  if (!P.open || P.closing || !P.started || !P.live || P.failed || video_state() == VID_ENDED ||
+      video_state() == VID_ERROR || strcmp(store_get("holdToBoost", "false"), "true") ||
+      (P.playHold.active && paused())) {
+    player_key_cancel();
+    return;
+  }
+  if (!P.playHold.longPress && now_() - P.playHold.at >= .45) {
+    P.playHold.longPress = 1;
+    if (!paused()) {
+      if (video_set_rate(2)) {
+        P.playHold.active = 1;
+        mo_to(&P.playHoldA, 1, .4f, C_EASE, 0);
+      } else
+        toast(T("Could not change playback speed"), 3000, NULL);
+    }
+  }
+}
+/* ---- phone controls ---- */
 static int ph_px(float sp) {
   return (int)(sp * tdp() + 0.5f);
 }
@@ -10614,7 +10744,7 @@ static void ph_chip_show(void) {
 static void ph_do(const char *id) {
   if (!strcmp(id, "spd")) {
     P.rateI = (P.rateI + 1) % 6;
-    video_set_rate(PH_RATES[P.rateI]);
+    ph_rate_sync();
     arm_hide();
   } else if (!strcmp(id, "lock")) {
     P.locked = 1;
@@ -10734,16 +10864,16 @@ static int ph_interactive(float x, float y) {
 }
 static void ph_hold_end(void) {
   GS.holdOn = 0;
-  video_set_rate(PH_RATES[P.rateI]); /* (back to what the Speed choice was) */
+  ph_rate_sync(); /* (back to what the Speed choice was, unless a key is still held) */
   if (tlog())
     fprintf(stderr, "[touch] hold ended: rate back to %.2f\n", PH_RATES[P.rateI]);
 }
 /* the double-tap ripple: the run's total and the time it lands on */
-static void ph_ripple_step(int side) {
-  if (P.seekT < 0)
+static void ph_ripple_step(int side, double target) {
+  if (target < 0)
     return;
   snprintf(GS.rpTot, sizeof GS.rpTot, "%s", P.seekTxt);
-  ph_clock(P.seekT, GS.rpTime, sizeof GS.rpTime);
+  ph_clock(target, GS.rpTime, sizeof GS.rpTime);
   if (GS.rpA.v < 0.05f || GS.rpSide != side) {
     mo_set(&GS.rpG, 0);
     mo_to(&GS.rpG, 1, .3f, C_OUT, 0);
@@ -10892,9 +11022,25 @@ static void ph_pill(float x, float y, float w, float h) {
   gfx_rrect(x, y, w, h, fminf(28 * tdp(), h / 2), RGBA(18, 18, 20, 209));
 }
 static void ph_gest_draw(void) {
-  if (!form_touch() || !P.live)
+  if (!P.live)
     return;
   float d = tdp(), W = SB_W, H = SB_H;
+  float a = P.playHoldA.v;
+  if (a > 0.001f) {
+    float st = 0, sb = 0, sl = 0, sr = 0;
+    form_safe(&st, &sb, &sl, &sr);
+    float tw = text_width("2x", 26, 600, -0.1f), w = 56 + tw + 8 + 26, h = 72, x = (W - w) / 2,
+          y = -h + (st + 64 + h) * a;
+    gfx_opacity_push(a);
+    gfx_shadow(x, y + 16, w, h, 18, 40, BLACK_A(115));
+    gfx_rrect(x, y, w, h, 18, RGB(34, 34, 36));
+    gfx_ring(x, y, w, h, 18, 1, WHITE_A(15));
+    text_draw("2x", x + 28, y + (h - text_line_height(26)) / 2, 26, 600, WHITE_A(255), -0.1f, 0, ALIGN_LEFT);
+    icon_draw("p_ffx", x + 28 + tw + 8, y + (h - 26) / 2, 26, WHITE_A(255));
+    gfx_opacity_pop();
+  }
+  if (!form_touch())
+    return;
   /* the ripple: half of an ellipse taller than the screen, grown from the tapped edge, black 34 % */
   if (GS.rpA.v > 0.01f) {
     int left = GS.rpSide < 0;
@@ -10935,8 +11081,8 @@ static void ph_gest_draw(void) {
     text_draw(GS.swFixed ? T("Fixed") : pc, x + w / 2, ty + th + 10 * d, pl, 600, WHITE_A(255), 0, 0, ALIGN_CENTER);
     gfx_opacity_pop();
   }
-  /* the hold's chip, top centre under the safe inset */
-  if (GS.chipA.v > 0.01f) {
+  /* the touch hold's chip, unless the keyboard hold's notice is already visible */
+  if (GS.chipA.v > 0.01f && a <= 0.001f) {
     float st = 0, sb = 0, sl = 0, sr = 0;
     form_safe(&st, &sb, &sl, &sr);
     int p = ph_px(15);
@@ -11193,10 +11339,11 @@ void player_touch(int type, float x, float y) {
   if (TP.quick) { /* a double tap on a side (or one more tap of it): a step back or on, each tap the same step */
     TP.lastUpMs = touch_evt_ms;
     P.rep = 0;
-    seek_by(side);
-    if (P.seekT >= 0) {
-      P.seekCommitAt = now_() + 0.6; /* a finger's run of taps lands sooner than a remote's presses */
-      ph_ripple_step(side);
+    double target = seek_by(side);
+    if (target >= 0) {
+      if (P.seekT >= 0)
+        P.seekCommitAt = now_() + 0.6; /* a finger's run of taps lands sooner than a remote's presses */
+      ph_ripple_step(side, target);
     }
     if (TP.osdBefore)
       show_osd(1);
@@ -11349,9 +11496,10 @@ int player_nerd_lines(char (*out)[120], int max) {
   }
   if (n < max)
     snprintf(out[n++], 120, "buffer  %.0f s ahead  ·  %s", buf > 0 ? buf : 0,
-             P.isP2p   ? "P2P"
-             : P.isHls ? "HLS"
-                       : "direct");
+             P.isP2p    ? "P2P"
+             : P.liveCh ? "live"
+             : P.isHls  ? "HLS"
+                        : "direct");
   if (n < max && P.isP2p) {
     char pl[96];
     if (p2p_peer_line(pl, sizeof pl))

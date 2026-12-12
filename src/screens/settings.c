@@ -17,6 +17,7 @@
 #include "core/i18n.h"
 #include "core/bgtrailer.h"
 #include "core/store.h"
+#include "core/video.h"
 #include "core/json.h"
 #include "core/addons.h"
 #include "core/best.h"
@@ -373,7 +374,7 @@ static Setting prefBase[PB_N], prefS[PB_N], autoBase[AB_N], autoS[AB_N];
 #define MAXROWS MAX_ADDON_ROWS
 /* one array per line: a change to one array's size touches only its own line, so pull requests that each add a row to a
    different category do not conflict here */
-static Setting playBase[13], playS[13];
+static Setting playBase[14], playS[14];
 static Setting subsS[15];
 static Setting audS[3];
 static Setting lookS[7];
@@ -1107,8 +1108,12 @@ static void play_layout(void) {
   rank_refresh();
   for (int i = 0; i < 4; i++) {
     playS[n++] = playBase[i];
+    if (i == 0)
+      playS[n++] = playBase[10];
     if (i == 1)
       playS[n++] = playBase[8]; /* skip intro by itself: beside the next episode's */
+    if (i == 2 && video_rate_supported())
+      playS[n++] = playBase[13];
 #if SB_WINDOWED
     if (i == 2)
       playS[n++] = playBase[9]; /* buffer ahead: a desktop's player (the TVs' players keep their own) */
@@ -1266,6 +1271,8 @@ static void prof_remove_confirm(int id) {
 }
 static void build(void) {
   set_s(&playBase[0], "seekStep", "Seek step", "How far Left / Right jumps in the player", SEEK, 5, "10");
+  set_s(&playBase[10], "instantSeek", "Instant seeking", "Seek on each press instead of waiting for more presses", OO,
+        2, "false");
   set_s(&playBase[1], "bingeWatch", "Auto-play next episode", "When an episode ends, the next one starts", OO, 2,
         "true");
   set_s(&playBase[8], "autoSkipIntro", "Skip intros by themselves",
@@ -1273,6 +1280,8 @@ static void build(void) {
   set_s(&playBase[9], "bufferAhead", "Buffer ahead",
         "How much of the film is loaded ahead. Longer uses up to 1 or 2 GB of memory", BUFA, 3, "0");
   set_s(&playBase[2], "aspectMode", "Picture size", "Original, fill the screen or zoom", ASPECT, 3, "fit");
+  set_s(&playBase[13], "holdToBoost", "Hold Play/Pause for 2x",
+        "Hold while playing; release to restore the previous speed", OO, 2, "false");
   set_s(&playBase[3], "bgTrailer", "Background trailers", "A trailer plays in the focused card after a few seconds", OO,
         2, bgt_default_on());
   set_s(&autoBase[AB_ON], "autoBest", "Play automatically", "", OO, 2, SB_BEST_ON_BY_DEFAULT ? "true" : "false");
@@ -2133,8 +2142,8 @@ static void start_language_search(void) {
   snprintf(languageDraft, sizeof languageDraft, "%s", languageQuery);
   languageEditing = 1;
   setScreen.text = language_text;
-  if (form_touch())
-    SDL_StartTextInput();
+  if (osk_system())
+    osk_system_open();
   else
     osk_open(&languageKeyboard);
 }
@@ -2152,8 +2161,8 @@ static void show_language_choices(int all, int first) {
 static void stop_language_search(int apply) {
   languageEditing = 0;
   setScreen.text = NULL;
-  if (form_touch())
-    SDL_StopTextInput();
+  if (osk_system())
+    nkb_close();
   else
     osk_close(&languageKeyboard);
   if (apply) {
@@ -2230,9 +2239,11 @@ static int key(int k) {
   if (languageEditing) {
     if (k == K_BACK) {
       stop_language_search(0);
-    } else if ((form_touch() || (plat_text_input() && !app_ptr_pressing())) && k == K_OK) {
+    } else if (k == K_OK && nkb_on() && !languageDraft[0] && !SDL_IsTextInputActive()) {
+      osk_system_open(); /* the TV's keyboard went (Menu) with nothing typed: OK brings it back */
+    } else if ((osk_system() || (plat_text_input() && !app_ptr_pressing())) && k == K_OK) {
       stop_language_search(1);
-    } else if (!form_touch() && osk_key(&languageKeyboard, k, languageDraft, sizeof languageDraft) == 2) {
+    } else if (!osk_system() && osk_key(&languageKeyboard, k, languageDraft, sizeof languageDraft) == 2) {
       stop_language_search(1);
     }
     return 1;

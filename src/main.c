@@ -698,7 +698,13 @@ static int fingerOn, mouseFinger;
 static SDL_FingerID fingerId2;
 static int finger2On, fingerSwallow, cancelNext; /* cancelNext: the system took the fingers; their lifts follow */
 static float fingerX[2], fingerY[2];
+#if SB_REMOTE_PAD
+#include "platform/tvos/remote.h" /* the Siri Remote's touch surface */
+#endif
 static void away_input_reset(void) {
+#if SB_REMOTE_PAD
+  remote_pad_reset();
+#endif
   touch_cancel();
   player_touch_cancel();
   fingerOn = finger2On = fingerSwallow = cancelNext = mouseFinger = 0;
@@ -1048,6 +1054,10 @@ int main(int argc, char **argv) {
                   e.type == SDL_WINDOWEVENT ? e.window.event : 0);
       if (app_away() && e.type != SDL_QUIT)
         continue; /* lifecycle return was already reflected by the event watch; do not let queued input start playback */
+#if SB_REMOTE_PAD
+      if (remote_pad_event(&e))
+        continue;
+#endif
       if (e.type == SDL_QUIT) {
         fprintf(stderr, "[exit] SDL_QUIT\n");
         app_quit();
@@ -1078,8 +1088,12 @@ int main(int argc, char **argv) {
         if (k == K_BACK && e.key.keysym.sym == SDLK_ESCAPE && e.type == SDL_KEYDOWN && SCR == SCR_LOGIN)
           app_quit(); /* (a desktop window has its own close button) */
 #endif
-        if (k)
+        if (k) {
+          /* SDL queues synthetic key releases before its focus-lost event. */
+          if (e.type == SDL_KEYUP && k == K_PLAYPAUSE && SDL_GetKeyboardFocus() != win)
+            player_key_cancel();
           app_key(k, e.type == SDL_KEYDOWN, e.key.repeat);
+        }
       } else if (e.type == SDL_TEXTINPUT)
         app_text(e.text.text);
       else if (form_touch() && cancelEv && e.type == cancelEv) { /* (queued ahead of the lifts SDL makes of it) */
@@ -1255,9 +1269,11 @@ int main(int argc, char **argv) {
 #else
         app_pointer_wheel((float)e.wheel.x, (float)e.wheel.y);
 #endif
+      } else if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
+        player_key_cancel();
 #if SB_PRECISE_POINTER_NAV
-      } else if (e.type == SDL_WINDOWEVENT &&
-                 (e.window.event == SDL_WINDOWEVENT_LEAVE || e.window.event == SDL_WINDOWEVENT_FOCUS_LOST)) {
+        app_pointer_leave();
+      } else if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_LEAVE) {
         app_pointer_leave();
 #endif
       } else if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED) {
@@ -1309,6 +1325,10 @@ int main(int argc, char **argv) {
         desktop_rate(win);
 #endif
     }
+#if SB_REMOTE_PAD
+    if (!script && !app_away())
+      remote_pad_tick();
+#endif
     /* Development lifecycle proof: minimise at a drawn frame and restore after a wall-clock interval. */
 #if SB_WINDOWED
     {
@@ -1369,7 +1389,7 @@ int main(int argc, char **argv) {
       curHid = 0;
       SDL_ShowCursor(SDL_ENABLE);
     }
-    if (vsyncOn) {
+    { /* (with or without vsync: the Mac paces itself, and its idle Home ran at the monitor's full rate) */
       static int off = -1;
       if (off < 0)
         off = getenv("SB_IDLE_OFF") != NULL; /* (development: the old full rate, for comparisons) */
@@ -1829,7 +1849,11 @@ int main(int argc, char **argv) {
          gets tight */
       static Uint32 gAt;
       static int gLvl;
-      if (SDL_GetTicks() - gAt >= 2000) {
+      int warning = 0;
+#if SB_APPLE_MEM_WARNING
+      warning = plat_mem_warning_take();
+#endif
+      if (warning || SDL_GetTicks() - gAt >= 2000) {
         gAt = SDL_GetTicks();
         int rss, swp;
         plat_mem_self(&rss, &swp);
@@ -1843,7 +1867,7 @@ int main(int argc, char **argv) {
         }
         if (fr >= 0 && fr < 60 && lvl < 1)
           lvl = 1;
-        if (fr >= 0 && fr < 35)
+        if (warning || (fr >= 0 && fr < 35))
           lvl = 2; /* (a 641 MB TV runs with 70-120 MB free on its own: only real shortage counts) */
         int film = player_open() && !player_page_under();
         if (lvl >= 2) {

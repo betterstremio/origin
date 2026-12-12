@@ -17,7 +17,6 @@ int win_private_mb(void); /* (mem_win.c) */
 #define NOGDI
 #define NOMINMAX
 #include <windows.h>
-#include <math.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -58,7 +57,7 @@ static char url[4200], pendingUrl[4200];
 static double pendingAt;
 static int pending;
 static double seekTarget = -1;
-static int seekSent;
+static int seekSent, seekExact;
 static Uint32 loadAt;
 static struct {
   int on;
@@ -79,7 +78,7 @@ static struct {
 } V = { 100, 100, 100, 0, 0, 0 };
 static int awake;
 static int pauseWanted;
-static double playbackRate = 1;
+static double rateWanted = 1;
 
 enum {
   P_TIME = 1,
@@ -241,7 +240,7 @@ install (not Windows). Ours, from fallback\, only then: a PC with its own keeps 
   opt(h, "network-timeout", "30");
   opt(h, "user-agent", "StremioOrigin (Windows; native)");
   opt(h, "stream-lavf-o", "reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=7");
-  opt(h, "hr-seek", "no"); /* seeks land on a keyframe: at once, not after decoding up to the exact second */
+  opt(h, "hr-seek", "no"); /* fast keyframe seeks by default; instant controls explicitly request exact positions */
   opt(h, "audio-client-name", "Origin");
   if (getenv("SB_WARP")) {
     opt(h, "d3d11-warp", "yes");
@@ -349,8 +348,6 @@ static int ready(void) {
     for (size_t i = 0; i < sizeof O / sizeof O[0]; i++)
       M.observe_property(H, (uint64_t)O[i].id, O[i].n, O[i].f);
     M.request_log_messages(H, "warn");
-    if (playbackRate != 1)
-      M.set_property_async(H, R_OTHER, "speed", MPV_FORMAT_DOUBLE, &playbackRate);
     EnumChildWindows(plane, disable_child, 0);
     int rss, sw;
     plat_mem_self(&rss, &sw);
@@ -383,6 +380,7 @@ static void reset_state(void) {
   curA = -1;
   seekTarget = -1;
   seekSent = 0;
+  seekExact = 0;
   lastCrop[0] = 0;
   show(0);
 }
@@ -404,6 +402,7 @@ static void start_load(const char *u, double at) {
     return;
   }
   pending = 0;
+  set_dbl("speed", rateWanted);
   char o[200];
   snprintf(o, sizeof o, "start=%.3f", at > 0 ? at : 0.0);
   if (bufAhead > 0) /* Buffer ahead (#44): this file only, so a trailer after it reads the standard 150 MiB */
@@ -490,6 +489,7 @@ void video_pause(void) {
 void video_seek(double sec) {
   if (sec < 0)
     sec = 0;
+  seekExact = 0;
   if (timed.on) {
     char u[4200];
     snprintf(u, sizeof u, "%s?t=%.0f", timed.base, sec);
@@ -506,8 +506,9 @@ void video_seek(double sec) {
   seekTarget = sec;
   seekSent = 0; /* sent in video_pump: presses within one frame make one seek */
 }
-void video_seek_now(double sec) {
+void video_seek_now(double sec, int exact) {
   video_seek(sec);
+  seekExact = exact;
 }
 
 /* ---- what the app reads ---- */
@@ -551,18 +552,16 @@ int video_has_media(void) {
   return S.active && (S.started || S.pendingStarts > 0);
 }
 int video_set_rate(float rate) {
-  if (!isfinite(rate) || rate < 0.01f || rate > 100 || loaderState < 0)
-    return 0;
-  if (hooked) {
-    double value = rate;
-    if (M.set_property_async(H, R_OTHER, "speed", MPV_FORMAT_DOUBLE, &value) < 0)
-      return 0;
-  }
-  playbackRate = rate;
-  return 1;
+  rateWanted = rate;
+  if (!ready())
+    return 1; /* start_load applies the requested speed once mpv is ready */
+  int r = M.set_property_async(H, R_OTHER, "speed", MPV_FORMAT_DOUBLE, &rateWanted);
+  if (r < 0)
+    fprintf(stderr, "[video] playback speed %.2f: %s\n", rateWanted, M.error_string(r));
+  return r >= 0;
 }
 int video_rate_supported(void) {
-  return loaderState >= 0;
+  return 1;
 }
 int video_settling(void) {
   return seekTarget >= 0 || S.seeking;
@@ -969,7 +968,7 @@ void video_pump(void) {
   if (seekTarget >= 0 && !seekSent && S.loaded) {
     char t[32];
     snprintf(t, sizeof t, "%.3f", seekTarget);
-    const char *a[] = { "seek", t, "absolute", NULL };
+    const char *a[] = { "seek", t, seekExact ? "absolute+exact" : "absolute", NULL };
     cmd(R_OTHER, a);
     seekSent = 1;
     S.seeking = 1;

@@ -77,7 +77,7 @@ static char url[4200], pendingUrl[4200];
 static double pendingAt;
 static int pending;
 static double seekTarget = -1;
-static int seekSent;
+static int seekSent, seekExact;
 static Uint32 loadAt;
 static struct {
   int on;
@@ -96,6 +96,7 @@ static struct {
 } V = { 100, 100, 100, 0, 0, 0 };
 static int awake;
 static int pauseWanted;
+static double rateWanted = 1;
 
 enum {
   P_TIME = 1,
@@ -281,7 +282,7 @@ static void *loader(void *a) {
   opt(h, "network-timeout", "30");
   opt(h, "user-agent", "StremioOrigin (" SB_APPLE_NAME "; native)");
   opt(h, "stream-lavf-o", "reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=7");
-  opt(h, "hr-seek", "no"); /* seeks land on a keyframe: at once, not after decoding up to the exact second */
+  opt(h, "hr-seek", "no"); /* fast keyframe seeks by default; instant controls explicitly request exact positions */
   opt(h, "audio-client-name", "Origin");
   if (getenv("SB_MUTE"))
     opt(h, "mute", "yes"); /* tests: no sound through the speakers */
@@ -410,8 +411,22 @@ static void reset_state(void) {
   curA = -1;
   seekTarget = -1;
   seekSent = 0;
+  seekExact = 0;
 }
 static int bufAhead; /* video_buffer_ahead: seconds, 0 the standard cache */
+/* The RAM the demuxer may keep for "Buffer ahead": 1 or 2 GiB, as on a Mac, which has swap and the memory for it. An
+   iPhone, an iPad or an Apple TV has no swap, and the system ends an app that grows past its share of the RAM (about
+   half of it, the app's own memory included), so there the cache is at most an eighth of the RAM (500 MiB on a 4 GB
+   device), never under the standard 150 MiB */
+static int buffer_mib(void) {
+  int mib = bufAhead > 300 ? 2048 : 1024;
+#if !TARGET_OS_OSX
+  int mb = plat_mem_total_mb() / 8;
+  if (mb > 0 && mb < mib)
+    mib = mb > 150 ? mb : 150;
+#endif
+  return mib;
+}
 static void start_load(const char *u, double at) {
   reset_state();
   S.active = 1;
@@ -428,11 +443,12 @@ static void start_load(const char *u, double at) {
     return;
   }
   pending = 0;
+  set_dbl("speed", rateWanted);
   char o[200];
   snprintf(o, sizeof o, "start=%.3f", at > 0 ? at : 0.0);
   if (bufAhead > 0) /* Buffer ahead (#44): this file only, so a trailer after it reads the standard 150 MiB */
-    snprintf(o + strlen(o), sizeof o - strlen(o), ",cache-secs=%d,demuxer-readahead-secs=%d,demuxer-max-bytes=%s",
-             bufAhead, bufAhead, bufAhead > 300 ? "2GiB" : "1GiB");
+    snprintf(o + strlen(o), sizeof o - strlen(o), ",cache-secs=%d,demuxer-readahead-secs=%d,demuxer-max-bytes=%dMiB",
+             bufAhead, bufAhead, buffer_mib());
   apply_fold_down();
   {
     pthread_t th;
@@ -512,6 +528,7 @@ void video_pause(void) {
 void video_seek(double sec) {
   if (sec < 0)
     sec = 0;
+  seekExact = 0;
   if (timed.on) {
     char u[4200];
     snprintf(u, sizeof u, "%s?t=%.0f", timed.base, sec);
@@ -528,8 +545,9 @@ void video_seek(double sec) {
   seekTarget = sec;
   seekSent = 0; /* sent in video_pump: presses within one frame make one seek */
 }
-void video_seek_now(double sec) {
+void video_seek_now(double sec, int exact) {
   video_seek(sec);
+  seekExact = exact;
 }
 
 /* ---- what the app reads ---- */
@@ -986,7 +1004,7 @@ void video_pump(void) {
   if (seekTarget >= 0 && !seekSent && S.loaded) {
     char t[32];
     snprintf(t, sizeof t, "%.3f", seekTarget);
-    const char *a[] = { "seek", t, "absolute", NULL };
+    const char *a[] = { "seek", t, seekExact ? "absolute+exact" : "absolute", NULL };
     cmd(R_OTHER, a);
     seekSent = 1;
     S.seeking = 1;
@@ -1016,11 +1034,16 @@ void video_pump(void) {
     gfx_target_free(&tgt); /* (no video: the texture's memory goes back) */
   keep_awake(st == VID_PLAYING && R.w >= SB_W * 0.9f);
 }
-/* playback speed: only phones offer it (the Mac's player keeps 1) */
+/* playback speed: held controls and the phone's Speed choice */
 int video_set_rate(float rate) {
-  (void)rate;
-  return 0;
+  rateWanted = rate;
+  if (!ready())
+    return 1; /* start_load applies the requested speed once mpv is ready */
+  int r = M.set_property_async(H, R_OTHER, "speed", MPV_FORMAT_DOUBLE, &rateWanted);
+  if (r < 0)
+    fprintf(stderr, "[video] playback speed %.2f: %s\n", rateWanted, M.error_string(r));
+  return r >= 0;
 }
 int video_rate_supported(void) {
-  return 0;
+  return 1;
 }

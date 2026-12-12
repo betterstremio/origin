@@ -1,6 +1,7 @@
 /* The player: plays over the app (the app rests behind the title art), Back fades straight
    back to the exact screen. OSD, seeking, trays (episodes, sources, subtitles, audio), skip
-   prompts, the next-up card, subtitles. */
+   prompts, the next-up card, subtitles. Seek feedback is relative to the first press,
+   independent of the playback clock; rapid consecutive presses retain seek acceleration. */
 #ifndef SB_PLAYER_H
 #define SB_PLAYER_H
 #include "core/stremio.h"
@@ -26,6 +27,7 @@ int player_live(void); /* the picture is up: the window must be transparent */
 float player_cover(void); /* how much of the page the player covers (0..1): it fades over the page and off it */
 int player_page_under(void); /* the page must be drawn under the player this frame */
 void player_key(int k, int down);
+void player_key_cancel(void); /* input interrupted: release a temporary speed hold without a play/pause tap */
 void player_tick(float dt);
 void player_draw(void);
 void player_touch(int type, float x, float y); /* a phone's finger on the film: 0 down, 1 moved, 2 up (layout units) */
