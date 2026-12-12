@@ -320,6 +320,7 @@ static int auto_on(void) {
   return strcmp(store_get("updAuto", "true"), "false") != 0;
 }
 static void on_releases(int st, const unsigned char *body, size_t len, void *ud);
+static int is_hex64(const char *s);
 static void on_manifest(int st, const unsigned char *body, size_t len, void *ud) {
   (void)len;
   int manual = (int)(size_t)ud;
@@ -329,8 +330,11 @@ static void on_manifest(int st, const unsigned char *body, size_t len, void *ud)
   cJSON *m = st == 200 ? cJSON_Parse((const char *)body) : NULL;
   cJSON *v = cJSON_GetObjectItemCaseSensitive(m, "version"), *u = cJSON_GetObjectItemCaseSensitive(m, "ipkUrl"),
         *h = cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(m, "ipkHash"), "sha256");
-  if (cJSON_IsString(v) && cJSON_IsString(u) && cJSON_IsString(h) && *v->valuestring && *u->valuestring &&
-      *h->valuestring) {
+  /* what the website names is held to what the release list's files are: a version x.y.z, an https address on
+     github.com, a SHA-256 as 64 hex digits (a development manifest from SB_UPD_MAN is not: it is a local server) */
+  int dev = getenv("SB_UPD_MAN") != NULL;
+  if (cJSON_IsString(v) && cJSON_IsString(u) && cJSON_IsString(h) && upd_ver_ok(v->valuestring) &&
+      (dev || upd_url_ok(u->valuestring)) && strlen(u->valuestring) < sizeof r.url && is_hex64(h->valuestring)) {
     size_t ul = strlen(u->valuestring);
     if (ul > PKG_KIND_LEN &&
         !strcmp(u->valuestring + ul - PKG_KIND_LEN,
@@ -339,7 +343,7 @@ static void on_manifest(int st, const unsigned char *body, size_t len, void *ud)
       const char *fn = strrchr(u->valuestring, '/');
       fn = fn ? fn + 1 : u->valuestring;
       r.newId = SB_BRIDGE && !strncmp(fn, SB_NEW_APP_ID "_", sizeof SB_NEW_APP_ID);
-      snprintf(r.ver, sizeof r.ver, "%s", v->valuestring);
+      upd_safe_name(v->valuestring, r.ver, sizeof r.ver); /* (a version that passed upd_ver_ok is its own safe name) */
       snprintf(r.url, sizeof r.url, "%s", u->valuestring);
       snprintf(r.sha, sizeof r.sha, "%s", h->valuestring);
       cJSON *ns = cJSON_GetObjectItemCaseSensitive(m, "notes"), *x;
@@ -551,20 +555,12 @@ static void install_go(void);
 static void open_in_browser(const char *why) {
 #if SB_UPDATE_HANDOFF
   const char *how = T("Downloading in your browser: install it the way you installed Origin");
-#elif SB_UPDATE_PAGE /* (the release's page, not its setup: the file this copy needs is its portable zip) */
-  const char *how = T("Opening the download page in your browser: get the new portable zip there");
 #else
   const char *how = T("Downloading in your browser: open it and drag Origin to Applications");
 #endif
   U.state = UPD_AVAIL;
   fprintf(stderr, "[update] the package opens in the browser%s%s\n", why[0] ? ": " : "", why);
-  char url[600];
-#if SB_UPDATE_PAGE
-  snprintf(url, sizeof url, UPD_PAGE, U.avail.ver);
-#else
-  snprintf(url, sizeof url, "%s", U.avail.url);
-#endif
-  if (!plat_open_url(url))
+  if (!plat_open_url(U.avail.url))
     snprintf(U.msg, sizeof U.msg, "%s", T("The update failed"));
   else if (why[0])
     snprintf(U.msg, sizeof U.msg, "%s. %s", T(why), how);
@@ -617,7 +613,23 @@ void update_install(void) {
 }
 static void install_go(void) {
 #if SB_PLAT_INSTALLER
-  if (!plat_install_start(U.avail.url, U.avail.sha, U.avail.ver)) {
+  int result = plat_install_start(U.avail.url, U.avail.sha, U.avail.ver);
+#if SB_UPDATE_PAGE
+  if (result == PLAT_INSTALL_PORTABLE || result == PLAT_INSTALL_RELEASE_PAGE) {
+    char url[600];
+    snprintf(url, sizeof url, UPD_PAGE, U.avail.ver);
+    U.state = UPD_AVAIL;
+    if (plat_open_url(url))
+      snprintf(U.msg, sizeof U.msg, "%s", result == PLAT_INSTALL_PORTABLE
+                  ? T("Opening the download page in your browser: get the new portable zip there")
+                  : T("Opening the release page in your browser"));
+    else
+      snprintf(U.msg, sizeof U.msg, "%s", T("The update failed"));
+    changed();
+    return;
+  }
+#endif
+  if (!result) {
 #if SB_UPDATE_IN_BROWSER /* the platform says why it cannot: the browser then (macOS) */
     char why[200] = "";
     plat_install_poll(why, sizeof why);

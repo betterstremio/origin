@@ -1,0 +1,113 @@
+#!/usr/bin/env python3
+"""tools/i18n-check.py : checks the translation files in assets/i18n.
+
+Fails (exit 1) on:
+  - a file that is not a JSON object with string values (or that repeats a key inside itself);
+  - a string that two files of one language translate differently (the app merges the files of a language, and the
+    one read last wins: which one that was depended on the file system before the files were read in name order);
+  - a translation whose placeholders ({name}, %s, %d ...) differ from those of its English text.
+pt-BR is read on top of pt (src/core/i18n.c), so a pt-BR file may override a pt string.
+
+--missing lists the literals of T("...") and T1("...") in src/ that a language has no translation for (informational:
+only the calls that name their string directly are found, not the ones from a table read later).
+"""
+import collections, glob, json, os, re, sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DIR = os.path.join(ROOT, "assets", "i18n")
+PH = re.compile(r"\{[A-Za-z_]+\}|%[-+ 0#]*\d*(?:\.\d+)?(?:ll|l|h)?[a-zA-Z%]")
+
+
+def files_of(lang):
+    base = os.path.join(DIR, lang + ".json")
+    mods = sorted(glob.glob(os.path.join(DIR, lang + ".*.json")))
+    return ([base] if os.path.exists(base) else []) + mods
+
+
+def languages():
+    return sorted({os.path.basename(f).split(".")[0] for f in glob.glob(os.path.join(DIR, "*.json"))})
+
+
+def load(path, errors):
+    def pairs(p):
+        c = collections.Counter(k for k, _ in p)
+        for k, n in c.items():
+            if n > 1:
+                errors.append("%s: %r is there %d times" % (os.path.relpath(path, ROOT), k, n))
+        return dict(p)
+
+    try:
+        with open(path, encoding="utf-8") as f:
+            d = json.load(f, object_pairs_hook=pairs)
+    except (OSError, ValueError) as e:
+        errors.append("%s: %s" % (os.path.relpath(path, ROOT), e))
+        return {}
+    if not isinstance(d, dict):
+        errors.append("%s: not a JSON object" % os.path.relpath(path, ROOT))
+        return {}
+    for k, v in d.items():
+        if not isinstance(v, str):
+            errors.append("%s: the value of %r is not a string" % (os.path.relpath(path, ROOT), k))
+    return {k: v for k, v in d.items() if isinstance(v, str)}
+
+
+def check(errors):
+    dicts = {}
+    for lang in languages():
+        seen = {}
+        merged = {}
+        for path in files_of(lang):
+            for k, v in load(path, errors).items():
+                if k == "__name":
+                    continue
+                if k in seen and seen[k][1] != v:
+                    errors.append("%s: %r is %r here and %r in %s" % (
+                        os.path.relpath(path, ROOT), k, v, seen[k][1], os.path.relpath(seen[k][0], ROOT)))
+                seen.setdefault(k, (path, v))
+                merged[k] = v
+        dicts[lang] = merged
+        for k, v in merged.items():
+            if v and sorted(PH.findall(k)) != sorted(PH.findall(v)):
+                errors.append("%s: %r has other placeholders in %r" % (lang, k, v))
+    return dicts
+
+
+def literals():
+    pat = re.compile(r'\bT1?\(\s*((?:"(?:[^"\\]|\\.)*"\s*)+)')
+    out = collections.defaultdict(set)
+    for p in glob.glob(os.path.join(ROOT, "src", "**", "*.[chm]"), recursive=True):
+        if "jpeg62" in p:
+            continue
+        with open(p, encoding="utf-8", errors="replace") as f:
+            t = f.read()
+        for m in pat.finditer(t):
+            s = "".join(re.findall(r'"((?:[^"\\]|\\.)*)"', m.group(1)))
+            try:
+                s = json.loads('"' + s + '"')
+            except ValueError:
+                continue
+            out[s].add(os.path.relpath(p, ROOT))
+    return out
+
+
+def main():
+    errors = []
+    dicts = check(errors)
+    for e in errors:
+        print("i18n: " + e)
+    if "--missing" in sys.argv:
+        lit = literals()
+        for lang, d in sorted(dicts.items()):
+            miss = sorted(s for s in lit if s not in d and (lang != "pt-BR" or s not in dicts.get("pt", {})))
+            print("%s: %d of %d strings of src/ have no translation" % (lang, len(miss), len(lit)))
+            for s in miss:
+                print("    %r  (%s)" % (s, sorted(lit[s])[0]))
+    if errors:
+        print("i18n: %d problem(s)" % len(errors))
+        return 1
+    print("i18n: %d languages, no conflict between files, placeholders agree" % len(dicts))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

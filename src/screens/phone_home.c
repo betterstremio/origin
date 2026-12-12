@@ -705,7 +705,7 @@ static void draw(void) {
     text_draw(T("No catalogues yet"), SB_W / 2, ey, PH_TX_ROW + 5, 700, PH_TXT, 0, SB_W - 2 * PH_M, ALIGN_CENTER);
     text_draw_wrapped(T("Addons you install in Stremio or Nuvio show their catalogues here. Collections imported from "
                         "your phone show here too."),
-                      PH_M + 8, ey + 36, SB_W - 2 * PH_M - 16, 4, PH_TX_BODY, 400, PH_TXT2, 0, ALIGN_CENTER, 0);
+                      SB_W / 2, ey + 36, SB_W - 2 * PH_M - 16, 4, PH_TX_BODY, 400, PH_TXT2, 0, ALIGN_CENTER, 0);
     y = ey + 160;
   } else if (kind == 1 && board_disc_type() == 5 && board_ph_empty(kind)) {
     text_draw(T("No live channels"), SB_W / 2, y0 + th + 120, PH_TX_ROW + 5, 700, PH_TXT, 0, SB_W - 2 * PH_M,

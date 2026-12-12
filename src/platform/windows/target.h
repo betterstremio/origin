@@ -27,9 +27,7 @@
           4-8x smaller ETC pictures) let only about one RGBA poster go up per frame, so rows filled slowly */
 #define SB_UP_PER_FRAME 32 /* (the 3 ms a frame cap in pump_loads still holds) */
 #define SB_PLAT_INSTALLER 1 /* plat_install_start / plat_install_poll: the installer downloaded and run silently */
-#define SB_UPDATE_IN_BROWSER \
-  1 /* a copy that was not installed by the setup (the portable zip) opens the release's page instead ... */
-#define SB_UPDATE_PAGE 1 /* ... not the setup file: the setup would put a second copy in %LOCALAPPDATA%\Programs */
+#define SB_UPDATE_PAGE 1 /* use the release page for portable copies and uncertain installation paths */
 #define SB_SETUP_PREFS 1 /* plat_setup_prefs_*: the setup's update box and Settings show the same choice */
 #define SB_CRASH_TO_SYSTEM 1 /* a crash is logged, then handed to the system (Windows Error Reporting) */
 #define SB_CAPS_FROM_ENV 1 /* what the display and decoders can do arrives in SB_TVCAPS (plat_pre_init sets it) */
@@ -38,7 +36,8 @@
 #define SB_REMOTE_GUIDE 0 /* the first-start tour leaves out the remote's keys (user, 2026-11-10) */
 #define SB_BEST_ON_BY_DEFAULT 1 /* autoplay: no first-start guide here to switch it on, so on until switched off */
 #define SB_PHONE_TYPE 0 /* no "Type on your phone" code in Search: a keyboard types (user, 2026-11-11) */
-#define SB_FONT_DIR "C:/Windows/Fonts"
+const char *win_font_dir(void); /* (plat_win.c: where Windows keeps its fonts) */
+#define SB_FONT_DIR win_font_dir()
 #define SB_FONTS_EXACT 1
 #define SB_FONT_TABLE "fonts_win.h" /* the exact list of system fonts to use, by file name */
 #endif

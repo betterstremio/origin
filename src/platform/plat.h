@@ -19,6 +19,16 @@ void plat_window_size(int *w, int *h, Uint32 *flags);
 int plat_map_key(const SDL_KeyboardEvent *e);
 /* 1 when the platform types text for us (a keyboard on the Mac); 0 = the app shows its own keyboard */
 int plat_text_input(void);
+/* 1 while the system's keyboard is up (a field has the typing), 0 when it is not, -1 when the platform cannot say.
+   Only where SB_NATIVE_KEYBOARD is set (tvOS, where the system closes its keyboard by itself and SDL goes on saying
+   that text input is active); elsewhere -1 */
+#if SB_NATIVE_KEYBOARD
+int plat_keyboard_shown(void);
+#else
+static inline int plat_keyboard_shown(void) {
+  return -1;
+}
+#endif
 /* the device's name for logs ("LG webOS 4.4.2 OLED55C9") */
 const char *plat_device_name(void);
 /* the device's RAM in MB (0 when unknown): picks the picture budget and the drawing size */
@@ -57,6 +67,11 @@ int plat_color_keys(void);
 /* where the platform has its own package installer (SB_PLAT_INSTALLER in target.h): downloads the package, checks its
    SHA-256 (lower-case hex) and hands it to the installer, which may ask the user once; 0 = could not start (a following
    plat_install_poll then says why, as for -2) */
+enum {
+  PLAT_INSTALL_STARTED = 1,
+  PLAT_INSTALL_PORTABLE = 2,
+  PLAT_INSTALL_RELEASE_PAGE = 3 /* could not determine how this copy was installed */
+};
 int plat_install_start(const char *url, const char *sha256, const char *version);
 /* where it is: 0 = on its way (msg: progress, may be ""), 1 = with the installer (msg says so), -1 = failed (msg: why),
    -2 = it cannot be installed from here but the package can still be had by hand (macOS: the app may not replace itself
