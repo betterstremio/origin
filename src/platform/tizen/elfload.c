@@ -91,61 +91,204 @@ static uintptr_t resolve_sym(Mod *m, const char *n, int weak, int *missing) {
   return 0;
 }
 
+/* Bounds are virtual addresses in the library, before adding its load bias. Tables must be backed by file bytes. */
+static size_t image_room(const Mod *m, Elf32_Addr addr, Elf32_Word flags, int fileBacked) {
+  for (int i = 0; i < m->phnum; i++) {
+    const Elf32_Phdr *p = &m->phdr[i];
+    if (p->p_type != PT_LOAD || (p->p_flags & flags) != flags || addr < p->p_vaddr)
+      continue;
+    size_t off = addr - p->p_vaddr, size = fileBacked ? p->p_filesz : p->p_memsz;
+    if (off < size)
+      return size - off;
+  }
+  return 0;
+}
+static void *image_table(const Mod *m, Elf32_Addr addr, uint64_t bytes, size_t align) {
+  if (!bytes || addr % align || bytes > image_room(m, addr, PF_R, 1))
+    return NULL;
+  return (void *)(m->bias + addr);
+}
+static int symbol_count(Mod *m, Elf32_Addr hash, Elf32_Addr gnuHash) {
+  if (hash) {
+    const uint32_t *h = image_table(m, hash, 2 * sizeof *h, _Alignof(uint32_t));
+    if (!h || !image_table(m, hash, (2ull + h[0] + h[1]) * sizeof *h, _Alignof(uint32_t)))
+      return 0;
+    m->nsyms = h[1];
+    return 1;
+  }
+  const uint32_t *h = image_table(m, gnuHash, 4 * sizeof *h, _Alignof(uint32_t));
+  if (!gnuHash || !h)
+    return 0;
+  size_t words = image_room(m, gnuHash, PF_R, 1) / sizeof *h;
+  uint64_t bucketStart = 4ull + h[2], chainStart = bucketStart + h[0];
+  if (chainStart > words)
+    return 0;
+  uint32_t max = 0;
+  for (size_t i = (size_t)bucketStart; i < chainStart; i++)
+    if (h[i] > max)
+      max = h[i];
+  m->nsyms = h[1]; /* the symbols omitted from the hash still occupy the initial slots */
+  if (max) {
+    if (max < h[1])
+      return 0;
+    uint64_t i = chainStart + (uint64_t)(max - h[1]);
+    while (i < words && !(h[i] & 1))
+      i++;
+    if (i >= words || i - chainStart + h[1] + 1 > UINT32_MAX)
+      return 0;
+    m->nsyms = (unsigned)(i - chainStart + h[1] + 1);
+  }
+  return 1;
+}
+
 static Mod *load(const char *path) {
   FILE *f = fopen(path, "rb"); if (!f) { snprintf(lastErr, sizeof lastErr, "%s: cannot read", path); return NULL; }
   fseek(f, 0, SEEK_END); long fsz = ftell(f); fseek(f, 0, SEEK_SET);
-  unsigned char *file = malloc((size_t)fsz); if (!file || fread(file, 1, (size_t)fsz, f) != (size_t)fsz) { fclose(f); free(file); snprintf(lastErr, sizeof lastErr, "%s: read failed", path); return NULL; } fclose(f);
+  unsigned char *file = fsz > 0 ? malloc((size_t)fsz) : NULL; if (!file || fread(file, 1, (size_t)fsz, f) != (size_t)fsz) { fclose(f); free(file); snprintf(lastErr, sizeof lastErr, "%s: read failed", path); return NULL; } fclose(f);
   Elf32_Ehdr *eh = (Elf32_Ehdr *)file;
   if (fsz < (long)sizeof *eh || memcmp(eh->e_ident, ELFMAG, SELFMAG) || eh->e_ident[EI_CLASS] != ELFCLASS32 || eh->e_machine != EM_ARM) { free(file); snprintf(lastErr, sizeof lastErr, "%s: not a 32-bit ARM library", path); return NULL; }
   /* the program headers, and what each one points at, lie inside the file (a short or damaged download must fail here, not
      read past the buffer) */
-  if (eh->e_phentsize != sizeof(Elf32_Phdr) || (uint64_t)eh->e_phoff + (uint64_t)eh->e_phnum * sizeof(Elf32_Phdr) > (uint64_t)fsz) { free(file); snprintf(lastErr, sizeof lastErr, "%s: program headers outside the file", path); return NULL; }
+  if (eh->e_phoff % _Alignof(Elf32_Phdr) || eh->e_phentsize != sizeof(Elf32_Phdr) || (uint64_t)eh->e_phoff + (uint64_t)eh->e_phnum * sizeof(Elf32_Phdr) > (uint64_t)fsz) { free(file); snprintf(lastErr, sizeof lastErr, "%s: program headers outside the file", path); return NULL; }
   Elf32_Phdr *ph = (Elf32_Phdr *)(file + eh->e_phoff); uintptr_t lo = UINTPTR_MAX, hi = 0; long pg = sysconf(_SC_PAGESIZE);
   for (int i = 0; i < eh->e_phnum; i++) if (ph[i].p_type == PT_LOAD || ph[i].p_type == PT_TLS) {
     if (ph[i].p_filesz > ph[i].p_memsz || (uint64_t)ph[i].p_offset + ph[i].p_filesz > (uint64_t)fsz || (uint64_t)ph[i].p_vaddr + ph[i].p_memsz + (uint64_t)pg > UINT32_MAX) { free(file); snprintf(lastErr, sizeof lastErr, "%s: a segment outside the file", path); return NULL; } }
   for (int i = 0; i < eh->e_phnum; i++) if (ph[i].p_type == PT_LOAD) { if (ph[i].p_vaddr < lo) lo = ph[i].p_vaddr; if (ph[i].p_vaddr + ph[i].p_memsz > hi) hi = ph[i].p_vaddr + ph[i].p_memsz; }
-  if (lo >= hi) { free(file); snprintf(lastErr, sizeof lastErr, "%s: nothing to load", path); return NULL; }
+  if (pg <= 0 || lo >= hi) { free(file); snprintf(lastErr, sizeof lastErr, "%s: nothing to load", path); return NULL; }
   lo &= ~(uintptr_t)(pg - 1); hi = (hi + pg - 1) & ~(uintptr_t)(pg - 1);
   unsigned char *base = mmap(NULL, hi - lo, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
   if (base == MAP_FAILED) { free(file); snprintf(lastErr, sizeof lastErr, "%s: no memory", path); return NULL; }
-  Mod *m = calloc(1, sizeof *m); snprintf(m->path, sizeof m->path, "%s", path); m->base = base; m->span = hi - lo; m->bias = (uintptr_t)base - lo;
-  Elf32_Dyn *dyn = NULL;
-  for (int i = 0; i < eh->e_phnum; i++) {
-    if (ph[i].p_type == PT_LOAD) { memcpy((void *)(m->bias + ph[i].p_vaddr), file + ph[i].p_offset, ph[i].p_filesz); }
-    else if (ph[i].p_type == PT_DYNAMIC) dyn = (Elf32_Dyn *)(m->bias + ph[i].p_vaddr);
-    else if (ph[i].p_type == PT_ARM_EXIDX) { m->exidx = m->bias + ph[i].p_vaddr; m->exidxN = ph[i].p_memsz / 8; }
-    else if (ph[i].p_type == PT_TLS) { m->tlsSz = ph[i].p_memsz; m->tlsInitSz = ph[i].p_filesz; m->tlsAlign = ph[i].p_align; }
+  Mod *m = calloc(1, sizeof *m);
+  if (!m) {
+    free(file);
+    munmap(base, hi - lo);
+    snprintf(lastErr, sizeof lastErr, "%s: no memory", path);
+    return NULL;
   }
-  m->phnum = eh->e_phnum; m->phdr = malloc(sizeof(Elf32_Phdr) * m->phnum); memcpy(m->phdr, ph, sizeof(Elf32_Phdr) * m->phnum);
-  if (m->tlsSz) { for (int i = 0; i < eh->e_phnum; i++) if (ph[i].p_type == PT_TLS) { unsigned char *t = malloc(m->tlsInitSz ? m->tlsInitSz : 1); memcpy(t, file + ph[i].p_offset, m->tlsInitSz); m->tlsInit = t; }
-    pthread_key_create(&m->tlsKey, free); m->tlsId = nextTlsId++; }
-  if (!dyn) { snprintf(lastErr, sizeof lastErr, "%s: no dynamic section", path); goto fail; }
-  /* the dynamic table */
-  uintptr_t rel = 0, relsz = 0, jmprel = 0, pltsz = 0, init = 0, initArr = 0, initArrSz = 0, hash = 0, gnuHash = 0; const char *strtab = NULL; Elf32_Sym *symtab = NULL;
-  for (Elf32_Dyn *d = dyn; d->d_tag != DT_NULL; d++) switch (d->d_tag) {
-    case DT_STRTAB: strtab = (const char *)(m->bias + d->d_un.d_ptr); break; case DT_SYMTAB: symtab = (Elf32_Sym *)(m->bias + d->d_un.d_ptr); break;
-    case DT_REL: rel = m->bias + d->d_un.d_ptr; break; case DT_RELSZ: relsz = d->d_un.d_val; break;
-    case DT_JMPREL: jmprel = m->bias + d->d_un.d_ptr; break; case DT_PLTRELSZ: pltsz = d->d_un.d_val; break;
-    case DT_INIT: init = m->bias + d->d_un.d_ptr; break; case DT_INIT_ARRAY: initArr = m->bias + d->d_un.d_ptr; break; case DT_INIT_ARRAYSZ: initArrSz = d->d_un.d_val; break;
-    case DT_HASH: hash = m->bias + d->d_un.d_ptr; break; case DT_GNU_HASH: gnuHash = m->bias + d->d_un.d_ptr; break; default: break; }
-  m->strtab = strtab; m->symtab = symtab;
-  /* how many symbols: DT_HASH says it; else the GNU hash's last chain */
-  if (hash) m->nsyms = ((uint32_t *)hash)[1];
-  else if (gnuHash) { uint32_t *gh = (uint32_t *)gnuHash, nb = gh[0], so = gh[1], bw = gh[2]; uint32_t *bk = gh + 4 + bw, *ch = bk + nb; uint32_t mx = 0;
-    for (uint32_t i = 0; i < nb; i++) if (bk[i] > mx) mx = bk[i];
-    if (mx >= so) { while (!(ch[mx - so] & 1)) mx++; mx++; } m->nsyms = mx; }
+  int tlsKeyCreated = 0;
+  snprintf(m->path, sizeof m->path, "%s", path);
+  m->base = base; m->span = hi - lo; m->bias = (uintptr_t)base - lo;
+  m->phnum = eh->e_phnum;
+  m->phdr = malloc(sizeof *m->phdr * m->phnum);
+  if (!m->phdr)
+    goto no_memory;
+  memcpy(m->phdr, ph, sizeof *m->phdr * m->phnum);
+
+  const Elf32_Phdr *dynamic = NULL, *tls = NULL;
+  for (int i = 0; i < m->phnum; i++) {
+    if (ph[i].p_type == PT_LOAD)
+      memcpy((void *)(m->bias + ph[i].p_vaddr), file + ph[i].p_offset, ph[i].p_filesz);
+    else if (ph[i].p_type == PT_DYNAMIC) {
+      if (dynamic)
+        goto bad_metadata;
+      dynamic = &ph[i];
+    } else if (ph[i].p_type == PT_ARM_EXIDX && ph[i].p_memsz) {
+      if (ph[i].p_memsz % 8 || !image_table(m, ph[i].p_vaddr, ph[i].p_memsz, _Alignof(uint32_t)))
+        goto bad_metadata;
+      m->exidx = m->bias + ph[i].p_vaddr;
+      m->exidxN = ph[i].p_memsz / 8;
+    } else if (ph[i].p_type == PT_TLS) {
+      if (tls)
+        goto bad_metadata;
+      tls = &ph[i];
+    }
+  }
+  if (!dynamic || dynamic->p_filesz > dynamic->p_memsz || dynamic->p_filesz % sizeof(Elf32_Dyn))
+    goto bad_metadata;
+  const Elf32_Dyn *dyn = image_table(m, dynamic->p_vaddr, dynamic->p_filesz, _Alignof(Elf32_Dyn));
+  if (!dyn)
+    goto bad_metadata;
+  size_t dynCount = dynamic->p_filesz / sizeof *dyn, nd = 0;
+  Elf32_Addr str = 0, sym = 0, hash = 0, gnuHash = 0, rel = 0, jmprel = 0, init = 0, initArr = 0;
+  Elf32_Word strSize = 0, relSize = 0, pltSize = 0, initArrSize = 0;
+  for (; nd < dynCount && dyn[nd].d_tag != DT_NULL; nd++) {
+    Elf32_Word v = dyn[nd].d_un.d_val;
+    switch (dyn[nd].d_tag) {
+      case DT_STRTAB: str = v; break;
+      case DT_STRSZ: strSize = v; break;
+      case DT_SYMTAB: sym = v; break;
+      case DT_SYMENT: if (v != sizeof(Elf32_Sym)) goto bad_metadata; break;
+      case DT_REL: rel = v; break;
+      case DT_RELSZ: relSize = v; break;
+      case DT_RELENT: if (v != sizeof(Elf32_Rel)) goto bad_metadata; break;
+      case DT_JMPREL: jmprel = v; break;
+      case DT_PLTRELSZ: pltSize = v; break;
+      case DT_PLTREL: if (v != DT_REL) goto bad_metadata; break;
+      case DT_INIT: init = v; break;
+      case DT_INIT_ARRAY: initArr = v; break;
+      case DT_INIT_ARRAYSZ: initArrSize = v; break;
+      case DT_HASH: hash = v; break;
+      case DT_GNU_HASH: gnuHash = v; break;
+      default: break;
+    }
+  }
+  if (nd == dynCount || !symbol_count(m, hash, gnuHash) || !m->nsyms)
+    goto bad_metadata;
+  const char *strtab = image_table(m, str, strSize, 1);
+  Elf32_Sym *symtab = image_table(m, sym, (uint64_t)m->nsyms * sizeof *symtab, _Alignof(Elf32_Sym));
+  if (!str || !sym || !strtab || strtab[strSize - 1] || !symtab)
+    goto bad_metadata;
+  for (unsigned i = 0; i < m->nsyms; i++)
+    if (symtab[i].st_name >= strSize)
+      goto bad_metadata;
+  for (size_t i = 0; i < nd; i++)
+    if (dyn[i].d_tag == DT_NEEDED && dyn[i].d_un.d_val >= strSize)
+      goto bad_metadata;
+  m->strtab = strtab;
+  m->symtab = symtab;
+
+  const Elf32_Rel *tables[] = {
+    image_table(m, rel, relSize, _Alignof(Elf32_Rel)),
+    image_table(m, jmprel, pltSize, _Alignof(Elf32_Rel)),
+  };
+  Elf32_Word sizes[] = { relSize, pltSize };
+  for (unsigned i = 0; i < 2; i++) {
+    if (sizes[i] % sizeof(Elf32_Rel) || (sizes[i] && !tables[i]))
+      goto bad_metadata;
+    for (size_t k = 0; k < sizes[i] / sizeof(Elf32_Rel); k++) {
+      const Elf32_Rel *e = &tables[i][k];
+      if (ELF32_R_SYM(e->r_info) >= m->nsyms ||
+          (ELF32_R_TYPE(e->r_info) != R_ARM_NONE &&
+           (e->r_offset % _Alignof(uint32_t) || image_room(m, e->r_offset, 0, 0) < sizeof(uint32_t))))
+        goto bad_metadata;
+    }
+  }
+  const Elf32_Addr *initializers = image_table(m, initArr, initArrSize, _Alignof(Elf32_Addr));
+  if (initArrSize % sizeof *initializers || (initArrSize && !initializers) ||
+      (init && !image_room(m, init & ~(Elf32_Addr)1, PF_X, 1)))
+    goto bad_metadata;
+
+  if (tls && tls->p_memsz) {
+    m->tlsSz = tls->p_memsz;
+    m->tlsInitSz = tls->p_filesz;
+    m->tlsAlign = tls->p_align;
+    unsigned char *t = malloc(m->tlsInitSz ? m->tlsInitSz : 1);
+    if (!t)
+      goto no_memory;
+    memcpy(t, file + tls->p_offset, m->tlsInitSz);
+    m->tlsInit = t;
+    if (pthread_key_create(&m->tlsKey, free)) {
+      snprintf(lastErr, sizeof lastErr, "%s: could not create a TLS key", path);
+      goto fail;
+    }
+    tlsKeyCreated = 1;
+    m->tlsId = nextTlsId++;
+  }
   /* its own definitions, for lookups */
-  m->tab = malloc(sizeof(Sym) * (m->nsyms ? m->nsyms : 1));
+  m->tab = malloc(sizeof(Sym) * m->nsyms);
+  if (!m->tab)
+    goto no_memory;
   for (unsigned i = 1; i < m->nsyms; i++) { Elf32_Sym *s = &symtab[i]; int bind = ELF32_ST_BIND(s->st_info), type = ELF32_ST_TYPE(s->st_info);
     if (s->st_shndx == SHN_UNDEF || (bind != STB_GLOBAL && bind != STB_WEAK) || type == STT_TLS) continue;
     m->tab[m->ntab].name = strtab + s->st_name; m->tab[m->ntab].val = m->bias + s->st_value; m->ntab++; }
   qsort(m->tab, m->ntab, sizeof *m->tab, sym_cmp);
   /* the libraries it names, by the system's loader (the TV's own: libc, libm, libz...) */
-  for (Elf32_Dyn *d = dyn; d->d_tag != DT_NULL; d++) if (d->d_tag == DT_NEEDED) { const char *nn = strtab + d->d_un.d_val; if (!sys_dlopen(nn, RTLD_NOW | RTLD_GLOBAL)) fprintf(stderr, "[elf] %s needs %s: %s\n", path, nn, sys_dlerror()); }
+  for (const Elf32_Dyn *d = dyn; d < dyn + nd; d++) if (d->d_tag == DT_NEEDED) { const char *nn = strtab + d->d_un.d_val; if (!sys_dlopen(nn, RTLD_NOW | RTLD_GLOBAL)) fprintf(stderr, "[elf] %s needs %s: %s\n", path, nn, sys_dlerror()); }
   /* relocations */
   int missing = 0;
-  for (int pass = 0; pass < 2; pass++) { uintptr_t r = pass ? jmprel : rel, sz = pass ? pltsz : relsz; if (!r) continue;
-    for (Elf32_Rel *e = (Elf32_Rel *)r; (uintptr_t)e < r + sz; e++) {
+  for (unsigned pass = 0; pass < 2; pass++) {
+    for (size_t i = 0; i < sizes[pass] / sizeof(Elf32_Rel); i++) {
+      const Elf32_Rel *e = &tables[pass][i];
       unsigned type = ELF32_R_TYPE(e->r_info), si = ELF32_R_SYM(e->r_info); uint32_t *where = (uint32_t *)(m->bias + e->r_offset);
       Elf32_Sym *s = si ? &symtab[si] : NULL; const char *n = s ? strtab + s->st_name : "";
       switch (type) {
@@ -174,12 +317,20 @@ static Mod *load(const char *path) {
     free(pp); }
   free(file); file = NULL;
   pthread_mutex_lock(&mu); m->next = mods; mods = m; pthread_mutex_unlock(&mu); /* (known before its initialisers run: they may throw and catch) */
-  if (init) ((void (*)(void))init)();
-  for (uintptr_t i = 0; initArr && i < initArrSz / 4; i++) { void (*fn)(void) = ((void (**)(void))initArr)[i]; if ((uintptr_t)fn > 1 && fn != (void (*)(void))-1) fn(); }
+  if (init) ((void (*)(void))(m->bias + init))();
+  for (size_t i = 0; i < initArrSize / sizeof *initializers; i++)
+    if (initializers[i] > 1 && initializers[i] != UINT32_MAX)
+      ((void (*)(void))(uintptr_t)initializers[i])();
   fprintf(stderr, "[elf] %s laid out by the app (%zu KB, %u symbols%s)\n", path, m->span / 1024, m->ntab, m->tlsSz ? ", thread-local data" : "");
   return m;
+bad_metadata:
+  snprintf(lastErr, sizeof lastErr, "%s: invalid dynamic metadata", path);
+  goto fail;
+no_memory:
+  snprintf(lastErr, sizeof lastErr, "%s: no memory", path);
 fail:
-  if (m->tlsId) pthread_key_delete(m->tlsKey); /* (made only with the thread-local data; no thread has used it yet) */
+  if (tlsKeyCreated)
+    pthread_key_delete(m->tlsKey);
   free((void *)m->tlsInit); free(file); munmap(base, hi - lo); free(m->tab); free(m->phdr); free(m); return NULL;
 }
 
