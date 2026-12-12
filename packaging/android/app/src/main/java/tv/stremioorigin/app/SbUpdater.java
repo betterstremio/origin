@@ -32,8 +32,8 @@ public final class SbUpdater {
     static final String ACTION = "tv.stremioorigin.app.INSTALL_STATUS";
     static volatile String state = "0|";
     static volatile boolean busy;
-    static File ready;                 // a checked APK waiting for the permission
-    static boolean waitingPermission;
+    static volatile File ready;        // a checked APK waiting for the permission (set on the download thread, read on the UI thread)
+    static volatile boolean waitingPermission;
     static BroadcastReceiver receiver;
     static volatile String otherPkg;   // the APK's package when it is not ours (the 2.1.12 bridge): opened once installed
 
@@ -44,16 +44,22 @@ public final class SbUpdater {
         Activity a = MainActivity.self; if (a == null) return false;
         busy = true; state = "0|Downloading…";
         new Thread(() -> {
+            File f = new File(a.getCacheDir(), "update-" + version + ".apk");
             try {
-                File f = new File(a.getCacheDir(), "update-" + version + ".apk");
+                dropOld(a.getCacheDir(), f);
                 download(url, f);
                 String got = sha256(f);
                 if (!got.equalsIgnoreCase(sha)) { f.delete(); fail("the download is damaged (checksum " + got.substring(0, 12) + "… instead of " + sha.substring(0, Math.min(12, sha.length())) + "…)"); return; }
                 Log.i(TAG, "update: " + f.length() + " bytes, checksum ok");
-                a.runOnUiThread(() -> install(a, f));
-            } catch (Exception e) { Log.w(TAG, "update download", e); fail(e.getMessage() != null ? e.getMessage() : e.toString()); }
+                install(a, f);   // here, not on the UI thread: it copies the whole APK into the installer's session, seconds on a TV's flash
+            } catch (Exception e) { Log.w(TAG, "update download", e); f.delete(); fail(e.getMessage() != null ? e.getMessage() : e.toString()); }
         }, "sb-update").start();
         return true;
+    }
+    // the APKs of earlier updates (and a half-written one): nothing else removes them, and a TV box has little room
+    static void dropOld(File dir, File keep) {
+        File[] old = dir.listFiles((d, n) -> n.startsWith("update-") && n.endsWith(".apk"));
+        if (old != null) for (File o : old) if (!o.equals(keep)) o.delete();
     }
     static void fail(String why) { state = "-|" + why; busy = false; }
 
@@ -145,6 +151,7 @@ public final class SbUpdater {
     static void onResume(Activity a) {
         if (!waitingPermission || ready == null) return;
         if (Build.VERSION.SDK_INT >= 26 && !a.getPackageManager().canRequestPackageInstalls()) { fail("installs from this app are not allowed"); waitingPermission = false; return; }
-        waitingPermission = false; File f = ready; ready = null; install(a, f);
+        waitingPermission = false; File f = ready; ready = null;
+        new Thread(() -> install(a, f), "sb-update").start();   // (the copy into the installer is off the UI thread)
     }
 }
