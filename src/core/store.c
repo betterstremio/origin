@@ -511,6 +511,15 @@ static const char *state_file(void) {
 static void write_later_x(const char *path, unsigned char *own, size_t len, int ix, unsigned long long h1,
                           unsigned h2) {
   CW *w = malloc(sizeof *w); /* (own: malloc'd, taken) */
+  if (!w) { /* no memory: this copy is not written (the state is tried again by store_pump, a picture is fetched again)
+             */
+    free(own);
+    if (ix)
+      cix_del(h1, h2);
+    else if (!strcmp(path, state_file()))
+      __atomic_store_n(&stateResult, 2, __ATOMIC_RELEASE);
+    return;
+  }
   w->ix = ix;
   w->h1 = h1;
   w->h2 = h2;
@@ -634,6 +643,8 @@ void store_pump(void) {
   char *t = cJSON_PrintUnformatted(root);
   if (t)
     write_later(path, (unsigned char *)t, strlen(t));
+  else
+    __atomic_store_n(&stateResult, 2, __ATOMIC_RELEASE); /* (no memory to print it: tried again later) */
 }
 
 /* ---- an account's own data, set aside (profiles) ------------------------------------------- */
