@@ -10,6 +10,7 @@
 #include "platform/mem.h"
 #include "core/keys.h"
 #include "core/applog.h"
+#include <CoreFoundation/CoreFoundation.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -74,6 +75,38 @@ void plat_pre_init(const char *appId) {
     setenv("SB_TVCAPS", caps, 0);
   }
   fprintf(stderr, "[start] %s, data %s, assets %s\n", devName, dataDir, assetDir);
+}
+/* ---- a second copy of the sign-in and settings (core/store.c): Library/Caches may be emptied by the system, the app's
+   preferences are not. One string; the system keeps it in the app's preferences file, which tvOS limits in size, so
+   store.c sends only a small part of the state. A run with SB_DATA (a test) keeps nothing and finds nothing. ---- */
+#define MIRROR_KEY CFSTR("originStateMirror")
+void plat_state_mirror_save(const char *json) {
+  if (getenv("SB_DATA"))
+    return;
+  CFStringRef s = json ? CFStringCreateWithCString(NULL, json, kCFStringEncodingUTF8) : NULL;
+  if (json && !s)
+    return; /* (not valid UTF-8: what was kept stays) */
+  CFPreferencesSetAppValue(MIRROR_KEY, s, kCFPreferencesCurrentApplication);
+  CFPreferencesAppSynchronize(kCFPreferencesCurrentApplication);
+  if (s)
+    CFRelease(s);
+}
+char *plat_state_mirror_load(void) {
+  if (getenv("SB_DATA"))
+    return NULL;
+  CFPropertyListRef v = CFPreferencesCopyAppValue(MIRROR_KEY, kCFPreferencesCurrentApplication);
+  char *out = NULL;
+  if (v && CFGetTypeID(v) == CFStringGetTypeID()) {
+    CFIndex n = CFStringGetMaximumSizeForEncoding(CFStringGetLength(v), kCFStringEncodingUTF8) + 1;
+    out = malloc((size_t)n);
+    if (out && !CFStringGetCString(v, out, n, kCFStringEncodingUTF8)) {
+      free(out);
+      out = NULL;
+    }
+  }
+  if (v)
+    CFRelease(v);
+  return out;
 }
 extern void tvos_remote_prepare(SDL_Window *w); /* remote_tvos.m */
 void plat_post_window(SDL_Window *w) {

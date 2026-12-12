@@ -4,6 +4,7 @@
 #ifndef SB_TARGET_H
 #define SB_TARGET_H
 #define SB_APPLE_MEM_WARNING 1
+#define SB_STATE_MIRROR 1 /* the sign-in and settings are also kept in the app's preferences: Caches can be emptied */
 #define SB_SEARCH_IME 1
 #define SB_NATIVE_KEYBOARD 1 /* the system keyboard types every field, not the drawn one */
 #define SB_PKG_KIND "_tvos.ipa"
