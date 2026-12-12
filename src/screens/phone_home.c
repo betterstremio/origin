@@ -441,7 +441,7 @@ static float hero_draw(Ph *p, float y) {
   if (wideArt && (!art || !*art))
     art = pu;
   phone_art(art, x, top, w, h, 14);
-  gfx_rrect_v(x, top + h * 0.5f, w, h * 0.5f, 14, BLACK_A(0), BLACK_A(215));
+  gfx_rrect_v(x, top + h * 0.38f, w, h * 0.62f, 14, BLACK_A(0), BLACK_A(236)); /* (dark under the facts) */
   hit_add_hold(x, top, w, h, NULL, hero_tap, hero_hold, 0, 0);
   /* the buttons: Play takes the width that My List (as wide as its label, no more) leaves */
   float pad = 16, by = top + h - pad - 44, row = w - 2 * pad;
@@ -453,7 +453,7 @@ static float hero_draw(Ph *p, float y) {
   if (pw > row - 10 - lw)
     pw = row - 10 - lw;
   float bx = x + pad;
-  float my = by - 14 - text_line_height(PH_TX_SMALL); /* the line of facts sits over the buttons */
+  float my = by - 14 - text_line_height(PH_TX_SMALL + 1); /* the line of facts sits over the buttons */
   if (wideArt) {
     float ty = it->metaLine[0] ? my - 6 : by - 14, room = ty - (top + 12);
     GLuint lt = lu && *lu && room >= 24 ? img_get(lu, 300, 100, NULL) : 0;
@@ -473,9 +473,9 @@ static float hero_draw(Ph *p, float y) {
       text_draw(it->name, bx, ty - text_line_height(land ? 26 : 22), land ? 26 : 22, 800, PH_TXT, -0.5f, row,
                 ALIGN_LEFT);
     if (it->metaLine[0])
-      text_draw(it->metaLine, bx, my, PH_TX_SMALL, 600, PH_TXT2, 0, row, ALIGN_LEFT);
+      text_draw(it->metaLine, bx, my, PH_TX_SMALL + 1, 600, WHITE_A(235), 0, row, ALIGN_LEFT);
   } else if (it->metaLine[0])
-    text_draw(it->metaLine, x + w / 2, my, PH_TX_SMALL, 600, PH_TXT2, 0, row, ALIGN_CENTER);
+    text_draw(it->metaLine, x + w / 2, my, PH_TX_SMALL + 1, 600, WHITE_A(235), 0, row, ALIGN_CENTER);
   phone_button(plabel, "play", bx, by, pw, 44, 1, hero_play, 0, 0);
   phone_button(llabel, lib_has(it->id) ? "check" : "plus", bx + pw + 10, by, lw, 44, 0, hero_list, 0, 0);
   gfx_scale_pop();
