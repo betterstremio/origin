@@ -399,8 +399,8 @@ static struct {
     float delay, oldW;
   } chip[8];
   int nchip; /* old, xAt, oldW: the words before a change, crossfading */
-  double seekT, seekCommitAt, lastKeyAt;
-  int seekDir, rep, skm, skOn;
+  double seekT, seekFrom, seekCommitAt;
+  int seekDir, skm, skOn;
   char seekTxt[48];
   double seekTxtUntil;
   /* the focus pill under the buttons and its name */
@@ -3619,7 +3619,7 @@ static void toggle(void) {
   }
 }
 
-/* ---- seeking: presses add up and commit 1.2 s after the last one ---- */
+/* ---- seeking: fixed steps from the run's starting position, committed 1.2 s after the last press ---- */
 static void seek_by(int dir) {
   double d = dur();
   if (d <= 0) {
@@ -3631,11 +3631,10 @@ static void seek_by(int dir) {
   int step = atoi(store_get("seekStep", "10"));
   if (!step)
     step = 10;
-  P.rep = (n - P.lastKeyAt < 0.4 && dir == P.seekDir) ? P.rep + 1 : 0;
-  P.lastKeyAt = n;
   P.seekDir = dir;
-  step *= P.rep < 4 ? 1 : P.rep < 10 ? 3 : 6;
-  double base = P.seekT >= 0 ? P.seekT : video_time();
+  if (P.seekT < 0)
+    P.seekFrom = video_time();
+  double base = P.seekT >= 0 ? P.seekT : P.seekFrom;
   P.seekT = base + dir * step;
   if (P.seekT < 0)
     P.seekT = 0;
@@ -3645,7 +3644,8 @@ static void seek_by(int dir) {
     P.skm = 1;
   else
     arm_hide();
-  int dd = (int)(P.seekT - video_time() + (P.seekT >= video_time() ? 0.5 : -0.5)), a = dd < 0 ? -dd : dd;
+  double delta = P.seekT - P.seekFrom;
+  int dd = (int)(delta + (delta >= 0 ? 0.5 : -0.5)), a = dd < 0 ? -dd : dd;
   char m[16], s[16];
   snprintf(m, sizeof m, "%d", a / 60);
   snprintf(s, sizeof s, "%d", a % 60);
@@ -11192,7 +11192,6 @@ void player_touch(int type, float x, float y) {
             touch_evt_ms - TP.downMs, TP.quick ? ": DOUBLE" : "");
   if (TP.quick) { /* a double tap on a side (or one more tap of it): a step back or on, each tap the same step */
     TP.lastUpMs = touch_evt_ms;
-    P.rep = 0;
     seek_by(side);
     if (P.seekT >= 0) {
       P.seekCommitAt = now_() + 0.6; /* a finger's run of taps lands sooner than a remote's presses */
