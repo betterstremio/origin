@@ -9,7 +9,7 @@ import androidx.media3.exoplayer.ExoPlayer;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * Watches a user seek for a frozen picture: samples the seek's buffering and frames, and when nothing moves it reopens the
+ * Watches a user seek for a frozen picture or a stopped clock: samples the seek's buffering, frames and position, and when nothing moves it reopens the
  * item once, then fails with a timeout. Main thread only. SbPlayer owns the player and the error state (its package-private statics are used
  * directly); everything about the seek in flight (its number, target, retry, pending checks) lives here.
  */
@@ -17,6 +17,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 final class SeekWatchdog {
     private static final long HTTP_READ_TIMEOUT_MS = SbPlayer.HTTP_READ_TIMEOUT_MS;
     static final long SEEK_QUIET_MS = 10000;
+    static final long FROZEN_MS = 3000;
 
     private final Handler ui = SbPlayer.ui;
     private final AtomicInteger frames = SbPlayer.frames;   // video frames handed to the screen (counted on the playback thread)
@@ -25,6 +26,7 @@ final class SeekWatchdog {
     int seq; long targetMs, at; boolean watching;   // the seek being watched, where it was aimed, when
     boolean monitor;                                // the seek in flight is watched for a stall (a user seek, not a preview)
     boolean retried;                                // the seek in flight already had its one second try after a network error
+    boolean hardSeeks;                              // this film's seeks reopen the item: a plain one stopped the clock (set back by load)
 
     boolean afterSeek() { return watching && SystemClock.uptimeMillis() - at < 15000; }
 
@@ -115,5 +117,35 @@ final class SeekWatchdog {
         AtomicInteger baseline = new AtomicInteger(-1);
         p.createMessage((type, payload) -> baseline.set(frames.get())).send();
         start(seq, baseline, false);
+        watchClock(seq);
+    }
+
+    // The clock stopped: READY and playing, yet neither the position nor the frames moved for FROZEN_MS. On a TCL TV the
+    // sound output takes its first buffer after a seek and then no more, and the picture waits on the sound's clock (#43).
+    // The item is reopened once (new decoders and sound output, as a first load, which plays there), and the film's later
+    // seeks reopen it straight away. Sampled every half second until the seek's watch ends.
+    void watchClock(int seq) { clockTick(seq, -1, -1, SystemClock.uptimeMillis()); }
+
+    private void clockTick(int seq, long pos, int n, long since) {
+        ui.postAtTime(() -> {
+            ExoPlayer p = SbPlayer.player;
+            if (p == null || !afterSeek() || seq != this.seq) return;
+            long now = SystemClock.uptimeMillis(), at = p.getCurrentPosition();
+            int f = frames.get();
+            if (!canProbe(p, seq) || p.getPlaybackState() != Player.STATE_READY) { clockTick(seq, -1, -1, now); return; }
+            if (at != pos || f != n) { clockTick(seq, at, f, now); return; }
+            if (now - since < FROZEN_MS) { clockTick(seq, pos, n, since); return; }
+            if (!retried) {
+                SbPlayer.xlog("seek#" + seq + " clock stopped at " + SbPlayer.sec(at) + ": reopening at " + SbPlayer.sec(targetMs));
+                hardSeeks = true;
+                retryOnce(p, targetMs, true);
+                return;
+            }
+            SbPlayer.xlog("seek#" + seq + " clock stopped after retry " + SbPlayer.where(p));
+            end();
+            SbPlayer.seeking = false;
+            SbPlayer.fail("ERROR_CODE_TIMEOUT");
+            p.stop();
+        }, token, SystemClock.uptimeMillis() + 500);
     }
 }
