@@ -22,6 +22,16 @@ static int timestamp_ranges(void) {
     "WEBVTT\n\n00:99999999999.000 --> 00:99999999999.500\nOut of range\n",
     "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
     "Dialogue: 0,00:99999999999:00.00,00:99999999999:01.00,Default,,0,0,0,,Out of range\n",
+    /* one past INT_MAX in each field, and a field far longer than any int */
+    "1\n2147483648:00:00,000 --> 2147483648:00:01,000\nOut of range\n",
+    "1\n00:2147483648:00,000 --> 00:2147483648:01,000\nOut of range\n",
+    "1\n00:00:2147483648,000 --> 00:00:2147483649,000\nOut of range\n",
+    "1\n00:00:00,000 --> 00:00:99999999999999999999999999999999,000\nOut of range\n",
+    "WEBVTT\n\n2147483648:00:00.000 --> 2147483648:00:01.000\nOut of range\n",
+    "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+    "Dialogue: 0,2147483648:00:00.00,2147483648:00:01.00,Default,,0,0,0,,Out of range\n",
+    "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+    "Dialogue: 0,0:2147483648:00.00,0:2147483648:01.00,Default,,0,0,0,,Out of range\n",
   };
   for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
     Cue *cues = NULL;
