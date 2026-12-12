@@ -675,6 +675,27 @@ static void net_stats(CURL *c, CURLcode rc, double waitMs) {
   }
   pthread_mutex_unlock(&mu);
 }
+/* Every transfer speaks HTTP or HTTPS and follows redirects only to those. An addon's poster, subtitle or stream
+   address (or a redirect from one) is otherwise handed to libcurl whole: the system libcurl on a TV also speaks FTP,
+   gopher, dict, tftp... and reads file://, so a hostile address could make the device talk to a host on the LAN or read
+   a local file. The _STR options came with libcurl 7.85; an older one on a TV takes the number masks */
+static void http_only(CURL *c) {
+#if LIBCURL_VERSION_NUM >= 0x075500
+  if (f_easy_setopt(c, CURLOPT_PROTOCOLS_STR, "http,https") == CURLE_OK) {
+    f_easy_setopt(c, CURLOPT_REDIR_PROTOCOLS_STR, "http,https");
+    return;
+  }
+#endif
+#if defined(__GNUC__) || defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+#endif
+  f_easy_setopt(c, CURLOPT_PROTOCOLS, (long)(CURLPROTO_HTTP | CURLPROTO_HTTPS));
+  f_easy_setopt(c, CURLOPT_REDIR_PROTOCOLS, (long)(CURLPROTO_HTTP | CURLPROTO_HTTPS));
+#if defined(__GNUC__) || defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
+}
 static int append_header(struct curl_slist **hs, const char *line) {
   struct curl_slist *next = f_slist_append(*hs, line);
   if (!next)
@@ -686,6 +707,7 @@ static int prepare(CURL *c, Req *r, struct curl_slist **hs) {
   if (share)
     f_easy_setopt(c, CURLOPT_SHARE, share);
   f_easy_setopt(c, CURLOPT_URL, r->url);
+  http_only(c);
   f_easy_setopt(c, CURLOPT_WRITEFUNCTION, on_data);
   f_easy_setopt(c, CURLOPT_WRITEDATA, r);
   f_easy_setopt(c, CURLOPT_FOLLOWLOCATION, 1L);
@@ -1668,6 +1690,7 @@ static unsigned char *fetch_sync_once(const char *url, const char *hdr, const vo
   if (hs)
     f_easy_setopt(c, CURLOPT_HTTPHEADER, hs);
   f_easy_setopt(c, CURLOPT_URL, url);
+  http_only(c);
   f_easy_setopt(c, CURLOPT_WRITEFUNCTION, on_data);
   f_easy_setopt(c, CURLOPT_WRITEDATA, &r);
   f_easy_setopt(c, CURLOPT_FOLLOWLOCATION, 1L);
@@ -1785,6 +1808,7 @@ int net_stream_sync(const char *url, int timeoutMs, NetSink sink, void *ud) {
     return 0;
   StreamCtx x = { sink, ud, 0 };
   f_easy_setopt(c, CURLOPT_URL, url);
+  http_only(c);
   f_easy_setopt(c, CURLOPT_WRITEFUNCTION, stream_data);
   f_easy_setopt(c, CURLOPT_WRITEDATA, &x);
   f_easy_setopt(c, CURLOPT_XFERINFOFUNCTION, stream_poll);
@@ -1863,6 +1887,7 @@ int net_pipe_sync(const char *url, const char *headers, int head, NetHdrSink hs,
       sl = f_slist_append(sl, h);
   }
   f_easy_setopt(c, CURLOPT_URL, url);
+  http_only(c);
   f_easy_setopt(c, CURLOPT_HEADERFUNCTION, pipe_hdr);
   f_easy_setopt(c, CURLOPT_HEADERDATA, &x);
   f_easy_setopt(c, CURLOPT_WRITEFUNCTION, pipe_data);
@@ -2117,6 +2142,7 @@ int net_range_get(NetRange *h, const char *url, long long start, long len, unsig
   snprintf(rg, sizeof rg, "%lld-%lld", start, start + len - 1);
   CURL *c = h->c;
   f_easy_setopt(c, CURLOPT_URL, url);
+  http_only(c);
   f_easy_setopt(c, CURLOPT_RANGE, rg);
   f_easy_setopt(c, CURLOPT_HEADERFUNCTION, range_hdr);
   f_easy_setopt(c, CURLOPT_HEADERDATA, &r);
