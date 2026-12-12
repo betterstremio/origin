@@ -7,6 +7,7 @@
    (the system may clear it when space is short: signing in again is a code scanned with a phone). What every Apple
    device answers the same way is in src/platform/apple/plat_apple.c. */
 #include "platform/plat.h"
+#include "platform/mem.h"
 #include "core/keys.h"
 #include "core/applog.h"
 #include <stdio.h>
@@ -142,6 +143,11 @@ int plat_text_input(void) {
 /* the app going to the back (the Home button, another app) and coming back; only a return after a leave counts */
 int plat_lifecycle(const SDL_Event *e) {
   static int away;
+  if (e->type == SDL_APP_LOWMEMORY) { /* the system's memory warning: pictures go (mem_apple.c) */
+    fprintf(stderr, "[life] the system warned of low memory\n");
+    plat_mem_warning();
+    return 0;
+  }
   if (e->type == SDL_APP_WILLENTERBACKGROUND || e->type == SDL_APP_DIDENTERBACKGROUND) {
     if (!away)
       fprintf(stderr, "[life] to the back\n");
