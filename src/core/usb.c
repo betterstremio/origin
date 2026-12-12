@@ -231,7 +231,7 @@ static int from_mounts(Cand *c, int n, int max) {
     UsbMountVerdict v = usb_mount_line(ln, mnt, sizeof mnt, fs, sizeof fs);
     if (v == UM_READONLY || v == UM_FS) {
       if (note(mnt, v == UM_READONLY ? WHY_RO : WHY_FS))
-        fprintf(stderr, "[usb] %s (%s): %s, not used\n", mnt, fs,
+        fprintf(stderr, "[usb] %s, not used\n",
                 v == UM_READONLY ? "mounted read-only" : "a filesystem this app does not know");
       continue;
     }
@@ -295,10 +295,10 @@ static int from_walk(Cand *c, int n,
 }
 /* the physical device service: what the TV has mounted (USB storage only, not its own flash), with the
    filesystem's UUID and label */
-static char pdmRaw[700]; /* the last answer of the device service, for the log */
+static int pdmAnswered;
 static int from_pdm(Cand *c, int n, int max) {
   char *r = plat_luna_call("luna://com.webos.service.pdm/getAttachedStorageDeviceList", "{\"subscribe\":false}", 2000);
-  snprintf(pdmRaw, sizeof pdmRaw, "%s", r ? r : "(no answer)");
+  pdmAnswered = r != NULL;
   if (!r)
     return n;
   cJSON *j = cJSON_Parse(r);
@@ -326,42 +326,23 @@ static int from_pdm(Cand *c, int n, int max) {
 #endif
 
 #ifdef __linux__
-/* nothing usable in view: what the sources said, written when it changes (the next log can tell why), never every look
- */
+/* Keep shareable diagnostics to counts and whether each source is visible. */
 static void log_sources(int ncand) {
-  char b[1800];
-  size_t o = 0;
-  o += (size_t)snprintf(b + o, sizeof b - o, "pdm=%s | candidates=%d | mounts:", pdmRaw, ncand);
-  FILE *f = fopen("/proc/mounts", "r");
-  char ln[400];
-  while (f && fgets(ln, sizeof ln, f) && o + 420 < sizeof b)
-    if (strstr(ln, "/dev/sd") || strstr(ln, "usb") || strstr(ln, "/media") || strstr(ln, "ntfs") || strstr(ln, "fat"))
-      o += (size_t)snprintf(b + o, sizeof b - o, " [%.*s]", (int)strcspn(ln, "\n"), ln);
-  if (f)
-    fclose(f);
-  o += (size_t)snprintf(b + o, sizeof b - o, " | /tmp/usb:");
-  DIR *d = opendir("/tmp/usb");
-  struct dirent *e;
-  while (d && (e = readdir(d)) && o + 200 < sizeof b) {
-    if (e->d_name[0] == '.')
-      continue;
-    o += (size_t)snprintf(b + o, sizeof b - o, " %s", e->d_name);
-    char p[300];
-    snprintf(p, sizeof p, "/tmp/usb/%s", e->d_name);
-    DIR *d2 = opendir(p);
-    struct dirent *e2;
-    while (d2 && (e2 = readdir(d2)) && o + 100 < sizeof b)
-      if (e2->d_name[0] != '.')
-        o += (size_t)snprintf(b + o, sizeof b - o, "/%s", e2->d_name);
-    if (d2)
-      closedir(d2);
-  }
-  if (d)
-    closedir(d);
-  static char last[1800];
-  if (strcmp(last, b)) {
-    snprintf(last, sizeof last, "%s", b);
-    fprintf(stderr, "[usb] no usable drive. %s\n", b);
+  FILE *mounts = fopen("/proc/mounts", "r");
+  DIR *usb = opendir("/tmp/usb");
+  unsigned sources = (pdmAnswered ? 1u : 0u) | (mounts ? 2u : 0u) | (usb ? 4u : 0u);
+  if (mounts)
+    fclose(mounts);
+  if (usb)
+    closedir(usb);
+  static int lastCount = -1;
+  static unsigned lastSources;
+  if (lastCount != ncand || lastSources != sources) {
+    lastCount = ncand;
+    lastSources = sources;
+    fprintf(stderr, "[usb] no usable drive: %d candidates, device service %s, mounts %s, USB directory %s\n",
+            ncand, sources & 1 ? "answered" : "unavailable", sources & 2 ? "visible" : "unavailable",
+            sources & 4 ? "visible" : "unavailable");
   }
 }
 #endif
@@ -386,8 +367,7 @@ static int look(UsbDrive *best, const UsbDrive *prev, int hadPrev) {
     struct statvfs v;
     if (statvfs(c[i].path, &v)) {
       if (note(c[i].path, WHY_STAT))
-        fprintf(stderr, "[usb] %s (%s): cannot be read from here (%s), not used\n", c[i].path, c[i].fs,
-                strerror(errno));
+        fprintf(stderr, "[usb] candidate cannot be read (%s), not used\n", strerror(errno));
       continue;
     }
     if (!devDir && same_dev_as_parent(c[i].path) && c[i].tvHas) {
@@ -398,34 +378,32 @@ static int look(UsbDrive *best, const UsbDrive *prev, int hadPrev) {
       struct statvfs av;
       if (strncmp(c[i].path, "/proc/", 6) && !statvfs(alt, &av) && !same_dev_as_parent(alt)) {
         if (note(c[i].path, WHY_ALT))
-          fprintf(stderr, "[usb] %s is empty in this app's view; using it as %s\n", c[i].path, alt);
+          fprintf(stderr, "[usb] mount visible through the TV root\n");
         snprintf(c[i].path, sizeof c[i].path, "%s", alt);
         v = av;
       }
     }
     if (!devDir && same_dev_as_parent(c[i].path)) {
-      struct stat sa;
-      if (!c[i].tvHas && note(c[i].path, WHY_SAME) && !stat(c[i].path, &sa))
-        fprintf(stderr, "[usb] %s (%s): no mount of its own here (device %u:%u, same as its parent), not used\n",
-                c[i].path, c[i].fs, (unsigned)major(sa.st_dev), (unsigned)minor(sa.st_dev));
-      /* the TV has it mounted there, and the app sees an empty folder: plugged in after the app's jail was made */
+      if (!c[i].tvHas && note(c[i].path, WHY_SAME))
+        fprintf(stderr, "[usb] candidate is on its parent's device, not used\n");
       if (c[i].tvHas) {
         jail = 1;
         snprintf(jailName, sizeof jailName, "%s", c[i].label);
         if (note(c[i].path, WHY_JAIL))
-          fprintf(
-              stderr,
-              "[usb] the TV has a drive at %s%s%s, but this app does not see it there (plugged in after the app's sandbox was set up: it shows after the TV restarts)\n",
-              c[i].path, c[i].label[0] ? ", label " : "", c[i].label);
+          fprintf(stderr, "[usb] TV reports a drive that the app sandbox cannot see\n");
       }
       continue;
     }
-    int stale = !devDir && !dev_alive(c[i].path); /* only the probe (a write that reaches the disk) decides */
+    if (!devDir && !dev_alive(c[i].path)) {
+      if (note(c[i].path, WHY_STALE))
+        fprintf(stderr, "[usb] candidate block device is gone, not used\n");
+      continue;
+    }
     long fr = (long)((unsigned long long)v.f_bavail * v.f_frsize >> 20),
          tot = (long)((unsigned long long)v.f_blocks * v.f_frsize >> 20);
     if (fr < MIN_FREE_MB) {
       if (note(c[i].path, WHY_SMALL))
-        fprintf(stderr, "[usb] %s (%s): %ld MB free, less than %d MB, not used\n", c[i].path, c[i].fs, fr, MIN_FREE_MB);
+        fprintf(stderr, "[usb] %ld MB free, less than %d MB, not used\n", fr, MIN_FREE_MB);
       continue;
     }
     if (found && fr <= best->freeMb)
@@ -445,8 +423,7 @@ static int look(UsbDrive *best, const UsbDrive *prev, int hadPrev) {
       d.punch = prev->punch; /* the same drive: probed already */
     else if (!probe(d.mnt, &d.punch)) {
       if (note(d.mnt, WHY_WRITE))
-        fprintf(stderr, "[usb] %s (%s, %ld MB free): cannot write there (%s)%s, not used\n", d.mnt, d.fs, fr,
-                strerror(errno), stale ? ", and its block device is gone (pulled out)" : "");
+        fprintf(stderr, "[usb] candidate write failed (%s), not used\n", strerror(errno));
       continue;
     }
     *best = d;
@@ -479,10 +456,9 @@ static void *watch(void *a) {
     UsbDrive d;
     int got = look(&d, &prev, had);
     if (got && (!had || strcmp(d.mnt, prev.mnt) || strcmp(d.id, prev.id)))
-      fprintf(stderr, "[usb] found %s %s %ld MB free of %ld MB%s%s%s\n", d.mnt, d.fs, d.freeMb, d.totalMb,
-              d.punch ? "" : " (no hole punching: segment files)", d.name[0] ? ", label " : "", d.name);
+      fprintf(stderr, "[usb] drive selected: %ld MB free, hole punching %s\n", d.freeMb, d.punch ? "yes" : "no");
     else if (!got && had)
-      fprintf(stderr, "[usb] removed %s\n", prev.mnt);
+      fprintf(stderr, "[usb] selected drive unavailable\n");
     pthread_mutex_lock(&mu);
     int changed = got != had || (got && (strcmp(d.mnt, cur.mnt) || strcmp(d.id, cur.id)));
     if (got)
@@ -592,11 +568,11 @@ void usb_pump(void) {
     } else if (!dev && !store_get(key, NULL) && strcmp(askedFor, d.id)) {
       ask = 1;
       snprintf(askedFor, sizeof askedFor, "%s", d.id);
-      fprintf(stderr, "[usb] %s never answered: the notice comes once the app is calm\n", key);
+      fprintf(stderr, "[usb] first notice for the selected drive queued\n");
     } /* never answered: asked once while it stays */
     else if (!dev && strcmp(askedFor, d.id)) {
       snprintf(askedFor, sizeof askedFor, "%s", d.id);
-      fprintf(stderr, "[usb] %s answered before (%s): no notice\n", key, store_get(key, ""));
+      fprintf(stderr, "[usb] already answered for the selected drive\n");
     }
     /* the TV has a drive this app cannot reach: said once while it stays */
     char nm[64];
