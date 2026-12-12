@@ -13,6 +13,7 @@ import android.view.WindowManager;
 import android.widget.FrameLayout;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.media3.common.AudioAttributes;
 import androidx.media3.common.C;
 import androidx.media3.common.ColorInfo;
@@ -28,13 +29,16 @@ import androidx.media3.common.TrackSelectionParameters;
 import androidx.media3.common.Tracks;
 import androidx.media3.common.VideoSize;
 import androidx.media3.common.text.CueGroup;
+import androidx.media3.common.util.Util;
 import androidx.media3.datasource.DefaultDataSource;
 import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.datasource.HttpDataSource;
+import androidx.media3.exoplayer.DecoderReuseEvaluation;
 import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.analytics.AnalyticsListener;
+import androidx.media3.exoplayer.audio.AudioSink;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.ui.SubtitleView;
 
@@ -175,6 +179,15 @@ public final class SbPlayer {
         p.addAnalyticsListener(new AnalyticsListener() {
             @Override public void onVideoDecoderInitialized(@NonNull AnalyticsListener.EventTime t, @NonNull String name, long at, long initMs) { xlog("video decoder " + name + " ready in " + initMs + " ms"); }
             @Override public void onDroppedVideoFrames(@NonNull AnalyticsListener.EventTime t, int dropped, long elapsedMs) { if (dropped > 0 && seekWd.afterSeek()) xlog("dropped " + dropped + " video frames in " + elapsedMs + " ms"); }
+            // the sound's way out: decoded here (pcm) or handed to the TV as it is (passthrough), and when it starves
+            @Override public void onAudioInputFormatChanged(@NonNull AnalyticsListener.EventTime t, @NonNull Format f, @Nullable DecoderReuseEvaluation r) {
+                xlog("audio in " + f.sampleMimeType + " " + f.channelCount + " ch " + f.sampleRate + " Hz" + (f.bitrate > 0 ? " " + f.bitrate / 1000 + " kbps" : "")); }
+            @Override public void onAudioDecoderInitialized(@NonNull AnalyticsListener.EventTime t, @NonNull String name, long at, long initMs) { xlog("audio decoder " + name); }
+            @Override public void onAudioTrackInitialized(@NonNull AnalyticsListener.EventTime t, @NonNull AudioSink.AudioTrackConfig c) {
+                xlog("audio out " + (Util.isEncodingLinearPcm(c.encoding) ? "pcm" : "passthrough") + " encoding " + c.encoding + " " + c.sampleRate + " Hz buffer " + c.bufferSize + " B"
+                    + (c.tunneling ? " tunneled" : "") + (c.offload ? " offload" : "")); }
+            @Override public void onAudioUnderrun(@NonNull AnalyticsListener.EventTime t, int size, long sizeMs, long sinceFeedMs) { if (seekWd.afterSeek()) xlog("audio underrun (" + sinceFeedMs + " ms since fed)"); }
+            @Override public void onAudioSinkError(@NonNull AnalyticsListener.EventTime t, @NonNull Exception e) { xlog("audio sink error " + e); }
         });
         return p;
     }
@@ -219,7 +232,7 @@ public final class SbPlayer {
             loadId = id; startRejected = false;
             String lu0 = url.toLowerCase();
             boolean preview = lu0.contains("imdb-video.") || lu0.contains("media-imdb.com");
-            seekWd.end();
+            seekWd.end(); seekWd.hardSeeks = false;
             if (player != null && playerPreview != preview) { player.release(); player = null; } // (the other buffer size)
             if (player == null) player = make(preview);
             everReady = firstFrame = seeking = hasError = audioOff = false; vw = vh = 0; fps = 0; textSel = -1;
@@ -256,10 +269,14 @@ public final class SbPlayer {
         int seq = seekWd.begin((long) (sec * 1000), userInitiated && !playerPreview);
         xlog("seek#" + seq + " to " + sec(seekWd.targetMs) + " from " + where(player));
         AtomicInteger baseline = new AtomicInteger(-1);
+        // a film whose seek stopped the clock once (#43) is reopened at the place instead: new decoders and sound output
+        boolean hard = seekWd.hardSeeks && seekWd.monitor;
+        if (hard) { xlog("seek#" + seq + " reopens the item"); player.stop(); }
         seeking = true; player.seekTo(seekWd.targetMs);
+        if (hard) player.prepare();
         player.createMessage((type, payload) -> baseline.set(frames.get())).send();
         seekWd.check(seq, 1500, baseline); seekWd.check(seq, 5000, baseline);
-        if (seekWd.monitor) seekWd.start(seq, baseline, true);
+        if (seekWd.monitor) { seekWd.start(seq, baseline, true); seekWd.watchClock(seq); }
         refresh(); } }); }
     public static void setVolume(int pct, int easeMs) {
         ui.post(() -> {
