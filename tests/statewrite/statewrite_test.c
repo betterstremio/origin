@@ -3,13 +3,22 @@
 #include "core/store.h"
 #include <SDL2/SDL.h>
 #include <dirent.h>
+#include <limits.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+static pthread_mutex_t workerMu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t workerCv = PTHREAD_COND_INITIALIZER;
+static int workerReleased;
 void plat_thread_background(int nice) {
   (void)nice;
+  pthread_mutex_lock(&workerMu);
+  while (!workerReleased)
+    pthread_cond_wait(&workerCv, &workerMu);
+  pthread_mutex_unlock(&workerMu);
 }
 static int fails;
 #define CHECK(c, what)                               \
@@ -54,19 +63,31 @@ int main(int argc, char **argv) {
     snprintf(k, sizeof k, "picture-%d", i);
     cache_write(k, pic, 96 * 1024);
   }
-  /* three saves one after another, each pumped: the last one must be the file that stays */
-  for (int i = 1; i <= 3; i++) {
-    char v[16];
-    snprintf(v, sizeof v, "v%d", i);
-    store_set("marker", v);
-    SDL_Delay(1600);
-    store_pump();
+  store_set("marker", "v1");
+  SDL_Delay(1600);
+  store_pump();
+  CHECK(!state_has(d, "\"marker\":\"v1\""), "the worker has not saved the queued snapshot");
+  CHECK(store_flush() && state_has(d, "\"marker\":\"v1\""), "flush persists a queued save before returning");
+
+  store_set("marker", "v2");
+  SDL_Delay(1600);
+  store_pump();
+  store_set("marker", "v3");
+  CHECK(store_flush() && state_has(d, "\"marker\":\"v3\""), "flush persists the latest state");
+
+  /* A cache-room job is queued after the old state and cache jobs, so its completion proves they drained. */
+  int cleared = cache_room_start(LONG_MAX);
+  CHECK(!cleared, "the completion marker was queued behind the writer jobs");
+  pthread_mutex_lock(&workerMu);
+  workerReleased = 1;
+  pthread_cond_signal(&workerCv);
+  pthread_mutex_unlock(&workerMu);
+  for (int i = 0; i < 300 && !cleared; i++) {
+    SDL_Delay(20);
+    cleared = cache_room_done();
   }
-  store_flush();
-  for (int w = 0; w < 300 && tmp_left(d); w++) /* (the writer thread finishing the pictures) */
-    SDL_Delay(100);
-  SDL_Delay(300);
-  CHECK(state_has(d, "\"marker\":\"v3\""), "the newest state is the one in state.json");
+  CHECK(cleared, "the older queued snapshot has drained");
+  CHECK(state_has(d, "\"marker\":\"v3\""), "the older snapshot did not overwrite the flush");
   CHECK(tmp_left(d) == 0, "no .tmp is left behind");
   store_init(d);
   CHECK(!strcmp(store_get("marker", ""), "v3"), "a new start reads the newest state back");
