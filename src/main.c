@@ -1296,6 +1296,12 @@ int main(int argc, char **argv) {
             fingerOn = finger2On = fingerSwallow = 0;
             fprintf(stderr, "[form] surface %dx%d: canvas %.0fx%.0f\n", dw, dh, SB_W, SB_H);
           }
+#if SB_FOLLOW_DRAWABLE
+          {
+            extern void plat_log_geometry(int dw, int dh);
+            plat_log_geometry(dw, dh);
+          }
+#endif
         }
       }
 #if SB_WINDOWED
@@ -1588,6 +1594,27 @@ int main(int argc, char **argv) {
       glFinish();
     Uint64 tG1 = SDL_GetPerformanceCounter();
     GL_SWAP(win);
+#if SB_FOLLOW_DRAWABLE
+    { /* iOS lays the GL surface out a moment after it reports the window's new size (a turn of the iPad): the size
+         asked at the event was the old one, and no event follows. It is asked again every frame, and a different answer
+         is sent as the resize event it should have been. */
+      int gw, gh;
+      GL_SIZE(win, &gw, &gh);
+      int ww = 0, wh = 0;
+      SDL_GetWindowSize(win, &ww, &wh);
+      /* only a surface of the window's own shape is believed: while the windowing is mid-change the surface can report
+         a size that belongs to neither orientation (474x1554 on a 834x1194 iPad), and following it blanks the screen */
+      if (gw > 0 && gh > 0 && ww > 0 && wh > 0 && (gw != dw || gh != dh) && abs(gw * wh - gh * ww) * 50 <= gh * ww) {
+        SDL_Event r;
+        SDL_zero(r);
+        r.type = SDL_WINDOWEVENT;
+        r.window.event = SDL_WINDOWEVENT_SIZE_CHANGED;
+        r.window.data1 = ww;
+        r.window.data2 = wh;
+        SDL_PushEvent(&r);
+      }
+    }
+#endif
 #if SB_WEBOS
     if (resizeAfterSwap) { /* a resize may be applied by the swap itself: ask the surface again once it has */
       resizeAfterSwap = 0;

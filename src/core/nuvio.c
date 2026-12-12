@@ -15,6 +15,7 @@
 #include "core/nuvio_home.h"
 #include "core/recs.h"
 #include "core/tmdb.h"
+#include "core/i18n.h"
 #include "screens/player.h"
 #include "platform/plat.h"
 #include "core/net.h"
@@ -75,7 +76,7 @@ int nv_no_keys(void) {
   h = h ? h + 3 : nvUrl;
   size_t n = strcspn(h, "/:");
   int invalid = n >= 8 && !strncmp(h + n - 8, ".invalid", 8);
-  return !nvUrl[0] || invalid || strlen(nvKey) < 20;
+  return !nvUrl[0] || (!getenv("SB_NV_URL") && (invalid || strlen(nvKey) < 20)); /* (a test server's key is its own) */
 }
 void nv_log_keys(void) {
   if (nv_no_keys())
@@ -1131,10 +1132,15 @@ static void on_addons(int st, const cJSON *j, void *ud) {
 }
 /* the profile's saved keys (Nuvio's own apps keep them per profile): its TMDB key turns on the recommendations without
    anyone typing one. Only a few names come back: the rows hold other services' keys too, which are left alone */
+static int credsAsked; /* Settings > Keys asked for the account's key: say when none comes */
 static void on_creds(int st, const cJSON *j, void *ud) {
   (void)ud;
+  int asked = credsAsked;
+  credsAsked = 0;
   if (st != 200 || !cJSON_IsArray(j)) {
     fprintf(stderr, "[nuvio] saved keys: http %d\n", st);
+    if (asked)
+      toast(T("Couldn\xe2\x80\x99t reach Nuvio"), 3000, NULL);
     return;
   }
   int has = 0;
@@ -1146,14 +1152,19 @@ static void on_creds(int st, const cJSON *j, void *ud) {
   }
   if (strcmp(store_get("nvHasTmdb", ""), has ? "1" : "0"))
     store_set("nvHasTmdb", has ? "1" : "0"); /* (Settings > Keys offers it when another key is in use, or none) */
+  if (asked && !has)
+    toast(T("Your Nuvio account has no TMDB key"), 3000, NULL);
   cJSON_ArrayForEach(r, j) {
     const char *pv = js_str(r, "provider", "");
     if (strcmp(pv, "tmdb"))
       continue;
     const char *k = js_str(js_obj(r, "credential_json"), "api_key", "");
     fprintf(stderr, "[nuvio] the account has %s TMDB key\n", k[0] ? "a" : "no");
-    if (k[0] && tmdb_key_offer(k, 1) == TKO_CHECKING)
+    int o = k[0] ? tmdb_key_offer(k, 1) : TKO_SAME;
+    if (o == TKO_CHECKING)
       fprintf(stderr, "[nuvio] its TMDB key is being checked\n");
+    else if (asked && o == TKO_NOT_A_KEY)
+      toast(T("TMDB didn\xe2\x80\x99t accept this key."), 3000, NULL);
   }
 }
 static double credsAt;
@@ -1177,6 +1188,7 @@ void nv_use_tmdb_key(
     tmdb_key_clear();
   store_remove("tmdbNoNuvio");
   credsAt = 0;
+  credsAsked = 1;
   pull_creds();
 }
 /* what Nuvio shows on Home: which of the addons' catalogues, in what order, under what titles (its "Catalog order"
