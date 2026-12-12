@@ -6,7 +6,6 @@
 #include <stdlib.h>
 #include <limits.h>
 #include <string.h>
-#include <time.h>
 
 #define EP_PREFIX "__nuvio_episode__:"
 
@@ -31,22 +30,54 @@ static long long clamp_ll(double d) {
 }
 
 /* ---- times ----------------------------------------------------------------------------------- */
-static double iso_ms(const char *s) { /* "2026-11-06T02:08:43.43+00:00" or "...Z": the UTC part, to the second */
-  struct tm tm;
-  memset(&tm, 0, sizeof tm);
-  if (!s ||
-      sscanf(s, "%d-%d-%dT%d:%d:%d", &tm.tm_year, &tm.tm_mon, &tm.tm_mday, &tm.tm_hour, &tm.tm_min, &tm.tm_sec) < 3)
+/* Work with civil dates directly. Some supported targets use a 32-bit time_t. */
+static long days_before_year(int year) {
+  long y = year - 1;
+  return 365 * y + y / 4 - y / 100 + y / 400;
+}
+static int month_days(int year, int month) {
+  static const int days[] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
+  return days[month - 1] + (month == 2 && year % 4 == 0 && (year % 100 != 0 || year % 400 == 0));
+}
+static int date_digits(const char **p, int width, int sep, int *out) {
+  int value = 0;
+  for (int i = 0; i < width; i++) {
+    int c = **p;
+    if (c < '0' || c > '9')
+      return 0;
+    value = value * 10 + c - '0';
+    ++*p;
+  }
+  if (sep) {
+    if (**p != sep)
+      return 0;
+    ++*p;
+  }
+  *out = value;
+  return 1;
+}
+static double iso_ms(const char *s) { /* UTC through seconds; the suffix is treated as before. */
+  int year, month, day, hour = 0, min = 0, sec = 0;
+  if (!s || !date_digits(&s, 4, '-', &year) || !date_digits(&s, 2, '-', &month) ||
+      !date_digits(&s, 2, 0, &day) || year < 1 || month < 1 || month > 12 || day < 1 ||
+      day > month_days(year, month))
     return 0;
-  /* (a year of 12 digits would overflow the int below: a date out of these ranges is no date) */
-  if (tm.tm_year < 1 || tm.tm_year > 9999 || tm.tm_mon < 1 || tm.tm_mon > 12 || tm.tm_mday < 1 || tm.tm_mday > 31 ||
-      tm.tm_hour < 0 || tm.tm_hour > 24 || tm.tm_min < 0 || tm.tm_min > 59 || tm.tm_sec < 0 || tm.tm_sec > 60)
+  if (*s == 'T' || (*s == ' ' && s[1] >= '0' && s[1] <= '9')) {
+    s++;
+    if (!date_digits(&s, 2, ':', &hour) || !date_digits(&s, 2, ':', &min) ||
+        !date_digits(&s, 2, 0, &sec) || hour > 24 || min > 59 || sec > 60)
+      return 0;
+  }
+  while (*s == ' ' || *s == '\t')
+    s++;
+  if (*s && *s != '.' && *s != 'Z' && *s != '+' && *s != '-')
     return 0;
-  tm.tm_year -= 1900;
-  tm.tm_mon--;
-  return (double)timegm(&tm) * 1000.0;
+  long days = days_before_year(year) - days_before_year(1970) + day - 1;
+  for (int m = 1; m < month; m++)
+    days += month_days(year, m);
+  return (days * 86400.0 + hour * 3600 + min * 60 + sec) * 1000.0;
 }
 void nm_ms_iso(double ms, char *out, size_t cap) {
-  /* years 0001 to 9999: the range strftime and a 4 digit year can print (and a time_t can hold) */
   double sec = ms / 1000;
   if (!(sec == sec))
     sec = 0;
@@ -54,11 +85,28 @@ void nm_ms_iso(double ms, char *out, size_t cap) {
     sec = -62135596800.0;
   if (sec > 253402300799.0)
     sec = 253402300799.0;
-  time_t t = (time_t)sec;
-  struct tm tm;
-  memset(&tm, 0, sizeof tm);
-  if (!gmtime_r(&t, &tm) || !strftime(out, cap, "%Y-%m-%dT%H:%M:%S.000Z", &tm))
-    snprintf(out, cap, "1970-01-01T00:00:00.000Z");
+  long long whole = (long long)sec;
+  long day = (long)(whole / 86400);
+  int tod = (int)(whole % 86400);
+  if (tod < 0) {
+    tod += 86400;
+    day--;
+  }
+  day += days_before_year(1970);
+  int year = 1, high = 10000;
+  while (high - year > 1) {
+    int middle = (year + high) / 2;
+    if (days_before_year(middle) <= day)
+      year = middle;
+    else
+      high = middle;
+  }
+  day -= days_before_year(year);
+  int month = 1;
+  while (day >= month_days(year, month))
+    day -= month_days(year, month++);
+  snprintf(out, cap, "%04d-%02d-%02ldT%02d:%02d:%02d.000Z", year, month, day + 1,
+           tod / 3600, tod / 60 % 60, tod % 60);
 }
 double nm_row_ms(const cJSON *v) {
   if (cJSON_IsNumber(v))

@@ -267,6 +267,16 @@ static void t_absurd(void) { /* numbers and dates of any size: no overflow, no g
   CHECK(!strcmp(iso, "1970-01-01T00:00:00.000Z"), "NaN is the epoch");
   nm_ms_iso(1790000000000.0, iso, sizeof iso);
   CHECK(!strcmp(iso, "2026-09-21T14:13:20.000Z"), "a plain time is still a date");
+  nm_ms_iso(2147483648000., iso, sizeof iso);
+  CHECK(!strcmp(iso, "2038-01-19T03:14:08.000Z"), "output just beyond signed 32-bit seconds");
+  nm_ms_iso(-2147483649000., iso, sizeof iso);
+  CHECK(!strcmp(iso, "1901-12-13T20:45:51.000Z"), "output just below signed 32-bit seconds");
+  cJSON *date = cJSON_CreateString("2038-01-19T03:14:08.000Z");
+  CHECK(nm_row_ms(date) == 2147483648000., "input just beyond signed 32-bit seconds");
+  cJSON_Delete(date);
+  date = cJSON_CreateString("2026-01-01T00:00:99999999999Z");
+  CHECK(nm_row_ms(date) == 0, "oversized timestamp fields are rejected");
+  cJSON_Delete(date);
   nm_ms_iso(1e308, iso, 8);
   CHECK(strlen(iso) < 8, "a short buffer holds a whole string");
   cJSON *y = cJSON_CreateString("99999999999999-01-01T00:00:00Z"),
