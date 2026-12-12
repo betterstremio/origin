@@ -648,6 +648,9 @@ static void ph_svc(int v, int b) {
   (void)b;
   set_service(v);
 }
+static void ph_svc_track(float frac) {
+  set_service(frac >= 0.5f);
+}
 static void ph_input(float x, float y, float w, int z, const char *ph, const char *val, int secret) {
   int on = L.editing && L.zone == z;
   gfx_rrect(x, y, w, 50, 12, on ? WHITE_A(36) : WHITE_A(20));
@@ -693,14 +696,15 @@ static void draw_phone(void) {
   }
   if (nv_configured() && !L.adding) { /* which account: Stremio | Nuvio */
     float sw = W, hw = sw / 2;
-    gfx_rrect(x, y, sw, 40, 20, WHITE_A(20));
-    gfx_rrect(x + 3 + L.svc * hw, y + 3, hw - 6, 34, 17, WHITE_A(255));
+    gfx_rrect(x, y, sw, 48, 24, WHITE_A(20));
+    gfx_rrect(x + 3 + L.svc * hw, y + 3, hw - 6, 42, 21, WHITE_A(255));
     for (int i = 0; i < 2; i++) {
-      text_draw(i ? "Nuvio" : "Stremio", x + hw * i + hw / 2, y + 20 - text_line_height(PH_TX_BODY) / 2.0f, PH_TX_BODY,
+      text_draw(i ? "Nuvio" : "Stremio", x + hw * i + hw / 2, y + 24 - text_line_height(PH_TX_BODY) / 2.0f, PH_TX_BODY,
                 700, L.svc == i ? RGB(18, 18, 20) : PH_TXT, 0, 0, ALIGN_CENTER);
-      hit_act(x + hw * i, y, hw, 40, ph_svc, i, 0);
+      hit_act(x + hw * i, y, hw, 48, ph_svc, i, 0);
     }
-    y += 58;
+    touch_track(x, y - 4, sw, 56, ph_svc_track); /* a tap on either half, or a finger sliding across: 48 dp and more */
+    y += 62;
   }
   /* the browser */
   if (L.qrOk) {
