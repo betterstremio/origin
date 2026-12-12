@@ -70,6 +70,58 @@ static void toast(const char *text, int duration, void *unused) {
 #define T(text) (text)
 #include "player_holdboost.inc"
 
+static int cards;
+static float card_x, card_y, card_w, label_x, arrow_x;
+static void record_card(float x, float y, float w) {
+  cards++;
+  card_x = x;
+  card_y = y;
+  card_w = w;
+}
+static void record_label(const char *label, float x) {
+  assert(!strcmp(label, "2x"));
+  label_x = x;
+}
+static void record_arrow(const char *icon, float x) {
+  assert(!strcmp(icon, "p_ffx"));
+  arrow_x = x;
+}
+#define form_safe(t, b, l, r) (*(t) = *(b) = *(l) = *(r) = 0)
+#define text_width(...) 30
+#define text_line_height(...) 30
+#define gfx_opacity_push(...) ((void)0)
+#define gfx_opacity_pop(...) ((void)0)
+#define gfx_shadow(...) ((void)0)
+#define gfx_ring(...) ((void)0)
+#define gfx_rrect(x, y, w, ...) record_card(x, y, w)
+#define text_draw(label, x, ...) record_label(label, x)
+#define icon_draw(icon, x, ...) record_arrow(icon, x)
+static void draw_notice(void) {
+  float W = 1920;
+#include "player_hold_notice.inc"
+}
+static void notice_motion_and_order(void) {
+  cards = 0;
+  P.playHoldA.v = 0;
+  draw_notice();
+  assert(cards == 0);
+  P.playHoldA.v = .1f;
+  draw_notice();
+  assert(cards == 1 && card_y < 0);
+  float entering_y = card_y;
+  P.playHoldA.v = 1;
+  draw_notice();
+  assert(cards == 2 && card_y > entering_y && card_y > 0);
+  assert(card_x + card_w / 2 == 1920 / 2);
+  assert(card_x < label_x && label_x < arrow_x && arrow_x < card_x + card_w);
+  float resting_y = card_y;
+  P.playHoldA.v = .5f;
+  draw_notice();
+  assert(card_y < resting_y);
+  P.playHoldA.v = 0;
+  draw_notice();
+  assert(cards == 3);
+}
 static void reset(void) {
   memset(&P, 0, sizeof P);
   memset(&GS, 0, sizeof GS);
@@ -188,5 +240,6 @@ int main(void) {
   hold_and_release();
   paused_and_interrupted();
   touch_overlap_and_failure();
+  notice_motion_and_order();
   return 0;
 }

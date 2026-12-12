@@ -10247,7 +10247,7 @@ static void ph_rate_sync(void) {
 void player_key_cancel(void) {
   int active = P.playHold.active;
   memset(&P.playHold, 0, sizeof P.playHold);
-  mo_to(&P.playHoldA, 0, .15f, C_EASE, 0);
+  mo_to(&P.playHoldA, 0, .3f, C_EASE, 0);
   if (active && !video_set_rate(GS.holdOn ? 2 : PH_RATES[P.rateI]))
     toast(T("Could not change playback speed"), 3000, NULL);
 }
@@ -10288,7 +10288,7 @@ static void play_hold_tick(void) {
     if (!paused()) {
       if (video_set_rate(2)) {
         P.playHold.active = 1;
-        mo_to(&P.playHoldA, 1, .15f, C_EASE, 0);
+        mo_to(&P.playHoldA, 1, .4f, C_EASE, 0);
       } else
         toast(T("Could not change playback speed"), 3000, NULL);
     }
@@ -10997,18 +10997,18 @@ static void ph_gest_draw(void) {
   if (!P.live)
     return;
   float d = tdp(), W = SB_W, H = SB_H;
-  float chipAlpha = fmaxf(GS.chipA.v, P.playHoldA.v);
-  if (chipAlpha > 0.01f) {
+  float a = P.playHoldA.v;
+  if (a > 0.001f) {
     float st = 0, sb = 0, sl = 0, sr = 0;
     form_safe(&st, &sb, &sl, &sr);
-    int p = ph_px(15);
-    float tw = text_width("2×", p, 700, 0), h = 18 * d + fmaxf(0, text_line_height(p) - 18 * d) + 18 * d,
-          w = 14 * d + 18 * d + 8 * d + tw + 18 * d, x = (W - w) / 2, y = st + 20 * d;
-    gfx_opacity_push(chipAlpha);
-    ph_pill(x, y, w, h);
-    icon_draw("p_ffx", x + 14 * d, y + (h - 18 * d) / 2, 18 * d, WHITE_A(255));
-    text_draw("2×", x + 14 * d + 18 * d + 8 * d, y + (h - text_line_height(p)) / 2, p, 700, WHITE_A(255), 0, 0,
-              ALIGN_LEFT);
+    float tw = text_width("2x", 26, 600, -0.1f), w = 56 + tw + 8 + 26, h = 72, x = (W - w) / 2,
+          y = -h + (st + 64 + h) * a;
+    gfx_opacity_push(a);
+    gfx_shadow(x, y + 16, w, h, 18, 40, BLACK_A(115));
+    gfx_rrect(x, y, w, h, 18, RGB(34, 34, 36));
+    gfx_ring(x, y, w, h, 18, 1, WHITE_A(15));
+    text_draw("2x", x + 28, y + (h - text_line_height(26)) / 2, 26, 600, WHITE_A(255), -0.1f, 0, ALIGN_LEFT);
+    icon_draw("p_ffx", x + 28 + tw + 8, y + (h - 26) / 2, 26, WHITE_A(255));
     gfx_opacity_pop();
   }
   if (!form_touch())
@@ -11051,6 +11051,20 @@ static void ph_gest_draw(void) {
     char pc[16];
     snprintf(pc, sizeof pc, "%d%%", GS.swPct);
     text_draw(GS.swFixed ? T("Fixed") : pc, x + w / 2, ty + th + 10 * d, pl, 600, WHITE_A(255), 0, 0, ALIGN_CENTER);
+    gfx_opacity_pop();
+  }
+  /* the touch hold's chip, unless the keyboard hold's notice is already visible */
+  if (GS.chipA.v > 0.01f && a <= 0.001f) {
+    float st = 0, sb = 0, sl = 0, sr = 0;
+    form_safe(&st, &sb, &sl, &sr);
+    int p = ph_px(15);
+    float tw = text_width("2×", p, 700, 0), h = 18 * d + fmaxf(0, text_line_height(p) - 18 * d) + 18 * d,
+          w = 14 * d + 18 * d + 8 * d + tw + 18 * d, x = (W - w) / 2, y = st + 20 * d;
+    gfx_opacity_push(GS.chipA.v);
+    ph_pill(x, y, w, h);
+    icon_draw("p_ffx", x + 14 * d, y + (h - 18 * d) / 2, 18 * d, WHITE_A(255));
+    text_draw("2×", x + 14 * d + 18 * d + 8 * d, y + (h - text_line_height(p)) / 2, p, 700, WHITE_A(255), 0, 0,
+              ALIGN_LEFT);
     gfx_opacity_pop();
   }
   /* the pinch's toast, in the middle */
