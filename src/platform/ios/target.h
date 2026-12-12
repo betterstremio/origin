@@ -6,6 +6,7 @@
 #define SB_TARGET_H
 #define SB_PKG_KIND "_ios.ipa"
 #define SB_DL_SUFFIX ".dylib"
+#define SB_GAMEPAD 1 /* a game controller (MFi, Xbox, PlayStation) moves the focus: core/gamepad.c through SDL */
 #define SB_HAS_USB 0
 #define SB_HAS_CAST 0
 #define SB_HAS_DTS 0 /* mpv decodes DTS and TrueHD itself */
