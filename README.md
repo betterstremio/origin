@@ -47,7 +47,8 @@ Get the file for your device from [the latest release](https://github.com/better
 | Fire TV sticks, older boxes | `_android-armv7.apk` | Android 7.0 or later |
 | Android phones and tablets (beta) | `_android-phone-beta.apk` | Android 7.0 or later |
 | Windows PC | `_windows_setup.exe`, or `_windows_portable.zip` | Windows 10 or 11, 64-bit |
-| Mac (beta) | `_macos-arm64.dmg` | Apple Silicon (M1 or newer), macOS 11 or later |
+| Mac with Apple Silicon (beta) | `_macos-arm64.dmg` | M1 or newer, macOS 11 or later |
+| Mac with an Intel chip (beta) | `_macos-intel.dmg` | macOS 11 or later |
 | iPhone and iPad (sideloaded) | `_ios.ipa` | iOS 15 or later; sign it with AltStore, SideStore or Sideloadly |
 | Apple TV (sideloaded) | `_tvos.ipa` | tvOS 15 or later; sign it with your own Apple ID (Xcode's Devices window or a sideloading tool that does tvOS) |
 | Samsung TV (preview, not yet run on a Samsung TV) | `_tizen-beta.tpk` | Tizen 4 or later |
@@ -135,7 +136,7 @@ Settings and sign-in are kept in `%LOCALAPPDATA%\io.github.betterstremio.origin`
 <details>
 <summary><b>Mac (beta)</b></summary>
 
-1. Open the DMG and drag Origin to Applications. It runs on Apple Silicon Macs (M1 and newer), not on Intel Macs.
+1. Open the DMG and drag Origin to Applications. Macs with Apple Silicon (M1 and newer) use `_macos-arm64.dmg`, Macs with an Intel chip `_macos-intel.dmg` (Apple menu > About This Mac says which).
 2. The app is not signed with an Apple Developer ID. Before you open it the first time, open Terminal and run `xattr -dr com.apple.quarantine /Applications/Origin.app`. Without this, macOS may refuse to open it, and on macOS 26 even Open Anyway in System Settings can leave Origin bouncing in the Dock with no window. If that already happened, quit it first (Option-Command-Esc, Force Quit), then run the command. To check a download, compare its SHA-256 with the `.sha256` file next to it in the release.
 3. The keyboard stands in for the remote: arrows, Return and Escape, Space to play and pause. Command-F searches, Control-Command-F or F11 is fullscreen, and Command-Q quits.
 

@@ -26,7 +26,7 @@
 	<string>public.app-category.entertainment</string>
 	<key>LSArchitecturePriority</key>
 	<array>
-		<string>arm64</string>
+		<string>@ARCH@</string>
 	</array>
 	<key>LSMinimumSystemVersion</key>
 	<string>11.0</string>

@@ -379,7 +379,7 @@ static Setting audS[3];
 static Setting lookS[7];
 static Setting tabS[5];
 static Setting langS[2];
-static Setting keyS[5];
+static Setting keyS[6]; /* (collections, TMDB key, remove it, the Nuvio key, Trakt, remove it) */
 static Setting addonS[MAX_ADDON_ROWS];
 static Setting acctS[1];
 static Setting supS[8];
@@ -675,10 +675,12 @@ static int keys_opts(void) {
     else if (tmdbOn)
       set_act(&keyS[n++], "__tmdbOff", "Remove your TMDB key",
               "For You stops and titles go back to English until you add one again");
-    if (nvHas && !nv)
+    /* (with no key here it is offered before a sync has seen the account's: asked for when chosen) */
+    if ((nvHas || (!tmdbOn && acct_is_nuvio())) && !nv)
       set_act(&keyS[n++], "__tmdbNuvio", "Use the key from your Nuvio account",
-              tmdbOn ? "Your Nuvio account has a TMDB key too. OK to use it instead of yours"
-                     : "Your Nuvio account has a TMDB key. OK to use it");
+              tmdbOn  ? "Your Nuvio account has a TMDB key too. OK to use it instead of yours"
+              : nvHas ? "Your Nuvio account has a TMDB key. OK to use it"
+                      : "OK to get the TMDB key from your Nuvio account");
   }
   if (!trakt_builtin())
     set_act(&keyS[n++], "__trakt", "Ratings and reviews",
@@ -1047,11 +1049,12 @@ static char rankSig[640];
    returns 1 then */
 static int rank_refresh(void) {
   char sig[640];
-  snprintf(sig, sizeof sig, "%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%u", store_get("autoBestRank", "picture"),
+  snprintf(sig, sizeof sig, "%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%u|%d", store_get("autoBestRank", "picture"),
            store_get("autoBestOrder", ""), store_get("autoBestNoLang", "play"),
            store_get("enableDefaultAudioTrack", "true"), store_get("defaultAudioTrack", "eng"),
            store_get("forceOrigAudio", "false"), store_get("autoBestMode", "best"), store_get("prefRes", "auto"),
-           store_get("prefQuality", QUAL_ALL), store_get("prefStreamType", "both"), i18n_gen());
+           store_get("prefQuality", QUAL_ALL), store_get("prefStreamType", "both"), i18n_gen(),
+           best_switch_on()); /* (autoplay on or off: its rows come and go) */
   if (!strcmp(sig, rankSig))
     return 0;
   snprintf(rankSig, sizeof rankSig, "%s", sig);
@@ -1132,7 +1135,7 @@ static void play_layout(void) {
   for (int i = PB_ORIG; i < PB_N; i++)
     prefS[np++] = prefBase[i];
   autoS[na++] = autoBase[AB_ON]; /* the best stream first */
-  if (best_on()) {
+  if (best_switch_on()) {
     autoS[na++] = autoBase[AB_MODE]; /* how it is picked, right under it while it is on */
     if (strcmp(store_get("autoBestMode", "best"), "first")) { /* its ranking, only for the app's own pick */
       if (lw && rank_by_lang())
@@ -1272,7 +1275,7 @@ static void build(void) {
   set_s(&playBase[2], "aspectMode", "Picture size", "Original, fill the screen or zoom", ASPECT, 3, "fit");
   set_s(&playBase[3], "bgTrailer", "Background trailers", "A trailer plays in the focused card after a few seconds", OO,
         2, bgt_default_on());
-  set_s(&autoBase[AB_ON], "autoBest", "Play automatically", "", OO, 2, "false");
+  set_s(&autoBase[AB_ON], "autoBest", "Play automatically", "", OO, 2, SB_BEST_ON_BY_DEFAULT ? "true" : "false");
   set_s(&autoBase[AB_MODE], "autoBestMode", "Pick", BEST_FIRST_DS, BESTM, 2, "best");
   autoBase[AB_MODE].sub = 1; /* (right under the best stream's switch while it is on: play_layout) */
   set_s(&autoBase[AB_NOLANG], "autoBestNoLang", "No stream in the language", "", NOLANGM, 2, "play");
@@ -1446,6 +1449,8 @@ static const char *cur_val(const Setting *o) {
   }
   if (!strcmp(o->k, "__bestLang"))
     return rank_by_lang() ? "true" : "false";
+  if (!strcmp(o->k, "autoBest"))
+    return best_switch_on() ? "true" : "false"; /* (what Play uses: unset or "" is the platform's default) */
   const char *v = store_get(o->k, o->d);
   return o == &lookS[0] && !strcmp(v, "duo") ? "adaptive" : v;
 }
@@ -1739,7 +1744,7 @@ static void ab_tick(void) {
   char d[192];
   if (best_speed_busy())
     snprintf(d, sizeof d, "%s", T("Testing your speed. Stay here a few seconds"));
-  else if (best_on())
+  else if (best_switch_on() && best_net_mbps() > 0) /* (on but never measured: the words of the switch alone) */
     snprintf(d, sizeof d, "%s",
              T1("Set for {n} Mbps. New network? Switch off and on again", "n", store_get("netMbps", "0")));
   else
@@ -1793,6 +1798,8 @@ static void set_val(Setting *o, const char *v, int dir) {
         T("Use it anyway"), T("Cancel"), on_title_warned, NULL);
     return;
   }
+  if (!strcmp(o->k, "autoBest") && !strcmp(v, cur_val(o)))
+    return; /* already so (Right on a switch on by default): nothing stored, so the line is still measured later */
   if (strcmp(store_get(o->k, o->d ? o->d : ""), v)) {
     sound_play(SND_TOGGLE);
   } /* a switch or a choice: its own tone, and the glows feel it */
