@@ -508,7 +508,13 @@ static void action_tile(const char *icon, const char *label, float x, float y, f
   int pr = touch_pressed(NULL, act, 0, 0);
   gfx_rrect(x, y, w, 56, 12, on ? WHITE_A(46) : pr ? WHITE_A(60) : WHITE_A(26));
   icon_draw(icon, x + w / 2 - 11, y + 8, 22, pr ? WHITE_A(150) : PH_TXT);
-  text_draw(label, x + w / 2, y + 36, PH_TX_SMALL - 1, 600, pr ? WHITE_A(150) : PH_TXT2, 0, w - 8, ALIGN_CENTER);
+  /* the name keeps its size when it fits; when it does not (four tiles on a narrow phone, "Up to date" in a long
+     language) it shrinks, down to 9 dp, before it is cut with an ellipsis */
+  int px = PH_TX_SMALL - 1;
+  while (px > 9 && text_width(label, px, 600, 0) > w - 8)
+    px--;
+  text_draw(label, x + w / 2, y + 36 + (PH_TX_SMALL - 1 - px) / 2, px, 600, pr ? WHITE_A(150) : PH_TXT2, 0, w - 8,
+            ALIGN_CENTER);
   hit_act(x, y, w, 56, act, 0, 0);
 }
 static float episodes_draw(float y, float bottom) {
