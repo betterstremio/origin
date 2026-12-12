@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 const char *store_get(const char *k, const char *d) {
@@ -48,6 +49,56 @@ int main(void) {
   assert(!strcmp(T("Mid only"), "m"));
   assert(!strcmp(T("Zeta only"), "z"));
   assert(!strcmp(T("Not there"), "Not there"));
+
+  /* a language with thousands of strings loads in linear time and a string read again keeps one entry */
+  {
+    char *big = malloc(1 << 20), *o = big;
+    o += sprintf(o, "{");
+    for (int i = 0; i < 20000; i++)
+      o += sprintf(o, "%s\"key %d\":\"value %d\"", i ? "," : "", i, i);
+    o += sprintf(o, "}");
+    put(dir, "fr.json", big);
+    free(big);
+    put(dir, "fr.over.json", "{\"key 7\":\"over\",\"key 19999\":\"last\"}");
+    clock_t t0 = clock();
+    assert(i18n_init(dir, "fr"));
+    double ms = (double)(clock() - t0) * 1000 / CLOCKS_PER_SEC;
+    assert(!strcmp(T("key 0"), "value 0"));
+    assert(!strcmp(T("key 7"), "over"));
+    assert(!strcmp(T("key 19999"), "last"));
+    assert(!strcmp(T("key 12345"), "value 12345"));
+    assert(!strcmp(i18n_key_of("value 8"), "key 8"));
+    assert(ms < 1500); /* 20000 strings took minutes in the list-walking merge on a TV; this is a few ms */
+  }
+  /* plural categories (CLDR) and Tn */
+  assert(i18n_plural("en", 1) == PLURAL_ONE && i18n_plural("en", 2) == PLURAL_OTHER &&
+         i18n_plural("en", 0) == PLURAL_OTHER);
+  assert(i18n_plural("fr", 0) == PLURAL_ONE && i18n_plural("fr", 2) == PLURAL_OTHER);
+  assert(i18n_plural("ru", 1) == PLURAL_ONE && i18n_plural("ru", 21) == PLURAL_ONE &&
+         i18n_plural("ru", 11) == PLURAL_MANY);
+  assert(i18n_plural("ru", 2) == PLURAL_FEW && i18n_plural("ru", 24) == PLURAL_FEW &&
+         i18n_plural("ru", 12) == PLURAL_MANY);
+  assert(i18n_plural("ru", 5) == PLURAL_MANY && i18n_plural("ru", 100) == PLURAL_MANY &&
+         i18n_plural("ru", 101) == PLURAL_ONE);
+  assert(i18n_plural("pl", 1) == PLURAL_ONE && i18n_plural("pl", 21) == PLURAL_MANY &&
+         i18n_plural("pl", 22) == PLURAL_FEW);
+  assert(i18n_plural("pl", 12) == PLURAL_MANY && i18n_plural("pl", 5) == PLURAL_MANY);
+  assert(i18n_plural("ar", 0) == PLURAL_ZERO && i18n_plural("ar", 1) == PLURAL_ONE &&
+         i18n_plural("ar", 2) == PLURAL_TWO);
+  assert(i18n_plural("ar", 3) == PLURAL_FEW && i18n_plural("ar", 10) == PLURAL_FEW &&
+         i18n_plural("ar", 11) == PLURAL_MANY);
+  assert(i18n_plural("ar", 99) == PLURAL_MANY && i18n_plural("ar", 100) == PLURAL_OTHER &&
+         i18n_plural("ar", 103) == PLURAL_FEW);
+  put(dir, "ru.json",
+      "{\"{n} years ago\":\"{n} лет назад\",\"{n} years ago#one\":\"{n} год назад\",\"{n} years ago#few\":\"{n} года назад\"}");
+  assert(i18n_init(dir, "ru"));
+  assert(!strcmp(Tn("{n} years ago", 21), "21 год назад"));
+  assert(!strcmp(Tn("{n} years ago", 3), "3 года назад"));
+  assert(!strcmp(Tn("{n} years ago", 7), "7 лет назад"));
+  assert(!strcmp(Tn("{n} years ago", 11), "11 лет назад"));
+  assert(!strcmp(Tn("{n} years", 3), "3 years")); /* a string with no entry stays English */
+  assert(i18n_init(dir, "en"));
+  assert(!strcmp(Tn("{n} years ago", 3), "3 years ago"));
   char cmd[600];
   snprintf(cmd, sizeof cmd, "rm -rf %s", dir);
   assert(!system(cmd));
