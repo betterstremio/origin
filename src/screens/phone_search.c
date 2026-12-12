@@ -55,6 +55,12 @@ static void sug_act(int i, int b) {
     scroller_set(&Q.page, 0);
   }
 }
+static void scope_act(int a, int b) {
+  (void)a;
+  (void)b;
+  search_set_live_only(!search_live_only());
+  scroller_set(&Q.page, 0);
+}
 static void res_tap(int i, int b) {
   (void)b;
   const ItemList *l = search_results();
@@ -131,7 +137,8 @@ static void draw(void) {
     icon_draw("ph_close", fx + fw - 30, fy + fh / 2 - 8, 16, PAGE | 0xff000000u);
     hit_act(fx + fw - 44, fy, 44, fh, clear_act, 0, 0);
   } else {
-    text_draw(T("Films, series, people"), tx, ty, PH_TX_BODY + 2, 500, PH_TXT2, 0, fw - 60, ALIGN_LEFT);
+    text_draw(search_live_only() ? T("Search channels") : T("Films, series, people"), tx, ty, PH_TX_BODY + 2, 500,
+              PH_TXT2, 0, fw - 60, ALIGN_LEFT);
     if (Q.typing && fmod(app_now(), 1.0) < 0.6)
       gfx_rect(tx, fy + 12, 2, fh - 24, ACC | 0xff000000u);
   }
@@ -139,11 +146,21 @@ static void draw(void) {
   float y = fy + fh + 12;
   /* the suggested names */
   const char *sg[8];
-  int ns = *q ? search_sug_list(sg, 8) : 0;
-  if (ns) {
+  int ns = *q ? search_sug_list(sg, 8) : 0, live = search_live_only();
+  if (ns || live || sb_live_available()) {
     float cx = PH_M - Q.chips.off, c0 = cx;
     touch_region(0, y, SB_W, 36, &Q.chips, NULL);
     gfx_clip_push(0, y - 2, SB_W, 40);
+    { /* the Live TV scope: only channels, no IMDb */
+      const char *w = T("Live TV only");
+      float cw = text_width(w, PH_TX_SMALL + 1, 600, 0) + 26;
+      int pr = touch_pressed(NULL, scope_act, 0, 0);
+      gfx_rrect(cx, y, cw, 32, 16, live ? RGB(0xd9, 0xd9, 0xd9) : pr ? WHITE_A(60) : WHITE_A(20));
+      text_draw(w, cx + cw / 2, y + 16 - text_line_height(PH_TX_SMALL + 1) / 2.0f, PH_TX_SMALL + 1, 600,
+                live ? RGB(0x14, 0x14, 0x14) : PH_TXT, 0, cw - 16, ALIGN_CENTER);
+      hit_act(cx, y, cw, 32, scope_act, 0, 0);
+      cx += cw + 8;
+    }
     for (int i = 0; i < ns; i++) {
       float w = text_width(sg[i], PH_TX_SMALL + 1, 600, 0) + 26;
       if (w > 220)
@@ -166,7 +183,10 @@ static void draw(void) {
   int cols = (int)((SB_W - 2 * PH_M + 8) / 126);
   if (cols < 3)
     cols = 3;
-  float gap = 8, cw = (SB_W - 2 * PH_M - (cols - 1) * gap) / cols, ch = cw * 1.5f, rowH = ch + 34;
+  if (live) /* channels: 16:9 tiles, two a row (their name is on the tile) */
+    cols = (int)((SB_W - 2 * PH_M + 8) / 220) < 2 ? 2 : (int)((SB_W - 2 * PH_M + 8) / 220);
+  float gap = 8, cw = (SB_W - 2 * PH_M - (cols - 1) * gap) / cols, ch = live ? cw * 9 / 16 : cw * 1.5f,
+        rowH = live ? ch + 8 : ch + 34;
   float gy = top + 4 - Q.page.off;
   for (int i = 0; i < l->n; i++) {
     int r = i / cols, c = i % cols;
@@ -175,15 +195,22 @@ static void draw(void) {
       continue;
     int pr = touch_pressed(NULL, res_tap, i, 0);
     phone_press_scale(pr, x, yy, cw, ch);
-    phone_poster(&l->items[i], x, yy, cw, ch);
+    if (live)
+      phone_wide(&l->items[i], x, yy, cw, ch);
+    else
+      phone_poster(&l->items[i], x, yy, cw, ch);
     gfx_scale_pop();
-    text_draw(l->items[i].name, x, yy + ch + 6, PH_TX_SMALL, 600, PH_TXT2, 0, cw, ALIGN_LEFT);
+    if (!live)
+      text_draw(l->items[i].name, x, yy + ch + 6, PH_TX_SMALL, 600, PH_TXT2, 0, cw, ALIGN_LEFT);
     hit_add_hold(x, yy, cw, ch + 24, NULL, res_tap, res_hold, i, 0);
   }
   float end = gy + ((l->n + cols - 1) / cols) * rowH;
   if (!l->n) {
-    const char *m = !*q ? T("Search your addons and IMDb") : search_busy() ? T("Searching…") : T("Nothing found.");
-    text_draw(m, SB_W / 2, top + 40, PH_TX_BODY, 600, PH_TXT2, 0, SB_W - 32, ALIGN_CENTER);
+    const char *m = live && !sb_live_search_available() ? T("None of your Live TV addons can search channels")
+                    : !*q           ? (live ? T("Search channels") : T("Search your addons and IMDb"))
+                    : search_busy() ? T("Searching…")
+                                    : T("Nothing found.");
+    text_draw_wrapped(m, SB_W / 2, top + 40, SB_W - 32, 3, PH_TX_BODY, 600, PH_TXT2, 0, ALIGN_CENTER, 0);
   } else if (search_busy())
     text_draw(T("Searching…"), SB_W / 2, end + 8, PH_TX_SMALL, 600, PH_TXT2, 0, 0, ALIGN_CENTER);
   gfx_clip_pop();

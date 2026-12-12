@@ -401,7 +401,7 @@ static struct {
     float delay, oldW;
   } chip[8];
   int nchip; /* old, xAt, oldW: the words before a change, crossfading */
-  double seekT, seekCommitAt, lastKeyAt;
+  double seekT, seekFrom, seekCommitAt, lastKeyAt;
   int seekDir, rep, skm, skOn;
   char seekTxt[48];
   double seekTxtUntil;
@@ -3621,7 +3621,7 @@ static void toggle(void) {
   }
 }
 
-/* ---- seeking: presses add up and commit 1.2 s after the last one ---- */
+/* ---- seeking: feedback from the run's starting position, committed 1.2 s after the last press ---- */
 static void seek_by(int dir) {
   double d = dur();
   if (d <= 0) {
@@ -3637,7 +3637,9 @@ static void seek_by(int dir) {
   P.lastKeyAt = n;
   P.seekDir = dir;
   step *= P.rep < 4 ? 1 : P.rep < 10 ? 3 : 6;
-  double base = P.seekT >= 0 ? P.seekT : video_time();
+  if (P.seekT < 0)
+    P.seekFrom = video_time();
+  double base = P.seekT >= 0 ? P.seekT : P.seekFrom;
   P.seekT = base + dir * step;
   if (P.seekT < 0)
     P.seekT = 0;
@@ -3647,7 +3649,8 @@ static void seek_by(int dir) {
     P.skm = 1;
   else
     arm_hide();
-  int dd = (int)(P.seekT - video_time() + (P.seekT >= video_time() ? 0.5 : -0.5)), a = dd < 0 ? -dd : dd;
+  double delta = P.seekT - P.seekFrom;
+  int dd = (int)(delta + (delta >= 0 ? 0.5 : -0.5)), a = dd < 0 ? -dd : dd;
   char m[16], s[16];
   snprintf(m, sizeof m, "%d", a / 60);
   snprintf(s, sizeof s, "%d", a % 60);
