@@ -7,7 +7,7 @@ OUT="${OUT:-$ROOT/build}"
 mkdir -p "$OUT"
 if ! command -v python3 >/dev/null; then echo "SKIPPED netproto: python3 not found"; exit 0; fi
 "${CC:-cc}" -std=c11 -D_GNU_SOURCE -I"$ROOT/src" -I"$ROOT/third_party/cjson" \
-  -I"$ROOT/src/platform/desktop" -include target.h ${SB_ASAN:+-g -fsanitize=address,undefined} $(sdl2-config --cflags) ${EXTRA_CFLAGS:-} "$ROOT/src/core/net.c" \
+  -I"$ROOT/src/platform/desktop" -include target.h ${SB_ASAN:+-g -fsanitize=address,undefined} $(sdl2-config --cflags) ${EXTRA_CFLAGS:-} \
   "$ROOT/third_party/cjson/cJSON.c" "$ROOT/tests/netproto/netproto_test.c" -lcurl -ldl -lpthread -lz \
   -o "$OUT/netproto_test"
 PORT=$((20000 + RANDOM % 20000))

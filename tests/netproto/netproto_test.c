@@ -1,7 +1,7 @@
 /* Every transfer in net.c speaks HTTP or HTTPS and follows redirects only to those: an address from an addon (or a
    redirect from one) naming file://, ftp:// and the like fails, however it is fetched. Against
    tests/netproto/server.py. Run by tests/netproto/run.sh. */
-#include "core/net.h"
+#include "../../src/core/net.c"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -91,7 +91,50 @@ static int sync_none(const char *url) {
   free(b);
   return none;
 }
+#if LIBCURL_VERSION_NUM >= 0x075500
+static CURLoption rejectString;
+#endif
+static int rejectLegacyDirect, rejectLegacyRedirects, legacySets;
+
+#if defined(__GNUC__) || defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+#endif
+static CURLcode set_policy_option(CURL *c, CURLoption option, ...) {
+  (void)c;
+#if LIBCURL_VERSION_NUM >= 0x075500
+  if (option == rejectString)
+    return CURLE_UNKNOWN_OPTION;
+#endif
+  if (option == CURLOPT_PROTOCOLS || option == CURLOPT_REDIR_PROTOCOLS) {
+    legacySets++;
+    if ((option == CURLOPT_PROTOCOLS && rejectLegacyDirect) ||
+        (option == CURLOPT_REDIR_PROTOCOLS && rejectLegacyRedirects))
+      return CURLE_UNKNOWN_OPTION;
+  }
+  return CURLE_OK;
+}
+#if defined(__GNUC__) || defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
+static void check_policy_setup(void) {
+  f_easy_setopt = set_policy_option;
+#if LIBCURL_VERSION_NUM >= 0x075500
+  verdict("two accepted string options are enough", http_only(NULL) && !legacySets);
+  rejectString = CURLOPT_REDIR_PROTOCOLS_STR;
+#endif
+  verdict("fallback applies both legacy options", http_only(NULL) && legacySets == 2);
+  rejectLegacyRedirects = 1;
+  Req r = { 0 };
+  struct curl_slist *headers = NULL;
+  verdict("a rejected redirect option prevents request setup", !prepare(NULL, &r, &headers));
+  rejectLegacyRedirects = 0;
+  rejectLegacyDirect = 1;
+  verdict("a rejected direct option prevents request setup", !prepare(NULL, &r, &headers));
+  f_easy_setopt = NULL;
+}
 int main(int argc, char **argv) {
+  check_policy_setup();
   int port = argc > 1 ? atoi(argv[1]) : 8082;
   char u[160];
   if (!net_init(NULL)) {

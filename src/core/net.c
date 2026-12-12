@@ -388,12 +388,17 @@ static int fix_down(const char *url) {
   pthread_mutex_unlock(&fxMu);
   return down;
 }
+static int http_only(CURL *c);
 /* one DoH lookup of FIX_HOSTS[i]'s IPv4 address. 1: out (with its TTL in s) */
 static int doh_query(const char *name, const char *server, const char *ipA, const char *ipB, const char *path,
                      char *out, size_t cap, long *ttl) {
   CURL *c = f_easy_init();
   if (!c)
     return 0;
+  if (!http_only(c)) {
+    f_easy_cleanup(c);
+    return 0;
+  }
   Req r;
   memset(&r, 0, sizeof r);
   char url[256], ra[96];
@@ -679,22 +684,22 @@ static void net_stats(CURL *c, CURLcode rc, double waitMs) {
    address (or a redirect from one) is otherwise handed to libcurl whole: the system libcurl on a TV also speaks FTP,
    gopher, dict, tftp... and reads file://, so a hostile address could make the device talk to a host on the LAN or read
    a local file. The _STR options came with libcurl 7.85; an older one on a TV takes the number masks */
-static void http_only(CURL *c) {
+static int http_only(CURL *c) {
 #if LIBCURL_VERSION_NUM >= 0x075500
-  if (f_easy_setopt(c, CURLOPT_PROTOCOLS_STR, "http,https") == CURLE_OK) {
-    f_easy_setopt(c, CURLOPT_REDIR_PROTOCOLS_STR, "http,https");
-    return;
-  }
+  if (f_easy_setopt(c, CURLOPT_PROTOCOLS_STR, "http,https") == CURLE_OK &&
+      f_easy_setopt(c, CURLOPT_REDIR_PROTOCOLS_STR, "http,https") == CURLE_OK)
+    return 1;
 #endif
 #if defined(__GNUC__) || defined(__clang__)
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wdeprecated-declarations"
 #endif
-  f_easy_setopt(c, CURLOPT_PROTOCOLS, (long)(CURLPROTO_HTTP | CURLPROTO_HTTPS));
-  f_easy_setopt(c, CURLOPT_REDIR_PROTOCOLS, (long)(CURLPROTO_HTTP | CURLPROTO_HTTPS));
+  CURLcode direct = f_easy_setopt(c, CURLOPT_PROTOCOLS, (long)(CURLPROTO_HTTP | CURLPROTO_HTTPS));
+  CURLcode redirects = f_easy_setopt(c, CURLOPT_REDIR_PROTOCOLS, (long)(CURLPROTO_HTTP | CURLPROTO_HTTPS));
 #if defined(__GNUC__) || defined(__clang__)
 #pragma GCC diagnostic pop
 #endif
+  return direct == CURLE_OK && redirects == CURLE_OK;
 }
 static int append_header(struct curl_slist **hs, const char *line) {
   struct curl_slist *next = f_slist_append(*hs, line);
@@ -704,10 +709,11 @@ static int append_header(struct curl_slist **hs, const char *line) {
   return 1;
 }
 static int prepare(CURL *c, Req *r, struct curl_slist **hs) {
+  if (!http_only(c))
+    return 0;
   if (share)
     f_easy_setopt(c, CURLOPT_SHARE, share);
   f_easy_setopt(c, CURLOPT_URL, r->url);
-  http_only(c);
   f_easy_setopt(c, CURLOPT_WRITEFUNCTION, on_data);
   f_easy_setopt(c, CURLOPT_WRITEDATA, r);
   f_easy_setopt(c, CURLOPT_FOLLOWLOCATION, 1L);
@@ -1673,6 +1679,15 @@ static unsigned char *fetch_sync_once(const char *url, const char *hdr, const vo
     *len = 0;
     return NULL;
   }
+  if (!http_only(c)) {
+    if (!kept)
+      f_easy_cleanup(c);
+    *status = 0;
+    *len = 0;
+    if (early)
+      *early = 0; /* an unsupported policy will not improve after a retry */
+    return NULL;
+  }
   if (kept) {
     f_easy_setopt(c, CURLOPT_MAXCONNECTS, 6L); /* (the picture workers: posters, backgrounds and logos come from 4-6
                                                    hosts - TMDB, metahub's two, the addons' own - and with 2 kept a
@@ -1690,7 +1705,6 @@ static unsigned char *fetch_sync_once(const char *url, const char *hdr, const vo
   if (hs)
     f_easy_setopt(c, CURLOPT_HTTPHEADER, hs);
   f_easy_setopt(c, CURLOPT_URL, url);
-  http_only(c);
   f_easy_setopt(c, CURLOPT_WRITEFUNCTION, on_data);
   f_easy_setopt(c, CURLOPT_WRITEDATA, &r);
   f_easy_setopt(c, CURLOPT_FOLLOWLOCATION, 1L);
@@ -1806,9 +1820,12 @@ int net_stream_sync(const char *url, int timeoutMs, NetSink sink, void *ud) {
   CURL *c = f_easy_init();
   if (!c)
     return 0;
+  if (!http_only(c)) {
+    f_easy_cleanup(c);
+    return 0;
+  }
   StreamCtx x = { sink, ud, 0 };
   f_easy_setopt(c, CURLOPT_URL, url);
-  http_only(c);
   f_easy_setopt(c, CURLOPT_WRITEFUNCTION, stream_data);
   f_easy_setopt(c, CURLOPT_WRITEDATA, &x);
   f_easy_setopt(c, CURLOPT_XFERINFOFUNCTION, stream_poll);
@@ -1876,6 +1893,10 @@ int net_pipe_sync(const char *url, const char *headers, int head, NetHdrSink hs,
   CURL *c = f_easy_init();
   if (!c)
     return 0;
+  if (!http_only(c)) {
+    f_easy_cleanup(c);
+    return 0;
+  }
   PipeCtx x = { hs, sink, ud, 0 };
   struct curl_slist *sl = NULL;
   char *hd = headers ? strdup(headers) : NULL;
@@ -1887,7 +1908,6 @@ int net_pipe_sync(const char *url, const char *headers, int head, NetHdrSink hs,
       sl = f_slist_append(sl, h);
   }
   f_easy_setopt(c, CURLOPT_URL, url);
-  http_only(c);
   f_easy_setopt(c, CURLOPT_HEADERFUNCTION, pipe_hdr);
   f_easy_setopt(c, CURLOPT_HEADERDATA, &x);
   f_easy_setopt(c, CURLOPT_WRITEFUNCTION, pipe_data);
@@ -2127,6 +2147,12 @@ int net_range_get(NetRange *h, const char *url, long long start, long len, unsig
     *httpStatus = 0;
   if (!h || len <= 0 || start < 0 || start > LLONG_MAX - len)
     return NR_NET;
+  CURL *c = h->c;
+  if (!http_only(c)) {
+    h->loc[0] = 0;
+    snprintf(h->why, sizeof h->why, "could not restrict libcurl to HTTP and HTTPS");
+    return NR_NET;
+  }
   RangeCtx r;
   memset(&r, 0, sizeof r);
   r.buf = malloc(len);
@@ -2140,9 +2166,7 @@ int net_range_get(NetRange *h, const char *url, long long start, long len, unsig
   r.isRange = start > 0; /* asked from past the start: a 200 means no Range support */
   char rg[64];
   snprintf(rg, sizeof rg, "%lld-%lld", start, start + len - 1);
-  CURL *c = h->c;
   f_easy_setopt(c, CURLOPT_URL, url);
-  http_only(c);
   f_easy_setopt(c, CURLOPT_RANGE, rg);
   f_easy_setopt(c, CURLOPT_HEADERFUNCTION, range_hdr);
   f_easy_setopt(c, CURLOPT_HEADERDATA, &r);
