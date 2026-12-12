@@ -32,8 +32,8 @@ public final class SbUpdater {
     static final String ACTION = "tv.stremioorigin.app.INSTALL_STATUS";
     static volatile String state = "0|";
     static volatile boolean busy;
-    static File ready;                 // a checked APK waiting for the permission
-    static boolean waitingPermission;
+    static volatile File ready;        // a checked APK waiting for the permission (set on the download thread, read on the UI thread)
+    static volatile boolean waitingPermission;
     static BroadcastReceiver receiver;
     static volatile String otherPkg;   // the APK's package when it is not ours (the 2.1.12 bridge): opened once installed
 
@@ -44,16 +44,25 @@ public final class SbUpdater {
         Activity a = MainActivity.self; if (a == null) return false;
         busy = true; state = "0|Downloading…";
         new Thread(() -> {
+            File f = new File(a.getCacheDir(), "update-" + version + ".apk");
             try {
-                File f = new File(a.getCacheDir(), "update-" + version + ".apk");
+                dropOld(a.getCacheDir(), f);
                 download(url, f);
                 String got = sha256(f);
                 if (!got.equalsIgnoreCase(sha)) { f.delete(); fail("the download is damaged (checksum " + got.substring(0, 12) + "… instead of " + sha.substring(0, Math.min(12, sha.length())) + "…)"); return; }
                 Log.i(TAG, "update: " + f.length() + " bytes, checksum ok");
-                a.runOnUiThread(() -> install(a, f));
-            } catch (Exception e) { Log.w(TAG, "update download", e); fail(e.getMessage() != null ? e.getMessage() : e.toString()); }
+                install(a, f);   // here, not on the UI thread: it copies the whole APK into the installer's session, seconds on a TV's flash
+            } catch (Exception e) { Log.w(TAG, "update download", e); f.delete(); fail(e.getMessage() != null ? e.getMessage() : e.toString()); }
         }, "sb-update").start();
         return true;
+    }
+    // the APKs of earlier updates (and a half-written one): nothing else removes them, and a TV box has little room
+    static void dropOld(File dir, File keep) {
+        File[] old = dir.listFiles((d, n) -> n.startsWith("update-") && n.endsWith(".apk"));
+        if (old != null) for (File o : old) if (!o.equals(keep)) o.delete();
+    }
+    static void deleteSource(File f) {
+        if (!f.delete() && f.exists()) Log.w(TAG, "update: could not remove the cached APK");
     }
     static void fail(String why) { state = "-|" + why; busy = false; }
 
@@ -85,11 +94,18 @@ public final class SbUpdater {
         if (Build.VERSION.SDK_INT >= 26 && !a.getPackageManager().canRequestPackageInstalls()) {
             ready = f; waitingPermission = true; state = "1|Allow installs from Origin, then come back";
             try { a.startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + a.getPackageName()))); }
-            catch (Exception e) { fail("this device does not let apps install updates: install the APK by hand"); }
+            catch (Exception e) {
+                waitingPermission = false;
+                ready = null;
+                deleteSource(f);
+                fail("this device does not let apps install updates: install the APK by hand");
+            }
             return;
         }
+        PackageInstaller pi = null;
+        int id = -1;
         try {
-            PackageInstaller pi = a.getPackageManager().getPackageInstaller();
+            pi = a.getPackageManager().getPackageInstaller();
             PackageInstaller.SessionParams p = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
             // the APK's own package: the new-id app (src/core/update.c) is installed beside this one, not over it
             PackageInfo ai = a.getPackageManager().getPackageArchiveInfo(f.getAbsolutePath(), 0);
@@ -98,17 +114,30 @@ public final class SbUpdater {
             if (otherPkg != null) Log.i(TAG, "update: installing " + pkg + " beside this app");
             p.setAppPackageName(pkg); p.setSize(f.length());
             if (Build.VERSION.SDK_INT >= 31 && otherPkg == null) p.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED);
-            int id = pi.createSession(p);
+            id = pi.createSession(p);
             try (PackageInstaller.Session s = pi.openSession(id)) {
                 try (InputStream in = new FileInputStream(f); OutputStream o = s.openWrite("base.apk", 0, f.length())) {
-                    byte[] b = new byte[65536]; int r; while ((r = in.read(b)) > 0) o.write(b, 0, r); s.fsync(o); }
-                register(a);
+                    byte[] b = new byte[65536];
+                    int r;
+                    while ((r = in.read(b)) > 0) o.write(b, 0, r);
+                    s.fsync(o);
+                }
+                deleteSource(f); // The installer session has its own complete copy.
+                register(a.getApplicationContext());
                 Intent i = new Intent(ACTION).setPackage(a.getPackageName());
                 PendingIntent pend = PendingIntent.getBroadcast(a, id, i, PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0));
+                state = "1|Installing…";
                 s.commit(pend.getIntentSender());
             }
-            state = "1|Installing…";
-        } catch (Exception e) { Log.w(TAG, "update install", e); fail(e.getMessage() != null ? e.getMessage() : e.toString()); }
+        } catch (Exception e) {
+            if (id >= 0) {
+                try { pi.abandonSession(id); }
+                catch (Exception abandon) { Log.w(TAG, "update: could not abandon the session", abandon); }
+            }
+            deleteSource(f);
+            Log.w(TAG, "update install", e);
+            fail(e.getMessage() != null ? e.getMessage() : e.toString());
+        }
     }
     static void register(Context c) {
         if (receiver != null) return;
@@ -144,7 +173,14 @@ public final class SbUpdater {
     }
     static void onResume(Activity a) {
         if (!waitingPermission || ready == null) return;
-        if (Build.VERSION.SDK_INT >= 26 && !a.getPackageManager().canRequestPackageInstalls()) { fail("installs from this app are not allowed"); waitingPermission = false; return; }
-        waitingPermission = false; File f = ready; ready = null; install(a, f);
+        waitingPermission = false;
+        File f = ready;
+        ready = null;
+        if (Build.VERSION.SDK_INT >= 26 && !a.getPackageManager().canRequestPackageInstalls()) {
+            deleteSource(f);
+            fail("installs from this app are not allowed");
+            return;
+        }
+        new Thread(() -> install(a, f), "sb-update").start();   // (the copy into the installer is off the UI thread)
     }
 }

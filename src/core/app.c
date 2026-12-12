@@ -6,6 +6,7 @@
 #include "core/store.h"
 #include "core/i18n.h"
 #include "ui/shared.h"
+#include "ui/osk.h"
 #include "ui/orbs.h"
 #include "ui/widgets.h"
 #include "ui/sound.h"
@@ -2682,6 +2683,9 @@ void app_tick(float dt) {
   FRAME++;
   ptr_frame();
   touch_tick();
+  if (nkb_on() && SDL_IsTextInputActive() && nkb_lost())
+    nkb_close(); /* the TV's keyboard went (Done, Menu) without the app closing it: whatever field had it stops typing
+                  */
   {
     static int swelled;
     if (app_hold_progress() > 0 && !swelled) {

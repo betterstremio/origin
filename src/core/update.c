@@ -318,6 +318,7 @@ static int auto_on(void) {
   return strcmp(store_get("updAuto", "true"), "false") != 0;
 }
 static void on_releases(int st, const unsigned char *body, size_t len, void *ud);
+static int is_hex64(const char *s);
 static void on_manifest(int st, const unsigned char *body, size_t len, void *ud) {
   (void)len;
   int manual = (int)(size_t)ud;
@@ -327,8 +328,11 @@ static void on_manifest(int st, const unsigned char *body, size_t len, void *ud)
   cJSON *m = st == 200 ? cJSON_Parse((const char *)body) : NULL;
   cJSON *v = cJSON_GetObjectItemCaseSensitive(m, "version"), *u = cJSON_GetObjectItemCaseSensitive(m, "ipkUrl"),
         *h = cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(m, "ipkHash"), "sha256");
-  if (cJSON_IsString(v) && cJSON_IsString(u) && cJSON_IsString(h) && *v->valuestring && *u->valuestring &&
-      *h->valuestring) {
+  /* what the website names is held to what the release list's files are: a version x.y.z, an https address on
+     github.com, a SHA-256 as 64 hex digits (a development manifest from SB_UPD_MAN is not: it is a local server) */
+  int dev = getenv("SB_UPD_MAN") != NULL;
+  if (cJSON_IsString(v) && cJSON_IsString(u) && cJSON_IsString(h) && upd_ver_ok(v->valuestring) &&
+      (dev || upd_url_ok(u->valuestring)) && strlen(u->valuestring) < sizeof r.url && is_hex64(h->valuestring)) {
     size_t ul = strlen(u->valuestring);
     if (ul > PKG_KIND_LEN &&
         !strcmp(u->valuestring + ul - PKG_KIND_LEN,
@@ -337,7 +341,7 @@ static void on_manifest(int st, const unsigned char *body, size_t len, void *ud)
       const char *fn = strrchr(u->valuestring, '/');
       fn = fn ? fn + 1 : u->valuestring;
       r.newId = SB_BRIDGE && !strncmp(fn, SB_NEW_APP_ID "_", sizeof SB_NEW_APP_ID);
-      snprintf(r.ver, sizeof r.ver, "%s", v->valuestring);
+      upd_safe_name(v->valuestring, r.ver, sizeof r.ver); /* (a version that passed upd_ver_ok is its own safe name) */
       snprintf(r.url, sizeof r.url, "%s", u->valuestring);
       snprintf(r.sha, sizeof r.sha, "%s", h->valuestring);
       cJSON *ns = cJSON_GetObjectItemCaseSensitive(m, "notes"), *x;
