@@ -36,6 +36,8 @@
 	<true/>
 	<key>NSHumanReadableCopyright</key>
 	<string>GPL-3.0. Not affiliated with Stremio or Nuvio.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Origin reaches addons and media servers on your local network.</string>
 	<key>NSSupportsAutomaticGraphicsSwitching</key>
 	<true/>
 </dict>
