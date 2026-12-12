@@ -277,6 +277,30 @@ static void t_absurd(void) { /* numbers and dates of any size: no overflow, no g
   date = cJSON_CreateString("2026-01-01T00:00:99999999999Z");
   CHECK(nm_row_ms(date) == 0, "oversized timestamp fields are rejected");
   cJSON_Delete(date);
+  /* the ends of the supported range, and the leap-day rules, without a time_t on the way (32-bit targets) */
+  date = cJSON_CreateString("9999-12-31T23:59:59Z");
+  CHECK(nm_row_ms(date) == 253402300799000., "the last second of year 9999 is read");
+  cJSON_Delete(date);
+  date = cJSON_CreateString("0001-01-01T00:00:00Z");
+  CHECK(nm_row_ms(date) == -62135596800000., "the first second of year 1 is read");
+  cJSON_Delete(date);
+  date = cJSON_CreateString("2000-02-29T00:00:00Z");
+  CHECK(nm_row_ms(date) == 951782400000., "29 February 2000 exists");
+  cJSON_Delete(date);
+  const char *no_day[] = { "1900-02-29T00:00:00Z", "2100-02-29T00:00:00Z", "2026-04-31T00:00:00Z",
+                           "2026-13-01T00:00:00Z", "2026-00-10T00:00:00Z", "0000-01-01T00:00:00Z",
+                           "2026-01-01T25:00:00Z", "2026-01-01T00:60:00Z" };
+  for (size_t i = 0; i < sizeof no_day / sizeof no_day[0]; i++) {
+    date = cJSON_CreateString(no_day[i]);
+    CHECK(nm_row_ms(date) == 0, no_day[i]);
+    cJSON_Delete(date);
+  }
+  nm_ms_iso(253402300799000., iso, sizeof iso);
+  CHECK(!strcmp(iso, "9999-12-31T23:59:59.000Z"), "the last second of year 9999 is written");
+  nm_ms_iso(-62135596800000., iso, sizeof iso);
+  CHECK(!strcmp(iso, "0001-01-01T00:00:00.000Z"), "the first second of year 1 is written");
+  nm_ms_iso(951782400000., iso, sizeof iso);
+  CHECK(!strcmp(iso, "2000-02-29T00:00:00.000Z"), "29 February 2000 is written");
   nm_ms_iso(1e308, iso, 8);
   CHECK(strlen(iso) < 8, "a short buffer holds a whole string");
   cJSON *y = cJSON_CreateString("99999999999999-01-01T00:00:00Z"),
