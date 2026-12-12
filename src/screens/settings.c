@@ -2133,8 +2133,8 @@ static void start_language_search(void) {
   snprintf(languageDraft, sizeof languageDraft, "%s", languageQuery);
   languageEditing = 1;
   setScreen.text = language_text;
-  if (form_touch())
-    SDL_StartTextInput();
+  if (osk_system())
+    osk_system_open();
   else
     osk_open(&languageKeyboard);
 }
@@ -2152,8 +2152,8 @@ static void show_language_choices(int all, int first) {
 static void stop_language_search(int apply) {
   languageEditing = 0;
   setScreen.text = NULL;
-  if (form_touch())
-    SDL_StopTextInput();
+  if (osk_system())
+    nkb_close();
   else
     osk_close(&languageKeyboard);
   if (apply) {
@@ -2230,9 +2230,11 @@ static int key(int k) {
   if (languageEditing) {
     if (k == K_BACK) {
       stop_language_search(0);
-    } else if ((form_touch() || (plat_text_input() && !app_ptr_pressing())) && k == K_OK) {
+    } else if (k == K_OK && nkb_on() && !languageDraft[0] && !SDL_IsTextInputActive()) {
+      osk_system_open(); /* the TV's keyboard went (Menu) with nothing typed: OK brings it back */
+    } else if ((osk_system() || (plat_text_input() && !app_ptr_pressing())) && k == K_OK) {
       stop_language_search(1);
-    } else if (!form_touch() && osk_key(&languageKeyboard, k, languageDraft, sizeof languageDraft) == 2) {
+    } else if (!osk_system() && osk_key(&languageKeyboard, k, languageDraft, sizeof languageDraft) == 2) {
       stop_language_search(1);
     }
     return 1;
