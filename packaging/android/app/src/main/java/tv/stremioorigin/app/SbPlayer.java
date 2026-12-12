@@ -13,6 +13,8 @@ import android.view.WindowManager;
 import android.widget.FrameLayout;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+import androidx.media3.common.AudioAttributes;
 import androidx.media3.common.C;
 import androidx.media3.common.ColorInfo;
 import androidx.media3.common.Format;
@@ -27,13 +29,16 @@ import androidx.media3.common.TrackSelectionParameters;
 import androidx.media3.common.Tracks;
 import androidx.media3.common.VideoSize;
 import androidx.media3.common.text.CueGroup;
+import androidx.media3.common.util.Util;
 import androidx.media3.datasource.DefaultDataSource;
 import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.datasource.HttpDataSource;
+import androidx.media3.exoplayer.DecoderReuseEvaluation;
 import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.analytics.AnalyticsListener;
+import androidx.media3.exoplayer.audio.AudioSink;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.ui.SubtitleView;
 
@@ -160,6 +165,10 @@ public final class SbPlayer {
         // a preview buffers 10 s at most, not the default 50 s: it downloaded several MB at full speed the moment a card
         // was rested on, and the posters of the rows being scrolled waited behind it (3x slower in the scroll test)
         if (preview) b.setLoadControl(new DefaultLoadControl.Builder().setBufferDurationsMs(4000, 10000, 1500, 3000).build());
+        // a film asks for audio focus and stops when the headphones come out: without these another app's sound (music, a call, the
+        // assistant) played over it, and a Bluetooth headset going away moved the film's sound to the loudspeaker. A preview is
+        // left out: it is a trailer behind a card, and taking the focus would silence the user's music at every card
+        if (!preview) b.setAudioAttributes(AudioAttributes.DEFAULT, true).setHandleAudioBecomingNoisy(true);
         playerPreview = preview;
         ExoPlayer p = b.build();
         p.setVideoSurfaceView(surface);
@@ -168,15 +177,15 @@ public final class SbPlayer {
                 if (s == Player.STATE_READY || s == Player.STATE_ENDED) checkStart();
                 if (s == Player.STATE_READY) { everReady = true; seeking = false; }
                 if (player != null) xlog("state " + stateName(s) + " pos=" + sec(player.getCurrentPosition()));
-                refresh(); }
+                keepAwake(); refresh(); }
             @Override public void onTimelineChanged(@NonNull Timeline t, int reason) { checkStart(); }
             @Override public void onPositionDiscontinuity(@NonNull Player.PositionInfo o, @NonNull Player.PositionInfo n, int reason) {
                 if (reason == Player.DISCONTINUITY_REASON_SEEK || reason == Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT)
                     xlog((reason == Player.DISCONTINUITY_REASON_SEEK ? "seek position discontinuity" : "seek adjustment discontinuity") + ": " + sec(o.positionMs) + " -> " + sec(n.positionMs)); }
             @Override public void onIsLoadingChanged(boolean loading) { if (player != null && seekWd.afterSeek()) xlog("loading="+ loading + " buf=" + sec(player.getBufferedPosition())); }
-            @Override public void onPlayWhenReadyChanged(boolean play, int reason) { xlog("play=" + play + " reason=" + reason); }   // 1 user, 2 focus lost, 3 noisy, 4 remote, 5 end of item, 6 suppressed too long
+            @Override public void onPlayWhenReadyChanged(boolean play, int reason) { keepAwake(); xlog("play=" + play + " reason=" + reason); }   // 1 user, 2 focus lost, 3 noisy, 4 remote, 5 end of item, 6 suppressed too long
             @Override public void onPlaybackSuppressionReasonChanged(int r) { xlog("suppression=" + r); }   // 0 none, 1 transient focus loss
-            @Override public void onIsPlayingChanged(boolean playing) { keepOn(playing); refresh(); }
+            @Override public void onIsPlayingChanged(boolean playing) { keepAwake(); refresh(); }
             @Override public void onRenderedFirstFrame() { firstFrame = true; clip.setVisibility(View.VISIBLE); refresh(); }
             @Override public void onVideoSizeChanged(@NonNull VideoSize v) { vw = v.width; vh = v.height; place(); refresh(); }
             @Override public void onTracksChanged(@NonNull Tracks t) { tracksChanged(t); }
@@ -199,6 +208,14 @@ public final class SbPlayer {
         p.addAnalyticsListener(new AnalyticsListener() {
             @Override public void onVideoDecoderInitialized(@NonNull AnalyticsListener.EventTime t, @NonNull String name, long at, long initMs) { xlog("video decoder " + name + " ready in " + initMs + " ms"); }
             @Override public void onDroppedVideoFrames(@NonNull AnalyticsListener.EventTime t, int dropped, long elapsedMs) { if (dropped > 0 && seekWd.afterSeek()) xlog("dropped " + dropped + " video frames in " + elapsedMs + " ms"); }
+            // the sound's way out: decoded here (pcm) or handed to the TV as it is (passthrough), and when it starves
+            @Override public void onAudioInputFormatChanged(@NonNull AnalyticsListener.EventTime t, @NonNull Format f, @Nullable DecoderReuseEvaluation r) {
+                xlog("audio in " + f.sampleMimeType + " " + f.channelCount + " ch " + f.sampleRate + " Hz" + (f.bitrate > 0 ? " " + f.bitrate / 1000 + " kbps" : "")); }
+            @Override public void onAudioDecoderInitialized(@NonNull AnalyticsListener.EventTime t, @NonNull String name, long at, long initMs) { xlog("audio decoder " + name); }
+            @Override public void onAudioTrackInitialized(@NonNull AnalyticsListener.EventTime t, @NonNull AudioSink.AudioTrackConfig c) {
+                xlog("audio out " + (Util.isEncodingLinearPcm(c.encoding) ? "pcm" : "passthrough") + " encoding " + c.encoding + " " + c.sampleRate + " Hz buffer " + c.bufferSize + " B"
+                    + (c.tunneling ? " tunneled" : "") + (c.offload ? " offload" : "")); }
+            @Override public void onAudioUnderrun(@NonNull AnalyticsListener.EventTime t, int size, long sizeMs, long sinceFeedMs) { if (seekWd.afterSeek()) xlog("audio underrun (" + sinceFeedMs + " ms since fed)"); }
             // what a freeze or a failure was: the decoder (MediaCodec) failing, the sound sink, a request that failed (a stalled link
             // or the local P2P server), or the player itself (with the memory at that moment: a Java out-of-memory shows here)
             @Override public void onVideoCodecError(@NonNull AnalyticsListener.EventTime t, @NonNull Exception e) { xlog("video codec error: " + e + " " + mem()); }
@@ -228,6 +245,18 @@ public final class SbPlayer {
         seekWd.retryOnce(player, player.getCurrentPosition(), false);
         return true;
     }
+    // the screen stays on from the moment a film is asked to play until it ends, a pause or an error: not only while frames run
+    // (isPlaying is false while it loads), or a slow start, which takes longer than a phone's screen timeout, let the screen go
+    // off and the film was paused behind it (a phone stops what plays when it goes to the back)
+    static void keepAwake() {
+        ExoPlayer p = player;
+        if (p == null || playerPreview) {
+            keepOn(p != null && p.isPlaying()); // A card preview only keeps the screen on while it plays.
+            return;
+        }
+        int s = p.getPlaybackState();
+        keepOn(p.getPlayWhenReady() && s != Player.STATE_IDLE && s != Player.STATE_ENDED);
+    }
     static void keepOn(boolean on) {
         MainActivity a = MainActivity.self; if (a == null) return;
         if (on) a.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); else a.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -239,7 +268,7 @@ public final class SbPlayer {
             loadId = id; startRejected = false;
             String lu0 = url.toLowerCase(Locale.ROOT);
             boolean preview = lu0.contains("imdb-video.") || lu0.contains("media-imdb.com");
-            seekWd.end();
+            seekWd.end(); seekWd.hardSeeks = false;
             if (player != null && playerPreview != preview) { player.release(); player = null; } // (the other buffer size)
             if (player == null) player = make(preview);
             everReady = firstFrame = seeking = hasError = audioOff = false; vw = vh = 0; fps = 0; textSel = -1;
@@ -276,10 +305,14 @@ public final class SbPlayer {
         int seq = seekWd.begin((long) (sec * 1000), userInitiated && !playerPreview);
         xlog("seek#" + seq + " to " + sec(seekWd.targetMs) + " from " + where(player) + " " + mem());
         AtomicInteger baseline = new AtomicInteger(-1);
+        // a film whose seek stopped the clock once (#43) is reopened at the place instead: new decoders and sound output
+        boolean hard = seekWd.hardSeeks && seekWd.monitor;
+        if (hard) { xlog("seek#" + seq + " reopens the item"); player.stop(); }
         seeking = true; player.seekTo(seekWd.targetMs);
+        if (hard) player.prepare();
         player.createMessage((type, payload) -> baseline.set(frames.get())).send();
         seekWd.check(seq, 1500, baseline); seekWd.check(seq, 5000, baseline);
-        if (seekWd.monitor) seekWd.start(seq, baseline, true);
+        if (seekWd.monitor) { seekWd.start(seq, baseline, true); seekWd.watchClock(seq); }
         refresh(); } }); }
     public static void setVolume(int pct, int easeMs) {
         ui.post(() -> {

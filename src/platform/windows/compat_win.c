@@ -42,11 +42,26 @@ int sb_mkdir(const char *path) {
   free(w);
   return r;
 }
+/* Replacing a file that another program has open (without FILE_SHARE_DELETE: an antivirus scan, the search indexer, a
+   backup tool) fails with a sharing or access error for as long as it holds it, usually a few milliseconds. Every
+   save here is "write a new file, rename it over the old": one failure lost that save, so it is tried again a few
+   times, at most 150 ms in all (a target that is really refused costs the same once). */
 int sb_rename(const char *from, const char *to) {
   wchar_t *a = wide(from), *b = wide(to);
-  int ok = a && b && MoveFileExW(a, b, MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED);
-  if (!ok)
+  int ok = 0;
+  DWORD err = ERROR_INVALID_PARAMETER;
+  for (int tries = 0; a && b; tries++) {
+    ok = MoveFileExW(a, b, MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED);
+    err = ok ? 0 : GetLastError();
+    if (ok || tries == 4 ||
+        (err != ERROR_ACCESS_DENIED && err != ERROR_SHARING_VIOLATION && err != ERROR_LOCK_VIOLATION))
+      break;
+    Sleep(10u << tries);
+  }
+  if (!ok) {
+    SetLastError(err);
     set_errno_from_win();
+  }
   free(a);
   free(b);
   return ok ? 0 : -1;

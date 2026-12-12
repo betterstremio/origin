@@ -33,4 +33,11 @@ int upd_sideload_url(const char *scheme, const char *ipaUrl, char *out, size_t c
 
 /* a version a name can hold ("3.1.0"): the characters that are safe in a path, else "0" */
 void upd_safe_name(const char *ver, char *out, size_t cap);
+
+/* 1 when ver is exactly "x.y.z": three numbers of 1 to 6 digits, nothing else (what a release's file name carries) */
+int upd_ver_ok(const char *ver);
+
+/* 1 when url is an https address on the host where the releases' files live (github.com), with no user name, no space and
+   no control character in it; otherwise 0 */
+int upd_url_ok(const char *url);
 #endif
