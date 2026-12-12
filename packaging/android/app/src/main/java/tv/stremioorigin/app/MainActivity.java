@@ -27,6 +27,7 @@ import android.widget.FrameLayout;
 import android.widget.RelativeLayout;
 
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -321,6 +322,18 @@ public class MainActivity extends SDLActivity {
     }
     @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); }
 
+    /* the system asking apps to let go of memory: while the app is in front (running low or critical) or in the back and
+       first in line to be ended; the C side lets its pictures go (plat_mem_warning). SDL already forwards onLowMemory */
+    static native void nativeTrimMemory(int level);
+    @SuppressWarnings("deprecation")
+    @Override public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (level == TRIM_MEMORY_RUNNING_LOW || level == TRIM_MEMORY_RUNNING_CRITICAL || level >= TRIM_MEMORY_BACKGROUND) {
+            Log.i(TAG, "trim memory " + level);
+            try { nativeTrimMemory(level); } catch (UnsatisfiedLinkError e) { /* the native library is not loaded */ }
+        }
+    }
+
     /* the remote's keys SDL has no name for, as keys it does (plat_map_key reads them back); every key as a
        keyboard's, so a remote that calls itself a gamepad still sends keys and not joystick buttons */
     @Override public boolean dispatchKeyEvent(KeyEvent e) {
@@ -332,7 +345,7 @@ public class MainActivity extends SDLActivity {
             case KeyEvent.KEYCODE_PROG_BLUE: m = KeyEvent.KEYCODE_F4; break;
             case KeyEvent.KEYCODE_CHANNEL_UP: m = KeyEvent.KEYCODE_PAGE_UP; break;
             case KeyEvent.KEYCODE_CHANNEL_DOWN: m = KeyEvent.KEYCODE_PAGE_DOWN; break;
-            case KeyEvent.KEYCODE_MEDIA_PLAY: m = KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE; break;
+            case KeyEvent.KEYCODE_MEDIA_PLAY: m = KeyEvent.KEYCODE_MEDIA_EJECT; break;   // SDL has no name for Play: Eject (no remote has it) carries it, plat_map_key reads it as K_PLAY, so a Play key never pauses
             case KeyEvent.KEYCODE_MEDIA_PAUSE: m = KeyEvent.KEYCODE_BREAK; break;
             case KeyEvent.KEYCODE_BUTTON_A: m = KeyEvent.KEYCODE_DPAD_CENTER; break;
             case KeyEvent.KEYCODE_BUTTON_B: m = KeyEvent.KEYCODE_BACK; break;
@@ -345,20 +358,65 @@ public class MainActivity extends SDLActivity {
         return super.dispatchKeyEvent(e);
     }
 
+    static String exitReason(int r) {
+        switch (r) {
+            case 1: return "EXIT_SELF"; case 2: return "SIGNALED"; case 3: return "LOW_MEMORY"; case 4: return "CRASH";
+            case 5: return "CRASH_NATIVE"; case 6: return "ANR"; case 7: return "INITIALIZATION_FAILURE"; case 8: return "PERMISSION_CHANGE";
+            case 9: return "EXCESSIVE_RESOURCE_USAGE"; case 10: return "USER_REQUESTED"; case 11: return "USER_STOPPED";
+            case 12: return "DEPENDENCY_DIED"; case 13: return "OTHER"; case 14: return "FREEZER"; case 15: return "PACKAGE_STATE_CHANGE";
+            case 16: return "PACKAGE_UPDATED"; default: return "UNKNOWN";
+        }
+    }
+    /* how the last process ended, for the log the user shares (plat_pre_init prints it): the system's record (API 30+: a Java crash,
+       a native crash, an ANR, the system ending the app for memory, or a signal) and, from every Java crash, the exception and the
+       memory it happened in (written by crashNote below), which tells a Java out-of-memory from a native crash */
     void noteLastExit() {
-        env.remove("SB_ANDROID_LAST_EXIT");
+        env.remove("SB_ANDROID_LAST_EXIT"); env.remove("SB_ANDROID_LAST_CRASH");
+        try {
+            File f = new File(getFilesDir(), "last-crash.txt");
+            if (f.exists()) {
+                try (InputStream in = new FileInputStream(f)) {
+                    byte[] note = new byte[600];
+                    int length = in.read(note);
+                    if (length > 0) {
+                        String text = new String(note, 0, length, java.nio.charset.StandardCharsets.UTF_8);
+                        setenv("SB_ANDROID_LAST_CRASH", text.replace('\n', ' ').replace('\r', ' '));
+                    }
+                }
+                f.delete();
+            }
+        } catch (Exception e) { Log.d(TAG, "Previous crash note unavailable"); }
         if (android.os.Build.VERSION.SDK_INT < 30) return;
         try {
             android.app.ActivityManager am = getSystemService(android.app.ActivityManager.class);
             java.util.List<android.app.ApplicationExitInfo> records = am.getHistoricalProcessExitReasons(null, 0, 1);
             if (records.isEmpty()) return;
             android.app.ApplicationExitInfo info = records.get(0);
-            setenv("SB_ANDROID_LAST_EXIT", ("reason=" + info.getReason() + " status=" + info.getStatus()
+            setenv("SB_ANDROID_LAST_EXIT", ("reason=" + info.getReason() + "(" + exitReason(info.getReason()) + ") status=" + info.getStatus()
                 + " importance=" + info.getImportance() + " rssKb=" + info.getRss() + " at=" + info.getTimestamp()
                 + " desc=" + info.getDescription()).replace('\n', ' '));
         } catch (Exception e) {
             Log.d("StremioOrigin", "Previous process exit information unavailable");
         }
+    }
+    /* a Java crash leaves one line behind (the exception type and the memory) for the next start; then the system's own handler
+       goes on as before (the app ends). Written by the crashing thread, so it does no more than it must */
+    private static boolean crashNoteInstalled;
+    static synchronized void crashNote(File filesDir) {
+        if (crashNoteInstalled) return;
+        final File f = new File(filesDir, "last-crash.txt");
+        final Thread.UncaughtExceptionHandler prev = Thread.getDefaultUncaughtExceptionHandler();
+        if (prev == null) return;
+        Thread.setDefaultUncaughtExceptionHandler((th, ex) -> {
+            try {
+                Runtime rt = Runtime.getRuntime();
+                String line = "exception=" + ex.getClass().getName() + " heap=" + (rt.totalMemory() - rt.freeMemory()) / 1048576 + "/" + rt.maxMemory() / 1048576
+                    + "MB native=" + android.os.Debug.getNativeHeapAllocatedSize() / 1048576 + "MB at=" + System.currentTimeMillis();
+                try (OutputStream o = new FileOutputStream(f)) { o.write(line.getBytes("UTF-8")); }
+            } catch (Throwable ignored) { }
+            prev.uncaughtException(th, ex);
+        });
+        crashNoteInstalled = true;
     }
 
     // ---- before SDL starts ----
@@ -372,6 +430,7 @@ public class MainActivity extends SDLActivity {
             setenv("SB_LIBDIR", getApplicationInfo().nativeLibraryDir);
             setenv("SB_DEVICE", deviceName());
             noteLastExit();
+            crashNote(getFilesDir());
             Locale l = getResources().getConfiguration().getLocales().get(0);
             setenv("SB_LOCALE", l.getLanguage() + (l.getCountry().isEmpty() ? "" : "-" + l.getCountry()));
             setenv("SB_VSYNC", "1");          // Android's buffer queue paces frames to the display
@@ -444,8 +503,45 @@ public class MainActivity extends SDLActivity {
         }
     }
 
-    /* what the screen and the decoders take, as the C side's SB_TVCAPS ("maxRes=2160,hdr=1,dv=0,av1=1,dts=0,truehd=0") */
+    /* what the screen and the decoders take, as the C side's SB_TVCAPS ("maxRes=2160,hdr=1,dv=0,av1=1,dts=0,truehd=0").
+       The scan of every decoder (MediaCodecList) is slow on a TV box and ran on the main thread at each start: its answer only
+       changes with the system build, so it is kept (SharedPreferences, keyed by Build.FINGERPRINT). The screen's modes and HDR
+       types and what an HDMI receiver takes (AudioCapabilities) are read live: they change with the cable and the TV */
     static class Caps {
+        static final class Scan { boolean dec4k, av1, dts, truehd, ac3, eac3, dvCodec; }
+        static Scan scan() {
+            Scan r = new Scan();
+            for (MediaCodecInfo ci : new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos()) {
+                if (ci.isEncoder()) continue;
+                for (String t : ci.getSupportedTypes()) if (t.equalsIgnoreCase("video/hevc") || t.equalsIgnoreCase("video/avc")) {
+                    try { MediaCodecInfo.VideoCapabilities vc = ci.getCapabilitiesForType(t).getVideoCapabilities(); if (vc != null && vc.isSizeSupported(3840, 2160)) r.dec4k = true; } catch (Exception ignored) {} }
+                boolean hw = Build.VERSION.SDK_INT >= 29 ? ci.isHardwareAccelerated() : !(ci.getName().startsWith("OMX.google") || ci.getName().startsWith("c2.android"));
+                for (String t : ci.getSupportedTypes()) {
+                    if (t.equalsIgnoreCase("video/av01") && hw) r.av1 = true;
+                    if (t.equalsIgnoreCase("audio/vnd.dts") || t.equalsIgnoreCase("audio/vnd.dts.hd")) r.dts = true;
+                    if (t.equalsIgnoreCase("audio/true-hd")) r.truehd = true;
+                    if (t.equalsIgnoreCase("audio/ac3")) r.ac3 = true;
+                    if (t.equalsIgnoreCase("audio/eac3") || t.equalsIgnoreCase("audio/eac3-joc")) r.eac3 = true;
+                    if (t.equalsIgnoreCase("video/dolby-vision")) r.dvCodec = true; } }
+            return r;
+        }
+        static Scan cachedScan(Context c) {
+            String fp = String.valueOf(Build.FINGERPRINT);
+            android.content.SharedPreferences sp = c.getSharedPreferences("caps", Context.MODE_PRIVATE);
+            String v = sp.getString("scan", null);
+            if (v != null && v.length() == 7 && fp.equals(sp.getString("fingerprint", null))) {
+                Scan r = new Scan(); r.dec4k = v.charAt(0) == '1'; r.av1 = v.charAt(1) == '1'; r.dts = v.charAt(2) == '1'; r.truehd = v.charAt(3) == '1';
+                r.ac3 = v.charAt(4) == '1'; r.eac3 = v.charAt(5) == '1'; r.dvCodec = v.charAt(6) == '1';
+                Log.i(TAG, "decoder scan from the cache");
+                return r;
+            }
+            long t0 = System.currentTimeMillis();
+            Scan r = scan();
+            String w = (r.dec4k ? "1" : "0") + (r.av1 ? "1" : "0") + (r.dts ? "1" : "0") + (r.truehd ? "1" : "0") + (r.ac3 ? "1" : "0") + (r.eac3 ? "1" : "0") + (r.dvCodec ? "1" : "0");
+            sp.edit().putString("fingerprint", fp).putString("scan", w).apply();
+            Log.i(TAG, "decoder scan " + (System.currentTimeMillis() - t0) + " ms (kept for this system build)");
+            return r;
+        }
         static String describe(MainActivity a) {
             int maxRes = 1080, hdr = 0, dv = 0, av1 = 0, dts = 0, truehd = 0, ac3 = 0, eac3 = 0;
             try {
@@ -455,20 +551,11 @@ public class MainActivity extends SDLActivity {
                 if (hc != null) for (int t : hc.getSupportedHdrTypes()) {
                     if (t == Display.HdrCapabilities.HDR_TYPE_HDR10) hdr = 1;
                     if (t == Display.HdrCapabilities.HDR_TYPE_DOLBY_VISION) dv = 1; }
-                boolean dec4k = false;   // 4K counts only when a decoder takes it too (some boxes put out 4K but decode 1080p only)
-                for (MediaCodecInfo ci : new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos()) {
-                    if (ci.isEncoder()) continue;
-                    for (String t : ci.getSupportedTypes()) if (t.equalsIgnoreCase("video/hevc") || t.equalsIgnoreCase("video/avc")) {
-                        try { MediaCodecInfo.VideoCapabilities vc = ci.getCapabilitiesForType(t).getVideoCapabilities(); if (vc != null && vc.isSizeSupported(3840, 2160)) dec4k = true; } catch (Exception ignored) {} }
-                    boolean hw = Build.VERSION.SDK_INT >= 29 ? ci.isHardwareAccelerated() : !(ci.getName().startsWith("OMX.google") || ci.getName().startsWith("c2.android"));
-                    for (String t : ci.getSupportedTypes()) {
-                        if (t.equalsIgnoreCase("video/av01") && hw) av1 = 1;
-                        if (t.equalsIgnoreCase("audio/vnd.dts") || t.equalsIgnoreCase("audio/vnd.dts.hd")) dts = 1;
-                        if (t.equalsIgnoreCase("audio/true-hd")) truehd = 1;
-                        if (t.equalsIgnoreCase("audio/ac3")) ac3 = 1;
-                        if (t.equalsIgnoreCase("audio/eac3") || t.equalsIgnoreCase("audio/eac3-joc")) eac3 = 1;
-                        if (t.equalsIgnoreCase("video/dolby-vision") && dv == 0 && hdr == 1) dv = 1; } }
-                if (maxRes == 2160 && !dec4k) { maxRes = 1080; Log.i(TAG, "the screen takes 4K, no decoder does: 1080p"); }
+                Scan sc = cachedScan(a);
+                if (sc.av1) av1 = 1; if (sc.dts) dts = 1; if (sc.truehd) truehd = 1; if (sc.ac3) ac3 = 1; if (sc.eac3) eac3 = 1;
+                if (sc.dvCodec && dv == 0 && hdr == 1) dv = 1;
+                // 4K counts only when a decoder takes it too (some boxes put out 4K but decode 1080p only)
+                if (maxRes == 2160 && !sc.dec4k) { maxRes = 1080; Log.i(TAG, "the screen takes 4K, no decoder does: 1080p"); }
                 androidx.media3.exoplayer.audio.AudioCapabilities ac = androidx.media3.exoplayer.audio.AudioCapabilities.getCapabilities(a);
                 if (ac.supportsEncoding(androidx.media3.common.C.ENCODING_DTS)) dts = 1;
                 if (ac.supportsEncoding(androidx.media3.common.C.ENCODING_DOLBY_TRUEHD)) truehd = 1;

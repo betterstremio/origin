@@ -49,7 +49,7 @@ final class SeekWatchdog {
             if (player == null || !afterSeek() || seq != this.seq) return;
             int start = baseline.get();
             String attempts = start < 0 ? "pending" : Integer.toString(frames.get() - start);
-            SbPlayer.xlog("seek#" + seq + " +" + (after / 1000.0) + "s targetOffsetMs=" + (player.getCurrentPosition() - targetMs) + " releaseAttempts=" + attempts + " " + SbPlayer.where(player));
+            SbPlayer.xlog("seek#" + seq + " +" + (after / 1000.0) + "s targetOffsetMs=" + (player.getCurrentPosition() - targetMs) + " releaseAttempts=" + attempts + " " + SbPlayer.where(player) + " " + SbPlayer.mem());
         }, token, at + after);
     }
 

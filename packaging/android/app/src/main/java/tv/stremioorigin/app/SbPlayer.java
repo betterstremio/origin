@@ -90,6 +90,12 @@ public final class SbPlayer {
     }
     public static String logLines() { synchronized (SbPlayer.class) { String s = xq.toString(); xq.setLength(0); xqLines = 0; return s; } }
     static String sec(long ms) { return String.format(Locale.US, "%.1f", ms / 1000.0); }
+    // the Java heap and the native heap in MB: a freeze after a seek is either memory (the heap near its limit) or not
+    static String mem() {
+        Runtime rt = Runtime.getRuntime();
+        return "heap=" + (rt.totalMemory() - rt.freeMemory()) / 1048576 + "/" + rt.maxMemory() / 1048576 + "MB native="
+            + android.os.Debug.getNativeHeapAllocatedSize() / 1048576 + "MB";
+    }
     static String stateName(int s) {
         switch (s) { case Player.STATE_IDLE: return "IDLE"; case Player.STATE_BUFFERING: return "BUFFERING"; case Player.STATE_READY: return "READY";
             case Player.STATE_ENDED: return "ENDED"; default: return "?" + s; }
@@ -121,9 +127,31 @@ public final class SbPlayer {
         b.addView(holder, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         b.addView(subs, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         clip.setVisibility(View.INVISIBLE);
-        ui.post(tick);
+        ticking = true; ui.post(tick);
     }
-    static void release() { ui.removeCallbacksAndMessages(null); if (player != null) { player.release(); player = null; } }
+    static void release() { ui.removeCallbacksAndMessages(null); ticking = false; if (player != null) { player.release(); player = null; } }
+
+    // ExoPlayer keeps what it has buffered in byte arrays on the Java heap, up to about 140 MB for a film (the default size for
+    // video and sound together). A 1 GB stick or a box with a small heap (issues #47, #43) can spend its heap on that and thrash in
+    // the garbage collector or run out. There the buffer is capped at a third of the heap (never below 32 MB: a high-bitrate
+    // remux still needs a few seconds); a device with room keeps the default, and the time limits stay the default 50 s
+    static final long DEFAULT_BUFFER_BYTES = 140L << 20, MIN_CAPPED_BUFFER_BYTES = 32L << 20;
+    static DefaultLoadControl filmLoadControl() {
+        long heap = Runtime.getRuntime().maxMemory();   // Long.MAX_VALUE when the heap has no limit
+        long ram = 0; boolean lowRam = false;
+        try {
+            android.app.ActivityManager am = (android.app.ActivityManager) ctx.getSystemService(Context.ACTIVITY_SERVICE);
+            android.app.ActivityManager.MemoryInfo mi = new android.app.ActivityManager.MemoryInfo();
+            am.getMemoryInfo(mi); ram = mi.totalMem >> 20; lowRam = am.isLowRamDevice();
+        } catch (Exception e) { /* unknown: judged by the heap alone */ }
+        String over = MainActivity.env.get("SB_MEMMB");   // the development override the C side and pickDrawSize honour
+        if (over != null) try { ram = Long.parseLong(over.trim()); } catch (NumberFormatException e) { }
+        boolean low = lowRam || (ram > 0 && ram < 1500) || heap <= (256L << 20);
+        long cap = Math.max(MIN_CAPPED_BUFFER_BYTES, heap / 3);
+        if (!low || cap >= DEFAULT_BUFFER_BYTES) { xlog("buffer: default (heap " + (heap >> 20) + " MB, ram " + ram + " MB)"); return null; }
+        xlog("buffer: capped at " + (cap >> 20) + " MB (heap " + (heap >> 20) + " MB, ram " + ram + " MB, lowRam " + lowRam + ")");
+        return new DefaultLoadControl.Builder().setTargetBufferBytes((int) cap).build();
+    }
 
     static boolean playerPreview; // the player was made for a preview (a trailer behind a card): its small buffer
     static ExoPlayer make(boolean preview) {
@@ -133,6 +161,7 @@ public final class SbPlayer {
         DefaultRenderersFactory rf = new DefaultRenderersFactory(ctx).setEnableDecoderFallback(true)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER);
         ExoPlayer.Builder b = new ExoPlayer.Builder(ctx, rf).setMediaSourceFactory(new DefaultMediaSourceFactory(new DefaultDataSource.Factory(ctx, http)));
+        if (!preview) { DefaultLoadControl lc = filmLoadControl(); if (lc != null) b.setLoadControl(lc); }
         // a preview buffers 10 s at most, not the default 50 s: it downloaded several MB at full speed the moment a card
         // was rested on, and the posters of the rows being scrolled waited behind it (3x slower in the scroll test)
         if (preview) b.setLoadControl(new DefaultLoadControl.Builder().setBufferDurationsMs(4000, 10000, 1500, 3000).build());
@@ -187,7 +216,14 @@ public final class SbPlayer {
                 xlog("audio out " + (Util.isEncodingLinearPcm(c.encoding) ? "pcm" : "passthrough") + " encoding " + c.encoding + " " + c.sampleRate + " Hz buffer " + c.bufferSize + " B"
                     + (c.tunneling ? " tunneled" : "") + (c.offload ? " offload" : "")); }
             @Override public void onAudioUnderrun(@NonNull AnalyticsListener.EventTime t, int size, long sizeMs, long sinceFeedMs) { if (seekWd.afterSeek()) xlog("audio underrun (" + sinceFeedMs + " ms since fed)"); }
-            @Override public void onAudioSinkError(@NonNull AnalyticsListener.EventTime t, @NonNull Exception e) { xlog("audio sink error " + e); }
+            // what a freeze or a failure was: the decoder (MediaCodec) failing, the sound sink, a request that failed (a stalled link
+            // or the local P2P server), or the player itself (with the memory at that moment: a Java out-of-memory shows here)
+            @Override public void onVideoCodecError(@NonNull AnalyticsListener.EventTime t, @NonNull Exception e) { xlog("video codec error: " + e + " " + mem()); }
+            @Override public void onAudioCodecError(@NonNull AnalyticsListener.EventTime t, @NonNull Exception e) { xlog("audio codec error: " + e + " " + mem()); }
+            @Override public void onAudioSinkError(@NonNull AnalyticsListener.EventTime t, @NonNull Exception e) { xlog("audio sink error: " + e + " " + mem()); }
+            @Override public void onLoadError(@NonNull AnalyticsListener.EventTime t, @NonNull androidx.media3.exoplayer.source.LoadEventInfo li, @NonNull androidx.media3.exoplayer.source.MediaLoadData md, @NonNull java.io.IOException e, boolean canceled) {
+                xlog("load error: " + e + (canceled ? " (the load is cancelled)" : "") + (player != null ? " " + where(player) : "")); }
+            @Override public void onPlayerError(@NonNull AnalyticsListener.EventTime t, @NonNull PlaybackException e) { xlog("player error " + e.getErrorCodeName() + ": " + e.getMessage() + " cause=" + e.getCause() + " " + mem()); }
         });
         return p;
     }
@@ -230,7 +266,7 @@ public final class SbPlayer {
     public static void load(String url, double startSec, int id) {
         ui.post(() -> {
             loadId = id; startRejected = false;
-            String lu0 = url.toLowerCase();
+            String lu0 = url.toLowerCase(Locale.ROOT);
             boolean preview = lu0.contains("imdb-video.") || lu0.contains("media-imdb.com");
             seekWd.end(); seekWd.hardSeeks = false;
             if (player != null && playerPreview != preview) { player.release(); player = null; } // (the other buffer size)
@@ -240,7 +276,7 @@ public final class SbPlayer {
             synchronized (SbPlayer.class) { err = ""; hdr = ""; audioList = ""; textList = ""; flags |= 7; }
             audioMap.clear(); textMap.clear();
             MediaItem.Builder mb = new MediaItem.Builder().setUri(Uri.parse(url));
-            String lu = url.toLowerCase();
+            String lu = url.toLowerCase(Locale.ROOT);
             if (lu.contains(".m3u8") || lu.contains("/hls/") || lu.contains("format=m3u8")) mb.setMimeType(MimeTypes.APPLICATION_M3U8);
             else if (lu.contains(".mpd")) mb.setMimeType(MimeTypes.APPLICATION_MPD);
             player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon().clearOverrides()
@@ -267,7 +303,7 @@ public final class SbPlayer {
         if (userInitiated) startMs = 0;
         seekWd.end();
         int seq = seekWd.begin((long) (sec * 1000), userInitiated && !playerPreview);
-        xlog("seek#" + seq + " to " + sec(seekWd.targetMs) + " from " + where(player));
+        xlog("seek#" + seq + " to " + sec(seekWd.targetMs) + " from " + where(player) + " " + mem());
         AtomicInteger baseline = new AtomicInteger(-1);
         // a film whose seek stopped the clock once (#43) is reopened at the place instead: new decoders and sound output
         boolean hard = seekWd.hardSeeks && seekWd.monitor;
@@ -316,7 +352,10 @@ public final class SbPlayer {
     }
 
     // ---- the snapshot ----
-    static final Runnable tick = new Runnable() { @Override public void run() { refresh(); ui.postDelayed(this, 50); } };
+    // the snapshot is refreshed every 50 ms while media is loaded; refresh() starts this again as soon as there is some (every
+    // load and every player event end in it), and it stops by itself when nothing is loaded, so an idle app does not wake 20 times a second
+    static boolean ticking;   // on the main thread
+    static final Runnable tick = new Runnable() { @Override public void run() { ticking = false; refresh(); } };
     static void refresh() {
         double st = 0, t = 0, dur = 0, buf = 0; boolean media = false; double audioBad = 0, audioCur = -1;
         if (player != null) {
@@ -340,6 +379,7 @@ public final class SbPlayer {
             snap[0] = st; snap[1] = t; snap[2] = dur; snap[3] = buf; snap[4] = vw; snap[5] = vh; snap[6] = fps;
             snap[7] = firstFrame ? 1 : 0; snap[8] = media ? 1 : 0; snap[9] = seeking ? 1 : 0; snap[10] = audioBad; snap[11] = audioCur; snap[12] = loadId; snap[13] = startRejected ? 1 : 0;
         }
+        if (media && !ticking) { ticking = true; ui.postDelayed(tick, 50); }
     }
     static String codec(String mime) {
         if (mime == null) return "";

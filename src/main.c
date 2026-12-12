@@ -1844,7 +1844,7 @@ int main(int argc, char **argv) {
       static Uint32 gAt;
       static int gLvl;
       int warning = 0;
-#if SB_APPLE_MEM_WARNING
+#if SB_APPLE_MEM_WARNING || defined(__ANDROID__)
       warning = plat_mem_warning_take();
 #endif
       if (warning || SDL_GetTicks() - gAt >= 2000) {

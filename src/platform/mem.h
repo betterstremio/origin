@@ -4,7 +4,7 @@
 #define SB_PLAT_MEM_H
 int plat_mem_free_mb(void); /* -1 when unknown */
 void plat_mem_self(int *rssMb, int *swapMb); /* this process: resident and swapped out (-1 when unknown) */
-#if SB_APPLE_MEM_WARNING
+#if SB_APPLE_MEM_WARNING || defined(__ANDROID__)
 void plat_mem_warning(void);
 int plat_mem_warning_take(void); /* frame loop only: take a warning when the cache can be trimmed */
 #endif
