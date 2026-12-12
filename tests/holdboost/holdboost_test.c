@@ -1,0 +1,192 @@
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+
+typedef struct {
+  float v;
+} Mo;
+static struct {
+  struct {
+    double at;
+    int down, longPress, active;
+  } playHold;
+  Mo playHoldA;
+  int open, started, live, failed, closing, mode, rateI;
+} P;
+static struct {
+  int holdOn;
+} GS;
+enum { VID_PLAYING, VID_PAUSED, VID_ENDED, VID_ERROR, C_EASE };
+static double clock_at;
+static float speed;
+static int state, supported, repeat, rate_ok, writes, toggles, shown, notifications;
+static const char *enabled;
+static double now_(void) {
+  return clock_at;
+}
+static int paused(void) {
+  return state == VID_PAUSED;
+}
+static int video_state(void) {
+  return state;
+}
+static int video_rate_supported(void) {
+  return supported;
+}
+static int app_key_held(void) {
+  return repeat;
+}
+static int video_set_rate(float rate) {
+  writes++;
+  if (!rate_ok)
+    return 0;
+  speed = rate;
+  return 1;
+}
+static void toggle(void) {
+  toggles++;
+  state = paused() ? VID_PLAYING : VID_PAUSED;
+}
+static void show_osd(int keep) {
+  (void)keep;
+  shown++;
+}
+static void mo_to(Mo *m, float v, float duration, int curve, int delay) {
+  (void)duration;
+  (void)curve;
+  (void)delay;
+  m->v = v;
+}
+static const char *store_get(const char *key, const char *fallback) {
+  assert(!strcmp(key, "holdToBoost"));
+  return enabled ? enabled : fallback;
+}
+static void toast(const char *text, int duration, void *unused) {
+  (void)text;
+  (void)duration;
+  (void)unused;
+  notifications++;
+}
+#define T(text) (text)
+#include "player_holdboost.inc"
+
+static void reset(void) {
+  memset(&P, 0, sizeof P);
+  memset(&GS, 0, sizeof GS);
+  P.open = P.started = P.live = 1;
+  clock_at = 1;
+  state = VID_PLAYING;
+  supported = rate_ok = 1;
+  speed = 1;
+  enabled = "true";
+  repeat = writes = toggles = shown = notifications = 0;
+}
+static void start_hold(void) {
+  assert(play_hold_key(1));
+  clock_at += .5;
+  play_hold_tick();
+}
+static void taps_and_disabled(void) {
+  reset();
+  assert(play_hold_key(1) && toggles == 0 && writes == 0);
+  clock_at += .1;
+  assert(play_hold_key(0) && toggles == 1 && shown == 1 && paused());
+  assert(!play_hold_key(0) && toggles == 1);
+  reset();
+  P.mode = 4;
+  assert(play_hold_key(1));
+  assert(play_hold_key(0) && toggles == 1 && shown == 0);
+  reset();
+  enabled = NULL;
+  assert(!play_hold_key(1) && !P.playHold.down);
+  enabled = "true";
+  supported = 0;
+  assert(!play_hold_key(1) && !P.playHold.down);
+  reset();
+  repeat = 1;
+  assert(play_hold_key(1) && !P.playHold.down);
+}
+static void hold_and_release(void) {
+  reset();
+  assert(play_hold_key(1));
+  clock_at += .4;
+  repeat = 1;
+  assert(play_hold_key(1));
+  play_hold_tick();
+  assert(!P.playHold.active && speed == 1 && writes == 0);
+  clock_at += .1;
+  play_hold_tick();
+  assert(P.playHold.active && speed == 2 && writes == 1 && toggles == 0 && P.playHoldA.v == 1);
+  play_hold_tick();
+  assert(writes == 1);
+  assert(play_hold_key(0) && speed == 1 && writes == 2 && toggles == 0 && !P.playHold.down);
+  assert(P.playHoldA.v == 0);
+
+  reset();
+  P.rateI = 2;
+  ph_rate_sync();
+  assert(speed == 1.5f);
+  start_hold();
+  assert(speed == 2);
+  assert(play_hold_key(0) && speed == 1.5f && toggles == 0);
+
+  reset();
+  assert(play_hold_key(1));
+  clock_at += .5; /* A delayed frame must not turn a long release into a tap. */
+  assert(play_hold_key(0) && toggles == 0);
+}
+static void paused_and_interrupted(void) {
+  reset();
+  state = VID_PAUSED;
+  start_hold();
+  assert(P.playHold.longPress && !P.playHold.active && writes == 0 && paused());
+  assert(play_hold_key(0) && paused() && toggles == 0);
+  assert(play_hold_key(1));
+  assert(play_hold_key(0) && !paused() && toggles == 1);
+
+  reset();
+  assert(play_hold_key(1));
+  player_key_cancel();
+  assert(!play_hold_key(0) && toggles == 0 && writes == 0);
+
+  for (int reason = 0; reason < 5; reason++) {
+    reset();
+    start_hold();
+    if (reason == 0)
+      P.closing = 1;
+    if (reason == 1)
+      P.failed = 1;
+    if (reason == 2)
+      P.live = 0;
+    if (reason == 3)
+      state = VID_PAUSED;
+    if (reason == 4)
+      enabled = "false";
+    play_hold_tick();
+    assert(!P.playHold.down && !P.playHold.active && speed == 1 && toggles == 0);
+    assert(!play_hold_key(0) && toggles == 0);
+  }
+}
+static void touch_overlap_and_failure(void) {
+  reset();
+  P.rateI = 2;
+  start_hold();
+  GS.holdOn = 1;
+  assert(play_hold_key(0) && speed == 2);
+  GS.holdOn = 0;
+  ph_rate_sync();
+  assert(speed == 1.5f);
+
+  reset();
+  rate_ok = 0;
+  start_hold();
+  assert(!P.playHold.active && notifications == 1 && speed == 1);
+  assert(play_hold_key(0) && toggles == 0);
+}
+int main(void) {
+  taps_and_disabled();
+  hold_and_release();
+  paused_and_interrupted();
+  touch_overlap_and_failure();
+  return 0;
+}

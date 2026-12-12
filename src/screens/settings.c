@@ -17,6 +17,7 @@
 #include "core/i18n.h"
 #include "core/bgtrailer.h"
 #include "core/store.h"
+#include "core/video.h"
 #include "core/json.h"
 #include "core/addons.h"
 #include "core/best.h"
@@ -373,7 +374,7 @@ static Setting prefBase[PB_N], prefS[PB_N], autoBase[AB_N], autoS[AB_N];
 #define MAXROWS MAX_ADDON_ROWS
 /* one array per line: a change to one array's size touches only its own line, so pull requests that each add a row to a
    different category do not conflict here */
-static Setting playBase[13], playS[13];
+static Setting playBase[14], playS[14];
 static Setting subsS[15];
 static Setting audS[3];
 static Setting lookS[7];
@@ -1109,6 +1110,8 @@ static void play_layout(void) {
     playS[n++] = playBase[i];
     if (i == 1)
       playS[n++] = playBase[8]; /* skip intro by itself: beside the next episode's */
+    if (i == 2 && video_rate_supported())
+      playS[n++] = playBase[13];
 #if SB_WINDOWED
     if (i == 2)
       playS[n++] = playBase[9]; /* buffer ahead: a desktop's player (the TVs' players keep their own) */
@@ -1273,6 +1276,8 @@ static void build(void) {
   set_s(&playBase[9], "bufferAhead", "Buffer ahead",
         "How much of the film is loaded ahead. Longer uses up to 1 or 2 GB of memory", BUFA, 3, "0");
   set_s(&playBase[2], "aspectMode", "Picture size", "Original, fill the screen or zoom", ASPECT, 3, "fit");
+  set_s(&playBase[13], "holdToBoost", "Hold Play/Pause for 2x",
+        "Hold while playing; release to restore the previous speed", OO, 2, "false");
   set_s(&playBase[3], "bgTrailer", "Background trailers", "A trailer plays in the focused card after a few seconds", OO,
         2, bgt_default_on());
   set_s(&autoBase[AB_ON], "autoBest", "Play automatically", "", OO, 2, SB_BEST_ON_BY_DEFAULT ? "true" : "false");
