@@ -379,7 +379,7 @@ static Setting audS[3];
 static Setting lookS[7];
 static Setting tabS[5];
 static Setting langS[2];
-static Setting keyS[5];
+static Setting keyS[6]; /* (collections, TMDB key, remove it, the Nuvio key, Trakt, remove it) */
 static Setting addonS[MAX_ADDON_ROWS];
 static Setting acctS[1];
 static Setting supS[8];
@@ -675,10 +675,12 @@ static int keys_opts(void) {
     else if (tmdbOn)
       set_act(&keyS[n++], "__tmdbOff", "Remove your TMDB key",
               "For You stops and titles go back to English until you add one again");
-    if (nvHas && !nv)
+    /* (with no key here it is offered before a sync has seen the account's: asked for when chosen) */
+    if ((nvHas || (!tmdbOn && acct_is_nuvio())) && !nv)
       set_act(&keyS[n++], "__tmdbNuvio", "Use the key from your Nuvio account",
-              tmdbOn ? "Your Nuvio account has a TMDB key too. OK to use it instead of yours"
-                     : "Your Nuvio account has a TMDB key. OK to use it");
+              tmdbOn  ? "Your Nuvio account has a TMDB key too. OK to use it instead of yours"
+              : nvHas ? "Your Nuvio account has a TMDB key. OK to use it"
+                      : "OK to get the TMDB key from your Nuvio account");
   }
   if (!trakt_builtin())
     set_act(&keyS[n++], "__trakt", "Ratings and reviews",
