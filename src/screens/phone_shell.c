@@ -218,7 +218,7 @@ static void dock_draw(void) {
     x += w;
   }
 }
-void phone_bars_draw(void) {
+static void bars_draw_page(void) {
   if (!tab_shown())
     return;
   if (phone_is_tablet()) {
@@ -241,6 +241,12 @@ void phone_bars_draw(void) {
     text_draw(T(TABS[i].label), x + w / 2, y + 37, 11, on ? 700 : 500, c, 0, w - 4, ALIGN_CENTER);
     hit_act(x, y, w, PH_TABBAR, tab_act, TABS[i].scr, 0);
   }
+}
+
+void phone_bars_draw(void) {
+  int m = ph_mirror_begin();
+  bars_draw_page();
+  ph_mirror_end(m);
 }
 
 /* ---- shared pieces ---- */

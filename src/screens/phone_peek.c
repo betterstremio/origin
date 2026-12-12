@@ -142,7 +142,7 @@ static void tick(float dt) {
 static float lerp(float a, float b, float k) {
   return a + (b - a) * k;
 }
-static void draw(void) {
+static void draw_page(void) {
   if (!K.open)
     return;
   float k = K.k.v;
@@ -215,5 +215,10 @@ static void draw(void) {
   phone_button(T("Details"), "ph_info", bx + bw + 8, ty, bw, 44, K.it.up, info_act, 0, 0);
   gfx_clip_pop();
   gfx_opacity_pop();
+}
+static void draw(void) {
+  int m = ph_mirror_begin();
+  draw_page();
+  ph_mirror_end(m);
 }
 static Screen peekScreen = { NULL, NULL, key, tick, draw, NULL, NULL, NULL, NULL };

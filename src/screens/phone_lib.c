@@ -52,7 +52,7 @@ static void tick(float dt) {
   scroller_tick(&B.page, dt);
   scroller_tick(&B.chips, dt);
 }
-static void draw(void) {
+static void draw_page(void) {
   float bottom = phone_bottom();
   float top = phone_content_top();
   gfx_rect(0, 0, SB_W, SB_H, PAGE);
@@ -130,5 +130,10 @@ static void draw(void) {
 static int key(int k) {
   (void)k;
   return 0;
+}
+static void draw(void) {
+  int m = ph_mirror_begin();
+  draw_page();
+  ph_mirror_end(m);
 }
 Screen phoneLib = { enter, NULL, key, tick, draw, NULL, NULL, NULL, NULL };

@@ -1,0 +1,166 @@
+/* tests/touchmirror: a phone page drawn mirrored (right to left) is touched where it is seen: its rectangles are the
+   mirrored ones (core/hit.c), a row follows the finger the other way and a control reads from its right edge
+   (core/touch.c). core/touch.c and core/hit.c are built as they are; what they ask of the drawing and the app is
+   stubbed. */
+#include "core/hit.h"
+#include "core/touch.h"
+#include <SDL2/SDL.h>
+#include <stdio.h>
+#include <string.h>
+
+static int fails;
+#define CHECK(c)                                  \
+  do {                                            \
+    if (!(c)) {                                   \
+      printf("FAIL line %d: %s\n", __LINE__, #c); \
+      fails++;                                    \
+    }                                             \
+  } while (0)
+
+/* ---- what the engine asks of the rest of the app ---- */
+static int mirrored;
+static const float AXIS = 200; /* a 400 dp wide page, mirrored about its middle */
+static Uint32 clock_ms;
+Uint32 SDL_GetTicks(void) {
+  return clock_ms;
+}
+int form_touch(void) {
+  return 1;
+}
+void gfx_xform_point(float *x, float *y) {
+  (void)x;
+  (void)y;
+}
+int gfx_mirrored(void) {
+  return mirrored;
+}
+void gfx_mirror_span(float *x0, float *x1) {
+  if (mirrored) {
+    float a = 2 * AXIS - *x1, b = 2 * AXIS - *x0;
+    *x0 = a;
+    *x1 = b;
+  }
+}
+int gfx_clip_get(float *x, float *y, float *w, float *h) {
+  (void)x;
+  (void)y;
+  (void)w;
+  (void)h;
+  return 0;
+}
+int app_rtl(void) {
+  return 0;
+}
+int app_swipe_back_ok(void) {
+  return 0;
+}
+void app_touch(void) {}
+void app_back(void) {}
+void app_pointer_button(int down, float x, float y) {
+  (void)down;
+  (void)x;
+  (void)y;
+}
+int app_pointer_menu(float x, float y) {
+  (void)x;
+  (void)y;
+  return 0;
+}
+void plat_haptic(void) {}
+int player_open(void) {
+  return 0;
+}
+void player_touch(int phase, float x, float y) {
+  (void)phase;
+  (void)x;
+  (void)y;
+}
+void player_touch_cancel(void) {}
+float gfx_layout_w = 400, gfx_layout_h = 800;
+
+static int taps;
+static void tapped(int a, int b) {
+  (void)b;
+  taps += a;
+}
+static float frac_seen = -1;
+static void on_frac(float f) {
+  frac_seen = f;
+}
+
+static int held;
+static void holder(int a, int b) {
+  (void)a;
+  (void)b;
+  held++;
+}
+
+int main(void) {
+  /* a rectangle at 20..120 is at 280..380 when mirrored: a tap there acts, at 20..120 it does not */
+  for (mirrored = 0; mirrored < 2; mirrored++) {
+    hit_begin();
+    hit_act(20, 50, 100, 100, tapped, 1, 0);
+    float seen = mirrored ? 330 : 70, notSeen = mirrored ? 70 : 330;
+    CHECK(hit_at(seen, 100) != NULL);
+    CHECK(hit_at(notSeen, 100) == NULL);
+    const Hit *h = hit_at(seen, 100);
+    CHECK(h && h->mir == mirrored);
+  }
+
+  /* a row 0..400 wide: the finger moves 60 dp to the right; the content follows it (the offset falls) as it always
+     did, and in a mirrored page it goes the other way round (the offset rises: the page is turned about) */
+  for (mirrored = 0; mirrored < 2; mirrored++) {
+    Scroller s;
+    memset(&s, 0, sizeof s);
+    s.off = 100;
+    s.min = 0;
+    s.max = 500;
+    touch_begin_frame();
+    hit_begin();
+    touch_region(0, 50, 400, 100, &s, NULL);
+    clock_ms += 1000;
+    touch_down(100, 100);
+    clock_ms += 10;
+    touch_move(130, 100);
+    clock_ms += 10;
+    touch_move(160, 100);
+    clock_ms += 10;
+    touch_move(190, 100);
+    float moved = s.off - 100;
+    touch_cancel();
+    printf("mirrored %d: the offset moved %.0f for a finger 90 dp to the right\n", mirrored, moved);
+    /* (the first 8 dp of slop are not followed: the drag starts from where the finger is then) */
+    CHECK(mirrored ? moved > 40 : moved < -40);
+  }
+
+  /* a control from 20 to 120: its fraction counts from the left edge, or from the right edge when mirrored */
+  for (mirrored = 0; mirrored < 2; mirrored++) {
+    touch_begin_frame();
+    hit_begin();
+    touch_track(20, 50, 100, 100, on_frac);
+    /* 25 dp in from the control's first edge: its left one, its right one when mirrored */
+    float x = mirrored ? 380 - 25 : 20 + 25;
+    frac_seen = -1;
+    touch_down(x, 100);
+    CHECK(frac_seen > 0.2f && frac_seen < 0.3f);
+    touch_up(x, 100);
+  }
+  /* a long press tells the page where its rectangle is as the page drew it (before the mirror) */
+  for (mirrored = 0; mirrored < 2; mirrored++) {
+    hit_begin();
+    touch_begin_frame();
+    hit_add_hold(20, 50, 100, 100, NULL, tapped, holder, 0, 0);
+    float x = mirrored ? 330 : 70, rx, ry, rw, rh;
+    held = 0;
+    clock_ms += 2000;
+    touch_down(x, 100);
+    clock_ms += 1000;
+    touch_tick();
+    CHECK(held == 1);
+    touch_hold_rect(&rx, &ry, &rw, &rh);
+    CHECK(rx == 20 && rw == 100);
+    touch_up(x, 100);
+  }
+  printf(fails ? "%d FAILED\n" : "touchmirror: all passed\n", fails);
+  return fails != 0;
+}

@@ -636,7 +636,7 @@ static void topbar_draw(Ph *p) {
     int pr = touch_pressed(NULL, back_act, 0, 0);
     hit_shield(0, ti, SB_W, PH_TOPBAR);
     gfx_circle(PH_M + 18, ti + PH_TOPBAR / 2, 18, pr ? WHITE_A(60) : BLACK_A(90));
-    icon_draw("ph_back", PH_M + 6, ti + PH_TOPBAR / 2 - 12, 24, PH_TXT);
+    ph_icon_dir("ph_back", PH_M + 6, ti + PH_TOPBAR / 2 - 12, 24, PH_TXT);
     hit_act(0, ti, 64, PH_TOPBAR, back_act, 0, 0);
     text_draw(colTitle, 60, ti + PH_TOPBAR / 2 - text_line_height(20) / 2.0f, 20, 800, PH_TXT, -0.3f, SB_W - 76, ALIGN_LEFT);
     return;
@@ -680,7 +680,7 @@ static void touch_region_without_dock(float x, float y, float w, float h, Scroll
   if (mx1 < x1)
     touch_region(mx1, my0, x1 - mx1, my1 - my0, sx, sy);
 }
-static void draw(void) {
+static void draw_page(void) {
   Ph *p = cur();
   int kind = p->kind;
   float bottom = phone_bottom();
@@ -748,6 +748,11 @@ static int origin(float *x, float *y) {
   (void)x;
   (void)y;
   return 0;
+}
+static void draw(void) {
+  int m = ph_mirror_begin();
+  draw_page();
+  ph_mirror_end(m);
 }
 Screen phoneHome = { enter_home, NULL, key, tick, draw, NULL, NULL, NULL, origin };
 Screen phoneDisc = { enter_disc, NULL, key, tick, draw, NULL, NULL, NULL, origin };
