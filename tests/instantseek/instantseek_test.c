@@ -6,12 +6,12 @@
 
 static struct {
   double seekT, seekCommitAt, lastKeyAt, seekLast, seekTxtUntil, seekOffset;
-  int seekDir, rep, skm, skOn, mode;
+  int seekDir, rep, skm, skOn, mode, barDown;
   char seekTxt[48];
 } P;
 static double clock_at, position, duration, sent, tlogTarget, tlogCheckAt;
 static const char *instant, *step;
-static int immediate_calls, delayed_calls, settling;
+static int immediate_calls, delayed_calls, settling, preference_reads;
 static double now_(void) {
   return clock_at;
 }
@@ -43,8 +43,10 @@ static void resume_drop(void) {
   P.seekLast = -1;
 }
 static const char *store_get(const char *key, const char *fallback) {
-  if (!strcmp(key, "instantSeek"))
+  if (!strcmp(key, "instantSeek")) {
+    preference_reads++;
     return instant ? instant : fallback;
+  }
   if (!strcmp(key, "seekStep"))
     return step;
   assert(0);
@@ -69,7 +71,7 @@ static void reset(void) {
   duration = 1000;
   instant = NULL;
   step = "10";
-  immediate_calls = delayed_calls = settling = 0;
+  immediate_calls = delayed_calls = settling = preference_reads = 0;
   sent = -1;
 }
 static void delayed(void) {
@@ -181,10 +183,39 @@ static void rapid_steps(void) {
   seek_by(-1);
   assert(immediate_calls == 16 && sent == 610 && !strcmp(P.seekTxt, "+8m 30s"));
 }
+static void scrub_and_key_modes(void) {
+  for (int enabled = 0; enabled < 2; enabled++) {
+    reset();
+    instant = enabled ? "true" : "false";
+    seek_by(1);
+    P.barDown = 1;
+    P.seekT = 600;
+    P.seekCommitAt = clock_at + 1e6;
+    int calls = immediate_calls + delayed_calls;
+    int reads = preference_reads;
+    assert(seek_by(1) < 0);
+    assert(P.seekT == 600 && immediate_calls + delayed_calls == calls && preference_reads == reads);
+    P.barDown = 0;
+    commit_seek();
+    assert(sent == 600 && delayed_calls == 1 && immediate_calls == enabled);
+    assert(P.seekOffset == 0);
+    clock_at += .1;
+    seek_by(1);
+    assert(!strcmp(P.seekTxt, "+10s"));
+  }
+  reset();
+  instant = "true";
+  seek_by(1);
+  assert(preference_reads == 1);
+  clock_at += .1;
+  seek_by(1);
+  assert(preference_reads == 2);
+}
 int main(void) {
   delayed();
   immediate();
   bounds_and_steps();
   rapid_steps();
+  scrub_and_key_modes();
   return 0;
 }

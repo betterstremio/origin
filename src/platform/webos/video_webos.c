@@ -120,7 +120,8 @@ static int surfW = 1920, surfH = 1080;
 static int seekWait;
 static Uint32 seekWaitAt; /* a seek sent, its seekDone not yet seen */
 static double seekTarget = -1;
-static Uint32 seekAt;
+static Uint32 seekAt, seekSentAt;
+static int seekSent;
 static int seekRefusedTries;
 static Uint32 seekRetryAt;
 static struct {
@@ -1129,6 +1130,7 @@ static void stop_session(void) {
   seekRetryAt = 0;
   seekWait = 0;
   hold = 0;
+  seekSent = 0;
   if (mid[0])
     media_unload(mid);
 }
@@ -1352,7 +1354,8 @@ void video_seek(double sec) {
 void video_seek_now(double sec, int exact) {
   (void)exact;
   video_seek(sec);
-  seekAt = SDL_GetTicks();
+  Uint32 t = SDL_GetTicks(), next = seekSentAt + 350;
+  seekAt = seekSent && !SDL_TICKS_PASSED(t, next) ? next : t;
 }
 static void seek_now(double sec) {
   if (timed.on) { /* the stream starts again from there, with the tracks it had */
@@ -1377,6 +1380,8 @@ static void seek_now(double sec) {
   pthread_mutex_unlock(&mu);
   if (!mid[0])
     return;
+  seekSent = 1;
+  seekSentAt = SDL_GetTicks(); /* instant presses must not flood the TV's pipeline */
   char b[160];
   snprintf(b, sizeof b, "{\"mediaId\":\"%s\",\"position\":%d}", mid, (int)(sec * 1000));
   call("seek", b, NULL, NULL);
