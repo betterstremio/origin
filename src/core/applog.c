@@ -699,7 +699,7 @@ char *applog_text(int tail) {
    the card shows with the code. Each service has its own share of the time, so the next one always gets a turn, and
    each request is tried again while that can help (share_post). When none took it, the card says what each one
    answered (SH.why), so a photo of it tells why. All of it on one worker, within SHARE_SECS. ---- */
-static const char *LS_PUB = "BBLuqjwSeO5hnM6w9cOJ5fu1LaoLYGZwGQmg8Y4NMgjzowM43piFkpUO/vwD+aIE/RAGWDaIbeXNIwgVS3Wig34=";
+static const char *LS_PUB = "BC2NggONnNrDsIuCs7c75xh/CmsRGnX1o/iTG2M8R78IA/0lxMdkg9uUmuaqyEjq/Xt5wjoPfKqL8JYEupKD+4Y=";
 #define SHARE_SECS 78.0 /* (the card waits 90 s from opening and starts the share 0.6 s in) */
 #define TG_SECS 36.0 /* telegra.ph's part: until then; paste.rs's until PR_SECS; bpa.st's until SHARE_SECS */
 #define PR_SECS 57.0

@@ -15,6 +15,7 @@
 #define SB_VSYNC_DEFAULT 1 /* the display link: the swap waits for the screen, which a phone never hides from the app \
                             */
 #define SB_ADAPTIVE_LAYOUT 1 /* the layout follows the surface: dp on a phone (core/form.h) */
+#define SB_FOLLOW_DRAWABLE 1 /* the surface is sized after the resize event: asked every frame */
 #define SB_STATIC_CURL 1 /* libcurl linked in (tools/apple/build-deps.sh) */
 #define SB_CACHE_MB 200
 #define SB_IMG_BUDGET_MB 64

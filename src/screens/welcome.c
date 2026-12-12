@@ -2787,8 +2787,9 @@ static void open_guide(int tour) {
                                                                                                                   scanned)
                                                                                                                 */
       if (pg->pv == PV_YOURKEYS) {
-        int tm = !tmdb_builtin(), tk = !trakt_builtin();
-        ykOff = 0; /* (a key this build carries is not asked for: its step goes, and the page with both) */
+        int tm = !tmdb_builtin() && !tmdb_has_key(), tk = !trakt_builtin();
+        ykOff = 0; /* (a key this build carries, or one in use already, such as the Nuvio account's, is not asked for:
+                      its step goes, and the page with both) */
         if (!tm && !tk)
           W.n--;
         else if (!tk) {

@@ -29,7 +29,7 @@ on:
         default: all
         options: [all, webos, android, windows, tizen, macos, ios, tvos]
       no_mac:
-        description: "Release without the Mac's DMG (if the Mac build fails; Macs stay on the last release that had one)"
+        description: "Release without the Macs' DMGs, Apple Silicon and Intel (if the Mac build fails; Macs stay on the last release that had them)"
         type: boolean
         default: false
       no_apple:
@@ -267,7 +267,9 @@ jobs:
         run: bash tools/macos/build-deps.sh
       - name: P2P engine
         run: bash tools/build-engine.sh mac
-      - name: DMG
+      - name: Libraries and P2P engine for Intel Macs (built here too, for x86_64)
+        run: MAC_ARCH=x86_64 bash tools/macos/build-deps.sh && MAC_ARCH=x86_64 bash tools/build-engine.sh mac
+      - name: DMGs (Apple Silicon and Intel)
         run: bash tools/release.sh mac "$V"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -422,8 +424,8 @@ jobs:
         run: |
           # exactly the release's files (release.sh list), nothing else from the runners
           D="dist/$V"; list="$(bash tools/release.sh list "$V")"; mapfile -t names <<<"$list"; files=()
-          # 11 files with the Mac's and the Apple IPAs left out, 13 with the Mac's, 17 with every platform's
-          want=11; [ -n "$NO_MAC" ] || want=$((want + 2)); [ -n "$NO_APPLE" ] || want=$((want + 4))
+          # 11 files with the Macs' and the Apple IPAs left out, 15 with the Macs' (Apple Silicon and Intel), 19 with every platform's
+          want=11; [ -n "$NO_MAC" ] || want=$((want + 4)); [ -n "$NO_APPLE" ] || want=$((want + 4))
           [ "${#names[@]}" = "$want" ] || { echo "::error::release.sh list gave ${#names[@]} files, expected $want"; exit 1; }
           for n in "${names[@]}"; do [ -f "$D/$n" ] || { echo "::error::missing $n"; exit 1; }; files+=("$D/$n"); done
           gh release create "v$V" --repo "$GITHUB_REPOSITORY" --draft --target "${{ needs.check.outputs.sha }}" \

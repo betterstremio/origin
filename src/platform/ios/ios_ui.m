@@ -5,6 +5,7 @@
 #include <SDL2/SDL.h>
 #include <SDL2/SDL_syswm.h>
 #include <stdatomic.h>
+#import <objc/runtime.h>
 
 static atomic_int bright = -1; /* the screen's brightness 0-100, kept for the thread that asks */
 
@@ -18,6 +19,58 @@ static void on_main(void (^b)(void)) {
     b();
   else
     dispatch_async(dispatch_get_main_queue(), b);
+}
+
+/* SDL's own view (SDL_uikitview, and the GL view that is one) is given a frame by SDL at the creation of the window,
+   at every keyboard change and at every border change: UIKit_ComputeViewFrame takes the window's bounds and turns them
+   to the orientation of UIApplication.statusBarOrientation. On iPadOS 27, for an app without a scene manifest, that
+   orientation is not the window's (an iPad held sideways reports it as not landscape): SDL put a portrait 834x1194
+   frame into the 1194x834 window, and the GL surface followed it, the app drawing on the left 70% and cutting the
+   bottom. The window's own bounds are what UIKit keeps right at every turn, so the view takes their size, whatever
+   SDL asked for. Only the origin (the keyboard lifts the view by it) is SDL's. */
+static void (*ui_set_frame)(id, SEL, CGRect);
+static void fit_set_frame(UIView *v, SEL c, CGRect f) {
+  UIWindow *w = v.window;
+  if (w && w.bounds.size.width > 0 && w.bounds.size.height > 0)
+    f.size = w.bounds.size;
+  ui_set_frame(v, c, f);
+}
+void ios_ui_install(void) {
+  Class k = objc_getClass("SDL_uikitview");
+  Method m = class_getInstanceMethod(UIView.class, @selector(setFrame:));
+  if (!k || !m || ui_set_frame)
+    return;
+  ui_set_frame = (void (*)(id, SEL, CGRect))method_getImplementation(m);
+  class_addMethod(k, @selector(setFrame:), (IMP)fit_set_frame, method_getTypeEncoding(m));
+}
+/* one [ios] line of what UIKit says now, next to what SDL and the GL surface say (the log is the only way to see the
+   screen of a device in someone's hands) */
+void ios_ui_log_geometry(SDL_Window *w, const char *why, int dw, int dh) {
+  int ww = 0, wh = 0;
+  SDL_GetWindowSize(w, &ww, &wh);
+  void (^say)(void) = ^{
+    UIWindow *uw = ui_window(w);
+    UIView *v = uw.rootViewController.view;
+    UIWindowScene *sc = uw.windowScene;
+    long so = 0, to = 0;
+    if (sc)
+      so = (long)sc.interfaceOrientation;
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    to = (long)UIApplication.sharedApplication.statusBarOrientation;
+#pragma clang diagnostic pop
+    CGRect sb = UIScreen.mainScreen.bounds;
+    fprintf(stderr,
+            "[ios] %s: sdl window %dx%d, drawable %dx%d, screen %.0fx%.0f, uiwindow %.0fx%.0f (scene %s), view %.0fx%.0f "
+            "frame %.0f,%.0f, orientation scene %ld app %ld\n",
+            why, ww, wh, dw, dh, sb.size.width, sb.size.height, uw ? uw.bounds.size.width : 0.,
+            uw ? uw.bounds.size.height : 0., sc ? "yes" : "no", v ? v.bounds.size.width : 0.,
+            v ? v.bounds.size.height : 0., v ? v.frame.size.width : 0., v ? v.frame.size.height : 0., so, to);
+  };
+  if ([NSThread isMainThread])
+    say();
+  else
+    dispatch_sync(dispatch_get_main_queue(), say);
 }
 
 /* the screen's turn: 0 as the device browses (a phone upright, a tablet either way), 1 sideways for a film. SDL reads
