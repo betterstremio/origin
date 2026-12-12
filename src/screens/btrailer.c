@@ -202,13 +202,13 @@ played:
         B.seekWant = 0;
         double to = B.skipTo > 0 ? (B.skipTo < d * 0.2 ? B.skipTo : d * 0.2) : bgt_clip_seek(d);
         fprintf(stderr, "[btr] clip: from %.0f s%s\n", to, B.loadAt > 0 ? " (the TV did not begin there)" : "");
-        video_seek_now(to);
+        video_seek_now(to, 0);
         B.steadyAt = 0;
       } else if (vs == VID_PLAYING && B.skipTo > 0) {
         B.seekWant = 0;
         B.steadyAt = 0;
         double to = B.skipTo < d * 0.2 ? B.skipTo : d * 0.2;
-        video_seek_now(to);
+        video_seek_now(to, 0);
         fprintf(stderr, "[btr] trailer: from %.0f s (past its opening cards), no position yet\n", to);
       } /* a trailer: jumped at once, the card opens only once it plays steadily there (never on its first frames) */
       else if (vs == VID_PLAYING) {
@@ -223,7 +223,7 @@ played:
       B.checkAt = 0;
       fprintf(stderr, "[btr] clip: first position %.0f s\n", rep);
       if (rep < B.loadAt - (B.skipTo > 0 ? 3 : 30))
-        video_seek_now(B.skipTo > 0 ? B.skipTo : bgt_clip_seek(video_duration()));
+        video_seek_now(B.skipTo > 0 ? B.skipTo : bgt_clip_seek(video_duration()), 0);
     } /* it did begin at the start after all: the jump, late */
     if (!B.live && !B.seekWant && !video_settling() && video_live() && vs == VID_PLAYING) {
       if (!B.steadyAt) {

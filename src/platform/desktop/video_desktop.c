@@ -77,7 +77,8 @@ void video_seek(double s) {
   pos = s < 0 ? 0 : s > dur ? dur : s;
   t0 = SDL_GetTicks() / 1000.0 - pos;
 }
-void video_seek_now(double s) {
+void video_seek_now(double s, int exact) {
+  (void)exact;
   video_seek(s);
 }
 int video_load_at(const char *u, double s) {
