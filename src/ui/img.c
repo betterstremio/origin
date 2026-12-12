@@ -31,6 +31,7 @@
 #include "stb_image.h"
 #include "ui/palette.h"
 #include "ui/img_contain.h"
+#include "ui/img_policy.h"
 #include "stb_image_write.h"
 #include "src/webp/decode.h"
 
@@ -451,6 +452,18 @@ static void dec_leave(void) {
   pthread_mutex_unlock(&decMu);
 }
 static void load_(Img *im);
+/* the picture's size, from its header, is read before a pixel is made: a few bytes can claim 60000 x 60000 */
+static int decode_size_ok(const Img *im, const unsigned char *data, size_t len) {
+  int w0 = 0, h0 = 0, c0;
+  int isWebp = len > 12 && !memcmp(data, "RIFF", 4) && !memcmp(data + 8, "WEBP", 4);
+  int got = isWebp ? WebPGetInfo(data, len, &w0, &h0) : stbi_info_from_memory(data, (int)len, &w0, &h0, &c0);
+  if (got && img_pixels_ok(w0, h0))
+    return 1;
+  if (got)
+    fprintf(stderr, "[img] refused a %dx%d picture (over %lld megapixels) %s\n", w0, h0, IMG_MAX_PIXELS / 1000000,
+            im->src);
+  return 0; /* (a header nothing can read is no picture either: the decoders would only fail on it) */
+}
 static void decode_part(Img *im, unsigned char *data, size_t len, int fromNet, const char *key);
 static double mono_s(void) {
   struct timespec t;
@@ -651,24 +664,56 @@ static void *encoder(void *a) {
   }
   return NULL;
 }
+/* a file:// address names a picture the app carries (its asset folder) or has saved (its picture cache) and no other
+   file: an add-on's poster address must not make the app read what it likes. Links are resolved first. */
+static int resolve_path(const char *in, char *out, size_t cap) {
+  char tmp[4096];
+#ifdef _WIN32
+  if (!_fullpath(tmp, in, sizeof tmp))
+    return 0;
+#else
+  if (!realpath(in, tmp))
+    return 0;
+#endif
+  if (strlen(tmp) >= cap)
+    return 0;
+  strcpy(out, tmp);
+  return 1;
+}
+static unsigned char *read_local(const char *path, size_t *outLen) {
+  char real[4096], r0[4096], r1[4096];
+  const char *roots[2];
+  int n = 0;
+  const char *ad = plat_asset_dir();
+  if (ad && resolve_path(ad, r0, sizeof r0))
+    roots[n++] = r0;
+  if (cacheDir[0] && resolve_path(cacheDir, r1, sizeof r1))
+    roots[n++] = r1;
+  if (!resolve_path(path, real, sizeof real) || !img_file_allowed(real, roots, n)) {
+    fprintf(stderr, "[img] refused a local file outside the app's folders: %s\n", path);
+    return NULL;
+  }
+  unsigned char *data = NULL;
+  FILE *f = fopen(real, "rb");
+  if (!f)
+    return NULL;
+  fseek(f, 0, SEEK_END);
+  long n2 = ftell(f);
+  fseek(f, 0, SEEK_SET);
+  if (n2 > 0 && n2 <= IMG_MAX_FILE_BYTES && (data = malloc(n2))) {
+    *outLen = fread(data, 1, n2, f);
+  }
+  fclose(f);
+  return data;
+}
 static void load_(Img *im) {
   char key[2048];
   snprintf(key, sizeof key, "img:%s", im->src);
   size_t len = 0;
   unsigned char *data = cache_read(key, 14 * 86400, &len);
   int fromNet = 0;
-  if (!data && !strncmp(im->src, "file://", 7)) {
-    FILE *f = fopen(im->src + 7, "rb");
-    if (f) {
-      fseek(f, 0, SEEK_END);
-      long n = ftell(f);
-      fseek(f, 0, SEEK_SET);
-      if (n > 0) {
-        data = malloc(n);
-        len = fread(data, 1, n, f);
-      }
-      fclose(f);
-    }
+  if (!data && img_url_is_file(im->src)) {
+    data = read_local(im->src + 7, &len);
   } /* a bundled picture */
   else if (!data) {
     char nk[2100], np[1200];
@@ -724,6 +769,13 @@ static void decode_part(Img *im, unsigned char *data, size_t len, int fromNet, c
   int w, h, ch = 4;
   unsigned char *px = NULL;
   fill_dev_decode_delay();
+  if (!decode_size_ok(im, data, len)) {
+    free(data);
+    im->fails++;
+    im->failAt = mono_s();
+    im->state = 3;
+    return;
+  }
   if (len > 12 && !memcmp(data, "RIFF", 4) && !memcmp(data + 8, "WEBP", 4)) { /* metahub serves WebP: decoded straight at the size it is shown */
     int w0 = 0, h0 = 0;
     if (WebPGetInfo(data, len, &w0, &h0) && w0 > 0 && h0 > 0) {
