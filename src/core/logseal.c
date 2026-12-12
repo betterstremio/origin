@@ -18,8 +18,12 @@ typedef struct {
 } Buf;
 static void b_put(Buf *b, const char *s, size_t n) {
   if (b->n + n + 1 > b->cap) {
-    b->cap = (b->n + n + 1) * 2 + 64;
-    b->p = realloc(b->p, b->cap);
+    size_t cap = (b->n + n + 1) * 2 + 64;
+    char *np = realloc(b->p, cap);
+    if (!np)
+      return; /* no memory: the text stops here (b_done then gives what was kept) */
+    b->p = np;
+    b->cap = cap;
   }
   memcpy(b->p + b->n, s, n);
   b->n += n;
@@ -29,10 +33,8 @@ static void b_str(Buf *b, const char *s) {
   b_put(b, s, strlen(s));
 }
 static char *b_done(Buf *b) {
-  if (!b->p) {
-    b->p = malloc(1);
+  if (!b->p && (b->p = malloc(1)))
     b->p[0] = 0;
-  }
   return b->p;
 }
 
@@ -443,11 +445,11 @@ static char *pass_tokens(const char *s) {
 }
 char *logscrub_share(const char *text) {
   char *(*passes[])(const char *) = { pass_keys, pass_links, NULL, pass_ip, pass_hash, pass_tokens };
-  char *s = strdup(text);
-  for (size_t p = 0; p < sizeof passes / sizeof passes[0]; p++) {
+  char *s = text ? strdup(text) : NULL;
+  for (size_t p = 0; s && p < sizeof passes / sizeof passes[0]; p++) {
     char *t = passes[p] ? passes[p](s) : pass_email(s, "[email]");
     free(s);
-    s = t;
+    s = t; /* (NULL when a pass had no memory: the text is not given out unscrubbed) */
   }
   return s;
 }
@@ -477,6 +479,10 @@ static unsigned char *gzip_of(const char *text, size_t len, size_t *outLen) { /*
     return NULL;
   uLong cap = deflateBound(&z, (uLong)len);
   unsigned char *gz = malloc(cap);
+  if (!gz) {
+    deflateEnd(&z);
+    return NULL;
+  }
   z.next_in = (Bytef *)text;
   z.avail_in = (uInt)len;
   z.next_out = gz;
@@ -493,6 +499,8 @@ static unsigned char *gzip_of(const char *text, size_t len, size_t *outLen) { /*
 static char *b64(const unsigned char *d, size_t n) {
   static const char A[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
   char *o = malloc((n + 2) / 3 * 4 + 1), *p = o;
+  if (!o)
+    return NULL;
   for (size_t i = 0; i < n; i += 3) {
     uint32_t v = (uint32_t)d[i] << 16 | (i + 1 < n ? (uint32_t)d[i + 1] << 8 : 0) | (i + 2 < n ? d[i + 2] : 0);
     *p++ = A[v >> 18 & 63];
@@ -534,6 +542,8 @@ char *logseal_seal(const char *code, const unsigned char devPub[65], const char 
   int pl = snprintf(pre, sizeof pre, "stremioorigin-logs-v1|%s|", code);
   size_t kl = (size_t)pl + 65 + 32;
   uint8_t *km = malloc(kl), key[32];
+  if (!km)
+    return NULL;
   memcpy(km, pre, (size_t)pl);
   memcpy(km + pl, eph, 65);
   memcpy(km + pl + 65, shared, 32);

@@ -429,8 +429,12 @@ typedef struct {
 static void b_add(Buf *b, const char *s) {
   size_t l = strlen(s);
   if (b->n + l + 1 > b->cap) {
-    b->cap = (b->n + l + 1) * 2 + 256;
-    b->p = realloc(b->p, b->cap);
+    size_t cap = (b->n + l + 1) * 2 + 256;
+    char *np = realloc(b->p, cap);
+    if (!np)
+      return; /* no memory: the text stops here, what is kept stays */
+    b->p = np;
+    b->cap = cap;
   }
   memcpy(b->p + b->n, s, l + 1);
   b->n += l;
@@ -992,6 +996,10 @@ static void *share_job(void *arg) {
   }
   char *b = applog_bundle(), *t = logscrub_share(b);
   free(b);
+  if (!t) {
+    share_set(-1, "seal", NULL, NULL);
+    return NULL;
+  }
   unsigned char pub[65];
   char *page = logseal_unb64(LS_PUB, pub, sizeof pub) == 65 ? logseal_seal(SH.code, pub, t, strlen(t)) : NULL;
   free(t);
