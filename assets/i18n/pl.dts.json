@@ -4,5 +4,6 @@
 "Convert": "Konwertuj",
 "Default audio language, DTS, interface sounds": "Domyślny język audio, DTS, dźwięki interfejsu",
 "Playing the sound as it is: it may be silent on this TV": "Dźwięk odtwarzany bez zmian: na tym telewizorze może go nie być słychać",
-"This TV can’t play this film’s sound. The picture plays on": "Ten telewizor nie może odtworzyć dźwięku tego filmu. Obraz jest odtwarzany dalej"
+"This TV can’t play this film’s sound. The picture plays on": "Ten telewizor nie może odtworzyć dźwięku tego filmu. Obraz jest odtwarzany dalej",
+"This film stalled when converted: playing the original stream": "Film zacinał się po konwersji: odtwarzanie oryginalnego strumienia"
 }

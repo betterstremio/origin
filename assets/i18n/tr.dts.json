@@ -4,5 +4,6 @@
 "Convert": "Dönüştür",
 "Default audio language, DTS, interface sounds": "Varsayılan ses dili, DTS, arayüz sesleri",
 "Playing the sound as it is: it may be silent on this TV": "Ses olduğu gibi oynatılıyor: bu TV'de sessiz olabilir",
-"This TV can’t play this film’s sound. The picture plays on": "Bu TV bu filmin sesini oynatamıyor. Görüntü devam ediyor"
+"This TV can’t play this film’s sound. The picture plays on": "Bu TV bu filmin sesini oynatamıyor. Görüntü devam ediyor",
+"This film stalled when converted: playing the original stream": "Bu film dönüştürülünce takılıyordu: özgün akış oynatılıyor"
 }
