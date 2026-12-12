@@ -2672,6 +2672,8 @@ int app_away_take_leave(void) {
 void app_away_tick(void) {
   if (app_away_take_leave() || (app_away() && !awayHandled)) {
     int stream = player_away();
+    if (!store_flush()) /* the system may end an app in the back without a word: progress and settings are on the disk first */
+      fprintf(stderr, "[life] away: the state could not be saved\n");
     btr_release();
     phone_peek_shut_now();
     saver_stop();
