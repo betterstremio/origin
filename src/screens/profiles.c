@@ -246,9 +246,11 @@ static int key(int k) {
       return 1;
     }
     if (osk_system()) {
-      if (k == K_OK && nkb_on() && !P.addName[0] && !SDL_IsTextInputActive())
-        osk_system_open(); /* the TV's keyboard went (Menu) with nothing typed: OK brings it back */
+      if (k == K_OK && nkb_on() && !SDL_IsTextInputActive() && (!P.addName[0] || P.err[0]))
+        osk_system_open(); /* OK reopens the field after a validation or server error. */
       else if (k == K_OK) {
+        if (nkb_on())
+          nkb_close();
         P.err[0] = 0;
         add_submit();
       }
