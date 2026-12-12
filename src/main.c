@@ -1369,7 +1369,7 @@ int main(int argc, char **argv) {
       curHid = 0;
       SDL_ShowCursor(SDL_ENABLE);
     }
-    if (vsyncOn) {
+    { /* (with or without vsync: the Mac paces itself, and its idle Home ran at the monitor's full rate) */
       static int off = -1;
       if (off < 0)
         off = getenv("SB_IDLE_OFF") != NULL; /* (development: the old full rate, for comparisons) */
