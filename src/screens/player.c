@@ -6193,7 +6193,10 @@ static void start_video(void) {
   if (SB_WEBOS && !strcmp(P.type, "tv")) {
     int rss, swp;
     plat_mem_self(&rss, &swp);
-    store_flush(); /* the sign-in and settings are on the disk before a stream that may take the TV down starts */
+    if (!store_flush()) {
+      fail(T("Could not save your settings before starting Live TV"));
+      return;
+    }
     fprintf(stderr, "[player] live channel (%s): %d MB free of %d, this app %d MB (swap %d MB)\n",
             strstr(P.url, ".m3u8") ? "m3u8" : "no .m3u8 in the address", plat_mem_free_mb(), plat_mem_total_mb(), rss,
             swp);
