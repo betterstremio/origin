@@ -1,7 +1,7 @@
 /* An answer kept in memory stops at a limit (net.c, NET_BODY_MAX): a body a few MB long comes whole, one of 40 MB (or
    a few KB of gzip that unpacks to it) fails the transfer, however it is fetched; a request that names a smaller limit
    keeps it. Against tests/netcap/server.py. Run by tests/netcap/run.sh. */
-#include "core/net.h"
+#include "../../src/core/net.c"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -53,7 +53,20 @@ static size_t sync_len(const char *url, int *st) {
   free(b);
   return got;
 }
+static void check_capacity(void) {
+  Req r = { .maxBody = 1024 };
+  char chunk[1024] = { 0 };
+  verdict("near-limit body leaves only one byte for the NUL",
+          on_data(chunk, 1, sizeof chunk, &r) == sizeof chunk && r.cap == sizeof chunk + 1 &&
+              r.len == sizeof chunk && r.body[r.len] == 0);
+  verdict("growth past the limit does not change capacity",
+          on_data(chunk, 1, 1, &r) == 0 && r.cap == sizeof chunk + 1);
+  verdict("overflowing callback length is rejected", on_data(chunk, SIZE_MAX, 2, &r) == 0);
+  free(r.body);
+}
+
 int main(int argc, char **argv) {
+  check_capacity();
   int port = argc > 1 ? atoi(argv[1]) : 8083;
   char u[160];
   if (!net_init(NULL)) {
