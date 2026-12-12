@@ -17,7 +17,8 @@ cp "$ROOT/LICENSE" "$S/licenses/Origin-GPL-3.0.txt"
 cp "$ROOT/docs/privacy.md" "$S/PRIVACY.md"   # what the setup's Privacy page sums up, in full
 printf '{\n  "id": "%s",\n  "version": "%s",\n  "title": "Origin"\n}\n' "$APPID" "$V" > "$S/appinfo.json"
 SETUP="$OUT/${APPID}_${V}_windows_setup.exe"; ZIP="$OUT/${APPID}_${V}_windows_portable.zip"
-makensis -V2 -DVERSION="$V" -DSRC="$S" -DICON="$BUILD_ROOT/windows/build/origin.ico" -DOUT="$SETUP" "$ROOT/packaging/windows/installer.nsi"
+bash "$ROOT/packaging/windows/manifest.sh" "$S" "$P/installed-root.txt" "$P/installed-root.nsh"
+makensis -V2 -DVERSION="$V" -DSRC="$S" -DMANIFEST="$P/installed-root.txt" -DROOT_FILES="$P/installed-root.nsh" -DICON="$BUILD_ROOT/windows/build/origin.ico" -DOUT="$SETUP" "$ROOT/packaging/windows/installer.nsi"
 (cd "$OUT" && sha256sum "$(basename "$SETUP")" > "$(basename "$SETUP").sha256")
 rm -f "$ZIP"; python3 -I -c 'import sys, os, zipfile
 src, out = sys.argv[1], sys.argv[2]; base = os.path.dirname(src)

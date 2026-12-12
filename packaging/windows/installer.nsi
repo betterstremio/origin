@@ -1,5 +1,5 @@
 ; Origin's Windows installer (NSIS 3): for the current user, no administrator prompt, into %LOCALAPPDATA%\Programs\Origin.
-; Built by packaging/windows/pack.sh:  makensis -DVERSION=x.y.z -DSRC=<staged folder> -DICON=<.ico> -DOUT=<setup.exe>
+; Built by packaging/windows/pack.sh:  makensis -DVERSION=x.y.z -DSRC=<staged folder> -DMANIFEST=<root file list> -DROOT_FILES=<generated include> -DICON=<.ico> -DOUT=<setup.exe>
 ; The app's updater runs it as  setup.exe /S /RELAUNCH : silent, and Origin opens again when it is done.
 ; Shown, it has a Privacy page with "Check for updates automatically", ticked as the app has it (HKCU\Software\<APPID>
 ; AutoUpdateCheck, which the app writes when Settings > About changes it), else on. Only when the box was changed, or
@@ -17,6 +17,7 @@ SetCompressor /SOLID lzma
 !include "FileFunc.nsh"
 !include "nsDialogs.nsh"
 !include "LogicLib.nsh"
+!include "${ROOT_FILES}"
 
 Name "${NAME}"
 OutFile "${OUT}"
@@ -153,13 +154,56 @@ FunctionEnd
   wait_done:
 !macroend
 
+; Remove files recorded by the previous installer, in addition to the known asset directories.
+; A line names a single file in $INSTDIR. Reject separators, drive letters and wildcard characters.
+!macro RemoveInstalledRoot keepCurrent
+  ClearErrors
+  FileOpen $4 "$INSTDIR\installed-root.txt" r
+  IfErrors root_done
+  root_read:
+    ClearErrors
+    FileRead $4 $3
+    IfErrors root_close
+    StrLen $6 $3
+    IntCmp $6 257 root_trim root_trim root_close
+  root_trim:
+    StrCpy $5 $3 1 -1
+    StrCmp $5 "$\n" 0 +2
+      StrCpy $3 $3 -1
+    StrCpy $5 $3 1 -1
+    StrCmp $5 "$\r" 0 +2
+      StrCpy $3 $3 -1
+    StrCpy $5 $3 1 -1
+    StrCmp $5 "." root_read
+    StrCmp $3 "" root_read
+    StrCmp $3 "Uninstall.exe" root_read
+    StrCmp $3 "installed-root.txt" root_read
+    StrLen $6 $3
+    System::Call 'shlwapi::StrSpnW(w r3, w "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-") i.r5'
+    StrCmp $5 $6 0 root_read
+    !if ${keepCurrent} = 1
+      !insertmacro SkipCurrentRootFile $3 root_read
+    !endif
+    Delete "$INSTDIR\$3"
+    Goto root_read
+  root_close:
+    FileClose $4
+  root_done:
+!macroend
+
 Section "${NAME}"
   SetOutPath "$INSTDIR"
   !insertmacro WaitForApp
   RMDir /r "$INSTDIR\assets"
   RMDir /r "$INSTDIR\licenses"
   RMDir /r "$INSTDIR\fallback"
+  ClearErrors
   File /r "${SRC}/*"
+  IfErrors install_files_failed
+  !insertmacro RemoveInstalledRoot 1
+  ClearErrors
+  File /oname=installed-root.txt "${MANIFEST}"
+  IfErrors install_files_failed
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\tv.stremioorigin.app"   ; the old app id: one entry in Installed apps
   CreateShortCut "$SMPROGRAMS\${NAME}.lnk" "$INSTDIR\Origin.exe"
@@ -193,11 +237,18 @@ Section "${NAME}"
   ${EndIf}
   StrCmp $relaunch 1 0 +2
     Exec '"$INSTDIR\Origin.exe"'
+  Goto install_done
+  install_files_failed:
+    SetErrorLevel 1
+    Abort
+  install_done:
 SectionEnd
 
 ; only what the installer put here (never a whole folder it did not make)
 Section "Uninstall"
   !insertmacro WaitForApp
+  !insertmacro RemoveInstalledRoot 0
+  Delete "$INSTDIR\installed-root.txt"
   Delete "$INSTDIR\Origin.exe"
   Delete "$INSTDIR\libEGL.dll"
   Delete "$INSTDIR\libGLESv2.dll"
