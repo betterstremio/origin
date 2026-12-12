@@ -24,7 +24,7 @@ int win_sha256_file(const wchar_t *path, char hex[65]); /* (sha_win.c) */
 #include <stdlib.h>
 #include <string.h>
 
-static char assetDir[1024], dataDir[1024], devName[96], locale[32];
+static char assetDir[1024], dataDir[1024], devName[96], locale[32], fontDir[300];
 static HWND top;
 static SDL_Window *sw;
 static struct {
@@ -201,6 +201,15 @@ void plat_pre_init(const char *appId) {
     snprintf(dataDir, sizeof dataDir, "%s/%s", p, appId);
   }
   mkdir(dataDir, 0755);
+  { /* Windows' fonts (ui/text.c): where Windows says they are, not always C:/Windows */
+    PWSTR fo = NULL;
+    if (SHGetKnownFolderPath(&FOLDERID_Fonts, 0, NULL, &fo) == S_OK)
+      utf8(fo, fontDir, sizeof fontDir);
+    CoTaskMemFree(fo);
+    slashes(fontDir);
+    if (!fontDir[0])
+      snprintf(fontDir, sizeof fontDir, "C:/Windows/Fonts");
+  }
   {
     char cp[1100];
     snprintf(cp, sizeof cp, "%s/crash.log", dataDir);
@@ -336,6 +345,9 @@ void plat_post_window(SDL_Window *w) {
 void plat_cursor_visible(int on) {
   SDL_ShowCursor(on ? SDL_ENABLE : SDL_DISABLE);
 } /* (the app hides it while the arrows are used, shows it when the mouse moves) */
+const char *win_font_dir(void) {
+  return fontDir[0] ? fontDir : "C:/Windows/Fonts";
+}
 const char *plat_asset_dir(void) {
   return assetDir;
 }
