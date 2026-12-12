@@ -1031,8 +1031,6 @@ static void logos_ahead(void) {
   }
 }
 static void tick(float dt) {
-  if (native_field() && SDL_IsTextInputActive() && nkb_lost())
-    nkb_close(); /* the system keyboard went (Done, Menu): the box is for OK again */
   {
     static unsigned seen;
     unsigned h = httpd_hits();

@@ -503,8 +503,9 @@ static int key(int k) {
   else if (k == K_OK) {
     if (L.zone < 2) {
       L.editing = 1;
-      if (nkb_on())
-        nkb_open(); /* the system's keyboard (an iPhone can type on it) */
+      if (nkb_on() && L.zone == 0)
+        nkb_open(); /* the system's keyboard for the email (an iPhone can type on it); the password keeps the drawn,
+                       masked one until SDL's field can be made secure */
       else if (plat_text_input())
         SDL_StartTextInput();
       else
@@ -529,10 +530,8 @@ static void text(const char *s) {
   tedit_insert(&L.te, f, 126, s);
 }
 static void tick(float dt) {
-  if (L.editing && !L.osk.open && nkb_on() && SDL_IsTextInputActive() && nkb_lost()) {
-    nkb_close(); /* the TV's keyboard went (Done, Menu): the field is for OK again */
-    L.editing = 0;
-  }
+  if (L.editing && !L.osk.open && nkb_on() && !SDL_IsTextInputActive())
+    L.editing = 0; /* the TV's keyboard went: the field is for OK again */
   timer_tick(&L.in, dt);
   nudge_tick(&L.nudge, dt);
   osk_tick(&L.osk, dt);

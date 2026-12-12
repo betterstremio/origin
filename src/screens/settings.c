@@ -2527,8 +2527,6 @@ static int key(int k) {
 }
 static void tick_phone(float dt);
 static void tick(float dt) {
-  if (languageEditing && nkb_on() && SDL_IsTextInputActive() && nkb_lost())
-    nkb_close(); /* the TV's keyboard went (Done, Menu) */
   osk_tick(&languageKeyboard, dt);
   {
     static int profOpen;

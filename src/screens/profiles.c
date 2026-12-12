@@ -310,8 +310,6 @@ static int key(int k) {
   return 1;
 }
 static void tick(float dt) {
-  if (P.open && P.addMode && nkb_on() && SDL_IsTextInputActive() && nkb_lost())
-    nkb_close(); /* the TV's keyboard went (Done, Menu) */
   osk_tick(&P.osk, dt);
   float a = dt * 14 > 1 ? 1 : dt * 14;
   for (int i = 0; i < MAXP; i++)

@@ -544,8 +544,6 @@ static float items_y(void) {
   return 40 + 30 + 6 + M.titleLines * 46 + (M.sub[0] ? 4 + text_line_height(24) : 0) + 26;
 }
 static void tick(float dt) {
-  if (M.open && M.editing && nkb_on() && SDL_IsTextInputActive() && nkb_lost())
-    nkb_close(); /* the TV's keyboard went (Done, Menu) */
   osk_tick(&M.keyboard, dt);
   tween_tick(&M.x, dt > 0.034f ? 0.034f : dt);
   tween_tick(&M.op, dt > 0.034f ? 0.034f : dt);
