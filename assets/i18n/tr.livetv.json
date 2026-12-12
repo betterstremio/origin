@@ -3,5 +3,8 @@
   "Favourite channels": "Favori kanallar",
   "No live channels": "Canlı kanal yok",
   "On now: {name}": "Şimdi: {name}",
-  "Up next: {name}": "Sırada: {name}"
+  "Up next: {name}": "Sırada: {name}",
+  "Live TV only": "Yalnızca canlı TV",
+  "Search channels": "Kanal ara",
+  "None of your Live TV addons can search channels": "Canlı TV eklentilerinizin hiçbiri kanal arayamıyor"
 }
