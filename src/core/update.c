@@ -46,6 +46,8 @@ float key_hint(float x, float y, int key, const char *label, uint32_t col,
    an hour per address without an account, and a home's TV shares that with every other device there. It names only the
    webOS IPK; every other package has its own file in the same form (from 3.0.9: updates/<appid>/<kind>.json, e.g.
    windows_setup.exe.json). The release list is asked only when the website has nothing for this package. */
+#define UPD_PAGE \
+  "https://github.com/betterstremio/origin/releases/tag/v%s" /* a release's page: its files, setup and portable zip */
 #define UPD_MAN "https://betterstremio.github.io/webos/api/apps/" SB_APP_ID "/manifest.json"
 #define UPD_PKG "https://betterstremio.github.io/updates/" SB_APP_ID "/%s.json" /* %s: PKG_KIND without its "_" */
 typedef struct {
@@ -549,12 +551,20 @@ static void install_go(void);
 static void open_in_browser(const char *why) {
 #if SB_UPDATE_HANDOFF
   const char *how = T("Downloading in your browser: install it the way you installed Origin");
+#elif SB_UPDATE_PAGE /* (the release's page, not its setup: the file this copy needs is its portable zip) */
+  const char *how = T("Opening the download page in your browser: get the new portable zip there");
 #else
   const char *how = T("Downloading in your browser: open it and drag Origin to Applications");
 #endif
   U.state = UPD_AVAIL;
   fprintf(stderr, "[update] the package opens in the browser%s%s\n", why[0] ? ": " : "", why);
-  if (!plat_open_url(U.avail.url))
+  char url[600];
+#if SB_UPDATE_PAGE
+  snprintf(url, sizeof url, UPD_PAGE, U.avail.ver);
+#else
+  snprintf(url, sizeof url, "%s", U.avail.url);
+#endif
+  if (!plat_open_url(url))
     snprintf(U.msg, sizeof U.msg, "%s", T("The update failed"));
   else if (why[0])
     snprintf(U.msg, sizeof U.msg, "%s. %s", T(why), how);

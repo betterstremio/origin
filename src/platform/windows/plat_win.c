@@ -765,22 +765,50 @@ static void *up_thread(void *a) {
   InterlockedExchange(&UP.st, 1);
   return NULL;
 }
+/* 1 when this copy was not put here by the setup: Uninstall.exe, which the setup writes beside Origin.exe, is not there
+   (the portable zip has none), or portable.txt is (a way to keep a copy portable whatever else is beside it). The setup
+   would install a second copy in %LOCALAPPDATA%\Programs\Origin and leave this one as it is */
+static int run_is_portable(void) {
+  wchar_t p[MAX_PATH + 24];
+  DWORD n = GetModuleFileNameW(NULL, p, MAX_PATH);
+  wchar_t *s = n && n < MAX_PATH ? wcsrchr(p, L'\\') : NULL;
+  if (!s)
+    return 0; /* no path to judge by: the update goes on as it did */
+  wcscpy(s + 1, L"portable.txt");
+  if (GetFileAttributesW(p) != INVALID_FILE_ATTRIBUTES)
+    return 1;
+  wcscpy(s + 1, L"Uninstall.exe");
+  return GetFileAttributesW(p) == INVALID_FILE_ATTRIBUTES;
+}
 int plat_install_start(const char *url, const char *sha256, const char *version) {
-  if (!url || !url[0] || !sha256 || strlen(sha256) != 64)
-    return 0;
   memset(&UP, 0, sizeof UP);
+  if (!url || !url[0] || !sha256 || strlen(sha256) != 64) {
+    snprintf(UP.why, sizeof UP.why, "The update could not be installed here");
+    return 0;
+  }
+  if (run_is_portable()) {
+    snprintf(UP.why, sizeof UP.why, "This copy is the portable one, so it does not update itself");
+    fprintf(stderr, "[update] portable copy: the release page opens instead of the setup\n");
+    return 0;
+  }
   snprintf(UP.url, sizeof UP.url, "%s", url);
   snprintf(UP.sha, sizeof UP.sha, "%s", sha256);
   snprintf(UP.ver, sizeof UP.ver, "%s", version ? version : "new");
   pthread_t t;
-  if (pthread_create(&t, NULL, up_thread, NULL))
+  if (pthread_create(&t, NULL, up_thread, NULL)) {
+    snprintf(UP.why, sizeof UP.why, "The update could not be installed here");
     return 0;
+  }
   pthread_detach(t);
   fprintf(stderr, "[update] downloading %s\n", UP.url);
   return 1;
 }
 int plat_install_poll(char *msg, int cap) {
   LONG st = UP.st;
+  if (st == 0 && UP.why[0]) { /* a start that was refused (a portable copy): nothing runs, the reason is here */
+    snprintf(msg, (size_t)cap, "%s", UP.why);
+    return -2;
+  }
   if (st < 0) {
     snprintf(msg, (size_t)cap, "%s", UP.why);
     return -1;
