@@ -2647,6 +2647,7 @@ void app_init(void) {
 static void amb_bake(void);
 static SDL_atomic_t awayState, awayLeave;
 static SDL_atomic_t awayInputLeave;
+static SDL_atomic_t awayLeftMs; /* SDL_GetTicks() at the last leave (an input event stamped at or before it is stale) */
 static int awayHandled;
 
 int app_away(void) {
@@ -2658,7 +2659,13 @@ void app_away_set(int away) {
   if (away && !old) {
     SDL_AtomicSet(&awayLeave, 1);
     SDL_AtomicSet(&awayInputLeave, 1);
+    SDL_AtomicSet(&awayLeftMs, (int)(SDL_GetTicks() | 1u)); /* (| 1: never 0, the value for "never left") */
   }
+}
+
+int app_away_input_stale(unsigned stamp) {
+  int left = SDL_AtomicGet(&awayLeftMs);
+  return left && (int)(stamp - (unsigned)left) <= 0;
 }
 
 int app_away_take_input_leave(void) {
