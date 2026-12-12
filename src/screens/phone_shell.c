@@ -283,7 +283,7 @@ void phone_poster(const Item *it, float x, float y, float w, float h) {
   if (!phone_art_fit(u, x, y, w, h, PH_R, card_is_channel(it) ? FIT_CONTAIN : 1) &&
       !(u && *u)) { /* no poster at all: its name on the card */
     gfx_rrect(x, y, w, h, PH_R, PH_SURF);
-    text_draw_wrapped(it->name, x + 8, y + h / 2 - 18, w - 16, 3, PH_TX_SMALL, 600, PH_TXT2, 0, ALIGN_CENTER, 0);
+    text_draw_wrapped(it->name, x + w / 2, y + h / 2 - 18, w - 16, 3, PH_TX_SMALL, 600, PH_TXT2, 0, ALIGN_CENTER, 0);
   }
   if (lib_item_watched(it)) {
     gfx_circle(x + w - 13, y + 13, 9, RGBA(0, 0, 0, 160));
