@@ -17,8 +17,9 @@ void store_set(const char *k, const char *v) {
   (void)k;
   (void)v;
 }
+static const char *platform_locale = "en-US";
 const char *plat_ui_locale(void) {
-  return "";
+  return platform_locale;
 }
 
 static void put(const char *dir, const char *name, const char *json) {
@@ -48,6 +49,15 @@ int main(void) {
   assert(!strcmp(T("Mid only"), "m"));
   assert(!strcmp(T("Zeta only"), "z"));
   assert(!strcmp(T("Not there"), "Not there"));
+  assert(i18n_init(dir, "en"));
+  assert(!strcmp(i18n_tv_lang(), "en"));
+  platform_locale = "de-DE"; /* the settings service replies after the fallback was cached */
+  i18n_refresh_tv_lang();
+  assert(!strcmp(i18n_tv_lang(), "de"));
+  assert(!strcmp(i18n_lang(), "en")); /* refreshing the device locale leaves a manual preference alone */
+  assert(i18n_init(dir, "auto"));
+  assert(!strcmp(i18n_lang(), "de"));
+  assert(!strcmp(T("Word"), "zeta"));
   char cmd[600];
   snprintf(cmd, sizeof cmd, "rm -rf %s", dir);
   assert(!system(cmd));
