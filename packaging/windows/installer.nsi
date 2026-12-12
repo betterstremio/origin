@@ -156,16 +156,19 @@ FunctionEnd
 
 ; Remove files recorded by the previous installer, in addition to the known asset directories.
 ; A line names a single file in $INSTDIR. Reject separators, drive letters and wildcard characters.
+Var rootCleanupFailed
 !macro RemoveInstalledRoot keepCurrent
+  StrCpy $rootCleanupFailed 0
+  IfFileExists "$INSTDIR\installed-root.txt" 0 root_done
   ClearErrors
   FileOpen $4 "$INSTDIR\installed-root.txt" r
-  IfErrors root_done
+  IfErrors root_open_failed
   root_read:
     ClearErrors
     FileRead $4 $3
     IfErrors root_close
     StrLen $6 $3
-    IntCmp $6 257 root_trim root_trim root_close
+    IntCmp $6 257 root_trim root_trim root_incomplete
   root_trim:
     StrCpy $5 $3 1 -1
     StrCmp $5 "$\n" 0 +2
@@ -178,16 +181,32 @@ FunctionEnd
     StrCmp $3 "" root_read
     StrCmp $3 "Uninstall.exe" root_read
     StrCmp $3 "installed-root.txt" root_read
+    StrCmp $3 "installed-root.next" root_read
     StrLen $6 $3
     System::Call 'shlwapi::StrSpnW(w r3, w "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-") i.r5'
     StrCmp $5 $6 0 root_read
     !if ${keepCurrent} = 1
       !insertmacro SkipCurrentRootFile $3 root_read
     !endif
+    ClearErrors
     Delete "$INSTDIR\$3"
+    IfErrors 0 root_read
+    IfFileExists "$INSTDIR\$3" 0 root_read
+    !if ${keepCurrent} = 1
+      ClearErrors
+      FileWrite $8 "$3$\r$\n"
+      IfErrors root_incomplete
+    !else
+      StrCpy $rootCleanupFailed 1
+    !endif
     Goto root_read
+  root_incomplete:
+    StrCpy $rootCleanupFailed 1
   root_close:
     FileClose $4
+    Goto root_done
+  root_open_failed:
+    StrCpy $rootCleanupFailed 1
   root_done:
 !macroend
 
@@ -200,10 +219,18 @@ Section "${NAME}"
   ClearErrors
   File /r "${SRC}/*"
   IfErrors install_files_failed
-  !insertmacro RemoveInstalledRoot 1
   ClearErrors
-  File /oname=installed-root.txt "${MANIFEST}"
+  File /oname=installed-root.next "${MANIFEST}"
   IfErrors install_files_failed
+  FileOpen $8 "$INSTDIR\installed-root.next" a
+  IfErrors install_files_failed
+  FileSeek $8 0 END
+  !insertmacro RemoveInstalledRoot 1
+  FileClose $8
+  StrCmp $rootCleanupFailed 1 install_files_failed
+  ; Publish the new list only when it also contains each obsolete file that could not be deleted.
+  System::Call 'kernel32::MoveFileExW(w "$INSTDIR\installed-root.next", w "$INSTDIR\installed-root.txt", i 9) i.r7'
+  StrCmp $7 0 install_files_failed
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\tv.stremioorigin.app"   ; the old app id: one entry in Installed apps
   CreateShortCut "$SMPROGRAMS\${NAME}.lnk" "$INSTDIR\Origin.exe"
@@ -248,7 +275,9 @@ SectionEnd
 Section "Uninstall"
   !insertmacro WaitForApp
   !insertmacro RemoveInstalledRoot 0
+  StrCmp $rootCleanupFailed 1 un_files_failed
   Delete "$INSTDIR\installed-root.txt"
+  Delete "$INSTDIR\installed-root.next"
   Delete "$INSTDIR\Origin.exe"
   Delete "$INSTDIR\libEGL.dll"
   Delete "$INSTDIR\libGLESv2.dll"
@@ -269,5 +298,9 @@ Section "Uninstall"
   MessageBox MB_YESNO|MB_DEFBUTTON2 "Also remove your settings, sign-in and caches from this PC?" IDNO un_done
     RMDir /r "$LOCALAPPDATA\${APPID}"
     DeleteRegKey HKCU "Software\${APPID}" ; the choices the setup showed (the update check)
+  Goto un_done
+  un_files_failed:
+    SetErrorLevel 1
+    Abort
   un_done:
 SectionEnd

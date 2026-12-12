@@ -30,14 +30,28 @@ NEWSETUP="${APPID}_${NEXT}_windows_setup.exe"; SHA="$(sha256sum "$T/srv/$NEWSETU
 printf '[{"tag_name":"v%s","draft":false,"prerelease":false,"body":"Test release","assets":[{"name":"%s","digest":"sha256:%s","browser_download_url":"http://127.0.0.1:%d/%s"}]}]' \
   "$NEXT" "$NEWSETUP" "$SHA" "$PORT" "$NEWSETUP" > "$T/srv/releases.json"
 python -I -m http.server "$PORT" --bind 127.0.0.1 --directory "$(cygpath -w "$T/srv")" > "$T/http.log" 2>&1 & SRV=$!
-trap 'kill $SRV 2>/dev/null' EXIT; sleep 1
+trap 'touch "$T/release-lock"; kill "$SRV" 2>/dev/null' EXIT; sleep 1
 # 2. install this version, silently
 MSYS_NO_PATHCONV=1 "$T/${APPID}_${V}_windows_setup.exe" /S </dev/null >/dev/null 2>&1; sleep 2   # (no pipe of this script handed on: a child holding it kept the caller waiting)   # (MSYS_NO_PATHCONV: Git Bash would turn /S into a path)
 [ -f "$INST/Origin.exe" ] && [ -f "$INST/libsbengine.dll" ] && [ -f "$INST/assets/icon.png" ] && [ -f "$INST/licenses/README.txt" ] && ok "installed into $INST" || bad "installed files"
 grep -q "\"version\": \"$V\"" "$INST/appinfo.json" && ok "installed version $V" || bad "installed version"
 # Simulate a file listed by the outgoing version and one created independently in the install directory.
 printf 'old payload\n' > "$INST/old-only.dll"
-printf 'old-only.dll\r\n' >> "$INST/installed-root.txt"
+printf 'locked payload\n' > "$INST/locked-only.dll"
+printf 'old-only.dll\r\nlocked-only.dll\r\n' >> "$INST/installed-root.txt"
+cat > "$T/lock-file.ps1" <<'PS'
+param($path, $ready, $release)
+$f = [IO.File]::Open($path, "Open", "Read", "None")
+try {
+    Set-Content -LiteralPath $ready -Value "locked"
+    while (!(Test-Path -LiteralPath $release)) { Start-Sleep -Milliseconds 100 }
+} finally { $f.Dispose() }
+PS
+powershell -NoProfile -File "$(cygpath -w "$T/lock-file.ps1")" "$(cygpath -w "$INST/locked-only.dll")" \
+  "$(cygpath -w "$T/lock-ready")" "$(cygpath -w "$T/release-lock")" &
+LOCK_PID=$!
+for i in $(seq 1 50); do [ -f "$T/lock-ready" ] && break; sleep 0.1; done
+[ -f "$T/lock-ready" ] || { bad "could not lock the obsolete payload"; exit 1; }
 printf 'keep this\n' > "$INST/unmanaged.txt"
 reg query "$KEY" //v DisplayVersion 2>/dev/null | grep -q "$V" && ok "listed in Installed apps" || bad "uninstall entry"
 [ -f "$APPDATA/Microsoft/Windows/Start Menu/Programs/Origin.lnk" ] && ok "Start menu shortcut" || bad "Start menu shortcut"
@@ -54,7 +68,12 @@ grep -q "handed to the installer" "$T/first.log" && ok "downloaded, checksum mat
 grep -q "\"version\": \"$NEXT\"" "$INST/appinfo.json" && ok "version $NEXT installed over it" || bad "new version installed"
 [ ! -e "$INST/old-only.dll" ] && [ -f "$INST/next-only.dll" ] && ok "upgrade removed obsolete payload" || bad "upgrade payload"
 [ -f "$INST/unmanaged.txt" ] && ok "upgrade kept the unmanaged file" || bad "upgrade removed an unmanaged file"
-sleep 6; RUNNING="$(powershell -NoProfile -Command "(Get-Process Origin -ErrorAction SilentlyContinue | Where-Object { \$_.Path -eq '$(cygpath -w "$INST/Origin.exe")' }).Id")"
+sleep 6
+[ -f "$INST/locked-only.dll" ] && grep -q '^locked-only.dll' "$INST/installed-root.txt" &&
+  ok "upgrade kept the locked obsolete file in the manifest" || bad "upgrade lost track of the locked file"
+touch "$T/release-lock"
+wait "$LOCK_PID"
+RUNNING="$(powershell -NoProfile -Command "(Get-Process Origin -ErrorAction SilentlyContinue | Where-Object { \$_.Path -eq '$(cygpath -w "$INST/Origin.exe")' }).Id")"
 [ -n "$RUNNING" ] && ok "Origin opened again by the installer" || bad "reopened"
 grep -c "^.*\[start\] Windows" "$T/data/applog.log" | grep -q "^[2-9]" && ok "the kept log shows two starts" || bad "second start in the log"
 [ -n "$RUNNING" ] && powershell -NoProfile -Command "Stop-Process -Id $RUNNING -Force" >/dev/null 2>&1; sleep 2

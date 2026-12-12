@@ -14,7 +14,7 @@ for name in names:
     if (
         not re.fullmatch(r"[a-zA-Z0-9._-]{1,255}", name)
         or name.endswith(".")
-        or name.lower() in {"uninstall.exe", "installed-root.txt"}
+        or name.lower() in {"uninstall.exe", "installed-root.txt", "installed-root.next"}
     ):
         raise SystemExit(f"cannot record installed file {name!r}")
 output.write_bytes("".join(f"{name}\r\n" for name in names).encode("ascii"))
