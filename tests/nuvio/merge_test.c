@@ -257,6 +257,84 @@ static void t_big(void) { /* linear: 20000 rows against a library of 20000 */
   cJSON_Delete(rl);
   cJSON_Delete(e);
 }
+static void t_absurd(void) { /* numbers and dates of any size: no overflow, no garbage out (run with UBSan) */
+  char iso[40];
+  nm_ms_iso(1e308, iso, sizeof iso);
+  CHECK(!strcmp(iso, "9999-12-31T23:59:59.000Z"), "a time far past year 9999 stops at its end");
+  nm_ms_iso(-1e308, iso, sizeof iso);
+  CHECK(!strcmp(iso, "0001-01-01T00:00:00.000Z"), "a time far before year 1 stops at its start");
+  nm_ms_iso(0.0 / 0.0, iso, sizeof iso);
+  CHECK(!strcmp(iso, "1970-01-01T00:00:00.000Z"), "NaN is the epoch");
+  nm_ms_iso(1790000000000.0, iso, sizeof iso);
+  CHECK(!strcmp(iso, "2026-09-21T14:13:20.000Z"), "a plain time is still a date");
+  nm_ms_iso(2147483648000., iso, sizeof iso);
+  CHECK(!strcmp(iso, "2038-01-19T03:14:08.000Z"), "output just beyond signed 32-bit seconds");
+  nm_ms_iso(-2147483649000., iso, sizeof iso);
+  CHECK(!strcmp(iso, "1901-12-13T20:45:51.000Z"), "output just below signed 32-bit seconds");
+  cJSON *date = cJSON_CreateString("2038-01-19T03:14:08.000Z");
+  CHECK(nm_row_ms(date) == 2147483648000., "input just beyond signed 32-bit seconds");
+  cJSON_Delete(date);
+  date = cJSON_CreateString("2026-01-01T00:00:99999999999Z");
+  CHECK(nm_row_ms(date) == 0, "oversized timestamp fields are rejected");
+  cJSON_Delete(date);
+  /* the ends of the supported range, and the leap-day rules, without a time_t on the way (32-bit targets) */
+  date = cJSON_CreateString("9999-12-31T23:59:59Z");
+  CHECK(nm_row_ms(date) == 253402300799000., "the last second of year 9999 is read");
+  cJSON_Delete(date);
+  date = cJSON_CreateString("0001-01-01T00:00:00Z");
+  CHECK(nm_row_ms(date) == -62135596800000., "the first second of year 1 is read");
+  cJSON_Delete(date);
+  date = cJSON_CreateString("2000-02-29T00:00:00Z");
+  CHECK(nm_row_ms(date) == 951782400000., "29 February 2000 exists");
+  cJSON_Delete(date);
+  const char *no_day[] = { "1900-02-29T00:00:00Z", "2100-02-29T00:00:00Z", "2026-04-31T00:00:00Z",
+                           "2026-13-01T00:00:00Z", "2026-00-10T00:00:00Z", "0000-01-01T00:00:00Z",
+                           "2026-01-01T25:00:00Z", "2026-01-01T00:60:00Z" };
+  for (size_t i = 0; i < sizeof no_day / sizeof no_day[0]; i++) {
+    date = cJSON_CreateString(no_day[i]);
+    CHECK(nm_row_ms(date) == 0, no_day[i]);
+    cJSON_Delete(date);
+  }
+  nm_ms_iso(253402300799000., iso, sizeof iso);
+  CHECK(!strcmp(iso, "9999-12-31T23:59:59.000Z"), "the last second of year 9999 is written");
+  nm_ms_iso(-62135596800000., iso, sizeof iso);
+  CHECK(!strcmp(iso, "0001-01-01T00:00:00.000Z"), "the first second of year 1 is written");
+  nm_ms_iso(951782400000., iso, sizeof iso);
+  CHECK(!strcmp(iso, "2000-02-29T00:00:00.000Z"), "29 February 2000 is written");
+  nm_ms_iso(1e308, iso, 8);
+  CHECK(strlen(iso) < 8, "a short buffer holds a whole string");
+  cJSON *y = cJSON_CreateString("99999999999999-01-01T00:00:00Z"),
+        *z = cJSON_CreateString("-2147483648-01-01T00:00:00Z");
+  CHECK(nm_row_ms(y) == 0 && nm_row_ms(z) == 0, "a year that does not fit an int is no date");
+  cJSON_Delete(y);
+  cJSON_Delete(z);
+  /* a row newer than this device, whose season, episode and position are enormous */
+  cJSON *
+      lib = cJSON_CreateObject(),
+     *e = J("[]"),
+     *rp = J(
+         "[{\"content_id\":\"tt9\",\"content_type\":\"series\",\"video_id\":\"\",\"season\":1e30,\"episode\":-1e30,\"position\":1e300,\"duration\":1e300,\"last_watched\":1e308,\"progress_key\":\"tt9_x\"},{\"content_id\":\"tt8\",\"content_type\":\"series\",\"season\":1e30,\"episode\":1e30,\"position\":5,\"duration\":90000}]"),
+     *rw = J("[{\"content_id\":\"tt7\",\"content_type\":\"series\",\"season\":1e30,\"episode\":-1e300}]");
+  NmIn in = base(lib, e, rp, rw);
+  NmOut o;
+  nm_merge(&in, &o);
+  CHECK(cJSON_GetObjectItem(lib, "tt9") != NULL, "the row with enormous numbers is merged");
+  nm_out_free(&o);
+  cJSON_Delete(lib);
+  cJSON_Delete(rp);
+  cJSON_Delete(rw);
+  /* this device's own progress, with a position and an episode out of range, goes up clamped */
+  lib = obj_with(item("tt6", "series", 0, NEW, NEW, 1000, 90000, "tt6:99999999999999999999:-99999999999999999999"));
+  cJSON *st = cJSON_GetObjectItem(cJSON_GetObjectItem(lib, "tt6"), "state");
+  cJSON_ReplaceItemInObject(st, "timeOffset", cJSON_CreateNumber(1e300));
+  cJSON_ReplaceItemInObject(st, "duration", cJSON_CreateNumber(1e300));
+  in = base(lib, e, e, e);
+  nm_merge(&in, &o);
+  CHECK(o.pushProg && strstr(o.pushProg, "\"tt6\""), "own progress with enormous numbers is sent");
+  nm_out_free(&o);
+  cJSON_Delete(lib);
+  cJSON_Delete(e);
+}
 int main(void) {
   t_pull_new_title();
   t_removed_here_stays();
@@ -269,6 +347,7 @@ int main(void) {
   t_watched();
   t_watched_up();
   t_big();
+  t_absurd();
   printf("%d checks, %d failed\n", checks, fails);
   return fails != 0;
 }
