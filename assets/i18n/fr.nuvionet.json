@@ -1,0 +1,5 @@
+{
+"Can’t reach Nuvio from this network. Check the connection or try another network, then try again": "Impossible de joindre Nuvio depuis ce réseau. Vérifiez la connexion ou essayez un autre réseau, puis réessayez",
+"Tap to try again": "Touchez pour réessayer",
+"This build has no Nuvio keys, so it cannot sign in to Nuvio. Use the official release or add your keys (docs/building.md)": "Cette version n’a pas de clés Nuvio et ne peut donc pas se connecter à Nuvio. Utilise la version officielle ou ajoute tes clés (docs/building.md)"
+}

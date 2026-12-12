@@ -1,0 +1,5 @@
+{
+"Can’t reach Nuvio from this network. Check the connection or try another network, then try again": "Не удаётся связаться с Nuvio из этой сети. Проверьте подключение или попробуйте другую сеть, затем повторите попытку",
+"Tap to try again": "Нажмите, чтобы повторить",
+"This build has no Nuvio keys, so it cannot sign in to Nuvio. Use the official release or add your keys (docs/building.md)": "В этой сборке нет ключей Nuvio, поэтому войти в Nuvio нельзя. Используйте официальный выпуск или добавьте свои ключи (docs/building.md)"
+}

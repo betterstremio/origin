@@ -4,6 +4,7 @@
    are the TV's own (board.c builds them; the For You rows load their cards as they come near the screen). */
 #include "screens/phone.h"
 #include "screens/board.h"
+#include "screens/search.h"
 #include <stdio.h>
 #include "screens/player.h"
 #include "core/form.h"
@@ -609,6 +610,12 @@ static const char *tab_name(void) {
     return "Shows";
   }
 }
+static void search_live(int a, int b) {
+  (void)a;
+  (void)b;
+  search_set_live_only(1);
+  phone_go_tab(SCR_SEARCH);
+}
 static void topbar_draw(Ph *p) {
   if (phone_is_tablet() && p->kind != 2)
     return;
@@ -648,6 +655,12 @@ static void topbar_draw(Ph *p) {
   icon_draw("nav_set", bx + 7, ti + PH_TOPBAR / 2 - 11, 22, PH_TXT);
   hit_shield(0, ti, SB_W, PH_TOPBAR); /* (first: the button goes on top of it) */
   hit_act(bx - 6, ti, 48, PH_TOPBAR, open_settings, 0, 0);
+  if (p->kind == 1 && board_is_live()) { /* Live TV: a search that looks among the channels only */
+    int ps = touch_pressed(NULL, search_live, 0, 0);
+    gfx_circle(bx - 26, ti + PH_TOPBAR / 2, 17, ps ? WHITE_A(60) : WHITE_A(26));
+    icon_draw("ph_search", bx - 26 - 11, ti + PH_TOPBAR / 2 - 11, 22, PH_TXT);
+    hit_act(bx - 52, ti, 46, PH_TOPBAR, search_live, 0, 0);
+  }
   chips_draw(p, p->kind == 1, k);
 }
 static void touch_region_without_dock(float x, float y, float w, float h, Scroller *sx, Scroller *sy) {
@@ -707,7 +720,7 @@ static void draw(void) {
                         "your phone show here too."),
                       SB_W / 2, ey + 36, SB_W - 2 * PH_M - 16, 4, PH_TX_BODY, 400, PH_TXT2, 0, ALIGN_CENTER, 0);
     y = ey + 160;
-  } else if (kind == 1 && board_disc_type() == 5 && board_ph_empty(kind)) {
+  } else if (kind == 1 && board_is_live() && board_ph_empty(kind)) {
     text_draw(T("No live channels"), SB_W / 2, y0 + th + 120, PH_TX_ROW + 5, 700, PH_TXT, 0, SB_W - 2 * PH_M,
               ALIGN_CENTER);
     y = y0 + th + 200;

@@ -6,8 +6,9 @@
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"; cd "$ROOT"
 export OUT="${OUT:-$ROOT/build}"; mkdir -p "$OUT"
-TESTS="addons appleloc best/first.sh best/lang.sh best/rank.sh best/early.sh collections contain i18n fuzz layout mkvidx nuvio recs reltime statewrite streamid stprof subs swipe tizen-alt updinst upnext usbmnt webos-load"
+TESTS="addons appleloc best/first.sh best/lang.sh best/rank.sh best/early.sh collections contain i18n fuzz layout mkvidx netproto nuvio recs reltime statewrite streamid stprof subs swipe tizen-alt updinst upnext usbmnt webos-load"
 failed=""
+TESTS="$TESTS seek"
 for t in $TESTS; do
   case " ${SKIP:-} " in *" $t "*) echo "== $t: skipped"; continue;; esac
   s="tests/$t/run.sh"; case "$t" in */*.sh) s="tests/$t";; esac

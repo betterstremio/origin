@@ -3,5 +3,8 @@
   "Favourite channels": "Favoriete zenders",
   "No live channels": "Geen livezenders",
   "On now: {name}": "Nu: {name}",
-  "Up next: {name}": "Hierna: {name}"
+  "Up next: {name}": "Hierna: {name}",
+  "Live TV only": "Alleen live-tv",
+  "Search channels": "Zenders zoeken",
+  "None of your Live TV addons can search channels": "Geen van je live-tv-addons kan zenders doorzoeken"
 }
