@@ -56,13 +56,30 @@ static size_t sync_len(const char *url, int *st) {
 static void check_capacity(void) {
   Req r = { .maxBody = 1024 };
   char chunk[1024] = { 0 };
-  verdict("near-limit body leaves only one byte for the NUL",
-          on_data(chunk, 1, sizeof chunk, &r) == sizeof chunk && r.cap == sizeof chunk + 1 &&
-              r.len == sizeof chunk && r.body[r.len] == 0);
-  verdict("growth past the limit does not change capacity",
-          on_data(chunk, 1, 1, &r) == 0 && r.cap == sizeof chunk + 1);
+  verdict("near-limit body leaves only one byte for the NUL", on_data(chunk, 1, sizeof chunk, &r) == sizeof chunk &&
+                                                                  r.cap == sizeof chunk + 1 && r.len == sizeof chunk &&
+                                                                  r.body[r.len] == 0);
+  verdict("growth past the limit does not change capacity", on_data(chunk, 1, 1, &r) == 0 && r.cap == sizeof chunk + 1);
   verdict("overflowing callback length is rejected", on_data(chunk, SIZE_MAX, 2, &r) == 0);
   free(r.body);
+  /* growth by small chunks: the capacity never goes over limit + NUL, and the doubling still happens below it */
+  Req g = { .maxBody = 1000 };
+  size_t top = 0;
+  int ok = 1, grew = 0;
+  for (int i = 0; i < 100; i++) {
+    size_t before = g.cap;
+    ok &= on_data(chunk, 1, 10, &g) == 10;
+    if (g.cap > top)
+      top = g.cap;
+    if (before && g.cap > before && g.cap < 1001)
+      grew = 1;
+  }
+  verdict("chunked growth up to the limit stays within limit + 1", ok && g.len == 1000 && top <= 1001 && grew);
+  verdict("one byte more than the limit fails", on_data(chunk, 1, 1, &g) == 0 && g.cap <= 1001);
+  free(g.body);
+  Req m = { .maxBody = SIZE_MAX };
+  verdict("a limit of SIZE_MAX does not overflow the capacity", on_data(chunk, 1, 10, &m) == 10 && m.cap == 22);
+  free(m.body);
 }
 
 int main(int argc, char **argv) {
