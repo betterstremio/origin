@@ -1,0 +1,107 @@
+/* The state's second copy (store.c, SB_STATE_MIRROR): what is sent is the sign-in and the short settings, not the library
+   or a long string; a start with no state.json takes it back and writes state.json again; a state.json that is there
+   is not replaced by it; a sign-out empties what is kept. The platform's place is a string here. */
+#include "core/store.h"
+#include <SDL2/SDL.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+static char *kept;
+static int saves;
+void plat_thread_background(int nice) {
+  (void)nice;
+}
+void plat_state_mirror_save(const char *json) {
+  free(kept);
+  kept = json ? strdup(json) : NULL;
+  saves++;
+}
+char *plat_state_mirror_load(void) {
+  return kept ? strdup(kept) : NULL;
+}
+static int fails;
+#define CHECK(c, what)                               \
+  do {                                               \
+    if (!(c)) {                                      \
+      fails++;                                       \
+      printf("FAIL %s (line %d)\n", what, __LINE__); \
+    }                                                \
+  } while (0)
+static int has(const char *needle) {
+  return kept && strstr(kept, needle) != NULL;
+}
+int main(int argc, char **argv) {
+  const char *base = argc > 1 ? argv[1] : "/tmp";
+  char a[1200], b[1200], c[1200], p[1300];
+  snprintf(a, sizeof a, "%s/a", base);
+  snprintf(b, sizeof b, "%s/b", base);
+  snprintf(c, sizeof c, "%s/c", base);
+  mkdir(a, 0755);
+  mkdir(b, 0755);
+  mkdir(c, 0755);
+  store_init(a);
+  CHECK(!kept, "nothing is kept before anything is saved");
+  store_set("authKey", "KEY123");
+  store_set("subsLang", "spa");
+  char *big = malloc(6000);
+  memset(big, 'x', 5999);
+  big[5999] = 0;
+  store_set("bigText", big);
+  free(big);
+  cJSON *lib = cJSON_CreateObject();
+  cJSON_AddStringToObject(lib, "id", "tt1");
+  store_set_node("lib", lib);
+  cJSON *user = cJSON_CreateObject();
+  cJSON_AddStringToObject(user, "email", "a@b.c");
+  store_set_node("user", user);
+  CHECK(store_flush(), "flush");
+  CHECK(has("\"authKey\":\"KEY123\""), "the sign-in is kept");
+  CHECK(has("\"subsLang\":\"spa\""), "a short setting is kept");
+  CHECK(has("\"email\":\"a@b.c\""), "the account's user is kept");
+  CHECK(!has("bigText") && !has("xxxx"), "a long string is not kept");
+  CHECK(!has("\"lib\""), "the library is not kept");
+  int n = saves;
+  CHECK(store_flush(), "flush again");
+  store_set("subsLang", "spa");
+  CHECK(store_flush() && saves == n, "nothing new, nothing sent again");
+  store_set("subsLang", "eng");
+  CHECK(store_flush() && saves == n + 1 && has("\"subsLang\":\"eng\""), "a change is sent");
+
+  /* the folder emptied by the system: a new start takes it back, and writes state.json again */
+  store_init(b);
+  CHECK(!strcmp(store_get("authKey", ""), "KEY123"), "the sign-in comes back");
+  CHECK(!strcmp(store_get("subsLang", ""), "eng"), "a setting comes back");
+  CHECK(store_node("user") != NULL, "the user comes back");
+  CHECK(store_node("lib") == NULL, "the library does not");
+  n = saves;
+  CHECK(store_flush(), "flush after the restore");
+  snprintf(p, sizeof p, "%s/state.json", b);
+  CHECK(access(p, R_OK) == 0, "state.json is written back");
+  CHECK(saves == n, "what came back is not sent again");
+
+  /* a state.json that is there is the truth */
+  store_init(b);
+  CHECK(!strcmp(store_get("authKey", ""), "KEY123"), "state.json read as it is");
+  store_set("authKey", "OTHER");
+  CHECK(store_flush(), "flush");
+  store_init(b);
+  CHECK(!strcmp(store_get("authKey", ""), "OTHER"), "the kept copy does not replace state.json");
+
+  /* a sign-out: nothing of the sign-in stays kept */
+  store_set("authKey", NULL);
+  CHECK(store_flush(), "flush after sign-out");
+  CHECK(!has("authKey"), "the sign-in is not kept after a sign-out");
+
+  /* nothing kept, an empty folder: an empty start */
+  free(kept);
+  kept = NULL;
+  store_init(c);
+  CHECK(!strcmp(store_get("authKey", "none"), "none"), "nothing kept, nothing restored");
+
+  if (fails)
+    return 1;
+  printf("ALL PASSED\n");
+  return 0;
+}

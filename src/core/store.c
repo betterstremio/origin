@@ -124,6 +124,81 @@ static int set_aside(void) {
   fprintf(stderr, "[store] state.json could not be read: kept as state.json.unreadable\n");
   return 1;
 }
+#if SB_STATE_MIRROR
+/* The data folder may be emptied by the system (tvOS: Library/Caches), and with it the sign-in. The part that is small
+   enough for the app's preferences (the sign-in, and every setting that is a short string) is kept there too, sent when
+   it changes; a start that finds no state.json takes it back. */
+#define MIRROR_MAX (96 * 1024)
+#define MIRROR_STR_MAX 4096
+#define MIRROR_USER_MAX 8192
+static char *mirrorLast;
+static int mirror_pick(const cJSON *it) {
+  if (!it->string)
+    return 0;
+  if (cJSON_IsString(it))
+    return it->valuestring && strlen(it->valuestring) <= MIRROR_STR_MAX;
+  return !strcmp(it->string, "user") && cJSON_IsObject(it); /* (the account's name and e-mail) */
+}
+static void mirror_sync(void) {
+  if (!root)
+    return;
+  cJSON *o = cJSON_CreateObject();
+  if (!o)
+    return;
+  size_t total = 0;
+  cJSON *it;
+  cJSON_ArrayForEach(it, root) {
+    if (!mirror_pick(it))
+      continue;
+    size_t n = cJSON_IsString(it) ? strlen(it->valuestring) + strlen(it->string) + 8 : 0;
+    cJSON *c = cJSON_Duplicate(it, 1);
+    if (!c)
+      continue;
+    if (!n) {
+      char *t = cJSON_PrintUnformatted(c);
+      n = t ? strlen(t) + strlen(it->string) + 4 : MIRROR_USER_MAX + 1;
+      free(t);
+      if (n > MIRROR_USER_MAX) {
+        cJSON_Delete(c);
+        continue;
+      }
+    }
+    if (total + n > MIRROR_MAX) {
+      cJSON_Delete(c);
+      continue;
+    }
+    total += n;
+    cJSON_AddItemToObject(o, it->string, c);
+  }
+  char *t = cJSON_PrintUnformatted(o);
+  cJSON_Delete(o);
+  if (!t)
+    return;
+  if (mirrorLast && !strcmp(mirrorLast, t)) {
+    free(t);
+    return;
+  }
+  plat_state_mirror_save(t);
+  free(mirrorLast);
+  mirrorLast = t;
+}
+static cJSON *mirror_restore(void) {
+  char *t = plat_state_mirror_load();
+  if (!t)
+    return NULL;
+  cJSON *r = cJSON_Parse(t);
+  if (r && !cJSON_IsObject(r)) {
+    cJSON_Delete(r);
+    r = NULL;
+  }
+  if (r) {
+    free(mirrorLast);
+    mirrorLast = t; /* (what the preferences hold: not sent again until it changes) */
+  } else
+    free(t);
+  return r;
+}
+#endif
 void store_init(const char *dataDir) {
   pthread_mutex_lock(&stateMu);
   statePersisted = ++stateGeneration; /* retire snapshots belonging to the previous store */
@@ -178,6 +253,16 @@ void store_init(const char *dataDir) {
       fprintf(stderr, "[store] could not write %s\n", bak);
     free(good);
   }
+#if SB_STATE_MIRROR
+  if (!root && present == 0) { /* no state.json and no last good copy: the system emptied the folder, or this is a first start */
+    root = mirror_restore();
+    if (root) {
+      fprintf(stderr, "[store] state.json was gone: the sign-in and settings come back from the app's preferences\n");
+      dirty = 1; /* (written back at once, as the .bak's are above) */
+      dirtyAt = 0;
+    }
+  }
+#endif
   if (!root)
     root = cJSON_CreateObject();
   char c[1100];
@@ -627,6 +712,9 @@ int store_flush(void) {
   if (noSave)
     return 0; /* (still dirty: the unreadable state.json stays as it is) */
   dirty = 0;
+#if SB_STATE_MIRROR
+  mirror_sync();
+#endif
   char *t = cJSON_PrintUnformatted(root);
   if (!t) {
     dirty = 1; /* (still to save: the next flush tries again) */
@@ -669,6 +757,9 @@ void store_pump(void) {
   if (!dirty || noSave || SDL_GetTicks() - dirtyAt <= saveWait)
     return;
   unsigned long long generation = ++stateGeneration;
+#if SB_STATE_MIRROR
+  mirror_sync();
+#endif
   char *t = cJSON_PrintUnformatted(root);
   if (t) {
     dirty = 0;
