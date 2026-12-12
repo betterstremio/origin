@@ -7,30 +7,16 @@
 #import <AVFoundation/AVFoundation.h>
 #endif
 #include "platform/apple/nowplaying.h"
+#include "platform/apple/nowplaying_queue.h"
 #include "screens/player.h"
 #include <SDL2/SDL.h>
 #include <math.h>
-#include <pthread.h>
 #include <string.h>
 
-typedef enum { CMD_PLAY, CMD_PAUSE, CMD_TOGGLE, CMD_SKIP_BACK, CMD_SKIP_FWD, CMD_SEEK } CommandKind;
-typedef struct { CommandKind kind; double position; } Command;
-#define SKIP_S 10.0
-#define QUEUE_SIZE 32
-
-static pthread_mutex_t commandMu = PTHREAD_MUTEX_INITIALIZER;
-static Command queued[QUEUE_SIZE];
-static unsigned queueCount;
-static int accepting;
 static int started;
 
-static MPRemoteCommandHandlerStatus note(CommandKind kind, double position) {
-  pthread_mutex_lock(&commandMu);
-  int ok = accepting && queueCount < QUEUE_SIZE;
-  if (ok)
-    queued[queueCount++] = (Command){ kind, position };
-  pthread_mutex_unlock(&commandMu);
-  return ok ? MPRemoteCommandHandlerStatusSuccess : MPRemoteCommandHandlerStatusCommandFailed;
+static MPRemoteCommandHandlerStatus note(NpqKind kind, double position) {
+  return npq_note(kind, position) ? MPRemoteCommandHandlerStatusSuccess : MPRemoteCommandHandlerStatusCommandFailed;
 }
 
 static void audio_session(int on) {
@@ -60,27 +46,27 @@ void nowplaying_init(void) {
 #endif
   MPRemoteCommandCenter *c = [MPRemoteCommandCenter sharedCommandCenter];
   [c.playCommand addTargetWithHandler:^MPRemoteCommandHandlerStatus(MPRemoteCommandEvent *e) {
-    return note(CMD_PLAY, 0);
+    return note(NPQ_PLAY, 0);
   }];
   [c.pauseCommand addTargetWithHandler:^MPRemoteCommandHandlerStatus(MPRemoteCommandEvent *e) {
-    return note(CMD_PAUSE, 0);
+    return note(NPQ_PAUSE, 0);
   }];
   [c.togglePlayPauseCommand addTargetWithHandler:^MPRemoteCommandHandlerStatus(MPRemoteCommandEvent *e) {
-    return note(CMD_TOGGLE, 0);
+    return note(NPQ_TOGGLE, 0);
   }];
-  c.skipBackwardCommand.preferredIntervals = @[ @(SKIP_S) ];
-  c.skipForwardCommand.preferredIntervals = @[ @(SKIP_S) ];
+  c.skipBackwardCommand.preferredIntervals = @[ @(NPQ_SKIP_S) ];
+  c.skipForwardCommand.preferredIntervals = @[ @(NPQ_SKIP_S) ];
   [c.skipBackwardCommand addTargetWithHandler:^MPRemoteCommandHandlerStatus(MPRemoteCommandEvent *e) {
-    return note(CMD_SKIP_BACK, 0);
+    return note(NPQ_SKIP_BACK, 0);
   }];
   [c.skipForwardCommand addTargetWithHandler:^MPRemoteCommandHandlerStatus(MPRemoteCommandEvent *e) {
-    return note(CMD_SKIP_FWD, 0);
+    return note(NPQ_SKIP_FWD, 0);
   }];
   [c.changePlaybackPositionCommand addTargetWithHandler:^MPRemoteCommandHandlerStatus(MPRemoteCommandEvent *e) {
     if (![e isKindOfClass:[MPChangePlaybackPositionCommandEvent class]])
       return MPRemoteCommandHandlerStatusCommandFailed;
     double position = ((MPChangePlaybackPositionCommandEvent *)e).positionTime;
-    return isfinite(position) && position >= 0 ? note(CMD_SEEK, position) : MPRemoteCommandHandlerStatusCommandFailed;
+    return isfinite(position) && position >= 0 ? note(NPQ_SEEK, position) : MPRemoteCommandHandlerStatusCommandFailed;
   }];
   /* off until a film plays; the ones this app has no use for are never on */
   c.nextTrackCommand.enabled = c.previousTrackCommand.enabled = c.stopCommand.enabled = NO;
@@ -95,45 +81,7 @@ static void commands_enable(int on) {
   c.skipBackwardCommand.enabled = c.skipForwardCommand.enabled = c.changePlaybackPositionCommand.enabled = on;
 }
 
-static unsigned take_commands(Command out[QUEUE_SIZE], int allow) {
-  pthread_mutex_lock(&commandMu);
-  /* Drop commands from the previous foreground session before enabling the resumed player. */
-  unsigned count = allow && accepting ? queueCount : 0;
-  memcpy(out, queued, count * sizeof *out);
-  queueCount = 0;
-  accepting = allow;
-  pthread_mutex_unlock(&commandMu);
-  return count;
-}
-
-static void run_queued(const Command *cmds, unsigned count, int state, double pos, double dur) {
-  int paused = state == 3;
-  for (unsigned i = 0; i < count; i++) {
-    Command c = cmds[i];
-    switch (c.kind) {
-    case CMD_PLAY:
-    case CMD_PAUSE:
-    case CMD_TOGGLE:
-      paused = c.kind == CMD_TOGGLE ? !paused : c.kind == CMD_PAUSE;
-      player_cast(paused ? 1 : 2, 0);
-      continue;
-    case CMD_SKIP_BACK:
-      pos -= SKIP_S;
-      break;
-    case CMD_SKIP_FWD:
-      pos += SKIP_S;
-      break;
-    case CMD_SEEK:
-      pos = c.position;
-      break;
-    }
-    if (pos < 0)
-      pos = 0;
-    if (dur > 1 && pos > dur - 1)
-      pos = dur - 1;
-    player_cast(3, pos);
-  }
-}
+static void cast_command(int cmd, double pos) { player_cast(cmd, pos); }
 
 void nowplaying_tick(int away) {
   if (!started)
@@ -147,14 +95,14 @@ void nowplaying_tick(int away) {
   int state = player_cast_state(&pos, &dur, title, sizeof title);
   int on = state >= 1 && state <= 3; /* loading, playing, paused */
   int allow = on && !away;
-  Command cmds[QUEUE_SIZE];
-  unsigned count = take_commands(cmds, allow);
+  NpqCommand cmds[NPQ_SIZE];
+  unsigned count = npq_take(cmds, allow);
   if (allow != commandsOn) {
     commandsOn = allow;
     commands_enable(allow);
   }
   if (count) {
-    run_queued(cmds, count, state, pos, dur);
+    npq_run(cmds, count, state, pos, dur, cast_command);
     state = player_cast_state(&pos, &dur, title, sizeof title);
     on = state >= 1 && state <= 3;
   }

@@ -6,7 +6,7 @@
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"; cd "$ROOT"
 export OUT="${OUT:-$ROOT/build}"; mkdir -p "$OUT"
-TESTS="addons appleloc best/first.sh best/lang.sh best/rank.sh best/early.sh collections contain i18n layout mkvidx netproto nuvio recs reltime statewrite streamid stprof subs swipe tizen-alt updinst upnext usbmnt webos-load"
+TESTS="addons appleloc best/first.sh best/lang.sh best/rank.sh best/early.sh collections contain i18n layout mkvidx netproto nowplaying nuvio recs reltime statewrite streamid stprof subs swipe tizen-alt updinst upnext usbmnt webos-load"
 failed=""
 TESTS="$TESTS seek"
 for t in $TESTS; do
