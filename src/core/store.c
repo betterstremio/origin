@@ -19,6 +19,7 @@
 #define SB_CACHE_FLOOR_MB 150 /* the cache gives way before the data partition has less than this free */
 #endif
 static char dir[1024], path[1100];
+static const char *path_state = path;
 static cJSON *root;
 static int dirty;
 static Uint32 dirtyAt;
@@ -48,6 +49,8 @@ static char *read_all(const char *p, size_t *len) {
     *len = got;
   return b;
 }
+static pthread_mutex_t stateMu =
+    PTHREAD_MUTEX_INITIALIZER; /* one state.json write at a time: the writer thread's and the exit flush's */
 static int write_all(const char *p, const void *data, size_t len) {
   static unsigned seq;
   char tmp[1240];
@@ -448,6 +451,15 @@ static void cw_wrote(size_t len) {
     cw_prune();
 }
 static volatile int roomDone;
+/* state.json goes under stateMu, so that an older copy still on its way cannot land over a newer one */
+static int write_path(const char *p, const void *data, size_t len) {
+  if (strcmp(p, path))
+    return write_all(p, data, len);
+  pthread_mutex_lock(&stateMu);
+  int ok = write_all(p, data, len);
+  pthread_mutex_unlock(&stateMu);
+  return ok;
+}
 static void *cw_run(void *a) {
   plat_thread_background(15);
   (void)a;
@@ -468,7 +480,7 @@ static void *cw_run(void *a) {
       __atomic_store_n(&roomDone, 1, __ATOMIC_RELEASE);
     } else if (w->ix && cw_full(w->len)) { /* no room: the copy is not written */
       cix_del(w->h1, w->h2);
-    } else if (!write_all(w->path, w->data, w->len)) {
+    } else if (!write_path(w->path, w->data, w->len)) {
       if (w->ix)
         cix_del(w->h1, w->h2);
     } else if (w->ix) {
@@ -478,6 +490,9 @@ static void *cw_run(void *a) {
     free(w);
   }
   return NULL;
+}
+static const char *state_file(void) {
+  return path_state;
 }
 static void write_later_x(const char *path, unsigned char *own, size_t len, int ix, unsigned long long h1,
                           unsigned h2) {
@@ -499,17 +514,36 @@ static void write_later_x(const char *path, unsigned char *own, size_t len, int 
   }
   if (!cwThread) {
     pthread_mutex_unlock(&cwMu);
-    if (!write_all(w->path, w->data, w->len) && ix)
+    if (!write_path(w->path, w->data, w->len) && ix)
       cix_del(h1, h2);
     free(w->data);
     free(w);
     return;
   }
-  if (cwTail)
-    cwTail->next = w;
-  else
+  if (!strcmp(path, state_file())) {
+    /* The state is a few hundred KB the sign-in and settings live in: it goes ahead of the pictures waiting to be
+       written (each with its own fsync, a long queue on a TV's flash), and only the newest copy is kept waiting */
+    for (CW **pp = &cwHead, *q = NULL; *pp; q = *pp, pp = &(*pp)->next) {
+      if (!strcmp((*pp)->path, state_file())) {
+        CW *old = *pp;
+        *pp = old->next;
+        if (cwTail == old)
+          cwTail = q;
+        free(old->data);
+        free(old);
+        break;
+      }
+    }
+    w->next = cwHead;
     cwHead = w;
-  cwTail = w;
+    if (!cwTail)
+      cwTail = w;
+  } else if (cwTail) {
+    cwTail->next = w;
+    cwTail = w;
+  } else {
+    cwHead = cwTail = w;
+  }
   pthread_cond_signal(&cwCv);
   pthread_mutex_unlock(&cwMu);
 }
@@ -543,7 +577,7 @@ int store_flush(void) {
     dirty = 1; /* (still to save: the next flush tries again) */
     return 0;
   }
-  int ok = write_all(path, t, strlen(t));
+  int ok = write_path(path, t, strlen(t));
   if (!ok) {
     fprintf(stderr, "[store] could not write %s\n", path);
     dirty = 1; /* (still to save: the next flush tries again) */
