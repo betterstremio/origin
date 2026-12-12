@@ -24,7 +24,8 @@ void video_unload(void); /* releases the decoder now */
 void video_play(void);
 void video_pause(void);
 void video_seek(double sec);
-void video_seek_now(double sec); /* the same, sent at once: for a seek that is not one of a run of key presses */
+/* No platform batching delay; exact requests frame-accurate positioning where supported. */
+void video_seek_now(double sec, int exact);
 double video_time(void);
 double video_duration(void); /* 0 while unknown */
 double video_buffered_end(void); /* seconds buffered ahead (absolute position) */

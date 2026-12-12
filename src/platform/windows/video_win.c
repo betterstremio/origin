@@ -57,7 +57,7 @@ static char url[4200], pendingUrl[4200];
 static double pendingAt;
 static int pending;
 static double seekTarget = -1;
-static int seekSent;
+static int seekSent, seekExact;
 static Uint32 loadAt;
 static struct {
   int on;
@@ -240,7 +240,7 @@ install (not Windows). Ours, from fallback\, only then: a PC with its own keeps 
   opt(h, "network-timeout", "30");
   opt(h, "user-agent", "StremioOrigin (Windows; native)");
   opt(h, "stream-lavf-o", "reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=7");
-  opt(h, "hr-seek", "no"); /* seeks land on a keyframe: at once, not after decoding up to the exact second */
+  opt(h, "hr-seek", "no"); /* fast keyframe seeks by default; instant controls explicitly request exact positions */
   opt(h, "audio-client-name", "Origin");
   if (getenv("SB_WARP")) {
     opt(h, "d3d11-warp", "yes");
@@ -380,6 +380,7 @@ static void reset_state(void) {
   curA = -1;
   seekTarget = -1;
   seekSent = 0;
+  seekExact = 0;
   lastCrop[0] = 0;
   show(0);
 }
@@ -488,6 +489,7 @@ void video_pause(void) {
 void video_seek(double sec) {
   if (sec < 0)
     sec = 0;
+  seekExact = 0;
   if (timed.on) {
     char u[4200];
     snprintf(u, sizeof u, "%s?t=%.0f", timed.base, sec);
@@ -504,8 +506,9 @@ void video_seek(double sec) {
   seekTarget = sec;
   seekSent = 0; /* sent in video_pump: presses within one frame make one seek */
 }
-void video_seek_now(double sec) {
+void video_seek_now(double sec, int exact) {
   video_seek(sec);
+  seekExact = exact;
 }
 
 /* ---- what the app reads ---- */
@@ -949,7 +952,7 @@ void video_pump(void) {
   if (seekTarget >= 0 && !seekSent && S.loaded) {
     char t[32];
     snprintf(t, sizeof t, "%.3f", seekTarget);
-    const char *a[] = { "seek", t, "absolute", NULL };
+    const char *a[] = { "seek", t, seekExact ? "absolute+exact" : "absolute", NULL };
     cmd(R_OTHER, a);
     seekSent = 1;
     S.seeking = 1;

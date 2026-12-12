@@ -1089,9 +1089,11 @@ int main(int argc, char **argv) {
           app_quit(); /* (a desktop window has its own close button) */
 #endif
         if (k) {
-          /* SDL queues synthetic key releases before its focus-lost event. */
-          if (e.type == SDL_KEYUP && k == K_PLAYPAUSE && SDL_GetKeyboardFocus() != win)
+#if SB_WINDOWS
+          /* SDL queues synthetic key releases before its focus-lost event on Windows. */
+          if (e.type == SDL_KEYUP && k == K_PLAYPAUSE && !(SDL_GetWindowFlags(win) & SDL_WINDOW_INPUT_FOCUS))
             player_key_cancel();
+#endif
           app_key(k, e.type == SDL_KEYDOWN, e.key.repeat);
         }
       } else if (e.type == SDL_TEXTINPUT)

@@ -8,13 +8,14 @@ typedef struct {
 static struct {
   struct {
     double at;
-    int down, longPress, active;
+    int down, longPress, active, pausedAtDown;
   } playHold;
   Mo playHoldA;
   int open, started, live, failed, closing, mode, rateI;
 } P;
 static struct {
   int holdOn;
+  Mo chipA;
 } GS;
 enum { VID_PLAYING, VID_PAUSED, VID_ENDED, VID_ERROR, C_EASE };
 static double clock_at;
@@ -70,7 +71,8 @@ static void toast(const char *text, int duration, void *unused) {
 #define T(text) (text)
 #include "player_holdboost.inc"
 
-static int cards;
+enum { ALIGN_LEFT, ALIGN_RIGHT };
+static int cards, rtl, touch, label_align;
 static float card_x, card_y, card_w, label_x, arrow_x;
 static void record_card(float x, float y, float w) {
   cards++;
@@ -78,9 +80,10 @@ static void record_card(float x, float y, float w) {
   card_y = y;
   card_w = w;
 }
-static void record_label(const char *label, float x) {
+static void record_label(const char *label, float x, int align) {
   assert(!strcmp(label, "2x"));
   label_x = x;
+  label_align = align;
 }
 static void record_arrow(const char *icon, float x) {
   assert(!strcmp(icon, "p_ffx"));
@@ -91,35 +94,45 @@ static void record_arrow(const char *icon, float x) {
 #define text_line_height(...) 30
 #define gfx_opacity_push(...) ((void)0)
 #define gfx_opacity_pop(...) ((void)0)
-#define gfx_shadow(...) ((void)0)
-#define gfx_ring(...) ((void)0)
-#define gfx_rrect(x, y, w, ...) record_card(x, y, w)
-#define text_draw(label, x, ...) record_label(label, x)
+#define notice_card(x, y, w, h) record_card(x, y, w)
+#define text_draw(label, x, y, size, weight, color, spacing, width, align) record_label(label, x, align)
 #define icon_draw(icon, x, ...) record_arrow(icon, x)
-static void draw_notice(void) {
-  float W = 1920;
-#include "player_hold_notice.inc"
+#define SB_W 1920
+static int app_rtl(void) {
+  return rtl;
 }
+static int form_touch(void) {
+  return touch;
+}
+#include "player_hold_notice.inc"
 static void notice_motion_and_order(void) {
-  cards = 0;
-  P.playHoldA.v = 0;
-  draw_notice();
-  assert(cards == 0);
-  P.playHoldA.v = .1f;
-  draw_notice();
-  assert(cards == 1 && card_y < 0);
-  float entering_y = card_y;
-  P.playHoldA.v = 1;
-  draw_notice();
-  assert(cards == 2 && card_y > entering_y && card_y > 0);
-  assert(card_x + card_w / 2 == 1920 / 2);
-  assert(card_x < label_x && label_x < arrow_x && arrow_x < card_x + card_w);
-  float resting_y = card_y;
-  P.playHoldA.v = .5f;
-  draw_notice();
-  assert(card_y < resting_y);
-  P.playHoldA.v = 0;
-  draw_notice();
+  for (rtl = 0; rtl < 2; rtl++) {
+    cards = 0;
+    P.playHoldA.v = 0;
+    play_hold_draw();
+    assert(cards == 0);
+    P.playHoldA.v = .1f;
+    play_hold_draw();
+    assert(cards == 1 && card_y < 0);
+    float entering_y = card_y;
+    P.playHoldA.v = 1;
+    play_hold_draw();
+    assert(cards == 2 && card_y > entering_y && card_y > 0);
+    assert(card_x + card_w / 2 == SB_W / 2);
+    assert(card_x < label_x && arrow_x < card_x + card_w);
+    assert(rtl ? label_x > arrow_x : label_x < arrow_x);
+    assert(label_align == (rtl ? ALIGN_RIGHT : ALIGN_LEFT));
+    float resting_y = card_y;
+    P.playHoldA.v = .5f;
+    play_hold_draw();
+    assert(card_y < resting_y);
+    P.playHoldA.v = 0;
+    play_hold_draw();
+    assert(cards == 3);
+  }
+  touch = 1;
+  GS.chipA.v = P.playHoldA.v = 1;
+  play_hold_draw();
   assert(cards == 3);
 }
 static void reset(void) {
@@ -131,7 +144,7 @@ static void reset(void) {
   supported = rate_ok = 1;
   speed = 1;
   enabled = "true";
-  repeat = writes = toggles = shown = notifications = 0;
+  repeat = writes = toggles = shown = notifications = rtl = touch = 0;
 }
 static void start_hold(void) {
   assert(play_hold_key(1));
@@ -201,7 +214,7 @@ static void paused_and_interrupted(void) {
   player_key_cancel();
   assert(!play_hold_key(0) && toggles == 0 && writes == 0);
 
-  for (int reason = 0; reason < 5; reason++) {
+  for (int reason = 0; reason < 6; reason++) {
     reset();
     start_hold();
     if (reason == 0)
@@ -214,8 +227,30 @@ static void paused_and_interrupted(void) {
       state = VID_PAUSED;
     if (reason == 4)
       enabled = "false";
+    if (reason == 5)
+      P.open = 0;
     play_hold_tick();
     assert(!P.playHold.down && !P.playHold.active && speed == 1 && toggles == 0);
+    assert(!play_hold_key(0) && toggles == 0);
+  }
+}
+static void pending_pause_changes(void) {
+  for (int initially_paused = 0; initially_paused < 2; initially_paused++) {
+    reset();
+    state = initially_paused ? VID_PAUSED : VID_PLAYING;
+    assert(play_hold_key(1));
+    state = initially_paused ? VID_PLAYING : VID_PAUSED;
+    clock_at += .1;
+    assert(play_hold_key(0));
+    assert(toggles == 0 && writes == 0 && !P.playHold.down);
+
+    reset();
+    state = initially_paused ? VID_PAUSED : VID_PLAYING;
+    assert(play_hold_key(1));
+    state = initially_paused ? VID_PLAYING : VID_PAUSED;
+    clock_at += .5;
+    play_hold_tick();
+    assert(!P.playHold.down && !P.playHold.active && writes == 0);
     assert(!play_hold_key(0) && toggles == 0);
   }
 }
@@ -239,6 +274,7 @@ int main(void) {
   taps_and_disabled();
   hold_and_release();
   paused_and_interrupted();
+  pending_pause_changes();
   touch_overlap_and_failure();
   notice_motion_and_order();
   return 0;

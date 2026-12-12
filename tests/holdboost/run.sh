@@ -1,9 +1,9 @@
 #!/bin/bash
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"; OUT="${OUT:-$ROOT/build}"; mkdir -p "$OUT"
-sed -n '/^static const float PH_RATES/,/^\/\* ---- phone controls ----/{ /^\/\* ---- phone controls ----/!p; }' \
+sed -n '/^static const float PH_RATES/,/^static void play_hold_draw(void) {/{ /^static void play_hold_draw(void) {/!p; }' \
   "$ROOT/src/screens/player.c" > "$OUT/player_holdboost.inc"
-sed -n '/^  float a = P.playHoldA.v;/,/^  if (!form_touch())/{ /^  if (!form_touch())/!p; }' \
+sed -n '/^static void play_hold_draw(void) {/,/^\/\* ---- phone controls ----/{ /^\/\* ---- phone controls ----/!p; }' \
   "$ROOT/src/screens/player.c" > "$OUT/player_hold_notice.inc"
 cc -std=c11 -Wall -Wextra -O1 -g ${SB_ASAN:+-fsanitize=address,undefined} -I"$OUT" \
   "$ROOT/tests/holdboost/holdboost_test.c" -lm -o "$OUT/holdboost_test"
