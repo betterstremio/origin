@@ -1557,7 +1557,7 @@ int recs_rows_build_kind(const RecRowCtx *cx, char kind, const RecRowDef *home, 
   if ((r = kind_row(b, home, nHome, key, path, RF_CHART, kind, RECS_F_RANK | RECS_F_KEEP, NULL, 0.8, RECS_AGE_CHART))) {
     const char *pat = tv ? "Top 10 series in %s today" : "Top 10 films in %s today";
     if (cx->regionName && cx->regionName[0])
-      fmt_title(b, r->title, sizeof r->title, pat, cx->regionName);
+      fmt_title(b, r->title, sizeof r->title, pat, trs(b, cx->regionName)); /* (the region in the app's language) */
     else
       snprintf(r->title, sizeof r->title, "%s", trs(b, tv ? "Top 10 series today" : "Top 10 films today"));
   }
