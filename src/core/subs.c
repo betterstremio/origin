@@ -7,24 +7,37 @@
 #include "core/stremio.h"
 #include <zlib.h>
 #include <ctype.h>
+#include <errno.h>
+#include <limits.h>
 #include <strings.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
 #include <pthread.h>
-static int tc(const char *s, double *out, const char **end) {
-  int h = 0, m = 0, sec = 0;
-  char ms[8] = "";
-  int n = 0;
-  const char *p = s;
-  if (sscanf(p, "%d:%d:%d%n", &h, &m, &sec, &n) == 3 && n) {
-    p += n;
-  } else if (sscanf(p, "%d:%d%n", &m, &sec, &n) == 2 && n) {
-    h = 0;
-    p += n;
-  } else
+static int timestamp_field(const char **p, int *out) {
+  char *end;
+  errno = 0;
+  long value = strtol(*p, &end, 10);
+  if (end == *p || errno == ERANGE || value < INT_MIN || value > INT_MAX)
     return 0;
+  *p = end;
+  *out = (int)value;
+  return 1;
+}
+static int tc(const char *s, double *out, const char **end) {
+  int h = 0, m, sec;
+  char ms[8] = "";
+  const char *p = s;
+  if (!timestamp_field(&p, &m) || *p++ != ':' || !timestamp_field(&p, &sec))
+    return 0;
+  if (*p == ':') {
+    h = m;
+    m = sec;
+    p++;
+    if (!timestamp_field(&p, &sec))
+      return 0;
+  }
   if (*p == ',' || *p == '.') {
     p++;
     int i = 0;
@@ -144,11 +157,14 @@ static char *to_text(const unsigned char *b, size_t n, int legacy) {
 
 /* ---- SubStation (.ass / .ssa): the [Events] Dialogue lines, override blocks dropped ---- */
 static double ass_time(const char *s) {
-  int h = 0, m = 0;
-  double sec = 0;
-  if (sscanf(s, " %d:%d:%lf", &h, &m, &sec) != 3)
+  int h, m;
+  if (!timestamp_field(&s, &h) || *s++ != ':' || !timestamp_field(&s, &m) || *s++ != ':')
     return -1;
-  return h * 3600.0 + m * 60.0 + sec;
+  char *end;
+  errno = 0;
+  double sec = strtod(s, &end);
+  double time = h * 3600.0 + m * 60.0 + sec;
+  return end != s && errno != ERANGE && isfinite(time) ? time : -1;
 }
 static int parse_ass(const char *txt, Cue **out) {
   Cue *cues = NULL;

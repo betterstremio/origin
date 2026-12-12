@@ -16,7 +16,27 @@ static const char *seeds[] = {
   "0,99999999:00:00.00,2147483647:00:00.00,Default,,0,0,0,,Huge hours\n",
   "<transcript><text start=\"1.5\" dur=\"2\">Hello &#39;x&#39;</text></transcript>",
 };
+static int timestamp_ranges(void) {
+  static const char *bad[] = {
+    "1\n99999999999:00:00,000 --> 99999999999:00:01,000\nOut of range\n",
+    "WEBVTT\n\n00:99999999999.000 --> 00:99999999999.500\nOut of range\n",
+    "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+    "Dialogue: 0,00:99999999999:00.00,00:99999999999:01.00,Default,,0,0,0,,Out of range\n",
+  };
+  for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+    Cue *cues = NULL;
+    int n = subs_parse(bad[i], &cues);
+    subs_free(cues, n);
+    if (n != 0) {
+      fprintf(stderr, "out-of-range timestamp accepted for format %zu\n", i);
+      return 0;
+    }
+  }
+  return 1;
+}
 int main(int argc, char **argv) {
+  if (!timestamp_ranges())
+    return 1;
   unsigned long long it = argc > 1 ? strtoull(argv[1], 0, 10) : 30000;
   srand(argc > 2 ? atoi(argv[2]) : 1);
   for (unsigned long long k = 0; k < it; k++) {
