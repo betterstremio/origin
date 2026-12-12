@@ -1370,6 +1370,16 @@ int main(int argc, char **argv) {
       SDL_WaitEventTimeout(NULL, 75);
       continue;
     }
+#if SB_WEBOS
+    if (plat_take_locale_change()) {
+      int changed = i18n_refresh_tv_lang();
+      const char *want = getenv("SB_LANG");
+      if (!want)
+        want = store_get("uiLang", "auto");
+      if (changed && !strcmp(want, "auto"))
+        settings_reload_language(want);
+    }
+#endif
 #if SB_WINDOWED
     if (plat_text_input() && !SDL_IsTextInputActive())
       SDL_StartTextInput(); /* (the sign-in page stops it when a field closes) */

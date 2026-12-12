@@ -142,7 +142,12 @@ static bool h_one(LSHandle *sh, LSMessage *msg, void *u) {
   free(copy);
   return true;
 }
-/* -1: the library could not send it; 0: no answer in time; 1: answered (*out may still be NULL) */
+/* -1: the library could not send it; 0: no answer in time; 1: answered (*out may still be NULL).
+   A call that is never answered keeps its HSync for good: the library may still hold the context and calls the callback
+   (which frees it) only when a reply comes. It is not reclaimed on a timeout because nothing says libhelpers has let go
+   of the context by then (HUnregisterServiceCallback is not documented to do that), and a free under a late callback
+   is worse than the leak. The leak is bounded: one small struct, and the first silent call sets hState to -1, so the
+   helper is not used again in this run. */
 static int h_call(const char *uri, const char *payload, int timeoutMs, char **out) {
   *out = NULL;
   HSync *s = calloc(1, sizeof *s);
