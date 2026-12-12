@@ -641,9 +641,15 @@ static int setup_mirror(HKEY k) {
     fprintf(stderr, "[setup] could not save the update choice for the setup (error %ld)\n", (long)r);
   return r == ERROR_SUCCESS;
 }
+static void *sweep_setups(void *a);
 void plat_setup_prefs_load(void) {
   wchar_t name[200];
   HKEY k;
+  if (!getenv("SB_DATA")) { /* (a development run leaves the user's files alone) */
+    pthread_t t;
+    if (!pthread_create(&t, NULL, sweep_setups, NULL))
+      pthread_detach(t);
+  }
   if (!setup_key(name, 200) ||
       RegOpenKeyExW(HKEY_CURRENT_USER, name, 0, KEY_QUERY_VALUE | KEY_SET_VALUE, &k) != ERROR_SUCCESS)
     return;
@@ -801,6 +807,37 @@ int plat_install_poll(char *msg, int cap) {
   else
     msg[0] = 0;
   return 0;
+}
+
+/* The update's setup file stays in %TEMP% after the installer has run (it is still running when the app that started it
+   closes, and nothing removed it later): about 45 MB for every update. A while after the start, when the installer of
+   the last update is long done, the ones left are deleted. A file still in use (an installer that runs, a download)
+   cannot be deleted and is left. */
+static void *sweep_setups(void *a) {
+  (void)a;
+  plat_thread_background(15);
+  Sleep(20000);
+  wchar_t dir[MAX_PATH], pat[MAX_PATH + 32], p[MAX_PATH + 64];
+  DWORD n = GetTempPathW(MAX_PATH, dir);
+  if (!n || n >= MAX_PATH - 40)
+    return NULL;
+  _snwprintf(pat, MAX_PATH + 32, L"%lsOrigin-setup-*.exe", dir);
+  WIN32_FIND_DATAW fd;
+  HANDLE h = FindFirstFileW(pat, &fd);
+  if (h == INVALID_HANDLE_VALUE)
+    return NULL;
+  do {
+    if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+      continue;
+    _snwprintf(p, MAX_PATH + 64, L"%ls%ls", dir, fd.cFileName);
+    p[MAX_PATH + 63] = 0;
+    if (UP.path[0] && !_wcsicmp(p, UP.path))
+      continue; /* (this run's own download) */
+    if (DeleteFileW(p))
+      fprintf(stderr, "[update] removed the old setup file %ls\n", fd.cFileName);
+  } while (FindNextFileW(h, &fd));
+  FindClose(h);
+  return NULL;
 }
 
 /* ---- the GL surface: ANGLE on Direct3D 11, as a DirectComposition layer ----
