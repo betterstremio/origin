@@ -2,6 +2,7 @@
 #include "core/gamepad.h"
 #include "core/app.h"
 #include "core/keys.h"
+#include "screens/player.h"
 #include <stdio.h>
 
 /* The buttons (by their place in the table below) a platform already turns into keys by itself and which would then
@@ -65,6 +66,7 @@ void gamepad_update(SDL_Window *window) {
   if (!SDL_WasInit(SDL_INIT_GAMECONTROLLER))
     return;
   if (pad && !SDL_GameControllerGetAttached(pad)) {
+    player_key_cancel();
     dispatch(0);
     SDL_GameControllerClose(pad);
     pad = NULL;

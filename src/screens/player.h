@@ -27,6 +27,7 @@ int player_live(void); /* the picture is up: the window must be transparent */
 float player_cover(void); /* how much of the page the player covers (0..1): it fades over the page and off it */
 int player_page_under(void); /* the page must be drawn under the player this frame */
 void player_key(int k, int down);
+void player_key_cancel(void); /* input interrupted: release a temporary speed hold without a play/pause tap */
 void player_tick(float dt);
 void player_draw(void);
 void player_touch(int type, float x, float y); /* a phone's finger on the film: 0 down, 1 moved, 2 up (layout units) */
