@@ -39,6 +39,7 @@
 #include "ui/glass.h"
 #include "core/rating.h"
 #include "core/hproxy.h"
+#include "core/stallwatch.h"
 #include "core/addons.h"
 #include "core/subsync.h"
 #include "ui/asssubs.h"
@@ -572,6 +573,8 @@ static struct {
        the TV plays was found (1), the note that its sound can't play was shown (2). lateList: none was found before
        the TV listed its tracks: they are looked at again when it does */
     int forced, noAlt, lateList;
+    StallWatch
+        sw; /* the converted stream's stalls (core/stallwatch.h): given up for the original when it cannot keep up */
   } dts;
   int audioFileListed, audioNativeCount, audioFilePick;
   int assPlain; /* styled subtitles were too slow here: plain for the rest of this film */
@@ -2640,7 +2643,7 @@ static void audio_unavailable(void) {
    way rather than no film. Its decoder may play the track after all; else dts_tick picks one of the file's tracks the
    TV plays; else the picture runs without sound. Once per playback, and nothing is converted again in it. reload: the
    original isn't playing (unloaded for the conversion, or not loaded yet) and is loaded at `at`; else it plays on */
-static void dts_fallback_native(int reload, double at, const char *why) {
+static void dts_fallback_native_note(int reload, double at, const char *why, const char *note) {
   if (P.r81.on) {
     r81_fail(why);
     return;
@@ -2658,7 +2661,7 @@ static void dts_fallback_native(int reload, double at, const char *why) {
   P.dts.pickAltAt = now_();
   P.dts.warned = 1; /* this toast says it: not the TV's refusal on top */
   fprintf(stderr, "[dts] the original stream, the TV's own way (%s)%s\n", why, reload ? "" : ", as it plays");
-  toast(T("Playing the sound as it is: it may be silent on this TV"), 6000, NULL);
+  toast(note, 6000, NULL);
   if (reload) {
     P.autoAudDone = 0;
     P.audioFilePick = P.dts.prevPick; /* a track picked in Audio failed: the one before it */
@@ -2669,6 +2672,9 @@ static void dts_fallback_native(int reload, double at, const char *why) {
   }
   P.dts.prevPick = 0;
   refresh_tray(3);
+}
+static void dts_fallback_native(int reload, double at, const char *why) {
+  dts_fallback_native_note(reload, at, why, T("Playing the sound as it is: it may be silent on this TV"));
 }
 /* after a fallback, when the file's tracks aren't read: the TV's own track that isn't DTS or TrueHD, in the wanted
    language first; its idx, or -1 */
@@ -2833,6 +2839,7 @@ static void dts_conv_tick(void) {
       return;
     }
     P.dts.conv = 2;
+    sw_reset(&P.dts.sw); /* (a new converted stream: its stalls counted from its own start) */
     P.dts.outCh = ci.outCh;
     P.dts.indexed = ci.indexed && !ci.continuous; /* (HLS segments) */
     P.dts.played = 0;
@@ -2946,6 +2953,47 @@ static void dts_conv_failed(const char *why, int videoErr) {
   if (P.dts.hevc && P.dts.indexed && !P.dts.played && !P.dts.dv && hls_video_refused(why, videoErr))
     best_learn("hlsHevcOk", 0);
   dts_fallback_native(1, at, why);
+}
+/* a track of the file that the TV plays as it is (not DTS or TrueHD; Dolby Digital only where the TV decodes it) */
+static int audio_plays_natively_somewhere(void) {
+  AudioTracks a;
+  audio_read(&a);
+  const TvCaps *c = best_caps();
+  for (int i = 0; i < a.nFile; i++) {
+    const char *cn = aud_codec_name(a.file[i].codec);
+    if (aud_kind(a.file[i].codec) || !aud_copyable(a.file[i].codec))
+      continue;
+    if (c && ((!strncasecmp(cn, "AC3", 3) && c->noac3) || (!strncasecmp(cn, "EAC3", 4) && c->noeac3)))
+      continue;
+    return 1;
+  }
+  return 0;
+}
+/* The converted stream keeps running the TV's player out of film (core/stallwatch.h): the converter, or the link it
+   reads, cannot keep up with this file (a UHD remux on a TV's processor). The original stream is what the TV's own
+   player reads from the link itself, as any other app does. When the sound was only copied (Dolby Vision 7 was the
+   reason for converting) the same track plays from the original; when it was converted (DTS / TrueHD) another track the
+   TV plays is chosen once the original is up, if the file has one. With none the conversion goes on: a film with no
+   sound is not better than one that waits. Once per playback. 1: went back to the original */
+static int dts_stall_giveup(void) {
+  double at = audio_position();
+  const StallWatch *w = &P.dts.sw;
+  int can = P.dts.dv != 5 && (P.dts.copyA || audio_plays_natively_somewhere()); /* (profile 5 has no picture to fall
+                                                                                      back on: wrong colours) */
+  fprintf(stderr, "[dts] the converted stream stalls: %.0f s of %.0f s watched buffering, %d time(s); %s\n", w->bufS,
+          w->bufS + w->playS, w->nStalls,
+          can             ? "back to the original stream"
+          : P.dts.dv == 5 ? "Dolby Vision 5 has no picture to fall back on: converting on"
+                          : "no other sound the TV plays: converting on");
+  if (!can)
+    return 0;
+  if (P.dts.copyA) {
+    toast(T("This film stalled when converted: playing the original stream"), 6000, NULL);
+    audio_restore_native(P.dts.convOrd, at);
+  } else
+    dts_fallback_native_note(1, at, "the converted stream kept stalling",
+                             T("This film stalled when converted: playing the original stream"));
+  return 1;
 }
 /* the TV's own DTS track is surely the one playing, so what it does says what the TV decodes: Origin picked it itself
    (what the TV first reports isn't reliable) and the file has no DTS or TrueHD track the TV leaves out of its list
@@ -7650,6 +7698,11 @@ void player_tick(float dt) {
   }
   if (P.dts.conv == 2 && video_live())
     P.dts.played = 1; /* (each frame: a picture that ran, however briefly, says the TV plays it) */
+  if (P.dts.conv == 2 && !P.failed && !P.r81.on && !P.dts.fellBack &&
+      sw_tick(&P.dts.sw, now_(), vs == VID_BUFFERING,
+              P.seekT >= 0 || paused() || video_settling() || !video_live() || !P.live) &&
+      dts_stall_giveup())
+    return;
   if (P.dts.conv == 2 && !P.failed &&
       (vs == VID_ERROR || video_audio_unsupported() ||
        (!video_live() && !(P.r81.on && video_pause_intent()) && now_() - P.dts.convT0 > (P.dts.forced ? 15 : 25)))) {
