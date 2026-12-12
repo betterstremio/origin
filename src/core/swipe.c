@@ -16,6 +16,8 @@
 #define COAST_STEP 1.3f
 #define COAST_MAX 2
 #define GESTURE_MAX 14 /* steps one swipe can make, so a stroke across the whole surface does not run a page away */
+#define SPEED_MIN_MS \
+  30 /* a stretch shorter than this gives no speed (a slow frame delivers moves with ~0 ms between them) */
 #define LIFT_FRESH_MS 90 /* the speed counts as the lift's only if the finger moved this recently */
 
 void swipe_reset(Swipe *s) {
@@ -51,7 +53,6 @@ void swipe_move(Swipe *s, float x, float y, unsigned ms) {
   if (!s->down || s->dead)
     return;
   float dx = x - s->lx, dy = y - s->ly;
-  unsigned dt = ms - s->lt;
   s->lx = x;
   s->ly = y;
   s->lt = ms;
@@ -60,17 +61,18 @@ void swipe_move(Swipe *s, float x, float y, unsigned ms) {
     if (fabsf(tx) < DEAD && fabsf(ty) < DEAD)
       return;
     s->axis = fabsf(tx) >= fabsf(ty) ? 1 : 2;
+    s->mp = s->axis == 1 ? s->x0 : s->y0;
+    s->mt = s->t0;
     s->acc = s->axis == 1 ? tx : ty; /* what travelled while it was still deciding counts */
     s->speed = 0;
   } else
     s->acc += s->axis == 1 ? dx : dy;
-  float d = fabsf(s->axis == 1 ? dx : dy);
-  if (dt < 4)
-    dt = 4;
-  if (dt > 100)
-    dt = 100;
-  float v = d / ((float)dt / 1000.0f);
-  s->speed = s->speed ? s->speed * 0.6f + v * 0.4f : v;
+  /* the speed is the travel over the whole stretch since the last step (or the start), not per sample: SDL stamps an
+     event when it is pumped, so after a slow frame several moves share one time and a per-sample speed would soar */
+  float pos = s->axis == 1 ? x : y;
+  unsigned span = ms - s->mt;
+  if (span >= SPEED_MIN_MS)
+    s->speed = fabsf(pos - s->mp) / ((float)(span > 400 ? 400 : span) / 1000.0f);
   int dir = s->acc < 0 ? -1 : 1;
   float need = s->steps ? pitch_at(s->speed) : FIRST;
   int n = 0;
@@ -83,6 +85,8 @@ void swipe_move(Swipe *s, float x, float y, unsigned ms) {
   if (n) {
     s->acc = dir * a;
     queue(s, dir, n);
+    s->mp = pos; /* the next stretch begins here */
+    s->mt = ms;
   }
 }
 void swipe_up(Swipe *s, float x, float y, unsigned ms) {

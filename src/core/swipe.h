@@ -14,7 +14,9 @@ typedef struct {
   int axis; /* 0 not decided yet, 1 sideways, 2 up and down */
   float x0, y0, lx, ly; /* where it began, where it was last */
   float acc; /* travel along the axis not yet turned into a step (signed: right and down are +) */
-  float speed; /* pad widths per second, smoothed */
+  float speed; /* pad widths per second, over the travel since the last step (or the start) */
+  float mp; /* the position along the axis, and the time, where that stretch of travel began */
+  unsigned mt;
   unsigned t0, lt; /* when it began, when it last moved */
   int steps; /* handed to the queue by this gesture (a cap for a whole swipe) */
   int qdir, qn; /* what waits: a step's direction (-1 left or up, +1 right or down) and how many */

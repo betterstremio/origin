@@ -197,6 +197,30 @@ int main(void) {
     CHECK(k - b <= SW_MAX_QUEUE, "rested lift: %d more", k - b);
   }
 
+  /* a slow frame: SDL stamps the moves when it pumps them, so several arrive with the same time. The drag is as slow as
+     the slow one above (800 ms per half width), but only every 8th sample is pumped, all stamped alike (1 ms apart):
+     it must not count as a rush */
+  {
+    int dx, dy, k = 0, steady, i;
+    unsigned t;
+    steady = stroke(&s, .1f, .5f, .9f, .5f, 3200, 64, 90000, &sx, &sy, &last, 1);
+    swipe_reset(&s);
+    swipe_down(&s, .1f, .5f, 200000);
+    for (i = 1; i <= 64; i++) {
+      t = 200000 + 3200 * (i / 8 + (i % 8 ? 1 : 0)) / 8 + (i % 8); /* the pump's time, and a ms for each move in it */
+      if (i == 64)
+        swipe_up(&s, .1f + .8f * i / 64, .5f, t);
+      else
+        swipe_move(&s, .1f + .8f * i / 64, .5f, t);
+      while (swipe_take(&s, t, &dx, &dy))
+        k++;
+    }
+    for (unsigned u = t; u < t + 2000; u += 16)
+      while (swipe_take(&s, u, &dx, &dy))
+        k++;
+    CHECK(k <= steady + 2, "slow frames: %d steps against %d steady", k, steady);
+  }
+
   /* only the steps the page can see: left of the first step the queue is empty and take says so */
   swipe_reset(&s);
   {
