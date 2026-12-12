@@ -153,14 +153,14 @@ void plat_pre_init(const char *appId) {
 /* Settings > Language "Auto": the TV's UI language, from its settings service, as the system apps read it. The call
    runs on a worker of its own, started with the window (plat_post_window), so it overlaps the rest of the start-up;
    plat_ui_locale waits for it at most LOC_WAIT_MS. A silent service costs that much, no more: the language then comes
-   from what the TV's SDL reports, and an answer that arrives later is what the later calls return. */
+   from what the TV's SDL reports. The main loop applies a late answer once. */
 #define LOC_WAIT_MS 400
 static pthread_mutex_t locMu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t locCv = PTHREAD_COND_INITIALIZER;
 static int locState; /* 0 not asked, 1 asked, 2 answered or given up (locMu) */
 static char locAns[24]; /* the service's answer; written once, when locState becomes 2 (locMu) */
 static char locSdl[24]; /* the SDL fallback; written once (locMu) */
-static int locSdlDone;
+static int locSdlDone, locPending;
 static void *locale_worker(void *arg) {
   (void)arg;
   char tmp[24] = "";
@@ -177,6 +177,7 @@ static void *locale_worker(void *arg) {
   pthread_mutex_lock(&locMu);
   snprintf(locAns, sizeof locAns, "%s", tmp);
   locState = 2;
+  locPending = tmp[0] != 0;
   pthread_cond_broadcast(&locCv);
   pthread_mutex_unlock(&locMu);
   fprintf(stderr, "[i18n] TV language from the settings service: %s\n", tmp[0] ? tmp : "(no answer)");
@@ -206,6 +207,7 @@ const char *plat_ui_locale(void) {
         break;
   }
   if (locState == 2 && locAns[0]) {
+    locPending = 0; /* an answer already used during startup needs no refresh */
     pthread_mutex_unlock(&locMu);
     return locAns;
   }
@@ -223,6 +225,13 @@ const char *plat_ui_locale(void) {
   }
   pthread_mutex_unlock(&locMu);
   return locSdl[0] ? locSdl : NULL;
+}
+int plat_take_locale_change(void) {
+  pthread_mutex_lock(&locMu);
+  int pending = locPending;
+  locPending = 0;
+  pthread_mutex_unlock(&locMu);
+  return pending;
 }
 void plat_post_window(SDL_Window *w) {
   (void)w;

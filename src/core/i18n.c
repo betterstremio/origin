@@ -94,6 +94,10 @@ const char *i18n_tv_lang(void) {
   tvLang[2] = 0;
   return tvLang;
 }
+void i18n_refresh_tv_lang(void) {
+  tvLang[0] = 0;
+  i18n_tv_lang(); /* refresh and persist the TV language even when the UI uses a manual preference */
+}
 /* first run: the subtitle and audio languages follow the TV's language too (only while never chosen: a choice
    made in Settings is never overridden) */
 static void first_run_defaults(void) {

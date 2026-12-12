@@ -37,6 +37,9 @@ static inline void plat_thread_batch(void) {}
 int plat_lifecycle(const SDL_Event *e);
 /* the TV's own UI language ("fr-FR"), asked once; NULL when the platform does not say */
 const char *plat_ui_locale(void);
+#if SB_WEBOS
+int plat_take_locale_change(void); /* a late answer, consumed on the main thread */
+#endif
 /* a one-reply call to a system service, waited for at most timeoutMs; the reply's payload (malloc'd) or NULL.
    webOS: luna ("luna://com.webos.settingsservice/getSystemSettings"); elsewhere always NULL */
 char *plat_luna_call(const char *uri, const char *payload, int timeoutMs);
