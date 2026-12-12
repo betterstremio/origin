@@ -3,6 +3,7 @@
    App Store build, so an update is only announced. tvOS 15 or later. */
 #ifndef SB_TARGET_H
 #define SB_TARGET_H
+#define SB_APPLE_MEM_WARNING 1
 #define SB_SEARCH_IME 1
 #define SB_PKG_KIND "_tvos.ipa"
 #define SB_DL_SUFFIX ".dylib"

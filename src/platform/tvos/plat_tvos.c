@@ -4,6 +4,7 @@
    (the system may clear it when space is short: signing in again is a code scanned with a phone). What every Apple
    device answers the same way is in src/platform/apple/plat_apple.c. */
 #include "platform/plat.h"
+#include "platform/mem.h"
 #include "core/keys.h"
 #include "core/applog.h"
 #include <stdio.h>
@@ -131,7 +132,6 @@ const char *plat_device_name(void) {
 int plat_text_input(void) {
   return 0;
 } /* no keyboard on the remote: the app draws its own */
-void plat_mem_warning(void); /* mem_apple.c */
 /* the app going to the back (the Home button, another app) and coming back; only a return after a leave counts */
 int plat_lifecycle(const SDL_Event *e) {
   static int away;

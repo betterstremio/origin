@@ -7,21 +7,27 @@
 #include <stdlib.h>
 #include <time.h>
 
-/* iOS and tvOS: the system sends a warning before it ends an app that holds too much, and gives no swap to wait it out.
-   The memory guard (main.c) reads plat_mem_free_mb every 2 s and lets go of pictures when it is short, so for the 8
-   seconds after a warning the answer is "none": the guard sees it on its next look and the pictures go at once, which
-   it would otherwise do only when this app's own size passed its share (30% of the RAM) */
+/* Keep the warning queued while the app is away. Only the frame loop may consume it and start the trim window. */
 #define WARN_NS 8000000000ull
-static _Atomic uint64_t warnAt;
+static _Atomic int warningPending;
+static _Atomic uint64_t trimAt;
+
 void plat_mem_warning(void) {
-  atomic_store(&warnAt, clock_gettime_nsec_np(CLOCK_UPTIME_RAW) | 1);
+  atomic_store(&warningPending, 1);
+}
+
+int plat_mem_warning_take(void) {
+  if (!atomic_exchange(&warningPending, 0))
+    return 0;
+  atomic_store(&trimAt, clock_gettime_nsec_np(CLOCK_UPTIME_RAW));
+  return 1;
 }
 
 int plat_mem_free_mb(void) {
   const char *e = getenv("SB_MEMFREE"); /* development: act like a TV short of memory */
   if (e)
     return atoi(e);
-  uint64_t w = atomic_load(&warnAt);
+  uint64_t w = atomic_load(&trimAt);
   if (w && clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - w < WARN_NS)
     return 0;
   vm_statistics64_data_t v;

@@ -4,6 +4,7 @@
    turn of the screen, the safe area) is in ios_ui.m. What every Apple device answers the same way is in
    src/platform/apple/plat_apple.c. */
 #include "platform/plat.h"
+#include "platform/mem.h"
 #include "core/keys.h"
 #include "core/applog.h"
 #include "core/form.h"
@@ -156,7 +157,6 @@ const char *plat_device_name(void) {
 int plat_text_input(void) {
   return 1;
 } /* the phone's own keyboard types (core/form.h opens it per field) */
-void plat_mem_warning(void); /* mem_apple.c */
 /* the app going to the back (Home, another app, the lock) and coming back; only a return after a leave counts */
 int plat_lifecycle(const SDL_Event *e) {
   static int away;

@@ -4,6 +4,7 @@
    SideStore, or opened in the browser. iOS 15 or later. */
 #ifndef SB_TARGET_H
 #define SB_TARGET_H
+#define SB_APPLE_MEM_WARNING 1
 #define SB_PKG_KIND "_ios.ipa"
 #define SB_DL_SUFFIX ".dylib"
 #define SB_HAS_USB 0

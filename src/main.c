@@ -1829,7 +1829,11 @@ int main(int argc, char **argv) {
          gets tight */
       static Uint32 gAt;
       static int gLvl;
-      if (SDL_GetTicks() - gAt >= 2000) {
+      int warning = 0;
+#if SB_APPLE_MEM_WARNING
+      warning = plat_mem_warning_take();
+#endif
+      if (warning || SDL_GetTicks() - gAt >= 2000) {
         gAt = SDL_GetTicks();
         int rss, swp;
         plat_mem_self(&rss, &swp);
@@ -1843,7 +1847,7 @@ int main(int argc, char **argv) {
         }
         if (fr >= 0 && fr < 60 && lvl < 1)
           lvl = 1;
-        if (fr >= 0 && fr < 35)
+        if (warning || (fr >= 0 && fr < 35))
           lvl = 2; /* (a 641 MB TV runs with 70-120 MB free on its own: only real shortage counts) */
         int film = player_open() && !player_page_under();
         if (lvl >= 2) {
