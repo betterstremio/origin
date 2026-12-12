@@ -27,6 +27,7 @@
 #include <sys/mount.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 extern char **environ;
@@ -130,6 +131,63 @@ static void remove_tree(const char *p) {
   run(a, 120);
 }
 
+/* ---- what an update that was cut short leaves ----
+   A crash, a power cut or a helper that never ran leaves ".Origin-new-<version>-<pid>.app" and ".Origin-old-<version>-<pid>.app"
+   beside the app (a few hundred MB each) and an "origin-update-XXXXXX" folder, maybe with the image still mounted, in the
+   temporary folder. Taken away before a new update starts: only a copy that is not young (the helper of the last update
+   needs a few seconds), whose process is gone, and that this user owns. The running app is never one of them. */
+#define LEFT_AGE_S 600
+static int leftover_idle(const char *path, int pidFromName, int dirOnly) {
+  struct stat sb;
+  if (lstat(path, &sb) || !S_ISDIR(sb.st_mode) || sb.st_uid != getuid())
+    return 0;
+  if (time(NULL) - sb.st_mtime < (dirOnly ? 3600 : LEFT_AGE_S))
+    return 0;
+  return !(pidFromName > 0 && kill((pid_t)pidFromName, 0) == 0); /* (a process with that number: left alone) */
+}
+static void sweep_leftovers(const char *parent, const char *tmp) {
+  DIR *d = opendir(parent);
+  if (d) {
+    struct dirent *e;
+    while ((e = readdir(d))) {
+      static const char NEWP[] = ".Origin-new-", OLDP[] = ".Origin-old-";
+      size_t n = strlen(e->d_name);
+      if ((strncmp(e->d_name, NEWP, sizeof NEWP - 1) && strncmp(e->d_name, OLDP, sizeof OLDP - 1)) || n < 5 ||
+          strcmp(e->d_name + n - 4, ".app"))
+        continue;
+      char p[1200];
+      snprintf(p, sizeof p, "%s/%s", parent, e->d_name);
+      if (!strcmp(p, UP.app))
+        continue;
+      const char *dash = strrchr(e->d_name, '-'); /* ".Origin-old-3.2.1-4242.app": the number before ".app" */
+      int pid = dash ? atoi(dash + 1) : 0;
+      if (!leftover_idle(p, pid, 0))
+        continue;
+      fprintf(stderr, "[update] removing what an earlier update left: %s\n", p);
+      remove_tree(p);
+    }
+    closedir(d);
+  }
+  d = opendir(tmp);
+  if (d) {
+    struct dirent *e;
+    while ((e = readdir(d))) {
+      if (strncmp(e->d_name, "origin-update-", 14))
+        continue;
+      char p[1200], mnt[1300];
+      snprintf(p, sizeof p, "%s/%s", tmp, e->d_name);
+      if (!leftover_idle(p, 0, 1))
+        continue;
+      fprintf(stderr, "[update] removing what an earlier update left: %s\n", p);
+      snprintf(mnt, sizeof mnt, "%s/mnt", p);
+      char *de[] = { "/usr/bin/hdiutil", "detach", "-quiet", "-force", mnt, NULL };
+      run(de, 60); /* (still mounted when that update was cut short; a failure here is "not mounted") */
+      remove_tree(p);
+    }
+    closedir(d);
+  }
+}
+
 /* ---- the download ---- */
 typedef struct {
   int fd, bad;
@@ -169,6 +227,8 @@ static void *up_thread(void *a) {
   size_t tl = strlen(tmp);
   while (tl > 1 && tmp[tl - 1] == '/')
     tmp[--tl] = 0;
+  parent_of(UP.app, parent, sizeof parent);
+  sweep_leftovers(parent, tmp);
   char tpl[1200];
   snprintf(tpl, sizeof tpl, "%s/origin-update-XXXXXX", tmp);
   if (!mkdtemp(tpl)) {
