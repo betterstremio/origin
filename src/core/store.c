@@ -51,7 +51,10 @@ static char *read_all(const char *p, size_t *len) {
 }
 static pthread_mutex_t stateMu =
     PTHREAD_MUTEX_INITIALIZER; /* one state.json write at a time: the writer thread's and the exit flush's */
-static int write_all(const char *p, const void *data, size_t len) {
+/* durable: the bytes are on the disk before the name is. Always so where fsync is cheap to ask; on Windows only for
+   what the user's data lives in (state.json, its copies, an account's file), not for each of the pictures in the cache
+ */
+static int write_file(const char *p, const void *data, size_t len, int durable) {
   static unsigned seq;
   char tmp[1240];
   snprintf(tmp, sizeof tmp, "%s.%u.tmp", p,
@@ -61,10 +64,14 @@ static int write_all(const char *p, const void *data, size_t len) {
     return 0;
   size_t w = fwrite(data, 1, len, f);
   int ok = w == len && fflush(f) == 0;
-#ifndef _WIN32
   /* the bytes are on the disk before the name is: a power cut leaves the old file or the new one */
+#ifndef _WIN32
+  (void)durable;
   if (ok)
     ok = fsync(fileno(f)) == 0;
+#else
+  if (ok && durable)
+    ok = _commit(_fileno(f)) == 0; /* FlushFileBuffers */
 #endif
   int closed = fclose(f) == 0; /* the last buffered bytes are written here: a full disk can show only now */
   if (!ok || !closed) {
@@ -72,6 +79,9 @@ static int write_all(const char *p, const void *data, size_t len) {
     return 0;
   }
   return rename(tmp, p) == 0;
+}
+static int write_all(const char *p, const void *data, size_t len) {
+  return write_file(p, data, len, 1);
 }
 /* the file as an object; NULL when it is missing, cannot be read or is not valid JSON. *present: 0 there is no such
    file, 1 it was read, -1 it is there and could not be read (permissions, a folder in its place, a failing disk) */
@@ -451,13 +461,17 @@ static void cw_wrote(size_t len) {
     cw_prune();
 }
 static volatile int roomDone;
+/* how the last state.json write ended (0 nothing new, 1 written, 2 failed), set by whichever thread wrote it and taken
+   by store_pump on the main thread, which owns dirty */
+static int stateResult;
 /* state.json goes under stateMu, so that an older copy still on its way cannot land over a newer one */
 static int write_path(const char *p, const void *data, size_t len) {
   if (strcmp(p, path))
-    return write_all(p, data, len);
+    return write_file(p, data, len, 0); /* (a picture of the cache) */
   pthread_mutex_lock(&stateMu);
   int ok = write_all(p, data, len);
   pthread_mutex_unlock(&stateMu);
+  __atomic_store_n(&stateResult, ok ? 1 : 2, __ATOMIC_RELEASE);
   return ok;
 }
 static void *cw_run(void *a) {
@@ -595,10 +609,26 @@ void store_forget_copies(void) {
     remove(p);
   }
 }
+#define SAVE_WAIT_MS 1500 /* the first wait before a changed state is written */
+#define SAVE_RETRY_MAX_MS 60000 /* a failed write is tried again after 3 s, 6 s, 12 s ... and then once a minute */
+static Uint32 saveWait = SAVE_WAIT_MS;
 /* while running, the state is printed here and written by the writer thread (the file is a few hundred KB with a
    library); store_flush() at exit writes it at once */
 void store_pump(void) {
-  if (!dirty || noSave || SDL_GetTicks() - dirtyAt <= 1500)
+  /* The writer thread cannot touch dirty: it reports, and a failed write (a full disk, a refused rename) marks the
+     state to be saved again here, a little later each time, so that the last progress is not lost with the first error
+   */
+  int res = __atomic_exchange_n(&stateResult, 0, __ATOMIC_ACQUIRE);
+  if (res == 1) {
+    saveWait = SAVE_WAIT_MS;
+  } else if (res == 2) {
+    if (!dirty) {
+      dirty = 1;
+      dirtyAt = SDL_GetTicks();
+    }
+    saveWait = saveWait >= SAVE_RETRY_MAX_MS / 2 ? SAVE_RETRY_MAX_MS : saveWait * 2;
+  }
+  if (!dirty || noSave || SDL_GetTicks() - dirtyAt <= saveWait)
     return;
   dirty = 0;
   char *t = cJSON_PrintUnformatted(root);
