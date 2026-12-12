@@ -3,7 +3,9 @@
    App Store build, so an update is only announced. tvOS 15 or later. */
 #ifndef SB_TARGET_H
 #define SB_TARGET_H
+#define SB_APPLE_MEM_WARNING 1
 #define SB_SEARCH_IME 1
+#define SB_NATIVE_KEYBOARD 1 /* the system keyboard types every field, not the drawn one */
 #define SB_PKG_KIND "_tvos.ipa"
 #define SB_DL_SUFFIX ".dylib"
 #define SB_HAS_USB 0
@@ -28,4 +30,6 @@
 #define SB_P2P_DISK_ONLY 1 /* the P2P window in the data folder as segment files */
 #define SB_FONT_DIR "/System/Library/Fonts"
 #define SB_FONTS_EXACT 1
+#define SB_GAMEPAD 1 /* a game controller's shoulder buttons seek (core/gamepad.c through SDL) ... */
+#define SB_GAMEPAD_SYSTEM_KEYS 1 /* ... its D-pad, A, B and Start already arrive as the remote's keys */
 #endif

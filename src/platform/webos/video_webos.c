@@ -1422,7 +1422,11 @@ VidState video_state(void) {
   return s;
 }
 const char *video_error(void) {
-  return S.err;
+  static char copy[sizeof S.err]; /* (S.err is rewritten by the glib thread: the caller gets a copy taken under mu) */
+  pthread_mutex_lock(&mu);
+  snprintf(copy, sizeof copy, "%s", S.err);
+  pthread_mutex_unlock(&mu);
+  return copy;
 }
 int video_live(void) {
   pthread_mutex_lock(&mu);
@@ -1441,10 +1445,16 @@ int video_settling(void) {
   return seekTarget >= 0 || (seekWait && SDL_GetTicks() - seekWaitAt < 8000);
 }
 int video_width(void) {
-  return S.w;
+  pthread_mutex_lock(&mu);
+  int w = S.w;
+  pthread_mutex_unlock(&mu);
+  return w;
 }
 int video_height(void) {
-  return S.h;
+  pthread_mutex_lock(&mu);
+  int h = S.h;
+  pthread_mutex_unlock(&mu);
+  return h;
 }
 float video_frame_rate(void) {
   pthread_mutex_lock(&mu);
@@ -1465,7 +1475,10 @@ int video_hdr(char *out, int cap) {
   return out[0] != 0;
 }
 int video_audio_unsupported(void) {
-  return S.audioUnsup;
+  pthread_mutex_lock(&mu);
+  int u = S.audioUnsup;
+  pthread_mutex_unlock(&mu);
+  return u;
 }
 int video_audio_tracks(VidTrack *out, int max) {
   pthread_mutex_lock(&mu);
@@ -1475,7 +1488,10 @@ int video_audio_tracks(VidTrack *out, int max) {
   return n;
 }
 int video_audio_current(void) {
-  return S.curAud;
+  pthread_mutex_lock(&mu);
+  int a = S.curAud;
+  pthread_mutex_unlock(&mu);
+  return a;
 }
 void video_select_audio(int idx) {
   char mid[64];
