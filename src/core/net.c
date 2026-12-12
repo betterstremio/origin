@@ -150,6 +150,7 @@ typedef struct Req {
   int size;
   double total; /* net_size: only the headers are read (2: net_resolve, the final address kept) */
   int bg; /* the previews' lane */
+  int oom; /* a copy of the request could not be made: it is finished with status 0 */
   size_t maxBody; /* 0: no limit; a longer answer fails the transfer */
   char *eff;
   int file; /* net_file: url is a local path */
@@ -864,6 +865,14 @@ static void finish_req(Req *r) { /* under mu */
     finished = r;
   finishedTail = r;
 }
+static char *req_dup(Req *r, const char *s) {
+  if (!s)
+    return NULL;
+  char *d = strdup(s);
+  if (!d)
+    r->oom = 1;
+  return d;
+}
 /* disk copies get a thread of their own: behind six stream addons (45 s each) a cached title page would wait as long */
 static void *file_worker(void *arg) {
   plat_thread_background(5);
@@ -900,19 +909,26 @@ static void *file_worker(void *arg) {
 }
 unsigned net_file(const char *path, NetCb cb, void *ud) {
   Req *r = calloc(1, sizeof *r);
-  r->url = strdup(path);
+  if (!r)
+    return 0;
+  r->url = req_dup(r, path);
   r->cb = cb;
   r->ud = ud;
   r->file = 1;
   pthread_mutex_lock(&mu);
   unsigned id = r->id = nextId++;
-  if (fqueueTail)
-    fqueueTail->next = r;
-  else
-    fqueue = r;
-  fqueueTail = r;
+  if (r->oom) {
+    r->status = 0;
+    finish_req(r);
+  } else {
+    if (fqueueTail)
+      fqueueTail->next = r;
+    else
+      fqueue = r;
+    fqueueTail = r;
+    pthread_cond_signal(&fcv);
+  }
   npending++;
-  pthread_cond_signal(&fcv);
   pthread_mutex_unlock(&mu);
   return id;
 }
@@ -1292,37 +1308,46 @@ static void push_req(Req *r) { /* under mu */
     pthread_cond_signal(&cv);
   }
 }
-static int bgNext; /* the next request goes to the previews' lane */
-static size_t maxNext; /* the next request's answer limit */
-static unsigned enqueue_x(const char *url, const char *hdr, const char *post, const char *ctype, long timeoutMs,
-                          int size, NetCb cb, void *ud) {
-  Req *r = calloc(1, sizeof *r);
-  r->bg = bgNext;
-  bgNext = 0;
-  r->maxBody = maxNext;
-  maxNext = 0;
-  r->url = strdup(url);
-  r->hdr = hdr ? strdup(hdr) : NULL;
-  r->post = post ? strdup(post) : NULL;
-  r->postLen = post ? strlen(post) : 0;
-  r->ctype = post ? strdup(ctype ? ctype : "application/json") : NULL;
-  r->cb = cb;
-  r->ud = ud;
-  r->timeoutMs = timeoutMs;
-  r->size = size;
+/* A request that could not get its memory is not dropped: it is finished at once with status 0, so its callback still
+   runs from net_pump and the caller sees a failed transfer like any other. */
+static unsigned submit_req(Req *r) {
   pthread_mutex_lock(&mu);
   unsigned id = r->id = nextId++;
-  push_req(r);
+  if (r->oom) {
+    r->status = 0;
+    finish_req(r);
+  } else
+    push_req(r);
   npending++;
   pthread_mutex_unlock(&mu);
   return id;
 }
+/* bg: the previews' lane. maxBody: the answer limit (0: the default). Both travel with the call, so two threads
+   asking at once cannot hand each other's lane or limit on. */
+static unsigned enqueue_x(const char *url, const char *hdr, const char *post, const char *ctype, long timeoutMs,
+                          int size, int bg, size_t maxBody, NetCb cb, void *ud) {
+  Req *r = calloc(1, sizeof *r);
+  if (!r)
+    return 0;
+  r->bg = bg;
+  r->maxBody = maxBody;
+  r->url = req_dup(r, url);
+  r->hdr = req_dup(r, hdr);
+  r->post = req_dup(r, post);
+  r->postLen = post ? strlen(post) : 0;
+  r->ctype = post ? req_dup(r, ctype ? ctype : "application/json") : NULL;
+  r->cb = cb;
+  r->ud = ud;
+  r->timeoutMs = timeoutMs;
+  r->size = size;
+  return submit_req(r);
+}
 static unsigned enqueue_c(const char *url, const char *hdr, const char *post, const char *ctype, long timeoutMs,
                           NetCb cb, void *ud) {
-  return enqueue_x(url, hdr, post, ctype, timeoutMs, 0, cb, ud);
+  return enqueue_x(url, hdr, post, ctype, timeoutMs, 0, 0, 0, cb, ud);
 }
 static unsigned enqueue_t(const char *url, const char *hdr, const char *post, long timeoutMs, NetCb cb, void *ud) {
-  return enqueue_x(url, hdr, post, NULL, timeoutMs, 0, cb, ud);
+  return enqueue_x(url, hdr, post, NULL, timeoutMs, 0, 0, 0, cb, ud);
 }
 static unsigned enqueue(const char *url, const char *hdr, const char *post, NetCb cb, void *ud) {
   return enqueue_t(url, hdr, post, 0, cb, ud);
@@ -1337,25 +1362,20 @@ unsigned net_get_hdr(const char *url, const char *hdr, NetCb cb, void *ud) {
   return enqueue(url, hdr, NULL, cb, ud);
 }
 unsigned net_size(const char *url, NetCb cb, void *ud) {
-  return enqueue_x(url, NULL, NULL, NULL, 10000, 1, cb, ud);
+  return enqueue_x(url, NULL, NULL, NULL, 10000, 1, 0, 0, cb, ud);
 }
 unsigned net_resolve(const char *url, NetCb cb, void *ud) {
-  bgNext = 1;
-  return enqueue_x(url, NULL, NULL, NULL, 10000, 2, cb, ud);
+  return enqueue_x(url, NULL, NULL, NULL, 10000, 2, 1, 0, cb, ud);
 }
 unsigned net_get_bg(const char *url, int timeoutMs, NetCb cb, void *ud) {
-  bgNext = 1;
-  return enqueue_x(url, NULL, NULL, NULL, timeoutMs, 0, cb, ud);
+  return enqueue_x(url, NULL, NULL, NULL, timeoutMs, 0, 1, 0, cb, ud);
 }
 unsigned net_get_bg_max(const char *url, int timeoutMs, size_t maxBody, NetCb cb, void *ud) {
-  bgNext = 1;
-  maxNext = maxBody;
-  return enqueue_x(url, NULL, NULL, NULL, timeoutMs, 0, cb, ud);
+  return enqueue_x(url, NULL, NULL, NULL, timeoutMs, 0, 1, maxBody, cb, ud);
 }
 unsigned net_post_bg(const char *url, const char *body, const char *contentType, const char *headers, int timeoutMs,
                      NetCb cb, void *ud) {
-  bgNext = 1;
-  return enqueue_c(url, headers, body ? body : "", contentType ? contentType : "", timeoutMs, cb, ud);
+  return enqueue_x(url, headers, body ? body : "", contentType ? contentType : "", timeoutMs, 0, 1, 0, cb, ud);
 }
 unsigned net_post_json(const char *url, const char *json, NetCb cb, void *ud) {
   return enqueue(url, NULL, json, cb, ud);
@@ -1367,25 +1387,26 @@ unsigned net_post_hdr_t(const char *url, const char *body, const char *contentTy
 unsigned net_send(const char *method, const char *url, const char *headers, const void *body, size_t len, int timeoutMs,
                   NetCb cb, void *ud) {
   Req *r = calloc(1, sizeof *r);
-  r->url = strdup(url);
-  r->hdr = headers ? strdup(headers) : NULL;
+  if (!r)
+    return 0;
+  r->url = req_dup(r, url);
+  r->hdr = req_dup(r, headers);
   r->cb = cb;
   r->ud = ud;
   r->timeoutMs = timeoutMs;
   if (len || strcmp(method, "GET")) {
-    r->method = strcmp(method, "POST") ? strdup(method) : NULL;
+    r->method = strcmp(method, "POST") ? req_dup(r, method) : NULL;
     r->post = malloc(len + 1);
-    if (len)
-      memcpy(r->post, body, len);
-    r->post[len] = 0;
-    r->postLen = len;
+    if (!r->post)
+      r->oom = 1;
+    else {
+      if (len)
+        memcpy(r->post, body, len);
+      r->post[len] = 0;
+      r->postLen = len;
+    }
   }
-  pthread_mutex_lock(&mu);
-  unsigned id = r->id = nextId++;
-  push_req(r);
-  npending++;
-  pthread_mutex_unlock(&mu);
-  return id;
+  return submit_req(r);
 }
 /* Unlink under mu so a cancelled request can finish even when all workers are busy. */
 static int cancel_queued(unsigned id, Req **head, Req **tail) {
@@ -1530,7 +1551,7 @@ void net_pump(void) {
           r->cb(r->status, r->body ? r->body : (const unsigned char *)"", r->len, r->ud);
       }
       if (slowLog && SDL_GetTicks() - tc0 > 6)
-        fprintf(stderr, "[netcb] %u ms for %.120s (%zu bytes)\n", SDL_GetTicks() - tc0, r->url, r->len);
+        fprintf(stderr, "[netcb] %u ms for %.120s (%zu bytes)\n", SDL_GetTicks() - tc0, r->url ? r->url : "", r->len);
     } /* development: which answers cost a frame */
     if (curJson)
       net_json_free(curJson);
