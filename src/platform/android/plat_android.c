@@ -7,6 +7,7 @@
 #include "platform/plat.h"
 #include "core/keys.h"
 #include "core/applog.h"
+#include "platform/mem.h"
 #include <android/log.h>
 #include <jni.h>
 #include <stdio.h>
@@ -14,6 +15,7 @@
 #include <string.h>
 #include <pthread.h>
 #include <sched.h>
+#include <errno.h>
 #include <unistd.h>
 #include <sys/stat.h>
 #include <sys/resource.h>
@@ -136,6 +138,10 @@ void plat_pre_init(const char *appId) {
   const char *lastExit = getenv("SB_ANDROID_LAST_EXIT");
   if (lastExit && *lastExit)
     fprintf(stderr, "[android] previous process exit: %s\n", lastExit);
+  const char *lastCrash =
+      getenv("SB_ANDROID_LAST_CRASH"); /* a Java crash: the exception and the memory (MainActivity.crashNote) */
+  if (lastCrash && *lastCrash)
+    fprintf(stderr, "[android] previous Java crash: %s\n", lastCrash);
   fprintf(stderr, "[store] data in %s, assets in %s\n", dataDir, assetDir);
 }
 void plat_post_window(SDL_Window *w) {
@@ -269,6 +275,11 @@ int plat_mem_total_mb(void) {
 /* Home, another app or the screen going off: SDL's app events; only a return after a leave counts */
 int plat_lifecycle(const SDL_Event *e) {
   static int away;
+  if (e->type == SDL_APP_LOWMEMORY) { /* the system's onLowMemory: pictures go (mem_android.c) */
+    fprintf(stderr, "[life] the system warned of low memory\n");
+    plat_mem_warning();
+    return 0;
+  }
   if (e->type == SDL_APP_WILLENTERBACKGROUND || e->type == SDL_APP_DIDENTERBACKGROUND) {
     if (!away)
       fprintf(stderr, "[life] to the back\n");
@@ -320,6 +331,20 @@ int plat_color_keys(void) {
   return v && !strcmp(v, "1");
 }
 int plat_random(void *buf, int n) {
+  /* getrandom(2) by its number (the libc function exists from API 28 only; minSdk is 24): no file to open per call */
+  unsigned char *o = buf;
+  int got = 0;
+  while (got < n) {
+    long r = syscall(SYS_getrandom, o + got, (size_t)(n - got), 0);
+    if (r > 0)
+      got += (int)r;
+    else if (r < 0 && errno == EINTR)
+      continue;
+    else
+      break; /* ENOSYS on a kernel before 3.17: the file below */
+  }
+  if (got == n)
+    return 1;
   FILE *f = fopen("/dev/urandom", "rb");
   if (!f)
     return 0;

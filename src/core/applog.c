@@ -525,6 +525,13 @@ char *applog_bundle(void) {
     snprintf(l, sizeof l, "\n\n[android] previous process exit: %s", lastExit);
     b_add(&b, l);
   }
+  const char *lastJava =
+      getenv("SB_ANDROID_LAST_CRASH"); /* a Java crash's exception and memory (MainActivity.crashNote) */
+  if (lastJava && *lastJava) {
+    char l[700];
+    snprintf(l, sizeof l, "\n[android] previous Java crash: %s", lastJava);
+    b_add(&b, l);
+  }
 #endif
   b_add(&b, "\n\n== app ==\n");
   /* the last 400 lines of the kept file (each scrubbed again, as the helper did), else the ones in memory */
