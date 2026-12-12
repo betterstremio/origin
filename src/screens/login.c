@@ -383,6 +383,17 @@ static int key(int k) {
     SDL_StopTextInput();
     return 1;
   } /* a phone: Back puts the keyboard away */
+  if (L.editing && nkb_on() && !L.osk.open) { /* the TV's system keyboard types; a key that gets here is Done, or the
+                                                 keyboard is gone and this key is the app's again */
+    nkb_close();
+    L.editing = 0;
+    if (k == K_OK || k == K_DOWN) {
+      L.zone = L.zone == 0 ? 1 : 2;
+      return 1;
+    }
+    if (k == K_BACK || k == K_UP)
+      return 1;
+  }
   if (L.editing && L.osk.open) {
     char *f = L.zone ? L.pass : L.email;
     int r = osk_key(&L.osk, k, f, 128);
@@ -492,7 +503,10 @@ static int key(int k) {
   else if (k == K_OK) {
     if (L.zone < 2) {
       L.editing = 1;
-      if (plat_text_input())
+      if (nkb_on() && L.zone == 0)
+        nkb_open(); /* the system's keyboard for the email (an iPhone can type on it); the password keeps the drawn,
+                       masked one until SDL's field can be made secure */
+      else if (plat_text_input())
         SDL_StartTextInput();
       else
         osk_open(&L.osk);
@@ -516,6 +530,8 @@ static void text(const char *s) {
   tedit_insert(&L.te, f, 126, s);
 }
 static void tick(float dt) {
+  if (L.editing && !L.osk.open && nkb_on() && !SDL_IsTextInputActive())
+    L.editing = 0; /* the TV's keyboard went: the field is for OK again */
   timer_tick(&L.in, dt);
   nudge_tick(&L.nudge, dt);
   osk_tick(&L.osk, dt);
