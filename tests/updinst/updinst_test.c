@@ -116,6 +116,25 @@ int main(void) {
   upd_safe_name("", sn, sizeof sn);
   check(!strcmp(sn, "0"), "an empty version is 0");
 
+  /* what the website's manifest may name */
+  check(upd_ver_ok("3.2.1") && upd_ver_ok("10.0.123"), "a version x.y.z");
+  check(!upd_ver_ok("") && !upd_ver_ok(NULL) && !upd_ver_ok("3.2") && !upd_ver_ok("3.2.1.4"), "not three numbers");
+  check(!upd_ver_ok("3.2.1-rc1") && !upd_ver_ok("3.2.1 ") && !upd_ver_ok("v3.2.1") && !upd_ver_ok("3..1"),
+        "no suffix, no gap");
+  check(!upd_ver_ok("../../1.2.3") && !upd_ver_ok("1.2.3/../x") && !upd_ver_ok("1234567.0.0"),
+        "no path, no huge number");
+  const char *gh = "https://github.com/betterstremio/origin/releases/download/v3.2.1/x_3.2.1_windows_setup.exe";
+  check(upd_url_ok(gh), "a release file on github.com");
+  check(!upd_url_ok("http://github.com/a/b") && !upd_url_ok("ftp://github.com/a") && !upd_url_ok("file:///c:/a.exe"),
+        "only https");
+  check(!upd_url_ok("https://github.com.evil.example/a") && !upd_url_ok("https://github.com@evil.example/a") &&
+            !upd_url_ok("https://evilgithub.com/a") && !upd_url_ok("https://github.com:444/a") &&
+            !upd_url_ok("https://github.com"),
+        "only the host github.com");
+  check(!upd_url_ok("https://github.com/a b") && !upd_url_ok("https://github.com/a\r\nHost: x") &&
+            !upd_url_ok("https://github.com/a\\b") && !upd_url_ok("") && !upd_url_ok(NULL),
+        "no space, control character or backslash");
+
   printf(fails ? "FAILED: %d\n" : "all passed\n", fails);
   return fails != 0;
 }
