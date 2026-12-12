@@ -155,8 +155,15 @@ void plat_cursor_visible(int on) {
   (void)on;
 }
 
+/* The TV has no system service here (the luna stubs answer nothing), so the picture the app can tell the panel by is the
+   surface the host draws on: when it is taller than 1080 lines the panel is at least that big, and core/best.c may pick
+   4K streams. Before the first frame, or on the 1920x1080 surface seen on the sets so far, the answer is 1080 as it
+   always was. HDR, Dolby Vision and AV1 are still assumed absent: Samsung gives no native query for them that could be
+   checked without a TV. */
 int plat_panel_lines(void) {
-  return 1080;
+  int w = 0, h = 0;
+  sbh_drawable(&w, &h);
+  return h > 1080 ? h : 1080;
 }
 
 int plat_color_keys(void) { return 0; } /* Samsung Smart Remotes may not have dedicated colour keys. */

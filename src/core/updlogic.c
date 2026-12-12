@@ -112,3 +112,37 @@ void upd_safe_name(const char *ver, char *out, size_t cap) {
   if (!o)
     snprintf(out, cap, "0");
 }
+
+int upd_ver_ok(const char *ver) {
+  if (!ver)
+    return 0;
+  for (int part = 0; part < 3; part++) {
+    int n = 0;
+    while (ver[n] >= '0' && ver[n] <= '9')
+      n++;
+    if (n < 1 || n > 6)
+      return 0;
+    ver += n;
+    if (part < 2) {
+      if (*ver != '.')
+        return 0;
+      ver++;
+    }
+  }
+  return !*ver;
+}
+
+int upd_url_ok(const char *url) {
+  static const char scheme[] = "https://", host[] = "github.com";
+  if (!url || strncmp(url, scheme, sizeof scheme - 1))
+    return 0;
+  const char *h = url + sizeof scheme - 1;
+  size_t hl = sizeof host - 1;
+  if (strncmp(h, host, hl) ||
+      h[hl] != '/') /* the host ends at the first slash: "github.com.evil", "github.com@evil" fail */
+    return 0;
+  for (const char *p = url; *p; p++)
+    if ((unsigned char)*p <= ' ' || *p == 0x7f || *p == '\\')
+      return 0;
+  return 1;
+}

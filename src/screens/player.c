@@ -45,6 +45,7 @@
 #include "core/form.h"
 #include "screens/phone.h"
 #include "platform/plat.h"
+#include "platform/mem.h"
 #include "ui/nerds.h"
 #include <math.h>
 #include <SDL2/SDL.h>
@@ -346,7 +347,8 @@ static struct {
       alt[SB_URL_MAX];
   int altTried, p2pRetried;
   double lastPos;
-  int isTrailer, isHls;
+  int isTrailer, isHls, liveCh;
+  double memLogAt;
   cJSON *meta;
   const cJSON *videos;
   int season, episode;
@@ -399,7 +401,7 @@ static struct {
     float delay, oldW;
   } chip[8];
   int nchip; /* old, xAt, oldW: the words before a change, crossfading */
-  double seekT, seekCommitAt, lastKeyAt;
+  double seekT, seekFrom, seekCommitAt, lastKeyAt;
   int seekDir, rep, skm, skOn;
   char seekTxt[48];
   double seekTxtUntil;
@@ -3619,7 +3621,7 @@ static void toggle(void) {
   }
 }
 
-/* ---- seeking: presses add up and commit 1.2 s after the last one ---- */
+/* ---- seeking: feedback from the run's starting position, committed 1.2 s after the last press ---- */
 static void seek_by(int dir) {
   double d = dur();
   if (d <= 0) {
@@ -3635,7 +3637,9 @@ static void seek_by(int dir) {
   P.lastKeyAt = n;
   P.seekDir = dir;
   step *= P.rep < 4 ? 1 : P.rep < 10 ? 3 : 6;
-  double base = P.seekT >= 0 ? P.seekT : video_time();
+  if (P.seekT < 0)
+    P.seekFrom = video_time();
+  double base = P.seekT >= 0 ? P.seekT : P.seekFrom;
   P.seekT = base + dir * step;
   if (P.seekT < 0)
     P.seekT = 0;
@@ -3645,7 +3649,8 @@ static void seek_by(int dir) {
     P.skm = 1;
   else
     arm_hide();
-  int dd = (int)(P.seekT - video_time() + (P.seekT >= video_time() ? 0.5 : -0.5)), a = dd < 0 ? -dd : dd;
+  double delta = P.seekT - P.seekFrom;
+  int dd = (int)(delta + (delta >= 0 ? 0.5 : -0.5)), a = dd < 0 ? -dd : dd;
   char m[16], s[16];
   snprintf(m, sizeof m, "%d", a / 60);
   snprintf(s, sizeof s, "%d", a % 60);
@@ -6180,6 +6185,25 @@ static void start_video(void) {
   P.started = 1;
   P.isTrailer = !strcmp(P.type, "other");
   P.isHls = strstr(P.url, ".m3u8") != NULL;
+  P.liveCh = 0;
+  if (SB_WEBOS && !strcmp(P.type, "tv") && !P.isHls) {
+    /* A live channel is an endless stream, not a file: its address often has no ".m3u8" (a transport stream, an
+       address that redirects), and it then went down the file path: the sound conversion, a Matroska reader and the
+       size probe, each with buffers sized for a film, on a TV with 1 GB or less. Read as the live stream it is */
+    P.isHls = 1;
+    P.liveCh = 1;
+  }
+  if (SB_WEBOS && !strcmp(P.type, "tv")) {
+    int rss, swp;
+    plat_mem_self(&rss, &swp);
+    if (!store_flush()) {
+      fail(T("Could not save your settings before starting Live TV"));
+      return;
+    }
+    fprintf(stderr, "[player] live channel (%s): %d MB free of %d, this app %d MB (swap %d MB)\n",
+            strstr(P.url, ".m3u8") ? "m3u8" : "no .m3u8 in the address", plat_mem_free_mb(), plat_mem_total_mb(), rss,
+            swp);
+  }
   best_caps_probe(NULL, NULL); /* (once: kept) */
   if (dts_defer_wanted() || dv7_defer_wanted())
     P.dts.deferUntil = now_() + 4;
@@ -7604,6 +7628,14 @@ void player_tick(float dt) {
   }
   if (P.dts.deferUntil)
     dts_defer_tick();
+  if (SB_WEBOS && P.started && !strcmp(P.type, "tv") && now_() - P.memLogAt >= 5) {
+    /* a live channel that takes the TV down leaves its last lines in the log: how the memory went until then */
+    int rss, swp;
+    P.memLogAt = now_();
+    plat_mem_self(&rss, &swp);
+    fprintf(stderr, "[player] live channel: %d MB free, this app %d MB (swap %d MB), %.0f s ahead\n",
+            plat_mem_free_mb(), rss, swp, video_buffered_end() - video_time());
+  }
   vs = video_state(); /* (one snapshot for #81 and the error handling below) */
   if (r81_tick(vs))
     return;
@@ -11349,9 +11381,10 @@ int player_nerd_lines(char (*out)[120], int max) {
   }
   if (n < max)
     snprintf(out[n++], 120, "buffer  %.0f s ahead  ·  %s", buf > 0 ? buf : 0,
-             P.isP2p   ? "P2P"
-             : P.isHls ? "HLS"
-                       : "direct");
+             P.isP2p    ? "P2P"
+             : P.liveCh ? "live"
+             : P.isHls  ? "HLS"
+                        : "direct");
   if (n < max && P.isP2p) {
     char pl[96];
     if (p2p_peer_line(pl, sizeof pl))
