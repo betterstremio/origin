@@ -412,6 +412,19 @@ static void reset_state(void) {
   seekSent = 0;
 }
 static int bufAhead; /* video_buffer_ahead: seconds, 0 the standard cache */
+/* The RAM the demuxer may keep for "Buffer ahead": 1 or 2 GiB, as on a Mac, which has swap and the memory for it. An
+   iPhone, an iPad or an Apple TV has no swap, and the system ends an app that grows past its share of the RAM (about
+   half of it, the app's own memory included), so there the cache is at most an eighth of the RAM (500 MiB on a 4 GB
+   device), never under the standard 150 MiB */
+static int buffer_mib(void) {
+  int mib = bufAhead > 300 ? 2048 : 1024;
+#if !TARGET_OS_OSX
+  int mb = plat_mem_total_mb() / 8;
+  if (mb > 0 && mb < mib)
+    mib = mb > 150 ? mb : 150;
+#endif
+  return mib;
+}
 static void start_load(const char *u, double at) {
   reset_state();
   S.active = 1;
@@ -431,8 +444,8 @@ static void start_load(const char *u, double at) {
   char o[200];
   snprintf(o, sizeof o, "start=%.3f", at > 0 ? at : 0.0);
   if (bufAhead > 0) /* Buffer ahead (#44): this file only, so a trailer after it reads the standard 150 MiB */
-    snprintf(o + strlen(o), sizeof o - strlen(o), ",cache-secs=%d,demuxer-readahead-secs=%d,demuxer-max-bytes=%s",
-             bufAhead, bufAhead, bufAhead > 300 ? "2GiB" : "1GiB");
+    snprintf(o + strlen(o), sizeof o - strlen(o), ",cache-secs=%d,demuxer-readahead-secs=%d,demuxer-max-bytes=%dMiB",
+             bufAhead, bufAhead, buffer_mib());
   apply_fold_down();
   {
     pthread_t th;
