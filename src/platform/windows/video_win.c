@@ -876,6 +876,24 @@ static void keep_awake(int on) { /* a film playing keeps the screen on; a previe
   awake = on;
   SetThreadExecutionState(ES_CONTINUOUS | (on ? ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED : 0));
 }
+/* Keep distinct warnings and all errors. Identical consecutive warnings are logged at most once every five seconds. */
+static void log_mpv(const mpv_event_log_message *message) {
+  static char prefix[64], text[512];
+  static Uint32 printedAt;
+  Uint32 now = SDL_GetTicks();
+  if (message->log_level == MPV_LOG_LEVEL_WARN && strlen(message->prefix) < sizeof prefix &&
+      strlen(message->text) < sizeof text) {
+    if (!strcmp(prefix, message->prefix) && !strcmp(text, message->text) && now - printedAt < 5000)
+      return;
+    strcpy(prefix, message->prefix);
+    strcpy(text, message->text);
+    printedAt = now;
+  } else {
+    prefix[0] = text[0] = 0;
+  }
+  fprintf(stderr, "[mpv] %s: %s", message->prefix, message->text);
+}
+
 void video_pump(void) {
   if (pending && ready()) {
     char u[4200];
@@ -940,11 +958,9 @@ void video_pump(void) {
       if (S.pendingStarts == 0 || e->reply_userdata == P_PAUSE)
         on_prop(e->data, (int)e->reply_userdata);
       break;
-    case MPV_EVENT_LOG_MESSAGE: {
-      mpv_event_log_message *l = e->data;
-      fprintf(stderr, "[mpv] %s: %s", l->prefix, l->text);
+    case MPV_EVENT_LOG_MESSAGE:
+      log_mpv(e->data);
       break;
-    }
     default:
       break;
     }
