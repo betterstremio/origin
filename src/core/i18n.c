@@ -145,7 +145,12 @@ static void merge_strings(const char *path) {
     }
   cJSON_Delete(part);
 }
-/* Load the base dictionary, then the feature dictionaries for the same locale. */
+static int name_cmp(const void *a, const void *b) {
+  return strcmp(*(char *const *)a, *(char *const *)b);
+}
+/* Load the base dictionary, then the feature dictionaries for the same locale. A string in two files takes the value of
+   the one loaded last, so the files go in name order: readdir's own order differs per file system (APFS, ext4, the
+   Android and webOS ones), and the same build showed a different word per device. */
 static void load_strings(const char *dir, const char *code) {
   char path[1400];
   snprintf(path, sizeof path, "%s/%s.json", dir, code);
@@ -153,15 +158,33 @@ static void load_strings(const char *dir, const char *code) {
   DIR *d = opendir(dir);
   struct dirent *e;
   size_t ll = strlen(code);
+  char **names = NULL;
+  size_t nn = 0, cap = 0;
   while (d && (e = readdir(d))) {
     size_t n = strlen(e->d_name);
     if (n <= ll + 6 || strncmp(e->d_name, code, ll) || e->d_name[ll] != '.' || strcmp(e->d_name + n - 5, ".json"))
       continue;
-    snprintf(path, sizeof path, "%s/%s", dir, e->d_name);
-    merge_strings(path);
+    if (nn == cap) {
+      char **g = realloc(names, (cap ? cap * 2 : 64) * sizeof *names);
+      if (!g)
+        break;
+      names = g;
+      cap = cap ? cap * 2 : 64;
+    }
+    if (!(names[nn] = strdup(e->d_name)))
+      break;
+    nn++;
   }
   if (d)
     closedir(d);
+  if (nn)
+    qsort(names, nn, sizeof *names, name_cmp);
+  for (size_t i = 0; i < nn; i++) {
+    snprintf(path, sizeof path, "%s/%s", dir, names[i]);
+    merge_strings(path);
+    free(names[i]);
+  }
+  free(names);
 }
 static int init_(const char *assetDir, const char *want) {
   langGen++;
