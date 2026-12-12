@@ -283,6 +283,27 @@ void gfx_resize(int w, int h) {
   scl = (float)vw / SB_W;
   glViewport(vpX, vpY, vw, vh);
 }
+/* A TV driver may set the viewport itself when the compositor reports another surface size (LG: 1280x720 on a 1920x1080
+   panel, #112, #164); nothing else here sets it again until the next resize, which a smaller report is not allowed to
+   be (main.c), so the whole drawing, subtitles included, stayed in the lower left corner. Asked before each frame:
+   a viewport that is not ours is set again, and the case is returned (and logged, a line a second at most) */
+int gfx_viewport_reassert(void) {
+  GLint v[4] = { 0, 0, 0, 0 };
+  if (vpW <= 0 || vpH <= 0)
+    return 0;
+  glGetIntegerv(GL_VIEWPORT, v);
+  if (v[0] == vpX && v[1] == vpY && v[2] == vpW && v[3] == vpH)
+    return 0;
+  static unsigned logAt;
+  unsigned now = SDL_GetTicks();
+  if (!logAt || now - logAt >= 1000) {
+    logAt = now ? now : 1;
+    fprintf(stderr, "[gfx] viewport was %d,%d %dx%d, set again to %d,%d %dx%d\n", v[0], v[1], v[2], v[3], vpX, vpY, vpW,
+            vpH);
+  }
+  glViewport(vpX, vpY, vpW, vpH);
+  return 1;
+}
 void gfx_viewport(int *x, int *y, int *w, int *h) {
   *x = vpX;
   *y = winH - vpY - vpH;

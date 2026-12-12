@@ -1498,6 +1498,17 @@ int main(int argc, char **argv) {
     app_tick(dt);
     splash_tick(dt);
     Uint32 tA = SDL_GetTicks();
+#if SB_WEBOS
+    if (gfx_viewport_reassert()) { /* the driver had moved the viewport: say what the surface was then */
+      int sw = 0, sh = 0, gw = 0, gh = 0;
+      plat_egl_surface_size(&sw, &sh);
+      GL_SIZE(win, &gw, &gh);
+      static int n;
+      if (n++ < 5)
+        fprintf(stderr, "[win] viewport restored: surface %dx%d, drawable %dx%d, drawing %dx%d\n", sw, sh, gw, gh, dw,
+                dh);
+    }
+#endif
     gfx_begin(player_live() ? RGBA(0, 0, 0, 0) : PAGE); /* the video plane shows through the transparent window */
     {
       static int bench = -2, benchCalls = 0;
