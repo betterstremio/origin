@@ -207,7 +207,8 @@ const char *plat_ui_locale(void) {
         break;
   }
   if (locState == 2 && locAns[0]) {
-    locPending = 0; /* an answer already used during startup needs no refresh */
+    /* (locPending stays: other callers read this too, recs_region before the main loop, and only the main loop's
+       i18n_refresh_tv_lang can tell whether the language the UI was built with is this answer; it does nothing if so) */
     pthread_mutex_unlock(&locMu);
     return locAns;
   }
