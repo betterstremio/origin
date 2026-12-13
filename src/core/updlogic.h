@@ -40,4 +40,12 @@ int upd_ver_ok(const char *ver);
 /* 1 when url is an https address on the host where the releases' files live (github.com), with no user name, no space and
    no control character in it; otherwise 0 */
 int upd_url_ok(const char *url);
+
+/* An update's work folder is owned by the process that made it, for as long as that process holds a lock on the ".lock"
+   file in it (the system drops the lock when the process ends, however it ends). upd_dir_claim makes the file and locks it:
+   it returns the descriptor, to keep open until the folder is removed, or -1. upd_dir_busy: 1 when a lock on that folder's
+   file is held by someone else; 0 when there is no such file or no one holds it (a folder with no ".lock" is left to its
+   age alone) */
+int upd_dir_claim(const char *dir);
+int upd_dir_busy(const char *dir);
 #endif

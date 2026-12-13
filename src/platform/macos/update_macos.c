@@ -176,7 +176,7 @@ static void sweep_leftovers(const char *parent, const char *tmp) {
         continue;
       char p[1200], mnt[1300];
       snprintf(p, sizeof p, "%s/%s", tmp, e->d_name);
-      if (!leftover_idle(p, 0, 1))
+      if (!leftover_idle(p, 0, 1) || upd_dir_busy(p)) /* (an update that still runs holds a lock in its folder) */
         continue;
       fprintf(stderr, "[update] removing what an earlier update left: %s\n", p);
       snprintf(mnt, sizeof mnt, "%s/mnt", p);
@@ -221,7 +221,7 @@ static void *up_thread(void *a) {
   plat_thread_background(5);
   char tmp[1024], work[1100] = "", dmg[1200], mnt[1200], fresh[1200] = "", old[1200] = "", parent[1024];
   const char *why = NULL;
-  int code = -1, mounted = 0, swapped = 0;
+  int code = -1, mounted = 0, swapped = 0, workLock = -1;
   const char *t = getenv("TMPDIR");
   snprintf(tmp, sizeof tmp, "%s", t && *t ? t : "/tmp");
   size_t tl = strlen(tmp);
@@ -236,6 +236,7 @@ static void *up_thread(void *a) {
     goto done;
   }
   snprintf(work, sizeof work, "%s", tpl);
+  workLock = upd_dir_claim(work); /* held until this update ends: another Origin's sweep leaves the folder alone */
   snprintf(dmg, sizeof dmg, "%s/Origin.dmg", work);
   snprintf(mnt, sizeof mnt, "%s/mnt", work);
 
@@ -413,6 +414,8 @@ done:
     remove_tree(fresh);
   if (work[0])
     remove_tree(work);
+  if (workLock >= 0)
+    close(workLock);
   if (swapped && code != 1)
     fprintf(stderr, "[update] the old app could not be put back: it is at %s\n", old);
   if (code != 1 && why)

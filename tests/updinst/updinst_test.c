@@ -1,6 +1,8 @@
 /* tests/updinst: the update logic the Apple packages share (src/core/updlogic.c), no app */
 #include "core/updlogic.h"
 #include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
 #include <string.h>
 
 static int fails;
@@ -134,6 +136,22 @@ int main(void) {
   check(!upd_url_ok("https://github.com/a b") && !upd_url_ok("https://github.com/a\r\nHost: x") &&
             !upd_url_ok("https://github.com/a\\b") && !upd_url_ok("") && !upd_url_ok(NULL),
         "no space, control character or backslash");
+
+  { /* a work folder is busy while its owner holds the lock, free once the owner lets go (or ends) */
+    char dir[] = "/tmp/updinst_XXXXXX";
+    check(mkdtemp(dir) != NULL, "a work folder");
+    check(!upd_dir_busy(dir), "no lock file: not busy (left to its age)");
+    int fd = upd_dir_claim(dir);
+    check(fd >= 0, "the owner takes the lock");
+    check(upd_dir_busy(dir), "held: busy, whatever its age");
+    check(upd_dir_claim(dir) < 0, "a second one cannot take it");
+    close(fd);
+    check(!upd_dir_busy(dir), "let go: free to sweep");
+    char cmd[64];
+    snprintf(cmd, sizeof cmd, "rm -rf %s", dir);
+    if (system(cmd))
+      fails++;
+  }
 
   printf(fails ? "FAILED: %d\n" : "all passed\n", fails);
   return fails != 0;

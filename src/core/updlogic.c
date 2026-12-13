@@ -2,6 +2,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
+#include <fcntl.h>
+#include <sys/file.h>
+#include <unistd.h>
 
 int upd_ver_cmp(const char *a, const char *b) {
   for (int i = 0; i < 3; i++) {
@@ -145,4 +148,29 @@ int upd_url_ok(const char *url) {
     if ((unsigned char)*p <= ' ' || *p == 0x7f || *p == '\\')
       return 0;
   return 1;
+}
+
+int upd_dir_claim(const char *dir) {
+  char p[1300];
+  if (snprintf(p, sizeof p, "%s/.lock", dir) >= (int)sizeof p)
+    return -1;
+  int fd = open(p, O_RDWR | O_CREAT | O_CLOEXEC, 0600); /* (CLOEXEC: the programs it runs do not hold the lock on) */
+  if (fd < 0)
+    return -1;
+  if (flock(fd, LOCK_EX | LOCK_NB)) {
+    close(fd);
+    return -1;
+  }
+  return fd;
+}
+int upd_dir_busy(const char *dir) {
+  char p[1300];
+  if (snprintf(p, sizeof p, "%s/.lock", dir) >= (int)sizeof p)
+    return 0;
+  int fd = open(p, O_RDONLY | O_CLOEXEC);
+  if (fd < 0)
+    return 0;
+  int busy = flock(fd, LOCK_EX | LOCK_NB) != 0; /* (taken, then let go at once: only a held lock says "busy") */
+  close(fd);
+  return busy;
 }
