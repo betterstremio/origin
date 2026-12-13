@@ -359,8 +359,11 @@ const char *Tn(const char *en, long n) {
   char num[24], key[512];
   snprintf(num, sizeof num, "%ld", n);
   int c = i18n_plural(lang, n);
-  if (c != PLURAL_OTHER && en && snprintf(key, sizeof key, "%s%s", en, cat[c]) < (int)sizeof key && dict_find(key))
-    return T1(key, "n", num);
+  if (c != PLURAL_OTHER && en && snprintf(key, sizeof key, "%s%s", en, cat[c]) < (int)sizeof key) {
+    const Ent *e = dict_find(key);
+    if (e && e->val[0]) /* a blank variant counts as missing: the plain string is used */
+      return T1(key, "n", num);
+  }
   return T1(en, "n", num);
 }
 const char *T2(const char *en, const char *k1, const char *v1, const char *k2, const char *v2) {
