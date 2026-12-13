@@ -157,6 +157,7 @@ typedef struct Req {
   struct curl_slist *res; /* CURLOPT_RESOLVE for this transfer (fix_apply), freed with it */
   unsigned long long qAt; /* ms_now() when it was queued */
   double waitMs; /* how long it waited for a worker (for the [net] lines) */
+  int spare; /* made from the reserve (no memory for a new record): given back, not freed */
   struct Req *next;
 } Req;
 static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
@@ -166,6 +167,36 @@ static Req *fileInflight;
 static pthread_cond_t slowCv = PTHREAD_COND_INITIALIZER, bgCv = PTHREAD_COND_INITIALIZER;
 static pthread_cond_t fcv = PTHREAD_COND_INITIALIZER;
 static unsigned nextId = 1;
+/* A few records are kept aside, so a request made while memory is out still ends with a failed answer from net_pump: the
+   caller's callback runs and frees what it holds. Only when these are used up too is 0 returned (no id, no callback). */
+#define SPARE_REQS 8
+static Req spareReq[SPARE_REQS];
+static int spareUsed[SPARE_REQS];
+static Req *req_new(void) {
+  Req *r = calloc(1, sizeof *r);
+  if (r)
+    return r;
+  pthread_mutex_lock(&mu);
+  for (int i = 0; i < SPARE_REQS && !r; i++)
+    if (!spareUsed[i]) {
+      spareUsed[i] = 1;
+      r = &spareReq[i];
+      memset(r, 0, sizeof *r);
+      r->spare = 1;
+      r->oom = 1; /* finished at once, with status 0 */
+    }
+  pthread_mutex_unlock(&mu);
+  return r;
+}
+static void req_release(Req *r) {
+  if (!r->spare) {
+    free(r);
+    return;
+  }
+  pthread_mutex_lock(&mu);
+  spareUsed[r - spareReq] = 0;
+  pthread_mutex_unlock(&mu);
+}
 static int npending;
 #define WORKERS 16
 #define SLOW0 5 /* 0-4: quick requests; 5-7: blocking fallback for the slow lane */
@@ -917,7 +948,7 @@ static void *file_worker(void *arg) {
   return NULL;
 }
 unsigned net_file(const char *path, NetCb cb, void *ud) {
-  Req *r = calloc(1, sizeof *r);
+  Req *r = req_new();
   if (!r)
     return 0;
   r->url = req_dup(r, path);
@@ -1335,7 +1366,7 @@ static unsigned submit_req(Req *r) {
    asking at once cannot hand each other's lane or limit on. */
 static unsigned enqueue_x(const char *url, const char *hdr, const char *post, const char *ctype, long timeoutMs,
                           int size, int bg, size_t maxBody, NetCb cb, void *ud) {
-  Req *r = calloc(1, sizeof *r);
+  Req *r = req_new();
   if (!r)
     return 0;
   r->bg = bg;
@@ -1395,7 +1426,7 @@ unsigned net_post_hdr_t(const char *url, const char *body, const char *contentTy
 }
 unsigned net_send(const char *method, const char *url, const char *headers, const void *body, size_t len, int timeoutMs,
                   NetCb cb, void *ud) {
-  Req *r = calloc(1, sizeof *r);
+  Req *r = req_new();
   if (!r)
     return 0;
   r->url = req_dup(r, url);
@@ -1572,7 +1603,7 @@ void net_pump(void) {
     free(r->ctype);
     free(r->method);
     free(r->body);
-    free(r);
+    req_release(r);
     pthread_mutex_lock(&mu);
     npending--;
   }
