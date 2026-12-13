@@ -581,6 +581,11 @@ char *logseal_seal(const char *code, const unsigned char devPub[65], const char 
   }
   size_t n = 4 + 65 + 12 + 16 + gl;
   unsigned char *out = malloc(n);
+  if (!out) {
+    free(gz);
+    memset(key, 0, sizeof key);
+    return NULL;
+  }
   memcpy(out, "SBL3", 4);
   memcpy(out + 4, eph, 65);
   if (!rnd(out + 69, 12)) {

@@ -1003,7 +1003,8 @@ static void on_catalog(int st, const unsigned char *b, size_t len, void *ud) {
   } else if (metas && cJSON_GetArraySize(metas)) {
     ItemList *l = list_from_metas(metas, r->type, r->n);
     if (!l) { /* no memory: the callback is told with a NULL list, so its row stops waiting */
-      r->cb(NULL, 0, r->ud);
+      if (!r->cachedJson) /* (a kept copy that was delivered stays on screen) */
+        r->cb(NULL, 0, r->ud);
       net_json_free(j);
       free(r->cachedJson);
       free(r);
