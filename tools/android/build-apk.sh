@@ -25,7 +25,7 @@ cp "$P/app/build.gradle" "$P/app/proguard-rules.pro" "$G/app/"; cp -r "$P/app/sr
 mkdir -p "$G/app/build"; cp -r "$AB/deps/sdl-java" "$G/app/build/sdl-java"
 for ABI in $ABIS; do J="$G/app/src/main/jniLibs/$ABI"; mkdir -p "$J"; cp "$BA/out/$ABI"/{libmain.so,libSDL2.so,libcurl.so} "$J/"
   [ -f "$BA/out/$ABI/libsbengine.so" ] && cp "$BA/out/$ABI/libsbengine.so" "$J/"; done
-A="$G/app/src/main/assets/app"; mkdir -p "$A"; cp -r "$ROOT/assets" "$A/assets"; cp "$APPINFO" "$A/appinfo.json"
+A="$G/app/src/main/assets/app"; mkdir -p "$A"; python3 "$ROOT/tools/i18n-check.py" --stage-assets "$A/assets"; cp "$APPINFO" "$A/appinfo.json"
 # the launcher icon and the TV banner, drawn from the webOS icons
 python3 - "$ROOT" "$G/app/src/main/res" <<'PY'
 import sys, os
