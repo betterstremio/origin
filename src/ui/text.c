@@ -1353,9 +1353,10 @@ static void *text_worker(void *a) {
     int spx = (int)(q.px * sc + 0.5f);
     float str = q.tracking * sc;
     Shaped sh = { 0 };
-    shape_line(&sh, cps, n, spx, q.weight, str);
+    if (cps) /* (no memory for the code points: no bitmap, so nothing is cached and the line is asked again) */
+      shape_line(&sh, cps, n, spx, q.weight, str);
     int cut = 0;
-    if (q.maxW > 0 && sh.width > q.maxW * sc) {
+    if (cps && q.maxW > 0 && sh.width > q.maxW * sc) {
       fit_ellipsis(cps, n, spx, q.weight, str, q.maxW * sc, &sh);
       cut = 1;
     }
@@ -1366,7 +1367,7 @@ static void *text_worker(void *a) {
     r.cut = cut;
     r.width = sh.width;
     r.scale = sc;
-    r.bmp = raster_bitmap(&sh, spx, &r.w, &r.h, &r.asc);
+    r.bmp = cps ? raster_bitmap(&sh, spx, &r.w, &r.h, &r.asc) : NULL;
     shaped_free(&sh);
     free(cps);
     free(q.utf8);
@@ -1534,6 +1535,8 @@ static const SbLine *text_line_(const char *utf8, int px, int weight, float trac
   }
   int n;
   uint32_t *cps = to_cps(utf8, &n, 1);
+  if (!cps) /* no memory: drawn on a later frame, never cached as an empty line */
+    return NULL;
   int spx = (int)(px * sscale + 0.5f);
   float str = tracking * sscale;
   Shaped s = { 0 };
@@ -1597,6 +1600,8 @@ float text_width(const char *utf8, int px, int weight, float tracking) {
   Uint32 t0 = SDL_GetTicks();
   int n;
   uint32_t *cps = to_cps(utf8, &n, 1);
+  if (!cps) /* no memory: not measured, and not remembered as taking no space */
+    return 0;
   Shaped s = { 0 };
   float w = shape_line(&s, cps, n, (int)(px * sscale + 0.5f), weight, tracking * sscale) / sscale;
   shaped_free(&s);
@@ -1662,12 +1667,12 @@ static int wrap_lines(const char *utf8, float maxW, int maxLines, int px, int we
   uint32_t *cps = to_cps(utf8, &n, 0);
   int at = 0, nl = 0;
   *ellipsisLast = 0;
-  int *cand = malloc((n + 1) * sizeof *cand);
+  int *cand = cps ? malloc((n + 1) * sizeof *cand) : NULL;
   if (!cand) {
     free(cps);
     if (pageEnd)
       *pageEnd = 0;
-    return 0;
+    return -1; /* no memory: not an empty text, so the caller does not keep it */
   }
   while (at < n && nl < maxLines) {
     while (at < n && cps[at] == ' ')
@@ -1778,6 +1783,10 @@ static int wrap_cached(const char *utf8, float maxW, int maxLines, int px, int w
   if (!(w->key && w->hash == h && !strcmp(w->key, k))) {
     static char tmp[12][1024];
     int e = 0, nl = wrap_lines(utf8, maxW, maxLines, px, weight, tracking, tmp, &e, NULL);
+    if (nl < 0) { /* no memory: nothing to show this frame, and nothing cached */
+      *ell = 0;
+      return 0;
+    }
     size_t total = 0;
     for (int i = 0; i < nl; i++)
       total += strlen(tmp[i]) + 1;
@@ -1837,6 +1846,8 @@ int text_wrap_page(const char *utf8, float maxW, int maxLines, int px, int weigh
   memcpy(win, utf8, len);
   win[len] = 0;
   int nl = wrap_lines(win, maxW, maxLines > 12 ? 12 : maxLines, px, weight, tracking, tmp, &e, &at);
+  if (nl < 0)
+    nl = 0;
   if (next) { /* the bytes of the first `at` code points (the same decoding as the wrap's) */
     int i = 0, k = 0;
     while (i < (int)len && k < at)
