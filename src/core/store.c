@@ -428,7 +428,8 @@ typedef struct {
 static CIx *cix;
 static unsigned cixCap, cixN, cixUsed; /* slots, live entries, live + deleted */
 static pthread_mutex_t cixMu = PTHREAD_MUTEX_INITIALIZER;
-static int cixIncomplete; /* a missed insertion makes negative lookups unreliable */
+static int cixIncomplete; /* a missed insertion makes negative lookups unreliable (until a rescan, cix_rescan_tick) */
+static unsigned cixMisses; /* insertions missed so far (under cixMu) */
 static int cixReady; /* the scan at start is done */
 static int index_ready(void) {
   return __atomic_load_n(&cixReady, __ATOMIC_ACQUIRE) && !__atomic_load_n(&cixIncomplete, __ATOMIC_ACQUIRE);
@@ -492,6 +493,7 @@ static void cix_put(unsigned long long h1, unsigned h2, long mt) { /* the newer 
     if (fr >= 0)
       k = (unsigned)fr;
     else if (probes == cixCap) {
+      cixMisses++;
       __atomic_store_n(&cixIncomplete, 1, __ATOMIC_RELEASE);
       pthread_mutex_unlock(&cixMu);
       return;
@@ -502,8 +504,10 @@ static void cix_put(unsigned long long h1, unsigned h2, long mt) { /* the newer 
     cix[k].h2 = h2;
     cix[k].mt = mt;
     cixN++;
-  } else
+  } else {
+    cixMisses++;
     __atomic_store_n(&cixIncomplete, 1, __ATOMIC_RELEASE);
+  }
   pthread_mutex_unlock(&cixMu);
 }
 static void cix_del(unsigned long long h1, unsigned h2) {
@@ -814,8 +818,10 @@ int store_sign_out(void) {
 /* while running, the state is printed here and written by the writer thread (the file is a few hundred KB with a
    library); store_flush() at exit writes it at once */
 static void prune_retry(void);
+static void cix_rescan_tick(void);
 void store_pump(void) {
   prune_retry();
+  cix_rescan_tick();
   if (cleanupPending && SDL_GetTicks() - cleanupAt >= 5000)
     store_forget_copies();
   unsigned long long report = __atomic_load_n(&stateReport, __ATOMIC_RELAXED);
@@ -1117,6 +1123,49 @@ static void *prune_run(void *a) {
   __atomic_store_n(&keptBytes, total, __ATOMIC_RELAXED);
   __atomic_store_n(&cixReady, 1, __ATOMIC_RELEASE);
   return NULL;
+}
+/* An index that missed an insertion (no memory to grow) is built again from the disk a minute later, off the drawing
+   thread, three times a run at most: lookups ask the disk meanwhile, and trust the index again once a whole scan went
+   in with no miss */
+static int cixRescans, cixRescanning;
+static Uint32 cixRescanAt;
+static void *cix_rescan(void *a) {
+  (void)a;
+  plat_thread_background(15);
+  pthread_mutex_lock(&cixMu);
+  unsigned misses = cixMisses;
+  free(cix); /* (a new table: the scan puts every file back) */
+  cix = NULL;
+  cixCap = cixN = cixUsed = 0;
+  pthread_mutex_unlock(&cixMu);
+  prune_dir(-1, 1);
+  pthread_mutex_lock(&cixMu);
+  int whole = cixMisses == misses;
+  if (whole)
+    __atomic_store_n(&cixIncomplete, 0, __ATOMIC_RELEASE);
+  pthread_mutex_unlock(&cixMu);
+  fprintf(stderr, "[cache] index built again: %s\n", whole ? "complete" : "still missing entries");
+  __atomic_store_n(&cixRescanning, 0, __ATOMIC_RELEASE);
+  return NULL;
+}
+static void cix_rescan_tick(void) { /* store_pump */
+  if (!__atomic_load_n(&cixIncomplete, __ATOMIC_ACQUIRE) || !__atomic_load_n(&cixReady, __ATOMIC_ACQUIRE) ||
+      __atomic_load_n(&cixRescanning, __ATOMIC_ACQUIRE) || cixRescans >= 3)
+    return;
+  if (!cixRescanAt) {
+    cixRescanAt = SDL_GetTicks() | 1;
+    return;
+  }
+  if (SDL_GetTicks() - cixRescanAt < 60000)
+    return;
+  cixRescanAt = 0;
+  cixRescans++;
+  __atomic_store_n(&cixRescanning, 1, __ATOMIC_RELEASE);
+  pthread_t t;
+  if (pthread_create(&t, NULL, cix_rescan, NULL))
+    __atomic_store_n(&cixRescanning, 0, __ATOMIC_RELEASE);
+  else
+    pthread_detach(t);
 }
 /* the scan's thread could not be made: store_pump tries again every 5 s, a few times (the scan walks the whole cache,
    too long for the drawing thread on a TV's flash); until it runs the cache has no index and lookups ask the disk */

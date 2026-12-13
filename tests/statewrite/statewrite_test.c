@@ -127,6 +127,18 @@ int main(int argc, char **argv) {
     CHECK(state_has(d, "\"marker\":\"v4\""), "a failed write is made again, and the last state reaches the disk");
     CHECK(tmp_left(d) == 0, "no .tmp is left behind by the failed writes");
   }
+  /* an index that missed an insertion is built again from the disk, and trusted again when the scan missed nothing */
+  capBytes = 64L << 20; /* (the test never set a cap: the scan would empty the folder) */
+  cache_write("rescan-me", pic, 1024);
+  for (int w = 0; w < 50; w++)
+    SDL_Delay(20);
+  __atomic_store_n(&cixIncomplete, 1, __ATOMIC_RELEASE);
+  cixRescanning = 1;
+  cix_rescan(NULL);
+  unsigned long long h1;
+  unsigned h2;
+  cache_hash("rescan-me", &h1, &h2);
+  CHECK(!cixIncomplete && !cixRescanning && cix_get(h1, h2) > 0, "a rescan puts the files back and clears the flag");
   free(pic);
   printf(fails ? "FAILED\n" : "ALL PASSED\n");
   return fails != 0;
