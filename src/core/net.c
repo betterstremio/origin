@@ -1268,7 +1268,8 @@ static void ssl_locks(void) {
 static int curlReady; /* net_init got libcurl loaded and set up */
 static int dnsAsync; /* its name lookups end with the request's timeout (CURL_VERSION_ASYNCHDNS) */
 int net_init(const char *ca) {
-  (void)ua(); /* made once here, before any worker thread reads it */
+  (void)ua(); /* both made once here, before any worker thread reads them */
+  (void)web_ua();
   if (!resolve())
     return 0;
 #if !SB_STATIC_CURL
