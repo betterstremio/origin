@@ -175,16 +175,22 @@ typedef struct {
   volatile int *dead; /* the conversion was stopped: the thread ends */
   void (*pfRef)(void *), (*pfUnref)(void *); /* the thread holds the conversion while it runs */
   void *pfUd;
+  unsigned csGen; /* the conversion's counters it belongs to (csEpoch when it was made): an older one adds nothing */
 } Reader;
 /* the conversion's speed in the log (convstat.h): one set of counters, for the one conversion there is. smu is taken
    after a reader's lk, never before it */
 static pthread_mutex_t smu = PTHREAD_MUTEX_INITIALIZER;
 static ConvStat CS;
+static unsigned csEpoch; /* under smu: which conversion CS is counting; a new conversion takes a new number */
 static void host_of(const char *u, char *o, size_t n);
-static void cv_note(double rd, double out, double wait, double blocked, int rounds) {
+static void cv_note(unsigned gen, double rd, double out, double wait, double blocked, int rounds) {
   CsWin w;
   char t[420];
   pthread_mutex_lock(&smu);
+  if (gen != csEpoch) { /* a request of an earlier conversion: its measurements are not this one's */
+    pthread_mutex_unlock(&smu);
+    return;
+  }
   int lg = cs_note(&CS, mono_s(), rd, out, wait, blocked, rounds, &w);
   if (lg)
     cs_window_text(&CS, &w, t, sizeof t);
@@ -198,6 +204,10 @@ static void cv_gauge(Reader *r) { /* the ring's fill and where it reads from; r-
   if (r->cdn[0])
     host_of(r->cdn, h, sizeof h);
   pthread_mutex_lock(&smu);
+  if (r->csGen != csEpoch) {
+    pthread_mutex_unlock(&smu);
+    return;
+  }
   CS.ringAheadMiB = (ahead > 0 ? ahead : 0) / 1048576.0;
   CS.ringMiB = r->ringSz / 1048576.0;
   CS.par = r->par;
@@ -430,7 +440,7 @@ static void *pf_main(void *a) {
       }
       pthread_cond_timedwait(&r->cv, &r->lk, &t);
       cv_gauge(r);
-      cv_note(0, 0, 0, 0, 0); /* (a window closes on a quiet ring too) */
+      cv_note(r->csGen, 0, 0, 0, 0, 0); /* (a window closes on a quiet ring too) */
       continue;
     }
     pthread_mutex_unlock(&r->lk);
@@ -446,7 +456,7 @@ static void *pf_main(void *a) {
       rd_grow(r);
     }
     cv_gauge(r);
-    cv_note(got, 0, 0, 0, rv > 0);
+    cv_note(r->csGen, got, 0, 0, 0, rv > 0);
     pthread_cond_broadcast(&r->cv);
   }
   pthread_cond_broadcast(&r->cv);
@@ -513,7 +523,7 @@ static int rd_read_ahead(Reader *r, long long pos, unsigned char *buf, int n) {
     }
     double w0 = mono_s();
     pthread_cond_timedwait(&r->cv, &r->lk, &t);
-    cv_note(0, 0, mono_s() - w0, 0, 0); /* the demuxer is waiting for the source */
+    cv_note(r->csGen, 0, 0, mono_s() - w0, 0, 0); /* the demuxer is waiting for the source */
   }
   pthread_mutex_unlock(&r->lk);
   return rv;
@@ -539,7 +549,7 @@ static int rd_read(void *ud, long long pos, unsigned char *buf, int n) {
     if (reading) {
       pthread_mutex_lock(&r->lk);
       cv_gauge(r);
-      cv_note(got, 0, mono_s() - t0, 0, rv > 0); /* (the demuxer waited for all of it) */
+      cv_note(r->csGen, got, 0, mono_s() - t0, 0, rv > 0); /* (the demuxer waited for all of it) */
       pthread_mutex_unlock(&r->lk);
     }
     if (rv != 1)
@@ -738,7 +748,8 @@ static void *conv_open(void *a) {
   if (s) {
     const sbd_info *si = D->info(s);
     pthread_mutex_lock(&smu);
-    CS.needMbps = c->rd.size > 0 && si->dur > 0 ? (double)c->rd.size * 8 / 1e6 / si->dur : 0;
+    if (c->rd.csGen == csEpoch)
+      CS.needMbps = c->rd.size > 0 && si->dur > 0 ? (double)c->rd.size * 8 / 1e6 / si->dur : 0;
     pthread_mutex_unlock(&smu);
   }
   pthread_mutex_lock(&mu);
@@ -784,6 +795,7 @@ void hls_conv_start(const char *url, int audioOrd, int flags) {
   c->rd.dead = &c->dead;
   pthread_mutex_lock(&smu);
   cs_reset(&CS);
+  c->rd.csGen = ++csEpoch; /* (before any thread of this conversion runs) */
   pthread_mutex_unlock(&smu);
   c->rd.pfRef = conv_ref_cb;
   c->rd.pfUnref = conv_unref_cb;
@@ -847,7 +859,10 @@ void hls_conv_stop(void) {
   if (c) {
     char sm[420];
     pthread_mutex_lock(&smu);
-    cs_summary(&CS, mono_s(), sm, sizeof sm);
+    if (c->rd.csGen == csEpoch)
+      cs_summary(&CS, mono_s(), sm, sizeof sm);
+    else
+      snprintf(sm, sizeof sm, "(the counters belong to a newer conversion)");
     pthread_mutex_unlock(&smu);
     fprintf(stderr, "[dts] conversion ended (%d MB)\n[conv] over the whole conversion: %s\n", rss_mb(), sm);
     conv_unref(c);
@@ -856,10 +871,15 @@ void hls_conv_stop(void) {
 int hls_conv_state(char *out, size_t cap) {
   pthread_mutex_lock(&mu);
   int on = conv && conv->state > 0;
+  unsigned gen = on ? conv->rd.csGen : 0;
   pthread_mutex_unlock(&mu);
   if (!on)
     return 0;
   pthread_mutex_lock(&smu);
+  if (gen != csEpoch) { /* a newer conversion has already started: nothing of this one to say */
+    pthread_mutex_unlock(&smu);
+    return 0;
+  }
   cs_state(&CS, mono_s(), out, cap);
   pthread_mutex_unlock(&smu);
   return 1;
@@ -878,6 +898,7 @@ typedef struct {
   unsigned char carry[188];
   int cl;
   double blocked; /* seconds the writes to the TV took (its connection full), for this run */
+  unsigned csGen; /* the conversion's counters this run adds to */
 } Wr;
 static uint32_t crc32_ts(const unsigned char *p, int n) {
   uint32_t c = 0xFFFFFFFFu;
@@ -945,7 +966,7 @@ static int fd_write(void *ud, const unsigned char *p, int n) { /* (timed: a full
   int r = fd_write_raw(w, p, n);
   double dt = mono_s() - t0;
   w->blocked += dt;
-  cv_note(0, r > 0 ? r : 0, 0, dt, 0);
+  cv_note(w->csGen, 0, r > 0 ? r : 0, 0, dt, 0);
   return r;
 }
 static void conv_serve(int fd, unsigned id, const char *path, int head) {
@@ -1044,20 +1065,30 @@ static void conv_serve(int fd, unsigned id, const char *path, int head) {
     sbd_stats st;
     char err[160] = "";
     c->rd.stop = &c->stop;
-    Wr w = { fd, c->info.dvIn == 8 && c->info.dvOut == 8, { 0 }, 0, 0 }; /* (profile 8 in and out: sent as HDR10) */
+    Wr w = { fd, c->info.dvIn == 8 && c->info.dvOut == 8, { 0 }, 0, 0, c->rd.csGen }; /* (profile 8 in and out: sent as HDR10) */
     double ask = mono_s(), gap = -1; /* the TV's request came gap s after the last segment ended (-1: none before) */
     pthread_mutex_lock(&smu);
-    if (CS.lastEnd > 0)
-      gap = ask - CS.lastEnd;
-    CS.runSeg = seg;
-    CS.runT0 = ask;
+    if (c->rd.csGen == csEpoch) {
+      if (CS.lastEnd > 0)
+        gap = ask - CS.lastEnd;
+      CS.runSeg = seg;
+      CS.runT0 = ask;
+    }
     pthread_mutex_unlock(&smu);
     int r = D->run(c->src, seg, from, fd_write, &w, &c->stop, &st, err, sizeof err);
     double segDur = seg >= 0 ? D->seg_dur(c->src, seg) : 0;
+    double rt = 0;
+    int segs = 0; /* what CS said about this conversion, read in the same lock that changed it */
+    char sm[400] = "";
     pthread_mutex_lock(&smu);
-    double rt = r == 0 ? cs_seg_done(&CS, mono_s(), segDur, st.wall, st.cpu, st.readWait, w.blocked) : 0;
-    if (r != 0)
-      CS.runSeg = -1;
+    if (c->rd.csGen == csEpoch) {
+      rt = r == 0 ? cs_seg_done(&CS, mono_s(), segDur, st.wall, st.cpu, st.readWait, w.blocked) : 0;
+      if (r != 0)
+        CS.runSeg = -1;
+      segs = CS.segs;
+      if (segs % 30 == 0 && r == 0 && seg >= 0)
+        cs_summary(&CS, mono_s(), sm, sizeof sm);
+    }
     pthread_mutex_unlock(&smu);
     if (r == 0) {
       chunk_out(fd, w.carry, w.cl);
@@ -1070,7 +1101,7 @@ static void conv_serve(int fd, unsigned id, const char *path, int head) {
               : r == -2 ? "stopped"
                         : err,
               st.bytes / 1048576.0, st.cpu, st.wall);
-    else if (r != 0 || st.fresh || CS.segs <= 12 || (rt > 0 && rt < CS_SLOW_RT) || CS.segs % 30 == 0) {
+    else if (r != 0 || st.fresh || segs <= 12 || (rt > 0 && rt < CS_SLOW_RT) || segs % 30 == 0) {
       /* (the first dozen, every seek, every failure, every slow one and one in thirty: the log's last 400 lines are
          what Share logs keeps) */
       fprintf(
@@ -1084,13 +1115,8 @@ static void conv_serve(int fd, unsigned id, const char *path, int head) {
           st.bytes / 1024.0, rt, rt > 0 && rt < CS_SLOW_RT ? " (TOO SLOW)" : "", st.wall * 1000, st.cpu * 1000,
           st.readWait * 1000, w.blocked * 1000, cs_other(st.wall, st.cpu, st.readWait, w.blocked) * 1000,
           st.peakQueue / 1048576.0, rss_mb(), gap < 0 ? "(first) " : "", gap < 0 ? 0.0 : gap);
-      if (CS.segs % 30 == 0 && r == 0) {
-        char sm[400];
-        pthread_mutex_lock(&smu);
-        cs_summary(&CS, mono_s(), sm, sizeof sm);
-        pthread_mutex_unlock(&smu);
+      if (sm[0])
         fprintf(stderr, "[conv] so far: %s\n", sm);
-      }
     }
     if (st.rpuBad || (seg <= 0 && st.rpuOk))
       fprintf(stderr, "[dv] segment %d: %ld RPUs converted, %ld left out, %ld enhancement-layer units dropped\n", seg,
