@@ -104,8 +104,8 @@ typedef struct {
   int out;
 } Cat;
 static const Opt OO[] = { { "true", "On" }, { "false", "Off" } };
-static int motion_reduced(void) { /* Appearance > Reduce motion */
-  return !strcmp(store_get("reduceMotion", "false"), "true");
+static int motion_reduced(void) { /* Appearance > Reduce motion (unset: the system's own setting) */
+  return app_motion_reduced();
 }
 static const Opt SHOWO[] = { { "all", "All" }, { "mine", "My languages" } };
 static const Opt ONLYO[] = { { "all", "Off" } }; /* Sources in these languages only: off, or the languages ticked */
@@ -1467,6 +1467,8 @@ static const char *cur_val(const Setting *o) {
     return best_switch_on() ? "true" : "false"; /* (what Play uses: unset or "" is the platform's default) */
   if (!strcmp(o->k, "posterShine") && motion_reduced())
     return "false"; /* (Reduce motion stops it, whatever the switch held) */
+  if (!strcmp(o->k, "reduceMotion"))
+    return motion_reduced() ? "true" : "false"; /* (never set: what the system says) */
   const char *v = store_get(o->k, o->d);
   return o == &lookS[0] && !strcmp(v, "duo") ? "adaptive" : v;
 }
@@ -1858,6 +1860,8 @@ static void set_val(Setting *o, const char *v, int dir) {
   store_set(o->k, v);
   S.dirty = 1;
   tabs_changed(o->k);
+  if (!strcmp(o->k, "reduceMotion") && !strcmp(v, app_system_motion_reduced() ? "true" : "false"))
+    store_set("reduceMotion", NULL); /* (the same as the system's: it follows the system again) */
   if (!strcmp(o->k, "reduceMotion"))
     for (int i = 0; i < (int)(sizeof lookS / sizeof *lookS); i++)
       if (!strcmp(lookS[i].k, "posterShine"))

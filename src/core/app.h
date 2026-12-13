@@ -113,6 +113,9 @@ void app_touch(void); /* a key arrived: idle timers restart */
 void app_glow_kick(void);
 /* the phone sent words: Search's glows surge and spring back */ /* bumps each time a new backdrop takes over */
 float app_idle(void);
+/* Appearance > Reduce motion: the viewer's choice, else the system's own setting where the platform has one */
+int app_motion_reduced(void);
+int app_system_motion_reduced(void);
 float app_trailer_idle(void);
 /* seconds since a key other than OK (the background trailer's own idleness) */ /* seconds since the last key */
 int app_rtl(void);
