@@ -104,6 +104,9 @@ typedef struct {
   int out;
 } Cat;
 static const Opt OO[] = { { "true", "On" }, { "false", "Off" } };
+static int motion_reduced(void) { /* Appearance > Reduce motion */
+  return !strcmp(store_get("reduceMotion", "false"), "true");
+}
 static const Opt SHOWO[] = { { "all", "All" }, { "mine", "My languages" } };
 static const Opt ONLYO[] = { { "all", "Off" } }; /* Sources in these languages only: off, or the languages ticked */
 /* a desktop (#44): how far the player reads ahead, and the interface's size */
@@ -1375,6 +1378,7 @@ static void build(void) {
         "original");
   set_s(&lookS[nlook++], "reduceMotion", "Reduce motion", "Stop automatic slides and card shine", OO, 2, "false");
   set_s(&lookS[nlook++], "posterShine", "Card shine", "The light that sweeps across a focused card", OO, 2, "true");
+  lookS[nlook - 1].off = motion_reduced(); /* (Reduce motion stops it: greyed, and shown Off) */
   if (saver_allowed())
     set_s(&lookS[nlook++], "ssDelay", "Screensaver",
           "After a while without a key, the titles of the moment fill the screen", SS_OPTS, 5, "5");
@@ -1461,6 +1465,8 @@ static const char *cur_val(const Setting *o) {
     return rank_by_lang() ? "true" : "false";
   if (!strcmp(o->k, "autoBest"))
     return best_switch_on() ? "true" : "false"; /* (what Play uses: unset or "" is the platform's default) */
+  if (!strcmp(o->k, "posterShine") && motion_reduced())
+    return "false"; /* (Reduce motion stops it, whatever the switch held) */
   const char *v = store_get(o->k, o->d);
   return o == &lookS[0] && !strcmp(v, "duo") ? "adaptive" : v;
 }
@@ -1469,7 +1475,7 @@ static int is_switch(const Setting *o) {
 }
 static const char *val_text(const Setting *o, char *buf, size_t cap) {
   if (o->off)
-    return T("No drive");
+    return !strcmp(o->k, "posterShine") ? T("Off") : T("No drive");
   if (!strcmp(o->k, "autoBestOrder")) {
     if (!rank_custom())
       return T("Off");
@@ -1852,6 +1858,10 @@ static void set_val(Setting *o, const char *v, int dir) {
   store_set(o->k, v);
   S.dirty = 1;
   tabs_changed(o->k);
+  if (!strcmp(o->k, "reduceMotion"))
+    for (int i = 0; i < (int)(sizeof lookS / sizeof *lookS); i++)
+      if (!strcmp(lookS[i].k, "posterShine"))
+        lookS[i].off = motion_reduced(); /* Card shine greyed (and Off) while motion is reduced */
   if (!strcmp(o->k, "netLogs"))
     net_logs_set(v);
   if (!strcmp(o->k, "updAuto"))
