@@ -308,7 +308,11 @@ typedef struct {
 static CIx *cix;
 static unsigned cixCap, cixN, cixUsed; /* slots, live entries, live + deleted */
 static pthread_mutex_t cixMu = PTHREAD_MUTEX_INITIALIZER;
-static volatile int cixReady; /* the scan at start is done */
+static int cixIncomplete; /* a missed insertion makes negative lookups unreliable */
+static int cixReady; /* the scan at start is done */
+static int index_ready(void) {
+  return __atomic_load_n(&cixReady, __ATOMIC_ACQUIRE) && !__atomic_load_n(&cixIncomplete, __ATOMIC_ACQUIRE);
+}
 static void cache_hash(const char *key, unsigned long long *h1, unsigned *h2) {
   unsigned long long a = 1469598103934665603ULL;
   unsigned b = 2166136261u;
@@ -349,7 +353,8 @@ static void cix_put(unsigned long long h1, unsigned h2, long mt) { /* the newer 
   if (cixCap) {
     unsigned k = cix_slot(h1, h2);
     int fr = -1;
-    for (;; k = (k + 1) % cixCap) {
+    unsigned probes = 0;
+    for (; probes < cixCap; probes++, k = (k + 1) % cixCap) {
       if (cix[k].mt == 0)
         break;
       if (cix[k].mt < 0) {
@@ -366,13 +371,19 @@ static void cix_put(unsigned long long h1, unsigned h2, long mt) { /* the newer 
     }
     if (fr >= 0)
       k = (unsigned)fr;
+    else if (probes == cixCap) {
+      __atomic_store_n(&cixIncomplete, 1, __ATOMIC_RELEASE);
+      pthread_mutex_unlock(&cixMu);
+      return;
+    }
     else
       cixUsed++;
     cix[k].h1 = h1;
     cix[k].h2 = h2;
     cix[k].mt = mt;
     cixN++;
-  }
+  } else
+    __atomic_store_n(&cixIncomplete, 1, __ATOMIC_RELEASE);
   pthread_mutex_unlock(&cixMu);
 }
 static void cix_del(unsigned long long h1, unsigned h2) {
@@ -403,7 +414,7 @@ static long cix_get(unsigned long long h1, unsigned h2) {
   return r;
 }
 int cache_known(const char *key, long maxAge) {
-  if (!cixReady)
+  if (!index_ready())
     return 0;
   unsigned long long h1;
   unsigned h2;
@@ -810,7 +821,7 @@ unsigned char *cache_read(const char *key, long maxAge, size_t *len) {
   unsigned long long h1;
   unsigned h2;
   cache_hash(key, &h1, &h2);
-  if (cixReady && !cix_get(h1, h2))
+  if (index_ready() && !cix_get(h1, h2))
     return NULL; /* (not in the index: no copy; a stat of a missing file can wait seconds behind the writer on the TV's
                     flash) */
   if (stat(p, &st)) {
@@ -954,7 +965,7 @@ static void *prune_run(void *a) {
   plat_thread_background(15);
   long total = prune_dir(-1, 1);
   __atomic_store_n(&keptBytes, total, __ATOMIC_RELAXED);
-  cixReady = 1;
+  __atomic_store_n(&cixReady, 1, __ATOMIC_RELEASE);
   return NULL;
 }
 void cache_prune_start(int capMb) {
@@ -1004,7 +1015,7 @@ int cache_file(const char *key, long maxAge, char *p, size_t cap) {
     unsigned long long h1;
     unsigned h2;
     cache_hash(key, &h1, &h2);
-    if (cixReady) { /* the index knows both whether there is a copy and how old it is: the disk is not asked (a stat of
+    if (index_ready()) { /* the index knows both whether there is a copy and how old it is: the disk is not asked (a stat of
                        a file that exists waited 2.3 s on the TV's flash behind the writer, on the main thread) */
       long mt = cix_get(h1, h2);
       return mt > 0 && !(maxAge > 0 && (long)time(NULL) - mt > maxAge);
