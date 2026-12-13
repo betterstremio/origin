@@ -83,7 +83,7 @@ int plat_install_poll(char *msg, int cap);
    kept (NULL: forgets it); load returns it, to free(), or NULL when nothing is kept. store.c reads it only when
    state.json is gone */
 #if SB_STATE_MIRROR
-void plat_state_mirror_save(const char *json);
+int plat_state_mirror_save(const char *json); /* 1: the copy is kept; 0: it was not (the caller sends it again) */
 char *plat_state_mirror_load(void);
 #endif
 /* where a setup shows choices (SB_SETUP_PREFS in target.h; for now the update check, updAuto): load takes a choice

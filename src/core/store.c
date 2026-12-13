@@ -132,6 +132,8 @@ static int set_aside(void) {
 #define MIRROR_STR_MAX 4096
 #define MIRROR_USER_MAX 8192
 static char *mirrorLast;
+static int mirrorFail; /* the last copy was not kept: the next flush, or a few seconds on, sends it again */
+static unsigned mirrorFailAt;
 static int mirror_pick(const cJSON *it) {
   if (!it->string)
     return 0;
@@ -178,9 +180,17 @@ static void mirror_sync(void) {
     free(t);
     return;
   }
-  plat_state_mirror_save(t);
+  int ok = plat_state_mirror_save(t);
+  mirrorFail = !ok;
+  if (!ok)
+    mirrorFailAt = SDL_GetTicks();
   free(mirrorLast);
-  mirrorLast = t;
+  if (ok)
+    mirrorLast = t;
+  else { /* not kept: nothing is remembered as sent, so the next flush writes it again */
+    mirrorLast = NULL;
+    free(t);
+  }
 }
 static cJSON *mirror_restore(void) {
   char *t = plat_state_mirror_load();
@@ -700,7 +710,12 @@ void cache_write(const char *key, const unsigned char *data, size_t len) {
   write_later_x(p, c, len, 1, h1, h2, 0);
 }
 int store_flush(void) {
-  if (!dirty) {
+#if SB_STATE_MIRROR
+  int mirrorPending = mirrorFail;
+#else
+  int mirrorPending = 0;
+#endif
+  if (!dirty && !mirrorPending) {
     pthread_mutex_lock(&stateMu);
     int current = statePersisted == stateGeneration;
     pthread_mutex_unlock(&stateMu);
@@ -754,6 +769,12 @@ void store_pump(void) {
       }
     }
   }
+#if SB_STATE_MIRROR
+  if (mirrorFail && !dirty && SDL_GetTicks() - mirrorFailAt > 5000) { /* the second copy is tried again */
+    dirty = 1;
+    dirtyAt = SDL_GetTicks() - saveWait - 1;
+  }
+#endif
   if (!dirty || noSave || SDL_GetTicks() - dirtyAt <= saveWait)
     return;
   unsigned long long generation = ++stateGeneration;

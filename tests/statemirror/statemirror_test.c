@@ -9,14 +9,17 @@
 #include <sys/stat.h>
 #include <unistd.h>
 static char *kept;
-static int saves;
+static int saves, failNext; /* failNext: the next saves do not reach the preferences */
 void plat_thread_background(int nice) {
   (void)nice;
 }
-void plat_state_mirror_save(const char *json) {
+int plat_state_mirror_save(const char *json) {
+  saves++;
+  if (failNext)
+    return 0;
   free(kept);
   kept = json ? strdup(json) : NULL;
-  saves++;
+  return 1;
 }
 char *plat_state_mirror_load(void) {
   return kept ? strdup(kept) : NULL;
@@ -93,6 +96,20 @@ int main(int argc, char **argv) {
   store_set("authKey", NULL);
   CHECK(store_flush(), "flush after sign-out");
   CHECK(!has("authKey"), "the sign-in is not kept after a sign-out");
+
+  /* a write that fails is tried again: a failed sign-out, then the retry, leaves no sign-in kept */
+  store_set("authKey", "AGAIN");
+  CHECK(store_flush() && has("AGAIN"), "signed in again");
+  failNext = 1;
+  store_set("authKey", NULL);
+  CHECK(store_flush(), "flush with a failing write");
+  CHECK(has("AGAIN"), "the failed write left the old copy");
+  n = saves;
+  CHECK(store_flush() && saves == n + 1, "a failed write is sent again on the next flush");
+  failNext = 0;
+  CHECK(store_flush() && saves == n + 2 && !has("authKey"), "the retry empties the kept sign-in");
+  n = saves;
+  CHECK(store_flush() && saves == n, "and once kept it is not sent again");
 
   /* nothing kept, an empty folder: an empty start */
   free(kept);
