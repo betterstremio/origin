@@ -781,6 +781,25 @@ static void chip_go(int i) {
   S.enterAt = app_now();
   rebuild();
 }
+static int can_retry(void) {
+  return S.open && !S.closing && !S.loading && !S.n && !emptyNote[0] && !all_hidden() && S.filter < 0;
+}
+static void retry_act(int a, int b) {
+  (void)a;
+  (void)b;
+  if (!can_retry())
+    return;
+  groups_clear();
+  S.t = app_now();
+  S.tok++;
+  S.loading = 1;
+  S.nseen = S.idx = S.chipIdx = 0;
+  S.rev++;
+  render_chips();
+  tween_set(&S.msgA, 0);
+  tween_set(&S.spA, 1);
+  sb_streams(S.type, S.vid, on_part, on_done, (void *)(uintptr_t)S.tok);
+}
 static void show_all_act(int a, int b) {
   (void)a;
   (void)b;
@@ -875,6 +894,8 @@ static int key(int k) {
       play(S.idx);
     else if (all_hidden())
       show_all();
+    else if (can_retry())
+      retry_act(0, 0);
   } else if (k == K_LEFT && chip_cur() > 0)
     chip_go(chip_cur() - 1); /* the previous source; on "All", Left still closes the list */
   else if (k == K_LEFT || k == K_BACK)
@@ -1298,9 +1319,17 @@ static void draw(void) {
             px = rtl ? lx - w : lx;
       hit_act(px, py, w, th, show_all_act, 0, 0);
       draw_pill(px, py, w, th, S.zone != 2, WHITE_A(20), "eye", lb, rtl, al); /* (focused unless the Watched pill is) */
-    } else
+    } else {
       text_draw(m, rtl ? lx - 22 : lx + 22, 28 + 8 * (1 - S.msgA.v), 26, 400, WHITE_A((int)(199 * S.msgA.v)), 0,
                 LW - 44, al);
+      if (can_retry()) {
+        const char *label = T("Try again");
+        float w = text_width(label, 21, 600, 0) + 86;
+        float px = rtl ? lx - 22 - w : lx + 22;
+        hit_act(px, 80, w, 44, retry_act, 0, 0);
+        draw_pill(px, 80, w, 44, S.zone == 0, WHITE_A(20), "restart", label, rtl, al);
+      }
+    }
   }
   if (S.phA.v > 0.001f) {
     gfx_opacity_push(S.phA.v); /* rows on their way: an addon's header and rows laid out as the real ones (their plates,
