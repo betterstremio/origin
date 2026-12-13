@@ -80,6 +80,18 @@ int main(void) {
   assert(i18n_init(dir, "auto"));
   assert(!strcmp(i18n_lang(), "de"));
   assert(!strcmp(T("Word"), "zeta"));
+  /* Auto started on pt-BR and the TV later says pt-PT: the subtitle default follows the Portuguese the UI will have */
+  store_set("subsLang", "ger"); /* (what this run wrote last) */
+  platform_locale = "pt-BR";
+  assert(i18n_refresh_tv_lang());
+  assert(!strcmp(store_get("subsLang", ""), "pob"));
+  assert(i18n_init(dir, "auto"));
+  assert(!strcmp(i18n_lang(), "pt-BR"));
+  platform_locale = "pt-PT";
+  assert(i18n_refresh_tv_lang());
+  assert(!strcmp(store_get("subsLang", ""), "por") && !strcmp(store_get("defaultAudioTrack", ""), "por"));
+  assert(i18n_init(dir, "auto"));
+  assert(!strcmp(i18n_lang(), "pt"));
 
   /* a language with thousands of strings loads in linear time and a string read again keeps one entry */
   {
