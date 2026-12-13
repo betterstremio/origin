@@ -645,8 +645,18 @@ static int idle_k(void) {
     k = dK;
   return k > 4 ? 4 : k;
 }
+/* On a Mac, a window left alone for 30 s (nothing pressed or moved, no film, no trailer playing behind the Home, no
+   picture on its way) goes down to 30 frames a second (the fastest rate that still is a multiple of the monitor's, at
+   most every 4th refresh): the idle Home costs about half again. The same key, click or move brings the full rate back. */
+static int dDeep;
+static int deep_k(void) {
+  int k = (dHz + 29) / 30;
+  if (k < idle_k())
+    k = idle_k();
+  return k > 4 ? 4 : k;
+}
 static void desktop_apply(void) {
-  int k = dIdle ? idle_k() : dK;
+  int k = dDeep ? deep_k() : dIdle ? idle_k() : dK;
   GL_INTERVAL(vsyncOn ? k : 0); /* (without vsync, the Mac's: the loop alone keeps the monitor's rate) */
   pace_set_hz(dHz / k);
 }
@@ -1089,9 +1099,11 @@ int main(int argc, char **argv) {
           app_quit(); /* (a desktop window has its own close button) */
 #endif
         if (k) {
-          /* SDL queues synthetic key releases before its focus-lost event. */
-          if (e.type == SDL_KEYUP && k == K_PLAYPAUSE && SDL_GetKeyboardFocus() != win)
+#if SB_WINDOWS
+          /* SDL queues synthetic key releases before its focus-lost event on Windows. */
+          if (e.type == SDL_KEYUP && k == K_PLAYPAUSE && !(SDL_GetWindowFlags(win) & SDL_WINDOW_INPUT_FOCUS))
             player_key_cancel();
+#endif
           app_key(k, e.type == SDL_KEYDOWN, e.key.repeat);
         }
       } else if (e.type == SDL_TEXTINPUT)
@@ -1394,8 +1406,18 @@ int main(int argc, char **argv) {
       if (off < 0)
         off = getenv("SB_IDLE_OFF") != NULL; /* (development: the old full rate, for comparisons) */
       int idle = !off && app_idle() > 2 && !player_open();
-      if (idle != dIdle) {
+      int deep = 0;
+#ifdef __APPLE__
+      if (idle && app_idle() > 30) {
+        int q, w2;
+        img_queue_stats(&q, &w2);
+        BgtState bs = bgt_state();
+        deep = !q && !w2 && (bs == BGT_OFF || bs == BGT_GONE);
+      }
+#endif
+      if (idle != dIdle || deep != dDeep) {
         dIdle = idle;
+        dDeep = deep;
         desktop_apply();
       }
     }
