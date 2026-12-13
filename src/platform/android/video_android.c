@@ -236,7 +236,8 @@ void video_seek(double sec) {
   clear_exc(e, "seek");
   S.settling = 1;
 }
-void video_seek_now(double sec) {
+void video_seek_now(double sec, int exact) {
+  (void)exact;
   video_seek(sec);
 }
 /* The place goes into the player's first request (SbPlayer.load: the media item's start position), so the picture

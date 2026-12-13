@@ -84,6 +84,7 @@ typedef struct {
   Scroller *sx, *sy;
   Pull *pull;
   void (*track)(float frac);
+  int flip; /* drawn mirrored: a finger moving right moves its content left, and a control reads from its right edge */
 } Region;
 #define MAXREG 128
 static Region reg[MAXREG];
@@ -101,6 +102,7 @@ void touch_region(float x, float y, float w, float h, Scroller *sx, Scroller *sy
   float x0 = x, y0 = y, x1 = x + w, y1 = y + h;
   gfx_xform_point(&x0, &y0);
   gfx_xform_point(&x1, &y1);
+  gfx_mirror_span(&x0, &x1);
   float cx, cy, cw, ch;
   if (gfx_clip_get(&cx, &cy, &cw, &ch)) {
     if (x0 < cx)
@@ -123,6 +125,7 @@ void touch_region(float x, float y, float w, float h, Scroller *sx, Scroller *sy
   r->sy = sy;
   r->pull = NULL;
   r->track = NULL;
+  r->flip = gfx_mirrored();
 }
 void touch_track(float x, float y, float w, float h, void (*fn)(float frac)) {
   int at = nreg;
@@ -153,6 +156,7 @@ static struct {
   Pull *pull;
   void (*track)(float frac);
   float trackX, trackW; /* the rectangle's left edge and width, kept: the regions are made again each frame */
+  int flip; /* the track, or the scroller being dragged sideways, is in a mirrored page */
   float pullY0;
   float dragOff0, dragExtent;
   float sp[NS], st[NS];
@@ -196,6 +200,11 @@ static float rubber(float d, float extent) {
 
 #include "screens/player.h"
 unsigned touch_evt_ms;
+/* how far across the control the finger is, from its start edge (the right one when mirrored) */
+static float track_frac(float x) {
+  float f = (x - F.trackX) / F.trackW;
+  return fminf(1, fmaxf(0, F.flip ? 1 - f : f));
+}
 void touch_down(float x, float y) {
   if (player_open()) {
     memset(&F, 0, sizeof F);
@@ -215,8 +224,9 @@ void touch_down(float x, float y) {
       F.track = reg[i].track;
       F.trackX = reg[i].x;
       F.trackW = reg[i].w;
+      F.flip = reg[i].flip;
       F.caught = 1; /* (no tap, no long press, no scroll after it) */
-      F.track(fminf(1, fmaxf(0, (x - reg[i].x) / reg[i].w)));
+      F.track(track_frac(x));
       app_touch();
       return;
     }
@@ -271,6 +281,7 @@ static void begin_drag(void) {
         continue;
       F.drag = s;
       F.axis = ax;
+      F.flip = !ax && r->flip;
       F.dragExtent = ax ? r->h : r->w;
       break;
     }
@@ -298,7 +309,7 @@ void touch_move(float x, float y) {
   F.y = y;
   if (F.track) {
     F.moved = 1;
-    F.track(fminf(1, fmaxf(0, (x - F.trackX) / F.trackW)));
+    F.track(track_frac(x));
     app_touch();
     return;
   }
@@ -321,7 +332,7 @@ void touch_move(float x, float y) {
   float p = F.axis ? y : x, p0 = F.axis ? F.y0 : F.x0;
   sample(p);
   Scroller *s = F.drag;
-  float raw = F.dragOff0 - (p - p0);
+  float raw = F.dragOff0 - (F.flip ? -1 : 1) * (p - p0);
   if (raw < s->min)
     raw = s->min - rubber(s->min - raw, F.dragExtent);
   else if (raw > s->max)
@@ -360,6 +371,8 @@ void touch_up(float x, float y) {
     Scroller *s = F.drag;
     s->drag = 0;
     float v = velocity();
+    if (F.flip)
+      v = -v;
     s->vel = -v;
     if (getenv("SB_TOUCHLOG"))
       fprintf(stderr, "[touch] fling %.0f dp/s\n", -v);
@@ -405,7 +418,7 @@ void touch_tick(void) {
   if (getenv("SB_TOUCHLOG"))
     fprintf(stderr, "[touch] long press %.0f,%.0f%s\n", F.x0, F.y0, h && h->hold ? "" : " (as a held OK)");
   if (h && h->hold) {
-    holdR[0] = h->x;
+    holdR[0] = h->mir ? SB_W - (h->x + h->w) : h->x; /* (where the page drew it, before the mirror) */
     holdR[1] = h->y;
     holdR[2] = h->w;
     holdR[3] = h->h;

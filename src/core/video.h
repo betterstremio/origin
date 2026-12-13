@@ -24,7 +24,8 @@ void video_unload(void); /* releases the decoder now */
 void video_play(void);
 void video_pause(void);
 void video_seek(double sec);
-void video_seek_now(double sec); /* the same, sent at once: for a seek that is not one of a run of key presses */
+/* No platform batching delay; exact requests frame-accurate positioning where supported. */
+void video_seek_now(double sec, int exact);
 double video_time(void);
 double video_duration(void); /* 0 while unknown */
 double video_buffered_end(void); /* seconds buffered ahead (absolute position) */
@@ -37,7 +38,7 @@ void video_silent_start(void); /* the next load plays once the TV says volume 0 
 int video_silent_ready(void); /* 1 when no volume-0 request waits for the TV's answer (always 1 off webOS) */
 unsigned video_load_generation(void); /* changes whenever the stream is loaded afresh, a reload after a pipeline death
                                          included (webOS; always 0 elsewhere) */
-int video_set_rate(float rate); /* playback speed, 1 = normal; returns 1 when applied, 0 when this platform can't */
+int video_set_rate(float rate); /* playback speed, 1 = normal; returns 1 when applied or queued, 0 when unavailable */
 int video_rate_supported(void); /* 1 when video_set_rate works here */
 int video_settling(void); /* 1 while a seek is on its way (asked, not yet done): the picture is not where it will be */
 int video_width(void);
