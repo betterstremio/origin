@@ -358,6 +358,10 @@ int board_on_billboard(void) {
 #endif
   return b && !topNav.active && spotOn(b) && b->cine && b->bill;
 }
+int board_slides_on(void) {
+  Board *b = cur();
+  return b && b->featAt > 0;
+} /* the spotlight is set to move on by itself */
 int board_near_items(const Item **out, int max) {
   Board *b = cur();
   int n = 0;
