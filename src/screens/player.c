@@ -5756,6 +5756,18 @@ void player_key(int k, int down) {
     ss_exit();
     return;
   } /* the key that wakes the screensaver does nothing else */
+  if ((k == K_CH_UP || k == K_CH_DOWN) && !strcmp(P.type, "tv") && !P.closing) {
+    /* Channel + / -: the next or previous channel of the row it was picked from, its best source, as a TV zaps (also
+       while this one loads or has failed) */
+    Item it;
+    if (board_channel_step(P.id, k == K_CH_UP ? 1 : -1, &it)) {
+      char id[sizeof it.id];
+      snprintf(id, sizeof id, "%s", it.id);
+      fprintf(stderr, "[player] channel %s: %s\n", k == K_CH_UP ? "up" : "down", id);
+      player_choose_best("tv", id, id);
+    }
+    return;
+  }
   if (P.failed && P.canNext && k == K_OK) {
     try_next();
     return;
