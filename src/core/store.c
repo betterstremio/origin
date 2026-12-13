@@ -23,7 +23,9 @@
 static char dir[1024], path[1100];
 static cJSON *root;
 static int dirty;
-static int cleanupPending;
+/* a sign-out's copies still to remove: 1 once state.json no longer has the key (a flush that failed leaves them, as the
+   .bak the next start would make from state.json would have the key anyway), tried every 5 s, 12 times at most */
+static int cleanupPending, cleanupTries;
 static Uint32 cleanupAt;
 static Uint32 dirtyAt;
 static pthread_mutex_t stateMu = PTHREAD_MUTEX_INITIALIZER;
@@ -235,7 +237,7 @@ static cJSON *mirror_restore(void) {
 #endif
 void store_init(const char *dataDir) {
   pthread_mutex_lock(&stateMu);
-  cleanupPending = 0;
+  cleanupPending = cleanupTries = 0;
   statePersisted = ++stateGeneration; /* retire snapshots belonging to the previous store */
   report_state(stateGeneration, 1);
   saveWait = SAVE_WAIT_MS;
@@ -768,8 +770,11 @@ int store_flush(void) {
     pthread_mutex_lock(&stateMu);
     int current = statePersisted == stateGeneration;
     pthread_mutex_unlock(&stateMu);
-    if (current)
+    if (current) {
+      if (cleanupPending)
+        store_forget_copies();
       return 1;
+    }
   }
   if (noSave && set_aside())
     noSave = 0;
@@ -790,6 +795,8 @@ int store_flush(void) {
     dirty = 1; /* (still to save: the next flush tries again) */
   }
   free(t);
+  if (ok && cleanupPending)
+    store_forget_copies(); /* (a sign-out's copies, owed since state.json had the key) */
   return ok;
 }
 /* a sign-out: the old copies of state.json (.bak, .corrupt, .unreadable) still hold the account's sign-in key, so they
@@ -797,6 +804,7 @@ int store_flush(void) {
 int store_forget_copies(void) {
   cleanupPending = 0;
   cleanupAt = SDL_GetTicks();
+  cleanupTries++;
   static const char *const ext[] = { ".bak", ".corrupt", ".unreadable" };
   for (unsigned i = 0; i < sizeof ext / sizeof *ext; i++) {
     char p[1160];
@@ -804,20 +812,39 @@ int store_forget_copies(void) {
     if (remove(p) && errno != ENOENT)
       cleanupPending = 1;
   }
+  if (cleanupPending && cleanupTries >= 12) {
+    cleanupPending = 0;
+    fprintf(stderr, "[store] an old copy of the state could not be removed; left as it is\n");
+  }
   return !cleanupPending;
 }
+static int state_current(void) {
+  pthread_mutex_lock(&stateMu);
+  int current = !dirty && statePersisted == stateGeneration;
+  pthread_mutex_unlock(&stateMu);
+  return current;
+}
 int store_sign_out(void) {
-  int saved = store_flush();
-  /* Also remove stale recovery files when the main write needs a retry. */
-  return store_forget_copies() && saved;
+  cleanupTries = 0;
+  if (store_flush())
+    return store_forget_copies();
+  cleanupPending = 1; /* (removed once a later write has state.json without the key) */
+  cleanupAt = SDL_GetTicks();
+  return 0;
 }
 /* while running, the state is printed here and written by the writer thread (the file is a few hundred KB with a
    library); store_flush() at exit writes it at once */
 static void prune_retry(void);
 void store_pump(void) {
   prune_retry();
-  if (cleanupPending && SDL_GetTicks() - cleanupAt >= 5000)
-    store_forget_copies();
+  if (cleanupPending && cleanupTries < 12 && SDL_GetTicks() - cleanupAt >= 5000) {
+    if (state_current())
+      store_forget_copies();
+    else { /* (after the 12th, only a flush that writes state.json removes them: the exit's) */
+      cleanupTries++;
+      cleanupAt = SDL_GetTicks();
+    }
+  }
   unsigned long long report = __atomic_load_n(&stateReport, __ATOMIC_RELAXED);
   if (report != handledReport) {
     handledReport = report;
