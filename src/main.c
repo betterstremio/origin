@@ -1048,6 +1048,7 @@ int main(int argc, char **argv) {
     if (app_away_take_input_leave())
       away_input_reset(); /* (also when no event is waiting: the finger state is clear by the time the app is back) */
     Uint32 tEv0 = SDL_GetTicks();
+    unsigned cutoffSeen = touch_cutoff_get(); /* the leave whose queued touches this drain throws away */
     while (SDL_PollEvent(&e)) {
 #if SB_GAMEPAD
       if (e.type == SDL_CONTROLLERDEVICEADDED)
@@ -1343,6 +1344,8 @@ int main(int argc, char **argv) {
         desktop_rate(win);
 #endif
     }
+    if (!app_away())
+      touch_cutoff_retire(cutoffSeen); /* the queue is read: later touches are new, whatever the clock says */
 #if SB_REMOTE_PAD
     if (!script && !app_away())
       remote_pad_tick();
