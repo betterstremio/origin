@@ -1,0 +1,125 @@
+/* tests/imgpolicy/imgpolicy_test.c : img_pixels_ok and img_file_allowed (src/ui/img_policy.c): the size a decoded
+ * picture may have, and the local files a file:// address may name */
+#include <stdio.h>
+#include <string.h>
+#ifndef _WIN32
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
+#include "ui/img_policy.h"
+
+static int fails;
+#define CHECK(c)                                  \
+  do {                                            \
+    if (!(c)) {                                   \
+      printf("FAIL line %d: %s\n", __LINE__, #c); \
+      fails++;                                    \
+    }                                             \
+  } while (0)
+
+#ifndef _WIN32
+static void check_opened_files(const char *base) {
+  char root[1024], inside[1200], outside[1024], link[1200];
+  snprintf(root, sizeof root, "%s/assets", base);
+  snprintf(inside, sizeof inside, "%s/local.png", root);
+  snprintf(outside, sizeof outside, "%s/outside.png", base);
+  snprintf(link, sizeof link, "%s/link.png", root);
+  CHECK(mkdir(root, 0700) == 0);
+  FILE *f = fopen(inside, "wb");
+  CHECK(f != NULL);
+  if (f) {
+    fputs("inside", f);
+    fclose(f);
+  }
+  f = fopen(outside, "wb");
+  CHECK(f != NULL);
+  if (f) {
+    fputs("outside", f);
+    fclose(f);
+  }
+  const char *roots[] = { root };
+  CHECK(symlink(inside, link) == 0);
+  f = img_open_local(link, roots, 1);
+  CHECK(f != NULL);
+  if (f) {
+    CHECK(fgetc(f) == 'i');
+    fclose(f);
+  }
+  CHECK(unlink(link) == 0);
+  CHECK(symlink(outside, link) == 0);
+  f = img_open_local(link, roots, 1);
+  CHECK(f == NULL);
+  if (f)
+    fclose(f);
+  f = img_open_local(root, roots, 1);
+  CHECK(f == NULL);
+  if (f)
+    fclose(f);
+}
+#endif
+
+int main(int argc, char **argv) {
+  /* pixel cap */
+  CHECK(img_pixels_ok(1, 1));
+  CHECK(img_pixels_ok(500, 750));
+  CHECK(img_pixels_ok(3840, 2160));
+  CHECK(img_pixels_ok(4000, 4000)); /* exactly 16 megapixels */
+  CHECK(!img_pixels_ok(4001, 4000)); /* one column over */
+  CHECK(!img_pixels_ok(0, 100));
+  CHECK(!img_pixels_ok(100, 0));
+  CHECK(!img_pixels_ok(-1, -1)); /* two negatives do not make a positive */
+  CHECK(!img_pixels_ok(60000, 60000));
+  CHECK(!img_pixels_ok(2147483647LL, 2147483647LL)); /* the product does not wrap */
+  CHECK(!img_pixels_ok(1LL << 62, 4));
+  CHECK(img_pixels_ok(IMG_MAX_PIXELS, 1));
+  CHECK(!img_pixels_ok(IMG_MAX_PIXELS + 1, 1));
+
+  /* URL kind */
+  CHECK(img_url_is_file("file:///a/b.webp"));
+  CHECK(!img_url_is_file("https://example.com/a.jpg"));
+  CHECK(!img_url_is_file("FILE:///a"));
+  CHECK(!img_url_is_file("file:/a"));
+  CHECK(!img_url_is_file(NULL));
+
+  /* file policy */
+  const char *roots[] = { "/opt/origin/assets", "/var/cache/origin/" };
+  CHECK(img_file_allowed("/opt/origin/assets/guide/a.webp", roots, 2));
+  CHECK(img_file_allowed("/opt/origin/assets/icon.png", roots, 2));
+  CHECK(img_file_allowed("/var/cache/origin/xx/yy", roots, 2)); /* a root's trailing slash does not matter */
+  CHECK(!img_file_allowed("/opt/origin/assets", roots, 2)); /* the folder itself is no file */
+  CHECK(!img_file_allowed("/opt/origin/assets/", roots, 2));
+  CHECK(!img_file_allowed("/opt/origin/assets-evil/a.png", roots, 2)); /* a longer name with the same start */
+  CHECK(!img_file_allowed("/opt/origin/assetsX", roots, 2));
+  CHECK(!img_file_allowed("/etc/passwd", roots, 2));
+  CHECK(!img_file_allowed("/opt/origin/assets/../../../etc/passwd", roots, 2));
+  CHECK(!img_file_allowed("/opt/origin/assets/guide/..", roots, 2));
+  CHECK(img_file_allowed("/opt/origin/assets/guide/a..b.png", roots, 2)); /* ".." inside a name is only a name */
+  CHECK(img_file_allowed("/opt/origin/assets/.hidden/x.png", roots, 2));
+#ifdef _WIN32
+  CHECK(!img_file_allowed("/opt/origin/assets/..\\..\\x", roots, 2)); /* a backslash separates too */
+#else
+  CHECK(!img_file_allowed("/opt/origin/assets\\outside.png", roots, 2)); /* backslash belongs to a POSIX basename */
+#endif
+  CHECK(!img_file_allowed("assets/guide/a.webp", roots, 2)); /* a relative path */
+  CHECK(!img_file_allowed("", roots, 2));
+  CHECK(!img_file_allowed(NULL, roots, 2));
+  CHECK(!img_file_allowed("/opt/origin/assets/a.png", roots, 0)); /* no root: nothing */
+  const char *bad[] = { NULL, "", "/", "relative/dir" };
+  CHECK(!img_file_allowed("/etc/passwd", bad, 4)); /* a root that is empty, "/" or relative lets nothing in */
+  CHECK(!img_file_allowed("/opt/origin/assets/a.png", bad, 4));
+#ifdef _WIN32
+  const char *win[] = { "C:\\Program Files\\Origin\\assets" };
+  CHECK(img_file_allowed("C:/Program Files/Origin/assets/icon.png", win, 1));
+  CHECK(img_file_allowed("C:\\Program Files\\Origin\\assets\\icon.png", win, 1));
+  CHECK(!img_file_allowed("C:/Windows/win.ini", win, 1));
+#else
+  CHECK(argc == 2);
+  if (argc == 2)
+    check_opened_files(argv[1]);
+#endif
+
+  if (fails)
+    return 1;
+  printf("imgpolicy: all checks passed\n");
+  return 0;
+}

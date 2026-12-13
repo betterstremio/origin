@@ -2537,13 +2537,16 @@ void recs_status(char *out, size_t cap) {
     snprintf(out, cap, "%s", T("On. Watch something and your picks appear on Home"));
     return;
   }
+  /* whole sentences, counted ones with their plural forms, so a language can order and decline them as it needs */
+  char first[200];
+  snprintf(first, sizeof first, "%s", picks == 1 ? T("On. 1 pick on Home") : Tn("On. {n} picks on Home", picks));
   long mins = at ? (long)(time(NULL) - at) / 60 : -1;
-  if (mins < 0)
-    snprintf(out, cap, "%s %d %s", T("On."), picks, T("picks on Home"));
-  else if (mins < 60)
-    snprintf(out, cap, "%s %d %s, %ld %s", T("On."), picks, T("picks on Home"), mins, T("min ago"));
-  else
-    snprintf(out, cap, "%s %d %s, %ld %s", T("On."), picks, T("picks on Home"), mins / 60, T("h ago"));
+  if (mins < 0) {
+    snprintf(out, cap, "%s", first);
+    return;
+  }
+  const char *when = mins < 60 ? Tn("{n} min ago", mins) : Tn("{n} h ago", mins / 60);
+  snprintf(out, cap, "%s", T2("{picks}, {when}", "picks", first, "when", when));
 }
 static unsigned sigSer;
 static char sigNow[200];
