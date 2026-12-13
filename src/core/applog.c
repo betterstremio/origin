@@ -48,6 +48,23 @@ static char filePath[1100],
     crashVer[32] = "?"; /* (the version read before any crash: nothing is read in the handler) */
 static long fileSize;
 static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+/* Keep a fixed-size display summary even if the startup lines rotate out. */
+static int firstW, firstH, lastW, lastH, ram, resizes;
+void applog_display(int width, int height, int ramMb) {
+  if (width <= 0 || height <= 0)
+    return;
+  pthread_mutex_lock(&mu);
+  if (!firstW) {
+    firstW = width;
+    firstH = height;
+  } else if (lastW != width || lastH != height)
+    resizes++;
+  lastW = width;
+  lastH = height;
+  if (ramMb > 0)
+    ram = ramMb;
+  pthread_mutex_unlock(&mu);
+}
 static char *ring[RING];
 static int ringHead, ringN;
 
@@ -517,6 +534,12 @@ static void bundle_head(Buf *bp) {
     snprintf(av, sizeof av, "%ld", avail / 1024);
   snprintf(l, sizeof l, "\nnative · app %s MB · TV free %s MB · up %u s", rs, av, (unsigned)(SDL_GetTicks() / 1000));
   b_add(&b, l);
+  pthread_mutex_lock(&mu);
+  snprintf(l, sizeof l, "\ndrawable %dx%d -> %dx%d, %d changes, RAM %d MB", firstW, firstH, lastW, lastH, resizes, ram);
+  int haveDisplay = firstW > 0;
+  pthread_mutex_unlock(&mu);
+  if (haveDisplay)
+    b_add(&b, l);
   *bp = b;
 }
 char *applog_bundle(void) {
@@ -527,6 +550,13 @@ char *applog_bundle(void) {
   if (lastExit && *lastExit) {
     char l[512];
     snprintf(l, sizeof l, "\n\n[android] previous process exit: %s", lastExit);
+    b_add(&b, l);
+  }
+  const char *lastJava =
+      getenv("SB_ANDROID_LAST_CRASH"); /* a Java crash's exception and memory (MainActivity.crashNote) */
+  if (lastJava && *lastJava) {
+    char l[700];
+    snprintf(l, sizeof l, "\n[android] previous Java crash: %s", lastJava);
     b_add(&b, l);
   }
 #endif
@@ -646,8 +676,8 @@ char *applog_bundle(void) {
 
 /* Logs over the network: the header, then the whole kept file, each line scrubbed again (a line the file took before a
    scrub rule existed), the last `tail` lines when tail > 0. Runs on the HTTP thread: it only reads the file (the writer
-   appends whole lines and rotate() renames over it, so a read sees an old or a new file, never a torn one) and takes no
-   lock. */
+   appends whole lines and rotate() renames over it, so a read sees an old or a new file, never a torn one) without locking
+   the file. */
 char *applog_text(int tail) {
   Buf b = { 0 };
   bundle_head(&b);

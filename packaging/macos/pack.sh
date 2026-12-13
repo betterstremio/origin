@@ -29,7 +29,7 @@ if [ -f "$ENGINE" ]; then   # (p2p.c looks beside the assets: a link there to th
 else echo "WARNING: no P2P engine at $ENGINE (tools/build-engine.sh mac): this package hides torrents"; fi
 
 # what the app reads: assets, its version (update.c: appinfo.json beside the assets), the licences
-cp -R "$ROOT/assets" "$A/Contents/Resources/assets"
+python3 "$ROOT/tools/i18n-check.py" --stage-assets "$A/Contents/Resources/assets"
 printf '{\n  "id": "%s",\n  "version": "%s",\n  "title": "Origin"\n}\n' "$APPID" "$V" > "$A/Contents/Resources/appinfo.json"
 L="$A/Contents/Resources/licenses"; cp -R "$ROOT/third_party/licenses" "$L"
 rm -rf "$L/dovi" "$L/mingw-w64-runtime-copyright.txt" "$L/mpv-SOURCE.txt" "$L/mpv-ios-SOURCE.txt" "$L/mpv-tvos-SOURCE.txt"; cp "$ROOT/LICENSE" "$L/Origin-GPL-3.0.txt"

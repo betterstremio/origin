@@ -2720,12 +2720,19 @@ static void offline_click(int a, int c) {
   if (b && board_offline(b, NULL))
     board_retry(b);
 }
-/* what the card says under its title: the reason, in words the TV's owner can act on */
+/* what the card says under its title: the reason, in words the TV's owner can act on (a Mac or a PC: the computer's) */
 static const char *offline_reason(int why) {
+#if SB_WINDOWED
+  return why == NET_WHY_NAME      ? T("This computer cannot find the servers. Check the network and its DNS settings.")
+         : why == NET_WHY_TIMEOUT ? T("The network answers too slowly. Check the Wi-Fi signal, then try again.")
+         : why == NET_WHY_SECURE  ? T("The secure connection failed. Check the date and time of this computer.")
+                                  : T("The connection failed. Check that the network works on this computer.");
+#else
   return why == NET_WHY_NAME      ? T("The TV cannot find the servers. Check the network and its DNS settings.")
          : why == NET_WHY_TIMEOUT ? T("The network answers too slowly. Check the Wi-Fi signal, then try again.")
          : why == NET_WHY_SECURE  ? T("The secure connection failed. Check the date and time of the TV.")
                                   : T("The connection failed. Check that the network works on this TV.");
+#endif
 }
 /* under the last row (or in the middle of an empty Home): the title, the reason, the button */
 static void offline_draw(Board *b, float y) {

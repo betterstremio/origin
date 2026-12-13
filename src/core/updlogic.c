@@ -2,6 +2,13 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
+#ifndef _WIN32
+#include <dirent.h>
+#include <fcntl.h>
+#include <sys/file.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 int upd_ver_cmp(const char *a, const char *b) {
   for (int i = 0; i < 3; i++) {
@@ -146,3 +153,109 @@ int upd_url_ok(const char *url) {
       return 0;
   return 1;
 }
+
+#ifndef _WIN32
+int upd_dir_claim(const char *dir) {
+  char p[1300];
+  if (snprintf(p, sizeof p, "%s/.lock", dir) >= (int)sizeof p)
+    return -1;
+  int fd = open(p, O_RDWR | O_CREAT | O_CLOEXEC, 0600); /* (CLOEXEC: the programs it runs do not hold the lock on) */
+  if (fd < 0)
+    return -1;
+  if (flock(fd, LOCK_EX | LOCK_NB)) {
+    close(fd);
+    return -1;
+  }
+  return fd;
+}
+int upd_dir_busy(const char *dir) {
+  char p[1300];
+  if (snprintf(p, sizeof p, "%s/.lock", dir) >= (int)sizeof p)
+    return 0;
+  int fd = open(p, O_RDONLY | O_CLOEXEC);
+  if (fd < 0)
+    return 0;
+  int busy = flock(fd, LOCK_EX | LOCK_NB) != 0; /* (taken, then let go at once: only a held lock says "busy") */
+  close(fd);
+  return busy;
+}
+#else /* (the Windows build has its own update: no work folder here, nothing to hold) */
+int upd_dir_claim(const char *dir) {
+  (void)dir;
+  return -1;
+}
+int upd_dir_busy(const char *dir) {
+  (void)dir;
+  return 0;
+}
+#endif
+
+int upd_work_name_ok(const char *name) {
+  static const char P[] = "origin-update-";
+  if (!name || strncmp(name, P, sizeof P - 1))
+    return 0;
+  const char *t = name + sizeof P - 1;
+  if (strlen(t) != 6)
+    return 0;
+  for (int i = 0; i < 6; i++)
+    if (!((t[i] >= 'a' && t[i] <= 'z') || (t[i] >= 'A' && t[i] <= 'Z') || (t[i] >= '0' && t[i] <= '9')))
+      return 0;
+  return 1;
+}
+int upd_leftover_app_ok(const char *name) {
+  static const char NEWP[] = ".Origin-new-", OLDP[] = ".Origin-old-", EXT[] = ".app";
+  if (!name)
+    return 0;
+  const char *p;
+  if (!strncmp(name, NEWP, sizeof NEWP - 1))
+    p = name + sizeof NEWP - 1;
+  else if (!strncmp(name, OLDP, sizeof OLDP - 1))
+    p = name + sizeof OLDP - 1;
+  else
+    return 0;
+  size_t n = strlen(p);
+  if (n < sizeof EXT || strcmp(p + n - (sizeof EXT - 1), EXT))
+    return 0;
+  char body[96];
+  if (n - (sizeof EXT - 1) >= sizeof body)
+    return 0;
+  memcpy(body, p, n - (sizeof EXT - 1));
+  body[n - (sizeof EXT - 1)] = 0;
+  char *dash = strrchr(body, '-');
+  if (!dash || dash == body)
+    return 0;
+  *dash = 0;
+  const char *pid = dash + 1;
+  size_t pl = strlen(pid);
+  if (pl < 1 || pl > 10)
+    return 0;
+  for (size_t i = 0; i < pl; i++)
+    if (pid[i] < '0' || pid[i] > '9')
+      return 0;
+  return !strcmp(body, "0") || upd_ver_ok(body);
+}
+#ifndef _WIN32
+int upd_work_marked(const char *dir) {
+  static const char *const known[] = { ".lock", "Origin.dmg", "mnt" };
+  char p[1300];
+  for (size_t i = 0; i < sizeof known / sizeof *known; i++) {
+    struct stat sb;
+    if (snprintf(p, sizeof p, "%s/%s", dir, known[i]) < (int)sizeof p && !lstat(p, &sb))
+      return 1;
+  }
+  DIR *d = opendir(dir);
+  if (!d)
+    return 0;
+  int empty = 1;
+  for (struct dirent *e; empty && (e = readdir(d));)
+    if (strcmp(e->d_name, ".") && strcmp(e->d_name, ".."))
+      empty = 0;
+  closedir(d);
+  return empty;
+}
+#else
+int upd_work_marked(const char *dir) {
+  (void)dir;
+  return 0;
+}
+#endif

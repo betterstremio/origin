@@ -358,6 +358,9 @@ static int tmdb_check(void *ud) {
     } else if (st == TK_NET) {
       tm.pending = 0;
       qrcard_note(T("TMDB did not answer. Try again in a moment"));
+    } else if (st == TK_SAVE) { /* (TMDB took it; this device could not keep it) */
+      tm.pending = 0;
+      qrcard_note(T("Could not save the TMDB key"));
     }
   }
   return tmdb_has_key() && tmdb_generation() != tm.gen;

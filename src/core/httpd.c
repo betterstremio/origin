@@ -60,8 +60,8 @@ static const char *PK[] = {
   "Checking\xe2\x80\xa6",
   "Saved. You can close this page.",
   "TMDB didn\xe2\x80\x99t accept this key.",
-  ("TMDB didn\xe2\x80\x99t answer the TV. Its internet provider may block TMDB: try again in a moment, or set Private "
-   "DNS to dns.google in the TV\xe2\x80\x99s network settings."),
+  "The TV could not reach TMDB. Try again in a moment.",
+  "The TV could not save the TMDB key.",
   "Ratings and reviews",
   "Ratings and reviews from Trakt",
   "Paste your Trakt Client ID. To get one:",
@@ -273,17 +273,18 @@ static void tmdb_page(Buf *b) {
   js(b, pt("Checking\xe2\x80\xa6"));
   b_s(b,
       ";var x=new XMLHttpRequest();"
-      "x.open(\"GET\",location.pathname+\"/set?key=\"+encodeURIComponent(k.value.trim()));x.onload=function(){s.textContent=x.status===204?");
+      "x.open(\"POST\",location.pathname+\"/set\");x.onload=function(){s.textContent=x.status===204?");
   js(b, pt("Saved. You can close this page."));
   b_s(b, ":x.status===503?");
-  js(b, pt("TMDB didn\xe2\x80\x99t answer the TV. Its internet provider may block TMDB: try again in a moment, or set "
-           "Private DNS to dns.google in the TV\xe2\x80\x99s network settings."));
+  js(b, pt("The TV could not reach TMDB. Try again in a moment."));
+  b_s(b, ":x.status===507?");
+  js(b, pt("The TV could not save the TMDB key."));
   b_s(b, ":");
   js(b, pt("TMDB didn\xe2\x80\x99t accept this key."));
   b_s(b, ";};"
          "x.onerror=function(){s.textContent=");
   js(b, pt("Can\xe2\x80\x99t reach the TV"));
-  b_s(b, ";};x.send();};</script></body></html>");
+  b_s(b, ";};x.send(k.value.trim());};</script></body></html>");
 }
 static void trakt_page(Buf *b) {
   head(b, pt("Ratings and reviews"));
@@ -312,7 +313,7 @@ static void trakt_page(Buf *b) {
   js(b, pt("Checking\xe2\x80\xa6"));
   b_s(b,
       ";var x=new XMLHttpRequest();"
-      "x.open(\"GET\",location.pathname+\"/set?key=\"+encodeURIComponent(k.value.trim()));x.onload=function(){s.textContent=x.status===204?");
+      "x.open(\"POST\",location.pathname+\"/set\");x.onload=function(){s.textContent=x.status===204?");
   js(b, pt("Saved. You can close this page."));
   b_s(b, ":x.status===503?");
   js(b, pt("The TV could not reach Trakt. Try again in a moment."));
@@ -323,7 +324,7 @@ static void trakt_page(Buf *b) {
   b_s(b, ";};"
          "x.onerror=function(){s.textContent=");
   js(b, pt("Can\xe2\x80\x99t reach the TV"));
-  b_s(b, ";};x.send();};</script></body></html>");
+  b_s(b, ";};x.send(k.value.trim());};</script></body></html>");
 }
 
 /* Collections: paste an export or pick its file; it is checked here, and the main thread takes it in */
@@ -553,7 +554,8 @@ static void handle(int fd) {
       rest = "/logs";
     pthread_mutex_unlock(&mu);
   } /* the log has a plain address too: the token changes at every launch, and a test script must find it by itself */
-  if (!rest || post != (!strcmp(rest, "/collections/set") || !strcmp(rest, "/collections/clear"))) {
+  int keyPost = rest && (!strcmp(rest, "/tmdb/set") || !strcmp(rest, "/trakt/set"));
+  if (!rest || post != (keyPost || !strcmp(rest, "/collections/set") || !strcmp(rest, "/collections/clear"))) {
     reply(fd, 404, NULL, NULL, 0);
     return;
   }
@@ -584,9 +586,29 @@ static void handle(int fd) {
     hits++;
     pthread_mutex_unlock(&mu);
   } /* a code was opened */
-  if (!strcmp(rest, "/tmdb/set") || !strcmp(rest, "/trakt/set")) {
+  if (keyPost) {
     char key[1024];
-    qparam(q, "key", key, sizeof key);
+    if (!he || q || want <= 0 || want >= (long)sizeof key) {
+      reply(fd, 400, NULL, NULL, 0);
+      return;
+    }
+    size_t n = got - bodyAt;
+    if (n > (size_t)want)
+      n = (size_t)want;
+    memcpy(key, req + bodyAt, n);
+    while (n < (size_t)want) {
+      ssize_t r = recv(fd, key + n, (size_t)want - n, 0);
+      if (r < 0 && errno == EINTR)
+        continue;
+      if (r <= 0)
+        break;
+      n += (size_t)r;
+    }
+    if (n != (size_t)want || memchr(key, 0, n)) {
+      reply(fd, 400, NULL, NULL, 0);
+      return;
+    }
+    key[n] = 0;
     pthread_mutex_lock(&mu);
     int (*fn)(const char *) = rest[1] == 't' && rest[2] == 'm' ? keyFn : traktFn;
     pthread_mutex_unlock(&mu);
