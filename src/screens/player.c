@@ -408,7 +408,7 @@ static struct {
   double seekTxtUntil;
   struct {
     double at;
-    int down, longPress, active, pausedAtDown;
+    int down, longPress, active, pausedAtDown, play; /* play: the remote's own Play key (a tap plays, never pauses) */
   } playHold;
   Mo playHoldA;
   /* the focus pill under the buttons and its name */
@@ -647,7 +647,7 @@ static void ph_chip_show(void);
 static void hide_osd(void);
 static void render_tray(int fresh);
 static void tray_origin(void);
-static int play_hold_key(int down);
+static int play_hold_key(int down, int play);
 static void play_hold_tick(void);
 static double now_(void) {
   return app_now();
@@ -5746,8 +5746,8 @@ void player_key(int k, int down) {
   if (!P.open)
     return;
   if (!down) {
-    if (k == K_PLAYPAUSE)
-      play_hold_key(0);
+    if (k == K_PLAYPAUSE || k == K_PLAY)
+      play_hold_key(0, 0);
     return;
   }
   app_touch();
@@ -5770,7 +5770,7 @@ void player_key(int k, int down) {
     return;
   } /* the art is up (resolving): only Back does anything */
   P.hvOn = 0;
-  if (k == K_PLAYPAUSE && play_hold_key(1))
+  if ((k == K_PLAYPAUSE || k == K_PLAY) && play_hold_key(1, k == K_PLAY))
     return;
   if (P.mode == 4 && (k == K_PLAY || k == K_PAUSE || k == K_PLAYPAUSE)) {
     if (k == K_PLAYPAUSE || (k == K_PLAY) == paused())
@@ -10387,14 +10387,18 @@ static int play_hold_valid(void) {
   return P.open && !P.closing && P.started && P.live && !P.failed && state != VID_ENDED && state != VID_ERROR &&
          !strcmp(store_get("holdToBoost", "false"), "true") && (state == VID_PAUSED) == P.playHold.pausedAtDown;
 }
-static int play_hold_key(int down) {
+static int play_hold_key(int down, int play) {
   if (!down) {
     if (!P.playHold.down)
       return 0;
     int tap = !P.playHold.longPress && now_() - P.playHold.at < PLAY_HOLD_S && play_hold_valid();
+    int playKey = P.playHold.play;
     player_key_cancel();
     if (tap) {
-      toggle();
+      if (!playKey)
+        toggle();
+      else if (paused())
+        video_play(); /* (Play on a playing film: only the controls) */
       if (P.mode != 4)
         show_osd(1);
     }
@@ -10408,6 +10412,7 @@ static int play_hold_key(int down) {
     P.playHold.down = 1;
     P.playHold.at = now_();
     P.playHold.pausedAtDown = paused();
+    P.playHold.play = play;
   }
   return 1;
 }
