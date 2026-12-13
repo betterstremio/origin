@@ -698,6 +698,35 @@ static void desktop_rate(SDL_Window *win) {
 }
 static Uint32 ptrMovedAt;
 static int curHid; /* the cursor hidden over a film that has the mouse still */
+/* Escape in a fullscreen that began over a film (a double click, F11, the button) goes back to the window, as in a
+   desktop player, and the film plays on. A window already fullscreen when the film opened keeps Escape as Back, so a
+   PC used as a TV is unchanged. Looked at once a frame: filmFull holds until the window is a window again */
+static int filmFull, wasFull = -1, escEaten;
+static void film_fullscreen_tick(void) {
+  int full = plat_fullscreen_on();
+  if (full && !wasFull)
+    filmFull = player_open();
+  if (!full)
+    filmFull = 0;
+  wasFull = full;
+}
+static int film_fullscreen_esc(const SDL_KeyboardEvent *k) {
+  if (k->keysym.sym != SDLK_ESCAPE)
+    return 0;
+  if (escEaten) {
+    if (k->type == SDL_KEYUP)
+      escEaten = 0;
+    return 1;
+  } /* (the repeats and the release of the press that left fullscreen) */
+  if (k->type != SDL_KEYDOWN || (k->keysym.mod & (KMOD_CTRL | KMOD_ALT | KMOD_SHIFT | KMOD_GUI)) || !filmFull ||
+      !player_open() || !plat_fullscreen_on())
+    return 0;
+  if (!k->repeat) {
+    plat_fullscreen_toggle();
+    escEaten = 1;
+  }
+  return 1;
+}
 #endif
 /* a phone: the finger being followed (others are ignored); the desktop preview's mouse plays the finger (SB_FORM=phone)
  */
@@ -1026,6 +1055,9 @@ int main(int argc, char **argv) {
 #endif
   while (!app_quitting()) {
     SDL_Event e;
+#if SB_WINDOWED
+    film_fullscreen_tick();
+#endif
 #if SB_MAC_MENU
     for (int pm; (pm = plat_menu_poll());) {
       if (pm == PM_SETTINGS)
@@ -1080,6 +1112,8 @@ int main(int argc, char **argv) {
         app_quit();
       } else if (e.type == SDL_KEYDOWN || e.type == SDL_KEYUP) {
 #if SB_WINDOWED
+        if (film_fullscreen_esc(&e.key))
+          continue;
         if (e.key.keysym.sym == SDLK_APPLICATION || (e.key.keysym.sym == SDLK_F10 && (e.key.keysym.mod & KMOD_SHIFT))) {
           if (e.type == SDL_KEYDOWN && !e.key.repeat)
             app_menu_key();
