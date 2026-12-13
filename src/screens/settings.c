@@ -1602,12 +1602,14 @@ static void acct_add(void) {
 }
 static void logout(void) {
   toast(T("Signing out…"), 1500, NULL);
-  sb_logout();
+  int saved = sb_logout();
   board_invalidate();
   if (acct_restore_kept())
     acct_landed();
   else
     app_go(SCR_LOGIN, NULL, 1);
+  if (!saved)
+    toast(T("Sign-out could not be saved. Retrying…"), 6000, NULL);
 } /* (the other account, if one is kept, carries on) */
 static void on_sync_addons(int changed, void *ud) {
   (void)ud;

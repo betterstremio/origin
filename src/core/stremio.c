@@ -205,10 +205,9 @@ void sb_finish_login(const char *ak, SbCb cb, void *ud) {
   }
   free(body);
 }
-void sb_logout(void) {
+int sb_logout(void) {
   if (acct_is_nuvio()) {
-    nv_logout();
-    return;
+    return nv_logout();
   }
   const char *ak = sb_auth_key();
   if (ak) {
@@ -219,9 +218,9 @@ void sb_logout(void) {
     net_post_json(STREMIO_API "/api/logout", body, NULL, NULL);
     free(body);
   }
-  sb_forget_local();
+  return sb_forget_local();
 }
-void sb_forget_local(void) {
+int sb_forget_local(void) {
   store_scope_forget("stremio.");
   store_remove("authKey");
   store_remove("user");
@@ -232,9 +231,9 @@ void sb_forget_local(void) {
   store_remove("recsDismissedTT");
   store_remove("streams");
   sp_forget(); /* (the profiles made here, and what each of them kept) */
-  store_flush();
-  store_forget_copies(); /* (the old copies of state.json keep the sign-in key) */
+  int saved = store_sign_out();
   lib_invalidate();
+  return saved;
 }
 /* addons */
 cJSON *sb_addons_account(void) {

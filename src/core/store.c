@@ -23,6 +23,8 @@
 static char dir[1024], path[1100];
 static cJSON *root;
 static int dirty;
+static int cleanupPending;
+static Uint32 cleanupAt;
 static Uint32 dirtyAt;
 static pthread_mutex_t stateMu = PTHREAD_MUTEX_INITIALIZER;
 static unsigned long long stateGeneration; /* main thread: most recent submitted snapshot */
@@ -126,6 +128,7 @@ static int set_aside(void) {
 }
 void store_init(const char *dataDir) {
   pthread_mutex_lock(&stateMu);
+  cleanupPending = 0;
   statePersisted = ++stateGeneration; /* retire snapshots belonging to the previous store */
   report_state(stateGeneration, 1);
   saveWait = SAVE_WAIT_MS;
@@ -654,18 +657,29 @@ int store_flush(void) {
   return ok;
 }
 /* a sign-out: the old copies of state.json (.bak, .corrupt, .unreadable) still hold the account's sign-in key, so they
-   go too. Called after the flush: state.json no longer has the key, and the .bak the next start makes from it has none */
-void store_forget_copies(void) {
+   go too. Retry removal while running if a file was temporarily unavailable. */
+int store_forget_copies(void) {
+  cleanupPending = 0;
+  cleanupAt = SDL_GetTicks();
   static const char *const ext[] = { ".bak", ".corrupt", ".unreadable" };
   for (unsigned i = 0; i < sizeof ext / sizeof *ext; i++) {
     char p[1160];
     snprintf(p, sizeof p, "%s%s", path, ext[i]);
-    remove(p);
+    if (remove(p) && errno != ENOENT)
+      cleanupPending = 1;
   }
+  return !cleanupPending;
+}
+int store_sign_out(void) {
+  int saved = store_flush();
+  /* Also remove stale recovery files when the main write needs a retry. */
+  return store_forget_copies() && saved;
 }
 /* while running, the state is printed here and written by the writer thread (the file is a few hundred KB with a
    library); store_flush() at exit writes it at once */
 void store_pump(void) {
+  if (cleanupPending && SDL_GetTicks() - cleanupAt >= 5000)
+    store_forget_copies();
   unsigned long long report = __atomic_load_n(&stateReport, __ATOMIC_RELAXED);
   if (report != handledReport) {
     handledReport = report;
