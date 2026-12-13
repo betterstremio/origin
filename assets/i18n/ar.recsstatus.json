@@ -1,0 +1,15 @@
+{
+  "On. 1 pick on Home": "تشغيل. اقتراح واحد في الرئيسية",
+  "On. {n} picks on Home": "تشغيل. {n} اقتراحًا في الرئيسية",
+  "On. {n} picks on Home#two": "تشغيل. اقتراحان في الرئيسية",
+  "On. {n} picks on Home#few": "تشغيل. {n} اقتراحات في الرئيسية",
+  "{n} min ago": "قبل {n} دقيقة",
+  "{n} min ago#one": "قبل دقيقة",
+  "{n} min ago#two": "قبل دقيقتين",
+  "{n} min ago#few": "قبل {n} دقائق",
+  "{n} h ago": "قبل {n} ساعة",
+  "{n} h ago#one": "قبل ساعة",
+  "{n} h ago#two": "قبل ساعتين",
+  "{n} h ago#few": "قبل {n} ساعات",
+  "{picks}, {when}": "{picks}، {when}"
+}
