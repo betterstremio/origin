@@ -23,6 +23,10 @@
 #define SB_IMG_BUDGET_MB 96
 #define SB_UP_BUDGET_KB 4096
 #define SB_UP_PER_FRAME 32
+#define SB_VTX_CLIENT_ARRAYS                                                                                          \
+  1 /* vertices from memory, no buffer object, as on the Mac: a batch written into the frame's buffer while earlier  \
+       batches still read it cost Apple's OpenGL a copy (the Mac: 5-9 ms a frame in the draw calls, under 1 ms this   \
+       way). As Android, webOS and Tizen. SB_VBO=1 goes back to the buffer */
 #define SB_MANUAL_UPDATE 1 /* a sideloaded app cannot replace itself: the settings say a new version is out */
 #define SB_UPDATE_BY_SIDELOAD 1 /* ... and to install it the way this one was (no app can install a package on tvOS, and
                                    AltStore and SideStore have no Apple TV app or install link) */
