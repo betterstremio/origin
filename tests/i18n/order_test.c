@@ -70,6 +70,15 @@ int main(void) {
     assert(!strcmp(i18n_key_of("value 8"), "key 8"));
     assert(ms < 1500); /* 20000 strings took minutes in the list-walking merge on a TV; this is a few ms */
   }
+  /* a packed language (tools/i18n-check.py --stage-assets) holds all of its files: the ones an older copy left beside
+     it are not read, so they cannot override it */
+  put(dir, "it.json", "{\"Word\":\"new\",\"Only new\":\"n\",\"__packed\":true}");
+  put(dir, "it.zeta.json", "{\"Word\":\"stale\",\"Only stale\":\"s\"}");
+  assert(i18n_init(dir, "it"));
+  assert(!strcmp(T("Word"), "new"));
+  assert(!strcmp(T("Only new"), "n"));
+  assert(!strcmp(T("Only stale"), "Only stale"));
+  assert(!strcmp(T("__packed"), "__packed")); /* (the marker is no string) */
   /* plural categories (CLDR) and Tn */
   assert(i18n_plural("en", 1) == PLURAL_ONE && i18n_plural("en", 2) == PLURAL_OTHER &&
          i18n_plural("en", 0) == PLURAL_OTHER);

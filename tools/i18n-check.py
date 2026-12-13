@@ -121,7 +121,9 @@ def stage(dicts, dest, assets):
         dest = dest / "i18n"
     dest.mkdir(parents=True, exist_ok=True)
     for lang, strings in dicts.items():
-        data = json.dumps(strings, ensure_ascii=False, separators=(",", ":"))
+        # The marker tells the app (src/core/i18n.c) to read no <lang>.*.json beside it: an older copy's files left
+        # there (a portable zip unpacked over the last one) would override the new strings.
+        data = json.dumps(dict(strings, __packed=True), ensure_ascii=False, separators=(",", ":"))
         (dest / (lang + ".json")).write_text(data, encoding="utf-8")
 
 

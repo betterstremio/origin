@@ -13,4 +13,6 @@ for lang in langs:
         expected.update(json.loads(path.read_text(encoding='utf-8')))
     data = (packed / base.name).read_bytes()
     assert len(data) <= 2 * 1024 * 1024
-    assert list(json.loads(data).items()) == list(expected.items()), lang
+    packed_items = json.loads(data)
+    assert packed_items.pop('__packed', None) is True, lang + ': no __packed marker'
+    assert list(packed_items.items()) == list(expected.items()), lang
