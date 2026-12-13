@@ -141,12 +141,20 @@ static int mirror_pick(const cJSON *it) {
     return it->valuestring && strlen(it->valuestring) <= MIRROR_STR_MAX;
   return !strcmp(it->string, "user") && cJSON_IsObject(it); /* (the account's name and e-mail) */
 }
+static void mirror_failed(void) { /* the snapshot could not be made or kept: the copy kept so far stays, the next flush tries again */
+  mirrorFail = 1;
+  mirrorFailAt = SDL_GetTicks();
+  free(mirrorLast);
+  mirrorLast = NULL;
+}
 static void mirror_sync(void) {
   if (!root)
     return;
   cJSON *o = cJSON_CreateObject();
-  if (!o)
+  if (!o) {
+    mirror_failed();
     return;
+  }
   size_t total = 0;
   cJSON *it;
   cJSON_ArrayForEach(it, root) {
@@ -154,11 +162,20 @@ static void mirror_sync(void) {
       continue;
     size_t n = cJSON_IsString(it) ? strlen(it->valuestring) + strlen(it->string) + 8 : 0;
     cJSON *c = cJSON_Duplicate(it, 1);
-    if (!c)
-      continue;
+    if (!c) { /* no memory: a snapshot without this one would replace a good copy (a sign-out, a sign-in left out) */
+      cJSON_Delete(o);
+      mirror_failed();
+      return;
+    }
     if (!n) {
       char *t = cJSON_PrintUnformatted(c);
-      n = t ? strlen(t) + strlen(it->string) + 4 : MIRROR_USER_MAX + 1;
+      if (!t) {
+        cJSON_Delete(c);
+        cJSON_Delete(o);
+        mirror_failed();
+        return;
+      }
+      n = strlen(t) + strlen(it->string) + 4;
       free(t);
       if (n > MIRROR_USER_MAX) {
         cJSON_Delete(c);
@@ -174,22 +191,22 @@ static void mirror_sync(void) {
   }
   char *t = cJSON_PrintUnformatted(o);
   cJSON_Delete(o);
-  if (!t)
+  if (!t) {
+    mirror_failed();
     return;
+  }
   if (mirrorLast && !strcmp(mirrorLast, t)) {
     free(t);
     return;
   }
   int ok = plat_state_mirror_save(t);
-  mirrorFail = !ok;
-  if (!ok)
-    mirrorFailAt = SDL_GetTicks();
-  free(mirrorLast);
-  if (ok)
+  if (ok) {
+    mirrorFail = 0;
+    free(mirrorLast);
     mirrorLast = t;
-  else { /* not kept: nothing is remembered as sent, so the next flush writes it again */
-    mirrorLast = NULL;
+  } else { /* not kept: nothing is remembered as sent, so the next flush writes it again */
     free(t);
+    mirror_failed();
   }
 }
 static cJSON *mirror_restore(void) {
