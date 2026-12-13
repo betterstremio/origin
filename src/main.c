@@ -1088,8 +1088,12 @@ int main(int argc, char **argv) {
         if (k == K_BACK && e.key.keysym.sym == SDLK_ESCAPE && e.type == SDL_KEYDOWN && SCR == SCR_LOGIN)
           app_quit(); /* (a desktop window has its own close button) */
 #endif
-        if (k)
+        if (k) {
+          /* SDL queues synthetic key releases before its focus-lost event. */
+          if (e.type == SDL_KEYUP && k == K_PLAYPAUSE && SDL_GetKeyboardFocus() != win)
+            player_key_cancel();
           app_key(k, e.type == SDL_KEYDOWN, e.key.repeat);
+        }
       } else if (e.type == SDL_TEXTINPUT)
         app_text(e.text.text);
       else if (form_touch() && cancelEv && e.type == cancelEv) { /* (queued ahead of the lifts SDL makes of it) */
@@ -1265,9 +1269,11 @@ int main(int argc, char **argv) {
 #else
         app_pointer_wheel((float)e.wheel.x, (float)e.wheel.y);
 #endif
+      } else if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
+        player_key_cancel();
 #if SB_PRECISE_POINTER_NAV
-      } else if (e.type == SDL_WINDOWEVENT &&
-                 (e.window.event == SDL_WINDOWEVENT_LEAVE || e.window.event == SDL_WINDOWEVENT_FOCUS_LOST)) {
+        app_pointer_leave();
+      } else if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_LEAVE) {
         app_pointer_leave();
 #endif
       } else if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED) {
