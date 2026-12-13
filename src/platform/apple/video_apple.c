@@ -96,6 +96,7 @@ static struct {
 } V = { 100, 100, 100, 0, 0, 0 };
 static int awake;
 static int pauseWanted;
+static double rateWanted = 1;
 
 enum {
   P_TIME = 1,
@@ -442,6 +443,7 @@ static void start_load(const char *u, double at) {
     return;
   }
   pending = 0;
+  set_dbl("speed", rateWanted);
   char o[200];
   snprintf(o, sizeof o, "start=%.3f", at > 0 ? at : 0.0);
   if (bufAhead > 0) /* Buffer ahead (#44): this file only, so a trailer after it reads the standard 150 MiB */
@@ -1032,11 +1034,16 @@ void video_pump(void) {
     gfx_target_free(&tgt); /* (no video: the texture's memory goes back) */
   keep_awake(st == VID_PLAYING && R.w >= SB_W * 0.9f);
 }
-/* playback speed: only phones offer it (the Mac's player keeps 1) */
+/* playback speed: held controls and the phone's Speed choice */
 int video_set_rate(float rate) {
-  (void)rate;
-  return 0;
+  rateWanted = rate;
+  if (!ready())
+    return 1; /* start_load applies the requested speed once mpv is ready */
+  int r = M.set_property_async(H, R_OTHER, "speed", MPV_FORMAT_DOUBLE, &rateWanted);
+  if (r < 0)
+    fprintf(stderr, "[video] playback speed %.2f: %s\n", rateWanted, M.error_string(r));
+  return r >= 0;
 }
 int video_rate_supported(void) {
-  return 0;
+  return 1;
 }

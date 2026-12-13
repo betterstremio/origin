@@ -191,6 +191,8 @@ int gfx_clip_get(float *x, float *y, float *w, float *h); /* the current clip in
 void gfx_mirror_push(float cx);
 void gfx_mirror_pop(void);
 int gfx_mirrored(void);
+/* a span in screen space turned about the mirror's axis (nothing when not mirrored) */
+void gfx_mirror_span(float *x0, float *x1);
 void gfx_opacity_push(float k); /* multiplies the alpha of everything drawn until the pop */
 void gfx_opacity_pop(void);
 void gfx_offset_push(float dx, float dy); /* translates everything drawn until the pop */

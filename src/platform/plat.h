@@ -67,6 +67,11 @@ int plat_color_keys(void);
 /* where the platform has its own package installer (SB_PLAT_INSTALLER in target.h): downloads the package, checks its
    SHA-256 (lower-case hex) and hands it to the installer, which may ask the user once; 0 = could not start (a following
    plat_install_poll then says why, as for -2) */
+enum {
+  PLAT_INSTALL_STARTED = 1,
+  PLAT_INSTALL_PORTABLE = 2,
+  PLAT_INSTALL_RELEASE_PAGE = 3 /* could not determine how this copy was installed */
+};
 int plat_install_start(const char *url, const char *sha256, const char *version);
 /* where it is: 0 = on its way (msg: progress, may be ""), 1 = with the installer (msg says so), -1 = failed (msg: why),
    -2 = it cannot be installed from here but the package can still be had by hand (macOS: the app may not replace itself

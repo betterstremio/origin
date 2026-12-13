@@ -78,6 +78,7 @@ static struct {
 } V = { 100, 100, 100, 0, 0, 0 };
 static int awake;
 static int pauseWanted;
+static double rateWanted = 1;
 
 enum {
   P_TIME = 1,
@@ -401,6 +402,7 @@ static void start_load(const char *u, double at) {
     return;
   }
   pending = 0;
+  set_dbl("speed", rateWanted);
   char o[200];
   snprintf(o, sizeof o, "start=%.3f", at > 0 ? at : 0.0);
   if (bufAhead > 0) /* Buffer ahead (#44): this file only, so a trailer after it reads the standard 150 MiB */
@@ -550,11 +552,16 @@ int video_has_media(void) {
   return S.active && (S.started || S.pendingStarts > 0);
 }
 int video_set_rate(float rate) {
-  (void)rate;
-  return 0;
+  rateWanted = rate;
+  if (!ready())
+    return 1; /* start_load applies the requested speed once mpv is ready */
+  int r = M.set_property_async(H, R_OTHER, "speed", MPV_FORMAT_DOUBLE, &rateWanted);
+  if (r < 0)
+    fprintf(stderr, "[video] playback speed %.2f: %s\n", rateWanted, M.error_string(r));
+  return r >= 0;
 }
 int video_rate_supported(void) {
-  return 0;
+  return 1;
 }
 int video_settling(void) {
   return seekTarget >= 0 || S.seeking;
@@ -869,6 +876,24 @@ static void keep_awake(int on) { /* a film playing keeps the screen on; a previe
   awake = on;
   SetThreadExecutionState(ES_CONTINUOUS | (on ? ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED : 0));
 }
+/* Keep distinct warnings and all errors. Identical consecutive warnings are logged at most once every five seconds. */
+static void log_mpv(const mpv_event_log_message *message) {
+  static char prefix[64], text[512];
+  static Uint32 printedAt;
+  Uint32 now = SDL_GetTicks();
+  if (message->log_level == MPV_LOG_LEVEL_WARN && strlen(message->prefix) < sizeof prefix &&
+      strlen(message->text) < sizeof text) {
+    if (!strcmp(prefix, message->prefix) && !strcmp(text, message->text) && now - printedAt < 5000)
+      return;
+    strcpy(prefix, message->prefix);
+    strcpy(text, message->text);
+    printedAt = now;
+  } else {
+    prefix[0] = text[0] = 0;
+  }
+  fprintf(stderr, "[mpv] %s: %s", message->prefix, message->text);
+}
+
 void video_pump(void) {
   if (pending && ready()) {
     char u[4200];
@@ -933,11 +958,9 @@ void video_pump(void) {
       if (S.pendingStarts == 0 || e->reply_userdata == P_PAUSE)
         on_prop(e->data, (int)e->reply_userdata);
       break;
-    case MPV_EVENT_LOG_MESSAGE: {
-      mpv_event_log_message *l = e->data;
-      fprintf(stderr, "[mpv] %s: %s", l->prefix, l->text);
+    case MPV_EVENT_LOG_MESSAGE:
+      log_mpv(e->data);
       break;
-    }
     default:
       break;
     }

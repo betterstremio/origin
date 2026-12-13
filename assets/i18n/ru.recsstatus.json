@@ -1,0 +1,9 @@
+{
+  "On. 1 pick on Home": "Вкл. 1 рекомендация на Главной",
+  "On. {n} picks on Home": "Вкл. {n} рекомендаций на Главной",
+  "On. {n} picks on Home#one": "Вкл. {n} рекомендация на Главной",
+  "On. {n} picks on Home#few": "Вкл. {n} рекомендации на Главной",
+  "{n} min ago": "{n} мин назад",
+  "{n} h ago": "{n} ч назад",
+  "{picks}, {when}": "{picks}, {when}"
+}

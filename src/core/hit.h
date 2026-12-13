@@ -8,6 +8,7 @@ typedef struct {
   float x, y, w, h;
   HitFn focus, act, hold;
   int a, b, shield, nav, peek;
+  int mir; /* made while a page was drawn mirrored (right to left on a phone): the rectangle is the mirrored one */
 } Hit; /* hold: a finger held on it (phones; core/touch.h) */
 /* peek (a desktop window): only part of it shows (cut by a clip or the screen's edge), or the screen marked it
    (hit_peek_last): pointing at it does nothing, a click brings it into view (focus, no OK) */
