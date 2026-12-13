@@ -166,9 +166,15 @@ void sb_login(const char *email, const char *password, SbCb cb, void *ud) {
   char *body = cJSON_PrintUnformatted(o);
   cJSON_Delete(o);
   CbBox *x = malloc(sizeof *x);
-  x->cb = cb;
-  x->ud = ud;
-  net_post_json(STREMIO_API "/api/login", body, on_login, x);
+  if (x) {
+    x->cb = cb;
+    x->ud = ud;
+  }
+  /* no request could be made, not even from the reserve (0): the caller is told here, on its own (the UI's) thread */
+  if (!x || !body || !net_post_json(STREMIO_API "/api/login", body, on_login, x)) {
+    free(x);
+    cb(0, "No connection", ud);
+  }
   free(body);
 }
 static void on_user(int st, const unsigned char *b, size_t n, void *ud) {
@@ -189,9 +195,14 @@ void sb_finish_login(const char *ak, SbCb cb, void *ud) {
   char *body = cJSON_PrintUnformatted(o);
   cJSON_Delete(o);
   CbBox *x = malloc(sizeof *x);
-  x->cb = cb;
-  x->ud = ud;
-  net_post_json(STREMIO_API "/api/getUser", body, on_user, x);
+  if (x) {
+    x->cb = cb;
+    x->ud = ud;
+  }
+  if (!x || !body || !net_post_json(STREMIO_API "/api/getUser", body, on_user, x)) { /* (as in sb_login) */
+    free(x);
+    cb(1, NULL, ud); /* (the key is stored; the user's details come with the next start) */
+  }
   free(body);
 }
 void sb_logout(void) {
@@ -298,6 +309,13 @@ void sb_sync_addons(void (*cb)(int, void *), void *ud) {
   char *body = cJSON_PrintUnformatted(o);
   cJSON_Delete(o);
   ChBox *x = malloc(sizeof *x);
+  if (!x || !body) {
+    free(x);
+    free(body);
+    if (cb)
+      cb(0, ud);
+    return;
+  }
   x->cb = cb;
   x->ud = ud;
   x->gen = acctGen;
@@ -928,11 +946,15 @@ void itemlist_clear(ItemList *l) {
 } /* a list that lives in its owner */
 static ItemList *list_from_metas(const cJSON *metas, const char *type, int max) {
   ItemList *l = calloc(1, sizeof *l);
+  if (!l)
+    return NULL;
   int n = cJSON_GetArraySize(metas);
   l->total = n;
   if (n > max)
     n = max;
   l->items = calloc(n ? n : 1, sizeof(Item));
+  if (!l->items)
+    n = 0; /* no memory for the cards: an empty list, never a crash */
   const cJSON *m;
   cJSON_ArrayForEach(m, metas) {
     if (l->n >= n)
@@ -958,6 +980,11 @@ static void exclude_anime(ItemList *l) {
   l->n = n;
 }
 static void cat_answer(const CatReq *r, ItemList *l, int cached) {
+  if (!l) { /* no memory for the list: a fresh answer is reported as a failed one (list NULL), a kept copy is skipped */
+    if (!cached)
+      r->cb(NULL, 0, r->ud);
+    return;
+  }
   if (r->noAnime)
     exclude_anime(l);
   r->cb(l, cached, r->ud);
@@ -967,10 +994,19 @@ static void on_catalog(int st, const unsigned char *b, size_t len, void *ud) {
   Uint32 tq0 = SDL_GetTicks();
   cJSON *j = st == 200 ? net_json(b) : NULL;
   const cJSON *metas = js_arr(j, "metas");
-  if (metas && cJSON_GetArraySize(metas) && r->nocache)
-    r->cb(list_from_metas(metas, r->type, r->n), 0, r->ud); /* a search: no disk copy */
-  else if (metas && cJSON_GetArraySize(metas)) {
+  if (metas && cJSON_GetArraySize(metas) && r->nocache) {
+    ItemList *l = list_from_metas(metas, r->type, r->n); /* a search: no disk copy */
+    r->cb(l, 0, r->ud); /* (NULL: no memory, the request still ends) */
+  } else if (metas && cJSON_GetArraySize(metas)) {
     ItemList *l = list_from_metas(metas, r->type, r->n);
+    if (!l) { /* no memory: the callback is told with a NULL list, so its row stops waiting */
+      if (!r->cachedJson) /* (a kept copy that was delivered stays on screen) */
+        r->cb(NULL, 0, r->ud);
+      net_json_free(j);
+      free(r->cachedJson);
+      free(r);
+      return;
+    }
     Uint32 tq1 = SDL_GetTicks();
     /* the slim list is what is cached; a copy under 12 h old stays on screen (the fresh order shows next launch) */
     cJSON *slim = cJSON_CreateArray();
@@ -1021,9 +1057,13 @@ static void on_catalog(int st, const unsigned char *b, size_t len, void *ud) {
     free(txt);
   } else if (!r->cachedJson) {
     ItemList *l = calloc(1, sizeof *l);
-    l->items = calloc(1, sizeof(Item));
-    l->total = metas ? 0 : -1;
-    r->cb(l, 0, r->ud);
+    if (l && !(l->items = calloc(1, sizeof(Item)))) {
+      free(l);
+      l = NULL;
+    }
+    if (l)
+      l->total = metas ? 0 : -1;
+    r->cb(l, 0, r->ud); /* (NULL: no memory) */
   } /* no answer at all: -1 */
   net_json_free(j);
   free(r->cachedJson);
@@ -1032,6 +1072,10 @@ static void on_catalog(int st, const unsigned char *b, size_t len, void *ud) {
 static void catalog_url(const char *url, const char *type, int n, int noAnime, void (*cb)(ItemList *, int, void *),
                         void *ud) {
   CatReq *r = calloc(1, sizeof *r);
+  if (!r) {
+    cb(NULL, 0, ud); /* no memory: the callback is told with a NULL list */
+    return;
+  }
   copy_str(r->url, sizeof r->url, url);
   copy_str(r->type, sizeof r->type, type);
   /* Older slim lists lack anime metadata. Keep Home's cache and build a separate typed copy as needed. */
@@ -1045,8 +1089,12 @@ static void catalog_url(const char *url, const char *type, int n, int noAnime, v
   if (t) {
     cJSON *c = cJSON_Parse((const char *)t);
     if (cJSON_IsArray(c) && cJSON_GetArraySize(c)) {
-      r->cachedJson = (char *)t;
-      cat_answer(r, list_from_metas(c, type, n), 1);
+      ItemList *kept = list_from_metas(c, type, n);
+      if (kept) {
+        r->cachedJson = (char *)t;
+        cat_answer(r, kept, 1);
+      } else /* no memory for the kept copy: the request goes out as if there were none */
+        free(t);
     } else
       free(t);
     cJSON_Delete(c);
@@ -1079,6 +1127,10 @@ void sb_catalog_url_no_anime(const char *url, const char *type, int n, void (*cb
 unsigned sb_search_catalog(const char *url, const char *type, int n, int bg, void (*cb)(ItemList *, int, void *),
                            void *ud) {
   CatReq *r = calloc(1, sizeof *r);
+  if (!r) {
+    cb(NULL, 0, ud); /* no memory: the callback is told with a NULL list */
+    return 0;
+  }
   copy_str(r->url, sizeof r->url, url);
   copy_str(r->type, sizeof r->type, type);
   r->n = n;
@@ -1121,6 +1173,10 @@ void sb_catalog_page(const CatalogDef *d, int skip, void (*cb)(ItemList *, int, 
   snprintf(t, sizeof t, "/%s.json", ex);
   addon_join(url, sizeof url, d->path, t);
   PageReq *r = calloc(1, sizeof *r);
+  if (!r) {
+    cb(NULL, -1, ud);
+    return;
+  }
   copy_str(r->type, sizeof r->type, d->type);
   r->noAnime = d->noAnime;
   r->cb = cb;
@@ -3468,7 +3524,13 @@ static unsigned streams_req(const char *type, const char *vid, int only, StreamP
     p->req = r;
     copy_str(p->name, sizeof p->name, T("This title"));
     r->pending = r->count = 1;
-    net_file("", on_own_streams, p);
+    if (!net_file("", on_own_streams, p)) { /* no record for the read: the group ends empty, here */
+      free(p);
+      done(0, ud);
+      cJSON_Delete(r->own);
+      free(r);
+      return 0;
+    }
     return r->tok;
   } /* (a file that is not there: answered on the next frame, never inside this call) */
   int idx = 0;
@@ -3500,6 +3562,11 @@ static unsigned streams_req(const char *type, const char *vid, int only, StreamP
                           : net_get_timeout(url, 45000, on_streams,
                                             p); /* slow debrid addons can take 20-30 s: the phone and PC apps wait as
                                                    long (a preview: 5 s, it would be too late anyway) */
+      if (!id) { /* not even the reserve had a record: this addon is not asked, and not waited for */
+        r->pending--;
+        free(p);
+        continue;
+      }
       r->ids[r->nids++] = id;
     }
   r->count = r->pending;

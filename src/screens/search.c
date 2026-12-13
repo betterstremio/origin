@@ -669,6 +669,10 @@ static void on_cat(ItemList *l, int cached, void *ud) {
     return;
   }
   itemlist_clear(&S.cat[c]);
+  ItemList none = { 0 }; /* no memory for the answer: the catalog counts as failed and empty */
+  none.total = -1;
+  if (!l)
+    l = &none;
   S.catFail[c] = l->total < 0;
   if (!S.catFail[c]) {
     int k = 0;
@@ -690,7 +694,8 @@ static void on_cat(ItemList *l, int cached, void *ud) {
       S.nEmpty++;
   }
   S.cat[c] = *l;
-  free(l);
+  if (l != &none)
+    free(l);
   S.catDone[c] = 1;
   merge();
 }
