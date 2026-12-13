@@ -1160,7 +1160,7 @@ static int sub_lang_shown(const char *lang) {
   if (!strcmp(mode, "custom")) {
     const cJSON *list = store_node("subsShownLanguages"), *entry;
     int any = 0;
-    cJSON_ArrayForEach(entry, cJSON_IsArray(list) ? list : NULL) {
+    cJSON_ArrayForEach(entry, (cJSON_IsArray(list) ? list : NULL)) {
       if (!cJSON_IsString(entry) || !*entry->valuestring)
         continue;
       any = 1;
@@ -1773,7 +1773,8 @@ static void load_ext_subs(int n) {
     int k = 0;
     char b[4096];
     snprintf(b, sizeof b, "%s", getenv("SB_PLAY_SUBS")); /* development: "url,url,..." as the external list */
-    for (char *u = strtok(b, ","); u && k < 16; u = strtok(NULL, ",")) {
+    char *tokenState = NULL;
+    for (char *u = strtok_r(b, ",", &tokenState); u && k < 16; u = strtok_r(NULL, ",", &tokenState)) {
       snprintf(l[k].lang, sizeof l[k].lang, "eng");
       snprintf(l[k].name, sizeof l[k].name, "English");
       snprintf(l[k].url, sizeof l[k].url, "%s", u);
@@ -8432,7 +8433,8 @@ static void draw_mkv_line(const MkvLine *l, float bx, float by, int px, int weig
   snprintf(buf, sizeof buf, "%s", l->t);
   char *lp[12];
   int n = 0;
-  for (char *c = strtok(buf, "\n"); c && n < 12; c = strtok(NULL, "\n"))
+  char *tokenState = NULL;
+  for (char *c = strtok_r(buf, "\n", &tokenState); c && n < 12; c = strtok_r(NULL, "\n", &tokenState))
     lp[n++] = c;
   int an = l->an ? l->an : 2;
   float y = an >= 7   ? by
@@ -8597,7 +8599,8 @@ static void draw_subs(void) {
     }
     SC.lines = 0;
     snprintf(SC.buf, sizeof SC.buf, "%s", all);
-    for (char *c = strtok(SC.buf, "\n"); c && SC.lines < 12; c = strtok(NULL, "\n"))
+    char *tokenState = NULL;
+    for (char *c = strtok_r(SC.buf, "\n", &tokenState); c && SC.lines < 12; c = strtok_r(NULL, "\n", &tokenState))
       SC.lp[SC.lines++] = c;
     SC.mw = 0;
     for (int i = 0; i < SC.lines; i++)

@@ -162,7 +162,7 @@ static void toggle_filter_language(const Setting *o, const char *code) {
   if (!list)
     return;
   int removed = 0;
-  cJSON_ArrayForEach(entry, cJSON_IsArray(saved) ? saved : NULL) {
+  cJSON_ArrayForEach(entry, (cJSON_IsArray(saved) ? saved : NULL)) {
     if (!cJSON_IsString(entry))
       continue;
     if (subs_lang_match(code, entry->valuestring)) {
@@ -1482,7 +1482,7 @@ static const char *val_text(const Setting *o, char *buf, size_t cap) {
     const cJSON *list = store_node("streamOnlyLangs"), *e;
     size_t n = 0;
     buf[0] = 0;
-    cJSON_ArrayForEach(e, cJSON_IsArray(list) ? list : NULL) {
+    cJSON_ArrayForEach(e, (cJSON_IsArray(list) ? list : NULL)) {
       const char *nm = cJSON_IsString(e) ? subs_lang_name(e->valuestring) : NULL;
       if (cJSON_IsString(e) && language_offered(o, e->valuestring) && n + 8 < cap)
         n += (size_t)snprintf(buf + n, cap - n, "%s%s", n ? ", " : "", nm ? T(nm) : e->valuestring);
