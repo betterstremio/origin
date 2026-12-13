@@ -1382,7 +1382,11 @@ int main(int argc, char **argv) {
     gamepad_update(win);
 #endif
 #if SB_NOWPLAYING
+#if SB_WINDOWED
+    nowplaying_tick(0); /* (a Mac window minimised: the film plays on, the media keys and Now Playing still reach it) */
+#else
     nowplaying_tick(app_away());
+#endif
 #endif
 #if SB_WEBOS
     if (app_away() && plat_lifecycle(NULL) > 0)
