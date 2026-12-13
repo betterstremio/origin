@@ -118,6 +118,7 @@ public final class SbPlayer {
         clip = new FrameLayout(c); clip.setClipChildren(true);
         surface = new SurfaceView(c);
         clip.addView(surface, new FrameLayout.LayoutParams(0, 0));
+        SbVideo.watch(surface);
         subs = new SubtitleView(c); subs.setUserDefaultStyle(); subs.setUserDefaultTextSize();
         // the clip goes in a full-box frame so it can be placed anywhere inside
         FrameLayout holder = new FrameLayout(c) {
@@ -154,11 +155,12 @@ public final class SbPlayer {
     }
 
     static boolean playerPreview; // the player was made for a preview (a trailer behind a card): its small buffer
+    static SbVideo.Diag diag;       // the picture's diagnostics, and its watch for sound with no picture
     static ExoPlayer make(boolean preview) {
         DefaultHttpDataSource.Factory http = new DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(true).setConnectTimeoutMs(15000).setReadTimeoutMs(HTTP_READ_TIMEOUT_MS)
             .setUserAgent("StremioOrigin (Android; native)");
-        DefaultRenderersFactory rf = new DefaultRenderersFactory(ctx).setEnableDecoderFallback(true)
+        DefaultRenderersFactory rf = new SbVideo.Renderers(ctx).setEnableDecoderFallback(true)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER);
         ExoPlayer.Builder b = new ExoPlayer.Builder(ctx, rf).setMediaSourceFactory(new DefaultMediaSourceFactory(new DefaultDataSource.Factory(ctx, http)));
         if (!preview) { DefaultLoadControl lc = filmLoadControl(); if (lc != null) b.setLoadControl(lc); }
@@ -204,6 +206,7 @@ public final class SbPlayer {
                 Log.w(TAG, "player error " + m); fail(m); }
             @Override public void onCues(@NonNull CueGroup g) { subs.setCues(g.cues); }
         });
+        diag = new SbVideo.Diag(); p.addAnalyticsListener(diag);
         p.setVideoFrameMetadataListener((long pts, long releaseNs, @NonNull androidx.media3.common.Format f, android.media.MediaFormat mf) -> frames.incrementAndGet());
         p.addAnalyticsListener(new AnalyticsListener() {
             @Override public void onVideoDecoderInitialized(@NonNull AnalyticsListener.EventTime t, @NonNull String name, long at, long initMs) { xlog("video decoder " + name + " ready in " + initMs + " ms"); }
@@ -291,6 +294,7 @@ public final class SbPlayer {
             player.setVolume(1f);
             player.setPlaybackParameters(new androidx.media3.common.PlaybackParameters(rate));   // the speed chosen for this film (another source keeps it)
             player.prepare(); player.setPlayWhenReady(true);
+            diag.loaded();
             refresh();
         });
     }
@@ -403,7 +407,7 @@ public final class SbPlayer {
                 for (int i = 0; i < g.length; i++) if (g.isTrackSelected(i)) { Format f = g.getTrackFormat(i);
                     if (f.frameRate > 0) fps = f.frameRate;
                     ColorInfo ci = f.colorInfo;
-                    if (MimeTypes.VIDEO_DOLBY_VISION.equals(f.sampleMimeType)) h = "DolbyVision";
+                    if (MimeTypes.VIDEO_DOLBY_VISION.equals(f.sampleMimeType)) h = SbVideo.baseLayerOnly(ctx, f) ? "HDR10" : "DolbyVision";
                     else if (ci != null && ci.colorTransfer == C.COLOR_TRANSFER_ST2084) h = "HDR10";
                     else if (ci != null && ci.colorTransfer == C.COLOR_TRANSFER_HLG) h = "HLG";
                     else h = "none"; }
