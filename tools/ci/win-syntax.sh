@@ -26,8 +26,8 @@ fetch() {
   fi
 }
 
-# SDL, zlib and curl match tools/windows/build-deps.sh. Use libmpv's public API header.
-
+# SDL, zlib and curl match tools/windows/build-deps.sh (SDL and curl from tools/native-versions.sh). Use libmpv's
+# public API header.
 ZLIB_V=1.3.1
 fetch "https://github.com/libsdl-org/SDL/releases/download/release-$SDL_V/SDL2-$SDL_V.tar.gz" \
   "$SDL_SHA256" sdl-$SDL_V.tgz
