@@ -136,7 +136,7 @@ static void add_open(void) {
   P.addName[0] = 0;
   P.err[0] = 0;
   if (osk_system()) {
-    osk_system_open();
+    osk_system_open(P.addName, KB_NAME);
     return;
   }
   osk_open(&P.osk);
@@ -247,7 +247,7 @@ static int key(int k) {
     }
     if (osk_system()) {
       if (k == K_OK && nkb_on() && !SDL_IsTextInputActive() && (!P.addName[0] || P.err[0]))
-        osk_system_open(); /* OK reopens the field after a validation or server error. */
+        osk_system_open(P.addName, KB_NAME); /* OK reopens the field after a validation or server error. */
       else if (k == K_OK) {
         if (nkb_on())
           nkb_close();

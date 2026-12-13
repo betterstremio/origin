@@ -2143,7 +2143,7 @@ static void start_language_search(void) {
   languageEditing = 1;
   setScreen.text = language_text;
   if (osk_system())
-    osk_system_open();
+    osk_system_open(languageDraft, KB_SEARCH);
   else
     osk_open(&languageKeyboard);
 }
@@ -2240,7 +2240,8 @@ static int key(int k) {
     if (k == K_BACK) {
       stop_language_search(0);
     } else if (k == K_OK && nkb_on() && !languageDraft[0] && !SDL_IsTextInputActive()) {
-      osk_system_open(); /* the TV's keyboard went (Menu) with nothing typed: OK brings it back */
+      /* the TV's keyboard went (Menu) with nothing typed: OK brings it back */
+      osk_system_open(languageDraft, KB_SEARCH);
     } else if ((osk_system() || (plat_text_input() && !app_ptr_pressing())) && k == K_OK) {
       stop_language_search(1);
     } else if (!osk_system() && osk_key(&languageKeyboard, k, languageDraft, sizeof languageDraft) == 2) {

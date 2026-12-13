@@ -504,8 +504,9 @@ static int key(int k) {
     if (L.zone < 2) {
       L.editing = 1;
       if (nkb_on() && L.zone == 0)
-        nkb_open(); /* the system's keyboard for the email (an iPhone can type on it); the password keeps the drawn,
-                       masked one until SDL's field can be made secure */
+        /* the system's keyboard for the email (an iPhone can type on it); the password keeps the drawn, masked one
+           until SDL's field can be made secure */
+        nkb_open(L.email, KB_EMAIL);
       else if (plat_text_input())
         SDL_StartTextInput();
       else
@@ -645,6 +646,7 @@ static void ph_field(int z, int b) {
     return;
   L.zone = z;
   L.editing = 1;
+  plat_keyboard_field(z ? NULL : L.email, z ? KB_SECRET : KB_EMAIL); /* (a tap on the other field moves the keyboard) */
   SDL_StartTextInput();
 }
 static void ph_signin(int a, int b) {
