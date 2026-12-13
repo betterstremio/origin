@@ -1,0 +1,20 @@
+{
+  "Off on this computer only": "Отключено только на этом компьютере",
+  "Off on this device only": "Отключено только на этом устройстве",
+  "Play picks a stream for this computer and your internet speed": "«Смотреть» выбирает источник под этот компьютер и вашу скорость интернета",
+  "Play starts the best stream for this device and your internet speed": "«Смотреть» запускает лучший поток для этого устройства и скорости интернета",
+  "For debugging: this computer's log can be read from your home network while this is on": "Для отладки: лог этого компьютера можно читать из вашей домашней сети, пока это включено",
+  "For debugging: this device's log can be read from your home network while this is on": "Для отладки: лог этого устройства можно читать из вашей домашней сети, пока это включено",
+  "The video format isn’t supported by this computer": "Формат видео не поддерживается этим компьютером",
+  "No stream suits this computer. Pick one from the list": "Ни один поток не подходит этому компьютеру. Выберите из списка",
+  "No stream suits this device. Pick one from the list": "Ни один поток не подходит этому устройству. Выберите из списка",
+  "Best fit for this computer": "Лучший для этого компьютера",
+  "Above your screen’s {r}": "Выше {r} вашего экрана",
+  "DTS sound: this computer can’t play it": "Звук DTS: этот компьютер его не воспроизводит",
+  "DTS sound: this device can’t play it": "Звук DTS: это устройство его не воспроизводит",
+  "Your computer": "Ваш компьютер",
+  "Your device": "Ваше устройство",
+  "Their picture is converted on this computer so it shows in Dolby Vision, not HDR10": "Их изображение преобразуется на этом компьютере и показывается в Dolby Vision, а не в HDR10",
+  "Their picture is converted on this device so it shows in Dolby Vision, not HDR10": "Их изображение преобразуется на этом устройстве и показывается в Dolby Vision, а не в HDR10",
+  "Try remuxing when the screen does not report HDR": "Пробовать ремукс, когда экран не сообщает о HDR"
+}

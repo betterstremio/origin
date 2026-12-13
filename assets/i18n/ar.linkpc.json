@@ -1,0 +1,5 @@
+{
+  "This computer cannot find the servers. Check the network and its DNS settings.": "لا يستطيع هذا الكمبيوتر العثور على الخوادم. تحقق من الشبكة وإعدادات DNS.",
+  "The secure connection failed. Check the date and time of this computer.": "فشل الاتصال الآمن. تحقق من تاريخ هذا الكمبيوتر ووقته.",
+  "The connection failed. Check that the network works on this computer.": "فشل الاتصال. تحقق من أن الشبكة تعمل على هذا الكمبيوتر."
+}

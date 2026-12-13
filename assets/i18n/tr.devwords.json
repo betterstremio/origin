@@ -1,0 +1,20 @@
+{
+  "Off on this computer only": "Yalnızca bu bilgisayarda kapalı",
+  "Off on this device only": "Yalnızca bu cihazda kapalı",
+  "Play picks a stream for this computer and your internet speed": "Oynat, bu bilgisayara ve internet hızına uygun bir kaynak seçer",
+  "Play starts the best stream for this device and your internet speed": "Oynat, bu cihaz ve internet hızın için en iyi yayını başlatır",
+  "For debugging: this computer's log can be read from your home network while this is on": "Hata ayıklama için: bu açıkken bu bilgisayarın günlüğü ev ağından okunabilir",
+  "For debugging: this device's log can be read from your home network while this is on": "Hata ayıklama için: bu açıkken bu cihazın günlüğü ev ağından okunabilir",
+  "The video format isn’t supported by this computer": "Bu bilgisayarda video biçimi desteklenmiyor",
+  "No stream suits this computer. Pick one from the list": "Bu bilgisayara uygun yayın yok. Listeden birini seçin",
+  "No stream suits this device. Pick one from the list": "Bu cihaza uygun yayın yok. Listeden birini seçin",
+  "Best fit for this computer": "Bu bilgisayar için en uygun",
+  "Above your screen’s {r}": "Ekranınızın {r} çözünürlüğünün üstünde",
+  "DTS sound: this computer can’t play it": "DTS ses: bu bilgisayar oynatamaz",
+  "DTS sound: this device can’t play it": "DTS ses: bu cihaz oynatamaz",
+  "Your computer": "Bilgisayarınız",
+  "Your device": "Cihazınız",
+  "Their picture is converted on this computer so it shows in Dolby Vision, not HDR10": "Görüntüleri bu bilgisayarda dönüştürülür ve HDR10 yerine Dolby Vision olarak görünür",
+  "Their picture is converted on this device so it shows in Dolby Vision, not HDR10": "Görüntüleri bu cihazda dönüştürülür ve HDR10 yerine Dolby Vision olarak görünür",
+  "Try remuxing when the screen does not report HDR": "Ekran HDR bildirmediğinde remux dene"
+}

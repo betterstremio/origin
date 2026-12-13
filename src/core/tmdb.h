@@ -38,7 +38,7 @@ int tmdb_builtin(void); /* this build carries the app's own key: nobody needs to
 void tmdb_key_clear(void); /* "Remove the TMDB key" */
 /* a key from the clipboard (fromNuvio 0) or from the Nuvio account (1), checked with TMDB on a thread, then kept and
    used at once. The account's key never replaces one the user added, nor comes back after "Remove". 1: being checked */
-enum { TK_NONE = 0, TK_CHECKING, TK_KEPT, TK_BAD = -1, TK_NET = -2 };
+enum { TK_NONE = 0, TK_CHECKING, TK_KEPT, TK_BAD = -1, TK_NET = -2, TK_SAVE = -3 };
 enum {
   TKO_NOT_A_KEY = 0,
   TKO_CHECKING = 1,

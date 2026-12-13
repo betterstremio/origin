@@ -161,7 +161,7 @@ jobs:
           path: |
             ~/wbuild/deps
             ~/wbuild/src
-          key: wbuild-${{ runner.os }}-${{ steps.wtool.outputs.id }}-${{ hashFiles('tools/windows/build-deps.sh') }}
+          key: wbuild-${{ runner.os }}-${{ steps.wtool.outputs.id }}-${{ hashFiles('tools/native-versions.sh', 'tools/windows/build-deps.sh') }}
       - name: Libraries (SDL2, curl, ANGLE, libmpv, Vulkan loader)
         run: bash tools/windows/build-deps.sh
       - name: P2P engine
