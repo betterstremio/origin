@@ -117,7 +117,9 @@ jobs:
           if [ "$AUTOMATIC" = true ]; then
             printf '%s\n' "$V" > VERSION
             git add -- VERSION
-            git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            source_date=$(git show -s --format=%cI "$base")
+            GIT_AUTHOR_DATE="$source_date" GIT_COMMITTER_DATE="$source_date" \
+              git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
               commit -m "Prepare Origin $V release"
             git bundle create "$RUNNER_TEMP/source.bundle" HEAD "^$base"
           fi
@@ -128,6 +130,7 @@ jobs:
           name: release-source
           path: ${{ runner.temp }}/source.bundle
           if-no-files-found: error
+          overwrite: true
       - name: Build path review
         env:
           RELEASE_PREVIOUS_TAG: ${{ steps.version.outputs.previous }}
