@@ -2,7 +2,9 @@
 #include "core/updlogic.h"
 #include <stdio.h>
 #include <stdlib.h>
+#ifndef _WIN32
 #include <unistd.h>
+#endif
 #include <string.h>
 
 static int fails;
@@ -137,6 +139,7 @@ int main(void) {
             !upd_url_ok("https://github.com/a\\b") && !upd_url_ok("") && !upd_url_ok(NULL),
         "no space, control character or backslash");
 
+#ifndef _WIN32
   { /* a work folder is busy while its owner holds the lock, free once the owner lets go (or ends) */
     char dir[] = "/tmp/updinst_XXXXXX";
     check(mkdtemp(dir) != NULL, "a work folder");
@@ -152,6 +155,7 @@ int main(void) {
     if (system(cmd))
       fails++;
   }
+#endif
 
   printf(fails ? "FAILED: %d\n" : "all passed\n", fails);
   return fails != 0;

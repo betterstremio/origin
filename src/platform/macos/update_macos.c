@@ -237,6 +237,11 @@ static void *up_thread(void *a) {
   }
   snprintf(work, sizeof work, "%s", tpl);
   workLock = upd_dir_claim(work); /* held until this update ends: another Origin's sweep leaves the folder alone */
+  if (workLock < 0) { /* without it another Origin's sweep could remove the folder under this update */
+    fprintf(stderr, "[update] the work folder %s could not be locked\n", work);
+    why = "The update could not be installed here";
+    goto done;
+  }
   snprintf(dmg, sizeof dmg, "%s/Origin.dmg", work);
   snprintf(mnt, sizeof mnt, "%s/mnt", work);
 

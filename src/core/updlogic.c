@@ -2,9 +2,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
+#ifndef _WIN32
 #include <fcntl.h>
 #include <sys/file.h>
 #include <unistd.h>
+#endif
 
 int upd_ver_cmp(const char *a, const char *b) {
   for (int i = 0; i < 3; i++) {
@@ -150,6 +152,7 @@ int upd_url_ok(const char *url) {
   return 1;
 }
 
+#ifndef _WIN32
 int upd_dir_claim(const char *dir) {
   char p[1300];
   if (snprintf(p, sizeof p, "%s/.lock", dir) >= (int)sizeof p)
@@ -174,3 +177,13 @@ int upd_dir_busy(const char *dir) {
   close(fd);
   return busy;
 }
+#else /* (the Windows build has its own update: no work folder here, nothing to hold) */
+int upd_dir_claim(const char *dir) {
+  (void)dir;
+  return -1;
+}
+int upd_dir_busy(const char *dir) {
+  (void)dir;
+  return 0;
+}
+#endif
