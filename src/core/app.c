@@ -2661,7 +2661,12 @@ void app_away_set(int away) {
   if (away && !old) {
     SDL_AtomicSet(&awayLeave, 1);
     SDL_AtomicSet(&awayInputLeave, 1);
+    touch_cutoff_set(SDL_GetTicks());
   }
+}
+
+int app_away_input_stale(unsigned stamp) {
+  return touch_cutoff_stale(stamp);
 }
 
 int app_away_take_input_leave(void) {

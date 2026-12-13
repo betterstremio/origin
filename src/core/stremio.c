@@ -166,16 +166,15 @@ void sb_login(const char *email, const char *password, SbCb cb, void *ud) {
   char *body = cJSON_PrintUnformatted(o);
   cJSON_Delete(o);
   CbBox *x = malloc(sizeof *x);
-  if (!x || !body) {
-    free(x);
-    free(body);
-    if (cb)
-      cb(0, "Out of memory", ud);
-    return;
+  if (x) {
+    x->cb = cb;
+    x->ud = ud;
   }
-  x->cb = cb;
-  x->ud = ud;
-  net_post_json(STREMIO_API "/api/login", body, on_login, x);
+  /* no request could be made, not even from the reserve (0): the caller is told here, on its own (the UI's) thread */
+  if (!x || !body || !net_post_json(STREMIO_API "/api/login", body, on_login, x)) {
+    free(x);
+    cb(0, "No connection", ud);
+  }
   free(body);
 }
 static void on_user(int st, const unsigned char *b, size_t n, void *ud) {
@@ -196,16 +195,14 @@ void sb_finish_login(const char *ak, SbCb cb, void *ud) {
   char *body = cJSON_PrintUnformatted(o);
   cJSON_Delete(o);
   CbBox *x = malloc(sizeof *x);
-  if (!x || !body) {
-    free(x);
-    free(body);
-    if (cb)
-      cb(0, "Out of memory", ud);
-    return;
+  if (x) {
+    x->cb = cb;
+    x->ud = ud;
   }
-  x->cb = cb;
-  x->ud = ud;
-  net_post_json(STREMIO_API "/api/getUser", body, on_user, x);
+  if (!x || !body || !net_post_json(STREMIO_API "/api/getUser", body, on_user, x)) { /* (as in sb_login) */
+    free(x);
+    cb(1, NULL, ud); /* (the key is stored; the user's details come with the next start) */
+  }
   free(body);
 }
 void sb_logout(void) {
@@ -3527,7 +3524,13 @@ static unsigned streams_req(const char *type, const char *vid, int only, StreamP
     p->req = r;
     copy_str(p->name, sizeof p->name, T("This title"));
     r->pending = r->count = 1;
-    net_file("", on_own_streams, p);
+    if (!net_file("", on_own_streams, p)) { /* no record for the read: the group ends empty, here */
+      free(p);
+      done(0, ud);
+      cJSON_Delete(r->own);
+      free(r);
+      return 0;
+    }
     return r->tok;
   } /* (a file that is not there: answered on the next frame, never inside this call) */
   int idx = 0;
@@ -3559,6 +3562,11 @@ static unsigned streams_req(const char *type, const char *vid, int only, StreamP
                           : net_get_timeout(url, 45000, on_streams,
                                             p); /* slow debrid addons can take 20-30 s: the phone and PC apps wait as
                                                    long (a preview: 5 s, it would be too late anyway) */
+      if (!id) { /* not even the reserve had a record: this addon is not asked, and not waited for */
+        r->pending--;
+        free(p);
+        continue;
+      }
       r->ids[r->nids++] = id;
     }
   r->count = r->pending;

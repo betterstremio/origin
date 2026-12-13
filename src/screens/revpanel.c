@@ -192,7 +192,6 @@ static void compact(int n, char *out, size_t cap) {
     snprintf(out, cap, "%d", n);
 }
 static void ago(int days, char *out, size_t cap) {
-  char n[16];
   if (days < 0) {
     out[0] = 0;
     return;
@@ -202,14 +201,11 @@ static void ago(int days, char *out, size_t cap) {
   else if (days == 1)
     snprintf(out, cap, "%s", T("Yesterday"));
   else if (days < 31) {
-    snprintf(n, sizeof n, "%d", days);
-    snprintf(out, cap, "%s", T1("{n} days ago", "n", n));
+    snprintf(out, cap, "%s", Tn("{n} days ago", days));
   } else if (days < 365) {
-    snprintf(n, sizeof n, "%d", days / 30);
-    snprintf(out, cap, "%s", days / 30 == 1 ? T("A month ago") : T1("{n} months ago", "n", n));
+    snprintf(out, cap, "%s", days / 30 == 1 ? T("A month ago") : Tn("{n} months ago", days / 30));
   } else {
-    snprintf(n, sizeof n, "%d", days / 365);
-    snprintf(out, cap, "%s", days / 365 == 1 ? T("A year ago") : T1("{n} years ago", "n", n));
+    snprintf(out, cap, "%s", days / 365 == 1 ? T("A year ago") : Tn("{n} years ago", days / 365));
   }
 }
 /* ---- the options: what the card menu offers, here as round buttons ---- */

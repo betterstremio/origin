@@ -16,6 +16,23 @@
 #define EDGE 20.0f /* dp from the screen's side where a swipe in goes Back (iOS's own gesture) */
 #define EDGE_GO 72.0f /* dp it must travel across */
 
+/* ---- the cutoff for touch events queued before the app left ---- */
+static SDL_atomic_t cutoffMs;
+void touch_cutoff_set(unsigned now) {
+  SDL_AtomicSet(&cutoffMs, (int)(now | 1u)); /* (| 1: never 0, the value for "none") */
+}
+unsigned touch_cutoff_get(void) {
+  return (unsigned)SDL_AtomicGet(&cutoffMs);
+}
+int touch_cutoff_stale(unsigned stamp) {
+  unsigned c = (unsigned)SDL_AtomicGet(&cutoffMs);
+  return c && (int)(stamp - c) <= 0;
+}
+void touch_cutoff_retire(unsigned seen) {
+  if (seen)
+    SDL_AtomicCAS(&cutoffMs, (int)seen, 0); /* only the one that was read: a leave since then stays */
+}
+
 /* ---- the scroller ---- */
 void scroller_limits(Scroller *s, float min, float max) {
   s->min = min;
