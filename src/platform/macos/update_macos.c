@@ -150,10 +150,7 @@ static void sweep_leftovers(const char *parent, const char *tmp) {
   if (d) {
     struct dirent *e;
     while ((e = readdir(d))) {
-      static const char NEWP[] = ".Origin-new-", OLDP[] = ".Origin-old-";
-      size_t n = strlen(e->d_name);
-      if ((strncmp(e->d_name, NEWP, sizeof NEWP - 1) && strncmp(e->d_name, OLDP, sizeof OLDP - 1)) || n < 5 ||
-          strcmp(e->d_name + n - 4, ".app"))
+      if (!upd_leftover_app_ok(e->d_name)) /* (only the exact names an update makes) */
         continue;
       char p[1200];
       snprintf(p, sizeof p, "%s/%s", parent, e->d_name);
@@ -172,11 +169,13 @@ static void sweep_leftovers(const char *parent, const char *tmp) {
   if (d) {
     struct dirent *e;
     while ((e = readdir(d))) {
-      if (strncmp(e->d_name, "origin-update-", 14))
+      if (!upd_work_name_ok(e->d_name))
         continue;
       char p[1200], mnt[1300];
       snprintf(p, sizeof p, "%s/%s", tmp, e->d_name);
-      if (!leftover_idle(p, 0, 1) || upd_dir_busy(p)) /* (an update that still runs holds a lock in its folder) */
+      if (!leftover_idle(p, 0, 1) || upd_dir_busy(p) || !upd_work_marked(p)) /* (an update that still runs holds a lock
+                                                                                   in its folder; one that is not an
+                                                                                   update's holds nothing of its own) */
         continue;
       fprintf(stderr, "[update] removing what an earlier update left: %s\n", p);
       snprintf(mnt, sizeof mnt, "%s/mnt", p);

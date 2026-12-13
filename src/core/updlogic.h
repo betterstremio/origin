@@ -48,4 +48,12 @@ int upd_url_ok(const char *url);
    age alone) */
 int upd_dir_claim(const char *dir);
 int upd_dir_busy(const char *dir);
+
+/* The names an update makes, and only those are cleaned up after it was cut short: "origin-update-" and the six letters or
+   digits mkdtemp adds (the work folder), and ".Origin-new-<version>-<pid>.app" / ".Origin-old-<version>-<pid>.app" with a
+   version "x.y.z" (or "0") and a number. upd_work_marked: the folder holds what an update puts there (".lock",
+   "Origin.dmg" or "mnt"), or nothing at all (cut short between making it and the first file) */
+int upd_work_name_ok(const char *name);
+int upd_leftover_app_ok(const char *name);
+int upd_work_marked(const char *dir);
 #endif
