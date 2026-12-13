@@ -23,6 +23,7 @@ static Hit *add(float x, float y, float w, float h, HitFn focus, HitFn act, int 
   float x0 = x, y0 = y, x1 = x + w, y1 = y + h;
   gfx_xform_point(&x0, &y0);
   gfx_xform_point(&x1, &y1);
+  gfx_mirror_span(&x0, &x1); /* (a page drawn mirrored: the finger is where the eye sees it) */
   int peek = 0;
 #if SB_WINDOWED
   /* a desktop window: what the clip hides cannot be pointed at, and a part-hidden one is only peeking */
@@ -74,6 +75,7 @@ static Hit *add(float x, float y, float w, float h, HitFn focus, HitFn act, int 
   t->shield = shield;
   t->nav = nav;
   t->peek = peek;
+  t->mir = gfx_mirrored();
   t->hold = NULL;
   return t;
 }

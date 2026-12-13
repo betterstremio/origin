@@ -116,7 +116,7 @@ static void tick(float dt) {
   if (!Q.typing)
     Q.lastOff = Q.page.off;
 }
-static void draw(void) {
+static void draw_page(void) {
   float bottom = phone_bottom();
   gfx_rect(0, 0, SB_W, SB_H, PAGE);
   const char *q = search_query();
@@ -215,5 +215,10 @@ static void draw(void) {
     text_draw(T("Searching…"), SB_W / 2, end + 8, PH_TX_SMALL, 600, PH_TXT2, 0, 0, ALIGN_CENTER);
   gfx_clip_pop();
   scroller_limits(&Q.page, 0, end + Q.page.off - top + 30 - (bottom - top));
+}
+static void draw(void) {
+  int m = ph_mirror_begin();
+  draw_page();
+  ph_mirror_end(m);
 }
 Screen phoneSearch = { enter, leave, key, tick, draw, NULL, NULL, text, NULL };
