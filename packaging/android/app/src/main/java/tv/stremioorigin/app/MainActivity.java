@@ -27,6 +27,10 @@ import android.widget.FrameLayout;
 import android.widget.RelativeLayout;
 
 import java.io.File;
+import java.io.DataInputStream;
+import java.io.FileInputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -405,23 +409,32 @@ public class MainActivity extends SDLActivity {
         PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
         String stamp = pi.versionCode + ":" + pi.lastUpdateTime;
         File st = new File(dst, ".stamp");
-        if (st.exists() && stamp.equals(new String(java.nio.file.Files.readAllBytes(st.toPath())))) return;
+        byte[] expected = stamp.getBytes(StandardCharsets.UTF_8);
+        if (st.length() == expected.length) {
+            try (DataInputStream in = new DataInputStream(new FileInputStream(st))) {
+                byte[] actual = new byte[expected.length];
+                in.readFully(actual);
+                if (java.util.Arrays.equals(actual, expected)) return;
+            } catch (IOException ignored) { /* incomplete install, refresh the assets */ }
+        }
         long t0 = System.currentTimeMillis();
         deleteTree(dst); dst.mkdirs();
-        int n = copyTree(getAssets(), "app", dst);
-        try (OutputStream o = new FileOutputStream(st)) { o.write(stamp.getBytes()); }
+        int n = copyTree(getAssets(), "app", dst, new byte[65536]);
+        try (OutputStream o = new FileOutputStream(st)) { o.write(expected); }
         Log.i(TAG, "assets: " + n + " files copied in " + (System.currentTimeMillis() - t0) + " ms");
     }
-    static int copyTree(AssetManager am, String path, File dst) throws Exception {
+    static int copyTree(AssetManager am, String path, File dst, byte[] buf) throws Exception {
         String[] kids = am.list(path); int n = 0;
         if (kids == null || kids.length == 0) {
             dst.getParentFile().mkdirs();
             try (InputStream in = am.open(path); OutputStream out = new FileOutputStream(dst)) {
-                byte[] buf = new byte[65536]; int r; while ((r = in.read(buf)) > 0) out.write(buf, 0, r); }
+                int r;
+                while ((r = in.read(buf)) != -1) out.write(buf, 0, r);
+            }
             return 1;
         }
         dst.mkdirs();
-        for (String k : kids) n += copyTree(am, path + "/" + k, new File(dst, k));
+        for (String k : kids) n += copyTree(am, path + "/" + k, new File(dst, k), buf);
         return n;
     }
     static void deleteTree(File f) { File[] k = f.listFiles(); if (k != null) for (File c : k) deleteTree(c); f.delete(); }
