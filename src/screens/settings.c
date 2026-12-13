@@ -1602,12 +1602,14 @@ static void acct_add(void) {
 }
 static void logout(void) {
   toast(T("Signing out…"), 1500, NULL);
-  sb_logout();
+  int saved = sb_logout();
   board_invalidate();
   if (acct_restore_kept())
     acct_landed();
   else
     app_go(SCR_LOGIN, NULL, 1);
+  if (!saved)
+    toast(T("Sign-out could not be saved. Retrying…"), 6000, NULL);
 } /* (the other account, if one is kept, carries on) */
 static void on_sync_addons(int changed, void *ud) {
   (void)ud;
@@ -1677,6 +1679,22 @@ static void tabs_changed(const char *k) {
   if (!on)
     board_anime_off();
 }
+/* A language choice and a late Auto locale both refresh text and rebuild the current Settings page. */
+void settings_reload_language(const char *lang) {
+  i18n_init(plat_asset_dir(), lang);
+  text_set_rtl(i18n_rtl());
+  text_gc();
+  board_invalidate();
+  if (SCR == SCR_SET) {
+    int c = S.cat, i = S.idx, z = S.zone;
+    enter(NULL);
+    S.cat = c;
+    S.idx = i;
+    S.zone = z == 2 ? 1 : z;
+    show_cat(c, 0);
+    S.enterAt = app_now() - 10;
+  }
+}
 int settings_apply_pref(const char *k, const char *v) {
   if (!strcmp(store_get(k, ""), v))
     return 0;
@@ -1689,19 +1707,7 @@ int settings_apply_pref(const char *k, const char *v) {
   } /* (on only once this TV's line is measured, as here) */
   if (!strcmp(k, "uiLang")) {
     store_set("uiLang", v);
-    i18n_init(plat_asset_dir(), v);
-    text_set_rtl(i18n_rtl());
-    text_gc();
-    board_invalidate(); /* the whole app in the phone's language, at once */
-    if (SCR == SCR_SET) {
-      int c = S.cat, i = S.idx, z = S.zone;
-      enter(NULL);
-      S.cat = c;
-      S.idx = i;
-      S.zone = z == 2 ? 1 : z;
-      show_cat(c, 0);
-      S.enterAt = app_now() - 10;
-    }
+    settings_reload_language(v);
     return 1;
   }
   store_set(k, v);
@@ -1834,17 +1840,7 @@ static void set_val(Setting *o, const char *v, int dir) {
   if (!strcmp(o->k, "uiLang")) {
     if (strcmp(v, store_get("uiLang", "auto"))) {
       store_set("uiLang", v);
-      i18n_init(plat_asset_dir(), v);
-      text_set_rtl(i18n_rtl());
-      text_gc();
-      board_invalidate();
-      int c = S.cat, i = S.idx, z = S.zone;
-      enter(NULL);
-      S.cat = c;
-      S.idx = i;
-      S.zone = z == 2 ? 1 : z;
-      show_cat(c, 0);
-      S.enterAt = app_now() - 10;
+      settings_reload_language(v);
     }
     return;
   } /* the same place, in the new language */

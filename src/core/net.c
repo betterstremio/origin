@@ -1032,10 +1032,12 @@ static void *worker(void *arg) {
   }
   return NULL;
 }
-static void start_worker(int slot) {
+static int start_worker(int slot) {
   pthread_t t;
-  if (pthread_create(&t, NULL, worker, (void *)(size_t)slot) == 0)
-    pthread_detach(t);
+  if (pthread_create(&t, NULL, worker, (void *)(size_t)slot))
+    return 0;
+  pthread_detach(t);
+  return 1;
 }
 
 /* Give curl_multi_wait a descriptor even while curl has no sockets to poll. A queue or cancellation event
@@ -1314,6 +1316,8 @@ static void ssl_locks(void) {
 #endif
 static int curlReady; /* net_init got libcurl loaded and set up */
 static int dnsAsync; /* its name lookups end with the request's timeout (CURL_VERSION_ASYNCHDNS) */
+/* 1: ready. 0: no libcurl to load or set up: the app starts without the network, as it always did. -1: a lane's workers
+   (or the disk reader) could not be started: requests would wait for ever */
 int net_init(const char *ca) {
   (void)ua(); /* both made once here, before any worker thread reads them */
   (void)web_ua();
@@ -1337,14 +1341,21 @@ int net_init(const char *ca) {
     fprintf(stderr, "[net] slow lane: curl multi, up to %d transfers and %d kept connections\n", slowLimit, keepConns);
   else
     fprintf(stderr, "[net] slow lane: blocking workers (%s)\n", asyncDns ? "curl multi unavailable" : "no async DNS");
-  for (int i = 0; i < WORKERS; i++)
-    if (!multi || i < SLOW0 || i >= BG0)
-      start_worker(i);
-  {
-    pthread_t t;
-    if (pthread_create(&t, NULL, file_worker, NULL) == 0)
-      pthread_detach(t);
+  int quick = 0, slow = multi, background = 0;
+  for (int i = 0; i < WORKERS; i++) {
+    if (i < SLOW0)
+      quick += start_worker(i);
+    else if (i >= BG0)
+      background += start_worker(i);
+    else if (!multi)
+      slow += start_worker(i);
   }
+  pthread_t t;
+  if (!quick || !slow || !background || pthread_create(&t, NULL, file_worker, NULL)) {
+    fprintf(stderr, "[net] missing worker (quick %d slow %d background %d)\n", quick, slow, background);
+    return -1;
+  }
+  pthread_detach(t);
   return 1;
 }
 static void push_req(Req *r) { /* under mu */

@@ -258,6 +258,9 @@ static void on_crash(int sig, siginfo_t *si, void *uc) {
 #if SB_GAMEPAD
 #include "core/gamepad.h"
 #endif
+#if SB_NOWPLAYING
+#include "platform/apple/nowplaying.h"
+#endif
 #include "ui/gfx.h"
 #include "ui/text.h"
 #include "ui/img.h"
@@ -848,6 +851,9 @@ int main(int argc, char **argv) {
 #if SB_GAMEPAD
   gamepad_init();
 #endif
+#if SB_NOWPLAYING
+  nowplaying_init();
+#endif
   boot_mark("gl");
 #if !SB_TV_PACER
   GL_INTERVAL(0); /* the Mac swap blocks for ever on an occluded window with vsync; the loop paces itself */
@@ -932,10 +938,15 @@ int main(int argc, char **argv) {
   /* data + the services */
   char p[1100];
   snprintf(p, sizeof p, "%s/cacert.pem", plat_asset_dir());
-  net_init(p);
+  int networkReady = net_init(p) >= 0; /* (0, no libcurl: the app starts without the network, as before) */
   cache_prune_start(SB_CACHE_MB);
   snprintf(p, sizeof p, "%s/cache", store_data_dir());
-  img_init(p);
+  if (!networkReady || !img_init(p)) {
+    const char *why = networkReady ? "Could not start image loading." : "Could not start network or file loading.";
+    fprintf(stderr, "[start] %s\n", why);
+    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Origin", why, win);
+    return 1;
+  }
   if (form_touch())
     img_set_draw_scale_up(form_density());
   else
@@ -1375,6 +1386,9 @@ int main(int argc, char **argv) {
 #if SB_GAMEPAD
     gamepad_update(win);
 #endif
+#if SB_NOWPLAYING
+    nowplaying_tick(app_away());
+#endif
 #if SB_WEBOS
     if (app_away() && plat_lifecycle(NULL) > 0)
       app_away_set(0); /* SAM can answer before focus loss; SDL focus is the final webOS backstop */
@@ -1397,6 +1411,16 @@ int main(int argc, char **argv) {
       SDL_WaitEventTimeout(NULL, 75);
       continue;
     }
+#if SB_WEBOS
+    if (plat_take_locale_change()) {
+      int changed = i18n_refresh_tv_lang();
+      const char *want = getenv("SB_LANG");
+      if (!want)
+        want = store_get("uiLang", "auto");
+      if (changed && !strcmp(want, "auto"))
+        settings_reload_language(want);
+    }
+#endif
 #if SB_WINDOWED
     if (plat_text_input() && !SDL_IsTextInputActive())
       SDL_StartTextInput(); /* (the sign-in page stops it when a field closes) */
@@ -1881,7 +1905,7 @@ int main(int argc, char **argv) {
       static Uint32 gAt;
       static int gLvl;
       int warning = 0;
-#if SB_APPLE_MEM_WARNING
+#if SB_APPLE_MEM_WARNING || defined(__ANDROID__)
       warning = plat_mem_warning_take();
 #endif
       if (warning || SDL_GetTicks() - gAt >= 2000) {
