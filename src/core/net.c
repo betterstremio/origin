@@ -1316,6 +1316,8 @@ static void ssl_locks(void) {
 #endif
 static int curlReady; /* net_init got libcurl loaded and set up */
 static int dnsAsync; /* its name lookups end with the request's timeout (CURL_VERSION_ASYNCHDNS) */
+/* 1: ready. 0: no libcurl to load or set up: the app starts without the network, as it always did. -1: a lane's workers
+   (or the disk reader) could not be started: requests would wait for ever */
 int net_init(const char *ca) {
   (void)ua(); /* both made once here, before any worker thread reads them */
   (void)web_ua();
@@ -1351,7 +1353,7 @@ int net_init(const char *ca) {
   pthread_t t;
   if (!quick || !slow || !background || pthread_create(&t, NULL, file_worker, NULL)) {
     fprintf(stderr, "[net] missing worker (quick %d slow %d background %d)\n", quick, slow, background);
-    return 0;
+    return -1;
   }
   pthread_detach(t);
   return 1;

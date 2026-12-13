@@ -665,7 +665,9 @@ void store_forget_copies(void) {
 }
 /* while running, the state is printed here and written by the writer thread (the file is a few hundred KB with a
    library); store_flush() at exit writes it at once */
+static void prune_retry(void);
 void store_pump(void) {
+  prune_retry();
   unsigned long long report = __atomic_load_n(&stateReport, __ATOMIC_RELAXED);
   if (report != handledReport) {
     handledReport = report;
@@ -957,16 +959,34 @@ static void *prune_run(void *a) {
   cixReady = 1;
   return NULL;
 }
+/* the scan's thread could not be made: store_pump tries again every 5 s, a few times (the scan walks the whole cache,
+   too long for the drawing thread on a TV's flash); until it runs the cache has no index and lookups ask the disk */
+static int pruneTries;
+static Uint32 pruneAt;
+static int prune_try(void) {
+  pthread_t t;
+  if (pthread_create(&t, NULL, prune_run, NULL))
+    return 0;
+  pthread_detach(t);
+  return 1;
+}
 void cache_prune_start(int capMb) {
   capBytes = (long)capMb * 1024 * 1024;
-  pthread_t t;
-  if (!pthread_create(&t, NULL, prune_run, NULL))
-    pthread_detach(t);
-  else {
-    /* Keep pruning enabled even when the background scan cannot start. */
-    fprintf(stderr, "[cache] scanning on startup without a worker\n");
-    __atomic_store_n(&keptBytes, prune_dir(-1, 0), __ATOMIC_RELAXED);
-  }
+  if (prune_try())
+    return;
+  pruneTries = 1;
+  pruneAt = SDL_GetTicks();
+  fprintf(stderr, "[cache] the scan could not start; trying again in a moment\n");
+}
+static void prune_retry(void) { /* store_pump */
+  if (!pruneTries || pruneTries > 5 || SDL_GetTicks() - pruneAt < 5000)
+    return;
+  pruneAt = SDL_GetTicks();
+  if (prune_try()) {
+    fprintf(stderr, "[cache] the scan started on try %d\n", pruneTries + 1);
+    pruneTries = 0;
+  } else if (++pruneTries > 5)
+    fprintf(stderr, "[cache] the scan could not start: no cache index this run\n");
 }
 int cache_room_start(long needBytes) {
   long fr = free_bytes();

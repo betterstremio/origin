@@ -932,7 +932,7 @@ int main(int argc, char **argv) {
   /* data + the services */
   char p[1100];
   snprintf(p, sizeof p, "%s/cacert.pem", plat_asset_dir());
-  int networkReady = net_init(p);
+  int networkReady = net_init(p) >= 0; /* (0, no libcurl: the app starts without the network, as before) */
   cache_prune_start(SB_CACHE_MB);
   snprintf(p, sizeof p, "%s/cache", store_data_dir());
   if (!networkReady || !img_init(p)) {
