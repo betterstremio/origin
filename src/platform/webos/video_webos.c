@@ -21,6 +21,7 @@
    - errorCode 200 is "Audio Codec Not Supported": the picture goes on;
    - the TV's screen saver does not count the GL-composed video as video: its request is answered
      "no" while a film plays. */
+#include "core/hproxy.h"
 #include "core/video.h"
 #include "platform/plat.h"
 #include "loadjson.h"
@@ -101,6 +102,11 @@ static struct {
   int bindWanted, died;
   int muteGate, muteOk, silentInFlight, silentFailed, muteTries;
   Uint32 silentSince;
+  /* for the log: the TV's player running out of film (its bufferingStart / bufferingEnd), this load */
+  int nStall, nInitial; /* after the picture ran / before it */
+  Uint32 loadT0, bufT0, bufEndAt; /* the load; this buffering's start; the last one's end (SDL ticks) */
+  int bufInitial, bufSeek; /* this buffering is the load's first wait / follows a seek (not a stall) */
+  double stallS, initialS, playS; /* seconds buffering after the picture ran / before it; playing between them */
 } S;
 static int silentNext; /* the next load plays only once its volume 0 is confirmed (under mu) */
 static char url[8192];
@@ -663,6 +669,59 @@ static void hold_on(void) {
   holdAt = SDL_GetTicks() / 1000.0;
 }
 static double pos_now(void);
+static volatile int urlConv; /* the load's address is the local converter's (set by start_load) */
+/* The TV's player ran out of film (a stall, or the first wait of a load): when, how far it had buffered, how long it
+   lasted, and, for a film from the local converter, what the converter was doing. The events carry no reason of their
+   own (their whole text is logged above). Under mu. Each is logged for the first 12 and then one in ten (a long one
+   always), and the load's totals at its end say the rest (stop_session) */
+static int stall_logged(int n) {
+  return n <= 12 || n % 10 == 0;
+}
+static void buffering_log_start(void) {
+  int seek = S.live && seekWait && SDL_GetTicks() - seekWaitAt < 8000, initial = !S.live || seek;
+  S.bufInitial = initial;
+  S.bufSeek = seek;
+  int n = initial ? ++S.nInitial : ++S.nStall;
+  Uint32 now = SDL_GetTicks();
+  S.bufT0 = now;
+  if (!initial && S.bufEndAt == 0)
+    S.bufEndAt = S.loadT0;
+  if (!stall_logged(n))
+    return;
+  char ahead[64] = "", conv[520] = "";
+  if (S.bufEnd > 0)
+    snprintf(ahead, sizeof ahead, ", the TV holds film to %.1f s (%.1f s ahead)", S.bufEnd, S.bufEnd - pos_now());
+  else
+    snprintf(ahead, sizeof ahead, ", the TV has not said how far it has buffered");
+  int viaConv = urlConv;
+  if (viaConv && !hls_conv_state(conv, sizeof conv))
+    snprintf(conv, sizeof conv, "converter not running");
+  fprintf(stderr, "[video] %s #%d at %.1f s%s; %.1f s of play since the last%s%s\n",
+          seek      ? "wait after a seek"
+          : initial ? "first wait"
+                    : "STALL",
+          n, pos_now(), ahead, S.bufEndAt ? (now - S.bufEndAt) / 1000.0 : (now - S.loadT0) / 1000.0,
+          viaConv ? "; " : "; the TV reads the link itself", conv);
+}
+static void buffering_log_end(void) {
+  Uint32 now = SDL_GetTicks();
+  double d = S.bufT0 ? (now - S.bufT0) / 1000.0 : 0;
+  int initial = S.bufInitial;
+  if (initial)
+    S.initialS += d;
+  else
+    S.stallS += d;
+  if (S.bufEndAt && S.bufEndAt < S.bufT0)
+    S.playS += (S.bufT0 - S.bufEndAt) / 1000.0;
+  S.bufEndAt = now;
+  int n = initial ? S.nInitial : S.nStall;
+  if (stall_logged(n) || d >= 5)
+    fprintf(stderr, "[video] %s #%d over after %.1f s (%d stall(s), %.0f s stalled, %.0f s played between)\n",
+            S.bufSeek ? "wait after a seek"
+            : initial ? "first wait"
+                      : "stall",
+            n, d, S.nStall, S.stallS, S.playS);
+}
 static bool on_event(LSHandle *h, LSMessage *m, void *ctx) {
   (void)h;
   const char *p = lsPayload(m);
@@ -714,6 +773,8 @@ static bool on_event(LSHandle *h, LSMessage *m, void *ctx) {
   }
   if (strstr(p, "bufferingStart")) {
     if (S.st == VID_PLAYING || S.st == VID_LOADING)
+      buffering_log_start();
+    if (S.st == VID_PLAYING || S.st == VID_LOADING)
       S.st = VID_BUFFERING;
     if (!hold) {
       S.pos = pos_now();
@@ -722,8 +783,10 @@ static bool on_event(LSHandle *h, LSMessage *m, void *ctx) {
     }
   }
   if (strstr(p, "bufferingEnd")) {
-    if (S.st == VID_BUFFERING)
+    if (S.st == VID_BUFFERING) {
+      buffering_log_end();
       S.st = S.pausedByUs ? VID_PAUSED : VID_PLAYING;
+    }
   }
   if (strstr(p, "\"playing\"")) {
     S.pos = pos_now();
@@ -1119,6 +1182,13 @@ static void stop_session(void) {
   pthread_mutex_lock(&mu);
   char mid[64];
   snprintf(mid, sizeof mid, "%s", S.mediaId);
+  if (S.nStall || S.nInitial)
+    fprintf(
+        stderr,
+        "[video] load ended after %.0f s: %d stall(s) after the picture ran (%.0f s), %d first wait(s) or wait(s) after a seek (%.0f s), "
+        "%.0f s played between stalls; %s\n",
+        (SDL_GetTicks() - S.loadT0) / 1000.0, S.nStall, S.stallS, S.nInitial, S.initialS, S.playS,
+        urlConv ? "from the local converter" : "the TV read the link itself");
   session++;
   memset(&S, 0, sizeof S);
   S.st = VID_IDLE;
@@ -1162,6 +1232,8 @@ static void start_load(int requireMute) {
   pthread_mutex_lock(&mu);
   S.muteGate = requireMute;
   S.pausedByUs = pauseWanted;
+  S.loadT0 = SDL_GetTicks();
+  urlConv = strstr(url, "127.0.0.1:") && strstr(url, "/h/");
   S.st = pauseWanted ? VID_PAUSED : VID_LOADING;
   S.curTxt = -1;
   if (timed.on) {
