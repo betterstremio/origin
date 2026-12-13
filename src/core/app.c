@@ -2682,6 +2682,7 @@ void app_away_tick(void) {
     player_key_cancel(); /* the player does not tick while away */
 #if SB_WINDOWED
     int stream = 0; /* a desktop window minimised or hidden: the film plays on and is heard, as in a desktop player */
+    player_away_save(1); /* (its place is on the disk before the flush below, in case the app is ended while away) */
 #else
     int stream = player_away();
 #endif
@@ -2700,8 +2701,12 @@ void app_away_tick(void) {
             : player_open() ? "left playing"
                             : "not playing");
   }
-  if (app_away())
+  if (app_away()) {
+#if SB_WINDOWED
+    player_away_save(0);
+#endif
     return;
+  }
   if (awayHandled) {
     awayHandled = 0;
     sound_quiet(player_open());

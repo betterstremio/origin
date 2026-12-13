@@ -679,6 +679,16 @@ int player_away(void) {
   }
   return 0;
 }
+/* a desktop window gone away with the film playing on (core/app.c): the place is saved when it leaves, and every 10 s
+   while it stays away, since the player does not tick then */
+void player_away_save(int leaving) {
+  if (!P.open || P.closing)
+    return;
+  VidState s = video_state();
+  if (leaving ? (s == VID_PLAYING || s == VID_BUFFERING || s == VID_PAUSED)
+              : (s == VID_PLAYING && now_() - P.lastSave >= 10))
+    save_progress(leaving);
+}
 int player_art_full(void) {
   return P.open && P.artA.v > 0.98f;
 } /* the loading art covers the screen */
