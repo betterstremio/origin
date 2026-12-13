@@ -983,8 +983,11 @@ static void exclude_anime(ItemList *l) {
   l->n = n;
 }
 static void cat_answer(const CatReq *r, ItemList *l, int cached) {
-  if (!l)
-    return; /* (no memory: the callers of a catalog read the list, so no answer is given) */
+  if (!l) { /* no memory for the list: a fresh answer is reported as a failed one (list NULL), a kept copy is skipped */
+    if (!cached)
+      r->cb(NULL, 0, r->ud);
+    return;
+  }
   if (r->noAnime)
     exclude_anime(l);
   r->cb(l, cached, r->ud);
@@ -996,11 +999,11 @@ static void on_catalog(int st, const unsigned char *b, size_t len, void *ud) {
   const cJSON *metas = js_arr(j, "metas");
   if (metas && cJSON_GetArraySize(metas) && r->nocache) {
     ItemList *l = list_from_metas(metas, r->type, r->n); /* a search: no disk copy */
-    if (l)
-      r->cb(l, 0, r->ud);
+    r->cb(l, 0, r->ud); /* (NULL: no memory, the request still ends) */
   } else if (metas && cJSON_GetArraySize(metas)) {
     ItemList *l = list_from_metas(metas, r->type, r->n);
-    if (!l) { /* no memory: no answer is given (a catalog's callback reads the list) */
+    if (!l) { /* no memory: the callback is told with a NULL list, so its row stops waiting */
+      r->cb(NULL, 0, r->ud);
       net_json_free(j);
       free(r->cachedJson);
       free(r);
@@ -1060,10 +1063,9 @@ static void on_catalog(int st, const unsigned char *b, size_t len, void *ud) {
       free(l);
       l = NULL;
     }
-    if (l) {
+    if (l)
       l->total = metas ? 0 : -1;
-      r->cb(l, 0, r->ud);
-    }
+    r->cb(l, 0, r->ud); /* (NULL: no memory) */
   } /* no answer at all: -1 */
   net_json_free(j);
   free(r->cachedJson);
@@ -1072,8 +1074,10 @@ static void on_catalog(int st, const unsigned char *b, size_t len, void *ud) {
 static void catalog_url(const char *url, const char *type, int n, int noAnime, void (*cb)(ItemList *, int, void *),
                         void *ud) {
   CatReq *r = calloc(1, sizeof *r);
-  if (!r)
-    return; /* no memory: no answer is given (a catalog's callback reads the list) */
+  if (!r) {
+    cb(NULL, 0, ud); /* no memory: the callback is told with a NULL list */
+    return;
+  }
   copy_str(r->url, sizeof r->url, url);
   copy_str(r->type, sizeof r->type, type);
   /* Older slim lists lack anime metadata. Keep Home's cache and build a separate typed copy as needed. */
@@ -1087,8 +1091,12 @@ static void catalog_url(const char *url, const char *type, int n, int noAnime, v
   if (t) {
     cJSON *c = cJSON_Parse((const char *)t);
     if (cJSON_IsArray(c) && cJSON_GetArraySize(c)) {
-      r->cachedJson = (char *)t;
-      cat_answer(r, list_from_metas(c, type, n), 1);
+      ItemList *kept = list_from_metas(c, type, n);
+      if (kept) {
+        r->cachedJson = (char *)t;
+        cat_answer(r, kept, 1);
+      } else /* no memory for the kept copy: the request goes out as if there were none */
+        free(t);
     } else
       free(t);
     cJSON_Delete(c);
@@ -1121,8 +1129,10 @@ void sb_catalog_url_no_anime(const char *url, const char *type, int n, void (*cb
 unsigned sb_search_catalog(const char *url, const char *type, int n, int bg, void (*cb)(ItemList *, int, void *),
                            void *ud) {
   CatReq *r = calloc(1, sizeof *r);
-  if (!r)
-    return 0; /* no memory: no answer is given */
+  if (!r) {
+    cb(NULL, 0, ud); /* no memory: the callback is told with a NULL list */
+    return 0;
+  }
   copy_str(r->url, sizeof r->url, url);
   copy_str(r->type, sizeof r->type, type);
   r->n = n;
