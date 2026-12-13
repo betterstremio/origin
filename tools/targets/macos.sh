@@ -12,7 +12,7 @@ webp_skip() { case "$MAC_ARCH:$1" in x86_64:*_neon*|arm64:*_sse*) return 0;; esa
 [ -d "$MB/Frameworks/SDL2.framework" ] || { echo "no $MB/Frameworks/SDL2.framework: run tools/macos/build-deps.sh"; exit 1; }
 TFLAGS="-DGL_SILENCE_DEPRECATION -F$MB/Frameworks -I$MB/include -Wno-sign-compare -Wno-unused-function"
 LIBS="-F$MB/Frameworks -framework SDL2 -lcurl -liconv -lz -framework OpenGL -framework CoreFoundation \
-  -framework AppKit -framework CoreGraphics -framework CoreAudio -framework IOKit -Wl,-rpath,@executable_path/../Frameworks"
+  -framework AppKit -framework MediaPlayer -framework CoreGraphics -framework CoreAudio -framework IOKit -Wl,-rpath,@executable_path/../Frameworks"
 
 link_app() {
   $CXX $OPT -o "$B/Origin" "${OBJS[@]}" "$B/tp/libass.a" "$B/tp/libtp.a" $LIBS -Wl,-dead_strip \
