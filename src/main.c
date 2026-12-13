@@ -929,6 +929,7 @@ int main(int argc, char **argv) {
       fprintf(stderr, "[start] no offscreen picture: the window stays hidden and blank\n");
   }
 #endif
+  applog_display(dw, dh, memMb);
   /* data + the services */
   char p[1100];
   snprintf(p, sizeof p, "%s/cacert.pem", plat_asset_dir());
@@ -1320,6 +1321,7 @@ int main(int argc, char **argv) {
           dw = nw;
           dh = nh;
           gfx_resize(dw, dh);
+          applog_display(dw, dh, memMb);
 #if SB_WEBOS
           video_set_surface(dw, dh); /* the plane's rectangle is read in the drawable's pixels */
           drawW = dw;
@@ -1674,6 +1676,7 @@ int main(int argc, char **argv) {
         drawW = dw = sw;
         drawH = dh = sh;
         gfx_resize(dw, dh);
+        applog_display(dw, dh, memMb);
         video_set_surface(dw, dh);
         form_safe_refresh();
       }
