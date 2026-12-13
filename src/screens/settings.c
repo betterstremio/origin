@@ -2555,6 +2555,7 @@ static void tick(float dt) {
       ck = c; /* a pasted or Nuvio key checked: say how it went, the row follows */
       if (was == TK_CHECKING)
         toast(c == TK_KEPT  ? T("TMDB key added: getting your picks")
+              : c == TK_SAVE ? T("Could not save the TMDB key")
               : c == TK_BAD ? T("TMDB did not accept that key")
                             : T("TMDB did not answer: try again in a moment"),
               2500, NULL);

@@ -60,8 +60,8 @@ static const char *PK[] = {
   "Checking\xe2\x80\xa6",
   "Saved. You can close this page.",
   "TMDB didn\xe2\x80\x99t accept this key.",
-  ("TMDB didn\xe2\x80\x99t answer the TV. Its internet provider may block TMDB: try again in a moment, or set Private "
-   "DNS to dns.google in the TV\xe2\x80\x99s network settings."),
+  "The TV could not reach TMDB. Try again in a moment.",
+  "The TV could not save the TMDB key.",
   "Ratings and reviews",
   "Ratings and reviews from Trakt",
   "Paste your Trakt Client ID. To get one:",
@@ -276,8 +276,9 @@ static void tmdb_page(Buf *b) {
       "x.open(\"GET\",location.pathname+\"/set?key=\"+encodeURIComponent(k.value.trim()));x.onload=function(){s.textContent=x.status===204?");
   js(b, pt("Saved. You can close this page."));
   b_s(b, ":x.status===503?");
-  js(b, pt("TMDB didn\xe2\x80\x99t answer the TV. Its internet provider may block TMDB: try again in a moment, or set "
-           "Private DNS to dns.google in the TV\xe2\x80\x99s network settings."));
+  js(b, pt("The TV could not reach TMDB. Try again in a moment."));
+  b_s(b, ":x.status===507?");
+  js(b, pt("The TV could not save the TMDB key."));
   b_s(b, ":");
   js(b, pt("TMDB didn\xe2\x80\x99t accept this key."));
   b_s(b, ";};"
