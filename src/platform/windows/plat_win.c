@@ -6,6 +6,7 @@
 #include "core/keys.h"
 #include "core/applog.h"
 #include "core/store.h"
+#include "plat_win.h"
 #include <SDL2/SDL_syswm.h>
 #define WIN32_LEAN_AND_MEAN
 #define NOGDI
@@ -429,7 +430,7 @@ void plat_fullscreen_toggle(void) {
 }
 /* the keyboard: arrows, Enter and Escape are the remote's arrows, OK and Back; Backspace deletes where text is typed;
    F11 or Alt+Enter: fullscreen; Ctrl+F: Search; Ctrl+V: paste on a code card; F1-F4: the colour keys; Space and the
-   media keys: play and pause */
+   media keys: play and pause; the Next and Previous media keys: the next episode, or the one before */
 int plat_map_key(const SDL_KeyboardEvent *e) {
   SDL_Keycode k = e->keysym.sym;
   int alt = (e->keysym.mod & KMOD_ALT) != 0, ctrl = (e->keysym.mod & KMOD_CTRL) != 0;
@@ -446,6 +447,16 @@ int plat_map_key(const SDL_KeyboardEvent *e) {
     return K_PASTE;
   if (alt || ctrl)
     return K_NONE; /* (Alt+Tab, Ctrl+C...: not the app's keys) */
+  { /* a media key the system's media controls may bring too (smtc_win.c): the first of the two acts */
+    int mk = k == SDLK_AUDIOPLAY          ? 0
+             : k == SDLK_AUDIONEXT        ? 1
+             : k == SDLK_AUDIOPREV        ? 2
+             : k == SDLK_AUDIOFASTFORWARD ? 3
+             : k == SDLK_AUDIOREWIND      ? 4
+                                          : -1;
+    if (mk >= 0 && win_media_key_seen(mk, e->type == SDL_KEYDOWN))
+      return K_NONE;
+  }
   switch (k) {
   case SDLK_LEFT:
     return K_LEFT;
@@ -468,6 +479,10 @@ int plat_map_key(const SDL_KeyboardEvent *e) {
     return K_PLAYPAUSE;
   case SDLK_AUDIOSTOP:
     return K_STOP;
+  case SDLK_AUDIONEXT:
+    return K_NEXT_EP;
+  case SDLK_AUDIOPREV:
+    return K_PREV_EP;
   case SDLK_F1:
     return K_RED;
   case SDLK_F2:

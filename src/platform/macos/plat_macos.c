@@ -213,7 +213,8 @@ void plat_fullscreen_toggle(void) {
 }
 /* the keyboard: arrows, Return and Escape are the remote's arrows, OK and Back; Delete erases where text is typed;
    Ctrl+Command+F or F11: fullscreen; Command+F: Search; Command+V: paste on a code card; F1-F4: the colour keys;
-   Space and the media keys: play and pause. Command+Q quits (SDL's own menu) */
+   Space and the media keys: play and pause; Next and Previous: the next episode, or the one before. Command+Q quits
+   (SDL's own menu) */
 int plat_map_key(const SDL_KeyboardEvent *e) {
   SDL_Keycode k = e->keysym.sym;
   int cmd = (e->keysym.mod & KMOD_GUI) != 0, ctrl = (e->keysym.mod & KMOD_CTRL) != 0,
@@ -251,6 +252,10 @@ int plat_map_key(const SDL_KeyboardEvent *e) {
     return K_PLAYPAUSE;
   case SDLK_AUDIOSTOP:
     return K_STOP;
+  case SDLK_AUDIONEXT:
+    return K_NEXT_EP;
+  case SDLK_AUDIOPREV:
+    return K_PREV_EP;
   case SDLK_F1:
     return K_RED;
   case SDLK_F2:

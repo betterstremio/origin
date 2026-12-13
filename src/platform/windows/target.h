@@ -3,6 +3,8 @@
 #ifndef SB_TARGET_H
 #define SB_TARGET_H
 #define SB_GAMEPAD 1
+#define SB_NOWPLAYING \
+  1 /* the system media controls, as Apple's Now Playing (platform/apple/nowplaying.h, smtc_win.c) */
 #define SB_PKG_KIND "_windows_setup.exe"
 #define SB_DL_SUFFIX ".dll"
 #define SB_HAS_USB 0

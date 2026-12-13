@@ -5742,6 +5742,7 @@ static void ss_exit(void) {
   P.lastAct = now_();
 }
 static void try_next(void);
+static void episode_step(int dir);
 void player_key(int k, int down) {
   if (!P.open)
     return;
@@ -5798,6 +5799,10 @@ void player_key(int k, int down) {
   }
   if (k == K_STOP || k == K_EXIT) {
     close_player(0, 0);
+    return;
+  }
+  if (k == K_NEXT_EP || k == K_PREV_EP) {
+    episode_step(k == K_NEXT_EP ? 1 : -1);
     return;
   }
   if (k == K_REW) {
@@ -6966,9 +6971,80 @@ void player_play_at(const Stream *s, const char *type, const char *id, const cha
   open_title(type, id);
   play_stream(s, vid, pos > 0 ? pos : 0);
 }
+/* the episode before the one that plays: the same season's one before, else the last of the season before (never the
+   specials of season 0); in a list with no seasons, the one numbered before it, else the one listed before it. 0 when
+   there is none: the first episode, a film, a trailer, a shuffle */
+static int prev_episode(char *out, size_t cap) {
+  out[0] = 0;
+  if (!P.open || P.closing || P.isTrailer || !P.videos || shuffleIds)
+    return 0;
+  const cJSON *v, *cur = NULL, *before = NULL, *last = NULL, *best = NULL;
+  cJSON_ArrayForEach(v, P.videos) {
+    if (!cur && !strcmp(js_str(v, "id", ""), P.vid)) {
+      cur = v;
+      before = last;
+    }
+    last = v;
+  }
+  if (!cur)
+    return 0;
+  int s = (int)js_num(cur, "season", -1), e = (int)js_num(cur, "episode", -1);
+  if (e >= 0)
+    cJSON_ArrayForEach(v, P.videos) {
+      if ((int)js_num(v, "season", -1) == s && (int)js_num(v, "episode", -1) == e - 1) {
+        best = v;
+        break;
+      }
+    }
+  if (!best && s > 1)
+    cJSON_ArrayForEach(v, P.videos) {
+      if ((int)js_num(v, "season", -1) == s - 1 && (!best || js_num(v, "episode", -1) > js_num(best, "episode", -1)))
+        best = v;
+    }
+  if (!best && s < 0)
+    best = before;
+  if (best)
+    snprintf(out, cap, "%s", js_str(best, "id", ""));
+  return out[0] != 0 && strcmp(out, P.vid);
+}
+int player_episode_steps(void) {
+  char vid[80];
+  if (!P.open || P.closing || P.isTrailer)
+    return 0;
+  return (P.next.has ? 1 : 0) | (prev_episode(vid, sizeof vid) ? 2 : 0);
+}
+/* the system's Next and Previous (a keyboard's media keys, Windows' media controls, a Mac's): the next episode as the
+   card's "Next episode" plays it, or the one before, its source chosen the same way */
+static void episode_step(int dir) {
+  char vid[80];
+  if (dir > 0) {
+    if (P.open && !P.closing && !P.isTrailer && P.next.has) {
+      fprintf(stderr, "[player] next episode (media key)\n");
+      next_auto();
+    }
+    return;
+  }
+  if (!prev_episode(vid, sizeof vid))
+    return;
+  fprintf(stderr, "[player] previous episode (media key): %s\n", vid);
+  save_progress(1);
+  Stream previous = P.st;
+  prepare(vid, 0, 0);
+  P.previousEpisode = previous;
+  autoPick = 1;
+  autoTries = autoFromStart = 0;
+  set_status(T("Finding the closest source\xe2\x80\xa6"));
+  bestSess++;
+  bestTok = best_choose_preferred(P.type, P.vid, best_runtime(P.meta), on_best_status, next_best_done,
+                                  (void *)(uintptr_t)bestSess, next_release);
+}
 void player_cast(int cmd, double pos) {
   if (!P.open || P.closing)
     return;
+  if (cmd == 5 || cmd == 6) {
+    episode_step(cmd == 5 ? 1 : -1);
+    return;
+  }
   if (cmd == 1 && !paused()) {
     video_pause();
     save_progress(1);

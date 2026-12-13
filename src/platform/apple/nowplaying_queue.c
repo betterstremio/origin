@@ -54,6 +54,10 @@ void npq_run(const NpqCommand *cmds, unsigned count, int state, double pos, doub
     case NPQ_SEEK:
       pos = c.position;
       break;
+    case NPQ_NEXT:
+    case NPQ_PREV:
+      cast(c.kind == NPQ_NEXT ? 5 : 6, 0);
+      return;
     }
     if (pos < 0)
       pos = 0;
