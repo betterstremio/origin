@@ -513,9 +513,11 @@ public class MainActivity extends SDLActivity {
             Scan r = new Scan();
             for (MediaCodecInfo ci : new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos()) {
                 if (ci.isEncoder()) continue;
-                for (String t : ci.getSupportedTypes()) if (t.equalsIgnoreCase("video/hevc") || t.equalsIgnoreCase("video/avc")) {
-                    try { MediaCodecInfo.VideoCapabilities vc = ci.getCapabilitiesForType(t).getVideoCapabilities(); if (vc != null && vc.isSizeSupported(3840, 2160)) r.dec4k = true; } catch (Exception ignored) {} }
                 boolean hw = Build.VERSION.SDK_INT >= 29 ? ci.isHardwareAccelerated() : !(ci.getName().startsWith("OMX.google") || ci.getName().startsWith("c2.android"));
+                // 4K counts only for a hardware decoder: Android's own software ones (c2.android.*) report 4K sizes as supported,
+                // and a 4K film on them plays as a slide show
+                if (hw) for (String t : ci.getSupportedTypes()) if (t.equalsIgnoreCase("video/hevc") || t.equalsIgnoreCase("video/avc")) {
+                    try { MediaCodecInfo.VideoCapabilities vc = ci.getCapabilitiesForType(t).getVideoCapabilities(); if (vc != null && vc.isSizeSupported(3840, 2160)) r.dec4k = true; } catch (Exception ignored) {} }
                 for (String t : ci.getSupportedTypes()) {
                     if (t.equalsIgnoreCase("video/av01") && hw) r.av1 = true;
                     if (t.equalsIgnoreCase("audio/vnd.dts") || t.equalsIgnoreCase("audio/vnd.dts.hd")) r.dts = true;
@@ -526,7 +528,8 @@ public class MainActivity extends SDLActivity {
             return r;
         }
         static Scan cachedScan(Context c) {
-            String fp = String.valueOf(Build.FINGERPRINT);
+            // (the app's version too: a new version may scan differently, and its answer must not be hidden by the old one's)
+            String fp = Build.FINGERPRINT + "|" + BuildConfig.VERSION_CODE;
             android.content.SharedPreferences sp = c.getSharedPreferences("caps", Context.MODE_PRIVATE);
             String v = sp.getString("scan", null);
             if (v != null && v.length() == 7 && fp.equals(sp.getString("fingerprint", null))) {
