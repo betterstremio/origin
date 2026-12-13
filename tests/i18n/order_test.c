@@ -97,6 +97,11 @@ int main(void) {
   assert(!strcmp(Tn("{n} years ago", 7), "7 лет назад"));
   assert(!strcmp(Tn("{n} years ago", 11), "11 лет назад"));
   assert(!strcmp(Tn("{n} years", 3), "3 years")); /* a string with no entry stays English */
+  /* a variant left blank falls back to the plain translation, not to its own key */
+  put(dir, "ru.json",
+      "{\"{n} years ago\":\"{n} лет назад\",\"{n} years ago#few\":\"\"}");
+  assert(i18n_init(dir, "ru"));
+  assert(!strcmp(Tn("{n} years ago", 3), "3 лет назад"));
   assert(i18n_init(dir, "en"));
   assert(!strcmp(Tn("{n} years ago", 3), "3 years ago"));
   char cmd[600];
