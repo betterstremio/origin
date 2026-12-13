@@ -255,7 +255,8 @@ static void start_load(void) {
   loadStarted = 1;
   char p[1100];
   snprintf(p, sizeof p, "%s/almap.txt", store_data_dir());
-  net_file(p, on_map_file, NULL);
+  if (!net_file(p, on_map_file, NULL))
+    on_map_file(0, NULL, 0, NULL);
 }
 
 static void clear_entries(void) {

@@ -240,7 +240,12 @@ namespace StremioOrigin
                 if (k.State == GLKey.StateType.Down && (k.KeyPressedName == "XF86Back" || k.KeyPressedName == "Escape")) Exit();
                 return;
             }
-            if (rodando) SbLib.Tecla(k.KeyPressedName, k.State == GLKey.StateType.Down ? 1 : 0);
+            if (rodando)
+            {
+                // an exception out of a key handler would take the host down with the app: the key is lost, the app goes on
+                try { SbLib.Tecla(k.KeyPressedName, k.State == GLKey.StateType.Down ? 1 : 0); }
+                catch (Exception e) { Log("key " + k.KeyPressedName + ": " + e.GetType().Name + ": " + e.Message); }
+            }
         }
 
         static readonly string[] TeclasMidia = {

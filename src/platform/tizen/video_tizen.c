@@ -67,8 +67,12 @@ static unsigned tGen = 1; /* (the stream and its track choice) */
    callbacks carry their stream's number: an old stream's late word is ignored. */
 enum { Q_DROP = 1, Q_START, Q_PAUSE, Q_SEEK, Q_VOL, Q_TRACK, Q_SUBOFF, Q_SUBON, Q_PLACE, Q_INFO, Q_TRACKS };
 typedef struct { int op; void *h; int i, j; } QCmd;
-enum { Q_SOFT = 64, Q_HARD = 128 }; /* (a command other than a close is dropped from Q_SOFT on; a close is kept up to Q_HARD) */
-static QCmd q[Q_HARD]; static int qn, qBusy, qStarted; static pthread_mutex_t qmu = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t qcv = PTHREAD_COND_INITIALIZER;
+/* A new primary player is created only after q_idle(). Reserve one close
+   outside the ordinary queue for the sole owner, even at saturation. */
+enum { Q_SOFT = 64 };
+static QCmd q[Q_SOFT];
+static void *closingPlayer;
+static int qn, qBusy, qStarted; static pthread_mutex_t qmu = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t qcv = PTHREAD_COND_INITIALIZER;
 static volatile unsigned curGen = 1; static volatile int startFailGen; static volatile unsigned startedGen; /* (the stream the worker last started: playing only from then, as before the worker) */
 static void *volatile polH; static volatile unsigned polGen; /* the stream the worker keeps an eye on (its position every 0.25 s) */
 /* what the worker last read, for the drawing thread */
@@ -79,26 +83,26 @@ static void *q_run(void *a);
 struct RsHop;
 static void rs_done_alt(struct RsHop *h, int status, Uint32 t0);
 static int resolve_source(const char *url, int gen, void (*done)(struct RsHop *, int, Uint32));
-static void q_put_locked(int op, void *h, int i, int j) {
-  if (!h)
-    return;
+static int start_worker(void) {
+  pthread_mutex_lock(&qmu);
   if (!qStarted) {
     int rc = pthread_create(&qThread, NULL, q_run, NULL);
     if (rc) {
       fprintf(stderr, "[video-tizen] cannot start the player worker (%d)\n", rc);
-      return;
+      pthread_mutex_unlock(&qmu);
+      return 0;
     }
     qStarted = 1;
     pthread_detach(qThread);
   }
+  pthread_mutex_unlock(&qmu);
+  return 1;
+}
+static void q_put_locked(int op, void *h, int i, int j) {
+  if (!h || h == closingPlayer)
+    return;
   if (op == Q_SEEK || op == Q_VOL || op == Q_PLACE || op == Q_TRACKS) for (int k = 0; k < qn; k++) if (q[k].op == op && q[k].h == h) { q[k].i = i; q[k].j = j; return; } /* (still waiting: the newer one) */
-  if (qn >= Q_SOFT && op != Q_DROP) { fprintf(stderr, "[video-tizen] the player's queue is full: %d dropped\n", op); return; }
-  if (qn >= Q_HARD) { /* (a close is never dropped: it frees the player and its decoder; the oldest other command makes room) */
-    int k = 0; while (k < qn && q[k].op == Q_DROP) k++;
-    if (k == qn) { fprintf(stderr, "[video-tizen] the player's queue holds only closes: this one is lost\n"); return; }
-    fprintf(stderr, "[video-tizen] the player's queue is full: %d dropped for a close\n", q[k].op);
-    memmove(q + k, q + k + 1, sizeof(QCmd) * (size_t)(qn - k - 1)); qn--;
-  }
+  if (qn >= Q_SOFT) { fprintf(stderr, "[video-tizen] the player's queue is full: %d dropped\n", op); return; }
   int at = qn; if (op == Q_START) for (int k = 0; k < qn; k++) if (q[k].op == Q_VOL && q[k].h == h) { at = k; break; } /* (the picture first, its sound a moment after) */
   memmove(q + at + 1, q + at, sizeof(QCmd) * (size_t)(qn - at)); q[at] = (QCmd){ op, h, i, j }; qn++;
   pthread_cond_signal(&qcv);
@@ -108,7 +112,7 @@ static void q_put(int op, void *h, int i, int j) {
   q_put_locked(op, h, i, j);
   pthread_mutex_unlock(&qmu);
 }
-static int q_idle(void) { pthread_mutex_lock(&qmu); int r = !qn && !qBusy; pthread_mutex_unlock(&qmu); return r; }
+static int q_idle(void) { pthread_mutex_lock(&qmu); int r = !qn && !closingPlayer && !qBusy; pthread_mutex_unlock(&qmu); return r; }
 
 /* the stream's volume, reached over easeMs (a trailer's sound comes up softly, goes out softly); each new stream starts at 100 */
 static double volFrom = 100, volTo = 100, volT0, volMs; static int volSent = -1;
@@ -187,8 +191,15 @@ static void tracks_read(void *h, unsigned gen) { /* (the worker) the audio track
 static void *q_run(void *a) { (void)a;
   for (;;) {
     pthread_mutex_lock(&qmu);
-    if (!qn) { if (polH) { struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts); ts.tv_nsec += 250000000; if (ts.tv_nsec >= 1000000000) { ts.tv_sec++; ts.tv_nsec -= 1000000000; } pthread_cond_timedwait(&qcv, &qmu, &ts); } else pthread_cond_wait(&qcv, &qmu); }
-    QCmd c = { 0, NULL, 0, 0 }; if (qn) { c = q[0]; memmove(q, q + 1, sizeof(QCmd) * (size_t)(--qn)); }
+    if (!qn && !closingPlayer) { if (polH) { struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts); ts.tv_nsec += 250000000; if (ts.tv_nsec >= 1000000000) { ts.tv_sec++; ts.tv_nsec -= 1000000000; } pthread_cond_timedwait(&qcv, &qmu, &ts); } else pthread_cond_wait(&qcv, &qmu); }
+    QCmd c = { 0, NULL, 0, 0 };
+    if (qn) {
+      c = q[0];
+      memmove(q, q + 1, sizeof(QCmd) * (size_t)(--qn));
+    } else if (closingPlayer) {
+      c = (QCmd){ Q_DROP, closingPlayer, 0, 0 };
+      closingPlayer = NULL;
+    }
     void *ph = polH; unsigned pg = polGen; qBusy = 1; pthread_mutex_unlock(&qmu);
     void *h = c.h; int r;
     switch (c.op) {
@@ -223,7 +234,20 @@ static void *q_run(void *a) { (void)a;
       case Q_TRACKS: tracks_read(h, (unsigned)c.i); break; }
     pthread_mutex_lock(&qmu); qBusy = 0; pthread_mutex_unlock(&qmu); }
   return NULL; }
-static void drop(void) { if (!pl) return; tizen_audio_source_stop(); curGen++; pthread_mutex_lock(&qmu); polH = NULL; pthread_mutex_unlock(&qmu); q_put(Q_DROP, pl, 0, 0); pl = NULL; prepared = 0; infoWait = 0; } /* (closed by the worker; its callbacks from now on are ignored) */
+static void drop(void) {
+  if (!pl)
+    return;
+  tizen_audio_source_stop();
+  curGen++;
+  pthread_mutex_lock(&qmu);
+  polH = NULL;
+  closingPlayer = pl;
+  pl = NULL;
+  pthread_cond_signal(&qcv);
+  pthread_mutex_unlock(&qmu);
+  prepared = 0;
+  infoWait = 0;
+}
 /* The TV's player follows no redirect (a debrid link answers with one): the final address is found first, on a worker
    thread (the first byte asked for, every hop's Location read), then the player is given it */
 static pthread_mutex_t rsMu = PTHREAD_MUTEX_INITIALIZER;
@@ -303,6 +327,11 @@ static void start_player(const char *u, int startMs) {
   posSec = pendingSeekMs > 0 ? pendingSeekMs / 1000.0 : startMs > 0 ? startMs / 1000.0 : 0; posAt = 0; durSec = 0; if (startMs > 0) pendingSeekMs = startMs; vW = vH = 0; /* (a jump asked before it started is kept) */
   if (!lib || !P.create) { st = VID_ERROR; snprintf(err, sizeof err, "no media player on this TV"); return; }
   /* (created here, the worker idle: nothing of ours ahead of these in the player service) */
+  if (!start_worker()) {
+    st = VID_ERROR;
+    snprintf(err, sizeof err, "the player worker could not be started");
+    return;
+  }
   if (P.create(&pl) != 0 || !pl) { st = VID_ERROR; snprintf(err, sizeof err, "the player could not be created"); pl = NULL; return; }
   if (!win) win = find_window();
   TC("set_uri", P.set_uri(pl, u));

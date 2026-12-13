@@ -82,7 +82,7 @@ static void key_focus(int r, int c) {
 void osk_open(Osk *k) {
 #if SB_KEYS_NEED_GAMEPAD
   if (plat_text_input() && !gamepad_connected())
-    return; /* a Mac: its keyboard types the field (the drawn one only with a gamepad, as Search has it) */
+    return; /* a Mac or a PC: its keyboard types the field (drawn keys only with a gamepad, as in Search) */
 #endif
   k->open = 1;
   k->r = 0;

@@ -11,7 +11,8 @@ pt-BR is read on top of pt (src/core/i18n.c), so a pt-BR file may override a pt 
 --missing lists the literals of T("...") and T1("...") in src/ that a language has no translation for (informational:
 only the calls that name their string directly are found, not the ones from a table read later).
 """
-import collections, glob, json, os, re, sys
+import argparse, collections, glob, json, os, re, shutil, sys
+from pathlib import Path
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DIR = os.path.join(ROOT, "assets", "i18n")
@@ -70,6 +71,7 @@ def check(errors):
         for path in files_of(lang):
             for k, v in load(path, errors).items():
                 if k == "__name":
+                    merged[k] = v
                     continue
                 if k in seen and seen[k][1] != v:
                     errors.append("%s: %r is %r here and %r in %s" % (
@@ -108,12 +110,35 @@ def literals():
     return out
 
 
+def stage(dicts, dest, assets):
+    # A previous build's feature files would override the new dictionaries at runtime.
+    if dest.exists() and any(dest.iterdir()):
+        raise SystemExit("Expected an empty staging directory: %s" % dest)
+    if assets:
+        source = os.path.join(ROOT, "assets")
+        shutil.copytree(source, dest, dirs_exist_ok=True,
+                        ignore=lambda path, names: ["i18n"] if path == source else [])
+        dest = dest / "i18n"
+    dest.mkdir(parents=True, exist_ok=True)
+    for lang, strings in dicts.items():
+        # The marker tells the app (src/core/i18n.c) to read no <lang>.*.json beside it: an older copy's files left
+        # there (a portable zip unpacked over the last one) would override the new strings.
+        data = json.dumps(dict(strings, __packed=True), ensure_ascii=False, separators=(",", ":"))
+        (dest / (lang + ".json")).write_text(data, encoding="utf-8")
+
+
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--missing", action="store_true")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--stage-assets", type=Path, help="copy assets with one dictionary per language")
+    group.add_argument("--pack", type=Path, help="write only the merged dictionaries")
+    args = parser.parse_args()
     errors = []
     dicts = check(errors)
     for e in errors:
         print("i18n: " + e)
-    if "--missing" in sys.argv:
+    if args.missing:
         lit = literals()
         for lang, d in sorted(dicts.items()):
             miss = sorted(s for s in lit if s not in d and (lang != "pt-BR" or s not in dicts.get("pt", {})))
@@ -123,6 +148,8 @@ def main():
     if errors:
         print("i18n: %d problem(s)" % len(errors))
         return 1
+    if args.stage_assets or args.pack:
+        stage(dicts, args.stage_assets or args.pack, bool(args.stage_assets))
     print("i18n: %d languages, no conflict between files, placeholders agree" % len(dicts))
     return 0
 

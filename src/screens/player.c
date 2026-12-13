@@ -898,8 +898,9 @@ static const char *fail_reason(void) {
       return T(form_touch() ? "This device can’t play this video’s sound (DTS or TrueHD)"
                             : "This TV can’t play this video’s sound (DTS or TrueHD)");
   if (tv_code(tv, 201, 201) || tv_code(tv, 203, 203) || strstr(tv, "Codec"))
-    return T(form_touch() ? "The video format isn’t supported by this device"
-                          : "The video format isn’t supported by this TV");
+    return FORM_SAYS(T("The video format isn’t supported by this TV"),
+                     T("The video format isn’t supported by this computer"),
+                     T("The video format isn’t supported by this device"));
   if (tv_code(tv, 202, 202))
     return T(form_touch() ? "The device couldn’t open the video" : "The TV couldn’t open the video");
   return T("Playback error");
@@ -1160,7 +1161,7 @@ static int sub_lang_shown(const char *lang) {
   if (!strcmp(mode, "custom")) {
     const cJSON *list = store_node("subsShownLanguages"), *entry;
     int any = 0;
-    cJSON_ArrayForEach(entry, cJSON_IsArray(list) ? list : NULL) {
+    cJSON_ArrayForEach(entry, (cJSON_IsArray(list) ? list : NULL)) {
       if (!cJSON_IsString(entry) || !*entry->valuestring)
         continue;
       any = 1;
@@ -1773,7 +1774,8 @@ static void load_ext_subs(int n) {
     int k = 0;
     char b[4096];
     snprintf(b, sizeof b, "%s", getenv("SB_PLAY_SUBS")); /* development: "url,url,..." as the external list */
-    for (char *u = strtok(b, ","); u && k < 16; u = strtok(NULL, ",")) {
+    char *tokenState = NULL;
+    for (char *u = strtok_r(b, ",", &tokenState); u && k < 16; u = strtok_r(NULL, ",", &tokenState)) {
       snprintf(l[k].lang, sizeof l[k].lang, "eng");
       snprintf(l[k].name, sizeof l[k].name, "English");
       snprintf(l[k].url, sizeof l[k].url, "%s", u);
@@ -6718,7 +6720,9 @@ static void on_best_done(const Stream *s, const BestRate *r, void *ud) {
       close_player(1, 0);
       return;
     }
-    fail(T("No stream suits this TV. Pick one from the list"));
+    fail(FORM_SAYS(T("No stream suits this TV. Pick one from the list"),
+                   T("No stream suits this computer. Pick one from the list"),
+                   T("No stream suits this device. Pick one from the list")));
     return;
   }
   fprintf(stderr, "[best] %s\n", r ? r->sum : "");
@@ -8432,7 +8436,8 @@ static void draw_mkv_line(const MkvLine *l, float bx, float by, int px, int weig
   snprintf(buf, sizeof buf, "%s", l->t);
   char *lp[12];
   int n = 0;
-  for (char *c = strtok(buf, "\n"); c && n < 12; c = strtok(NULL, "\n"))
+  char *tokenState = NULL;
+  for (char *c = strtok_r(buf, "\n", &tokenState); c && n < 12; c = strtok_r(NULL, "\n", &tokenState))
     lp[n++] = c;
   int an = l->an ? l->an : 2;
   float y = an >= 7   ? by
@@ -8597,7 +8602,8 @@ static void draw_subs(void) {
     }
     SC.lines = 0;
     snprintf(SC.buf, sizeof SC.buf, "%s", all);
-    for (char *c = strtok(SC.buf, "\n"); c && SC.lines < 12; c = strtok(NULL, "\n"))
+    char *tokenState = NULL;
+    for (char *c = strtok_r(SC.buf, "\n", &tokenState); c && SC.lines < 12; c = strtok_r(NULL, "\n", &tokenState))
       SC.lp[SC.lines++] = c;
     SC.mw = 0;
     for (int i = 0; i < SC.lines; i++)
@@ -10362,6 +10368,14 @@ static const float PH_RATES[6] = {
 }; /* a tap on Speed steps through them in this order */
 static int ph_rate_sync(void) {
   return video_set_rate(GS.holdOn || P.playHold.active ? 2 : PH_RATES[P.rateI]);
+}
+float player_cast_rate(void) {
+  if (!P.open || P.closing || !video_rate_supported())
+    return 1;
+  return GS.holdOn || P.playHold.active ? 2 : PH_RATES[P.rateI];
+}
+int player_cast_seekable(void) {
+  return P.open && !P.closing && !P.failed && P.live && dur() > 0;
 }
 #define PLAY_HOLD_S .45
 /* ---- Play/Pause hold: a short release toggles; a long press temporarily plays at 2x ---- */

@@ -10,6 +10,7 @@ on:
     paths:
       - "src/**"
       - "assets/**"
+      - "tools/i18n-check.py"
       - "third_party/**"
       - "tools/build.sh"
       - "tools/paths.sh"
@@ -17,6 +18,7 @@ on:
       - "tools/targets/ios.sh"
       - "tools/targets/tvos.sh"
       - "tools/apple/**"
+      - "tools/native-versions.sh"
       - "packaging/ios/**"
       - "packaging/tvos/**"
       - "tools/macos/**"
@@ -66,7 +68,7 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/ibuild
-          key: ibuild-${{ runner.os }}-${{ hashFiles('tools/apple/build-deps.sh', 'tools/apple/sdl-uiscene.patch') }}
+          key: ibuild-${{ runner.os }}-${{ hashFiles('tools/native-versions.sh', 'tools/apple/build-deps.sh', 'tools/apple/sdl-uiscene.patch') }}
       - name: Libraries (SDL2 with scenes, libmpv, OpenSSL 3.5, curl), for a phone and the simulator
         run: bash tools/apple/build-deps.sh ios
       - name: IPA for a phone
@@ -86,7 +88,7 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/ibuild
-          key: ibuild-tv-${{ runner.os }}-${{ hashFiles('tools/apple/build-deps.sh', 'tools/apple/sdl-uiscene.patch') }}
+          key: ibuild-tv-${{ runner.os }}-${{ hashFiles('tools/native-versions.sh', 'tools/apple/build-deps.sh', 'tools/apple/sdl-uiscene.patch') }}
       - name: Libraries (SDL2 with scenes, OpenSSL 3.5, curl, libmpv from MPVKit), for an Apple TV and the simulator
         run: bash tools/apple/build-deps.sh tvos
       - name: IPA for an Apple TV
