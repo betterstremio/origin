@@ -962,6 +962,11 @@ void cache_prune_start(int capMb) {
   pthread_t t;
   if (!pthread_create(&t, NULL, prune_run, NULL))
     pthread_detach(t);
+  else {
+    /* Keep pruning enabled even when the background scan cannot start. */
+    fprintf(stderr, "[cache] scanning on startup without a worker\n");
+    __atomic_store_n(&keptBytes, prune_dir(-1, 0), __ATOMIC_RELAXED);
+  }
 }
 int cache_room_start(long needBytes) {
   long fr = free_bytes();

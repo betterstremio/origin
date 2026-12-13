@@ -932,10 +932,15 @@ int main(int argc, char **argv) {
   /* data + the services */
   char p[1100];
   snprintf(p, sizeof p, "%s/cacert.pem", plat_asset_dir());
-  net_init(p);
+  int networkReady = net_init(p);
   cache_prune_start(SB_CACHE_MB);
   snprintf(p, sizeof p, "%s/cache", store_data_dir());
-  img_init(p);
+  if (!networkReady || !img_init(p)) {
+    const char *why = networkReady ? "Could not start image loading." : "Could not start network or file loading.";
+    fprintf(stderr, "[start] %s\n", why);
+    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Origin", why, win);
+    return 1;
+  }
   if (form_touch())
     img_set_draw_scale_up(form_density());
   else
