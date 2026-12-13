@@ -9,7 +9,8 @@
    convenience (len excludes the NUL) and is freed after the callback returns. */
 typedef void (*NetCb)(int status, const unsigned char *body, size_t len, void *ud);
 
-int net_init(const char *caBundlePath); /* caBundlePath may be NULL */
+/* caBundlePath may be NULL. 1 ready, 0 no libcurl (no network), -1 no workers */
+int net_init(const char *caBundlePath);
 unsigned net_get(const char *url, NetCb cb, void *ud);
 /* a file's size from one 1-byte range request (body = the byte count as text, status 0 when unknown); the body is never
  * read */

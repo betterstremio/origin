@@ -60,6 +60,8 @@ void player_next_art(const char *name, const char *poster, const char *bg,
 void player_play_at(const Stream *s, const char *type, const char *id, const char *vid, double pos);
 void player_cast(int cmd, double pos);
 int player_cast_state(double *pos, double *dur, char *title, int cap);
+float player_cast_rate(void); /* the speed the film plays at now: the chosen one, 2 while a hold boosts it, 1 where speed is not supported */
+int player_cast_seekable(void); /* 1 once the film has a timeline a seek is taken on (the same gate player_cast's seek uses) */
 char *player_cast_tracks(void); /* the subtitles and audio as a "tracks" message (malloc'd), NULL when nothing plays */
 void player_cast_track(const char *kind, const char *id, int ms);
 /* "sub" id|"off", "audio" id, "subdelay" ms: as a pick in the trays */ /* a film open, its picture up and paused */
