@@ -150,18 +150,7 @@ static void strip_ws(const char *in, char *out, size_t cap) {
   out[o] = 0;
 }
 static int write_file(const char *p, const char *data, size_t len) {
-  char tmp[1300];
-  snprintf(tmp, sizeof tmp, "%s.tmp", p);
-  FILE *f = fopen(tmp, "wb");
-  if (!f)
-    return 0;
-  size_t w = fwrite(data, 1, len, f);
-  fclose(f);
-  if (w != len) {
-    remove(tmp);
-    return 0;
-  }
-  return rename(tmp, p) == 0;
+  return store_write_atomic(p, data, len);
 }
 static char *read_file(const char *p, size_t *len) {
   FILE *f = fopen(p, "rb");

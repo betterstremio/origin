@@ -69,6 +69,17 @@ int main(int argc, char **argv) {
   CHECK(!state_has(d, "\"marker\":\"v1\""), "the worker has not saved the queued snapshot");
   CHECK(store_flush() && state_has(d, "\"marker\":\"v1\""), "flush persists a queued save before returning");
 
+  char keyPath[1300];
+  snprintf(keyPath, sizeof keyPath, "%s/test.key", d);
+  CHECK(store_write_atomic(keyPath, "old", 3), "write initial key");
+  CHECK(store_write_atomic(keyPath, "new", 3), "replace key");
+  FILE *key = fopen(keyPath, "rb");
+  char bytes[4] = { 0 };
+  CHECK(key && fread(bytes, 1, 3, key) == 3 && !strcmp(bytes, "new"), "replacement persisted");
+  if (key)
+    fclose(key);
+  CHECK(!store_write_atomic(d, "bad", 3), "cannot replace a directory");
+
   store_set("marker", "v2");
   SDL_Delay(1600);
   store_pump();
