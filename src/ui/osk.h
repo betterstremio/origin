@@ -11,6 +11,7 @@ typedef struct {
   int shown;
   Nudge nudge;
 } Osk;
+/* (where SB_KEYS_NEED_GAMEPAD is set, a Mac, it opens only while a gamepad is connected: the keyboard types) */
 void osk_open(Osk *k);
 void osk_close(Osk *k);
 /* keys: 1 handled; typed text appended to buf (cap), Backspace removes, OK on Done returns 2 */

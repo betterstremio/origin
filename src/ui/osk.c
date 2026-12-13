@@ -9,6 +9,7 @@
 #include "core/hit.h"
 #include "core/form.h"
 #include "platform/plat.h"
+#include "core/gamepad.h"
 #include <SDL2/SDL.h>
 
 static int nkbSeen; /* the keyboard was seen up since it was opened */
@@ -79,6 +80,10 @@ static void key_focus(int r, int c) {
   }
 }
 void osk_open(Osk *k) {
+#if SB_KEYS_NEED_GAMEPAD
+  if (plat_text_input() && !gamepad_connected())
+    return; /* a Mac: its keyboard types the field (the drawn one only with a gamepad, as Search has it) */
+#endif
   k->open = 1;
   k->r = 0;
   k->c = 0;
