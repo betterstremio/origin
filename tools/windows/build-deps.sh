@@ -10,6 +10,7 @@
 #   when the PC has none (video_win.c); mpv draws with Direct3D 11 there and never calls Vulkan
 # Output: $WB/deps/{include,lib,bin}. Sources are pinned and checked (needs 7z: apt install p7zip-full).
 set -euo pipefail
+source "$(dirname "${BASH_SOURCE[0]}")/../native-versions.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/../paths.sh"
 X=x86_64-w64-mingw32; CC="$X-gcc-posix"; CXX="$X-g++-posix"
 SRC="$WB/src"; O="$WB/deps"; mkdir -p "$SRC" "$O/include" "$O/lib" "$O/bin"
@@ -17,18 +18,18 @@ fetch() { # url sha256 file
   [ -f "$SRC/$3" ] || curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 -o "$SRC/$3" "$1"
   echo "$2  $SRC/$3" | sha256sum -c - >/dev/null || { echo "checksum mismatch: $3"; sha256sum "$SRC/$3"; exit 1; }
 }
-SDL_V=2.30.9; ZLIB_V=1.3.1; MBED_V=3.6.2; CURL_V=8.11.0; ELECTRON_V=43.8.3
-fetch https://github.com/libsdl-org/SDL/releases/download/release-$SDL_V/SDL2-$SDL_V.tar.gz 24b574f71c87a763f50704bbb630cbe38298d544a1f890f099a4696b1d6beba4 sdl.tgz
+ZLIB_V=1.3.1; ELECTRON_V=43.8.3
+fetch https://github.com/libsdl-org/SDL/releases/download/release-$SDL_V/SDL2-$SDL_V.tar.gz "$SDL_SHA256" sdl-$SDL_V.tgz
 fetch https://zlib.net/fossils/zlib-$ZLIB_V.tar.gz 9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23 zlib.tgz
-fetch https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-$MBED_V/mbedtls-$MBED_V.tar.bz2 8b54fb9bcf4d5a7078028e0520acddefb7900b3e66fec7f7175bb5b7d85ccdca mbedtls.tbz
-fetch https://curl.se/download/curl-$CURL_V.tar.xz db59cf0d671ca6e7f5c2c5ec177084a33a79e04c97e71cf183a5cdea235054eb curl.txz
+fetch https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-$MBED_V/mbedtls-$MBED_V.tar.bz2 "$MBED_SHA256" mbedtls-$MBED_V.tbz
+fetch https://curl.se/download/curl-$CURL_V.tar.xz "$CURL_SHA256" curl-$CURL_V.txz
 fetch https://github.com/electron/electron/releases/download/v$ELECTRON_V/electron-v$ELECTRON_V-win32-x64.zip 98efbd2d1c7bd44150c0aa800cd9ac5fefcefd2d44fd94958a95d6744d86c6de electron.zip
 VK_V=1.4.304
 fetch https://github.com/KhronosGroup/Vulkan-Headers/archive/refs/tags/v$VK_V.tar.gz 5e1a06b3f27e7581b55d1dea176fd97ee0a2f299406db2f437c1d2f297ceba5b vulkan-headers-$VK_V.tgz
 fetch https://github.com/KhronosGroup/Vulkan-Loader/archive/refs/tags/v$VK_V.tar.gz 368d8281604a3f4dee038bfcc55c44e305031ec67f6e3fdd50cdeb83586c99f9 vulkan-loader-$VK_V.tgz
 MPV_V=20261110; MPV_F=mpv-dev-x86_64-$MPV_V-git-a61f6c3abd.7z
 fetch https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/$MPV_V/$MPV_F f07b97a72f2394a7798d6e1d36d952bbfd63577e25cef051f716751ea5dc9688 mpv-dev.7z
-for p in sdl.tgz:SDL2-$SDL_V zlib.tgz:zlib-$ZLIB_V mbedtls.tbz:mbedtls-$MBED_V curl.txz:curl-$CURL_V; do
+for p in sdl-$SDL_V.tgz:SDL2-$SDL_V zlib.tgz:zlib-$ZLIB_V mbedtls-$MBED_V.tbz:mbedtls-$MBED_V curl-$CURL_V.txz:curl-$CURL_V; do
   IFS=: read -r f d <<<"$p"; [ -d "$SRC/$d" ] || tar -xf "$SRC/$f" -C "$SRC"; done
 
 TC="$WB/mingw.cmake"
@@ -44,22 +45,22 @@ set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
 set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
 T
 C=(-G Ninja -DCMAKE_TOOLCHAIN_FILE="$TC" -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$O" -DCMAKE_C_FLAGS="-O2")
-if [ ! -f "$O/lib/libSDL2.a" ]; then echo "== SDL2"
-  cmake -S "$SRC/SDL2-$SDL_V" -B "$WB/b/sdl" "${C[@]}" -DSDL_STATIC=ON -DSDL_SHARED=OFF -DSDL_TEST=OFF -DSDL_RENDER_D3D=OFF -DSDL_VULKAN=OFF >/dev/null
-  ninja -C "$WB/b/sdl" install >/dev/null; fi
+if [ ! -f "$O/lib/libSDL2.a" ] || [ "$(cat "$O/.sdl-version" 2>/dev/null || true)" != "$SDL_V" ]; then echo "== SDL2"
+  cmake -S "$SRC/SDL2-$SDL_V" -B "$WB/b/sdl-$SDL_V" "${C[@]}" -DSDL_STATIC=ON -DSDL_SHARED=OFF -DSDL_TEST=OFF -DSDL_RENDER_D3D=OFF -DSDL_VULKAN=OFF >/dev/null
+  ninja -C "$WB/b/sdl-$SDL_V" install >/dev/null; echo "$SDL_V" > "$O/.sdl-version"; fi
 if [ ! -f "$O/lib/libz.a" ]; then echo "== zlib"
   cmake -S "$SRC/zlib-$ZLIB_V" -B "$WB/b/zlib" "${C[@]}" >/dev/null
   ninja -C "$WB/b/zlib" install >/dev/null; cp "$O/lib/libzlibstatic.a" "$O/lib/libz.a"; rm -f "$O"/lib/libzlib.dll.a "$O"/bin/libzlib*.dll; fi
-if [ ! -f "$O/lib/libmbedtls.a" ]; then echo "== mbedTLS"
-  cmake -S "$SRC/mbedtls-$MBED_V" -B "$WB/b/mbed" "${C[@]}" -DENABLE_PROGRAMS=OFF -DENABLE_TESTING=OFF -DUSE_SHARED_MBEDTLS_LIBRARY=OFF -DMBEDTLS_FATAL_WARNINGS=OFF >/dev/null
-  ninja -C "$WB/b/mbed" install >/dev/null; fi
-if [ ! -f "$O/lib/libcurl.a" ] || [ ! -x "$O/bin/curl-config" ] || [ "$("$O/bin/curl-config" --ssl-backends)" != Schannel ]; then echo "== curl"
-  cmake -S "$SRC/curl-$CURL_V" -B "$WB/b/curl" "${C[@]}" -DBUILD_SHARED_LIBS=OFF -DBUILD_STATIC_LIBS=ON -DBUILD_CURL_EXE=OFF -DBUILD_TESTING=OFF -DBUILD_LIBCURL_DOCS=OFF -DBUILD_MISC_DOCS=OFF -DENABLE_CURL_MANUAL=OFF \
+if [ ! -f "$O/lib/libmbedtls.a" ] || [ "$(cat "$O/.mbed-version" 2>/dev/null || true)" != "$MBED_V" ]; then echo "== mbedTLS"
+  cmake -S "$SRC/mbedtls-$MBED_V" -B "$WB/b/mbed-$MBED_V" "${C[@]}" -DENABLE_PROGRAMS=OFF -DENABLE_TESTING=OFF -DUSE_SHARED_MBEDTLS_LIBRARY=OFF -DMBEDTLS_FATAL_WARNINGS=OFF >/dev/null
+  ninja -C "$WB/b/mbed-$MBED_V" install >/dev/null; echo "$MBED_V" > "$O/.mbed-version"; fi
+if [ ! -f "$O/lib/libcurl.a" ] || [ "$(cat "$O/.curl-version" 2>/dev/null || true)" != "$CURL_V" ] || [ ! -x "$O/bin/curl-config" ] || [ "$("$O/bin/curl-config" --ssl-backends)" != Schannel ]; then echo "== curl"
+  cmake -S "$SRC/curl-$CURL_V" -B "$WB/b/curl-$CURL_V" "${C[@]}" -DBUILD_SHARED_LIBS=OFF -DBUILD_STATIC_LIBS=ON -DBUILD_CURL_EXE=OFF -DBUILD_TESTING=OFF -DBUILD_LIBCURL_DOCS=OFF -DBUILD_MISC_DOCS=OFF -DENABLE_CURL_MANUAL=OFF \
     -DCURL_USE_MBEDTLS=OFF -DCURL_USE_SCHANNEL=ON -DCURL_USE_OPENSSL=OFF \
     -DZLIB_INCLUDE_DIR="$O/include" -DZLIB_LIBRARY="$O/lib/libz.a" \
     -DCURL_USE_LIBPSL=OFF -DCURL_USE_LIBSSH2=OFF -DUSE_NGHTTP2=OFF -DCURL_BROTLI=OFF -DCURL_ZSTD=OFF -DUSE_LIBIDN2=OFF -DUSE_WIN32_IDN=OFF -DCURL_DISABLE_LDAP=ON \
     -DENABLE_THREADED_RESOLVER=ON -DCURL_CA_BUNDLE=none -DCURL_CA_PATH=none -DCURL_DISABLE_SRP=ON >/dev/null
-  ninja -C "$WB/b/curl" install >/dev/null; fi
+  ninja -C "$WB/b/curl-$CURL_V" install >/dev/null; echo "$CURL_V" > "$O/.curl-version"; fi
 if [ ! -f "$O/lib/libGLESv2.dll.a" ]; then echo "== ANGLE (Electron $ELECTRON_V)"
   rm -rf "$WB/b/angle"; mkdir -p "$WB/b/angle"
   (cd "$WB/b/angle" && unzip -q -o "$SRC/electron.zip" libEGL.dll libGLESv2.dll LICENSES.chromium.html)
