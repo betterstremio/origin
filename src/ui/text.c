@@ -20,6 +20,7 @@
 #include <string.h>
 #include <strings.h>
 #include <math.h>
+#include <limits.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <dirent.h>
@@ -734,8 +735,16 @@ typedef struct {
 } Shaped;
 static void glyph_push(Shaped *s, Font *f, unsigned gid, float x, float y, int bold) {
   if (s->n == s->cap) {
-    s->cap = s->cap ? s->cap * 2 : 64;
-    s->g = realloc(s->g, s->cap * sizeof *s->g);
+    if (s->cap > INT_MAX / 2)
+      return;
+    int cap = s->cap ? s->cap * 2 : 64;
+    if ((size_t)cap > SIZE_MAX / sizeof *s->g)
+      return;
+    Glyph *glyphs = realloc(s->g, (size_t)cap * sizeof *glyphs);
+    if (!glyphs)
+      return;
+    s->g = glyphs;
+    s->cap = cap;
   }
   Glyph *g = &s->g[s->n++];
   g->font = f;
@@ -800,13 +809,19 @@ static float shape_tag(Shaped *out, const uint32_t *cps, int a, int b, int px, f
     out->g[i].gpx = (short)tpx;
     out->g[i].y = mid + capH / 2;
   }
-  out->box = realloc(out->box, (out->nbox + 1) * sizeof *out->box);
+  float advance = tw + 2 * pad + 2 * gap + tracking;
+  if (out->nbox == INT_MAX || (size_t)out->nbox >= SIZE_MAX / sizeof *out->box)
+    return advance;
+  Box *boxes = realloc(out->box, (out->nbox + 1) * sizeof *boxes);
+  if (!boxes)
+    return advance;
+  out->box = boxes;
   Box *bx = &out->box[out->nbox++];
   bx->x = pen + gap;
   bx->y = mid - h / 2;
   bx->w = tw + 2 * pad;
   bx->h = h;
-  return tw + 2 * pad + 2 * gap + tracking;
+  return advance;
 }
 static int strong_script(hb_script_t sc) {
   return sc && sc != HB_SCRIPT_COMMON && sc != HB_SCRIPT_INHERITED && sc != HB_SCRIPT_UNKNOWN;
@@ -818,6 +833,12 @@ static float shape_line(Shaped *out, const uint32_t *cps, int n, int px, int wei
   FriBidiCharType *types = malloc(n * sizeof *types);
   FriBidiBracketType *brk = malloc(n * sizeof *brk);
   FriBidiLevel *levels = malloc(n * sizeof *levels);
+  if (!types || !brk || !levels) {
+    free(types);
+    free(brk);
+    free(levels);
+    return 0;
+  }
   FriBidiParType base = shapeRtl ? FRIBIDI_PAR_RTL : FRIBIDI_PAR_LTR;
   fribidi_get_bidi_types((const FriBidiChar *)cps, n, types);
   /* Arabic UI: a line with no right-to-left letter at all (an addon's stream name, a Latin title) is laid out left to
@@ -847,6 +868,12 @@ static float shape_line(Shaped *out, const uint32_t *cps, int n, int px, int wei
     FriBidiLevel lv;
   } Run;
   Run *runs = malloc(n * sizeof *runs);
+  if (!runs) {
+    free(types);
+    free(brk);
+    free(levels);
+    return 0;
+  }
   int nr = 0;
   for (int i = 0; i < n;) {
     int j = cluster_end(cps, n, i), fid = pick_font(cps, i, j);
@@ -903,6 +930,9 @@ static float shape_line(Shaped *out, const uint32_t *cps, int n, int px, int wei
   /* visual order of the runs: reorder an index list by the runs' levels */
   FriBidiLevel *rl = malloc((nr + 1) * sizeof *rl);
   FriBidiStrIndex *map = malloc((nr + 1) * sizeof *map);
+  float pen = 0;
+  if (!rl || !map)
+    goto done;
   for (int r = 0; r < nr; r++) {
     rl[r] = runs[r].lv;
     map[r] = r;
@@ -910,7 +940,6 @@ static float shape_line(Shaped *out, const uint32_t *cps, int n, int px, int wei
   if (nr && !fribidi_reorder_line(0, types, nr, 0, base, rl, NULL, map))
     for (int r = 0; r < nr; r++)
       map[r] = r;
-  float pen = 0;
   for (int k = 0; k < nr; k++) {
     Run *r = &runs[map[k]];
     if (r->fid == FID_TAG) {
@@ -924,6 +953,7 @@ static float shape_line(Shaped *out, const uint32_t *cps, int n, int px, int wei
       continue;
     pen += shape_run(out, f, cps, r->a, r->b, r->lv & 1, px, tracking, pen, r->sc, weight >= 600 && f->fam >= FAM_FB);
   }
+done:
   free(types);
   free(brk);
   free(levels);
@@ -939,6 +969,10 @@ static float shape_line(Shaped *out, const uint32_t *cps, int n, int px, int wei
 static uint32_t *to_cps(const char *utf8, int *n, int clean) {
   int len = (int)strlen(utf8), i = 0, k = 0;
   uint32_t *c = malloc((len + 1) * sizeof *c);
+  if (!c) {
+    *n = 0;
+    return NULL;
+  }
   while (i < len) {
     int cp = text_utf8_decode((const unsigned char *)utf8, len, &i);
     if (cp < 0)
@@ -1150,7 +1184,9 @@ static unsigned char *raster_bitmap(Shaped *s, int px, int *ow, int *oh,
     w = 1;
   if (w > 4096)
     w = 4096;
-  unsigned char *bmp = calloc((size_t)w * hgt, 1);
+  unsigned char *bmp = calloc((size_t)w, (size_t)hgt);
+  if (!bmp)
+    return NULL;
   for (int i = 0; i < s->nbox; i++)
     raster_box(bmp, w, hgt, &s->box[i], s->box[i].x + 2, asc + s->box[i].y, px / 18.0f < 1 ? 1 : px / 18.0f);
   for (int i = 0; i < s->n; i++) {
@@ -1211,6 +1247,8 @@ static void upload_line(unsigned char *bmp, int w, int hgt, int asc, SbLine *out
 static int rasterise(Shaped *s, int px, SbLine *out, AtlasSlot *slot) {
   int w, h, asc;
   unsigned char *bmp = raster_bitmap(s, px, &w, &h, &asc);
+  if (!bmp)
+    return 0;
   upload_line(bmp, w, h, asc, out, slot);
   free(bmp);
   return 1;
@@ -1355,6 +1393,14 @@ static int text_ask(const char *key, unsigned h, const char *utf8, int px, int w
   q->key = strdup(key);
   q->hash = h;
   q->utf8 = strdup(utf8);
+  char *pending = strdup(key);
+  if (!q->key || !q->utf8 || !pending) {
+    free(q->key);
+    free(q->utf8);
+    free(pending);
+    pthread_mutex_unlock(&tmu);
+    return 0;
+  }
   q->px = px;
   q->weight = weight;
   q->rtl = uiRtl;
@@ -1364,7 +1410,7 @@ static int text_ask(const char *key, unsigned h, const char *utf8, int px, int w
   tqn++;
   pthread_cond_signal(&tcv);
   pthread_mutex_unlock(&tmu);
-  pend[npend].key = strdup(key);
+  pend[npend].key = pending;
   pend[npend].hash = h;
   npend++;
   return 1;
@@ -1381,7 +1427,7 @@ static void text_take(void) { /* the thread's finished lines into the cache (upl
     TRes *r = &got[i];
     pend_del(r->key, r->hash);
     int slot;
-    if (!cache_find(r->key, r->hash, &slot) &&
+    if (r->bmp && !cache_find(r->key, r->hash, &slot) &&
         !(cacheCount >= CACHE_N - 8 || slot < 0 ? (cache_evict(), cache_find(r->key, r->hash, &slot), slot < 0) : 0)) {
       SbLine line = { 0 };
       AtlasSlot aslot;
@@ -1501,7 +1547,13 @@ static const SbLine *text_line_(const char *utf8, int px, int weight, float trac
   }
   SbLine line = { 0 };
   AtlasSlot aslot;
-  rasterise(&s, spx, &line, &aslot);
+  char *key = strdup(keybuf);
+  if (!key || !rasterise(&s, spx, &line, &aslot)) {
+    free(key);
+    shaped_free(&s);
+    free(cps);
+    return NULL;
+  }
   line.width = s.width / sscale;
   line.w = (int)ceilf(line.w / sscale);
   line.h = (int)ceilf(line.h / sscale);
@@ -1510,7 +1562,7 @@ static const SbLine *text_line_(const char *utf8, int px, int weight, float trac
   shaped_free(&s);
   free(cps);
   e = &cache[slot];
-  e->key = strdup(keybuf);
+  e->key = key;
   e->hash = h;
   e->line = line;
   e->lastUse = frameNo;
@@ -1611,6 +1663,12 @@ static int wrap_lines(const char *utf8, float maxW, int maxLines, int px, int we
   int at = 0, nl = 0;
   *ellipsisLast = 0;
   int *cand = malloc((n + 1) * sizeof *cand);
+  if (!cand) {
+    free(cps);
+    if (pageEnd)
+      *pageEnd = 0;
+    return 0;
+  }
   while (at < n && nl < maxLines) {
     while (at < n && cps[at] == ' ')
       at++;
@@ -1723,13 +1781,22 @@ static int wrap_cached(const char *utf8, float maxW, int maxLines, int px, int w
     size_t total = 0;
     for (int i = 0; i < nl; i++)
       total += strlen(tmp[i]) + 1;
+    char *key = strdup(k), *buf = malloc(total ? total : 1);
+    if (!key || !buf) {
+      free(key);
+      free(buf);
+      *ell = e;
+      for (int i = 0; i < nl; i++)
+        lines[i] = tmp[i];
+      return nl;
+    }
     free(w->key);
     free(w->buf);
-    w->key = strdup(k);
+    w->key = key;
     w->hash = h;
     w->nl = nl;
     w->ell = e;
-    w->buf = malloc(total ? total : 1);
+    w->buf = buf;
     char *b = w->buf;
     for (int i = 0; i < nl; i++) {
       size_t L = strlen(tmp[i]) + 1;
