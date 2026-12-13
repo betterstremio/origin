@@ -52,6 +52,25 @@ static int main_display_lines(void) {
     CGDisplayModeRelease(m);
   return h;
 }
+/* The short side, in pixels, of the largest display connected at the start: a MacBook with a 4K TV or monitor
+   beside it plays 4K streams, as the window can be on either (not only the main display's lines) */
+static int largest_display_lines(void) {
+  CGDirectDisplayID ids[16];
+  uint32_t n = 0;
+  int best = 0;
+  if (CGGetActiveDisplayList(16, ids, &n) != kCGErrorSuccess)
+    n = 0;
+  for (uint32_t i = 0; i < n; i++) {
+    CGDisplayModeRef m = CGDisplayCopyDisplayMode(ids[i]);
+    if (!m)
+      continue;
+    int w = (int)CGDisplayModeGetPixelWidth(m), h = (int)CGDisplayModeGetPixelHeight(m), s = w < h ? w : h;
+    CGDisplayModeRelease(m);
+    if (s > best)
+      best = s;
+  }
+  return best > 0 ? best : main_display_lines();
+}
 
 void plat_pre_init(const char *appId) {
   SDL_SetHint(SDL_HINT_VIDEO_ALLOW_SCREENSAVER, "1"); /* a desktop's display may sleep while nothing plays */
@@ -84,8 +103,9 @@ void plat_pre_init(const char *appId) {
   }
   applog_start(dataDir);
   { /* what the screen and decoders can do, for choosing streams (best.c): mpv decodes everything in software if it
-       must, so only the screen limits the size; HDR is tone-mapped to SDR for now */
-    int lines = main_display_lines();
+       must, so only the screen limits the size (the largest one connected: the window can go to any); HDR is
+       tone-mapped to SDR for now */
+    int lines = largest_display_lines();
     char caps[160];
     snprintf(caps, sizeof caps, "maxRes=%d,hdr=0,dv=0,av1=1,dts=1,truehd=1,ac3=1,eac3=1", lines >= 1440 ? 2160 : 1080);
     setenv("SB_TVCAPS", caps, 0);

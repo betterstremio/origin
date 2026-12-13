@@ -161,6 +161,25 @@ static LONG WINAPI on_fault(EXCEPTION_POINTERS *x) { /* a fault nobody turned in
   return prevFilter ? prevFilter(x) : EXCEPTION_CONTINUE_SEARCH;
 }
 
+/* The short side, in pixels, of the largest screen connected at the start: a laptop's 1080p panel with a 4K TV or
+   monitor beside it plays 4K streams, as the window can be on either (not only the main screen's lines) */
+static BOOL CALLBACK screen_lines(HMONITOR m, HDC dc, LPRECT r, LPARAM best) {
+  (void)dc;
+  (void)r;
+  MONITORINFO mi = { sizeof mi };
+  if (GetMonitorInfoW(m, &mi)) {
+    int w = mi.rcMonitor.right - mi.rcMonitor.left, h = mi.rcMonitor.bottom - mi.rcMonitor.top, s = w < h ? w : h;
+    if (s > *(int *)best)
+      *(int *)best = s;
+  }
+  return TRUE;
+}
+static int largest_screen_lines(void) {
+  int lines = 0;
+  EnumDisplayMonitors(NULL, NULL, screen_lines, (LPARAM)&lines);
+  return lines > 0 ? lines : GetSystemMetrics(SM_CYSCREEN);
+}
+
 void plat_pre_init(const char *appId) {
   _fmode = _O_BINARY; /* files read and written byte for byte, never with line ends translated */
   SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2); /* (the manifest says so too) */
@@ -239,8 +258,9 @@ void plat_pre_init(const char *appId) {
   }
   applog_start(dataDir);
   { /* what the screen and decoders can do, for choosing streams (best.c): mpv decodes everything in software if it
-       must, so only the screen limits the size; HDR is tone-mapped to SDR for now */
-    int lines = GetSystemMetrics(SM_CYSCREEN);
+       must, so only the screen limits the size (the largest one connected: the window can go to any); HDR is
+       tone-mapped to SDR for now */
+    int lines = largest_screen_lines();
     char caps[160];
     snprintf(caps, sizeof caps, "maxRes=%d,hdr=0,dv=0,av1=1,dts=1,truehd=1,ac3=1,eac3=1", lines >= 1440 ? 2160 : 1080);
     if (!getenv("SB_TVCAPS"))
