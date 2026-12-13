@@ -69,6 +69,9 @@ void app_init(void);
 int app_away(void); /* the process is behind another app, hidden, minimised or screen-off */
 void app_away_set(int away); /* platform lifecycle input; the transition is handled on the app thread */
 int app_away_take_input_leave(void); /* 1 once, before queued input is filtered, for touch cleanup */
+/* 1 for an input event (its SDL timestamp) made before the app last went to the back: it was queued while the app was
+   leaving and may still be there when the app is back, and a half gesture must not start from it */
+int app_away_input_stale(unsigned stamp);
 int app_away_take_leave(void); /* 1 once for each transition to away */
 void app_away_tick(void); /* stop private playback once, before the away loop waits */
 void app_register(Scr s, Screen *sc);
@@ -231,6 +234,7 @@ int app_ptr_hovers(void (*focus)(int, int),
                    int a); /* the pointer is over the element with that focus callback and first value */
 
 /* ---- toast / notices ---- */
+void notice_card(float x, float y, float w, float h);
 void toast(const char *msg, int ms, const char *key);
 void exit_ask(void);
 /* an editing command (ui/tedit.h) from the platform: the keyboard's caret keys and the menu bar's Edit items. 1 = a

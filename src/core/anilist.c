@@ -263,7 +263,7 @@ void anilist_meta_line(const AlFacts *f, const char *imdb, char *out, size_t cap
   if (f->year)
     o += (size_t)snprintf(head + o, sizeof head - o, "%s%d", o ? "   " : "", f->year);
   size_t w = (size_t)snprintf(out, cap, "%s", head);
-  const char *seg[3] = { ep, f->ng ? f->genres[0] : "", f->studio };
+  const char *seg[3] = { ep, f->ng ? T(f->genres[0]) : "", f->studio };
   for (int i = 0; i < 3; i++)
     if (seg[i][0] && w + 2 < cap)
       w += (size_t)snprintf(out + w, cap - w, "\x1f%s", seg[i]);
