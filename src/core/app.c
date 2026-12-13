@@ -585,6 +585,11 @@ static void toast_tick(float dt) {
     tween_to(&toastA, 0, 0.3f, EASE_CSS_EASE);
   }
 }
+void notice_card(float x, float y, float w, float h) {
+  gfx_shadow(x, y + 16, w, h, 18, 40, BLACK_A(115));
+  gfx_rrect(x, y, w, h, 18, RGB(34, 34, 36));
+  gfx_ring(x, y, w, h, 18, 1, WHITE_A(15));
+}
 static void toast_draw(void) {
   float a = toastA.v;
   if (a <= 0.001f)
@@ -610,9 +615,7 @@ static void toast_draw(void) {
     return;
   }
   gfx_opacity_push(a);
-  gfx_shadow(x, y + 16, w, h, 18, 40, BLACK_A(115));
-  gfx_rrect(x, y, w, h, 18, RGB(34, 34, 36)); /* neutral grey (was violet) */
-  gfx_ring(x, y, w, h, 18, 1, WHITE_A(15));
+  notice_card(x, y, w, h);
   float cx = rtl ? x + w - 28 : x + 28; /* the pen: left to right, or right to left */
   if (toastKind) {
     float ix = rtl ? cx + 6 - 26 : cx - 6, iy = y + h / 2 - 13;
@@ -2658,7 +2661,12 @@ void app_away_set(int away) {
   if (away && !old) {
     SDL_AtomicSet(&awayLeave, 1);
     SDL_AtomicSet(&awayInputLeave, 1);
+    touch_cutoff_set(SDL_GetTicks());
   }
+}
+
+int app_away_input_stale(unsigned stamp) {
+  return touch_cutoff_stale(stamp);
 }
 
 int app_away_take_input_leave(void) {
@@ -2671,7 +2679,10 @@ int app_away_take_leave(void) {
 
 void app_away_tick(void) {
   if (app_away_take_leave() || (app_away() && !awayHandled)) {
+    player_key_cancel(); /* the player does not tick while away */
     int stream = player_away();
+    if (!store_flush()) /* the system may end an app in the back without a word: progress and settings are on the disk first */
+      fprintf(stderr, "[life] away: the state could not be saved\n");
     btr_release();
     phone_peek_shut_now();
     saver_stop();

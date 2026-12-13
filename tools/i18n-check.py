@@ -51,6 +51,17 @@ def load(path, errors):
     return {k: v for k, v in d.items() if isinstance(v, str)}
 
 
+PLURAL = re.compile(r"^(.*)#([a-z]+)$")
+
+
+def plural_of(key):
+    """('{n} years ago', 'few') for '{n} years ago#few'; (key, '') for a plain string; cat '?' for an unknown one"""
+    m = PLURAL.match(key)
+    if not m:
+        return key, ""
+    return m.group(1), m.group(2) if m.group(2) in ("zero", "one", "two", "few", "many") else "?"
+
+
 def check(errors):
     dicts = {}
     for lang in languages():
@@ -67,13 +78,20 @@ def check(errors):
                 merged[k] = v
         dicts[lang] = merged
         for k, v in merged.items():
-            if v and sorted(PH.findall(k)) != sorted(PH.findall(v)):
+            base, cat = plural_of(k)
+            if cat == "?":
+                errors.append("%s: %r has no known plural category (#zero #one #two #few #many)" % (lang, k))
+            if v and cat in ("zero", "one", "two"):
+                # a form for exactly 0, 1 or 2 may say the number in words: it keeps only what the English text asks
+                if not set(PH.findall(v)) <= set(PH.findall(base)):
+                    errors.append("%s: %r has other placeholders in %r" % (lang, k, v))
+            elif v and sorted(PH.findall(base)) != sorted(PH.findall(v)):
                 errors.append("%s: %r has other placeholders in %r" % (lang, k, v))
     return dicts
 
 
 def literals():
-    pat = re.compile(r'\bT1?\(\s*((?:"(?:[^"\\]|\\.)*"\s*)+)')
+    pat = re.compile(r'\bT[1n]?\(\s*((?:"(?:[^"\\]|\\.)*"\s*)+)')
     out = collections.defaultdict(set)
     for p in glob.glob(os.path.join(ROOT, "src", "**", "*.[chm]"), recursive=True):
         if "jpeg62" in p:
