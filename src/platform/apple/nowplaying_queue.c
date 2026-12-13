@@ -1,25 +1,32 @@
 #include "platform/apple/nowplaying_queue.h"
 #include <pthread.h>
-#include <string.h>
 
 static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
 static NpqCommand queued[NPQ_SIZE];
 static unsigned queueCount;
-static int accepting;
+static int accepting, seeking;
+
+static int needs_timeline(NpqKind kind) {
+  return kind == NPQ_SKIP_BACK || kind == NPQ_SKIP_FWD || kind == NPQ_SEEK;
+}
 
 int npq_note(NpqKind kind, double position) {
   pthread_mutex_lock(&mu);
-  int ok = accepting && queueCount < NPQ_SIZE;
+  int ok = accepting && (seeking || !needs_timeline(kind)) && queueCount < NPQ_SIZE;
   if (ok)
     queued[queueCount++] = (NpqCommand){ kind, position };
   pthread_mutex_unlock(&mu);
   return ok;
 }
 
-unsigned npq_take(NpqCommand out[NPQ_SIZE], int allow) {
+unsigned npq_take(NpqCommand out[NPQ_SIZE], int allow, int seekable) {
   pthread_mutex_lock(&mu);
-  unsigned count = allow && accepting ? queueCount : 0;
-  memcpy(out, queued, count * sizeof *out);
+  unsigned count = 0;
+  if (allow)
+    for (unsigned i = 0; i < queueCount; i++)
+      if (seekable || !needs_timeline(queued[i].kind))
+        out[count++] = queued[i];
+  seeking = seekable;
   queueCount = 0;
   accepting = allow;
   pthread_mutex_unlock(&mu);

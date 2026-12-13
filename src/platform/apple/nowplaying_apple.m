@@ -14,11 +14,6 @@
 #include <string.h>
 
 static int started;
-static int seekOk; /* the film has a timeline a seek is taken on (set by the tick, read by the system's threads) */
-static int seek_ok(void) {
-  return __atomic_load_n(&seekOk, __ATOMIC_ACQUIRE);
-}
-
 static MPRemoteCommandHandlerStatus note(NpqKind kind, double position) {
   return npq_note(kind, position) ? MPRemoteCommandHandlerStatusSuccess : MPRemoteCommandHandlerStatusCommandFailed;
 }
@@ -61,14 +56,12 @@ void nowplaying_init(void) {
   c.skipBackwardCommand.preferredIntervals = @[ @(NPQ_SKIP_S) ];
   c.skipForwardCommand.preferredIntervals = @[ @(NPQ_SKIP_S) ];
   [c.skipBackwardCommand addTargetWithHandler:^MPRemoteCommandHandlerStatus(MPRemoteCommandEvent *e) {
-    return seek_ok() ? note(NPQ_SKIP_BACK, 0) : MPRemoteCommandHandlerStatusNoActionableNowPlayingItem;
+    return note(NPQ_SKIP_BACK, 0);
   }];
   [c.skipForwardCommand addTargetWithHandler:^MPRemoteCommandHandlerStatus(MPRemoteCommandEvent *e) {
-    return seek_ok() ? note(NPQ_SKIP_FWD, 0) : MPRemoteCommandHandlerStatusNoActionableNowPlayingItem;
+    return note(NPQ_SKIP_FWD, 0);
   }];
   [c.changePlaybackPositionCommand addTargetWithHandler:^MPRemoteCommandHandlerStatus(MPRemoteCommandEvent *e) {
-    if (!seek_ok())
-      return MPRemoteCommandHandlerStatusNoActionableNowPlayingItem;
     if (![e isKindOfClass:[MPChangePlaybackPositionCommandEvent class]])
       return MPRemoteCommandHandlerStatusCommandFailed;
     double position = ((MPChangePlaybackPositionCommandEvent *)e).positionTime;
@@ -88,7 +81,6 @@ static void commands_enable(int on) {
 /* skip and scrub are separate: on only while the film can be sought (not while it loads) */
 static void seek_commands_enable(int on) {
   MPRemoteCommandCenter *c = [MPRemoteCommandCenter sharedCommandCenter];
-  __atomic_store_n(&seekOk, on, __ATOMIC_RELEASE);
   c.skipBackwardCommand.enabled = c.skipForwardCommand.enabled = c.changePlaybackPositionCommand.enabled = on;
 }
 
@@ -108,7 +100,7 @@ void nowplaying_tick(int away) {
   int allow = on && !away;
   int seekable = allow && state >= 2 && state <= 3 && player_cast_seekable();
   NpqCommand cmds[NPQ_SIZE];
-  unsigned count = npq_take(cmds, allow);
+  unsigned count = npq_take(cmds, allow, seekable);
   if (allow != commandsOn) {
     commandsOn = allow;
     commands_enable(allow);
