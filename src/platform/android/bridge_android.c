@@ -1,4 +1,5 @@
 #include "platform/plat.h"
+#include "platform/mem.h"
 #include <SDL2/SDL.h>
 #include <jni.h>
 #include <stdio.h>
@@ -219,6 +220,13 @@ JNIEXPORT void JNICALL Java_tv_stremioorigin_app_MainActivity_nativeTouchCancel(
   SDL_zero(ev);
   ev.type = (Uint32)t;
   SDL_PushEvent(&ev);
+}
+/* MainActivity.onTrimMemory (the app running low on memory, or in the back and next to be ended): on the UI thread */
+JNIEXPORT void JNICALL Java_tv_stremioorigin_app_MainActivity_nativeTrimMemory(JNIEnv *e, jclass c, jint level) {
+  (void)e;
+  (void)c;
+  fprintf(stderr, "[life] the system asked for memory back (level %d)\n", (int)level);
+  plat_mem_warning();
 }
 unsigned plat_touch_cancel_event(void) {
   int t = SDL_AtomicGet(&touchCancelEv);

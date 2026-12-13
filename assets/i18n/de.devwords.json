@@ -1,0 +1,20 @@
+{
+  "Off on this computer only": "Nur auf diesem Computer aus",
+  "Off on this device only": "Nur auf diesem Gerät aus",
+  "Play picks a stream for this computer and your internet speed": "Abspielen wählt eine Quelle passend zu diesem Computer und deiner Internetgeschwindigkeit",
+  "Play starts the best stream for this device and your internet speed": "Abspielen startet den besten Stream für dieses Gerät und deine Internetgeschwindigkeit",
+  "For debugging: this computer's log can be read from your home network while this is on": "Zum Debuggen: Das Log dieses Computers kann aus deinem Heimnetz gelesen werden, solange das an ist",
+  "For debugging: this device's log can be read from your home network while this is on": "Zum Debuggen: Das Log dieses Geräts kann aus deinem Heimnetz gelesen werden, solange das an ist",
+  "The video format isn’t supported by this computer": "Das Videoformat wird von diesem Computer nicht unterstützt",
+  "No stream suits this computer. Pick one from the list": "Kein Stream passt zu diesem Computer. Wähle einen aus der Liste",
+  "No stream suits this device. Pick one from the list": "Kein Stream passt zu diesem Gerät. Wähle einen aus der Liste",
+  "Best fit for this computer": "Am besten für diesen Computer",
+  "Above your screen’s {r}": "Über der {r} deines Bildschirms",
+  "DTS sound: this computer can’t play it": "DTS-Ton: dieser Computer kann ihn nicht abspielen",
+  "DTS sound: this device can’t play it": "DTS-Ton: dieses Gerät kann ihn nicht abspielen",
+  "Your computer": "Dein Computer",
+  "Your device": "Dein Gerät",
+  "Their picture is converted on this computer so it shows in Dolby Vision, not HDR10": "Ihr Bild wird auf diesem Computer umgewandelt und erscheint in Dolby Vision statt HDR10",
+  "Their picture is converted on this device so it shows in Dolby Vision, not HDR10": "Ihr Bild wird auf diesem Gerät umgewandelt und erscheint in Dolby Vision statt HDR10",
+  "Try remuxing when the screen does not report HDR": "Remuxen versuchen, wenn der Bildschirm kein HDR meldet"
+}

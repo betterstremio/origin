@@ -151,18 +151,7 @@ static void strip_ws(const char *in, char *out, size_t cap) {
   out[o] = 0;
 }
 static int write_file(const char *p, const char *data, size_t len) {
-  char tmp[1300];
-  snprintf(tmp, sizeof tmp, "%s.tmp", p);
-  FILE *f = fopen(tmp, "wb");
-  if (!f)
-    return 0;
-  size_t w = fwrite(data, 1, len, f);
-  fclose(f);
-  if (w != len) {
-    remove(tmp);
-    return 0;
-  }
-  return rename(tmp, p) == 0;
+  return store_write_atomic(p, data, len);
 }
 static char *read_file(const char *p, size_t *len) {
   return file_read_all(p, 8 * 1024 * 1024, len);
@@ -206,7 +195,7 @@ static cJSON *tmdb_get(const char *path, const char *k, int *st) {
   return j; /* a worker thread: parsed here */
 }
 /* a key checked against TMDB before it is kept (a worker or the server thread: it waits on the network); src "" the
-   user's own, "nuvio" from the account. TK_KEPT, TK_BAD (TMDB refused it, or not a key at all) or TK_NET */
+   user's own, "nuvio" from the account. TK_KEPT, TK_BAD (TMDB refused it, or not a key at all) TK_NET or TK_SAVE */
 static int key_try(const char *raw, const char *src) {
   char k[420];
   strip_ws(raw, k, sizeof k);
@@ -220,7 +209,7 @@ static int key_try(const char *raw, const char *src) {
   if (st != 200)
     return TK_NET;
   if (!write_file(keyPath, k, strlen(k)))
-    return TK_NET;
+    return TK_SAVE;
   if (src[0])
     write_file(srcPath, src, strlen(src));
   else
@@ -233,10 +222,10 @@ static int key_try(const char *raw, const char *src) {
   return TK_KEPT;
 }
 /* the key page's Save (server thread) */
-/* the phone page's answer: 1 kept, 0 refused by TMDB, -1 TMDB did not answer (a network or an ISP block, not the key) */
+/* the phone page's answer: 1 kept, 0 refused by TMDB, -2 local write failed, -1 TMDB did not answer (a network or an ISP block, not the key) */
 static int key_from_phone(const char *raw) {
   int r = key_try(raw, "");
-  return r == TK_KEPT ? 1 : r == TK_NET ? -1 : 0;
+  return r == TK_KEPT ? 1 : r == TK_SAVE ? -2 : r == TK_NET ? -1 : 0;
 }
 typedef struct {
   char k[420], src[8];
@@ -247,6 +236,7 @@ static void *offer_thread(void *a) {
   checkSt = key_try(o->k, o->src);
   fprintf(stderr, "[tmdb] %s key: %s\n", o->src[0] ? o->src : "pasted",
           checkSt == TK_KEPT  ? "kept"
+          : checkSt == TK_SAVE ? "could not save the key"
           : checkSt == TK_BAD ? "refused by TMDB"
                               : "TMDB did not answer");
   free(o);

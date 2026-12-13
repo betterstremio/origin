@@ -315,7 +315,7 @@ void nv_scope(int index, char *out, size_t cap) { /* the file names of a profile
   o[k] = 0;
   snprintf(out, cap, "nv-%s-p%d", o, index);
 }
-void nv_logout(void) {
+int nv_logout(void) {
   if (store_get("nvAccess", NULL) && !lost)
     post("/auth/v1/logout", NULL, BEAR_USER, NULL, NULL);
   static const char *const k[] = { "nvAccess",  "nvRefresh", "nvExp",    "nvUser",  "nvProfiles",
@@ -327,11 +327,11 @@ void nv_logout(void) {
       store_remove(SCOPED[i]); /* (the languages in use stay: a preference of the TV's too, not the account's data) */
   syncGen++;
   store_scope_forget("nv-");
-  store_flush();
-  store_forget_copies(); /* (the old copies of state.json keep the session) */
+  int saved = store_sign_out();
   lost = 0;
   lib_invalidate();
   recs_account_changed();
+  return saved;
 }
 
 /* ---- two services on one device ---------------------------------------------------------------- */

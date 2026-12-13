@@ -1,0 +1,5 @@
+{
+  "This computer cannot find the servers. Check the network and its DNS settings.": "Cet ordinateur ne trouve pas les serveurs. Vérifie le réseau et ses réglages DNS.",
+  "The secure connection failed. Check the date and time of this computer.": "La connexion sécurisée a échoué. Vérifie la date et l’heure de cet ordinateur.",
+  "The connection failed. Check that the network works on this computer.": "La connexion a échoué. Vérifie que le réseau fonctionne sur cet ordinateur."
+}

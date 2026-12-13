@@ -369,9 +369,16 @@ static void job_free(Job *j) {
 }
 static void job_fail(Job *j) {
   if (j->kind == JK_ROW) {
-    ItemList *l = calloc(1, sizeof *l);
-    l->total = -1;
-    j->cb(l, 0, j->ud);
+    /* The failed job already owns enough storage for the callback's empty list.
+       A rejected request may mean even a small allocation would fail. */
+    _Static_assert(sizeof(Job) >= sizeof(ItemList), "job must fit the failure result");
+    AlCb cb = j->cb;
+    void *ud = j->ud;
+    free(j->body);
+    ItemList *l = (void *)j;
+    *l = (ItemList){ .total = -1 };
+    cb(l, 0, ud);
+    return;
   } else if (j->kind == JK_INFO)
     j->icb(NULL, 0, j->ud);
   else
@@ -458,7 +465,8 @@ static void on_net(int status, const unsigned char *body, size_t len, void *ud) 
     char p[1100];
     j->stale = 1;
     cache_path(j, p, sizeof p);
-    net_file(p, on_file, j);
+    if (!net_file(p, on_file, j))
+      on_file(0, NULL, 0, j);
     return;
   }
   job_fail(j);
@@ -494,20 +502,26 @@ static void pump(void) {
     }
     al_requests++;
     stamps[nstamps++] = now;
-    net_post_hdr_t(AL_URL, j->body, "application/json", "Accept: application/json", 20000, on_net, j);
+    if (!net_post_hdr_t(AL_URL, j->body, "application/json", "Accept: application/json", 20000, on_net, j))
+      on_net(0, NULL, 0, j);
   }
 }
 static unsigned submit(Job *j, const char *query, const char *vars) {
   size_t n = strlen(query) + strlen(vars) + 40;
-  j->body = malloc(n);
-  snprintf(j->body, n, "{\"query\":\"%s\",\"variables\":%s}", query, vars);
-  j->hash = fnv(j->body);
   j->id = ++ids;
   unsigned id = j->id;
+  j->body = malloc(n);
+  if (!j->body) {
+    job_fail(j);
+    return id;
+  }
+  snprintf(j->body, n, "{\"query\":\"%s\",\"variables\":%s}", query, vars);
+  j->hash = fnv(j->body);
   if (j->ttl > 0 && cache_age_ok(j, 0)) {
     char p[1100];
     cache_path(j, p, sizeof p);
-    net_file(p, on_file, j);
+    if (!net_file(p, on_file, j))
+      on_file(0, NULL, 0, j);
   } else {
     enqueue(j);
     pump();

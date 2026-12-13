@@ -248,8 +248,12 @@ static void restored_and_forgotten(const char *base) {
   put(d, "state.json.unreadable", keep);
   store_init(d);
   store_remove("authKey");
-  store_flush();
-  store_forget_copies();
+  snprintf(p, sizeof p, "%s/state.json", d);
+  remove(p);
+  mkdir(p, 0700);
+  CHECK(!store_sign_out(), "sign-out reports a failed replacement");
+  rmdir(p);
+  CHECK(store_flush(), "the signed-out state stays pending");
   CHECK(!exists(d, "state.json.bak") && !exists(d, "state.json.corrupt") && !exists(d, "state.json.unreadable"),
         "a sign-out removes state.json.bak, .corrupt and .unreadable");
   CHECK(has(d, "state.json", "{\"uiLang\":\"de\"}"), "state.json stays, without the key");
