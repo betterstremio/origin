@@ -26,6 +26,7 @@ static int ready(JNIEnv *e) {
   mPoll = (*e)->GetStaticMethodID(e, upd, "poll", "()Ljava/lang/String;");
   if (!mStart || !mPoll) {
     (*e)->ExceptionClear(e);
+    (*e)->DeleteGlobalRef(e, upd); /* (asked again at the next poll: one reference each time otherwise) */
     upd = NULL;
     return 0;
   }
