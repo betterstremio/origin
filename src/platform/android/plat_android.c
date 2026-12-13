@@ -175,6 +175,8 @@ int plat_map_key(const SDL_KeyboardEvent *e) {
     return K_BACK;
   case SDL_SCANCODE_AUDIOPLAY:
     return K_PLAYPAUSE;
+  case SDL_SCANCODE_EJECT: /* MainActivity sends a remote's dedicated Play key as Eject (SDL has no name for Play) */
+    return K_PLAY;
   case SDL_SCANCODE_AUDIOSTOP:
   case SDL_SCANCODE_STOP:
     return K_STOP;
@@ -210,6 +212,8 @@ int plat_map_key(const SDL_KeyboardEvent *e) {
   case SDLK_AUDIOPLAY:
   case SDLK_SPACE:
     return K_PLAYPAUSE;
+  case SDLK_EJECT: /* (the same, when only the key code is read) */
+    return K_PLAY;
   case SDLK_PAUSE:
     return K_PAUSE;
   case SDLK_AUDIOSTOP:
