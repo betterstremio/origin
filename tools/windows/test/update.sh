@@ -63,17 +63,29 @@ json.dump({"guideSeen": "1", "whatsNewSeen": wn}, open(sys.argv[1], "w", encodin
 PY
 export SB_DATA="$(cygpath -m "$T/data")" SB_UPD_GH="http://127.0.0.1:$PORT/releases.json" SB_UPD_AUTOINSTALL=1 SB_SKIP_LOGIN=1 SB_TOPMOST=1 SB_WINDOW=1280x720 SB_MUTE=1 SB_NO_MPV=1
 "$INST/Origin.exe" </dev/null >/dev/null 2> "$T/first.log" &
+# the ids of Origin.exe running from this install path (the app being updated now, then the one setup opens again)
+origin_ids() {
+  powershell -NoProfile -Command "(Get-Process Origin -ErrorAction SilentlyContinue | Where-Object { \$_.Path -eq '$(cygpath -w "$INST/Origin.exe")' }).Id" | tr -d '\r' | sort
+}
+for i in $(seq 1 20); do sleep 0.5; OLD_IDS="$(origin_ids)"; [ -n "$OLD_IDS" ] && break; done
 for i in $(seq 1 60); do sleep 1; grep -q "\"version\": \"$NEXT\"" "$INST/appinfo.json" 2>/dev/null && break; done
 grep -q "handed to the installer" "$T/first.log" && ok "downloaded, checksum matched, installer started" || bad "update hand-over ($(grep '\[update\]' "$T/first.log" | tail -1))"
 grep -q "\"version\": \"$NEXT\"" "$INST/appinfo.json" && ok "version $NEXT installed over it" || bad "new version installed"
+# appinfo.json shows up while setup is still unpacking; the obsolete files go after that. Setup is finished when it has
+# opened Origin again: an Origin.exe from this path that was not running before (up to 90 s)
+RUNNING=""
+for i in $(seq 1 90); do
+  RUNNING="$(comm -13 <(printf '%s\n' "$OLD_IDS") <(origin_ids) | head -1)"
+  [ -n "$RUNNING" ] && break
+  sleep 1
+done
+[ -n "$RUNNING" ] || bad "setup did not open Origin again in time"
 [ ! -e "$INST/old-only.dll" ] && [ -f "$INST/next-only.dll" ] && ok "upgrade removed obsolete payload" || bad "upgrade payload"
 [ -f "$INST/unmanaged.txt" ] && ok "upgrade kept the unmanaged file" || bad "upgrade removed an unmanaged file"
-sleep 6
 [ -f "$INST/locked-only.dll" ] && grep -q '^locked-only.dll' "$INST/installed-root.txt" &&
   ok "upgrade kept the locked obsolete file in the manifest" || bad "upgrade lost track of the locked file"
 touch "$T/release-lock"
 wait "$LOCK_PID"
-RUNNING="$(powershell -NoProfile -Command "(Get-Process Origin -ErrorAction SilentlyContinue | Where-Object { \$_.Path -eq '$(cygpath -w "$INST/Origin.exe")' }).Id")"
 [ -n "$RUNNING" ] && ok "Origin opened again by the installer" || bad "reopened"
 grep -c "^.*\[start\] Windows" "$T/data/applog.log" | grep -q "^[2-9]" && ok "the kept log shows two starts" || bad "second start in the log"
 [ -n "$RUNNING" ] && powershell -NoProfile -Command "Stop-Process -Id $RUNNING -Force" >/dev/null 2>&1; sleep 2
