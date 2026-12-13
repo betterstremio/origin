@@ -237,6 +237,9 @@ int app_ptr_hovers(void (*focus)(int, int),
 void notice_card(float x, float y, float w, float h);
 void toast(const char *msg, int ms, const char *key);
 void exit_ask(void);
+#if SB_REMOTE_PAD && SB_NO_SELF_QUIT
+int app_back_leaves(void); /* tvOS: Back now would leave the app (remote_tvos.m gives the press to the system) */
+#endif
 /* an editing command (ui/tedit.h) from the platform: the keyboard's caret keys and the menu bar's Edit items. 1 = a
    text line took it. Paste with no line to take it goes on to a card that wants a pasted code (K_PASTE) */
 int app_edit(int cmd);

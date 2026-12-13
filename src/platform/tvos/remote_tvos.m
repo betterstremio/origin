@@ -1,8 +1,14 @@
 /* tvOS: the Siri Remote's touch surface. SDL's view reads a swipe two ways at once: as arrow keys (four swipe
    recognizers, one key at the end of a swipe) and as touches (SDL_FINGER* events). The app steps the focus from the
    touches itself (core/swipe.c, main.c), so the recognizers go, or each swipe would move twice. Called on the main
-   thread after the window exists. */
+   thread after the window exists.
+   And its Menu button at the top of the app: SDL's view takes every press for itself (a key for the app, never passed
+   on), so the app could only end itself there. When Back would now leave the app (app_back_leaves), the press goes on
+   to UIKit instead, as an app's unhandled Menu does: the system shows the Apple TV's Home screen and keeps the app
+   suspended, so coming back finds it where it was. */
 #import <UIKit/UIKit.h>
+#import <objc/runtime.h>
+#include <stdio.h>
 #include <SDL2/SDL.h>
 #include <SDL2/SDL_syswm.h>
 #include "platform/tvos/remote.h"
@@ -20,7 +26,68 @@ static void drop_swipes(UIView *v) {
     drop_swipes(s);
 }
 
+typedef void (*PressFn)(id, SEL, NSSet<UIPress *> *, UIPressesEvent *);
+static PressFn sdlBegan, sdlEnded, sdlCancelled;
+static NSMutableSet<UIPress *> *passed; /* the Menu presses given to the system: their end goes there too */
+static PressFn responder(SEL s) { /* UIResponder's own: the press goes up the chain to the window and the app */
+  return (PressFn)class_getMethodImplementation(UIResponder.class, s);
+}
+static void menu_began(id v, SEL s, NSSet<UIPress *> *presses, UIPressesEvent *e) {
+  for (UIPress *p in presses)
+    if (p.type == UIPressTypeMenu && app_back_leaves()) {
+      fprintf(stderr, "[life] Menu at the top: the Apple TV's Home screen\n");
+      [passed unionSet:presses];
+      responder(s)(v, s, presses, e);
+      return;
+    }
+  sdlBegan(v, s, presses, e);
+}
+static void menu_end(PressFn sdl, id v, SEL s, NSSet<UIPress *> *presses, UIPressesEvent *e) {
+  if ([presses intersectsSet:passed]) {
+    [passed minusSet:presses];
+    responder(s)(v, s, presses, e);
+    return;
+  }
+  sdl(v, s, presses, e);
+}
+static void menu_ended(id v, SEL s, NSSet<UIPress *> *presses, UIPressesEvent *e) {
+  menu_end(sdlEnded, v, s, presses, e);
+}
+static void menu_cancelled(id v, SEL s, NSSet<UIPress *> *presses, UIPressesEvent *e) {
+  menu_end(sdlCancelled, v, s, presses, e);
+}
+static PressFn wrap(Class k, SEL s, PressFn fn) {
+  Method m = class_getInstanceMethod(k, s);
+  return m ? (PressFn)method_setImplementation(m, (IMP)fn) : NULL;
+}
+static void menu_install(void) {
+  Class k = objc_getClass("SDL_uikitview");
+  if (!k || sdlBegan)
+    return;
+  PressFn b = (PressFn)class_getMethodImplementation(k, @selector(pressesBegan:withEvent:));
+  PressFn n = (PressFn)class_getMethodImplementation(k, @selector(pressesEnded:withEvent:));
+  PressFn c = (PressFn)class_getMethodImplementation(k, @selector(pressesCancelled:withEvent:));
+  if (!b || !n || !c)
+    return;
+  passed = [NSMutableSet set];
+  sdlBegan = b;
+  sdlEnded = n;
+  sdlCancelled = c;
+  /* (SDL's view has its own three; were one only inherited, class_getInstanceMethod would hand UIResponder's, whose
+     implementation would change for every view: so each is added to SDL's class first, then set) */
+  for (int i = 0; i < 3; i++) {
+    SEL s = i == 0 ? @selector(pressesBegan:withEvent:)
+            : i == 1 ? @selector(pressesEnded:withEvent:)
+                     : @selector(pressesCancelled:withEvent:);
+    PressFn f = i == 0 ? menu_began : i == 1 ? menu_ended : menu_cancelled;
+    Method m = class_getInstanceMethod(k, s);
+    if (!class_addMethod(k, s, (IMP)f, method_getTypeEncoding(m)))
+      wrap(k, s, f);
+  }
+}
+
 void tvos_remote_prepare(SDL_Window *w) {
+  menu_install();
   SDL_SysWMinfo i;
   SDL_VERSION(&i.version);
   if (!w || !SDL_GetWindowWMInfo(w, &i) || i.subsystem != SDL_SYSWM_UIKIT)
