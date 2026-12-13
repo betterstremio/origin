@@ -9,5 +9,5 @@ if [ "$(uname -s)" = Linux ]; then
 fi
 cc -std=c11 -D_GNU_SOURCE -DSB_ADAPTIVE_LAYOUT=1 "${gl_flags[@]}" -Wall -Wextra -O1 -g ${SB_ASAN:+-fsanitize=address,undefined} -I"$ROOT/src" -I"$ROOT/third_party/cjson" \
   $(sdl2-config --cflags) "$ROOT/tests/touchmirror/touchmirror_test.c" "$ROOT/src/core/touch.c" "$ROOT/src/core/hit.c" \
-  -lm -o "$OUT/touchmirror_test"
+  $(sdl2-config --libs) -lm -o "$OUT/touchmirror_test"
 "$OUT/touchmirror_test"

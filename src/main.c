@@ -1045,7 +1045,10 @@ int main(int argc, char **argv) {
         app_edit(TE_SELALL);
     }
 #endif
+    if (app_away_take_input_leave())
+      away_input_reset(); /* (also when no event is waiting: the finger state is clear by the time the app is back) */
     Uint32 tEv0 = SDL_GetTicks();
+    unsigned cutoffSeen = touch_cutoff_get(); /* the leave whose queued touches this drain throws away */
     while (SDL_PollEvent(&e)) {
 #if SB_GAMEPAD
       if (e.type == SDL_CONTROLLERDEVICEADDED)
@@ -1053,6 +1056,10 @@ int main(int argc, char **argv) {
 #endif
       if (app_away_take_input_leave())
         away_input_reset(); /* clear gestures before the away guard drops queued touch events */
+      if ((e.type == SDL_FINGERDOWN || e.type == SDL_FINGERMOTION || e.type == SDL_FINGERUP) &&
+          app_away_input_stale(e.tfinger.timestamp))
+        continue; /* a touch made before the app left that is read only now (the app was back before this loop got to
+                     it): the half of a gesture the reset above has already cleared */
       static int evLog = -1;
       if (evLog < 0)
         evLog = getenv("SB_EVLOG") != NULL;
@@ -1337,6 +1344,8 @@ int main(int argc, char **argv) {
         desktop_rate(win);
 #endif
     }
+    if (!app_away())
+      touch_cutoff_retire(cutoffSeen); /* the queue is read: later touches are new, whatever the clock says */
 #if SB_REMOTE_PAD
     if (!script && !app_away())
       remote_pad_tick();
