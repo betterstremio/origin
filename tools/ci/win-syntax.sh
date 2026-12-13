@@ -1,7 +1,8 @@
 #!/bin/bash
-# Check the Windows C sources with the release target's preprocessor flags, without linking.
+# Compile the Windows C sources with the release target's flags, without linking, then check that every function of the
+# app's own that they call is defined in one of them (the release's link is the only other place that would see it).
 # WIN_HEADER_CACHE can point to downloaded archives for a local run. Every input is verified.
-# WIN_CC can specify the path to another compiler or a local compiler wrapper.
+# WIN_CC can specify the path to another compiler or a local compiler wrapper; WIN_NM another nm that reads COFF objects.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 ROOT=.
@@ -66,9 +67,36 @@ for file in src/core/*.c src/ui/*.c src/screens/*.c src/platform/windows/*.c src
   sources+=("$file")
 done
 
-echo "Checking ${#sources[@]} Windows translation units"
-"${WIN_CC:-$CC}" -fsyntax-only "${opt_flags[@]}" -D_GNU_SOURCE "-DSB_APP_ID=\"$APPID\"" \
-  "${target_flags[@]}" -Isrc/platform/windows -include target.h -Isrc -I"$headers" -I"$B" \
-  -I"$TP/freetype/include" -I"$TP/harfbuzz/src" -I"$TP/fribidi/lib" -I"$TP/config/fribidi" \
-  -I"$TP/cjson" -I"$TP/stb" -I"$TP/qrcodegen" -I"$TP/webp" -I"$TP/crypto" -I"$TP/libass" \
-  "${sources[@]}"
+cc_flags=("${opt_flags[@]}" -D_GNU_SOURCE "-DSB_APP_ID=\"$APPID\""
+  "${target_flags[@]}" -Isrc/platform/windows -include target.h -Isrc -I"$headers" -I"$B"
+  -I"$TP/freetype/include" -I"$TP/harfbuzz/src" -I"$TP/fribidi/lib" -I"$TP/config/fribidi"
+  -I"$TP/cjson" -I"$TP/stb" -I"$TP/qrcodegen" -I"$TP/webp" -I"$TP/crypto" -I"$TP/libass")
+objects="$WB/obj"
+mkdir -p "$objects"
+# One object per source, named after its path (two folders can hold files of the same name), several at a time.
+{
+  echo '#!/bin/bash'
+  printf 'exec'
+  printf ' %q' "${WIN_CC:-$CC}" -c "${cc_flags[@]}"
+  printf ' "$1" -o %q/"$(printf %%s "${1#src/}" | tr / _)".o\n' "$objects"
+} > "$WB/compile.sh"
+echo "Compiling ${#sources[@]} Windows translation units"
+printf '%s\n' "${sources[@]}" | xargs -P "$JOBS" -n 1 bash "$WB/compile.sh"
+
+# A function the shared code calls that the Windows sources never define (a new plat_ or video_ function written for the
+# other platforms only, or one of a module left out here, MODULES_OFF) fails only the release's link. Compare the names
+# the objects use with the ones they define, among the functions declared in src/; the libraries' own (SDL, curl,
+# Windows, the C runtime, third_party) are not checked here.
+nm="${WIN_NM:-$X-nm}"
+export LC_ALL=C # (one order for sort and comm)
+"$nm" -g --defined-only "$objects"/*.o | awk 'NF == 3 { print $3 }' | sort -u > "$WB/defined"
+"$nm" -u "$objects"/*.o | awk 'NF == 2 && $1 == "U" { print $2 }' | sort -u > "$WB/used"
+find src -name '*.[ch]' -exec grep -hoE '^[A-Za-z_][A-Za-z0-9_ *]*[ *][a-z_][a-z0-9_]*\(' {} + |
+  grep -vE '^(static|else|if) |typedef|return' | sed -E 's/.*[ *]([a-z_][a-z0-9_]*)\($/\1/' | sort -u > "$WB/declared"
+missing=$(comm -23 "$WB/used" "$WB/defined" | comm -12 - "$WB/declared")
+if [ -n "$missing" ]; then
+  echo "Called by the Windows build but defined in none of its sources (the release's link would fail):"
+  printf '  %s\n' $missing
+  exit 1
+fi
+echo "Every function of the app's own that the Windows build calls is defined"
