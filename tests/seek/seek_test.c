@@ -5,8 +5,8 @@
 #include <string.h>
 
 static struct {
-  double seekT, seekFrom, seekCommitAt, seekTxtUntil, lastKeyAt;
-  int seekDir, rep, skm, skOn, mode;
+  double seekT, seekLast, seekOffset, seekCommitAt, seekTxtUntil, lastKeyAt;
+  int seekDir, rep, skm, skOn, mode, barDown;
   char seekTxt[48];
 } P;
 static double clock_at, position, duration, sent, tlogTarget, tlogCheckAt;
@@ -15,14 +15,15 @@ static int sends;
 static double now_(void) { return clock_at; }
 static double dur(void) { return duration; }
 static double video_time(void) { return position; }
+static int video_settling(void) { return 0; }
 static void video_seek(double t) { sent = t; sends++; }
+static void video_seek_now(double t, int exact) { (void)t; (void)exact; assert(0); }
 static int tlog(void) { return 0; }
 static void arm_hide(void) {}
 static void resume_drop(void) {}
 static const char *store_get(const char *key, const char *fallback) {
-  (void)key;
   (void)fallback;
-  return step;
+  return !strcmp(key, "seekStep") ? step : "false";
 }
 static const char *translate(const char *text, const char *key, const char *value) {
   static char result[4][32];

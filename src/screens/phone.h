@@ -10,6 +10,9 @@
 #define SB_PHONE_H
 #include "core/app.h"
 #include "core/touch.h"
+#include "core/i18n.h"
+#include "ui/gfx.h"
+#include "ui/icon.h"
 #include <stdint.h>
 
 /* the grid of the phone's pages, in dp */
@@ -40,6 +43,29 @@ float phone_bottom(void); /* where the page ends: the tab bar's top and navigati
 int phone_back(void); /* Back on a phone (app.c): 1 when handled */
 void phone_go_tab(int scr); /* a tab: the page stack starts again from it */
 int phone_tab_on(int type); /* a tab (a board type, 0 none) is shown: Settings > Tabs (app_disc_tab_on) */
+
+/* Right to left (Arabic): a phone page is laid out left to right, as always, and drawn mirrored about the middle of the
+   screen: positions, gradients and clips turn, pictures and letters do not (text still runs the way its language does).
+   Its rectangles for the finger are the mirrored ones too (core/hit.c, core/touch.c). A page's draw is
+   `int m = ph_mirror_begin(); ... ph_mirror_end(m);`. While it is on, app_rtl() answers 0, so a page that placed things
+   for right to left itself (the tablet's hero and dock) is laid out left to right like the rest. A picture of a
+   direction (a Back arrow) is drawn with ph_icon_dir. */
+static inline int ph_mirror_begin(void) {
+  if (!i18n_rtl() || gfx_mirrored())
+    return 0;
+  app_rtl_hold(1);
+  gfx_mirror_push(SB_W / 2);
+  return 1;
+}
+static inline void ph_mirror_end(int m) {
+  if (!m)
+    return;
+  gfx_mirror_pop();
+  app_rtl_hold(0);
+}
+static inline void ph_icon_dir(const char *name, float x, float y, float size, uint32_t color) {
+  icon_draw_rot(name, x, y, size, color, gfx_mirrored() ? 180 : 0); /* (a turn of 180 degrees is the same mirrored) */
+}
 
 /* pieces every phone page draws */
 int phone_art(const char *url, float x, float y, float w, float h,

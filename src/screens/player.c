@@ -39,6 +39,7 @@
 #include "ui/glass.h"
 #include "core/rating.h"
 #include "core/hproxy.h"
+#include "core/stallwatch.h"
 #include "core/addons.h"
 #include "core/subsync.h"
 #include "ui/asssubs.h"
@@ -401,10 +402,15 @@ static struct {
     float delay, oldW;
   } chip[8];
   int nchip; /* old, xAt, oldW: the words before a change, crossfading */
-  double seekT, seekFrom, seekCommitAt, lastKeyAt;
+  double seekT, seekCommitAt, lastKeyAt, seekLast, seekOffset;
   int seekDir, rep, skm, skOn;
   char seekTxt[48];
   double seekTxtUntil;
+  struct {
+    double at;
+    int down, longPress, active, pausedAtDown;
+  } playHold;
+  Mo playHoldA;
   /* the focus pill under the buttons and its name */
   Mo focX, focY, focW, focH, focA, tipA;
   char tip[48];
@@ -567,6 +573,8 @@ static struct {
        the TV plays was found (1), the note that its sound can't play was shown (2). lateList: none was found before
        the TV listed its tracks: they are looked at again when it does */
     int forced, noAlt, lateList;
+    StallWatch
+        sw; /* the converted stream's stalls (core/stallwatch.h): given up for the original when it cannot keep up */
   } dts;
   int audioFileListed, audioNativeCount, audioFilePick;
   int assPlain; /* styled subtitles were too slow here: plain for the rest of this film */
@@ -639,6 +647,8 @@ static void ph_chip_show(void);
 static void hide_osd(void);
 static void render_tray(int fresh);
 static void tray_origin(void);
+static int play_hold_key(int down);
+static void play_hold_tick(void);
 static double now_(void) {
   return app_now();
 }
@@ -1123,6 +1133,7 @@ static void resume_verify(void) {
 }
 static void resume_drop(void) {
   P.loadAt = 0;
+  P.seekLast = -1;
   if (P.r81.holding)
     P.r81.release = 1; /* (#81: the viewer moved on: no switch at the old place) */
   r81_retire(); /* (#81: the viewer's seek: a 702 now is not the resume's) */
@@ -2630,7 +2641,7 @@ static void audio_unavailable(void) {
    way rather than no film. Its decoder may play the track after all; else dts_tick picks one of the file's tracks the
    TV plays; else the picture runs without sound. Once per playback, and nothing is converted again in it. reload: the
    original isn't playing (unloaded for the conversion, or not loaded yet) and is loaded at `at`; else it plays on */
-static void dts_fallback_native(int reload, double at, const char *why) {
+static void dts_fallback_native_note(int reload, double at, const char *why, const char *note) {
   if (P.r81.on) {
     r81_fail(why);
     return;
@@ -2648,7 +2659,7 @@ static void dts_fallback_native(int reload, double at, const char *why) {
   P.dts.pickAltAt = now_();
   P.dts.warned = 1; /* this toast says it: not the TV's refusal on top */
   fprintf(stderr, "[dts] the original stream, the TV's own way (%s)%s\n", why, reload ? "" : ", as it plays");
-  toast(T("Playing the sound as it is: it may be silent on this TV"), 6000, NULL);
+  toast(note, 6000, NULL);
   if (reload) {
     P.autoAudDone = 0;
     P.audioFilePick = P.dts.prevPick; /* a track picked in Audio failed: the one before it */
@@ -2659,6 +2670,9 @@ static void dts_fallback_native(int reload, double at, const char *why) {
   }
   P.dts.prevPick = 0;
   refresh_tray(3);
+}
+static void dts_fallback_native(int reload, double at, const char *why) {
+  dts_fallback_native_note(reload, at, why, T("Playing the sound as it is: it may be silent on this TV"));
 }
 /* after a fallback, when the file's tracks aren't read: the TV's own track that isn't DTS or TrueHD, in the wanted
    language first; its idx, or -1 */
@@ -2823,6 +2837,7 @@ static void dts_conv_tick(void) {
       return;
     }
     P.dts.conv = 2;
+    sw_reset(&P.dts.sw); /* (a new converted stream: its stalls counted from its own start) */
     P.dts.outCh = ci.outCh;
     P.dts.indexed = ci.indexed && !ci.continuous; /* (HLS segments) */
     P.dts.played = 0;
@@ -2936,6 +2951,47 @@ static void dts_conv_failed(const char *why, int videoErr) {
   if (P.dts.hevc && P.dts.indexed && !P.dts.played && !P.dts.dv && hls_video_refused(why, videoErr))
     best_learn("hlsHevcOk", 0);
   dts_fallback_native(1, at, why);
+}
+/* a track of the file that the TV plays as it is (not DTS or TrueHD; Dolby Digital only where the TV decodes it) */
+static int audio_plays_natively_somewhere(void) {
+  AudioTracks a;
+  audio_read(&a);
+  const TvCaps *c = best_caps();
+  for (int i = 0; i < a.nFile; i++) {
+    const char *cn = aud_codec_name(a.file[i].codec);
+    if (aud_kind(a.file[i].codec) || !aud_copyable(a.file[i].codec))
+      continue;
+    if (c && ((!strncasecmp(cn, "AC3", 3) && c->noac3) || (!strncasecmp(cn, "EAC3", 4) && c->noeac3)))
+      continue;
+    return 1;
+  }
+  return 0;
+}
+/* The converted stream keeps running the TV's player out of film (core/stallwatch.h): the converter, or the link it
+   reads, cannot keep up with this file (a UHD remux on a TV's processor). The original stream is what the TV's own
+   player reads from the link itself, as any other app does. When the sound was only copied (Dolby Vision 7 was the
+   reason for converting) the same track plays from the original; when it was converted (DTS / TrueHD) another track the
+   TV plays is chosen once the original is up, if the file has one. With none the conversion goes on: a film with no
+   sound is not better than one that waits. Once per playback. 1: went back to the original */
+static int dts_stall_giveup(void) {
+  double at = audio_position();
+  const StallWatch *w = &P.dts.sw;
+  int can = P.dts.dv != 5 && (P.dts.copyA || audio_plays_natively_somewhere()); /* (profile 5 has no picture to fall
+                                                                                      back on: wrong colours) */
+  fprintf(stderr, "[dts] the converted stream stalls: %.0f s of %.0f s watched buffering, %d time(s); %s\n", w->bufS,
+          w->bufS + w->playS, w->nStalls,
+          can             ? "back to the original stream"
+          : P.dts.dv == 5 ? "Dolby Vision 5 has no picture to fall back on: converting on"
+                          : "no other sound the TV plays: converting on");
+  if (!can)
+    return 0;
+  if (P.dts.copyA) {
+    toast(T("This film stalled when converted: playing the original stream"), 6000, NULL);
+    audio_restore_native(P.dts.convOrd, at);
+  } else
+    dts_fallback_native_note(1, at, "the converted stream kept stalling",
+                             T("This film stalled when converted: playing the original stream"));
+  return 1;
 }
 /* the TV's own DTS track is surely the one playing, so what it does says what the TV decodes: Origin picked it itself
    (what the TV first reports isn't reliable) and the file has no DTS or TrueHD track the TV leaves out of its list
@@ -3621,15 +3677,19 @@ static void toggle(void) {
   }
 }
 
-/* ---- seeking: feedback from the run's starting position, committed 1.2 s after the last press ---- */
-static void seek_by(int dir) {
+/* ---- seeking: presses add up and commit after 1.2 s, or on every press with Instant seeking ---- */
+static void commit_seek_mode(int instant);
+static double seek_by(int dir) {
+  if (P.barDown)
+    return -1; /* the held scrub owns the target until release */
   double d = dur();
   if (d <= 0) {
     if (tlog())
       fprintf(stderr, "[touch] seek %+d NOT done: the length is unknown (dur %.1f)\n", dir, d);
-    return;
+    return -1;
   }
   double n = now_();
+  int instant = !strcmp(store_get("instantSeek", "false"), "true");
   int step = atoi(store_get("seekStep", "10"));
   if (!step)
     step = 10;
@@ -3637,9 +3697,11 @@ static void seek_by(int dir) {
   P.lastKeyAt = n;
   P.seekDir = dir;
   step *= P.rep < 4 ? 1 : P.rep < 10 ? 3 : 6;
-  if (P.seekT < 0)
-    P.seekFrom = video_time();
-  double base = P.seekT >= 0 ? P.seekT : P.seekFrom;
+  double base = P.seekT >= 0 ? P.seekT : video_time();
+  if (instant && P.seekT < 0 && P.seekLast >= 0 && video_settling())
+    base = P.seekLast; /* some players still report the old position while a seek is in flight */
+  if (P.seekT < 0 && (!instant || !P.skOn || n >= P.seekTxtUntil))
+    P.seekOffset = 0;
   P.seekT = base + dir * step;
   if (P.seekT < 0)
     P.seekT = 0;
@@ -3649,7 +3711,8 @@ static void seek_by(int dir) {
     P.skm = 1;
   else
     arm_hide();
-  double delta = P.seekT - P.seekFrom;
+  P.seekOffset += P.seekT - base;
+  double delta = P.seekOffset;
   int dd = (int)(delta + (delta >= 0 ? 0.5 : -0.5)), a = dd < 0 ? -dd : dd;
   char m[16], s[16];
   snprintf(m, sizeof m, "%d", a / 60);
@@ -3662,14 +3725,22 @@ static void seek_by(int dir) {
   P.skOn = 1; /* the pill stays put while it is up: only its number changes */
   P.seekTxtUntil = 0;
   P.seekCommitAt = n + 1.2;
+  double target = P.seekT;
+  if (instant)
+    commit_seek_mode(instant);
+  return target;
 }
-static void commit_seek(void) {
+static void commit_seek_mode(int instant) {
   if (P.seekT < 0)
     return;
   double t = P.seekT, was = tlog() ? video_time() : 0;
   P.seekT = -1;
   resume_drop();
-  video_seek(t);
+  P.seekLast = t;
+  if (instant)
+    video_seek_now(t, 1);
+  else
+    video_seek(t);
   if (tlog()) {
     fprintf(stderr, "[touch] seek sent: %.1f -> %.1f\n", was, t);
     tlogTarget = t;
@@ -3677,8 +3748,14 @@ static void commit_seek(void) {
   }
   P.seekTxtUntil = now_() + 0.9;
 }
+static void commit_seek(void) {
+  if (P.seekT >= 0)
+    P.seekOffset = 0;
+  commit_seek_mode(0);
+}
 static void cancel_seek(void) {
   P.seekT = -1;
+  P.seekLast = -1;
   P.skm = 0;
   P.skOn = 0;
   P.seekTxtUntil = 0;
@@ -3890,7 +3967,7 @@ static void check_prompt(void) {
 static char closeVid[80];
 static void play_stream(const Stream *s, const char *vid, double startAt);
 static void prepare(const char *vid, double startAt, int keepSubs);
-static void ph_rate_sync(void);
+static int ph_rate_sync(void);
 static int can_play(const Stream *s) {
   return !(s->p2p || !strncmp(s->url, "p2p://", 6)) || p2p_available();
 } /* P2P streams need the engine library beside the app */
@@ -5625,8 +5702,13 @@ static void ss_exit(void) {
 }
 static void try_next(void);
 void player_key(int k, int down) {
-  if (!down || !P.open)
+  if (!P.open)
     return;
+  if (!down) {
+    if (k == K_PLAYPAUSE)
+      play_hold_key(0);
+    return;
+  }
   app_touch();
   P.lastAct = now_();
   if (P.ssOn) {
@@ -5647,6 +5729,8 @@ void player_key(int k, int down) {
     return;
   } /* the art is up (resolving): only Back does anything */
   P.hvOn = 0;
+  if (k == K_PLAYPAUSE && play_hold_key(1))
+    return;
   if (P.mode == 4 && (k == K_PLAY || k == K_PAUSE || k == K_PLAYPAUSE)) {
     if (k == K_PLAYPAUSE || (k == K_PLAY) == paused())
       toggle();
@@ -6332,6 +6416,7 @@ static float tdp(void);
 static void ph_shades(void);
 static void ph_osd_draw(void);
 static void ph_gest_draw(void);
+static void play_hold_draw(void);
 static void ph_gest_tick(float dt);
 static void ph_gest_restore(void);
 /* another source or episode from inside the player: the controls as they are on screen at that moment, taken ONCE as
@@ -6423,6 +6508,7 @@ static void prepare(const char *vid, double startAt, int keepSubs) {
   P.openedAt = now_();
   tlogCheckAt = 0; /* (a seek's check from the last film) */
   P.seekT = -1;
+  P.seekLast = -1;
   P.curAud = -1;
   snprintf(P.curSub, sizeof P.curSub, "off");
   snprintf(P.type, sizeof P.type, "%s", type);
@@ -7496,9 +7582,11 @@ void player_tick(float dt) {
   } /* the canvas changed (a phone turning for the film): the buttons placed again */
   hand_tick(dt);
   subs_pump(); /* subtitle files and lists, fetched on their own threads */
+  if (P.open)
+    video_pump();
+  play_hold_tick();
   if (!P.open)
     return;
-  video_pump();
   r81_watch(); /* (#81: a reload the pump just sent restarts the converted stream's wait for a picture) */
   sync_tick();
   css();
@@ -7514,7 +7602,7 @@ void player_tick(float dt) {
                &P.dlyR,       &P.p2pA,       &P.focX,       &P.focY,      &P.focW,       &P.focH,      &P.focA,
                &P.tipA,       &P.hvA,        &P.volA,       &P.tray.open, &P.tray.openA, &P.tray.rowX, &P.tray.tabsX,
                &P.tray.ringX, &P.tray.ringY, &P.tray.ringA, &RL.t,        &P.phA,        &P.phS,       &P.phC,
-               &P.phM };
+               &P.phM,        &P.playHoldA };
   if (P.skA.v <= 0.001f && !P.skOn)
     RL.key[0] = 0; /* the pill gone: its next time shows at once */
   for (size_t i = 0; i < sizeof mo / sizeof *mo; i++)
@@ -7606,6 +7694,11 @@ void player_tick(float dt) {
   }
   if (P.dts.conv == 2 && video_live())
     P.dts.played = 1; /* (each frame: a picture that ran, however briefly, says the TV plays it) */
+  if (P.dts.conv == 2 && !P.failed && !P.r81.on && !P.dts.fellBack &&
+      sw_tick(&P.dts.sw, now_(), vs == VID_BUFFERING,
+              P.seekT >= 0 || paused() || video_settling() || !video_live() || !P.live) &&
+      dts_stall_giveup())
+    return;
   if (P.dts.conv == 2 && !P.failed &&
       (vs == VID_ERROR || video_audio_unsupported() ||
        (!video_live() && !(P.r81.on && video_pause_intent()) && now_() - P.dts.convT0 > (P.dts.forced ? 15 : 25)))) {
@@ -7773,6 +7866,8 @@ void player_tick(float dt) {
       P.pausedAt = 0;
       P.pausedShown = 0;
     }
+    if (!video_settling())
+      P.seekLast = -1;
     if (P.seekT >= 0 && now_() >= P.seekCommitAt)
       commit_seek();
     if (tlogCheckAt && now_() >= tlogCheckAt) {
@@ -9829,6 +9924,7 @@ void player_draw(void) {
     draw_osd();
     ph_osd_draw();
     ph_gest_draw();
+    play_hold_draw();
     draw_tray();
     vol_draw();
   } else if (P.artA.v < 0.999f)
@@ -10222,9 +10318,84 @@ static struct PhGeo {
 static const float PH_RATES[6] = {
   1, 1.25f, 1.5f, 2, 0.5f, 0.75f
 }; /* a tap on Speed steps through them in this order */
-static void ph_rate_sync(void) {
-  video_set_rate(PH_RATES[P.rateI]);
+static int ph_rate_sync(void) {
+  return video_set_rate(GS.holdOn || P.playHold.active ? 2 : PH_RATES[P.rateI]);
 }
+#define PLAY_HOLD_S .45
+/* ---- Play/Pause hold: a short release toggles; a long press temporarily plays at 2x ---- */
+void player_key_cancel(void) {
+  if (!P.playHold.down && !P.playHold.active)
+    return;
+  int active = P.playHold.active;
+  memset(&P.playHold, 0, sizeof P.playHold);
+  mo_to(&P.playHoldA, 0, .3f, C_EASE, 0);
+  if (active && !ph_rate_sync())
+    toast(T("Could not change playback speed"), 3000, NULL);
+}
+static int play_hold_valid(void) {
+  int state = video_state();
+  return P.open && !P.closing && P.started && P.live && !P.failed && state != VID_ENDED && state != VID_ERROR &&
+         !strcmp(store_get("holdToBoost", "false"), "true") && (state == VID_PAUSED) == P.playHold.pausedAtDown;
+}
+static int play_hold_key(int down) {
+  if (!down) {
+    if (!P.playHold.down)
+      return 0;
+    int tap = !P.playHold.longPress && now_() - P.playHold.at < PLAY_HOLD_S && play_hold_valid();
+    player_key_cancel();
+    if (tap) {
+      toggle();
+      if (P.mode != 4)
+        show_osd(1);
+    }
+    return 1;
+  }
+  if (P.playHold.down)
+    return 1;
+  if (strcmp(store_get("holdToBoost", "false"), "true") || !video_rate_supported())
+    return 0;
+  if (!app_key_held()) {
+    P.playHold.down = 1;
+    P.playHold.at = now_();
+    P.playHold.pausedAtDown = paused();
+  }
+  return 1;
+}
+static void play_hold_tick(void) {
+  if (!P.playHold.down)
+    return;
+  if (!play_hold_valid()) {
+    player_key_cancel();
+    return;
+  }
+  if (!P.playHold.longPress && now_() - P.playHold.at >= PLAY_HOLD_S) {
+    P.playHold.longPress = 1;
+    if (!paused()) {
+      if (video_set_rate(2)) {
+        P.playHold.active = 1;
+        mo_to(&P.playHoldA, 1, .4f, C_EASE, 0);
+      } else
+        toast(T("Could not change playback speed"), 3000, NULL);
+    }
+  }
+}
+static void play_hold_draw(void) {
+  float a = P.playHoldA.v;
+  if (a <= 0.001f || (form_touch() && GS.chipA.v > 0.01f))
+    return;
+  int rtl = app_rtl();
+  float st = 0, sb = 0, sl = 0, sr = 0;
+  form_safe(&st, &sb, &sl, &sr);
+  float tw = text_width("2x", 26, 600, -0.1f), w = 56 + tw + 8 + 26, h = 72, x = (SB_W - w) / 2,
+        y = -h + (st + 64 + h) * a, pen = rtl ? x + w - 28 : x + 28;
+  gfx_opacity_push(a);
+  notice_card(x, y, w, h);
+  text_draw("2x", pen, y + (h - text_line_height(26)) / 2, 26, 600, WHITE_A(255), -0.1f, 0,
+            rtl ? ALIGN_RIGHT : ALIGN_LEFT);
+  icon_draw("p_ffx", rtl ? pen - tw - 8 - 26 : pen + tw + 8, y + (h - 26) / 2, 26, WHITE_A(255));
+  gfx_opacity_pop();
+}
+/* ---- phone controls ---- */
 static int ph_px(float sp) {
   return (int)(sp * tdp() + 0.5f);
 }
@@ -10646,7 +10817,7 @@ static void ph_chip_show(void) {
 static void ph_do(const char *id) {
   if (!strcmp(id, "spd")) {
     P.rateI = (P.rateI + 1) % 6;
-    video_set_rate(PH_RATES[P.rateI]);
+    ph_rate_sync();
     arm_hide();
   } else if (!strcmp(id, "lock")) {
     P.locked = 1;
@@ -10766,16 +10937,16 @@ static int ph_interactive(float x, float y) {
 }
 static void ph_hold_end(void) {
   GS.holdOn = 0;
-  video_set_rate(PH_RATES[P.rateI]); /* (back to what the Speed choice was) */
+  ph_rate_sync(); /* (back to what the Speed choice was, unless a key is still held) */
   if (tlog())
     fprintf(stderr, "[touch] hold ended: rate back to %.2f\n", PH_RATES[P.rateI]);
 }
 /* the double-tap ripple: the run's total and the time it lands on */
-static void ph_ripple_step(int side) {
-  if (P.seekT < 0)
+static void ph_ripple_step(int side, double target) {
+  if (target < 0)
     return;
   snprintf(GS.rpTot, sizeof GS.rpTot, "%s", P.seekTxt);
-  ph_clock(P.seekT, GS.rpTime, sizeof GS.rpTime);
+  ph_clock(target, GS.rpTime, sizeof GS.rpTime);
   if (GS.rpA.v < 0.05f || GS.rpSide != side) {
     mo_set(&GS.rpG, 0);
     mo_to(&GS.rpG, 1, .3f, C_OUT, 0);
@@ -10967,7 +11138,7 @@ static void ph_gest_draw(void) {
     text_draw(GS.swFixed ? T("Fixed") : pc, x + w / 2, ty + th + 10 * d, pl, 600, WHITE_A(255), 0, 0, ALIGN_CENTER);
     gfx_opacity_pop();
   }
-  /* the hold's chip, top centre under the safe inset */
+  /* the touch hold's chip */
   if (GS.chipA.v > 0.01f) {
     float st = 0, sb = 0, sl = 0, sr = 0;
     form_safe(&st, &sb, &sl, &sr);
@@ -11225,10 +11396,11 @@ void player_touch(int type, float x, float y) {
   if (TP.quick) { /* a double tap on a side (or one more tap of it): a step back or on, each tap the same step */
     TP.lastUpMs = touch_evt_ms;
     P.rep = 0;
-    seek_by(side);
-    if (P.seekT >= 0) {
-      P.seekCommitAt = now_() + 0.6; /* a finger's run of taps lands sooner than a remote's presses */
-      ph_ripple_step(side);
+    double target = seek_by(side);
+    if (target >= 0) {
+      if (P.seekT >= 0)
+        P.seekCommitAt = now_() + 0.6; /* a finger's run of taps lands sooner than a remote's presses */
+      ph_ripple_step(side, target);
     }
     if (TP.osdBefore)
       show_osd(1);
