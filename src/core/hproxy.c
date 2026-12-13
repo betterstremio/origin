@@ -256,10 +256,9 @@ static void rd_drop(Reader *r, const char *why) { /* the final address stopped a
 }
 /* A round read ahead for a heavy file came in slower than the file plays while the demuxer was running short of film:
    one more connection for the next round (core/rdpar.h). The read-ahead thread's, with lk held */
-static void rd_more_par(Reader *r, double bytes, double secs) {
-  /* what the demuxer had in hand when the round began: the ring's fill now, less what the round brought, plus what the
-     demuxer read meanwhile at the file's rate */
-  double ahead = (double)(r->start + r->len - r->lastPos) - bytes + secs * r->needMbps * 125000.0;
+static void rd_more_par(Reader *r, double bytes, double secs, double ahead) {
+  /* ahead: what the demuxer had in hand when the round began, seen under lk just before it (not worked out afterwards:
+     with an empty ring the demuxer cannot have read at the file's rate while the round ran) */
   if (ahead < 0)
     ahead = 0;
   int np = rp_next(r->par, bytes, secs, r->needMbps, ahead, (double)r->grow * r->par);
@@ -270,9 +269,9 @@ static void rd_more_par(Reader *r, double bytes, double secs) {
           bytes * 8 / 1e6 / secs, r->needMbps, ahead / 1048576.0, np);
   r->par = np;
 }
-static void rd_stats(Reader *r, double bytes, double secs) { /* every 40 rounds: speed and connections opened */
+static void rd_stats(Reader *r, double bytes, double secs, double ahead) { /* every 40 rounds: speed and connections opened */
   if (r->pf && r->heavy)
-    rd_more_par(r, bytes, secs);
+    rd_more_par(r, bytes, secs, ahead);
   r->sRounds++;
   r->sBytes += bytes;
   r->sTime += secs;
@@ -422,6 +421,7 @@ static void *pf_main(void *a) {
       pthread_cond_timedwait(&r->cv, &r->lk, &t);
       continue;
     }
+    double ahead0 = (double)(end - r->lastPos); /* what the demuxer has in hand as the round starts */
     pthread_mutex_unlock(&r->lk);
     double t0 = mono_s(), got = 0;
     int rv = rd_fetch(r, end, (int)want, 1, r->dead, &got);
@@ -431,7 +431,7 @@ static void *pf_main(void *a) {
     else if (rv == 0)
       r->pfFail = 0;
     if (rv > 0) {
-      rd_stats(r, got, mono_s() - t0);
+      rd_stats(r, got, mono_s() - t0, ahead0);
       rd_grow(r);
     }
     pthread_cond_broadcast(&r->cv);
@@ -525,7 +525,7 @@ static int rd_read(void *ud, long long pos, unsigned char *buf, int n) {
       return rv;
     r->contig = at == end ? r->contig + 1 : 0;
     if (reading)
-      rd_stats(r, got, mono_s() - t0);
+      rd_stats(r, got, mono_s() - t0, 0); /* (no read-ahead thread here: ahead is not used) */
     if (!r->contig)
       r->grow = WANT_MIN; /* a seek: small again, then growing */
     else if (reading)

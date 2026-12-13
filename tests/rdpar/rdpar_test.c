@@ -31,6 +31,11 @@ int main(void) {
   }
   CHECK(par == RP_MAX);
   CHECK(rp_next(RP_MAX, 1, 10, 50, 0, 8 * MIB) == RP_MAX);
+  /* a slow round that began with an empty ring: 8 MiB in 4 s is 16 Mb/s on a 50 Mb/s file, and the demuxer had nothing in
+     hand when it began, so another connection opens (the old estimate added the file's rate over the round and saw
+     more than a round in hand) */
+  CHECK(rp_next(2, 8 * MIB, 4.0, 50, 0, 8 * MIB) == 3);
+  CHECK(rp_next(2, 8 * MIB, 4.0, 50, 9 * MIB, 8 * MIB) == 2); /* more than a round in hand: no hurry */
   /* nothing known (no rate, no time, nothing read, an impossible count): unchanged */
   CHECK(rp_next(2, 8 * MIB, 1.0, 0, 0, 8 * MIB) == 2);
   CHECK(rp_next(2, 8 * MIB, 0, 50, 0, 8 * MIB) == 2);
