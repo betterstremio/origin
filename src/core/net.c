@@ -3,6 +3,7 @@
 #endif
 #include "platform/plat.h"
 #include "core/net.h"
+#include "core/file_read.h"
 #include "core/update.h"
 #include "cJSON.h"
 #include <stdio.h>
@@ -176,7 +177,7 @@ typedef struct Req {
   double total; /* net_size: only the headers are read (2: net_resolve, the final address kept) */
   int bg; /* the previews' lane */
   int oom; /* a copy of the request could not be made: it is finished with status 0 */
-  size_t maxBody; /* 0: no limit; a longer answer fails the transfer */
+  size_t maxBody; /* 0: default limit; a longer answer fails the transfer */
   char *eff;
   int file; /* net_file: url is a local path */
   struct curl_slist *res; /* CURLOPT_RESOLVE for this transfer (fix_apply), freed with it */
@@ -950,19 +951,9 @@ static void *file_worker(void *arg) {
     fileInflight = r;
     pthread_mutex_unlock(&mu);
     if (!is_cancelled(r)) {
-      FILE *f = fopen(r->url, "rb");
-      r->status = 404;
-      if (f) {
-        fseek(f, 0, SEEK_END);
-        long n = ftell(f);
-        fseek(f, 0, SEEK_SET);
-        if (n > 0 && (r->body = malloc((size_t)n + 1)) && fread(r->body, 1, (size_t)n, f) == (size_t)n) {
-          r->body[n] = 0;
-          r->len = (size_t)n;
-          r->status = 200;
-        }
-        fclose(f);
-      }
+      /* Cached responses have the same memory budget as network responses. */
+      r->body = (unsigned char *)file_read_all(r->url, NET_BODY_MAX, &r->len);
+      r->status = r->len ? 200 : 404;
       parse_body(r);
     }
     pthread_mutex_lock(&mu);

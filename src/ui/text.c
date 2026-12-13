@@ -1,3 +1,4 @@
+#include "core/file_read.h"
 #include "platform/plat.h"
 #include "ui/text.h"
 #include "ui/textcase.h"
@@ -455,20 +456,9 @@ static int font_has(Font *f, uint32_t c) {
   return FT_Get_Char_Index(f->face, c) != 0;
 }
 static long read_file(const char *path, unsigned char **out) {
-  FILE *fp = fopen(path, "rb");
-  if (!fp)
-    return 0;
-  fseek(fp, 0, SEEK_END);
-  long n = ftell(fp);
-  fseek(fp, 0, SEEK_SET);
-  *out = malloc(n);
-  if (fread(*out, 1, n, fp) != (size_t)n) {
-    free(*out);
-    *out = NULL;
-    n = 0;
-  }
-  fclose(fp);
-  return n;
+  size_t n;
+  *out = (unsigned char *)file_read_all(path, 16 * 1024 * 1024, &n);
+  return (long)n;
 }
 static void *text_worker(void *a);
 static int textThread;
@@ -483,14 +473,14 @@ int text_init(const char *assetDir, float surfaceScale) {
   sscale = surfaceScale;
   snprintf(p, sizeof p, "%s/fonts/OnestVariable.ttf", assetDir);
   fontLen[0] = read_file(p, &fontData[0]);
-  snprintf(p, sizeof p, "%s/fonts/NotoSansArabic.ttf", assetDir);
-  fontLen[1] = read_file(p, &fontData[1]);
-  snprintf(p, sizeof p, "%s/fonts/AtkinsonHyperlegibleNext.ttf", assetDir);
-  fontLen[FAM_ATKINSON] = read_file(p, &fontData[FAM_ATKINSON]);
   if (!fontLen[0]) {
     fprintf(stderr, "[text] no font at %s\n", p);
     return 0;
   }
+  snprintf(p, sizeof p, "%s/fonts/NotoSansArabic.ttf", assetDir);
+  fontLen[1] = read_file(p, &fontData[1]);
+  snprintf(p, sizeof p, "%s/fonts/AtkinsonHyperlegibleNext.ttf", assetDir);
+  fontLen[FAM_ATKINSON] = read_file(p, &fontData[FAM_ATKINSON]);
   if (!(mainSet.inter = font_get(FAM_LATIN, 400)))
     return 0;
   uf = hb_unicode_funcs_get_default();

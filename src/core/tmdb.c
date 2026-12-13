@@ -1,3 +1,4 @@
+#include "core/file_read.h"
 #include "sbkeys.h" /* the app's own TMDB key, from the private keys file (tools/build.sh) */
 #include "platform/plat.h"
 #include "core/tmdb.h"
@@ -164,23 +165,7 @@ static int write_file(const char *p, const char *data, size_t len) {
   return rename(tmp, p) == 0;
 }
 static char *read_file(const char *p, size_t *len) {
-  FILE *f = fopen(p, "rb");
-  if (!f)
-    return NULL;
-  fseek(f, 0, SEEK_END);
-  long n = ftell(f);
-  fseek(f, 0, SEEK_SET);
-  if (n < 0 || n > 8 * 1024 * 1024) {
-    fclose(f);
-    return NULL;
-  }
-  char *b = malloc((size_t)n + 1);
-  size_t g = fread(b, 1, (size_t)n, f);
-  fclose(f);
-  b[g] = 0;
-  if (len)
-    *len = g;
-  return b;
+  return file_read_all(p, 8 * 1024 * 1024, len);
 }
 static void url_enc(const char *s, char *out, size_t cap) {
   static const char *H = "0123456789ABCDEF";
@@ -443,7 +428,7 @@ static cJSON *fetch(const Job *j, int *err, int *none) {
     name = ov = "";
   cJSON_AddStringToObject(v, "name", name);
   cJSON_AddStringToObject(v, "overview", ov);
-  cJSON_ArrayForEach(t, enOnly ? NULL : js_arr(d, "genres")) { /* (English: the logo only, the genres stay) */
+  cJSON_ArrayForEach(t, (enOnly ? NULL : js_arr(d, "genres"))) { /* (English: the logo only, the genres stay) */
     const char *g = js_str(t, "name", "");
     if (*g)
       cJSON_AddItemToArray(gs, cJSON_CreateString(g));

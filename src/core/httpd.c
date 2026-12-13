@@ -26,7 +26,6 @@
 #define MSG_NOSIGNAL 0 /* the Mac: SO_NOSIGPIPE on each socket instead */
 #endif
 #define IDLE_SEC (15 * 60)
-#define COL_MAX (2 * 1024 * 1024) /* an export (the size of the largest seen is 185 KB) */
 #define MAX_REQ 4096 /* a request line and its headers; anything longer is not one of ours */
 #define MAX_CONN 8
 
@@ -379,7 +378,7 @@ static int too_deep(const char *s) {
   return 0;
 }
 static void col_set(int fd, const char *got, size_t have, long want) {
-  if (want <= 0 || want > COL_MAX) {
+  if (want <= 0 || want > COL_MAX_BYTES) {
     reply(fd, want > 0 ? 413 : 400, NULL, NULL, 0);
     return;
   }

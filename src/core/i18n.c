@@ -1,3 +1,4 @@
+#include "core/file_read.h"
 #include <pthread.h>
 #include "core/i18n.h"
 #include "core/store.h"
@@ -109,19 +110,6 @@ static const struct {
                   { "de", "Deutsch" }, { "it", "Italiano" }, { "pt", "Português" }, { "pt-BR", "Português (Brasil)" },
                   { "ru", "Русский" }, { "tr", "Türkçe" },   { "pl", "Polski" },    { "nl", "Nederlands" } };
 
-static char *read_all(const char *p) {
-  FILE *f = fopen(p, "rb");
-  if (!f)
-    return NULL;
-  fseek(f, 0, SEEK_END);
-  long n = ftell(f);
-  fseek(f, 0, SEEK_SET);
-  char *b = malloc(n + 1);
-  size_t g = fread(b, 1, n, f);
-  b[g] = 0;
-  fclose(f);
-  return b;
-}
 static const char *lang_name(const char *code) {
   for (int i = 0; i < i18n_lang_count(); i++)
     if (!strcmp(languages[i].code, code))
@@ -188,7 +176,7 @@ unsigned i18n_gen(void) {
   return langGen;
 }
 static void merge_strings(const char *path) {
-  char *text = read_all(path);
+  char *text = file_read_all(path, 2 * 1024 * 1024, NULL);
   if (!text)
     return;
   cJSON *part = cJSON_Parse(text);
