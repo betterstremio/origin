@@ -231,6 +231,7 @@ int app_ptr_hovers(void (*focus)(int, int),
                    int a); /* the pointer is over the element with that focus callback and first value */
 
 /* ---- toast / notices ---- */
+void notice_card(float x, float y, float w, float h);
 void toast(const char *msg, int ms, const char *key);
 void exit_ask(void);
 /* an editing command (ui/tedit.h) from the platform: the keyboard's caret keys and the menu bar's Edit items. 1 = a

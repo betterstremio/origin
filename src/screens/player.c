@@ -405,6 +405,11 @@ static struct {
   int seekDir, rep, skm, skOn;
   char seekTxt[48];
   double seekTxtUntil;
+  struct {
+    double at;
+    int down, longPress, active, pausedAtDown;
+  } playHold;
+  Mo playHoldA;
   /* the focus pill under the buttons and its name */
   Mo focX, focY, focW, focH, focA, tipA;
   char tip[48];
@@ -639,6 +644,8 @@ static void ph_chip_show(void);
 static void hide_osd(void);
 static void render_tray(int fresh);
 static void tray_origin(void);
+static int play_hold_key(int down);
+static void play_hold_tick(void);
 static double now_(void) {
   return app_now();
 }
@@ -3912,7 +3919,7 @@ static void check_prompt(void) {
 static char closeVid[80];
 static void play_stream(const Stream *s, const char *vid, double startAt);
 static void prepare(const char *vid, double startAt, int keepSubs);
-static void ph_rate_sync(void);
+static int ph_rate_sync(void);
 static int can_play(const Stream *s) {
   return !(s->p2p || !strncmp(s->url, "p2p://", 6)) || p2p_available();
 } /* P2P streams need the engine library beside the app */
@@ -5647,8 +5654,13 @@ static void ss_exit(void) {
 }
 static void try_next(void);
 void player_key(int k, int down) {
-  if (!down || !P.open)
+  if (!P.open)
     return;
+  if (!down) {
+    if (k == K_PLAYPAUSE)
+      play_hold_key(0);
+    return;
+  }
   app_touch();
   P.lastAct = now_();
   if (P.ssOn) {
@@ -5669,6 +5681,8 @@ void player_key(int k, int down) {
     return;
   } /* the art is up (resolving): only Back does anything */
   P.hvOn = 0;
+  if (k == K_PLAYPAUSE && play_hold_key(1))
+    return;
   if (P.mode == 4 && (k == K_PLAY || k == K_PAUSE || k == K_PLAYPAUSE)) {
     if (k == K_PLAYPAUSE || (k == K_PLAY) == paused())
       toggle();
@@ -6354,6 +6368,7 @@ static float tdp(void);
 static void ph_shades(void);
 static void ph_osd_draw(void);
 static void ph_gest_draw(void);
+static void play_hold_draw(void);
 static void ph_gest_tick(float dt);
 static void ph_gest_restore(void);
 /* another source or episode from inside the player: the controls as they are on screen at that moment, taken ONCE as
@@ -7519,9 +7534,11 @@ void player_tick(float dt) {
   } /* the canvas changed (a phone turning for the film): the buttons placed again */
   hand_tick(dt);
   subs_pump(); /* subtitle files and lists, fetched on their own threads */
+  if (P.open)
+    video_pump();
+  play_hold_tick();
   if (!P.open)
     return;
-  video_pump();
   r81_watch(); /* (#81: a reload the pump just sent restarts the converted stream's wait for a picture) */
   sync_tick();
   css();
@@ -7537,7 +7554,7 @@ void player_tick(float dt) {
                &P.dlyR,       &P.p2pA,       &P.focX,       &P.focY,      &P.focW,       &P.focH,      &P.focA,
                &P.tipA,       &P.hvA,        &P.volA,       &P.tray.open, &P.tray.openA, &P.tray.rowX, &P.tray.tabsX,
                &P.tray.ringX, &P.tray.ringY, &P.tray.ringA, &RL.t,        &P.phA,        &P.phS,       &P.phC,
-               &P.phM };
+               &P.phM,        &P.playHoldA };
   if (P.skA.v <= 0.001f && !P.skOn)
     RL.key[0] = 0; /* the pill gone: its next time shows at once */
   for (size_t i = 0; i < sizeof mo / sizeof *mo; i++)
@@ -9854,6 +9871,7 @@ void player_draw(void) {
     draw_osd();
     ph_osd_draw();
     ph_gest_draw();
+    play_hold_draw();
     draw_tray();
     vol_draw();
   } else if (P.artA.v < 0.999f)
@@ -10247,9 +10265,84 @@ static struct PhGeo {
 static const float PH_RATES[6] = {
   1, 1.25f, 1.5f, 2, 0.5f, 0.75f
 }; /* a tap on Speed steps through them in this order */
-static void ph_rate_sync(void) {
-  video_set_rate(PH_RATES[P.rateI]);
+static int ph_rate_sync(void) {
+  return video_set_rate(GS.holdOn || P.playHold.active ? 2 : PH_RATES[P.rateI]);
 }
+#define PLAY_HOLD_S .45
+/* ---- Play/Pause hold: a short release toggles; a long press temporarily plays at 2x ---- */
+void player_key_cancel(void) {
+  if (!P.playHold.down && !P.playHold.active)
+    return;
+  int active = P.playHold.active;
+  memset(&P.playHold, 0, sizeof P.playHold);
+  mo_to(&P.playHoldA, 0, .3f, C_EASE, 0);
+  if (active && !ph_rate_sync())
+    toast(T("Could not change playback speed"), 3000, NULL);
+}
+static int play_hold_valid(void) {
+  int state = video_state();
+  return P.open && !P.closing && P.started && P.live && !P.failed && state != VID_ENDED && state != VID_ERROR &&
+         !strcmp(store_get("holdToBoost", "false"), "true") && (state == VID_PAUSED) == P.playHold.pausedAtDown;
+}
+static int play_hold_key(int down) {
+  if (!down) {
+    if (!P.playHold.down)
+      return 0;
+    int tap = !P.playHold.longPress && now_() - P.playHold.at < PLAY_HOLD_S && play_hold_valid();
+    player_key_cancel();
+    if (tap) {
+      toggle();
+      if (P.mode != 4)
+        show_osd(1);
+    }
+    return 1;
+  }
+  if (P.playHold.down)
+    return 1;
+  if (strcmp(store_get("holdToBoost", "false"), "true") || !video_rate_supported())
+    return 0;
+  if (!app_key_held()) {
+    P.playHold.down = 1;
+    P.playHold.at = now_();
+    P.playHold.pausedAtDown = paused();
+  }
+  return 1;
+}
+static void play_hold_tick(void) {
+  if (!P.playHold.down)
+    return;
+  if (!play_hold_valid()) {
+    player_key_cancel();
+    return;
+  }
+  if (!P.playHold.longPress && now_() - P.playHold.at >= PLAY_HOLD_S) {
+    P.playHold.longPress = 1;
+    if (!paused()) {
+      if (video_set_rate(2)) {
+        P.playHold.active = 1;
+        mo_to(&P.playHoldA, 1, .4f, C_EASE, 0);
+      } else
+        toast(T("Could not change playback speed"), 3000, NULL);
+    }
+  }
+}
+static void play_hold_draw(void) {
+  float a = P.playHoldA.v;
+  if (a <= 0.001f || (form_touch() && GS.chipA.v > 0.01f))
+    return;
+  int rtl = app_rtl();
+  float st = 0, sb = 0, sl = 0, sr = 0;
+  form_safe(&st, &sb, &sl, &sr);
+  float tw = text_width("2x", 26, 600, -0.1f), w = 56 + tw + 8 + 26, h = 72, x = (SB_W - w) / 2,
+        y = -h + (st + 64 + h) * a, pen = rtl ? x + w - 28 : x + 28;
+  gfx_opacity_push(a);
+  notice_card(x, y, w, h);
+  text_draw("2x", pen, y + (h - text_line_height(26)) / 2, 26, 600, WHITE_A(255), -0.1f, 0,
+            rtl ? ALIGN_RIGHT : ALIGN_LEFT);
+  icon_draw("p_ffx", rtl ? pen - tw - 8 - 26 : pen + tw + 8, y + (h - 26) / 2, 26, WHITE_A(255));
+  gfx_opacity_pop();
+}
+/* ---- phone controls ---- */
 static int ph_px(float sp) {
   return (int)(sp * tdp() + 0.5f);
 }
@@ -10671,7 +10764,7 @@ static void ph_chip_show(void) {
 static void ph_do(const char *id) {
   if (!strcmp(id, "spd")) {
     P.rateI = (P.rateI + 1) % 6;
-    video_set_rate(PH_RATES[P.rateI]);
+    ph_rate_sync();
     arm_hide();
   } else if (!strcmp(id, "lock")) {
     P.locked = 1;
@@ -10791,7 +10884,7 @@ static int ph_interactive(float x, float y) {
 }
 static void ph_hold_end(void) {
   GS.holdOn = 0;
-  video_set_rate(PH_RATES[P.rateI]); /* (back to what the Speed choice was) */
+  ph_rate_sync(); /* (back to what the Speed choice was, unless a key is still held) */
   if (tlog())
     fprintf(stderr, "[touch] hold ended: rate back to %.2f\n", PH_RATES[P.rateI]);
 }
@@ -10992,7 +11085,7 @@ static void ph_gest_draw(void) {
     text_draw(GS.swFixed ? T("Fixed") : pc, x + w / 2, ty + th + 10 * d, pl, 600, WHITE_A(255), 0, 0, ALIGN_CENTER);
     gfx_opacity_pop();
   }
-  /* the hold's chip, top centre under the safe inset */
+  /* the touch hold's chip */
   if (GS.chipA.v > 0.01f) {
     float st = 0, sb = 0, sl = 0, sr = 0;
     form_safe(&st, &sb, &sl, &sr);
