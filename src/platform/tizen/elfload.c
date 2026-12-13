@@ -92,6 +92,25 @@ static uintptr_t resolve_sym(Mod *m, const char *n, int weak, int *missing) {
 }
 
 /* Bounds are virtual addresses in the library, before adding its load bias. Tables must be backed by file bytes. */
+/* a code address (ARM Thumb bit ignored) inside an executable segment of this image */
+static int code_in(const Mod *m, uintptr_t addr) {
+  uintptr_t a = addr & ~(uintptr_t)1;
+  for (int i = 0; i < m->phnum; i++) {
+    const Elf32_Phdr *p = &m->phdr[i];
+    uintptr_t lo = m->bias + p->p_vaddr;
+    if (p->p_type == PT_LOAD && (p->p_flags & PF_X) && a >= lo && a - lo < p->p_memsz) return 1;
+  }
+  return 0;
+}
+/* an initialiser may only lead into the code of this library or of one already laid out by the app */
+static int callable(const Mod *self, uintptr_t addr) {
+  if (code_in(self, addr)) return 1;
+  int ok = 0;
+  pthread_mutex_lock(&mu);
+  for (const Mod *o = mods; o && !ok; o = o->next) ok = code_in(o, addr);
+  pthread_mutex_unlock(&mu);
+  return ok;
+}
 static size_t image_room(const Mod *m, Elf32_Addr addr, Elf32_Word flags, int fileBacked) {
   for (int i = 0; i < m->phnum; i++) {
     const Elf32_Phdr *p = &m->phdr[i];
@@ -315,6 +334,10 @@ static Mod *load(const char *path) {
       if (mprotect(a, len, pp[i] ? pp[i] : PROT_NONE)) { free(pp); snprintf(lastErr, sizeof lastErr, "%s: the TV refused to make its code executable", path); goto fail; }
       i = j; }
     free(pp); }
+  /* every initialiser leads into executable code, checked before the library is published or any of them runs */
+  if (init && !callable(m, m->bias + init)) goto bad_metadata;
+  for (size_t i = 0; i < initArrSize / sizeof *initializers; i++)
+    if (initializers[i] > 1 && initializers[i] != UINT32_MAX && !callable(m, initializers[i])) goto bad_metadata;
   free(file); file = NULL;
   pthread_mutex_lock(&mu); m->next = mods; mods = m; pthread_mutex_unlock(&mu); /* (known before its initialisers run: they may throw and catch) */
   if (init) ((void (*)(void))(m->bias + init))();
