@@ -335,8 +335,13 @@ static void on_fb(ItemList *l, int cached, void *ud) {
     return;
   }
   itemlist_clear(&FB.l[s]);
-  FB.l[s] = *l;
-  free(l);
+  if (l) {
+    FB.l[s] = *l;
+    free(l);
+  } else { /* no memory for the answer: this list counts as answered and empty */
+    memset(&FB.l[s], 0, sizeof FB.l[s]);
+    FB.l[s].total = -1;
+  }
   (void)cached;
   FB.answered |= 1 << s; /* (a kept answer may be all that comes: it counts; a fresh one after it replaces it) */
   fb_merge();

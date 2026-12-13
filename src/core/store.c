@@ -208,7 +208,14 @@ static cJSON *find(const char *k) {
     if (cap != ixCap) {
       free(ix);
       ix = malloc(cap * sizeof *ix);
-      ixCap = cap;
+      ixCap = ix ? cap : 0;
+    }
+    if (!ix) { /* no memory for the index: the root is walked, as it was before the index */
+      for (cJSON *it = root->child; it; it = it->next)
+        if (it->string && !strcmp(it->string, k))
+          return it;
+      ixStale = 1;
+      return NULL;
     }
     memset(ix, 0, ixCap * sizeof *ix);
     cJSON *it;
@@ -220,6 +227,12 @@ static cJSON *find(const char *k) {
         if (!ix[i])
           ix[i] = it;
       }
+  }
+  if (!ix) {
+    for (cJSON *it = root->child; it; it = it->next)
+      if (it->string && !strcmp(it->string, k))
+        return it;
+    return NULL;
   }
   unsigned i = hstr(k) & (ixCap - 1);
   cJSON *v;
@@ -686,14 +699,17 @@ typedef struct {
 static int scopeBusy;
 static pthread_mutex_t scopeMu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t scopeCv = PTHREAD_COND_INITIALIZER;
-static void scope_write(ScopeJob *j) {
-  char *t = cJSON_PrintUnformatted(j->o);
+static void scope_write_to(cJSON *o, const char *path) { /* takes o */
+  char *t = cJSON_PrintUnformatted(o);
   if (t) {
-    if (!write_all(j->path, t, strlen(t)))
-      fprintf(stderr, "[store] could not write %s\n", j->path);
+    if (!write_all(path, t, strlen(t)))
+      fprintf(stderr, "[store] could not write %s\n", path);
     free(t);
   }
-  cJSON_Delete(j->o);
+  cJSON_Delete(o);
+}
+static void scope_write(ScopeJob *j) {
+  scope_write_to(j->o, j->path);
   free(j);
 }
 static void *scope_run(void *a) {
@@ -726,19 +742,25 @@ void store_scope_swap(const char *from, const char *to, const char *const *keys,
     cJSON_Delete(o);
   else {
     ScopeJob *j = malloc(sizeof *j);
-    j->o = o;
-    snprintf(j->path, sizeof j->path, "%s/%s.json", d, from);
-    pthread_t t;
-    pthread_mutex_lock(&scopeMu);
-    scopeBusy++;
-    pthread_mutex_unlock(&scopeMu);
-    if (pthread_create(&t, NULL, scope_run, j) == 0)
-      pthread_detach(t);
-    else {
+    if (!j) { /* no memory for a job: an account's data is written here, never dropped */
+      char path[1300];
+      snprintf(path, sizeof path, "%s/%s.json", d, from);
+      scope_write_to(o, path);
+    } else {
+      j->o = o;
+      snprintf(j->path, sizeof j->path, "%s/%s.json", d, from);
+      pthread_t t;
       pthread_mutex_lock(&scopeMu);
-      scopeBusy--;
+      scopeBusy++;
       pthread_mutex_unlock(&scopeMu);
-      scope_write(j);
+      if (pthread_create(&t, NULL, scope_run, j) == 0)
+        pthread_detach(t);
+      else {
+        pthread_mutex_lock(&scopeMu);
+        scopeBusy--;
+        pthread_mutex_unlock(&scopeMu);
+        scope_write(j);
+      }
     }
   }
   scope_wait();
@@ -862,6 +884,10 @@ static long prune_dir(long cap, int index) {
     return 0;
   int n = 0, ecap = 4096;
   CEnt *e = malloc(ecap * sizeof *e);
+  if (!e) {
+    closedir(dd);
+    return 0;
+  }
   long long total = 0; /* (64 bits: long is 32 on the TV and on Windows) */
   struct dirent *de;
   while ((de = readdir(dd))) {
@@ -873,8 +899,11 @@ static long prune_dir(long cap, int index) {
     if (stat(p, &st) || !S_ISREG(st.st_mode))
       continue;
     if (n == ecap) {
+      CEnt *grown = realloc(e, (size_t)ecap * 2 * sizeof *e);
+      if (!grown)
+        break; /* no memory: the files seen so far are the ones looked at */
+      e = grown;
       ecap *= 2;
-      e = realloc(e, ecap * sizeof *e);
     }
     snprintf(e[n].name, sizeof e[n].name, "%s", de->d_name);
     e[n].at = st.st_atime > st.st_mtime ? st.st_atime : st.st_mtime;

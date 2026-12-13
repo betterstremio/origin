@@ -553,8 +553,13 @@ static void on_catalog(ItemList *l, int cached, void *ud) {
   }
   Row *r = &b->rows[row];
   row_clear(r);
-  r->items = *l;
-  free(l);
+  if (l) {
+    r->items = *l;
+    free(l);
+  } else { /* no memory for the answer: the row counts as answered and empty */
+    memset(&r->items, 0, sizeof r->items);
+    r->items.total = -1;
+  }
   r->locAt = 0;
   r->skipAt = r->items.total > r->items.n ? r->items.total : r->items.n;
   r->more = r->hasDef && r->def.skip && r->items.n > 0;
@@ -1416,11 +1421,12 @@ static void on_feat(ItemList *l, int cached, void *ud) {
     itemlist_free(l);
     return;
   }
+  ItemList none = { 0 }; /* no memory for the answer: this list counts as answered and empty */
   if (series) {
-    b->featS = *l;
+    b->featS = l ? *l : none;
     b->featGotS = 1;
   } else {
-    b->featM = *l;
+    b->featM = l ? *l : none;
     b->featGotM = 1;
   }
   free(l);
