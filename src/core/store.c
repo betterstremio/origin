@@ -187,7 +187,12 @@ static void mirror_sync(void) {
       continue;
     }
     total += n;
-    cJSON_AddItemToObject(o, it->string, c);
+    if (!cJSON_AddItemToObject(o, it->string, c)) {
+      cJSON_Delete(c);
+      cJSON_Delete(o);
+      mirror_failed();
+      return;
+    }
   }
   char *t = cJSON_PrintUnformatted(o);
   cJSON_Delete(o);

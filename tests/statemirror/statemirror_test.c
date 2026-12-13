@@ -8,6 +8,14 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+/* Duplicate copies the key once, then AddItemToObject allocates its own copy. */
+static const char testKey[] = "mirrorAllocationTestSetting";
+static int keyCopies;
+static void *fail_key_insert(size_t size) {
+  if (size == sizeof testKey && ++keyCopies == 2)
+    return NULL;
+  return malloc(size);
+}
 static char *kept;
 static int saves, failNext; /* failNext: the next saves do not reach the preferences */
 void plat_thread_background(int nice) {
@@ -110,6 +118,17 @@ int main(int argc, char **argv) {
   CHECK(store_flush() && saves == n + 2 && !has("authKey"), "the retry empties the kept sign-in");
   n = saves;
   CHECK(store_flush() && saves == n, "and once kept it is not sent again");
+
+  store_set(testKey, "old");
+  CHECK(store_flush() && has("old"), "initial setting saved");
+  store_set(testKey, "new");
+  n = saves;
+  cJSON_Hooks hooks = { fail_key_insert, free };
+  cJSON_InitHooks(&hooks);
+  CHECK(store_flush(), "disk flush succeeds when mirror insertion fails");
+  cJSON_InitHooks(NULL);
+  CHECK(keyCopies == 2 && saves == n && has("old"), "failed insertion preserves the previous snapshot");
+  CHECK(store_flush() && saves == n + 1 && has("new"), "retry includes the missing setting");
 
   /* nothing kept, an empty folder: an empty start */
   free(kept);
