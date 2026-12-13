@@ -23,6 +23,7 @@ int win_sha256_file(const wchar_t *path, char hex[65]); /* (sha_win.c) */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <wchar.h>
 
 static char assetDir[1024], dataDir[1024], devName[96], locale[32], fontDir[300];
 static HWND top;
@@ -842,7 +843,62 @@ done:
   InterlockedExchange(&UP.st, result);
   return NULL;
 }
+/* GetModuleFileNameW reports a full buffer on truncation. Leave room for a long-path prefix and sibling names. */
+static wchar_t *update_exe_path(void) {
+  for (DWORD cap = MAX_PATH; ; cap = cap > 16384 ? 32768 : cap * 2) {
+    wchar_t *path = malloc((cap + 24) * sizeof *path);
+    if (!path)
+      return NULL;
+    DWORD len = GetModuleFileNameW(NULL, path, cap);
+    if (len && len < cap) {
+      if (len >= MAX_PATH - 20 && wcsncmp(path, L"\\\\?\\", 4)) {
+        int unc = path[0] == L'\\' && path[1] == L'\\';
+        const wchar_t *prefix = unc ? L"\\\\?\\UNC\\" : L"\\\\?\\";
+        size_t prefixLen = wcslen(prefix), skip = unc ? 2 : 0;
+        wmemmove(path + prefixLen, path + skip, len + 1 - skip);
+        wmemcpy(path, prefix, prefixLen);
+      }
+      return path;
+    }
+    free(path);
+    if (!len || cap == 32768)
+      break;
+  }
+  return NULL;
+}
+
+/* Probe results distinguish an absent marker from inaccessible or unexpected paths. */
+static int update_marker(const wchar_t *path) {
+  DWORD attrs = GetFileAttributesW(path);
+  if (attrs != INVALID_FILE_ATTRIBUTES)
+    return (attrs & FILE_ATTRIBUTE_DIRECTORY) ? -1 : 1;
+  return GetLastError() == ERROR_FILE_NOT_FOUND ? 0 : -1;
+}
+
+static int update_destination(void) {
+  wchar_t *path = update_exe_path();
+  wchar_t *name = path ? wcsrchr(path, L'\\') : NULL;
+  int result = PLAT_INSTALL_RELEASE_PAGE;
+  if (name) {
+    wcscpy(name + 1, L"portable.txt");
+    int marker = update_marker(path);
+    if (marker == 1) {
+      result = PLAT_INSTALL_PORTABLE;
+    } else if (marker == 0) {
+      wcscpy(name + 1, L"Uninstall.exe");
+      int installed = update_marker(path);
+      if (installed >= 0)
+        result = installed ? PLAT_INSTALL_STARTED : PLAT_INSTALL_PORTABLE;
+    }
+  }
+  free(path);
+  return result;
+}
+
 int plat_install_start(const char *url, const char *sha256, const char *version) {
+  int destination = update_destination();
+  if (destination != PLAT_INSTALL_STARTED)
+    return destination;
   if (!url || !url[0] || !sha256 || strlen(sha256) != 64)
     return 0;
   memset(&UP, 0, sizeof UP);
@@ -850,8 +906,10 @@ int plat_install_start(const char *url, const char *sha256, const char *version)
   snprintf(UP.sha, sizeof UP.sha, "%s", sha256);
   snprintf(UP.ver, sizeof UP.ver, "%s", version ? version : "new");
   pthread_t t;
-  if (pthread_create(&t, NULL, up_thread, NULL))
+  if (pthread_create(&t, NULL, up_thread, NULL)) {
+    snprintf(UP.why, sizeof UP.why, "The update could not be installed here");
     return 0;
+  }
   pthread_detach(t);
   fprintf(stderr, "[update] downloading %s\n", UP.url);
   return 1;

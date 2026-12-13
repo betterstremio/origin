@@ -71,7 +71,7 @@ static void add_genre(AnimeRow *o, int *n, int max, const char *genre) {
       add(o, n, max, T(titles[i].title), AS_AL, AL_ROW_GENRE, genre);
       return;
     }
-  add(o, n, max, T1("Popular {genre} anime", "genre", genre), AS_AL, AL_ROW_GENRE, genre);
+  add(o, n, max, T1("Popular {genre} anime", "genre", T(genre)), AS_AL, AL_ROW_GENRE, genre);
 }
 static int anime_page_down(void) {
   return failc >= 2 && okc == 0;
