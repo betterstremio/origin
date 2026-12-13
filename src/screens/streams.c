@@ -3,6 +3,7 @@
 #ifndef SB_WINDOWED
 #define SB_WINDOWED 0 /* target.h: 1 on a desktop window */
 #endif
+#include "core/form.h"
 #include "screens/streams.h"
 #include <SDL2/SDL.h>
 #include "screens/sheet.h"
@@ -652,7 +653,9 @@ static const char *info_text(const Stream *s, int i) {
   return i == 0 ? s->name : i == 1 ? s->title : s->filename;
 }
 static const char *info_title(void) {
-  return S.idx < S.n && S.kind[S.idx] == R_RESUME ? T("Resume last stream") : T("Best fit for this TV");
+  return S.idx < S.n && S.kind[S.idx] == R_RESUME
+             ? T("Resume last stream")
+             : FORM_SAYS(T("Best fit for this TV"), T("Best fit for this computer"), T("Best for this device"));
 } /* the details panel's heading: the row it came from */
 static void info_sub(const Stream *s, char *out, size_t cap) {
   const char *sum = S.idx < S.n && S.kind[S.idx] == R_RESUME ? S.resumeSum : S.bestSum;
@@ -885,7 +888,8 @@ static int key(int k) {
 static void row_name(int i, char *out, size_t cap) {
   const Stream *s = S.items[i];
   if (S.kind[i] == R_BEST) {
-    snprintf(out, cap, "%s", T("Best fit for this TV"));
+    snprintf(out, cap, "%s",
+             FORM_SAYS(T("Best fit for this TV"), T("Best fit for this computer"), T("Best for this device")));
     return;
   }
   if (S.kind[i] == R_RESUME) {

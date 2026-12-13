@@ -921,16 +921,22 @@ static void sheet(float sel, float hp, int upTo, float cur, float bestK) {
   snprintf(d0, sizeof d0, "1080p  \xc2\xb7  HDR10  \xc2\xb7  EAC3 5.1  \xc2\xb7  4.1 GB  \xc2\xb7  %s",
            T1("{n} seeds", "n", "1412"));
   static char w2[96];
-  snprintf(w2, sizeof w2, "%s", T1("Above your TV\xe2\x80\x99s {r}", "r", tvl));
-  SRow R[6] = { { T("Best fit for this TV"), d0, NULL, -1 },
-                { "4K  \xc2\xb7  DV", "Film.2024.2160p.BluRay.REMUX.DV.TrueHD.7.1\n58.2 GB  \xc2\xb7  212 seeds",
-                  T("Too heavy for your internet speed"), 0 },
-                { "4K  \xc2\xb7  HDR10", "Film.2024.2160p.WEB-DL.HDR10.HEVC\n18.4 GB  \xc2\xb7  640 seeds", w2, 1 },
-                { "1080p", "Film.2024.1080p.BluRay.x264.DTS-HD\n9.8 GB  \xc2\xb7  880 seeds",
-                  T("DTS sound: this TV can\xe2\x80\x99t play it"), 1 },
-                { "1080p", "Film.2024.1080p.WEB-DL.HEVC.EAC3.5.1\n4.1 GB  \xc2\xb7  1412 seeds", NULL, -1 },
-                { "720p", "Film.2024.720p.WEB.x264.AAC\n1.1 GB  \xc2\xb7  3 seeds", T("Only 3 seeds: slow to start"),
-                  2 } };
+  snprintf(w2, sizeof w2, "%s",
+           FORM_SAYS(T1("Above your TV\xe2\x80\x99s {r}", "r", tvl), T1("Above your screen\xe2\x80\x99s {r}", "r", tvl),
+                     T1("Above your screen\xe2\x80\x99s {r}", "r", tvl)));
+  SRow R[6] = {
+    { FORM_SAYS(T("Best fit for this TV"), T("Best fit for this computer"), T("Best for this device")), d0, NULL, -1 },
+    { "4K  \xc2\xb7  DV", "Film.2024.2160p.BluRay.REMUX.DV.TrueHD.7.1\n58.2 GB  \xc2\xb7  212 seeds",
+      T("Too heavy for your internet speed"), 0 },
+    { "4K  \xc2\xb7  HDR10", "Film.2024.2160p.WEB-DL.HDR10.HEVC\n18.4 GB  \xc2\xb7  640 seeds", w2, 1 },
+    { "1080p", "Film.2024.1080p.BluRay.x264.DTS-HD\n9.8 GB  \xc2\xb7  880 seeds",
+      FORM_SAYS(T("DTS sound: this TV can\xe2\x80\x99t play it"),
+                T("DTS sound: this computer can\xe2\x80\x99t play it"),
+                T("DTS sound: this device can\xe2\x80\x99t play it")),
+      1 },
+    { "1080p", "Film.2024.1080p.WEB-DL.HEVC.EAC3.5.1\n4.1 GB  \xc2\xb7  1412 seeds", NULL, -1 },
+    { "720p", "Film.2024.720p.WEB.x264.AAC\n1.1 GB  \xc2\xb7  3 seeds", T("Only 3 seeds: slow to start"), 2 }
+  };
   y = 294;
   float ys[6], hs[6];
   for (int i = 0; i < 6; i++) {
@@ -988,7 +994,7 @@ static void sheet(float sel, float hp, int upTo, float cur, float bestK) {
   snprintf(sp, sizeof sp, "%s", m[0] && strcmp(m, "0") ? T1("{n} Mbps", "n", m) : T("Measured once"));
   char tv[96];
   snprintf(tv, sizeof tv, "%s  \xc2\xb7  HEVC  \xc2\xb7  %s", tvl, c && !c->hdr ? "SDR" : "HDR10");
-  const char *FT[3] = { T("Your internet"), T("Your TV"), T("Peers") },
+  const char *FT[3] = { T("Your internet"), FORM_SAYS(T("Your TV"), T("Your computer"), T("Your device")), T("Peers") },
              *FV[3] = { sp, tv, T("More seeds, faster start") }, *FI[3] = { "g_speed", "p_asp", "g_stack" };
   for (int i = 0; i <= upTo && i < 3; i++) {
     float a = i < upTo ? 1 : eo(0, 0.35f, cur - i + 0.35f), fy = 560 + i * 128, on = 1 - cl01(fabsf(cur - i));

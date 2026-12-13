@@ -898,8 +898,9 @@ static const char *fail_reason(void) {
       return T(form_touch() ? "This device can’t play this video’s sound (DTS or TrueHD)"
                             : "This TV can’t play this video’s sound (DTS or TrueHD)");
   if (tv_code(tv, 201, 201) || tv_code(tv, 203, 203) || strstr(tv, "Codec"))
-    return T(form_touch() ? "The video format isn’t supported by this device"
-                          : "The video format isn’t supported by this TV");
+    return FORM_SAYS(T("The video format isn’t supported by this TV"),
+                     T("The video format isn’t supported by this computer"),
+                     T("The video format isn’t supported by this device"));
   if (tv_code(tv, 202, 202))
     return T(form_touch() ? "The device couldn’t open the video" : "The TV couldn’t open the video");
   return T("Playback error");
@@ -6718,7 +6719,9 @@ static void on_best_done(const Stream *s, const BestRate *r, void *ud) {
       close_player(1, 0);
       return;
     }
-    fail(T("No stream suits this TV. Pick one from the list"));
+    fail(FORM_SAYS(T("No stream suits this TV. Pick one from the list"),
+                   T("No stream suits this computer. Pick one from the list"),
+                   T("No stream suits this device. Pick one from the list")));
     return;
   }
   fprintf(stderr, "[best] %s\n", r ? r->sum : "");

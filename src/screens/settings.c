@@ -519,7 +519,9 @@ static int addon_opts(void) {
         snprintf(ds + L, sizeof ds - L, "%s%s", L ? "   " : "", T("Adult content"));
       } /* the manifest's own warning */
       snprintf(s->ds, sizeof s->ds, "%s",
-               sb_addon_on(a) ? ds : T(SB_PRECISE_POINTER_NAV ? "Off on this PC only" : "Off on this TV only"));
+               sb_addon_on(a)
+                   ? ds
+                   : FORM_SAYS(T("Off on this TV only"), T("Off on this computer only"), T("Off on this device only")));
     }
   return n;
 }
@@ -808,12 +810,18 @@ static int about_opts(void) {
     Setting *s = &supS[n++];
     char u[300]; /* on: the address to open, right in the description (the row is rebuilt when it changes) */
     set_s(s, "netLogs", "Logs over the network",
-          "For debugging: this TV's log can be read from your home network while this is on", OO, 2, "false");
+          FORM_SAYS("For debugging: this TV's log can be read from your home network while this is on",
+                    "For debugging: this computer's log can be read from your home network while this is on",
+                    "For debugging: this device's log can be read from your home network while this is on"),
+          OO, 2, "false");
     if (!strcmp(store_get("netLogs", "false"), "true") && httpd_url("/logs", u, sizeof u)) {
       s->raw = 1;
       snprintf(s->lb, sizeof s->lb, "%s", T("Logs over the network"));
       snprintf(s->ds, sizeof s->ds, "%s  %s",
-               T("For debugging: this TV's log can be read from your home network while this is on"), u);
+               FORM_SAYS(T("For debugging: this TV's log can be read from your home network while this is on"),
+                         T("For debugging: this computer's log can be read from your home network while this is on"),
+                         T("For debugging: this device's log can be read from your home network while this is on")),
+               u);
     }
   }
   return n;
@@ -1294,9 +1302,14 @@ static void build(void) {
   autoBase[AB_ORDER].sub = 1;
   rankSig[0] = 0;
   set_s(&playBase[7], "dv7Convert", "Dolby Vision for Blu-ray copies",
-        "Their picture is converted on this TV so it shows in Dolby Vision, not HDR10", OO, 2, "true");
-  set_s(&playBase[11], "dv5Convert", "Dolby Vision for profile 5", "Try remuxing when the TV does not report HDR", OO,
-        2, "false");
+        FORM_SAYS("Their picture is converted on this TV so it shows in Dolby Vision, not HDR10",
+                  "Their picture is converted on this computer so it shows in Dolby Vision, not HDR10",
+                  "Their picture is converted on this device so it shows in Dolby Vision, not HDR10"),
+        OO, 2, "true");
+  set_s(&playBase[11], "dv5Convert", "Dolby Vision for profile 5",
+        FORM_SAYS("Try remuxing when the TV does not report HDR", "Try remuxing when the screen does not report HDR",
+                  "Try remuxing when the screen does not report HDR"),
+        OO, 2, "false");
   set_s(&playBase[12], "dvPrefer", "Dolby Vision",
         "Auto ranks Dolby Vision streams first. Prefer HDR10 ranks HDR10 ones first and leaves Blu-ray copies as "
         "they are",
@@ -1347,7 +1360,8 @@ static void build(void) {
           DTSM, 3, "auto");
   set_s(&audS[naud++], "uiSound", "Interface sounds", "A soft click as you move between titles", OO, 2, "false");
   set_s(&audS[naud++], "uiSoundVol", "Interface sound level",
-        SB_PRECISE_POINTER_NAV ? "Relative to system volume" : "Of the TV\xe2\x80\x99s volume", SVOL, 10, "30");
+        SB_PRECISE_POINTER_NAV || form_touch() ? "Relative to system volume" : "Of the TV\xe2\x80\x99s volume", SVOL,
+        10, "30");
   set_s(&prefBase[PB_AUTO], "enableDefaultAudioTrack", "Auto audio track",
         "Pick the audio language below when a film has several", OO, 2, "true");
   set_s(&prefBase[PB_LANG], "defaultAudioTrack", "Audio language", "Preferred language for audio tracks",
@@ -1757,8 +1771,10 @@ static void ab_tick(void) {
     snprintf(d, sizeof d, "%s",
              T1("Set for {n} Mbps. New network? Switch off and on again", "n", store_get("netMbps", "0")));
   else
-    snprintf(d, sizeof d, "%s", T(SB_PRECISE_POINTER_NAV ? "Play picks a stream for this PC and your internet speed"
-                                                        : "Play starts the best stream for this TV and your internet speed"));
+    snprintf(d, sizeof d, "%s",
+             FORM_SAYS(T("Play starts the best stream for this TV and your internet speed"),
+                       T("Play picks a stream for this computer and your internet speed"),
+                       T("Play starts the best stream for this device and your internet speed")));
   if (strcmp(autoBase[AB_ON].ds, d)) {
     snprintf(autoBase[AB_ON].ds, sizeof autoBase[AB_ON].ds, "%s", d);
     autoBase[AB_ON].raw = 0;
