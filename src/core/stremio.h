@@ -61,6 +61,8 @@ int sb_addon_on(const cJSON *addon); /* not switched off on this TV ("adOn_<key>
 void sb_addon_key(const cJSON *addon, char *out, size_t cap); /* its manifest id, or its URL */
 
 /* ---- catalogs ---- */
+/* a catalog callback may get list NULL: there was no memory to make the answer. The request is over all the same, so a
+   caller counts it as an empty, failed answer (list->total -1) and stops waiting */
 int sb_pinned_defs(CatalogDef *out, int max); /* the catalogs that always head Home, when their addon is installed */
 int sb_home_defs(CatalogDef *out, int max); /* the first 8: every row is asked at once */
 int sb_home_defs_all(CatalogDef *out, int max); /* all of them, up to max: the rows are asked as the focus nears */
@@ -95,6 +97,9 @@ void itemlist_clear(ItemList *l); /* the items of a list kept elsewhere */
 /* ---- metadata ---- */
 void sb_meta(const char *type, const char *id, void (*cb)(cJSON *meta, void *ud),
              void *ud); /* meta belongs to the cache (do not free) */
+/* The tree belongs to the cache and is valid only until the next answer for a title is stored (the next net_pump):
+   use it at once, on the main thread, or cJSON_Duplicate it. A kept pointer may only be compared (as detail.c's D.src
+   is), never read. */
 cJSON *sb_meta_cached(const char *type, const char *id);
 int sb_video_special(const cJSON *video); /* an explicit season 0 (a missing season is NOT a special) */
 int sb_video_unreleased(const cJSON *video); /* not aired yet by the title page's rules (a future date, or TBA) */
