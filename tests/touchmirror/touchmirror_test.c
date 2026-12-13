@@ -161,6 +161,19 @@ int main(void) {
     CHECK(rx == 20 && rw == 100);
     touch_up(x, 100);
   }
+  /* the cutoff for touches queued before a leave: stale up to it, retired after the drain, a newer leave kept, and no
+     stamp is stale once it is retired, even one more than half the 32-bit clock past it */
+  CHECK(!touch_cutoff_stale(100) && touch_cutoff_get() == 0);
+  touch_cutoff_set(1000);
+  CHECK(touch_cutoff_stale(999) && touch_cutoff_stale(1001 - 2) && !touch_cutoff_stale(1002));
+  unsigned seen = touch_cutoff_get();
+  touch_cutoff_set(5000); /* a second leave while the first queue was read */
+  touch_cutoff_retire(seen);
+  CHECK(touch_cutoff_get() != 0 && touch_cutoff_stale(4000));
+  seen = touch_cutoff_get();
+  touch_cutoff_retire(seen);
+  CHECK(touch_cutoff_get() == 0);
+  CHECK(!touch_cutoff_stale(5000u + 0x90000000u) && !touch_cutoff_stale(4000));
   printf(fails ? "%d FAILED\n" : "touchmirror: all passed\n", fails);
   return fails != 0;
 }

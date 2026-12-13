@@ -47,6 +47,14 @@ void touch_down(float x, float y); /* layout units */
 void touch_move(float x, float y);
 void touch_up(float x, float y);
 void touch_cancel(void);
+/* The cutoff for touch events queued before the app left: set at the leave, an event stamped at or before it is stale,
+   and it is retired once the queue has been read after the return (touch_cutoff_retire takes the value that was read
+   before the drain, so a newer leave is not discarded). With no cutoff set, no stamp is stale, however long the app
+   has been running (the SDL clock's 32 bits wrap in 49 days, a signed difference turns after 24.9). */
+void touch_cutoff_set(unsigned now);
+unsigned touch_cutoff_get(void); /* 0: none */
+int touch_cutoff_stale(unsigned stamp);
+void touch_cutoff_retire(unsigned seen);
 void touch_tick(void); /* the long press's clock (from app_tick) */
 int touch_busy(void); /* a finger is down, or a scroller moves: frames must be drawn */
 void touch_note_moving(void); /* a scroller drawn this frame moves */
