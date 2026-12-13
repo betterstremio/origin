@@ -5,9 +5,10 @@
 #   "Make a release" off (the default): a dry run. Placeholder Nuvio settings and a throwaway Android signing key, no
 #       release keys: the packages are for checking that everything builds, never for publishing.
 # Both modes run from main and show the build-path changes before the release environment requests approval.
+# With no version entered, the workflow bumps VERSION on a release-only commit and generates notes from GitHub.
 #   "Make a release" on: the real thing. The keys come from the release environment (KEYS_ENV,
 #       ANDROID_RELEASE_JKS_B64, ANDROID_RELEASE_PASS), passed to a job only then; the Windows files get Defender's scan, every file is checked against its runner's manifest, and the packages go
-#       into release vX.Y.Z with docs/releases/X.Y.Z.md as its notes: made as a draft, every file checked on GitHub,
+#       into release vX.Y.Z with generated notes (or docs/releases/X.Y.Z.md for a prepared version). The draft's files are checked on GitHub,
 #       then published, and publish.yml started for the website's webOS and update listings. "Stop at a draft" keeps
 #       it a draft instead, to publish by hand (publish.yml then follows by itself).
 # tools/release.sh build/publish on a PC still works as before.
@@ -17,8 +18,13 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "X.Y.Z (must be the VERSION file of the branch)"
-        required: true
+        description: "Optional prepared version (must match VERSION on main). Leave blank to bump automatically."
+        required: false
+      bump:
+        description: "Version bump when no prepared version is entered"
+        type: choice
+        default: patch
+        options: [patch, minor, major]
       release:
         description: "Make a release: real keys, published once every file checks out (main only)"
         type: boolean
@@ -49,7 +55,6 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  V: ${{ inputs.version }}
   RELEASE: ${{ inputs.release }}
   ENGINE_JOBS: 4
 
@@ -60,6 +65,9 @@ jobs:
       actions: read
       contents: read
     outputs:
+      base: ${{ steps.version.outputs.base }}
+      version: ${{ steps.version.outputs.version }}
+      previous: ${{ steps.version.outputs.previous }}
       sha: ${{ steps.c.outputs.sha }}
       suffix: ${{ steps.c.outputs.suffix }}
     steps:
@@ -67,39 +75,62 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - id: version
+        name: Resolve release version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED_VERSION: ${{ inputs.version }}
+          BUMP: ${{ inputs.bump }}
+        run: |
+          [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::the release environment is limited to main"; exit 1; }
+          bash tools/ci/release-version.sh
       - id: c
         env:
           GH_TOKEN: ${{ github.token }}
+          V: ${{ steps.version.outputs.version }}
+          BASELINE: ${{ steps.version.outputs.baseline }}
+          AUTOMATIC: ${{ inputs.version == '' }}
           ONLY: ${{ inputs.only }}
           NO_MAC: ${{ inputs.no_mac }}
           NO_APPLE: ${{ inputs.no_apple }}
         run: |
           stop() { echo "::error::$*"; exit 1; }
-          [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || stop "version must be X.Y.Z"
-          [ "$(cat VERSION)" = "$V" ] || stop "VERSION on $GITHUB_REF_NAME is $(cat VERSION), not $V"
-          [ "$GITHUB_REF" = refs/heads/main ] || stop "the release environment is limited to main"
-          sha="$(git rev-parse HEAD)"; echo "sha=$sha" >> "$GITHUB_OUTPUT"
-          if [ "$RELEASE" != true ]; then echo "suffix=-dry-run" >> "$GITHUB_OUTPUT"; echo "dry run of $V at ${sha:0:7}"; exit 0; fi
-          echo "suffix=" >> "$GITHUB_OUTPUT"
-          [ "$ONLY" = all ] || stop "a release builds every platform (only: all)"
-          [ "$NO_MAC" = false ] || echo "::warning::no_mac: this release will have no macOS DMG"
-          [ "$NO_APPLE" = false ] || echo "::warning::no_apple: this release will have no iOS or tvOS IPA"
-          [ -f "docs/releases/$V.md" ] || stop "no docs/releases/$V.md: the release notes"
-          ! git ls-remote --exit-code --tags origin "refs/tags/v$V" >/dev/null || stop "the tag v$V already exists"
-          ! gh release view "v$V" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || stop "a release v$V (or its draft) already exists"
-          grep -q "\"version\": \"$V\"" assets/whatsnew.json || echo "::warning::assets/whatsnew.json is not $V: no What's new card for this version"
-          # what release.sh publish checks: every commit since the last release committed by Better Stremio (or GitHub, for a PR squash-merged there), no message naming Claude, co-authors only from the same list
-          prev="$(git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' HEAD 2>/dev/null || true)"
-          range="${prev:+$prev..}HEAD"; author="Better Stremio <better-stremio@users.noreply.github.com>"
-          # contributors' squashed PRs keep their author (listed in .github/contributors); every commit is committed by
-          # Better Stremio (or GitHub, for a PR squash-merged there). Fails closed: a missing list or a failed git log stops the release.
-          allowed="$(cat .github/contributors)" || stop "no .github/contributors"
-          log="$(git log "$range" --format='%an <%ae>%x09%cn <%ce>')" || stop "git log $range failed"
-          printf '%s\n' "$log" | bash tools/check-authors.sh "$author" "$allowed" || stop "a commit since ${prev:-the start} has an author or committer that is not allowed"
-          msgs="$(git log "$range" --format=%B)" || stop "git log $range failed"
-          printf '%s\n' "$msgs" | bash tools/check-messages.sh "$author" "$allowed" || stop "a commit message since ${prev:-the start} names Claude or a co-author that is not allowed"
-          echo "release $V at ${sha:0:7}: $(git rev-list --count "$range") commits since ${prev:-the start}"
+          base=$(git rev-parse HEAD)
+          suffix=-dry-run
+          if [ "$RELEASE" = true ]; then
+            suffix=
+            [ "$BASELINE" != "$base" ] || stop "main has no new commits since the previous release"
+            [ "$ONLY" = all ] || stop "a release builds every platform (only: all)"
+            [ "$NO_MAC" = false ] || echo "::warning::no_mac: this release will have no macOS DMG"
+            [ "$NO_APPLE" = false ] || echo "::warning::no_apple: this release will have no iOS or tvOS IPA"
+            [ "$AUTOMATIC" = true ] || [ -f "docs/releases/$V.md" ] || stop "no docs/releases/$V.md: the release notes"
+            ! git show-ref --verify --quiet "refs/tags/v$V" || stop "the tag v$V already exists"
+            existing=$(gh api "repos/$GITHUB_REPOSITORY/releases" --paginate --jq ".[] | select(.tag_name == \"v$V\") | .id")
+            [ -z "$existing" ] || stop "a release v$V (or its draft) already exists"
+            grep -q "\"version\": \"$V\"" assets/whatsnew.json || echo "::warning::assets/whatsnew.json is not $V: no What's new card for this version"
+            # Validate the commits on main before adding the workflow's version-only commit.
+            range="$BASELINE..$base"; author="Better Stremio <better-stremio@users.noreply.github.com>"
+            allowed=$(cat .github/contributors)
+            git log "$range" --format='%an <%ae>%x09%cn <%ce>' | bash tools/check-authors.sh "$author" "$allowed"
+            git log "$range" --format=%B | bash tools/check-messages.sh "$author" "$allowed"
+          fi
+          if [ "$AUTOMATIC" = true ]; then
+            printf '%s\n' "$V" > VERSION
+            git add -- VERSION
+            git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+              commit -m "Prepare Origin $V release"
+            git bundle create "$RUNNER_TEMP/source.bundle" HEAD "^$base"
+          fi
+          printf 'sha=%s\nsuffix=%s\n' "$(git rev-parse HEAD)" "$suffix" >> "$GITHUB_OUTPUT"
+      - if: inputs.version == ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release-source
+          path: ${{ runner.temp }}/source.bundle
+          if-no-files-found: error
       - name: Build path review
+        env:
+          RELEASE_PREVIOUS_TAG: ${{ steps.version.outputs.previous }}
         run: python3 tools/ci/release-summary.py
       - name: Verify release environment protection
         env:
@@ -112,10 +143,16 @@ jobs:
     environment: release
     runs-on: ubuntu-24.04
     timeout-minutes: 120
+    env:
+      V: ${{ needs.check.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ needs.check.outputs.sha }}
+          ref: ${{ needs.check.outputs.base }}
+      - if: inputs.version == ''
+        uses: ./.github/actions/release-source
+        with:
+          sha: ${{ needs.check.outputs.sha }}
       - name: Tools
         run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends cmake ninja-build binutils
       - name: Zig, the webOS SDK, the official IPK
@@ -130,8 +167,8 @@ jobs:
         run: ENGINE="$RUNNER_TEMP/engine/libsbengine.so" BUILD_ROOT="$RUNNER_TEMP/obuild" bash tools/release.sh build "$V" --only webos
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: webos-${{ inputs.version }}${{ needs.check.outputs.suffix }}
-          path: dist/${{ inputs.version }}/
+          name: webos-${{ needs.check.outputs.version }}${{ needs.check.outputs.suffix }}
+          path: dist/${{ needs.check.outputs.version }}/
           if-no-files-found: error
 
   windows:
@@ -140,10 +177,16 @@ jobs:
     environment: release
     runs-on: ubuntu-24.04
     timeout-minutes: 120
+    env:
+      V: ${{ needs.check.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ needs.check.outputs.sha }}
+          ref: ${{ needs.check.outputs.base }}
+      - if: inputs.version == ''
+        uses: ./.github/actions/release-source
+        with:
+          sha: ${{ needs.check.outputs.sha }}
       - name: Tools
         run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends mingw-w64 nsis p7zip-full cmake ninja-build unzip python3-pil
       - name: App keys
@@ -170,8 +213,8 @@ jobs:
         run: BUILD_ROOT="$RUNNER_TEMP/obuild" bash tools/release.sh build "$V" --only windows
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: windows-${{ inputs.version }}${{ needs.check.outputs.suffix }}
-          path: dist/${{ inputs.version }}/
+          name: windows-${{ needs.check.outputs.version }}${{ needs.check.outputs.suffix }}
+          path: dist/${{ needs.check.outputs.version }}/
           if-no-files-found: error
 
   android:
@@ -181,12 +224,17 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
+      V: ${{ needs.check.outputs.version }}
       NDK: /usr/local/lib/android/sdk/ndk/27.2.12479018
       ABIS: arm64-v8a armeabi-v7a
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ needs.check.outputs.sha }}
+          ref: ${{ needs.check.outputs.base }}
+      - if: inputs.version == ''
+        uses: ./.github/actions/release-source
+        with:
+          sha: ${{ needs.check.outputs.sha }}
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
           distribution: temurin
@@ -223,8 +271,8 @@ jobs:
           done; exit 1
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: android-${{ inputs.version }}${{ needs.check.outputs.suffix }}
-          path: dist/${{ inputs.version }}/
+          name: android-${{ needs.check.outputs.version }}${{ needs.check.outputs.suffix }}
+          path: dist/${{ needs.check.outputs.version }}/
           if-no-files-found: error
 
   tizen:
@@ -233,10 +281,16 @@ jobs:
     environment: release
     runs-on: ubuntu-24.04
     timeout-minutes: 120
+    env:
+      V: ${{ needs.check.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ needs.check.outputs.sha }}
+          ref: ${{ needs.check.outputs.base }}
+      - if: inputs.version == ''
+        uses: ./.github/actions/release-source
+        with:
+          sha: ${{ needs.check.outputs.sha }}
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
           dotnet-version: "8.0.x"
@@ -252,8 +306,8 @@ jobs:
         run: BUILD_ROOT="$RUNNER_TEMP/obuild" bash tools/release.sh build "$V" --only tizen
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: tizen-${{ inputs.version }}${{ needs.check.outputs.suffix }}
-          path: dist/${{ inputs.version }}/
+          name: tizen-${{ needs.check.outputs.version }}${{ needs.check.outputs.suffix }}
+          path: dist/${{ needs.check.outputs.version }}/
           if-no-files-found: error
 
   macos:
@@ -262,10 +316,16 @@ jobs:
     environment: release
     runs-on: macos-15
     timeout-minutes: 120
+    env:
+      V: ${{ needs.check.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ needs.check.outputs.sha }}
+          ref: ${{ needs.check.outputs.base }}
+      - if: inputs.version == ''
+        uses: ./.github/actions/release-source
+        with:
+          sha: ${{ needs.check.outputs.sha }}
       - name: Tools
         run: |   # (Xcode 26: its libc++ has std::stop_token, which the engine uses; the image's default 16.4 keeps it experimental)
           sudo xcode-select -s /Applications/Xcode_26.3.app
@@ -285,8 +345,8 @@ jobs:
         run: bash tools/release.sh mac "$V"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: macos-${{ inputs.version }}${{ needs.check.outputs.suffix }}
-          path: dist/${{ inputs.version }}/
+          name: macos-${{ needs.check.outputs.version }}${{ needs.check.outputs.suffix }}
+          path: dist/${{ needs.check.outputs.version }}/
           if-no-files-found: error
 
   ios:   # the iPhone and iPad IPA (one file serves both), unsigned: the user's sideloading tool signs it. No P2P engine yet (packaging/ios/pack.sh), so no engine step
@@ -295,10 +355,16 @@ jobs:
     environment: release
     runs-on: macos-15
     timeout-minutes: 120
+    env:
+      V: ${{ needs.check.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ needs.check.outputs.sha }}
+          ref: ${{ needs.check.outputs.base }}
+      - if: inputs.version == ''
+        uses: ./.github/actions/release-source
+        with:
+          sha: ${{ needs.check.outputs.sha }}
       - name: Tools
         run: sudo xcode-select -s /Applications/Xcode_26.3.app
       - name: App keys
@@ -311,8 +377,8 @@ jobs:
         run: bash tools/release.sh ios "$V"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: ios-${{ inputs.version }}${{ needs.check.outputs.suffix }}
-          path: dist/${{ inputs.version }}/
+          name: ios-${{ needs.check.outputs.version }}${{ needs.check.outputs.suffix }}
+          path: dist/${{ needs.check.outputs.version }}/
           if-no-files-found: error
 
   tvos:   # the Apple TV IPA, unsigned like the iPhone's. No P2P engine yet (packaging/tvos/pack.sh), so no engine step
@@ -321,10 +387,16 @@ jobs:
     environment: release
     runs-on: macos-15
     timeout-minutes: 120
+    env:
+      V: ${{ needs.check.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ needs.check.outputs.sha }}
+          ref: ${{ needs.check.outputs.base }}
+      - if: inputs.version == ''
+        uses: ./.github/actions/release-source
+        with:
+          sha: ${{ needs.check.outputs.sha }}
       - name: Tools
         run: sudo xcode-select -s /Applications/Xcode_26.3.app
       - name: App keys
@@ -337,8 +409,8 @@ jobs:
         run: bash tools/release.sh tvos "$V"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: tvos-${{ inputs.version }}${{ needs.check.outputs.suffix }}
-          path: dist/${{ inputs.version }}/
+          name: tvos-${{ needs.check.outputs.version }}${{ needs.check.outputs.suffix }}
+          path: dist/${{ needs.check.outputs.version }}/
           if-no-files-found: error
 
   scan:   # Defender's verdict on the unsigned Windows files (it once took a build for a trojan): nothing it flags goes out
@@ -347,14 +419,20 @@ jobs:
     timeout-minutes: 30
     outputs:
       hashes: ${{ steps.s.outputs.hashes }}
+    env:
+      V: ${{ needs.check.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ needs.check.outputs.sha }}
+          ref: ${{ needs.check.outputs.base }}
+      - if: inputs.version == ''
+        uses: ./.github/actions/release-source
+        with:
+          sha: ${{ needs.check.outputs.sha }}
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
-          name: windows-${{ inputs.version }}${{ needs.check.outputs.suffix }}
-          path: dist/${{ inputs.version }}
+          name: windows-${{ needs.check.outputs.version }}${{ needs.check.outputs.suffix }}
+          path: dist/${{ needs.check.outputs.version }}
       - name: Defender on, without exclusions, up to date
         shell: pwsh
         run: |   # (GitHub's Windows images switch Defender off; an on-demand scan needs its service and no exclusions)
@@ -410,13 +488,20 @@ jobs:
       files: ${{ steps.draft.outputs.files }} # its files' names and digests, as checked
     permissions:
       contents: write
+    env:
+      V: ${{ needs.check.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ needs.check.outputs.sha }}
+          ref: ${{ needs.check.outputs.base }}
+      - if: inputs.version == ''
+        uses: ./.github/actions/release-source
+        with:
+          sha: ${{ needs.check.outputs.sha }}
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
-          path: dist/${{ inputs.version }}
+          path: dist/${{ needs.check.outputs.version }}
+          pattern: '*-${{ needs.check.outputs.version }}'
           merge-multiple: true
       - name: Check every file
         env:
@@ -431,6 +516,9 @@ jobs:
         id: draft
         env:
           GH_TOKEN: ${{ github.token }}
+          AUTOMATIC: ${{ inputs.version == '' }}
+          PREVIOUS: ${{ needs.check.outputs.previous }}
+          RELEASE_SHA: ${{ needs.check.outputs.sha }}
           NO_MAC: ${{ inputs.no_mac && '1' || '' }}
           NO_APPLE: ${{ inputs.no_apple && '1' || '' }}
         run: |
@@ -440,8 +528,16 @@ jobs:
           want=11; [ -n "$NO_MAC" ] || want=$((want + 4)); [ -n "$NO_APPLE" ] || want=$((want + 4))
           [ "${#names[@]}" = "$want" ] || { echo "::error::release.sh list gave ${#names[@]} files, expected $want"; exit 1; }
           for n in "${names[@]}"; do [ -f "$D/$n" ] || { echo "::error::missing $n"; exit 1; }; files+=("$D/$n"); done
-          gh release create "v$V" --repo "$GITHUB_REPOSITORY" --draft --target "${{ needs.check.outputs.sha }}" \
-            --title "Origin $V" --notes-file "docs/releases/$V.md" "${files[@]}"
+          notes=(--notes-file "docs/releases/$V.md")
+          tag=()
+          if [ "$AUTOMATIC" = true ]; then
+            # Only make the version-only commit public after all package and scan checks pass.
+            git push origin "$RELEASE_SHA:refs/tags/v$V"
+            tag=(--verify-tag)
+            notes=(--generate-notes --notes-start-tag "$PREVIOUS")
+          fi
+          gh release create "v$V" --repo "$GITHUB_REPOSITORY" --draft --target "$RELEASE_SHA" \
+            --title "Origin $V" "${tag[@]}" "${notes[@]}" "${files[@]}"
           # every file on GitHub by GitHub's own digest, and nothing more (an API error stops here: set -e)
           rid="$(gh api "repos/$GITHUB_REPOSITORY/releases" --paginate --jq ".[] | select(.draft and .tag_name == \"v$V\") | .id")"
           [ "$(grep -c . <<<"$rid")" = 1 ] || { echo "::error::not exactly one draft v$V"; exit 1; }
@@ -462,22 +558,30 @@ jobs:
 
   # the checked draft goes public, then the website's listings (a job of its own: re-run alone if a step fails)
   publish:
-    needs: [draft]
+    needs: [check, draft]
     # (the draft job runs on always(): its ancestors may be skipped, the Mac's with no_mac and the IPAs' with no_apple, which plain success() refuses)
     if: always() && !cancelled() && inputs.release && !inputs.draft && needs.draft.result == 'success'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
       actions: write # (publish.yml is started by hand: a release the workflow's own token publishes starts nothing)
+    env:
+      V: ${{ needs.check.outputs.version }}
     steps:
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
+          AUTOMATIC: ${{ inputs.version == '' }}
+          RELEASE_SHA: ${{ needs.check.outputs.sha }}
         run: |
           id="${{ needs.draft.outputs.id }}"   # exactly the release whose files the draft job checked
           [[ "$id" =~ ^[0-9]+$ ]] || { echo "::error::the draft job gave no release id"; exit 1; }
           rel="$(gh api "repos/$GITHUB_REPOSITORY/releases/$id" --jq '"\(.tag_name) \(.draft) \(.prerelease)"')" || { echo "::error::release $id is gone (replaced?): nothing is published"; exit 1; }
           [ "${rel%% *}" = "v$V" ] || { echo "::error::release $id is ${rel%% *}, not v$V"; exit 1; }
+          if [ "$AUTOMATIC" = true ]; then
+            tag_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$V" --jq .object.sha)
+            [ "$tag_sha" = "$RELEASE_SHA" ] || { echo "::error::v$V no longer points to the checked source"; exit 1; }
+          fi
           # its files as they are now: exactly the ones the draft job checked (none changed, added or taken away since)
           now="$(gh api "repos/$GITHUB_REPOSITORY/releases/$id/assets" --paginate --jq '.[] | .name + " " + .digest' | sort)"
           want="$(base64 -d <<<"${{ needs.draft.outputs.files }}")"
