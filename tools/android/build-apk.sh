@@ -56,12 +56,13 @@ if [ ! -x "$GH/bin/gradle" ]; then curl -fsSL --retry 5 --retry-all-errors --ret
 echo "sdk.dir=$SDK" > "$G/local.properties"
 cd "$G"; rm -rf app/build/outputs/apk
 SB_ABIS="$ABIS" SB_APPINFO="$APPINFO" SB_KEYSTORE="$KS" SB_KEYSTORE_PASS="$(cat "$KP")" \
-  "$GH/bin/gradle" --no-daemon -q assembleRelease $([ $DEV = 1 ] && echo -Pdev) 2>&1 | grep -v "^$" | grep -vi "warning: \[options\]\|deprecat" || true
+  "$GH/bin/gradle" --no-daemon -q assembleRelease $([ $DEV = 1 ] && echo -Pdev)
 OUTS="$G/app/build/outputs/apk/release"; mkdir -p "$BA/apk"
 one() {   # the Gradle output, the suffix in its release name
   [ -f "$OUTS/$1" ] || { echo "APK FAILED: no $1"; exit 1; }
+  "$SDK/build-tools/35.0.0/apksigner" verify "$OUTS/$1"
+  echo "signed ok"
   local n="${APPID}_${VER}_$2.apk"; cp "$OUTS/$1" "$BA/apk/$n"
-  "$SDK/build-tools/35.0.0/apksigner" verify "$BA/apk/$n" && echo "signed ok"
   ls -l "$BA/apk/$n" | awk '{printf "%s  %.1f MB\n", $NF, $5/1048576}'; sha256sum "$BA/apk/$n" | cut -c1-64
 }
 if [ $DEV = 1 ]; then one app-release.apk android_dev
