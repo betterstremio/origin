@@ -10321,6 +10321,14 @@ static const float PH_RATES[6] = {
 static int ph_rate_sync(void) {
   return video_set_rate(GS.holdOn || P.playHold.active ? 2 : PH_RATES[P.rateI]);
 }
+float player_cast_rate(void) {
+  if (!P.open || P.closing || !video_rate_supported())
+    return 1;
+  return GS.holdOn || P.playHold.active ? 2 : PH_RATES[P.rateI];
+}
+int player_cast_seekable(void) {
+  return P.open && !P.closing && !P.failed && P.live && dur() > 0;
+}
 #define PLAY_HOLD_S .45
 /* ---- Play/Pause hold: a short release toggles; a long press temporarily plays at 2x ---- */
 void player_key_cancel(void) {

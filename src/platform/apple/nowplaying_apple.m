@@ -14,6 +14,10 @@
 #include <string.h>
 
 static int started;
+static int seekOk; /* the film has a timeline a seek is taken on (set by the tick, read by the system's threads) */
+static int seek_ok(void) {
+  return __atomic_load_n(&seekOk, __ATOMIC_ACQUIRE);
+}
 
 static MPRemoteCommandHandlerStatus note(NpqKind kind, double position) {
   return npq_note(kind, position) ? MPRemoteCommandHandlerStatusSuccess : MPRemoteCommandHandlerStatusCommandFailed;
@@ -57,12 +61,14 @@ void nowplaying_init(void) {
   c.skipBackwardCommand.preferredIntervals = @[ @(NPQ_SKIP_S) ];
   c.skipForwardCommand.preferredIntervals = @[ @(NPQ_SKIP_S) ];
   [c.skipBackwardCommand addTargetWithHandler:^MPRemoteCommandHandlerStatus(MPRemoteCommandEvent *e) {
-    return note(NPQ_SKIP_BACK, 0);
+    return seek_ok() ? note(NPQ_SKIP_BACK, 0) : MPRemoteCommandHandlerStatusNoActionableNowPlayingItem;
   }];
   [c.skipForwardCommand addTargetWithHandler:^MPRemoteCommandHandlerStatus(MPRemoteCommandEvent *e) {
-    return note(NPQ_SKIP_FWD, 0);
+    return seek_ok() ? note(NPQ_SKIP_FWD, 0) : MPRemoteCommandHandlerStatusNoActionableNowPlayingItem;
   }];
   [c.changePlaybackPositionCommand addTargetWithHandler:^MPRemoteCommandHandlerStatus(MPRemoteCommandEvent *e) {
+    if (!seek_ok())
+      return MPRemoteCommandHandlerStatusNoActionableNowPlayingItem;
     if (![e isKindOfClass:[MPChangePlaybackPositionCommandEvent class]])
       return MPRemoteCommandHandlerStatusCommandFailed;
     double position = ((MPChangePlaybackPositionCommandEvent *)e).positionTime;
@@ -78,6 +84,11 @@ void nowplaying_init(void) {
 static void commands_enable(int on) {
   MPRemoteCommandCenter *c = [MPRemoteCommandCenter sharedCommandCenter];
   c.playCommand.enabled = c.pauseCommand.enabled = c.togglePlayPauseCommand.enabled = on;
+}
+/* skip and scrub are separate: on only while the film can be sought (not while it loads) */
+static void seek_commands_enable(int on) {
+  MPRemoteCommandCenter *c = [MPRemoteCommandCenter sharedCommandCenter];
+  __atomic_store_n(&seekOk, on, __ATOMIC_RELEASE);
   c.skipBackwardCommand.enabled = c.skipForwardCommand.enabled = c.changePlaybackPositionCommand.enabled = on;
 }
 
@@ -86,20 +97,25 @@ static void cast_command(int cmd, double pos) { player_cast(cmd, pos); }
 void nowplaying_tick(int away) {
   if (!started)
     return;
-  static int lastState = -1, active, commandsOn;
+  static int lastState = -1, active, commandsOn, seekCmdsOn;
   static char lastTitle[160];
-  static double shownPos, shownDur;
+  static double shownPos, shownDur, shownRate;
   static Uint32 shownAt;
   double pos, dur;
   char title[160];
   int state = player_cast_state(&pos, &dur, title, sizeof title);
   int on = state >= 1 && state <= 3; /* loading, playing, paused */
   int allow = on && !away;
+  int seekable = allow && state >= 2 && state <= 3 && player_cast_seekable();
   NpqCommand cmds[NPQ_SIZE];
   unsigned count = npq_take(cmds, allow);
   if (allow != commandsOn) {
     commandsOn = allow;
     commands_enable(allow);
+  }
+  if (seekable != seekCmdsOn) {
+    seekCmdsOn = seekable;
+    seek_commands_enable(seekable);
   }
   if (count) {
     npq_run(cmds, count, state, pos, dur, cast_command);
@@ -119,9 +135,10 @@ void nowplaying_tick(int away) {
   }
   /* a change is told at once; a film that plays only drifts from what the system extrapolates, so it is told again when
      a seek moved it, or now and then */
-  double expected = shownPos + (state == 2 && lastState == 2 ? (now - shownAt) / 1000.0 : 0);
+  double rate = state == 2 ? player_cast_rate() : 0; /* what the film plays at, a boost included */
+  double expected = shownPos + (state == 2 && lastState == 2 ? (now - shownAt) / 1000.0 * shownRate : 0);
   int changed = !active || state != lastState || strcmp(title, lastTitle) || fabs(dur - shownDur) > 1 ||
-                fabs(pos - expected) > 1.5 || now - shownAt > 30000;
+                fabs(pos - expected) > 1.5 || fabs(rate - shownRate) > 0.01 || now - shownAt > 30000;
   lastState = state;
   if (!changed)
     return;
@@ -132,12 +149,13 @@ void nowplaying_tick(int away) {
   snprintf(lastTitle, sizeof lastTitle, "%s", title);
   shownPos = pos;
   shownDur = dur;
+  shownRate = rate;
   shownAt = now;
   NSMutableDictionary *d = [NSMutableDictionary dictionary];
   d[MPMediaItemPropertyTitle] = [NSString stringWithUTF8String:title[0] ? title : "Origin"] ?: @"Origin";
   d[MPNowPlayingInfoPropertyMediaType] = @(MPNowPlayingInfoMediaTypeVideo);
   d[MPNowPlayingInfoPropertyElapsedPlaybackTime] = @(pos);
-  d[MPNowPlayingInfoPropertyPlaybackRate] = @(state == 2 ? 1.0 : 0.0);
+  d[MPNowPlayingInfoPropertyPlaybackRate] = @(rate);
   d[MPNowPlayingInfoPropertyDefaultPlaybackRate] = @(1.0);
   if (dur > 0)
     d[MPMediaItemPropertyPlaybackDuration] = @(dur);
