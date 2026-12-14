@@ -24,7 +24,10 @@ P="$ROOT/packaging/android"; cp -r "$P/settings.gradle" "$P/build.gradle" "$P/gr
 cp "$P/app/build.gradle" "$P/app/proguard-rules.pro" "$G/app/"; cp -r "$P/app/src" "$G/app/"
 mkdir -p "$G/app/build"; cp -r "$AB/deps/sdl-java" "$G/app/build/sdl-java"
 for ABI in $ABIS; do J="$G/app/src/main/jniLibs/$ABI"; mkdir -p "$J"; cp "$BA/out/$ABI"/{libmain.so,libSDL2.so,libcurl.so} "$J/"
+  BUILD_ROOT="$BUILD_ROOT" bash "$ROOT/tools/build-seek-preview.sh" "android-$ABI" "$J"
   [ -f "$BA/out/$ABI/libsbengine.so" ] && cp "$BA/out/$ABI/libsbengine.so" "$J/"; done
+mkdir -p "$G/app/src/main/assets/licenses"
+cp "$ROOT/third_party/licenses/"{seek-preview-SOURCE,ffmpeg-LGPL-2.1}.txt "$G/app/src/main/assets/licenses/"
 A="$G/app/src/main/assets/app"; mkdir -p "$A"; python3 "$ROOT/tools/i18n-check.py" --stage-assets "$A/assets"; cp "$APPINFO" "$A/appinfo.json"
 # the launcher icon and the TV banner, drawn from the webOS icons
 python3 - "$ROOT" "$G/app/src/main/res" <<'PY'
