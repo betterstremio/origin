@@ -2,6 +2,7 @@
    the end), the focused category's settings on a see-through panel beside them; one accent highlight glides from
    row to row; switches flip with OK, choices drill in (the settings slide out to the left, the choices come in
    from the right); the accent blobs drift behind (app.c, shared with Search); a key-hint bar at the bottom. */
+#include "core/seekpreview.h"
 #include "core/subedge.h"
 #include "core/subpos.h"
 #include "core/subsize.h"
@@ -377,7 +378,7 @@ static Setting prefBase[PB_N], prefS[PB_N], autoBase[AB_N], autoS[AB_N];
 #define MAXROWS MAX_ADDON_ROWS
 /* one array per line: a change to one array's size touches only its own line, so pull requests that each add a row to a
    different category do not conflict here */
-static Setting playBase[14], playS[14];
+static Setting playBase[15], playS[15];
 static Setting subsS[15];
 static Setting audS[3];
 static Setting lookS[7];
@@ -1121,6 +1122,10 @@ static void play_layout(void) {
     playS[n++] = playBase[i];
     if (i == 0)
       playS[n++] = playBase[10];
+#if SB_SEEK_PREVIEW
+    if (i == 0 && seek_preview_available())
+      playS[n++] = playBase[14];
+#endif
     if (i == 1)
       playS[n++] = playBase[8]; /* skip intro by itself: beside the next episode's */
     if (i == 2 && video_rate_supported())
@@ -1284,6 +1289,10 @@ static void build(void) {
   set_s(&playBase[0], "seekStep", "Seek step", "How far Left / Right jumps in the player", SEEK, 5, "10");
   set_s(&playBase[10], "instantSeek", "Instant seeking", "Seek on each press instead of waiting for more presses", OO,
         2, "false");
+#if SB_SEEK_PREVIEW
+  set_s(&playBase[14], "seekPreview", "Seek previews",
+        "Show frames while seeking in supported files. Uses extra data and memory.", OO, 2, "false");
+#endif
   set_s(&playBase[1], "bingeWatch", "Auto-play next episode", "When an episode ends, the next one starts", OO, 2,
         "true");
   set_s(&playBase[8], "autoSkipIntro", "Skip intros by themselves",

@@ -59,3 +59,22 @@ Android tests on the emulator: `python tools/android/test/run.py --build` (after
 Code style: the C code follows `.clang-format` at the repo root, with clang-format 19.1.7 (`pip install clang-format==19.1.7`). Run `tools/format.sh` before you commit; `tools/format.sh --check` lists the files that still need it. `third_party/` keeps its upstream style.
 
 Samsung: see [the Samsung guide](tizen.md#build).
+
+## Seek previews
+
+Android and webOS packaging builds the separate libseekpreview library with the target compiler.
+The first build downloads and verifies FFmpeg 9.1. The source and build directories are under
+`$BUILD_ROOT/preview`. Only the Matroska and MOV/MP4 demuxers and H.264 and HEVC video decoders are enabled.
+The app supplies the input through its own HTTP range reader.
+
+For a desktop development build, run the following after building the app. Use `.so` on Linux.
+The integration test needs SDL2 headers and an ffmpeg command with libx264 and libx265.
+
+```sh
+bash tools/build-seek-preview.sh desktop build/desktop
+SB_ASAN=1 bash tests/seekpreview/run.sh build/desktop/libseekpreview.dylib
+```
+
+On hardware, try a remote seek with Instant seeking off, a pointer hover and a touch drag. Check low memory,
+an origin ignoring ranges, switching episodes during a request and disabling previews before the next seek.
+The normal seek timer, numeric target and playback should work even if no thumbnail arrives.

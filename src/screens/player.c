@@ -1,3 +1,4 @@
+#include "core/seekpreview.h"
 #include "platform/tizen/alternate_audio.h"
 #include "core/subedge.h"
 #include "core/subpos.h"
@@ -6314,6 +6315,9 @@ static int r81_tick(VidState vs) {
   return 0;
 }
 static void start_video(void) {
+#if SB_SEEK_PREVIEW
+  seek_preview_clear();
+#endif
   P.started = 1;
   P.isTrailer = !strcmp(P.type, "other");
   P.isHls = strstr(P.url, ".m3u8") != NULL;
@@ -7222,6 +7226,9 @@ static void close_player(int goNext, int goSim) {
     bestTok = 0;
   }
   P.closing = 1;
+#if SB_SEEK_PREVIEW
+  seek_preview_clear();
+#endif
   if (form_touch()) {
     player_touch_cancel();
     ph_gest_restore();
@@ -7686,7 +7693,39 @@ static void foc_update(void) {
 }
 static void vol_tick(void);
 static void vol_draw(void);
+#if SB_SEEK_PREVIEW
+/* Leave both the displayed time and the actual seek target untouched. */
+static double preview_time(void) {
+  if ((P.seekT < 0 && !P.hvOn) || !P.open || !P.started || P.closing || P.failed || P.isTrailer || P.liveCh ||
+      P.isHls || P.isP2p || P.dts.conv || !strcmp(P.type, "tv") || strcmp(store_get("seekPreview", "false"), "true") ||
+      video_state() == VID_BUFFERING)
+    return -1;
+  if (P.seekT >= 0)
+    return P.seekT;
+  if (P.hvOn && !form_touch())
+    return P.hvP * dur();
+  return -1;
+}
+static void preview_draw(float x, float bottom, float width) {
+  double t = preview_time();
+  if (t < 0)
+    return;
+  unsigned tex = seek_preview(P.url, t);
+  if (!tex)
+    return;
+  float w = fminf(width, fminf(SB_W - 24, (bottom - 12) * 16 / 9)), h = w * 9 / 16;
+  if (w < 48)
+    return;
+  x = fmaxf(12, fminf(x - w / 2, SB_W - 12 - w));
+  gfx_rrect(x - 2, bottom - h - 2, w + 4, h + 4, 10, RGBA(12, 12, 18, 230));
+  gfx_image(tex, x, bottom - h, w, h, 8, WHITE_A(255), 0, 0, 1, 1);
+}
+#endif
 void player_tick(float dt) {
+#if SB_SEEK_PREVIEW
+  if (preview_time() < 0)
+    seek_preview_clear();
+#endif
   if (P.open && tizen_audio_source_failed()) {
     toast(T("Alternate audio failed. Original audio restored"), 3500, NULL);
     refresh_tray(3);
@@ -9096,6 +9135,10 @@ static void draw_osd(void) {
         gfx_circle(kx, trkC, 9, WHITE_A(255));
       gfx_opacity_pop();
     }
+#if SB_SEEK_PREVIEW
+    if (d > 0 && (P.seekT >= 0 || P.hvOn))
+      preview_draw(P.seekT >= 0 ? kx : tx + tw * P.hvP, ty - 92, 224);
+#endif
     if (P.hvA.v > 0.001f && d > 0) {
       char ht[16];
       fmt_time(P.hvP * d, ht, sizeof ht);
@@ -10902,6 +10945,9 @@ static void ph_osd_draw(void) {
       float w1 = text_width(b1, pa, 700, 0), w2 = text_width(b2, pb, 400, 0), bw = fmaxf(w1, w2) + 20 * d,
             bh = 12 * d + text_line_height(pa) + text_line_height(pb), bx = kx - bw / 2, by = cy - 41 * d - bh;
       bx = fminf(fmaxf(bx, 4 * d), W - bw - 4 * d);
+#if SB_SEEK_PREVIEW
+      preview_draw(kx, by - 8 * d, 132 * d);
+#endif
       gfx_rrect(bx, by, bw, bh, 10 * d, RGBA(18, 18, 20, 224));
       text_draw(b1, bx + bw / 2, by + 6 * d, pa, 700, WHITE_A(255), 0, 0, ALIGN_CENTER);
       text_draw(b2, bx + bw / 2, by + 6 * d + text_line_height(pa), pb, 400, WHITE_A(184), 0, 0, ALIGN_CENTER);
