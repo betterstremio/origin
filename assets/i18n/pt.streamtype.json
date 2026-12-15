@@ -1,0 +1,12 @@
+{
+ "Debrid, Direct, P2P": "Debrid, Direto, P2P",
+ "Direct, Debrid, P2P": "Direto, Debrid, P2P",
+ "Debrid, P2P, Direct": "Debrid, P2P, Direto",
+ "Direct, P2P, Debrid": "Direto, P2P, Debrid",
+ "P2P, Debrid, Direct": "P2P, Debrid, Direto",
+ "P2P, Direct, Debrid": "P2P, Direto, Debrid",
+ "Debrid, Direct, never P2P": "Debrid, Direto, nunca P2P",
+ "Direct, Debrid, never P2P": "Direto, Debrid, nunca P2P",
+ "stream types: {order}": "tipos de stream: {order}",
+ "The order Autoplay prefers Debrid, Direct and P2P streams in. Never P2P keeps P2P out of autoplay, not out of the list": "A ordem em que a reprodução automática prefere os streams Debrid, diretos e P2P. «Nunca P2P» deixa o P2P fora da reprodução automática, não da lista"
+}

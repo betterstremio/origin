@@ -295,7 +295,15 @@ static const Opt BESTM[] = {
   { "best", "My preferences" }, { "first", "First in the addon's list" }
 }; /* Pick: the app's own ranking by the preferences, or the first stream of the first addon (the addons sort and filter) */
 static const Opt RESO[] = { { "auto", "Best this TV can show" }, { "2160", "4K" }, { "1080", "1080p" }, { "720", "720p" } };
-static const Opt STYPEO[] = { { "both", "Debrid and P2P" }, { "debrid", "Debrid only" }, { "p2p", "Prefer P2P" } };
+static const Opt STYPEO[] = {
+  { "both", "Debrid, Direct, P2P" },         { "direct", "Direct, Debrid, P2P" },
+  { "debridp2p", "Debrid, P2P, Direct" },    { "directp2p", "Direct, P2P, Debrid" },
+  { "p2p", "P2P, Debrid, Direct" },          { "p2pdirect", "P2P, Direct, Debrid" },
+  { "debrid", "Debrid, Direct, never P2P" }, { "nop2pdirect", "Direct, Debrid, never P2P" }
+};
+/* Stream type: Debrid (cached links), Direct (other http(s) links) and P2P, first to last. The default order only
+   counts at the place of "Stream type" in the advanced ranking; any other order also puts the kind before the
+   resolution */
 static const Opt NOLANGM[] = {
   { "play", "Play the best anyway" }, { "list", "Show the list" }
 }; /* when no stream has the audio language: play the best of the rest, or show the list */
@@ -1046,13 +1054,11 @@ static int rank_clauses(char *out, size_t cap) {
     RANK_ADD();
   }
   const char *t = store_get("prefStreamType", "both");
-  if (!strcmp(t, "debrid")) {
-    snprintf(one, sizeof one, "%s", T("debrid only"));
-    RANK_ADD();
-  } else if (!strcmp(t, "p2p")) {
-    snprintf(one, sizeof one, "%s", T("P2P first"));
-    RANK_ADD();
-  }
+  for (int i = 1; i < (int)(sizeof STYPEO / sizeof *STYPEO); i++)
+    if (!strcmp(t, STYPEO[i].v)) {
+      snprintf(one, sizeof one, "%s", T1("stream types: {order}", "order", T(STYPEO[i].lb)));
+      RANK_ADD();
+    }
 #undef RANK_ADD
   return n > 0;
 }
@@ -1380,7 +1386,9 @@ static void build(void) {
   set_s(&prefBase[PB_QUAL], "prefQuality", "Source quality",
         "Unticked types are only played when nothing else is found", QUALO, 4, QUAL_ALL);
   set_s(&prefBase[PB_TYPE], "prefStreamType", "Stream type",
-        "Debrid only never autoplays P2P. They stay in the list", STYPEO, 3, "both");
+        "The order Autoplay prefers Debrid, Direct and P2P streams in. Never P2P keeps P2P out of autoplay, "
+        "not out of the list",
+        STYPEO, sizeof STYPEO / sizeof *STYPEO, "both");
   set_s(&prefBase[PB_ONLY], "streamOnly", "Sources in these languages only",
         "Tick the languages to list and play. Sources that name no language, or are multi-audio, stay", ONLYO, 1, "all");
   /* Appearance, row by row: Screensaver only where there is one (a TV), Interface size only on a desktop */
