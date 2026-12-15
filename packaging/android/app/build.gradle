@@ -10,6 +10,7 @@ def abis = (System.getenv('SB_ABIS') ?: 'arm64-v8a armeabi-v7a').tokenize(' ')
 android {
     namespace 'tv.stremioorigin.app'
     compileSdk 35
+    buildToolsVersion '35.0.0'   // the one the release workflow installs (and apksigner in tools/android/build-apk.sh comes from)
     defaultConfig {
         applicationId 'io.github.betterstremio.origin'   // 3.0.0 on (the Java package and namespace stay tv.stremioorigin.app)
         minSdk 24

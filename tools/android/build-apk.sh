@@ -50,9 +50,9 @@ if [ ! -f "$KS" ]; then
 fi
 
 # ---- Gradle ----
-GV=8.9; GH="$AB/gradle-$GV"
+GV=8.14.9; GH="$AB/gradle-$GV"
 if [ ! -x "$GH/bin/gradle" ]; then curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 -o "$AB/gradle.zip" "https://services.gradle.org/distributions/gradle-$GV-bin.zip"
-  echo "d725d707bfabd4dfdc958c624003b3c80accc03f7037b5122c4b1d0ef15cecab  $AB/gradle.zip" | sha256sum -c - >/dev/null; (cd "$AB" && unzip -qo gradle.zip); fi
+  echo "a74b0d619ee5e00f660528209c00d653b176ff2bdd98f449573c5817c74cb8ff  $AB/gradle.zip" | sha256sum -c - >/dev/null; (cd "$AB" && unzip -qo gradle.zip); fi
 echo "sdk.dir=$SDK" > "$G/local.properties"
 cd "$G"; rm -rf app/build/outputs/apk
 SB_ABIS="$ABIS" SB_APPINFO="$APPINFO" SB_KEYSTORE="$KS" SB_KEYSTORE_PASS="$(cat "$KP")" \
