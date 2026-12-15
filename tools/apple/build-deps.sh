@@ -22,13 +22,13 @@ source "$(dirname "${BASH_SOURCE[0]}")/../native-versions.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/../paths.sh"
 unset CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH OBJC_INCLUDE_PATH CPPFLAGS CFLAGS CXXFLAGS LDFLAGS LIBRARY_PATH   # (Homebrew's, not the iOS SDK's)
 SRC="$IB/src"; mkdir -p "$SRC"
-MK_V=v0.7.3; MPV_V=v0.36.0; MPVKIT_V=1.1.0-n9.0.2; OSSL_V=3.5.9; MINOS=15.0
+MK_V=v0.7.3; MPV_V=v0.36.0; MPVKIT_V=1.1.0-n9.0.2; MINOS=15.0
 fetch() { # url sha256 file
   [ -f "$SRC/$3" ] || curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 -o "$SRC/$3" "$1"
   echo "$2  $SRC/$3" | shasum -a 256 -c - >/dev/null || { echo "checksum mismatch: $3"; shasum -a 256 "$SRC/$3"; exit 1; }
 }
 fetch https://github.com/libsdl-org/SDL/releases/download/release-$SDL_V/SDL2-$SDL_V.tar.gz "$SDL_SHA256" sdl-$SDL_V.tgz
-fetch https://github.com/openssl/openssl/releases/download/openssl-$OSSL_V/openssl-$OSSL_V.tar.gz 603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a openssl.tgz
+fetch https://github.com/openssl/openssl/releases/download/openssl-$OSSL_V/openssl-$OSSL_V.tar.gz "$OSSL_SHA256" openssl-$OSSL_V.tgz
 fetch https://curl.se/download/curl-$CURL_V.tar.xz "$CURL_SHA256" curl-$CURL_V.txz
 fetch https://github.com/media-kit/libmpv-darwin-build/releases/download/$MK_V/libmpv-libs_${MK_V}_ios-arm64-video-full.tar.gz bb6f8676172cd5d8e0dd80a8d5867ae5b082525d7ee2a7b0ba7b31b17fd3de01 mpv-device.tgz
 fetch https://github.com/media-kit/libmpv-darwin-build/releases/download/$MK_V/libmpv-libs_${MK_V}_iossimulator-arm64-video-full.tar.gz 6589c0b8b90231daff2d8e86d961001de5b99feab3f55622a202bb043d9cca22 mpv-simulator.tgz
@@ -148,12 +148,13 @@ build_slice() {
     echo "$SDL_V" > "$O/.sdl-version"
   fi
 
-  if [ ! -f "$O/lib/libssl.a" ]; then echo "== OpenSSL $slice"
-    rm -rf "$W/openssl"; mkdir -p "$W/openssl"; tar -xzf "$SRC/openssl.tgz" -C "$W/openssl" --strip-components 1
+  if [ ! -f "$O/lib/libssl.a" ] || [ "$(cat "$O/.openssl-version" 2>/dev/null || true)" != "$OSSL_V" ]; then echo "== OpenSSL $slice"
+    rm -rf "$W/openssl"; mkdir -p "$W/openssl"; tar -xzf "$SRC/openssl-$OSSL_V.tgz" -C "$W/openssl" --strip-components 1
     # (the generic arm64 target with this slice's own -target: OpenSSL's iossimulator one builds for x86_64 or for iOS itself)
     (cd "$W/openssl" && CC="$(xcrun -f clang) -target $target -isysroot $SYSROOT" ./Configure $configure_os no-shared no-tests no-docs no-apps no-dso no-engine \
        --prefix="$O" --libdir=lib && make -j"$JOBS" build_libs && make install_dev) > "$W/openssl.log" 2>&1 ||
       { tail -30 "$W/openssl.log"; echo "OpenSSL did not build (all of it: $W/openssl.log)"; exit 1; }
+    echo "$OSSL_V" > "$O/.openssl-version"
   fi
 
   if [ ! -f "$O/lib/libcurl.a" ] || [ "$(cat "$O/.curl-version" 2>/dev/null || true)" != "$CURL_V" ]; then echo "== curl $slice"

@@ -18,9 +18,9 @@ fetch() { # url sha256 file
   [ -f "$SRC/$3" ] || curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 -o "$SRC/$3" "$1"
   echo "$2  $SRC/$3" | sha256sum -c - >/dev/null || { echo "checksum mismatch: $3"; sha256sum "$SRC/$3"; exit 1; }
 }
-ZLIB_V=1.3.1; ELECTRON_V=43.8.3
+ELECTRON_V=43.8.3
 fetch https://github.com/libsdl-org/SDL/releases/download/release-$SDL_V/SDL2-$SDL_V.tar.gz "$SDL_SHA256" sdl-$SDL_V.tgz
-fetch https://zlib.net/fossils/zlib-$ZLIB_V.tar.gz 9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23 zlib.tgz
+fetch https://github.com/madler/zlib/releases/download/v$ZLIB_V/zlib-$ZLIB_V.tar.gz "$ZLIB_SHA256" zlib-$ZLIB_V.tgz
 fetch https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-$MBED_V/mbedtls-$MBED_V.tar.bz2 "$MBED_SHA256" mbedtls-$MBED_V.tbz
 fetch https://curl.se/download/curl-$CURL_V.tar.xz "$CURL_SHA256" curl-$CURL_V.txz
 fetch https://github.com/electron/electron/releases/download/v$ELECTRON_V/electron-v$ELECTRON_V-win32-x64.zip 98efbd2d1c7bd44150c0aa800cd9ac5fefcefd2d44fd94958a95d6744d86c6de electron.zip
@@ -29,7 +29,7 @@ fetch https://github.com/KhronosGroup/Vulkan-Headers/archive/refs/tags/v$VK_V.ta
 fetch https://github.com/KhronosGroup/Vulkan-Loader/archive/refs/tags/v$VK_V.tar.gz 368d8281604a3f4dee038bfcc55c44e305031ec67f6e3fdd50cdeb83586c99f9 vulkan-loader-$VK_V.tgz
 MPV_V=20261110; MPV_F=mpv-dev-x86_64-$MPV_V-git-a61f6c3abd.7z
 fetch https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/$MPV_V/$MPV_F f07b97a72f2394a7798d6e1d36d952bbfd63577e25cef051f716751ea5dc9688 mpv-dev.7z
-for p in sdl-$SDL_V.tgz:SDL2-$SDL_V zlib.tgz:zlib-$ZLIB_V mbedtls-$MBED_V.tbz:mbedtls-$MBED_V curl-$CURL_V.txz:curl-$CURL_V; do
+for p in sdl-$SDL_V.tgz:SDL2-$SDL_V zlib-$ZLIB_V.tgz:zlib-$ZLIB_V mbedtls-$MBED_V.tbz:mbedtls-$MBED_V curl-$CURL_V.txz:curl-$CURL_V; do
   IFS=: read -r f d <<<"$p"; [ -d "$SRC/$d" ] || tar -xf "$SRC/$f" -C "$SRC"; done
 
 TC="$WB/mingw.cmake"
@@ -48,9 +48,10 @@ C=(-G Ninja -DCMAKE_TOOLCHAIN_FILE="$TC" -DCMAKE_BUILD_TYPE=Release -DCMAKE_INST
 if [ ! -f "$O/lib/libSDL2.a" ] || [ "$(cat "$O/.sdl-version" 2>/dev/null || true)" != "$SDL_V" ]; then echo "== SDL2"
   cmake -S "$SRC/SDL2-$SDL_V" -B "$WB/b/sdl-$SDL_V" "${C[@]}" -DSDL_STATIC=ON -DSDL_SHARED=OFF -DSDL_TEST=OFF -DSDL_RENDER_D3D=OFF -DSDL_VULKAN=OFF >/dev/null
   ninja -C "$WB/b/sdl-$SDL_V" install >/dev/null; echo "$SDL_V" > "$O/.sdl-version"; fi
-if [ ! -f "$O/lib/libz.a" ]; then echo "== zlib"
-  cmake -S "$SRC/zlib-$ZLIB_V" -B "$WB/b/zlib" "${C[@]}" >/dev/null
-  ninja -C "$WB/b/zlib" install >/dev/null; cp "$O/lib/libzlibstatic.a" "$O/lib/libz.a"; rm -f "$O"/lib/libzlib.dll.a "$O"/bin/libzlib*.dll; fi
+if [ ! -f "$O/lib/libz.a" ] || [ "$(cat "$O/.zlib-version" 2>/dev/null || true)" != "$ZLIB_V" ]; then echo "== zlib"
+  rm -f "$O"/lib/libz*.a "$O"/lib/libzlib*.dll.a "$O"/bin/libzlib*.dll
+  cmake -S "$SRC/zlib-$ZLIB_V" -B "$WB/b/zlib-$ZLIB_V" "${C[@]}" -DZLIB_BUILD_SHARED=OFF -DZLIB_BUILD_TESTING=OFF >/dev/null
+  ninja -C "$WB/b/zlib-$ZLIB_V" install >/dev/null; cp "$O/lib/libzs.a" "$O/lib/libz.a"; echo "$ZLIB_V" > "$O/.zlib-version"; fi   # (the static library of zlib 1.4's CMake is named libzs.a on Windows)
 if [ ! -f "$O/lib/libmbedtls.a" ] || [ "$(cat "$O/.mbed-version" 2>/dev/null || true)" != "$MBED_V" ]; then echo "== mbedTLS"
   cmake -S "$SRC/mbedtls-$MBED_V" -B "$WB/b/mbed-$MBED_V" "${C[@]}" -DENABLE_PROGRAMS=OFF -DENABLE_TESTING=OFF -DUSE_SHARED_MBEDTLS_LIBRARY=OFF -DMBEDTLS_FATAL_WARNINGS=OFF >/dev/null
   ninja -C "$WB/b/mbed-$MBED_V" install >/dev/null; echo "$MBED_V" > "$O/.mbed-version"; fi

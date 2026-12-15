@@ -27,13 +27,12 @@ fetch() {
   fi
 }
 
-# SDL, zlib and curl match tools/windows/build-deps.sh (SDL and curl from tools/native-versions.sh). Use libmpv's
+# SDL, zlib and curl match tools/windows/build-deps.sh (all three from tools/native-versions.sh). Use libmpv's
 # public API header.
-ZLIB_V=1.3.1
 fetch "https://github.com/libsdl-org/SDL/releases/download/release-$SDL_V/SDL2-$SDL_V.tar.gz" \
   "$SDL_SHA256" sdl-$SDL_V.tgz
-fetch "https://zlib.net/fossils/zlib-$ZLIB_V.tar.gz" \
-  9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23 zlib.tgz
+fetch "https://github.com/madler/zlib/releases/download/v$ZLIB_V/zlib-$ZLIB_V.tar.gz" \
+  "$ZLIB_SHA256" zlib-$ZLIB_V.tgz
 fetch "https://curl.se/download/curl-$CURL_V.tar.xz" \
   "$CURL_SHA256" curl-$CURL_V.txz
 fetch https://raw.githubusercontent.com/mpv-player/mpv/v0.40.0/include/mpv/client.h \
@@ -45,7 +44,7 @@ mv "$WB/$sdl/include" "$headers/SDL2"
 for dir in EGL GLES2 KHR; do
   mv "$WB/$sdl/src/video/khronos/$dir" "$headers/"
 done
-tar -xf "$SRC/zlib.tgz" -C "$WB" "zlib-$ZLIB_V/zlib.h" "zlib-$ZLIB_V/zconf.h"
+tar -xf "$SRC/zlib-$ZLIB_V.tgz" -C "$WB" "zlib-$ZLIB_V/zlib.h" "zlib-$ZLIB_V/zconf.h"
 mv "$WB/zlib-$ZLIB_V/"*.h "$headers/"
 tar -xf "$SRC/curl-$CURL_V.txz" -C "$WB" "curl-$CURL_V/include/curl"
 mv "$WB/curl-$CURL_V/include/curl" "$headers/"
