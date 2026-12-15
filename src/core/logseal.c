@@ -626,8 +626,10 @@ char *logseal_seal(const char *code, const unsigned char (*pubs)[65], size_t nr,
     memcpy(w, h, 4);
     if (!rnd(w + 4, 12))
       goto done;
-    char wa[16];
+    char wa[32]; /* "SBL4w|" and a code of at most 16 characters */
     int wl = snprintf(wa, sizeof wa, "SBL4w|%s", code);
+    if (wl < 0 || (size_t)wl >= sizeof wa)
+      goto done;
     sbc_gcm_encrypt(kek, 256, w + 4, (const uint8_t *)wa, (size_t)wl, cek, 32, w + 16, w + 48);
   }
   if (!rnd(out + hl, 12))

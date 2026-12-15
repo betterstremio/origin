@@ -15,6 +15,7 @@ ok('node tool: a fourth key does not', run('key4.txt', '5NKM', p4) === null);
 ok('node tool: a wrong code does not', run('key1.txt', '5NKN', p4) === null);
 ok('node tool: the code is read as the card shows it (lower case, spaces)', run('key2.txt', '5n km', p4) === text);
 ok('node tool: C-made first format opens', run('key1.txt', '5NKM', p3) === text && run('key2.txt', '5NKM', p3) === null);
+ok('node tool: a 16-character code', run('key3.txt', '0123456789abcdef', path.join(dir, 'page16.txt')) === text && run('key3.txt', '5NKM', path.join(dir, 'page16.txt')) === null);
 // a page wrapped over lines, with words around it (as copied from a web page)
 var pg = fs.readFileSync(p4, 'utf8'), wrapped = path.join(dir, 'wrapped.txt');
 fs.writeFileSync(wrapped, 'sbl 5NKM\n' + pg.replace(/(.{60})/g, '$1\n') + '\n');

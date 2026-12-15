@@ -87,7 +87,7 @@ static char *gunzip(const unsigned char *in, size_t n, size_t *outLen) {
 /* the reader: the plain text of a page for this key, or NULL */
 static char *open_page(const char *code, const unsigned char *b, size_t bl, const Key *me, size_t *outLen) {
   const struct uECC_Curve_t *cv = uECC_secp256r1();
-  uint8_t sh[32], key[32], pre[200], plain[1 << 17];
+  uint8_t sh[32], key[32], pre[256], plain[1 << 17];
   char aad[4096]; /* (a header of 32 recipients is 2118 bytes) */
   int pl = snprintf((char *)pre, 64, "stremioorigin-logs-%s|%s|", !memcmp(b, "SBL3", 4) ? "v1" : "v2", code);
   if (bl < 97)
@@ -245,6 +245,17 @@ int main(int argc, char **argv) {
     snprintf(nm, sizeof nm, "key%d.txt", i + 1);
     save(dir, nm, s, strlen(s));
     free(s);
+  }
+
+  /* the longest code the seal takes (16 characters): its AADs and key derivation are longer than a card's code's */
+  {
+    const char *lc = "0123456789ABCDEF";
+    char *lp = logseal_seal(lc, (const unsigned char(*)[65])pubs, 3, text, strlen(text));
+    CHECK(lp && opens(lc, lp, &k[0], text) && opens(lc, lp, &k[2], text) && !opens(code, lp, &k[0], text),
+          "a 16-character code");
+    if (lp)
+      save(dir, "page16.txt", lp, strlen(lp));
+    free(lp);
   }
 
   /* one recipient is a list of one */
