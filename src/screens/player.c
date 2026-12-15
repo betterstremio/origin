@@ -1,4 +1,5 @@
 #include "platform/tizen/alternate_audio.h"
+#include "core/loadwatch.h"
 #include "core/subedge.h"
 #include "core/subpos.h"
 #include "core/subsize.h"
@@ -347,6 +348,10 @@ static struct {
   char type[16], id[64], vid[80], name[256], logo[512], bg[512], poster[512], sname[600], saddon[96], url[SB_URL_MAX],
       alt[SB_URL_MAX];
   int altTried, p2pRetried;
+  /* webOS, the TV's own player reading the link: viaApp the stream was loaded once through the app's own connection;
+     nl the wait for a first picture; nlGaveUp the wait ended the stream */
+  int viaApp, nlGaveUp;
+  LoadWatch nl;
   double lastPos;
   int isTrailer, isHls, liveCh;
   double memLogAt;
@@ -901,10 +906,67 @@ static const char *fail_reason(void) {
     return FORM_SAYS(T("The video format isn’t supported by this TV"),
                      T("The video format isn’t supported by this computer"),
                      T("The video format isn’t supported by this device"));
-  if (tv_code(tv, 202, 202))
+  if (tv_code(tv, 202, 202) || P.nlGaveUp)
     return T(form_touch() ? "The device couldn’t open the video" : "The TV couldn’t open the video");
   return T("Playback error");
 }
+
+#if SB_WEBOS
+/* The TV's player reads a stream's link itself, with the TV's own connection, clock and certificates. Some links it
+   never opens (no error and no picture, the loading ring turns for ever) or refuses at once, where the app's own
+   connection reads them: the subtitle reader and the converter already do. Once per stream, before any picture, the
+   same moment is loaded through the app's local address, as Tizen does. The TV's codes 200, 201 and 203 say it read the
+   link and not the format: another connection does not change that. */
+static int own_connection_retry(const char *why) {
+  if (P.viaApp || P.pictured || P.isTrailer || P.isHls || P.isP2p || P.dts.conv || P.r81.on ||
+      strncmp(P.url, "http", 4) || strstr(P.url, "://127.0.0.1:") || tv_code(why, 200, 201) || tv_code(why, 203, 203))
+    return 0;
+  char u[SB_URL_MAX];
+  if (!hproxy_url(P.url, NULL, NULL, u, sizeof u) || !strstr(u, "://127.0.0.1:"))
+    return 0;
+  P.viaApp = 1;
+  fprintf(stderr, "[player] the TV's player did not open the link (%s): once more through the app's own connection\n",
+          why && *why ? why : "no answer");
+  /* the place asked and not yet reached, else the last one reached; try_resume jumps at the first picture */
+  double at = P.loadAt > 0 ? P.loadAt : P.lastPos;
+  P.loadAt = 0;
+  if (at > 0) {
+    P.startAt = at;
+    P.didResume = 0;
+    P.live = 0;
+    P.liveT0 = 0;
+  }
+  lw_reset(&P.nl);
+  pl_load(u);
+  return 1;
+}
+/* A load the TV's player never answers (core/loadwatch.h): no picture, and nothing more buffered for a while. 1 when
+   the wait is over and the stream is given up */
+static int native_load_watch(VidState vs) {
+  if (P.failed || !P.started || P.pictured || P.dts.conv || P.dts.deferUntil || P.dts.nativeOrd || P.r81.on ||
+      P.r81.armed || P.isTrailer || P.isHls || P.resolving || paused() || video_pause_intent() ||
+      (vs != VID_LOADING && vs != VID_BUFFERING)) {
+    lw_reset(&P.nl);
+    return 0;
+  }
+  double t = now_(), b = video_buffered_end();
+  if (!lw_tick(&P.nl, t, video_load_generation(), b, 0))
+    return 0;
+  char why[80];
+  snprintf(why, sizeof why, "no picture after %.0f s", t - P.nl.t0);
+  fprintf(stderr, "[player] the TV's player has shown no picture for %.0f s (%.0f s buffered): %s\n", t - P.nl.t0,
+          b > 0 ? b : 0, vs == VID_LOADING ? "still loading" : "buffering");
+  if (own_connection_retry(why))
+    return 0;
+  P.nlGaveUp = 1;
+  return 1;
+}
+#else
+static inline int own_connection_retry(const char *why) {
+  (void)why;
+  return 0;
+}
+#endif
 
 /* ---- library / progress ---- */
 /* episodes: a series, or any title whose metadata lists videos and where a video (not the title itself) plays (anime
@@ -7883,6 +7945,8 @@ void player_tick(float dt) {
       } else
         resumeMsg[0] = 0;
       pl_load(P.alt);
+    } else if (vs == VID_ERROR && !P.r81.release && own_connection_retry(video_error())) {
+      P.errAt = 0; /* (the TV's player gave an error before any picture: the app's own connection is tried) */
     } else {
       if (!P.errAt) {
         P.errAt = now_();
@@ -7893,6 +7957,19 @@ void player_tick(float dt) {
         fail(fail_reason());
     }
   } /* the first URL failed: the same file the other way; the reason waits for the server's answer (4 s at most) */
+#if SB_WEBOS
+  /* a load that never ends: no error and no picture from the TV's player. The server is asked as for an error, and
+     the stream ends (with the next one tried by itself when the app chose it) rather than the ring turning for ever */
+  if (!P.failed && P.started && vs != VID_ERROR && !P.r81.release && (P.nlGaveUp || native_load_watch(vs))) {
+    if (!P.errAt) {
+      P.errAt = now_();
+      ask_status();
+    } else
+      status_wait();
+    if (!P.sizeTok || P.sizeAns)
+      fail(fail_reason());
+  }
+#endif
   if (P.metaRetryAt && now_() >= P.metaRetryAt) {
     P.metaRetryAt = 0;
     if (!P.next.has || !P.videos)
