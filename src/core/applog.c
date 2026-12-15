@@ -724,8 +724,9 @@ char *applog_text(int tail) {
   return b.p;
 }
 
-/* ---- Share logs: the bundle without secrets, sealed to the developer's public key below (only the matching
-   private key, which never leaves the developer's computer, opens it) and left on telegra.ph (a free public pages
+/* ---- Share logs: the bundle without secrets, sealed to the public keys listed in core/logkeys.inc (the people who
+   may read shared logs: the maintainer and the contributors the maintainer approved; only a matching private key, which
+   never leaves its owner's computer, opens it) and left on telegra.ph (a free public pages
    service, no account) as a page named after a 4-character code and the day. The code finds the page and works for
    a week; opened again within 10 minutes, the same code. Where telegra.ph does not take it (some networks block it,
    and its handshakes are often reset: #43), its address is first looked up over DNS-over-HTTPS (net.c, "ISP
@@ -733,7 +734,6 @@ char *applog_text(int tail) {
    the card shows with the code. Each service has its own share of the time, so the next one always gets a turn, and
    each request is tried again while that can help (share_post). When none took it, the card says what each one
    answered (SH.why), so a photo of it tells why. All of it on one worker, within SHARE_SECS. ---- */
-static const char *LS_PUB = "BC2NggONnNrDsIuCs7c75xh/CmsRGnX1o/iTG2M8R78IA/0lxMdkg9uUmuaqyEjq/Xt5wjoPfKqL8JYEupKD+4Y=";
 #define SHARE_SECS 78.0 /* (the card waits 90 s from opening and starts the share 0.6 s in) */
 #define TG_SECS 36.0 /* telegra.ph's part: until then; paste.rs's until PR_SECS; bpa.st's until SHARE_SECS */
 #define PR_SECS 57.0
@@ -1030,8 +1030,9 @@ static void *share_job(void *arg) {
     share_set(-1, "seal", NULL, NULL);
     return NULL;
   }
-  unsigned char pub[65];
-  char *page = logseal_unb64(LS_PUB, pub, sizeof pub) == 65 ? logseal_seal(SH.code, pub, t, strlen(t)) : NULL;
+  unsigned char pubs[LOGSEAL_MAX_RECIPIENTS][65];
+  size_t np = logkeys_load(pubs, LOGSEAL_MAX_RECIPIENTS);
+  char *page = np ? logseal_seal(SH.code, (const unsigned char(*)[65])pubs, np, t, strlen(t)) : NULL;
   free(t);
   if (!page) {
     share_set(-1, "seal", NULL, NULL);
