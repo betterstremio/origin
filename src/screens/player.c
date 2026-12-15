@@ -32,6 +32,7 @@
 #include "core/p2p.h"
 #include "core/mkvsubs.h"
 #include "core/audiolang.h"
+#include "core/trackmem.h"
 #include "core/best.h"
 #include "core/trailer.h"
 #include "core/tmdb.h"
@@ -547,6 +548,11 @@ static struct {
   int autoAudDone;
   int langsSet; /* langPri, langFb: the audio languages for this playback, fixed the first time asked */
   char langPri[4], langFb[4];
+  struct { /* the track choices remembered for this series (core/trackmem.h), read once per playback */
+    int loaded, aOn, sOn, subDone, said;
+    TmPick a, s;
+    double waitAt; /* an add-on's subtitle is waited for until then */
+  } tm;
   int didResume;
   /* the place the load was asked to begin at until the platform confirms it (resume_verify); when the picture came */
   double loadAt, loadAtSeen, loadAtNext;
@@ -1146,6 +1152,55 @@ static void say_resume(void) {
   resumeMsg[0] = 0;
 }
 
+/* ---- what was last chosen by hand in this series: audio and subtitle, each on its own (core/trackmem.h). Only a
+   choice made in the player is kept (never one the app made); the next episode tries to match it and, with nothing
+   that matches, goes on with the automatic choice, leaving what is kept as it is ---- */
+static int tm_key_now(char *k, size_t cap) {
+  return !P.isTrailer && tm_key(P.type, P.id, k, cap);
+}
+static void tm_load(void) {
+  if (P.tm.loaded)
+    return;
+  P.tm.loaded = 1;
+  char k[48];
+  cJSON *r = store_node("trackMem");
+  if (!cJSON_IsObject(r) || !tm_key_now(k, sizeof k))
+    return;
+  P.tm.aOn = tm_get_audio(r, k, &P.tm.a);
+  P.tm.sOn = tm_get_sub(r, k, &P.tm.s);
+  if (P.tm.aOn || P.tm.sOn)
+    fprintf(stderr, "[tracks] remembered for this series: audio %s, subtitles %s\n", P.tm.aOn ? P.tm.a.lang : "none",
+            !P.tm.sOn                        ? "none"
+            : P.tm.s.kind == TM_SUB_OFF      ? "off"
+            : P.tm.s.kind == TM_SUB_EMBEDDED ? "in the file"
+                                             : "from an add-on");
+}
+static int tm_audio_on(void) {
+  tm_load();
+  return P.tm.aOn;
+}
+/* the bonus of a track of the remembered language that also has the remembered label ("Commentary", "5.1"): it wins
+   among the tracks of that language */
+static int tm_audio_label(const char *lang, const char *name) {
+  return P.tm.aOn && P.tm.a.label[0] && lang_match(P.tm.a.lang, lang) && tm_same_label(P.tm.a.label, name) ? 2 : 0;
+}
+static void tm_note_audio(const char *lang, const char *name) {
+  char k[48];
+  cJSON *r;
+  if (!tm_key_now(k, sizeof k) || !(r = store_branch("trackMem", 0)))
+    return;
+  tm_put_audio(r, k, lang, name);
+  store_set_node("trackMem", r); /* (changed in place: marks the store for writing) */
+}
+static void tm_note_sub(const TmPick *p) {
+  char k[48];
+  cJSON *r;
+  if (!tm_key_now(k, sizeof k) || !(r = store_branch("trackMem", 0)))
+    return;
+  tm_put_sub(r, k, p);
+  store_set_node("trackMem", r);
+}
+
 /* ---- subtitles ---- */
 static const char *want_sub(void) {
   return store_get("subsLang", "eng");
@@ -1331,6 +1386,7 @@ static void subs_off(void) {
   if (mkv)
     mkv_select(mkv, -1);
   fprintf(stderr, "[subs] off\n");
+  tm_note_sub(&(TmPick){ .kind = TM_SUB_OFF });
   refresh_tray(4);
 }
 static void auto_sub(void);
@@ -1419,6 +1475,13 @@ static void set_ext_sub(int list, const SubEntry *e, int automatic) {
     mkv_select(mkv, -1);
   sub_begin();
   fprintf(stderr, "[subs] chose external %s/%s\n", e->addon, e->lang);
+  if (!automatic) {
+    TmPick t = { .kind = TM_SUB_ADDON };
+    snprintf(t.lang, sizeof t.lang, "%s", e->lang);
+    snprintf(t.label, sizeof t.label, "%s", e->label[0] ? e->label : e->name);
+    snprintf(t.addon, sizeof t.addon, "%s", e->addon);
+    tm_note_sub(&t);
+  }
   subs_load_as(u, P.subEnc, on_sub_cues, (void *)(uintptr_t)SL.tok);
   refresh_tray(4);
 }
@@ -1458,6 +1521,13 @@ static void set_emb_sub(int n, int mode) {
     video_select_text(n);
     fprintf(stderr, "[subs] chose embedded #%d: drawn by the TV\n", n);
   }
+  for (int i = 0; mode == SUB_MANUAL && i < P.nEmb; i++)
+    if (P.emb[i].idx == n) {
+      TmPick t = { .kind = TM_SUB_EMBEDDED, .forced = P.emb[i].forced };
+      snprintf(t.lang, sizeof t.lang, "%s", P.emb[i].lang);
+      snprintf(t.label, sizeof t.label, "%s", P.emb[i].name);
+      tm_note_sub(&t);
+    }
   refresh_tray(4);
 }
 /* the reader's progress for the chosen embedded track, a few times a second: ready (the TV lets go if it was drawing
@@ -1574,8 +1644,73 @@ static int auto_preferred(const char *w) {
   auto_external(2, &P.adx[preferred], "preferred add-on");
   return 1;
 }
+/* the subtitle remembered for this series: 1 when it decides (Off kept, the matching track chosen, or that track still
+   to come), 0 when there is none or nothing matches: the automatic choice goes on. A track in the file is matched among
+   the file's, one from an add-on among the lists' (the same add-on, language and label), never by number or by address
+ */
+static int tm_auto_sub(void) {
+  tm_load();
+  if (!P.tm.sOn || P.tm.subDone)
+    return 0;
+  const TmPick *w = &P.tm.s;
+  if (w->kind == TM_SUB_OFF) {
+    if (!P.tm.said++)
+      fprintf(stderr, "[subs] auto: off, as remembered for this series\n");
+    return 1;
+  }
+  if (w->kind == TM_SUB_EMBEDDED) {
+    TmCand c[EMB_MAX];
+    for (int i = 0; i < P.nEmb; i++)
+      c[i] = (TmCand){ P.emb[i].lang, P.emb[i].name, NULL, P.emb[i].forced };
+    int k = tm_pick(w, c, P.nEmb);
+    if (k >= 0) {
+      fprintf(stderr, "[subs] auto: embedded/%s, as remembered for this series\n", P.emb[k].lang);
+      set_emb_sub(P.emb[k].idx, SUB_AUTO_PICKED);
+      return 1;
+    }
+    if (!P.embKnown && !P.embWaitOver) {
+      if (!P.embWaitAt)
+        P.embWaitAt = now_() + 8;
+      return 1;
+    }
+    P.tm.subDone = 1;
+    return 0;
+  }
+  for (int list = 2; list >= 1; list--) { /* the add-ons' lists, then the built-in one */
+    const SubEntry *l = list == 1 ? P.ext : P.adx;
+    int n = list == 1 ? P.nExt : P.nAdx, m = 0;
+    TmCand *c = n > 0 ? malloc((size_t)n * sizeof *c) : NULL;
+    int *at = n > 0 ? malloc((size_t)n * sizeof *at) : NULL;
+    int k = -1;
+    if (c && at) {
+      for (int i = 0; i < n; i++)
+        if (auto_candidate(&l[i], l[i].lang)) { /* (not one that failed to load) */
+          c[m] = (TmCand){ l[i].lang, l[i].label[0] ? l[i].label : l[i].name, l[i].addon, 0 };
+          at[m++] = i;
+        }
+      k = tm_pick(w, c, m);
+      k = k >= 0 ? at[k] : -1;
+    }
+    free(c);
+    free(at);
+    if (k >= 0) {
+      auto_external(list, &l[k], "as remembered for this series");
+      return 1;
+    }
+  }
+  if (((P.adxLoading && !P.adxRetryAt) || P.adxPreferredPending || (P.extLoading && !P.extRetryAt)) &&
+      now_() - P.openedAt < 20) { /* the add-ons are still answering: up to 20 s for them */
+    if (!P.tm.waitAt)
+      P.tm.waitAt = P.openedAt + 20;
+    return 1;
+  }
+  P.tm.subDone = 1;
+  return 0;
+}
 static void auto_sub(void) {
   if (!P.subAutoReady || P.subMode == SUB_MANUAL || P.subMode == SUB_AUTO_PICKED || P.isTrailer)
+    return;
+  if (tm_auto_sub())
     return;
   const char *want = want_sub();
   if (!*want)
@@ -2367,6 +2502,10 @@ static int want_order(const char *out[4]) {
   if (!P.langsSet) {
     audiolang_for(P.type, P.id, P.langPri, P.langFb);
     P.langsSet = 1;
+    if (tm_audio_on() && !lang_match(P.tm.a.lang, P.langPri)) { /* this series' own: first, the app's after it */
+      snprintf(P.langFb, sizeof P.langFb, "%s", P.langPri);
+      snprintf(P.langPri, sizeof P.langPri, "%s", P.tm.a.lang);
+    }
   }
   int n = 0;
   const char *two[2] = { P.langPri, P.langFb };
@@ -2392,6 +2531,7 @@ static int audio_file_default(const AudioTracks *a) {
         rank += 2 * (4 - k); /* (a language always above the file's own default flag) */
         break;
       }
+    rank += tm_audio_label(lang, a->file[i].name);
     if (rank > score) {
       score = rank;
       pick = i;
@@ -2438,7 +2578,7 @@ static void aud_label(const VidTrack *t, char *out, size_t cap) {
 }
 static void auto_audio(void) {
   if (P.autoAudDone || P.dts.conv || P.dts.nativeOrd || P.dts.pickAlt || /* (after a fallback dts_tick chooses) */
-      strcmp(store_get("enableDefaultAudioTrack", "true"), "true"))
+      (strcmp(store_get("enableDefaultAudioTrack", "true"), "true") && !tm_audio_on()))
     return;
   if (!SB_WINDOWED && (video_audio_unsupported() || (mkv && (mkv_listed(mkv) || mkv_state(mkv) != MKV_FALLBACK))))
     return; /* dts_tick uses the file's tracks, including any the TV omits */
@@ -2448,6 +2588,16 @@ static void auto_audio(void) {
     return;
   VidTrack ts[AUDIO_MAX];
   int n = video_audio_tracks(ts, AUDIO_MAX);
+  if (P.tm.aOn) { /* this series' own track: its language, and its label among those */
+    TmCand c[AUDIO_MAX];
+    for (int i = 0; i < n; i++)
+      c[i] = (TmCand){ ts[i].lang, ts[i].name, NULL, 0 };
+    int k = tm_pick(&P.tm.a, c, n);
+    if (k >= 0) {
+      set_audio(ts[k].idx, -1);
+      return;
+    }
+  }
   for (int k = 0; k < nw; k++)
     for (int i = 0; i < n; i++)
       if (lang_match(ts[i].lang, want[k])) {
@@ -2710,6 +2860,7 @@ static int audio_file_playable(const AudioTracks *a) {
         rank += 2 * (4 - k);
         break;
       }
+    rank += tm_audio_label(a->file[i].lang, a->file[i].name);
     if (rank > score) {
       score = rank;
       pick = i;
@@ -2720,7 +2871,10 @@ static int audio_file_playable(const AudioTracks *a) {
 static void audio_file_select(int ord) {
   AudioTracks a;
   audio_read(&a);
-  if (ord < 0 || ord >= a.nFile || (P.dts.conv && ord == P.dts.convOrd))
+  if (ord < 0 || ord >= a.nFile)
+    return;
+  tm_note_audio(a.file[ord].lang, a.file[ord].name); /* (chosen in the tray, or by a phone: not by the app) */
+  if (P.dts.conv && ord == P.dts.convOrd)
     return;
   int kind = aud_kind(a.file[ord].codec), j = a.map[ord];
   if (SB_HAS_DTS && !SB_WINDOWED && !P.dts.fellBack && (aud_convert_needed(kind) || (j < 0 && dts_allowed(kind)))) {
@@ -2759,6 +2913,7 @@ static void audio_select(int id) {
     int n = video_audio_tracks(tracks, AUDIO_MAX);
     for (int i = 0; i < n; i++)
       if (tracks[i].idx == id) {
+        tm_note_audio(tracks[i].lang, tracks[i].name);
         set_audio(id, -1);
         return;
       }
@@ -7908,6 +8063,10 @@ void player_tick(float dt) {
   }
   if (P.embWaitAt && !P.embWaitOver && now_() >= P.embWaitAt) {
     P.embWaitOver = 1;
+    auto_sub();
+  }
+  if (P.tm.waitAt && !P.tm.subDone && now_() >= P.tm.waitAt) {
+    P.tm.subDone = 1; /* the add-ons took too long: the automatic choice */
     auto_sub();
   }
   sub_check();
