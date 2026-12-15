@@ -2,6 +2,7 @@
 #include "ui/atlas.h"
 #include "ui/etc.h"
 #include "ui/layout.h"
+#include "platform/plat.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1228,10 +1229,22 @@ static void pool_age(void) {
   0 /* a desktop driver would emulate ETC2 in software: only the TV and Android targets turn it on */
 #endif
 static int etcCaps = -1;
+/* ETC1 keeps a picture at about 31 to 35 dB of the original (blocky colour, soft edges, banding in gradients): the
+   price of 8 times fewer bytes. A webOS TV with the memory the Home billboard asks for (over 2.5 GB, board.c bill_hi)
+   draws its pictures uncompressed: the budget there holds ~20 Home rows as they are. SB_TEXC=1 / 0 decide otherwise. */
+static int etc_wanted(void) {
+  const char *ev = getenv("SB_TEXC");
+  if (ev && (!strcmp(ev, "0") || !strcmp(ev, "1")))
+    return ev[0] == '1';
+#if SB_WEBOS
+  if (plat_mem_total_mb() > 2560)
+    return 0;
+#endif
+  return SB_TEX_COMPRESS;
+}
 static void etc_detect(void) {
   etcCaps = 0;
-  const char *ev = getenv("SB_TEXC");
-  if (SB_TEX_COMPRESS ? (ev && !strcmp(ev, "0")) : !(ev && !strcmp(ev, "1")))
+  if (!etc_wanted())
     goto done;
   const char *ver = (const char *)glGetString(GL_VERSION);
   const char *ext = (const char *)glGetString(GL_EXTENSIONS);
