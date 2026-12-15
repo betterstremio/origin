@@ -42,6 +42,8 @@ typedef struct {
   int hasSource;
   PartySource source;
 } PartyMedia;
+/* Resolve an invite to a local addon lookup, never to an arbitrary URL. */
+int party_video_id(const PartyMedia *m, char *out, size_t cap);
 void party_media_key(const PartyMedia *m, char out[PARTY_KEY]);
 void party_key_of(const char *metaType, const char *metaId, int season, int episode, char out[PARTY_KEY]);
 

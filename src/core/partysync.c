@@ -74,6 +74,22 @@ void party_key_of(const char *metaType, const char *metaId, int season, int epis
     snprintf(e, sizeof e, "%d", episode);
   snprintf(out, PARTY_KEY, "%s|%s|%s|%s", t, metaId ? metaId : "", s, e);
 }
+int party_video_id(const PartyMedia *m, char *out, size_t cap) {
+  int series = !strcmp(m->metaType, "series");
+  if ((!series && strcmp(m->metaType, "movie")) || !m->metaId[0])
+    return 0;
+  const char *allowed = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-.:";
+  if (m->metaId[strspn(m->metaId, allowed)] || m->videoId[strspn(m->videoId, allowed)])
+    return 0;
+  int n;
+  if (m->videoId[0] || !series)
+    n = snprintf(out, cap, "%s", m->videoId[0] ? m->videoId : m->metaId);
+  else if (m->season >= 0 && m->episode >= 0)
+    n = snprintf(out, cap, "%s:%d:%d", m->metaId, m->season, m->episode);
+  else
+    return 0;
+  return n > 0 && (size_t)n < cap;
+}
 void party_media_key(const PartyMedia *m, char out[PARTY_KEY]) {
   party_key_of(m->metaType, m->metaId, m->season, m->episode, out);
 }

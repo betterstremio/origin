@@ -271,6 +271,7 @@ static void on_crash(int sig, siginfo_t *si, void *uc) {
 #include "core/keys.h"
 #include "ui/tedit.h"
 #include "core/app.h"
+#include "core/partyapp.h"
 #include "core/bgtrailer.h"
 #include "core/pace.h"
 #include "core/stress.h"
@@ -2049,6 +2050,7 @@ int main(int argc, char **argv) {
     }
   }
   fprintf(stderr, "[exit] after %d frames\n", frame);
+  partyapp_stop();
   p2p_shutdown(); /* the engine's threads end and its buffer files go */
   store_flush();
   GL_FREE(ctx);

@@ -86,6 +86,14 @@ static void unit_tests(void) {
                                   !strcmp(pv.hostName, "Anna") && pv.members == 2 && pv.maxMembers == 3);
 
   /* what is sent looks like what Nuvio's apps send (no nulls, snake_case, the title always) */
+  char vid[80];
+  PartyMedia episode = { .metaType = "series", .metaId = "tt1", .season = 0, .episode = 4 };
+  verdict("a missing video id uses the season and episode", party_video_id(&episode, vid, sizeof vid) &&
+          !strcmp(vid, "tt1:0:4") && !party_video_id(&episode, vid, 4));
+  strcpy(episode.videoId, "kitsu:123:4");
+  verdict("an explicit addon id wins", party_video_id(&episode, vid, sizeof vid) && !strcmp(vid, "kitsu:123:4"));
+  strcpy(episode.videoId, "https://example.org/file");
+  verdict("a guest never resolves an invite URL as a video id", !party_video_id(&episode, vid, sizeof vid));
   PartyMedia m;
   memset(&m, 0, sizeof m);
   snprintf(m.type, sizeof m.type, "movie");

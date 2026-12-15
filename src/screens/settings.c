@@ -2,6 +2,7 @@
    the end), the focused category's settings on a see-through panel beside them; one accent highlight glides from
    row to row; switches flip with OK, choices drill in (the settings slide out to the left, the choices come in
    from the right); the accent blobs drift behind (app.c, shared with Search); a key-hint bar at the bottom. */
+#include "core/partyapp.h"
 #include "core/subedge.h"
 #include "core/subpos.h"
 #include "core/subsize.h"
@@ -128,9 +129,9 @@ static const char allLanguages[] = "All languages";
 static const char searchLanguages[] = "Search languages";
 static Opt *languageChoices;
 static Setting languagePicker;
-static Osk languageKeyboard;
-static int languageEditing, languageAll;
-static char languageQuery[96], languageDraft[96], savedLanguage[16];
+static Osk inputKeyboard;
+static int editingText, languageAll, enteringParty;
+static char languageQuery[96], inputDraft[96], savedLanguage[16];
 
 /* the source types the viewer may play first: REMUX, Blu-ray, WEB, HDTV (the ticked ones are stored in this order) */
 static const Opt QUALO[] = { { "remux", "REMUX" }, { "bluray", "Blu-ray" }, { "web", "WEB" }, { "hdtv", "HDTV" } };
@@ -1222,6 +1223,9 @@ static int prof_opts(void) {
     }
   }
   if (acct_is_nuvio()) {
+    set_s(&profS[nprof++], "partyOn", "Watch Together", "Start a party from the player or join with a code", OO, 2, "false");
+    if (partyapp_enabled())
+      set_act(&profS[nprof++], "__party", partyapp_active() ? "Leave party" : "Join party", "Watch Together");
     set_act(&profS[nprof++], "__profiles", "Switch profile", "See who\xe2\x80\x99s watching");
     set_s(&profS[nprof++], "askProfile", "Ask who\xe2\x80\x99s watching at start",
           "Off: straight into the last profile", OO, 2, "true");
@@ -1867,7 +1871,16 @@ static void set_val(Setting *o, const char *v, int dir) {
     }
     return;
   } /* the same place, in the new language */
+  if (!strcmp(o->k, "partyOn") && !strcmp(v, "true") && *partyapp_unavailable()) {
+    toast(partyapp_unavailable(), 4000, NULL);
+    return;
+  }
   store_set(o->k, v);
+  if (!strcmp(o->k, "partyOn")) {
+    if (!partyapp_enabled())
+      partyapp_stop();
+    prof_refresh();
+  }
   S.dirty = 1;
   tabs_changed(o->k);
   if (!strcmp(o->k, "reduceMotion"))
@@ -2159,16 +2172,17 @@ static const Setting *pick_setting(void) {
   const Setting *o = &cats[S.cat].opts[S.idx];
   return is_track_language(o) && languagePicker.nopts ? &languagePicker : o;
 }
-static void language_text(const char *text);
+static void settings_text_input(const char *text);
 
-static void start_language_search(void) {
-  snprintf(languageDraft, sizeof languageDraft, "%s", languageQuery);
-  languageEditing = 1;
-  setScreen.text = language_text;
+static void start_settings_input(int party) {
+  enteringParty = party;
+  snprintf(inputDraft, sizeof inputDraft, "%s", enteringParty ? "" : languageQuery);
+  editingText = 1;
+  setScreen.text = settings_text_input;
   if (osk_system())
     osk_system_open();
   else
-    osk_open(&languageKeyboard);
+    osk_open(&inputKeyboard);
 }
 static void show_language_choices(int all, int first) {
   if (!prepare_language_picker(&cats[S.cat].opts[S.idx], all))
@@ -2181,37 +2195,44 @@ static void show_language_choices(int all, int first) {
   memset(&S.hp, 0, sizeof S.hp);
   scroller_set(&phS[2], 0);
 }
-static void stop_language_search(int apply) {
-  languageEditing = 0;
+static void stop_settings_input(int apply) {
+  editingText = 0;
   setScreen.text = NULL;
   if (osk_system())
     nkb_close();
   else
-    osk_close(&languageKeyboard);
+    osk_close(&inputKeyboard);
+  if (enteringParty) {
+    enteringParty = 0;
+    if (apply)
+      partyapp_join(inputDraft, partyapp_result, NULL);
+    inputDraft[0] = 0;
+    return;
+  }
   if (apply) {
-    snprintf(languageQuery, sizeof languageQuery, "%s", languageDraft);
+    snprintf(languageQuery, sizeof languageQuery, "%s", inputDraft);
     show_language_choices(1, 1);
   }
 }
 static void leave(void) {
   ord_drop(); /* a lifted row is saved on every way out */
   ordMode = 0;
-  if (languageEditing)
-    stop_language_search(0);
+  if (editingText)
+    stop_settings_input(0);
 }
-static void language_text(const char *text) {
-  if (!languageEditing)
+static void settings_text_input(const char *text) {
+  if (!editingText)
     return;
-  size_t len = strlen(languageDraft);
+  size_t len = strlen(inputDraft);
   if (!strcmp(text, "\b")) {
     if (len) {
       do {
         len--;
-      } while (len && ((unsigned char)languageDraft[len] & 0xc0) == 0x80);
-      languageDraft[len] = 0;
+      } while (len && ((unsigned char)inputDraft[len] & 0xc0) == 0x80);
+      inputDraft[len] = 0;
     }
-  } else if (strlen(text) < sizeof languageDraft - len)
-    strcpy(languageDraft + len, text);
+  } else if (strlen(text) < sizeof inputDraft - len)
+    strcpy(inputDraft + len, text);
 }
 static void open_pick(void) {
 #if SB_PRECISE_POINTER_NAV
@@ -2259,15 +2280,15 @@ static void back_from_pick(void) {
     close_pick();
 }
 static int key(int k) {
-  if (languageEditing) {
+  if (editingText) {
     if (k == K_BACK) {
-      stop_language_search(0);
-    } else if (k == K_OK && nkb_on() && !languageDraft[0] && !SDL_IsTextInputActive()) {
+      stop_settings_input(0);
+    } else if (k == K_OK && nkb_on() && !inputDraft[0] && !SDL_IsTextInputActive()) {
       osk_system_open(); /* the TV's keyboard went (Menu) with nothing typed: OK brings it back */
     } else if ((osk_system() || (plat_text_input() && !app_ptr_pressing())) && k == K_OK) {
-      stop_language_search(1);
-    } else if (!osk_system() && osk_key(&languageKeyboard, k, languageDraft, sizeof languageDraft) == 2) {
-      stop_language_search(1);
+      stop_settings_input(1);
+    } else if (!osk_system() && osk_key(&inputKeyboard, k, inputDraft, sizeof inputDraft) == 2) {
+      stop_settings_input(1);
     }
     return 1;
   }
@@ -2312,7 +2333,7 @@ static int key(int k) {
         return 1;
       }
       if (v == searchLanguages) {
-        start_language_search();
+        start_settings_input(0);
         return 1;
       }
       if (is_lang_filter(o) && strcmp(v, "all") && strcmp(v, "mine")) {
@@ -2504,6 +2525,15 @@ static int key(int k) {
         settings_open_keys();
         return 1;
       }
+      if (!strcmp(op->k, "__party")) {
+        if (partyapp_active()) {
+          partyapp_leave();
+          prof_refresh();
+        } else {
+          start_settings_input(1);
+        }
+        return 1;
+      }
       if (!strcmp(op->k, "__acctswitch"))
         acct_swap();
       else if (!strcmp(op->k, "__acctadd"))
@@ -2559,7 +2589,12 @@ static int key(int k) {
 }
 static void tick_phone(float dt);
 static void tick(float dt) {
-  osk_tick(&languageKeyboard, dt);
+  osk_tick(&inputKeyboard, dt);
+  static int hadParty;
+  if (hadParty != partyapp_active()) {
+    hadParty = partyapp_active();
+    prof_refresh();
+  }
   {
     static int profOpen;
     int o = profiles_is_open();
@@ -3595,31 +3630,31 @@ static void tick_phone(float dt) {
   for (int i = 0; i < 3; i++)
     scroller_tick(&phS[i], dt);
 }
-static void language_search_button(int apply, int unused) {
+static void settings_input_button(int apply, int unused) {
   (void)unused;
-  stop_language_search(apply);
+  stop_settings_input(apply);
 }
-static void draw_language_search(void) {
+static void draw_settings_input(void) {
   int phone = form_touch();
   float width = phone ? SB_W - 32 : 880;
   float x = (SB_W - width) / 2;
   float y = phone ? phone_content_top() + 16 : (SB_H - osk_height() - 180) / 2;
   gfx_rect(0, 0, SB_W, SB_H, PAGE);
-  line(T(searchLanguages), x, y, 56, phone ? 22 : 38, 700, SET_CURRENT, 0, width, ALIGN_LEFT);
+  line(enteringParty ? T("Join party") : T(searchLanguages), x, y, 56, phone ? 22 : 38, 700, SET_CURRENT, 0, width, ALIGN_LEFT);
   gfx_rrect(x, y + 62, width, 56, 12, WHITE_A(26));
-  line(languageDraft[0] ? languageDraft : T("Language name or code"), x + 16, y + 62, 56, phone ? 17 : 26,
-       500, languageDraft[0] ? SET_CURRENT : SET_VALUE, 0, width - 32, ALIGN_LEFT);
+  line(inputDraft[0] ? inputDraft : enteringParty ? T("Party code or invite link") : T("Language name or code"), x + 16, y + 62, 56, phone ? 17 : 26,
+       500, inputDraft[0] ? SET_CURRENT : SET_VALUE, 0, width - 32, ALIGN_LEFT);
   if (phone) {
     line(T("Cancel"), x, y + 130, 48, 17, 600, SET_CURRENT, 0, width / 2, ALIGN_LEFT);
-    hit_act(x, y + 130, width / 2, 48, language_search_button, 0, 0);
-    line(T("Search"), x + width, y + 130, 48, 17, 600, SET_CURRENT, 0, width / 2, ALIGN_RIGHT);
-    hit_act(x + width / 2, y + 130, width / 2, 48, language_search_button, 1, 0);
+    hit_act(x, y + 130, width / 2, 48, settings_input_button, 0, 0);
+    line(enteringParty ? T("Join party") : T("Search"), x + width, y + 130, 48, 17, 600, SET_CURRENT, 0, width / 2, ALIGN_RIGHT);
+    hit_act(x + width / 2, y + 130, width / 2, 48, settings_input_button, 1, 0);
   } else
-    osk_draw(&languageKeyboard, (SB_W - 832) / 2, y + 142, 832);
+    osk_draw(&inputKeyboard, (SB_W - 832) / 2, y + 142, 832);
 }
 static void draw(void) {
-  if (languageEditing) {
-    draw_language_search();
+  if (editingText) {
+    draw_settings_input();
     return;
   }
   if (form_touch()) {
