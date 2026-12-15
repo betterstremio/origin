@@ -3363,7 +3363,7 @@ static const char *card_art(Row *r, const Item *it, int near, char *buf, size_t 
   const TmdbLoc *L = tmdb_loc(it->type, it->id, 1);
   if (L && L->poster && L->poster[0]) {
     snprintf(buf, cap, "%s", L->poster);
-    char *p = strstr(buf, "/t/p/w500/");
+    char *p = sb_img_hiq() ? NULL : strstr(buf, "/t/p/w500/");
     if (p)
       memcpy(p, "/t/p/w342/", 10);
     return buf;
