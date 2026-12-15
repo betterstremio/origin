@@ -28,6 +28,14 @@ typedef void (*TrailerCb)(const Trailer *t, const char *err, void *ud);
 /* imdbId: "tt…" or NULL; ytIds: YouTube ids, comma separated, or NULL (then Cinemeta is asked for them).
    lowQuality: the background trailer (480p MP4, no caption matching). Returns a token for trailer_cancel. */
 unsigned trailer_find(const char *imdbId, const char *ytIds, int lowQuality, TrailerCb cb, void *ud);
+/* the language trailers are wanted in, when it is not English and TMDB can be asked (a key is there): two letters in
+   two[]
+   ("es"), the region for Portuguese in region[] ("BR", else ""). 0: trailers stay as IMDb has them. Settings > Playback
+   > Trailer language ("trailerLang": auto = the audio language, else the app's) */
+int trailer_lang(char two[3], char region[3]);
+/* only a trailer in that language (TMDB's YouTube one), for the previews: the error "unavailable" when the title has
+   none, TMDB cannot be reached or trailer_lang says none; never IMDb's. lowQuality as trailer_find */
+unsigned trailer_find_loc(const char *imdbId, int lowQuality, TrailerCb cb, void *ud);
 /* the same from a title's metadata (meta may be NULL: then the id alone) */
 unsigned trailer_find_meta(const cJSON *meta, const char *id, int lowQuality, TrailerCb cb, void *ud);
 void trailer_cancel(unsigned tok); /* its callback never runs */

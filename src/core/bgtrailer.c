@@ -441,6 +441,49 @@ static void clip_go(double t) {
   if (H.load)
     H.load(u, "", tid, H.ud);
 }
+/* A trailer in the wanted language (Settings > Playback > Trailer language) for the card in focus, only where the
+   preview would be IMDb's trailer (a clip of the title itself is the title's own sound). Asked when the card has
+   settled and its preview is known; the answer is awaited LOC_WAIT seconds at most, then IMDb's plays. TMDB and the
+   video are asked for this one card, never the ones around it. */
+#define LOC_WAIT 2.5
+static char locFor[64], locUrl[SB_URL_MAX], locName[64];
+static int locSt; /* 1 asked, 2 ready, 3 none */
+static double locAt;
+static unsigned locTok, locGen;
+static void on_loc_prev(const Trailer *t, const char *err, void *ud) {
+  (void)err;
+  if (locSt != 1 || (unsigned)(uintptr_t)ud != locGen)
+    return;
+  locTok = 0;
+  locSt = t && t->url[0] ? 2 : 3;
+  if (locSt == 2) {
+    snprintf(locUrl, sizeof locUrl, "%s", t->url);
+    snprintf(locName, sizeof locName, "%s", t->name);
+  }
+}
+/* 1 its localized trailer is ready (locUrl), 0 still asked, -1 none: IMDb's */
+static int loc_preview(const char *id, double t) {
+  char two[3], rg[3];
+  if (!trailer_lang(two, rg))
+    return -1;
+  if (strcmp(locFor, id)) {
+    if (locTok)
+      trailer_cancel(locTok);
+    snprintf(locFor, sizeof locFor, "%s", id);
+    locSt = 1;
+    locAt = t;
+    locTok = 0;
+    locTok = trailer_find_loc(id, 1, on_loc_prev, (void *)(uintptr_t)++locGen);
+  }
+  if (locSt == 1 && t - locAt > LOC_WAIT) {
+    if (locTok)
+      trailer_cancel(locTok);
+    locTok = 0;
+    locSt = 3;
+    fprintf(stderr, "[btr] %s: no trailer in %s in time, IMDb's\n", id, two);
+  }
+  return locSt == 2 ? 1 : locSt == 1 ? 0 : -1;
+}
 static int imdb_for(const Item *it) {
   return it && !strcmp(preview_mode(), "imdb") && !strncmp(it->id, "tt", 2) &&
          (!strcmp(it->type, "movie") || !strcmp(it->type, "series"));
@@ -521,8 +564,20 @@ void bgt_tick(const BgtView *v) {
   if (isQuick && !idleOn && st == S_OFF && v->idle > quick_idle()) {
     char qu[SB_URL_MAX], qn[64];
     int qc = 0;
-    if (trailer_clip_ready(v->focused->id, v->hero, qu, sizeof qu, &qc, qn, sizeof qn) > 0 &&
-        swap_ok(v, t, "load")) { /* nothing to wait for: it plays now */
+    int ready = trailer_clip_ready(v->focused->id, v->hero, qu, sizeof qu, &qc, qn, sizeof qn) > 0, localized = 0;
+    if (ready && !qc) { /* a trailer, not a clip of the title itself: in the wanted language when TMDB has one */
+      int lr = loc_preview(v->focused->id, t);
+      if (lr == 0)
+        ready = 0; /* (asked: a moment more, then IMDb's) */
+      else if (lr > 0) {
+        snprintf(qu, sizeof qu, "%s", locUrl);
+        snprintf(qn, sizeof qn, "%s", locName);
+        localized = 1;
+      }
+    }
+    if (ready && swap_ok(v, t, "load")) { /* nothing to wait for: it plays now */
+      if (localized)
+        locFor[0] = 0; /* (asked again the next time: the answers are kept, so it costs nothing) */
       idleOn = 1;
       snprintf(tid, sizeof tid, "%s", v->focused->id);
       snprintf(ttype, sizeof ttype, "%s", v->focused->type);
@@ -532,7 +587,11 @@ void bgt_tick(const BgtView *v) {
       st = S_LOAD;
       memAt = t + 10;
       qLoadAt = t;
-      fprintf(stderr, "[btr] %s %s: %s, %d MB free\n", qc ? "imdb clip" : "imdb trailer", tid, qn, plat_mem_free_mb());
+      fprintf(stderr, "[btr] %s %s: %s, %d MB free\n",
+              qc          ? "imdb clip"
+              : localized ? "trailer in your language"
+                          : "imdb trailer",
+              tid, qn, plat_mem_free_mb());
       isTrailer = !qc;
       if (H.load)
         H.load(qu, "video/mp4", tid, H.ud);

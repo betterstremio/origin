@@ -1,0 +1,69 @@
+/* tests/trailerloc: the language trailers are wanted in and the choice of TMDB's video (src/core/trailerloc.c), no app
+ */
+#include "core/trailerloc.h"
+#include <stdio.h>
+#include <string.h>
+
+static int fails;
+
+static void lang(const char *pref, int audioOn, const char *audio, const char *ui, int want, const char *two,
+                 const char *region) {
+  char t[3], r[3];
+  int got = trailerloc_code(pref, audioOn, audio, ui, t, r);
+  int pass = got == want && (!want || (!strcmp(t, two) && !strcmp(r, region)));
+  fails += !pass;
+  printf("%s pref=%s audio=%s/%d ui=%s -> %d %s %s\n", pass ? "ok  " : "FAIL", pref ? pref : "(null)",
+         audio ? audio : "(null)", audioOn, ui ? ui : "(null)", got, got ? t : "", got ? r : "");
+}
+static void pick(const char *json, const char *two, const char *region, const char *wantKey) {
+  cJSON *j = cJSON_Parse(json);
+  char key[20], name[64];
+  int got = trailerloc_pick(j, two, region, key, name);
+  int pass = wantKey ? got && !strcmp(key, wantKey) : !got;
+  fails += !pass;
+  printf("%s %s %s -> %s\n", pass ? "ok  " : "FAIL", two, region, got ? key : "none");
+  cJSON_Delete(j);
+}
+
+int main(void) {
+  lang("auto", 1, "spa", "en", 1, "es", "");
+  lang("", 1, "spa", "en", 1, "es", ""); /* (unset = auto) */
+  lang(NULL, 1, "fre", "en", 1, "fr", "");
+  lang("auto", 1, "eng", "es", 0, "", ""); /* English audio: as ever */
+  lang("auto", 0, "spa", "es", 1, "es", ""); /* Auto audio track off: the app's language */
+  lang("auto", 0, "", "pt-BR", 1, "pt", "BR");
+  lang("auto", 0, "", "en", 0, "", "");
+  lang("auto", 1, "pob", "en", 1, "pt", "BR");
+  lang("auto", 1, "por", "en", 1, "pt", "PT");
+  lang("spa", 1, "eng", "en", 1, "es", ""); /* a language chosen: the audio is not asked */
+  lang("eng", 1, "spa", "es", 0, "", "");
+  lang("off", 1, "spa", "es", 0, "", "");
+  lang("chi", 1, "eng", "en", 1, "zh", "");
+  lang("auto", 1, "xyz", "en", 0, "", ""); /* a language TMDB has no code for here: nothing looked up */
+  lang("ES", 1, "eng", "en", 1, "es", "");
+  lang("pt-BR", 1, "eng", "en", 1, "pt", "BR");
+  lang("e5", 1, "eng", "en", 0, "", "");
+
+  const char *r =
+      "[{\"iso_639_1\":\"es\",\"iso_3166_1\":\"MX\",\"site\":\"YouTube\",\"key\":\"aaaaaaaaaa1\",\"type\":\"Teaser\"},"
+      "{\"iso_639_1\":\"en\",\"iso_3166_1\":\"US\",\"site\":\"YouTube\",\"key\":\"eeeeeeeeee1\",\"type\":\"Trailer\","
+      "\"official\":true},"
+      "{\"iso_639_1\":\"es\",\"iso_3166_1\":\"MX\",\"site\":\"YouTube\",\"key\":\"bbbbbbbbbb1\",\"type\":\"Trailer\","
+      "\"official\":true},"
+      "{\"iso_639_1\":\"es\",\"iso_3166_1\":\"ES\",\"site\":\"YouTube\",\"key\":\"cccccccccc1\",\"type\":\"Trailer\","
+      "\"official\":true},"
+      "{\"iso_639_1\":\"es\",\"iso_3166_1\":\"ES\",\"site\":\"YouTube\",\"key\":\"dddddddddd1\",\"type\":\"Featurette\","
+      "\"official\":true},"
+      "{\"iso_639_1\":\"es\",\"iso_3166_1\":\"ES\",\"site\":\"Vimeo\",\"key\":\"ffffffffff1\",\"type\":\"Trailer\"}]";
+  pick(r, "es", "", "bbbbbbbbbb1"); /* official trailer, the first of them */
+  pick(r, "es", "ES", "cccccccccc1"); /* the region breaks the tie */
+  pick(r, "fr", "", NULL); /* none in French: no English stand-in here (the caller falls back to IMDb) */
+  pick("[{\"iso_639_1\":\"es\",\"site\":\"YouTube\",\"key\":\"aaaaaaaaaa1\",\"type\":\"Teaser\"}]", "es", "",
+       "aaaaaaaaaa1"); /* a teaser when it is all there is */
+  pick("[{\"iso_639_1\":\"es\",\"site\":\"YouTube\",\"key\":\"a b\",\"type\":\"Trailer\"}]", "es", "",
+       NULL); /* a bad key */
+  pick("[]", "es", "", NULL);
+  pick("{}", "es", "", NULL);
+  printf(fails ? "FAILED: %d\n" : "all passed\n", fails);
+  return fails != 0;
+}
