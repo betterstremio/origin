@@ -736,7 +736,9 @@ static void col_rows(Board *b, const ColFolder *f) {
   if (!nx)
     col_search(b);
 }
-/* Home's head: What to watch next (its whole first page kept, so its paging leaves no gap) */
+static void col_disc_rows(Board *b);
+/* Home's head: What to watch next (its whole first page kept, so its paging leaves no gap), then the collections when
+   Settings > Home rows asks for them */
 static void pinned_rows(Board *b) {
   {
     CatalogDef x[4];
@@ -750,6 +752,8 @@ static void pinned_rows(Board *b) {
       sb_catalog_url(x[i].url, x[i].type, 60, on_catalog, tok(b, (int)(r - b->rows)));
     }
   }
+  if (!strcmp(store_get("homeCollections", "false"), "true"))
+    col_disc_rows(b);
 }
 /* Discover's head, under its spotlight: the collections, the pinned first */
 static void live_favourites(Board *b) {
@@ -2595,6 +2599,8 @@ void board_col_tick(void) {
   free(t);
   colGen++;
   boards[1].built = boards[B_CATALOGUE].built = 0;
+  if (!strcmp(store_get("homeCollections", "false"), "true"))
+    boards[0].built = 0; /* (the collections are rows of Home too) */
   if (SCR == SCR_DISC)
     board_rebuild();
 }

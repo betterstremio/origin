@@ -362,21 +362,45 @@ static const cJSON *nv_home_items(void) {
 static void ref_key(const CatRef *r, char *out, size_t cap) {
   snprintf(out, cap, "a%d_%d", r->ai, r->ci);
 }
-static void ref_def(const CatRef *r, CatalogDef *d) {
-  const char *ctype = js_str(r->cat, "type", ""), *cid = js_str(r->cat, "id", ""), *nm = js_str(r->cat, "name", "");
-  char base[ADDON_URL_MAX], ex[200], title[96], key[48], path[ADDON_URL_MAX], te[96], ie[300], t[420];
+static void ref_path(const CatRef *r, char *path,
+                     size_t cap) { /* where its first page is asked, before the extra part */
+  char base[ADDON_URL_MAX], te[96], ie[300], t[420];
   addon_base(r->ad, base, sizeof base);
+  addon_urlenc(js_str(r->cat, "type", ""), te, sizeof te);
+  addon_urlenc(js_str(r->cat, "id", ""), ie, sizeof ie);
+  snprintf(t, sizeof t, "/catalog/%s/%s", te, ie);
+  addon_join(path, cap, base, t);
+}
+static void ref_def(const CatRef *r, CatalogDef *d) {
+  const char *ctype = js_str(r->cat, "type", ""), *nm = js_str(r->cat, "name", "");
+  char ex[200], title[96], key[48], path[ADDON_URL_MAX];
   addon_cat_default_extra(r->cat, ex, sizeof ex);
   if (r->title)
     copy_str(title, sizeof title, r->title);
   else
     snprintf(title, sizeof title, "%s%s%s", nm, *nm ? " · " : "", type_label(ctype));
   ref_key(r, key, sizeof key);
-  addon_urlenc(ctype, te, sizeof te);
-  addon_urlenc(cid, ie, sizeof ie);
-  snprintf(t, sizeof t, "/catalog/%s/%s", te, ie);
-  addon_join(path, sizeof path, base, t);
+  ref_path(r, path, sizeof path);
   def_set(d, title, ctype, path, ex, addon_cat_extra(r->cat, "skip", NULL, NULL, NULL), key);
+}
+/* ---- Home's rows, this device's own say (Settings > Home rows) for an account with no Home settings of its own ----
+ */
+/* the store key that holds a catalogue's choice ("hide", "top", or none): a hash of where it is asked, so it keeps
+   across a change of the addons' order */
+static void home_row_key(const char *path, char *out, size_t cap) {
+  unsigned h = 5381;
+  for (const char *p = path; *p; p++)
+    h = h * 33 + (unsigned char)*p;
+  snprintf(out, cap, "hrow_%08x", h);
+}
+/* 0 when this device hides the catalogue; one set "top" is listed first (in the addons' order among them) */
+static int home_row_ref(const cJSON *items, CatRef *r) {
+  if (items)
+    return 1; /* (a Nuvio account's own settings rule) */
+  char path[ADDON_URL_MAX], key[24];
+  ref_path(r, path, sizeof path);
+  home_row_key(path, key, sizeof key);
+  return nv_home_local(store_get(key, ""), r);
 }
 #define HOME_ROWS 8
 #define HOME_MAX 64
@@ -416,7 +440,7 @@ static int board_defs(CatalogDef *out, int max, int skipHome, int home, int *eli
         if (ctype && cid && *ctype && *cid && addon_cat_default_extra(cat, ex, sizeof ex) == 0) {
           CatRef ref = { ad, cat, ai, ci, seen, 0, 0, NULL };
           if (home) {
-            if (nv_home_ref(items, &ref) && max > 0) {
+            if (nv_home_ref(items, &ref) && home_row_ref(items, &ref) && max > 0) {
               int pos = nb;
               while (pos > 0 && nv_home_cmp(&ref, &best[pos - 1]) < 0)
                 --pos;
@@ -446,6 +470,44 @@ static int board_defs(CatalogDef *out, int max, int skipHome, int home, int *eli
     *eligible = seen;
   for (int i = 0; i < nb; i++)
     ref_def(&best[i], &out[n++]);
+  return n;
+}
+/* Settings > Home rows: every catalogue Home can show, in addon order, with the key that holds its choice. 0 when the
+   account has Home settings of its own (Nuvio's): they rule, and there is nothing to choose here */
+int sb_home_rows(HomeRow *out, int max) {
+  const cJSON *ad;
+  int n = 0, ai = 0, seen = 0;
+  if (nv_home_items())
+    return 0;
+  cJSON_ArrayForEach(ad, sb_addons()) {
+    if (!sb_addon_on(ad) || addon_pinned(ad)) { /* (the same catalogues as board_defs lists) */
+      ai++;
+      continue;
+    }
+    const cJSON *cat;
+    int ci = 0;
+    cJSON_ArrayForEach(cat, js_arr(js_obj(ad, "manifest"), "catalogs")) {
+      const char *ctype = js_str(cat, "type", NULL), *cid = js_str(cat, "id", NULL);
+      char ex[200];
+      if (ctype && cid && *ctype && *cid && strcmp(ctype, "library") &&
+          addon_cat_default_extra(cat, ex, sizeof ex) == 0) {
+        if (n < max) {
+          CatRef ref = { ad, cat, ai, ci, seen, 0, 0, NULL };
+          CatalogDef d;
+          char path[ADDON_URL_MAX];
+          ref_def(&ref, &d);
+          ref_path(&ref, path, sizeof path);
+          copy_str(out[n].title, sizeof out[n].title, d.title);
+          copy_str(out[n].addon, sizeof out[n].addon, addon_name(ad));
+          home_row_key(path, out[n].key, sizeof out[n].key);
+          n++;
+        }
+        seen++;
+      }
+      ci++;
+    }
+    ai++;
+  }
   return n;
 }
 int sb_pinned_defs(CatalogDef *out, int max) {

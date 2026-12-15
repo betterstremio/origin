@@ -15,4 +15,7 @@ const cJSON *nv_home_item(const cJSON *items, const cJSON *ad, const char *type,
 int nv_home_hidden(const cJSON *it);
 int nv_home_cmp(const CatRef *a, const CatRef *b);
 int nv_home_ref(const cJSON *items, CatRef *r);
+/* this device's own choice for a catalogue ("hide", "top" or anything else for none), used when the account has no Home
+   settings of its own: 0 when it is hidden; "top" lists it before the others (in their addon order) */
+int nv_home_local(const char *choice, CatRef *r);
 #endif
