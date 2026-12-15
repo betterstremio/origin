@@ -5,3 +5,4 @@
    each addition in review (see .github/CODEOWNERS). A private key never goes in the repository. Keep the list short:
    at most LOGSEAL_MAX_RECIPIENTS lines (core/logseal.h). How to join it: docs/sharing-logs.md. */
 LOGKEY("BC2NggONnNrDsIuCs7c75xh/CmsRGnX1o/iTG2M8R78IA/0lxMdkg9uUmuaqyEjq/Xt5wjoPfKqL8JYEupKD+4Y=", "betterstremio")
+LOGKEY("BL1VhvjrhH3CMcS7h6MT2uxaGzyCt1wv72wRCaMaHOQyVTepgwMFaXXjtAm9dp3pw2C8ZSgfvL1yAD3NjXQlbBc=", "nesgarbo")
