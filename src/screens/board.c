@@ -4548,6 +4548,9 @@ void board_cw_stale(void) {
     if (boards[i].built && (boards[i].kind == 0 || kindb(&boards[i])))
       boards[i].cwStale = 1;
 }
+void board_live_changed(void) {
+  boards[B_LIVE].built = 0; /* (the addon whose channels it shows was chosen again) */
+}
 void board_invalidate_all(void) {
 #if SB_PRECISE_POINTER_NAV
   boards[0].pointerBrowse = 0;

@@ -381,13 +381,16 @@ static Setting playBase[14], playS[14];
 static Setting subsS[15];
 static Setting audS[3];
 static Setting lookS[7];
-static Setting tabS[5];
+static Setting tabS[6]; /* (the Live TV addon's choice comes after the five switches, with two addons or more) */
+static int ntabs = 5;
 static Setting langS[2];
 static Setting keyS[6]; /* (collections, TMDB key, remove it, the Nuvio key, Trakt, remove it) */
 static Setting addonS[MAX_ADDON_ROWS];
 static Setting acctS[1];
 static Setting supS[8];
 static Setting profS[16];
+static Opt liveOpts[ADDONS_MAX + 1];
+static char liveIds[ADDONS_MAX][LIVE_ID_MAX + 12], liveNames[ADDONS_MAX][96];
 static Opt subProviderOpts[ADDONS_MAX + 1];
 static char subProviderKeys[ADDONS_MAX][SUBS_PROVIDER_KEY_SIZE], subProviderNames[ADDONS_MAX][96];
 static Cat cats[NCAT];
@@ -477,6 +480,39 @@ static void subs_provider_opts(void) {
     n++;
   }
   subsS[0].nopts = n + 1;
+}
+/* Tabs > Live TV addon: every addon, or the one whose channels (and all their categories) the tab shows. With one addon
+   offering channels there is nothing to choose */
+static void live_addon_opts(void) {
+  static const cJSON *ads[ADDONS_MAX];
+  int n = sb_live_addons(ads, ADDONS_MAX), k = 0;
+  if (n > ADDONS_MAX)
+    n = ADDONS_MAX;
+  liveOpts[0] = (Opt){ "", "All addons" };
+  for (int i = 0; i < n; i++) {
+    sb_live_addon_id(ads[i], liveIds[k], sizeof liveIds[k]);
+    int same = 0;
+    while (same < k && strcmp(liveIds[same], liveIds[k]))
+      same++;
+    if (same < k)
+      continue;
+    snprintf(liveNames[k], sizeof liveNames[k], "%s", addon_name(ads[i]));
+    liveOpts[k + 1] = (Opt){ liveIds[k], liveNames[k] };
+    k++;
+  }
+  ntabs = 5;
+  if (k < 2)
+    return;
+  set_s(&tabS[5], "liveAddon", "Live TV addon", "Which addon's channels the Live TV tab shows, with all its categories",
+        liveOpts, k + 1, "");
+  ntabs = 6;
+}
+static int cat_of(const Setting *opts);
+static void tabs_refresh(void) { /* the addons changed: the Live TV choice comes or goes */
+  live_addon_opts();
+  int tc = cat_of(tabS);
+  if (tc >= 0)
+    cats[tc].n = ntabs;
 }
 /* a switch per addon: on or off on this TV only */
 static int addon_opts(void) {
@@ -1407,6 +1443,7 @@ static void build(void) {
   set_s(&tabS[3], "catalogueTab", "Catalogue", "Collections and your addons\xe2\x80\x99 catalogues in their own tab",
         OO, 2, "true");
   set_s(&tabS[4], "liveTab", "Live TV", "Shown when an addon offers a Live TV catalogue", OO, 2, "false");
+  live_addon_opts();
   /* language names are shown in their own language, never translated */
   set_s(&langS[0], "uiLang", "Language", "The app restarts in the new language", NULL, 0, "auto");
   {
@@ -1449,7 +1486,7 @@ static void build(void) {
     { "Watch", "Audio", "set_aud", "DTS, interface sounds", NULL, audS, naud, 0 },
     { "Watch", "For You", "g_spark", "Recommendations on Home, region, languages", NULL, recsS, nr, 0 },
     { "Screens", "Appearance", "set_look", "Accent colour, poster cards, card shine", "look", lookS, nlook, 0 },
-    { "Screens", "Tabs", "set_tabs", "Choose which tabs to show", NULL, tabS, 5, 0 },
+    { "Screens", "Tabs", "set_tabs", "Choose which tabs to show", NULL, tabS, ntabs, 0 },
     { "Screens", "Language", "set_lang", "The language of the app", NULL, langS, nl, 0 },
     { "Account and system", "Account", "set_acct", "Stremio or Nuvio, and your profiles", NULL, profS, nprof, 0 },
     { "Account and system", "Addons", "set_addon", "", NULL, addonS, na, 0 },
@@ -1644,6 +1681,7 @@ static void on_sync_addons(int changed, void *ud) {
       S.idx = cats[ac].n - 1;
   }
   subs_provider_opts();
+  tabs_refresh();
   S.dirty = 1;
 }
 static void on_logout_asked(int yes, void *ud) {
@@ -1897,8 +1935,11 @@ static void set_val(Setting *o, const char *v, int dir) {
     if (ac >= 0)
       cats[ac].n = addon_opts();
     subs_provider_opts();
+    tabs_refresh();
     return;
   } /* an addon on/off here: rows, metadata and streams follow */
+  if (!strcmp(o->k, "liveAddon"))
+    board_live_changed(); /* the Live TV tab's rows again, from the addon chosen */
   if (!strcmp(o->k, "bingeWatch"))
     store_set("enableNextVideo", v);
 #if SB_WINDOWED
