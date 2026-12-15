@@ -313,6 +313,7 @@ static const Opt TRAILL[] = { { "auto", "Same as audio language" },
                               { "jpn", "Japanese" },
                               { "kor", "Korean" },
                               { "chi", "Chinese" } }; /* Trailer language: TMDB's trailers in these (trailer.c) */
+static Setting trailBase; /* its row: not in playBase, whose size another row changes too */
 static const Opt RESO[] = { { "auto", "Best this TV can show" }, { "2160", "4K" }, { "1080", "1080p" }, { "720", "720p" } };
 static const Opt STYPEO[] = { { "both", "Debrid and P2P" }, { "debrid", "Debrid only" }, { "p2p", "Prefer P2P" } };
 static const Opt NOLANGM[] = {
@@ -396,7 +397,7 @@ static Setting prefBase[PB_N], prefS[PB_N], autoBase[AB_N], autoS[AB_N];
 #define MAXROWS MAX_ADDON_ROWS
 /* one array per line: a change to one array's size touches only its own line, so pull requests that each add a row to a
    different category do not conflict here */
-static Setting playBase[16], playS[16];
+static Setting playBase[15], playS[15];
 static Setting subsS[15];
 static Setting audS[3];
 static Setting lookS[7];
@@ -1151,7 +1152,7 @@ static void play_layout(void) {
   }
   if (on)
     playS[n++] = playBase[6];
-  playS[n++] = playBase[15]; /* the manual Trailer button too, so it stays when the previews are off */
+  playS[n++] = trailBase; /* the manual Trailer button too, so it stays when the previews are off */
   const TvCaps *tc = best_caps();
   if (tc && tc->dv) {
     if (!best_dv_prefer())
@@ -1338,7 +1339,7 @@ static void build(void) {
         "they are",
         DVPM, 2, "auto");
   set_s(&playBase[6], "bgTrailerVol", "Volume", "The sound comes up softly to this level", SVOL, 10, "70");
-  set_s(&playBase[15], "trailerLang", "Trailer language",
+  set_s(&trailBase, "trailerLang", "Trailer language",
         "Trailers and previews play in this language when one exists, and in English when not", TRAILL,
         sizeof TRAILL / sizeof *TRAILL, "auto");
   playBase[6].sub = 1; /* (shown right under the trailers while they are on: play_layout; drawn as theirs, set in) */
