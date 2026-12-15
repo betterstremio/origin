@@ -158,6 +158,11 @@ const Stream *best_first_ready(const BestFirst *f, int waitedOut, int *at);
    others. 2 when langs is NULL or has no pri. For ordering each addon's streams */
 int best_lang_tier(const Stream *s, const BestLangs *langs);
 int best_langs_eq(const BestLangs *a, const BestLangs *b);
+/* Next Episode: 0 when a stream that only likely is the release being watched names the wanted audio language worse
+   than another of the n streams of all that plays here (ok, may be NULL, leaves out streams that cannot be played at
+   all): the normal pick is made instead. c NULL: the kept caps, mbps < 0: the measured line, ord NULL: no ceilings */
+int best_likely_ok(const Stream *likely, const Stream *all, int n, const TvCaps *c, double mbps, double durMin,
+                   const BestLangs *langs, const BestOrder *ord, int (*ok)(const Stream *));
 #define BEST_TIER_HIDDEN 4 /* best_lang_tier's 0..3, then "kept but not listed" (Sources in these languages only) */
 /* the tier a list files a stream under: best_lang_tier, or BEST_TIER_HIDDEN while the setting hides it (not showAll) */
 int best_src_tier(const Stream *s, const BestLangs *langs, int showAll);
