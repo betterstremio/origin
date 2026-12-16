@@ -45,6 +45,10 @@ const char *store_data_dir(void);
    The old data is written by a thread; the new one is read here (a deliberate switch, a few ms). Data whose file could
    not be written is kept in memory until a later switch or store_flush writes it; a file that cannot be read is moved
    aside (.unreadable, .corrupt), never written over */
+/* Track a pending asynchronous write across profile switches on the main thread. */
+typedef void (*StoreScopeObserver)(const char *from, const char *to);
+void store_scope_observe(StoreScopeObserver fn);
+int store_scope_replace(const char *scope, const char *key, const cJSON *expected, const cJSON *replacement);
 void store_scope_swap(const char *from, const char *to, const char *const *keys, int n);
 void store_scope_forget(const char *prefix); /* removes every acct/ file starting with prefix */
 int store_sign_out(void); /* flush the signed-out state and retire recovery files */

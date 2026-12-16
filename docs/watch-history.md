@@ -6,7 +6,7 @@ Each profile can send new movie and episode completions to one account. Nothing 
 
 This first version needs your own app registration. On a device where you can access the Origin data folder, create a private `history-apps.json` beside `state.json`. Include only the service you use.
 
-- For [Simkl](https://simkl.com/settings/developer/new/), use the PIN flow and the public client ID.
+- Register a [Simkl AUTH V2 device application](https://api.simkl.org/api-reference/oauth2-device) and use its public client ID. Pairing requests `media:write` for new completions. A V1 registration is incompatible.
 - For [Trakt](https://trakt.tv/oauth/applications), use a personal device application with the redirect URI `urn:ietf:wg:oauth:2.0:oob`. Keep the registration on your own device. Never package the client secret in a build.
 
 ```json
@@ -23,7 +23,7 @@ Restrict access to your user. Keep this file and the Origin data directory out o
 
 Open Settings → Account, choose Connect Trakt or Connect Simkl, and enter the displayed code on the service's activation page. Keep the card open until the connection is confirmed. To switch services, disconnect first. Disconnecting removes the local grant. To revoke access at the provider, use its connected apps page.
 
-When Origin marks a movie or episode watched, it sends the IMDb title ID and, for an episode, season and episode numbers. Items without a usable IMDb identifier are skipped. There is no import, backlog, offline queue or watchlist sync. Existing watched items stay local unless watched again.
+When playback ends or crosses the player’s 95% watched threshold, it sends the IMDb title ID and, for an episode, season and episode numbers. Skipping ahead with Next Episode alone does not send a completion. Items without a usable IMDb identifier are skipped. There is no import, backlog, offline queue or watchlist sync. Existing watched items stay local unless watched again.
 
 ## Offline test
 

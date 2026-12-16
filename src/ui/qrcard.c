@@ -84,6 +84,8 @@ void qrcard_close(void) {
     return;
   Q.closing = 1;
   timer_start(&Q.out, 0.22f);
+  if (Q.o.onClosing)
+    Q.o.onClosing(Q.o.ud);
 } /* fades away, a little quicker than it came */
 static void do_paste(int a, int b) {
   (void)a;
