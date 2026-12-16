@@ -441,7 +441,9 @@ static void merge_lib(Cx *c, Map *remote, Map *prevIds) {
       cJSON_AddNullToObject(r, "addon_base_url");
     cJSON_AddNumberToObject(r, "added_at", added);
     cJSON_AddItemToArray(rows, r);
-    cJSON_AddItemToArray(o->libIds, cJSON_CreateString(id));
+    /* Only a later pull can confirm a local addition. The snapshot is saved before the push even starts. */
+    if (src)
+      cJSON_AddItemToArray(o->libIds, cJSON_CreateString(id));
   }
   int n = cJSON_GetArraySize(rows);
   if (n != nr)

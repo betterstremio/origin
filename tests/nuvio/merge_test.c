@@ -98,6 +98,21 @@ static void t_removed_here_stays(void) {
   cJSON_Delete(e);
   cJSON_Delete(ids);
 }
+static void t_unconfirmed_save(void) {
+  cJSON *lib = obj_with(item("tt1", "series", 0, OLD, OLD, 0, 0, "")), *empty = J("[]");
+  NmIn in = base(lib, empty, empty, empty);
+  NmOut first, next;
+  nm_merge(&in, &first);
+  CHECK(first.pushLib && strstr(first.pushLib, "tt1"), "send the local addition");
+  in.prevIds = first.libIds; /* push failed or the next pull still has the old list */
+  nm_merge(&in, &next);
+  CHECK(!js_bool(cJSON_GetObjectItem(lib, "tt1"), "removed", 1), "unconfirmed save stays saved");
+  CHECK(next.pushLib && strstr(next.pushLib, "tt1"), "retry the addition");
+  nm_out_free(&next);
+  nm_out_free(&first);
+  cJSON_Delete(lib);
+  cJSON_Delete(empty);
+}
 static void t_removed_on_phone(void) {
   cJSON *lib = obj_with(item("tt1", "movie", 0, OLD, OLD, 0, 0, "")), *e = J("[]"), *ids = J("[\"tt1\"]");
   NmIn in = base(lib, e, e, e);
@@ -338,6 +353,7 @@ static void t_absurd(void) { /* numbers and dates of any size: no overflow, no g
 int main(void) {
   t_pull_new_title();
   t_removed_here_stays();
+  t_unconfirmed_save();
   t_removed_on_phone();
   t_shrink_refused();
   t_capped_no_push();
