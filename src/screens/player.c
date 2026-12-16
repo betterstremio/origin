@@ -9,6 +9,7 @@
 #include "screens/board.h"
 #include "screens/streams.h"
 #include "core/app.h"
+#include "core/history.h"
 #include "core/keys.h"
 #include "core/i18n.h"
 #include "core/json.h"
@@ -1001,6 +1002,8 @@ static void mark_watched(void) {
   if (P.isTrailer || P.marked || !strcmp(P.type, "tv") || getenv("SB_PLAY_NOSAVE") || clip_suspect())
     return;
   P.marked = 1;
+  if (episodic() || !strcmp(P.type, "movie"))
+    history_completed(P.id, episodic(), P.season, P.episode);
   Item it = lib_item();
   cJSON *l = lib_get(P.id);
   if (!l)
