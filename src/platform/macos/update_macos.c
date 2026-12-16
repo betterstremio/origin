@@ -27,6 +27,7 @@
 #include <sys/mount.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 extern char **environ;
@@ -130,6 +131,64 @@ static void remove_tree(const char *p) {
   run(a, 120);
 }
 
+/* ---- what an update that was cut short leaves ----
+   A crash, a power cut or a helper that never ran leaves ".Origin-new-<version>-<pid>.app" and ".Origin-old-<version>-<pid>.app"
+   beside the app (a few hundred MB each) and an "origin-update-XXXXXX" folder, maybe with the image still mounted, in the
+   temporary folder. Taken away before a new update starts: only one whose process is gone (the number in the name, for
+   the copies; the lock in it, for the work folder), that this user owns, and that is not young. For the copies the
+   age says little: ditto and rename keep the bundle's own date, often days old, so the process check is what keeps a
+   copy another Origin is still installing; the age guards the work folder. The running app is never one of them. */
+#define LEFT_AGE_S 600
+static int leftover_idle(const char *path, int pidFromName, int dirOnly) {
+  struct stat sb;
+  if (lstat(path, &sb) || !S_ISDIR(sb.st_mode) || sb.st_uid != getuid())
+    return 0;
+  if (time(NULL) - sb.st_mtime < (dirOnly ? 3600 : LEFT_AGE_S))
+    return 0;
+  return !(pidFromName > 0 && kill((pid_t)pidFromName, 0) == 0); /* (a process with that number: left alone) */
+}
+static void sweep_leftovers(const char *parent, const char *tmp) {
+  DIR *d = opendir(parent);
+  if (d) {
+    struct dirent *e;
+    while ((e = readdir(d))) {
+      if (!upd_leftover_app_ok(e->d_name)) /* (only the exact names an update makes) */
+        continue;
+      char p[1200];
+      snprintf(p, sizeof p, "%s/%s", parent, e->d_name);
+      if (!strcmp(p, UP.app))
+        continue;
+      const char *dash = strrchr(e->d_name, '-'); /* ".Origin-old-3.2.1-4242.app": the number before ".app" */
+      int pid = dash ? atoi(dash + 1) : 0;
+      if (!leftover_idle(p, pid, 0))
+        continue;
+      fprintf(stderr, "[update] removing what an earlier update left: %s\n", p);
+      remove_tree(p);
+    }
+    closedir(d);
+  }
+  d = opendir(tmp);
+  if (d) {
+    struct dirent *e;
+    while ((e = readdir(d))) {
+      if (!upd_work_name_ok(e->d_name))
+        continue;
+      char p[1200], mnt[1300];
+      snprintf(p, sizeof p, "%s/%s", tmp, e->d_name);
+      if (!leftover_idle(p, 0, 1) || upd_dir_busy(p) || !upd_work_marked(p)) /* (an update that still runs holds a lock
+                                                                                   in its folder; one that is not an
+                                                                                   update's holds nothing of its own) */
+        continue;
+      fprintf(stderr, "[update] removing what an earlier update left: %s\n", p);
+      snprintf(mnt, sizeof mnt, "%s/mnt", p);
+      char *de[] = { "/usr/bin/hdiutil", "detach", "-quiet", "-force", mnt, NULL };
+      run(de, 60); /* (still mounted when that update was cut short; a failure here is "not mounted") */
+      remove_tree(p);
+    }
+    closedir(d);
+  }
+}
+
 /* ---- the download ---- */
 typedef struct {
   int fd, bad;
@@ -163,12 +222,14 @@ static void *up_thread(void *a) {
   plat_thread_background(5);
   char tmp[1024], work[1100] = "", dmg[1200], mnt[1200], fresh[1200] = "", old[1200] = "", parent[1024];
   const char *why = NULL;
-  int code = -1, mounted = 0, swapped = 0;
+  int code = -1, mounted = 0, swapped = 0, workLock = -1;
   const char *t = getenv("TMPDIR");
   snprintf(tmp, sizeof tmp, "%s", t && *t ? t : "/tmp");
   size_t tl = strlen(tmp);
   while (tl > 1 && tmp[tl - 1] == '/')
     tmp[--tl] = 0;
+  parent_of(UP.app, parent, sizeof parent);
+  sweep_leftovers(parent, tmp);
   char tpl[1200];
   snprintf(tpl, sizeof tpl, "%s/origin-update-XXXXXX", tmp);
   if (!mkdtemp(tpl)) {
@@ -176,6 +237,12 @@ static void *up_thread(void *a) {
     goto done;
   }
   snprintf(work, sizeof work, "%s", tpl);
+  workLock = upd_dir_claim(work); /* held until this update ends: another Origin's sweep leaves the folder alone */
+  if (workLock < 0) { /* without it another Origin's sweep could remove the folder under this update */
+    fprintf(stderr, "[update] the work folder %s could not be locked\n", work);
+    why = "The update could not be installed here";
+    goto done;
+  }
   snprintf(dmg, sizeof dmg, "%s/Origin.dmg", work);
   snprintf(mnt, sizeof mnt, "%s/mnt", work);
 
@@ -353,6 +420,8 @@ done:
     remove_tree(fresh);
   if (work[0])
     remove_tree(work);
+  if (workLock >= 0)
+    close(workLock);
   if (swapped && code != 1)
     fprintf(stderr, "[update] the old app could not be put back: it is at %s\n", old);
   if (code != 1 && why)

@@ -48,6 +48,23 @@ static char filePath[1100],
     crashVer[32] = "?"; /* (the version read before any crash: nothing is read in the handler) */
 static long fileSize;
 static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+/* Keep a fixed-size display summary even if the startup lines rotate out. */
+static int firstW, firstH, lastW, lastH, ram, resizes;
+void applog_display(int width, int height, int ramMb) {
+  if (width <= 0 || height <= 0)
+    return;
+  pthread_mutex_lock(&mu);
+  if (!firstW) {
+    firstW = width;
+    firstH = height;
+  } else if (lastW != width || lastH != height)
+    resizes++;
+  lastW = width;
+  lastH = height;
+  if (ramMb > 0)
+    ram = ramMb;
+  pthread_mutex_unlock(&mu);
+}
 static char *ring[RING];
 static int ringHead, ringN;
 
@@ -517,6 +534,12 @@ static void bundle_head(Buf *bp) {
     snprintf(av, sizeof av, "%ld", avail / 1024);
   snprintf(l, sizeof l, "\nnative · app %s MB · TV free %s MB · up %u s", rs, av, (unsigned)(SDL_GetTicks() / 1000));
   b_add(&b, l);
+  pthread_mutex_lock(&mu);
+  snprintf(l, sizeof l, "\ndrawable %dx%d -> %dx%d, %d changes, RAM %d MB", firstW, firstH, lastW, lastH, resizes, ram);
+  int haveDisplay = firstW > 0;
+  pthread_mutex_unlock(&mu);
+  if (haveDisplay)
+    b_add(&b, l);
   *bp = b;
 }
 char *applog_bundle(void) {
@@ -527,6 +550,13 @@ char *applog_bundle(void) {
   if (lastExit && *lastExit) {
     char l[512];
     snprintf(l, sizeof l, "\n\n[android] previous process exit: %s", lastExit);
+    b_add(&b, l);
+  }
+  const char *lastJava =
+      getenv("SB_ANDROID_LAST_CRASH"); /* a Java crash's exception and memory (MainActivity.crashNote) */
+  if (lastJava && *lastJava) {
+    char l[700];
+    snprintf(l, sizeof l, "\n[android] previous Java crash: %s", lastJava);
     b_add(&b, l);
   }
 #endif
@@ -646,8 +676,8 @@ char *applog_bundle(void) {
 
 /* Logs over the network: the header, then the whole kept file, each line scrubbed again (a line the file took before a
    scrub rule existed), the last `tail` lines when tail > 0. Runs on the HTTP thread: it only reads the file (the writer
-   appends whole lines and rotate() renames over it, so a read sees an old or a new file, never a torn one) and takes no
-   lock. */
+   appends whole lines and rotate() renames over it, so a read sees an old or a new file, never a torn one) without locking
+   the file. */
 char *applog_text(int tail) {
   Buf b = { 0 };
   bundle_head(&b);
@@ -694,8 +724,9 @@ char *applog_text(int tail) {
   return b.p;
 }
 
-/* ---- Share logs: the bundle without secrets, sealed to the developer's public key below (only the matching
-   private key, which never leaves the developer's computer, opens it) and left on telegra.ph (a free public pages
+/* ---- Share logs: the bundle without secrets, sealed to the public keys listed in core/logkeys.inc (the people who
+   may read shared logs: the maintainer and the contributors the maintainer approved; only a matching private key, which
+   never leaves its owner's computer, opens it) and left on telegra.ph (a free public pages
    service, no account) as a page named after a 4-character code and the day. The code finds the page and works for
    a week; opened again within 10 minutes, the same code. Where telegra.ph does not take it (some networks block it,
    and its handshakes are often reset: #43), its address is first looked up over DNS-over-HTTPS (net.c, "ISP
@@ -703,7 +734,6 @@ char *applog_text(int tail) {
    the card shows with the code. Each service has its own share of the time, so the next one always gets a turn, and
    each request is tried again while that can help (share_post). When none took it, the card says what each one
    answered (SH.why), so a photo of it tells why. All of it on one worker, within SHARE_SECS. ---- */
-static const char *LS_PUB = "BC2NggONnNrDsIuCs7c75xh/CmsRGnX1o/iTG2M8R78IA/0lxMdkg9uUmuaqyEjq/Xt5wjoPfKqL8JYEupKD+4Y=";
 #define SHARE_SECS 78.0 /* (the card waits 90 s from opening and starts the share 0.6 s in) */
 #define TG_SECS 36.0 /* telegra.ph's part: until then; paste.rs's until PR_SECS; bpa.st's until SHARE_SECS */
 #define PR_SECS 57.0
@@ -1000,8 +1030,9 @@ static void *share_job(void *arg) {
     share_set(-1, "seal", NULL, NULL);
     return NULL;
   }
-  unsigned char pub[65];
-  char *page = logseal_unb64(LS_PUB, pub, sizeof pub) == 65 ? logseal_seal(SH.code, pub, t, strlen(t)) : NULL;
+  unsigned char pubs[LOGSEAL_MAX_RECIPIENTS][65];
+  size_t np = logkeys_load(pubs, LOGSEAL_MAX_RECIPIENTS);
+  char *page = np ? logseal_seal(SH.code, (const unsigned char(*)[65])pubs, np, t, strlen(t)) : NULL;
   free(t);
   if (!page) {
     share_set(-1, "seal", NULL, NULL);

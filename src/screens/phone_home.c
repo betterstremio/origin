@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include "screens/player.h"
 #include "core/form.h"
+#include "core/store.h"
 #include "core/i18n.h"
 #include "core/hit.h"
 #include "core/stremio.h"
@@ -312,7 +313,10 @@ static void tick(float dt) {
       hero_advance(p, p->heroSwipe.off > 0 || p->heroSwipe.vel > 0 ? 1 : -1);
       scroller_set(&p->heroSwipe, 0);
     } else if (p->heroN > 1 && p->heroNextAt > 0 && app_now() >= p->heroNextAt) {
-      hero_advance(p, 1);
+      if (!strcmp(store_get("reduceMotion", "false"), "true") || p->heroSwipe.drag || p->heroSwipe.settling)
+        p->heroNextAt = app_now() + 8;
+      else
+        hero_advance(p, 1);
     }
   }
   scroller_tick(&p->page, dt);

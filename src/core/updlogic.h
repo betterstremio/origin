@@ -40,4 +40,20 @@ int upd_ver_ok(const char *ver);
 /* 1 when url is an https address on the host where the releases' files live (github.com), with no user name, no space and
    no control character in it; otherwise 0 */
 int upd_url_ok(const char *url);
+
+/* An update's work folder is owned by the process that made it, for as long as that process holds a lock on the ".lock"
+   file in it (the system drops the lock when the process ends, however it ends). upd_dir_claim makes the file and locks it:
+   it returns the descriptor, to keep open until the folder is removed, or -1. upd_dir_busy: 1 when a lock on that folder's
+   file is held by someone else; 0 when there is no such file or no one holds it (a folder with no ".lock" is left to its
+   age alone) */
+int upd_dir_claim(const char *dir);
+int upd_dir_busy(const char *dir);
+
+/* The names an update makes, and only those are cleaned up after it was cut short: "origin-update-" and the six letters or
+   digits mkdtemp adds (the work folder), and ".Origin-new-<version>-<pid>.app" / ".Origin-old-<version>-<pid>.app" with a
+   version "x.y.z" (or "0") and a number. upd_work_marked: the folder holds what an update puts there (".lock",
+   "Origin.dmg" or "mnt"), or nothing at all (cut short between making it and the first file) */
+int upd_work_name_ok(const char *name);
+int upd_leftover_app_ok(const char *name);
+int upd_work_marked(const char *dir);
 #endif

@@ -104,6 +104,9 @@ typedef struct {
   int out;
 } Cat;
 static const Opt OO[] = { { "true", "On" }, { "false", "Off" } };
+static int motion_reduced(void) { /* Appearance > Reduce motion */
+  return !strcmp(store_get("reduceMotion", "false"), "true");
+}
 static const Opt SHOWO[] = { { "all", "All" }, { "mine", "My languages" } };
 static const Opt ONLYO[] = { { "all", "Off" } }; /* Sources in these languages only: off, or the languages ticked */
 /* a desktop (#44): how far the player reads ahead, and the interface's size */
@@ -162,7 +165,7 @@ static void toggle_filter_language(const Setting *o, const char *code) {
   if (!list)
     return;
   int removed = 0;
-  cJSON_ArrayForEach(entry, cJSON_IsArray(saved) ? saved : NULL) {
+  cJSON_ArrayForEach(entry, (cJSON_IsArray(saved) ? saved : NULL)) {
     if (!cJSON_IsString(entry))
       continue;
     if (subs_lang_match(code, entry->valuestring)) {
@@ -519,7 +522,9 @@ static int addon_opts(void) {
         snprintf(ds + L, sizeof ds - L, "%s%s", L ? "   " : "", T("Adult content"));
       } /* the manifest's own warning */
       snprintf(s->ds, sizeof s->ds, "%s",
-               sb_addon_on(a) ? ds : T(SB_PRECISE_POINTER_NAV ? "Off on this PC only" : "Off on this TV only"));
+               sb_addon_on(a)
+                   ? ds
+                   : FORM_SAYS(T("Off on this TV only"), T("Off on this computer only"), T("Off on this device only")));
     }
   return n;
 }
@@ -808,12 +813,18 @@ static int about_opts(void) {
     Setting *s = &supS[n++];
     char u[300]; /* on: the address to open, right in the description (the row is rebuilt when it changes) */
     set_s(s, "netLogs", "Logs over the network",
-          "For debugging: this TV's log can be read from your home network while this is on", OO, 2, "false");
+          FORM_SAYS("For debugging: this TV's log can be read from your home network while this is on",
+                    "For debugging: this computer's log can be read from your home network while this is on",
+                    "For debugging: this device's log can be read from your home network while this is on"),
+          OO, 2, "false");
     if (!strcmp(store_get("netLogs", "false"), "true") && httpd_url("/logs", u, sizeof u)) {
       s->raw = 1;
       snprintf(s->lb, sizeof s->lb, "%s", T("Logs over the network"));
       snprintf(s->ds, sizeof s->ds, "%s  %s",
-               T("For debugging: this TV's log can be read from your home network while this is on"), u);
+               FORM_SAYS(T("For debugging: this TV's log can be read from your home network while this is on"),
+                         T("For debugging: this computer's log can be read from your home network while this is on"),
+                         T("For debugging: this device's log can be read from your home network while this is on")),
+               u);
     }
   }
   return n;
@@ -1294,9 +1305,14 @@ static void build(void) {
   autoBase[AB_ORDER].sub = 1;
   rankSig[0] = 0;
   set_s(&playBase[7], "dv7Convert", "Dolby Vision for Blu-ray copies",
-        "Their picture is converted on this TV so it shows in Dolby Vision, not HDR10", OO, 2, "true");
-  set_s(&playBase[11], "dv5Convert", "Dolby Vision for profile 5", "Try remuxing when the TV does not report HDR", OO,
-        2, "false");
+        FORM_SAYS("Their picture is converted on this TV so it shows in Dolby Vision, not HDR10",
+                  "Their picture is converted on this computer so it shows in Dolby Vision, not HDR10",
+                  "Their picture is converted on this device so it shows in Dolby Vision, not HDR10"),
+        OO, 2, "true");
+  set_s(&playBase[11], "dv5Convert", "Dolby Vision for profile 5",
+        FORM_SAYS("Try remuxing when the TV does not report HDR", "Try remuxing when the screen does not report HDR",
+                  "Try remuxing when the screen does not report HDR"),
+        OO, 2, "false");
   set_s(&playBase[12], "dvPrefer", "Dolby Vision",
         "Auto ranks Dolby Vision streams first. Prefer HDR10 ranks HDR10 ones first and leaves Blu-ray copies as "
         "they are",
@@ -1347,7 +1363,8 @@ static void build(void) {
           DTSM, 3, "auto");
   set_s(&audS[naud++], "uiSound", "Interface sounds", "A soft click as you move between titles", OO, 2, "false");
   set_s(&audS[naud++], "uiSoundVol", "Interface sound level",
-        SB_PRECISE_POINTER_NAV ? "Relative to system volume" : "Of the TV\xe2\x80\x99s volume", SVOL, 10, "30");
+        SB_PRECISE_POINTER_NAV || form_touch() ? "Relative to system volume" : "Of the TV\xe2\x80\x99s volume", SVOL,
+        10, "30");
   set_s(&prefBase[PB_AUTO], "enableDefaultAudioTrack", "Auto audio track",
         "Pick the audio language below when a film has several", OO, 2, "true");
   set_s(&prefBase[PB_LANG], "defaultAudioTrack", "Audio language", "Preferred language for audio tracks",
@@ -1373,7 +1390,9 @@ static void build(void) {
   set_s(&lookS[nlook++], "posterCards", "Poster cards",
         "The posters your addons give, or each title\xe2\x80\x99s wide picture cut to fit the card", POSC, 2,
         "original");
+  set_s(&lookS[nlook++], "reduceMotion", "Reduce motion", "Stop automatic slides and card shine", OO, 2, "false");
   set_s(&lookS[nlook++], "posterShine", "Card shine", "The light that sweeps across a focused card", OO, 2, "true");
+  lookS[nlook - 1].off = motion_reduced(); /* (Reduce motion stops it: greyed, and shown Off) */
   if (saver_allowed())
     set_s(&lookS[nlook++], "ssDelay", "Screensaver",
           "After a while without a key, the titles of the moment fill the screen", SS_OPTS, 5, "5");
@@ -1460,6 +1479,8 @@ static const char *cur_val(const Setting *o) {
     return rank_by_lang() ? "true" : "false";
   if (!strcmp(o->k, "autoBest"))
     return best_switch_on() ? "true" : "false"; /* (what Play uses: unset or "" is the platform's default) */
+  if (!strcmp(o->k, "posterShine") && motion_reduced())
+    return "false"; /* (Reduce motion stops it, whatever the switch held) */
   const char *v = store_get(o->k, o->d);
   return o == &lookS[0] && !strcmp(v, "duo") ? "adaptive" : v;
 }
@@ -1468,7 +1489,7 @@ static int is_switch(const Setting *o) {
 }
 static const char *val_text(const Setting *o, char *buf, size_t cap) {
   if (o->off)
-    return T("No drive");
+    return !strcmp(o->k, "posterShine") ? T("Off") : T("No drive");
   if (!strcmp(o->k, "autoBestOrder")) {
     if (!rank_custom())
       return T("Off");
@@ -1482,7 +1503,7 @@ static const char *val_text(const Setting *o, char *buf, size_t cap) {
     const cJSON *list = store_node("streamOnlyLangs"), *e;
     size_t n = 0;
     buf[0] = 0;
-    cJSON_ArrayForEach(e, cJSON_IsArray(list) ? list : NULL) {
+    cJSON_ArrayForEach(e, (cJSON_IsArray(list) ? list : NULL)) {
       const char *nm = cJSON_IsString(e) ? subs_lang_name(e->valuestring) : NULL;
       if (cJSON_IsString(e) && language_offered(o, e->valuestring) && n + 8 < cap)
         n += (size_t)snprintf(buf + n, cap - n, "%s%s", n ? ", " : "", nm ? T(nm) : e->valuestring);
@@ -1602,12 +1623,14 @@ static void acct_add(void) {
 }
 static void logout(void) {
   toast(T("Signing out…"), 1500, NULL);
-  sb_logout();
+  int saved = sb_logout();
   board_invalidate();
   if (acct_restore_kept())
     acct_landed();
   else
     app_go(SCR_LOGIN, NULL, 1);
+  if (!saved)
+    toast(T("Sign-out could not be saved. Retrying…"), 6000, NULL);
 } /* (the other account, if one is kept, carries on) */
 static void on_sync_addons(int changed, void *ud) {
   (void)ud;
@@ -1677,6 +1700,22 @@ static void tabs_changed(const char *k) {
   if (!on)
     board_anime_off();
 }
+/* A language choice and a late Auto locale both refresh text and rebuild the current Settings page. */
+void settings_reload_language(const char *lang) {
+  i18n_init(plat_asset_dir(), lang);
+  text_set_rtl(i18n_rtl());
+  text_gc();
+  board_invalidate();
+  if (SCR == SCR_SET) {
+    int c = S.cat, i = S.idx, z = S.zone;
+    enter(NULL);
+    S.cat = c;
+    S.idx = i;
+    S.zone = z == 2 ? 1 : z;
+    show_cat(c, 0);
+    S.enterAt = app_now() - 10;
+  }
+}
 int settings_apply_pref(const char *k, const char *v) {
   if (!strcmp(store_get(k, ""), v))
     return 0;
@@ -1689,19 +1728,7 @@ int settings_apply_pref(const char *k, const char *v) {
   } /* (on only once this TV's line is measured, as here) */
   if (!strcmp(k, "uiLang")) {
     store_set("uiLang", v);
-    i18n_init(plat_asset_dir(), v);
-    text_set_rtl(i18n_rtl());
-    text_gc();
-    board_invalidate(); /* the whole app in the phone's language, at once */
-    if (SCR == SCR_SET) {
-      int c = S.cat, i = S.idx, z = S.zone;
-      enter(NULL);
-      S.cat = c;
-      S.idx = i;
-      S.zone = z == 2 ? 1 : z;
-      show_cat(c, 0);
-      S.enterAt = app_now() - 10;
-    }
+    settings_reload_language(v);
     return 1;
   }
   store_set(k, v);
@@ -1757,8 +1784,10 @@ static void ab_tick(void) {
     snprintf(d, sizeof d, "%s",
              T1("Set for {n} Mbps. New network? Switch off and on again", "n", store_get("netMbps", "0")));
   else
-    snprintf(d, sizeof d, "%s", T(SB_PRECISE_POINTER_NAV ? "Play picks a stream for this PC and your internet speed"
-                                                        : "Play starts the best stream for this TV and your internet speed"));
+    snprintf(d, sizeof d, "%s",
+             FORM_SAYS(T("Play starts the best stream for this TV and your internet speed"),
+                       T("Play picks a stream for this computer and your internet speed"),
+                       T("Play starts the best stream for this device and your internet speed")));
   if (strcmp(autoBase[AB_ON].ds, d)) {
     snprintf(autoBase[AB_ON].ds, sizeof autoBase[AB_ON].ds, "%s", d);
     autoBase[AB_ON].raw = 0;
@@ -1834,23 +1863,17 @@ static void set_val(Setting *o, const char *v, int dir) {
   if (!strcmp(o->k, "uiLang")) {
     if (strcmp(v, store_get("uiLang", "auto"))) {
       store_set("uiLang", v);
-      i18n_init(plat_asset_dir(), v);
-      text_set_rtl(i18n_rtl());
-      text_gc();
-      board_invalidate();
-      int c = S.cat, i = S.idx, z = S.zone;
-      enter(NULL);
-      S.cat = c;
-      S.idx = i;
-      S.zone = z == 2 ? 1 : z;
-      show_cat(c, 0);
-      S.enterAt = app_now() - 10;
+      settings_reload_language(v);
     }
     return;
   } /* the same place, in the new language */
   store_set(o->k, v);
   S.dirty = 1;
   tabs_changed(o->k);
+  if (!strcmp(o->k, "reduceMotion"))
+    for (int i = 0; i < (int)(sizeof lookS / sizeof *lookS); i++)
+      if (!strcmp(lookS[i].k, "posterShine"))
+        lookS[i].off = motion_reduced(); /* Card shine greyed (and Off) while motion is reduced */
   if (!strcmp(o->k, "netLogs"))
     net_logs_set(v);
   if (!strcmp(o->k, "updAuto"))
@@ -2555,6 +2578,7 @@ static void tick(float dt) {
       ck = c; /* a pasted or Nuvio key checked: say how it went, the row follows */
       if (was == TK_CHECKING)
         toast(c == TK_KEPT  ? T("TMDB key added: getting your picks")
+              : c == TK_SAVE ? T("Could not save the TMDB key")
               : c == TK_BAD ? T("TMDB did not accept that key")
                             : T("TMDB did not answer: try again in a moment"),
               2500, NULL);

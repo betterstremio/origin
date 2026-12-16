@@ -22,6 +22,10 @@ SetCompressor /SOLID lzma
 Name "${NAME}"
 OutFile "${OUT}"
 InstallDir "$LOCALAPPDATA\Programs\${NAME}"
+; An update, or a newer setup run by hand, goes where Origin is installed: a copy put elsewhere with /D=<folder> (winget
+; --location, for one) was otherwise left behind, its shortcuts still opening the old version, while the new one went to
+; the default folder. /D= still wins.
+InstallDirRegKey HKCU "${UNKEY}" "InstallLocation"
 BrandingText " "
 VIProductVersion "${VERSION}.0"
 VIAddVersionKey "ProductName" "${NAME}"

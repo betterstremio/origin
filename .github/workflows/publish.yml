@@ -94,9 +94,14 @@ jobs:
           [ "$(printf '%s\n%s\n' "$cur" "$V" | sort -V | tail -1)" = "$V" ] || { echo "::error::the website lists $cur, newer than $V"; exit 1; }
           jq -r .body <<<"$rel" > "$RUNNER_TEMP/notes.md"   # (the notes as published, with any edits made in the draft)
           bash tools/webos-feed.sh "$V" "$RUNNER_TEMP/notes.md" site
+          # the download page's version, file names and sizes; staged only when it worked, so the feeds always go out
+          if ! { jq .assets <<<"$rel" > "$RUNNER_TEMP/assets.json" && pages="$(node tools/site-downloads.js "$V" site "$RUNNER_TEMP/assets.json")" &&
+                 git -C site add -- $pages; }; then   # (page paths, no spaces)
+            echo "::warning::the download page still shows the old version: run node tools/site-downloads.js $V <site> <assets.json> and push it"
+          fi
           cd site
           git add webos updates
           if git diff --cached --quiet; then echo "the website already lists $V"; exit 0; fi
-          git -c user.name="Better Stremio" -c user.email="better-stremio@users.noreply.github.com" commit -q -m "webOS listing + update files $V"
+          git -c user.name="Better Stremio" -c user.email="better-stremio@users.noreply.github.com" commit -q -m "webOS listing, update files and download links $V"
           git push -q origin HEAD:main
-          echo "site: webOS listing and update files $V pushed" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "site: webOS listing, update files and download links $V pushed" | tee -a "$GITHUB_STEP_SUMMARY"
