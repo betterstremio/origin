@@ -1,3 +1,4 @@
+#include "core/file_read.h"
 #include <pthread.h>
 #include "core/i18n.h"
 #include "core/store.h"
@@ -109,19 +110,6 @@ static const struct {
                   { "de", "Deutsch" }, { "it", "Italiano" }, { "pt", "Português" }, { "pt-BR", "Português (Brasil)" },
                   { "ru", "Русский" }, { "tr", "Türkçe" },   { "pl", "Polski" },    { "nl", "Nederlands" } };
 
-static char *read_all(const char *p) {
-  FILE *f = fopen(p, "rb");
-  if (!f)
-    return NULL;
-  fseek(f, 0, SEEK_END);
-  long n = ftell(f);
-  fseek(f, 0, SEEK_SET);
-  char *b = malloc(n + 1);
-  size_t g = fread(b, 1, n, f);
-  b[g] = 0;
-  fclose(f);
-  return b;
-}
 static const char *lang_name(const char *code) {
   for (int i = 0; i < i18n_lang_count(); i++)
     if (!strcmp(languages[i].code, code))
@@ -229,22 +217,26 @@ static unsigned langGen = 1;
 unsigned i18n_gen(void) {
   return langGen;
 }
-static void merge_strings(const char *path) {
-  char *text = read_all(path);
+/* 1 when the file is a whole language merged when the package was made ("__packed": true, tools/i18n-check.py
+   --stage-assets) */
+static int merge_strings(const char *path) {
+  char *text = file_read_all(path, 2 * 1024 * 1024, NULL);
   if (!text)
-    return;
+    return 0;
   cJSON *part = cJSON_Parse(text);
   free(text);
   if (!cJSON_IsObject(part)) {
     fprintf(stderr, "[i18n] bad %s\n", path);
     cJSON_Delete(part);
-    return;
+    return 0;
   }
   const cJSON *it;
   cJSON_ArrayForEach(it, part)
     if (cJSON_IsString(it) && it->string && it->valuestring)
       dict_put(it->string, it->valuestring);
+  int packed = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(part, "__packed"));
   cJSON_Delete(part);
+  return packed;
 }
 static int name_cmp(const void *a, const void *b) {
   return strcmp(*(char *const *)a, *(char *const *)b);
@@ -255,7 +247,9 @@ static int name_cmp(const void *a, const void *b) {
 static void load_strings(const char *dir, const char *code) {
   char path[1400];
   snprintf(path, sizeof path, "%s/%s.json", dir, code);
-  merge_strings(path);
+  if (merge_strings(path))
+    return; /* a packed language holds all of its files already: ones an older copy left beside it (a portable zip
+               unpacked over the last one) are not read, so their old strings cannot override the new ones */
   DIR *d = opendir(dir);
   struct dirent *e;
   size_t ll = strlen(code);

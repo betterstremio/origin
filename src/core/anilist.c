@@ -87,8 +87,8 @@ static void cache_put(const Job *j, const unsigned char *body, size_t len) {
     remove(t);
     return;
   }
-  remove(p);
-  rename(t, p);
+  if (rename(t, p))
+    remove(t);
 }
 
 /* ---- id pairs, kept for good ---- */

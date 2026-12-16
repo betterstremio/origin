@@ -1514,8 +1514,11 @@ int search_sug_list(const char **out, int max) {
     out[n++] = S.sug[i];
   return n;
 }
+int search_failed(void) {
+  return S.q[0] && S.allFailed && !search_busy() && !S.items.n;
+}
 void search_now(void) {
-  if (S.livePending) {
+  if (S.livePending || search_failed()) {
     S.livePending = 0;
     live();
   }

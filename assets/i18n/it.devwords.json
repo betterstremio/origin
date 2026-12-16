@@ -1,0 +1,20 @@
+{
+  "Off on this computer only": "Disattivato solo su questo computer",
+  "Off on this device only": "Disattivato solo su questo dispositivo",
+  "Play picks a stream for this computer and your internet speed": "Riproduci sceglie una fonte adatta a questo computer e alla tua velocità internet",
+  "Play starts the best stream for this device and your internet speed": "Riproduci avvia il flusso migliore per questo dispositivo e la tua velocità internet",
+  "For debugging: this computer's log can be read from your home network while this is on": "Per il debug: il log di questo computer può essere letto dalla tua rete domestica finché è attivo",
+  "For debugging: this device's log can be read from your home network while this is on": "Per il debug: il log di questo dispositivo può essere letto dalla tua rete domestica finché è attivo",
+  "The video format isn’t supported by this computer": "Il formato video non è supportato da questo computer",
+  "No stream suits this computer. Pick one from the list": "Nessun flusso adatto a questo computer. Scegline uno dall’elenco",
+  "No stream suits this device. Pick one from the list": "Nessun flusso adatto a questo dispositivo. Scegline uno dall’elenco",
+  "Best fit for this computer": "Il migliore per questo computer",
+  "Above your screen’s {r}": "Oltre i {r} del tuo schermo",
+  "DTS sound: this computer can’t play it": "Audio DTS: questo computer non può riprodurlo",
+  "DTS sound: this device can’t play it": "Audio DTS: questo dispositivo non può riprodurlo",
+  "Your computer": "Il tuo computer",
+  "Your device": "Il tuo dispositivo",
+  "Their picture is converted on this computer so it shows in Dolby Vision, not HDR10": "La loro immagine viene convertita su questo computer per apparire in Dolby Vision, non in HDR10",
+  "Their picture is converted on this device so it shows in Dolby Vision, not HDR10": "La loro immagine viene convertita su questo dispositivo per apparire in Dolby Vision, non in HDR10",
+  "Try remuxing when the screen does not report HDR": "Prova il remux quando lo schermo non segnala l’HDR"
+}

@@ -8,6 +8,7 @@
 
 /* the platform calls this once, as early as it knows the data folder */
 void applog_start(const char *dataDir);
+void applog_display(int width, int height, int ramMb);
 /* a datagram socket (-1 where there is none) whose messages join the log like stderr lines, but a full one drops them
    (send with MSG_DONTWAIT) instead of making the writer wait on the stderr lock */
 int applog_side_fd(void);

@@ -19,6 +19,10 @@
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <sys/time.h>
 #ifndef MSG_NOSIGNAL
 #define MSG_NOSIGNAL 0
 #endif
@@ -905,10 +909,36 @@ int hls_conv_state(char *out, size_t cap) {
   pthread_mutex_unlock(&smu);
   return 1;
 }
-static int chunk_out(int fd, const unsigned char *p, int n) {
+/* send_all that gives up once *stop is set: a run whose TV connection is full (a player that opened the next request
+   and stopped reading this one) would otherwise wait in send() for ever, holding runMu, and the seek that asked it to
+   stop would wait behind it. A paused player still only waits: nothing ends a write but the stop or a closed socket */
+static int send_stoppable(int fd, const void *p, size_t n, volatile int *stop) {
+  int fl = fcntl(fd, F_GETFL);
+  if (fl >= 0 && !(fl & O_NONBLOCK))
+    fcntl(fd, F_SETFL, fl | O_NONBLOCK); /* (the connection is this run's alone from here to its close) */
+  const char *c = p;
+  while (n) {
+    if (stop && *stop)
+      return 0;
+    ssize_t k = send(fd, c, n, MSG_NOSIGNAL);
+    if (k > 0) {
+      c += k;
+      n -= (size_t)k;
+      continue;
+    }
+    if (k == 0 || (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR))
+      return 0;
+    struct pollfd pf = { fd, POLLOUT, 0 };
+    if (poll(&pf, 1, 250) < 0 && errno != EINTR)
+      return 0;
+  }
+  return 1;
+}
+static int chunk_out(int fd, const unsigned char *p, int n, volatile int *stop) {
   char h[16];
   int hl = snprintf(h, sizeof h, "%x\r\n", n);
-  return !n || (send_all(fd, h, (size_t)hl) && send_all(fd, p, (size_t)n) && send_all(fd, "\r\n", 2));
+  return !n || (send_stoppable(fd, h, (size_t)hl, stop) && send_stoppable(fd, p, (size_t)n, stop) &&
+                send_stoppable(fd, "\r\n", 2, stop));
 }
 /* Dolby Vision profile 8 sent as HDR10 (the maintainer's choice for converted streams: the HDR10 base layer, no Dolby
    Vision switch on the TV's side). The converter labels the stream in each PMT (a "DOVI" registration and the 0xB0
@@ -920,6 +950,7 @@ typedef struct {
   int cl;
   double blocked; /* seconds the writes to the TV took (its connection full), for this run */
   unsigned csGen; /* the conversion's counters this run adds to */
+  volatile int *stop; /* the run's stop: a write blocked on a full connection ends when it is set */
 } Wr;
 static uint32_t crc32_ts(const unsigned char *p, int n) {
   uint32_t c = 0xFFFFFFFFu;
@@ -966,7 +997,7 @@ static void pmt_undv(unsigned char *t) {
 }
 static int fd_write_raw(Wr *w, const unsigned char *p, int n) {
   if (!w->strip)
-    return chunk_out(w->fd, p, n) ? n : -1;
+    return chunk_out(w->fd, p, n, w->stop) ? n : -1;
   unsigned char *b = malloc((size_t)n + 188);
   if (!b)
     return -1;
@@ -975,7 +1006,7 @@ static int fd_write_raw(Wr *w, const unsigned char *p, int n) {
   int all = w->cl + n, whole = all - all % 188;
   for (int o = 0; o < whole; o += 188)
     pmt_undv(b + o);
-  int ok = chunk_out(w->fd, b, whole);
+  int ok = chunk_out(w->fd, b, whole, w->stop);
   w->cl = all - whole;
   memcpy(w->carry, b + whole, (size_t)w->cl);
   free(b);
@@ -1086,7 +1117,8 @@ static void conv_serve(int fd, unsigned id, const char *path, int head) {
     sbd_stats st;
     char err[160] = "";
     c->rd.stop = &c->stop;
-    Wr w = { fd, c->info.dvIn == 8 && c->info.dvOut == 8, { 0 }, 0, 0, c->rd.csGen }; /* (profile 8 in and out: sent as HDR10) */
+    /* (profile 8 in and out: sent as HDR10) */
+    Wr w = { fd, c->info.dvIn == 8 && c->info.dvOut == 8, { 0 }, 0, 0, c->rd.csGen, &c->stop };
     double ask = mono_s(), gap = -1; /* the TV's request came gap s after the last segment ended (-1: none before) */
     pthread_mutex_lock(&smu);
     if (c->rd.csGen == csEpoch) {
@@ -1112,8 +1144,8 @@ static void conv_serve(int fd, unsigned id, const char *path, int head) {
     }
     pthread_mutex_unlock(&smu);
     if (r == 0) {
-      chunk_out(fd, w.carry, w.cl);
-      send_all(fd, "0\r\n\r\n", 5);
+      chunk_out(fd, w.carry, w.cl, NULL);
+      send_stoppable(fd, "0\r\n\r\n", 5, NULL);
     } /* (a run cut short ends without it: the player sees it incomplete) */
     c->rd.stop = &c->dead;
     if (seg < 0)
@@ -1224,8 +1256,15 @@ static void *accept_loop(void *a) {
   plat_thread_background(5);
   for (;;) {
     int fd = accept(lsock, NULL, NULL);
-    if (fd < 0)
+    if (fd < 0) {
+      if (errno != EINTR)
+        SDL_Delay(50); /* (out of descriptors: the error repeats at once, and this loop would take a whole core) */
       continue;
+    }
+    { /* the request itself must come soon: a connection that never sends one would keep a thread and its socket */
+      struct timeval tv = { 10, 0 };
+      setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+    }
 #ifdef SO_NOSIGPIPE
     int one = 1;
     setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
