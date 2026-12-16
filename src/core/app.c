@@ -1473,16 +1473,20 @@ static int bg_bake(BgLayer *l) {
     return l->bakedOk && !strcmp(l->bakedUrl, l->url); /* the picture is reloading: the last bake of it stays */
   int bw, bh;
   gfx_screen_target_size(BGW, BGH, &bw, &bh);
-  if (l->baked.fbo && (l->baked.w != bw || l->baked.h != bh))
+  if (l->baked.fbo && (l->baked.w != bw || l->baked.h != bh)) {
     gfx_target_free(&l->baked);
+    l->bakedOk = 0; /* (the last bake went with it) */
+  }
   if (!l->baked.fbo && !gfx_target_create(&l->baked, bw, bh)) {
     bgBakeBroken = 1;
     return 0;
   }
-  gfx_target_begin(&l->baked, PAGE);
+  int ok = gfx_target_begin(&l->baked, PAGE);
   bg_picture(l, 1);
   bg_shading(l->mode, 1);
   gfx_target_end();
+  if (!ok)
+    return 0; /* (begun inside too many other pictures: drawn straight now, made next time) */
   snprintf(l->bakedUrl, sizeof l->bakedUrl, "%s", l->url);
   l->bakedMode = l->mode;
   l->bakedRtl = app_rtl();

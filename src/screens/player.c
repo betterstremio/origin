@@ -8562,7 +8562,7 @@ static void sub_layer_end(const SubStyle *st, int r) {
     return;
   if (r < 0)
     gfx_opacity_pop();
-  gfx_layer_end(&subLayer, st->op);
+  gfx_layer_end(&subLayer, st->op, 0, 0);
 }
 /* the cue list's index, made once per list: whether it runs in start order, and the latest end so far at each cue */
 typedef struct {

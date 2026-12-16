@@ -2815,11 +2815,8 @@ static void preview_subs(float x, float y, float w, float h) {
   }
   if (lr == -1)
     gfx_opacity_pop();
-  if (lr >= 0) {
-    gfx_offset_push(x, ty - 8);
-    gfx_layer_end(&subLayer, op);
-    gfx_offset_pop();
-  }
+  if (lr >= 0)
+    gfx_layer_end(&subLayer, op, x, ty - 8);
   gfx_offset_pop();
   gfx_opacity_pop();
   gfx_clip_pop();
