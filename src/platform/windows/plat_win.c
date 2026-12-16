@@ -6,6 +6,7 @@
 #include "core/keys.h"
 #include "core/applog.h"
 #include "core/store.h"
+#include "plat_win.h"
 #include <SDL2/SDL_syswm.h>
 #define WIN32_LEAN_AND_MEAN
 #define NOGDI
@@ -161,6 +162,25 @@ static LONG WINAPI on_fault(EXCEPTION_POINTERS *x) { /* a fault nobody turned in
   return prevFilter ? prevFilter(x) : EXCEPTION_CONTINUE_SEARCH;
 }
 
+/* The short side, in pixels, of the largest screen connected at the start: a laptop's 1080p panel with a 4K TV or
+   monitor beside it plays 4K streams, as the window can be on either (not only the main screen's lines) */
+static BOOL CALLBACK screen_lines(HMONITOR m, HDC dc, LPRECT r, LPARAM best) {
+  (void)dc;
+  (void)r;
+  MONITORINFO mi = { sizeof mi };
+  if (GetMonitorInfoW(m, &mi)) {
+    int w = mi.rcMonitor.right - mi.rcMonitor.left, h = mi.rcMonitor.bottom - mi.rcMonitor.top, s = w < h ? w : h;
+    if (s > *(int *)best)
+      *(int *)best = s;
+  }
+  return TRUE;
+}
+static int largest_screen_lines(void) {
+  int lines = 0;
+  EnumDisplayMonitors(NULL, NULL, screen_lines, (LPARAM)&lines);
+  return lines > 0 ? lines : GetSystemMetrics(SM_CYSCREEN);
+}
+
 void plat_pre_init(const char *appId) {
   _fmode = _O_BINARY; /* files read and written byte for byte, never with line ends translated */
   SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2); /* (the manifest says so too) */
@@ -239,8 +259,9 @@ void plat_pre_init(const char *appId) {
   }
   applog_start(dataDir);
   { /* what the screen and decoders can do, for choosing streams (best.c): mpv decodes everything in software if it
-       must, so only the screen limits the size; HDR is tone-mapped to SDR for now */
-    int lines = GetSystemMetrics(SM_CYSCREEN);
+       must, so only the screen limits the size (the largest one connected: the window can go to any); HDR is
+       tone-mapped to SDR for now */
+    int lines = largest_screen_lines();
     char caps[160];
     snprintf(caps, sizeof caps, "maxRes=%d,hdr=0,dv=0,av1=1,dts=1,truehd=1,ac3=1,eac3=1", lines >= 1440 ? 2160 : 1080);
     if (!getenv("SB_TVCAPS"))
@@ -429,7 +450,7 @@ void plat_fullscreen_toggle(void) {
 }
 /* the keyboard: arrows, Enter and Escape are the remote's arrows, OK and Back; Backspace deletes where text is typed;
    F11 or Alt+Enter: fullscreen; Ctrl+F: Search; Ctrl+V: paste on a code card; F1-F4: the colour keys; Space and the
-   media keys: play and pause */
+   media keys: play and pause; the Next and Previous media keys: the next episode, or the one before */
 int plat_map_key(const SDL_KeyboardEvent *e) {
   SDL_Keycode k = e->keysym.sym;
   int alt = (e->keysym.mod & KMOD_ALT) != 0, ctrl = (e->keysym.mod & KMOD_CTRL) != 0;
@@ -446,6 +467,16 @@ int plat_map_key(const SDL_KeyboardEvent *e) {
     return K_PASTE;
   if (alt || ctrl)
     return K_NONE; /* (Alt+Tab, Ctrl+C...: not the app's keys) */
+  { /* a media key the system's media controls may bring too (smtc_win.c): the first of the two acts */
+    int mk = k == SDLK_AUDIOPLAY          ? 0
+             : k == SDLK_AUDIONEXT        ? 1
+             : k == SDLK_AUDIOPREV        ? 2
+             : k == SDLK_AUDIOFASTFORWARD ? 3
+             : k == SDLK_AUDIOREWIND      ? 4
+                                          : -1;
+    if (mk >= 0 && win_media_key_seen(mk, e->type == SDL_KEYDOWN))
+      return K_NONE;
+  }
   switch (k) {
   case SDLK_LEFT:
     return K_LEFT;
@@ -468,6 +499,10 @@ int plat_map_key(const SDL_KeyboardEvent *e) {
     return K_PLAYPAUSE;
   case SDLK_AUDIOSTOP:
     return K_STOP;
+  case SDLK_AUDIONEXT:
+    return K_NEXT_EP;
+  case SDLK_AUDIOPREV:
+    return K_PREV_EP;
   case SDLK_F1:
     return K_RED;
   case SDLK_F2:

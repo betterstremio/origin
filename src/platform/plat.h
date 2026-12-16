@@ -61,6 +61,9 @@ static inline void plat_thread_batch(void) {}
 int plat_lifecycle(const SDL_Event *e);
 /* the TV's own UI language ("fr-FR"), asked once; NULL when the platform does not say */
 const char *plat_ui_locale(void);
+#if SB_WEBOS
+int plat_take_locale_change(void); /* a late answer, consumed on the main thread */
+#endif
 /* a one-reply call to a system service, waited for at most timeoutMs; the reply's payload (malloc'd) or NULL.
    webOS: luna ("luna://com.webos.settingsservice/getSystemSettings"); elsewhere always NULL */
 char *plat_luna_call(const char *uri, const char *payload, int timeoutMs);
@@ -92,6 +95,14 @@ int plat_install_start(const char *url, const char *sha256, const char *version)
    where it is; msg: why). A progress line may end in a number after an ellipsis ("Downloading… 12 MB"): what comes before
    the ellipsis and every why is an English key of the translations, which update.c shows in the app's language */
 int plat_install_poll(char *msg, int cap);
+/* where the data folder is one the system may empty (SB_STATE_MIRROR in target.h; tvOS keeps it in Caches): the sign-in
+   and the small settings, as one JSON object, are kept a second place the system does not clear. save replaces what was
+   kept (NULL: forgets it); load returns it, to free(), or NULL when nothing is kept. store.c reads it only when
+   state.json is gone */
+#if SB_STATE_MIRROR
+int plat_state_mirror_save(const char *json); /* 1: the copy is kept; 0: it was not (the caller sends it again) */
+char *plat_state_mirror_load(void);
+#endif
 /* where a setup shows choices (SB_SETUP_PREFS in target.h; for now the update check, updAuto): load takes a choice
    the setup changed into the settings, right after store_init; save writes a change made in Settings back, so the
    next setup shows it (0: it could not) */

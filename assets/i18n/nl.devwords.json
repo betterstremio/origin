@@ -1,0 +1,20 @@
+{
+  "Off on this computer only": "Alleen op deze computer uit",
+  "Off on this device only": "Alleen op dit apparaat uit",
+  "Play picks a stream for this computer and your internet speed": "Afspelen kiest een bron die past bij deze computer en je internetsnelheid",
+  "Play starts the best stream for this device and your internet speed": "Afspelen start de beste stream voor dit apparaat en je internetsnelheid",
+  "For debugging: this computer's log can be read from your home network while this is on": "Voor foutopsporing: het log van deze computer kan vanaf je thuisnetwerk worden gelezen zolang dit aan staat",
+  "For debugging: this device's log can be read from your home network while this is on": "Voor foutopsporing: het log van dit apparaat kan vanaf je thuisnetwerk worden gelezen zolang dit aan staat",
+  "The video format isn’t supported by this computer": "Het videoformaat wordt niet ondersteund door deze computer",
+  "No stream suits this computer. Pick one from the list": "Geen stream past bij deze computer. Kies er een uit de lijst",
+  "No stream suits this device. Pick one from the list": "Geen stream past bij dit apparaat. Kies er een uit de lijst",
+  "Best fit for this computer": "Beste voor deze computer",
+  "Above your screen’s {r}": "Boven de {r} van je scherm",
+  "DTS sound: this computer can’t play it": "DTS-geluid: deze computer kan het niet afspelen",
+  "DTS sound: this device can’t play it": "DTS-geluid: dit apparaat kan het niet afspelen",
+  "Your computer": "Je computer",
+  "Your device": "Je apparaat",
+  "Their picture is converted on this computer so it shows in Dolby Vision, not HDR10": "Hun beeld wordt op deze computer omgezet zodat het in Dolby Vision verschijnt, niet in HDR10",
+  "Their picture is converted on this device so it shows in Dolby Vision, not HDR10": "Hun beeld wordt op dit apparaat omgezet zodat het in Dolby Vision verschijnt, niet in HDR10",
+  "Try remuxing when the screen does not report HDR": "Remuxen proberen wanneer het scherm geen HDR meldt"
+}

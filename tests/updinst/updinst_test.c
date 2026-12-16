@@ -1,6 +1,10 @@
 /* tests/updinst: the update logic the Apple packages share (src/core/updlogic.c), no app */
 #include "core/updlogic.h"
 #include <stdio.h>
+#include <stdlib.h>
+#ifndef _WIN32
+#include <unistd.h>
+#endif
 #include <string.h>
 
 static int fails;
@@ -134,6 +138,48 @@ int main(void) {
   check(!upd_url_ok("https://github.com/a b") && !upd_url_ok("https://github.com/a\r\nHost: x") &&
             !upd_url_ok("https://github.com/a\\b") && !upd_url_ok("") && !upd_url_ok(NULL),
         "no space, control character or backslash");
+
+  /* only the exact names an update makes are cleaned up */
+  check(upd_work_name_ok("origin-update-aB3dE9") && upd_work_name_ok("origin-update-000000"), "a work folder's name");
+  check(!upd_work_name_ok("origin-update-") && !upd_work_name_ok("origin-update-abc") &&
+            !upd_work_name_ok("origin-update-abcdefg") && !upd_work_name_ok("origin-update-ab.def") &&
+            !upd_work_name_ok("origin-update-ab_def") && !upd_work_name_ok("my-origin-update-aB3dE9") &&
+            !upd_work_name_ok("origin-update-aB3dE9/x") && !upd_work_name_ok(NULL),
+        "not an update's work folder name");
+  check(upd_leftover_app_ok(".Origin-new-3.2.1-4242.app") && upd_leftover_app_ok(".Origin-old-0-1.app"),
+        "a leftover app's name");
+  check(!upd_leftover_app_ok(".Origin-new-.app") && !upd_leftover_app_ok(".Origin-new-3.2-4242.app") &&
+            !upd_leftover_app_ok(".Origin-new-3.2.1-42x.app") && !upd_leftover_app_ok(".Origin-new-3.2.1-.app") &&
+            !upd_leftover_app_ok(".Origin-keep-3.2.1-42.app") && !upd_leftover_app_ok(".Origin-old-3.2.1-42.app.bak") &&
+            !upd_leftover_app_ok(".Origin-old-my notes-42.app") && !upd_leftover_app_ok("Origin.app") &&
+            !upd_leftover_app_ok(NULL),
+        "not a leftover app's name");
+#ifndef _WIN32
+  { /* a work folder is busy while its owner holds the lock, free once the owner lets go (or ends) */
+    char dir[] = "/tmp/updinst_XXXXXX";
+    check(mkdtemp(dir) != NULL, "a work folder");
+    check(!upd_dir_busy(dir), "no lock file: not busy (left to its age)");
+    check(upd_work_marked(dir), "an empty folder (cut short at the start) counts as an update's");
+    char other[400];
+    snprintf(other, sizeof other, "%s/notes.txt", dir);
+    FILE *nf = fopen(other, "w");
+    check(nf != NULL, "a file of someone else's");
+    if (nf)
+      fclose(nf);
+    check(!upd_work_marked(dir), "a folder with other things and none of an update's is not one");
+    int fd = upd_dir_claim(dir);
+    check(fd >= 0, "the owner takes the lock");
+    check(upd_dir_busy(dir), "held: busy, whatever its age");
+    check(upd_work_marked(dir), "the lock file marks it as an update's");
+    check(upd_dir_claim(dir) < 0, "a second one cannot take it");
+    close(fd);
+    check(!upd_dir_busy(dir), "let go: free to sweep");
+    char cmd[64];
+    snprintf(cmd, sizeof cmd, "rm -rf %s", dir);
+    if (system(cmd))
+      fails++;
+  }
+#endif
 
   printf(fails ? "FAILED: %d\n" : "all passed\n", fails);
   return fails != 0;

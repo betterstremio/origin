@@ -251,7 +251,8 @@ install (not Windows). Ours, from fallback\, only then: a PC with its own keeps 
   if (getenv("SB_MPV_OPTS")) {
     char b[1000];
     snprintf(b, sizeof b, "%s", getenv("SB_MPV_OPTS")); /* development: "key=value;key=value" */
-    for (char *t = strtok(b, ";"); t; t = strtok(NULL, ";")) {
+    char *tokenState = NULL;
+    for (char *t = strtok_r(b, ";", &tokenState); t; t = strtok_r(NULL, ";", &tokenState)) {
       char *eq = strchr(t, '=');
       if (eq) {
         *eq = 0;
