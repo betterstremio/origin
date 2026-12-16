@@ -34,6 +34,9 @@ static int video_state(void) {
 static int video_rate_supported(void) {
   return supported;
 }
+static double dur(void) { /* (player_cast_seekable sits among the hold functions) */
+  return 60;
+}
 static int app_key_held(void) {
   return repeat;
 }

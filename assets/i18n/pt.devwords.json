@@ -1,0 +1,20 @@
+{
+  "Off on this computer only": "Desligado só neste computador",
+  "Off on this device only": "Desligado só neste dispositivo",
+  "Play picks a stream for this computer and your internet speed": "Reproduzir escolhe uma fonte adequada a este computador e à sua velocidade de internet",
+  "Play starts the best stream for this device and your internet speed": "Reproduzir inicia o melhor stream para este dispositivo e a sua velocidade de internet",
+  "For debugging: this computer's log can be read from your home network while this is on": "Para depuração: o registo deste computador pode ser lido a partir da sua rede doméstica enquanto isto estiver ligado",
+  "For debugging: this device's log can be read from your home network while this is on": "Para depuração: o registo deste dispositivo pode ser lido a partir da sua rede doméstica enquanto isto estiver ligado",
+  "The video format isn’t supported by this computer": "O formato de vídeo não é compatível com este computador",
+  "No stream suits this computer. Pick one from the list": "Nenhum stream serve para este computador. Escolha um da lista",
+  "No stream suits this device. Pick one from the list": "Nenhum stream serve para este dispositivo. Escolha um da lista",
+  "Best fit for this computer": "O melhor para este computador",
+  "Above your screen’s {r}": "Acima dos {r} do seu ecrã",
+  "DTS sound: this computer can’t play it": "Som DTS: este computador não o consegue reproduzir",
+  "DTS sound: this device can’t play it": "Som DTS: este dispositivo não o consegue reproduzir",
+  "Your computer": "O seu computador",
+  "Your device": "O seu dispositivo",
+  "Their picture is converted on this computer so it shows in Dolby Vision, not HDR10": "A imagem é convertida neste computador para aparecer em Dolby Vision, e não em HDR10",
+  "Their picture is converted on this device so it shows in Dolby Vision, not HDR10": "A imagem é convertida neste dispositivo para aparecer em Dolby Vision, e não em HDR10",
+  "Try remuxing when the screen does not report HDR": "Tentar remux quando o ecrã não indica HDR"
+}

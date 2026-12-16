@@ -70,9 +70,11 @@ static char *read_all(const char *p, size_t *len) {
 }
 static int write_file(const char *p, const void *data, size_t len, int durable) {
   static unsigned seq;
-  char tmp[1240];
-  snprintf(tmp, sizeof tmp, "%s.%u.tmp", p,
+  char tmp[1400];
+  int count = snprintf(tmp, sizeof tmp, "%s.%u.tmp", p,
            __sync_add_and_fetch(&seq, 1)); /* the writer thread and the exit flush never share one */
+  if (count < 0 || (size_t)count >= sizeof tmp)
+    return 0;
   FILE *f = fopen(tmp, "wb");
   if (!f)
     return 0;
@@ -97,7 +99,7 @@ static int write_file(const char *p, const void *data, size_t len, int durable) 
   remove(tmp);
   return 0;
 }
-static int write_all(const char *p, const void *data, size_t len) {
+int store_write_atomic(const char *p, const void *data, size_t len) {
   return write_file(p, data, len, 1);
 }
 /* the file as an object; NULL when it is missing, cannot be read or is not valid JSON. *present: 0 there is no such
@@ -284,7 +286,7 @@ void store_init(const char *dataDir) {
   } else if (root) {
     size_t n = 0;
     char *good = read_all(path, &n);
-    if (good && !write_all(bak, good, n))
+    if (good && !store_write_atomic(bak, good, n))
       fprintf(stderr, "[store] could not write %s\n", bak);
     free(good);
   }
@@ -634,7 +636,7 @@ static int write_state(const char *p, const void *data, size_t len, unsigned lon
   pthread_mutex_lock(&stateMu);
   int ok = 1;
   if (generation > statePersisted) {
-    ok = write_all(p, data, len);
+    ok = store_write_atomic(p, data, len);
 #ifndef _WIN32
     if (ok) { /* persist the newly renamed entry as well as the file bytes */
       int dfd = open(dir, O_RDONLY | O_DIRECTORY);
@@ -869,7 +871,7 @@ static pthread_cond_t scopeCv = PTHREAD_COND_INITIALIZER;
 static void scope_write_to(cJSON *o, const char *path) { /* takes o */
   char *t = cJSON_PrintUnformatted(o);
   if (t) {
-    if (!write_all(path, t, strlen(t)))
+    if (!store_write_atomic(path, t, strlen(t)))
       fprintf(stderr, "[store] could not write %s\n", path);
     free(t);
   }

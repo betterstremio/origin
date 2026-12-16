@@ -1,0 +1,5 @@
+{
+  "This computer cannot find the servers. Check the network and its DNS settings.": "Этот компьютер не находит серверы. Проверьте сеть и настройки DNS.",
+  "The secure connection failed. Check the date and time of this computer.": "Не удалось установить защищённое соединение. Проверьте дату и время на этом компьютере.",
+  "The connection failed. Check that the network works on this computer.": "Не удалось подключиться. Проверьте, работает ли сеть на этом компьютере."
+}
