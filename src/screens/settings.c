@@ -2468,15 +2468,6 @@ static int key(int k) {
     if (op->info)
       return 1;
     if (op->action) {
-      if (!strcmp(op->k, "__historyOff")) {
-        history_disconnect();
-        prof_refresh();
-        return 1;
-      }
-      if (!strcmp(op->k, "__historyTrakt") || !strcmp(op->k, "__historySimkl")) {
-        history_connect(!strcmp(op->k, "__historyTrakt") ? HISTORY_TRAKT : HISTORY_SIMKL, prof_refresh);
-        return 1;
-      }
       if (!strcmp(op->k, "__coll")) {
         coll_card();
         return 1;
@@ -2506,6 +2497,15 @@ static int key(int k) {
         relang();
         recs_rows_again();
         toast(T("Getting the key from your Nuvio account\xe2\x80\xa6"), 2000, NULL);
+        return 1;
+      }
+      if (!strcmp(op->k, "__historyOff")) {
+        history_disconnect();
+        prof_refresh();
+        return 1;
+      }
+      if (!strcmp(op->k, "__historyTrakt") || !strcmp(op->k, "__historySimkl")) {
+        history_connect(!strcmp(op->k, "__historyTrakt") ? HISTORY_TRAKT : HISTORY_SIMKL, prof_refresh);
         return 1;
       }
       if (!strcmp(op->k, "__trakt")) {
