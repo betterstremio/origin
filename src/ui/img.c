@@ -944,12 +944,17 @@ int img_init(const char *dir) {
     decMax = nc - 2 > 8 ? 8 : (int)nc - 2; /* a desktop CPU: every core but the drawing's and the system's, up to 8 */
 #endif
   int n = mb > 0 && mb < 1200 ? 6 : WORKERS_MAX;
-  fprintf(stderr, "[img] %d workers, %d decoding at once\n", n, decMax);
+  int started = 0;
   for (int i = 0; i < n; i++) {
     pthread_t t;
-    pthread_create(&t, NULL, worker, (void *)(intptr_t)i);
-    pthread_detach(t);
+    if (!pthread_create(&t, NULL, worker, (void *)(intptr_t)i)) {
+      pthread_detach(t);
+      started++;
+    }
   }
+  fprintf(stderr, "[img] %d of %d workers, %d decoding at once\n", started, n, decMax);
+  if (!started)
+    return 0;
   pthread_t et; /* the one encoder (compressed copies of what was shown) */
   if (!pthread_create(&et, NULL, encoder, NULL))
     pthread_detach(et);

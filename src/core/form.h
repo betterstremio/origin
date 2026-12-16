@@ -11,4 +11,11 @@ void form_set_density(float d);
    current canvas; asked of the platform at most every few frames */
 void form_safe(float *top, float *bottom, float *left, float *right);
 void form_safe_refresh(void); /* ask again now (after a resize) */
+/* a sentence that names what the app runs on, whole (a language orders and declines it): the TV's, a computer's (a Mac
+   or a PC: a desktop window) or a phone's or tablet's ("this device") */
+#if SB_WINDOWED
+#define FORM_SAYS(tv, computer, device) (computer)
+#else
+#define FORM_SAYS(tv, computer, device) (form_touch() ? (device) : (tv))
+#endif
 #endif
