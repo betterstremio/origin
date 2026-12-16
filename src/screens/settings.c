@@ -17,6 +17,7 @@
 #include "core/i18n.h"
 #include "core/bgtrailer.h"
 #include "core/store.h"
+#include "core/lanstream.h"
 #include "core/video.h"
 #include "core/json.h"
 #include "core/addons.h"
@@ -129,7 +130,7 @@ static const char searchLanguages[] = "Search languages";
 static Opt *languageChoices;
 static Setting languagePicker;
 static Osk languageKeyboard;
-static int languageEditing, languageAll;
+static int languageEditing, languageAll, serverEditing;
 static char languageQuery[96], languageDraft[96], savedLanguage[16];
 
 /* the source types the viewer may play first: REMUX, Blu-ray, WEB, HDTV (the ticked ones are stored in this order) */
@@ -383,7 +384,7 @@ static Setting audS[3];
 static Setting lookS[7];
 static Setting tabS[5];
 static Setting langS[2];
-static Setting keyS[6]; /* (collections, TMDB key, remove it, the Nuvio key, Trakt, remove it) */
+static Setting keyS[7]; /* (collections, TMDB key, remove it, the Nuvio key, Trakt, remove it) */
 static Setting addonS[MAX_ADDON_ROWS];
 static Setting acctS[1];
 static Setting supS[8];
@@ -694,6 +695,9 @@ static int keys_opts(void) {
                     : "OK to add a Trakt client id from your phone");
   if (traktOn && !trakt_builtin())
     set_act(&keyS[n++], "__traktOff", "Remove the Trakt id", "Ratings and comments from the other sources alone");
+  const char *server = store_get("lanStream", "");
+  set_act(&keyS[n++], "__lanStream", "Streaming server",
+          *server ? server : "Use a Stremio server on your local network for torrents");
   return n;
 }
 static void recs_rows_again(void) {
@@ -2162,7 +2166,7 @@ static const Setting *pick_setting(void) {
 static void language_text(const char *text);
 
 static void start_language_search(void) {
-  snprintf(languageDraft, sizeof languageDraft, "%s", languageQuery);
+  snprintf(languageDraft, sizeof languageDraft, "%s", serverEditing ? store_get("lanStream", "") : languageQuery);
   languageEditing = 1;
   setScreen.text = language_text;
   if (osk_system())
@@ -2188,6 +2192,19 @@ static void stop_language_search(int apply) {
     nkb_close();
   else
     osk_close(&languageKeyboard);
+  if (serverEditing) {
+    serverEditing = 0;
+    if (apply) {
+      char host[32] = "";
+      if (*languageDraft && !lan_endpoint(languageDraft, host, sizeof host)) {
+        toast(T("Enter a private IPv4 address and optional port"), 4000, NULL);
+        return;
+      }
+      store_set("lanStream", host);
+      relang();
+    }
+    return;
+  }
   if (apply) {
     snprintf(languageQuery, sizeof languageQuery, "%s", languageDraft);
     show_language_choices(1, 1);
@@ -2262,7 +2279,7 @@ static int key(int k) {
   if (languageEditing) {
     if (k == K_BACK) {
       stop_language_search(0);
-    } else if (k == K_OK && nkb_on() && !languageDraft[0] && !SDL_IsTextInputActive()) {
+    } else if (k == K_OK && !serverEditing && nkb_on() && !languageDraft[0] && !SDL_IsTextInputActive()) {
       osk_system_open(); /* the TV's keyboard went (Menu) with nothing typed: OK brings it back */
     } else if ((osk_system() || (plat_text_input() && !app_ptr_pressing())) && k == K_OK) {
       stop_language_search(1);
@@ -2459,6 +2476,11 @@ static int key(int k) {
     if (op->info)
       return 1;
     if (op->action) {
+      if (!strcmp(op->k, "__lanStream")) {
+        serverEditing = 1;
+        start_language_search();
+        return 1;
+      }
       if (!strcmp(op->k, "__coll")) {
         coll_card();
         return 1;
@@ -3605,14 +3627,14 @@ static void draw_language_search(void) {
   float x = (SB_W - width) / 2;
   float y = phone ? phone_content_top() + 16 : (SB_H - osk_height() - 180) / 2;
   gfx_rect(0, 0, SB_W, SB_H, PAGE);
-  line(T(searchLanguages), x, y, 56, phone ? 22 : 38, 700, SET_CURRENT, 0, width, ALIGN_LEFT);
+  line(serverEditing ? T("Server IP (clear for local)") : T(searchLanguages), x, y, 56, phone ? 22 : 38, 700, SET_CURRENT, 0, width, ALIGN_LEFT);
   gfx_rrect(x, y + 62, width, 56, 12, WHITE_A(26));
-  line(languageDraft[0] ? languageDraft : T("Language name or code"), x + 16, y + 62, 56, phone ? 17 : 26,
+  line(languageDraft[0] ? languageDraft : serverEditing ? "192.168.1.10:11470" : T("Language name or code"), x + 16, y + 62, 56, phone ? 17 : 26,
        500, languageDraft[0] ? SET_CURRENT : SET_VALUE, 0, width - 32, ALIGN_LEFT);
   if (phone) {
     line(T("Cancel"), x, y + 130, 48, 17, 600, SET_CURRENT, 0, width / 2, ALIGN_LEFT);
     hit_act(x, y + 130, width / 2, 48, language_search_button, 0, 0);
-    line(T("Search"), x + width, y + 130, 48, 17, 600, SET_CURRENT, 0, width / 2, ALIGN_RIGHT);
+    line(serverEditing ? T("Save") : T("Search"), x + width, y + 130, 48, 17, 600, SET_CURRENT, 0, width / 2, ALIGN_RIGHT);
     hit_act(x + width / 2, y + 130, width / 2, 48, language_search_button, 1, 0);
   } else
     osk_draw(&languageKeyboard, (SB_W - 832) / 2, y + 142, 832);

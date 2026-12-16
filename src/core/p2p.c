@@ -3,6 +3,7 @@
 #include "core/p2p.h"
 #include "core/sbengine.h"
 #include "core/store.h"
+#include "core/lanstream.h"
 #ifndef SB_P2P_DISK_ONLY
 #define SB_P2P_DISK_ONLY 0 /* (target.h: 1 where the window lives on the data folder's disk, as segment files) */
 #endif
@@ -155,6 +156,9 @@ static int load(void) {
   return 1;
 }
 int p2p_available(void) {
+  char host[32];
+  if (lan_endpoint(store_get("lanStream", ""), host, sizeof host))
+    return 1;
   if (E)
     return 1;
   char p[1200];
