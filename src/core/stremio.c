@@ -224,6 +224,7 @@ int sb_logout(void) {
 }
 int sb_forget_local(void) {
   store_scope_forget("stremio.");
+  store_remove("watchHistoryGrant");
   store_remove("authKey");
   store_remove("user");
   store_remove("addons");
