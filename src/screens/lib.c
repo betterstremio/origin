@@ -22,22 +22,23 @@
 #include <time.h>
 #include <stddef.h>
 
-#define NF 6
+#define CHANNELS 6
+#define NF 7
 #define NB (NF + 1) /* the categories, then the sort */
 #define COLS 5
 #define MAXSHOW 200
 #define LW 300.0f /* the posters */
-#define LH 450.0f
+#define LH (L.tab == CHANNELS ? LW : 450.0f)
 #define LSTEP 352.0f
-#define LROWH 486.0f
+#define LROWH (L.tab == CHANNELS ? LW + 80 : 486.0f)
 #define GRID_X 62.0f
 #define GRID_TOP 300.0f
 #define ROW0_Y (GRID_TOP + 36)
 #define RAIL_X 48.0f
 #define RAIL_Y 212.0f
 #define PILL_H 60.0f /* as the top bar's */
-static const char *F_LB[NF] = { "All", "Movies", "Shows", "In progress", "Watched", "Not watched" };
-static const char *F_IC[NF] = { "lib_all", "lib_movie", "lib_series", "lib_prog", "lib_seen", "lib_new" };
+static const char *F_LB[NF] = { "All", "Movies", "Shows", "In progress", "Watched", "Not watched", "TV Channels" };
+static const char *F_IC[NF] = { "lib_all", "lib_movie", "lib_series", "lib_prog", "lib_seen", "lib_new", "lib_series" };
 static const char *S_KEY[4] = { "added", "watched", "az", "year" };
 static const char *S_LB[4] = { "Recently added", "Recently watched", "A\xe2\x80\x93Z", "Newest" };
 
@@ -138,7 +139,8 @@ static void load(void) {
     Item *it = &o->it;
     const cJSON *st = js_obj(x, "state");
     snprintf(it->id, sizeof it->id, "%s", js_str(x, "_id", ""));
-    snprintf(it->type, sizeof it->type, "%s", !strcmp(js_str(x, "type", ""), "series") ? "series" : "movie");
+    const char *type = js_str(x, "type", "");
+    snprintf(it->type, sizeof it->type, "%s", !strcmp(type, "tv") || !strcmp(type, "series") ? type : "movie");
     snprintf(it->name, sizeof it->name, "%s", js_str(x, "name", ""));
     snprintf(it->poster, sizeof it->poster, "%s", js_str(x, "poster", ""));
     snprintf(it->background, sizeof it->background, "%s", js_str(x, "background", ""));
@@ -166,6 +168,8 @@ static void load(void) {
   }
 }
 static int pass(const LibIt *o, int f) {
+  if (f == CHANNELS || card_is_channel(&o->it))
+    return f == CHANNELS && card_is_channel(&o->it);
   switch (f) {
   case 0:
     return 1;
@@ -243,6 +247,12 @@ static void rail_labels(void) {
       L.lw[i] = 24 + 30 + 10 + text_width(L.lbl[i], 26, 500, 0) + 28;
     }
   } /* (the sort: its icon, then the order in words) */
+  float room = SB_W - 2 * RAIL_X - L.lw[NF] - NF * 16, total = 0;
+  for (int i = 0; i < NF; i++)
+    total += L.lw[i];
+  if (total > room && room > 0)
+    for (int i = 0; i < NF; i++)
+      L.lw[i] *= room / total;
 }
 static int is_open(int i) {
   (void)i;
@@ -619,6 +629,13 @@ static void draw_card(const LibIt *o, float x, float y, int load) {
                  ? img_get_shaped(src, (int)LW, (int)LH, CARD_R, fit)
                  : 0;
   int failed = !t && (!src[0] || img_shaped_failed(src, (int)LW, (int)LH, CARD_R, fit));
+  if (card_is_channel(&o->it)) {
+    ph_surface(x, y, LW, LW, CARD_R);
+    if (t)
+      ph_picture(t, x, y, LW, LW, CARD_R, WHITE_A(255));
+    text_draw(o->it.name, x + LW / 2, y + LW + 10, 25, 500, WHITE_A(240), 0, LW, ALIGN_CENTER);
+    return;
+  }
   if (!failed && fit == FIT_CONTAIN && t)
     ph_surface(x, y, LW, LH, CARD_R);
   if (!failed)
@@ -706,7 +723,8 @@ static void draw(void) {
     hit_add(x, RAIL_Y, w, PILL_H, rail_focus, NULL, i, 0);
     (void)open;
     uint32_t fg = f ? RGB(0x14, 0x14, 0x14) : WHITE_A(235);
-    float pad = 28, ty = RAIL_Y + PILL_H / 2 - text_line_height(26) / 2.0f + byn;
+    float pad = i < NF ? fmaxf(4, (w - text_width(L.lbl[i], 26, 500, 0) - 10 - text_width(L.cnt[i], 26, 500, 0)) / 2) : 28;
+    float ty = RAIL_Y + PILL_H / 2 - text_line_height(26) / 2.0f + byn;
     if (i == NB - 1) { /* the sort: its icon, then the order in words (OK moves to the next order) */
       icon_draw("lib_sort", (rtl ? x + w - 24 - 30 : x + 24) + bxn, RAIL_Y + 15 + byn, 30, fg);
       pad = 24 + 30 + 10;
