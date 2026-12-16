@@ -917,9 +917,13 @@ static const char *fail_reason(void) {
    connection reads them: the subtitle reader and the converter already do. Once per stream, before any picture, the
    same moment is loaded through the app's local address, as Tizen does. The TV's codes 200, 201 and 203 say it read the
    link and not the format: another connection does not change that. */
+/* a link the TV's player reads itself: not P2P, and not already the app's local address (a stream with its own headers) */
+static int native_remote_source(void) {
+  return !P.isP2p && !strncmp(P.url, "http", 4) && !strstr(P.url, "://127.0.0.1:");
+}
 static int own_connection_retry(const char *why) {
-  if (P.viaApp || P.pictured || P.isTrailer || P.isHls || P.isP2p || P.dts.conv || P.r81.on ||
-      strncmp(P.url, "http", 4) || strstr(P.url, "://127.0.0.1:") || tv_code(why, 200, 201) || tv_code(why, 203, 203))
+  if (P.viaApp || P.pictured || P.isTrailer || P.isHls || P.dts.conv || P.r81.on || !native_remote_source() ||
+      tv_code(why, 200, 201) || tv_code(why, 203, 203))
     return 0;
   char u[SB_URL_MAX];
   if (!hproxy_url(P.url, NULL, NULL, u, sizeof u) || !strstr(u, "://127.0.0.1:"))
@@ -943,8 +947,9 @@ static int own_connection_retry(const char *why) {
 /* A load the TV's player never answers (core/loadwatch.h): no picture, and nothing more buffered for a while. 1 when
    the wait is over and the stream is given up */
 static int native_load_watch(VidState vs) {
-  if (P.failed || !P.started || P.pictured || P.dts.conv || P.dts.deferUntil || P.dts.nativeOrd || P.r81.on ||
-      P.r81.armed || P.isTrailer || P.isHls || P.resolving || paused() || video_pause_intent() ||
+  /* (a resume load still watched for #81's 702 is watched here too: r81_tick returns before this while it holds one) */
+  if (P.failed || !P.started || P.pictured || !native_remote_source() || P.dts.conv || P.dts.deferUntil ||
+      P.dts.nativeOrd || P.r81.on || P.isTrailer || P.isHls || P.resolving || paused() || video_pause_intent() ||
       (vs != VID_LOADING && vs != VID_BUFFERING)) {
     lw_reset(&P.nl);
     return 0;
@@ -7960,7 +7965,16 @@ void player_tick(float dt) {
 #if SB_WEBOS
   /* a load that never ends: no error and no picture from the TV's player. The server is asked as for an error, and
      the stream ends (with the next one tried by itself when the app chose it) rather than the ring turning for ever */
-  if (!P.failed && P.started && vs != VID_ERROR && !P.r81.release && (P.nlGaveUp || native_load_watch(vs))) {
+  if (P.nlGaveUp && P.pictured) { /* the picture came while the server was asked: it plays, and the question is dropped */
+    if (P.sizeReq)
+      net_cancel(P.sizeReq);
+    P.sizeReq = P.sizeTok = 0;
+    P.sizeAns = 0;
+    P.errAt = 0;
+    P.nlGaveUp = 0;
+  }
+  if (!P.failed && P.started && !P.pictured && vs != VID_ERROR && !P.r81.release &&
+      (P.nlGaveUp || native_load_watch(vs))) {
     if (!P.errAt) {
       P.errAt = now_();
       ask_status();
