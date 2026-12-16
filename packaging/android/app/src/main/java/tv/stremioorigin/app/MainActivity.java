@@ -27,7 +27,10 @@ import android.widget.FrameLayout;
 import android.widget.RelativeLayout;
 
 import java.io.File;
+import java.io.DataInputStream;
 import java.io.FileInputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -464,23 +467,32 @@ public class MainActivity extends SDLActivity {
         PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
         String stamp = pi.versionCode + ":" + pi.lastUpdateTime;
         File st = new File(dst, ".stamp");
-        if (st.exists() && stamp.equals(new String(java.nio.file.Files.readAllBytes(st.toPath())))) return;
+        byte[] expected = stamp.getBytes(StandardCharsets.UTF_8);
+        if (st.length() == expected.length) {
+            try (DataInputStream in = new DataInputStream(new FileInputStream(st))) {
+                byte[] actual = new byte[expected.length];
+                in.readFully(actual);
+                if (java.util.Arrays.equals(actual, expected)) return;
+            } catch (IOException ignored) { /* incomplete install, refresh the assets */ }
+        }
         long t0 = System.currentTimeMillis();
         deleteTree(dst); dst.mkdirs();
-        int n = copyTree(getAssets(), "app", dst);
-        try (OutputStream o = new FileOutputStream(st)) { o.write(stamp.getBytes()); }
+        int n = copyTree(getAssets(), "app", dst, new byte[65536]);
+        try (OutputStream o = new FileOutputStream(st)) { o.write(expected); }
         Log.i(TAG, "assets: " + n + " files copied in " + (System.currentTimeMillis() - t0) + " ms");
     }
-    static int copyTree(AssetManager am, String path, File dst) throws Exception {
+    static int copyTree(AssetManager am, String path, File dst, byte[] buf) throws Exception {
         String[] kids = am.list(path); int n = 0;
         if (kids == null || kids.length == 0) {
             dst.getParentFile().mkdirs();
             try (InputStream in = am.open(path); OutputStream out = new FileOutputStream(dst)) {
-                byte[] buf = new byte[65536]; int r; while ((r = in.read(buf)) > 0) out.write(buf, 0, r); }
+                int r;
+                while ((r = in.read(buf)) != -1) out.write(buf, 0, r);
+            }
             return 1;
         }
         dst.mkdirs();
-        for (String k : kids) n += copyTree(am, path + "/" + k, new File(dst, k));
+        for (String k : kids) n += copyTree(am, path + "/" + k, new File(dst, k), buf);
         return n;
     }
     static void deleteTree(File f) { File[] k = f.listFiles(); if (k != null) for (File c : k) deleteTree(c); f.delete(); }
@@ -513,9 +525,11 @@ public class MainActivity extends SDLActivity {
             Scan r = new Scan();
             for (MediaCodecInfo ci : new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos()) {
                 if (ci.isEncoder()) continue;
-                for (String t : ci.getSupportedTypes()) if (t.equalsIgnoreCase("video/hevc") || t.equalsIgnoreCase("video/avc")) {
-                    try { MediaCodecInfo.VideoCapabilities vc = ci.getCapabilitiesForType(t).getVideoCapabilities(); if (vc != null && vc.isSizeSupported(3840, 2160)) r.dec4k = true; } catch (Exception ignored) {} }
                 boolean hw = Build.VERSION.SDK_INT >= 29 ? ci.isHardwareAccelerated() : !(ci.getName().startsWith("OMX.google") || ci.getName().startsWith("c2.android"));
+                // 4K counts only for a hardware decoder: Android's own software ones (c2.android.*) report 4K sizes as supported,
+                // and a 4K film on them plays as a slide show
+                if (hw) for (String t : ci.getSupportedTypes()) if (t.equalsIgnoreCase("video/hevc") || t.equalsIgnoreCase("video/avc")) {
+                    try { MediaCodecInfo.VideoCapabilities vc = ci.getCapabilitiesForType(t).getVideoCapabilities(); if (vc != null && vc.isSizeSupported(3840, 2160)) r.dec4k = true; } catch (Exception ignored) {} }
                 for (String t : ci.getSupportedTypes()) {
                     if (t.equalsIgnoreCase("video/av01") && hw) r.av1 = true;
                     if (t.equalsIgnoreCase("audio/vnd.dts") || t.equalsIgnoreCase("audio/vnd.dts.hd")) r.dts = true;
@@ -526,7 +540,8 @@ public class MainActivity extends SDLActivity {
             return r;
         }
         static Scan cachedScan(Context c) {
-            String fp = String.valueOf(Build.FINGERPRINT);
+            // (the app's version too: a new version may scan differently, and its answer must not be hidden by the old one's)
+            String fp = Build.FINGERPRINT + "|" + BuildConfig.VERSION_CODE;
             android.content.SharedPreferences sp = c.getSharedPreferences("caps", Context.MODE_PRIVATE);
             String v = sp.getString("scan", null);
             if (v != null && v.length() == 7 && fp.equals(sp.getString("fingerprint", null))) {

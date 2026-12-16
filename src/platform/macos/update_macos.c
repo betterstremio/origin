@@ -134,8 +134,10 @@ static void remove_tree(const char *p) {
 /* ---- what an update that was cut short leaves ----
    A crash, a power cut or a helper that never ran leaves ".Origin-new-<version>-<pid>.app" and ".Origin-old-<version>-<pid>.app"
    beside the app (a few hundred MB each) and an "origin-update-XXXXXX" folder, maybe with the image still mounted, in the
-   temporary folder. Taken away before a new update starts: only a copy that is not young (the helper of the last update
-   needs a few seconds), whose process is gone, and that this user owns. The running app is never one of them. */
+   temporary folder. Taken away before a new update starts: only one whose process is gone (the number in the name, for
+   the copies; the lock in it, for the work folder), that this user owns, and that is not young. For the copies the
+   age says little: ditto and rename keep the bundle's own date, often days old, so the process check is what keeps a
+   copy another Origin is still installing; the age guards the work folder. The running app is never one of them. */
 #define LEFT_AGE_S 600
 static int leftover_idle(const char *path, int pidFromName, int dirOnly) {
   struct stat sb;

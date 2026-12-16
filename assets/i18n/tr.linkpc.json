@@ -1,0 +1,5 @@
+{
+  "This computer cannot find the servers. Check the network and its DNS settings.": "Bu bilgisayar sunucuları bulamıyor. Ağı ve DNS ayarlarını kontrol edin.",
+  "The secure connection failed. Check the date and time of this computer.": "Güvenli bağlantı kurulamadı. Bu bilgisayarın tarih ve saatini kontrol edin.",
+  "The connection failed. Check that the network works on this computer.": "Bağlantı kurulamadı. Ağın bu bilgisayarda çalıştığını kontrol edin."
+}
