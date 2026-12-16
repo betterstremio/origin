@@ -3,6 +3,7 @@
 #endif
 #include "platform/plat.h"
 #include "core/net.h"
+#include "core/file_read.h"
 #include "core/update.h"
 #include "cJSON.h"
 #include <stdio.h>
@@ -176,7 +177,7 @@ typedef struct Req {
   double total; /* net_size: only the headers are read (2: net_resolve, the final address kept) */
   int bg; /* the previews' lane */
   int oom; /* a copy of the request could not be made: it is finished with status 0 */
-  size_t maxBody; /* 0: no limit; a longer answer fails the transfer */
+  size_t maxBody; /* 0: default limit; a longer answer fails the transfer */
   char *eff;
   int file; /* net_file: url is a local path */
   struct curl_slist *res; /* CURLOPT_RESOLVE for this transfer (fix_apply), freed with it */
@@ -950,19 +951,9 @@ static void *file_worker(void *arg) {
     fileInflight = r;
     pthread_mutex_unlock(&mu);
     if (!is_cancelled(r)) {
-      FILE *f = fopen(r->url, "rb");
-      r->status = 404;
-      if (f) {
-        fseek(f, 0, SEEK_END);
-        long n = ftell(f);
-        fseek(f, 0, SEEK_SET);
-        if (n > 0 && (r->body = malloc((size_t)n + 1)) && fread(r->body, 1, (size_t)n, f) == (size_t)n) {
-          r->body[n] = 0;
-          r->len = (size_t)n;
-          r->status = 200;
-        }
-        fclose(f);
-      }
+      /* Cached responses have the same memory budget as network responses. */
+      r->body = (unsigned char *)file_read_all(r->url, NET_BODY_MAX, &r->len);
+      r->status = r->len ? 200 : 404;
       parse_body(r);
     }
     pthread_mutex_lock(&mu);
@@ -1032,10 +1023,12 @@ static void *worker(void *arg) {
   }
   return NULL;
 }
-static void start_worker(int slot) {
+static int start_worker(int slot) {
   pthread_t t;
-  if (pthread_create(&t, NULL, worker, (void *)(size_t)slot) == 0)
-    pthread_detach(t);
+  if (pthread_create(&t, NULL, worker, (void *)(size_t)slot))
+    return 0;
+  pthread_detach(t);
+  return 1;
 }
 
 /* Give curl_multi_wait a descriptor even while curl has no sockets to poll. A queue or cancellation event
@@ -1314,6 +1307,8 @@ static void ssl_locks(void) {
 #endif
 static int curlReady; /* net_init got libcurl loaded and set up */
 static int dnsAsync; /* its name lookups end with the request's timeout (CURL_VERSION_ASYNCHDNS) */
+/* 1: ready. 0: no libcurl to load or set up: the app starts without the network, as it always did. -1: a lane's workers
+   (or the disk reader) could not be started: requests would wait for ever */
 int net_init(const char *ca) {
   (void)ua(); /* both made once here, before any worker thread reads them */
   (void)web_ua();
@@ -1337,14 +1332,21 @@ int net_init(const char *ca) {
     fprintf(stderr, "[net] slow lane: curl multi, up to %d transfers and %d kept connections\n", slowLimit, keepConns);
   else
     fprintf(stderr, "[net] slow lane: blocking workers (%s)\n", asyncDns ? "curl multi unavailable" : "no async DNS");
-  for (int i = 0; i < WORKERS; i++)
-    if (!multi || i < SLOW0 || i >= BG0)
-      start_worker(i);
-  {
-    pthread_t t;
-    if (pthread_create(&t, NULL, file_worker, NULL) == 0)
-      pthread_detach(t);
+  int quick = 0, slow = multi, background = 0;
+  for (int i = 0; i < WORKERS; i++) {
+    if (i < SLOW0)
+      quick += start_worker(i);
+    else if (i >= BG0)
+      background += start_worker(i);
+    else if (!multi)
+      slow += start_worker(i);
   }
+  pthread_t t;
+  if (!quick || !slow || !background || pthread_create(&t, NULL, file_worker, NULL)) {
+    fprintf(stderr, "[net] missing worker (quick %d slow %d background %d)\n", quick, slow, background);
+    return -1;
+  }
+  pthread_detach(t);
   return 1;
 }
 static void push_req(Req *r) { /* under mu */

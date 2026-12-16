@@ -1,0 +1,20 @@
+{
+  "Off on this computer only": "متوقفة على هذا الكمبيوتر فقط",
+  "Off on this device only": "متوقفة على هذا الجهاز فقط",
+  "Play picks a stream for this computer and your internet speed": "يختار التشغيل مصدرًا مناسبًا لهذا الكمبيوتر وسرعة إنترنتك",
+  "Play starts the best stream for this device and your internet speed": "يبدأ «تشغيل» أفضل بث لهذا الجهاز ولسرعة الإنترنت لديك",
+  "For debugging: this computer's log can be read from your home network while this is on": "للتصحيح: يمكن قراءة سجل هذا الكمبيوتر من شبكتك المنزلية ما دام هذا الخيار مفعّلًا",
+  "For debugging: this device's log can be read from your home network while this is on": "للتصحيح: يمكن قراءة سجل هذا الجهاز من شبكتك المنزلية ما دام هذا الخيار مفعّلًا",
+  "The video format isn’t supported by this computer": "صيغة الفيديو غير مدعومة على هذا الكمبيوتر",
+  "No stream suits this computer. Pick one from the list": "لا يوجد بث يناسب هذا الكمبيوتر. اختر واحدًا من القائمة",
+  "No stream suits this device. Pick one from the list": "لا يوجد بث يناسب هذا الجهاز. اختر واحدًا من القائمة",
+  "Best fit for this computer": "الأنسب لهذا الكمبيوتر",
+  "Above your screen’s {r}": "أعلى من {r} لشاشتك",
+  "DTS sound: this computer can’t play it": "صوت DTS: لا يستطيع هذا الكمبيوتر تشغيله",
+  "DTS sound: this device can’t play it": "صوت DTS: لا يستطيع هذا الجهاز تشغيله",
+  "Your computer": "جهاز الكمبيوتر الخاص بك",
+  "Your device": "جهازك",
+  "Their picture is converted on this computer so it shows in Dolby Vision, not HDR10": "تُحوَّل صورتها على هذا الكمبيوتر لتظهر بدولبي فيجن بدل HDR10",
+  "Their picture is converted on this device so it shows in Dolby Vision, not HDR10": "تُحوَّل صورتها على هذا الجهاز لتظهر بدولبي فيجن بدل HDR10",
+  "Try remuxing when the screen does not report HDR": "جرّب إعادة الدمج (remux) عندما لا تبلّغ الشاشة عن HDR"
+}

@@ -23,7 +23,7 @@ strip -x "$A/Origin"
 cp "$IBS"/Frameworks/*.dylib "$A/Frameworks/"
 
 # what the app reads: assets, its version (update.c: appinfo.json beside the assets), the licences
-cp -R "$ROOT/assets" "$A/assets"
+python3 "$ROOT/tools/i18n-check.py" --stage-assets "$A/assets"
 printf '{\n  "id": "%s",\n  "version": "%s",\n  "title": "Origin"\n}\n' "$APPID" "$V" > "$A/appinfo.json"
 L="$A/licenses"; cp -R "$ROOT/third_party/licenses" "$L"
 rm -rf "$L/dovi" "$L/mingw-w64-runtime-copyright.txt" "$L/mpv-SOURCE.txt" "$L/mpv-macos-SOURCE.txt" "$L/mpv-tvos-SOURCE.txt"; cp "$ROOT/LICENSE" "$L/Origin-GPL-3.0.txt"

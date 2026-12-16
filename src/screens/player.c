@@ -1,4 +1,5 @@
 #include "platform/tizen/alternate_audio.h"
+#include "core/loadwatch.h"
 #include "core/subedge.h"
 #include "core/subpos.h"
 #include "core/subsize.h"
@@ -347,6 +348,10 @@ static struct {
   char type[16], id[64], vid[80], name[256], logo[512], bg[512], poster[512], sname[600], saddon[96], url[SB_URL_MAX],
       alt[SB_URL_MAX];
   int altTried, p2pRetried;
+  /* webOS, the TV's own player reading the link: viaApp the stream was loaded once through the app's own connection;
+     nl the wait for a first picture; nlGaveUp the wait ended the stream */
+  int viaApp, nlGaveUp;
+  LoadWatch nl;
   double lastPos;
   int isTrailer, isHls, liveCh;
   double memLogAt;
@@ -898,12 +903,79 @@ static const char *fail_reason(void) {
       return T(form_touch() ? "This device can’t play this video’s sound (DTS or TrueHD)"
                             : "This TV can’t play this video’s sound (DTS or TrueHD)");
   if (tv_code(tv, 201, 201) || tv_code(tv, 203, 203) || strstr(tv, "Codec"))
-    return T(form_touch() ? "The video format isn’t supported by this device"
-                          : "The video format isn’t supported by this TV");
-  if (tv_code(tv, 202, 202))
+    return FORM_SAYS(T("The video format isn’t supported by this TV"),
+                     T("The video format isn’t supported by this computer"),
+                     T("The video format isn’t supported by this device"));
+  if (tv_code(tv, 202, 202) || P.nlGaveUp)
     return T(form_touch() ? "The device couldn’t open the video" : "The TV couldn’t open the video");
   return T("Playback error");
 }
+
+#if SB_WEBOS
+static void pl_load_resume(const char *u);
+/* The TV's player reads a stream's link itself, with the TV's own connection, clock and certificates. Some links it
+   never opens (no error and no picture, the loading ring turns for ever) or refuses at once, where the app's own
+   connection reads them: the subtitle reader and the converter already do. Once per stream, before any picture, the
+   same moment is loaded through the app's local address, as Tizen does. The TV's codes 200, 201 and 203 say it read the
+   link and not the format: another connection does not change that. */
+/* a link the TV's player reads itself: not P2P, and not already the app's local address (a stream with its own headers) */
+static int native_remote_source(void) {
+  return !P.isP2p && !strncmp(P.url, "http", 4) && !strstr(P.url, "://127.0.0.1:");
+}
+static int own_connection_retry(const char *why) {
+  if (P.viaApp || P.pictured || P.isTrailer || P.isHls || P.dts.conv || P.r81.on || !native_remote_source() ||
+      tv_code(why, 200, 201) || tv_code(why, 203, 203))
+    return 0;
+  char u[SB_URL_MAX];
+  if (!hproxy_url(P.url, NULL, NULL, u, sizeof u) || !strstr(u, "://127.0.0.1:"))
+    return 0;
+  P.viaApp = 1;
+  fprintf(stderr, "[player] the TV's player did not open the link (%s): once more through the app's own connection\n",
+          why && *why ? why : "no answer");
+  /* the place asked and not yet reached, else the last one reached: loaded there the resume's way, so the saved place
+     stays guarded (save_progress) until resume_verify sees the TV there */
+  double at = P.loadAt > 0 ? P.loadAt : P.lastPos;
+  P.loadAt = 0;
+  lw_reset(&P.nl);
+  if (at > 0) {
+    P.startAt = at;
+    P.didResume = 0;
+    P.live = 0;
+    P.liveT0 = 0;
+    pl_load_resume(u);
+  } else
+    pl_load(u);
+  return 1;
+}
+/* A load the TV's player never answers (core/loadwatch.h): no picture, and nothing more buffered for a while. 1 when
+   the wait is over and the stream is given up */
+static int native_load_watch(VidState vs) {
+  /* (a resume load still watched for #81's 702 is watched here too: r81_tick returns before this while it holds one) */
+  if (P.failed || !P.started || P.pictured || !native_remote_source() || P.dts.conv || P.dts.deferUntil ||
+      P.dts.nativeOrd || P.r81.on || P.isTrailer || P.isHls || P.resolving || paused() || video_pause_intent() ||
+      video_live() || (vs != VID_LOADING && vs != VID_BUFFERING && vs != VID_PLAYING)) {
+    /* (VID_PLAYING without a picture: the TV's "bufferingEnd" before its first "playing") */
+    lw_reset(&P.nl);
+    return 0;
+  }
+  double t = now_(), b = video_buffered_end();
+  if (!lw_tick(&P.nl, t, video_load_generation(), b, 0))
+    return 0;
+  char why[80];
+  snprintf(why, sizeof why, "no picture after %.0f s", t - P.nl.t0);
+  fprintf(stderr, "[player] the TV's player has shown no picture for %.0f s (%.0f s buffered): %s\n", t - P.nl.t0,
+          b > 0 ? b : 0, vs == VID_LOADING ? "still loading" : "buffering");
+  if (own_connection_retry(why))
+    return 0;
+  P.nlGaveUp = 1;
+  return 1;
+}
+#else
+static inline int own_connection_retry(const char *why) {
+  (void)why;
+  return 0;
+}
+#endif
 
 /* ---- library / progress ---- */
 /* episodes: a series, or any title whose metadata lists videos and where a video (not the title itself) plays (anime
@@ -1079,7 +1151,8 @@ static void pl_load_resume(const char *u) {
   pl_buffer();
   if (!video_load_at(u, sec))
     return;
-  if (SB_WEBOS && !P.isP2p && !P.isHls && !P.isTrailer && !strncmp(u, "http", 4) && !strcmp(u, P.url)) {
+  if (SB_WEBOS && !P.isP2p && !P.isHls && !P.isTrailer && !strncmp(u, "http", 4) && (!strcmp(u, P.url) || P.viaApp)) {
+    /* (P.viaApp: the same file through the app's own connection, after the TV's player never opened it) */
     P.r81.armed = 1;
     P.r81.holding = 0;
     P.r81.gen = video_load_generation();
@@ -1160,7 +1233,7 @@ static int sub_lang_shown(const char *lang) {
   if (!strcmp(mode, "custom")) {
     const cJSON *list = store_node("subsShownLanguages"), *entry;
     int any = 0;
-    cJSON_ArrayForEach(entry, cJSON_IsArray(list) ? list : NULL) {
+    cJSON_ArrayForEach(entry, (cJSON_IsArray(list) ? list : NULL)) {
       if (!cJSON_IsString(entry) || !*entry->valuestring)
         continue;
       any = 1;
@@ -1773,7 +1846,8 @@ static void load_ext_subs(int n) {
     int k = 0;
     char b[4096];
     snprintf(b, sizeof b, "%s", getenv("SB_PLAY_SUBS")); /* development: "url,url,..." as the external list */
-    for (char *u = strtok(b, ","); u && k < 16; u = strtok(NULL, ",")) {
+    char *tokenState = NULL;
+    for (char *u = strtok_r(b, ",", &tokenState); u && k < 16; u = strtok_r(NULL, ",", &tokenState)) {
       snprintf(l[k].lang, sizeof l[k].lang, "eng");
       snprintf(l[k].name, sizeof l[k].name, "English");
       snprintf(l[k].url, sizeof l[k].url, "%s", u);
@@ -5742,6 +5816,7 @@ static void ss_exit(void) {
   P.lastAct = now_();
 }
 static void try_next(void);
+static void episode_step(int dir);
 void player_key(int k, int down) {
   if (!P.open)
     return;
@@ -5798,6 +5873,10 @@ void player_key(int k, int down) {
   }
   if (k == K_STOP || k == K_EXIT) {
     close_player(0, 0);
+    return;
+  }
+  if (k == K_NEXT_EP || k == K_PREV_EP) {
+    episode_step(k == K_NEXT_EP ? 1 : -1);
     return;
   }
   if (k == K_REW) {
@@ -6718,7 +6797,9 @@ static void on_best_done(const Stream *s, const BestRate *r, void *ud) {
       close_player(1, 0);
       return;
     }
-    fail(T("No stream suits this TV. Pick one from the list"));
+    fail(FORM_SAYS(T("No stream suits this TV. Pick one from the list"),
+                   T("No stream suits this computer. Pick one from the list"),
+                   T("No stream suits this device. Pick one from the list")));
     return;
   }
   fprintf(stderr, "[best] %s\n", r ? r->sum : "");
@@ -6966,9 +7047,80 @@ void player_play_at(const Stream *s, const char *type, const char *id, const cha
   open_title(type, id);
   play_stream(s, vid, pos > 0 ? pos : 0);
 }
+/* the episode before the one that plays: the same season's one before, else the last of the season before (never the
+   specials of season 0); in a list with no seasons, the one numbered before it, else the one listed before it. 0 when
+   there is none: the first episode, a film, a trailer, a shuffle */
+static int prev_episode(char *out, size_t cap) {
+  out[0] = 0;
+  if (!P.open || P.closing || P.isTrailer || !P.videos || shuffleIds)
+    return 0;
+  const cJSON *v, *cur = NULL, *before = NULL, *last = NULL, *best = NULL;
+  cJSON_ArrayForEach(v, P.videos) {
+    if (!cur && !strcmp(js_str(v, "id", ""), P.vid)) {
+      cur = v;
+      before = last;
+    }
+    last = v;
+  }
+  if (!cur)
+    return 0;
+  int s = (int)js_num(cur, "season", -1), e = (int)js_num(cur, "episode", -1);
+  if (e >= 0)
+    cJSON_ArrayForEach(v, P.videos) {
+      if ((int)js_num(v, "season", -1) == s && (int)js_num(v, "episode", -1) == e - 1) {
+        best = v;
+        break;
+      }
+    }
+  if (!best && s > 1)
+    cJSON_ArrayForEach(v, P.videos) {
+      if ((int)js_num(v, "season", -1) == s - 1 && (!best || js_num(v, "episode", -1) > js_num(best, "episode", -1)))
+        best = v;
+    }
+  if (!best && s < 0)
+    best = before;
+  if (best)
+    snprintf(out, cap, "%s", js_str(best, "id", ""));
+  return out[0] != 0 && strcmp(out, P.vid);
+}
+int player_episode_steps(void) {
+  char vid[80];
+  if (!P.open || P.closing || P.isTrailer)
+    return 0;
+  return (P.next.has ? 1 : 0) | (prev_episode(vid, sizeof vid) ? 2 : 0);
+}
+/* the system's Next and Previous (a keyboard's media keys, Windows' media controls, a Mac's): the next episode as the
+   card's "Next episode" plays it, or the one before, its source chosen the same way */
+static void episode_step(int dir) {
+  char vid[80];
+  if (dir > 0) {
+    if (P.open && !P.closing && !P.isTrailer && P.next.has) {
+      fprintf(stderr, "[player] next episode (media key)\n");
+      next_auto();
+    }
+    return;
+  }
+  if (!prev_episode(vid, sizeof vid))
+    return;
+  fprintf(stderr, "[player] previous episode (media key): %s\n", vid);
+  save_progress(1);
+  Stream previous = P.st;
+  prepare(vid, 0, 0);
+  P.previousEpisode = previous;
+  autoPick = 1;
+  autoTries = autoFromStart = 0;
+  set_status(T("Finding the closest source\xe2\x80\xa6"));
+  bestSess++;
+  bestTok = best_choose_preferred(P.type, P.vid, best_runtime(P.meta), on_best_status, next_best_done,
+                                  (void *)(uintptr_t)bestSess, next_release);
+}
 void player_cast(int cmd, double pos) {
   if (!P.open || P.closing)
     return;
+  if (cmd == 5 || cmd == 6) {
+    episode_step(cmd == 5 ? 1 : -1);
+    return;
+  }
   if (cmd == 1 && !paused()) {
     video_pause();
     save_progress(1);
@@ -7787,6 +7939,18 @@ void player_tick(float dt) {
     pl_load(P.url);
     vs = video_state();
   }
+#if SB_WEBOS
+  if (P.nlGaveUp && (P.pictured || video_live() || video_load_generation() != P.nl.gen)) {
+    /* a given-up load whose picture came while the server was asked, or that the TV loaded afresh: no failure, and its
+       question is dropped before any error below could read it (a new load is watched again from the start) */
+    if (P.sizeReq)
+      net_cancel(P.sizeReq);
+    P.sizeReq = P.sizeTok = 0;
+    P.sizeAns = 0;
+    P.errAt = 0;
+    P.nlGaveUp = 0;
+  }
+#endif
   if ((vs == VID_ERROR || P.r81.release) && !P.failed && P.started) {
     if (P.alt[0] && !P.altTried) {
       P.altTried = 1;
@@ -7803,6 +7967,8 @@ void player_tick(float dt) {
       } else
         resumeMsg[0] = 0;
       pl_load(P.alt);
+    } else if (vs == VID_ERROR && !P.r81.release && own_connection_retry(video_error())) {
+      P.errAt = 0; /* (the TV's player gave an error before any picture: the app's own connection is tried) */
     } else {
       if (!P.errAt) {
         P.errAt = now_();
@@ -7813,6 +7979,20 @@ void player_tick(float dt) {
         fail(fail_reason());
     }
   } /* the first URL failed: the same file the other way; the reason waits for the server's answer (4 s at most) */
+#if SB_WEBOS
+  /* a load that never ends: no error and no picture from the TV's player. The server is asked as for an error, and
+     the stream ends (with the next one tried by itself when the app chose it) rather than the ring turning for ever */
+  if (!P.failed && P.started && !P.pictured && vs != VID_ERROR && !P.r81.release &&
+      (P.nlGaveUp || native_load_watch(vs))) {
+    if (!P.errAt) {
+      P.errAt = now_();
+      ask_status();
+    } else
+      status_wait();
+    if ((!P.sizeTok || P.sizeAns) && !video_live()) /* (the picture, last looked at just before the stream ends) */
+      fail(fail_reason());
+  }
+#endif
   if (P.metaRetryAt && now_() >= P.metaRetryAt) {
     P.metaRetryAt = 0;
     if (!P.next.has || !P.videos)
@@ -8432,7 +8612,8 @@ static void draw_mkv_line(const MkvLine *l, float bx, float by, int px, int weig
   snprintf(buf, sizeof buf, "%s", l->t);
   char *lp[12];
   int n = 0;
-  for (char *c = strtok(buf, "\n"); c && n < 12; c = strtok(NULL, "\n"))
+  char *tokenState = NULL;
+  for (char *c = strtok_r(buf, "\n", &tokenState); c && n < 12; c = strtok_r(NULL, "\n", &tokenState))
     lp[n++] = c;
   int an = l->an ? l->an : 2;
   float y = an >= 7   ? by
@@ -8597,7 +8778,8 @@ static void draw_subs(void) {
     }
     SC.lines = 0;
     snprintf(SC.buf, sizeof SC.buf, "%s", all);
-    for (char *c = strtok(SC.buf, "\n"); c && SC.lines < 12; c = strtok(NULL, "\n"))
+    char *tokenState = NULL;
+    for (char *c = strtok_r(SC.buf, "\n", &tokenState); c && SC.lines < 12; c = strtok_r(NULL, "\n", &tokenState))
       SC.lp[SC.lines++] = c;
     SC.mw = 0;
     for (int i = 0; i < SC.lines; i++)
