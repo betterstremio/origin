@@ -387,9 +387,9 @@ int plat_luna_send(const char *uri, const char *payload) {
 }
 
 /* calls that answer more than once (the Homebrew Channel's install with its progress, the screen saver's
-   requests): every reply reaches its callback from plat_luna_pump() on the main thread, so the callbacks never
-   race the app. The own handle's replies are dispatched when its context runs there; the helper's arrive on its
-   thread and wait in a queue */
+   requests, the app in front): every reply reaches its callback from plat_luna_pump() on the main thread, so the
+   callbacks never race the app. Both kinds wait in a queue: the helper's arrive on its thread, and the own handle's
+   are dispatched by whichever thread runs its context, a worker's plat_luna_call (USB, the TV's capabilities) too */
 #define SUBS 4
 static struct {
   unsigned long tok;
@@ -413,31 +413,36 @@ typedef struct QMsg {
 static QMsg *qHead, *qTail;
 static pthread_mutex_t qMu = PTHREAD_MUTEX_INITIALIZER;
 static unsigned long nextTok = 1u << 30; /* the helper's subscriptions: handles apart from the bus's own tokens */
-static bool on_sub(LSHandle *h, LSMessage *m, void *u) {
-  (void)h;
-  int i = (int)(uintptr_t)u;
-  if (i < 0 || i >= SUBS || !subs[i].on)
-    return true;
-  const char *p = lsPayload(m);
-  subs[i].cb(p ? p : "", subs[i].ud);
-  return true;
-}
-static bool h_sub(LSHandle *h, LSMessage *m, void *u) {
-  (void)h;
-  const char *p = hMsg(m);
+static void q_add(int slot, unsigned gen, const char *p) {
   QMsg *q = calloc(1, sizeof *q);
   if (!q)
-    return true;
-  pthread_mutex_lock(&qMu);
-  q->slot = ((HSub *)u)->slot;
-  q->gen = ((HSub *)u)->gen;
+    return;
   q->p = strdup(p ? p : "");
+  if (!q->p) {
+    free(q);
+    return;
+  }
+  pthread_mutex_lock(&qMu);
+  q->slot = slot;
+  q->gen = gen;
   if (qTail)
     qTail->next = q;
   else
     qHead = q;
   qTail = q;
   pthread_mutex_unlock(&qMu);
+}
+/* the own handle's: u carries the slot and its generation (slot in the low bits) */
+static bool on_sub(LSHandle *h, LSMessage *m, void *u) {
+  (void)h;
+  uintptr_t v = (uintptr_t)u;
+  int i = (int)(v % SUBS);
+  q_add(i, (unsigned)(v / SUBS), lsPayload(m));
+  return true;
+}
+static bool h_sub(LSHandle *h, LSMessage *m, void *u) {
+  (void)h;
+  q_add(((HSub *)u)->slot, ((HSub *)u)->gen, hMsg(m));
   return true;
 }
 unsigned long plat_luna_subscribe(const char *uri, const char *payload, PlatLunaCb cb, void *ud) {
@@ -477,7 +482,7 @@ unsigned long plat_luna_subscribe(const char *uri, const char *payload, PlatLuna
   unsigned long tok = 0;
   subs[i].on = 1;
   subs[i].viaHelper = 0;
-  if (!lsCall(bus, uri, payload, on_sub, (void *)(uintptr_t)i, &tok, &e) || !tok) {
+  if (!lsCall(bus, uri, payload, on_sub, (void *)((uintptr_t)subs[i].gen * SUBS + (uintptr_t)i), &tok, &e) || !tok) {
     fprintf(stderr, "[luna] %s failed: %s\n", uri, e.message ? e.message : "?");
     err_reset(&e);
     subs[i].on = 0;
@@ -507,25 +512,22 @@ void plat_luna_cancel(unsigned long handle) {
     }
 }
 void plat_luna_pump(void) {
+  int any = 0;
+  for (int i = 0; i < SUBS; i++)
+    any |= subs[i].on && !subs[i].viaHelper;
+  if (any && bus)
+    for (int n = 0; n < 8 && gCtxIter(ctx, 0); n++) {
+    } /* (the own handle's replies join the queue: delivered below, this same frame) */
   pthread_mutex_lock(&qMu);
   QMsg *q = qHead;
   qHead = qTail = NULL;
   pthread_mutex_unlock(&qMu);
-  {
-    while (q) {
-      QMsg *n = q->next;
-      if (subs[q->slot].on && subs[q->slot].viaHelper && subs[q->slot].gen == q->gen)
-        subs[q->slot].cb(q->p, subs[q->slot].ud);
-      free(q->p);
-      free(q);
-      q = n;
-    }
-  }
-  int any = 0;
-  for (int i = 0; i < SUBS; i++)
-    any |= subs[i].on && !subs[i].viaHelper;
-  if (!any || !bus)
-    return;
-  for (int n = 0; n < 8 && gCtxIter(ctx, 0); n++) {
+  while (q) {
+    QMsg *n = q->next;
+    if (subs[q->slot].on && subs[q->slot].gen == q->gen)
+      subs[q->slot].cb(q->p, subs[q->slot].ud);
+    free(q->p);
+    free(q);
+    q = n;
   }
 }
