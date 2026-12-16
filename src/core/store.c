@@ -890,7 +890,37 @@ static void scope_wait(void) {
     pthread_cond_wait(&scopeCv, &scopeMu);
   pthread_mutex_unlock(&scopeMu);
 } /* (A, B and straight back to A: A's file is complete before it is read) */
+static StoreScopeObserver scopeObserver;
+void store_scope_observe(StoreScopeObserver fn) {
+  scopeObserver = fn;
+}
+
+/* Compare before writing: an account may have been removed or reconnected since the request. */
+int store_scope_replace(const char *scope, const char *key, const cJSON *expected, const cJSON *replacement) {
+  if (!scope || !*scope || strpbrk(scope, "/\\") || !expected || !replacement)
+    return 0;
+  scope_wait();
+  char file[1300];
+  snprintf(file, sizeof file, "%s/acct/%s.json", dir, scope);
+  char *data = read_all(file, NULL);
+  cJSON *obj = data ? cJSON_Parse(data) : NULL;
+  free(data);
+  int saved = 0;
+  if (obj && cJSON_Compare(cJSON_GetObjectItemCaseSensitive(obj, key), expected, 1)) {
+    cJSON *copy = cJSON_Duplicate(replacement, 1);
+    if (copy && cJSON_ReplaceItemInObjectCaseSensitive(obj, key, copy)) {
+      char *json = cJSON_PrintUnformatted(obj);
+      saved = json && store_write_atomic(file, json, strlen(json));
+      free(json);
+    } else
+      cJSON_Delete(copy);
+  }
+  cJSON_Delete(obj);
+  return saved;
+}
 void store_scope_swap(const char *from, const char *to, const char *const *keys, int n) {
+  if (scopeObserver)
+    scopeObserver(from, to);
   char d[1100];
   snprintf(d, sizeof d, "%s/acct", dir);
   mkdir(d, 0755);
