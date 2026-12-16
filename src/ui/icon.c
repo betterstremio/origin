@@ -1,3 +1,4 @@
+#include "core/file_read.h"
 #include "ui/icon.h"
 #include "ui/gfx.h"
 #include "ui/atlas.h"
@@ -382,19 +383,13 @@ static Cached cache[192];
 static int ncache;
 static unsigned useTick;
 static void icon_load(const char *path) {
-  FILE *f = fopen(path, "rb");
-  if (!f)
+  char *t = file_read_all(path, 2 * 1024 * 1024, NULL);
+  if (!t)
     return;
-  fseek(f, 0, SEEK_END);
-  long n = ftell(f);
-  fseek(f, 0, SEEK_SET);
-  char *t = malloc(n + 1);
-  size_t g = fread(t, 1, n, f);
-  t[g] = 0;
-  fclose(f);
   cJSON *j = cJSON_Parse(t);
   free(t);
-  if (!j) {
+  if (!cJSON_IsObject(j)) {
+    cJSON_Delete(j);
     fprintf(stderr, "[icon] bad %s\n", path);
     return;
   }

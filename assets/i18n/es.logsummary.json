@@ -1,0 +1,3 @@
+{
+  "Device, display, memory and recent logs are cleaned and encrypted so that only the maintainers and contributors listed in src/core/logkeys.inc in the project's GitHub repository can read them. Origin uploads them to a public paste service and gives you a code to share.": "Se filtran y cifran los datos de dispositivo, pantalla, memoria y registros recientes para que solo los lean los mantenedores y colaboradores que figuran en src/core/logkeys.inc, en el repositorio del proyecto en GitHub. Origin los sube a un servicio público de texto y te da un código para compartir."
+}

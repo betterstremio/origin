@@ -100,6 +100,19 @@ int main(void) {
   CHECK(npq_take(out, 1, 1) == 0, "a stale command reached the resumed player");
   CHECK(npq_note(NPQ_PLAY, 0), "a command was refused after the return");
   CHECK(npq_take(out, 1, 1) == 1 && out[0].kind == NPQ_PLAY, "the command after the return");
+  /* Next and Previous: kept while loading (no timeline needed), run as 5 and 6; what came after an episode change was
+     meant for the episode before and is dropped */
+  CHECK(npq_note(NPQ_NEXT, 0) && npq_note(NPQ_PREV, 0), "next or previous refused while loading");
+  n = npq_take(out, 1, 0);
+  CHECK(n == 2 && out[0].kind == NPQ_NEXT && out[1].kind == NPQ_PREV, "next and previous kept: %u", n);
+  run(out, n, 2, 100, 1000);
+  CHECK(ncasts == 1 && casts[0].cmd == 5, "next episode: %d casts, cmd %d", ncasts, casts[0].cmd);
+  npq_note(NPQ_PAUSE, 0);
+  npq_note(NPQ_PREV, 0);
+  npq_note(NPQ_SEEK, 10);
+  n = npq_take(out, 1, 1);
+  run(out, n, 2, 100, 1000);
+  CHECK(ncasts == 2 && casts[0].cmd == 1 && casts[1].cmd == 6, "pause, then the episode before: %d casts", ncasts);
   /* the film ends: the commands dropped, and none kept until another film allows them */
   npq_note(NPQ_PLAY, 0);
   CHECK(npq_take(out, 0, 0) == 0 && !npq_note(NPQ_PLAY, 0), "commands kept with no film");

@@ -3,6 +3,7 @@
 #ifndef SB_WINDOWED
 #define SB_WINDOWED 0 /* target.h: 1 on a desktop window */
 #endif
+#include "core/form.h"
 #include "screens/streams.h"
 #include <SDL2/SDL.h>
 #include "screens/sheet.h"
@@ -652,7 +653,9 @@ static const char *info_text(const Stream *s, int i) {
   return i == 0 ? s->name : i == 1 ? s->title : s->filename;
 }
 static const char *info_title(void) {
-  return S.idx < S.n && S.kind[S.idx] == R_RESUME ? T("Resume last stream") : T("Best fit for this TV");
+  return S.idx < S.n && S.kind[S.idx] == R_RESUME
+             ? T("Resume last stream")
+             : FORM_SAYS(T("Best fit for this TV"), T("Best fit for this computer"), T("Best for this device"));
 } /* the details panel's heading: the row it came from */
 static void info_sub(const Stream *s, char *out, size_t cap) {
   const char *sum = S.idx < S.n && S.kind[S.idx] == R_RESUME ? S.resumeSum : S.bestSum;
@@ -781,6 +784,25 @@ static void chip_go(int i) {
   S.enterAt = app_now();
   rebuild();
 }
+static int can_retry(void) {
+  return S.open && !S.closing && !S.loading && !S.n && !emptyNote[0] && !all_hidden() && S.filter < 0;
+}
+static void retry_act(int a, int b) {
+  (void)a;
+  (void)b;
+  if (!can_retry())
+    return;
+  groups_clear();
+  S.t = app_now();
+  S.tok++;
+  S.loading = 1;
+  S.nseen = S.idx = S.chipIdx = 0;
+  S.rev++;
+  render_chips();
+  tween_set(&S.msgA, 0);
+  tween_set(&S.spA, 1);
+  sb_streams(S.type, S.vid, on_part, on_done, (void *)(uintptr_t)S.tok);
+}
 static void show_all_act(int a, int b) {
   (void)a;
   (void)b;
@@ -875,6 +897,8 @@ static int key(int k) {
       play(S.idx);
     else if (all_hidden())
       show_all();
+    else if (can_retry())
+      retry_act(0, 0);
   } else if (k == K_LEFT && chip_cur() > 0)
     chip_go(chip_cur() - 1); /* the previous source; on "All", Left still closes the list */
   else if (k == K_LEFT || k == K_BACK)
@@ -885,7 +909,8 @@ static int key(int k) {
 static void row_name(int i, char *out, size_t cap) {
   const Stream *s = S.items[i];
   if (S.kind[i] == R_BEST) {
-    snprintf(out, cap, "%s", T("Best fit for this TV"));
+    snprintf(out, cap, "%s",
+             FORM_SAYS(T("Best fit for this TV"), T("Best fit for this computer"), T("Best for this device")));
     return;
   }
   if (S.kind[i] == R_RESUME) {
@@ -1298,9 +1323,17 @@ static void draw(void) {
             px = rtl ? lx - w : lx;
       hit_act(px, py, w, th, show_all_act, 0, 0);
       draw_pill(px, py, w, th, S.zone != 2, WHITE_A(20), "eye", lb, rtl, al); /* (focused unless the Watched pill is) */
-    } else
+    } else {
       text_draw(m, rtl ? lx - 22 : lx + 22, 28 + 8 * (1 - S.msgA.v), 26, 400, WHITE_A((int)(199 * S.msgA.v)), 0,
                 LW - 44, al);
+      if (can_retry()) {
+        const char *label = T("Try again");
+        float w = text_width(label, 21, 600, 0) + 86;
+        float px = rtl ? lx - 22 - w : lx + 22;
+        hit_act(px, 80, w, 44, retry_act, 0, 0);
+        draw_pill(px, 80, w, 44, S.zone == 0, WHITE_A(20), "restart", label, rtl, al);
+      }
+    }
   }
   if (S.phA.v > 0.001f) {
     gfx_opacity_push(S.phA.v); /* rows on their way: an addon's header and rows laid out as the real ones (their plates,
