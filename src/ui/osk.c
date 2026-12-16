@@ -51,6 +51,14 @@ int nkb_lost(void) {
 /* 10 keys a row, QWERTY: digits, the letters, the address symbols at the ends; a last row of Shift, Space, Backspace,
  * Done */
 static const char *ROWS[4] = { "1234567890", "qwertyuiop", "asdfghjkl@", "zxcvbnm._-" };
+static char key_char(int r, int c, int shift) {
+  char ch = ROWS[r][c];
+  if (!shift)
+    return ch;
+  if (ch == '.')
+    return ':';
+  return ch >= 'a' && ch <= 'z' ? (char)(ch - 'a' + 'A') : ch;
+}
 #define KW 76.0f
 #define KH 62.0f
 #define GAP 8.0f
@@ -131,9 +139,7 @@ int osk_key(Osk *k, int key, char *buf, size_t cap) {
   } else if (key == K_OK) {
     size_t n = strlen(buf);
     if (k->r < 4) {
-      char ch = ROWS[k->r][k->c];
-      if (k->shift && ch >= 'a' && ch <= 'z')
-        ch -= 32;
+      char ch = key_char(k->r, k->c, k->shift);
       if (n + 1 < cap) {
         buf[n] = ch;
         buf[n + 1] = 0;
@@ -210,9 +216,7 @@ void osk_draw(Osk *k, float x, float y, float w) {
         gfx_rrect(kx, ky, kw, KH, 14, WHITE_A(r == 4 && c == 0 && k->shift ? 46 : 15));
       uint32_t fg = f ? ACC_FG : WHITE_A(219);
       if (r < 4) {
-        char s[2] = { ROWS[r][c], 0 };
-        if (k->shift && s[0] >= 'a' && s[0] <= 'z')
-          s[0] -= 32;
+        char s[2] = { key_char(r, c, k->shift), 0 };
         text_draw(s, kx + kw / 2 + nx, ky + (KH - text_line_height(26)) / 2 + ny, 26, 700, fg, 0, 0, ALIGN_CENTER);
       } else if (c == 0)
         text_draw(k->shift ? "ABC" : "abc", kx + kw / 2 + nx, ky + (KH - text_line_height(22)) / 2 + ny, 22, 700, fg,

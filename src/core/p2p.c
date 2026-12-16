@@ -4,6 +4,7 @@
 #include "core/sbengine.h"
 #include "core/store.h"
 #include "core/lanstream.h"
+#include "core/stremio.h"
 #ifndef SB_P2P_DISK_ONLY
 #define SB_P2P_DISK_ONLY 0 /* (target.h: 1 where the window lives on the data folder's disk, as segment files) */
 #endif
@@ -156,9 +157,11 @@ static int load(void) {
   return 1;
 }
 int p2p_available(void) {
-  char host[32];
-  if (lan_endpoint(store_get("lanStream", ""), host, sizeof host))
-    return 1;
+  const char *server = store_get("lanStream", "");
+  if (*server) {
+    char host[32];
+    return lan_endpoint(server, host, sizeof host);
+  }
   if (E)
     return 1;
   char p[1200];
@@ -686,12 +689,27 @@ static void fail(const char *msg) {
   R.on = 0;
   R.status[0] = 0;
   if (cb)
-    cb(ud, NULL, msg, 0);
+    cb(ud, NULL, msg, 0, P2P_LOCAL);
 }
 static int hexval(int c) {
   return isdigit(c) ? c - '0' : tolower(c) - 'a' + 10;
 }
 void p2p_resolve(const char *url, P2pCb cb, void *ud) {
+  const char *server = store_get("lanStream", "");
+  if (!*server) {
+    p2p_resolve_local(url, cb, ud);
+    return;
+  }
+  if (!cb)
+    return;
+  char remote[SB_URL_MAX];
+  if (lan_stream(server, url, remote, sizeof remote))
+    cb(ud, remote, NULL, 0, P2P_LAN);
+  else
+    cb(ud, NULL, T("Invalid streaming server or torrent address"), 0, P2P_LAN);
+}
+
+void p2p_resolve_local(const char *url, P2pCb cb, void *ud) {
   memset(&R, 0, sizeof R);
   R.cb = cb;
   R.ud = ud;
@@ -1162,6 +1180,6 @@ void p2p_pump(void) {
     R.status[0] = 0;
     fprintf(stderr, "[p2p] stream ready after %.1f s: %s\n", t - R.t0, url);
     if (cb)
-      cb(ud, url, NULL, size);
+      cb(ud, url, NULL, size, P2P_LOCAL);
   }
 }

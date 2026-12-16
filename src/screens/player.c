@@ -14,7 +14,6 @@
 #include "core/json.h"
 #include "core/net.h"
 #include "core/store.h"
-#include "core/lanstream.h"
 #include "core/subs.h"
 #include "core/video.h"
 #include "ui/shared.h"
@@ -6615,7 +6614,7 @@ static void prepare(const char *vid, double startAt, int keepSubs) {
     sb_bg_mid(&it, P.bg, sizeof P.bg);
   }
 }
-static void on_p2p(void *ud, const char *url, const char *err, uint64_t size) {
+static void on_p2p(void *ud, const char *url, const char *err, uint64_t size, P2pBackend backend) {
   if (!P.open || P.closing || (unsigned)(uintptr_t)ud != p2pTok)
     return;
   P.resolving = 0;
@@ -6624,7 +6623,7 @@ static void on_p2p(void *ud, const char *url, const char *err, uint64_t size) {
     return;
   }
   snprintf(P.url, sizeof P.url, "%s", url);
-  P.isP2p = 1;
+  P.isP2p = backend == P2P_LOCAL;
   set_status("");
   if (size) {
     P.size = (double)size;
@@ -6700,18 +6699,6 @@ static void play_stream(const Stream *s, const char *vid, double startAt) {
                6)) { /* the engine finds the peers and the file while the title art shows how it goes */
     P.resolving = 1;
     set_status("");
-    const char *server = store_get("lanStream", "");
-    if (*server) {
-      char remote[SB_URL_MAX];
-      P.resolving = 0;
-      if (!lan_stream(server, P.url, remote, sizeof remote)) {
-        fail(T("Invalid streaming server or torrent address"));
-        return;
-      }
-      snprintf(P.url, sizeof P.url, "%s", remote);
-      start_video();
-      return;
-    }
     p2pTok++;
     p2p_resolve(P.url, on_p2p, (void *)(uintptr_t)p2pTok);
     return;

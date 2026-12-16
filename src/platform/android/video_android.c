@@ -175,10 +175,7 @@ static void load_at(const char *url, double startSec) {
   seenGen = ~0u;
   if (pauseWanted)
     call_v(mPause, "pause"); /* the Java load is asynchronous; preserve a pause that arrived during it */
-  if (startSec > 0)
-    fprintf(stderr, "[video] load %.200s at %.0f s\n", url, startSec);
-  else
-    fprintf(stderr, "[video] load %.200s\n", url);
+  fprintf(stderr, "[video] load at %.0f s\n", startSec);
 }
 void video_buffer_ahead(int secs) { /* (this player buffers on its own) */
   (void)secs;

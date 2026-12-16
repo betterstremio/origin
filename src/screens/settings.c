@@ -129,9 +129,18 @@ static const char allLanguages[] = "All languages";
 static const char searchLanguages[] = "Search languages";
 static Opt *languageChoices;
 static Setting languagePicker;
-static Osk languageKeyboard;
-static int languageEditing, languageAll, serverEditing;
-static char languageQuery[96], languageDraft[96], savedLanguage[16];
+static int languageAll;
+static char languageQuery[96], savedLanguage[16];
+typedef struct {
+  const char *title, *placeholder, *accept;
+  int reopenOnEmpty;
+  int (*apply)(const char *draft);
+} TextField;
+static struct {
+  const TextField *field;
+  Osk keyboard;
+  char draft[96];
+} editor;
 
 /* the source types the viewer may play first: REMUX, Blu-ray, WEB, HDTV (the ticked ones are stored in this order) */
 static const Opt QUALO[] = { { "remux", "REMUX" }, { "bluray", "Blu-ray" }, { "web", "WEB" }, { "hdtv", "HDTV" } };
@@ -384,7 +393,7 @@ static Setting audS[3];
 static Setting lookS[7];
 static Setting tabS[5];
 static Setting langS[2];
-static Setting keyS[7]; /* (collections, TMDB key, remove it, the Nuvio key, Trakt, remove it) */
+static Setting keyS[7]; /* (collections, TMDB key, remove it, the Nuvio key, Trakt, remove it, streaming server) */
 static Setting addonS[MAX_ADDON_ROWS];
 static Setting acctS[1];
 static Setting supS[8];
@@ -2163,17 +2172,6 @@ static const Setting *pick_setting(void) {
   const Setting *o = &cats[S.cat].opts[S.idx];
   return is_track_language(o) && languagePicker.nopts ? &languagePicker : o;
 }
-static void language_text(const char *text);
-
-static void start_language_search(void) {
-  snprintf(languageDraft, sizeof languageDraft, "%s", serverEditing ? store_get("lanStream", "") : languageQuery);
-  languageEditing = 1;
-  setScreen.text = language_text;
-  if (osk_system())
-    osk_system_open();
-  else
-    osk_open(&languageKeyboard);
-}
 static void show_language_choices(int all, int first) {
   if (!prepare_language_picker(&cats[S.cat].opts[S.idx], all))
     return;
@@ -2185,50 +2183,74 @@ static void show_language_choices(int all, int first) {
   memset(&S.hp, 0, sizeof S.hp);
   scroller_set(&phS[2], 0);
 }
-static void stop_language_search(int apply) {
-  languageEditing = 0;
-  setScreen.text = NULL;
-  if (osk_system())
-    nkb_close();
-  else
-    osk_close(&languageKeyboard);
-  if (serverEditing) {
-    serverEditing = 0;
-    if (apply) {
-      char host[32] = "";
-      if (*languageDraft && !lan_endpoint(languageDraft, host, sizeof host)) {
-        toast(T("Enter a private IPv4 address and optional port"), 4000, NULL);
-        return;
-      }
-      store_set("lanStream", host);
-      relang();
-    }
-    return;
-  }
-  if (apply) {
-    snprintf(languageQuery, sizeof languageQuery, "%s", languageDraft);
-    show_language_choices(1, 1);
-  }
+static int apply_language_query(const char *draft) {
+  snprintf(languageQuery, sizeof languageQuery, "%s", draft);
+  show_language_choices(1, 1);
+  return 1;
 }
-static void leave(void) {
-  ord_drop(); /* a lifted row is saved on every way out */
-  ordMode = 0;
-  if (languageEditing)
-    stop_language_search(0);
+
+static int apply_server(const char *draft) {
+  char host[32] = "";
+  if (*draft && !lan_endpoint(draft, host, sizeof host)) {
+    toast(T("Enter a private IPv4 address and optional port"), 4000, NULL);
+    return 0;
+  }
+  cJSON *value = cJSON_CreateString(host);
+  if (!value || !store_set_node("lanStream", value)) {
+    toast(T("Could not save the streaming server"), 4000, NULL);
+    return 0;
+  }
+  relang();
+  return 1;
 }
-static void language_text(const char *text) {
-  if (!languageEditing)
+
+static const TextField languageField = { searchLanguages, "Language name or code", "Search", 1, apply_language_query };
+static const TextField serverField = { "Server IP (clear for local)", "192.168.1.10:11470", "Save", 0, apply_server };
+
+static void editor_text(const char *text) {
+  if (!editor.field)
     return;
-  size_t len = strlen(languageDraft);
+  size_t len = strlen(editor.draft);
   if (!strcmp(text, "\b")) {
     if (len) {
       do {
         len--;
-      } while (len && ((unsigned char)languageDraft[len] & 0xc0) == 0x80);
-      languageDraft[len] = 0;
+      } while (len && ((unsigned char)editor.draft[len] & 0xc0) == 0x80);
+      editor.draft[len] = 0;
     }
-  } else if (strlen(text) < sizeof languageDraft - len)
-    strcpy(languageDraft + len, text);
+  } else if (strlen(text) < sizeof editor.draft - len)
+    strcpy(editor.draft + len, text);
+}
+
+static void editor_open(const TextField *field, const char *value) {
+  snprintf(editor.draft, sizeof editor.draft, "%s", value);
+  editor.field = field;
+  setScreen.text = editor_text;
+  if (osk_system())
+    osk_system_open();
+  else
+    osk_open(&editor.keyboard);
+}
+
+static void editor_close(int apply) {
+  if (apply && !editor.field->apply(editor.draft)) {
+    if (osk_system() && !SDL_IsTextInputActive())
+      osk_system_open();
+    return;
+  }
+  editor.field = NULL;
+  setScreen.text = NULL;
+  if (osk_system())
+    nkb_close();
+  else
+    osk_close(&editor.keyboard);
+}
+
+static void leave(void) {
+  ord_drop(); /* a lifted row is saved on every way out */
+  ordMode = 0;
+  if (editor.field)
+    editor_close(0);
 }
 static void open_pick(void) {
 #if SB_PRECISE_POINTER_NAV
@@ -2276,15 +2298,15 @@ static void back_from_pick(void) {
     close_pick();
 }
 static int key(int k) {
-  if (languageEditing) {
+  if (editor.field) {
     if (k == K_BACK) {
-      stop_language_search(0);
-    } else if (k == K_OK && !serverEditing && nkb_on() && !languageDraft[0] && !SDL_IsTextInputActive()) {
+      editor_close(0);
+    } else if (k == K_OK && editor.field->reopenOnEmpty && nkb_on() && !editor.draft[0] && !SDL_IsTextInputActive()) {
       osk_system_open(); /* the TV's keyboard went (Menu) with nothing typed: OK brings it back */
     } else if ((osk_system() || (plat_text_input() && !app_ptr_pressing())) && k == K_OK) {
-      stop_language_search(1);
-    } else if (!osk_system() && osk_key(&languageKeyboard, k, languageDraft, sizeof languageDraft) == 2) {
-      stop_language_search(1);
+      editor_close(1);
+    } else if (!osk_system() && osk_key(&editor.keyboard, k, editor.draft, sizeof editor.draft) == 2) {
+      editor_close(1);
     }
     return 1;
   }
@@ -2329,7 +2351,7 @@ static int key(int k) {
         return 1;
       }
       if (v == searchLanguages) {
-        start_language_search();
+        editor_open(&languageField, languageQuery);
         return 1;
       }
       if (is_lang_filter(o) && strcmp(v, "all") && strcmp(v, "mine")) {
@@ -2477,8 +2499,7 @@ static int key(int k) {
       return 1;
     if (op->action) {
       if (!strcmp(op->k, "__lanStream")) {
-        serverEditing = 1;
-        start_language_search();
+        editor_open(&serverField, store_get("lanStream", ""));
         return 1;
       }
       if (!strcmp(op->k, "__coll")) {
@@ -2581,7 +2602,7 @@ static int key(int k) {
 }
 static void tick_phone(float dt);
 static void tick(float dt) {
-  osk_tick(&languageKeyboard, dt);
+  osk_tick(&editor.keyboard, dt);
   {
     static int profOpen;
     int o = profiles_is_open();
@@ -3617,31 +3638,31 @@ static void tick_phone(float dt) {
   for (int i = 0; i < 3; i++)
     scroller_tick(&phS[i], dt);
 }
-static void language_search_button(int apply, int unused) {
+static void editor_button(int apply, int unused) {
   (void)unused;
-  stop_language_search(apply);
+  editor_close(apply);
 }
-static void draw_language_search(void) {
+static void draw_text_editor(void) {
   int phone = form_touch();
   float width = phone ? SB_W - 32 : 880;
   float x = (SB_W - width) / 2;
   float y = phone ? phone_content_top() + 16 : (SB_H - osk_height() - 180) / 2;
   gfx_rect(0, 0, SB_W, SB_H, PAGE);
-  line(serverEditing ? T("Server IP (clear for local)") : T(searchLanguages), x, y, 56, phone ? 22 : 38, 700, SET_CURRENT, 0, width, ALIGN_LEFT);
+  line(T(editor.field->title), x, y, 56, phone ? 22 : 38, 700, SET_CURRENT, 0, width, ALIGN_LEFT);
   gfx_rrect(x, y + 62, width, 56, 12, WHITE_A(26));
-  line(languageDraft[0] ? languageDraft : serverEditing ? "192.168.1.10:11470" : T("Language name or code"), x + 16, y + 62, 56, phone ? 17 : 26,
-       500, languageDraft[0] ? SET_CURRENT : SET_VALUE, 0, width - 32, ALIGN_LEFT);
+  line(editor.draft[0] ? editor.draft : T(editor.field->placeholder), x + 16, y + 62, 56, phone ? 17 : 26,
+       500, editor.draft[0] ? SET_CURRENT : SET_VALUE, 0, width - 32, ALIGN_LEFT);
   if (phone) {
     line(T("Cancel"), x, y + 130, 48, 17, 600, SET_CURRENT, 0, width / 2, ALIGN_LEFT);
-    hit_act(x, y + 130, width / 2, 48, language_search_button, 0, 0);
-    line(serverEditing ? T("Save") : T("Search"), x + width, y + 130, 48, 17, 600, SET_CURRENT, 0, width / 2, ALIGN_RIGHT);
-    hit_act(x + width / 2, y + 130, width / 2, 48, language_search_button, 1, 0);
+    hit_act(x, y + 130, width / 2, 48, editor_button, 0, 0);
+    line(T(editor.field->accept), x + width, y + 130, 48, 17, 600, SET_CURRENT, 0, width / 2, ALIGN_RIGHT);
+    hit_act(x + width / 2, y + 130, width / 2, 48, editor_button, 1, 0);
   } else
-    osk_draw(&languageKeyboard, (SB_W - 832) / 2, y + 142, 832);
+    osk_draw(&editor.keyboard, (SB_W - 832) / 2, y + 142, 832);
 }
 static void draw(void) {
-  if (languageEditing) {
-    draw_language_search();
+  if (editor.field) {
+    draw_text_editor();
     return;
   }
   if (form_touch()) {

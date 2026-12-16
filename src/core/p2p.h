@@ -4,11 +4,11 @@
 #ifndef SB_P2P_H
 #define SB_P2P_H
 #include <stdint.h>
-typedef void (*P2pCb)(void *ud, const char *url, const char *err,
-                      uint64_t fileSize); /* url NULL on failure (err is for the user) */
-int p2p_available(void); /* the engine library is there */
-void p2p_resolve(const char *p2pUrl, P2pCb cb,
-                 void *ud); /* p2p://<infohash>/<fileIdx>?tr=... ; one at a time (a new one replaces it) */
+typedef enum { P2P_LOCAL, P2P_LAN } P2pBackend;
+typedef void (*P2pCb)(void *ud, const char *url, const char *err, uint64_t fileSize, P2pBackend backend);
+int p2p_available(void);
+void p2p_resolve(const char *p2pUrl, P2pCb cb, void *ud);
+void p2p_resolve_local(const char *p2pUrl, P2pCb cb, void *ud); /* engine diagnostics */
 void p2p_cancel(void); /* Back while it resolves */
 const char *p2p_status(void); /* the line for the player's art while resolving ("" while it is quick) */
 const char *p2p_wait_reason(int waiting); /* while the player waits (1): "" until it is slow (~7 s at the start, 3 s
