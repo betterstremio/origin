@@ -1151,7 +1151,8 @@ static void pl_load_resume(const char *u) {
   pl_buffer();
   if (!video_load_at(u, sec))
     return;
-  if (SB_WEBOS && !P.isP2p && !P.isHls && !P.isTrailer && !strncmp(u, "http", 4) && !strcmp(u, P.url)) {
+  if (SB_WEBOS && !P.isP2p && !P.isHls && !P.isTrailer && !strncmp(u, "http", 4) && (!strcmp(u, P.url) || P.viaApp)) {
+    /* (P.viaApp: the same file through the app's own connection, after the TV's player never opened it) */
     P.r81.armed = 1;
     P.r81.holding = 0;
     P.r81.gen = video_load_generation();
@@ -7938,6 +7939,18 @@ void player_tick(float dt) {
     pl_load(P.url);
     vs = video_state();
   }
+#if SB_WEBOS
+  if (P.nlGaveUp && (P.pictured || video_live() || video_load_generation() != P.nl.gen)) {
+    /* a given-up load whose picture came while the server was asked, or that the TV loaded afresh: no failure, and its
+       question is dropped before any error below could read it (a new load is watched again from the start) */
+    if (P.sizeReq)
+      net_cancel(P.sizeReq);
+    P.sizeReq = P.sizeTok = 0;
+    P.sizeAns = 0;
+    P.errAt = 0;
+    P.nlGaveUp = 0;
+  }
+#endif
   if ((vs == VID_ERROR || P.r81.release) && !P.failed && P.started) {
     if (P.alt[0] && !P.altTried) {
       P.altTried = 1;
@@ -7969,16 +7982,6 @@ void player_tick(float dt) {
 #if SB_WEBOS
   /* a load that never ends: no error and no picture from the TV's player. The server is asked as for an error, and
      the stream ends (with the next one tried by itself when the app chose it) rather than the ring turning for ever */
-  if (P.nlGaveUp && (P.pictured || video_live() || video_load_generation() != P.nl.gen)) {
-    /* the picture came while the server was asked, or the TV loaded the stream afresh: no failure, the question is
-       dropped (a new load is watched again from the start) */
-    if (P.sizeReq)
-      net_cancel(P.sizeReq);
-    P.sizeReq = P.sizeTok = 0;
-    P.sizeAns = 0;
-    P.errAt = 0;
-    P.nlGaveUp = 0;
-  }
   if (!P.failed && P.started && !P.pictured && vs != VID_ERROR && !P.r81.release &&
       (P.nlGaveUp || native_load_watch(vs))) {
     if (!P.errAt) {
@@ -7986,7 +7989,7 @@ void player_tick(float dt) {
       ask_status();
     } else
       status_wait();
-    if (!P.sizeTok || P.sizeAns)
+    if ((!P.sizeTok || P.sizeAns) && !video_live()) /* (the picture, last looked at just before the stream ends) */
       fail(fail_reason());
   }
 #endif
