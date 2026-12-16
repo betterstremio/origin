@@ -1139,9 +1139,9 @@ static void play_layout(void) {
     playS[n++] = playBase[11];
     playS[n++] = playBase[12];
   }
+  playS[n++] = playBase[14];
 #if SB_HAS_USB
   iUsb = n;
-  playS[n++] = playBase[14];
   playS[n++] = playBase[5];
 #endif
   int lw = rank_lang_wanted(), np = 0, na = 0;
