@@ -12,10 +12,11 @@ typedef void (*NetCb)(int status, const unsigned char *body, size_t len, void *u
 /* caBundlePath may be NULL. 1 ready, 0 no libcurl (no network), -1 no workers */
 int net_init(const char *caBundlePath);
 unsigned net_get(const char *url, NetCb cb, void *ud);
+/* Read cached data up to the default response limit off the drawing thread. Missing, empty or oversized files
+   give 404 so the caller can refresh the cache. */
+unsigned net_file(const char *path, NetCb cb, void *ud);
 /* a file's size from one 1-byte range request (body = the byte count as text, status 0 when unknown); the body is never
  * read */
-unsigned net_file(const char *path, NetCb cb,
-                  void *ud); /* a local file read (and JSON parsed) off the drawing thread: 200 or 404 */
 unsigned net_size(const char *url, NetCb cb, void *ud);
 /* a link's final address: its redirects followed with a 1-byte request (a debrid link is made on its first request:
    asked ahead, the player then gets an address that answers at once); body = that address, status = its answer */

@@ -1,21 +1,20 @@
 {
-  "version": "3.0.0",
+  "version": "3.3.0",
   "items": [
     {
       "icon": "wn_new",
-      "title": "Origin, moved over",
-      "text": "Origin now installs under its own name, so it can sit beside Stremio Origin. Your sign-in and settings came with it, and the old copy was removed.",
-      "text_android": "Origin now installs under its own name, so it can sit beside Stremio Origin. Your sign-in and settings came with it. Android asks once before it removes the old copy."
+      "title": "More ways to control playback",
+      "text": "Turn on Instant seeking or Hold Play/Pause for 2x in Playback settings where available. Releasing the button restores your previous speed."
     },
     {
       "icon": "wn_people",
-      "title": "A new top bar",
-      "text": "Search, Home, Shows, Movies, Catalogue and My List across the top. Your profile picture opens profiles, Settings and Exit."
+      "title": "Search and Live TV",
+      "text": "Search on a phone can tell you when every source fails and let you retry. Live TV search looks only for channels."
     },
     {
       "icon": "wn_best",
-      "title": "Shows, Movies and Anime",
-      "text": "Each tab opens on a billboard with rows of its own and your Continue Watching first, with no limit on how many it shows. Turn on Anime in Settings > Tabs."
+      "title": "Less motion on Home",
+      "text": "Use Appearance settings to turn off automatic slides or the shine on focused cards."
     }
   ],
   "support": {

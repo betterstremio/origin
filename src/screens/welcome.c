@@ -11,6 +11,7 @@
    Back closes it (Skip). The glows in the pictures are the app's own (ui/orbs.c) and feel what
    happens there, as the page's do. Seen once: guideSeen for the tour, whatsNewSeen for each version.
    Development: SB_GUIDE=1 shows the tour, SB_WHATSNEW=1 the version's page, at every start. */
+#include "core/file_read.h"
 #include "screens/welcome.h"
 #include "screens/login.h"
 #include "screens/board.h"
@@ -2613,16 +2614,9 @@ static int wn_has(const cJSON *n) {
 static int guide_titles(Item *out, int max) {
   char p[1200];
   snprintf(p, sizeof p, "%s/guide/titles.json", plat_asset_dir());
-  FILE *f = fopen(p, "rb");
-  if (!f)
+  char *b = file_read_all(p, 2 * 1024 * 1024, NULL);
+  if (!b)
     return 0;
-  fseek(f, 0, SEEK_END);
-  long n = ftell(f);
-  fseek(f, 0, SEEK_SET);
-  char *b = malloc((size_t)n + 1);
-  size_t got = fread(b, 1, (size_t)n, f);
-  b[got] = 0;
-  fclose(f);
   cJSON *j = cJSON_Parse(b);
   free(b);
   int k = 0;
@@ -2682,16 +2676,9 @@ static int load(void) {
   W.url[0] = 0;
   W.smsg[0] = 0;
   snprintf(W.ver, sizeof W.ver, "%s", update_current());
-  FILE *f = fopen(p, "rb");
-  if (!f)
+  char *b = file_read_all(p, 2 * 1024 * 1024, NULL);
+  if (!b)
     return 0;
-  fseek(f, 0, SEEK_END);
-  long n = ftell(f);
-  fseek(f, 0, SEEK_SET);
-  char *b = malloc((size_t)n + 1);
-  size_t got = fread(b, 1, (size_t)n, f);
-  b[got] = 0;
-  fclose(f);
   cJSON *j = cJSON_Parse(b);
   free(b);
   if (!j)
