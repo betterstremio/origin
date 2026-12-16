@@ -1581,7 +1581,31 @@ static void auto_sub(void) {
   if (!*want)
     return;
   /* "Subtitles in the file first": the file's own track in the language wins over the preferred add-on's */
-  int fileFirst = P.adxUsePreference && !strcmp(store_get("subsFileFirst", "false"), "true");
+  int fileFirst = !strcmp(store_get("subsFileFirst", "false"), "true");
+  if (fileFirst) {
+    /* Finish both compatible file passes before even an exact add-on match. */
+    for (const char *w = want; w; w = w == want ? subs_lang_fallback(want) : NULL) {
+      int pick = -1;
+      for (int j = 0; j < P.nEmb; j++) {
+        const VidTrack *track = &P.emb[j];
+        const char *lang = track->lang;
+        if (!*lang || !strcmp(lang, "und"))
+          lang = track->name;
+        if (subs_lang_match(lang, w) && (pick < 0 || (P.emb[pick].forced && !track->forced)))
+          pick = j;
+      }
+      if (pick >= 0) {
+        set_emb_sub(P.emb[pick].idx, SUB_AUTO_PICKED);
+        return;
+      }
+    }
+    /* A live decoder can still publish more tracks. Reuse the bounded startup wait. */
+    if (!P.mkvTracksOk && !P.embWaitOver) {
+      if (!P.embWaitAt)
+        P.embWaitAt = now_() + 8;
+      return;
+    }
+  }
   for (const char *w = want; w; w = w == want ? subs_lang_fallback(want) : NULL) {
     if (P.adxUsePreference && !fileFirst && auto_preferred(w))
       return;
@@ -1602,7 +1626,7 @@ static void auto_sub(void) {
         P.embWaitAt = now_() + 8;
       return;
     }
-    if (fileFirst && auto_preferred(w))
+    if (fileFirst && P.adxUsePreference && auto_preferred(w))
       return;
     if (P.adxUsePreference && (P.adxPreferredPending || (P.extLoading && !P.extRetryAt && !P.nExt)))
       return;

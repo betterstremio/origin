@@ -21,6 +21,8 @@ int main(void) {
   assert(!subs_lang_match("pt-PT","pob"));
   assert(subs_lang_match("pt-PT",subs_lang_fallback("pob")));
   assert(subs_lang_match("pt_BR",subs_lang_fallback("por")));
+  assert(subs_lang_match("Por", subs_lang_fallback("pob")));
+  assert(subs_lang_match("Brazilian Portuguese", subs_lang_fallback("por")));
   assert(!subs_lang_fallback("eng"));
   assert(!subs_lang_match("Make English subtitles","eng"));
   assert(!subs_lang_match("Translate to Portuguese","pob"));
