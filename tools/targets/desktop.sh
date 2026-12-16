@@ -8,9 +8,22 @@ case "$(uname -m)" in
   *)           webp_skip() { case "$1" in *_sse*) return 0;; esac; return 1; };;
 esac
 if [ "$(uname -s)" = Darwin ]; then
+  # An empty entry anywhere (a leading or trailing ":", or "::") puts the checkout on the header path (VERSION shadows
+  # <version> on APFS): keep only the named folders.
+  if [ -n "${CPATH+set}" ]; then
+    cp_kept=""; IFS=: read -r -a cp_parts <<< "$CPATH"
+    for d in "${cp_parts[@]}"; do if [ -n "$d" ]; then cp_kept="${cp_kept:+$cp_kept:}$d"; fi; done
+    if [ -n "$cp_kept" ]; then export CPATH="$cp_kept"; else unset CPATH; fi
+  fi
   SDLP="${MACSDL:-$ORIGIN_BUILD/mac/sdl2}"
-  TFLAGS="-I$SDLP/include -I$SDLP/include/SDL2"
-  LIBS="$("$SDLP/bin/sdl2-config" --static-libs) -Wl,-framework,OpenGL -lcurl -liconv -lz"
+  if [ ! -x "$SDLP/bin/sdl2-config" ] && [ -z "${MACSDL:-}" ]; then
+    command -v sdl2-config >/dev/null || { echo "no SDL2: $SDLP/bin/sdl2-config is missing and sdl2-config is not on PATH (brew install sdl2, or set MACSDL)"; exit 1; }
+    SDLP="$(sdl2-config --prefix)"
+  fi
+  SDL_CONFIG="$SDLP/bin/sdl2-config"
+  TFLAGS="-I$SDLP/include $("$SDL_CONFIG" --cflags)"
+  SDL_LIBS="$("$SDL_CONFIG" --static-libs 2>/dev/null || "$SDL_CONFIG" --libs)"
+  LIBS="$SDL_LIBS -Wl,-framework,OpenGL -lcurl -liconv -lz"
 else
   prepare_target() {
     local s="$B/shim"; mkdir -p "$s/OpenGL" "$s/mach"

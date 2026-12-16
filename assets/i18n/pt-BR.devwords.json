@@ -1,0 +1,20 @@
+{
+  "Off on this computer only": "Desativado só neste computador",
+  "Off on this device only": "Desativado só neste dispositivo",
+  "Play picks a stream for this computer and your internet speed": "Reproduzir escolhe uma fonte adequada a este computador e à velocidade da sua internet",
+  "Play starts the best stream for this device and your internet speed": "Reproduzir abre a melhor fonte para este dispositivo e para a velocidade da sua internet",
+  "For debugging: this computer's log can be read from your home network while this is on": "Para depuração: o log deste computador pode ser lido a partir da sua rede doméstica enquanto isto estiver ligado",
+  "For debugging: this device's log can be read from your home network while this is on": "Para depuração: o log deste dispositivo pode ser lido a partir da sua rede doméstica enquanto isto estiver ligado",
+  "The video format isn’t supported by this computer": "O formato do vídeo não é compatível com este computador",
+  "No stream suits this computer. Pick one from the list": "Nenhuma fonte é compatível com este computador. Escolha uma da lista",
+  "No stream suits this device. Pick one from the list": "Nenhuma fonte é compatível com este dispositivo. Escolha uma da lista",
+  "Best fit for this computer": "A melhor para este computador",
+  "Above your screen’s {r}": "Acima dos {r} da sua tela",
+  "DTS sound: this computer can’t play it": "Som DTS: este computador não consegue reproduzi-lo",
+  "DTS sound: this device can’t play it": "Som DTS: este dispositivo não consegue reproduzi-lo",
+  "Your computer": "Seu computador",
+  "Your device": "Seu dispositivo",
+  "Their picture is converted on this computer so it shows in Dolby Vision, not HDR10": "A imagem é convertida neste computador para aparecer em Dolby Vision, e não em HDR10",
+  "Their picture is converted on this device so it shows in Dolby Vision, not HDR10": "A imagem é convertida neste dispositivo para aparecer em Dolby Vision, e não em HDR10",
+  "Try remuxing when the screen does not report HDR": "Tentar remux quando a tela não informa HDR"
+}

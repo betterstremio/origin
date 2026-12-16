@@ -37,18 +37,7 @@ static void headers(const char *k, char *out, size_t cap) {
   snprintf(out, cap, "Content-Type: application/json\ntrakt-api-version: 2\ntrakt-api-key: %s", k);
 }
 static int write_file(const char *p, const char *data, size_t len) {
-  char tmp[1300];
-  snprintf(tmp, sizeof tmp, "%s.tmp", p);
-  FILE *f = fopen(tmp, "wb");
-  if (!f)
-    return 0;
-  size_t w = fwrite(data, 1, len, f);
-  fclose(f);
-  if (w != len) {
-    remove(tmp);
-    return 0;
-  }
-  return rename(tmp, p) == 0;
+  return store_write_atomic(p, data, len);
 }
 /* the phone page's Save (server thread): the id is tried on Trakt before it is kept */
 static int key_from_phone(const char *raw) {

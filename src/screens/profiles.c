@@ -238,7 +238,7 @@ static int key(int k) {
   if (P.addMode) {
     if (P.busy)
       return 1;
-    if (k == K_BACK && (!P.addName[0] || osk_system())) {
+    if (k == K_BACK && (!P.addName[0] || osk_system() || !P.osk.open)) { /* (no keys drawn: Escape cancels) */
       P.addMode = 0;
       P.err[0] = 0;
       osk_close(&P.osk);

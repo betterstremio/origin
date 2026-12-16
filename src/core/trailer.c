@@ -1266,7 +1266,8 @@ unsigned trailer_find(const char *imdbId, const char *ytIds, int lowQuality, Tra
   } else {
     char buf[200];
     cpy(buf, sizeof buf, ytIds);
-    for (char *s = strtok(buf, ","); s && j->nyt < 8; s = strtok(NULL, ","))
+    char *tokenState = NULL;
+    for (char *s = strtok_r(buf, ",", &tokenState); s && j->nyt < 8; s = strtok_r(NULL, ",", &tokenState))
       if (valid_yt(s))
         cpy(j->yt[j->nyt++], sizeof j->yt[0], s);
     if (j->nyt || !j->imdb[0])

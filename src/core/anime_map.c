@@ -3,6 +3,8 @@
 #include "core/net.h"
 #include "core/store.h"
 #include "core/stremio.h"
+#include <errno.h>
+#include <sys/stat.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -231,19 +233,22 @@ static void entry_set(int alid, const char *imdb, int kitsu, int season, long lo
   entries[at].imdbNext = -1;
 }
 
-static void write_header(void) {
+static void write_header(int readOk) {
   char p[1100], t[1110];
   snprintf(p, sizeof p, "%s/almap.txt", store_data_dir());
+  /* A failed read can be a memory or size limit. Preserve a nonempty file in that case. */
+  if (!readOk) {
+    struct stat st;
+    if (stat(p, &st) == 0 ? st.st_size != 0 : errno != ENOENT)
+      return;
+  }
   snprintf(t, sizeof t, "%s.tmp", p);
   FILE *f = fopen(t, "wb");
   if (!f)
     return;
   int ok = fprintf(f, "almap 1\n") > 0;
   ok = fclose(f) == 0 && ok;
-  if (ok) {
-    remove(p);
-    rename(t, p);
-  } else
+  if (!ok || rename(t, p))
     remove(t);
 }
 
@@ -255,7 +260,8 @@ static void start_load(void) {
   loadStarted = 1;
   char p[1100];
   snprintf(p, sizeof p, "%s/almap.txt", store_data_dir());
-  net_file(p, on_map_file, NULL);
+  if (!net_file(p, on_map_file, NULL))
+    on_map_file(0, NULL, 0, NULL);
 }
 
 static void clear_entries(void) {
@@ -306,7 +312,7 @@ static void parse_map(int status, const unsigned char *body, size_t len) {
     pos = end + 1;
   }
   if (!valid)
-    write_header();
+    write_header(status == 200);
   rebuild_indexes();
 }
 

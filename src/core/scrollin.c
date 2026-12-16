@@ -26,7 +26,7 @@ static Step st[MAXSTEP];
 static int nst, cur, on, started, phOn;
 static double readyAt, base, holdRel;
 static int sub; /* progress inside the step */
-static int startRow, startCol, phRow, phCol, holdDown;
+static int startRow, startCol, holdDown;
 static char profName[32];
 static int N = 8, M = 10, nPh = 8; /* (nPh: the taps the next phase makes, for its expected end) */
 static double lastTap;
@@ -194,7 +194,8 @@ static int build_input(const char *s) {
   char buf[2048];
   snprintf(buf, sizeof buf, "%s", s);
   ph("INPUT", X_NONE);
-  for (char *t = strtok(buf, ","); t; t = strtok(NULL, ",")) {
+  char *tokenState = NULL;
+  for (char *t = strtok_r(buf, ",", &tokenState); t; t = strtok_r(NULL, ",", &tokenState)) {
     char k[24] = "", a[16] = "";
     int ms = 0;
     if (sscanf(t, "%d:%23[^:]:%15s", &ms, k, a) != 3 || !key_of(k))

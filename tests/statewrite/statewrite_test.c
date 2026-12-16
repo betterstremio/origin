@@ -10,6 +10,14 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+/* Refuse index growth only during the tiny-table test. */
+static int failGrowth;
+static void *test_calloc(size_t count, size_t size) {
+  return failGrowth ? NULL : calloc(count, size);
+}
+#define calloc test_calloc
+#include "../../src/core/store.c"
+#undef calloc
 static pthread_mutex_t workerMu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t workerCv = PTHREAD_COND_INITIALIZER;
 static int workerReleased;
@@ -57,6 +65,17 @@ int main(int argc, char **argv) {
   snprintf(d, sizeof d, "%s/sw", base);
   mkdir(d, 0755);
   store_init(d);
+  cixCap = 2;
+  cix = calloc(cixCap, sizeof *cix);
+  failGrowth = 1;
+  cix_put(1, 1, 10);
+  cix_put(2, 2, 20);
+  cix_del(1, 1);
+  cix_put(3, 3, 30);
+  CHECK(cix_get(3, 3) == 30 && cixN == 2, "reuses a deleted slot without an empty slot");
+  cix_put(4, 4, 40);
+  CHECK(!cix_get(4, 4) && cixIncomplete && cix_get(2, 2) == 20, "failed growth leaves a usable partial index");
+  failGrowth = 0;
   unsigned char *pic = calloc(1, 96 * 1024);
   for (int i = 0; i < 150; i++) {
     char k[40];
@@ -68,6 +87,17 @@ int main(int argc, char **argv) {
   store_pump();
   CHECK(!state_has(d, "\"marker\":\"v1\""), "the worker has not saved the queued snapshot");
   CHECK(store_flush() && state_has(d, "\"marker\":\"v1\""), "flush persists a queued save before returning");
+
+  char keyPath[1300];
+  snprintf(keyPath, sizeof keyPath, "%s/test.key", d);
+  CHECK(store_write_atomic(keyPath, "old", 3), "write initial key");
+  CHECK(store_write_atomic(keyPath, "new", 3), "replace key");
+  FILE *key = fopen(keyPath, "rb");
+  char bytes[4] = { 0 };
+  CHECK(key && fread(bytes, 1, 3, key) == 3 && !strcmp(bytes, "new"), "replacement persisted");
+  if (key)
+    fclose(key);
+  CHECK(!store_write_atomic(d, "bad", 3), "cannot replace a directory");
 
   store_set("marker", "v2");
   SDL_Delay(1600);

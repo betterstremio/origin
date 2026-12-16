@@ -1,0 +1,23 @@
+name: Check out the generated release commit
+description: Apply the verified version-only commit on top of the main checkout
+inputs:
+  sha:
+    description: Commit SHA approved for this release
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+      with:
+        name: release-source
+        path: ${{ runner.temp }}/origin-release-source
+    - shell: bash
+      env:
+        RELEASE_SHA: ${{ inputs.sha }}
+      run: |
+        base=$(git rev-parse HEAD)
+        git fetch --no-tags "$RUNNER_TEMP/origin-release-source/source.bundle" HEAD
+        [ "$(git rev-parse FETCH_HEAD)" = "$RELEASE_SHA" ]
+        [ "$(git rev-parse "$RELEASE_SHA^1")" = "$base" ]
+        [ "$(git diff --name-only "$base" "$RELEASE_SHA")" = VERSION ]
+        git -c advice.detachedHead=false checkout --detach "$RELEASE_SHA"
