@@ -23,6 +23,8 @@
 static char dir[1024], path[1100];
 static cJSON *root;
 static int dirty;
+static int cleanupPending;
+static Uint32 cleanupAt;
 static Uint32 dirtyAt;
 static pthread_mutex_t stateMu = PTHREAD_MUTEX_INITIALIZER;
 static unsigned long long stateGeneration; /* main thread: most recent submitted snapshot */
@@ -68,9 +70,11 @@ static char *read_all(const char *p, size_t *len) {
 }
 static int write_file(const char *p, const void *data, size_t len, int durable) {
   static unsigned seq;
-  char tmp[1240];
-  snprintf(tmp, sizeof tmp, "%s.%u.tmp", p,
+  char tmp[1400];
+  int count = snprintf(tmp, sizeof tmp, "%s.%u.tmp", p,
            __sync_add_and_fetch(&seq, 1)); /* the writer thread and the exit flush never share one */
+  if (count < 0 || (size_t)count >= sizeof tmp)
+    return 0;
   FILE *f = fopen(tmp, "wb");
   if (!f)
     return 0;
@@ -95,7 +99,7 @@ static int write_file(const char *p, const void *data, size_t len, int durable) 
   remove(tmp);
   return 0;
 }
-static int write_all(const char *p, const void *data, size_t len) {
+int store_write_atomic(const char *p, const void *data, size_t len) {
   return write_file(p, data, len, 1);
 }
 /* the file as an object; NULL when it is missing, cannot be read or is not valid JSON. *present: 0 there is no such
@@ -233,6 +237,7 @@ static cJSON *mirror_restore(void) {
 #endif
 void store_init(const char *dataDir) {
   pthread_mutex_lock(&stateMu);
+  cleanupPending = 0;
   statePersisted = ++stateGeneration; /* retire snapshots belonging to the previous store */
   report_state(stateGeneration, 1);
   saveWait = SAVE_WAIT_MS;
@@ -281,7 +286,7 @@ void store_init(const char *dataDir) {
   } else if (root) {
     size_t n = 0;
     char *good = read_all(path, &n);
-    if (good && !write_all(bak, good, n))
+    if (good && !store_write_atomic(bak, good, n))
       fprintf(stderr, "[store] could not write %s\n", bak);
     free(good);
   }
@@ -425,7 +430,11 @@ typedef struct {
 static CIx *cix;
 static unsigned cixCap, cixN, cixUsed; /* slots, live entries, live + deleted */
 static pthread_mutex_t cixMu = PTHREAD_MUTEX_INITIALIZER;
-static volatile int cixReady; /* the scan at start is done */
+static int cixIncomplete; /* a missed insertion makes negative lookups unreliable */
+static int cixReady; /* the scan at start is done */
+static int index_ready(void) {
+  return __atomic_load_n(&cixReady, __ATOMIC_ACQUIRE) && !__atomic_load_n(&cixIncomplete, __ATOMIC_ACQUIRE);
+}
 static void cache_hash(const char *key, unsigned long long *h1, unsigned *h2) {
   unsigned long long a = 1469598103934665603ULL;
   unsigned b = 2166136261u;
@@ -466,7 +475,8 @@ static void cix_put(unsigned long long h1, unsigned h2, long mt) { /* the newer 
   if (cixCap) {
     unsigned k = cix_slot(h1, h2);
     int fr = -1;
-    for (;; k = (k + 1) % cixCap) {
+    unsigned probes = 0;
+    for (; probes < cixCap; probes++, k = (k + 1) % cixCap) {
       if (cix[k].mt == 0)
         break;
       if (cix[k].mt < 0) {
@@ -483,13 +493,19 @@ static void cix_put(unsigned long long h1, unsigned h2, long mt) { /* the newer 
     }
     if (fr >= 0)
       k = (unsigned)fr;
+    else if (probes == cixCap) {
+      __atomic_store_n(&cixIncomplete, 1, __ATOMIC_RELEASE);
+      pthread_mutex_unlock(&cixMu);
+      return;
+    }
     else
       cixUsed++;
     cix[k].h1 = h1;
     cix[k].h2 = h2;
     cix[k].mt = mt;
     cixN++;
-  }
+  } else
+    __atomic_store_n(&cixIncomplete, 1, __ATOMIC_RELEASE);
   pthread_mutex_unlock(&cixMu);
 }
 static void cix_del(unsigned long long h1, unsigned h2) {
@@ -520,7 +536,7 @@ static long cix_get(unsigned long long h1, unsigned h2) {
   return r;
 }
 int cache_known(const char *key, long maxAge) {
-  if (!cixReady)
+  if (!index_ready())
     return 0;
   unsigned long long h1;
   unsigned h2;
@@ -616,7 +632,7 @@ static int write_state(const char *p, const void *data, size_t len, unsigned lon
   pthread_mutex_lock(&stateMu);
   int ok = 1;
   if (generation > statePersisted) {
-    ok = write_all(p, data, len);
+    ok = store_write_atomic(p, data, len);
 #ifndef _WIN32
     if (ok) { /* persist the newly renamed entry as well as the file bytes */
       int dfd = open(dir, O_RDONLY | O_DIRECTORY);
@@ -779,18 +795,31 @@ int store_flush(void) {
   return ok;
 }
 /* a sign-out: the old copies of state.json (.bak, .corrupt, .unreadable) still hold the account's sign-in key, so they
-   go too. Called after the flush: state.json no longer has the key, and the .bak the next start makes from it has none */
-void store_forget_copies(void) {
+   go too. Retry removal while running if a file was temporarily unavailable. */
+int store_forget_copies(void) {
+  cleanupPending = 0;
+  cleanupAt = SDL_GetTicks();
   static const char *const ext[] = { ".bak", ".corrupt", ".unreadable" };
   for (unsigned i = 0; i < sizeof ext / sizeof *ext; i++) {
     char p[1160];
     snprintf(p, sizeof p, "%s%s", path, ext[i]);
-    remove(p);
+    if (remove(p) && errno != ENOENT)
+      cleanupPending = 1;
   }
+  return !cleanupPending;
+}
+int store_sign_out(void) {
+  int saved = store_flush();
+  /* Also remove stale recovery files when the main write needs a retry. */
+  return store_forget_copies() && saved;
 }
 /* while running, the state is printed here and written by the writer thread (the file is a few hundred KB with a
    library); store_flush() at exit writes it at once */
+static void prune_retry(void);
 void store_pump(void) {
+  prune_retry();
+  if (cleanupPending && SDL_GetTicks() - cleanupAt >= 5000)
+    store_forget_copies();
   unsigned long long report = __atomic_load_n(&stateReport, __ATOMIC_RELAXED);
   if (report != handledReport) {
     handledReport = report;
@@ -836,7 +865,7 @@ static pthread_cond_t scopeCv = PTHREAD_COND_INITIALIZER;
 static void scope_write_to(cJSON *o, const char *path) { /* takes o */
   char *t = cJSON_PrintUnformatted(o);
   if (t) {
-    if (!write_all(path, t, strlen(t)))
+    if (!store_write_atomic(path, t, strlen(t)))
       fprintf(stderr, "[store] could not write %s\n", path);
     free(t);
   }
@@ -944,7 +973,7 @@ unsigned char *cache_read(const char *key, long maxAge, size_t *len) {
   unsigned long long h1;
   unsigned h2;
   cache_hash(key, &h1, &h2);
-  if (cixReady && !cix_get(h1, h2))
+  if (index_ready() && !cix_get(h1, h2))
     return NULL; /* (not in the index: no copy; a stat of a missing file can wait seconds behind the writer on the TV's
                     flash) */
   if (stat(p, &st)) {
@@ -1088,14 +1117,37 @@ static void *prune_run(void *a) {
   plat_thread_background(15);
   long total = prune_dir(-1, 1);
   __atomic_store_n(&keptBytes, total, __ATOMIC_RELAXED);
-  cixReady = 1;
+  __atomic_store_n(&cixReady, 1, __ATOMIC_RELEASE);
   return NULL;
+}
+/* the scan's thread could not be made: store_pump tries again every 5 s, a few times (the scan walks the whole cache,
+   too long for the drawing thread on a TV's flash); until it runs the cache has no index and lookups ask the disk */
+static int pruneTries;
+static Uint32 pruneAt;
+static int prune_try(void) {
+  pthread_t t;
+  if (pthread_create(&t, NULL, prune_run, NULL))
+    return 0;
+  pthread_detach(t);
+  return 1;
 }
 void cache_prune_start(int capMb) {
   capBytes = (long)capMb * 1024 * 1024;
-  pthread_t t;
-  if (!pthread_create(&t, NULL, prune_run, NULL))
-    pthread_detach(t);
+  if (prune_try())
+    return;
+  pruneTries = 1;
+  pruneAt = SDL_GetTicks();
+  fprintf(stderr, "[cache] the scan could not start; trying again in a moment\n");
+}
+static void prune_retry(void) { /* store_pump */
+  if (!pruneTries || pruneTries > 5 || SDL_GetTicks() - pruneAt < 5000)
+    return;
+  pruneAt = SDL_GetTicks();
+  if (prune_try()) {
+    fprintf(stderr, "[cache] the scan started on try %d\n", pruneTries + 1);
+    pruneTries = 0;
+  } else if (++pruneTries > 5)
+    fprintf(stderr, "[cache] the scan could not start: no cache index this run\n");
 }
 int cache_room_start(long needBytes) {
   long fr = free_bytes();
@@ -1138,7 +1190,7 @@ int cache_file(const char *key, long maxAge, char *p, size_t cap) {
     unsigned long long h1;
     unsigned h2;
     cache_hash(key, &h1, &h2);
-    if (cixReady) { /* the index knows both whether there is a copy and how old it is: the disk is not asked (a stat of
+    if (index_ready()) { /* the index knows both whether there is a copy and how old it is: the disk is not asked (a stat of
                        a file that exists waited 2.3 s on the TV's flash behind the writer, on the main thread) */
       long mt = cix_get(h1, h2);
       return mt > 0 && !(maxAge > 0 && (long)time(NULL) - mt > maxAge);

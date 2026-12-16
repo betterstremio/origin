@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # pack.py ROOT BINARY OFFICIAL OUT: the webOS IPK, in the official package's exact form: its ar and tar layout and member
 # order, its torrent and DTS libraries (OFFICIAL holds them, unpacked), with this checkout's binary, assets, icons and version.
-import gzip, hashlib, io, json, os, shutil, sys, tarfile, tempfile, time
+import gzip, hashlib, io, json, os, shutil, subprocess, sys, tarfile, tempfile, time
 
 ROOT, BIN, O, OUT = sys.argv[1:5]
 ID = os.environ.get('APPID') or 'io.github.betterstremio.origin'
@@ -21,7 +21,9 @@ try:
     if ID != OLD: pj['id'] = pj['app'] = ID
     open(pi, 'w').write(json.dumps(pj, indent=2) + '\n')
 
-    for sub in ('i18n', 'fonts', 'sounds', 'guide'):
+    shutil.rmtree(f'{A}/assets/i18n', ignore_errors=True)
+    subprocess.run([sys.executable, f'{ROOT}/tools/i18n-check.py', '--pack', f'{A}/assets/i18n'], check=True)
+    for sub in ('fonts', 'sounds', 'guide'):
         shutil.rmtree(f'{A}/assets/{sub}', ignore_errors=True)
         shutil.copytree(f'{ROOT}/assets/{sub}', f'{A}/assets/{sub}')
     for f in os.listdir(ROOT + '/assets'):

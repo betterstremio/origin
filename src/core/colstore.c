@@ -1,3 +1,4 @@
+#include "core/file_read.h"
 #include "core/colstore.h"
 #include "platform/plat.h"
 #include <stdio.h>
@@ -15,25 +16,18 @@ const ColSet *colstore(void) {
     loaded = 1;
     char p[1200];
     file_path(p, sizeof p);
-    FILE *f = fopen(p, "rb");
-    if (f) {
-      fseek(f, 0, SEEK_END);
-      long n = ftell(f);
-      fseek(f, 0, SEEK_SET);
-      char *t = n > 0 ? malloc((size_t)n + 1) : NULL;
-      if (t) {
-        size_t g = fread(t, 1, (size_t)n, f);
-        t[g] = 0;
-        if (col_parse_text(t, &cur) < 0)
-          memset(&cur, 0, sizeof cur);
-        free(t);
-      }
-      fclose(f);
+    char *t = file_read_all(p, COL_MAX_BYTES, NULL);
+    if (t) {
+      if (col_parse_text(t, &cur) < 0)
+        memset(&cur, 0, sizeof cur);
+      free(t);
     }
   }
   return &cur;
 }
 int colstore_import(const char *json) {
+  if (!json || strlen(json) > COL_MAX_BYTES)
+    return -1;
   ColSet s;
   int n = col_parse_text(json, &s);
   if (n <= 0) {
@@ -52,8 +46,7 @@ int colstore_import(const char *json) {
     col_free(&s);
     return -1;
   }
-  fclose(f);
-  if (rename(tmp, p)) {
+  if (fclose(f) || rename(tmp, p)) {
     remove(tmp);
     col_free(&s);
     return -1;

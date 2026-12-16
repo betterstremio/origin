@@ -30,7 +30,7 @@ FILE="${ASSET_ID}_${V}_tizen-beta.tpk"
 
 cp "$B/libstremioorigin.so" "$S/lib/"
 cp "$B/libstremioorigin.so" "$ENGINE" "$P/silence.wav" "$S/res/"
-cp -R "$ROOT/assets/." "$S/res/art/"
+python3 "$ROOT/tools/i18n-check.py" --stage-assets "$S/res/art/"
 cp "$ROOT/assets/icon.png" "$S/shared/res/Origin.png"
 mkdir -p "$S/res/licenses"
 cp "$ROOT/LICENSE" "$S/res/licenses/"
