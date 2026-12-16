@@ -15,16 +15,21 @@ SRC="${WIN_HEADER_CACHE:-$WB/src}"
 BUILD_ROOT="$WB/build"
 headers="$WB/deps/include"
 mkdir -p "$SRC" "$headers"
-fetch() {
-  local url=$1 checksum=$2 file="$SRC/$3" temp
-  if [ ! -f "$file" ]; then
-    temp="$WB/$3"
-    curl -fsSL --retry 3 --retry-all-errors -o "$temp" "$url"
-    (cd "$WB" && printf '%s  %s\n' "$checksum" "$3" | shasum -a 256 -c -)
-    mv "$temp" "$file"
-  else
+fetch() { # "url [mirror...]" sha256 file: each address in turn until one gives the file with that checksum
+  local url checksum=$2 file="$SRC/$3" temp="$WB/$3"
+  if [ -f "$file" ]; then
     printf '%s  %s\n' "$checksum" "$file" | shasum -a 256 -c -
+    return
   fi
+  for url in $1; do
+    if curl -fsSL --retry 3 --retry-all-errors -o "$temp" "$url" &&
+      (cd "$WB" && printf '%s  %s\n' "$checksum" "$3" | shasum -a 256 -c -); then
+      mv "$temp" "$file"
+      return
+    fi
+    echo "$3: $url failed, trying the next address" >&2
+  done
+  return 1
 }
 
 # SDL, zlib and curl match tools/windows/build-deps.sh (SDL and curl from tools/native-versions.sh). Use libmpv's
@@ -32,7 +37,7 @@ fetch() {
 ZLIB_V=1.3.1
 fetch "https://github.com/libsdl-org/SDL/releases/download/release-$SDL_V/SDL2-$SDL_V.tar.gz" \
   "$SDL_SHA256" sdl-$SDL_V.tgz
-fetch "https://zlib.net/fossils/zlib-$ZLIB_V.tar.gz" \
+fetch "https://zlib.net/fossils/zlib-$ZLIB_V.tar.gz https://github.com/madler/zlib/releases/download/v$ZLIB_V/zlib-$ZLIB_V.tar.gz" \
   9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23 zlib.tgz
 fetch "https://curl.se/download/curl-$CURL_V.tar.xz" \
   "$CURL_SHA256" curl-$CURL_V.txz

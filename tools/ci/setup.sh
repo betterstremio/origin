@@ -15,9 +15,17 @@ source "$(dirname "${BASH_SOURCE[0]}")/../paths.sh"
 DL="$ORIGIN_BUILD/dl"; mkdir -p "$DL"
 die() { echo "STOPPED: $*" >&2; exit 1; }
 sha() { if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -c1-64; }
-fetch() {   # url sha256 file: $DL/file, downloaded once and always checked
-  if [ ! -f "$DL/$3" ]; then curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 -o "$DL/$3.part" "$1"; mv "$DL/$3.part" "$DL/$3"; fi
-  [ "$(sha "$DL/$3")" = "$2" ] || { rm -f "$DL/$3"; die "checksum mismatch: $3 ($1)"; }
+fetch() {   # "url [mirror...]" sha256 file: $DL/file, downloaded once and always checked; the next address when one fails
+  local u
+  [ -f "$DL/$3" ] && [ "$(sha "$DL/$3")" = "$2" ] && return
+  rm -f "$DL/$3"
+  for u in $1; do
+    curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 -o "$DL/$3.part" "$u" && [ "$(sha "$DL/$3.part")" = "$2" ] &&
+      { mv "$DL/$3.part" "$DL/$3"; return; }
+    echo "$3: $u failed or does not match its checksum" >&2
+  done
+  rm -f "$DL/$3.part"
+  die "checksum mismatch: $3 ($1)"
 }
 case "$(uname -s)-$(uname -m)" in
   Linux-x86_64) ZIGHOST=x86_64-linux; ZIGSHA=1cbe9df9f27e6b78d14ccbca43b6703a404ef79ef1c463de901d7f088d4e2026;;
@@ -69,7 +77,7 @@ part_tizen() {
   [ -d "$s/usr/include" ] || die "tizen needs the webOS SDK first (webos-sdk)"
   mkdir -p "$ORIGIN_BUILD/src" "$ORIGIN_BUILD/tizen"
   fetch https://www.libsdl.org/release/SDL2-2.30.12.tar.gz ac356ea55e8b9dd0b2d1fa27da40ef7e238267ccf9324704850d5d47375b48ea SDL2-2.30.12.tar.gz
-  fetch https://zlib.net/fossils/zlib-1.3.1.tar.gz 9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23 zlib-1.3.1.tar.gz
+  fetch "https://zlib.net/fossils/zlib-1.3.1.tar.gz https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz" 9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23 zlib-1.3.1.tar.gz
   cp "$DL/SDL2-2.30.12.tar.gz" "$DL/zlib-1.3.1.tar.gz" "$ORIGIN_BUILD/src/"
   [ -e "$ORIGIN_BUILD/tizen/sysroot" ] || ln -s "$s" "$ORIGIN_BUILD/tizen/sysroot"
   for f in usr/include/EGL/egl.h usr/include/GLES2/gl2.h usr/include/curl/curl.h usr/include/pulse/pulseaudio.h usr/lib/libGLESv2.so usr/lib/pkgconfig/libpulse.pc; do
