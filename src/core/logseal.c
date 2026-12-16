@@ -1,7 +1,7 @@
-/* Log text scrubbing and sealing, the same rules as the web app's helper so a bundle from either opens with
-   the same tool. The patterns are those regular expressions written out by hand, pass after pass in the same
-   order, with their exact matching rules (greedy runs, word boundaries on ASCII letters, digits and '_',
-   lengths counted in UTF-16 units, JavaScript's whitespace set). */
+/* Log text scrubbing and sealing. The scrubbing follows the web app's helper rule for rule. The patterns are those
+   regular expressions written out by hand, pass after pass in the same order, with their exact matching rules (greedy
+   runs, word boundaries on ASCII letters, digits and '_', lengths counted in UTF-16 units, JavaScript's whitespace
+   set). */
 #include "core/logseal.h"
 #include "sbcrypto.h"
 #include "uecc/uECC.h"
@@ -529,28 +529,44 @@ size_t logseal_unb64(const char *s, unsigned char *out, size_t cap) {
   }
   return n;
 }
-char *logseal_seal(const char *code, const unsigned char devPub[65], const char *text, size_t len) {
+/* ---- the recipients: src/core/logkeys.inc, one reviewed line per person who may read shared logs ---- */
+#define LOGKEY(pub, who) { pub, who },
+static const struct {
+  const char *pub, *who;
+} KEYS[] = {
+#include "core/logkeys.inc"
+};
+#define NKEYS (sizeof KEYS / sizeof KEYS[0])
+typedef char logkeys_fit_the_page[NKEYS <= LOGSEAL_MAX_RECIPIENTS ? 1 : -1];
+size_t logkeys_count(void) {
+  return NKEYS;
+}
+int logkeys_get(size_t i, unsigned char pub[65], const char **who) {
+  if (i >= NKEYS)
+    return 0;
+  if (who)
+    *who = KEYS[i].who;
+  return logseal_unb64(KEYS[i].pub, pub, 65) == 65 && strlen(KEYS[i].pub) == 88 && pub[0] == 4 &&
+         uECC_valid_public_key(pub + 1, uECC_secp256r1());
+}
+size_t logkeys_load(unsigned char (*pubs)[65], size_t cap) {
+  size_t n = 0;
+  for (size_t i = 0; i < NKEYS && n < cap; i++)
+    if (logkeys_get(i, pubs[n], NULL))
+      n++;
+  return n;
+}
+
+/* ---- the seal: one content key for the text, wrapped once for each recipient ---- */
+#define WRAP 64 /* per recipient: key id (4) | iv (12) | wrapped content key (32) | tag (16) */
+char *logseal_seal(const char *code, const unsigned char (*pubs)[65], size_t nr, const char *text, size_t len) {
+  if (!nr || nr > LOGSEAL_MAX_RECIPIENTS || strlen(code) > 16)
+    return NULL;
   const struct uECC_Curve_t *cv = uECC_secp256r1();
   uECC_set_rng(ecc_rng);
-  if (devPub[0] != 4 || !uECC_valid_public_key(devPub + 1, cv))
-    return NULL;
-  uint8_t eph[65], priv[32], shared[32];
-  eph[0] = 4;
-  if (!uECC_make_key(eph + 1, priv, cv) || !uECC_shared_secret(devPub + 1, priv, shared, cv))
-    return NULL;
-  char pre[64];
-  int pl = snprintf(pre, sizeof pre, "stremioorigin-logs-v1|%s|", code);
-  size_t kl = (size_t)pl + 65 + 32;
-  uint8_t *km = malloc(kl), key[32];
-  if (!km)
-    return NULL;
-  memcpy(km, pre, (size_t)pl);
-  memcpy(km + pl, eph, 65);
-  memcpy(km + pl + 65, shared, 32);
-  sbc_sha256(km, kl, key);
-  free(km);
-  memset(priv, 0, sizeof priv);
-  memset(shared, 0, sizeof shared);
+  for (size_t r = 0; r < nr; r++)
+    if (pubs[r][0] != 4 || !uECC_valid_public_key(pubs[r] + 1, cv))
+      return NULL;
   size_t gl;
   unsigned char *gz = gzip_of(text, len, &gl);
   if (!gz)
@@ -579,26 +595,57 @@ char *logseal_seal(const char *code, const unsigned char devPub[65], const char 
     if (!gz)
       return NULL;
   }
-  size_t n = 4 + 65 + 12 + 16 + gl;
+  size_t hl = 5 + 65 + WRAP * nr, n = hl + 12 + 16 + gl;
   unsigned char *out = malloc(n);
   if (!out) {
     free(gz);
-    memset(key, 0, sizeof key);
     return NULL;
   }
-  memcpy(out, "SBL3", 4);
-  memcpy(out + 4, eph, 65);
-  if (!rnd(out + 69, 12)) {
-    free(gz);
-    free(out);
-    return NULL;
+  uint8_t priv[32], cek[32], kek[32], shared[32], h[32];
+  char *r = NULL;
+  size_t prl = strlen(code) + 40, aadl = 5 + strlen(code) + 1 + hl + 1;
+  char *pre = malloc(prl + 65 + 65 + 32);
+  uint8_t *aad = malloc(aadl);
+  if (!pre || !aad)
+    goto done;
+  memcpy(out, "SBL4", 4);
+  out[4] = (unsigned char)nr;
+  out[5] = 4;
+  if (!uECC_make_key(out + 6, priv, cv) || !rnd(cek, 32))
+    goto done;
+  for (size_t i = 0; i < nr; i++) {
+    unsigned char *w = out + 70 + WRAP * i;
+    if (!uECC_shared_secret(pubs[i] + 1, priv, shared, cv))
+      goto done;
+    int pl = snprintf(pre, prl, "stremioorigin-logs-v2|%s|", code);
+    memcpy(pre + pl, out + 5, 65); /* the one-time key, then this recipient's key, then the shared secret */
+    memcpy(pre + pl + 65, pubs[i], 65);
+    memcpy(pre + pl + 130, shared, 32);
+    sbc_sha256(pre, (size_t)pl + 162, kek);
+    sbc_sha256(pubs[i], 65, h);
+    memcpy(w, h, 4);
+    if (!rnd(w + 4, 12))
+      goto done;
+    char wa[32]; /* "SBL4w|" and a code of at most 16 characters */
+    int wl = snprintf(wa, sizeof wa, "SBL4w|%s", code);
+    if (wl < 0 || (size_t)wl >= sizeof wa)
+      goto done;
+    sbc_gcm_encrypt(kek, 256, w + 4, (const uint8_t *)wa, (size_t)wl, cek, 32, w + 16, w + 48);
   }
-  char aad[16];
-  int al = snprintf(aad, sizeof aad, "SBL3|%s", code);
-  sbc_gcm_encrypt(key, 256, out + 69, (const uint8_t *)aad, (size_t)al, gz, gl, out + 97, out + 81);
-  memset(key, 0, sizeof key);
+  if (!rnd(out + hl, 12))
+    goto done;
+  int al = snprintf((char *)aad, aadl, "SBL4|%s|", code);
+  memcpy(aad + al, out, hl); /* the whole header is signed: no recipient can be added, dropped or swapped */
+  sbc_gcm_encrypt(cek, 256, out + hl, aad, (size_t)al + hl, gz, gl, out + hl + 28, out + hl + 12);
+  r = b64(out, n);
+done:
+  memset(priv, 0, sizeof priv);
+  memset(cek, 0, sizeof cek);
+  memset(kek, 0, sizeof kek);
+  memset(shared, 0, sizeof shared);
+  free(pre);
+  free(aad);
   free(gz);
-  char *r = b64(out, n);
   free(out);
   return r;
 }
