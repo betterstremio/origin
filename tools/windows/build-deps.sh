@@ -17,12 +17,13 @@ SRC="$WB/src"; O="$WB/deps"; mkdir -p "$SRC" "$O/include" "$O/lib" "$O/bin"
 fetch() { # "url [mirror...]" sha256 file: the next address when one fails or gives another file
   local u
   [ -f "$SRC/$3" ] && echo "$2  $SRC/$3" | sha256sum -c - >/dev/null && return
+  rm -f "$SRC/$3"
   for u in $1; do
-    rm -f "$SRC/$3"
-    curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 -o "$SRC/$3" "$u" && echo "$2  $SRC/$3" | sha256sum -c - >/dev/null &&
-      return
+    curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 -o "$SRC/$3.part" "$u" &&
+      echo "$2  $SRC/$3.part" | sha256sum -c - >/dev/null && { mv "$SRC/$3.part" "$SRC/$3"; return; }
     echo "$3: $u failed or does not match its checksum" >&2
   done
+  rm -f "$SRC/$3.part"
   echo "checksum mismatch: $3"
   exit 1
 }
