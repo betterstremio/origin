@@ -20,18 +20,38 @@ ok('node tool: a 16-character code', run('key3.txt', '0123456789abcdef', path.jo
 var pg = fs.readFileSync(p4, 'utf8'), wrapped = path.join(dir, 'wrapped.txt');
 fs.writeFileSync(wrapped, 'sbl 5NKM\n' + pg.replace(/(.{60})/g, '$1\n') + '\n');
 ok('node tool: a wrapped page opens', run('key3.txt', '5NKM', wrapped) === text);
+var wrapped160 = path.join(dir, 'wrapped160.txt'); // longer lines than the shortest page (97 bytes, 130 characters)
+fs.writeFileSync(wrapped160, 'sbl 5NKM\n' + pg.replace(/(.{160})/g, '$1\n') + '\n');
+ok('node tool: a page wrapped at 160 columns opens', run('key1.txt', '5NKM', wrapped160) === text);
+var unpadded = pg.replace(/=+$/, ''), footer = path.join(dir, 'footer.txt'); // (no '=' to end the page: the next word could be taken for it)
+fs.writeFileSync(footer, 'sbl 5NKM\n' + unpadded.replace(/(.{60})/g, '$1\n') + '\nThanks\n\nlater text\n');
+ok('node tool: a wrapped page with a word under it opens', run('key2.txt', '5NKM', footer) === text);
+var spaced = path.join(dir, 'spaced.txt');
+fs.writeFileSync(spaced, pg.replace(/(.{76})/g, '$1\n\n').replace(/^(.{40})/, '$1 '));
+ok('node tool: blank lines and a space inside the page', run('key3.txt', '5NKM', spaced) === text);
+var split4 = path.join(dir, 'split4.txt');
+fs.writeFileSync(split4, 'sbl 5NKM\n' + pg.slice(0, 4) + '\n' + pg.slice(4, 5) + ' ' + pg.slice(5));
+ok('node tool: a line break inside the "U0JM" that starts the page', run('key1.txt', '5NKM', split4) === text);
 // a changed byte
 var raw = Buffer.from(pg, 'base64'), bad = path.join(dir, 'bad.txt'); raw[raw.length - 5] ^= 1; fs.writeFileSync(bad, raw.toString('base64'));
 ok('node tool: a changed page is refused', run('key1.txt', '5NKM', bad) === null);
 // the first format, made with node's crypto
-var dev = crypto.createECDH('prime256v1'); dev.generateKeys();
-var eph = crypto.createECDH('prime256v1'); eph.generateKeys();
-var k = crypto.createHash('sha256').update('stremioorigin-logs-v1|K7M2|').update(eph.getPublicKey()).update(eph.computeSecret(dev.getPublicKey())).digest();
-var iv = crypto.randomBytes(12), c = crypto.createCipheriv('aes-256-gcm', k, iv); c.setAAD(Buffer.from('SBL3|K7M2'));
-var ct = Buffer.concat([c.update(zlib.gzipSync(text)), c.final()]);
-fs.writeFileSync(path.join(dir, 'old.txt'), Buffer.concat([Buffer.from('SBL3'), eph.getPublicKey(), iv, c.getAuthTag(), ct]).toString('base64'));
+function sealOld(pub, code) {
+  var eph = crypto.createECDH('prime256v1'); eph.generateKeys();
+  var k = crypto.createHash('sha256').update('stremioorigin-logs-v1|' + code + '|').update(eph.getPublicKey()).update(eph.computeSecret(pub)).digest();
+  var iv = crypto.randomBytes(12), c = crypto.createCipheriv('aes-256-gcm', k, iv); c.setAAD(Buffer.from('SBL3|' + code));
+  var ct = Buffer.concat([c.update(zlib.gzipSync(text)), c.final()]);
+  return Buffer.concat([Buffer.from('SBL3'), eph.getPublicKey(), iv, c.getAuthTag(), ct]).toString('base64');
+}
+var dev = crypto.createECDH('prime256v1'); dev.setPrivateKey(Buffer.concat([Buffer.from([1]), crypto.randomBytes(31)])); // (32 bytes: the hex and PEM forms below need them)
+fs.writeFileSync(path.join(dir, 'old.txt'), sealOld(dev.getPublicKey(), 'K7M2'));
 fs.writeFileSync(path.join(dir, 'oldkey.txt'), dev.getPrivateKey('base64'));
 ok('node tool: a first-format page made by node opens', run('oldkey.txt', 'K7M2', path.join(dir, 'old.txt')) === text);
+// node writes a private key with a leading zero byte as 31 bytes (1 key in 256): such a key file still opens its logs
+var short = crypto.createECDH('prime256v1'); short.setPrivateKey(Buffer.concat([Buffer.from([0, 1]), crypto.randomBytes(30)]));
+fs.writeFileSync(path.join(dir, 'short.txt'), sealOld(short.getPublicKey(), 'Z3RO'));
+fs.writeFileSync(path.join(dir, 'shortkey.txt'), short.getPrivateKey('base64'));
+ok('node tool: a key file with its leading zero dropped opens', short.getPrivateKey().length === 31 && run('shortkey.txt', 'Z3RO', path.join(dir, 'short.txt')) === text);
 // key file forms: hex and PEM
 fs.writeFileSync(path.join(dir, 'oldkey.hex'), dev.getPrivateKey('hex') + '\n');
 var der = Buffer.concat([Buffer.from('308187020100301306072a8648ce3d020106082a8648ce3d030107046d306b0201010420', 'hex'), dev.getPrivateKey(), Buffer.from('a144034200', 'hex'), dev.getPublicKey()]);
@@ -43,6 +63,7 @@ var gen = path.join(__dirname, '../../tools/logkey-gen.js'), kf = path.join(dir,
 var g1 = cp.spawnSync('node', [gen, kf, 'octocat'], { encoding: 'utf8' }), g2 = cp.spawnSync('node', [gen, kf, 'octocat'], { encoding: 'utf8' });
 ok('keygen: a line for logkeys.inc', /^LOGKEY\("[A-Za-z0-9+\/]{87}=", "octocat"\)\n$/.test(g1.stdout) && g1.status === 0);
 ok('keygen: the same key again, not overwritten', g1.stdout === g2.stdout && g2.status === 0);
+ok('keygen: the private key is 32 bytes', Buffer.from(fs.readFileSync(kf, 'utf8').trim(), 'base64').length === 32);
 ok('keygen: private key readable by its owner only', process.platform === 'win32' || (fs.statSync(kf).mode & 0o077) === 0);
 ok('keygen: a bad name is refused', cp.spawnSync('node', [gen, path.join(dir, 'x.key'), 'a b"c'], { encoding: 'utf8' }).status === 2);
 console.log(fails ? '\n' + fails + ' FAILED' : '\nall ok'); process.exit(fails ? 1 : 0);

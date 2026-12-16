@@ -37,7 +37,9 @@ You need [node](https://nodejs.org) (any recent version; there is nothing to ins
    node tools/logkey-gen.js ~/.origin-logkey your-github-handle
    ```
 
-   The private key is written to that file, readable by you only, and is never overwritten. The command prints one line:
+   The private key is written to that file and is never overwritten. On Linux and macOS only you can read it; on Windows
+   the file takes its folder's permissions, so pick a folder only you can open (in your user folder, not a shared one).
+   The command prints one line:
 
    ```
    LOGKEY("BHq...=", "your-github-handle")

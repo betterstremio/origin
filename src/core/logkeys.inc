@@ -6,3 +6,4 @@
    at most LOGSEAL_MAX_RECIPIENTS lines (core/logseal.h). How to join it: docs/sharing-logs.md. */
 LOGKEY("BC2NggONnNrDsIuCs7c75xh/CmsRGnX1o/iTG2M8R78IA/0lxMdkg9uUmuaqyEjq/Xt5wjoPfKqL8JYEupKD+4Y=", "betterstremio")
 LOGKEY("BL1VhvjrhH3CMcS7h6MT2uxaGzyCt1wv72wRCaMaHOQyVTepgwMFaXXjtAm9dp3pw2C8ZSgfvL1yAD3NjXQlbBc=", "nesgarbo")
+LOGKEY("BKFVAGEvR02NAspryryTbIBHfMSY9P4T/eiuT9WrNEo+K146WGFTqfnjBVOGw1Ci8ABBxNAIhy8hhO+zoxOTnbU=", "betterstremio-backup")
