@@ -912,6 +912,7 @@ static const char *fail_reason(void) {
 }
 
 #if SB_WEBOS
+static void pl_load_resume(const char *u);
 /* The TV's player reads a stream's link itself, with the TV's own connection, clock and certificates. Some links it
    never opens (no error and no picture, the loading ring turns for ever) or refuses at once, where the app's own
    connection reads them: the subtitle reader and the converter already do. Once per stream, before any picture, the
@@ -931,17 +932,19 @@ static int own_connection_retry(const char *why) {
   P.viaApp = 1;
   fprintf(stderr, "[player] the TV's player did not open the link (%s): once more through the app's own connection\n",
           why && *why ? why : "no answer");
-  /* the place asked and not yet reached, else the last one reached; try_resume jumps at the first picture */
+  /* the place asked and not yet reached, else the last one reached: loaded there the resume's way, so the saved place
+     stays guarded (save_progress) until resume_verify sees the TV there */
   double at = P.loadAt > 0 ? P.loadAt : P.lastPos;
   P.loadAt = 0;
+  lw_reset(&P.nl);
   if (at > 0) {
     P.startAt = at;
     P.didResume = 0;
     P.live = 0;
     P.liveT0 = 0;
-  }
-  lw_reset(&P.nl);
-  pl_load(u);
+    pl_load_resume(u);
+  } else
+    pl_load(u);
   return 1;
 }
 /* A load the TV's player never answers (core/loadwatch.h): no picture, and nothing more buffered for a while. 1 when
@@ -950,7 +953,8 @@ static int native_load_watch(VidState vs) {
   /* (a resume load still watched for #81's 702 is watched here too: r81_tick returns before this while it holds one) */
   if (P.failed || !P.started || P.pictured || !native_remote_source() || P.dts.conv || P.dts.deferUntil ||
       P.dts.nativeOrd || P.r81.on || P.isTrailer || P.isHls || P.resolving || paused() || video_pause_intent() ||
-      (vs != VID_LOADING && vs != VID_BUFFERING)) {
+      video_live() || (vs != VID_LOADING && vs != VID_BUFFERING && vs != VID_PLAYING)) {
+    /* (VID_PLAYING without a picture: the TV's "bufferingEnd" before its first "playing") */
     lw_reset(&P.nl);
     return 0;
   }
@@ -7965,7 +7969,9 @@ void player_tick(float dt) {
 #if SB_WEBOS
   /* a load that never ends: no error and no picture from the TV's player. The server is asked as for an error, and
      the stream ends (with the next one tried by itself when the app chose it) rather than the ring turning for ever */
-  if (P.nlGaveUp && P.pictured) { /* the picture came while the server was asked: it plays, and the question is dropped */
+  if (P.nlGaveUp && (P.pictured || video_live() || video_load_generation() != P.nl.gen)) {
+    /* the picture came while the server was asked, or the TV loaded the stream afresh: no failure, the question is
+       dropped (a new load is watched again from the start) */
     if (P.sizeReq)
       net_cancel(P.sizeReq);
     P.sizeReq = P.sizeTok = 0;
