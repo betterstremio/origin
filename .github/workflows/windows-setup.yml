@@ -1,0 +1,31 @@
+# The Windows setup's script (packaging/windows/installer.nsi) and its file list (manifest.sh) built by makensis on a
+# pull request that changes them, with placeholder files instead of the app (tools/ci/win-installer.sh). Otherwise only
+# the release workflow would compile them. No secrets, no network beyond the apt packages.
+name: Windows setup
+
+on:
+  pull_request:
+    paths:
+      - "packaging/windows/**"
+      - "tools/ci/win-installer.sh"
+      - ".github/workflows/windows-setup.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-setup-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  nsis:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: NSIS
+        run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends nsis
+      - name: The setup, with placeholder files
+        run: bash tools/ci/win-installer.sh

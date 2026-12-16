@@ -2,7 +2,7 @@
 
 <p align="center">A fast, native app for your Stremio and Nuvio accounts and addons, written in C.<br>For LG webOS TVs, Android TV, Google TV, Fire TV, Android phones (beta), Windows, Macs (beta) and Samsung TVs (preview).</p>
 
-<p align="center"><a href="https://github.com/betterstremio/origin/releases/latest"><b>Download</b></a> · <a href="https://betterstremio.github.io/">Website</a> · <a href="docs/releases/3.0.0.md">What's new in 3.0.0</a> · <a href="https://github.com/betterstremio/origin/issues">Issues</a> · <a href="docs/code-signing-policy.md">Code signing policy</a> · <a href="docs/privacy.md">Privacy</a></p>
+<p align="center"><a href="https://github.com/betterstremio/origin/releases/latest"><b>Download</b></a> · <a href="https://betterstremio.github.io/">Website</a> · <a href="docs/releases/3.2.1.md">What's new in 3.2.1</a> · <a href="https://github.com/betterstremio/origin/issues">Issues</a> · <a href="docs/code-signing-policy.md">Code signing policy</a> · <a href="docs/privacy.md">Privacy</a></p>
 
 ![Home, with the top bar, a billboard and Continue Watching](docs/shots/home.jpg)
 
@@ -200,7 +200,7 @@ Reports are welcome, with your device and system version: [Issues](https://githu
 - Recommendations are worked out on your device. It asks TMDB about titles in your library, using your key.
 - Previews from IMDb look up clips on IMDb. When IMDb has none, Origin can fall back to a trailer and ask matching addons for the title's details. Only the optional "The title itself" preview asks your addons for stream links, for the card you rest on and the next one.
 - To find the next episode, Continue Watching can request episode lists for recently watched series from matching addons in the background. For IMDb titles, it may also ask Cinemeta.
-- Logs stay on the device. Sharing them is your choice: the app seals them and shows a short code.
+- Logs stay on the device. Sharing them is your choice: the app seals them so only the maintainers and contributors listed in the repository can read them, and shows a short code ([who can read them, and how to join](docs/sharing-logs.md)).
 - Origin checks for a new version about eight seconds after it starts, once it is idle, and then about every 6 hours, on the project's website or GitHub. Like any request, it shows your IP address and the app's version, but nothing about your account or what you watch. Turn it off with "Check for updates automatically" in Settings > About, or in the Windows setup.
 
 Every request the app makes, and who receives it: [Privacy](docs/privacy.md).
