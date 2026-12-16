@@ -5,10 +5,11 @@
 
 #define SHEET RGB(0x16, 0x14, 0x1d)
 /* a texture drawn over the whole of a target (layout units cover its width; its height follows its aspect) */
-static void into(GfxTarget *dst, uint32_t clear, GLuint tex, float u0, float v0, float u1, float v1, uint32_t tint) {
-  gfx_target_begin(dst, clear);
+static int into(GfxTarget *dst, uint32_t clear, GLuint tex, float u0, float v0, float u1, float v1, uint32_t tint) {
+  int ok = gfx_target_begin(dst, clear);
   gfx_image(tex, 0, 0, SB_W, dst->h * SB_W / dst->w, 0, tint, u0, v0, u1, v1);
   gfx_target_end();
+  return ok;
 }
 /* noise, 128 x 128, alpha only: made once */
 static GLuint grain_tex(void) {
@@ -63,7 +64,7 @@ void sglass_bake(SGlass *g, float x, float y, float w, float h) {
      gaussian three times over (wider each time: a soft, round blur, never blocky). The steps' targets are kept between
      bakes: making framebuffers cost a quarter of a second on the TV */
   static GfxTarget s[3];
-  int ns = 0;
+  int ns = 0, ok = 1; /* (ok: no pass refused by gfx_target_begin) */
   if (src && alpha > 0.05f) {
     int bw = (W + 1) / 2, bh = (H + 1) / 2; /* blurred at an eighth of the sheet: frosted, not just softened */
     int sw[3] = { W, bw, bw }, sh[3] = { H, bh, bh };
@@ -77,7 +78,7 @@ void sglass_bake(SGlass *g, float x, float y, float w, float h) {
       float u0 = x / SB_W, u1 = (x + w) / SB_W, v0 = 1 - y / SB_H,
             v1 = 1 - (y + h) / SB_H; /* the baked backdrop is upside down */
       if (live) { /* what is under the sheet, drawn at a quarter of its size: the region scaled to fill the target */
-        gfx_target_begin(&s[0], SHEET);
+        ok &= gfx_target_begin(&s[0], SHEET);
         float sc = SB_W / w;
         gfx_scale_push(sc, sc, 0, 0);
         gfx_offset_push(-x, -y);
@@ -86,18 +87,18 @@ void sglass_bake(SGlass *g, float x, float y, float w, float h) {
         gfx_scale_pop();
         gfx_target_end();
       } else
-        into(&s[0], SHEET, src, clampf(u0, 0, 1), clampf(v0, 0, 1), clampf(u1, 0, 1), clampf(v1, 0, 1), WHITE_A(255));
-      into(&s[1], SHEET, s[0].tex, 0, 1, 1, 0, WHITE_A(255));
+        ok &= into(&s[0], SHEET, src, clampf(u0, 0, 1), clampf(v0, 0, 1), clampf(u1, 0, 1), clampf(v1, 0, 1), WHITE_A(255));
+      ok &= into(&s[1], SHEET, s[0].tex, 0, 1, 1, 0, WHITE_A(255));
       static const float spread[4] = { 1.0f, 1.4f, 1.8f,
                                        2.6f }; /* four widening passes: round and even, no ghost of the shapes */
       for (int i = 0; i < 4; i++) {
-        gfx_blur_pass(&s[2], s[1].tex, bw, bh, 0, spread[i]);
-        gfx_blur_pass(&s[1], s[2].tex, bw, bh, 1, spread[i]);
+        ok &= gfx_blur_pass(&s[2], s[1].tex, bw, bh, 0, spread[i]);
+        ok &= gfx_blur_pass(&s[1], s[2].tex, bw, bh, 1, spread[i]);
       }
     }
   }
   float LH = FH * SB_W / FW; /* the target's height in layout units */
-  gfx_target_begin(&g->t, SHEET);
+  ok &= gfx_target_begin(&g->t, SHEET);
   if (ns == 3)
     gfx_image(s[1].tex, 0, 0, SB_W, LH, 0, WHITE_A((int)(255 * alpha)), 0, 1, 1, 0);
   /* a dark neutral tint, the accent faint at the edges, a light sheen at the top */
@@ -123,6 +124,8 @@ void sglass_bake(SGlass *g, float x, float y, float w, float h) {
       }
   }
   gfx_target_end();
+  if (!ok)
+    return; /* (no glass this time: the sheet is drawn without it) */
   g->ok = 1;
   tween_to(&g->a, 1, 0.3f, EASE_IN_OUT);
   static int slowLog = -1;
