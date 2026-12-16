@@ -1,0 +1,20 @@
+{
+  "Off on this computer only": "Wyłączony tylko na tym komputerze",
+  "Off on this device only": "Wyłączony tylko na tym urządzeniu",
+  "Play picks a stream for this computer and your internet speed": "Odtwórz wybiera źródło dopasowane do tego komputera i Twojej prędkości internetu",
+  "Play starts the best stream for this device and your internet speed": "Odtwórz uruchamia najlepszy strumień dla tego urządzenia i prędkości internetu",
+  "For debugging: this computer's log can be read from your home network while this is on": "Do debugowania: log tego komputera można czytać z Twojej sieci domowej, gdy ta opcja jest włączona",
+  "For debugging: this device's log can be read from your home network while this is on": "Do debugowania: log tego urządzenia można czytać z Twojej sieci domowej, gdy ta opcja jest włączona",
+  "The video format isn’t supported by this computer": "Ten komputer nie obsługuje tego formatu wideo",
+  "No stream suits this computer. Pick one from the list": "Żaden strumień nie pasuje do tego komputera. Wybierz z listy",
+  "No stream suits this device. Pick one from the list": "Żaden strumień nie pasuje do tego urządzenia. Wybierz z listy",
+  "Best fit for this computer": "Najlepszy dla tego komputera",
+  "Above your screen’s {r}": "Powyżej {r} twojego ekranu",
+  "DTS sound: this computer can’t play it": "Dźwięk DTS: ten komputer go nie odtworzy",
+  "DTS sound: this device can’t play it": "Dźwięk DTS: to urządzenie go nie odtworzy",
+  "Your computer": "Twój komputer",
+  "Your device": "Twoje urządzenie",
+  "Their picture is converted on this computer so it shows in Dolby Vision, not HDR10": "Ich obraz jest przetwarzany na tym komputerze, aby wyświetlał się w Dolby Vision, a nie w HDR10",
+  "Their picture is converted on this device so it shows in Dolby Vision, not HDR10": "Ich obraz jest przetwarzany na tym urządzeniu, aby wyświetlał się w Dolby Vision, a nie w HDR10",
+  "Try remuxing when the screen does not report HDR": "Spróbuj remuxu, gdy ekran nie zgłasza HDR"
+}

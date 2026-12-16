@@ -1276,7 +1276,7 @@ static int only_codes(const char *out[16], char sig[96]) {
   if (strcmp(store_get("streamOnly", "all"), "custom"))
     return 0;
   const cJSON *list = store_node("streamOnlyLangs"), *e;
-  cJSON_ArrayForEach(e, cJSON_IsArray(list) ? list : NULL) {
+  cJSON_ArrayForEach(e, (cJSON_IsArray(list) ? list : NULL)) {
     if (!cJSON_IsString(e) || !e->valuestring[0] || n >= 16 || !best_lang_known(e->valuestring))
       continue; /* (a code saved before the picker listed only the known ones filters nothing: it is skipped) */
     out[n++] = e->valuestring;

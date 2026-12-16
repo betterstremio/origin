@@ -3,6 +3,7 @@
 #ifndef SB_STORE_H
 #define SB_STORE_H
 #include "cJSON.h"
+#include <stddef.h>
 
 void store_init(const char *dataDir);
 /* string / number values under the top-level object (settings and the like) */
@@ -14,6 +15,7 @@ int store_set_node(const char *key, cJSON *node); /* takes ownership; 0: no memo
 cJSON *store_branch(const char *key, int array); /* the array (or object) under key, made if missing; NULL: no memory */
 void store_remove(const char *key);
 unsigned store_serial(void); /* bumps on every change: a value read once stays good while it holds */
+int store_write_atomic(const char *path, const void *data, size_t len);
 int store_flush(void); /* persists the latest state, including queued saves; 0 on failure */
 void store_pump(void); /* writes a little after the last change; call per frame */
 
@@ -41,5 +43,6 @@ const char *store_data_dir(void);
    The old data is written by a thread; the new one is read here (a deliberate switch, a few ms) */
 void store_scope_swap(const char *from, const char *to, const char *const *keys, int n);
 void store_scope_forget(const char *prefix); /* removes every acct/ file starting with prefix */
-void store_forget_copies(void); /* a sign-out: removes state.json.bak, .corrupt and .unreadable (they keep the sign-in key) */
+int store_sign_out(void); /* flush the signed-out state and retire recovery files */
+int store_forget_copies(void); /* a sign-out: removes state.json.bak, .corrupt and .unreadable (they keep the sign-in key) */
 #endif

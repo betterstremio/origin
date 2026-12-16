@@ -1,0 +1,20 @@
+{
+  "Off on this computer only": "Désactivé sur cet ordinateur uniquement",
+  "Off on this device only": "Désactivé sur cet appareil uniquement",
+  "Play picks a stream for this computer and your internet speed": "Lecture choisit une source adaptée à cet ordinateur et à votre débit internet",
+  "Play starts the best stream for this device and your internet speed": "Lecture lance le meilleur flux pour cet appareil et votre débit",
+  "For debugging: this computer's log can be read from your home network while this is on": "Pour le débogage : le journal de cet ordinateur peut être lu depuis votre réseau domestique tant que ceci est activé",
+  "For debugging: this device's log can be read from your home network while this is on": "Pour le débogage : le journal de cet appareil peut être lu depuis votre réseau domestique tant que ceci est activé",
+  "The video format isn’t supported by this computer": "Le format vidéo n’est pas pris en charge par cet ordinateur",
+  "No stream suits this computer. Pick one from the list": "Aucun flux ne convient à cet ordinateur. Choisissez-en un dans la liste",
+  "No stream suits this device. Pick one from the list": "Aucun flux ne convient à cet appareil. Choisissez-en un dans la liste",
+  "Best fit for this computer": "Le plus adapté à cet ordinateur",
+  "Above your screen’s {r}": "Au-delà du {r} de votre écran",
+  "DTS sound: this computer can’t play it": "Son DTS : cet ordinateur ne peut pas le lire",
+  "DTS sound: this device can’t play it": "Son DTS : cet appareil ne peut pas le lire",
+  "Your computer": "Votre ordinateur",
+  "Your device": "Votre appareil",
+  "Their picture is converted on this computer so it shows in Dolby Vision, not HDR10": "Leur image est convertie sur cet ordinateur pour s’afficher en Dolby Vision, et non en HDR10",
+  "Their picture is converted on this device so it shows in Dolby Vision, not HDR10": "Leur image est convertie sur cet appareil pour s’afficher en Dolby Vision, et non en HDR10",
+  "Try remuxing when the screen does not report HDR": "Essayer le remuxage quand l’écran ne signale pas le HDR"
+}

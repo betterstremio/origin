@@ -49,14 +49,13 @@ case "$TARGET" in
   webos) ZT="-target arm-linux-gnueabi.${GLIBC:-2.17} -mcpu=cortex_a9-neon -mfloat-abi=softfp"; OUT="${ENGINE_OUT:-$ROOT/build/webos/libsbengine.so}"; SYS=Linux; PROC=arm ;;   # soft-float ABI like the app; this compiler drops NEON from the assembler there, so libtorrent takes its portable paths
   tizen) ZT="-target arm-linux-gnueabi.2.24 -mcpu=cortex_a9-neon -mfloat-abi=softfp"; OUT="$BUILD_ROOT/tizen/libsbengine.so"; SYS=Linux; PROC=arm ;;
   mac)   ZT=""; OUT="$ROOT/build/mac$MSUF/libsbengine.dylib"; SYS=Darwin; PROC="${MAC_ARCH/arm64/aarch64}"; ESUF="$MSUF" ;;
-  android-*) ABI="${TARGET#android-}"; OUT="${ENGINE_OUT:-$AB/engine/$ABI/libsbengine.so}"; NDK="${NDK:-$HOME/android-sdk/ndk/27.2.12479018}"; API="${API:-24}" ;;   # arm64-v8a, armeabi-v7a, x86 (the emulator)
+  android-*) ABI="${TARGET#android-}"; OUT="${ENGINE_OUT:-$AB/engine/$ABI/libsbengine.so}"; source "$ROOT/tools/android/ndk.sh" ;;   # arm64-v8a, armeabi-v7a, x86 (the emulator)
   windows) OUT="${ENGINE_OUT:-${WB:-$HOME/wbuild}/engine/libsbengine.dll}"; SYS=Windows; PROC=x86_64 ;;   # mingw-w64 (posix threads), as the app
   *) echo "unknown target $TARGET"; exit 1 ;;
 esac
 TC="$W/tc-$TARGET${ESUF:-}"; mkdir -p "$TC"
 if [[ "$TARGET" == android-* ]]; then   # the NDK's own toolchain file; its clang links the library
   case "$ABI" in arm64-v8a) TRIPLE=aarch64-linux-android;; armeabi-v7a) TRIPLE=armv7a-linux-androideabi;; x86) TRIPLE=i686-linux-android;; x86_64) TRIPLE=x86_64-linux-android;; *) echo "unknown ABI $ABI"; exit 1;; esac
-  NDKBIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
   printf '#!/bin/sh
 exec "%s" --target=%s%s "$@"
 ' "$NDKBIN/clang++" "$TRIPLE" "$API" > "$TC/c++"; chmod 755 "$TC/c++"
