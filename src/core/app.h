@@ -223,6 +223,7 @@ void app_pointer_wheel(float dx, float dy);
 void app_pointer_wheel_at(float dx, float dy, float x, float y, int shift);
 void app_pointer_leave(void);
 #endif
+void app_pointer_rest(void);
 void app_pointer_system(int show); /* the TV showed / hid its cursor */
 int app_pointer_menu(float x, float y); /* a desktop's right button: the card menu there (1), or nothing to show (0) */
 void app_menu_key(void); /* the keyboard's menu key: the focused card's menu */

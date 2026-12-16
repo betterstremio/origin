@@ -568,7 +568,9 @@ public class MainActivity extends SDLActivity {
                     if (t == Display.HdrCapabilities.HDR_TYPE_DOLBY_VISION) dv = 1; }
                 Scan sc = cachedScan(a);
                 if (sc.av1) av1 = 1; if (sc.dts) dts = 1; if (sc.truehd) truehd = 1; if (sc.ac3) ac3 = 1; if (sc.eac3) eac3 = 1;
-                if (sc.dvCodec && dv == 0 && hdr == 1) dv = 1;
+                // Dolby Vision counts only when the screen reports it: a box's Dolby Vision decoder on an HDR10-only TV (Mi Box S 2nd gen,
+                // other Amlogic boxes) ranked Dolby Vision 5 streams first, and those have no HDR10 picture to fall back on
+                if (sc.dvCodec && dv == 0) Log.i(TAG, "a Dolby Vision decoder, a screen without it: Dolby Vision not counted");
                 // 4K counts only when a decoder takes it too (some boxes put out 4K but decode 1080p only)
                 if (maxRes == 2160 && !sc.dec4k) { maxRes = 1080; Log.i(TAG, "the screen takes 4K, no decoder does: 1080p"); }
                 androidx.media3.exoplayer.audio.AudioCapabilities ac = androidx.media3.exoplayer.audio.AudioCapabilities.getCapabilities(a);
