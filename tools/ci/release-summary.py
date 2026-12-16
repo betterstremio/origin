@@ -32,7 +32,7 @@ def hosts(revision):
     return found
 
 
-previous = next(
+previous = os.environ.get("RELEASE_PREVIOUS_TAG") or next(
     (
         tag
         for tag in git(
