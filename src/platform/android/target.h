@@ -3,6 +3,7 @@
 #ifndef SB_TARGET_H
 #define SB_TARGET_H
 #define SB_SEARCH_IME 1
+#define SB_NATIVE_KEYBOARD 1 /* a TV's input method types the fields, not the drawn keyboard (a phone: form.h) */
 #if defined(__aarch64__)
 #define SB_PKG_KIND "_android-arm64.apk"
 #elif defined(__arm__)
