@@ -70,9 +70,11 @@ static char *read_all(const char *p, size_t *len) {
 }
 static int write_file(const char *p, const void *data, size_t len, int durable) {
   static unsigned seq;
-  char tmp[1240];
-  snprintf(tmp, sizeof tmp, "%s.%u.tmp", p,
+  char tmp[1400];
+  int count = snprintf(tmp, sizeof tmp, "%s.%u.tmp", p,
            __sync_add_and_fetch(&seq, 1)); /* the writer thread and the exit flush never share one */
+  if (count < 0 || (size_t)count >= sizeof tmp)
+    return 0;
   FILE *f = fopen(tmp, "wb");
   if (!f)
     return 0;
@@ -97,7 +99,7 @@ static int write_file(const char *p, const void *data, size_t len, int durable) 
   remove(tmp);
   return 0;
 }
-static int write_all(const char *p, const void *data, size_t len) {
+int store_write_atomic(const char *p, const void *data, size_t len) {
   return write_file(p, data, len, 1);
 }
 /* the file as an object; NULL when it is missing, cannot be read or is not valid JSON. *present: 0 there is no such
@@ -284,7 +286,7 @@ void store_init(const char *dataDir) {
   } else if (root) {
     size_t n = 0;
     char *good = read_all(path, &n);
-    if (good && !write_all(bak, good, n))
+    if (good && !store_write_atomic(bak, good, n))
       fprintf(stderr, "[store] could not write %s\n", bak);
     free(good);
   }
@@ -630,7 +632,7 @@ static int write_state(const char *p, const void *data, size_t len, unsigned lon
   pthread_mutex_lock(&stateMu);
   int ok = 1;
   if (generation > statePersisted) {
-    ok = write_all(p, data, len);
+    ok = store_write_atomic(p, data, len);
 #ifndef _WIN32
     if (ok) { /* persist the newly renamed entry as well as the file bytes */
       int dfd = open(dir, O_RDONLY | O_DIRECTORY);
@@ -813,7 +815,9 @@ int store_sign_out(void) {
 }
 /* while running, the state is printed here and written by the writer thread (the file is a few hundred KB with a
    library); store_flush() at exit writes it at once */
+static void prune_retry(void);
 void store_pump(void) {
+  prune_retry();
   if (cleanupPending && SDL_GetTicks() - cleanupAt >= 5000)
     store_forget_copies();
   unsigned long long report = __atomic_load_n(&stateReport, __ATOMIC_RELAXED);
@@ -861,7 +865,7 @@ static pthread_cond_t scopeCv = PTHREAD_COND_INITIALIZER;
 static void scope_write_to(cJSON *o, const char *path) { /* takes o */
   char *t = cJSON_PrintUnformatted(o);
   if (t) {
-    if (!write_all(path, t, strlen(t)))
+    if (!store_write_atomic(path, t, strlen(t)))
       fprintf(stderr, "[store] could not write %s\n", path);
     free(t);
   }
@@ -1116,11 +1120,34 @@ static void *prune_run(void *a) {
   __atomic_store_n(&cixReady, 1, __ATOMIC_RELEASE);
   return NULL;
 }
+/* the scan's thread could not be made: store_pump tries again every 5 s, a few times (the scan walks the whole cache,
+   too long for the drawing thread on a TV's flash); until it runs the cache has no index and lookups ask the disk */
+static int pruneTries;
+static Uint32 pruneAt;
+static int prune_try(void) {
+  pthread_t t;
+  if (pthread_create(&t, NULL, prune_run, NULL))
+    return 0;
+  pthread_detach(t);
+  return 1;
+}
 void cache_prune_start(int capMb) {
   capBytes = (long)capMb * 1024 * 1024;
-  pthread_t t;
-  if (!pthread_create(&t, NULL, prune_run, NULL))
-    pthread_detach(t);
+  if (prune_try())
+    return;
+  pruneTries = 1;
+  pruneAt = SDL_GetTicks();
+  fprintf(stderr, "[cache] the scan could not start; trying again in a moment\n");
+}
+static void prune_retry(void) { /* store_pump */
+  if (!pruneTries || pruneTries > 5 || SDL_GetTicks() - pruneAt < 5000)
+    return;
+  pruneAt = SDL_GetTicks();
+  if (prune_try()) {
+    fprintf(stderr, "[cache] the scan started on try %d\n", pruneTries + 1);
+    pruneTries = 0;
+  } else if (++pruneTries > 5)
+    fprintf(stderr, "[cache] the scan could not start: no cache index this run\n");
 }
 int cache_room_start(long needBytes) {
   long fr = free_bytes();

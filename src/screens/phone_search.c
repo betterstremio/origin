@@ -37,6 +37,12 @@ static void field_act(int a, int b) {
   (void)b;
   kb(1);
 }
+static void retry_act(int a, int b) {
+  (void)a;
+  (void)b;
+  if (search_failed())
+    search_now();
+}
 static void clear_act(int a, int b) {
   (void)a;
   (void)b;
@@ -206,11 +212,18 @@ static void draw_page(void) {
   }
   float end = gy + ((l->n + cols - 1) / cols) * rowH;
   if (!l->n) {
-    const char *m = live && !sb_live_search_available() ? T("None of your Live TV addons can search channels")
+    int retry = search_failed() && (!live || sb_live_search_available());
+    const char *m = retry ? T("Search is unavailable right now. Try again in a moment")
+                    : live && !sb_live_search_available() ? T("None of your Live TV addons can search channels")
                     : !*q           ? (live ? T("Search channels") : T("Search your addons and IMDb"))
                     : search_busy() ? T("Searching…")
                                     : T("Nothing found.");
     text_draw_wrapped(m, SB_W / 2, top + 40, SB_W - 32, 3, PH_TX_BODY, 600, PH_TXT2, 0, ALIGN_CENTER, 0);
+    if (retry) {
+      float w = fminf(SB_W - 32, text_width(T("Try again"), PH_TX_ROW, 600, 0) + 72);
+      phone_button(T("Try again"), "restart", (SB_W - w) / 2, top + 56 + 3 * text_line_height(PH_TX_BODY),
+                   w, 44, 1, retry_act, 0, 0);
+    }
   } else if (search_busy())
     text_draw(T("Searching…"), SB_W / 2, end + 8, PH_TX_SMALL, 600, PH_TXT2, 0, 0, ALIGN_CENTER);
   gfx_clip_pop();

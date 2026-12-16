@@ -1618,7 +1618,8 @@ static void meta_ask(const char *type, const char *id, void (*cb)(cJSON *, void 
   char ck[128], cp[1200];
   snprintf(ck, sizeof ck, "meta:%s", r->key);
   if (!m && (!prefetch || cache_known(ck, 43200)) && cache_file(ck, 43200, cp, sizeof cp)) {
-    net_file(cp, on_meta_disk, r);
+    if (!net_file(cp, on_meta_disk, r))
+      on_meta_disk(0, NULL, 0, r);
     return;
   }
   meta_go(r);

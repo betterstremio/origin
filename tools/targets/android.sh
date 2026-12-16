@@ -1,8 +1,6 @@
 # Android, one CPU type at a time ($ABI): libmain.so, which SDL's activity loads, with the NDK. Sourced by tools/build.sh.
 # Needs tools/android/build-deps.sh first. Output: $O/libmain.so (stripped) and libmain.dbg.so (symbols, for crash addresses).
-SDK_ROOT="${ANDROID_HOME:-$HOME/android-sdk}"
-NDK="${NDK:-$SDK_ROOT/ndk/27.2.12479018}"; API="${API:-24}"
-NDKBIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+source "$ROOT/tools/android/ndk.sh"
 case "$ABI" in
   arm64-v8a) TRIPLE=aarch64-linux-android;;
   armeabi-v7a) TRIPLE=armv7a-linux-androideabi;;
