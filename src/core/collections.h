@@ -2,6 +2,7 @@
    The format and its rules follow Nuvio's collectionsStore.js. No SDL, GL or network here: tests build this alone. */
 #ifndef SB_COLLECTIONS_H
 #define SB_COLLECTIONS_H
+#define COL_MAX_BYTES (2 * 1024 * 1024) /* an export (the size of the largest seen is 185 KB) */
 #include "cJSON.h"
 enum { COL_SQUARE = 0, COL_LANDSCAPE, COL_POSTER };
 enum { COL_ROWS = 0, COL_FOLLOW, COL_TABBED };

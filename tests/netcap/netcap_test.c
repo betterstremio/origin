@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 /* what net.c takes from the rest of the app */
 unsigned SDL_GetTicks(void) {
   struct timespec t;
@@ -90,6 +91,19 @@ int main(int argc, char **argv) {
     printf("net_init failed\n");
     return 1;
   }
+  char path[] = "/tmp/origin-netcap-XXXXXX";
+  int fd = mkstemp(path);
+  if (fd < 0 || ftruncate(fd, NET_BODY_MAX + 1) || close(fd))
+    return 1;
+  net_file(path, on_async, NULL);
+  verdict("oversized disk response is a cache miss", wait_async() == 404 && async_len == 0);
+  FILE *file = fopen(path, "wb");
+  if (!file || fputs("{}", file) == EOF || fclose(file))
+    return 1;
+  async_status = -2;
+  net_file(path, on_async, NULL);
+  verdict("next disk response comes whole", wait_async() == 200 && async_len == 2);
+  remove(path);
   int st = 0;
   snprintf(u, sizeof u, "http://127.0.0.1:%d/small", port);
   verdict("1 MB comes whole (sync)", sync_len(u, &st) == (1u << 20) && st == 200);
