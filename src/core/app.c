@@ -2357,6 +2357,14 @@ void app_pointer_system(int show) {
 static int text_taker(void) {
   return (app_overlay && app_overlay->text) || (!app_overlay && screens[SCR] && screens[SCR]->text);
 }
+/* Ignore the immediate cursor-show echo until the remote actually moves. */
+void app_pointer_rest(void) {
+  ptr_hide();
+  PTR.arrowHid = 1;
+  PTR.arrowAt = NOW;
+  PTR.anchor = 0;
+  plat_cursor_visible(0);
+}
 void app_key(int k, int down, int repeat) {
   if (k == K_ERASE) {
     if (text_taker() && !player_open()) {
@@ -2390,11 +2398,7 @@ void app_key(int k, int down, int repeat) {
     return;
   } /* the key that wakes the screensaver does nothing else */
   if (down && k >= K_LEFT && k <= K_DOWN) {
-    ptr_hide();
-    PTR.arrowHid = 1;
-    PTR.arrowAt = NOW;
-    PTR.anchor = 0;
-    plat_cursor_visible(0);
+    app_pointer_rest();
   } /* every arrow re-arms it, hidden or not; ptr_hide alone is the app's hover: the arrow on screen is the TV's */
   key_core(k, down, repeat);
 }
