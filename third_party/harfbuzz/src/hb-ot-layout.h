@@ -384,6 +384,12 @@ hb_ot_layout_lookup_get_glyph_alternates (hb_face_t      *face,
 					  hb_codepoint_t *alternate_glyphs /* OUT */);
 
 HB_EXTERN hb_bool_t
+hb_ot_layout_lookup_collect_glyph_alternates (hb_face_t *face,
+					      unsigned   lookup_index,
+					      hb_map_t  *alternate_count /* IN/OUT */,
+					      hb_map_t  *alternate_glyphs /* IN/OUT */);
+
+HB_EXTERN hb_bool_t
 hb_ot_layout_lookup_would_substitute (hb_face_t            *face,
 				      unsigned int          lookup_index,
 				      const hb_codepoint_t *glyphs,
@@ -543,6 +549,17 @@ hb_ot_layout_get_baseline_with_fallback2 (hb_font_t                   *font,
 					  hb_script_t                  script,
 					  hb_language_t                language,
 					  hb_position_t               *coord        /* OUT */);
+
+/*
+ * JSTF
+ */
+HB_EXTERN unsigned
+hb_ot_layout_get_extender_glyphs (hb_face_t      *face,
+				  hb_script_t     script,
+				  hb_language_t   language,
+				  unsigned        start_offset,
+				  unsigned       *glyphs_count /* IN/OUT.  May be NULL */,
+				  hb_codepoint_t *glyphs       /* OUT.     May be NULL */);
 
 HB_END_DECLS
 
