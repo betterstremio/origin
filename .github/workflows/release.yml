@@ -356,7 +356,7 @@ jobs:
     needs: check
     if: (inputs.only == 'all' && !inputs.no_apple) || inputs.only == 'ios'
     environment: release
-    runs-on: macos-15
+    runs-on: macos-15-intel   # (Intel: the arm64 Macs ran out of capacity 12-16 and 12-17; it still builds for arm64)
     timeout-minutes: 120
     env:
       V: ${{ needs.check.outputs.version }}
@@ -388,7 +388,7 @@ jobs:
     needs: check
     if: (inputs.only == 'all' && !inputs.no_apple) || inputs.only == 'tvos'
     environment: release
-    runs-on: macos-15
+    runs-on: macos-15-intel   # (Intel: the arm64 Macs ran out of capacity 12-16 and 12-17; it still builds for arm64)
     timeout-minutes: 120
     env:
       V: ${{ needs.check.outputs.version }}
