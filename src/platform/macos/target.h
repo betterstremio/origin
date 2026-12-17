@@ -35,6 +35,10 @@
 #define SB_UP_BUDGET_KB                                                                                               \
   4096 /* a desktop GPU takes RGBA uploads at GB/s: the TV's 320 KB a frame (sized for its CPU-side texel swizzle and \
           4-8x smaller ETC pictures) let only about one RGBA poster go up per frame, so rows filled slowly */
+#define SB_VTX_CLIENT_ARRAYS                                                                                          \
+  1 /* vertices from memory, no buffer object: each batch written into the frame's buffer while the frame's earlier   \
+       batches still read it cost the Mac's OpenGL a copy (an M-series Mac, Home: 5-9 ms of the frame in the draw     \
+       calls, under 1 ms this way). As Android, webOS and Tizen. SB_VBO=1 goes back to the buffer */
 #define SB_UP_PER_FRAME 32 /* (the 3 ms a frame cap in pump_loads still holds) */
 #define SB_PLAT_INSTALLER 1 /* plat_install_start / plat_install_poll (platform/macos/update_macos.c): the app downloads the DMG,
                                checks its SHA-256 and swaps the new Origin.app in for itself, then opens it */
@@ -49,4 +53,5 @@
 #define SB_PHONE_TYPE 0 /* no "Type on your phone" code in Search: a keyboard types */
 #define SB_FONT_DIR "/System/Library/Fonts"
 #define SB_FONTS_EXACT 1
+#define SB_SYSTEM_REDUCE_MOTION 1 /* plat_reduce_motion: the system's own "reduce motion" is the default of Appearance > Reduce motion */
 #endif
