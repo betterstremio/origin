@@ -25,6 +25,14 @@ static void pick(const char *json, const char *two, const char *region, const ch
   cJSON_Delete(j);
 }
 
+static void path(const char *kind, int id, const char *lang, const char *want) {
+  char out[160];
+  trailerloc_videos_path(kind, id, lang, out, sizeof out);
+  int pass = !strcmp(out, want);
+  fails += !pass;
+  printf("%s %s -> %s\n", pass ? "ok  " : "FAIL", kind, out);
+}
+
 int main(void) {
   lang("auto", 1, "spa", "en", 1, "es", "");
   lang("", 1, "spa", "en", 1, "es", ""); /* (unset = auto) */
@@ -73,6 +81,12 @@ int main(void) {
        NULL); /* a bad key */
   pick("[]", "es", "", NULL);
   pick("{}", "es", "", NULL);
+  /* a film is asked with language alone (TMDB documents include_video_language for TV only); the pick still keeps
+     only the wanted language, so a film answer holding other languages gives none rather than a wrong one */
+  path("movie", 603, "es", "/movie/603/videos?language=es");
+  path("tv", 1399, "pt", "/tv/1399/videos?language=pt&include_video_language=pt");
+  pick("[{\"iso_639_1\":\"en\",\"site\":\"YouTube\",\"key\":\"eeeeeeeeee1\",\"type\":\"Trailer\"}]", "es", "",
+       NULL);
   printf(fails ? "FAILED: %d\n" : "all passed\n", fails);
   return fails != 0;
 }

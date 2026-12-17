@@ -63,3 +63,9 @@ int trailerloc_pick(const cJSON *results, const char *two, const char *region, c
   }
   return best > 0;
 }
+void trailerloc_videos_path(const char *kind, int id, const char *lang, char *out, size_t cap) {
+  if (kind && !strcmp(kind, "tv"))
+    snprintf(out, cap, "/tv/%d/videos?language=%s&include_video_language=%s", id, lang, lang);
+  else
+    snprintf(out, cap, "/%s/%d/videos?language=%s", kind ? kind : "movie", id, lang);
+}

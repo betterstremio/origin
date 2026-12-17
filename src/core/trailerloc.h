@@ -17,4 +17,7 @@ int trailerloc_code(const char *pref, int audioOn, const char *audio, const char
    there is no trailer), the official one first, then one of the wanted region. Writes its YouTube key and name; 0 when
    none */
 int trailerloc_pick(const cJSON *results, const char *two, const char *region, char key[20], char name[64]);
+/* the TMDB path that lists a title's videos in a language: kind "movie" or "tv", lang two letters. TMDB documents
+   include_video_language for TV only, so a film is asked with language alone and a series with both */
+void trailerloc_videos_path(const char *kind, int id, const char *lang, char *out, size_t cap);
 #endif

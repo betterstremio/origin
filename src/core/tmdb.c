@@ -8,6 +8,7 @@
 #include "core/app.h"
 #include "core/json.h"
 #include "core/anime_map.h"
+#include "core/trailerloc.h"
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1088,6 +1089,6 @@ unsigned tmdb_title_videos(TmdbTitleRef title, const char *lang, NetCb cb, void 
   if (!title.id || !lang || !*lang)
     return 0;
   char path[160];
-  snprintf(path, sizeof path, "/%s/%d/videos?language=%s&include_video_language=%s", title.kind, title.id, lang, lang);
+  trailerloc_videos_path(title.kind, title.id, lang, path, sizeof path);
   return tmdb_request(path, cb, ud);
 }
