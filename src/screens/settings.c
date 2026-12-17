@@ -1122,10 +1122,8 @@ static void play_layout(void) {
     playS[n++] = playBase[i];
     if (i == 0)
       playS[n++] = playBase[10];
-#if SB_SEEK_PREVIEW
     if (i == 0 && seek_preview_available())
       playS[n++] = playBase[14];
-#endif
     if (i == 1)
       playS[n++] = playBase[8]; /* skip intro by itself: beside the next episode's */
     if (i == 2 && video_rate_supported())
@@ -1289,10 +1287,8 @@ static void build(void) {
   set_s(&playBase[0], "seekStep", "Seek step", "How far Left / Right jumps in the player", SEEK, 5, "10");
   set_s(&playBase[10], "instantSeek", "Instant seeking", "Seek on each press instead of waiting for more presses", OO,
         2, "false");
-#if SB_SEEK_PREVIEW
   set_s(&playBase[14], "seekPreview", "Seek previews",
         "Show frames while seeking in supported files. Uses extra data and memory.", OO, 2, "false");
-#endif
   set_s(&playBase[1], "bingeWatch", "Auto-play next episode", "When an episode ends, the next one starts", OO, 2,
         "true");
   set_s(&playBase[8], "autoSkipIntro", "Skip intros by themselves",

@@ -1,4 +1,5 @@
 /* Exercise the player's gate without a decoder, GPU or network. */
+#include "core/seekpreview.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -12,9 +13,16 @@ static struct {
   } dts;
 } P;
 static const char *setting;
-static int buffering, touch;
+static int buffering, touch, settings_reads;
+#if SB_SEEK_PREVIEW
+static int available;
+int seek_preview_available(void) {
+  return available;
+}
+#endif
 enum { VID_BUFFERING = 1 };
 static const char *store_get(const char *k, const char *fallback) {
+  ++settings_reads;
   assert(!strcmp(k, "seekPreview"));
   return setting ? setting : fallback;
 }
@@ -33,7 +41,14 @@ int main(void) {
   P.type = "movie";
   P.open = P.started = 1;
   P.seekT = 23;
-  assert(preview_time() < 0);
+  assert(preview_time() < 0 && !settings_reads);
+#if !SB_SEEK_PREVIEW
+  assert(!seek_preview("unused", 23));
+  seek_preview_clear();
+  puts("seek previews: unsupported target skips settings and decoder OK");
+#else
+  available = 1;
+  assert(preview_time() < 0 && settings_reads == 1);
   setting = "true";
   assert(preview_time() == 23);
   P.isP2p = 1;
@@ -60,4 +75,5 @@ int main(void) {
   setting = "false";
   assert(preview_time() < 0);
   puts("seek previews: default off, explicit toggle, input modes and exclusions OK");
+#endif
 }

@@ -63,8 +63,13 @@ Samsung: see [the Samsung guide](tizen.md#build).
 ## Seek previews
 
 Android and webOS packaging builds the separate libseekpreview library with the target compiler.
-The first build downloads and verifies FFmpeg 9.1. The source and build directories are under
-`$BUILD_ROOT/preview`. Only the Matroska and MOV/MP4 demuxers and H.264 and HEVC video decoders are enabled.
+The sound converter and seek decoder share FFmpeg 7.1.1 and its verified archive in
+`$ORIGIN_BUILD/src`. A failed download or checksum tries the MacPorts mirror, which can be
+overridden with `FFMPEG_MIRROR` (the directory containing the archive). Builds use separate
+target and library directories under `$ORIGIN_BUILD/ffmpeg` or `FFMPEG_WORK`.
+The preview build enables the Matroska and MOV/MP4 demuxers and H.264 and HEVC decoders.
+The webOS build uses Cortex-A9 with the softfp ABI and an explicit NEON directive for the
+assembler. On x86, install NASM or YASM for the external assembly routines.
 The app supplies the input through its own HTTP range reader.
 
 For a desktop development build, run the following after building the app. Use `.so` on Linux.

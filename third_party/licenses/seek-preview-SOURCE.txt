@@ -1,11 +1,11 @@
 libseekpreview.so is a separate, replaceable shared library. It contains an unmodified build of
-FFmpeg 9.1 under LGPL 2.1 or later (ffmpeg-LGPL-2.1.txt).
-Source https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz
-SHA-256 1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433
+FFmpeg 7.1.1 under LGPL 2.1 or later (ffmpeg-LGPL-2.1.txt).
+Source https://ffmpeg.org/releases/ffmpeg-7.1.1.tar.xz
+SHA-256 733984395e0dbbe5c046abda2dc49a5544e7e0e1e2366bba849222ae9e3a03b1
 
 The source of the wrapper, ABI and exact configuration are in tools/seek-decoder.c,
-src/core/seekpreview.h and tools/build-seek-preview.sh in the corresponding Origin release.
+src/core/seekpreview.h and tools/build-ffmpeg.sh in the corresponding Origin release.
 Rebuild with bash tools/build-seek-preview.sh webos build/webos or substitute android-arm64-v8a
 or android-armeabi-v7a for webos and choose an output directory. To relink against a modified
-FFmpeg, edit the extracted source tree under build/preview before rebuilding. Replace the library
+FFmpeg, edit the extracted source tree under $ORIGIN_BUILD/ffmpeg and rebuild in a fresh build directory. Replace the library
 next to the webOS executable or under lib/<abi> in the Android package and repackage the app.
