@@ -852,7 +852,7 @@ void kids_tick(float dt) {
     if (kids_live(t))
       finish_rating(i, NULL);
     else
-      rating_get(t->type, t->id, kids_rated, (void *)(uintptr_t)t->ratingToken);
+      rating_get_local(t->type, t->id, kids_rated, (void *)(uintptr_t)t->ratingToken);
   }
 }
 void kids_key(int k) {
