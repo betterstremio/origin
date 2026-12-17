@@ -206,6 +206,28 @@ int addon_cat_default_extra(const cJSON *cat, char *out, size_t cap) {
   }
   return 0;
 }
+int addon_cat_extra_with(const cJSON *cat, const char *name, const char *value, char *out, size_t cap) {
+  out[0] = 0;
+  const char *nm;
+  int req, given = 0;
+  const cJSON *o;
+  for (int i = 0; each_extra(cat, i, &nm, &req, &o); i++) {
+    if (!strcmp(nm, name)) {
+      addon_extra_add(out, cap, nm, value);
+      given = 1;
+      continue;
+    }
+    if (!req)
+      continue;
+    const cJSON *f = o ? cJSON_GetArrayItem(o, 0) : NULL;
+    if (!cJSON_IsString(f))
+      return -1;
+    addon_extra_add(out, cap, nm, f->valuestring);
+  }
+  if (!given)
+    addon_extra_add(out, cap, name, value);
+  return 0;
+}
 void addon_cache_hints(const cJSON *j, AddonCache *c) {
   c->maxAge = (long)js_num(j, "cacheMaxAge", -1);
   c->staleRevalidate = (long)js_num(j, "staleRevalidate", -1);

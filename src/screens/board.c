@@ -1283,7 +1283,8 @@ static void build_catalog_rows(Board *b, int disc, int keep) {
     nd = 0;
   } else if (live) {
     live_favourites(b);
-    nd = sb_live_defs(defs, MAXROWS - b->n);
+    int room = MAXROWS - b->n;
+    nd = sb_live_defs(defs, room < CATDEFS ? room : CATDEFS);
   } else if (fy)
     nd = 0;
   else if (kb) {
@@ -4625,6 +4626,9 @@ void board_cw_stale(void) {
   for (int i = 0; i < NBOARDS; i++)
     if (boards[i].built && (boards[i].kind == 0 || kindb(&boards[i])))
       boards[i].cwStale = 1;
+}
+void board_live_changed(void) {
+  boards[B_LIVE].built = 0; /* (the addon whose channels it shows was chosen again) */
 }
 void board_invalidate_all(void) {
 #if SB_PRECISE_POINTER_NAV
