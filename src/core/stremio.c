@@ -4,6 +4,7 @@
 #include "core/stremio.h"
 #include "core/streamid.h"
 #include "core/bgtrailer.h"
+#include "core/audiolang.h"
 #include "core/app.h"
 #include "platform/plat.h"
 #include <strings.h>
@@ -1590,6 +1591,7 @@ static double meta_age(const char *type, const char *id) {
 }
 static void meta_put(const char *k, cJSON *m, double age) {
   metaVer++;
+  audiolang_alias(js_str(m, "id", ""), js_str(m, "imdb_id", "")); /* (Force original language for a Kitsu or MAL id) */
   int slot = 0, same = -1;
   unsigned old = 0xffffffffu;
   for (int i = 0; i < 40; i++) {
