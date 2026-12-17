@@ -230,6 +230,9 @@ def t_mkv():
 @test('play-hls')
 def t_hls(): return play_test('play-hls', 'http://%s:%d/media/hls/master.m3u8' % (HOST, PORT))
 
+@test('play-dash')
+def t_dash(): return play_test('play-dash', 'http://%s:%d/media/dash/master.mpd' % (HOST, PORT), need_tracks='1 audio')
+
 @test('audio-fallback')
 def t_audio():   # a sound the device can't decode: the picture plays on without it (the emulator has no E-AC-3 decoder)
     caps = log(); launch_caps = [l for l in caps.splitlines() if 'device caps' in l]

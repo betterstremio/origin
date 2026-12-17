@@ -54,6 +54,10 @@ int card_is_channel(const Item *it); /* a Live TV channel: a 16:9 tile that neve
    a Live TV channel's logo 4 (contained, never stretched) */
 int card_fit(const Item *it, int wide);
 void card_prep(CardPrep *cp, const Item *it, int wide, const char *artOverride);
+/* Continue Watching: the episode a card will play ("S3 E16", "E17" for anime) into out, 1 when there is one (a film, or
+   a card that is not Continue Watching, has none); and its badge, drawn over the top corner of the card x,y,w */
+int card_ep_tag(const Item *it, char *out, size_t cap);
+void card_ep_badge(const char *tag, float x, float y, float w, float a);
 int card_draw_prep(const Item *it, const CardPrep *cp, float x, float y, float w, float h, int wide, int label,
                    int loadArt);
 /* the same at any size (the boards' rows: 300x450 and 500x281); returns 1 when the art is in, 0 while it waits, -1 when

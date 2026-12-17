@@ -234,7 +234,8 @@ static void on_asked(int yes, void *ud) {
    profile menu as well as from Settings */
 void logcard_show(void) {
   confirm_show(T("Share your logs?"),
-               T("Device, display, memory and recent logs are cleaned and encrypted for the developer. "
+               T("Device, display, memory and recent logs are cleaned and encrypted so that only the maintainers and "
+                 "contributors listed in src/core/logkeys.inc in the project's GitHub repository can read them. "
                  "Origin uploads them to a public paste service and gives you a code to share."),
                T("Share"), T("Cancel"), on_asked, NULL);
 }

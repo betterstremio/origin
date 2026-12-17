@@ -118,6 +118,8 @@ int atlas_put(const unsigned char *alpha, int w, int h, int preferPage, int keep
   Page *p = &pages[at];
   { /* the piece with its 1 px empty border: a reused page needs no clearing (a 1 MB upload was a stall) */
     unsigned char *pad = calloc((size_t)pw * ph, 1);
+    if (!pad)
+      return 0; /* (no memory for the piece: the caller does without the atlas, as when every page is full) */
     for (int y = 0; y < h; y++)
       memcpy(pad + (size_t)(y + 1) * pw + 1, alpha + (size_t)y * w, w);
     gfx_tex_update(p->tex, pad, ox, oy, pw, ph, 1);

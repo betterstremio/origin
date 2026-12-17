@@ -15,7 +15,7 @@
 static int nkbSeen; /* the keyboard was seen up since it was opened */
 int nkb_on(void) {
 #if SB_NATIVE_KEYBOARD
-  return SDL_HasScreenKeyboardSupport();
+  return !form_touch() && SDL_HasScreenKeyboardSupport(); /* (a phone's keyboard is form.h's, Android's builds both) */
 #else
   return 0;
 #endif
@@ -23,17 +23,20 @@ int nkb_on(void) {
 int osk_system(void) {
   return form_touch() || nkb_on();
 }
-void nkb_open(void) {
+void nkb_open(const char *text, int kind) {
   SDL_Rect rect = { 0, 0, 10, 10 }; /* (nothing of the page needs to be lifted above a keyboard: it fills the screen) */
   SDL_SetTextInputRect(&rect);
   nkbSeen = 0;
+  plat_keyboard_field(text, kind);
   SDL_StartTextInput();
 }
-void osk_system_open(void) {
+void osk_system_open(const char *text, int kind) {
   if (nkb_on())
-    nkb_open();
-  else
+    nkb_open(text, kind);
+  else {
+    plat_keyboard_field(text, kind);
     SDL_StartTextInput();
+  }
 }
 void nkb_close(void) {
   if (SDL_IsTextInputActive())
