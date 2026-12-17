@@ -50,6 +50,7 @@ static struct {
   double shakeAt; /* a wrong PIN: the message shakes */
 } P;
 static Screen overlay;
+static void kids_change(int id);
 
 int profiles_is_open(void) {
   return P.open;
@@ -216,13 +217,21 @@ static void pad_press(int k) {
         P.shakeAt = app_now();
         return;
       }
+      if (P.onPin == kids_change) {
+        close_now();
+        kids_change(P.pinFor.index);
+        return;
+      }
       prof_pin_set(P.pinFor.index, P.pin);
       close_now();
       return;
     }
     if (n) {
       P.busy = 1;
-      prof_verify_pin(P.pinFor.index, P.pin, on_pin, NULL);
+      if (P.onPin == kids_change && !prof_local())
+        on_pin(device_kids_pin_ok(P.pin), NULL, NULL);
+      else
+        prof_verify_pin(P.pinFor.index, P.pin, on_pin, NULL);
     }
     return;
   }
@@ -634,7 +643,7 @@ static struct {
 } K = { .index = -1 };
 static const char letters[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 <-";
 int kids_active(void) {
-  return prof_local() && sp_kids_limit() >= 0;
+  return device_kids_limit() >= 0;
 }
 static void kids_reset(void) {
   K.generation++;
@@ -647,7 +656,7 @@ static void kids_change(int id) {
   int leaving = kids_active();
   int limit = leaving ? -1 : atoi(store_get("kidsAgeSetup", "7"));
   int live = !leaving && !strcmp(store_get("kidsLiveSetup", "false"), "true");
-  if (prof_local() && (leaving || (limit >= 0 && limit <= 17)) && sp_kids_set(id, limit, live, P.pin)) {
+  if ((leaving || (limit >= 0 && limit <= 17)) && device_kids_set(id, limit, live, P.pin)) {
     btr_release();
     K.tab = K.editing = K.letter = 0;
     K.query[0] = 0;
@@ -659,9 +668,22 @@ static void kids_change(int id) {
     if (leaving)
       app_go(SCR_HOME, NULL, 1);
   }
+  memset(P.pinFirst, 0, sizeof P.pinFirst);
   memset(P.pin, 0, sizeof P.pin);
 }
 void kids_request(void) {
+  if (!prof_local()) {
+    /* Do not depend on the cached profile list to exit after a refresh. */
+    profiles_open(PF_SWITCH);
+    P.pinFor = (NvProfile){ .index = prof_current() };
+    snprintf(P.pinFor.name, sizeof P.pinFor.name, "%s", T("Parent PIN for this TV"));
+    P.onPin = kids_change;
+    P.setPin = !kids_active();
+    P.pinMode = 1;
+    P.pad = 0;
+    P.pin[0] = 0;
+    return;
+  }
   NvProfile p;
   for (int i = 0; prof_local() && prof_get(i, &p); i++)
     if (p.index == prof_current() && p.pin) {
@@ -670,19 +692,19 @@ void kids_request(void) {
     }
 }
 static int kids_live(const KidTitle *t) {
-  return sp_kids_live() && !strcmp(t->type, "tv");
+  return device_kids_live() && !strcmp(t->type, "tv");
 }
 int kids_playable(const char *type, const char *id, const char *vid) {
   if (!kids_active())
     return 1;
   KidTitle *t = &K.playing;
-  return kids_video_allowed(t->type, t->id, &t->certificate, sp_kids_limit(), sp_kids_live(), type, id, vid);
+  return kids_video_allowed(t->type, t->id, &t->certificate, device_kids_limit(), device_kids_live(), type, id, vid);
 }
 static void kids_add(const char *type, const char *id, const char *name, const char *vid) {
   if (!*id || !*name || K.count >= 80 || strlen(id) >= sizeof K.rows[0].id || strlen(vid) >= sizeof K.rows[0].vid)
     return;
   if (K.tab == KH_LIVE) {
-    if (!sp_kids_live() || strcmp(type, "tv"))
+    if (!device_kids_live() || strcmp(type, "tv"))
       return;
   } else if ((strcmp(type, "movie") && strcmp(type, "series")) || !sb_is_imdb(id))
     return;
@@ -758,7 +780,7 @@ static void kids_rated(const Rating *rating, void *ud) {
     return;
   K.pending = 0;
   KidTitle *t = &K.rows[K.checked];
-  if (kids_live(t) || kids_allowed(rating, sp_kids_limit())) {
+  if (kids_live(t) || kids_allowed(rating, device_kids_limit())) {
     if (rating)
       t->certificate = *rating;
     K.visible[K.shown++] = K.checked;
@@ -821,7 +843,7 @@ void kids_key(int k) {
       }
     }
   } else if (step) {
-    int n = sp_kids_live() ? 7 : 6;
+    int n = device_kids_live() ? 7 : 6;
     K.tab = (K.tab + n + step) % n;
     kids_reset();
   } else if (k == K_BACK)
@@ -853,7 +875,7 @@ void kids_draw(void) {
               32, 600, WHITE_A(255), 0, SB_W - 160, ALIGN_CENTER);
     return;
   }
-  snprintf(line, sizeof line, "Kids    ·    %s    ·    %d+     /     %s", prof_name(), sp_kids_limit(), T("Back: parent PIN"));
+  snprintf(line, sizeof line, "Kids    ·    %s    ·    %d+     /     %s", prof_name(), device_kids_limit(), T("Back: parent PIN"));
   text_draw(line, 80, 48, 30, 500, WHITE_A(190), 0, SB_W - 160, ALIGN_LEFT);
   snprintf(line, sizeof line, "‹   %s   ›    %s", T(kidTabs[K.tab]), K.tab == KH_SEARCH ? K.query : "");
   text_draw(line, 80, 110, 48, 700, WHITE_A(255), 0, SB_W - 160, ALIGN_LEFT);

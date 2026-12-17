@@ -38,19 +38,40 @@ int main(int argc, char **argv) {
   const char *dir = argv[1];
   store_init(dir);
   if (argc > 2) {
-    if (!strcmp(argv[2], "lock")) {
+    if (!strcmp(argv[2], "nv-lock")) {
+      store_set("acctKind", "nuvio");
+      store_set("nvOwner", "household");
+      store_set("nvProfile", "2");
+      store_set_node("nvProfiles", cJSON_Parse("[{\"i\":1,\"pin\":true},{\"i\":2,\"name\":\"Kids\",\"pin\":false}]"));
+      CHECK(device_kids_limit() < 0, "a name never activates the lock");
+      CHECK(!device_kids_set(1, 7, 0, "1234"), "cannot lock a different profile");
+      CHECK(!device_kids_set(2, 7, 0, "12") && !device_kids_set(2, 7, 0, "123a"), "invalid PIN");
+      CHECK(device_kids_set(2, 7, 0, "1234"), "set Nuvio TV lock");
+      CHECK(!device_kids_set(2, 16, 1, "2222"), "cannot overwrite the parent's lock");
+      CHECK(!device_kids_pin_ok("0000") && device_kids_pin_ok("1234"), "TV PIN verified locally");
+      CHECK(!js_bool(cJSON_GetArrayItem(store_node("nvProfiles"), 1), "pin", 1), "remote PIN untouched");
+      CHECK(store_flush(), "save TV lock");
+    } else if (!strcmp(argv[2], "nv-unlock")) {
+      CHECK(device_kids_limit() == 7 && !device_kids_live(), "Nuvio restart remains locked");
+      store_set_node("nvProfiles", cJSON_CreateArray());
+      store_remove("nvRefresh");
+      CHECK(device_kids_limit() == 7, "profile refresh and expired session preserve lock");
+      CHECK(!device_kids_set(2, -1, 0, "0000") && device_kids_limit() == 7, "wrong exit PIN");
+      CHECK(device_kids_set(2, -1, 0, "1234") && store_flush(), "parent can exit offline");
+      CHECK(!store_node("nvKidsLock") && !device_kids_pin_ok("1234"), "clear lock after exit");
+    } else if (!strcmp(argv[2], "lock")) {
       int id = sp_add("Child", "Parent");
       sp_select(id);
       sp_pin_set(id, "1234");
-      CHECK(sp_kids_set(id, 7, 0, "1234") && store_flush(), "persist lock");
+      CHECK(device_kids_set(id, 7, 0, "1234") && store_flush(), "persist lock");
     } else if (!strcmp(argv[2], "unlock")) {
       int id = sp_current();
-      CHECK(sp_kids_limit() == 7 && !sp_kids_live(), "lock survives restart");
+      CHECK(device_kids_limit() == 7 && !device_kids_live(), "lock survives restart");
       sp_select(SP_MAIN);
-      CHECK(sp_current() == id && !sp_kids_set(id, -1, 0, "1235"), "still protected after restart");
-      CHECK(sp_kids_set(id, -1, 0, "1234") && store_flush(), "persist parent exit");
+      CHECK(sp_current() == id && !device_kids_set(id, -1, 0, "1235"), "still protected after restart");
+      CHECK(device_kids_set(id, -1, 0, "1234") && store_flush(), "persist parent exit");
     } else {
-      CHECK(sp_kids_limit() == -1 && !sp_kids_live(), "exit survives restart");
+      CHECK(device_kids_limit() == -1 && !device_kids_live(), "exit survives restart");
     }
     printf("%s: %d checks, %d failed\n", argv[2], checks, fails);
     return !!fails;
@@ -109,16 +130,16 @@ int main(int argc, char **argv) {
 
   /* the PIN */
   CHECK(sp_pin_check(kid, "1234"), "no PIN: any is fine");
-  CHECK(sp_kids_limit() == -1 && !sp_kids_set(kid, 7, 0, ""), "requires a parent PIN");
+  CHECK(device_kids_limit() == -1 && !device_kids_set(kid, 7, 0, ""), "requires a parent PIN");
   sp_pin_set(kid, "1234");
-  CHECK(!sp_kids_set(kid, 7, 0, "1235"), "wrong PIN cannot change restrictions");
-  CHECK(sp_kids_set(kid, 7, 0, "1234") && sp_kids_limit() == 7 && !sp_kids_live(), "locked, Live TV off");
+  CHECK(!device_kids_set(kid, 7, 0, "1235"), "wrong PIN cannot change restrictions");
+  CHECK(device_kids_set(kid, 7, 0, "1234") && device_kids_limit() == 7 && !device_kids_live(), "locked, Live TV off");
   sp_select(SP_MAIN);
   sp_pin_set(kid, "");
   CHECK(sp_current() == kid && !sp_pin_check(kid, ""), "no switch or removing the lock");
-  CHECK(!sp_kids_set(kid, -1, 0, "0") && sp_kids_limit() == 7, "wrong exit PIN");
-  CHECK(sp_kids_set(kid, 12, 1, "1234") && sp_kids_live(), "explicit Live TV permission");
-  CHECK(sp_kids_set(kid, -1, 0, "1234") && !sp_kids_live() && sp_kids_limit() == -1, "parent exits");
+  CHECK(!device_kids_set(kid, -1, 0, "0") && device_kids_limit() == 7, "wrong exit PIN");
+  CHECK(device_kids_set(kid, 12, 1, "1234") && device_kids_live(), "explicit Live TV permission");
+  CHECK(device_kids_set(kid, -1, 0, "1234") && !device_kids_live() && device_kids_limit() == -1, "parent exits");
   CHECK(!kids_allowed(NULL, 12) && !kids_allowed(&(Rating){.rating="G"}, 12), "unknown or other region");
   CHECK(kids_allowed(&(Rating){.rating="TV-Y7", .regional=1}, 7), "boundary");
   CHECK(!kids_allowed(&(Rating){.rating="TV-14", .regional=1}, 13), "over ceiling");
