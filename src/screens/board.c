@@ -513,6 +513,17 @@ static void slide_row_k(Row *r, int force) {
 static void slide_row(Row *r) {
   slide_row_k(r, 0);
 }
+/* Settings > Appearance > Continue Watching cards: the row's cards are wide pictures (the default), or posters as in
+   the other rows. Read again only when a setting changes. */
+static int cw_wide(void) {
+  static unsigned ser = ~0u;
+  static int v = 1;
+  if (store_serial() != ser) {
+    ser = store_serial();
+    v = strcmp(store_get("cwCards", "wide"), "poster") != 0;
+  }
+  return v;
+}
 static Row *board_cw_find(Board *b) {
   for (int i = 0; i < b->n; i++)
     if (b->rows[i].isCw)
@@ -527,6 +538,7 @@ static void board_cw_fill(Board *b, Row *r, int kind) {
   int col = cw.n && r->items.n && !strcmp(cw.items[0].id, r->items.items[0].id) ? r->col : 0;
   row_clear(r);
   r->isCw = 1;
+  r->wide = cw_wide(); /* (the cards of a row kept from before follow a changed setting) */
   r->items = cw;
   r->hidden = !cw.n;
   r->closing = 0;
@@ -545,7 +557,7 @@ static void board_cw_refresh(Board *b) {
 }
 static void board_cw_row_kind(Board *b, int kind) {
   /* Reserve the row so it can appear later without moving rows that have requests in flight. */
-  Row *r = row_add(b, "Continue Watching", 1, 0);
+  Row *r = row_add(b, "Continue Watching", cw_wide(), 0);
   if (r)
     board_cw_fill(b, r, kind);
 }
@@ -1226,9 +1238,9 @@ static void build_catalog_rows(Board *b, int disc, int keep) {
         }
       }
     if (!r && nwas == 1) {
-      Row *z =
-          row_add(b, "Continue Watching", 1, 0); /* its last title taken out: the row stays a moment, the title fading
-                                                    and shrinking in it, then closes as the rows under it move up */
+      Row *z = row_add(b, "Continue Watching", cw_wide(),
+                       0); /* its last title taken out: the row stays a moment, the title fading
+                      and shrinking in it, then closes as the rows under it move up */
       if (z) {
         z->isCw = 1;
         z->hidden = 0;
@@ -1352,7 +1364,15 @@ static void load_catalog_rows(Board *b, int disc, int keep) {
     if (r->items.n && r->isCw)
       snprintf(first, sizeof first, "%s", r->items.items[0].id);
   }
+  /* A background refresh can bring the billboard back while the remote is
+     resting on a lower row. Do not treat that as a fresh entry into Home. */
+  int browsing = n && !b->featOn && (focused > 0 || cols[0] > 0);
   build_catalog_rows(b, disc, keep);
+  if (browsing && b->kind == 0) {
+    b->featOn = 0;
+    if (b->n)
+      b->rowIdx = focused < b->n ? focused : b->n - 1;
+  }
   if (!n)
     return;
   for (int j = 0; j < b->n; j++) {
@@ -1366,7 +1386,9 @@ static void load_catalog_rows(Board *b, int disc, int keep) {
       titles[i][0] = 0;
       if (i == focused)
         b->rowIdx = j;
-      if (wheel >= 0 && r->lazyHome && visible[i])
+      /* TV rows start hidden until their catalogue answers. Keep their
+         space while reloading, just as when scrolling with the wheel. */
+      if ((wheel >= 0 || browsing) && r->lazyHome && visible[i] && !r->resolved)
         r->hidden = 0;
       if (i == wheel)
         b->winRow = j;
@@ -1395,7 +1417,7 @@ static void load_catalog_rows(Board *b, int disc, int keep) {
     if (next >= 0)
       b->rowIdx = next;
   }
-  if (!hadRecs && focused == 0 && b->kind == 0) {
+  if (!browsing && !hadRecs && focused == 0 && b->kind == 0) {
     int nowRecs = 0;
     for (int j = 0; j < b->n; j++)
       nowRecs |= b->rows[j].recsIdx >= 0;
@@ -3180,8 +3202,11 @@ static void board_tick(float dt) {
     return;
   if (b->kind == 1 && b->dtype == 4)
     ani_tick(b);
-  if (kindb(b) && b->n && b->rows[b->rowIdx].hidden) {
-    int first = first_visible_row(b, 0, 1);
+  if (b->n && b->rows[b->rowIdx].hidden &&
+      (kindb(b) || (b->kind == 0 && b->rows[b->rowIdx].lazyHome && b->rows[b->rowIdx].resolved))) {
+    int first = first_visible_row(b, b->rowIdx + 1, 1);
+    if (first < 0)
+      first = first_visible_row(b, b->rowIdx - 1, -1);
     if (first >= 0) {
       b->rowIdx = first;
       hero_soon(b, 0);
@@ -3341,7 +3366,7 @@ static void board_tick(float dt) {
       b->featAt = 0;
       if (sp && !topNav.active) {
         BgtState bs = bgt_state();
-        if (!strcmp(store_get("reduceMotion", "false"), "true") || app_idle() < 3.5f ||
+        if (app_motion_reduced() || app_idle() < 3.5f ||
             (lay0(b) && (pace_period() > 20 || bs == BGT_WAIT || bs == BGT_LOAD || bs == BGT_SHOW)))
           feat_arm(b); /* (its preview plays to the end before the billboard turns) */
         else {
@@ -3413,7 +3438,7 @@ static const char *card_art(Row *r, const Item *it, int near, char *buf, size_t 
   const TmdbLoc *L = tmdb_loc(it->type, it->id, 1);
   if (L && L->poster && L->poster[0]) {
     snprintf(buf, cap, "%s", L->poster);
-    char *p = strstr(buf, "/t/p/w500/");
+    char *p = sb_img_hiq() ? NULL : strstr(buf, "/t/p/w500/");
     if (p)
       memcpy(p, "/t/p/w342/", 10);
     return buf;
@@ -4011,6 +4036,9 @@ static void card_wide(Board *b, const Row *r, const Item *it, const CardPrep *cp
   gfx_clip_pop();
   if (fc >= 0)
     crop_logo(it, cp, wx + left, cy, cw, ch, clampf(1 - 3 * ek, 0, 1));
+  char tag[24];
+  if (card_ep_tag(it, tag, sizeof tag))
+    card_ep_badge(tag, x, cy, cw, 1); /* (Continue Watching as posters: the episode stays on the card as it opens) */
 }
 static void row_draw(Board *b, Row *r, int ri, float y, int near, float rowA) {
   int rtl = app_rtl();

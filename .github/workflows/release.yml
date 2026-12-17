@@ -228,7 +228,7 @@ jobs:
     timeout-minutes: 120
     env:
       V: ${{ needs.check.outputs.version }}
-      NDK: /usr/local/lib/android/sdk/ndk/27.2.12479018
+      NDK: /usr/local/lib/android/sdk/ndk/30.0.16248370
       ABIS: arm64-v8a armeabi-v7a
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -241,15 +241,15 @@ jobs:
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: "21"
       - name: Tools
         run: |
           sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends cmake ninja-build unzip python3-pil
           /usr/bin/python3 -c "import PIL"
           echo "ANDROID_HOME=$ANDROID_SDK_ROOT" >> "$GITHUB_ENV"
           echo "/usr/bin" >> "$GITHUB_PATH"   # (the system python3, which has Pillow)
-      - name: NDK 27.2, build-tools 35 and 34, android-35
-        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;27.2.12479018" "build-tools;35.0.0" "build-tools;34.0.0" "platforms;android-35" > /dev/null
+      - name: NDK 30, build-tools 37, android-37.2
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;30.0.16248370" "build-tools;37.0.0" "platforms;android-37.2" > /dev/null
       - name: App keys and the signing key
         env:
           KEYS_ENV: ${{ inputs.release && secrets.KEYS_ENV || '' }}
@@ -432,7 +432,7 @@ jobs:
         uses: ./.github/actions/release-source
         with:
           sha: ${{ needs.check.outputs.sha }}
-      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: windows-${{ needs.check.outputs.version }}${{ needs.check.outputs.suffix }}
           path: dist/${{ needs.check.outputs.version }}
@@ -501,7 +501,7 @@ jobs:
         uses: ./.github/actions/release-source
         with:
           sha: ${{ needs.check.outputs.sha }}
-      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           path: dist/${{ needs.check.outputs.version }}
           pattern: '*-${{ needs.check.outputs.version }}'

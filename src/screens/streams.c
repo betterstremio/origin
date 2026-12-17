@@ -4,6 +4,7 @@
 #define SB_WINDOWED 0 /* target.h: 1 on a desktop window */
 #endif
 #include "core/form.h"
+#include "core/store.h"
 #include "screens/streams.h"
 #include <SDL2/SDL.h>
 #include "screens/sheet.h"
@@ -114,6 +115,7 @@ static struct {
   unsigned chLg;
   BestLangs langs; /* this title's audio languages, for the order and the best pick */
   unsigned langVer;
+  int preserveOrder;
   int showAll, hidden; /* showAll: "Show all sources" was chosen for this list; hidden: the sources the language setting hides */
   char onlySig[96];
   int fixOn, fixG, fixOrd; /* the focused row, by addon and order of arrival, while its rows are taken again */
@@ -237,7 +239,7 @@ static void rebuild(void) {
     }
   } /* rows new to the list fade in (never pop) */
   /* best stream on: the pick for this TV right after the resume row */
-  if (best_on() && S.filter < 0 && n) {
+  if (!S.preserveOrder && best_on() && S.filter < 0 && n) {
     /* every stream that came, not only the rows shown: each addon's own best, then the best of those (the same
        pick: the overall best is also the best of its addon, and the order stays the addons' order) */
     const Stream *list[MAXG];
@@ -329,9 +331,14 @@ static void focus_save(void) {
       S.fixOrd = S.groups[g].iord[j];
     }
 }
+/* A single visible tier preserves arrival order even at the per-addon cap. */
+static int manual_tier(const Stream *stream) {
+  int tier = best_src_tier(stream, &S.langs, S.showAll);
+  return S.preserveOrder && tier != BEST_TIER_HIDDEN ? 0 : tier;
+}
 static int src_add(Group *g, const Stream *arr, int n) {
   for (int i = 0; i < n; i++) {
-    int t = best_src_tier(&arr[i], &S.langs, S.showAll), at = g->nsrc;
+    int t = manual_tier(&arr[i]), at = g->nsrc;
     if (g->nsrc >= SRC_MAX) {
       at = -1; /* full: it takes the place of the last one in the worst tier, if that is worse than its own */
       for (int q = 0; q < g->nsrc; q++)
@@ -368,7 +375,7 @@ static void derive(int gIdx) {
       last = g->sord[pick];
     }
   int k = m < lim ? m : lim;
-  if (k < m && best_on()) {
+  if (!S.preserveOrder && k < m && best_on()) {
     const Stream *all[SRC_MAX];
     int na = 0;
     for (int i = 0; i < g->nsrc; i++)
@@ -420,7 +427,7 @@ static int langs_refresh(void) {
     if (G->resume)
       continue;
     for (int i = 0; i < G->nsrc; i++)
-      G->tier[i] = (signed char)best_src_tier(&G->src[i], &S.langs, S.showAll);
+      G->tier[i] = (signed char)manual_tier(&G->src[i]);
     G->bestOk = 0;
     if (G->nsrc)
       derive(g);
@@ -435,7 +442,7 @@ static void show_all(void) {
     if (G->resume)
       continue;
     for (int i = 0; i < G->nsrc; i++)
-      G->tier[i] = (signed char)best_src_tier(&G->src[i], &S.langs, S.showAll);
+      G->tier[i] = (signed char)manual_tier(&G->src[i]);
     G->bestOk = 0;
     if (G->nsrc)
       derive(g);
@@ -587,6 +594,7 @@ void streams_show(const char *type, const char *id, const char *vid, const char 
   S.nseen = 0;
   S.bestShown = 0;
   S.showAll = 0;
+  S.preserveOrder = !strcmp(store_get("preserveAddonOrder", "false"), "true");
   best_only_langs_sig(S.onlySig);
   groups_clear();
   snprintf(S.type, sizeof S.type, "%s", type);
