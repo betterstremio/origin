@@ -10,6 +10,7 @@
 #include "screens/board.h"
 #include "screens/streams.h"
 #include "core/app.h"
+#include "core/history.h"
 #include "core/keys.h"
 #include "core/i18n.h"
 #include "core/json.h"
@@ -1078,10 +1079,12 @@ static void save_progress(int push) {
   lib_set_progress(P.id, &it, P.vid, at * 1000, d * 1000, push);
   P.lastSave = now_();
 }
-static void mark_watched(void) {
+static void mark_watched(int completed) {
   if (P.isTrailer || P.marked || !strcmp(P.type, "tv") || getenv("SB_PLAY_NOSAVE") || clip_suspect())
     return;
   P.marked = 1;
+  if (completed && (episodic() || !strcmp(P.type, "movie")))
+    history_completed(P.id, episodic(), P.season, P.episode);
   Item it = lib_item();
   cJSON *l = lib_get(P.id);
   if (!l)
@@ -4178,7 +4181,7 @@ static void go_next(void) {
     P.nextTried = 1;
     next_auto();
   } else if (P.next.has) {
-    mark_watched();
+    mark_watched(0);
     snprintf(closeVid, sizeof closeVid, "%s", P.next.vid);
     close_player(1, 0);
   } else if (P.sim)
@@ -6844,7 +6847,7 @@ static void next_auto(void) {
     go_next();
     return;
   }
-  mark_watched();
+  mark_watched(0);
   save_progress(1);
   if (shuffleIds && shufflePos + 1 < shuffleCount) {
     choose_prepared(shuffleIds[shufflePos + 1], 1); /* prepare() moves the position */
@@ -8132,7 +8135,7 @@ void player_tick(float dt) {
     if (vs == VID_PLAYING && now_() - P.lastSave >= 10) {
       save_progress(0);
       if (dur() > 0 && video_time() / dur() > 0.95 && r81_place_sure())
-        mark_watched();
+        mark_watched(1);
     }
     if (vs == VID_ENDED && !P.ended && r81_place_sure()) { /* (#81: not the end of a stream a seek replaces) */
       P.ended = 1;
@@ -8152,7 +8155,7 @@ void player_tick(float dt) {
         return;
       }
       save_progress(1);
-      mark_watched();
+      mark_watched(1);
       if (strcmp(store_get("bingeWatch", "true"), "false") && strcmp(store_get("enableNextVideo", "true"), "false") &&
           P.next.has)
         P.endGoAt = now_() + 0.6;

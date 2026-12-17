@@ -40,6 +40,7 @@
 #include "screens/phone.h"
 #include "core/tmdb.h"
 #include "core/trakt.h"
+#include "core/history.h"
 #include "screens/revpanel.h"
 #include "core/httpd.h"
 #include "ui/qrcard.h"
@@ -388,7 +389,7 @@ static Setting keyS[6]; /* (collections, TMDB key, remove it, the Nuvio key, Tra
 static Setting addonS[MAX_ADDON_ROWS];
 static Setting acctS[1];
 static Setting supS[8];
-static Setting profS[16];
+static Setting profS[19];
 static Opt subProviderOpts[ADDONS_MAX + 1];
 static char subProviderKeys[ADDONS_MAX][SUBS_PROVIDER_KEY_SIZE], subProviderNames[ADDONS_MAX][96];
 static Cat cats[NCAT];
@@ -1259,6 +1260,13 @@ static int prof_opts(void) {
           profS[nprof - 1].raw = 1;
         }
     }
+  }
+  int sync = history_service();
+  if (sync)
+    set_act(&profS[nprof++], "__historyOff", "Disconnect watch history", sync == HISTORY_TRAKT ? "Trakt" : "Simkl");
+  else {
+    set_act(&profS[nprof++], "__historyTrakt", "Connect Trakt", "Share new movie and episode completions");
+    set_act(&profS[nprof++], "__historySimkl", "Connect Simkl", "Share new movie and episode completions");
   }
   return nprof;
 }
@@ -2212,6 +2220,7 @@ static void stop_language_search(int apply) {
   }
 }
 static void leave(void) {
+  history_cancel();
   ord_drop(); /* a lifted row is saved on every way out */
   ordMode = 0;
   if (languageEditing)
@@ -2507,6 +2516,15 @@ static int key(int k) {
         relang();
         recs_rows_again();
         toast(T("Getting the key from your Nuvio account\xe2\x80\xa6"), 2000, NULL);
+        return 1;
+      }
+      if (!strcmp(op->k, "__historyOff")) {
+        history_disconnect();
+        prof_refresh();
+        return 1;
+      }
+      if (!strcmp(op->k, "__historyTrakt") || !strcmp(op->k, "__historySimkl")) {
+        history_connect(!strcmp(op->k, "__historyTrakt") ? HISTORY_TRAKT : HISTORY_SIMKL, prof_refresh);
         return 1;
       }
       if (!strcmp(op->k, "__trakt")) {

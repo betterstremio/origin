@@ -296,6 +296,12 @@ int main(int argc, char **argv) {
   store_set_node("addons", cJSON_Parse("[{\"transportUrl\":\"a\"}]"));
   char *before = cJSON_PrintUnformatted(store_node("lib"));
   store_scope_swap("nv-x-p1", "nv-x-p2", K, 3);
+  cJSON *expected = cJSON_CreateString("111"), *replacement = cJSON_CreateString("333");
+  CHECK(store_scope_replace("nv-x-p1", "nvLastSync", expected, replacement), "update the inactive profile");
+  CHECK(!store_scope_replace("nv-x-p1", "nvLastSync", expected, replacement), "reject stale replies");
+  CHECK(store_scope_replace("nv-x-p1", "nvLastSync", replacement, expected), "restore the original value");
+  cJSON_Delete(expected);
+  cJSON_Delete(replacement);
   CHECK(!store_node("lib") && !store_node("addons") && !store_get("nvLastSync", NULL),
         "a profile new here starts empty");
   CHECK(!strcmp(store_get("uiLang", ""), "fr"), "settings stay with the device");
