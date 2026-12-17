@@ -8,6 +8,9 @@ gcc $F "$HERE/home_test.c" "$ROOT/src/core/nuvio_home.c" "$ROOT/third_party/cjso
 gcc $F $(sdl2-config --cflags) "$HERE/store_test.c" "$ROOT/src/core/store.c" "$ROOT/third_party/cjson/cJSON.c" $(sdl2-config --libs) -lm -lpthread -o "$O/store" || exit 1
 # leak checking exists on Linux only (macOS AddressSanitizer aborts when asked for it)
 LEAKS=0; [ "$(uname -s)" = Linux ] && LEAKS=1
+# macOS: AddressSanitizer intercepts dlopen, so the libSDL3 that Homebrew's sdl2-compat loads at start-up is no longer found by the
+# rpath of libSDL2 and the binary aborts before main; the library path of SDL has to be given
+[ "$(uname -s)" = Darwin ] && export DYLD_FALLBACK_LIBRARY_PATH="$(sdl2-config --prefix)/lib${DYLD_FALLBACK_LIBRARY_PATH:+:$DYLD_FALLBACK_LIBRARY_PATH}"
 rc=0
 echo "== merge"; ASAN_OPTIONS=detect_leaks=$LEAKS "$O/merge" || rc=1
 echo "== home"; ASAN_OPTIONS=detect_leaks=$LEAKS "$O/home" || rc=1
