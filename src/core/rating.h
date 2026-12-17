@@ -9,7 +9,11 @@ typedef struct {
   char rating[32];
   char desc[4][64];
   int ndesc;
-  int regional; /* explicit local certificate, not a fallback */
+  /* The title's certificate in the app's own country, for its kind (a film's or a series'), and a code that country is
+     known to use for it: certifiedAge is then its age. A fallback country, Wikidata, an unknown code or more than one
+     certificate for the title leave it 0 (rating above stays what a notice can show) */
+  int certified, certifiedAge;
+  char title[128]; /* the title as the service that rated it names it (empty when it did not say) */
 } Rating; /* rating "" = none known */
 /* cb on the main thread (straight away when it is known already); ud is handed back as given, so a caller
    that may be gone by then passes something it can check (a session number) */

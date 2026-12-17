@@ -14,6 +14,7 @@
 #include "core/anime_addon.h"
 #include "core/nuvio.h"
 #include "core/stprof.h"
+#include "core/kidslock.h"
 #include "core/nuvio_home.h"
 #include "core/best.h"
 #include "core/reltime.h"
@@ -206,7 +207,7 @@ void sb_finish_login(const char *ak, SbCb cb, void *ud) {
   free(body);
 }
 int sb_logout(void) {
-  if (device_kids_limit() >= 0)
+  if (device_kids_active())
     return 0;
   if (acct_is_nuvio()) {
     return nv_logout();
@@ -223,7 +224,7 @@ int sb_logout(void) {
   return sb_forget_local();
 }
 int sb_forget_local(void) {
-  if (device_kids_limit() >= 0)
+  if (device_kids_active())
     return 0;
   store_scope_forget("stremio.");
   store_remove("authKey");

@@ -310,6 +310,8 @@ static double jn(const cJSON *o, const char *k) {
   return cJSON_IsNumber(v) ? v->valuedouble : 0;
 }
 static void on_msg(Client *c, const char *s) {
+  if (H.accept_commands && !H.accept_commands())
+    return; /* (a message already read when the app stopped taking commands, Kids mode) */
   cJSON *j = cJSON_Parse(s);
   if (!j)
     return;

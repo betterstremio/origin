@@ -805,6 +805,31 @@ int store_flush(void) {
     store_forget_copies(); /* (a sign-out's copies, owed since state.json had the key) */
   return ok;
 }
+/* Changes one top-level branch and returns only when state.json holds it (written, synced). The live state keeps the
+   change only if the write succeeded: on failure the branch is put back as it was, so what the app shows and what a
+   restart reads cannot differ. For a record that gates behaviour (the Kids lock), unlike store_set_node, which is saved
+   a moment later. Takes n (NULL removes the branch). 1: saved; 0: not saved, nothing changed */
+int store_commit_node(const char *k, cJSON *n) {
+  const cJSON *was = find(k);
+  cJSON *keep = was ? cJSON_Duplicate(was, 1) : NULL;
+  if (was && !keep) {
+    cJSON_Delete(n);
+    return 0;
+  }
+  if (!store_set_node(k, n)) {
+    cJSON_Delete(keep);
+    return 0;
+  }
+  if (store_flush()) {
+    cJSON_Delete(keep);
+    return 1;
+  }
+  if (keep)
+    store_set_node(k, keep); /* (it frees keep itself when there is no memory) */
+  else
+    store_remove(k);
+  return 0;
+}
 /* a sign-out: the old copies of state.json (.bak, .corrupt, .unreadable) still hold the account's sign-in key, so they
    go too. Retry removal while running if a file was temporarily unavailable. */
 int store_forget_copies(void) {

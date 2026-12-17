@@ -2402,6 +2402,10 @@ unsigned best_choose(const char *type, const char *vid, int durMin, BestStatusCb
 }
 unsigned best_choose_preferred(const char *type, const char *vid, int durMin, BestStatusCb status, BestDoneCb done,
                                void *ud, int (*prefer)(const Stream *s)) {
+  return best_choose_ex(type, vid, durMin, status, done, ud, prefer, 0);
+}
+unsigned best_choose_ex(const char *type, const char *vid, int durMin, BestStatusCb status, BestDoneCb done, void *ud,
+                        int (*prefer)(const Stream *s), int playAnyLanguage) {
   static unsigned tokN;
   flow_end();
   memset(&F, 0, sizeof F);
@@ -2409,7 +2413,7 @@ unsigned best_choose_preferred(const char *type, const char *vid, int durMin, Be
                                            arguments: F was just cleared) */
   F.first = best_first_on();
   best_order_load(&F.ord);
-  F.noLangList = !strcmp(store_get("autoBestNoLang", "play"), "list");
+  F.noLangList = !playAnyLanguage && !strcmp(store_get("autoBestNoLang", "play"), "list");
   F.tok = ++tokN;
   F.on = 1;
   F.wait = -1;

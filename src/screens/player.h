@@ -18,6 +18,7 @@ void player_close(void);
 int player_waiting(void);
 /* "Play the best stream automatically": the title art and the wait line at once, Back cancels, the pick plays */
 void player_choose_best(const char *type, const char *id, const char *vid);
+void player_choose_restricted(const char *type, const char *id, const char *vid, const char *title); /* Kids mode */
 void player_shuffle_episodes(const char *type, const char *id, const cJSON *videos);
 int player_open(void);
 int player_away(void); /* pause a stream for lifecycle away; never resumes it */

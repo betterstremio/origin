@@ -120,6 +120,9 @@ static void on_connected(int n) {
   was = n;
 }
 
+static int accept_commands(void) {
+  return !kids_active();
+}
 static int suspended;
 void castlink_start(void) {
   suspended = kids_active();
@@ -142,6 +145,7 @@ void castlink_start(void) {
   h.pref = on_pref;
   h.tracks = player_cast_tracks;
   h.track = player_cast_track;
+  h.accept_commands = accept_commands;
   cast_start(&h);
 }
 void castlink_tick(float dt) {
