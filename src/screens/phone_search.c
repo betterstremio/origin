@@ -9,6 +9,7 @@
 #include "core/hit.h"
 #include "core/keys.h"
 #include "core/stremio.h"
+#include "platform/plat.h"
 #include "ui/gfx.h"
 #include "ui/text.h"
 #include "ui/icon.h"
@@ -27,6 +28,7 @@ static void kb(int on) {
   if (on && !SDL_IsTextInputActive()) {
     SDL_Rect r = { 0, 0, 10, 10 };
     SDL_SetTextInputRect(&r);
+    plat_keyboard_field(search_query(), KB_SEARCH);
     SDL_StartTextInput();
   } else if (!on && SDL_IsTextInputActive())
     SDL_StopTextInput();

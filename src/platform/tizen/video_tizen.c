@@ -428,7 +428,12 @@ int video_audio_tracks(VidTrack *out, int max) {
   if (stale) q_put(Q_TRACKS, pl, (int)curGen, 0); return n; }
 int video_audio_current(void) { if (!pl || !prepared) return 0; if (curAudPickGen == curGen && curAudPick >= 0) return curAudPick; pthread_mutex_lock(&pmu); int c = pub.trGen == curGen ? pub.curAud : 0; pthread_mutex_unlock(&pmu); return c; }
 void video_select_audio(int idx) { if (pl && prepared && P.select_track) { q_put(Q_TRACK, pl, ST_AUDIO, idx); curAudPick = idx; curAudPickGen = curGen; q_put(Q_TRACKS, pl, (int)curGen, 0); } tGen++; } /* (the pick known at once: the player is told by the worker) */
-int video_text_tracks(VidTrack *out, int max) { (void)out; (void)max; return 0; } /* (none the TV draws: its player hands a subtitle's text to a callback and draws nothing itself, so a track handed to it went blank; the app reads and draws the file's own) */
+int video_text_tracks(VidTrack *out, int max) {
+  /* Tizen delivers native subtitle text through a callback and does not render it. */
+  (void)out;
+  (void)max;
+  return VID_TEXT_TRACKS_UNSUPPORTED;
+}
 void video_select_text(int idx) { if (!pl || !prepared) return; q_put(idx < 0 ? Q_SUBOFF : Q_SUBON, pl, idx, 0); }
 void video_set_window(float x, float y, float w, float h) {
   int sw, sh; screen(&sw, &sh); if (x < 0) x = 0; if (y < 0) y = 0; if (w > sw) w = (float)sw; if (h > sh) h = (float)sh;

@@ -343,6 +343,65 @@ int main(void) {
     hi[1].cache = STREAM_CACHE_READY;
     want("p2p preferred: after the line fit, P2P beats a higher direct picture", pickp("picture", "", hi, 2, 0, 0, 2), 0);
     want("both: the 2160p direct", pickp("picture", "", hi, 2, 0, 0, 0), 1);
+    /* three kinds, in the user's order: debrid (cached), direct http(s), P2P; the same quality, so only the kind
+     * decides */
+    Stream k3[3] = { mk("A", "Movie 1080p WEB-DL seeds: 300", 8, 1), mk("B", "Movie 1080p WEB-DL", 8, 0),
+                     mk("C", "Movie 1080p WEB-DL", 8, 0) };
+    k3[1].cache = STREAM_CACHE_UNKNOWN; /* B: a plain direct link */
+    k3[2].cache = STREAM_CACHE_READY; /* C: debrid */
+    want("kind of a stream",
+         best_stream_kind(&k3[0]) == BEST_K_P2P && best_stream_kind(&k3[1]) == BEST_K_DIRECT &&
+             best_stream_kind(&k3[2]) == BEST_K_DEBRID,
+         1);
+    Stream vk = mk("D", "Movie 1080p WEB-DL", 8, 0);
+    vk.debridVerified = 1;
+    want("kind: the addon says it is debrid", best_stream_kind(&vk) == BEST_K_DEBRID, 1);
+    want("stype parse",
+         best_stype_parse("both") == 0 && best_stype_parse("debrid") == 1 && best_stype_parse("p2p") == 2 &&
+             best_stype_parse("direct") == 3 && best_stype_parse("debridp2p") == 4 &&
+             best_stype_parse("directp2p") == 5 && best_stype_parse("p2pdirect") == 6 &&
+             best_stype_parse("nop2pdirect") == 7 && best_stype_parse("x") == 0 && best_stype_parse(NULL) == 0,
+         1);
+    /* the order, in the stream type criterion of an advanced order (BEST_C_DIRECT first) and in the picture ranking */
+    static const struct {
+      int stype, win;
+      const char *what;
+    } K[] = { { 0, 2, "Debrid, Direct, P2P" }, { 1, 2, "Debrid, Direct, no P2P" }, { 2, 0, "P2P, Debrid, Direct" },
+              { 3, 1, "Direct, Debrid, P2P" }, { 4, 2, "Debrid, P2P, Direct" },    { 5, 1, "Direct, P2P, Debrid" },
+              { 6, 0, "P2P, Direct, Debrid" }, { 7, 1, "Direct, Debrid, no P2P" } };
+    for (int i = 0; i < 8; i++) {
+      char w[96];
+      snprintf(w, sizeof w, "type order %s (custom)", K[i].what);
+      want(w, pickp("custom", "direct", k3, 3, 0, 0, K[i].stype), K[i].win);
+    }
+    for (int i = 2; i < 8; i++) {
+      char w[96];
+      snprintf(w, sizeof w, "type order %s (picture: before the resolution)", K[i].what);
+      want(w, pickp("picture", "", k3, 3, 0, 0, K[i].stype), K[i].win);
+    }
+    want("type order: with a lower kind alone, it is still picked", pickp("custom", "direct", k3, 1, 0, 0, 3), 0);
+    want("type order, never P2P: only P2P: nothing", pickp("custom", "direct", k3, 1, 0, 0, 7), -1);
+    want("type order Direct first, picture: a higher picture still waits behind the kind (res after kind)",
+         pickp("picture", "", (Stream[]){ mk("A", "Movie 2160p WEB-DL", 20, 0), mk("B", "Movie 1080p WEB-DL", 8, 0) },
+               2, 0, 0, 3),
+         0); /* (both direct: level on the kind, then the resolution) */
+    /* the early pick: only a stream of the kind wanted first */
+    {
+      BestOrder so;
+      best_order_for("picture", "", &so);
+      so.stype = 3;
+      best_set_order(&so);
+      BestRate rr;
+      BestLangs NL = { "", "", "" };
+      Stream e1 = mk("E", "Movie 2160p WEB-DL", 20, 0), e2 = e1;
+      e2.cache = STREAM_CACHE_READY;
+      int ok1 = best_rate(&e1, tvc, lineMbps, 100, &rr);
+      want("early: Direct first: a direct stream", ok1 && best_pick_is_ideal(&rr, tvc, lineMbps, &NL), 1);
+      int ok2 = best_rate(&e2, tvc, lineMbps, 100, &rr);
+      want("early: Direct first: a debrid one is not (a direct one may still come)",
+           ok2 && best_pick_is_ideal(&rr, tvc, lineMbps, &NL), 0);
+      best_set_order(NULL);
+    }
     BestRate r;
     BestLangs L = { "pob", "", "" };
     Stream bd = mk("A", "Movie 1080p BluRay Dublado Portuguese", 8, 0);

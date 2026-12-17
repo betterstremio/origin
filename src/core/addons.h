@@ -41,6 +41,9 @@ int addon_cat_accepts(const cJSON *cat, const char *const *names, int n);
 /* what a catalog is asked with when nothing is chosen: "" (none), the first option of each required property
    ("genre=2025"), or -1 when a required property has no options (search, ids): such a catalog is no board row */
 int addon_cat_default_extra(const cJSON *cat, char *out, size_t cap);
+/* the same with one property set to value (a genre the viewer picked): the other required ones as above, -1 when one of
+   them has no options. The property is added when the catalog does not require it */
+int addon_cat_extra_with(const cJSON *cat, const char *name, const char *value, char *out, size_t cap);
 
 /* an answer's cache hints in seconds (cacheMaxAge, staleRevalidate, staleError; -1 when absent) */
 typedef struct {

@@ -1,0 +1,12 @@
+{
+ "Debrid, Direct, P2P": "Debrid, Doğrudan, P2P",
+ "Direct, Debrid, P2P": "Doğrudan, Debrid, P2P",
+ "Debrid, P2P, Direct": "Debrid, P2P, Doğrudan",
+ "Direct, P2P, Debrid": "Doğrudan, P2P, Debrid",
+ "P2P, Debrid, Direct": "P2P, Debrid, Doğrudan",
+ "P2P, Direct, Debrid": "P2P, Doğrudan, Debrid",
+ "Debrid, Direct, never P2P": "Debrid, Doğrudan, asla P2P",
+ "Direct, Debrid, never P2P": "Doğrudan, Debrid, asla P2P",
+ "stream types: {order}": "akış türleri: {order}",
+ "The order Autoplay prefers Debrid, Direct and P2P streams in. Never P2P keeps P2P out of autoplay, not out of the list": "Otomatik oynatmanın Debrid, doğrudan ve P2P akışlarını tercih ettiği sıra. “Asla P2P”, P2P’yi otomatik oynatmanın dışında tutar, listenin değil"
+}
