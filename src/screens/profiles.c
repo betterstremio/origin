@@ -1,5 +1,14 @@
 /* "Who's watching?" (see profiles.h). At launch it sits over a Home already built for the last profile, so choosing
    that one again costs one press and nothing else; another profile comes back from this device's kept copy. */
+#include "core/kids.h"
+#include "core/stprof.h"
+#include "core/recs.h"
+#include "core/json.h"
+#include "screens/player.h"
+#include "screens/btrailer.h"
+#include <stdlib.h>
+
+#include "core/tmdb.h"
 #include "core/form.h"
 #include "core/touch.h"
 #include <SDL2/SDL.h>
@@ -520,6 +529,8 @@ static void text_in(const char *u) {
 }
 static Screen overlay = { NULL, NULL, key, tick, draw, NULL, NULL, text_in };
 void profiles_at_start(void) {
+  if (kids_active())
+    return;
   if (!sb_signed_in())
     return;
   if ((prof_count() > 1 && strcmp(store_get("askProfile", "true"), "false")) || current_locked())
@@ -600,4 +611,251 @@ void profiles_open_rename(void) {
   add_open();
   snprintf(P.addName, sizeof P.addName, "%s", prof_name());
   P.osk.shift = 0;
+}
+
+/* Kids uses a separate, opaque browser. No underlying regular-profile card,
+   artwork, preview or search suggestion is drawn while the lock is set. */
+enum { KH_HOME, KH_CATALOG, KH_RECS, KH_LIST, KH_CW, KH_SEARCH, KH_LIVE };
+static const char *const kidTabs[] = {"Home", "Catalogue", "For You", "My List", "Continue Watching", "Search", "Live TV"};
+typedef struct {
+  char id[64], type[16], name[256], vid[80];
+  Rating certificate;
+} KidTitle;
+static struct {
+  KidTitle rows[80], playing;
+  int tab, count, checked, shown, index, ready, pending, editing, letter;
+  int visible[80];
+  char query[32];
+  unsigned generation, request;
+  double deadline;
+} K;
+static const char letters[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 <-";
+int kids_active(void) {
+  return prof_local() && sp_kids_limit() >= 0;
+}
+static void kids_reset(void) {
+  K.generation++;
+  K.request++;
+  K.ready = K.count = K.checked = K.shown = K.pending = 0;
+  K.index = -1;
+  memset(&K.playing, 0, sizeof K.playing);
+}
+static void kids_change(int id) {
+  int leaving = kids_active();
+  int limit = leaving ? -1 : atoi(store_get("kidsAgeSetup", "7"));
+  int live = !leaving && !strcmp(store_get("kidsLiveSetup", "false"), "true");
+  if (prof_local() && (leaving || (limit >= 0 && limit <= 17)) && sp_kids_set(id, limit, live, P.pin)) {
+    btr_release();
+    K.tab = K.editing = K.letter = 0;
+    K.query[0] = 0;
+    kids_reset();
+    store_set("kidsLiveSetup", "false");
+    if (leaving)
+      app_go(SCR_HOME, NULL, 1);
+  }
+  memset(P.pin, 0, sizeof P.pin);
+}
+void kids_request(void) {
+  NvProfile p;
+  for (int i = 0; prof_local() && prof_get(i, &p); i++)
+    if (p.index == prof_current() && p.pin) {
+      profiles_ask_pin(i, kids_change);
+      return;
+    }
+}
+static int kids_live(const KidTitle *t) {
+  return sp_kids_live() && !strcmp(t->type, "tv");
+}
+int kids_playable(const char *type, const char *id, const char *vid) {
+  if (!kids_active())
+    return 1;
+  KidTitle *t = &K.playing;
+  return kids_video_allowed(t->type, t->id, &t->certificate, sp_kids_limit(), sp_kids_live(), type, id, vid);
+}
+static void kids_add(const char *type, const char *id, const char *name, const char *vid) {
+  if (!*id || !*name || K.count >= 80 || strlen(id) >= sizeof K.rows[0].id)
+    return;
+  if (K.tab == KH_LIVE) {
+    if (!sp_kids_live() || strcmp(type, "tv"))
+      return;
+  } else if ((strcmp(type, "movie") && strcmp(type, "series")) || !sb_is_imdb(id))
+    return;
+  for (int i = 0; i < K.count; ++i)
+    if (!strcmp(id, K.rows[i].id))
+      return;
+  KidTitle *t = &K.rows[K.count++];
+  memset(t, 0, sizeof *t);
+  snprintf(t->id, sizeof t->id, "%s", id);
+  snprintf(t->type, sizeof t->type, "%s", type);
+  snprintf(t->name, sizeof t->name, "%s", name);
+  if (!strcmp(type, "series") && !*vid)
+    snprintf(t->vid, sizeof t->vid, "%s:1:1", id);
+  else
+    snprintf(t->vid, sizeof t->vid, "%s", *vid ? vid : id);
+}
+static void kids_items(ItemList *l) {
+  for (int i = 0; l && i < l->n; ++i) {
+    Item *it = &l->items[i];
+    kids_add(it->type, it->id, it->name, it->videoId);
+  }
+}
+static void kids_result(ItemList *l, int cached, void *ud) {
+  (void)cached;
+  if ((unsigned)(uintptr_t)ud == K.generation && kids_active())
+    kids_items(l);
+  if (l)
+    itemlist_free(l);
+}
+static void kids_load(void) {
+  K.ready = 1;
+  ItemList l = {0};
+  if (K.tab == KH_CW) {
+    lib_cw_items(&l);
+    kids_items(&l);
+    itemlist_clear(&l);
+  } else if (K.tab == KH_LIST) {
+    const cJSON *x;
+    cJSON_ArrayForEach(x, lib_all())
+      if (!js_bool(x, "removed", 0))
+        kids_add(js_str(x, "type", ""), js_str(x, "_id", ""), js_str(x, "name", ""), "");
+  } else if (K.tab == KH_RECS) {
+    for (int i = 0; i < recs_rows_k(0) && K.count < 80; i++) {
+      recs_row_items_k(0, i, &l);
+      kids_items(&l);
+      itemlist_clear(&l);
+    }
+  } else {
+    CatalogDef *defs = calloc(8, sizeof *defs);
+    if (!defs)
+      return;
+    int n = 0;
+    if (K.tab == KH_SEARCH && *K.query)
+      n = sb_search_defs_type(K.query, defs, 8, NULL);
+    else if (K.tab == KH_LIVE)
+      n = sb_live_defs(defs, 8);
+    else if (K.tab == KH_CATALOG)
+      n = sb_all_defs(defs, 8);
+    else if (K.tab == KH_HOME)
+      n = sb_home_defs(defs, 8);
+    for (int i = 0; i < n; ++i) {
+      void *token = (void *)(uintptr_t)K.generation;
+      if (K.tab == KH_SEARCH)
+        sb_search_catalog(defs[i].url, defs[i].type, 20, 0, kids_result, token);
+      else
+        sb_catalog(&defs[i], kids_result, token);
+    }
+    free(defs);
+  }
+}
+static void kids_rated(const Rating *rating, void *ud) {
+  if (!K.pending || K.request != (unsigned)(uintptr_t)ud || !kids_active())
+    return;
+  K.pending = 0;
+  KidTitle *t = &K.rows[K.checked];
+  if (kids_live(t) || kids_allowed(rating, sp_kids_limit())) {
+    if (rating)
+      t->certificate = *rating;
+    K.visible[K.shown++] = K.checked;
+  }
+  ++K.checked;
+}
+void kids_tick(float dt) {
+  if (P.open && P.onPin == kids_change) {
+    tick(dt);
+    return;
+  }
+  if (K.tab != KH_LIVE && !tmdb_has_key())
+    return;
+  if (!K.ready)
+    kids_load();
+  K.playing.id[0] = 0; /* back in the browser: no outstanding playback grant */
+  if (K.pending && app_now() > K.deadline) {
+    K.pending = 0;
+    ++K.checked;
+  }
+  if (!K.pending && K.checked < K.count) {
+    KidTitle *t = &K.rows[K.checked];
+    K.pending = 1;
+    K.deadline = app_now() + 12;
+    void *token = (void *)(uintptr_t)++K.request;
+    if (kids_live(t))
+      kids_rated(NULL, token);
+    else
+      rating_get(t->type, t->id, kids_rated, token);
+  }
+}
+void kids_key(int k) {
+  if (P.open && P.onPin == kids_change) {
+    key(k);
+    return;
+  }
+  int step = k == K_RIGHT ? 1 : k == K_LEFT ? -1 : 0;
+  if (K.editing) {
+    int n = (int)strlen(letters);
+    K.letter = (K.letter + n + step) % n;
+    if (k == K_BACK || k == K_DOWN) {
+      K.editing = 0;
+      kids_reset();
+    } else if (k == K_OK) {
+      size_t len = strlen(K.query);
+      char c = letters[K.letter];
+      if (c == '<') {
+        if (len)
+          K.query[len - 1] = 0;
+      } else if (len + 1 < sizeof K.query) {
+        K.query[len] = c;
+        K.query[len + 1] = 0;
+      }
+    }
+  } else if (step) {
+    int n = sp_kids_live() ? 7 : 6;
+    K.tab = (K.tab + n + step) % n;
+    kids_reset();
+  } else if (k == K_BACK)
+    kids_request();
+  else if (k == K_UP && K.index >= 0)
+    K.index--;
+  else if (k == K_DOWN && K.index + 1 < K.shown)
+    K.index++;
+  else if (k == K_OK && K.index < 0 && K.tab == KH_SEARCH)
+    K.editing = 1;
+  else if (k == K_OK && K.index >= 0 && K.index < K.shown) {
+    K.playing = K.rows[K.visible[K.index]];
+    player_choose_best(K.playing.type, K.playing.id, K.playing.vid);
+  }
+}
+void kids_draw(void) {
+  gfx_rect(0, 0, SB_W, SB_H, RGB(12, 18, 30));
+  if (P.open && P.onPin == kids_change) {
+    draw();
+    return;
+  }
+  char line[256];
+  snprintf(line, sizeof line, "Kids    ·    %s    ·    %d+     /     %s", prof_name(), sp_kids_limit(), T("Back: parent PIN"));
+  text_draw(line, 80, 48, 30, 500, WHITE_A(190), 0, SB_W - 160, ALIGN_LEFT);
+  snprintf(line, sizeof line, "‹   %s   ›    %s", T(kidTabs[K.tab]), K.tab == KH_SEARCH ? K.query : "");
+  text_draw(line, 80, 110, 48, 700, WHITE_A(255), 0, SB_W - 160, ALIGN_LEFT);
+  if (K.editing) {
+    snprintf(line, sizeof line, "‹   %c   ›     %s", letters[K.letter], T("OK to type, Down to search"));
+    text_draw(line, 80, 210, 36, 600, WHITE_A(255), 0, SB_W - 160, ALIGN_LEFT);
+    return;
+  }
+  if (!tmdb_has_key() && K.tab != KH_LIVE) {
+    text_draw(T("A parent needs to set a TMDB key to check ratings."), 80, 210, 32, 500, WHITE_A(190), 0,
+              SB_W - 160, ALIGN_LEFT);
+    return;
+  }
+  if (!K.shown)
+    text_draw(T(K.tab == KH_SEARCH && !*K.query ? "Press OK to search" :
+                K.checked < K.count ? "Checking ratings…" : "No eligible titles yet"),
+              80, 210, 32, 500, WHITE_A(190), 0, SB_W - 160, ALIGN_LEFT);
+  int first = K.index > 6 ? K.index - 6 : 0;
+  for (int i = first; i < K.shown && i < first + 7; ++i) {
+    KidTitle *t = &K.rows[K.visible[i]];
+    float y = 210 + (i - first) * 104;
+    if (K.index == i)
+      gfx_rrect(64, y - 16, SB_W - 128, 84, 16, RGB(32, 83, 132));
+    text_draw(t->name, 88, y, 34, 600, WHITE_A(255), 0, SB_W - 400, ALIGN_LEFT);
+    text_draw(t->certificate.rating, SB_W - 256, y, 30, 500, WHITE_A(210), 0, 160, ALIGN_LEFT);
+  }
 }

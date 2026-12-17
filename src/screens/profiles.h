@@ -23,4 +23,10 @@ void profiles_open_add(void);
 void profiles_open_set_pin(void);
 void profiles_ask_pin(int i, void (*done)(int index)); /* a locked profile's pad, to prove the PIN: done(index) when right */
 void profiles_open_rename(void); /* the form with the profile in use's name, to change it */
+void kids_request(void);
+int kids_active(void);
+void kids_key(int k);
+void kids_tick(float dt);
+void kids_draw(void);
+int kids_playable(const char *type, const char *id, const char *vid);
 #endif
