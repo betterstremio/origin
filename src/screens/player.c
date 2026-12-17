@@ -6729,7 +6729,7 @@ static void prepare(const char *vid, double startAt, int keepSubs) {
     sb_bg_mid(&it, P.bg, sizeof P.bg);
   }
 }
-static void on_p2p(void *ud, const char *url, const char *err, uint64_t size) {
+static void on_p2p(void *ud, const char *url, const char *err, uint64_t size, P2pBackend backend) {
   if (!P.open || P.closing || (unsigned)(uintptr_t)ud != p2pTok)
     return;
   P.resolving = 0;
@@ -6738,7 +6738,7 @@ static void on_p2p(void *ud, const char *url, const char *err, uint64_t size) {
     return;
   }
   snprintf(P.url, sizeof P.url, "%s", url);
-  P.isP2p = 1;
+  P.isP2p = backend == P2P_LOCAL;
   set_status("");
   if (size) {
     P.size = (double)size;

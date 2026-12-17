@@ -565,8 +565,9 @@ static void *p2p_test_read(void *a) {
   PT.readDone = 1;
   return NULL;
 }
-static void p2p_test_done(void *ud, const char *url, const char *err, uint64_t size) {
+static void p2p_test_done(void *ud, const char *url, const char *err, uint64_t size, P2pBackend backend) {
   (void)ud;
+  (void)backend;
   if (!url) {
     fprintf(stderr, "[p2ptest] failed: %s\n", err);
     PT.readDone = 1;
@@ -588,7 +589,7 @@ static void p2p_test_tick(int frame) {
     return;
   if (frame == 30) {
     PT.cycles = getenv("SB_P2PCYCLES") ? atoi(getenv("SB_P2PCYCLES")) : 0;
-    p2p_resolve(getenv("SB_P2PTEST"), p2p_test_done, NULL);
+    p2p_resolve_local(getenv("SB_P2PTEST"), p2p_test_done, NULL);
   }
   if (frame % 120 == 0 && p2p_status()[0])
     fprintf(stderr, "[p2ptest] %s\n", p2p_status());
@@ -606,7 +607,7 @@ static void p2p_test_tick(int frame) {
   if (PT.next > 0 && t >= PT.next) {
     PT.next = 0;
     if (PT.cycle < PT.cycles)
-      p2p_resolve(getenv("SB_P2PTEST"), p2p_test_done, NULL);
+      p2p_resolve_local(getenv("SB_P2PTEST"), p2p_test_done, NULL);
     else {
       fprintf(stderr, "[p2ptest] %d cycles done, quitting\n", PT.cycles);
       app_quit();
