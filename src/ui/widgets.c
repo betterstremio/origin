@@ -11,6 +11,7 @@
 #include "core/keys.h"
 #include "core/i18n.h"
 #include "core/store.h"
+#include "core/eptag.h"
 #include <stdio.h>
 #include <string.h>
 #include <ctype.h>
@@ -567,6 +568,28 @@ int card_is_channel(const Item *it) {
 int card_fit(const Item *it, int wide) {
   return card_is_channel(it) ? FIT_CONTAIN : wide ? 1 : 0; /* a channel's logo is contained */
 }
+static int card_episode(const Item *it, int *se, int *ep) {
+  return ep_parse(it->videoId, it->up, it->upSe, it->upEp, se, ep);
+}
+int card_ep_tag(const Item *it, char *out, size_t cap) {
+  out[0] = 0;
+  if (!it->cw)
+    return 0;
+  return ep_tag(it->type, it->id, it->videoId, it->up, it->upSe, it->upEp,
+                it->anime || lib_id_is_anime(it->type, it->id), out, cap);
+}
+/* the badge of a Continue Watching card: the episode that will play, in the accent over the picture's top corner (the
+   leading one: the other holds the watched and saved marks), kept inside the card whatever the name's length */
+void card_ep_badge(const char *tag, float x, float y, float w, float a) {
+  float lh = text_line_height(24), bh = lh + 12, bw = text_width(tag, 24, 700, 0) + 28, mx = w - 24;
+  if (bw > mx)
+    bw = mx;
+  float bx = app_rtl() ? x + w - 12 - bw : x + 12, by = y + 12;
+  gfx_shadow(bx, by + 3, bw, bh, bh / 2, 12, BLACK_A((int)(120 * a)));
+  gfx_rrect(bx, by, bw, bh, bh / 2, col_alpha(ACC | 0xff000000u, a));
+  gfx_rrect_v(bx, by, bw, bh, bh / 2, WHITE_A((int)(70 * a)), WHITE_A(0));
+  text_draw(tag, bx + bw / 2, by + (bh - lh) / 2, 24, 700, col_alpha(ACC_FG, a), 0, bw - 20, ALIGN_CENTER);
+}
 void card_prep(CardPrep *cp, const Item *it, int wide, const char *artOverride) {
   cp->lg = i18n_gen();
   cp->crop = 0;
@@ -598,31 +621,21 @@ void card_prep(CardPrep *cp, const Item *it, int wide, const char *artOverride) 
   }
   if (!wide)
     return;
-  const char *c = strrchr(it->videoId, ':');
-  int ep = 0, se = 0;
-  if (it->up && it->upEp > 0) {
-    ep = it->upEp;
-    se = it->upSe;
-    c = it->videoId;
-  } else if (c) {
-    ep = atoi(c + 1);
-    const char *p = c - 1;
-    while (p > it->videoId && *p != ':')
-      p--;
-    if (*p == ':')
-      se = atoi(p + 1);
-  }
+  int ep, se, c = card_episode(it, &se, &ep);
+  char tag[24];
+  int badge =
+      card_ep_tag(it, tag, sizeof tag); /* Continue Watching: the episode is in its own badge, not in the name */
   /* anime episodes are numbered without seasons: "Name" with "E17 · 9 min left" in the chip, "E6 next" for the next one
    */
   int anime = (it->anime || lib_id_is_anime(it->type, it->id)) && c && ep > 0;
-  if (anime)
+  if (anime || badge)
     snprintf(cp->lbl, sizeof cp->lbl, "%s", it->name);
   else if (c && se >= 0)
     snprintf(cp->lbl, sizeof cp->lbl, "%s  S%d E%d", it->name, se, ep);
   else
     snprintf(cp->lbl, sizeof cp->lbl, "%s", it->name);
   char ea[24] = "";
-  if (anime)
+  if (anime && !badge)
     snprintf(ea, sizeof ea, "E%d \xC2\xB7 ", ep);
   if (it->left > 0) {
     if (it->left < 1)
@@ -672,10 +685,12 @@ static int card_body(const Item *it, const CardPrep *cp, float x, float y, float
     char pu[512];
     card_art(sb_poster_of(it, pu, sizeof pu), x, y, w, h, CARD_R, card_fit(it, 0), loadArt, &shown);
   }
+  char tag[24];
+  int ep = card_ep_tag(it, tag, sizeof tag);
   gfx_clip_push(x, y, w, h);
   if (shown < 0)
-    text_draw_wrapped(it->name[0] ? it->name : it->id, app_rtl() ? x + w - 16 : x + 16, y + 16, w - 32, 6, 28, 400,
-                      WHITE_A(230), 0, ALIGN_START, 28 * 1.3f); /* the title shows only when the art failed */
+    text_draw_wrapped(it->name[0] ? it->name : it->id, app_rtl() ? x + w - 16 : x + 16, y + (ep ? 64 : 16), w - 32, 6,
+                      28, 400, WHITE_A(230), 0, ALIGN_START, 28 * 1.3f); /* the title shows only when the art failed */
   if (label && !wide) {
     float lh = text_line_height(25), gh = 34 + lh + 13;
     gfx_rrect_v(x, y + h - gh, w, gh, 0, BLACK_A(0), BLACK_A(235));
@@ -714,6 +729,16 @@ static int card_body(const Item *it, const CardPrep *cp, float x, float y, float
     icon_draw("check", bx + 9, by + 9, 24, ACC_FG);
     gfx_scale_pop();
   }
+  if (it->cw && !wide) {
+    /* Continue Watching as posters (Settings > Appearance): the time watched as a line at the foot, over a shade */
+    if (it->progress > 0) {
+      float bw = w - 28, pw = bw * (it->progress > 1 ? 1 : it->progress);
+      gfx_rrect_v(x, y + h - 56, w, 56, 0, BLACK_A(0), BLACK_A(170));
+      gfx_rrect(x + 14, y + h - 13 - 6, bw, 6, 3, WHITE_A(61));
+      if (pw >= 1)
+        gfx_rrect(app_rtl() ? x + 14 + bw - pw : x + 14, y + h - 13 - 6, pw, 6, 3, WHITE_A(235));
+    }
+  }
   if (wide) {
     /* the name over a fade (12 15 26 padding: the inset progress line sits under it), the time left in a chip */
     float lh = text_line_height(26), gh = 12 + lh + 26, lw = cp->left[0] ? cp->leftW : 0;
@@ -734,6 +759,8 @@ static int card_body(const Item *it, const CardPrep *cp, float x, float y, float
         gfx_rrect(app_rtl() ? x + 14 + bw - pw : x + 14, y + h - 13 - 6, pw, 6, 3, WHITE_A(235));
     }
   }
+  if (ep)
+    card_ep_badge(tag, x, y, w, 1);
   gfx_clip_pop();
   return shown;
 }
