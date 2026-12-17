@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""packaging/tvos/make-icon.py (run: python3 -I make-icon.py): rebuilds packaging/tvos/Assets.xcassets/*/*.png (the layers of the Apple TV icon) from
-docs/logo-pill.png. Needs only python3 and sips (macOS). The result is committed; pack.sh does not run this."""
+"""packaging/tvos/make-icon.py (run: python3 -I make-icon.py): rebuilds packaging/tvos/Assets.xcassets/*/*.png (the layers of the Apple TV icon,
+and the Top Shelf banners the Home screen shows above the top row when Origin is there) from docs/logo-pill.png. Needs only python3 and sips (macOS). The result is committed; pack.sh does not run this."""
 import json, os, struct, subprocess, sys, tempfile, zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -71,6 +71,27 @@ def layers(tmp, disc_png, W, H, size, back_path, front_path):
     write_png(front_path, W, H, front, True)
 
 
+def shelf(tmp, disc_png, W, H, size, path):
+    """a Top Shelf banner: the icon's backdrop with the logo in its middle, flat (RGB)"""
+    sized = os.path.join(tmp, "d%d.png" % size)
+    subprocess.run(["sips", "-z", str(size), str(size), disc_png, "--out", sized], check=True, capture_output=True)
+    _, _, ch, dr = read_png(sized)
+    top, bot = (0x2A, 0x16, 0x6E), (0x07, 0x04, 0x1A)
+    ox, oy = (W - size) // 2, (H - size) // 2
+    rows = []
+    for y in range(H):
+        bg = tuple(int(top[i] + (bot[i] - top[i]) * y / (H - 1)) for i in range(3))
+        row = bytearray(bytes(bg) * W)
+        if oy <= y < oy + size:
+            src = dr[y - oy]
+            for x in range(size):
+                r, g, b, a = src[x * 4:x * 4 + 4]
+                o = (ox + x) * 3
+                row[o:o + 3] = bytes((c * a + k * (255 - a) + 127) // 255 for c, k in zip((r, g, b), bg))
+        rows.append(row)
+    write_png(path, W, H, rows, False)
+
+
 def jwrite(path, obj):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     open(path, "w").write(json.dumps(obj, indent=2) + "\n")
@@ -80,9 +101,13 @@ INFO = {"info": {"author": "xcode", "version": 1}}
 tmp = tempfile.mkdtemp()
 d = disc(tmp)
 stacks = [("App Icon - Large", 1280, 768, 520), ("App Icon - Small", 400, 240, 162)]
+# the Top Shelf banners (name, role, width and height at 1x, the logo's size there): 1x and 2x (a 4K Apple TV)
+shelves = [("Top Shelf Image", "top-shelf-image", 1920, 720, 260), ("Top Shelf Image Wide", "top-shelf-image-wide", 2320, 720, 260)]
 jwrite(os.path.join(CAT, "Contents.json"), {
     "assets": [{"filename": s[0] + ".imagestack", "idiom": "tv", "role": "primary-app-icon", "size": "%dx%d" % (s[1], s[2])}
-               for s in stacks], **INFO})
+               for s in stacks] +
+              [{"filename": s[0] + ".imageset", "idiom": "tv", "role": s[1], "size": "%dx%d" % (s[2], s[3])} for s in shelves],
+    **INFO})
 for name, W, H, size in stacks:
     st = os.path.join(CAT, name + ".imagestack")
     jwrite(os.path.join(st, "Contents.json"), {"layers": [{"filename": "Front.imagestacklayer"}, {"filename": "Back.imagestacklayer"}], **INFO})
@@ -94,4 +119,10 @@ for name, W, H, size in stacks:
                {"images": [{"filename": layer.lower() + ".png", "idiom": "tv", "scale": "1x"}], **INFO})
         paths[layer] = os.path.join(ld, "Content.imageset", layer.lower() + ".png")
     layers(tmp, d, W, H, size, paths["Back"], paths["Front"])
+for name, role, W, H, size in shelves:
+    st = os.path.join(CAT, name + ".imageset")
+    jwrite(os.path.join(st, "Contents.json"), {"images": [{"filename": "shelf.png", "idiom": "tv", "scale": "1x"},
+                                                          {"filename": "shelf@2x.png", "idiom": "tv", "scale": "2x"}], **INFO})
+    shelf(tmp, d, W, H, size, os.path.join(st, "shelf.png"))
+    shelf(tmp, d, W * 2, H * 2, size * 2, os.path.join(st, "shelf@2x.png"))
 print("ok", CAT)

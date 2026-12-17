@@ -426,7 +426,7 @@ static void act(int a) {
     M.collectionName[0] = 0;
     app_occluder_drop();
     if (osk_system())
-      osk_system_open();
+      osk_system_open(M.collectionName, KB_NAME);
     else
       osk_open(&M.keyboard);
     break;
@@ -516,7 +516,8 @@ static int key(int k) {
       M.editing = 0;
       menu.text = NULL;
     } else if (k == K_OK && nkb_on() && !M.collectionName[0] && !SDL_IsTextInputActive()) {
-      osk_system_open(); /* the TV's keyboard went (Menu) with nothing typed: OK brings it back */
+      /* the TV's keyboard went (Menu) with nothing typed: OK brings it back */
+      osk_system_open(M.collectionName, KB_NAME);
     } else if ((osk_system() || (plat_text_input() && !app_ptr_pressing())) && k == K_OK) {
       collection_submit();
     } else if (!osk_system() && osk_key(&M.keyboard, k, M.collectionName, sizeof M.collectionName) == 2) {

@@ -21,6 +21,7 @@ void player_choose_best(const char *type, const char *id, const char *vid);
 void player_shuffle_episodes(const char *type, const char *id, const cJSON *videos);
 int player_open(void);
 int player_away(void); /* pause a stream for lifecycle away; never resumes it */
+void player_away_save(int leaving); /* desktop: save the place of a film that plays on while the window is away */
 int player_nerd_lines(char (*out)[120], int max); /* Stats for nerds: what plays and how */
 int player_art_full(void);
 int player_live(void); /* the picture is up: the window must be transparent */

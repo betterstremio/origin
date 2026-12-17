@@ -87,21 +87,31 @@ typedef struct {
   /* the preferences (Settings > Playback > Automatic pick), read once per choice; all zero = the defaults:
      res: the ceiling in p (0 auto: the TV's own; else 2160 / 1080 / 720, the effective one is min(panel, res));
      qmask: the TICKED source types, bit 0 remux, 1 bluray, 2 web, 3 hdtv (0 and 15 = all ticked: no effect);
-     stype: 0 both, 1 debrid only (P2P is never played automatically), 2 prefer P2P */
+     stype: the kinds of stream (BEST_K_*) from best to worst, and whether P2P is left out: 0 Debrid, Direct, P2P (the
+     default: only the "Stream type" criterion of an advanced order uses it), 1 the same, P2P never played
+     automatically, 2 P2P, Debrid, Direct, 3 Direct, Debrid, P2P, 4 Debrid, P2P, Direct, 5 Direct, P2P, Debrid,
+     6 P2P, Direct, Debrid, 7 Direct, Debrid, P2P never played automatically. From 2 up the kind comes before the
+     resolution in the picture ranking too */
   int res;
   unsigned qmask;
   int stype;
 } BestOrder;
+enum { BEST_K_DEBRID, BEST_K_DIRECT, BEST_K_P2P };
+/* the kind of a stream: a debrid link (cached, or the addon says so; delivered over HTTPS), any other direct http(s)
+   link, or a P2P swarm. The badge and Autoplay's ranking both use it */
+int best_stream_kind(const Stream *s);
+int best_stype_parse(const char *v); /* "prefStreamType" (both, debrid, p2p, direct, debridp2p, directp2p, p2pdirect,
+                                        nop2pdirect) as BestOrder.stype; unknown: 0 */
 #define BEST_Q_REMUX 1u
 #define BEST_Q_BLURAY 2u
 #define BEST_Q_WEB 4u
 #define BEST_Q_HDTV 8u
 /* the preferences from the store: "prefRes" auto|2160|1080|720, "prefQuality" comma list of the ticked remux,bluray,
-   web,hdtv (unset or empty: all), "prefStreamType" both|debrid|p2p. Each reads the store (the pure test build: the
-   order best_set_order gave) */
+   web,hdtv (unset or empty: all), "prefStreamType" (see best_stype_parse). Each reads the store (the pure test build:
+   the order best_set_order gave) */
 int best_pref_res(void); /* the effective ceiling in p (min of the TV's panel and prefRes); 0 when prefRes is auto */
 unsigned best_pref_quality_mask(void); /* the ticked types as BEST_Q_* bits (all four when none is set) */
-int best_pref_stream_type(void); /* 0 both, 1 debrid, 2 p2p */
+int best_pref_stream_type(void); /* BestOrder.stype */
 /* a stream's source as its text names it: "REMUX", "Blu-ray", "WEB", "HDTV", or "" (none named) */
 const char *best_source_of(const char *label);
 /* the badge for a stream on the list: "Hindi · 1080p · Blu-ray · Debrid" (each part only when known: the language only

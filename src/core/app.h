@@ -113,6 +113,9 @@ void app_touch(void); /* a key arrived: idle timers restart */
 void app_glow_kick(void);
 /* the phone sent words: Search's glows surge and spring back */ /* bumps each time a new backdrop takes over */
 float app_idle(void);
+/* Appearance > Reduce motion: the viewer's choice, else the system's own setting where the platform has one */
+int app_motion_reduced(void);
+int app_system_motion_reduced(void);
 float app_trailer_idle(void);
 /* seconds since a key other than OK (the background trailer's own idleness) */ /* seconds since the last key */
 int app_rtl(void);
@@ -238,6 +241,9 @@ int app_ptr_hovers(void (*focus)(int, int),
 void notice_card(float x, float y, float w, float h);
 void toast(const char *msg, int ms, const char *key);
 void exit_ask(void);
+#if SB_REMOTE_PAD && SB_NO_SELF_QUIT
+int app_back_leaves(void); /* tvOS: Back now would leave the app (remote_tvos.m gives the press to the system) */
+#endif
 /* an editing command (ui/tedit.h) from the platform: the keyboard's caret keys and the menu bar's Edit items. 1 = a
    text line took it. Paste with no line to take it goes on to a card that wants a pasted code (K_PASTE) */
 int app_edit(int cmd);

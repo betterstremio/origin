@@ -1,5 +1,6 @@
 #include "platform/tizen/alternate_audio.h"
 #include "core/loadwatch.h"
+#include "core/creditprompt.h"
 #include "core/subedge.h"
 #include "core/subpos.h"
 #include "core/subsize.h"
@@ -683,6 +684,16 @@ int player_away(void) {
     return 1;
   }
   return 0;
+}
+/* a desktop window gone away with the film playing on (core/app.c): the place is saved when it leaves, and every 10 s
+   while it stays away, since the player does not tick then */
+void player_away_save(int leaving) {
+  if (!P.open || P.closing)
+    return;
+  VidState s = video_state();
+  if (leaving ? (s == VID_PLAYING || s == VID_BUFFERING || s == VID_PAUSED)
+              : (s == VID_PLAYING && now_() - P.lastSave >= 10))
+    save_progress(leaving);
 }
 int player_art_full(void) {
   return P.open && P.artA.v > 0.98f;
@@ -3338,7 +3349,7 @@ static void sk_finish(void) {
       double off = atof(store_get(lk, "0"));
       if (off > 10) {
         has[2] = 1;
-        ss[2] = d - off;
+        ss[2] = d - episode_credit_lead(off);
         ee[2] = d;
       }
     }
@@ -4028,7 +4039,7 @@ static void check_prompt(void) {
   else if (in_seg(P.recap.has, P.recap.s, P.recap.e, t, 2) && !P.dismissed[2])
     want = 2;
   else if (!P.dismissed[3] && (P.next.has || P.sim)) {
-    int credits = P.outro.has ? t >= P.outro.s : (d > 600 && d - t <= 90 && d - t > 2);
+    int credits = credit_prompt_due(d, t, P.next.has, P.outro.has, P.outro.s);
     if (credits) {
       want = 3;
       big = 1;
