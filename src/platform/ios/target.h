@@ -24,6 +24,10 @@
 #define SB_IMG_BUDGET_MB 64
 #define SB_UP_BUDGET_KB 4096
 #define SB_UP_PER_FRAME 32
+#define SB_VTX_CLIENT_ARRAYS                                                                                          \
+  1 /* vertices from memory, no buffer object, as on the Mac: a batch written into the frame's buffer while earlier  \
+       batches still read it cost Apple's OpenGL a copy (the Mac: 5-9 ms a frame in the draw calls, under 1 ms this   \
+       way). As Android, webOS and Tizen. SB_VBO=1 goes back to the buffer */
 #define SB_MANUAL_UPDATE 1 /* a sideloaded app cannot replace itself */
 #define SB_UPDATE_HANDOFF 1 /* the update is handed to AltStore or SideStore (plat_update_handoff) ... */
 #define SB_UPDATE_IN_BROWSER 1 /* ... and when neither is there, the new IPA opens in the browser */
