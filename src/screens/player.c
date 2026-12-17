@@ -8056,6 +8056,10 @@ void player_tick(float dt) {
       prompt_go(0);
     else if (P.prompt.autoN && P.prompt.k == 3 && now_() - P.prompt.t0 >= 10) {
       P.prompt.autoN = 0;
+      /* the credits ran out and the next episode starts by itself: this one counts as watched, so it goes to Trakt or
+         Simkl once (mark_watched keeps P.marked, so the 95% rule does not send it twice). The Next Episode button and
+         the media key pass 0: skipping ahead is not completion. */
+      mark_watched(1);
       next_auto();
     }
     if (!P.live)
