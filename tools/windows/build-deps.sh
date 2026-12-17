@@ -14,13 +14,21 @@ source "$(dirname "${BASH_SOURCE[0]}")/../native-versions.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/../paths.sh"
 X=x86_64-w64-mingw32; CC="$X-gcc-posix"; CXX="$X-g++-posix"
 SRC="$WB/src"; O="$WB/deps"; mkdir -p "$SRC" "$O/include" "$O/lib" "$O/bin"
-fetch() { # url sha256 file
-  [ -f "$SRC/$3" ] || curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 -o "$SRC/$3" "$1"
-  echo "$2  $SRC/$3" | sha256sum -c - >/dev/null || { echo "checksum mismatch: $3"; sha256sum "$SRC/$3"; exit 1; }
+fetch() { # url sha256 file [mirror]: from the mirror when the url's copy is missing or wrong
+  local u t
+  echo "$2  $SRC/$3" | sha256sum -c - >/dev/null 2>&1 && return 0   # the cached copy
+  rm -f "$SRC/$3"; t="$(mktemp "$SRC/$3.XXXXXX")"   # each download is checked before it takes the cache's name
+  for u in "$1" ${4:+"$4"}; do
+    curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 -o "$t" "$u" && echo "$2  $t" | sha256sum -c - >/dev/null 2>&1 &&
+      { mv "$t" "$SRC/$3" && return 0; rm -f "$t"; echo "could not store $3"; exit 1; }
+    echo "not the expected $3 from $u"
+  done
+  rm -f "$t"; echo "checksum mismatch: $3"; exit 1
 }
 ZLIB_V=1.3.1; ELECTRON_V=43.8.3
 fetch https://github.com/libsdl-org/SDL/releases/download/release-$SDL_V/SDL2-$SDL_V.tar.gz "$SDL_SHA256" sdl-$SDL_V.tgz
-fetch https://zlib.net/fossils/zlib-$ZLIB_V.tar.gz 9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23 zlib.tgz
+fetch https://zlib.net/fossils/zlib-$ZLIB_V.tar.gz 9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23 zlib.tgz \
+  https://github.com/madler/zlib/releases/download/v$ZLIB_V/zlib-$ZLIB_V.tar.gz
 fetch https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-$MBED_V/mbedtls-$MBED_V.tar.bz2 "$MBED_SHA256" mbedtls-$MBED_V.tbz
 fetch https://curl.se/download/curl-$CURL_V.tar.xz "$CURL_SHA256" curl-$CURL_V.txz
 fetch https://github.com/electron/electron/releases/download/v$ELECTRON_V/electron-v$ELECTRON_V-win32-x64.zip 98efbd2d1c7bd44150c0aa800cd9ac5fefcefd2d44fd94958a95d6744d86c6de electron.zip

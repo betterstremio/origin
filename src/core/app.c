@@ -141,6 +141,26 @@ unsigned anim_moves; /* (anim.h) */
 float app_idle(void) {
   return (float)(NOW - lastIn);
 }
+/* the system's setting, read again every 2 s at most (a card asks for it every frame; it can change while the app runs)
+ */
+int app_system_motion_reduced(void) {
+#if SB_SYSTEM_REDUCE_MOTION
+  static Uint32 at;
+  static int on;
+  Uint32 now = SDL_GetTicks();
+  if (!at || now - at >= 2000) {
+    at = now | 1;
+    on = plat_reduce_motion() != 0;
+  }
+  return on;
+#else
+  return 0;
+#endif
+}
+int app_motion_reduced(void) {
+  const char *v = store_get("reduceMotion", "");
+  return *v ? !strcmp(v, "true") : app_system_motion_reduced();
+}
 static int rtlHeld; /* a picture drawn left to right and mirrored as a whole (the guide's) */
 int app_rtl(void) {
   return rtlHeld ? 0 : i18n_rtl();
@@ -659,7 +679,9 @@ static void toast_draw(void) {
 static double exitAt = -10;
 #endif
 void exit_ask(void) {
-#if !SB_MAC_UI /* a Mac app never quits on Escape or Back (Command+Q does) */
+#if SB_NO_SELF_QUIT && !SB_REMOTE_PAD
+  return; /* iOS: an app is left with the Home gesture, never ended by itself */
+#elif !SB_MAC_UI /* a Mac app never quits on Escape or Back (Command+Q does) */
   if (NOW - exitAt < 2.5) {
     app_quit();
     return;
@@ -668,6 +690,22 @@ void exit_ask(void) {
   toast(T("Press again to exit"), 2500, "\001back");
 #endif
 }
+#if SB_REMOTE_PAD && SB_NO_SELF_QUIT
+/* tvOS: 1 when Back now would leave the app: the second Back of "Press again to exit" at Home's top bar, Back on the
+   sign-in, or on a locked profile's "Who's watching?" at the start. remote_tvos.m then hands the remote's Menu press to
+   the system, which shows the Apple TV's Home screen and keeps the app suspended, instead of the app ending itself */
+int app_back_leaves(void) {
+  if (form_touch() || saver_on() || player_open() || topNav.want >= 0)
+    return 0;
+  if (profiles_back_leaves())
+    return 1;
+  if (app_overlay)
+    return 0;
+  if (SCR == SCR_LOGIN)
+    return login_back_leaves();
+  return SCR == SCR_HOME && topNav.active && NOW - exitAt < 2.5;
+}
+#endif
 
 /* ---- the clock ---- */
 static char clockTxt[8], clockOld[8];
@@ -1473,16 +1511,20 @@ static int bg_bake(BgLayer *l) {
     return l->bakedOk && !strcmp(l->bakedUrl, l->url); /* the picture is reloading: the last bake of it stays */
   int bw, bh;
   gfx_screen_target_size(BGW, BGH, &bw, &bh);
-  if (l->baked.fbo && (l->baked.w != bw || l->baked.h != bh))
+  if (l->baked.fbo && (l->baked.w != bw || l->baked.h != bh)) {
     gfx_target_free(&l->baked);
+    l->bakedOk = 0; /* (the last bake went with it) */
+  }
   if (!l->baked.fbo && !gfx_target_create(&l->baked, bw, bh)) {
     bgBakeBroken = 1;
     return 0;
   }
-  gfx_target_begin(&l->baked, PAGE);
+  int ok = gfx_target_begin(&l->baked, PAGE);
   bg_picture(l, 1);
   bg_shading(l->mode, 1);
   gfx_target_end();
+  if (!ok)
+    return 0; /* (begun inside too many other pictures: drawn straight now, made next time) */
   snprintf(l->bakedUrl, sizeof l->bakedUrl, "%s", l->url);
   l->bakedMode = l->mode;
   l->bakedRtl = app_rtl();
@@ -2357,6 +2399,14 @@ void app_pointer_system(int show) {
 static int text_taker(void) {
   return (app_overlay && app_overlay->text) || (!app_overlay && screens[SCR] && screens[SCR]->text);
 }
+/* Ignore the immediate cursor-show echo until the remote actually moves. */
+void app_pointer_rest(void) {
+  ptr_hide();
+  PTR.arrowHid = 1;
+  PTR.arrowAt = NOW;
+  PTR.anchor = 0;
+  plat_cursor_visible(0);
+}
 void app_key(int k, int down, int repeat) {
   if (k == K_ERASE) {
     if (text_taker() && !player_open()) {
@@ -2390,11 +2440,7 @@ void app_key(int k, int down, int repeat) {
     return;
   } /* the key that wakes the screensaver does nothing else */
   if (down && k >= K_LEFT && k <= K_DOWN) {
-    ptr_hide();
-    PTR.arrowHid = 1;
-    PTR.arrowAt = NOW;
-    PTR.anchor = 0;
-    plat_cursor_visible(0);
+    app_pointer_rest();
   } /* every arrow re-arms it, hidden or not; ptr_hide alone is the app's hover: the arrow on screen is the TV's */
   key_core(k, down, repeat);
 }

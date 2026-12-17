@@ -24,11 +24,16 @@ int plat_mem_warning_take(void) {
   return 1;
 }
 
+/* a warning taken in the last 8 s: the frame loop's guard keeps trimming for that long. Kept apart from
+   plat_mem_free_mb: Android warns every time the app goes to the back, and the P2P engine chooses its profile once from
+   the free memory, so a film started just after coming back got the smallest one for its whole run */
+int plat_mem_trim_recent(void) {
+  uint64_t w = atomic_load(&trimAt);
+  return w && now_ns() - w < WARN_NS;
+}
+
 /* a small read of a kernel file (no disk): fine once every few seconds on the main thread */
 int plat_mem_free_mb(void) {
-  uint64_t w = atomic_load(&trimAt);
-  if (w && now_ns() - w < WARN_NS)
-    return 0;
   FILE *f = fopen("/proc/meminfo", "r");
   if (!f)
     return -1;
