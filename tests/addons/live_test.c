@@ -5,12 +5,16 @@
 #include <string.h>
 
 static cJSON *addons;
+static int disabled;
 static CatalogDef rows[64];
 cJSON *store_node(const char *key) {
   return !strcmp(key, "addons") ? addons : NULL;
 }
 const char *store_get(const char *key, const char *fallback) {
-  (void)key;
+  if (!strcmp(key, "liveAddon"))
+    return "live";
+  if (!strcmp(key, "adOn_live") && disabled)
+    return "false";
   return fallback;
 }
 int anime_addon_is_local(const cJSON *ad) {
@@ -54,6 +58,17 @@ int main(void) {
   assert(strstr(rows[30].url, "/countries/genre=Country30"));
   assert(strstr(rows[31].url, "/sport/genre=Country0"));
   assert(strstr(rows[62].url, "/sport/genre=Country31") && strstr(rows[63].url, "/news.json"));
+  /* The board has 64 rows but its catalogue buffer holds only 60 definitions. */
+  static CatalogDef defs[60];
+  assert(sb_live_defs(defs, 60) == 60);
+  assert(strstr(defs[59].url, "/news.json"));
+  cJSON_AddItemToArray(addons, cJSON_Parse("{\"transportUrl\":\"https://other.test/manifest.json\",\"manifest\":{"
+                                          "\"id\":\"other\",\"catalogs\":[{\"id\":\"local\",\"type\":\"tv\"}]}}"));
+  assert(sb_live_defs(defs, 60) == 60);
+  disabled = 1;
+  assert(sb_live_defs(defs, 60) == 1 && strstr(defs[0].url, "/local.json"));
+  disabled = 0;
+  assert(sb_live_defs(defs, 60) == 60 && strstr(defs[59].url, "/news.json"));
   cJSON_Delete(addons);
   puts("Live TV catalogue budget passed");
   return 0;

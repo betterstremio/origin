@@ -1229,7 +1229,8 @@ static void build_catalog_rows(Board *b, int disc, int keep) {
     nd = 0;
   } else if (live) {
     live_favourites(b);
-    nd = sb_live_defs(defs, MAXROWS - b->n);
+    int room = MAXROWS - b->n;
+    nd = sb_live_defs(defs, room < CATDEFS ? room : CATDEFS);
   } else if (fy)
     nd = 0;
   else if (kb) {

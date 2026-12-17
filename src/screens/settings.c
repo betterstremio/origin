@@ -1672,8 +1672,10 @@ static void logout(void) {
 static void on_sync_addons(int changed, void *ud) {
   (void)ud;
   toast(T(changed ? "Addons updated" : "Addons up to date"), 2000, NULL);
-  if (changed)
+  if (changed) {
     board_invalidate();
+    board_live_changed();
+  }
   int ac = cat_of(addonS);
   if (ac >= 0) {
     cats[ac].n = addon_opts();
@@ -1936,6 +1938,7 @@ static void set_val(Setting *o, const char *v, int dir) {
       cats[ac].n = addon_opts();
     subs_provider_opts();
     tabs_refresh();
+    board_live_changed();
     return;
   } /* an addon on/off here: rows, metadata and streams follow */
   if (!strcmp(o->k, "liveAddon"))
