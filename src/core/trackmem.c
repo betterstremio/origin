@@ -5,20 +5,6 @@
 #include <string.h>
 #include <strings.h>
 
-int tm_key(const char *type, const char *id, char *out, size_t cap) {
-  if (out && cap)
-    out[0] = 0;
-  if (!type || !id || !*id || !out || cap < 2)
-    return 0;
-  if (strcmp(type, "series") && strcmp(type, "anime"))
-    return 0;
-  size_t n = strcspn(id, ":");
-  if (n == 0 || n >= cap || n > 40)
-    return 0;
-  memcpy(out, id, n);
-  out[n] = 0;
-  return 1;
-}
 static void cp(char *d, size_t cap, const char *s) {
   snprintf(d, cap, "%s", s ? s : "");
 }
@@ -26,22 +12,29 @@ static const char *str_at(const cJSON *a, int i) {
   const cJSON *x = cJSON_GetArrayItem(a, i);
   return cJSON_IsString(x) ? x->valuestring : "";
 }
-static int num_at(const cJSON *a, int i) {
-  const cJSON *x = cJSON_GetArrayItem(a, i);
-  return cJSON_IsNumber(x) ? (int)x->valuedouble : 0;
-}
-/* the series' entry, detached (or a new one), so that putting it back makes it the newest; the oldest goes when there
-   are too many */
-static cJSON *take(cJSON *root, const char *key) {
-  cJSON *e = cJSON_DetachItemFromObjectCaseSensitive(root, key);
-  return cJSON_IsObject(e) ? e : (cJSON_Delete(e), cJSON_CreateObject());
-}
-static void give(cJSON *root, const char *key, cJSON *e) {
-  if (!cJSON_GetArraySize(e)) {
-    cJSON_Delete(e);
+/* Replaces one member ("a": audio, "s": subtitle) of the series' entry, which becomes the newest; the oldest series
+   goes when there are too many. Takes ownership of value; a NULL value clears the member. The new entry is built before
+   the old one is let go: when it cannot be made, the old choices stay as they were */
+static void save_member(cJSON *root, const char *key, const char *member, cJSON *value) {
+  cJSON *old = cJSON_GetObjectItemCaseSensitive(root, key);
+  cJSON *next = cJSON_IsObject(old) ? cJSON_Duplicate(old, 1) : cJSON_CreateObject();
+  if (!next) {
+    cJSON_Delete(value);
     return;
   }
-  cJSON_AddItemToObject(root, key, e);
+  cJSON_DeleteItemFromObjectCaseSensitive(next, member);
+  if (value && !cJSON_AddItemToObject(next, member, value)) {
+    cJSON_Delete(value);
+    cJSON_Delete(next);
+    return;
+  }
+  if (!next->child) {
+    cJSON_Delete(next); /* nothing left in it: the series is forgotten */
+  } else if (!cJSON_AddItemToObject(root, key, next)) {
+    cJSON_Delete(next);
+    return;
+  }
+  cJSON_Delete(cJSON_DetachItemViaPointer(root, old)); /* (the new one went in last: it is the newest) */
   while (cJSON_GetArraySize(root) > TM_MAX)
     cJSON_DeleteItemFromArray(root, 0);
 }
@@ -71,18 +64,13 @@ static void clip(char *d, size_t cap, const char *s) {
 void tm_put_audio(cJSON *root, const char *key, const char *lang, const char *label) {
   if (!cJSON_IsObject(root) || !key || !*key)
     return;
-  char lg[8], lb[48];
+  char lg[8], lb[TM_LABEL_CAP];
   lang_of(lang, lg);
   clip(lb, sizeof lb, label);
-  cJSON *e = take(root, key);
-  cJSON_DeleteItemFromObjectCaseSensitive(e, "a");
-  if (*lg) {
-    cJSON *a = cJSON_CreateArray();
-    cJSON_AddItemToArray(a, cJSON_CreateString(lg));
-    cJSON_AddItemToArray(a, cJSON_CreateString(lb));
-    cJSON_AddItemToObject(e, "a", a);
-  }
-  give(root, key, e);
+  const char *fields[] = { lg, lb };
+  cJSON *a = *lg ? cJSON_CreateStringArray(fields, 2) : NULL;
+  if (!*lg || a)
+    save_member(root, key, "a", a);
 }
 int tm_get_audio(const cJSON *root, const char *key, TmPick *out) {
   const cJSON *e = cJSON_IsObject(root) && key ? cJSON_GetObjectItemCaseSensitive(root, key) : NULL;
@@ -90,42 +78,47 @@ int tm_get_audio(const cJSON *root, const char *key, TmPick *out) {
   if (!cJSON_IsArray(a) || !*str_at(a, 0))
     return 0;
   memset(out, 0, sizeof *out);
+  out->kind = TM_AUDIO;
   cp(out->lang, sizeof out->lang, str_at(a, 0));
   cp(out->label, sizeof out->label, str_at(a, 1));
   return 1;
 }
 void tm_put_sub(cJSON *root, const char *key, const TmPick *p) {
-  if (!cJSON_IsObject(root) || !key || !*key || !p)
+  if (!cJSON_IsObject(root) || !key || !*key || !p || p->kind < TM_SUB_OFF || p->kind > TM_SUB_ADDON)
     return;
-  char lg[8], lb[48], ad[48];
+  char lg[8], lb[sizeof p->label], ad[sizeof p->addon];
   lang_of(p->lang, lg);
   clip(lb, sizeof lb, p->label);
   clip(ad, sizeof ad, p->addon);
-  cJSON *e = take(root, key);
-  cJSON_DeleteItemFromObjectCaseSensitive(e, "s");
   cJSON *s = cJSON_CreateArray();
-  cJSON_AddItemToArray(s, cJSON_CreateNumber(p->kind));
-  cJSON_AddItemToArray(s, cJSON_CreateString(p->kind == TM_SUB_OFF ? "" : lg));
-  cJSON_AddItemToArray(s, cJSON_CreateString(p->kind == TM_SUB_OFF ? "" : lb));
-  cJSON_AddItemToArray(s, cJSON_CreateString(p->kind == TM_SUB_ADDON ? ad : ""));
-  cJSON_AddItemToArray(s, cJSON_CreateNumber(p->forced ? 1 : 0));
-  cJSON_AddItemToObject(e, "s", s);
-  give(root, key, e);
+  if (!s)
+    return;
+  if (!cJSON_AddItemToArray(s, cJSON_CreateNumber(p->kind)) ||
+      !cJSON_AddItemToArray(s, cJSON_CreateString(p->kind == TM_SUB_OFF ? "" : lg)) ||
+      !cJSON_AddItemToArray(s, cJSON_CreateString(p->kind == TM_SUB_OFF ? "" : lb)) ||
+      !cJSON_AddItemToArray(s, cJSON_CreateString(p->kind == TM_SUB_ADDON ? ad : "")) ||
+      !cJSON_AddItemToArray(s, cJSON_CreateNumber(p->forced ? 1 : 0))) {
+    cJSON_Delete(s);
+    return;
+  }
+  save_member(root, key, "s", s);
 }
 int tm_get_sub(const cJSON *root, const char *key, TmPick *out) {
   const cJSON *e = cJSON_IsObject(root) && key ? cJSON_GetObjectItemCaseSensitive(root, key) : NULL;
   const cJSON *s = e ? cJSON_GetObjectItemCaseSensitive(e, "s") : NULL;
   if (!cJSON_IsArray(s) || cJSON_GetArraySize(s) < 5)
     return 0;
-  int k = num_at(s, 0);
-  if (k < TM_SUB_OFF || k > TM_SUB_ADDON)
-    return 0;
+  const cJSON *kind = cJSON_GetArrayItem(s, 0), *forced = cJSON_GetArrayItem(s, 4);
+  if (!cJSON_IsNumber(kind) || kind->valuedouble != kind->valueint || kind->valueint < TM_SUB_OFF ||
+      kind->valueint > TM_SUB_ADDON || !cJSON_IsNumber(forced) ||
+      (forced->valuedouble != 0 && forced->valuedouble != 1))
+    return 0; /* (a damaged entry: the automatic choice, not "Off") */
   memset(out, 0, sizeof *out);
-  out->kind = k;
+  out->kind = (TmKind)kind->valueint;
   cp(out->lang, sizeof out->lang, str_at(s, 1));
   cp(out->label, sizeof out->label, str_at(s, 2));
   cp(out->addon, sizeof out->addon, str_at(s, 3));
-  out->forced = num_at(s, 4);
+  out->forced = forced->valueint;
   return 1;
 }
 static void norm(const char *s, char *out, size_t cap) {
@@ -136,25 +129,29 @@ static void norm(const char *s, char *out, size_t cap) {
   out[k] = 0;
 }
 int tm_same_label(const char *a, const char *b) {
-  char x[96], y[96];
+  char x[TM_LABEL_CAP], y[sizeof x];
   norm(a, x, sizeof x);
   norm(b, y, sizeof y);
   return x[0] && !strcmp(x, y);
 }
+int tm_match_score(const TmPick *want, const TmCand *candidate) {
+  if (!want || !candidate || want->kind == TM_SUB_OFF)
+    return 0;
+  char lang[8];
+  lang_of(candidate->lang, lang);
+  int same = tm_same_label(want->label, candidate->label);
+  if (want->lang[0] ? !subs_lang_match(want->lang, lang) : (lang[0] || !same))
+    return 0;
+  if (want->kind == TM_SUB_EMBEDDED && !!candidate->forced != !!want->forced)
+    return 0;
+  if (want->kind == TM_SUB_ADDON && (!want->addon[0] || !candidate->addon || strcmp(want->addon, candidate->addon)))
+    return 0;
+  return 1 + same;
+}
 int tm_pick(const TmPick *want, const TmCand *c, int n) {
-  if (!want || want->kind == TM_SUB_OFF || (!want->lang[0] && !want->label[0]))
-    return -1;
-  int best = -1, bestSc = -1;
+  int best = -1, bestSc = 0;
   for (int i = 0; i < n; i++) {
-    char l[8];
-    lang_of(c[i].lang, l);
-    if (want->lang[0] ? !subs_lang_match(want->lang, l) : (l[0] || !tm_same_label(want->label, c[i].label)))
-      continue;
-    if (want->kind == TM_SUB_EMBEDDED && !!c[i].forced != !!want->forced)
-      continue;
-    if (want->kind == TM_SUB_ADDON && !tm_same_label(want->addon, c[i].addon))
-      continue;
-    int sc = tm_same_label(want->label, c[i].label) ? 2 : 1;
+    int sc = tm_match_score(want, &c[i]);
     if (sc > bestSc) {
       bestSc = sc;
       best = i;

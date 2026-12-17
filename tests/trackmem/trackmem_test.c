@@ -16,21 +16,27 @@ static TmPick sub(int kind, const char *lang, const char *label, const char *add
 }
 int main(void) {
   char k[64];
-  assert(tm_key("series", "tt0903747:1:2", k, sizeof k) && !strcmp(k, "tt0903747"));
-  assert(tm_key("anime", "kitsu:1376", k, sizeof k) && !strcmp(k, "kitsu"));
-  assert(!tm_key("movie", "tt0111161", k, sizeof k) && !tm_key("other", "tt1", k, sizeof k));
-  assert(!tm_key("series", "", k, sizeof k) && !tm_key("series", NULL, k, sizeof k) &&
-         !tm_key(NULL, "tt1", k, sizeof k));
-  assert(!tm_key("series", "tt0903747", k, 5)); /* does not fit */
-
   cJSON *root = cJSON_CreateObject();
   TmPick g;
   assert(!tm_get_audio(root, "tt1", &g) && !tm_get_sub(root, "tt1", &g));
+
+  /* a series is told by its whole id: one catalog's shows do not share a memory */
+  tm_put_sub(root, "kitsu:1376", &(TmPick){ .kind = TM_SUB_OFF });
+  assert(tm_get_sub(root, "kitsu:1376", &g) && !tm_get_sub(root, "kitsu:123", &g) && !tm_get_sub(root, "kitsu", &g));
+  tm_put_audio(root, "kitsu:1377", "ja", "Japanese");
+  assert(tm_get_audio(root, "kitsu:1377", &g) && !tm_get_audio(root, "kitsu:1376", &g));
+  cJSON_Delete(root);
+  root = cJSON_CreateObject();
 
   /* audio and subtitles are kept apart: one does not touch the other */
   tm_put_audio(root, "tt1", "ja", "Japanese 5.1");
   assert(tm_get_audio(root, "tt1", &g) && !strcmp(g.lang, "jpn") && !strcmp(g.label, "Japanese 5.1"));
   assert(!tm_get_sub(root, "tt1", &g));
+  /* the audio has its own kind, so that its label counts: two Japanese tracks, the 5.1 one is the kept one */
+  assert(tm_get_audio(root, "tt1", &g) && g.kind == TM_AUDIO);
+  TmCand audio[] = { { "jpn", "Japanese Stereo", NULL, 0 }, { "jpn", "Japanese 5.1", NULL, 0 } };
+  assert(tm_pick(&g, audio, 2) == 1);
+  assert(tm_match_score(&g, &audio[0]) == 1 && tm_match_score(&g, &audio[1]) == 2);
   tm_put_sub(root, "tt1", &(TmPick){ .kind = TM_SUB_OFF });
   assert(tm_get_sub(root, "tt1", &g) && g.kind == TM_SUB_OFF); /* "Off" is a choice */
   assert(tm_get_audio(root, "tt1", &g) && !strcmp(g.lang, "jpn"));
@@ -62,16 +68,20 @@ int main(void) {
   assert(tm_pick(&e, emb, 5) == -1);
   assert(tm_pick(&(TmPick){ .kind = TM_SUB_OFF }, emb, 5) == -1);
 
-  TmCand add[] = { { "pob", "", "OpenSubtitles", 0 },
-                   { "pob", "Full", "Subs Addon", 0 },
-                   { "eng", "Full", "Subs Addon", 0 },
-                   { "pob", "SDH", "Subs Addon", 0 } };
-  assert(tm_pick(&a, add, 4) == 1); /* the same add-on and language, the same label */
-  a = sub(TM_SUB_ADDON, "pob", "", "subs addon", 0);
-  assert(tm_pick(&a, add, 4) == 1); /* the add-on's name: case does not count */
-  a = sub(TM_SUB_ADDON, "pob", "Full", "Another Addon", 0);
+  /* an add-on is told by its identity (what the player keeps), not by the name it shows */
+  TmCand add[] = { { "pob", "Full", "addon:2", 0 },
+                   { "pob", "Full", "addon:1", 0 },
+                   { "eng", "Full", "addon:1", 0 },
+                   { "pob", "SDH", "addon:1", 0 } };
+  a = sub(TM_SUB_ADDON, "pob", "Full", "addon:1", 0);
+  assert(tm_pick(&a, add, 4) == 1); /* the same label and language from another add-on cannot win */
+  a = sub(TM_SUB_ADDON, "pob", "", "addon:1", 0);
+  assert(tm_pick(&a, add, 4) == 1);
+  a = sub(TM_SUB_ADDON, "pob", "Full", "addon:3", 0);
   assert(tm_pick(&a, add, 4) == -1); /* another add-on: not the same track */
-  a = sub(TM_SUB_ADDON, "jpn", "Full", "Subs Addon", 0);
+  a = sub(TM_SUB_ADDON, "pob", "Full", "", 0);
+  assert(tm_pick(&a, add, 4) == -1); /* no add-on kept: nothing is the same */
+  a = sub(TM_SUB_ADDON, "jpn", "Full", "addon:1", 0);
   assert(tm_pick(&a, add, 4) == -1);
 
   /* a track the file does not name a language for: by its label alone */
@@ -95,7 +105,7 @@ int main(void) {
   assert(cJSON_GetArraySize(root) == TM_MAX);
   assert(tm_get_audio(root, "tt1000", &g) && !strcmp(g.lang, "spa"));
   assert(!tm_get_audio(root, "tt1001", &g) && tm_get_audio(root, "tt1189", &g));
-  /* a long label is cut inside the limit, not inside a letter */
+  /* a long label is kept whole up to its limit, and cut inside it not inside a letter */
   char longName[200];
   memset(longName, 0, sizeof longName);
   for (int i = 0; i < 60; i++)
@@ -103,7 +113,37 @@ int main(void) {
   tm_put_sub(root, "tt1", &(TmPick){ .kind = TM_SUB_EMBEDDED, .lang = "eng" });
   TmPick lp = sub(TM_SUB_EMBEDDED, "eng", longName, "", 0);
   tm_put_sub(root, "tt1", &lp);
-  assert(tm_get_sub(root, "tt1", &g) && strlen(g.label) < 48 && strlen(g.label) % 2 == 0);
+  assert(tm_get_sub(root, "tt1", &g) && !strcmp(g.label, longName));
+  const char *provider = "addon:0123456789abcdef0123456789abcdef";
+  TmPick longPick = sub(TM_SUB_ADDON, "eng", longName, provider, 0);
+  TmCand offered[] = { { "eng", "SDH", provider, 0 }, { "eng", longName, provider, 0 } };
+  tm_put_sub(root, "tt1", &longPick);
+  assert(tm_get_sub(root, "tt1", &g) && tm_pick(&g, offered, 2) == 1);
+  char huge[400];
+  memset(huge, 'x', sizeof huge - 1);
+  huge[sizeof huge - 1] = 0;
+  lp = sub(TM_SUB_EMBEDDED, "eng", huge, "", 0);
+  tm_put_sub(root, "tt1", &lp);
+  assert(tm_get_sub(root, "tt1", &g) && strlen(g.label) == TM_LABEL_CAP - 1);
+
+  /* a damaged entry is no choice (and never "Off"); putting a choice keeps the other one */
+  cJSON_Delete(root);
+  root = cJSON_CreateObject();
+  cJSON *bad = cJSON_Parse("{\"t1\":{\"s\":[\"x\",\"eng\",\"\",\"\",0]},\"t2\":{\"s\":[9,\"eng\",\"\",\"\",0]},"
+                           "\"t3\":{\"s\":[1e300,\"eng\",\"\",\"\",0]},\"t4\":{\"s\":[1,\"eng\",\"\",\"\",5]},"
+                           "\"t5\":{\"s\":[1.5,\"eng\",\"\",\"\",0]},\"t6\":{\"s\":[1,\"eng\",\"\",\"\",0]}}");
+  assert(bad);
+  for (int i = 1; i <= 5; i++) {
+    snprintf(k, sizeof k, "t%d", i);
+    assert(!tm_get_sub(bad, k, &g));
+  }
+  assert(tm_get_sub(bad, "t6", &g) && g.kind == TM_SUB_EMBEDDED);
+  cJSON_Delete(bad);
+  tm_put_audio(root, "tt9", "eng", "English");
+  tm_put_sub(root, "tt9", &(TmPick){ .kind = TM_SUB_OFF });
+  tm_put_audio(root, "tt9", "jpn", "Japanese");
+  assert(tm_get_audio(root, "tt9", &g) && !strcmp(g.lang, "jpn") && tm_get_sub(root, "tt9", &g) &&
+         cJSON_GetArraySize(root) == 1);
   cJSON_Delete(root);
   puts("trackmem: ok");
   return 0;
