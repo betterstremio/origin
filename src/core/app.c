@@ -2738,6 +2738,7 @@ void app_tick(float dt) {
   NOW = SDL_GetTicks() / 1000.0;
   FRAME++;
   if (kids_active() && app_splash_done) {
+    castlink_tick(dt);
     player_tick(dt);
     if (!player_open())
       kids_tick(dt);

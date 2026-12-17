@@ -8,6 +8,12 @@ CC="${CC:-gcc}"
 SAN="${SAN:-$([ "$(uname)" = Darwin ] && echo undefined || echo address,undefined)}"
 F="-std=c11 -D_GNU_SOURCE -g -O1 -w -fsanitize=$SAN -I$ROOT/src -I$ROOT/third_party/cjson"
 $CC $F $(sdl2-config --cflags) -I"$(sdl2-config --prefix)/include" "$HERE/stprof_test.c" "$ROOT/src/core/stprof.c" "$ROOT/src/core/store.c" "$ROOT/third_party/cjson/cJSON.c" $(sdl2-config --libs) -lm -lpthread -o "$O/stprof" || exit 1
+$CC $F $(sdl2-config --cflags) -I"$(sdl2-config --prefix)/include" "$HERE/rating_test.c" "$ROOT/src/core/rating.c" "$ROOT/third_party/cjson/cJSON.c" -lm -o "$O/rating" || exit 1
 rc=0
+ASAN_OPTIONS=detect_leaks=0 "$O/rating" || rc=1
+mkdir -p "$O/restart"
+for phase in lock unlock verify; do
+  ASAN_OPTIONS=detect_leaks=0 "$O/stprof" "$O/restart" "$phase" || rc=1
+done
 ASAN_OPTIONS=detect_leaks=0 "$O/stprof" "$O/data" || rc=1
 rm -rf "$O"; [ $rc = 0 ] && echo "ALL PASSED" || echo "FAILED"; exit $rc

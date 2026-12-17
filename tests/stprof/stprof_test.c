@@ -37,6 +37,24 @@ int main(int argc, char **argv) {
     return 2;
   const char *dir = argv[1];
   store_init(dir);
+  if (argc > 2) {
+    if (!strcmp(argv[2], "lock")) {
+      int id = sp_add("Child", "Parent");
+      sp_select(id);
+      sp_pin_set(id, "1234");
+      CHECK(sp_kids_set(id, 7, 0, "1234") && store_flush(), "persist lock");
+    } else if (!strcmp(argv[2], "unlock")) {
+      int id = sp_current();
+      CHECK(sp_kids_limit() == 7 && !sp_kids_live(), "lock survives restart");
+      sp_select(SP_MAIN);
+      CHECK(sp_current() == id && !sp_kids_set(id, -1, 0, "1235"), "still protected after restart");
+      CHECK(sp_kids_set(id, -1, 0, "1234") && store_flush(), "persist parent exit");
+    } else {
+      CHECK(sp_kids_limit() == -1 && !sp_kids_live(), "exit survives restart");
+    }
+    printf("%s: %d checks, %d failed\n", argv[2], checks, fails);
+    return !!fails;
+  }
   store_set_node("user", cJSON_Parse("{\"_id\":\"u/1\",\"email\":\"a@b.c\"}"));
 
   /* no list: nothing changes for an account that never made a profile */
