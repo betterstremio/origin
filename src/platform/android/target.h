@@ -2,6 +2,7 @@
    tools/build.sh includes this file in every source file. */
 #ifndef SB_TARGET_H
 #define SB_TARGET_H
+#define SB_SEEK_PREVIEW 1
 #define SB_SEARCH_IME 1
 #define SB_NATIVE_KEYBOARD 1 /* a TV's input method types the fields, not the drawn keyboard (a phone: form.h) */
 #if defined(__aarch64__)

@@ -92,7 +92,10 @@ build)
     done
     for f in "$D"/*.apk; do   # the P2P engine of every CPU type the APK carries (the APK build only warns without it)
       case "$f" in *-arm64.apk) abis=arm64-v8a;; *-armv7.apk) abis=armeabi-v7a;; *) abis="arm64-v8a armeabi-v7a";; esac
-      for a in $abis; do unzip -l "$f" "lib/$a/libsbengine.so" >/dev/null || die "$(basename "$f") has no lib/$a/libsbengine.so: tools/build-engine.sh android-$a"; done
+      for a in $abis; do
+        unzip -l "$f" "lib/$a/libsbengine.so" >/dev/null || die "$(basename "$f") has no lib/$a/libsbengine.so: tools/build-engine.sh android-$a"
+        unzip -l "$f" "lib/$a/libseekpreview.so" >/dev/null || die "$(basename "$f") has no lib/$a/libseekpreview.so"
+      done
     done
   fi
   if want windows; then rm -f "$D"/*_windows_*; OUT="$D" bash "$ROOT/packaging/windows/pack.sh" --clean; fi   # (setup, its .sha256, the portable zip)

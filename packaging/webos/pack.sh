@@ -5,4 +5,5 @@
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/../../tools/paths.sh"
 bash "$ROOT/tools/build.sh" webos "$@"
+BUILD_ROOT="$BUILD_ROOT" bash "$ROOT/tools/build-seek-preview.sh" webos "$BUILD_ROOT/webos"
 python3 "$ROOT/packaging/webos/pack.py" "$ROOT" "$BUILD_ROOT/webos/stremioorigin" "$ORIGIN_BUILD/official" "${OUT:-$ROOT/dist}"
