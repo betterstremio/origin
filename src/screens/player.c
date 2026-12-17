@@ -3,6 +3,7 @@
 #include "platform/tizen/alternate_audio.h"
 #include "core/loadwatch.h"
 #include "core/creditprompt.h"
+#include "core/postcredits.h"
 #include "core/subedge.h"
 #include "core/subpos.h"
 #include "core/subsize.h"
@@ -342,7 +343,7 @@ typedef struct {
 } PicRect;
 static float fill_ease(double t);
 typedef struct {
-  int k; /* 0 none 1 intro 2 recap 3 outro */
+  int k; /* 0 none 1 intro 2 recap 3 outro 4 skip credits */
   int big, nbtn, idx, autoN;
   double t0, adur;
   struct {
@@ -438,11 +439,13 @@ static struct {
   Mo p2pA;
 
   /* prompts (shown: the one drawn, kept while it fades out) */ PPrompt prompt, shown;
-  int dismissed[4];
+  int dismissed[5];
   struct {
     int has;
     double s, e;
   } intro, recap, outro;
+  PcScenes scenes; /* a mid- or post-credits scene a source names, for "Skip credits" */
+  double creditsAt; /* when the credits start by a source (< 0: none says), not by an estimate */
   int skipsAsked, skipsOk;
   /* the skip sources being asked (merged by rank when they have answered) */
   struct {
@@ -460,6 +463,7 @@ static struct {
         int has;
         double s, e;
       } g[3];
+      PcScenes sc;
     } src[4];
   } sk;
   int nextTried;
@@ -3603,12 +3607,13 @@ static void sk_seg(int *has, double *s, double *e, double a, double b) {
     *e = b;
   }
 }
-static void sk_add(int rank, const int has[3], const double ss[3], const double ee[3]) {
+static void sk_add(int rank, const int has[3], const double ss[3], const double ee[3], const PcScenes *sc) {
   if (P.sk.nsrc >= 4)
     return;
   int i = P.sk.nsrc++;
   P.sk.src[i].rank = rank;
-  int any = 0;
+  P.sk.src[i].sc = sc ? *sc : (PcScenes){ 0 };
+  int any = sc && sc->n;
   for (int k = 0; k < 3; k++) {
     P.sk.src[i].g[k].has = has[k];
     P.sk.src[i].g[k].s = ss[k];
@@ -3643,6 +3648,13 @@ static void sk_finish(void) {
     }
   if (has[2] && d && ee[2] > d)
     ee[2] = d;
+  /* a scene during or after the credits: the first source (best first) with one that fits this file */
+  PcScenes sc = { 0 };
+  for (int j = 0; j < P.sk.nsrc && !sc.n; j++)
+    for (int i = 0; i < P.sk.src[j].sc.n; i++)
+      if (pc_fits(d, P.sk.src[j].sc.v[i].s, P.sk.src[j].sc.v[i].e))
+        pc_add(&sc, P.sk.src[j].sc.v[i].s, P.sk.src[j].sc.v[i].e);
+  double creditsAt = has[2] ? ss[2] : -1;
   /* credits learned from this show's other episodes: how long before the end they start */
   if (episodic()) {
     char lk[96];
@@ -3662,8 +3674,13 @@ static void sk_finish(void) {
   }
   fprintf(stderr, "[player] skips from %d sources: intro %.0f-%.0f recap %.0f-%.0f credits %.0f-%.0f\n", P.sk.nsrc,
           has[0] ? ss[0] : -1, ee[0], has[1] ? ss[1] : -1, ee[1], has[2] ? ss[2] : -1, ee[2]);
-  if (!has[0] && !has[1] && !has[2])
+  if (sc.n)
+    fprintf(stderr, "[player] scene after the credits: %.0f-%.0f%s\n", sc.v[0].s, sc.v[0].e,
+            sc.n > 1 ? " and more" : "");
+  if (!has[0] && !has[1] && !has[2] && !sc.n)
     return;
+  P.scenes = sc;
+  P.creditsAt = creditsAt;
   P.intro.has = has[0];
   P.intro.s = ss[0];
   P.intro.e = ee[0];
@@ -3709,7 +3726,7 @@ static void sk_answer(int i, const cJSON *j) {
       double s0 = sk_ms(a, "start_ms", 0);
       sk_seg(&has[k], &ss[k], &ee[k], s0, sk_ms(a, "end_ms", k == 2 ? (d ? d : s0 + 600) : -1));
     }
-    sk_add(1, has, ss, ee);
+    sk_add(1, has, ss, ee, NULL);
   } else if (kind == SK_IDB) {
     if (!j) {
       sk_done();
@@ -3723,7 +3740,12 @@ static void sk_answer(int i, const cJSON *j) {
       double s0 = sk_sec(o, "start_sec", -1);
       sk_seg(&has[k], &ss[k], &ee[k], s0, sk_sec(o, "end_sec", k == 2 ? (d ? d : s0 + 600) : -1));
     }
-    sk_add(2, has, ss, ee);
+    PcScenes sc = { 0 }; /* the post-credits segment is the scene itself */
+    const cJSON *pc = js_obj(j, "post_credits");
+    double a = pc ? sk_sec(pc, "start_sec", -1) : -1, b = pc ? sk_sec(pc, "end_sec", -1) : -1;
+    if (a >= 0 && b > a)
+      pc_add(&sc, a, b);
+    sk_add(2, has, ss, ee, &sc);
   } else if (kind == SK_KITSU) { /* the MyAnimeList id, then its skip times (the same job) */
     const cJSON *dt = js_arr(j, "data"), *m0 = dt ? cJSON_GetArrayItem(dt, 0) : NULL;
     const char *mal = js_str(js_obj(m0, "attributes"), "externalId", NULL);
@@ -3769,7 +3791,7 @@ static void sk_answer(int i, const cJSON *j) {
           ee[k] = b;
         }
       }
-    sk_add(3, has, ss, ee);
+    sk_add(3, has, ss, ee, NULL);
   }
   sk_done();
 }
@@ -3841,18 +3863,23 @@ static void load_skips(void) {
   if (P.isTrailer || P.skipsAsked || !P.id[0])
     return;
   P.skipsAsked = 1;
-  const char *ts = getenv("SB_PLAY_SKIPS"); /* development: "intro:s-e,recap:s-e,outro:s-e" instead of the sources (the
-                                               page's skipsForTest) */
+  const char *ts = getenv("SB_PLAY_SKIPS"); /* development: "intro:s-e,recap:s-e,outro:s-e,scene:s-e" instead of the
+                                               sources (the page's skipsForTest) */
   if (ts) {
     for (const char *c = ts; c && *c; c = strchr(c, ',') ? strchr(c, ',') + 1 : NULL) {
       double a = 0, b = 0;
       if (sscanf(strchr(c, ':') ? strchr(c, ':') + 1 : c, "%lf-%lf", &a, &b) < 2)
         continue;
+      if (!strncmp(c, "scene", 5)) {
+        pc_add(&P.scenes, a, b);
+        continue;
+      }
       __typeof__(P.intro) *g = !strncmp(c, "intro", 5) ? &P.intro : !strncmp(c, "recap", 5) ? &P.recap : &P.outro;
       g->has = 1;
       g->s = a;
       g->e = b;
     }
+    P.creditsAt = P.outro.has ? P.outro.s : -1;
     P.skipsOk = 1;
     return;
   }
@@ -3949,11 +3976,16 @@ void player_chapters(const char *url, const PlayerChapter *list, int n) {
   };
   int has[3] = { 0 };
   double ss[3] = { 0 }, ee[3] = { 0 };
+  PcScenes sc = { 0 };
   for (int i = 0; i < n; i++) {
     char nm[128];
     lower(list[i].name, nm, sizeof nm);
     if (list[i].e <= list[i].s)
       continue;
+    if (pc_chapter_is_scene(nm)) { /* a mid- or post-credits scene: "Skip credits" goes to it, it is not the credits */
+      pc_add(&sc, list[i].s, list[i].e);
+      continue;
+    }
     const char *q = nm;
     static const char *const NUM[] = { "chapter",  "chapitre", "kapitel",   "capítulo",
                                        "capitulo", "capitolo", "hoofdstuk", NULL };
@@ -3989,7 +4021,7 @@ void player_chapters(const char *url, const PlayerChapter *list, int n) {
     }
   }
   if (n > 0)
-    sk_add(0, has, ss, ee);
+    sk_add(0, has, ss, ee, &sc);
   sk_done();
 }
 
@@ -4347,7 +4379,8 @@ static void prompt_go(int i) {
     return;
   const char *id = P.prompt.b[i].id;
   if (!strcmp(id, "skip")) {
-    P.dismissed[P.prompt.k] = 1;
+    if (P.prompt.k != 4)
+      P.dismissed[P.prompt.k] = 1; /* (skip credits comes back for the next scene) */
     double to = P.prompt.b[i].to;
     P.prompt.k = 0;
     if (P.mode == 3)
@@ -4379,6 +4412,16 @@ static void check_prompt(void) {
       big = 1;
     }
   }
+  /* the next scene during or after the credits a source names, offered once the credits are on (the card with the next
+     episode goes first: "Watch credits" brings this one) */
+  double scene = want || P.dismissed[4] ? -1 : pc_target(&P.scenes, P.creditsAt, t);
+  if (scene >= 0)
+    want = 4;
+  if (want == 4 && P.prompt.k == 4) {
+    P.prompt.b[0].to = scene; /* (the next one, when the playhead moved past a scene) */
+    paint_prompt();
+    return;
+  }
   if (want == P.prompt.k)
     return;
   P.prompt.k = want;
@@ -4399,6 +4442,12 @@ static void check_prompt(void) {
       P.prompt.t0 = now_();
       P.prompt.adur = dd < 2.5 ? 2.5 : dd > 6 ? 6 : dd;
     }
+  } else if (want == 4) {
+    P.prompt.b[0].id = "skip";
+    snprintf(P.prompt.b[0].lb, 48, "%s", T("Skip credits"));
+    P.prompt.b[0].to = scene;
+    P.prompt.b[0].main = 0;
+    P.prompt.nbtn = 1;
   } else if (want == 3) {
     P.prompt.b[0].id = "credits";
     snprintf(P.prompt.b[0].lb, 48, "%s", T("Watch credits"));
