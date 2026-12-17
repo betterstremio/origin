@@ -7656,7 +7656,10 @@ static void pg_ask(void) {
   P.pg.asked = 1;
   P.pg.askAt = now_();
   parental_get(P.id, on_pg, (void *)(uintptr_t)P.pg.sess);
-  rating_get(P.type, P.id, on_age, (void *)(uintptr_t)P.pg.sess);
+  if (kids_active()) /* (Kids mode's titles are TMDB's to rate: no IMDb ID goes to Wikidata) */
+    rating_get_local(P.type, P.id, on_age, (void *)(uintptr_t)P.pg.sess);
+  else
+    rating_get(P.type, P.id, on_age, (void *)(uintptr_t)P.pg.sess);
 }
 /* the page's classes, as targets: each motion goes there with the duration, curve and delay the page gives that state
  */
