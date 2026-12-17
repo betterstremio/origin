@@ -3,6 +3,7 @@
    is read on its own thread; SbPlayer.poll() hands over one snapshot, taken once a frame here (video_pump),
    so every getter below is a plain read. Rectangles go over as fractions of SDL's surface. */
 #include "core/applog.h"
+#include "core/store.h"
 #include "core/video.h"
 #include "ui/gfx.h"
 #include <SDL2/SDL.h>
@@ -17,6 +18,7 @@
 static jclass cls;
 static jmethodID mLoad, mUnload, mPlay, mPause, mSeek, mVol, mPoll, mWin, mCrop, mTracks, mSelA, mSelT, mErr, mHdr,
     mRate, mLog;
+static jmethodID mMatch; /* (optional: Settings > Playback > Match the film's frame rate) */
 static struct {
   double st, t, dur, buf, w, h, fps, live, media, settling, audioBad, audioCur, loadId, rejected;
 } S;
@@ -144,6 +146,9 @@ int video_init(const char *appId) {
   M(mHdr, "hdr", "()Ljava/lang/String;");
   M(mRate, "setRate", "(F)V");
 #undef M
+  mMatch = (*e)->GetStaticMethodID(e, cls, "setMatchRate", "(Z)V"); /* (Settings > Playback; not required) */
+  if (!mMatch)
+    clear_exc(e, "setMatchRate");
   mLog = (*e)->GetStaticMethodID(e, cls, "logLines", "()Ljava/lang/String;"); /* (diagnostics only: not required) */
   if (!mLog)
     clear_exc(e, "logLines");
@@ -164,6 +169,10 @@ static void load_at(const char *url, double startSec) {
   JNIEnv *e = env();
   if (!cls || !e)
     return;
+  if (mMatch) { /* "Match the film's frame rate", read at each load: a change applies from the next film */
+    (*e)->CallStaticVoidMethod(e, cls, mMatch, (jboolean)!strcmp(store_get("matchFrameRate", "false"), "true"));
+    clear_exc(e, "setMatchRate");
+  }
   jstring s = (*e)->NewStringUTF(e, url);
   (*e)->CallStaticVoidMethod(e, cls, mLoad, s, startSec, ++requestedLoadId);
   (*e)->DeleteLocalRef(e, s);
