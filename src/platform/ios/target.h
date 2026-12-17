@@ -39,4 +39,5 @@
 #define SB_NO_SELF_QUIT 1 /* the app never ends itself: Back at Home (a keyboard, a gamepad) does nothing */
 #define SB_FONT_DIR "/System/Library/Fonts"
 #define SB_FONTS_EXACT 1
+#define SB_SYSTEM_REDUCE_MOTION 1 /* plat_reduce_motion: the system's own "reduce motion" is the default of Appearance > Reduce motion */
 #endif

@@ -53,4 +53,5 @@
 #define SB_PHONE_TYPE 0 /* no "Type on your phone" code in Search: a keyboard types */
 #define SB_FONT_DIR "/System/Library/Fonts"
 #define SB_FONTS_EXACT 1
+#define SB_SYSTEM_REDUCE_MOTION 1 /* plat_reduce_motion: the system's own "reduce motion" is the default of Appearance > Reduce motion */
 #endif

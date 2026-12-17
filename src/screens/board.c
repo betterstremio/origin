@@ -3341,7 +3341,7 @@ static void board_tick(float dt) {
       b->featAt = 0;
       if (sp && !topNav.active) {
         BgtState bs = bgt_state();
-        if (!strcmp(store_get("reduceMotion", "false"), "true") || app_idle() < 3.5f ||
+        if (app_motion_reduced() || app_idle() < 3.5f ||
             (lay0(b) && (pace_period() > 20 || bs == BGT_WAIT || bs == BGT_LOAD || bs == BGT_SHOW)))
           feat_arm(b); /* (its preview plays to the end before the billboard turns) */
         else {

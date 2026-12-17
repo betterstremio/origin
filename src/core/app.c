@@ -141,6 +141,26 @@ unsigned anim_moves; /* (anim.h) */
 float app_idle(void) {
   return (float)(NOW - lastIn);
 }
+/* the system's setting, read again every 2 s at most (a card asks for it every frame; it can change while the app runs)
+ */
+int app_system_motion_reduced(void) {
+#if SB_SYSTEM_REDUCE_MOTION
+  static Uint32 at;
+  static int on;
+  Uint32 now = SDL_GetTicks();
+  if (!at || now - at >= 2000) {
+    at = now | 1;
+    on = plat_reduce_motion() != 0;
+  }
+  return on;
+#else
+  return 0;
+#endif
+}
+int app_motion_reduced(void) {
+  const char *v = store_get("reduceMotion", "");
+  return *v ? !strcmp(v, "true") : app_system_motion_reduced();
+}
 static int rtlHeld; /* a picture drawn left to right and mirrored as a whole (the guide's) */
 int app_rtl(void) {
   return rtlHeld ? 0 : i18n_rtl();
