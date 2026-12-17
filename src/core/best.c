@@ -1232,41 +1232,6 @@ int best_lang_tier(const Stream *s, const BestLangs *langs) {
   audio_named(s, langs, l, sizeof l, &r);
   return r < 0 ? 2 : r;
 }
-/* Next Episode: a stream that only LIKELY is the release being watched (same add-on and group, or the same name; the
-   same torrent is certain and never asked) is kept only while no stream that plays here names the wanted language
-   better. Groups are often coarse ("rutracker|1080p"), so a match can be another dub or another language. n streams
-   of all, ok (may be NULL) leaves out those that cannot be played at all. Without a wanted language, or when the
-   match itself cannot be rated, it stays as before */
-int best_likely_ok(const Stream *likely, const Stream *all, int n, const TvCaps *c, double mbps, double durMin,
-                   const BestLangs *langs, const BestOrder *ord, int (*ok)(const Stream *)) {
-  if (!likely || !langs || !langs->pri[0])
-    return 1;
-  if (!c)
-    c = best_caps();
-  if (!c)
-    c = &FALLBACK;
-  if (mbps < 0)
-    mbps = best_net_mbps();
-  if (durMin <= 0)
-    durMin = 100;
-  const BestLangs *wasLangs = curLangs;
-  const BestOrder *wasOrd = curOrd;
-  curLangs = langs;
-  curOrd = ord;
-  BestRate mine, other;
-  int keep = 1;
-  if (rate(likely, c, mbps, durMin, &mine, NULL) && mine.tier > 0)
-    for (int i = 0; i < n && keep; i++) {
-      const Stream *s = &all[i];
-      if (!s->url[0] || (ok && !ok(s)) || (ord && ord->stype == 1 && is_p2p(s)))
-        continue;
-      if (rate(s, c, mbps, durMin, &other, NULL) && other.tier >= 0 && other.tier < mine.tier)
-        keep = 0;
-    }
-  curLangs = wasLangs;
-  curOrd = wasOrd;
-  return keep;
-}
 /* ---- Sources in these languages only (Settings > Playback): a stream is hidden only when its text clearly names an
    audio language and none of the chosen ones. Left in: a stream naming none (the original, whatever it is), one that
    names a chosen language (also with others: "Spanish English"), and any MULTI / dual-audio release, whose tracks the
@@ -2230,6 +2195,32 @@ static int order_allows_early(const BestOrder *o) {
   best_order_parse("lang,res,quality,size,direct,addon", &lang);
   return o->n == lang.n && !memcmp(o->c, lang.c, sizeof(int) * (size_t)lang.n);
 }
+/* A likely release match can be a different dub. Keep it unless a playable
+   alternative names the wanted language better. Exact torrent matches skip this check. */
+static int likely_kept(void) {
+  if (!F.langs.pri[0])
+    return 1;
+  const TvCaps *c = best_caps();
+  if (!c)
+    c = &FALLBACK;
+  double mbps = best_net_mbps();
+  const BestLangs *wasLangs = curLangs;
+  const BestOrder *wasOrd = curOrd;
+  curLangs = &F.langs;
+  curOrd = &F.ord;
+  BestRate mine, other;
+  int keep = 1;
+  if (rate(&F.preferredStream, c, mbps, F.dur, &mine, NULL) && mine.tier > 0)
+    for (int i = 0; i < F.n && keep; i++) {
+      const Stream *s = &F.all[i];
+      if (s->url[0] && first_usable_and_fresh(s) && rate(s, c, mbps, F.dur, &other, NULL) &&
+          other.tier >= 0 && other.tier < mine.tier)
+        keep = 0;
+    }
+  curLangs = wasLangs;
+  curOrd = wasOrd;
+  return keep;
+}
 static void decide(int force) {
   if (!F.on || F.fin)
     return;
@@ -2240,11 +2231,7 @@ static void decide(int force) {
     return; /* another addon may still have the same pack */
   int usePreferred = F.preferred && first_usable_and_fresh(&F.preferredStream);
   if (usePreferred && F.preferred < 2 && !F.first) {
-    /* only a likely match (not the very same torrent): it must not name the wanted audio language worse than another
-       stream (the pick Play would make) */
-    const TvCaps *pc = best_caps();
-    usePreferred = best_likely_ok(&F.preferredStream, F.all, F.n, pc, best_net_mbps(), F.dur, &F.langs, &F.ord,
-                                  first_usable_and_fresh);
+    usePreferred = likely_kept();
     if (!usePreferred)
       fprintf(stderr, "[best] next episode: the same release names the wanted language worse: the normal pick\n");
   }
