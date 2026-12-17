@@ -17,8 +17,11 @@
 #include <poll.h>
 #include <pthread.h>
 #include <signal.h>
-#if defined(__arm__) && defined(__linux__)
+#if defined(__linux__) && (defined(__arm__) || defined(__aarch64__))
+#define SB_CRASH_FRAMES 1
 #include <ucontext.h>
+#include <sys/prctl.h>
+#include <sys/syscall.h>
 #endif
 #include <time.h>
 #include <unistd.h>
@@ -236,6 +239,68 @@ static void drain_now(void) {
   }
 #endif
 }
+#ifdef SB_CRASH_FRAMES
+/* The code of the app's libraries, the engine and the C library, as the kernel lists it when a crash happens: the report
+   names a code address by library and offset, which a build's symbols can turn into a function (the app is a library
+   on Android, so no address range of the main program says where its code is; and Thumb code has odd addresses). */
+typedef struct {
+  unsigned long lo, hi, off;
+  char name[64];
+} CrashMod;
+static CrashMod crashMods[48];
+static int crashN;
+static void crash_maps(void) {
+  crashN = 0;
+  int mf = open("/proc/self/maps", O_RDONLY);
+  if (mf < 0)
+    return;
+  static char mb[4096];
+  static char ln[512];
+  size_t ll = 0;
+  ssize_t r; /* line by line, the whole file */
+  while ((r = read(mf, mb, sizeof mb)) > 0)
+    for (ssize_t q = 0; q < r; q++) {
+      if (mb[q] != '\n') {
+        if (ll < sizeof ln - 1)
+          ln[ll++] = mb[q];
+        continue;
+      }
+      ln[ll] = 0;
+      const char *path = strchr(ln, '/');
+      if (path && strstr(ln, "r-xp") && crashN < 48 &&
+          (strstr(path, "/data/app/") || strstr(path, "libc.so") || strstr(path, "libc-") || strstr(path, "libstdc") ||
+           strstr(path, "libc++") || strstr(path, "stremioorigin") || strstr(path, "libsbengine") ||
+           strstr(path, "libsbdts"))) {
+        char *e;
+        CrashMod *m = &crashMods[crashN++];
+        m->lo = strtoul(ln, &e, 16);
+        m->hi = *e == '-' ? strtoul(e + 1, &e, 16) : 0;
+        m->off = strtoul(e + 1 + 5, NULL, 16); /* after " r-xp " */
+        const char *base = strrchr(path, '/');
+        snprintf(m->name, sizeof m->name, "%s", base ? base + 1 : path);
+        ln[ll] = '\n';
+        write_all(fileFd, "[crash] map ", 12);
+        write_all(fileFd, ln, ll + 1);
+      }
+      ll = 0;
+    }
+  close(mf);
+}
+/* one code address on its own line, when it lies in one of those libraries (1), else nothing (0) */
+static int crash_frame(const char *tag, unsigned long a) {
+  unsigned long v = a & ~1UL; /* (Thumb: the lowest bit marks the mode, not the place) */
+  for (int i = 0; i < crashN; i++)
+    if (v >= crashMods[i].lo && v < crashMods[i].hi) {
+      char b[160];
+      int n = snprintf(b, sizeof b, "[crash] frame %s %s+0x%lx\n", tag, crashMods[i].name,
+                       v - crashMods[i].lo + crashMods[i].off);
+      if (n > 0)
+        write_all(fileFd, b, (size_t)n);
+      return 1;
+    }
+  return 0;
+}
+#endif
 static void on_signal(int sig, siginfo_t *si, void *uc) {
   drain_now();
   if (fileFd >= 0) { /* a mark in the kept log: the next share shows that the app died here */
@@ -251,52 +316,30 @@ static void on_signal(int sig, siginfo_t *si, void *uc) {
       m[k++] = d[--nd];
     m[k++] = '\n';
     write_all(fileFd, m, k);
-#if defined(__arm__) && defined(__linux__)
-    { /* where: the version, the address, the code and its caller, the code addresses found on the stack (the calls
-         that led there, for tools/getlogs.js to name), and where the app's own libraries were loaded */
+#ifdef SB_CRASH_FRAMES
+    { /* where: the version, the address, the code and its caller, the thread, the code addresses found on the stack (the
+         calls that led there) named by library and offset, and where each of those libraries was loaded */
       ucontext_t *u = uc;
-      char b[600];
-      int n = snprintf(b, sizeof b, "[crash] version %s build %.12s addr %p pc %p lr %p\n", crashVer, buildId + 10,
-                       si ? si->si_addr : NULL, (void *)u->uc_mcontext.arm_pc, (void *)u->uc_mcontext.arm_lr);
+#if defined(__aarch64__)
+      unsigned long pc = (unsigned long)u->uc_mcontext.pc, lr = (unsigned long)u->uc_mcontext.regs[30],
+                    spv = (unsigned long)u->uc_mcontext.sp;
+#else
+      unsigned long pc = (unsigned long)u->uc_mcontext.arm_pc, lr = (unsigned long)u->uc_mcontext.arm_lr,
+                    spv = (unsigned long)u->uc_mcontext.arm_sp;
+#endif
+      char b[600], tn[24] = "?";
+      prctl(PR_GET_NAME, (unsigned long)tn, 0, 0, 0);
+      tn[sizeof tn - 1] = 0;
+      int n = snprintf(b, sizeof b, "[crash] version %s build %.12s addr %p pc %lx lr %lx thread %s tid %ld\n", crashVer,
+                       buildId + 10, si ? si->si_addr : NULL, pc, lr, tn, (long)syscall(SYS_gettid));
       if (n > 0)
         write_all(fileFd, b, (size_t)n);
-      extern char __executable_start[], etext[];
-      unsigned long lo = (unsigned long)__executable_start, hi = (unsigned long)etext;
-      const unsigned long *sp = (const unsigned long *)u->uc_mcontext.arm_sp;
-      int k2 = snprintf(b, sizeof b, "[crash] stack"), got = 0;
-      for (int w = 0; w < 256 && got < 24 && k2 < (int)sizeof b - 12; w++) {
-        unsigned long v = sp[w];
-        if (v >= lo && v < hi && (v & 1) == 0) {
-          k2 += snprintf(b + k2, sizeof b - k2, " %lx", v);
-          got++;
-        }
-      }
-      b[k2++] = '\n';
-      write_all(fileFd, b, (size_t)k2);
-      int mf = open("/proc/self/maps", O_RDONLY);
-      if (mf >= 0) {
-        static char mb[4096];
-        static char ln[512];
-        size_t ll = 0;
-        ssize_t r; /* line by line, the whole file */
-        while ((r = read(mf, mb, sizeof mb)) > 0)
-          for (ssize_t q = 0; q < r; q++) {
-            if (mb[q] != '\n') {
-              if (ll < sizeof ln - 1)
-                ln[ll++] = mb[q];
-              continue;
-            }
-            ln[ll] = 0;
-            if (strstr(ln, "r-xp") && (strstr(ln, "stremioorigin") || strstr(ln, "libsbengine") ||
-                                       strstr(ln, "libsbdts") || strstr(ln, "libc-") || strstr(ln, "libstdc"))) {
-              ln[ll] = '\n';
-              write_all(fileFd, "[crash] map ", 12);
-              write_all(fileFd, ln, ll + 1);
-            }
-            ll = 0;
-          }
-        close(mf);
-      }
+      crash_maps();
+      crash_frame("pc", pc);
+      crash_frame("lr", lr);
+      const unsigned long *sp = (const unsigned long *)spv;
+      for (int w = 0, got = 0; w < 256 && got < 24; w++)
+        got += crash_frame("sp", sp[w]);
       write_all(fileFd, "[crash] end\n", 12);
     }
 #endif

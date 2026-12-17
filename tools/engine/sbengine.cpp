@@ -9,6 +9,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <exception>
 #include <map>
 #include <mutex>
 #include <string>
@@ -45,8 +46,16 @@ void refresh_files(Torrent &t) {
   }
   t.metadata = !t.files.empty();
 }
+// An exception that left an entry point would end the whole app (std::terminate: SIGABRT): it goes into the app's log and the call fails.
+void note(const char *where) {
+  static int n = 0;
+  if (n++ < 20) { try { throw; } catch (const std::exception &e) { std::fprintf(stderr, "[p2p] engine: exception in %s: %s\n", where, e.what()); } catch (...) { std::fprintf(stderr, "[p2p] engine: exception in %s\n", where); } }
+}
+template <class R, class F> R guard(const char *where, R bad, F f) noexcept { try { return f(); } catch (...) { note(where); return bad; } }
+template <class F> void guard(const char *where, F f) noexcept { try { f(); } catch (...) { note(where); } }
+
 void event_loop() {
-  while (!stopping.load()) {
+  while (!stopping.load()) try {
     nuvio_engine_event e; nuvio_engine_event_init(&e);
     if (nuvio_engine_poll_event(engine, &e) != NUVIO_ENGINE_STATUS_OK) { std::this_thread::sleep_for(std::chrono::milliseconds(30)); continue; } // the app looks once a frame at most
     std::lock_guard<std::mutex> lock(mu);
@@ -75,12 +84,12 @@ void event_loop() {
       break; }
     default: break;
     }
-  }
+  } catch (...) { note("event loop"); std::this_thread::sleep_for(std::chrono::milliseconds(30)); } // an exception (a failed allocation) skips that event; it must not end the app
 }
 
 int api() { return SBE_API_VERSION; }
 const char *version() { static char v[128]; std::snprintf(v, sizeof v, "%s / libtorrent %s", nuvio_engine_version_string(), nuvio_engine_protocol_backend_version()); return v; }
-int start(const char *stateDir, const char *cacheDir, uint64_t windowBytes, uint64_t uploadBps, uint64_t memCacheBytes, uint64_t segmentBytes) {
+int start_impl(const char *stateDir, const char *cacheDir, uint64_t windowBytes, uint64_t uploadBps, uint64_t memCacheBytes, uint64_t segmentBytes) {
   if (engine) return 0;
   nuvio_engine_config c; nuvio_engine_config_init(&c);
   c.data_directory = stateDir; c.cache_directory = cacheDir;
@@ -96,13 +105,13 @@ int start(const char *stateDir, const char *cacheDir, uint64_t windowBytes, uint
   stopping = false; events = std::thread(event_loop);
   return 0;
 }
-void stop() {
+void stop_impl() {
   if (!engine) return;
   stopping = true; if (events.joinable()) events.join();
   nuvio_engine_destroy(engine); engine = nullptr;
   std::lock_guard<std::mutex> lock(mu); torrents.clear(); addRequests.clear();
 }
-int open(const char *magnet, const char *ih) {
+int open_impl(const char *magnet, const char *ih) {
   if (!engine) return -1;
   std::lock_guard<std::mutex> lock(mu);
   std::string key = lower(ih);
@@ -115,7 +124,7 @@ int open(const char *magnet, const char *ih) {
   Torrent t; t.addRequest = rid; torrents[key] = t; addRequests[rid] = key;
   return 0;
 }
-int files(const char *ih, sbe_file *out, int max) {
+int files_impl(const char *ih, sbe_file *out, int max) {
   std::lock_guard<std::mutex> lock(mu);
   auto it = torrents.find(lower(ih)); if (it == torrents.end()) return -2;
   if (!it->second.error.empty()) return -2;
@@ -123,7 +132,7 @@ int files(const char *ih, sbe_file *out, int max) {
   int n = 0; for (auto &f : it->second.files) { if (n < max) out[n] = f; n++; }
   return n;
 }
-int stream(const char *ih, uint32_t idx, char *url, int cap) {
+int stream_impl(const char *ih, uint32_t idx, char *url, int cap) {
   std::lock_guard<std::mutex> lock(mu);
   auto it = torrents.find(lower(ih)); if (it == torrents.end() || !engine) return -1;
   Torrent &t = it->second;
@@ -139,12 +148,12 @@ int stream(const char *ih, uint32_t idx, char *url, int cap) {
   if (!s->second.ready) return 0;
   std::snprintf(url, cap, "%s", s->second.url.c_str()); return 1;
 }
-const char *error(const char *ih) {
+const char *error_impl(const char *ih) {
   static std::string e; std::lock_guard<std::mutex> lock(mu);
   auto it = ih ? torrents.find(lower(ih)) : torrents.end();
   e = it != torrents.end() && !it->second.error.empty() ? it->second.error : lastError; return e.c_str();
 }
-int stats(sbe_stats *o) {
+int stats_impl(sbe_stats *o) {
   if (!engine) return -1;
   nuvio_engine_stats st; nuvio_engine_stats_init(&st);
   if (nuvio_engine_get_stats(engine, &st) != NUVIO_ENGINE_STATUS_OK) return -1;
@@ -155,20 +164,33 @@ int stats(sbe_stats *o) {
   o->mem_cache_used = st.memory_cache_used_bytes; o->window_unsupported = st.window_unsupported;
   return 0;
 }
-void window(uint64_t bytes) { if (engine) nuvio_engine_set_streaming_window(engine, bytes); }
-int relocate(const char *dir, uint64_t segmentBytes) { return engine && dir && nuvio_engine_relocate(engine, dir, segmentBytes) == NUVIO_ENGINE_STATUS_OK ? 0 : -1; }
-int setting(const char *name, int value) { return engine && name && nuvio_engine_apply_setting(engine, name, value) == NUVIO_ENGINE_STATUS_OK ? 0 : -1; }
-void limits(uint64_t down, uint64_t up) { if (engine) nuvio_engine_set_rate_limits(engine, down, up); }
-void remove_one(const char *ih) {
+void window_impl(uint64_t bytes) { if (engine) nuvio_engine_set_streaming_window(engine, bytes); }
+int relocate_impl(const char *dir, uint64_t segmentBytes) { return engine && dir && nuvio_engine_relocate(engine, dir, segmentBytes) == NUVIO_ENGINE_STATUS_OK ? 0 : -1; }
+int setting_impl(const char *name, int value) { return engine && name && nuvio_engine_apply_setting(engine, name, value) == NUVIO_ENGINE_STATUS_OK ? 0 : -1; }
+void limits_impl(uint64_t down, uint64_t up) { if (engine) nuvio_engine_set_rate_limits(engine, down, up); }
+void remove_one_impl(const char *ih) {
   std::lock_guard<std::mutex> lock(mu);
   auto it = torrents.find(lower(ih)); if (it == torrents.end()) return;
   if (engine && !it->second.engineId.empty()) { std::uint64_t rid = 0; nuvio_engine_remove_torrent(engine, it->second.engineId.c_str(), &rid); }
   addRequests.erase(it->second.addRequest); torrents.erase(it);
 }
-void remove_all() {
+void remove_all_impl() {
   std::vector<std::string> keys; { std::lock_guard<std::mutex> lock(mu); for (auto &kv : torrents) keys.push_back(kv.first); }
-  for (auto &k : keys) remove_one(k.c_str());
+  for (auto &k : keys) remove_one_impl(k.c_str());
 }
+int start(const char *a, const char *b, uint64_t c, uint64_t d, uint64_t e, uint64_t f) { return guard("start", -1, [&] { return start_impl(a, b, c, d, e, f); }); }
+void stop() { guard("stop", [&] { stop_impl(); }); }
+int open(const char *a, const char *b) { return guard("open", -1, [&] { return open_impl(a, b); }); }
+int files(const char *a, sbe_file *b, int c) { return guard("files", -2, [&] { return files_impl(a, b, c); }); }
+int stream(const char *a, uint32_t b, char *c, int d) { return guard("stream", -1, [&] { return stream_impl(a, b, c, d); }); }
+const char *error(const char *a) { return guard("error", "engine error", [&] { return error_impl(a); }); }
+int stats(sbe_stats *a) { return guard("stats", -1, [&] { return stats_impl(a); }); }
+void limits(uint64_t a, uint64_t b) { guard("limits", [&] { limits_impl(a, b); }); }
+void remove_one(const char *a) { guard("remove", [&] { remove_one_impl(a); }); }
+void remove_all() { guard("remove_all", [&] { remove_all_impl(); }); }
+void window(uint64_t a) { guard("window", [&] { window_impl(a); }); }
+int setting(const char *a, int b) { return guard("setting", -1, [&] { return setting_impl(a, b); }); }
+int relocate(const char *a, uint64_t b) { return guard("relocate", -1, [&] { return relocate_impl(a, b); }); }
 // the process ending with the engine still on (an exit path that skipped stop): join its threads first, a
 // running std::thread destroyed at exit would abort
 struct StopAtExit { ~StopAtExit() { stop(); } } stopAtExit;
