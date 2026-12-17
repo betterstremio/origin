@@ -2229,6 +2229,32 @@ static int order_allows_early(const BestOrder *o) {
   best_order_parse("lang,res,quality,size,direct,addon", &lang);
   return o->n == lang.n && !memcmp(o->c, lang.c, sizeof(int) * (size_t)lang.n);
 }
+/* A likely release match can be a different dub. Keep it unless a playable
+   alternative names the wanted language better. Exact torrent matches skip this check. */
+static int likely_kept(void) {
+  if (!F.langs.pri[0])
+    return 1;
+  const TvCaps *c = best_caps();
+  if (!c)
+    c = &FALLBACK;
+  double mbps = best_net_mbps();
+  const BestLangs *wasLangs = curLangs;
+  const BestOrder *wasOrd = curOrd;
+  curLangs = &F.langs;
+  curOrd = &F.ord;
+  BestRate mine, other;
+  int keep = 1;
+  if (rate(&F.preferredStream, c, mbps, F.dur, &mine, NULL) && mine.tier > 0)
+    for (int i = 0; i < F.n && keep; i++) {
+      const Stream *s = &F.all[i];
+      if (s->url[0] && first_usable_and_fresh(s) && rate(s, c, mbps, F.dur, &other, NULL) &&
+          other.tier >= 0 && other.tier < mine.tier)
+        keep = 0;
+    }
+  curLangs = wasLangs;
+  curOrd = wasOrd;
+  return keep;
+}
 static void decide(int force) {
   if (!F.on || F.fin)
     return;
@@ -2237,7 +2263,13 @@ static void decide(int force) {
   const Stream *b;
   if (F.prefer && !F.done && !force && el < 12 && F.preferred < 2)
     return; /* another addon may still have the same pack */
-  if (F.preferred && first_usable_and_fresh(&F.preferredStream)) {
+  int usePreferred = F.preferred && first_usable_and_fresh(&F.preferredStream);
+  if (usePreferred && F.preferred < 2 && !F.first) {
+    usePreferred = likely_kept();
+    if (!usePreferred)
+      fprintf(stderr, "[best] next episode: the same release names the wanted language worse: the normal pick\n");
+  }
+  if (usePreferred) {
     memset(&r, 0, sizeof r);
     b = &F.preferredStream;
     snprintf(r.sum, sizeof r.sum, "%s", b->addon);
