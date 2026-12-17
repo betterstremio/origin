@@ -46,6 +46,11 @@ on:
         description: "Stop at a draft (publish it by hand)"
         type: boolean
         default: false
+      mac_runner:
+        description: "GitHub's Macs for the DMGs and IPAs: intel, or arm64 (Apple Silicon, faster but often out of capacity)"
+        type: choice
+        default: intel
+        options: [intel, arm64]
 
 permissions:
   contents: read
@@ -317,7 +322,7 @@ jobs:
     needs: check
     if: (inputs.only == 'all' && !inputs.no_mac) || inputs.only == 'macos'
     environment: release
-    runs-on: macos-15-intel   # (Intel, like ios/tvos: it cross-builds the arm64 DMG as it does the Intel one on arm64)
+    runs-on: ${{ inputs.mac_runner == 'arm64' && 'macos-15' || 'macos-15-intel' }}
     timeout-minutes: 120
     env:
       V: ${{ needs.check.outputs.version }}
@@ -356,7 +361,7 @@ jobs:
     needs: check
     if: (inputs.only == 'all' && !inputs.no_apple) || inputs.only == 'ios'
     environment: release
-    runs-on: macos-15-intel   # (Intel: the arm64 Macs ran out of capacity 12-16 and 12-17; it still builds for arm64)
+    runs-on: ${{ inputs.mac_runner == 'arm64' && 'macos-15' || 'macos-15-intel' }}
     timeout-minutes: 120
     env:
       V: ${{ needs.check.outputs.version }}
@@ -388,7 +393,7 @@ jobs:
     needs: check
     if: (inputs.only == 'all' && !inputs.no_apple) || inputs.only == 'tvos'
     environment: release
-    runs-on: macos-15-intel   # (Intel: the arm64 Macs ran out of capacity 12-16 and 12-17; it still builds for arm64)
+    runs-on: ${{ inputs.mac_runner == 'arm64' && 'macos-15' || 'macos-15-intel' }}
     timeout-minutes: 120
     env:
       V: ${{ needs.check.outputs.version }}
