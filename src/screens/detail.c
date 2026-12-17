@@ -1120,7 +1120,7 @@ static void ep_make(EpRec *r, int i) {
     snprintf(r->src, sizeof r->src, "%s", th);
   else if (sb_is_imdb(ID()) && season >= 0)
     snprintf(r->src, sizeof r->src, "https://episodes.metahub.space/%s/%d/%d/w780.jpg", ID(), season, r->epNum);
-  /* stills at the size they are drawn: TMDB serves 400 px */
+  /* stills at the size they are drawn: TMDB serves 400 px (780 where the device takes the big sizes) */
   {
     char *src = r->src, *p = strstr(src, "image.tmdb.org/t/p/");
     if (p) {
@@ -1129,7 +1129,7 @@ static void ep_make(EpRec *r, int i) {
       if (e) {
         char rest[512];
         snprintf(rest, sizeof rest, "%s", e);
-        snprintf(p, sizeof r->src - (p - src), "w400%s", rest);
+        snprintf(p, sizeof r->src - (p - src), "%s%s", sb_img_hiq() ? "w780" : "w400", rest);
       }
     }
   }
