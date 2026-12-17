@@ -210,9 +210,16 @@ publish)
   SITE="${SITE:-$ROOT/../site-publish}"
   if [ -d "$SITE/.git" ]; then
     bash "$ROOT/tools/webos-feed.sh" "$V" "$NOTES" "$SITE"
+    # the download page's version, file names and sizes; staged only when it worked, so the feeds always go out
+    assets=
+    if ! { assets="$(mktemp)" && gh api "repos/$SLUG/releases/tags/v$V" --jq .assets > "$assets" &&
+           pages="$(node "$ROOT/tools/site-downloads.js" "$V" "$SITE" "$assets")" && git -C "$SITE" add -- $pages; }; then   # (page paths, no spaces)
+      echo "NOTE: the download page still shows the old version: run node tools/site-downloads.js $V $SITE <assets.json> and push it"
+    fi
+    rm -f "$assets" || true
     git -C "$SITE" add webos updates
-    git -C "$SITE" -c user.name="${AUTHOR% <*}" -c user.email="$(sed 's/.*<\(.*\)>/\1/' <<<"$AUTHOR")" commit -q -m "webOS listing + update files $V" || true
-    git -C "$SITE" -c credential.helper= -c credential.helper='!gh auth git-credential' push -q "https://github.com/${SITE_SLUG:-betterstremio/betterstremio.github.io}.git" HEAD:main && echo "site: webOS listing $V pushed"
+    git -C "$SITE" -c user.name="${AUTHOR% <*}" -c user.email="$(sed 's/.*<\(.*\)>/\1/' <<<"$AUTHOR")" commit -q -m "webOS listing, update files and download links $V" || true
+    git -C "$SITE" -c credential.helper= -c credential.helper='!gh auth git-credential' push -q "https://github.com/${SITE_SLUG:-betterstremio/betterstremio.github.io}.git" HEAD:main && echo "site: webOS listing and download links $V pushed"
   else echo "NOTE: no site clone at $SITE: run tools/webos-feed.sh $V $NOTES <site> and push it, or TVs fall back to GitHub's API"; fi
   ;;
 *) die "usage: tools/release.sh build|mac|ios|tvos|verify|list|publish X.Y.Z [NOTES.md]";;

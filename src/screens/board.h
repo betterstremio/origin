@@ -25,6 +25,7 @@ void board_disc_type_set(int t); /* (a change: it builds afresh the next time it
 int board_spot_up(void);
 float board_open_wait(void); /* how much longer than its quickest the focused cinematic card waits to open */
 int board_on_billboard(void); /* the focus is on Home's cinematic billboard */
+int board_channel_step(const char *id, int step, Item *out); /* Channel + / -: the next channel in its row */
 int board_slides_on(void); /* the page's spotlight is set to turn by itself (a slide is coming) */
 #if SB_PRECISE_POINTER_NAV
 int board_wheel_row(float x, float y);
