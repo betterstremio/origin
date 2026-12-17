@@ -1369,7 +1369,7 @@ static void build(void) {
   set_s(&subsS[11], "subsEdge", "Text edge", "Outline and drop shadow are drawn in the Outline colour", EDGE,
         sizeof EDGE / sizeof *EDGE, "outline");
   set_s(&subsS[12], "subsFileFirst", "Subtitles in the file first",
-        "Use the file\xe2\x80\x99s own track in your language before the preferred add-on\xe2\x80\x99s", OO, 2,
+        "Use a matching subtitle in the file before any add-on", OO, 2,
         "false");
   set_s(&subsS[13], "subsFont", "Subtitle font", "", SUBFONT, 2, "onest");
   int nsubs = 14;

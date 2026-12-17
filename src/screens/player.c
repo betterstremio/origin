@@ -17,6 +17,7 @@
 #include "core/net.h"
 #include "core/store.h"
 #include "core/subs.h"
+#include "core/subpick.h"
 #include "core/video.h"
 #include "ui/shared.h"
 #include "ui/gfx.h"
@@ -480,7 +481,7 @@ static struct {
   /* a desktop: the wheel's volume and its pill */ int volHm;
   double volUntil;
   Mo volA;
-  int extTry, embKnown, embWaitOver;
+  int extTry, embKnown, embMayGrow, embWaitOver;
   double extRetryAt, embWaitAt;
   /* the stream as its addon gave it (headers, group, file facts); the subtitles addons installed for this video, the
      language chosen in their tab */
@@ -1657,36 +1658,50 @@ static int auto_preferred(const char *w) {
   auto_external(2, &P.adx[preferred], "preferred add-on");
   return 1;
 }
+static int wait_for_embedded_sub(int settled) {
+  if (settled || P.embWaitOver)
+    return 0;
+  /* A live native decoder gets a short grace period for late metadata. Keep the longer
+     deadline for a file index still loading, or a decoder which has not started yet. */
+  double until = now_() + (P.embKnown ? 1 : 8);
+  if (!P.embWaitAt || until < P.embWaitAt)
+    P.embWaitAt = until;
+  return 1;
+}
 static void auto_sub(void) {
   if (!P.subAutoReady || P.subMode == SUB_MANUAL || P.subMode == SUB_AUTO_PICKED || P.isTrailer)
     return;
   const char *want = want_sub();
   if (!*want)
     return;
-  /* "Subtitles in the file first": the file's own track in the language wins over the preferred add-on's */
-  int fileFirst = P.adxUsePreference && !strcmp(store_get("subsFileFirst", "false"), "true");
+  /* "Subtitles in the file first": the file's own track in the language wins over any add-on */
+  int fileFirst = !strcmp(store_get("subsFileFirst", "false"), "true");
+  if (fileFirst) {
+    const VidTrack *track = file_first_track(P.emb, P.nEmb, want);
+    if (track) {
+      set_emb_sub(track->idx, SUB_AUTO_PICKED);
+      return;
+    }
+    if (wait_for_embedded_sub(!P.embMayGrow) || P.subMode == SUB_INTERIM)
+      return;
+  }
   for (const char *w = want; w; w = w == want ? subs_lang_fallback(want) : NULL) {
-    if (P.adxUsePreference && !fileFirst && auto_preferred(w))
+    if (P.adxUsePreference && auto_preferred(w))
       return;
     if (P.subMode == SUB_INTERIM)
       return;
-    int em = -1;
-    for (int j = 0; j < P.nEmb; j++)
-      if (lang_match(P.emb[j].lang, w) && (em < 0 || (P.emb[em].forced && !P.emb[j].forced)))
-        em = j;
-    if (em >= 0) {
-      int interim = P.adxUsePreference && !fileFirst && (P.adxPreferredPending || P.adxRetryAt);
-      fprintf(stderr,"[subs] auto: %s -> embedded/%s\n",interim ? "waiting for preferred add-on" : "in file", P.emb[em].lang);
-      set_emb_sub(P.emb[em].idx, interim ? SUB_INTERIM : SUB_AUTO_PICKED);
-      return;
+    if (!fileFirst) {
+      const VidTrack *track = find_embedded_sub(P.emb, P.nEmb, w);
+      if (track) {
+        int interim = P.adxUsePreference && (P.adxPreferredPending || P.adxRetryAt);
+        fprintf(stderr, "[subs] auto: %s -> embedded/%s\n",
+                interim ? "waiting for preferred add-on" : "in file", track->lang);
+        set_emb_sub(track->idx, interim ? SUB_INTERIM : SUB_AUTO_PICKED);
+        return;
+      }
+      if (wait_for_embedded_sub(P.embKnown))
+        return;
     }
-    if (!P.embKnown && !P.embWaitOver) {
-      if (!P.embWaitAt)
-        P.embWaitAt = now_() + 8;
-      return;
-    }
-    if (fileFirst && auto_preferred(w))
-      return;
     if (P.adxUsePreference && (P.adxPreferredPending || (P.extLoading && !P.extRetryAt && !P.nExt)))
       return;
     for (int i = 0; i < P.nExt; i++)
@@ -1906,8 +1921,10 @@ static void load_emb_tracks(void) {
   for (int i = 0; i < P.nEmb; i++)
     sig = sig * 31 + (unsigned)P.emb[i].idx + 7;
   sig = sig * 3 + (unsigned)P.nEmb + (unsigned)P.embKnown * 101;
-  if (mkv && st != MKV_FALLBACK && !mkv_listed(mkv))
+  if (mkv && st != MKV_FALLBACK && !mkv_listed(mkv)) {
+    P.embMayGrow = 1;
     return; /* the file's head is still being read */
+  }
   if (mkv && st != MKV_FALLBACK) {
     MkvTrack t[EMB_MAX];
     int n = mkv_tracks(mkv, t, EMB_MAX), k = 0;
@@ -1925,11 +1942,14 @@ static void load_emb_tracks(void) {
     P.nEmb = k;
     P.embKnown = 1;
     P.mkvTracksOk = 1;
+    P.embMayGrow = 0;
   } else {
-    P.nEmb = video_text_tracks(P.emb, EMB_MAX);
+    int n = video_text_tracks(P.emb, EMB_MAX);
+    P.embMayGrow = n != VID_TEXT_TRACKS_UNSUPPORTED;
+    P.nEmb = P.embMayGrow ? n : 0;
     memset(embKind, 0, sizeof embKind);
     P.mkvTracksOk = 0;
-    if (P.nEmb || video_live())
+    if (!P.embMayGrow || P.nEmb || video_live())
       P.embKnown = 1;
   }
   unsigned sig2 = 0;
