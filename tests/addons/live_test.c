@@ -1,0 +1,60 @@
+/* Drive the production Live TV row builder with one installed addon. */
+#include "core/stremio.h"
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+
+static cJSON *addons;
+static CatalogDef rows[64];
+cJSON *store_node(const char *key) {
+  return !strcmp(key, "addons") ? addons : NULL;
+}
+const char *store_get(const char *key, const char *fallback) {
+  (void)key;
+  return fallback;
+}
+int anime_addon_is_local(const cJSON *ad) {
+  (void)ad;
+  return 0;
+}
+cJSON *anime_addons_merge(cJSON *raw) {
+  return raw;
+}
+const char *T(const char *en) {
+  return en;
+}
+
+int main(void) {
+  addons = cJSON_Parse("[{\"transportUrl\":\"https://example.test/manifest.json\",\"manifest\":{\"id\":\"live\","
+                       "\"catalogs\":[{\"id\":\"countries\",\"type\":\"tv\",\"extra\":[{\"name\":\"genre\",\"options\":[]}]},"
+                       "{\"id\":\"films\",\"type\":\"movie\"},{\"id\":\"sport\",\"type\":\"tv\"},"
+                       "{\"id\":\"news\",\"type\":\"tv\"}]}}]");
+  assert(addons);
+  cJSON *manifest = cJSON_GetObjectItem(addons->child, "manifest");
+  cJSON *first = cJSON_GetObjectItem(manifest, "catalogs")->child;
+  cJSON *genre = cJSON_GetObjectItem(first, "extra")->child;
+  cJSON *options = cJSON_GetObjectItem(genre, "options");
+  for (int i = 0; i < 100; ++i) {
+    char name[16];
+    snprintf(name, sizeof name, "Country%d", i);
+    cJSON_AddItemToArray(options, cJSON_CreateString(name));
+  }
+  assert(sb_live_defs(NULL, 0) == 1);
+  assert(sb_live_defs(rows, 0) == 0);
+  assert(sb_live_defs(rows, 3) == 3);
+  assert(!rows[0].extra[0] && strstr(rows[1].url, "/sport.json") && strstr(rows[2].url, "/news.json"));
+  assert(sb_live_defs(rows, 64) == 63); /* All, 60 categories, Sport and News */
+  assert(strstr(rows[60].url, "genre=Country59") && strstr(rows[62].url, "/news.json"));
+  cJSON_AddBoolToObject(genre, "isRequired", 1);
+  assert(sb_live_defs(rows, 3) == 3);
+  assert(strstr(rows[0].url, "genre=Country0") && strstr(rows[2].url, "/news.json"));
+  /* Two long catalogues share the remaining rows after reserving News. */
+  cJSON_AddItemToObject(first->next->next, "extra", cJSON_Duplicate(cJSON_GetObjectItem(first, "extra"), 1));
+  assert(sb_live_defs(rows, 64) == 64);
+  assert(strstr(rows[30].url, "/countries/genre=Country30"));
+  assert(strstr(rows[31].url, "/sport/genre=Country0"));
+  assert(strstr(rows[62].url, "/sport/genre=Country31") && strstr(rows[63].url, "/news.json"));
+  cJSON_Delete(addons);
+  puts("Live TV catalogue budget passed");
+  return 0;
+}

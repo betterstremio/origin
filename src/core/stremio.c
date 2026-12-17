@@ -748,8 +748,21 @@ int sb_live_defs(CatalogDef *out, int max) {
     if (!sb_addon_on(ad) || (only && ad != only))
       continue;
     const cJSON *cat;
-    int ci = 0;
-    cJSON_ArrayForEach(cat, js_arr(js_obj(ad, "manifest"), "catalogs")) {
+    const cJSON *cats = js_arr(js_obj(ad, "manifest"), "catalogs");
+    int ci = 0, fixed = 0, expandable = 0;
+    if (only) {
+      cJSON_ArrayForEach(cat, cats) {
+        if (!live_cat(cat))
+          continue;
+        const cJSON *opts;
+        addon_cat_extra(cat, "genre", NULL, &opts, NULL);
+        if (opts)
+          expandable++;
+        else
+          fixed++;
+      }
+    }
+    cJSON_ArrayForEach(cat, cats) {
       ci++;
       if (!live_cat(cat))
         continue;
@@ -760,20 +773,34 @@ int sb_live_defs(CatalogDef *out, int max) {
       const CatRef ref = { .ad = ad, .cat = cat, .title = title, .ai = ai, .ci = ci };
       const cJSON *opts = NULL;
       int req = 0;
-      if (only)
+      int share = 1;
+      if (only) {
         addon_cat_extra(cat, "genre", &req, &opts, NULL);
+        /* Reserve one row for each plain catalogue. Split the rest among
+           those with categories, including their optional all-channels row. */
+        if (opts) {
+          share = (max - n - fixed) / expandable;
+          expandable--;
+          if (share < 1)
+            share = 1;
+        } else
+          fixed--;
+      }
       if (!opts || !req) { /* (a catalogue that does not need a category is a row of all its channels too) */
         ref_def(&ref, &out[n++]);
+        share--;
         if (n >= max)
           return n;
       }
-      if (!opts)
+      if (!opts || !share)
         continue;
       int gi = 0;
       const cJSON *g;
       cJSON_ArrayForEach(g, opts) {
-        if (!cJSON_IsString(g) || !*g->valuestring || ++gi > LIVE_GENRES)
+        if (!cJSON_IsString(g) || !*g->valuestring)
           continue;
+        if (++gi > share || gi > LIVE_GENRES)
+          break;
         char ex[200];
         if (addon_cat_extra_with(cat, "genre", g->valuestring, ex, sizeof ex) < 0)
           break;
