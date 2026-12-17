@@ -874,7 +874,7 @@ void lift_ring(unsigned long long key, float x, float y, float w, float h, float
 void lift_end(unsigned long long key, float x, float y, float w, float h, float r) {
   LiftE *e = lift_find(key, 0);
   if (e && e->k.v > 0.002f && strcmp(store_get("posterShine", "true"), "false") &&
-      strcmp(store_get("reduceMotion", "false"), "true")) {
+      !app_motion_reduced()) {
     float k = e->k.v;
     gfx_rrect_v(x, y, w, h, r, WHITE_A((int)(24 * k)),
                 WHITE_A(0)); /* the glass: light from above, faint, in the shape itself */
