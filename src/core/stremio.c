@@ -5,6 +5,7 @@
 #include "core/streamid.h"
 #include "core/bgtrailer.h"
 #include "core/app.h"
+#include "platform/plat.h"
 #include <strings.h>
 #include "core/net.h"
 #include "core/store.h"
@@ -1225,20 +1226,35 @@ int sb_live_search_available(void) {
 }
 
 /* ---- pictures ------------------------------------------------------------------------------ */
+/* The picture sizes asked for: the big ones where the device can afford them. A desktop always (its screen is bigger
+   and finer than a TV's share of it); a webOS TV with the memory the Home billboard asks for (board.c bill_hi: over 2.5
+   GB). The pictures are decoded at the size they are drawn whatever the source's, so this costs the network, the disk
+   cache and a little decoding time, not the picture memory. Any other TV keeps the small sizes. */
+int sb_img_hiq(void) {
+#if SB_IMG_HIQ
+  return 1;
+#elif SB_WEBOS
+  static int v = -1;
+  if (v < 0)
+    v = plat_mem_total_mb() > 2560;
+  return v;
+#else
+  return 0;
+#endif
+}
 const char *sb_poster_of(const Item *it, char *buf, size_t cap) {
   if (it->poster[0]) {
     copy_str(buf, cap, it->poster);
-#if SB_IMG_HIQ /* a desktop: the big size, 780 px of metahub's, TMDB's 500 */
-    if (find_in(buf, "images.metahub.space/poster/")) {
-      replace_in(buf, cap, "/poster/small/", "/poster/large/");
-      replace_in(buf, cap, "/poster/medium/", "/poster/large/");
-    } else if (find_in(buf, "image.tmdb.org/t/p/")) {
-      const char *k[] = { "/t/p/w92/", "/t/p/w154/", "/t/p/w185/", "/t/p/w342/", "/t/p/w780/", "/t/p/original/" };
-      for (int i = 0; i < 6; i++)
-        replace_in(buf, cap, k[i], "/t/p/w500/");
-    }
-#else
-    if (find_in(buf, "images.metahub.space/poster/")) {
+    if (sb_img_hiq()) { /* the big size: 780 px of metahub's, TMDB's 500 */
+      if (find_in(buf, "images.metahub.space/poster/")) {
+        replace_in(buf, cap, "/poster/small/", "/poster/large/");
+        replace_in(buf, cap, "/poster/medium/", "/poster/large/");
+      } else if (find_in(buf, "image.tmdb.org/t/p/")) {
+        const char *k[] = { "/t/p/w92/", "/t/p/w154/", "/t/p/w185/", "/t/p/w342/", "/t/p/w780/", "/t/p/original/" };
+        for (int i = 0; i < 6; i++)
+          replace_in(buf, cap, k[i], "/t/p/w500/");
+      }
+    } else if (find_in(buf, "images.metahub.space/poster/")) {
       replace_in(buf, cap, "/poster/small/", "/poster/medium/");
       replace_in(buf, cap, "/poster/large/", "/poster/medium/"); /* small is WebP; medium is JPEG */
     } else if (find_in(buf, "image.tmdb.org/t/p/")) {
@@ -1246,7 +1262,6 @@ const char *sb_poster_of(const Item *it, char *buf, size_t cap) {
       for (int i = 0; i < 4; i++)
         replace_in(buf, cap, k[i], "/t/p/w342/");
     }
-#endif
     return buf;
   }
   if (sb_is_imdb(it->id)) {
@@ -1278,21 +1293,20 @@ const char *sb_bg_small(const Item *it, char *buf, size_t cap) {
     return buf;
   }
   bg_of(it, buf, cap);
-/* a desktop: the cards (Continue Watching, rows of stills) are 350 px wide and more on a fine screen: the 1280 px
-   picture of live.metahub (a tenth of a megabyte) and TMDB's 780 */
-#if SB_IMG_HIQ
-  if (find_in(buf, "images.metahub.space/background/")) {
-    const char *k[] = { "/background/small/", "/background/large/", "/background/medium/" };
-    for (int i = 0; i < 3; i++)
-      replace_in(buf, cap, k[i], "/background/medium/");
-    replace_in(buf, cap, "//images.metahub.space/background/medium/", "//live.metahub.space/background/medium/");
-  } else if (find_in(buf, "image.tmdb.org/t/p/")) {
-    const char *k[] = { "/t/p/w300/", "/t/p/w500/", "/t/p/w1280/", "/t/p/original/" };
-    for (int i = 0; i < 4; i++)
-      replace_in(buf, cap, k[i], "/t/p/w780/");
-  }
-#else
-  if (find_in(buf, "images.metahub.space/background/")) {
+  /* the big size: the cards (Continue Watching, rows of stills) are 350 px wide and more on a fine screen: the 1280 px
+     picture of live.metahub (a tenth of a megabyte) and TMDB's 780 */
+  if (sb_img_hiq()) {
+    if (find_in(buf, "images.metahub.space/background/")) {
+      const char *k[] = { "/background/small/", "/background/large/", "/background/medium/" };
+      for (int i = 0; i < 3; i++)
+        replace_in(buf, cap, k[i], "/background/medium/");
+      replace_in(buf, cap, "//images.metahub.space/background/medium/", "//live.metahub.space/background/medium/");
+    } else if (find_in(buf, "image.tmdb.org/t/p/")) {
+      const char *k[] = { "/t/p/w300/", "/t/p/w500/", "/t/p/w1280/", "/t/p/original/" };
+      for (int i = 0; i < 4; i++)
+        replace_in(buf, cap, k[i], "/t/p/w780/");
+    }
+  } else if (find_in(buf, "images.metahub.space/background/")) {
     const char *k[] = { "/background/medium/", "/background/large/" };
     for (int i = 0; i < 2; i++)
       replace_in(buf, cap, k[i], "/background/small/");
@@ -1301,7 +1315,6 @@ const char *sb_bg_small(const Item *it, char *buf, size_t cap) {
     for (int i = 0; i < 4; i++)
       replace_in(buf, cap, k[i], "/t/p/w300/");
   }
-#endif
   return buf;
 }
 const char *sb_bg_mid(const Item *it, char *buf, size_t cap) {

@@ -15,16 +15,17 @@ SRC="${WIN_HEADER_CACHE:-$WB/src}"
 BUILD_ROOT="$WB/build"
 headers="$WB/deps/include"
 mkdir -p "$SRC" "$headers"
-fetch() {
-  local url=$1 checksum=$2 file="$SRC/$3" temp
-  if [ ! -f "$file" ]; then
-    temp="$WB/$3"
-    curl -fsSL --retry 3 --retry-all-errors -o "$temp" "$url"
-    (cd "$WB" && printf '%s  %s\n' "$checksum" "$3" | shasum -a 256 -c -)
-    mv "$temp" "$file"
-  else
-    printf '%s  %s\n' "$checksum" "$file" | shasum -a 256 -c -
-  fi
+fetch() {   # url checksum file [mirror]: from the mirror when the url's copy is missing or wrong
+  local checksum=$2 file="$SRC/$3" temp="$WB/$3" u
+  [ -f "$file" ] && printf '%s  %s\n' "$checksum" "$file" | shasum -a 256 -c - && return
+  rm -f "$file"   # a cached copy that fails the check is fetched again
+  for u in "$1" ${4:+"$4"}; do
+    if curl -fsSL --retry 3 --retry-all-errors -o "$temp" "$u" && (cd "$WB" && printf '%s  %s\n' "$checksum" "$3" | shasum -a 256 -c -); then
+      mv "$temp" "$file"; return
+    fi
+    rm -f "$temp"; echo "not the expected $3 from $u" >&2
+  done
+  return 1
 }
 
 # SDL, zlib and curl match tools/windows/build-deps.sh (all three from tools/native-versions.sh). Use libmpv's
@@ -32,7 +33,8 @@ fetch() {
 fetch "https://github.com/libsdl-org/SDL/releases/download/release-$SDL_V/SDL2-$SDL_V.tar.gz" \
   "$SDL_SHA256" sdl-$SDL_V.tgz
 fetch "https://github.com/madler/zlib/releases/download/v$ZLIB_V/zlib-$ZLIB_V.tar.gz" \
-  "$ZLIB_SHA256" zlib-$ZLIB_V.tgz
+  "$ZLIB_SHA256" zlib-$ZLIB_V.tgz \
+  "https://zlib.net/fossils/zlib-$ZLIB_V.tar.gz"
 fetch "https://curl.se/download/curl-$CURL_V.tar.xz" \
   "$CURL_SHA256" curl-$CURL_V.txz
 fetch https://raw.githubusercontent.com/mpv-player/mpv/v0.40.0/include/mpv/client.h \

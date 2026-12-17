@@ -104,6 +104,7 @@ cJSON *sb_meta_cached(const char *type, const char *id);
 int sb_video_special(const cJSON *video); /* an explicit season 0 (a missing season is NOT a special) */
 int sb_video_unreleased(const cJSON *video); /* not aired yet by the title page's rules (a future date, or TBA) */
 void sb_fill_item(Item *it, const cJSON *m, const char *type);
+int sb_img_hiq(void); /* the big picture sizes are asked for (a desktop, or a webOS TV with the memory for them) */
 const char *sb_poster_of(const Item *it, char *buf, size_t cap);
 int sb_is_channel(const Item *it); /* a Live TV channel (type "tv") */
 const char *sb_bg_small(const Item *it, char *buf, size_t cap);

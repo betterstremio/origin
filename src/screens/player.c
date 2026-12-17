@@ -1,4 +1,6 @@
 #include "platform/tizen/alternate_audio.h"
+#include "core/loadwatch.h"
+#include "core/creditprompt.h"
 #include "core/subedge.h"
 #include "core/subpos.h"
 #include "core/subsize.h"
@@ -347,6 +349,10 @@ static struct {
   char type[16], id[64], vid[80], name[256], logo[512], bg[512], poster[512], sname[600], saddon[96], url[SB_URL_MAX],
       alt[SB_URL_MAX];
   int altTried, p2pRetried;
+  /* webOS, the TV's own player reading the link: viaApp the stream was loaded once through the app's own connection;
+     nl the wait for a first picture; nlGaveUp the wait ended the stream */
+  int viaApp, nlGaveUp;
+  LoadWatch nl;
   double lastPos;
   int isTrailer, isHls, liveCh;
   double memLogAt;
@@ -408,7 +414,7 @@ static struct {
   double seekTxtUntil;
   struct {
     double at;
-    int down, longPress, active, pausedAtDown;
+    int down, longPress, active, pausedAtDown, play; /* play: the remote's own Play key (a tap plays, never pauses) */
   } playHold;
   Mo playHoldA;
   /* the focus pill under the buttons and its name */
@@ -647,7 +653,7 @@ static void ph_chip_show(void);
 static void hide_osd(void);
 static void render_tray(int fresh);
 static void tray_origin(void);
-static int play_hold_key(int down);
+static int play_hold_key(int down, int play);
 static void play_hold_tick(void);
 static double now_(void) {
   return app_now();
@@ -678,6 +684,16 @@ int player_away(void) {
     return 1;
   }
   return 0;
+}
+/* a desktop window gone away with the film playing on (core/app.c): the place is saved when it leaves, and every 10 s
+   while it stays away, since the player does not tick then */
+void player_away_save(int leaving) {
+  if (!P.open || P.closing)
+    return;
+  VidState s = video_state();
+  if (leaving ? (s == VID_PLAYING || s == VID_BUFFERING || s == VID_PAUSED)
+              : (s == VID_PLAYING && now_() - P.lastSave >= 10))
+    save_progress(leaving);
 }
 int player_art_full(void) {
   return P.open && P.artA.v > 0.98f;
@@ -901,10 +917,76 @@ static const char *fail_reason(void) {
     return FORM_SAYS(T("The video format isn’t supported by this TV"),
                      T("The video format isn’t supported by this computer"),
                      T("The video format isn’t supported by this device"));
-  if (tv_code(tv, 202, 202))
+  if (tv_code(tv, 202, 202) || P.nlGaveUp)
     return T(form_touch() ? "The device couldn’t open the video" : "The TV couldn’t open the video");
   return T("Playback error");
 }
+
+#if SB_WEBOS
+static void pl_load_resume(const char *u);
+/* The TV's player reads a stream's link itself, with the TV's own connection, clock and certificates. Some links it
+   never opens (no error and no picture, the loading ring turns for ever) or refuses at once, where the app's own
+   connection reads them: the subtitle reader and the converter already do. Once per stream, before any picture, the
+   same moment is loaded through the app's local address, as Tizen does. The TV's codes 200, 201 and 203 say it read the
+   link and not the format: another connection does not change that. */
+/* a link the TV's player reads itself: not P2P, and not already the app's local address (a stream with its own headers) */
+static int native_remote_source(void) {
+  return !P.isP2p && !strncmp(P.url, "http", 4) && !strstr(P.url, "://127.0.0.1:");
+}
+static int own_connection_retry(const char *why) {
+  if (P.viaApp || P.pictured || P.isTrailer || P.isHls || P.dts.conv || P.r81.on || !native_remote_source() ||
+      tv_code(why, 200, 201) || tv_code(why, 203, 203))
+    return 0;
+  char u[SB_URL_MAX];
+  if (!hproxy_url(P.url, NULL, NULL, u, sizeof u) || !strstr(u, "://127.0.0.1:"))
+    return 0;
+  P.viaApp = 1;
+  fprintf(stderr, "[player] the TV's player did not open the link (%s): once more through the app's own connection\n",
+          why && *why ? why : "no answer");
+  /* the place asked and not yet reached, else the last one reached: loaded there the resume's way, so the saved place
+     stays guarded (save_progress) until resume_verify sees the TV there */
+  double at = P.loadAt > 0 ? P.loadAt : P.lastPos;
+  P.loadAt = 0;
+  lw_reset(&P.nl);
+  if (at > 0) {
+    P.startAt = at;
+    P.didResume = 0;
+    P.live = 0;
+    P.liveT0 = 0;
+    pl_load_resume(u);
+  } else
+    pl_load(u);
+  return 1;
+}
+/* A load the TV's player never answers (core/loadwatch.h): no picture, and nothing more buffered for a while. 1 when
+   the wait is over and the stream is given up */
+static int native_load_watch(VidState vs) {
+  /* (a resume load still watched for #81's 702 is watched here too: r81_tick returns before this while it holds one) */
+  if (P.failed || !P.started || P.pictured || !native_remote_source() || P.dts.conv || P.dts.deferUntil ||
+      P.dts.nativeOrd || P.r81.on || P.isTrailer || P.isHls || P.resolving || paused() || video_pause_intent() ||
+      video_live() || (vs != VID_LOADING && vs != VID_BUFFERING && vs != VID_PLAYING)) {
+    /* (VID_PLAYING without a picture: the TV's "bufferingEnd" before its first "playing") */
+    lw_reset(&P.nl);
+    return 0;
+  }
+  double t = now_(), b = video_buffered_end();
+  if (!lw_tick(&P.nl, t, video_load_generation(), b, 0))
+    return 0;
+  char why[80];
+  snprintf(why, sizeof why, "no picture after %.0f s", t - P.nl.t0);
+  fprintf(stderr, "[player] the TV's player has shown no picture for %.0f s (%.0f s buffered): %s\n", t - P.nl.t0,
+          b > 0 ? b : 0, vs == VID_LOADING ? "still loading" : "buffering");
+  if (own_connection_retry(why))
+    return 0;
+  P.nlGaveUp = 1;
+  return 1;
+}
+#else
+static inline int own_connection_retry(const char *why) {
+  (void)why;
+  return 0;
+}
+#endif
 
 /* ---- library / progress ---- */
 /* episodes: a series, or any title whose metadata lists videos and where a video (not the title itself) plays (anime
@@ -1080,7 +1162,8 @@ static void pl_load_resume(const char *u) {
   pl_buffer();
   if (!video_load_at(u, sec))
     return;
-  if (SB_WEBOS && !P.isP2p && !P.isHls && !P.isTrailer && !strncmp(u, "http", 4) && !strcmp(u, P.url)) {
+  if (SB_WEBOS && !P.isP2p && !P.isHls && !P.isTrailer && !strncmp(u, "http", 4) && (!strcmp(u, P.url) || P.viaApp)) {
+    /* (P.viaApp: the same file through the app's own connection, after the TV's player never opened it) */
     P.r81.armed = 1;
     P.r81.holding = 0;
     P.r81.gen = video_load_generation();
@@ -3266,7 +3349,7 @@ static void sk_finish(void) {
       double off = atof(store_get(lk, "0"));
       if (off > 10) {
         has[2] = 1;
-        ss[2] = d - off;
+        ss[2] = d - episode_credit_lead(off);
         ee[2] = d;
       }
     }
@@ -3956,7 +4039,7 @@ static void check_prompt(void) {
   else if (in_seg(P.recap.has, P.recap.s, P.recap.e, t, 2) && !P.dismissed[2])
     want = 2;
   else if (!P.dismissed[3] && (P.next.has || P.sim)) {
-    int credits = P.outro.has ? t >= P.outro.s : (d > 600 && d - t <= 90 && d - t > 2);
+    int credits = credit_prompt_due(d, t, P.next.has, P.outro.has, P.outro.s);
     if (credits) {
       want = 3;
       big = 1;
@@ -5749,8 +5832,8 @@ void player_key(int k, int down) {
   if (!P.open)
     return;
   if (!down) {
-    if (k == K_PLAYPAUSE)
-      play_hold_key(0);
+    if (k == K_PLAYPAUSE || k == K_PLAY)
+      play_hold_key(0, 0);
     return;
   }
   app_touch();
@@ -5759,6 +5842,18 @@ void player_key(int k, int down) {
     ss_exit();
     return;
   } /* the key that wakes the screensaver does nothing else */
+  if ((k == K_CH_UP || k == K_CH_DOWN) && !strcmp(P.type, "tv") && !P.closing) {
+    /* Channel + / -: the next or previous channel of the row it was picked from, its best source, as a TV zaps (also
+       while this one loads or has failed) */
+    Item it;
+    if (board_channel_step(P.id, k == K_CH_UP ? 1 : -1, &it)) {
+      char id[sizeof it.id];
+      snprintf(id, sizeof id, "%s", it.id);
+      fprintf(stderr, "[player] channel %s: %s\n", k == K_CH_UP ? "up" : "down", id);
+      player_choose_best("tv", id, id);
+    }
+    return;
+  }
   if (P.failed && P.canNext && k == K_OK) {
     try_next();
     return;
@@ -5773,7 +5868,7 @@ void player_key(int k, int down) {
     return;
   } /* the art is up (resolving): only Back does anything */
   P.hvOn = 0;
-  if (k == K_PLAYPAUSE && play_hold_key(1))
+  if ((k == K_PLAYPAUSE || k == K_PLAY) && play_hold_key(1, k == K_PLAY))
     return;
   if (P.mode == 4 && (k == K_PLAY || k == K_PAUSE || k == K_PLAYPAUSE)) {
     if (k == K_PLAYPAUSE || (k == K_PLAY) == paused())
@@ -7867,6 +7962,18 @@ void player_tick(float dt) {
     pl_load(P.url);
     vs = video_state();
   }
+#if SB_WEBOS
+  if (P.nlGaveUp && (P.pictured || video_live() || video_load_generation() != P.nl.gen)) {
+    /* a given-up load whose picture came while the server was asked, or that the TV loaded afresh: no failure, and its
+       question is dropped before any error below could read it (a new load is watched again from the start) */
+    if (P.sizeReq)
+      net_cancel(P.sizeReq);
+    P.sizeReq = P.sizeTok = 0;
+    P.sizeAns = 0;
+    P.errAt = 0;
+    P.nlGaveUp = 0;
+  }
+#endif
   if ((vs == VID_ERROR || P.r81.release) && !P.failed && P.started) {
     if (P.alt[0] && !P.altTried) {
       P.altTried = 1;
@@ -7883,6 +7990,8 @@ void player_tick(float dt) {
       } else
         resumeMsg[0] = 0;
       pl_load(P.alt);
+    } else if (vs == VID_ERROR && !P.r81.release && own_connection_retry(video_error())) {
+      P.errAt = 0; /* (the TV's player gave an error before any picture: the app's own connection is tried) */
     } else {
       if (!P.errAt) {
         P.errAt = now_();
@@ -7893,6 +8002,20 @@ void player_tick(float dt) {
         fail(fail_reason());
     }
   } /* the first URL failed: the same file the other way; the reason waits for the server's answer (4 s at most) */
+#if SB_WEBOS
+  /* a load that never ends: no error and no picture from the TV's player. The server is asked as for an error, and
+     the stream ends (with the next one tried by itself when the app chose it) rather than the ring turning for ever */
+  if (!P.failed && P.started && !P.pictured && vs != VID_ERROR && !P.r81.release &&
+      (P.nlGaveUp || native_load_watch(vs))) {
+    if (!P.errAt) {
+      P.errAt = now_();
+      ask_status();
+    } else
+      status_wait();
+    if ((!P.sizeTok || P.sizeAns) && !video_live()) /* (the picture, last looked at just before the stream ends) */
+      fail(fail_reason());
+  }
+#endif
   if (P.metaRetryAt && now_() >= P.metaRetryAt) {
     P.metaRetryAt = 0;
     if (!P.next.has || !P.videos)
@@ -8002,8 +8125,11 @@ void player_tick(float dt) {
       P.skOn = 0;
       P.skm = 0;
     }
-    if (P.mode == 1 && now_() >= P.hideAt && !paused() && P.seekT < 0 && !P.menu && !P.scrub)
+    if (P.mode == 1 && now_() >= P.hideAt && !paused() && P.seekT < 0 && !P.menu && !P.scrub) {
       hide_osd();
+      if (SB_WEBOS)
+        app_pointer_rest();
+    }
     if (vs == VID_PLAYING && now_() - P.lastSave >= 10) {
       save_progress(0);
       if (dur() > 0 && video_time() / dur() > 0.95 && r81_place_sure())
@@ -8450,7 +8576,7 @@ static void sub_layer_end(const SubStyle *st, int r) {
     return;
   if (r < 0)
     gfx_opacity_pop();
-  gfx_layer_end(&subLayer, st->op);
+  gfx_layer_end(&subLayer, st->op, 0, 0);
 }
 /* the cue list's index, made once per list: whether it runs in start order, and the latest end so far at each cue */
 typedef struct {
@@ -10469,14 +10595,18 @@ static int play_hold_valid(void) {
   return P.open && !P.closing && P.started && P.live && !P.failed && state != VID_ENDED && state != VID_ERROR &&
          !strcmp(store_get("holdToBoost", "false"), "true") && (state == VID_PAUSED) == P.playHold.pausedAtDown;
 }
-static int play_hold_key(int down) {
+static int play_hold_key(int down, int play) {
   if (!down) {
     if (!P.playHold.down)
       return 0;
     int tap = !P.playHold.longPress && now_() - P.playHold.at < PLAY_HOLD_S && play_hold_valid();
+    int playKey = P.playHold.play;
     player_key_cancel();
     if (tap) {
-      toggle();
+      if (!playKey)
+        toggle();
+      else if (paused())
+        video_play(); /* (Play on a playing film: only the controls) */
       if (P.mode != 4)
         show_osd(1);
     }
@@ -10490,6 +10620,7 @@ static int play_hold_key(int down) {
     P.playHold.down = 1;
     P.playHold.at = now_();
     P.playHold.pausedAtDown = paused();
+    P.playHold.play = play;
   }
   return 1;
 }

@@ -3,6 +3,7 @@
 #ifndef SB_TARGET_H
 #define SB_TARGET_H
 #define SB_SEARCH_IME 1
+#define SB_NATIVE_KEYBOARD 1 /* a TV's input method types the fields, not the drawn keyboard (a phone: form.h) */
 #if defined(__aarch64__)
 #define SB_PKG_KIND "_android-arm64.apk"
 #elif defined(__arm__)
@@ -37,4 +38,6 @@
 #define SB_FONT_DIR "/system/fonts"
 #define SB_FONTS_EXACT 0
 #define SB_FONT_SKIP_STYLES 1 /* about 250 files: weights and styles are left out, one face per script stays */
+#define SB_SYSTEM_REDUCE_MOTION \
+  1 /* plat_reduce_motion: the system's own "reduce motion" is the default of Appearance > Reduce motion */
 #endif
