@@ -7,6 +7,7 @@
 #define SB_STATE_MIRROR 1 /* the sign-in and settings are also kept in the app's preferences: Caches can be emptied */
 #define SB_SEARCH_IME 1
 #define SB_NATIVE_KEYBOARD 1 /* the system keyboard types every field, not the drawn one */
+#define SB_UIKIT_KEYBOARD 1 /* ... through SDL's UITextField, given each field's text and kind (keyboard_uikit.m) */
 #define SB_NO_SELF_QUIT 1 /* no Exit row; Menu at the top: the Home screen, the app kept (remote_tvos.m) */
 #define SB_PKG_KIND "_tvos.ipa"
 #define SB_DL_SUFFIX ".dylib"

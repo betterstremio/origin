@@ -36,6 +36,7 @@
 #define SB_P2P_DISK_ONLY 1 /* the P2P window in the data folder as segment files */
 #define SB_REMOTE_GUIDE 0 /* no remote: the first-start tour leaves out its keys */
 #define SB_PHONE_TYPE 0 /* no "Type on your phone" code in Search: the phone's own keyboard types */
+#define SB_UIKIT_KEYBOARD 1 /* SDL's UITextField is given each field's text and kind (keyboard_uikit.m) */
 #define SB_NO_SELF_QUIT 1 /* the app never ends itself: Back at Home (a keyboard, a gamepad) does nothing */
 #define SB_FONT_DIR "/System/Library/Fonts"
 #define SB_FONTS_EXACT 1

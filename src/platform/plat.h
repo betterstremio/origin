@@ -29,6 +29,20 @@ static inline int plat_keyboard_shown(void) {
   return -1;
 }
 #endif
+/* the kind of field the system keyboard types: its keys (an @ for an e-mail) and its Return key's name */
+enum { KB_TEXT, KB_SEARCH, KB_EMAIL, KB_NAME, KB_SECRET };
+/* Before the system keyboard opens (SDL_StartTextInput), or as it moves to another field: the text the field holds now,
+   so that the keyboard shows it and edits it, not what an earlier field left there, and its kind. KB_SECRET gives the
+   keyboard nothing to show or learn. Only where SB_UIKIT_KEYBOARD is set (iOS, tvOS: SDL's one hidden UITextField
+   types every field); elsewhere nothing */
+#if SB_UIKIT_KEYBOARD
+void plat_keyboard_field(const char *text, int kind);
+#else
+static inline void plat_keyboard_field(const char *text, int kind) {
+  (void)text;
+  (void)kind;
+}
+#endif
 /* the device's name for logs ("LG webOS 4.4.2 OLED55C9") */
 const char *plat_device_name(void);
 /* the device's RAM in MB (0 when unknown): picks the picture budget and the drawing size */
