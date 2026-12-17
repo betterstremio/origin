@@ -10,6 +10,7 @@
 #include "platform/mem.h"
 #include "core/keys.h"
 #include "core/applog.h"
+#include <CoreFoundation/CoreFoundation.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -65,18 +66,54 @@ void plat_pre_init(const char *appId) {
                                                     finger's place on the surface maps to on the screen */
   SDL_SetHint(SDL_HINT_MOUSE_TOUCH_EVENTS, "0");
   applog_start(dataDir);
-  { /* what the screen and decoders can do, for choosing streams (best.c): mpv decodes everything in software if it
-       must, so only the screen limits the size; HDR is tone-mapped to SDR for now */
+  fprintf(stderr, "[start] %s, data %s, assets %s\n", devName, dataDir, assetDir);
+}
+/* ---- a second copy of the sign-in and settings (core/store.c): Library/Caches may be emptied by the system, the app's
+   preferences are not. One string; the system keeps it in the app's preferences file, which tvOS limits in size, so
+   store.c sends only a small part of the state. A run with SB_DATA (a test) keeps nothing and finds nothing. ---- */
+#define MIRROR_KEY CFSTR("originStateMirror")
+int plat_state_mirror_save(const char *json) {
+  if (getenv("SB_DATA"))
+    return 1;
+  CFStringRef s = json ? CFStringCreateWithCString(NULL, json, kCFStringEncodingUTF8) : NULL;
+  if (json && !s)
+    return 0; /* (not valid UTF-8, or no memory: what was kept stays, and it is tried again) */
+  CFPreferencesSetAppValue(MIRROR_KEY, s, kCFPreferencesCurrentApplication);
+  Boolean ok = CFPreferencesAppSynchronize(kCFPreferencesCurrentApplication);
+  if (s)
+    CFRelease(s);
+  return ok ? 1 : 0;
+}
+char *plat_state_mirror_load(void) {
+  if (getenv("SB_DATA"))
+    return NULL;
+  CFPropertyListRef v = CFPreferencesCopyAppValue(MIRROR_KEY, kCFPreferencesCurrentApplication);
+  char *out = NULL;
+  if (v && CFGetTypeID(v) == CFStringGetTypeID()) {
+    CFIndex n = CFStringGetMaximumSizeForEncoding(CFStringGetLength(v), kCFStringEncodingUTF8) + 1;
+    out = malloc((size_t)n);
+    if (out && !CFStringGetCString(v, out, n, kCFStringEncodingUTF8)) {
+      free(out);
+      out = NULL;
+    }
+  }
+  if (v)
+    CFRelease(v);
+  return out;
+}
+extern void tvos_remote_prepare(SDL_Window *w); /* remote_tvos.m */
+void plat_post_window(SDL_Window *w) {
+  { /* what the screen and decoders can do, for choosing streams (best.c, which reads it only once a stream is chosen):
+       mpv decodes in hardware (VideoToolbox) or in software if it must, so only the screen limits the size; HDR is
+       tone-mapped to SDR for now. Here, not in plat_pre_init: before SDL_Init the display's mode cannot be read, and a
+       4K Apple TV on a 4K TV was taken for a 1080p one */
     SDL_DisplayMode m;
     int lines = !SDL_GetDesktopDisplayMode(0, &m) ? m.h : 0;
     char caps[160];
     snprintf(caps, sizeof caps, "maxRes=%d,hdr=0,dv=0,av1=0,dts=1,truehd=1,ac3=1,eac3=1", lines >= 1440 ? 2160 : 1080);
     setenv("SB_TVCAPS", caps, 0);
+    fprintf(stderr, "[start] display %d lines: streams up to %dp\n", lines, lines >= 1440 ? 2160 : 1080);
   }
-  fprintf(stderr, "[start] %s, data %s, assets %s\n", devName, dataDir, assetDir);
-}
-extern void tvos_remote_prepare(SDL_Window *w); /* remote_tvos.m */
-void plat_post_window(SDL_Window *w) {
   SDL_ShowWindow(w);
   tvos_remote_prepare(w);
 }

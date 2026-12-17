@@ -19,6 +19,13 @@ static MPRemoteCommandHandlerStatus note(NpqKind kind, double position) {
 }
 
 static void audio_session(int on) {
+  /* SDL's own sounds (the interface's, when its device opens again) take the film's category only while a film plays,
+     so a click then does not make the app a mixable one that Now Playing passes over; the rest of the time SDL's
+     default (Playback mixed with the other apps, which it ducks), so a click never stops someone's music */
+  if (on)
+    SDL_SetHint(SDL_HINT_AUDIO_CATEGORY, "playback");
+  else
+    SDL_ResetHint(SDL_HINT_AUDIO_CATEGORY);
 #if TARGET_OS_IPHONE
   /* the film's sound is not silenced by a phone's ring switch, and it is the session Now Playing follows */
   AVAudioSession *s = [AVAudioSession sharedInstance];
@@ -37,7 +44,6 @@ void nowplaying_init(void) {
   if (started)
     return;
   started = 1;
-  SDL_SetHint(SDL_HINT_AUDIO_CATEGORY, "playback"); /* (SDL's own sounds, when its audio device opens again) */
 #if TARGET_OS_IPHONE
   AVAudioSession *s = [AVAudioSession sharedInstance];
   /* (not active yet: music goes on until a film plays) */
@@ -67,6 +73,15 @@ void nowplaying_init(void) {
     double position = ((MPChangePlaybackPositionCommandEvent *)e).positionTime;
     return isfinite(position) && position >= 0 ? note(NPQ_SEEK, position) : MPRemoteCommandHandlerStatusCommandFailed;
   }];
+#if TARGET_OS_OSX /* a Mac's Next and Previous media keys: the next episode, or the one before (a phone's and an Apple
+                     TV's controls keep their 10-second skips) */
+  [c.nextTrackCommand addTargetWithHandler:^MPRemoteCommandHandlerStatus(MPRemoteCommandEvent *e) {
+    return note(NPQ_NEXT, 0);
+  }];
+  [c.previousTrackCommand addTargetWithHandler:^MPRemoteCommandHandlerStatus(MPRemoteCommandEvent *e) {
+    return note(NPQ_PREV, 0);
+  }];
+#endif
   /* off until a film plays; the ones this app has no use for are never on */
   c.nextTrackCommand.enabled = c.previousTrackCommand.enabled = c.stopCommand.enabled = NO;
   c.seekForwardCommand.enabled = c.seekBackwardCommand.enabled = c.changePlaybackRateCommand.enabled = NO;
@@ -89,7 +104,7 @@ static void cast_command(int cmd, double pos) { player_cast(cmd, pos); }
 void nowplaying_tick(int away) {
   if (!started)
     return;
-  static int lastState = -1, active, commandsOn, seekCmdsOn;
+  static int lastState = -1, active, commandsOn, seekCmdsOn, stepsOn;
   static char lastTitle[160];
   static double shownPos, shownDur, shownRate;
   static Uint32 shownAt;
@@ -109,6 +124,17 @@ void nowplaying_tick(int away) {
     seekCmdsOn = seekable;
     seek_commands_enable(seekable);
   }
+#if TARGET_OS_OSX
+  int steps = allow ? player_episode_steps() : 0;
+  if (steps != stepsOn) { /* (on only where there is an episode to go to) */
+    stepsOn = steps;
+    MPRemoteCommandCenter *c = [MPRemoteCommandCenter sharedCommandCenter];
+    c.nextTrackCommand.enabled = (steps & 1) != 0;
+    c.previousTrackCommand.enabled = (steps & 2) != 0;
+  }
+#else
+  (void)stepsOn;
+#endif
   if (count) {
     npq_run(cmds, count, state, pos, dur, cast_command);
     state = player_cast_state(&pos, &dur, title, sizeof title);

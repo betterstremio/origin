@@ -63,7 +63,8 @@ app() {
   OBJS=()
   if [ "$(cat "$B/obj/.appid" 2>/dev/null)" != "$APPID" ]; then rm -f "$B"/obj/*.o; echo "$APPID" > "$B/obj/.appid"; fi
   if [ "$(cat "$B/obj/.devlaunch" 2>/dev/null)" != "$DEVLAUNCH" ]; then rm -f "$B"/obj/*.o; echo "$DEVLAUNCH" > "$B/obj/.devlaunch"; fi   # (a developer build's objects never end up in a release, nor the other way)
-  newh="$(find "$ROOT/src" -name '*.h' -newer "$B/obj/.stamp" 2>/dev/null | head -1 || true)"; [ -f "$B/obj/.stamp" ] || newh=1
+  touch "$B/obj/.stamp.next"   # (the time before the scan becomes the stamp: a header changed during the build is seen next time)
+  newh="$(find "$ROOT/src" \( -name '*.h' -o -name '*.inc' \) -newer "$B/obj/.stamp" 2>/dev/null | head -1 || true)"; [ -f "$B/obj/.stamp" ] || newh=1   # (.inc: core/logkeys.inc, the Share logs readers)
   : > "$c"
   for f in "$TP"/crypto/*.c "$ROOT"/src/core/*.c "$ROOT"/src/ui/*.c "$ROOT"/src/screens/*.c "$ROOT"/src/platform/$PLAT/*.[cm] ${PLAT_SHARED:+"$ROOT"/src/platform/$PLAT_SHARED/*.[cm]} "$ROOT"/src/main.c; do
     [ -f "$f" ] || continue
@@ -79,7 +80,7 @@ app() {
     OBJS+=("$o")
   done
   run_cmds "$c" app
-  touch "$B/obj/.stamp"
+  mv -f "$B/obj/.stamp.next" "$B/obj/.stamp"
   link_app
 }
 

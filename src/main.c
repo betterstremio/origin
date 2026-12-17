@@ -303,6 +303,7 @@ static int vsyncOn
 #include "core/stremio.h"
 #include "core/sync.h"
 #include "screens/board.h"
+#include "screens/saver.h"
 #include "screens/login.h"
 #include "screens/detail.h"
 #include "screens/similar.h"
@@ -635,6 +636,16 @@ static void to_layout(SDL_Window *win, int mx, int my, float *x, float *y) {
   *x = vw > 0 ? (mx * kx - vx) * SB_W / vw : 0;
   *y = vh > 0 ? (my * ky - vy) * SB_H / vh : 0;
 }
+#if SB_WEBOS || SB_TPK || defined(__ANDROID__)
+/* A TV left alone (webOS, Tizen, Android TV): after 30 s with nothing pressed, no film or trailer, no slide coming, no
+   picture on its way and no screensaver, the loop draws every 33 ms instead of every frame, as a Mac window does
+   (#216): the Home that only stands there costs about half the drawing. Any event wakes the wait at once, and a key
+   brings the full rate back on that same frame. Not while the panel's rate is being measured (it times consecutive
+   frames). */
+#define TV_IDLE_S 30
+#define TV_IDLE_MS 33
+static int tvHzMeasuring;
+#endif
 #if SB_WINDOWED
 /* a desktop: the swap waits for the monitor, at most 120 frames a second (a 240 Hz one draws every second refresh), and
    the pacer is told that rate, so motion steps evenly; again when the window moves to another monitor */
@@ -701,6 +712,35 @@ static void desktop_rate(SDL_Window *win) {
 }
 static Uint32 ptrMovedAt;
 static int curHid; /* the cursor hidden over a film that has the mouse still */
+/* Escape in a fullscreen that began over a film (a double click, F11, the button) goes back to the window, as in a
+   desktop player, and the film plays on. A window already fullscreen when the film opened keeps Escape as Back, so a
+   PC used as a TV is unchanged. Looked at once a frame: filmFull holds until the window is a window again */
+static int filmFull, wasFull = -1, escEaten;
+static void film_fullscreen_tick(void) {
+  int full = plat_fullscreen_on();
+  if (full && !wasFull)
+    filmFull = player_open();
+  if (!full)
+    filmFull = 0;
+  wasFull = full;
+}
+static int film_fullscreen_esc(const SDL_KeyboardEvent *k) {
+  if (k->keysym.sym != SDLK_ESCAPE)
+    return 0;
+  if (escEaten) {
+    if (k->type == SDL_KEYUP)
+      escEaten = 0;
+    return 1;
+  } /* (the repeats and the release of the press that left fullscreen) */
+  if (k->type != SDL_KEYDOWN || (k->keysym.mod & (KMOD_CTRL | KMOD_ALT | KMOD_SHIFT | KMOD_GUI)) || !filmFull ||
+      !player_open() || !plat_fullscreen_on())
+    return 0;
+  if (!k->repeat) {
+    plat_fullscreen_toggle();
+    escEaten = 1;
+  }
+  return 1;
+}
 #endif
 /* a phone: the finger being followed (others are ignored); the desktop preview's mouse plays the finger (SB_FORM=phone)
  */
@@ -935,13 +975,19 @@ int main(int argc, char **argv) {
       fprintf(stderr, "[start] no offscreen picture: the window stays hidden and blank\n");
   }
 #endif
+  applog_display(dw, dh, memMb);
   /* data + the services */
   char p[1100];
   snprintf(p, sizeof p, "%s/cacert.pem", plat_asset_dir());
-  net_init(p);
+  int networkReady = net_init(p) >= 0; /* (0, no libcurl: the app starts without the network, as before) */
   cache_prune_start(SB_CACHE_MB);
   snprintf(p, sizeof p, "%s/cache", store_data_dir());
-  img_init(p);
+  if (!networkReady || !img_init(p)) {
+    const char *why = networkReady ? "Could not start image loading." : "Could not start network or file loading.";
+    fprintf(stderr, "[start] %s\n", why);
+    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Origin", why, win);
+    return 1;
+  }
   if (form_touch())
     img_set_draw_scale_up(form_density());
   else
@@ -1032,6 +1078,9 @@ int main(int argc, char **argv) {
 #endif
   while (!app_quitting()) {
     SDL_Event e;
+#if SB_WINDOWED
+    film_fullscreen_tick();
+#endif
 #if SB_MAC_MENU
     for (int pm; (pm = plat_menu_poll());) {
       if (pm == PM_SETTINGS)
@@ -1086,6 +1135,8 @@ int main(int argc, char **argv) {
         app_quit();
       } else if (e.type == SDL_KEYDOWN || e.type == SDL_KEYUP) {
 #if SB_WINDOWED
+        if (film_fullscreen_esc(&e.key))
+          continue;
         if (e.key.keysym.sym == SDLK_APPLICATION || (e.key.keysym.sym == SDLK_F10 && (e.key.keysym.mod & KMOD_SHIFT))) {
           if (e.type == SDL_KEYDOWN && !e.key.repeat)
             app_menu_key();
@@ -1326,6 +1377,7 @@ int main(int argc, char **argv) {
           dw = nw;
           dh = nh;
           gfx_resize(dw, dh);
+          applog_display(dw, dh, memMb);
 #if SB_WEBOS
           video_set_surface(dw, dh); /* the plane's rectangle is read in the drawable's pixels */
           drawW = dw;
@@ -1567,6 +1619,27 @@ int main(int argc, char **argv) {
       }
       lastDraw = SDL_GetTicks();
     }
+#if SB_WEBOS || SB_TPK || defined(__ANDROID__)
+    if (!form_touch() && !script && !shot && !stress_on()) {
+      static Uint32 tvDrawAt;
+      static int tvDeep;
+      int q, w2;
+      img_queue_stats(&q, &w2);
+      BgtState bs = bgt_state();
+      int deep = app_splash_done && app_idle() > TV_IDLE_S && !player_open() && video_state() == VID_IDLE && !q &&
+                 !w2 && (bs == BGT_OFF || bs == BGT_GONE) && !saver_on() && !board_slides_on() && !tvHzMeasuring;
+      if (deep != tvDeep) {
+        tvDeep = deep;
+        fprintf(stderr, "[pace] %s\n", deep ? "idle for 30 s: a frame every 33 ms" : "idle over: every frame again");
+      }
+      Uint32 since = SDL_GetTicks() - tvDrawAt;
+      if (deep && since < TV_IDLE_MS) {
+        SDL_WaitEventTimeout(NULL, (int)(TV_IDLE_MS - since));
+        continue;
+      }
+      tvDrawAt = SDL_GetTicks();
+    }
+#endif
     Uint32 tCpu0 = SDL_GetTicks();
     text_frame_begin();
     app_tick(dt);
@@ -1697,6 +1770,7 @@ int main(int argc, char **argv) {
         drawW = dw = sw;
         drawH = dh = sh;
         gfx_resize(dw, dh);
+        applog_display(dw, dh, memMb);
         video_set_surface(dw, dh);
         form_safe_refresh();
       }
@@ -1774,6 +1848,9 @@ int main(int argc, char **argv) {
         }
       } /* (no rate matched: something was still busy; again in 10 s) */
     hzDone:;
+#if SB_WEBOS || SB_TPK || defined(__ANDROID__)
+      tvHzMeasuring = hzState == 1;
+#endif
       /* a 25 or 50 fps clip makes a 60 Hz TV run its screen at 50: the app follows it while the clip is loaded (the
          other rates leave the screen at 60); one comparison a frame, pace only hears of a change */
       if (follow) {
@@ -1904,8 +1981,12 @@ int main(int argc, char **argv) {
       static Uint32 gAt;
       static int gLvl;
       int warning = 0;
-#if SB_APPLE_MEM_WARNING
+#if SB_APPLE_MEM_WARNING || defined(__ANDROID__)
       warning = plat_mem_warning_take();
+#endif
+      int trimming = warning;
+#if defined(__ANDROID__)
+      trimming = trimming || plat_mem_trim_recent();
 #endif
       if (warning || SDL_GetTicks() - gAt >= 2000) {
         gAt = SDL_GetTicks();
@@ -1921,7 +2002,7 @@ int main(int argc, char **argv) {
         }
         if (fr >= 0 && fr < 60 && lvl < 1)
           lvl = 1;
-        if (warning || (fr >= 0 && fr < 35))
+        if (trimming || (fr >= 0 && fr < 35))
           lvl = 2; /* (a 641 MB TV runs with 70-120 MB free on its own: only real shortage counts) */
         int film = player_open() && !player_page_under();
         if (lvl >= 2) {

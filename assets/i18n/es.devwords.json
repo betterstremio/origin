@@ -1,0 +1,20 @@
+{
+  "Off on this computer only": "Desactivado solo en este ordenador",
+  "Off on this device only": "Desactivado solo en este dispositivo",
+  "Play picks a stream for this computer and your internet speed": "Reproducir elige una fuente adecuada para este ordenador y tu velocidad de internet",
+  "Play starts the best stream for this device and your internet speed": "Reproducir inicia el mejor stream para este dispositivo y tu velocidad de internet",
+  "For debugging: this computer's log can be read from your home network while this is on": "Para depurar: el registro de este ordenador se puede leer desde tu red doméstica mientras esto esté activado",
+  "For debugging: this device's log can be read from your home network while this is on": "Para depurar: el registro de este dispositivo se puede leer desde tu red doméstica mientras esto esté activado",
+  "The video format isn’t supported by this computer": "Este ordenador no admite el formato de este vídeo",
+  "No stream suits this computer. Pick one from the list": "Ningún stream sirve para este ordenador. Elige uno de la lista",
+  "No stream suits this device. Pick one from the list": "Ningún stream sirve para este dispositivo. Elige uno de la lista",
+  "Best fit for this computer": "El mejor para este ordenador",
+  "Above your screen’s {r}": "Por encima de los {r} de tu pantalla",
+  "DTS sound: this computer can’t play it": "Sonido DTS: este ordenador no puede reproducirlo",
+  "DTS sound: this device can’t play it": "Sonido DTS: este dispositivo no puede reproducirlo",
+  "Your computer": "Tu ordenador",
+  "Your device": "Tu dispositivo",
+  "Their picture is converted on this computer so it shows in Dolby Vision, not HDR10": "Su imagen se convierte en este ordenador para verse en Dolby Vision, no en HDR10",
+  "Their picture is converted on this device so it shows in Dolby Vision, not HDR10": "Su imagen se convierte en este dispositivo para verse en Dolby Vision, no en HDR10",
+  "Try remuxing when the screen does not report HDR": "Probar a remuxear cuando la pantalla no informa de HDR"
+}

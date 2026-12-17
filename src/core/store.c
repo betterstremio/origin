@@ -23,6 +23,10 @@
 static char dir[1024], path[1100];
 static cJSON *root;
 static int dirty;
+/* a sign-out's copies still to remove: 1 once state.json no longer has the key (a flush that failed leaves them, as the
+   .bak the next start would make from state.json would have the key anyway), tried every 5 s, 12 times at most */
+static int cleanupPending, cleanupTries;
+static Uint32 cleanupAt;
 static Uint32 dirtyAt;
 static pthread_mutex_t stateMu = PTHREAD_MUTEX_INITIALIZER;
 static unsigned long long stateGeneration; /* main thread: most recent submitted snapshot */
@@ -68,9 +72,11 @@ static char *read_all(const char *p, size_t *len) {
 }
 static int write_file(const char *p, const void *data, size_t len, int durable) {
   static unsigned seq;
-  char tmp[1240];
-  snprintf(tmp, sizeof tmp, "%s.%u.tmp", p,
+  char tmp[1400];
+  int count = snprintf(tmp, sizeof tmp, "%s.%u.tmp", p,
            __sync_add_and_fetch(&seq, 1)); /* the writer thread and the exit flush never share one */
+  if (count < 0 || (size_t)count >= sizeof tmp)
+    return 0;
   FILE *f = fopen(tmp, "wb");
   if (!f)
     return 0;
@@ -95,7 +101,7 @@ static int write_file(const char *p, const void *data, size_t len, int durable) 
   remove(tmp);
   return 0;
 }
-static int write_all(const char *p, const void *data, size_t len) {
+int store_write_atomic(const char *p, const void *data, size_t len) {
   return write_file(p, data, len, 1);
 }
 /* the file as an object; NULL when it is missing, cannot be read or is not valid JSON. *present: 0 there is no such
@@ -124,8 +130,116 @@ static int set_aside(void) {
   fprintf(stderr, "[store] state.json could not be read: kept as state.json.unreadable\n");
   return 1;
 }
+#if SB_STATE_MIRROR
+/* The data folder may be emptied by the system (tvOS: Library/Caches), and with it the sign-in. The part that is small
+   enough for the app's preferences (the sign-in, and every setting that is a short string) is kept there too, sent when
+   it changes; a start that finds no state.json takes it back. */
+#define MIRROR_MAX (96 * 1024)
+#define MIRROR_STR_MAX 4096
+#define MIRROR_USER_MAX 8192
+static char *mirrorLast;
+static int mirrorFail; /* the last copy was not kept: the next flush, or a few seconds on, sends it again */
+static unsigned mirrorFailAt;
+static int mirror_pick(const cJSON *it) {
+  if (!it->string)
+    return 0;
+  if (cJSON_IsString(it))
+    return it->valuestring && strlen(it->valuestring) <= MIRROR_STR_MAX;
+  return !strcmp(it->string, "user") && cJSON_IsObject(it); /* (the account's name and e-mail) */
+}
+static void mirror_failed(void) { /* the snapshot could not be made or kept: the copy kept so far stays, the next flush tries again */
+  mirrorFail = 1;
+  mirrorFailAt = SDL_GetTicks();
+  free(mirrorLast);
+  mirrorLast = NULL;
+}
+static void mirror_sync(void) {
+  if (!root)
+    return;
+  cJSON *o = cJSON_CreateObject();
+  if (!o) {
+    mirror_failed();
+    return;
+  }
+  size_t total = 0;
+  cJSON *it;
+  cJSON_ArrayForEach(it, root) {
+    if (!mirror_pick(it))
+      continue;
+    size_t n = cJSON_IsString(it) ? strlen(it->valuestring) + strlen(it->string) + 8 : 0;
+    cJSON *c = cJSON_Duplicate(it, 1);
+    if (!c) { /* no memory: a snapshot without this one would replace a good copy (a sign-out, a sign-in left out) */
+      cJSON_Delete(o);
+      mirror_failed();
+      return;
+    }
+    if (!n) {
+      char *t = cJSON_PrintUnformatted(c);
+      if (!t) {
+        cJSON_Delete(c);
+        cJSON_Delete(o);
+        mirror_failed();
+        return;
+      }
+      n = strlen(t) + strlen(it->string) + 4;
+      free(t);
+      if (n > MIRROR_USER_MAX) {
+        cJSON_Delete(c);
+        continue;
+      }
+    }
+    if (total + n > MIRROR_MAX) {
+      cJSON_Delete(c);
+      continue;
+    }
+    total += n;
+    if (!cJSON_AddItemToObject(o, it->string, c)) {
+      cJSON_Delete(c);
+      cJSON_Delete(o);
+      mirror_failed();
+      return;
+    }
+  }
+  char *t = cJSON_PrintUnformatted(o);
+  cJSON_Delete(o);
+  if (!t) {
+    mirror_failed();
+    return;
+  }
+  if (mirrorLast && !strcmp(mirrorLast, t)) {
+    free(t);
+    return;
+  }
+  int ok = plat_state_mirror_save(t);
+  if (ok) {
+    mirrorFail = 0;
+    free(mirrorLast);
+    mirrorLast = t;
+  } else { /* not kept: nothing is remembered as sent, so the next flush writes it again */
+    free(t);
+    mirror_failed();
+  }
+}
+static cJSON *mirror_restore(void) {
+  char *t = plat_state_mirror_load();
+  if (!t)
+    return NULL;
+  cJSON *r = cJSON_Parse(t);
+  if (r && !cJSON_IsObject(r)) {
+    cJSON_Delete(r);
+    r = NULL;
+  }
+  if (r) {
+    free(mirrorLast);
+    mirrorLast = t; /* (what the preferences hold: not sent again until it changes) */
+  } else
+    free(t);
+  return r;
+}
+#endif
 void store_init(const char *dataDir) {
   pthread_mutex_lock(&stateMu);
+  cleanupPending = cleanupTries = 0;
   statePersisted = ++stateGeneration; /* retire snapshots belonging to the previous store */
   report_state(stateGeneration, 1);
   saveWait = SAVE_WAIT_MS;
@@ -174,10 +288,20 @@ void store_init(const char *dataDir) {
   } else if (root) {
     size_t n = 0;
     char *good = read_all(path, &n);
-    if (good && !write_all(bak, good, n))
+    if (good && !store_write_atomic(bak, good, n))
       fprintf(stderr, "[store] could not write %s\n", bak);
     free(good);
   }
+#if SB_STATE_MIRROR
+  if (!root && present == 0) { /* no state.json and no last good copy: the system emptied the folder, or this is a first start */
+    root = mirror_restore();
+    if (root) {
+      fprintf(stderr, "[store] state.json was gone: the sign-in and settings come back from the app's preferences\n");
+      dirty = 1; /* (written back at once, as the .bak's are above) */
+      dirtyAt = 0;
+    }
+  }
+#endif
   if (!root)
     root = cJSON_CreateObject();
   char c[1100];
@@ -308,7 +432,12 @@ typedef struct {
 static CIx *cix;
 static unsigned cixCap, cixN, cixUsed; /* slots, live entries, live + deleted */
 static pthread_mutex_t cixMu = PTHREAD_MUTEX_INITIALIZER;
-static volatile int cixReady; /* the scan at start is done */
+static int cixIncomplete; /* a missed insertion makes negative lookups unreliable (until a rescan, cix_rescan_tick) */
+static unsigned cixMisses; /* insertions missed so far (under cixMu) */
+static int cixReady; /* the scan at start is done */
+static int index_ready(void) {
+  return __atomic_load_n(&cixReady, __ATOMIC_ACQUIRE) && !__atomic_load_n(&cixIncomplete, __ATOMIC_ACQUIRE);
+}
 static void cache_hash(const char *key, unsigned long long *h1, unsigned *h2) {
   unsigned long long a = 1469598103934665603ULL;
   unsigned b = 2166136261u;
@@ -349,7 +478,8 @@ static void cix_put(unsigned long long h1, unsigned h2, long mt) { /* the newer 
   if (cixCap) {
     unsigned k = cix_slot(h1, h2);
     int fr = -1;
-    for (;; k = (k + 1) % cixCap) {
+    unsigned probes = 0;
+    for (; probes < cixCap; probes++, k = (k + 1) % cixCap) {
       if (cix[k].mt == 0)
         break;
       if (cix[k].mt < 0) {
@@ -366,12 +496,21 @@ static void cix_put(unsigned long long h1, unsigned h2, long mt) { /* the newer 
     }
     if (fr >= 0)
       k = (unsigned)fr;
+    else if (probes == cixCap) {
+      cixMisses++;
+      __atomic_store_n(&cixIncomplete, 1, __ATOMIC_RELEASE);
+      pthread_mutex_unlock(&cixMu);
+      return;
+    }
     else
       cixUsed++;
     cix[k].h1 = h1;
     cix[k].h2 = h2;
     cix[k].mt = mt;
     cixN++;
+  } else {
+    cixMisses++;
+    __atomic_store_n(&cixIncomplete, 1, __ATOMIC_RELEASE);
   }
   pthread_mutex_unlock(&cixMu);
 }
@@ -403,7 +542,7 @@ static long cix_get(unsigned long long h1, unsigned h2) {
   return r;
 }
 int cache_known(const char *key, long maxAge) {
-  if (!cixReady)
+  if (!index_ready())
     return 0;
   unsigned long long h1;
   unsigned h2;
@@ -499,7 +638,7 @@ static int write_state(const char *p, const void *data, size_t len, unsigned lon
   pthread_mutex_lock(&stateMu);
   int ok = 1;
   if (generation > statePersisted) {
-    ok = write_all(p, data, len);
+    ok = store_write_atomic(p, data, len);
 #ifndef _WIN32
     if (ok) { /* persist the newly renamed entry as well as the file bytes */
       int dfd = open(dir, O_RDONLY | O_DIRECTORY);
@@ -628,18 +767,29 @@ void cache_write(const char *key, const unsigned char *data, size_t len) {
   write_later_x(p, c, len, 1, h1, h2, 0);
 }
 int store_flush(void) {
-  if (!dirty) {
+#if SB_STATE_MIRROR
+  int mirrorPending = mirrorFail;
+#else
+  int mirrorPending = 0;
+#endif
+  if (!dirty && !mirrorPending) {
     pthread_mutex_lock(&stateMu);
     int current = statePersisted == stateGeneration;
     pthread_mutex_unlock(&stateMu);
-    if (current)
+    if (current) {
+      if (cleanupPending)
+        store_forget_copies();
       return 1;
+    }
   }
   if (noSave && set_aside())
     noSave = 0;
   if (noSave)
     return 0; /* (still dirty: the unreadable state.json stays as it is) */
   dirty = 0;
+#if SB_STATE_MIRROR
+  mirror_sync();
+#endif
   char *t = cJSON_PrintUnformatted(root);
   if (!t) {
     dirty = 1; /* (still to save: the next flush tries again) */
@@ -651,21 +801,58 @@ int store_flush(void) {
     dirty = 1; /* (still to save: the next flush tries again) */
   }
   free(t);
+  if (ok && cleanupPending)
+    store_forget_copies(); /* (a sign-out's copies, owed since state.json had the key) */
   return ok;
 }
 /* a sign-out: the old copies of state.json (.bak, .corrupt, .unreadable) still hold the account's sign-in key, so they
-   go too. Called after the flush: state.json no longer has the key, and the .bak the next start makes from it has none */
-void store_forget_copies(void) {
+   go too. Retry removal while running if a file was temporarily unavailable. */
+int store_forget_copies(void) {
+  cleanupPending = 0;
+  cleanupAt = SDL_GetTicks();
+  cleanupTries++;
   static const char *const ext[] = { ".bak", ".corrupt", ".unreadable" };
   for (unsigned i = 0; i < sizeof ext / sizeof *ext; i++) {
     char p[1160];
     snprintf(p, sizeof p, "%s%s", path, ext[i]);
-    remove(p);
+    if (remove(p) && errno != ENOENT)
+      cleanupPending = 1;
   }
+  if (cleanupPending && cleanupTries >= 12) {
+    cleanupPending = 0;
+    fprintf(stderr, "[store] an old copy of the state could not be removed; left as it is\n");
+  }
+  return !cleanupPending;
+}
+static int state_current(void) {
+  pthread_mutex_lock(&stateMu);
+  int current = !dirty && statePersisted == stateGeneration;
+  pthread_mutex_unlock(&stateMu);
+  return current;
+}
+int store_sign_out(void) {
+  cleanupTries = 0;
+  if (store_flush())
+    return store_forget_copies();
+  cleanupPending = 1; /* (removed once a later write has state.json without the key) */
+  cleanupAt = SDL_GetTicks();
+  return 0;
 }
 /* while running, the state is printed here and written by the writer thread (the file is a few hundred KB with a
    library); store_flush() at exit writes it at once */
+static void prune_retry(void);
+static void cix_rescan_tick(void);
 void store_pump(void) {
+  prune_retry();
+  cix_rescan_tick();
+  if (cleanupPending && cleanupTries < 12 && SDL_GetTicks() - cleanupAt >= 5000) {
+    if (state_current())
+      store_forget_copies();
+    else { /* (after the 12th, only a flush that writes state.json removes them: the exit's) */
+      cleanupTries++;
+      cleanupAt = SDL_GetTicks();
+    }
+  }
   unsigned long long report = __atomic_load_n(&stateReport, __ATOMIC_RELAXED);
   if (report != handledReport) {
     handledReport = report;
@@ -679,9 +866,18 @@ void store_pump(void) {
       }
     }
   }
+#if SB_STATE_MIRROR
+  if (mirrorFail && !dirty && SDL_GetTicks() - mirrorFailAt > 5000) { /* the second copy is tried again */
+    dirty = 1;
+    dirtyAt = SDL_GetTicks() - saveWait - 1;
+  }
+#endif
   if (!dirty || noSave || SDL_GetTicks() - dirtyAt <= saveWait)
     return;
   unsigned long long generation = ++stateGeneration;
+#if SB_STATE_MIRROR
+  mirror_sync();
+#endif
   char *t = cJSON_PrintUnformatted(root);
   if (t) {
     dirty = 0;
@@ -702,7 +898,7 @@ static pthread_cond_t scopeCv = PTHREAD_COND_INITIALIZER;
 static void scope_write_to(cJSON *o, const char *path) { /* takes o */
   char *t = cJSON_PrintUnformatted(o);
   if (t) {
-    if (!write_all(path, t, strlen(t)))
+    if (!store_write_atomic(path, t, strlen(t)))
       fprintf(stderr, "[store] could not write %s\n", path);
     free(t);
   }
@@ -810,7 +1006,7 @@ unsigned char *cache_read(const char *key, long maxAge, size_t *len) {
   unsigned long long h1;
   unsigned h2;
   cache_hash(key, &h1, &h2);
-  if (cixReady && !cix_get(h1, h2))
+  if (index_ready() && !cix_get(h1, h2))
     return NULL; /* (not in the index: no copy; a stat of a missing file can wait seconds behind the writer on the TV's
                     flash) */
   if (stat(p, &st)) {
@@ -954,14 +1150,80 @@ static void *prune_run(void *a) {
   plat_thread_background(15);
   long total = prune_dir(-1, 1);
   __atomic_store_n(&keptBytes, total, __ATOMIC_RELAXED);
-  cixReady = 1;
+  __atomic_store_n(&cixReady, 1, __ATOMIC_RELEASE);
   return NULL;
+}
+/* An index that missed an insertion (no memory to grow) is built again from the disk a minute later, off the drawing
+   thread, three times a run at most: lookups ask the disk meanwhile, and trust the index again once a whole scan went
+   in with no miss */
+static int cixRescans, cixRescanning;
+static Uint32 cixRescanAt;
+static void *cix_rescan(void *a) {
+  (void)a;
+  plat_thread_background(15);
+  pthread_mutex_lock(&cixMu);
+  unsigned misses = cixMisses;
+  free(cix); /* (a new table: the scan puts every file back) */
+  cix = NULL;
+  cixCap = cixN = cixUsed = 0;
+  pthread_mutex_unlock(&cixMu);
+  prune_dir(-1, 1);
+  pthread_mutex_lock(&cixMu);
+  int whole = cixMisses == misses;
+  if (whole)
+    __atomic_store_n(&cixIncomplete, 0, __ATOMIC_RELEASE);
+  pthread_mutex_unlock(&cixMu);
+  fprintf(stderr, "[cache] index built again: %s\n", whole ? "complete" : "still missing entries");
+  __atomic_store_n(&cixRescanning, 0, __ATOMIC_RELEASE);
+  return NULL;
+}
+static void cix_rescan_tick(void) { /* store_pump */
+  if (!__atomic_load_n(&cixIncomplete, __ATOMIC_ACQUIRE) || !__atomic_load_n(&cixReady, __ATOMIC_ACQUIRE) ||
+      __atomic_load_n(&cixRescanning, __ATOMIC_ACQUIRE) || cixRescans >= 3)
+    return;
+  if (!cixRescanAt) {
+    cixRescanAt = SDL_GetTicks() | 1;
+    return;
+  }
+  if (SDL_GetTicks() - cixRescanAt < 60000)
+    return;
+  cixRescanAt = 0;
+  cixRescans++;
+  __atomic_store_n(&cixRescanning, 1, __ATOMIC_RELEASE);
+  pthread_t t;
+  if (pthread_create(&t, NULL, cix_rescan, NULL))
+    __atomic_store_n(&cixRescanning, 0, __ATOMIC_RELEASE);
+  else
+    pthread_detach(t);
+}
+/* the scan's thread could not be made: store_pump tries again every 5 s, a few times (the scan walks the whole cache,
+   too long for the drawing thread on a TV's flash); until it runs the cache has no index and lookups ask the disk */
+static int pruneTries;
+static Uint32 pruneAt;
+static int prune_try(void) {
+  pthread_t t;
+  if (pthread_create(&t, NULL, prune_run, NULL))
+    return 0;
+  pthread_detach(t);
+  return 1;
 }
 void cache_prune_start(int capMb) {
   capBytes = (long)capMb * 1024 * 1024;
-  pthread_t t;
-  if (!pthread_create(&t, NULL, prune_run, NULL))
-    pthread_detach(t);
+  if (prune_try())
+    return;
+  pruneTries = 1;
+  pruneAt = SDL_GetTicks();
+  fprintf(stderr, "[cache] the scan could not start; trying again in a moment\n");
+}
+static void prune_retry(void) { /* store_pump */
+  if (!pruneTries || pruneTries > 5 || SDL_GetTicks() - pruneAt < 5000)
+    return;
+  pruneAt = SDL_GetTicks();
+  if (prune_try()) {
+    fprintf(stderr, "[cache] the scan started on try %d\n", pruneTries + 1);
+    pruneTries = 0;
+  } else if (++pruneTries > 5)
+    fprintf(stderr, "[cache] the scan could not start: no cache index this run\n");
 }
 int cache_room_start(long needBytes) {
   long fr = free_bytes();
@@ -1004,7 +1266,7 @@ int cache_file(const char *key, long maxAge, char *p, size_t cap) {
     unsigned long long h1;
     unsigned h2;
     cache_hash(key, &h1, &h2);
-    if (cixReady) { /* the index knows both whether there is a copy and how old it is: the disk is not asked (a stat of
+    if (index_ready()) { /* the index knows both whether there is a copy and how old it is: the disk is not asked (a stat of
                        a file that exists waited 2.3 s on the TV's flash behind the writer, on the main thread) */
       long mt = cix_get(h1, h2);
       return mt > 0 && !(maxAge > 0 && (long)time(NULL) - mt > maxAge);

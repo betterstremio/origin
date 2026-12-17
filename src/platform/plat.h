@@ -21,7 +21,7 @@ int plat_map_key(const SDL_KeyboardEvent *e);
 int plat_text_input(void);
 /* 1 while the system's keyboard is up (a field has the typing), 0 when it is not, -1 when the platform cannot say.
    Only where SB_NATIVE_KEYBOARD is set (tvOS, where the system closes its keyboard by itself and SDL goes on saying
-   that text input is active); elsewhere -1 */
+   that text input is active; Android TV, where an input method can go without a Back the app hears); elsewhere -1 */
 #if SB_NATIVE_KEYBOARD
 int plat_keyboard_shown(void);
 #else
@@ -33,6 +33,9 @@ static inline int plat_keyboard_shown(void) {
 const char *plat_device_name(void);
 /* the device's RAM in MB (0 when unknown): picks the picture budget and the drawing size */
 int plat_mem_total_mb(void);
+#if SB_SYSTEM_REDUCE_MOTION
+int plat_reduce_motion(void); /* the system's own "reduce motion" (iOS, tvOS, macOS, Android: animations off) is on */
+#endif
 void plat_thread_background(
     int nice); /* the calling thread yields to the drawing thread (and threads it starts inherit it) */
 /* the calling thread gets no wake-up preemption of the drawing thread (SCHED_BATCH, Android only; elsewhere nothing).
@@ -81,6 +84,14 @@ int plat_install_start(const char *url, const char *sha256, const char *version)
    where it is; msg: why). A progress line may end in a number after an ellipsis ("Downloading… 12 MB"): what comes before
    the ellipsis and every why is an English key of the translations, which update.c shows in the app's language */
 int plat_install_poll(char *msg, int cap);
+/* where the data folder is one the system may empty (SB_STATE_MIRROR in target.h; tvOS keeps it in Caches): the sign-in
+   and the small settings, as one JSON object, are kept a second place the system does not clear. save replaces what was
+   kept (NULL: forgets it); load returns it, to free(), or NULL when nothing is kept. store.c reads it only when
+   state.json is gone */
+#if SB_STATE_MIRROR
+int plat_state_mirror_save(const char *json); /* 1: the copy is kept; 0: it was not (the caller sends it again) */
+char *plat_state_mirror_load(void);
+#endif
 /* where a setup shows choices (SB_SETUP_PREFS in target.h; for now the update check, updAuto): load takes a choice
    the setup changed into the settings, right after store_init; save writes a change made in Settings back, so the
    next setup shows it (0: it could not) */

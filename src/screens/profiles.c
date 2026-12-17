@@ -229,13 +229,16 @@ static int current_locked(void) {
       return p.pin;
   return 0;
 }
+int profiles_back_leaves(void) {
+  return P.open && app_splash_done && !P.addMode && !P.pinMode && P.mode == PF_START && current_locked();
+}
 static int key(int k) {
   if (!P.open || (P.mode == PF_START && !app_splash_done))
     return 1;
   if (P.addMode) {
     if (P.busy)
       return 1;
-    if (k == K_BACK && (!P.addName[0] || osk_system())) {
+    if (k == K_BACK && (!P.addName[0] || osk_system() || !P.osk.open)) { /* (no keys drawn: Escape cancels) */
       P.addMode = 0;
       P.err[0] = 0;
       osk_close(&P.osk);
@@ -303,8 +306,8 @@ static int key(int k) {
       close_now();
       login_back_to_form();
     } else if (P.mode == PF_START && current_locked()) {
-#if !SB_MAC_UI
-      app_quit();
+#if !SB_MAC_UI && (!SB_NO_SELF_QUIT || SB_REMOTE_PAD)
+      app_quit(); /* (tvOS: only if the system did not take the Menu press first, remote_tvos.m) */
 #endif
     } else
       close_now();

@@ -11,6 +11,7 @@ typedef struct {
   int shown;
   Nudge nudge;
 } Osk;
+/* (where SB_KEYS_NEED_GAMEPAD is set, a Mac or Windows, it opens only while a gamepad is connected: the keyboard types) */
 void osk_open(Osk *k);
 void osk_close(Osk *k);
 /* keys: 1 handled; typed text appended to buf (cap), Backspace removes, OK on Done returns 2 */
@@ -18,7 +19,8 @@ int osk_key(Osk *k, int key, char *buf, size_t cap);
 void osk_tick(Osk *k, float dt);
 float osk_height(void);
 /* The system's own keyboard in place of the drawn one, where there is one for a TV (tvOS: SDL_StartTextInput opens
-   Apple's, and an iPhone can type on it). Every field that opens the drawn keyboard opens this instead when nkb_on().
+   Apple's, and an iPhone can type on it; Android TV: the system's input method, a remote's microphone dictates). Every
+   field that opens the drawn keyboard opens this instead when nkb_on().
  */
 int nkb_on(void);
 /* a field that the system types: a phone's keyboard (core/form.h) or this one; the drawn keyboard is not used */

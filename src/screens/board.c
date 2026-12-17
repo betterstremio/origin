@@ -358,6 +358,52 @@ int board_on_billboard(void) {
 #endif
   return b && !topNav.active && spotOn(b) && b->cine && b->bill;
 }
+/* Channel + / - in the Live TV player: the channel next to this one in the row it was picked from (the Live TV page
+   first, then the other boards: Home's favourite channels), wrapping at the row's ends; that row's focus moves along,
+   so Back finds the list on the channel playing */
+int board_channel_step(const char *id, int step, Item *out) {
+  int order[NBOARDS + 1], no = 0;
+  order[no++] = B_LIVE;
+  for (int i = 0; i < NBOARDS; i++)
+    if (i != B_LIVE)
+      order[no++] = i;
+  Row *found = NULL;
+  int at = -1;
+  for (int o = 0; o < no; o++) {
+    Board *b = &boards[order[o]];
+    for (int ri = 0; ri < b->n; ri++) {
+      Row *r = &b->rows[ri];
+      for (int i = 0; i < r->items.n; i++)
+        if (card_is_channel(&r->items.items[i]) && !strcmp(r->items.items[i].id, id)) {
+          if (!found || i == r->col) { /* (the row whose focus is on it: the one it was played from) */
+            found = r;
+            at = i;
+          }
+          break;
+        }
+      if (found && at == found->col)
+        break;
+    }
+    if (found)
+      break;
+  }
+  if (!found || found->items.n < 2)
+    return 0;
+  int n = found->items.n;
+  for (int k = 1; k < n; k++) {
+    int j = ((at + step * k) % n + n) % n;
+    if (card_is_channel(&found->items.items[j])) {
+      found->col = j;
+      *out = found->items.items[j];
+      return 1;
+    }
+  }
+  return 0;
+}
+int board_slides_on(void) {
+  Board *b = cur();
+  return b && b->featAt > 0;
+} /* the spotlight is set to move on by itself */
 int board_near_items(const Item **out, int max) {
   Board *b = cur();
   int n = 0;
@@ -2720,12 +2766,19 @@ static void offline_click(int a, int c) {
   if (b && board_offline(b, NULL))
     board_retry(b);
 }
-/* what the card says under its title: the reason, in words the TV's owner can act on */
+/* what the card says under its title: the reason, in words the TV's owner can act on (a Mac or a PC: the computer's) */
 static const char *offline_reason(int why) {
+#if SB_WINDOWED
+  return why == NET_WHY_NAME      ? T("This computer cannot find the servers. Check the network and its DNS settings.")
+         : why == NET_WHY_TIMEOUT ? T("The network answers too slowly. Check the Wi-Fi signal, then try again.")
+         : why == NET_WHY_SECURE  ? T("The secure connection failed. Check the date and time of this computer.")
+                                  : T("The connection failed. Check that the network works on this computer.");
+#else
   return why == NET_WHY_NAME      ? T("The TV cannot find the servers. Check the network and its DNS settings.")
          : why == NET_WHY_TIMEOUT ? T("The network answers too slowly. Check the Wi-Fi signal, then try again.")
          : why == NET_WHY_SECURE  ? T("The secure connection failed. Check the date and time of the TV.")
                                   : T("The connection failed. Check that the network works on this TV.");
+#endif
 }
 /* under the last row (or in the middle of an empty Home): the title, the reason, the button */
 static void offline_draw(Board *b, float y) {
@@ -2750,6 +2803,14 @@ static void offline_draw(Board *b, float y) {
             ALIGN_CENTER);
 }
 static int board_key(Board *b, int k) {
+  if (k == K_CH_UP || k == K_CH_DOWN) { /* on a row of channels: the next or previous one, as the player switches */
+    if (spotOn(b) || b->rowIdx < 0 || b->rowIdx >= b->n)
+      return 0;
+    Row *r = &b->rows[b->rowIdx];
+    if (r->col < 0 || r->col >= r->items.n || !card_is_channel(&r->items.items[r->col]))
+      return 0;
+    return board_key(b, k == K_CH_UP ? K_RIGHT : K_LEFT);
+  }
 #if SB_PRECISE_POINTER_NAV
   if (k == K_BACK && b->pointerBrowse) {
     b->pointerBrowse = 0;
@@ -3280,7 +3341,7 @@ static void board_tick(float dt) {
       b->featAt = 0;
       if (sp && !topNav.active) {
         BgtState bs = bgt_state();
-        if (app_idle() < 3.5f ||
+        if (app_motion_reduced() || app_idle() < 3.5f ||
             (lay0(b) && (pace_period() > 20 || bs == BGT_WAIT || bs == BGT_LOAD || bs == BGT_SHOW)))
           feat_arm(b); /* (its preview plays to the end before the billboard turns) */
         else {
