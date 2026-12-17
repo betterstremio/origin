@@ -1688,6 +1688,9 @@ int best_on(void) {
 int best_first_on(void) {
   return !strcmp(store_get("autoBestMode", "best"), "first");
 }
+int best_wait_all(void) {
+  return !strcmp(store_get("autoBestWait", "false"), "true");
+}
 int best_runtime(const cJSON *meta) {
   const cJSON *rt = meta ? cJSON_GetObjectItemCaseSensitive(meta, "runtime") : NULL;
   char b[64] = "";
@@ -2131,11 +2134,13 @@ static void speed_landed(int ok, double mbps) {
    over: the addon put it there. Here the pick is made as soon as every addon before the first one with a playable
    stream has answered; the addons after it are not waited for. An earlier addon that is still out holds the
    pick back until it answers or the 12 s run out, then the first playable stream of what came wins.
-   Ranked mode only: sooner than that, but only for a pick that could hardly be bettered (best_pick_is_ideal: the
-   panel's own resolution, direct, carried by the measured line, sound and wanted language fine) once
-   BEST_EARLY_GRACE seconds have passed since a stream first became usable, so the other quick addons are still
-   heard. A pick short of that, or any doubt (caps only guessed, line never measured, runtime not known), waits
-   exactly as above: the 12 s and 30 s limits do not move. */
+   Ranked mode only, Settings > Autoplay > "Wait for all addons" off: sooner than that, but only for a pick that could
+   hardly be bettered (best_pick_is_ideal: the panel's own resolution, direct, carried by the measured line, sound and
+   wanted language fine) once BEST_EARLY_GRACE seconds have passed since a stream first became usable, so the other
+   quick addons are still heard. A pick short of that, or any doubt (caps only guessed, line never measured, runtime not
+   known), waits exactly as above: the 12 s and 30 s limits do not move. With the setting on (default off) there is no
+   early pick: the choice is made when every addon has answered or failed, or at the limits above, from all of
+   them, so an addon that is quick never decides for the ones that are slower. */
 #define BEST_EARLY_GRACE 1.5 /* s from the first usable answer to the earliest early pick */
 static unsigned long long skipped[24];
 static int nSkipped;
@@ -2160,7 +2165,7 @@ static int was_skipped(const Stream *s) {
 }
 static struct {
   unsigned tok;
-  int on, done, fin, wait, said3, t12, t30, dur, durKnown, first, hasUse, tGrace;
+  int on, done, fin, wait, said3, t12, t30, dur, durKnown, first, hasUse, tGrace, waitAll;
   double t0, useAt; /* useAt: when a stream was first usable (hasUse) */
   char type[16], vid[80];
   BestLangs langs; /* the languages of this choice, fixed when it starts */
@@ -2288,6 +2293,9 @@ static void decide(int force) {
     }
   } else {
     int early = !F.done && !force && el < 12;
+    if (early && F.waitAll)
+      return; /* every addon is heard (or the 12 s run out): a stream that arrives later can still rank above this one
+               */
     double mbps = best_net_mbps();
     const TvCaps *c = best_caps();
     const BestOrder *savedOrd = curOrd;
@@ -2474,6 +2482,7 @@ unsigned best_choose_preferred(const char *type, const char *vid, int durMin, Be
   audiolang_langs(type, vid, &F.langs); /* the user's audio and subtitle languages, for this choice (from the
                                            arguments: F was just cleared) */
   F.first = best_first_on();
+  F.waitAll = best_wait_all();
   best_order_load(&F.ord);
   F.noLangList = !strcmp(store_get("autoBestNoLang", "play"), "list");
   F.tok = ++tokN;

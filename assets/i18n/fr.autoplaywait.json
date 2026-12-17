@@ -1,0 +1,4 @@
+{
+ "Wait for all addons": "Attendre tous les addons",
+ "Choose after every addon has answered, so a slower one can still win. Off starts as soon as a stream that suits is in. Waits 12 seconds at most": "Choisit une fois que chaque addon a répondu, pour qu’un addon plus lent puisse encore l’emporter. Désactivé, la lecture démarre dès qu’une source convient. Attend 12 secondes au maximum"
+}
