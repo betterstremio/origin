@@ -385,7 +385,7 @@ static const Opt ACCENT_OPTS[] = { { "logo", "From the logo" },
 #define NCAT 14
 /* Preferences' and Autoplay's rows (the rows as built; prefS and autoS are the ones shown) */
 enum { PB_AUTO, PB_LANG, PB_BEST, PB_ORIG, PB_SUBS, PB_RES, PB_QUAL, PB_TYPE, PB_ONLY, PB_N };
-enum { AB_ON, AB_MODE, AB_NOLANG, AB_ORDER, AB_N };
+enum { AB_ON, AB_MODE, AB_WAIT, AB_NOLANG, AB_ORDER, AB_N };
 static Setting recsS[12 + RECS_MAX_LANGS];
 static Setting prefBase[PB_N], prefS[PB_N], autoBase[AB_N], autoS[AB_N];
 /* the addons' switches, and the "Sync addons now" row before them. It was 40, so an account with more than 39 addons
@@ -401,13 +401,16 @@ static Setting playBase[16], playS[16];
 static Setting subsS[15];
 static Setting audS[3];
 static Setting lookS[7];
-static Setting tabS[5];
+static Setting tabS[6]; /* (the Live TV addon's choice comes after the five switches, with two addons or more) */
+static int ntabs = 5;
 static Setting langS[2];
 static Setting keyS[7]; /* (collections, TMDB key, remove it, the Nuvio key, Trakt, remove it, streaming server) */
 static Setting addonS[MAX_ADDON_ROWS];
 static Setting acctS[1];
 static Setting supS[8];
 static Setting profS[16];
+static Opt liveOpts[ADDONS_MAX + 1];
+static char liveIds[ADDONS_MAX][LIVE_ID_MAX + 12], liveNames[ADDONS_MAX][96];
 static Opt subProviderOpts[ADDONS_MAX + 1];
 static char subProviderKeys[ADDONS_MAX][SUBS_PROVIDER_KEY_SIZE], subProviderNames[ADDONS_MAX][96];
 static Cat cats[NCAT];
@@ -497,6 +500,39 @@ static void subs_provider_opts(void) {
     n++;
   }
   subsS[0].nopts = n + 1;
+}
+/* Tabs > Live TV addon: every addon, or the one whose channels (and all their categories) the tab shows. With one addon
+   offering channels there is nothing to choose */
+static void live_addon_opts(void) {
+  static const cJSON *ads[ADDONS_MAX];
+  int n = sb_live_addons(ads, ADDONS_MAX), k = 0;
+  if (n > ADDONS_MAX)
+    n = ADDONS_MAX;
+  liveOpts[0] = (Opt){ "", "All addons" };
+  for (int i = 0; i < n; i++) {
+    sb_live_addon_id(ads[i], liveIds[k], sizeof liveIds[k]);
+    int same = 0;
+    while (same < k && strcmp(liveIds[same], liveIds[k]))
+      same++;
+    if (same < k)
+      continue;
+    snprintf(liveNames[k], sizeof liveNames[k], "%s", addon_name(ads[i]));
+    liveOpts[k + 1] = (Opt){ liveIds[k], liveNames[k] };
+    k++;
+  }
+  ntabs = 5;
+  if (k < 2)
+    return;
+  set_s(&tabS[5], "liveAddon", "Live TV addon", "Which addon's channels the Live TV tab shows, with all its categories",
+        liveOpts, k + 1, "");
+  ntabs = 6;
+}
+static int cat_of(const Setting *opts);
+static void tabs_refresh(void) { /* the addons changed: the Live TV choice comes or goes */
+  live_addon_opts();
+  int tc = cat_of(tabS);
+  if (tc >= 0)
+    cats[tc].n = ntabs;
 }
 /* a switch per addon: on or off on this TV only */
 static int addon_opts(void) {
@@ -1180,6 +1216,7 @@ static void play_layout(void) {
   if (best_switch_on()) {
     autoS[na++] = autoBase[AB_MODE]; /* how it is picked, right under it while it is on */
     if (strcmp(store_get("autoBestMode", "best"), "first")) { /* its ranking, only for the app's own pick */
+      autoS[na++] = autoBase[AB_WAIT];
       if (lw && rank_by_lang())
         autoS[na++] = autoBase[AB_NOLANG];
       autoS[na++] = autoBase[AB_ORDER];
@@ -1328,6 +1365,11 @@ static void build(void) {
   set_s(&autoBase[AB_ON], "autoBest", "Play automatically", "", OO, 2, SB_BEST_ON_BY_DEFAULT ? "true" : "false");
   set_s(&autoBase[AB_MODE], "autoBestMode", "Pick", BEST_FIRST_DS, BESTM, 2, "best");
   autoBase[AB_MODE].sub = 1; /* (right under the best stream's switch while it is on: play_layout) */
+  set_s(&autoBase[AB_WAIT], "autoBestWait", "Wait for all addons",
+        "Choose after every addon has answered, so a slower one can still win. Off starts as soon as a stream that "
+        "suits is in. Waits 12 seconds at most",
+        OO, 2, "false");
+  autoBase[AB_WAIT].sub = 1;
   set_s(&autoBase[AB_NOLANG], "autoBestNoLang", "No stream in the language", "", NOLANGM, 2, "play");
   autoBase[AB_NOLANG].sub = 1;
   set_s(&autoBase[AB_ORDER], "autoBestOrder", "Advanced ranking", "Choose what matters most, in order", ORDC_OPTS, 1,
@@ -1377,7 +1419,7 @@ static void build(void) {
   set_s(&subsS[11], "subsEdge", "Text edge", "Outline and drop shadow are drawn in the Outline colour", EDGE,
         sizeof EDGE / sizeof *EDGE, "outline");
   set_s(&subsS[12], "subsFileFirst", "Subtitles in the file first",
-        "Use the file\xe2\x80\x99s own track in your language before the preferred add-on\xe2\x80\x99s", OO, 2,
+        "Use a matching subtitle in the file before any add-on", OO, 2,
         "false");
   set_s(&subsS[13], "subsFont", "Subtitle font", "", SUBFONT, 2, "onest");
   int nsubs = 14;
@@ -1442,6 +1484,7 @@ static void build(void) {
   set_s(&tabS[3], "catalogueTab", "Catalogue", "Collections and your addons\xe2\x80\x99 catalogues in their own tab",
         OO, 2, "true");
   set_s(&tabS[4], "liveTab", "Live TV", "Shown when an addon offers a Live TV catalogue", OO, 2, "false");
+  live_addon_opts();
   /* language names are shown in their own language, never translated */
   set_s(&langS[0], "uiLang", "Language", "The app restarts in the new language", NULL, 0, "auto");
   {
@@ -1484,7 +1527,7 @@ static void build(void) {
     { "Watch", "Audio", "set_aud", "DTS, interface sounds", NULL, audS, naud, 0 },
     { "Watch", "For You", "g_spark", "Recommendations on Home, region, languages", NULL, recsS, nr, 0 },
     { "Screens", "Appearance", "set_look", "Accent colour, poster cards, card shine", "look", lookS, nlook, 0 },
-    { "Screens", "Tabs", "set_tabs", "Choose which tabs to show", NULL, tabS, 5, 0 },
+    { "Screens", "Tabs", "set_tabs", "Choose which tabs to show", NULL, tabS, ntabs, 0 },
     { "Screens", "Language", "set_lang", "The language of the app", NULL, langS, nl, 0 },
     { "Account and system", "Account", "set_acct", "Stremio or Nuvio, and your profiles", NULL, profS, nprof, 0 },
     { "Account and system", "Addons", "set_addon", "", NULL, addonS, na, 0 },
@@ -1672,8 +1715,10 @@ static void logout(void) {
 static void on_sync_addons(int changed, void *ud) {
   (void)ud;
   toast(T(changed ? "Addons updated" : "Addons up to date"), 2000, NULL);
-  if (changed)
+  if (changed) {
     board_invalidate();
+    board_live_changed();
+  }
   int ac = cat_of(addonS);
   if (ac >= 0) {
     cats[ac].n = addon_opts();
@@ -1681,6 +1726,7 @@ static void on_sync_addons(int changed, void *ud) {
       S.idx = cats[ac].n - 1;
   }
   subs_provider_opts();
+  tabs_refresh();
   S.dirty = 1;
 }
 static void on_logout_asked(int yes, void *ud) {
@@ -1940,8 +1986,12 @@ static void set_val(Setting *o, const char *v, int dir) {
     if (ac >= 0)
       cats[ac].n = addon_opts();
     subs_provider_opts();
+    tabs_refresh();
+    board_live_changed();
     return;
   } /* an addon on/off here: rows, metadata and streams follow */
+  if (!strcmp(o->k, "liveAddon"))
+    board_live_changed(); /* the Live TV tab's rows again, from the addon chosen */
   if (!strcmp(o->k, "bingeWatch"))
     store_set("enableNextVideo", v);
 #if SB_WINDOWED
@@ -1983,9 +2033,9 @@ static float right_w(const Setting *o,
 /* the words under a row: only About's rows and the best stream's (its connection measured) keep them */
 static int keep_ds(const Setting *o) {
   return (o >= supS && o < supS + sizeof supS / sizeof *supS) || !strcmp(o->k, "autoBest") ||
-         !strcmp(o->k, "autoBestMode") || !strcmp(o->k, "__bestLang") || !strcmp(o->k, "autoBestOrder") ||
-         !strcmp(o->k, "prefRes") || !strcmp(o->k, "prefQuality") || !strcmp(o->k, "prefStreamType") ||
-         !strcmp(o->k, "bgPreview") || !strcmp(o->k, "__tmdbKey") ||
+         !strcmp(o->k, "autoBestMode") || !strcmp(o->k, "autoBestWait") || !strcmp(o->k, "__bestLang") ||
+         !strcmp(o->k, "autoBestOrder") || !strcmp(o->k, "prefRes") || !strcmp(o->k, "prefQuality") ||
+         !strcmp(o->k, "prefStreamType") || !strcmp(o->k, "bgPreview") || !strcmp(o->k, "__tmdbKey") ||
          !strncmp(o->k, "__tmdb", 6);
 } /* (bgPreview: its warning about rate limits has to be read; the TMDB key: how to add it) */
 static int ds_lines(const Setting *o) {

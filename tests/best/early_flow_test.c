@@ -279,6 +279,37 @@ int main(void) {
   on_done(1, (void *)(uintptr_t)1);
   assert(calls == 1 && listed == 0 && !strcmp(lastTitle, "Movie 1080p WEB-DL 4 GB English"));
 
+  /* "Wait for all addons" (the default): a pick that is ideal is still not made early; the stream of a slower addon
+     takes part, and a slow one is waited for only until the 12 s */
+  start("100");
+  F.waitAll = 1;
+  offer_as("Movie 1080p WEB-DL 400 MB", 0);
+  now = 2;
+  tick();
+  assert(calls == 0 && F.on);
+  offer_as("Movie 1080p BluRay REMUX 8 GB", 1);
+  now = 5;
+  tick();
+  assert(calls == 0 && F.on);
+  on_done(2, (void *)(uintptr_t)1);
+  assert(calls == 1 && !F.on && strstr(lastTitle, "REMUX"));
+  start("100");
+  F.waitAll = 1;
+  offer_as("Movie 1080p WEB-DL 4 GB", 0);
+  now = 11.9;
+  tick();
+  assert(calls == 0 && F.on);
+  now = 12.2;
+  tick();
+  assert(calls == 1 && !F.on); /* (an addon that never answers: the 12 s end the wait) */
+  /* the setting off keeps the early pick */
+  start("100");
+  F.waitAll = 0;
+  offer_as("Movie 1080p WEB-DL 4 GB", 0);
+  now = 2;
+  tick();
+  assert(calls == 1 && !F.on);
+
   /* the addon criterion: a custom order never picks early; addon 1 (a perfect stream) came first, addon 0's stream
      (the one the order wants) comes later and must win */
   start("100");

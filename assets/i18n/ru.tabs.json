@@ -2,5 +2,8 @@
   "Tabs": "Вкладки",
   "Choose which tabs to show": "Выберите, какие вкладки показывать",
   "Shown when an addon offers a Live TV catalogue": "Появляется, когда аддон предлагает каталог прямого эфира",
-  "Accent colour, poster cards, card shine": "Цвет акцента, карточки с постерами, блеск карточек"
+  "Accent colour, poster cards, card shine": "Цвет акцента, карточки с постерами, блеск карточек",
+  "Live TV addon": "Аддон прямого эфира",
+  "All addons": "Все аддоны",
+  "Which addon's channels the Live TV tab shows, with all its categories": "Из какого аддона вкладка «Прямой эфир» показывает каналы, со всеми его категориями"
 }

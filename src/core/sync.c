@@ -56,6 +56,7 @@ static void on_addons(int changed, void *ud) {
     return;
   toast(T("Addons updated"), 2600, NULL);
   board_invalidate();
+  board_live_changed();
   board_kinds_stale();
   homeSettingsWanted = 0;
   if (SCR == SCR_HOME && !player_open()) {
