@@ -11,7 +11,10 @@ $CC $F $(sdl2-config --cflags) -I"$(sdl2-config --prefix)/include" "$HERE/stprof
 $CC $F $(sdl2-config --cflags) -I"$(sdl2-config --prefix)/include" "$HERE/rating_test.c" "$ROOT/src/core/rating.c" "$ROOT/third_party/cjson/cJSON.c" -lm -o "$O/rating" || exit 1
 rc=0
 ASAN_OPTIONS=detect_leaks=0 "$O/rating" || rc=1
-mkdir -p "$O/restart"
+mkdir -p "$O/restart" "$O/nuvio"
+for phase in nv-lock nv-unlock verify; do
+  ASAN_OPTIONS=detect_leaks=0 "$O/stprof" "$O/nuvio" "$phase" || rc=1
+done
 for phase in lock unlock verify; do
   ASAN_OPTIONS=detect_leaks=0 "$O/stprof" "$O/restart" "$phase" || rc=1
 done
