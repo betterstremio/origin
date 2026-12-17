@@ -27,12 +27,10 @@ void sp_select(int id); /* the one in use's data set aside, this one's put back:
 int sp_pin_check(int id, const char *pin); /* 1: no PIN is set, or it is this one */
 void sp_pin_set(int id, const char *pin); /* NULL or "": no PIN */
 void sp_scope(int id, char *out, size_t cap); /* the name of a profile's own data (its file in acct/) */
-/* The TV's active lock. Nuvio replaces its profile list on sync, so
-   the parent PIN for that session lives separately on this device. */
-int device_kids_pin_ok(const char *pin);
-int device_kids_limit(void); /* -1: regular profile */
-int device_kids_live(void);
-int device_kids_set(int id, int age, int live, const char *pin);
+int sp_has_pin(int id); /* the profile has a PIN */
+/* a PIN kept as a hash of itself and a scope name (a lock for the household, not a secret from someone who can read the
+   files): the one profile PINs use, and the Kids lock's parent PIN */
+void sp_pin_digest(const char *scope, const char *pin, char *out, size_t cap);
 void sp_forget(void); /* signing out: the list, and every profile's data, gone */
 const char *const *sp_keys(int *n); /* the store keys a profile owns */
 #endif

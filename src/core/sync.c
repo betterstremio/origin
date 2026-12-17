@@ -1,5 +1,6 @@
 #include "core/sync.h"
 #include "core/stprof.h"
+#include "core/kidslock.h"
 #include "core/app.h"
 #include "core/i18n.h"
 #include "core/nuvio.h"
@@ -88,7 +89,7 @@ void sync_tick(void) {
   if (acct_is_nuvio()) {
     nv_tick(); /* (a Stremio account never comes here) */
     static int gone;
-    if (nv_session_lost() && !gone && SCR != SCR_LOGIN && !player_open() && device_kids_limit() < 0) {
+    if (nv_session_lost() && !gone && SCR != SCR_LOGIN && !player_open() && !device_kids_active()) {
       gone = 1; /* the server ended the session: sign in again, said, not a silent empty app */
       nv_logout();
       board_invalidate_all();

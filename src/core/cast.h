@@ -50,6 +50,7 @@ typedef struct {
   void (*pref)(const char *key, const char *value); /* one of the phone's settings (only known keys reach it) */
   char *(*tracks)(void); /* the "tracks" message now (malloc'd JSON), NULL when nothing plays */
   void (*track)(const char *kind, const char *id, int ms); /* the phone's pick: "sub", "audio", "subdelay" */
+  int (*accept_commands)(void); /* checked before each message is acted on: 0 drops it (NULL: every message counts) */
 } CastHooks;
 
 int cast_start(const CastHooks *h); /* 0: the ports could not be opened (the app goes on without casting) */

@@ -2,6 +2,7 @@
 #include "core/app.h"
 #include "platform/plat.h"
 #include "core/bgtrailer.h"
+#include "core/trailer.h"
 #include "core/best.h"
 #include "core/keys.h"
 #include "core/store.h"
@@ -2903,17 +2904,19 @@ void app_away_tick(void) {
   }
 }
 
-void app_tick(float dt) {
-  DT = dt;
-  NOW = SDL_GetTicks() / 1000.0;
-  FRAME++;
-  if (kids_active() && app_splash_done) {
-    castlink_tick(dt);
-    player_tick(dt);
-    if (!player_open())
-      kids_tick(dt);
-    return;
+/* the regular UI's own overlays and warm-ups (not run in Kids mode) */
+static void tick_regular_overlays(float dt) {
+  {
+    extern void board_col_tick(void);
+    board_col_tick();
   }
+  btr_tick(dt);
+  welcome_tick();
+  lift_tick(dt);
+  tabs_warm_tick();
+}
+/* the regular UI's own per-frame work: input, the page and its chrome (not run in Kids mode, which draws its own) */
+static void tick_regular_input_and_page(float dt) {
   ptr_frame();
   touch_tick();
   if (nkb_on() && SDL_IsTextInputActive() && nkb_lost())
@@ -2949,6 +2952,16 @@ void app_tick(float dt) {
   if (SCR == SCR_DISC && app_splash_done && !player_open() && !app_overlay && !app_disc_tab_on(disc_cur()))
     app_go(SCR_DISC, NULL, 1); /* the page's tab went (switched off from the phone app, its addon gone): Home */
   bg_tick(dt);
+}
+void app_tick(float dt) {
+  DT = dt;
+  NOW = SDL_GetTicks() / 1000.0;
+  FRAME++;
+  /* Kids mode has its own browser, but the services below (stream choice, sync, recommendations, previews, the player)
+     run as ever: the player and the tabs wait on them */
+  const int restricted = kids_active() && app_splash_done;
+  if (!restricted)
+    tick_regular_input_and_page(dt);
   sync_tick();
   partyapp_tick();
   recs_tick();
@@ -2957,15 +2970,10 @@ void app_tick(float dt) {
     lib_anime_tick();
   update_tick(dt);
   best_tick();
+  trailer_tick(); /* (the previews' resolver: the player takes a ytid: stream through it too) */
   curKey = 0; /* (a page switch later in the frame is not a key's) */
-  {
-    extern void board_col_tick(void);
-    board_col_tick();
-  }
-  btr_tick(dt);
-  welcome_tick();
-  lift_tick(dt);
-  tabs_warm_tick();
+  if (!restricted)
+    tick_regular_overlays(dt);
   {
     static int wasP;
     int po = player_open();
@@ -2996,6 +3004,11 @@ void app_tick(float dt) {
        and the canvas is the TV's (back upright after) */
   castlink_tick(dt); /* (a phone drives the film too: before the app rests under it) */
   player_tick(dt);
+  if (restricted) {
+    if (!player_open())
+      kids_tick(dt);
+    return;
+  }
   if (player_open() && player_cover() >= 0.999f)
     return; /* the app rests while the film plays (not while the player fades over it or away from it) */
   if (screens[SCR] && screens[SCR]->tick)

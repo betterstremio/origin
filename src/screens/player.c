@@ -6426,7 +6426,18 @@ void player_key(int k, int down) {
 }
 
 /* ---- open / start / close ---- */
-static void fill_from_meta(void) {
+/* Kids mode: the one title shown is the one that was rated, under the name of the service that rated it. What an addon
+   says about it (its name, pictures, genre, year, episode names and summaries) is dropped, so the loading card, the
+   controls and the next-episode card carry nothing of the addon's (Live TV, when the parent allows it, excepted) */
+static char kidsTitle[256];
+static void restrict_to_rated(void) {
+  if (!kids_active() || !strcmp(P.type, "tv"))
+    return; /* (the opt-in Live TV keeps its channel names and logos) */
+  snprintf(P.name, sizeof P.name, "%s", kidsTitle);
+  P.logo[0] = P.poster[0] = P.bg[0] = P.epTitle[0] = P.year[0] = P.genre[0] = 0;
+  P.next.title[0] = P.next.thumb[0] = P.next.ov[0] = 0;
+}
+static void fill_from_addon_meta(void) {
   if (shuffleIds && shufflePos + 1 < shuffleCount) {
     P.next.has = 1;
     snprintf(P.next.vid, sizeof P.next.vid, "%s", shuffleIds[shufflePos + 1]);
@@ -6544,6 +6555,10 @@ static void fill_from_meta(void) {
     }
   } else if (P.type[0] && strcmp(P.type, "other"))
     P.sim = !kids_active();
+}
+static void fill_from_meta(void) {
+  fill_from_addon_meta();
+  restrict_to_rated();
 }
 /* the title's metadata: from memory at once, else from the disk cache (that answer can come back before the player
    is open) or the network; a series still missing its episodes or next episode asks again 20 s later */
@@ -7131,6 +7146,7 @@ static void prepare(const char *vid, double startAt, int keepSubs) {
     Item it = lib_item();
     sb_bg_mid(&it, P.bg, sizeof P.bg);
   }
+  restrict_to_rated();
 }
 static void on_p2p(void *ud, const char *url, const char *err, uint64_t size, P2pBackend backend) {
   if (!P.open || P.closing || (unsigned)(uintptr_t)ud != p2pTok)
@@ -7256,6 +7272,10 @@ static void on_best_done(const Stream *s, const BestRate *r, void *ud) {
       close_player(1, 0);
       return;
     }
+    if (kids_active()) { /* (there is no list to pick from) */
+      fail(T("No playable source for this title"));
+      return;
+    }
     fail(FORM_SAYS(T("No stream suits this TV. Pick one from the list"),
                    T("No stream suits this computer. Pick one from the list"),
                    T("No stream suits this device. Pick one from the list")));
@@ -7305,8 +7325,8 @@ static void next_auto(void) {
   autoTries = autoFromStart = 0;
   set_status(T("Finding the closest source\xe2\x80\xa6"));
   bestSess++;
-  bestTok = best_choose_preferred(P.type, P.vid, best_runtime(P.meta), on_best_status, next_best_done,
-                                  (void *)(uintptr_t)bestSess, next_release);
+  bestTok = best_choose_ex(P.type, P.vid, best_runtime(P.meta), on_best_status, next_best_done,
+                           (void *)(uintptr_t)bestSess, next_release, kids_active());
 }
 /* the logo the page showed (its own address, which can differ from the details' one: a translated logo, a board's):
    the player shows that very picture, already loaded, so it always flies in and is never drawn again */
@@ -7392,6 +7412,7 @@ static void open_title(const char *type, const char *id) {
     sb_logo_of(&it, lu, sizeof lu);
     accent_scope(id, pu, lu);
   }
+  restrict_to_rated();
 }
 /* the title's art at once, before there is anything to play (a trailer being found): status lines on it, a failure on
    it, Back closes it; the play that follows starts behind the same art */
@@ -7425,7 +7446,8 @@ static void try_next(void) {
   prepare(P.vid, 0, 0);
   set_status(T("Choosing the best stream"));
   bestSess++;
-  bestTok = best_choose(P.type, P.vid, best_runtime(P.meta), on_best_status, on_best_done, (void *)(uintptr_t)bestSess);
+  bestTok = best_choose_ex(P.type, P.vid, best_runtime(P.meta), on_best_status, on_best_done,
+                           (void *)(uintptr_t)bestSess, NULL, kids_active());
 }
 /* Next source: the film plays on while the next one is found, then that one plays from the same place (a debrid
    notice clip from the library's place); one that fails before its picture runs leads on to the next by itself */
@@ -7475,13 +7497,19 @@ static void choose_prepared(const char *vid, int fromStart) {
   prepare(vid, 0, 0);
   set_status(T("Choosing the best stream"));
   bestSess++;
-  bestTok = best_choose(P.type, P.vid, best_runtime(P.meta), on_best_status, on_best_done, (void *)(uintptr_t)bestSess);
+  bestTok = best_choose_ex(P.type, P.vid, best_runtime(P.meta), on_best_status, on_best_done,
+                           (void *)(uintptr_t)bestSess, NULL, kids_active());
 }
 void player_choose_best(const char *type, const char *id, const char *vid) {
   if (!kids_playable(type, id, vid))
     return;
   open_title(type, id);
   choose_prepared(vid, 0);
+}
+/* Kids mode's way in: the title as the service that rated it names it (kids_playable has the rest) */
+void player_choose_restricted(const char *type, const char *id, const char *vid, const char *title) {
+  snprintf(kidsTitle, sizeof kidsTitle, "%s", title ? title : "");
+  player_choose_best(type, id, vid);
 }
 static int compare_episode_ids(const void *a, const void *b) {
   return strcmp(a, b);
@@ -7632,8 +7660,8 @@ static void episode_step(int dir) {
   autoTries = autoFromStart = 0;
   set_status(T("Finding the closest source\xe2\x80\xa6"));
   bestSess++;
-  bestTok = best_choose_preferred(P.type, P.vid, best_runtime(P.meta), on_best_status, next_best_done,
-                                  (void *)(uintptr_t)bestSess, next_release);
+  bestTok = best_choose_ex(P.type, P.vid, best_runtime(P.meta), on_best_status, next_best_done,
+                           (void *)(uintptr_t)bestSess, next_release, kids_active());
 }
 void player_cast(int cmd, double pos) {
   if (!P.open || P.closing)

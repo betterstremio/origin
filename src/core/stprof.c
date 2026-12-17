@@ -2,6 +2,7 @@
    {i, name, color, pin}) and the one in use "spProfile". Both travel with the account's other keys when the Nuvio
    account is switched to (core/nuvio.c's ACCT_KEYS), so the profiles stay with the account they belong to. */
 #include "core/stprof.h"
+#include "core/kidslock.h"
 #include "core/store.h"
 #include "core/json.h"
 #include <stdio.h>
@@ -139,7 +140,7 @@ int sp_add(const char *name, const char *mainName) {
 }
 void sp_select(int id) {
   int cur = sp_current();
-  if (!cur || cur == id || !find_row(id) || device_kids_limit() >= 0)
+  if (!cur || cur == id || !find_row(id) || device_kids_active())
     return;
   char from[160], to[160];
   int n;
@@ -199,75 +200,15 @@ int sp_pin_check(int id, const char *pin) {
   pin_hash(id, pin ? pin : "", c, sizeof c);
   return !strcmp(h, c);
 }
-/* A Nuvio profile's own PIN guards entry. The parent chooses a separate
-   exit PIN on the TV, usable offline even if the profile disappears on sync.
-   No PIN or Kids preference is sent to the server. */
-static const cJSON *kids_config(void) {
-  const cJSON *lock = store_node("nvKidsLock");
-  if (lock)
-    return lock;
-  int id = sp_current();
-  return id ? find_row(id) : NULL;
+int sp_has_pin(int id) {
+  return *js_str(find_row(id), "pin", "") != 0;
 }
-int device_kids_limit(void) {
-  return (int)js_num(kids_config(), "kidsAge", -1);
-}
-int device_kids_live(void) {
-  return device_kids_limit() >= 0 && js_num(kids_config(), "kidsLive", 0) == 1;
-}
-int device_kids_pin_ok(const char *pin) {
-  const cJSON *lock = store_node("nvKidsLock");
-  if (!lock || !pin)
-    return 0;
-  char hash[24];
-  scoped_pin_hash(js_str(lock, "scope", ""), pin, hash, sizeof hash);
-  return !strcmp(hash, js_str(lock, "pin", ""));
-}
-int device_kids_set(int id, int age, int live, const char *pin) {
-  if (store_node("nvKidsLock")) {
-    if (age != -1 || !device_kids_pin_ok(pin))
-      return 0;
-    store_remove("nvKidsLock");
-    return 1;
-  }
-  if (!strcmp(store_get("acctKind", ""), "nuvio")) {
-    if (id < 1 || id != atoi(store_get("nvProfile", "0")) || age < 0 || age > 17 ||
-        !pin || strlen(pin) < 4 || strlen(pin) > 8 || pin[strspn(pin, "0123456789")])
-      return 0;
-    char scope[160], hash[24];
-    snprintf(scope, sizeof scope, "nv-kids-%s-%d", store_get("nvOwner", ""), id);
-    scoped_pin_hash(scope, pin, hash, sizeof hash);
-    cJSON *lock = cJSON_CreateObject();
-    if (!lock || !cJSON_AddStringToObject(lock, "scope", scope) || !cJSON_AddStringToObject(lock, "pin", hash) ||
-        !cJSON_AddNumberToObject(lock, "kidsAge", age) || !cJSON_AddNumberToObject(lock, "kidsLive", !!live)) {
-      cJSON_Delete(lock);
-      return 0;
-    }
-    return store_set_node("nvKidsLock", lock);
-  }
-  cJSON *r = find_row(id);
-  if (!r || id != sp_current() || age < -1 || age > 17 || !*js_str(r, "pin", "") || !sp_pin_check(id, pin))
-    return 0;
-  /* Commit both settings together so a failed allocation keeps the previous lock. */
-  cJSON *copy = cJSON_Duplicate(list(), 1);
-  if (!copy)
-    return 0;
-  cJSON *p;
-  cJSON_ArrayForEach(p, copy)
-    if ((int)js_num(p, "i", 0) == id) {
-      cJSON_DeleteItemFromObjectCaseSensitive(p, "kidsLive");
-      cJSON_DeleteItemFromObjectCaseSensitive(p, "kidsAge");
-      if (age >= 0 && (!cJSON_AddNumberToObject(p, "kidsAge", age) ||
-                       (live && !cJSON_AddNumberToObject(p, "kidsLive", 1))))
-        break;
-      return store_set_node("spProfiles", copy);
-    }
-  cJSON_Delete(copy);
-  return 0;
+void sp_pin_digest(const char *scope, const char *pin, char *out, size_t cap) {
+  scoped_pin_hash(scope, pin, out, cap);
 }
 void sp_pin_set(int id, const char *pin) {
-  if (js_num(find_row(id), "kidsAge", -1) >= 0)
-    return;
+  if (device_kids_active())
+    return; /* (the parent's PIN is the one in the lock, and the profile stays as it was) */
   cJSON *r = find_row(id);
   if (!r)
     return;

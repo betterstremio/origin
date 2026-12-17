@@ -1,6 +1,7 @@
 /* "Who's watching?" (see profiles.h). At launch it sits over a Home already built for the last profile, so choosing
    that one again costs one press and nothing else; another profile comes back from this device's kept copy. */
 #include "core/kids.h"
+#include "core/kidslock.h"
 #include "core/stprof.h"
 #include "core/recs.h"
 #include "core/json.h"
@@ -44,13 +45,18 @@ static struct {
   double at, outAt;
   char pin[12], pinFirst[12], err[96]; /* pinFirst: the PIN being chosen, typed once and waiting to be typed again */
   void (*onPin)(int); /* the pad only proves the PIN (to remove a profile, say): this runs with the profile's index */
+  /* what the pad does with a complete PIN, when it is not the profile's own to prove: done(ok, why) says how it went (a
+     failure keeps the pad open for another try). NULL: the profile's PIN is checked (prof_verify_pin) */
+  void (*submit)(int index, const char *pin, NvDoneCb done, void *ud);
+  int kids; /* the pad is the Kids mode's parent PIN (it is also drawn and driven while the Kids browser is up) */
   NvProfile pinFor;
   float foc[MAXP];
   void (*back)(void); /* opened by the profile panel: Back out of the pad or the form returns there */
   double shakeAt; /* a wrong PIN: the message shakes */
 } P;
 static Screen overlay;
-static void kids_change(int id);
+static void kids_applied(int id);
+static void kids_submit(int index, const char *pin, NvDoneCb done, void *ud);
 
 int profiles_is_open(void) {
   return P.open;
@@ -104,7 +110,7 @@ static void on_pin(int ok, const char *err, void *ud) {
     leave_for(idx);
     return;
   }
-  P.pin[0] = 0;
+  P.pin[0] = P.pinFirst[0] = 0;
   snprintf(P.err, sizeof P.err, "%s", T(err ? err : "Wrong PIN"));
   P.shakeAt = app_now();
 }
@@ -217,9 +223,9 @@ static void pad_press(int k) {
         P.shakeAt = app_now();
         return;
       }
-      if (P.onPin == kids_change) {
-        close_now();
-        kids_change(P.pinFor.index);
+      if (P.submit) {
+        P.busy = 1;
+        P.submit(P.pinFor.index, P.pin, on_pin, NULL);
         return;
       }
       prof_pin_set(P.pinFor.index, P.pin);
@@ -228,8 +234,8 @@ static void pad_press(int k) {
     }
     if (n) {
       P.busy = 1;
-      if (P.onPin == kids_change && !prof_local())
-        on_pin(device_kids_pin_ok(P.pin), NULL, NULL);
+      if (P.submit)
+        P.submit(P.pinFor.index, P.pin, on_pin, NULL);
       else
         prof_verify_pin(P.pinFor.index, P.pin, on_pin, NULL);
     }
@@ -555,6 +561,8 @@ void profiles_open(int mode) {
   P.back = NULL;
   P.direct = P.setPin = P.rename = 0;
   P.onPin = NULL;
+  P.submit = NULL;
+  P.kids = 0;
   P.pinFirst[0] = 0;
   P.mode = mode;
   P.pinMode = 0;
@@ -629,67 +637,74 @@ void profiles_open_rename(void) {
    artwork, preview or search suggestion is drawn while the lock is set. */
 enum { KH_HOME, KH_CATALOG, KH_RECS, KH_LIST, KH_CW, KH_SEARCH, KH_LIVE };
 static const char *const kidTabs[] = {"Home", "Catalogue", "For You", "My List", "Continue Watching", "Search", "Live TV"};
+#define KIDS_MAX 80
+#define KIDS_PARALLEL 4 /* titles whose certificate is being asked for at once */
 typedef struct {
   char id[64], type[16], name[256], vid[80];
   Rating certificate;
+  unsigned ratingToken; /* the certificate is being asked for (0: not asked, or answered) */
+  double ratingDeadline;
 } KidTitle;
 static struct {
-  KidTitle rows[80], playing;
-  int tab, count, checked, shown, index, ready, pending, editing, letter, saveFailed;
-  int visible[80];
+  KidTitle rows[KIDS_MAX], playing;
+  int tab, count, checked, nextToRate, inFlight, shown, index, ready, editing, letter;
+  int visible[KIDS_MAX];
   char query[32];
-  unsigned generation, request;
-  double deadline;
+  unsigned generation, request, sourceVersion;
 } K = { .index = -1 };
 static const char letters[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 <-";
 int kids_active(void) {
-  return device_kids_limit() >= 0;
+  return device_kids_active();
+}
+static int kids_pad(void) { /* the parent PIN pad is up over the browser */
+  return P.open && P.kids;
 }
 static void kids_reset(void) {
   K.generation++;
   K.request++;
-  K.ready = K.count = K.checked = K.shown = K.pending = 0;
+  K.ready = K.count = K.checked = K.nextToRate = K.inFlight = K.shown = 0;
   K.index = -1;
   memset(&K.playing, 0, sizeof K.playing);
 }
-static void kids_change(int id) {
-  int leaving = kids_active();
-  int limit = leaving ? -1 : atoi(store_get("kidsAgeSetup", "7"));
-  int live = !leaving && !strcmp(store_get("kidsLiveSetup", "false"), "true");
-  if ((leaving || (limit >= 0 && limit <= 17)) && device_kids_set(id, limit, live, P.pin)) {
-    btr_release();
-    K.tab = K.editing = K.letter = 0;
-    K.query[0] = 0;
-    kids_reset();
-    store_set("kidsLiveSetup", "false");
-    K.saveFailed = !store_flush();
-    if (leaving && K.saveFailed)
-      toast(T("Could not save profile changes"), 4000, NULL);
-    if (leaving)
-      app_go(SCR_HOME, NULL, 1);
-  }
+/* the lock is already saved (kids_submit): the screen follows it */
+static void kids_applied(int id) {
+  (void)id;
+  btr_release();
+  K.tab = K.editing = K.letter = 0;
+  K.query[0] = 0;
+  kids_reset();
+  store_set("kidsLiveSetup", "false");
   memset(P.pinFirst, 0, sizeof P.pinFirst);
   memset(P.pin, 0, sizeof P.pin);
+  if (!kids_active())
+    app_go(SCR_HOME, NULL, 1);
+}
+/* the Kids pad's submit: the lock changes (and is written to disk) here, and only a saved change reaches the screen.
+   A wrong PIN or a failed write leaves the mode as it was, with the pad open to try again */
+static void kids_submit(int index, const char *pin, NvDoneCb done, void *ud) {
+  int result;
+  if (kids_active())
+    result = device_kids_exit(pin);
+  else {
+    int limit = atoi(store_get("kidsAgeSetup", "7")), live = !strcmp(store_get("kidsLiveSetup", "false"), "true");
+    result = limit >= 0 && limit <= 17 ? device_kids_start(index, limit, live, pin) : 0;
+  }
+  done(result == 1, result < 0 ? "Could not save Kids mode. Try again" : NULL, ud);
 }
 void kids_request(void) {
-  if (!prof_local()) {
-    /* Do not depend on the cached profile list to exit after a refresh. */
-    profiles_open(PF_SWITCH);
-    P.pinFor = (NvProfile){ .index = prof_current() };
-    snprintf(P.pinFor.name, sizeof P.pinFor.name, "%s", T("Parent PIN for this TV"));
-    P.onPin = kids_change;
-    P.setPin = !kids_active();
-    P.pinMode = 1;
-    P.pad = 0;
-    P.pin[0] = 0;
-    return;
-  }
-  NvProfile p;
-  for (int i = 0; prof_local() && prof_get(i, &p); i++)
-    if (p.index == prof_current() && p.pin) {
-      profiles_ask_pin(i, kids_change);
-      return;
-    }
+  int index = prof_current(), leaving = kids_active();
+  if (!index || (!leaving && prof_local() && !current_locked()))
+    return; /* (a Stremio profile's own PIN is the parent's, so it needs one) */
+  profiles_open(PF_SWITCH);
+  P.pinFor = (NvProfile){ .index = index };
+  snprintf(P.pinFor.name, sizeof P.pinFor.name, "%s", T("Parent PIN for this TV"));
+  P.kids = 1;
+  P.submit = kids_submit;
+  P.onPin = kids_applied;
+  P.setPin = !leaving && !prof_local(); /* a Nuvio profile: the parent chooses a PIN for this TV */
+  P.pinMode = 1;
+  P.pad = 0;
+  P.pin[0] = P.pinFirst[0] = 0;
 }
 static int kids_live(const KidTitle *t) {
   return device_kids_live() && !strcmp(t->type, "tv");
@@ -701,7 +716,7 @@ int kids_playable(const char *type, const char *id, const char *vid) {
   return kids_video_allowed(t->type, t->id, &t->certificate, device_kids_limit(), device_kids_live(), type, id, vid);
 }
 static void kids_add(const char *type, const char *id, const char *name, const char *vid) {
-  if (!*id || !*name || K.count >= 80 || strlen(id) >= sizeof K.rows[0].id || strlen(vid) >= sizeof K.rows[0].vid)
+  if (!*id || !*name || K.count >= KIDS_MAX || strlen(id) >= sizeof K.rows[0].id || strlen(vid) >= sizeof K.rows[0].vid)
     return;
   if (K.tab == KH_LIVE) {
     if (!device_kids_live() || strcmp(type, "tv"))
@@ -734,8 +749,17 @@ static void kids_result(ItemList *l, int cached, void *ud) {
   if (l)
     itemlist_free(l);
 }
+/* the tabs that come from this device (not from an addon's catalogue) follow their source: a "For You" asked for before
+   its page was ready, or a list that changed since, is built again */
+static int kids_local_tab(void) {
+  return K.tab == KH_RECS || K.tab == KH_LIST || K.tab == KH_CW;
+}
+static unsigned kids_source_version(void) {
+  return K.tab == KH_RECS ? recs_version() : lib_version();
+}
 static void kids_load(void) {
   K.ready = 1;
+  K.sourceVersion = kids_local_tab() ? kids_source_version() : 0;
   ItemList l = {0};
   if (K.tab == KH_CW) {
     lib_cw_items(&l);
@@ -747,7 +771,7 @@ static void kids_load(void) {
       if (!js_bool(x, "removed", 0))
         kids_add(js_str(x, "type", ""), js_str(x, "_id", ""), js_str(x, "name", ""), "");
   } else if (K.tab == KH_RECS) {
-    for (int i = 0; i < recs_rows_k(0) && K.count < 80; i++) {
+    for (int i = 0; i < recs_rows_k(0) && K.count < KIDS_MAX; i++) {
       recs_row_items_k(0, i, &l);
       kids_items(&l);
       itemlist_clear(&l);
@@ -775,53 +799,65 @@ static void kids_load(void) {
     free(defs);
   }
 }
-static void kids_rated(const Rating *rating, void *ud) {
-  if (!K.pending || K.request != (unsigned)(uintptr_t)ud || !kids_active())
+/* one title's certificate answered (or given up on): it is listed only when it passes, under the name the service that
+   rated it gives (an addon's own name and pictures for it are never shown) */
+static void finish_rating(int i, const Rating *rating) {
+  KidTitle *t = &K.rows[i];
+  if (!t->ratingToken)
     return;
-  K.pending = 0;
-  KidTitle *t = &K.rows[K.checked];
-  if (kids_live(t) || kids_allowed(rating, device_kids_limit())) {
-    if (rating)
-      t->certificate = *rating;
-    K.visible[K.shown++] = K.checked;
+  t->ratingToken = 0;
+  K.inFlight--;
+  K.checked++;
+  if (kids_live(t)) {
+    K.visible[K.shown++] = i;
+    return;
   }
-  ++K.checked;
+  if (!kids_allowed(rating, device_kids_limit()) || !*rating->title)
+    return;
+  t->certificate = *rating;
+  snprintf(t->name, sizeof t->name, "%s", rating->title);
+  K.visible[K.shown++] = i;
+}
+static void kids_rated(const Rating *rating, void *ud) {
+  unsigned token = (unsigned)(uintptr_t)ud;
+  if (!token || !kids_active())
+    return;
+  for (int i = 0; i < K.nextToRate; ++i)
+    if (K.rows[i].ratingToken == token) {
+      finish_rating(i, rating);
+      return;
+    }
 }
 void kids_tick(float dt) {
-  if (P.open && P.onPin == kids_change) {
+  if (kids_pad()) {
     tick(dt);
     return;
   }
   K.playing.id[0] = 0; /* back in the browser: revoke the playback grant */
-  if (K.saveFailed || (K.tab != KH_LIVE && !tmdb_has_key()))
+  if (K.tab != KH_LIVE && !tmdb_has_key())
     return;
+  if (K.ready && kids_local_tab() && K.sourceVersion != kids_source_version())
+    kids_reset();
   if (!K.ready)
     kids_load();
-  if (K.pending && app_now() > K.deadline) {
-    K.pending = 0;
-    ++K.checked;
-  }
-  if (!K.pending && K.checked < K.count) {
-    KidTitle *t = &K.rows[K.checked];
-    K.pending = 1;
-    K.deadline = app_now() + 12;
-    void *token = (void *)(uintptr_t)++K.request;
+  for (int i = 0; i < K.nextToRate; ++i)
+    if (K.rows[i].ratingToken && app_now() > K.rows[i].ratingDeadline)
+      finish_rating(i, NULL); /* (a slow answer does not hold the others back) */
+  while (K.inFlight < KIDS_PARALLEL && K.nextToRate < K.count) {
+    int i = K.nextToRate++;
+    KidTitle *t = &K.rows[i];
+    t->ratingToken = ++K.request;
+    t->ratingDeadline = app_now() + 12;
+    K.inFlight++;
     if (kids_live(t))
-      kids_rated(NULL, token);
+      finish_rating(i, NULL);
     else
-      rating_get(t->type, t->id, kids_rated, token);
+      rating_get(t->type, t->id, kids_rated, (void *)(uintptr_t)t->ratingToken);
   }
 }
 void kids_key(int k) {
-  if (P.open && P.onPin == kids_change) {
+  if (kids_pad()) {
     key(k);
-    return;
-  }
-  if (K.saveFailed) {
-    if (k == K_OK)
-      K.saveFailed = !store_flush();
-    else if (k == K_BACK)
-      kids_request();
     return;
   }
   int step = k == K_RIGHT ? 1 : k == K_LEFT ? -1 : 0;
@@ -860,21 +896,16 @@ void kids_key(int k) {
       K.playing.id[0] = 0;
       return;
     }
-    player_choose_best(K.playing.type, K.playing.id, K.playing.vid);
+    player_choose_restricted(K.playing.type, K.playing.id, K.playing.vid, K.playing.name);
   }
 }
 void kids_draw(void) {
   gfx_rect(0, 0, SB_W, SB_H, RGB(12, 18, 30));
-  if (P.open && P.onPin == kids_change) {
+  if (kids_pad()) {
     draw();
     return;
   }
   char line[256];
-  if (K.saveFailed) {
-    text_draw(T("Kids mode could not be saved. OK to retry, Back for parent PIN."), SB_W / 2, SB_H / 2,
-              32, 600, WHITE_A(255), 0, SB_W - 160, ALIGN_CENTER);
-    return;
-  }
   snprintf(line, sizeof line, "Kids    ·    %s    ·    %d+     /     %s", prof_name(), device_kids_limit(), T("Back: parent PIN"));
   text_draw(line, 80, 48, 30, 500, WHITE_A(190), 0, SB_W - 160, ALIGN_LEFT);
   snprintf(line, sizeof line, "‹   %s   ›    %s", T(kidTabs[K.tab]), K.tab == KH_SEARCH ? K.query : "");

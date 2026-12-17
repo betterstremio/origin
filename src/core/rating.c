@@ -25,7 +25,7 @@ typedef struct {
 static Kept kept[KEEP];
 static int keptN, keptNext;
 typedef struct {
-  char type[8], id[24], lang[4], cc[4], k[40];
+  char type[8], id[24], lang[4], cc[4], k[40], title[128];
   RatingCb cb;
   void *ud;
 } Ask;
@@ -49,8 +49,10 @@ static void done(Ask *a, const Rating *r) {
     memset(&z, 0, sizeof z);
     r = &z;
   }
-  keep(a->k, r);
-  a->cb(r, a->ud);
+  Rating titled = *r;
+  snprintf(titled.title, sizeof titled.title, "%s", a->title);
+  keep(a->k, &titled);
+  a->cb(&titled, a->ud);
   free(a);
 }
 static void on_wiki(int st, const unsigned char *body, size_t len, void *ud) {
@@ -120,6 +122,40 @@ static void pick(const cJSON *list, const char *cc, const cJSON **a, const cJSON
       *us = x;
   }
 }
+/* The certificates a country uses for a kind of title that Kids mode accepts, with the age each one means. Anything
+   else (a code from another country, one this table does not know, a "1+" nobody uses) is not a certificate */
+static int certificate_age(const char *cc, const char *kind, const char *code) {
+  static const struct {
+    const char *cc, *kind, *code; /* kind: "movie", "series", or "*" for both */
+    int age;
+  } C[] = {
+    /* clang-format off */
+    { "US", "movie", "G", 0 },        { "US", "movie", "PG", 7 },      { "US", "movie", "PG-13", 13 },
+    { "US", "series", "TV-Y", 0 },    { "US", "series", "TV-G", 0 },   { "US", "series", "TV-Y7", 7 },
+    { "US", "series", "TV-Y7-FV", 7 }, { "US", "series", "TV-PG", 7 }, { "US", "series", "TV-14", 14 },
+    { "DE", "*", "0", 0 },            { "DE", "*", "6", 6 },           { "DE", "*", "12", 12 },
+    { "DE", "*", "16", 16 },          { "FR", "movie", "U", 0 },       { "FR", "*", "10", 10 },
+    { "FR", "*", "12", 12 },          { "FR", "*", "16", 16 },         { "ES", "movie", "A", 0 },
+    { "ES", "movie", "APTA", 0 },     { "ES", "*", "TP", 0 },          { "ES", "*", "7", 7 },
+    { "ES", "series", "10", 10 },     { "ES", "*", "12", 12 },         { "ES", "*", "16", 16 },
+    { "IT", "movie", "T", 0 },        { "IT", "*", "6+", 6 },          { "IT", "*", "12+", 12 },
+    { "IT", "*", "14+", 14 },         { "IT", "*", "16+", 16 },        { "NL", "*", "AL", 0 },
+    { "NL", "*", "6", 6 },            { "NL", "*", "9", 9 },           { "NL", "*", "12", 12 },
+    { "NL", "*", "14", 14 },          { "NL", "*", "16", 16 },         { "PL", "*", "b.o.", 0 },
+    { "PL", "*", "7", 7 },            { "PL", "*", "12", 12 },         { "PL", "*", "16", 16 },
+    { "BR", "*", "L", 0 },            { "BR", "*", "10", 10 },         { "BR", "*", "12", 12 },
+    { "BR", "*", "14", 14 },          { "BR", "*", "16", 16 },         { "RU", "*", "0+", 0 },
+    { "RU", "*", "6+", 6 },           { "RU", "*", "12+", 12 },        { "RU", "*", "16+", 16 },
+    { "TR", "*", "7+", 7 },           { "TR", "*", "13+", 13 },        { "TR", "*", "15+", 15 },
+    { "AE", "movie", "G", 0 },        { "AE", "movie", "PG", 12 },     { "AE", "movie", "PG13", 13 },
+    { "AE", "movie", "PG15", 15 },    { "AE", "movie", "15+", 15 },
+    /* clang-format on */
+  };
+  for (size_t i = 0; i < sizeof C / sizeof *C; i++)
+    if (!strcmp(C[i].cc, cc) && (!strcmp(C[i].kind, "*") || !strcmp(C[i].kind, kind)) && !strcasecmp(C[i].code, code))
+      return C[i].age;
+  return -1;
+}
 static void on_tv(int st, const unsigned char *body, size_t len, void *ud) {
   Ask *a = ud;
   if (st == -1) {
@@ -136,7 +172,9 @@ static void on_tv(int st, const unsigned char *body, size_t len, void *ud) {
   Rating r;
   if (x) {
     fill(&r, js_str(x, "rating", ""), js_arr(x, "descriptors"));
-    r.regional = x == c && !strcmp(a->type, "series");
+    int age = x == c && !strcmp(a->type, "series") ? certificate_age(a->cc, "series", r.rating) : -1;
+    r.certified = age >= 0;
+    r.certifiedAge = age >= 0 ? age : 0;
   }
   net_json_free(j);
   done(a, x ? &r : NULL);
@@ -163,14 +201,16 @@ static void on_movie(int st, const unsigned char *body, size_t len, void *ud) {
   Rating r;
   if (d) {
     fill(&r, js_str(d, "certification", ""), js_arr(d, "descriptors"));
-    r.regional = c && certified(c) == d && !strcmp(a->type, "movie");
+    int age = c && certified(c) == d && !strcmp(a->type, "movie") ? certificate_age(a->cc, "movie", r.rating) : -1;
     /* Multiple cuts can share an IMDb ID. Do not admit an ambiguous rating. */
     const cJSON *release;
     cJSON_ArrayForEach(release, js_arr(c, "release_dates")) {
       const char *code = js_str(release, "certification", "");
       if (*code && strcmp(code, r.rating))
-        r.regional = 0;
+        age = -1;
     }
+    r.certified = age >= 0;
+    r.certifiedAge = age >= 0 ? age : 0;
   }
   net_json_free(j);
   if (d)
@@ -189,6 +229,8 @@ static void on_find(int st, const unsigned char *body, size_t len, void *ud) {
               *tv = cJSON_GetArrayItem(js_arr(j, "tv_results"), 0);
   char p[96];
   unsigned ok = 0;
+  const cJSON *match = tv ? tv : mv;
+  snprintf(a->title, sizeof a->title, "%s", js_str(match, tv ? "name" : "title", ""));
   if (tv) {
     snprintf(p, sizeof p, "/tv/%d/content_ratings", (int)js_num(tv, "id", 0));
     ok = tmdb_request(p, on_tv, a);
