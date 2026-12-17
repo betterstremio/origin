@@ -565,8 +565,9 @@ static void *p2p_test_read(void *a) {
   PT.readDone = 1;
   return NULL;
 }
-static void p2p_test_done(void *ud, const char *url, const char *err, uint64_t size) {
+static void p2p_test_done(void *ud, const char *url, const char *err, uint64_t size, P2pBackend backend) {
   (void)ud;
+  (void)backend;
   if (!url) {
     fprintf(stderr, "[p2ptest] failed: %s\n", err);
     PT.readDone = 1;
@@ -588,7 +589,7 @@ static void p2p_test_tick(int frame) {
     return;
   if (frame == 30) {
     PT.cycles = getenv("SB_P2PCYCLES") ? atoi(getenv("SB_P2PCYCLES")) : 0;
-    p2p_resolve(getenv("SB_P2PTEST"), p2p_test_done, NULL);
+    p2p_resolve_local(getenv("SB_P2PTEST"), p2p_test_done, NULL);
   }
   if (frame % 120 == 0 && p2p_status()[0])
     fprintf(stderr, "[p2ptest] %s\n", p2p_status());
@@ -606,7 +607,7 @@ static void p2p_test_tick(int frame) {
   if (PT.next > 0 && t >= PT.next) {
     PT.next = 0;
     if (PT.cycle < PT.cycles)
-      p2p_resolve(getenv("SB_P2PTEST"), p2p_test_done, NULL);
+      p2p_resolve_local(getenv("SB_P2PTEST"), p2p_test_done, NULL);
     else {
       fprintf(stderr, "[p2ptest] %d cycles done, quitting\n", PT.cycles);
       app_quit();
@@ -615,6 +616,28 @@ static void p2p_test_tick(int frame) {
 }
 #if SB_WEBOS
 static int drawW, drawH; /* the drawing size the viewport was last given */
+/* What the TV's surface measures while the app runs (#298): a resize the app never hears of leaves no line, and the
+   drawing may then cover more or less than the surface. Asked every two seconds, logged when the answer changes (the
+   first answer included), twelve lines at most. */
+static void webos_surface_watch(SDL_Window *win, int dw, int dh) {
+  static Uint32 at;
+  static int lastW, lastH, lines;
+  Uint32 now = SDL_GetTicks();
+  if (now - at < 2000)
+    return;
+  at = now;
+  int sw, sh;
+  if (!plat_egl_surface_size(&sw, &sh) || (sw == lastW && sh == lastH) || lines >= 12)
+    return;
+  lastW = sw;
+  lastH = sh;
+  lines++;
+  int ww = 0, wh = 0, gw = 0, gh = 0;
+  SDL_GetWindowSize(win, &ww, &wh);
+  SDL_GL_GetDrawableSize(win, &gw, &gh);
+  fprintf(stderr, "[win] surface %dx%d (window %dx%d, drawable %dx%d), drawing %dx%d\n", sw, sh, ww, wh, gw, gh, dw,
+          dh);
+}
 /* LG can report a smaller fullscreen EGL surface while keeping the same backing buffer (#112).
    A launch at 720p has its own requested size, as does a development SB_WIN override. */
 static int webos_surface_grew(int w, int h, int oldW, int oldH) {
@@ -1434,7 +1457,11 @@ int main(int argc, char **argv) {
     gamepad_update(win);
 #endif
 #if SB_NOWPLAYING
+#if SB_WINDOWED
+    nowplaying_tick(0); /* (a Mac window minimised: the film plays on, the media keys and Now Playing still reach it) */
+#else
     nowplaying_tick(app_away());
+#endif
 #endif
 #if SB_WEBOS
     if (app_away() && plat_lifecycle(NULL) > 0)
@@ -1771,6 +1798,7 @@ int main(int argc, char **argv) {
         form_safe_refresh();
       }
     }
+    webos_surface_watch(win, dw, dh);
 #endif
     Uint32 tSwap = SDL_GetTicks();
     { /* the rate the screen really takes frames at: a webOS 4 TV takes 48 a second, not its panel's 60 (paced at 60, a
@@ -1980,6 +2008,10 @@ int main(int argc, char **argv) {
 #if SB_APPLE_MEM_WARNING || defined(__ANDROID__)
       warning = plat_mem_warning_take();
 #endif
+      int trimming = warning;
+#if defined(__ANDROID__)
+      trimming = trimming || plat_mem_trim_recent();
+#endif
       if (warning || SDL_GetTicks() - gAt >= 2000) {
         gAt = SDL_GetTicks();
         int rss, swp;
@@ -1994,7 +2026,7 @@ int main(int argc, char **argv) {
         }
         if (fr >= 0 && fr < 60 && lvl < 1)
           lvl = 1;
-        if (warning || (fr >= 0 && fr < 35))
+        if (trimming || (fr >= 0 && fr < 35))
           lvl = 2; /* (a 641 MB TV runs with 70-120 MB free on its own: only real shortage counts) */
         int film = player_open() && !player_page_under();
         if (lvl >= 2) {

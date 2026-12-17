@@ -2,6 +2,7 @@
 #include "ui/atlas.h"
 #include "ui/etc.h"
 #include "ui/layout.h"
+#include "platform/plat.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -25,8 +26,10 @@ typedef struct {
 static Vtx vtx[MAX_VTX];
 static unsigned frameCounter;
 static void pool_age(void);
-static int tgtOn, scrDirty, midSwitch; /* development: offscreen targets begun after the screen was drawn to (each makes
-                                          the GPU store the screen and load it again) */
+static int tgtOn; /* offscreen targets open now (one may be begun inside another) */
+static int scrDirty, midSwitch; /* development: offscreen targets begun after the screen was drawn to (each makes the GPU
+                                   store the screen and load it again) */
+static int tgtRefused; /* targets begun past the deepest nesting kept: what is drawn until their end is dropped */
 static GLuint screenFbo; /* what "the screen" is: 0, or an offscreen picture when the window is hidden (the Mac preview
                             in the background) */
 static int nvtx;
@@ -283,6 +286,25 @@ void gfx_resize(int w, int h) {
   scl = (float)vw / SB_W;
   glViewport(vpX, vpY, vw, vh);
 }
+#if SB_WEBOS
+/* On the LG G1 (#112), a smaller surface report resized the whole drawing. #125 fixed that in 3.1.0. The later shrink
+   (#164, #298) was a target begun inside another (gfx_target_begin); this stays as a check that nothing else moves it. */
+static void viewport_reassert(void) {
+  if (vpW <= 0 || vpH <= 0)
+    return;
+  GLint v[4];
+  glGetIntegerv(GL_VIEWPORT, v);
+  if (v[0] == vpX && v[1] == vpY && v[2] == vpW && v[3] == vpH)
+    return;
+
+  glViewport(vpX, vpY, vpW, vpH);
+  /* Record the first five corrections, then 8, 16, 32, etc., to leave room for the resize diagnostics. */
+  static unsigned fixes;
+  if (++fixes <= 5 || !(fixes & (fixes - 1)))
+    fprintf(stderr, "[gfx] viewport was %d,%d %dx%d, restored to %d,%d %dx%d (%u corrections)\n", v[0], v[1], v[2],
+            v[3], vpX, vpY, vpW, vpH, fixes);
+}
+#endif
 void gfx_viewport(int *x, int *y, int *w, int *h) {
   *x = vpX;
   *y = winH - vpY - vpH;
@@ -392,6 +414,10 @@ static void use(int p) {
 void gfx_flush(void) {
   if (!nvtx)
     return;
+  if (tgtRefused) {
+    nvtx = 0;
+    return;
+  }
   if (curProg < 0)
     return;
   use(curProg);
@@ -523,6 +549,9 @@ void gfx_set_screen_fbo(GLuint fbo) {
 }
 void gfx_begin(uint32_t c) {
   glBindFramebuffer(GL_FRAMEBUFFER, screenFbo);
+#if SB_WEBOS
+  viewport_reassert();
+#endif
   scrDirty = 0;
   frameCounter++;
   pool_age();
@@ -552,6 +581,13 @@ void gfx_begin(uint32_t c) {
 }
 void gfx_end(void) {
   gfx_flush();
+  if (tgtOn || tgtRefused) { /* a target begun without its end: closed before the frame is shown */
+    static unsigned told;
+    if (++told <= 5)
+      fprintf(stderr, "[gfx] %d offscreen target(s) left open at frame %u\n", tgtOn + tgtRefused, frameCounter);
+    while (tgtOn || tgtRefused)
+      gfx_target_end();
+  }
   glDisable(GL_SCISSOR_TEST);
 #if SB_VIDEO_UNDER
   video_frame_under();
@@ -1206,10 +1242,22 @@ static void pool_age(void) {
   0 /* a desktop driver would emulate ETC2 in software: only the TV and Android targets turn it on */
 #endif
 static int etcCaps = -1;
+/* ETC1 keeps a picture at about 31 to 35 dB of the original (blocky colour, soft edges, banding in gradients): the
+   price of 8 times fewer bytes. A webOS TV with the memory the Home billboard asks for (over 2.5 GB, board.c bill_hi)
+   draws its pictures uncompressed: the budget there holds ~20 Home rows as they are. SB_TEXC=1 / 0 decide otherwise. */
+static int etc_wanted(void) {
+  const char *ev = getenv("SB_TEXC");
+  if (ev && (!strcmp(ev, "0") || !strcmp(ev, "1")))
+    return ev[0] == '1';
+#if SB_WEBOS
+  if (plat_mem_total_mb() > 2560)
+    return 0;
+#endif
+  return SB_TEX_COMPRESS;
+}
 static void etc_detect(void) {
   etcCaps = 0;
-  const char *ev = getenv("SB_TEXC");
-  if (SB_TEX_COMPRESS ? (ev && !strcmp(ev, "0")) : !(ev && !strcmp(ev, "1")))
+  if (!etc_wanted())
     goto done;
   const char *ver = (const char *)glGetString(GL_VERSION);
   const char *ext = (const char *)glGetString(GL_EXTENSIONS);
@@ -1308,7 +1356,6 @@ static struct {
   GLuint tex;
   Uint32 t0;
 } fades[FADE_N];
-static int fadeOff; /* fadeOff: drawing into an offscreen picture (a bake must not keep a half-faded image) */
 void gfx_tex_fade_in(GLuint t) {
   if (!t)
     return;
@@ -1316,8 +1363,8 @@ void gfx_tex_fade_in(GLuint t) {
   fades[t % FADE_N].t0 = SDL_GetTicks();
 }
 float gfx_tex_fade(GLuint t) {
-  if (!t || fadeOff)
-    return 1;
+  if (!t || tgtOn)
+    return 1; /* (drawing into an offscreen picture: a bake must not keep a half-faded image) */
   unsigned i = t % FADE_N;
   if (fades[i].tex != t)
     return 1;
@@ -1439,6 +1486,21 @@ void gfx_alpha_tex(GLuint tex, float x, float y, float w, float h, uint32_t c) {
 }
 
 /* ---- offscreen pictures ------------------------------------------------------------------- */
+/* each open target keeps what it took over (the screen, or the target it was begun in) and gives it back at its end:
+   a picture of the controls (player.c hand_snap) holds the subtitles' own layer, a glass sheet's capture the backdrop's
+   bake. With one slot (#298), the inner end gave the screen the outer target's 1280x720 until the app was restarted */
+#define TGT_MAX 8
+typedef struct {
+  GLuint fbo; /* the target this entry opened */
+  int surfW, surfH, nclip, nopac, noff, nsc;
+  float scl, curOpac, curOx, curOy, curSx, curSy, curSox, curSoy;
+  Clip curClip, clips[16];
+  float opac[16], offx[16], offy[16], scx[16], scy[16], sox[16], soy[16], scOx[16], scOy[16];
+} TgtSaved;
+static TgtSaved saved[TGT_MAX];
+static GLuint bound_fbo(void) {
+  return tgtOn ? saved[tgtOn - 1].fbo : screenFbo;
+}
 int gfx_target_create(GfxTarget *t, int w, int h) {
   memset(t, 0, sizeof *t);
   glGenTextures(1, &t->tex);
@@ -1453,7 +1515,7 @@ int gfx_target_create(GfxTarget *t, int w, int h) {
   glBindFramebuffer(GL_FRAMEBUFFER, t->fbo);
   glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, t->tex, 0);
   int ok = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
-  glBindFramebuffer(GL_FRAMEBUFFER, screenFbo);
+  glBindFramebuffer(GL_FRAMEBUFFER, bound_fbo()); /* (made inside an open target: drawing goes on into it) */
   if (curTex == t->tex)
     curTex = 0;
   if (!ok) {
@@ -1472,16 +1534,10 @@ void gfx_target_free(GfxTarget *t) {
     gfx_tex_free(t->tex);
   memset(t, 0, sizeof *t);
 }
-static struct {
-  int on, surfW, surfH, nclip, nopac, noff, nsc;
-  float scl, curOpac, curOx, curOy, curSx, curSy, curSox, curSoy;
-  Clip curClip, clips[16];
-  float opac[16], offx[16], offy[16], scx[16], scy[16], sox[16], soy[16], scOx[16], scOy[16];
-} saved;
 /* a blur pass: src (a target's texture, w x h texels) drawn over the whole of dst, blurred along one axis; spread
    scales the step (1 = adjacent texels) */
-void gfx_blur_pass(GfxTarget *dst, GLuint src, int w, int h, int vertical, float spread) {
-  gfx_target_begin(dst, 0);
+int gfx_blur_pass(GfxTarget *dst, GLuint src, int w, int h, int vertical, float spread) {
+  int ok = gfx_target_begin(dst, 0);
   float dx = vertical ? 0 : spread / (float)w, dy = vertical ? spread / (float)h : 0,
         LH = dst->h * SB_W / (float)dst->w;
   if (P_BLUR != curProg || src != curTex || nvtx + 6 > MAX_VTX) {
@@ -1502,15 +1558,23 @@ void gfx_blur_pass(GfxTarget *dst, GLuint src, int w, int h, int vertical, float
   q[4] = e;
   q[5] = d;
   gfx_target_end();
+  return ok;
 }
 int gfx_mid_switches(void) {
   int n = midSwitch;
   midSwitch = 0;
   return n;
 }
-void gfx_target_begin(GfxTarget *t, uint32_t c) {
+int gfx_target_begin(GfxTarget *t, uint32_t c) {
   gfx_flush();
-  if (scrDirty) {
+  if (tgtRefused || tgtOn == TGT_MAX) {
+    static int told;
+    if (!told++)
+      fprintf(stderr, "[gfx] offscreen target %dx%d not begun: %d already open\n", t->w, t->h, tgtOn);
+    tgtRefused++;
+    return 0;
+  }
+  if (!tgtOn && scrDirty) {
     midSwitch++;
     static int midLog = -1;
     if (midLog < 0)
@@ -1518,33 +1582,33 @@ void gfx_target_begin(GfxTarget *t, uint32_t c) {
     if (midLog)
       fprintf(stderr, "[mid] %ux%u at frame %u\n", t->w, t->h, frameCounter);
   }
-  tgtOn = 1;
-  saved.on = 1;
-  saved.surfW = surfW;
-  saved.surfH = surfH;
-  saved.scl = scl;
-  saved.nclip = nclip;
-  saved.nopac = nopac;
-  saved.noff = noff;
-  saved.nsc = nsc;
-  saved.curOpac = curOpac;
-  saved.curOx = curOx;
-  saved.curOy = curOy;
-  saved.curSx = curSx;
-  saved.curSy = curSy;
-  saved.curSox = curSox;
-  saved.curSoy = curSoy;
-  saved.curClip = curClip;
-  memcpy(saved.clips, clips, sizeof clips);
-  memcpy(saved.opac, opac, sizeof opac);
-  memcpy(saved.offx, offx, sizeof offx);
-  memcpy(saved.offy, offy, sizeof offy);
-  memcpy(saved.scx, scx, sizeof scx);
-  memcpy(saved.scy, scy, sizeof scy);
-  memcpy(saved.sox, sox, sizeof sox);
-  memcpy(saved.soy, soy, sizeof soy);
-  memcpy(saved.scOx, scOx, sizeof scOx);
-  memcpy(saved.scOy, scOy, sizeof scOy);
+  TgtSaved *s = &saved[tgtOn++];
+  s->fbo = t->fbo;
+  s->surfW = surfW;
+  s->surfH = surfH;
+  s->scl = scl;
+  s->nclip = nclip;
+  s->nopac = nopac;
+  s->noff = noff;
+  s->nsc = nsc;
+  s->curOpac = curOpac;
+  s->curOx = curOx;
+  s->curOy = curOy;
+  s->curSx = curSx;
+  s->curSy = curSy;
+  s->curSox = curSox;
+  s->curSoy = curSoy;
+  s->curClip = curClip;
+  memcpy(s->clips, clips, sizeof clips);
+  memcpy(s->opac, opac, sizeof opac);
+  memcpy(s->offx, offx, sizeof offx);
+  memcpy(s->offy, offy, sizeof offy);
+  memcpy(s->scx, scx, sizeof scx);
+  memcpy(s->scy, scy, sizeof scy);
+  memcpy(s->sox, sox, sizeof sox);
+  memcpy(s->soy, soy, sizeof soy);
+  memcpy(s->scOx, scOx, sizeof scOx);
+  memcpy(s->scOy, scOy, sizeof scOy);
   nclip = 0;
   nopac = 0;
   noff = 0;
@@ -1553,7 +1617,6 @@ void gfx_target_begin(GfxTarget *t, uint32_t c) {
   curOx = curOy = 0;
   curSx = curSy = 1;
   curSox = curSoy = 0;
-  fadeOff = 1;
   glBindFramebuffer(GL_FRAMEBUFFER, t->fbo);
   surfW = t->w;
   surfH = t->h;
@@ -1562,44 +1625,50 @@ void gfx_target_begin(GfxTarget *t, uint32_t c) {
   glDisable(GL_SCISSOR_TEST);
   glClearColor(((c >> 16) & 255) / 255.0f, ((c >> 8) & 255) / 255.0f, (c & 255) / 255.0f, ((c >> 24) & 255) / 255.0f);
   glClear(GL_COLOR_BUFFER_BIT);
+  return 1;
 }
 int gfx_in_target(void) {
-  return saved.on;
+  return tgtOn > 0;
 }
 void gfx_target_end(void) {
-  if (!saved.on)
-    return;
   gfx_flush();
-  saved.on = 0;
-  tgtOn = 0;
-  fadeOff = 0;
-  glBindFramebuffer(GL_FRAMEBUFFER, screenFbo);
-  surfW = saved.surfW;
-  surfH = saved.surfH;
-  scl = saved.scl;
-  glViewport(vpX, vpY, surfW, surfH);
-  nclip = saved.nclip;
-  nopac = saved.nopac;
-  noff = saved.noff;
-  nsc = saved.nsc;
-  curOpac = saved.curOpac;
-  curOx = saved.curOx;
-  curOy = saved.curOy;
-  curSx = saved.curSx;
-  curSy = saved.curSy;
-  curSox = saved.curSox;
-  curSoy = saved.curSoy;
-  curClip = saved.curClip;
-  memcpy(clips, saved.clips, sizeof clips);
-  memcpy(opac, saved.opac, sizeof opac);
-  memcpy(offx, saved.offx, sizeof offx);
-  memcpy(offy, saved.offy, sizeof offy);
-  memcpy(scx, saved.scx, sizeof scx);
-  memcpy(scy, saved.scy, sizeof scy);
-  memcpy(sox, saved.sox, sizeof sox);
-  memcpy(soy, saved.soy, sizeof soy);
-  memcpy(scOx, saved.scOx, sizeof scOx);
-  memcpy(scOy, saved.scOy, sizeof scOy);
+  if (tgtRefused) {
+    tgtRefused--;
+    return;
+  }
+  if (!tgtOn)
+    return;
+  TgtSaved *s = &saved[--tgtOn];
+  glBindFramebuffer(GL_FRAMEBUFFER, bound_fbo());
+  surfW = s->surfW;
+  surfH = s->surfH;
+  scl = s->scl;
+  if (tgtOn)
+    glViewport(0, 0, surfW, surfH);
+  else
+    glViewport(vpX, vpY, vpW, vpH);
+  nclip = s->nclip;
+  nopac = s->nopac;
+  noff = s->noff;
+  nsc = s->nsc;
+  curOpac = s->curOpac;
+  curOx = s->curOx;
+  curOy = s->curOy;
+  curSx = s->curSx;
+  curSy = s->curSy;
+  curSox = s->curSox;
+  curSoy = s->curSoy;
+  curClip = s->curClip;
+  memcpy(clips, s->clips, sizeof clips);
+  memcpy(opac, s->opac, sizeof opac);
+  memcpy(offx, s->offx, sizeof offx);
+  memcpy(offy, s->offy, sizeof offy);
+  memcpy(scx, s->scx, sizeof scx);
+  memcpy(scy, s->scy, sizeof scy);
+  memcpy(sox, s->sox, sizeof sox);
+  memcpy(soy, s->soy, sizeof soy);
+  memcpy(scOx, s->scOx, sizeof scOx);
+  memcpy(scOy, s->scOy, sizeof scOy);
   apply_clip();
 }
 int gfx_layer_begin(GfxLayer *l, unsigned sig) {
@@ -1616,11 +1685,14 @@ int gfx_layer_begin(GfxLayer *l, unsigned sig) {
     return l->open = -1;
   if (l->sig == sig && sig)
     return l->open = 0;
+  if (!gfx_target_begin(&l->t, 0)) {
+    gfx_target_end();
+    return l->open = -1; /* (drawn straight; the picture keeps what it held) */
+  }
   l->sig = sig;
-  gfx_target_begin(&l->t, 0);
   return l->open = 1;
 }
-void gfx_layer_end(GfxLayer *l, float alpha) {
+void gfx_layer_end(GfxLayer *l, float alpha, float x, float y) {
   if (l->open == -1) {
     l->open = 0;
     return;
@@ -1635,7 +1707,7 @@ void gfx_layer_end(GfxLayer *l, float alpha) {
   int g = (int)(alpha * 255 + .5f), k = (int)(alpha * curOpac * 255 + .5f);
   gfx_flush();
   glBlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-  gfx_image(l->t.tex, 0, 0, SB_W, SB_H, 0, RGBA(k, k, k, g), 0, 1, 1, 0);
+  gfx_image(l->t.tex, x, y, SB_W, SB_H, 0, RGBA(k, k, k, g), 0, 1, 1, 0);
   gfx_flush();
   glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
 }

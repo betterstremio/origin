@@ -18,6 +18,7 @@ void board_cw_stale(void); /* Up next changed: Continue Watching is built again 
 void board_kinds_stale(void); /* Home's catalogues changed: Shows and Movies rebuild */
 void board_rebuild(void); /* the board on screen reloads its rows in place, focus kept */
 int board_is_live(void); /* the page is the Live TV tab's (board type 5) */
+void board_live_changed(void); /* the Live TV tab's rows are made again (Settings' choice of its addon) */
 int board_disc_type(void); /* 0 Discover (phones), 1 Shows, 2 Movies, 3 Catalogue, 4 Anime */
 void board_anime_off(void); /* the Anime tab went off: its rows and what its page keeps are let go */
 void board_anime_changed(void); /* typed tabs and Catalogue need the new anime preference */
@@ -25,6 +26,7 @@ void board_disc_type_set(int t); /* (a change: it builds afresh the next time it
 int board_spot_up(void);
 float board_open_wait(void); /* how much longer than its quickest the focused cinematic card waits to open */
 int board_on_billboard(void); /* the focus is on Home's cinematic billboard */
+int board_channel_step(const char *id, int step, Item *out); /* Channel + / -: the next channel in its row */
 int board_slides_on(void); /* the page's spotlight is set to turn by itself (a slide is coming) */
 #if SB_PRECISE_POINTER_NAV
 int board_wheel_row(float x, float y);

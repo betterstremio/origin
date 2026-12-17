@@ -1,0 +1,12 @@
+{
+ "Debrid, Direct, P2P": "Debrid، مباشر، P2P",
+ "Direct, Debrid, P2P": "مباشر، Debrid، P2P",
+ "Debrid, P2P, Direct": "Debrid، P2P، مباشر",
+ "Direct, P2P, Debrid": "مباشر، P2P، Debrid",
+ "P2P, Debrid, Direct": "P2P، Debrid، مباشر",
+ "P2P, Direct, Debrid": "P2P، مباشر، Debrid",
+ "Debrid, Direct, never P2P": "Debrid، مباشر، دون P2P",
+ "Direct, Debrid, never P2P": "مباشر، Debrid، دون P2P",
+ "stream types: {order}": "أنواع البث: {order}",
+ "The order Autoplay prefers Debrid, Direct and P2P streams in. Never P2P keeps P2P out of autoplay, not out of the list": "الترتيب الذي يفضّله التشغيل التلقائي لبثوث Debrid والمباشر وP2P. «دون P2P» يُبقي P2P خارج التشغيل التلقائي لا خارج القائمة"
+}

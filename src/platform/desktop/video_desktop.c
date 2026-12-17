@@ -178,7 +178,9 @@ void video_select_audio(int idx) {
   cur = idx;
 }
 int video_text_tracks(VidTrack *out, int max) {
-  if (!getenv("SB_VID_SUBS") || !live || max < 2)
+  if (!getenv("SB_VID_SUBS"))
+    return VID_TEXT_TRACKS_UNSUPPORTED;
+  if (!live || max < 2)
     return 0;
   memset(out, 0, 2 * sizeof *out);
   snprintf(out[0].lang, 16, "eng");

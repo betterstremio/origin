@@ -2,5 +2,8 @@
   "Tabs": "Separadores",
   "Choose which tabs to show": "Escolha os separadores a mostrar",
   "Shown when an addon offers a Live TV catalogue": "Aparece quando um addon oferece um catálogo de TV em direto",
-  "Accent colour, poster cards, card shine": "Cor de destaque, cartões de póster, brilho dos cartões"
+  "Accent colour, poster cards, card shine": "Cor de destaque, cartões de póster, brilho dos cartões",
+  "Live TV addon": "Addon de TV em direto",
+  "All addons": "Todos os addons",
+  "Which addon's channels the Live TV tab shows, with all its categories": "De que addon o separador TV em direto mostra os canais, com todas as suas categorias"
 }
