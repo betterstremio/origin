@@ -413,7 +413,7 @@ static struct {
   double seekTxtUntil;
   struct {
     double at;
-    int down, longPress, active, pausedAtDown;
+    int down, longPress, active, pausedAtDown, play; /* play: the remote's own Play key (a tap plays, never pauses) */
   } playHold;
   Mo playHoldA;
   /* the focus pill under the buttons and its name */
@@ -652,7 +652,7 @@ static void ph_chip_show(void);
 static void hide_osd(void);
 static void render_tray(int fresh);
 static void tray_origin(void);
-static int play_hold_key(int down);
+static int play_hold_key(int down, int play);
 static void play_hold_tick(void);
 static double now_(void) {
   return app_now();
@@ -5821,8 +5821,8 @@ void player_key(int k, int down) {
   if (!P.open)
     return;
   if (!down) {
-    if (k == K_PLAYPAUSE)
-      play_hold_key(0);
+    if (k == K_PLAYPAUSE || k == K_PLAY)
+      play_hold_key(0, 0);
     return;
   }
   app_touch();
@@ -5831,6 +5831,18 @@ void player_key(int k, int down) {
     ss_exit();
     return;
   } /* the key that wakes the screensaver does nothing else */
+  if ((k == K_CH_UP || k == K_CH_DOWN) && !strcmp(P.type, "tv") && !P.closing) {
+    /* Channel + / -: the next or previous channel of the row it was picked from, its best source, as a TV zaps (also
+       while this one loads or has failed) */
+    Item it;
+    if (board_channel_step(P.id, k == K_CH_UP ? 1 : -1, &it)) {
+      char id[sizeof it.id];
+      snprintf(id, sizeof id, "%s", it.id);
+      fprintf(stderr, "[player] channel %s: %s\n", k == K_CH_UP ? "up" : "down", id);
+      player_choose_best("tv", id, id);
+    }
+    return;
+  }
   if (P.failed && P.canNext && k == K_OK) {
     try_next();
     return;
@@ -5845,7 +5857,7 @@ void player_key(int k, int down) {
     return;
   } /* the art is up (resolving): only Back does anything */
   P.hvOn = 0;
-  if (k == K_PLAYPAUSE && play_hold_key(1))
+  if ((k == K_PLAYPAUSE || k == K_PLAY) && play_hold_key(1, k == K_PLAY))
     return;
   if (P.mode == 4 && (k == K_PLAY || k == K_PAUSE || k == K_PLAYPAUSE)) {
     if (k == K_PLAYPAUSE || (k == K_PLAY) == paused())
@@ -8102,8 +8114,11 @@ void player_tick(float dt) {
       P.skOn = 0;
       P.skm = 0;
     }
-    if (P.mode == 1 && now_() >= P.hideAt && !paused() && P.seekT < 0 && !P.menu && !P.scrub)
+    if (P.mode == 1 && now_() >= P.hideAt && !paused() && P.seekT < 0 && !P.menu && !P.scrub) {
       hide_osd();
+      if (SB_WEBOS)
+        app_pointer_rest();
+    }
     if (vs == VID_PLAYING && now_() - P.lastSave >= 10) {
       save_progress(0);
       if (dur() > 0 && video_time() / dur() > 0.95 && r81_place_sure())
@@ -8550,7 +8565,7 @@ static void sub_layer_end(const SubStyle *st, int r) {
     return;
   if (r < 0)
     gfx_opacity_pop();
-  gfx_layer_end(&subLayer, st->op);
+  gfx_layer_end(&subLayer, st->op, 0, 0);
 }
 /* the cue list's index, made once per list: whether it runs in start order, and the latest end so far at each cue */
 typedef struct {
@@ -10569,14 +10584,18 @@ static int play_hold_valid(void) {
   return P.open && !P.closing && P.started && P.live && !P.failed && state != VID_ENDED && state != VID_ERROR &&
          !strcmp(store_get("holdToBoost", "false"), "true") && (state == VID_PAUSED) == P.playHold.pausedAtDown;
 }
-static int play_hold_key(int down) {
+static int play_hold_key(int down, int play) {
   if (!down) {
     if (!P.playHold.down)
       return 0;
     int tap = !P.playHold.longPress && now_() - P.playHold.at < PLAY_HOLD_S && play_hold_valid();
+    int playKey = P.playHold.play;
     player_key_cancel();
     if (tap) {
-      toggle();
+      if (!playKey)
+        toggle();
+      else if (paused())
+        video_play(); /* (Play on a playing film: only the controls) */
       if (P.mode != 4)
         show_osd(1);
     }
@@ -10590,6 +10609,7 @@ static int play_hold_key(int down) {
     P.playHold.down = 1;
     P.playHold.at = now_();
     P.playHold.pausedAtDown = paused();
+    P.playHold.play = play;
   }
   return 1;
 }

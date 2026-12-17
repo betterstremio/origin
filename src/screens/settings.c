@@ -104,8 +104,8 @@ typedef struct {
   int out;
 } Cat;
 static const Opt OO[] = { { "true", "On" }, { "false", "Off" } };
-static int motion_reduced(void) { /* Appearance > Reduce motion */
-  return !strcmp(store_get("reduceMotion", "false"), "true");
+static int motion_reduced(void) { /* Appearance > Reduce motion (unset: the system's own setting) */
+  return app_motion_reduced();
 }
 static const Opt SHOWO[] = { { "all", "All" }, { "mine", "My languages" } };
 static const Opt ONLYO[] = { { "all", "Off" } }; /* Sources in these languages only: off, or the languages ticked */
@@ -377,7 +377,7 @@ static Setting prefBase[PB_N], prefS[PB_N], autoBase[AB_N], autoS[AB_N];
 #define MAXROWS MAX_ADDON_ROWS
 /* one array per line: a change to one array's size touches only its own line, so pull requests that each add a row to a
    different category do not conflict here */
-static Setting playBase[14], playS[14];
+static Setting playBase[15], playS[15];
 static Setting subsS[15];
 static Setting audS[3];
 static Setting lookS[7];
@@ -1125,6 +1125,10 @@ static void play_layout(void) {
       playS[n++] = playBase[8]; /* skip intro by itself: beside the next episode's */
     if (i == 2 && video_rate_supported())
       playS[n++] = playBase[13];
+#if defined(__ANDROID__)
+    if (i == 2 && !form_touch())
+      playS[n++] = playBase[14]; /* match the frame rate: Android TV only (a phone's screen does not switch) */
+#endif
 #if SB_WINDOWED
     if (i == 2)
       playS[n++] = playBase[9]; /* buffer ahead: a desktop's player (the TVs' players keep their own) */
@@ -1291,6 +1295,8 @@ static void build(void) {
   set_s(&playBase[9], "bufferAhead", "Buffer ahead",
         "How much of the film is loaded ahead. Longer uses up to 1 or 2 GB of memory", BUFA, 3, "0");
   set_s(&playBase[2], "aspectMode", "Picture size", "Original, fill the screen or zoom", ASPECT, 3, "fit");
+  set_s(&playBase[14], "matchFrameRate", "Match the film's frame rate",
+        "The TV switches to the film's refresh rate; the screen goes black for a moment", OO, 2, "false");
   set_s(&playBase[13], "holdToBoost", "Hold Play/Pause for 2x",
         "Hold while playing; release to restore the previous speed", OO, 2, "false");
   set_s(&playBase[3], "bgTrailer", "Background trailers", "A trailer plays in the focused card after a few seconds", OO,
@@ -1481,6 +1487,8 @@ static const char *cur_val(const Setting *o) {
     return best_switch_on() ? "true" : "false"; /* (what Play uses: unset or "" is the platform's default) */
   if (!strcmp(o->k, "posterShine") && motion_reduced())
     return "false"; /* (Reduce motion stops it, whatever the switch held) */
+  if (!strcmp(o->k, "reduceMotion"))
+    return motion_reduced() ? "true" : "false"; /* (never set: what the system says) */
   const char *v = store_get(o->k, o->d);
   return o == &lookS[0] && !strcmp(v, "duo") ? "adaptive" : v;
 }
@@ -1870,6 +1878,8 @@ static void set_val(Setting *o, const char *v, int dir) {
   store_set(o->k, v);
   S.dirty = 1;
   tabs_changed(o->k);
+  if (!strcmp(o->k, "reduceMotion") && !strcmp(v, app_system_motion_reduced() ? "true" : "false"))
+    store_set("reduceMotion", NULL); /* (the same as the system's: it follows the system again) */
   if (!strcmp(o->k, "reduceMotion"))
     for (int i = 0; i < (int)(sizeof lookS / sizeof *lookS); i++)
       if (!strcmp(lookS[i].k, "posterShine"))
@@ -2810,11 +2820,8 @@ static void preview_subs(float x, float y, float w, float h) {
   }
   if (lr == -1)
     gfx_opacity_pop();
-  if (lr >= 0) {
-    gfx_offset_push(x, ty - 8);
-    gfx_layer_end(&subLayer, op);
-    gfx_offset_pop();
-  }
+  if (lr >= 0)
+    gfx_layer_end(&subLayer, op, x, ty - 8);
   gfx_offset_pop();
   gfx_opacity_pop();
   gfx_clip_pop();

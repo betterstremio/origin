@@ -37,6 +37,13 @@
 #define INK_ON RGB(0x14, 0x14, 0x14)
 
 enum { R_SET, R_LOGS, R_EXIT };
+/* the rows under the profiles: Settings, Share logs and Exit; not Exit where the app is never ended from inside
+   (SB_NO_SELF_QUIT: iOS and tvOS, where the system's Home and app switcher do that) */
+#if SB_NO_SELF_QUIT
+#define NROWS 2
+#else
+#define NROWS 3
+#endif
 static struct {
   int open, idx; /* idx: the focusable rows, top to bottom */
   Tween a; /* 0 closed .. 1 open */
@@ -67,7 +74,7 @@ static int profile_rows(int *at) {
 }
 static int count(void) {
   int at[MAXP];
-  return profile_rows(at) + 3;
+  return profile_rows(at) + NROWS;
 }
 static int row_of(int i) {
   int at[MAXP];
@@ -215,7 +222,7 @@ static void draw(void) {
   const char *lb[3] = { T("Settings"), T("Share logs"), T("Exit") };
   /* its size: the rows' words decide the width (never narrower than 380), their number the height */
   float tw = 0, upd = update_avail() ? 18 + text_width(T("Update available"), 20, 500, 0) : 0;
-  for (int i = 0; i < 3; i++) {
+  for (int i = 0; i < NROWS; i++) {
     float w = text_width(lb[i], 28, 500, 0) + (i == R_SET ? upd : 0);
     tw = w > tw ? w : tw;
   }
@@ -233,7 +240,7 @@ static void draw(void) {
     float w = text_width(sb_user_email(), 24, 400, 0);
     tw = w > tw ? (w > 520 ? 520 : w) : tw;
   }
-  float W = TXT_X - CARD_X + tw + 48, H = 2 * PAD + TOP_H + (np ? np - 1 : 0) * ROW_H + 3 * ROW_H;
+  float W = TXT_X - CARD_X + tw + 48, H = 2 * PAD + TOP_H + (np ? np - 1 : 0) * ROW_H + NROWS * ROW_H;
   W = W < 380 ? 380 : W;
   /* it grows out of the picture: from the picture's own box to its size, the rows fading in as it opens */
   float sw = PIC_D + 2 * (PIC_X - CARD_X), sh = PIC_D + 2 * (56 - PIC_D / 2 - CARD_Y);
@@ -258,7 +265,7 @@ static void draw(void) {
     hts[n++] = i ? ROW_H : TOP_H;
     y += i ? ROW_H : TOP_H;
   }
-  for (int i = 0; i < 3; i++) {
+  for (int i = 0; i < NROWS; i++) {
     rows[n] = y;
     hts[n++] = ROW_H;
     y += ROW_H;
