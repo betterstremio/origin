@@ -187,7 +187,12 @@ fribidi_cap_rtl_to_unicode (
       ch = s[i];
       if (ch == '_')
 	{
-	  switch (ch = s[++i])
+	  if (++i >= len)
+	    {
+	      us[j++] = '_';
+	      break;
+	    }
+	  switch (ch = s[i])
 	    {
 	    case '>':
 	      us[j++] = FRIBIDI_CHAR_LRM;
@@ -233,10 +238,11 @@ fribidi_cap_rtl_to_unicode (
 	}
       else
       {
-        if ((int)s[i] < 0)
+        unsigned char c = (unsigned char) s[i];
+        if (c >= 0x80)
           us[j++] = '?';
         else
-          us[j++] = caprtl_to_unicode[(int) s[i]];
+          us[j++] = caprtl_to_unicode[c];
       }
     }
 
