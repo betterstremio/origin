@@ -19,5 +19,6 @@
 /src/core/store.* @betterstremio
 /src/core/applog.* @betterstremio
 /src/core/logseal.* @betterstremio
+/src/core/logkeys.* @betterstremio
 /src/screens/login.* @betterstremio
 /src/platform/ @betterstremio

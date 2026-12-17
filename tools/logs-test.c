@@ -5,7 +5,7 @@
      logs-test pbkdf2 PW SALT ROUNDS LEN     text in, hex out
      logs-test scrub line|share IN OUT       scrubs IN (one entry per NUL-separated record) into OUT
      logs-test ecdh PRIV PUB                 P-256 shared secret (hex in: 32-byte key, 65-byte point)
-     logs-test seal CODE PUBB64 IN OUT       seals IN as the TV does, to that public key
+     logs-test seal CODE PUBB64[,PUBB64..] IN OUT   seals IN as the TV does, to those public keys
    Built and run by tools/logs-check.sh. */
 #include "core/logseal.h"
 #include "sbcrypto.h"
@@ -197,24 +197,19 @@ int main(int argc, char **argv) {
     return 0;
   }
   if (argc == 6 && !strcmp(argv[1], "seal")) {
-    size_t n, pl = 0;
+    size_t n, np = 0;
     char *in = slurp(argv[4], &n);
-    unsigned char pub[65];
-    static const char A[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    uint32_t v = 0;
-    int bits = 0;
-    for (const char *q = argv[3]; *q && pl < 65; q++) {
-      const char *k = strchr(A, *q);
-      if (!k || *q == '=')
-        continue;
-      v = v << 6 | (uint32_t)(k - A);
-      bits += 6;
-      if (bits >= 8) {
-        bits -= 8;
-        pub[pl++] = (unsigned char)(v >> bits);
-      }
+    unsigned char pubs[LOGSEAL_MAX_RECIPIENTS][65];
+    for (char *q = argv[3]; q && *q && np < LOGSEAL_MAX_RECIPIENTS;) { /* comma-separated base64 keys */
+      char *c = strchr(q, ',');
+      if (c)
+        *c = 0;
+      if (logseal_unb64(q, pubs[np], 65) != 65)
+        return 1;
+      np++;
+      q = c ? c + 1 : NULL;
     }
-    char *s = logseal_seal(argv[2], pub, in, n);
+    char *s = logseal_seal(argv[2], (const unsigned char(*)[65])pubs, np, in, n);
     if (!s)
       return 1;
     FILE *o = fopen(argv[5], "wb");

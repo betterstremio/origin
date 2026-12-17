@@ -1980,6 +1980,10 @@ int main(int argc, char **argv) {
 #if SB_APPLE_MEM_WARNING || defined(__ANDROID__)
       warning = plat_mem_warning_take();
 #endif
+      int trimming = warning;
+#if defined(__ANDROID__)
+      trimming = trimming || plat_mem_trim_recent();
+#endif
       if (warning || SDL_GetTicks() - gAt >= 2000) {
         gAt = SDL_GetTicks();
         int rss, swp;
@@ -1994,7 +1998,7 @@ int main(int argc, char **argv) {
         }
         if (fr >= 0 && fr < 60 && lvl < 1)
           lvl = 1;
-        if (warning || (fr >= 0 && fr < 35))
+        if (trimming || (fr >= 0 && fr < 35))
           lvl = 2; /* (a 641 MB TV runs with 70-120 MB free on its own: only real shortage counts) */
         int film = player_open() && !player_page_under();
         if (lvl >= 2) {

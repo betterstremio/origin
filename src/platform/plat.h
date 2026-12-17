@@ -21,7 +21,7 @@ int plat_map_key(const SDL_KeyboardEvent *e);
 int plat_text_input(void);
 /* 1 while the system's keyboard is up (a field has the typing), 0 when it is not, -1 when the platform cannot say.
    Only where SB_NATIVE_KEYBOARD is set (tvOS, where the system closes its keyboard by itself and SDL goes on saying
-   that text input is active); elsewhere -1 */
+   that text input is active; Android TV, where an input method can go without a Back the app hears); elsewhere -1 */
 #if SB_NATIVE_KEYBOARD
 int plat_keyboard_shown(void);
 #else
