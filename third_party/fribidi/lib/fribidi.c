@@ -95,7 +95,10 @@ fribidi_remove_bidi_marks (
 	(!position_from_this_list) goto out;
       private_from_this = true;
       for (i = 0; i < len; i++)
-	position_from_this_list[positions_to_this[i]] = i;
+	position_from_this_list[i] = i;
+      for (i = 0; i < len; i++)
+	if (positions_to_this[i] >= 0 && positions_to_this[i] < len)
+	  position_from_this_list[positions_to_this[i]] = i;
     }
 
   for (i = 0; i < len; i++)
@@ -116,8 +119,9 @@ fribidi_remove_bidi_marks (
     {
       for (i = 0; i < len; i++)
 	positions_to_this[i] = -1;
-      for (i = 0; i < len; i++)
-	positions_to_this[position_from_this_list[i]] = i;
+      for (i = 0; i < j; i++)
+	if (position_from_this_list[i] >= 0 && position_from_this_list[i] < len)
+	  positions_to_this[position_from_this_list[i]] = i;
     }
 
   status = true;
@@ -132,7 +136,11 @@ out:
 
 /* Local array size, used for stack-based local arrays */
 #define LOCAL_LIST_SIZE 128
-static FriBidiFlags flags = FRIBIDI_FLAGS_DEFAULT | FRIBIDI_FLAGS_ARABIC;
+
+/* Defined in fribidi-deprecated.c; shared so that fribidi_set_mirroring()
+   and fribidi_set_reorder_nsm() affect fribidi_log2vis() as they did
+   before fribidi_log2vis() was undeprecated into this file. */
+extern FriBidiFlags _fribidi_legacy_api_flags;
 
 
 FRIBIDI_ENTRY FriBidiLevel
@@ -249,10 +257,12 @@ fribidi_log2vis (
         ar_props = local_ar_props;
       else
         ar_props = fribidi_malloc (len * sizeof ar_props[0]);
+      if (!ar_props)
+	goto out;
       fribidi_get_joining_types (str, len, ar_props);
       fribidi_join_arabic (bidi_types, len, embedding_levels, ar_props);
 
-      fribidi_shape (flags, embedding_levels, len, ar_props, visual_str);
+      fribidi_shape (_fribidi_legacy_api_flags, embedding_levels, len, ar_props, visual_str);
     }
 
   /* line breaking goes here, but we assume one line in this function */
@@ -260,7 +270,7 @@ fribidi_log2vis (
   /* and this should be called once per line, but again, we assume one
    * line in this deprecated function */
   status =
-    fribidi_reorder_line (flags, bidi_types, len, 0, *pbase_dir,
+    fribidi_reorder_line (_fribidi_legacy_api_flags, bidi_types, len, 0, *pbase_dir,
 			  embedding_levels, visual_str,
 			  positions_V_to_L);
 
