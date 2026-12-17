@@ -659,7 +659,9 @@ static void toast_draw(void) {
 static double exitAt = -10;
 #endif
 void exit_ask(void) {
-#if !SB_MAC_UI /* a Mac app never quits on Escape or Back (Command+Q does) */
+#if SB_NO_SELF_QUIT && !SB_REMOTE_PAD
+  return; /* iOS: an app is left with the Home gesture, never ended by itself */
+#elif !SB_MAC_UI /* a Mac app never quits on Escape or Back (Command+Q does) */
   if (NOW - exitAt < 2.5) {
     app_quit();
     return;
@@ -668,6 +670,22 @@ void exit_ask(void) {
   toast(T("Press again to exit"), 2500, "\001back");
 #endif
 }
+#if SB_REMOTE_PAD && SB_NO_SELF_QUIT
+/* tvOS: 1 when Back now would leave the app: the second Back of "Press again to exit" at Home's top bar, Back on the
+   sign-in, or on a locked profile's "Who's watching?" at the start. remote_tvos.m then hands the remote's Menu press to
+   the system, which shows the Apple TV's Home screen and keeps the app suspended, instead of the app ending itself */
+int app_back_leaves(void) {
+  if (form_touch() || saver_on() || player_open() || topNav.want >= 0)
+    return 0;
+  if (profiles_back_leaves())
+    return 1;
+  if (app_overlay)
+    return 0;
+  if (SCR == SCR_LOGIN)
+    return login_back_leaves();
+  return SCR == SCR_HOME && topNav.active && NOW - exitAt < 2.5;
+}
+#endif
 
 /* ---- the clock ---- */
 static char clockTxt[8], clockOld[8];
