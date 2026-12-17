@@ -87,7 +87,7 @@ build)
     cp "$D/${APPID}_${V}_android.apk" "$D/${APPID}_${V}_android-phone-beta.apk"
     cert="${ANDROID_CERT_SHA256:-$(tr -d '[:space:]' < "$ROOT/packaging/android/release-cert.sha256")}"
     for f in "$D"/*.apk; do
-      got="$("${ANDROID_HOME:-$HOME/android-sdk}/build-tools/35.0.0/apksigner" verify --print-certs "$f" | grep -m1 'SHA-256' | sed 's/.*: //')"
+      got="$("${ANDROID_HOME:-$HOME/android-sdk}/build-tools/37.0.0/apksigner" verify --print-certs "$f" | grep -m1 'SHA-256' | sed 's/.*: //')"
       [ "$got" = "$cert" ] || die "$(basename "$f") is signed with another certificate: updates would not install over it"
     done
     for f in "$D"/*.apk; do   # the P2P engine of every CPU type the APK carries (the APK build only warns without it)
