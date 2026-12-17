@@ -23,7 +23,9 @@
 static char dir[1024], path[1100];
 static cJSON *root;
 static int dirty;
-static int cleanupPending;
+/* a sign-out's copies still to remove: 1 once state.json no longer has the key (a flush that failed leaves them, as the
+   .bak the next start would make from state.json would have the key anyway), tried every 5 s, 12 times at most */
+static int cleanupPending, cleanupTries;
 static Uint32 cleanupAt;
 static Uint32 dirtyAt;
 static pthread_mutex_t stateMu = PTHREAD_MUTEX_INITIALIZER;
@@ -237,7 +239,7 @@ static cJSON *mirror_restore(void) {
 #endif
 void store_init(const char *dataDir) {
   pthread_mutex_lock(&stateMu);
-  cleanupPending = 0;
+  cleanupPending = cleanupTries = 0;
   statePersisted = ++stateGeneration; /* retire snapshots belonging to the previous store */
   report_state(stateGeneration, 1);
   saveWait = SAVE_WAIT_MS;
@@ -430,7 +432,8 @@ typedef struct {
 static CIx *cix;
 static unsigned cixCap, cixN, cixUsed; /* slots, live entries, live + deleted */
 static pthread_mutex_t cixMu = PTHREAD_MUTEX_INITIALIZER;
-static int cixIncomplete; /* a missed insertion makes negative lookups unreliable */
+static int cixIncomplete; /* a missed insertion makes negative lookups unreliable (until a rescan, cix_rescan_tick) */
+static unsigned cixMisses; /* insertions missed so far (under cixMu) */
 static int cixReady; /* the scan at start is done */
 static int index_ready(void) {
   return __atomic_load_n(&cixReady, __ATOMIC_ACQUIRE) && !__atomic_load_n(&cixIncomplete, __ATOMIC_ACQUIRE);
@@ -494,6 +497,7 @@ static void cix_put(unsigned long long h1, unsigned h2, long mt) { /* the newer 
     if (fr >= 0)
       k = (unsigned)fr;
     else if (probes == cixCap) {
+      cixMisses++;
       __atomic_store_n(&cixIncomplete, 1, __ATOMIC_RELEASE);
       pthread_mutex_unlock(&cixMu);
       return;
@@ -504,8 +508,10 @@ static void cix_put(unsigned long long h1, unsigned h2, long mt) { /* the newer 
     cix[k].h2 = h2;
     cix[k].mt = mt;
     cixN++;
-  } else
+  } else {
+    cixMisses++;
     __atomic_store_n(&cixIncomplete, 1, __ATOMIC_RELEASE);
+  }
   pthread_mutex_unlock(&cixMu);
 }
 static void cix_del(unsigned long long h1, unsigned h2) {
@@ -770,8 +776,11 @@ int store_flush(void) {
     pthread_mutex_lock(&stateMu);
     int current = statePersisted == stateGeneration;
     pthread_mutex_unlock(&stateMu);
-    if (current)
+    if (current) {
+      if (cleanupPending)
+        store_forget_copies();
       return 1;
+    }
   }
   if (noSave && set_aside())
     noSave = 0;
@@ -792,6 +801,8 @@ int store_flush(void) {
     dirty = 1; /* (still to save: the next flush tries again) */
   }
   free(t);
+  if (ok && cleanupPending)
+    store_forget_copies(); /* (a sign-out's copies, owed since state.json had the key) */
   return ok;
 }
 /* a sign-out: the old copies of state.json (.bak, .corrupt, .unreadable) still hold the account's sign-in key, so they
@@ -799,6 +810,7 @@ int store_flush(void) {
 int store_forget_copies(void) {
   cleanupPending = 0;
   cleanupAt = SDL_GetTicks();
+  cleanupTries++;
   static const char *const ext[] = { ".bak", ".corrupt", ".unreadable" };
   for (unsigned i = 0; i < sizeof ext / sizeof *ext; i++) {
     char p[1160];
@@ -806,20 +818,41 @@ int store_forget_copies(void) {
     if (remove(p) && errno != ENOENT)
       cleanupPending = 1;
   }
+  if (cleanupPending && cleanupTries >= 12) {
+    cleanupPending = 0;
+    fprintf(stderr, "[store] an old copy of the state could not be removed; left as it is\n");
+  }
   return !cleanupPending;
 }
+static int state_current(void) {
+  pthread_mutex_lock(&stateMu);
+  int current = !dirty && statePersisted == stateGeneration;
+  pthread_mutex_unlock(&stateMu);
+  return current;
+}
 int store_sign_out(void) {
-  int saved = store_flush();
-  /* Also remove stale recovery files when the main write needs a retry. */
-  return store_forget_copies() && saved;
+  cleanupTries = 0;
+  if (store_flush())
+    return store_forget_copies();
+  cleanupPending = 1; /* (removed once a later write has state.json without the key) */
+  cleanupAt = SDL_GetTicks();
+  return 0;
 }
 /* while running, the state is printed here and written by the writer thread (the file is a few hundred KB with a
    library); store_flush() at exit writes it at once */
 static void prune_retry(void);
+static void cix_rescan_tick(void);
 void store_pump(void) {
   prune_retry();
-  if (cleanupPending && SDL_GetTicks() - cleanupAt >= 5000)
-    store_forget_copies();
+  cix_rescan_tick();
+  if (cleanupPending && cleanupTries < 12 && SDL_GetTicks() - cleanupAt >= 5000) {
+    if (state_current())
+      store_forget_copies();
+    else { /* (after the 12th, only a flush that writes state.json removes them: the exit's) */
+      cleanupTries++;
+      cleanupAt = SDL_GetTicks();
+    }
+  }
   unsigned long long report = __atomic_load_n(&stateReport, __ATOMIC_RELAXED);
   if (report != handledReport) {
     handledReport = report;
@@ -1119,6 +1152,49 @@ static void *prune_run(void *a) {
   __atomic_store_n(&keptBytes, total, __ATOMIC_RELAXED);
   __atomic_store_n(&cixReady, 1, __ATOMIC_RELEASE);
   return NULL;
+}
+/* An index that missed an insertion (no memory to grow) is built again from the disk a minute later, off the drawing
+   thread, three times a run at most: lookups ask the disk meanwhile, and trust the index again once a whole scan went
+   in with no miss */
+static int cixRescans, cixRescanning;
+static Uint32 cixRescanAt;
+static void *cix_rescan(void *a) {
+  (void)a;
+  plat_thread_background(15);
+  pthread_mutex_lock(&cixMu);
+  unsigned misses = cixMisses;
+  free(cix); /* (a new table: the scan puts every file back) */
+  cix = NULL;
+  cixCap = cixN = cixUsed = 0;
+  pthread_mutex_unlock(&cixMu);
+  prune_dir(-1, 1);
+  pthread_mutex_lock(&cixMu);
+  int whole = cixMisses == misses;
+  if (whole)
+    __atomic_store_n(&cixIncomplete, 0, __ATOMIC_RELEASE);
+  pthread_mutex_unlock(&cixMu);
+  fprintf(stderr, "[cache] index built again: %s\n", whole ? "complete" : "still missing entries");
+  __atomic_store_n(&cixRescanning, 0, __ATOMIC_RELEASE);
+  return NULL;
+}
+static void cix_rescan_tick(void) { /* store_pump */
+  if (!__atomic_load_n(&cixIncomplete, __ATOMIC_ACQUIRE) || !__atomic_load_n(&cixReady, __ATOMIC_ACQUIRE) ||
+      __atomic_load_n(&cixRescanning, __ATOMIC_ACQUIRE) || cixRescans >= 3)
+    return;
+  if (!cixRescanAt) {
+    cixRescanAt = SDL_GetTicks() | 1;
+    return;
+  }
+  if (SDL_GetTicks() - cixRescanAt < 60000)
+    return;
+  cixRescanAt = 0;
+  cixRescans++;
+  __atomic_store_n(&cixRescanning, 1, __ATOMIC_RELEASE);
+  pthread_t t;
+  if (pthread_create(&t, NULL, cix_rescan, NULL))
+    __atomic_store_n(&cixRescanning, 0, __ATOMIC_RELEASE);
+  else
+    pthread_detach(t);
 }
 /* the scan's thread could not be made: store_pump tries again every 5 s, a few times (the scan walks the whole cache,
    too long for the drawing thread on a TV's flash); until it runs the cache has no index and lookups ask the disk */

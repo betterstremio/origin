@@ -1473,16 +1473,20 @@ static int bg_bake(BgLayer *l) {
     return l->bakedOk && !strcmp(l->bakedUrl, l->url); /* the picture is reloading: the last bake of it stays */
   int bw, bh;
   gfx_screen_target_size(BGW, BGH, &bw, &bh);
-  if (l->baked.fbo && (l->baked.w != bw || l->baked.h != bh))
+  if (l->baked.fbo && (l->baked.w != bw || l->baked.h != bh)) {
     gfx_target_free(&l->baked);
+    l->bakedOk = 0; /* (the last bake went with it) */
+  }
   if (!l->baked.fbo && !gfx_target_create(&l->baked, bw, bh)) {
     bgBakeBroken = 1;
     return 0;
   }
-  gfx_target_begin(&l->baked, PAGE);
+  int ok = gfx_target_begin(&l->baked, PAGE);
   bg_picture(l, 1);
   bg_shading(l->mode, 1);
   gfx_target_end();
+  if (!ok)
+    return 0; /* (begun inside too many other pictures: drawn straight now, made next time) */
   snprintf(l->bakedUrl, sizeof l->bakedUrl, "%s", l->url);
   l->bakedMode = l->mode;
   l->bakedRtl = app_rtl();
@@ -2357,6 +2361,14 @@ void app_pointer_system(int show) {
 static int text_taker(void) {
   return (app_overlay && app_overlay->text) || (!app_overlay && screens[SCR] && screens[SCR]->text);
 }
+/* Ignore the immediate cursor-show echo until the remote actually moves. */
+void app_pointer_rest(void) {
+  ptr_hide();
+  PTR.arrowHid = 1;
+  PTR.arrowAt = NOW;
+  PTR.anchor = 0;
+  plat_cursor_visible(0);
+}
 void app_key(int k, int down, int repeat) {
   if (k == K_ERASE) {
     if (text_taker() && !player_open()) {
@@ -2390,11 +2402,7 @@ void app_key(int k, int down, int repeat) {
     return;
   } /* the key that wakes the screensaver does nothing else */
   if (down && k >= K_LEFT && k <= K_DOWN) {
-    ptr_hide();
-    PTR.arrowHid = 1;
-    PTR.arrowAt = NOW;
-    PTR.anchor = 0;
-    plat_cursor_visible(0);
+    app_pointer_rest();
   } /* every arrow re-arms it, hidden or not; ptr_hide alone is the app's hover: the arrow on screen is the TV's */
   key_core(k, down, repeat);
 }

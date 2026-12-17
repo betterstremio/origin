@@ -1,17 +1,7 @@
 // Compares this build's log scrubbing and sealing with the web app's own code (the functions below are
 // copied from its helper unchanged): node tools/logs-check.js build/logs-test   (run by tools/logs-check.sh)
 var cp = require('child_process'), fs = require('fs'), os = require('os'), path = require('path'), crypto = require('crypto');
-var zlib = require('zlib'); /* the developer's opener, its decryption alone (the tool itself and the key stay private) */
-function open(code, page, privB64) { // page: base64 of SBL3 | one-time key (65) | iv (12) | tag (16) | sealed
-  code = String(code).toUpperCase().replace(/[^0-9A-Z]/g, '');
-  var b = Buffer.from(String(page).trim(), 'base64');
-  if (b.length < 97 || b.slice(0, 4).toString() !== 'SBL3') throw new Error('not a sealed log page');
-  var eph = b.slice(4, 69), ec = crypto.createECDH('prime256v1'); ec.setPrivateKey(Buffer.from(privB64, 'base64'));
-  var shared = ec.computeSecret(eph);
-  var key = crypto.createHash('sha256').update('stremioorigin-logs-v1|' + code + '|').update(eph).update(shared).digest();
-  var d = crypto.createDecipheriv('aes-256-gcm', key, b.slice(69, 81)); d.setAAD(Buffer.from('SBL3|' + code, 'utf8')); d.setAuthTag(b.slice(81, 97));
-  return zlib.gunzipSync(Buffer.concat([d.update(b.slice(97)), d.final()])).toString('utf8');
-}
+var open = require('./unseal-log.js').open; /* the reader contributors use (tools/unseal-log.js), given the key as bytes */
 var BIN = process.argv[2] || 'build/logs-test', fails = 0;
 function scrub(t) {
   return String(t || '').slice(0, 2000)
@@ -78,17 +68,17 @@ ok('p-256 shared secret vs node', run(['ecdh', other.getPrivateKey('hex'), dev.g
 var code = 'K7M2', text = lsScrub(lines.slice(0, 9).join('\n')) + '\n' + 'filler line\n'.repeat(3000);
 fs.writeFileSync(inF, text); run(['seal', code, dev.getPublicKey('base64'), inF, outF]);
 var page = fs.readFileSync(outF, 'utf8'), opened = '';
-try { opened = open(code, page, dev.getPrivateKey('base64')); } catch (e) { opened = 'ERROR ' + e.message; }
+try { opened = open(code, page, dev.getPrivateKey()); } catch (e) { opened = 'ERROR ' + e.message; }
 ok('sealed page opens (' + page.length + ' base64 chars)', opened === text);
 var big = ''; for (i = 0; i < 30000; i++) big += crypto.randomBytes(6).toString('hex') + ' line ' + i + '\n'; /* hardly compresses: only the newest part fits */
 fs.writeFileSync(inF, big); run(['seal', code, dev.getPublicKey('base64'), inF, outF]); page = fs.readFileSync(outF, 'utf8');
-try { opened = open(code, page, dev.getPrivateKey('base64')); } catch (e) { opened = ''; }
+try { opened = open(code, page, dev.getPrivateKey()); } catch (e) { opened = ''; }
 ok('a large bundle keeps its newest part', opened.length > 1000 && big.endsWith(opened) && page.length < 64000, page.length + ' chars, ' + opened.length + ' of ' + big.length + ' kept');
 var mixed = 'filler line\n'.repeat(200000); for (i = 0; i < 6000; i++) mixed += crypto.randomBytes(6).toString('hex') + ' line ' + i + '\n'; /* the old part compresses, the newest hardly: one estimate kept too much */
 fs.writeFileSync(inF, mixed); run(['seal', code, dev.getPublicKey('base64'), inF, outF]); page = fs.readFileSync(outF, 'utf8');
-try { opened = open(code, page, dev.getPrivateKey('base64')); } catch (e) { opened = ''; }
+try { opened = open(code, page, dev.getPrivateKey()); } catch (e) { opened = ''; }
 ok('an unevenly compressing bundle still fits the page', opened.length > 1000 && mixed.endsWith(opened) && page.length < 64000, page.length + ' chars, ' + opened.length + ' of ' + mixed.length + ' kept');
-var refused = false; try { open('K7M3', fs.readFileSync(outF, 'utf8'), dev.getPrivateKey('base64')); } catch (e) { refused = true; }
+var refused = false; try { open('K7M3', fs.readFileSync(outF, 'utf8'), dev.getPrivateKey()); } catch (e) { refused = true; }
 ok('another code does not open it', refused);
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(fails ? '\n' + fails + ' FAILED' : '\nall ok'); process.exit(fails ? 1 : 0);
