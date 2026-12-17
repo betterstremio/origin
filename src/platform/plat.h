@@ -37,7 +37,24 @@ enum { KB_TEXT, KB_SEARCH, KB_EMAIL, KB_NAME, KB_SECRET };
    types every field); elsewhere nothing */
 #if SB_UIKIT_KEYBOARD
 void plat_keyboard_field(const char *text, int kind);
+/* a password typed in the system's own secure field, in a dialog of its own (the dialog's title, the password so far,
+   its two buttons' words): 1 when it is up. plat_secret_poll then says 2 while it is, 1 with the text in out when Done
+   closed it, -1 when Cancel or Menu did, 0 when nothing was asked */
+int plat_secret_ask(const char *title, const char *current, const char *done, const char *cancel);
+int plat_secret_poll(char *out, size_t cap);
 #else
+static inline int plat_secret_ask(const char *title, const char *current, const char *done, const char *cancel) {
+  (void)title;
+  (void)current;
+  (void)done;
+  (void)cancel;
+  return 0;
+}
+static inline int plat_secret_poll(char *out, size_t cap) {
+  (void)out;
+  (void)cap;
+  return 0;
+}
 static inline void plat_keyboard_field(const char *text, int kind) {
   (void)text;
   (void)kind;

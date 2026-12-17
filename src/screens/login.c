@@ -34,6 +34,7 @@ static struct {
   int svc, polling, loadingProfiles,
       adding; /* svc: 0 Stremio, 1 Nuvio; adding: the other account waits, Back returns to it */
   int editing; /* OK on a field: typing goes in */
+  int asking; /* the password is being typed in the system's own secure dialog (plat_secret_ask) */
   char email[128], pass[128], err[256];
   char code[32], link[400], stat[256]; /* (a reason in the language: Russian's no-keys one is 222 bytes) */
   int qrOk, started;
@@ -364,6 +365,7 @@ static int field_start(void) {
   return 1;
 }
 #endif
+static int ask_password(void);
 static int edit(int cmd) {
 #if SB_MAC_UI
   if (!field_start())
@@ -379,7 +381,7 @@ int login_back_leaves(void) {
   return !L.done && !L.editing && !L.osk.open && !(L.adding && !L.loadingProfiles);
 }
 static int key(int k) {
-  if (L.done)
+  if (L.done || L.asking)
     return 1;
   if (form_touch() && L.editing && k == K_BACK) {
     L.editing = 0;
@@ -506,11 +508,11 @@ static int key(int k) {
   else if (k == K_UP)
     L.zone = L.zone > 0 ? L.zone - 1 : 0;
   else if (k == K_OK) {
+    if (L.zone == 1 && ask_password())
+      return 1; /* (iOS, tvOS: the system's secure field; elsewhere the drawn, masked keyboard or a computer's own) */
     if (L.zone < 2) {
       L.editing = 1;
-      if (nkb_on() && L.zone == 0)
-        /* the system's keyboard for the email (an iPhone can type on it); the password keeps the drawn, masked one
-           until SDL's field can be made secure */
+      if (nkb_on() && L.zone == 0) /* the system's keyboard for the email (an iPhone can type on it) */
         nkb_open(L.email, KB_EMAIL);
       else if (plat_text_input())
         SDL_StartTextInput();
@@ -535,7 +537,29 @@ static void text(const char *s) {
   } /* a keyboard's Backspace (or the selection) */
   tedit_insert(&L.te, f, 126, s);
 }
+/* the password in the system's secure dialog (iOS, tvOS: its dots, its AutoFill, an iPhone typing for an Apple TV) */
+static int ask_password(void) {
+  if (!plat_secret_ask(T("Password"), L.pass, T("Done"), T("Cancel")))
+    return 0;
+  L.zone = 1;
+  L.editing = 0;
+  L.asking = 1;
+  return 1;
+}
 static void tick(float dt) {
+  if (L.asking) {
+    char b[sizeof L.pass];
+    int r = plat_secret_poll(b, sizeof b);
+    if (r != 2) {
+      L.asking = 0;
+      if (r == 1) {
+        snprintf(L.pass, sizeof L.pass, "%s", b);
+        if (!form_touch())
+          L.zone = 2; /* Done: on to Sign in, as the drawn keyboard's Done goes */
+      }
+      memset(b, 0, sizeof b);
+    }
+  }
   if (L.editing && !L.osk.open && nkb_on() && !SDL_IsTextInputActive())
     L.editing = 0; /* the TV's keyboard went: the field is for OK again */
   timer_tick(&L.in, dt);
@@ -648,6 +672,8 @@ void login_backdrop_draw(void) {
 static void ph_field(int z, int b) {
   (void)b;
   if (L.done || L.loadingProfiles)
+    return;
+  if (z == 1 && ask_password())
     return;
   L.zone = z;
   L.editing = 1;
