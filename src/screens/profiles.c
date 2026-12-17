@@ -626,12 +626,12 @@ typedef struct {
 } KidTitle;
 static struct {
   KidTitle rows[80], playing;
-  int tab, count, checked, shown, index, ready, pending, editing, letter;
+  int tab, count, checked, shown, index, ready, pending, editing, letter, saveFailed;
   int visible[80];
   char query[32];
   unsigned generation, request;
   double deadline;
-} K;
+} K = { .index = -1 };
 static const char letters[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 <-";
 int kids_active(void) {
   return prof_local() && sp_kids_limit() >= 0;
@@ -653,6 +653,9 @@ static void kids_change(int id) {
     K.query[0] = 0;
     kids_reset();
     store_set("kidsLiveSetup", "false");
+    K.saveFailed = !store_flush();
+    if (leaving && K.saveFailed)
+      toast(T("Could not save profile changes"), 4000, NULL);
     if (leaving)
       app_go(SCR_HOME, NULL, 1);
   }
@@ -676,7 +679,7 @@ int kids_playable(const char *type, const char *id, const char *vid) {
   return kids_video_allowed(t->type, t->id, &t->certificate, sp_kids_limit(), sp_kids_live(), type, id, vid);
 }
 static void kids_add(const char *type, const char *id, const char *name, const char *vid) {
-  if (!*id || !*name || K.count >= 80 || strlen(id) >= sizeof K.rows[0].id)
+  if (!*id || !*name || K.count >= 80 || strlen(id) >= sizeof K.rows[0].id || strlen(vid) >= sizeof K.rows[0].vid)
     return;
   if (K.tab == KH_LIVE) {
     if (!sp_kids_live() || strcmp(type, "tv"))
@@ -767,11 +770,11 @@ void kids_tick(float dt) {
     tick(dt);
     return;
   }
-  if (K.tab != KH_LIVE && !tmdb_has_key())
+  K.playing.id[0] = 0; /* back in the browser: revoke the playback grant */
+  if (K.saveFailed || (K.tab != KH_LIVE && !tmdb_has_key()))
     return;
   if (!K.ready)
     kids_load();
-  K.playing.id[0] = 0; /* back in the browser: no outstanding playback grant */
   if (K.pending && app_now() > K.deadline) {
     K.pending = 0;
     ++K.checked;
@@ -790,6 +793,13 @@ void kids_tick(float dt) {
 void kids_key(int k) {
   if (P.open && P.onPin == kids_change) {
     key(k);
+    return;
+  }
+  if (K.saveFailed) {
+    if (k == K_OK)
+      K.saveFailed = !store_flush();
+    else if (k == K_BACK)
+      kids_request();
     return;
   }
   int step = k == K_RIGHT ? 1 : k == K_LEFT ? -1 : 0;
@@ -822,8 +832,12 @@ void kids_key(int k) {
     K.index++;
   else if (k == K_OK && K.index < 0 && K.tab == KH_SEARCH)
     K.editing = 1;
-  else if (k == K_OK && K.index >= 0 && K.index < K.shown) {
+  else if (k == K_OK && K.index >= 0 && K.index < K.shown && (K.tab == KH_LIVE || tmdb_has_key())) {
     K.playing = K.rows[K.visible[K.index]];
+    if (!kids_playable(K.playing.type, K.playing.id, K.playing.vid)) {
+      K.playing.id[0] = 0;
+      return;
+    }
     player_choose_best(K.playing.type, K.playing.id, K.playing.vid);
   }
 }
@@ -834,6 +848,11 @@ void kids_draw(void) {
     return;
   }
   char line[256];
+  if (K.saveFailed) {
+    text_draw(T("Kids mode could not be saved. OK to retry, Back for parent PIN."), SB_W / 2, SB_H / 2,
+              32, 600, WHITE_A(255), 0, SB_W - 160, ALIGN_CENTER);
+    return;
+  }
   snprintf(line, sizeof line, "Kids    ·    %s    ·    %d+     /     %s", prof_name(), sp_kids_limit(), T("Back: parent PIN"));
   text_draw(line, 80, 48, 30, 500, WHITE_A(190), 0, SB_W - 160, ALIGN_LEFT);
   snprintf(line, sizeof line, "‹   %s   ›    %s", T(kidTabs[K.tab]), K.tab == KH_SEARCH ? K.query : "");
