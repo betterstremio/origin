@@ -2726,7 +2726,12 @@ int app_away_take_leave(void) {
 void app_away_tick(void) {
   if (app_away_take_leave() || (app_away() && !awayHandled)) {
     player_key_cancel(); /* the player does not tick while away */
+#if SB_WINDOWED
+    int stream = 0; /* a desktop window minimised or hidden: the film plays on and is heard, as in a desktop player */
+    player_away_save(1); /* (its place is on the disk before the flush below, in case the app is ended while away) */
+#else
     int stream = player_away();
+#endif
     if (!store_flush()) /* the system may end an app in the back without a word: progress and settings are on the disk first */
       fprintf(stderr, "[life] away: the state could not be saved\n");
     btr_release();
@@ -2738,14 +2743,24 @@ void app_away_tick(void) {
     sound_quiet(1);
     awayHandled = 1;
     fprintf(stderr, "[life] away: trailer stopped/unloaded, stream %s, drawing disabled\n",
-            stream ? "paused" : "not playing");
+            stream          ? "paused"
+            : player_open() ? "left playing"
+                            : "not playing");
   }
-  if (app_away())
+  if (app_away()) {
+#if SB_WINDOWED
+    player_away_save(0);
+#endif
     return;
+  }
   if (awayHandled) {
     awayHandled = 0;
     sound_quiet(player_open());
+#if SB_WINDOWED
+    fprintf(stderr, "[life] back: one redraw on return\n");
+#else
     fprintf(stderr, "[life] back: one redraw on return; playback stays paused until Play\n");
+#endif
   }
 }
 
