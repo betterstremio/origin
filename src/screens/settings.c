@@ -378,7 +378,7 @@ static Setting prefBase[PB_N], prefS[PB_N], autoBase[AB_N], autoS[AB_N];
 #define MAXROWS MAX_ADDON_ROWS
 /* one array per line: a change to one array's size touches only its own line, so pull requests that each add a row to a
    different category do not conflict here */
-static Setting playBase[15], playS[15];
+static Setting playBase[16], playS[16];
 static Setting subsS[15];
 static Setting audS[3];
 static Setting lookS[7];
@@ -1144,6 +1144,7 @@ static void play_layout(void) {
     playS[n++] = playBase[11];
     playS[n++] = playBase[12];
   }
+  playS[n++] = playBase[15];
 #if SB_HAS_USB
   iUsb = n;
   playS[n++] = playBase[5];
@@ -1286,6 +1287,8 @@ static void prof_remove_confirm(int id) {
                    T("Remove"), T("Cancel"), prof_remove_asked, (void *)(intptr_t)id);
 }
 static void build(void) {
+  set_s(&playBase[15], "preserveAddonOrder", "Preserve addon order",
+        "Keep each addon's order when browsing sources manually", OO, 2, "false");
   set_s(&playBase[0], "seekStep", "Seek step", "How far Left / Right jumps in the player", SEEK, 5, "10");
   set_s(&playBase[10], "instantSeek", "Instant seeking", "Seek on each press instead of waiting for more presses", OO,
         2, "false");
