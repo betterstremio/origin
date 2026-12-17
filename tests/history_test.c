@@ -8,16 +8,50 @@
 #include <string.h>
 
 static cJSON *grant, *inactive;
-static int retired;
+static int disconnected;
+static StoreScopeDone writeDone;
+static void *writeUd;
+static cJSON *writeFresh;
+static int writeDelay, writes;
 static StoreScopeObserver observe;
 void store_scope_observe(StoreScopeObserver fn) { observe = fn; }
 int store_flush(void) { return 1; }
-int store_sign_out(void) { retired++; return 1; }
-int store_scope_replace(const char *scope, const char *k, const cJSON *old, const cJSON *fresh) {
-  assert(!strcmp(scope, "A") && cJSON_Compare(old, inactive, 1));
-  cJSON_Delete(inactive);
-  inactive = cJSON_Duplicate(fresh, 1);
-  return !!inactive;
+int store_sign_out(void) {
+  return 1;
+}
+int store_disconnect_scoped_key(const char *k) {
+  disconnected++;
+  cJSON_Delete(grant);
+  grant = NULL;
+  return 1;
+}
+/* The writer thread of the store, answered by hand: the next write fails while failWrites is above 0. */
+int store_scope_replace_later(const char *scope, const char *k, const cJSON *old, const cJSON *fresh, int delay,
+                              StoreScopeDone done, void *ud) {
+  assert(!strcmp(scope, "A") && cJSON_Compare(old, inactive, 1) && !writeDone);
+  writeDone = done;
+  writeUd = ud;
+  writeDelay = delay;
+  writeFresh = cJSON_Duplicate(fresh, 1);
+  writes++;
+  return 1;
+}
+static int failWrites;
+static void finish_write(void) {
+  StoreScopeDone done = writeDone;
+  writeDone = NULL;
+  int result = STORE_SCOPE_RETRY;
+  if (failWrites)
+    failWrites--;
+  else {
+    cJSON_Delete(inactive);
+    inactive = writeFresh;
+    writeFresh = NULL;
+    result = STORE_SCOPE_SAVED;
+  }
+  cJSON_Delete(writeFresh);
+  writeFresh = NULL;
+  done(result, writeUd);
 }
 static NetCb reply;
 static void *context;
@@ -28,7 +62,10 @@ static char url[512], data[1024], hdr[800];
 double app_now(void) { return now; }
 const char *update_current(void) { return "1.2.3"; }
 const char *T(const char *s) { return s; }
-void toast(const char *s, int ms, const char *k) {}
+static char toasted[128];
+void toast(const char *s, int ms, const char *k) {
+  snprintf(toasted, sizeof toasted, "%s", s);
+}
 void qrcard_show(const QrCardOpts *o) { card = *o; }
 void qrcard_close(void) {}
 const char *store_data_dir(void) { return "."; }
@@ -98,7 +135,19 @@ int main(void) {
   card.onClosing(card.ud);
   answer("{\"access_token\":\"late\",\"scope\":\"media:write\"}");
   assert(!history_service());
-  assert(retired == 2);
+  assert(disconnected == 2);
+  history_connect(HISTORY_SIMKL, NULL);
+  answer("{\"user_code\":\"ABC\",\"device_code\":\"xyz\"}");
+  now += 6;
+  assert(!card.check(card.ud));
+  reply(400, (const unsigned char *)"{\"error\":\"expired_token\"}", 27, context);
+  assert(!strcmp(toasted, "Code expired. Try again"));
+  history_connect(HISTORY_SIMKL, NULL);
+  answer("{\"user_code\":\"ABC\",\"device_code\":\"xyz\"}");
+  now += 6;
+  assert(!card.check(card.ud));
+  reply(401, (const unsigned char *)"{\"error\":\"invalid_client\"}", 28, context);
+  assert(strstr(toasted, "app registration"));
   int terminal[] = {404, 409, 410, 418};
   for (int i = 0; i < 4; i++) {
     history_connect(HISTORY_TRAKT, NULL);
@@ -119,7 +168,14 @@ int main(void) {
   inactive = grant;
   grant = NULL;
   answer("{\"access_token\":\"new\",\"refresh_token\":\"rotated\"}");
-  assert(!grant && sent == before + 3 && strstr(hdr, "Bearer new"));
+  assert(!grant && writeDone && writes == 1 && sent == before + 1);
+  failWrites = 1; /* the first write of the rotated token fails */
+  finish_write();
+  assert(writeDone && writes == 2 && writeDelay > 0 && sent == before + 1);
+  assert(
+      !strcmp(cJSON_GetObjectItem(inactive, "refresh")->valuestring, "rotate")); /* (still the spent one in the file) */
+  finish_write(); /* the same token, written again: no second exchange, the queued completions go out */
+  assert(!writeDone && !grant && sent == before + 3 && strstr(hdr, "Bearer new"));
   assert(!strcmp(cJSON_GetObjectItem(inactive, "refresh")->valuestring, "rotated"));
   cJSON_Delete(inactive);
   inactive = NULL;

@@ -80,8 +80,7 @@ void history_cancel(void) {
 
 void history_disconnect(void) {
   history_cancel();
-  store_remove(GRANT);
-  if (!store_sign_out())
+  if (!store_disconnect_scoped_key(GRANT))
     toast(T("Could not save disconnect. Retrying…"), 4000, NULL);
 }
 
@@ -130,12 +129,14 @@ static void paired(int status, const unsigned char *body, size_t len, void *ud) 
     cJSON *j = body ? net_json(body) : NULL;
     const char *err = js_str(j, "error", "");
     int slow = !strcmp(err, "slow_down");
+    int expired = !strcmp(err, "expired_token");
     int stop = status == 401 || (!slow && strcmp(err, "authorization_pending"));
     net_json_free(j);
     if (stop) {
       history_cancel();
       qrcard_close();
-      toast(T("Check the Simkl app registration and request a new code"), 3500, NULL);
+      toast(expired ? T("Code expired. Try again") : T("Check the Simkl app registration and request a new code"), 3500,
+            NULL);
       return;
     }
     if (slow)
@@ -286,6 +287,8 @@ typedef struct Pending {
   struct Pending *next;
   cJSON *owner;
   char scope[192]; /* empty while the original profile is active */
+  cJSON *fresh; /* the rotated grant, kept until it is saved: the old token is already spent */
+  int tries;
   char payload[8][320];
   int count, service;
 } Pending;
@@ -303,34 +306,78 @@ static void switched(const char *from, const char *to) {
   }
 }
 
-static void renewed(int status, const unsigned char *body, size_t len, void *ud) {
-  (void)len;
-  Pending *p = ud, **link = &refreshes;
-  while (*link && *link != p)
-    link = &(*link)->next;
-  if (!*link)
-    return;
-  *link = p->next;
-  cJSON *j = status == 200 && body ? net_json(body) : NULL;
-  cJSON *grant = make_grant(p->service, js_str(p->owner, "client", ""), j);
-  net_json_free(j);
-  int saved = 0;
-  if (*p->scope) {
-    saved = grant && store_scope_replace(p->scope, GRANT, p->owner, grant);
-  } else if (cJSON_Compare(store_node(GRANT), p->owner, 1)) {
-    cJSON *copy = grant ? cJSON_Duplicate(grant, 1) : NULL;
-    saved = copy && store_set_node(GRANT, copy);
-    if (!saved)
-      toast(T("Reconnect watch history in Settings"), 3500, NULL);
-    else if (!store_flush())
-      toast(T("Could not save watch history credentials"), 3500, NULL);
-  }
-  if (saved)
-    for (int i = 0; i < p->count; i++)
-      submit(p->service, grant, p->payload[i]);
-  cJSON_Delete(grant);
+static void forget_refresh(Pending *p) {
+  for (Pending **link = &refreshes; *link; link = &(*link)->next)
+    if (*link == p) {
+      *link = p->next;
+      break;
+    }
+  cJSON_Delete(p->fresh);
   cJSON_Delete(p->owner);
   free(p);
+}
+
+static void send_queued(Pending *p) {
+  for (int i = 0; i < p->count; i++)
+    submit(p->service, p->fresh, p->payload[i]);
+}
+
+/* The profile came back while its file was being written: the answer is applied to the state in use. */
+static void save_active(Pending *p) {
+  const cJSON *now = store_node(GRANT);
+  if (now && cJSON_Compare(now, p->fresh, 1)) { /* (the file was complete before it was read) */
+    send_queued(p);
+    return;
+  }
+  if (!now || !cJSON_Compare(now, p->owner, 1))
+    return;
+  cJSON *copy = cJSON_Duplicate(p->fresh, 1);
+  if (!copy || !store_set_node(GRANT, copy)) {
+    cJSON_Delete(copy);
+    toast(T("Reconnect watch history in Settings"), 3500, NULL);
+    return;
+  }
+  if (!store_flush())
+    toast(T("Could not save watch history credentials"), 3500, NULL);
+  send_queued(p);
+}
+
+static void refresh_saved(int result, void *ud) {
+  Pending *p = ud;
+  if (!*p->scope) /* (the profile became the active one while the answer was out) */
+    save_active(p);
+  else if (result == STORE_SCOPE_RETRY) {
+    /* The token Trakt sent is the only one now: keep it, with what waits for it, and write again. */
+    unsigned wait = 2000u << (p->tries < 5 ? p->tries : 5);
+    p->tries++;
+    if (store_scope_replace_later(p->scope, GRANT, p->owner, p->fresh, (int)wait, refresh_saved, p))
+      return;
+    toast(T("Reconnect watch history in Settings"), 3500, NULL);
+  } else if (result == STORE_SCOPE_SAVED)
+    send_queued(p);
+  forget_refresh(p);
+}
+
+static void renewed(int status, const unsigned char *body, size_t len, void *ud) {
+  (void)len;
+  Pending *p = ud, *known = refreshes;
+  while (known && known != p)
+    known = known->next;
+  if (!known)
+    return;
+  cJSON *j = status == 200 && body ? net_json(body) : NULL;
+  p->fresh = make_grant(p->service, js_str(p->owner, "client", ""), j);
+  net_json_free(j);
+  if (p->fresh && *p->scope) {
+    /* Another profile is in use: the writer thread owns the update and the answer comes back to refresh_saved(). */
+    if (store_scope_replace_later(p->scope, GRANT, p->owner, p->fresh, 0, refresh_saved, p))
+      return;
+    toast(T("Reconnect watch history in Settings"), 3500, NULL);
+  } else if (p->fresh)
+    save_active(p);
+  else if (!*p->scope && cJSON_Compare(store_node(GRANT), p->owner, 1))
+    toast(T("Reconnect watch history in Settings"), 3500, NULL);
+  forget_refresh(p);
 }
 
 void history_completed(const char *imdb, int series, int season, int episode) {

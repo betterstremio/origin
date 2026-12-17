@@ -867,8 +867,12 @@ int store_sign_out(void) {
    library); store_flush() at exit writes it at once */
 static void prune_retry(void);
 static void cix_rescan_tick(void);
+static void replace_pump(void);
+static void scrub_retry(void);
 void store_pump(void) {
   prune_retry();
+  replace_pump();
+  scrub_retry();
   cix_rescan_tick();
   if (cleanupPending && cleanupTries < 12 && SDL_GetTicks() - cleanupAt >= 5000) {
     if (state_current())
@@ -917,7 +921,7 @@ typedef struct {
   cJSON *o;
   char path[1300];
 } ScopeJob;
-static int scopeBusy;
+static int scopeBusy, replaceBusy; /* threads setting a profile aside; threads replacing a key in one */
 static pthread_mutex_t scopeMu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t scopeCv = PTHREAD_COND_INITIALIZER;
 /* a profile's data whose file could not be written (a full disk, a folder that takes no file): it is no longer in the
@@ -1001,7 +1005,7 @@ static void *scope_run(void *a) {
 }
 static void scope_wait(void) {
   pthread_mutex_lock(&scopeMu);
-  while (scopeBusy)
+  while (scopeBusy || replaceBusy)
     pthread_cond_wait(&scopeCv, &scopeMu);
   pthread_mutex_unlock(&scopeMu);
 } /* (A, B and straight back to A: A's file is complete before it is read) */
@@ -1010,28 +1014,252 @@ void store_scope_observe(StoreScopeObserver fn) {
   scopeObserver = fn;
 }
 
-/* Compare before writing: an account may have been removed or reconnected since the request. */
-int store_scope_replace(const char *scope, const char *key, const cJSON *expected, const cJSON *replacement) {
-  if (!scope || !*scope || strpbrk(scope, "/\\") || !expected || !replacement)
-    return 0;
-  scope_wait();
+/* Compare before writing: an account may have been removed or reconnected since the request. The answer tells a grant
+   that no longer matches (nothing to write) from a failure that a later try can settle. */
+static pthread_mutex_t replaceMu = PTHREAD_MUTEX_INITIALIZER;
+static int scope_replace_once(const char *scope, const char *key, const cJSON *expected, const cJSON *replacement) {
   char file[1300];
   snprintf(file, sizeof file, "%s/acct/%s.json", dir, scope);
+  pthread_mutex_lock(&replaceMu);
   char *data = read_all(file, NULL);
+  int missing = !data && errno == ENOENT;
   cJSON *obj = data ? cJSON_Parse(data) : NULL;
   free(data);
-  int saved = 0;
+  int result = !data && !missing ? STORE_SCOPE_RETRY : STORE_SCOPE_STALE;
   if (obj && cJSON_Compare(cJSON_GetObjectItemCaseSensitive(obj, key), expected, 1)) {
     cJSON *copy = cJSON_Duplicate(replacement, 1);
+    char *json = NULL;
+    result = STORE_SCOPE_RETRY;
     if (copy && cJSON_ReplaceItemInObjectCaseSensitive(obj, key, copy)) {
-      char *json = cJSON_PrintUnformatted(obj);
-      saved = json && store_write_atomic(file, json, strlen(json));
-      free(json);
+      json = cJSON_PrintUnformatted(obj);
+      if (json && store_write_atomic(file, json, strlen(json)))
+        result = STORE_SCOPE_SAVED;
     } else
       cJSON_Delete(copy);
+    free(json);
   }
   cJSON_Delete(obj);
-  return saved;
+  pthread_mutex_unlock(&replaceMu);
+  return result;
+}
+static int scope_replace_args(const char *scope, const cJSON *expected, const cJSON *replacement) {
+  return scope && *scope && !strpbrk(scope, "/\\") && expected && replacement;
+}
+int store_scope_replace(const char *scope, const char *key, const cJSON *expected, const cJSON *replacement) {
+  if (!scope_replace_args(scope, expected, replacement))
+    return 0;
+  scope_wait();
+  return scope_replace_once(scope, key, expected, replacement) == STORE_SCOPE_SAVED;
+}
+/* The same write for the writer thread, answered on the main thread by store_pump(): a TV's flash can take a while to
+   read, rewrite and sync a whole profile. */
+typedef struct ScopeReplace {
+  struct ScopeReplace *next;
+  char scope[192], key[64];
+  cJSON *expected, *replacement;
+  StoreScopeDone done;
+  void *ud;
+  int result;
+  Uint32 due;
+} ScopeReplace;
+static ScopeReplace *replaceWaiting; /* main thread: the ones to start at their time */
+static ScopeReplace *replaceAnswers; /* under replaceDoneMu: finished, waiting to be told to the caller */
+static pthread_mutex_t replaceDoneMu = PTHREAD_MUTEX_INITIALIZER;
+static void replace_free(ScopeReplace *r) {
+  cJSON_Delete(r->expected);
+  cJSON_Delete(r->replacement);
+  free(r);
+}
+static void replace_answer(ScopeReplace *r) {
+  pthread_mutex_lock(&replaceDoneMu);
+  r->next = replaceAnswers;
+  replaceAnswers = r;
+  pthread_mutex_unlock(&replaceDoneMu);
+}
+static void replace_work(ScopeReplace *r) {
+  pthread_mutex_lock(&scopeMu); /* (a profile still being set aside is complete first) */
+  while (scopeBusy)
+    pthread_cond_wait(&scopeCv, &scopeMu);
+  pthread_mutex_unlock(&scopeMu);
+  r->result = scope_replace_once(r->scope, r->key, r->expected, r->replacement);
+}
+static void *replace_run(void *a) {
+  plat_thread_background(15);
+  replace_work(a);
+  replace_answer(a);
+  pthread_mutex_lock(&scopeMu);
+  replaceBusy--;
+  pthread_cond_broadcast(&scopeCv);
+  pthread_mutex_unlock(&scopeMu);
+  return NULL;
+}
+static void replace_start(ScopeReplace *r) {
+  pthread_t t;
+  pthread_mutex_lock(&scopeMu);
+  replaceBusy++;
+  pthread_mutex_unlock(&scopeMu);
+  if (pthread_create(&t, NULL, replace_run, r) == 0) {
+    pthread_detach(t);
+    return;
+  }
+  pthread_mutex_lock(&scopeMu);
+  replaceBusy--;
+  pthread_mutex_unlock(&scopeMu);
+  r->result = scope_replace_once(r->scope, r->key, r->expected, r->replacement);
+  replace_answer(r);
+}
+int store_scope_replace_later(const char *scope, const char *key, const cJSON *expected, const cJSON *replacement,
+                              int delayMs, StoreScopeDone done, void *ud) {
+  if (!scope_replace_args(scope, expected, replacement) || !key || strlen(key) >= sizeof((ScopeReplace *)0)->key ||
+      strlen(scope) >= sizeof((ScopeReplace *)0)->scope || !done)
+    return 0;
+  ScopeReplace *r = calloc(1, sizeof *r);
+  if (!r)
+    return 0;
+  r->expected = cJSON_Duplicate(expected, 1);
+  r->replacement = cJSON_Duplicate(replacement, 1);
+  if (!r->expected || !r->replacement) {
+    replace_free(r);
+    return 0;
+  }
+  strcpy(r->scope, scope);
+  strcpy(r->key, key);
+  r->done = done;
+  r->ud = ud;
+  if (delayMs > 0) {
+    r->due = SDL_GetTicks() + (Uint32)delayMs;
+    r->next = replaceWaiting;
+    replaceWaiting = r;
+  } else
+    replace_start(r);
+  return 1;
+}
+static void replace_pump(void) {
+  Uint32 now = SDL_GetTicks();
+  for (ScopeReplace **pp = &replaceWaiting; *pp;) {
+    ScopeReplace *r = *pp;
+    if ((Sint32)(now - r->due) >= 0) {
+      *pp = r->next;
+      replace_start(r);
+    } else
+      pp = &r->next;
+  }
+  pthread_mutex_lock(&replaceDoneMu);
+  ScopeReplace *list = replaceAnswers;
+  replaceAnswers = NULL;
+  pthread_mutex_unlock(&replaceDoneMu);
+  while (list) { /* (in the order the caller asked: the list was built newest first) */
+    ScopeReplace *last = list, *prev = NULL;
+    while (last->next) {
+      prev = last;
+      last = last->next;
+    }
+    if (prev)
+      prev->next = NULL;
+    else
+      list = NULL;
+    last->done(last->result, last->ud);
+    replace_free(last);
+  }
+}
+/* ---- a key taken out of every copy of an account's data ----------------------------------------- */
+/* A profile put back keeps its file: it is the copy that start-up falls back on when state.json cannot be read. The
+   file is marked ("<scope>.live") while it still holds what is in use, so a key removed from the state can be removed
+   from that copy too, and a copy of another profile's own data is left as it is. */
+static void live_marker(const char *scope, int on) {
+  char m[1400];
+  snprintf(m, sizeof m, "%s/acct/%s.live", dir, scope);
+  if (!on)
+    remove(m);
+  else {
+    FILE *f = fopen(m, "wb");
+    if (f)
+      fclose(f);
+  }
+}
+typedef struct {
+  char path[1300], key[64];
+} Scrub;
+#define SCRUB_MAX 32
+static Scrub scrubs[SCRUB_MAX]; /* main thread: files still to be cleaned */
+static int scrubCount;
+static Uint32 scrubAt;
+static void scrub_drop(const char *scope) { /* the file was written afresh: what it holds is not the removed key */
+  char file[1300];
+  snprintf(file, sizeof file, "%s/acct/%s.json", dir, scope);
+  for (int i = 0; i < scrubCount; i++)
+    if (!strcmp(scrubs[i].path, file))
+      scrubs[i--] = scrubs[--scrubCount];
+}
+/* 1: the file no longer holds the key (or is gone); 0: it could not be read or written */
+static int scrub_file(const char *file, const char *key, const cJSON *same, int marked) {
+  char *data = read_all(file, NULL);
+  if (!data)
+    return errno == ENOENT;
+  cJSON *obj = cJSON_Parse(data);
+  free(data);
+  const cJSON *v = obj ? cJSON_GetObjectItemCaseSensitive(obj, key) : NULL;
+  int ok = 1;
+  if (v && (marked || (same && cJSON_Compare(v, same, 1)))) {
+    cJSON_Delete(cJSON_DetachItemFromObjectCaseSensitive(obj, key));
+    char *json = cJSON_PrintUnformatted(obj);
+    ok = json && store_write_atomic(file, json, strlen(json));
+    free(json);
+  }
+  cJSON_Delete(obj);
+  return ok;
+}
+static void scrub_later(const char *file, const char *key) {
+  for (int i = 0; i < scrubCount; i++)
+    if (!strcmp(scrubs[i].path, file) && !strcmp(scrubs[i].key, key))
+      return;
+  if (scrubCount == SCRUB_MAX || strlen(key) >= sizeof scrubs->key || strlen(file) >= sizeof scrubs->path) {
+    fprintf(stderr, "[store] could not clean %s\n", file);
+    return;
+  }
+  snprintf(scrubs[scrubCount].path, sizeof scrubs->path, "%s", file);
+  snprintf(scrubs[scrubCount++].key, sizeof scrubs->key, "%s", key);
+  scrubAt = SDL_GetTicks();
+}
+static void scrub_retry(void) {
+  if (!scrubCount || SDL_GetTicks() - scrubAt < 5000)
+    return;
+  scrubAt = SDL_GetTicks();
+  pthread_mutex_lock(&scopeMu);
+  int busy = scopeBusy || replaceBusy;
+  pthread_mutex_unlock(&scopeMu);
+  if (busy)
+    return;
+  for (int i = 0; i < scrubCount; i++)
+    if (scrub_file(scrubs[i].path, scrubs[i].key, NULL, 1))
+      scrubs[i--] = scrubs[--scrubCount];
+}
+int store_disconnect_scoped_key(const char *key) {
+  scope_wait();
+  cJSON *same = store_node(key) ? cJSON_Duplicate(store_node(key), 1) : NULL;
+  store_remove(key);
+  int ok = 1;
+  char d[1100];
+  snprintf(d, sizeof d, "%s/acct", dir);
+  DIR *h = opendir(d);
+  struct dirent *e;
+  while (h && (e = readdir(h))) {
+    size_t n = strlen(e->d_name);
+    if (n < 6 || strcmp(e->d_name + n - 5, ".json"))
+      continue;
+    char file[1400], m[1400];
+    struct stat st;
+    snprintf(file, sizeof file, "%s/%s", d, e->d_name);
+    snprintf(m, sizeof m, "%s/%.*s.live", d, (int)(n - 5), e->d_name);
+    if (!scrub_file(file, key, same, stat(m, &st) == 0)) {
+      ok = 0;
+      scrub_later(file, key);
+    }
+  }
+  if (h)
+    closedir(h);
+  cJSON_Delete(same);
+  return store_sign_out() && ok;
 }
 void store_scope_swap(const char *from, const char *to, const char *const *keys, int n) {
   if (scopeObserver)
@@ -1039,6 +1267,10 @@ void store_scope_swap(const char *from, const char *to, const char *const *keys,
   char d[1100];
   snprintf(d, sizeof d, "%s/acct", dir);
   mkdir(d, 0755);
+  if (from) { /* (the file is written afresh below: no longer a copy of what is in use) */
+    live_marker(from, 0);
+    scrub_drop(from);
+  }
   cJSON *o = cJSON_CreateObject();
   for (int i = 0; i < n; i++) {
     cJSON *v = cJSON_DetachItemFromObjectCaseSensitive(root, keys[i]);
@@ -1091,6 +1323,8 @@ void store_scope_swap(const char *from, const char *to, const char *const *keys,
       if (v)
         cJSON_AddItemToObject(root, keys[i], v);
     }
+  if (in)
+    live_marker(to, 1);
   cJSON_Delete(in);
   touch();
 }
