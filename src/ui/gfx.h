@@ -35,7 +35,7 @@ static inline float gfx_touch_dp(void) {
 #endif
 
 /* colours are 0xAARRGGBB */
-#define RGBA(r, g, b, a) ((uint32_t)(((a) & 255) << 24 | ((r) & 255) << 16 | ((g) & 255) << 8 | ((b) & 255)))
+#define RGBA(r, g, b, a) ((uint32_t)(((a) & 255u) << 24 | ((r) & 255) << 16 | ((g) & 255) << 8 | ((b) & 255)))
 #define RGB(r, g, b) RGBA(r, g, b, 255)
 #define WHITE_A(a) RGBA(255, 255, 255, (a))
 #define BLACK_A(a) RGBA(0, 0, 0, (a))
@@ -164,22 +164,24 @@ static inline void gfx_screen_target_size(int maxw, int maxh, int *w, int *h) {
 int gfx_target_create(GfxTarget *t, int w, int h); /* 0 when the driver cannot draw into textures */
 void gfx_target_free(GfxTarget *t);
 unsigned gfx_frame(void); /* frames begun so far */
-void gfx_target_begin(GfxTarget *t, uint32_t clear); /* what is drawn next goes into t, in layout units */
+int gfx_target_begin(GfxTarget *t, uint32_t clear); /* what is drawn next goes into t, in layout units (until the
+                                                   matching gfx_target_end, always called; 0: too deep, dropped) */
 void gfx_target_end(void);
-void gfx_blur_pass(GfxTarget *dst, unsigned src, int srcW, int srcH, int vertical,
-                   float spread); /* one gaussian pass of a target into another */
+int gfx_blur_pass(GfxTarget *dst, unsigned src, int srcW, int srcH, int vertical,
+                  float spread); /* one gaussian pass of a target into another (0: not begun) */
 void gfx_set_screen_fbo(GLuint fbo); /* frames go to this framebuffer instead of the window (0 = the window) */
 /* a group shown at one opacity (letters over their own outline, seen through as one): drawn into a screen-sized
    picture only when sig changes, then shown as one quad. gfx_layer_begin: 1 = draw the group now (it goes into the
    picture), 0 = the picture already holds it (draw nothing), -1 = no offscreen drawing here (draw it straight).
-   Always follow with gfx_layer_end, which shows it at alpha */
+   Always follow with gfx_layer_end, which shows it at alpha with its top left at x,y (a place pushed between the two
+   would go into the picture) */
 typedef struct {
   GfxTarget t;
   unsigned sig, last;
   int open;
 } GfxLayer; /* (its picture is let go by itself some 120 frames after it was last shown) */
 int gfx_layer_begin(GfxLayer *l, unsigned sig);
-void gfx_layer_end(GfxLayer *l, float alpha);
+void gfx_layer_end(GfxLayer *l, float alpha, float x, float y);
 void gfx_layer_free(GfxLayer *l);
 
 /* state */

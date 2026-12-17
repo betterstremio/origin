@@ -15,7 +15,7 @@
 static int nkbSeen; /* the keyboard was seen up since it was opened */
 int nkb_on(void) {
 #if SB_NATIVE_KEYBOARD
-  return SDL_HasScreenKeyboardSupport();
+  return !form_touch() && SDL_HasScreenKeyboardSupport(); /* (a phone's keyboard is form.h's, Android's builds both) */
 #else
   return 0;
 #endif

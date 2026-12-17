@@ -377,6 +377,9 @@ static int edit(int cmd) {
   return 0;
 #endif
 }
+int login_back_leaves(void) {
+  return !L.done && !L.editing && !L.osk.open && !(L.adding && !L.loadingProfiles);
+}
 static int key(int k) {
   if (L.done || L.asking)
     return 1;
@@ -458,9 +461,11 @@ static int key(int k) {
   }
 #if !SB_MAC_UI
   if (k == K_BACK) {
-    app_quit();
+#if !SB_NO_SELF_QUIT || SB_REMOTE_PAD
+    app_quit(); /* (tvOS: only if the system did not take the Menu press first, remote_tvos.m) */
+#endif
     return 1;
-  } /* nowhere to go back to: Back closes the app (on a Mac only Command+Q does) */
+  } /* nowhere to go back to: Back closes the app (on a Mac only Command+Q does; iOS: nothing) */
 #endif
 #if SB_PRECISE_POINTER_NAV
   if (L.zone == 4) {
