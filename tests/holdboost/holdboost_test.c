@@ -8,7 +8,7 @@ typedef struct {
 static struct {
   struct {
     double at;
-    int down, longPress, active, pausedAtDown;
+    int down, longPress, active, pausedAtDown, play;
   } playHold;
   Mo playHoldA;
   int open, started, live, failed, closing, mode, rateI;
@@ -50,6 +50,11 @@ static int video_set_rate(float rate) {
 static void toggle(void) {
   toggles++;
   state = paused() ? VID_PLAYING : VID_PAUSED;
+}
+static int plays;
+static void video_play(void) {
+  plays++;
+  state = VID_PLAYING;
 }
 static void show_osd(int keep) {
   (void)keep;
@@ -147,39 +152,39 @@ static void reset(void) {
   supported = rate_ok = 1;
   speed = 1;
   enabled = "true";
-  repeat = writes = toggles = shown = notifications = rtl = touch = 0;
+  repeat = writes = toggles = shown = notifications = rtl = touch = plays = 0;
 }
 static void start_hold(void) {
-  assert(play_hold_key(1));
+  assert(play_hold_key(1, 0));
   clock_at += .5;
   play_hold_tick();
 }
 static void taps_and_disabled(void) {
   reset();
-  assert(play_hold_key(1) && toggles == 0 && writes == 0);
+  assert(play_hold_key(1, 0) && toggles == 0 && writes == 0);
   clock_at += .1;
-  assert(play_hold_key(0) && toggles == 1 && shown == 1 && paused());
-  assert(!play_hold_key(0) && toggles == 1);
+  assert(play_hold_key(0, 0) && toggles == 1 && shown == 1 && paused());
+  assert(!play_hold_key(0, 0) && toggles == 1);
   reset();
   P.mode = 4;
-  assert(play_hold_key(1));
-  assert(play_hold_key(0) && toggles == 1 && shown == 0);
+  assert(play_hold_key(1, 0));
+  assert(play_hold_key(0, 0) && toggles == 1 && shown == 0);
   reset();
   enabled = NULL;
-  assert(!play_hold_key(1) && !P.playHold.down);
+  assert(!play_hold_key(1, 0) && !P.playHold.down);
   enabled = "true";
   supported = 0;
-  assert(!play_hold_key(1) && !P.playHold.down);
+  assert(!play_hold_key(1, 0) && !P.playHold.down);
   reset();
   repeat = 1;
-  assert(play_hold_key(1) && !P.playHold.down);
+  assert(play_hold_key(1, 0) && !P.playHold.down);
 }
 static void hold_and_release(void) {
   reset();
-  assert(play_hold_key(1));
+  assert(play_hold_key(1, 0));
   clock_at += .4;
   repeat = 1;
-  assert(play_hold_key(1));
+  assert(play_hold_key(1, 0));
   play_hold_tick();
   assert(!P.playHold.active && speed == 1 && writes == 0);
   clock_at += .1;
@@ -187,7 +192,7 @@ static void hold_and_release(void) {
   assert(P.playHold.active && speed == 2 && writes == 1 && toggles == 0 && P.playHoldA.v == 1);
   play_hold_tick();
   assert(writes == 1);
-  assert(play_hold_key(0) && speed == 1 && writes == 2 && toggles == 0 && !P.playHold.down);
+  assert(play_hold_key(0, 0) && speed == 1 && writes == 2 && toggles == 0 && !P.playHold.down);
   assert(P.playHoldA.v == 0);
 
   reset();
@@ -196,26 +201,26 @@ static void hold_and_release(void) {
   assert(speed == 1.5f);
   start_hold();
   assert(speed == 2);
-  assert(play_hold_key(0) && speed == 1.5f && toggles == 0);
+  assert(play_hold_key(0, 0) && speed == 1.5f && toggles == 0);
 
   reset();
-  assert(play_hold_key(1));
+  assert(play_hold_key(1, 0));
   clock_at += .5; /* A delayed frame must not turn a long release into a tap. */
-  assert(play_hold_key(0) && toggles == 0);
+  assert(play_hold_key(0, 0) && toggles == 0);
 }
 static void paused_and_interrupted(void) {
   reset();
   state = VID_PAUSED;
   start_hold();
   assert(P.playHold.longPress && !P.playHold.active && writes == 0 && paused());
-  assert(play_hold_key(0) && paused() && toggles == 0);
-  assert(play_hold_key(1));
-  assert(play_hold_key(0) && !paused() && toggles == 1);
+  assert(play_hold_key(0, 0) && paused() && toggles == 0);
+  assert(play_hold_key(1, 0));
+  assert(play_hold_key(0, 0) && !paused() && toggles == 1);
 
   reset();
-  assert(play_hold_key(1));
+  assert(play_hold_key(1, 0));
   player_key_cancel();
-  assert(!play_hold_key(0) && toggles == 0 && writes == 0);
+  assert(!play_hold_key(0, 0) && toggles == 0 && writes == 0);
 
   for (int reason = 0; reason < 6; reason++) {
     reset();
@@ -234,27 +239,27 @@ static void paused_and_interrupted(void) {
       P.open = 0;
     play_hold_tick();
     assert(!P.playHold.down && !P.playHold.active && speed == 1 && toggles == 0);
-    assert(!play_hold_key(0) && toggles == 0);
+    assert(!play_hold_key(0, 0) && toggles == 0);
   }
 }
 static void pending_pause_changes(void) {
   for (int initially_paused = 0; initially_paused < 2; initially_paused++) {
     reset();
     state = initially_paused ? VID_PAUSED : VID_PLAYING;
-    assert(play_hold_key(1));
+    assert(play_hold_key(1, 0));
     state = initially_paused ? VID_PLAYING : VID_PAUSED;
     clock_at += .1;
-    assert(play_hold_key(0));
+    assert(play_hold_key(0, 0));
     assert(toggles == 0 && writes == 0 && !P.playHold.down);
 
     reset();
     state = initially_paused ? VID_PAUSED : VID_PLAYING;
-    assert(play_hold_key(1));
+    assert(play_hold_key(1, 0));
     state = initially_paused ? VID_PLAYING : VID_PAUSED;
     clock_at += .5;
     play_hold_tick();
     assert(!P.playHold.down && !P.playHold.active && writes == 0);
-    assert(!play_hold_key(0) && toggles == 0);
+    assert(!play_hold_key(0, 0) && toggles == 0);
   }
 }
 static void touch_overlap_and_failure(void) {
@@ -262,7 +267,7 @@ static void touch_overlap_and_failure(void) {
   P.rateI = 2;
   start_hold();
   GS.holdOn = 1;
-  assert(play_hold_key(0) && speed == 2);
+  assert(play_hold_key(0, 0) && speed == 2);
   GS.holdOn = 0;
   ph_rate_sync();
   assert(speed == 1.5f);
@@ -271,9 +276,28 @@ static void touch_overlap_and_failure(void) {
   rate_ok = 0;
   start_hold();
   assert(!P.playHold.active && notifications == 1 && speed == 1);
-  assert(play_hold_key(0) && toggles == 0);
+  assert(play_hold_key(0, 0) && toggles == 0);
+}
+/* the remote's own Play key: a tap plays (never pauses), a hold boosts as Play/Pause does */
+static void play_key(void) {
+  reset();
+  assert(play_hold_key(1, 1));
+  clock_at += .1;
+  assert(play_hold_key(0, 0) && toggles == 0 && plays == 0 && shown == 1 && !paused());
+  reset();
+  state = VID_PAUSED;
+  assert(play_hold_key(1, 1));
+  clock_at += .1;
+  assert(play_hold_key(0, 0) && toggles == 0 && plays == 1 && !paused());
+  reset();
+  assert(play_hold_key(1, 1));
+  clock_at += .5;
+  play_hold_tick();
+  assert(P.playHold.active && speed == 2);
+  assert(play_hold_key(0, 0) && speed == 1 && toggles == 0 && plays == 0);
 }
 int main(void) {
+  play_key();
   taps_and_disabled();
   hold_and_release();
   paused_and_interrupted();

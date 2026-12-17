@@ -363,12 +363,21 @@ static Img *find(const char *url, unsigned h) {
 typedef struct {
   unsigned char *b;
   size_t n, cap;
+  int failed; /* a growth found no memory: the copy is not written */
 } WBuf;
 static void wbuf_put(void *ctx, void *data, int size) {
   WBuf *w = ctx;
+  if (w->failed || size <= 0)
+    return;
   if (w->n + size > w->cap) {
-    w->cap = (w->n + size) * 2;
-    w->b = realloc(w->b, w->cap);
+    size_t cap = (w->n + size) * 2;
+    unsigned char *b = realloc(w->b, cap);
+    if (!b) {
+      w->failed = 1;
+      return;
+    }
+    w->b = b;
+    w->cap = cap;
   }
   memcpy(w->b + w->n, data, size);
   w->n += size;
@@ -386,6 +395,8 @@ static void small_save(const Img *im, const unsigned char *px, int w, int h) {
   int ok;
   if (opaque) {
     unsigned char *rgb = malloc((size_t)w * h * 3);
+    if (!rgb)
+      return; /* (no memory for the copy: the next visit decodes the original again) */
     for (long i = 0, n = (long)w * h; i < n; i++) {
       rgb[i * 3] = px[i * 4];
       rgb[i * 3 + 1] = px[i * 4 + 1];
@@ -395,7 +406,7 @@ static void small_save(const Img *im, const unsigned char *px, int w, int h) {
     free(rgb);
   } else
     ok = stbi_write_png_to_func(wbuf_put, &b, w, h, 4, px, w * 4);
-  if (ok && b.n) {
+  if (ok && b.n && !b.failed) {
     char key[2400];
     snprintf(key, sizeof key, "%s:%dx%d:%s", im->fit == FIT_CONTAIN ? "smp" : "sm", im->w, im->h, im->url);
     cache_write(key, b.b, b.n);

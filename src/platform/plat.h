@@ -21,7 +21,7 @@ int plat_map_key(const SDL_KeyboardEvent *e);
 int plat_text_input(void);
 /* 1 while the system's keyboard is up (a field has the typing), 0 when it is not, -1 when the platform cannot say.
    Only where SB_NATIVE_KEYBOARD is set (tvOS, where the system closes its keyboard by itself and SDL goes on saying
-   that text input is active); elsewhere -1 */
+   that text input is active; Android TV, where an input method can go without a Back the app hears); elsewhere -1 */
 #if SB_NATIVE_KEYBOARD
 int plat_keyboard_shown(void);
 #else
@@ -33,6 +33,9 @@ static inline int plat_keyboard_shown(void) {
 const char *plat_device_name(void);
 /* the device's RAM in MB (0 when unknown): picks the picture budget and the drawing size */
 int plat_mem_total_mb(void);
+#if SB_SYSTEM_REDUCE_MOTION
+int plat_reduce_motion(void); /* the system's own "reduce motion" (iOS, tvOS, macOS, Android: animations off) is on */
+#endif
 void plat_thread_background(
     int nice); /* the calling thread yields to the drawing thread (and threads it starts inherit it) */
 /* the calling thread gets no wake-up preemption of the drawing thread (SCHED_BATCH, Android only; elsewhere nothing).
