@@ -1352,7 +1352,15 @@ static void load_catalog_rows(Board *b, int disc, int keep) {
     if (r->items.n && r->isCw)
       snprintf(first, sizeof first, "%s", r->items.items[0].id);
   }
+  /* A background refresh can bring the billboard back while the remote is
+     resting on a lower row. Do not treat that as a fresh entry into Home. */
+  int browsing = n && !b->featOn && (focused > 0 || cols[0] > 0);
   build_catalog_rows(b, disc, keep);
+  if (browsing && b->kind == 0) {
+    b->featOn = 0;
+    if (b->n)
+      b->rowIdx = focused < b->n ? focused : b->n - 1;
+  }
   if (!n)
     return;
   for (int j = 0; j < b->n; j++) {
@@ -1366,7 +1374,9 @@ static void load_catalog_rows(Board *b, int disc, int keep) {
       titles[i][0] = 0;
       if (i == focused)
         b->rowIdx = j;
-      if (wheel >= 0 && r->lazyHome && visible[i])
+      /* TV rows start hidden until their catalogue answers. Keep their
+         space while reloading, just as when scrolling with the wheel. */
+      if ((wheel >= 0 || browsing) && r->lazyHome && visible[i] && !r->resolved)
         r->hidden = 0;
       if (i == wheel)
         b->winRow = j;
@@ -1395,7 +1405,7 @@ static void load_catalog_rows(Board *b, int disc, int keep) {
     if (next >= 0)
       b->rowIdx = next;
   }
-  if (!hadRecs && focused == 0 && b->kind == 0) {
+  if (!browsing && !hadRecs && focused == 0 && b->kind == 0) {
     int nowRecs = 0;
     for (int j = 0; j < b->n; j++)
       nowRecs |= b->rows[j].recsIdx >= 0;
@@ -3180,8 +3190,11 @@ static void board_tick(float dt) {
     return;
   if (b->kind == 1 && b->dtype == 4)
     ani_tick(b);
-  if (kindb(b) && b->n && b->rows[b->rowIdx].hidden) {
-    int first = first_visible_row(b, 0, 1);
+  if (b->n && b->rows[b->rowIdx].hidden &&
+      (kindb(b) || (b->kind == 0 && b->rows[b->rowIdx].lazyHome && b->rows[b->rowIdx].resolved))) {
+    int first = first_visible_row(b, b->rowIdx + 1, 1);
+    if (first < 0)
+      first = first_visible_row(b, b->rowIdx - 1, -1);
     if (first >= 0) {
       b->rowIdx = first;
       hero_soon(b, 0);
