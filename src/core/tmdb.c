@@ -8,6 +8,7 @@
 #include "core/app.h"
 #include "core/json.h"
 #include "core/anime_map.h"
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -334,6 +335,17 @@ static void *season_worker(void *arg) {
   }
   return NULL;
 }
+/* the title a /find answer names: a series' own page for a series, a film's for anything else, the other kind when
+   TMDB has only that one; {NULL, 0} when it has none */
+TmdbTitleRef tmdb_find_result(const cJSON *find, const char *type) {
+  const cJSON *mv = cJSON_GetArrayItem(js_arr(find, "movie_results"), 0),
+              *tv = cJSON_GetArrayItem(js_arr(find, "tv_results"), 0);
+  int useTv = tv && (!mv || (type && !strcmp(type, "series")));
+  double id = js_num(useTv ? tv : mv, "id", 0);
+  if (!(id >= 1 && id <= INT_MAX) || id != (int)id)
+    return (TmdbTitleRef){ NULL, 0 };
+  return (TmdbTitleRef){ useTv ? "tv" : "movie", (int)id };
+}
 /* one title from TMDB: v in the helper's form, or NULL with the reason in *err (*none: TMDB does not know it) */
 static cJSON *fetch(const Job *j, int *err, int *none) {
   char p[256];
@@ -351,16 +363,14 @@ static cJSON *fetch(const Job *j, int *err, int *none) {
     *err = E_NET;
     return NULL;
   }
-  const cJSON *mv = cJSON_GetArrayItem(js_arr(f, "movie_results"), 0),
-              *tv = cJSON_GetArrayItem(js_arr(f, "tv_results"), 0);
-  const char *kind = !strcmp(j->type, "series") ? (tv ? "tv" : mv ? "movie" : "") : (mv ? "movie" : tv ? "tv" : "");
-  if (!*kind) {
-    cJSON_Delete(f);
+  TmdbTitleRef title = tmdb_find_result(f, j->type);
+  cJSON_Delete(f);
+  if (!title.id) {
     *none = 1;
     return NULL;
   }
-  int tid = (int)js_num(!strcmp(kind, "tv") ? tv : mv, "id", 0);
-  cJSON_Delete(f);
+  const char *kind = title.kind;
+  int tid = title.id;
   char baseLang[3] = { j->lang[0], j->lang[1], 0 };
   int br = !strcmp(j->lang, "pt-BR");
   int enOnly = !strcmp(j->lang, "en"); /* English UI: only the title's logo is asked for */
@@ -1072,4 +1082,12 @@ unsigned tmdb_request(const char *path, NetCb cb, void *ud) {
   char url[2048], hdr[480];
   call_url(path, key, url, sizeof url, hdr, sizeof hdr);
   return net_get_hdr(url, hdr[0] ? hdr : NULL, cb, ud);
+}
+/* the videos TMDB lists for a title, those in lang (two letters) */
+unsigned tmdb_title_videos(TmdbTitleRef title, const char *lang, NetCb cb, void *ud) {
+  if (!title.id || !lang || !*lang)
+    return 0;
+  char path[160];
+  snprintf(path, sizeof path, "/%s/%d/videos?language=%s&include_video_language=%s", title.kind, title.id, lang, lang);
+  return tmdb_request(path, cb, ud);
 }

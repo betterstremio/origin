@@ -191,7 +191,8 @@ static int language_offered(const Setting *o, const char *code) { /* Sources onl
   return strlen(canon) == 3 && best_lang_known(canon);
 }
 static int is_track_language(const Setting *o) {
-  return !strcmp(o->k, "subsLang") || !strcmp(o->k, "defaultAudioTrack") || is_lang_filter(o);
+  return !strcmp(o->k, "subsLang") || !strcmp(o->k, "defaultAudioTrack") || !strcmp(o->k, "trailerLang") ||
+         is_lang_filter(o);
 }
 static int filter_language_selected(const Setting *o, const char *code) {
   const cJSON *list = store_node(filter_list_key(o)), *entry;
@@ -209,7 +210,9 @@ static int choice_selected(const Setting *o, int i, const char *value) {
   if (is_lang_filter(o) && !strcmp(value, "custom"))
     return filter_language_selected(o, code);
   return code != searchLanguages && code != allLanguages &&
-         (!strcmp(code, value) || (is_track_language(o) && subs_lang_match(code, value)));
+         (!strcmp(code, value) ||
+          (is_track_language(o) && strcmp(o->k, "trailerLang") && /* (Spanish and Spanish (Spain) are two choices) */
+           subs_lang_match(code, value)));
 }
 static int contains_folded(const char *text, const char *query) {
   for (; *text; text++) {
@@ -294,11 +297,13 @@ static const Opt DVPM[] = {
 static const Opt BESTM[] = {
   { "best", "My preferences" }, { "first", "First in the addon's list" }
 }; /* Pick: the app's own ranking by the preferences, or the first stream of the first addon (the addons sort and filter) */
+/* (the picker also finds any other language of the catalog, as for the Audio language) */
 static const Opt TRAILL[] = { { "auto", "Same as audio language" },
                               { "eng", "English" },
                               { "ara", "Arabic" },
                               { "fre", "French" },
                               { "spa", "Spanish" },
+                              { "es-ES", "Spanish (Spain)" },
                               { "ger", "German" },
                               { "ita", "Italian" },
                               { "por", "Portuguese" },

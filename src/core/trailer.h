@@ -34,8 +34,9 @@ unsigned trailer_find(const char *imdbId, const char *ytIds, int lowQuality, Tra
    > Trailer language ("trailerLang": auto = the audio language, else the app's) */
 int trailer_lang(char two[3], char region[3]);
 /* only a trailer in that language (TMDB's YouTube one), for the previews: the error "unavailable" when the title has
-   none, TMDB cannot be reached or trailer_lang says none; never IMDb's. lowQuality as trailer_find */
-unsigned trailer_find_loc(const char *imdbId, int lowQuality, TrailerCb cb, void *ud);
+   none, TMDB cannot be reached or trailer_lang says none; never IMDb's. type: the title's own ("movie", "series"; NULL
+   when not known). lowQuality as trailer_find. Gives up after 2.5 s: the caller plays IMDb's then */
+unsigned trailer_find_loc(const char *imdbId, const char *type, int lowQuality, TrailerCb cb, void *ud);
 /* the same from a title's metadata (meta may be NULL: then the id alone) */
 unsigned trailer_find_meta(const cJSON *meta, const char *id, int lowQuality, TrailerCb cb, void *ud);
 void trailer_cancel(unsigned tok); /* its callback never runs */

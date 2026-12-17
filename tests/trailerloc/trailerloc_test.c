@@ -43,6 +43,15 @@ int main(void) {
   lang("ES", 1, "eng", "en", 1, "es", "");
   lang("pt-BR", 1, "eng", "en", 1, "pt", "BR");
   lang("e5", 1, "eng", "en", 0, "", "");
+  lang("auto", 1, "ukr", "en", 1, "uk", ""); /* any language of the catalog the Audio row offers, not a short list */
+  lang("auto", 1, "ind", "en", 1, "id", "");
+  lang("heb", 1, "eng", "en", 1, "he", "");
+  lang("es-ES", 1, "eng", "en", 1, "es", "ES"); /* Spanish (Spain): its release breaks the tie */
+  lang("pt-PT", 1, "eng", "en", 1, "pt", "PT");
+  lang("auto", 1, "spa", "es-ES", 1, "es", "");
+  lang("auto", 0, "", "es-ES", 1, "es", "ES");
+  lang("en-US", 1, "spa", "es", 0, "", ""); /* English by region is still English */
+  lang("zxx", 1, "eng", "en", 0, "", ""); /* a catalog entry with no two-letter code */
 
   const char *r =
       "[{\"iso_639_1\":\"es\",\"iso_3166_1\":\"MX\",\"site\":\"YouTube\",\"key\":\"aaaaaaaaaa1\",\"type\":\"Teaser\"},"

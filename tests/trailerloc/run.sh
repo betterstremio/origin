@@ -3,6 +3,6 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"; mkdir -p "$ROOT/build"
 cc -std=c11 -D_GNU_SOURCE -Wall -Wextra -O1 -g ${SB_ASAN:+-fsanitize=address} -I"$ROOT/src" -I"$ROOT/third_party/cjson" \
-  "$ROOT/tests/trailerloc/trailerloc_test.c" "$ROOT/src/core/trailerloc.c" "$ROOT/third_party/cjson/cJSON.c" -lm \
+  "$ROOT/tests/trailerloc/trailerloc_test.c" "$ROOT/src/core/trailerloc.c" "$ROOT/src/core/subs_lang.c" "$ROOT/third_party/cjson/cJSON.c" -lm \
   -o "$ROOT/build/trailerloc_test"
 "$ROOT/build/trailerloc_test"
