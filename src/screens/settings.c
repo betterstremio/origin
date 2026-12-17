@@ -1318,7 +1318,7 @@ static void build(void) {
   set_s(&autoBase[AB_WAIT], "autoBestWait", "Wait for all addons",
         "Choose after every addon has answered, so a slower one can still win. Off starts as soon as a stream that "
         "suits is in. Waits 12 seconds at most",
-        OO, 2, "true");
+        OO, 2, "false");
   autoBase[AB_WAIT].sub = 1;
   set_s(&autoBase[AB_NOLANG], "autoBestNoLang", "No stream in the language", "", NOLANGM, 2, "play");
   autoBase[AB_NOLANG].sub = 1;

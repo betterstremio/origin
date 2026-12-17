@@ -52,7 +52,7 @@ int best_on(void); /* the setting; where it is on by default, the first call als
 int best_switch_on(void); /* the setting as it stands (unset: the platform's default), nothing started */
 int best_first_on(void); /* Automatic pick (Settings > Playback) is "First in the addon's list" */
 int best_wait_all(
-    void); /* Autoplay > Wait for all addons (default on): no early pick, the choice waits for every addon */
+    void); /* Autoplay > Wait for all addons (default off): no early pick, the choice waits for every addon */
 
 /* ---- the score (pure: no state, unit-testable) ---- */
 typedef struct {

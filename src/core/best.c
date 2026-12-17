@@ -1689,7 +1689,7 @@ int best_first_on(void) {
   return !strcmp(store_get("autoBestMode", "best"), "first");
 }
 int best_wait_all(void) {
-  return strcmp(store_get("autoBestWait", "true"), "false") != 0;
+  return !strcmp(store_get("autoBestWait", "false"), "true");
 }
 int best_runtime(const cJSON *meta) {
   const cJSON *rt = meta ? cJSON_GetObjectItemCaseSensitive(meta, "runtime") : NULL;
@@ -2138,7 +2138,7 @@ static void speed_landed(int ok, double mbps) {
    hardly be bettered (best_pick_is_ideal: the panel's own resolution, direct, carried by the measured line, sound and
    wanted language fine) once BEST_EARLY_GRACE seconds have passed since a stream first became usable, so the other
    quick addons are still heard. A pick short of that, or any doubt (caps only guessed, line never measured, runtime not
-   known), waits exactly as above: the 12 s and 30 s limits do not move. With the setting on (the default) there is no
+   known), waits exactly as above: the 12 s and 30 s limits do not move. With the setting on (default off) there is no
    early pick: the choice is made when every addon has answered or failed, or at the limits above, from all of
    them, so an addon that is quick never decides for the ones that are slower. */
 #define BEST_EARLY_GRACE 1.5 /* s from the first usable answer to the earliest early pick */
