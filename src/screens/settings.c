@@ -444,7 +444,9 @@ static Setting keyS[7]; /* (collections, TMDB key, remove it, the Nuvio key, Tra
 static Setting addonS[MAX_ADDON_ROWS];
 static Setting acctS[1];
 static Setting supS[8];
-static Setting profS[16];
+static Setting profS[24];
+static const Opt KIDS_AGES[] = {{"0", "0+"}, {"6", "6+"}, {"7", "7+"}, {"10", "10+"},
+                                {"12", "12+"}, {"13", "13+"}, {"14", "14+"}, {"16", "16+"}};
 static Opt liveOpts[ADDONS_MAX + 1];
 static char liveIds[ADDONS_MAX][LIVE_ID_MAX + 12], liveNames[ADDONS_MAX][96];
 static Opt heroOpts[SB_PICK_MAX + 1];
@@ -1399,6 +1401,13 @@ static int prof_opts(void) {
       set_act(&profS[nprof++], "__profpin", T(locked ? "Change PIN" : "Set a PIN"),
               T1("For {s}: asked before it opens", "s", prof_name()));
       profS[nprof - 1].raw = 1;
+      if (locked && !form_touch()) {
+        set_s(&profS[nprof++], "kidsAgeSetup", "Kids maximum age", "Only rated titles at or below this age",
+              KIDS_AGES, 8, "7");
+        set_s(&profS[nprof++], "kidsLiveSetup", "Allow unrated Live TV in Kids", "All channels will be available",
+              OO, 2, "false");
+        set_act(&profS[nprof++], "__kids", "Start Kids mode", "Use this profile's PIN to start or leave");
+      }
       if (locked)
         set_act(&profS[nprof++], "__profpinoff", "Remove PIN", "");
       for (int i = 0; i < np; i++)
@@ -2811,6 +2820,8 @@ static int key(int k) {
         sync_now();
       else if (!strcmp(op->k, "__profiles"))
         profiles_open(PF_SWITCH);
+      else if (!strcmp(op->k, "__kids"))
+        kids_request();
       else if (!strcmp(op->k, "__profadd"))
         profiles_open_add();
       else if (!strcmp(op->k, "__profrename"))

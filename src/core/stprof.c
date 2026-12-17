@@ -136,7 +136,7 @@ int sp_add(const char *name, const char *mainName) {
 }
 void sp_select(int id) {
   int cur = sp_current();
-  if (!cur || cur == id || !find_row(id))
+  if (!cur || cur == id || !find_row(id) || sp_kids_limit() >= 0)
     return;
   char from[160], to[160];
   int n;
@@ -196,7 +196,37 @@ int sp_pin_check(int id, const char *pin) {
   pin_hash(id, pin ? pin : "", c, sizeof c);
   return !strcmp(h, c);
 }
+int sp_kids_limit(void) {
+  int id = sp_current();
+  return id ? (int)js_num(find_row(id), "kidsAge", -1) : -1;
+}
+int sp_kids_live(void) {
+  return sp_kids_limit() >= 0 && js_num(find_row(sp_current()), "kidsLive", 0) == 1;
+}
+int sp_kids_set(int id, int age, int live, const char *pin) {
+  cJSON *r = find_row(id);
+  if (!r || id != sp_current() || age < -1 || age > 17 || !*js_str(r, "pin", "") || !sp_pin_check(id, pin))
+    return 0;
+  /* Commit both settings together so a failed allocation keeps the previous lock. */
+  cJSON *copy = cJSON_Duplicate(list(), 1);
+  if (!copy)
+    return 0;
+  cJSON *p;
+  cJSON_ArrayForEach(p, copy)
+    if ((int)js_num(p, "i", 0) == id) {
+      cJSON_DeleteItemFromObjectCaseSensitive(p, "kidsLive");
+      cJSON_DeleteItemFromObjectCaseSensitive(p, "kidsAge");
+      if (age >= 0 && (!cJSON_AddNumberToObject(p, "kidsAge", age) ||
+                       (live && !cJSON_AddNumberToObject(p, "kidsLive", 1))))
+        break;
+      return store_set_node("spProfiles", copy);
+    }
+  cJSON_Delete(copy);
+  return 0;
+}
 void sp_pin_set(int id, const char *pin) {
+  if (js_num(find_row(id), "kidsAge", -1) >= 0)
+    return;
   cJSON *r = find_row(id);
   if (!r)
     return;

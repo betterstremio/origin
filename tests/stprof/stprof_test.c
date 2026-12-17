@@ -1,6 +1,7 @@
 /* A Stremio account's profiles on this device (core/stprof.c) over the real store: the list, each profile's own data
    swapped in and back byte for byte, the account's own profile kept, the PIN, removing, and signing out. */
 #include "core/stprof.h"
+#include "core/kids.h"
 #include "core/store.h"
 #include "core/json.h"
 #include <stdio.h>
@@ -90,7 +91,30 @@ int main(int argc, char **argv) {
 
   /* the PIN */
   CHECK(sp_pin_check(kid, "1234"), "no PIN: any is fine");
+  CHECK(sp_kids_limit() == -1 && !sp_kids_set(kid, 7, 0, ""), "requires a parent PIN");
   sp_pin_set(kid, "1234");
+  CHECK(!sp_kids_set(kid, 7, 0, "1235"), "wrong PIN cannot change restrictions");
+  CHECK(sp_kids_set(kid, 7, 0, "1234") && sp_kids_limit() == 7 && !sp_kids_live(), "locked, Live TV off");
+  sp_select(SP_MAIN);
+  sp_pin_set(kid, "");
+  CHECK(sp_current() == kid && !sp_pin_check(kid, ""), "no switch or removing the lock");
+  CHECK(!sp_kids_set(kid, -1, 0, "0") && sp_kids_limit() == 7, "wrong exit PIN");
+  CHECK(sp_kids_set(kid, 12, 1, "1234") && sp_kids_live(), "explicit Live TV permission");
+  CHECK(sp_kids_set(kid, -1, 0, "1234") && !sp_kids_live() && sp_kids_limit() == -1, "parent exits");
+  CHECK(!kids_allowed(NULL, 12) && !kids_allowed(&(Rating){.rating="G"}, 12), "unknown or other region");
+  CHECK(kids_allowed(&(Rating){.rating="TV-Y7", .regional=1}, 7), "boundary");
+  CHECK(!kids_allowed(&(Rating){.rating="TV-14", .regional=1}, 13), "over ceiling");
+  CHECK(!kids_allowed(&(Rating){.rating="NR", .regional=1}, 16), "unrated");
+  CHECK(!kids_allowed(&(Rating){.rating="7abc", .regional=1}, 16), "invalid");
+  CHECK(kids_allowed(&(Rating){.rating="12+", .regional=1}, 12), "regional age");
+  Rating local = {.rating="TV-Y7", .regional=1};
+  CHECK(kids_video_allowed("series", "tt1", &local, 7, 0, "series", "tt1", "tt1:2:3"), "resume episode");
+  CHECK(!kids_video_allowed("series", "tt1", &local, 7, 0, "series", "tt1", "tt11:2:3"), "foreign episode");
+  CHECK(!kids_video_allowed("series", "tt1", &local, 7, 0, "series", "tt1", "tt1:2:x"), "invalid episode");
+  CHECK(!kids_video_allowed("movie", "tt1", &local, 7, 0, "movie", "tt2", "tt2"), "direct link");
+  CHECK(!kids_video_allowed("movie", "tt1", &local, 6, 0, "movie", "tt1", "tt1"), "lowered limit");
+  CHECK(!kids_video_allowed("tv", "ch", NULL, 7, 0, "tv", "ch", "ch"), "TV off");
+  CHECK(kids_video_allowed("tv", "ch", NULL, 7, 1, "tv", "ch", "ch"), "TV on");
   CHECK(sp_get(1, &p) && p.pin, "the list says it is locked");
   CHECK(sp_pin_check(kid, "1234") && !sp_pin_check(kid, "1235") && !sp_pin_check(kid, ""), "only its PIN opens it");
   CHECK(sp_pin_check(SP_MAIN, "1234") && sp_get(0, &p) && !p.pin, "another profile is not locked by it");

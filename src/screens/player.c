@@ -1,6 +1,7 @@
 #include "core/partyapp.h"
 #include "core/seekpreview.h"
 #include "platform/tizen/alternate_audio.h"
+#include "screens/profiles.h"
 #include "core/loadwatch.h"
 #include "core/creditprompt.h"
 #include "core/subedge.h"
@@ -6542,7 +6543,7 @@ static void fill_from_meta(void) {
       snprintf(P.next.ov, 600, "%s", js_str(nxt, "overview", js_str(nxt, "description", "")));
     }
   } else if (P.type[0] && strcmp(P.type, "other"))
-    P.sim = 1;
+    P.sim = !kids_active();
 }
 /* the title's metadata: from memory at once, else from the disk cache (that answer can come back before the player
    is open) or the network; a series still missing its episodes or next episode asks again 20 s later */
@@ -7170,6 +7171,10 @@ static void on_yt(const Trailer *t, const char *err, void *ud) {
   start_video();
 }
 static void play_stream(const Stream *s, const char *vid, double startAt) {
+  if (!kids_playable(P.type, P.id, vid)) {
+    close_player(0, 0);
+    return;
+  }
   if (!s->url[0]) {
     if (s->ext[0])
       app_open_external(s->ext, s->name);
@@ -7391,6 +7396,8 @@ static void open_title(const char *type, const char *id) {
 /* the title's art at once, before there is anything to play (a trailer being found): status lines on it, a failure on
    it, Back closes it; the play that follows starts behind the same art */
 void player_prepare(const char *type, const char *id, const char *vid, const char *trailerName) {
+  if (kids_active())
+    return;
   open_title(type, id);
   prepare(vid, 0, 0);
   snprintf(P.trName, sizeof P.trName, "%s", trailerName ? trailerName : "");
@@ -7471,6 +7478,8 @@ static void choose_prepared(const char *vid, int fromStart) {
   bestTok = best_choose(P.type, P.vid, best_runtime(P.meta), on_best_status, on_best_done, (void *)(uintptr_t)bestSess);
 }
 void player_choose_best(const char *type, const char *id, const char *vid) {
+  if (!kids_playable(type, id, vid))
+    return;
   open_title(type, id);
   choose_prepared(vid, 0);
 }
@@ -7478,6 +7487,8 @@ static int compare_episode_ids(const void *a, const void *b) {
   return strcmp(a, b);
 }
 void player_shuffle_episodes(const char *type, const char *id, const cJSON *videos) {
+  if (kids_active())
+    return;
   int capacity = cJSON_GetArraySize(videos);
   if (capacity < 2)
     return;
@@ -7521,6 +7532,8 @@ void player_shuffle_episodes(const char *type, const char *id, const cJSON *vide
   choose_prepared(shuffleIds[0], 1);
 }
 void player_play(const Stream *s, const char *type, const char *id, const char *vid, int fromStart) {
+  if (kids_active())
+    return;
   autoPick = app_play_auto_pick; /* Resume's remembered stream; one picked from a list asks first */
   autoTries = 0;
   autoFromStart = fromStart;
@@ -7549,6 +7562,8 @@ void player_next_art(const char *name, const char *poster, const char *bg, const
   snprintf(artLogo, sizeof artLogo, "%s", logo ? logo : "");
 }
 void player_play_at(const Stream *s, const char *type, const char *id, const char *vid, double pos) {
+  if (kids_active())
+    return;
   autoPick = autoFromStart = 0; /* (a phone casting picked it) */
   open_title(type, id);
   play_stream(s, vid, pos > 0 ? pos : 0);

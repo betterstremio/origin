@@ -136,6 +136,8 @@ static void on_tv(int st, const unsigned char *body, size_t len, void *ud) {
   Rating r;
   if (x)
     fill(&r, js_str(x, "rating", ""), js_arr(x, "descriptors"));
+  if (x)
+    r.regional = x == c;
   net_json_free(j);
   done(a, x ? &r : NULL);
 }
@@ -161,6 +163,8 @@ static void on_movie(int st, const unsigned char *body, size_t len, void *ud) {
   Rating r;
   if (d)
     fill(&r, js_str(d, "certification", ""), js_arr(d, "descriptors"));
+  if (d)
+    r.regional = c && certified(c) == d;
   net_json_free(j);
   if (d)
     done(a, &r);
@@ -196,7 +200,15 @@ void rating_get(const char *type, const char *id, RatingCb cb, void *ud) {
     cb(&z, ud);
     return;
   }
+  if (strlen(id) >= sizeof ((Ask *)0)->id) {
+    cb(&z, ud);
+    return;
+  }
   Ask *a = calloc(1, sizeof *a);
+  if (!a) {
+    cb(&z, ud);
+    return;
+  }
   a->cb = cb;
   a->ud = ud;
   snprintf(a->type, sizeof a->type, "%s", type && !strcmp(type, "series") ? "series" : "movie");

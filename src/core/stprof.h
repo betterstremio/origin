@@ -27,6 +27,9 @@ void sp_select(int id); /* the one in use's data set aside, this one's put back:
 int sp_pin_check(int id, const char *pin); /* 1: no PIN is set, or it is this one */
 void sp_pin_set(int id, const char *pin); /* NULL or "": no PIN */
 void sp_scope(int id, char *out, size_t cap); /* the name of a profile's own data (its file in acct/) */
+int sp_kids_limit(void); /* -1: regular profile */
+int sp_kids_live(void);
+int sp_kids_set(int id, int age, int live, const char *pin);
 void sp_forget(void); /* signing out: the list, and every profile's data, gone */
 const char *const *sp_keys(int *n); /* the store keys a profile owns */
 #endif
