@@ -317,7 +317,7 @@ jobs:
     needs: check
     if: (inputs.only == 'all' && !inputs.no_mac) || inputs.only == 'macos'
     environment: release
-    runs-on: macos-15
+    runs-on: macos-15-intel   # (Intel, like ios/tvos: it cross-builds the arm64 DMG as it does the Intel one on arm64)
     timeout-minutes: 120
     env:
       V: ${{ needs.check.outputs.version }}
@@ -342,7 +342,7 @@ jobs:
         run: bash tools/macos/build-deps.sh
       - name: P2P engine
         run: bash tools/build-engine.sh mac
-      - name: Libraries and P2P engine for Intel Macs (built here too, for x86_64)
+      - name: Libraries and P2P engine for Intel Macs (x86_64)
         run: MAC_ARCH=x86_64 bash tools/macos/build-deps.sh && MAC_ARCH=x86_64 bash tools/build-engine.sh mac
       - name: DMGs (Apple Silicon and Intel)
         run: bash tools/release.sh mac "$V"
