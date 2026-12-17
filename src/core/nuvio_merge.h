@@ -10,6 +10,7 @@ typedef struct {
   cJSON *lib; /* this device's library, a copy: object keyed by id, changed in place */
   const cJSON *rLib, *rProg, *rWat; /* the rows that came down (arrays) */
   const cJSON *prevIds, *prevW; /* what came down last time (arrays of strings, or NULL) */
+  const cJSON *prevLocalIds; /* titles saved here after the previous merge */
   double last, now; /* epoch ms: the last finished sync (0 when never), this one */
   int profile; /* p_profile_id */
   const char *client; /* p_origin_client_id */
@@ -22,6 +23,7 @@ typedef struct {
   char *pushLib, *pushProg, *delProg, *pushW, *delW; /* JSON bodies ready to send, NULL when nothing to do */
   int nLib, nProg, nW; /* the rows in those pushes (the log) */
   cJSON *libIds, *wKeys; /* to keep for next time (prevIds, prevW); owned here */
+  cJSON *libLocalIds; /* titles saved here after this merge; owned here */
   int refusedShrink; /* a library push that would have emptied most of the list: not sent */
 } NmOut;
 
