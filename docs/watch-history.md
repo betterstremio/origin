@@ -23,7 +23,7 @@ Restrict access to your user. Keep this file and the Origin data directory out o
 
 Open Settings → Account, choose Connect Trakt or Connect Simkl, and enter the displayed code on the service's activation page. Keep the card open until the connection is confirmed. To switch services, disconnect first. Disconnecting removes the local grant. To revoke access at the provider, use its connected apps page.
 
-When playback ends or crosses the player’s 95% watched threshold, it sends the IMDb title ID and, for an episode, season and episode numbers. Skipping ahead with Next Episode alone does not send a completion. Items without a usable IMDb identifier are skipped. There is no import, backlog, offline queue or watchlist sync. Existing watched items stay local unless watched again.
+When playback ends, crosses the player’s 95% watched threshold, or runs out the credits countdown that starts the next episode by itself, it sends the IMDb title ID and, for an episode, season and episode numbers. Each episode is sent once. Skipping ahead with the Next Episode button or a media key does not send a completion. Items without a usable IMDb identifier are skipped. There is no import, backlog, offline queue or watchlist sync. Existing watched items stay local unless watched again.
 
 ## Offline test
 
