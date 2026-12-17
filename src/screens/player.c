@@ -1,5 +1,6 @@
 #include "platform/tizen/alternate_audio.h"
 #include "core/loadwatch.h"
+#include "core/creditprompt.h"
 #include "core/subedge.h"
 #include "core/subpos.h"
 #include "core/subsize.h"
@@ -3348,7 +3349,7 @@ static void sk_finish(void) {
       double off = atof(store_get(lk, "0"));
       if (off > 10) {
         has[2] = 1;
-        ss[2] = d - off;
+        ss[2] = d - episode_credit_lead(off);
         ee[2] = d;
       }
     }
@@ -4038,7 +4039,7 @@ static void check_prompt(void) {
   else if (in_seg(P.recap.has, P.recap.s, P.recap.e, t, 2) && !P.dismissed[2])
     want = 2;
   else if (!P.dismissed[3] && (P.next.has || P.sim)) {
-    int credits = P.outro.has ? t >= P.outro.s : (d > 600 && d - t <= 90 && d - t > 2);
+    int credits = credit_prompt_due(d, t, P.next.has, P.outro.has, P.outro.s);
     if (credits) {
       want = 3;
       big = 1;
