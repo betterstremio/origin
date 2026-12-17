@@ -9,6 +9,7 @@ typedef struct {
   char rating[32];
   char desc[4][64];
   int ndesc;
+  int regional; /* explicit local certificate, not a fallback */
 } Rating; /* rating "" = none known */
 /* cb on the main thread (straight away when it is known already); ud is handed back as given, so a caller
    that may be gone by then passes something it can check (a session number) */

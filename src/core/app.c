@@ -24,6 +24,7 @@
 #include "core/nuvio.h"
 #include "core/prof.h"
 #include "screens/profiles.h"
+#include "screens/profiles.h"
 #include "ui/qrcard.h"
 #include "ui/tedit.h"
 #include "core/recs.h"
@@ -1596,6 +1597,8 @@ static int disc_cur(void) {
   return t ? t : 1;
 }
 void app_go(Scr s, const void *params, int noStack) {
+  if (kids_active() && app_splash_done)
+    return;
 #if SB_PRECISE_POINTER_NAV
   wheelPage++;
 #endif
@@ -1784,6 +1787,8 @@ void app_back(void) {
 /* an addon's link to somewhere else (a stream's externalUrl, a meta link): the app's own pages for stremio:///detail
    links, a code to open it on the phone for everything else (the TV has no browser of ours) */
 void app_open_external(const char *url, const char *name) {
+  if (kids_active())
+    return;
   if (!url || !*url)
     return;
   if (!strncmp(url, "stremio:///detail/", 18)) {
@@ -2074,6 +2079,8 @@ float app_fs_button(float right, float cy) {
 #endif
 }
 void app_pointer_move(float x, float y) {
+  if (kids_active())
+    return;
 #if SB_PRECISE_POINTER_NAV
   if (PTR.on && x == PTR.x && y == PTR.y)
 #else
@@ -2094,6 +2101,8 @@ void app_pointer_move(float x, float y) {
   PTR.dirty = 1;
 }
 void app_pointer_button(int down, float x, float y) {
+  if (kids_active())
+    return;
   double now = NOW;
   PTR.x = x;
   PTR.y = y;
@@ -2232,6 +2241,8 @@ static void content_wheel(float dx, float dy, float x, float y, int shift) {
 }
 
 void app_pointer_wheel_at(float dx, float dy, float x, float y, int shift) {
+  if (kids_active())
+    return;
   if ((!dx && !dy) || saver_on())
     return;
   lastIn = NOW;
@@ -2370,6 +2381,15 @@ void app_pointer_rest(void) {
   plat_cursor_visible(0);
 }
 void app_key(int k, int down, int repeat) {
+  if (kids_active()) {
+    if (down)
+      idle_touch();
+    if (player_open())
+      player_key(k, down);
+    else if (down && !(repeat && k == K_OK))
+      kids_key(k);
+    return;
+  }
   if (k == K_ERASE) {
     if (text_taker() && !player_open()) {
       if (down)
@@ -2612,6 +2632,8 @@ int app_edit(int cmd) {
   return 1;
 }
 void app_text(const char *utf8) {
+  if (kids_active())
+    return;
   idle_touch();
   if (app_overlay && app_overlay->text)
     app_overlay->text(utf8);
@@ -2715,6 +2737,13 @@ void app_tick(float dt) {
   DT = dt;
   NOW = SDL_GetTicks() / 1000.0;
   FRAME++;
+  if (kids_active() && app_splash_done) {
+    castlink_tick(dt);
+    player_tick(dt);
+    if (!player_open())
+      kids_tick(dt);
+    return;
+  }
   ptr_frame();
   touch_tick();
   if (nkb_on() && SDL_IsTextInputActive() && nkb_lost())
@@ -2957,6 +2986,8 @@ static void page_draw(void) {
 /* the page as it shows under the sheets and cards (its backdrop, the screen, the top bar), for their glass: drawn once
    into the glass's own small picture; what it adds for the pointer is dropped */
 void app_draw_under(void) {
+  if (kids_active())
+    return;
   int hn = hit_count();
   sx_ghost(1);
   int occWas = occOn;
@@ -2989,6 +3020,13 @@ void app_draw(void) {
   touch_begin_frame();
   sx_frame_begin();
   sx_layer(0);
+  if (kids_active()) {
+    if (player_open())
+      player_draw();
+    else
+      kids_draw();
+    return;
+  }
   /* the player fades in over the page and, leaving, fades off it onto the page: the page is drawn under it only
      while it does not cover it all (the video plane itself never fades: the art and the controls above it do) */
   if (player_open() && saver_covers()) {

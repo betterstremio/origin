@@ -206,6 +206,8 @@ void sb_finish_login(const char *ak, SbCb cb, void *ud) {
   free(body);
 }
 int sb_logout(void) {
+  if (device_kids_limit() >= 0)
+    return 0;
   if (acct_is_nuvio()) {
     return nv_logout();
   }
@@ -221,6 +223,8 @@ int sb_logout(void) {
   return sb_forget_local();
 }
 int sb_forget_local(void) {
+  if (device_kids_limit() >= 0)
+    return 0;
   store_scope_forget("stremio.");
   store_remove("authKey");
   store_remove("user");

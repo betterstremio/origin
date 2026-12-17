@@ -134,8 +134,10 @@ static void on_tv(int st, const unsigned char *body, size_t len, void *ud) {
   else if (us && *js_str(us, "rating", ""))
     x = us;
   Rating r;
-  if (x)
+  if (x) {
     fill(&r, js_str(x, "rating", ""), js_arr(x, "descriptors"));
+    r.regional = x == c && !strcmp(a->type, "series");
+  }
   net_json_free(j);
   done(a, x ? &r : NULL);
 }
@@ -159,8 +161,17 @@ static void on_movie(int st, const unsigned char *body, size_t len, void *ud) {
   if (!d && us)
     d = certified(us);
   Rating r;
-  if (d)
+  if (d) {
     fill(&r, js_str(d, "certification", ""), js_arr(d, "descriptors"));
+    r.regional = c && certified(c) == d && !strcmp(a->type, "movie");
+    /* Multiple cuts can share an IMDb ID. Do not admit an ambiguous rating. */
+    const cJSON *release;
+    cJSON_ArrayForEach(release, js_arr(c, "release_dates")) {
+      const char *code = js_str(release, "certification", "");
+      if (*code && strcmp(code, r.rating))
+        r.regional = 0;
+    }
+  }
   net_json_free(j);
   if (d)
     done(a, &r);
@@ -196,13 +207,21 @@ void rating_get(const char *type, const char *id, RatingCb cb, void *ud) {
     cb(&z, ud);
     return;
   }
+  if (strlen(id) >= sizeof ((Ask *)0)->id) {
+    cb(&z, ud);
+    return;
+  }
   Ask *a = calloc(1, sizeof *a);
+  if (!a) {
+    cb(&z, ud);
+    return;
+  }
   a->cb = cb;
   a->ud = ud;
   snprintf(a->type, sizeof a->type, "%s", type && !strcmp(type, "series") ? "series" : "movie");
   snprintf(a->id, sizeof a->id, "%s", id);
   snprintf(a->lang, sizeof a->lang, "%.2s", i18n_lang());
-  snprintf(a->k, sizeof a->k, "r%s%s", a->id, a->lang);
+  snprintf(a->k, sizeof a->k, "r%s%s%s", a->type, a->id, a->lang);
   snprintf(a->cc, sizeof a->cc, "US");
   for (size_t i = 0; i < sizeof RATE_CC / sizeof RATE_CC[0]; i++)
     if (!strcmp(RATE_CC[i][0], a->lang))

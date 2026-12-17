@@ -387,7 +387,9 @@ static Setting keyS[6]; /* (collections, TMDB key, remove it, the Nuvio key, Tra
 static Setting addonS[MAX_ADDON_ROWS];
 static Setting acctS[1];
 static Setting supS[8];
-static Setting profS[16];
+static Setting profS[24];
+static const Opt KIDS_AGES[] = {{"0", "0+"}, {"6", "6+"}, {"7", "7+"}, {"10", "10+"},
+                                {"12", "12+"}, {"13", "13+"}, {"14", "14+"}, {"16", "16+"}};
 static Opt subProviderOpts[ADDONS_MAX + 1];
 static char subProviderKeys[ADDONS_MAX][SUBS_PROVIDER_KEY_SIZE], subProviderNames[ADDONS_MAX][96];
 static Cat cats[NCAT];
@@ -1210,6 +1212,13 @@ static void caps_known(const TvCaps *c, void *ud) {
 static char profKeys[SP_MAX][16];
 static const Opt PROFCOL[] = { { "1E88E5", "Blue" },   { "E53935", "Red" },    { "43A047", "Green" },
                                { "FB8C00", "Orange" }, { "8E24AA", "Purple" }, { "00ACC1", "Teal" } };
+static int kids_options(int n, int nuvio) {
+  set_s(&profS[n++], "kidsAgeSetup", "Kids maximum age", "Only rated titles at or below this age", KIDS_AGES, 8, "7");
+  set_s(&profS[n++], "kidsLiveSetup", "Allow unrated Live TV in Kids", "All channels will be available", OO, 2, "false");
+  set_act(&profS[n++], "__kids", "Start Kids mode",
+          nuvio ? "Choose a parent PIN for this TV. Your Nuvio PIN stays unchanged." : "Use this profile's PIN to start or leave");
+  return n;
+}
 static int prof_opts(void) {
   int nprof = 0;
   {
@@ -1229,6 +1238,8 @@ static int prof_opts(void) {
     set_act(&profS[nprof++], "__profiles", "Switch profile", "See who\xe2\x80\x99s watching");
     set_s(&profS[nprof++], "askProfile", "Ask who\xe2\x80\x99s watching at start",
           "Off: straight into the last profile", OO, 2, "true");
+    if (prof_current() > 0 && !form_touch())
+      nprof = kids_options(nprof, 1);
   } else if (sb_signed_in()) { /* Stremio has no profiles of its own: these are kept on this device */
     int np = prof_count(), cur = prof_current();
     if (np < SP_MAX)
@@ -1248,6 +1259,8 @@ static int prof_opts(void) {
       set_act(&profS[nprof++], "__profpin", T(locked ? "Change PIN" : "Set a PIN"),
               T1("For {s}: asked before it opens", "s", prof_name()));
       profS[nprof - 1].raw = 1;
+      if (locked && !form_touch())
+        nprof = kids_options(nprof, 0);
       if (locked)
         set_act(&profS[nprof++], "__profpinoff", "Remove PIN", "");
       for (int i = 0; i < np; i++)
@@ -2518,6 +2531,8 @@ static int key(int k) {
         sync_now();
       else if (!strcmp(op->k, "__profiles"))
         profiles_open(PF_SWITCH);
+      else if (!strcmp(op->k, "__kids"))
+        kids_request();
       else if (!strcmp(op->k, "__profadd"))
         profiles_open_add();
       else if (!strcmp(op->k, "__profrename"))

@@ -1,5 +1,6 @@
 #include "screens/btrailer.h"
 #include "screens/player.h"
+#include "screens/profiles.h"
 #include "screens/saver.h"
 #include "screens/board.h"
 #include "core/app.h"
@@ -139,6 +140,8 @@ void btr_release(void) {
   tween_set(&CD.a, 0);
 }
 void btr_tick(float dt) {
+  if (kids_active())
+    return;
   trailer_tick();
   if (player_open() && (B.own || bgt_state() != BGT_OFF)) {
     B.own = 0;
