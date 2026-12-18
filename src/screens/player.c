@@ -7932,7 +7932,14 @@ void player_tick(float dt) {
     if (!P.isTrailer && (!P.embKnown || !P.mkvTracksOk || mkv_state(mkv) == MKV_FALLBACK))
       load_emb_tracks(); /* until the file's list settles (the TV's own list may come late) */
     if (P.isP2p) {
-      p2p_pace(vs == VID_PLAYING, vs == VID_BUFFERING || vs == VID_LOADING, dur());
+      /* the seconds it holds, for the P2P pace: unknown while a seek settles (webOS keeps the old buffered end until its
+         next report) and on Tizen (its buffered end is a whole percent of the film: 72 s a step in a 2 h film) */
+#if SB_TPK
+      double ahead = -1;
+#else
+      double ahead = !video_settling() && t >= 0 && b > t ? b - t : -1;
+#endif
+      p2p_pace(vs == VID_PLAYING, vs == VID_BUFFERING || vs == VID_LOADING || video_settling(), dur(), ahead);
       char ln[160];
       int has = p2p_peer_line(ln, sizeof ln);
       snprintf(P.p2pLine, sizeof P.p2pLine, "%s", has ? ln : "");

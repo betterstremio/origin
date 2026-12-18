@@ -15,7 +15,8 @@ const char *p2p_wait_reason(int waiting); /* while the player waits (1): "" unti
                                              mid-film), then one short reason; 0 resets */
 int p2p_peer_line(char *out, int cap); /* "12 peers · 2.4 MB/s" (" · USB" when the buffer is on the USB drive) while a
                                           P2P stream is active; 0 when there is none */
-void p2p_pace(int playing, int buffering, double durationSec); /* the player, about once a second */
+void p2p_pace(int playing, int buffering, double durationSec,
+              double aheadSec); /* the player, about once a second; aheadSec: seconds it holds, < 0 unknown */
 void p2p_player_closed(void); /* P2P streams and their data go; the engine stays warm a while */
 int p2p_moved_recently(
     void); /* the window changed place in the last 30 s (a USB drive went): a stream error then is worth one retry */
