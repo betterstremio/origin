@@ -9,8 +9,9 @@
 #   "Make a release" on: the real thing. The keys come from the release environment (KEYS_ENV,
 #       ANDROID_RELEASE_JKS_B64, ANDROID_RELEASE_PASS), passed to a job only then; the Windows files get Defender's scan, every file is checked against its runner's manifest, and the packages go
 #       into release vX.Y.Z with generated notes (or docs/releases/X.Y.Z.md for a prepared version). The draft's files are checked on GitHub,
-#       then published, and publish.yml started for the website's webOS and update listings. "Stop at a draft" keeps
-#       it a draft instead, to publish by hand (publish.yml then follows by itself).
+#       then published, and the website's webOS listing, update files and download links pushed, all in this run
+#       (tools/ci/site-feed.sh). "Stop at a draft" keeps it a draft instead, to publish by hand (publish.yml then
+#       pushes the website's files).
 # tools/release.sh build/publish on a PC still works as before.
 name: Release
 
@@ -561,18 +562,21 @@ jobs:
           echo "files=$(sort <<<"$inv" | base64 -w0)" >> "$GITHUB_OUTPUT"   # the checked files, for publish to see again
           echo "### Draft release v$V is ready, every file checked" >> "$GITHUB_STEP_SUMMARY"
           if [ "${{ inputs.draft }}" = true ]; then
-            echo "Open it under Releases, read it through, and press **Publish release**. The website's listings follow by themselves (publish.yml)." >> "$GITHUB_STEP_SUMMARY"
+            echo "Open it under Releases, read it through, and press **Publish release**. The website's files follow by themselves (publish.yml)." >> "$GITHUB_STEP_SUMMARY"
           fi
 
-  # the checked draft goes public, then the website's listings (a job of its own: re-run alone if a step fails)
+  # the checked draft goes public, then the website's listings (a job of its own: re-run alone if a step fails; both
+  # steps are safe to repeat)
   publish:
     needs: [check, draft]
     # (the draft job runs on always(): its ancestors may be skipped, the Mac's with no_mac and the IPAs' with no_apple, which plain success() refuses)
     if: always() && !cancelled() && inputs.release && !inputs.draft && needs.draft.result == 'success'
     runs-on: ubuntu-24.04
+    concurrency:   # (one push to the website at a time, with publish.yml's)
+      group: site-feed
+      cancel-in-progress: false
     permissions:
       contents: write
-      actions: write # (publish.yml is started by hand: a release the workflow's own token publishes starts nothing)
     env:
       V: ${{ needs.check.outputs.version }}
     steps:
@@ -600,17 +604,24 @@ jobs:
             "true false")
               # make_latest=legacy: GitHub marks the newest version Latest (a late retry of an older draft does not take it)
               gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$id" -F draft=false -f make_latest=legacy >/dev/null || {
-                echo "::error::GitHub refused to publish v$V (a workflow file changed on main meanwhile?). The draft is checked: open it under Releases and press Publish release; publish.yml then follows by itself."
+                echo "::error::GitHub refused to publish v$V (a workflow file changed on main meanwhile?). The draft is checked: open it under Releases and press Publish release; publish.yml then pushes the website's files."
                 exit 1; } ;;
             *) echo "::error::no draft v$V to publish (found: '$state')"; exit 1 ;;
           esac
           [ "$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/v$V" --jq '"\(.draft) \(.prerelease)"')" = "false false" ] || { echo "::error::v$V does not read as published"; exit 1; }
           echo "### Release v$V is published" >> "$GITHUB_STEP_SUMMARY"
+      # the release's source (main, whose scripts write the website's files; the release commit only adds VERSION),
+      # and the website
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.check.outputs.base }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: betterstremio/betterstremio.github.io
+          ssh-key: ${{ secrets.SITE_DEPLOY_KEY }}
+          path: site
       - name: Website listings
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          gh workflow run publish.yml --repo "$GITHUB_REPOSITORY" --ref main -f version="$V" || {
-            echo "::error::publish.yml did not start. Run it by hand: Actions > Publish > Run workflow, version $V (or re-run this job)."
-            exit 1; }
-          echo "The website's listings are on their way (Actions > Publish, version $V)." >> "$GITHUB_STEP_SUMMARY"
+        run: bash tools/ci/site-feed.sh "$V" site
