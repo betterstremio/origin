@@ -7,7 +7,7 @@
 // Writes nothing, and fails, when a page names a file the release does not have, still names a file or download link of
 // another version (a guide left behind), or the pages are newer than X.Y.Z. On success prints the 7 pages, one per line,
 // for the caller to stage; a page is replaced whole (written beside it, then renamed over it) and a failure puts the pages
-// back. Run by .github/workflows/publish.yml and tools/release.sh publish.
+// back. Run by tools/ci/site-feed.sh (the release workflow, publish.yml) and tools/release.sh publish.
 'use strict';
 var fs = require('fs'), path = require('path');
 var a = process.argv.slice(2), V = a[0], site = a[1];
