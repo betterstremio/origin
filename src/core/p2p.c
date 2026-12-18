@@ -920,9 +920,11 @@ static void watch_room(double t) {
   }
 }
 
-/* full speed at the start, after a seek and while the player waits; after 15 s of smooth play, at most
-   twice the file's average bitrate (at least 1 MB/s) so the rest of the home line stays free */
-void p2p_pace(int playing, int buffering, double dur) {
+/* full speed at the start, after a seek, while the player waits and while it holds little; after 15 s of smooth play
+   with 30 s in hand (until it falls under 20 s), at most twice the file's average bitrate (at least 1 MB/s) so the
+   rest of the home line stays free. ahead < 0 (the player cannot say): full speed. #373: capped whatever the player
+   held, a fast line stayed at 2 MB/s while busy scenes, far above the average, drained the buffer */
+void p2p_pace(int playing, int buffering, double dur, double ahead) {
   if (!E || ENG() != ENG_ON || !A.ih[0])
     return;
   if (dur > 60 && A.size > 0 && dur != A.dur) {
@@ -935,13 +937,17 @@ void p2p_pace(int playing, int buffering, double dur) {
     A.stallT0 = 0;
   } else
     A.calm = 0;
-  int gentle = A.calm >= 15 && A.size > 0 && dur > 60;
+  int gentle = A.calm >= 15 && A.size > 0 && dur > 60 && ahead >= (A.gentle ? 20.0 : 30.0);
   if (gentle == A.gentle)
     return;
   A.gentle = gentle;
   double cap = 2.0 * (double)A.size / dur;
   if (cap < 1048576)
     cap = 1048576;
+  if (gentle)
+    fprintf(stderr, "[p2p] pace: at most %.1f MB/s (%.0f s buffered)\n", cap / 1e6, ahead);
+  else
+    fprintf(stderr, "[p2p] pace: full speed (%.0f s buffered)\n", ahead);
   E->limits(gentle ? (uint64_t)cap : 0, upload_bps());
 }
 
