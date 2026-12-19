@@ -385,16 +385,23 @@ static void job_fail(Job *j) {
     j->rcb(0, j->ud);
   job_free(j);
 }
+/* an answer the job can use: data without errors, and for an info request a Media with its id (a "Media": null
+   is no answer: it is not kept, and the job fails or tries its cache instead of waiting for ever) */
+static int answer_ok(const Job *j, const cJSON *tree) {
+  if (!tree || !js_obj(tree, "data") || cJSON_GetObjectItemCaseSensitive(tree, "errors"))
+    return 0;
+  AlInfo in;
+  return j->kind != JK_INFO || info_of(tree, &in);
+}
 /* a parsed answer: 1 when it was good (the job is finished and the tree freed), 0 when it was no answer */
 static int job_done(Job *j, cJSON *tree, int cached) {
-  if (!tree || !js_obj(tree, "data") || cJSON_GetObjectItemCaseSensitive(tree, "errors"))
+  if (!answer_ok(j, tree))
     return 0;
   if (j->kind == JK_ROW) {
     j->cb(list_of(tree), cached, j->ud);
   } else if (j->kind == JK_INFO) {
     AlInfo in;
-    if (!info_of(tree, &in))
-      return 0;
+    info_of(tree, &in);
     j->icb(&in, cached, j->ud);
   } else {
     int al = (int)js_num(js_obj(js_obj(tree, "data"), "Media"), "id", 0);
@@ -452,7 +459,7 @@ static void on_net(int status, const unsigned char *body, size_t len, void *ud) 
   }
   if (status == 200) {
     cJSON *tree = net_json(body);
-    if (tree && js_obj(tree, "data") && !cJSON_GetObjectItemCaseSensitive(tree, "errors")) {
+    if (answer_ok(j, tree)) {
       if (j->ttl > 0)
         cache_put(j, body, len);
       job_done(j, tree, 0);
