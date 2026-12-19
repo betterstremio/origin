@@ -437,6 +437,8 @@ static struct {
   } intro, recap, outro;
   PcScenes scenes; /* a mid- or post-credits scene a source names, for "Skip credits" */
   double creditsAt; /* when the credits start by a source (< 0: none says), not by an estimate */
+  double sceneTo;   /* the scene "Skip credits" went to: not offered again (a seek may land a little before it, or the
+                       player tell the old place for a moment) */
   int skipsAsked, skipsOk;
   /* the skip sources being asked (merged by rank when they have answered) */
   struct {
@@ -3328,7 +3330,7 @@ static void sk_add(int rank, const int has[3], const double ss[3], const double 
   int i = P.sk.nsrc++;
   P.sk.src[i].rank = rank;
   P.sk.src[i].sc = sc ? *sc : (PcScenes){ 0 };
-  int any = sc && sc->n;
+  int any = 0; /* (a scene alone does not cut the wait short: its button needs the credits start another may give) */
   for (int k = 0; k < 3; k++) {
     P.sk.src[i].g[k].has = has[k];
     P.sk.src[i].g[k].s = ss[k];
@@ -4068,9 +4070,11 @@ static void prompt_go(int i) {
     return;
   const char *id = P.prompt.b[i].id;
   if (!strcmp(id, "skip")) {
+    double to = P.prompt.b[i].to;
     if (P.prompt.k != 4)
       P.dismissed[P.prompt.k] = 1; /* (skip credits comes back for the next scene) */
-    double to = P.prompt.b[i].to;
+    else
+      P.sceneTo = to;
     P.prompt.k = 0;
     if (P.mode == 3)
       P.mode = 0;
@@ -4102,6 +4106,8 @@ static void check_prompt(void) {
   /* the next scene during or after the credits a source names, offered once the credits are on (the card with the next
      episode goes first: "Watch credits" brings this one) */
   double scene = want || P.dismissed[4] ? -1 : pc_target(&P.scenes, P.creditsAt, t);
+  if (scene == P.sceneTo)
+    scene = -1;
   if (scene >= 0)
     want = 4;
   if (want == 4 && P.prompt.k == 4) {
@@ -5768,6 +5774,7 @@ static int tray_key(int k) {
 static void from_start(void) {
   cancel_seek();
   memset(P.dismissed, 0, sizeof P.dismissed);
+  P.sceneTo = 0;
   P.prompt.k = 0;
   paint_prompt();
   P.ended = 0;
