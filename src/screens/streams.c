@@ -343,6 +343,7 @@ static int manual_tier(const Stream *stream) {
   return S.preserveOrder && tier != BEST_TIER_HIDDEN ? 0 : tier;
 }
 static int src_add(Group *g, const Stream *arr, int n) {
+  g->bestOk = 0; /* the streams move or change below: the best row is picked again (even if an add fails) */
   for (int i = 0; i < n; i++) {
     int t = manual_tier(&arr[i]), at = g->nsrc;
     if (g->nsrc >= SRC_MAX) {
@@ -359,7 +360,6 @@ static int src_add(Group *g, const Stream *arr, int n) {
         return 0;
       g->src = s;
       g->nsrc++;
-      g->bestOk = 0; /* the best row may point into the block that moved: picked again (even if a later add fails) */
     }
     g->src[at] = arr[i];
     g->tier[at] = (signed char)t;
