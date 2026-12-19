@@ -412,6 +412,8 @@ static Setting supS[8];
 static Setting profS[16];
 static Opt liveOpts[ADDONS_MAX + 1];
 static char liveIds[ADDONS_MAX][LIVE_ID_MAX + 12], liveNames[ADDONS_MAX][96];
+static Opt heroOpts[SB_PICK_MAX + 1];
+static char heroIds[SB_PICK_MAX][16], heroNames[SB_PICK_MAX][200];
 static Opt subProviderOpts[ADDONS_MAX + 1];
 static char subProviderKeys[ADDONS_MAX][SUBS_PROVIDER_KEY_SIZE], subProviderNames[ADDONS_MAX][96];
 static Cat cats[NCAT];
@@ -626,6 +628,25 @@ static void lang_choices(Setting *s, const char *first, const char *skip) {
   s->opts = s->dyn;
   s->nopts = k;
 }
+/* Hero source: the titles of Home's billboard (and a phone's hero) come from the Top picks, or from the first titles of
+   one of the addons' catalogues. No row when no catalogue is installed */
+static void hero_opts(Setting *s, int *n) {
+  static CatPick picks[SB_PICK_MAX];
+  int k = sb_catalog_picks(picks, SB_PICK_MAX);
+  if (k <= 0)
+    return;
+  heroOpts[0] = (Opt){ "", "Top picks" };
+  for (int i = 0; i < k; i++) {
+    snprintf(heroIds[i], sizeof heroIds[i], "%s", picks[i].id);
+    snprintf(heroNames[i], sizeof heroNames[i], "%s (%s)", picks[i].title, picks[i].addon);
+    heroOpts[i + 1] = (Opt){ heroIds[i], heroNames[i] };
+  }
+  set_s(s, "heroSource", "Hero source",
+        "Top picks, chosen for you, or the first titles of a catalogue of your addons. Top picks come back when the "
+        "catalogue has none with a picture",
+        heroOpts, k + 1, "");
+  (*n)++;
+}
 static int recs_opts(void) {
   int n = 0;
   char st[200];
@@ -655,6 +676,7 @@ static int recs_opts(void) {
   if (strcmp(store_get("homeLayout", "cinematic"), "classic"))
     set_s(&recsS[n++], "cardDelay", "Card opens after", "How long a card waits once you stop on it", CDLY,
           (int)(sizeof CDLY / sizeof CDLY[0]), "250");
+  hero_opts(&recsS[n], &n);
   {
     Setting *s = &recsS[n++];
     set_s(s, "recsRegion", "Region", "Top 10 rows and where titles stream", NULL, 0, "");
@@ -1983,10 +2005,13 @@ static void set_val(Setting *o, const char *v, int dir) {
     play_layout(); /* the ranking's rows and words come and go with the pick, the ranking and the audio language */
   if (!strcmp(o->k, "bgTrailer"))
     play_layout(); /* its volume row comes and goes with it, right under it */
+  if (!strcmp(o->k, "heroSource"))
+    board_hero_changed(); /* Home's billboard from the catalogue chosen (or the Top picks) */
   if (!strcmp(o->k, "homeLayout"))
     recs_rows_again(); /* "Card opens after" is there only with the cinematic Home */
   if (!strncmp(o->k, "adOn_", 5)) {
     board_invalidate();
+    board_hero_changed(); /* (the catalogue chosen may be the one gone, or back) */
     int ac = cat_of(addonS);
     if (ac >= 0)
       cats[ac].n = addon_opts();

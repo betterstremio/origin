@@ -1068,17 +1068,84 @@ static void rows_window(Board *b) {
     }
   }
 }
-/* the billboard's titles: the Top picks (none: no billboard, Home as before) */
+/* Settings > Home hero: the first titles of an addon catalogue in the place of the Top picks. heroCat keeps the ones of
+   the catalogue chosen that have a backdrop, as they came; it is asked once, and Home rebuilds when the answer is in. A
+   catalogue that is gone, silent or without backdrops leaves the billboard to the Top picks, never empty */
+static ItemList heroCat;
+static char heroCatId[16];
+static int heroCatState; /* 0 not asked, 1 asked, 2 answered */
+static unsigned heroCatGen;
+static void hero_stale(void) {
+  boards[0].recsVer = recs_version() - 1; /* (it is not the version now: the next tick makes Home again) */
+}
+static void on_hero_cat(ItemList *l, int cached, void *ud) {
+  (void)cached;
+  if ((unsigned)(uintptr_t)ud != heroCatGen) { /* (another catalogue was chosen since) */
+    itemlist_free(l);
+    return;
+  }
+  heroCatState = 2;
+  int n = 0;
+  for (int i = 0; l && i < l->n && n < NFEAT; i++) {
+    const Item *it = &l->items[i];
+    int kind = !strcmp(it->type, "movie") || !strcmp(it->type, "series");
+    if (kind && (it->background[0] || !strncmp(it->id, "tt", 2))) /* (a title with an IMDb id has its backdrop) */
+      l->items[n++] = *it;
+  }
+  if (n) { /* (an answer with none, after a cached one that had some, leaves those) */
+    itemlist_clear(&heroCat);
+    l->n = n;
+    heroCat = *l;
+    l->items = NULL;
+  }
+  itemlist_free(l);
+  hero_stale();
+}
+/* the hero's titles from the catalogue Settings chose, into b->feat: how many (0: the Top picks) */
+static int hero_cat_fill(Board *b) {
+  const char *id = store_get("heroSource", "");
+  CatalogDef *def;
+  if (!*id)
+    return 0;
+  if (strcmp(id, heroCatId)) {
+    itemlist_clear(&heroCat);
+    snprintf(heroCatId, sizeof heroCatId, "%s", id);
+    heroCatState = 0;
+    heroCatGen++;
+  }
+  if (!heroCatState && (def = malloc(sizeof *def))) {
+    if (sb_catalog_pick_def(id, def)) {
+      heroCatState = 1;
+      sb_catalog(def, on_hero_cat, (void *)(uintptr_t)heroCatGen);
+    } else
+      heroCatState = 2; /* (not installed, or off: asked again when Settings or the addons change) */
+    free(def);
+  }
+  if (heroCatState != 2 || !heroCat.n)
+    return 0;
+  b->nfeat = 0;
+  for (int i = 0; i < heroCat.n && b->nfeat < NFEAT; i++)
+    b->feat[b->nfeat++] = heroCat.items[i];
+  return b->nfeat;
+}
+void board_hero_changed(void) {
+  heroCatState = 0; /* (asked again: the choice, or the addons, changed) */
+  heroCatId[0] = 0;
+  hero_stale();
+}
+/* the billboard's titles: the chosen catalogue's on Home, else the Top picks (none: no billboard, Home as before) */
 static void bill_fill(Board *b, int first, int pg) {
-  ItemList l;
-  int n = recs_billboard_k(pg, &l);
+  ItemList l = { 0 };
+  int cat = !pg && hero_cat_fill(b), n = cat ? 0 : recs_billboard_k(pg, &l);
   if (pg && n <= 0) { /* a tab's page with no billboard: the Cinemeta spotlight stays */
     itemlist_clear(&l);
     return;
   }
-  b->nfeat = 0;
-  for (int i = 0; i < n && b->nfeat < NFEAT; i++)
-    b->feat[b->nfeat++] = l.items[i];
+  if (!cat) {
+    b->nfeat = 0;
+    for (int i = 0; i < n && b->nfeat < NFEAT; i++)
+      b->feat[b->nfeat++] = l.items[i];
+  }
   itemlist_clear(&l);
   b->recsVer = recs_version();
   int was = b->bill;
