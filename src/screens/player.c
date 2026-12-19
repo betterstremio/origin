@@ -2416,6 +2416,30 @@ static void audio_map_languages(AudioTracks *a) {
   }
 }
 #endif
+static void audio_map_same_count(AudioTracks *a) {
+  /* Some TVs list the file's default track first, so the lists hold the same tracks in another order. Keep the
+     positions when every pair agrees; otherwise use each track's single match, if that is a one-to-one mapping. */
+  int pos = 1, byMatch[AUDIO_MAX], taken[AUDIO_MAX] = { 0 };
+  for (int i = 0; i < a->nFile; i++) {
+    a->map[i] = i;
+    pos &= audio_matches(&a->file[i], &a->native[i]);
+  }
+  if (pos)
+    return;
+  for (int i = 0; i < a->nFile; i++) {
+    int seen = 0;
+    byMatch[i] = -1;
+    for (int j = 0; j < a->nNative; j++)
+      if (audio_matches(&a->file[i], &a->native[j])) {
+        byMatch[i] = j;
+        seen++;
+      }
+    if (seen != 1 || taken[byMatch[i]]++)
+      return; /* ambiguous: the positions stay */
+  }
+  for (int i = 0; i < a->nFile; i++)
+    a->map[i] = byMatch[i];
+}
 static void audio_read(AudioTracks *a) {
   a->nFile = mkv_audio_tracks(mkv, a->file, AUDIO_MAX);
   a->nNative = P.dts.conv ? 0 : video_audio_tracks(a->native, AUDIO_MAX);
@@ -2431,9 +2455,13 @@ static void audio_read(AudioTracks *a) {
     }
   }
   for (int i = 0; i < a->nFile; i++)
-    a->map[i] = a->nFile == a->nNative ? i : -1;
-  if (!a->nNative || a->nNative == a->nFile)
+    a->map[i] = -1;
+  if (!a->nNative)
     return;
+  if (a->nNative == a->nFile) {
+    audio_map_same_count(a);
+    return;
+  }
   if (a->nNative > a->nFile) {
 #if SB_TPK
     audio_map_languages(a);
