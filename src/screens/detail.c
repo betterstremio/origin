@@ -346,7 +346,7 @@ static void flush_season(void) {
 
 /* ---- trailers: resolved first, then the player in trailer mode ---- */
 static struct {
-  unsigned tok;
+  unsigned tok, gen; /* gen: the trailer asked for last; an older one's metadata, answering late, is dropped */
   char type[16], id[64];
   int busy;
 } TR;
@@ -375,7 +375,7 @@ static void trailer_go(const cJSON *m) {
   TR.tok = trailer_find_meta(m, TR.id, 0, on_trailer, NULL);
 }
 static void on_trailer_meta(cJSON *m, void *ud) {
-  if ((unsigned)(uintptr_t)ud != TR.tok + 1 || !TR.busy)
+  if ((unsigned)(uintptr_t)ud != TR.gen || !TR.busy || TR.tok)
     return;
   trailer_go(m);
 }
@@ -387,12 +387,13 @@ void detail_trailer(const char *type, const char *id, const char *name) {
   snprintf(TR.id, sizeof TR.id, "%s", id);
   TR.busy = 1;
   TR.tok = 0;
+  TR.gen++;
   player_prepare("other", id, id, T("Trailer")); /* the title's art at once, the trailer found behind it */
   cJSON *m = sb_meta_cached(type, id);
   if (m)
     trailer_go(m);
   else
-    sb_meta(type, id, on_trailer_meta, (void *)(uintptr_t)1);
+    sb_meta(type, id, on_trailer_meta, (void *)(uintptr_t)TR.gen);
 }
 
 /* ---- the best stream for this TV (Play, and OK on an episode when the setting is on): chosen behind the player's art
