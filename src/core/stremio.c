@@ -232,6 +232,7 @@ int sb_forget_local(void) {
   store_remove("recsDismissed"); /* (the account's "Not interested", as the Nuvio sign-out and the swap treat it) */
   store_remove("recsDismissedTT");
   store_remove("streams");
+  store_remove("trackMem"); /* (the audio and subtitles it remembered per series) */
   sp_forget(); /* (the profiles made here, and what each of them kept) */
   int saved = store_sign_out();
   lib_invalidate();
@@ -3384,7 +3385,7 @@ typedef struct {
   char name[96];
   unsigned long long addonKey;
 } StreamPart;
-static unsigned long long stream_addon_key(const cJSON *addon) {
+unsigned long long sb_addon_instance_key(const cJSON *addon) {
   const char *url = js_str(addon, "transportUrl", "");
   return url[0] ? str_hash(url) : 0;
 }
@@ -3621,7 +3622,7 @@ int sb_stream_addons(const char *type, const char *vid, StreamAddon *out, int ma
         continue;
       if (out) {
         copy_str(out[n].name, sizeof out[n].name, addon_name(ad));
-        out[n].key = stream_addon_key(ad);
+        out[n].key = sb_addon_instance_key(ad);
       }
       n++;
     }
@@ -3678,7 +3679,7 @@ static unsigned streams_req(const char *type, const char *vid, int only, StreamP
       p->req = r;
       p->idx = idx++;
       copy_str(p->name, sizeof p->name, addon_name(ad));
-      p->addonKey = stream_addon_key(ad);
+      p->addonKey = sb_addon_instance_key(ad);
       char base[ADDON_URL_MAX], url[ADDON_URL_MAX + 512];
       addon_base(ad, base, sizeof base);
       addon_url(url, sizeof url, base, "stream", type, vid, NULL);

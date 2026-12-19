@@ -965,6 +965,7 @@ void subs_find(const SubQuery *q, const SubEntry *own, int nown, const char *pre
       int index = f->nsrc < SUBS_ADDONS_MAX ? f->nsrc++ : SUBS_ADDONS_MAX - 1;
       SubFindSource *source = &f->sources[index];
       snprintf(source->name, sizeof source->name, "%s", addon_name(ad));
+      source->addonKey = sb_addon_instance_key(ad);
       source->order = order;
       source->pending = 1;
       addon_base(ad, f->base[index], sizeof f->base[index]);
