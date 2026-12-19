@@ -114,35 +114,56 @@ public final class SbPlayer {
 
     // ---- the stall watch (#373): a picture that stops while playing, or a wait that drags on, for the shared log ----
     // Sampled with the snapshot. Asked to play and READY with the position still for 3 s, or BUFFERING for 5 s: one line, then
-    // one every 10 s while it lasts (12 at most) and one when it ends. Each says whether data still came in (bytes) and pictures
-    // still went out (frames) since the line before: media in hand with no frames is the TV's player, no bytes is the source.
-    static final java.util.concurrent.atomic.AtomicLong netBytes = new java.util.concurrent.atomic.AtomicLong();   // received by the film's requests (loader threads)
+    // one every 10 s while it lasts (12 at most) and one when it ends, saying how. Each says whether data still came in (bytes)
+    // and pictures still went out (frames) since the line before: media in hand with no frames is the TV's player; no bytes
+    // with little in hand is the source (with a full buffer the player stops loading on purpose). A player error also prints
+    // the last sample, taken at most 50 ms before it: by then the player may have cleared its own state.
+    static final java.util.concurrent.atomic.AtomicLong netBytes = new java.util.concurrent.atomic.AtomicLong();   // received for the load now (loader threads)
+    static volatile int loadGen;            // the load a transfer belongs to: one still running for the last film is not counted
+    static final java.util.Map<DataSource, Integer> transferGen = java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
     static final TransferListener COUNT_BYTES = new TransferListener() {
         @Override public void onTransferInitializing(@NonNull DataSource s, @NonNull DataSpec d, boolean net) { }
-        @Override public void onTransferStart(@NonNull DataSource s, @NonNull DataSpec d, boolean net) { }
-        @Override public void onBytesTransferred(@NonNull DataSource s, @NonNull DataSpec d, boolean net, int n) { netBytes.addAndGet(n); }
-        @Override public void onTransferEnd(@NonNull DataSource s, @NonNull DataSpec d, boolean net) { }
+        @Override public void onTransferStart(@NonNull DataSource s, @NonNull DataSpec d, boolean net) { transferGen.put(s, loadGen); }
+        @Override public void onBytesTransferred(@NonNull DataSource s, @NonNull DataSpec d, boolean net, int n) {
+            Integer g = transferGen.get(s); if (g != null && g == loadGen) netBytes.addAndGet(n); }
+        @Override public void onTransferEnd(@NonNull DataSource s, @NonNull DataSpec d, boolean net) { transferGen.remove(s); }
     };
     static long loadAt;                     // uptime of the last load
     static int wKind;                       // the stall watched: 0 none, 1 the clock stopped, 2 buffering
     static long wPos = -1, wSince, wLogAt, wBytes; static int wFrames, wLines;
-    // the player's own events (loading, underruns, the sound's clock) are logged after a seek, in a load's first 30 s and in a stall
+    static long sBuf, sAhead; static int sState; static boolean sLoading;   // the last sample (wPos is its position)
+    // the player's own events (loading, underruns) are logged after a seek, in a load's first 30 s and in a stall
     static boolean watched() { return seekWd.afterSeek() || SystemClock.uptimeMillis() - loadAt < 30000 || wLines > 0; }
+    static String kb(long b) { return b < 10240 ? b + "B" : b / 1024 + "KB"; }
+    // a stall that was logged ends: how
+    static void stallEnd(String how) {
+        if (wLines > 0) xlog((wKind == 1 ? "clock" : "buffering") + " stall " + how + " after " + sec(SystemClock.uptimeMillis() - wSince) + " s"
+            + (player != null ? ": " + where(player) : ""));
+        wKind = 0; wLines = 0;
+    }
+    static String lastSample() {
+        long now = SystemClock.uptimeMillis();
+        return "last seen pos=" + sec(wPos) + " buf=" + sec(sBuf) + " ahead=" + sec(sAhead) + " " + stateName(sState) + " loading=" + sLoading
+            + (wKind != 0 ? (wKind == 1 ? " clock still " : " buffering ") + sec(now - wSince) + " s" : "")
+            + " frames+" + (frames.get() - wFrames) + " bytes+" + kb(netBytes.get() - wBytes) + " load " + loadId + " " + sec(now - loadAt) + " s ago";
+    }
     static void stallWatch(ExoPlayer p) {
         long now = SystemClock.uptimeMillis(), pos = p.getCurrentPosition();
         int s = p.getPlaybackState();
+        if (!hasError) { sBuf = p.getBufferedPosition(); sAhead = p.getTotalBufferedDuration(); sState = s; sLoading = p.isLoading(); }
         boolean want = !playerPreview && !hasError && p.getPlayWhenReady() && p.getPlaybackSuppressionReason() == Player.PLAYBACK_SUPPRESSION_REASON_NONE;
         int kind = !want ? 0 : s == Player.STATE_BUFFERING ? 2 : s == Player.STATE_READY && pos == wPos ? 1 : 0;
-        wPos = pos;
         if (kind != wKind) {
-            if (wLines > 0) xlog((wKind == 1 ? "clock" : "buffering") + " stall over after " + sec(now - wSince) + " s: " + where(p));
+            if (wLines > 0) stallEnd(hasError ? "ended in an error" : !p.getPlayWhenReady() ? "ended by a pause or stop"
+                : p.getPlaybackSuppressionReason() != Player.PLAYBACK_SUPPRESSION_REASON_NONE ? "ended by a suppression"
+                : s == Player.STATE_IDLE || s == Player.STATE_ENDED ? "ended (" + stateName(s) + ")" : "over");
             wKind = kind; wSince = now; wLines = 0; wFrames = frames.get(); wBytes = netBytes.get();
-            return;
         }
+        if (!hasError) wPos = pos;
         if (kind == 0 || now - wSince < (kind == 1 ? 3000 : 5000) || (wLines > 0 && now - wLogAt < 10000) || wLines >= 12) return;
         int f = frames.get(); long b = netBytes.get();
         xlog((kind == 1 ? "clock stopped" : "buffering") + " for " + sec(now - wSince) + " s, " + sec(now - loadAt) + " s after the load: " + where(p)
-            + " ahead=" + sec(p.getTotalBufferedDuration()) + " frames+" + (f - wFrames) + " bytes+" + (b - wBytes) / 1024 + "KB" + (wLines == 0 ? " " + mem() : ""));
+            + " ahead=" + sec(sAhead) + " frames+" + (f - wFrames) + " bytes+" + kb(b - wBytes) + (wLines == 0 ? " " + mem() : ""));
         wFrames = f; wBytes = b; wLogAt = now; wLines++;
     }
     // the error the C side reads as a unit: the flag, the text and the state
@@ -259,14 +280,15 @@ public final class SbPlayer {
                 xlog("audio out " + (Util.isEncodingLinearPcm(c.encoding) ? "pcm" : "passthrough") + " encoding " + c.encoding + " " + c.sampleRate + " Hz buffer " + c.bufferSize + " B"
                     + (c.tunneling ? " tunneled" : "") + (c.offload ? " offload" : "")); }
             @Override public void onAudioUnderrun(@NonNull AnalyticsListener.EventTime t, int size, long sizeMs, long sinceFeedMs) { if (watched()) xlog("audio underrun (" + sinceFeedMs + " ms since fed)"); }
-            @Override public void onAudioTrackReleased(@NonNull AnalyticsListener.EventTime t, @NonNull AudioSink.AudioTrackConfig c) { xlog("audio out released"); }            // what a freeze or a failure was: the decoder (MediaCodec) failing, the sound sink, a request that failed (a stalled link
+            @Override public void onAudioTrackReleased(@NonNull AnalyticsListener.EventTime t, @NonNull AudioSink.AudioTrackConfig c) { xlog("audio out released"); }
+            // what a freeze or a failure was: the decoder (MediaCodec) failing, the sound sink, a request that failed (a stalled link
             // or the local P2P server), or the player itself (with the memory at that moment: a Java out-of-memory shows here)
             @Override public void onVideoCodecError(@NonNull AnalyticsListener.EventTime t, @NonNull Exception e) { xlog("video codec error: " + e + " " + mem()); }
             @Override public void onAudioCodecError(@NonNull AnalyticsListener.EventTime t, @NonNull Exception e) { xlog("audio codec error: " + e + " " + mem()); }
             @Override public void onAudioSinkError(@NonNull AnalyticsListener.EventTime t, @NonNull Exception e) { xlog("audio sink error: " + e + " " + mem()); }
             @Override public void onLoadError(@NonNull AnalyticsListener.EventTime t, @NonNull androidx.media3.exoplayer.source.LoadEventInfo li, @NonNull androidx.media3.exoplayer.source.MediaLoadData md, @NonNull java.io.IOException e, boolean canceled) {
                 xlog("load error: " + e + (canceled ? " (the load is cancelled)" : "") + (player != null ? " " + where(player) : "")); }
-            @Override public void onPlayerError(@NonNull AnalyticsListener.EventTime t, @NonNull PlaybackException e) { xlog("player error " + e.getErrorCodeName() + ": " + e.getMessage() + " cause=" + e.getCause() + " " + mem()); }
+            @Override public void onPlayerError(@NonNull AnalyticsListener.EventTime t, @NonNull PlaybackException e) { xlog("player error " + e.getErrorCodeName() + ": " + e.getMessage() + " cause=" + e.getCause() + " " + mem() + " " + lastSample()); }
         });
         return p;
     }
@@ -345,7 +367,7 @@ public final class SbPlayer {
     public static void load(String url, double startSec, int id) {
         ui.post(() -> {
             loadId = id; startRejected = false;
-            loadAt = SystemClock.uptimeMillis(); wKind = 0; wLines = 0; wPos = -1;   // (a stall of the last load is not this one's)
+            stallEnd("ended by a new load"); wPos = -1; loadAt = SystemClock.uptimeMillis(); loadGen++;   // (a stall or a transfer of the last load is not this one's)
             String lu0 = url.toLowerCase(Locale.ROOT);
             boolean preview = lu0.contains("imdb-video.") || lu0.contains("media-imdb.com");
             seekWd.end(); seekWd.hardSeeks = false;
@@ -383,7 +405,7 @@ public final class SbPlayer {
     public static void pause() { ui.post(() -> { if (player != null) player.pause(); }); }
     public static void seek(double sec, boolean userInitiated) { ui.post(() -> { if (player != null) {
         if (userInitiated) startMs = 0;
-        seekWd.end(); wKind = 0; wLines = 0;   // (the seek's own wait is watched from here)
+        seekWd.end(); stallEnd("ended by a seek");   // (the seek's own wait is watched from here)
         int seq = seekWd.begin((long) (sec * 1000), userInitiated && !playerPreview);
         xlog("seek#" + seq + " to " + sec(seekWd.targetMs) + " from " + where(player) + " " + mem());
         AtomicInteger baseline = new AtomicInteger(-1);
