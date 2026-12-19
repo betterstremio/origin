@@ -2,6 +2,8 @@ Third-party code in this app and its licences:
 - libsbengine.so: the torrent engine github.com/NuvioMedia/nuvio-engine (GPL-3.0, torrent-engine-GPL-3.0.txt), patched (tools/engine/engine.patch in the source),
 - Collections (src/core/collections.c, sb_source_def in src/core/stremio.c): logic ported from github.com/NuvioMedia/NuvioTVSmart (GPL-3.0).
   on libtorrent 2.0.12 (BSD, libtorrent-BSD.txt) and Boost 1.86 (Boost Software License 1.0, boost-BSL-1.0.txt).
+- libseekpreview.so (Android and webOS): FFmpeg 7.1.1 (LGPL 2.1 or later, ffmpeg-LGPL-2.1.txt).
+  See seek-preview-SOURCE.txt for source, configuration and rebuilding.
 - libsbdts.so: the sound converter (tools/dts/sbdts.c) on FFmpeg 7.1.1 (LGPL 2.1 or later, ffmpeg-LGPL-2.1.txt), unmodified, built
   as described in ffmpeg-SOURCE.txt (tools/build-ffmpeg.sh); a shared library of its own, so it can be rebuilt and replaced.
 - SHA-256 and AES (third_party/crypto): Brad Conte's crypto-algorithms, public domain (crypto-algorithms-public-domain.txt).
@@ -9,12 +11,12 @@ Third-party code in this app and its licences:
 - FreeType, HarfBuzz, FriBidi, libass (ISC, 0.17.5), cJSON, stb, qrcodegen, libwebp, SDL2: their licences ship with their sources in third_party/.
 - Language catalog display names include Unicode CLDR 48.0.0 data (Unicode License v3, cldr-Unicode-3.0.txt).
 The Android build adds (tools/android/build-deps.sh fetches and pins them; they are not in third_party/):
-- SDL 2.30.9 (zlib, sdl2-zlib.txt): libSDL2.so and its Java activity.
-- curl 8.11.0 (curl licence, MIT-style, curl-MIT-like.txt): libcurl.so.
-- Mbed TLS 3.6.2 (Apache-2.0, mbedtls-Apache-2.0.txt): inside libcurl.so.
+- SDL 2.32.10 (zlib, sdl2-zlib.txt): libSDL2.so and its Java activity.
+- curl 8.24.0 (curl licence, MIT-style, curl-MIT-like.txt): libcurl.so.
+- Mbed TLS 3.6.8 (Apache-2.0, mbedtls-Apache-2.0.txt): inside libcurl.so.
 - AndroidX Media3 1.5.0 / ExoPlayer and AndroidX Annotation (Apache-2.0, the same text as mbedtls-Apache-2.0.txt): the video player.
 The Windows build adds (tools/windows/build-deps.sh fetches and pins them; they are not in third_party/):
-- SDL 2.30.9 (sdl2-zlib.txt), curl 8.11.0 (curl-MIT-like.txt), Mbed TLS 3.6.2 (mbedtls-Apache-2.0.txt) and zlib 1.3.1
+- SDL 2.32.10 (sdl2-zlib.txt), curl 8.24.0 (curl-MIT-like.txt), Mbed TLS 3.6.8 (mbedtls-Apache-2.0.txt) and zlib 1.4
   (zlib licence, zlib-zlib.txt): linked into Origin.exe.
 - The mingw-w64 runtime and winpthreads, linked into Origin.exe and libsbengine.dll (ZPL-2.1 and others, each file
   named in mingw-w64-runtime-copyright.txt).
@@ -41,7 +43,7 @@ The macOS build adds (tools/macos/build-deps.sh fetches and pins them; they are 
 The iOS and tvOS builds add (tools/apple/build-deps.sh fetches and pins them; they are not in third_party/):
 - SDL 2.32.10 (sdl2-zlib.txt), modified by tools/apple/sdl-uiscene.patch (the UIScene life cycle iOS 26 asks for), linked
   into the app.
-- OpenSSL 3.5.9 (Apache-2.0, the same text as mbedtls-Apache-2.0.txt) and curl 8.11.0 (curl-MIT-like.txt), linked into
+- OpenSSL 3.5.10 (Apache-2.0, the same text as mbedtls-Apache-2.0.txt) and curl 8.24.0 (curl-MIT-like.txt), linked into
   the app.
 - On iOS, libmpv.dylib with FFmpeg and the libraries it loads: mpv 0.36.0, unmodified, as built by
   github.com/media-kit/libmpv-darwin-build (release v0.7.3, "video-full"); LGPL-2.1 or later as built

@@ -169,6 +169,8 @@ From 3.0.0 the app id is `io.github.betterstremio.origin`. Origin and Stremio Or
 
 **Watching:** the best stream for your device and connection in one press. Episodes, sources, subtitles and audio, skip intro and recap, a next-episode card, styled subtitles and subtitle sync, HDR and Dolby Vision where your screen supports them, and P2P with a buffer sized to your device.
 
+**Settings > Playback > Seek previews** is off by default on webOS and Android. Turn it on to see a nearby frame when you pause over a position on the bar, drag the slider or queue a jump with the remote. Leave Instant seeking off for remote previews. Supported HTTP files include indexed MKV and MP4 with H.264 or HEVC. Previews use extra data and memory. Live TV, torrents, HLS and converted streams keep the time display alone.
+
 Settings > Playback > Instant seeking applies each seek-button press immediately, retaining the usual acceleration for rapid repeated taps. The seek tag shows the cumulative jump for the current tap sequence, without counting playback progress. It requests a precise position where supported, so short jumps do not snap back to an earlier keyframe; decoding and buffering can still take time. Progress-bar clicks and drag releases keep their existing seek behavior; seek keys are ignored while the bar is held. On webOS, rapid instant presses are coalesced with at least 350 ms between sends to protect the playback pipeline. The setting is off by default, so consecutive presses normally add up before seeking.
 
 Settings > Playback > Hold Play/Pause for 2x enables temporary 2x playback while holding Play/Pause (Space on Windows) for 450 ms. Release restores the previous speed; a short tap still toggles play/pause. A top-centre notice in the app's notification style slides down during the boost, showing 2x followed by fast-forward arrows, and slides back up on release. Holds do not start paused videos, and interrupted input restores the speed without toggling playback. The setting is off by default and appears on platforms with playback-speed support.
@@ -200,7 +202,7 @@ Reports are welcome, with your device and system version: [Issues](https://githu
 - Recommendations are worked out on your device. It asks TMDB about titles in your library, using your key.
 - Previews from IMDb look up clips on IMDb. When IMDb has none, Origin can fall back to a trailer and ask matching addons for the title's details. Only the optional "The title itself" preview asks your addons for stream links, for the card you rest on and the next one.
 - To find the next episode, Continue Watching can request episode lists for recently watched series from matching addons in the background. For IMDb titles, it may also ask Cinemeta.
-- Logs stay on the device. Sharing them is your choice: the app seals them and shows a short code.
+- Logs stay on the device. Sharing them is your choice: the app seals them so only the maintainers and contributors listed in the repository can read them, and shows a short code ([who can read them, and how to join](docs/sharing-logs.md)).
 - Origin checks for a new version about eight seconds after it starts, once it is idle, and then about every 6 hours, on the project's website or GitHub. Like any request, it shows your IP address and the app's version, but nothing about your account or what you watch. Turn it off with "Check for updates automatically" in Settings > About, or in the Windows setup.
 
 Every request the app makes, and who receives it: [Privacy](docs/privacy.md).

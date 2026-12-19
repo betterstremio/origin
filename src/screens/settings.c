@@ -3,6 +3,7 @@
    row to row; switches flip with OK, choices drill in (the settings slide out to the left, the choices come in
    from the right); the accent blobs drift behind (app.c, shared with Search); a key-hint bar at the bottom. */
 #include "core/partyapp.h"
+#include "core/seekpreview.h"
 #include "core/subedge.h"
 #include "core/subpos.h"
 #include "core/subsize.h"
@@ -18,6 +19,7 @@
 #include "core/i18n.h"
 #include "core/bgtrailer.h"
 #include "core/store.h"
+#include "core/lanstream.h"
 #include "core/video.h"
 #include "core/json.h"
 #include "core/addons.h"
@@ -105,14 +107,15 @@ typedef struct {
   int out;
 } Cat;
 static const Opt OO[] = { { "true", "On" }, { "false", "Off" } };
-static int motion_reduced(void) { /* Appearance > Reduce motion */
-  return !strcmp(store_get("reduceMotion", "false"), "true");
+static int motion_reduced(void) { /* Appearance > Reduce motion (unset: the system's own setting) */
+  return app_motion_reduced();
 }
 static const Opt SHOWO[] = { { "all", "All" }, { "mine", "My languages" } };
 static const Opt ONLYO[] = { { "all", "Off" } }; /* Sources in these languages only: off, or the languages ticked */
 /* a desktop (#44): how far the player reads ahead, and the interface's size */
 static const Opt BUFA[] = { { "0", "Standard" }, { "300", "Up to 5 minutes" }, { "600", "Up to 10 minutes" } };
 static const Opt POSC[] = { { "original", "Original posters" }, { "wide", "Cropped wide picture" } };
+static const Opt CWC[] = { { "wide", "Wide cards" }, { "poster", "Vertical posters" } };
 static const Opt UISC[] = { { "100", "100%" }, { "90", "90%" }, { "80", "80%" }, { "70", "70%" } };
 static const Opt SVOL[] = { { "10", "10%" }, { "20", "20%" }, { "30", "30%" }, { "40", "40%" }, { "50", "50%" },
                             { "60", "60%" }, { "70", "70%" }, { "80", "80%" }, { "90", "90%" }, { "100", "100%" } };
@@ -129,9 +132,19 @@ static const char allLanguages[] = "All languages";
 static const char searchLanguages[] = "Search languages";
 static Opt *languageChoices;
 static Setting languagePicker;
-static Osk inputKeyboard;
-static int editingText, languageAll, enteringParty;
-static char languageQuery[96], inputDraft[96], savedLanguage[16];
+static int languageAll;
+static char languageQuery[96], savedLanguage[16];
+typedef struct {
+  const char *title, *placeholder, *accept;
+  int kind; /* KB_* (platform/plat.h): the system keyboard's keys */
+  int reopenOnEmpty;
+  int (*apply)(const char *draft);
+} TextField;
+static struct {
+  const TextField *field;
+  Osk keyboard;
+  char draft[96];
+} editor;
 
 /* the source types the viewer may play first: REMUX, Blu-ray, WEB, HDTV (the ticked ones are stored in this order) */
 static const Opt QUALO[] = { { "remux", "REMUX" }, { "bluray", "Blu-ray" }, { "web", "WEB" }, { "hdtv", "HDTV" } };
@@ -296,7 +309,15 @@ static const Opt BESTM[] = {
   { "best", "My preferences" }, { "first", "First in the addon's list" }
 }; /* Pick: the app's own ranking by the preferences, or the first stream of the first addon (the addons sort and filter) */
 static const Opt RESO[] = { { "auto", "Best this TV can show" }, { "2160", "4K" }, { "1080", "1080p" }, { "720", "720p" } };
-static const Opt STYPEO[] = { { "both", "Debrid and P2P" }, { "debrid", "Debrid only" }, { "p2p", "Prefer P2P" } };
+static const Opt STYPEO[] = {
+  { "both", "Debrid, Direct, P2P" },         { "direct", "Direct, Debrid, P2P" },
+  { "debridp2p", "Debrid, P2P, Direct" },    { "directp2p", "Direct, P2P, Debrid" },
+  { "p2p", "P2P, Debrid, Direct" },          { "p2pdirect", "P2P, Direct, Debrid" },
+  { "debrid", "Debrid, Direct, never P2P" }, { "nop2pdirect", "Direct, Debrid, never P2P" }
+};
+/* Stream type: Debrid (cached links), Direct (other http(s) links) and P2P, first to last. The default order only
+   counts at the place of "Stream type" in the advanced ranking; any other order also puts the kind before the
+   resolution */
 static const Opt NOLANGM[] = {
   { "play", "Play the best anyway" }, { "list", "Show the list" }
 }; /* when no stream has the audio language: play the best of the rest, or show the list */
@@ -366,7 +387,7 @@ static const Opt ACCENT_OPTS[] = { { "logo", "From the logo" },
 #define NCAT 14
 /* Preferences' and Autoplay's rows (the rows as built; prefS and autoS are the ones shown) */
 enum { PB_AUTO, PB_LANG, PB_BEST, PB_ORIG, PB_SUBS, PB_RES, PB_QUAL, PB_TYPE, PB_ONLY, PB_N };
-enum { AB_ON, AB_MODE, AB_NOLANG, AB_ORDER, AB_N };
+enum { AB_ON, AB_MODE, AB_WAIT, AB_NOLANG, AB_ORDER, AB_N };
 static Setting recsS[12 + RECS_MAX_LANGS];
 static Setting prefBase[PB_N], prefS[PB_N], autoBase[AB_N], autoS[AB_N];
 /* the addons' switches, and the "Sync addons now" row before them. It was 40, so an account with more than 39 addons
@@ -378,17 +399,20 @@ static Setting prefBase[PB_N], prefS[PB_N], autoBase[AB_N], autoS[AB_N];
 #define MAXROWS MAX_ADDON_ROWS
 /* one array per line: a change to one array's size touches only its own line, so pull requests that each add a row to a
    different category do not conflict here */
-static Setting playBase[14], playS[14];
+static Setting playBase[17], playS[17];
 static Setting subsS[15];
 static Setting audS[3];
 static Setting lookS[7];
-static Setting tabS[5];
+static Setting tabS[6]; /* (the Live TV addon's choice comes after the five switches, with two addons or more) */
+static int ntabs = 5;
 static Setting langS[2];
-static Setting keyS[6]; /* (collections, TMDB key, remove it, the Nuvio key, Trakt, remove it) */
+static Setting keyS[7]; /* (collections, TMDB key, remove it, the Nuvio key, Trakt, remove it, streaming server) */
 static Setting addonS[MAX_ADDON_ROWS];
 static Setting acctS[1];
 static Setting supS[8];
 static Setting profS[16];
+static Opt liveOpts[ADDONS_MAX + 1];
+static char liveIds[ADDONS_MAX][LIVE_ID_MAX + 12], liveNames[ADDONS_MAX][96];
 static Opt subProviderOpts[ADDONS_MAX + 1];
 static char subProviderKeys[ADDONS_MAX][SUBS_PROVIDER_KEY_SIZE], subProviderNames[ADDONS_MAX][96];
 static Cat cats[NCAT];
@@ -478,6 +502,39 @@ static void subs_provider_opts(void) {
     n++;
   }
   subsS[0].nopts = n + 1;
+}
+/* Tabs > Live TV addon: every addon, or the one whose channels (and all their categories) the tab shows. With one addon
+   offering channels there is nothing to choose */
+static void live_addon_opts(void) {
+  static const cJSON *ads[ADDONS_MAX];
+  int n = sb_live_addons(ads, ADDONS_MAX), k = 0;
+  if (n > ADDONS_MAX)
+    n = ADDONS_MAX;
+  liveOpts[0] = (Opt){ "", "All addons" };
+  for (int i = 0; i < n; i++) {
+    sb_live_addon_id(ads[i], liveIds[k], sizeof liveIds[k]);
+    int same = 0;
+    while (same < k && strcmp(liveIds[same], liveIds[k]))
+      same++;
+    if (same < k)
+      continue;
+    snprintf(liveNames[k], sizeof liveNames[k], "%s", addon_name(ads[i]));
+    liveOpts[k + 1] = (Opt){ liveIds[k], liveNames[k] };
+    k++;
+  }
+  ntabs = 5;
+  if (k < 2)
+    return;
+  set_s(&tabS[5], "liveAddon", "Live TV addon", "Which addon's channels the Live TV tab shows, with all its categories",
+        liveOpts, k + 1, "");
+  ntabs = 6;
+}
+static int cat_of(const Setting *opts);
+static void tabs_refresh(void) { /* the addons changed: the Live TV choice comes or goes */
+  live_addon_opts();
+  int tc = cat_of(tabS);
+  if (tc >= 0)
+    cats[tc].n = ntabs;
 }
 /* a switch per addon: on or off on this TV only */
 static int addon_opts(void) {
@@ -695,6 +752,9 @@ static int keys_opts(void) {
                     : "OK to add a Trakt client id from your phone");
   if (traktOn && !trakt_builtin())
     set_act(&keyS[n++], "__traktOff", "Remove the Trakt id", "Ratings and comments from the other sources alone");
+  const char *server = store_get("lanStream", "");
+  set_act(&keyS[n++], "__lanStream", "Streaming server",
+          *server ? server : "Use a Stremio server on your local network for torrents");
   return n;
 }
 static void recs_rows_again(void) {
@@ -1047,13 +1107,11 @@ static int rank_clauses(char *out, size_t cap) {
     RANK_ADD();
   }
   const char *t = store_get("prefStreamType", "both");
-  if (!strcmp(t, "debrid")) {
-    snprintf(one, sizeof one, "%s", T("debrid only"));
-    RANK_ADD();
-  } else if (!strcmp(t, "p2p")) {
-    snprintf(one, sizeof one, "%s", T("P2P first"));
-    RANK_ADD();
-  }
+  for (int i = 1; i < (int)(sizeof STYPEO / sizeof *STYPEO); i++)
+    if (!strcmp(t, STYPEO[i].v)) {
+      snprintf(one, sizeof one, "%s", T1("stream types: {order}", "order", T(STYPEO[i].lb)));
+      RANK_ADD();
+    }
 #undef RANK_ADD
   return n > 0;
 }
@@ -1122,10 +1180,16 @@ static void play_layout(void) {
     playS[n++] = playBase[i];
     if (i == 0)
       playS[n++] = playBase[10];
+    if (i == 0 && seek_preview_available())
+      playS[n++] = playBase[16];
     if (i == 1)
       playS[n++] = playBase[8]; /* skip intro by itself: beside the next episode's */
     if (i == 2 && video_rate_supported())
       playS[n++] = playBase[13];
+#if defined(__ANDROID__)
+    if (i == 2 && !form_touch())
+      playS[n++] = playBase[14]; /* match the frame rate: Android TV only (a phone's screen does not switch) */
+#endif
 #if SB_WINDOWED
     if (i == 2)
       playS[n++] = playBase[9]; /* buffer ahead: a desktop's player (the TVs' players keep their own) */
@@ -1140,6 +1204,7 @@ static void play_layout(void) {
     playS[n++] = playBase[11];
     playS[n++] = playBase[12];
   }
+  playS[n++] = playBase[15];
 #if SB_HAS_USB
   iUsb = n;
   playS[n++] = playBase[5];
@@ -1155,6 +1220,7 @@ static void play_layout(void) {
   if (best_switch_on()) {
     autoS[na++] = autoBase[AB_MODE]; /* how it is picked, right under it while it is on */
     if (strcmp(store_get("autoBestMode", "best"), "first")) { /* its ranking, only for the app's own pick */
+      autoS[na++] = autoBase[AB_WAIT];
       if (lw && rank_by_lang())
         autoS[na++] = autoBase[AB_NOLANG];
       autoS[na++] = autoBase[AB_ORDER];
@@ -1285,9 +1351,13 @@ static void prof_remove_confirm(int id) {
                    T("Remove"), T("Cancel"), prof_remove_asked, (void *)(intptr_t)id);
 }
 static void build(void) {
+  set_s(&playBase[15], "preserveAddonOrder", "Preserve addon order",
+        "Keep each addon's order when browsing sources manually", OO, 2, "false");
   set_s(&playBase[0], "seekStep", "Seek step", "How far Left / Right jumps in the player", SEEK, 5, "10");
   set_s(&playBase[10], "instantSeek", "Instant seeking", "Seek on each press instead of waiting for more presses", OO,
         2, "false");
+  set_s(&playBase[16], "seekPreview", "Seek previews",
+        "Show frames while seeking in supported files. Uses extra data and memory.", OO, 2, "false");
   set_s(&playBase[1], "bingeWatch", "Auto-play next episode", "When an episode ends, the next one starts", OO, 2,
         "true");
   set_s(&playBase[8], "autoSkipIntro", "Skip intros by themselves",
@@ -1295,6 +1365,8 @@ static void build(void) {
   set_s(&playBase[9], "bufferAhead", "Buffer ahead",
         "How much of the film is loaded ahead. Longer uses up to 1 or 2 GB of memory", BUFA, 3, "0");
   set_s(&playBase[2], "aspectMode", "Picture size", "Original, fill the screen or zoom", ASPECT, 3, "fit");
+  set_s(&playBase[14], "matchFrameRate", "Match the film's frame rate",
+        "The TV switches to the film's refresh rate; the screen goes black for a moment", OO, 2, "false");
   set_s(&playBase[13], "holdToBoost", "Hold Play/Pause for 2x",
         "Hold while playing; release to restore the previous speed", OO, 2, "false");
   set_s(&playBase[3], "bgTrailer", "Background trailers", "A trailer plays in the focused card after a few seconds", OO,
@@ -1302,6 +1374,11 @@ static void build(void) {
   set_s(&autoBase[AB_ON], "autoBest", "Play automatically", "", OO, 2, SB_BEST_ON_BY_DEFAULT ? "true" : "false");
   set_s(&autoBase[AB_MODE], "autoBestMode", "Pick", BEST_FIRST_DS, BESTM, 2, "best");
   autoBase[AB_MODE].sub = 1; /* (right under the best stream's switch while it is on: play_layout) */
+  set_s(&autoBase[AB_WAIT], "autoBestWait", "Wait for all addons",
+        "Choose after every addon has answered, so a slower one can still win. Off starts as soon as a stream that "
+        "suits is in. Waits 12 seconds at most",
+        OO, 2, "false");
+  autoBase[AB_WAIT].sub = 1;
   set_s(&autoBase[AB_NOLANG], "autoBestNoLang", "No stream in the language", "", NOLANGM, 2, "play");
   autoBase[AB_NOLANG].sub = 1;
   set_s(&autoBase[AB_ORDER], "autoBestOrder", "Advanced ranking", "Choose what matters most, in order", ORDC_OPTS, 1,
@@ -1351,7 +1428,7 @@ static void build(void) {
   set_s(&subsS[11], "subsEdge", "Text edge", "Outline and drop shadow are drawn in the Outline colour", EDGE,
         sizeof EDGE / sizeof *EDGE, "outline");
   set_s(&subsS[12], "subsFileFirst", "Subtitles in the file first",
-        "Use the file\xe2\x80\x99s own track in your language before the preferred add-on\xe2\x80\x99s", OO, 2,
+        "Use a matching subtitle in the file before any add-on", OO, 2,
         "false");
   set_s(&subsS[13], "subsFont", "Subtitle font", "", SUBFONT, 2, "onest");
   int nsubs = 14;
@@ -1384,7 +1461,9 @@ static void build(void) {
   set_s(&prefBase[PB_QUAL], "prefQuality", "Source quality",
         "Unticked types are only played when nothing else is found", QUALO, 4, QUAL_ALL);
   set_s(&prefBase[PB_TYPE], "prefStreamType", "Stream type",
-        "Debrid only never autoplays P2P. They stay in the list", STYPEO, 3, "both");
+        "The order Autoplay prefers Debrid, Direct and P2P streams in. Never P2P keeps P2P out of autoplay, "
+        "not out of the list",
+        STYPEO, sizeof STYPEO / sizeof *STYPEO, "both");
   set_s(&prefBase[PB_ONLY], "streamOnly", "Sources in these languages only",
         "Tick the languages to list and play. Sources that name no language, or are multi-audio, stay", ONLYO, 1, "all");
   /* Appearance, row by row: Screensaver only where there is one (a TV), Interface size only on a desktop */
@@ -1394,6 +1473,9 @@ static void build(void) {
   set_s(&lookS[nlook++], "posterCards", "Poster cards",
         "The posters your addons give, or each title\xe2\x80\x99s wide picture cut to fit the card", POSC, 2,
         "original");
+  set_s(&lookS[nlook++], "cwCards", "Continue Watching cards",
+        "Wide pictures, or vertical posters as in the other rows. The episode that plays shows on both", CWC, 2,
+        "wide");
   set_s(&lookS[nlook++], "reduceMotion", "Reduce motion", "Stop automatic slides and card shine", OO, 2, "false");
   set_s(&lookS[nlook++], "posterShine", "Card shine", "The light that sweeps across a focused card", OO, 2, "true");
   lookS[nlook - 1].off = motion_reduced(); /* (Reduce motion stops it: greyed, and shown Off) */
@@ -1411,6 +1493,7 @@ static void build(void) {
   set_s(&tabS[3], "catalogueTab", "Catalogue", "Collections and your addons\xe2\x80\x99 catalogues in their own tab",
         OO, 2, "true");
   set_s(&tabS[4], "liveTab", "Live TV", "Shown when an addon offers a Live TV catalogue", OO, 2, "false");
+  live_addon_opts();
   /* language names are shown in their own language, never translated */
   set_s(&langS[0], "uiLang", "Language", "The app restarts in the new language", NULL, 0, "auto");
   {
@@ -1453,7 +1536,7 @@ static void build(void) {
     { "Watch", "Audio", "set_aud", "DTS, interface sounds", NULL, audS, naud, 0 },
     { "Watch", "For You", "g_spark", "Recommendations on Home, region, languages", NULL, recsS, nr, 0 },
     { "Screens", "Appearance", "set_look", "Accent colour, poster cards, card shine", "look", lookS, nlook, 0 },
-    { "Screens", "Tabs", "set_tabs", "Choose which tabs to show", NULL, tabS, 5, 0 },
+    { "Screens", "Tabs", "set_tabs", "Choose which tabs to show", NULL, tabS, ntabs, 0 },
     { "Screens", "Language", "set_lang", "The language of the app", NULL, langS, nl, 0 },
     { "Account and system", "Account", "set_acct", "Stremio or Nuvio, and your profiles", NULL, profS, nprof, 0 },
     { "Account and system", "Addons", "set_addon", "", NULL, addonS, na, 0 },
@@ -1485,6 +1568,8 @@ static const char *cur_val(const Setting *o) {
     return best_switch_on() ? "true" : "false"; /* (what Play uses: unset or "" is the platform's default) */
   if (!strcmp(o->k, "posterShine") && motion_reduced())
     return "false"; /* (Reduce motion stops it, whatever the switch held) */
+  if (!strcmp(o->k, "reduceMotion"))
+    return motion_reduced() ? "true" : "false"; /* (never set: what the system says) */
   const char *v = store_get(o->k, o->d);
   return o == &lookS[0] && !strcmp(v, "duo") ? "adaptive" : v;
 }
@@ -1639,8 +1724,10 @@ static void logout(void) {
 static void on_sync_addons(int changed, void *ud) {
   (void)ud;
   toast(T(changed ? "Addons updated" : "Addons up to date"), 2000, NULL);
-  if (changed)
+  if (changed) {
     board_invalidate();
+    board_live_changed();
+  }
   int ac = cat_of(addonS);
   if (ac >= 0) {
     cats[ac].n = addon_opts();
@@ -1648,6 +1735,7 @@ static void on_sync_addons(int changed, void *ud) {
       S.idx = cats[ac].n - 1;
   }
   subs_provider_opts();
+  tabs_refresh();
   S.dirty = 1;
 }
 static void on_logout_asked(int yes, void *ud) {
@@ -1745,6 +1833,8 @@ int settings_apply_pref(const char *k, const char *v) {
   }
 #endif
   tabs_changed(k);
+  if (!strcmp(k, "cwCards"))
+    board_cw_stale(); /* the row's cards take the new shape */
   if (!strcmp(k, "netLogs"))
     net_logs_set(v);
   if (!strcmp(k, "updAuto"))
@@ -1883,6 +1973,10 @@ static void set_val(Setting *o, const char *v, int dir) {
   }
   S.dirty = 1;
   tabs_changed(o->k);
+  if (!strcmp(o->k, "cwCards"))
+    board_cw_stale();
+  if (!strcmp(o->k, "reduceMotion") && !strcmp(v, app_system_motion_reduced() ? "true" : "false"))
+    store_set("reduceMotion", NULL); /* (the same as the system's: it follows the system again) */
   if (!strcmp(o->k, "reduceMotion"))
     for (int i = 0; i < (int)(sizeof lookS / sizeof *lookS); i++)
       if (!strcmp(lookS[i].k, "posterShine"))
@@ -1910,8 +2004,12 @@ static void set_val(Setting *o, const char *v, int dir) {
     if (ac >= 0)
       cats[ac].n = addon_opts();
     subs_provider_opts();
+    tabs_refresh();
+    board_live_changed();
     return;
   } /* an addon on/off here: rows, metadata and streams follow */
+  if (!strcmp(o->k, "liveAddon"))
+    board_live_changed(); /* the Live TV tab's rows again, from the addon chosen */
   if (!strcmp(o->k, "bingeWatch"))
     store_set("enableNextVideo", v);
 #if SB_WINDOWED
@@ -1953,9 +2051,9 @@ static float right_w(const Setting *o,
 /* the words under a row: only About's rows and the best stream's (its connection measured) keep them */
 static int keep_ds(const Setting *o) {
   return (o >= supS && o < supS + sizeof supS / sizeof *supS) || !strcmp(o->k, "autoBest") ||
-         !strcmp(o->k, "autoBestMode") || !strcmp(o->k, "__bestLang") || !strcmp(o->k, "autoBestOrder") ||
-         !strcmp(o->k, "prefRes") || !strcmp(o->k, "prefQuality") || !strcmp(o->k, "prefStreamType") ||
-         !strcmp(o->k, "bgPreview") || !strcmp(o->k, "__tmdbKey") ||
+         !strcmp(o->k, "autoBestMode") || !strcmp(o->k, "autoBestWait") || !strcmp(o->k, "__bestLang") ||
+         !strcmp(o->k, "autoBestOrder") || !strcmp(o->k, "prefRes") || !strcmp(o->k, "prefQuality") ||
+         !strcmp(o->k, "prefStreamType") || !strcmp(o->k, "bgPreview") || !strcmp(o->k, "__tmdbKey") ||
          !strncmp(o->k, "__tmdb", 6);
 } /* (bgPreview: its warning about rate limits has to be read; the TMDB key: how to add it) */
 static int ds_lines(const Setting *o) {
@@ -2172,18 +2270,6 @@ static const Setting *pick_setting(void) {
   const Setting *o = &cats[S.cat].opts[S.idx];
   return is_track_language(o) && languagePicker.nopts ? &languagePicker : o;
 }
-static void settings_text_input(const char *text);
-
-static void start_settings_input(int party) {
-  enteringParty = party;
-  snprintf(inputDraft, sizeof inputDraft, "%s", enteringParty ? "" : languageQuery);
-  editingText = 1;
-  setScreen.text = settings_text_input;
-  if (osk_system())
-    osk_system_open();
-  else
-    osk_open(&inputKeyboard);
-}
 static void show_language_choices(int all, int first) {
   if (!prepare_language_picker(&cats[S.cat].opts[S.idx], all))
     return;
@@ -2195,44 +2281,82 @@ static void show_language_choices(int all, int first) {
   memset(&S.hp, 0, sizeof S.hp);
   scroller_set(&phS[2], 0);
 }
-static void stop_settings_input(int apply) {
-  editingText = 0;
-  setScreen.text = NULL;
-  if (osk_system())
-    nkb_close();
-  else
-    osk_close(&inputKeyboard);
-  if (enteringParty) {
-    enteringParty = 0;
-    if (apply)
-      partyapp_join(inputDraft, partyapp_result, NULL);
-    inputDraft[0] = 0;
-    return;
-  }
-  if (apply) {
-    snprintf(languageQuery, sizeof languageQuery, "%s", inputDraft);
-    show_language_choices(1, 1);
-  }
+static int apply_language_query(const char *draft) {
+  snprintf(languageQuery, sizeof languageQuery, "%s", draft);
+  show_language_choices(1, 1);
+  return 1;
 }
-static void leave(void) {
-  ord_drop(); /* a lifted row is saved on every way out */
-  ordMode = 0;
-  if (editingText)
-    stop_settings_input(0);
+
+static int apply_server(const char *draft) {
+  char host[32] = "";
+  if (*draft && !lan_endpoint(draft, host, sizeof host)) {
+    toast(T("Enter a private IPv4 address and optional port"), 4000, NULL);
+    return 0;
+  }
+  cJSON *value = cJSON_CreateString(host);
+  if (!value || !store_set_node("lanStream", value)) {
+    toast(T("Could not save the streaming server"), 4000, NULL);
+    return 0;
+  }
+  relang();
+  return 1;
 }
-static void settings_text_input(const char *text) {
-  if (!editingText)
+
+static const TextField languageField = { searchLanguages, "Language name or code", "Search", KB_SEARCH, 1,
+                                         apply_language_query };
+static const TextField serverField = { "Server IP (clear for local)", "192.168.1.10:11470", "Save", KB_TEXT, 0,
+                                       apply_server };
+
+static int apply_party(const char *draft) {
+  partyapp_join(draft, partyapp_result, NULL);
+  return 1;
+}
+static const TextField partyField = { "Join party", "Party code or invite link", "Join party", KB_TEXT, 1, apply_party };
+
+static void editor_text(const char *text) {
+  if (!editor.field)
     return;
-  size_t len = strlen(inputDraft);
+  size_t len = strlen(editor.draft);
   if (!strcmp(text, "\b")) {
     if (len) {
       do {
         len--;
-      } while (len && ((unsigned char)inputDraft[len] & 0xc0) == 0x80);
-      inputDraft[len] = 0;
+      } while (len && ((unsigned char)editor.draft[len] & 0xc0) == 0x80);
+      editor.draft[len] = 0;
     }
-  } else if (strlen(text) < sizeof inputDraft - len)
-    strcpy(inputDraft + len, text);
+  } else if (strlen(text) < sizeof editor.draft - len)
+    strcpy(editor.draft + len, text);
+}
+
+static void editor_open(const TextField *field, const char *value) {
+  snprintf(editor.draft, sizeof editor.draft, "%s", value);
+  editor.field = field;
+  setScreen.text = editor_text;
+  if (osk_system())
+    osk_system_open(editor.draft, field->kind);
+  else
+    osk_open(&editor.keyboard);
+}
+
+static void editor_close(int apply) {
+  if (apply && !editor.field->apply(editor.draft)) {
+    if (osk_system() && !SDL_IsTextInputActive())
+      osk_system_open(editor.draft, editor.field->kind);
+    return;
+  }
+  editor.field = NULL;
+  setScreen.text = NULL;
+  if (osk_system())
+    nkb_close();
+  else
+    osk_close(&editor.keyboard);
+}
+
+static void leave(void) {
+  ord_drop(); /* a lifted row is saved on every way out */
+  ordMode = 0;
+  if (editor.field)
+    editor_close(0);
 }
 static void open_pick(void) {
 #if SB_PRECISE_POINTER_NAV
@@ -2280,15 +2404,16 @@ static void back_from_pick(void) {
     close_pick();
 }
 static int key(int k) {
-  if (editingText) {
+  if (editor.field) {
     if (k == K_BACK) {
-      stop_settings_input(0);
-    } else if (k == K_OK && nkb_on() && !inputDraft[0] && !SDL_IsTextInputActive()) {
-      osk_system_open(); /* the TV's keyboard went (Menu) with nothing typed: OK brings it back */
+      editor_close(0);
+    } else if (k == K_OK && editor.field->reopenOnEmpty && nkb_on() && !editor.draft[0] && !SDL_IsTextInputActive()) {
+      /* the TV's keyboard went (Menu) with nothing typed: OK brings it back */
+      osk_system_open(editor.draft, editor.field->kind);
     } else if ((osk_system() || (plat_text_input() && !app_ptr_pressing())) && k == K_OK) {
-      stop_settings_input(1);
-    } else if (!osk_system() && osk_key(&inputKeyboard, k, inputDraft, sizeof inputDraft) == 2) {
-      stop_settings_input(1);
+      editor_close(1);
+    } else if (!osk_system() && osk_key(&editor.keyboard, k, editor.draft, sizeof editor.draft) == 2) {
+      editor_close(1);
     }
     return 1;
   }
@@ -2333,7 +2458,7 @@ static int key(int k) {
         return 1;
       }
       if (v == searchLanguages) {
-        start_settings_input(0);
+        editor_open(&languageField, languageQuery);
         return 1;
       }
       if (is_lang_filter(o) && strcmp(v, "all") && strcmp(v, "mine")) {
@@ -2480,6 +2605,10 @@ static int key(int k) {
     if (op->info)
       return 1;
     if (op->action) {
+      if (!strcmp(op->k, "__lanStream")) {
+        editor_open(&serverField, store_get("lanStream", ""));
+        return 1;
+      }
       if (!strcmp(op->k, "__coll")) {
         coll_card();
         return 1;
@@ -2530,7 +2659,7 @@ static int key(int k) {
           partyapp_leave();
           prof_refresh();
         } else {
-          start_settings_input(1);
+          editor_open(&partyField, "");
         }
         return 1;
       }
@@ -2589,7 +2718,7 @@ static int key(int k) {
 }
 static void tick_phone(float dt);
 static void tick(float dt) {
-  osk_tick(&inputKeyboard, dt);
+  osk_tick(&editor.keyboard, dt);
   static int hadParty;
   if (hadParty != partyapp_active()) {
     hadParty = partyapp_active();
@@ -2844,11 +2973,8 @@ static void preview_subs(float x, float y, float w, float h) {
   }
   if (lr == -1)
     gfx_opacity_pop();
-  if (lr >= 0) {
-    gfx_offset_push(x, ty - 8);
-    gfx_layer_end(&subLayer, op);
-    gfx_offset_pop();
-  }
+  if (lr >= 0)
+    gfx_layer_end(&subLayer, op, x, ty - 8);
   gfx_offset_pop();
   gfx_opacity_pop();
   gfx_clip_pop();
@@ -3630,31 +3756,31 @@ static void tick_phone(float dt) {
   for (int i = 0; i < 3; i++)
     scroller_tick(&phS[i], dt);
 }
-static void settings_input_button(int apply, int unused) {
+static void editor_button(int apply, int unused) {
   (void)unused;
-  stop_settings_input(apply);
+  editor_close(apply);
 }
-static void draw_settings_input(void) {
+static void draw_text_editor(void) {
   int phone = form_touch();
   float width = phone ? SB_W - 32 : 880;
   float x = (SB_W - width) / 2;
   float y = phone ? phone_content_top() + 16 : (SB_H - osk_height() - 180) / 2;
   gfx_rect(0, 0, SB_W, SB_H, PAGE);
-  line(enteringParty ? T("Join party") : T(searchLanguages), x, y, 56, phone ? 22 : 38, 700, SET_CURRENT, 0, width, ALIGN_LEFT);
+  line(T(editor.field->title), x, y, 56, phone ? 22 : 38, 700, SET_CURRENT, 0, width, ALIGN_LEFT);
   gfx_rrect(x, y + 62, width, 56, 12, WHITE_A(26));
-  line(inputDraft[0] ? inputDraft : enteringParty ? T("Party code or invite link") : T("Language name or code"), x + 16, y + 62, 56, phone ? 17 : 26,
-       500, inputDraft[0] ? SET_CURRENT : SET_VALUE, 0, width - 32, ALIGN_LEFT);
+  line(editor.draft[0] ? editor.draft : T(editor.field->placeholder), x + 16, y + 62, 56, phone ? 17 : 26,
+       500, editor.draft[0] ? SET_CURRENT : SET_VALUE, 0, width - 32, ALIGN_LEFT);
   if (phone) {
     line(T("Cancel"), x, y + 130, 48, 17, 600, SET_CURRENT, 0, width / 2, ALIGN_LEFT);
-    hit_act(x, y + 130, width / 2, 48, settings_input_button, 0, 0);
-    line(enteringParty ? T("Join party") : T("Search"), x + width, y + 130, 48, 17, 600, SET_CURRENT, 0, width / 2, ALIGN_RIGHT);
-    hit_act(x + width / 2, y + 130, width / 2, 48, settings_input_button, 1, 0);
+    hit_act(x, y + 130, width / 2, 48, editor_button, 0, 0);
+    line(T(editor.field->accept), x + width, y + 130, 48, 17, 600, SET_CURRENT, 0, width / 2, ALIGN_RIGHT);
+    hit_act(x + width / 2, y + 130, width / 2, 48, editor_button, 1, 0);
   } else
-    osk_draw(&inputKeyboard, (SB_W - 832) / 2, y + 142, 832);
+    osk_draw(&editor.keyboard, (SB_W - 832) / 2, y + 142, 832);
 }
 static void draw(void) {
-  if (editingText) {
-    draw_settings_input();
+  if (editor.field) {
+    draw_text_editor();
     return;
   }
   if (form_touch()) {

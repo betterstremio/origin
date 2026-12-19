@@ -67,6 +67,9 @@ other User-Agents, and a stream request can carry headers that the addon supplie
 - **Previews and trailers.** With previews on, Origin can look up clips for the card you rest on and the ones next to
   it. Choosing Trailer looks one up too. Origin may ask IMDb, Cinemeta, YouTube, public Piped servers, or matching
   addons and the trailer hosts they name. "The title itself" previews ask matching addons for stream links.
+- **Seek previews** are off by default. When enabled on Android or webOS, moving along the seek bar can request
+  extra byte ranges from the current stream provider. Origin decodes a nearby frame locally and keeps the thumbnail
+  in memory while seeking. It sends nothing to a thumbnail service.
 - **Skip markers.** For films and episodes with an IMDb id, Origin asks IntroDB and TheIntroDB where the intro is. For
   anime episodes with a Kitsu id, it asks Kitsu for the MyAnimeList id, then AniSkip. The "Skip intros by themselves"
   switch decides only whether Origin skips; the lookup happens either way.
@@ -78,7 +81,8 @@ other User-Agents, and a stream request can carry headers that the addon supplie
 - **"Play the best stream automatically"**: switching it on measures your connection for about seven seconds, with up to
   three downloads at a time from Cloudflare (`speed.cloudflare.com`); one that finishes early can be followed by another. Switching it off and on again measures again.
 - **Share logs**: only when you choose it. Origin removes sign-in details from the logs (and any crash report kept on
-  the device), encrypts them so only the developer can read them, uploads them to `api.telegra.ph` (or to `paste.rs`
+  the device), encrypts them so only the maintainers and contributors listed in `src/core/logkeys.inc` can read them (see
+  [Sharing logs](sharing-logs.md)), uploads them to `api.telegra.ph` (or to `paste.rs`
   or `bpa.st` when that fails), and shows you a short code to pass on. If you scan the card's QR code, your browser
   opens a GitHub issue form with that code, where the logs are when needed, and your Origin version and platform filled
   in.

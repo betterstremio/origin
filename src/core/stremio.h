@@ -69,6 +69,12 @@ int sb_home_defs_all(CatalogDef *out, int max); /* all of them, up to max: the r
 int sb_disc_defs(CatalogDef *out, int max, const char *type,
                  int own); /* type NULL, "series" or "movie"; own: Cinemeta's rows only (no installed addon's) */
 int sb_live_defs(CatalogDef *out, int max);
+#define LIVE_ID_MAX 60 /* what an addon's key may be to stand as a setting's value (a longer one is hashed) */
+#define LIVE_GENRES 60 /* the categories of one Live TV catalogue the tab shows */
+/* the addons that are on and offer channels, in addon order (out may be NULL): how many, up to max kept. Settings'
+   choice of the addon the Live TV tab shows ("liveAddon": sb_live_addon_id, or empty for every one) */
+int sb_live_addons(const cJSON **out, int max);
+void sb_live_addon_id(const cJSON *ad, char *out, size_t cap);
 int sb_live_available(void);
 int sb_all_defs(CatalogDef *out, int max); /* every installed catalogue (the Catalogue tab) */
 int sb_kind_defs(CatalogDef *out, int max, const char *type,
@@ -104,6 +110,7 @@ cJSON *sb_meta_cached(const char *type, const char *id);
 int sb_video_special(const cJSON *video); /* an explicit season 0 (a missing season is NOT a special) */
 int sb_video_unreleased(const cJSON *video); /* not aired yet by the title page's rules (a future date, or TBA) */
 void sb_fill_item(Item *it, const cJSON *m, const char *type);
+int sb_img_hiq(void); /* the big picture sizes are asked for (a desktop, or a webOS TV with the memory for them) */
 const char *sb_poster_of(const Item *it, char *buf, size_t cap);
 int sb_is_channel(const Item *it); /* a Live TV channel (type "tv") */
 const char *sb_bg_small(const Item *it, char *buf, size_t cap);

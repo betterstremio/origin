@@ -732,6 +732,40 @@ static int ceiling_of(const TvCaps *c, const BestOrder *o) {
 static int is_p2p(const Stream *s) {
   return s->p2p || !strncmp(s->url, "p2p://", 6);
 }
+/* the three kinds of stream Autoplay tells apart: a debrid link (the addon says it is cached, or its label does; the
+   service delivers it over HTTPS all the same), any other direct http(s) link, and a swarm (P2P) */
+int best_stream_kind(const Stream *s) {
+  if (is_p2p(s))
+    return BEST_K_P2P;
+  return s->cache == STREAM_CACHE_READY || s->debridVerified ? BEST_K_DEBRID : BEST_K_DIRECT;
+}
+/* Stream type (Settings > Autoplay, BestOrder.stype): the kinds from best to worst, and whether P2P is left out.
+   0 Debrid, Direct, P2P; 1 the same without P2P; 2 P2P, Debrid, Direct; 3 Direct, Debrid, P2P; 4 Debrid, P2P, Direct;
+   5 Direct, P2P, Debrid; 6 P2P, Direct, Debrid; 7 Direct, Debrid without P2P */
+static const signed char KIND_RANK[8][3] = { { 2, 1, 0 }, { 2, 1, 0 }, { 1, 0, 2 }, { 1, 2, 0 },
+                                             { 2, 0, 1 }, { 0, 2, 1 }, { 0, 1, 2 }, { 1, 2, 0 } };
+/* the store's "prefStreamType" as BestOrder.stype: both, debrid (never P2P), p2p, direct, debridp2p, directp2p,
+   p2pdirect, nop2pdirect; unknown or unset: 0 */
+int best_stype_parse(const char *v) {
+  static const char *const ID[8] = { "both",      "debrid",    "p2p",       "direct",
+                                     "debridp2p", "directp2p", "p2pdirect", "nop2pdirect" };
+  for (int i = 0; v && i < 8; i++)
+    if (!strcmp(v, ID[i]))
+      return i;
+  return 0;
+}
+static int stype_of(const BestOrder *o) {
+  return o && o->stype > 0 && o->stype < 8 ? o->stype : 0;
+}
+static int kind_rank(const BestOrder *o, const Stream *s) { /* 2 first, 0 last */
+  return KIND_RANK[stype_of(o)][best_stream_kind(s)];
+}
+static int stype_no_p2p(const BestOrder *o) {
+  return stype_of(o) == 1 || stype_of(o) == 7;
+}
+static int stype_first(const BestOrder *o) { /* the kind comes before the resolution (the picture ranking) */
+  return stype_of(o) >= 2;
+}
 static unsigned qmask_of(const BestOrder *o) {
   unsigned m = o ? o->qmask & 15u : 0;
   return m ? m : 15u;
@@ -944,8 +978,11 @@ static int pref_cmp(const BestRate *a, const BestRate *b, const BestOrder *ord, 
     if (qa != qb)
       return qa > qb ? 1 : -1;
   }
-  if (p2pFirst && ord && ord->stype == 2 && !!is_p2p(a->s) != !!is_p2p(b->s))
-    return is_p2p(a->s) ? 1 : -1;
+  if (p2pFirst && stype_first(ord)) {
+    int ka = kind_rank(ord, a->s), kb = kind_rank(ord, b->s);
+    if (ka != kb)
+      return ka > kb ? 1 : -1;
+  }
   return 0;
 }
 static int better_rate(const BestRate *candidate, const BestRate *best, const BestOrder *ord) {
@@ -1063,13 +1100,9 @@ static int cmp_criterion(int k, const BestRate *a, const BestRate *b, const Best
     else if (a->sized)
       d = a->need > b->need ? 1 : a->need < b->need ? -1 : 0;
     break;
-  case BEST_C_DIRECT: {
-    int pv = ord && ord->stype == 2 ? 3 : 0; /* prefer P2P: it comes first */
-    int ra = is_p2p(a->s) ? pv : a->s->cache == STREAM_CACHE_READY ? 2 : 1;
-    int rb = is_p2p(b->s) ? pv : b->s->cache == STREAM_CACHE_READY ? 2 : 1;
-    d = ra - rb;
+  case BEST_C_DIRECT:
+    d = kind_rank(ord, a->s) - kind_rank(ord, b->s);
     break;
-  }
   case BEST_C_ADDON:
     d = b->place - a->place;
     break;
@@ -1152,7 +1185,7 @@ static const Stream *pick_ord(const Stream *const *list, int n, double durMin, c
   const BestOrder *wasOrd = curOrd;
   curOrd = ord;
   for (int i = 0; i < n; i++)
-    if (list[i] && list[i]->url[0] && !(ord && ord->stype == 1 && is_p2p(list[i])) &&
+    if (list[i] && list[i]->url[0] && !(stype_no_p2p(ord) && is_p2p(list[i])) &&
         rate(list[i], c, mbps, durMin, &candidate, NULL) && better_by(&candidate, &best, ord))
       best = candidate;
   curOrd = wasOrd;
@@ -1325,8 +1358,10 @@ int best_langs_eq(const BestLangs *a, const BestLangs *b) {
 static int ideal_ord(const BestRate *r, const TvCaps *c, double mbps, const BestLangs *langs, const BestOrder *ord) {
   if (!r || !r->s || !c || !isfinite(mbps) || mbps <= 0)
     return 0;
-  if (r->res != ceiling_of(c, ord) || r->s->p2p || (ord && ord->stype == 2) || !qok_of(r, qmask_of(ord)))
-    return 0; /* (the user's ceiling is the "panel" here; with P2P preferred nothing is ever ideal) */
+  if (r->res != ceiling_of(c, ord) || r->s->p2p || !qok_of(r, qmask_of(ord)))
+    return 0; /* (the user's ceiling is the "panel" here) */
+  if (stype_first(ord) && kind_rank(ord, r->s) != 2)
+    return 0; /* another kind of stream is wanted first (with P2P first nothing is ever ideal): a later one may be it */
   if (strncmp(r->s->url, "http://", 7) && strncmp(r->s->url, "https://", 8))
     return 0;
   if (r->s->cache == STREAM_CACHE_PENDING || !r->sized)
@@ -1356,7 +1391,7 @@ unsigned best_pref_quality_mask(void) {
 int best_pref_stream_type(void) {
   BestOrder o;
   best_order_load(&o);
-  return o.stype == 1 || o.stype == 2 ? o.stype : 0;
+  return stype_of(&o);
 }
 void best_badge(const BestRate *r, const BestLangs *langs, char *out, size_t cap) {
   if (!out || !cap)
@@ -1386,7 +1421,8 @@ void best_badge(const BestRate *r, const BestLangs *langs, char *out, size_t cap
     parts[np++] = res;
   if (*src)
     parts[np++] = src;
-  parts[np++] = is_p2p(r->s) ? T("P2P") : (r->s->cache == STREAM_CACHE_READY || r->s->debridVerified) ? T("Debrid") : T("Direct");
+  int kind = best_stream_kind(r->s);
+  parts[np++] = kind == BEST_K_P2P ? T("P2P") : kind == BEST_K_DEBRID ? T("Debrid") : T("Direct");
   size_t k = 0;
   for (int i = 0; i < np && k + 1 < cap; i++) {
     int w = snprintf(out + k, cap - k, "%s%s", i ? " \xc2\xb7 " : "", parts[i]);
@@ -1592,7 +1628,7 @@ static void best_prefs_read(BestOrder *o) {
   const char *pr = store_get("prefRes", "auto");
   o->res = !strcmp(pr, "2160") ? 2160 : !strcmp(pr, "1080") ? 1080 : !strcmp(pr, "720") ? 720 : 0;
   const char *pt = store_get("prefStreamType", "both");
-  o->stype = !strcmp(pt, "debrid") ? 1 : !strcmp(pt, "p2p") ? 2 : 0;
+  o->stype = best_stype_parse(pt);
   unsigned m = 0;
   for (const char *p = store_get("prefQuality", ""); *p;) {
     while (*p == ',' || *p == ' ')
@@ -1651,6 +1687,9 @@ int best_on(void) {
 #endif
 int best_first_on(void) {
   return !strcmp(store_get("autoBestMode", "best"), "first");
+}
+int best_wait_all(void) {
+  return !strcmp(store_get("autoBestWait", "false"), "true");
 }
 int best_runtime(const cJSON *meta) {
   const cJSON *rt = meta ? cJSON_GetObjectItemCaseSensitive(meta, "runtime") : NULL;
@@ -2095,11 +2134,13 @@ static void speed_landed(int ok, double mbps) {
    over: the addon put it there. Here the pick is made as soon as every addon before the first one with a playable
    stream has answered; the addons after it are not waited for. An earlier addon that is still out holds the
    pick back until it answers or the 12 s run out, then the first playable stream of what came wins.
-   Ranked mode only: sooner than that, but only for a pick that could hardly be bettered (best_pick_is_ideal: the
-   panel's own resolution, direct, carried by the measured line, sound and wanted language fine) once
-   BEST_EARLY_GRACE seconds have passed since a stream first became usable, so the other quick addons are still
-   heard. A pick short of that, or any doubt (caps only guessed, line never measured, runtime not known), waits
-   exactly as above: the 12 s and 30 s limits do not move. */
+   Ranked mode only, Settings > Autoplay > "Wait for all addons" off: sooner than that, but only for a pick that could
+   hardly be bettered (best_pick_is_ideal: the panel's own resolution, direct, carried by the measured line, sound and
+   wanted language fine) once BEST_EARLY_GRACE seconds have passed since a stream first became usable, so the other
+   quick addons are still heard. A pick short of that, or any doubt (caps only guessed, line never measured, runtime not
+   known), waits exactly as above: the 12 s and 30 s limits do not move. With the setting on (default off) there is no
+   early pick: the choice is made when every addon has answered or failed, or at the limits above, from all of
+   them, so an addon that is quick never decides for the ones that are slower. */
 #define BEST_EARLY_GRACE 1.5 /* s from the first usable answer to the earliest early pick */
 static unsigned long long skipped[24];
 static int nSkipped;
@@ -2124,7 +2165,7 @@ static int was_skipped(const Stream *s) {
 }
 static struct {
   unsigned tok;
-  int on, done, fin, wait, said3, t12, t30, dur, durKnown, first, hasUse, tGrace;
+  int on, done, fin, wait, said3, t12, t30, dur, durKnown, first, hasUse, tGrace, waitAll;
   double t0, useAt; /* useAt: when a stream was first usable (hasUse) */
   char type[16], vid[80];
   BestLangs langs; /* the languages of this choice, fixed when it starts */
@@ -2179,21 +2220,45 @@ _Static_assert(ADDONS_MAX <= BEST_FIRST_ADDONS, "BestFirst must have a place for
 static int first_usable_and_fresh(const Stream *s) {
   if (sb_stream_is_limit(s) || was_skipped(s))
     return 0;
-  if (F.ord.stype == 1 && is_p2p(s))
-    return 0; /* "Debrid only": a P2P stream is never played automatically (the list still has it) */
+  if (stype_no_p2p(&F.ord) && is_p2p(s))
+    return 0; /* Stream type "never P2P": a P2P stream is never played automatically (the list still has it) */
   return !(s->p2p || !strncmp(s->url, "p2p://", 6)) || p2p_available();
 }
 /* An early pick (best_pick_is_ideal: the panel's resolution, the wanted language, a direct stream) can hardly be
    bettered only for the presets: the web app's score and the language preset. A custom order (the addon criterion
    included) always waits for every addon or the timeout */
 static int order_allows_early(const BestOrder *o) {
-  if (o->stype == 2)
-    return 0; /* P2P preferred: a debrid stream is never ideal */
   if (o->picture || !o->n)
     return 1;
   BestOrder lang;
   best_order_parse("lang,res,quality,size,direct,addon", &lang);
   return o->n == lang.n && !memcmp(o->c, lang.c, sizeof(int) * (size_t)lang.n);
+}
+/* A likely release match can be a different dub. Keep it unless a playable
+   alternative names the wanted language better. Exact torrent matches skip this check. */
+static int likely_kept(void) {
+  if (!F.langs.pri[0])
+    return 1;
+  const TvCaps *c = best_caps();
+  if (!c)
+    c = &FALLBACK;
+  double mbps = best_net_mbps();
+  const BestLangs *wasLangs = curLangs;
+  const BestOrder *wasOrd = curOrd;
+  curLangs = &F.langs;
+  curOrd = &F.ord;
+  BestRate mine, other;
+  int keep = 1;
+  if (rate(&F.preferredStream, c, mbps, F.dur, &mine, NULL) && mine.tier > 0)
+    for (int i = 0; i < F.n && keep; i++) {
+      const Stream *s = &F.all[i];
+      if (s->url[0] && first_usable_and_fresh(s) && rate(s, c, mbps, F.dur, &other, NULL) &&
+          other.tier >= 0 && other.tier < mine.tier)
+        keep = 0;
+    }
+  curLangs = wasLangs;
+  curOrd = wasOrd;
+  return keep;
 }
 static void decide(int force) {
   if (!F.on || F.fin)
@@ -2203,7 +2268,13 @@ static void decide(int force) {
   const Stream *b;
   if (F.prefer && !F.done && !force && el < 12 && F.preferred < 2)
     return; /* another addon may still have the same pack */
-  if (F.preferred && first_usable_and_fresh(&F.preferredStream)) {
+  int usePreferred = F.preferred && first_usable_and_fresh(&F.preferredStream);
+  if (usePreferred && F.preferred < 2 && !F.first) {
+    usePreferred = likely_kept();
+    if (!usePreferred)
+      fprintf(stderr, "[best] next episode: the same release names the wanted language worse: the normal pick\n");
+  }
+  if (usePreferred) {
     memset(&r, 0, sizeof r);
     b = &F.preferredStream;
     snprintf(r.sum, sizeof r.sum, "%s", b->addon);
@@ -2222,6 +2293,9 @@ static void decide(int force) {
     }
   } else {
     int early = !F.done && !force && el < 12;
+    if (early && F.waitAll)
+      return; /* every addon is heard (or the 12 s run out): a stream that arrives later can still rank above this one
+               */
     double mbps = best_net_mbps();
     const TvCaps *c = best_caps();
     const BestOrder *savedOrd = curOrd;
@@ -2408,6 +2482,7 @@ unsigned best_choose_preferred(const char *type, const char *vid, int durMin, Be
   audiolang_langs(type, vid, &F.langs); /* the user's audio and subtitle languages, for this choice (from the
                                            arguments: F was just cleared) */
   F.first = best_first_on();
+  F.waitAll = best_wait_all();
   best_order_load(&F.ord);
   F.noLangList = !strcmp(store_get("autoBestNoLang", "play"), "list");
   F.tok = ++tokN;

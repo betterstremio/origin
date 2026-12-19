@@ -2,5 +2,8 @@
   "Tabs": "Sekmeler",
   "Choose which tabs to show": "Hangi sekmelerin gösterileceğini seç",
   "Shown when an addon offers a Live TV catalogue": "Bir eklenti Canlı TV kataloğu sunduğunda görünür",
-  "Accent colour, poster cards, card shine": "Vurgu rengi, poster kartları, kart parıltısı"
+  "Accent colour, poster cards, card shine": "Vurgu rengi, poster kartları, kart parıltısı",
+  "Live TV addon": "Canlı TV eklentisi",
+  "All addons": "Tüm eklentiler",
+  "Which addon's channels the Live TV tab shows, with all its categories": "Canlı TV sekmesinin kanallarını hangi eklentiden gösterdiği, tüm kategorileriyle"
 }

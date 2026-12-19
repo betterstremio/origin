@@ -3,6 +3,8 @@
 #include "core/p2p.h"
 #include "core/sbengine.h"
 #include "core/store.h"
+#include "core/lanstream.h"
+#include "core/stremio.h"
 #ifndef SB_P2P_DISK_ONLY
 #define SB_P2P_DISK_ONLY 0 /* (target.h: 1 where the window lives on the data folder's disk, as segment files) */
 #endif
@@ -155,6 +157,11 @@ static int load(void) {
   return 1;
 }
 int p2p_available(void) {
+  const char *server = store_get("lanStream", "");
+  if (*server) {
+    char host[32];
+    return lan_endpoint(server, host, sizeof host);
+  }
   if (E)
     return 1;
   char p[1200];
@@ -682,12 +689,27 @@ static void fail(const char *msg) {
   R.on = 0;
   R.status[0] = 0;
   if (cb)
-    cb(ud, NULL, msg, 0);
+    cb(ud, NULL, msg, 0, P2P_LOCAL);
 }
 static int hexval(int c) {
   return isdigit(c) ? c - '0' : tolower(c) - 'a' + 10;
 }
 void p2p_resolve(const char *url, P2pCb cb, void *ud) {
+  const char *server = store_get("lanStream", "");
+  if (!*server) {
+    p2p_resolve_local(url, cb, ud);
+    return;
+  }
+  if (!cb)
+    return;
+  char remote[SB_URL_MAX];
+  if (lan_stream(server, url, remote, sizeof remote))
+    cb(ud, remote, NULL, 0, P2P_LAN);
+  else
+    cb(ud, NULL, T("Invalid streaming server or torrent address"), 0, P2P_LAN);
+}
+
+void p2p_resolve_local(const char *url, P2pCb cb, void *ud) {
   memset(&R, 0, sizeof R);
   R.cb = cb;
   R.ud = ud;
@@ -898,9 +920,11 @@ static void watch_room(double t) {
   }
 }
 
-/* full speed at the start, after a seek and while the player waits; after 15 s of smooth play, at most
-   twice the file's average bitrate (at least 1 MB/s) so the rest of the home line stays free */
-void p2p_pace(int playing, int buffering, double dur) {
+/* full speed at the start, after a seek, while the player waits and while it holds little; after 15 s of smooth play
+   with 30 s in hand (until it falls under 20 s), at most twice the file's average bitrate (at least 1 MB/s) so the
+   rest of the home line stays free. ahead < 0 (the player cannot say): full speed. #373: capped whatever the player
+   held, a fast line stayed at 2 MB/s while busy scenes, far above the average, drained the buffer */
+void p2p_pace(int playing, int buffering, double dur, double ahead) {
   if (!E || ENG() != ENG_ON || !A.ih[0])
     return;
   if (dur > 60 && A.size > 0 && dur != A.dur) {
@@ -913,13 +937,17 @@ void p2p_pace(int playing, int buffering, double dur) {
     A.stallT0 = 0;
   } else
     A.calm = 0;
-  int gentle = A.calm >= 15 && A.size > 0 && dur > 60;
+  int gentle = A.calm >= 15 && A.size > 0 && dur > 60 && ahead >= (A.gentle ? 20.0 : 30.0);
   if (gentle == A.gentle)
     return;
   A.gentle = gentle;
   double cap = 2.0 * (double)A.size / dur;
   if (cap < 1048576)
     cap = 1048576;
+  if (gentle)
+    fprintf(stderr, "[p2p] pace: at most %.1f MB/s (%.0f s buffered)\n", cap / 1e6, ahead);
+  else
+    fprintf(stderr, "[p2p] pace: full speed (%.0f s buffered)\n", ahead);
   E->limits(gentle ? (uint64_t)cap : 0, upload_bps());
 }
 
@@ -1158,6 +1186,6 @@ void p2p_pump(void) {
     R.status[0] = 0;
     fprintf(stderr, "[p2p] stream ready after %.1f s: %s\n", t - R.t0, url);
     if (cb)
-      cb(ud, url, NULL, size);
+      cb(ud, url, NULL, size, P2P_LOCAL);
   }
 }

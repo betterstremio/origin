@@ -8,12 +8,13 @@ def ks = System.getenv('SB_KEYSTORE')
 def abis = (System.getenv('SB_ABIS') ?: 'arm64-v8a armeabi-v7a').tokenize(' ')
 
 android {
-    namespace 'tv.stremioorigin.app'
-    compileSdk 35
+    namespace = 'tv.stremioorigin.app'
+    compileSdk { version = release(37) { minorApiLevel = 2 } }
+    buildToolsVersion = '37.0.0'   // keep in sync with the release workflow and apksigner
     defaultConfig {
         applicationId 'io.github.betterstremio.origin'   // 3.0.0 on (the Java package and namespace stay tv.stremioorigin.app)
         minSdk 24
-        targetSdk 35
+        targetSdk 36
         versionName appVersion
         versionCode vp[0] * 10000 + vp[1] * 100 + vp[2]
         // dev builds (-Pdev) take SB_* settings from the launch intent: the automated tests drive the app that way
@@ -31,24 +32,27 @@ android {
         }
     }
     // release: one APK per CPU type, plus the universal one, the only file that installed 2.1.2 and older apps recognise
-    splits { abi { enable !project.hasProperty('dev'); reset(); include(*abis); universalApk true } }
+    splits { abi { enable = !project.hasProperty('dev'); reset(); include(*abis); universalApk = true } }
     buildTypes {
         release {
             minifyEnabled true
-            shrinkResources true
+            shrinkResources = true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             debuggable project.hasProperty('dev')   // dev builds: run-as works (the tests keep and restore the test account's session)
-            signingConfig ks ? signingConfigs.release : signingConfigs.debug
+            signingConfig = ks ? signingConfigs.release : signingConfigs.debug
         }
     }
-    buildFeatures { buildConfig true }
+    buildFeatures { buildConfig = true }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
-    packagingOptions { jniLibs { useLegacyPackaging true } }   // extracted to nativeLibraryDir: the engine is opened by path
+    packaging { jniLibs { useLegacyPackaging = true } }   // extracted to nativeLibraryDir: the engine is opened by path
     sourceSets { main { java.srcDirs += ['build/sdl-java'] } }
-    lint { abortOnError false; checkReleaseBuilds false }
+    lint { abortOnError = false; checkReleaseBuilds = false }
 }
 
 dependencies {
+    // 1.5.0, not 1.11.1 (#373): on a MediaTek TV sending Dolby sound to its own speakers (passthrough), 1.11 stops the clock
+    // seconds into every film, P2P or not; 1.5.0 played there. Upstream's fix for that path (androidx/media#3407) is in 1.12.
+    // Before an upgrade, play an EAC3 film with a resume start and a seek on such a TV.
     def m3 = '1.5.0'
     implementation "androidx.media3:media3-exoplayer:$m3"
     implementation "androidx.media3:media3-exoplayer-hls:$m3"

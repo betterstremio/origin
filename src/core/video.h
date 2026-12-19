@@ -51,7 +51,9 @@ int video_hdr(char *out, int cap); /* the HDR type the TV reports for the stream
 int video_audio_tracks(VidTrack *out, int max);
 int video_audio_current(void);
 void video_select_audio(int idx);
-int video_text_tracks(VidTrack *out, int max); /* subtitle tracks inside the file (the platform renders them) */
+enum { VID_TEXT_TRACKS_UNSUPPORTED = -1 };
+/* Native subtitle track count, or VID_TEXT_TRACKS_UNSUPPORTED if the backend cannot publish a list. */
+int video_text_tracks(VidTrack *out, int max);
 void video_select_text(int idx); /* -1 = off */
 /* where the picture goes, in layout units; it is kept inside the screen (a TV's video plane goes black
    for a rectangle that leaves it) */

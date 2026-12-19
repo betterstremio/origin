@@ -21,7 +21,7 @@ int plat_map_key(const SDL_KeyboardEvent *e);
 int plat_text_input(void);
 /* 1 while the system's keyboard is up (a field has the typing), 0 when it is not, -1 when the platform cannot say.
    Only where SB_NATIVE_KEYBOARD is set (tvOS, where the system closes its keyboard by itself and SDL goes on saying
-   that text input is active); elsewhere -1 */
+   that text input is active; Android TV, where an input method can go without a Back the app hears); elsewhere -1 */
 #if SB_NATIVE_KEYBOARD
 int plat_keyboard_shown(void);
 #else
@@ -29,10 +29,44 @@ static inline int plat_keyboard_shown(void) {
   return -1;
 }
 #endif
+/* the kind of field the system keyboard types: its keys (an @ for an e-mail) and its Return key's name */
+enum { KB_TEXT, KB_SEARCH, KB_EMAIL, KB_NAME, KB_SECRET };
+/* Before the system keyboard opens (SDL_StartTextInput), or as it moves to another field: the text the field holds now,
+   so that the keyboard shows it and edits it, not what an earlier field left there, and its kind. KB_SECRET gives the
+   keyboard nothing to show or learn. Only where SB_UIKIT_KEYBOARD is set (iOS, tvOS: SDL's one hidden UITextField
+   types every field); elsewhere nothing */
+#if SB_UIKIT_KEYBOARD
+void plat_keyboard_field(const char *text, int kind);
+/* a password typed in the system's own secure field, in a dialog of its own (the dialog's title, the password so far,
+   its two buttons' words): 1 when it is up. plat_secret_poll then says 2 while it is, 1 with the text in out when Done
+   closed it, -1 when Cancel or Menu did, 0 when nothing was asked */
+int plat_secret_ask(const char *title, const char *current, const char *done, const char *cancel);
+int plat_secret_poll(char *out, size_t cap);
+#else
+static inline int plat_secret_ask(const char *title, const char *current, const char *done, const char *cancel) {
+  (void)title;
+  (void)current;
+  (void)done;
+  (void)cancel;
+  return 0;
+}
+static inline int plat_secret_poll(char *out, size_t cap) {
+  (void)out;
+  (void)cap;
+  return 0;
+}
+static inline void plat_keyboard_field(const char *text, int kind) {
+  (void)text;
+  (void)kind;
+}
+#endif
 /* the device's name for logs ("LG webOS 4.4.2 OLED55C9") */
 const char *plat_device_name(void);
 /* the device's RAM in MB (0 when unknown): picks the picture budget and the drawing size */
 int plat_mem_total_mb(void);
+#if SB_SYSTEM_REDUCE_MOTION
+int plat_reduce_motion(void); /* the system's own "reduce motion" (iOS, tvOS, macOS, Android: animations off) is on */
+#endif
 void plat_thread_background(
     int nice); /* the calling thread yields to the drawing thread (and threads it starts inherit it) */
 /* the calling thread gets no wake-up preemption of the drawing thread (SCHED_BATCH, Android only; elsewhere nothing).

@@ -8,6 +8,7 @@ enum {
   PF_SWITCH
 }; /* at launch (Home ready behind it), right after signing in, from the top bar or Settings */
 void profiles_open(int mode);
+int profiles_back_leaves(void); /* 1 when Back now would close the app (a locked profile asked for at the start) */
 int profiles_is_open(void);
 void profiles_at_start(void); /* at launch: asks if the setting says so; a locked last profile always asks */
 int profile_avatar_draw(const char *av, float x, float y,

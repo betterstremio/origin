@@ -871,11 +871,13 @@ static void on_prop(mpv_event_property *p, int id) {
     break;
   }
 }
-static void keep_awake(int on) { /* a film playing keeps the screen on; a preview in a card does not */
+/* a film playing keeps the screen on (2); one that plays on in a minimised window (1) keeps the PC awake for its sound
+   and lets the screen sleep; a preview in a card keeps nothing (0) */
+static void keep_awake(int on) {
   if (on == awake)
     return;
   awake = on;
-  SetThreadExecutionState(ES_CONTINUOUS | (on ? ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED : 0));
+  SetThreadExecutionState(ES_CONTINUOUS | (on ? ES_SYSTEM_REQUIRED : 0) | (on == 2 ? ES_DISPLAY_REQUIRED : 0));
 }
 /* Keep distinct warnings and all errors. Identical consecutive warnings are logged at most once every five seconds. */
 static void log_mpv(const mpv_event_log_message *message) {
@@ -1010,5 +1012,5 @@ void video_pump(void) {
               w == (HWND)plat_win_hwnd() ? "the app" : "another window (mpv's): clicks lost");
     }
   }
-  keep_awake(st == VID_PLAYING && R.w >= SB_W * 0.9f);
+  keep_awake(st == VID_PLAYING && R.w >= SB_W * 0.9f ? (IsIconic((HWND)plat_win_hwnd()) ? 1 : 2) : 0);
 }
