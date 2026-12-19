@@ -2987,6 +2987,29 @@ int mkv_video_codec(MkvSession *s, char *out, int cap) {
   unlock(s);
   return out[0] != 0;
 }
+/* HEVC's chroma_format_idc from a track's CodecPrivate: an HEVCDecoderConfigurationRecord (hvcC) is 22 bytes before its
+   NAL arrays, byte 0 the version (1) and byte 16 six reserved bits and the chroma format (0 grey, 1 4:2:0, 2 4:2:2, 3
+   4:4:4). -1 when the record is not one */
+int mkv_hevc_chroma(const unsigned char *hvcc, long n) {
+  if (!hvcc || n < 22 || hvcc[0] != 1)
+    return -1;
+  return hvcc[16] & 3;
+}
+int mkv_video_chroma(MkvSession *s) {
+  if (!s)
+    return -1;
+  lock(s);
+  int c = -1;
+  if (s->listed)
+    for (int k = 0; k < s->info.ntr; k++)
+      if (s->info.tr[k].type == 1) {
+        if (!strncmp(s->info.tr[k].codec, "V_MPEGH/ISO/HEVC", 16))
+          c = mkv_hevc_chroma((const unsigned char *)s->info.tr[k].priv, s->info.tr[k].privLen);
+        break;
+      }
+  unlock(s);
+  return c;
+}
 /* ---- for the styled renderer ---- */
 void mkv_style(MkvSession *s, int n,
                int on) { /* the events of track n kept as they are; the lines read so far are read again with them */

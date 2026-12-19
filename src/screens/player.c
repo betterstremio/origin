@@ -3149,6 +3149,21 @@ static void log_play_path(void) {
   fprintf(stderr, "[play] picture runs: sound track %d %s %s, %s; picture %s; %s\n", ord, lang[0] ? lang : "?", f, snd,
           pic, P.isP2p ? "from the P2P stream" : "from the link");
 }
+/* #364: LG's hardware decoder takes HEVC in 4:2:0 only; a Blu-ray encode in 4:2:2 or 4:4:4 (Range Extensions, often
+   anime) loads for ever with no error. The file's head says it (hvcC's chroma format), so before any picture the stream
+   fails with the usual reason, and the next source is tried by itself when the app chose this one */
+static int tv_cannot_decode_chroma(void) {
+  if (!SB_WEBOS || P.pictured || P.dts.conv || video_live())
+    return 0;
+  int chroma = mkv_video_chroma(mkv);
+  if (chroma < 2)
+    return 0;
+  fprintf(stderr, "[player] the file's HEVC is %s: this TV's decoder plays 4:2:0 only\n",
+          chroma == 2 ? "4:2:2" : "4:4:4");
+  P.dts.deferUntil = 0; /* (a load held back for the file's head is not made after the failure) */
+  fail(T("The video format isn’t supported by this TV"));
+  return 1;
+}
 static void dts_tick(void) {
   if (P.failed || P.isTrailer)
     return;
@@ -3159,6 +3174,8 @@ static void dts_tick(void) {
     refresh_tray(3);
     if (listed)
       log_audio_tracks();
+    if (listed && tv_cannot_decode_chroma())
+      return;
   }
   if (P.dts.conv) {
     dts_conv_tick();
