@@ -118,15 +118,16 @@ public final class SbPlayer {
     // and pictures still went out (frames) since the line before: media in hand with no frames is the TV's player; no bytes
     // with little in hand is the source (with a full buffer the player stops loading on purpose). A player error also prints
     // the last sample, taken at most 50 ms before it: by then the player may have cleared its own state.
-    static final java.util.concurrent.atomic.AtomicLong netBytes = new java.util.concurrent.atomic.AtomicLong();   // received for the load now (loader threads)
-    static volatile int loadGen;            // the load a transfer belongs to: one still running for the last film is not counted
-    static final java.util.Map<DataSource, Integer> transferGen = java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
+    // Bytes received, one count per load: a request is tied to the count of the load it was opened for (as its opening
+    // begins), so one still finishing for the last film adds to that film's count, never to this one's.
+    static volatile java.util.concurrent.atomic.AtomicLong loadBytes = new java.util.concurrent.atomic.AtomicLong();
+    static final java.util.Map<DataSource, java.util.concurrent.atomic.AtomicLong> transferTo = java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
     static final TransferListener COUNT_BYTES = new TransferListener() {
-        @Override public void onTransferInitializing(@NonNull DataSource s, @NonNull DataSpec d, boolean net) { }
-        @Override public void onTransferStart(@NonNull DataSource s, @NonNull DataSpec d, boolean net) { transferGen.put(s, loadGen); }
+        @Override public void onTransferInitializing(@NonNull DataSource s, @NonNull DataSpec d, boolean net) { transferTo.put(s, loadBytes); }
+        @Override public void onTransferStart(@NonNull DataSource s, @NonNull DataSpec d, boolean net) { }
         @Override public void onBytesTransferred(@NonNull DataSource s, @NonNull DataSpec d, boolean net, int n) {
-            Integer g = transferGen.get(s); if (g != null && g == loadGen) netBytes.addAndGet(n); }
-        @Override public void onTransferEnd(@NonNull DataSource s, @NonNull DataSpec d, boolean net) { transferGen.remove(s); }
+            java.util.concurrent.atomic.AtomicLong c = transferTo.get(s); if (c != null) c.addAndGet(n); }
+        @Override public void onTransferEnd(@NonNull DataSource s, @NonNull DataSpec d, boolean net) { transferTo.remove(s); }
     };
     static long loadAt;                     // uptime of the last load
     static int wKind;                       // the stall watched: 0 none, 1 the clock stopped, 2 buffering
@@ -145,7 +146,7 @@ public final class SbPlayer {
         long now = SystemClock.uptimeMillis();
         return "last seen pos=" + sec(wPos) + " buf=" + sec(sBuf) + " ahead=" + sec(sAhead) + " " + stateName(sState) + " loading=" + sLoading
             + (wKind != 0 ? (wKind == 1 ? " clock still " : " buffering ") + sec(now - wSince) + " s" : "")
-            + " frames+" + (frames.get() - wFrames) + " bytes+" + kb(netBytes.get() - wBytes) + " load " + loadId + " " + sec(now - loadAt) + " s ago";
+            + " frames+" + (frames.get() - wFrames) + " bytes+" + kb(loadBytes.get() - wBytes) + " load " + loadId + " " + sec(now - loadAt) + " s ago";
     }
     static void stallWatch(ExoPlayer p) {
         long now = SystemClock.uptimeMillis(), pos = p.getCurrentPosition();
@@ -157,11 +158,11 @@ public final class SbPlayer {
             if (wLines > 0) stallEnd(hasError ? "ended in an error" : !p.getPlayWhenReady() ? "ended by a pause or stop"
                 : p.getPlaybackSuppressionReason() != Player.PLAYBACK_SUPPRESSION_REASON_NONE ? "ended by a suppression"
                 : s == Player.STATE_IDLE || s == Player.STATE_ENDED ? "ended (" + stateName(s) + ")" : "over");
-            wKind = kind; wSince = now; wLines = 0; wFrames = frames.get(); wBytes = netBytes.get();
+            wKind = kind; wSince = now; wLines = 0; wFrames = frames.get(); wBytes = loadBytes.get();
         }
         if (!hasError) wPos = pos;
         if (kind == 0 || now - wSince < (kind == 1 ? 3000 : 5000) || (wLines > 0 && now - wLogAt < 10000) || wLines >= 12) return;
-        int f = frames.get(); long b = netBytes.get();
+        int f = frames.get(); long b = loadBytes.get();
         xlog((kind == 1 ? "clock stopped" : "buffering") + " for " + sec(now - wSince) + " s, " + sec(now - loadAt) + " s after the load: " + where(p)
             + " ahead=" + sec(sAhead) + " frames+" + (f - wFrames) + " bytes+" + kb(b - wBytes) + (wLines == 0 ? " " + mem() : ""));
         wFrames = f; wBytes = b; wLogAt = now; wLines++;
@@ -367,7 +368,8 @@ public final class SbPlayer {
     public static void load(String url, double startSec, int id) {
         ui.post(() -> {
             loadId = id; startRejected = false;
-            stallEnd("ended by a new load"); wPos = -1; loadAt = SystemClock.uptimeMillis(); loadGen++;   // (a stall or a transfer of the last load is not this one's)
+            stallEnd("ended by a new load"); wPos = -1; loadAt = SystemClock.uptimeMillis();   // (a stall or a transfer of the last load is not this one's)
+            loadBytes = new java.util.concurrent.atomic.AtomicLong(); wBytes = 0; wFrames = frames.get();
             String lu0 = url.toLowerCase(Locale.ROOT);
             boolean preview = lu0.contains("imdb-video.") || lu0.contains("media-imdb.com");
             seekWd.end(); seekWd.hardSeeks = false;
