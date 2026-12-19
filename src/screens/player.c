@@ -28,6 +28,7 @@
 #include "ui/shared.h"
 #include "ui/gfx.h"
 #include "ui/text.h"
+#include "ui/subfont.h"
 #include "ui/img.h"
 #include "ui/icon.h"
 #include "ui/widgets.h"
@@ -9209,7 +9210,7 @@ static const SubStyle *sub_style(void) {
   if (st.ser == store_serial() && st.ser && st.op == opacity)
     return &st;
   st.ser = store_serial();
-  st.weight = !strcmp(store_get("subsFont", "onest"), "atkinson") ? TEXT_ATKINSON_SEMIBOLD : 600;
+  st.weight = subfont_weight();
   st.px = (int)(38 * SUB_SIZES[size_idx()] / 100.0f + 0.5f);
   st.col = hexcol(store_get("subsColor", "#ffffff"));
   st.ol = hexcol(store_get("subsOutlineColor", "#000000"));
