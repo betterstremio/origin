@@ -1,3 +1,4 @@
+#include "core/partyapp.h"
 #include "core/seekpreview.h"
 #include "platform/tizen/alternate_audio.h"
 #include "core/loadwatch.h"
@@ -311,7 +312,7 @@ static float kf(double at, float dur, const float *c, float delay) {
 }
 
 /* ---- state ---- */
-#define MAXBTN 8
+#define MAXBTN 9
 #define MAXROW 64
 #define AUDIO_MAX MAXROW /* the Matroska reader keeps up to 64 track entries */
 typedef struct {
@@ -347,6 +348,7 @@ typedef struct {
 } PPrompt;
 static struct {
   int open, closing, live, failed, started;
+  float partyRate;
   double openedAt;
   char type[16], id[64], vid[80], name[256], logo[512], bg[512], poster[512], sname[600], saddon[96], url[SB_URL_MAX],
       alt[SB_URL_MAX];
@@ -3733,6 +3735,8 @@ static void build_btns(void) {
     P.btns[i - 1].nx = 1;
   } /* films and episodes alike */
   P.nL = i;
+  if (!P.isTrailer && !P.liveCh && (!strcmp(P.type, "movie") || !strcmp(P.type, "series")) && partyapp_enabled())
+    B("party", "set_acct", T("Watch Together"), 0);
   if (!P.isTrailer && episodic() && P.videos && cJSON_GetArraySize(P.videos))
     B("eps", "p_eps", T("Episodes"), 0);
   if (!P.isTrailer)
@@ -5144,6 +5148,35 @@ static void tray_data(void) {
       memset(&P.tray.cols[3], 0, sizeof P.tray.cols[3]);
       P.tray.ncols = 3;
     }
+  } else if (t.kind == 6) {
+    PartyInfo in;
+    if (!partyapp_info(&in)) {
+      snprintf(P.tray.title, sizeof P.tray.title, "%s", T("Watch Together"));
+      TItem *x = add_item(P.tray.row, &P.tray.n, MAXROW, 4);
+      snprintf(x->lb, sizeof x->lb, "%s", T("Start a party"));
+      snprintf(x->u, sizeof x->u, "create");
+    } else {
+      snprintf(P.tray.title, sizeof P.tray.title, "%s   %s   (%d)%s", T("Watch Together"), in.code, in.nMembers,
+               in.connected ? "" : T(" • Connecting…"));
+      if (in.isHost || in.behind) {
+        TItem *x = add_item(P.tray.row, &P.tray.n, MAXROW, 4);
+        snprintf(x->lb, sizeof x->lb, "%s", in.isHost ? T("Host controls only") : T("Catch up"));
+        snprintf(x->u, sizeof x->u, "%s", in.isHost ? "host" : "catch");
+        x->on = in.isHost && in.hostOnly;
+      }
+      TItem *x = add_item(P.tray.row, &P.tray.n, MAXROW, 4);
+      snprintf(x->lb, sizeof x->lb, "%s", T("Leave party"));
+      snprintf(x->u, sizeof x->u, "leave");
+      if (in.isHost) {
+        x = add_item(P.tray.row, &P.tray.n, MAXROW, 4);
+        snprintf(x->lb, sizeof x->lb, "%s", T("End party for everyone"));
+        snprintf(x->u, sizeof x->u, "end");
+      }
+      for (int i = 0; i < in.nMembers && P.tray.n < MAXROW; i++) {
+        x = add_item(P.tray.row, &P.tray.n, MAXROW, 0);
+        snprintf(x->lb, sizeof x->lb, "%s%s", in.members[i].isHost ? "★ " : "", in.members[i].name);
+      }
+    }
   } else if (t.kind == 3) {
     snprintf(P.tray.title, 300, "%s", T("Audio"));
     AudioTracks a;
@@ -5399,7 +5432,7 @@ static void open_tray(int kind) {
 static int ph_item_centre(const char *id, float *x, float *y);
 static void tray_origin(void) {
   int ak = P.tray.kind < 0 ? -P.tray.kind : P.tray.kind;
-  const char *id = ak == 1 || ak == 5 ? "eps" : ak == 2 ? "src" : ak == 3 ? "aud" : "subs";
+  const char *id = ak == 1 || ak == 5 ? "eps" : ak == 2 ? "src" : ak == 3 ? "aud" : ak == 6 ? "party" : "subs";
   if (form_touch() && ph_item_centre(id, &P.tray.ox, &P.tray.oy))
     return; /* a phone: from its item in the row (or the menu's dots, when it moved there) */
   int b = btn_index(id);
@@ -5488,6 +5521,20 @@ static int alt_tray_choose(const TItem *it) {
 static void choose(TItem *it) {
   if (!it)
     return;
+  if (P.tray.kind == 6) {
+    if (!strcmp(it->u, "create"))
+      partyapp_create(partyapp_result, NULL);
+    else if (!strcmp(it->u, "host"))
+      partyapp_set_host_only(!it->on);
+    else if (!strcmp(it->u, "catch"))
+      partyapp_catch_up();
+    else if (!strcmp(it->u, "leave"))
+      partyapp_leave();
+    else if (!strcmp(it->u, "end"))
+      partyapp_end();
+    close_tray();
+    return;
+  }
   if (it->k == 4 && P.tray.kind == 4) {
     if (sub_filter(it)) {
       browse_subs(it);
@@ -5793,6 +5840,8 @@ static void dly_key(int k) {
 static void act(const char *id) {
   if (!strcmp(id, "pp"))
     toggle();
+  else if (!strcmp(id, "party"))
+    open_tray(6);
   else if (!strcmp(id, "beg"))
     from_start();
   else if (!strcmp(id, "asp"))
@@ -6851,7 +6900,16 @@ static void on_best_done(const Stream *s, const BestRate *r, void *ud) {
   if (r)
     set_status(r->sum);
   Stream c = *s;
-  play_stream(&c, P.vid, autoFromStart ? -1 : 0);
+  double at = 0;
+  if (partyapp_active()) {
+    PartyMedia media;
+    char key[PARTY_KEY];
+    if (player_party_describe(&media)) {
+      party_media_key(&media, key);
+      at = partyapp_start(key);
+    }
+  }
+  play_stream(&c, P.vid, at ? at : autoFromStart ? -1 : 0);
 }
 static void next_best_done(const Stream *s, const BestRate *r, void *ud) {
   if (!s && !r && P.open && !P.closing && (unsigned)(uintptr_t)ud == bestSess) {
@@ -7299,6 +7357,49 @@ int player_cast_state(double *pos, double *du, char *title, int cap) {
   *du = dur();
   return vs == VID_ENDED ? 4 : vs == VID_ERROR ? 5 : paused() ? 3 : vs == VID_LOADING || vs == VID_BUFFERING ? 1 : 2;
 }
+int player_party_describe(PartyMedia *m) {
+  memset(m, 0, sizeof *m);
+  if (!P.open || P.closing || P.failed || P.isTrailer || P.liveCh || !P.id[0] ||
+      (strcmp(P.type, "movie") && strcmp(P.type, "series")))
+    return 0;
+  snprintf(m->type, sizeof m->type, "%s", P.type);
+  snprintf(m->metaType, sizeof m->metaType, "%s", P.type);
+  snprintf(m->metaId, sizeof m->metaId, "%s", P.id);
+  snprintf(m->videoId, sizeof m->videoId, "%s", P.vid);
+  snprintf(m->title, sizeof m->title, "%s", P.name);
+  snprintf(m->episodeTitle, sizeof m->episodeTitle, "%s", P.epTitle);
+  m->season = P.episode > 0 ? P.season : -1;
+  m->episode = P.episode > 0 ? P.episode : -1;
+  return 1;
+}
+void player_party_local(PartyLocal *l) {
+  memset(l, 0, sizeof *l);
+  PartyMedia m;
+  if (!player_party_describe(&m))
+    return;
+  l->open = 1;
+  party_media_key(&m, l->key);
+  double pos, duration;
+  int state = player_cast_state(&pos, &duration, NULL, 0);
+  l->rendered = l->hasPos = P.live;
+  l->posMs = pos * 1000;
+  l->durMs = duration * 1000;
+  l->playing = !paused() && state != 4;
+  l->loading = state == 1;
+  l->ended = state == 4;
+  l->error = state == 5;
+  l->seeking = video_settling();
+  l->speed = player_cast_rate();
+}
+int player_party_open(const PartyMedia *m) {
+  /* Resolve through this viewer's addons. Never play a URL from a room. */
+  char vid[80];
+  if (!party_video_id(m, vid, sizeof vid))
+    return 0;
+  open_title(m->metaType, m->metaId);
+  choose_prepared(vid, 1);
+  return 1;
+}
 static void finish_close(void) {
   shuffle_clear();
   sync_stop(0);
@@ -7338,6 +7439,7 @@ static void close_player(int goNext, int goSim) {
     best_choose_cancel(bestTok);
     bestTok = 0;
   }
+  partyapp_stop();
   P.closing = 1;
   seek_preview_clear();
   if (form_touch()) {
@@ -7759,7 +7861,7 @@ static void foc_update(void) {
   int fi = P.bIdx;
   if (P.mode == 2 && P.tray.kind) {
     int ak = P.tray.kind < 0 ? -P.tray.kind : P.tray.kind;
-    int b = btn_index(ak == 1 || ak == 5 ? "eps" : ak == 2 ? "src" : ak == 3 ? "aud" : "subs");
+    int b = btn_index(ak == 1 || ak == 5 ? "eps" : ak == 2 ? "src" : ak == 3 ? "aud" : ak == 6 ? "party" : "subs");
     if (b >= 0)
       fi = b;
   }
@@ -7833,6 +7935,13 @@ static void preview_draw(float x, float bottom, float width) {
   gfx_image(tex, x, bottom - h, w, h, 8, WHITE_A(255), 0, 0, 1, 1);
 }
 void player_tick(float dt) {
+  static unsigned lastParty;
+  if (P.open && P.mode == 2 && P.tray.kind == 6) {
+    unsigned serial = partyapp_serial();
+    if (lastParty != serial)
+      render_tray(0);
+    lastParty = serial;
+  }
   if (preview_time() < 0)
     seek_preview_clear();
   if (P.open && tizen_audio_source_failed()) {
@@ -9320,7 +9429,7 @@ static void draw_osd(void) {
     int fi = P.mode == 1 && P.row == 0 ? P.bIdx : -1;
     if (P.mode == 2 && P.tray.kind) {
       int ak = P.tray.kind < 0 ? -P.tray.kind : P.tray.kind;
-      fi = btn_index(ak == 1 || ak == 5 ? "eps" : ak == 2 ? "src" : ak == 3 ? "aud" : "subs");
+      fi = btn_index(ak == 1 || ak == 5 ? "eps" : ak == 2 ? "src" : ak == 3 ? "aud" : ak == 6 ? "party" : "subs");
     }
     float fa = P.focA.v * fminf(1, kf(P.focFadeAt, .24f, C_EASE, 0));
     {
@@ -10493,6 +10602,7 @@ void player_ptr(int type, float x, float y) {
     if (down) {
       int ak = P.tray.kind < 0 ? -P.tray.kind : P.tray.kind, ob = btn_index(ak == 1 || ak == 5 ? "eps"
                                                                             : ak == 2          ? "src"
+                                                                            : ak == 6          ? "party"
                                                                             : ak == 3          ? "aud"
                                                                                                : "subs");
       close_tray();
@@ -10631,12 +10741,21 @@ static const float PH_RATES[6] = {
   1, 1.25f, 1.5f, 2, 0.5f, 0.75f
 }; /* a tap on Speed steps through them in this order */
 static int ph_rate_sync(void) {
+  P.partyRate = 0;
   return video_set_rate(GS.holdOn || P.playHold.active ? 2 : PH_RATES[P.rateI]);
 }
 float player_cast_rate(void) {
   if (!P.open || P.closing || !video_rate_supported())
     return 1;
-  return GS.holdOn || P.playHold.active ? 2 : PH_RATES[P.rateI];
+  return GS.holdOn || P.playHold.active ? 2 : P.partyRate > 0 ? P.partyRate : PH_RATES[P.rateI];
+}
+void player_party_set_rate(float rate) {
+  if (P.open && !P.closing && video_rate_supported() && video_set_rate(rate))
+    P.partyRate = rate;
+}
+void player_party_reset_rate(void) {
+  if (P.partyRate > 0)
+    ph_rate_sync();
 }
 int player_cast_seekable(void) {
   return P.open && !P.closing && !P.failed && P.live && dur() > 0;
@@ -10923,6 +11042,8 @@ static void ph_geo(void) {
   if (P.menu || P.phM.v > 0.01f) {
     if (!trailer)
       ph_row_add("beg", T("Play from the beginning"), 0);
+    if (!trailer && btn_index("party") >= 0)
+      ph_row_add("party", T("Watch Together"), 0);
     ph_row_add("nerd", T("Stats for nerds"), nerds_on());
     for (int i = 0; i < nm; i++) {
       char lb[48];

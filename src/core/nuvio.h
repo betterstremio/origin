@@ -60,4 +60,15 @@ void nv_push_soon(void); /* a change here: synced a few seconds later */
 int nv_has_tmdb_key(void); /* the signed-in account keeps a TMDB key (seen at the last sync) */
 void nv_use_tmdb_key(void); /* use that key here: the user's own one goes */
 void nv_tick(void); /* per frame, only with a Nuvio account */
+
+/* Watch Together (core/partyapp.c): one of Nuvio's RPCs as the signed-in account (the session renewed first when it is about
+   to end, the second address tried on a network failure), the answer's bytes valid only during the call; status 0: no
+   answer (also when this build has no Nuvio keys: nothing is sent then). */
+typedef void (*NvRpcCb)(int status, const unsigned char *body, size_t n, void *ud);
+void nv_rpc_raw(const char *fn, const char *json, NvRpcCb cb, void *ud);
+/* the session's access token (for the Realtime channel); 0 when there is none or this build has no keys */
+int nv_access_token(char *out, size_t cap);
+/* the Realtime socket's address (wss://<server>/realtime/v1/websocket?...: it holds the public key, so it is never
+   logged); 0 when this build has no keys */
+int nv_realtime_url(char *out, size_t cap);
 #endif
