@@ -362,6 +362,8 @@ void partyapp_tick(void) {
     party_socket_closed(party);
   }
   wsconn_poll(ws_cb, NULL);
+  if (!party)
+    return; /* (what came in ended it: the player closed meanwhile) */
   party_tick(party);
   if (!party_active(party))
     player_party_reset_rate();

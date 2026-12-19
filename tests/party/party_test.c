@@ -144,6 +144,19 @@ static void unit_tests(void) {
   j = cJSON_Parse("{\"seq\":9,\"paused\":true}");
   verdict("a state with no position is refused", !party_playback_parse(j, &back));
   cJSON_Delete(j);
+  j = cJSON_Parse("{\"seq\":9,\"paused\":false,\"position_ms\":100,\"rate\":50,\"at\":5}");
+  verdict("a speed past 4x is taken as 4x", party_playback_parse(j, &back) && back.rate == 4.0f);
+  cJSON_Delete(j);
+  j = cJSON_Parse("{\"seq\":9,\"paused\":false,\"position_ms\":1e300,\"at\":5}");
+  verdict("a position no clock can hold is refused", !party_playback_parse(j, &back));
+  cJSON_Delete(j);
+  PartyMedia big;
+  j = cJSON_Parse("{\"type\":\"series\",\"meta_id\":\"tt1\",\"meta_type\":\"series\",\"season\":1e20,\"episode\":2,"
+                  "\"source\":{\"file_idx\":-7,\"video_size\":1e300}}");
+  verdict("out-of-range numbers in a media are left out",
+          party_media_parse(j, &big) && big.season == -1 && big.episode == 2 && big.source.fileIdx == -1 &&
+              big.source.videoSize == -1);
+  cJSON_Delete(j);
   PartyPresence pr;
   j = cJSON_Parse("{\"member_id\":\"m2\",\"status\":\"behind\",\"media_key\":\"movie|tt1||\",\"behind_ms\":15000}");
   verdict("a presence",

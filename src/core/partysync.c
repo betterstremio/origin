@@ -2,6 +2,7 @@
 #include "core/partysync.h"
 #include "core/json.h"
 #include <ctype.h>
+#include <limits.h>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -102,9 +103,18 @@ static void copy_str(char *dst, size_t cap, const cJSON *o, const char *k) {
   const char *s = js_str(o, k, "");
   snprintf(dst, cap, "%s", s);
 }
-static int opt_int(const cJSON *o, const char *k) {
+/* a number another member or the server sent: finite and whole-number safe (up to 2^53), or not there at all, so no
+   conversion below is ever out of range */
+static int has_num(const cJSON *o, const char *k, double *out) {
   const cJSON *v = item(o, k);
-  return cJSON_IsNumber(v) ? (int)v->valuedouble : -1;
+  if (!cJSON_IsNumber(v) || !isfinite(v->valuedouble) || fabs(v->valuedouble) > 9007199254740992.0)
+    return 0;
+  *out = v->valuedouble;
+  return 1;
+}
+static int opt_int(const cJSON *o, const char *k) {
+  double v;
+  return has_num(o, k, &v) && v >= 0 && v <= INT_MAX ? (int)v : -1;
 }
 int party_media_parse(const cJSON *j, PartyMedia *m) {
   memset(m, 0, sizeof *m);
@@ -132,8 +142,8 @@ int party_media_parse(const cJSON *j, PartyMedia *m) {
     copy_str(s->infoHash, sizeof s->infoHash, src, "info_hash");
     s->fileIdx = opt_int(src, "file_idx");
     copy_str(s->filename, sizeof s->filename, src, "filename");
-    const cJSON *vs = item(src, "video_size");
-    s->videoSize = cJSON_IsNumber(vs) ? (long long)vs->valuedouble : -1;
+    double vs;
+    s->videoSize = has_num(src, "video_size", &vs) && vs >= 0 ? (long long)vs : -1;
     copy_str(s->bingeGroup, sizeof s->bingeGroup, src, "binge_group");
     copy_str(s->name, sizeof s->name, src, "name");
   }
@@ -177,13 +187,6 @@ cJSON *party_media_json(const PartyMedia *m) {
 }
 
 /* ---- playback and presence ---- */
-static int has_num(const cJSON *o, const char *k, double *out) {
-  const cJSON *v = item(o, k);
-  if (!cJSON_IsNumber(v))
-    return 0;
-  *out = v->valuedouble;
-  return 1;
-}
 int party_playback_parse(const cJSON *j, PartyPlayback *p) {
   memset(p, 0, sizeof *p);
   p->rate = 1.0f;
@@ -198,8 +201,8 @@ int party_playback_parse(const cJSON *j, PartyPlayback *p) {
     p->at = (long long)at;
   else
     return 0;
-  if (has_num(j, "rate", &rate) && rate > 0 && isfinite(rate))
-    p->rate = (float)rate;
+  if (has_num(j, "rate", &rate) && rate > 0) /* (within the speeds this side sends: no stray one reaches the player) */
+    p->rate = rate < 0.25 ? 0.25f : rate > 4 ? 4.0f : (float)rate;
   copy_str(p->memberId, sizeof p->memberId, j, "member_id");
   const cJSON *k = item(j, "media_key");
   if (cJSON_IsString(k) && k->valuestring) {
@@ -293,7 +296,7 @@ int party_snapshot_parse(const char *body, size_t n, PartySnapshot *s) {
     copy_str(s->hostMemberId, sizeof s->hostMemberId, party, "host_member_id");
     s->hostOnly = js_bool(party, "host_only", 0);
     double mm;
-    if (has_num(party, "max_members", &mm) && mm >= 1)
+    if (has_num(party, "max_members", &mm) && mm >= 1 && mm <= INT_MAX)
       s->maxMembers = (int)mm;
     s->hasParty = party_media_parse(item(party, "media"), &s->media) && s->id[0];
     const cJSON *pb = item(party, "playback");
@@ -323,8 +326,9 @@ int party_preview_parse(const char *body, size_t n, PartyPreview *p) {
   PartyMember host;
   member_parse(item(j, "host"), &host);
   snprintf(p->hostName, sizeof p->hostName, "%s", host.name);
-  p->members = (int)js_num(j, "members", 0);
-  p->maxMembers = (int)js_num(j, "max_members", 0);
+  int members = opt_int(j, "members"), maxMembers = opt_int(j, "max_members");
+  p->members = members < 0 ? 0 : members;
+  p->maxMembers = maxMembers < 0 ? 0 : maxMembers;
   cJSON_Delete(j);
   return 1;
 }

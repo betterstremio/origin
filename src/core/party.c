@@ -396,9 +396,9 @@ static void on_reply(int status, const char *body, size_t n, void *ud) {
           p->hasPb = 1;
         }
       }
-    } else if (status != 0 || party_snapshot_parse(body, n, &s)) { /* answered, and not with a party */
+    } else if (status > 0 && status < 500 && strcmp(s.error, "rate_limited")) { /* answered, and not with a party */
       finish(p, !strcmp(s.error, "removed") ? PE_REMOVED : PE_ENDED);
-    }
+    } /* (no answer, a server error or too many tries: the party goes on, and the next heartbeat asks again) */
     break;
   case K_HEARTBEAT:
   case K_UPDATE:
@@ -430,9 +430,9 @@ static void on_reply(int status, const char *body, size_t n, void *ud) {
     break;
   case K_CLOCK:
     if (same && status == 200 && body) {
-      long long v = (long long)strtod(body, NULL);
-      if (v > 0)
-        clock_sample(p, v, c->sentAt);
+      double v = strtod(body, NULL);
+      if (v > 0 && v < 9007199254740992.0) /* (NaN and infinity fail both) */
+        clock_sample(p, (long long)v, c->sentAt);
     }
     break;
   case K_PREVIEW: {
