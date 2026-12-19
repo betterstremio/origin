@@ -50,7 +50,10 @@ android {
 }
 
 dependencies {
-    def m3 = '1.11.1'
+    // 1.5.0, not 1.11.1 (#373): on a MediaTek TV sending Dolby sound to its own speakers (passthrough), 1.11 stops the clock
+    // seconds into every film, P2P or not; 1.5.0 played there. Upstream's fix for that path (androidx/media#3407) is in 1.12.
+    // Before an upgrade, play an EAC3 film with a resume start and a seek on such a TV.
+    def m3 = '1.5.0'
     implementation "androidx.media3:media3-exoplayer:$m3"
     implementation "androidx.media3:media3-exoplayer-hls:$m3"
     implementation "androidx.media3:media3-exoplayer-dash:$m3"
