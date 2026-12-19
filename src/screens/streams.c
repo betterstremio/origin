@@ -359,6 +359,7 @@ static int src_add(Group *g, const Stream *arr, int n) {
         return 0;
       g->src = s;
       g->nsrc++;
+      g->bestOk = 0; /* the best row may point into the block that moved: picked again (even if a later add fails) */
     }
     g->src[at] = arr[i];
     g->tier[at] = (signed char)t;
