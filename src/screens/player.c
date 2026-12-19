@@ -2358,12 +2358,13 @@ static int aud_kind(const char *codec) { /* the platform's "dts" and Matroska's 
   lower(codec, c, sizeof c);
   return strstr(c, "dts") ? 1 : (strstr(c, "truehd") || strstr(c, "mlp")) ? 2 : 0;
 }
-static int dts_allowed(int kind) {
-  return kind == 2 || (kind == 1 && best_dts_mode() != 2);
+static int dts_allowed(int kind) { /* (DTS and TrueHD set to Off in Settings > Audio are left to the TV) */
+  return kind == 2 ? !best_truehd_mode() : (kind == 1 && best_dts_mode() != 2);
 }
 static int aud_convert_needed(int kind) {
   int mode = best_dts_mode();
-  return kind == 2 || (kind == 1 && mode != 2 && (mode == 1 || best_learned("dts") == 0 || getenv("SB_DTS_CONVERT")));
+  return kind == 2 ? !best_truehd_mode()
+                   : (kind == 1 && mode != 2 && (mode == 1 || best_learned("dts") == 0 || getenv("SB_DTS_CONVERT")));
 }
 static const char *aud_codec_name(const char *codec) {
   return !strncmp(codec, "A_", 2) ? codec + 2 : codec;
@@ -3256,7 +3257,7 @@ static void dts_tick(void) {
     refresh_tray(3);
     return;
   }
-  if (unsup && (kind != 1 || dts_allowed(kind)) && !P.dts.warned && !P.dts.fellBack) {
+  if (unsup && (!kind || dts_allowed(kind)) && !P.dts.warned && !P.dts.fellBack) {
     P.dts.warned = 1;
     toast(audio_error(), 6000, NULL);
   }
