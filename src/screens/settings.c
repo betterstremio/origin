@@ -27,6 +27,9 @@
 #include "ui/glass.h"
 #include "ui/gfx.h"
 #include "ui/text.h"
+#include "ui/subfont.h"
+#include "ui/sysfont.h"
+#include <strings.h>
 #include "ui/icon.h"
 #include "ui/widgets.h"
 #include "ui/sound.h"
@@ -133,6 +136,10 @@ static Opt *languageChoices;
 static Setting languagePicker;
 static int languageAll;
 static char languageQuery[96], savedLanguage[16];
+/* Subtitle font: Onest, Atkinson, then the families the device has installed (ui/sysfont.h; scanned the first time the
+   list opens). Where the system's fonts are not files (iOS, tvOS) the row is the two bundled ones. */
+static Opt *fontChoices;
+static Setting fontPicker;
 typedef struct {
   const char *title, *placeholder, *accept;
   int kind; /* KB_* (platform/plat.h): the system keyboard's keys */
@@ -203,6 +210,9 @@ static int language_offered(const Setting *o, const char *code) { /* Sources onl
   subs_lang_canon(code, canon, sizeof canon);
   return strlen(canon) == 3 && best_lang_known(canon);
 }
+static int is_font_row(const Setting *o) { /* Subtitle font: its list holds the device's fonts where it has them */
+  return !strcmp(o->k, "subsFont") && sysfont_supported();
+}
 static int is_track_language(const Setting *o) {
   return !strcmp(o->k, "subsLang") || !strcmp(o->k, "defaultAudioTrack") || is_lang_filter(o);
 }
@@ -216,6 +226,11 @@ static int filter_language_selected(const Setting *o, const char *code) {
   return 0;
 }
 static int choice_selected(const Setting *o, int i, const char *value) {
+  if (!strcmp(o->k, "subsFont")) { /* value: onest, atkinson, or system:<family> (cur_val) */
+    if (!strncmp(value, "system:", 7))
+      return i >= 2 && o->opts == fontChoices && !strcasecmp(o->opts[i].v, value + 7);
+    return i < 2 && !strcmp(o->opts[i].v, value);
+  }
   if (!strcmp(o->k, "prefQuality"))
     return (int)(qual_mask(value) >> i & 1u);
   const char *code = o->opts[i].v;
@@ -359,6 +374,22 @@ static const Opt EDGE[] = {
   { "outline", "Outline" }, { "shadow", "Drop shadow" }, { "both", "Outline and shadow" }, { "none", "None" }
 };
 static const Opt SUBFONT[] = { { "onest", "Onest" }, { "atkinson", "Atkinson Hyperlegible Next" } };
+static int prepare_font_picker(const Setting *o) {
+  int n = 0;
+  const SysFont *l = sysfont_list(&n);
+  if (!fontChoices)
+    fontChoices = malloc((2 + SYSFONT_MAX) * sizeof *fontChoices);
+  if (!fontChoices)
+    return 0;
+  fontPicker = *o;
+  fontPicker.opts = fontChoices;
+  fontChoices[0] = SUBFONT[0];
+  fontChoices[1] = SUBFONT[1];
+  for (int i = 0; i < n; i++)
+    fontChoices[2 + i] = (Opt){ l[i].family, l[i].family };
+  fontPicker.nopts = 2 + n;
+  return 1;
+}
 static const Opt ASSO[] = { { "styled", "Styled" }, { "plain", "Plain" } };
 static const Opt SS_OPTS[] = {
   { "0", "Off" }, { "1", "1 min" }, { "2", "2 min" }, { "5", "5 min" }, { "10", "10 min" }
@@ -1567,6 +1598,14 @@ static const char *cur_val(const Setting *o) {
   if (!strcmp(o->k, "reduceMotion"))
     return motion_reduced() ? "true" : "false"; /* (never set: what the system says) */
   const char *v = store_get(o->k, o->d);
+  if (!strcmp(o->k, "subsFont") && !strcmp(v, "system")) { /* the family is part of the value: a new one is a change */
+    static char sys[96];
+    char fam[72];
+    if (!subfont_system_ok(fam, sizeof fam))
+      return "onest"; /* its file is gone: Onest, as the player draws it */
+    snprintf(sys, sizeof sys, "system:%s", fam);
+    return sys;
+  }
   return o == &lookS[0] && !strcmp(v, "duo") ? "adaptive" : v;
 }
 static int is_switch(const Setting *o) {
@@ -1584,6 +1623,10 @@ static const char *val_text(const Setting *o, char *buf, size_t cap) {
     return buf;
   }
   const char *cur = cur_val(o);
+  if (!strcmp(o->k, "subsFont") && !strncmp(cur, "system:", 7)) {
+    snprintf(buf, cap, "%s", cur + 7); /* a family's own name: not translated */
+    return buf;
+  }
   if (is_only_filter(o) && !strcmp(cur, "custom")) { /* the languages chosen, by name */
     const cJSON *list = store_node("streamOnlyLangs"), *e;
     size_t n = 0;
@@ -2255,6 +2298,8 @@ static const Setting *pick_setting(void) {
   if (ordMode)
     return &orderPicker;
   const Setting *o = &cats[S.cat].opts[S.idx];
+  if (is_font_row(o) && fontPicker.nopts)
+    return &fontPicker;
   return is_track_language(o) && languagePicker.nopts ? &languagePicker : o;
 }
 static void show_language_choices(int all, int first) {
@@ -2339,6 +2384,20 @@ static void leave(void) {
   if (editor.field)
     editor_close(0);
 }
+static void use_system_font(int i) { /* the i-th family of the device's list, if its file still maps */
+  int n = 0;
+  const SysFont *l = sysfont_list(&n);
+  if (i < 0 || i >= n)
+    return;
+  if (!text_user_font(l[i].path, l[i].index)) {
+    toast(T("This font could not be loaded"), 3000, NULL);
+    return;
+  }
+  store_set("subsFontName", l[i].family);
+  store_set("subsFontPath", l[i].path); /* (its face in a collection is found again from the two) */
+  close_pick();
+  set_val(&cats[S.cat].opts[S.idx], "system", 0);
+}
 static void open_pick(void) {
 #if SB_PRECISE_POINTER_NAV
   pointerScroll &= ~SCROLL_CHOICES;
@@ -2352,8 +2411,11 @@ static void open_pick(void) {
   languagePicker.nopts = 0;
   languageAll = 0;
   languageQuery[0] = 0;
+  fontPicker.nopts = 0;
   if (is_track_language(o))
     prepare_language_picker(o, 0);
+  if (is_font_row(o))
+    prepare_font_picker(o);
   o = pick_setting();
   const char *cur = cur_val(o);
   S.pick = 0;
@@ -2444,6 +2506,10 @@ static int key(int k) {
       }
       if (is_lang_filter(o) && strcmp(v, "all") && strcmp(v, "mine")) {
         toggle_filter_language(o, v);
+        return 1;
+      }
+      if (o == &fontPicker && S.pick >= 2) { /* a font the device has */
+        use_system_font(S.pick - 2);
         return 1;
       }
       if (is_only_filter(o)) /* Off: the languages ticked are forgotten, so the next choice starts clean */
@@ -2564,7 +2630,7 @@ static int key(int k) {
     nudge_start(&S.nudge, k);
   else if ((k == K_LEFT || k == K_RIGHT) && op && !op->action &&
            op->nopts > 0) { /* flick through the values: applied at once */
-    if (!strcmp(op->k, "uiLang") || is_track_language(op)) {
+    if (!strcmp(op->k, "uiLang") || is_track_language(op) || is_font_row(op)) {
       open_pick();
       return 1;
     } /* language preferences use the full picker */
@@ -2880,7 +2946,7 @@ static void preview_subs(float x, float y, float w, float h) {
   uint32_t col = hexcol(store_get("subsColor", "#ffffff")), ol = hexcol(store_get("subsOutlineColor", "#000000"));
   float bo = subbg_alpha(subbg_id(store_get("subsBgStyle", "0")));
   int edge = subedge_flags(store_get("subsEdge", "outline"));
-  int weight = !strcmp(store_get("subsFont", "onest"), "atkinson") ? TEXT_ATKINSON_SEMIBOLD : 600;
+  int weight = subfont_weight();
   int opc = atoi(store_get("subsOpacity", "100"));
   float op = opc >= 50 && opc < 100 ? opc / 100.0f : 1;
   int pos = SUBPOS_PCT[subpos_id(store_get("subsPos", "0"))];
