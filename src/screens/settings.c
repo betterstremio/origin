@@ -630,8 +630,8 @@ static int recs_opts(void) {
   int n = 0;
   char st[200];
   recs_status(st, sizeof st);
-  set_s(&recsS[n++], "recsOn", "Recommendations", st, OO, 2, "true");
-  recsS[0].raw = 1;
+  set_s(&recsS[n++], "recsOn", T("Recommendations"), st, OO, 2, "true");
+  recsS[0].raw = 1; /* (the status is said in the language already, so the title is translated here) */
   if (!tmdb_builtin()) { /* the key the picks need: pasted on a computer, from the phone on a TV, or from the Nuvio
                             account by itself */
     int ck = tmdb_key_check_state() == TK_CHECKING, has = tmdb_has_key(), nv = tmdb_key_from_nuvio();

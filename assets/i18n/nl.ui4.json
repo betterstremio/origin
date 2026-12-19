@@ -1,0 +1,16 @@
+{
+  "We think you'll love this": "Dit gaat je vast bevallen",
+  "Loading profiles…": "Profielen laden…",
+  "Recommendations": "Aanbevelingen",
+  "Region": "Regio",
+  "Cinematic": "Bioscoop",
+  "Classic": "Klassiek",
+  "Preserve addon order": "Volgorde van add-ons behouden",
+  "Keep each addon's order when browsing sources manually": "Houdt de volgorde van elke add-on aan als je zelf een bron kiest",
+  "Use a matching subtitle in the file before any add-on": "Een passende ondertitel uit het bestand gebruiken vóór die van een add-on",
+  "Getting the key from your Nuvio account…": "Sleutel ophalen uit je Nuvio-account…",
+  "Checking the key with TMDB…": "Sleutel controleren bij TMDB…",
+  "Using the key from your Nuvio account. OK to use your own instead (Settings › Keys can remove it)": "Je gebruikt de sleutel van je Nuvio-account. OK om je eigen sleutel te gebruiken (via Instellingen › Sleutels kun je hem verwijderen)",
+  "Two keys bring more. OK adds one; you can always add them later in Settings › Keys.": "Twee sleutels geven meer. OK voegt er een toe; je kunt ze altijd later toevoegen via Instellingen › Sleutels.",
+  "Ratings and comments come built in. A TMDB key brings more: OK to paste it. You can always add it later in Settings › Keys.": "Beoordelingen en reacties zijn ingebouwd. Een TMDB-sleutel geeft meer: OK om hem te plakken. Je kunt hem later altijd toevoegen via Instellingen › Sleutels."
+}

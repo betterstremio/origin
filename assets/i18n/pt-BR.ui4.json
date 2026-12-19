@@ -1,0 +1,12 @@
+{
+  "Loading profiles…": "Carregando perfis…",
+  "Recommendations": "Sugestões",
+  "Preserve addon order": "Manter a ordem dos complementos",
+  "Keep each addon's order when browsing sources manually": "Mantém a ordem de cada complemento quando você escolhe as fontes manualmente",
+  "Use a matching subtitle in the file before any add-on": "Usar uma legenda do arquivo que corresponda antes das dos complementos",
+  "Getting the key from your Nuvio account…": "Obtendo a chave da sua conta Nuvio…",
+  "Checking the key with TMDB…": "Verificando a chave com o TMDB…",
+  "Using the key from your Nuvio account. OK to use your own instead (Settings › Keys can remove it)": "Usando a chave da sua conta Nuvio. OK para usar a sua (dá para removê-la em Configurações › Chaves)",
+  "Two keys bring more. OK adds one; you can always add them later in Settings › Keys.": "Duas chaves trazem mais. OK adiciona uma; você sempre pode adicioná-las depois em Configurações › Chaves.",
+  "Ratings and comments come built in. A TMDB key brings more: OK to paste it. You can always add it later in Settings › Keys.": "As avaliações e os comentários já vêm incluídos. Uma chave do TMDB traz mais: OK para colá-la. Você sempre pode adicioná-la depois em Configurações › Chaves."
+}
