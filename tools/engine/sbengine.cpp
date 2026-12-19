@@ -46,17 +46,32 @@ void refresh_files(Torrent &t) {
   }
   t.metadata = !t.files.empty();
 }
-// An exception that left an entry point would end the whole app (std::terminate: SIGABRT): it goes into the app's log and the call fails.
+// An exception that left an entry point would end the whole app (std::terminate: SIGABRT): it goes into the app's log,
+// error() names it, and the call fails. (Called from a catch, with mu no longer held.)
+std::atomic<int> notes{0};
 void note(const char *where) {
-  static int n = 0;
-  if (n++ < 20) { try { throw; } catch (const std::exception &e) { std::fprintf(stderr, "[p2p] engine: exception in %s: %s\n", where, e.what()); } catch (...) { std::fprintf(stderr, "[p2p] engine: exception in %s\n", where); } }
+  char m[200];
+  try { throw; } catch (const std::exception &e) { std::snprintf(m, sizeof m, "engine: exception in %s: %s", where, e.what()); } catch (...) { std::snprintf(m, sizeof m, "engine: exception in %s", where); }
+  if (notes++ < 20) std::fprintf(stderr, "[p2p] %s\n", m);
+  try { std::lock_guard<std::mutex> lock(mu); lastError = m; } catch (...) {}
+}
+// an event lost to an exception: the torrent it was for fails with that error, rather than wait for it for ever
+void fail_event(nuvio_engine_event &e) noexcept {
+  e.torrent_id[sizeof e.torrent_id - 1] = 0;
+  try {
+    std::lock_guard<std::mutex> lock(mu);
+    for (auto &kv : torrents) {
+      Torrent &t = kv.second; bool hit = (e.request_id && t.addRequest == e.request_id) || (!t.engineId.empty() && t.engineId == e.torrent_id);
+      for (auto &s : t.streams) if (e.request_id && s.second.request == e.request_id) hit = true;
+      if (hit) t.error = lastError.empty() ? "engine: exception" : lastError;
+    }
+  } catch (...) {}
 }
 template <class R, class F> R guard(const char *where, R bad, F f) noexcept { try { return f(); } catch (...) { note(where); return bad; } }
 template <class F> void guard(const char *where, F f) noexcept { try { f(); } catch (...) { note(where); } }
 
 void event_loop() {
-  while (!stopping.load()) try {
-    nuvio_engine_event e; nuvio_engine_event_init(&e);
+  while (!stopping.load()) { nuvio_engine_event e; nuvio_engine_event_init(&e); try {
     if (nuvio_engine_poll_event(engine, &e) != NUVIO_ENGINE_STATUS_OK) { std::this_thread::sleep_for(std::chrono::milliseconds(30)); continue; } // the app looks once a frame at most
     std::lock_guard<std::mutex> lock(mu);
     e.torrent_id[sizeof e.torrent_id - 1] = 0; e.message[sizeof e.message - 1] = 0; e.stream_id[sizeof e.stream_id - 1] = 0; e.stream_url[sizeof e.stream_url - 1] = 0;
@@ -84,7 +99,7 @@ void event_loop() {
       break; }
     default: break;
     }
-  } catch (...) { note("event loop"); std::this_thread::sleep_for(std::chrono::milliseconds(30)); } // an exception (a failed allocation) skips that event; it must not end the app
+  } catch (...) { note("event loop"); fail_event(e); std::this_thread::sleep_for(std::chrono::milliseconds(30)); } } // an exception (a failed allocation) skips that event and fails its torrent; it must not end the app
 }
 
 int api() { return SBE_API_VERSION; }
@@ -102,7 +117,8 @@ int start_impl(const char *stateDir, const char *cacheDir, uint64_t windowBytes,
   c.stream_inactivity_timeout_milliseconds = 0; c.warm_torrent_timeout_milliseconds = 0;
   nuvio_engine_status st = nuvio_engine_create(&c, &engine);
   if (st != NUVIO_ENGINE_STATUS_OK || !engine) { lastError = nuvio_engine_status_message(st); engine = nullptr; return -1; }
-  stopping = false; events = std::thread(event_loop);
+  stopping = false;
+  try { events = std::thread(event_loop); } catch (...) { nuvio_engine_destroy(engine); engine = nullptr; throw; } // (no engine without its event thread: the next start tries again)
   return 0;
 }
 void stop_impl() {
