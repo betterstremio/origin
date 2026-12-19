@@ -30,10 +30,10 @@ int trailerloc_code(const char *pref, int audioOn, const char *audio, const char
   snprintf(two, 3, "%s", iso2);
   if (!strcmp(canon, "pob"))
     snprintf(region, 3, "BR");
-  else if (!strcasecmp(s, "por"))
-    snprintf(region, 3, "PT");
   else
     tag_region(s, region);
+  if (!region[0] && !strcmp(canon, "por"))
+    snprintf(region, 3, "PT"); /* (Portuguese with no region, "por" or the app's "pt": Portugal's, not Brazil's) */
   return 1;
 }
 int trailerloc_pick(const cJSON *results, const char *two, const char *region, char key[20], char name[64]) {

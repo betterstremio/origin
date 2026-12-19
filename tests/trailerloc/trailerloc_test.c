@@ -43,6 +43,7 @@ int main(void) {
   lang("auto", 0, "", "en", 0, "", "");
   lang("auto", 1, "pob", "en", 1, "pt", "BR");
   lang("auto", 1, "por", "en", 1, "pt", "PT");
+  lang("auto", 0, "", "pt", 1, "pt", "PT"); /* the app in Portuguese (Portugal): the same as "por" */
   lang("spa", 1, "eng", "en", 1, "es", ""); /* a language chosen: the audio is not asked */
   lang("eng", 1, "spa", "es", 0, "", "");
   lang("off", 1, "spa", "es", 0, "", "");

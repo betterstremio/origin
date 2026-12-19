@@ -1,6 +1,7 @@
 #include "core/trailer.h"
 #include "core/net.h"
 #include "core/json.h"
+#include "core/audiolang.h"
 #include "core/i18n.h"
 #include "core/store.h"
 #include "core/tmdb.h"
@@ -956,8 +957,8 @@ static void cinemeta_yt(Job *j) {
    ---------------- */
 #define LOC_PREVIEW_WAIT 2.5 /* a Home preview waits this long for the localized trailer, then IMDb's plays */
 int trailer_lang(char two[3], char region[3]) {
-  if (!trailerloc_code(store_get("trailerLang", "auto"), !strcmp(store_get("enableDefaultAudioTrack", "true"), "true"),
-                       store_get("defaultAudioTrack", "eng"), i18n_lang(), two, region))
+  if (!trailerloc_code(store_get("trailerLang", "auto"), audiolang_auto(), store_get("defaultAudioTrack", "eng"),
+                       i18n_lang(), two, region))
     return 0;
   return tmdb_has_key();
 }
@@ -1034,7 +1035,7 @@ static void on_loc_videos(int st, const unsigned char *body, size_t len, void *u
       loc_key(j, k, sizeof k);
       memo_put(locCache, k, e ? e : cJSON_CreateNull()); /* (an answer, even "none"; a failed request is not kept) */
     }
-    cJSON_Delete(r);
+    net_json_free(r);
     fprintf(stderr, "[trailer] %s: TMDB %s a %s trailer\n", j->imdb, ok ? "has" : "has no", j->loc);
     if (ok) {
       snprintf(j->locName, sizeof j->locName, "%s", nm);
@@ -1066,7 +1067,7 @@ static void on_loc_find(int st, const unsigned char *body, size_t len, void *ud)
       }
       loc_giveup(j);
     }
-    cJSON_Delete(r);
+    net_json_free(r);
   }
   job_unref(j);
 }
