@@ -10,6 +10,7 @@
 #endif
 #include "screens/player.h"
 #include "screens/board.h"
+#include "screens/detail.h"
 #include "screens/streams.h"
 #include "core/app.h"
 #include "core/keys.h"
@@ -7327,6 +7328,8 @@ static void finish_close(void) {
   memset(&P, 0, sizeof P);
   sub_reset();
   app_refresh_boards();
+  if (SCR == SCR_DETAIL)
+    detail_refresh_watched(); /* (#368: the title page behind keeps its checkmarks of before the film) */
 }
 static int closeNext, closeSim, closeArt;
 static double closeAt,
