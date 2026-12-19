@@ -9,8 +9,9 @@ gcc $F $(sdl2-config --cflags) "$HERE/store_test.c" "$ROOT/src/core/store.c" "$R
 # leak checking exists on Linux only (macOS AddressSanitizer aborts when asked for it)
 LEAKS=0; [ "$(uname -s)" = Linux ] && LEAKS=1
 # macOS: AddressSanitizer intercepts dlopen, so the libSDL3 that Homebrew's sdl2-compat loads at start-up is no longer found by the
-# rpath of libSDL2 and the binary aborts before main; the library path of SDL has to be given
-[ "$(uname -s)" = Darwin ] && export DYLD_FALLBACK_LIBRARY_PATH="$(sdl2-config --prefix)/lib${DYLD_FALLBACK_LIBRARY_PATH:+:$DYLD_FALLBACK_LIBRARY_PATH}"
+# rpath of libSDL2 and the binary aborts before main; the library path of SDL has to be given (ahead of dyld's own fallback
+# folders, which a value set here would otherwise replace)
+[ "$(uname -s)" = Darwin ] && export DYLD_FALLBACK_LIBRARY_PATH="$(sdl2-config --prefix)/lib:${DYLD_FALLBACK_LIBRARY_PATH:-$HOME/lib:/usr/local/lib:/lib:/usr/lib}"
 rc=0
 echo "== merge"; ASAN_OPTIONS=detect_leaks=$LEAKS "$O/merge" || rc=1
 echo "== home"; ASAN_OPTIONS=detect_leaks=$LEAKS "$O/home" || rc=1
