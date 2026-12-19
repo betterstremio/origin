@@ -259,9 +259,7 @@ public final class SbPlayer {
                 xlog("audio out " + (Util.isEncodingLinearPcm(c.encoding) ? "pcm" : "passthrough") + " encoding " + c.encoding + " " + c.sampleRate + " Hz buffer " + c.bufferSize + " B"
                     + (c.tunneling ? " tunneled" : "") + (c.offload ? " offload" : "")); }
             @Override public void onAudioUnderrun(@NonNull AnalyticsListener.EventTime t, int size, long sizeMs, long sinceFeedMs) { if (watched()) xlog("audio underrun (" + sinceFeedMs + " ms since fed)"); }
-            @Override public void onAudioTrackReleased(@NonNull AnalyticsListener.EventTime t, @NonNull AudioSink.AudioTrackConfig c) { xlog("audio out released"); }
-            @Override public void onAudioPositionAdvancing(@NonNull AnalyticsListener.EventTime t, long startMs) { if (watched()) xlog("audio clock running at " + sec(t.currentPlaybackPositionMs)); }
-            // what a freeze or a failure was: the decoder (MediaCodec) failing, the sound sink, a request that failed (a stalled link
+            @Override public void onAudioTrackReleased(@NonNull AnalyticsListener.EventTime t, @NonNull AudioSink.AudioTrackConfig c) { xlog("audio out released"); }            // what a freeze or a failure was: the decoder (MediaCodec) failing, the sound sink, a request that failed (a stalled link
             // or the local P2P server), or the player itself (with the memory at that moment: a Java out-of-memory shows here)
             @Override public void onVideoCodecError(@NonNull AnalyticsListener.EventTime t, @NonNull Exception e) { xlog("video codec error: " + e + " " + mem()); }
             @Override public void onAudioCodecError(@NonNull AnalyticsListener.EventTime t, @NonNull Exception e) { xlog("audio codec error: " + e + " " + mem()); }
