@@ -176,7 +176,7 @@ static void *worker(void *opaque) {
         r->ok = decode(read_part, r, r->second, r->rgb);
         net_range_free(r->range);
         const char *(*whyFn)(void) = (const char *(*)(void))dlsym(lib, "sp_why_v1"); /* (older libraries lack it) */
-        char why[100] = "";
+        char why[128] = ""; /* (room for the library's longest reason, 111 characters) */
         if (!r->ok && whyFn)
           snprintf(why, sizeof why, "%s", whyFn());
         report(r, why);
