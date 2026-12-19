@@ -12,19 +12,33 @@
 static struct {
   int valid, ok, weight;
   unsigned ser;
+  char *font, *name, *path; /* the settings it was found from */
   SysFont f;
 } C;
+static int same(const char *kept, const char *v) {
+  return kept && !strcmp(kept, v);
+}
+static void keep(char **slot, const char *v) {
+  free(*slot);
+  *slot = strdup(v);
+}
 static void refresh(void) {
   if (C.valid && C.ser == store_serial())
     return;
-  C.valid = 1;
   C.ser = store_serial();
-  C.ok = sysfont_resolve(store_get("subsFontName", ""), store_get("subsFontPath", ""), &C.f);
-  const char *v = store_get("subsFont", "onest");
+  const char *font = store_get("subsFont", "onest"), *name = store_get("subsFontName", ""),
+             *path = store_get("subsFontPath", "");
+  if (C.valid && same(C.font, font) && same(C.name, name) && same(C.path, path))
+    return; /* (another setting changed, or the playing position was saved: the font file is not read again) */
+  C.valid = 1;
+  keep(&C.font, font);
+  keep(&C.name, name);
+  keep(&C.path, path);
+  C.ok = sysfont_resolve(name, path, &C.f);
   C.weight = 600;
-  if (!strcmp(v, "atkinson"))
+  if (!strcmp(font, "atkinson"))
     C.weight = TEXT_ATKINSON_SEMIBOLD;
-  else if (!strcmp(v, "system") && C.ok) {
+  else if (!strcmp(font, "system") && C.ok) {
     int w = text_user_font(C.f.path, C.f.index);
     if (w)
       C.weight = w;

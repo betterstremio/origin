@@ -352,7 +352,6 @@ static int platform_dirs(char dirs[][400], int max) {
     snprintf(dirs[n++], 400, "%s", env);
     return n;
   }
-  const char *home = getenv("HOME");
 #if defined(_WIN32)
 #ifdef SB_FONT_DIR
   snprintf(dirs[n++], 400, "%s", SB_FONT_DIR);
@@ -363,6 +362,7 @@ static int platform_dirs(char dirs[][400], int max) {
   if (la && n < max)
     snprintf(dirs[n++], 400, "%s/Microsoft/Windows/Fonts", la);
 #elif defined(__APPLE__)
+  const char *home = getenv("HOME");
   snprintf(dirs[n++], 400, "/System/Library/Fonts"); /* (its Supplemental folder comes with it) */
   snprintf(dirs[n++], 400, "/Library/Fonts");
   if (home && n < max)
@@ -372,6 +372,7 @@ static int platform_dirs(char dirs[][400], int max) {
   snprintf(dirs[n++], 400, "/system/product/fonts");
   snprintf(dirs[n++], 400, "/product/fonts");
 #else /* Linux, webOS, Tizen */
+  const char *home = getenv("HOME");
   snprintf(dirs[n++], 400, "/usr/share/fonts");
   snprintf(dirs[n++], 400, "/usr/local/share/fonts");
   if (home && n + 1 < max) {
