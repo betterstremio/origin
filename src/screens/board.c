@@ -4216,7 +4216,7 @@ static void row_draw(Board *b, Row *r, int ri, float y, int near, float rowA) {
     if (sd > 0)
       gfx_opacity_pop();
     if (hp > 0)
-      hold_trace_draw(x, cy, cw, ch, CARD_R, ease_apply(EASE_IN_OUT, hp));
+      hold_trace_draw(ox, cy, ow, ch, CARD_R, ease_apply(EASE_IN_OUT, hp)); /* around the box as it is open */
     if (card_is_channel(&r->items.items[r->col]))
       lift_ring(lk, ox, cy, ow, ch, CARD_R); /* a channel's tile does not open: its focus is the lift and the ring */
     lift_end(lk, ox, cy, ow, ch, CARD_R);
