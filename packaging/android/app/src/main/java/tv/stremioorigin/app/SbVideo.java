@@ -24,6 +24,8 @@ import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.Renderer;
 import androidx.media3.exoplayer.analytics.AnalyticsListener;
+import androidx.media3.exoplayer.audio.AudioSink;
+import androidx.media3.exoplayer.audio.DefaultAudioSink;
 import androidx.media3.exoplayer.mediacodec.MediaCodecInfo;
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector;
 import androidx.media3.exoplayer.mediacodec.MediaCodecUtil;
@@ -47,6 +49,12 @@ final class SbVideo {
 
     static final class Renderers extends DefaultRenderersFactory {
         Renderers(Context c) { super(c); }
+        // the sound sink is Media3's own, with passthrough tracks that keep their position count sane (SbPassthroughTrack, #373)
+        @SuppressWarnings("deprecation")
+        @Nullable @Override protected AudioSink buildAudioSink(@NonNull Context c, boolean enableFloat, boolean enablePlaybackParams) {
+            return new DefaultAudioSink.Builder(c).setEnableFloatOutput(enableFloat).setEnableAudioOutputPlaybackParameters(enablePlaybackParams)
+                .setAudioTrackProvider(SbPassthroughTrack.PROVIDER).build();
+        }
         @Override protected void buildVideoRenderers(@NonNull Context c, int mode, @NonNull MediaCodecSelector sel, boolean fallback, @NonNull Handler h,
                                                      @NonNull VideoRendererEventListener l, long joinMs, @NonNull ArrayList<Renderer> out) {
             int from = out.size();
