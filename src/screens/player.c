@@ -357,6 +357,7 @@ static struct {
   LoadWatch nl;
   double lastPos;
   int isTrailer, isHls, liveCh;
+  int pvNoted; /* the "[seek] preview on/off" line of this play is written */
   double memLogAt;
   cJSON *meta;
   const cJSON *videos;
@@ -6431,6 +6432,8 @@ static int r81_tick(VidState vs) {
 }
 static void start_video(void) {
   seek_preview_clear();
+  seek_preview_begin();
+  P.pvNoted = 0;
   P.started = 1;
   P.isTrailer = !strcmp(P.type, "other");
   P.isHls = strstr(P.url, ".m3u8") != NULL;
@@ -7804,19 +7807,52 @@ static void foc_update(void) {
 }
 static void vol_tick(void);
 static void vol_draw(void);
+/* Why this play cannot show seek previews at all (NULL: it can). The words go to the log. */
+static const char *preview_block(void) {
+  if (P.isTrailer)
+    return "trailer";
+  if (P.liveCh || !strcmp(P.type, "tv"))
+    return "live TV";
+  if (P.isHls)
+    return "HLS";
+  if (P.isP2p)
+    return "torrent (P2P)";
+  if (P.dts.conv)
+    return "converted audio";
+  return NULL;
+}
 /* Leave both the displayed time and the actual seek target untouched. */
 static double preview_time(void) {
   if (!seek_preview_available())
     return -1;
-  if ((P.seekT < 0 && !P.hvOn) || !P.open || !P.started || P.closing || P.failed || P.isTrailer || P.liveCh ||
-      P.isHls || P.isP2p || P.dts.conv || !strcmp(P.type, "tv") || strcmp(store_get("seekPreview", "false"), "true") ||
-      video_state() == VID_BUFFERING)
+  if ((P.seekT < 0 && !P.hvOn) || !P.open || !P.started || P.closing || P.failed ||
+      strcmp(store_get("seekPreview", "false"), "true"))
     return -1;
+  const char *why = preview_block();
+  if (!why && video_state() == VID_BUFFERING)
+    why = "buffering";
+  if (why) {
+    seek_preview_note(why, "preview skipped: %s", why); /* (once per play for each reason) */
+    return -1;
+  }
   if (P.seekT >= 0)
     return P.seekT;
   if (P.hvOn && !form_touch())
     return P.hvP * dur();
   return -1;
+}
+/* When playback starts with the setting on: one line saying whether a preview can come, so a log shows it */
+static void preview_announce(void) {
+  if (P.pvNoted || !P.open || !P.started || P.closing)
+    return;
+  P.pvNoted = 1;
+  if (strcmp(store_get("seekPreview", "false"), "true"))
+    return;
+  const char *why = seek_preview_available() ? preview_block() : "preview library not in the app";
+  if (why)
+    seek_preview_note("start", "preview off: %s", why);
+  else
+    seek_preview_note("start", "preview on (%d MB free, needs %d MB)", plat_mem_free_mb(), SP_MIN_FREE_MB);
 }
 static void preview_draw(float x, float bottom, float width) {
   double t = preview_time();
@@ -7833,6 +7869,7 @@ static void preview_draw(float x, float bottom, float width) {
   gfx_image(tex, x, bottom - h, w, h, 8, WHITE_A(255), 0, 0, 1, 1);
 }
 void player_tick(float dt) {
+  preview_announce();
   if (preview_time() < 0)
     seek_preview_clear();
   if (P.open && tizen_audio_source_failed()) {
