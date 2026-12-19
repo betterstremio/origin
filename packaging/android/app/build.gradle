@@ -50,10 +50,12 @@ android {
 }
 
 dependencies {
-    // 1.5.0, not 1.11.1 (#373): on a MediaTek TV sending Dolby sound to its own speakers (passthrough), 1.11 stops the clock
-    // seconds into every film, P2P or not; 1.5.0 played there. Upstream's fix for that path (androidx/media#3407) is in 1.12.
-    // Before an upgrade, play an EAC3 film with a resume start and a seek on such a TV.
-    def m3 = '1.5.0'
+    // 1.11 again (#373). On a MediaTek TV sending Dolby sound to its own speakers (passthrough) the sound output can report a
+    // position count that went back or started high; 1.11 takes that for a 32-bit wrap and the clock stops seconds into the
+    // film (media3 issue 3407, fixed in 1.12, not in 1.11), and 1.5.0 froze there after a seek (#43). SbPassthroughTrack keeps
+    // that count sane for passthrough tracks only. Before this ships, play an EAC3 film with a resume start and a seek on such
+    // a TV: the log says "passthrough head position" when the count was wrong.
+    def m3 = '1.11.1'
     implementation "androidx.media3:media3-exoplayer:$m3"
     implementation "androidx.media3:media3-exoplayer-hls:$m3"
     implementation "androidx.media3:media3-exoplayer-dash:$m3"

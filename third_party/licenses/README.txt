@@ -14,7 +14,7 @@ The Android build adds (tools/android/build-deps.sh fetches and pins them; they 
 - SDL 2.32.10 (zlib, sdl2-zlib.txt): libSDL2.so and its Java activity.
 - curl 8.24.0 (curl licence, MIT-style, curl-MIT-like.txt): libcurl.so.
 - Mbed TLS 3.6.8 (Apache-2.0, mbedtls-Apache-2.0.txt): inside libcurl.so.
-- AndroidX Media3 1.5.0 / ExoPlayer and AndroidX Annotation (Apache-2.0, the same text as mbedtls-Apache-2.0.txt): the video player.
+- AndroidX Media3 1.11.1 / ExoPlayer and AndroidX Annotation (Apache-2.0, the same text as mbedtls-Apache-2.0.txt): the video player.
 The Windows build adds (tools/windows/build-deps.sh fetches and pins them; they are not in third_party/):
 - SDL 2.32.10 (sdl2-zlib.txt), curl 8.24.0 (curl-MIT-like.txt), Mbed TLS 3.6.8 (mbedtls-Apache-2.0.txt) and zlib 1.4
   (zlib licence, zlib-zlib.txt): linked into Origin.exe.
