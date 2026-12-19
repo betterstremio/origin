@@ -3310,12 +3310,12 @@ static void board_tick(float dt) {
   } else if (b->cwStale || (b->kind == 0 && b->libVer != lib_version())) {
     if (b->kind == 0)
       b->libVer = lib_version();
-    Row *cw = board_cw_find(b);
+    Row *cw = board_cw_find(b), *fr = b->rowIdx < b->n ? &b->rows[b->rowIdx] : NULL;
     board_cw_refresh(b);
     if (b->kind == 0)
       board_ml_refresh(b);
-    if (cw && &b->rows[b->rowIdx] == cw) {
-      if (cw->hidden) {
+    if (fr && (fr == cw || fr->isMl)) { /* (the focused row emptied: the focus goes to the next one shown) */
+      if (fr->hidden) {
         int next = first_visible_row(b, b->rowIdx + 1, 1);
         if (next < 0)
           next = first_visible_row(b, b->rowIdx - 1, -1);
