@@ -1071,8 +1071,19 @@ static Img *request_as(const char *key, const char *src, int w, int h, int fit, 
     radius *= drawScale;
   }
   im = calloc(1, sizeof *im);
-  im->url = strdup(key);
-  im->src = key == src ? im->url : strdup(src);
+  if (im) {
+    im->url = strdup(key);
+    im->src = key == src ? im->url : strdup(src);
+  }
+  if (!im || !im->url || !im->src) { /* out of memory: no picture now, asked for again on the next frame */
+    if (im) {
+      if (im->src != im->url)
+        free(im->src);
+      free(im->url);
+      free(im);
+    }
+    return NULL;
+  }
   im->hash = hs;
   im->w = w;
   im->h = h;
@@ -1132,7 +1143,7 @@ GLuint img_get_shaped(const char *url, int w, int h, float radius, int fit) {
     return 0;
   char k[2300];
   Img *im = request_as(shaped_key(k, sizeof k, url, w, h, radius, fit), url, w, h, fit, radius);
-  return im->tex;
+  return im ? im->tex : 0;
 }
 /* a picture that comes back in one step: it was shown before, or its small copy (and a crop's subject place) is on
    disk, a few ms of decode. A "no" is remembered for a second (a stat per card per frame otherwise) */
@@ -1222,6 +1233,8 @@ GLuint img_get(const char *url, int w, int h, float *aspect) {
   if (!url || !*url)
     return 0;
   Img *im = request(url, w, h);
+  if (!im)
+    return 0;
   if (aspect)
     *aspect = im->aspect > 0 ? im->aspect : (float)w / h;
   return im->tex;
@@ -1231,6 +1244,8 @@ GLuint img_get_sized(const char *url, int w, int h, float *aspect) {
     return 0;
   char k[2300];
   Img *im = request_as(shaped_key(k, sizeof k, url, w, h, 0, -1), url, w, h, -1, 0);
+  if (!im)
+    return 0;
   if (aspect)
     *aspect = im->aspect > 0 ? im->aspect : (float)w / h;
   return im->tex;
@@ -1258,7 +1273,7 @@ const char *img_src_of(GLuint tex) {
 /* the picture the screen is waiting on (the backdrop of the focused title): out of the stacks into the slot taken
    next, so a fast scroll's posters, asked after it, never hold it back; the one it replaces goes back on top */
 static void urgent_move(Img *im) {
-  if (im->tex)
+  if (!im || im->tex)
     return;
   im->urgent = 1;
   if (im->state != 0 || im == urg)
@@ -1291,7 +1306,7 @@ void img_ahead_shaped(const char *url, int w, int h, float radius, int fit) {
     return;
   char k[2300];
   Img *im = request_as(shaped_key(k, sizeof k, url, w, h, radius, fit), url, w, h, fit, radius);
-  if (im->state == 0)
+  if (im && im->state == 0)
     im->inPri = 1; /* (class 2 in the queue: after what is on screen, before the plain look-ahead) */
 }
 /* title art: decoded before the posters waiting in the queue, and kept */
@@ -1303,6 +1318,8 @@ void img_prefetch_pri(const char *url, int w, int h) {
     im = request(url, w, h);
   else
     im->lastUse = frameNo;
+  if (!im)
+    return;
   if (im->state == 0)
     im->inPri = 1;
   /* the last 32 kept (a logo at its drawn size is ~360 KB: about 12 MB of the picture budget at most) */
@@ -1323,6 +1340,8 @@ int img_palette(const char *url, int w, int h, int alpha, Palette *out) {
   Img *im = find(url, fnv(url));
   if (!im) {
     im = request(url, w, h);
+    if (!im)
+      return 0;
     im->wantTex = 0;
   } /* only its colours: decoded, never uploaded */
   if (im->state == 3)
