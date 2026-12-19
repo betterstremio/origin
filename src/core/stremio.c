@@ -679,6 +679,57 @@ int sb_kind_defs(CatalogDef *out, int max, const char *type, int lowMem) {
 int sb_all_defs(CatalogDef *out, int max) {
   return board_defs(out, max, 0, 0, NULL);
 }
+/* Settings > Hero source: the installed catalogues one can pick, each with an id that holds when the addons are listed
+   in another order (a hash of where it is asked). With want, the walk stops at that id and fills def with it */
+static int pick_walk(CatPick *out, int max, const char *want, CatalogDef *def) {
+  int n = 0, ai = 0, seen = 0;
+  const cJSON *ad;
+  cJSON_ArrayForEach(ad, sb_addons()) {
+    if (!sb_addon_on(ad) || addon_pinned(ad)) { /* (the same catalogues as board_defs lists) */
+      ai++;
+      continue;
+    }
+    const cJSON *cat;
+    int ci = 0;
+    cJSON_ArrayForEach(cat, js_arr(js_obj(ad, "manifest"), "catalogs")) {
+      const char *ctype = js_str(cat, "type", NULL), *cid = js_str(cat, "id", NULL);
+      char ex[200];
+      if (ctype && cid && *ctype && *cid && strcmp(ctype, "library") &&
+          addon_cat_default_extra(cat, ex, sizeof ex) == 0 && (want || n < max)) {
+        CatRef ref = { ad, cat, ai, ci, seen++, 0, 0, NULL };
+        CatalogDef d;
+        char id[16];
+        ref_def(&ref, &d);
+        sb_catalog_id(&d, id, sizeof id);
+        if (want && !strcmp(want, id)) {
+          *def = d;
+          return 1;
+        }
+        if (out) {
+          copy_str(out[n].title, sizeof out[n].title, d.title);
+          copy_str(out[n].addon, sizeof out[n].addon, addon_name(ad));
+          copy_str(out[n].id, sizeof out[n].id, id);
+        }
+        n++;
+      }
+      ci++;
+    }
+    ai++;
+  }
+  return want ? 0 : n;
+}
+void sb_catalog_id(const CatalogDef *d, char *out, size_t cap) {
+  unsigned h = 5381;
+  for (const char *p = d->path; *p; p++)
+    h = h * 33 + (unsigned char)*p;
+  snprintf(out, cap, "c%08x", h);
+}
+int sb_catalog_picks(CatPick *out, int max) {
+  return pick_walk(out, max, NULL, NULL);
+}
+int sb_catalog_pick_def(const char *id, CatalogDef *def) {
+  return id && *id && pick_walk(NULL, 0, id, def);
+}
 /* Live TV: a catalogue of channels (type "tv") that a board can ask with nothing chosen, or with the first option of
    each required property */
 static int live_cat(const cJSON *cat) {

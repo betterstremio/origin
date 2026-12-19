@@ -69,6 +69,26 @@ int main(void) {
   assert(sb_live_defs(defs, 60) == 1 && strstr(defs[0].url, "/local.json"));
   disabled = 0;
   assert(sb_live_defs(defs, 60) == 60 && strstr(defs[59].url, "/news.json"));
+  /* Settings > Hero source: every catalogue is listed once, its id finds it again, and a gone one finds none. */
+  static CatPick picks[SB_PICK_MAX];
+  int np = sb_catalog_picks(picks, SB_PICK_MAX);
+  assert(np == 5 && sb_catalog_picks(picks, 2) == 2);
+  np = sb_catalog_picks(picks, SB_PICK_MAX);
+  for (int i = 0; i < np; i++) {
+    CatalogDef d;
+    char id[16];
+    assert(picks[i].title[0] && picks[i].addon[0]);
+    assert(sb_catalog_pick_def(picks[i].id, &d));
+    sb_catalog_id(&d, id, sizeof id);
+    assert(!strcmp(id, picks[i].id));
+    for (int j = 0; j < i; j++)
+      assert(strcmp(picks[j].id, picks[i].id));
+  }
+  CatalogDef gone;
+  assert(!sb_catalog_pick_def("", &gone) && !sb_catalog_pick_def("c00000000", &gone));
+  disabled = 1;
+  assert(sb_catalog_picks(picks, SB_PICK_MAX) == 1); /* (the addon switched off: only the other one is left) */
+  disabled = 0;
   cJSON_Delete(addons);
   puts("Live TV catalogue budget passed");
   return 0;
