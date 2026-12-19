@@ -3160,6 +3160,7 @@ static int tv_cannot_decode_chroma(void) {
     return 0;
   fprintf(stderr, "[player] the file's HEVC is %s: this TV's decoder plays 4:2:0 only\n",
           chroma == 2 ? "4:2:2" : "4:4:4");
+  P.dts.deferUntil = 0; /* (a load held back for the file's head is not made after the failure) */
   fail(T("The video format isn’t supported by this TV"));
   return 1;
 }
