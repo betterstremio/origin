@@ -238,8 +238,9 @@ static void rebuild(void) {
       n++;
     }
   } /* rows new to the list fade in (never pop) */
-  /* best stream on: the pick for this TV right after the resume row */
-  if (!S.preserveOrder && best_on() && S.filter < 0 && n) {
+  /* best stream on: the pick for this TV right after the resume row (with the addons' order kept it is one more row
+     above the list: no row is moved or replaced to show it) */
+  if (best_on() && S.filter < 0 && n) {
     /* every stream that came, not only the rows shown: each addon's own best, then the best of those (the same
        pick: the overall best is also the best of its addon, and the order stays the addons' order) */
     const Stream *list[MAXG];
@@ -258,8 +259,13 @@ static void rebuild(void) {
           memcmp(&G->bestCaps, &caps, sizeof caps)) {
         const Stream *one[40];
         int k = 0;
-        for (int i = 0; i < G->n && k < 40; i++)
-          one[k++] = &G->items[i];
+        if (S.preserveOrder) { /* the rows shown may have cut its best: all that came (not the hidden ones) */
+          for (int i = 0; i < G->nsrc && k < 40; i++)
+            if (G->tier[i] != BEST_TIER_HIDDEN)
+              one[k++] = &G->src[i];
+        } else
+          for (int i = 0; i < G->n && k < 40; i++)
+            one[k++] = &G->items[i];
         G->best = best_pick_l(one, k, dur, NULL, mbps, NULL, &S.langs);
         G->bestOk = 1, G->bestDur = dur, G->bestMbps = mbps, G->bestCapsOn = cp != NULL, G->bestCaps = caps;
       }
@@ -337,6 +343,7 @@ static int manual_tier(const Stream *stream) {
   return S.preserveOrder && tier != BEST_TIER_HIDDEN ? 0 : tier;
 }
 static int src_add(Group *g, const Stream *arr, int n) {
+  g->bestOk = 0; /* the streams move or change below: the best row is picked again (even if an add fails) */
   for (int i = 0; i < n; i++) {
     int t = manual_tier(&arr[i]), at = g->nsrc;
     if (g->nsrc >= SRC_MAX) {
@@ -480,8 +487,9 @@ static void add(const Stream *arr, int n, int gIdx, const char *gName, int resum
     g->n += k;
   } else {
     focus_save();
-    if (!src_add(g, arr, n))
-      return;
+    /* (even when it ran out of memory part way: the streams kept before may have moved, and with the addons' order
+       kept the best row points into them, so the rows are taken again all the same) */
+    src_add(g, arr, n);
     derive(gIdx);
   }
   count_redo();
