@@ -28,7 +28,8 @@ int store_disconnect_scoped_key(const char *k) {
 /* The writer thread of the store, answered by hand: the next write fails while failWrites is above 0. */
 int store_scope_replace_later(const char *scope, const char *k, const cJSON *old, const cJSON *fresh, int delay,
                               StoreScopeDone done, void *ud) {
-  assert(!strcmp(scope, "A") && cJSON_Compare(old, inactive, 1) && !writeDone);
+  /* (the store answers a file that already holds the new grant as saved) */
+  assert(!strcmp(scope, "A") && (cJSON_Compare(old, inactive, 1) || cJSON_Compare(fresh, inactive, 1)) && !writeDone);
   writeDone = done;
   writeUd = ud;
   writeDelay = delay;
@@ -51,6 +52,16 @@ static void finish_write(void) {
   }
   cJSON_Delete(writeFresh);
   writeFresh = NULL;
+  done(result, writeUd);
+}
+static void land_write(void) { /* the writer thread wrote the file; its answer is not delivered yet */
+  cJSON_Delete(inactive);
+  inactive = writeFresh;
+  writeFresh = NULL;
+}
+static void answer_write(int result) {
+  StoreScopeDone done = writeDone;
+  writeDone = NULL;
   done(result, writeUd);
 }
 static NetCb reply;
@@ -177,6 +188,51 @@ int main(void) {
   finish_write(); /* the same token, written again: no second exchange, the queued completions go out */
   assert(!writeDone && !grant && sent == before + 3 && strstr(hdr, "Bearer new"));
   assert(!strcmp(cJSON_GetObjectItem(inactive, "refresh")->valuestring, "rotated"));
+  cJSON_Delete(inactive);
+  inactive = NULL;
+  /* A back and away again while the retried write is out: setting A aside writes its file again with the spent grant
+     after the new one landed, so the answer no longer tells what the file holds and the write is asked again. */
+  grant = cJSON_Parse("{\"service\":\"trakt\",\"client\":\"test\",\"token\":\"old\",\"refresh\":\"rotate\",\"expires\":1}");
+  before = sent;
+  history_completed("tt004", 0, 0, 0);
+  observe("A", "B");
+  inactive = grant;
+  grant = NULL;
+  answer("{\"access_token\":\"new\",\"refresh_token\":\"rotated\"}");
+  failWrites = 1;
+  finish_write();
+  assert(writeDone && writes == 4 && writeDelay > 0);
+  observe("B", "A");
+  grant = cJSON_Duplicate(inactive, 1); /* A's file is read back: still the spent grant */
+  land_write(); /* the delayed write runs while A is in use */
+  observe("A", "B");
+  cJSON_Delete(inactive);
+  inactive = grant; /* A set aside again: its file is written from the state */
+  grant = NULL;
+  answer_write(STORE_SCOPE_SAVED);
+  assert(writeDone && writes == 5 && writeDelay == 0 && sent == before + 1);
+  finish_write();
+  assert(!writeDone && sent == before + 2 && strstr(hdr, "Bearer new") && strstr(data, "tt004"));
+  assert(!strcmp(cJSON_GetObjectItem(inactive, "refresh")->valuestring, "rotated"));
+  /* A back and away again after the new grant was read back with it: it goes on with A, and the completion is sent */
+  cJSON_Delete(inactive);
+  grant = cJSON_Parse("{\"service\":\"trakt\",\"client\":\"test\",\"token\":\"old\",\"refresh\":\"rotate\",\"expires\":1}");
+  before = sent;
+  history_completed("tt005", 0, 0, 0);
+  observe("A", "B");
+  inactive = grant;
+  grant = NULL;
+  answer("{\"access_token\":\"new\",\"refresh_token\":\"rotated\"}");
+  land_write();
+  observe("B", "A");
+  grant = cJSON_Duplicate(inactive, 1);
+  observe("A", "B");
+  cJSON_Delete(grant);
+  grant = NULL;
+  answer_write(STORE_SCOPE_SAVED);
+  assert(writeDone && writes == 7);
+  finish_write();
+  assert(!writeDone && sent == before + 2 && strstr(data, "tt005"));
   cJSON_Delete(inactive);
   inactive = NULL;
   grant = cJSON_Parse("{\"service\":\"simkl\",\"client\":\"sim\",\"token\":\"old\",\"refresh\":\"first\",\"expires\":1}");

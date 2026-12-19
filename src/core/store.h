@@ -48,7 +48,8 @@ const char *store_data_dir(void);
 /* Track a pending asynchronous write across profile switches on the main thread. */
 typedef void (*StoreScopeObserver)(const char *from, const char *to);
 void store_scope_observe(StoreScopeObserver fn);
-/* Replace one key of a profile that is set aside, if it still holds `expected`. */
+/* Replace one key of a profile that is set aside, if it still holds `expected` (saved too if it already holds
+   `replacement`). */
 /* retry: the file could not be read or written */
 enum { STORE_SCOPE_STALE = 0, STORE_SCOPE_SAVED = 1, STORE_SCOPE_RETRY = -1 };
 typedef void (*StoreScopeDone)(int result, void *ud);

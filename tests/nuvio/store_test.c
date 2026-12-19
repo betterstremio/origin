@@ -461,6 +461,10 @@ static void replaced_later(const char *base) {
   CHECK(replaced == STORE_SCOPE_SAVED && acct_grant(d, "nv-x-p1.json", "fresh") &&
             acct_lib(d, "nv-x-p1.json", "A film"),
         "the same grant written when asked again, the rest of the file as it was");
+  CHECK(store_scope_replace_later("nv-x-p1", "g", old, fresh, 0, replace_done, NULL), "queued (already written)");
+  wait_answer(geteuid() != 0 ? 5 : 4);
+  CHECK(replaced == STORE_SCOPE_SAVED && acct_grant(d, "nv-x-p1.json", "fresh"),
+        "a file that already holds the new grant: saved");
   cJSON_Delete(old);
   cJSON_Delete(fresh);
   cJSON_Delete(other);
@@ -482,11 +486,14 @@ int main(int argc, char **argv) {
   char *before = cJSON_PrintUnformatted(store_node("lib"));
   store_scope_swap("nv-x-p1", "nv-x-p2", K, 3);
   cJSON *expected = cJSON_CreateString("111"), *replacement = cJSON_CreateString("333");
+  cJSON *other = cJSON_CreateString("444");
   CHECK(store_scope_replace("nv-x-p1", "nvLastSync", expected, replacement), "update the inactive profile");
-  CHECK(!store_scope_replace("nv-x-p1", "nvLastSync", expected, replacement), "reject stale replies");
+  CHECK(!store_scope_replace("nv-x-p1", "nvLastSync", expected, other), "reject stale replies");
+  CHECK(store_scope_replace("nv-x-p1", "nvLastSync", expected, replacement), "the same reply again: already saved");
   CHECK(store_scope_replace("nv-x-p1", "nvLastSync", replacement, expected), "restore the original value");
   cJSON_Delete(expected);
   cJSON_Delete(replacement);
+  cJSON_Delete(other);
   CHECK(!store_node("lib") && !store_node("addons") && !store_get("nvLastSync", NULL),
         "a profile new here starts empty");
   CHECK(!strcmp(store_get("uiLang", ""), "fr"), "settings stay with the device");
