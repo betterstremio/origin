@@ -1,4 +1,5 @@
 #include "core/saved_collections.h"
+#include "core/iptv_lists.h"
 #include "core/fillstat.h"
 #include "screens/board.h"
 #include "screens/btrailer.h"
@@ -2695,6 +2696,14 @@ unsigned board_col_gen(void) {
   return colGen;
 }
 void board_col_tick(void) {
+  static unsigned iptvSeen;
+  unsigned iptvGen = iptv_tick(player_open()); /* the Live TV playlists: new ones in, due ones fetched again */
+  if (iptvGen != iptvSeen) { /* their channels or the playlists themselves changed: Live TV's rows are made again */
+    iptvSeen = iptvGen;
+    boards[B_LIVE].built = 0;
+    if (SCR == SCR_DISC && discBoard == B_LIVE)
+      board_rebuild();
+  }
   static int once;
   if (!once) {
     once = 1;

@@ -20,6 +20,8 @@
 #include "core/bgtrailer.h"
 #include "core/store.h"
 #include "core/lanstream.h"
+#include "core/iptv.h"
+#include "core/iptv_lists.h"
 #include "core/video.h"
 #include "core/json.h"
 #include "core/addons.h"
@@ -146,7 +148,7 @@ typedef struct {
 static struct {
   const TextField *field;
   Osk keyboard;
-  char draft[96];
+  char draft[IPTV_URL_MAX + 1]; /* (a playlist link is long) */
 } editor;
 
 /* the source types the viewer may play first: REMUX, Blu-ray, WEB, HDTV (the ticked ones are stored in this order) */
@@ -440,7 +442,9 @@ static int ntabs = 5;
 static Setting homeS[1 + HOME_SET_MAX]; /* (Collections on Home, then a choice for each catalogue) */
 static int nhome = 1;
 static Setting langS[2];
-static Setting keyS[7]; /* (collections, TMDB key, remove it, the Nuvio key, Trakt, remove it, streaming server) */
+/* (collections, TMDB key, remove it, the Nuvio key, Trakt, remove it, streaming server; then the Live TV playlists, and
+   the rows that add one, fetch them again) */
+static Setting keyS[7 + IPTV_MAX_LISTS + 4];
 static Setting addonS[MAX_ADDON_ROWS];
 static Setting acctS[1];
 static Setting supS[8];
@@ -558,11 +562,18 @@ static void live_addon_opts(void) {
     liveOpts[k + 1] = (Opt){ liveIds[k], liveNames[k] };
     k++;
   }
+  IptvInfo pl;
+  for (int i = 0; k < ADDONS_MAX && iptv_info(i, &pl); i++) { /* the playlists added for Live TV are sources too */
+    snprintf(liveIds[k], sizeof liveIds[k], "iptv:%s", pl.id);
+    snprintf(liveNames[k], sizeof liveNames[k], "%s", pl.name);
+    liveOpts[k + 1] = (Opt){ liveIds[k], liveNames[k] };
+    k++;
+  }
   ntabs = 5;
   if (k < 2)
     return;
-  set_s(&tabS[5], "liveAddon", "Live TV addon", "Which addon's channels the Live TV tab shows, with all its categories",
-        liveOpts, k + 1, "");
+  set_s(&tabS[5], "liveAddon", "Live TV addon",
+        "Which addon's or playlist's channels the Live TV tab shows, with all its categories", liveOpts, k + 1, "");
   ntabs = 6;
 }
 static int cat_of(const Setting *opts);
@@ -788,6 +799,44 @@ static int recs_opts(void) {
   return n;
 }
 static void recs_rows_again(void);
+/* Live TV playlists (core/iptv_lists.c): a row for each (OK removes it), and the rows that add one or fetch them again.
+   An address typed here needs a keyboard with a slash: a TV's drawn keys have none, so it comes from the phone there */
+static int iptv_can_type(void) {
+  return osk_system() || plat_text_input();
+}
+static void iptv_status(const IptvInfo *in, char *out, size_t cap) {
+  const char *st = in->refreshing                 ? T("Updating\xe2\x80\xa6")
+                   : in->state == IPTV_NO_ANSWER  ? T("Could not reach it")
+                   : in->state == IPTV_NOT_A_LIST ? T("That link is not a playlist")
+                   : in->state == IPTV_NEW        ? T("Getting its channels\xe2\x80\xa6")
+                                                  : "";
+  char n[96] = "", num[16];
+  if (in->channels > 0) {
+    snprintf(num, sizeof num, "%d", in->channels);
+    snprintf(n, sizeof n, "%s", T1("Channels: {n}", "n", num));
+  }
+  snprintf(out, cap, "%s%s%s%s%s", n, n[0] && st[0] ? ". " : "", st, n[0] || st[0] ? ". " : "", T("OK to remove it"));
+}
+static int iptv_opts(Setting *s) {
+  int n = 0, np = iptv_count();
+  IptvInfo in;
+  for (int i = 0; i < np && iptv_info(i, &in); i++) {
+    char k[48], ds[320];
+    snprintf(k, sizeof k, "__iptvdel%s", in.id);
+    iptv_status(&in, ds, sizeof ds);
+    set_act(&s[n++], k, in.name, ds);
+  }
+  if (np < IPTV_MAX_LISTS) {
+    if (iptv_can_type())
+      set_act(&s[n++], "__iptvAdd", "Add a playlist link", "An M3U link, typed here");
+    set_act(&s[n++], "__iptvPhone", "Add a playlist from your phone",
+            "Paste an M3U link or type an Xtream login on your phone");
+    set_act(&s[n++], "__iptvXt", "Add an Xtream login", "Server, username and password, typed here");
+  }
+  if (np)
+    set_act(&s[n++], "__iptvNow", "Refresh playlists now", "Get every playlist again");
+  return n;
+}
 static int keys_opts(void) {
   int n = 0;
   tmdbOn = tmdb_has_key();
@@ -831,7 +880,7 @@ static int keys_opts(void) {
   const char *server = store_get("lanStream", "");
   set_act(&keyS[n++], "__lanStream", "Streaming server",
           *server ? server : "Use a Stremio server on your local network for torrents");
-  return n;
+  return n + iptv_opts(&keyS[n]);
 }
 static void recs_rows_again(void) {
   for (int i = 0; i < ncat; i++)
@@ -862,6 +911,11 @@ static void relang(void) {
         S.idx = cats[i].n - 1;
     }
   S.dirty = 1;
+}
+/* a playlist came, went or changed: the rows that show them, and the tab's choice of source */
+static void iptv_rows_again(void) {
+  relang();
+  tabs_refresh();
 }
 static unsigned collGen0;
 static int coll_done(void *ud) {
@@ -1614,7 +1668,8 @@ static void build(void) {
   set_s(&tabS[2], "animeTab", "Anime", "Anime in its own tab. Uses Anime Kitsu on this device.", OO, 2, "false");
   set_s(&tabS[3], "catalogueTab", "Catalogue", "Collections and your addons\xe2\x80\x99 catalogues in their own tab",
         OO, 2, "true");
-  set_s(&tabS[4], "liveTab", "Live TV", "Shown when an addon offers a Live TV catalogue", OO, 2, "false");
+  set_s(&tabS[4], "liveTab", "Live TV", "Shown when an addon offers a Live TV catalogue, or you add a playlist", OO, 2,
+        "false");
   live_addon_opts();
   /* language names are shown in their own language, never translated */
   set_s(&langS[0], "uiLang", "Language", "The app restarts in the new language", NULL, 0, "auto");
@@ -2452,6 +2507,83 @@ static int apply_party(const char *draft) {
   return 1;
 }
 static const TextField partyField = { "Join party", "Party code or invite link", "Join party", KB_TEXT, 1, apply_party };
+/* Live TV playlists: a link in one step; an Xtream login in three (server, username, password), each opened by the
+   one before */
+static const TextField *editorNext;
+static char xtServer[300], xtUser[130];
+static void iptv_show_tab(void) { /* a playlist was added for Live TV: its tab is on, or nothing would show it */
+  if (!strcmp(store_get("liveTab", "false"), "true"))
+    return;
+  store_set("liveTab", "true");
+  tabs_changed("liveTab");
+}
+static void iptv_added(int r) {
+  toast(r > 0     ? T("Playlist added: getting its channels")
+        : r == -1 ? T("No room for another playlist: remove one first")
+        : r == -2 ? T("Could not save the playlist")
+                  : T("That is not a playlist link or a login the TV can use."),
+        3500, NULL);
+  if (r > 0) {
+    iptv_show_tab();
+    iptv_rows_again();
+  }
+}
+static int apply_iptv_url(const char *draft) {
+  int r = iptv_add_url("", draft);
+  iptv_added(r);
+  return r > 0 || r == -1 || r == -2; /* (an address that is no good stays to be mended) */
+}
+static const TextField iptvUrlField = {
+  "Playlist link", "http://host/playlist.m3u", "Add", KB_TEXT, 0, apply_iptv_url
+};
+static int apply_xt_pass(const char *draft) {
+  if (!*draft) {
+    toast(T("Enter the password"), 3000, NULL);
+    return 0;
+  }
+  int r = iptv_add_xtream("", xtServer, xtUser, draft);
+  memset(xtUser, 0, sizeof xtUser);
+  memset(xtServer, 0, sizeof xtServer);
+  iptv_added(r);
+  return 1;
+}
+static const TextField xtPassField = { "Password", "", "Add", KB_SECRET, 0, apply_xt_pass };
+static int apply_xt_user(const char *draft) {
+  if (!*draft) {
+    toast(T("Enter the username"), 3000, NULL);
+    return 0;
+  }
+  snprintf(xtUser, sizeof xtUser, "%s", draft);
+  editorNext = &xtPassField;
+  return 1;
+}
+static const TextField xtUserField = { "Username", "", "Next", KB_NAME, 0, apply_xt_user };
+static int apply_xt_server(const char *draft) {
+  char probe[IPTV_URL_MAX + 1];
+  if (!iptv_xtream_url(draft, "u", "p", probe, sizeof probe)) {
+    toast(T("Enter the server as host:port"), 3500, NULL);
+    return 0;
+  }
+  snprintf(xtServer, sizeof xtServer, "%s", draft);
+  editorNext = &xtUserField;
+  return 1;
+}
+static const TextField xtServerField = { "Xtream server", "host.example:8080", "Next", KB_TEXT, 0, apply_xt_server };
+static void iptv_remove_asked(int yes, void *ud) {
+  if (!yes)
+    return;
+  iptv_remove((const char *)ud);
+  iptv_rows_again();
+  toast(T("Playlist removed"), 2000, NULL);
+}
+static char iptvRemoveId[IPTV_LIST_ID_LEN + 1]; /* (the playlist the open question is about) */
+static void on_iptv_card(int added, void *ud) {
+  (void)ud;
+  if (added) {
+    iptv_show_tab();
+    iptv_rows_again();
+  }
+}
 
 static void editor_text(const char *text) {
   if (!editor.field)
@@ -2479,10 +2611,17 @@ static void editor_open(const TextField *field, const char *value) {
 }
 
 static void editor_close(int apply) {
+  editorNext = NULL;
   if (apply && !editor.field->apply(editor.draft)) {
     if (osk_system() && !SDL_IsTextInputActive())
       osk_system_open(editor.draft, editor.field->kind);
     return;
+  }
+  if (editor.field->kind == KB_SECRET)
+    memset(editor.draft, 0, sizeof editor.draft); /* (a password is not left in memory) */
+  if (!apply) {
+    memset(xtUser, 0, sizeof xtUser); /* (a login given up half way) */
+    memset(xtServer, 0, sizeof xtServer);
   }
   editor.field = NULL;
   setScreen.text = NULL;
@@ -2490,6 +2629,11 @@ static void editor_close(int apply) {
     nkb_close();
   else
     osk_close(&editor.keyboard);
+  if (editorNext) { /* an Xtream login goes on to its next field */
+    const TextField *next = editorNext;
+    editorNext = NULL;
+    editor_open(next, "");
+  }
 }
 
 static void leave(void) {
@@ -2753,6 +2897,31 @@ static int key(int k) {
         coll_card();
         return 1;
       }
+      if (!strcmp(op->k, "__iptvAdd")) {
+        editor_open(&iptvUrlField, "");
+        return 1;
+      }
+      if (!strcmp(op->k, "__iptvPhone")) {
+        qrcard_show_iptv(on_iptv_card, NULL);
+        return 1;
+      }
+      if (!strcmp(op->k, "__iptvXt")) {
+        editor_open(&xtServerField, "");
+        return 1;
+      }
+      if (!strcmp(op->k, "__iptvNow")) {
+        iptv_refresh_now();
+        toast(T("Getting the playlists again"), 2000, NULL);
+        return 1;
+      }
+      if (!strncmp(op->k, "__iptvdel", 9)) {
+        snprintf(iptvRemoveId, sizeof iptvRemoveId, "%s", op->k + 9);
+        confirm_show(T1("Remove {s}?", "s", op->lb),
+                     T("The playlist and its saved copy are deleted from this device. Channels in My List stay there, "
+                       "but stop playing."),
+                     T("Remove"), T("Cancel"), iptv_remove_asked, iptvRemoveId);
+        return 1;
+      }
       if (!strcmp(op->k, "__tmdb")) {
         qrcard_show_tmdb(on_tmdb_card, NULL);
         return 1;
@@ -2890,6 +3059,18 @@ static void tick(float dt) {
       relang();
     }
   } /* (Settings > Keys says where the key comes from) */
+  {
+    static unsigned iptvSig;
+    unsigned sig = iptv_generation();
+    IptvInfo in;
+    for (int i = 0; iptv_info(i, &in); i++)
+      sig = sig * 31 + (unsigned)in.channels * 7 + (unsigned)in.state * 3 + (unsigned)in.refreshing;
+    if (sig != iptvSig) { /* a playlist was fetched, or could not be: its row says so */
+      iptvSig = sig;
+      relang();
+      tabs_refresh();
+    }
+  }
   if (usb_serial() != usbSeen) {
     usb_row();
     play_layout();
@@ -3912,8 +4093,20 @@ static void draw_text_editor(void) {
   gfx_rect(0, 0, SB_W, SB_H, PAGE);
   line(T(editor.field->title), x, y, 56, phone ? 22 : 38, 700, SET_CURRENT, 0, width, ALIGN_LEFT);
   gfx_rrect(x, y + 62, width, 56, 12, WHITE_A(26));
-  line(editor.draft[0] ? editor.draft : T(editor.field->placeholder), x + 16, y + 62, 56, phone ? 17 : 26,
-       500, editor.draft[0] ? SET_CURRENT : SET_VALUE, 0, width - 32, ALIGN_LEFT);
+  char dots[160];
+  const char *shown = editor.draft;
+  if (editor.field->kind == KB_SECRET && editor.draft[0]) { /* a password: a dot for each letter */
+    size_t d = 0;
+    for (const char *c = editor.draft; *c && d + 4 < sizeof dots; c++)
+      if (((unsigned char)*c & 0xc0) != 0x80) {
+        memcpy(dots + d, "\xe2\x80\xa2", 3);
+        d += 3;
+      }
+    dots[d] = 0;
+    shown = dots;
+  }
+  line(shown[0] ? shown : T(editor.field->placeholder), x + 16, y + 62, 56, phone ? 17 : 26, 500,
+       shown[0] ? SET_CURRENT : SET_VALUE, 0, width - 32, ALIGN_LEFT);
   if (phone) {
     line(T("Cancel"), x, y + 130, 48, 17, 600, SET_CURRENT, 0, width / 2, ALIGN_LEFT);
     hit_act(x, y + 130, width / 2, 48, editor_button, 0, 0);

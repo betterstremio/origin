@@ -20,6 +20,8 @@
 #include "core/best.h"
 #include "core/reltime.h"
 #include "core/upnext.h"
+#include "core/iptv.h"
+#include "core/iptv_lists.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -820,6 +822,17 @@ int sb_live_addons(const cJSON **out, int max) {
     }
   return n;
 }
+/* the playlists the viewer added come after the addons' rows ("liveAddon" empty), or alone (it names one: "iptv:<id>")
+ */
+static int live_playlist_chosen(const char *want) {
+  IptvInfo in;
+  if (strncmp(want, "iptv:", 5))
+    return 0;
+  for (int i = 0; iptv_info(i, &in); i++)
+    if (!strcmp(in.id, want + 5))
+      return 1;
+  return 0;
+}
 /* The tab's rows: a row per Live TV catalogue of every addon, in addon order. With one addon chosen in Settings (or one
    that is the only one), each of its catalogues shows a row per category it offers (its "genre" options: sports, news,
    films and series...), as many as fit; a catalogue with no categories is the one row it was */
@@ -828,6 +841,12 @@ int sb_live_defs(CatalogDef *out, int max) {
     return 0;
   const cJSON *ad, *only = NULL;
   const char *want = store_get("liveAddon", "");
+  int plOnly = live_playlist_chosen(want);
+  int plAll = !plOnly && (!*want || !strncmp(want, "iptv:", 5)); /* (a playlist that is gone: every source) */
+  if (!out && (plOnly || plAll) && iptv_count())
+    return 1;
+  if (plOnly)
+    return iptv_live_defs(out, max, want);
   int ai = 0, n = 0, nlive = 0;
   if (out) {
     cJSON_ArrayForEach(ad, sb_addons()) {
@@ -839,7 +858,7 @@ int sb_live_defs(CatalogDef *out, int max) {
         only = ad;
       nlive++;
     }
-    if (!only && nlive == 1)
+    if (!only && nlive == 1 && !(plAll && iptv_count()))
       cJSON_ArrayForEach(ad, sb_addons()) {
         if (live_addon(ad))
           only = ad;
@@ -916,6 +935,8 @@ int sb_live_defs(CatalogDef *out, int max) {
       }
     }
   }
+  if (plAll && n < max)
+    n += iptv_live_defs(out + n, max - n, "");
   return n;
 }
 static int
@@ -927,10 +948,13 @@ store_changed(unsigned *seen) { /* 1 the first time and whenever the addons chan
   return 1;
 }
 int sb_live_available(void) {
-  static unsigned seen;
+  static unsigned seen, seenPlaylists;
   static int available;
-  if (store_changed(&seen))
+  int changed = store_changed(&seen);
+  if (changed || seenPlaylists != iptv_generation()) { /* (a playlist added or removed is not a store change) */
+    seenPlaylists = iptv_generation();
     available = sb_live_defs(NULL, 0);
+  }
   return available;
 }
 /* ---- a collection's sources (the order of Nuvio's fetchAddonSourceItems, GPL-3.0) ---- */
@@ -1282,6 +1306,10 @@ static void on_catalog(int st, const unsigned char *b, size_t len, void *ud) {
 }
 static void catalog_url(const char *url, const char *type, int n, int noAnime, void (*cb)(ItemList *, int, void *),
                         void *ud) {
+  if (iptv_is_def(url)) { /* a Live TV row of a playlist the viewer added: its channels are here, not on a server */
+    iptv_catalog(url, 0, n, 1, cb, ud);
+    return;
+  }
   CatReq *r = calloc(1, sizeof *r);
   if (!r) {
     cb(NULL, 0, ud); /* no memory: the callback is told with a NULL list */
@@ -1382,6 +1410,10 @@ static void on_page(int st, const unsigned char *b, size_t len, void *ud) {
   free(r);
 }
 void sb_catalog_page(const CatalogDef *d, int skip, void (*cb)(ItemList *, int, void *), void *ud) {
+  if (iptv_is_def(d->path)) {
+    iptv_catalog(d->path, skip, 100, 0, cb, ud);
+    return;
+  }
   char ex[260], sk[16], t[280], url[ADDON_URL_MAX + 300];
   copy_str(ex, sizeof ex, d->extra);
   snprintf(sk, sizeof sk, "%d", skip);
@@ -1810,9 +1842,27 @@ static void on_meta_disk(int st, const unsigned char *b, size_t n, void *ud) {
     cJSON_Delete(c);
   meta_go(r);
 }
+/* a Live TV channel of a playlist: its details are made here from the playlist, never asked of an addon. They carry the
+   channel's one stream, which is how its address reaches the player (video_streams) */
+static void iptv_prime(const char *type, const char *id) {
+  const cJSON *old = sb_meta_cached(type, id);
+  if (old && (unsigned)js_num(old, "_iptvRev", 0) == iptv_meta_rev())
+    return;
+  cJSON *m = iptv_meta(id);
+  if (!m)
+    return;
+  char k[96];
+  snprintf(k, sizeof k, "%s_%s", type, id);
+  meta_put(k, m, 0);
+}
 /* the addons that describe this id, in addon order (as the official core picks them), each asked in turn until one
    answers; Cinemeta last for an IMDb id when it is not among them */
 static void meta_ask(const char *type, const char *id, void (*cb)(cJSON *, void *), void *ud, int prefetch) {
+  if (iptv_is_id(id)) {
+    iptv_prime(type, id);
+    cb(sb_meta_cached(type, id), ud);
+    return;
+  }
   cJSON *m = sb_meta_cached(type, id);
   if (m && (!prefetch || meta_age(type, id) < META_REFRESH_S)) {
     cb(m, ud);
@@ -1893,6 +1943,8 @@ unsigned sb_meta_version(void) {
   return metaVer;
 }
 static void push_item(cJSON *it) {
+  if (iptv_is_id(js_str(it, "_id", "")))
+    return; /* a channel of the viewer's own playlist: kept on this device, never sent to an account */
   if (acct_is_nuvio()) {
     nv_push_soon();
     return;
@@ -3201,7 +3253,7 @@ static void on_pull_meta(int st, const unsigned char *b, size_t n, void *ud) {
   const cJSON *it;
   cJSON_ArrayForEach(it, lib) {
     const char *id = js_str(it, "_id", NULL);
-    if (!id || !strcmp(js_str(it, "type", ""), "other"))
+    if (!id || !strcmp(js_str(it, "type", ""), "other") || iptv_is_id(id))
       continue;
     const cJSON *rm = cJSON_GetObjectItemCaseSensitive(remote, id);
     int go = rm ? tms(cJSON_GetObjectItemCaseSensitive(it, "_mtime")) > rm->valuedouble
@@ -3689,6 +3741,8 @@ static void on_streams(int st, const unsigned char *b, size_t n, void *ud) {
 /* a title's own video streams (meta.videos[].streams): they replace the addons' for that video, as the official apps do
  */
 static const cJSON *video_streams(const char *type, const char *vid) {
+  if (iptv_is_id(vid))
+    iptv_prime(type, vid);
   for (int i = 0; i < 40; i++) {
     const cJSON *m = metaMem[i].meta;
     if (!m || strncmp(metaMem[i].key, type, strlen(type)) || metaMem[i].key[strlen(type)] != '_')
