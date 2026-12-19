@@ -486,8 +486,9 @@ static void add(const Stream *arr, int n, int gIdx, const char *gName, int resum
     g->n += k;
   } else {
     focus_save();
-    if (!src_add(g, arr, n))
-      return;
+    /* (even when it ran out of memory part way: the streams kept before may have moved, and with the addons' order
+       kept the best row points into them, so the rows are taken again all the same) */
+    src_add(g, arr, n);
     derive(gIdx);
   }
   count_redo();
