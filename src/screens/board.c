@@ -106,6 +106,7 @@ typedef struct {
   int rank;
   float extra; /* rank: a Top 10 row (numerals); extra: the details under the open card (cinematic Home) */
   int isCw; /* the Continue Watching row itself, not a catalogue that has its name */
+  int isMl; /* Home's My List row (Settings > Appearance > My List on Home) */
   int alIdx1, poster; /* the Anime tab: its row's place in the plan (+1; 0 none) and "portrait cover cards, no logo" */
 } Row;
 #define NFEAT 8
@@ -830,28 +831,30 @@ static void home_recs_rows(Board *b) {
 }
 #define MYLIST_MIN 8
 #define MYLIST_MAX 40
-/* "My List: series|films": the library's titles of the kind, newest first; local, 0 requests; none under 8 */
-static void my_list_row(Board *b, int series, int anime) {
+/* the library's titles of the kinds asked, newest first, at most max (the walk is local; removed and temporary ones are
+   left out); the list is empty when there is none */
+static void my_list_items(ItemList *out, int series, int movies, int anime, int max) {
   cJSON *lib = lib_all();
   const cJSON *it;
   int cnt = cJSON_GetArraySize(lib), n = 0;
+  *out = (ItemList){ NULL, 0, 0 };
   CwPick *pk = cnt > 0 ? malloc(sizeof(CwPick) * (size_t)cnt) : NULL;
   if (!pk)
     return;
   cJSON_ArrayForEach(it, lib) {
     const char *ty = js_str(it, "type", "");
-    if (strcmp(ty, series ? "series" : "movie") || js_bool(it, "removed", 0) || js_bool(it, "temp", 0) ||
-        !js_str(it, "name", "")[0])
+    if (!((series && !strcmp(ty, "series")) || (movies && !strcmp(ty, "movie"))) || js_bool(it, "removed", 0) ||
+        js_bool(it, "temp", 0) || !js_str(it, "name", "")[0])
       continue;
     if (anime && lib_item_is_anime(it))
       continue;
     pk[n].it = it;
     pk[n++].at = mtime_ms(cJSON_GetObjectItemCaseSensitive(it, "_mtime"));
   }
-  if (n >= MYLIST_MIN) {
+  if (n) {
     qsort(pk, (size_t)n, sizeof pk[0], cw_cmp);
-    if (n > MYLIST_MAX)
-      n = MYLIST_MAX;
+    if (n > max)
+      n = max;
     ItemList l = { calloc((size_t)n, sizeof(Item)), 0, 0 };
     for (int i = 0; i < n && l.items; i++) {
       Item *o = &l.items[l.n++];
@@ -864,14 +867,50 @@ static void my_list_row(Board *b, int series, int anime) {
       snprintf(o->logo, sizeof o->logo, "%s", js_str(e, "logo", ""));
       snprintf(o->videoId, sizeof o->videoId, "%s", o->id);
     }
-    Row *r = l.n >= MYLIST_MIN ? row_add(b, series ? T("My List: series") : T("My List: films"), 0, 0) : NULL;
-    if (r) {
-      r->items = l;
-      r->hidden = 0;
-    } else
-      itemlist_clear(&l);
+    *out = l;
   }
   free(pk);
+}
+/* "My List: series|films": the library's titles of the kind, newest first; local, 0 requests; none under 8 */
+static void my_list_row(Board *b, int series, int anime) {
+  ItemList l;
+  my_list_items(&l, series, !series, anime, MYLIST_MAX);
+  Row *r = l.n >= MYLIST_MIN ? row_add(b, series ? T("My List: series") : T("My List: films"), 0, 0) : NULL;
+  if (r) {
+    r->items = l;
+    r->hidden = 0;
+  } else
+    itemlist_clear(&l);
+}
+/* Settings > Appearance > My List on Home: the row under Continue Watching, every saved film and series. Like that row
+   it is kept when empty (hidden), so it can appear later without moving the rows that have requests in flight. */
+static void board_ml_fill(Row *r) {
+  ItemList l;
+  my_list_items(&l, 1, 1, 0, MYLIST_MAX);
+  int col = l.n && r->items.n && !strcmp(l.items[0].id, r->items.items[0].id) ? r->col : 0;
+  row_clear(r);
+  r->isMl = 1;
+  r->items = l;
+  r->asked = 1;
+  r->hidden = !l.n;
+  r->closing = 0;
+  r->col = col < l.n ? col : l.n ? l.n - 1 : 0;
+  tween_set(&r->off, r->col * step_of(r));
+  tween_set(&r->pos, (float)r->col);
+}
+static void board_ml_row(Board *b) {
+  if (strcmp(store_get("homeMyList", "false"), "true"))
+    return;
+  Row *r = row_add(b, "My List", 0, 0);
+  if (r)
+    board_ml_fill(r);
+}
+static void board_ml_refresh(Board *b) {
+  for (int i = 0; i < b->n; i++)
+    if (b->rows[i].isMl) {
+      board_ml_fill(&b->rows[i]);
+      return;
+    }
 }
 static void watch_again_row(Board *b, int noAnime, int slot) {
   ItemList items;
@@ -1218,6 +1257,7 @@ static void build_catalog_rows(Board *b, int disc, int keep) {
     b->cine = b->kind == 0 && strcmp(store_get("homeLayout", "cinematic"), "classic");
     bill_fill(b, !keep, 0);
     board_cw_row(b);
+    board_ml_row(b);
     home_recs_rows(b);
   }
   if (!disc && !was)
@@ -3270,10 +3310,12 @@ static void board_tick(float dt) {
   } else if (b->cwStale || (b->kind == 0 && b->libVer != lib_version())) {
     if (b->kind == 0)
       b->libVer = lib_version();
-    Row *cw = board_cw_find(b);
+    Row *cw = board_cw_find(b), *fr = b->rowIdx < b->n ? &b->rows[b->rowIdx] : NULL;
     board_cw_refresh(b);
-    if (cw && &b->rows[b->rowIdx] == cw) {
-      if (cw->hidden) {
+    if (b->kind == 0)
+      board_ml_refresh(b);
+    if (fr && (fr == cw || fr->isMl)) { /* (the focused row emptied: the focus goes to the next one shown) */
+      if (fr->hidden) {
         int next = first_visible_row(b, b->rowIdx + 1, 1);
         if (next < 0)
           next = first_visible_row(b, b->rowIdx - 1, -1);
@@ -4845,6 +4887,8 @@ void board_ph_tick(int kind, int r0, int r1, float dt) {
     if (b->kind == 0)
       b->libVer = lib_version();
     board_cw_refresh(b);
+    if (b->kind == 0)
+      board_ml_refresh(b);
   }
   if (b->kind == 1 && (kindb(b) || b->dtype == 3 || b->dtype == 4)) {
     /* Ask visible rows and at most three unresolved rows after them. Resolved-empty rows do not consume the
