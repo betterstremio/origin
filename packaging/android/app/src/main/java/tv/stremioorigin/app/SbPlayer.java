@@ -118,8 +118,9 @@ public final class SbPlayer {
     // and pictures still went out (frames) since the line before: media in hand with no frames is the TV's player; no bytes
     // with little in hand is the source (with a full buffer the player stops loading on purpose). A player error also prints
     // the last sample, taken at most 50 ms before it: by then the player may have cleared its own state.
-    // Bytes received, one count per load: a request is tied to the count of the load it was opened for (as its opening
-    // begins), so one still finishing for the last film adds to that film's count, never to this one's.
+    // Bytes received, one count per load: a request is tied to the count current as its opening begins, so one still
+    // finishing for the last film adds to that film's count. (One the last film begins in the moment between a load and the
+    // player taking it would count here: a diagnostic can live with that.)
     static volatile java.util.concurrent.atomic.AtomicLong loadBytes = new java.util.concurrent.atomic.AtomicLong();
     static final java.util.Map<DataSource, java.util.concurrent.atomic.AtomicLong> transferTo = java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
     static final TransferListener COUNT_BYTES = new TransferListener() {
