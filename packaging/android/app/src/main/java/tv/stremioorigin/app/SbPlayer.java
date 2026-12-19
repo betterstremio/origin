@@ -90,10 +90,12 @@ public final class SbPlayer {
     static final StringBuilder xq = new StringBuilder(); static int xqLines;
     static final java.util.concurrent.atomic.AtomicInteger frames = new java.util.concurrent.atomic.AtomicInteger();   // video frames handed to the screen (counted on the playback thread)
     static final SeekWatchdog seekWd = new SeekWatchdog();
+    // A player exception can include the full stream address, including an Xtream login.
+    static String logMessage(String s) { return s.contains("://") ? "(address hidden)" : s; }
     static void xlog(String s) {
         synchronized (SbPlayer.class) {
             if (xqLines >= 100) { int k = xq.indexOf("\n"); if (k >= 0) { xq.delete(0, k + 1); xqLines--; } }
-            xq.append("[exo] ").append(s).append('\n'); xqLines++; flags |= 8;
+            xq.append("[exo] ").append(logMessage(s)).append('\n'); xqLines++; flags |= 8;
         }
     }
     public static String logLines() { synchronized (SbPlayer.class) { String s = xq.toString(); xq.setLength(0); xqLines = 0; return s; } }
@@ -393,7 +395,7 @@ public final class SbPlayer {
                 if (retrySeek(e)) return;
                 String m = e.getErrorCodeName() + (e.getMessage() != null ? ": " + e.getMessage() : "");
                 Throwable c = e.getCause(); if (c != null && c.getMessage() != null) m += " (" + c.getMessage() + ")";
-                Log.w(TAG, "player error " + m); fail(m); }
+                Log.w(TAG, "player error " + logMessage(m)); fail(m); }
             @Override public void onCues(@NonNull CueGroup g) { subs.setCues(g.cues); }
         });
         diag = new SbVideo.Diag(); p.addAnalyticsListener(diag);
