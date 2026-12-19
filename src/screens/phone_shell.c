@@ -7,6 +7,7 @@
 #include "core/i18n.h"
 #include "core/hit.h"
 #include "core/stremio.h"
+#include "core/tmcol.h"
 #include "ui/gfx.h"
 #include "ui/text.h"
 #include "ui/icon.h"
@@ -306,6 +307,17 @@ static void cw_marks(const Item *it, float x, float y, float w, float h, int pos
     gfx_rrect(x + 6, y + h - 9, (w - 12) * (it->progress > 1 ? 1 : it->progress), 3, 1.5f, WHITE_A(235));
   }
 }
+/* Search's collection card: "Collection" in the poster's top corner, as the Continue Watching badge sits */
+static void collection_tag(const Item *it, float x, float y, float w) {
+  if (!tmcol_is(it))
+    return;
+  const char *tag = T("Collection");
+  float tw = text_width(tag, PH_TX_SMALL + 1, 700, 0) + 14, bh = text_line_height(PH_TX_SMALL + 1) + 6;
+  if (tw > w - 12)
+    tw = w - 12;
+  gfx_rrect(x + 6, y + 6, tw, bh, bh / 2, ACC | 0xff000000u);
+  text_draw(tag, x + 6 + tw / 2, y + 9, PH_TX_SMALL + 1, 700, ACC_FG, 0, tw - 8, ALIGN_CENTER);
+}
 void phone_poster(const Item *it, float x, float y, float w, float h) {
   char pb[512];
   const char *u = sb_poster_of(it, pb, sizeof pb);
@@ -319,6 +331,7 @@ void phone_poster(const Item *it, float x, float y, float w, float h) {
     icon_draw("check", x + w - 20, y + 6, 14, WHITE_A(240));
   }
   cw_marks(it, x, y, w, h, 1);
+  collection_tag(it, x, y, w);
 }
 void phone_wide(const Item *it, float x, float y, float w, float h) {
   char bb[512];
