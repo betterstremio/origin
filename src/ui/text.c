@@ -174,7 +174,8 @@ int text_user_font(const char *path, int index) {
     }
     if (fd >= 0)
       close(fd);
-    fprintf(stderr, "[text] subtitle font %s (face %d)%s\n", path, index, slot ? "" : ": unusable");
+    const char *base = strrchr(path, '/'); /* (the file's name: a folder can hold the user's name) */
+    fprintf(stderr, "[text] subtitle font %s (face %d)%s\n", base ? base + 1 : path, index, slot ? "" : ": unusable");
   }
   pthread_mutex_unlock(&usermu);
   return slot;
