@@ -1,5 +1,7 @@
+#include "core/seekpreview.h"
 #include "platform/tizen/alternate_audio.h"
 #include "core/loadwatch.h"
+#include "core/creditprompt.h"
 #include "core/subedge.h"
 #include "core/subpos.h"
 #include "core/subsize.h"
@@ -16,6 +18,7 @@
 #include "core/net.h"
 #include "core/store.h"
 #include "core/subs.h"
+#include "core/subpick.h"
 #include "core/video.h"
 #include "ui/shared.h"
 #include "ui/gfx.h"
@@ -480,7 +483,7 @@ static struct {
   /* a desktop: the wheel's volume and its pill */ int volHm;
   double volUntil;
   Mo volA;
-  int extTry, embKnown, embWaitOver;
+  int extTry, embKnown, embMayGrow, embWaitOver;
   double extRetryAt, embWaitAt;
   /* the stream as its addon gave it (headers, group, file facts); the subtitles addons installed for this video, the
      language chosen in their tab */
@@ -689,6 +692,16 @@ int player_away(void) {
     return 1;
   }
   return 0;
+}
+/* a desktop window gone away with the film playing on (core/app.c): the place is saved when it leaves, and every 10 s
+   while it stays away, since the player does not tick then */
+void player_away_save(int leaving) {
+  if (!P.open || P.closing)
+    return;
+  VidState s = video_state();
+  if (leaving ? (s == VID_PLAYING || s == VID_BUFFERING || s == VID_PAUSED)
+              : (s == VID_PLAYING && now_() - P.lastSave >= 10))
+    save_progress(leaving);
 }
 int player_art_full(void) {
   return P.open && P.artA.v > 0.98f;
@@ -1733,6 +1746,16 @@ static int auto_preferred(const char *w) {
   auto_external(2, &P.adx[preferred], "preferred add-on");
   return 1;
 }
+static int wait_for_embedded_sub(int settled) {
+  if (settled || P.embWaitOver)
+    return 0;
+  /* A live native decoder gets a short grace period for late metadata. Keep the longer
+     deadline for a file index still loading, or a decoder which has not started yet. */
+  double until = now_() + (P.embKnown ? 1 : 8);
+  if (!P.embWaitAt || until < P.embWaitAt)
+    P.embWaitAt = until;
+  return 1;
+}
 /* the subtitle remembered for this series: 1 when it decides (Off kept, the matching track chosen, or that track still
    to come), 0 when there is none or nothing matches: the automatic choice goes on. A track in the file is matched among
    the file's, one from an add-on among the lists' (the same add-on, language and label), never by number or by address
@@ -1757,11 +1780,8 @@ static int tm_auto_sub(void) {
       set_emb_sub(P.emb[k].idx, SUB_AUTO_PICKED);
       return 1;
     }
-    if (!P.embKnown && !P.embWaitOver) {
-      if (!P.embWaitAt)
-        P.embWaitAt = now_() + 8;
+    if (wait_for_embedded_sub(P.embKnown && !P.embMayGrow)) /* the file's list may still be coming, or growing */
       return 1;
-    }
     P.tm.subDone = 1;
     return 0;
   }
@@ -1806,30 +1826,34 @@ static void auto_sub(void) {
   const char *want = want_sub();
   if (!*want)
     return;
-  /* "Subtitles in the file first": the file's own track in the language wins over the preferred add-on's */
-  int fileFirst = P.adxUsePreference && !strcmp(store_get("subsFileFirst", "false"), "true");
+  /* "Subtitles in the file first": the file's own track in the language wins over any add-on */
+  int fileFirst = !strcmp(store_get("subsFileFirst", "false"), "true");
+  if (fileFirst) {
+    const VidTrack *track = file_first_track(P.emb, P.nEmb, want);
+    if (track) {
+      set_emb_sub(track->idx, SUB_AUTO_PICKED);
+      return;
+    }
+    if (wait_for_embedded_sub(!P.embMayGrow) || P.subMode == SUB_INTERIM)
+      return;
+  }
   for (const char *w = want; w; w = w == want ? subs_lang_fallback(want) : NULL) {
-    if (P.adxUsePreference && !fileFirst && auto_preferred(w))
+    if (P.adxUsePreference && auto_preferred(w))
       return;
     if (P.subMode == SUB_INTERIM)
       return;
-    int em = -1;
-    for (int j = 0; j < P.nEmb; j++)
-      if (lang_match(P.emb[j].lang, w) && (em < 0 || (P.emb[em].forced && !P.emb[j].forced)))
-        em = j;
-    if (em >= 0) {
-      int interim = P.adxUsePreference && !fileFirst && (P.adxPreferredPending || P.adxRetryAt);
-      fprintf(stderr,"[subs] auto: %s -> embedded/%s\n",interim ? "waiting for preferred add-on" : "in file", P.emb[em].lang);
-      set_emb_sub(P.emb[em].idx, interim ? SUB_INTERIM : SUB_AUTO_PICKED);
-      return;
+    if (!fileFirst) {
+      const VidTrack *track = find_embedded_sub(P.emb, P.nEmb, w);
+      if (track) {
+        int interim = P.adxUsePreference && (P.adxPreferredPending || P.adxRetryAt);
+        fprintf(stderr, "[subs] auto: %s -> embedded/%s\n",
+                interim ? "waiting for preferred add-on" : "in file", track->lang);
+        set_emb_sub(track->idx, interim ? SUB_INTERIM : SUB_AUTO_PICKED);
+        return;
+      }
+      if (wait_for_embedded_sub(P.embKnown))
+        return;
     }
-    if (!P.embKnown && !P.embWaitOver) {
-      if (!P.embWaitAt)
-        P.embWaitAt = now_() + 8;
-      return;
-    }
-    if (fileFirst && auto_preferred(w))
-      return;
     if (P.adxUsePreference && (P.adxPreferredPending || (P.extLoading && !P.extRetryAt && !P.nExt)))
       return;
     for (int i = 0; i < P.nExt; i++)
@@ -2049,8 +2073,10 @@ static void load_emb_tracks(void) {
   for (int i = 0; i < P.nEmb; i++)
     sig = sig * 31 + (unsigned)P.emb[i].idx + 7;
   sig = sig * 3 + (unsigned)P.nEmb + (unsigned)P.embKnown * 101;
-  if (mkv && st != MKV_FALLBACK && !mkv_listed(mkv))
+  if (mkv && st != MKV_FALLBACK && !mkv_listed(mkv)) {
+    P.embMayGrow = 1;
     return; /* the file's head is still being read */
+  }
   if (mkv && st != MKV_FALLBACK) {
     MkvTrack t[EMB_MAX];
     int n = mkv_tracks(mkv, t, EMB_MAX), k = 0;
@@ -2068,11 +2094,14 @@ static void load_emb_tracks(void) {
     P.nEmb = k;
     P.embKnown = 1;
     P.mkvTracksOk = 1;
+    P.embMayGrow = 0;
   } else {
-    P.nEmb = video_text_tracks(P.emb, EMB_MAX);
+    int n = video_text_tracks(P.emb, EMB_MAX);
+    P.embMayGrow = n != VID_TEXT_TRACKS_UNSUPPORTED;
+    P.nEmb = P.embMayGrow ? n : 0;
     memset(embKind, 0, sizeof embKind);
     P.mkvTracksOk = 0;
-    if (P.nEmb || video_live())
+    if (!P.embMayGrow || P.nEmb || video_live())
       P.embKnown = 1;
   }
   unsigned sig2 = 0;
@@ -3506,7 +3535,7 @@ static void sk_finish(void) {
       double off = atof(store_get(lk, "0"));
       if (off > 10) {
         has[2] = 1;
-        ss[2] = d - off;
+        ss[2] = d - episode_credit_lead(off);
         ee[2] = d;
       }
     }
@@ -4196,7 +4225,7 @@ static void check_prompt(void) {
   else if (in_seg(P.recap.has, P.recap.s, P.recap.e, t, 2) && !P.dismissed[2])
     want = 2;
   else if (!P.dismissed[3] && (P.next.has || P.sim)) {
-    int credits = P.outro.has ? t >= P.outro.s : (d > 600 && d - t <= 90 && d - t > 2);
+    int credits = credit_prompt_due(d, t, P.next.has, P.outro.has, P.outro.s);
     if (credits) {
       want = 3;
       big = 1;
@@ -6566,6 +6595,7 @@ static int r81_tick(VidState vs) {
   return 0;
 }
 static void start_video(void) {
+  seek_preview_clear();
   P.started = 1;
   P.isTrailer = !strcmp(P.type, "other");
   P.isHls = strstr(P.url, ".m3u8") != NULL;
@@ -6866,7 +6896,7 @@ static void prepare(const char *vid, double startAt, int keepSubs) {
     sb_bg_mid(&it, P.bg, sizeof P.bg);
   }
 }
-static void on_p2p(void *ud, const char *url, const char *err, uint64_t size) {
+static void on_p2p(void *ud, const char *url, const char *err, uint64_t size, P2pBackend backend) {
   if (!P.open || P.closing || (unsigned)(uintptr_t)ud != p2pTok)
     return;
   P.resolving = 0;
@@ -6875,7 +6905,7 @@ static void on_p2p(void *ud, const char *url, const char *err, uint64_t size) {
     return;
   }
   snprintf(P.url, sizeof P.url, "%s", url);
-  P.isP2p = 1;
+  P.isP2p = backend == P2P_LOCAL;
   set_status("");
   if (size) {
     P.size = (double)size;
@@ -7474,6 +7504,7 @@ static void close_player(int goNext, int goSim) {
     bestTok = 0;
   }
   P.closing = 1;
+  seek_preview_clear();
   if (form_touch()) {
     player_touch_cancel();
     ph_gest_restore();
@@ -7938,7 +7969,37 @@ static void foc_update(void) {
 }
 static void vol_tick(void);
 static void vol_draw(void);
+/* Leave both the displayed time and the actual seek target untouched. */
+static double preview_time(void) {
+  if (!seek_preview_available())
+    return -1;
+  if ((P.seekT < 0 && !P.hvOn) || !P.open || !P.started || P.closing || P.failed || P.isTrailer || P.liveCh ||
+      P.isHls || P.isP2p || P.dts.conv || !strcmp(P.type, "tv") || strcmp(store_get("seekPreview", "false"), "true") ||
+      video_state() == VID_BUFFERING)
+    return -1;
+  if (P.seekT >= 0)
+    return P.seekT;
+  if (P.hvOn && !form_touch())
+    return P.hvP * dur();
+  return -1;
+}
+static void preview_draw(float x, float bottom, float width) {
+  double t = preview_time();
+  if (t < 0)
+    return;
+  unsigned tex = seek_preview(P.url, t);
+  if (!tex)
+    return;
+  float w = fminf(width, fminf(SB_W - 24, (bottom - 12) * 16 / 9)), h = w * 9 / 16;
+  if (w < 48)
+    return;
+  x = fmaxf(12, fminf(x - w / 2, SB_W - 12 - w));
+  gfx_rrect(x - 2, bottom - h - 2, w + 4, h + 4, 10, RGBA(12, 12, 18, 230));
+  gfx_image(tex, x, bottom - h, w, h, 8, WHITE_A(255), 0, 0, 1, 1);
+}
 void player_tick(float dt) {
+  if (preview_time() < 0)
+    seek_preview_clear();
   if (P.open && tizen_audio_source_failed()) {
     toast(T("Alternate audio failed. Original audio restored"), 3500, NULL);
     refresh_tray(3);
@@ -8036,7 +8097,14 @@ void player_tick(float dt) {
     if (!P.isTrailer && (!P.embKnown || !P.mkvTracksOk || mkv_state(mkv) == MKV_FALLBACK))
       load_emb_tracks(); /* until the file's list settles (the TV's own list may come late) */
     if (P.isP2p) {
-      p2p_pace(vs == VID_PLAYING, vs == VID_BUFFERING || vs == VID_LOADING, dur());
+      /* the seconds it holds, for the P2P pace: unknown while a seek settles (webOS keeps the old buffered end until its
+         next report) and on Tizen (its buffered end is a whole percent of the film: 72 s a step in a 2 h film) */
+#if SB_TPK
+      double ahead = -1;
+#else
+      double ahead = !video_settling() && t >= 0 && b > t ? b - t : -1;
+#endif
+      p2p_pace(vs == VID_PLAYING, vs == VID_BUFFERING || vs == VID_LOADING || video_settling(), dur(), ahead);
       char ln[160];
       int has = p2p_peer_line(ln, sizeof ln);
       snprintf(P.p2pLine, sizeof P.p2pLine, "%s", has ? ln : "");
@@ -9383,6 +9451,8 @@ static void draw_osd(void) {
         gfx_circle(kx, trkC, 9, WHITE_A(255));
       gfx_opacity_pop();
     }
+    if (d > 0 && (P.seekT >= 0 || P.hvOn))
+      preview_draw(P.seekT >= 0 ? kx : tx + tw * P.hvP, ty - 92, 224);
     if (P.hvA.v > 0.001f && d > 0) {
       char ht[16];
       fmt_time(P.hvP * d, ht, sizeof ht);
@@ -11194,6 +11264,7 @@ static void ph_osd_draw(void) {
       float w1 = text_width(b1, pa, 700, 0), w2 = text_width(b2, pb, 400, 0), bw = fmaxf(w1, w2) + 20 * d,
             bh = 12 * d + text_line_height(pa) + text_line_height(pb), bx = kx - bw / 2, by = cy - 41 * d - bh;
       bx = fminf(fmaxf(bx, 4 * d), W - bw - 4 * d);
+      preview_draw(kx, by - 8 * d, 132 * d);
       gfx_rrect(bx, by, bw, bh, 10 * d, RGBA(18, 18, 20, 224));
       text_draw(b1, bx + bw / 2, by + 6 * d, pa, 700, WHITE_A(255), 0, 0, ALIGN_CENTER);
       text_draw(b2, bx + bw / 2, by + 6 * d + text_line_height(pa), pb, 400, WHITE_A(184), 0, 0, ALIGN_CENTER);

@@ -9,8 +9,9 @@
 #   "Make a release" on: the real thing. The keys come from the release environment (KEYS_ENV,
 #       ANDROID_RELEASE_JKS_B64, ANDROID_RELEASE_PASS), passed to a job only then; the Windows files get Defender's scan, every file is checked against its runner's manifest, and the packages go
 #       into release vX.Y.Z with generated notes (or docs/releases/X.Y.Z.md for a prepared version). The draft's files are checked on GitHub,
-#       then published, and publish.yml started for the website's webOS and update listings. "Stop at a draft" keeps
-#       it a draft instead, to publish by hand (publish.yml then follows by itself).
+#       then published, and the website's webOS listing, update files and download links pushed, all in this run
+#       (tools/ci/site-feed.sh). "Stop at a draft" keeps it a draft instead, to publish by hand (publish.yml then
+#       pushes the website's files).
 # tools/release.sh build/publish on a PC still works as before.
 name: Release
 
@@ -46,6 +47,11 @@ on:
         description: "Stop at a draft (publish it by hand)"
         type: boolean
         default: false
+      mac_runner:
+        description: "GitHub's Macs for the DMGs and IPAs: intel, or arm64 (Apple Silicon, faster but often out of capacity)"
+        type: choice
+        default: intel
+        options: [intel, arm64]
 
 permissions:
   contents: read
@@ -228,7 +234,7 @@ jobs:
     timeout-minutes: 120
     env:
       V: ${{ needs.check.outputs.version }}
-      NDK: /usr/local/lib/android/sdk/ndk/27.2.12479018
+      NDK: /usr/local/lib/android/sdk/ndk/30.0.16248370
       ABIS: arm64-v8a armeabi-v7a
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -241,15 +247,15 @@ jobs:
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: "21"
       - name: Tools
         run: |
           sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends cmake ninja-build unzip python3-pil
           /usr/bin/python3 -c "import PIL"
           echo "ANDROID_HOME=$ANDROID_SDK_ROOT" >> "$GITHUB_ENV"
           echo "/usr/bin" >> "$GITHUB_PATH"   # (the system python3, which has Pillow)
-      - name: NDK 27.2, build-tools 35 and 34, android-35
-        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;27.2.12479018" "build-tools;35.0.0" "build-tools;34.0.0" "platforms;android-35" > /dev/null
+      - name: NDK 30, build-tools 37, android-37.2
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;30.0.16248370" "build-tools;37.0.0" "platforms;android-37.2" > /dev/null
       - name: App keys and the signing key
         env:
           KEYS_ENV: ${{ inputs.release && secrets.KEYS_ENV || '' }}
@@ -317,7 +323,7 @@ jobs:
     needs: check
     if: (inputs.only == 'all' && !inputs.no_mac) || inputs.only == 'macos'
     environment: release
-    runs-on: macos-15
+    runs-on: ${{ inputs.mac_runner == 'arm64' && 'macos-15' || 'macos-15-intel' }}
     timeout-minutes: 120
     env:
       V: ${{ needs.check.outputs.version }}
@@ -342,7 +348,7 @@ jobs:
         run: bash tools/macos/build-deps.sh
       - name: P2P engine
         run: bash tools/build-engine.sh mac
-      - name: Libraries and P2P engine for Intel Macs (built here too, for x86_64)
+      - name: Libraries and P2P engine for Intel Macs (x86_64)
         run: MAC_ARCH=x86_64 bash tools/macos/build-deps.sh && MAC_ARCH=x86_64 bash tools/build-engine.sh mac
       - name: DMGs (Apple Silicon and Intel)
         run: bash tools/release.sh mac "$V"
@@ -356,7 +362,7 @@ jobs:
     needs: check
     if: (inputs.only == 'all' && !inputs.no_apple) || inputs.only == 'ios'
     environment: release
-    runs-on: macos-15
+    runs-on: ${{ inputs.mac_runner == 'arm64' && 'macos-15' || 'macos-15-intel' }}
     timeout-minutes: 120
     env:
       V: ${{ needs.check.outputs.version }}
@@ -388,7 +394,7 @@ jobs:
     needs: check
     if: (inputs.only == 'all' && !inputs.no_apple) || inputs.only == 'tvos'
     environment: release
-    runs-on: macos-15
+    runs-on: ${{ inputs.mac_runner == 'arm64' && 'macos-15' || 'macos-15-intel' }}
     timeout-minutes: 120
     env:
       V: ${{ needs.check.outputs.version }}
@@ -432,7 +438,7 @@ jobs:
         uses: ./.github/actions/release-source
         with:
           sha: ${{ needs.check.outputs.sha }}
-      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: windows-${{ needs.check.outputs.version }}${{ needs.check.outputs.suffix }}
           path: dist/${{ needs.check.outputs.version }}
@@ -501,7 +507,7 @@ jobs:
         uses: ./.github/actions/release-source
         with:
           sha: ${{ needs.check.outputs.sha }}
-      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           path: dist/${{ needs.check.outputs.version }}
           pattern: '*-${{ needs.check.outputs.version }}'
@@ -556,18 +562,21 @@ jobs:
           echo "files=$(sort <<<"$inv" | base64 -w0)" >> "$GITHUB_OUTPUT"   # the checked files, for publish to see again
           echo "### Draft release v$V is ready, every file checked" >> "$GITHUB_STEP_SUMMARY"
           if [ "${{ inputs.draft }}" = true ]; then
-            echo "Open it under Releases, read it through, and press **Publish release**. The website's listings follow by themselves (publish.yml)." >> "$GITHUB_STEP_SUMMARY"
+            echo "Open it under Releases, read it through, and press **Publish release**. The website's files follow by themselves (publish.yml)." >> "$GITHUB_STEP_SUMMARY"
           fi
 
-  # the checked draft goes public, then the website's listings (a job of its own: re-run alone if a step fails)
+  # the checked draft goes public, then the website's listings (a job of its own: re-run alone if a step fails; both
+  # steps are safe to repeat)
   publish:
     needs: [check, draft]
     # (the draft job runs on always(): its ancestors may be skipped, the Mac's with no_mac and the IPAs' with no_apple, which plain success() refuses)
     if: always() && !cancelled() && inputs.release && !inputs.draft && needs.draft.result == 'success'
     runs-on: ubuntu-24.04
+    concurrency:   # (one push to the website at a time, with publish.yml's)
+      group: site-feed
+      cancel-in-progress: false
     permissions:
       contents: write
-      actions: write # (publish.yml is started by hand: a release the workflow's own token publishes starts nothing)
     env:
       V: ${{ needs.check.outputs.version }}
     steps:
@@ -595,17 +604,24 @@ jobs:
             "true false")
               # make_latest=legacy: GitHub marks the newest version Latest (a late retry of an older draft does not take it)
               gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$id" -F draft=false -f make_latest=legacy >/dev/null || {
-                echo "::error::GitHub refused to publish v$V (a workflow file changed on main meanwhile?). The draft is checked: open it under Releases and press Publish release; publish.yml then follows by itself."
+                echo "::error::GitHub refused to publish v$V (a workflow file changed on main meanwhile?). The draft is checked: open it under Releases and press Publish release; publish.yml then pushes the website's files."
                 exit 1; } ;;
             *) echo "::error::no draft v$V to publish (found: '$state')"; exit 1 ;;
           esac
           [ "$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/v$V" --jq '"\(.draft) \(.prerelease)"')" = "false false" ] || { echo "::error::v$V does not read as published"; exit 1; }
           echo "### Release v$V is published" >> "$GITHUB_STEP_SUMMARY"
+      # the release's source (main, whose scripts write the website's files; the release commit only adds VERSION),
+      # and the website
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.check.outputs.base }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: betterstremio/betterstremio.github.io
+          ssh-key: ${{ secrets.SITE_DEPLOY_KEY }}
+          path: site
       - name: Website listings
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          gh workflow run publish.yml --repo "$GITHUB_REPOSITORY" --ref main -f version="$V" || {
-            echo "::error::publish.yml did not start. Run it by hand: Actions > Publish > Run workflow, version $V (or re-run this job)."
-            exit 1; }
-          echo "The website's listings are on their way (Actions > Publish, version $V)." >> "$GITHUB_STEP_SUMMARY"
+        run: bash tools/ci/site-feed.sh "$V" site

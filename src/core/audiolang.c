@@ -37,8 +37,40 @@ unsigned audiolang_version(void) {
 static long today(void) {
   return (long)(time(NULL) / 86400);
 }
+/* the IMDb ids that titles of other addons (Kitsu, MAL and the like) gave in their details, by the title's own id: the
+   last 32 (see audiolang_alias) */
+static struct {
+  char id[64], imdb[24];
+} Alias[32];
+static unsigned aliasAt;
+void audiolang_alias(const char *id, const char *imdb) {
+  if (!id || !*id || !imdb || strncmp(imdb, "tt", 2) || strlen(imdb) < 3 || strlen(imdb) >= sizeof Alias[0].imdb ||
+      strlen(id) >= sizeof Alias[0].id || !strncmp(id, "tt", 2) || !strncmp(id, "tmdb:", 5) ||
+      !strncmp(id, "anilist:", 8))
+    return;
+  for (const char *c = imdb + 2; *c; c++)
+    if (*c < '0' || *c > '9')
+      return;
+  for (int i = 0; i < 32; i++)
+    if (!strcmp(Alias[i].id, id)) {
+      snprintf(Alias[i].imdb, sizeof Alias[i].imdb, "%s", imdb);
+      return;
+    }
+  int i = (int)(aliasAt++ % 32);
+  snprintf(Alias[i].id, sizeof Alias[i].id, "%s", id);
+  snprintf(Alias[i].imdb, sizeof Alias[i].imdb, "%s", imdb);
+}
+/* the IMDb id of a title or of its episode ("kitsu:7442", "kitsu:7442:1"), "" when its details have not said */
+static const char *alias_of(const char *id) {
+  for (int i = 0; i < 32; i++) {
+    size_t n = strlen(Alias[i].id);
+    if (n && !strncmp(id, Alias[i].id, n) && (!id[n] || id[n] == ':'))
+      return Alias[i].imdb;
+  }
+  return "";
+}
 /* the title the lookup is for: "tt123" (an episode's "tt123:1:2" cut), "m:550" / "t:1399" for TMDB ids, an AniList
-   id through its IMDb one; 0 when it can't be asked */
+   id through its IMDb one, another addon's id through the IMDb id its details gave; 0 when it can't be asked */
 static int title_key(const char *type, const char *id, char *out, size_t cap) {
   out[0] = 0;
   if (!id || !*id)
@@ -63,7 +95,9 @@ static int title_key(const char *type, const char *id, char *out, size_t cap) {
     const char *im = anime_map_imdb(atoi(id + 8));
     return im ? title_key(type, im, out, cap) : 0;
   }
-  return 0; /* kitsu, mal and addon ids: no lookup (an anime id alone doesn't say the sound is Japanese) */
+  const char *im = alias_of(id); /* kitsu, mal and addon ids: only through their details' IMDb id (an anime id alone
+                                    doesn't say the sound is Japanese) */
+  return *im ? title_key(type, im, out, cap) : 0;
 }
 static cJSON *kept(void) {
   cJSON *o = store_node("origLangs");

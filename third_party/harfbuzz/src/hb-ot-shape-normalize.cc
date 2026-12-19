@@ -76,16 +76,16 @@
 
 
 static inline void
-set_glyph (hb_glyph_info_t &info, hb_font_t *font)
+set_glyph (hb_glyph_info_t &info, hb_font_t *font, hb_codepoint_t not_found)
 {
-  (void) font->get_nominal_glyph (info.codepoint, &info.glyph_index());
+  (void) font->get_nominal_glyph (info.codepoint, &info.normalizer_glyph_index(), not_found);
 }
 
 static inline void
 output_char (hb_buffer_t *buffer, hb_codepoint_t unichar, hb_codepoint_t glyph)
 {
   /* This is very confusing indeed. */
-  buffer->cur().glyph_index() = glyph;
+  buffer->cur().normalizer_glyph_index() = glyph;
   (void) buffer->output_glyph (unichar);
   _hb_glyph_info_set_unicode_props (&buffer->prev(), buffer);
 }
@@ -93,7 +93,7 @@ output_char (hb_buffer_t *buffer, hb_codepoint_t unichar, hb_codepoint_t glyph)
 static inline void
 next_char (hb_buffer_t *buffer, hb_codepoint_t glyph)
 {
-  buffer->cur().glyph_index() = glyph;
+  buffer->cur().normalizer_glyph_index() = glyph;
   (void) buffer->next_glyph ();
 }
 
@@ -210,7 +210,7 @@ handle_variation_selector_cluster (const hb_ot_shape_normalize_context_t *c,
   hb_font_t * const font = c->font;
   for (; buffer->idx < end - 1 && buffer->successful;) {
     if (unlikely (buffer->unicode->is_variation_selector (buffer->cur(+1).codepoint))) {
-      if (font->get_variation_glyph (buffer->cur().codepoint, buffer->cur(+1).codepoint, &buffer->cur().glyph_index()))
+      if (font->get_variation_glyph (buffer->cur().codepoint, buffer->cur(+1).codepoint, &buffer->cur().normalizer_glyph_index()))
       {
 	hb_codepoint_t unicode = buffer->cur().codepoint;
 	(void) buffer->replace_glyphs (2, 1, &unicode);
@@ -218,7 +218,7 @@ handle_variation_selector_cluster (const hb_ot_shape_normalize_context_t *c,
       else
       {
 	/* Just pass on the two characters separately, let GSUB do its magic. */
-	set_glyph (buffer->cur(), font);
+	set_glyph (buffer->cur(), font, buffer->not_found);
 	(void) buffer->next_glyph ();
 
         buffer->scratch_flags |= HB_BUFFER_SCRATCH_FLAG_HAS_VARIATION_SELECTOR_FALLBACK;
@@ -226,7 +226,7 @@ handle_variation_selector_cluster (const hb_ot_shape_normalize_context_t *c,
 	if (buffer->not_found_variation_selector != HB_CODEPOINT_INVALID)
 	  _hb_glyph_info_clear_default_ignorable (&buffer->cur());
 
-	set_glyph (buffer->cur(), font);
+	set_glyph (buffer->cur(), font, buffer->not_found);
 	(void) buffer->next_glyph ();
       }
       /* Skip any further variation selectors. */
@@ -234,19 +234,19 @@ handle_variation_selector_cluster (const hb_ot_shape_normalize_context_t *c,
 	     buffer->successful &&
 	     unlikely (buffer->unicode->is_variation_selector (buffer->cur().codepoint)))
       {
-	set_glyph (buffer->cur(), font);
+	set_glyph (buffer->cur(), font, buffer->not_found);
 	(void) buffer->next_glyph ();
       }
     }
     else
     {
-      set_glyph (buffer->cur(), font);
+      set_glyph (buffer->cur(), font, buffer->not_found);
       (void) buffer->next_glyph ();
     }
   }
   if (likely (buffer->idx < end))
   {
-    set_glyph (buffer->cur(), font);
+    set_glyph (buffer->cur(), font, buffer->not_found);
     (void) buffer->next_glyph ();
   }
 }
@@ -322,6 +322,7 @@ _hb_ot_shape_normalize (const hb_ot_shape_plan_t *plan,
   /* First round, decompose */
 
   bool all_simple = true;
+  if (buffer->message (font, "start decompose"))
   {
     buffer->clear_output ();
     count = buffer->len;
@@ -342,7 +343,7 @@ _hb_ot_shape_normalize (const hb_ot_shape_plan_t *plan,
 	unsigned int done = font->get_nominal_glyphs (end - buffer->idx,
 						      &buffer->cur().codepoint,
 						      sizeof (buffer->info[0]),
-						      &buffer->cur().glyph_index(),
+						      &buffer->cur().normalizer_glyph_index(),
 						      sizeof (buffer->info[0]));
 	if (unlikely (!buffer->next_glyphs (done))) break;
       }
@@ -363,7 +364,11 @@ _hb_ot_shape_normalize (const hb_ot_shape_plan_t *plan,
       decompose_multi_char_cluster (&c, end, always_short_circuit);
     }
     while (buffer->idx < count && buffer->successful);
+    /* Decomposition can introduce marks into otherwise simple input. */
+    if (buffer->successful && buffer->out_len != count)
+      all_simple = false;
     buffer->sync ();
+    (void) buffer->message (font, "end decompose");
   }
 
 
@@ -420,7 +425,8 @@ _hb_ot_shape_normalize (const hb_ot_shape_plan_t *plan,
   if (!all_simple &&
       buffer->successful &&
       (mode == HB_OT_SHAPE_NORMALIZATION_MODE_COMPOSED_DIACRITICS ||
-       mode == HB_OT_SHAPE_NORMALIZATION_MODE_COMPOSED_DIACRITICS_NO_SHORT_CIRCUIT))
+       mode == HB_OT_SHAPE_NORMALIZATION_MODE_COMPOSED_DIACRITICS_NO_SHORT_CIRCUIT) &&
+      buffer->message (font, "start compose"))
   {
     /* As noted in the comment earlier, we don't try to combine
      * ccc=0 chars with their previous Starter. */
@@ -456,7 +462,7 @@ _hb_ot_shape_normalize (const hb_ot_shape_plan_t *plan,
 	  buffer->out_len--; /* Remove the second composable. */
 	  /* Modify starter and carry on. */
 	  buffer->out_info[starter].codepoint = composed;
-	  buffer->out_info[starter].glyph_index() = glyph;
+	  buffer->out_info[starter].normalizer_glyph_index() = glyph;
 	  _hb_glyph_info_set_unicode_props (&buffer->out_info[starter], buffer);
 
 	  continue;
@@ -470,6 +476,7 @@ _hb_ot_shape_normalize (const hb_ot_shape_plan_t *plan,
 	starter = buffer->out_len - 1;
     }
     buffer->sync ();
+    (void) buffer->message (font, "end compose");
   }
 }
 

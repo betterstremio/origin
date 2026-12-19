@@ -98,6 +98,59 @@ static void t_removed_here_stays(void) {
   cJSON_Delete(e);
   cJSON_Delete(ids);
 }
+static void t_unconfirmed_save(void) {
+  cJSON *lib = obj_with(item("tt1", "series", 0, OLD, OLD, 0, 0, "")), *empty = J("[]");
+  NmIn in = base(lib, empty, empty, empty);
+  NmOut first, next;
+  nm_merge(&in, &first);
+  CHECK(first.pushLib && strstr(first.pushLib, "tt1"), "send the local addition");
+  in.prevIds = first.libIds; /* push failed or the next pull still has the old list */
+  nm_merge(&in, &next);
+  CHECK(!js_bool(cJSON_GetObjectItem(lib, "tt1"), "removed", 1), "unconfirmed save stays saved");
+  CHECK(next.pushLib && strstr(next.pushLib, "tt1"), "retry the addition");
+  nm_out_free(&next);
+  nm_out_free(&first);
+  cJSON_Delete(lib);
+  cJSON_Delete(empty);
+}
+static void t_remove_before_confirmation(void) {
+  cJSON *lib = obj_with(item("tt1", "movie", 0, OLD, OLD, 0, 0, "")), *empty = J("[]");
+  cJSON *remote = J("[{\"content_id\":\"tt1\",\"content_type\":\"movie\"}]");
+  NmIn in = base(lib, empty, empty, empty);
+  NmOut first, next;
+  nm_merge(&in, &first);
+  cJSON_ReplaceItemInObject(lib, "tt1", item("tt1", "movie", 1, NEW, OLD, 0, 0, ""));
+  in.prevIds = first.libIds;
+  in.prevLocalIds = first.libLocalIds;
+  in.rLib = remote;
+  nm_merge(&in, &next);
+  CHECK(js_bool(cJSON_GetObjectItem(lib, "tt1"), "removed", 0), "remove before upload confirmation wins");
+  CHECK(next.pushLib && !next.nLib, "propagate local removal");
+  nm_out_free(&next);
+  nm_out_free(&first);
+  cJSON_Delete(remote);
+  cJSON_Delete(lib);
+  cJSON_Delete(empty);
+}
+static void t_partial_pull(void) {
+  cJSON *lib = obj_with(item("tt1", "movie", 0, OLD, OLD, 0, 0, "")), *empty = J("[]"), *ids = J("[\"tt1\"]");
+  NmIn in = base(lib, empty, empty, empty);
+  NmOut partial, full;
+  in.prevIds = ids;
+  in.libCapped = 1;
+  nm_merge(&in, &partial);
+  CHECK(!js_bool(cJSON_GetObjectItem(lib, "tt1"), "removed", 1), "partial pull cannot remove");
+  in.prevIds = partial.libIds;
+  in.prevLocalIds = partial.libLocalIds;
+  in.libCapped = 0;
+  nm_merge(&in, &full);
+  CHECK(js_bool(cJSON_GetObjectItem(lib, "tt1"), "removed", 0), "full pull remembers earlier confirmation");
+  nm_out_free(&full);
+  nm_out_free(&partial);
+  cJSON_Delete(ids);
+  cJSON_Delete(lib);
+  cJSON_Delete(empty);
+}
 static void t_removed_on_phone(void) {
   cJSON *lib = obj_with(item("tt1", "movie", 0, OLD, OLD, 0, 0, "")), *e = J("[]"), *ids = J("[\"tt1\"]");
   NmIn in = base(lib, e, e, e);
@@ -338,6 +391,9 @@ static void t_absurd(void) { /* numbers and dates of any size: no overflow, no g
 int main(void) {
   t_pull_new_title();
   t_removed_here_stays();
+  t_unconfirmed_save();
+  t_remove_before_confirmation();
+  t_partial_pull();
   t_removed_on_phone();
   t_shrink_refused();
   t_capped_no_push();

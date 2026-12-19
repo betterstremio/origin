@@ -1270,7 +1270,7 @@ typedef struct Job {
   double startMs, last;
   char scope[160], client[48];
   int done;
-  cJSON *rows[3], *prevIds, *prevW;
+  cJSON *rows[3], *prevIds, *prevLocalIds, *prevW;
   NmIn in;
   NmOut out;
 } Job;
@@ -1296,6 +1296,7 @@ static void job_free(Job *j) {
   for (int i = 0; i < 3; i++)
     cJSON_Delete(j->rows[i]);
   cJSON_Delete(j->prevIds);
+  cJSON_Delete(j->prevLocalIds);
   cJSON_Delete(j->prevW);
   nm_out_free(&j->out);
   free(j);
@@ -1430,6 +1431,7 @@ static void *merge_thread(void *a) {
   snprintf(p, sizeof p, "%s/acct/%s.keys.json", store_data_dir(), j->scope);
   cJSON *kept = read_json(p);
   j->prevIds = kept ? cJSON_DetachItemFromObjectCaseSensitive(kept, "ids") : NULL;
+  j->prevLocalIds = kept ? cJSON_DetachItemFromObjectCaseSensitive(kept, "localIds") : NULL;
   j->prevW = kept ? cJSON_DetachItemFromObjectCaseSensitive(kept, "w") : NULL;
   cJSON_Delete(kept);
   NmIn *in = &j->in;
@@ -1439,6 +1441,7 @@ static void *merge_thread(void *a) {
   in->rProg = j->rows[1];
   in->rWat = j->rows[2];
   in->prevIds = j->prevIds;
+  in->prevLocalIds = j->prevLocalIds;
   in->prevW = j->prevW;
   in->last = j->last;
   in->now = j->startMs;
@@ -1450,6 +1453,7 @@ static void *merge_thread(void *a) {
   {
     cJSON *o = cJSON_CreateObject();
     cJSON_AddItemReferenceToObject(o, "ids", j->out.libIds);
+    cJSON_AddItemReferenceToObject(o, "localIds", j->out.libLocalIds);
     cJSON_AddItemReferenceToObject(o, "w", j->out.wKeys);
     char *t = cJSON_PrintUnformatted(o);
     cJSON_Delete(o);

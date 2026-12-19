@@ -406,7 +406,7 @@ static int query_is_field(void) {
 }
 static void native_input(void) {
   nativeTyped = 0;
-  nkb_open();
+  nkb_open(S.q, KB_SEARCH);
 }
 static void cat_now(void);
 static void submit_query(void) {

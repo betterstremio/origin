@@ -143,6 +143,52 @@ static void next_episode_flow(void) {
   on_done(2, (void *)(uintptr_t)1);
   assert(calls == 1 && strstr(lastTitle, "Same release"));
 
+  /* a likely match that names the wanted language worse than another stream is not kept: the pick Play would make */
+  start("100");
+  F.prefer = prefer_episode;
+  want_lang("por", 0);
+  offer_as("Same release 1080p WEB-DL 4 GB Russian", 0);
+  offer_as("Other 1080p WEB-DL 4 GB Dublado Portuguese", 1);
+  on_done(2, (void *)(uintptr_t)1);
+  assert(calls == 1 && strstr(lastTitle, "Other") && !F.on);
+  /* ...one that names no language loses to one that names it */
+  start("100");
+  F.prefer = prefer_episode;
+  want_lang("por", 0);
+  offer_as("Same release 1080p WEB-DL 4 GB", 0);
+  offer_as("Other 1080p WEB-DL 4 GB Dublado Portuguese", 1);
+  on_done(2, (void *)(uintptr_t)1);
+  assert(calls == 1 && strstr(lastTitle, "Other"));
+  /* ...one that names it too is kept, even when another one in it is better */
+  start("100");
+  F.prefer = prefer_episode;
+  want_lang("por", 0);
+  offer_as("Same release 720p WEB-DL 2 GB Dublado Portuguese", 0);
+  offer_as("Other 1080p WEB-DL 4 GB Dublado Portuguese", 1);
+  on_done(2, (void *)(uintptr_t)1);
+  assert(calls == 1 && strstr(lastTitle, "Same release"));
+  /* ...and when no stream names it better, or no language is wanted, the match stays */
+  start("100");
+  F.prefer = prefer_episode;
+  want_lang("por", 0);
+  offer_as("Same release 720p WEB-DL 2 GB Russian", 0);
+  offer_as("Other 1080p WEB-DL 4 GB Russian", 1);
+  on_done(2, (void *)(uintptr_t)1);
+  assert(calls == 1 && strstr(lastTitle, "Same release"));
+  start("100");
+  F.prefer = prefer_episode;
+  offer_as("Same release 720p WEB-DL 2 GB Russian", 0);
+  offer_as("Other 1080p WEB-DL 4 GB Dublado Portuguese", 1);
+  on_done(2, (void *)(uintptr_t)1);
+  assert(calls == 1 && strstr(lastTitle, "Same release"));
+  /* the very same torrent (a season pack) is kept whatever its language */
+  start("100");
+  F.prefer = prefer_episode;
+  want_lang("por", 0);
+  offer_as("Season pack 1080p WEB-DL 4 GB Russian", 0);
+  offer_as("Other 1080p WEB-DL 4 GB Dublado Portuguese", 1);
+  assert(calls == 1 && strstr(lastTitle, "Season pack"));
+
   start("100");
   F.prefer = prefer_episode;
   F.first = 1;
@@ -232,6 +278,37 @@ int main(void) {
   on_ans(0, 1, 0, (void *)(uintptr_t)1);
   on_done(1, (void *)(uintptr_t)1);
   assert(calls == 1 && listed == 0 && !strcmp(lastTitle, "Movie 1080p WEB-DL 4 GB English"));
+
+  /* "Wait for all addons" (the default): a pick that is ideal is still not made early; the stream of a slower addon
+     takes part, and a slow one is waited for only until the 12 s */
+  start("100");
+  F.waitAll = 1;
+  offer_as("Movie 1080p WEB-DL 400 MB", 0);
+  now = 2;
+  tick();
+  assert(calls == 0 && F.on);
+  offer_as("Movie 1080p BluRay REMUX 8 GB", 1);
+  now = 5;
+  tick();
+  assert(calls == 0 && F.on);
+  on_done(2, (void *)(uintptr_t)1);
+  assert(calls == 1 && !F.on && strstr(lastTitle, "REMUX"));
+  start("100");
+  F.waitAll = 1;
+  offer_as("Movie 1080p WEB-DL 4 GB", 0);
+  now = 11.9;
+  tick();
+  assert(calls == 0 && F.on);
+  now = 12.2;
+  tick();
+  assert(calls == 1 && !F.on); /* (an addon that never answers: the 12 s end the wait) */
+  /* the setting off keeps the early pick */
+  start("100");
+  F.waitAll = 0;
+  offer_as("Movie 1080p WEB-DL 4 GB", 0);
+  now = 2;
+  tick();
+  assert(calls == 1 && !F.on);
 
   /* the addon criterion: a custom order never picks early; addon 1 (a perfect stream) came first, addon 0's stream
      (the one the order wants) comes later and must win */

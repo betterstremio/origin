@@ -1615,7 +1615,7 @@ index bb2d232..7236eae 100644
  
  }
 diff --git a/src/torrent/libtorrent_stream_bridge.cpp b/src/torrent/libtorrent_stream_bridge.cpp
-index 3e218b9..66933b0 100644
+index 3e218b9..5804893 100644
 --- a/src/torrent/libtorrent_stream_bridge.cpp
 +++ b/src/torrent/libtorrent_stream_bridge.cpp
 @@ -9,6 +9,7 @@
@@ -1932,7 +1932,7 @@ index 3e218b9..66933b0 100644
          std::deque<HttpCommand> available;
          {
              std::lock_guard lock(commands_mutex);
-@@ -726,8 +926,239 @@ struct LibtorrentStreamBridge::Impl {
+@@ -726,8 +926,247 @@ struct LibtorrentStreamBridge::Impl {
          for (const auto& id : changed_torrents) {
              recompute_schedule(id);
          }
@@ -2159,7 +2159,15 @@ index 3e218b9..66933b0 100644
 +            window_unsupported_reason = error;
 +            return FreeResult::unsupported;
 +        }
-+        // 3. libtorrent forgets it; a later demand downloads it again
++        // 3. libtorrent forgets it; a later demand downloads it again. Stremio Origin (#373): and
++        // only a demand. A piece freed here is outside the schedule, yet libtorrent could still
++        // want it: a reset deadline (a jump) leaves the piece at low priority. It came back, was
++        // freed again, and so on, all through the film, on the bandwidth the playhead needed.
++        // (Not at the reset: a piece half there then would stay half on disk, never freed.)
++        try {
++            route.handle.piece_priority(index, lt::dont_download);
++        } catch (...) {
++        }
 +        try {
 +            route.handle.nuvio_drop_piece(index);
 +        } catch (...) {
@@ -2172,7 +2180,7 @@ index 3e218b9..66933b0 100644
      }
  
      void reissue_stalled_reads() {
-@@ -881,16 +1312,18 @@ struct LibtorrentStreamBridge::Impl {
+@@ -881,16 +1320,18 @@ struct LibtorrentStreamBridge::Impl {
          piece_waiters[key].push_back(command.waiter);
          demand.needs_data = !piece_available(command.route, command.piece);
          if (!demand.needs_data) {
@@ -2201,7 +2209,7 @@ index 3e218b9..66933b0 100644
              return;
          }
          auto partial = partial_blocks.find(key);
-@@ -1245,6 +1678,20 @@ struct LibtorrentStreamBridge::Impl {
+@@ -1245,6 +1686,20 @@ struct LibtorrentStreamBridge::Impl {
          };
          requested_reads.erase(key);
          partial_blocks.erase(key);
@@ -2222,7 +2230,7 @@ index 3e218b9..66933b0 100644
          if (alert.error || !alert.buffer || alert.size <= 0) {
              fail_piece(key, alert.error ? alert.error.message() : "verified piece is empty");
              return;
-@@ -1265,6 +1712,16 @@ struct LibtorrentStreamBridge::Impl {
+@@ -1265,6 +1720,16 @@ struct LibtorrentStreamBridge::Impl {
          piece_waiters.erase(found);
      }
  
@@ -2239,7 +2247,7 @@ index 3e218b9..66933b0 100644
      static void complete_waiter(
          const std::shared_ptr<PieceWaiter>& waiter,
          std::shared_ptr<std::vector<char>> data,
-@@ -1311,7 +1768,15 @@ struct LibtorrentStreamBridge::Impl {
+@@ -1311,7 +1776,15 @@ struct LibtorrentStreamBridge::Impl {
      }
  
      void remove_torrent(const std::string& id) {
@@ -2255,7 +2263,7 @@ index 3e218b9..66933b0 100644
          anchors.erase(id);
          piece_cache.erase_torrent(id);
          last_ready_pieces.erase(id);
-@@ -1537,6 +2002,13 @@ struct LibtorrentStreamBridge::Impl {
+@@ -1537,6 +2010,13 @@ struct LibtorrentStreamBridge::Impl {
          }
          result.pending_piece_reads = static_cast<std::uint32_t>(pending_reads);
          result.cache = piece_cache.stats();
@@ -2269,7 +2277,7 @@ index 3e218b9..66933b0 100644
          return result;
      }
  
-@@ -1585,9 +2057,15 @@ struct LibtorrentStreamBridge::Impl {
+@@ -1585,9 +2065,15 @@ struct LibtorrentStreamBridge::Impl {
          stream_progress_cache.clear();
      }
  
@@ -2286,7 +2294,7 @@ index 3e218b9..66933b0 100644
      std::unordered_map<std::string, StreamRoute> routes;
      std::vector<BackendStats::Stream> stream_progress_cache;
      std::chrono::steady_clock::time_point next_progress_sample{};
-@@ -1611,6 +2089,19 @@ struct LibtorrentStreamBridge::Impl {
+@@ -1611,6 +2097,19 @@ struct LibtorrentStreamBridge::Impl {
      cache::VerifiedPieceCache piece_cache;
      std::atomic_bool shutting_down = false;
      std::unique_ptr<http::LoopbackServer> server;
@@ -2306,7 +2314,7 @@ index 3e218b9..66933b0 100644
  
      static std::uint32_t saturating_count(const std::size_t count) {
          return static_cast<std::uint32_t>(std::min(
-@@ -1624,13 +2115,17 @@ LibtorrentStreamBridge::LibtorrentStreamBridge(
+@@ -1624,13 +2123,17 @@ LibtorrentStreamBridge::LibtorrentStreamBridge(
      const std::uint16_t requested_port,
      const std::uint64_t memory_capacity_bytes,
      const std::uint64_t disk_capacity_bytes,
@@ -2326,7 +2334,7 @@ index 3e218b9..66933b0 100644
        )) {
  }
  
-@@ -1653,6 +2148,14 @@ void LibtorrentStreamBridge::poll() {
+@@ -1653,6 +2156,14 @@ void LibtorrentStreamBridge::poll() {
      impl_->poll();
  }
  
@@ -2454,15 +2462,16 @@ index 157451c..f6bfea1 100644
 +endif()
 diff --git a/tests/streaming_window_test.cpp b/tests/streaming_window_test.cpp
 new file mode 100644
-index 0000000..225dd16
+index 0000000..fd45b4e
 --- /dev/null
 +++ b/tests/streaming_window_test.cpp
-@@ -0,0 +1,463 @@
+@@ -0,0 +1,554 @@
 +// Streaming window, end to end and offline:
 +//
 +//   source file (deterministic bytes) -> .torrent with a web seed served by a
 +//   tiny Range-capable HTTP server in this process -> nuvio_engine with a
 +//   small streaming_window_bytes -> read the stream URL like a player:
++//   a jump while urgent pieces still download (slow source), then
 +//   sequential to the end, then a seek back into freed pieces.
 +//
 +// Asserts: every byte read equals the source; the payload on disk (allocated
@@ -2477,6 +2486,7 @@ index 0000000..225dd16
 +#include <cstdint>
 +#include <cstdio>
 +#include <cstdlib>
++#include <csignal>
 +#include <cstring>
 +#include <filesystem>
 +#include <fstream>
@@ -2603,6 +2613,8 @@ index 0000000..225dd16
 +
 +    [[nodiscard]] std::uint16_t port() const { return port_; }
 +    [[nodiscard]] std::uint64_t served_bytes() const { return served_.load(); }
++    // bytes per second for each connection; 0 = as fast as it goes
++    void set_rate(const std::uint64_t bytes_per_second) { rate_ = bytes_per_second; }
 +
 +private:
 +    void accept_loop() {
@@ -2665,10 +2677,20 @@ index 0000000..225dd16
 +            body.resize(static_cast<std::size_t>(length));
 +            in.seekg(static_cast<std::streamoff>(first));
 +            in.read(body.data(), static_cast<std::streamsize>(length));
-+            if (!send_all(client, body.data(), body.size())) {
++            // Stremio Origin: a slow source when asked (set_rate), in 64 KB steps
++            bool sent = true;
++            for (std::size_t at = 0; sent && at < body.size(); at += 64 * 1024) {
++                const auto step = std::min<std::size_t>(64 * 1024, body.size() - at);
++                sent = send_all(client, body.data() + at, step);
++                served_ += step;
++                if (const auto rate = rate_.load(); rate > 0) {
++                    std::this_thread::sleep_for(std::chrono::duration<double>(
++                        static_cast<double>(step) / static_cast<double>(rate)));
++                }
++            }
++            if (!sent) {
 +                break;
 +            }
-+            served_ += length;
 +        }
 +        ::close(client);
 +    }
@@ -2678,6 +2700,7 @@ index 0000000..225dd16
 +    std::uint16_t port_ = 0;
 +    std::atomic_bool stopping_ = false;
 +    std::atomic_uint64_t served_ = 0;
++    std::atomic_uint64_t rate_ = 0;
 +    std::thread thread_;
 +    std::mutex mutex_;
 +    std::vector<int> clients_;
@@ -2739,7 +2762,12 @@ index 0000000..225dd16
 +
 +// Reads [first, last] from the stream like a player would (one request,
 +// paced), compares every byte with the source. Returns bytes verified.
-+std::uint64_t read_range(const UrlParts& url, const std::uint64_t first, const std::uint64_t last) {
++std::uint64_t read_range(
++    const UrlParts& url,
++    const std::uint64_t first,
++    const std::uint64_t last,
++    const std::uint64_t pace = read_pace_bytes_per_second
++) {
 +    const int socket = ::socket(AF_INET, SOCK_STREAM, 0);
 +    sockaddr_in address{};
 +    address.sin_family = AF_INET;
@@ -2781,9 +2809,9 @@ index 0000000..225dd16
 +            }
 +        }
 +        position += static_cast<std::uint64_t>(received);
-+        // pace like a player: never faster than read_pace_bytes_per_second
++        // pace like a player: never faster than pace bytes per second
 +        const auto expected = std::chrono::duration<double>(
-+            static_cast<double>(position - first) / static_cast<double>(read_pace_bytes_per_second)
++            static_cast<double>(position - first) / static_cast<double>(pace)
 +        );
 +        const auto elapsed = std::chrono::steady_clock::now() - started;
 +        if (elapsed < expected) {
@@ -2797,6 +2825,8 @@ index 0000000..225dd16
 +}
 +
 +int main() {
++    // a source still sending when libtorrent drops its web seed connection: an error, not a signal
++    std::signal(SIGPIPE, SIG_IGN);
 +    // NUVIO_WINDOW_TEST_DIR: where the ~500 MB of scratch go (default: temp)
 +    const char* scratch = std::getenv("NUVIO_WINDOW_TEST_DIR");
 +    const auto root = (scratch != nullptr && scratch[0] != '\0'
@@ -2819,6 +2849,14 @@ index 0000000..225dd16
 +    lt::set_piece_hashes(creator, (root / "seed").string());
 +    std::vector<char> torrent;
 +    lt::bencode(std::back_inserter(torrent), creator.generate());
++    // Stremio Origin: step 0's own torrent, the same file made private (another info hash). It goes
++    // with its payload after step 0, so nothing step 0 leaves on disk counts in the steps after it
++    lt::create_torrent jump_creator(files, piece_size);
++    jump_creator.set_priv(true);
++    jump_creator.add_url_seed("http://127.0.0.1:" + std::to_string(seed.port()) + "/movie.mkv");
++    lt::set_piece_hashes(jump_creator, (root / "seed").string());
++    std::vector<char> jump_torrent;
++    lt::bencode(std::back_inserter(jump_torrent), jump_creator.generate());
 +
 +    const auto payload_root = root / "engine-cache";
 +    Engine engine;
@@ -2837,6 +2875,67 @@ index 0000000..225dd16
 +    }
 +    if (nuvio_engine_api_version() != 4) {
 +        fail("API version is not 4");
++    }
++
++    // 0. Stremio Origin (#373): a jump while the urgent pieces after the first read are still on their
++    // way (a slow source), then a long read elsewhere. libtorrent puts a piece whose deadline is
++    // reset back at low priority: the pieces the jump left behind must not be fetched in the
++    // background, freed by the window and fetched again, over and over. Nothing was freed before
++    // and nothing freed here is read again, so no piece may be downloaded twice. The read stops
++    // short of the end: near it the scheduler wants the head of the file again (its index), and
++    // pieces freed there would come back by right.
++    {
++        // slow from the start: libtorrent wants the whole file for a moment between preparing the
++        // stream and its first schedule
++        seed.set_rate(8 * mib);
++        nuvio_engine_torrent_request jump_request;
++        nuvio_engine_torrent_request_init(&jump_request);
++        jump_request.source_type = NUVIO_ENGINE_TORRENT_SOURCE_DATA;
++        jump_request.torrent_data = reinterpret_cast<const std::uint8_t*>(jump_torrent.data());
++        jump_request.torrent_data_size = jump_torrent.size();
++        std::uint64_t jump_id = 0;
++        if (nuvio_engine_add_torrent(engine.handle, &jump_request, &jump_id) != NUVIO_ENGINE_STATUS_OK) {
++            fail("add_torrent (step 0)");
++        }
++        const auto jump_ready = wait_event(engine.handle, NUVIO_ENGINE_EVENT_TORRENT_METADATA_READY);
++        nuvio_engine_stream_request jump_stream;
++        nuvio_engine_stream_request_init(&jump_stream);
++        jump_stream.torrent_id = jump_ready.torrent_id;
++        jump_stream.file_index = 0;
++        if (nuvio_engine_prepare_stream(engine.handle, &jump_stream, &jump_id) != NUVIO_ENGINE_STATUS_OK) {
++            fail("prepare_stream (step 0)");
++        }
++        const auto jump_url = parse_url(wait_event(engine.handle, NUVIO_ENGINE_EVENT_STREAM_PREPARED).stream_url);
++        const auto jump_from = 64 * mib;
++        const auto jump_to = file_size / 2;
++        const auto jump_end = file_size - std::max<std::uint64_t>(16 * mib, file_size / 16);
++        read_range(jump_url, jump_from, jump_from + mib - 1, 6 * mib);
++        read_range(jump_url, jump_to, jump_end - 1, 6 * mib);
++        const auto after_jump = stats_of(engine.handle);
++        std::cout << "jump " << jump_from / mib << " -> " << jump_to / mib << " MiB, read to " << jump_end / mib
++                  << " MiB: refetched " << after_jump.window_refetched_pieces << " pieces, freed "
++                  << after_jump.window_freed_pieces << "; web seed served " << seed.served_bytes() / mib
++                  << " MiB for " << (1 + (jump_end - jump_to) / mib) << " MiB read\n";
++        if (after_jump.window_freed_pieces == 0) {
++            fail("step 0 freed nothing: the window never trimmed, so it tested nothing");
++        }
++        if (after_jump.window_refetched_pieces != 0) {
++            fail("pieces left behind by a jump were downloaded again: " +
++                std::to_string(after_jump.window_refetched_pieces));
++        }
++        if (nuvio_engine_remove_torrent(engine.handle, jump_ready.torrent_id, &jump_id) != NUVIO_ENGINE_STATUS_OK) {
++            fail("remove_torrent (step 0)");
++        }
++        wait_event(engine.handle, NUVIO_ENGINE_EVENT_TORRENT_REMOVED);
++        // its payload goes after the event: gone before step 1 samples the disk
++        const auto gone_by = std::chrono::steady_clock::now() + 15s;
++        while (allocated_bytes(payload_root) >= mib) {
++            if (std::chrono::steady_clock::now() > gone_by) {
++                fail("step 0's payload stayed on disk after its torrent was removed");
++            }
++            std::this_thread::sleep_for(50ms);
++        }
++        seed.set_rate(0);
 +    }
 +
 +    nuvio_engine_torrent_request request;

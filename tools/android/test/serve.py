@@ -48,7 +48,7 @@ class H(BaseHTTPRequestHandler):
     def do_HEAD(self): self.do_GET()
     def do_GET(self):
         u = urlparse(self.path); p = u.path; hits[p] = hits.get(p, 0) + 1
-        types = {'.mp4': 'video/mp4', '.mkv': 'video/x-matroska', '.m3u8': 'application/vnd.apple.mpegurl', '.ts': 'video/mp2t', '.apk': 'application/vnd.android.package-archive', '.srt': 'text/plain'}
+        types = {'.mp4': 'video/mp4', '.mkv': 'video/x-matroska', '.m3u8': 'application/vnd.apple.mpegurl', '.ts': 'video/mp2t', '.mpd': 'application/dash+xml', '.m4s': 'video/iso.segment', '.apk': 'application/vnd.android.package-archive', '.srt': 'text/plain'}
         if p.startswith('/media/') or p.startswith('/rel/'):
             f = os.path.normpath(os.path.join(MEDIA, p[1:] if p.startswith('/rel/') else p[7:]))
             if not f.startswith(os.path.normpath(MEDIA)) or not os.path.isfile(f): return self.reply(404, b'no')

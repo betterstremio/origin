@@ -98,7 +98,8 @@ static void draw_page(void) {
   int cols = (int)((SB_W - 2 * PH_M + 8) / 126);
   if (cols < 3)
     cols = 3;
-  float gap = 8, cw = (SB_W - 2 * PH_M - (cols - 1) * gap) / cols, ch = cw * 1.5f, rowH = ch + 34;
+  int channels = lib_ph_channels();
+  float gap = 8, cw = (SB_W - 2 * PH_M - (cols - 1) * gap) / cols, ch = channels ? cw : cw * 1.5f, rowH = ch + 34;
   int n = lib_ph_count();
   float gy = grid_top + 2 - B.page.off;
   for (int i = 0; i < n; i++) {

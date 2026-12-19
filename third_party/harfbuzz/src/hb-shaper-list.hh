@@ -38,7 +38,7 @@
 HB_SHAPER_IMPLEMENT (wasm)
 #endif
 
-#ifdef HAVE_GRAPHITE2
+#ifdef HAVE_GRAPHITE
 /* Only picks up fonts that have a "Silf" table. */
 HB_SHAPER_IMPLEMENT (graphite2)
 #endif
@@ -55,6 +55,14 @@ HB_SHAPER_IMPLEMENT (directwrite)
 #endif
 #ifdef HAVE_CORETEXT
 HB_SHAPER_IMPLEMENT (coretext)
+#endif
+
+#ifdef HAVE_HARFRUST
+HB_SHAPER_IMPLEMENT (harfrust)
+#endif
+
+#ifdef HAVE_KBTS
+HB_SHAPER_IMPLEMENT (kbts)
 #endif
 
 #ifndef HB_NO_FALLBACK_SHAPE

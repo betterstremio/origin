@@ -287,6 +287,25 @@ void phone_press_scale(int pressed, float x, float y, float w, float h) {
   float s = pressed ? 0.96f : 1.0f;
   gfx_scale_push(s, s, x + w / 2, y + h / 2);
 }
+/* Continue Watching: the episode that will play, a badge in the card's top corner, and the time watched as a line at
+   its foot (the title is on the poster; a wide card has its name over the fade) */
+static void cw_marks(const Item *it, float x, float y, float w, float h, int poster) {
+  if (!it->cw)
+    return;
+  char tag[24];
+  if (card_ep_tag(it, tag, sizeof tag)) {
+    float tw = text_width(tag, PH_TX_SMALL + 1, 700, 0) + 14, bh = text_line_height(PH_TX_SMALL + 1) + 6;
+    if (tw > w - 12)
+      tw = w - 12;
+    gfx_rrect(x + 6, y + 6, tw, bh, bh / 2, ACC | 0xff000000u);
+    text_draw(tag, x + 6 + tw / 2, y + 9, PH_TX_SMALL + 1, 700, ACC_FG, 0, tw - 8, ALIGN_CENTER);
+  }
+  if (poster && it->progress > 0.001f) {
+    gfx_rrect_v(x, y + h - 26, w, 26, 0, RGBA(0, 0, 0, 0), RGBA(0, 0, 0, 170));
+    gfx_rrect(x + 6, y + h - 9, w - 12, 3, 1.5f, WHITE_A(70));
+    gfx_rrect(x + 6, y + h - 9, (w - 12) * (it->progress > 1 ? 1 : it->progress), 3, 1.5f, WHITE_A(235));
+  }
+}
 void phone_poster(const Item *it, float x, float y, float w, float h) {
   char pb[512];
   const char *u = sb_poster_of(it, pb, sizeof pb);
@@ -299,6 +318,7 @@ void phone_poster(const Item *it, float x, float y, float w, float h) {
     gfx_circle(x + w - 13, y + 13, 9, RGBA(0, 0, 0, 160));
     icon_draw("check", x + w - 20, y + 6, 14, WHITE_A(240));
   }
+  cw_marks(it, x, y, w, h, 1);
 }
 void phone_wide(const Item *it, float x, float y, float w, float h) {
   char bb[512];
@@ -324,6 +344,7 @@ void phone_wide(const Item *it, float x, float y, float w, float h) {
     gfx_rrect(x + 10, y + h - 9, w - 20, 3, 1.5f, WHITE_A(70));
     gfx_rrect(x + 10, y + h - 9, (w - 20) * (p > 1 ? 1 : p), 3, 1.5f, WHITE_A(235));
   }
+  cw_marks(it, x, y, w, h, 0);
 }
 float phone_button(const char *label, const char *icon, float x, float y, float w, float h, int primary, HitFn act,
                    int a, int b) {

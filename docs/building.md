@@ -54,8 +54,34 @@ Without that file, or with placeholder values (an address ending in `.invalid`, 
 
 C tests: `SB_ASAN=1 bash tests/run-all.sh` builds and runs every test that needs only a compiler, SDL2's headers, libcurl and zlib, with AddressSanitizer and UBSan, and lists the ones that fail (the same command runs in `.github/workflows/tests.yml` on every pull request); one test alone is `bash tests/<dir>/run.sh`, `SB_ASAN=1` for the sanitizers. `tests/best/run.sh` (needs the web app's sources), `tests/dts` (a video) and `tests/nuvio/app_test.sh` (the whole app on xvfb) are run by hand. On a Mac, AddressSanitizer aborts in Homebrew SDL2's loader, so run `SKIP="nuvio subs" SB_ASAN=1 bash tests/run-all.sh` there.
 
+For Android, the release build runs Gradle on JDK 21 and compiles Java 17 source and bytecode. Set `ANDROID_HOME` to your SDK directory and install the pinned packages with `sdkmanager "platforms;android-37.2" "build-tools;37.0.0" "ndk;30.0.16248370"`. Build the engine for both ARM ABIs before packaging a release.
+
 Android tests on the emulator: `python tools/android/test/run.py --build` (after `tools/android/test/media.sh`). The script's header says what it needs.
 
 Code style: the C code follows `.clang-format` at the repo root, with clang-format 19.1.7 (`pip install clang-format==19.1.7`). Run `tools/format.sh` before you commit; `tools/format.sh --check` lists the files that still need it. `third_party/` keeps its upstream style.
 
 Samsung: see [the Samsung guide](tizen.md#build).
+
+## Seek previews
+
+Android and webOS packaging builds the separate libseekpreview library with the target compiler.
+The sound converter and seek decoder share FFmpeg 7.1.1 and its verified archive in
+`$ORIGIN_BUILD/src`. A failed download or checksum tries the MacPorts mirror, which can be
+overridden with `FFMPEG_MIRROR` (the directory containing the archive). Builds use separate
+target and library directories under `$ORIGIN_BUILD/ffmpeg` or `FFMPEG_WORK`.
+The preview build enables the Matroska and MOV/MP4 demuxers and H.264 and HEVC decoders.
+The webOS build uses Cortex-A9 with the softfp ABI and an explicit NEON directive for the
+assembler. On x86, install NASM or YASM for the external assembly routines.
+The app supplies the input through its own HTTP range reader.
+
+For a desktop development build, run the following after building the app. Use `.so` on Linux.
+The integration test needs SDL2 headers and an ffmpeg command with libx264 and libx265.
+
+```sh
+bash tools/build-seek-preview.sh desktop build/desktop
+SB_ASAN=1 bash tests/seekpreview/run.sh build/desktop/libseekpreview.dylib
+```
+
+On hardware, try a remote seek with Instant seeking off, a pointer hover and a touch drag. Check low memory,
+an origin ignoring ranges, switching episodes during a request and disabling previews before the next seek.
+The normal seek timer, numeric target and playback should work even if no thumbnail arrives.

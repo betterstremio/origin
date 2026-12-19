@@ -4,7 +4,9 @@
 #include "core/stremio.h"
 #include "core/streamid.h"
 #include "core/bgtrailer.h"
+#include "core/audiolang.h"
 #include "core/app.h"
+#include "platform/plat.h"
 #include <strings.h>
 #include "core/net.h"
 #include "core/store.h"
@@ -678,31 +680,141 @@ int sb_kind_defs(CatalogDef *out, int max, const char *type, int lowMem) {
 int sb_all_defs(CatalogDef *out, int max) {
   return board_defs(out, max, 0, 0, NULL);
 }
+/* Live TV: a catalogue of channels (type "tv") that a board can ask with nothing chosen, or with the first option of
+   each required property */
+static int live_cat(const cJSON *cat) {
+  char ex[200];
+  return !strcmp(js_str(cat, "type", ""), "tv") && *js_str(cat, "id", "") &&
+         addon_cat_default_extra(cat, ex, sizeof ex) >= 0;
+}
+static int live_addon(const cJSON *ad) {
+  const cJSON *cat;
+  if (!sb_addon_on(ad))
+    return 0;
+  cJSON_ArrayForEach(cat, js_arr(js_obj(ad, "manifest"), "catalogs"))
+    if (live_cat(cat))
+      return 1;
+  return 0;
+}
+/* what Settings stores to name the addon whose channels the tab shows: its key, or a short hash of one that is too long
+   to keep as a setting's value */
+void sb_live_addon_id(const cJSON *ad, char *out, size_t cap) {
+  char k[300];
+  sb_addon_key(ad, k, sizeof k);
+  if (strlen(k) < LIVE_ID_MAX) {
+    copy_str(out, cap, k);
+    return;
+  }
+  unsigned h = 5381;
+  for (const char *p = k; *p; p++)
+    h = h * 33 + (unsigned char)*p;
+  snprintf(out, cap, "#%08x", h);
+}
+int sb_live_addons(const cJSON **out, int max) {
+  int n = 0;
+  const cJSON *ad;
+  cJSON_ArrayForEach(ad, sb_addons())
+    if (live_addon(ad)) {
+      if (out && n < max)
+        out[n] = ad;
+      n++;
+    }
+  return n;
+}
+/* The tab's rows: a row per Live TV catalogue of every addon, in addon order. With one addon chosen in Settings (or one
+   that is the only one), each of its catalogues shows a row per category it offers (its "genre" options: sports, news,
+   films and series...), as many as fit; a catalogue with no categories is the one row it was */
 int sb_live_defs(CatalogDef *out, int max) {
   if (out && max <= 0)
     return 0;
-  const cJSON *ad;
-  int ai = 0, n = 0;
+  const cJSON *ad, *only = NULL;
+  const char *want = store_get("liveAddon", "");
+  int ai = 0, n = 0, nlive = 0;
+  if (out) {
+    cJSON_ArrayForEach(ad, sb_addons()) {
+      char id[LIVE_ID_MAX + 12];
+      if (!live_addon(ad))
+        continue;
+      sb_live_addon_id(ad, id, sizeof id);
+      if (*want && !strcmp(id, want))
+        only = ad;
+      nlive++;
+    }
+    if (!only && nlive == 1)
+      cJSON_ArrayForEach(ad, sb_addons()) {
+        if (live_addon(ad))
+          only = ad;
+      }
+  }
   cJSON_ArrayForEach(ad, sb_addons()) {
     ai++;
-    if (!sb_addon_on(ad))
+    if (!sb_addon_on(ad) || (only && ad != only))
       continue;
     const cJSON *cat;
-    int ci = 0;
-    cJSON_ArrayForEach(cat, js_arr(js_obj(ad, "manifest"), "catalogs")) {
+    const cJSON *cats = js_arr(js_obj(ad, "manifest"), "catalogs");
+    int ci = 0, fixed = 0, expandable = 0;
+    if (only) {
+      cJSON_ArrayForEach(cat, cats) {
+        if (!live_cat(cat))
+          continue;
+        const cJSON *opts;
+        addon_cat_extra(cat, "genre", NULL, &opts, NULL);
+        if (opts)
+          expandable++;
+        else
+          fixed++;
+      }
+    }
+    cJSON_ArrayForEach(cat, cats) {
       ci++;
-      char ex[200];
-      if (strcmp(js_str(cat, "type", ""), "tv") || !*js_str(cat, "id", "") ||
-          addon_cat_default_extra(cat, ex, sizeof ex) < 0)
+      if (!live_cat(cat))
         continue;
       if (!out)
         return 1;
       char title[96];
       snprintf(title, sizeof title, "%s · %s", js_str(cat, "name", T("Live TV")), addon_name(ad));
       const CatRef ref = { .ad = ad, .cat = cat, .title = title, .ai = ai, .ci = ci };
-      ref_def(&ref, &out[n++]);
-      if (n >= max)
-        return n;
+      const cJSON *opts = NULL;
+      int req = 0;
+      int share = 1;
+      if (only) {
+        addon_cat_extra(cat, "genre", &req, &opts, NULL);
+        /* Reserve one row for each plain catalogue. Split the rest among
+           those with categories, including their optional all-channels row. */
+        if (opts) {
+          share = (max - n - fixed) / expandable;
+          expandable--;
+          if (share < 1)
+            share = 1;
+        } else
+          fixed--;
+      }
+      if (!opts || !req) { /* (a catalogue that does not need a category is a row of all its channels too) */
+        ref_def(&ref, &out[n++]);
+        share--;
+        if (n >= max)
+          return n;
+      }
+      if (!opts || !share)
+        continue;
+      int gi = 0;
+      const cJSON *g;
+      cJSON_ArrayForEach(g, opts) {
+        if (!cJSON_IsString(g) || !*g->valuestring)
+          continue;
+        if (++gi > share || gi > LIVE_GENRES)
+          break;
+        char ex[200];
+        if (addon_cat_extra_with(cat, "genre", g->valuestring, ex, sizeof ex) < 0)
+          break;
+        snprintf(title, sizeof title, "%s · %s", g->valuestring, js_str(cat, "name", T("Live TV")));
+        ref_def(&ref, &out[n]);
+        copy_str(out[n].extra, sizeof out[n].extra, ex);
+        snprintf(out[n].key, sizeof out[n].key, "a%d_%d_g%d", ai, ci, gi);
+        def_url(&out[n]);
+        if (++n >= max)
+          return n;
+      }
     }
   }
   return n;
@@ -1226,20 +1338,35 @@ int sb_live_search_available(void) {
 }
 
 /* ---- pictures ------------------------------------------------------------------------------ */
+/* The picture sizes asked for: the big ones where the device can afford them. A desktop always (its screen is bigger
+   and finer than a TV's share of it); a webOS TV with the memory the Home billboard asks for (board.c bill_hi: over 2.5
+   GB). The pictures are decoded at the size they are drawn whatever the source's, so this costs the network, the disk
+   cache and a little decoding time, not the picture memory. Any other TV keeps the small sizes. */
+int sb_img_hiq(void) {
+#if SB_IMG_HIQ
+  return 1;
+#elif SB_WEBOS
+  static int v = -1;
+  if (v < 0)
+    v = plat_mem_total_mb() > 2560;
+  return v;
+#else
+  return 0;
+#endif
+}
 const char *sb_poster_of(const Item *it, char *buf, size_t cap) {
   if (it->poster[0]) {
     copy_str(buf, cap, it->poster);
-#if SB_IMG_HIQ /* a desktop: the big size, 780 px of metahub's, TMDB's 500 */
-    if (find_in(buf, "images.metahub.space/poster/")) {
-      replace_in(buf, cap, "/poster/small/", "/poster/large/");
-      replace_in(buf, cap, "/poster/medium/", "/poster/large/");
-    } else if (find_in(buf, "image.tmdb.org/t/p/")) {
-      const char *k[] = { "/t/p/w92/", "/t/p/w154/", "/t/p/w185/", "/t/p/w342/", "/t/p/w780/", "/t/p/original/" };
-      for (int i = 0; i < 6; i++)
-        replace_in(buf, cap, k[i], "/t/p/w500/");
-    }
-#else
-    if (find_in(buf, "images.metahub.space/poster/")) {
+    if (sb_img_hiq()) { /* the big size: 780 px of metahub's, TMDB's 500 */
+      if (find_in(buf, "images.metahub.space/poster/")) {
+        replace_in(buf, cap, "/poster/small/", "/poster/large/");
+        replace_in(buf, cap, "/poster/medium/", "/poster/large/");
+      } else if (find_in(buf, "image.tmdb.org/t/p/")) {
+        const char *k[] = { "/t/p/w92/", "/t/p/w154/", "/t/p/w185/", "/t/p/w342/", "/t/p/w780/", "/t/p/original/" };
+        for (int i = 0; i < 6; i++)
+          replace_in(buf, cap, k[i], "/t/p/w500/");
+      }
+    } else if (find_in(buf, "images.metahub.space/poster/")) {
       replace_in(buf, cap, "/poster/small/", "/poster/medium/");
       replace_in(buf, cap, "/poster/large/", "/poster/medium/"); /* small is WebP; medium is JPEG */
     } else if (find_in(buf, "image.tmdb.org/t/p/")) {
@@ -1247,7 +1374,6 @@ const char *sb_poster_of(const Item *it, char *buf, size_t cap) {
       for (int i = 0; i < 4; i++)
         replace_in(buf, cap, k[i], "/t/p/w342/");
     }
-#endif
     return buf;
   }
   if (sb_is_imdb(it->id)) {
@@ -1279,21 +1405,20 @@ const char *sb_bg_small(const Item *it, char *buf, size_t cap) {
     return buf;
   }
   bg_of(it, buf, cap);
-/* a desktop: the cards (Continue Watching, rows of stills) are 350 px wide and more on a fine screen: the 1280 px
-   picture of live.metahub (a tenth of a megabyte) and TMDB's 780 */
-#if SB_IMG_HIQ
-  if (find_in(buf, "images.metahub.space/background/")) {
-    const char *k[] = { "/background/small/", "/background/large/", "/background/medium/" };
-    for (int i = 0; i < 3; i++)
-      replace_in(buf, cap, k[i], "/background/medium/");
-    replace_in(buf, cap, "//images.metahub.space/background/medium/", "//live.metahub.space/background/medium/");
-  } else if (find_in(buf, "image.tmdb.org/t/p/")) {
-    const char *k[] = { "/t/p/w300/", "/t/p/w500/", "/t/p/w1280/", "/t/p/original/" };
-    for (int i = 0; i < 4; i++)
-      replace_in(buf, cap, k[i], "/t/p/w780/");
-  }
-#else
-  if (find_in(buf, "images.metahub.space/background/")) {
+  /* the big size: the cards (Continue Watching, rows of stills) are 350 px wide and more on a fine screen: the 1280 px
+     picture of live.metahub (a tenth of a megabyte) and TMDB's 780 */
+  if (sb_img_hiq()) {
+    if (find_in(buf, "images.metahub.space/background/")) {
+      const char *k[] = { "/background/small/", "/background/large/", "/background/medium/" };
+      for (int i = 0; i < 3; i++)
+        replace_in(buf, cap, k[i], "/background/medium/");
+      replace_in(buf, cap, "//images.metahub.space/background/medium/", "//live.metahub.space/background/medium/");
+    } else if (find_in(buf, "image.tmdb.org/t/p/")) {
+      const char *k[] = { "/t/p/w300/", "/t/p/w500/", "/t/p/w1280/", "/t/p/original/" };
+      for (int i = 0; i < 4; i++)
+        replace_in(buf, cap, k[i], "/t/p/w780/");
+    }
+  } else if (find_in(buf, "images.metahub.space/background/")) {
     const char *k[] = { "/background/medium/", "/background/large/" };
     for (int i = 0; i < 2; i++)
       replace_in(buf, cap, k[i], "/background/small/");
@@ -1302,7 +1427,6 @@ const char *sb_bg_small(const Item *it, char *buf, size_t cap) {
     for (int i = 0; i < 4; i++)
       replace_in(buf, cap, k[i], "/t/p/w300/");
   }
-#endif
   return buf;
 }
 const char *sb_bg_mid(const Item *it, char *buf, size_t cap) {
@@ -1468,6 +1592,7 @@ static double meta_age(const char *type, const char *id) {
 }
 static void meta_put(const char *k, cJSON *m, double age) {
   metaVer++;
+  audiolang_alias(js_str(m, "id", ""), js_str(m, "imdb_id", "")); /* (Force original language for a Kitsu or MAL id) */
   int slot = 0, same = -1;
   unsigned old = 0xffffffffu;
   for (int i = 0; i < 40; i++) {

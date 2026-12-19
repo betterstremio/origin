@@ -24,12 +24,15 @@ import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.Renderer;
 import androidx.media3.exoplayer.analytics.AnalyticsListener;
+import androidx.media3.exoplayer.audio.AudioSink;
+import androidx.media3.exoplayer.audio.ForwardingAudioSink;
 import androidx.media3.exoplayer.mediacodec.MediaCodecInfo;
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector;
 import androidx.media3.exoplayer.mediacodec.MediaCodecUtil;
 import androidx.media3.exoplayer.video.MediaCodecVideoRenderer;
 import androidx.media3.exoplayer.video.VideoRendererEventListener;
 
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -55,6 +58,31 @@ final class SbVideo {
                 if (out.get(i).getClass() == MediaCodecVideoRenderer.class)
                     out.set(i, new Video(c, getCodecAdapterFactory(), sel, joinMs, fallback, h, l, MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY));
         }
+        @Nullable @Override protected AudioSink buildAudioSink(@NonNull Context c, boolean floatOut, boolean trackParams) {
+            AudioSink s = super.buildAudioSink(c, floatOut, trackParams);
+            return s != null ? new Sound(s) : null;
+        }
+    }
+
+    /* #373: once SbPlayer.passthroughOff is set, a format this device has a decoder for is answered as one the sink can't take
+       as it is, so Media3 decodes it here instead of passing it to the TV (in 1.5.0 that choice is made only through
+       supportsFormat; getFormatSupport is asked about PCM float). A format with no decoder here still passes through. */
+    static final class Sound extends ForwardingAudioSink {
+        long firstUs = C.TIME_UNSET;   // the frozen-sound test: the first sound since the sink was flushed
+        Sound(AudioSink s) { super(s); }
+        @Override public boolean supportsFormat(@NonNull Format f) { return !SbPlayer.decodeHere(f) && super.supportsFormat(f); }
+        @Override public int getFormatSupport(@NonNull Format f) { return SbPlayer.decodeHere(f) ? SINK_FORMAT_UNSUPPORTED : super.getFormatSupport(f); }
+        // dev builds with SB_TEST_FROZEN_SOUND: acts like that TV until the switch. After 2 s of sound the sink takes no more,
+        // so its clock stops where the sound written ends: READY, playing, the position still
+        @Override public boolean handleBuffer(@NonNull ByteBuffer b, long us, int n) throws InitializationException, WriteException {
+            if (SbPlayer.testFrozenSound && !SbPlayer.passthroughOff) {
+                if (firstUs == C.TIME_UNSET) firstUs = us;
+                else if (us - firstUs > 2_000_000) return false;
+            }
+            return super.handleBuffer(b, us, n);
+        }
+        @Override public void flush() { firstUs = C.TIME_UNSET; super.flush(); }
+        @Override public void reset() { firstUs = C.TIME_UNSET; super.reset(); }
     }
 
     static final class Video extends MediaCodecVideoRenderer {

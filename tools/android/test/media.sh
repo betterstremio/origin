@@ -2,7 +2,7 @@
 # Test media for tools/android/test/run.py, made once in $AB/testmedia (Linux or WSL, needs ffmpeg and python3-libtorrent):
 #   clip.mp4  90 s, 1280x720 H.264 (moving test pattern, bright: a screenshot shows whether the picture is on screen) + AAC stereo
 #   clip.mkv  the same picture, two audio tracks (AAC English, AC3 5.1 French) and English subtitles (SRT)
-#   hls/      the clip as HLS
+#   hls/ and dash/   the clip as HLS and MPEG-DASH
 #   clip.torrent  clip.mkv as a torrent (its info hash in clip.ih), for the P2P test's own seeder
 set -euo pipefail
 AB="${AB:-$HOME/abuild}"; M="$AB/testmedia"; mkdir -p "$M"
@@ -24,6 +24,9 @@ if [ ! -f clip-eac3.mkv ]; then   # the sound only as E-AC-3 (Dolby Digital Plus
 fi
 if [ ! -f hls/master.m3u8 ]; then
   mkdir -p hls; ffmpeg -loglevel error -y -i clip.mp4 -c copy -f hls -hls_time 4 -hls_playlist_type vod -hls_segment_filename 'hls/seg%03d.ts' hls/master.m3u8
+fi
+if [ ! -f dash/master.mpd ]; then
+  mkdir -p dash; ffmpeg -loglevel error -y -i clip.mp4 -c copy -f dash dash/master.mpd
 fi
 if [ ! -f clip.torrent ]; then
   python3 - <<'PY'

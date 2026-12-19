@@ -2,6 +2,7 @@
    tools/build.sh includes this file in every source file. */
 #ifndef SB_TARGET_H
 #define SB_TARGET_H
+#define SB_SEEK_PREVIEW 1
 #define SB_PKG_KIND "_arm.ipk"
 #ifdef __APPLE__
 #define SB_DL_SUFFIX ".dylib"

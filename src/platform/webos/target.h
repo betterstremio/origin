@@ -2,6 +2,7 @@
    tools/build.sh includes this file in every source file. */
 #ifndef SB_TARGET_H
 #define SB_TARGET_H
+#define SB_SEEK_PREVIEW 1
 #define SB_PKG_KIND "_arm.ipk"
 #define SB_MIGRATE_WEBOS 1 /* first run: import the old app id's data (core/migrate.c) */
 #define SB_DL_SUFFIX ".so"
