@@ -145,7 +145,8 @@ static int mirror_pick(const cJSON *it) {
     return 0;
   if (cJSON_IsString(it))
     return it->valuestring && strlen(it->valuestring) <= MIRROR_STR_MAX;
-  return !strcmp(it->string, "user") && cJSON_IsObject(it); /* (the account's name and e-mail) */
+  /* (the account's name and e-mail; the Kids lock, so that a folder the system empties does not end Kids mode) */
+  return (!strcmp(it->string, "user") || !strcmp(it->string, "deviceKidsLock")) && cJSON_IsObject(it);
 }
 static void mirror_failed(void) { /* the snapshot could not be made or kept: the copy kept so far stays, the next flush tries again */
   mirrorFail = 1;
