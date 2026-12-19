@@ -153,13 +153,13 @@ static int load(PL *L) {
   cache_key(L, key, sizeof key);
   size_t len = 0;
   unsigned char *t = cache_read(key, 0, &len);
-  if (!t)
-    return 0;
-  if (iptv_parse((const char *)t, len, L->id, &L->data) > 0) {
+  if (t && iptv_parse((const char *)t, len, L->id, &L->data) > 0) {
     L->loaded = 1;
     L->shape = shape_of(&L->data);
   }
   free(t);
+  if (!L->loaded && !L->busy)
+    L->nextTry = 0; /* (its kept copy is gone, the cache emptied: fetched again now, not 12 hours after the last time) */
   return L->loaded;
 }
 
