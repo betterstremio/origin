@@ -8,6 +8,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"; cd "$ROOT"
 export OUT="${OUT:-$ROOT/build}"; mkdir -p "$OUT"
 TESTS="addons androidkeys androidmem appleloc audiolang best/early.sh best/first.sh best/lang.sh best/rank.sh collections contain convstat eptag fuzz gfxnest holdboost httpkeys i18n imgpolicy instantseek lanstream layout loadwatch logseal mkvidx netcap netproto nowplaying nuvio rdpar recs reltime seek stallwatch statemirror statewrite stprof streamid subs swipe textcase tizen-alt tizen-load touchmirror updinst upnext usbmnt webos-load"
 failed=""
+TESTS="$TESTS trailerloc"
 for t in $TESTS; do
   case " ${SKIP:-} " in *" $t "*) echo "== $t: skipped"; continue;; esac
   s="tests/$t/run.sh"; case "$t" in */*.sh) s="tests/$t";; esac

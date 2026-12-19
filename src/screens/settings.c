@@ -204,7 +204,8 @@ static int language_offered(const Setting *o, const char *code) { /* Sources onl
   return strlen(canon) == 3 && best_lang_known(canon);
 }
 static int is_track_language(const Setting *o) {
-  return !strcmp(o->k, "subsLang") || !strcmp(o->k, "defaultAudioTrack") || is_lang_filter(o);
+  return !strcmp(o->k, "subsLang") || !strcmp(o->k, "defaultAudioTrack") || !strcmp(o->k, "trailerLang") ||
+         is_lang_filter(o);
 }
 static int filter_language_selected(const Setting *o, const char *code) {
   const cJSON *list = store_node(filter_list_key(o)), *entry;
@@ -222,7 +223,9 @@ static int choice_selected(const Setting *o, int i, const char *value) {
   if (is_lang_filter(o) && !strcmp(value, "custom"))
     return filter_language_selected(o, code);
   return code != searchLanguages && code != allLanguages &&
-         (!strcmp(code, value) || (is_track_language(o) && subs_lang_match(code, value)));
+         (!strcmp(code, value) ||
+          (is_track_language(o) && strcmp(o->k, "trailerLang") && /* (Spanish and Spanish (Spain) are two choices) */
+           subs_lang_match(code, value)));
 }
 static int contains_folded(const char *text, const char *query) {
   for (; *text; text++) {
@@ -307,6 +310,28 @@ static const Opt DVPM[] = {
 static const Opt BESTM[] = {
   { "best", "My preferences" }, { "first", "First in the addon's list" }
 }; /* Pick: the app's own ranking by the preferences, or the first stream of the first addon (the addons sort and filter) */
+/* (the picker also finds any other language of the catalog, as for the Audio language) */
+static const Opt TRAILL[] = { { "auto", "Same as audio language" },
+                              { "eng", "English" },
+                              { "ara", "Arabic" },
+                              { "fre", "French" },
+                              { "spa", "Spanish" },
+                              { "es-ES", "Spanish (Spain)" },
+                              { "ger", "German" },
+                              { "ita", "Italian" },
+                              { "por", "Portuguese" },
+                              { "pob", "Portuguese (Brazil)" },
+                              { "rus", "Russian" },
+                              { "tur", "Turkish" },
+                              { "pol", "Polish" },
+                              { "dut", "Dutch" },
+                              { "swe", "Swedish" },
+                              { "heb", "Hebrew" },
+                              { "hin", "Hindi" },
+                              { "jpn", "Japanese" },
+                              { "kor", "Korean" },
+                              { "chi", "Chinese" } }; /* Trailer language: TMDB's trailers in these (trailer.c) */
+static Setting trailBase; /* its row: not in playBase, whose size another row changes too */
 static const Opt RESO[] = { { "auto", "Best this TV can show" }, { "2160", "4K" }, { "1080", "1080p" }, { "720", "720p" } };
 static const Opt STYPEO[] = {
   { "both", "Debrid, Direct, P2P" },         { "direct", "Direct, Debrid, P2P" },
@@ -1196,6 +1221,7 @@ static void play_layout(void) {
   }
   if (on)
     playS[n++] = playBase[6];
+  playS[n++] = trailBase; /* the manual Trailer button too, so it stays when the previews are off */
   const TvCaps *tc = best_caps();
   if (tc && tc->dv) {
     if (!best_dv_prefer())
@@ -1395,6 +1421,9 @@ static void build(void) {
         "they are",
         DVPM, 2, "auto");
   set_s(&playBase[6], "bgTrailerVol", "Volume", "The sound comes up softly to this level", SVOL, 10, "70");
+  set_s(&trailBase, "trailerLang", "Trailer language",
+        "Trailers and previews play in this language when one exists, and in English when not", TRAILL,
+        sizeof TRAILL / sizeof *TRAILL, "auto");
   playBase[6].sub = 1; /* (shown right under the trailers while they are on: play_layout; drawn as theirs, set in) */
   usb_row();
   set_s(&subsS[0], "subsProvider", "Preferred subtitle add-on",

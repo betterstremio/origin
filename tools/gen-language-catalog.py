@@ -31,9 +31,12 @@ def main():
     names = cldr["main"]["en"]["localeDisplayNames"]["languages"]
     registry = list(registry_records(args.iana_registry.read_text(encoding="utf-8")))
     aliases = {}
+    iso2 = {}
     for line in args.iso_639_2.read_text(encoding="utf-8-sig").splitlines():
         bibliographic, terminology, short, *_ = line.split("|")
         aliases.update((code, bibliographic) for code in (terminology, short) if code)
+        if short:
+            iso2[bibliographic] = short
 
     languages = {}
     for record in registry:
@@ -51,6 +54,7 @@ def main():
 
     # OpenSubtitles and existing preferences use this code for Brazilian Portuguese.
     languages["pob"] = names["pt-BR"]
+    iso2["pob"] = "pt"  # the two-letter code TMDB and YouTube know it by
     ordered = sorted(languages.items(), key=lambda entry: (entry[1].casefold(), entry[0]))
     indices = {code: i for i, (code, _) in enumerate(ordered)}
     output = [
@@ -68,6 +72,10 @@ def main():
         canonical = aliases.get(code, code)
         if canonical in indices:
             output.append(f'  {{ "{code}", {indices[canonical]} }},')
+    output.append("};")
+    # The ISO 639-1 code of the languages that have one (trailer language lookups ask TMDB with it).
+    output.append("static const LanguageIso2 LANG_ISO2[] = {")
+    output.extend(f'  {{ "{code}", "{short}" }},' for code, short in sorted(iso2.items()) if code in languages)
     output.append("};")
     destination = Path(__file__).resolve().parents[1] / "src/core/language_catalog_data.h"
     destination.write_text("\n".join(output) + "\n", encoding="utf-8", newline="\n")

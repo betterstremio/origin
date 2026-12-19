@@ -28,6 +28,7 @@ const char *subs_lang_option(int i, const char **name); /* index below count, bo
 const char *subs_lang_canon(const char *code, char *out, size_t cap);
 const char *subs_lang_fallback(const char *wanted);
 int subs_lang_match(const char *a, const char *b);
+const char *subs_lang_iso2(const char *code); /* the two-letter code (es, uk, pt for pob); NULL when it has none */
 const char *subs_lang_name(const char *code); /* a track's language (eng / en / en-US) in English; NULL when unknown */
 const char *subs_sub_name(
     const char *code); /* an OpenSubtitles entry's name (its own codes too: spl, pob, ze...); NULL when unknown */
