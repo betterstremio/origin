@@ -36,7 +36,7 @@ final class SbPassthroughTrack extends AudioTrack {
     };
 
     private static final int MAX_LOGS = 6;   // a track that keeps going back must not fill the log
-    private final SbHeadCount count = new SbHeadCount();
+    private SbHeadCount count = new SbHeadCount();
     private int logs;
 
     private SbPassthroughTrack(android.media.AudioAttributes a, AudioFormat f, int bufferBytes, int sessionId) {
@@ -52,6 +52,12 @@ final class SbPassthroughTrack extends AudioTrack {
     }
 
     @Override public int getPlaybackHeadPosition() { return (int) position(); }
+
+    // a flush starts the track's count again at zero, and so the player's (AudioTrackAudioOutput.flush resets its tracker)
+    @Override public void flush() {
+        super.flush();
+        synchronized (this) { count = new SbHeadCount(); }
+    }
 
     // a timestamp counts frames in the same way as the head position: moved by the same baseline and offset
     @Override public boolean getTimestamp(AudioTimestamp ts) {
