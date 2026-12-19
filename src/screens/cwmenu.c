@@ -18,6 +18,7 @@
 #include "core/i18n.h"
 #include "core/json.h"
 #include "core/trailer.h"
+#include "core/tmcol.h"
 #include "ui/gfx.h"
 #include "ui/glass.h"
 #include "ui/img.h"
@@ -682,6 +683,8 @@ void cwmenu_fx_lib(int added, const Item *it) {
     sb_poster_of(it, FX.poster, sizeof FX.poster);
 }
 void cwmenu_show(const Item *it) {
+  if (tmcol_is(it))
+    return; /* a collection card is no title: nothing to play, save or mark */
   float fx, fy, fw, fh, fr;
   int held = hold_trace_rect(&fx, &fy, &fw, &fh, &fr);
   if (it->ep) {

@@ -15,6 +15,7 @@
 #include "core/hit.h"
 #include "core/httpd.h"
 #include "core/tmdb.h"
+#include "core/tmcol.h"
 #include "ui/qr.h"
 #include "core/net.h"
 #include "core/store.h"
@@ -70,7 +71,8 @@ static struct {
   char sug[6][128];
   int nsug;
   int loading, final;
-  ItemList top, cat[NCAT];
+  ItemList top, cat[NCAT], col; /* IMDb's, the catalogs', and the TMDB collections whose name fits (cards, first) */
+  int colDone;
   int topDone, ncat, catDone[NCAT], topFail, catFail[NCAT], allFailed;
   double liveAt, catAt;
   int livePending, catPending;
@@ -90,7 +92,7 @@ static struct {
   double qrAt, typedAt;
   int seq, seqKnown, phone; /* typing on the phone */
   char pu[SMAX][512]; /* each result's poster address, resolved when the results change */
-  unsigned reqSug,
+  unsigned reqSug, reqCol,
       reqCat[NCAT]; /* the requests out for the query asked (dropped from their queues when a newer one is asked) */
   char askedQ[48]; /* the query those answers are for */
   int catGone; /* its catalogs were asked (until then it is not whole) */
@@ -284,6 +286,9 @@ static void cancel_asked(void) {
   if (S.reqSug)
     net_cancel_queued(S.reqSug);
   S.reqSug = 0;
+  if (S.reqCol)
+    net_cancel_queued(S.reqCol);
+  S.reqCol = 0;
   for (int c = 0; c < S.ncat && c < NCAT; c++) {
     if (S.reqCat[c])
       net_cancel_queued(S.reqCat[c]);
@@ -294,6 +299,7 @@ static void drop_asked(void) { /* nothing asked or answered stays: its token is 
   cancel_asked();
   S.tok++;
   itemlist_clear(&S.top);
+  itemlist_clear(&S.col);
   for (int c = 0; c < S.ncat; c++)
     itemlist_clear(&S.cat[c]);
   S.ncat = 0;
@@ -316,6 +322,7 @@ static int from_memory(void) {
   S.nsug = m->nsug;
   snprintf(S.askedQ, sizeof S.askedQ, "%s", S.q);
   S.topDone = 1;
+  S.colDone = 1;
   S.topFail = 0;
   S.allFailed = 0;
   S.final = 1;
@@ -565,15 +572,17 @@ static int notice_item(const Item *it) {
 static void merge(void) {
   Item *out = calloc(SMAX, sizeof(Item));
   int n = 0;
-#define ADD(it)                          \
-  do {                                   \
-    int dup = notice_item(it);           \
-    for (int d = 0; d < n; d++)          \
-      if (same_title(&out[d], (it)))     \
-        dup = 1;                         \
-    if (!dup && (it)->id[0] && n < SMAX) \
-      out[n++] = *(it);                  \
+#define ADD(it)                                  \
+  do {                                           \
+    int dup = !tmcol_is(it) && notice_item(it);  \
+    for (int d = 0; d < n; d++)                  \
+      if (same_title(&out[d], (it)))             \
+        dup = 1;                                 \
+    if (!dup && (it)->id[0] && n < SMAX)         \
+      out[n++] = *(it);                          \
   } while (0)
+  for (int i = 0; i < S.col.n && n < SMAX; i++)
+    ADD(&S.col.items[i]); /* a collection card goes first; the titles stay as they were */
   for (int i = 0; i < S.top.n && n < SMAX; i++)
     ADD(&S.top.items[i]);
   for (int j = 0; j < 40 && n < SMAX; j++)
@@ -619,7 +628,8 @@ static void merge(void) {
         "[search] took: imdb %d ms, first results %d ms, %d catalogs asked at %d ms, %d empty or failed, slowest %d ms (catalog %d), %d results (%d MB device)\n",
         S.tImdb, S.tFirst, S.ncat, S.tCats, S.nEmpty, S.tSlow, S.slowC, n, plat_mem_total_mb());
   }
-  if (mine && all && !S.topFail)
+  /* (the collections are an extra: kept once they answered, never waited for) */
+  if (mine && all && S.colDone && !S.topFail)
     smem_put(S.q, &S.items);
   int failed = all && S.topFail;
   for (int c = 0; c < S.ncat; c++)
@@ -657,6 +667,21 @@ static void on_sug(ItemList *l, char names[6][128], int nn, void *ud) {
   SSTAT("imdb %s, %d titles", S.topFail ? "failed" : "answered", S.top.n);
   S.tImdb = (int)((app_now() - qAt) * 1000);
   S.topDone = 1;
+  merge();
+}
+/* the collections: a failed or empty answer leaves the results as they are (an extra, never an error) */
+static void on_col(ItemList *l, void *ud) {
+  if ((unsigned)(uintptr_t)ud != S.tok) {
+    itemlist_free(l);
+    return;
+  }
+  itemlist_clear(&S.col);
+  if (l) {
+    S.col = *l;
+    free(l);
+  }
+  SSTAT("tmdb collections answered, %d", S.col.n);
+  S.colDone = 1;
   merge();
 }
 /* a catalog's answer: the query's token above, the catalog's place in the low 5 bits */
@@ -728,6 +753,8 @@ static void live(void) {
   S.topDone = 0;
   S.topFail = 0;
   S.allFailed = 0;
+  S.colDone = 1;
+  itemlist_clear(&S.col);
   for (int c = 0; c < S.ncat; c++) {
     S.catDone[c] = 0;
     S.catFail[c] = 0;
@@ -753,6 +780,12 @@ static void live(void) {
   } else {
     SSTAT("asked imdb for \"%s\"", p);
     S.reqSug = sb_suggest(p, on_sug, (void *)(uintptr_t)S.tok);
+    /* the collections whose name fits, asked with the same pause as IMDb (not on a phone or tablet: their page is
+       the TV's grid, which has no touch layout) */
+    if (tmdb_has_key() && !form_touch()) {
+      S.reqCol = tmcol_search(p, i18n_lang(), on_col, (void *)(uintptr_t)S.tok);
+      S.colDone = S.reqCol == 0;
+    }
   }
   S.catAt = qAt + CAT_PAUSE;
   S.catPending = 1; /* (cat_go at once when the query came whole: a suggestion, the phone, Enter) */
@@ -1456,6 +1489,8 @@ static void draw(void) {
           ph_surface(x, y, tw, th, 16);
         ph_picture(t, x, y, tw, th, 16, WHITE_A(255));
       }
+      if (tmcol_is(it))
+        card_ep_badge(T("Collection"), x, y, tw, 1);
       if (pass && hp > 0)
         hold_trace_draw(x, y, tw, th, 16, ease_apply(EASE_IN_OUT, hp));
       lift_end(lk, x, y, tw, th, 16);

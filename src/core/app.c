@@ -11,6 +11,8 @@
 #include "ui/widgets.h"
 #include "ui/sound.h"
 #include "screens/revpanel.h"
+#include "screens/catgrid.h"
+#include "core/tmcol.h"
 #include "ui/glass.h"
 #include "screens/welcome.h"
 #include "ui/gfx.h"
@@ -1862,6 +1864,16 @@ void app_open_external(const char *url, const char *name) {
   qrcard_show(&o);
 }
 void app_open_item(const Item *it) {
+  if (tmcol_is(it)) { /* Search's collection card: a page of its films, each of which opens as any title */
+    CatParams cp;
+    memset(&cp, 0, sizeof cp);
+    cp.tmdbCol = tmcol_tmdb_id(it);
+    if (cp.tmdbCol) {
+      snprintf(cp.title, sizeof cp.title, "%s", it->name);
+      app_go(SCR_CAT, &cp, 0);
+    }
+    return;
+  }
   if (it->cw && !it->up) {
     Stream st;
     if (sb_resume_stream(it->id, it->videoId, &st)) {
