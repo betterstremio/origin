@@ -592,6 +592,7 @@ static struct {
   const char *res;
   char infoKey[256];
   int pausedShown;
+  int pausedIdle; /* paused and untouched for a while: the controls and the dim are gone, the film stays paused */
   double pausedAt;
   /* P2P streams: resolved by the engine first; the file's own subtitles and chapters from the stream itself */
   int isP2p, resolving;
@@ -3792,6 +3793,8 @@ static int btn_index(const char *id) {
 static void arm_hide(void) {
   P.hideAt = now_() + 5;
 }
+/* a paused film keeps its controls three seconds longer than a playing one, then they clear off the picture */
+#define PAUSED_HIDE_EXTRA 3
 static void chips_in(void);
 static void show_osd(int keepFocus) {
   if (P.locked)
@@ -3806,6 +3809,7 @@ static void show_osd(int keepFocus) {
   int was = P.osd;
   P.skm = 0;
   P.osd = 1;
+  P.pausedIdle = 0; /* any input brings the controls (and the paused dim) back */
   arm_hide();
   if (!was)
     chips_in(); /* the info chips come in again, one after the other */
@@ -7652,7 +7656,8 @@ static void pg_ask(void) {
 /* the page's classes, as targets: each motion goes there with the duration, curve and delay the page gives that state
  */
 static void css(void) {
-  int tr = P.mode == 2 && P.tray.kind > 0, ss = P.ssOn, osd = P.osd && !ss, pz = P.pausedShown, skm = P.skm && !osd;
+  int tr = P.mode == 2 && P.tray.kind > 0, ss = P.ssOn, osd = P.osd && !ss, pz = P.pausedShown && !P.pausedIdle,
+      skm = P.skm && !osd;
   if (osd && !tr) {
     mo_to(&P.ttlA, 1, .42f, C_OUT, 0);
     mo_to(&P.ttlX, 0, .42f, C_OUT, 0);
@@ -8170,6 +8175,7 @@ void player_tick(float dt) {
     } else if (!pz) {
       P.pausedAt = 0;
       P.pausedShown = 0;
+      P.pausedIdle = 0;
     }
     if (!video_settling())
       P.seekLast = -1;
@@ -8185,7 +8191,12 @@ void player_tick(float dt) {
       P.skOn = 0;
       P.skm = 0;
     }
-    if (P.mode == 1 && now_() >= P.hideAt && !paused() && P.seekT < 0 && !P.menu && !P.scrub) {
+    /* a paused film's controls leave too, so the text in the picture can be read (#363): the dim and the "Paused" label
+     * go with them; the film stays paused and any key or touch brings them back */
+    if (P.mode == 1 && now_() >= P.hideAt + (paused() ? PAUSED_HIDE_EXTRA : 0) && P.seekT < 0 && !P.menu &&
+        !P.scrub) {
+      if (paused())
+        P.pausedIdle = 1;
       hide_osd();
       if (SB_WEBOS)
         app_pointer_rest();
