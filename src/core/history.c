@@ -289,6 +289,7 @@ typedef struct Pending {
   char scope[192]; /* empty while the original profile is active */
   cJSON *fresh; /* the rotated grant, kept until it is saved: the old token is already spent */
   int tries;
+  unsigned back, asked; /* times the profile came back; that count when the last write was asked */
   char payload[8][320];
   int count, service;
 } Pending;
@@ -298,11 +299,14 @@ static Pending *refreshes;
 static void switched(const char *from, const char *to) {
   history_cancel();
   for (Pending *p = refreshes; p; p = p->next) {
+    const cJSON *now = store_node(GRANT);
     if (*p->scope) {
-      if (!strcmp(p->scope, to))
+      if (!strcmp(p->scope, to)) {
         p->scope[0] = 0;
-    } else if (from && cJSON_Compare(p->owner, store_node(GRANT), 1))
-      snprintf(p->scope, sizeof p->scope, "%s", from);
+        p->back++;
+      }
+    } else if (from && now && (cJSON_Compare(p->owner, now, 1) || (p->fresh && cJSON_Compare(p->fresh, now, 1))))
+      snprintf(p->scope, sizeof p->scope, "%s", from); /* (the new grant, if its file was written before it was read) */
   }
 }
 
@@ -342,15 +346,27 @@ static void save_active(Pending *p) {
   send_queued(p);
 }
 
+static void refresh_saved(int result, void *ud);
+static int ask_write(Pending *p, int delayMs) {
+  p->asked = p->back;
+  return store_scope_replace_later(p->scope, GRANT, p->owner, p->fresh, delayMs, refresh_saved, p);
+}
+
 static void refresh_saved(int result, void *ud) {
   Pending *p = ud;
   if (!*p->scope) /* (the profile became the active one while the answer was out) */
     save_active(p);
-  else if (result == STORE_SCOPE_RETRY) {
+  else if (p->asked != p->back) {
+    /* The profile came back and was set aside again meanwhile: setting it aside wrote its file again, after or before
+       this write. Ask again; a file that already holds the new grant is answered as saved. */
+    if (ask_write(p, 0))
+      return;
+    toast(T("Reconnect watch history in Settings"), 3500, NULL);
+  } else if (result == STORE_SCOPE_RETRY) {
     /* The token Trakt sent is the only one now: keep it, with what waits for it, and write again. */
     unsigned wait = 2000u << (p->tries < 5 ? p->tries : 5);
     p->tries++;
-    if (store_scope_replace_later(p->scope, GRANT, p->owner, p->fresh, (int)wait, refresh_saved, p))
+    if (ask_write(p, (int)wait))
       return;
     toast(T("Reconnect watch history in Settings"), 3500, NULL);
   } else if (result == STORE_SCOPE_SAVED)
@@ -370,7 +386,7 @@ static void renewed(int status, const unsigned char *body, size_t len, void *ud)
   net_json_free(j);
   if (p->fresh && *p->scope) {
     /* Another profile is in use: the writer thread owns the update and the answer comes back to refresh_saved(). */
-    if (store_scope_replace_later(p->scope, GRANT, p->owner, p->fresh, 0, refresh_saved, p))
+    if (ask_write(p, 0))
       return;
     toast(T("Reconnect watch history in Settings"), 3500, NULL);
   } else if (p->fresh)

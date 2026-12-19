@@ -911,7 +911,10 @@ static int scope_replace_once(const char *scope, const char *key, const cJSON *e
   cJSON *obj = data ? cJSON_Parse(data) : NULL;
   free(data);
   int result = !data && !missing ? STORE_SCOPE_RETRY : STORE_SCOPE_STALE;
-  if (obj && cJSON_Compare(cJSON_GetObjectItemCaseSensitive(obj, key), expected, 1)) {
+  const cJSON *held = obj ? cJSON_GetObjectItemCaseSensitive(obj, key) : NULL;
+  if (held && cJSON_Compare(held, replacement, 1))
+    result = STORE_SCOPE_SAVED; /* (asked again after the file was written with it) */
+  else if (obj && cJSON_Compare(held, expected, 1)) {
     cJSON *copy = cJSON_Duplicate(replacement, 1);
     char *json = NULL;
     result = STORE_SCOPE_RETRY;
@@ -990,7 +993,7 @@ static void replace_start(ScopeReplace *r) {
   pthread_mutex_lock(&scopeMu);
   replaceBusy--;
   pthread_mutex_unlock(&scopeMu);
-  r->result = scope_replace_once(r->scope, r->key, r->expected, r->replacement);
+  replace_work(r);
   replace_answer(r);
 }
 int store_scope_replace_later(const char *scope, const char *key, const cJSON *expected, const cJSON *replacement,
