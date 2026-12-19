@@ -6,6 +6,7 @@
    never waits for it. Every call into mpv from here is asynchronous: the drawing thread never waits on mpv. What mpv
    knows arrives as events and observed properties, read once a frame in video_pump. */
 #include "core/video.h"
+#include "core/logurl.h"
 #include "ui/gfx.h"
 #include "platform/plat.h"
 #include "platform/mem.h"
@@ -393,7 +394,8 @@ static void start_load(const char *u, double at) {
   S.paused = pauseWanted;
   loadAt = SDL_GetTicks();
   snprintf(url, sizeof url, "%s", u);
-  fprintf(stderr, "[video] load %.200s%s\n", u, at > 0 ? " (from a position)" : "");
+  char logHost[160];
+  fprintf(stderr, "[video] load %s%s\n", log_url(u, logHost, sizeof logHost), at > 0 ? " (from a position)" : "");
   if (!ready()) {
     snprintf(pendingUrl, sizeof pendingUrl, "%s", u);
     pendingAt = at;
@@ -894,7 +896,7 @@ static void log_mpv(const mpv_event_log_message *message) {
   } else {
     prefix[0] = text[0] = 0;
   }
-  fprintf(stderr, "[mpv] %s: %s", message->prefix, message->text);
+  fprintf(stderr, "[mpv] %s: %s", message->prefix, log_player_message(message->text));
 }
 
 void video_pump(void) {

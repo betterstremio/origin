@@ -161,7 +161,7 @@ From 3.0.0 the app id is `io.github.betterstremio.origin`. Origin and Stremio Or
 - Origin only imports from its own older versions. It never reads or changes Stremio Origin's data.
 
 ## What it does
-**Tabs:** Search, Home, Shows, Movies, Anime, Catalogue, Live TV and My List across the top, with your profile picture on the left. Settings > Tabs turns Shows, Movies, Anime, Catalogue and Live TV on or off. Anime and Live TV start off, and Live TV shows only when an addon has a live catalogue. Phones show them as chips under the top bar, tablets in the dock.
+**Tabs:** Search, Home, Shows, Movies, Anime, Catalogue, Live TV and My List across the top, with your profile picture on the left. Settings > Tabs turns Shows, Movies, Anime, Catalogue and Live TV on or off. Anime and Live TV start off, and Live TV shows only when an addon has a live catalogue or you have added a playlist: Settings > Keys takes an M3U link, or an Xtream Codes login (server, username and password), from your phone or the keyboard, up to three playlists, with their categories as rows. There is no programme guide for these channels. Phones show them as chips under the top bar, tablets in the dock.
 
 **For You:** about 36 rows made from what you watch: Because you watched, Top picks, your languages and genres, More with an actor, New on a service, and rows by mood. Shows and Movies get their own: Watch again, Binge-worthy and more. There is a rotating billboard, and Top 10 movies and series in your region. Continue Watching has no limit.
 

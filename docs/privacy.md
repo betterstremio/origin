@@ -78,6 +78,16 @@ other User-Agents, and a stream request can carry headers that the addon supplie
   downloaded, and Origin uploads pieces to other peers while it plays.
 - **Trakt**: only if you add your own Trakt client id. Origin then asks `api.trakt.tv` for ratings and reviews, and
   checks the id once when you save it from your phone. It does not sign in to a Trakt account.
+- **Live TV playlists**: only if you add your own M3U link or Xtream Codes login in Settings > Keys. Origin then asks
+  the server in that link, and only that server, for the playlist: when you add it, again about every 12 hours while
+  Live TV is on and nothing is playing, and when you choose "Refresh playlists now". For an Xtream login Origin builds
+  the playlist link from the server, username and password you typed (`/get.php?username=...&password=...`). The
+  server sees your IP address and Origin's User-Agent, and then every channel you play, which comes straight from the
+  address the playlist gives for it, as with any stream. The playlist goes nowhere else: not to the developer, not to
+  your Stremio or Nuvio account (channels you save to My List stay on this device), and Origin's own log lines never
+  name a playlist or a channel address. The link, the login and a copy of the playlist stay on your device (the link
+  in `iptv-lists.json` in the data folder, the copy in the cache) and are deleted when you remove the playlist. Origin
+  does not fetch a programme guide for these channels.
 - **"Play the best stream automatically"**: switching it on measures your connection for about seven seconds, with up to
   three downloads at a time from Cloudflare (`speed.cloudflare.com`); one that finishes early can be followed by another. Switching it off and on again measures again.
 - **Share logs**: only when you choose it. Origin removes sign-in details from the logs (and any crash report kept on
@@ -89,7 +99,7 @@ other User-Agents, and a stream request can carry headers that the addon supplie
 - **Samsung start-up errors.** If Origin can't start on a Samsung TV, it can show a QR code for a report. Opening it
   sends GitHub the error code and diagnostic text in the issue form's address, which can include the TV model, the Tizen
   version and which start-up steps ran.
-- **Pages on your local network.** To type a search, enter a key or bring in Collections from your phone, Origin
+- **Pages on your local network.** To type a search, enter a key, add a Live TV playlist or bring in Collections from your phone, Origin
   serves pages on your network at an address with a random code in it that it shows you. They use plain HTTP within
   your network. While **Logs over the network** is on (it stays on after a restart), Origin serves its scrubbed logs to
   any device on your network, also at `/logs` without the code.
