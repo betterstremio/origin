@@ -3952,8 +3952,8 @@ int sb_resume_stream(const char *id, const char *vid, Stream *out) {
   return out->url[0] != 0;
 }
 void sb_remember_stream(const char *id, const char *vid, const Stream *s) {
-  if (!s->url[0])
-    return;
+  if (!s->url[0] || iptv_is_id(id))
+    return; /* (a playlist channel's address may hold its login: it stays in the playlists' own file, not state.json) */
   cJSON *all = store_branch("streams", 0);
   if (!all)
     return;

@@ -645,7 +645,7 @@ static void handle(int fd) {
     pthread_mutex_unlock(&mu);
   } /* a code was opened */
   if (keyPost) {
-    char key[1024];
+    char key[4608]; /* (a playlist link of up to 4000 characters, and its name) */
     if (!he || q || want <= 0 || want >= (long)sizeof key) {
       reply(fd, 400, NULL, NULL, 0);
       return;

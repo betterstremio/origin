@@ -82,6 +82,20 @@ static int starts_ci(const char *s, const char *p) {
 static int scheme_ok(const char *s) {
   return starts_ci(s, "http://") || starts_ci(s, "https://");
 }
+/* the same for a line of the text, which ends at e (no NUL there) */
+static int line_starts_ci(const char *s, const char *e, const char *p) {
+  size_t n = strlen(p);
+  return (size_t)(e - s) >= n && !strncasecmp(s, p, n);
+}
+static int line_scheme_ok(const char *s, const char *e) {
+  return line_starts_ci(s, e, "http://") || line_starts_ci(s, e, "https://");
+}
+static int line_has_scheme(const char *s, const char *e) { /* a "://" in the line, and only in it */
+  for (; e - s >= 3; s++)
+    if (s[0] == ':' && s[1] == '/' && s[2] == '/')
+      return 1;
+  return 0;
+}
 
 /* ---- one #EXTINF line ---- */
 typedef struct {
@@ -144,7 +158,7 @@ static void inf_parse(Inf *f, const char *p, const char *end) {
 /* ---- the channel's id: stable while its tvg-id (or its name) stays ---- */
 typedef struct {
   uint64_t *h;
-  unsigned char *c; /* how many times the hash came up */
+  unsigned *c; /* how many times the hash came up */
   size_t cap;
 } Seen;
 static int seen_init(Seen *s, size_t n) {
@@ -152,7 +166,7 @@ static int seen_init(Seen *s, size_t n) {
   while (cap < n * 2)
     cap *= 2;
   s->h = calloc(cap, sizeof *s->h);
-  s->c = calloc(cap, 1);
+  s->c = calloc(cap, sizeof *s->c);
   s->cap = cap;
   if (!s->h || !s->c) {
     free(s->h);
@@ -174,9 +188,8 @@ static int seen_add(Seen *s, uint64_t h, int *times) {
     *times = 1;
     return 0;
   }
-  if (s->c[i] < 255)
-    s->c[i]++;
-  *times = s->c[i];
+  s->c[i]++; /* (at most a list's channels: every repeat gets a suffix of its own, never a long chain of "+") */
+  *times = (int)s->c[i];
   return 1;
 }
 /* lowercased letters and digits only (bytes of other scripts kept), so "Das Erste HD" and "das-erste hd" agree */
@@ -353,8 +366,8 @@ int iptv_parse(const char *text, size_t len, const char *listId, IptvList *out) 
         clean(ls + 8, le, extgrp, sizeof extgrp);
       continue; /* #EXTM3U, #EXTVLCOPT, #KODIPROP and the rest: nothing we use */
     }
-    if (!scheme_ok(ls)) {
-      if (strstr(ls, "://")) /* rtmp, rtsp, udp...: a TV's player may not play it */
+    if (!line_scheme_ok(ls, le)) {
+      if (line_has_scheme(ls, le)) /* rtmp, rtsp, udp...: a TV's player may not play it */
         out->skipped++;
       inf.have = 0;
       extgrp[0] = 0;
