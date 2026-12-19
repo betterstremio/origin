@@ -2599,9 +2599,10 @@ void board_col_tick(void) {
   free(t);
   colGen++;
   boards[1].built = boards[B_CATALOGUE].built = 0;
-  if (!strcmp(store_get("homeCollections", "false"), "true"))
+  int home = !strcmp(store_get("homeCollections", "false"), "true");
+  if (home)
     boards[0].built = 0; /* (the collections are rows of Home too) */
-  if (SCR == SCR_DISC)
+  if (SCR == SCR_DISC || (home && SCR == SCR_HOME))
     board_rebuild();
 }
 static int board_key(Board *b, int k);
