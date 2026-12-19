@@ -40,7 +40,9 @@ long cache_kept_bytes(
 void cache_write(const char *key, const unsigned char *data, size_t len);
 const char *store_data_dir(void);
 /* one account's own keys set aside and another's put back, in the data folder's acct/ (from NULL: nothing set aside).
-   The old data is written by a thread; the new one is read here (a deliberate switch, a few ms) */
+   The old data is written by a thread; the new one is read here (a deliberate switch, a few ms). Data whose file could
+   not be written is kept in memory until a later switch or store_flush writes it; a file that cannot be read is moved
+   aside (.unreadable, .corrupt), never written over */
 void store_scope_swap(const char *from, const char *to, const char *const *keys, int n);
 void store_scope_forget(const char *prefix); /* removes every acct/ file starting with prefix */
 int store_sign_out(void); /* flush the signed-out state and retire recovery files */
