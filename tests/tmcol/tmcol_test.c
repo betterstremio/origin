@@ -40,6 +40,7 @@ cJSON *net_json(const unsigned char *body) {
 void net_json_free(cJSON *j) {
   cJSON_Delete(j);
 }
+#define BIG (TMCOL_MAX_FILMS + 8)
 static const char *body_for(const char *path) {
   if (strstr(path, "/search/collection"))
     return "{\"results\":[{\"id\":1241,\"name\":\"Harry Potter Collection\",\"poster_path\":\"/p1.jpg\","
@@ -53,6 +54,21 @@ static const char *body_for(const char *path) {
            "{\"id\":9999,\"title\":\"Unannounced\",\"release_date\":\"\"},"
            "{\"id\":672,\"title\":\"Chamber of Secrets\",\"release_date\":\"2002-11-13\"},"
            "{\"id\":5555,\"title\":\"No IMDb id\",\"release_date\":\"2003-01-01\"}]}";
+  if (strstr(path, "/collection/500")) { /* more films than a page lists, TMDB's latest first */
+    static char b[8192];
+    size_t o = (size_t)snprintf(b, sizeof b, "{\"parts\":[");
+    for (int i = 0; i < BIG; i++)
+      o += (size_t)snprintf(b + o, sizeof b - o, "%s{\"id\":%d,\"title\":\"Film %d\",\"release_date\":\"%d-01-01\"}",
+                            i ? "," : "", 100 + i, i, 2050 - i);
+    snprintf(b + o, sizeof b - o, "]}");
+    return b;
+  }
+  int big;
+  if (sscanf(path, "/movie/%d/", &big) == 1 && big >= 100 && big < 100 + BIG) {
+    static char b[64];
+    snprintf(b, sizeof b, "{\"imdb_id\":\"tt%07d\"}", big);
+    return b;
+  }
   if (strstr(path, "/movie/675/")) return "{\"imdb_id\":\"tt0373889\"}";
   if (strstr(path, "/movie/671/")) return "{\"imdb_id\":\"tt0241527\"}";
   if (strstr(path, "/movie/672/")) return "{\"imdb_id\":\"tt0295297\"}";
@@ -141,6 +157,26 @@ static void test_open(void) {
     CHECK(!tmcol_is(&got->items[0]));
   }
   itemlist_free(got);
+  /* more films than a page lists: the earliest ones, earliest first, whatever order TMDB sent them in */
+  calls = 0;
+  got = NULL;
+  tmcol_open(500, "en", on_list, NULL);
+  answer_n(200, 1);
+  CHECK(nq == TMCOL_MAX_FILMS);
+  answer_all(200);
+  CHECK(calls == 1 && got && got->n == TMCOL_MAX_FILMS);
+  if (got && got->n == TMCOL_MAX_FILMS) {
+    char want[16];
+    snprintf(want, sizeof want, "tt%07d", 100 + BIG - 1);
+    CHECK(!strcmp(got->items[0].id, want)); /* the earliest */
+    snprintf(want, sizeof want, "tt%07d", 100 + BIG - TMCOL_MAX_FILMS);
+    CHECK(!strcmp(got->items[TMCOL_MAX_FILMS - 1].id, want)); /* the latest kept: the 8 latest left out */
+    int sorted = 1;
+    for (int i = 1; i < got->n; i++)
+      sorted = sorted && strcmp(got->items[i - 1].metaLine, got->items[i].metaLine) < 0;
+    CHECK(sorted);
+  }
+  itemlist_free(got);
   /* TMDB does not answer: NULL once */
   calls = 0;
   got = NULL;
@@ -161,6 +197,9 @@ static void test_ids(void) {
   CHECK(tmcol_tmdb_id(&it) == 0); /* not a collection card until its type says so */
   snprintf(it.type, sizeof it.type, "collection");
   CHECK(tmcol_tmdb_id(&it) == 42);
+  CHECK(tmcol_is(&it));
+  snprintf(it.id, sizeof it.id, "tt7654321"); /* an addon's title that says "collection": a title, not a card */
+  CHECK(!tmcol_is(&it));
   snprintf(it.id, sizeof it.id, "tmcol:4x");
   CHECK(tmcol_tmdb_id(&it) == 0);
   snprintf(it.id, sizeof it.id, "tt1234567");

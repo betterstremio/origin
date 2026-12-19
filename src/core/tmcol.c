@@ -9,11 +9,11 @@
 #define IMG_P "https://image.tmdb.org/t/p/w342"
 #define PREFIX "tmcol:"
 
-int tmcol_is(const Item *it) {
-  return it && !strcmp(it->type, "collection");
+int tmcol_is(const Item *it) { /* (by its id too: an addon's own title may say "collection" as its type) */
+  return it && !strcmp(it->type, "collection") && !strncmp(it->id, PREFIX, strlen(PREFIX));
 }
 int tmcol_tmdb_id(const Item *it) {
-  if (!tmcol_is(it) || strncmp(it->id, PREFIX, strlen(PREFIX)))
+  if (!tmcol_is(it))
     return 0;
   const char *d = it->id + strlen(PREFIX);
   return *d && strspn(d, "0123456789") == strlen(d) ? atoi(d) : 0;
@@ -177,14 +177,28 @@ static void on_collection(int st, const unsigned char *body, size_t len, void *u
   const cJSON *parts = js_arr(j, "parts"), *p;
   cJSON_ArrayForEach(p, parts) {
     int id = (int)js_num(p, "id", 0);
-    if (id <= 0 || o->n >= TMCOL_MAX_FILMS)
+    if (id <= 0)
       continue;
-    Film *f = &o->f[o->n++];
-    memset(f, 0, sizeof *f);
-    f->id = id;
-    snprintf(f->title, sizeof f->title, "%s", js_str(p, "title", ""));
-    snprintf(f->date, sizeof f->date, "%s", js_str(p, "release_date", ""));
-    snprintf(f->poster, sizeof f->poster, "%s", js_str(p, "poster_path", ""));
+    Film f;
+    memset(&f, 0, sizeof f);
+    f.id = id;
+    snprintf(f.title, sizeof f.title, "%s", js_str(p, "title", ""));
+    snprintf(f.date, sizeof f.date, "%s", js_str(p, "release_date", ""));
+    snprintf(f.poster, sizeof f.poster, "%s", js_str(p, "poster_path", ""));
+    if (o->n < TMCOL_MAX_FILMS) {
+      o->f[o->n++] = f;
+      continue;
+    }
+    /* full: the latest one kept (of those, TMDB's last) goes if this one came out before it, so the page keeps the
+       earliest films whatever order TMDB lists them in; the others keep TMDB's order */
+    int w = 0;
+    for (int i = 1; i < o->n; i++)
+      if (by_date(&o->f[i], &o->f[w]) >= 0)
+        w = i;
+    if (by_date(&f, &o->f[w]) < 0) {
+      memmove(&o->f[w], &o->f[w + 1], (size_t)(o->n - 1 - w) * sizeof *o->f);
+      o->f[o->n - 1] = f;
+    }
   }
   int answered = j != NULL;
   net_json_free(j);

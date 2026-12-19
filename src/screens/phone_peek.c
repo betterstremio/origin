@@ -9,7 +9,6 @@
 #include "core/hit.h"
 #include "core/keys.h"
 #include "core/stremio.h"
-#include "core/tmcol.h"
 #include "ui/gfx.h"
 #include "ui/text.h"
 #include "ui/icon.h"
@@ -54,8 +53,6 @@ static void on_meta(cJSON *m, void *ud) { /* the description and the year line, 
     snprintf(K.it.background, sizeof K.it.background, "%s", t.background);
 }
 void phone_peek_open(const Item *it, float x, float y, float w, float h) {
-  if (tmcol_is(it))
-    return; /* a collection card is no title: no preview or menu */
   K.it = *it;
   K.fx = x;
   K.fy = y;

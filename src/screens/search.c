@@ -780,7 +780,9 @@ static void live(void) {
   } else {
     SSTAT("asked imdb for \"%s\"", p);
     S.reqSug = sb_suggest(p, on_sug, (void *)(uintptr_t)S.tok);
-    if (tmdb_has_key()) { /* the collections whose name fits, asked with the same pause as IMDb */
+    /* the collections whose name fits, asked with the same pause as IMDb (not on a phone or tablet: their page is
+       the TV's grid, which has no touch layout) */
+    if (tmdb_has_key() && !form_touch()) {
       S.reqCol = tmcol_search(p, i18n_lang(), on_col, (void *)(uintptr_t)S.tok);
       S.colDone = S.reqCol == 0;
     }
