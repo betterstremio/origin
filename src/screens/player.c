@@ -3994,6 +3994,10 @@ void player_chapters(const char *url, const PlayerChapter *list, int n) {
   sk_done();
 }
 
+/* Kids mode, away from the parent's Live TV: nothing an addon names is shown (see restrict_to_rated) */
+static int kids_restricted(void) {
+  return kids_active() && strcmp(P.type, "tv");
+}
 /* ---- buttons ---- */
 /* Next source (#501): the video's next best stream, as Play would choose it, without going back to the list. The ones
    passed over stay out for this video only (best_pass) and are never taken for failed: one that plays may just be
@@ -4032,9 +4036,10 @@ static void build_btns(void) {
   P.nL = i;
   if (!P.isTrailer && !P.liveCh && (!strcmp(P.type, "movie") || !strcmp(P.type, "series")) && partyapp_enabled())
     B("party", "set_acct", T("Watch Together"), 0);
-  if (!P.isTrailer && episodic() && P.videos && cJSON_GetArraySize(P.videos))
+  /* (Kids mode: the episodes' names and pictures and the streams' names are the addons' own) */
+  if (!P.isTrailer && !kids_restricted() && episodic() && P.videos && cJSON_GetArraySize(P.videos))
     B("eps", "p_eps", T("Episodes"), 0);
-  if (!P.isTrailer)
+  if (!P.isTrailer && !kids_restricted())
     B("src", "p_src", T("Sources"), 0);
   if (P.isTrailer) {
     if (trSubsN)
@@ -5701,6 +5706,8 @@ static void render_tray(int fresh) {
 }
 static int subTab; /* the subtitle tab last used (kept while the app runs) */
 static void open_tray(int kind) {
+  if (kids_restricted() && (kind == 1 || kind == 2 || kind == 5))
+    return; /* (the episodes and the sources: see build_btns) */
   if (kind != 2 && kind != 5)
     srcs_free();
   else {
@@ -5807,6 +5814,8 @@ static void adjust(const char *k) {
 }
 /* a tapped alternate-audio row: 1 when it was handled here */
 static int alt_tray_choose(const TItem *it) {
+  if (!strcmp(it->u, "alt-pick") && kids_restricted())
+    return 1;
   if (!strcmp(it->u, "alt-pick")) {
     P.altPicking = 1;
     open_tray(2);
@@ -7256,7 +7265,8 @@ static void play_stream(const Stream *s, const char *vid, double startAt) {
    cancels, and the pick plays through the normal path */
 static unsigned bestTok, bestSess;
 static void on_best_status(const char *t, void *ud) {
-  if (P.open && !P.closing && !P.started && bestTok && (unsigned)(uintptr_t)ud == bestSess)
+  /* (Kids mode keeps the plain wait line: the choice's line can be the chosen addon's name) */
+  if (P.open && !P.closing && !P.started && bestTok && (unsigned)(uintptr_t)ud == bestSess && !kids_restricted())
     set_status(t);
 }
 static void on_best_done(const Stream *s, const BestRate *r, void *ud) {
@@ -7282,7 +7292,7 @@ static void on_best_done(const Stream *s, const BestRate *r, void *ud) {
     return;
   }
   fprintf(stderr, "[best] %s\n", r ? r->sum : "");
-  if (r)
+  if (r && !kids_restricted())
     set_status(r->sum);
   Stream c = *s;
   double at = 0;
@@ -8998,6 +9008,8 @@ static float txt_sh(const char *t, float x, float y, int px, int wt, uint32_t co
   return text_draw(t, x, y, px, wt, col, ls, maxW, align);
 }
 static const char *logo_url(void) {
+  if (kids_restricted())
+    return P.logo; /* (empty: a page's logo left from before Kids mode is an addon's picture) */
   return pageLogo[0] && !strcmp(pageLogoId, P.id) ? pageLogo : P.logo;
 }
 static int
@@ -9748,7 +9760,7 @@ static void draw_osd(void) {
       snprintf(mt2, sizeof mt2, "%s", *v ? T1("via {a}", "a", v) : "");
     }
     const char *mt[3] = { P.isTrailer ? "" : P.year, P.isTrailer || !P.genre[0] ? "" : T(P.genre),
-                          P.isTrailer || !mt2[0] ? "" : mt2 };
+                          P.isTrailer || !mt2[0] || kids_restricted() ? "" : mt2 }; /* (an addon's name) */
     int hasMt = mt[0][0] || mt[1][0] || mt[2][0],
         hasSe = P.isTrailer || P.episode > 0; /* (an anime episode: "E5", no season) */
     float L30 = text_line_height(30);
