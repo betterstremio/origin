@@ -1073,7 +1073,7 @@ static void rows_window(Board *b) {
    catalogue that is gone, silent or without backdrops leaves the billboard to the Top picks, never empty */
 static ItemList heroCat;
 static char heroCatId[16];
-static int heroCatState; /* 0 not asked, 1 asked, 2 answered */
+static int heroCatState; /* 0 not asked, 1 asked, 2 answered, 3 not installed */
 static unsigned heroCatGen;
 static void hero_stale(void) {
   boards[0].recsVer = recs_version() - 1; /* (it is not the version now: the next tick makes Home again) */
@@ -1113,12 +1113,14 @@ static int hero_cat_fill(Board *b) {
     heroCatState = 0;
     heroCatGen++;
   }
-  if (!heroCatState && (def = malloc(sizeof *def))) {
-    if (sb_catalog_pick_def(id, def)) {
+  /* looked for at every build: the addons can come in after Home (a new sign-in), or change by a sync */
+  if (heroCatState != 1 && (def = malloc(sizeof *def))) {
+    int on = sb_catalog_pick_def(id, def);
+    if (on && (heroCatState == 0 || heroCatState == 3)) {
       heroCatState = 1;
       sb_catalog(def, on_hero_cat, (void *)(uintptr_t)heroCatGen);
-    } else
-      heroCatState = 2; /* (not installed, or off: asked again when Settings or the addons change) */
+    } else if (!on)
+      heroCatState = 3; /* (not installed, or off: the Top picks until it is back) */
     free(def);
   }
   if (heroCatState != 2 || !heroCat.n)
