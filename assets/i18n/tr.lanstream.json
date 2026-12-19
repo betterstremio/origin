@@ -1,0 +1,8 @@
+{
+  "Streaming server": "Yayın sunucusu",
+  "Use a Stremio server on your local network for torrents": "Torrentler için yerel ağındaki bir Stremio sunucusunu kullan",
+  "Server IP (clear for local)": "Sunucu IP’si (yerel için boş bırak)",
+  "Enter a private IPv4 address and optional port": "Özel bir IPv4 adresi ve isteğe bağlı bir bağlantı noktası gir",
+  "Could not save the streaming server": "Yayın sunucusu kaydedilemedi",
+  "Invalid streaming server or torrent address": "Geçersiz yayın sunucusu veya torrent adresi"
+}
