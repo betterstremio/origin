@@ -3,6 +3,7 @@
    sets the picture's size (1920x800 otherwise), SB_VID_DUR its length in seconds, SB_VID_START where the first load
    starts, SB_VID_SUBS=1 adds two subtitle tracks in the file. */
 #include "core/video.h"
+#include "core/logurl.h"
 #include <SDL2/SDL.h>
 #include <string.h>
 #include <stdio.h>
@@ -33,7 +34,8 @@ void video_load(const char *u) {
   pos = 0;
   live = 0;
   fails = strstr(u, "fail") != NULL;
-  fprintf(stderr, "[video] load %s\n", u);
+  char logHost[160];
+  fprintf(stderr, "[video] load %s\n", log_url(u, logHost, sizeof logHost));
 }
 void video_load_timed(const char *base, double durSec) {
   char u[4200];
