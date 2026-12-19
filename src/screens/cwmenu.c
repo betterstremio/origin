@@ -82,13 +82,19 @@ static void add(int a, const char *icon, const char *label) {
   snprintf(M.labels[M.n], sizeof M.labels[M.n], "%s", label);
   M.n++;
 }
-static void on_meta_toggle(cJSON *m, void *ud) {
-  (void)ud;
-  Item it = M.it;
+static void toggle_watched(const Item *held, const cJSON *m) {
+  Item it = *held;
   lib_toggle_watched(&it, js_arr(m, "videos"));
   app_refresh_boards();
   if (SCR == SCR_DETAIL)
     detail_refresh_watched();
+}
+/* a series' episode list came: ud is the title the menu was held on, kept with the request, since the menu may be open
+   on another card by the time the addons answer (sb_meta calls this once, whatever the answer) */
+static void on_meta_toggle(cJSON *m, void *ud) {
+  Item *held = ud;
+  toggle_watched(held, m);
+  free(held);
 }
 /* what an action did, said on the title's own card: a glass chip over it ("Added to Library", "Marked as watched");
    adding, it then folds into its icon, which flies up to the Library tab in one eased arc (a faint trail behind it)
@@ -470,12 +476,14 @@ static void act(int a) {
     menu_close();
     if (!strcmp(it.type, "series")) {
       cJSON *m = sb_meta_cached(it.type, it.id);
-      if (m)
-        on_meta_toggle(m, NULL);
-      else
-        sb_meta(it.type, it.id, on_meta_toggle, NULL);
+      Item *held = m ? NULL : malloc(sizeof *held);
+      if (held) {
+        *held = it;
+        sb_meta(it.type, it.id, on_meta_toggle, held);
+      } else
+        toggle_watched(&it, m); /* (no memory to wait with: the episode list in memory, or none) */
     } else
-      on_meta_toggle(NULL, NULL);
+      toggle_watched(&it, NULL);
     break;
   case A_TRAILER:
     menu_close();
