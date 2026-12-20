@@ -81,6 +81,8 @@ static inline void plat_thread_batch(void) {}
 int plat_lifecycle(const SDL_Event *e);
 /* the TV's own UI language ("fr-FR"), asked once; NULL when the platform does not say */
 const char *plat_ui_locale(void);
+/* the system's clock setting: 1 for 24 hours, 0 for 12, -1 when the platform does not say (the locale decides) */
+int plat_clock_24h(void);
 #if SB_WEBOS
 int plat_take_locale_change(void); /* a late answer, consumed on the main thread */
 #endif

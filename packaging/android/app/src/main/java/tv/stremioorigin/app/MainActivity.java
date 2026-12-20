@@ -436,6 +436,7 @@ public class MainActivity extends SDLActivity {
             crashNote(getFilesDir());
             Locale l = getResources().getConfiguration().getLocales().get(0);
             setenv("SB_LOCALE", l.getLanguage() + (l.getCountry().isEmpty() ? "" : "-" + l.getCountry()));
+            setenv("SB_CLOCK24", android.text.format.DateFormat.is24HourFormat(this) ? "1" : "0");
             setenv("SB_VSYNC", "1");          // Android's buffer queue paces frames to the display
             setenv("TMPDIR", getCacheDir().getAbsolutePath());
             setenv("SB_TVCAPS", Caps.describe(this));

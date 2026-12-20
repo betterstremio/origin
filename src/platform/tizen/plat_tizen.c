@@ -130,6 +130,15 @@ const char *plat_ui_locale(void) {
   fprintf(stderr, "[start] TV language %s\n", loc); return loc;
 }
 
+/* Tizen's region format setting (VCONFKEY_REGIONFORMAT_TIME1224): 1 for 12 hours, 2 for 24 */
+int plat_clock_24h(void) {
+  void *h = dlopen("libvconf.so.0", RTLD_NOW); if (!h) h = dlopen("libvconf.so", RTLD_NOW);
+  int (*get)(const char *, int *) = h ? (int (*)(const char *, int *))dlsym(h, "vconf_get_int") : NULL;
+  int v = 0;
+  if (!get || get("db/menu_widget/regionformat_time1224", &v) != 0 || (v != 1 && v != 2)) return -1;
+  return v == 2;
+}
+
 char *plat_luna_call(const char *uri, const char *payload, int timeoutMs) {
   (void)uri; (void)payload; (void)timeoutMs;
   return NULL;
