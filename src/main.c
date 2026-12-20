@@ -1121,6 +1121,10 @@ int main(int argc, char **argv) {
         app_edit(TE_COPY);
       else if (pm == PM_SELALL)
         app_edit(TE_SELALL);
+      else if (pm == PM_SEARCH)
+        app_menu_search();
+      else if (pm == PM_CLOSE && player_open()) /* (Command+W: the film; mac_ui.m hides the app when none is open) */
+        player_close();
     }
 #endif
     if (app_away_take_input_leave())
