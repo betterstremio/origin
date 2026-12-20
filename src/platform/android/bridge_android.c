@@ -77,7 +77,7 @@ int plat_install_poll(char *msg, int cap) {
 
 /* ---- phones and tablets: MainActivity's ui* methods (each hops to the UI thread itself) ---- */
 static jclass act;
-static jmethodID mOri, mImm, mHap, mSafe, mOpen, mBrG, mBrS, mVoG, mVoS, mGest, mFont, mKbd;
+static jmethodID mOri, mImm, mHap, mSafe, mOpen, mBrG, mBrS, mVoG, mVoS, mGest, mFont, mKbd, mSr, mSay;
 static SDL_atomic_t touchCancelEv; /* the event type, registered once on the app thread (0 not yet, -1 none to be had);
                                       SDL_PushEvent is thread-safe */
 static int act_ready(JNIEnv *e) {
@@ -104,7 +104,10 @@ static int act_ready(JNIEnv *e) {
   mGest = (*e)->GetStaticMethodID(e, act, "uiGestureInsets", "()Ljava/lang/String;");
   mFont = (*e)->GetStaticMethodID(e, act, "uiFontScale", "()I");
   mKbd = (*e)->GetStaticMethodID(e, act, "uiKeyboardKind", "(I)V");
-  if (!mOri || !mImm || !mHap || !mSafe || !mOpen || !mBrG || !mBrS || !mVoG || !mVoS || !mGest || !mFont || !mKbd) {
+  mSr = (*e)->GetStaticMethodID(e, act, "uiScreenReader", "()I");
+  mSay = (*e)->GetStaticMethodID(e, act, "uiAnnounce", "(Ljava/lang/String;)V");
+  if (!mOri || !mImm || !mHap || !mSafe || !mOpen || !mBrG || !mBrS || !mVoG || !mVoS || !mGest || !mFont || !mKbd ||
+      !mSr || !mSay) {
     (*e)->ExceptionClear(e);
     (*e)->DeleteGlobalRef(e, act);
     act = NULL;
@@ -194,6 +197,21 @@ int plat_brightness_set(int pct) {
 }
 float plat_text_scale(void) {
   return call_ret_int(mFont, 0, 0, 100) / 100.0f;
+}
+int plat_screen_reader(void) {
+  return call_ret_int(mSr, 0, 0, 0);
+}
+void plat_announce(const char *utf8) {
+  JNIEnv *e = env();
+  if (!utf8 || !act_ready(e))
+    return;
+  jstring a = (*e)->NewStringUTF(e, utf8);
+  if (a)
+    (*e)->CallStaticVoidMethod(e, act, mSay, a);
+  if ((*e)->ExceptionCheck(e))
+    (*e)->ExceptionClear(e);
+  if (a)
+    (*e)->DeleteLocalRef(e, a);
 }
 int plat_sysvol_get(void) {
   return call_ret_int(mVoG, 0, 0, -1);

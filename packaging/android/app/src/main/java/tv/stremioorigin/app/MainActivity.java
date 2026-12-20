@@ -332,6 +332,19 @@ public class MainActivity extends SDLActivity {
         MainActivity a = self; if (a == null) return 100;
         return Math.round(a.getResources().getConfiguration().fontScale * 100);
     }
+    /* a screen reader (TalkBack: a service that speaks) is on, and the words it is to read out (core/a11y.c) */
+    public static int uiScreenReader() {
+        MainActivity a = self; if (a == null) return 0;
+        android.view.accessibility.AccessibilityManager m =
+            (android.view.accessibility.AccessibilityManager) a.getSystemService(ACCESSIBILITY_SERVICE);
+        return m != null && m.isEnabled() && !m.getEnabledAccessibilityServiceList(
+            android.accessibilityservice.AccessibilityServiceInfo.FEEDBACK_SPOKEN).isEmpty() ? 1 : 0;
+    }
+    @SuppressWarnings("deprecation")
+    public static void uiAnnounce(final String s) {
+        final MainActivity a = self; if (a == null || s == null) return;
+        a.runOnUiThread(() -> a.getWindow().getDecorView().announceForAccessibility(s));
+    }
     /* SDL's Java turns ACTION_CANCEL into ordinary lifts: the C side is told first, so a cancel acts on nothing */
     static native void nativeTouchCancel();
     @Override public boolean dispatchTouchEvent(android.view.MotionEvent e) {
