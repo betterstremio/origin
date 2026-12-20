@@ -7,6 +7,7 @@
 #include "ui/etc.h"
 #include "core/net.h"
 #include "core/store.h"
+#include "core/sbthread.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -947,7 +948,7 @@ int img_init(const char *dir) {
   int started = 0;
   for (int i = 0; i < n; i++) {
     pthread_t t;
-    if (!pthread_create(&t, NULL, worker, (void *)(intptr_t)i)) {
+    if (!sb_thread_start(&t, worker, (void *)(intptr_t)i)) {
       pthread_detach(t);
       started++;
     }
@@ -956,7 +957,7 @@ int img_init(const char *dir) {
   if (!started)
     return 0;
   pthread_t et; /* the one encoder (compressed copies of what was shown) */
-  if (!pthread_create(&et, NULL, encoder, NULL))
+  if (!sb_thread_start(&et, encoder, NULL))
     pthread_detach(et);
   return 1;
 }
