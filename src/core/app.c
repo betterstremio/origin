@@ -602,6 +602,9 @@ void toast(const char *msg, int ms, const char *key) {
 /* notices (one style everywhere): an opaque card, bottom centre; it comes up from below and goes back down (a calm
    'ease': a notice is read, not chased); a leading mark says what it is (working, done, failed); a key badge in the
    keycap style of the hints */
+int app_toast_on(void) {
+  return toastOn || toastA.v > 0.001f;
+}
 static void toast_tick(float dt) {
   tween_tick(&toastA, dt);
   timer_tick(&toastNew, dt);

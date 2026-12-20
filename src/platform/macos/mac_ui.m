@@ -4,6 +4,7 @@
    frame loop reads (plat_menu_poll), so nothing runs inside AppKit's event dispatch; the rest are AppKit's own actions
    (hide, minimise, zoom, quit). */
 #import <Cocoa/Cocoa.h>
+#include <SDL2/SDL_syswm.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -206,4 +207,19 @@ int plat_menu_poll(void) {
   int c = queue[0];
   memmove(queue, queue + 1, (size_t)--qn * sizeof queue[0]);
   return c;
+}
+/* AppKit's own word on whether any of the window shows (it follows covering windows, Spaces and the display's sleep;
+   asking is cheap, once a frame) */
+int plat_window_occluded(SDL_Window *w) {
+  static SDL_Window *was;
+  static NSWindow *nw;
+  if (w != was) {
+    was = w;
+    nw = nil;
+    SDL_SysWMinfo i;
+    SDL_VERSION(&i.version);
+    if (SDL_GetWindowWMInfo(w, &i) && i.subsystem == SDL_SYSWM_COCOA)
+      nw = i.info.cocoa.window;
+  }
+  return nw && !(nw.occlusionState & NSWindowOcclusionStateVisible);
 }

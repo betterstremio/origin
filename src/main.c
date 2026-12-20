@@ -1699,20 +1699,52 @@ int main(int argc, char **argv) {
                getenv("SB_PLAY_ID") ? getenv("SB_PLAY_ID") : "tt27369017",
                getenv("SB_PLAY_VID") ? getenv("SB_PLAY_VID") : "", 0);
     } /* development: play a stream straight away */
-    /* a phone at rest (no finger, nothing scrolling or loading, no film, nothing pressed for 1.5 s): the screen keeps
-       its last frame and the loop waits for input, drawing twice a second for what arrives by itself (a row, a picture
-       asked for by that draw brings the full rate back until it is in). A TV and a scripted run draw every frame */
-    if (form_touch() && !script && !shot) {
+    /* at rest the screen keeps its last frame and the loop waits for input, drawing twice a second for what changes
+       by itself (a clock, a caret) and at once when an answer arrives (a row; a picture asked for by that draw brings
+       the full rate back until it is in). A phone rests with no finger down, nothing scrolling or loading and nothing
+       pressed for 1.5 s; a window once it has been left alone for 30 s (the idle rate above) with no slide coming and
+       no screensaver. Both with no film, or a paused one left alone, and no notice on the screen. A TV and a scripted
+       run draw every frame */
+    if (!script && !shot && !stress_on()) {
       static Uint32 lastDraw;
-      int q, w2;
-      img_queue_stats(&q, &w2);
-      BgtState bs = bgt_state();
-      int rest = !touch_busy() && !player_open() && app_splash_done && app_idle() > 1.5f && !q && !w2 &&
-                 (bs == BGT_OFF || bs == BGT_GONE);
-      if (rest && SDL_GetTicks() - lastDraw < 500) {
-        SDL_WaitEventTimeout(NULL, 40);
+      static unsigned seen;
+      int rest = 0;
+#if SB_MAC_MENU
+      /* a Mac window nobody can see (covered, on another Space, the display asleep) draws nothing at all: the film
+         plays on and is heard, as in a minimised one; one frame as soon as some of it shows again */
+      if (!(SDL_GetWindowFlags(win) & SDL_WINDOW_HIDDEN) && plat_window_occluded(win)) {
+        static Uint32 hidLog;
+        if (!hidLog || SDL_GetTicks() - hidLog >= 60000) {
+          hidLog = SDL_GetTicks() | 1;
+          fprintf(stderr, "[life] window covered: no frames drawn\n");
+        }
+        castlink_tick(0);
+        if (player_open())
+          video_pump();
+        SDL_WaitEventTimeout(NULL, 75);
         continue;
       }
+#endif
+      if (app_splash_done && !app_toast_on() && (!player_open() || player_resting())) {
+        int q, w2;
+        img_queue_stats(&q, &w2);
+        BgtState bs = bgt_state();
+        rest = !q && !w2 && (bs == BGT_OFF || bs == BGT_GONE);
+        if (form_touch())
+          rest = rest && !touch_busy() && app_idle() > 1.5f;
+        else
+#if SB_WINDOWED
+          rest = rest && dDeep && !board_slides_on() && !saver_on() && (player_open() || video_state() == VID_IDLE);
+#else
+          rest = 0;
+#endif
+      }
+      Uint32 since = SDL_GetTicks() - lastDraw;
+      if (rest && since < 500 && net_delivered() == seen) {
+        SDL_WaitEventTimeout(NULL, since > 400 ? (int)(500 - since) : 100);
+        continue;
+      }
+      seen = net_delivered();
       lastDraw = SDL_GetTicks();
     }
 #if SB_TV_IDLE
