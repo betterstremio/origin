@@ -874,6 +874,11 @@ static int chipFocused(int i) {
 static void topnav_layout(void) {
   float pad = 36, w[NAV_N] = { 0 }, tot = 0;
   liveVis = app_disc_tab_on(5);
+  /* the update notice out of the picture: the tabs keep clear of it (a long language, a larger Text size) */
+  topNav.noticeW = update_pill_w();
+  float side = topNav.noticeW > 0 ? PIC_X - 14 + topNav.noticeW + 16 : 200;
+  if (side < 200)
+    side = 200;
   for (int pass = 0; pass < 3; pass++) {
     tot = BAR_H;
     w[NAV_SEARCH] = BAR_H;
@@ -883,7 +888,7 @@ static void topnav_layout(void) {
       w[i] = text_width(chipLabel(i), tabPx, 500, 0) + 2 * pad;
       tot += 8 + w[i];
     }
-    if (tot <= SB_W - 400)
+    if (tot <= SB_W - 200 - side)
       break;
     if (pad > 24)
       pad = 24;
@@ -892,6 +897,10 @@ static void topnav_layout(void) {
   } /* a long language: less room round the words first, then smaller words */
   int rtl = app_rtl();
   float x = SB_W / 2 - tot / 2;
+  if (!rtl && x < side)
+    x = side;
+  else if (rtl && x + tot > SB_W - side)
+    x = SB_W - side - tot;
   for (int k = 0; k <= NAV_LIB; k++) {
     int i = rtl ? NAV_LIB - k : k; /* mirrored: Search at the right end */
     topNav.chipX[i] = x;
@@ -1148,8 +1157,8 @@ static void caret_draw(float x, float cy, uint32_t c) {
   gfx_quad_pts(px, py, cc);
 } /* a small down caret beside the picture */
 void topnav_draw(void) {
-  if (liveVis != app_disc_tab_on(5))
-    topNav.laidOut = 0; /* Live TV's addon came or went */
+  if (liveVis != app_disc_tab_on(5) || topNav.noticeW != update_pill_w())
+    topNav.laidOut = 0; /* Live TV's addon came or went, or the update notice */
   if (!topNav.laidOut)
     topnav_paint();
   int signin = SCR == SCR_LOGIN;

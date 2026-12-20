@@ -9572,7 +9572,9 @@ static void draw_osd(void) {
   }
   if (P.vig.v > 0.001f)
     gfx_alpha_tex(vigTex, 0, 0, W, H, BLACK_A((int)(255 * P.vig.v)));
+  text_zoom_hold(1); /* (subtitles keep their own size, whatever the Text size) */
   draw_subs();
+  text_zoom_hold(0);
   /* buffering: a quarter of the ring turning */
   if (P.bufA.v > 0.001f) {
     gfx_opacity_push(P.bufA.v);

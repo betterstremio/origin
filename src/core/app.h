@@ -170,6 +170,7 @@ typedef struct {
   float pillShown;
   float chipX[NAV_N], chipW[NAV_N];
   int laidOut;
+  float noticeW; /* the update notice's width beside the picture when laid out (0: none) */
 } TopNav;
 extern TopNav topNav;
 int app_catalogue_on(void); /* the Catalogue tab is shown (Settings > Tabs) */
