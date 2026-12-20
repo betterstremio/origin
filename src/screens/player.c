@@ -7332,6 +7332,16 @@ int player_cast_state(double *pos, double *du, char *title, int cap) {
   *du = dur();
   return vs == VID_ENDED ? 4 : vs == VID_ERROR ? 5 : paused() ? 3 : vs == VID_LOADING || vs == VID_BUFFERING ? 1 : 2;
 }
+void player_media_info(char *sub, int subCap, char *poster, int posterCap) {
+  sub[0] = poster[0] = 0;
+  if (!P.open || P.closing || P.isTrailer)
+    return;
+  if (P.episode > 0 && P.season >= 0)
+    snprintf(sub, (size_t)subCap, "S%d:E%d%s%s", P.season, P.episode, P.epTitle[0] ? " · " : "", P.epTitle);
+  else if (P.episode > 0)
+    snprintf(sub, (size_t)subCap, "E%d%s%s", P.episode, P.epTitle[0] ? " · " : "", P.epTitle);
+  snprintf(poster, (size_t)posterCap, "%s", P.poster);
+}
 static void finish_close(void) {
   shuffle_clear();
   sync_stop(0);

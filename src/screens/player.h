@@ -63,6 +63,9 @@ void player_cast(int cmd,
                  double pos); /* ... and 5 the next episode, 6 the one before (the system's Next and Previous) */
 int player_episode_steps(void); /* 1: there is a next episode, 2: one before (both: 3); 0 when no series plays */
 int player_cast_state(double *pos, double *dur, char *title, int cap);
+/* under the title in the system's media controls: an episode's "S1:E3 · its name" ("" for a film), and the poster's
+   address ("" when none) */
+void player_media_info(char *sub, int subCap, char *poster, int posterCap);
 float player_cast_rate(void); /* the speed the film plays at now: the chosen one, 2 while a hold boosts it, 1 where speed is not supported */
 int player_cast_seekable(void); /* 1 once the film has a timeline a seek is taken on (the same gate player_cast's seek uses) */
 char *player_cast_tracks(void); /* the subtitles and audio as a "tracks" message (malloc'd), NULL when nothing plays */
