@@ -630,7 +630,7 @@ static void search_live(int a, int b) {
   search_set_live_only(1);
   phone_go_tab(SCR_SEARCH);
 }
-static void topbar_draw(Ph *p) {
+static void topbar_contents(Ph *p) {
   if (phone_is_tablet() && p->kind != 2)
     return;
   float k = p->page.off / 120;
@@ -676,6 +676,21 @@ static void topbar_draw(Ph *p) {
     hit_act(bx - 52, ti, 46, PH_TOPBAR, search_live, 0, 0);
   }
   chips_draw(p, p->kind == 1, k);
+}
+static void topbar_draw(Ph *p) {
+  if (p->headerOff > 0) {
+    float inset = phone_top_inset(), visibleTop = top_h(p) - p->headerOff;
+    gfx_rect(0, 0, SB_W, inset, PAGE);
+    hit_shield(0, 0, SB_W, inset);
+    if (visibleTop > inset) {
+      gfx_clip_push(0, inset, SB_W, visibleTop - inset);
+      gfx_offset_push(0, -p->headerOff);
+      topbar_contents(p);
+      gfx_offset_pop();
+      gfx_clip_pop();
+    }
+  } else
+    topbar_contents(p);
 }
 static void touch_region_without_dock(float x, float y, float w, float h, Scroller *sx, Scroller *sy) {
   float dx, dy, dw, dh;
@@ -754,19 +769,7 @@ static void draw_page(void) {
   float contentH = y - y0 + 12;
   scroller_limits(&p->page, 0, contentH - bottom);
   gfx_clip_pop();
-  if (p->headerOff > 0) {
-    float inset = phone_top_inset();
-    gfx_rect(0, 0, SB_W, inset, PAGE);
-    hit_shield(0, 0, SB_W, inset);
-    if (visibleTop > inset) {
-      gfx_clip_push(0, inset, SB_W, visibleTop - inset);
-      gfx_offset_push(0, -p->headerOff);
-      topbar_draw(p);
-      gfx_offset_pop();
-      gfx_clip_pop();
-    }
-  } else
-    topbar_draw(p);
+  topbar_draw(p);
 }
 static int key(int k) {
   (void)k;
