@@ -5956,6 +5956,12 @@ void player_key(int k, int down) {
     episode_step(k == K_NEXT_EP ? 1 : -1);
     return;
   }
+#if !SB_WINDOWED
+  if (k == K_CH_UP || k == K_CH_DOWN) {
+    episode_step(k == K_CH_UP ? 1 : -1);
+    return;
+  } /* a film or a series: Channel + / - the next episode or the one before (a computer's Page Up / Down do not) */
+#endif
   if (k == K_REW) {
     seek_by(-1);
     return;
@@ -5966,6 +5972,21 @@ void player_key(int k, int down) {
   }
   if (k == K_BACK) {
     back();
+    return;
+  }
+  if ((k == K_YELLOW || k == K_BLUE) && !P.isTrailer && !P.locked && P.mode <= 2) {
+    /* the remote's yellow key: Subtitles, blue: Audio; the same key again closes it */
+    int kind = k == K_YELLOW ? 4 : 3, b = btn_index(kind == 4 ? "subs" : "aud");
+    if (P.mode == 2 && P.tray.kind == kind)
+      close_tray();
+    else if (b >= 0) {
+      if (P.mode == 2)
+        close_tray(); /* (the other tray: its state is kept as a Back would) */
+      show_osd(1);
+      P.row = 0;
+      P.bIdx = b;
+      open_tray(kind);
+    }
     return;
   }
   if (P.mode == 2) {
