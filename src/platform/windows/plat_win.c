@@ -549,6 +549,11 @@ int plat_mem_total_mb(void) {
     __atomic_store_n(&cached, mb, __ATOMIC_RELAXED);
   return mb;
 }
+/* Settings > Accessibility > Visual effects > Animation effects off: the default of Appearance > Reduce motion */
+int plat_reduce_motion(void) {
+  BOOL on = TRUE;
+  return SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &on, 0) && !on;
+}
 /* Minimise/hide and back stand in for the app leaving the front; focus moving to another window is not that. */
 int plat_lifecycle(const SDL_Event *e) {
   if (e->type == SDL_WINDOWEVENT &&
