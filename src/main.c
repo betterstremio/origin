@@ -1508,6 +1508,19 @@ int main(int argc, char **argv) {
       curHid = 0;
       SDL_ShowCursor(SDL_ENABLE);
     }
+    { /* the window's title names the film that is open ("Show · S1:E3 — Origin"), so Cmd+Tab, Mission Control, Alt+Tab
+         and the taskbar say what plays; "Origin" again when it closes */
+      static char shown[300] = "Origin";
+      char t[256], want[300];
+      if (player_window_title(t, sizeof t))
+        snprintf(want, sizeof want, "%s — Origin", t);
+      else
+        snprintf(want, sizeof want, "Origin");
+      if (strcmp(want, shown)) {
+        snprintf(shown, sizeof shown, "%s", want);
+        SDL_SetWindowTitle(win, shown);
+      }
+    }
     { /* (with or without vsync: the Mac paces itself, and its idle Home ran at the monitor's full rate) */
       static int off = -1;
       if (off < 0)
