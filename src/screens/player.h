@@ -22,6 +22,9 @@ void player_shuffle_episodes(const char *type, const char *id, const cJSON *vide
 int player_open(void);
 int player_away(void); /* pause a stream for lifecycle away; never resumes it */
 void player_away_save(int leaving); /* desktop: save the place of a film that plays on while the window is away */
+#if SB_BG_AUDIO
+int player_away_sound(void); /* 1: the film goes on as sound while the app is away (Play in the background) */
+#endif
 int player_nerd_lines(char (*out)[120], int max); /* Stats for nerds: what plays and how */
 int player_art_full(void);
 int player_live(void); /* the picture is up: the window must be transparent */

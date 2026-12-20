@@ -1460,7 +1460,7 @@ int main(int argc, char **argv) {
 #if SB_WINDOWED
     nowplaying_tick(0); /* (a Mac window minimised: the film plays on, the media keys and Now Playing still reach it) */
 #else
-    nowplaying_tick(app_away());
+    nowplaying_tick(app_away() && !app_away_sound()); /* (its sound going on in the back: the lock screen drives it) */
 #endif
 #endif
 #if SB_WEBOS
