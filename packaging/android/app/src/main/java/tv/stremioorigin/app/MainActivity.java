@@ -38,6 +38,7 @@ import java.util.Locale;
 
 import org.libsdl.app.SDLActivity;
 import org.libsdl.app.SDLSurface;
+import org.libsdl.app.SbEdit;
 
 /* SDL's activity, plus what the C side reads before it starts (environment variables, see
    src/platform/android/plat_android.c): the assets copied out of the APK, the data and library folders, the
@@ -85,6 +86,7 @@ public class MainActivity extends SDLActivity {
         SbPlayer.attach(this, box);            // the video frame and the subtitle view, under SDL's layout
         box.addView(mLayout, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(box);
+        SbEdit.install(this);                  // SDL's hidden text field, told each field's kind (uiKeyboardKind)
     }
 
     // Low-memory TVs (under 1200 MB, the same cut-off as the C-side tiers) draw the interface at 720p: it saves about
@@ -202,6 +204,11 @@ public class MainActivity extends SDLActivity {
     public static void uiImmersive(final int on) {
         final MainActivity a = self; if (a == null || !touch) return; film = on;
         a.runOnUiThread(() -> a.applyFilm(on != 0));
+    }
+    /* the field the system keyboard types next (plat.h KB_*), before SDL_StartTextInput or as it moves to another */
+    public static void uiKeyboardKind(final int kind) {
+        final MainActivity a = self; if (a == null) return;
+        a.runOnUiThread(() -> SbEdit.setKind(a, kind));
     }
     public static void uiHaptic() {
         final MainActivity a = self; if (a == null || box == null) return;

@@ -4,6 +4,7 @@
 #define SB_TARGET_H
 #define SB_SEEK_PREVIEW 1
 #define SB_SEARCH_IME 1
+#define SB_KEYBOARD_KINDS 1 /* the input method is told each field's kind (plat_keyboard_field, bridge_android.c) */
 #define SB_NATIVE_KEYBOARD 1 /* a TV's input method types the fields, not the drawn keyboard (a phone: form.h) */
 #if defined(__aarch64__)
 #define SB_PKG_KIND "_android-arm64.apk"
