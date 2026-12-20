@@ -223,6 +223,7 @@ typedef struct Img {
   double askAt;
   int fails;
   double failAt; /* failed loads so far, and when the last one failed: asked again, it tries once more after a wait */
+  int held; /* img_gc: in a list a thread reads (under mu, during the sweep only) */
   struct Img *next;
 } Img;
 /* development: per fill-test phase (img_phase_*): evictions by cause, uploads, bytes uploaded per frame, picture memory peak */
@@ -568,6 +569,7 @@ static void load(Img *im) {
 static Img *ejob[ENC_JOBS];
 static int ejn;
 static Img *edone; /* encoded, waiting for the main thread to swap the texture */
+static Img *eCur; /* the one the encoder works on now (under mu) */
 static pthread_cond_t ecv = PTHREAD_COND_INITIALIZER;
 static int etc_eligible(const Img *im) { /* a raw picture up to 1280x720 that has a small copy */
   return gfx_etc_caps() && !im->fmt && !im->encTried && (!im->urgent || im->fit == 1) && im->pw >= 4 && im->ph >= 4 &&
@@ -669,9 +671,12 @@ static void *encoder(void *a) {
       usleep(60000);
       continue;
     }
-    Img *im = ejob[--ejn];
+    Img *im = eCur = ejob[--ejn];
     pthread_mutex_unlock(&mu);
     enc_run(im);
+    pthread_mutex_lock(&mu);
+    eCur = NULL;
+    pthread_mutex_unlock(&mu);
   }
   return NULL;
 }
@@ -980,17 +985,21 @@ void img_queue_stats(int *queued, int *waiting) {
   *waiting = dn;
   pthread_mutex_unlock(&mu);
 }
+static unsigned recN, recFreed; /* development: picture records after the last img_gc, and freed by it so far */
 void img_stats(char *o, size_t cap) {
   unsigned n = __atomic_load_n(&etcN, __ATOMIC_RELAXED);
   long us = __atomic_load_n(&etcUs, __ATOMIC_RELAXED);
-  snprintf(o, cap, "evicted %u · shown again %u (faded %u) · etc %u pictures, avg %.1f ms", stEvict, stReturn, stRetFade, n,
-           n ? us / 1000.0 / n : 0.0);
+  snprintf(o, cap, "evicted %u · shown again %u (faded %u) · etc %u pictures, avg %.1f ms · records %u (freed %u)",
+           stEvict, stReturn, stRetFade, n, n ? us / 1000.0 / n : 0.0, recN, recFreed);
 }
 int img_used_mb(void) {
   return (int)(usedBytes / 1048576);
 }
+static void img_gc(void);
 void img_frame(void) {
   frameNo++;
+  if (!(frameNo % 600))
+    img_gc();
   if (frUp) {
     long kb = frUp / 1024;
     phUpHist[kb / 16 > 128 ? 128 : kb / 16]++;
@@ -1612,27 +1621,34 @@ void img_release_unused(int keepMb) {
   int useFocus = focusRow >= 0 && frameNo - focusAt < 4; /* (the board was drawn just now) */
   /* what was on screen in the last 2 s stays (a step back never reloads it); only a real overflow takes more */
   unsigned minAge = usedBytes > keep + keep / 8 ? 3u : 120u;
-  for (int n = 0; n < (keepMb > 0 ? 64 : 6) && usedBytes > keep; n++) { /* (a few a frame: a burst of deletions made the TV's memory spike) */
-    Img *vic = NULL;
-    unsigned best = 0;
-    for (int b = 0; b < BUCKETS; b++)
-      for (Img *i = table[b]; i; i = i->next) {
-        if (!i->tex || i->pin || (!keepMb && i->hpin == hgen) || frameNo - i->lastUse < minAge)
-          continue;
-        if (!keepMb && useFocus && i->row >= 0 && abs(i->row - focusRow) <= 3)
-          continue; /* the rows the focus reaches in under a second stay (the guard still takes what it must) */
-        unsigned d = 0;
-        if (useFocus)
-          d = i->row < 0 ? 2u : i->row <= 1 ? 0u : (unsigned)abs(i->row - focusRow);
-        unsigned age = frameNo - i->lastUse; /* (32 bits: the distance above 20 bits of age; 64 broke the ARM compiler) */
-        unsigned sc = (d << 20) | (age < 0xfffffu ? age : 0xfffffu);
-        if (!vic || sc > best) {
-          vic = i;
-          best = sc;
-        }
+  /* the victims of this frame in one walk of the table, the highest score first (a walk per victim was 6 walks a frame,
+     64 for the guard) */
+  int max = keepMb > 0 ? 64 : 6, nv = 0; /* (a few a frame: a burst of deletions made the TV's memory spike) */
+  Img *vics[64];
+  unsigned scs[64];
+  for (int b = 0; b < BUCKETS; b++)
+    for (Img *i = table[b]; i; i = i->next) {
+      if (!i->tex || i->pin || (!keepMb && i->hpin == hgen) || frameNo - i->lastUse < minAge)
+        continue;
+      if (!keepMb && useFocus && i->row >= 0 && abs(i->row - focusRow) <= 3)
+        continue; /* the rows the focus reaches in under a second stay (the guard still takes what it must) */
+      unsigned d = 0;
+      if (useFocus)
+        d = i->row < 0 ? 2u : i->row <= 1 ? 0u : (unsigned)abs(i->row - focusRow);
+      unsigned age = frameNo - i->lastUse; /* (32 bits: the distance above 20 bits of age; 64 broke the ARM compiler) */
+      unsigned sc = (d << 20) | (age < 0xfffffu ? age : 0xfffffu);
+      if (nv == max && sc <= scs[nv - 1])
+        continue;
+      int k = nv < max ? nv++ : nv - 1; /* (a tie stays behind the one found first, as the walk per victim had it) */
+      for (; k > 0 && scs[k - 1] < sc; k--) {
+        vics[k] = vics[k - 1];
+        scs[k] = scs[k - 1];
       }
-    if (!vic)
-      return;
+      vics[k] = i;
+      scs[k] = sc;
+    }
+  for (int n = 0; n < nv && usedBytes > keep; n++) {
+    Img *vic = vics[n];
     gfx_tex_recycle(vic->tex, vic->pw, vic->ph, vic->pch, 1);
     vic->tex = 0;
     usedBytes -= vic->bytes;
@@ -1645,6 +1661,45 @@ void img_release_unused(int keepMb) {
     vic->state = 2;
     vic->wantTex = 0;
   }
+}
+/* a record is kept for every address, size and shape ever asked for, and the eviction walks them all: every 600 frames
+   the ones nobody has asked for in 5 minutes at 60 fps, that hold nothing (no texture, pixels or encoded blocks) and
+   are in no list a thread reads, are freed. A 404 stays (it is not asked again), and so do pinned ones and colours */
+static void img_gc(void) {
+  pthread_mutex_lock(&mu);
+  for (int i = 0; i < qn; i++)
+    pend[i]->held = 1;
+  for (int i = 0; i < 8; i++)
+    if (busy[i])
+      busy[i]->held = 1;
+  for (int i = 0; i < ejn; i++)
+    ejob[i]->held = 1;
+  if (urg)
+    urg->held = 1;
+  if (eCur)
+    eCur->held = 1;
+  if (upCur)
+    upCur->held = 1;
+  unsigned n = 0, freed = 0;
+  for (int b = 0; b < BUCKETS; b++)
+    for (Img **pp = &table[b], *i; (i = *pp);) {
+      if (i->held || i->state == 0 || i->state == 1 || i->tex || i->upTex || i->px || i->eb || i->inDone || i->pin ||
+          i->hpin == hgen || i->gone || i->wantPal || frameNo - i->lastUse < 18000) {
+        i->held = 0;
+        pp = &i->next;
+        n++;
+        continue;
+      }
+      *pp = i->next;
+      if (i->src != i->url)
+        free(i->src);
+      free(i->url);
+      free(i);
+      freed++;
+    }
+  pthread_mutex_unlock(&mu);
+  recN = n;
+  recFreed += freed;
 }
 void img_cover_uv(float ta, float ba, int top, float *u0, float *v0, float *u1, float *v1) {
   *u0 = 0;
