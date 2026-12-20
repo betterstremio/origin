@@ -1195,8 +1195,10 @@ int main(int argc, char **argv) {
         }
       } else if (e.type == SDL_TEXTINPUT)
         app_text(e.text.text);
-      else if (e.type == SDL_DROPFILE) { /* iOS hands a link opened with the app over as a dropped file */
+      else if (e.type == SDL_DROPFILE || e.type == SDL_DROPTEXT) {
+#if !SB_WINDOWED
         if (e.drop.file && !SDL_strncasecmp(e.drop.file, "origin:", 7))
+#endif
           app_link(e.drop.file);
         SDL_free(e.drop.file);
       } else if (form_touch() && cancelEv && e.type == cancelEv) { /* (queued ahead of the lifts SDL makes of it) */
