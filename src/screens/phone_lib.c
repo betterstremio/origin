@@ -16,6 +16,8 @@
 
 static struct {
   Scroller page, chips;
+  int pullArmed; /* pulled past PH_PULL: letting go pulls the library from the account */
+  double refreshAt;
 } B;
 static void chip_act(int f, int b) {
   (void)b;
@@ -49,6 +51,15 @@ static void enter(const void *p) {
 }
 static void tick(float dt) {
   lib_ph_refresh();
+  if (B.page.drag)
+    B.pullArmed = B.page.off <= -PH_PULL;
+  else if (B.pullArmed) {
+    B.pullArmed = 0;
+    B.refreshAt = app_now();
+    sb_sync_soon(1); /* (what changed elsewhere comes in as it lands; the badge turns a moment for the asking) */
+  }
+  if (B.refreshAt > 0 && app_now() - B.refreshAt > 1)
+    B.refreshAt = 0;
   scroller_tick(&B.page, dt);
   scroller_tick(&B.chips, dt);
 }
@@ -127,6 +138,10 @@ static void draw_page(void) {
     text_draw(T("Nothing here yet"), SB_W / 2, grid_top + 40, PH_TX_BODY, 600, PH_TXT2, 0, SB_W - 32, ALIGN_CENTER);
   gfx_clip_pop();
   scroller_limits(&B.page, 0, end + B.page.off - grid_top + 24 - (bottom - grid_top));
+  float pulled = B.page.drag ? -B.page.off / PH_PULL : 0;
+  if (B.refreshAt > 0 || pulled > 0.05f)
+    phone_pull_draw(grid_top + 10 + 30 * (B.refreshAt > 0 || pulled > 1 ? 1 : pulled), B.refreshAt > 0 ? 1 : pulled,
+                    B.refreshAt > 0);
 }
 static int key(int k) {
   (void)k;

@@ -4828,6 +4828,22 @@ void board_ph_enter(int kind) {
   if (b->kind == 1)
     feat_fill(b);
 }
+/* a phone page pulled down to refresh: its rows are asked again, as Try again does (a row that failed, an addon that
+   answers now, a network that came back) */
+void board_ph_refresh(int kind) {
+  Board *b = phb(kind);
+  net_link_reset();
+  b->retryAt = app_now();
+  b->built = 0;
+  board_ph_enter(kind);
+}
+int board_ph_loading(int kind) {
+  Board *b = phb(kind);
+  for (int i = 0; i < b->n; i++)
+    if (b->rows[i].asked && !b->rows[i].resolved)
+      return 1;
+  return 0;
+}
 void board_ph_tick(int kind, int r0, int r1, float dt) {
   Board *b = phb(kind);
   if (b->kind == 0 && b->recsVer != recs_version()) {

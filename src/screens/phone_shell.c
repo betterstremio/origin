@@ -12,6 +12,7 @@
 #include "ui/icon.h"
 #include "ui/img.h"
 #include "ui/widgets.h"
+#include <math.h>
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
@@ -263,6 +264,21 @@ static void pic_note(int shown, int waiting) {
   }
   picShown += shown;
   picWaiting += waiting;
+}
+void phone_pull_draw(float cy, float t, int busy) {
+  float cx = SB_W / 2, a = t < 0 ? 0 : t > 1 ? 1 : t;
+  if (a <= 0)
+    return;
+  gfx_shadow(cx - 18, cy - 18, 36, 36, 18, 10, BLACK_A((int)(110 * a)));
+  gfx_circle(cx, cy, 18, col_alpha(PH_SURF, a));
+  int head = busy ? (int)(app_now() * 12) % 8 : -1;
+  for (int i = 0; i < 8; i++) {
+    float ang = (i - 2) * 0.7853982f; /* (from the top, clockwise) */
+    float lit = busy ? 1 - ((head - i + 8) % 8) / 8.0f : i < (int)(a * 8 + 0.5f) ? 1 : 0.2f;
+    gfx_circle(cx + 9 * cosf(ang), cy + 9 * sinf(ang), 2.2f, col_alpha(PH_TXT, a * (0.15f + 0.85f * lit)));
+  }
+  if (busy)
+    touch_note_moving(); /* (frames for the dots to turn) */
 }
 void phone_pending(void) {
   pic_note(0, 1);
