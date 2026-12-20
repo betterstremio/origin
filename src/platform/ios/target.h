@@ -38,7 +38,6 @@
 #define SB_PHONE_TYPE 0 /* no "Type on your phone" code in Search: the phone's own keyboard types */
 #define SB_UIKIT_KEYBOARD 1 /* SDL's UITextField is given each field's text and kind (keyboard_uikit.m) */
 #define SB_NO_SELF_QUIT 1 /* the app never ends itself: Back at Home (a keyboard, a gamepad) does nothing */
-#define SB_FONT_DIR "/System/Library/Fonts"
-#define SB_FONTS_EXACT 1
+#define SB_FONTS_CORETEXT 1 /* the fallback fonts' files are asked of CoreText (fonts_ios.c), not looked up by name */
 #define SB_SYSTEM_REDUCE_MOTION 1 /* plat_reduce_motion: the system's own "reduce motion" is the default of Appearance > Reduce motion */
 #endif

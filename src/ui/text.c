@@ -260,6 +260,37 @@ static const FbSpec MACFONTS[] = {
   { "Supplemental/Oriya Sangam MN.ttc", 0, { HB_SCRIPT_ORIYA } },
   { "Supplemental/Arial Unicode.ttf", C_SYM | C_GEN },
 };
+#if SB_FONTS_CORETEXT
+/* iOS: the fonts are in folders of their own under /System/Library/Fonts, named otherwise than a Mac's, and they move
+   between versions; CoreText says which file it draws a sample of each script with (platform/ios/fonts_ios.c). The
+   order and the classes follow MACFONTS */
+static const FbSpec CTFONTS[] = {
+  { "\xe2\x98\x85\xe2\x8c\x98", C_SYM }, /* ★⌘ */
+  { "\xf0\x9f\x98\x80", C_EMOJI | C_COLOR },
+  { "\xe6\xbc\xa2\xe5\xad\x97", C_HAN },
+  { "\xe3\x81\x8b\xe3\x81\xaa\xe6\xbc\xa2", C_KANA | C_HAN },
+  { "\xed\x95\x9c\xea\xb8\x80", C_HANGUL },
+  { "\xe0\xb9\x84\xe0\xb8\x97\xe0\xb8\xa2", 0, { HB_SCRIPT_THAI } },
+  { "\xd7\xa2\xd7\x91\xd7\xa8\xd7\x99\xd7\xaa", 0, { HB_SCRIPT_HEBREW } },
+  { "\xe0\xa4\xb9\xe0\xa4\xbf\xe0\xa4\xa8\xe0\xa5\x8d\xe0\xa4\xa6\xe0\xa5\x80", 0, { HB_SCRIPT_DEVANAGARI } },
+  { "\xe0\xa6\xac\xe0\xa6\xbe\xe0\xa6\x82\xe0\xa6\xb2\xe0\xa6\xbe", 0, { HB_SCRIPT_BENGALI } },
+  { "\xe0\xb0\xa4\xe0\xb1\x86\xe0\xb0\xb2\xe0\xb1\x81", 0, { HB_SCRIPT_TELUGU } },
+  { "\xd5\x80\xd5\xa1\xd5\xb5", 0, { HB_SCRIPT_ARMENIAN } },
+  { "\xe1\x83\xa5\xe1\x83\x90\xe1\x83\xa0", 0, { HB_SCRIPT_GEORGIAN } },
+  { "\xe1\x80\x99\xe1\x80\xbc\xe1\x80\x94\xe1\x80\xba", 0, { HB_SCRIPT_MYANMAR } },
+  { "\xe0\xae\xa4\xe0\xae\xae\xe0\xae\xbf", 0, { HB_SCRIPT_TAMIL } },
+  { "\xe1\x9e\x81\xe1\x9f\x92\xe1\x9e\x98", 0, { HB_SCRIPT_KHMER } },
+  { "\xe0\xba\xa5\xe0\xba\xb2\xe0\xba\xa7", 0, { HB_SCRIPT_LAO } },
+  { "\xe0\xb7\x83\xe0\xb7\x92\xe0\xb6\x82", 0, { HB_SCRIPT_SINHALA } },
+  { "\xe0\xaa\x97\xe0\xab\x81\xe0\xaa\x9c", 0, { HB_SCRIPT_GUJARATI } },
+  { "\xe0\xa8\x97\xe0\xa9\x81\xe0\xa8\xb0", 0, { HB_SCRIPT_GURMUKHI } },
+  { "\xe0\xb2\x95\xe0\xb2\xa8\xe0\xb3\x8d\xe0\xb2\xa8", 0, { HB_SCRIPT_KANNADA } },
+  { "\xe0\xb4\xae\xe0\xb4\xb2\xe0\xb4\xaf", 0, { HB_SCRIPT_MALAYALAM } },
+  { "\xe0\xac\x93\xe0\xac\xa1\xe0\xac\xbc\xe0\xac\xbf", 0, { HB_SCRIPT_ORIYA } },
+  { "\xe2\x88\x91\xe2\x86\x92\xe2\x96\xb6", C_SYM | C_GEN }, /* ∑→▶ */
+};
+int ios_font_file(const char *sample, char *path, size_t cap);
+#endif
 #ifdef SB_FONT_TABLE
 #include SB_FONT_TABLE /* the platform's own list (target.h), as PLATFONTS */
 #define EXACTFONTS PLATFONTS
@@ -275,6 +306,37 @@ static void fb_add(const char *dir, const char *name, int cls, const hb_script_t
   if (sc)
     memcpy(f->sc, sc, sizeof f->sc);
 }
+#if SB_FONTS_CORETEXT
+static void fb_coretext(void) {
+  for (unsigned i = 0; i < sizeof CTFONTS / sizeof *CTFONTS; i++) {
+    char p[320];
+    if (!ios_font_file(CTFONTS[i].name, p, sizeof p) || access(p, R_OK)) {
+      fprintf(stderr, "[text] no readable system font for sample %u%s%s\n", i, p[0] ? ": " : "", p);
+      continue;
+    }
+    int k = 0;
+    while (k < nfb && strcmp(fbf[k].path, p))
+      k++;
+    if (k < nfb) { /* one file for several scripts (a CJK collection, the system font): the classes add up */
+      fbf[k].cls |= CTFONTS[i].cls;
+      for (int a = 0; a < 3 && CTFONTS[i].sc[a]; a++)
+        for (int b = 0; b < 3; b++)
+          if (fbf[k].sc[b] == CTFONTS[i].sc[a] || !fbf[k].sc[b]) {
+            fbf[k].sc[b] = CTFONTS[i].sc[a];
+            break;
+          }
+      continue;
+    }
+    const char *slash = strrchr(p, '/');
+    if (!slash)
+      continue;
+    char dir[320];
+    snprintf(dir, sizeof dir, "%.*s", (int)(slash - p), p);
+    fb_add(dir, slash + 1, CTFONTS[i].cls, CTFONTS[i].sc);
+  }
+  fprintf(stderr, "[text] %d system fallback fonts from CoreText\n", nfb);
+}
+#endif
 static int cmp_name(const void *a, const void *b) {
   return strcmp((const char *)a, (const char *)b);
 }
@@ -285,6 +347,12 @@ static void fb_init(void) {
   if (!dir) {
     dir = SB_FONT_DIR;
     exact = SB_FONTS_EXACT;
+  }
+#endif
+#if SB_FONTS_CORETEXT
+  if (!dir) {
+    fb_coretext();
+    return;
   }
 #endif
   if (!dir)
