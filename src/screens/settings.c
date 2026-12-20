@@ -3585,14 +3585,16 @@ static void draw_phone(void) {
   if (lv != phLevel) {
     phLevel = lv;
   }
-  float top = phone_content_top() + PH_TOPBAR, bottom = phone_bottom(), W = SB_W - 2 * PH_M;
+  /* one column: a phone's width, at most the title page's 680 on a tablet (a label and its value stay together) */
+  float top = phone_content_top() + PH_TOPBAR, bottom = phone_bottom(), W = (SB_W < 680 ? SB_W : 680) - 2 * PH_M,
+        X0 = (SB_W - W) / 2;
   Scroller *sc = &phS[lv];
   touch_region(0, top, SB_W, bottom - top, NULL, sc);
   gfx_clip_push(0, top, SB_W, bottom - top);
   float y = top + 8 - sc->off;
   if (lv == 0) {
     if (S.acct[0]) {
-      text_draw(S.acct, PH_M, y + 4, PH_TX_SMALL + 1, 600, PH_TXT2, 0, W, ALIGN_LEFT);
+      text_draw(S.acct, X0, y + 4, PH_TX_SMALL + 1, 600, PH_TXT2, 0, W, ALIGN_LEFT);
       y += 32;
     }
     int lc = cat_of(langS);
@@ -3604,16 +3606,16 @@ static void draw_phone(void) {
         vw = W * 0.5f;
       int pr = touch_pressed(NULL, ph_lang, 0, 0);
       if (pr)
-        gfx_rrect(PH_M - 8, y, W + 16, h, 10, WHITE_A(18));
-      icon_draw(cats[lc].ic, PH_M, y + h / 2 - 12, 24, PH_TXT2);
-      text_draw(T("Language"), PH_M + 40, y + h / 2 - text_line_height(PH_TX_BODY + 2) / 2.0f, PH_TX_BODY + 2, 600,
+        gfx_rrect(X0 - 8, y, W + 16, h, 10, WHITE_A(18));
+      icon_draw(cats[lc].ic, X0, y + h / 2 - 12, 24, PH_TXT2);
+      text_draw(T("Language"), X0 + 40, y + h / 2 - text_line_height(PH_TX_BODY + 2) / 2.0f, PH_TX_BODY + 2, 600,
                 PH_TXT, 0, W - 60 - vw, ALIGN_LEFT);
-      text_draw(v, PH_M + W - 26, y + h / 2 - text_line_height(PH_TX_BODY + 1) / 2.0f, PH_TX_BODY + 1, 600,
-                SET_VALUE, 0, vw + 2, ALIGN_RIGHT);
-      icon_draw_rot("ph_back", PH_M + W - 14, y + h / 2 - 9, 18, WHITE_A(70), 180);
-      hit_act(PH_M - 8, y, W + 16, h, ph_lang, 0, 0);
+      text_draw(v, X0 + W - 26, y + h / 2 - text_line_height(PH_TX_BODY + 1) / 2.0f, PH_TX_BODY + 1, 600, SET_VALUE, 0,
+                vw + 2, ALIGN_RIGHT);
+      icon_draw_rot("ph_back", X0 + W - 14, y + h / 2 - 9, 18, WHITE_A(70), 180);
+      hit_act(X0 - 8, y, W + 16, h, ph_lang, 0, 0);
       y += h;
-      gfx_rect(PH_M, y, W, 1, WHITE_A(14));
+      gfx_rect(X0, y, W, 1, WHITE_A(14));
       y += 9;
     }
     for (int i = 0; i < ncat; i++) {
@@ -3623,17 +3625,17 @@ static void draw_phone(void) {
       float h = c->ds && *c->ds ? 64 : 52;
       int pr = touch_pressed(NULL, ph_cat, i, 0);
       if (pr)
-        gfx_rrect(PH_M - 8, y, W + 16, h, 10, WHITE_A(18));
+        gfx_rrect(X0 - 8, y, W + 16, h, 10, WHITE_A(18));
       if (c->ic)
-        icon_draw(c->ic, PH_M, y + h / 2 - 12, 24, c->out ? RGB(0xff, 0x8a, 0x8a) : PH_TXT2);
-      float tx = PH_M + 40;
+        icon_draw(c->ic, X0, y + h / 2 - 12, 24, c->out ? RGB(0xff, 0x8a, 0x8a) : PH_TXT2);
+      float tx = X0 + 40;
       text_draw(T(c->lb), tx, y + (h > 52 ? 11 : h / 2 - text_line_height(PH_TX_BODY + 2) / 2.0f), PH_TX_BODY + 2, 600,
                 c->out ? RGB(0xff, 0x8a, 0x8a) : PH_TXT, 0, W - 60, ALIGN_LEFT);
       if (h > 52)
         text_draw(T(c->ds), tx, y + 35, PH_TX_SMALL, 500, PH_TXT2, 0, W - 60, ALIGN_LEFT);
       if (!c->out)
-        icon_draw_rot("ph_back", PH_M + W - 14, y + h / 2 - 9, 18, WHITE_A(70), 180); /* (turned: pointing on) */
-      hit_act(PH_M - 8, y, W + 16, h, ph_cat, i, 0);
+        icon_draw_rot("ph_back", X0 + W - 14, y + h / 2 - 9, 18, WHITE_A(70), 180); /* (turned: pointing on) */
+      hit_act(X0 - 8, y, W + 16, h, ph_cat, i, 0);
       y += h;
     }
   } else if (lv == 1) {
@@ -3656,21 +3658,21 @@ static void draw_phone(void) {
       if (y + h > top && y < bottom) {
         int pr = touch_pressed(NULL, ph_row, j, 0);
         if (pr)
-          gfx_rrect(PH_M - 8, y, W + 16, h, 10, WHITE_A(18));
+          gfx_rrect(X0 - 8, y, W + 16, h, 10, WHITE_A(18));
         if (o->off)
           gfx_opacity_push(0.4f);
-        text_draw(lb, PH_M, y + 11, PH_TX_BODY + 1, 600, PH_TXT, 0, W - rw - 8, ALIGN_LEFT);
+        text_draw(lb, X0, y + 11, PH_TX_BODY + 1, 600, PH_TXT, 0, W - rw - 8, ALIGN_LEFT);
         if (dl)
-          text_draw_wrapped(ds, PH_M, y + 34, W - rw - 8, 3, PH_TX_SMALL, 400, PH_TXT2, 0, ALIGN_LEFT, 17);
+          text_draw_wrapped(ds, X0, y + 34, W - rw - 8, 3, PH_TX_SMALL, 400, PH_TXT2, 0, ALIGN_LEFT, 17);
         if (sw)
-          ph_switch(PH_M + W - 48, y + h / 2, !strcmp(cur_val(o), "true"));
+          ph_switch(X0 + W - 48, y + h / 2, !strcmp(cur_val(o), "true"));
         else if (v)
-          text_draw(v, PH_M + W, y + h / 2 - text_line_height(PH_TX_SMALL + 1) / 2.0f, PH_TX_SMALL + 1, 600,
-                    SET_VALUE, 0, W * 0.4f, ALIGN_RIGHT);
+          text_draw(v, X0 + W, y + h / 2 - text_line_height(PH_TX_SMALL + 1) / 2.0f, PH_TX_SMALL + 1, 600, SET_VALUE, 0,
+                    W * 0.4f, ALIGN_RIGHT);
         if (o->off)
           gfx_opacity_pop();
-        gfx_rect(PH_M, y + h - 1, W, 1, WHITE_A(10));
-        hit_act(PH_M - 8, y, W + 16, h, ph_row, j, 0);
+        gfx_rect(X0, y + h - 1, W, 1, WHITE_A(10));
+        hit_act(X0 - 8, y, W + 16, h, ph_row, j, 0);
       }
       y += h;
     }
@@ -3679,7 +3681,7 @@ static void draw_phone(void) {
     const char *cur = cur_val(o);
     if (ordMode) {
       int hl = text_wrap_count(ord_hint(), W, 3, PH_TX_SMALL, 400, 0);
-      text_draw_wrapped(ord_hint(), PH_M, y + 6, W, 3, PH_TX_SMALL, 400, PH_TXT2, 0, ALIGN_LEFT, 17);
+      text_draw_wrapped(ord_hint(), X0, y + 6, W, 3, PH_TX_SMALL, 400, PH_TXT2, 0, ALIGN_LEFT, 17);
       y += 12 + hl * 17 + 8;
     }
     for (int j = 0; j < o->nopts; j++) {
@@ -3690,7 +3692,7 @@ static void draw_phone(void) {
       }
       int on = choice_selected(o, j, cur), pr = touch_pressed(NULL, ph_pick, j, 0);
       if (pr)
-        gfx_rrect(PH_M - 8, y, W + 16, h, 10, WHITE_A(18));
+        gfx_rrect(X0 - 8, y, W + 16, h, 10, WHITE_A(18));
       char ob[160];
       const char *lb = ordMode ? ord_label(j, ob, sizeof ob)
                        : !strcmp(o->k, "uiLang")
@@ -3698,17 +3700,17 @@ static void draw_phone(void) {
                                   ? T1("Auto ({lang})", "lang", i18n_lang_name(i18n_tv_lang()))
                                   : i18n_lang_name(o->opts[j].v))
                            : T(o->opts[j].lb);
-      text_draw(lb, PH_M, y + h / 2 - text_line_height(PH_TX_BODY + 1) / 2.0f, PH_TX_BODY + 1, on ? 700 : 500,
+      text_draw(lb, X0, y + h / 2 - text_line_height(PH_TX_BODY + 1) / 2.0f, PH_TX_BODY + 1, on ? 700 : 500,
                 on ? PH_TXT : PH_TXT2, 0, W - (ordMode && on ? 100 : 40), ALIGN_LEFT);
-      hit_act(PH_M - 8, y, W + 16, h, ph_pick, j, 0);
+      hit_act(X0 - 8, y, W + 16, h, ph_pick, j, 0);
       if (ordMode && on) { /* lifted: the arrows move it */
-        gfx_rrect(PH_M - 8, y, W + 16, h, 10, WHITE_A(30));
-        icon_draw("k_up", PH_M + W - 80, y + h / 2 - 12, 24, j > 0 ? SET_CURRENT : WHITE_A(70));
-        icon_draw("k_down", PH_M + W - 36, y + h / 2 - 12, 24, j < 5 ? SET_CURRENT : WHITE_A(70));
-        hit_act(PH_M + W - 92, y, 48, h, ord_arrow, -1, 0);
-        hit_act(PH_M + W - 48, y, 56, h, ord_arrow, 1, 0);
+        gfx_rrect(X0 - 8, y, W + 16, h, 10, WHITE_A(30));
+        icon_draw("k_up", X0 + W - 80, y + h / 2 - 12, 24, j > 0 ? SET_CURRENT : WHITE_A(70));
+        icon_draw("k_down", X0 + W - 36, y + h / 2 - 12, 24, j < 5 ? SET_CURRENT : WHITE_A(70));
+        hit_act(X0 + W - 92, y, 48, h, ord_arrow, -1, 0);
+        hit_act(X0 + W - 48, y, 56, h, ord_arrow, 1, 0);
       } else if (on)
-        icon_draw("check", PH_M + W - 22, y + h / 2 - 11, 22, SET_CURRENT);
+        icon_draw("check", X0 + W - 22, y + h / 2 - 11, 22, SET_CURRENT);
       y += h;
     }
   }
