@@ -23,7 +23,7 @@ static void on_main(void (^b)(void)) {
 
 /* SDL's own view (SDL_uikitview, and the GL view that is one) is given a frame by SDL at the creation of the window,
    at every keyboard change and at every border change: UIKit_ComputeViewFrame takes the window's bounds and turns them
-   to the orientation of UIApplication.statusBarOrientation. On iPadOS 27, for an app without a scene manifest, that
+   to the orientation of UIApplication.statusBarOrientation. On iPadOS 27, for this app (scene life cycle), that
    orientation is not the window's (an iPad held sideways reports it as not landscape): SDL put a portrait 834x1194
    frame into the 1194x834 window, and the GL surface followed it, the app drawing on the left 70% and cutting the
    bottom. The window's own bounds are what UIKit keeps right at every turn, so the view takes their size, whatever
