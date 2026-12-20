@@ -2,6 +2,7 @@
 #ifndef SB_TARGET_H
 #define SB_TARGET_H
 #define SB_TPK 1
+#define SB_TV_IDLE 1 /* a Home left alone draws every 33 ms (main.c) */
 #define SB_PKG_KIND "_tizen-beta.tpk"
 #define SB_DL_SUFFIX ".so"
 #define SB_MANUAL_UPDATE 1

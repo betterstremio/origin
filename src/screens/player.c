@@ -3848,6 +3848,11 @@ static void hide_osd(void) {
   P.osd = 0;
   P.menu = 0;
 }
+/* paused, its controls gone a second ago (their fade is over) and no seek on its way: nothing over the film moves */
+int player_resting(void) {
+  return player_paused() && P.pausedIdle && now_() >= P.hideAt + PAUSED_HIDE_EXTRA + 1 && P.seekT < 0 &&
+         !video_settling();
+}
 static void toggle(void) {
   if (paused())
     video_play();
