@@ -14,6 +14,7 @@
 #include <winsock2.h>
 #include <windows.h>
 #include <shlobj.h>
+#include <dwmapi.h>
 #include <bcrypt.h>
 #include <io.h>
 #include <fcntl.h>
@@ -350,6 +351,11 @@ void plat_post_window(SDL_Window *w) {
       SDL_MaximizeWindow(w);
     fprintf(stderr, "[window] as left: %d,%d %dx%d%s%s\n", G.x, G.y, G.w, G.h, G.max ? ", maximised" : "",
             G.full ? ", fullscreen" : "");
+  }
+  if (top) { /* a dark title bar over the black pages (20 from Windows 10 20H1, 19 before it; older ones ignore both) */
+    BOOL dark = TRUE;
+    if (FAILED(DwmSetWindowAttribute(top, 20, &dark, sizeof dark)))
+      DwmSetWindowAttribute(top, 19, &dark, sizeof dark);
   }
   if (top && getenv("SB_HIDE")) { /* tests: off the screens, at the back, never activated: the user keeps working (it
                                       still draws, so SB_SHOT works; a minimised window would not draw) */
