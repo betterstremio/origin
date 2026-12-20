@@ -33,6 +33,13 @@ static inline float gfx_touch_dp(void) {
 #define SB_W 1920.0f
 #define SB_H 1080.0f
 #endif
+#if SB_SCREEN_FIT
+void gfx_set_screen_fit(float k); /* a TV that cuts its edges off: everything drawn k of the screen in from each side */
+#else
+static inline void gfx_set_screen_fit(float k) {
+  (void)k;
+}
+#endif
 
 /* colours are 0xAARRGGBB */
 #define RGBA(r, g, b, a) ((uint32_t)(((a) & 255u) << 24 | ((r) & 255) << 16 | ((g) & 255) << 8 | ((b) & 255)))

@@ -899,6 +899,7 @@ int main(int argc, char **argv) {
 #if SB_WINDOWED
   gfx_set_ui_zoom(atoi(store_get("uiScale", "100")) / 100.0f); /* Interface size, before the first layout */
 #endif
+  gfx_set_screen_fit(atoi(store_get("screenFit", "0")) / 100.0f); /* Screen fit (a TV), before the first layout */
   int memMb = plat_mem_total_mb();
   int w, h;
   Uint32 flags;

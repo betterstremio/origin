@@ -120,6 +120,8 @@ static const Opt TVOL[] = { { "0", "Muted" }, { "10", "10%" }, { "20", "20%" }, 
                             { "40", "40%" },  { "50", "50%" }, { "60", "60%" },  { "70", "70%" },
                             { "80", "80%" },  { "90", "90%" }, { "100", "100%" } };
 static const Opt UISC[] = { { "100", "100%" }, { "90", "90%" }, { "80", "80%" }, { "70", "70%" } };
+/* a TV that cuts the edges off (overscan): how far in from each side the app is drawn */
+static const Opt FITO[] = { { "0", "Off" }, { "1", "1%" }, { "2", "2%" }, { "3", "3%" }, { "4", "4%" }, { "5", "5%" } };
 static const Opt SVOL[] = { { "10", "10%" }, { "20", "20%" }, { "30", "30%" }, { "40", "40%" }, { "50", "50%" },
                             { "60", "60%" }, { "70", "70%" }, { "80", "80%" }, { "90", "90%" }, { "100", "100%" } };
 static const Opt COMMON_LANGUAGES[] = { { "", "Off" },         { "eng", "English" },    { "ara", "Arabic" },
@@ -1607,6 +1609,12 @@ static void build(void) {
 #if SB_WINDOWED
   set_s(&lookS[nlook++], "uiScale", "Interface size", "Smaller fits more on the screen", UISC, 4, "100");
 #endif
+#if SB_SCREEN_FIT
+  if (!form_touch())
+    set_s(&lookS[nlook++], "screenFit", "Screen fit",
+          "For a TV that cuts the edges off: bring the app in until the white frame shows on all four sides", FITO, 6,
+          "0");
+#endif
   /* Tabs: each Discover tab, in the bar's order (Home, Search and My List are always there). Catalogue and Anime keep
      the keys they had under Appearance, so a choice made there stays */
   set_s(&tabS[0], "showsTab", "Shows", "", OO, 2, "true");
@@ -1934,6 +1942,13 @@ void settings_reload_language(const char *lang) {
     S.enterAt = app_now() - 10;
   }
 }
+/* Screen fit: the drawing comes in at once, and the pictures are made again at their new size */
+static void screen_fit_set(const char *v) {
+  if (form_touch())
+    return;
+  gfx_set_screen_fit(atoi(v) / 100.0f);
+  img_set_draw_scale(gfx_scale());
+}
 int settings_apply_pref(const char *k, const char *v) {
   if (!strcmp(store_get(k, ""), v))
     return 0;
@@ -1958,6 +1973,8 @@ int settings_apply_pref(const char *k, const char *v) {
     form_safe_refresh();
   }
 #endif
+  if (!strcmp(k, "screenFit"))
+    screen_fit_set(v);
   tabs_changed(k);
   if (!strcmp(k, "cwCards"))
     board_cw_stale(); /* the row's cards take the new shape */
@@ -2158,6 +2175,8 @@ static void set_val(Setting *o, const char *v, int dir) {
     form_safe_refresh();
   }
 #endif
+  if (!strcmp(o->k, "screenFit"))
+    screen_fit_set(v);
   if (!strcmp(o->k, "accent"))
     accent_apply();
   /* only the row changes: a value slides in from the side pressed */
@@ -3931,6 +3950,15 @@ static void draw(void) {
     draw_phone();
     return;
   }
+#if SB_SCREEN_FIT
+  if (S.zone >= 1 && S.cat < ncat && S.idx < cats[S.cat].n && !strcmp(cats[S.cat].opts[S.idx].k, "screenFit")) {
+    uint32_t c = WHITE_A(230);
+    gfx_rect(0, 0, SB_W, 6, c);
+    gfx_rect(0, SB_H - 6, SB_W, 6, c);
+    gfx_rect(0, 6, 6, SB_H - 12, c);
+    gfx_rect(SB_W - 6, 6, 6, SB_H - 12, c);
+  } /* on Screen fit: the edges of the drawing, so each side shows whether the TV keeps it */
+#endif
   int rtl = app_rtl(), al = rtl ? ALIGN_RIGHT : ALIGN_LEFT;
   double now = app_now();
   /* the entrance: the pieces rise in once the screen is up (the panel itself stays) */
