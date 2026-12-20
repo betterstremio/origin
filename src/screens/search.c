@@ -26,7 +26,7 @@
 #define SKEYS SEARCH_KEYS
 #define NK SEARCH_NK
 #define SMAX 24
-#define NCAT 16
+#define NCAT 32 /* (on_cat's token keeps the catalog's number in 5 bits) */
 #define SGC 4
 #define SROWH 456.0f /* the scroll step per row (the web's; its rows lie 420 apart) */
 #define SPITCH 420.0f /* a poster (354) and the space under it (66) */
@@ -98,8 +98,7 @@ static struct {
       nEmpty; /* for the one line each search leaves in the log (ms after the last key) */
 } S;
 #define TYPE_PAUSE 0.15 /* IMDb is asked once the typing pauses this long (it answers in ~0.2 s and costs little) */
-#define CAT_PAUSE \
-  0.35 /* the catalogs (up to 16 addons) once it pauses this long: not on every letter of a word being typed */
+#define CAT_PAUSE 0.35 /* the catalogs (up to 32) once it pauses this long: not on every letter of a word typed */
 /* SB_SLOWLOG: how long each part of a search took, counted from the key that made the query */
 static double qAt;
 static int qLogged;
@@ -766,10 +765,17 @@ static void cat_go(void) {
   const char *p = q;
   while (*p == ' ')
     p++;
-  CatalogDef defs[NCAT];
+  CatalogDef *defs = malloc(NCAT * sizeof *defs); /* (4-5 KB each: not on the stack) */
+  if (!defs) {
+    drop_asked();
+    S.catGone = 1;
+    merge();
+    return;
+  }
   channelSearchSerial = store_serial();
   int n = sb_search_defs_type(p, defs, NCAT, liveOnly ? "tv" : NULL);
   if (!n && liveOnly) { /* no Live TV catalogue searches: nothing to ask (the page says so) */
+    free(defs);
     drop_asked();
     S.catGone = 1;
     merge();
@@ -793,7 +799,8 @@ static void cat_go(void) {
   S.tCats = (int)((app_now() - qAt) * 1000);
   for (int c = 0; c < n; c++)
     S.catDone[c] = S.catFail[c] = 0;
-  fprintf(stderr, "[search] \"%s\" in %d catalog(s)\n", p, n);
+  fprintf(stderr, "[search] \"%s\" in %d catalog(s)%s\n", p, n,
+          n == NCAT ? " (the most asked: any more that search are left out)" : "");
   SSTAT("asked %d catalog(s)", n);
   int mb = plat_mem_total_mb(), two = !(mb > 0 && mb < 1200); /* a small device (Firestick): its previews' lane keeps no
                                                                  connections, so everything stays on the quick one */
@@ -802,6 +809,7 @@ static void cat_go(void) {
         defs[c].url, defs[c].type, 20, two && (c & 1), on_cat,
         (void *)(uintptr_t)(((uintptr_t)(S.tok & 0x7ffffff) << 5) |
                             (uintptr_t)c)); /* else every other one on the previews' lane: idle on Search */
+  free(defs);
 }
 static void cat_now(void) {
   if (S.catPending) {
@@ -868,8 +876,8 @@ static void warm_hosts(void) {
   if (now - catalogAt[liveOnly] < 60)
     return;
   catalogAt[liveOnly] = now;
-  CatalogDef d[NCAT];
-  int n = sb_search_defs_type("a", d, NCAT, liveOnly ? "tv" : NULL);
+  CatalogDef *d = malloc(NCAT * sizeof *d);
+  int n = d ? sb_search_defs_type("a", d, NCAT, liveOnly ? "tv" : NULL) : 0;
   char seen[8][128];
   int ns = 0;
   for (int i = 0; i < n && ns < 8; i++) {
@@ -896,6 +904,7 @@ static void warm_hosts(void) {
              d[i].path, q ? q : "");
     net_get_bg(u, 5000, warm_done, NULL);
   }
+  free(d);
 }
 static void enter(const void *p) {
   (void)p;
