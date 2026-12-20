@@ -96,7 +96,7 @@ static struct {
   int catGone; /* its catalogs were asked (until then it is not whole) */
   int tImdb, tFirst, tCats, tSlow, slowC,
       nEmpty; /* for the one line each search leaves in the log (ms after the last key) */
-} S;
+} S = { .kr = 1 }; /* the keyboard starts on Q, not 1: a search nearly always starts with a letter */
 #define TYPE_PAUSE 0.15 /* IMDb is asked once the typing pauses this long (it answers in ~0.2 s and costs little) */
 #define CAT_PAUSE \
   0.35 /* the catalogs (up to 16 addons) once it pauses this long: not on every letter of a word being typed */
@@ -946,7 +946,8 @@ static int key(int k) {
       topnav_focus();
     } else if (k == K_DOWN && show_keys()) {
       S.zone = 0;
-      S.kr = S.kc = 0;
+      S.kr = 1; /* (on Q) */
+      S.kc = 0;
     } else if (k == K_DOWN || k == (app_rtl() ? K_LEFT : K_RIGHT)) {
       if (S.nsug) {
         S.zone = 1;
