@@ -213,7 +213,9 @@ void plat_orientation(int landscape) {
 void plat_immersive(int on) {
   (void)on;
 }
-void plat_haptic(void) {}
+void plat_haptic(int kind) {
+  (void)kind;
+}
 void plat_safe_area(int *top, int *bottom, int *left, int *right) {
   *top = *bottom = *left = *right = 0;
 }

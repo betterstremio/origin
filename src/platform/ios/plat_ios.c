@@ -25,7 +25,7 @@ void ios_ui_orientation(int landscape);
 void ios_ui_install(void);
 void ios_ui_log_geometry(SDL_Window *w, const char *why, int dw, int dh);
 void ios_ui_immersive(SDL_Window *w, int on);
-void ios_ui_haptic(void);
+void ios_ui_haptic(int kind);
 void ios_ui_safe_area(SDL_Window *w, float *top, float *bottom, float *left, float *right);
 int ios_ui_brightness_get(void);
 int ios_ui_brightness_set(int pct);
@@ -192,8 +192,8 @@ void plat_orientation(int landscape) {
 void plat_immersive(int on) {
   ios_ui_immersive(sw, on);
 }
-void plat_haptic(void) {
-  ios_ui_haptic();
+void plat_haptic(int kind) {
+  ios_ui_haptic(kind);
 }
 void plat_safe_area(int *top, int *bottom, int *left, int *right) {
   float t = 0, b = 0, l = 0, r = 0, s = 1;

@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include "screens/player.h"
 #include "core/form.h"
+#include "platform/plat.h"
 #include "core/store.h"
 #include "core/i18n.h"
 #include "core/hit.h"
@@ -285,6 +286,7 @@ static void chip_act(int t, int b) {
   (void)b;
   if (SCR == SCR_DISC && board_disc_type() == t)
     return;
+  plat_haptic(HAPTIC_TICK);
   board_disc_type_set(t);
   if (SCR == SCR_HOME)
     phone_go_tab(SCR_DISC);

@@ -132,11 +132,16 @@ int plat_setup_prefs_save(void);
 int plat_random(void *buf, int n);
 /* phones and tablets (core/form.h); no-ops elsewhere:
    the screen's turn (0 = as the device browses: a phone upright, a tablet either way; 1 = sideways, for a film),
-   the system bars hidden (a film) or shown, a short buzz under the finger (a long press), the system bars' and a
+   the system bars hidden (a film) or shown, a short buzz under the finger (HAPTIC_*), the system bars' and a
    cutout's room in surface pixels, and a link opened in the device's browser or the app that owns it */
+enum {
+  HAPTIC_PRESS, /* a long press took */
+  HAPTIC_TICK, /* a choice among chips, tabs or seasons moved */
+  HAPTIC_CONFIRM /* something asked for was done */
+};
 void plat_orientation(int landscape);
 void plat_immersive(int on);
-void plat_haptic(void);
+void plat_haptic(int kind);
 void plat_safe_area(int *top, int *bottom, int *left, int *right);
 int plat_open_url(const char *url);
 /* where the app cannot install its own update but a sideloading app can (SB_UPDATE_HANDOFF in target.h; iOS): asks

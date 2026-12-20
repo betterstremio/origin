@@ -4,6 +4,7 @@
 #include "screens/phone.h"
 #include "screens/lib.h"
 #include "core/form.h"
+#include "platform/plat.h"
 #include "core/i18n.h"
 #include "core/hit.h"
 #include "core/stremio.h"
@@ -19,6 +20,8 @@ static struct {
 } B;
 static void chip_act(int f, int b) {
   (void)b;
+  if (f != lib_ph_filter())
+    plat_haptic(HAPTIC_TICK);
   lib_ph_set_filter(f);
   scroller_set(&B.page, 0);
 }

@@ -6,6 +6,7 @@
 #include <SDL2/SDL_syswm.h>
 #include <stdatomic.h>
 #import <objc/runtime.h>
+#include "platform/plat.h"
 
 static atomic_int bright = -1; /* the screen's brightness 0-100, kept for the thread that asks */
 
@@ -35,7 +36,22 @@ static void fit_set_frame(UIView *v, SEL c, CGRect f) {
     f.size = w.bounds.size;
   ui_set_frame(v, c, f);
 }
+/* (main thread) one generator of each kind for the app, kept prepared: a new one for each buzz wakes the Taptic Engine
+   late. The impact is a long press's or a confirmation's, the selection the light tick of a chip, tab or season */
+static UIImpactFeedbackGenerator *haptic;
+static UISelectionFeedbackGenerator *hapticTick;
+static void haptic_ready(void) {
+  if (!haptic)
+    haptic = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
+  if (!hapticTick)
+    hapticTick = [[UISelectionFeedbackGenerator alloc] init];
+  [haptic prepare];
+  [hapticTick prepare];
+}
 void ios_ui_install(void) {
+  on_main(^{
+    haptic_ready();
+  });
   Class k = objc_getClass("SDL_uikitview");
   Method m = class_getInstanceMethod(UIView.class, @selector(setFrame:));
   if (!k || !m || ui_set_frame)
@@ -111,10 +127,17 @@ void ios_ui_immersive(SDL_Window *w, int on) {
     [uw.rootViewController setNeedsUpdateOfHomeIndicatorAutoHidden];
   });
 }
-void ios_ui_haptic(void) {
+void ios_ui_haptic(int kind) {
   on_main(^{
-    UIImpactFeedbackGenerator *g = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
-    [g impactOccurred];
+    if (!haptic)
+      haptic_ready();
+    if (kind == HAPTIC_TICK) {
+      [hapticTick selectionChanged];
+      [hapticTick prepare]; /* (the next chip or tab is often a moment away) */
+      return;
+    }
+    [haptic impactOccurred];
+    [haptic prepare]; /* (a long press is often followed by another, or by the player's hold for 2x) */
   });
 }
 /* the status bar, notch and home indicator's room, in points (the caller turns them into pixels) */

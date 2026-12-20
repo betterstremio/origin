@@ -93,7 +93,7 @@ static int act_ready(JNIEnv *e) {
   (*e)->DeleteLocalRef(e, c);
   mOri = (*e)->GetStaticMethodID(e, act, "uiOrientation", "(I)V");
   mImm = (*e)->GetStaticMethodID(e, act, "uiImmersive", "(I)V");
-  mHap = (*e)->GetStaticMethodID(e, act, "uiHaptic", "()V");
+  mHap = (*e)->GetStaticMethodID(e, act, "uiHaptic", "(I)V");
   mSafe = (*e)->GetStaticMethodID(e, act, "uiSafeArea", "()Ljava/lang/String;");
   mOpen = (*e)->GetStaticMethodID(e, act, "uiOpenUrl", "(Ljava/lang/String;)Z");
   mBrG = (*e)->GetStaticMethodID(e, act, "uiBrightnessGet", "()I");
@@ -125,13 +125,9 @@ void plat_immersive(int on) {
   if (act_ready(env()))
     call_int(mImm, on);
 }
-void plat_haptic(void) {
-  JNIEnv *e = env();
-  if (!act_ready(e))
-    return;
-  (*e)->CallStaticVoidMethod(e, act, mHap);
-  if ((*e)->ExceptionCheck(e))
-    (*e)->ExceptionClear(e);
+void plat_haptic(int kind) {
+  if (act_ready(env()))
+    call_int(mHap, kind);
 }
 void plat_safe_area(int *top, int *bottom, int *left, int *right) {
   *top = *bottom = *left = *right = 0;
