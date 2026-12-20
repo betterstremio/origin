@@ -2749,6 +2749,12 @@ int app_edit(int cmd) {
 }
 void app_text(const char *utf8) {
   idle_touch();
+#if SB_WINDOWED
+  if (player_open() && !app_overlay) { /* typed over the film: its shortcuts, never the page under it */
+    player_desk_text(utf8);
+    return;
+  }
+#endif
   if (app_overlay && app_overlay->text)
     app_overlay->text(utf8);
   else if (screens[SCR] && screens[SCR]->text)

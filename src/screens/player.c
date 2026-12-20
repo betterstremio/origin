@@ -10963,6 +10963,9 @@ static int vol_pct(void) {
   int v = atoi(store_get("playerVol", "100"));
   return v < 0 ? 0 : v > 100 ? 100 : v;
 }
+#if SB_WINDOWED
+static int volMuted; /* M: silent until M again or the volume changes (not kept: the next start is never silent) */
+#endif
 void player_wheel(float dx, float dy) {
 #if SB_WINDOWED
   static VolWheel vw;
@@ -10982,6 +10985,7 @@ void player_wheel(float dx, float dy) {
   snprintf(b, sizeof b, "%d", v);
   store_set("playerVol", b);
   video_set_volume(v, 0);
+  volMuted = 0;
   P.volUntil = now_() + 1.2;
 #else
   (void)dx;
@@ -10992,7 +10996,7 @@ static void vol_tick(void) {
 #if SB_WINDOWED
   int hm = video_has_media();
   if (hm && !P.volHm)
-    video_set_volume(vol_pct(), 0);
+    video_set_volume(volMuted ? 0 : vol_pct(), 0);
   P.volHm = hm; /* each load starts at 100: the film's own level again */
   mo_to(&P.volA, now_() < P.volUntil ? 1 : 0, .16f, C_EASE, 0);
 #endif
@@ -11001,7 +11005,7 @@ static void vol_draw(void) {
 #if SB_WINDOWED
   if (P.volA.v <= 0.001f)
     return;
-  int v = vol_pct();
+  int v = volMuted ? 0 : vol_pct();
   float w = 360, h = 64, x = SB_W / 2 - w / 2, y = 64;
   gfx_opacity_push(P.volA.v);
   gfx_rrect(x, y, w, h, h / 2, RGBA(14, 12, 22, 219));
@@ -11356,6 +11360,55 @@ static void ph_rate_text(char *out, size_t cap) {
     snprintf(out, cap, "%.1f×", r);
   else
     snprintf(out, cap, "%.2f×", r);
+}
+#if SB_WINDOWED
+/* [ and ]: the Speed choice's rates a step slower or faster, from 0.5× to 2×, said in a toast */
+static void rate_step(int d) {
+  static const int order[6] = { 4, 5, 0, 1, 2, 3 }; /* PH_RATES from the slowest */
+  int at = 2;
+  for (int i = 0; i < 6; i++)
+    if (order[i] == P.rateI)
+      at = i;
+  at = at + d < 0 ? 0 : at + d > 5 ? 5 : at + d;
+  int was = P.rateI;
+  P.rateI = order[at];
+  if (!video_rate_supported() || !ph_rate_sync()) {
+    P.rateI = was;
+    toast(T("Could not change playback speed"), 3000, NULL);
+    return;
+  }
+  char t[16];
+  ph_rate_text(t, sizeof t);
+  toast(t, 1500, NULL);
+}
+#endif
+/* a desktop's keyboard over the film, as the character typed (so the + or [ of any layout works, and nothing typed goes
+   to the page under the film): F full screen, M mute, + (or =) and - the volume by 5, [ and ] the speed */
+void player_desk_text(const char *t) {
+#if SB_WINDOWED
+  if (!P.open || P.closing || !t[0] || t[1])
+    return;
+  int c = tolower((unsigned char)t[0]);
+  if (c == 'f')
+    plat_fullscreen_toggle();
+  else if (c == 'm') {
+    volMuted = !volMuted;
+    video_set_volume(volMuted ? 0 : vol_pct(), 0);
+    P.volUntil = now_() + 1.2;
+  } else if (c == '+' || c == '=' || c == '-') {
+    int v = vol_pct() + (c == '-' ? -5 : 5);
+    v = v < 0 ? 0 : v > 100 ? 100 : v;
+    char b[8];
+    snprintf(b, sizeof b, "%d", v);
+    store_set("playerVol", b);
+    volMuted = 0;
+    video_set_volume(v, 0);
+    P.volUntil = now_() + 1.2;
+  } else if (c == '[' || c == ']')
+    rate_step(c == ']' ? 1 : -1);
+#else
+  (void)t;
+#endif
 }
 /* a label's width, kept for each place in the row until its words or the language change */
 static float ph_lw(int slot, const char *lb) {
