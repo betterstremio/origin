@@ -1348,7 +1348,7 @@ static unsigned cueTimesGen; /* bumped when the lines' times change in place (Au
    go to the log ([subs]), so the TV's log tells what happened. */
 static struct {
   unsigned tok;
-  double at, checkAt;
+  double at, checkAt, waitAt; /* waitAt: an embedded track ready once went back to reading then */
   int wait, tv, mkv, failed, shown, retry, ready, pendingEnc;
 } SL;
 static int embKind[EMB_MAX]; /* the listed embedded tracks: 1 plain text, 2 SubStation, 0 unknown (the TV's list) */
@@ -1548,8 +1548,8 @@ static void set_emb_sub(int n, int mode) {
   refresh_tray(4);
 }
 /* the reader's progress for the chosen embedded track, a few times a second: ready (the TV lets go if it was drawing
-   meanwhile), still reading (a plain text track goes to the TV after 6 s, when the TV lists it), or given up (the TV
-   draws it when it can, else the viewer is told) */
+   meanwhile), still reading (a plain text track goes to the TV after 6 s, when the TV lists it; also after a seek or a
+   stall of the reader once it was ready), or given up (the TV draws it when it can, else the viewer is told) */
 static void sub_check(void) {
   if (!SL.mkv || strncmp(P.curSub, "emb:", 4) || now_() < SL.checkAt)
     return;
@@ -1563,6 +1563,8 @@ static void sub_check(void) {
     if (SL.tv && !SL.failed) {
       SL.tv = 0;
       video_select_text(-1);
+      if (SL.ready)
+        fprintf(stderr, "[subs] embedded #%d read again: drawn from the file\n", n);
     }
     if (!SL.ready)
       fprintf(stderr, "[subs] embedded #%d ready in %.1f s\n", n, now_() - SL.at);
@@ -1570,6 +1572,7 @@ static void sub_check(void) {
     refresh_tray(4);
   } else if (!st && !SL.wait && !SL.failed) {
     SL.wait = 1;
+    SL.waitAt = now_();
     refresh_tray(4);
   } /* after a seek: reading the new spot */
   else if (st < 0 && !SL.failed) {
@@ -1587,8 +1590,8 @@ static void sub_check(void) {
       mkv_select(mkv, -1);
     }
     refresh_tray(4);
-  } else if (!st && SL.wait && !SL.tv && !SL.ready && now_() - SL.at > 6 && k >= 0 && embKind[k] == 1 &&
-             tv_has_text(n)) {
+  } else if (!st && SL.wait && !SL.tv && now_() - (SL.ready ? SL.waitAt : SL.at) > 6 && k >= 0 && embKind[k] == 1 &&
+             tv_has_text(n)) { /* (#404) */
     SL.tv = 1;
     video_select_text(n);
     fprintf(stderr, "[subs] embedded #%d still being read: the TV draws it meanwhile\n", n);
