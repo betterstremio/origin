@@ -16,5 +16,8 @@
   "Your device": "Cihazınız",
   "Their picture is converted on this computer so it shows in Dolby Vision, not HDR10": "Görüntüleri bu bilgisayarda dönüştürülür ve HDR10 yerine Dolby Vision olarak görünür",
   "Their picture is converted on this device so it shows in Dolby Vision, not HDR10": "Görüntüleri bu cihazda dönüştürülür ve HDR10 yerine Dolby Vision olarak görünür",
-  "Try remuxing when the screen does not report HDR": "Ekran HDR bildirmediğinde remux dene"
+  "Try remuxing when the screen does not report HDR": "Ekran HDR bildirmediğinde remux dene",
+  "This device cannot find the servers. Check the network and its DNS settings.": "Bu cihaz sunucuları bulamıyor. Ağı ve DNS ayarlarını kontrol edin.",
+  "The secure connection failed. Check the date and time of this device.": "Güvenli bağlantı kurulamadı. Bu cihazın tarih ve saatini kontrol edin.",
+  "The connection failed. Check that the network works on this device.": "Bağlantı kurulamadı. Ağın bu cihazda çalıştığını kontrol edin."
 }
