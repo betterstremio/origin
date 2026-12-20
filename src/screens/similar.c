@@ -41,6 +41,10 @@ static struct {
   Nudge nudge;
   unsigned gen;
 } G;
+static int inlineRow;
+static int sim_active(void) {
+  return SCR == (inlineRow ? SCR_DETAIL : SCR_SIM);
+}
 #define MAXPT 48
 typedef struct {
   char id[16], type[8], name[128];
@@ -71,7 +75,7 @@ static void person_show(const PersonMem *m) {
 }
 static void on_person(int st, const unsigned char *body, size_t len, void *ud) {
   (void)len;
-  if ((unsigned)(uintptr_t)ud != G.gen || SCR != SCR_SIM)
+  if ((unsigned)(uintptr_t)ud != G.gen || !sim_active())
     return;
   cJSON *j = st == 200 ? net_json(body) : NULL;
   const cJSON *b = js_arr(js_obj(j, "results"), "bindings");
@@ -339,7 +343,7 @@ static void fb_merge(void) {
 static void on_fb(ItemList *l, int cached, void *ud) {
   uintptr_t u = (uintptr_t)ud;
   int s = (int)(u & 3);
-  if ((unsigned)(u >> 2) != (FB.gen & 0x3fffffffu) || !FB.on || SCR != SCR_SIM) {
+  if ((unsigned)(u >> 2) != (FB.gen & 0x3fffffffu) || !FB.on || !sim_active()) {
     itemlist_free(l);
     return;
   }
@@ -489,7 +493,7 @@ static void on_ext(int st, const unsigned char *body, size_t len, void *ud) {
   (void)len;
   uintptr_t u = (uintptr_t)ud;
   int i = (int)(u & 63);
-  if ((unsigned)(u >> 6) != (TM.gen & 0x3ffffffu) || TM.done || SCR != SCR_SIM || i >= TM.ncand)
+  if ((unsigned)(u >> 6) != (TM.gen & 0x3ffffffu) || TM.done || !sim_active() || i >= TM.ncand)
     return;
   cJSON *j = st == 200 ? net_json(body) : NULL;
   const cJSON *im = cJSON_GetObjectItemCaseSensitive(j, "imdb_id");
@@ -598,7 +602,7 @@ static void tm_fail(void) {
   tm_finish();
 }
 static int tm_mine(void *ud) {
-  return (unsigned)(uintptr_t)ud == TM.gen && TM.on && !TM.done && SCR == SCR_SIM;
+  return (unsigned)(uintptr_t)ud == TM.gen && TM.on && !TM.done && sim_active();
 }
 static void on_own(int st, const unsigned char *body, size_t len, void *ud) {
   (void)len;
@@ -696,7 +700,7 @@ static void tm_start(void) {
     tm_fail();
 }
 static void on_meta(cJSON *m, void *ud) {
-  if ((unsigned)(uintptr_t)ud != G.gen || SCR != SCR_SIM)
+  if ((unsigned)(uintptr_t)ud != G.gen || !sim_active())
     return;
   const char *nm = js_str(m, "name", G.p.it.name);
   if (*nm)
@@ -735,7 +739,8 @@ static void on_meta(cJSON *m, void *ud) {
   }
   tm_start();
 }
-static void enter(const void *pp) {
+static void start(const void *pp, const cJSON *meta) {
+  inlineRow = meta != NULL;
   if (pp)
     G.p = *(const DetailParams *)pp;
   G.gen++;
@@ -758,7 +763,28 @@ static void enter(const void *pp) {
   sim_dis_load();
   if (tm_load_saved())
     TM.done = 1; /* kept from the last 3 days */
-  sb_meta(G.p.it.type, G.p.it.id, on_meta, (void *)(uintptr_t)G.gen);
+  if (meta)
+    on_meta((cJSON *)meta, (void *)(uintptr_t)G.gen);
+  else
+    sb_meta(G.p.it.type, G.p.it.id, on_meta, (void *)(uintptr_t)G.gen);
+}
+static void enter(const void *pp) {
+  start(pp, NULL);
+}
+void sim_row_start(const DetailParams *p, const cJSON *meta) {
+  start(p, meta);
+}
+void sim_row_stop(void) {
+  if (!inlineRow)
+    return;
+  inlineRow = 0;
+  G.gen++;
+  tm_free();
+  fb_free();
+  itemlist_clear(&G.items);
+}
+const ItemList *sim_row_items(void) {
+  return inlineRow ? &G.items : NULL;
 }
 static const Item *focused(void) {
   return G.idx < G.items.n ? &G.items.items[G.idx] : NULL;
@@ -818,7 +844,7 @@ static void logos_ahead(void) {
       img_prefetch_pri(lu, 520, 175);
   }
 }
-static void tick(float dt) {
+static void check_timeout(void) {
   if (TM.on && !TM.done && TM.ncand && app_now() > TM.until) { /* ids still out after 15 s: show what came */
     tm_cancel();
     TM.cut = 1;
@@ -826,6 +852,13 @@ static void tick(float dt) {
       TM.st[i] = 2;
     tm_publish();
   }
+}
+void sim_row_tick(void) {
+  if (inlineRow)
+    check_timeout();
+}
+static void tick(float dt) {
+  check_timeout();
   logos_ahead();
   timer_tick(&G.ring.pop, dt);
   tween_tick(&G.gridY, dt);
