@@ -2617,6 +2617,8 @@ typedef struct {
   unsigned lv, mv;
   long mn;
   int slot;
+  unsigned ss; /* a kept answer (mn -1): the store's serial it was read at */
+  long long till; /* a kept answer: its next episode's release (0: none known) */
 } WMemo;
 static WMemo wMemo[256];
 /* has the series ended? 1 yes, 0 still going, -1 can't tell. An announced episode (a future date or TBA) means it
@@ -2719,7 +2721,8 @@ static SKeep *skeep_at(const char *id) {
 }
 static WMemo *lib_item_memo(const Item *it) {
   int series = !strcmp(it->type, "series");
-  long mn = series ? (long)(time(NULL) / 60) : 0;
+  time_t now = time(NULL);
+  long mn = series ? (long)(now / 60) : 0;
   unsigned h = 2166136261u;
   for (const char *p = it->id; *p; p++)
     h = (h ^ (unsigned char)*p) * 16777619u;
@@ -2733,7 +2736,10 @@ static WMemo *lib_item_memo(const Item *it) {
   }
   if (!w)
     w = &wMemo[h & 255];
-  if (w->id[0] && w->lv == libVer && w->mv == metaVer && w->mn == mn && !strcmp(w->id, it->id) && w->series == series) {
+  /* a kept answer holds while nothing in the store moved and its next episode has not aired */
+  int kept = w->mn == -1 && w->ss == store_serial() && (!w->till || (long long)now < w->till);
+  if (w->id[0] && w->lv == libVer && w->mv == metaVer && (w->mn == mn || kept) && !strcmp(w->id, it->id) &&
+      w->series == series) {
     if (w->slot >= 0)
       metaMem[w->slot].use = ++metaUse;
     return w;
@@ -2751,8 +2757,10 @@ static WMemo *lib_item_memo(const Item *it) {
     w->caught = kp->caught;
     w->lv = libVer;
     w->mv = metaVer;
-    w->mn = -1; /* (never a memo hit: each ask looks at the kept answer again, its next episode may just have aired) */
+    w->mn = -1;
     w->slot = -1;
+    w->ss = store_serial();
+    w->till = kp->nextAir;
     return w;
   }
   long long nextAir = 0;
