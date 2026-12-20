@@ -306,7 +306,7 @@ static int key(int k) {
       close_now();
       login_back_to_form();
     } else if (P.mode == PF_START && current_locked()) {
-#if !SB_MAC_UI && (!SB_NO_SELF_QUIT || SB_REMOTE_PAD)
+#if !SB_MAC_UI && !SB_WINDOWED && (!SB_NO_SELF_QUIT || SB_REMOTE_PAD)
       app_quit(); /* (tvOS: only if the system did not take the Menu press first, remote_tvos.m) */
 #endif
     } else

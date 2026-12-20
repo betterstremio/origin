@@ -675,13 +675,13 @@ static void toast_draw(void) {
     gfx_opacity_pop();
   gfx_opacity_pop();
 }
-#if !SB_MAC_UI
+#if !SB_MAC_UI && !SB_WINDOWED
 static double exitAt = -10;
 #endif
 void exit_ask(void) {
 #if SB_NO_SELF_QUIT && !SB_REMOTE_PAD
   return; /* iOS: an app is left with the Home gesture, never ended by itself */
-#elif !SB_MAC_UI /* a Mac app never quits on Escape or Back (Command+Q does) */
+#elif !SB_MAC_UI && !SB_WINDOWED /* a Mac or a PC never quits on Escape or Back (Command+Q, Alt+F4 do) */
   if (NOW - exitAt < 2.5) {
     app_quit();
     return;
@@ -2338,7 +2338,7 @@ void app_pointer_wheel(float dx, float dy) {
 #endif
 #endif
 }
-/* a desktop's right button: the menu of the card under it (as holding OK on it), or Back where there is none */
+/* a desktop's right button: the menu of the card under it (as holding OK on it); where there is none it does nothing */
 int app_pointer_menu(float x, float y) {
   if (saver_on() || player_open())
     return 0;

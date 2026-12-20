@@ -459,13 +459,14 @@ static int key(int k) {
     }
     return 1;
   }
-#if !SB_MAC_UI
+#if !SB_MAC_UI && !SB_WINDOWED
   if (k == K_BACK) {
 #if !SB_NO_SELF_QUIT || SB_REMOTE_PAD
     app_quit(); /* (tvOS: only if the system did not take the Menu press first, remote_tvos.m) */
 #endif
     return 1;
-  } /* nowhere to go back to: Back closes the app (on a Mac only Command+Q does; iOS: nothing) */
+  } /* nowhere to go back to: Back closes the app (on a Mac or a PC only Command+Q, Alt+F4 or the window's close button
+       do; iOS: nothing) */
 #endif
 #if SB_PRECISE_POINTER_NAV
   if (L.zone == 4) {
