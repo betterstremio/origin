@@ -298,6 +298,12 @@ public class MainActivity extends SDLActivity {
         android.graphics.Insets g = wi.getSystemGestureInsets();
         return g.left + "," + g.top + "," + g.right + "," + g.bottom;
     }
+    /* the system's font size (Settings > Display > Font size) in percent, for plat_text_scale: a phone's pages grow with
+       it. The activity keeps running through a change (configChanges has fontScale), so its configuration is the new one */
+    public static int uiFontScale() {
+        MainActivity a = self; if (a == null) return 100;
+        return Math.round(a.getResources().getConfiguration().fontScale * 100);
+    }
     /* SDL's Java turns ACTION_CANCEL into ordinary lifts: the C side is told first, so a cancel acts on nothing */
     static native void nativeTouchCancel();
     @Override public boolean dispatchTouchEvent(android.view.MotionEvent e) {

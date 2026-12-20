@@ -67,6 +67,9 @@ int plat_mem_total_mb(void);
 #if SB_SYSTEM_REDUCE_MOTION
 int plat_reduce_motion(void); /* the system's own "reduce motion" (iOS, tvOS, macOS, Android: animations off) is on */
 #endif
+#if SB_SYSTEM_TEXT_SCALE
+float plat_text_scale(void); /* the system's text size as a factor, 1 as usual (Android's font size, iOS's Text Size) */
+#endif
 void plat_thread_background(
     int nice); /* the calling thread yields to the drawing thread (and threads it starts inherit it) */
 /* the calling thread gets no wake-up preemption of the drawing thread (SCHED_BATCH, Android only; elsewhere nothing).

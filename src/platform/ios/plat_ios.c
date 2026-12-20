@@ -31,6 +31,7 @@ int ios_ui_brightness_get(void);
 int ios_ui_brightness_set(int pct);
 int ios_ui_volume_get(void);
 int ios_ui_open_url(const char *url);
+int ios_ui_text_pct(void);
 int ios_ui_open_if_handled(const char *url);
 
 static void mkdirs(const char *p) {
@@ -232,6 +233,9 @@ int plat_update_handoff(const char *ipaUrl) {
   return 0;
 }
 /* iOS has one brightness, the screen's: the app moves it and does not give it back (the swipe is the user's own) */
+float plat_text_scale(void) {
+  return ios_ui_text_pct() / 100.0f;
+}
 int plat_brightness_get(void) {
   return ios_ui_brightness_get();
 }
