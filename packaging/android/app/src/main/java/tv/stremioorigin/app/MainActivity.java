@@ -23,6 +23,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.window.OnBackInvokedDispatcher;
 import android.widget.FrameLayout;
 import android.widget.RelativeLayout;
 
@@ -85,6 +86,14 @@ public class MainActivity extends SDLActivity {
         SbPlayer.attach(this, box);            // the video frame and the subtitle view, under SDL's layout
         box.addView(mLayout, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(box);
+        /* Android 13+ (predictive back, on in the manifest): Back, the gesture or a remote's or the bar's key, comes here
+           instead of as KEYCODE_BACK; it goes to the app as that key, so each page decides as before (Home's twice to
+           leave included). Older versions still send the key */
+        if (Build.VERSION.SDK_INT >= 33)
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, () -> {
+                onNativeKeyDown(KeyEvent.KEYCODE_BACK);
+                onNativeKeyUp(KeyEvent.KEYCODE_BACK);
+            });
     }
 
     // Low-memory TVs (under 1200 MB, the same cut-off as the C-side tiers) draw the interface at 720p: it saves about
