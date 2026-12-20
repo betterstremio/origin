@@ -506,6 +506,10 @@ static void try_start(const BgtView *v) {
   const char *mode = preview_mode();
   if (!strcmp(mode, "off") || getenv("SB_NOBTR"))
     return; /* (SB_NOBTR: development, measuring without it) */
+#if SB_WINDOWED
+  if (plat_power_saving() == 2)
+    return; /* Low Power Mode or Battery saver: no clip starts by itself */
+#endif
   snprintf(tid, sizeof tid, "%s", v->focused->id);
   snprintf(ttype, sizeof ttype, "%s", v->focused->type);
   quick = 0;

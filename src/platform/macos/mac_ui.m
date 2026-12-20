@@ -5,6 +5,8 @@
    (hide, minimise, zoom, quit). */
 #import <Cocoa/Cocoa.h>
 #include <SDL2/SDL_syswm.h>
+#include <IOKit/ps/IOPowerSources.h>
+#include <IOKit/ps/IOPSKeys.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -222,4 +224,28 @@ int plat_window_occluded(SDL_Window *w) {
       nw = i.info.cocoa.window;
   }
   return nw && !(nw.occlusionState & NSWindowOcclusionStateVisible);
+}
+/* Low Power Mode (macOS 12 on), or the power coming from the battery */
+int plat_power_saving(void) {
+  static Uint32 at;
+  static int lv = -1;
+  if (lv >= 0 && SDL_GetTicks() - at < 5000)
+    return lv;
+  at = SDL_GetTicks();
+  int was = lv;
+  lv = 0;
+  @autoreleasepool {
+    if (@available(macOS 12.0, *))
+      if (NSProcessInfo.processInfo.lowPowerModeEnabled)
+        lv = 2;
+    CFTypeRef info = lv ? NULL : IOPSCopyPowerSourcesInfo();
+    if (info) {
+      CFStringRef src = IOPSGetProvidingPowerSourceType(info);
+      lv = src && CFStringCompare(src, CFSTR(kIOPMBatteryPowerKey), 0) == kCFCompareEqualTo;
+      CFRelease(info);
+    }
+  }
+  if (lv != was && (was >= 0 || lv))
+    fprintf(stderr, "[power] %s\n", lv == 2 ? "Low Power Mode" : lv ? "on battery" : "plugged in");
+  return lv;
 }

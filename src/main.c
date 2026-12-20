@@ -1591,16 +1591,17 @@ int main(int argc, char **argv) {
       /* a paused film left alone rests as a still page does, once its controls are gone and no seek is on its way; Play
          from anywhere (a key, the media keys, Now Playing) brings the full rate back that frame */
       int idle = !off && app_idle() > 2 && (!player_open() || player_resting());
-      int deep = 0;
-      if (idle && app_idle() > 30) {
+      int deep = 0, save = off ? 0 : plat_power_saving();
+      if (idle && app_idle() > (save ? 10 : 30)) { /* (on battery: 10 s) */
         int q, w2;
         img_queue_stats(&q, &w2);
         BgtState bs = bgt_state();
         deep = !q && !w2 && (bs == BGT_OFF || bs == BGT_GONE);
       }
+      idle |= save == 2; /* Low Power Mode or Battery saver: never above 60 frames a second */
       if (idle != dIdle || deep != dDeep) {
         if (deep != dDeep)
-          fprintf(stderr, "[pace] %s\n", deep ? "idle for 30 s: 30 frames a second" : "idle over");
+          fprintf(stderr, "[pace] %s\n", deep ? "left alone: 30 frames a second" : "idle over");
         dIdle = idle;
         dDeep = deep;
         desktop_apply();
