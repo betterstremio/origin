@@ -184,6 +184,10 @@ int plat_map_key(const SDL_KeyboardEvent *e) {
     return K_REW;
   case SDL_SCANCODE_AUDIOFASTFORWARD:
     return K_FF;
+  case SDL_SCANCODE_AUDIONEXT: /* (SDL's names for MEDIA_NEXT and MEDIA_PREVIOUS) */
+    return K_NEXT_EP;
+  case SDL_SCANCODE_AUDIOPREV:
+    return K_PREV_EP;
   default:
     break;
   }
@@ -224,6 +228,10 @@ int plat_map_key(const SDL_KeyboardEvent *e) {
   case SDLK_AUDIOFASTFORWARD:
   case SDLK_PERIOD:
     return K_FF;
+  case SDLK_AUDIONEXT:
+    return K_NEXT_EP;
+  case SDLK_AUDIOPREV:
+    return K_PREV_EP;
   case SDLK_F1:
     return K_RED;
   case SDLK_F2:
