@@ -415,7 +415,7 @@ static void run_script(const char *script, int frame) {
       app_pointer_wheel(0, (float)atof(c + 7));
       continue;
     }
-#if SB_MAC_UI
+#if SB_TEXT_EDIT
     if (f == frame &&
         !strncmp(c + 1, "edit ", 5)) { /* "400:edit +left": an editing command, + for Shift (ui/tedit.h) */
       static const struct {
@@ -1173,7 +1173,7 @@ int main(int argc, char **argv) {
           continue;
         }
 #endif
-#if SB_MAC_UI
+#if SB_TEXT_EDIT
         {
           int ec = plat_edit_key(&e.key); /* a caret key, Select All, Copy...: a text line takes it, or it is no edit */
           if (ec && app_edit(ec))

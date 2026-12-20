@@ -6,6 +6,7 @@
 #include "core/keys.h"
 #include "core/applog.h"
 #include "core/store.h"
+#include "ui/tedit.h"
 #include "plat_win.h"
 #include <SDL2/SDL_syswm.h>
 #define WIN32_LEAN_AND_MEAN
@@ -523,6 +524,39 @@ int plat_map_key(const SDL_KeyboardEvent *e) {
     return K_CH_DOWN;
   default:
     return K_NONE;
+  }
+}
+/* Text editing as Windows does it: the arrows with Control (a word) and Shift (to select), Home and End, forward
+   Delete, Control+Backspace (a word), Control+A/C/X/V. Control with Alt is AltGr, which types a character */
+int plat_edit_key(const SDL_KeyboardEvent *e) {
+  if (e->type != SDL_KEYDOWN)
+    return 0;
+  int mod = e->keysym.mod, ctrl = (mod & KMOD_CTRL) != 0, sel = (mod & KMOD_SHIFT) != 0 ? TE_SEL : 0;
+  if (mod & (KMOD_ALT | KMOD_GUI))
+    return 0;
+  switch (e->keysym.sym) {
+  case SDLK_LEFT:
+    return (ctrl ? TE_WORD_L : TE_LEFT) | sel;
+  case SDLK_RIGHT:
+    return (ctrl ? TE_WORD_R : TE_RIGHT) | sel;
+  case SDLK_HOME:
+    return TE_HOME | sel;
+  case SDLK_END:
+    return TE_END | sel;
+  case SDLK_DELETE:
+    return TE_DELETE;
+  case SDLK_BACKSPACE:
+    return ctrl ? TE_DEL_WORD : 0;
+  case SDLK_a:
+    return ctrl ? TE_SELALL : 0;
+  case SDLK_c:
+    return ctrl ? TE_COPY : 0;
+  case SDLK_x:
+    return ctrl ? TE_CUT : 0;
+  case SDLK_v:
+    return ctrl ? TE_PASTE : 0;
+  default:
+    return 0;
   }
 }
 const char *plat_device_name(void) {
