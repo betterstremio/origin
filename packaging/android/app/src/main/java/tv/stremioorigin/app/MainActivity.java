@@ -85,6 +85,7 @@ public class MainActivity extends SDLActivity {
         SbPlayer.attach(this, box);            // the video frame and the subtitle view, under SDL's layout
         box.addView(mLayout, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(box);
+        takeLink(getIntent());
     }
 
     // Low-memory TVs (under 1200 MB, the same cut-off as the C-side tiers) draw the interface at 720p: it saves about
@@ -323,7 +324,15 @@ public class MainActivity extends SDLActivity {
         Log.i(TAG, "activity gone: ending the process");
         android.os.Process.killProcess(android.os.Process.myPid());
     }
-    @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); }
+    @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); setIntent(i); takeLink(i); }
+    /* an origin://detail/<type>/<id> link the app was opened with (a browser, another app): the C side opens the title
+       once it can (app_link); only that scheme, as the manifest asks for */
+    static native void nativeLink(String url);
+    static void takeLink(Intent i) {
+        android.net.Uri u = i != null && Intent.ACTION_VIEW.equals(i.getAction()) ? i.getData() : null;
+        if (u == null || !"origin".equalsIgnoreCase(u.getScheme())) return;
+        try { nativeLink(u.toString()); } catch (UnsatisfiedLinkError e) { /* the native library is not loaded */ }
+    }
 
     /* the system asking apps to let go of memory: while the app is in front (running low or critical) or in the back and
        first in line to be ended; the C side lets its pictures go (plat_mem_warning). SDL already forwards onLowMemory */

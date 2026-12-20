@@ -1195,7 +1195,11 @@ int main(int argc, char **argv) {
         }
       } else if (e.type == SDL_TEXTINPUT)
         app_text(e.text.text);
-      else if (form_touch() && cancelEv && e.type == cancelEv) { /* (queued ahead of the lifts SDL makes of it) */
+      else if (e.type == SDL_DROPFILE) { /* iOS hands a link opened with the app over as a dropped file */
+        if (e.drop.file && !SDL_strncasecmp(e.drop.file, "origin:", 7))
+          app_link(e.drop.file);
+        SDL_free(e.drop.file);
+      } else if (form_touch() && cancelEv && e.type == cancelEv) { /* (queued ahead of the lifts SDL makes of it) */
         if (fingerOn || finger2On || fingerSwallow)
           cancelNext = 1;
       } else if (form_touch() && (e.type == SDL_APP_WILLENTERBACKGROUND || e.type == SDL_APP_DIDENTERBACKGROUND)) {
@@ -1611,9 +1615,13 @@ int main(int argc, char **argv) {
     p2p_test_tick(frame); /* development: SB_P2PTEST / SB_P2PCYCLES */
     if (frame == 90 && getenv("SB_PLAY_FROM"))
       play_from_addon(); /* development: the first stream an addon gives, as its row would play it */
-    if (frame == 90 && getenv("SB_OPEN"))
-      app_open_external(getenv("SB_OPEN"),
-                        ""); /* development: a title's page, SB_OPEN=stremio:///detail/movie/tt1228705 */
+    if (frame == 90 && getenv("SB_OPEN")) { /* development: a title's page, SB_OPEN=stremio:///detail/movie/tt1228705 */
+      if (!SDL_strncasecmp(getenv("SB_OPEN"), "origin:", 7))
+        app_link(getenv("SB_OPEN")); /* (origin://detail/movie/tt1228705: as the system would hand it over) */
+      else
+        app_open_external(getenv("SB_OPEN"), "");
+    }
+    app_link_tick();
     if (frame == 90 && getenv("SB_PLAY")) {
       Stream st;
       memset(&st, 0, sizeof st);

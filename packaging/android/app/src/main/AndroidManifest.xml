@@ -44,6 +44,13 @@
                 <category android:name="android.intent.category.LAUNCHER" />
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
+            <!-- origin://detail/<type>/<id>[/<video id>]: a title's page (MainActivity.takeLink) -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="origin" />
+            </intent-filter>
         </activity>
     </application>
 </manifest>

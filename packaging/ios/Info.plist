@@ -46,6 +46,17 @@
 	</array>
 	<key>CFBundleVersion</key>
 	<string>@VERSION@</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>@APPID@.link</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>origin</string>
+			</array>
+		</dict>
+	</array>
 	<key>LSApplicationQueriesSchemes</key>
 	<array>
 		<string>altstore</string>
