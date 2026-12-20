@@ -12,6 +12,7 @@
 #include "screens/board.h"
 #include "screens/detail.h"
 #include "screens/streams.h"
+#include "screens/saver.h"
 #include "core/app.h"
 #include "core/keys.h"
 #include "core/i18n.h"
@@ -7868,7 +7869,13 @@ static void preview_draw(float x, float bottom, float width) {
   gfx_rrect(x - 2, bottom - h - 2, w + 4, h + 4, 10, RGBA(12, 12, 18, 230));
   gfx_image(tex, x, bottom - h, w, h, 8, WHITE_A(255), 0, 0, 1, 1);
 }
+#if SB_ROUTE_PICKER
+static void route_picker_tick(void);
+#endif
 void player_tick(float dt) {
+#if SB_ROUTE_PICKER
+  route_picker_tick();
+#endif
   if (preview_time() < 0)
     seek_preview_clear();
   if (P.open && tizen_audio_source_failed()) {
@@ -10652,7 +10659,7 @@ typedef struct {
 #define PH_ROWS 12
 static struct PhGeo {
   float d, W, H, sl, sr, gb; /* a dp, the canvas, the sides (cutouts) and the bottom gesture inset */
-  PhR back, more, rw, pp, ff, band, chip, panel;
+  PhR back, more, air, rw, pp, ff, band, chip, panel;
   float topY, titleX, titleW, cy, barX, barW, barCy, timesY, k;
   int nact;
   struct {
@@ -10881,6 +10888,10 @@ static void ph_geo(void) {
   PHG.more = (PhR){ W - fmaxf(16 * d, sr) - 48 * d, st + 8 * d, 48 * d, 48 * d };
   PHG.titleX = PHG.back.x + 56 * d;
   PHG.titleW = PHG.more.x - PHG.titleX - 8 * d;
+#if SB_ROUTE_PICKER
+  PHG.air = (PhR){ PHG.more.x - 44 * d, PHG.more.y + 2 * d, 44 * d, 44 * d }; /* AirPlay, left of the dots */
+  PHG.titleW -= 44 * d;
+#endif
   /* the middle */
   float gap = form_tablet() ? fminf(0.15f * W, 160 * d) : 72 * d, cx = W / 2;
   PHG.cy = H / 2 - 6 * d;
@@ -11004,6 +11015,17 @@ static void ph_geo(void) {
     PHG.chip = (PhR){ W / 2 - cw / 2, H - fmaxf(28 * d, PHG.gb + 14 * d) - ch, cw, ch };
   }
 }
+#if SB_ROUTE_PICKER
+/* AirPlay and the other outputs (AVRoutePickerView, platform/ios): a view of the system's own over the top row, which
+   fades with the controls and goes with them (the menu open, a finger on the bar, the screen locked, the screensaver,
+   the player closed); the canvas' units are handed over with the canvas' width */
+static void route_picker_tick(void) {
+  float a = 0;
+  if (P.open && !P.closing && form_touch() && P.live && P.artA.v < 0.999f && !saver_covers())
+    a = P.in.v * P.phA.v * P.phS.v * (1 - P.phM.v);
+  plat_route_picker(PHG.air.x, PHG.air.y, PHG.air.w, SB_W, a > 0.01f ? a : 0);
+}
+#endif
 /* the shades: black 66 % at the top, 30 % from 24 % to 56 % of the height, 82 % at the bottom */
 static void ph_shades(void) {
   float a = P.phA.v;
