@@ -10,6 +10,7 @@
 #include "platform/plat.h"
 #include "core/app.h"
 #include "core/i18n.h"
+#include "screens/player.h"
 #include "ui/tedit.h"
 
 #define HELP_URL "https://github.com/betterstremio/origin"
@@ -141,9 +142,17 @@ static void dump(void) {
   }
 }
 
+static int fineWheel;
+int plat_wheel_fine(void) {
+  return fineWheel;
+}
 void plat_menu_init(void) {
   @autoreleasepool {
     handler = [OriginMenu new];
+    [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskScrollWheel handler:^NSEvent *(NSEvent *ev) {
+      fineWheel = ev.hasPreciseScrollingDeltas; /* (seen before SDL turns it into its event) */
+      return ev.momentumPhase != NSEventPhaseNone && player_open() ? nil : ev;
+    }];
     build();
     if (getenv("SB_MENU_DUMP"))
       dump();

@@ -5,6 +5,7 @@
 #include "core/subedge.h"
 #include "core/subpos.h"
 #include "core/subsize.h"
+#include "core/volwheel.h"
 #ifndef SB_WEBOS
 #define SB_WEBOS 0 /* target.h: 1 on LG webOS */
 #endif
@@ -10395,20 +10396,26 @@ static void ptr_tray(float x, float y, int down) {
       return;
     }
 }
-/* a desktop: the wheel over the film is its volume (5 a notch, kept for the next film); a pill says how loud */
+/* a desktop: the wheel over the film is its volume (5 a notch, a trackpad's swipe by its travel: core/volwheel.h; kept
+   for the next film); a pill says how loud */
 static int vol_pct(void) {
   int v = atoi(store_get("playerVol", "100"));
   return v < 0 ? 0 : v > 100 ? 100 : v;
 }
-void player_wheel(float dy) {
+void player_wheel(float dx, float dy) {
 #if SB_WINDOWED
+  static VolWheel vw;
   if (!P.open || P.closing)
     return;
-  int v = vol_pct() + (int)lroundf(dy * 5);
-  if (dy > 0 && v == vol_pct())
-    v++;
-  if (dy < 0 && v == vol_pct())
-    v--;
+#if SB_MAC_MENU
+  int fine = plat_wheel_fine();
+#else
+  int fine = 0; /* (Windows sends a touchpad's scroll in parts of a notch) */
+#endif
+  int d = vw_turn(&vw, dx, dy, fine, now_());
+  if (!d)
+    return;
+  int v = vol_pct() + d;
   v = v < 0 ? 0 : v > 100 ? 100 : v;
   char b[8];
   snprintf(b, sizeof b, "%d", v);
@@ -10416,6 +10423,7 @@ void player_wheel(float dy) {
   video_set_volume(v, 0);
   P.volUntil = now_() + 1.2;
 #else
+  (void)dx;
   (void)dy;
 #endif
 }

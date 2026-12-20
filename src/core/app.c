@@ -2274,9 +2274,9 @@ void app_pointer_wheel_at(float dx, float dy, float x, float y, int shift) {
     return;
   lastIn = NOW;
   if (player_open()) {
-    extern void player_wheel(float dy);
+    extern void player_wheel(float dx, float dy);
     PTR.wheelAxis = 0;
-    player_wheel(dy);
+    player_wheel(dx, dy);
     return;
   }
   if (SCR == SCR_SET && !app_overlay) {
@@ -2303,8 +2303,8 @@ void app_pointer_wheel(float dx, float dy) {
     return;
   lastIn = now;
   if (player_open()) {
-    extern void player_wheel(float dy);
-    player_wheel(dy);
+    extern void player_wheel(float dx, float dy);
+    player_wheel(dx, dy);
     return;
   }
   if (now - PTR.wheelAt > 0.4)
