@@ -739,8 +739,8 @@ static float strip(float y, float bottom, int cast) {
         continue;
       if (cast) {
         gfx_circle(x + 42, top + 34, 34, WHITE_A(24));
-        if (D.photos[i][0])
-          phone_art(D.photos[i], x + 8, top, 68, 68, 34);
+        if (D.photos[i][0]) /* Crop from the top, like the TV cast strip. */
+          ph_picture(img_get_shaped(D.photos[i], 68, 68, 34, 2), x + 8, top, 68, 68, 34, WHITE_A(255));
         text_draw_wrapped(D.names[i], x + 42, top + 74, w, 2, PH_TX_SMALL, 600, PH_TXT, 0, ALIGN_CENTER, 16);
       } else {
         phone_poster(&items->items[i], x, top, w, h);
