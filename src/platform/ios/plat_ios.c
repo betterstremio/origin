@@ -25,6 +25,7 @@ void ios_ui_orientation(int landscape);
 void ios_ui_install(void);
 void ios_ui_log_geometry(SDL_Window *w, const char *why, int dw, int dh);
 void ios_ui_immersive(SDL_Window *w, int on);
+void ios_ui_status_bar(SDL_Window *w, int shown);
 void ios_ui_haptic(void);
 void ios_ui_safe_area(SDL_Window *w, float *top, float *bottom, float *left, float *right);
 int ios_ui_brightness_get(void);
@@ -191,6 +192,7 @@ void plat_orientation(int landscape) {
 }
 void plat_immersive(int on) {
   ios_ui_immersive(sw, on);
+  ios_ui_status_bar(sw, !on); /* the time and battery over the pages, not over the film */
 }
 void plat_haptic(void) {
   ios_ui_haptic();
