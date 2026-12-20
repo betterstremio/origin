@@ -1508,6 +1508,20 @@ int main(int argc, char **argv) {
       curHid = 0;
       SDL_ShowCursor(SDL_ENABLE);
     }
+    { /* the cursor says what is under it: a hand over what a click acts on, the text cursor over a field */
+      static SDL_Cursor *cur[3];
+      static int shown;
+      int want = app_pointer_shape();
+      if (want != shown) {
+        static const SDL_SystemCursor kind[3] = { SDL_SYSTEM_CURSOR_ARROW, SDL_SYSTEM_CURSOR_HAND,
+                                                  SDL_SYSTEM_CURSOR_IBEAM };
+        if (!cur[want])
+          cur[want] = SDL_CreateSystemCursor(kind[want]);
+        if (cur[want])
+          SDL_SetCursor(cur[want]);
+        shown = want;
+      }
+    }
     { /* (with or without vsync: the Mac paces itself, and its idle Home ran at the monitor's full rate) */
       static int off = -1;
       if (off < 0)

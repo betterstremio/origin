@@ -1250,8 +1250,10 @@ static void draw(void) {
   gfx_rrect(qx, qy, 552, 76, 20, WHITE_A(18));
   int keys = show_keys();
   gfx_ring(qx, qy, 552, 76, 20, act && S.zone == QUERY_FIELD ? 3 : 1, act && S.zone == QUERY_FIELD ? ACC : WHITE_A(26));
-  if (query_is_field())
+  if (query_is_field()) {
     hit_add(qx, qy, 552, 76, query_focus, query_activate, 0, 0);
+    hit_text_last();
+  }
   if (!keys && S.q[0]) {
     float bx = rtl ? qx : qx + 500;
     icon_draw("ph_close", bx + 14, qy + 26, 24, WHITE_A(191));

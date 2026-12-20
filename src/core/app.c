@@ -1961,6 +1961,16 @@ int app_ptr_over(float x, float y, float w, float h) {
 int app_ptr_hovers(void (*focus)(int, int), int a) {
   return PTR.hasOver && PTR.over.focus == focus && PTR.over.a == a;
 } /* (last frame's rectangles) */
+int app_pointer_shape(void) {
+  if (!PTR.on || player_open())
+    return 0; /* (the film takes the pointer itself) */
+  const Hit *h = hit_at(PTR.x, PTR.y);
+  if (!h || h->shield || (!h->act && !h->focus))
+    return 0;
+  if (h->text)
+    return 2;
+  return h->w >= SB_W && h->h >= SB_H ? 0 : 1; /* (a click anywhere that closes a panel is not something to point at) */
+}
 static void ptr_show(void) {
   int was = PTR.arrowHid;
   PTR.arrowHid = 0;
