@@ -2087,7 +2087,7 @@ static void draw_btns(float lx, int rtl) {
       float end = lb->x.v + (lb->f ? BD + DC.btnW[lb->kind] + 26 : BD) + 28;
       gfx_opacity_push(D.hintA.v);
       gfx_offset_push((rtl ? 1 : -1) * 10 * (1 - D.hintA.v), 0);
-      key_hint(rtl ? lx - end : lx + end, BD / 2, K_OK, T(HOLD_STREAMS), WHITE_A(170), rtl);
+      key_hint(rtl ? lx - end : lx + end, BD / 2, SB_WINDOWED ? K_NONE : K_OK, T(HOLD_STREAMS), WHITE_A(170), rtl);
       gfx_offset_pop();
       gfx_opacity_pop();
     }
