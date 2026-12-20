@@ -2590,6 +2590,11 @@ static void key_dispatch(int k, int repeat) {
     int back = SCR == (k == K_RED ? SCR_SET : SCR_SEARCH) && colorFromSet;
     orbs_pulse(back ? ORB_BACK : k == K_RED ? ORB_RED : ORB_GREEN, back ? 0.8f : 1);
   } /* (its own page: they breathe out as it leaves) */
+  if (k == K_MENU) {
+    if (!repeat)
+      app_menu_key();
+    return;
+  } /* the remote's menu key: what holding OK opens (the card's menu, a title page's sources, a sheet row's own) */
   if (app_overlay) {
     if (k == K_OK && menuGuard)
       return;
