@@ -1,0 +1,127 @@
+/* lib_get finds a title from an index: the same answer as walking the library, after titles are added, swapped,
+   removed and the whole library is replaced. Run under SB_ASAN=1 a stale index shows as a use after free. */
+#include "core/stremio.h"
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+static cJSON *lib;
+static unsigned serial = 1;
+cJSON *store_branch(const char *key, int create) {
+  (void)create;
+  return !strcmp(key, "lib") ? lib : NULL;
+}
+cJSON *store_node(const char *key) {
+  return !strcmp(key, "lib") ? lib : NULL;
+}
+int store_set_node(const char *key, cJSON *n) {
+  (void)key;
+  (void)n;
+  serial++;
+  return 1;
+}
+const char *store_get(const char *key, const char *fallback) {
+  (void)key;
+  return fallback;
+}
+unsigned store_serial(void) {
+  return serial;
+}
+const char *T(const char *en) {
+  return en;
+}
+static void check(const char *id) {
+  assert(lib_get(id) == cJSON_GetObjectItemCaseSensitive(lib, id));
+}
+static void check_all(int upTo) {
+  char id[16];
+  for (int i = 0; i < upTo; i++) {
+    snprintf(id, sizeof id, "tt%07d", i);
+    check(id);
+  }
+  check("");
+  check("tt");
+  check("kitsu:1");
+}
+static cJSON *make_lib(int n, int from) {
+  cJSON *l = cJSON_CreateObject();
+  char id[16], j[96];
+  for (int i = from; i < from + n; i++) {
+    snprintf(id, sizeof id, "tt%07d", i);
+    snprintf(j, sizeof j, "{\"_id\":\"%s\",\"type\":\"movie\",\"name\":\"T%d\"}", id, i);
+    cJSON_AddItemToObject(l, id, cJSON_Parse(j));
+  }
+  return l;
+}
+static double ms(struct timespec a, struct timespec b) {
+  return (b.tv_sec - a.tv_sec) * 1e3 + (b.tv_nsec - a.tv_nsec) / 1e6;
+}
+
+int main(void) {
+  lib = make_lib(3000, 0);
+  check_all(3100);
+  /* a title added here (lib_new_item): found at once */
+  Item it = { .id = "tt0009999", .type = "movie", .name = "New" };
+  cJSON *o = lib_new_item(&it);
+  assert(o && lib_get("tt0009999") == o);
+  check_all(3100);
+  /* one taken out and put back, as a sync's page does, then the store told */
+  cJSON_DeleteItemFromObjectCaseSensitive(lib, "tt0000010");
+  cJSON_AddItemToObject(lib, "tt0000010", cJSON_Parse("{\"_id\":\"tt0000010\"}"));
+  store_set_node("lib", lib);
+  check_all(3100);
+  /* one swapped in place (a Nuvio sync) and one removed, then the store told */
+  cJSON *sw = cJSON_Parse("{\"_id\":\"tt0000020\",\"name\":\"Swapped\"}");
+  sw->string = strdup("tt0000020"); /* (taken from the sync's own copy, keyed by id) */
+  cJSON_ReplaceItemViaPointer(lib, cJSON_GetObjectItemCaseSensitive(lib, "tt0000020"), sw);
+  cJSON_DeleteItemFromObjectCaseSensitive(lib, "tt0000030");
+  store_set_node("lib", lib);
+  assert(!lib_get("tt0000030") &&
+         !strcmp(cJSON_GetObjectItemCaseSensitive(lib_get("tt0000020"), "name")->valuestring, "Swapped"));
+  check_all(3100);
+  /* the whole library replaced (another profile, a sign-out): the old one freed */
+  cJSON_Delete(lib);
+  lib = make_lib(500, 2000);
+  serial++;
+  check_all(3100);
+  /* lib_invalidate alone also starts it again */
+  cJSON_DeleteItemFromObjectCaseSensitive(lib, "tt0002100");
+  lib_invalidate();
+  check_all(3100);
+  /* a name twice: the first, as the walk finds it */
+  cJSON_AddItemToObject(lib, "tt0002200", cJSON_Parse("{\"_id\":\"dup\"}"));
+  lib_invalidate();
+  check("tt0002200");
+  /* no library at all */
+  cJSON *keep = lib;
+  lib = NULL;
+  assert(!lib_get("tt0002000"));
+  lib = keep;
+  check_all(3100);
+  /* 40 asks a frame (half not in it), 3000 titles */
+  cJSON_Delete(lib);
+  lib = make_lib(3000, 0);
+  serial++;
+  char ids[40][16];
+  for (int i = 0; i < 40; i++)
+    snprintf(ids[i], sizeof ids[i], "tt%07d", i % 2 ? 5000 + i : i * 73);
+  struct timespec t0, t1, t2;
+  volatile const cJSON *sink;
+  clock_gettime(CLOCK_MONOTONIC, &t0);
+  for (int f = 0; f < 1000; f++)
+    for (int i = 0; i < 40; i++)
+      sink = cJSON_GetObjectItemCaseSensitive(lib, ids[i]);
+  clock_gettime(CLOCK_MONOTONIC, &t1);
+  for (int f = 0; f < 1000; f++)
+    for (int i = 0; i < 40; i++)
+      sink = lib_get(ids[i]);
+  clock_gettime(CLOCK_MONOTONIC, &t2);
+  (void)sink;
+  printf("40 asks a frame, 3000 titles: %.4f ms walking, %.4f ms from the index\n", ms(t0, t1) / 1000,
+         ms(t1, t2) / 1000);
+  cJSON_Delete(lib);
+  puts("library index passed");
+  return 0;
+}
