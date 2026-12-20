@@ -1594,7 +1594,11 @@ cJSON *net_json(const unsigned char *body) {
   } /* the tree the worker made: the caller owns it */
   return body ? cJSON_Parse((const char *)body) : NULL;
 }
+/* a frame's share for answers: past it the rest wait, in order, for the next frame (at start or on coming back many
+   land at once, and a catalogue's answer is built into its row here) */
+#define PUMP_MS 6
 void net_pump(void) {
+  Uint32 t0 = SDL_GetTicks();
   pthread_mutex_lock(&mu);
   /* Keep the rest of this batch visible to cancellation, including from a callback. */
   Req *last = finishedTail;
@@ -1634,6 +1638,8 @@ void net_pump(void) {
     req_release(r);
     pthread_mutex_lock(&mu);
     npending--;
+    if (SDL_GetTicks() - t0 >= PUMP_MS)
+      break; /* (still in finished: a cancel reaches them there) */
   }
   pthread_mutex_unlock(&mu);
 }
