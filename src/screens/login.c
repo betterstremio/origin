@@ -670,12 +670,14 @@ void login_backdrop_draw(void) {
 /* ---- a phone (core/form.h): one column, typed on the system's keyboard. "Sign in with your browser" opens the
    service's own page for the code on this phone; once it is approved there the app goes on by itself (the same
    polling as the TV's code). Or the email and password, as on the TV ---- */
+static float phFieldX, phFieldY[2], phFieldW, phLift; /* (the fields where last drawn; how much typing lifts them) */
 static void ph_field(int z, int b) {
   (void)b;
   if (L.done || L.loadingProfiles)
     return;
   if (z == 1 && ask_password())
     return;
+  nkb_field_rect(phFieldX, phFieldY[z] - (L.editing ? 0 : phLift), phFieldW, 50); /* (where it is once typing) */
   L.zone = z;
   L.editing = 1;
   plat_keyboard_field(z ? NULL : L.email, z ? KB_SECRET : KB_EMAIL); /* (a tap on the other field moves the keyboard) */
@@ -710,6 +712,9 @@ static void ph_svc_track(float frac) {
 }
 static void ph_input(float x, float y, float w, int z, const char *ph, const char *val, int secret) {
   int on = L.editing && L.zone == z;
+  phFieldX = x;
+  phFieldY[z] = y;
+  phFieldW = w;
   gfx_rrect(x, y, w, 50, 12, on ? WHITE_A(36) : WHITE_A(20));
   if (on)
     gfx_ring(x, y, w, 50, 12, 1.5f, col_alpha(ACC | 0xff000000u, 0.9f));
@@ -741,9 +746,11 @@ static void draw_phone(void) {
   float W = SB_W - 2 * PH_M;
   if (W > 440)
     W = 440;
-  float x = (SB_W - W) / 2, y = SB_H * 0.08f;
+  /* the title: lifted for the keyboard while typing, never under the status bar, the notch or the Dynamic Island */
+  float x = (SB_W - W) / 2, top = phone_top_inset() + 12, y = fmaxf(SB_H * 0.08f, top);
+  phLift = y - fmaxf(SB_H * 0.08f - 40, top);
   if (L.editing)
-    y -= 40; /* (room for the keyboard) */
+    y -= phLift;
   text_draw("Origin", SB_W / 2, y, 34, 800, PH_TXT, -0.8f, 0, ALIGN_CENTER);
   y += 56;
   if (L.done || L.loadingProfiles) {
