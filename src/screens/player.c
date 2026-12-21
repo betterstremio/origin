@@ -5977,6 +5977,19 @@ void player_key(int k, int down) {
     seek_by(1);
     return;
   }
+  if (k == K_MENU && !P.isTrailer && !P.locked && P.mode <= 2) {
+    /* the remote's menu key: the Subtitles tray, as the TV's own players have it; again, it closes */
+    int b = btn_index("subs");
+    if (P.mode == 2)
+      close_tray();
+    else if (b >= 0) {
+      show_osd(1);
+      P.row = 0;
+      P.bIdx = b;
+      open_tray(4);
+    }
+    return;
+  }
   if (k == K_BACK) {
     back();
     return;
