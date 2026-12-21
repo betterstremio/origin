@@ -1092,7 +1092,9 @@ int main(int argc, char **argv) {
   fprintf(stderr, "[loop] start, signed in: %d\n", sb_signed_in());
   stress_init();
   scrollin_init();
-#if !SB_TV_PACER
+#if SB_TPK
+  pace_init(); /* (Samsung: the loop's wait after each frame, below) */
+#elif !SB_TV_PACER
   if (stress_on())
     pace_init();
 #endif
@@ -1931,7 +1933,13 @@ int main(int argc, char **argv) {
     accCpu += tCpu1 - tCpu0;
     accSwap += tSwap - tCpu1;
     accN++;
-#if !SB_TV_PACER
+#if SB_TPK
+    /* Samsung: the swap (sbh_present) already waits for the host's next frame call, and that call waits for this frame.
+       A fixed 16 ms sleep here ran inside every host frame, so each one took 16 ms plus the frame's own work: one
+       refresh in two on a host that swaps with vsync. The pacer sleeps only what is left of the period (nothing when
+       the host already took that long), and still keeps a host that calls frames back to back without vsync at 60 */
+    pace_wait((double)(tSwap - tCpu0) + accPreFrame);
+#elif !SB_TV_PACER
     if (stress_on())
       pace_wait((double)(tSwap - tCpu0) + accPreFrame);
     else
