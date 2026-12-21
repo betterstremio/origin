@@ -464,6 +464,13 @@ static void act(int a) {
     break;
   }
   case A_WATCHED: {
+    int series = !strcmp(it.type, "series");
+    cJSON *m = series ? sb_meta_cached(it.type, it.id) : NULL;
+    Item *held = series && !m ? malloc(sizeof *held) : NULL;
+    if (series && !m && !held) {
+      menu_close();
+      break; /* cannot wait for the episodes: leave the watched state and feedback alone */
+    }
     int was = lib_is_marked_watched(&it);
     sound_play(SND_TOGGLE);
     if (was)
@@ -472,19 +479,14 @@ static void act(int a) {
       fx_start(3, "check", T("Marked as watched"));
       card_mark_pop(it.id);
     }
-  }
     menu_close();
-    if (!strcmp(it.type, "series")) {
-      cJSON *m = sb_meta_cached(it.type, it.id);
-      Item *held = m ? NULL : malloc(sizeof *held);
-      if (held) {
-        *held = it;
-        sb_meta(it.type, it.id, on_meta_toggle, held);
-      } else
-        toggle_watched(&it, m); /* (no memory to wait with: the episode list in memory, or none) */
+    if (held) {
+      *held = it;
+      sb_meta(it.type, it.id, on_meta_toggle, held);
     } else
-      toggle_watched(&it, NULL);
+      toggle_watched(&it, m);
     break;
+  }
   case A_TRAILER:
     menu_close();
     detail_trailer(it.type, it.id, it.name);
