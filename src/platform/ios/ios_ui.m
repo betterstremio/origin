@@ -105,10 +105,14 @@ void ios_ui_orientation(int landscape) {
   });
 }
 void ios_ui_immersive(SDL_Window *w, int on) {
-  SDL_SetHint(SDL_HINT_IOS_HIDE_HOME_INDICATOR, on ? "1" : "0"); /* 1: dimmed until touched, 0: shown */
+  /* 2 for a film: the home indicator dims and every edge defers the system's swipe (Home, Control Center, the
+     notifications) to a second one, so a brightness or volume swipe that starts near an edge stays in the film;
+     0: shown, the edges the system's */
+  SDL_SetHint(SDL_HINT_IOS_HIDE_HOME_INDICATOR, on ? "2" : "0");
   UIWindow *uw = ui_window(w);
   on_main(^{
     [uw.rootViewController setNeedsUpdateOfHomeIndicatorAutoHidden];
+    [uw.rootViewController setNeedsUpdateOfScreenEdgesDeferringSystemGestures];
   });
 }
 void ios_ui_haptic(void) {
