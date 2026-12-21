@@ -20,6 +20,7 @@
 #include "core/store.h"
 #include "core/subs.h"
 #include "core/subpick.h"
+#include "core/subretry.h"
 #include "core/video.h"
 #include "ui/shared.h"
 #include "ui/gfx.h"
@@ -1349,7 +1350,8 @@ static unsigned cueTimesGen; /* bumped when the lines' times change in place (Au
 static struct {
   unsigned tok;
   double at, checkAt;
-  int wait, tv, mkv, failed, shown, retry, ready, pendingEnc;
+  int wait, tv, mkv, failed, shown, ready, pendingEnc;
+  double retryAt;
 } SL;
 static int embKind[EMB_MAX]; /* the listed embedded tracks: 1 plain text, 2 SubStation, 0 unknown (the TV's list) */
 /* an embedded track's name in the lists: its own title, else its language, else "Track 3" and what it is (some files
@@ -1377,7 +1379,8 @@ static void sub_begin(void) {
   SL.at = now_();
   SL.checkAt = 0;
   SL.wait = 1;
-  SL.tv = SL.mkv = SL.failed = SL.shown = SL.retry = SL.ready = SL.pendingEnc = 0;
+  SL.retryAt = 0;
+  SL.tv = SL.mkv = SL.failed = SL.shown = SL.ready = SL.pendingEnc = 0;
 }
 /* Only failed automatic loads need storage. Their URLs survive cumulative list replacements. */
 typedef struct FailedSub {
@@ -1444,12 +1447,10 @@ static void on_sub_cues(int status_, Cue *cues, int n, void *ud) {
     return;
   }
   subs_free(cues, n);
-  if (status_ <= 0 && P.subMode == SUB_MANUAL && !SL.retry) {
-    SL.retry = 1;
-    fprintf(stderr, "[subs] external: no answer, asking once more\n");
-    subs_load_as(P.curSub + 4, SL.pendingEnc ? SL.pendingEnc : P.subEnc, on_sub_cues, (void *)(uintptr_t)SL.tok);
+  if (sub_retry_schedule(&SL.retryAt, now_(), status_)) {
+    fprintf(stderr, "[subs] external: transient error %d, retry scheduled\n", status_);
     return;
-  } /* one network hiccup */
+  }
   if (SL.pendingEnc) {
     SL.pendingEnc = SL.wait = 0;
     fprintf(stderr, "[subs] external: re-read failed (HTTP %d), keeping the current lines\n", status_);
@@ -1491,6 +1492,11 @@ static int sub_row(int list, const SubEntry *l, int n) {
 }
 static void set_ext_sub(int list, const SubEntry *e, int automatic) {
   const char *u = e->url;
+  if (sub_is(list, e) && (P.ncues || SL.wait)) {
+    if (!automatic)
+      P.subMode = SUB_MANUAL;
+    return; /* tapping the selected row must not erase the cues or restart a pending download */
+  }
   P.subMode = automatic ? SUB_AUTO_PICKED : SUB_MANUAL;
   sync_stop(0);
   snprintf(P.curSub, sizeof P.curSub, "ext:%s", u);
@@ -8129,6 +8135,8 @@ void player_tick(float dt) {
     P.embWaitOver = 1;
     auto_sub();
   }
+  if (SL.wait && sub_retry_due(&SL.retryAt, now_()) && !strncmp(P.curSub, "ext:", 4))
+    subs_load_as(P.curSub + 4, SL.pendingEnc ? SL.pendingEnc : P.subEnc, on_sub_cues, (void *)(uintptr_t)SL.tok);
   sub_check();
   ass_sync();
   sk_tick();
