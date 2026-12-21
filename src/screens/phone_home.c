@@ -36,6 +36,8 @@ typedef struct {
   Scroller heroSwipe;
   Tween heroA, heroCross;
   double heroNextAt;
+  int pullArmed; /* the finger has the page pulled past PH_PULL: letting go refreshes */
+  double refreshAt; /* the refresh asked then (0: none showing) */
 } Ph;
 /* one page each, every one keeping its own scroll and row positions: Home, a collection tile's page, Shows, Movies,
    the Catalogue, Anime (the board's kind: 0 Home, 2 a collection, 1 the tabs, which board.c picks by the type) */
@@ -320,6 +322,18 @@ static void tick(float dt) {
         hero_advance(p, 1);
     }
   }
+  /* pulled down past its top and let go: the rows are asked again and the library pulled (Continue Watching, My List
+     on Home); the badge turns while a row is still coming, 0.8 to 8 seconds */
+  if (p->page.drag)
+    p->pullArmed = p->page.off <= -PH_PULL;
+  else if (p->pullArmed) {
+    p->pullArmed = 0;
+    p->refreshAt = app_now();
+    board_ph_refresh(kind);
+    sb_sync_soon(1);
+  }
+  if (p->refreshAt > 0 && app_now() - p->refreshAt > 0.8 && (!board_ph_loading(kind) || app_now() - p->refreshAt > 8))
+    p->refreshAt = 0;
   scroller_tick(&p->page, dt);
   /* Follow the scroll in either direction. Ignore the rubber band at both ends.
      Keep the full layout height so moving the bar never moves the cards. */
@@ -772,6 +786,10 @@ static void draw_page(void) {
   scroller_limits(&p->page, 0, contentH - bottom);
   gfx_clip_pop();
   topbar_draw(p);
+  float pulled = p->page.drag ? -p->page.off / PH_PULL : 0;
+  if (p->refreshAt > 0 || pulled > 0.05f)
+    phone_pull_draw(th + 10 + 30 * (p->refreshAt > 0 || pulled > 1 ? 1 : pulled), p->refreshAt > 0 ? 1 : pulled,
+                    p->refreshAt > 0);
 }
 static int key(int k) {
   (void)k;

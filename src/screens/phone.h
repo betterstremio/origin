@@ -80,6 +80,10 @@ float phone_button(const char *label, const char *icon, float x, float y, float 
 void phone_press_scale(int pressed, float x, float y, float w,
                        float h); /* push: a pressed card sinks a little (pop with gfx_scale_pop) */
 void phone_update_dot(float cx, float cy); /* an update is waiting: a dot where Settings opens (the TV's badge) */
+/* pull to refresh: a page pulled down past its top by PH_PULL (after the rubber band) and let go refreshes. The badge
+   centred at cy, its dots lit as far as the pull t (0..1) has come, turning while busy */
+#define PH_PULL 60.0f
+void phone_pull_draw(float cy, float t, int busy);
 
 /* the long-press card */
 void phone_peek_open(const Item *it, float x, float y, float w, float h); /* it grows out of that card */

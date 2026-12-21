@@ -50,6 +50,8 @@ typedef struct {
   int ntiles;
 } BoardRow;
 void board_ph_enter(int kind);
+void board_ph_refresh(int kind); /* pulled down: the rows are asked again */
+int board_ph_loading(int kind); /* a row asked for is still on its way */
 void board_ph_tick(int kind, int firstRow, int lastRow, float dt); /* the rows on screen: their cards loaded */
 unsigned board_ph_gen(int kind); /* changes when the rows are made again */
 int board_ph_nrows(int kind);
