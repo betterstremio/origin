@@ -121,6 +121,35 @@ int main(int argc, char **argv) {
   CHECK(tmp_left(d) == 0, "no .tmp is left behind");
   store_init(d);
   CHECK(!strcmp(store_get("marker", ""), "v3"), "a new start reads the newest state back");
+  /* a film's place (kept every 10 s while it plays) waits up to a minute to be printed; another change or a flush takes
+   * it sooner */
+  cJSON *lz = store_branch("lazy", 0);
+  CHECK(store_flush(), "flush before the lazy changes");
+  cJSON_AddStringToObject(lz, "at", "p1");
+  store_touch_lazy();
+  Uint32 lazyAt = dirtyAt;
+  SDL_Delay(1600);
+  store_touch_lazy();
+  CHECK(dirtyAt == lazyAt, "a second lazy change does not push the save back");
+  store_pump();
+  SDL_Delay(300);
+  CHECK(dirty && !state_has(d, "\"p1\""), "a lazy change is not printed after the short wait");
+  dirtyAt = SDL_GetTicks() - SAVE_LAZY_MS - 1;
+  store_pump();
+  for (int w = 0; w < 30 && !state_has(d, "\"p1\""); w++)
+    SDL_Delay(100);
+  CHECK(!dirty && state_has(d, "\"p1\""), "a lazy change is saved after a minute");
+  cJSON_ReplaceItemInObjectCaseSensitive(lz, "at", cJSON_CreateString("p2"));
+  store_touch_lazy();
+  store_set("marker", "v5");
+  SDL_Delay(1600);
+  store_pump();
+  for (int w = 0; w < 30 && !state_has(d, "\"p2\""); w++)
+    SDL_Delay(100);
+  CHECK(state_has(d, "\"p2\"") && state_has(d, "\"marker\":\"v5\""), "another change saves the lazy one with it");
+  cJSON_ReplaceItemInObjectCaseSensitive(lz, "at", cJSON_CreateString("p3"));
+  store_touch_lazy();
+  CHECK(store_flush() && state_has(d, "\"p3\""), "a flush saves a lazy change at once");
   /* a write that fails (a folder that takes no new file) is tried again, and the state is saved once the folder allows
    * it */
   if (geteuid() != 0) { /* (root writes in a folder whatever its mode) */
@@ -150,6 +179,28 @@ int main(int argc, char **argv) {
   unsigned h2;
   cache_hash("rescan-me", &h1, &h2);
   CHECK(!cixIncomplete && !cixRescanning && cix_get(h1, h2) > 0, "a rescan puts the files back and clears the flag");
+  /* a read with the index ready: the copy's age is the index's (no stat), its access time is set by the writer */
+  __atomic_store_n(&cixReady, 1, __ATOMIC_RELEASE);
+  char rp[1200];
+  cache_path("rescan-me", rp, sizeof rp);
+  struct timespec old[2] = { { 1000, 0 }, { 0, UTIME_OMIT } };
+  utimensat(AT_FDCWD, rp, old, 0);
+  size_t rl = 0;
+  unsigned char *rb = cache_read("rescan-me", 0, &rl);
+  CHECK(rb && rl == 1024, "an indexed copy is read");
+  free(rb);
+  struct stat rs;
+  int touched = 0;
+  for (int w = 0; w < 50 && !touched; w++) {
+    SDL_Delay(20);
+    touched = !stat(rp, &rs) && rs.st_atime > 1000;
+  }
+  CHECK(touched && !cwTouches, "the read copy's access time is set by the writer thread");
+  cix_del(h1, h2);
+  cix_put(h1, h2, (long)time(NULL) - 100);
+  CHECK(!cache_read("rescan-me", 50, &rl), "the index's age decides, not the file's");
+  remove(rp);
+  CHECK(!cache_read("rescan-me", 0, &rl) && !cix_get(h1, h2), "a copy gone from the disk leaves the index");
   free(pic);
   printf(fails ? "FAILED\n" : "ALL PASSED\n");
   return fails != 0;

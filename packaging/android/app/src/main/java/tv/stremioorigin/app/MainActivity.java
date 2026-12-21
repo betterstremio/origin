@@ -23,6 +23,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.window.OnBackInvokedDispatcher;
 import android.widget.FrameLayout;
 import android.widget.RelativeLayout;
 
@@ -87,6 +88,14 @@ public class MainActivity extends SDLActivity {
         box.addView(mLayout, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(box);
         SbEdit.install(this);                  // SDL's hidden text field, told each field's kind (uiKeyboardKind)
+        /* Android 13+ (predictive back, on in the manifest): Back, the gesture or a remote's or the bar's key, comes here
+           instead of as KEYCODE_BACK; it goes to the app as that key, so each page decides as before (Home's twice to
+           leave included). Older versions still send the key */
+        if (Build.VERSION.SDK_INT >= 33)
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, () -> {
+                onNativeKeyDown(KeyEvent.KEYCODE_BACK);
+                onNativeKeyUp(KeyEvent.KEYCODE_BACK);
+            });
     }
 
     // Low-memory TVs (under 1200 MB, the same cut-off as the C-side tiers) draw the interface at 720p: it saves about
@@ -160,9 +169,15 @@ public class MainActivity extends SDLActivity {
     }
 
     /* a phone sent to the back (Home, another app, the screen off): whatever plays stops at once, the film or a card's
-       preview (the app's own loop sleeps while it is away, so it is done here) */
-    @Override protected void onPause() { super.onPause(); resumed = false; if (touch) SbPlayer.pause(); }
-    @Override protected void onStop() { super.onStop(); if (touch) SbPlayer.pause(); }
+       preview (the app's own loop sleeps while it is away, so it is done here). In split screen or a free window
+       (Android 7-9 pause the half not last touched) the app is still seen and SDL keeps drawing until onStop, so the
+       film goes on, its watchdogs too, until onStop */
+    @Override protected void onPause() {
+        super.onPause();
+        if (Build.VERSION.SDK_INT >= 24 && isInMultiWindowMode()) return;
+        resumed = false; if (touch) SbPlayer.pause();
+    }
+    @Override protected void onStop() { super.onStop(); resumed = false; if (touch) SbPlayer.pause(); }
     @Override protected void onResume() { super.onResume(); resumed = true; SbUpdater.onResume(this); if (touch && film == 1) applyFilm(true); }
 
     // ---- phones and tablets (src/platform/android/bridge_android.c calls these from the app's thread) ----
@@ -304,6 +319,12 @@ public class MainActivity extends SDLActivity {
         android.view.WindowInsets wi = b.getRootWindowInsets(); if (wi == null) return "0,0,0,0";
         android.graphics.Insets g = wi.getSystemGestureInsets();
         return g.left + "," + g.top + "," + g.right + "," + g.bottom;
+    }
+    /* the system's font size (Settings > Display > Font size) in percent, for plat_text_scale: a phone's pages grow with
+       it. The activity keeps running through a change (configChanges has fontScale), so its configuration is the new one */
+    public static int uiFontScale() {
+        MainActivity a = self; if (a == null) return 100;
+        return Math.round(a.getResources().getConfiguration().fontScale * 100);
     }
     /* SDL's Java turns ACTION_CANCEL into ordinary lifts: the C side is told first, so a cancel acts on nothing */
     static native void nativeTouchCancel();

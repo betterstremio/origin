@@ -5,6 +5,7 @@
    thread never sees it. */
 #include "core/applog.h"
 #include "core/logseal.h"
+#include "core/sbthread.h"
 #include "core/net.h"
 #include "core/update.h"
 #include "platform/plat.h"
@@ -399,7 +400,7 @@ void applog_start(const char *dataDir) {
   close(p[1]);
   setvbuf(stderr, NULL, _IOLBF, 0);
   pthread_t t;
-  if (pthread_create(&t, NULL, reader, NULL)) {
+  if (sb_thread_start(&t, reader, NULL)) {
     dup2(teeFd, errFd);
 #ifdef __ANDROID__
     if (sideR >= 0) {

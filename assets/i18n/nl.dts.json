@@ -1,6 +1,8 @@
 {
 "DTS sound": "DTS-geluid",
-"Auto converts DTS when this TV can’t play it. Convert always tries, and plays the original sound if that fails. Off leaves DTS to the TV (TrueHD is still converted)": "Auto zet DTS om als deze tv het niet afspeelt. Omzetten probeert het altijd en speelt het originele geluid af als dat mislukt. Uit laat DTS aan de tv over (TrueHD wordt nog steeds omgezet)",
+"Auto converts DTS when this TV can’t play it. Convert always tries, and plays the original sound if that fails. Off leaves DTS to the TV": "Auto zet DTS om als deze tv het niet afspeelt. Omzetten probeert het altijd en speelt het originele geluid af als dat mislukt. Uit laat DTS aan de tv over",
+"TrueHD sound": "TrueHD-geluid",
+"Convert plays TrueHD as Dolby Digital 5.1. Off leaves TrueHD to the TV, for one that decodes it or passes it to a receiver": "Omzetten speelt TrueHD af als Dolby Digital 5.1. Uit laat TrueHD aan de tv over, als die het decodeert of doorgeeft aan een receiver",
 "Convert": "Omzetten",
 "Default audio language, DTS, interface sounds": "Standaard audiotaal, DTS, interfacegeluiden",
 "Playing the sound as it is: it may be silent on this TV": "Geluid wordt afgespeeld zoals het is: op deze tv mogelijk zonder geluid",

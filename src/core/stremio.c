@@ -1806,18 +1806,21 @@ static void push_item(cJSON *it) {
   net_post_json(STREMIO_API "/api/datastorePut", body, NULL, NULL);
   free(body);
 }
-static void lib_store(cJSON *it, int push) {
+static void lib_store(cJSON *it, int push, int lazy) {
   char iso[40];
   now_iso(iso, sizeof iso);
   cJSON_DeleteItemFromObjectCaseSensitive(it, "_mtime");
   cJSON_AddStringToObject(it, "_mtime", iso);
   libVer++;
-  store_set_node("lib", store_node("lib"));
+  if (lazy)
+    store_touch_lazy();
+  else
+    store_set_node("lib", store_node("lib"));
   if (push)
     push_item(it);
 }
 void lib_save(cJSON *it) {
-  lib_store(it, 1);
+  lib_store(it, 1, 0);
 }
 static void set_str(cJSON *o, const char *k, const char *v) {
   cJSON_DeleteItemFromObjectCaseSensitive(o, k);
@@ -2370,7 +2373,8 @@ void lib_set_progress(const char *id, const Item *it, const char *vid, double to
     copy_str(progId, sizeof progId, id);
     progPushT = SDL_GetTicks();
   }
-  lib_store(l, push);
+  /* (the place while playing reaches the disk within a minute; at a pause, the close or the end at once) */
+  lib_store(l, push, !force);
 }
 
 /* the watched bitfield (stremio-core's format): "<anchor video id>:<anchor index+1>:<base64(zlib(bits))>" */

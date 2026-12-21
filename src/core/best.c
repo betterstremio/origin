@@ -834,7 +834,8 @@ static int rate(const Stream *s, const TvCaps *c, double mbps, double dur, BestR
                                                                    base plays */
   else if (hdr10First && hdrBase)
     sc += 20;
-  int dm = best_dts_mode(), dts = dm != 2 && strstr(au, "DTS") != NULL, thd = strstr(au, "TrueHD") != NULL,
+  int dm = best_dts_mode(), dts = dm != 2 && strstr(au, "DTS") != NULL,
+      thd = !best_truehd_mode() && strstr(au, "TrueHD") != NULL, /* (TrueHD: Off, as DTS, is the TV's own) */
       cdts = dm == 1
                  ? 0
                  : c->dts; /* DTS: Off, neither favoured nor avoided; Convert, it will be; Auto, what was found out */
@@ -1621,6 +1622,10 @@ void best_raw_text(const Stream *s, char *out, size_t cap) {
 int best_dts_mode(void) {
   return 0;
 } /* the scoring test: Auto, as the web app scores */
+int sb_pure_truehd_off; /* (the scoring test sets it: TrueHD sound Off) */
+int best_truehd_mode(void) {
+  return sb_pure_truehd_off;
+}
 #endif
 #ifndef SB_BEST_PURE
 /* the preferences from the store into o (best_order_for cleared them) */
@@ -1785,6 +1790,11 @@ static const char *learned_key(const char *what) {
 int best_dts_mode(void) {
   const char *m = store_get("dtsMode", "auto");
   return !strcmp(m, "convert") ? 1 : !strcmp(m, "off") ? 2 : 0;
+}
+/* Settings > Audio > TrueHD sound: "convert" (always converted, as before), "off" (the TV plays it: for one that
+   decodes TrueHD or passes it to a receiver) */
+int best_truehd_mode(void) {
+  return !strcmp(store_get("truehdMode", "convert"), "off");
 }
 /* Settings > Playback > Dolby Vision: "auto" (its streams first, Blu-ray copies converted to it), "hdr10" (HDR10
    streams first, nothing converted to Dolby Vision) */

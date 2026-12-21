@@ -21,6 +21,7 @@
 #define SB_HAS_DTS 0
 #define SB_GL_ES 1
 #define SB_TV_PACER 1
+#define SB_TV_IDLE 1 /* a TV's Home left alone draws every 33 ms (main.c; a phone rests its own way) */
 #define SB_CACHE_MB 400
 #define SB_IMG_BUDGET_MB 96
 #define SB_TEX_COMPRESS 1 /* pictures kept as ETC1/ETC2 textures where the GPU takes them (ui/etc.c) */
@@ -42,4 +43,5 @@
 #define SB_FONT_SKIP_STYLES 1 /* about 250 files: weights and styles are left out, one face per script stays */
 #define SB_SYSTEM_REDUCE_MOTION \
   1 /* plat_reduce_motion: the system's own "reduce motion" is the default of Appearance > Reduce motion */
+#define SB_SYSTEM_TEXT_SCALE 1 /* plat_text_scale: a phone's pages grow with the system's text size (core/form.c) */
 #endif

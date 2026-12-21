@@ -161,6 +161,18 @@ int main(void) {
     CHECK(rx == 20 && rw == 100);
     touch_up(x, 100);
   }
+  /* a text field is marked as one (a desktop window's text cursor), and only the rectangle it was asked for */
+  mirrored = 0;
+  hit_begin();
+  hit_act(0, 0, 100, 50, tapped, 0, 0);
+  hit_act(0, 60, 100, 50, tapped, 1, 0);
+  hit_text_last();
+  CHECK(hit_at(10, 70) && hit_at(10, 70)->text == 1);
+  CHECK(hit_at(10, 10) && hit_at(10, 10)->text == 0);
+  hit_begin(); /* (a rectangle used again is not a field from the frame before) */
+  hit_act(0, 0, 100, 50, tapped, 0, 0);
+  hit_act(0, 60, 100, 50, tapped, 1, 0);
+  CHECK(hit_at(10, 70) && hit_at(10, 70)->text == 0);
   /* the cutoff for touches queued before a leave: stale up to it, retired after the drain, a newer leave kept, and no
      stamp is stale once it is retired, even one more than half the 32-bit clock past it */
   CHECK(!touch_cutoff_stale(100) && touch_cutoff_get() == 0);
