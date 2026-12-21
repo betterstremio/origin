@@ -183,6 +183,8 @@ void app_open_settings(void); /* Settings (the profile panel's row) */
 #if SB_MAC_MENU
 int app_settings_ok(void); /* the Mac menu's Settings can open now */
 void app_menu_settings(void); /* ... and opens it */
+int app_search_ok(void); /* the Mac menu's Search can open now */
+void app_menu_search(void); /* ... and opens it */
 #endif
 void app_profile_pic(float x, float y, float D, float r); /* the profile in use: its picture, or colour + initial */
 int profpanel_open(void); /* the profile menu out of the picture (screens/profpanel.c); 0 when it cannot open */

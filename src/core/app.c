@@ -2577,6 +2577,16 @@ void app_menu_settings(void) {
     app_open_settings();
   }
 }
+/* ... and its Search (Command+F): the green key, where that key opens Search */
+int app_search_ok(void) {
+  return SCR != SCR_LOGIN && !app_overlay && !player_open() && !saver_on() && !form_touch();
+}
+void app_menu_search(void) {
+  if (app_search_ok()) {
+    app_key(K_GREEN, 1, 0);
+    app_key(K_GREEN, 0, 0);
+  }
+}
 #endif
 static void key_dispatch(int k, int repeat) {
   if (k == K_OK && repeat) {

@@ -175,7 +175,7 @@ int plat_edit_key(const SDL_KeyboardEvent *e);
 #if SB_MAC_MENU
 /* the Mac's menu bar (mac_ui.m): built once the language is known, kept in that language, and its choices that the app
    itself carries out come back one at a time through plat_menu_poll (0 when there is none) */
-enum { PM_SETTINGS = 1, PM_FULLSCREEN, PM_PASTE, PM_CUT, PM_COPY, PM_SELALL };
+enum { PM_SETTINGS = 1, PM_FULLSCREEN, PM_PASTE, PM_CUT, PM_COPY, PM_SELALL, PM_SEARCH, PM_CLOSE };
 void plat_menu_init(void);
 int plat_menu_poll(void);
 #endif
