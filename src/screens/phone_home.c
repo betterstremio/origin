@@ -29,6 +29,7 @@ typedef struct {
   unsigned gen;
   int r0, r1, entered;
   float lastX, lastY;
+  float headerOff, lastScroll;
   Item hero;
   Item heroPrev;
   int hasHero, noHero, heroIndex, heroN, heroPrevHas;
@@ -320,6 +321,15 @@ static void tick(float dt) {
     }
   }
   scroller_tick(&p->page, dt);
+  /* Follow the scroll in either direction. Ignore the rubber band at both ends.
+     Keep the full layout height so moving the bar never moves the cards. */
+  float scroll = fmaxf(0, fminf(p->page.off, p->page.max));
+  float height = top_h(p) - phone_top_inset();
+  if (phone_is_tablet() || p->kind == 2 || app_motion_reduced())
+    p->headerOff = 0;
+  else
+    p->headerOff = fmaxf(0, fminf(fminf(height, scroll), p->headerOff + scroll - p->lastScroll));
+  p->lastScroll = scroll;
   for (int i = 0; i < MAXR; i++)
     scroller_tick(&p->rows[i], dt);
   scroller_tick(&p->heroSwipe, dt);
@@ -621,7 +631,7 @@ static void search_live(int a, int b) {
   search_set_live_only(1);
   phone_go_tab(SCR_SEARCH);
 }
-static void topbar_draw(Ph *p) {
+static void topbar_contents(Ph *p) {
   if (phone_is_tablet() && p->kind != 2)
     return;
   float k = p->page.off / 120;
@@ -669,6 +679,21 @@ static void topbar_draw(Ph *p) {
   }
   chips_draw(p, p->kind == 1, k);
 }
+static void topbar_draw(Ph *p) {
+  if (p->headerOff > 0) {
+    float inset = phone_top_inset(), visibleTop = top_h(p) - p->headerOff;
+    gfx_rect(0, 0, SB_W, inset, PAGE);
+    hit_shield(0, 0, SB_W, inset);
+    if (visibleTop > inset) {
+      gfx_clip_push(0, inset, SB_W, visibleTop - inset);
+      gfx_offset_push(0, -p->headerOff);
+      topbar_contents(p);
+      gfx_offset_pop();
+      gfx_clip_pop();
+    }
+  } else
+    topbar_contents(p);
+}
 static void touch_region_without_dock(float x, float y, float w, float h, Scroller *sx, Scroller *sy) {
   float dx, dy, dw, dh;
   if (!phone_dock_bounds(&dx, &dy, &dw, &dh) || x + w <= dx || x >= dx + dw || y + h <= dy || y >= dy + dh) {
@@ -697,7 +722,9 @@ static void draw_page(void) {
     scroller_limits(&p->heroSwipe, -1, 1);
     touch_region_without_dock(0, -p->page.off, SB_W, tablet_hero_h(), &p->heroSwipe, &p->page);
   }
-  touch_region_without_dock(0, th, SB_W, bottom - th, NULL, &p->page); /* (the chips have their own region above it) */
+  float visibleTop = th - p->headerOff;
+  touch_region_without_dock(0, visibleTop, SB_W, bottom - visibleTop, NULL,
+                            &p->page); /* (the chips have their own region above it) */
   gfx_clip_push(0, 0, SB_W, bottom);
   float y0 = -p->page.off, y = y0;
   y += hero_draw(p, y);
