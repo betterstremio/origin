@@ -1021,7 +1021,8 @@ int main(int argc, char **argv) {
         : memMb < 2000 ? 128
         : memMb < 3000 ? 256
                        : 384); /* pictures under the RAM the TV has (the shared atlas, backdrop and text add ~20 MB). A
-                                  full Home of crops is ~390 MB: the C1 (2.6 GB, 500 MB idle) keeps ~20 rows, a PC all */
+                                  full Home of crops is ~390 MB: the C1 (2.6 GB, 500 MB idle) keeps ~20 rows, a PC all.
+                                  This wins over target.h's SB_IMG_BUDGET_MB, the size when the RAM cannot be read */
   if (fill_dev_budget_pct() != 100 && img_budget_mb() > 0)
     img_set_budget_mb(img_budget_mb() * fill_dev_budget_pct() / 100); /* development: SB_DEV_BUDGET_PCT */
   i18n_init(plat_asset_dir(),

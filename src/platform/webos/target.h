@@ -15,7 +15,7 @@
 #define SB_WEBOS 1
 #define SB_CACHE_MB 80 /* the partition is shared with every app's install, but has ~465 MB free; the cache was already at 66 MB of 40 because pruning runs only at start, and the compressed copies are bigger than JPEG */
 #define SB_SYS_JPEG 1 /* the TV has libjpeg.so.62 (libjpeg-turbo): JPEGs decoded scaled (ui/jpegscale.c) */
-#define SB_IMG_BUDGET_MB 40 /* the TVs have little memory to spare */
+#define SB_IMG_BUDGET_MB 40 /* only when the RAM cannot be read: main.c sizes it by the RAM */
 #define SB_TEX_COMPRESS 1 /* pictures kept as ETC1/ETC2 textures where the GPU takes them (ui/etc.c) */
 #define SB_VTX_CLIENT_ARRAYS 1 /* the driver maps new memory for every buffer update */
 #define SB_SDL_QUEUE_BY_NAME 1 /* older TVs have an SDL without the audio queue */
