@@ -1302,12 +1302,16 @@ static const char *SUB_COLORS[] = { "#ffffff", "#d0d0d0", "#a0a0a0", "#f0e2a8", 
 static const int SUB_OPS[] = { 100, 90, 80, 70, 60, 50 };
 #define NSUBOP ((int)(sizeof SUB_OPS / sizeof *SUB_OPS))
 static GfxLayer subLayer; /* (the lines below full opacity: sub_layer_begin) */
+static int subHdrSeen; /* the stream playing was reported HDR once: kept until the next one starts (#21: some streams
+                          flip between "HLG" and "none" every few seconds, and the lines' opacity flipped with them) */
 static const char *hdr_sub_opacity(void) {
 #if SB_WEBOS
   const char *value = store_get("subsHdrOpacity", "sdr");
   char hdr[32];
-  if (strcmp(value, "sdr") && !P.isTrailer && video_hdr(hdr, sizeof hdr) &&
+  if (!subHdrSeen && !P.isTrailer && video_state() == VID_PLAYING && video_hdr(hdr, sizeof hdr) &&
       (strcasestr(hdr, "hdr") || strcasestr(hdr, "hlg") || strcasestr(hdr, "dolby")))
+    subHdrSeen = 1;
+  if (strcmp(value, "sdr") && !P.isTrailer && subHdrSeen)
     return value;
 #endif
   return NULL;
@@ -6464,6 +6468,7 @@ static int r81_tick(VidState vs) {
 }
 static void start_video(void) {
   seek_preview_clear();
+  subHdrSeen = 0;
   P.started = 1;
   P.isTrailer = !strcmp(P.type, "other");
   P.isHls = strstr(P.url, ".m3u8") != NULL;
