@@ -115,6 +115,9 @@ static const Opt ONLYO[] = { { "all", "Off" } }; /* Sources in these languages o
 static const Opt BUFA[] = { { "0", "Standard" }, { "300", "Up to 5 minutes" }, { "600", "Up to 10 minutes" } };
 static const Opt POSC[] = { { "original", "Original posters" }, { "wide", "Cropped wide picture" } };
 static const Opt CWC[] = { { "wide", "Wide cards" }, { "poster", "Vertical posters" } };
+static const Opt TVOL[] = { { "0", "Muted" }, { "10", "10%" }, { "20", "20%" },  { "30", "30%" },
+                            { "40", "40%" },  { "50", "50%" }, { "60", "60%" },  { "70", "70%" },
+                            { "80", "80%" },  { "90", "90%" }, { "100", "100%" } };
 static const Opt UISC[] = { { "100", "100%" }, { "90", "90%" }, { "80", "80%" }, { "70", "70%" } };
 static const Opt SVOL[] = { { "10", "10%" }, { "20", "20%" }, { "30", "30%" }, { "40", "40%" }, { "50", "50%" },
                             { "60", "60%" }, { "70", "70%" }, { "80", "80%" }, { "90", "90%" }, { "100", "100%" } };
@@ -1402,7 +1405,8 @@ static void build(void) {
         "Auto ranks Dolby Vision streams first. Prefer HDR10 ranks HDR10 ones first and leaves Blu-ray copies as "
         "they are",
         DVPM, 2, "auto");
-  set_s(&playBase[6], "bgTrailerVol", "Volume", "The sound comes up softly to this level", SVOL, 10, "70");
+  set_s(&playBase[6], "bgTrailerVol", "Volume", "The sound comes up softly to this level", TVOL, 11,
+        bgt_default_volume());
   playBase[6].sub = 1; /* (shown right under the trailers while they are on: play_layout; drawn as theirs, set in) */
   usb_row();
   set_s(&subsS[0], "subsProvider", "Preferred subtitle add-on",
