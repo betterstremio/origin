@@ -2,6 +2,7 @@
    the main one. */
 #import <UIKit/UIKit.h>
 #import <AVFoundation/AVFoundation.h>
+#import <AVKit/AVKit.h>
 #include <SDL2/SDL.h>
 #include <SDL2/SDL_syswm.h>
 #include <stdatomic.h>
@@ -151,6 +152,29 @@ void ios_ui_immersive(SDL_Window *w, int on) {
   on_main(^{
     [uw.rootViewController setNeedsUpdateOfHomeIndicatorAutoHidden];
     [uw.rootViewController setNeedsUpdateOfScreenEdgesDeferringSystemGestures];
+  });
+}
+/* AirPlay: the system's route button (AirPlay speakers and TVs, Bluetooth, the phone itself) laid over the film's top
+   row, in points; alpha 0 hides it. The film's sound is mpv's AudioUnit, which follows the route picked; the picture
+   stays on the device (a TV gets it by Screen Mirroring, which the app leaves to the system) */
+static AVRoutePickerView *picker;
+void ios_ui_route_picker(SDL_Window *w, float x, float y, float size, float alpha) {
+  UIWindow *uw = ui_window(w);
+  on_main(^{
+    UIView *v = uw.rootViewController.view;
+    if (!picker && alpha > 0 && v) {
+      picker = [[AVRoutePickerView alloc] initWithFrame:CGRectZero];
+      picker.tintColor = UIColor.whiteColor;
+      [v addSubview:picker];
+    }
+    if (!picker)
+      return;
+    if (picker.superview != v && v)
+      [v addSubview:picker];
+    [picker.superview bringSubviewToFront:picker];
+    picker.frame = CGRectMake(x, y, size, size);
+    picker.alpha = alpha;
+    picker.hidden = alpha <= 0;
   });
 }
 void ios_ui_haptic(void) {

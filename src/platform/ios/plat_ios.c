@@ -10,6 +10,7 @@
 #include "core/form.h"
 #include "core/updlogic.h"
 #include <errno.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -35,6 +36,7 @@ void ios_ui_brightness_again(void);
 int ios_ui_volume_get(void);
 int ios_ui_open_url(const char *url);
 int ios_ui_open_if_handled(const char *url);
+void ios_ui_route_picker(SDL_Window *w, float x, float y, float size, float alpha);
 
 static void mkdirs(const char *p) {
   char b[1024];
@@ -201,6 +203,26 @@ void plat_immersive(int on) {
 }
 void plat_haptic(void) {
   ios_ui_haptic();
+}
+void plat_route_picker(float x, float y, float size, float canvasW, float alpha) {
+  static float lx, ly, ls, la;
+  int ww = 0, wh = 0;
+  if (sw)
+    SDL_GetWindowSize(sw, &ww, &wh);
+  float k = canvasW > 0 && ww > 0 ? ww / canvasW : 0; /* (the canvas covers the window: its units to points) */
+  x *= k;
+  y *= k;
+  size *= k;
+  if (!k || size < 1)
+    alpha = 0;
+  if (fabsf(x - lx) < 0.5f && fabsf(y - ly) < 0.5f && fabsf(size - ls) < 0.5f && fabsf(alpha - la) < 0.02f &&
+      (alpha > 0) == (la > 0))
+    return;
+  lx = x;
+  ly = y;
+  ls = size;
+  la = alpha;
+  ios_ui_route_picker(sw, x, y, size, alpha);
 }
 void plat_safe_area(int *top, int *bottom, int *left, int *right) {
   float t = 0, b = 0, l = 0, r = 0, s = 1;
