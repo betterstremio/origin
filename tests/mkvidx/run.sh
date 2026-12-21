@@ -5,6 +5,9 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 OUT="${OUT:-$ROOT/build}"
 mkdir -p "$OUT"
 "${CC:-cc}" -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Wno-missing-field-initializers ${SB_ASAN:+-g -fsanitize=address,undefined} -I"$ROOT/src" $(sdl2-config --cflags) ${EXTRA_CFLAGS:-} \
+  "$ROOT/tests/mkvidx/window_test.c" -lz -lm -lpthread -o "$OUT/window_test"
+"$OUT/window_test"
+"${CC:-cc}" -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Wno-missing-field-initializers ${SB_ASAN:+-g -fsanitize=address,undefined} -I"$ROOT/src" $(sdl2-config --cflags) ${EXTRA_CFLAGS:-} \
   "$ROOT/tests/mkvidx/mkvidx_test.c" "$ROOT/src/core/mkvsubs.c" -lz -lm -lpthread -o "$OUT/mkvidx_test"
 "$OUT/mkvidx_test"
 # the strict ranged read (net.c) against a local server that misbehaves on purpose; needs libcurl and python3. Without python3
