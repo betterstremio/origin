@@ -121,6 +121,35 @@ int main(int argc, char **argv) {
   CHECK(tmp_left(d) == 0, "no .tmp is left behind");
   store_init(d);
   CHECK(!strcmp(store_get("marker", ""), "v3"), "a new start reads the newest state back");
+  /* a film's place (kept every 10 s while it plays) waits up to a minute to be printed; another change or a flush takes
+   * it sooner */
+  cJSON *lz = store_branch("lazy", 0);
+  CHECK(store_flush(), "flush before the lazy changes");
+  cJSON_AddStringToObject(lz, "at", "p1");
+  store_touch_lazy();
+  Uint32 lazyAt = dirtyAt;
+  SDL_Delay(1600);
+  store_touch_lazy();
+  CHECK(dirtyAt == lazyAt, "a second lazy change does not push the save back");
+  store_pump();
+  SDL_Delay(300);
+  CHECK(dirty && !state_has(d, "\"p1\""), "a lazy change is not printed after the short wait");
+  dirtyAt = SDL_GetTicks() - SAVE_LAZY_MS - 1;
+  store_pump();
+  for (int w = 0; w < 30 && !state_has(d, "\"p1\""); w++)
+    SDL_Delay(100);
+  CHECK(!dirty && state_has(d, "\"p1\""), "a lazy change is saved after a minute");
+  cJSON_ReplaceItemInObjectCaseSensitive(lz, "at", cJSON_CreateString("p2"));
+  store_touch_lazy();
+  store_set("marker", "v5");
+  SDL_Delay(1600);
+  store_pump();
+  for (int w = 0; w < 30 && !state_has(d, "\"p2\""); w++)
+    SDL_Delay(100);
+  CHECK(state_has(d, "\"p2\"") && state_has(d, "\"marker\":\"v5\""), "another change saves the lazy one with it");
+  cJSON_ReplaceItemInObjectCaseSensitive(lz, "at", cJSON_CreateString("p3"));
+  store_touch_lazy();
+  CHECK(store_flush() && state_has(d, "\"p3\""), "a flush saves a lazy change at once");
   /* a write that fails (a folder that takes no new file) is tried again, and the state is saved once the folder allows
    * it */
   if (geteuid() != 0) { /* (root writes in a folder whatever its mode) */
