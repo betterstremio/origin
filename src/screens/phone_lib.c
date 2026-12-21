@@ -67,7 +67,7 @@ static void draw_page(void) {
   float bottom = phone_bottom();
   float top = phone_content_top();
   gfx_rect(0, 0, SB_W, SB_H, PAGE);
-  text_draw(T("Library"), PH_M, top + PH_TOPBAR / 2 - text_line_height(22) / 2.0f, 22, 800, PH_TXT, -0.4f, SB_W / 2,
+  text_draw(T("My List"), PH_M, top + PH_TOPBAR / 2 - text_line_height(22) / 2.0f, 22, 800, PH_TXT, -0.4f, SB_W / 2,
             ALIGN_LEFT);
   {
     const char *sl = lib_ph_sort_label();
@@ -85,8 +85,8 @@ static void draw_page(void) {
     const char *lb[8];
     int cnt[8], n = lib_ph_filters(lb, cnt, 8), cur = lib_ph_filter();
     float cx = PH_M - B.chips.off, c0 = cx;
-    touch_region(0, y, SB_W, 36, &B.chips, NULL);
-    gfx_clip_push(0, y - 2, SB_W, 40);
+    touch_region(0, y - 4, SB_W, PH_TOUCH, &B.chips, NULL); /* (a 32 chip, a 44 target: the clip trims it) */
+    gfx_clip_push(0, y - 4, SB_W, PH_TOUCH);
     for (int i = 0; i < n; i++) {
       char t[64];
       snprintf(t, sizeof t, "%s  %d", lb[i], cnt[i]);
@@ -95,7 +95,7 @@ static void draw_page(void) {
       gfx_rrect(cx, y, w, 32, 16, on ? WHITE_A(255) : pr ? WHITE_A(60) : WHITE_A(20));
       text_draw(t, cx + w / 2, y + 16 - text_line_height(PH_TX_SMALL + 1) / 2.0f, PH_TX_SMALL + 1, 700,
                 on ? RGB(18, 18, 20) : PH_TXT, 0, 0, ALIGN_CENTER);
-      hit_act(cx, y, w, 32, chip_act, i, 0);
+      hit_act(cx - 4, y - 4, w + 8, PH_TOUCH, chip_act, i, 0);
       cx += w + 8;
     }
     gfx_clip_pop();

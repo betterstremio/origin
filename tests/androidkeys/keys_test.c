@@ -12,12 +12,26 @@ int main(void) {
   SDL_KeyboardEvent key = { 0 };
   key.keysym.scancode = SDL_SCANCODE_EJECT;
   assert(plat_map_key(&key) == K_PLAY);
+  key.keysym.scancode = SDL_SCANCODE_MENU; /* SDL's name for KEYCODE_MENU: the card's menu */
+  key.keysym.sym = SDLK_MENU;
+  assert(plat_map_key(&key) == K_MENU);
+  key.keysym.sym = 0;
   key.keysym.scancode = SDL_SCANCODE_UNKNOWN;
   key.keysym.sym = SDLK_EJECT;
   assert(plat_map_key(&key) == K_PLAY);
   key.keysym.scancode = SDL_SCANCODE_AUDIOPLAY;
   key.keysym.sym = SDLK_AUDIOPLAY;
   assert(plat_map_key(&key) == K_PLAYPAUSE);
+  /* MEDIA_NEXT / MEDIA_PREVIOUS: the player's next episode, or the one before */
+  key.keysym.scancode = SDL_SCANCODE_AUDIONEXT;
+  key.keysym.sym = SDLK_AUDIONEXT;
+  assert(plat_map_key(&key) == K_NEXT_EP);
+  key.keysym.scancode = SDL_SCANCODE_AUDIOPREV;
+  key.keysym.sym = SDLK_AUDIOPREV;
+  assert(plat_map_key(&key) == K_PREV_EP);
+  key.keysym.scancode = SDL_SCANCODE_UNKNOWN; /* (only the key code read) */
+  key.keysym.sym = SDLK_AUDIONEXT;
+  assert(plat_map_key(&key) == K_NEXT_EP);
   puts("androidkeys: ok");
   return 0;
 }
