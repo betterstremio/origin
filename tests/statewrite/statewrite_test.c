@@ -179,6 +179,28 @@ int main(int argc, char **argv) {
   unsigned h2;
   cache_hash("rescan-me", &h1, &h2);
   CHECK(!cixIncomplete && !cixRescanning && cix_get(h1, h2) > 0, "a rescan puts the files back and clears the flag");
+  /* a read with the index ready: the copy's age is the index's (no stat), its access time is set by the writer */
+  __atomic_store_n(&cixReady, 1, __ATOMIC_RELEASE);
+  char rp[1200];
+  cache_path("rescan-me", rp, sizeof rp);
+  struct timespec old[2] = { { 1000, 0 }, { 0, UTIME_OMIT } };
+  utimensat(AT_FDCWD, rp, old, 0);
+  size_t rl = 0;
+  unsigned char *rb = cache_read("rescan-me", 0, &rl);
+  CHECK(rb && rl == 1024, "an indexed copy is read");
+  free(rb);
+  struct stat rs;
+  int touched = 0;
+  for (int w = 0; w < 50 && !touched; w++) {
+    SDL_Delay(20);
+    touched = !stat(rp, &rs) && rs.st_atime > 1000;
+  }
+  CHECK(touched && !cwTouches, "the read copy's access time is set by the writer thread");
+  cix_del(h1, h2);
+  cix_put(h1, h2, (long)time(NULL) - 100);
+  CHECK(!cache_read("rescan-me", 50, &rl), "the index's age decides, not the file's");
+  remove(rp);
+  CHECK(!cache_read("rescan-me", 0, &rl) && !cix_get(h1, h2), "a copy gone from the disk leaves the index");
   free(pic);
   printf(fails ? "FAILED\n" : "ALL PASSED\n");
   return fails != 0;
