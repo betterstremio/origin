@@ -2311,7 +2311,9 @@ int lib_watch_again_items(ItemList *out, int noAnime, int max) {
   return out->n;
 }
 int lib_cw_info(const Item *it, CwInfo *out) {
-  cJSON *l = lib_get(it->id);
+  return lib_cw_info_node(lib_get(it->id), it, out);
+}
+int lib_cw_info_node(const cJSON *l, const Item *it, CwInfo *out) {
   const cJSON *s = js_obj(l, "state");
   if (!s)
     return 0;
@@ -2533,6 +2535,17 @@ int lib_movie_watched(const cJSON *l) {
         return 1;
   return 0;
 }
+int lib_seen(const cJSON *l) {
+  const cJSON *s = js_obj(l, "state");
+  if (!s)
+    return 0;
+  if (!strcmp(js_str(l, "type", ""), "movie"))
+    return lib_movie_watched(l); /* (as the badge: flaggedWatched alone stays set after Stremio's "unwatched") */
+  /* the cheap marks first: the bitfield is a base64 + zlib decode */
+  return js_num(s, "timesWatched", 0) > 0 || js_num(s, "flaggedWatched", 0) > 0 || js_num(s, "timeOffset", 0) > 0 ||
+         js_num(s, "overallTimeWatched", 0) > 0 || cJSON_GetArraySize(js_arr(s, "watchedEpisodes")) > 0 ||
+         cJSON_GetArraySize(js_arr(s, "nvEps")) > 0 || sb_watched_bits_any(js_str(s, "watched", ""));
+}
 /* an episode that counts for "seen them all": a real season's, not out later (a future date or TBA; one with no date
    counts, as the title page shows it playable). The same rule for the check and for marking a series watched, so the
    two always agree */
@@ -2721,7 +2734,7 @@ static SKeep *skeep_at(const char *id) {
   }
   return &sKeep[h & 2047];
 }
-static WMemo *lib_item_memo(const Item *it) {
+static WMemo *lib_item_memo_at(const Item *it, const cJSON *node, int known) {
   int series = !strcmp(it->type, "series");
   long mn = series ? (long)(time(NULL) / 60) : 0;
   unsigned h = 2166136261u;
@@ -2742,7 +2755,7 @@ static WMemo *lib_item_memo(const Item *it) {
       metaMem[w->slot].use = ++metaUse;
     return w;
   }
-  cJSON *l = lib_get(it->id);
+  const cJSON *l = known ? node : lib_get(it->id);
   int on = 0, caught = 0, slot = -1;
   SKeep *kp = series ? skeep_at(it->id) : NULL;
   if (l && kp && !strcmp(kp->id, it->id) && kp->stamp == lib_stamp(l) && meta_slot("series", it->id) < 0 &&
@@ -2800,8 +2813,16 @@ static WMemo *lib_item_memo(const Item *it) {
   w->slot = slot;
   return w;
 }
+static WMemo *lib_item_memo(const Item *it) {
+  return lib_item_memo_at(it, NULL, 0);
+}
 int lib_item_watched(const Item *it) {
   return lib_item_memo(it)->on;
+}
+int lib_node_watched(const cJSON *l, const Item *it, int *caught) {
+  WMemo *w = lib_item_memo_at(it, l, 1);
+  *caught = w->caught;
+  return w->on;
 }
 int lib_item_caught_up(const Item *it) {
   return lib_item_memo(it)->caught;
