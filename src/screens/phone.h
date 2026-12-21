@@ -79,6 +79,7 @@ float phone_button(const char *label, const char *icon, float x, float y, float 
                    int a, int b); /* a pill button; its width (w 0: fits) */
 void phone_press_scale(int pressed, float x, float y, float w,
                        float h); /* push: a pressed card sinks a little (pop with gfx_scale_pop) */
+void phone_update_dot(float cx, float cy); /* an update is waiting: a dot where Settings opens (the TV's badge) */
 
 /* the long-press card */
 void phone_peek_open(const Item *it, float x, float y, float w, float h); /* it grows out of that card */

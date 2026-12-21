@@ -14,6 +14,7 @@
 #include <winsock2.h>
 #include <windows.h>
 #include <shlobj.h>
+#include <dwmapi.h>
 #include <bcrypt.h>
 #include <io.h>
 #include <fcntl.h>
@@ -195,6 +196,9 @@ void plat_pre_init(const char *appId) {
   SDL_SetMainReady();
   SDL_SetHint(SDL_HINT_VIDEO_ALLOW_SCREENSAVER, "1"); /* a desktop's monitor may sleep while nothing plays */
   SDL_SetHint(SDL_HINT_WINDOWS_DPI_AWARENESS, "permonitorv2");
+  /* Chinese, Japanese and Korean input: the app draws no composition, so the IME draws it and its candidates itself */
+  SDL_SetHint(SDL_HINT_IME_SHOW_UI, "1");
+  SDL_SetHint(SDL_HINT_IME_INTERNAL_EDITING, "1");
   const char *a = getenv("SB_ASSETS");
   if (a)
     snprintf(assetDir, sizeof assetDir, "%s", a);
@@ -350,6 +354,11 @@ void plat_post_window(SDL_Window *w) {
       SDL_MaximizeWindow(w);
     fprintf(stderr, "[window] as left: %d,%d %dx%d%s%s\n", G.x, G.y, G.w, G.h, G.max ? ", maximised" : "",
             G.full ? ", fullscreen" : "");
+  }
+  if (top) { /* a dark title bar over the black pages (20 from Windows 10 20H1, 19 before it; older ones ignore both) */
+    BOOL dark = TRUE;
+    if (FAILED(DwmSetWindowAttribute(top, 20, &dark, sizeof dark)))
+      DwmSetWindowAttribute(top, 19, &dark, sizeof dark);
   }
   if (top && getenv("SB_HIDE")) { /* tests: off the screens, at the back, never activated: the user keeps working (it
                                       still draws, so SB_SHOT works; a minimised window would not draw) */
@@ -548,6 +557,11 @@ int plat_mem_total_mb(void) {
   if (mb > 0)
     __atomic_store_n(&cached, mb, __ATOMIC_RELAXED);
   return mb;
+}
+/* Settings > Accessibility > Visual effects > Animation effects off: the default of Appearance > Reduce motion */
+int plat_reduce_motion(void) {
+  BOOL on = TRUE;
+  return SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &on, 0) && !on;
 }
 /* Minimise/hide and back stand in for the app leaving the front; focus moving to another window is not that. */
 int plat_lifecycle(const SDL_Event *e) {

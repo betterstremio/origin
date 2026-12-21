@@ -65,7 +65,7 @@ const char *plat_device_name(void);
 /* the device's RAM in MB (0 when unknown): picks the picture budget and the drawing size */
 int plat_mem_total_mb(void);
 #if SB_SYSTEM_REDUCE_MOTION
-int plat_reduce_motion(void); /* the system's own "reduce motion" (iOS, tvOS, macOS, Android: animations off) is on */
+int plat_reduce_motion(void); /* the system's own "reduce motion" (Apple; Android, Windows: animations off) is on */
 #endif
 void plat_thread_background(
     int nice); /* the calling thread yields to the drawing thread (and threads it starts inherit it) */

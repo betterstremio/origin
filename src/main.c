@@ -26,10 +26,10 @@ static void on_alarm(int sig) {
 }
 static volatile int profN; /* the profiler is the TV's */
 #elif SB_CRASH_TO_SYSTEM
-/* Android: the crash is logged, then handed back to the system, which writes its own report (a tombstone, in logcat) */
 static volatile int profN;
 static void prof_start(void) {}
 static void prof_report(void) {}
+#ifndef __ANDROID__
 static void on_crash(int sig, siginfo_t *si, void *uc) {
   (void)uc;
   char b[160];
@@ -39,6 +39,7 @@ static void on_crash(int sig, siginfo_t *si, void *uc) {
   signal(sig, SIG_DFL);
   raise(sig);
 }
+#endif
 #else
 #include <ucontext.h>
 #include <time.h>
@@ -796,6 +797,27 @@ static void boot_mark(const char *what) {
   snprintf(bootBuf + n, sizeof bootBuf - n, "%s%s %.0f", n ? ", " : "", what,
            (t.tv_sec - bootT0.tv_sec) * 1000.0 + (t.tv_nsec - bootT0.tv_nsec) / 1e6);
 }
+#ifdef SA_ONSTACK
+/* A stack overflow needs room for the report. Keep any stack the runtime set up. Alternate stacks are
+   per thread: we can supply one here for the main loop, other threads need one of their own. */
+static void crash_stack(void) {
+  stack_t current;
+  if (sigaltstack(NULL, &current) == 0 && (current.ss_flags & SS_DISABLE)) {
+    static unsigned char space[64 * 1024];
+    stack_t alt = { .ss_sp = space, .ss_size = sizeof space };
+    sigaltstack(&alt, NULL);
+  }
+  /* plat_pre_init installs the log's handlers over the previous ones. Keep that chain intact. */
+  const int faults[] = { SIGSEGV, SIGBUS };
+  for (size_t i = 0; i < sizeof faults / sizeof faults[0]; i++) {
+    struct sigaction sa;
+    if (sigaction(faults[i], NULL, &sa) == 0 && !(sa.sa_flags & SA_ONSTACK)) {
+      sa.sa_flags |= SA_ONSTACK;
+      sigaction(faults[i], &sa, NULL);
+    }
+  }
+}
+#endif
 int main(int argc, char **argv) {
   clock_gettime(CLOCK_MONOTONIC, &bootT0);
   scrollin_launch_params(argc, argv);
@@ -811,6 +833,9 @@ int main(int argc, char **argv) {
 #else
   if (getenv("SB_PROF"))
     prof_start();
+  /* On Android let applog call the system handler with the original fault and context for the tombstone.
+     Installing on_crash first would replace it and re-raise with the default disposition. */
+#ifndef __ANDROID__
   {
     struct sigaction sa;
     memset(&sa, 0, sizeof sa);
@@ -822,8 +847,12 @@ int main(int argc, char **argv) {
     sigaction(SIGABRT, &sa, NULL);
     sigaction(SIGFPE, &sa, NULL);
   }
+#endif
 #endif /* development: a stuck run stops itself (under a debugger: with a backtrace) */
   plat_pre_init(APP_ID);
+#ifdef SA_ONSTACK
+  crash_stack();
+#endif
   boot_mark("platform");
 #if SB_PREVIEW
   if (!getenv("SB_SHOW"))
@@ -1021,7 +1050,8 @@ int main(int argc, char **argv) {
         : memMb < 2000 ? 128
         : memMb < 3000 ? 256
                        : 384); /* pictures under the RAM the TV has (the shared atlas, backdrop and text add ~20 MB). A
-                                  full Home of crops is ~390 MB: the C1 (2.6 GB, 500 MB idle) keeps ~20 rows, a PC all */
+                                  full Home of crops is ~390 MB: the C1 (2.6 GB, 500 MB idle) keeps ~20 rows, a PC all.
+                                  This wins over target.h's SB_IMG_BUDGET_MB, the size when the RAM cannot be read */
   if (fill_dev_budget_pct() != 100 && img_budget_mb() > 0)
     img_set_budget_mb(img_budget_mb() * fill_dev_budget_pct() / 100); /* development: SB_DEV_BUDGET_PCT */
   i18n_init(plat_asset_dir(),
@@ -1091,7 +1121,9 @@ int main(int argc, char **argv) {
   fprintf(stderr, "[loop] start, signed in: %d\n", sb_signed_in());
   stress_init();
   scrollin_init();
-#if !SB_TV_PACER
+#if SB_TPK
+  pace_init(); /* (Samsung: the loop's wait after each frame, below) */
+#elif !SB_TV_PACER
   if (stress_on())
     pace_init();
 #endif
@@ -1928,7 +1960,13 @@ int main(int argc, char **argv) {
     accCpu += tCpu1 - tCpu0;
     accSwap += tSwap - tCpu1;
     accN++;
-#if !SB_TV_PACER
+#if SB_TPK
+    /* Samsung: the swap (sbh_present) already waits for the host's next frame call, and that call waits for this frame.
+       A fixed 16 ms sleep here ran inside every host frame, so each one took 16 ms plus the frame's own work: one
+       refresh in two on a host that swaps with vsync. The pacer sleeps only what is left of the period (nothing when
+       the host already took that long), and still keeps a host that calls frames back to back without vsync at 60 */
+    pace_wait((double)(tSwap - tCpu0) + accPreFrame);
+#elif !SB_TV_PACER
     if (stress_on())
       pace_wait((double)(tSwap - tCpu0) + accPreFrame);
     else

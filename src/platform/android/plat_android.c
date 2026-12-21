@@ -173,6 +173,8 @@ int plat_map_key(const SDL_KeyboardEvent *e) {
   switch (e->keysym.scancode) {
   case SDL_SCANCODE_AC_BACK:
     return K_BACK;
+  case SDL_SCANCODE_MENU: /* KEYCODE_MENU: the ≡ key of a Fire TV or Android TV remote */
+    return K_MENU;
   case SDL_SCANCODE_AUDIOPLAY:
     return K_PLAYPAUSE;
   case SDL_SCANCODE_EJECT: /* MainActivity sends a remote's dedicated Play key as Eject (SDL has no name for Play) */

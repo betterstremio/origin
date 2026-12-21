@@ -1302,12 +1302,16 @@ static const char *SUB_COLORS[] = { "#ffffff", "#d0d0d0", "#a0a0a0", "#f0e2a8", 
 static const int SUB_OPS[] = { 100, 90, 80, 70, 60, 50 };
 #define NSUBOP ((int)(sizeof SUB_OPS / sizeof *SUB_OPS))
 static GfxLayer subLayer; /* (the lines below full opacity: sub_layer_begin) */
+static int subHdrSeen; /* the stream playing was reported HDR once: kept until the next one starts (#21: some streams
+                          flip between "HLG" and "none" every few seconds, and the lines' opacity flipped with them) */
 static const char *hdr_sub_opacity(void) {
 #if SB_WEBOS
   const char *value = store_get("subsHdrOpacity", "sdr");
   char hdr[32];
-  if (strcmp(value, "sdr") && !P.isTrailer && video_hdr(hdr, sizeof hdr) &&
+  if (!subHdrSeen && !P.isTrailer && video_state() == VID_PLAYING && video_hdr(hdr, sizeof hdr) &&
       (strcasestr(hdr, "hdr") || strcasestr(hdr, "hlg") || strcasestr(hdr, "dolby")))
+    subHdrSeen = 1;
+  if (strcmp(value, "sdr") && !P.isTrailer && subHdrSeen)
     return value;
 #endif
   return NULL;
@@ -1348,7 +1352,7 @@ static unsigned cueTimesGen; /* bumped when the lines' times change in place (Au
    go to the log ([subs]), so the TV's log tells what happened. */
 static struct {
   unsigned tok;
-  double at, checkAt;
+  double at, checkAt, waitAt; /* waitAt: an embedded track ready once went back to reading then */
   int wait, tv, mkv, failed, shown, retry, ready, pendingEnc;
 } SL;
 static int embKind[EMB_MAX]; /* the listed embedded tracks: 1 plain text, 2 SubStation, 0 unknown (the TV's list) */
@@ -1548,8 +1552,8 @@ static void set_emb_sub(int n, int mode) {
   refresh_tray(4);
 }
 /* the reader's progress for the chosen embedded track, a few times a second: ready (the TV lets go if it was drawing
-   meanwhile), still reading (a plain text track goes to the TV after 6 s, when the TV lists it), or given up (the TV
-   draws it when it can, else the viewer is told) */
+   meanwhile), still reading (a plain text track goes to the TV after 6 s, when the TV lists it; also after a seek or a
+   stall of the reader once it was ready), or given up (the TV draws it when it can, else the viewer is told) */
 static void sub_check(void) {
   if (!SL.mkv || strncmp(P.curSub, "emb:", 4) || now_() < SL.checkAt)
     return;
@@ -1563,6 +1567,8 @@ static void sub_check(void) {
     if (SL.tv && !SL.failed) {
       SL.tv = 0;
       video_select_text(-1);
+      if (SL.ready)
+        fprintf(stderr, "[subs] embedded #%d read again: drawn from the file\n", n);
     }
     if (!SL.ready)
       fprintf(stderr, "[subs] embedded #%d ready in %.1f s\n", n, now_() - SL.at);
@@ -1570,6 +1576,7 @@ static void sub_check(void) {
     refresh_tray(4);
   } else if (!st && !SL.wait && !SL.failed) {
     SL.wait = 1;
+    SL.waitAt = now_();
     refresh_tray(4);
   } /* after a seek: reading the new spot */
   else if (st < 0 && !SL.failed) {
@@ -1587,8 +1594,8 @@ static void sub_check(void) {
       mkv_select(mkv, -1);
     }
     refresh_tray(4);
-  } else if (!st && SL.wait && !SL.tv && !SL.ready && now_() - SL.at > 6 && k >= 0 && embKind[k] == 1 &&
-             tv_has_text(n)) {
+  } else if (!st && SL.wait && !SL.tv && now_() - (SL.ready ? SL.waitAt : SL.at) > 6 && k >= 0 && embKind[k] == 1 &&
+             tv_has_text(n)) { /* (#404) */
     SL.tv = 1;
     video_select_text(n);
     fprintf(stderr, "[subs] embedded #%d still being read: the TV draws it meanwhile\n", n);
@@ -5956,6 +5963,12 @@ void player_key(int k, int down) {
     episode_step(k == K_NEXT_EP ? 1 : -1);
     return;
   }
+#if !SB_WINDOWED
+  if (k == K_CH_UP || k == K_CH_DOWN) {
+    episode_step(k == K_CH_UP ? 1 : -1);
+    return;
+  } /* a film or a series: Channel + / - the next episode or the one before (a computer's Page Up / Down do not) */
+#endif
   if (k == K_REW) {
     seek_by(-1);
     return;
@@ -5964,8 +5977,36 @@ void player_key(int k, int down) {
     seek_by(1);
     return;
   }
+  if (k == K_MENU && !P.isTrailer && !P.locked && P.mode <= 2) {
+    /* the remote's menu key: the Subtitles tray, as the TV's own players have it; again, it closes */
+    int b = btn_index("subs");
+    if (P.mode == 2)
+      close_tray();
+    else if (b >= 0) {
+      show_osd(1);
+      P.row = 0;
+      P.bIdx = b;
+      open_tray(4);
+    }
+    return;
+  }
   if (k == K_BACK) {
     back();
+    return;
+  }
+  if ((k == K_YELLOW || k == K_BLUE) && !P.isTrailer && !P.locked && P.mode <= 2) {
+    /* the remote's yellow key: Subtitles, blue: Audio; the same key again closes it */
+    int kind = k == K_YELLOW ? 4 : 3, b = btn_index(kind == 4 ? "subs" : "aud");
+    if (P.mode == 2 && P.tray.kind == kind)
+      close_tray();
+    else if (b >= 0) {
+      if (P.mode == 2)
+        close_tray(); /* (the other tray: its state is kept as a Back would) */
+      show_osd(1);
+      P.row = 0;
+      P.bIdx = b;
+      open_tray(kind);
+    }
     return;
   }
   if (P.mode == 2) {
@@ -6464,6 +6505,7 @@ static int r81_tick(VidState vs) {
 }
 static void start_video(void) {
   seek_preview_clear();
+  subHdrSeen = 0;
   P.started = 1;
   P.isTrailer = !strcmp(P.type, "other");
   P.isHls = strstr(P.url, ".m3u8") != NULL;
