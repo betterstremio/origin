@@ -964,6 +964,7 @@ static void draw(void) {
         snprintf(shown, sizeof shown, "%s", v);
       float nx = foc ? nudge_x(&L.nudge) : 0, ny = foc ? nudge_y(&L.nudge) : 0;
       hit_add(fx, y, fW, lin, zone_focus, NULL, f, 0);
+      hit_text_last();
       lpill(fx + nx, y + ny, fW, lin, 14, foc, 4 + f);
       if (foc && L.editing && !rtl) { /* what is selected, under the words */
         const char *line = edit_line();
