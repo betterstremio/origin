@@ -461,11 +461,12 @@ static int key(int k) {
   }
 #if !SB_MAC_UI
   if (k == K_BACK) {
-#if !SB_NO_SELF_QUIT || SB_REMOTE_PAD
-    app_quit(); /* (tvOS: only if the system did not take the Menu press first, remote_tvos.m) */
+#if !SB_NO_SELF_QUIT
+    app_quit();
 #endif
     return 1;
-  } /* nowhere to go back to: Back closes the app (on a Mac only Command+Q does; iOS: nothing) */
+  } /* nowhere to go back to: Back closes the app (on a Mac only Command+Q does; iOS and tvOS: nothing, the remote's
+       Menu goes to the system first, remote_tvos.m) */
 #endif
 #if SB_PRECISE_POINTER_NAV
   if (L.zone == 4) {
