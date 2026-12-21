@@ -34,9 +34,17 @@ enum { KB_TEXT, KB_SEARCH, KB_EMAIL, KB_NAME, KB_SECRET };
 /* Before the system keyboard opens (SDL_StartTextInput), or as it moves to another field: the text the field holds now,
    so that the keyboard shows it and edits it, not what an earlier field left there, and its kind. KB_SECRET gives the
    keyboard nothing to show or learn. Only where SB_UIKIT_KEYBOARD is set (iOS, tvOS: SDL's one hidden UITextField
-   types every field); elsewhere nothing */
-#if SB_UIKIT_KEYBOARD
+   types every field) or SB_KEYBOARD_KINDS (Android: the kind only, SDL's hidden field keeps its own text); elsewhere
+   nothing */
+#if SB_UIKIT_KEYBOARD || SB_KEYBOARD_KINDS
 void plat_keyboard_field(const char *text, int kind);
+#else
+static inline void plat_keyboard_field(const char *text, int kind) {
+  (void)text;
+  (void)kind;
+}
+#endif
+#if SB_UIKIT_KEYBOARD
 /* a password typed in the system's own secure field, in a dialog of its own (the dialog's title, the password so far,
    its two buttons' words): 1 when it is up. plat_secret_poll then says 2 while it is, 1 with the text in out when Done
    closed it, -1 when Cancel or Menu did, 0 when nothing was asked */
@@ -54,10 +62,6 @@ static inline int plat_secret_poll(char *out, size_t cap) {
   (void)out;
   (void)cap;
   return 0;
-}
-static inline void plat_keyboard_field(const char *text, int kind) {
-  (void)text;
-  (void)kind;
 }
 #endif
 /* the device's name for logs ("LG webOS 4.4.2 OLED55C9") */

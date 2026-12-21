@@ -76,7 +76,7 @@ int plat_install_poll(char *msg, int cap) {
 
 /* ---- phones and tablets: MainActivity's ui* methods (each hops to the UI thread itself) ---- */
 static jclass act;
-static jmethodID mOri, mImm, mHap, mSafe, mOpen, mBrG, mBrS, mVoG, mVoS, mGest, mFont;
+static jmethodID mOri, mImm, mHap, mSafe, mOpen, mBrG, mBrS, mVoG, mVoS, mGest, mFont, mKbd;
 static SDL_atomic_t touchCancelEv; /* the event type, registered once on the app thread (0 not yet, -1 none to be had);
                                       SDL_PushEvent is thread-safe */
 static int act_ready(JNIEnv *e) {
@@ -102,7 +102,8 @@ static int act_ready(JNIEnv *e) {
   mVoS = (*e)->GetStaticMethodID(e, act, "uiVolumeSet", "(I)I");
   mGest = (*e)->GetStaticMethodID(e, act, "uiGestureInsets", "()Ljava/lang/String;");
   mFont = (*e)->GetStaticMethodID(e, act, "uiFontScale", "()I");
-  if (!mOri || !mImm || !mHap || !mSafe || !mOpen || !mBrG || !mBrS || !mVoG || !mVoS || !mGest || !mFont) {
+  mKbd = (*e)->GetStaticMethodID(e, act, "uiKeyboardKind", "(I)V");
+  if (!mOri || !mImm || !mHap || !mSafe || !mOpen || !mBrG || !mBrS || !mVoG || !mVoS || !mGest || !mFont || !mKbd) {
     (*e)->ExceptionClear(e);
     (*e)->DeleteGlobalRef(e, act);
     act = NULL;
@@ -125,6 +126,13 @@ void plat_orientation(int landscape) {
 void plat_immersive(int on) {
   if (act_ready(env()))
     call_int(mImm, on);
+}
+/* the input method is told the field's kind (its keys, its action key, a password kept out of its suggestions); the
+   text is SDL's to keep, as before */
+void plat_keyboard_field(const char *text, int kind) {
+  (void)text;
+  if (act_ready(env()))
+    call_int(mKbd, kind);
 }
 void plat_haptic(void) {
   JNIEnv *e = env();
