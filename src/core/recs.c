@@ -3,6 +3,7 @@
    sends the requests the worker asks for and swaps in what it finished (see "threads" below). */
 #include "core/recs.h"
 #include "core/recs_core.h"
+#include "core/sbthread.h"
 #include "core/app.h"
 #include "core/i18n.h"
 #include "core/net.h"
@@ -2480,7 +2481,7 @@ static void worker_start(void) {
   if (workerOn)
     return;
   pthread_t t;
-  if (!pthread_create(&t, NULL, worker_main, NULL)) {
+  if (!sb_thread_start(&t, worker_main, NULL)) {
     pthread_detach(t);
     workerOn = 1;
   }

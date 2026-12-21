@@ -249,8 +249,7 @@ played:
           B.pauseAt = 0;
           if (!bgt_clip()) {
             B.volGen = video_load_generation();
-            video_set_volume(atoi(store_get("bgTrailerVol", "70")),
-                             1800); /* the sound comes up softly to the chosen level */
+            video_set_volume(bgt_volume(), 1800); /* the sound comes up softly to the chosen level */
           }
           tween_set(&CD.a, 0);
           tween_to(&CD.a, 1, 0.35f, EASE_CSS_EASE);
@@ -262,7 +261,7 @@ played:
         vs == VID_PLAYING && video_live() && video_silent_ready()) { /* (a replacement pipeline starts silent: the sound
                                                                         comes up again once it plays) */
       B.volGen = video_load_generation();
-      video_set_volume(atoi(store_get("bgTrailerVol", "70")), 1800);
+      video_set_volume(bgt_volume(), 1800);
     }
     if (CD.on && now - CD.at < 0.25 && (CD.x != CD.px || CD.y != CD.py || CD.w != CD.pw || CD.h != CD.ph))
       card_place(); /* the card moved under it */
