@@ -14,6 +14,7 @@
 /* what Settings may show of a playlist (never its address) */
 typedef struct {
   char id[9], name[IPTV_NAME_MAX];
+  int protectedList, locked, guideState; /* guide: 0 off, 1 loading, 2 ready, -1 unavailable */
   int channels; /* 0 until it has been read once */
   int refreshing;
   int state; /* IPTV_OK, or why the last fetch failed */
@@ -45,6 +46,20 @@ unsigned iptv_generation(void);
 int iptv_order_count(const char *id, int group);
 const char *iptv_order_label(const char *id, int group, int index);
 int iptv_order_move(const char *id, int group, int from, int to);
+
+typedef struct {
+  int favorite, hidden, number;
+  char folder[64];
+} IptvChoice;
+int iptv_choice(const char *id, int group, int pos, IptvChoice *out);
+int iptv_customize(const char *id, int group, int pos, const IptvChoice *choice);
+int iptv_item(const char *id, int group, int pos, Item *out);
+enum { IPTV_PIN_SET, IPTV_PIN_UNLOCK, IPTV_PIN_LOCK, IPTV_PIN_REMOVE };
+int iptv_pin(const char *id, int action, const char *pin);
+int iptv_allowed(const char *channelId);
+unsigned iptv_position_revision(void);
+int iptv_programme(const char *id, int group, int pos, int offset, char *out, size_t cap);
+int iptv_guide_set(const char *id, const char *url);
 
 /* ---- Live TV ---- */
 /* the rows of the Live TV tab for the playlists: want is the tab's choice of source ("" all, "iptv:<id>" one playlist;

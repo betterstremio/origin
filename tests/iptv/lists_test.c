@@ -3,6 +3,7 @@
    details and stream, ids that stay the same through a fetch, a failed fetch that keeps the copy, removal. */
 #include "core/iptv_lists.h"
 #include "core/iptv.h"
+#include "core/iptv_guide.h"
 #include "core/net.h"
 #include "core/store.h"
 #include "core/httpd.h"
@@ -365,6 +366,89 @@ int main(void) {
   CHECK(got && got->n > 0);
   clear_got();
   CHECK(iptv_meta(id0) != NULL);
+
+  /* Favorites and named folders aggregate across playlists, with source filtering. */
+  IptvChoice pref = { .favorite = 1, .number = 72, .folder = "Family" };
+  CHECK(iptv_customize(LID, 0, 0, &pref));
+  CHECK(!iptv_customize(LID, 0, 1, &pref)); /* repeated number */
+  CHECK(iptv_customize(newId, 0, 0, &pref));
+  CHECK(iptv_live_defs(defs, 40, "") == 8);
+  CHECK(!strcmp(defs[0].title, "Favorites") && !strcmp(defs[1].title, "Family"));
+  iptv_catalog(defs[0].url, 0, 1, 0, on_items, NULL);
+  pump();
+  CHECK(got && got->n == 1 && gotMore && !strncmp(got->items[0].name, "72 · ", 6));
+  char protectedId[64];
+  snprintf(protectedId, sizeof protectedId, "%s", got->items[0].id);
+  clear_got();
+  iptv_catalog(defs[1].url, 1, 1, 0, on_items, NULL);
+  pump();
+  CHECK(got && got->n == 1 && !gotMore && strstr(got->items[0].id, newId));
+  clear_got();
+  CHECK(iptv_live_defs(defs, 40, "iptv:aaaaaaaa") == 5);
+  pref.hidden = 1;
+  CHECK(iptv_customize(LID, 0, 0, &pref));
+  CHECK(iptv_live_defs(defs, 40, "iptv:aaaaaaaa") == 3);
+  iptv_catalog(defs[0].url, 0, 10, 0, on_items, NULL);
+  pump();
+  CHECK(got && got->n == 3 && strcmp(got->items[0].id, protectedId));
+  clear_got();
+  pref.hidden = 0;
+  CHECK(iptv_customize(LID, 0, 0, &pref));
+  IptvChoice category = { .hidden = 1 };
+  CHECK(iptv_customize(LID, -1, 0, &category));
+  CHECK(iptv_live_defs(defs, 40, "iptv:aaaaaaaa") == 2);
+  category.hidden = 0;
+  CHECK(iptv_customize(LID, -1, 0, &category));
+  CHECK(iptv_live_defs(defs, 40, "") == 8);
+  CHECK(!iptv_pin(LID, IPTV_PIN_SET, "123"));
+  CHECK(iptv_pin(LID, IPTV_PIN_SET, "4862"));
+  CHECK(iptv_info(0, &in) && in.locked && in.protectedList);
+  CHECK(!iptv_allowed(protectedId) && !iptv_meta(protectedId));
+  CHECK(!iptv_order_count(LID, -1) && !iptv_customize(LID, 0, 0, &pref));
+  CHECK(!iptv_live_defs(defs, 40, "iptv:aaaaaaaa"));
+  iptv_catalog(defs[1].url, 0, 10, 0, on_items, NULL);
+  pump();
+  CHECK(got && got->n == 1 && strstr(got->items[0].id, newId));
+  clear_got();
+  iptv_remove(LID);
+  CHECK(iptv_count() == 2);
+  CHECK(!iptv_pin(LID, IPTV_PIN_UNLOCK, "4861"));
+  CHECK(iptv_pin(LID, IPTV_PIN_UNLOCK, "4862") && iptv_allowed(protectedId));
+  CHECK(iptv_pin(LID, IPTV_PIN_LOCK, NULL) && !iptv_allowed(protectedId));
+  CHECK(iptv_pin(LID, IPTV_PIN_REMOVE, "4862") && iptv_allowed(protectedId));
+
+  /* Guide with a UTC timestamp and a timezone offset, out of order. */
+  const char *xml = "<tv><programme channel='abc' start='20300101110000 +0100' stop='20300101110000 +0000'>"
+                    "<title lang='en'>Sport</title></programme>"
+                    "<programme start='20300101090000 +0000' channel='abc' stop='20300101100000 +0000'>"
+                    "<title>Arts &amp; culture</title></programme></tv>";
+  time_t sample = 1893490200; /* 2030-01-01 09:30 UTC */
+  IptvGuide *guide = iptv_guide_read((const unsigned char *)xml, strlen(xml), sample);
+  char schedule[256];
+  CHECK(iptv_schedule(guide, "abc", sample, schedule, sizeof schedule, 3) == 2);
+  CHECK(strstr(schedule, "Arts & culture") && strstr(schedule, "Sport") &&
+        strstr(schedule, "Arts & culture") < strstr(schedule, "Sport"));
+  CHECK(!iptv_schedule(guide, "xyz", sample, schedule, sizeof schedule, 3));
+  CHECK(iptv_schedule(guide, "abc", sample + 3600, schedule, sizeof schedule, 3) == 1);
+  iptv_guide_free(guide);
+  CHECK(!iptv_guide_read((const unsigned char *)xml, 60, sample));
+  CHECK(!iptv_guide_set(LID, "file:///test.xml"));
+  CHECK(iptv_guide_set(LID, "https://tv.example/guide.xml"));
+  CHECK(!strcmp(lastFetchUrl, "https://tv.example/guide.xml"));
+  time_t now = time(NULL), end = now + 3600, start = now - 60;
+  char a[40], b[40], program[512];
+  strftime(a, sizeof a, "%Y%m%d%H%M%S", gmtime(&start));
+  strftime(b, sizeof b, "%Y%m%d%H%M%S", gmtime(&end));
+  snprintf(program, sizeof program, "<tv><programme start='%s' stop='%s' channel='c11'>"
+           "<title>Local news</title></programme></tv>", a, b);
+  answer_fetch(200, program);
+  CHECK(iptv_info(0, &in) && in.guideState == 2);
+  Item channel;
+  CHECK(iptv_item(LID, 0, 0, &channel) && strstr(channel.description, "Local news"));
+  CHECK(iptv_programme(LID, 0, 0, 0, schedule, sizeof schedule) && strstr(schedule, "Local news"));
+  CHECK(!iptv_programme(LID, 0, 0, 1, schedule, sizeof schedule));
+  CHECK(iptv_guide_set(LID, ""));
+  CHECK(iptv_item(LID, 0, 0, &channel) && !strstr(channel.description, "Local news"));
 
   /* an Xtream login becomes its M3U address */
   CHECK(iptv_add_xtream("", "", "me", "pw") == 0 && iptv_add_xtream("", "tv.example", "", "pw") == 0);

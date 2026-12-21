@@ -1714,7 +1714,11 @@ static int meta_slot(const char *type, const char *id) {
   return -1;
 }
 cJSON *sb_meta_cached(const char *type, const char *id) {
+  if (iptv_is_id(id) && !iptv_allowed(id))
+    return NULL;
   int i = meta_slot(type, id);
+  if (i >= 0 && iptv_is_id(id) && (unsigned)js_num(metaMem[i].meta, "_iptvRev", 0) != iptv_meta_rev())
+    return NULL;
   return i >= 0 ? metaMem[i].meta : NULL;
 }
 static unsigned meta_rev(const char *type, const char *id) {
@@ -3741,8 +3745,13 @@ static void on_streams(int st, const unsigned char *b, size_t n, void *ud) {
 /* a title's own video streams (meta.videos[].streams): they replace the addons' for that video, as the official apps do
  */
 static const cJSON *video_streams(const char *type, const char *vid) {
-  if (iptv_is_id(vid))
+  if (iptv_is_id(vid)) {
+    if (!iptv_allowed(vid))
+      return NULL;
     iptv_prime(type, vid);
+    if (!sb_meta_cached(type, vid))
+      return NULL;
+  }
   for (int i = 0; i < 40; i++) {
     const cJSON *m = metaMem[i].meta;
     if (!m || strncmp(metaMem[i].key, type, strlen(type)) || metaMem[i].key[strlen(type)] != '_')
@@ -3795,6 +3804,8 @@ unsigned sb_streams_one(const char *type, const char *vid, int which, StreamPart
   return streams_req(type, vid, which, part, done, NULL, ud);
 }
 int sb_stream_addons(const char *type, const char *vid, StreamAddon *out, int max) {
+  if (iptv_is_id(vid) && !iptv_allowed(vid))
+    return 0;
   if (video_streams(type, vid)) {
     if (out && max > 0) {
       copy_str(out[0].name, sizeof out[0].name, T("This title"));
@@ -3833,6 +3844,8 @@ static unsigned streams_req(const char *type, const char *vid, int only, StreamP
   r->bg = bgReq;
   bgReq = 0;
   const cJSON *own = video_streams(type, vid);
+  if (!own && iptv_is_id(vid))
+    a = NULL;
   if (own && only > 0)
     own = NULL, a = NULL; /* (its own list is the one group) */
   if (own) {

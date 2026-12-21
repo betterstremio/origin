@@ -161,7 +161,14 @@ From 3.0.0 the app id is `io.github.betterstremio.origin`. Origin and Stremio Or
 - Origin only imports from its own older versions. It never reads or changes Stremio Origin's data.
 
 ## What it does
-**Tabs:** Search, Home, Shows, Movies, Anime, Catalogue, Live TV and My List across the top, with your profile picture on the left. Settings > Tabs turns Shows, Movies, Anime, Catalogue and Live TV on or off. Anime and Live TV start off, and Live TV shows only when an addon has a live catalogue or you have added a playlist: Settings > Keys takes an M3U link, or an Xtream Codes login (server, username and password), from your phone or the keyboard, up to three playlists, with their categories as rows. There is no programme guide for these channels. Phones show them as chips under the top bar, tablets in the dock.
+**Tabs:** Search, Home, Shows, Movies, Anime, Catalogue, Live TV and My List across the top, with your profile picture on the left. Settings > Tabs turns Shows, Movies, Anime, Catalogue and Live TV on or off. Anime and Live TV start off, and Live TV shows only when an addon has a live catalogue or you have added a playlist: Settings > Keys takes an M3U link, or an Xtream Codes login (server, username and password), from your phone or the keyboard, up to three playlists, with their categories as rows. Phones show them as chips under the top bar, tablets in the dock.
+
+**Settings > Keys > Organize channels** opens the editor for a loaded playlist. Pick a category and a channel to open it, move it, add it to Favorites, hide it, assign a number or enter a custom category name. Use the same name on different playlists to combine their channels when viewing all sources. Each channel can belong to one custom category alongside its original category and Favorites. Search by name or assigned number within a playlist, including hidden channels. To restore a hidden category, select it in the editor and choose Show category. Pick Reorder categories to change row order. For either kind of move, choose the new position and confirm. New channels follow the saved order.
+
+For a programme guide, choose Add XMLTV guide and enter a plain XMLTV URL. The guide matches XMLTV channel IDs to M3U `tvg-id` values. Open a channel's Programme guide for start times in local time over the next day. The reader accepts up to 16 MiB of XML with programme titles and full start and stop times, including numeric UTC offsets. Clear the link to disconnect it.
+
+Lock playlist with PIN protects the whole playlist on this device. Choose a 4–8 digit PIN and confirm it. Unlock playlist in Keys restores access until you choose Lock again or restart Origin. Hidden channels remain accessible from the editor. Use the playlist lock for parental control.
+
 
 **For You:** about 36 rows made from what you watch: Because you watched, Top picks, your languages and genres, More with an actor, New on a service, and rows by mood. Shows and Movies get their own: Watch again, Binge-worthy and more. There is a rotating billboard, and Top 10 movies and series in your region. Continue Watching has no limit.
 

@@ -1,4 +1,5 @@
 #include "core/partyapp.h"
+#include "core/iptv_lists.h"
 #include "core/seekpreview.h"
 #include "platform/tizen/alternate_audio.h"
 #include "core/loadwatch.h"
@@ -7524,6 +7525,8 @@ void player_shuffle_episodes(const char *type, const char *id, const cJSON *vide
   choose_prepared(shuffleIds[0], 1);
 }
 void player_play(const Stream *s, const char *type, const char *id, const char *vid, int fromStart) {
+  if (!iptv_allowed(id) || !iptv_allowed(vid))
+    return;
   autoPick = app_play_auto_pick; /* Resume's remembered stream; one picked from a list asks first */
   autoTries = 0;
   autoFromStart = fromStart;
@@ -7552,6 +7555,8 @@ void player_next_art(const char *name, const char *poster, const char *bg, const
   snprintf(artLogo, sizeof artLogo, "%s", logo ? logo : "");
 }
 void player_play_at(const Stream *s, const char *type, const char *id, const char *vid, double pos) {
+  if (!iptv_allowed(id) || !iptv_allowed(vid))
+    return;
   autoPick = autoFromStart = 0; /* (a phone casting picked it) */
   open_title(type, id);
   play_stream(s, vid, pos > 0 ? pos : 0);
