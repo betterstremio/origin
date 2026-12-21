@@ -37,7 +37,43 @@ static void fit_set_frame(UIView *v, SEL c, CGRect f) {
     f.size = w.bounds.size;
   ui_set_frame(v, c, f);
 }
+/* The status bar: SDL hides it for good (its view controller answers prefersStatusBarHidden for a full-screen window),
+   so the time, the battery and the signal were never seen. The app's view controller answers here instead: shown in
+   light text over the app's dark pages, hidden while a film is up (ios_ui_status_bar). The Info.plist hands the choice
+   to the view controller (UIViewControllerBasedStatusBarAppearance) and keeps it hidden on the launch screen. */
+static atomic_int barHidden;
+static BOOL bar_hidden(id vc, SEL c) {
+  return atomic_load(&barHidden) != 0;
+}
+static UIStatusBarStyle bar_style(id vc, SEL c) {
+  return UIStatusBarStyleLightContent;
+}
+static UIStatusBarAnimation bar_animation(id vc, SEL c) {
+  return UIStatusBarAnimationFade;
+}
+static void bar_answer(Class k, SEL s, IMP i) {
+  Method m = class_getInstanceMethod(UIViewController.class, s);
+  if (m)
+    class_replaceMethod(k, s, i, method_getTypeEncoding(m));
+}
+static void bar_install(void) {
+  Class k = objc_getClass("SDL_uikitviewcontroller");
+  if (!k)
+    return;
+  bar_answer(k, @selector(prefersStatusBarHidden), (IMP)bar_hidden);
+  bar_answer(k, @selector(preferredStatusBarStyle), (IMP)bar_style);
+  bar_answer(k, @selector(preferredStatusBarUpdateAnimation), (IMP)bar_animation);
+}
+void ios_ui_status_bar(SDL_Window *w, int shown) {
+  if (atomic_exchange(&barHidden, !shown) == !shown)
+    return;
+  UIWindow *uw = ui_window(w);
+  on_main(^{
+    [uw.rootViewController setNeedsStatusBarAppearanceUpdate];
+  });
+}
 void ios_ui_install(void) {
+  bar_install();
   Class k = objc_getClass("SDL_uikitview");
   Method m = class_getInstanceMethod(UIView.class, @selector(setFrame:));
   if (!k || !m || ui_set_frame)
