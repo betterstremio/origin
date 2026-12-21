@@ -12,6 +12,7 @@
 #include "screens/board.h"
 #include "screens/detail.h"
 #include "screens/streams.h"
+#include "screens/saver.h"
 #include "core/app.h"
 #include "core/keys.h"
 #include "core/i18n.h"
@@ -937,6 +938,12 @@ static void pl_load_resume(const char *u);
 static int native_remote_source(void) {
   return !P.isP2p && !strncmp(P.url, "http", 4) && !strstr(P.url, "://127.0.0.1:");
 }
+/* Settings > Playback > Open streams with the app's connection: every such link is loaded through the app's local
+   address from the start, with no wait for the TV's player to give up on it first. Not live channels, trailers or HLS */
+static int own_connection_first(const char *url) {
+  return !strcmp(store_get("ownConnectionFirst", "false"), "true") && !strncmp(url, "http", 4) &&
+         !strstr(url, "://127.0.0.1:") && !strstr(url, ".m3u8") && strcmp(P.type, "other") && strcmp(P.type, "tv");
+}
 static int own_connection_retry(const char *why) {
   if (P.viaApp || P.pictured || P.isTrailer || P.isHls || P.dts.conv || P.r81.on || !native_remote_source() ||
       tv_code(why, 200, 201) || tv_code(why, 203, 203))
@@ -1302,12 +1309,16 @@ static const char *SUB_COLORS[] = { "#ffffff", "#d0d0d0", "#a0a0a0", "#f0e2a8", 
 static const int SUB_OPS[] = { 100, 90, 80, 70, 60, 50 };
 #define NSUBOP ((int)(sizeof SUB_OPS / sizeof *SUB_OPS))
 static GfxLayer subLayer; /* (the lines below full opacity: sub_layer_begin) */
+static int subHdrSeen; /* the stream playing was reported HDR once: kept until the next one starts (#21: some streams
+                          flip between "HLG" and "none" every few seconds, and the lines' opacity flipped with them) */
 static const char *hdr_sub_opacity(void) {
 #if SB_WEBOS
   const char *value = store_get("subsHdrOpacity", "sdr");
   char hdr[32];
-  if (strcmp(value, "sdr") && !P.isTrailer && video_hdr(hdr, sizeof hdr) &&
+  if (!subHdrSeen && !P.isTrailer && video_state() == VID_PLAYING && video_hdr(hdr, sizeof hdr) &&
       (strcasestr(hdr, "hdr") || strcasestr(hdr, "hlg") || strcasestr(hdr, "dolby")))
+    subHdrSeen = 1;
+  if (strcmp(value, "sdr") && !P.isTrailer && subHdrSeen)
     return value;
 #endif
   return NULL;
@@ -1348,7 +1359,7 @@ static unsigned cueTimesGen; /* bumped when the lines' times change in place (Au
    go to the log ([subs]), so the TV's log tells what happened. */
 static struct {
   unsigned tok;
-  double at, checkAt;
+  double at, checkAt, waitAt; /* waitAt: an embedded track ready once went back to reading then */
   int wait, tv, mkv, failed, shown, retry, ready, pendingEnc;
 } SL;
 static int embKind[EMB_MAX]; /* the listed embedded tracks: 1 plain text, 2 SubStation, 0 unknown (the TV's list) */
@@ -1548,8 +1559,8 @@ static void set_emb_sub(int n, int mode) {
   refresh_tray(4);
 }
 /* the reader's progress for the chosen embedded track, a few times a second: ready (the TV lets go if it was drawing
-   meanwhile), still reading (a plain text track goes to the TV after 6 s, when the TV lists it), or given up (the TV
-   draws it when it can, else the viewer is told) */
+   meanwhile), still reading (a plain text track goes to the TV after 6 s, when the TV lists it; also after a seek or a
+   stall of the reader once it was ready), or given up (the TV draws it when it can, else the viewer is told) */
 static void sub_check(void) {
   if (!SL.mkv || strncmp(P.curSub, "emb:", 4) || now_() < SL.checkAt)
     return;
@@ -1563,6 +1574,8 @@ static void sub_check(void) {
     if (SL.tv && !SL.failed) {
       SL.tv = 0;
       video_select_text(-1);
+      if (SL.ready)
+        fprintf(stderr, "[subs] embedded #%d read again: drawn from the file\n", n);
     }
     if (!SL.ready)
       fprintf(stderr, "[subs] embedded #%d ready in %.1f s\n", n, now_() - SL.at);
@@ -1570,6 +1583,7 @@ static void sub_check(void) {
     refresh_tray(4);
   } else if (!st && !SL.wait && !SL.failed) {
     SL.wait = 1;
+    SL.waitAt = now_();
     refresh_tray(4);
   } /* after a seek: reading the new spot */
   else if (st < 0 && !SL.failed) {
@@ -1587,8 +1601,8 @@ static void sub_check(void) {
       mkv_select(mkv, -1);
     }
     refresh_tray(4);
-  } else if (!st && SL.wait && !SL.tv && !SL.ready && now_() - SL.at > 6 && k >= 0 && embKind[k] == 1 &&
-             tv_has_text(n)) {
+  } else if (!st && SL.wait && !SL.tv && now_() - (SL.ready ? SL.waitAt : SL.at) > 6 && k >= 0 && embKind[k] == 1 &&
+             tv_has_text(n)) { /* (#404) */
     SL.tv = 1;
     video_select_text(n);
     fprintf(stderr, "[subs] embedded #%d still being read: the TV draws it meanwhile\n", n);
@@ -3848,6 +3862,11 @@ static void hide_osd(void) {
   P.osd = 0;
   P.menu = 0;
 }
+/* paused, its controls gone a second ago (their fade is over) and no seek on its way: nothing over the film moves */
+int player_resting(void) {
+  return player_paused() && P.pausedIdle && now_() >= P.hideAt + PAUSED_HIDE_EXTRA + 1 && P.seekT < 0 &&
+         !video_settling();
+}
 static void toggle(void) {
   if (paused())
     video_play();
@@ -5956,6 +5975,12 @@ void player_key(int k, int down) {
     episode_step(k == K_NEXT_EP ? 1 : -1);
     return;
   }
+#if !SB_WINDOWED
+  if (k == K_CH_UP || k == K_CH_DOWN) {
+    episode_step(k == K_CH_UP ? 1 : -1);
+    return;
+  } /* a film or a series: Channel + / - the next episode or the one before (a computer's Page Up / Down do not) */
+#endif
   if (k == K_REW) {
     seek_by(-1);
     return;
@@ -5964,8 +5989,36 @@ void player_key(int k, int down) {
     seek_by(1);
     return;
   }
+  if (k == K_MENU && !P.isTrailer && !P.locked && P.mode <= 2) {
+    /* the remote's menu key: the Subtitles tray, as the TV's own players have it; again, it closes */
+    int b = btn_index("subs");
+    if (P.mode == 2)
+      close_tray();
+    else if (b >= 0) {
+      show_osd(1);
+      P.row = 0;
+      P.bIdx = b;
+      open_tray(4);
+    }
+    return;
+  }
   if (k == K_BACK) {
     back();
+    return;
+  }
+  if ((k == K_YELLOW || k == K_BLUE) && !P.isTrailer && !P.locked && P.mode <= 2) {
+    /* the remote's yellow key: Subtitles, blue: Audio; the same key again closes it */
+    int kind = k == K_YELLOW ? 4 : 3, b = btn_index(kind == 4 ? "subs" : "aud");
+    if (P.mode == 2 && P.tray.kind == kind)
+      close_tray();
+    else if (b >= 0) {
+      if (P.mode == 2)
+        close_tray(); /* (the other tray: its state is kept as a Back would) */
+      show_osd(1);
+      P.row = 0;
+      P.bIdx = b;
+      open_tray(kind);
+    }
     return;
   }
   if (P.mode == 2) {
@@ -6464,6 +6517,7 @@ static int r81_tick(VidState vs) {
 }
 static void start_video(void) {
   seek_preview_clear();
+  subHdrSeen = 0;
   P.started = 1;
   P.isTrailer = !strcmp(P.type, "other");
   P.isHls = strstr(P.url, ".m3u8") != NULL;
@@ -6834,6 +6888,15 @@ static void play_stream(const Stream *s, const char *vid, double startAt) {
     hproxy_url(s->url, s->hdrs, s->rhdrs, P.url, sizeof P.url);
     fprintf(stderr, "[player] the stream wants its own headers: through %s\n", P.url);
   } /* every request for it carries them */
+#if SB_WEBOS
+  else if (own_connection_first(s->url)) {
+    char u[SB_URL_MAX];
+    if (hproxy_url(s->url, NULL, NULL, u, sizeof u) && strstr(u, "://127.0.0.1:")) {
+      snprintf(P.url, sizeof P.url, "%s", u);
+      fprintf(stderr, "[player] Open streams with the app's connection is on: through %s\n", P.url);
+    }
+  }
+#endif
   char info[700];
   sb_stream_info(s, info, sizeof info);
   snprintf(P.sname, sizeof P.sname, "%s", info);
@@ -7331,6 +7394,19 @@ int player_cast_state(double *pos, double *du, char *title, int cap) {
   *pos = video_time();
   *du = dur();
   return vs == VID_ENDED ? 4 : vs == VID_ERROR ? 5 : paused() ? 3 : vs == VID_LOADING || vs == VID_BUFFERING ? 1 : 2;
+}
+int player_window_title(char *out, int cap) {
+  out[0] = 0;
+  if (!P.open || P.closing || !P.name[0])
+    return 0;
+  if (P.episode > 0 && !P.isTrailer) {
+    if (P.season >= 0)
+      snprintf(out, (size_t)cap, "%s · S%d:E%d", P.name, P.season, P.episode);
+    else
+      snprintf(out, (size_t)cap, "%s · E%d", P.name, P.episode);
+  } else
+    snprintf(out, (size_t)cap, "%s", P.name);
+  return 1;
 }
 static void finish_close(void) {
   shuffle_clear();
@@ -7868,7 +7944,13 @@ static void preview_draw(float x, float bottom, float width) {
   gfx_rrect(x - 2, bottom - h - 2, w + 4, h + 4, 10, RGBA(12, 12, 18, 230));
   gfx_image(tex, x, bottom - h, w, h, 8, WHITE_A(255), 0, 0, 1, 1);
 }
+#if SB_ROUTE_PICKER
+static void route_picker_tick(void);
+#endif
 void player_tick(float dt) {
+#if SB_ROUTE_PICKER
+  route_picker_tick();
+#endif
   if (preview_time() < 0)
     seek_preview_clear();
   if (P.open && tizen_audio_source_failed()) {
@@ -10652,7 +10734,7 @@ typedef struct {
 #define PH_ROWS 12
 static struct PhGeo {
   float d, W, H, sl, sr, gb; /* a dp, the canvas, the sides (cutouts) and the bottom gesture inset */
-  PhR back, more, rw, pp, ff, band, chip, panel;
+  PhR back, more, air, rw, pp, ff, band, chip, panel;
   float topY, titleX, titleW, cy, barX, barW, barCy, timesY, k;
   int nact;
   struct {
@@ -10881,6 +10963,10 @@ static void ph_geo(void) {
   PHG.more = (PhR){ W - fmaxf(16 * d, sr) - 48 * d, st + 8 * d, 48 * d, 48 * d };
   PHG.titleX = PHG.back.x + 56 * d;
   PHG.titleW = PHG.more.x - PHG.titleX - 8 * d;
+#if SB_ROUTE_PICKER
+  PHG.air = (PhR){ PHG.more.x - 44 * d, PHG.more.y + 2 * d, 44 * d, 44 * d }; /* AirPlay, left of the dots */
+  PHG.titleW -= 44 * d;
+#endif
   /* the middle */
   float gap = form_tablet() ? fminf(0.15f * W, 160 * d) : 72 * d, cx = W / 2;
   PHG.cy = H / 2 - 6 * d;
@@ -11004,6 +11090,17 @@ static void ph_geo(void) {
     PHG.chip = (PhR){ W / 2 - cw / 2, H - fmaxf(28 * d, PHG.gb + 14 * d) - ch, cw, ch };
   }
 }
+#if SB_ROUTE_PICKER
+/* AirPlay and the other outputs (AVRoutePickerView, platform/ios): a view of the system's own over the top row, which
+   fades with the controls and goes with them (the menu open, a finger on the bar, the screen locked, the screensaver,
+   the player closed); the canvas' units are handed over with the canvas' width */
+static void route_picker_tick(void) {
+  float a = 0;
+  if (P.open && !P.closing && form_touch() && P.live && P.artA.v < 0.999f && !saver_covers())
+    a = P.in.v * P.phA.v * P.phS.v * (1 - P.phM.v);
+  plat_route_picker(PHG.air.x, PHG.air.y, PHG.air.w, SB_W, a > 0.01f ? a : 0);
+}
+#endif
 /* the shades: black 66 % at the top, 30 % from 24 % to 56 % of the height, 82 % at the bottom */
 static void ph_shades(void) {
   float a = P.phA.v;

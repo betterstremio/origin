@@ -65,7 +65,7 @@ const char *plat_device_name(void);
 /* the device's RAM in MB (0 when unknown): picks the picture budget and the drawing size */
 int plat_mem_total_mb(void);
 #if SB_SYSTEM_REDUCE_MOTION
-int plat_reduce_motion(void); /* the system's own "reduce motion" (iOS, tvOS, macOS, Android: animations off) is on */
+int plat_reduce_motion(void); /* the system's own "reduce motion" (Apple; Android, Windows: animations off) is on */
 #endif
 #if SB_SYSTEM_TEXT_SCALE
 float plat_text_scale(void); /* the system's text size as a factor, 1 as usual (Android's font size, iOS's Text Size) */
@@ -152,6 +152,11 @@ int plat_brightness_set(int pct); /* 0-100 for this window; -1 = follow the syst
 int plat_sysvol_get(void); /* the system's media volume 0-100; -1 unsupported */
 int plat_sysvol_set(int pct); /* returns 1 done, 0 unsupported, -2 fixed-volume route (can't change) */
 void plat_gesture_insets(int *left, int *top, int *right, int *bottom); /* the system's gesture edges in window px; 0 where none */
+#if SB_ROUTE_PICKER
+/* the system's AirPlay button over the film's top row (target.h; iOS): its square at x, y, size in the canvas' units
+   (canvasW wide), alpha 0 hides it. Called every frame; only a change reaches the system */
+void plat_route_picker(float x, float y, float size, float canvasW, float alpha);
+#endif
 /* the system took the finger away (Android's ACTION_CANCEL, which SDL reports as lifts): the platform pushes an SDL
    user event of this type, ahead of those lifts. 0 where there is none (it then never matches an event) */
 unsigned plat_touch_cancel_event(void);
@@ -178,7 +183,7 @@ int plat_edit_key(const SDL_KeyboardEvent *e);
 #if SB_MAC_MENU
 /* the Mac's menu bar (mac_ui.m): built once the language is known, kept in that language, and its choices that the app
    itself carries out come back one at a time through plat_menu_poll (0 when there is none) */
-enum { PM_SETTINGS = 1, PM_FULLSCREEN, PM_PASTE, PM_CUT, PM_COPY, PM_SELALL };
+enum { PM_SETTINGS = 1, PM_FULLSCREEN, PM_PASTE, PM_CUT, PM_COPY, PM_SELALL, PM_SEARCH, PM_CLOSE };
 void plat_menu_init(void);
 int plat_menu_poll(void);
 #endif

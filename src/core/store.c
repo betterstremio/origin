@@ -34,6 +34,11 @@ static unsigned long long statePersisted; /* under stateMu: most recent durable 
 #define SAVE_WAIT_MS 1500u
 #define SAVE_RETRY_MAX_MS 60000u
 static Uint32 saveWait = SAVE_WAIT_MS;
+/* the only changes since the last save can wait this long: a film's place, kept every 10 s while it plays, would print
+   the whole state (the library, the addons: megabytes) on the drawing thread each time. A pause, the close, the end and
+   the app going to the back save it at once */
+#define SAVE_LAZY_MS 60000u
+static int dirtyLazy;
 static unsigned long long stateReport; /* atomic: generation and a low bit indicating failure */
 static unsigned long long handledReport; /* main thread only */
 
@@ -254,7 +259,7 @@ void store_init(const char *dataDir) {
   snprintf(bak, sizeof bak, "%s.bak", path);
   snprintf(bad, sizeof bad, "%s.corrupt", path);
   int present = 0;
-  dirty = 0;
+  dirty = dirtyLazy = 0;
   ixStale = 1;
   noSave = 0;
   snprintf(unreadable, sizeof unreadable, "%s.unreadable", path);
@@ -370,7 +375,16 @@ unsigned store_serial(void) {
 }
 static void touch(void) {
   dirty = 1;
+  dirtyLazy = 0;
   dirtyAt = SDL_GetTicks();
+  ixStale = 1;
+  serial++;
+}
+void store_touch_lazy(void) {
+  if (!dirty) { /* (a change already waiting keeps its wait; a second one here does not push the save back) */
+    dirty = dirtyLazy = 1;
+    dirtyAt = SDL_GetTicks();
+  }
   ixStale = 1;
   serial++;
 }
@@ -786,7 +800,7 @@ int store_flush(void) {
     noSave = 0;
   if (noSave)
     return 0; /* (still dirty: the unreadable state.json stays as it is) */
-  dirty = 0;
+  dirty = dirtyLazy = 0;
 #if SB_STATE_MIRROR
   mirror_sync();
 #endif
@@ -872,7 +886,7 @@ void store_pump(void) {
     dirtyAt = SDL_GetTicks() - saveWait - 1;
   }
 #endif
-  if (!dirty || noSave || SDL_GetTicks() - dirtyAt <= saveWait)
+  if (!dirty || noSave || SDL_GetTicks() - dirtyAt <= (dirtyLazy && saveWait < SAVE_LAZY_MS ? SAVE_LAZY_MS : saveWait))
     return;
   unsigned long long generation = ++stateGeneration;
 #if SB_STATE_MIRROR
@@ -880,7 +894,7 @@ void store_pump(void) {
 #endif
   char *t = cJSON_PrintUnformatted(root);
   if (t) {
-    dirty = 0;
+    dirty = dirtyLazy = 0;
     write_later_x(path, (unsigned char *)t, strlen(t), 0, 0, 0, generation);
   } else {
     report_state(generation, 0);

@@ -23,8 +23,11 @@ import androidx.media3.exoplayer.DecoderReuseEvaluation;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.Renderer;
+import androidx.media3.decoder.ffmpeg.FfmpegAudioRenderer;
 import androidx.media3.exoplayer.analytics.AnalyticsListener;
+import androidx.media3.exoplayer.audio.AudioRendererEventListener;
 import androidx.media3.exoplayer.audio.AudioSink;
+import androidx.media3.exoplayer.audio.DefaultAudioSink;
 import androidx.media3.exoplayer.audio.ForwardingAudioSink;
 import androidx.media3.exoplayer.mediacodec.MediaCodecInfo;
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector;
@@ -58,9 +61,25 @@ final class SbVideo {
                 if (out.get(i).getClass() == MediaCodecVideoRenderer.class)
                     out.set(i, new Video(c, getCodecAdapterFactory(), sel, joinMs, fallback, h, l, MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY));
         }
+        boolean floatOut, trackParams;   // (as Media3 made the first sink: the FFmpeg renderer's is made the same way)
         @Nullable @Override protected AudioSink buildAudioSink(@NonNull Context c, boolean floatOut, boolean trackParams) {
+            this.floatOut = floatOut; this.trackParams = trackParams;
             AudioSink s = super.buildAudioSink(c, floatOut, trackParams);
             return s != null ? new Sound(s) : null;
+        }
+        // the app's FFmpeg audio decoder (AC-3, E-AC-3, DTS, TrueHD...) after the device's own renderer, for a sound no decoder
+        // of the device's takes (#373: a MediaTek TV whose Dolby decoder apps can't use). With a sink of its own: a renderer
+        // takes over its sink's listener, and on a shared one the device renderer would miss the sink's position jumps
+        // (androidx/media#2258). Media3's own extension loading stays off (no reflection for R8 to keep). That sink is made
+        // without a Context: it only ever gets PCM, so it needs no watch on the TV's sound formats, and with a Context it
+        // registers one at its first format question that only its release() takes back, which 1.5.0's FFmpeg renderer
+        // never calls (a receiver left behind by every player)
+        @SuppressWarnings("deprecation")
+        @Override protected void buildAudioRenderers(@NonNull Context c, int mode, @NonNull MediaCodecSelector sel, boolean fallback, @NonNull AudioSink sink,
+                                                     @NonNull Handler h, @NonNull AudioRendererEventListener l, @NonNull ArrayList<Renderer> out) {
+            super.buildAudioRenderers(c, EXTENSION_RENDERER_MODE_OFF, sel, fallback, sink, h, l, out);
+            out.add(new FfmpegAudioRenderer(h, l, new Sound(new DefaultAudioSink.Builder().setEnableFloatOutput(floatOut)
+                .setEnableAudioTrackPlaybackParams(trackParams).build())));
         }
     }
 

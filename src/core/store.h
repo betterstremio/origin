@@ -18,6 +18,8 @@ unsigned store_serial(void); /* bumps on every change: a value read once stays g
 int store_write_atomic(const char *path, const void *data, size_t len);
 int store_flush(void); /* persists the latest state, including queued saves; 0 on failure */
 void store_pump(void); /* writes a little after the last change; call per frame */
+/* a node changed in place that can wait a minute to reach the disk (store_flush and any other change take it sooner) */
+void store_touch_lazy(void);
 
 /* file caches: bytes under a name (hashed from the key), with an age in seconds */
 unsigned char *cache_read(const char *key, long maxAgeSec, size_t *len);
