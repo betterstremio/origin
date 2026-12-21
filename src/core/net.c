@@ -5,6 +5,7 @@
 #include "core/net.h"
 #include "core/file_read.h"
 #include "core/update.h"
+#include "core/sbthread.h"
 #include "cJSON.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -582,7 +583,7 @@ static void fix_result(const char *host, CURLcode rc, long code, const char *ip)
   pthread_mutex_unlock(&fxMu);
   if (start) {
     pthread_t t;
-    if (pthread_create(&t, NULL, doh_main, (void *)(intptr_t)i) == 0)
+    if (sb_thread_start(&t, doh_main, (void *)(intptr_t)i) == 0)
       pthread_detach(t);
     else {
       pthread_mutex_lock(&fxMu);
@@ -1025,7 +1026,7 @@ static void *worker(void *arg) {
 }
 static int start_worker(int slot) {
   pthread_t t;
-  if (pthread_create(&t, NULL, worker, (void *)(size_t)slot))
+  if (sb_thread_start(&t, worker, (void *)(size_t)slot))
     return 0;
   pthread_detach(t);
   return 1;
@@ -1227,7 +1228,7 @@ static int start_slow_worker(void) {
     return 0;
   pthread_t t;
   if (f_multi_setopt(m, CURLMOPT_MAXCONNECTS, (long)keepConns) != CURLM_OK || !slow_wake_open() ||
-      pthread_create(&t, NULL, slow_worker, m) != 0) {
+      sb_thread_start(&t, slow_worker, m) != 0) {
     slow_wake_close();
     f_multi_cleanup(m);
     return 0;
@@ -1342,7 +1343,7 @@ int net_init(const char *ca) {
       slow += start_worker(i);
   }
   pthread_t t;
-  if (!quick || !slow || !background || pthread_create(&t, NULL, file_worker, NULL)) {
+  if (!quick || !slow || !background || sb_thread_start(&t, file_worker, NULL)) {
     fprintf(stderr, "[net] missing worker (quick %d slow %d background %d)\n", quick, slow, background);
     return -1;
   }
@@ -1567,7 +1568,7 @@ void net_json_free(cJSON *j) {
   pthread_mutex_lock(&jfMu);
   if (!jfThread) {
     pthread_t t;
-    if (pthread_create(&t, NULL, jf_run, NULL) == 0) {
+    if (sb_thread_start(&t, jf_run, NULL) == 0) {
       pthread_detach(t);
       jfThread = 1;
     }

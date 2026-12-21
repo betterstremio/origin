@@ -6,6 +6,7 @@
 #include "ui/gfx.h"
 #include "ui/atlas.h"
 #include "core/i18n.h"
+#include "core/sbthread.h"
 #include <ft2build.h>
 #include FT_FREETYPE_H
 #include FT_MULTIPLE_MASTERS_H
@@ -488,7 +489,7 @@ int text_init(const char *assetDir, float surfaceScale) {
   fb_init();
   if (!getenv("SB_TEXT_SYNC")) {
     pthread_t th;
-    if (!pthread_create(&th, NULL, text_worker, NULL)) {
+    if (!sb_thread_start(&th, text_worker, NULL)) {
       pthread_detach(th);
       textThread = 1;
     }
