@@ -1261,6 +1261,7 @@ typedef struct Job {
   void (*cb)(int, void *);
   void *ud;
   int phase, stage, off, page, gen, profile, libCapped, watCapped, changed, restarts, at, orphan;
+  int unread; /* a pulled page could not be parsed: nothing merged, nothing pushed */
   char *bodies[24];
   int kind[24], nb;
   cJSON *snap, *walk;
@@ -1411,19 +1412,11 @@ static cJSON *read_json(const char *p) {
 static void *merge_thread(void *a) {
   plat_thread_background(15);
   Job *j = a;
-  for (int k = 0; k < 3; k++)
-    j->rows[k] = cJSON_CreateArray();
-  for (int i = 0; i < j->nb; i++) {
-    cJSON *t = cJSON_Parse(j->bodies[i]);
-    free(j->bodies[i]);
-    j->bodies[i] = NULL;
-    cJSON *to = j->rows[j->kind[i]];
-    if (t) {
-      cJSON *e;
-      while ((e = t->child))
-        cJSON_AddItemToArray(to, cJSON_DetachItemViaPointer(t, e));
-      cJSON_Delete(t);
-    }
+  if (!nm_rows_from_pages(j->bodies, j->kind, j->nb, j->rows)) {
+    fprintf(stderr, "[nuvio] sync: a page that came down could not be read; nothing merged\n");
+    j->unread = 1;
+    __atomic_store_n(&j->done, 1, __ATOMIC_RELEASE);
+    return NULL;
   }
   char p[1400];
   snprintf(p, sizeof p, "%s/acct/%s.keys.json", store_data_dir(), j->scope);
@@ -1456,17 +1449,9 @@ static void *merge_thread(void *a) {
     char *t = cJSON_PrintUnformatted(o);
     cJSON_Delete(o);
     if (t) {
-      char tmp[1440];
-      snprintf(tmp, sizeof tmp, "%s.tmp", p);
-      FILE *f = fopen(tmp, "wb");
-      if (f) {
-        size_t len = strlen(t), w = fwrite(t, 1, len, f);
-        fclose(f);
-        if (w == len)
-          rename(tmp, p);
-        else
-          remove(tmp);
-      }
+      /* (checked to the last byte: a file cut short would lose all three lists) */
+      if (!store_write_atomic(p, t, strlen(t)))
+        fprintf(stderr, "[nuvio] could not write %s\n", p);
       free(t);
     }
   }
@@ -1572,6 +1557,10 @@ static void job_tick(Job *j) {
       return;
     j->phase = J_APPLY;
     j->at = 0;
+    if (j->unread) {
+      job_end(j, 0);
+      return;
+    }
   }
   if (j->gen != syncGen) {
     job_end(j, 0);

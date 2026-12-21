@@ -388,6 +388,31 @@ static void t_absurd(void) { /* numbers and dates of any size: no overflow, no g
   cJSON_Delete(lib);
   cJSON_Delete(e);
 }
+/* the pulled pages into rows: whole pages are all taken; one page that does not parse makes the pull unusable */
+static void t_pages(void) {
+  char *b[4] = { strdup("[{\"content_id\":\"tt1\"},{\"content_id\":\"tt2\"}]"), strdup("[{\"content_id\":\"tt3\"}]"),
+                 strdup("[]"), strdup("[{\"content_id\":\"tt1\",\"video_id\":\"tt1\"}]") };
+  int kind[4] = { 0, 0, 1, 2 };
+  cJSON *rows[3];
+  CHECK(nm_rows_from_pages(b, kind, 4, rows) == 1, "whole pages: usable");
+  CHECK(cJSON_GetArraySize(rows[0]) == 3 && cJSON_GetArraySize(rows[1]) == 0 && cJSON_GetArraySize(rows[2]) == 1,
+        "each page's rows under its kind, both library pages in one list");
+  CHECK(!b[0] && !b[1] && !b[2] && !b[3], "each body freed once read");
+  for (int k = 0; k < 3; k++)
+    cJSON_Delete(rows[k]);
+  char *c[3] = { strdup("[{\"content_id\":\"tt1\"}]"), strdup("[{\"content_id\":\"tt2\",\"na"),
+                 strdup("[{\"content_id\":\"tt3\"}]") };
+  int ck[3] = { 0, 0, 2 };
+  CHECK(nm_rows_from_pages(c, ck, 3, rows) == 0, "a page cut short: the pull is not to be merged");
+  CHECK(!c[0] && !c[1] && !c[2], "and every body is freed all the same");
+  for (int k = 0; k < 3; k++)
+    cJSON_Delete(rows[k]);
+  char *d[1] = { strdup("{\"message\":\"not a list\"}") };
+  int dk[1] = { 1 };
+  CHECK(nm_rows_from_pages(d, dk, 1, rows) == 0, "an object where a list was expected: not merged");
+  for (int k = 0; k < 3; k++)
+    cJSON_Delete(rows[k]);
+}
 int main(void) {
   t_pull_new_title();
   t_removed_here_stays();
@@ -404,6 +429,7 @@ int main(void) {
   t_watched_up();
   t_big();
   t_absurd();
+  t_pages();
   printf("%d checks, %d failed\n", checks, fails);
   return fails != 0;
 }
