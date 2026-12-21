@@ -1430,7 +1430,8 @@ static struct {
   unsigned tok;
   double at, checkAt, waitAt; /* waitAt: an embedded track ready once went back to reading then */
   int wait, tv, mkv, failed, shown, ready, pendingEnc;
-  double retryAt;
+  double retryAt, nativeAt;
+  int nativeRejected;
 } SL;
 static int embKind[EMB_MAX]; /* the listed embedded tracks: 1 plain text, 2 SubStation, 0 unknown (the TV's list) */
 /* an embedded track's name in the lists: its own title, else its language, else "Track 3" and what it is (some files
@@ -1456,7 +1457,8 @@ static void emb_label(int i, char *out, size_t cap) {
 static void sub_begin(void) {
   SL.tok++;
   SL.at = now_();
-  SL.checkAt = 0;
+  SL.checkAt = SL.nativeAt = 0;
+  SL.nativeRejected = 0;
   SL.wait = 1;
   SL.retryAt = 0;
   SL.tv = SL.mkv = SL.failed = SL.shown = SL.ready = SL.pendingEnc = 0;
@@ -1670,6 +1672,23 @@ static void choose_emb_sub(int n) {
       return;
     }
 }
+#if SB_NATIVE_TEXT_FIRST
+static int native_available(int k) {
+  if (k < 0 || embKind[k] != 1 || P.dts.conv || P.r81.on)
+    return 0;
+  VidTrack tracks[EMB_MAX];
+  int count = video_text_tracks(tracks, EMB_MAX);
+  for (int i = 0; i < count; i++)
+    if (native_text_match(&P.emb[k], &tracks[i]))
+      return 1;
+  return 0;
+}
+static int native_defaults(void) {
+  return !P.subDelay && size_idx() == SUBSIZE_DEF && pos_idx() == SUBPOS_DEF && !op_idx() && !bg_idx() && !color_idx() &&
+         !strcmp(store_get("subsFont", "onest"), "onest") && !strcmp(store_get("subsEdge", "outline"), "outline") &&
+         !strcasecmp(store_get("subsOutlineColor", "#000000"), "#000000");
+}
+#endif
 /* the reader's progress for the chosen embedded track, a few times a second: ready (the TV lets go if it was drawing
    meanwhile), still reading (a plain text track goes to the TV after 6 s, when the TV lists it; also after a seek or a
    stall of the reader once it was ready), or given up (the TV draws it when it can, else the viewer is told) */
@@ -1681,10 +1700,53 @@ static void sub_check(void) {
   for (int i = 0; i < P.nEmb; i++)
     if (P.emb[i].idx == n)
       k = i;
+#if SB_NATIVE_TEXT_FIRST
+  /* Start plain text as soon as the backend lists it. The MKV reader stays warm so a lost
+     selection, a converted stream or a change to styling/delay can hand back immediately. */
+  if (st >= 0 && !SL.failed && !SL.nativeRejected && (SL.tv || !st || SL.wait)) {
+    int available = native_available(k);
+    int prefer = available && native_defaults();
+    int release = !available || (SL.nativeAt && !prefer);
+#if SB_TEXT_SELECTION_ACK
+    if (prefer && !SL.tv) {
+      video_select_text(n);
+      SL.tv = 1;
+      SL.nativeAt = now_();
+      refresh_tray(4);
+    }
+    if (prefer && SL.nativeAt) {
+      if (video_text_selected(n) || now_() - SL.nativeAt < 1.5) {
+        if (st && SL.wait) {
+          SL.ready = 1;
+          SL.wait = 0;
+          refresh_tray(4);
+        }
+        return;
+      }
+      release = 1; /* the decoder did not acknowledge the selection */
+    }
+#else
+    /* webOS lists the track but cannot confirm selection. Hand back when the app has the lines. */
+    if (prefer && !st && !SL.tv) {
+      video_select_text(n);
+      SL.tv = 1;
+      SL.nativeAt = now_();
+      refresh_tray(4);
+    }
+#endif
+    if (SL.tv && release) {
+      video_select_text(-1);
+      SL.tv = 0;
+      SL.nativeRejected = 1;
+      refresh_tray(4);
+    }
+  }
+#endif
   if (st > 0 && SL.wait) {
     SL.wait = 0;
     if (SL.tv && !SL.failed) {
       SL.tv = 0;
+      SL.nativeAt = 0;
       video_select_text(-1);
       if (SL.ready)
         fprintf(stderr, "[subs] embedded #%d read again: drawn from the file\n", n);
@@ -1701,20 +1763,33 @@ static void sub_check(void) {
   else if (st < 0 && !SL.failed) {
     SL.failed = 1;
     SL.wait = 0;
-    if (tv_has_text(n)) {
+    int fallback = tv_has_text(n);
+#if SB_NATIVE_TEXT_FIRST
+    if (k >= 0 && embKind[k] == 1)
+      fallback = !SL.nativeRejected && native_available(k);
+#endif
+    if (fallback) {
       if (!SL.tv)
         video_select_text(n);
       SL.tv = 1;
       fprintf(stderr, "[subs] embedded #%d: the file can't be read here (%s): the TV draws it\n", n, mkv_error(mkv));
     } else {
       fprintf(stderr, "[subs] embedded #%d: the file can't be read here (%s)\n", n, mkv_error(mkv));
+      if (SL.tv) {
+        video_select_text(-1);
+        SL.tv = 0;
+      }
       toast(T("Subtitle extraction failed"), 3000, NULL);
       snprintf(P.curSub, sizeof P.curSub, "off");
       mkv_select(mkv, -1);
     }
     refresh_tray(4);
   } else if (!st && SL.wait && !SL.tv && now_() - (SL.ready ? SL.waitAt : SL.at) > 6 && k >= 0 && embKind[k] == 1 &&
+#if SB_NATIVE_TEXT_FIRST
+             !SL.nativeRejected && native_available(k)) {
+#else
              tv_has_text(n)) { /* (#404) */
+#endif
     SL.tv = 1;
     video_select_text(n);
     fprintf(stderr, "[subs] embedded #%d still being read: the TV draws it meanwhile\n", n);
