@@ -657,6 +657,7 @@ static void topbar_draw(Ph *p) {
   int pr = touch_pressed(NULL, open_settings, 0, 0);
   gfx_circle(bx + 18, ti + PH_TOPBAR / 2, 17, pr ? WHITE_A(60) : WHITE_A(26));
   icon_draw("nav_set", bx + 7, ti + PH_TOPBAR / 2 - 11, 22, PH_TXT);
+  phone_update_dot(bx + 31, ti + PH_TOPBAR / 2 - 12);
   hit_shield(0, ti, SB_W, PH_TOPBAR); /* (first: the button goes on top of it) */
   hit_act(bx - 6, ti, 48, PH_TOPBAR, open_settings, 0, 0);
   if (p->kind == 1 && board_is_live()) { /* Live TV: a search that looks among the channels only */

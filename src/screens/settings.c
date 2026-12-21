@@ -3626,13 +3626,15 @@ static void draw_phone(void) {
         gfx_rrect(PH_M - 8, y, W + 16, h, 10, WHITE_A(18));
       if (c->ic)
         icon_draw(c->ic, PH_M, y + h / 2 - 12, 24, c->out ? RGB(0xff, 0x8a, 0x8a) : PH_TXT2);
-      float tx = PH_M + 40;
+      float tx = PH_M + 40, tw = W - 60 - (c->opts == supS && update_avail() ? 20 : 0);
       text_draw(T(c->lb), tx, y + (h > 52 ? 11 : h / 2 - text_line_height(PH_TX_BODY + 2) / 2.0f), PH_TX_BODY + 2, 600,
-                c->out ? RGB(0xff, 0x8a, 0x8a) : PH_TXT, 0, W - 60, ALIGN_LEFT);
+                c->out ? RGB(0xff, 0x8a, 0x8a) : PH_TXT, 0, tw, ALIGN_LEFT);
       if (h > 52)
-        text_draw(T(c->ds), tx, y + 35, PH_TX_SMALL, 500, PH_TXT2, 0, W - 60, ALIGN_LEFT);
+        text_draw(T(c->ds), tx, y + 35, PH_TX_SMALL, 500, PH_TXT2, 0, tw, ALIGN_LEFT);
       if (!c->out)
         icon_draw_rot("ph_back", PH_M + W - 14, y + h / 2 - 9, 18, WHITE_A(70), 180); /* (turned: pointing on) */
+      if (c->opts == supS)
+        phone_update_dot(PH_M + W - 30, y + h / 2); /* an update is waiting: in About */
       hit_act(PH_M - 8, y, W + 16, h, ph_cat, i, 0);
       y += h;
     }
