@@ -25,10 +25,13 @@ void ios_ui_orientation(int landscape);
 void ios_ui_install(void);
 void ios_ui_log_geometry(SDL_Window *w, const char *why, int dw, int dh);
 void ios_ui_immersive(SDL_Window *w, int on);
+void ios_ui_status_bar(SDL_Window *w, int shown);
 void ios_ui_haptic(void);
 void ios_ui_safe_area(SDL_Window *w, float *top, float *bottom, float *left, float *right);
 int ios_ui_brightness_get(void);
 int ios_ui_brightness_set(int pct);
+void ios_ui_brightness_restore(int forget);
+void ios_ui_brightness_again(void);
 int ios_ui_volume_get(void);
 int ios_ui_open_url(const char *url);
 int ios_ui_open_if_handled(const char *url);
@@ -166,14 +169,17 @@ int plat_lifecycle(const SDL_Event *e) {
     return 0;
   }
   if (e->type == SDL_APP_WILLENTERBACKGROUND || e->type == SDL_APP_DIDENTERBACKGROUND) {
-    if (!away)
+    if (!away) {
       fprintf(stderr, "[life] to the back\n");
+      ios_ui_brightness_restore(0); /* (the system's brightness for Home and the other apps) */
+    }
     away = 1;
     return -1;
   }
   if ((e->type == SDL_APP_DIDENTERFOREGROUND || e->type == SDL_APP_WILLENTERFOREGROUND) && away) {
     away = 0;
     fprintf(stderr, "[life] back in front\n");
+    ios_ui_brightness_again(); /* (a film's brightness, if one was set and not given back) */
     return 1;
   }
   return 0;
@@ -191,6 +197,7 @@ void plat_orientation(int landscape) {
 }
 void plat_immersive(int on) {
   ios_ui_immersive(sw, on);
+  ios_ui_status_bar(sw, !on); /* the time and battery over the pages, not over the film */
 }
 void plat_haptic(void) {
   ios_ui_haptic();
@@ -231,12 +238,16 @@ int plat_update_handoff(const char *ipaUrl) {
   }
   return 0;
 }
-/* iOS has one brightness, the screen's: the app moves it and does not give it back (the swipe is the user's own) */
+/* iOS has one brightness, the screen's: the app moves it and gives the one from before back (-1, or leaving) */
 int plat_brightness_get(void) {
   return ios_ui_brightness_get();
 }
 int plat_brightness_set(int pct) {
-  return pct < 0 ? 0 : ios_ui_brightness_set(pct);
+  if (pct < 0) {
+    ios_ui_brightness_restore(1);
+    return 1;
+  }
+  return ios_ui_brightness_set(pct);
 }
 int plat_sysvol_get(void) {
   return ios_ui_volume_get();

@@ -1438,9 +1438,9 @@ a name line and two lines of words in the waiting look), fading down the list */
       if (S.holding || S.info)
         ha = 0;
       if (ha > 0)
-        key_hint(rtl ? x0 + 24 + nx : x0 + LW - 24 + nx, iy + 18 + ny + NM_LH / 2, K_OK,
+        key_hint(rtl ? x0 + 24 + nx : x0 + LW - 24 + nx, iy + 18 + ny + NM_LH / 2, SB_WINDOWED ? K_NONE : K_OK,
                  T(SB_WINDOWED ? "Right-click for details" : "Hold for details"), col_alpha(ACC_FG, 0.8f * ha),
-                 !rtl); /* the remote's OK, then what holding it does */
+                 !rtl); /* the remote's OK, then what holding it does (a desktop: the words alone) */
       float hk = S.holding ? app_hold_k(S.holdAt) : 0;
       if (hk > 0)
         hold_trace_draw(x0 + nx, iy + ny, LW, ih, 18, ease_apply(EASE_IN_OUT, hk));

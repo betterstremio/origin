@@ -52,6 +52,8 @@ typedef struct {
 extern void (*player_chapters_hook)(const char *url, int p2p);
 void player_chapters(const char *url, const PlayerChapter *list, int n);
 int player_paused(void);
+/* paused and left alone: nothing over the film moves (a window may draw it at its idle rate) */
+int player_resting(void);
 /* what the window's title names while a film is open ("Show · S1:E3", or the film's name); 0 with none open */
 int player_window_title(char *out, int cap);
 /* cast: the next play's subtitles as sent (n 0: none), a play at a moment (pos 0: where it was left), the phone's

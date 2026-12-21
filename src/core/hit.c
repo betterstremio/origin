@@ -77,6 +77,7 @@ static Hit *add(float x, float y, float w, float h, HitFn focus, HitFn act, int 
   t->peek = peek;
   t->mir = gfx_mirrored();
   t->hold = NULL;
+  t->text = 0;
   return t;
 }
 void hit_peek_last(void) {
@@ -84,6 +85,10 @@ void hit_peek_last(void) {
   if (n > 0)
     hits[n - 1].peek = 1;
 #endif
+}
+void hit_text_last(void) {
+  if (n > 0)
+    hits[n - 1].text = 1;
 }
 void hit_add(float x, float y, float w, float h, HitFn focus, HitFn act, int a, int b) {
   add(x, y, w, h, focus, act, a, b, 0, 0);
