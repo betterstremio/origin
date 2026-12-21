@@ -7306,6 +7306,9 @@ static void next_auto(void) {
 /* the logo the page showed (its own address, which can differ from the details' one: a translated logo, a board's):
    the player shows that very picture, already loaded, so it always flies in and is never drawn again */
 static char pageLogo[512], pageLogoId[64];
+#if SB_WINDOWED
+static int volMuted; /* Session only: prepare() resets P even on a source change or retry. */
+#endif
 static void open_title(const char *type, const char *id) {
   shuffle_clear();
   if (P.open && P.rateI && strcmp(P.id, id)) {
@@ -7320,6 +7323,9 @@ static void open_title(const char *type, const char *id) {
     memset(&P, 0, sizeof P);
     best_pass_clear(); /* (Next source's passes are this opening's alone) */
     nsrcNone[0] = 0;
+#if SB_WINDOWED
+    volMuted = 0;
+#endif
     sx_begin_quick(1); /* the page's logo moves into the player */
     char sk[80];
     snprintf(sk, sizeof sk, "logo:%s", id);
@@ -10963,9 +10969,6 @@ static int vol_pct(void) {
   int v = atoi(store_get("playerVol", "100"));
   return v < 0 ? 0 : v > 100 ? 100 : v;
 }
-#if SB_WINDOWED
-static int volMuted; /* M: silent until M again or the volume changes (not kept: the next start is never silent) */
-#endif
 void player_wheel(float dx, float dy) {
 #if SB_WINDOWED
   static VolWheel vw;
