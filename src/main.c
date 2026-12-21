@@ -660,11 +660,11 @@ static void to_layout(SDL_Window *win, int mx, int my, float *x, float *y) {
   *x = vw > 0 ? (mx * kx - vx) * SB_W / vw : 0;
   *y = vh > 0 ? (my * ky - vy) * SB_H / vh : 0;
 }
-#if SB_WEBOS || SB_TPK || defined(__ANDROID__)
-/* A TV left alone (webOS, Tizen, Android TV): after 30 s with nothing pressed, no film or trailer, no slide coming, no
-   picture on its way and no screensaver, the loop draws every 33 ms instead of every frame, as a Mac window does
-   (#216): the Home that only stands there costs about half the drawing. Any event wakes the wait at once, and a key
-   brings the full rate back on that same frame. Not while the panel's rate is being measured (it times consecutive
+#if SB_TV_IDLE
+/* A TV left alone (webOS, Tizen, Android TV, Apple TV): after 30 s with nothing pressed, no film or trailer, no slide
+   coming, no picture on its way and no screensaver, the loop draws every 33 ms instead of every frame, as a Mac window
+   does (#216): the Home that only stands there costs about half the drawing. Any event wakes the wait at once, and a
+   key brings the full rate back on that same frame. Not while the panel's rate is being measured (it times consecutive
    frames). */
 #define TV_IDLE_S 30
 #define TV_IDLE_MS 33
@@ -683,7 +683,7 @@ static int idle_k(void) {
     k = dK;
   return k > 4 ? 4 : k;
 }
-/* On a Mac, a window left alone for 30 s (nothing pressed or moved, no film, no trailer playing behind the Home, no
+/* A window left alone for 30 s (nothing pressed or moved, no film playing, no trailer playing behind the Home, no
    picture on its way) goes down to 30 frames a second (the fastest rate that still is a multiple of the monitor's, at
    most every 4th refresh): the idle Home costs about half again. The same key, click or move brings the full rate back. */
 static int dDeep;
@@ -1542,17 +1542,19 @@ int main(int argc, char **argv) {
       static int off = -1;
       if (off < 0)
         off = getenv("SB_IDLE_OFF") != NULL; /* (development: the old full rate, for comparisons) */
-      int idle = !off && app_idle() > 2 && !player_open();
+      /* a paused film left alone rests as a still page does, once its controls are gone and no seek is on its way; Play
+         from anywhere (a key, the media keys, Now Playing) brings the full rate back that frame */
+      int idle = !off && app_idle() > 2 && (!player_open() || player_resting());
       int deep = 0;
-#ifdef __APPLE__
       if (idle && app_idle() > 30) {
         int q, w2;
         img_queue_stats(&q, &w2);
         BgtState bs = bgt_state();
         deep = !q && !w2 && (bs == BGT_OFF || bs == BGT_GONE);
       }
-#endif
       if (idle != dIdle || deep != dDeep) {
+        if (deep != dDeep)
+          fprintf(stderr, "[pace] %s\n", deep ? "idle for 30 s: 30 frames a second" : "idle over");
         dIdle = idle;
         dDeep = deep;
         desktop_apply();
@@ -1672,7 +1674,7 @@ int main(int argc, char **argv) {
       }
       lastDraw = SDL_GetTicks();
     }
-#if SB_WEBOS || SB_TPK || defined(__ANDROID__)
+#if SB_TV_IDLE
     if (!form_touch() && !script && !shot && !stress_on()) {
       static Uint32 tvDrawAt;
       static int tvDeep;
@@ -1902,7 +1904,7 @@ int main(int argc, char **argv) {
         }
       } /* (no rate matched: something was still busy; again in 10 s) */
     hzDone:;
-#if SB_WEBOS || SB_TPK || defined(__ANDROID__)
+#if SB_TV_IDLE
       tvHzMeasuring = hzState == 1;
 #endif
       /* a 25 or 50 fps clip makes a 60 Hz TV run its screen at 50: the app follows it while the clip is loaded (the
