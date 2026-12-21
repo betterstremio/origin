@@ -564,13 +564,14 @@ static void chips_draw(Ph *p, int onTab, float k) {
     return;
   hit_shield(0, ti + PH_TOPBAR, SB_W, PH_CHIPS);
   float cx = x0 - chipsS.off, c0 = cx, onX = -1, onW = 0;
-  touch_region(0, y, SB_W, 36, &chipsS, NULL);
-  gfx_clip_push(0, y - 2, SB_W, 40);
+  /* (a chip looks 36 high, its target is 44: the clip, which trims the targets, is the whole 48 band) */
+  touch_region(0, ti + PH_TOPBAR, SB_W, PH_CHIPS, &chipsS, NULL);
+  gfx_clip_push(0, ti + PH_TOPBAR, SB_W, PH_CHIPS);
   if (onTab) {
     int pr = touch_pressed(NULL, chips_close, 0, 0);
     gfx_circle(cx + 18, y + 18, 18, pr ? WHITE_A(70) : WHITE_A(46));
     icon_draw("ph_close", cx + 10, y + 10, 16, PH_TXT);
-    hit_act(cx, y, 36, 36, chips_close, 0, 0);
+    hit_act(cx - 4, y - 4, 36 + 8, PH_TOUCH, chips_close, 0, 0);
     cx += 36 + 8;
   }
   for (size_t i = 0; i < sizeof C / sizeof *C; i++) {
@@ -586,7 +587,7 @@ static void chips_draw(Ph *p, int onTab, float k) {
     gfx_rrect(cx, y, cw, 36, 18, on ? RGB(0xd9, 0xd9, 0xd9) : pr ? WHITE_A(70) : WHITE_A(46));
     text_draw(w, cx + cw / 2, y + 18 - text_line_height(PH_TX_BODY) / 2.0f, PH_TX_BODY, 600,
               on ? RGB(0x14, 0x14, 0x14) : PH_TXT, 0, 0, ALIGN_CENTER);
-    hit_act(cx, y, cw, 36, chip_act, C[i].t, 0);
+    hit_act(cx - 4, y - 4, cw + 8, PH_TOUCH, chip_act, C[i].t, 0);
     cx += cw + 8;
   }
   gfx_clip_pop();
