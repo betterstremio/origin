@@ -937,6 +937,12 @@ static void pl_load_resume(const char *u);
 static int native_remote_source(void) {
   return !P.isP2p && !strncmp(P.url, "http", 4) && !strstr(P.url, "://127.0.0.1:");
 }
+/* Settings > Playback > Open streams with the app's connection: every such link is loaded through the app's local
+   address from the start, with no wait for the TV's player to give up on it first. Not live channels, trailers or HLS */
+static int own_connection_first(const char *url) {
+  return !strcmp(store_get("ownConnectionFirst", "false"), "true") && !strncmp(url, "http", 4) &&
+         !strstr(url, "://127.0.0.1:") && !strstr(url, ".m3u8") && strcmp(P.type, "other") && strcmp(P.type, "tv");
+}
 static int own_connection_retry(const char *why) {
   if (P.viaApp || P.pictured || P.isTrailer || P.isHls || P.dts.conv || P.r81.on || !native_remote_source() ||
       tv_code(why, 200, 201) || tv_code(why, 203, 203))
@@ -6881,6 +6887,15 @@ static void play_stream(const Stream *s, const char *vid, double startAt) {
     hproxy_url(s->url, s->hdrs, s->rhdrs, P.url, sizeof P.url);
     fprintf(stderr, "[player] the stream wants its own headers: through %s\n", P.url);
   } /* every request for it carries them */
+#if SB_WEBOS
+  else if (own_connection_first(s->url)) {
+    char u[SB_URL_MAX];
+    if (hproxy_url(s->url, NULL, NULL, u, sizeof u) && strstr(u, "://127.0.0.1:")) {
+      snprintf(P.url, sizeof P.url, "%s", u);
+      fprintf(stderr, "[player] Open streams with the app's connection is on: through %s\n", P.url);
+    }
+  }
+#endif
   char info[700];
   sb_stream_info(s, info, sizeof info);
   snprintf(P.sname, sizeof P.sname, "%s", info);

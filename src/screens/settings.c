@@ -398,7 +398,7 @@ static Setting prefBase[PB_N], prefS[PB_N], autoBase[AB_N], autoS[AB_N];
 #define MAXROWS MAX_ADDON_ROWS
 /* one array per line: a change to one array's size touches only its own line, so pull requests that each add a row to a
    different category do not conflict here */
-static Setting playBase[17], playS[17];
+static Setting playBase[18], playS[18];
 static Setting subsS[15];
 static Setting audS[3];
 static Setting lookS[7];
@@ -1189,6 +1189,10 @@ static void play_layout(void) {
     if (i == 2 && !form_touch())
       playS[n++] = playBase[14]; /* match the frame rate: Android TV only (a phone's screen does not switch) */
 #endif
+#if SB_WEBOS
+    if (i == 2)
+      playS[n++] = playBase[17]; /* the app's own connection first: webOS, where the TV's player reads the link itself */
+#endif
 #if SB_WINDOWED
     if (i == 2)
       playS[n++] = playBase[9]; /* buffer ahead: a desktop's player (the TVs' players keep their own) */
@@ -1361,6 +1365,10 @@ static void build(void) {
   set_s(&playBase[9], "bufferAhead", "Buffer ahead",
         "How much of the film is loaded ahead. Longer uses up to 1 or 2 GB of memory", BUFA, 3, "0");
   set_s(&playBase[2], "aspectMode", "Picture size", "Original, fill the screen or zoom", ASPECT, 3, "fit");
+  set_s(&playBase[17], "ownConnectionFirst", "Open streams with the app\xe2\x80\x99s connection",
+        "Skip the TV\xe2\x80\x99s own connection, which can take 30 seconds to give up on some links. Streams the TV "
+        "opens by itself may start a little slower",
+        OO, 2, "false");
   set_s(&playBase[14], "matchFrameRate", "Match the film's frame rate",
         "The TV switches to the film's refresh rate; the screen goes black for a moment", OO, 2, "false");
   set_s(&playBase[13], "holdToBoost", "Hold Play/Pause for 2x",
