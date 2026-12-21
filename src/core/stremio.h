@@ -144,6 +144,12 @@ typedef struct {
 int lib_cw_info(const Item *it, CwInfo *out);
 int lib_item_watched(const Item *it); /* the badge: a film seen, a series seen to the end of one that has ended */
 int lib_item_caught_up(const Item *it); /* a series still going (or not known to have ended), every aired episode seen */
+/* the same three for a title whose library entry is at hand (l: lib_get(it->id)), not looked up again */
+int lib_cw_info_node(const cJSON *l, const Item *it, CwInfo *out);
+int lib_node_watched(const cJSON *l, const Item *it, int *caught); /* lib_item_watched; *caught: lib_item_caught_up */
+/* seen: a film watched (lib_movie_watched, as its badge), a series begun (an episode watched or part of one played).
+   Saved to My List alone is not seen. For You and Similar leave these titles out */
+int lib_seen(const cJSON *lit);
 void sb_meta_warm(const char *type, const char *id); /* the title's metadata into memory, nothing called back */
 unsigned sb_meta_version(void); /* bumps when a title's metadata comes into (or leaves) memory */
 int sb_series_ended(const cJSON *meta); /* 1 ended, 0 still going, -1 can't tell */

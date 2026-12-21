@@ -180,6 +180,7 @@ typedef struct {
   double remAt;
   /* the cinematic Home: its billboard (the Top picks in feat[]), the button in focus on it, its picture crossfading */
   int bill, cine, billBtn;
+  int recsFeat; /* feat[] holds a For You page's billboard (else the Cinemeta spotlight's titles) */
   unsigned recsVer;
   double tabReadyAt;
   int fy; /* Shows / Movies built from their For You page (else Cinemeta rows) */
@@ -897,18 +898,16 @@ static void watch_again_row(Board *b, int noAnime, int slot) {
 static void kind_recs_rows(Board *b, int pg) {
   int first = b->n;
   recs_page_rows(b, pg);
-  if (b->n <= first)
-    return;
-  int before = b->n;
+  int before = b->n, any = before > first; /* (none left, every pick seen: the library rows all the same) */
   int anime = app_anime_on();
   my_list_row(b, pg == RECS_PG_SHOWS, anime);
-  if (b->n > before) { /* the new row sits last: it steps in front of the page's last row */
+  if (b->n > before && any) { /* the new row sits last: it steps in front of the page's last row */
     Row t = b->rows[b->n - 1];
     b->rows[b->n - 1] = b->rows[b->n - 2];
     b->rows[b->n - 2] = t;
   }
   if (pg == RECS_PG_MOVIES) {
-    int slot = b->n > before ? before - 1 : before;
+    int slot = b->n > before && any ? before - 1 : before;
     watch_again_row(b, anime, slot < 11 ? slot : 11);
   }
 }
@@ -1068,14 +1067,20 @@ static void rows_window(Board *b) {
     }
   }
 }
+static void feat_fill(Board *b);
 /* the billboard's titles: the Top picks (none: no billboard, Home as before) */
 static void bill_fill(Board *b, int first, int pg) {
   ItemList l;
   int n = recs_billboard_k(pg, &l);
   if (pg && n <= 0) { /* a tab's page with no billboard: the Cinemeta spotlight stays */
     itemlist_clear(&l);
+    if (b->recsFeat && b->nfeat) { /* its picks were up and are all seen now: the spotlight's titles instead */
+      b->nfeat = b->featIdx = b->bill = b->featLoad = b->recsFeat = 0;
+      feat_fill(b);
+    }
     return;
   }
+  b->recsFeat = n > 0;
   b->nfeat = 0;
   for (int i = 0; i < n && b->nfeat < NFEAT; i++)
     b->feat[b->nfeat++] = l.items[i];
@@ -1467,6 +1472,7 @@ static void feat_done(Board *b) {
     b->featLoad = 0;
     return;
   }
+  b->recsFeat = 0;
   if (b->cine) {
     b->bill = 1;
     if (b->rowIdx == 0 && !(b->n && b->rows[0].col)) {
