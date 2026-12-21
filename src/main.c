@@ -753,12 +753,15 @@ static void drop_link(const char *s) {
     char *o = dropLink + snprintf(dropLink, sizeof dropLink, "stremio:///detail/"),
          *end = dropLink + sizeof dropLink - 1;
     for (const char *c = s + l; *c && *c != '?' && *c != ' ' && *c != '\r' && *c != '\n' && o < end; c++) {
-      int hi = *c == '%' ? hexv(c[1]) : -1, lo = hi >= 0 ? hexv(c[2]) : -1;
-      if (lo >= 0) {
-        *o++ = (char)(hi * 16 + lo); /* (Stremio Web writes an episode's tt1234:1:2 as tt1234%3A1%3A2) */
-        c += 2;
-      } else
-        *o++ = *c;
+      if (*c == '%' && c[1] && c[2]) {
+        int hi = hexv(c[1]), lo = hexv(c[2]);
+        if (hi >= 0 && lo >= 0) {
+          *o++ = (char)(hi * 16 + lo); /* Stremio Web writes tt1234:1:2 as tt1234%3A1%3A2 */
+          c += 2;
+          continue;
+        }
+      }
+      *o++ = *c; /* keep incomplete or invalid escapes literal */
     }
     *o = 0;
     fprintf(stderr, "[window] a title's link dropped or opened\n");
