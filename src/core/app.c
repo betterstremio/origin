@@ -2861,6 +2861,17 @@ void app_tick(float dt) {
         gfx_touch_layout(po ? 0 : form_density());
       }
     }
+    static Uint32 textAt;
+    if (form_touch() && SDL_GetTicks() - textAt >= 2000) {
+      textAt = SDL_GetTicks();
+      if (form_text_scale_changed()) { /* the system's text size changed while the app ran: the pages again at it */
+        fprintf(stderr, "[form] text size: %.2f px per dp\n", form_density());
+        img_set_draw_scale_up(form_density());
+        form_safe_refresh();
+        if (!po)
+          gfx_touch_layout(form_density());
+      }
+    }
   } /* into the player: one faint sound, then the film has the audio alone; a phone turns sideways for it, its bars go,
        and the canvas is the TV's (back upright after) */
   castlink_tick(dt); /* (a phone drives the film too: before the app rests under it) */

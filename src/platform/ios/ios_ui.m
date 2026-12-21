@@ -204,6 +204,16 @@ int ios_ui_brightness_get(void) {
   });
   return b;
 }
+/* the system's Text Size (Settings > Display & Brightness, or Accessibility's larger sizes) as the body text's growth
+   over the usual 17 points, in percent; read on the main thread (the app's own loop), kept for any other */
+static atomic_int textPct = 100;
+int ios_ui_text_pct(void) {
+  if ([NSThread isMainThread]) {
+    UIFontMetrics *m = [UIFontMetrics metricsForTextStyle:UIFontTextStyleBody];
+    atomic_store(&textPct, (int)([m scaledValueForValue:1700] / 17 + .5));
+  }
+  return atomic_load(&textPct);
+}
 int ios_ui_brightness_set(int pct) {
   if (pct > 100)
     pct = 100;

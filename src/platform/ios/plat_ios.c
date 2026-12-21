@@ -35,6 +35,7 @@ void ios_ui_brightness_restore(int forget);
 void ios_ui_brightness_again(void);
 int ios_ui_volume_get(void);
 int ios_ui_open_url(const char *url);
+int ios_ui_text_pct(void);
 int ios_ui_open_if_handled(const char *url);
 void ios_ui_route_picker(SDL_Window *w, float x, float y, float size, float alpha);
 
@@ -259,6 +260,9 @@ int plat_update_handoff(const char *ipaUrl) {
     }
   }
   return 0;
+}
+float plat_text_scale(void) {
+  return ios_ui_text_pct() / 100.0f;
 }
 /* iOS has one brightness, the screen's: the app moves it and gives the one from before back (-1, or leaving) */
 int plat_brightness_get(void) {
