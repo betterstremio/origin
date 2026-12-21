@@ -292,6 +292,35 @@ static void t_watched_up(void) {
   cJSON_Delete(lib);
   cJSON_Delete(e);
 }
+/* a watched push that was not taken: the keys kept list the title, the answer of the next sync does not. Read against
+   the sync that failed (nvLastSync moved) it is unwatched here; against the one before (nvLastSync kept, as nuvio.c
+   does after a failed push) it stays watched and goes up again */
+static void t_watched_push_failed(void) {
+  cJSON *lib = obj_with(item("tt4", "movie", 0, NEW, NEW, 0, 0, "")), *e = J("[]");
+  cJSON *s = cJSON_GetObjectItem(cJSON_GetObjectItem(lib, "tt4"), "state");
+  cJSON_ReplaceItemInObject(s, "timesWatched", cJSON_CreateNumber(1));
+  NmIn in = base(lib, e, e, e);
+  NmOut o;
+  nm_merge(&in, &o);
+  CHECK(o.pushW && strstr(o.pushW, "tt4"), "watched here goes up");
+  cJSON *kept = cJSON_Duplicate(o.wKeys, 1);
+  nm_out_free(&o);
+  in.prevW = kept;
+  in.last = NOW; /* the failed sync's start */
+  in.now = NOW + 60000;
+  nm_merge(&in, &o);
+  CHECK(js_num(s, "timesWatched", 1) == 0, "nvLastSync moved past a failed push: the title is unwatched here");
+  nm_out_free(&o);
+  cJSON_ReplaceItemInObject(s, "timesWatched", cJSON_CreateNumber(1));
+  in.last = LAST; /* kept where it was */
+  nm_merge(&in, &o);
+  CHECK(js_num(s, "timesWatched", 0) == 1 && o.pushW && strstr(o.pushW, "tt4"),
+        "nvLastSync kept: still watched here, and pushed again");
+  nm_out_free(&o);
+  cJSON_Delete(kept);
+  cJSON_Delete(lib);
+  cJSON_Delete(e);
+}
 static void t_big(void) { /* linear: 20000 rows against a library of 20000 */
   cJSON *lib = cJSON_CreateObject(), *rl = cJSON_CreateArray(), *e = J("[]");
   for (int i = 0; i < 20000; i++) {
@@ -427,6 +456,7 @@ int main(void) {
   t_progress_finished();
   t_watched();
   t_watched_up();
+  t_watched_push_failed();
   t_big();
   t_absurd();
   t_pages();

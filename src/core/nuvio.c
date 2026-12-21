@@ -1541,10 +1541,41 @@ static void fill_names(void) {
 }
 #define SNAP_SLICE 40
 #define APPLY_SLICE 40
-static void send_body(const char *fn, char **body, int n, const char *what) {
+/* The pushes of one sync. nvLastSync moves to the sync's start once all of them were taken, not before: the watched
+   keys kept for the next merge already list what was pushed, so after a push that failed the next sync found titles
+   watched here in the keys, missing from the answer and not changed since nvLastSync, read them as unwatched on the
+   phone and unwatched them here. With nvLastSync left where it was, they count as changed here since the last sync,
+   and go up again. */
+typedef struct {
+  int left, failed, gen;
+  double start;
+} Pushes;
+static void pushes_settle(Pushes *p) {
+  if (--p->left > 0)
+    return;
+  if (p->failed)
+    fprintf(stderr, "[nuvio] a push was not taken: the next sync starts from the previous one\n");
+  else if (p->gen == syncGen && atof(store_get("nvLastSync", "0")) < p->start) { /* (a later sync may have ended) */
+    char t[32];
+    snprintf(t, sizeof t, "%.0f", p->start);
+    store_set("nvLastSync", t);
+  }
+  free(p);
+}
+static void on_pushed(int st, const unsigned char *b, size_t n, void *ud) {
+  (void)b;
+  (void)n;
+  Pushes *p = ud;
+  if (st < 200 || st >= 300)
+    p->failed = 1;
+  pushes_settle(p);
+}
+static void send_body(const char *fn, char **body, int n, const char *what, Pushes *p) {
   if (!*body)
     return;
-  rpc_body(fn, *body, NULL, NULL);
+  if (p)
+    p->left++;
+  rpc_body(fn, *body, p ? on_pushed : NULL, p);
   *body = NULL;
   if (n)
     fprintf(stderr, "[nuvio] %s pushed: %d\n", what, n);
@@ -1618,14 +1649,24 @@ static void job_tick(Job *j) {
     return;
   if (o->refusedShrink)
     fprintf(stderr, "[nuvio] library push refused: it would have emptied most of the list\n");
-  send_body("sync_push_library", &o->pushLib, o->nLib, "library");
-  send_body("sync_delete_watch_progress", &o->delProg, 0, "");
-  send_body("sync_push_watch_progress", &o->pushProg, o->nProg, "progress");
-  send_body("sync_delete_watched_items", &o->delW, 0, "");
-  send_body("sync_push_watched_items", &o->pushW, o->nW, "watched");
-  char t[32];
-  snprintf(t, sizeof t, "%.0f", j->startMs);
-  store_set("nvLastSync", t);
+  Pushes *ps = calloc(1, sizeof *ps);
+  if (ps) {
+    ps->left = 1; /* (held until every push is sent: one answered at once does not settle them) */
+    ps->gen = j->gen;
+    ps->start = j->startMs;
+  }
+  send_body("sync_push_library", &o->pushLib, o->nLib, "library", ps);
+  send_body("sync_delete_watch_progress", &o->delProg, 0, "", ps);
+  send_body("sync_push_watch_progress", &o->pushProg, o->nProg, "progress", ps);
+  send_body("sync_delete_watched_items", &o->delW, 0, "", ps);
+  send_body("sync_push_watched_items", &o->pushW, o->nW, "watched", ps);
+  if (ps)
+    pushes_settle(ps);
+  else { /* (no memory to follow them: as before, the sync counts as done) */
+    char t[32];
+    snprintf(t, sizeof t, "%.0f", j->startMs);
+    store_set("nvLastSync", t);
+  }
   if (j->changed)
     lib_commit();
   fill_names();
