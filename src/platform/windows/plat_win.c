@@ -195,6 +195,9 @@ void plat_pre_init(const char *appId) {
   SDL_SetMainReady();
   SDL_SetHint(SDL_HINT_VIDEO_ALLOW_SCREENSAVER, "1"); /* a desktop's monitor may sleep while nothing plays */
   SDL_SetHint(SDL_HINT_WINDOWS_DPI_AWARENESS, "permonitorv2");
+  /* Chinese, Japanese and Korean input: the app draws no composition, so the IME draws it and its candidates itself */
+  SDL_SetHint(SDL_HINT_IME_SHOW_UI, "1");
+  SDL_SetHint(SDL_HINT_IME_INTERNAL_EDITING, "1");
   const char *a = getenv("SB_ASSETS");
   if (a)
     snprintf(assetDir, sizeof assetDir, "%s", a);
