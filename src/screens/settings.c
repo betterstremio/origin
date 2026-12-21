@@ -304,6 +304,9 @@ static const Opt SEEK[] = { { "5", "5s" }, { "10", "10s" }, { "15", "15s" }, { "
 static const Opt DTSM[] = {
   { "auto", "Auto" }, { "convert", "Convert" }, { "off", "Off" }
 }; /* DTS sound: found out by playing, always converted, or left to the TV */
+static const Opt THDM[] = {
+  { "convert", "Convert" }, { "off", "Off" }
+}; /* TrueHD sound: always converted, or left to the TV */
 static const Opt DVPM[] = {
   { "auto", "Auto" }, { "hdr10", "Prefer HDR10" }
 }; /* Dolby Vision: its streams first on a TV that has it, or the HDR10 ones */
@@ -403,7 +406,7 @@ static Setting prefBase[PB_N], prefS[PB_N], autoBase[AB_N], autoS[AB_N];
    different category do not conflict here */
 static Setting playBase[18], playS[18];
 static Setting subsS[15];
-static Setting audS[3];
+static Setting audS[4];
 static Setting lookS[7];
 static Setting tabS[6]; /* (the Live TV addon's choice comes after the five switches, with two addons or more) */
 static int ntabs = 5;
@@ -1448,8 +1451,13 @@ static void build(void) {
   if (SB_HAS_DTS)
     set_s(&audS[naud++], "dtsMode", "DTS sound",
           "Auto converts DTS when this TV can’t play it. Convert always tries, and plays the original sound if that "
-          "fails. Off leaves DTS to the TV (TrueHD is still converted)",
+          "fails. Off leaves DTS to the TV",
           DTSM, 3, "auto");
+  if (SB_HAS_DTS)
+    set_s(&audS[naud++], "truehdMode", "TrueHD sound",
+          "Convert plays TrueHD as Dolby Digital 5.1. Off leaves TrueHD to the TV, for one that decodes it or passes "
+          "it to a receiver",
+          THDM, 2, "convert");
   set_s(&audS[naud++], "uiSound", "Interface sounds", "A soft click as you move between titles", OO, 2, "false");
   set_s(&audS[naud++], "uiSoundVol", "Interface sound level",
         SB_PRECISE_POINTER_NAV || form_touch() ? "Relative to system volume" : "Of the TV\xe2\x80\x99s volume", SVOL,
