@@ -797,7 +797,7 @@ static void boot_mark(const char *what) {
   snprintf(bootBuf + n, sizeof bootBuf - n, "%s%s %.0f", n ? ", " : "", what,
            (t.tv_sec - bootT0.tv_sec) * 1000.0 + (t.tv_nsec - bootT0.tv_nsec) / 1e6);
 }
-#ifdef SA_ONSTACK
+#if defined(SA_ONSTACK) && !SB_NO_SIGALTSTACK
 /* A stack overflow needs room for the report. Keep any stack the runtime set up. Alternate stacks are
    per thread: we can supply one here for the main loop, other threads need one of their own. */
 static void crash_stack(void) {
@@ -850,7 +850,7 @@ int main(int argc, char **argv) {
 #endif
 #endif /* development: a stuck run stops itself (under a debugger: with a backtrace) */
   plat_pre_init(APP_ID);
-#ifdef SA_ONSTACK
+#if defined(SA_ONSTACK) && !SB_NO_SIGALTSTACK
   crash_stack();
 #endif
   boot_mark("platform");
