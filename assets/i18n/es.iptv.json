@@ -1,4 +1,10 @@
 {
+  "Organize channels": "Organizar canales",
+  "Reorder categories": "Ordenar categorías",
+  "Choose a category to move": "Elige la categoría que quieres mover",
+  "Choose a channel to move": "Elige el canal que quieres mover",
+  "Choose the new position": "Elige la nueva posición",
+  "Could not save the order": "No se pudo guardar el orden",
   "Updating…": "Actualizando…",
   "Could not reach it": "No se pudo conectar",
   "That link is not a playlist": "Ese enlace no es una lista de reproducción",

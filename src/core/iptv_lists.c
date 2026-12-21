@@ -20,6 +20,7 @@
 #define RETRY_S (30 * 60) /* and after this long when the fetch failed */
 #define FETCH_MS 90000 /* big Xtream lists are slow to make */
 #define MAX_WAITS 48
+#define LIST_FILE_LIMIT (4u << 20) /* includes saved positions for up to three large playlists */
 
 typedef struct {
   char id[IPTV_LIST_ID_LEN + 1], name[IPTV_NAME_MAX];
@@ -27,6 +28,8 @@ typedef struct {
   time_t at, nextTry; /* the last good fetch; the next one */
   int n; /* the channels it had then */
   IptvList data;
+  cJSON *order;
+  int *channels, groups[IPTV_MAX_GROUPS], start[IPTV_MAX_GROUPS], ng;
   int loaded, diskTried, busy, state, force; /* force: fetched again though Live TV is off */
   uint64_t shape; /* a hash of its channels' ids, names and categories (not their addresses) */
 } PL;
@@ -81,6 +84,11 @@ static int save_lists(void) {
     cJSON_AddStringToObject(o, "url", lists[i].url);
     cJSON_AddNumberToObject(o, "at", (double)lists[i].at);
     cJSON_AddNumberToObject(o, "n", lists[i].n);
+    if (lists[i].order && !cJSON_AddItemReferenceToObject(o, "order", lists[i].order)) {
+      cJSON_Delete(o);
+      cJSON_Delete(a);
+      return 0;
+    }
     cJSON_AddItemToArray(a, o);
   }
   char *t = cJSON_PrintUnformatted(a);
@@ -89,7 +97,8 @@ static int save_lists(void) {
     return 0;
   char p[1200];
   file_path(p, sizeof p);
-  int ok = store_write_atomic(p, t, strlen(t));
+  size_t len = strlen(t);
+  int ok = len < LIST_FILE_LIMIT && store_write_atomic(p, t, len);
   free(t);
   pthread_mutex_lock(&pmu);
   phoneRoom = IPTV_MAX_LISTS - nlists;
@@ -103,7 +112,7 @@ static void init(void) {
   char p[1200];
   file_path(p, sizeof p);
   size_t len;
-  char *t = file_read_all(p, 1u << 20, &len);
+  char *t = file_read_all(p, LIST_FILE_LIMIT, &len);
   cJSON *a = t ? cJSON_Parse(t) : NULL;
   free(t);
   const cJSON *o;
@@ -116,6 +125,9 @@ static void init(void) {
     snprintf(L->id, sizeof L->id, "%s", id);
     snprintf(L->name, sizeof L->name, "%s", js_str(o, "name", ""));
     snprintf(L->url, sizeof L->url, "%s", url);
+    cJSON *order = cJSON_GetObjectItemCaseSensitive(o, "order");
+    if (cJSON_IsObject(order))
+      L->order = cJSON_Duplicate(order, 1);
     L->at = (time_t)js_num(o, "at", 0);
     L->n = (int)js_num(o, "n", 0);
     L->nextTry = L->at ? L->at + REFRESH_S : 0;
@@ -145,6 +157,78 @@ static uint64_t shape_of(const IptvList *d) {
   }
   return h;
 }
+/* Each row stores the stable keys in display order. Keep the parsed playlist in provider order
+   so resetting a row is immediate and changing the view never changes playback or metadata. */
+static void order_key(const IptvList *d, int groups, int i, char key[17]) {
+  if (groups) {
+    const char *name = iptv_group_name(d, i);
+    snprintf(key, 17, "%016llx", (unsigned long long)fnv(FNV0, name, strlen(name)));
+  } else
+    snprintf(key, 17, "%s", strrchr(d->ch[i].id, ':') + 1);
+}
+typedef struct {
+  char key[17];
+  int index;
+} OrderKey;
+static int compare_keys(const void *a, const void *b) {
+  return strcmp(((const OrderKey *)a)->key, ((const OrderKey *)b)->key);
+}
+static void apply_row(const PL *L, int groups, int *row, int n, const char *saved) {
+  int width = groups ? 16 : 12;
+  if (!saved || !*saved || n < 2)
+    return;
+  OrderKey *keys = calloc(n, sizeof *keys);
+  int *sorted = malloc(n * sizeof *sorted);
+  if (!keys || !sorted)
+    goto done;
+  for (int i = 0; i < n; i++) {
+    order_key(&L->data, groups, row[i], keys[i].key);
+    keys[i].index = i;
+  }
+  qsort(keys, n, sizeof *keys, compare_keys);
+  int used = 0;
+  size_t len = strlen(saved);
+  for (size_t j = 0; j + width <= len; j += width) {
+    OrderKey k = {0};
+    memcpy(k.key, saved + j, width);
+    OrderKey *hit = bsearch(&k, keys, n, sizeof *keys, compare_keys);
+    if (hit && row[hit->index] >= 0) {
+      sorted[used++] = row[hit->index];
+      row[hit->index] = -1;
+    }
+  }
+  for (int i = 0; i < n; i++)
+    if (row[i] >= 0)
+      sorted[used++] = row[i]; /* new channels follow the saved ones */
+  memcpy(row, sorted, n * sizeof *row);
+done:
+  free(keys);
+  free(sorted);
+}
+static void rebuild_order(PL *L) {
+  const IptvList *d = &L->data;
+  free(L->channels);
+  L->channels = malloc(d->n * sizeof(int));
+  int pos[IPTV_MAX_GROUPS];
+  L->ng = 0;
+  int off = 0;
+  for (int g = 0; g < d->ngroups; g++) {
+    if (d->groupCount[g])
+      L->groups[L->ng++] = g;
+    L->start[g] = pos[g] = off;
+    off += d->groupCount[g];
+  }
+  apply_row(L, 1, L->groups, L->ng, js_str(L->order, "groups", ""));
+  if (!L->channels)
+    return;
+  for (int i = 0; i < d->n; i++)
+    L->channels[pos[d->ch[i].group]++] = i;
+  for (int g = 0; g < d->ngroups; g++) {
+    char key[17];
+    order_key(d, 1, g, key);
+    apply_row(L, 0, L->channels + L->start[g], d->groupCount[g], js_str(L->order, key, ""));
+  }
+}
 static int load(PL *L) {
   if (L->loaded || L->diskTried)
     return L->loaded;
@@ -156,11 +240,89 @@ static int load(PL *L) {
   if (t && iptv_parse((const char *)t, len, L->id, &L->data) > 0) {
     L->loaded = 1;
     L->shape = shape_of(&L->data);
+    rebuild_order(L);
   }
   free(t);
   if (!L->loaded && !L->busy)
     L->nextTry = 0; /* (its kept copy is gone, the cache emptied: fetched again now, not 12 hours after the last time) */
   return L->loaded;
+}
+
+static int *order_row(PL *L, int group, int *n) {
+  *n = 0;
+  if (!L || !load(L) || !L->channels || group < -1 || group >= L->ng)
+    return NULL;
+  if (group < 0) {
+    *n = L->ng;
+    return L->groups;
+  }
+  int g = L->groups[group];
+  *n = L->data.groupCount[g];
+  return L->channels + L->start[g];
+}
+int iptv_order_count(const char *id, int group) {
+  int n;
+  order_row(find(id), group, &n);
+  return n;
+}
+const char *iptv_order_label(const char *id, int group, int index) {
+  PL *L = find(id);
+  int n;
+  int *row = order_row(L, group, &n);
+  if (index < 0 || index >= n)
+    return "";
+  return group < 0 ? iptv_group_name(&L->data, row[index]) : iptv_name(&L->data, row[index]);
+}
+int iptv_order_move(const char *id, int group, int from, int to) {
+  PL *L = find(id);
+  int n;
+  int *row = order_row(L, group, &n);
+  int reset = from == -1 && to == -1;
+  if (!row || (!reset && (from < 0 || from >= n || to < 0 || to >= n)))
+    return 0;
+  char key[17] = "groups";
+  if (group >= 0)
+    order_key(&L->data, 1, L->groups[group], key);
+  cJSON *next = L->order ? cJSON_Duplicate(L->order, 1) : cJSON_CreateObject();
+  if (!next)
+    return 0;
+  cJSON_DeleteItemFromObjectCaseSensitive(next, key);
+  if (!reset) {
+    int width = group < 0 ? 16 : 12;
+    char *s = malloc((size_t)n * width + 1);
+    if (!s)
+      goto fail;
+    for (int i = 0; i < n; i++) {
+      int j = i;
+      if (i == to)
+        j = from;
+      else if (i >= from && i < to)
+        j++;
+      else if (i > to && i <= from)
+        j--;
+      char part[17];
+      order_key(&L->data, group < 0, row[j], part);
+      memcpy(s + i * width, part, width);
+    }
+    s[n * width] = 0;
+    int ok = cJSON_AddStringToObject(next, key, s) != NULL;
+    free(s);
+    if (!ok)
+      goto fail;
+  }
+  cJSON *old = L->order;
+  L->order = next;
+  if (!save_lists()) {
+    L->order = old;
+    goto fail;
+  }
+  cJSON_Delete(old);
+  rebuild_order(L);
+  gen++;
+  return 1;
+fail:
+  cJSON_Delete(next);
+  return 0;
 }
 
 /* ---- answering the rows ---- */
@@ -216,7 +378,16 @@ static ItemList *page_of(const PL *L, int gi, int skip, int n, int *more) {
   }
   int seen = 0;
   *more = 0;
-  if (L && L->loaded)
+  if (L && L->loaded && L->channels && (gi >= 0 || L->ng == 1)) {
+    int g = gi < 0 ? L->groups[0] : gi;
+    if (g < L->data.ngroups) {
+      int count = L->data.groupCount[g];
+      int i = skip > 0 ? skip : 0;
+      for (; i < count && l->n < n; i++)
+        fill_item(&l->items[l->n++], &L->data, L->channels[L->start[g] + i]);
+      *more = i < count;
+    }
+  } else if (L && L->loaded)
     for (int i = 0; i < L->data.n; i++) {
       if (gi >= 0 && L->data.ch[i].group != gi)
         continue;
@@ -275,6 +446,7 @@ static void on_fetch(int status, const unsigned char *body, size_t len, void *ud
       L->data = nl;
       L->loaded = L->diskTried = 1;
       L->shape = shape;
+      rebuild_order(L);
       char key[24];
       cache_key(L, key, sizeof key);
       cache_write(key, body, len); /* the copy that stands in while the playlist can't be reached */
@@ -419,6 +591,8 @@ void iptv_remove(const char *id) {
       }
     if (L->loaded)
       iptv_free(&L->data);
+    free(L->channels);
+    cJSON_Delete(L->order);
     memmove(L, L + 1, (size_t)(nlists - i - 1) * sizeof *L);
     nlists--;
     memset(&lists[nlists], 0, sizeof lists[nlists]);
@@ -582,13 +756,11 @@ int iptv_live_defs(CatalogDef *out, int max, const char *want) {
       make_def(&out[n++], L, -1, L->name);
       continue;
     }
-    for (int g = 0, k = 0; g < L->data.ngroups && k < room && n < max; g++) {
-      if (!L->data.groupCount[g])
-        continue;
+    for (int k = 0; k < L->ng && k < room && n < max; k++) {
+      int g = L->groups[k];
       const char *gn = iptv_group_name(&L->data, g);
       snprintf(title, sizeof title, "%s \xc2\xb7 %s", *gn ? gn : T("Channels"), L->name);
       make_def(&out[n++], L, g, title);
-      k++;
     }
   }
   return n;

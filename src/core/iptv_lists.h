@@ -40,6 +40,12 @@ unsigned iptv_phone_generation(void); /* bumps when a playlist came in from the 
 unsigned iptv_tick(int busy);
 unsigned iptv_generation(void);
 
+/* Display positions, zero based. Group -1 edits categories. Move to a final position,
+   or pass -1 for both positions to restore the provider order for this row. */
+int iptv_order_count(const char *id, int group);
+const char *iptv_order_label(const char *id, int group, int index);
+int iptv_order_move(const char *id, int group, int from, int to);
+
 /* ---- Live TV ---- */
 /* the rows of the Live TV tab for the playlists: want is the tab's choice of source ("" all, "iptv:<id>" one playlist;
    anything else names an addon and gives none). At most max rows, in out[0..]; the count */

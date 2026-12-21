@@ -27,7 +27,7 @@ static int fails;
 
 /* ---- stubs ---- */
 static char dir[200];
-static int storeSets;
+static int storeSets, failWrite;
 static char lastFetchUrl[4100];
 static NetCb fetchCb;
 static void *fetchUd;
@@ -45,6 +45,8 @@ void store_set(const char *key, const char *value) {
   storeSets++;
 }
 int store_write_atomic(const char *path, const void *data, size_t len) {
+  if (failWrite)
+    return 0;
   FILE *f = fopen(path, "wb");
   if (!f)
     return 0;
@@ -301,14 +303,40 @@ int main(void) {
   char id0[64];
   snprintf(id0, sizeof id0, "%s", got->items[0].id);
   clear_got();
+  /* Move Film to the top and Chan 8 to second place. A failed save must not alter the view. */
+  CHECK(iptv_order_count(LID, -1) == 3 && iptv_order_count(LID, 2) == 3);
+  CHECK(!iptv_order_move(LID, -1, 3, 0) && !iptv_order_move(LID, 0, -1, 1));
+  CHECK(iptv_order_move(LID, -1, 2, 0));
+  CHECK(!strcmp(iptv_order_label(LID, -1, 0), "Film"));
+  CHECK(iptv_order_move(LID, 0, 2, 1));
+  failWrite = 1;
+  CHECK(!iptv_order_move(LID, 0, 0, 2));
+  failWrite = 0;
+  CHECK(iptv_live_defs(defs, 40, "") == 6 && !strncmp(defs[0].title, "Film", 4));
+  iptv_catalog(defs[0].url, 1, 1, 0, on_items, NULL);
+  pump();
+  CHECK(got && got->n == 1 && gotMore && !strcmp(got->items[0].name, "Chan 8"));
+  clear_got();
+  CHECK(!strcmp(iptv_order_label(LID, 0, 0), "Chan 2"));
+  CHECK(!strcmp(iptv_order_label(LID, 0, 2), "Chan 5"));
   unsigned genBefore = iptv_generation(), revBefore = iptv_meta_rev();
   iptv_refresh_now();
   iptv_tick(0);
   CHECK(fetches == 2 && !strncmp(lastFetchUrl, "http://kept.example/", 20)); /* (one at a time, the kept one first) */
-  body = playlist(9, 1, 2);
+  body = playlist(12, 1, 2);
   answer_fetch(200, body);
   free(body);
   iptv_tick(0);
+  CHECK(!strcmp(iptv_order_label(LID, -1, 1), "News"));
+  CHECK(!strcmp(iptv_order_label(LID, 0, 0), "Chan 2"));
+  CHECK(!strcmp(iptv_order_label(LID, 0, 1), "Chan 8"));
+  CHECK(!strcmp(iptv_order_label(LID, 0, 3), "Chan 11")); /* new, appended */
+  CHECK(iptv_order_move(LID, 0, 0, 3));
+  CHECK(!strcmp(iptv_order_label(LID, 0, 3), "Chan 2"));
+  CHECK(iptv_order_move(LID, 0, -1, -1));
+  CHECK(!strcmp(iptv_order_label(LID, 0, 0), "Chan 11"));
+  CHECK(iptv_order_move(LID, -1, -1, -1));
+  CHECK(!strcmp(iptv_order_label(LID, -1, 1), "Sport"));
   CHECK(fetches == 3 && !strncmp(lastFetchUrl, "http://new.example", 18));
   body = playlist(50, 1, 9);
   answer_fetch(200, body);
@@ -328,7 +356,7 @@ int main(void) {
   iptv_refresh_now();
   iptv_tick(0);
   answer_fetch(0, NULL);
-  CHECK(iptv_info(0, &in) && in.state == IPTV_NO_ANSWER && in.channels == 9);
+  CHECK(iptv_info(0, &in) && in.state == IPTV_NO_ANSWER && in.channels == 12);
   iptv_tick(0);
   answer_fetch(200, "<html>Account expired</html>");
   CHECK(iptv_info(1, &in) && in.state == IPTV_NOT_A_LIST && in.channels == 50);

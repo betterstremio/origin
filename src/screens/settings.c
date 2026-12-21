@@ -444,7 +444,7 @@ static int nhome = 1;
 static Setting langS[2];
 /* (collections, TMDB key, remove it, the Nuvio key, Trakt, remove it, streaming server; then the Live TV playlists, and
    the rows that add one, fetch them again) */
-static Setting keyS[7 + IPTV_MAX_LISTS + 4];
+static Setting keyS[7 + 2 * IPTV_MAX_LISTS + 4];
 static Setting addonS[MAX_ADDON_ROWS];
 static Setting acctS[1];
 static Setting supS[8];
@@ -825,6 +825,11 @@ static int iptv_opts(Setting *s) {
     snprintf(k, sizeof k, "__iptvdel%s", in.id);
     iptv_status(&in, ds, sizeof ds);
     set_act(&s[n++], k, in.name, ds);
+    if (in.channels) {
+      snprintf(k, sizeof k, "__tvSort%s", in.id);
+      set_act(&s[n++], k, T("Organize channels"), in.name);
+      s[n - 1].raw = 1;
+    }
   }
   if (np < IPTV_MAX_LISTS) {
     if (iptv_can_type())
@@ -1045,6 +1050,7 @@ static unsigned usbSeen;
 static int iUsb = 5;
 /* Ranking order: the page of the six criteria (it takes the choices' place, zone 2): OK lifts a row, Up/Down move it,
    OK or Back drops it (saved), Back with none lifted closes it; a tap lifts or drops, the arrows move it */
+static char tvList[9];
 static int ordMode, ordLift = -1, ordIdx[6], ordOpen[6];
 static Opt ordOpts[8];
 static Setting orderPicker;
@@ -1848,6 +1854,7 @@ static void enter(const void *p) {
   } /* (a Stremio account's profile, after its Premium date) */
   snprintf(S.acct, sizeof S.acct, "%s%s%s", email && *email ? email : T("Signed in"), prem[0] ? "  ·  " : "", prem);
   build();
+  *tvList = 0;
   ordMode = 0;
   ordLift = -1;
   S.zone = 0;
@@ -2459,7 +2466,85 @@ static void hl_draw(const Hl *p, float x, float w, float oy) {
 /* ---- the drill-in choice list ---- */
 static Scroller phS[3];
 
+/* Pick a category, then a source and destination. Use the same positions on touch and TV.
+   Read names only while drawing, as a refresh can replace the whole playlist. */
+enum { TV_GROUP_MENU = -2, TV_GROUP_ORDER = -1 };
+static Setting tvPicker;
+static int tvGroup, tvSource;
+static unsigned tvGeneration;
+
+static void tv_title(void) {
+  const char *title = tvGroup == TV_GROUP_MENU ? "Organize channels"
+                      : tvSource > 0             ? "Choose the new position"
+                      : tvGroup == TV_GROUP_ORDER ? "Choose a category to move"
+                                                  : "Choose a channel to move";
+  snprintf(tvPicker.lb, sizeof tvPicker.lb, "%s", title);
+}
+static void tv_page(int group) {
+  tvGroup = group;
+  tvSource = 0;
+  tvGeneration = iptv_generation();
+  tvPicker.nopts = 1 + iptv_order_count(tvList, group < 0 ? -1 : group);
+  tv_title();
+  S.pick = group != TV_GROUP_MENU && tvPicker.nopts > 1 ? 1 : 0;
+  tween_set(&S.pickY, 0);
+  scroller_set(&phS[2], 0);
+  memset(&S.hp, 0, sizeof S.hp);
+#if SB_PRECISE_POINTER_NAV
+  pointerScroll &= ~SCROLL_CHOICES;
+#endif
+}
+static const char *tv_label(int j, char *out, size_t cap) {
+  if (!j)
+    return tvGroup == TV_GROUP_MENU ? T("Reorder categories")
+           : tvSource              ? T("Cancel")
+                                   : T("Reset to default order");
+  const char *name = iptv_order_label(tvList, tvGroup < 0 ? -1 : tvGroup, j - 1);
+  snprintf(out, cap, "%d. %s", j, *name ? name : T("Channels"));
+  return out;
+}
+static int tv_key(int k) {
+  if (tvGeneration != iptv_generation()) {
+    tv_page(TV_GROUP_MENU);
+    return 1;
+  }
+  if (k == K_UP || k == K_DOWN) {
+    int pos = S.pick + (k == K_UP ? -1 : 1);
+    if (pos >= 0 && pos < tvPicker.nopts)
+      S.pick = pos;
+    else
+      nudge_start(&S.nudge, k);
+  } else if (k == K_BACK || k == K_LEFT || (k == K_OK && !S.pick && tvSource)) {
+    if (tvSource) {
+      tvSource = 0;
+      tv_title();
+    } else if (tvGroup != TV_GROUP_MENU)
+      tv_page(TV_GROUP_MENU);
+    else
+      close_pick();
+  } else if (k == K_OK && S.pick >= 0 && S.pick < tvPicker.nopts) {
+    if (tvGroup == TV_GROUP_MENU)
+      tv_page(S.pick - 1);
+    else if (!tvSource && S.pick) {
+      tvSource = S.pick;
+      tv_title();
+    } else {
+      if (!iptv_order_move(tvList, tvGroup, tvSource - 1, S.pick - 1))
+        toast(T("Could not save the order"), 2000, NULL);
+      else {
+        sound_play(SND_TOGGLE);
+        tvGeneration = iptv_generation();
+      }
+      tvSource = 0;
+      tv_title();
+    }
+  }
+  return 1;
+}
+
 static const Setting *pick_setting(void) {
+  if (*tvList)
+    return &tvPicker;
   if (ordMode)
     return &orderPicker;
   const Setting *o = &cats[S.cat].opts[S.idx];
@@ -2649,6 +2734,17 @@ static void open_pick(void) {
   const Setting *o = &cats[S.cat].opts[S.idx];
   if (o == &subsS[0])
     subs_provider_opts();
+  *tvList = 0;
+  if (!strncmp(o->k, "__tvSort", 8)) {
+    snprintf(tvList, sizeof tvList, "%.8s", o->k + 8);
+    if (!iptv_order_count(tvList, -1)) {
+      *tvList = 0;
+      toast(T("Getting its channels…"), 2000, NULL);
+      return;
+    }
+    set_s(&tvPicker, "__tvPicker", "", "", NULL, 0, "");
+    tv_page(TV_GROUP_MENU);
+  }
   ordMode = !strcmp(o->k, "autoBestOrder");
   if (ordMode)
     ord_open();
@@ -2660,7 +2756,7 @@ static void open_pick(void) {
   o = pick_setting();
   const char *cur = cur_val(o);
   S.pick = 0;
-  for (int j = 0; j < o->nopts; j++)
+  for (int j = 0; !*tvList && j < o->nopts; j++)
     if (choice_selected(o, j, cur))
       S.pick = j;
   S.zone = 2;
@@ -2705,6 +2801,8 @@ static int key(int k) {
   if (k == K_UP || k == K_DOWN || k == K_LEFT || k == K_RIGHT)
     pointerScroll = 0;
 #endif
+  if (S.zone == 2 && *tvList)
+    return tv_key(k);
   if (form_touch() && k == K_BACK) {
     if (S.zone == 2) {
       back_from_pick();
@@ -2895,6 +2993,10 @@ static int key(int k) {
       }
       if (!strcmp(op->k, "__coll")) {
         coll_card();
+        return 1;
+      }
+      if (!strncmp(op->k, "__tvSort", 8)) {
+        open_pick();
         return 1;
       }
       if (!strcmp(op->k, "__iptvAdd")) {
@@ -3092,6 +3194,10 @@ static void tick(float dt) {
   tween_tick(&S.optsY, dt);
   tween_tick(&S.pickY, dt);
   tween_tick(&S.pkA, dt);
+  if (*tvList && S.zone != 2 && S.pkA.v < 0.001f)
+    *tvList = 0;
+  if (*tvList && S.zone == 2 && tvGeneration != iptv_generation())
+    tv_page(TV_GROUP_MENU);
   if (ordMode && (S.idx >= cats[S.cat].n || strcmp(cats[S.cat].opts[S.idx].k, "autoBestOrder"))) {
     ord_drop(); /* its row went (the ranking is no longer Custom): save a lifted row, close */
     ordMode = 0;
@@ -4046,11 +4152,12 @@ static void draw_phone(void) {
         y += h;
         continue;
       }
-      int on = choice_selected(o, j, cur), pr = touch_pressed(NULL, ph_pick, j, 0);
+      int on = *tvList ? tvSource && tvSource == j : choice_selected(o, j, cur);
+      int pr = touch_pressed(NULL, ph_pick, j, 0);
       if (pr)
         gfx_rrect(X0 - 8, y, W + 16, h, 10, WHITE_A(18));
       char ob[160];
-      const char *lb = ordMode ? ord_label(j, ob, sizeof ob)
+      const char *lb = *tvList ? tv_label(j, ob, sizeof ob) : ordMode ? ord_label(j, ob, sizeof ob)
                        : !strcmp(o->k, "uiLang")
                            ? (!strcmp(o->opts[j].v, "auto")
                                   ? T1("Auto ({lang})", "lang", i18n_lang_name(i18n_tv_lang()))
@@ -4074,6 +4181,7 @@ static void draw_phone(void) {
   scroller_limits(sc, 0, y + sc->off - top + 24 - (bottom - top));
   ph_head(lv == 0   ? T("Settings")
           : lv == 1 ? T(cats[S.cat].lb)
+          : *tvList ? T(tvPicker.lb)
                     : (cats[S.cat].opts[S.idx].raw ? cats[S.cat].opts[S.idx].lb : T(cats[S.cat].opts[S.idx].lb)),
           lv > 0 || SCR == SCR_SET);
 }
@@ -4272,7 +4380,7 @@ static void draw(void) {
       float d = pt - stag(j + 2), e = d < 0.26f ? ease_apply(EASE_SNAP, d / 0.26f) : 1;
       if (e <= 0.001f)
         continue; /* each opening: they come in from the right, one after another */
-      int f = j == S.pick, on = choice_selected(o, j, cur);
+      int f = j == S.pick, on = *tvList ? tvSource && tvSource == j : choice_selected(o, j, cur);
       float nx = f ? nudge_x(&S.nudge) : 0, ny = f ? nudge_y(&S.nudge) : 0, ex = 18 * (1 - e) * (rtl ? -1 : 1);
       if (S.zone == 2)
 #if SB_PRECISE_POINTER_NAV
@@ -4282,7 +4390,9 @@ static void draw(void) {
 #endif
       gfx_opacity_push(e);
       char ob[160];
-      const char *lb = ordMode ? ord_label(j, ob, sizeof ob) : !strcmp(o->k, "uiLang") ? o->opts[j].lb : T(o->opts[j].lb);
+      const char *lb = *tvList ? tv_label(j, ob, sizeof ob)
+                       : ordMode ? ord_label(j, ob, sizeof ob)
+                       : !strcmp(o->k, "uiLang") ? o->opts[j].lb : T(o->opts[j].lb);
       line(lb, (rtl ? clx + CLW - 24 : clx + 24) + nx + ex, y + ny, 68, 30, on ? 600 : 500,
            f    ? col_alpha(SET_FOCUS_TEXT, 0.7f)
            : on ? SET_CURRENT
