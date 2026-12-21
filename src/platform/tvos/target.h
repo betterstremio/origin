@@ -9,6 +9,7 @@
 #define SB_NATIVE_KEYBOARD 1 /* the system keyboard types every field, not the drawn one */
 #define SB_UIKIT_KEYBOARD 1 /* ... through SDL's UITextField, given each field's text and kind (keyboard_uikit.m) */
 #define SB_NO_SELF_QUIT 1 /* no Exit row; Menu at the top: the Home screen, the app kept (remote_tvos.m) */
+#define SB_NO_SIGALTSTACK 1 /* tvOS has no sigaltstack: no spare stack for a crash report (main.c) */
 #define SB_PKG_KIND "_tvos.ipa"
 #define SB_DL_SUFFIX ".dylib"
 #define SB_HAS_USB 0
