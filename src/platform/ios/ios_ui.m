@@ -8,6 +8,8 @@
 #import <objc/runtime.h>
 
 static atomic_int bright = -1; /* the screen's brightness 0-100, kept for the thread that asks */
+/* (main thread) the brightness the screen had before the app first moved it, and the one the app set; -1: none */
+static CGFloat brightSys = -1, brightSet = -1;
 
 static UIWindow *ui_window(SDL_Window *w) {
   SDL_SysWMinfo i;
@@ -147,9 +149,33 @@ int ios_ui_brightness_set(int pct) {
     pct = 100;
   atomic_store(&bright, pct);
   on_main(^{
-    UIScreen.mainScreen.brightness = pct / 100.0;
+    if (brightSys < 0)
+      brightSys = UIScreen.mainScreen.brightness;
+    brightSet = pct / 100.0;
+    UIScreen.mainScreen.brightness = brightSet;
   });
   return 1;
+}
+/* iOS keeps an app's brightness for the whole phone (Home, the other apps) until it locks: the one it had before is
+   given back when the film closes (forget) or the app goes to the back, and the film's set again when it comes back */
+void ios_ui_brightness_restore(int forget) {
+  on_main(^{
+    if (brightSys >= 0) {
+      UIScreen.mainScreen.brightness = brightSys;
+      atomic_store(&bright, (int)(brightSys * 100 + .5));
+    }
+    if (forget)
+      brightSys = brightSet = -1;
+  });
+}
+void ios_ui_brightness_again(void) {
+  on_main(^{
+    if (brightSet < 0)
+      return;
+    brightSys = UIScreen.mainScreen.brightness; /* (the user may have moved it meanwhile) */
+    UIScreen.mainScreen.brightness = brightSet;
+    atomic_store(&bright, (int)(brightSet * 100 + .5));
+  });
 }
 int ios_ui_volume_get(void) {
   return (int)([AVAudioSession sharedInstance].outputVolume * 100 + .5);
