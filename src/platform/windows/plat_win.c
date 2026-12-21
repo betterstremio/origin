@@ -182,6 +182,17 @@ static int largest_screen_lines(void) {
   return lines > 0 ? lines : GetSystemMetrics(SM_CYSCREEN);
 }
 
+/* the app's window: SDL's class, titled "Origin" or "... — Origin" (main.c names the film in it) */
+static BOOL CALLBACK origin_window(HWND w, LPARAM out) {
+  wchar_t cls[16], t[300] = { 0 };
+  if (!GetClassNameW(w, cls, 16) || wcscmp(cls, L"SDL_app"))
+    return TRUE;
+  int n = GetWindowTextW(w, t, 300);
+  if (wcscmp(t, L"Origin") && (n <= 9 || wcscmp(t + n - 9, L" \x2014 Origin")))
+    return TRUE;
+  *(HWND *)out = w;
+  return FALSE;
+}
 void plat_pre_init(const char *appId) {
   _fmode = _O_BINARY; /* files read and written byte for byte, never with line ends translated */
   SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2); /* (the manifest says so too) */
@@ -252,7 +263,8 @@ void plat_pre_init(const char *appId) {
     mn[63] = 0;
     HANDLE m = CreateMutexW(NULL, TRUE, mn);
     if (m && GetLastError() == ERROR_ALREADY_EXISTS) {
-      HWND o = FindWindowW(L"SDL_app", L"Origin");
+      HWND o = NULL; /* (its title is "Origin", or "<film> — Origin" while one is open) */
+      EnumWindows(origin_window, (LPARAM)&o);
       if (o) {
         ShowWindow(o, IsIconic(o) ? SW_RESTORE : SW_SHOW);
         SetForegroundWindow(o);
