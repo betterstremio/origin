@@ -2152,7 +2152,11 @@ static void speed_landed(int ok, double mbps) {
    early pick: the choice is made when every addon has answered or failed, or at the limits above, from all of
    them, so an addon that is quick never decides for the ones that are slower. */
 #define BEST_EARLY_GRACE 1.5 /* s from the first usable answer to the earliest early pick */
-static unsigned long long skipped[24];
+/* streams that failed: by their address, and by their file as the addon describes it (behaviorHints.filename and
+   videoSize), since some addons (AIOStreams on ElfHosted, #494) seal every answer's links anew, so the file that just
+   failed comes back from the next request under an address never seen */
+#define SKIPPED_MAX 48
+static unsigned long long skipped[SKIPPED_MAX];
 static int nSkipped;
 static unsigned long long url_hash(const char *u) {
   unsigned long long h = 1469598103934665603ull;
@@ -2162,14 +2166,28 @@ static unsigned long long url_hash(const char *u) {
   }
   return h;
 }
-void best_skip(const char *url) {
-  if (url && *url)
-    skipped[nSkipped++ % 24] = url_hash(url);
+static unsigned long long file_key(const Stream *s) { /* 0: the addon does not say which file it is */
+  if (!s->filename[0] || !(s->size > 0))
+    return 0;
+  char k[300];
+  snprintf(k, sizeof k, "%s|%.0f", s->filename, s->size);
+  return url_hash(k) ^ 0x9e3779b97f4a7c15ull;
+}
+static void skip_add(unsigned long long h) {
+  skipped[nSkipped++ % SKIPPED_MAX] = h;
+}
+void best_skip(const Stream *s) {
+  if (!s || !s->url[0])
+    return;
+  skip_add(url_hash(s->url));
+  unsigned long long f = file_key(s);
+  if (f)
+    skip_add(f);
 }
 static int was_skipped(const Stream *s) {
-  unsigned long long h = url_hash(s->url);
-  for (int i = 0; i < nSkipped && i < 24; i++)
-    if (skipped[i] == h)
+  unsigned long long h = url_hash(s->url), f = file_key(s);
+  for (int i = 0; i < nSkipped && i < SKIPPED_MAX; i++)
+    if (skipped[i] == h || (f && skipped[i] == f))
       return 1;
   return 0;
 }
