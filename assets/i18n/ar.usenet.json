@@ -1,0 +1,20 @@
+{
+ "Getting the NZB file…": "جارٍ جلب ملف NZB…",
+ "Connecting to the Usenet server…": "جارٍ الاتصال بخادم Usenet…",
+ "Checking the release…": "جارٍ فحص الإصدار…",
+ "Add your Usenet provider under Settings > Keys to play NZB sources": "أضِف مزوّد Usenet الخاص بك في الإعدادات > المفاتيح لتشغيل مصادر NZB",
+ "Couldn’t get the NZB file": "تعذّر جلب ملف NZB",
+ "The Usenet server refused the sign-in": "رفض خادم Usenet تسجيل الدخول",
+ "Couldn’t reach the Usenet server": "تعذّر الوصول إلى خادم Usenet",
+ "Parts of this release are missing from the Usenet server": "أجزاء من هذا الإصدار مفقودة على خادم Usenet",
+ "This release is compressed or password-protected, so it can’t be streamed": "هذا الإصدار مضغوط أو محمي بكلمة مرور، لذا لا يمكن بثّه",
+ "No video file in this release": "لا يوجد ملف فيديو في هذا الإصدار",
+ "Usenet provider": "مزوّد Usenet",
+ "None. NZB sources from addons play through it. OK to add one": "لا يوجد. تُشغَّل مصادر NZB من الإضافات عبره. اضغط OK لإضافة واحد",
+ "{host}. OK to change it": "{host}. اضغط OK للتغيير",
+ "Remove the Usenet provider": "إزالة مزوّد Usenet",
+ "NZB sources then play only through an addon’s own server": "عندها تُشغَّل مصادر NZB عبر الخادم الخاص بالإضافة فقط",
+ "Enter it as nntps://user:password@server:563/8": "أدخله بالشكل nntps://user:password@server:563/8",
+ "Could not save the Usenet provider": "تعذّر حفظ مزوّد Usenet",
+ "The Usenet provider is gone": "أُزيل مزوّد Usenet"
+}

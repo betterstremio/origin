@@ -7,6 +7,9 @@
 #include <stddef.h>
 /* the local address for url with reqHdrs / respHdrs ("Name: value" lines); 0 when the proxy cannot start (then url) */
 int hproxy_url(const char *url, const char *reqHdrs, const char *respHdrs, char *out, size_t cap);
+/* "http://127.0.0.1:<port>", the proxy started (Usenet streams are served under its /u/: core/usenet.c); 0 when it
+   cannot start. Any thread */
+int hproxy_base(char *out, size_t cap);
 
 /* A file whose only sound the TV can't decode, or whose picture is Dolby Vision profile 7, converted on this device
    (libsbdts: video copied, a profile 7 picture as 8.1, the sound as Dolby Digital or as it is) and served as local HLS:

@@ -20,6 +20,7 @@
 #include "core/best.h"
 #include "core/reltime.h"
 #include "core/upnext.h"
+#include "core/usenet.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -3417,6 +3418,8 @@ static int stream_parse(Stream *o, const cJSON *s, const char *addon) {
         }
       }
     o->p2p = 1;
+  } else if (usenet_from_stream(s, o->url, sizeof o->url, o->usenet, sizeof o->usenet)) {
+    /* an NZB: played through a Usenet server (core/usenet.c) */
   } else if (ext && *ext)
     copy_str(o->ext, sizeof o->ext, ext); /* a web page (or a stremio:// link): another device opens it */
   else
@@ -3548,6 +3551,7 @@ static void stream_from_saved(Stream *out, const cJSON *s) {
   copy_str(out->filename, sizeof out->filename, js_str(s, "filename", ""));
   copy_str(out->hash, sizeof out->hash, js_str(s, "hash", ""));
   out->size = sane_size(js_num(s, "size", 0));
+  copy_str(out->usenet, sizeof out->usenet, js_str(s, "usenet", ""));
 }
 static void stream_to_saved(const Stream *s, cJSON *o) {
   cJSON_AddStringToObject(o, "url", s->url);
@@ -3576,6 +3580,8 @@ static void stream_to_saved(const Stream *s, cJSON *o) {
     cJSON_AddStringToObject(o, "hash", s->hash);
   if (s->size > 0)
     cJSON_AddNumberToObject(o, "size", s->size);
+  if (s->usenet[0])
+    cJSON_AddStringToObject(o, "usenet", s->usenet);
 }
 static unsigned resumeVer;
 unsigned sb_resume_version(void) {

@@ -192,9 +192,10 @@ unsigned lib_version(void); /* bumps on every change: boards rebuild when it mov
 
 /* ---- streams ---- */
 #define STREAMS_MAX_KEPT 960 /* total stream copies kept by a title's streams sheet */
-/* url: what plays ("p2p://<infoHash>/<fileIdx>?tr=..." for P2P streams, "ytid:<id>" for YouTube); ext: an externalUrl
-   (opened on another device, never played); hdrs / rhdrs: proxyHeaders' request and response headers ("Name: value"
-   lines) sent with every request for it; binge: behaviorHints.bingeGroup; size / hash: videoSize / videoHash */
+/* url: what plays ("p2p://<infoHash>/<fileIdx>?tr=..." for P2P streams, "ytid:<id>" for YouTube, "nzb:<address>" for
+   Usenet); ext: an externalUrl (opened on another device, never played); hdrs / rhdrs: proxyHeaders' request and
+   response headers ("Name: value" lines) sent with every request for it; binge: behaviorHints.bingeGroup; size / hash:
+   videoSize / videoHash */
 #define SB_URL_MAX 4096 /* some addons' debrid links run past 2 KB (their whole setup sealed in the address) */
 typedef enum { STREAM_CACHE_UNKNOWN, STREAM_CACHE_READY, STREAM_CACHE_PENDING } StreamCache;
 typedef struct {
@@ -206,6 +207,7 @@ typedef struct {
   unsigned long long addonKey;
   StreamCache cache;
   int debridVerified; /* the addon said so itself (behaviorHints.cached), not a label's guess */
+  char usenet[512]; /* an NZB source ("nzb:<address>"): the addon's servers and file rule (core/usenet.h) */
 } Stream;
 typedef struct {
   char name[96];

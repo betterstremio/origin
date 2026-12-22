@@ -77,6 +77,9 @@ other User-Agents, and a stream request can carry headers that the addon supplie
 - **P2P streams.** Like any BitTorrent app, Origin finds peers through trackers (the addon's own and a list of public
   ones), the DHT and other devices on your local network. Peers and trackers see your IP address and what is being
   downloaded, and Origin uploads pieces to other peers while it plays.
+- **Usenet (NZB) streams.** When you play an NZB source from an addon, Origin downloads the NZB file from the address
+  the addon gave and then the release's posts from your Usenet provider (Settings > Keys), or from the servers the addon
+  named, signing in with that account. The provider sees your IP address and which posts are read. Nothing is uploaded.
 - **Trakt**: only if you add your own Trakt client id. Origin then asks `api.trakt.tv` for ratings and reviews, and
   checks the id once when you save it from your phone. It does not sign in to a Trakt account.
 - **"Play the best stream automatically"**: switching it on measures your connection for about seven seconds, with up to
@@ -97,6 +100,8 @@ other User-Agents, and a stream request can carry headers that the addon supplie
 
 ## On your device
 Settings, sign-in, caches and logs stay on your device. On Windows that is `%LOCALAPPDATA%\io.github.betterstremio.origin`.
+The Usenet provider you add (its address, user name and password) is kept there too, as are the Usenet servers an addon
+named for a stream you played; Origin never writes them to its logs.
 The Windows version also keeps the "Check for updates automatically" choice in the registry
 (`HKEY_CURRENT_USER\Software\io.github.betterstremio.origin`), where the setup can read it.
 When you uninstall Origin on Windows, the uninstaller asks whether to delete that folder and that registry key, and

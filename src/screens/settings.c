@@ -42,6 +42,8 @@
 #include "screens/saver.h"
 #include "screens/phone.h"
 #include "core/tmdb.h"
+#include "core/usenet.h"
+#include "core/nntp.h"
 #include "core/trakt.h"
 #include "screens/revpanel.h"
 #include "core/httpd.h"
@@ -146,7 +148,7 @@ typedef struct {
 static struct {
   const TextField *field;
   Osk keyboard;
-  char draft[96];
+  char draft[320]; /* (a Usenet provider's address, its sign-in in it) */
 } editor;
 
 /* the source types the viewer may play first: REMUX, Blu-ray, WEB, HDTV (the ticked ones are stored in this order) */
@@ -440,7 +442,8 @@ static int ntabs = 5;
 static Setting homeS[1 + HOME_SET_MAX]; /* (Collections on Home, then a choice for each catalogue) */
 static int nhome = 1;
 static Setting langS[2];
-static Setting keyS[7]; /* (collections, TMDB key, remove it, the Nuvio key, Trakt, remove it, streaming server) */
+static Setting keyS[9]; /* (collections, TMDB key, remove it, the Nuvio key, Trakt, remove it, streaming server, the
+                           Usenet provider, remove it) */
 static Setting addonS[MAX_ADDON_ROWS];
 static Setting acctS[1];
 static Setting supS[8];
@@ -831,6 +834,16 @@ static int keys_opts(void) {
   const char *server = store_get("lanStream", "");
   set_act(&keyS[n++], "__lanStream", "Streaming server",
           *server ? server : "Use a Stremio server on your local network for torrents");
+  static char usenetDs[300]; /* the provider's host, never its sign-in */
+  char host[160];
+  int un = usenet_provider_label(host, sizeof host);
+  if (un)
+    snprintf(usenetDs, sizeof usenetDs, "%s", T1("{host}. OK to change it", "host", host));
+  set_act(&keyS[n++], "__usenet", "Usenet provider",
+          un ? usenetDs : "None. NZB sources from addons play through it. OK to add one");
+  if (un)
+    set_act(&keyS[n++], "__usenetOff", "Remove the Usenet provider",
+            "NZB sources then play only through an addon\xe2\x80\x99s own server");
   return n;
 }
 static void recs_rows_again(void) {
@@ -2442,10 +2455,43 @@ static int apply_server(const char *draft) {
   return 1;
 }
 
+/* the Usenet provider as one address, the form addons use: "nntps://user:password@host:563/8". Opened with the saved
+   one less its password, which a Save keeps when the server and user stay the same; the password is never drawn */
+static int apply_usenet(const char *draft) {
+  if (!*draft) {
+    store_remove(USENET_STORE_KEY);
+    relang();
+    return 1;
+  }
+  NntpServer sv, old;
+  if (!nntp_server_parse(draft, &sv)) {
+    toast(T("Enter it as nntps://user:password@server:563/8"), 4000, NULL);
+    return 0;
+  }
+  if (!sv.pass[0] && nntp_server_parse(store_get(USENET_STORE_KEY, ""), &old) && !strcasecmp(old.host, sv.host) &&
+      !strcmp(old.user, sv.user))
+    snprintf(sv.pass, sizeof sv.pass, "%s", old.pass);
+  char v[1024];
+  nntp_server_format(&sv, v, sizeof v);
+  memset(&sv, 0, sizeof sv);
+  memset(&old, 0, sizeof old);
+  cJSON *value = cJSON_CreateString(v);
+  memset(v, 0, sizeof v);
+  if (!value || !store_set_node(USENET_STORE_KEY, value)) {
+    toast(T("Could not save the Usenet provider"), 4000, NULL);
+    return 0;
+  }
+  relang();
+  return 1;
+}
 static const TextField languageField = { searchLanguages, "Language name or code", "Search", KB_SEARCH, 1,
                                          apply_language_query };
 static const TextField serverField = { "Server IP (clear for local)", "192.168.1.10:11470", "Save", KB_TEXT, 0,
                                        apply_server };
+/* (the address's form as the hint, never a real one) */
+static const TextField usenetField = {
+  "Usenet provider", "nntps://user:password@news.example.com:563/8", "Save", KB_TEXT, 0, apply_usenet
+};
 
 static int apply_party(const char *draft) {
   partyapp_join(draft, partyapp_result, NULL);
@@ -2492,6 +2538,40 @@ static void editor_close(int apply) {
     osk_close(&editor.keyboard);
 }
 
+static void usenet_open_editor(void) {
+  NntpServer sv;
+  char v[400] = "";
+  if (nntp_server_parse(store_get(USENET_STORE_KEY, ""), &sv)) {
+    sv.pass[0] = 0;
+    nntp_server_format(&sv, v, sizeof v);
+    memset(&sv, 0, sizeof sv);
+  }
+  editor_open(&usenetField, v);
+}
+/* the draft as drawn: a typed password shown as dots */
+static const char *draft_shown(void) {
+  static char o[sizeof editor.draft * 3];
+  const char *d = editor.draft, *u = strstr(d, "://");
+  u = u ? u + 3 : d;
+  const char *at = NULL;
+  for (const char *p = u; *p && *p != '/'; p++)
+    if (*p == '@')
+      at = p;
+  const char *c = strchr(u, ':'), *e = at ? at : d + strlen(d);
+  if (editor.field != &usenetField || !c || c > e)
+    return d;
+  if (!at && strspn(c + 1, "0123456789/") == strlen(c + 1))
+    return d; /* (no '@' yet and digits after the colon: the port) */
+  size_t k = (size_t)(c + 1 - d);
+  memcpy(o, d, k);
+  for (const char *p = c + 1; p < e && k + 4 < sizeof o; p++)
+    if (((unsigned char)*p & 0xc0) != 0x80) {
+      memcpy(o + k, "\xe2\x80\xa2", 3);
+      k += 3;
+    }
+  snprintf(o + k, sizeof o - k, "%s", e);
+  return o;
+}
 static void leave(void) {
   ord_drop(); /* a lifted row is saved on every way out */
   ordMode = 0;
@@ -2747,6 +2827,16 @@ static int key(int k) {
     if (op->action) {
       if (!strcmp(op->k, "__lanStream")) {
         editor_open(&serverField, store_get("lanStream", ""));
+        return 1;
+      }
+      if (!strcmp(op->k, "__usenet")) {
+        usenet_open_editor();
+        return 1;
+      }
+      if (!strcmp(op->k, "__usenetOff")) {
+        store_remove(USENET_STORE_KEY);
+        relang();
+        toast(T("The Usenet provider is gone"), 2000, NULL);
         return 1;
       }
       if (!strcmp(op->k, "__coll")) {
@@ -3912,7 +4002,7 @@ static void draw_text_editor(void) {
   gfx_rect(0, 0, SB_W, SB_H, PAGE);
   line(T(editor.field->title), x, y, 56, phone ? 22 : 38, 700, SET_CURRENT, 0, width, ALIGN_LEFT);
   gfx_rrect(x, y + 62, width, 56, 12, WHITE_A(26));
-  line(editor.draft[0] ? editor.draft : T(editor.field->placeholder), x + 16, y + 62, 56, phone ? 17 : 26,
+  line(editor.draft[0] ? draft_shown() : T(editor.field->placeholder), x + 16, y + 62, 56, phone ? 17 : 26,
        500, editor.draft[0] ? SET_CURRENT : SET_VALUE, 0, width - 32, ALIGN_LEFT);
   if (phone) {
     line(T("Cancel"), x, y + 130, 48, 17, 600, SET_CURRENT, 0, width / 2, ALIGN_LEFT);
