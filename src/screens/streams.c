@@ -82,6 +82,7 @@ static struct {
   Nudge nudge;
   FPill pill;
   float itemH[MAXITEMS], itemY[MAXITEMS], headY[MAXITEMS];
+  unsigned char hintLow[MAXITEMS]; /* the details hint has no room beside the name: it has a line of its own (#497) */
   int laid;
   double nwAt[MAXITEMS];
   double enterAt; /* the rows rise in one after another from here (opening, a new filter) */
@@ -983,6 +984,14 @@ static const char *row_desc(int i) {
 static float head_h(void) {
   return 26 + text_line_height(24) + 10;
 }
+/* the best and resume rows' details hint: its words, and its width as key_hint draws it (the remote's OK first) */
+static const char *hint_label(void) {
+  return T(SB_WINDOWED ? "Right-click for details" : "Hold for details");
+}
+static float hint_w(void) {
+  return text_width(hint_label(), 22, 600, 0) + (SB_WINDOWED ? 0 : 38 + 10);
+}
+#define HINT_LH 44.0f /* the hint's own line under the row's words, when it can't sit beside the name */
 static void layout(void) {
   if (S.laid)
     return;
@@ -1005,8 +1014,11 @@ static void layout(void) {
     float cacheW = stream_cache_icon(S.items[i]) ? CACHE_ICO + 12 : 0;
     int nl = text_wrap_count(nm, LW - 48 - (ico ? ICO + 10 : 0) - cacheW, 2, NM_PX, 600, 0.2f),
         dl = ds[0] ? text_wrap_count(ds, LW - 48, DS_MAX, DS_PX, 400, 0) : 0;
+    /* a long name (a language whose words for "Best fit for this TV" are long: #497) left no room on its line for the
+       hint at the row's other end: the hint goes on a line of its own under the words */
+    S.hintLow[i] = ico && (nl > 1 || (ICO + 10) + text_width(nm, NM_PX, 600, 0.2f) + 24 + hint_w() > LW - 48 - cacheW);
     S.itemY[i] = y;
-    S.itemH[i] = 18 + nl * NM_LH + 8 + dl * DS_LH + 20;
+    S.itemH[i] = 18 + nl * NM_LH + 8 + dl * DS_LH + 20 + (S.hintLow[i] ? HINT_LH : 0);
     y += S.itemH[i] + 8;
   }
 }
@@ -1437,9 +1449,11 @@ a name line and two lines of words in the waiting look), fading down the list */
       ha = ha < 0 ? 0 : ha > 1 ? 1 : ha; /* resting on it 3 s: how to see all of it, faint */
       if (S.holding || S.info)
         ha = 0;
+      float hc = S.hintLow[i] ? 0 : cacheW; /* (beside the name: clear of the cache mark too) */
+      float hy = S.hintLow[i] ? iy + ih - 20 - HINT_LH / 2 + ny : iy + 18 + ny + NM_LH / 2; /* by the name, or under */
       if (ha > 0)
-        key_hint(rtl ? x0 + 24 + nx : x0 + LW - 24 + nx, iy + 18 + ny + NM_LH / 2, SB_WINDOWED ? K_NONE : K_OK,
-                 T(SB_WINDOWED ? "Right-click for details" : "Hold for details"), col_alpha(ACC_FG, 0.8f * ha),
+        key_hint(rtl ? x0 + 24 + hc + nx : x0 + LW - 24 - hc + nx, hy, SB_WINDOWED ? K_NONE : K_OK, hint_label(),
+                 col_alpha(ACC_FG, 0.8f * ha),
                  !rtl); /* the remote's OK, then what holding it does (a desktop: the words alone) */
       float hk = S.holding ? app_hold_k(S.holdAt) : 0;
       if (hk > 0)
