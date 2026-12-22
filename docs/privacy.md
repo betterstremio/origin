@@ -81,6 +81,12 @@ other User-Agents, and a stream request can carry headers that the addon supplie
   checks the id once when you save it from your phone. It does not sign in to a Trakt account.
 - **"Play the best stream automatically"**: switching it on measures your connection for about seven seconds, with up to
   three downloads at a time from Cloudflare (`speed.cloudflare.com`); one that finishes early can be followed by another. Switching it off and on again measures again.
+- **Discord status** is off by default. When you turn on Settings > Playback > "Show what you watch on Discord" on a
+  Mac or a PC, Origin tells the Discord app running on the same computer, over its local connection, the name of the
+  film, series or channel that plays, the episode's number and title, the poster's address and where you are in it
+  (or that it is paused). Discord then shows that on your profile to the people who can see your status, and fetches
+  the poster through its own servers. Nothing is sent while a trailer plays, and the status goes when the film ends or
+  you turn the switch off. Origin sends nothing when Discord is not running.
 - **Share logs**: only when you choose it. Origin removes sign-in details from the logs (and any crash report kept on
   the device), encrypts them so only the maintainers and contributors listed in `src/core/logkeys.inc` can read them (see
   [Sharing logs](sharing-logs.md)), uploads them to `api.telegra.ph` (or to `paste.rs`
@@ -108,5 +114,5 @@ Microsoft depends on your Windows settings.
 What those services do with a request is up to them: [TMDB](https://www.themoviedb.org/privacy-policy),
 [Stremio](https://www.stremio.com/privacy), [Trakt](https://trakt.tv/privacy),
 [GitHub](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement),
-[Cloudflare](https://www.cloudflare.com/privacypolicy/),
+[Cloudflare](https://www.cloudflare.com/privacypolicy/), [Discord](https://discord.com/privacy),
 [Wikimedia](https://foundation.wikimedia.org/wiki/Policy:Privacy_policy). Your addons have their own.

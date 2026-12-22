@@ -66,6 +66,13 @@ int player_paused(void);
 int player_resting(void);
 /* what the window's title names while a film is open ("Show · S1:E3", or the film's name); 0 with none open */
 int player_window_title(char *out, int cap);
+/* what is open, for a status shown outside the app (core/discord.c): 0 with nothing open */
+typedef struct {
+  char name[256], epTitle[256], poster[512]; /* the film's, the series' or the channel's name; the poster's address */
+  int season, episode; /* an episode: episode > 0 (season -1: none); a film: 0 */
+  int channel, trailer; /* a live TV channel (no end); a trailer */
+} PlayerNow;
+int player_now(PlayerNow *out);
 /* cast: the next play's subtitles as sent (n 0: none), a play at a moment (pos 0: where it was left), the phone's
    commands (1 pause, 2 resume, 3 seek to pos, 4 stop) and the state it is told (0 idle, 1 loading, 2 playing, 3 paused,
    4 ended, 5 error) */

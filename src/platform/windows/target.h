@@ -5,6 +5,7 @@
 #define SB_GAMEPAD 1
 #define SB_NOWPLAYING \
   1 /* the system media controls, as Apple's Now Playing (platform/apple/nowplaying.h, smtc_win.c) */
+#define SB_DISCORD 1 /* what plays, as a Discord status when switched on (core/discord.h) */
 #define SB_PKG_KIND "_windows_setup.exe"
 #define SB_DL_SUFFIX ".dll"
 #define SB_HAS_USB 0
