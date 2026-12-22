@@ -953,6 +953,10 @@ static const char *fail_reason(void) {
     return T(form_touch() ? "The device couldn’t open the video" : "The TV couldn’t open the video");
   return T("Playback error");
 }
+/* a live channel playing: a "tv" one, or a "channel" played as itself (not one of a YouTube-like channel's videos) */
+static int live_channel(void) {
+  return sb_live_play(P.type, P.id, P.vid);
+}
 
 #if SB_WEBOS
 static void pl_load_resume(const char *u);
@@ -969,7 +973,7 @@ static int native_remote_source(void) {
    address from the start, with no wait for the TV's player to give up on it first. Not live channels, trailers or HLS */
 static int own_connection_first(const char *url) {
   return !strcmp(store_get("ownConnectionFirst", "false"), "true") && !strncmp(url, "http", 4) &&
-         !strstr(url, "://127.0.0.1:") && !strstr(url, ".m3u8") && strcmp(P.type, "other") && strcmp(P.type, "tv");
+         !strstr(url, "://127.0.0.1:") && !strstr(url, ".m3u8") && strcmp(P.type, "other") && !live_channel();
 }
 static int own_connection_retry(const char *why) {
   if (P.viaApp || P.pictured || P.isTrailer || P.isHls || P.dts.conv || P.r81.on || !native_remote_source() ||
@@ -1100,7 +1104,7 @@ static int clip_suspect(void) {
 }
 static void save_progress(int push) {
   double d = dur();
-  if (!P.id[0] || P.isTrailer || !strcmp(P.type, "tv") || d <= 0 || getenv("SB_PLAY_NOSAVE"))
+  if (!P.id[0] || P.isTrailer || live_channel() || d <= 0 || getenv("SB_PLAY_NOSAVE"))
     return; /* (SB_PLAY_NOSAVE: development plays leave the library alone) */
   if (P.loadAt > 0)
     return; /* the place asked isn't confirmed yet: the saved one stays */
@@ -1118,7 +1122,7 @@ static void save_progress(int push) {
   P.lastSave = now_();
 }
 static void mark_watched(void) {
-  if (P.isTrailer || P.marked || !strcmp(P.type, "tv") || getenv("SB_PLAY_NOSAVE") || clip_suspect())
+  if (P.isTrailer || P.marked || live_channel() || getenv("SB_PLAY_NOSAVE") || clip_suspect())
     return;
   P.marked = 1;
   Item it = lib_item();
@@ -6226,15 +6230,16 @@ void player_key(int k, int down) {
     ss_exit();
     return;
   } /* the key that wakes the screensaver does nothing else */
-  if ((k == K_CH_UP || k == K_CH_DOWN) && !strcmp(P.type, "tv") && !P.closing) {
+  if ((k == K_CH_UP || k == K_CH_DOWN) && live_channel() && !P.closing) {
     /* Channel + / -: the next or previous channel of the row it was picked from, its best source, as a TV zaps (also
        while this one loads or has failed) */
     Item it;
     if (board_channel_step(P.id, k == K_CH_UP ? 1 : -1, &it)) {
-      char id[sizeof it.id];
+      char id[sizeof it.id], type[sizeof it.type];
       snprintf(id, sizeof id, "%s", it.id);
+      snprintf(type, sizeof type, "%s", it.type);
       fprintf(stderr, "[player] channel %s: %s\n", k == K_CH_UP ? "up" : "down", id);
-      player_choose_best("tv", id, id);
+      player_choose_best(type, id, id);
     }
     return;
   }
@@ -6835,14 +6840,14 @@ static void start_video(void) {
   P.isTrailer = !strcmp(P.type, "other");
   P.isHls = strstr(P.url, ".m3u8") != NULL;
   P.liveCh = 0;
-  if (SB_WEBOS && !strcmp(P.type, "tv") && !P.isHls) {
+  if (SB_WEBOS && live_channel() && !P.isHls) {
     /* A live channel is an endless stream, not a file: its address often has no ".m3u8" (a transport stream, an
        address that redirects), and it then went down the file path: the sound conversion, a Matroska reader and the
        size probe, each with buffers sized for a film, on a TV with 1 GB or less. Read as the live stream it is */
     P.isHls = 1;
     P.liveCh = 1;
   }
-  if (SB_WEBOS && !strcmp(P.type, "tv")) {
+  if (SB_WEBOS && live_channel()) {
     int rss, swp;
     plat_mem_self(&rss, &swp);
     if (!store_flush()) {
@@ -7443,7 +7448,7 @@ static void on_next_source(const Stream *s, const BestRate *r, void *ud) {
     snprintf(lb, sizeof lb, "%s  \xc2\xb7  %s", s->addon, sum);
   fprintf(stderr, "[player] next source: %s\n", lb);
   toast(lb, 4000, NULL);
-  double at = P.live && P.pictured && !clip_suspect() && strcmp(P.type, "tv") ? video_time() : 0;
+  double at = P.live && P.pictured && !clip_suspect() && !live_channel() ? video_time() : 0;
   Stream c = *s;
   autoPick = 1;
   autoTries = autoFromStart = 0;
@@ -8353,7 +8358,7 @@ static void vol_draw(void);
 static const char *preview_block(void) {
   if (P.isTrailer)
     return "trailer";
-  if (P.liveCh || !strcmp(P.type, "tv"))
+  if (P.liveCh || live_channel())
     return "live TV";
   if (P.isHls)
     return "HLS";
@@ -8589,7 +8594,7 @@ void player_tick(float dt) {
   }
   if (P.dts.deferUntil)
     dts_defer_tick();
-  if (SB_WEBOS && P.started && !strcmp(P.type, "tv") && now_() - P.memLogAt >= 5) {
+  if (SB_WEBOS && P.started && live_channel() && now_() - P.memLogAt >= 5) {
     /* a live channel that takes the TV down leaves its last lines in the log: how the memory went until then */
     int rss, swp;
     P.memLogAt = now_();
