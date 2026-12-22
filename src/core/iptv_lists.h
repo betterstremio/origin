@@ -7,6 +7,7 @@
 #define SB_IPTV_LISTS_H
 #include "cJSON.h"
 #include "core/stremio.h"
+#include "core/iptv_guide.h"
 
 #define IPTV_MAX_LISTS 3 /* each can hold 20 000 channels, kept in memory once it is used */
 #define IPTV_NAME_MAX 64
@@ -40,6 +41,7 @@ unsigned iptv_phone_generation(void); /* bumps when a playlist came in from the 
    playlists themselves, changed: the Live TV tab's rows are made again */
 unsigned iptv_tick(int busy);
 unsigned iptv_generation(void);
+unsigned iptv_clock_generation(void); /* the part of it that is the minute moving on (what is on may have changed) */
 
 /* Display positions, zero based. Group -1 edits categories. Move to a final position,
    or pass -1 for both positions to restore the provider order for this row. */
@@ -60,6 +62,9 @@ int iptv_allowed(const char *channelId);
 unsigned iptv_position_revision(void);
 int iptv_programme(const char *id, int group, int pos, int offset, char *out, size_t cap);
 int iptv_guide_set(const char *id, const char *url);
+/* a channel's shows from its playlist's guide that end after from, in order (the Live TV list and its guide); 0 when
+   the playlist has no guide or none for it. The titles point into the guide: copy them before the next frame */
+int iptv_channel_shows(const char *channelId, time_t from, IptvShow *out, int max);
 
 /* ---- Live TV ---- */
 /* the rows of the Live TV tab for the playlists: want is the tab's choice of source ("" all, "iptv:<id>" one playlist;

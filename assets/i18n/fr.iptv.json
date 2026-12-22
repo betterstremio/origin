@@ -44,5 +44,7 @@
   "The TV keeps up to 3 playlists. Remove one in Settings first.": "La TV garde jusqu’à 3 playlists. Supprimez-en une dans les Paramètres d’abord.",
   "Playlist": "Playlist",
   "Channels": "Chaînes",
-  "Shown when an addon offers a Live TV catalogue, or you add a playlist": "Affiché quand une extension propose un catalogue de TV en direct, ou que vous ajoutez une playlist"
+  "Shown when an addon offers a Live TV catalogue, or you add a playlist": "Affiché quand une extension propose un catalogue de TV en direct, ou que vous ajoutez une playlist",
+  "Programme guide": "Guide des programmes",
+  "No guide for this channel": "Aucun programme pour cette chaîne"
 }

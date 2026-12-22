@@ -8,3 +8,10 @@ void iptv_guide_free(IptvGuide *guide);
 /* Upcoming shows, including one in progress, in local time. */
 int iptv_schedule(const IptvGuide *guide, const char *id, time_t now, char *out, size_t cap, int limit);
 int iptv_show_at(const IptvGuide *guide, const char *id, time_t now, int pos, char *out, size_t cap);
+/* The shows of a channel that end after from, in order, at most max. The titles point into the guide: copy them before
+   it is read again or freed. */
+typedef struct {
+  const char *title;
+  time_t start, stop;
+} IptvShow;
+int iptv_guide_shows(const IptvGuide *guide, const char *id, time_t from, IptvShow *out, int max);

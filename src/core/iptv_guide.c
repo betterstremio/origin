@@ -144,13 +144,8 @@ fail:
   iptv_guide_free(g);
   return NULL;
 }
-static int format_shows(const IptvGuide *g, const char *id, time_t now, char *out, size_t cap, int skip, int limit) {
-  if (!cap)
-    return 0;
-  *out = 0;
-  if (!g || !id || !*id)
-    return 0;
-  int lo = 0, hi = g->n, count = 0;
+static int first_show(const IptvGuide *g, const char *id) {
+  int lo = 0, hi = g->n;
   while (lo < hi) {
     int mid = (lo + hi) / 2;
     if (strcmp(g->shows[mid].id, id) < 0)
@@ -158,6 +153,24 @@ static int format_shows(const IptvGuide *g, const char *id, time_t now, char *ou
     else
       hi = mid;
   }
+  return lo;
+}
+int iptv_guide_shows(const IptvGuide *g, const char *id, time_t from, IptvShow *out, int max) {
+  int n = 0;
+  if (!g || !id || !*id)
+    return 0;
+  for (int i = first_show(g, id); i < g->n && n < max && !strcmp(id, g->shows[i].id); i++)
+    if (g->shows[i].stop > from)
+      out[n++] = (IptvShow){ g->shows[i].title, g->shows[i].start, g->shows[i].stop };
+  return n;
+}
+static int format_shows(const IptvGuide *g, const char *id, time_t now, char *out, size_t cap, int skip, int limit) {
+  if (!cap)
+    return 0;
+  *out = 0;
+  if (!g || !id || !*id)
+    return 0;
+  int lo = first_show(g, id), count = 0;
   for (; lo < g->n && count < limit; lo++) {
     const Show *s = &g->shows[lo];
     if (strcmp(id, s->id))

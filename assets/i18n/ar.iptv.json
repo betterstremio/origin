@@ -44,5 +44,7 @@
   "The TV keeps up to 3 playlists. Remove one in Settings first.": "يحتفظ التلفاز بما يصل إلى 3 قوائم تشغيل. أزل واحدة من الإعدادات أولًا.",
   "Playlist": "قائمة تشغيل",
   "Channels": "القنوات",
-  "Shown when an addon offers a Live TV catalogue, or you add a playlist": "يظهر عندما تقدّم إضافة كتالوج بث مباشر أو عندما تضيف قائمة تشغيل"
+  "Shown when an addon offers a Live TV catalogue, or you add a playlist": "يظهر عندما تقدّم إضافة كتالوج بث مباشر أو عندما تضيف قائمة تشغيل",
+  "Programme guide": "دليل البرامج",
+  "No guide for this channel": "لا يوجد دليل برامج لهذه القناة"
 }

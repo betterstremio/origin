@@ -44,5 +44,7 @@
   "The TV keeps up to 3 playlists. Remove one in Settings first.": "TV en fazla 3 oynatma listesi tutar. Önce Ayarlar’dan birini kaldır.",
   "Playlist": "Oynatma listesi",
   "Channels": "Kanallar",
-  "Shown when an addon offers a Live TV catalogue, or you add a playlist": "Bir eklenti canlı TV kataloğu sunduğunda ya da bir oynatma listesi eklediğinde gösterilir"
+  "Shown when an addon offers a Live TV catalogue, or you add a playlist": "Bir eklenti canlı TV kataloğu sunduğunda ya da bir oynatma listesi eklediğinde gösterilir",
+  "Programme guide": "Yayın akışı",
+  "No guide for this channel": "Bu kanal için yayın akışı yok"
 }

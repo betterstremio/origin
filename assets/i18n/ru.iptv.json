@@ -44,5 +44,7 @@
   "The TV keeps up to 3 playlists. Remove one in Settings first.": "ТВ хранит до 3 плейлистов. Сначала удалите один в настройках.",
   "Playlist": "Плейлист",
   "Channels": "Каналы",
-  "Shown when an addon offers a Live TV catalogue, or you add a playlist": "Показывается, когда аддон предлагает каталог прямого эфира или вы добавили плейлист"
+  "Shown when an addon offers a Live TV catalogue, or you add a playlist": "Показывается, когда аддон предлагает каталог прямого эфира или вы добавили плейлист",
+  "Programme guide": "Телепрограмма",
+  "No guide for this channel": "Нет программы для этого канала"
 }

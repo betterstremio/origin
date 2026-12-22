@@ -44,5 +44,7 @@
   "The TV keeps up to 3 playlists. Remove one in Settings first.": "De tv bewaart maximaal 3 afspeellijsten. Verwijder eerst een in Instellingen.",
   "Playlist": "Afspeellijst",
   "Channels": "Zenders",
-  "Shown when an addon offers a Live TV catalogue, or you add a playlist": "Zichtbaar als een add-on een live-tv-catalogus biedt, of je een afspeellijst toevoegt"
+  "Shown when an addon offers a Live TV catalogue, or you add a playlist": "Zichtbaar als een add-on een live-tv-catalogus biedt, of je een afspeellijst toevoegt",
+  "Programme guide": "Programmagids",
+  "No guide for this channel": "Geen gids voor deze zender"
 }

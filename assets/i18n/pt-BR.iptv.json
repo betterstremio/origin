@@ -32,5 +32,7 @@
   "Server, as host:port": "Servidor, como host:porta",
   "Added. You can close this page.": "Adicionada. Você pode fechar esta página.",
   "The TV keeps up to 3 playlists. Remove one in Settings first.": "A TV guarda até 3 listas. Remova uma em Configurações primeiro.",
-  "Shown when an addon offers a Live TV catalogue, or you add a playlist": "Mostrada quando um complemento oferece um catálogo de TV ao vivo, ou você adiciona uma lista"
+  "Shown when an addon offers a Live TV catalogue, or you add a playlist": "Mostrada quando um complemento oferece um catálogo de TV ao vivo, ou você adiciona uma lista",
+  "Programme guide": "Guia de programação",
+  "No guide for this channel": "Sem programação para este canal"
 }

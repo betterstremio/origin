@@ -430,6 +430,13 @@ int main(void) {
         strstr(schedule, "Arts & culture") < strstr(schedule, "Sport"));
   CHECK(!iptv_schedule(guide, "xyz", sample, schedule, sizeof schedule, 3));
   CHECK(iptv_schedule(guide, "abc", sample + 3600, schedule, sizeof schedule, 3) == 1);
+  IptvShow shows[4];
+  CHECK(iptv_guide_shows(guide, "abc", sample, shows, 4) == 2);
+  CHECK(!strcmp(shows[0].title, "Arts & culture") && shows[0].start == sample - 1800 && shows[0].stop == sample + 1800);
+  CHECK(!strcmp(shows[1].title, "Sport") && shows[1].start == shows[0].stop && shows[1].stop == sample + 5400);
+  CHECK(iptv_guide_shows(guide, "abc", sample, shows, 1) == 1);
+  CHECK(iptv_guide_shows(guide, "abc", sample + 1800, shows, 4) == 1 && !strcmp(shows[0].title, "Sport"));
+  CHECK(!iptv_guide_shows(guide, "ab", sample, shows, 4) && !iptv_guide_shows(NULL, "abc", sample, shows, 4));
   iptv_guide_free(guide);
   CHECK(!iptv_guide_read((const unsigned char *)xml, 60, sample));
   CHECK(!iptv_guide_set(LID, "file:///test.xml"));
@@ -447,8 +454,12 @@ int main(void) {
   CHECK(iptv_item(LID, 0, 0, &channel) && strstr(channel.description, "Local news"));
   CHECK(iptv_programme(LID, 0, 0, 0, schedule, sizeof schedule) && strstr(schedule, "Local news"));
   CHECK(!iptv_programme(LID, 0, 0, 1, schedule, sizeof schedule));
+  CHECK(iptv_channel_shows(channel.id, now, shows, 4) == 1 && !strcmp(shows[0].title, "Local news") &&
+        shows[0].start == start && shows[0].stop == end);
+  CHECK(!iptv_channel_shows(channel.id, end, shows, 4) && !iptv_channel_shows("iptv:00000000:x", now, shows, 4));
   CHECK(iptv_guide_set(LID, ""));
   CHECK(iptv_item(LID, 0, 0, &channel) && !strstr(channel.description, "Local news"));
+  CHECK(!iptv_channel_shows(channel.id, now, shows, 4));
 
   /* an Xtream login becomes its M3U address */
   CHECK(iptv_add_xtream("", "", "me", "pw") == 0 && iptv_add_xtream("", "tv.example", "", "pw") == 0);

@@ -167,6 +167,8 @@ From 3.0.0 the app id is `io.github.betterstremio.origin`. Origin and Stremio Or
 
 For a programme guide, choose Add XMLTV guide and enter a plain XMLTV URL. On the built-in TV keyboard, the ?123 key shows the symbols a link needs (/ ? = & % and more). The guide matches XMLTV channel IDs to M3U `tvg-id` values. Open a channel's Programme guide for start times in local time over the next day. The reader accepts up to 16 MiB of XML with programme titles and full start and stop times, including numeric UTC offsets. Clear the link to disconnect it.
 
+On a TV or a computer the Live TV tab is a channel list, as in IPTV apps: the categories on the left, the channels of the chosen one in the middle with their logo, what is on now with its progress and what comes next, and the focused channel's details on the right. Right (or the Programme guide button) opens a guide of the channels in view over the next two and a half hours; Left and Right move between shows, Up and Down between channels, OK plays the channel and Back returns to the list. What is on comes from the playlist's XMLTV guide, or from an addon's channel details when they list its programmes. Phones keep their rows.
+
 Lock playlist with PIN protects the whole playlist on this device. Choose a 4–8 digit PIN and confirm it. Unlock playlist in Keys restores access until you choose Lock again or restart Origin. Hidden channels remain accessible from the editor. Use the playlist lock for parental control.
 
 

@@ -42,7 +42,7 @@ typedef struct {
 } PL;
 static PL lists[IPTV_MAX_LISTS];
 static int nlists, inited;
-static unsigned gen, metaRev = 1, positionRev;
+static unsigned gen, metaRev = 1, positionRev, clockGen;
 unsigned iptv_position_revision(void) {
   return positionRev;
 }
@@ -618,6 +618,14 @@ int iptv_programme(const char *id, int group, int pos, int offset, char *out, si
     return 0;
   return iptv_show_at(L->guide, iptv_tvg_id(&L->data, row[pos]), time(NULL), offset, out, cap);
 }
+int iptv_channel_shows(const char *channelId, time_t from, IptvShow *out, int max) {
+  char lid[IPTV_LIST_ID_LEN + 1];
+  PL *L = iptv_id_list(channelId, lid) ? find(lid) : NULL;
+  if (!L || !L->guide || locked(L) || !L->loaded)
+    return 0;
+  int i = iptv_find(&L->data, channelId);
+  return i < 0 ? 0 : iptv_guide_shows(L->guide, iptv_tvg_id(&L->data, i), from, out, max);
+}
 int iptv_item(const char *id, int group, int pos, Item *out) {
   PL *L = find(id);
   int n;
@@ -1001,6 +1009,7 @@ unsigned iptv_tick(int busy) {
       if (lists[i].guide && minute != now / 60) {
         minute = now / 60;
         gen++;
+        clockGen++;
         metaRev++;
       }
     }
@@ -1015,6 +1024,9 @@ unsigned iptv_tick(int busy) {
 }
 unsigned iptv_generation(void) {
   return gen;
+}
+unsigned iptv_clock_generation(void) {
+  return clockGen;
 }
 
 /* ---- Live TV ---- */
