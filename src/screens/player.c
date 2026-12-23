@@ -1691,12 +1691,29 @@ static int wait_for_embedded_sub(int settled) {
     P.embWaitAt = until;
   return 1;
 }
+static void audio_lang_now(char *out, size_t cap);
+/* "Forced subtitles": when nothing else was found (or Subtitles is Off), the file's forced track in the language of the
+   sound playing. 1 when it decides: that track on, or the file's list still to come */
+static int auto_forced_sub(void) {
+  if (strcmp(store_get("subsForced", "true"), "true"))
+    return 0;
+  char audio[32];
+  audio_lang_now(audio, sizeof audio);
+  const VidTrack *track = find_forced_sub(P.emb, P.nEmb, audio);
+  if (!track)
+    return *audio && wait_for_embedded_sub(P.embKnown);
+  fprintf(stderr, "[subs] auto: forced/%s, the sound's language\n", track->lang);
+  set_emb_sub(track->idx, SUB_AUTO_PICKED);
+  return 1;
+}
 static void auto_sub(void) {
   if (!P.subAutoReady || P.subMode == SUB_MANUAL || P.subMode == SUB_AUTO_PICKED || P.isTrailer)
     return;
   const char *want = want_sub();
-  if (!*want)
+  if (!*want) {
+    auto_forced_sub();
     return;
+  }
   /* "Subtitles in the file first": the file's own track in the language wins over any add-on */
   int fileFirst = !strcmp(store_get("subsFileFirst", "false"), "true");
   if (fileFirst) {
@@ -1743,6 +1760,8 @@ static void auto_sub(void) {
     if ((P.adxLoading && !P.adxRetryAt) || (P.extLoading && !P.extRetryAt))
       return;
   }
+  if (P.subMode == SUB_SEARCH && !P.adxRetryAt && !P.extRetryAt) /* (a list asked again may still have the language) */
+    auto_forced_sub();
 }
 /* a trailer's captions (IMDb's or YouTube's): handed over with the trailer, read when the CC button turns them on */
 static TrailerSub trSubs[TRAILER_MAX_SUBS], trNext[TRAILER_MAX_SUBS];
@@ -2374,6 +2393,8 @@ static void set_audio(int i, int fileOrd) {
     video_play();
   }
   P.infoKey[0] = 0;
+  if (P.subMode == SUB_SEARCH)
+    auto_sub(); /* (Forced subtitles: the sound's language is known now) */
 }
 static int aud_kind(const char *codec) { /* the platform's "dts" and Matroska's "A_DTS" */
   char c[32];
@@ -2571,6 +2592,17 @@ static int audio_file_current(const AudioTracks *a) {
     if (a->map[i] >= 0 && a->native[a->map[i]].idx == sel)
       return i;
   return -1;
+}
+/* the language of the sound playing (the one about to be chosen, before it is), "" when not known */
+static void audio_lang_now(char *out, size_t cap) {
+  AudioTracks a;
+  audio_read(&a);
+  int f = audio_file_current(&a), sel = audio_native_current();
+  const char *lang = f >= 0 && f < a.nFile ? a.file[f].lang : "";
+  for (int i = 0; !*lang && i < a.nNative; i++)
+    if (a.native[i].idx == sel)
+      lang = a.native[i].lang;
+  snprintf(out, cap, "%s", lang);
 }
 static void aud_format(const char *codec, int channels, char *out, size_t cap) {
   char c[32], ch[16] = "";
