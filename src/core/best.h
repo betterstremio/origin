@@ -212,6 +212,10 @@ void best_audio_of(const char *label, char *out, size_t cap);
    from the list"). Returns a token for best_choose_cancel. */
 typedef void (*BestStatusCb)(const char *text, void *ud);
 typedef void (*BestDoneCb)(const Stream *s, const BestRate *r, void *ud);
+/* Next source: a stream the viewer passed over, left out of the choices for that video (vid) only, until
+   best_pass_clear() or another video is passed; never counted as failed (unlike best_skip) */
+void best_pass(const char *vid, const Stream *s);
+void best_pass_clear(void);
 void best_set_langs(const char *audio,
                     const char *subs); /* the user's languages: streams in them first, ones naming only others last */
 /* durMin: the title's own running time, 0 when unknown (45 min an episode, 110 a film stand in, and no early pick) */
