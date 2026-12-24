@@ -332,7 +332,14 @@ typedef struct {
   char u[1024];
   float d, hh, ww, vw;
   uint32_t sw;
+  unsigned mlg; /* the i18n_gen() hh, ww and vw were measured at (a language or a Text size since: measured again) */
 } TItem; /* hh, ww, vw: measured on first draw (items are made fresh, zeroed) */
+static void ti_meas(TItem *it) {
+  if (it->mlg != i18n_gen()) {
+    it->mlg = i18n_gen();
+    it->hh = it->ww = it->vw = 0;
+  }
+}
 typedef struct {
   char title[64], vl[32];
   TItem *items;
@@ -8670,14 +8677,16 @@ void player_tick(float dt) {
   }
   {
     static float lw, lh;
-    if (P.open && (SB_W != lw || SB_H != lh)) {
+    static unsigned lg;
+    if (P.open && (SB_W != lw || SB_H != lh || lg != i18n_gen())) {
       lw = SB_W;
       lh = SB_H;
+      lg = i18n_gen();
       build_btns();
       if (form_touch())
         player_touch_cancel();
     }
-  } /* the canvas changed (a phone turning for the film): the buttons placed again */
+  } /* the canvas or the Text size changed (a phone turning for the film): the buttons placed again */
   hand_tick(dt);
   subs_pump(); /* subtitle files and lists, fetched on their own threads */
   if (P.open)
@@ -9101,9 +9110,10 @@ typedef struct {
   unsigned lg;
 } TMemo;
 static int tm_same(TMemo *m, const char *s, int px, int wt, float tr) {
-  if (m->px == px && m->wt == wt && m->tr == tr && !strcmp(m->s, s))
-    return 1;
+  if (m->px == px && m->wt == wt && m->tr == tr && m->lg == i18n_gen() && !strcmp(m->s, s))
+    return 1; /* (i18n_gen: a new language or Text size measures again) */
   snprintf(m->s, sizeof m->s, "%s", s);
+  m->lg = i18n_gen();
   m->px = px;
   m->wt = wt;
   m->tr = tr;
@@ -9809,7 +9819,9 @@ static void draw_osd(void) {
   }
   if (P.vig.v > 0.001f)
     gfx_alpha_tex(vigTex, 0, 0, W, H, BLACK_A((int)(255 * P.vig.v)));
+  text_zoom_hold(1); /* (subtitles keep their own size, whatever the Text size) */
   draw_subs();
+  text_zoom_hold(0);
   /* buffering: a quarter of the ring turning */
   if (P.bufA.v > 0.001f) {
     gfx_opacity_push(P.bufA.v);
@@ -10364,6 +10376,7 @@ static float fill_ease(double t) {
 }
 /* ---- the tray: sized by what it shows (never more than 60 % of the width), glass, over the buttons' side ---- */
 static float item_w(TItem *it, int ak) {
+  ti_meas(it);
   if (it->ww > 0)
     return it->ww; /* measured on the first frame it shows */
   if (it->k == 0)
@@ -10394,6 +10407,7 @@ static const char *playing_tag(float *nw) {
   return now;
 }
 static float item_h(TItem *it) {
+  ti_meas(it);
   if (it->k == 0)
     return 36 + text_line_height(24);
   if (it->k == 3)
@@ -10481,6 +10495,7 @@ static void draw_card(TItem *it, float x, float y, float w, float h, int f) {
   }
   float right = x + w - 26;
   if (it->vl[0]) {
+    ti_meas(it);
     if (it->vw <= 0)
       it->vw = text_width(it->vl, 22, 700, 0);
     float vw = it->vw;
@@ -10662,6 +10677,7 @@ static void draw_srcs(float ix, float top, float W) {
     src_ask(ask[j]); /* (after the drawing: an answer can come at once and lay the list out again) */
 }
 static float col_item_h(TItem *it) {
+  ti_meas(it);
   if (it->tool && it->sub[0]) {
     if (it->hh <= 0)
       it->hh = 24 + 23 * 1.25f + 2 + 26 * text_wrap_count(it->sub, 6 + 232 - 18 - 24, 2, 21, 600, 0);
@@ -10967,6 +10983,7 @@ static void draw_tray(void) {
           right -= 26 + 10;
         }
         if (it->vl[0]) {
+          ti_meas(it);
           if (it->vw <= 0)
             it->vw = text_width(it->vl, 22, 700, 0);
           float vw = it->vw;

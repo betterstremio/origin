@@ -119,7 +119,12 @@ static const Opt CWC[] = { { "wide", "Wide cards" }, { "poster", "Vertical poste
 static const Opt TVOL[] = { { "0", "Muted" }, { "10", "10%" }, { "20", "20%" },  { "30", "30%" },
                             { "40", "40%" },  { "50", "50%" }, { "60", "60%" },  { "70", "70%" },
                             { "80", "80%" },  { "90", "90%" }, { "100", "100%" } };
-static const Opt UISC[] = { { "100", "100%" }, { "90", "90%" }, { "80", "80%" }, { "70", "70%" } };
+#if SB_WINDOWED
+static const Opt UISC[] = { { "125", "125%" }, { "110", "110%" }, { "100", "100%" },
+                            { "90", "90%" },   { "80", "80%" },   { "70", "70%" } };
+#else
+static const Opt UITV[] = { { "100", "100%" }, { "110", "110%" }, { "125", "125%" } }; /* a TV: Text size */
+#endif
 /* a TV that cuts the edges off (overscan): how far in from each side the app is drawn */
 static const Opt FITO[] = { { "0", "Off" }, { "1", "1%" }, { "2", "2%" }, { "3", "3%" }, { "4", "4%" }, { "5", "5%" } };
 static const Opt SVOL[] = { { "10", "10%" }, { "20", "20%" }, { "30", "30%" }, { "40", "40%" }, { "50", "50%" },
@@ -438,7 +443,7 @@ static Setting prefBase[PB_N], prefS[PB_N], autoBase[AB_N], autoS[AB_N];
 static Setting playBase[20], playS[21]; /* (and the Trailer row) */
 static Setting subsS[16];
 static Setting audS[5];
-static Setting lookS[8];
+static Setting lookS[10]; /* (6 everywhere, a TV's Screensaver, Text size and Screen fit: 9) */
 static Setting tabS[6]; /* (the Live TV addon's choice comes after the five switches, with two addons or more) */
 static int ntabs = 5;
 #define HOME_SET_MAX 64 /* the catalogues Home can list (core/stremio.c HOME_MAX) */
@@ -1597,7 +1602,8 @@ static void build(void) {
         STYPEO, sizeof STYPEO / sizeof *STYPEO, "both");
   set_s(&prefBase[PB_ONLY], "streamOnly", "Sources in these languages only",
         "Tick the languages to list and play. Sources that name no language, or are multi-audio, stay", ONLYO, 1, "all");
-  /* Appearance, row by row: Screensaver only where there is one (a TV), Interface size only on a desktop */
+  /* Appearance, row by row: Screensaver only where there is one (a TV), Interface size on a desktop, Text size on a
+     TV (a phone follows the system's text size) */
   int nlook = 0;
   set_s(&lookS[nlook++], "accent", "Accent colour", "Dynamic: the colours of the title you open", ACCENT_OPTS, 20,
         "logo");
@@ -1616,7 +1622,11 @@ static void build(void) {
     set_s(&lookS[nlook++], "ssDelay", "Screensaver",
           "After a while without a key, the titles of the moment fill the screen", SS_OPTS, 5, "5");
 #if SB_WINDOWED
-  set_s(&lookS[nlook++], "uiScale", "Interface size", "Smaller fits more on the screen", UISC, 4, "100");
+  set_s(&lookS[nlook++], "uiScale", "Interface size", "Smaller fits more on the screen, larger is easier to read", UISC,
+        6, "100");
+#else
+  if (!form_touch())
+    set_s(&lookS[nlook++], "uiScale", "Text size", "Larger is easier to read from across the room", UITV, 3, "100");
 #endif
 #if SB_SCREEN_FIT
   if (!form_touch())
@@ -1951,6 +1961,44 @@ void settings_reload_language(const char *lang) {
     S.enterAt = app_now() - 10;
   }
 }
+/* Interface size (#44) and a TV's Text size: below 100 % a desktop's canvas grows by 1/z (everything smaller, more
+   room); above it running text grows (ui/text.c) and the page keeps its layout */
+void settings_ui_size_apply(int pct) {
+  if (pct < 50 || pct > 150)
+    pct = 100;
+#if SB_ADAPTIVE_LAYOUT
+  gfx_set_ui_zoom(pct < 100 ? pct / 100.0f : 1); /* the canvas again, as a window resize does */
+  img_set_draw_scale(gfx_scale());
+  form_safe_refresh();
+#endif
+  text_set_zoom(pct > 100 ? pct / 100.0f : 1);
+  text_gc();
+  i18n_bump_gen(); /* the screens' own measurements (kept per language generation) are made again */
+  board_invalidate(); /* Home and Library laid out again at the new size */
+  topnav_relayout(); /* the tabs' words measured again */
+}
+#if SB_WINDOWED
+/* Command (a Mac) or Control (a PC) with + and -: Interface size a step larger or smaller; with 0, as designed */
+void settings_ui_size_step(int dir) {
+  int n = sizeof UISC / sizeof *UISC, cur = atoi(store_get("uiScale", "100")), at = -1, to = -1;
+  for (int i = 0; i < n; i++)
+    if (atoi(UISC[i].v) == cur)
+      at = i;
+  for (int i = 0; i < n; i++)
+    if (!strcmp(UISC[i].v, "100"))
+      to = i;
+  if (dir && at >= 0) /* (the list runs from the largest down) */
+    to = dir > 0 ? (at > 0 ? at - 1 : at) : (at < n - 1 ? at + 1 : at);
+  if (to == at)
+    return;
+  store_set("uiScale", UISC[to].v);
+  S.dirty = 1;
+  settings_ui_size_apply(atoi(UISC[to].v));
+  char msg[96];
+  snprintf(msg, sizeof msg, "%s %s", T("Interface size"), UISC[to].lb);
+  toast(msg, 1500, NULL);
+}
+#endif
 /* Screen fit: the drawing comes in at once, and the pictures are made again at their new size */
 static void screen_fit_set(const char *v) {
   if (form_touch())
@@ -1975,13 +2023,8 @@ int settings_apply_pref(const char *k, const char *v) {
   }
   store_set(k, v);
   S.dirty = 1;
-#if SB_WINDOWED
-  if (!strcmp(k, "uiScale")) {
-    gfx_set_ui_zoom(atoi(v) / 100.0f); /* the canvas again, as a window resize does */
-    img_set_draw_scale(gfx_scale());
-    form_safe_refresh();
-  }
-#endif
+  if (!strcmp(k, "uiScale"))
+    settings_ui_size_apply(atoi(v));
   if (!strcmp(k, "screenFit"))
     screen_fit_set(v);
   tabs_changed(k);
@@ -2177,13 +2220,8 @@ static void set_val(Setting *o, const char *v, int dir) {
     board_live_changed(); /* the Live TV tab's rows again, from the addon chosen */
   if (!strcmp(o->k, "bingeWatch"))
     store_set("enableNextVideo", v);
-#if SB_WINDOWED
-  if (!strcmp(o->k, "uiScale")) {
-    gfx_set_ui_zoom(atoi(v) / 100.0f);
-    img_set_draw_scale(gfx_scale());
-    form_safe_refresh();
-  }
-#endif
+  if (!strcmp(o->k, "uiScale"))
+    settings_ui_size_apply(atoi(v));
   if (!strcmp(o->k, "screenFit"))
     screen_fit_set(v);
   if (!strcmp(o->k, "accent"))
@@ -3295,12 +3333,11 @@ static float about_hd(void) {
 } /* the head: icon and words, centred */
 static float about_h(void) {
   static float h;
-  static unsigned ser = ~0u;
-  static const char *lang;
-  if (ser == update_serial() && lang == i18n_lang())
-    return h; /* measured once per change, not per frame */
+  static unsigned ser = ~0u, lg;
+  if (ser == update_serial() && lg == i18n_gen())
+    return h; /* measured once per change (the notes, the language, the Text size), not per frame */
   ser = update_serial();
-  lang = i18n_lang();
+  lg = i18n_gen();
   int n = update_note_count();
   h = 28 + about_hd() + 28;
   if (n) {
@@ -4051,9 +4088,11 @@ static void draw(void) {
     if (c->prev) {
       if (!strcmp(c->prev, "about"))
         preview_about(clx, y, CLW);
-      else if (!strcmp(c->prev, "subs"))
+      else if (!strcmp(c->prev, "subs")) {
+        text_zoom_hold(1); /* (as the player draws them) */
         preview_subs(clx, y, CLW, 210);
-      else if (!strcmp(c->prev, "keys"))
+        text_zoom_hold(0);
+      } else if (!strcmp(c->prev, "keys"))
         preview_keys(clx, y, CLW, KEYS_H);
       else
         preview_look(clx, y, CLW, cur_val(&lookS[0]));

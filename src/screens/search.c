@@ -1426,7 +1426,11 @@ static void draw(void) {
   if (S.nsug) {
     float cx = 0, xs[6], ws[6];
     static char sw[6][128];
-    static float swW[6]; /* each suggestion measured once */
+    static float swW[6]; /* each suggestion measured once (per Text size and language) */
+    static unsigned swG;
+    if (swG != i18n_gen())
+      memset(sw, 0, sizeof sw);
+    swG = i18n_gen();
     for (int i = 0; i < S.nsug; i++) {
       if (strcmp(sw[i], S.sug[i])) {
         snprintf(sw[i], sizeof sw[i], "%s", S.sug[i]);

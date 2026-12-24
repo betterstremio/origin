@@ -899,10 +899,15 @@ int main(int argc, char **argv) {
 #if SB_SETUP_PREFS
   plat_setup_prefs_load(); /* Windows: the setup's "Check for updates automatically" box, before the first request */
 #endif
+  { /* Interface size (a desktop) or Text size (a TV), before the first layout; a phone follows the system's */
+    int ui = form_touch() ? 100 : atoi(store_get("uiScale", "100"));
 #if SB_WINDOWED
-  gfx_set_ui_zoom(atoi(store_get("uiScale", "100")) / 100.0f); /* Interface size, before the first layout */
+    gfx_set_ui_zoom(ui < 100 ? ui / 100.0f : 1);
 #endif
-  gfx_set_screen_fit(atoi(store_get("screenFit", "0")) / 100.0f); /* Screen fit (a TV), before the first layout */
+    text_set_zoom(ui > 100 ? ui / 100.0f : 1);
+  }
+  if (!form_touch())
+    gfx_set_screen_fit(atoi(store_get("screenFit", "0")) / 100.0f); /* Screen fit (a TV), before the first layout */
   int memMb = plat_mem_total_mb();
   int w, h;
   Uint32 flags;
@@ -1215,6 +1220,23 @@ int main(int argc, char **argv) {
             app_menu_key();
           continue;
         } /* the menu key, Shift+F10: the card's menu */
+        {
+          SDL_Keycode ks = e.key.keysym.sym;
+          int zk = ks == SDLK_EQUALS || ks == SDLK_PLUS || ks == SDLK_KP_PLUS ? 1
+                   : ks == SDLK_MINUS || ks == SDLK_KP_MINUS                  ? -1
+                   : ks == SDLK_0 || ks == SDLK_KP_0                          ? 0
+                                                                              : 2;
+#if SB_MAC_UI
+          int accel = (e.key.keysym.mod & KMOD_GUI) && !(e.key.keysym.mod & (KMOD_CTRL | KMOD_ALT));
+#else
+          int accel = (e.key.keysym.mod & KMOD_CTRL) && !(e.key.keysym.mod & (KMOD_GUI | KMOD_ALT));
+#endif
+          if (accel && zk != 2) {
+            if (e.type == SDL_KEYDOWN)
+              settings_ui_size_step(zk);
+            continue;
+          } /* Command (a Mac) or Control (a PC) with + - 0: Interface size, as a browser zooms */
+        }
 #endif
 #if SB_PRECISE_POINTER_NAV
         if (SCR == SCR_LOGIN && !app_overlay && e.key.keysym.sym == SDLK_TAB) {
