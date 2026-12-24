@@ -1,5 +1,7 @@
 ; Origin's Windows installer (NSIS 3): for the current user, no administrator prompt, into %LOCALAPPDATA%\Programs\Origin.
 ; Built by packaging/windows/pack.sh:  makensis -DVERSION=x.y.z -DSRC=<staged folder> -DMANIFEST=<root file list> -DROOT_FILES=<generated include> -DICON=<.ico> -DOUT=<setup.exe>
+; A signed build runs it twice, as the uninstaller must be signed before it is packed: -DUNINST_OUT=<file> copies the
+; uninstaller out, then -DUNINST_REF=<that file> -DUNINST_SIGNED=<its signed copy> packs the signed one.
 ; The app's updater runs it as  setup.exe /S /RELAUNCH : silent, and Origin opens again when it is done.
 ; Shown, it has a Privacy page with "Check for updates automatically", ticked as the app has it (HKCU\Software\<APPID>
 ; AutoUpdateCheck, which the app writes when Settings > About changes it), else on. Only when the box was changed, or
@@ -18,6 +20,12 @@ SetCompressor /SOLID lzma
 !include "nsDialogs.nsh"
 !include "LogicLib.nsh"
 !include "${ROOT_FILES}"
+!ifdef UNINST_OUT
+  !uninstfinalize 'cp "%1" "${UNINST_OUT}"' = 0
+!endif
+!ifdef UNINST_SIGNED ; only if the uninstaller made now is the one that was sent to be signed
+  !uninstfinalize 'cmp "%1" "${UNINST_REF}" && cp "${UNINST_SIGNED}" "%1"' = 0
+!endif
 
 Name "${NAME}"
 OutFile "${OUT}"

@@ -348,6 +348,46 @@ public class MainActivity extends SDLActivity {
         try { Intent i = new Intent(Intent.ACTION_VIEW, u); i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); a.startActivity(i); return true; }
         catch (Exception e) { Log.w(TAG, "open " + url, e); return false; }
     }
+    /* Settings > Playback > Player "Another app" (#507): the stream to a video player the user picks each time, with
+       its name and the place to begin at in the extras those players read (MX Player, Just Player and Nova "title" and
+       "position", Vimu "forcename" and "startfrom"), asked to hand back where it stopped (onActivityResult). false
+       when no other app here plays videos (the manifest's <queries> lets them be seen) */
+    static final int EXTERNAL_PLAY = 0x5b07;
+    static native void nativeExternalDone(long posMs, long durMs, boolean ended);
+    public static boolean uiPlayExternal(String url, String title, int posMs) {
+        final MainActivity a = self; if (a == null || url == null) return false;
+        final Intent i = new Intent(Intent.ACTION_VIEW);
+        i.setDataAndType(android.net.Uri.parse(url), "video/*");
+        boolean other = false;
+        for (android.content.pm.ResolveInfo r : a.getPackageManager().queryIntentActivities(i, 0))
+            if (r.activityInfo != null && r.priority >= 0 && !a.getPackageName().equals(r.activityInfo.packageName)) other = true;   // (below 0: Android TV's own "no app can do this")
+        if (!other) return false;
+        if (title != null && !title.isEmpty()) { i.putExtra("title", title); i.putExtra("forcename", title); }
+        if (posMs > 0) { i.putExtra("position", posMs); i.putExtra("startfrom", posMs); }
+        i.putExtra("return_result", true);
+        a.runOnUiThread(() -> {
+            try { a.startActivityForResult(Intent.createChooser(i, null), EXTERNAL_PLAY); }
+            catch (Exception e) { Log.w(TAG, "external player", e); nativeExternalDone(-1, -1, false); }
+        });
+        return true;
+    }
+    /* how the other player ended: MX Player and Just Player say "position", "duration" and "end_by", VLC "extra_position"
+       and "extra_duration" (milliseconds, an int or a long); a player that says nothing hands back no place */
+    @Override protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
+        if (req != EXTERNAL_PLAY) return;
+        long pos = -1, dur = -1; Object end = null;
+        try {
+            Bundle b = data != null ? data.getExtras() : null;
+            pos = millis(b, "position", millis(b, "extra_position", -1)); dur = millis(b, "duration", millis(b, "extra_duration", -1));
+            end = extra(b, "end_by");
+        } catch (RuntimeException e) { Log.w(TAG, "external player's answer", e); }   // (an extra of a class only that app has)
+        Log.i(TAG, "external player done (" + res + "): " + pos + " of " + dur + " ms, " + end);
+        try { nativeExternalDone(pos, dur, "playback_completion".equals(end)); } catch (UnsatisfiedLinkError e) { /* the native library is not loaded */ }
+    }
+    @SuppressWarnings("deprecation")
+    static Object extra(Bundle b, String k) { return b != null ? b.get(k) : null; }
+    static long millis(Bundle b, String k, long d) { Object o = extra(b, k); return o instanceof Number ? ((Number) o).longValue() : d; }
     /* SDL's onDestroy waits for the C main() to return (its store is saved by then) but leaves the process alive, and
        the next launch would run main() again over the last run's C globals ("quitting" still set: the app closed on its
        first frame, issue #1). So the process ends here, and every launch starts a fresh one. */
