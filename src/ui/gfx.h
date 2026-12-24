@@ -35,9 +35,14 @@ static inline float gfx_touch_dp(void) {
 #endif
 #if SB_SCREEN_FIT
 void gfx_set_screen_fit(float k); /* a TV that cuts its edges off: everything drawn k of the screen in from each side */
+/* a layout rectangle as the video plane, which spans the whole screen, must get it */
+void gfx_layout_to_panel(float *x, float *y, float *w, float *h);
 #else
 static inline void gfx_set_screen_fit(float k) {
   (void)k;
+}
+static inline void gfx_layout_to_panel(float *x, float *y, float *w, float *h) {
+  (void)x, (void)y, (void)w, (void)h;
 }
 #endif
 

@@ -216,8 +216,9 @@ static int lastW, lastH;
 #if SB_SCREEN_FIT
 /* Settings > Appearance > Screen fit, for a TV that cuts the picture's edges off (overscan): the viewport comes in by
    that share of the screen on each side, so the whole layout shrinks into it; the pointer follows (gfx_viewport). The
-   TV's own video plane under it does not change. A phone's layouts never take it */
-static float fitIn;
+   TV's own video plane under it does not change: the film still fills the screen, and the card's trailer, the one
+   video placed in a layout rectangle, goes through gfx_layout_to_panel. A phone's layouts never take it */
+static float fitIn, fitKx = 1, fitKy = 1; /* the fitted viewport's size over the whole one's */
 void gfx_set_screen_fit(float k) {
   if (!(k >= 0 && k <= 0.1f))
     k = 0;
@@ -299,9 +300,13 @@ void gfx_resize(int w, int h) {
 #else
   if (fitIn > 0) {
 #endif
-    int fw = vw - 2 * (int)(vw * fitIn + 0.5f);
-    vh = (int)((long)vh * fw / vw); /* (the same shape) */
+    int fw = vw - 2 * (int)(vw * fitIn + 0.5f), fh = (int)((long)vh * fw / vw); /* (the same shape) */
+    fitKx = (float)fw / vw;
+    fitKy = (float)fh / vh;
     vw = fw;
+    vh = fh;
+  } else {
+    fitKx = fitKy = 1;
   }
 #endif
   vpX = (w - vw) / 2;
@@ -341,6 +346,17 @@ void gfx_viewport(int *x, int *y, int *w, int *h) {
 float gfx_scale(void) {
   return scl;
 }
+#if SB_SCREEN_FIT
+/* a rectangle for the TV's video plane, which spans the whole screen: the layout rectangle where the fitted viewport
+   draws it (the viewport is the whole one shrunk about its centre). With Screen fit Off it is the same rectangle */
+void gfx_layout_to_panel(float *x, float *y, float *w, float *h) {
+  float cx = SB_W / 2, cy = SB_H / 2;
+  *x = cx + (*x - cx) * fitKx;
+  *y = cy + (*y - cy) * fitKy;
+  *w *= fitKx;
+  *h *= fitKy;
+}
+#endif
 int gfx_draw_calls(void) {
   return drawCalls;
 }
