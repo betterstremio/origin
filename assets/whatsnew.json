@@ -1,25 +1,25 @@
 {
-  "version": "3.3.11",
+  "version": "3.3.12",
   "items": [
     {
       "icon": "wn_people",
-      "title": "New: Watch Together",
-      "text": "Watch in step with friends who use Nuvio. Turn it on in Settings > Account, then start a party from the player or join one with a code."
+      "title": "Profiles keep their data",
+      "text": "Switching profiles no longer loses a library, add-ons or a sign-in when the storage is full or a file is damaged."
+    },
+    {
+      "icon": "wn_cast",
+      "title": "Media controls on Android",
+      "text": "Headphones, Bluetooth remotes and Google Assistant can play, pause and seek the film."
     },
     {
       "icon": "wn_new",
-      "title": "Next source",
-      "text": "Wrong stream? Next source in the player tries the next best one and keeps your place."
-    },
-    {
-      "icon": "wn_subs",
-      "title": "Your audio and subtitles stick",
-      "text": "A series remembers the audio and subtitles you picked and starts its next episodes with them."
+      "title": "A fuller keyboard on LG TVs",
+      "text": "The on-screen keyboard has a page of symbols, for passwords, and one with your language's letters."
     },
     {
       "icon": "wn_best",
-      "title": "Your own Home",
-      "text": "Pick the rows Home shows, the list that fills the top, and a row for My List, in Settings."
+      "title": "A clock like yours",
+      "text": "The clock shows 12 hours where your TV or your region does."
     }
   ],
   "support": {
