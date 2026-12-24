@@ -1,11 +1,13 @@
-/* An on-screen keyboard for typing on the TV (the sign-in fields): the same keys as Search, with
-   symbols for addresses and a shift. Drawn under a field; the remote's arrows move the ring. */
+/* An on-screen keyboard for typing on the TV (the sign-in fields): the same keys as Search, with symbols for
+   addresses and a shift, then a page of the app language's letters and one of symbols. Drawn under a field; the
+   remote's arrows move the ring. */
 #ifndef SB_OSK_H
 #define SB_OSK_H
 #include "core/anim.h"
 #include "core/app.h"
 typedef struct {
   int r, c, shift, open;
+  int page; /* the letters, the app language's own, or the symbols (osk.c) */
   Tween a;
   Tween fx, fy, fw;
   int shown;
