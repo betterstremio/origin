@@ -361,7 +361,7 @@ public class MainActivity extends SDLActivity {
         final String sc = u.getScheme();
         if (!"https".equals(sc) && !"http".equals(sc) && !"stremio".equals(sc)) { Log.w(TAG, "open: scheme refused"); return false; }
         try { Intent i = new Intent(Intent.ACTION_VIEW, u); i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); a.startActivity(i); return true; }
-        catch (Exception e) { Log.w(TAG, "open " + url, e); return false; }
+        catch (Exception e) { Log.w(TAG, "open " + u.getHost() + ": " + e.getClass().getSimpleName()); return false; }
     }
     /* Settings > Playback > Player "Another app" (#507): the stream to a video player the user picks each time, with
        its name and the place to begin at in the extras those players read (MX Player, Just Player and Nova "title" and
@@ -382,7 +382,7 @@ public class MainActivity extends SDLActivity {
         i.putExtra("return_result", true);
         a.runOnUiThread(() -> {
             try { a.startActivityForResult(Intent.createChooser(i, null), EXTERNAL_PLAY); }
-            catch (Exception e) { Log.w(TAG, "external player", e); nativeExternalDone(-1, -1, false); }
+            catch (Exception e) { Log.w(TAG, "external player: " + e.getClass().getSimpleName()); nativeExternalDone(-1, -1, false); }
         });
         return true;
     }

@@ -21,6 +21,8 @@
 #include "core/bgtrailer.h"
 #include "core/store.h"
 #include "core/lanstream.h"
+#include "core/iptv.h"
+#include "core/iptv_lists.h"
 #include "core/video.h"
 #include "core/json.h"
 #include "core/addons.h"
@@ -161,7 +163,7 @@ typedef struct {
 static struct {
   const TextField *field;
   Osk keyboard;
-  char draft[96];
+  char draft[IPTV_URL_MAX + 1]; /* (a playlist link is long) */
 } editor;
 
 /* the source types the viewer may play first: REMUX, Blu-ray, WEB, HDTV (the ticked ones are stored in this order) */
@@ -482,7 +484,9 @@ static int ntabs = 5;
 static Setting homeS[1 + HOME_SET_MAX]; /* (Collections on Home, then a choice for each catalogue) */
 static int nhome = 1;
 static Setting langS[2];
-static Setting keyS[7]; /* (collections, TMDB key, remove it, the Nuvio key, Trakt, remove it, streaming server) */
+/* (collections, TMDB key, remove it, the Nuvio key, Trakt, remove it, streaming server; then the Live TV playlists, and
+   the rows that add one, fetch them again) */
+static Setting keyS[7 + 2 * IPTV_MAX_LISTS + 4];
 static Setting addonS[MAX_ADDON_ROWS];
 static Setting acctS[1];
 static Setting supS[8];
@@ -602,11 +606,18 @@ static void live_addon_opts(void) {
     liveOpts[k + 1] = (Opt){ liveIds[k], liveNames[k] };
     k++;
   }
+  IptvInfo pl;
+  for (int i = 0; k < ADDONS_MAX && iptv_info(i, &pl); i++) { /* the playlists added for Live TV are sources too */
+    snprintf(liveIds[k], sizeof liveIds[k], "iptv:%s", pl.id);
+    snprintf(liveNames[k], sizeof liveNames[k], "%s", pl.name);
+    liveOpts[k + 1] = (Opt){ liveIds[k], liveNames[k] };
+    k++;
+  }
   ntabs = 5;
   if (k < 2)
     return;
-  set_s(&tabS[5], "liveAddon", "Live TV addon", "Which addon's channels the Live TV tab shows, with all its categories",
-        liveOpts, k + 1, "");
+  set_s(&tabS[5], "liveAddon", "Live TV addon",
+        "Which addon's or playlist's channels the Live TV tab shows, with all its categories", liveOpts, k + 1, "");
   ntabs = 6;
 }
 static int cat_of(const Setting *opts);
@@ -832,6 +843,57 @@ static int recs_opts(void) {
   return n;
 }
 static void recs_rows_again(void);
+/* Live TV playlists (core/iptv_lists.c): a row for each (OK removes it), and the rows that add one or fetch them again.
+   An address typed here needs a keyboard with a slash: a TV's drawn keys have none, so it comes from the phone there */
+static int iptv_can_type(void) {
+  return osk_system() || plat_text_input();
+}
+static void iptv_status(const IptvInfo *in, char *out, size_t cap) {
+  const char *st = in->refreshing                 ? T("Updating\xe2\x80\xa6")
+                   : in->state == IPTV_NO_ANSWER  ? T("Could not reach it")
+                   : in->state == IPTV_NOT_A_LIST ? T("That link is not a playlist")
+                   : in->state == IPTV_NEW        ? T("Getting its channels\xe2\x80\xa6")
+                                                  : "";
+  char n[192] = "", num[16];
+  if (in->channels > 0) {
+    snprintf(num, sizeof num, "%d", in->channels);
+    snprintf(n, sizeof n, "%s", T1("Channels: {n}", "n", num));
+    if (in->truncated) /* (over 16 MiB or 20,000 channels: the first ones are kept) */
+      snprintf(n + strlen(n), sizeof n - strlen(n), ". %s", T("Too large: only the first channels are kept"));
+  }
+  snprintf(out, cap, "%s%s%s%s%s", n, n[0] && st[0] ? ". " : "", st, n[0] || st[0] ? ". " : "", T("OK to remove it"));
+}
+static int iptv_opts(Setting *s) {
+  int n = 0, np = iptv_count();
+  IptvInfo in;
+  for (int i = 0; i < np && iptv_info(i, &in); i++) {
+    char k[48], ds[320];
+    if (in.locked) {
+      snprintf(k, sizeof k, "__tvUnlock%s", in.id);
+      set_act(&s[n++], k, T("Unlock playlist"), in.name);
+      s[n - 1].raw = 1;
+      continue;
+    }
+    snprintf(k, sizeof k, "__iptvdel%s", in.id);
+    iptv_status(&in, ds, sizeof ds);
+    set_act(&s[n++], k, in.name, ds);
+    if (in.channels) {
+      snprintf(k, sizeof k, "__tvSort%s", in.id);
+      set_act(&s[n++], k, T("Organize channels"), in.name);
+      s[n - 1].raw = 1;
+    }
+  }
+  if (np < IPTV_MAX_LISTS) {
+    if (iptv_can_type())
+      set_act(&s[n++], "__iptvAdd", "Add a playlist link", "An M3U link, typed here");
+    set_act(&s[n++], "__iptvPhone", "Add a playlist from your phone",
+            "Paste an M3U link or type an Xtream login on your phone");
+    set_act(&s[n++], "__iptvXt", "Add an Xtream login", "Server, username and password, typed here");
+  }
+  if (np)
+    set_act(&s[n++], "__iptvNow", "Refresh playlists now", "Get every playlist again");
+  return n;
+}
 static int keys_opts(void) {
   int n = 0;
   tmdbOn = tmdb_has_key();
@@ -875,7 +937,7 @@ static int keys_opts(void) {
   const char *server = store_get("lanStream", "");
   set_act(&keyS[n++], "__lanStream", "Streaming server",
           *server ? server : "Use a Stremio server on your local network for torrents");
-  return n;
+  return n + iptv_opts(&keyS[n]);
 }
 static void recs_rows_again(void) {
   for (int i = 0; i < ncat; i++)
@@ -906,6 +968,11 @@ static void relang(void) {
         S.idx = cats[i].n - 1;
     }
   S.dirty = 1;
+}
+/* a playlist came, went or changed: the rows that show them, and the tab's choice of source */
+static void iptv_rows_again(void) {
+  relang();
+  tabs_refresh();
 }
 static unsigned collGen0;
 static int coll_done(void *ud) {
@@ -1035,6 +1102,7 @@ static unsigned usbSeen;
 static int iUsb = 5;
 /* Ranking order: the page of the six criteria (it takes the choices' place, zone 2): OK lifts a row, Up/Down move it,
    OK or Back drops it (saved), Back with none lifted closes it; a tap lifts or drops, the arrows move it */
+static char tvList[9];
 static int ordMode, ordLift = -1, ordIdx[6], ordOpen[6];
 static Opt ordOpts[8];
 static Setting orderPicker;
@@ -1686,7 +1754,8 @@ static void build(void) {
   set_s(&tabS[2], "animeTab", "Anime", "Anime in its own tab. Uses Anime Kitsu on this device.", OO, 2, "false");
   set_s(&tabS[3], "catalogueTab", "Catalogue", "Collections and your addons\xe2\x80\x99 catalogues in their own tab",
         OO, 2, "true");
-  set_s(&tabS[4], "liveTab", "Live TV", "Shown when an addon offers a Live TV catalogue", OO, 2, "false");
+  set_s(&tabS[4], "liveTab", "Live TV", "Shown when an addon offers a Live TV catalogue, or you add a playlist", OO, 2,
+        "false");
   live_addon_opts();
   /* language names are shown in their own language, never translated */
   set_s(&langS[0], "uiLang", "Language", "The app restarts in the new language", NULL, 0, "auto");
@@ -1877,6 +1946,7 @@ static void enter(const void *p) {
   } /* (a Stremio account's profile, after its Premium date) */
   snprintf(S.acct, sizeof S.acct, "%s%s%s", email && *email ? email : T("Signed in"), prem[0] ? "  ·  " : "", prem);
   build();
+  *tvList = 0;
   ordMode = 0;
   ordLift = -1;
   S.zone = 0;
@@ -2527,7 +2597,313 @@ static void hl_draw(const Hl *p, float x, float w, float oy) {
 /* ---- the drill-in choice list ---- */
 static Scroller phS[3];
 
+/* A picker shared by remote, pointer and touch. Positions expire with the playlist. */
+enum { TV_SCHEDULE = -5, TV_RESULTS, TV_ACTIONS, TV_GROUP_MENU, TV_GROUP_ORDER };
+enum { TV_SEARCH, TV_SORT, TV_GUIDE, TV_PIN, TV_RELOCK, TV_FIRST_GROUP };
+enum { TV_OPEN, TV_MOVE, TV_FAV, TV_HIDE, TV_FOLDER, TV_NUMBER, TV_SHOWS, TV_ACTION_COUNT };
+static Setting tvPicker;
+static int tvGroup, tvSource, tvCategory, tvPos, tvResult, tvCount, tvPinAction;
+static char tvPinList[9];
+static struct { unsigned short group, pos; } tvMatches[IPTV_MAX_CHANNELS];
+static unsigned tvGeneration;
+static IptvChoice tvChoice;
+static Item tvItem;
+static void editor_open(const TextField *field, const char *value);
+
+static IptvInfo tv_info(void) {
+  IptvInfo info;
+  for (int i = 0; iptv_info(i, &info); i++)
+    if (!strcmp(info.id, tvList))
+      return info;
+  return (IptvInfo){0};
+}
+static int tv_first(void) {
+  return tvGroup == TV_GROUP_MENU ? (tv_info().protectedList ? TV_FIRST_GROUP : TV_RELOCK)
+       : tvGroup == TV_GROUP_ORDER ? 1 : tvGroup >= 0 ? 2 : 0;
+}
+static void tv_title(void) {
+  const char *title = tvGroup == TV_GROUP_MENU ? "Organize channels"
+                    : tvGroup == TV_RESULTS ? "Channel search"
+                    : tvSource > 0 ? "Choose the new position"
+                    : tvGroup == TV_GROUP_ORDER ? "Choose a category to move" : "Channels";
+  tvPicker.raw = tvGroup == TV_ACTIONS || tvGroup == TV_SCHEDULE;
+  snprintf(tvPicker.lb, sizeof tvPicker.lb, "%s", tvPicker.raw ? tvItem.name : title);
+}
+static void tv_page(int group) {
+  tvGroup = group;
+  tvSource = 0;
+  tvGeneration = iptv_position_revision();
+  tvPicker.nopts = group == TV_ACTIONS ? TV_ACTION_COUNT : group == TV_RESULTS ? tvCount
+                    : tv_first() + iptv_order_count(tvList, group < 0 ? -1 : group);
+  if (group == TV_SCHEDULE) {
+    char text[160];
+    int n = 0;
+    while (n < 96 && iptv_programme(tvList, tvCategory, tvPos, n, text, sizeof text))
+      n++;
+    tvPicker.nopts = n ? n : 1;
+  }
+  tv_title();
+  S.pick = group != TV_GROUP_MENU && tvPicker.nopts > tv_first() ? tv_first() : 0;
+  tween_set(&S.pickY, 0);
+  scroller_set(&phS[2], 0);
+  memset(&S.hp, 0, sizeof S.hp);
+#if SB_PRECISE_POINTER_NAV
+  pointerScroll &= ~SCROLL_CHOICES;
+#endif
+}
+static const char *tv_label(int j, char *out, size_t cap) {
+  int first = tv_first();
+  if (tvGroup == TV_GROUP_MENU && j < first) {
+    IptvInfo info = tv_info();
+    if (j == TV_SEARCH)
+      return T("Search by channel or number");
+    if (j == TV_SORT)
+      return T("Reorder categories");
+    if (j == TV_GUIDE)
+      return T(info.guideState == 2 ? "TV guide · XMLTV connected" : info.guideState < 0 ? "TV guide · unavailable"
+               : info.guideState ? "TV guide · loading" : "Add XMLTV guide");
+    if (j == TV_PIN)
+      return T(info.protectedList ? "Remove PIN" : "Lock playlist with PIN");
+    return T("Lock again");
+  }
+  if (tvGroup == TV_SCHEDULE)
+    return iptv_programme(tvList, tvCategory, tvPos, j, out, cap) ? out : T("No guide for this channel");
+  if (tvGroup == TV_ACTIONS) {
+    switch (j) {
+    case TV_OPEN: return T("Open channel");
+    case TV_MOVE: return T("Move channel");
+    case TV_FAV: return T(tvChoice.favorite ? "Remove from favorites" : "Add to favorites");
+    case TV_HIDE: return T(tvChoice.hidden ? "Show channel" : "Hide channel");
+    case TV_FOLDER:
+      snprintf(out, cap, "%s  %s", T("Custom category"), tvChoice.folder);
+      return out;
+    case TV_NUMBER: return T("Channel number");
+    default: return T("Programme guide");
+    }
+  }
+  if (j < first) {
+    if (!j)
+      return tvSource ? T("Cancel") : T("Reset to default order");
+    IptvChoice c;
+    iptv_choice(tvList, -1, tvGroup, &c);
+    return T(c.hidden ? "Show category" : "Hide category");
+  }
+  int group = tvGroup == TV_RESULTS ? tvMatches[j].group : tvGroup < 0 ? -1 : tvGroup;
+  int pos = tvGroup == TV_RESULTS ? tvMatches[j].pos : j - first;
+  const char *name = iptv_order_label(tvList, group, pos);
+  IptvChoice c;
+  iptv_choice(tvList, group, pos, &c);
+  snprintf(out, cap, "%d%s %s%s%s", c.number ? c.number : pos + 1, c.number ? " ·" : ".",
+           c.favorite ? "★ " : "", c.hidden ? T("(Hidden) ") : "", *name ? name : T("Channels"));
+  return out;
+}
+static int tv_search(const char *query) {
+  tvCount = 0;
+  int groups = iptv_order_count(tvList, -1);
+  for (int g = 0; g < groups; g++) {
+    int count = iptv_order_count(tvList, g);
+    for (int i = 0; i < count && tvCount < IPTV_MAX_CHANNELS; i++) {
+      IptvChoice c;
+      iptv_choice(tvList, g, i, &c);
+      char number[16];
+      snprintf(number, sizeof number, "%d", c.number);
+      if (!contains_folded(iptv_order_label(tvList, g, i), query) && !(c.number && !strcmp(query, number)))
+        continue;
+      tvMatches[tvCount].group = g;
+      tvMatches[tvCount++].pos = i;
+    }
+  }
+  if (!tvCount) {
+    toast(T("No channels found"), 2000, NULL);
+    return 0;
+  }
+  tv_page(TV_RESULTS);
+  return 1;
+}
+static int tv_save(IptvChoice c) {
+  if (tvGroup != TV_ACTIONS || tvGeneration != iptv_position_revision() || !iptv_customize(tvList, tvCategory, tvPos, &c)) {
+    toast(T("Could not save. Check the channel number."), 2500, NULL);
+    return 0;
+  }
+  tvChoice = c;
+  tvGeneration = iptv_position_revision();
+  iptv_item(tvList, tvCategory, tvPos, &tvItem);
+  tv_title();
+  sound_play(SND_TOGGLE);
+  return 1;
+}
+static int tv_folder(const char *value) {
+  IptvChoice c = tvChoice;
+  if (strlen(value) >= sizeof c.folder) {
+    toast(T("Category name too long"), 2000, NULL);
+    return 0;
+  }
+  snprintf(c.folder, sizeof c.folder, "%s", value);
+  return tv_save(c);
+}
+static int tv_number(const char *value) {
+  if (strlen(value) > 5 || strspn(value, "0123456789") != strlen(value) || (*value && !atoi(value))) {
+    toast(T("Use a number from 1 to 99999"), 2000, NULL);
+    return 0;
+  }
+  IptvChoice c = tvChoice;
+  c.number = atoi(value);
+  return tv_save(c);
+}
+static int tv_guide(const char *value) {
+  if (!iptv_guide_set(tvList, value)) {
+    toast(T("Check the XMLTV link"), 2000, NULL);
+    return 0;
+  }
+  tvGeneration = iptv_position_revision();
+  return 1;
+}
+static char tvNewPin[9];
+static int tv_pin_apply(const char *value) {
+  if (tvPinAction == IPTV_PIN_SET && strcmp(tvNewPin, value)) {
+    toast(T("PINs do not match"), 2000, NULL);
+    return 0;
+  }
+  if (!iptv_pin(tvPinList, tvPinAction, value)) {
+    toast(T("Check the PIN or wait 30 seconds"), 2500, NULL);
+    return 0;
+  }
+  if (S.zone == 2)
+    close_pick();
+  iptv_rows_again();
+  return 1;
+}
+static const TextField tvSearchField = { "Search by channel or number", "", "Search", KB_SEARCH, 0, tv_search };
+static const TextField tvFolderField = { "Custom category", "Clear to remove", "Save", KB_NAME, 0, tv_folder };
+static const TextField tvNumberField = { "Channel number", "Clear to remove", "Save", KB_TEXT, 0, tv_number };
+static const TextField tvGuideField = { "XMLTV link", "Clear to remove", "Save", KB_TEXT, 0, tv_guide };
+static const TextField tvPinField = { "Playlist PIN (4–8 digits)", "", "OK", KB_SECRET, 0, tv_pin_apply };
+static const TextField *editorNext;
+static const TextField tvConfirmField = { "Confirm playlist PIN", "", "OK", KB_SECRET, 0, tv_pin_apply };
+static int tv_pin_new(const char *value) {
+  if (strlen(value) < 4 || strlen(value) > 8 || strspn(value, "0123456789") != strlen(value)) {
+    toast(T("Playlist PIN (4–8 digits)"), 2000, NULL);
+    return 0;
+  }
+  snprintf(tvNewPin, sizeof tvNewPin, "%s", value);
+  editorNext = &tvConfirmField;
+  return 1;
+}
+static const TextField tvNewPinField = { "Playlist PIN (4–8 digits)", "", "Next", KB_SECRET, 0, tv_pin_new };
+static void tv_pin_open(const char *id, int action) {
+  snprintf(tvPinList, sizeof tvPinList, "%.8s", id);
+  tvPinAction = action;
+  editor_open(action == IPTV_PIN_SET ? &tvNewPinField : &tvPinField, "");
+}
+static void tv_action(int j) {
+  IptvChoice c = tvChoice;
+  if (j == TV_OPEN) {
+    close_pick();
+    app_open_item(&tvItem);
+  } else if (j == TV_MOVE) {
+    tv_page(tvCategory);
+    tvSource = S.pick = tvPos + tv_first();
+    tv_title();
+  } else if (j == TV_FAV) {
+    c.favorite = !c.favorite;
+    tv_save(c);
+  } else if (j == TV_HIDE) {
+    c.hidden = !c.hidden;
+    tv_save(c);
+  } else if (j == TV_FOLDER)
+    editor_open(&tvFolderField, c.folder);
+  else if (j == TV_NUMBER) {
+    char value[16] = "";
+    if (c.number)
+      snprintf(value, sizeof value, "%d", c.number);
+    editor_open(&tvNumberField, value);
+  } else if (j == TV_SHOWS)
+    tv_page(TV_SCHEDULE);
+}
+static void tv_menu(int j) {
+  if (j >= tv_first())
+    tv_page(j - tv_first());
+  else if (j == TV_SEARCH)
+    editor_open(&tvSearchField, "");
+  else if (j == TV_SORT)
+    tv_page(TV_GROUP_ORDER);
+  else if (j == TV_GUIDE)
+    editor_open(&tvGuideField, "");
+  else if (j == TV_PIN)
+    tv_pin_open(tvList, tv_info().protectedList ? IPTV_PIN_REMOVE : IPTV_PIN_SET);
+  else if (iptv_pin(tvList, IPTV_PIN_LOCK, NULL))
+    close_pick();
+}
+static int tv_key(int k) {
+  if (tvGeneration != iptv_position_revision()) {
+    tv_page(TV_GROUP_MENU);
+    return 1;
+  }
+  int first = tv_first();
+  if (tvGroup == TV_SCHEDULE && (k == K_LEFT || k == K_BACK || k == K_OK)) {
+    tv_page(TV_ACTIONS);
+    S.pick = TV_SHOWS;
+    return 1;
+  }
+  if (k == K_UP || k == K_DOWN) {
+    int pos = S.pick + (k == K_UP ? -1 : 1);
+    if (pos >= 0 && pos < tvPicker.nopts)
+      S.pick = pos;
+    else
+      nudge_start(&S.nudge, k);
+  } else if (k == K_BACK || k == K_LEFT || (k == K_OK && S.pick < first && tvSource)) {
+    if (tvSource) {
+      tvSource = 0;
+      tv_title();
+    } else if (tvGroup == TV_ACTIONS) {
+      tv_page(tvResult >= 0 ? TV_RESULTS : tvCategory);
+      S.pick = tvResult >= 0 ? tvResult : tvPos + tv_first();
+    } else if (tvGroup != TV_GROUP_MENU)
+      tv_page(TV_GROUP_MENU);
+    else
+      close_pick();
+  } else if (k == K_OK && S.pick >= 0 && S.pick < tvPicker.nopts) {
+    int j = S.pick;
+    if (tvGroup == TV_GROUP_MENU)
+      tv_menu(j);
+    else if (tvGroup == TV_ACTIONS)
+      tv_action(j);
+    else if (tvGroup >= 0 && j == 1) {
+      IptvChoice c;
+      iptv_choice(tvList, -1, tvGroup, &c);
+      c.hidden = !c.hidden;
+      if (iptv_customize(tvList, -1, tvGroup, &c))
+        tvGeneration = iptv_position_revision();
+      else
+        toast(T("Could not save the order"), 2000, NULL);
+    } else if (!tvSource && j >= first) {
+      if (tvGroup == TV_GROUP_ORDER) {
+        tvSource = j;
+        tv_title();
+      } else {
+        tvResult = tvGroup == TV_RESULTS ? j : -1;
+        tvCategory = tvResult >= 0 ? tvMatches[j].group : tvGroup;
+        tvPos = tvResult >= 0 ? tvMatches[j].pos : j - first;
+        if (iptv_choice(tvList, tvCategory, tvPos, &tvChoice) && iptv_item(tvList, tvCategory, tvPos, &tvItem))
+          tv_page(TV_ACTIONS);
+      }
+    } else {
+      if (!iptv_order_move(tvList, tvGroup, tvSource ? tvSource - first : -1, j ? j - first : -1))
+        toast(T("Could not save the order"), 2000, NULL);
+      else {
+        sound_play(SND_TOGGLE);
+        tvGeneration = iptv_position_revision();
+      }
+      tvSource = 0;
+      tv_title();
+    }
+  }
+  return 1;
+}
+
 static const Setting *pick_setting(void) {
+  if (*tvList)
+    return &tvPicker;
   if (ordMode)
     return &orderPicker;
   const Setting *o = &cats[S.cat].opts[S.idx];
@@ -2577,6 +2953,82 @@ static int apply_party(const char *draft) {
   return 1;
 }
 static const TextField partyField = { "Join party", "Party code or invite link", "Join party", KB_TEXT, 1, apply_party };
+/* Live TV playlists: a link in one step; an Xtream login in three (server, username, password), each opened by the
+   one before */
+static char xtServer[300], xtUser[130];
+static void iptv_show_tab(void) { /* a playlist was added for Live TV: its tab is on, or nothing would show it */
+  if (!strcmp(store_get("liveTab", "false"), "true"))
+    return;
+  store_set("liveTab", "true");
+  tabs_changed("liveTab");
+}
+static void iptv_added(int r) {
+  toast(r > 0     ? T("Playlist added: getting its channels")
+        : r == -1 ? T("No room for another playlist: remove one first")
+        : r == -2 ? T("Could not save the playlist")
+                  : T("That is not a playlist link or a login the TV can use."),
+        3500, NULL);
+  if (r > 0) {
+    iptv_show_tab();
+    iptv_rows_again();
+  }
+}
+static int apply_iptv_url(const char *draft) {
+  int r = iptv_add_url("", draft);
+  iptv_added(r);
+  return r > 0 || r == -1 || r == -2; /* (an address that is no good stays to be mended) */
+}
+static const TextField iptvUrlField = {
+  "Playlist link", "http://host/playlist.m3u", "Add", KB_TEXT, 0, apply_iptv_url
+};
+static int apply_xt_pass(const char *draft) {
+  if (!*draft) {
+    toast(T("Enter the password"), 3000, NULL);
+    return 0;
+  }
+  int r = iptv_add_xtream("", xtServer, xtUser, draft);
+  memset(xtUser, 0, sizeof xtUser);
+  memset(xtServer, 0, sizeof xtServer);
+  iptv_added(r);
+  return 1;
+}
+static const TextField xtPassField = { "Password", "", "Add", KB_SECRET, 0, apply_xt_pass };
+static int apply_xt_user(const char *draft) {
+  if (!*draft) {
+    toast(T("Enter the username"), 3000, NULL);
+    return 0;
+  }
+  snprintf(xtUser, sizeof xtUser, "%s", draft);
+  editorNext = &xtPassField;
+  return 1;
+}
+static const TextField xtUserField = { "Username", "", "Next", KB_NAME, 0, apply_xt_user };
+static int apply_xt_server(const char *draft) {
+  char probe[IPTV_URL_MAX + 1];
+  if (!iptv_xtream_url(draft, "u", "p", probe, sizeof probe)) {
+    toast(T("Enter the server as host:port"), 3500, NULL);
+    return 0;
+  }
+  snprintf(xtServer, sizeof xtServer, "%s", draft);
+  editorNext = &xtUserField;
+  return 1;
+}
+static const TextField xtServerField = { "Xtream server", "host.example:8080", "Next", KB_TEXT, 0, apply_xt_server };
+static void iptv_remove_asked(int yes, void *ud) {
+  if (!yes)
+    return;
+  iptv_remove((const char *)ud);
+  iptv_rows_again();
+  toast(T("Playlist removed"), 2000, NULL);
+}
+static char iptvRemoveId[IPTV_LIST_ID_LEN + 1]; /* (the playlist the open question is about) */
+static void on_iptv_card(int added, void *ud) {
+  (void)ud;
+  if (added) {
+    iptv_show_tab();
+    iptv_rows_again();
+  }
+}
 
 static void editor_text(const char *text) {
   if (!editor.field)
@@ -2604,17 +3056,31 @@ static void editor_open(const TextField *field, const char *value) {
 }
 
 static void editor_close(int apply) {
+  editorNext = NULL;
   if (apply && !editor.field->apply(editor.draft)) {
     if (osk_system() && !SDL_IsTextInputActive())
       osk_system_open(editor.draft, editor.field->kind);
     return;
   }
+  if (editor.field->kind == KB_SECRET)
+    memset(editor.draft, 0, sizeof editor.draft); /* (a password is not left in memory) */
+  if (!apply) {
+    memset(xtUser, 0, sizeof xtUser); /* (a login given up half way) */
+    memset(xtServer, 0, sizeof xtServer);
+  }
+  if (editorNext != &tvConfirmField)
+    memset(tvNewPin, 0, sizeof tvNewPin);
   editor.field = NULL;
   setScreen.text = NULL;
   if (osk_system())
     nkb_close();
   else
     osk_close(&editor.keyboard);
+  if (editorNext) { /* an Xtream login goes on to its next field */
+    const TextField *next = editorNext;
+    editorNext = NULL;
+    editor_open(next, "");
+  }
 }
 
 static void leave(void) {
@@ -2644,6 +3110,17 @@ static void open_pick(void) {
   const Setting *o = &cats[S.cat].opts[S.idx];
   if (o == &subsS[0])
     subs_provider_opts();
+  *tvList = 0;
+  if (!strncmp(o->k, "__tvSort", 8)) {
+    snprintf(tvList, sizeof tvList, "%.8s", o->k + 8);
+    if (!iptv_order_count(tvList, -1)) {
+      *tvList = 0;
+      toast(T("Getting its channels…"), 2000, NULL);
+      return;
+    }
+    set_s(&tvPicker, "__tvPicker", "", "", NULL, 0, "");
+    tv_page(TV_GROUP_MENU);
+  }
   ordMode = !strcmp(o->k, "autoBestOrder");
   if (ordMode)
     ord_open();
@@ -2658,7 +3135,7 @@ static void open_pick(void) {
   o = pick_setting();
   const char *cur = cur_val(o);
   S.pick = 0;
-  for (int j = 0; j < o->nopts; j++)
+  for (int j = 0; !*tvList && j < o->nopts; j++)
     if (choice_selected(o, j, cur))
       S.pick = j;
   S.zone = 2;
@@ -2703,6 +3180,8 @@ static int key(int k) {
   if (k == K_UP || k == K_DOWN || k == K_LEFT || k == K_RIGHT)
     pointerScroll = 0;
 #endif
+  if (S.zone == 2 && *tvList)
+    return tv_key(k);
   if (form_touch() && k == K_BACK) {
     if (S.zone == 2) {
       back_from_pick();
@@ -2899,6 +3378,39 @@ static int key(int k) {
         coll_card();
         return 1;
       }
+      if (!strncmp(op->k, "__tvUnlock", 10)) {
+        tv_pin_open(op->k + 10, IPTV_PIN_UNLOCK);
+        return 1;
+      }
+      if (!strncmp(op->k, "__tvSort", 8)) {
+        open_pick();
+        return 1;
+      }
+      if (!strcmp(op->k, "__iptvAdd")) {
+        editor_open(&iptvUrlField, "");
+        return 1;
+      }
+      if (!strcmp(op->k, "__iptvPhone")) {
+        qrcard_show_iptv(on_iptv_card, NULL);
+        return 1;
+      }
+      if (!strcmp(op->k, "__iptvXt")) {
+        editor_open(&xtServerField, "");
+        return 1;
+      }
+      if (!strcmp(op->k, "__iptvNow")) {
+        iptv_refresh_now();
+        toast(T("Getting the playlists again"), 2000, NULL);
+        return 1;
+      }
+      if (!strncmp(op->k, "__iptvdel", 9)) {
+        snprintf(iptvRemoveId, sizeof iptvRemoveId, "%s", op->k + 9);
+        confirm_show(T1("Remove {s}?", "s", op->lb),
+                     T("The playlist and its saved copy are deleted from this device. Channels in My List stay there, "
+                       "but stop playing."),
+                     T("Remove"), T("Cancel"), iptv_remove_asked, iptvRemoveId);
+        return 1;
+      }
       if (!strcmp(op->k, "__tmdb")) {
         qrcard_show_tmdb(on_tmdb_card, NULL);
         return 1;
@@ -3038,6 +3550,18 @@ static void tick(float dt) {
       relang();
     }
   } /* (Settings > Keys says where the key comes from) */
+  {
+    static unsigned iptvSig;
+    unsigned sig = iptv_generation();
+    IptvInfo in;
+    for (int i = 0; iptv_info(i, &in); i++)
+      sig = sig * 31 + (unsigned)in.channels * 7 + (unsigned)in.state * 3 + (unsigned)in.refreshing;
+    if (sig != iptvSig) { /* a playlist was fetched, or could not be: its row says so */
+      iptvSig = sig;
+      relang();
+      tabs_refresh();
+    }
+  }
   if (usb_serial() != usbSeen) {
     usb_row();
     play_layout();
@@ -3059,6 +3583,10 @@ static void tick(float dt) {
   tween_tick(&S.optsY, dt);
   tween_tick(&S.pickY, dt);
   tween_tick(&S.pkA, dt);
+  if (*tvList && S.zone != 2 && S.pkA.v < 0.001f)
+    *tvList = 0;
+  if (*tvList && S.zone == 2 && tvGeneration != iptv_position_revision())
+    tv_page(TV_GROUP_MENU);
   if (ordMode && (S.idx >= cats[S.cat].n || strcmp(cats[S.cat].opts[S.idx].k, "autoBestOrder"))) {
     ord_drop(); /* its row went (the ranking is no longer Custom): save a lifted row, close */
     ordMode = 0;
@@ -4012,11 +4540,12 @@ static void draw_phone(void) {
         y += h;
         continue;
       }
-      int on = choice_selected(o, j, cur), pr = touch_pressed(NULL, ph_pick, j, 0);
+      int on = *tvList ? tvSource && tvSource == j : choice_selected(o, j, cur);
+      int pr = touch_pressed(NULL, ph_pick, j, 0);
       if (pr)
         gfx_rrect(X0 - 8, y, W + 16, h, 10, WHITE_A(18));
       char ob[160];
-      const char *lb = ordMode ? ord_label(j, ob, sizeof ob)
+      const char *lb = *tvList ? tv_label(j, ob, sizeof ob) : ordMode ? ord_label(j, ob, sizeof ob)
                        : !strcmp(o->k, "uiLang")
                            ? (!strcmp(o->opts[j].v, "auto")
                                   ? T1("Auto ({lang})", "lang", i18n_lang_name(i18n_tv_lang()))
@@ -4040,6 +4569,7 @@ static void draw_phone(void) {
   scroller_limits(sc, 0, y + sc->off - top + 24 - (bottom - top));
   ph_head(lv == 0   ? T("Settings")
           : lv == 1 ? T(cats[S.cat].lb)
+          : *tvList ? (tvPicker.raw ? tvPicker.lb : T(tvPicker.lb))
                     : (cats[S.cat].opts[S.idx].raw ? cats[S.cat].opts[S.idx].lb : T(cats[S.cat].opts[S.idx].lb)),
           lv > 0 || SCR == SCR_SET);
 }
@@ -4059,8 +4589,20 @@ static void draw_text_editor(void) {
   gfx_rect(0, 0, SB_W, SB_H, PAGE);
   line(T(editor.field->title), x, y, 56, phone ? 22 : 38, 700, SET_CURRENT, 0, width, ALIGN_LEFT);
   gfx_rrect(x, y + 62, width, 56, 12, WHITE_A(26));
-  line(editor.draft[0] ? editor.draft : T(editor.field->placeholder), x + 16, y + 62, 56, phone ? 17 : 26,
-       500, editor.draft[0] ? SET_CURRENT : SET_VALUE, 0, width - 32, ALIGN_LEFT);
+  char dots[160];
+  const char *shown = editor.draft;
+  if (editor.field->kind == KB_SECRET && editor.draft[0]) { /* a password: a dot for each letter */
+    size_t d = 0;
+    for (const char *c = editor.draft; *c && d + 4 < sizeof dots; c++)
+      if (((unsigned char)*c & 0xc0) != 0x80) {
+        memcpy(dots + d, "\xe2\x80\xa2", 3);
+        d += 3;
+      }
+    dots[d] = 0;
+    shown = dots;
+  }
+  line(shown[0] ? shown : T(editor.field->placeholder), x + 16, y + 62, 56, phone ? 17 : 26, 500,
+       shown[0] ? SET_CURRENT : SET_VALUE, 0, width - 32, ALIGN_LEFT);
   if (phone) {
     line(T("Cancel"), x, y + 130, 48, 17, 600, SET_CURRENT, 0, width / 2, ALIGN_LEFT);
     hit_act(x, y + 130, width / 2, 48, editor_button, 0, 0);
@@ -4257,7 +4799,7 @@ static void draw(void) {
       float d = pt - stag(j + 2), e = d < 0.26f ? ease_apply(EASE_SNAP, d / 0.26f) : 1;
       if (e <= 0.001f)
         continue; /* each opening: they come in from the right, one after another */
-      int f = j == S.pick, on = choice_selected(o, j, cur);
+      int f = j == S.pick, on = *tvList ? tvSource && tvSource == j : choice_selected(o, j, cur);
       float nx = f ? nudge_x(&S.nudge) : 0, ny = f ? nudge_y(&S.nudge) : 0, ex = 18 * (1 - e) * (rtl ? -1 : 1);
       if (S.zone == 2)
 #if SB_PRECISE_POINTER_NAV
@@ -4267,7 +4809,9 @@ static void draw(void) {
 #endif
       gfx_opacity_push(e);
       char ob[160];
-      const char *lb = ordMode ? ord_label(j, ob, sizeof ob) : !strcmp(o->k, "uiLang") ? o->opts[j].lb : T(o->opts[j].lb);
+      const char *lb = *tvList ? tv_label(j, ob, sizeof ob)
+                       : ordMode ? ord_label(j, ob, sizeof ob)
+                       : !strcmp(o->k, "uiLang") ? o->opts[j].lb : T(o->opts[j].lb);
       line(lb, (rtl ? clx + CLW - 24 : clx + 24) + nx + ex, y + ny, 68, 30, on ? 600 : 500,
            f    ? col_alpha(SET_FOCUS_TEXT, 0.7f)
            : on ? SET_CURRENT

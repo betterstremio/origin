@@ -1,6 +1,8 @@
 /* The watched badge of a series whose episode list left memory: the kept answer is asked for every card in every
    frame, so it must not read the library again until the store moves or its next episode airs. */
 #include "core/net.h"
+#include "core/iptv.h"
+#include "core/iptv_lists.h"
 #include "core/stremio.h"
 #include <assert.h>
 #include <stdio.h>
@@ -38,6 +40,21 @@ int anime_addon_is_local(const cJSON *ad) {
 }
 cJSON *anime_addons_merge(cJSON *raw) {
   return raw;
+}
+/* Live TV playlists (core/iptv.c, core/iptv_lists.c, not linked): no playlist channels here */
+int iptv_is_id(const char *id) {
+  return id && !strncmp(id, "iptv:", 5);
+}
+int iptv_allowed(const char *channelId) {
+  (void)channelId;
+  return 1;
+}
+cJSON *iptv_meta(const char *id) {
+  (void)id;
+  return NULL;
+}
+unsigned iptv_meta_rev(void) {
+  return 0;
 }
 const char *T(const char *en) {
   return en;

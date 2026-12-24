@@ -6,6 +6,7 @@
 #include "screens/lib.h"
 #include "core/keys.h"
 #include "core/i18n.h"
+#include "core/iptv_lists.h"
 #include "core/json.h"
 #include "core/store.h"
 #include "ui/shared.h"
@@ -113,6 +114,10 @@ static float row_h(void) {
 }
 
 /* ---- the data ---- */
+/* the library, or a playlist's lock (its saved channels are listed only while it is open) */
+static unsigned lib_ver(void) {
+  return lib_version() + iptv_meta_rev();
+}
 static double iso_ms(const cJSON *v) {
   if (cJSON_IsNumber(v))
     return v->valuedouble;
@@ -147,7 +152,7 @@ static void load(void) {
   L.all = calloc(cap, sizeof *L.all);
   const cJSON *x;
   cJSON_ArrayForEach(x, lib) {
-    if (!js_str(x, "name", "")[0])
+    if (!js_str(x, "name", "")[0] || iptv_hidden(js_str(x, "_id", "")))
       continue;
     const cJSON *st = js_obj(x, "state");
     const char *ty = js_str(x, "type", "");
@@ -367,12 +372,12 @@ static void paint(void) {
 } /* (a desktop's hover: the grid stays put) */
 static void enter(const void *p) {
   (void)p;
-  int keep = L.built && L.ver == lib_version();
+  int keep = L.built && L.ver == lib_ver();
   if (!L.built)
     L.zone = 1; /* the first visit opens on the grid */
   L.built = 1;
   if (!keep) {
-    L.ver = lib_version();
+    L.ver = lib_ver();
     load();
     render();
   }
@@ -401,7 +406,7 @@ int lib_warm(void) {
   if (!L.built) {
     L.zone = 1;
     L.built = 1;
-    L.ver = lib_version();
+    L.ver = lib_ver();
     load();
     render();
     return 0;
@@ -595,9 +600,9 @@ static void lib_series_warm(void) {
 static void tick(float dt) {
   lib_series_warm();
   if (lib_meta_moved())
-    L.ver = lib_version() - 1;
-  if (L.built && L.ver != lib_version()) {
-    L.ver = lib_version();
+    L.ver = lib_ver() - 1;
+  if (L.built && L.ver != lib_ver()) {
+    L.ver = lib_ver();
     int nw = L.n;
     LibIt *was = nw && nw <= REM_MAX ? malloc(sizeof(LibIt) * (size_t)nw) : NULL;
     if (was)
@@ -880,10 +885,10 @@ Screen libScreen = { enter, NULL, key, tick, draw, focused, NULL, NULL, origin }
 void lib_ph_refresh(void) {
   lib_series_warm();
   if (lib_meta_moved())
-    L.ver = lib_version() - 1;
-  if (!L.built || L.ver != lib_version()) {
+    L.ver = lib_ver() - 1;
+  if (!L.built || L.ver != lib_ver()) {
     L.built = 1;
-    L.ver = lib_version();
+    L.ver = lib_ver();
     load();
     render();
   }

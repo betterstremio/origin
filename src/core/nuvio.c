@@ -13,6 +13,7 @@
 #include <limits.h>
 #include <strings.h>
 #include "core/stremio.h"
+#include "core/iptv.h"
 #include "core/nuvio_merge.h"
 #include "core/nuvio_home.h"
 #include "core/recs.h"
@@ -1670,7 +1671,8 @@ static void job_tick(Job *j) {
       return;
     } /* changed under the walk (it holds a pointer in) */
     for (int k = 0; k < SNAP_SLICE && j->walk; k++, j->walk = j->walk->next) {
-      cJSON *d = cJSON_Duplicate(j->walk, 1);
+      cJSON *d =
+          iptv_is_id(j->walk->string) ? NULL : cJSON_Duplicate(j->walk, 1); /* (a playlist's channel stays here) */
       if (d && d->string)
         cJSON_AddItemToObject(j->snap, j->walk->string, d);
       else

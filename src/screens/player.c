@@ -1,4 +1,5 @@
 #include "core/partyapp.h"
+#include "core/iptv_lists.h"
 #include "core/seekpreview.h"
 #include "platform/tizen/alternate_audio.h"
 #include "screens/profiles.h"
@@ -27,6 +28,7 @@
 #include "core/subpick.h"
 #include "core/subretry.h"
 #include "core/video.h"
+#include "core/logurl.h"
 #include "ui/shared.h"
 #include "ui/gfx.h"
 #include "ui/text.h"
@@ -919,7 +921,8 @@ static const char *fail_reason(void) {
     *c = (char)tolower((unsigned char)*c);
   const TvCaps *c = best_caps();
   int http = !P.isP2p && !strncmp(P.url, "http", 4) && P.sizeTok;
-  fprintf(stderr, "[player] why: tv \"%s\", %s %d, peers \"%s\"\n", tv, P.isP2p ? "P2P" : "http", P.httpSt, P.p2pLine);
+  fprintf(stderr, "[player] why: tv \"%s\", %s %d, peers \"%s\"\n", log_player_message(tv),
+          P.isP2p ? "P2P" : "http", P.httpSt, P.p2pLine);
   if (http && P.httpSt == 0)
     return T("The stream’s server didn’t answer");
   if (http && (P.httpSt == 401 || P.httpSt == 403))
@@ -999,7 +1002,7 @@ static int own_connection_retry(const char *why) {
     return 0;
   P.viaApp = 1;
   fprintf(stderr, "[player] the TV's player did not open the link (%s): once more through the app's own connection\n",
-          why && *why ? why : "no answer");
+          why && *why ? log_player_message(why) : "no answer");
   /* the place asked and not yet reached, else the last one reached: loaded there the resume's way, so the saved place
      stays guarded (save_progress) until resume_verify sees the TV there */
   double at = P.loadAt > 0 ? P.loadAt : P.lastPos;
@@ -3408,7 +3411,7 @@ static void dts_conv_failed(const char *why, int videoErr) {
     r81_fail(why);
     return;
   }
-  fprintf(stderr, "[dts] audio track %d did not play (%s)\n", P.dts.convOrd, why);
+  fprintf(stderr, "[dts] audio track %d did not play (%s)\n", P.dts.convOrd, log_player_message(why));
   double at = audio_position();
   if (P.dts.dv == 7)
     best_learn("dv81Hls", 0);
@@ -6900,7 +6903,7 @@ static int r81_start(void) {
   return 1;
 }
 static void r81_fail(const char *why) {
-  fprintf(stderr, "[player] #81: the converted stream failed (%s): the TV's error stands\n", why);
+  fprintf(stderr, "[player] #81: the converted stream failed (%s): the TV's error stands\n", log_player_message(why));
   hls_conv_stop();
   P.r81.on = P.r81.armed = P.r81.holding = 0;
   P.dts.conv = 0;
@@ -7464,14 +7467,16 @@ static void play_stream(const Stream *s, const char *vid, double startAt) {
   nextAlt[0] = 0;
   if ((s->hdrs[0] || s->rhdrs[0]) && !strncmp(s->url, "http", 4)) {
     hproxy_url(s->url, s->hdrs, s->rhdrs, P.url, sizeof P.url);
-    fprintf(stderr, "[player] the stream wants its own headers: through %s\n", P.url);
+    char logHost[160];
+    fprintf(stderr, "[player] the stream wants its own headers: through %s\n", log_url(P.url, logHost, sizeof logHost));
   } /* every request for it carries them */
 #if SB_WEBOS
   else if (own_connection_first(s->url)) {
-    char u[SB_URL_MAX];
+    char u[SB_URL_MAX], logHost[160];
     if (hproxy_url(s->url, NULL, NULL, u, sizeof u) && strstr(u, "://127.0.0.1:")) {
       snprintf(P.url, sizeof P.url, "%s", u);
-      fprintf(stderr, "[player] Open streams with the app's connection is on: through %s\n", P.url);
+      fprintf(stderr, "[player] Open streams with the app's connection is on: through %s\n",
+              log_url(P.url, logHost, sizeof logHost));
     }
   }
 #endif
@@ -7812,7 +7817,7 @@ void player_shuffle_episodes(const char *type, const char *id, const cJSON *vide
   choose_prepared(shuffleIds[0], 1);
 }
 void player_play(const Stream *s, const char *type, const char *id, const char *vid, int fromStart) {
-  if (kids_active())
+  if (kids_active() || !iptv_allowed(id) || !iptv_allowed(vid))
     return;
   autoPick = app_play_auto_pick; /* Resume's remembered stream; one picked from a list asks first */
   autoTries = 0;
@@ -7842,7 +7847,7 @@ void player_next_art(const char *name, const char *poster, const char *bg, const
   snprintf(artLogo, sizeof artLogo, "%s", logo ? logo : "");
 }
 void player_play_at(const Stream *s, const char *type, const char *id, const char *vid, double pos) {
-  if (kids_active())
+  if (kids_active() || !iptv_allowed(id) || !iptv_allowed(vid))
     return;
   autoPick = autoFromStart = 0; /* (a phone casting picked it) */
   open_title(type, id);

@@ -79,6 +79,11 @@ static void check_capacity(void) {
   verdict("chunked growth up to the limit stays within limit + 1", ok && g.len == 1000 && top <= 1001 && grew);
   verdict("one byte more than the limit fails", on_data(chunk, 1, 1, &g) == 0 && g.cap <= 1001);
   free(g.body);
+  Req e = { .maxBody = 1000, .keepStart = 1 };
+  on_data(chunk, 1, 1000, &e);
+  verdict("a start that ends exactly on the limit is kept", !e.cut && on_data(chunk, 1, 500, &e) == 0 && e.cut &&
+                                                                e.len == 1000);
+  free(e.body);
   Req m = { .maxBody = SIZE_MAX };
   verdict("a limit of SIZE_MAX does not overflow the capacity", on_data(chunk, 1, 10, &m) == 10 && m.cap == 22);
   free(m.body);
@@ -165,6 +170,14 @@ int main(int argc, char **argv) {
   async_status = -2;
   net_get_bg_max(u, 10000, 1000, on_async, NULL);
   verdict("a smaller limit by the caller is kept", wait_async() == 0);
+  async_status = -2;
+  net_get_bg_start(u, 10000, 1000, on_async, NULL);
+  verdict("... or its start is kept, with the status", wait_async() == 200 && async_len == 1000);
+  snprintf(u, sizeof u, "http://127.0.0.1:%d/big", port);
+  async_status = -2;
+  net_get_bg_start(u, 10000, 1u << 20, on_async, NULL);
+  verdict("the start of 40 MB, the rest not read", wait_async() == 200 && async_len == (1u << 20));
+  snprintf(u, sizeof u, "http://127.0.0.1:%d/small", port);
   snprintf(u, sizeof u, "http://127.0.0.1:%d/ok", port);
   verdict("the next request is not hurt", sync_len(u, &st) == 2 && st == 200);
   printf(fails ? "netcap: %d FAILED\n" : "netcap: all passed\n", fails);

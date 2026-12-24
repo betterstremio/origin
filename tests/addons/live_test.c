@@ -1,5 +1,6 @@
 /* Drive the production Live TV row builder with one installed addon. */
 #include "core/stremio.h"
+#include "core/iptv_lists.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -31,6 +32,24 @@ cJSON *anime_addons_merge(cJSON *raw) {
 }
 const char *T(const char *en) {
   return en;
+}
+/* No playlists in this test: the rows come from the addon alone. */
+int iptv_count(void) {
+  return 0;
+}
+int iptv_info(int i, IptvInfo *out) {
+  (void)i;
+  (void)out;
+  return 0;
+}
+int iptv_live_defs(CatalogDef *out, int max, const char *want) {
+  (void)out;
+  (void)max;
+  (void)want;
+  return 0;
+}
+unsigned iptv_generation(void) {
+  return 0;
 }
 
 /* Settings > Home rows: each catalogue once, with a key of its own; Hidden leaves Home (not the Catalogue), First heads

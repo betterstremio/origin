@@ -89,6 +89,21 @@ other User-Agents, and a stream request can carry headers that the addon supplie
   your addons or your profile picture.
 - **Trakt**: only if you add your own Trakt client id. Origin then asks `api.trakt.tv` for ratings and reviews, and
   checks the id once when you save it from your phone. It does not sign in to a Trakt account.
+- **Live TV playlists**: only if you add your own M3U link or Xtream Codes login in Settings > Keys. Origin then asks
+  the server in that link, and only that server, for the playlist: when you add it, again about every 12 hours while
+  Live TV is on and nothing is playing, and when you choose "Refresh playlists now". For an Xtream login Origin builds
+  the playlist link from the server, username and password you typed (`/get.php?username=...&password=...`). The
+  server sees your IP address and Origin's User-Agent, and then every channel you play, which comes straight from the
+  address the playlist gives for it, as with any stream. A channel's logo is loaded from the address the playlist
+  names, which can be another server; it sees your IP address too. The playlist goes nowhere else: not to the developer,
+  not to your Stremio or Nuvio account (channels you save to My List stay on this device), and Origin's own log lines
+  never name a playlist or a channel address (a request that fails is logged with the server's name only). The link, the login and a copy of the playlist stay on your device (the link
+  in `iptv-lists.json` in the data folder, the copy in the cache) and are deleted when you remove the playlist.
+  Favorites, custom categories, visibility, numbers, order, the optional XMLTV address and a salted PIN verifier
+  stay in the same local file. The PIN limits access within Origin. It does not encrypt the file or the cache.
+  If you add an XMLTV address, Origin downloads that guide directly from its server, which sees your IP address
+  and User-Agent. It retries failed requests after about 30 minutes and refreshes about every six hours while
+  unlocked, or when you refresh playlists. Matching programme IDs to channels happens on this device.
 - **"Play automatically"** (Settings > Autoplay): switching it on measures your connection for about seven seconds,
   with up to three downloads at a time from Cloudflare (`speed.cloudflare.com`); one that finishes early can be
   followed by another. Switching it off and on again measures again.
@@ -101,7 +116,7 @@ other User-Agents, and a stream request can carry headers that the addon supplie
 - **Samsung start-up errors.** If Origin can't start on a Samsung TV, it can show a QR code for a report. Opening it
   sends GitHub the error code and diagnostic text in the issue form's address, which can include the TV model, the Tizen
   version and which start-up steps ran.
-- **Pages on your local network.** To type a search, enter a key or bring in Collections from your phone, Origin
+- **Pages on your local network.** To type a search, enter a key, add a Live TV playlist or bring in Collections from your phone, Origin
   serves pages on your network at an address with a random code in it that it shows you. They use plain HTTP within
   your network. While **Logs over the network** is on (it stays on after a restart), Origin serves its scrubbed logs to
   any device on your network, also at `/logs` without the code.
