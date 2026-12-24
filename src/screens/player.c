@@ -844,7 +844,7 @@ static void fail(const char *t) {
   P.live = 0;
   P.canNext = P.st.url[0] && strcmp(P.type, "other") && !P.isTrailer;
   if (P.canNext)
-    best_skip(P.st.url); /* OK picks the best of the others */
+    best_skip(&P.st); /* OK picks the best of the others */
   int autoGo = P.canNext && autoPick && !P.pictured && autoTries < AUTO_TRIES;
   P.autoNextAt = autoGo ? now_() + 1.5 : 0;
   if (autoGo)

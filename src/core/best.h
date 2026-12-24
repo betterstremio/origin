@@ -221,8 +221,9 @@ unsigned best_choose(const char *type, const char *vid, int durMin, BestStatusCb
 unsigned best_choose_preferred(const char *type, const char *vid, int durMin, BestStatusCb status, BestDoneCb done,
                                void *ud, int (*prefer)(const Stream *s));
 void best_choose_cancel(unsigned tok);
-void best_skip(
-    const char *url); /* a stream that failed to play: left out of the next choices (until the app restarts) */
+/* a stream that failed to play: left out of the next choices (until the app restarts), by its address and by its file
+   (filename and size, when the addon gives them: the same file may come back under a new address) */
+void best_skip(const Stream *s);
 
 void best_tick(void); /* once a frame: hands back worker results, runs the waits */
 #endif

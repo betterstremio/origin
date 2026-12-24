@@ -406,5 +406,26 @@ int main(void) {
   on_done(2, (void *)(uintptr_t)1);
   assert(calls == 1 && !F.on && strstr(lastTitle, "seeds"));
   p2pOk = 0;
+  /* a failed stream stays out when its addon gives the same file a new address on the next request (#494) */
+  {
+    Stream a = { 0 }, b = { 0 }, c = { 0 }, d = { 0 };
+    snprintf(a.url, sizeof a.url, "https://aio.test/sealed/AAA/movie.mkv");
+    snprintf(a.filename, sizeof a.filename, "Movie.2024.1080p.HEVC.444.mkv");
+    a.size = 15032385536;
+    b = a; /* the same file, sealed anew */
+    snprintf(b.url, sizeof b.url, "https://aio.test/sealed/BBB/movie.mkv");
+    c = b; /* another file of the same name and size would not be told apart; one of another size is */
+    c.size = 9000000000;
+    snprintf(c.url, sizeof c.url, "https://aio.test/sealed/CCC/movie.mkv");
+    snprintf(d.url, sizeof d.url, "https://plain.test/x.mkv"); /* no filename or size: by its address only */
+    assert(!was_skipped(&a) && !was_skipped(&b));
+    best_skip(&a);
+    assert(was_skipped(&a) && was_skipped(&b) && !was_skipped(&c) && !was_skipped(&d));
+    best_skip(&d);
+    Stream e = { 0 };
+    snprintf(e.url, sizeof e.url, "https://plain.test/y.mkv");
+    assert(was_skipped(&d) && !was_skipped(&e));
+    assert(!first_usable_and_fresh(&b) && first_usable_and_fresh(&c));
+  }
   puts("early autoplay flow passed");
 }
