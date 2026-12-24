@@ -3744,8 +3744,10 @@ static void sk_answer(int i, const cJSON *j) {
     }
     PcScenes sc = { 0 }; /* the post-credits segment is the scene itself */
     const cJSON *pc = js_obj(j, "post_credits");
-    double a = pc ? sk_sec(pc, "start_sec", -1) : -1, b = pc ? sk_sec(pc, "end_sec", -1) : -1;
-    if (a >= 0 && b > a)
+    double a = pc ? sk_sec(pc, "start_sec", -1) : -1, b = pc ? sk_sec(pc, "end_sec", d ? d : -1) : -1;
+    /* the times are the title's, not this file's: one that does not end near this file's end is another cut's (an
+       extended cut would otherwise jump into the film) */
+    if (pc_title_scene_fits(d, a, b))
       pc_add(&sc, a, b);
     sk_add(2, has, ss, ee, &sc);
   } else if (kind == SK_KITSU) { /* the MyAnimeList id, then its skip times (the same job) */

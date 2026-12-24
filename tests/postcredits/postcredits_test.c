@@ -42,6 +42,12 @@ int main(void) {
   CHECK(!pc_fits(7200, 7100, 7300), "far past the end");
   CHECK(!pc_fits(7200, 600, 700), "early in the film is not a credits scene");
   CHECK(!pc_fits(7200, 7300, 7400), "starts after the end");
+  CHECK(pc_title_scene_fits(7200, 7080, 7190), "the title's scene ends with this file");
+  CHECK(pc_title_scene_fits(7200, 7150, 7240), "within a minute of the end, either side");
+  CHECK(!pc_title_scene_fits(8100, 7080, 7110), "a longer cut: the theatrical cut's scene is mid-film");
+  CHECK(!pc_title_scene_fits(6000, 5880, 6100), "a shorter cut");
+  CHECK(!pc_title_scene_fits(0, 7080, 7110), "the file's length unknown: not offered");
+  CHECK(!pc_title_scene_fits(7200, 7100, 7100), "empty scene");
   CHECK(!pc_fits(7200, 7100, 7100), "empty");
   CHECK(pc_fits(0, 7100, 7200), "length unknown: the source's word");
 

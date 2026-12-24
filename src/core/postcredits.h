@@ -3,6 +3,7 @@
 /* Scenes during or after the credits (a mid-credits or post-credits scene) and where the player's "Skip credits"
    button goes. Only times a source states are used: a chapter the file names as such, or the post-credits segment of
    IntroDB. With none known the button is not offered and playback is never touched. */
+#include <math.h>
 #include <string.h>
 
 #define PC_MAX 4
@@ -42,6 +43,12 @@ static inline int pc_fits(double d, double s, double e) {
   if (s < 0 || e <= s)
     return 0;
   return !d || (s >= d * 0.5 && s < d && e <= d + 30);
+}
+
+/* a title-level post-credits scene (IntroDB's, asked by IMDb id: the times are for one cut of the title) is the end of
+   that cut, so it is this file's only if it ends within a minute of this file's end. With d not known: never */
+static inline int pc_title_scene_fits(double d, double s, double e) {
+  return d > 0 && s >= 0 && e > s && fabs(e - d) <= 60;
 }
 
 /* keeps the scenes by start, joining the ones that touch or overlap; a fifth is dropped */
