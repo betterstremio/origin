@@ -406,7 +406,7 @@ static Setting prefBase[PB_N], prefS[PB_N], autoBase[AB_N], autoS[AB_N];
    different category do not conflict here */
 static Setting playBase[18], playS[18];
 static Setting subsS[16];
-static Setting audS[4];
+static Setting audS[5];
 static Setting lookS[7];
 static Setting tabS[6]; /* (the Live TV addon's choice comes after the five switches, with two addons or more) */
 static int ntabs = 5;
@@ -1356,6 +1356,16 @@ static void prof_remove_confirm(int id) {
                      "account and the other profiles are not touched."),
                    T("Remove"), T("Cancel"), prof_remove_asked, (void *)(intptr_t)id);
 }
+/* the Audio category's line: what its page has here (Android: no DTS rows; Stereo sound on TVs) */
+static const char *aud_sub(void) {
+  if (SB_HAS_DTS)
+    return "DTS, interface sounds";
+#if defined(__ANDROID__)
+  if (!form_touch())
+    return "Stereo sound, interface sounds";
+#endif
+  return "Interface sounds";
+}
 static void build(void) {
   set_s(&playBase[15], "preserveAddonOrder", "Preserve addon order",
         "Keep each addon's order when browsing sources manually", OO, 2, "false");
@@ -1460,6 +1470,14 @@ static void build(void) {
           "Convert plays TrueHD as Dolby Digital 5.1. Off leaves TrueHD to the TV, for one that decodes it or passes "
           "it to a receiver",
           THDM, 2, "convert");
+#if defined(__ANDROID__)
+  if (!form_touch()) /* (TVs and boxes: a phone's own sound system folds surround down for its speaker and headphones;
+                        the Mac and Windows fold down to the device's stereo already) */
+    set_s(&audS[naud++], "audioStereo", "Stereo sound",
+          "For a TV or speakers that play nothing from 5.1 or 7.1 sound: it is mixed down to two channels here. From "
+          "the next film",
+          OO, 2, "false");
+#endif
   set_s(&audS[naud++], "uiSound", "Interface sounds", "A soft click as you move between titles", OO, 2, "false");
   set_s(&audS[naud++], "uiSoundVol", "Interface sound level",
         SB_PRECISE_POINTER_NAV || form_touch() ? "Relative to system volume" : "Of the TV\xe2\x80\x99s volume", SVOL,
@@ -1551,7 +1569,7 @@ static void build(void) {
     { "Watch", "Autoplay", "g_bolt", "Plays a stream by itself", NULL, autoS, AB_N, 0 },
     { "Watch", "Playback", "set_play", "Seek step, next episode, picture size", NULL, playS, 6, 0 },
     { "Watch", "Subtitles", "set_subs", "Size, colour, opacity, background, provider", "subs", subsS, nsubs, 0 },
-    { "Watch", "Audio", "set_aud", "DTS, interface sounds", NULL, audS, naud, 0 },
+    { "Watch", "Audio", "set_aud", aud_sub(), NULL, audS, naud, 0 },
     { "Watch", "For You", "g_spark", "Recommendations on Home, region, languages", NULL, recsS, nr, 0 },
     { "Screens", "Appearance", "set_look", "Accent colour, poster cards, card shine", "look", lookS, nlook, 0 },
     { "Screens", "Tabs", "set_tabs", "Choose which tabs to show", NULL, tabS, ntabs, 0 },

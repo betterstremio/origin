@@ -202,9 +202,13 @@ public final class SbPlayer {
     // decoder inside its sound system, out of the apps' reach: #373's 3.3.8 log), or a decoder of the device's that takes
     // its channels and rate. Dev builds' frozen-sound test: any format
     static boolean hasDecoder(Format f) {
+        if (!testFrozenSound && (f.sampleMimeType == null || !dolby(f.sampleMimeType))) return false;
+        return decodable(f);
+    }
+    // any compressed sound a decoder here takes (Stereo sound decodes them all)
+    static boolean decodable(Format f) {
         String m = f.sampleMimeType;
         if (m == null || MimeTypes.AUDIO_RAW.equals(m)) return false;
-        if (!testFrozenSound && !dolby(m)) return false;
         return ffmpegDecodes(m) || deviceDecodes(f);
     }
     static boolean dolby(String m) { return MimeTypes.AUDIO_AC3.equals(m) || MimeTypes.AUDIO_E_AC3.equals(m) || MimeTypes.AUDIO_E_AC3_JOC.equals(m); }
@@ -241,7 +245,7 @@ public final class SbPlayer {
         s.append("; FFmpeg ").append(v != null ? v + " ac3=" + ffmpegDecodes(MimeTypes.AUDIO_AC3) + " eac3=" + ffmpegDecodes(MimeTypes.AUDIO_E_AC3) : "not available");
         xlog(s.toString());
     }
-    static boolean decodeHere(Format f) { return passthroughOff && hasDecoder(f); }
+    static boolean decodeHere(Format f) { return stereo ? decodable(f) : passthroughOff && hasDecoder(f); }
     // the clock stopped: with Dolby going out as passthrough and a decoder here for it, it is decoded from now on. True when
     // that switch is made now: the caller reopens the item at reopenAt, which makes the sound output again
     static boolean dropPassthrough(ExoPlayer p, String who, long reopenAt) {
@@ -275,7 +279,7 @@ public final class SbPlayer {
         // reported); without one (none, or the PCM the sink was given), the last input format
         Format rf = e instanceof androidx.media3.exoplayer.ExoPlaybackException ? ((androidx.media3.exoplayer.ExoPlaybackException) e).rendererFormat : null;
         Format f = rf != null && rf.sampleMimeType != null && !MimeTypes.AUDIO_RAW.equals(rf.sampleMimeType) ? rf : audioIn;
-        if (!passthroughOff || decodeFailed || f == null || !hasDecoder(f)) return false;
+        if (stereo || !passthroughOff || decodeFailed || f == null || !hasDecoder(f)) return false;   // (Stereo sound: nothing to go back to)
         passthroughOff = false; decodeFailed = true; keepMs = -1;
         ctx.getSharedPreferences("player", Context.MODE_PRIVATE).edit().remove(PASSTHROUGH_STOPS).apply();
         long pos = p.getCurrentPosition();
@@ -355,7 +359,8 @@ public final class SbPlayer {
                 || dev && "1".equals(MainActivity.env.get("SB_DECODE_DOLBY")))) passthroughOff = true;
         }
         ExoPlayer p = b.build();
-        if (!preview) { xlog("Media3 " + MediaLibraryInfo.VERSION + (passthroughOff ? "; Dolby sound is decoded here: passed to this TV as it is, it stopped the clock (#373)" : "")); logDecoders(); }
+        if (!preview) { xlog("Media3 " + MediaLibraryInfo.VERSION + (passthroughOff ? "; Dolby sound is decoded here: passed to this TV as it is, it stopped the clock (#373)" : "")
+            + (stereo ? "; Stereo sound: every sound a decoder here takes is decoded here, more than 2 channels mixed down to 2" : "")); logDecoders(); }
         p.setVideoSurfaceView(surface);
         p.addListener(new Player.Listener() {
             @Override public void onPlaybackStateChanged(int s) {
@@ -452,6 +457,17 @@ public final class SbPlayer {
     static void keepOn(boolean on) {
         MainActivity a = MainActivity.self; if (a == null) return;
         if (on) a.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); else a.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    }
+
+    // ---- Settings > Audio > Stereo sound (#490; off by default) ----
+    // For a box or TV that plays nothing above 2.0: no sound is passed to the TV as it is (every format a decoder here takes,
+    // the device's or the app's FFmpeg one, is decoded here: decodeHere), and decoded sound of more than two channels is
+    // mixed down to two before the AudioTrack (SbVideo.Stereo, on both sinks). Set by the C side at each load; the sinks
+    // read it as each sound output is made, so a change applies from the next film
+    static volatile boolean stereo;
+    public static void setStereo(boolean on) {
+        if (on != stereo) xlog("Stereo sound " + (on ? "on" : "off"));
+        stereo = on;
     }
 
     // ---- the TV's refresh rate following the film (Settings > Playback, off by default; TVs only) ----
