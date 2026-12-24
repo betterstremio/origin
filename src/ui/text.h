@@ -40,6 +40,9 @@ void text_set_rtl(int rtl); /* the UI direction: START/END alignment, base parag
 int text_rtl(void);
 void text_frame_begin(void); /* resets the per-frame rasterising budget */
 void text_gc(void); /* drops lines not drawn lately (call when a screen changes) */
+/* Text size: running text drawn k times as large (1 as designed), headings less, the largest not at all */
+void text_set_zoom(float k);
+void text_zoom_hold(int on); /* 1 ... 0 around text that keeps its own size (subtitles) */
 
 /* layout metrics for a font size: the line box height and where the baseline sits */
 int text_line_height(int px);

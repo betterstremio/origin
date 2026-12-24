@@ -108,6 +108,46 @@ int main(void) {
   tier("IT 2017 1080p BluRay", &kor, 2); /* a name, not Italian */
   tier("Say HI to the Movie 1080p", &hin, 2);
   tier("IT \xc2\xb7 2017 1080p", &kor, 2); /* a separator alone isn't a list */
+  /* lines an addon labels (AIOStreams in Nuvio): the audio line says the sound, the subtitle line only the subtitles */
+  BestLangs br = { "pob", "", "" }, brEs = { "pob", "spa", "" };
+#define BR "\xf0\x9f\x87\xa7\xf0\x9f\x87\xb7"
+#define GB "\xf0\x9f\x87\xac\xf0\x9f\x87\xa7"
+#define DOT " \xc2\xb7 "
+  tier("Filme 2024\n4K" DOT "DUBLADO\n\xc3\x81udio" DOT BR " " GB, &br, 0);
+  tier("Filme 2024\n4K" DOT "LEGENDADO\n\xc3\x81udio" DOT GB
+       " \xf0\x9f\x87\xaa\xf0\x9f\x87\xb8 \xf0\x9f\x87\xab\xf0\x9f\x87\xb7 "
+       "\xf0\x9f\x87\xa9\xf0\x9f\x87\xaa \xf0\x9f\x87\xae\xf0\x9f\x87\xb9\nLegendas" DOT "pt-BR" DOT "en" DOT "es",
+       &br, 2); /* English audio, Portuguese subtitles */
+  tier("Filme 2024\n4K" DOT "LEGENDADO\n\xc3\x81udio" DOT GB " \xf0\x9f\x87\xaa\xf0\x9f\x87\xb8\nLegendas" DOT "pt-BR",
+       &brEs, 1);
+  tier("Filme 2024 4K\nAudio: " GB "\nSubtitles: " BR " " GB, &br, 2); /* the flag only among the subtitles */
+  tier("Filme 2024 4K Russian\n\xf0\x9f\x92\xac " BR, &br, 3);
+  tier("Filme 2024 4K\nLegendas" DOT BR, &br, 2); /* subtitles only: none named */
+  tier("Filme 2024\n\xc3\x81udio" DOT "pt-BR" DOT "en", &br, 0); /* codes in either case on a labelled line */
+  tier("Filme 2024\nAudio: DDP 5.1 Atmos\n" BR " " GB, &br, 0); /* an audio line naming no language: the rest counts */
+  tier("Filme 2024 4K" DOT "DUBLADO", &br, 0); /* no audio line: the release word */
+  tier("Filme 2024 4K" DOT "LEGENDADO " BR, &br, 2); /* subtitled: its flag is the subtitles' */
+  tier("Filme 2024 1080p " BR " " GB, &br, 0); /* no labels: flags as before */
+  tier("Sub Zero 2024 1080p " BR, &br, 0); /* a title, not a label */
+  {
+    BestLangs es = { "spa", "", "" }, pt = { "por", "", "" }, de = { "ger", "", "" }, no = { "nor", "", "" };
+    /* subtitles on the audio line are subtitles: English audio, not Spanish */
+    tier("Movie 2024\n\xf0\x9f\x94\x8a EN" DOT "SUB (ES)", &es, 2);
+    tier("Movie 2024\n\xf0\x9f\x97\xa3 EN | \xf0\x9f\x92\xac ES", &es, 2);
+    tier("Movie 2024\nAudio: EN | Subs: ES", &es, 2);
+    /* a two-letter word of a sentence is no code */
+    tier("Filme 2024\n\xc3\x81udio: Portugu\xc3\xaas de Portugal", &pt, 2); /* no German */
+    tier("Filme 2024\n\xc3\x81udio: Portugu\xc3\xaas de Portugal", &de, 2);
+    tier("Movie 2024\nAudio: Latino, pista de 5.1", &es, 0);
+    tier("Movie 2024\nAudio: Latino, pista de 5.1", &de, 3);
+    tier("Movie 2024\nAudio: no info", &no, 2);
+    tier("Movie 2024\nAudio: es-AR", &es, 0);
+  }
+  {
+    const char *pob[] = { "pob" };
+    hidden("Filme 2024\n4K" DOT "LEGENDADO\n\xc3\x81udio" DOT GB "\nLegendas" DOT "pt-BR" DOT BR, pob, 1, 1);
+    hidden("Filme 2024\n4K" DOT "DUBLADO\n\xc3\x81udio" DOT BR " " GB, pob, 1, 0);
+  }
   /* Auto audio track off: no order */
   tier("Parasite KOR", &off, 2);
   tier("Parasite Russian", &off, 2);
@@ -134,6 +174,16 @@ int main(void) {
   p = best_pick_l(l, 2, 130, NULL, 100, NULL, &hin);
   if (p != &a) { /* English beats a language named that isn't wanted */
     printf("FAIL pick hin: %s\n", p ? p->title : "none");
+    fails++;
+  }
+  /* the subtitle line's language is the wanted subtitles' */
+  BestLangs enEs = { "eng", "", "spa" };
+  Stream c = mk("Addon", "Movie 2024 1080p WEB-DL\nAudio: EN"),
+         d = mk("Addon", "Movie 2024 1080p WEB-DL\nAudio: EN\nSubtitles: ES");
+  const Stream *cd[2] = { &c, &d };
+  p = best_pick_l(cd, 2, 130, NULL, 100, NULL, &enEs);
+  if (p != &d) {
+    printf("FAIL pick subs: %s\n", p ? p->title : "none");
     fails++;
   }
   printf(fails ? "%d failed\n" : "all passed\n", fails);

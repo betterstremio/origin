@@ -41,6 +41,7 @@ unsigned net_get_timeout(const char *url, int timeoutMs, NetCb cb, void *ud);
 void net_cancel(unsigned id);
 void net_cancel_queued(unsigned id); /* only if it has not started: a running one finishes (its connection stays) */
 void net_pump(void); /* delivers finished requests; call once per frame */
+unsigned net_delivered(void); /* how many it has delivered: a resting loop draws when this moves */
 /* inside a callback: the JSON body, already parsed on the network worker (else parsed now); the caller owns the tree */
 struct cJSON *net_json(const unsigned char *body);
 void net_json_free(struct cJSON *j); /* a parsed answer freed off the drawing thread */

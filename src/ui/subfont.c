@@ -42,6 +42,8 @@ static void refresh(void) {
     int w = text_user_font(C.f.path, C.f.index);
     if (w)
       C.weight = w;
+    else
+      C.ok = 0; /* (not a font FreeType can open: the app's own is used, and named) */
   }
 }
 int subfont_system_ok(char *family, int cap) {
