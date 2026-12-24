@@ -59,6 +59,7 @@ cJSON *sb_addons(void); /* the installed addon list (array), including those off
 cJSON *sb_addons_account(void); /* only the account's addons (what Settings lists and a sync compares) */
 int sb_addon_on(const cJSON *addon); /* not switched off on this TV ("adOn_<key>") */
 void sb_addon_key(const cJSON *addon, char *out, size_t cap); /* its manifest id, or its URL */
+unsigned long long sb_addon_instance_key(const cJSON *addon); /* this installation's (a hash of its URL); 0 when none */
 
 /* ---- catalogs ---- */
 /* a catalog callback may get list NULL: there was no memory to make the answer. The request is over all the same, so a
