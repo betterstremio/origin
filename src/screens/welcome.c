@@ -13,6 +13,8 @@
    Development: SB_GUIDE=1 shows the tour, SB_WHATSNEW=1 the version's page, at every start. */
 #include "core/file_read.h"
 #include "screens/welcome.h"
+#include "screens/phone.h"
+#include "screens/player.h"
 #include "screens/login.h"
 #include "screens/board.h"
 #include "screens/search.h"
@@ -2869,20 +2871,86 @@ static int is_due(void) {
   }
   return due;
 }
+/* A short touch tour. Keep the TV guide and its version pages independent. */
+static Screen tour;
+static int tourStep;
+static void tour_act(int next, int unused) {
+  (void)unused;
+  if (next && tourStep < 2) {
+    tourStep++;
+    return;
+  }
+  store_set("phoneGuideSeen", "1");
+  app_overlay = NULL;
+}
+static int tour_key(int k) {
+  if (k == K_BACK && tourStep)
+    tourStep--;
+  else if (k == K_BACK || k == K_OK)
+    tour_act(k == K_OK, 0);
+  return 1;
+}
+static void tour_draw(void) {
+  if (app_overlay != &tour)
+    return; /* an overlay is drawn for a while after it closes */
+  static const char *icons[] = { "ph_search", "play", "plus" };
+  const char *title = tourStep == 0 ? T("Home") : tourStep == 1 ? T("Preview") : T("My List");
+  const char *hint = tourStep == 0   ? T("Swipe across a row to browse. Tap a poster to see details.")
+                     : tourStep == 1 ? T("Hold a poster to preview it without leaving the page.")
+                                     : T("Tap My List on a title to save it for later.");
+  int mirror = ph_mirror_begin();
+  float safeTop, safeBottom, left, right;
+  form_safe(&safeTop, &safeBottom, &left, &right);
+  float top = phone_top_inset(), room = SB_H - safeBottom - top;
+  float w = fminf(380, SB_W - 32), x = (SB_W - w) / 2;
+  float h = fminf(336, room), y = top + (room - h) / 2;
+  int big = h >= 320;
+  hit_begin();
+  touch_begin_frame();
+  hit_shield(0, 0, SB_W, SB_H);
+  gfx_rect(0, 0, SB_W, SB_H, BLACK_A(188));
+  gfx_rrect(x, y, w, h, 22, PH_SURF);
+  float cx = SB_W / 2;
+  if (big) {
+    gfx_circle(cx, y + 54, 30, WHITE_A(24));
+    icon_draw(icons[tourStep], cx - 14, y + 40, 28, PH_TXT);
+  }
+  float ty = y + (big ? 100 : 12);
+  text_draw(title, cx, ty, 22, 800, PH_TXT, 0, w - 32, ALIGN_CENTER);
+  text_draw_wrapped(hint, cx, ty + 36, w - 36, h < 190 ? 2 : 4, PH_TX_BODY, 500, PH_TXT2, 0, ALIGN_CENTER, 19);
+  float by = y + h - 62, bw = (w - 44) / 2;
+  if (h >= 230)
+    for (int i = 0; i < 3; i++)
+      gfx_circle(cx + (i - 1) * 14, by - 20, 3, i == tourStep ? PH_TXT : WHITE_A(60));
+  phone_button(T("Skip"), NULL, x + 16, by, bw, 46, 0, tour_act, 0, 0);
+  phone_button(tourStep == 2 ? T("Done") : T("Next"), NULL, x + 28 + bw, by, bw, 46, 1, tour_act, 1, 0);
+  ph_mirror_end(mirror);
+}
+static Screen tour = { NULL, NULL, tour_key, NULL, tour_draw };
+static void tour_open(void) {
+  tourStep = 0;
+  W.checked = 1;
+  app_overlay = &tour;
+}
 int welcome_ready(void) {
-  return !is_due() || W.checked || preload();
+  return form_touch() || !is_due() || W.checked || preload();
 }
 void welcome_tick(void) {
+  if (form_touch()) {
+    if (W.checked || !app_splash_done || SCR != SCR_HOME || app_overlay || player_open() || app_idle() < 1.2f)
+      return;
+    W.checked = 1;
+    if (!getenv("SB_STRESS") &&
+        (env_on("SB_GUIDE") || (!getenv("SB_SKIP_LOGIN") && !store_get("phoneGuideSeen", NULL))))
+      tour_open();
+    return;
+  }
 #if SB_PRECISE_POINTER_NAV
   if (!W.open && !env_on("SB_GUIDE") && !env_on("SB_WHATSNEW")) {
     W.checked = 1;
     return;
   }
 #endif
-  if (form_touch()) {
-    W.checked = 1;
-    return;
-  } /* a phone: the TV's tour and news pages are not for it (yet) */
   if (W.open || (!W.checked && is_due())) {
     int r = preload();
     static double since;
@@ -2905,10 +2973,8 @@ void welcome_tick(void) {
     open_guide(0);
 }
 void welcome_open_now(void) {
-  if (form_touch()) {
-    W.checked = 1;
-    return;
-  }
+  if (form_touch())
+    return; /* welcome_tick opens the touch tour once Home is ready */
   if (W.checked || W.open || getenv("SB_STRESS"))
     return;
   W.checked = 1;
@@ -2925,6 +2991,10 @@ void welcome_open_now(void) {
   W.fromSignIn = 1; /* already in: the loading fades off it, its glows carrying on */
 }
 void welcome_show_guide(void) {
+  if (form_touch()) {
+    tour_open();
+    return;
+  }
   if (W.open && !W.closing)
     return;
   load();

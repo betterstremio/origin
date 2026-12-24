@@ -1,0 +1,8 @@
+{
+  "Streaming server": "Streamingserver",
+  "Use a Stremio server on your local network for torrents": "Een Stremio-server in je lokale netwerk gebruiken voor torrents",
+  "Server IP (clear for local)": "IP van de server (leeg voor lokaal)",
+  "Enter a private IPv4 address and optional port": "Voer een privé IPv4-adres in, eventueel met poort",
+  "Could not save the streaming server": "De streamingserver kon niet worden opgeslagen",
+  "Invalid streaming server or torrent address": "Ongeldige streamingserver of torrentadres"
+}

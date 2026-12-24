@@ -5,6 +5,8 @@
 #include "screens/phone.h"
 #include "screens/player.h"
 #include "screens/detail.h"
+#include "screens/faces.h"
+#include "screens/similar.h"
 #include "core/form.h"
 #include "platform/plat.h"
 #include "core/i18n.h"
@@ -43,7 +45,9 @@ static struct {
   Scroller page, seasons;
   int descOpen, locDone, failed;
   TmdbWait tw;
-  char cast[400];
+  Scroller castRow, related;
+  int ncast, wantRelated;
+  char names[8][128], photos[8][512];
   char now[2][160]; /* a channel: the programme on now and the next one */
   time_t nowAt;
 } D;
@@ -168,20 +172,38 @@ static int ep_watched(const cJSON *v) {
   }
   return 0;
 }
+static void face_ready(int i, const char *id, const char *img, void *ud) {
+  (void)id;
+  if ((unsigned)(uintptr_t)ud == D.gen && i >= 0 && i < D.ncast)
+    snprintf(D.photos[i], sizeof D.photos[i], "%s", img);
+}
 static void make_cast(void) {
-  D.cast[0] = 0;
-  const cJSON *c = js_arr(D.meta, "cast"), *x;
+  const char *names[8];
   int n = 0;
-  size_t k = 0;
-  if (c)
-    cJSON_ArrayForEach(x, c) {
-      if (!cJSON_IsString(x) || n >= 5)
-        continue;
-      k += (size_t)snprintf(D.cast + k, sizeof D.cast - k, "%s%s", n ? ", " : "", x->valuestring);
-      n++;
-      if (k >= sizeof D.cast)
-        break;
+  const cJSON *x;
+  cJSON_ArrayForEach(x, js_arr(D.meta, "cast")) {
+    if (n < 8 && cJSON_IsString(x) && *x->valuestring)
+      names[n++] = x->valuestring;
+  }
+  if (!n) {
+    cJSON_ArrayForEach(x, js_arr(D.meta, "links")) {
+      const char *name = js_str(x, "name", "");
+      if (n < 8 && *name && !strcmp(js_str(x, "category", ""), "Cast"))
+        names[n++] = name;
     }
+  }
+  int same = n == D.ncast;
+  for (int i = 0; i < n; i++)
+    same &= !strcmp(D.names[i], names[i]);
+  if (same)
+    return;
+  faces_cancel();
+  D.ncast = n;
+  memset(D.photos, 0, sizeof D.photos);
+  for (int i = 0; i < n; i++)
+    snprintf(D.names[i], sizeof D.names[i], "%s", names[i]);
+  if (n)
+    faces_find(names, n, face_ready, (void *)(uintptr_t)D.gen);
 }
 /* the details in the app's language (the TV page does the same): the story, the genres and the episodes' names are
    changed in place; the name and the logo come beside the English ones */
@@ -396,7 +418,11 @@ static void enter(const void *pp) {
   D.it = D.p.it;
   D.nowAt = 0;
   D.now[0][0] = D.now[1][0] = 0;
-  D.cast[0] = 0;
+  faces_cancel();
+  sim_row_stop();
+  D.ncast = D.wantRelated = 0;
+  scroller_set(&D.castRow, 0);
+  scroller_set(&D.related, 0);
   D.descOpen = 0;
   D.failed = 0;
   D.locDone = 0;
@@ -417,11 +443,19 @@ static void enter(const void *pp) {
   } /* (Play from a card: once the details say what to play) */
 }
 static void leave(void) {
+  faces_cancel();
+  sim_row_stop();
   phone_streams_close();
 }
 static void tick(float dt) {
   scroller_tick(&D.page, dt);
   scroller_tick(&D.seasons, dt);
+  scroller_tick(&D.castRow, dt);
+  scroller_tick(&D.related, dt);
+  faces_tick();
+  if (D.wantRelated && D.meta && !sim_row_items())
+    sim_row_start(&D.p, D.meta);
+  sim_row_tick();
   watched_check();
   loc_apply();
   if (D.p.openStreams == 2 && D.meta) {
@@ -539,7 +573,7 @@ static float episodes_draw(float y, float bottom) {
         gfx_rrect(x, y, w, 36, 18, on ? WHITE_A(255) : pr ? WHITE_A(50) : WHITE_A(24));
         text_draw(t, x + w / 2, y + 18 - text_line_height(PH_TX_BODY) / 2.0f, PH_TX_BODY, 700,
                   on ? RGB(18, 18, 20) : PH_TXT, 0, 0, ALIGN_CENTER);
-        hit_act(x, y, w, 36, season_act, i, 0);
+        hit_act(x - 4, y - 4, w + 8, PH_TOUCH, season_act, i, 0); /* (a 36 pill, a 44 target) */
       }
       x += w + 8;
     }
@@ -683,6 +717,43 @@ static float title_actions(float y) {
   action_tile("p_src", T("Streams"), CL + 3 * (tw4 + 8), y, tw4, 0, list_streams_act);
   return y + 56 + 18;
 }
+static void related_tap(int i, int unused) {
+  (void)unused;
+  const ItemList *items = sim_row_items();
+  if (items && i >= 0 && i < items->n)
+    app_open_item(&items->items[i]);
+}
+static float strip(float y, float bottom, int cast) {
+  const ItemList *items = sim_row_items();
+  int n = cast ? D.ncast : items ? items->n : 0;
+  if (!n)
+    return y;
+  float w = cast ? 84 : 106, step = w + 10, h = cast ? 110 : 159;
+  Scroller *s = cast ? &D.castRow : &D.related;
+  scroller_limits(s, 0, n * step - 10 - CW);
+  if (y < bottom && y + h + 30 > 0) {
+    text_draw(cast ? T("Cast") : T("Similar"), CL, y, PH_TX_ROW, 700, PH_TXT, 0, CW, ALIGN_LEFT);
+    float top = y + 30;
+    gfx_clip_push(CL, top, CW, h);
+    touch_region(CL, top, CW, h, s, &D.page);
+    for (int i = 0; i < n; i++) {
+      float x = CL + i * step - s->off;
+      if (x + w <= CL || x >= CL + CW)
+        continue;
+      if (cast) {
+        gfx_circle(x + 42, top + 34, 34, WHITE_A(24));
+        if (D.photos[i][0]) /* Crop from the top, like the TV cast strip. */
+          ph_picture(img_get_shaped(D.photos[i], 68, 68, 34, 2), x + 8, top, 68, 68, 34, WHITE_A(255));
+        text_draw_wrapped(D.names[i], x + 42, top + 74, w, 2, PH_TX_SMALL, 600, PH_TXT, 0, ALIGN_CENTER, 16);
+      } else {
+        phone_poster(&items->items[i], x, top, w, h);
+        hit_act(x, top, w, h, related_tap, i, 0);
+      }
+    }
+    gfx_clip_pop();
+  }
+  return y + h + 48;
+}
 static void draw_page(void) {
   float top = phone_top_inset(), bottom = phone_bottom(), W = SB_W;
   CW = (W < 680 ? W : 680) - 2 * PH_M;
@@ -769,15 +840,15 @@ static void draw_page(void) {
       ph_text(CL, y, CW, 3, PH_TX_BODY, 21, ALIGN_LEFT);
       y += 80;
     }
-    if (D.cast[0]) {
-      char c[480];
-      snprintf(c, sizeof c, "%s: %s", T("Cast"), D.cast);
-      text_draw_wrapped(c, CL, y, CW, 2, PH_TX_SMALL + 1, 500, PH_TXT2, 0, ALIGN_LEFT, 19);
-      y += 2 * 19 + 14;
-    }
+    y = strip(y, bottom, 1);
     if (is_series()) {
       y += 8;
       y = episodes_draw(y, bottom);
+    }
+    if (!tv && D.meta && (!strcmp(D.it.type, "movie") || !strcmp(D.it.type, "series"))) {
+      if (y < bottom + 300)
+        D.wantRelated = 1;
+      y = strip(y, bottom, 0);
     }
   }
   scroller_limits(&D.page, 0, y - y0 + 24 - bottom);

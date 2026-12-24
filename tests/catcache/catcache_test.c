@@ -1,0 +1,117 @@
+/* A catalogue row with a copy on disk: the copy shows at once, and the addon is asked only when an answer could
+   replace it (the copy is 12 h old or more, and older than the addon's own cacheMaxAge). */
+#include "core/net.h"
+#include "core/stremio.h"
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static long copyAge = -1, hintAge; /* -1: no copy on disk; the addon's cacheMaxAge, 0: none */
+static int asked, shown, written;
+static NetCb pendCb;
+static void *pendUd;
+cJSON *store_branch(const char *key, int create) {
+  (void)key;
+  (void)create;
+  return NULL;
+}
+cJSON *store_node(const char *key) {
+  (void)key;
+  return NULL;
+}
+const char *store_get(const char *key, const char *fallback) {
+  (void)key;
+  return fallback;
+}
+int anime_addon_is_local(const cJSON *ad) {
+  (void)ad;
+  return 0;
+}
+cJSON *anime_addons_merge(cJSON *raw) {
+  return raw;
+}
+const char *T(const char *en) {
+  return en;
+}
+unsigned SDL_GetTicks(void) {
+  return 0;
+}
+int anime_map_alid(const char *imdb) {
+  (void)imdb;
+  return 0;
+}
+int app_anime_on(void) {
+  return 0;
+}
+unsigned char *cache_read(const char *key, long maxAge, size_t *len) {
+  (void)maxAge;
+  char b[256];
+  if (!strncmp(key, "cah:", 4))
+    snprintf(b, sizeof b, "%ld", hintAge);
+  else if (copyAge >= 0)
+    snprintf(b, sizeof b, "[{\"id\":\"tt0000001\",\"type\":\"movie\",\"name\":\"Kept\"}]");
+  else
+    return NULL;
+  *len = strlen(b);
+  return (unsigned char *)strdup(b);
+}
+int cache_file(const char *key, long maxAge, char *path, size_t cap) {
+  (void)key;
+  (void)path;
+  (void)cap;
+  return copyAge >= 0 && !(maxAge > 0 && copyAge > maxAge);
+}
+void cache_write(const char *key, const unsigned char *data, size_t n) {
+  (void)data;
+  (void)n;
+  if (!strncmp(key, "cat:", 4))
+    written++;
+}
+cJSON *net_json(const unsigned char *body) {
+  return cJSON_Parse((const char *)body);
+}
+void net_json_free(cJSON *j) {
+  cJSON_Delete(j);
+}
+unsigned net_get(const char *url, NetCb cb, void *ud) {
+  (void)url;
+  asked++;
+  pendCb = cb;
+  pendUd = ud;
+  return 1;
+}
+static void on_row(ItemList *l, int cached, void *ud) {
+  (void)cached;
+  (void)ud;
+  if (l)
+    shown++;
+  itemlist_free(l);
+}
+static void row(void) {
+  asked = shown = written = 0;
+  pendCb = NULL;
+  sb_catalog_url("https://addon.test/catalog/movie/top.json", "movie", 16, on_row, NULL);
+  if (pendCb) {
+    const char *b = "{\"metas\":[{\"id\":\"tt0000002\",\"type\":\"movie\",\"name\":\"New\"}]}";
+    pendCb(200, (const unsigned char *)b, strlen(b), pendUd);
+  }
+}
+
+int main(void) {
+  copyAge = -1; /* no copy: asked, shown and kept */
+  row();
+  assert(asked == 1 && shown == 1 && written == 1);
+  copyAge = 3600; /* an hour old: the copy is the answer, nothing asked */
+  row();
+  assert(asked == 0 && shown == 1 && written == 0);
+  copyAge = 86400; /* a day old, the addon holds its lists 2 days: the copy is the answer */
+  hintAge = 2 * 86400;
+  row();
+  assert(asked == 0 && shown == 1);
+  hintAge = 0; /* a day old: the copy shows, the answer replaces it */
+  row();
+  assert(asked == 1 && shown == 2 && written == 1);
+  puts("catalogue copy passed");
+  return 0;
+}

@@ -2,6 +2,7 @@
    the main one. */
 #import <UIKit/UIKit.h>
 #import <AVFoundation/AVFoundation.h>
+#import <AVKit/AVKit.h>
 #include <SDL2/SDL.h>
 #include <SDL2/SDL_syswm.h>
 #include <stdatomic.h>
@@ -9,6 +10,8 @@
 #include "platform/plat.h"
 
 static atomic_int bright = -1; /* the screen's brightness 0-100, kept for the thread that asks */
+/* (main thread) the brightness the screen had before the app first moved it, and the one the app set; -1: none */
+static CGFloat brightSys = -1, brightSet = -1;
 
 static UIWindow *ui_window(SDL_Window *w) {
   SDL_SysWMinfo i;
@@ -24,7 +27,7 @@ static void on_main(void (^b)(void)) {
 
 /* SDL's own view (SDL_uikitview, and the GL view that is one) is given a frame by SDL at the creation of the window,
    at every keyboard change and at every border change: UIKit_ComputeViewFrame takes the window's bounds and turns them
-   to the orientation of UIApplication.statusBarOrientation. On iPadOS 27, for an app without a scene manifest, that
+   to the orientation of UIApplication.statusBarOrientation. On iPadOS 27, for this app (scene life cycle), that
    orientation is not the window's (an iPad held sideways reports it as not landscape): SDL put a portrait 834x1194
    frame into the 1194x834 window, and the GL surface followed it, the app drawing on the left 70% and cutting the
    bottom. The window's own bounds are what UIKit keeps right at every turn, so the view takes their size, whatever
@@ -48,7 +51,43 @@ static void haptic_ready(void) {
   [haptic prepare];
   [hapticTick prepare];
 }
+/* The status bar: SDL hides it for good (its view controller answers prefersStatusBarHidden for a full-screen window),
+   so the time, the battery and the signal were never seen. The app's view controller answers here instead: shown in
+   light text over the app's dark pages, hidden while a film is up (ios_ui_status_bar). The Info.plist hands the choice
+   to the view controller (UIViewControllerBasedStatusBarAppearance) and keeps it hidden on the launch screen. */
+static atomic_int barHidden;
+static BOOL bar_hidden(id vc, SEL c) {
+  return atomic_load(&barHidden) != 0;
+}
+static UIStatusBarStyle bar_style(id vc, SEL c) {
+  return UIStatusBarStyleLightContent;
+}
+static UIStatusBarAnimation bar_animation(id vc, SEL c) {
+  return UIStatusBarAnimationFade;
+}
+static void bar_answer(Class k, SEL s, IMP i) {
+  Method m = class_getInstanceMethod(UIViewController.class, s);
+  if (m)
+    class_replaceMethod(k, s, i, method_getTypeEncoding(m));
+}
+static void bar_install(void) {
+  Class k = objc_getClass("SDL_uikitviewcontroller");
+  if (!k)
+    return;
+  bar_answer(k, @selector(prefersStatusBarHidden), (IMP)bar_hidden);
+  bar_answer(k, @selector(preferredStatusBarStyle), (IMP)bar_style);
+  bar_answer(k, @selector(preferredStatusBarUpdateAnimation), (IMP)bar_animation);
+}
+void ios_ui_status_bar(SDL_Window *w, int shown) {
+  if (atomic_exchange(&barHidden, !shown) == !shown)
+    return;
+  UIWindow *uw = ui_window(w);
+  on_main(^{
+    [uw.rootViewController setNeedsStatusBarAppearanceUpdate];
+  });
+}
 void ios_ui_install(void) {
+  bar_install();
   on_main(^{
     haptic_ready();
   });
@@ -121,10 +160,37 @@ void ios_ui_orientation(int landscape) {
   });
 }
 void ios_ui_immersive(SDL_Window *w, int on) {
-  SDL_SetHint(SDL_HINT_IOS_HIDE_HOME_INDICATOR, on ? "1" : "0"); /* 1: dimmed until touched, 0: shown */
+  /* 2 for a film: the home indicator dims and every edge defers the system's swipe (Home, Control Center, the
+     notifications) to a second one, so a brightness or volume swipe that starts near an edge stays in the film;
+     0: shown, the edges the system's */
+  SDL_SetHint(SDL_HINT_IOS_HIDE_HOME_INDICATOR, on ? "2" : "0");
   UIWindow *uw = ui_window(w);
   on_main(^{
     [uw.rootViewController setNeedsUpdateOfHomeIndicatorAutoHidden];
+    [uw.rootViewController setNeedsUpdateOfScreenEdgesDeferringSystemGestures];
+  });
+}
+/* AirPlay: the system's route button (AirPlay speakers and TVs, Bluetooth, the phone itself) laid over the film's top
+   row, in points; alpha 0 hides it. The film's sound is mpv's AudioUnit, which follows the route picked; the picture
+   stays on the device (a TV gets it by Screen Mirroring, which the app leaves to the system) */
+static AVRoutePickerView *picker;
+void ios_ui_route_picker(SDL_Window *w, float x, float y, float size, float alpha) {
+  UIWindow *uw = ui_window(w);
+  on_main(^{
+    UIView *v = uw.rootViewController.view;
+    if (!picker && alpha > 0 && v) {
+      picker = [[AVRoutePickerView alloc] initWithFrame:CGRectZero];
+      picker.tintColor = UIColor.whiteColor;
+      [v addSubview:picker];
+    }
+    if (!picker)
+      return;
+    if (picker.superview != v && v)
+      [v addSubview:picker];
+    [picker.superview bringSubviewToFront:picker];
+    picker.frame = CGRectMake(x, y, size, size);
+    picker.alpha = alpha;
+    picker.hidden = alpha <= 0;
   });
 }
 void ios_ui_haptic(int kind) {
@@ -161,14 +227,48 @@ int ios_ui_brightness_get(void) {
   });
   return b;
 }
+/* the system's Text Size (Settings > Display & Brightness, or Accessibility's larger sizes) as the body text's growth
+   over the usual 17 points, in percent; read on the main thread (the app's own loop), kept for any other */
+static atomic_int textPct = 100;
+int ios_ui_text_pct(void) {
+  if ([NSThread isMainThread]) {
+    UIFontMetrics *m = [UIFontMetrics metricsForTextStyle:UIFontTextStyleBody];
+    atomic_store(&textPct, (int)([m scaledValueForValue:1700] / 17 + .5));
+  }
+  return atomic_load(&textPct);
+}
 int ios_ui_brightness_set(int pct) {
   if (pct > 100)
     pct = 100;
   atomic_store(&bright, pct);
   on_main(^{
-    UIScreen.mainScreen.brightness = pct / 100.0;
+    if (brightSys < 0)
+      brightSys = UIScreen.mainScreen.brightness;
+    brightSet = pct / 100.0;
+    UIScreen.mainScreen.brightness = brightSet;
   });
   return 1;
+}
+/* iOS keeps an app's brightness for the whole phone (Home, the other apps) until it locks: the one it had before is
+   given back when the film closes (forget) or the app goes to the back, and the film's set again when it comes back */
+void ios_ui_brightness_restore(int forget) {
+  on_main(^{
+    if (brightSys >= 0) {
+      UIScreen.mainScreen.brightness = brightSys;
+      atomic_store(&bright, (int)(brightSys * 100 + .5));
+    }
+    if (forget)
+      brightSys = brightSet = -1;
+  });
+}
+void ios_ui_brightness_again(void) {
+  on_main(^{
+    if (brightSet < 0)
+      return;
+    brightSys = UIScreen.mainScreen.brightness; /* (the user may have moved it meanwhile) */
+    UIScreen.mainScreen.brightness = brightSet;
+    atomic_store(&bright, (int)(brightSet * 100 + .5));
+  });
 }
 int ios_ui_volume_get(void) {
   return (int)([AVAudioSession sharedInstance].outputVolume * 100 + .5);
