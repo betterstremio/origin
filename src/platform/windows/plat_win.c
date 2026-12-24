@@ -6,6 +6,7 @@
 #include "core/keys.h"
 #include "core/applog.h"
 #include "core/store.h"
+#include "ui/tedit.h"
 #include "plat_win.h"
 #include <SDL2/SDL_syswm.h>
 #define WIN32_LEAN_AND_MEAN
@@ -14,6 +15,7 @@
 #include <winsock2.h>
 #include <windows.h>
 #include <shlobj.h>
+#include <dwmapi.h>
 #include <bcrypt.h>
 #include <io.h>
 #include <fcntl.h>
@@ -181,6 +183,17 @@ static int largest_screen_lines(void) {
   return lines > 0 ? lines : GetSystemMetrics(SM_CYSCREEN);
 }
 
+/* the app's window: SDL's class, titled "Origin" or "... — Origin" (main.c names the film in it) */
+static BOOL CALLBACK origin_window(HWND w, LPARAM out) {
+  wchar_t cls[16], t[300] = { 0 };
+  if (!GetClassNameW(w, cls, 16) || wcscmp(cls, L"SDL_app"))
+    return TRUE;
+  int n = GetWindowTextW(w, t, 300);
+  if (wcscmp(t, L"Origin") && (n <= 9 || wcscmp(t + n - 9, L" \x2014 Origin")))
+    return TRUE;
+  *(HWND *)out = w;
+  return FALSE;
+}
 void plat_pre_init(const char *appId) {
   _fmode = _O_BINARY; /* files read and written byte for byte, never with line ends translated */
   SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2); /* (the manifest says so too) */
@@ -195,6 +208,9 @@ void plat_pre_init(const char *appId) {
   SDL_SetMainReady();
   SDL_SetHint(SDL_HINT_VIDEO_ALLOW_SCREENSAVER, "1"); /* a desktop's monitor may sleep while nothing plays */
   SDL_SetHint(SDL_HINT_WINDOWS_DPI_AWARENESS, "permonitorv2");
+  /* Chinese, Japanese and Korean input: the app draws no composition, so the IME draws it and its candidates itself */
+  SDL_SetHint(SDL_HINT_IME_SHOW_UI, "1");
+  SDL_SetHint(SDL_HINT_IME_INTERNAL_EDITING, "1");
   const char *a = getenv("SB_ASSETS");
   if (a)
     snprintf(assetDir, sizeof assetDir, "%s", a);
@@ -248,7 +264,8 @@ void plat_pre_init(const char *appId) {
     mn[63] = 0;
     HANDLE m = CreateMutexW(NULL, TRUE, mn);
     if (m && GetLastError() == ERROR_ALREADY_EXISTS) {
-      HWND o = FindWindowW(L"SDL_app", L"Origin");
+      HWND o = NULL; /* (its title is "Origin", or "<film> — Origin" while one is open) */
+      EnumWindows(origin_window, (LPARAM)&o);
       if (o) {
         ShowWindow(o, IsIconic(o) ? SW_RESTORE : SW_SHOW);
         SetForegroundWindow(o);
@@ -350,6 +367,11 @@ void plat_post_window(SDL_Window *w) {
       SDL_MaximizeWindow(w);
     fprintf(stderr, "[window] as left: %d,%d %dx%d%s%s\n", G.x, G.y, G.w, G.h, G.max ? ", maximised" : "",
             G.full ? ", fullscreen" : "");
+  }
+  if (top) { /* a dark title bar over the black pages (20 from Windows 10 20H1, 19 before it; older ones ignore both) */
+    BOOL dark = TRUE;
+    if (FAILED(DwmSetWindowAttribute(top, 20, &dark, sizeof dark)))
+      DwmSetWindowAttribute(top, 19, &dark, sizeof dark);
   }
   if (top && getenv("SB_HIDE")) { /* tests: off the screens, at the back, never activated: the user keeps working (it
                                       still draws, so SB_SHOT works; a minimised window would not draw) */
@@ -525,6 +547,39 @@ int plat_map_key(const SDL_KeyboardEvent *e) {
     return K_NONE;
   }
 }
+/* Text editing as Windows does it: the arrows with Control (a word) and Shift (to select), Home and End, forward
+   Delete, Control+Backspace (a word), Control+A/C/X/V. Control with Alt is AltGr, which types a character */
+int plat_edit_key(const SDL_KeyboardEvent *e) {
+  if (e->type != SDL_KEYDOWN)
+    return 0;
+  int mod = e->keysym.mod, ctrl = (mod & KMOD_CTRL) != 0, sel = (mod & KMOD_SHIFT) != 0 ? TE_SEL : 0;
+  if (mod & (KMOD_ALT | KMOD_GUI))
+    return 0;
+  switch (e->keysym.sym) {
+  case SDLK_LEFT:
+    return (ctrl ? TE_WORD_L : TE_LEFT) | sel;
+  case SDLK_RIGHT:
+    return (ctrl ? TE_WORD_R : TE_RIGHT) | sel;
+  case SDLK_HOME:
+    return TE_HOME | sel;
+  case SDLK_END:
+    return TE_END | sel;
+  case SDLK_DELETE:
+    return TE_DELETE;
+  case SDLK_BACKSPACE:
+    return ctrl ? TE_DEL_WORD : 0;
+  case SDLK_a:
+    return ctrl ? TE_SELALL : 0;
+  case SDLK_c:
+    return ctrl ? TE_COPY : 0;
+  case SDLK_x:
+    return ctrl ? TE_CUT : 0;
+  case SDLK_v:
+    return ctrl ? TE_PASTE : 0;
+  default:
+    return 0;
+  }
+}
 const char *plat_device_name(void) {
   return devName;
 }
@@ -548,6 +603,11 @@ int plat_mem_total_mb(void) {
   if (mb > 0)
     __atomic_store_n(&cached, mb, __ATOMIC_RELAXED);
   return mb;
+}
+/* Settings > Accessibility > Visual effects > Animation effects off: the default of Appearance > Reduce motion */
+int plat_reduce_motion(void) {
+  BOOL on = TRUE;
+  return SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &on, 0) && !on;
 }
 /* Minimise/hide and back stand in for the app leaving the front; focus moving to another window is not that. */
 int plat_lifecycle(const SDL_Event *e) {
@@ -595,6 +655,19 @@ const char *plat_ui_locale(void) {
       utf8(w, locale, sizeof locale);
   }
   return locale[0] ? locale : NULL;
+}
+/* Settings > Time & language > Region > Short time: "HH:mm" or "h:mm tt" ('H' 24 hours, 'h' 12; quoted text skipped) */
+int plat_clock_24h(void) {
+  wchar_t f[80];
+  if (GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, LOCALE_SSHORTTIME, f, 80) <= 0)
+    return -1;
+  int q = 0;
+  for (const wchar_t *p = f; *p; p++)
+    if (*p == L'\'')
+      q = !q;
+    else if (!q && (*p == L'H' || *p == L'h'))
+      return *p == L'H';
+  return -1;
 }
 char *plat_luna_call(const char *uri, const char *payload, int timeoutMs) {
   (void)uri;

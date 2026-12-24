@@ -280,6 +280,59 @@ static void failed_print(const char *base) {
   store_flush();
   CHECK(has(d, "state.json", "{\"uiLang\":\"ja\"}"), "the failed print left it dirty: the next flush saves it");
 }
+/* a profile's file that cannot be written at a switch: its data is kept, comes back on a switch back, and is written
+   by a later save; one that cannot be read is moved aside, not written over by the next switch away */
+static int contains(const char *dir, const char *name, const char *needle) {
+  char p[1300], b[1024] = "";
+  snprintf(p, sizeof p, "%s/%s", dir, name);
+  FILE *f = fopen(p, "rb");
+  if (!f)
+    return 0;
+  size_t n = fread(b, 1, sizeof b - 1, f);
+  fclose(f);
+  b[n] = 0;
+  return strstr(b, needle) != NULL;
+}
+static void failed_scope_write(const char *base) {
+  static const char *const L[] = { "lib" };
+  char d[1200], a[1300];
+  fresh_dir(base, "s-held", d, sizeof d);
+  snprintf(a, sizeof a, "%s/acct", d);
+  mkdir(a, 0755);
+  store_init(d);
+  store_set_node("lib", cJSON_Parse("{\"tt1\":{\"_id\":\"tt1\",\"name\":\"A's film\"}}"));
+  if (geteuid() != 0) { /* (root writes in a folder whatever its mode) */
+    chmod(a, 0555);
+    store_scope_swap("p1", "p2", L, 1);
+    CHECK(!exists(a, "p1.json") && !store_node("lib"), "A's file could not be written; B starts empty");
+    store_set_node("lib", cJSON_Parse("{\"tt2\":{\"_id\":\"tt2\",\"name\":\"B's film\"}}"));
+    store_scope_swap("p2", "p1", L, 1);
+    CHECK(cJSON_GetObjectItem(store_node("lib"), "tt1") != NULL, "A's data was kept and comes back");
+    chmod(a, 0755);
+    store_flush();
+    CHECK(contains(a, "p2.json", "B's film"), "B's, not written at the switch, is written by the next save");
+    store_scope_swap("p1", "p2", L, 1);
+    CHECK(cJSON_GetObjectItem(store_node("lib"), "tt2") != NULL && contains(a, "p1.json", "A's film"),
+          "B comes back from its file, A is written");
+    /* a profile whose data is kept in memory and is then removed: nothing of it is written later */
+    chmod(a, 0555);
+    store_scope_swap("p2", "p4", L, 1);
+    chmod(a, 0755);
+    store_scope_forget("p2");
+    store_flush();
+    CHECK(!exists(a, "p2.json"), "a removed profile's kept data is dropped, not written");
+    store_scope_swap("p4", "p1", L, 1);
+  }
+  put(a, "p3.json", "{\"lib\":");
+  store_scope_swap("p1", "p3", L, 1);
+  CHECK(!store_node("lib") && !exists(a, "p3.json") && has(a, "p3.json.corrupt", "{\"lib\":"),
+        "an unreadable profile file is moved aside whole");
+  store_set_node("lib", cJSON_Parse("{\"tt3\":{\"_id\":\"tt3\",\"name\":\"C's film\"}}"));
+  store_scope_swap("p3", "p1", L, 1);
+  CHECK(contains(a, "p3.json", "C's film") && has(a, "p3.json.corrupt", "{\"lib\":"),
+        "the next switch away writes a new file beside it");
+  CHECK(cJSON_GetObjectItem(store_node("lib"), "tt1") != NULL, "and A is back");
+}
 static const char *const K[] = { "lib", "addons", "nvLastSync" };
 int main(int argc, char **argv) {
   if (argc < 2)
@@ -320,6 +373,7 @@ int main(int argc, char **argv) {
   unreadable_state(argv[1]);
   restored_and_forgotten(argv[1]);
   failed_print(argv[1]);
+  failed_scope_write(argv[1]);
   printf("%d checks, %d failed\n", checks, fails);
   return fails != 0;
 }

@@ -6,6 +6,7 @@
 #include "ui/gfx.h"
 #include "ui/atlas.h"
 #include "core/i18n.h"
+#include "core/sbthread.h"
 #include <ft2build.h>
 #include FT_FREETYPE_H
 #include FT_MULTIPLE_MASTERS_H
@@ -556,7 +557,7 @@ int text_init(const char *assetDir, float surfaceScale) {
   fb_init();
   if (!getenv("SB_TEXT_SYNC")) {
     pthread_t th;
-    if (!pthread_create(&th, NULL, text_worker, NULL)) {
+    if (!sb_thread_start(&th, text_worker, NULL)) {
       pthread_detach(th);
       textThread = 1;
     }
@@ -1083,6 +1084,7 @@ typedef struct {
   AtlasSlot slot; /* where the line sits in the shared pages (page -1: a texture of its own) */
 } Entry;
 #define CACHE_N 1024
+#define CACHE_MAX (CACHE_N * 3 / 4) /* lines kept: fuller, a miss probed hundreds of slots (~390 at 1016) */
 static Entry cache[CACHE_N];
 static unsigned cacheCount;
 static unsigned fnv(const char *s) {
@@ -1487,7 +1489,7 @@ static void text_take(void) { /* the thread's finished lines into the cache (upl
     pend_del(r->key, r->hash);
     int slot;
     if (r->bmp && !cache_find(r->key, r->hash, &slot) &&
-        !(cacheCount >= CACHE_N - 8 || slot < 0 ? (cache_evict(), cache_find(r->key, r->hash, &slot), slot < 0) : 0)) {
+        !(cacheCount >= CACHE_MAX || slot < 0 ? (cache_evict(), cache_find(r->key, r->hash, &slot), slot < 0) : 0)) {
       SbLine line = { 0 };
       AtlasSlot aslot;
       upload_line(r->bmp, r->w, r->h, r->asc, &line, &aslot);
@@ -1585,7 +1587,7 @@ static const SbLine *text_line_(const char *utf8, int px, int weight, float trac
     return NULL;
   budgetLines++;
   Uint64 ts0 = SDL_GetPerformanceCounter();
-  if (cacheCount >= CACHE_N - 8 || slot < 0) {
+  if (cacheCount >= CACHE_MAX || slot < 0) {
     cache_evict();
     cache_find(keybuf, h, &slot);
     if (slot < 0)

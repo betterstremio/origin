@@ -834,7 +834,8 @@ static int rate(const Stream *s, const TvCaps *c, double mbps, double dur, BestR
                                                                    base plays */
   else if (hdr10First && hdrBase)
     sc += 20;
-  int dm = best_dts_mode(), dts = dm != 2 && strstr(au, "DTS") != NULL, thd = strstr(au, "TrueHD") != NULL,
+  int dm = best_dts_mode(), dts = dm != 2 && strstr(au, "DTS") != NULL,
+      thd = !best_truehd_mode() && strstr(au, "TrueHD") != NULL, /* (TrueHD: Off, as DTS, is the TV's own) */
       cdts = dm == 1
                  ? 0
                  : c->dts; /* DTS: Off, neither favoured nor avoided; Convert, it will be; Auto, what was found out */
@@ -1621,6 +1622,10 @@ void best_raw_text(const Stream *s, char *out, size_t cap) {
 int best_dts_mode(void) {
   return 0;
 } /* the scoring test: Auto, as the web app scores */
+int sb_pure_truehd_off; /* (the scoring test sets it: TrueHD sound Off) */
+int best_truehd_mode(void) {
+  return sb_pure_truehd_off;
+}
 #endif
 #ifndef SB_BEST_PURE
 /* the preferences from the store into o (best_order_for cleared them) */
@@ -1785,6 +1790,11 @@ static const char *learned_key(const char *what) {
 int best_dts_mode(void) {
   const char *m = store_get("dtsMode", "auto");
   return !strcmp(m, "convert") ? 1 : !strcmp(m, "off") ? 2 : 0;
+}
+/* Settings > Audio > TrueHD sound: "convert" (always converted, as before), "off" (the TV plays it: for one that
+   decodes TrueHD or passes it to a receiver) */
+int best_truehd_mode(void) {
+  return !strcmp(store_get("truehdMode", "convert"), "off");
 }
 /* Settings > Playback > Dolby Vision: "auto" (its streams first, Blu-ray copies converted to it), "hdr10" (HDR10
    streams first, nothing converted to Dolby Vision) */
@@ -2142,7 +2152,11 @@ static void speed_landed(int ok, double mbps) {
    early pick: the choice is made when every addon has answered or failed, or at the limits above, from all of
    them, so an addon that is quick never decides for the ones that are slower. */
 #define BEST_EARLY_GRACE 1.5 /* s from the first usable answer to the earliest early pick */
-static unsigned long long skipped[24];
+/* streams that failed: by their address, and by their file as the addon describes it (behaviorHints.filename and
+   videoSize), since some addons (AIOStreams on ElfHosted, #494) seal every answer's links anew, so the file that just
+   failed comes back from the next request under an address never seen */
+#define SKIPPED_MAX 48
+static unsigned long long skipped[SKIPPED_MAX];
 static int nSkipped;
 static unsigned long long url_hash(const char *u) {
   unsigned long long h = 1469598103934665603ull;
@@ -2152,14 +2166,28 @@ static unsigned long long url_hash(const char *u) {
   }
   return h;
 }
-void best_skip(const char *url) {
-  if (url && *url)
-    skipped[nSkipped++ % 24] = url_hash(url);
+static unsigned long long file_key(const Stream *s) { /* 0: the addon does not say which file it is */
+  if (!s->filename[0] || !(s->size > 0))
+    return 0;
+  char k[300];
+  snprintf(k, sizeof k, "%s|%.0f", s->filename, s->size);
+  return url_hash(k) ^ 0x9e3779b97f4a7c15ull;
+}
+static void skip_add(unsigned long long h) {
+  skipped[nSkipped++ % SKIPPED_MAX] = h;
+}
+void best_skip(const Stream *s) {
+  if (!s || !s->url[0])
+    return;
+  skip_add(url_hash(s->url));
+  unsigned long long f = file_key(s);
+  if (f)
+    skip_add(f);
 }
 static int was_skipped(const Stream *s) {
-  unsigned long long h = url_hash(s->url);
-  for (int i = 0; i < nSkipped && i < 24; i++)
-    if (skipped[i] == h)
+  unsigned long long h = url_hash(s->url), f = file_key(s);
+  for (int i = 0; i < nSkipped && i < SKIPPED_MAX; i++)
+    if (skipped[i] == h || (f && skipped[i] == f))
       return 1;
   return 0;
 }
@@ -2217,8 +2245,47 @@ static void say(void) {
    stream on a build without the P2P engine, one that just failed (the stream's address is also checked by
    best_first_offer); ranked mode checks the same */
 _Static_assert(ADDONS_MAX <= BEST_FIRST_ADDONS, "BestFirst must have a place for every addon");
+/* Next source: the streams the viewer passed over for one video. Left out of that video's choices only and never taken
+   for failed (a stream that plays may have been passed for its quality); best_pass_clear() forgets them. By address
+   and by the file the addon names (filename and size): some addons seal every answer's links anew */
+#define PASSED_MAX 64
+static unsigned long long passed[PASSED_MAX];
+static int nPassed;
+static char passedVid[80];
+static unsigned long long passed_file(const Stream *s) {
+  if (!s->filename[0] || !(s->size > 0))
+    return 0;
+  char k[300];
+  snprintf(k, sizeof k, "%s|%.0f", s->filename, s->size);
+  return url_hash(k) ^ 0x9e3779b97f4a7c15ull;
+}
+void best_pass(const char *vid, const Stream *s) {
+  if (!vid || !s || !s->url[0])
+    return;
+  if (strcmp(vid, passedVid)) {
+    nPassed = 0;
+    snprintf(passedVid, sizeof passedVid, "%s", vid);
+  }
+  passed[nPassed++ % PASSED_MAX] = url_hash(s->url);
+  unsigned long long f = passed_file(s);
+  if (f)
+    passed[nPassed++ % PASSED_MAX] = f;
+}
+void best_pass_clear(void) {
+  nPassed = 0;
+  passedVid[0] = 0;
+}
+static int was_passed(const Stream *s) {
+  if (!nPassed || strcmp(F.vid, passedVid))
+    return 0;
+  unsigned long long h = url_hash(s->url), f = passed_file(s);
+  for (int i = 0; i < nPassed && i < PASSED_MAX; i++)
+    if (passed[i] == h || (f && passed[i] == f))
+      return 1;
+  return 0;
+}
 static int first_usable_and_fresh(const Stream *s) {
-  if (sb_stream_is_limit(s) || was_skipped(s))
+  if (sb_stream_is_limit(s) || was_skipped(s) || was_passed(s))
     return 0;
   if (stype_no_p2p(&F.ord) && is_p2p(s))
     return 0; /* Stream type "never P2P": a P2P stream is never played automatically (the list still has it) */

@@ -289,6 +289,47 @@ static void refresh_then(NvReq *r) {
   send_req(q);
 }
 
+/* ---- Watch Together: what the party's module asks of the account ---------------------------------- */
+void nv_rpc_raw(const char *fn, const char *json, NvRpcCb cb, void *ud) {
+  char *body = strdup(json && *json ? json : "{}");
+  if (!body || nv_no_keys() || !nv_signed_in()) {
+    free(body);
+    cb(0, NULL, 0, ud);
+    return;
+  }
+  rpc_body(fn, body, cb, ud);
+}
+int nv_access_token(char *out, size_t cap) {
+  init();
+  const char *t = store_get("nvAccess", NULL);
+  if (!t || !*t || lost || nv_no_keys() || strlen(t) >= cap)
+    return 0;
+  snprintf(out, cap, "%s", t);
+  return 1;
+}
+int nv_realtime_url(char *out, size_t cap) {
+  init();
+  if (!nv_configured() || nv_no_keys())
+    return 0;
+  const char *rest = !strncmp(nvUrl, "https://", 8) ? nvUrl + 8 : !strncmp(nvUrl, "http://", 7) ? nvUrl + 7 : NULL;
+  if (!rest)
+    return 0;
+  size_t n = (size_t)snprintf(out, cap, "%s://%s/realtime/v1/websocket?nuvio_realtime=1&apikey=",
+                              nvUrl[4] == 's' ? "wss" : "ws", rest);
+  for (const char *k = nvKey; *k; k++) {
+    unsigned char c = (unsigned char)*k;
+    int safe = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' ||
+               c == '.' || c == '~';
+    if (n + 4 >= cap)
+      return 0;
+    n += (size_t)(safe ? snprintf(out + n, cap - n, "%c", c) : snprintf(out + n, cap - n, "%%%02X", c));
+  }
+  if (n + 12 >= cap)
+    return 0;
+  snprintf(out + n, cap - n, "&vsn=1.0.0");
+  return 1;
+}
+
 /* ---- account --------------------------------------------------------------------------------- */
 int nv_signed_in(void) {
   return store_get("nvRefresh", NULL) != NULL && !lost;
@@ -302,7 +343,9 @@ const char *nv_email(void) {
 static int syncGen = 1; /* moves with the profile: anything still out for the old one is dropped */
 static const char *const SCOPED[] = { "addons",     "lib",       "streams",   "recsDismissed", "recsDismissedTT", "cwDismissed",
                                       "nvLastSync", "recsLang1", "recsLang2", "recsLang3",     "recsLang4",
-                                      "recsLang5",  "recsLang6", "recsLang7", "recsLang8",     "nvHomeCats" };
+                                      "recsLang5",  "recsLang6", "recsLang7", "recsLang8",     "nvHomeCats",       "trackMem" };
+/* (The audio and subtitles remembered for a series are each profile's own too: two viewers of one show on one device
+   keep their own choices) */
 /* (For You's languages are each profile's own: one watches Hindi and Malayalam, another Tamil. The ones chosen before
    this stay with the profile that was in use; the others start on Automatic. The region stays the TV's) */
 #define NSCOPED ((int)(sizeof SCOPED / sizeof *SCOPED))
@@ -340,7 +383,7 @@ int nv_logout(void) {
    never comes here */
 static const char *const ACCT_KEYS[] = {
   "authKey",         "user",        "addons",     "lib",        "streams",  "recsDismissed",
-  "recsDismissedTT", "cwDismissed", "nvLastSync", "spProfiles", "spProfile"
+  "recsDismissedTT", "cwDismissed", "nvLastSync", "spProfiles", "spProfile", "trackMem"
 }; /* (a Stremio account's profiles go with it) */
 #define NACCT ((int)(sizeof ACCT_KEYS / sizeof *ACCT_KEYS))
 static int stremio_file(void) {
@@ -1261,6 +1304,7 @@ typedef struct Job {
   void (*cb)(int, void *);
   void *ud;
   int phase, stage, off, page, gen, profile, libCapped, watCapped, changed, restarts, at, orphan;
+  int unread; /* a pulled page could not be parsed: nothing merged, nothing pushed */
   char *bodies[24];
   int kind[24], nb;
   cJSON *snap, *walk;
@@ -1411,19 +1455,11 @@ static cJSON *read_json(const char *p) {
 static void *merge_thread(void *a) {
   plat_thread_background(15);
   Job *j = a;
-  for (int k = 0; k < 3; k++)
-    j->rows[k] = cJSON_CreateArray();
-  for (int i = 0; i < j->nb; i++) {
-    cJSON *t = cJSON_Parse(j->bodies[i]);
-    free(j->bodies[i]);
-    j->bodies[i] = NULL;
-    cJSON *to = j->rows[j->kind[i]];
-    if (t) {
-      cJSON *e;
-      while ((e = t->child))
-        cJSON_AddItemToArray(to, cJSON_DetachItemViaPointer(t, e));
-      cJSON_Delete(t);
-    }
+  if (!nm_rows_from_pages(j->bodies, j->kind, j->nb, j->rows)) {
+    fprintf(stderr, "[nuvio] sync: a page that came down could not be read; nothing merged\n");
+    j->unread = 1;
+    __atomic_store_n(&j->done, 1, __ATOMIC_RELEASE);
+    return NULL;
   }
   char p[1400];
   snprintf(p, sizeof p, "%s/acct/%s.keys.json", store_data_dir(), j->scope);
@@ -1456,17 +1492,9 @@ static void *merge_thread(void *a) {
     char *t = cJSON_PrintUnformatted(o);
     cJSON_Delete(o);
     if (t) {
-      char tmp[1440];
-      snprintf(tmp, sizeof tmp, "%s.tmp", p);
-      FILE *f = fopen(tmp, "wb");
-      if (f) {
-        size_t len = strlen(t), w = fwrite(t, 1, len, f);
-        fclose(f);
-        if (w == len)
-          rename(tmp, p);
-        else
-          remove(tmp);
-      }
+      /* (checked to the last byte: a file cut short would lose all three lists) */
+      if (!store_write_atomic(p, t, strlen(t)))
+        fprintf(stderr, "[nuvio] could not write %s\n", p);
       free(t);
     }
   }
@@ -1556,10 +1584,41 @@ static void fill_names(void) {
 }
 #define SNAP_SLICE 40
 #define APPLY_SLICE 40
-static void send_body(const char *fn, char **body, int n, const char *what) {
+/* The pushes of one sync. nvLastSync moves to the sync's start once all of them were taken, not before: the watched
+   keys kept for the next merge already list what was pushed, so after a push that failed the next sync found titles
+   watched here in the keys, missing from the answer and not changed since nvLastSync, read them as unwatched on the
+   phone and unwatched them here. With nvLastSync left where it was, they count as changed here since the last sync,
+   and go up again. */
+typedef struct {
+  int left, failed, gen;
+  double start;
+} Pushes;
+static void pushes_settle(Pushes *p) {
+  if (--p->left > 0)
+    return;
+  if (p->failed)
+    fprintf(stderr, "[nuvio] a push was not taken: the next sync starts from the previous one\n");
+  else if (p->gen == syncGen && atof(store_get("nvLastSync", "0")) < p->start) { /* (a later sync may have ended) */
+    char t[32];
+    snprintf(t, sizeof t, "%.0f", p->start);
+    store_set("nvLastSync", t);
+  }
+  free(p);
+}
+static void on_pushed(int st, const unsigned char *b, size_t n, void *ud) {
+  (void)b;
+  (void)n;
+  Pushes *p = ud;
+  if (st < 200 || st >= 300)
+    p->failed = 1;
+  pushes_settle(p);
+}
+static void send_body(const char *fn, char **body, int n, const char *what, Pushes *p) {
   if (!*body)
     return;
-  rpc_body(fn, *body, NULL, NULL);
+  if (p)
+    p->left++;
+  rpc_body(fn, *body, p ? on_pushed : NULL, p);
   *body = NULL;
   if (n)
     fprintf(stderr, "[nuvio] %s pushed: %d\n", what, n);
@@ -1572,6 +1631,10 @@ static void job_tick(Job *j) {
       return;
     j->phase = J_APPLY;
     j->at = 0;
+    if (j->unread) {
+      job_end(j, 0);
+      return;
+    }
   }
   if (j->gen != syncGen) {
     job_end(j, 0);
@@ -1629,14 +1692,24 @@ static void job_tick(Job *j) {
     return;
   if (o->refusedShrink)
     fprintf(stderr, "[nuvio] library push refused: it would have emptied most of the list\n");
-  send_body("sync_push_library", &o->pushLib, o->nLib, "library");
-  send_body("sync_delete_watch_progress", &o->delProg, 0, "");
-  send_body("sync_push_watch_progress", &o->pushProg, o->nProg, "progress");
-  send_body("sync_delete_watched_items", &o->delW, 0, "");
-  send_body("sync_push_watched_items", &o->pushW, o->nW, "watched");
-  char t[32];
-  snprintf(t, sizeof t, "%.0f", j->startMs);
-  store_set("nvLastSync", t);
+  Pushes *ps = calloc(1, sizeof *ps);
+  if (ps) {
+    ps->left = 1; /* (held until every push is sent: one answered at once does not settle them) */
+    ps->gen = j->gen;
+    ps->start = j->startMs;
+  }
+  send_body("sync_push_library", &o->pushLib, o->nLib, "library", ps);
+  send_body("sync_delete_watch_progress", &o->delProg, 0, "", ps);
+  send_body("sync_push_watch_progress", &o->pushProg, o->nProg, "progress", ps);
+  send_body("sync_delete_watched_items", &o->delW, 0, "", ps);
+  send_body("sync_push_watched_items", &o->pushW, o->nW, "watched", ps);
+  if (ps)
+    pushes_settle(ps);
+  else { /* (no memory to follow them: as before, the sync counts as done) */
+    char t[32];
+    snprintf(t, sizeof t, "%.0f", j->startMs);
+    store_set("nvLastSync", t);
+  }
   if (j->changed)
     lib_commit();
   fill_names();
