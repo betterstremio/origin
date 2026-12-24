@@ -5,7 +5,22 @@
 #include <string.h>
 
 static int formRead, touch, tablet;
-static float density;
+static float density, textK = 1;
+/* the system's text size (Android's font size, iOS's Text Size; SB_FONTSCALE on the desktop preview) on a phone or a
+   tablet: a dp is that much larger, so everything grows together, as the system's own display zoom does. 1 to 1.3: a
+   smaller size would shrink the touch targets, and at 1.3 a 360 dp phone still gets about 280 dp for the pages */
+static float text_k(void) {
+  if (!touch)
+    return 1;
+  const char *s = getenv("SB_FONTSCALE");
+#if SB_SYSTEM_TEXT_SCALE
+  float k = s ? (float)atof(s) : plat_text_scale();
+#else
+  float k = s ? (float)atof(s) : 1;
+#endif
+  k = k < 1 ? 1 : k > 1.3f ? 1.3f : k;
+  return (int)(k * 100 + 0.5f) / 100.0f; /* (whole percent: a float read again compares equal) */
+}
 static void form_read(void) {
   if (formRead)
     return;
@@ -15,6 +30,7 @@ static void form_read(void) {
   tablet = f && !strcmp(f, "tablet");
   const char *d = getenv("SB_DENSITY");
   density = d ? (float)atof(d) : 0;
+  textK = text_k();
 }
 int form_touch(void) {
   form_read();
@@ -26,7 +42,15 @@ int form_tablet(void) {
 }
 float form_density(void) {
   form_read();
-  return density > 0.3f ? density : 1.0f;
+  return (density > 0.3f ? density : 1.0f) * textK;
+}
+int form_text_scale_changed(void) {
+  form_read();
+  float k = text_k();
+  if (k == textK)
+    return 0;
+  textK = k;
+  return 1;
 }
 void form_set_density(float d) {
   form_read();

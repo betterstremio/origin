@@ -9,6 +9,7 @@ typedef struct {
   HitFn focus, act, hold;
   int a, b, shield, nav, peek;
   int mir; /* made while a page was drawn mirrored (right to left on a phone): the rectangle is the mirrored one */
+  int text; /* a text field: a desktop window shows the text cursor over it (hit_text_last) */
 } Hit; /* hold: a finger held on it (phones; core/touch.h) */
 /* peek (a desktop window): only part of it shows (cut by a clip or the screen's edge), or the screen marked it
    (hit_peek_last): pointing at it does nothing, a click brings it into view (focus, no OK) */
@@ -18,6 +19,7 @@ void hit_trim(int to); /* ... and dropping what came after (a page drawn only to
 void hit_add(float x, float y, float w, float h, HitFn focus, HitFn act, int a, int b);
 void hit_add_nav(float x, float y, float w, float h, HitFn focus, HitFn act, int a, int b);
 void hit_peek_last(void); /* the last one added: a click brings it in, hovering does not */
+void hit_text_last(void); /* the last one added is a text field */
 void hit_add_hold(float x, float y, float w, float h, HitFn focus, HitFn act, HitFn hold, int a,
                   int b); /* a phone: a tap acts, a long press holds */
 void hit_shield(float x, float y, float w, float h);

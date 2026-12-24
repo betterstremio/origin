@@ -29,14 +29,25 @@ for ABI in $ABIS; do J="$G/app/src/main/jniLibs/$ABI"; mkdir -p "$J"; cp "$BA/ou
 mkdir -p "$G/app/src/main/assets/licenses"
 cp "$ROOT/third_party/licenses/"{seek-preview-SOURCE,ffmpeg-LGPL-2.1}.txt "$G/app/src/main/assets/licenses/"
 A="$G/app/src/main/assets/app"; mkdir -p "$A"; python3 "$ROOT/tools/i18n-check.py" --stage-assets "$A/assets"; cp "$APPINFO" "$A/appinfo.json"
-# the launcher icon and the TV banner, drawn from the webOS icons
+# the launcher icon (from the app's 256 px icon, as on Windows and the Mac: every size a reduction, never an enlargement)
+# and the TV banner (the logo)
 python3 - "$ROOT" "$G/app/src/main/res" <<'PY'
 import sys, os
 from PIL import Image
 root, res = sys.argv[1], sys.argv[2]
-icon = Image.open(os.path.join(root, 'packaging/webos/largeIcon.png')).convert('RGBA')
+icon = Image.open(os.path.join(root, 'assets/icon.png')).convert('RGBA')
 for d, s in (('mdpi', 48), ('hdpi', 72), ('xhdpi', 96), ('xxhdpi', 144), ('xxxhdpi', 192)):
     os.makedirs(f'{res}/mipmap-{d}', exist_ok=True); icon.resize((s, s), Image.LANCZOS).save(f'{res}/mipmap-{d}/ic_launcher.png')
+# the adaptive icon (Android 8+): the orb, 64 dp inside the 66 dp safe circle of the 108 dp layer, on the page colour
+# (app.h PAGE); from the 400 px splash orb so the 432 px layer is a reduction too
+orb = Image.open(os.path.join(root, 'assets/splashicon.png')).convert('RGBA'); orb = orb.crop(orb.getchannel('A').getbbox())
+for d, k in (('mdpi', 1), ('hdpi', 1.5), ('xhdpi', 2), ('xxhdpi', 3), ('xxxhdpi', 4)):
+    s, o = round(108 * k), round(64 * k); f = Image.new('RGBA', (s, s))
+    f.alpha_composite(orb.resize((o, o), Image.LANCZOS), ((s - o) // 2, (s - o) // 2)); f.save(f'{res}/mipmap-{d}/ic_launcher_foreground.png')
+os.makedirs(f'{res}/values', exist_ok=True); os.makedirs(f'{res}/mipmap-anydpi-v26', exist_ok=True)
+open(f'{res}/values/ic_launcher_background.xml', 'w').write('<resources><color name="ic_launcher_background">#121214</color></resources>\n')
+open(f'{res}/mipmap-anydpi-v26/ic_launcher.xml', 'w').write('<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">'
+    '<background android:drawable="@color/ic_launcher_background"/><foreground android:drawable="@mipmap/ic_launcher_foreground"/></adaptive-icon>\n')
 os.makedirs(f'{res}/drawable-xhdpi', exist_ok=True)
 b = Image.new('RGBA', (320, 180), (12, 11, 17, 255))
 logo = Image.open(os.path.join(root, 'assets/logo.png')).convert('RGBA'); k = min(260 / logo.width, 120 / logo.height); logo = logo.resize((max(1, int(logo.width * k)), max(1, int(logo.height * k))), Image.LANCZOS)

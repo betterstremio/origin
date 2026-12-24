@@ -32,6 +32,7 @@ void best_learn(const char *what, int yes);
 int best_dv_prefer(void); /* Settings > Playback > Dolby Vision: 1 prefer HDR10 over Dolby Vision, 0 auto */
 void best_set_dv_prefer(int on); /* (the pure test build: what best_dv_prefer says) */
 int best_dts_mode(void); /* Settings > Audio > DTS sound: 0 auto, 1 convert, 2 off (the TV plays it) */
+int best_truehd_mode(void); /* Settings > Audio > TrueHD sound: 0 convert, 1 off (the TV plays it) */
 /* asks once (two luna calls on a worker, then kept); cb on the main thread, at once when already known */
 void best_caps_probe(void (*cb)(const TvCaps *c, void *ud), void *ud);
 
@@ -211,6 +212,10 @@ void best_audio_of(const char *label, char *out, size_t cap);
    from the list"). Returns a token for best_choose_cancel. */
 typedef void (*BestStatusCb)(const char *text, void *ud);
 typedef void (*BestDoneCb)(const Stream *s, const BestRate *r, void *ud);
+/* Next source: a stream the viewer passed over, left out of the choices for that video (vid) only, until
+   best_pass_clear() or another video is passed; never counted as failed (unlike best_skip) */
+void best_pass(const char *vid, const Stream *s);
+void best_pass_clear(void);
 void best_set_langs(const char *audio,
                     const char *subs); /* the user's languages: streams in them first, ones naming only others last */
 /* durMin: the title's own running time, 0 when unknown (45 min an episode, 110 a film stand in, and no early pick) */
@@ -220,8 +225,9 @@ unsigned best_choose(const char *type, const char *vid, int durMin, BestStatusCb
 unsigned best_choose_preferred(const char *type, const char *vid, int durMin, BestStatusCb status, BestDoneCb done,
                                void *ud, int (*prefer)(const Stream *s));
 void best_choose_cancel(unsigned tok);
-void best_skip(
-    const char *url); /* a stream that failed to play: left out of the next choices (until the app restarts) */
+/* a stream that failed to play: left out of the next choices (until the app restarts), by its address and by its file
+   (filename and size, when the addon gives them: the same file may come back under a new address) */
+void best_skip(const Stream *s);
 
 void best_tick(void); /* once a frame: hands back worker results, runs the waits */
 #endif

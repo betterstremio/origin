@@ -77,7 +77,7 @@ case "$TARGET" in
     XL="-L$SDK/usr/lib"
     OUT="$ROOT/build/webos/libsbdts.so"
     if [ "$LIB" = seekpreview ]; then
-      echo '{ global: sp_decode_v1; local: *; };' > "$B/exports.map"
+      echo '{ global: sp_decode_v1; sp_why_v1; local: *; };' > "$B/exports.map"
       link=(-Wl,--gc-sections -Wl,--version-script="$B/exports.map" -Wl,--strip-all -Wl,-soname,libseekpreview.so)
     fi ;;
   mac|desktop)

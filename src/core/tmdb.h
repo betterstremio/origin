@@ -80,4 +80,14 @@ void tmdb_apply_meta(cJSON *meta, const TmdbLoc *L);
    0 when there is no key. path: "/movie/123/release_dates" */
 #include "core/net.h"
 unsigned tmdb_request(const char *path, NetCb cb, void *ud);
+/* a title as TMDB numbers it, read from a /find answer ("movie" or "tv"; id 0 when it names none). type is the
+   title's own ("series" prefers the series; NULL or anything else, the film) */
+typedef struct {
+  const char *kind;
+  int id;
+} TmdbTitleRef;
+TmdbTitleRef tmdb_find_result(const cJSON *find, const char *type);
+/* its videos (YouTube links, trailers, teasers) in lang, two letters; the answer on the main thread like
+   tmdb_request, 0 when there is no key or no title */
+unsigned tmdb_title_videos(TmdbTitleRef title, const char *lang, NetCb cb, void *ud);
 #endif
