@@ -15,7 +15,12 @@
     <permission android:name="tv.stremioorigin.app.permission.EXPORT" android:protectionLevel="signature" />
     <uses-permission android:name="tv.stremioorigin.app.permission.EXPORT" />
     <!-- (Android 11+ hides other packages: the first run reads the old app and offers to remove it) -->
-    <queries><package android:name="tv.stremioorigin.app" /></queries>
+    <!-- (... and the video players Settings > Playback > Player can hand a stream to: MainActivity.uiPlayExternal) -->
+    <queries>
+        <package android:name="tv.stremioorigin.app" />
+        <intent><action android:name="android.intent.action.VIEW" /><data android:scheme="http" android:mimeType="video/*" /></intent>
+        <intent><action android:name="android.intent.action.VIEW" /><data android:scheme="https" android:mimeType="video/*" /></intent>
+    </queries>
 
     <!-- one APK for TVs and phones: neither a remote nor a touch screen is required -->
     <uses-feature android:name="android.software.leanback" android:required="false" />

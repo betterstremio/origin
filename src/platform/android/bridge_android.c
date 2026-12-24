@@ -172,6 +172,57 @@ int plat_open_url(const char *url) {
   (*e)->DeleteLocalRef(e, a);
   return ok != 0;
 }
+/* Settings > Playback > Player "Another app": MainActivity.uiPlayExternal opens the system's choice of video players,
+   and nativeExternalDone (onActivityResult, on the UI thread) says how the chosen one ended */
+static jmethodID mExt;
+static SDL_SpinLock extLock;
+static int extDone, extEnded;
+static double extPos, extDur;
+int plat_play_external(const char *url, const char *title, double startSec) {
+  JNIEnv *e = env();
+  if (!url || !act_ready(e))
+    return 0;
+  if (!mExt)
+    mExt = (*e)->GetStaticMethodID(e, act, "uiPlayExternal", "(Ljava/lang/String;Ljava/lang/String;I)Z");
+  if (!mExt) {
+    (*e)->ExceptionClear(e);
+    return 0;
+  }
+  SDL_AtomicLock(&extLock);
+  extDone = 0;
+  SDL_AtomicUnlock(&extLock);
+  jstring u = (*e)->NewStringUTF(e, url), t = (*e)->NewStringUTF(e, title ? title : "");
+  jint ms = startSec > 0 && startSec < 2e6 ? (jint)(startSec * 1000) : 0;
+  jboolean ok = (*e)->CallStaticBooleanMethod(e, act, mExt, u, t, ms);
+  if ((*e)->ExceptionCheck(e)) {
+    (*e)->ExceptionClear(e);
+    ok = 0;
+  }
+  (*e)->DeleteLocalRef(e, u);
+  (*e)->DeleteLocalRef(e, t);
+  return ok != 0;
+}
+JNIEXPORT void JNICALL Java_tv_stremioorigin_app_MainActivity_nativeExternalDone(JNIEnv *e, jclass c, jlong posMs,
+                                                                                 jlong durMs, jboolean ended) {
+  (void)e;
+  (void)c;
+  SDL_AtomicLock(&extLock);
+  extPos = posMs >= 0 ? posMs / 1000.0 : -1;
+  extDur = durMs > 0 ? durMs / 1000.0 : -1;
+  extEnded = ended != 0;
+  extDone = 1;
+  SDL_AtomicUnlock(&extLock);
+}
+int plat_external_done(double *posSec, double *durSec, int *ended) {
+  SDL_AtomicLock(&extLock);
+  int d = extDone;
+  extDone = 0;
+  *posSec = extPos;
+  *durSec = extDur;
+  *ended = extEnded;
+  SDL_AtomicUnlock(&extLock);
+  return d;
+}
 /* the method by its address: act_ready looks the ids up at the first call, so an id passed by value would still be the
    NULL from before it, and Android ends the app on that (a phone's first call is plat_text_scale, before the first frame) */
 static int call_ret_int(const jmethodID *m, int arg, int hasArg, int fail) {
