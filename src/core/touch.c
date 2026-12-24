@@ -439,12 +439,12 @@ void touch_tick(void) {
     holdR[1] = h->y;
     holdR[2] = h->w;
     holdR[3] = h->h;
-    plat_haptic();
+    plat_haptic(HAPTIC_PRESS);
     h->hold(h->a, h->b);
     return;
   }
   if (app_pointer_menu(F.x0, F.y0))
-    plat_haptic(); /* a TV page: the card's menu */
+    plat_haptic(HAPTIC_PRESS); /* a TV page: the card's menu */
 }
 int touch_busy(void) {
   int m = movingNow;

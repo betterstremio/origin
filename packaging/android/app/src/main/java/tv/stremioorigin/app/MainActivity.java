@@ -225,9 +225,13 @@ public class MainActivity extends SDLActivity {
         final MainActivity a = self; if (a == null) return;
         a.runOnUiThread(() -> SbEdit.setKind(a, kind));
     }
-    public static void uiHaptic() {
+    /* kind (plat.h HAPTIC_*): 0 a long press, 1 a chip, tab or season tick, 2 a confirmation (CONFIRM is API 30+) */
+    public static void uiHaptic(final int kind) {
         final MainActivity a = self; if (a == null || box == null) return;
-        a.runOnUiThread(() -> box.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS));
+        final int c = kind == 1 ? HapticFeedbackConstants.CLOCK_TICK
+            : kind == 2 ? (Build.VERSION.SDK_INT >= 30 ? HapticFeedbackConstants.CONFIRM : HapticFeedbackConstants.VIRTUAL_KEY)
+            : HapticFeedbackConstants.LONG_PRESS;
+        a.runOnUiThread(() -> box.performHapticFeedback(c));
     }
     /* the room occupied by visible system bars and a camera cutout: "top,bottom,left,right" in window pixels. The C
        side converts these physical pixels to its dp layout units. */

@@ -66,7 +66,9 @@ int app_pointer_menu(float x, float y) {
   (void)y;
   return 0;
 }
-void plat_haptic(void) {}
+void plat_haptic(int kind) {
+  (void)kind;
+}
 int player_open(void) {
   return 0;
 }

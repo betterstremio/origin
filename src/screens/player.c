@@ -12021,7 +12021,7 @@ static void ph_gest_tick(float dt) {
       TP.lastUpMs = 0;
       GS.tapAt = 0;
       video_set_rate(2);
-      plat_haptic();
+      plat_haptic(HAPTIC_PRESS);
       mo_to(&GS.chipA, 1, .15f, C_EASE, 0);
       if (tlog())
         fprintf(stderr, "[touch] hold: rate 2\n");

@@ -7,6 +7,7 @@
 #include <SDL2/SDL_syswm.h>
 #include <stdatomic.h>
 #import <objc/runtime.h>
+#include "platform/plat.h"
 
 static atomic_int bright = -1; /* the screen's brightness 0-100, kept for the thread that asks */
 /* (main thread) the brightness the screen had before the app first moved it, and the one the app set; -1: none */
@@ -37,6 +38,18 @@ static void fit_set_frame(UIView *v, SEL c, CGRect f) {
   if (w && w.bounds.size.width > 0 && w.bounds.size.height > 0)
     f.size = w.bounds.size;
   ui_set_frame(v, c, f);
+}
+/* (main thread) one generator of each kind for the app, kept prepared: a new one for each buzz wakes the Taptic Engine
+   late. The impact is a long press's or a confirmation's, the selection the light tick of a chip, tab or season */
+static UIImpactFeedbackGenerator *haptic;
+static UISelectionFeedbackGenerator *hapticTick;
+static void haptic_ready(void) {
+  if (!haptic)
+    haptic = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
+  if (!hapticTick)
+    hapticTick = [[UISelectionFeedbackGenerator alloc] init];
+  [haptic prepare];
+  [hapticTick prepare];
 }
 /* The status bar: SDL hides it for good (its view controller answers prefersStatusBarHidden for a full-screen window),
    so the time, the battery and the signal were never seen. The app's view controller answers here instead: shown in
@@ -75,6 +88,9 @@ void ios_ui_status_bar(SDL_Window *w, int shown) {
 }
 void ios_ui_install(void) {
   bar_install();
+  on_main(^{
+    haptic_ready();
+  });
   Class k = objc_getClass("SDL_uikitview");
   Method m = class_getInstanceMethod(UIView.class, @selector(setFrame:));
   if (!k || !m || ui_set_frame)
@@ -177,10 +193,17 @@ void ios_ui_route_picker(SDL_Window *w, float x, float y, float size, float alph
     picker.hidden = alpha <= 0;
   });
 }
-void ios_ui_haptic(void) {
+void ios_ui_haptic(int kind) {
   on_main(^{
-    UIImpactFeedbackGenerator *g = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
-    [g impactOccurred];
+    if (!haptic)
+      haptic_ready();
+    if (kind == HAPTIC_TICK) {
+      [hapticTick selectionChanged];
+      [hapticTick prepare]; /* (the next chip or tab is often a moment away) */
+      return;
+    }
+    [haptic impactOccurred];
+    [haptic prepare]; /* (a long press is often followed by another, or by the player's hold for 2x) */
   });
 }
 /* the status bar, notch and home indicator's room, in points (the caller turns them into pixels) */

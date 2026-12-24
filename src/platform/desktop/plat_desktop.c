@@ -166,8 +166,8 @@ void plat_orientation(int landscape) {
 void plat_immersive(int on) {
   fprintf(stderr, "[form] immersive %s\n", on ? "on" : "off");
 }
-void plat_haptic(void) {
-  fprintf(stderr, "[form] haptic\n");
+void plat_haptic(int kind) {
+  fprintf(stderr, "[form] haptic %s\n", kind == HAPTIC_TICK ? "tick" : kind == HAPTIC_CONFIRM ? "confirm" : "press");
 }
 void plat_safe_area(int *top, int *bottom, int *left, int *right) {
   *top = *bottom = *left = *right = 0;

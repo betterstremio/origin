@@ -4,6 +4,7 @@
 #include "screens/search.h"
 #include "screens/player.h"
 #include "core/form.h"
+#include "platform/plat.h"
 #include "core/i18n.h"
 #include "core/hit.h"
 #include "core/stremio.h"
@@ -88,6 +89,7 @@ static void tab_act(int scr, int b) {
     phone_home_top(scr);
     return;
   } /* the page's own tab again: back to its top */
+  plat_haptic(HAPTIC_TICK);
   if (scr == SCR_HOME && SCR == SCR_DISC) {
     phone_go_tab(SCR_HOME);
     return;

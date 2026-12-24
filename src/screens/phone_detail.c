@@ -8,6 +8,7 @@
 #include "screens/faces.h"
 #include "screens/similar.h"
 #include "core/form.h"
+#include "platform/plat.h"
 #include "core/i18n.h"
 #include "core/hit.h"
 #include "core/json.h"
@@ -389,8 +390,10 @@ static void more_act(int a, int b) {
 }
 static void season_act(int i, int b) {
   (void)b;
-  if (i >= 0 && i < D.ns)
+  if (i >= 0 && i < D.ns && i != D.si) {
+    plat_haptic(HAPTIC_TICK);
     D.si = i;
+  }
 }
 static void ep_tap(int s, int e) {
   if (s < D.ns && e < D.s[s].neps)
