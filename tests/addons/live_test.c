@@ -1,5 +1,6 @@
 /* Drive the production Live TV row builder with one installed addon. */
 #include "core/stremio.h"
+#include "core/iptv_lists.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -31,6 +32,24 @@ cJSON *anime_addons_merge(cJSON *raw) {
 }
 const char *T(const char *en) {
   return en;
+}
+/* No playlists in this test: the rows come from the addon alone. */
+int iptv_count(void) {
+  return 0;
+}
+int iptv_info(int i, IptvInfo *out) {
+  (void)i;
+  (void)out;
+  return 0;
+}
+int iptv_live_defs(CatalogDef *out, int max, const char *want) {
+  (void)out;
+  (void)max;
+  (void)want;
+  return 0;
+}
+unsigned iptv_generation(void) {
+  return 0;
 }
 
 /* Settings > Home rows: each catalogue once, with a key of its own; Hidden leaves Home (not the Catalogue), First heads
@@ -115,7 +134,24 @@ int main(void) {
   disabled = 1;
   assert(sb_catalog_picks(picks, SB_PICK_MAX) == 1); /* (the addon switched off: only the other one is left) */
   disabled = 0;
+  /* Stremio's "channel" type is Live TV's too (#486): a live channel addon that has no "tv" catalogue */
+  cJSON_AddItemToArray(
+      addons, cJSON_Parse("{\"transportUrl\":\"https://chan.test/manifest.json\",\"manifest\":{\"id\":\"chan\","
+                          "\"types\":[\"channel\"],\"catalogs\":[{\"id\":\"canais\",\"type\":\"channel\",\"extra\":["
+                          "{\"name\":\"genre\",\"options\":[\"Esportes\"]},{\"name\":\"search\"}]},"
+                          "{\"id\":\"films\",\"type\":\"movie\",\"extra\":[{\"name\":\"search\"}]}]}}"));
+  const cJSON *live[4];
+  assert(sb_live_addons(live, 4) == 3 && live[2] == cJSON_GetArrayItem(addons, 2));
+  CatalogDef found[8];
+  assert(sb_search_defs_type("x", found, 8, 1) == 1 && !strcmp(found[0].type, "channel") &&
+         strstr(found[0].url, "/catalog/channel/canais/search=x"));
+  assert(sb_search_defs_type("x", found, 8, 0) == 2);
+  assert(sb_type_channel("tv") && sb_type_channel("channel") && !sb_type_channel("movie") && !sb_type_channel(NULL));
+  /* what plays live: a "tv" channel, a "channel" played as itself; not a video of a YouTube-like channel */
+  assert(sb_live_play("tv", "a", "a:1") && sb_live_play("channel", "grtv:ch:x", "grtv:ch:x"));
+  assert(sb_live_play("channel", "grtv:ch:x", "") && sb_live_play("channel", "grtv:ch:x", NULL));
+  assert(!sb_live_play("channel", "yt_id:UC1", "yt_id:UC1:v1") && !sb_live_play("movie", "tt1", "tt1"));
   cJSON_Delete(addons);
-  puts("Live TV catalogue budget passed");
+  puts("Live TV catalogue budget and channel types passed");
   return 0;
 }

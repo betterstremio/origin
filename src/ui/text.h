@@ -21,7 +21,10 @@ enum {
 }; /* START/END follow the UI direction */
 
 /* Font choice for the subtitle renderer, carried through the text caches as a distinct weight. */
-enum { TEXT_ATKINSON_SEMIBOLD = 1600 };
+enum { TEXT_ATKINSON_SEMIBOLD = 1600, TEXT_USERFONT_BASE = 2000 }; /* BASE + n: the nth font chosen from the device's */
+/* The weight code of a font file the viewer chose (a face of a TTF, OTF or TTC at path): it is mapped, not copied, and
+   what Onest has no glyph for is still Onest's. 0 when the file cannot be used: the caller draws in Onest (600). */
+int text_user_font(const char *path, int index);
 
 typedef struct {
   GLuint tex; /* alpha texture of the whole line (0 while it is being made) */
@@ -37,6 +40,9 @@ void text_set_rtl(int rtl); /* the UI direction: START/END alignment, base parag
 int text_rtl(void);
 void text_frame_begin(void); /* resets the per-frame rasterising budget */
 void text_gc(void); /* drops lines not drawn lately (call when a screen changes) */
+/* Text size: running text drawn k times as large (1 as designed), headings less, the largest not at all */
+void text_set_zoom(float k);
+void text_zoom_hold(int on); /* 1 ... 0 around text that keeps its own size (subtitles) */
 
 /* layout metrics for a font size: the line box height and where the baseline sits */
 int text_line_height(int px);

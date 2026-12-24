@@ -24,12 +24,13 @@ typedef struct {
   long long start, end; /* Unix ms; 0: none (paused: no bar; a live channel: no end) */
 } DiscordActivity;
 /* the activity for what plays: `name` (a film's, a series' or a channel's), an episode (episode > 0, season -1 for
-   none) and its title, the poster's address (kept only when it is https and short enough), paused (with `pausedWord`,
+   none) and its title, the poster's address (kept only when discord_picture_ok), paused (with `pausedWord`,
    the app's language's "Paused"), a channel (`liveSinceMs`: when it started, no end), the place and length in seconds,
    and now in Unix ms */
 void discord_activity_make(DiscordActivity *a, const char *name, int season, int episode, const char *epTitle,
                            const char *poster, int paused, const char *pausedWord, int channel, long long liveSinceMs,
                            double pos, double dur, long long nowMs);
+int discord_picture_ok(const char *url); /* 1: a public picture server's address, short enough for Discord */
 /* 1 when b says the same as a, the bar's ends within slackMs */
 int discord_activity_same(const DiscordActivity *a, const DiscordActivity *b, long long slackMs);
 /* the messages, malloc'd: the handshake, and SET_ACTIVITY for a (NULL: no activity, the status goes) */

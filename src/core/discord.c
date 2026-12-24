@@ -5,8 +5,10 @@
 #if SB_DISCORD
 #include "core/discord.h"
 #include "core/i18n.h"
+#include "core/kidslock.h"
 #include "core/sbthread.h"
 #include "core/store.h"
+#include "core/stremio.h"
 #include "screens/player.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -182,7 +184,7 @@ static void post(int on, const DiscordActivity *a) {
 void discord_tick(void) {
   static long long checkAt, liveSince;
   static unsigned serial;
-  static int on, shown, wasOn;
+  static int sw, shown, wasOn;
   static DiscordActivity last;
   static char liveName[256];
   if (!discord_available())
@@ -193,8 +195,9 @@ void discord_tick(void) {
   checkAt = now;
   if (store_serial() != serial || !serial) {
     serial = store_serial();
-    on = !strcmp(store_get("discordStatus", "false"), "true");
+    sw = !strcmp(store_get("discordStatus", "false"), "true");
   }
+  int on = sw && !device_kids_active(); /* (never what a child watches) */
   DiscordActivity a;
   PlayerNow pn;
   double pos = 0, dur = 0;
@@ -206,6 +209,8 @@ void discord_tick(void) {
     }
     if (st == 1)
       return; /* loading or buffering: what was said stands until it plays */
+    if (!discord_picture_ok(pn.poster) && sb_is_imdb(pn.id)) /* (a private address: the title's public poster) */
+      snprintf(pn.poster, sizeof pn.poster, "https://images.metahub.space/poster/medium/%s/img", pn.id);
     discord_activity_make(&a, pn.name, pn.season, pn.episode, pn.epTitle, pn.poster, st == 3, T("Paused"), pn.channel,
                           liveSince, pos, dur, now);
     show = 1;

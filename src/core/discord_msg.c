@@ -34,6 +34,20 @@ static void text_fit(char *dst, size_t cap, const char *src) {
     dst[0] = 0;
 }
 
+/* A status is public, its picture's address with it, and some addresses carry a key of the viewer's own (a service that
+   draws ratings on posters) or name their playlist's provider: only the public picture servers' are sent */
+int discord_picture_ok(const char *url) {
+  static const char *const HOST[] = { "images.metahub.space", "live.metahub.space",   "image.tmdb.org",
+                                      "m.media-amazon.com",   "artworks.thetvdb.com", "media.kitsu.app",
+                                      "media.kitsu.io",       "s4.anilist.co",        "cdn.myanimelist.net" };
+  if (!url || strncmp(url, "https://", 8) || strlen(url) > DISCORD_IMAGE_MAX || strpbrk(url, " \"\\<>?#"))
+    return 0;
+  size_t n = strcspn(url + 8, "/");
+  for (size_t i = 0; i < sizeof HOST / sizeof *HOST; i++)
+    if (strlen(HOST[i]) == n && !strncmp(url + 8, HOST[i], n))
+      return 1;
+  return 0;
+}
 void discord_activity_make(DiscordActivity *a, const char *name, int season, int episode, const char *epTitle,
                            const char *poster, int paused, const char *pausedWord, int channel, long long liveSinceMs,
                            double pos, double dur, long long nowMs) {
@@ -50,7 +64,7 @@ void discord_activity_make(DiscordActivity *a, const char *name, int season, int
     snprintf(st + n, sizeof st - n, "%s%s", n ? " \xc2\xb7 " : "", pausedWord);
   }
   text_fit(a->state, sizeof a->state, st);
-  if (poster && !strncmp(poster, "https://", 8) && strlen(poster) <= DISCORD_IMAGE_MAX && !strpbrk(poster, " \"\\<>")) {
+  if (discord_picture_ok(poster)) {
     snprintf(a->image, sizeof a->image, "%s", poster);
     text_fit(a->imageText, sizeof a->imageText, name);
   }

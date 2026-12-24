@@ -67,7 +67,9 @@ int main(int argc, char **argv) {
   cJSON *user = cJSON_CreateObject();
   cJSON_AddStringToObject(user, "email", "a@b.c");
   store_set_node("user", user);
+  store_set_node("deviceKidsLock", cJSON_Parse("{\"pin\":\"0123456789abcdef\",\"kidsAge\":7}"));
   CHECK(store_flush(), "flush");
+  CHECK(has("\"deviceKidsLock\""), "the Kids lock is kept");
   CHECK(has("\"authKey\":\"KEY123\""), "the sign-in is kept");
   CHECK(has("\"subsLang\":\"spa\""), "a short setting is kept");
   CHECK(has("\"email\":\"a@b.c\""), "the account's user is kept");
@@ -85,6 +87,7 @@ int main(int argc, char **argv) {
   CHECK(!strcmp(store_get("authKey", ""), "KEY123"), "the sign-in comes back");
   CHECK(!strcmp(store_get("subsLang", ""), "eng"), "a setting comes back");
   CHECK(store_node("user") != NULL, "the user comes back");
+  CHECK(store_node("deviceKidsLock") != NULL, "the Kids lock comes back");
   CHECK(store_node("lib") == NULL, "the library does not");
   n = saves;
   CHECK(store_flush(), "flush after the restore");

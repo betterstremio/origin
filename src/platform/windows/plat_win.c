@@ -459,6 +459,20 @@ static void save_geom(void) {
   if (strcmp(o, b))
     store_set("winGeom", b);
 }
+/* the battery: unplugged (AC line off) or Battery saver on (the status flag) */
+int plat_power_saving(void) {
+  static Uint32 at;
+  static int lv = -1;
+  if (lv >= 0 && SDL_GetTicks() - at < 5000)
+    return lv;
+  at = SDL_GetTicks();
+  SYSTEM_POWER_STATUS ps;
+  int was = lv;
+  lv = GetSystemPowerStatus(&ps) ? (ps.SystemStatusFlag & 1) ? 2 : ps.ACLineStatus == 0 : 0;
+  if (lv != was && (was >= 0 || lv))
+    fprintf(stderr, "[power] %s\n", lv == 2 ? "Battery saver" : lv ? "on battery" : "plugged in");
+  return lv;
+}
 int plat_fullscreen_on(void) {
   return sw && (SDL_GetWindowFlags(sw) & SDL_WINDOW_FULLSCREEN_DESKTOP) == SDL_WINDOW_FULLSCREEN_DESKTOP;
 }

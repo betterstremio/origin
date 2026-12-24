@@ -52,20 +52,20 @@ static void test_frames(void) {
 #define NOW 1700000000000LL
 static void test_activity(void) {
   DiscordActivity a, b;
-  discord_activity_make(&a, "The Big Bang Theory", 11, 2, "The Retraction Reaction", "https://img.example/p.jpg", 0,
+  discord_activity_make(&a, "The Big Bang Theory", 11, 2, "The Retraction Reaction", "https://image.tmdb.org/p.jpg", 0,
                         "Paused", 0, 0, 600, 1200, NOW);
   CHECK(!strcmp(a.details, "The Big Bang Theory"), "details %s", a.details);
   CHECK(!strcmp(a.state, "S11 E2: The Retraction Reaction"), "state %s", a.state);
   CHECK(a.start == NOW - 600000 && a.end == NOW + 600000, "bar %lld %lld", a.start, a.end);
-  CHECK(!strcmp(a.image, "https://img.example/p.jpg") && !strcmp(a.imageText, "The Big Bang Theory"), "image");
-  discord_activity_make(&b, "The Big Bang Theory", 11, 2, "The Retraction Reaction", "https://img.example/p.jpg", 0,
+  CHECK(!strcmp(a.image, "https://image.tmdb.org/p.jpg") && !strcmp(a.imageText, "The Big Bang Theory"), "image");
+  discord_activity_make(&b, "The Big Bang Theory", 11, 2, "The Retraction Reaction", "https://image.tmdb.org/p.jpg", 0,
                         "Paused", 0, 0, 603, 1200, NOW + 3000);
   CHECK(discord_activity_same(&a, &b, 5000), "playing on: the same");
-  discord_activity_make(&b, "The Big Bang Theory", 11, 2, "The Retraction Reaction", "https://img.example/p.jpg", 0,
+  discord_activity_make(&b, "The Big Bang Theory", 11, 2, "The Retraction Reaction", "https://image.tmdb.org/p.jpg", 0,
                         "Paused", 0, 0, 900, 1200, NOW + 3000);
   CHECK(!discord_activity_same(&a, &b, 5000), "a seek: told again");
 
-  discord_activity_make(&b, "The Big Bang Theory", 11, 2, "The Retraction Reaction", "https://img.example/p.jpg", 1,
+  discord_activity_make(&b, "The Big Bang Theory", 11, 2, "The Retraction Reaction", "https://image.tmdb.org/p.jpg", 1,
                         "Paused", 0, 0, 600, 1200, NOW);
   CHECK(!strcmp(b.state, "S11 E2: The Retraction Reaction \xc2\xb7 Paused") && !b.start && !b.end, "paused %s",
         b.state);
@@ -73,14 +73,19 @@ static void test_activity(void) {
 
   discord_activity_make(&a, "Dune", 0, 0, "", "http://img.example/p.jpg", 0, "Paused", 0, 0, 10, 0, NOW);
   CHECK(!a.state[0] && !a.image[0] && a.start == NOW - 10000 && !a.end, "film, no length, http poster");
-  discord_activity_make(&a, "Dune", 0, 0, "", "https://img.example/\"x.jpg", 1, "Pausa", 0, 0, 10, 100, NOW);
+  discord_activity_make(&a, "Dune", 0, 0, "", "https://image.tmdb.org/\"x.jpg", 1, "Pausa", 0, 0, 10, 100, NOW);
   CHECK(!strcmp(a.state, "Pausa") && !a.image[0], "film paused %s, odd poster dropped", a.state);
   discord_activity_make(&a, "Anime", -1, 5, "", "", 0, "Paused", 0, 0, 1, 2, NOW);
   CHECK(!strcmp(a.state, "E5"), "no season %s", a.state);
   discord_activity_make(&a, "News 24", 0, 0, "", "", 0, "Paused", 1, NOW - 60000, 30, 0, NOW);
   CHECK(a.start == NOW - 60000 && !a.end, "channel: since it opened, no end");
 
-  char longp[400] = "https://img.example/";
+  CHECK(discord_picture_ok("https://images.metahub.space/poster/medium/tt1160419/img"), "a public poster");
+  CHECK(!discord_picture_ok("https://api.ratingposterdb.com/t0-key/imdb/poster-default/tt1160419.jpg"), "a key's poster");
+  CHECK(!discord_picture_ok("https://image.tmdb.org.example/p.jpg") && !discord_picture_ok("https://image.tmdb.org@x.example/p") &&
+            !discord_picture_ok("http://image.tmdb.org/p.jpg") && !discord_picture_ok(NULL),
+        "not that server");
+  char longp[400] = "https://image.tmdb.org/";
   memset(longp + 20, 'a', 300);
   longp[320] = 0;
   discord_activity_make(&a, "Dune", 0, 0, "", longp, 0, "Paused", 0, 0, 1, 2, NOW);
@@ -105,7 +110,7 @@ static void test_activity(void) {
 
 static void test_json(void) {
   DiscordActivity a;
-  discord_activity_make(&a, "Say \"hi\" \\ now\n", 1, 3, "Ep\xc3\xa9", "https://img.example/p.jpg", 0, "Paused", 0, 0,
+  discord_activity_make(&a, "Say \"hi\" \\ now\n", 1, 3, "Ep\xc3\xa9", "https://image.tmdb.org/p.jpg", 0, "Paused", 0, 0,
                         600, 1200, NOW);
   char *j = discord_activity_json(&a, 4242, 7);
   cJSON *o = cJSON_Parse(j);
@@ -121,7 +126,7 @@ static void test_json(void) {
   CHECK(!strcmp(cJSON_GetObjectItem(ac, "state")->valuestring, "S1 E3: Ep\xc3\xa9"), "state");
   CHECK(strstr(j, "\"start\":1699999400000") && strstr(j, "\"end\":1700000600000"), "whole-number times: %s", j);
   const cJSON *as = cJSON_GetObjectItem(ac, "assets");
-  CHECK(as && !strcmp(cJSON_GetObjectItem(as, "large_image")->valuestring, "https://img.example/p.jpg") &&
+  CHECK(as && !strcmp(cJSON_GetObjectItem(as, "large_image")->valuestring, "https://image.tmdb.org/p.jpg") &&
             !strcmp(cJSON_GetObjectItem(as, "small_image")->valuestring, "logo") &&
             !strcmp(cJSON_GetObjectItem(as, "small_text")->valuestring, "Better Stremio Origin"),
         "poster, the logo in its corner");

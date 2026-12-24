@@ -332,6 +332,21 @@ public class MainActivity extends SDLActivity {
         MainActivity a = self; if (a == null) return 100;
         return Math.round(a.getResources().getConfiguration().fontScale * 100);
     }
+    /* a screen reader (TalkBack: a service that speaks) is on, and the words it is to read out (core/a11y.c) */
+    public static int uiScreenReader() {
+        MainActivity a = self; if (a == null) return 0;
+        android.view.accessibility.AccessibilityManager m =
+            (android.view.accessibility.AccessibilityManager) a.getSystemService(ACCESSIBILITY_SERVICE);
+        return m != null && m.isEnabled() && !m.getEnabledAccessibilityServiceList(
+            android.accessibilityservice.AccessibilityServiceInfo.FEEDBACK_SPOKEN).isEmpty() ? 1 : 0;
+    }
+    @SuppressWarnings("deprecation")
+    public static void uiAnnounce(final byte[] b) {
+        final MainActivity a = self; if (a == null || b == null) return;
+        /* the C side's UTF-8, decoded here: a bad or cut byte becomes a replacement character instead of a JNI abort */
+        final String s = new String(b, java.nio.charset.StandardCharsets.UTF_8);
+        a.runOnUiThread(() -> a.getWindow().getDecorView().announceForAccessibility(s));
+    }
     /* SDL's Java turns ACTION_CANCEL into ordinary lifts: the C side is told first, so a cancel acts on nothing */
     static native void nativeTouchCancel();
     @Override public boolean dispatchTouchEvent(android.view.MotionEvent e) {
@@ -346,8 +361,48 @@ public class MainActivity extends SDLActivity {
         final String sc = u.getScheme();
         if (!"https".equals(sc) && !"http".equals(sc) && !"stremio".equals(sc)) { Log.w(TAG, "open: scheme refused"); return false; }
         try { Intent i = new Intent(Intent.ACTION_VIEW, u); i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); a.startActivity(i); return true; }
-        catch (Exception e) { Log.w(TAG, "open " + url, e); return false; }
+        catch (Exception e) { Log.w(TAG, "open " + u.getHost() + ": " + e.getClass().getSimpleName()); return false; }
     }
+    /* Settings > Playback > Player "Another app" (#507): the stream to a video player the user picks each time, with
+       its name and the place to begin at in the extras those players read (MX Player, Just Player and Nova "title" and
+       "position", Vimu "forcename" and "startfrom"), asked to hand back where it stopped (onActivityResult). false
+       when no other app here plays videos (the manifest's <queries> lets them be seen) */
+    static final int EXTERNAL_PLAY = 0x5b07;
+    static native void nativeExternalDone(long posMs, long durMs, boolean ended);
+    public static boolean uiPlayExternal(String url, String title, int posMs) {
+        final MainActivity a = self; if (a == null || url == null) return false;
+        final Intent i = new Intent(Intent.ACTION_VIEW);
+        i.setDataAndType(android.net.Uri.parse(url), "video/*");
+        boolean other = false;
+        for (android.content.pm.ResolveInfo r : a.getPackageManager().queryIntentActivities(i, 0))
+            if (r.activityInfo != null && r.priority >= 0 && !a.getPackageName().equals(r.activityInfo.packageName)) other = true;   // (below 0: Android TV's own "no app can do this")
+        if (!other) return false;
+        if (title != null && !title.isEmpty()) { i.putExtra("title", title); i.putExtra("forcename", title); }
+        if (posMs > 0) { i.putExtra("position", posMs); i.putExtra("startfrom", posMs); }
+        i.putExtra("return_result", true);
+        a.runOnUiThread(() -> {
+            try { a.startActivityForResult(Intent.createChooser(i, null), EXTERNAL_PLAY); }
+            catch (Exception e) { Log.w(TAG, "external player: " + e.getClass().getSimpleName()); nativeExternalDone(-1, -1, false); }
+        });
+        return true;
+    }
+    /* how the other player ended: MX Player and Just Player say "position", "duration" and "end_by", VLC "extra_position"
+       and "extra_duration" (milliseconds, an int or a long); a player that says nothing hands back no place */
+    @Override protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
+        if (req != EXTERNAL_PLAY) return;
+        long pos = -1, dur = -1; Object end = null;
+        try {
+            Bundle b = data != null ? data.getExtras() : null;
+            pos = millis(b, "position", millis(b, "extra_position", -1)); dur = millis(b, "duration", millis(b, "extra_duration", -1));
+            end = extra(b, "end_by");
+        } catch (RuntimeException e) { Log.w(TAG, "external player's answer", e); }   // (an extra of a class only that app has)
+        Log.i(TAG, "external player done (" + res + "): " + pos + " of " + dur + " ms, " + end);
+        try { nativeExternalDone(pos, dur, "playback_completion".equals(end)); } catch (UnsatisfiedLinkError e) { /* the native library is not loaded */ }
+    }
+    @SuppressWarnings("deprecation")
+    static Object extra(Bundle b, String k) { return b != null ? b.get(k) : null; }
+    static long millis(Bundle b, String k, long d) { Object o = extra(b, k); return o instanceof Number ? ((Number) o).longValue() : d; }
     /* SDL's onDestroy waits for the C main() to return (its store is saved by then) but leaves the process alive, and
        the next launch would run main() again over the last run's C globals ("quitting" still set: the app closed on its
        first frame, issue #1). So the process ends here, and every launch starts a fresh one. */

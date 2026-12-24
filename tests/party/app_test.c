@@ -41,6 +41,10 @@ int nv_configured(void) {
 int nv_no_keys(void) {
   return 0;
 }
+static int kidsLock;
+int device_kids_active(void) {
+  return kidsLock;
+}
 const char *nv_user_key(void) {
   return profile == 1 ? "user#1" : "user#2";
 }
@@ -154,5 +158,13 @@ int main(void) {
   partyapp_stop();
   respond("watch_party_join", snapshot);
   assert(!partyapp_active() && opened == 1);
+  partyapp_join("ABC234", done, NULL);
+  respond("watch_party_enabled", "true");
+  respond("watch_party_join", snapshot);
+  assert(partyapp_active() && partyapp_enabled());
+  kidsLock = 1; /* Kids mode set on this TV: out of the party, and none can be joined */
+  partyapp_tick();
+  assert(!partyapp_active() && !partyapp_enabled());
+  kidsLock = 0;
   puts("party app: ok");
 }

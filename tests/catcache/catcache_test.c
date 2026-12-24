@@ -1,6 +1,8 @@
 /* A catalogue row with a copy on disk: the copy shows at once, and the addon is asked only when an answer could
    replace it (the copy is 12 h old or more, and older than the addon's own cacheMaxAge). */
 #include "core/net.h"
+#include "core/iptv.h"
+#include "core/iptv_lists.h"
 #include "core/stremio.h"
 #include <assert.h>
 #include <stdio.h>
@@ -30,6 +32,15 @@ int anime_addon_is_local(const cJSON *ad) {
 }
 cJSON *anime_addons_merge(cJSON *raw) {
   return raw;
+}
+/* Live TV playlists (core/iptv_lists.c, not linked): no playlist rows here */
+int iptv_is_def(const char *url) {
+  (void)url;
+  return 0;
+}
+void iptv_catalog(const char *url, int skip, int n, int first, void (*cb)(ItemList *list, int more, void *ud),
+                  void *ud) {
+  (void)url, (void)skip, (void)n, (void)first, (void)cb, (void)ud;
 }
 const char *T(const char *en) {
   return en;

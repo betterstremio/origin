@@ -25,8 +25,10 @@ void player_close(void);
 int player_waiting(void);
 /* "Play the best stream automatically": the title art and the wait line at once, Back cancels, the pick plays */
 void player_choose_best(const char *type, const char *id, const char *vid);
+void player_choose_restricted(const char *type, const char *id, const char *vid, const char *title); /* Kids mode */
 void player_shuffle_episodes(const char *type, const char *id, const cJSON *videos);
 int player_open(void);
+void player_desk_text(const char *utf8); /* a desktop's keyboard over the film: F, M, + and -, [ and ] */
 int player_away(void); /* pause a stream for lifecycle away; never resumes it */
 void player_away_save(int leaving); /* desktop: save the place of a film that plays on while the window is away */
 #if SB_BG_AUDIO
@@ -68,7 +70,8 @@ int player_resting(void);
 int player_window_title(char *out, int cap);
 /* what is open, for a status shown outside the app (core/discord.c): 0 with nothing open */
 typedef struct {
-  char name[256], epTitle[256], poster[512]; /* the film's, the series' or the channel's name; the poster's address */
+  char id[64], name[256], epTitle[256], poster[512]; /* the title's id; the film's, the series' or the channel's name; the
+                                                        poster's address */
   int season, episode; /* an episode: episode > 0 (season -1: none); a film: 0 */
   int channel, trailer; /* a live TV channel (no end); a trailer */
 } PlayerNow;

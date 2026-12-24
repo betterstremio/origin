@@ -46,6 +46,13 @@ const char *store_get(const char *key, const char *def) {
 unsigned store_serial(void) {
   return serial;
 }
+static int kids;
+int device_kids_active(void) {
+  return kids;
+}
+int sb_is_imdb(const char *id) {
+  return !strncmp(id, "tt", 2);
+}
 const char *T(const char *en) {
   return en;
 }
@@ -144,12 +151,16 @@ int main(void) {
   pState = 2, pPos = 600, pDur = 1200;
   snprintf(pNow.name, sizeof pNow.name, "The Big Bang Theory");
   snprintf(pNow.epTitle, sizeof pNow.epTitle, "The Retraction Reaction");
-  snprintf(pNow.poster, sizeof pNow.poster, "https://img.example/p.jpg");
+  snprintf(pNow.poster, sizeof pNow.poster, "https://image.tmdb.org/p.jpg");
   pNow.season = 11, pNow.episode = 2;
   CHECK(!wait_frame(0, 1300) && !conns, "switch off: Discord never reached");
 
+  /* switched on, but in Kids mode: nothing */
+  swOn = "true", serial++, kids = 1;
+  CHECK(!wait_frame(0, 1300) && !conns, "Kids mode: Discord never reached");
+
   /* switched on: connected, shown */
-  swOn = "true", serial++;
+  kids = 0;
   cJSON *r;
   const char *f = wait_frame(0, 2000);
   CHECK(f != NULL, "shown once on");
@@ -192,7 +203,11 @@ int main(void) {
   /* a film again, then it ends */
   pNow.trailer = 0, pNow.episode = 0, pNow.season = -1;
   snprintf(pNow.name, sizeof pNow.name, "Dune");
+  snprintf(pNow.id, sizeof pNow.id, "tt1160419");
+  snprintf(pNow.poster, sizeof pNow.poster, "https://posters.example/my-key/tt1160419.jpg");
   f = wait_frame(4, 4000);
+  CHECK(f && !strstr(f, "my-key") && strstr(f, "https://images.metahub.space/poster/medium/tt1160419/img"),
+        "a private poster address is not sent: %s", f ? f : "-");
   ac = f ? activity(f, &r) : NULL;
   CHECK(ac && !strcmp(field(ac, "details"), "Dune") && !cJSON_GetObjectItem(ac, "state"), "a film: %s", f ? f : "-");
   if (f)

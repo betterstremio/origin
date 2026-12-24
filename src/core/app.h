@@ -81,6 +81,9 @@ void app_back(void);
 int app_swipe_back_ok(void); /* a phone: Back has somewhere to go (the edge swipe is armed) */
 void app_key(int k, int down, int repeat);
 void app_text(const char *utf8);
+#if SB_WINDOWED
+extern int app_text_held; /* the last key press was the system's repeat of a held key (its text event follows it) */
+#endif
 void app_tick(float dt);
 void app_draw(void);
 void app_draw_under(void); /* the page under the sheets (for their glass): backdrop, screen, top bar */
@@ -170,6 +173,7 @@ typedef struct {
   float pillShown;
   float chipX[NAV_N], chipW[NAV_N];
   int laidOut;
+  float noticeW; /* the update notice's width beside the picture when laid out (0: none) */
 } TopNav;
 extern TopNav topNav;
 int app_catalogue_on(void); /* the Catalogue tab is shown (Settings > Tabs) */
@@ -249,6 +253,7 @@ int app_ptr_hovers(void (*focus)(int, int),
 /* ---- toast / notices ---- */
 void notice_card(float x, float y, float w, float h);
 void toast(const char *msg, int ms, const char *key);
+int app_toast_on(void); /* a notice is up, or still coming or going */
 void exit_ask(void);
 #if SB_REMOTE_PAD && SB_NO_SELF_QUIT
 int app_back_leaves(void); /* tvOS: Back now would leave the app (remote_tvos.m gives the press to the system) */

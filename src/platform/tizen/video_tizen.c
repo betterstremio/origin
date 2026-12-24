@@ -3,6 +3,7 @@
    (dlopen), so the app still starts on a set without it. Its callbacks come on the player's threads: they only set
    flags; everything else runs on the app's thread in video_pump(). */
 #include "core/video.h"
+#include "core/logurl.h"
 #include "alternate_audio.h"
 #include "alternate_audio_worker.h"
 #include <dlfcn.h>
@@ -344,7 +345,8 @@ static void start_player(const char *u, int startMs) {
   if (startSilent) { vol = 0; volFrom = volTo = 0; volMs = 0; } /* (a film held for its previews: its sound never starts before it does) */
   if (P.set_volume) TC("set_volume", P.set_volume(pl, vol / 100.0f, vol / 100.0f)); volSent = vol;
   int r = TC("prepare_async", P.prepare_async(pl, on_prepared, g));
-  fprintf(stderr, "[video-tizen] prepare %s -> %d\n", u, r);
+  char logHost[160];
+  fprintf(stderr, "[video-tizen] prepare %s -> %d\n", log_url(u, logHost, sizeof logHost), r);
   st = r == 0 ? VID_LOADING : VID_ERROR; if (r) snprintf(err, sizeof err, "the player refused the stream (%d)", r);
 }
 
@@ -478,7 +480,7 @@ void video_pump(void) {
     if (c == 0x2e) snprintf(err, sizeof err, "200 audio codec not supported (0x%x)", (unsigned)e);
     else if (c == 0x2f || c == 0x24) snprintf(err, sizeof err, "203 video codec or format not supported (0x%x)", (unsigned)e);
     else snprintf(err, sizeof err, "the TV's player stopped (0x%x)", (unsigned)e);
-    fprintf(stderr, "[video-tizen] error 0x%x: %s\n", (unsigned)e, err); return; }
+    fprintf(stderr, "[video-tizen] error 0x%x: %s\n", (unsigned)e, log_player_message(err)); return; }
   if (evPrepared) { evPrepared = 0; infoWait = 1; q_put(Q_INFO, pl, (int)curGen, 0); } /* (its details read by the worker) */
   if (infoWait) { pthread_mutex_lock(&pmu); int ok = pub.infoGen == curGen; double d = pub.dur; int w = pub.w, h = pub.h; char ac[32], vc[32]; snprintf(ac, sizeof ac, "%s", pub.ac); snprintf(vc, sizeof vc, "%s", pub.vc); pthread_mutex_unlock(&pmu);
     if (ok) { infoWait = 0; prepared = 1; tGen++; if (d > 0) durSec = d; vW = w; vH = h;

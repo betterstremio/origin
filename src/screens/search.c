@@ -806,7 +806,7 @@ static void cat_go(void) {
     return;
   }
   channelSearchSerial = store_serial();
-  int n = sb_search_defs_type(p, defs, NCAT, liveOnly ? "tv" : NULL);
+  int n = sb_search_defs_type(p, defs, NCAT, liveOnly);
   if (!n && liveOnly) { /* no Live TV catalogue searches: nothing to ask (the page says so) */
     free(defs);
     drop_asked();
@@ -910,7 +910,7 @@ static void warm_hosts(void) {
     return;
   catalogAt[liveOnly] = now;
   CatalogDef *d = malloc(NCAT * sizeof *d);
-  int n = d ? sb_search_defs_type("a", d, NCAT, liveOnly ? "tv" : NULL) : 0;
+  int n = d ? sb_search_defs_type("a", d, NCAT, liveOnly) : 0;
   char seen[8][128];
   int ns = 0;
   for (int i = 0; i < n && ns < 8; i++) {
@@ -1426,7 +1426,11 @@ static void draw(void) {
   if (S.nsug) {
     float cx = 0, xs[6], ws[6];
     static char sw[6][128];
-    static float swW[6]; /* each suggestion measured once */
+    static float swW[6]; /* each suggestion measured once (per Text size and language) */
+    static unsigned swG;
+    if (swG != i18n_gen())
+      memset(sw, 0, sizeof sw);
+    swG = i18n_gen();
     for (int i = 0; i < S.nsug; i++) {
       if (strcmp(sw[i], S.sug[i])) {
         snprintf(sw[i], sizeof sw[i], "%s", S.sug[i]);

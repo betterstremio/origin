@@ -6,6 +6,7 @@
    never waits for it. Every call into mpv from here is asynchronous: the drawing thread never waits on mpv. What mpv
    knows arrives as events and observed properties, read once a frame in video_pump. */
 #include "core/video.h"
+#include "core/logurl.h"
 #include "ui/gfx.h"
 #include "platform/plat.h"
 #include "platform/mem.h"
@@ -52,7 +53,7 @@ static struct {
 } S;
 static VidTrack aT[24], tT[24];
 static int64_t aId[24], tId[24];
-static int nA, nT, curA = -1;
+static int nA, nT, curA = -1, curText = -1;
 static char url[4200], pendingUrl[4200];
 static double pendingAt;
 static int pending;
@@ -378,6 +379,7 @@ static void reset_state(void) {
   memset(&S, 0, sizeof S);
   S.reported = -1;
   nA = nT = 0;
+  curText = -1;
   curA = -1;
   seekTarget = -1;
   seekSent = 0;
@@ -393,7 +395,8 @@ static void start_load(const char *u, double at) {
   S.paused = pauseWanted;
   loadAt = SDL_GetTicks();
   snprintf(url, sizeof url, "%s", u);
-  fprintf(stderr, "[video] load %.200s%s\n", u, at > 0 ? " (from a position)" : "");
+  char logHost[160];
+  fprintf(stderr, "[video] load %s%s\n", log_url(u, logHost, sizeof logHost), at > 0 ? " (from a position)" : "");
   if (!ready()) {
     snprintf(pendingUrl, sizeof pendingUrl, "%s", u);
     pendingAt = at;
@@ -612,6 +615,9 @@ int video_text_tracks(VidTrack *out, int max) {
   memcpy(out, tT, (size_t)n * sizeof *out);
   return n;
 }
+int video_text_selected(int idx) {
+  return idx >= 0 && curText == idx;
+}
 void video_select_text(int idx) {
   fprintf(stderr, "[video] subtitles: %s%d\n", idx < 0 ? "off" : "track ", idx < 0 ? 0 : idx);
   if (idx < 0 || idx >= nT) {
@@ -752,6 +758,7 @@ static const char *codec_name(const char *c) {
 }
 static void take_tracks(const mpv_node *n) {
   nA = nT = 0;
+  curText = -1;
   curA = -1;
   if (!n || n->format != MPV_FORMAT_NODE_ARRAY)
     return;
@@ -784,6 +791,8 @@ static void take_tracks(const mpv_node *n) {
     } else {
       t->idx = nT;
       tId[nT] = node_int(m, "id", 0);
+      if (node_int(m, "selected", 0))
+        curText = nT;
       nT++;
     }
   }
@@ -894,7 +903,7 @@ static void log_mpv(const mpv_event_log_message *message) {
   } else {
     prefix[0] = text[0] = 0;
   }
-  fprintf(stderr, "[mpv] %s: %s", message->prefix, message->text);
+  fprintf(stderr, "[mpv] %s: %s", message->prefix, log_player_message(message->text));
 }
 
 void video_pump(void) {
