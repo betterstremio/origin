@@ -63,6 +63,12 @@ void sb_addon_key(const cJSON *addon, char *out, size_t cap); /* its manifest id
 /* ---- catalogs ---- */
 /* a catalog callback may get list NULL: there was no memory to make the answer. The request is over all the same, so a
    caller counts it as an empty, failed answer (list->total -1) and stops waiting */
+typedef struct {
+  char title[96], addon[96], key[24];
+} HomeRow;
+/* Settings > Home rows: the catalogues Home can show, in addon order (0 when the account's own Home settings rule). A
+   row's choice is the store value of its key: "hide", "top" (listed first), or none */
+int sb_home_rows(HomeRow *out, int max);
 int sb_pinned_defs(CatalogDef *out, int max); /* the catalogs that always head Home, when their addon is installed */
 int sb_home_defs(CatalogDef *out, int max); /* the first 8: every row is asked at once */
 int sb_home_defs_all(CatalogDef *out, int max); /* all of them, up to max: the rows are asked as the focus nears */
