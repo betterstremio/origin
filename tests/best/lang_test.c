@@ -130,6 +130,20 @@ int main(void) {
   tier("Filme 2024 1080p " BR " " GB, &br, 0); /* no labels: flags as before */
   tier("Sub Zero 2024 1080p " BR, &br, 0); /* a title, not a label */
   {
+    BestLangs es = { "spa", "", "" }, pt = { "por", "", "" }, de = { "ger", "", "" }, no = { "nor", "", "" };
+    /* subtitles on the audio line are subtitles: English audio, not Spanish */
+    tier("Movie 2024\n\xf0\x9f\x94\x8a EN" DOT "SUB (ES)", &es, 2);
+    tier("Movie 2024\n\xf0\x9f\x97\xa3 EN | \xf0\x9f\x92\xac ES", &es, 2);
+    tier("Movie 2024\nAudio: EN | Subs: ES", &es, 2);
+    /* a two-letter word of a sentence is no code */
+    tier("Filme 2024\n\xc3\x81udio: Portugu\xc3\xaas de Portugal", &pt, 2); /* no German */
+    tier("Filme 2024\n\xc3\x81udio: Portugu\xc3\xaas de Portugal", &de, 2);
+    tier("Movie 2024\nAudio: Latino, pista de 5.1", &es, 0);
+    tier("Movie 2024\nAudio: Latino, pista de 5.1", &de, 3);
+    tier("Movie 2024\nAudio: no info", &no, 2);
+    tier("Movie 2024\nAudio: es-AR", &es, 0);
+  }
+  {
     const char *pob[] = { "pob" };
     hidden("Filme 2024\n4K" DOT "LEGENDADO\n\xc3\x81udio" DOT GB "\nLegendas" DOT "pt-BR" DOT BR, pob, 1, 1);
     hidden("Filme 2024\n4K" DOT "DUBLADO\n\xc3\x81udio" DOT BR " " GB, pob, 1, 0);

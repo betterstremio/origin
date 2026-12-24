@@ -690,23 +690,53 @@ static int line_label(const char *p, const char **rest) {
     }
   return 0;
 }
-/* the languages of one labelled line: as any text, and its lone two-letter codes in either case ("pt-BR · en · es") */
+/* a lone two-letter code in a list: only separators, marks or the line's ends beside it ("pt-BR · en", "EN | FR",
+   "(ES)"); a word of a sentence ("Português de Portugal", "no info"), "HE-AAC" or the region of "es-AR" is none */
+static int listed_code(const char *s, const char *p) {
+  if ((p > s && (wch((unsigned char)p[-1]) || p[-1] == '-')) || wch((unsigned char)p[2]))
+    return 0;
+  const char *b = p, *e = p + 2;
+  if (*e == '-') { /* its region */
+    if (!wch((unsigned char)e[1]) || !wch((unsigned char)e[2]) || wch((unsigned char)e[3]))
+      return 0;
+    e += 3;
+  }
+  while (b > s && b[-1] == ' ')
+    b--;
+  while (*e == ' ')
+    e++;
+  return (b == s || !wch((unsigned char)b[-1])) && !wch((unsigned char)*e);
+}
+/* where an audio line goes on with its subtitles ("EN · SUB (ES)", "EN | 💬 ES"): its length when it does not */
+static size_t subs_from(const char *s) {
+  for (const char *p = s; *p; p++) {
+    const char *rest, *b = p;
+    if (!strncmp(p, "\xf0\x9f\x92\xac", 4)) /* U+1F4AC */
+      return (size_t)(p - s);
+    while (b > s && b[-1] == ' ')
+      b--;
+    if (b > s && (strchr("|/,;", b[-1]) || (unsigned char)b[-1] >= 0x80) && *p != ' ' &&
+        (line_label(p, &rest) == 2 ||
+         (!strncasecmp(p, "sub", 3) && (p[3] == ' ' || p[3] == '(' || !strncasecmp(p + 3, "s ", 2)))))
+      return (size_t)(p - s);
+  }
+  return strlen(s);
+}
+/* the languages of one labelled line: as any text, and its two-letter codes in either case ("pt-BR · en · es") */
 static LangMask line_langs(const char *raw) {
   char l[1024];
   lower(raw, l, sizeof l);
-  blank(l, "._-[]()");
-  LangMask m = langs_in(raw, l);
+  LangMask m = 0;
   int nl = curLangs ? NLANG : NLANG_WEB;
   for (const char *p = l; *p; p++)
-    if ((p == l || !wch((unsigned char)p[-1])) && wch((unsigned char)p[0]) && wch((unsigned char)p[1]) &&
-        !wch((unsigned char)p[2]))
-      for (size_t q = 0; q < sizeof ISO2 / sizeof ISO2[0]; q++)
-        if (p[0] == ISO2[q][1][0] + 32 && p[1] == ISO2[q][1][1] + 32) {
-          int i = lang_index(ISO2[q][0]);
-          if (i >= 0 && i < nl)
-            m |= LBIT(i);
-        }
-  return m;
+    for (size_t q = 0; q < sizeof ISO2 / sizeof ISO2[0]; q++)
+      if (p[0] == ISO2[q][1][0] + 32 && p[1] == ISO2[q][1][1] + 32 && listed_code(l, p)) {
+        int i = lang_index(ISO2[q][0]);
+        if (i >= 0 && i < nl)
+          m |= LBIT(i);
+      }
+  blank(l, "._-[]()");
+  return m | langs_in(raw, l);
 }
 /* the audio languages a stream names, its lines read apart (s NULL: the text as one): a line labelled audio that names
    any is all of it, a line labelled subtitles is subtitles only (*subs), the rest as before. Brazilian releases say it
@@ -725,9 +755,13 @@ static LangMask langs_named(const Stream *s, const char *raw, const char *l, Lan
       snprintf(line, sizeof line, "%.*s", (int)(n < sizeof line ? n : sizeof line - 1), p);
       const char *after;
       int kind = line_label(line, &after);
-      if (kind == 1)
-        aud |= line_langs(after);
-      else if (kind == 2) {
+      if (kind == 1) {
+        char part[1024];
+        size_t k2 = subs_from(after);
+        sub |= line_langs(after + k2);
+        snprintf(part, sizeof part, "%.*s", (int)k2, after);
+        aud |= line_langs(part);
+      } else if (kind == 2) {
         sub |= line_langs(after);
         subLines = 1;
       }
