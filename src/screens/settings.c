@@ -407,7 +407,7 @@ static Setting prefBase[PB_N], prefS[PB_N], autoBase[AB_N], autoS[AB_N];
 static Setting playBase[18], playS[18];
 static Setting subsS[16];
 static Setting audS[5];
-static Setting lookS[7];
+static Setting lookS[8];
 static Setting tabS[6]; /* (the Live TV addon's choice comes after the five switches, with two addons or more) */
 static int ntabs = 5;
 #define HOME_SET_MAX 64 /* the catalogues Home can list (core/stremio.c HOME_MAX) */
@@ -1537,6 +1537,8 @@ static void build(void) {
   set_s(&lookS[nlook++], "cwCards", "Continue Watching cards",
         "Wide pictures, or vertical posters as in the other rows. The episode that plays shows on both", CWC, 2,
         "wide");
+  set_s(&lookS[nlook++], "homeMyList", "My List on Home",
+        "A row of the films and series you saved, right under Continue Watching", OO, 2, "false");
   set_s(&lookS[nlook++], "reduceMotion", "Reduce motion", "Stop automatic slides and card shine", OO, 2, "false");
   set_s(&lookS[nlook++], "posterShine", "Card shine", "The light that sweeps across a focused card", OO, 2, "true");
   lookS[nlook - 1].off = motion_reduced(); /* (Reduce motion stops it: greyed, and shown Off) */
@@ -1900,6 +1902,8 @@ int settings_apply_pref(const char *k, const char *v) {
   tabs_changed(k);
   if (!strcmp(k, "cwCards"))
     board_cw_stale(); /* the row's cards take the new shape */
+  if (!strcmp(k, "homeMyList"))
+    board_invalidate(); /* Home's rows again, with My List or without it */
   if (!strcmp(k, "netLogs"))
     net_logs_set(v);
   if (!strcmp(k, "updAuto"))
@@ -2031,6 +2035,8 @@ static void set_val(Setting *o, const char *v, int dir) {
   tabs_changed(o->k);
   if (!strcmp(o->k, "cwCards"))
     board_cw_stale();
+  if (!strcmp(o->k, "homeMyList"))
+    board_invalidate();
   if (!strcmp(o->k, "reduceMotion") && !strcmp(v, app_system_motion_reduced() ? "true" : "false"))
     store_set("reduceMotion", NULL); /* (the same as the system's: it follows the system again) */
   if (!strcmp(o->k, "reduceMotion"))
