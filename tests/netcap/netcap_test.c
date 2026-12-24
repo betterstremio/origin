@@ -165,6 +165,14 @@ int main(int argc, char **argv) {
   async_status = -2;
   net_get_bg_max(u, 10000, 1000, on_async, NULL);
   verdict("a smaller limit by the caller is kept", wait_async() == 0);
+  async_status = -2;
+  net_get_bg_start(u, 10000, 1000, on_async, NULL);
+  verdict("... or its start is kept, with the status", wait_async() == 200 && async_len == 1000);
+  snprintf(u, sizeof u, "http://127.0.0.1:%d/big", port);
+  async_status = -2;
+  net_get_bg_start(u, 10000, 1u << 20, on_async, NULL);
+  verdict("the start of 40 MB, the rest not read", wait_async() == 200 && async_len == (1u << 20));
+  snprintf(u, sizeof u, "http://127.0.0.1:%d/small", port);
   snprintf(u, sizeof u, "http://127.0.0.1:%d/ok", port);
   verdict("the next request is not hurt", sync_len(u, &st) == 2 && st == 200);
   printf(fails ? "netcap: %d FAILED\n" : "netcap: all passed\n", fails);

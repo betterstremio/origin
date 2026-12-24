@@ -111,9 +111,12 @@ static void pump(void) { /* the next frame */
       cb(404, NULL, 0, filePend[i].ud);
     }
 }
-unsigned net_get_bg_max(const char *url, int timeoutMs, size_t maxBody, NetCb cb, void *ud) {
+static size_t lastMaxBody;
+unsigned net_get_bg_start(const char *url, int timeoutMs, size_t maxBody, NetCb cb, void *ud) {
   (void)timeoutMs;
-  CHECK(maxBody == IPTV_MAX_BYTES);
+  /* (a playlist: one byte over what iptv_parse reads, so that it cuts at a line end; a guide: what it reads) */
+  CHECK(maxBody == IPTV_MAX_BYTES + 1 || maxBody == IPTV_MAX_BYTES);
+  lastMaxBody = maxBody;
   snprintf(lastFetchUrl, sizeof lastFetchUrl, "%s", url);
   fetchCb = cb;
   fetchUd = ud;
@@ -491,6 +494,32 @@ int main(void) {
   iptv_tick(0);
   CHECK(iptv_count() == 3 && iptv_info(2, &in) && !strcmp(in.name, "From phone"));
   CHECK(strstr(lastFetchUrl, "http://phone.example:99/get.php?username=u&password=p&") != NULL);
+  /* an Xtream list over 16 MiB: the network gives its start (one byte over), and the first channels are kept and
+     shown as such, rather than the whole list refused as "Could not reach it" */
+  CHECK(lastMaxBody == IPTV_MAX_BYTES + 1);
+  {
+    size_t cap = IPTV_MAX_BYTES + 1, o = 0;
+    char *big = malloc(cap + 1), pad[1001];
+    memset(pad, 'a', 1000);
+    pad[1000] = 0;
+    if (big) {
+      o = (size_t)snprintf(big, cap + 1, "#EXTM3U\n");
+      for (int i = 0; o < cap; i++) {
+        char e[1200];
+        int k =
+            snprintf(e, sizeof e,
+                     "#EXTINF:-1 tvg-logo=\"http://l/%s.png\" group-title=\"Big\",Big %d\nhttp://b/%d.ts\n", pad, i, i);
+        size_t take = o + (size_t)k > cap ? cap - o : (size_t)k;
+        memcpy(big + o, e, take);
+        o += take;
+      }
+      big[o] = 0; /* (cut inside an entry, as a transfer stopped at the limit) */
+      answer_fetch(200, big);
+      free(big);
+      CHECK(iptv_info(2, &in) && in.state == IPTV_OK && in.truncated && in.channels > 10000 &&
+            in.channels < IPTV_MAX_CHANNELS);
+    }
+  }
 
   /* removal: the channel is gone with its playlist */
   iptv_remove(LID);

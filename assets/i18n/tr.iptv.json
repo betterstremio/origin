@@ -4,6 +4,7 @@
   "That link is not a playlist": "Bu bağlantı bir oynatma listesi değil",
   "Getting its channels…": "Kanalları alınıyor…",
   "Channels: {n}": "Kanallar: {n}",
+  "Too large: only the first channels are kept": "Çok büyük: yalnızca ilk kanallar tutuldu",
   "OK to remove it": "Kaldırmak için OK",
   "Add a playlist link": "Oynatma listesi bağlantısı ekle",
   "An M3U link, typed here": "Buraya yazılmış bir M3U bağlantısı",

@@ -810,10 +810,12 @@ static void iptv_status(const IptvInfo *in, char *out, size_t cap) {
                    : in->state == IPTV_NOT_A_LIST ? T("That link is not a playlist")
                    : in->state == IPTV_NEW        ? T("Getting its channels\xe2\x80\xa6")
                                                   : "";
-  char n[96] = "", num[16];
+  char n[192] = "", num[16];
   if (in->channels > 0) {
     snprintf(num, sizeof num, "%d", in->channels);
     snprintf(n, sizeof n, "%s", T1("Channels: {n}", "n", num));
+    if (in->truncated) /* (over 16 MiB or 20,000 channels: the first ones are kept) */
+      snprintf(n + strlen(n), sizeof n - strlen(n), ". %s", T("Too large: only the first channels are kept"));
   }
   snprintf(out, cap, "%s%s%s%s%s", n, n[0] && st[0] ? ". " : "", st, n[0] || st[0] ? ". " : "", T("OK to remove it"));
 }

@@ -4,6 +4,7 @@
   "That link is not a playlist": "هذا الرابط ليس قائمة تشغيل",
   "Getting its channels…": "جارٍ جلب قنواتها…",
   "Channels: {n}": "القنوات: {n}",
+  "Too large: only the first channels are kept": "كبيرة جدًا: تُحفظ القنوات الأولى فقط",
   "OK to remove it": "موافق للإزالة",
   "Add a playlist link": "إضافة رابط قائمة تشغيل",
   "An M3U link, typed here": "رابط M3U يُكتب هنا",

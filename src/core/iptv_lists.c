@@ -378,7 +378,8 @@ static void guide_fetch(PL *L) {
     return;
   memcpy(r->id, L->id, sizeof r->id);
   r->serial = L->guidePending = ++guideSerial;
-  if (!net_get_bg_max(url, FETCH_MS, IPTV_MAX_BYTES, guide_received, r))
+  /* (a guide over the limit: its start, the channels listed first; iptv_guide_read reads up to a cut programme) */
+  if (!net_get_bg_start(url, FETCH_MS, IPTV_MAX_BYTES, guide_received, r))
     guide_received(0, NULL, 0, r);
 }
 int iptv_guide_set(const char *id, const char *url) {
@@ -782,7 +783,9 @@ static void start_fetch(PL *L) {
     return;
   L->busy = 1;
   L->force = 0;
-  if (!net_get_bg_max(L->url, FETCH_MS, IPTV_MAX_BYTES, on_fetch, id)) {
+  /* a playlist over the limit: its start, one byte more than iptv_parse reads, so that it knows to cut at a line end
+     (an Xtream get.php list holds the films and series too, and is often larger) */
+  if (!net_get_bg_start(L->url, FETCH_MS, IPTV_MAX_BYTES + 1, on_fetch, id)) {
     free(id);
     L->busy = 0;
     L->state = IPTV_NO_ANSWER;

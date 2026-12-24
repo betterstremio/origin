@@ -4,6 +4,7 @@
   "That link is not a playlist": "Эта ссылка не ведёт на плейлист",
   "Getting its channels…": "Получение каналов…",
   "Channels: {n}": "Каналы: {n}",
+  "Too large: only the first channels are kept": "Слишком большой: сохранены только первые каналы",
   "OK to remove it": "OK, чтобы удалить",
   "Add a playlist link": "Добавить ссылку на плейлист",
   "An M3U link, typed here": "Ссылка M3U, введённая здесь",

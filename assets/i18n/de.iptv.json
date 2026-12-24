@@ -4,6 +4,7 @@
   "That link is not a playlist": "Dieser Link ist keine Playlist",
   "Getting its channels…": "Kanäle werden geladen…",
   "Channels: {n}": "Kanäle: {n}",
+  "Too large: only the first channels are kept": "Zu groß: nur die ersten Kanäle werden behalten",
   "OK to remove it": "OK zum Entfernen",
   "Add a playlist link": "Playlist-Link hinzufügen",
   "An M3U link, typed here": "Ein M3U-Link, hier eingegeben",
