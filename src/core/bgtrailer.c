@@ -635,6 +635,13 @@ void bgt_tick(const BgtView *v) {
   if (t - lastCheck < 1)
     return;
   lastCheck = t;
+#if SB_WINDOWED
+  if ((st == S_LOAD || st == S_SHOW) && plat_power_saving() == 2) {
+    fprintf(stderr, "[btr] stop: Low Power Mode or Battery saver came on\n");
+    stop_soft(); /* (one started on mains; idleOn stays, so none starts again until a key) */
+    return;
+  }
+#endif
   int idle = v->idle > 3 && v->browsing && v->focused && !v->blocked;
   if (idle && !idleOn && st == S_OFF) {
     idleOn = 1;
