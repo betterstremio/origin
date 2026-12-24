@@ -685,9 +685,12 @@ static int idle_k(void) {
     k = dK;
   return k > 4 ? 4 : k;
 }
-/* A window left alone for 30 s (nothing pressed or moved, no film playing, no trailer playing behind the Home, no
-   picture on its way) goes down to 30 frames a second (the fastest rate that still is a multiple of the monitor's, at
-   most every 4th refresh): the idle Home costs about half again. The same key, click or move brings the full rate back. */
+/* A window left alone for DEEP_IDLE_S, 30 s (on battery DEEP_IDLE_BATTERY_S, 10 s: nothing pressed or moved, no film
+   playing, no trailer playing behind the Home, no picture on its way) goes down to 30 frames a second (the fastest
+   rate that still is a multiple of the monitor's, at most every 4th refresh): the idle Home costs about half again.
+   The same key, click or move brings the full rate back. */
+#define DEEP_IDLE_S 30
+#define DEEP_IDLE_BATTERY_S 10
 static int dDeep;
 static int deep_k(void) {
   int k = (dHz + 29) / 30;
@@ -1592,16 +1595,17 @@ int main(int argc, char **argv) {
       /* a paused film left alone rests as a still page does, once its controls are gone and no seek is on its way; Play
          from anywhere (a key, the media keys, Now Playing) brings the full rate back that frame */
       int idle = !off && app_idle() > 2 && (!player_open() || player_resting());
-      int deep = 0;
-      if (idle && app_idle() > 30) {
+      int deep = 0, save = off ? 0 : plat_power_saving();
+      if (idle && app_idle() > (save ? DEEP_IDLE_BATTERY_S : DEEP_IDLE_S)) {
         int q, w2;
         img_queue_stats(&q, &w2);
         BgtState bs = bgt_state();
         deep = !q && !w2 && (bs == BGT_OFF || bs == BGT_GONE);
       }
+      idle |= save == 2; /* Low Power Mode or Battery saver: never above 60 frames a second */
       if (idle != dIdle || deep != dDeep) {
         if (deep != dDeep)
-          fprintf(stderr, "[pace] %s\n", deep ? "idle for 30 s: 30 frames a second" : "idle over");
+          fprintf(stderr, "[pace] %s\n", deep ? "left alone: 30 frames a second" : "idle over");
         dIdle = idle;
         dDeep = deep;
         desktop_apply();
@@ -1708,9 +1712,9 @@ int main(int argc, char **argv) {
     /* at rest the screen keeps its last frame and the loop waits for input, drawing twice a second for what changes
        by itself (a clock, a caret) and at once when an answer arrives (a row; a picture asked for by that draw brings
        the full rate back until it is in). A phone rests with no finger down, nothing scrolling or loading and nothing
-       pressed for 1.5 s; a window once it has been left alone for 30 s (the idle rate above) with no slide coming and
-       no screensaver. Both with no film, or a paused one left alone, and no notice on the screen. A TV and a scripted
-       run draw every frame */
+       pressed for 1.5 s; a window once it has been left alone for DEEP_IDLE_S, 30 s (on battery DEEP_IDLE_BATTERY_S,
+       10 s: the idle rate above) with no slide coming and no screensaver. Both with no film, or a paused one left
+       alone, and no notice on the screen. A TV and a scripted run draw every frame */
     int covered = 0;
     if (!script && !shot && !stress_on()) {
       static Uint32 lastDraw;
