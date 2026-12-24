@@ -99,6 +99,10 @@ void app_play_from_start(const Item *it);
 void app_open_external(
     const char *url,
     const char *name); /* an addon's outside link: a stremio:///detail page here, else a code for the phone */
+/* a link from outside the app that opens a title, origin://detail/<type>/<id>[/<video id>] (the system: a tap in a
+   browser or another app). Any thread; kept until app_link_tick can open it: signed in, past the start, no film */
+void app_link(const char *url);
+void app_link_tick(void);
 void app_refresh_boards(void); /* the library changed: the boards rebuild */
 void app_cw_stale(void); /* Up next changed: Continue Watching is built again where it shows */
 extern int app_splash_done;

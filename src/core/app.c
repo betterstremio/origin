@@ -49,6 +49,7 @@
 #include "core/clockfmt.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <ctype.h>
 #include <string.h>
 #include <time.h>
 
@@ -1866,6 +1867,62 @@ void app_open_external(const char *url, const char *name) {
   o.sub = nm[0] ? nm : NULL;
   o.url = url;
   qrcard_show(&o);
+}
+static SDL_SpinLock linkLock;
+static char linkPending[512];
+void app_link(const char *url) {
+  if (!url || strlen(url) >= sizeof linkPending)
+    return;
+  SDL_AtomicLock(&linkLock);
+  snprintf(linkPending, sizeof linkPending, "%s", url);
+  SDL_AtomicUnlock(&linkLock);
+}
+void app_link_tick(void) {
+  if (!app_splash_done || SCR == SCR_LOGIN || app_overlay)
+    return;
+#if !SB_WINDOWED
+  if (player_open())
+    return;
+#endif
+  char u[512];
+  SDL_AtomicLock(&linkLock);
+  snprintf(u, sizeof u, "%s", linkPending);
+  linkPending[0] = 0;
+  SDL_AtomicUnlock(&linkLock);
+  if (!u[0] || player_open())
+    return;
+  /* origin://detail/... or origin:///detail/...: the rest, %-escapes undone, as the stremio:///detail/ page it names */
+  const char *p = SDL_strncasecmp(u, "origin:", 7) ? NULL : u + 7;
+#if SB_WINDOWED
+  if (!strncmp(u, "stremio://", 10))
+    p = u + 10;
+  const char web[] = "https://web.stremio.com/#/";
+  if (!strncmp(u, web, sizeof web - 1))
+    p = u + sizeof web - 1;
+#endif
+  while (p && *p == '/')
+    p++;
+  char t[300] = "stremio:///detail/";
+  size_t n = strlen(t), parts = 0;
+  int ok = p && !strncmp(p, "detail/", 7);
+  for (p = ok ? p + 7 : p; ok && *p && *p != '?' && *p != '#' && n + 1 < sizeof t; p++) {
+    char c = *p;
+    if (c == '%' && isxdigit((unsigned char)p[1]) && isxdigit((unsigned char)p[2])) {
+      char h[3] = { p[1], p[2], 0 };
+      c = (char)strtol(h, NULL, 16);
+      p += 2;
+    }
+    if (c == '/')
+      ok = t[n - 1] != '/' && ++parts < 3; /* (type/id/video id, none of them empty) */
+    else if (!c || (!isalnum((unsigned char)c) && !strchr(":._-", c)))
+      ok = 0; /* (an id is letters, digits and : . _ -; nothing else is let through to a page) */
+    t[n++] = c;
+  }
+  t[n] = 0;
+  ok = ok && parts >= 1 && t[n - 1] != '/' && (!*p || *p == '?' || *p == '#'); /* (a type and an id, nothing cut off) */
+  fprintf(stderr, "[link] %s\n", ok ? "opening title" : "ignored invalid link");
+  if (ok)
+    app_open_external(t, "");
 }
 void app_open_item(const Item *it) {
   if (tmcol_is(it)) { /* Search's collection card: a page of its films, each of which opens as any title */

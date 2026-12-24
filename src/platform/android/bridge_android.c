@@ -1,5 +1,6 @@
 #include "platform/plat.h"
 #include "platform/mem.h"
+#include "core/app.h"
 #include <SDL2/SDL.h>
 #include <jni.h>
 #include <stdio.h>
@@ -236,6 +237,15 @@ JNIEXPORT void JNICALL Java_tv_stremioorigin_app_MainActivity_nativeTrimMemory(J
   (void)c;
   fprintf(stderr, "[life] the system asked for memory back (level %d)\n", (int)level);
   plat_mem_warning();
+}
+/* MainActivity.takeLink: an origin:// link the app was opened with, on the UI thread (app_link keeps it) */
+JNIEXPORT void JNICALL Java_tv_stremioorigin_app_MainActivity_nativeLink(JNIEnv *e, jclass c, jstring url) {
+  (void)c;
+  const char *s = url ? (*e)->GetStringUTFChars(e, url, NULL) : NULL;
+  if (!s)
+    return;
+  app_link(s);
+  (*e)->ReleaseStringUTFChars(e, url, s);
 }
 unsigned plat_touch_cancel_event(void) {
   int t = SDL_AtomicGet(&touchCancelEv);

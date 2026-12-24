@@ -736,42 +736,6 @@ static void desktop_rate(SDL_Window *win) {
   desktop_apply();
   fprintf(stderr, "[pace] monitor %d Hz: the app at %d frames a second, %d when idle\n", hz, hz / dK, hz / idle_k());
 }
-/* a link dropped on the window, or opened with the origin:// scheme (the Mac hands an opened link over as a drop): a
-   title's page, as stremio:///detail/<type>/<id>[/<video>] names it (origin:// and Stremio Web's #/detail/ address the
-   same way). Kept until the start is over and someone is signed in, then opened as an addon's link is */
-static char dropLink[512];
-static int hexv(char c) {
-  return c >= '0' && c <= '9'   ? c - '0'
-         : c >= 'a' && c <= 'f' ? c - 'a' + 10
-         : c >= 'A' && c <= 'F' ? c - 'A' + 10
-                                : -1;
-}
-static void drop_link(const char *s) {
-  static const char *pre[] = { "stremio:///detail/", "stremio://detail/", "origin:///detail/", "origin://detail/",
-                               "https://web.stremio.com/#/detail/" };
-  for (int i = 0; i < (int)(sizeof pre / sizeof *pre); i++) {
-    size_t l = strlen(pre[i]);
-    if (strncmp(s, pre[i], l))
-      continue;
-    char *o = dropLink + snprintf(dropLink, sizeof dropLink, "stremio:///detail/"),
-         *end = dropLink + sizeof dropLink - 1;
-    for (const char *c = s + l; *c && *c != '?' && *c != ' ' && *c != '\r' && *c != '\n' && o < end; c++) {
-      if (*c == '%' && c[1] && c[2]) {
-        int hi = hexv(c[1]), lo = hexv(c[2]);
-        if (hi >= 0 && lo >= 0) {
-          *o++ = (char)(hi * 16 + lo); /* Stremio Web writes tt1234:1:2 as tt1234%3A1%3A2 */
-          c += 2;
-          continue;
-        }
-      }
-      *o++ = *c; /* keep incomplete or invalid escapes literal */
-    }
-    *o = 0;
-    fprintf(stderr, "[window] a title's link dropped or opened\n");
-    return;
-  }
-  fprintf(stderr, "[window] dropped or opened: not a title's link, left alone\n");
-}
 static Uint32 ptrMovedAt;
 static int curHid; /* the cursor hidden over a film that has the mouse still */
 /* Escape in a fullscreen that began over a film (a double click, F11, the button) goes back to the window, as in a
@@ -1271,14 +1235,13 @@ int main(int argc, char **argv) {
         }
       } else if (e.type == SDL_TEXTINPUT)
         app_text(e.text.text);
-#if SB_WINDOWED
       else if (e.type == SDL_DROPFILE || e.type == SDL_DROPTEXT) {
-        if (e.drop.file)
-          drop_link(e.drop.file);
-        SDL_free(e.drop.file);
-      }
+#if !SB_WINDOWED
+        if (e.drop.file && !SDL_strncasecmp(e.drop.file, "origin:", 7))
 #endif
-      else if (form_touch() && cancelEv && e.type == cancelEv) { /* (queued ahead of the lifts SDL makes of it) */
+          app_link(e.drop.file);
+        SDL_free(e.drop.file);
+      } else if (form_touch() && cancelEv && e.type == cancelEv) { /* (queued ahead of the lifts SDL makes of it) */
         if (fingerOn || finger2On || fingerSwallow)
           cancelNext = 1;
       } else if (form_touch() && (e.type == SDL_APP_WILLENTERBACKGROUND || e.type == SDL_APP_DIDENTERBACKGROUND)) {
@@ -1579,13 +1542,6 @@ int main(int argc, char **argv) {
 #if SB_WINDOWED
     if (plat_text_input() && !SDL_IsTextInputActive())
       SDL_StartTextInput(); /* (the sign-in page stops it when a field closes) */
-    if (dropLink[0] && app_splash_done && SCR != SCR_LOGIN && !app_overlay) {
-      if (player_open())
-        fprintf(stderr, "[window] a film is open: the title's link is left alone\n");
-      else
-        app_open_external(dropLink, "");
-      dropLink[0] = 0;
-    }
     if (!curHid && player_open() && SDL_GetTicks() - ptrMovedAt > 2500) {
       curHid = 1;
       SDL_ShowCursor(SDL_DISABLE);
@@ -1724,9 +1680,13 @@ int main(int argc, char **argv) {
     p2p_test_tick(frame); /* development: SB_P2PTEST / SB_P2PCYCLES */
     if (frame == 90 && getenv("SB_PLAY_FROM"))
       play_from_addon(); /* development: the first stream an addon gives, as its row would play it */
-    if (frame == 90 && getenv("SB_OPEN"))
-      app_open_external(getenv("SB_OPEN"),
-                        ""); /* development: a title's page, SB_OPEN=stremio:///detail/movie/tt1228705 */
+    if (frame == 90 && getenv("SB_OPEN")) { /* development: a title's page, SB_OPEN=stremio:///detail/movie/tt1228705 */
+      if (!SDL_strncasecmp(getenv("SB_OPEN"), "origin:", 7))
+        app_link(getenv("SB_OPEN")); /* (origin://detail/movie/tt1228705: as the system would hand it over) */
+      else
+        app_open_external(getenv("SB_OPEN"), "");
+    }
+    app_link_tick();
     if (frame == 90 && getenv("SB_PLAY")) {
       Stream st;
       memset(&st, 0, sizeof st);
