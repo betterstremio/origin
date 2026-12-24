@@ -1,25 +1,25 @@
 {
-  "version": "3.3.12",
+  "version": "3.3.13",
   "items": [
     {
-      "icon": "wn_people",
-      "title": "Profiles keep their data",
-      "text": "Switching profiles no longer loses a library, add-ons or a sign-in when the storage is full or a file is damaged."
+      "icon": "wn_cast",
+      "title": "Your own Live TV",
+      "text": "Add an M3U link or an Xtream login in Settings > Keys. Live TV is now a channel list, with a programme guide."
     },
     {
-      "icon": "wn_cast",
-      "title": "Media controls on Android",
-      "text": "Headphones, Bluetooth remotes and Google Assistant can play, pause and seek the film."
+      "icon": "wn_people",
+      "title": "Kids mode",
+      "text": "Only films and series up to the age you choose, and a parent PIN to leave. Start it in Settings > Account."
+    },
+    {
+      "icon": "wn_subs",
+      "title": "Subtitles that keep up",
+      "text": "Subtitles stored in the video recover by themselves when loading stalls. Settings > Subtitles has more fonts."
     },
     {
       "icon": "wn_new",
-      "title": "A fuller keyboard on LG TVs",
-      "text": "The on-screen keyboard has a page of symbols, for passwords, and one with your language's letters."
-    },
-    {
-      "icon": "wn_best",
-      "title": "A clock like yours",
-      "text": "The clock shows 12-hour time where your TV or your region uses it."
+      "title": "Easier to read",
+      "text": "Settings > Appearance has a larger Text size, and Screen fit for TVs that cut off the edges."
     }
   ],
   "support": {
