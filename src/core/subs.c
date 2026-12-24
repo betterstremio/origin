@@ -457,7 +457,9 @@ static void *job_main(void *a) {
   plat_thread_background(5);
   SubJob *j = a;
   /* Some add-ons time subtitles on the first request. Each has its own worker, so the others can still answer. */
-  int timeout = j->os ? 20000 : j->list ? 35000 : 45000;
+  /* The selected file gets a second attempt on transient failure. Keep the two attempts together
+     within the old 45 s allowance (apart from DNS recovery). Provider list timeouts are unchanged. */
+  int timeout = j->list && !j->os ? 35000 : 20000;
   Uint32 started = SDL_GetTicks();
   j->body = net_fetch_sync(j->url, &j->len, &j->status, timeout);
   j->elapsed = SDL_GetTicks() - started;
@@ -965,6 +967,7 @@ void subs_find(const SubQuery *q, const SubEntry *own, int nown, const char *pre
       int index = f->nsrc < SUBS_ADDONS_MAX ? f->nsrc++ : SUBS_ADDONS_MAX - 1;
       SubFindSource *source = &f->sources[index];
       snprintf(source->name, sizeof source->name, "%s", addon_name(ad));
+      source->addonKey = sb_addon_instance_key(ad);
       source->order = order;
       source->pending = 1;
       addon_base(ad, f->base[index], sizeof f->base[index]);

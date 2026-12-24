@@ -1,0 +1,16 @@
+{
+  "We think you'll love this": "Das wird dir gefallen",
+  "Loading profiles…": "Profile werden geladen…",
+  "Recommendations": "Empfehlungen",
+  "Region": "Region",
+  "Cinematic": "Kino",
+  "Classic": "Klassisch",
+  "Preserve addon order": "Reihenfolge der Add-ons beibehalten",
+  "Keep each addon's order when browsing sources manually": "Behält die Reihenfolge jedes Add-ons bei, wenn du Quellen selbst auswählst",
+  "Use a matching subtitle in the file before any add-on": "Einen passenden Untertitel aus der Datei vor jedem Add-on verwenden",
+  "Getting the key from your Nuvio account…": "Schlüssel wird aus deinem Nuvio-Konto geholt…",
+  "Checking the key with TMDB…": "Schlüssel wird bei TMDB geprüft…",
+  "Using the key from your Nuvio account. OK to use your own instead (Settings › Keys can remove it)": "Du verwendest den Schlüssel aus deinem Nuvio-Konto. Mit OK deinen eigenen verwenden (unter Einstellungen › Schlüssel lässt er sich entfernen)",
+  "Two keys bring more. OK adds one; you can always add them later in Settings › Keys.": "Zwei Schlüssel bringen mehr. OK fügt einen hinzu; du kannst sie jederzeit später unter Einstellungen › Schlüssel hinzufügen.",
+  "Ratings and comments come built in. A TMDB key brings more: OK to paste it. You can always add it later in Settings › Keys.": "Bewertungen und Kommentare sind eingebaut. Ein TMDB-Schlüssel bringt mehr: Mit OK einfügen. Du kannst ihn jederzeit später unter Einstellungen › Schlüssel hinzufügen."
+}

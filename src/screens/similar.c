@@ -274,15 +274,7 @@ static int sim_skip(const char *id, int upto, int key) {
   for (int i = 0; i < nDisTT; i++)
     if (!strcmp(disTT[i], id))
       return 1;
-  const cJSON *l = lib_get(id), *s = js_obj(l, "state");
-  if (!s)
-    return 0;
-  if (js_num(s, "timesWatched", 0) > 0 || js_num(s, "flaggedWatched", 0) > 0 || lib_movie_watched(l))
-    return 1;
-  if (!strcmp(js_str(l, "type", ""), "movie"))
-    return 0;
-  return js_num(s, "timeOffset", 0) > 0 || js_num(s, "overallTimeWatched", 0) > 0 || sb_watched_bits_any(js_str(s, "watched", "")) ||
-         cJSON_GetArraySize(js_arr(s, "watchedEpisodes")) > 0 || cJSON_GetArraySize(js_arr(s, "nvEps")) > 0;
+  return lib_seen(lib_get(id));
 }
 static void sim_shown(void) { /* the first cards in: the grid fades up */
   if (G.loading) {

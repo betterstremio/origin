@@ -38,6 +38,21 @@ void osk_system_open(const char *text, int kind) {
     SDL_StartTextInput();
   }
 }
+void nkb_field_rect(float x, float y, float w, float h) {
+  SDL_Window *win = SDL_GL_GetCurrentWindow();
+  int ww = 0, wh = 0, pw = 0, ph = 0, vx, vy, vw, vh;
+  if (!win)
+    return;
+  SDL_GetWindowSize(win, &ww, &wh);
+  SDL_GL_GetDrawableSize(win, &pw, &ph);
+  gfx_viewport(&vx, &vy, &vw, &vh);
+  if (pw <= 0 || ph <= 0 || vw <= 0 || vh <= 0)
+    return;
+  float kx = (float)ww / pw, ky = (float)wh / ph, sx = vw / SB_W, sy = vh / SB_H; /* (layout, pixels, window) */
+  SDL_Rect r = { (int)((vx + x * sx) * kx), (int)((vy + y * sy) * ky), (int)(w * sx * kx + .5f),
+                 (int)(h * sy * ky + .5f) };
+  SDL_SetTextInputRect(&r);
+}
 void nkb_close(void) {
   if (SDL_IsTextInputActive())
     SDL_StopTextInput();

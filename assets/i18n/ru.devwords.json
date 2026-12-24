@@ -16,5 +16,8 @@
   "Your device": "Ваше устройство",
   "Their picture is converted on this computer so it shows in Dolby Vision, not HDR10": "Их изображение преобразуется на этом компьютере и показывается в Dolby Vision, а не в HDR10",
   "Their picture is converted on this device so it shows in Dolby Vision, not HDR10": "Их изображение преобразуется на этом устройстве и показывается в Dolby Vision, а не в HDR10",
-  "Try remuxing when the screen does not report HDR": "Пробовать ремукс, когда экран не сообщает о HDR"
+  "Try remuxing when the screen does not report HDR": "Пробовать ремукс, когда экран не сообщает о HDR",
+  "This device cannot find the servers. Check the network and its DNS settings.": "Это устройство не находит серверы. Проверьте сеть и настройки DNS.",
+  "The secure connection failed. Check the date and time of this device.": "Не удалось установить защищённое соединение. Проверьте дату и время на этом устройстве.",
+  "The connection failed. Check that the network works on this device.": "Не удалось подключиться. Проверьте, работает ли сеть на этом устройстве."
 }
