@@ -1320,6 +1320,15 @@ static int better_ord(const BestRate *candidate, const BestRate *best, const Bes
 static int better_by(const BestRate *candidate, const BestRate *best, const BestOrder *ord) {
   return !ord || ord->picture || !ord->n ? better_rate(candidate, best, ord) : better_ord(candidate, best, ord);
 }
+/* the addons' installations in the viewer's order, for the pick running (none: every stream has place 0) */
+static const unsigned long long *curPrio;
+static int nCurPrio;
+static int prio_at(const unsigned long long *prio, int n, unsigned long long key) {
+  int i = 0;
+  while (i < n && prio[i] != key)
+    i++;
+  return i;
+}
 static const Stream *pick_ord(const Stream *const *list, int n, double durMin, const TvCaps *c, double mbps,
                               BestRate *out, const BestOrder *ord) {
   if (!c) {
@@ -1336,8 +1345,11 @@ static const Stream *pick_ord(const Stream *const *list, int n, double durMin, c
   curOrd = ord;
   for (int i = 0; i < n; i++)
     if (list[i] && list[i]->url[0] && !(stype_no_p2p(ord) && is_p2p(list[i])) &&
-        rate(list[i], c, mbps, durMin, &candidate, NULL) && better_by(&candidate, &best, ord))
-      best = candidate;
+        rate(list[i], c, mbps, durMin, &candidate, NULL)) {
+      candidate.place = prio_at(curPrio, nCurPrio, list[i]->addonKey);
+      if (better_by(&candidate, &best, ord))
+        best = candidate;
+    }
   curOrd = wasOrd;
   if (best.s && out)
     *out = best;
@@ -1358,7 +1370,16 @@ const Stream *best_pick_l(const Stream *const *list, int n, double durMin, const
                           const BestLangs *langs) {
   BestOrder ord;
   best_order_load(&ord); /* the setting as it is now */
-  return best_pick_o(list, n, durMin, c, mbps, out, langs, &ord);
+#ifndef SB_BEST_PURE
+  unsigned long long prio[ADDONS_MAX];
+  if (!ord.picture)
+    nCurPrio = sb_addon_prio_keys(prio, ADDONS_MAX);
+  curPrio = prio;
+#endif
+  const Stream *s = best_pick_o(list, n, durMin, c, mbps, out, langs, &ord);
+  nCurPrio = 0;
+  curPrio = NULL;
+  return s;
 }
 void best_first_reset(BestFirst *f) {
   memset(f, 0, sizeof *f);
@@ -2349,7 +2370,8 @@ static struct {
   BestOrder ord; /* the ranking order of this choice, fixed when it starts (the setting may change meanwhile) */
   int hasLang; /* a rated stream names the wanted language (tier 0, or 1 with a second language) */
   int noLangList; /* autoBestNoLang "list": no stream in the wanted language is not played, the list is shown */
-  int *place, placeCap; /* each stream of all: its addon's place in the account's addon order */
+  int *place, placeCap; /* each stream of all: its addon's place in the viewer's addon order */
+  int at[ADDONS_MAX], nAt; /* that place of each addon asked, by the index its answer comes with */
   Stream *all;
   BestFirst fs; /* "first" mode: the one candidate kept and the addons that have answered */
   int n, cap;
@@ -2619,6 +2641,24 @@ static void decide(int force) {
   if (cb)
     cb(&pick, &r, ud);
 }
+/* The viewer's addon order among the addons asked for this video (0, 1, 2... with no gaps: "First in the addon's list"
+   waits for every place before its candidate's), taken once: the setting and the addons may change while they answer */
+static void places_take(void) {
+  static StreamAddon a[ADDONS_MAX];
+  unsigned long long prio[ADDONS_MAX];
+  int n = sb_stream_addons(F.type, F.vid, a, ADDONS_MAX), np = sb_addon_prio_keys(prio, ADDONS_MAX), rank[ADDONS_MAX];
+  for (int i = 0; i < n; i++)
+    rank[i] = prio_at(prio, np, a[i].key);
+  for (int i = 0; i < n; i++) {
+    F.at[i] = 0;
+    for (int j = 0; j < n; j++)
+      F.at[i] += rank[j] < rank[i] || (rank[j] == rank[i] && j < i);
+  }
+  F.nAt = n;
+}
+static int place_of(int gi) {
+  return gi >= 0 && gi < F.nAt ? F.at[gi] : gi;
+}
 static void on_part(StreamGroup *g, int gi, void *ud) {
   if (F.on && !F.fin && (unsigned)(uintptr_t)ud == F.tok) {
     g->n = best_hide_filter(g->items, g->n, NULL); /* a source in another audio language is never a candidate */
@@ -2634,7 +2674,7 @@ static void on_part(StreamGroup *g, int gi, void *ud) {
         }
       }
     if (F.first) {
-      best_first_offer(&F.fs, g->items, g->n, gi, first_usable_and_fresh);
+      best_first_offer(&F.fs, g->items, g->n, place_of(gi), first_usable_and_fresh);
       if (g->n > 0 && g->n <= INT_MAX - F.n)
         F.n += g->n;
     } else if (g->n > 0 && g->n <= INT_MAX - F.n) {
@@ -2654,7 +2694,7 @@ static void on_part(StreamGroup *g, int gi, void *ud) {
       if (need <= F.cap && need <= F.placeCap) {
         memcpy(F.all + F.n, g->items, (size_t)g->n * sizeof *g->items);
         for (int i = 0; i < g->n; i++)
-          F.place[F.n + i] = gi; /* (the addon's place: ties between equal streams go to the earlier addon) */
+          F.place[F.n + i] = place_of(gi); /* (ties between equal streams go to the earlier addon) */
         F.n = need;
       }
     }
@@ -2669,7 +2709,7 @@ static void on_ans(int pending, int count, int idx, void *ud) {
     return;
   F.wait = pending;
   if (F.on && !F.fin)
-    best_first_answered(&F.fs, idx); /* an addon with nothing to show also counts as answered */
+    best_first_answered(&F.fs, place_of(idx)); /* an addon with nothing to show also counts as answered */
   say();
   if (F.first)
     decide(0); /* an earlier addon that answered empty may free the pick of a later one */
@@ -2685,6 +2725,7 @@ static void on_caps(const TvCaps *c, void *ud) {
   (void)c;
   if (!F.on || (unsigned)(uintptr_t)ud != F.tok)
     return;
+  places_take();
   sb_streams_ex(F.type, F.vid, on_part, on_done, on_ans, ud);
 }
 unsigned best_choose(const char *type, const char *vid, int durMin, BestStatusCb status, BestDoneCb done, void *ud) {

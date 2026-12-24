@@ -76,6 +76,7 @@
 #define SUP_H 420.0f
 #define LOOK_H 156.0f
 #define LOOK_PICK_H (LOOK_H + 12.0f)
+#define SUBIN 52.0f /* a sub-setting: set in under the one it belongs to */
 #define ORD_HINT_H 64.0f /* the advanced ranking's page: its hint line above the rows */
 #define KEYS_H 446.0f
 #if SB_PRECISE_POINTER_NAV
@@ -244,7 +245,10 @@ static int filter_language_selected(const Setting *o, const char *code) {
       return 1;
   return 0;
 }
+static int ordLift = -1; /* the lifted row of an order's page (orderPicker) */
 static int choice_selected(const Setting *o, int i, const char *value) {
+  if (!strcmp(o->k, "__ordPick"))
+    return i == ordLift;
   if (!strcmp(o->k, "subsFont")) { /* value: onest, atkinson, or system:<family> (cur_val) */
     if (!strncmp(value, "system:", 7))
       return i >= 2 && o->opts == fontChoices && !strcasecmp(o->opts[i].v, value + 7);
@@ -394,9 +398,11 @@ static const OrdC ORDC[6] = { { "lang", "Audio language", "Language" },
                               { "quality", "Source quality", "Quality" },
                               { "size", "Bitrate / size", "Size" },
                               { "direct", "Stream type", "Direct" },
-                              { "addon", "Addon order", "Addon order" } };
+                              { "addon", "Addon priority", "Addon priority" } };
 #define ORD_DEFAULT "res,lang,quality,size,direct,addon"
 #define BEST_FIRST_DS "Plays the first stream your addons return, in the order of your addons"
+#define ADDONS_FIRST_DS "The addon on top goes first"
+#define ADDONS_LATER_DS "Counts first when it is on top in Advanced ranking"
 #define ORD_LANGFIRST "lang,res,quality,size,direct,addon"
 static const Opt ASPECT[] = { { "fit", "Original" }, { "fill", "Fill the screen" }, { "zoom", "Zoom" } };
 /* the subtitles' size, smallest first; the values are core/subsize.h's ids (0..6 the first sizes, 7.. 10 % steps) */
@@ -466,7 +472,7 @@ static const Opt ACCENT_OPTS[] = { { "logo", "From the logo" },
 #define NCAT 15
 /* Preferences' and Autoplay's rows (the rows as built; prefS and autoS are the ones shown) */
 enum { PB_AUTO, PB_LANG, PB_BEST, PB_ORIG, PB_SUBS, PB_RES, PB_QUAL, PB_TYPE, PB_ONLY, PB_N };
-enum { AB_ON, AB_MODE, AB_WAIT, AB_NOLANG, AB_ORDER, AB_N };
+enum { AB_ON, AB_MODE, AB_WAIT, AB_NOLANG, AB_ORDER, AB_ADDONS, AB_N };
 static Setting recsS[12 + RECS_MAX_LANGS];
 static Setting prefBase[PB_N], prefS[PB_N], autoBase[AB_N], autoS[AB_N];
 /* the addons' switches, and the "Sync addons now" row before them. It was 40, so an account with more than 39 addons
@@ -1113,12 +1119,37 @@ static unsigned usbSeen;
 /* Playback's rows as shown: the best stream first; the trailers' volume right under the trailers' switch while they are
    on, else not at all; Dolby Vision for Blu-ray copies only on a TV with Dolby Vision */
 static int iUsb = 5;
-/* Ranking order: the page of the six criteria (it takes the choices' place, zone 2): OK lifts a row, Up/Down move it,
-   OK or Back drops it (saved), Back with none lifted closes it; a tap lifts or drops, the arrows move it */
+/* An order's page (it takes the choices' place, zone 2): the ranking's six criteria, or the addons of Addon priority. OK
+   lifts a row, Up/Down move it, OK or Back drops it (saved), Back with none lifted closes it; a tap lifts or drops, the
+   arrows move it */
 static char tvList[9];
-static int ordMode, ordLift = -1, ordIdx[6], ordOpen[6];
-static Opt ordOpts[8];
+enum { ORD_NONE, ORD_CRITERIA, ORD_ADDONS };
+static int ordMode, ordN, ordIdx[ADDONS_MAX], ordOpen[ADDONS_MAX]; /* ordOpen: the order as last saved */
+static StreamAddon ordAds[ADDONS_MAX]; /* the page's own copy of the addons, as they were when it opened */
+static unsigned ordGen;
+static Opt ordOpts[ADDONS_MAX + 2];
 static Setting orderPicker;
+/* the viewer's addon order as it is now, read again when the store changed; prioGen moves when the list did */
+static StreamAddon prioAds[ADDONS_MAX];
+static int prioN;
+static unsigned prioGen;
+static void prio_refresh(void) {
+  static StreamAddon now[ADDONS_MAX];
+  static unsigned serial;
+  if (prioGen && serial == store_serial())
+    return;
+  serial = store_serial();
+  memset(now, 0, sizeof now);
+  int n = sb_addon_prio(now, ADDONS_MAX);
+  if (prioGen && n == prioN && !memcmp(now, prioAds, sizeof now))
+    return;
+  prioN = n;
+  memcpy(prioAds, now, sizeof now);
+  prioGen++;
+}
+static const char *ord_key_of(int mode) {
+  return mode == ORD_ADDONS ? "autoAddonOrder" : "autoBestOrder";
+}
 static void close_pick(void);
 static void play_layout(void);
 static int rank_custom(void) {
@@ -1132,6 +1163,16 @@ static void ord_parse(const char *list, int *dst) {
     dst[i] = i < bo.n ? bo.c[i] : i;
 }
 static void ord_save(void) {
+  if (ordMode == ORD_ADDONS) {
+    StreamAddon l[ADDONS_MAX];
+    for (int i = 0; i < ordN; i++)
+      l[i] = ordAds[ordIdx[i]];
+    sb_addon_prio_set(l, ordN);
+    prio_refresh();
+    ordGen = prioGen;
+    S.dirty = 1;
+    return;
+  }
   char b[96];
   size_t n = 0;
   b[0] = 0;
@@ -1141,44 +1182,71 @@ static void ord_save(void) {
   S.dirty = 1;
 }
 static void ord_fill(void) {
-  for (int i = 0; i < 6; i++)
-    ordOpts[i] = (Opt){ ORDC[ordIdx[i]].id, ORDC[ordIdx[i]].lb };
-  ordOpts[6] = (Opt){ "__reset", "Reset to default order" };
-  int n = 7;
-  if (rank_custom())
+  int n = 0, ads = ordMode == ORD_ADDONS;
+  for (; n < ordN; n++)
+    ordOpts[n] = ads ? (Opt){ "", ordAds[ordIdx[n]].name } : (Opt){ ORDC[ordIdx[n]].id, ORDC[ordIdx[n]].lb };
+  ordOpts[n++] = (Opt){ "__reset", "Reset to default order" };
+  if (!ads && rank_custom())
     ordOpts[n++] = (Opt){ "__off", "Turn off advanced ranking" };
-  set_s(&orderPicker, "__ordPick", "Advanced ranking", "", ordOpts, n, ordLift >= 0 ? ordOpts[ordLift].v : "");
+  set_s(&orderPicker, "__ordPick", ads ? "Addon priority" : "Advanced ranking", "", ordOpts, n, "");
 }
 /* the page opens on the saved order while Custom is on; else on the order the plain ranking amounts to (nothing is
    stored, nor is Custom turned on, until a row is moved) */
-static void ord_open(void) {
-  const char *rk = store_get("autoBestRank", "picture");
-  ord_parse(!strcmp(rk, "custom") ? store_get("autoBestOrder", ORD_DEFAULT)
-            : !strcmp(rk, "lang")  ? ORD_LANGFIRST
-                                   : ORD_DEFAULT,
-            ordIdx);
+static void ord_open(int mode) {
+  ordMode = mode;
+  if (mode == ORD_ADDONS) {
+    prio_refresh();
+    ordGen = prioGen;
+    ordN = prioN;
+    memcpy(ordAds, prioAds, sizeof ordAds);
+    for (int i = 0; i < ordN; i++)
+      ordIdx[i] = i;
+  } else {
+    const char *rk = store_get("autoBestRank", "picture");
+    ordN = 6;
+    ord_parse(!strcmp(rk, "custom") ? store_get("autoBestOrder", ORD_DEFAULT)
+              : !strcmp(rk, "lang")  ? ORD_LANGFIRST
+                                     : ORD_DEFAULT,
+              ordIdx);
+  }
   memcpy(ordOpen, ordIdx, sizeof ordOpen);
   ordLift = -1;
   ord_fill();
 }
-/* a change of the order: saved, and Custom is on from the first one */
+/* the addons changed under the page (a sync, one switched off, another account): what it shows is not saved */
+static int ord_stale(void) {
+  if (ordMode != ORD_ADDONS)
+    return 0;
+  prio_refresh();
+  return ordGen != prioGen;
+}
+/* a change of the order: saved, and Custom is on from the criteria's first one */
 static void ord_commit(void) {
-  if (!rank_custom()) {
-    if (!memcmp(ordIdx, ordOpen, sizeof ordIdx))
+  if (ord_stale())
+    return;
+  if (ordMode == ORD_ADDONS || !rank_custom()) {
+    if (!memcmp(ordIdx, ordOpen, (size_t)ordN * sizeof *ordIdx))
       return;
-    store_set("autoBestRank", "custom");
+    if (ordMode != ORD_ADDONS)
+      store_set("autoBestRank", "custom");
   }
   ord_save();
+  memcpy(ordOpen, ordIdx, sizeof ordOpen);
   play_layout();
 }
+static void ord_follow(void);
 static void ord_move(int dir) { /* the lifted row moves, wherever the pointer has put the focus */
   int t = ordLift + dir;
-  if (ordLift < 0 || t < 0 || t > 5)
+  if (ordLift < 0 || t < 0 || t >= ordN)
     return;
   int x = ordIdx[t];
   ordIdx[t] = ordIdx[ordLift];
   ordIdx[ordLift] = x;
   S.pick = ordLift = t;
+#if SB_PRECISE_POINTER_NAV
+  pointerScroll &= ~SCROLL_CHOICES; /* (the list follows the lifted row again) */
+#endif
+  ord_follow();
   ord_fill();
   sound_play(SND_TOGGLE);
 }
@@ -1202,6 +1270,10 @@ static void ord_off(void) { /* the plain ranking again: the language first if th
   close_pick();
 }
 static int ord_key(int k) {
+  if (ord_stale()) { /* (the rows on screen are not the addons there are now: none of them is acted on) */
+    close_pick();
+    return 1;
+  }
   if (k == K_UP) {
     if (ordLift >= 0 && S.pick > 0)
       ord_move(-1);
@@ -1210,7 +1282,7 @@ static int ord_key(int k) {
     else
       nudge_start(&S.nudge, k);
   } else if (k == K_DOWN) {
-    if (ordLift >= 0 && S.pick < 5)
+    if (ordLift >= 0 && S.pick < ordN - 1)
       ord_move(1);
     else if (ordLift < 0 && S.pick < orderPicker.nopts - 1)
       S.pick++;
@@ -1221,13 +1293,19 @@ static int ord_key(int k) {
   else if (k == K_OK) {
     if (ordLift >= 0)
       ord_drop();
-    else if (S.pick == 6) {
-      ord_parse(ORD_DEFAULT, ordIdx);
-      ord_commit();
-      ord_fill();
+    else if (S.pick == ordN) {
+      if (ordMode == ORD_ADDONS) {
+        sb_addon_prio_set(NULL, 0);
+        ord_open(ORD_ADDONS);
+        play_layout();
+      } else {
+        ord_parse(ORD_DEFAULT, ordIdx);
+        ord_commit();
+        ord_fill();
+      }
       S.dirty = 1;
       sound_play(SND_TOGGLE);
-    } else if (S.pick == 7)
+    } else if (S.pick == ordN + 1)
       ord_off();
     else {
       ordLift = S.pick;
@@ -1248,8 +1326,8 @@ static const char *ord_hint(void) {
 }
 /* a row's words with its place: "1   Resolution" */
 static const char *ord_label(int j, char *b, size_t cap) {
-  if (j < 6)
-    snprintf(b, cap, "%d   %s", j + 1, T(ordOpts[j].lb));
+  if (j < ordN)
+    snprintf(b, cap, "%d   %s", j + 1, ordMode == ORD_ADDONS ? ordOpts[j].lb : T(ordOpts[j].lb)); /* (an addon's own name) */
   else
     snprintf(b, cap, "%s", T(ordOpts[j].lb));
   return b;
@@ -1321,7 +1399,8 @@ static char rankSig[640];
    returns 1 then */
 static int rank_refresh(void) {
   char sig[640];
-  snprintf(sig, sizeof sig, "%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%u|%d", store_get("autoBestRank", "picture"),
+  prio_refresh();
+  snprintf(sig, sizeof sig, "%u|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%u|%d", prioGen, store_get("autoBestRank", "picture"),
            store_get("autoBestOrder", ""), store_get("autoBestNoLang", "play"),
            store_get("enableDefaultAudioTrack", "true"), store_get("defaultAudioTrack", "eng"),
            store_get("forceOrigAudio", "false"), store_get("autoBestMode", "best"), store_get("prefRes", "auto"),
@@ -1368,14 +1447,21 @@ static int rank_refresh(void) {
   else
     snprintf(sum, sizeof sum, "%s", T("Plays the highest resolution that streams smoothly"));
   rank_set(&autoBase[AB_MODE], T("Pick"), sum);
+  int top[6];
+  ord_parse(store_get("autoBestOrder", ORD_DEFAULT), top);
+  rank_set(&autoBase[AB_ADDONS], T("Addon priority"),
+           T(!strcmp(store_get("autoBestMode", "best"), "first") || (rank_custom() && top[0] == BEST_C_ADDON)
+                 ? ADDONS_FIRST_DS
+                 : ADDONS_LATER_DS));
   return 1;
 }
 /* the rows of Playback, Preferences and Autoplay as shown (they come and go with the settings they depend on) */
 static void play_layout(void) {
   int on = strcmp(store_get("bgTrailer", bgt_default_on()), "false") != 0, n = 0;
   char held[sizeof playS[0].k] = ""; /* (the row the focus is on, kept when a row above it goes or comes back) */
-  if (ncat > 0 && S.cat >= 0 && S.cat < ncat && cats[S.cat].opts == playS && S.idx >= 0 && S.idx < cats[S.cat].n)
-    snprintf(held, sizeof held, "%s", playS[S.idx].k);
+  if (ncat > 0 && S.cat >= 0 && S.cat < ncat && (cats[S.cat].opts == playS || cats[S.cat].opts == autoS) && S.idx >= 0 &&
+      S.idx < cats[S.cat].n)
+    snprintf(held, sizeof held, "%s", cats[S.cat].opts[S.idx].k);
   rank_refresh();
 #if defined(__ANDROID__)
   playS[n++] = playBase[19]; /* the player: this app's or another app's */
@@ -1442,14 +1528,16 @@ static void play_layout(void) {
         autoS[na++] = autoBase[AB_NOLANG];
       autoS[na++] = autoBase[AB_ORDER];
     }
+    if (prioN > 1)
+      autoS[na++] = autoBase[AB_ADDONS];
   }
   for (int i = 0; i < ncat; i++) {
     int *cnt = cats[i].opts == playS ? &n : cats[i].opts == prefS ? &np : cats[i].opts == autoS ? &na : NULL;
     if (cnt) {
       cats[i].n = *cnt;
-      if (S.cat == i && cats[i].opts == playS && *held)
+      if (S.cat == i && *held)
         for (int j = 0; j < *cnt; j++)
-          if (!strcmp(playS[j].k, held)) {
+          if (!strcmp(cats[i].opts[j].k, held)) {
             S.idx = j;
             break;
           }
@@ -1644,6 +1732,8 @@ static void build(void) {
   set_s(&autoBase[AB_ORDER], "autoBestOrder", "Advanced ranking", "Choose what matters most, in order", ORDC_OPTS, 1,
         ORD_DEFAULT);
   autoBase[AB_ORDER].sub = 1;
+  set_s(&autoBase[AB_ADDONS], "autoAddonOrder", "Addon priority", ADDONS_LATER_DS, ORDC_OPTS, 1, "");
+  autoBase[AB_ADDONS].sub = 1;
   rankSig[0] = 0;
   set_s(&playBase[7], "dv7Convert", "Dolby Vision for Blu-ray copies",
         FORM_SAYS("Their picture is converted on this TV so it shows in Dolby Vision, not HDR10",
@@ -1860,6 +1950,8 @@ static const char *cur_val(const Setting *o) {
   }
   if (!strcmp(o->k, "__bestLang"))
     return rank_by_lang() ? "true" : "false";
+  if (!strcmp(o->k, "autoAddonOrder"))
+    return ""; /* (its words are val_text's, made again with prioGen; the stored list is long to compare every frame) */
   if (!strcmp(o->k, "autoBest"))
     return best_switch_on() ? "true" : "false"; /* (what Play uses: unset or "" is the platform's default) */
   if (!strcmp(o->k, "posterShine") && motion_reduced())
@@ -1889,6 +1981,25 @@ static const char *val_text(const Setting *o, char *buf, size_t cap) {
     int d[6];
     ord_parse(store_get("autoBestOrder", ORD_DEFAULT), d);
     snprintf(buf, cap, "%s, %s, %s\xe2\x80\xa6", T(ORDC[d[0]].sh), T(ORDC[d[1]].sh), T(ORDC[d[2]].sh));
+    return buf;
+  }
+  if (!strcmp(o->k, "autoAddonOrder")) { /* the first ones, as many as fit beside the row's words */
+    char b[400], t[404];
+    size_t n = 0;
+    buf[0] = 0;
+    for (int i = 0; i < prioN && i < 3; i++) {
+      n += (size_t)snprintf(b + n, sizeof b - n, "%s%s", i ? ", " : "", prioAds[i].name);
+      snprintf(t, sizeof t, "%s%s", b, i + 1 < prioN ? "\xe2\x80\xa6" : "");
+      if (i && (strlen(t) >= cap || text_width(t, 26, 600, 0) > 400))
+        break;
+      snprintf(buf, cap, "%s", t);
+    }
+    for (n = strlen(prioAds[0].name); n > 1 && text_width(buf, 26, 600, 0) > 400;) { /* one long name: cut */
+      do
+        n--;
+      while ((prioAds[0].name[n] & 0xC0) == 0x80);
+      snprintf(buf, cap, "%.*s\xe2\x80\xa6", (int)n, prioAds[0].name);
+    }
     return buf;
   }
   const char *cur = cur_val(o);
@@ -2415,14 +2526,16 @@ static int keep_ds(const Setting *o) {
   return (o >= supS && o < supS + sizeof supS / sizeof *supS) || (o > homeS && o < homeS + nhome) ||
          !strcmp(o->k, "autoBest") || !strcmp(o->k, "autoBestMode") || !strcmp(o->k, "autoBestWait") ||
          !strcmp(o->k, "__bestLang") ||
-         !strcmp(o->k, "autoBestOrder") || !strcmp(o->k, "prefRes") || !strcmp(o->k, "prefQuality") ||
-         !strcmp(o->k, "prefStreamType") || !strcmp(o->k, "bgPreview") || !strcmp(o->k, "__tmdbKey") ||
+         !strcmp(o->k, "autoBestOrder") || !strcmp(o->k, "autoAddonOrder") || !strcmp(o->k, "prefRes") ||
+         !strcmp(o->k, "prefQuality") || !strcmp(o->k, "prefStreamType") || !strcmp(o->k, "bgPreview") || !strcmp(o->k, "__tmdbKey") ||
          !strncmp(o->k, "__tmdb", 6);
 } /* (bgPreview: its warning about rate limits has to be read; the TMDB key: how to add it) */
 static int ds_lines(const Setting *o) {
   if (!o->ds[0] || !keep_ds(o))
     return 0;
-  int n = text_wrap_count(o->raw ? o->ds : T(o->ds), CLW - 48 - right_w(o, 0), 3, DS_PX, 400, 0);
+  /* the width draw_row has for them, at its narrowest: with the focus's arrow, and set in */
+  float w = CLW - 48 - right_w(o, 1) - (o->sub ? SUBIN : 0);
+  int n = text_wrap_count(o->raw ? o->ds : T(o->ds), w, 3, DS_PX, 400, 0);
   return n < 1 ? 1 : n;
 }
 static unsigned hash_s(const char *s, unsigned h) {
@@ -2564,7 +2677,6 @@ static void layout(void) {
 }
 
 /* ---- the highlight ---- */
-#define SUBIN 52.0f /* a sub-setting: set in under the one it belongs to */
 static float hlIn; /* the inset of the row the highlight goes to (set before hl_to) */
 static uint32_t hl_col(const Hl *p) {
   return p->ct.on ? col_mix(p->from, p->to, ease_apply(EASE_CSS_EASE, timer_x(&p->ct))) : p->to;
@@ -3214,9 +3326,9 @@ static void open_pick(void) {
     set_s(&tvPicker, "__tvPicker", "", "", NULL, 0, "");
     tv_page(TV_GROUP_MENU);
   }
-  ordMode = !strcmp(o->k, "autoBestOrder");
-  if (ordMode)
-    ord_open();
+  ordMode = ORD_NONE;
+  if (!strcmp(o->k, "autoBestOrder") || !strcmp(o->k, "autoAddonOrder"))
+    ord_open(!strcmp(o->k, "autoAddonOrder") ? ORD_ADDONS : ORD_CRITERIA);
   languagePicker.nopts = 0;
   languageAll = 0;
   languageQuery[0] = 0;
@@ -3426,7 +3538,8 @@ static int key(int k) {
   } else if (k == K_BACK) {
     S.zone = 0;
     return 1;
-  } else if ((k == K_LEFT || k == K_RIGHT) && op && (!strcmp(op->k, "autoBestOrder") || !strcmp(op->k, "prefQuality"))) {
+  } else if ((k == K_LEFT || k == K_RIGHT) && op &&
+             (!strcmp(op->k, "autoBestOrder") || !strcmp(op->k, "autoAddonOrder") || !strcmp(op->k, "prefQuality"))) {
     if (k == K_RIGHT)
       open_pick();
     else
@@ -3704,8 +3817,8 @@ static void tick(float dt) {
     *tvList = 0;
   if (*tvList && S.zone == 2 && tvGeneration != iptv_position_revision())
     tv_page(TV_GROUP_MENU);
-  if (ordMode && (S.idx >= cats[S.cat].n || strcmp(cats[S.cat].opts[S.idx].k, "autoBestOrder"))) {
-    ord_drop(); /* its row went (the ranking is no longer Custom): save a lifted row, close */
+  if (ordMode && (ord_stale() || S.idx >= cats[S.cat].n || strcmp(cats[S.cat].opts[S.idx].k, ord_key_of(ordMode)))) {
+    ord_drop(); /* its row went (the ranking is no longer Custom) or its addons changed: save a lifted row, close */
     ordMode = 0;
     if (S.zone == 2)
       close_pick();
@@ -4513,6 +4626,15 @@ static void ph_row(int j, int b) {
   if (S.zone == 2)
     scroller_set(&phS[2], 0);
 }
+/* a phone's list of an order follows the row its arrows move (52 a row, under the hint) */
+static void ord_follow(void) {
+  if (!form_touch())
+    return;
+  Scroller *sc = &phS[2];
+  float view = phone_bottom() - phone_content_top() - PH_TOPBAR, y = 60 + S.pick * 52.0f;
+  if (y < sc->off || y + 104 > sc->off + view)
+    scroller_to(sc, fmaxf(0, y < sc->off ? y - 52 : y + 104 - view));
+}
 static void ph_pick(int j, int b) {
   (void)b;
   if (S.zone != 2)
@@ -4675,7 +4797,7 @@ static void draw_phone(void) {
       if (ordMode && on) { /* lifted: the arrows move it */
         gfx_rrect(X0 - 8, y, W + 16, h, 10, WHITE_A(30));
         icon_draw("k_up", X0 + W - 80, y + h / 2 - 12, 24, j > 0 ? SET_CURRENT : WHITE_A(70));
-        icon_draw("k_down", X0 + W - 36, y + h / 2 - 12, 24, j < 5 ? SET_CURRENT : WHITE_A(70));
+        icon_draw("k_down", X0 + W - 36, y + h / 2 - 12, 24, j < ordN - 1 ? SET_CURRENT : WHITE_A(70));
         hit_act(X0 + W - 92, y, 48, h, ord_arrow, -1, 0);
         hit_act(X0 + W - 48, y, 56, h, ord_arrow, 1, 0);
       } else if (on)
@@ -4939,7 +5061,7 @@ static void draw(void) {
         uint32_t ac = f ? SET_FOCUS_TEXT : SET_CURRENT;
         float ax = rtl ? clx + 24 : clx + CLW - 24 - 84;
         icon_draw("k_up", ax + nx, y + 20 + ny, 28, j > 0 ? ac : col_alpha(ac, 0.3f));
-        icon_draw("k_down", ax + 44 + nx, y + 20 + ny, 28, j < 5 ? ac : col_alpha(ac, 0.3f));
+        icon_draw("k_down", ax + 44 + nx, y + 20 + ny, 28, j < ordN - 1 ? ac : col_alpha(ac, 0.3f));
         hit_act(ax - 8, y, 52, 68, ord_arrow, -1, 0);
         hit_act(ax + 36, y, 52, 68, ord_arrow, 1, 0);
       } else if (on)

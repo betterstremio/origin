@@ -84,6 +84,14 @@ static int serves(const cJSON *ad, const char *resource, const char *type, const
   }
   return 0;
 }
+int addon_declares(const cJSON *ad, const char *resource) {
+  const cJSON *r;
+  if (ad && sb_addon_on(ad))
+    cJSON_ArrayForEach(r, js_arr(js_obj(ad, "manifest"), "resources"))
+      if (!strcmp(cJSON_IsString(r) ? r->valuestring : js_str(r, "name", ""), resource))
+        return 1;
+  return 0;
+}
 int addon_serves(const cJSON *ad, const char *resource, const char *type, const char *id) {
   return serves(ad, resource, type, id, NULL);
 }
