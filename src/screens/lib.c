@@ -26,7 +26,7 @@
 #define NF 7
 #define NB (NF + 1) /* the categories, then the sort */
 #define COLS 5
-#define MAXSHOW 200
+#define REM_MAX 200 /* the most titles the grid looks through to find the one just taken out (its fade) */
 #define LW 300.0f /* the posters */
 #define LSTEP 352.0f
 #define GRID_X 62.0f
@@ -42,6 +42,8 @@ static const char *S_LB[4] = { "Recently added", "Recently watched", "A\xe2\x80\
 typedef struct {
   Item it;
   int year, cw, done, caught; /* caught: a series still going, every aired episode seen (with Continue) */
+  int going, hist; /* going: In progress (part played, caught up, or a series begun and not seen to its end); hist:
+                      played but never saved, shown only under In progress and Watched */
   double added, seen;
   float pct, left;
   char poster[512];
@@ -127,6 +129,11 @@ static double iso_ms(const cJSON *v) {
   }
   return 0;
 }
+/* a resume point that is not at the very end (Continue Watching's rule; the length may be unknown) */
+static int playing(const cJSON *st) {
+  double to = js_num(st, "timeOffset", 0), d = js_num(st, "duration", 0);
+  return to > 0 && !(d > 0 && to > d * 0.96);
+}
 static void load(void) {
   free(L.all);
   L.all = NULL;
@@ -140,11 +147,18 @@ static void load(void) {
   L.all = calloc(cap, sizeof *L.all);
   const cJSON *x;
   cJSON_ArrayForEach(x, lib) {
-    if (js_bool(x, "removed", 0) || !js_str(x, "name", "")[0])
+    if (!js_str(x, "name", "")[0])
+      continue;
+    const cJSON *st = js_obj(x, "state");
+    const char *ty = js_str(x, "type", "");
+    int movie = !strcmp(ty, "movie"), begun = !strcmp(ty, "series") && lib_seen(x), hist = js_bool(x, "removed", 0);
+    /* a title played but never saved is kept removed + temp (Continue Watching reads those): it counts as watched or in
+       progress here too. One taken out of the list (removed, not temp) stays out */
+    if (hist && (!js_bool(x, "temp", 0) || !(movie || begun) || !(begun || playing(st) || lib_movie_watched(x))))
       continue;
     LibIt *o = &L.all[L.nall++];
+    memset(o, 0, sizeof *o);
     Item *it = &o->it;
-    const cJSON *st = js_obj(x, "state");
     snprintf(it->id, sizeof it->id, "%s", js_str(x, "_id", ""));
     const char *type = js_str(x, "type", "");
     snprintf(it->type, sizeof it->type, "%s", !strcmp(type, "tv") || !strcmp(type, "series") ? type : "movie");
@@ -161,22 +175,35 @@ static void load(void) {
     if (!o->added)
       o->added = iso_ms(cJSON_GetObjectItemCaseSensitive(x, "_mtime"));
     o->seen = iso_ms(cJSON_GetObjectItemCaseSensitive(st, "lastWatched"));
+    /* the entry at hand (lib_get(it->id) when kept under its own id): looking each one up again walked the library
+       once per title */
+    const cJSON *l = x->string && !strcmp(x->string, it->id) ? x : lib_get(it->id);
     CwInfo ci;
-    o->cw = lib_cw_info(it, &ci);
+    o->cw = lib_cw_info_node(l, it, &ci);
     if (o->cw) {
       o->pct = ci.pct;
       o->left = ci.leftMin;
       it->progress = ci.pct;
       it->left = ci.leftMin;
     }
-    o->done = lib_item_watched(it); /* (a series whose list left memory keeps its last answer: lib_item_watched) */
-    o->caught = !o->done && lib_item_caught_up(it);
+    int caught = 0;
+    o->done = lib_node_watched(l, it, &caught); /* (a series whose list left memory keeps its last answer) */
+    o->caught = !o->done && caught;
+    /* a series between two episodes is in progress too (it was filed under Not watched) */
+    o->going = !o->done && (o->cw || o->caught || begun || (movie && playing(st)));
+    o->hist = hist;
+    if (hist && !o->done && !o->going) {
+      L.nall--; /* (a film played to its very end without being marked: as Continue Watching, not shown) */
+      continue;
+    }
     sb_poster_of(it, o->poster, sizeof o->poster);
   }
 }
 static int pass(const LibIt *o, int f) {
   if (f == CHANNELS || card_is_channel(&o->it))
     return f == CHANNELS && card_is_channel(&o->it);
+  if (o->hist && f != 3 && f != 4)
+    return 0; /* played, never saved: My List itself is what was saved */
   switch (f) {
   case 0:
     return 1;
@@ -185,11 +212,11 @@ static int pass(const LibIt *o, int f) {
   case 2:
     return !strcmp(o->it.type, "series");
   case 3:
-    return o->cw || o->caught;
+    return o->going;
   case 4:
     return o->done;
   default:
-    return !o->done && !o->cw && !o->caught;
+    return !o->done && !o->going;
   }
 }
 static int sort_key(void) {
@@ -230,7 +257,7 @@ static void render(void) {
     if (pass(&L.all[j], L.tab))
       tmp[m++] = j;
   qsort(tmp, m, sizeof *tmp, cmp);
-  L.n = m < MAXSHOW ? m : MAXSHOW;
+  L.n = m; /* (every one: the watch history can run past a few hundred; only the rows in view are drawn) */
   L.items = tmp;
   if (L.idx > L.n - 1)
     L.idx = L.n ? L.n - 1 : 0;
@@ -511,11 +538,21 @@ static int lib_meta_moved(void) {
   seen = sb_meta_version();
   minute = mn;
   at = app_now();
+  /* the library walked beside the list (load() took the titles in the library's order): none looked up by id, which
+     walked the library once per series */
+  const cJSON *lib = store_node("lib"), *x = cJSON_IsObject(lib) ? lib->child : NULL;
   for (int i = 0; i < L.nall; i++) {
     LibIt *o = &L.all[i];
+    while (x && strncmp(js_str(x, "_id", ""), o->it.id, sizeof o->it.id - 1))
+      x = x->next; /* (the entries load() left out) */
+    if (!x)
+      return 1; /* not where it was: the library moved under the list, which is read again */
+    const cJSON *l = x->string && !strcmp(x->string, o->it.id) ? x : lib_get(o->it.id);
+    x = x->next;
     if (strcmp(o->it.type, "series"))
-      continue; /* (a series whose list left memory answers as the badges do: lib_item_watched keeps its last state) */
-    int d = lib_item_watched(&o->it), c = !d && lib_item_caught_up(&o->it);
+      continue; /* (a series whose list left memory answers as the badges do: its last state is kept) */
+    int c = 0, d = lib_node_watched(l, &o->it, &c);
+    c = !d && c;
     if (d != o->done || c != o->caught)
       return 1;
   }
@@ -530,11 +567,13 @@ static void lib_series_warm(void) {
     double at;
   } tried[256]; /* the titles fetched lately (by id): each again after 10 minutes at the soonest */
   static int nt;
+  static int from; /* where the last look stopped: a long history is gone through in turn, not its start again */
   if (!L.built || app_now() - at < 2)
     return;
   at = app_now();
   int n = 0;
-  for (int i = 0; i < L.nall && n < 2; i++) {
+  for (int q = 0; q < L.nall && n < 2; q++) {
+    int i = (from + q) % L.nall;
     const Item *it = &L.all[i].it;
     if (strcmp(it->type, "series") || sb_meta_cached("series", it->id))
       continue;
@@ -549,6 +588,7 @@ static void lib_series_warm(void) {
     snprintf(tried[k].id, sizeof tried[k].id, "%s", it->id);
     tried[k].at = app_now();
     sb_meta_warm("series", it->id);
+    from = i + 1;
     n++;
   }
 }
@@ -559,7 +599,7 @@ static void tick(float dt) {
   if (L.built && L.ver != lib_version()) {
     L.ver = lib_version();
     int nw = L.n;
-    LibIt *was = nw ? malloc(sizeof(LibIt) * (size_t)nw) : NULL;
+    LibIt *was = nw && nw <= REM_MAX ? malloc(sizeof(LibIt) * (size_t)nw) : NULL;
     if (was)
       for (int i = 0; i < nw; i++)
         was[i] = *at(i); /* the grid as it was, to find one taken out */

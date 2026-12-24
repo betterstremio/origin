@@ -180,6 +180,7 @@ typedef struct {
   double remAt;
   /* the cinematic Home: its billboard (the Top picks in feat[]), the button in focus on it, its picture crossfading */
   int bill, cine, billBtn;
+  int recsFeat; /* feat[] holds a For You page's billboard (else the Cinemeta spotlight's titles) */
   unsigned recsVer;
   double tabReadyAt;
   int fy; /* Shows / Movies built from their For You page (else Cinemeta rows) */
@@ -736,7 +737,9 @@ static void col_rows(Board *b, const ColFolder *f) {
   if (!nx)
     col_search(b);
 }
-/* Home's head: What to watch next (its whole first page kept, so its paging leaves no gap) */
+static void col_disc_rows(Board *b);
+/* Home's head: What to watch next (its whole first page kept, so its paging leaves no gap), then the collections when
+   Settings > Home rows asks for them */
 static void pinned_rows(Board *b) {
   {
     CatalogDef x[4];
@@ -750,6 +753,8 @@ static void pinned_rows(Board *b) {
       sb_catalog_url(x[i].url, x[i].type, 60, on_catalog, tok(b, (int)(r - b->rows)));
     }
   }
+  if (!strcmp(store_get("homeCollections", "false"), "true"))
+    col_disc_rows(b);
 }
 /* Discover's head, under its spotlight: the collections, the pinned first */
 static void live_favourites(Board *b) {
@@ -897,18 +902,16 @@ static void watch_again_row(Board *b, int noAnime, int slot) {
 static void kind_recs_rows(Board *b, int pg) {
   int first = b->n;
   recs_page_rows(b, pg);
-  if (b->n <= first)
-    return;
-  int before = b->n;
+  int before = b->n, any = before > first; /* (none left, every pick seen: the library rows all the same) */
   int anime = app_anime_on();
   my_list_row(b, pg == RECS_PG_SHOWS, anime);
-  if (b->n > before) { /* the new row sits last: it steps in front of the page's last row */
+  if (b->n > before && any) { /* the new row sits last: it steps in front of the page's last row */
     Row t = b->rows[b->n - 1];
     b->rows[b->n - 1] = b->rows[b->n - 2];
     b->rows[b->n - 2] = t;
   }
   if (pg == RECS_PG_MOVIES) {
-    int slot = b->n > before ? before - 1 : before;
+    int slot = b->n > before && any ? before - 1 : before;
     watch_again_row(b, anime, slot < 11 ? slot : 11);
   }
 }
@@ -1068,14 +1071,20 @@ static void rows_window(Board *b) {
     }
   }
 }
+static void feat_fill(Board *b);
 /* the billboard's titles: the Top picks (none: no billboard, Home as before) */
 static void bill_fill(Board *b, int first, int pg) {
   ItemList l;
   int n = recs_billboard_k(pg, &l);
   if (pg && n <= 0) { /* a tab's page with no billboard: the Cinemeta spotlight stays */
     itemlist_clear(&l);
+    if (b->recsFeat && b->nfeat) { /* its picks were up and are all seen now: the spotlight's titles instead */
+      b->nfeat = b->featIdx = b->bill = b->featLoad = b->recsFeat = 0;
+      feat_fill(b);
+    }
     return;
   }
+  b->recsFeat = n > 0;
   b->nfeat = 0;
   for (int i = 0; i < n && b->nfeat < NFEAT; i++)
     b->feat[b->nfeat++] = l.items[i];
@@ -1467,6 +1476,7 @@ static void feat_done(Board *b) {
     b->featLoad = 0;
     return;
   }
+  b->recsFeat = 0;
   if (b->cine) {
     b->bill = 1;
     if (b->rowIdx == 0 && !(b->n && b->rows[0].col)) {
@@ -2595,7 +2605,10 @@ void board_col_tick(void) {
   free(t);
   colGen++;
   boards[1].built = boards[B_CATALOGUE].built = 0;
-  if (SCR == SCR_DISC)
+  int home = !strcmp(store_get("homeCollections", "false"), "true");
+  if (home)
+    boards[0].built = 0; /* (the collections are rows of Home too) */
+  if (SCR == SCR_DISC || (home && SCR == SCR_HOME))
     board_rebuild();
 }
 static int board_key(Board *b, int k);
@@ -4216,7 +4229,7 @@ static void row_draw(Board *b, Row *r, int ri, float y, int near, float rowA) {
     if (sd > 0)
       gfx_opacity_pop();
     if (hp > 0)
-      hold_trace_draw(x, cy, cw, ch, CARD_R, ease_apply(EASE_IN_OUT, hp));
+      hold_trace_draw(ox, cy, ow, ch, CARD_R, ease_apply(EASE_IN_OUT, hp)); /* around the box as it is open */
     if (card_is_channel(&r->items.items[r->col]))
       lift_ring(lk, ox, cy, ow, ch, CARD_R); /* a channel's tile does not open: its focus is the lift and the ring */
     lift_end(lk, ox, cy, ow, ch, CARD_R);
@@ -4827,6 +4840,22 @@ void board_ph_enter(int kind) {
   }
   if (b->kind == 1)
     feat_fill(b);
+}
+/* a phone page pulled down to refresh: its rows are asked again, as Try again does (a row that failed, an addon that
+   answers now, a network that came back) */
+void board_ph_refresh(int kind) {
+  Board *b = phb(kind);
+  net_link_reset();
+  b->retryAt = app_now();
+  b->built = 0;
+  board_ph_enter(kind);
+}
+int board_ph_loading(int kind) {
+  Board *b = phb(kind);
+  for (int i = 0; i < b->n; i++)
+    if (b->rows[i].asked && !b->rows[i].resolved)
+      return 1;
+  return 0;
 }
 void board_ph_tick(int kind, int r0, int r1, float dt) {
   Board *b = phb(kind);

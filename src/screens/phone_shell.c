@@ -7,11 +7,13 @@
 #include "core/i18n.h"
 #include "core/hit.h"
 #include "core/stremio.h"
+#include "core/update.h"
 #include "ui/gfx.h"
 #include "ui/text.h"
 #include "ui/icon.h"
 #include "ui/img.h"
 #include "ui/widgets.h"
+#include <math.h>
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
@@ -208,6 +210,7 @@ static void dock_draw(void) {
     gfx_rrect(ix, y + 6, w, 44, 22, pr ? WHITE_A(30) : dock_current(it->id) ? WHITE_A(46) : RGBA(0, 0, 0, 0));
     if (it->id == DOCK_PROFILE) {
       app_profile_pic(ix + 4, y + 10, 36, 18);
+      phone_update_dot(ix + 36, y + 13);
     } else if (it->icon) {
       icon_draw(it->icon, ix + w / 2 - 12, y + 16, 24, pr ? WHITE_A(30) : dock_current(it->id) ? WHITE_A(255) : WHITE_A(204));
     } else {
@@ -263,6 +266,21 @@ static void pic_note(int shown, int waiting) {
   }
   picShown += shown;
   picWaiting += waiting;
+}
+void phone_pull_draw(float cy, float t, int busy) {
+  float cx = SB_W / 2, a = t < 0 ? 0 : t > 1 ? 1 : t;
+  if (a <= 0)
+    return;
+  gfx_shadow(cx - 18, cy - 18, 36, 36, 18, 10, BLACK_A((int)(110 * a)));
+  gfx_circle(cx, cy, 18, col_alpha(PH_SURF, a));
+  int head = busy ? (int)(app_now() * 12) % 8 : -1;
+  for (int i = 0; i < 8; i++) {
+    float ang = (i - 2) * 0.7853982f; /* (from the top, clockwise) */
+    float lit = busy ? 1 - ((head - i + 8) % 8) / 8.0f : i < (int)(a * 8 + 0.5f) ? 1 : 0.2f;
+    gfx_circle(cx + 9 * cosf(ang), cy + 9 * sinf(ang), 2.2f, col_alpha(PH_TXT, a * (0.15f + 0.85f * lit)));
+  }
+  if (busy)
+    touch_note_moving(); /* (frames for the dots to turn) */
 }
 void phone_pending(void) {
   pic_note(0, 1);
@@ -345,6 +363,12 @@ void phone_wide(const Item *it, float x, float y, float w, float h) {
     gfx_rrect(x + 10, y + h - 9, (w - 20) * (p > 1 ? 1 : p), 3, 1.5f, WHITE_A(235));
   }
   cw_marks(it, x, y, w, h, 0);
+}
+void phone_update_dot(float cx, float cy) {
+  if (!update_avail())
+    return;
+  gfx_circle(cx, cy, 6, RGB(18, 18, 20));
+  gfx_circle(cx, cy, 4.5f, ACC | 0xff000000u);
 }
 float phone_button(const char *label, const char *icon, float x, float y, float w, float h, int primary, HitFn act,
                    int a, int b) {

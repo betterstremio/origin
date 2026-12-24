@@ -1,6 +1,8 @@
 {
 "DTS sound": "DTS sesi",
-"Auto converts DTS when this TV can’t play it. Convert always tries, and plays the original sound if that fails. Off leaves DTS to the TV (TrueHD is still converted)": "Otomatik, bu TV oynatamadığında DTS'yi dönüştürür. Dönüştür her zaman dener, olmazsa orijinal sesi oynatır. Kapalı, DTS'yi TV'ye bırakır (TrueHD yine dönüştürülür)",
+"Auto converts DTS when this TV can’t play it. Convert always tries, and plays the original sound if that fails. Off leaves DTS to the TV": "Otomatik, bu TV oynatamadığında DTS'yi dönüştürür. Dönüştür her zaman dener, olmazsa orijinal sesi oynatır. Kapalı, DTS'yi TV'ye bırakır",
+"TrueHD sound": "TrueHD sesi",
+"Convert plays TrueHD as Dolby Digital 5.1. Off leaves TrueHD to the TV, for one that decodes it or passes it to a receiver": "Dönüştür, TrueHD'yi Dolby Digital 5.1 olarak oynatır. Kapalı, TrueHD'yi TV'ye bırakır; TV onu çözüyorsa veya bir alıcıya aktarıyorsa",
 "Convert": "Dönüştür",
 "Default audio language, DTS, interface sounds": "Varsayılan ses dili, DTS, arayüz sesleri",
 "Playing the sound as it is: it may be silent on this TV": "Ses olduğu gibi oynatılıyor: bu TV'de sessiz olabilir",
