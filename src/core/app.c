@@ -2738,6 +2738,7 @@ static void amb_bake(void);
 static SDL_atomic_t awayState, awayLeave;
 static SDL_atomic_t awayInputLeave;
 static int awayHandled;
+static int awaySound; /* away with the film going on: a desktop window, or Play in the background */
 
 int app_away(void) {
   return SDL_AtomicGet(&awayState) != 0;
@@ -2760,6 +2761,10 @@ int app_away_take_input_leave(void) {
   return SDL_AtomicCAS(&awayInputLeave, 1, 0);
 }
 
+int app_away_sound(void) {
+  return awaySound && app_away();
+}
+
 int app_away_take_leave(void) {
   return SDL_AtomicCAS(&awayLeave, 1, 0);
 }
@@ -2770,6 +2775,10 @@ void app_away_tick(void) {
 #if SB_WINDOWED
     int stream = 0; /* a desktop window minimised or hidden: the film plays on and is heard, as in a desktop player */
     player_away_save(1); /* (its place is on the disk before the flush below, in case the app is ended while away) */
+    awaySound = 1;
+#elif SB_BG_AUDIO
+    awaySound = player_away_sound(); /* Play in the background: the film goes on as sound, else it pauses */
+    int stream = awaySound ? 0 : player_away();
 #else
     int stream = player_away();
 #endif
@@ -2789,14 +2798,24 @@ void app_away_tick(void) {
                             : "not playing");
   }
   if (app_away()) {
-#if SB_WINDOWED
-    player_away_save(0);
-#endif
+    if (awaySound) {
+      NOW = SDL_GetTicks() / 1000.0; /* (app_tick does not run while away: the saves every 10 s are timed by this) */
+      player_away_save(0);
+    }
     return;
   }
   if (awayHandled) {
     awayHandled = 0;
     sound_quiet(player_open());
+#if SB_BG_AUDIO
+    if (awaySound) {
+      awaySound = 0;
+      video_sound_only(0);
+      fprintf(stderr, "[life] back: the film played on as sound; its picture again\n");
+      return;
+    }
+#endif
+    awaySound = 0;
 #if SB_WINDOWED
     fprintf(stderr, "[life] back: one redraw on return\n");
 #else

@@ -428,7 +428,24 @@ static int buffer_mib(void) {
 #endif
   return mib;
 }
+#if SB_BG_AUDIO
+/* Play in the background: the video track is let go while the app is in the back, so mpv decodes the sound alone,
+   nothing waits for frames the app no longer draws, and VideoToolbox, which the system stops for an app in the back, is
+   not asked. On return mpv takes the track again and shows the picture where the sound has got to. ("vid" is an option:
+   it is set back before another file loads) */
+static int soundOnly;
+void video_sound_only(int on) {
+  if (!H || !on == !soundOnly)
+    return;
+  soundOnly = on;
+  set_str("vid", on ? "no" : "auto");
+  fprintf(stderr, "[video] %s\n", on ? "sound only, the app is in the back" : "the picture again");
+}
+#endif
 static void start_load(const char *u, double at) {
+#if SB_BG_AUDIO
+  video_sound_only(0);
+#endif
   reset_state();
   S.active = 1;
   S.st = VID_LOADING;

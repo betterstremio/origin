@@ -702,6 +702,21 @@ int player_away(void) {
   }
   return 0;
 }
+#if SB_BG_AUDIO
+/* the app gone to the back (the screen locked, Home, another app) with Settings > Playback > Play in the background
+   on: a film that plays goes on as sound alone, its place saved now and every 10 s (player_away_save); 0 when it is
+   off, nothing plays, or a trailer is up, and player_away pauses as before */
+int player_away_sound(void) {
+  if (!P.open || P.closing || P.isTrailer || strcmp(store_get("bgAudio", "false"), "true"))
+    return 0;
+  VidState s = video_state();
+  if (s != VID_PLAYING && s != VID_BUFFERING)
+    return 0;
+  save_progress(1);
+  video_sound_only(1);
+  return 1;
+}
+#endif
 /* a desktop window gone away with the film playing on (core/app.c): the place is saved when it leaves, and every 10 s
    while it stays away, since the player does not tick then */
 void player_away_save(int leaving) {

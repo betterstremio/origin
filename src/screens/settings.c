@@ -430,7 +430,7 @@ static Setting prefBase[PB_N], prefS[PB_N], autoBase[AB_N], autoS[AB_N];
 #define MAXROWS MAX_ADDON_ROWS
 /* one array per line: a change to one array's size touches only its own line, so pull requests that each add a row to a
    different category do not conflict here */
-static Setting playBase[18], playS[18];
+static Setting playBase[19], playS[19];
 static Setting subsS[16];
 static Setting audS[5];
 static Setting lookS[8];
@@ -1274,6 +1274,10 @@ static void play_layout(void) {
     if (i == 2)
       playS[n++] = playBase[9]; /* buffer ahead: a desktop's player (the TVs' players keep their own) */
 #endif
+#if SB_BG_AUDIO
+    if (i == 2)
+      playS[n++] = playBase[18]; /* the sound on with the app away: a phone's (UIBackgroundModes audio) */
+#endif
   }
   if (on)
     playS[n++] = playBase[6];
@@ -1464,6 +1468,8 @@ static void build(void) {
         "The TV switches to the film's refresh rate; the screen goes black for a moment", OO, 2, "false");
   set_s(&playBase[13], "holdToBoost", "Hold Play/Pause for 2x",
         "Hold while playing; release to restore the previous speed", OO, 2, "false");
+  set_s(&playBase[18], "bgAudio", "Play in the background",
+        "The film's sound goes on when the screen locks or you leave the app", OO, 2, "false");
   set_s(&playBase[3], "bgTrailer", "Background trailers", "A trailer plays in the focused card after a few seconds", OO,
         2, bgt_default_on());
   set_s(&autoBase[AB_ON], "autoBest", "Play automatically", "", OO, 2, SB_BEST_ON_BY_DEFAULT ? "true" : "false");
