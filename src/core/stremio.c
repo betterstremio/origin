@@ -1872,8 +1872,62 @@ static cJSON *lib_arr(void) {
 cJSON *lib_all(void) {
   return lib_arr();
 }
+/* lib_get by id from a hash index: it is asked for every card in every frame, and the library's own look-up walks
+   every title. Built again at the first ask after the store moves (a whole new library, an item swapped by a sync:
+   store_set_node), libVer moves, or a title is added or swapped here without either (libIxGen). Another module
+   that adds or swaps a title must move one of those before the next ask, or, while it swaps several before telling
+   the store (nuvio.c's apply slice), look them up in the library object itself. Main thread only, like the walk */
+static struct {
+  const cJSON **at;
+  unsigned cap, ser, lv, gen;
+  const cJSON *lib;
+} LIx;
+static unsigned libIxGen;
+static unsigned lib_ix_hash(const char *s) {
+  unsigned h = 2166136261u;
+  for (; *s; s++)
+    h = (h ^ (unsigned char)*s) * 16777619u;
+  return h;
+}
+static int lib_ix_build(const cJSON *lib) {
+  unsigned n = (unsigned)cJSON_GetArraySize(lib), cap = 64;
+  while (cap < n * 2)
+    cap <<= 1;
+  if (cap != LIx.cap) {
+    free(LIx.at);
+    LIx.at = malloc(cap * sizeof *LIx.at);
+    LIx.cap = LIx.at ? cap : 0;
+  }
+  if (!LIx.at)
+    return 0; /* no memory: the library is walked, as before the index */
+  memset(LIx.at, 0, cap * sizeof *LIx.at);
+  const cJSON *it;
+  cJSON_ArrayForEach(it, lib) {
+    if (!it->string)
+      continue;
+    unsigned i = lib_ix_hash(it->string) & (cap - 1);
+    while (LIx.at[i] && strcmp(LIx.at[i]->string, it->string))
+      i = (i + 1) & (cap - 1);
+    if (!LIx.at[i])
+      LIx.at[i] = it; /* (a name twice: the first, as the walk finds it) */
+  }
+  LIx.ser = store_serial();
+  LIx.lv = libVer;
+  LIx.gen = libIxGen;
+  LIx.lib = lib;
+  return 1;
+}
 cJSON *lib_get(const char *id) {
-  return cJSON_GetObjectItemCaseSensitive(lib_arr(), id);
+  cJSON *lib = lib_arr();
+  if (!lib || !id)
+    return cJSON_GetObjectItemCaseSensitive(lib, id);
+  if ((!LIx.at || LIx.lib != lib || LIx.ser != store_serial() || LIx.lv != libVer || LIx.gen != libIxGen) &&
+      !lib_ix_build(lib))
+    return cJSON_GetObjectItemCaseSensitive(lib, id);
+  for (unsigned i = lib_ix_hash(id) & (LIx.cap - 1); LIx.at[i]; i = (i + 1) & (LIx.cap - 1))
+    if (!strcmp(LIx.at[i]->string, id))
+      return (cJSON *)LIx.at[i];
+  return NULL;
 }
 int lib_has(const char *id) {
   cJSON *it = lib_get(id);
@@ -1973,6 +2027,7 @@ cJSON *lib_new_item(const Item *it) {
   cJSON_AddBoolToObject(s, "noNotif", 0);
   cJSON_AddItemToObject(o, "state", s);
   cJSON_AddItemToObject(lib_arr(), it->id, o);
+  libIxGen++;
   return o;
 }
 void lib_toggle(const Item *it) {
@@ -3117,6 +3172,7 @@ static void on_pull_get(int st, const unsigned char *b, size_t n, void *ud) {
       if (id) {
         cJSON_DeleteItemFromObjectCaseSensitive(lib_arr(), id);
         cJSON_AddItemToObject(lib_arr(), id, cJSON_Duplicate(it, 1));
+        libIxGen++;
         r->changed = 1;
       }
     }

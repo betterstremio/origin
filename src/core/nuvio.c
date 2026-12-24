@@ -1676,7 +1676,8 @@ static void job_tick(Job *j) {
   for (int k = 0; k < APPLY_SLICE && j->at < o->nChanged; k++, j->at++) {
     cJSON *it = o->changed[j->at];
     const char *id = js_str(it, "_id", "");
-    cJSON *live = lib_get(id);
+    cJSON *live = cJSON_GetObjectItemCaseSensitive(lib, id); /* (not lib_get: this loop swaps titles, and lib_get's
+                                                                  index is only built again after store_set_node) */
     if (live && nm_row_ms(cJSON_GetObjectItemCaseSensitive(live, "_mtime")) >= j->startMs - 1000)
       continue;
     cJSON_DetachItemViaPointer(j->snap, it);
