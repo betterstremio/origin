@@ -16,3 +16,5 @@ mkdir -p "$OUT"
 "$OUT/subpos_test"
 "${CC:-cc}" -std=c11 -Wall -Wextra ${SB_ASAN:+-g -fsanitize=address,undefined} -I"$ROOT/src" "$ROOT/tests/subs/subedge_test.c" -o "$OUT/subedge_test" -lm
 "$OUT/subedge_test"
+"${CC:-cc}" -std=c11 -Wall -Wextra ${SB_ASAN:+-g -fsanitize=address,undefined} -I"$ROOT/src" "$ROOT/tests/subs/retry_test.c" -o "$OUT/subretry_test"
+"$OUT/subretry_test"

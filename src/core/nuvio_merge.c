@@ -827,6 +827,27 @@ void nm_merge(const NmIn *in, NmOut *o) {
   map_free(&c.items);
   map_free(&c.chg);
 }
+int nm_rows_from_pages(char **bodies, const int *kind, int nb, cJSON *rows[3]) {
+  int whole = 1;
+  for (int k = 0; k < 3; k++)
+    if (!(rows[k] = cJSON_CreateArray()))
+      whole = 0;
+  for (int i = 0; i < nb; i++) {
+    cJSON *t = whole ? cJSON_Parse(bodies[i]) : NULL;
+    free(bodies[i]);
+    bodies[i] = NULL;
+    if (!cJSON_IsArray(t) || kind[i] < 0 || kind[i] > 2) {
+      cJSON_Delete(t);
+      whole = 0;
+      continue;
+    }
+    cJSON *e;
+    while ((e = t->child))
+      cJSON_AddItemToArray(rows[kind[i]], cJSON_DetachItemViaPointer(t, e));
+    cJSON_Delete(t);
+  }
+  return whole;
+}
 void nm_out_free(NmOut *o) {
   free(o->changed);
   free(o->pushLib);

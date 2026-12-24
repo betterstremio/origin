@@ -44,7 +44,12 @@ android {
     }
     buildFeatures { buildConfig = true }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
-    packaging { jniLibs { useLegacyPackaging = true } }   // extracted to nativeLibraryDir: the engine is opened by path
+    packaging { jniLibs {
+        useLegacyPackaging = true   // extracted to nativeLibraryDir: the engine is opened by path
+        // only the CPU types built here: the FFmpeg decoder brings x86 ones, and a universal APK with an x86 folder holding
+        // only that library would leave an x86 device without the app's own
+        excludes += (['arm64-v8a', 'armeabi-v7a', 'x86', 'x86_64'] - abis).collect { "lib/$it/**".toString() }
+    } }
     sourceSets { main { java.srcDirs += ['build/sdl-java'] } }
     lint { abortOnError = false; checkReleaseBuilds = false }
 }
@@ -58,6 +63,10 @@ dependencies {
     implementation "androidx.media3:media3-exoplayer-hls:$m3"
     implementation "androidx.media3:media3-exoplayer-dash:$m3"
     implementation "androidx.media3:media3-ui:$m3"
+    // Media3's FFmpeg audio decoder (AC-3, E-AC-3, DTS, TrueHD, AAC, FLAC, MP3, ALAC), as built by Jellyfin, GPL-3.0; its
+    // version must match m3 (1.5.0+1 for 1.5.0). It plays a sound no decoder of the device's takes, after them (SbVideo.Renderers):
+    // #373's MediaTek TV has no Dolby decoder an app can use, and passing Dolby to it as it is stops the clock
+    implementation 'org.jellyfin.media3:media3-ffmpeg-decoder:1.5.0+1'
     implementation 'androidx.annotation:annotation:1.9.1'
     implementation 'androidx.annotation:annotation-experimental:1.4.1'
 }

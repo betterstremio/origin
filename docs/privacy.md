@@ -54,7 +54,8 @@ other User-Agents, and a stream request can carry headers that the addon supplie
   OpenSubtitles the video's size and a hash of its first and last 64 KB, which it reads from the video's server.
   Subtitle addons can receive the id, the hash, the size and the file name. Addons can point to pictures, streams and
   subtitles on other servers, which Origin then contacts.
-- **Search.** What you type goes to IMDb's suggestions (`v3.sg.media-imdb.com`) and to your addons that search. When
+- **Search.** What you type goes to IMDb's suggestions (`v3.sg.media-imdb.com`) and to your addons that search, and,
+  when you have a TMDB key, to TMDB to find a movie collection of that name (a card for it). When
   Search opens, Origin sends IMDb a sample query and loads those addons' descriptions, so the first results come
   faster. If a Collection's sources return nothing, Origin can search your addons for the Collection's name.
 - **Pictures and details** for the titles on screen: TMDB (with your own key, or the one saved in your Nuvio profile;

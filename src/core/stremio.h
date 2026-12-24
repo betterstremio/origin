@@ -64,6 +64,12 @@ unsigned long long sb_addon_instance_key(const cJSON *addon); /* this installati
 /* ---- catalogs ---- */
 /* a catalog callback may get list NULL: there was no memory to make the answer. The request is over all the same, so a
    caller counts it as an empty, failed answer (list->total -1) and stops waiting */
+typedef struct {
+  char title[96], addon[96], key[24];
+} HomeRow;
+/* Settings > Home rows: the catalogues Home can show, in addon order (0 when the account's own Home settings rule). A
+   row's choice is the store value of its key: "hide", "top" (listed first), or none */
+int sb_home_rows(HomeRow *out, int max);
 int sb_pinned_defs(CatalogDef *out, int max); /* the catalogs that always head Home, when their addon is installed */
 int sb_home_defs(CatalogDef *out, int max); /* the first 8: every row is asked at once */
 int sb_home_defs_all(CatalogDef *out, int max); /* all of them, up to max: the rows are asked as the focus nears */
@@ -78,6 +84,14 @@ int sb_live_addons(const cJSON **out, int max);
 void sb_live_addon_id(const cJSON *ad, char *out, size_t cap);
 int sb_live_available(void);
 int sb_all_defs(CatalogDef *out, int max); /* every installed catalogue (the Catalogue tab) */
+/* a catalogue Settings offers as the source of Home's hero: its id (see sb_catalog_id), its name and its addon's */
+typedef struct {
+  char title[96], addon[96], id[16];
+} CatPick;
+#define SB_PICK_MAX 64
+void sb_catalog_id(const CatalogDef *def, char *out, size_t cap); /* "c1a2b3c4d": a hash of where it is asked */
+int sb_catalog_picks(CatPick *out, int max); /* every installed catalogue a board can ask, in addon order */
+int sb_catalog_pick_def(const char *id, CatalogDef *def); /* 1 when that catalogue is still installed and on */
 int sb_kind_defs(CatalogDef *out, int max, const char *type,
                  int lowMem); /* "series" or "movie": Cinemeta by genre, 36 rows (20 lowMem) */
 /* cached copy first (cb with cached=1), then the fresh one if it differs; the list is malloc'd for the callback owner
@@ -145,6 +159,12 @@ typedef struct {
 int lib_cw_info(const Item *it, CwInfo *out);
 int lib_item_watched(const Item *it); /* the badge: a film seen, a series seen to the end of one that has ended */
 int lib_item_caught_up(const Item *it); /* a series still going (or not known to have ended), every aired episode seen */
+/* the same three for a title whose library entry is at hand (l: lib_get(it->id)), not looked up again */
+int lib_cw_info_node(const cJSON *l, const Item *it, CwInfo *out);
+int lib_node_watched(const cJSON *l, const Item *it, int *caught); /* lib_item_watched; *caught: lib_item_caught_up */
+/* seen: a film watched (lib_movie_watched, as its badge), a series begun (an episode watched or part of one played).
+   Saved to My List alone is not seen. For You and Similar leave these titles out */
+int lib_seen(const cJSON *lit);
 void sb_meta_warm(const char *type, const char *id); /* the title's metadata into memory, nothing called back */
 unsigned sb_meta_version(void); /* bumps when a title's metadata comes into (or leaves) memory */
 int sb_series_ended(const cJSON *meta); /* 1 ended, 0 still going, -1 can't tell */

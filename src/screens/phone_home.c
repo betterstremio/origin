@@ -29,12 +29,15 @@ typedef struct {
   unsigned gen;
   int r0, r1, entered;
   float lastX, lastY;
+  float headerOff, lastScroll;
   Item hero;
   Item heroPrev;
   int hasHero, noHero, heroIndex, heroN, heroPrevHas;
   Scroller heroSwipe;
   Tween heroA, heroCross;
   double heroNextAt;
+  int pullArmed; /* the finger has the page pulled past PH_PULL: letting go refreshes */
+  double refreshAt; /* the refresh asked then (0: none showing) */
 } Ph;
 /* one page each, every one keeping its own scroll and row positions: Home, a collection tile's page, Shows, Movies,
    the Catalogue, Anime (the board's kind: 0 Home, 2 a collection, 1 the tabs, which board.c picks by the type) */
@@ -319,7 +322,28 @@ static void tick(float dt) {
         hero_advance(p, 1);
     }
   }
+  /* pulled down past its top and let go: the rows are asked again and the library pulled (Continue Watching, My List
+     on Home); the badge turns while a row is still coming, 0.8 to 8 seconds */
+  if (p->page.drag)
+    p->pullArmed = p->page.off <= -PH_PULL;
+  else if (p->pullArmed) {
+    p->pullArmed = 0;
+    p->refreshAt = app_now();
+    board_ph_refresh(kind);
+    sb_sync_soon(1);
+  }
+  if (p->refreshAt > 0 && app_now() - p->refreshAt > 0.8 && (!board_ph_loading(kind) || app_now() - p->refreshAt > 8))
+    p->refreshAt = 0;
   scroller_tick(&p->page, dt);
+  /* Follow the scroll in either direction. Ignore the rubber band at both ends.
+     Keep the full layout height so moving the bar never moves the cards. */
+  float scroll = fmaxf(0, fminf(p->page.off, p->page.max));
+  float height = top_h(p) - phone_top_inset();
+  if (phone_is_tablet() || p->kind == 2 || app_motion_reduced())
+    p->headerOff = 0;
+  else
+    p->headerOff = fmaxf(0, fminf(fminf(height, scroll), p->headerOff + scroll - p->lastScroll));
+  p->lastScroll = scroll;
   for (int i = 0; i < MAXR; i++)
     scroller_tick(&p->rows[i], dt);
   scroller_tick(&p->heroSwipe, dt);
@@ -564,13 +588,14 @@ static void chips_draw(Ph *p, int onTab, float k) {
     return;
   hit_shield(0, ti + PH_TOPBAR, SB_W, PH_CHIPS);
   float cx = x0 - chipsS.off, c0 = cx, onX = -1, onW = 0;
-  touch_region(0, y, SB_W, 36, &chipsS, NULL);
-  gfx_clip_push(0, y - 2, SB_W, 40);
+  /* (a chip looks 36 high, its target is 44: the clip, which trims the targets, is the whole 48 band) */
+  touch_region(0, ti + PH_TOPBAR, SB_W, PH_CHIPS, &chipsS, NULL);
+  gfx_clip_push(0, ti + PH_TOPBAR, SB_W, PH_CHIPS);
   if (onTab) {
     int pr = touch_pressed(NULL, chips_close, 0, 0);
     gfx_circle(cx + 18, y + 18, 18, pr ? WHITE_A(70) : WHITE_A(46));
     icon_draw("ph_close", cx + 10, y + 10, 16, PH_TXT);
-    hit_act(cx, y, 36, 36, chips_close, 0, 0);
+    hit_act(cx - 4, y - 4, 36 + 8, PH_TOUCH, chips_close, 0, 0);
     cx += 36 + 8;
   }
   for (size_t i = 0; i < sizeof C / sizeof *C; i++) {
@@ -586,7 +611,7 @@ static void chips_draw(Ph *p, int onTab, float k) {
     gfx_rrect(cx, y, cw, 36, 18, on ? RGB(0xd9, 0xd9, 0xd9) : pr ? WHITE_A(70) : WHITE_A(46));
     text_draw(w, cx + cw / 2, y + 18 - text_line_height(PH_TX_BODY) / 2.0f, PH_TX_BODY, 600,
               on ? RGB(0x14, 0x14, 0x14) : PH_TXT, 0, 0, ALIGN_CENTER);
-    hit_act(cx, y, cw, 36, chip_act, C[i].t, 0);
+    hit_act(cx - 4, y - 4, cw + 8, PH_TOUCH, chip_act, C[i].t, 0);
     cx += cw + 8;
   }
   gfx_clip_pop();
@@ -620,7 +645,7 @@ static void search_live(int a, int b) {
   search_set_live_only(1);
   phone_go_tab(SCR_SEARCH);
 }
-static void topbar_draw(Ph *p) {
+static void topbar_contents(Ph *p) {
   if (phone_is_tablet() && p->kind != 2)
     return;
   float k = p->page.off / 120;
@@ -657,6 +682,7 @@ static void topbar_draw(Ph *p) {
   int pr = touch_pressed(NULL, open_settings, 0, 0);
   gfx_circle(bx + 18, ti + PH_TOPBAR / 2, 17, pr ? WHITE_A(60) : WHITE_A(26));
   icon_draw("nav_set", bx + 7, ti + PH_TOPBAR / 2 - 11, 22, PH_TXT);
+  phone_update_dot(bx + 31, ti + PH_TOPBAR / 2 - 12);
   hit_shield(0, ti, SB_W, PH_TOPBAR); /* (first: the button goes on top of it) */
   hit_act(bx - 6, ti, 48, PH_TOPBAR, open_settings, 0, 0);
   if (p->kind == 1 && board_is_live()) { /* Live TV: a search that looks among the channels only */
@@ -666,6 +692,21 @@ static void topbar_draw(Ph *p) {
     hit_act(bx - 52, ti, 46, PH_TOPBAR, search_live, 0, 0);
   }
   chips_draw(p, p->kind == 1, k);
+}
+static void topbar_draw(Ph *p) {
+  if (p->headerOff > 0) {
+    float inset = phone_top_inset(), visibleTop = top_h(p) - p->headerOff;
+    gfx_rect(0, 0, SB_W, inset, PAGE);
+    hit_shield(0, 0, SB_W, inset);
+    if (visibleTop > inset) {
+      gfx_clip_push(0, inset, SB_W, visibleTop - inset);
+      gfx_offset_push(0, -p->headerOff);
+      topbar_contents(p);
+      gfx_offset_pop();
+      gfx_clip_pop();
+    }
+  } else
+    topbar_contents(p);
 }
 static void touch_region_without_dock(float x, float y, float w, float h, Scroller *sx, Scroller *sy) {
   float dx, dy, dw, dh;
@@ -695,7 +736,9 @@ static void draw_page(void) {
     scroller_limits(&p->heroSwipe, -1, 1);
     touch_region_without_dock(0, -p->page.off, SB_W, tablet_hero_h(), &p->heroSwipe, &p->page);
   }
-  touch_region_without_dock(0, th, SB_W, bottom - th, NULL, &p->page); /* (the chips have their own region above it) */
+  float visibleTop = th - p->headerOff;
+  touch_region_without_dock(0, visibleTop, SB_W, bottom - visibleTop, NULL,
+                            &p->page); /* (the chips have their own region above it) */
   gfx_clip_push(0, 0, SB_W, bottom);
   float y0 = -p->page.off, y = y0;
   y += hero_draw(p, y);
@@ -743,6 +786,10 @@ static void draw_page(void) {
   scroller_limits(&p->page, 0, contentH - bottom);
   gfx_clip_pop();
   topbar_draw(p);
+  float pulled = p->page.drag ? -p->page.off / PH_PULL : 0;
+  if (p->refreshAt > 0 || pulled > 0.05f)
+    phone_pull_draw(th + 10 + 30 * (p->refreshAt > 0 || pulled > 1 ? 1 : pulled), p->refreshAt > 0 ? 1 : pulled,
+                    p->refreshAt > 0);
 }
 static int key(int k) {
   (void)k;
