@@ -360,7 +360,7 @@ public class MainActivity extends SDLActivity {
         i.setDataAndType(android.net.Uri.parse(url), "video/*");
         boolean other = false;
         for (android.content.pm.ResolveInfo r : a.getPackageManager().queryIntentActivities(i, 0))
-            if (r.activityInfo != null && !a.getPackageName().equals(r.activityInfo.packageName)) other = true;
+            if (r.activityInfo != null && r.priority >= 0 && !a.getPackageName().equals(r.activityInfo.packageName)) other = true;   // (below 0: Android TV's own "no app can do this")
         if (!other) return false;
         if (title != null && !title.isEmpty()) { i.putExtra("title", title); i.putExtra("forcename", title); }
         if (posMs > 0) { i.putExtra("position", posMs); i.putExtra("startfrom", posMs); }
@@ -376,9 +376,12 @@ public class MainActivity extends SDLActivity {
     @Override protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
         if (req != EXTERNAL_PLAY) return;
-        Bundle b = data != null ? data.getExtras() : null;
-        long pos = millis(b, "position", millis(b, "extra_position", -1)), dur = millis(b, "duration", millis(b, "extra_duration", -1));
-        Object end = extra(b, "end_by");
+        long pos = -1, dur = -1; Object end = null;
+        try {
+            Bundle b = data != null ? data.getExtras() : null;
+            pos = millis(b, "position", millis(b, "extra_position", -1)); dur = millis(b, "duration", millis(b, "extra_duration", -1));
+            end = extra(b, "end_by");
+        } catch (RuntimeException e) { Log.w(TAG, "external player's answer", e); }   // (an extra of a class only that app has)
         Log.i(TAG, "external player done (" + res + "): " + pos + " of " + dur + " ms, " + end);
         try { nativeExternalDone(pos, dur, "playback_completion".equals(end)); } catch (UnsatisfiedLinkError e) { /* the native library is not loaded */ }
     }
