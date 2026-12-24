@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#define NAME_MAX_ 120 /* the longest file name kept at the end of a local address */
 #define ABS_MAX 2000 /* an address longer than this stays as it is (its hex would not fit a request line we read) */
 #define TAG_HEX 16 /* the address's tag: 8 bytes of HMAC-SHA256, so the proxy fetches only what it wrote itself */
 
@@ -79,7 +80,7 @@ int hls_local(int port, unsigned id, const char *abs, char *out, size_t cap) {
   if (!tag[0])
     return 0;
   int k = snprintf(out, cap, "http://127.0.0.1:%d/u/%u/%s/", port, id, tag);
-  if (k < 0 || (size_t)k + n * 3 + 2 >= cap) /* (the hex, a slash, and the name: shorter than the address) */
+  if (k < 0 || (size_t)k + n * 2 + 1 + NAME_MAX_ + 1 > cap) /* (the hex, a slash, the name, the NUL) */
     return 0;
   static const char HX[] = "0123456789abcdef";
   for (size_t i = 0; i < n; i++) {
@@ -91,7 +92,7 @@ int hls_local(int port, unsigned id, const char *abs, char *out, size_t cap) {
   while (sl > abs && sl[-1] != '/')
     sl--;
   size_t nl = (size_t)(q - sl);
-  if (nl > 120 || sl <= strstr(abs, "://") + 3)
+  if (nl > NAME_MAX_ || sl <= strstr(abs, "://") + 3)
     nl = 0;
   out[k++] = '/';
   for (size_t i = 0; i < nl; i++) /* (a space or a quote in it would break the request line) */
@@ -175,7 +176,9 @@ static void put_addr(Buf *b, const char *rel, size_t n, const char *base, int po
 char *hls_rewrite(const char *body, size_t n, const char *base, int port, unsigned id, size_t *outLen) {
   Buf b = { 0 };
   put(&b, "", 0);
-  for (size_t i = 0; i < n;) {
+  /* a byte-order mark before #EXTM3U (hls_is_playlist takes one) is dropped: kept, the first line would read as an
+     address and the player would get a playlist that does not start with #EXTM3U */
+  for (size_t i = n >= 3 && !memcmp(body, "\xEF\xBB\xBF", 3) ? 3 : 0; i < n;) {
     size_t e = i;
     while (e < n && body[e] != '\n')
       e++;

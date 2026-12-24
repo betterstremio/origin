@@ -98,6 +98,24 @@ int main(void) {
     ok(!strncmp(o, "#EXTM3U\n#EXT-X-MEDIA:", 21), "tags kept");
     free(o);
   }
+  { /* a byte-order mark before #EXTM3U: dropped, and the first line stays the playlist's tag (not an address) */
+    const char *bom = "\xEF\xBB\xBF#EXTM3U\n#EXTINF:6,\nseg.ts\n";
+    o = hls_rewrite(bom, strlen(bom), b, 8080, 7, &n);
+    char want[300];
+    snprintf(want, sizeof want, "#EXTM3U\n#EXTINF:6,\n%s\n", local_of("https://cdn.test/live/ch1/seg.ts"));
+    ok(o && !strcmp(o, want) && hls_is_playlist(o, n), "a playlist with a byte-order mark");
+    free(o);
+  }
+  { /* an address of 2,000 characters (a long signed CDN address) is made local too, with its name */
+    char lng[2001];
+    int k = snprintf(lng, sizeof lng, "https://cdn.test/a/seg.ts?sig=");
+    memset(lng + k, 'x', sizeof lng - 1 - k);
+    lng[sizeof lng - 1] = 0;
+    char lo[2 * 2000 + 256];
+    ok(hls_local(8080, 7, lng, lo, sizeof lo) && hls_local_parse(lo + 21, &id, url, sizeof url) && !strcmp(url, lng) &&
+           strstr(lo, "/seg.ts") == lo + strlen(lo) - 7,
+       "a 2,000-character address");
+  }
   if (fails)
     printf("%d FAILED\n", fails);
   else
