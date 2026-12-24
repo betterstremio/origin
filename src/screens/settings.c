@@ -1067,8 +1067,7 @@ static int about_opts(void) {
         "When the app starts and every 6 hours. Off: only when you choose Check for updates", OO, 2, "true");
   set_act(&supS[n++], "__logs", "Share logs", "Share the code and describe the issue");
   if (welcome_support_url()[0])
-    set_act(&supS[n++], "__support", "Support the project",
-            "A coffee keeps it going. A star helps others find it"); /* its codes in view (sized as if last) */
+    set_act(&supS[n++], "__support", "Support the project", "A coffee keeps it going. A star helps others find it");
   set_s(&supS[n++], "nerdStats", "Stats for nerds", "Memory, storage and frame times in a corner of the screen", OO, 2,
         "false"); /* under it: the list scrolls to it */
   {
@@ -2515,13 +2514,8 @@ static void layout(void) {
     float h = 16 + 34 + (nl ? 4 + nl * DS_LH : 0) + 16;
     if (h < 68)
       h = 68;
-    if (!strcmp(o->k, "__support")) {
-      h = CLH - 8 - y;
-      if (h > SUP_H)
-        h = SUP_H;
-      if (h < 200)
-        h = 200;
-    } /* the support row: the panel's room left, so its codes are in view (a row after it is reached by scrolling) */
+    if (!strcmp(o->k, "__support"))
+      h = SUP_H; /* never squeezed: its codes are scanned from across the room */
     S.optY[i] = y;
     S.optH[i] = h;
     y += h + ROWGAP;
@@ -3613,7 +3607,12 @@ static int key(int k) {
       else if (!strcmp(op->k, "__guide"))
         welcome_show_guide();
       else if (!strcmp(op->k, "__support")) {
-        if (welcome_github_url()[0]) {
+#if SB_PRECISE_POINTER_NAV
+        pointerScroll &= ~SCROLL_OPTIONS; /* clicked half in view: its code comes into view */
+#endif
+        if (form_touch())
+          app_open_external(welcome_support_url(), NULL); /* a phone cannot scan its own screen */
+        else if (welcome_github_url()[0]) {
           supWant = !supWant;
           tween_to(&supK, (float)supWant, 0.5f, EASE_IN_OUT);
         }
@@ -4314,7 +4313,7 @@ static void edge_fades(float x, float y, float w, float h, int top, int bottom) 
     gfx_rrect_v(x, y + h - 72, w, 72, 0, RGBA(21, 19, 28, 0), RGBA(21, 19, 28, 170));
 }
 /* the support row: its words on the start side, larger, and the code to scan on a white tile on the other, always
-   there (OK shows it bigger, on a card) */
+   there (OK turns it over) */
 static void draw_support(const Setting *o, float x, float y, float h, int f, float nx, float ny) {
   int rtl = app_rtl(), al = rtl ? ALIGN_RIGHT : ALIGN_LEFT;
   const char *gh = welcome_github_url();
@@ -4329,11 +4328,12 @@ static void draw_support(const Setting *o, float x, float y, float h, int f, flo
   qx += nx;
   qy += ny;
   L += nx;
-  float hd = text_line_height(30) + 10 + 3 * DS_LH + (gh[0] ? 16 + 40 : 0), ty = y + h / 2 - hd / 2;
+  int nl = text_wrap_count(T(o->ds), tw, 3, DS_PX, 500, 0);
+  float hd = text_line_height(30) + 10 + nl * DS_LH + (gh[0] ? 16 + 40 : 0), ty = y + h / 2 - hd / 2;
   icon_draw("g_heart", rtl ? L - 30 : L, ty + 2, 30, f ? ACC_FG : ACC2);
   text_draw(T(o->lb), rtl ? L - 42 : L + 42, ty, 30, 800, f ? ACC_FG : WHITE_A(255), -0.4f, tw - 42, al);
-  int nl = text_draw_wrapped(T(o->ds), L, ty + text_line_height(30) + 10, tw, 3, DS_PX, 500,
-                             f ? col_alpha(ACC_FG, 0.9f) : WHITE_A(210), 0, al, DS_LH);
+  text_draw_wrapped(T(o->ds), L, ty + text_line_height(30) + 10, tw, 3, DS_PX, 500,
+                    f ? col_alpha(ACC_FG, 0.9f) : WHITE_A(210), 0, al, DS_LH);
   if (gh[0])
     key_hint(L, ty + text_line_height(30) + 10 + nl * DS_LH + 16 + 20, K_OK,
              supWant ? T("Buy me a coffee") : T("Star on GitHub"), f ? ACC_FG : WHITE_A(200), rtl);
