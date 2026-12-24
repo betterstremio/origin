@@ -1,7 +1,7 @@
 /* The phone pages: a tiny HTTP server on the TV's network address, port 8099, only while a screen has
    asked for it (15 min after the last ask it goes away). It serves only a few pages behind a random token:
-   the search page (what is typed reaches the app), the TMDB key page and the Trakt id page. It runs on its own thread;
-   everything here is for the main thread. */
+   the search page (what is typed reaches the app), the TMDB key page, the Trakt id page and the Live TV playlists
+   page. It runs on its own thread; everything here is for the main thread. */
 #ifndef SB_HTTPD_H
 #define SB_HTTPD_H
 #include <stddef.h>
@@ -33,4 +33,8 @@ void httpd_set_key_handler(int (*fn)(const char *key));
 char *httpd_take_collections(void);
 /* the same for the Trakt page's Save (the Trakt module): 1 = Trakt accepted the client id */
 void httpd_set_trakt_handler(int (*fn)(const char *key));
+/* the Live TV playlists page's Save ("/iptv"): called on the server thread with what the page sent
+   ("m3u\n<name>\n<link>" or "xtream\n<name>\n<server>\n<user>\n<password>"); 1 = taken, 0 = not a playlist or a
+   login, -2 = no room for another */
+void httpd_set_iptv_handler(int (*fn)(const char *body));
 #endif

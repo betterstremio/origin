@@ -151,7 +151,8 @@ static int mirror_pick(const cJSON *it) {
     return 0;
   if (cJSON_IsString(it))
     return it->valuestring && strlen(it->valuestring) <= MIRROR_STR_MAX;
-  return !strcmp(it->string, "user") && cJSON_IsObject(it); /* (the account's name and e-mail) */
+  /* (the account's name and e-mail; the Kids lock, so that a folder the system empties does not end Kids mode) */
+  return (!strcmp(it->string, "user") || !strcmp(it->string, "deviceKidsLock")) && cJSON_IsObject(it);
 }
 static void mirror_failed(void) { /* the snapshot could not be made or kept: the copy kept so far stays, the next flush tries again */
   mirrorFail = 1;
@@ -829,6 +830,31 @@ int store_flush(void) {
   if (ok && cleanupPending)
     store_forget_copies(); /* (a sign-out's copies, owed since state.json had the key) */
   return ok;
+}
+/* Changes one top-level branch and returns only when state.json holds it (written, synced). The live state keeps the
+   change only if the write succeeded: on failure the branch is put back as it was, so what the app shows and what a
+   restart reads cannot differ. For a record that gates behaviour (the Kids lock), unlike store_set_node, which is saved
+   a moment later. Takes n (NULL removes the branch). 1: saved; 0: not saved, nothing changed */
+int store_commit_node(const char *k, cJSON *n) {
+  const cJSON *was = find(k);
+  cJSON *keep = was ? cJSON_Duplicate(was, 1) : NULL;
+  if (was && !keep) {
+    cJSON_Delete(n);
+    return 0;
+  }
+  if (!store_set_node(k, n)) {
+    cJSON_Delete(keep);
+    return 0;
+  }
+  if (store_flush()) {
+    cJSON_Delete(keep);
+    return 1;
+  }
+  if (keep)
+    store_set_node(k, keep); /* (it frees keep itself when there is no memory) */
+  else
+    store_remove(k);
+  return 0;
 }
 /* a sign-out: the old copies of state.json (.bak, .corrupt, .unreadable) still hold the account's sign-in key, so they
    go too. Retry removal while running if a file was temporarily unavailable. */

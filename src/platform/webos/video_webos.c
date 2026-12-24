@@ -23,6 +23,7 @@
      "no" while a film plays. */
 #include "core/hproxy.h"
 #include "core/video.h"
+#include "core/logurl.h"
 #include "platform/plat.h"
 #include "loadjson.h"
 #include <SDL2/SDL.h>
@@ -138,6 +139,7 @@ static struct {
 static double loadStart; /* video_load_at: where the next load is asked to begin */
 
 static void log_payload(const char *what, const char *p) {
+  p = log_player_message(p);
   if (!p)
     return;
   size_t n = strlen(p);
@@ -161,7 +163,7 @@ static int call_uri(const char *uri, const char *payload, LSFilterFunc cb, void 
   unsigned long tok = 0;
   int ok = lsCall(bus, uri, payload, cb ? cb : log_reply, ctx, &tok, err);
   if (!ok)
-    fprintf(stderr, "[video] %s failed: %s\n", uri, ((LSErrorX *)err)->message ? ((LSErrorX *)err)->message : "?");
+    fprintf(stderr, "[video] %s failed: %s\n", uri, ((LSErrorX *)err)->message ? log_player_message(((LSErrorX *)err)->message) : "?");
   if (lsErrFree)
     lsErrFree(err);
   return ok;
@@ -1143,7 +1145,7 @@ int video_init(const char *ignored) {
     snprintf(name, sizeof name, "com.webos.media.client.%s.%d", SB_APP_ID, (int)getpid());
     if (!lsRegister(name, &bus, err)) {
       fprintf(stderr, "[video] LSRegister refused: %s\n",
-              ((LSErrorX *)err)->message ? ((LSErrorX *)err)->message : "?");
+              ((LSErrorX *)err)->message ? log_player_message(((LSErrorX *)err)->message) : "?");
       if (lsErrFree)
         lsErrFree(err);
       bus = NULL;

@@ -2,6 +2,7 @@
    {i, name, color, pin}) and the one in use "spProfile". Both travel with the account's other keys when the Nuvio
    account is switched to (core/nuvio.c's ACCT_KEYS), so the profiles stay with the account they belong to. */
 #include "core/stprof.h"
+#include "core/kidslock.h"
 #include "core/store.h"
 #include "core/json.h"
 #include <stdio.h>
@@ -64,15 +65,18 @@ void sp_scope(int id, char *out, size_t cap) {
 }
 /* the PIN is kept as a hash of itself and the profile (a lock for the household, not a secret from someone who can
    read the files) */
-static void pin_hash(int id, const char *pin, char *out, size_t cap) {
+static void scoped_pin_hash(const char *s, const char *pin, char *out, size_t cap) {
   unsigned long long h = 1469598103934665603ULL;
-  char s[160];
-  sp_scope(id, s, sizeof s);
   for (const char *p = s; *p; p++)
     h = (h ^ (unsigned char)*p) * 1099511628211ULL;
   for (const char *p = pin; *p; p++)
     h = (h ^ (unsigned char)*p) * 1099511628211ULL;
   snprintf(out, cap, "%016llx", h);
+}
+static void pin_hash(int id, const char *pin, char *out, size_t cap) {
+  char s[160];
+  sp_scope(id, s, sizeof s);
+  scoped_pin_hash(s, pin, out, cap);
 }
 static cJSON *row(int id, const char *name) {
   cJSON *o = cJSON_CreateObject();
@@ -136,7 +140,7 @@ int sp_add(const char *name, const char *mainName) {
 }
 void sp_select(int id) {
   int cur = sp_current();
-  if (!cur || cur == id || !find_row(id))
+  if (!cur || cur == id || !find_row(id) || device_kids_active())
     return;
   char from[160], to[160];
   int n;
@@ -196,7 +200,15 @@ int sp_pin_check(int id, const char *pin) {
   pin_hash(id, pin ? pin : "", c, sizeof c);
   return !strcmp(h, c);
 }
+int sp_has_pin(int id) {
+  return *js_str(find_row(id), "pin", "") != 0;
+}
+void sp_pin_digest(const char *scope, const char *pin, char *out, size_t cap) {
+  scoped_pin_hash(scope, pin, out, cap);
+}
 void sp_pin_set(int id, const char *pin) {
+  if (device_kids_active())
+    return; /* (the parent's PIN is the one in the lock, and the profile stays as it was) */
   cJSON *r = find_row(id);
   if (!r)
     return;

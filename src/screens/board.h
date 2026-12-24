@@ -28,6 +28,18 @@ int board_spot_up(void);
 float board_open_wait(void); /* how much longer than its quickest the focused cinematic card waits to open */
 int board_on_billboard(void); /* the focus is on Home's cinematic billboard */
 int board_channel_step(const char *id, int step, Item *out); /* Channel + / -: the next channel in its row */
+/* the Live TV tab's rows as a list of categories (screens/livelist.c): a TV's or a computer's, not a phone's */
+typedef struct {
+  const char *title;
+  const Item *items;
+  int n, loading; /* loading: its channels (or more of them) are on the way */
+} LiveRow;
+int board_live_rows(void); /* the rows there are (some may have nothing to show) */
+int board_live_row(int i, LiveRow *out); /* 1 when row i is a category to show: it has channels or is still asked */
+void board_live_focus(int *row, int *col); /* the category and the channel in it with the focus */
+void board_live_go(int row, int col); /* the focus moves there (col -1: its own); the row asked, its next page near its
+                                         end */
+int board_live_nothing(void); /* no category is coming (the tab's "No live channels") */
 int board_slides_on(void); /* the page's spotlight is set to turn by itself (a slide is coming) */
 #if SB_PRECISE_POINTER_NAV
 int board_wheel_row(float x, float y);

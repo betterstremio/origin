@@ -9,6 +9,7 @@
 #include "core/i18n.h"
 #include "core/update.h"
 #include "screens/player.h"
+#include "screens/profiles.h"
 #include "screens/settings.h"
 #include "screens/board.h"
 #include "cJSON.h"
@@ -82,7 +83,7 @@ static void on_key(int k) {
 /* the phone's account: this TV follows it (signed out, or another user: signed in as the phone is, its addons and
    library brought down and Home made again, as a sign-in here); the same user, or a phone signed out: left as it is */
 static void on_account(const char *ak, const char *userJson) {
-  if (!ak || !*ak || acct_is_nuvio())
+  if (kids_active() || !ak || !*ak || acct_is_nuvio())
     return; /* (a phone's Stremio account never replaces a Nuvio one) */
   cJSON *u = cJSON_Parse(userJson ? userJson : "");
   const cJSON *id = cJSON_GetObjectItemCaseSensitive(u, "_id");
@@ -104,7 +105,7 @@ static void on_account(const char *ak, const char *userJson) {
   login_finish(ak); /* the sign-in's own loading, then Home */
 }
 static void on_pref(const char *k, const char *v) {
-  if (settings_apply_pref(k, v))
+  if (!kids_active() && settings_apply_pref(k, v))
     toast(T("Settings updated from your phone"), 2500, "castprefs");
 } /* (one notice for a phone's whole batch) */
 static void on_pairing(const char *code) {
@@ -119,7 +120,14 @@ static void on_connected(int n) {
   was = n;
 }
 
+static int accept_commands(void) {
+  return !kids_active();
+}
+static int suspended;
 void castlink_start(void) {
+  suspended = kids_active();
+  if (suspended)
+    return;
   static CastHooks h;
   const char *dn = plat_device_name();
   h.plat = strstr(dn, "webOS") ? "webos" : strstr(dn, "Android") ? "androidtv" : "mac";
@@ -137,9 +145,23 @@ void castlink_start(void) {
   h.pref = on_pref;
   h.tracks = player_cast_tracks;
   h.track = player_cast_track;
+  h.accept_commands = accept_commands;
   cast_start(&h);
 }
 void castlink_tick(float dt) {
+  /* Also called while the TV is in the background. Close the receiver
+     between ticks, never inside a remote key callback. */
+  if (kids_active()) {
+    if (!suspended) {
+      cast_stop();
+      codeNow[0] = 0;
+      tween_set(&codeA, 0);
+      suspended = 1;
+    }
+    return;
+  }
+  if (suspended)
+    castlink_start();
   cast_tick();
   tween_to(&codeA, codeNow[0] ? 1 : 0, 0.3f, EASE_CSS_EASE);
   tween_tick(&codeA, dt);
@@ -147,7 +169,7 @@ void castlink_tick(float dt) {
 /* the code to type on the phone: a glass pill at the top middle, over everything, while it is asked for */
 void castlink_draw(void) {
   float a = codeA.v;
-  if (a <= 0.004f)
+  if (kids_active() || a <= 0.004f)
     return;
   static char shown[8];
   if (codeNow[0])

@@ -16,6 +16,7 @@
 #include "core/httpd.h"
 #include "core/tmdb.h"
 #include "core/trakt.h"
+#include "core/iptv_lists.h"
 #include <stdio.h>
 #include <string.h>
 #include <math.h>
@@ -456,4 +457,42 @@ void qrcard_show_trakt(void (*onClose)(int hasKey, void *ud), void *ud) {
   tk.cb = onClose;
   tk.ud = ud;
   tk.gen = trakt_generation();
+}
+/* Settings > Keys > Live TV playlists: the page where a playlist link or an Xtream login is pasted; onClose(added, ud)
+   once it is closed, added: a playlist came in from the phone while the card was up */
+static struct {
+  void (*cb)(int, void *);
+  void *ud;
+  unsigned gen;
+} ip;
+static int iptv_check(void *ud) {
+  (void)ud;
+  return iptv_phone_generation() != ip.gen;
+}
+static void iptv_closed(void *ud) {
+  (void)ud;
+  void (*cb)(int, void *) = ip.cb;
+  ip.cb = NULL;
+  if (cb)
+    cb(iptv_phone_generation() != ip.gen, ip.ud);
+}
+void qrcard_show_iptv(void (*onClose)(int added, void *ud), void *ud) {
+  iptv_phone_ready(); /* the Live TV side ready to take a playlist from the phone */
+  char url[600];
+  httpd_url("/iptv", url, sizeof url);
+  QrCardOpts o;
+  memset(&o, 0, sizeof o);
+  o.title = T("Live TV playlists");
+  o.sub = form_touch() ? T("Open the page and paste your M3U link, or type your Xtream login")
+                       : T("Scan with your phone and paste your M3U link, or type your Xtream login");
+  o.url = url;
+  o.check = iptv_check;
+  o.doneTitle = T("Playlist added");
+  o.doneSub = T("Its channels come to Live TV in a moment");
+  o.doneHold = 1.6f;
+  o.onClose = iptv_closed;
+  qrcard_show(&o);
+  ip.cb = onClose;
+  ip.ud = ud;
+  ip.gen = iptv_phone_generation();
 }

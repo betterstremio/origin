@@ -16,10 +16,13 @@
 #include "core/anime_addon.h"
 #include "core/nuvio.h"
 #include "core/stprof.h"
+#include "core/kidslock.h"
 #include "core/nuvio_home.h"
 #include "core/best.h"
 #include "core/reltime.h"
 #include "core/upnext.h"
+#include "core/iptv.h"
+#include "core/iptv_lists.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -208,6 +211,8 @@ void sb_finish_login(const char *ak, SbCb cb, void *ud) {
   free(body);
 }
 int sb_logout(void) {
+  if (device_kids_active())
+    return 0;
   if (acct_is_nuvio()) {
     return nv_logout();
   }
@@ -223,6 +228,8 @@ int sb_logout(void) {
   return sb_forget_local();
 }
 int sb_forget_local(void) {
+  if (device_kids_active())
+    return 0;
   store_scope_forget("stremio.");
   store_remove("watchHistoryGrant");
   store_remove("authKey");
@@ -780,11 +787,11 @@ int sb_catalog_picks(CatPick *out, int max) {
 int sb_catalog_pick_def(const char *id, CatalogDef *def) {
   return id && *id && pick_walk(NULL, 0, id, def);
 }
-/* Live TV: a catalogue of channels (type "tv") that a board can ask with nothing chosen, or with the first option of
-   each required property */
+/* Live TV: a catalogue of channels (sb_type_channel) that a board can ask with nothing chosen, or with the first option
+   of each required property */
 static int live_cat(const cJSON *cat) {
   char ex[200];
-  return !strcmp(js_str(cat, "type", ""), "tv") && *js_str(cat, "id", "") &&
+  return sb_type_channel(js_str(cat, "type", "")) && *js_str(cat, "id", "") &&
          addon_cat_default_extra(cat, ex, sizeof ex) >= 0;
 }
 static int live_addon(const cJSON *ad) {
@@ -821,6 +828,17 @@ int sb_live_addons(const cJSON **out, int max) {
     }
   return n;
 }
+/* the playlists the viewer added come after the addons' rows ("liveAddon" empty), or alone (it names one: "iptv:<id>")
+ */
+static int live_playlist_chosen(const char *want) {
+  IptvInfo in;
+  if (strncmp(want, "iptv:", 5))
+    return 0;
+  for (int i = 0; iptv_info(i, &in); i++)
+    if (!strcmp(in.id, want + 5))
+      return 1;
+  return 0;
+}
 /* The tab's rows: a row per Live TV catalogue of every addon, in addon order. With one addon chosen in Settings (or one
    that is the only one), each of its catalogues shows a row per category it offers (its "genre" options: sports, news,
    films and series...), as many as fit; a catalogue with no categories is the one row it was */
@@ -829,6 +847,12 @@ int sb_live_defs(CatalogDef *out, int max) {
     return 0;
   const cJSON *ad, *only = NULL;
   const char *want = store_get("liveAddon", "");
+  int plOnly = live_playlist_chosen(want);
+  int plAll = !plOnly && (!*want || !strncmp(want, "iptv:", 5)); /* (a playlist that is gone: every source) */
+  if (!out && (plOnly || plAll) && iptv_count())
+    return 1;
+  if (plOnly)
+    return iptv_live_defs(out, max, want);
   int ai = 0, n = 0, nlive = 0;
   if (out) {
     cJSON_ArrayForEach(ad, sb_addons()) {
@@ -840,7 +864,7 @@ int sb_live_defs(CatalogDef *out, int max) {
         only = ad;
       nlive++;
     }
-    if (!only && nlive == 1)
+    if (!only && nlive == 1 && !(plAll && iptv_count()))
       cJSON_ArrayForEach(ad, sb_addons()) {
         if (live_addon(ad))
           only = ad;
@@ -917,6 +941,8 @@ int sb_live_defs(CatalogDef *out, int max) {
       }
     }
   }
+  if (plAll && n < max)
+    n += iptv_live_defs(out + n, max - n, "");
   return n;
 }
 static int
@@ -928,10 +954,13 @@ store_changed(unsigned *seen) { /* 1 the first time and whenever the addons chan
   return 1;
 }
 int sb_live_available(void) {
-  static unsigned seen;
+  static unsigned seen, seenPlaylists;
   static int available;
-  if (store_changed(&seen))
+  int changed = store_changed(&seen);
+  if (changed || seenPlaylists != iptv_generation()) { /* (a playlist added or removed is not a store change) */
+    seenPlaylists = iptv_generation();
     available = sb_live_defs(NULL, 0);
+  }
   return available;
 }
 /* ---- a collection's sources (the order of Nuvio's fetchAddonSourceItems, GPL-3.0) ---- */
@@ -1283,6 +1312,10 @@ static void on_catalog(int st, const unsigned char *b, size_t len, void *ud) {
 }
 static void catalog_url(const char *url, const char *type, int n, int noAnime, void (*cb)(ItemList *, int, void *),
                         void *ud) {
+  if (iptv_is_def(url)) { /* a Live TV row of a playlist the viewer added: its channels are here, not on a server */
+    iptv_catalog(url, 0, n, 1, cb, ud);
+    return;
+  }
   CatReq *r = calloc(1, sizeof *r);
   if (!r) {
     cb(NULL, 0, ud); /* no memory: the callback is told with a NULL list */
@@ -1383,6 +1416,10 @@ static void on_page(int st, const unsigned char *b, size_t len, void *ud) {
   free(r);
 }
 void sb_catalog_page(const CatalogDef *d, int skip, void (*cb)(ItemList *, int, void *), void *ud) {
+  if (iptv_is_def(d->path)) {
+    iptv_catalog(d->path, skip, 100, 0, cb, ud);
+    return;
+  }
   char ex[260], sk[16], t[280], url[ADDON_URL_MAX + 300];
   copy_str(ex, sizeof ex, d->extra);
   snprintf(sk, sizeof sk, "%d", skip);
@@ -1400,9 +1437,8 @@ void sb_catalog_page(const CatalogDef *d, int skip, void (*cb)(ItemList *, int, 
   r->ud = ud;
   net_get(url, on_page, r);
 }
-/* every catalog that takes a search (and needs nothing else), in addon order; type NULL: of any type, else only that
-   type's (Live TV's search: "tv") */
-int sb_search_defs_type(const char *q, CatalogDef *out, int max, const char *type) {
+/* every catalog that takes a search (and needs nothing else), in addon order; live: only Live TV's (its channels) */
+int sb_search_defs_type(const char *q, CatalogDef *out, int max, int live) {
   int n = 0;
   cJSON *a = sb_addons();
   const cJSON *ad;
@@ -1418,7 +1454,7 @@ int sb_search_defs_type(const char *q, CatalogDef *out, int max, const char *typ
     if (cats)
       cJSON_ArrayForEach(cat, cats) {
         const char *ctype = js_str(cat, "type", NULL), *cid = js_str(cat, "id", NULL);
-        if (!ctype || !cid || (type && strcmp(ctype, type)) || !addon_cat_accepts(cat, SN, 1) || n >= max)
+        if (!ctype || !cid || (live && !sb_type_channel(ctype)) || !addon_cat_accepts(cat, SN, 1) || n >= max)
           continue;
         char path[ADDON_URL_MAX], te[96], ie[300], t[420], ex[300] = "";
         addon_urlenc(ctype, te, sizeof te);
@@ -1437,7 +1473,7 @@ int sb_live_search_available(void) {
   static int available;
   if (store_changed(&seen)) {
     CatalogDef d[1];
-    available = sb_search_defs_type("a", d, 1, "tv") > 0;
+    available = sb_search_defs_type("a", d, 1, 1) > 0;
   }
   return available;
 }
@@ -1501,8 +1537,14 @@ static const char *bg_of(const Item *it, char *buf, size_t cap) {
     copy_str(buf, cap, it->poster);
   return buf;
 }
+int sb_type_channel(const char *type) {
+  return type && (!strcmp(type, "tv") || !strcmp(type, "channel"));
+}
+int sb_live_play(const char *type, const char *id, const char *vid) {
+  return type && (!strcmp(type, "tv") || (!strcmp(type, "channel") && (!vid || !*vid || (id && !strcmp(vid, id)))));
+}
 int sb_is_channel(const Item *it) {
-  return it && !strcmp(it->type, "tv");
+  return it && sb_type_channel(it->type);
 }
 const char *sb_bg_small(const Item *it, char *buf, size_t cap) {
   if (sb_is_channel(it)) { /* a channel has no wide picture: its card is the logo on a plate */
@@ -1683,7 +1725,11 @@ static int meta_slot(const char *type, const char *id) {
   return -1;
 }
 cJSON *sb_meta_cached(const char *type, const char *id) {
+  if (iptv_is_id(id) && !iptv_allowed(id))
+    return NULL;
   int i = meta_slot(type, id);
+  if (i >= 0 && iptv_is_id(id) && (unsigned)js_num(metaMem[i].meta, "_iptvRev", 0) != iptv_meta_rev())
+    return NULL;
   return i >= 0 ? metaMem[i].meta : NULL;
 }
 static unsigned meta_rev(const char *type, const char *id) {
@@ -1811,9 +1857,27 @@ static void on_meta_disk(int st, const unsigned char *b, size_t n, void *ud) {
     cJSON_Delete(c);
   meta_go(r);
 }
+/* a Live TV channel of a playlist: its details are made here from the playlist, never asked of an addon. They carry the
+   channel's one stream, which is how its address reaches the player (video_streams) */
+static void iptv_prime(const char *type, const char *id) {
+  const cJSON *old = sb_meta_cached(type, id);
+  if (old && (unsigned)js_num(old, "_iptvRev", 0) == iptv_meta_rev())
+    return;
+  cJSON *m = iptv_meta(id);
+  if (!m)
+    return;
+  char k[96];
+  snprintf(k, sizeof k, "%s_%s", type, id);
+  meta_put(k, m, 0);
+}
 /* the addons that describe this id, in addon order (as the official core picks them), each asked in turn until one
    answers; Cinemeta last for an IMDb id when it is not among them */
 static void meta_ask(const char *type, const char *id, void (*cb)(cJSON *, void *), void *ud, int prefetch) {
+  if (iptv_is_id(id)) {
+    iptv_prime(type, id);
+    cb(sb_meta_cached(type, id), ud);
+    return;
+  }
   cJSON *m = sb_meta_cached(type, id);
   if (m && (!prefetch || meta_age(type, id) < META_REFRESH_S)) {
     cb(m, ud);
@@ -1873,8 +1937,62 @@ static cJSON *lib_arr(void) {
 cJSON *lib_all(void) {
   return lib_arr();
 }
+/* lib_get by id from a hash index: it is asked for every card in every frame, and the library's own look-up walks
+   every title. Built again at the first ask after the store moves (a whole new library, an item swapped by a sync:
+   store_set_node), libVer moves, or a title is added or swapped here without either (libIxGen). Another module
+   that adds or swaps a title must move one of those before the next ask, or, while it swaps several before telling
+   the store (nuvio.c's apply slice), look them up in the library object itself. Main thread only, like the walk */
+static struct {
+  const cJSON **at;
+  unsigned cap, ser, lv, gen;
+  const cJSON *lib;
+} LIx;
+static unsigned libIxGen;
+static unsigned lib_ix_hash(const char *s) {
+  unsigned h = 2166136261u;
+  for (; *s; s++)
+    h = (h ^ (unsigned char)*s) * 16777619u;
+  return h;
+}
+static int lib_ix_build(const cJSON *lib) {
+  unsigned n = (unsigned)cJSON_GetArraySize(lib), cap = 64;
+  while (cap < n * 2)
+    cap <<= 1;
+  if (cap != LIx.cap) {
+    free(LIx.at);
+    LIx.at = malloc(cap * sizeof *LIx.at);
+    LIx.cap = LIx.at ? cap : 0;
+  }
+  if (!LIx.at)
+    return 0; /* no memory: the library is walked, as before the index */
+  memset(LIx.at, 0, cap * sizeof *LIx.at);
+  const cJSON *it;
+  cJSON_ArrayForEach(it, lib) {
+    if (!it->string)
+      continue;
+    unsigned i = lib_ix_hash(it->string) & (cap - 1);
+    while (LIx.at[i] && strcmp(LIx.at[i]->string, it->string))
+      i = (i + 1) & (cap - 1);
+    if (!LIx.at[i])
+      LIx.at[i] = it; /* (a name twice: the first, as the walk finds it) */
+  }
+  LIx.ser = store_serial();
+  LIx.lv = libVer;
+  LIx.gen = libIxGen;
+  LIx.lib = lib;
+  return 1;
+}
 cJSON *lib_get(const char *id) {
-  return cJSON_GetObjectItemCaseSensitive(lib_arr(), id);
+  cJSON *lib = lib_arr();
+  if (!lib || !id)
+    return cJSON_GetObjectItemCaseSensitive(lib, id);
+  if ((!LIx.at || LIx.lib != lib || LIx.ser != store_serial() || LIx.lv != libVer || LIx.gen != libIxGen) &&
+      !lib_ix_build(lib))
+    return cJSON_GetObjectItemCaseSensitive(lib, id);
+  for (unsigned i = lib_ix_hash(id) & (LIx.cap - 1); LIx.at[i]; i = (i + 1) & (LIx.cap - 1))
+    if (!strcmp(LIx.at[i]->string, id))
+      return (cJSON *)LIx.at[i];
+  return NULL;
 }
 int lib_has(const char *id) {
   cJSON *it = lib_get(id);
@@ -1894,6 +2012,8 @@ unsigned sb_meta_version(void) {
   return metaVer;
 }
 static void push_item(cJSON *it) {
+  if (iptv_is_id(js_str(it, "_id", "")))
+    return; /* a channel of the viewer's own playlist: kept on this device, never sent to an account */
   if (acct_is_nuvio()) {
     nv_push_soon();
     return;
@@ -1974,6 +2094,7 @@ cJSON *lib_new_item(const Item *it) {
   cJSON_AddBoolToObject(s, "noNotif", 0);
   cJSON_AddItemToObject(o, "state", s);
   cJSON_AddItemToObject(lib_arr(), it->id, o);
+  libIxGen++;
   return o;
 }
 void lib_toggle(const Item *it) {
@@ -3118,6 +3239,7 @@ static void on_pull_get(int st, const unsigned char *b, size_t n, void *ud) {
       if (id) {
         cJSON_DeleteItemFromObjectCaseSensitive(lib_arr(), id);
         cJSON_AddItemToObject(lib_arr(), id, cJSON_Duplicate(it, 1));
+        libIxGen++;
         r->changed = 1;
       }
     }
@@ -3202,7 +3324,7 @@ static void on_pull_meta(int st, const unsigned char *b, size_t n, void *ud) {
   const cJSON *it;
   cJSON_ArrayForEach(it, lib) {
     const char *id = js_str(it, "_id", NULL);
-    if (!id || !strcmp(js_str(it, "type", ""), "other"))
+    if (!id || !strcmp(js_str(it, "type", ""), "other") || iptv_is_id(id))
       continue;
     const cJSON *rm = cJSON_GetObjectItemCaseSensitive(remote, id);
     int go = rm ? tms(cJSON_GetObjectItemCaseSensitive(it, "_mtime")) > rm->valuedouble
@@ -3690,6 +3812,13 @@ static void on_streams(int st, const unsigned char *b, size_t n, void *ud) {
 /* a title's own video streams (meta.videos[].streams): they replace the addons' for that video, as the official apps do
  */
 static const cJSON *video_streams(const char *type, const char *vid) {
+  if (iptv_is_id(vid)) {
+    if (!iptv_allowed(vid))
+      return NULL;
+    iptv_prime(type, vid);
+    if (!sb_meta_cached(type, vid))
+      return NULL;
+  }
   for (int i = 0; i < 40; i++) {
     const cJSON *m = metaMem[i].meta;
     if (!m || strncmp(metaMem[i].key, type, strlen(type)) || metaMem[i].key[strlen(type)] != '_')
@@ -3742,6 +3871,8 @@ unsigned sb_streams_one(const char *type, const char *vid, int which, StreamPart
   return streams_req(type, vid, which, part, done, NULL, ud);
 }
 int sb_stream_addons(const char *type, const char *vid, StreamAddon *out, int max) {
+  if (iptv_is_id(vid) && !iptv_allowed(vid))
+    return 0;
   if (video_streams(type, vid)) {
     if (out && max > 0) {
       copy_str(out[0].name, sizeof out[0].name, T("This title"));
@@ -3780,6 +3911,8 @@ static unsigned streams_req(const char *type, const char *vid, int only, StreamP
   r->bg = bgReq;
   bgReq = 0;
   const cJSON *own = video_streams(type, vid);
+  if (!own && iptv_is_id(vid))
+    a = NULL;
   if (own && only > 0)
     own = NULL, a = NULL; /* (its own list is the one group) */
   if (own) {
@@ -3899,8 +4032,8 @@ int sb_resume_stream(const char *id, const char *vid, Stream *out) {
   return out->url[0] != 0;
 }
 void sb_remember_stream(const char *id, const char *vid, const Stream *s) {
-  if (!s->url[0])
-    return;
+  if (!s->url[0] || iptv_is_id(id))
+    return; /* (a playlist channel's address may hold its login: it stays in the playlists' own file, not state.json) */
   cJSON *all = store_branch("streams", 0);
   if (!all)
     return;

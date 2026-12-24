@@ -14,6 +14,9 @@ cJSON *store_node(const char *key);
 int store_set_node(const char *key, cJSON *node); /* takes ownership; 0: no memory, what was kept stays */
 cJSON *store_branch(const char *key, int array); /* the array (or object) under key, made if missing; NULL: no memory */
 void store_remove(const char *key);
+/* a branch that gates behaviour: set (NULL: removed) and written to disk before this returns; 1: saved. 0: not saved,
+   and the live state is as it was (takes node either way) */
+int store_commit_node(const char *key, cJSON *node);
 unsigned store_serial(void); /* bumps on every change: a value read once stays good while it holds */
 int store_write_atomic(const char *path, const void *data, size_t len);
 int store_flush(void); /* persists the latest state, including queued saves; 0 on failure */

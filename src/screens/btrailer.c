@@ -53,9 +53,11 @@ static int card_place(void) {
       sw = vw;
   } /* the billboard: the scope band of a letterboxed trailer fills it */
   int sx = (vw - sw) / 2, sy = (vh - sh) / 2;
-  int crop = video_set_crop(sx, sy, sw, sh, CD.x, CD.y, CD.w, CD.h);
+  float px = CD.x, py = CD.y, pw = CD.w, ph = CD.h;
+  gfx_layout_to_panel(&px, &py, &pw, &ph); /* (Screen fit: the card is drawn inside a smaller viewport) */
+  int crop = video_set_crop(sx, sy, sw, sh, px, py, pw, ph);
   if (!crop)
-    video_set_window(CD.x, CD.y, CD.w, CD.h);
+    video_set_window(px, py, pw, ph);
   CD.px = CD.x;
   CD.py = CD.y;
   CD.pw = CD.w;
@@ -139,7 +141,6 @@ void btr_release(void) {
   tween_set(&CD.a, 0);
 }
 void btr_tick(float dt) {
-  trailer_tick();
   if (player_open() && (B.own || bgt_state() != BGT_OFF)) {
     B.own = 0;
     btr_release();

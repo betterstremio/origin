@@ -70,6 +70,8 @@ static QrCardOpts card;
 static double now;
 static int sent;
 static char url[512], data[1024], hdr[800];
+static int kids;
+int device_kids_active(void) { return kids; }
 double app_now(void) { return now; }
 const char *update_current(void) { return "1.2.3"; }
 const char *T(const char *s) { return s; }
@@ -102,10 +104,18 @@ unsigned net_post_json(const char *u, const char *b, NetCb cb, void *ud) {
 static void answer(const char *json) { reply(200, (const unsigned char *)json, strlen(json), context); }
 
 int main(void) {
+  /* no registration on the device: Simkl through the build's own app, Trakt not at all */
+  assert(history_registered(HISTORY_SIMKL) && !history_registered(HISTORY_TRAKT));
+  history_connect(HISTORY_SIMKL, NULL);
+  assert(sent == 1 && strstr(url, "/oauth2/device?client_id=builtin&"));
+  answer("{}");
+  history_cancel();
+  sent = 0;
   FILE *f = fopen("history-apps.json", "wx");
   assert(f);
   fputs("{\"trakt_client_id\":\"test\",\"trakt_client_secret\":\"fake\",\"simkl_client_id\":\"sim\"}", f);
   fclose(f);
+  assert(history_registered(HISTORY_TRAKT));
   history_completed("tt123", 0, 0, 0);
   assert(!sent);
   for (int service = HISTORY_TRAKT; service <= HISTORY_SIMKL; service++) {
@@ -122,6 +132,10 @@ int main(void) {
     card.onClose(card.ud);
     assert(history_service() == service);
     int before = sent;
+    kids = 1; /* Kids mode: nothing a child watches is sent */
+    history_completed("tt123", 0, 0, 0);
+    history_connect(service, NULL);
+    kids = 0;
     history_completed("unmapped", 0, 0, 0);
     history_completed("tt123", 1, 1, 0);
     assert(sent == before);
@@ -235,6 +249,15 @@ int main(void) {
   assert(!writeDone && sent == before + 2 && strstr(data, "tt005"));
   cJSON_Delete(inactive);
   inactive = NULL;
+  grant = cJSON_Parse("{\"service\":\"simkl\",\"client\":\"sim\",\"token\":\"old\",\"refresh\":\"first\",\"expires\":1}");
+  history_completed("tt002", 0, 0, 0);
+  assert(strstr(url, "/oauth2/token?client_id=sim"));
+  before = sent;
+  kids = 1; /* (turned on while the new token was on its way: the title that waited is not sent) */
+  answer("{\"access_token\":\"old\",\"refresh_token\":\"first\",\"expires_in\":-600}");
+  kids = 0;
+  assert(sent == before);
+  cJSON_Delete(grant);
   grant = cJSON_Parse("{\"service\":\"simkl\",\"client\":\"sim\",\"token\":\"old\",\"refresh\":\"first\",\"expires\":1}");
   history_completed("tt003", 0, 0, 0);
   assert(strstr(url, "/oauth2/token?client_id=sim") && strstr(data, "grant_type=refresh_token"));

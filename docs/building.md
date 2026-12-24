@@ -37,7 +37,7 @@ tools/release.sh ios X.Y.Z                     # on a Mac, the same commit: the 
 tools/release.sh tvos X.Y.Z                    # on a Mac, the same commit: the Apple TV IPA (tools/apple/build-deps.sh tvos first)
 ```
 
-To publish from GitHub, open **Actions → Release → Run workflow** on `main`. Leave the version blank and select the bump (patch by default), then turn on **Make a release**. The workflow writes the new `VERSION` into the tagged source and generates notes from the previous published release. Approve the `release` environment after checking the build summary. For a dry run, leave **Make a release** off. Enter a version explicitly to use an already prepared `VERSION` and release notes from `main`.
+To publish from GitHub, open **Actions → Release → Run workflow** on `main`. Leave the version blank and select the bump (patch by default), then turn on **Make a release**. The workflow writes the new `VERSION` into the tagged source and generates notes from the previous published release. Approve the `release` environment after checking the build summary. For a dry run, leave **Make a release** off. **Try the signing** is a dry run whose Windows files get SignPath's test certificate; enter the version that is on `main` for it. Enter a version explicitly to use an already prepared `VERSION` and release notes from `main`.
 
 Keys: the app's own service keys (Nuvio's server address and anon key, and the Trakt, TMDB and device-login ones) are not in the repo. `tools/build.sh` reads them from the private file `$KEYS` (`~/origin-build/keys.env` by default, see `tools/paths.sh`), plain `NAME=value` lines, and `tools/sbkeys.py` turns them into `build/<target>/sbkeys.h`:
 
@@ -49,6 +49,8 @@ DEVICE_LOGIN_WEB_BASE_URL=...
 TRAKT_CLIENT_ID=...
 TMDB_API_KEY=...
 ```
+
+The Discord status (Settings > Playback on a Mac or a PC) is shown as Origin's own Discord application, whose id (public, not a key) is in `src/core/discord.c`. A build for another application sets `DISCORD_CLIENT_ID=...` in the same file or `SB_DISCORD_CLIENT_ID` in the environment (digits only); `0` leaves the switch out.
 
 Without that file, or with placeholder values (an address ending in `.invalid`, an anon key under 20 characters), the build works but cannot sign in to Nuvio: the sign-in screens say so, nothing is sent to Nuvio, `[nuvio] this build has no Nuvio keys` is logged at start, and `tools/build.sh` ends with a warning. The real values are held only by the maintainers, in their private keys file; they never go in the repo, an issue or a pull request. The official release has them.
 

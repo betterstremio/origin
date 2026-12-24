@@ -39,7 +39,7 @@ static struct {
   char text[400];
 } typed;
 static unsigned hits;
-static int (*keyFn)(const char *key), (*traktFn)(const char *key);
+static int (*keyFn)(const char *key), (*traktFn)(const char *key), (*iptvFn)(const char *body);
 
 /* the pages speak the app's language: its translations of these, taken when a screen asks for the server
    (the server thread never reads the dictionaries, which a language change rebuilds) */
@@ -70,7 +70,21 @@ static const char *PK[] = {
   "Client ID",
   "Trakt didn\xe2\x80\x99t accept this id.",
   "The TV could not reach Trakt. Try again in a moment.",
-  "The TV could not save the Trakt Client ID."
+  "The TV could not save the Trakt Client ID.",
+  "Live TV playlists",
+  "Add a Live TV playlist",
+  "Paste the link of your M3U playlist, or type your Xtream login. It stays on your TV.",
+  "Playlist link",
+  "Name (optional)",
+  "Add the link",
+  "Xtream login",
+  "Server, as host:port",
+  "Username",
+  "Password",
+  "Add the login",
+  "Added. You can close this page.",
+  "That is not a playlist link or a login the TV can use.",
+  "The TV keeps up to 3 playlists. Remove one in Settings first."
 };
 #define NPK (int)(sizeof PK / sizeof PK[0])
 static struct {
@@ -284,6 +298,50 @@ static void tmdb_page(Buf *b) {
          "x.onerror=function(){s.textContent=");
   js(b, pt("Can\xe2\x80\x99t reach the TV"));
   b_s(b, ";};x.send(k.value.trim());};</script></body></html>");
+}
+static void iptv_page(Buf *b) {
+  head(b, pt("Live TV playlists"));
+  b_s(b, "<h1>");
+  hx(b, pt("Add a Live TV playlist"));
+  b_s(b, "</h1><p>");
+  hx(b, pt("Paste the link of your M3U playlist, or type your Xtream login. It stays on your TV."));
+  b_s(b, "</p>");
+  b_s(b, "<input id=\"n\" dir=\"ltr\" autocomplete=\"off\" spellcheck=\"false\" placeholder=\"");
+  hx(b, pt("Name (optional)"));
+  b_s(b,
+      "\"><p></p><input id=\"u\" dir=\"ltr\" type=\"url\" autocomplete=\"off\" autocapitalize=\"off\" spellcheck=\"false\" placeholder=\"");
+  hx(b, pt("Playlist link"));
+  b_s(b, "\"><button id=\"b\">");
+  hx(b, pt("Add the link"));
+  b_s(b, "</button><p></p><h1>");
+  hx(b, pt("Xtream login"));
+  b_s(b,
+      "</h1><input id=\"h\" dir=\"ltr\" autocomplete=\"off\" autocapitalize=\"off\" spellcheck=\"false\" placeholder=\"");
+  hx(b, pt("Server, as host:port"));
+  b_s(b,
+      "\"><p></p><input id=\"x\" dir=\"ltr\" autocomplete=\"off\" autocapitalize=\"off\" spellcheck=\"false\" placeholder=\"");
+  hx(b, pt("Username"));
+  b_s(b,
+      "\"><p></p><input id=\"w\" dir=\"ltr\" autocomplete=\"off\" autocapitalize=\"off\" spellcheck=\"false\" placeholder=\"");
+  hx(b, pt("Password"));
+  b_s(b, "\"><button id=\"c\">");
+  hx(b, pt("Add the login"));
+  b_s(b, "</button><small id=\"s\"></small><script>"
+         "function v(i){return document.getElementById(i).value.replace(/[\\r\\n]+/g,\" \").trim();}"
+         "var s=document.getElementById(\"s\");function send(t){var x=new XMLHttpRequest();"
+         "x.open(\"POST\",location.pathname+\"/set\");x.onload=function(){s.textContent=x.status===204?");
+  js(b, pt("Added. You can close this page."));
+  b_s(b, ":x.status===507?");
+  js(b, pt("The TV keeps up to 3 playlists. Remove one in Settings first."));
+  b_s(b, ":");
+  js(b, pt("That is not a playlist link or a login the TV can use."));
+  b_s(b, ";};x.onerror=function(){s.textContent=");
+  js(b, pt("Can\xe2\x80\x99t reach the TV"));
+  b_s(b,
+      ";};x.send(t);}"
+      "document.getElementById(\"b\").onclick=function(){send(\"m3u\\n\"+v(\"n\")+\"\\n\"+v(\"u\"));};"
+      "document.getElementById(\"c\").onclick=function(){send(\"xtream\\n\"+v(\"n\")+\"\\n\"+v(\"h\")+\"\\n\"+v(\"x\")+\"\\n\"+document.getElementById(\"w\").value);};"
+      "</script></body></html>");
 }
 static void trakt_page(Buf *b) {
   head(b, pt("Ratings and reviews"));
@@ -532,7 +590,7 @@ static void handle(int fd) {
   char *target = sp1 + 1, *q = strchr(target, '?');
   if (q)
     *q++ = 0;
-  /* /t/<token>, then nothing, /q, /tmdb, /tmdb/set, /trakt or /trakt/set */
+  /* /t/<token>, then nothing, /q, /tmdb, /tmdb/set, /trakt, /trakt/set, /iptv or /iptv/set */
   const char *rest = NULL;
   if (!strncmp(target, "/t/", 3) && strlen(target) >= 19 && !strncmp(target + 3, tok, 16)) {
     rest = target + 19;
@@ -543,8 +601,9 @@ static void handle(int fd) {
       if (!on)
         rest = NULL;
     } else if (*rest && strcmp(rest, "/q") && strcmp(rest, "/tmdb") && strcmp(rest, "/tmdb/set") &&
-               strcmp(rest, "/trakt") && strcmp(rest, "/trakt/set") && strcmp(rest, "/collections") &&
-               strcmp(rest, "/collections/set") && strcmp(rest, "/collections/clear"))
+               strcmp(rest, "/trakt") && strcmp(rest, "/trakt/set") && strcmp(rest, "/iptv") &&
+               strcmp(rest, "/iptv/set") && strcmp(rest, "/collections") && strcmp(rest, "/collections/set") &&
+               strcmp(rest, "/collections/clear"))
       rest = NULL;
   }
   if (!rest && !post && !strcmp(target, "/logs")) {
@@ -553,7 +612,7 @@ static void handle(int fd) {
       rest = "/logs";
     pthread_mutex_unlock(&mu);
   } /* the log has a plain address too: the token changes at every launch, and a test script must find it by itself */
-  int keyPost = rest && (!strcmp(rest, "/tmdb/set") || !strcmp(rest, "/trakt/set"));
+  int keyPost = rest && (!strcmp(rest, "/tmdb/set") || !strcmp(rest, "/trakt/set") || !strcmp(rest, "/iptv/set"));
   if (!rest || post != (keyPost || !strcmp(rest, "/collections/set") || !strcmp(rest, "/collections/clear"))) {
     reply(fd, 404, NULL, NULL, 0);
     return;
@@ -580,13 +639,13 @@ static void handle(int fd) {
     free(txt);
     return;
   }
-  if (strcmp(rest, "/q") && strcmp(rest, "/tmdb/set") && strcmp(rest, "/trakt/set")) {
+  if (strcmp(rest, "/q") && strcmp(rest, "/tmdb/set") && strcmp(rest, "/trakt/set") && strcmp(rest, "/iptv/set")) {
     pthread_mutex_lock(&mu);
     hits++;
     pthread_mutex_unlock(&mu);
   } /* a code was opened */
   if (keyPost) {
-    char key[1024];
+    char key[4608]; /* (a playlist link of up to 4000 characters, and its name) */
     if (!he || q || want <= 0 || want >= (long)sizeof key) {
       reply(fd, 400, NULL, NULL, 0);
       return;
@@ -609,7 +668,7 @@ static void handle(int fd) {
     }
     key[n] = 0;
     pthread_mutex_lock(&mu);
-    int (*fn)(const char *) = rest[1] == 't' && rest[2] == 'm' ? keyFn : traktFn;
+    int (*fn)(const char *) = rest[1] == 'i' ? iptvFn : rest[1] == 't' && rest[2] == 'm' ? keyFn : traktFn;
     pthread_mutex_unlock(&mu);
     int r = fn ? fn(key) : 0;
     reply(fd, r > 0 ? 204 : r == -2 ? 507 : r < 0 ? 503 : 400, NULL, NULL, 0);
@@ -632,6 +691,8 @@ static void handle(int fd) {
     tmdb_page(&b);
   else if (!strcmp(rest, "/trakt"))
     trakt_page(&b);
+  else if (!strcmp(rest, "/iptv"))
+    iptv_page(&b);
   else if (!strcmp(rest, "/collections"))
     col_page(&b);
   else
@@ -823,6 +884,11 @@ unsigned httpd_hits(void) {
 void httpd_set_key_handler(int (*fn)(const char *key)) {
   pthread_mutex_lock(&mu);
   keyFn = fn;
+  pthread_mutex_unlock(&mu);
+}
+void httpd_set_iptv_handler(int (*fn)(const char *body)) {
+  pthread_mutex_lock(&mu);
+  iptvFn = fn;
   pthread_mutex_unlock(&mu);
 }
 void httpd_set_trakt_handler(int (*fn)(const char *key)) {

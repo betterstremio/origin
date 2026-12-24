@@ -6,6 +6,7 @@
 #include "core/net.h"
 #include "core/update.h"
 #include "core/i18n.h"
+#include "core/kidslock.h"
 #include "ui/qrcard.h"
 #include <stdint.h>
 #include <stdio.h>
@@ -16,6 +17,11 @@
 #define TRAKT_AUTH "https://auth.trakt.tv"
 #define SIMKL "https://api.simkl.com"
 #define GRANT "watchHistoryGrant"
+/* Origin's own Simkl application (AUTH V2, sign-in by a code: the id is public and there is no secret). "": none, and
+   Connect Simkl then needs the device's own history-apps.json, as Trakt always does (its sign-in takes a secret) */
+#ifndef SIMKL_CLIENT_ID
+#define SIMKL_CLIENT_ID "0ff1dd67fb2263c25e380255adab956e79ac8d4f56ea9e43675cb351e08329de"
+#endif
 
 static struct {
   int service, busy, done;
@@ -42,8 +48,8 @@ static int valid(const char *s, size_t cap) {
          strspn(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~") == strlen(s);
 }
 
-/* Never ship a shared client secret. Read the device owner's private registration only on opt-in. */
-static int registration(int service, char *client, char *secret) {
+/* Never ship a shared client secret. The device owner's private registration, read from its file. */
+static int registration_file(int service, char *client, char *secret) {
   char path[1440], buf[2048];
   snprintf(path, sizeof path, "%s/history-apps.json", store_data_dir());
   FILE *f = fopen(path, "rb");
@@ -63,6 +69,19 @@ static int registration(int service, char *client, char *secret) {
   }
   cJSON_Delete(j);
   return ok;
+}
+
+static int registration(int service, char *client, char *secret) {
+  if (registration_file(service, client, secret))
+    return 1;
+  if (service != HISTORY_SIMKL || !valid(SIMKL_CLIENT_ID, 128))
+    return 0;
+  strcpy(client, SIMKL_CLIENT_ID);
+  return 1;
+}
+int history_registered(int service) {
+  char client[128], secret[128];
+  return registration(service, client, secret);
 }
 
 int history_service(void) {
@@ -238,6 +257,8 @@ static void switched(const char *from, const char *to);
 void history_connect(int service, void (*changed)(void)) {
   store_scope_observe(switched);
   history_cancel();
+  if (device_kids_active())
+    return;
   if (!registration(service, pair.client, pair.secret)) {
     toast(T("Set up this service in history-apps.json first"), 4000, NULL);
     return;
@@ -268,6 +289,8 @@ static void reported(int status, const unsigned char *body, size_t len, void *ud
 }
 
 static void submit(int service, const cJSON *g, const char *payload) {
+  if (device_kids_active())
+    return; /* (nor one that waited for a new token while Kids mode was turned on) */
   const char *client = js_str(g, "client", ""), *token = js_str(g, "token", "");
   const char *url = TRAKT "/sync/history";
   char headers[800], simkl[640];
@@ -397,7 +420,7 @@ static void renewed(int status, const unsigned char *body, size_t len, void *ud)
 }
 
 void history_completed(const char *imdb, int series, int season, int episode) {
-  int service = history_service();
+  int service = device_kids_active() ? HISTORY_OFF : history_service(); /* (never what a child watches) */
   if (!service || !imdb || strncmp(imdb, "tt", 2) || !imdb[2] || strlen(imdb) > 20 ||
       strspn(imdb + 2, "0123456789") != strlen(imdb + 2) || (series && (season < 0 || episode < 1)))
     return;
