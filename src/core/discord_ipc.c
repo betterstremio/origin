@@ -37,6 +37,8 @@ int discord_ipc_open(DiscordConn *c) {
   }
   return -1;
 }
+/* (no timeout here, unlike the socket's 2 s: a Discord that stops reading holds the status thread, never the UI one,
+   which only takes the mutex briefly in discord_tick) */
 static int write_all(DiscordConn *c, const unsigned char *b, size_t n) {
   while (n) {
     DWORD w = 0;

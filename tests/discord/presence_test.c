@@ -162,7 +162,7 @@ int main(void) {
 
   /* paused: told, no bar (after the gap) */
   pState = 3;
-  f = wait_frame(1, 2500);
+  f = wait_frame(1, 4000);
   ac = f ? activity(f, &r) : NULL;
   CHECK(ac && strstr(field(ac, "state"), "Paused") && !cJSON_GetObjectItem(ac, "timestamps"), "paused: %s",
         f ? f : "-");
@@ -171,7 +171,7 @@ int main(void) {
 
   /* played on and sought ahead: the bar moves */
   pState = 2, pPos = 900;
-  f = wait_frame(2, 2500);
+  f = wait_frame(2, 4000);
   ac = f ? activity(f, &r) : NULL;
   const cJSON *ts = ac ? cJSON_GetObjectItem(ac, "timestamps") : NULL;
   double span = ts ? cJSON_GetObjectItem(ts, "end")->valuedouble - cJSON_GetObjectItem(ts, "start")->valuedouble : 0;
@@ -183,7 +183,7 @@ int main(void) {
 
   /* a trailer: the status goes */
   pNow.trailer = 1;
-  f = wait_frame(3, 2500);
+  f = wait_frame(3, 4000);
   ac = f ? activity(f, &r) : NULL;
   CHECK(f && !ac, "a trailer: cleared: %s", f ? f : "-");
   if (f)
@@ -192,22 +192,22 @@ int main(void) {
   /* a film again, then it ends */
   pNow.trailer = 0, pNow.episode = 0, pNow.season = -1;
   snprintf(pNow.name, sizeof pNow.name, "Dune");
-  f = wait_frame(4, 2500);
+  f = wait_frame(4, 4000);
   ac = f ? activity(f, &r) : NULL;
   CHECK(ac && !strcmp(field(ac, "details"), "Dune") && !cJSON_GetObjectItem(ac, "state"), "a film: %s", f ? f : "-");
   if (f)
     cJSON_Delete(r);
   pState = 0;
-  f = wait_frame(5, 2500);
+  f = wait_frame(5, 1200); /* (at its tick: a clear does not wait out the gap after the update, GAP_MS here 2 s) */
   ac = f ? activity(f, &r) : NULL;
-  CHECK(f && !ac, "ended: cleared");
+  CHECK(f && !ac, "ended: cleared at once");
   if (f)
     cJSON_Delete(r);
 
   /* switched off: told, and the connection let go */
   pState = 2;
   swOn = "false", serial++;
-  f = wait_frame(6, 2500);
+  f = wait_frame(6, 1200);
   ms_sleep(300);
   pthread_mutex_lock(&mu);
   CHECK(f && !strstr(f, "activity") && closes == 1 && conns == 1, "off: cleared and closed (%d %d)", conns, closes);

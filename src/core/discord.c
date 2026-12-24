@@ -103,7 +103,7 @@ static void *worker(void *arg) {
     pthread_mutex_lock(&mu);
     long long now = now_ms(), wake = -1; /* -1: until there is a change */
     if (want.gen != done || again)
-      wake = c.h != -1 ? lastSend + GAP_MS : want.on && want.show ? nextTry : now;
+      wake = c.h != -1 ? (want.on && want.show ? lastSend + GAP_MS : now) : want.on && want.show ? nextTry : now;
     if (c.h != -1 && (wake < 0 || wake > now + 1000))
       wake = now + 1000; /* (Discord's pings answered) */
     if (wake < 0)
@@ -139,8 +139,8 @@ static void *worker(void *arg) {
         continue;
       }
     }
-    if (now - lastSend < GAP_MS && now >= lastSend)
-      continue;
+    if (show && now - lastSend < GAP_MS && now >= lastSend)
+      continue; /* (a clear goes at once: the status leaves when the switch is turned off, not up to 15 s later) */
     char *j = discord_activity_json(show ? &a : NULL, pid, ++nonce);
     int bad = !j || discord_ipc_write(&c, DISCORD_OP_FRAME, j);
     free(j);

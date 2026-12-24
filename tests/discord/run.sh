@@ -7,7 +7,7 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"; OUT="${OUT:-$ROOT/build}"; mkdir -p
 FL=(-std=c11 -D_GNU_SOURCE -DSB_DISCORD=1 -Wall -Wextra -Wno-unused-parameter -O1 -g ${SB_ASAN:+-fsanitize=address,undefined} -I"$ROOT/src" -I"$ROOT/third_party/cjson")
 LIB=("$ROOT/src/core/discord_msg.c" "$ROOT/src/core/discord_ipc.c" "$ROOT/third_party/cjson/cJSON.c" -lpthread -lm)
 cc "${FL[@]}" "$ROOT/tests/discord/discord_test.c" "${LIB[@]}" -o "$OUT/discord_test"
-cc "${FL[@]}" '-DSB_DISCORD_CLIENT_ID="42"' -DGAP_MS=1000 -DRETRY_MS=500 "$ROOT/tests/discord/presence_test.c" \
+cc "${FL[@]}" '-DSB_DISCORD_CLIENT_ID="42"' -DGAP_MS=2000 -DRETRY_MS=500 "$ROOT/tests/discord/presence_test.c" \
   "$ROOT/src/core/discord.c" "${LIB[@]}" -o "$OUT/discord_presence_test"
 "$OUT/discord_test"
 "$OUT/discord_presence_test"
