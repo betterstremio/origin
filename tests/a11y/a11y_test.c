@@ -53,12 +53,22 @@ int main(void) {
   frame(description, 150);
   frame(description, 300);
   assert(nsaid == 4 && strlen(last) == sizeof last - 1);
+  char wide[600]; /* 3-byte characters past the buffer: cut before the one that does not fit, not inside it */
+  for (int i = 0; i + 3 < (int)sizeof wide; i += 3)
+    memcpy(wide + i, "\xe3\x81\x82", 3), wide[i + 3] = 0;
+  frame(wide, 16);
+  frame(wide, 300);
+  frame(wide, 16);
+  assert(nsaid == 5 && strlen(last) == 510 && !memcmp(last + 507, "\xe3\x81\x82", 3));
+  frame(wide, 300); /* the same words, cut the same way: not read again */
+  frame(wide, 16);
+  assert(nsaid == 5);
   reader = 0;
   clock_ms += 5000;
   frame("Search", 16);
   frame("Search", 300);
   frame("Search", 16);
-  assert(nsaid == 4); /* no reader: nothing */
+  assert(nsaid == 5); /* no reader: nothing */
   puts("all passed");
   return 0;
 }

@@ -22,12 +22,33 @@ int a11y_on(void) {
   }
   return on;
 }
+/* the words, cut to the buffer at a character's start: a cut through a character is invalid UTF-8, which
+   [NSString stringWithUTF8String:] refuses (nothing read) */
+static void copy_whole_chars(char *to, size_t cap, const char *from) {
+  size_t n = strlen(from);
+  if (n >= cap) {
+    n = cap - 1;
+    size_t j = n;
+    while (j > 0 && ((unsigned char)from[j - 1] & 0xC0) == 0x80)
+      j--; /* back to the last character's first byte */
+    if (j > 0) {
+      unsigned char c = (unsigned char)from[j - 1];
+      size_t len = c >= 0xF0 ? 4 : c >= 0xE0 ? 3 : c >= 0xC0 ? 2 : 1;
+      if (j - 1 + len > n)
+        n = j - 1; /* that character does not fit: it goes */
+    }
+  }
+  memcpy(to, from, n);
+  to[n] = 0;
+}
 void a11y_focus(const char *words) {
   if (!words || !*words || !a11y_on())
     return;
   seen = 1;
-  if (strncmp(words, cur, sizeof cur - 1)) {
-    snprintf(cur, sizeof cur, "%s", words);
+  char w[sizeof cur];
+  copy_whole_chars(w, sizeof w, words);
+  if (strcmp(w, cur)) {
+    memcpy(cur, w, sizeof cur);
     curAt = SDL_GetTicks();
   }
 }

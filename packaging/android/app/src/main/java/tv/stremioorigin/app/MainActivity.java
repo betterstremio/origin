@@ -341,8 +341,10 @@ public class MainActivity extends SDLActivity {
             android.accessibilityservice.AccessibilityServiceInfo.FEEDBACK_SPOKEN).isEmpty() ? 1 : 0;
     }
     @SuppressWarnings("deprecation")
-    public static void uiAnnounce(final String s) {
-        final MainActivity a = self; if (a == null || s == null) return;
+    public static void uiAnnounce(final byte[] b) {
+        final MainActivity a = self; if (a == null || b == null) return;
+        /* the C side's UTF-8, decoded here: a bad or cut byte becomes a replacement character instead of a JNI abort */
+        final String s = new String(b, java.nio.charset.StandardCharsets.UTF_8);
         a.runOnUiThread(() -> a.getWindow().getDecorView().announceForAccessibility(s));
     }
     /* SDL's Java turns ACTION_CANCEL into ordinary lifts: the C side is told first, so a cancel acts on nothing */

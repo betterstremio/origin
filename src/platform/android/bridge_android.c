@@ -105,7 +105,7 @@ static int act_ready(JNIEnv *e) {
   mFont = (*e)->GetStaticMethodID(e, act, "uiFontScale", "()I");
   mKbd = (*e)->GetStaticMethodID(e, act, "uiKeyboardKind", "(I)V");
   mSr = (*e)->GetStaticMethodID(e, act, "uiScreenReader", "()I");
-  mSay = (*e)->GetStaticMethodID(e, act, "uiAnnounce", "(Ljava/lang/String;)V");
+  mSay = (*e)->GetStaticMethodID(e, act, "uiAnnounce", "([B)V");
   if (!mOri || !mImm || !mHap || !mSafe || !mOpen || !mBrG || !mBrS || !mVoG || !mVoS || !mGest || !mFont || !mKbd ||
       !mSr || !mSay) {
     (*e)->ExceptionClear(e);
@@ -205,8 +205,12 @@ void plat_announce(const char *utf8) {
   JNIEnv *e = env();
   if (!utf8 || !act_ready(e))
     return;
-  jstring a = (*e)->NewStringUTF(e, utf8);
+  /* bytes, decoded by Java: NewStringUTF takes modified UTF-8 only (no 4-byte form), and CheckJNI aborts on others */
+  jsize n = (jsize)strlen(utf8);
+  jbyteArray a = (*e)->NewByteArray(e, n);
   if (a)
+    (*e)->SetByteArrayRegion(e, a, 0, n, (const jbyte *)utf8);
+  if (a && !(*e)->ExceptionCheck(e))
     (*e)->CallStaticVoidMethod(e, act, mSay, a);
   if ((*e)->ExceptionCheck(e))
     (*e)->ExceptionClear(e);
