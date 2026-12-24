@@ -1956,6 +1956,8 @@ void settings_ui_size_apply(int pct) {
 #endif
   text_set_zoom(pct > 100 ? pct / 100.0f : 1);
   text_gc();
+  i18n_bump_gen(); /* the screens' own measurements (kept per language generation) are made again */
+  board_invalidate(); /* Home and Library laid out again at the new size */
   topnav_relayout(); /* the tabs' words measured again */
 }
 #if SB_WINDOWED
@@ -3303,12 +3305,11 @@ static float about_hd(void) {
 } /* the head: icon and words, centred */
 static float about_h(void) {
   static float h;
-  static unsigned ser = ~0u;
-  static const char *lang;
-  if (ser == update_serial() && lang == i18n_lang())
-    return h; /* measured once per change, not per frame */
+  static unsigned ser = ~0u, lg;
+  if (ser == update_serial() && lg == i18n_gen())
+    return h; /* measured once per change (the notes, the language, the Text size), not per frame */
   ser = update_serial();
-  lang = i18n_lang();
+  lg = i18n_gen();
   int n = update_note_count();
   h = 28 + about_hd() + 28;
   if (n) {
