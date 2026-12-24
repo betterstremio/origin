@@ -4,6 +4,7 @@
    when the minute, the guide or the details change. */
 #include "screens/livelist.h"
 #include "screens/board.h"
+#include "screens/player.h"
 #include "core/app.h"
 #include "core/hit.h"
 #include "core/i18n.h"
@@ -172,9 +173,34 @@ static void glide(Tween *t, float to, int now) {
   else if (t->to != to)
     tween_to(t, to, 0.18f, EASE_ROW);
 }
-static void play(const Item *it) {
-  if (it && it->id[0])
-    app_open_item(it); /* (a channel plays at once) */
+/* a "tv" item plays itself; a "channel" does once its details are here and list no videos of its own (as is_series in
+   detail.c) */
+static int plays_itself(const Item *it) {
+  if (!strcmp(it->type, "tv"))
+    return 1;
+  const cJSON *v, *m = sb_is_channel(it) ? sb_meta_cached(it->type, it->id) : NULL;
+  if (!m)
+    return 0;
+  const char *dv = js_str(js_obj(m, "behaviorHints"), "defaultVideoId", NULL);
+  if (dv)
+    return sb_live_play(it->type, it->id, dv);
+  cJSON_ArrayForEach(v, js_arr(m, "videos")) {
+    const char *id = js_str(v, "id", "");
+    if (*id && strcmp(id, it->id))
+      return 0;
+  }
+  return 1;
+}
+void livelist_open(const Item *it) {
+  if (!it || !it->id[0])
+    return;
+  if (plays_itself(it))
+    player_choose_best(it->type, it->id, it->id); /* its best source, as Channel + / - does */
+  else
+    app_open_item(it);
+}
+int livelist_on_category(void) {
+  return L.pane == 0;
 }
 
 /* ---- the guide's focus ---- */
@@ -234,7 +260,7 @@ int livelist_key(int k) {
     return 1;
   }
   if (k == K_PLAY || k == K_PLAYPAUSE) {
-    play(it);
+    livelist_open(it);
     return 1;
   }
   if (L.pane == 0) {
@@ -280,7 +306,7 @@ int livelist_key(int k) {
         sound_focus();
       }
     } else if (k == K_OK)
-      play(it);
+      livelist_open(it);
     return 1;
   }
   /* the guide */
@@ -289,7 +315,7 @@ int livelist_key(int k) {
     return 1;
   }
   if (k == K_OK) {
-    play(it);
+    livelist_open(it);
     return 1;
   }
   if (k == K_UP || k == K_DOWN) {
@@ -372,7 +398,7 @@ static void watch_click(int a, int b) {
   LiveRow r;
   int row, col;
   if (focus_row(&r, &row, &col) && col < r.n)
-    play(&r.items[col]);
+    livelist_open(&r.items[col]);
 }
 static void back_click(int a, int b) {
   (void)a;

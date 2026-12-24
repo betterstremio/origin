@@ -888,7 +888,9 @@ static void fail(const char *t) {
   video_unload();
   P.live = 0;
   P.canNext = P.st.url[0] && strcmp(P.type, "other") && !P.isTrailer;
-  if (P.canNext)
+  if (P.canNext && sb_live_play(P.type, P.id, P.vid))
+    best_pass(P.vid, &P.st); /* (a channel off the air: left out until it is picked again) */
+  else if (P.canNext)
     best_skip(&P.st); /* OK picks the best of the others */
   int autoGo = P.canNext && autoPick && !P.pictured && autoTries < AUTO_TRIES;
   P.autoNextAt = autoGo ? now_() + 1.5 : 0;
@@ -7542,8 +7544,8 @@ static void on_best_done(const Stream *s, const BestRate *r, void *ud) {
       close_player(1, 0);
       return;
     }
-    if (kids_active()) { /* (there is no list to pick from) */
-      fail(T("No playable source for this title"));
+    if (kids_active() || live_channel()) { /* (there is no list to pick from) */
+      fail(T(kids_active() ? "No playable source for this title" : "Could not play"));
       return;
     }
     fail(FORM_SAYS(T("No stream suits this TV. Pick one from the list"),
@@ -7780,6 +7782,8 @@ static void choose_prepared(const char *vid, int fromStart) {
 void player_choose_best(const char *type, const char *id, const char *vid) {
   if (!kids_playable(type, id, vid))
     return;
+  if (sb_live_play(type, id, vid))
+    best_pass_clear(); /* a channel picked again is tried again, with Channel + / - too: it often has one source */
   open_title(type, id);
   choose_prepared(vid, 0);
 }
