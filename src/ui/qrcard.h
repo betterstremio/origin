@@ -27,4 +27,7 @@ void qrcard_note(const char *msg); /* desktop: a line under the paste button, ho
 void qrcard_show_tmdb(void (*onClose)(int hasKey, void *ud), void *ud);
 /* Settings > Keys > Ratings and reviews: the Trakt client id page */
 void qrcard_show_trakt(void (*onClose)(int hasKey, void *ud), void *ud);
+/* Settings > Keys > Live TV playlists: the page for an M3U link or an Xtream login; onClose(added, ud) once it is
+ * closed */
+void qrcard_show_iptv(void (*onClose)(int added, void *ud), void *ud);
 #endif

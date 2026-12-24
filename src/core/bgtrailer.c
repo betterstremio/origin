@@ -506,6 +506,10 @@ static void try_start(const BgtView *v) {
   const char *mode = preview_mode();
   if (!strcmp(mode, "off") || getenv("SB_NOBTR"))
     return; /* (SB_NOBTR: development, measuring without it) */
+#if SB_WINDOWED
+  if (plat_power_saving() == 2)
+    return; /* Low Power Mode or Battery saver: no clip starts by itself */
+#endif
   snprintf(tid, sizeof tid, "%s", v->focused->id);
   snprintf(ttype, sizeof ttype, "%s", v->focused->type);
   quick = 0;
@@ -631,6 +635,13 @@ void bgt_tick(const BgtView *v) {
   if (t - lastCheck < 1)
     return;
   lastCheck = t;
+#if SB_WINDOWED
+  if ((st == S_LOAD || st == S_SHOW) && plat_power_saving() == 2) {
+    fprintf(stderr, "[btr] stop: Low Power Mode or Battery saver came on\n");
+    stop_soft(); /* (one started on mains; idleOn stays, so none starts again until a key) */
+    return;
+  }
+#endif
   int idle = v->idle > 3 && v->browsing && v->focused && !v->blocked;
   if (idle && !idleOn && st == S_OFF) {
     idleOn = 1;

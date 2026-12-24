@@ -110,7 +110,7 @@ void sb_catalog_page(const CatalogDef *def, int skip, void (*cb)(ItemList *list,
 int sb_source_def(const char *addonId, const char *base, const char *type, const char *catalog, const char *genre,
                   const char *title, CatalogDef *d);
 int sb_name_defs(const char *title, CatalogDef *out, int max);
-int sb_search_defs_type(const char *q, CatalogDef *out, int max, const char *type); /* only that type's ("tv") */
+int sb_search_defs_type(const char *q, CatalogDef *out, int max, int live); /* live: only Live TV's catalogues */
 int sb_live_search_available(void); /* an installed Live TV catalogue that takes a search */
 void itemlist_free(ItemList *l); /* a malloc'd list (catalog answers) */
 void itemlist_clear(ItemList *l); /* the items of a list kept elsewhere */
@@ -127,7 +127,13 @@ int sb_video_unreleased(const cJSON *video); /* not aired yet by the title page'
 void sb_fill_item(Item *it, const cJSON *m, const char *type);
 int sb_img_hiq(void); /* the big picture sizes are asked for (a desktop, or a webOS TV with the memory for them) */
 const char *sb_poster_of(const Item *it, char *buf, size_t cap);
-int sb_is_channel(const Item *it); /* a Live TV channel (type "tv") */
+/* Channels come in two types: Live TV's "tv", and Stremio's "channel", which is a live one too when its details list no
+   videos (its own id is its stream, #486) but a YouTube-like channel when they do (each video plays and keeps its place
+   as an episode does). A catalogue of either type is one of Live TV's and its cards are channels' tiles; what plays
+   live (no progress kept, Channel + and -, sources to choose from) is a "tv" one, or a "channel" played as itself */
+int sb_type_channel(const char *type);
+int sb_live_play(const char *type, const char *id, const char *vid); /* vid: the video playing (empty: id itself) */
+int sb_is_channel(const Item *it); /* a channel's card: sb_type_channel */
 const char *sb_bg_small(const Item *it, char *buf, size_t cap);
 const char *sb_bg_mid(const Item *it, char *buf, size_t cap);
 const char *sb_bg_card(const Item *it, char *buf, size_t cap);

@@ -1,4 +1,5 @@
 #include "core/hproxy.h"
+#include "core/hlsrw.h"
 #include "core/convstat.h"
 #include "core/net.h"
 #include "core/rdpar.h"
@@ -57,7 +58,14 @@ typedef struct {
   char hdr[2048];
   size_t hl;
   const Ent *e;
+  /* an HLS playlist: held whole (its head too) and sent with its addresses made local (core/hlsrw.h); base is the
+     address it came from, after any redirect, for its relative ones */
+  int plType, pl;
+  char *body, held[3072], base[4096];
+  size_t bn, heldN;
+  unsigned id;
 } Conn;
+#define PL_MAX (2 << 20) /* a bigger "playlist" is passed on as it is */
 static const char *const PASS[] = {
   "content-type:", "content-length:", "content-range:", "accept-ranges:", "last-modified:", "etag:", NULL
 };
@@ -77,33 +85,64 @@ static int overridden(const Ent *e, const char *line) { /* the addon's response 
   }
   return 0;
 }
+static int head_make(const Conn *c, char *head, size_t cap, long long len) { /* len >= 0: a new Content-Length */
+  int k = snprintf(head, cap, "HTTP/1.1 %d %s\r\n", c->status, c->status < 300 ? "OK" : "Error");
+  for (const char *p = c->hdr, *end = c->hdr + c->hl; p < end && k < (int)cap - 4;) { /* (lines that keep their \r\n) */
+    const char *nl = memchr(p, '\n', (size_t)(end - p));
+    size_t l = nl ? (size_t)(nl - p) + 1 : (size_t)(end - p);
+    if (len < 0 || (strncasecmp(p, "content-length:", 15) && strncasecmp(p, "content-range:", 14)))
+      k += snprintf(head + k, cap - k, "%.*s", (int)l, p);
+    p += l;
+  }
+  for (const char *p = c->e->resp; *p && k < (int)cap - 4;) {
+    size_t l = strcspn(p, "\n");
+    if (len < 0 || strncasecmp(p, "content-length:", 15))
+      k += snprintf(head + k, cap - k, "%.*s\r\n", (int)l, p);
+    p += l + (p[l] == '\n');
+  }
+  if (len >= 0 && k < (int)cap - 4)
+    k += snprintf(head + k, cap - k, "Content-Length: %lld\r\n", len);
+  if (k < (int)cap - 4)
+    k += snprintf(head + k, cap - k, "Connection: close\r\n\r\n");
+  return k < (int)cap ? k : (int)cap - 1;
+}
 static void on_hdr(const char *line, void *ud) {
   Conn *c = ud;
-  if (c->sent)
+  if (c->sent || c->pl)
     return;
   int code;
   if (sscanf(line, "HTTP/%*s %d", &code) == 1) {
     c->status = code;
     c->hl = 0;
+    c->plType = 0;
     return;
   } /* a new hop */
+  if (c->status >= 300 && c->status < 400 && !strncasecmp(line, "location:", 9)) {
+    char loc[4096], b[4096];
+    const char *v = line + 9;
+    while (*v == ' ')
+      v++;
+    snprintf(loc, sizeof loc, "%.*s", (int)strcspn(v, "\r\n"), v);
+    hls_resolve(c->base, loc, b, sizeof b);
+    snprintf(c->base, sizeof c->base, "%s", b);
+    return;
+  }
+  if (!strncasecmp(line, "content-type:", 13) && strcasestr(line, "mpegurl"))
+    c->plType = 1;
   if (line[0] == '\r' || line[0] == '\n') {
     if (c->status < 200 || (c->status >= 300 && c->status < 400))
       return; /* the end of a redirect's head */
-    char head[3072];
-    int k = snprintf(head, sizeof head, "HTTP/1.1 %d %s\r\n%.*s", c->status, c->status < 300 ? "OK" : "Error",
-                     (int)c->hl, c->hdr);
-    for (const char *p = c->e->resp; *p && k < (int)sizeof head - 4;) {
-      const char *nl = strchr(p, '\n');
-      size_t l = nl ? (size_t)(nl - p) : strlen(p);
-      k += snprintf(head + k, sizeof head - k, "%.*s\r\n", (int)l, p);
-      if (!nl)
-        break;
-      p = nl + 1;
+    const char *q = c->base + strcspn(c->base, "?#");
+    int named = q - c->base >= 5 && (!strncasecmp(q - 5, ".m3u8", 5) || !strncasecmp(q - 4, ".m3u", 4));
+    if (!c->head && c->status == 200 && (c->plType || named)) {
+      c->pl = 1; /* (said when the whole of it has come) */
+      c->heldN = (size_t)head_make(c, c->held, sizeof c->held, -1);
+      return;
     }
-    k += snprintf(head + k, sizeof head - k, "Connection: close\r\n\r\n");
+    char head[3072];
+    int k = head_make(c, head, sizeof head, -1);
     c->sent = 1;
-    if (!send_all(c->fd, head, (size_t)(k < (int)sizeof head ? k : (int)sizeof head - 1)))
+    if (!send_all(c->fd, head, (size_t)k))
       c->failed = 1;
     return;
   }
@@ -116,12 +155,37 @@ static void on_hdr(const char *line, void *ud) {
       }
     }
 }
+static int pl_flush(Conn *c) { /* not a playlist after all: its head and what came of it, then on as it comes */
+  c->pl = 0;
+  c->sent = 1;
+  if (!send_all(c->fd, c->held, c->heldN) || (c->bn && !send_all(c->fd, c->body, c->bn)))
+    c->failed = 1;
+  free(c->body);
+  c->body = NULL;
+  c->bn = 0;
+  return !c->failed;
+}
 static int on_body(const unsigned char *p, size_t n, void *ud) {
   Conn *c = ud;
   if (c->failed)
     return 0;
   if (!p)
     return 1;
+  if (c->pl) {
+    char *b = c->bn + n <= PL_MAX ? realloc(c->body, c->bn + n + 1) : NULL;
+    if (!b) {
+      if (pl_flush(c) && send_all(c->fd, p, n))
+        return 1;
+      c->failed = 1;
+      return 0;
+    }
+    memcpy(b + c->bn, p, n);
+    c->body = b;
+    c->bn += n;
+    if (c->bn >= 16 && !hls_is_playlist(c->body, c->bn))
+      return pl_flush(c);
+    return 1;
+  }
   if (!c->sent)
     return 1;
   if (!send_all(c->fd, p, n)) {
@@ -129,6 +193,23 @@ static int on_body(const unsigned char *p, size_t n, void *ud) {
     return 0;
   }
   return 1;
+}
+static void pl_send(Conn *c) { /* the playlist, whole, its addresses local */
+  size_t n = 0;
+  char *pl = hls_is_playlist(c->body, c->bn) ? hls_rewrite(c->body, c->bn, c->base, port, c->id, &n) : NULL;
+  if (!pl) {
+    pl_flush(c);
+    return;
+  }
+  char head[3072];
+  int k = head_make(c, head, sizeof head, (long long)n);
+  c->pl = 0;
+  c->sent = 1;
+  if (!send_all(c->fd, head, (size_t)k) || !send_all(c->fd, pl, n))
+    c->failed = 1;
+  free(pl);
+  free(c->body);
+  c->body = NULL;
 }
 #if SB_HAS_DTS
 /* ---- a file's sound converted for the TV: a local HLS stream ----
@@ -1202,23 +1283,24 @@ static void *serve(void *a) {
       break;
   }
   req[got] = 0;
-  char method[8] = "", path[256] = "";
+  char method[8] = "", path[4400] = "", sub[4096] = "";
   unsigned id = 0;
 #if SB_HAS_DTS
-  if (sscanf(req, "%7s %255s", method, path) == 2 && sscanf(path, "/h/%u/", &id) == 1) {
+  if (sscanf(req, "%7s %4399s", method, path) == 2 && sscanf(path, "/h/%u/", &id) == 1) {
     conv_serve(fd, id, path, !strcmp(method, "HEAD"));
     close(fd);
     return NULL;
   }
 #else
-  (void)sscanf(req, "%7s %255s", method, path);
+  (void)sscanf(req, "%7s %4399s", method, path);
 #endif
   if (!strncmp(path, "/n/", 3)) { /* a Usenet stream (core/usenet.c) */
     usenet_serve(req, send_fd, &fd);
     close(fd);
     return NULL;
   }
-  if (sscanf(path, "/s/%u", &id) == 1) {
+  /* /s/<id>/: the stream itself; /u/<id>/<hex>/: an address in its playlist, asked with its request headers */
+  if (sscanf(path, "/s/%u", &id) == 1 || hls_local_parse(path, &id, sub, sizeof sub)) {
     Ent e;
     int found = 0;
     pthread_mutex_lock(&mu);
@@ -1228,6 +1310,12 @@ static void *serve(void *a) {
         found = 1;
       }
     pthread_mutex_unlock(&mu);
+    if (found && sub[0]) {
+      if (!hls_same_origin(e.url, sub))
+        hls_strip_creds(e.req); /* (another server than the stream's: not the addon's login for this one) */
+      snprintf(e.url, sizeof e.url, "%s", sub);
+      e.resp[0] = 0; /* (the addon's response headers are the stream's own) */
+    }
     if (found) {
       char hdrs[1024];
       snprintf(hdrs, sizeof hdrs, "%s", e.req);
@@ -1245,7 +1333,12 @@ static void *serve(void *a) {
       c.fd = fd;
       c.e = &e;
       c.head = !strcmp(method, "HEAD");
+      c.id = id;
+      snprintf(c.base, sizeof c.base, "%s", e.url);
       int st = net_pipe_sync(e.url, hdrs, c.head, on_hdr, on_body, &c, 60);
+      if (c.pl && !c.failed && st == 200)
+        pl_send(&c); /* (one cut short is not sent: the player asks again) */
+      free(c.body);
       if (!c.sent) {
         char b[128];
         int k = snprintf(b, sizeof b, "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
@@ -1311,6 +1404,9 @@ static int start_locked(void) {
     return 0;
   }
   port = ntohs(a.sin_port);
+  unsigned char k[16];
+  if (plat_random(k, sizeof k)) /* (without it a playlist is passed on as it came) */
+    hls_set_key(k);
   lsock = s;
   pthread_t t;
   if (pthread_create(&t, NULL, accept_loop, NULL)) {

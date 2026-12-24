@@ -619,7 +619,7 @@ static LangMask codes_named(const char *raw) {
   }
   return m;
 }
-static LangMask langs_named(const char *raw, const char *l) {
+static LangMask langs_in(const char *raw, const char *l) {
   int strict = curLangs != NULL, nl = strict ? NLANG : NLANG_WEB, otherIndian = 0;
   LangMask m = strict ? codes_named(raw) : 0; /* (the web app reads no codes) */
   for (int i = 0; i < nl; i++) {
@@ -639,6 +639,155 @@ static LangMask langs_named(const char *raw, const char *l) {
       m |= LBIT(i); /* a flag (India's: Hindi, unless another Indian language is named) */
   return m;
 }
+/* a line an addon labels (AIOStreams and the like: "Áudio · 🇧🇷 🇬🇧", "Legendas · pt-BR · en"): 1 audio, 2 subtitles,
+   0 none; *rest: what follows the label. A word label wants a separator or a mark after it ("Sub Zero" is a title) */
+static int line_label(const char *p, const char **rest) {
+  static const char *const A[] = { "audio",         "audios", "\xc3\x81udio", "\xc3\xa1udio", "\xc3\x81udios",
+                                   "\xc3\xa1udios", NULL };
+  static const char *const S[] = { "subtitles",
+                                   "subtitle",
+                                   "subs",
+                                   "sub",
+                                   "legendas",
+                                   "legenda",
+                                   "subt\xc3\xadtulos",
+                                   "subtitulos",
+                                   "sous-titres",
+                                   "sous titres",
+                                   "untertitel",
+                                   "sottotitoli",
+                                   "napisy",
+                                   "altyaz\xc4\xb1",
+                                   "altyazi",
+                                   "\xd0\xa1\xd1\x83\xd0\xb1\xd1\x82\xd0\xb8\xd1\x82\xd1\x80\xd1\x8b",
+                                   "\xd1\x81\xd1\x83\xd0\xb1\xd1\x82\xd0\xb8\xd1\x82\xd1\x80\xd1\x8b",
+                                   "\xd8\xaa\xd8\xb1\xd8\xac\xd9\x85\xd8\xa9",
+                                   NULL };
+  while (*p == ' ' || *p == '\t')
+    p++;
+  if (!strncmp(p, "\xf0\x9f\x94\x8a", 4) || !strncmp(p, "\xf0\x9f\x97\xa3", 4)) { /* 🔊 🗣 */
+    *rest = p + 4;
+    return 1;
+  }
+  if (!strncmp(p, "\xf0\x9f\x92\xac", 4)) { /* 💬 */
+    *rest = p + 4;
+    return 2;
+  }
+  while ((unsigned char)*p >= 0xe2 || ((unsigned char)*p >= 0x80 && (unsigned char)*p < 0xc0) || *p == ' ')
+    p++; /* another mark before the word ("📝 Legendas") */
+  for (int k = 0; k < 2; k++)
+    for (const char *const *w = k ? S : A; *w; w++) {
+      size_t n = strlen(*w);
+      if (strncasecmp(p, *w, n) || wch((unsigned char)p[n]))
+        continue;
+      const char *q = p + n;
+      while (*q == ' ')
+        q++;
+      if (*q && !strchr(":|=", *q) && (unsigned char)*q < 0x80)
+        continue;
+      *rest = q;
+      return k + 1;
+    }
+  return 0;
+}
+/* a lone two-letter code in a list: only separators, marks or the line's ends beside it ("pt-BR · en", "EN | FR",
+   "(ES)"); a word of a sentence ("Português de Portugal", "no info"), "HE-AAC" or the region of "es-AR" is none */
+static int listed_code(const char *s, const char *p) {
+  if ((p > s && (wch((unsigned char)p[-1]) || p[-1] == '-')) || wch((unsigned char)p[2]))
+    return 0;
+  const char *b = p, *e = p + 2;
+  if (*e == '-') { /* its region */
+    if (!wch((unsigned char)e[1]) || !wch((unsigned char)e[2]) || wch((unsigned char)e[3]))
+      return 0;
+    e += 3;
+  }
+  while (b > s && b[-1] == ' ')
+    b--;
+  while (*e == ' ')
+    e++;
+  return (b == s || !wch((unsigned char)b[-1])) && !wch((unsigned char)*e);
+}
+/* where an audio line goes on with its subtitles ("EN · SUB (ES)", "EN | 💬 ES"): its length when it does not */
+static size_t subs_from(const char *s) {
+  for (const char *p = s; *p; p++) {
+    const char *rest, *b = p;
+    if (!strncmp(p, "\xf0\x9f\x92\xac", 4)) /* U+1F4AC */
+      return (size_t)(p - s);
+    while (b > s && b[-1] == ' ')
+      b--;
+    if (b > s && (strchr("|/,;", b[-1]) || (unsigned char)b[-1] >= 0x80) && *p != ' ' &&
+        (line_label(p, &rest) == 2 ||
+         (!strncasecmp(p, "sub", 3) && (p[3] == ' ' || p[3] == '(' || !strncasecmp(p + 3, "s ", 2)))))
+      return (size_t)(p - s);
+  }
+  return strlen(s);
+}
+/* the languages of one labelled line: as any text, and its two-letter codes in either case ("pt-BR · en · es") */
+static LangMask line_langs(const char *raw) {
+  char l[1024];
+  lower(raw, l, sizeof l);
+  LangMask m = 0;
+  int nl = curLangs ? NLANG : NLANG_WEB;
+  for (const char *p = l; *p; p++)
+    for (size_t q = 0; q < sizeof ISO2 / sizeof ISO2[0]; q++)
+      if (p[0] == ISO2[q][1][0] + 32 && p[1] == ISO2[q][1][1] + 32 && listed_code(l, p)) {
+        int i = lang_index(ISO2[q][0]);
+        if (i >= 0 && i < nl)
+          m |= LBIT(i);
+      }
+  blank(l, "._-[]()");
+  return m | langs_in(raw, l);
+}
+/* the audio languages a stream names, its lines read apart (s NULL: the text as one): a line labelled audio that names
+   any is all of it, a line labelled subtitles is subtitles only (*subs), the rest as before. Brazilian releases say it
+   in a word: DUBLADO (already Portuguese) or LEGENDADO, the original with Portuguese subtitles, its 🇧🇷 those */
+static LangMask langs_named(const Stream *s, const char *raw, const char *l, LangMask *subs) {
+  LangMask aud = 0, sub = 0, m;
+  int subLines = 0;
+  char rest[2048];
+  size_t r = 0;
+  rest[0] = 0;
+  const char *src[3] = { s ? (s->name[0] ? s->name : s->addon) : NULL, s ? s->title : NULL, s ? s->filename : NULL };
+  for (int k = 0; k < 3; k++)
+    for (const char *p = src[k]; p && *p;) {
+      size_t n = strcspn(p, "\r\n");
+      char line[1024];
+      snprintf(line, sizeof line, "%.*s", (int)(n < sizeof line ? n : sizeof line - 1), p);
+      const char *after;
+      int kind = line_label(line, &after);
+      if (kind == 1) {
+        char part[1024];
+        size_t k2 = subs_from(after);
+        sub |= line_langs(after + k2);
+        snprintf(part, sizeof part, "%.*s", (int)k2, after);
+        aud |= line_langs(part);
+      } else if (kind == 2) {
+        sub |= line_langs(after);
+        subLines = 1;
+      }
+      if (kind != 2 && r + n + 2 < sizeof rest)
+        r += (size_t)snprintf(rest + r, sizeof rest - r, "%s ", line);
+      p += n;
+      p += strspn(p, "\r\n");
+    }
+  if (aud)
+    m = aud; /* the addon says which */
+  else if (subLines) {
+    char rl[2048];
+    lower(rest, rl, sizeof rl);
+    blank(rl, "._-[]()");
+    m = langs_in(rest, rl);
+  } else
+    m = langs_in(raw, l);
+  int pt = lang_index("por");
+  if (!aud && has_word(l, "legendado") && !has_word(l, "dublado")) {
+    sub |= m & LBIT(pt);
+    m &= ~LBIT(pt);
+  }
+  if (subs)
+    *subs = sub;
+  return m;
+}
 static int lang_index(const char *code) {
   if (code && !strcmp(code, "pob"))
     code = "por";
@@ -655,9 +804,9 @@ static int is_multi(const char *l) { /* a MULTI / dual-audio release, whose trac
 }
 /* with curLangs: 0 names the first language, 1 the second, 2 none named / English / multi, 3 only others; -1 none
    wanted (Auto audio track off) */
-static int tier_of(const char *raw, const char *l, LangMask *mOut) {
+static int tier_of(const Stream *s, const char *raw, const char *l, LangMask *mOut, LangMask *subs) {
   int ip = lang_index(curLangs->pri), ifb = lang_index(curLangs->fb), ie = lang_index("eng");
-  LangMask m = langs_named(raw, l);
+  LangMask m = langs_named(s, raw, l, subs);
   int multi = is_multi(l);
   if (mOut)
     *mOut = m;
@@ -671,11 +820,11 @@ static int tier_of(const char *raw, const char *l, LangMask *mOut) {
     return 2;
   return 3;
 }
-static int lang_score(const char *raw, const char *l) {
+static int lang_score(const Stream *s, const char *raw, const char *l) {
   int ia, is, sc = 0;
-  LangMask m;
+  LangMask m, sub = 0;
   if (curLangs) {
-    int t = tier_of(raw, l, &m);
+    int t = tier_of(s, raw, l, &m, &sub);
     ia = lang_index(curLangs->pri);
     is = lang_index(curLangs->subs);
     if (t == 0)
@@ -692,7 +841,7 @@ static int lang_score(const char *raw, const char *l) {
     is = lang_index(prefSubs);
     if (ia < 0)
       ia = ie; /* (no audio language set: English) */
-    m = langs_named(raw, l);
+    m = langs_named(s, raw, l, &sub);
     int multi = is_multi(l);
     if (ia >= 0 && m) {
       if (m & LBIT(ia))
@@ -711,8 +860,8 @@ static int lang_score(const char *raw, const char *l) {
     for (int k = 0; sw[k]; k++)
       if (has_word(l, sw[k]))
         subWord = 1;
-    if (subWord && (m & LBIT(is)))
-      sc += 12;
+    if ((subWord && (m & LBIT(is))) || (sub & LBIT(is)))
+      sc += 12; /* (a line labelled subtitles names them) */
   }
   return sc;
 }
@@ -865,7 +1014,7 @@ static int rate(const Stream *s, const TvCaps *c, double mbps, double dur, BestR
     sc -= 200; /* nothing to fall back to: the picture won't decode */
     weak = 1;
   }
-  sc += lang_score(t, l); /* the user's languages (settings) */
+  sc += lang_score(s, t, l); /* the user's languages (settings) */
   double mb = isfinite(s->size) && s->size > 0 && s->size < 1e14 ? s->size / 1e6 : size_mb(t);
   if (!isfinite(mb) || mb < 0 || mb > 1e8)
     mb = 0; /* a size no file has (a label's "99999999999 GB" too): none */
@@ -886,7 +1035,7 @@ static int rate(const Stream *s, const TvCaps *c, double mbps, double dur, BestR
   o->res = r;
   o->weak = weak;
   o->sized = mb > 0;
-  o->tier = curLangs ? tier_of(t, l, NULL) : -1;
+  o->tier = curLangs ? tier_of(s, t, l, NULL, NULL) : -1;
   o->rank = qrank;
   o->place = 0;
   if (resOut)
@@ -1252,9 +1401,9 @@ static LangMask audio_named(const Stream *s, const BestLangs *reading, char *l, 
   curLangs = reading;
   LangMask m = 0;
   if (tierOut)
-    *tierOut = tier_of(t, l, &m);
+    *tierOut = tier_of(s, t, l, &m, NULL);
   else
-    m = langs_named(t, l);
+    m = langs_named(s, t, l, NULL);
   curLangs = was;
   return m;
 }
@@ -1559,7 +1708,7 @@ void best_stream_tags(const Stream *s, const BestLangs *langs, const char *title
   static const BestLangs none;
   const BestLangs *was = curLangs;
   curLangs = langs ? langs : &none;
-  LangMask m = langs_named(t, b);
+  LangMask m = langs_named(s, t, b, NULL);
   curLangs = was;
   int first[2] = { langs ? lang_index(langs->pri) : -1, langs ? lang_index(langs->fb) : -1 }, n = 0, total = 0;
   for (int i = 0; i < NLANG; i++)
@@ -2543,6 +2692,10 @@ unsigned best_choose(const char *type, const char *vid, int durMin, BestStatusCb
 }
 unsigned best_choose_preferred(const char *type, const char *vid, int durMin, BestStatusCb status, BestDoneCb done,
                                void *ud, int (*prefer)(const Stream *s)) {
+  return best_choose_ex(type, vid, durMin, status, done, ud, prefer, 0);
+}
+unsigned best_choose_ex(const char *type, const char *vid, int durMin, BestStatusCb status, BestDoneCb done, void *ud,
+                        int (*prefer)(const Stream *s), int playAnyLanguage) {
   static unsigned tokN;
   flow_end();
   memset(&F, 0, sizeof F);
@@ -2551,7 +2704,7 @@ unsigned best_choose_preferred(const char *type, const char *vid, int durMin, Be
   F.first = best_first_on();
   F.waitAll = best_wait_all();
   best_order_load(&F.ord);
-  F.noLangList = !strcmp(store_get("autoBestNoLang", "play"), "list");
+  F.noLangList = !playAnyLanguage && !strcmp(store_get("autoBestNoLang", "play"), "list");
   F.tok = ++tokN;
   F.on = 1;
   F.wait = -1;

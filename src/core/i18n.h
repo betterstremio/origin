@@ -10,6 +10,7 @@ const char *i18n_tv_lang(void); /* the platform UI language, with the region for
 int i18n_refresh_tv_lang(void); /* main thread, after a late platform locale arrives: 1 when the TV's language changed */
 int i18n_rtl(void);
 unsigned i18n_gen(void); /* bumps with every language change: strings kept by screens are made again */
+void i18n_bump_gen(void); /* the same without a new language (a new Text size: what screens measured is stale) */
 const char *T(const char *en);
 const char *
 i18n_key_of(const char *translated); /* the English key of a translated string, or NULL (rare uses only: it searches) */

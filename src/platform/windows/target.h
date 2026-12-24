@@ -2,9 +2,12 @@
    tools/build.sh includes this file in every source file (after compat/compat.h, which fills in the POSIX calls). */
 #ifndef SB_TARGET_H
 #define SB_TARGET_H
+#define SB_NATIVE_TEXT_FIRST 1
+#define SB_TEXT_SELECTION_ACK 1
 #define SB_GAMEPAD 1
 #define SB_NOWPLAYING \
   1 /* the system media controls, as Apple's Now Playing (platform/apple/nowplaying.h, smtc_win.c) */
+#define SB_DISCORD 1 /* what plays, as a Discord status when switched on (core/discord.h) */
 #define SB_PKG_KIND "_windows_setup.exe"
 #define SB_DL_SUFFIX ".dll"
 #define SB_HAS_USB 0

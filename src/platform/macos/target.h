@@ -11,6 +11,7 @@
 #define SB_DL_SUFFIX ".dylib"
 #define SB_HAS_USB 0
 #define SB_NOWPLAYING 1 /* Now Playing and the system media commands (platform/apple/nowplaying.h) */
+#define SB_DISCORD 1 /* what plays, as a Discord status when switched on (core/discord.h) */
 #define SB_HAS_CAST 0 /* the receiver would listen on every network at start: macOS asks for network access first */
 #define SB_HAS_DTS 0 /* mpv decodes DTS and TrueHD itself */
 #define SB_VIDEO_UNDER                                                                       \
@@ -55,4 +56,5 @@
 #define SB_FONT_DIR "/System/Library/Fonts"
 #define SB_FONTS_EXACT 1
 #define SB_SYSTEM_REDUCE_MOTION 1 /* plat_reduce_motion: the system's own "reduce motion" is the default of Appearance > Reduce motion */
+#define SB_SCREEN_READER 1 /* plat_screen_reader, plat_announce: the focused item is read out (core/a11y.c) */
 #endif

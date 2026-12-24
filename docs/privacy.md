@@ -33,9 +33,9 @@ other User-Agents, and a stream request can carry headers that the addon supplie
 - **DNS fallback.** If a connection to `api.themoviedb.org`, `image.tmdb.org`, `api.trakt.tv`, or the Share logs
   service at `api.telegra.ph` fails, Origin may look up that host name over DNS-over-HTTPS, first at Cloudflare
   (`cloudflare-dns.com`), then at Google (`dns.google`). They see the host name and Origin's User-Agent.
-- **Android only:** choosing the best stream is on by default. The first time Origin checks that setting, it can
-  measure your connection in the background, even before you play anything (see "Play the best stream automatically"
-  below).
+- **Android, Windows and Mac:** Settings > Autoplay > Play automatically is on by default. The first time Origin
+  checks that setting, it can measure your connection in the background, even before you play anything (see "Play
+  automatically" below).
 - **Casting, on LG TVs and Android:** Origin answers phones on your local network that look for a screen to cast to.
   The answer includes the device's name, a cast id that stays the same, the platform, Origin's version, its port,
   whether a phone is paired, and the device's network (MAC) address when it has one. A paired phone receives the
@@ -76,14 +76,49 @@ other User-Agents, and a stream request can carry headers that the addon supplie
   switch decides only whether Origin skips; the lookup happens either way.
 - **P2P streams.** Like any BitTorrent app, Origin finds peers through trackers (the addon's own and a list of public
   ones), the DHT and other devices on your local network. Peers and trackers see your IP address and what is being
-  downloaded, and Origin uploads pieces to other peers while it plays.
+  downloaded, and Origin uploads pieces to other peers while it plays. If you set Settings > Keys > Streaming server,
+  Origin asks that Stremio server on your local network for the video instead, over plain HTTP. The request holds the
+  torrent's hash, the file's number and any trackers the addon gave.
 - **Usenet (NZB) streams.** When you play an NZB source from an addon, Origin downloads the NZB file from the address
   the addon gave and then the release's posts from your Usenet provider (Settings > Keys), or from the servers the addon
   named, signing in with that account. The provider sees your IP address and which posts are read. Nothing is uploaded.
+- **Watch Together** is off by default and needs a Nuvio account. Switching it on sends nothing by itself. When you
+  start or join a party, Origin uses your session to talk to Nuvio's account and real-time services until you leave.
+  Nuvio gets the party's code when you join, your profile's number, name and colour, and a random id Origin makes for
+  this device and keeps. Nuvio and the others in the party get your name, colour and member id in the party, the
+  title or episode (its ids, names and numbers), the shared position, speed and time of the last change, whether it
+  is paused or waiting, and your own state: browsing, loading, buffering, ready or behind, about how far behind, and
+  the id of the title open in your player, even when it is not the party's. Origin does not send your stream links,
+  your addons or your profile picture.
 - **Trakt**: only if you add your own Trakt client id. Origin then asks `api.trakt.tv` for ratings and reviews, and
   checks the id once when you save it from your phone. It does not sign in to a Trakt account.
-- **"Play the best stream automatically"**: switching it on measures your connection for about seven seconds, with up to
-  three downloads at a time from Cloudflare (`speed.cloudflare.com`); one that finishes early can be followed by another. Switching it off and on again measures again.
+- **Discord status** is off by default. When you turn on Settings > Playback > "Show what you watch on Discord" on a
+  Mac or a PC, Origin tells the Discord app running on the same computer, over its local connection, the name of the
+  film, series or channel that plays, the episode's number and title, the poster's address and where you are in it
+  (or that it is paused). Discord then shows that on your profile to the people who can see your status, and fetches
+  the poster through its own servers. Only pictures on public servers (Metahub, TMDB and the like) are named, never the
+  address of another one: it could hold a key of yours or name your playlist's provider. Nothing is sent while a
+  trailer plays or in Kids mode, and the status goes when the film ends or you turn the switch off. Origin sends
+  nothing when Discord is not running.
+- **Live TV playlists**: only if you add your own M3U link or Xtream Codes login in Settings > Keys. Origin then asks
+  the server in that link, and only that server, for the playlist: when you add it, again about every 12 hours while
+  Live TV is on and nothing is playing, and when you choose "Refresh playlists now". For an Xtream login Origin builds
+  the playlist link from the server, username and password you typed (`/get.php?username=...&password=...`). The
+  server sees your IP address and Origin's User-Agent, and then every channel you play, which comes straight from the
+  address the playlist gives for it, as with any stream. A channel's logo is loaded from the address the playlist
+  names, which can be another server; it sees your IP address too. The playlist goes nowhere else: not to the developer,
+  not to your Stremio or Nuvio account (channels you save to My List stay on this device), and Origin's own log lines
+  never name a playlist or a channel address (a request that fails is logged with the server's name only). The
+  link, the login and a copy of the playlist stay on your device (the link in `iptv-lists.json` in the data folder,
+  the copy in the cache) and are deleted when you remove the playlist.
+  Favorites, custom categories, visibility, numbers, order, the optional XMLTV address and a salted PIN verifier
+  stay in the same local file. The PIN limits access within Origin. It does not encrypt the file or the cache.
+  If you add an XMLTV address, Origin downloads that guide directly from its server, which sees your IP address
+  and User-Agent. It retries failed requests after about 30 minutes and refreshes about every six hours while
+  unlocked, or when you refresh playlists. Matching programme IDs to channels happens on this device.
+- **"Play automatically"** (Settings > Autoplay): switching it on measures your connection for about seven seconds,
+  with up to three downloads at a time from Cloudflare (`speed.cloudflare.com`); one that finishes early can be
+  followed by another. Switching it off and on again measures again.
 - **Share logs**: only when you choose it. Origin removes sign-in details from the logs (and any crash report kept on
   the device), encrypts them so only the maintainers and contributors listed in `src/core/logkeys.inc` can read them (see
   [Sharing logs](sharing-logs.md)), uploads them to `api.telegra.ph` (or to `paste.rs`
@@ -93,7 +128,7 @@ other User-Agents, and a stream request can carry headers that the addon supplie
 - **Samsung start-up errors.** If Origin can't start on a Samsung TV, it can show a QR code for a report. Opening it
   sends GitHub the error code and diagnostic text in the issue form's address, which can include the TV model, the Tizen
   version and which start-up steps ran.
-- **Pages on your local network.** To type a search, enter a key or bring in Collections from your phone, Origin
+- **Pages on your local network.** To type a search, enter a key, add a Live TV playlist or bring in Collections from your phone, Origin
   serves pages on your network at an address with a random code in it that it shows you. They use plain HTTP within
   your network. While **Logs over the network** is on (it stays on after a restart), Origin serves its scrubbed logs to
   any device on your network, also at `/logs` without the code.
@@ -114,5 +149,5 @@ Microsoft depends on your Windows settings.
 What those services do with a request is up to them: [TMDB](https://www.themoviedb.org/privacy-policy),
 [Stremio](https://www.stremio.com/privacy), [Trakt](https://trakt.tv/privacy),
 [GitHub](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement),
-[Cloudflare](https://www.cloudflare.com/privacypolicy/),
+[Cloudflare](https://www.cloudflare.com/privacypolicy/), [Discord](https://discord.com/privacy),
 [Wikimedia](https://foundation.wikimedia.org/wiki/Policy:Privacy_policy). Your addons have their own.

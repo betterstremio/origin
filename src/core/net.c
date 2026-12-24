@@ -186,6 +186,8 @@ typedef struct Req {
   int bg; /* the previews' lane */
   int oom; /* a copy of the request could not be made: it is finished with status 0 */
   size_t maxBody; /* 0: default limit; a longer answer fails the transfer */
+  int keepStart; /* ... unless this is set: then its first maxBody bytes are the body, with its status (cut is set) */
+  int cut;
   char *eff;
   int file; /* net_file: url is a local path */
   struct curl_slist *res; /* CURLOPT_RESOLVE for this transfer (fix_apply), freed with it */
@@ -272,8 +274,14 @@ static size_t on_data(char *p, size_t s, size_t n, void *ud) {
   if (r->len == SIZE_MAX || add > SIZE_MAX - r->len - 1)
     return 0;
   size_t limit = r->maxBody ? r->maxBody : NET_BODY_MAX;
-  if (r->len > limit || add > limit - r->len)
-    return 0;
+  if (r->len > limit || add > limit - r->len) {
+    if (!r->keepStart)
+      return 0;
+    r->cut = 1; /* (the start that fits is kept, then the transfer stops: read_result keeps its status) */
+    if (r->len >= limit)
+      return 0; /* (it ended exactly on the limit before) */
+    add = limit - r->len;
+  }
   size_t need = r->len + add + 1;
   if (need > r->cap) {
     size_t ceiling = limit == SIZE_MAX ? SIZE_MAX : limit + 1; /* room for the terminator */
@@ -287,7 +295,7 @@ static size_t on_data(char *p, size_t s, size_t n, void *ud) {
   memcpy(r->body + r->len, p, add);
   r->len += add;
   r->body[r->len] = 0;
-  return add;
+  return r->cut ? 0 : add;
 }
 /* net_size: "Content-Range: bytes 0-0/<total>" (a 200 instead: its Content-Length); each redirect starts over */
 static size_t on_header(char *p, size_t s, size_t n, void *ud) {
@@ -842,7 +850,7 @@ static int prepare(CURL *c, Req *r, struct curl_slist **hs) {
 static void read_result(CURL *c, Req *r, CURLcode rc) {
   long code = 0;
   f_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &code);
-  r->status = rc == CURLE_OK ? (int)code : 0;
+  r->status = rc == CURLE_OK || (rc == CURLE_WRITE_ERROR && r->cut) ? (int)code : 0;
   if (r->size == 2) {
     char *e = NULL;
     f_easy_getinfo(c, CURLINFO_EFFECTIVE_URL, &e);
@@ -858,7 +866,7 @@ static void read_result(CURL *c, Req *r, CURLcode rc) {
     r->len = (size_t)k;
     r->status = (int)code;
   } /* the server's answer even without a size (a 404 says why a film will not play); 0 = no answer */
-  net_stats(c, rc, r->waitMs);
+  net_stats(c, rc == CURLE_WRITE_ERROR && r->cut ? CURLE_OK : rc, r->waitMs); /* (a start kept: not a failure) */
 }
 static int cancel_progress(void *ud, curl_off_t a, curl_off_t b, curl_off_t c, curl_off_t d) {
   (void)a;
@@ -889,6 +897,7 @@ static void perform(Req *r, int slot) {
       free(r->body);
       r->body = NULL;
       r->len = r->cap = 0;
+      r->cut = 0;
     }
     if (kept) {
       f_easy_setopt(c, CURLOPT_MAXCONNECTS, (long)keepConns);
@@ -1400,13 +1409,14 @@ static unsigned submit_req(Req *r) {
 }
 /* bg: the previews' lane. maxBody: the answer limit (0: the default). Both travel with the call, so two threads
    asking at once cannot hand each other's lane or limit on. */
-static unsigned enqueue_x(const char *url, const char *hdr, const char *post, const char *ctype, long timeoutMs,
-                          int size, int bg, size_t maxBody, NetCb cb, void *ud) {
+static unsigned enqueue_y(const char *url, const char *hdr, const char *post, const char *ctype, long timeoutMs,
+                          int size, int bg, size_t maxBody, int keepStart, NetCb cb, void *ud) {
   Req *r = req_new();
   if (!r)
     return 0;
   r->bg = bg;
   r->maxBody = maxBody;
+  r->keepStart = keepStart;
   r->url = req_dup(r, url);
   r->hdr = req_dup(r, hdr);
   r->post = req_dup(r, post);
@@ -1417,6 +1427,10 @@ static unsigned enqueue_x(const char *url, const char *hdr, const char *post, co
   r->timeoutMs = timeoutMs;
   r->size = size;
   return submit_req(r);
+}
+static unsigned enqueue_x(const char *url, const char *hdr, const char *post, const char *ctype, long timeoutMs,
+                          int size, int bg, size_t maxBody, NetCb cb, void *ud) {
+  return enqueue_y(url, hdr, post, ctype, timeoutMs, size, bg, maxBody, 0, cb, ud);
 }
 static unsigned enqueue_c(const char *url, const char *hdr, const char *post, const char *ctype, long timeoutMs,
                           NetCb cb, void *ud) {
@@ -1448,6 +1462,9 @@ unsigned net_get_bg(const char *url, int timeoutMs, NetCb cb, void *ud) {
 }
 unsigned net_get_bg_max(const char *url, int timeoutMs, size_t maxBody, NetCb cb, void *ud) {
   return enqueue_x(url, NULL, NULL, NULL, timeoutMs, 0, 1, maxBody, cb, ud);
+}
+unsigned net_get_bg_start(const char *url, int timeoutMs, size_t maxBody, NetCb cb, void *ud) {
+  return enqueue_y(url, NULL, NULL, NULL, timeoutMs, 0, 1, maxBody, 1, cb, ud);
 }
 unsigned net_post_bg(const char *url, const char *body, const char *contentType, const char *headers, int timeoutMs,
                      NetCb cb, void *ud) {
@@ -1605,6 +1622,10 @@ cJSON *net_json(const unsigned char *body) {
 /* a frame's share for answers: past it the rest wait, in order, for the next frame (at start or on coming back many
    land at once, and a catalogue's answer is built into its row here) */
 #define PUMP_MS 6
+static unsigned delivered;
+unsigned net_delivered(void) {
+  return delivered;
+}
 void net_pump(void) {
   Uint32 t0 = SDL_GetTicks();
   pthread_mutex_lock(&mu);
@@ -1644,6 +1665,7 @@ void net_pump(void) {
     free(r->method);
     free(r->body);
     req_release(r);
+    delivered++;
     pthread_mutex_lock(&mu);
     npending--;
     if (SDL_GetTicks() - t0 >= PUMP_MS)

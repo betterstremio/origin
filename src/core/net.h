@@ -27,6 +27,8 @@ unsigned net_post_bg(const char *url, const char *body, const char *contentType,
 unsigned net_get_bg(const char *url, int timeoutMs, NetCb cb, void *ud);
 unsigned net_get_bg_max(const char *url, int timeoutMs, size_t maxBody, NetCb cb,
                         void *ud); /* an answer over maxBody bytes fails */
+/* the same, but an answer over maxBody bytes gives its first maxBody bytes, with its status (the rest is not read) */
+unsigned net_get_bg_start(const char *url, int timeoutMs, size_t maxBody, NetCb cb, void *ud);
 unsigned net_get_hdr(const char *url, const char *extraHeader, NetCb cb, void *ud); /* several: one per line */
 unsigned net_post_json(const char *url, const char *json, NetCb cb, void *ud);
 /* a POST with its own headers: one "Name: value" per line ("\n" between them); a User-Agent among them
@@ -41,6 +43,7 @@ unsigned net_get_timeout(const char *url, int timeoutMs, NetCb cb, void *ud);
 void net_cancel(unsigned id);
 void net_cancel_queued(unsigned id); /* only if it has not started: a running one finishes (its connection stays) */
 void net_pump(void); /* delivers finished requests; call once per frame */
+unsigned net_delivered(void); /* how many it has delivered: a resting loop draws when this moves */
 /* inside a callback: the JSON body, already parsed on the network worker (else parsed now); the caller owns the tree */
 struct cJSON *net_json(const unsigned char *body);
 void net_json_free(struct cJSON *j); /* a parsed answer freed off the drawing thread */
