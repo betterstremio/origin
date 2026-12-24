@@ -3932,7 +3932,9 @@ static void draw(void) {
     draw_phone();
     return;
   }
-  if (a11y_on()) { /* the screen reader: the focused category, setting (with its value and what it does) or choice */
+  /* the screen reader: the focused category, setting (with its value and what it does) or choice. Not while the top
+     bar has the focus: it names its own, and two names in one frame would keep restarting the wait */
+  if (!topNav.active && a11y_on()) {
     char a[600], vb[200];
     a[0] = 0;
     if (S.zone == 0)
