@@ -1167,7 +1167,12 @@ int main(int argc, char **argv) {
       away_input_reset(); /* (also when no event is waiting: the finger state is clear by the time the app is back) */
     Uint32 tEv0 = SDL_GetTicks();
     unsigned cutoffSeen = touch_cutoff_get(); /* the leave whose queued touches this drain throws away */
+    static int winWake; /* a window event (maximised, restored, moved to another display) ends a rest at once */
     while (SDL_PollEvent(&e)) {
+      if (e.type == SDL_WINDOWEVENT && e.window.event != SDL_WINDOWEVENT_FOCUS_GAINED &&
+          e.window.event != SDL_WINDOWEVENT_FOCUS_LOST && e.window.event != SDL_WINDOWEVENT_ENTER &&
+          e.window.event != SDL_WINDOWEVENT_LEAVE)
+        winWake = 1;
 #if SB_GAMEPAD
       if (e.type == SDL_CONTROLLERDEVICEADDED)
         gamepad_device_changed();
@@ -1705,27 +1710,25 @@ int main(int argc, char **argv) {
        pressed for 1.5 s; a window once it has been left alone for 30 s (the idle rate above) with no slide coming and
        no screensaver. Both with no film, or a paused one left alone, and no notice on the screen. A TV and a scripted
        run draw every frame */
+    int covered = 0;
     if (!script && !shot && !stress_on()) {
       static Uint32 lastDraw;
-      static unsigned seen;
+      static unsigned seen, moves;
       int rest = 0;
 #if SB_MAC_MENU
-      /* a Mac window nobody can see (covered, on another Space, the display asleep) draws nothing at all: the film
-         plays on and is heard, as in a minimised one; one frame as soon as some of it shows again */
+      /* a Mac window nobody can see (covered, on another Space, the display asleep) draws nothing at all, but still
+         ticks (below, about 13 times a second): the film plays on and is heard, its place is saved, the next episode
+         starts, a P2P stream is paced and a Watch Together room is followed; one frame as soon as some of it shows */
       if (!(SDL_GetWindowFlags(win) & SDL_WINDOW_HIDDEN) && plat_window_occluded(win)) {
         static Uint32 hidLog;
         if (!hidLog || SDL_GetTicks() - hidLog >= 60000) {
           hidLog = SDL_GetTicks() | 1;
-          fprintf(stderr, "[life] window covered: no frames drawn\n");
+          fprintf(stderr, "[life] window covered: no frames drawn, the app still ticks\n");
         }
-        castlink_tick(0);
-        if (player_open())
-          video_pump();
-        SDL_WaitEventTimeout(NULL, 75);
-        continue;
+        covered = 1;
       }
 #endif
-      if (app_splash_done && !app_toast_on() && (!player_open() || player_resting())) {
+      if (!covered && app_splash_done && !app_toast_on() && (!player_open() || player_resting())) {
         int q, w2;
         img_queue_stats(&q, &w2);
         BgtState bs = bgt_state();
@@ -1734,18 +1737,33 @@ int main(int argc, char **argv) {
           rest = rest && !touch_busy() && app_idle() > 1.5f;
         else
 #if SB_WINDOWED
-          rest = rest && dDeep && !board_slides_on() && !saver_on() && (player_open() || video_state() == VID_IDLE);
+        {
+          /* a tween or timer that moved in the last drawn frame (the clock's minute fade, a row fading in) is played
+             out at the full rate, not stepped twice a second; one that never stops does not hold the rest off for
+             more than 3 s */
+          static Uint32 movingSince;
+          if (anim_moves == moves)
+            movingSince = 0;
+          else if (!movingSince)
+            movingSince = SDL_GetTicks() | 1;
+          int moving = movingSince && SDL_GetTicks() - movingSince < 3000;
+          rest = rest && dDeep && !board_slides_on() && !saver_on() && (player_open() || video_state() == VID_IDLE) &&
+                 !moving;
+        }
 #else
           rest = 0;
 #endif
       }
       Uint32 since = SDL_GetTicks() - lastDraw;
-      if (rest && since < 500 && net_delivered() == seen) {
+      if (rest && since < 500 && net_delivered() == seen && !winWake) {
         SDL_WaitEventTimeout(NULL, since > 400 ? (int)(500 - since) : 100);
         continue;
       }
       seen = net_delivered();
-      lastDraw = SDL_GetTicks();
+      moves = anim_moves;
+      winWake = 0;
+      if (!covered)
+        lastDraw = SDL_GetTicks();
     }
 #if SB_TV_IDLE
     if (!form_touch() && !script && !shot && !stress_on()) {
@@ -1772,6 +1790,10 @@ int main(int argc, char **argv) {
     text_frame_begin();
     app_tick(dt);
     splash_tick(dt);
+    if (covered) {
+      SDL_WaitEventTimeout(NULL, 75); /* (ticked, not drawn: the loop's wait stands in for the swap's) */
+      continue;
+    }
     Uint32 tA = SDL_GetTicks();
     gfx_begin(player_live() ? RGBA(0, 0, 0, 0) : PAGE); /* the video plane shows through the transparent window */
     {
