@@ -80,10 +80,23 @@ final class SbVideo {
         @SuppressWarnings("deprecation")
         @Override protected void buildAudioRenderers(@NonNull Context c, int mode, @NonNull MediaCodecSelector sel, boolean fallback, @NonNull AudioSink sink,
                                                      @NonNull Handler h, @NonNull AudioRendererEventListener l, @NonNull ArrayList<Renderer> out) {
-            super.buildAudioRenderers(c, EXTENSION_RENDERER_MODE_OFF, sel, fallback, sink, h, l, out);
+            super.buildAudioRenderers(c, EXTENSION_RENDERER_MODE_OFF, stereoSelector(sel), fallback, sink, h, l, out);
             out.add(new FfmpegAudioRenderer(h, l, new Sound(new DefaultAudioSink.Builder().setEnableFloatOutput(floatOut)
                 .setEnableAudioTrackPlaybackParams(trackParams).setAudioProcessors(new AudioProcessor[] { new Stereo() }).build())));
         }
+    }
+
+    /* Stereo sound (#507): the device's own Dolby, DTS and TrueHD decoders are passed over for the app's FFmpeg one. On
+       boxes such as Amlogic ones those "decoders" may hand the sound system the bitstream again (or two channels of
+       it) for the box to send on as surround, so the mix to two channels here never saw more than two channels. The
+       device's AAC, Opus and other decoders stay: their output is real PCM */
+    static MediaCodecSelector stereoSelector(MediaCodecSelector sel) {
+        return (mime, secure, tunneling) -> SbPlayer.stereo && surround(mime) && SbPlayer.ffmpegDecodes(mime)
+            ? java.util.Collections.emptyList() : sel.getDecoderInfos(mime, secure, tunneling);
+    }
+    static boolean surround(String m) {
+        return SbPlayer.dolby(m) || MimeTypes.AUDIO_DTS.equals(m) || MimeTypes.AUDIO_DTS_HD.equals(m) || MimeTypes.AUDIO_DTS_EXPRESS.equals(m)
+            || MimeTypes.AUDIO_TRUEHD.equals(m);
     }
 
     /* #373: once SbPlayer.passthroughOff is set, a format this device has a decoder for is answered as one the sink can't take
@@ -131,7 +144,11 @@ final class SbVideo {
         float gain = 1, release;   // the limiter's gain, and its step back towards 1 per frame
         @NonNull @Override protected AudioFormat onConfigure(@NonNull AudioFormat in) {
             int n = in.channelCount;
-            if (!SbPlayer.stereo || n <= 2 || n >= MIX.length || in.encoding != C.ENCODING_PCM_16BIT) return AudioFormat.NOT_SET;
+            if (!SbPlayer.stereo || n <= 2) return AudioFormat.NOT_SET;
+            if (n >= MIX.length || in.encoding != C.ENCODING_PCM_16BIT) {   // (said in the log: a box that still sends surround)
+                SbPlayer.xlog("stereo mix: not done for " + n + " ch, encoding " + in.encoding);
+                return AudioFormat.NOT_SET;
+            }
             SbPlayer.xlog("stereo mix: " + n + " ch -> 2 ch, " + in.sampleRate + " Hz, peaks limited");
             return new AudioFormat(in.sampleRate, 2, C.ENCODING_PCM_16BIT);
         }
