@@ -83,6 +83,14 @@ int sb_live_addons(const cJSON **out, int max);
 void sb_live_addon_id(const cJSON *ad, char *out, size_t cap);
 int sb_live_available(void);
 int sb_all_defs(CatalogDef *out, int max); /* every installed catalogue (the Catalogue tab) */
+/* a catalogue Settings offers as the source of Home's hero: its id (see sb_catalog_id), its name and its addon's */
+typedef struct {
+  char title[96], addon[96], id[16];
+} CatPick;
+#define SB_PICK_MAX 64
+void sb_catalog_id(const CatalogDef *def, char *out, size_t cap); /* "c1a2b3c4d": a hash of where it is asked */
+int sb_catalog_picks(CatPick *out, int max); /* every installed catalogue a board can ask, in addon order */
+int sb_catalog_pick_def(const char *id, CatalogDef *def); /* 1 when that catalogue is still installed and on */
 int sb_kind_defs(CatalogDef *out, int max, const char *type,
                  int lowMem); /* "series" or "movie": Cinemeta by genre, 36 rows (20 lowMem) */
 /* cached copy first (cb with cached=1), then the fresh one if it differs; the list is malloc'd for the callback owner
