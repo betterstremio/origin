@@ -1117,19 +1117,23 @@ static void save_progress(int push) {
   lib_set_progress(P.id, &it, P.vid, at * 1000, d * 1000, push);
   P.lastSave = now_();
 }
+/* (also for a film another app played: Settings > Playback > Player) */
+static void mark_watched_of(const Item *it, const char *vid, const cJSON *videos, int eps) {
+  cJSON *l = lib_get(it->id);
+  if (!l)
+    l = lib_new_item(it);
+  if (eps && videos) {
+    const char *ids[1] = { vid };
+    lib_set_eps_watched(l, videos, ids, 1, 1);
+  } else
+    lib_set_movie_watched(l, 1);
+}
 static void mark_watched(void) {
   if (P.isTrailer || P.marked || !strcmp(P.type, "tv") || getenv("SB_PLAY_NOSAVE") || clip_suspect())
     return;
   P.marked = 1;
   Item it = lib_item();
-  cJSON *l = lib_get(P.id);
-  if (!l)
-    l = lib_new_item(&it);
-  if (episodic() && P.videos) {
-    const char *ids[1] = { P.vid };
-    lib_set_eps_watched(l, P.videos, ids, 1, 1);
-  } else
-    lib_set_movie_watched(l, 1);
+  mark_watched_of(&it, P.vid, P.videos, episodic());
 }
 static char resumeMsg[80];
 /* The second this film begins at: the one rule behind both ways of getting there (pl_load_resume asks for it with the
@@ -6826,7 +6830,76 @@ static int r81_tick(VidState vs) {
   P.r81.release = 1; /* (handled as any stream's error from here, even if the TV's state has moved on) */
   return 0;
 }
+/* Settings > Playback > Player "Another app" (Android, #507): the stream, once its address is known (a P2P stream's
+   engine address, a header proxy's), goes to a video player the user picks (VLC, MX Player, Just Player, Nova, Vimu),
+   told where to begin, and the player closes. The P2P engine keeps the stream until that app hands back where it
+   stopped (or nothing): that place is saved as this player's would be. Not for trailers, a phone casting to this TV
+   or a watch party: those need this player. 0: play here (no other video player is installed) */
+static int castOpen; /* this opening came from a phone casting (player_play_at) */
+#if defined(__ANDROID__)
+static struct {
+  int on, eps;
+  Item it;
+  char vid[80];
+  cJSON *videos;
+} X;
+static int ext_handoff(void) {
+  if (strcmp(store_get("externalPlayer", "origin"), "other") || !strcmp(P.type, "other") || castOpen ||
+      partyapp_active())
+    return 0;
+  int fromLib;
+  double at = resume_sec(&fromLib);
+  char title[300];
+  if (!player_window_title(title, sizeof title))
+    title[0] = 0;
+  if (!plat_play_external(P.url, title, at)) {
+    toast(T("No other video player is installed: it plays here"), 3500, NULL);
+    return 0;
+  }
+  cJSON_Delete(X.videos);
+  memset(&X, 0, sizeof X);
+  X.on = 1;
+  X.it = lib_item();
+  X.eps = episodic();
+  snprintf(X.vid, sizeof X.vid, "%s", P.vid);
+  X.videos = P.videos ? cJSON_Duplicate(P.videos, 1) : NULL;
+  fprintf(stderr, "[player] handed to another app at %.0f s%s\n", at,
+          P.isP2p ? " (the P2P engine keeps the stream until it is back)" : "");
+  close_player(0, 0);
+  return 1;
+}
+/* the other app is done: where it stopped, if it said (MX Player, VLC, Just Player...), as the library's place */
+static void ext_tick(void) {
+  double pos, d;
+  int end;
+  if (!X.on || !plat_external_done(&pos, &d, &end))
+    return;
+  X.on = 0;
+  fprintf(stderr, "[player] back from the other app: %.0f of %.0f s%s\n", pos, d, end ? ", played to the end" : "");
+  if (!P.open)
+    p2p_player_closed(); /* (the engine's idle clock starts now; a closing player does it as it ends) */
+  int done = end || (d > 0 && pos > d * 0.95), place = d > 0 && pos > 0;
+  if (strcmp(X.it.type, "tv") && !getenv("SB_PLAY_NOSAVE") && (done || place)) {
+    if (place)
+      lib_set_progress(X.it.id, &X.it, X.vid, (done ? d : pos) * 1000, d * 1000, 1);
+    if (done && (!X.eps || X.videos))
+      mark_watched_of(&X.it, X.vid, X.videos, X.eps);
+    app_refresh_boards();
+    if (SCR == SCR_DETAIL)
+      detail_refresh_watched();
+  }
+  cJSON_Delete(X.videos);
+  X.videos = NULL;
+}
+#else
+static int ext_handoff(void) {
+  return 0;
+}
+static void ext_tick(void) {}
+#endif
 static void start_video(void) {
+  if (ext_handoff())
+    return;
   seek_preview_clear();
   seek_preview_begin();
   P.pvNoted = 0;
@@ -7308,6 +7381,7 @@ static void next_auto(void) {
 static char pageLogo[512], pageLogoId[64];
 static void open_title(const char *type, const char *id) {
   shuffle_clear();
+  castOpen = 0;
   if (P.open && P.rateI && strcmp(P.id, id)) {
     P.rateI = 0;
     video_set_rate(1);
@@ -7551,6 +7625,7 @@ void player_next_art(const char *name, const char *poster, const char *bg, const
 void player_play_at(const Stream *s, const char *type, const char *id, const char *vid, double pos) {
   autoPick = autoFromStart = 0; /* (a phone casting picked it) */
   open_title(type, id);
+  castOpen = 1;
   play_stream(s, vid, pos > 0 ? pos : 0);
 }
 /* the episode before the one that plays: the same season's one before, else the last of the season before (never the
@@ -7852,7 +7927,10 @@ static void finish_close(void) {
     mkv_close(mkv);
     mkv = NULL;
   }
-  p2p_player_closed();
+#if defined(__ANDROID__)
+  if (!X.on) /* (another app plays the stream: the engine keeps it until that app is done, ext_tick) */
+#endif
+    p2p_player_closed();
   p2pTok++;
   metaTok++;
   P.open = 0;
@@ -8418,6 +8496,7 @@ void player_tick(float dt) {
   route_picker_tick();
 #endif
   preview_announce();
+  ext_tick();
   static unsigned lastParty;
   if (P.open && P.mode == 2 && P.tray.kind == 6) {
     unsigned serial = partyapp_serial();

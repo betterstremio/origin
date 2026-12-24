@@ -153,6 +153,13 @@ void plat_immersive(int on);
 void plat_haptic(int kind);
 void plat_safe_area(int *top, int *bottom, int *left, int *right);
 int plat_open_url(const char *url);
+#ifdef __ANDROID__
+/* Settings > Playback > Player "Another app": url to a video player the user picks, with its title and the second to
+   begin at. 1 when the choice opens, 0 when no other app here plays videos. plat_external_done: 1 once, when that app
+   is done, with where it stopped and the length in seconds (-1 each when it did not say), ended 1 when it played out */
+int plat_play_external(const char *url, const char *title, double startSec);
+int plat_external_done(double *posSec, double *durSec, int *ended);
+#endif
 /* where the app cannot install its own update but a sideloading app can (SB_UPDATE_HANDOFF in target.h; iOS): asks
    AltStore, then SideStore, to fetch and install the IPA at ipaUrl (https, ending .ipa). 1 when one of them was opened,
    0 when none is installed or the address is not an IPA's (the caller then opens the browser) */
