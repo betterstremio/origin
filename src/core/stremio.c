@@ -3906,9 +3906,8 @@ int sb_stream_addons(const char *type, const char *vid, StreamAddon *out, int ma
 /* the viewer's order of the addons ("autoAddonOrder"): the addons' ids hashed, as hex, a comma between (an addon without
    an id goes by its address, which can hold a debrid key: never written out; a string is what tvOS keeps a copy of) */
 static unsigned long long prio_id(const cJSON *ad) {
-  char k[ADDON_URL_MAX];
-  sb_addon_key(ad, k, sizeof k);
-  return str_hash(k);
+  const char *id = js_str(js_obj(ad, "manifest"), "id", "");
+  return str_hash(*id ? id : js_str(ad, "transportUrl", ""));
 }
 static int prio_sorted(const cJSON **out, unsigned long long *id, int max) {
   unsigned long long want[ADDONS_MAX];

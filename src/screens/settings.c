@@ -76,6 +76,7 @@
 #define SUP_H 420.0f
 #define LOOK_H 156.0f
 #define LOOK_PICK_H (LOOK_H + 12.0f)
+#define SUBIN 52.0f /* a sub-setting: set in under the one it belongs to */
 #define ORD_HINT_H 64.0f /* the advanced ranking's page: its hint line above the rows */
 #define KEYS_H 446.0f
 #if SB_PRECISE_POINTER_NAV
@@ -1269,6 +1270,10 @@ static void ord_off(void) { /* the plain ranking again: the language first if th
   close_pick();
 }
 static int ord_key(int k) {
+  if (ord_stale()) { /* (the rows on screen are not the addons there are now: none of them is acted on) */
+    close_pick();
+    return 1;
+  }
   if (k == K_UP) {
     if (ordLift >= 0 && S.pick > 0)
       ord_move(-1);
@@ -1977,14 +1982,21 @@ static const char *val_text(const Setting *o, char *buf, size_t cap) {
     return buf;
   }
   if (!strcmp(o->k, "autoAddonOrder")) { /* the first ones, as many as fit beside the row's words */
-    char b[400];
+    char b[400], t[404];
     size_t n = 0;
     buf[0] = 0;
     for (int i = 0; i < prioN && i < 3; i++) {
       n += (size_t)snprintf(b + n, sizeof b - n, "%s%s", i ? ", " : "", prioAds[i].name);
-      if (i && (n + 4 > cap || text_width(b, 26, 600, 0) > 400))
+      snprintf(t, sizeof t, "%s%s", b, i + 1 < prioN ? "\xe2\x80\xa6" : "");
+      if (i && (strlen(t) >= cap || text_width(t, 26, 600, 0) > 400))
         break;
-      snprintf(buf, cap, "%s%s", b, i + 1 < prioN ? "\xe2\x80\xa6" : "");
+      snprintf(buf, cap, "%s", t);
+    }
+    for (n = strlen(prioAds[0].name); n > 1 && text_width(buf, 26, 600, 0) > 400;) { /* one long name: cut */
+      do
+        n--;
+      while ((prioAds[0].name[n] & 0xC0) == 0x80);
+      snprintf(buf, cap, "%.*s\xe2\x80\xa6", (int)n, prioAds[0].name);
     }
     return buf;
   }
@@ -2519,7 +2531,9 @@ static int keep_ds(const Setting *o) {
 static int ds_lines(const Setting *o) {
   if (!o->ds[0] || !keep_ds(o))
     return 0;
-  int n = text_wrap_count(o->raw ? o->ds : T(o->ds), CLW - 48 - right_w(o, 0), 3, DS_PX, 400, 0);
+  /* the width draw_row has for them, at its narrowest: with the focus's arrow, and set in */
+  float w = CLW - 48 - right_w(o, 1) - (o->sub ? SUBIN : 0);
+  int n = text_wrap_count(o->raw ? o->ds : T(o->ds), w, 3, DS_PX, 400, 0);
   return n < 1 ? 1 : n;
 }
 static unsigned hash_s(const char *s, unsigned h) {
@@ -2661,7 +2675,6 @@ static void layout(void) {
 }
 
 /* ---- the highlight ---- */
-#define SUBIN 52.0f /* a sub-setting: set in under the one it belongs to */
 static float hlIn; /* the inset of the row the highlight goes to (set before hl_to) */
 static uint32_t hl_col(const Hl *p) {
   return p->ct.on ? col_mix(p->from, p->to, ease_apply(EASE_CSS_EASE, timer_x(&p->ct))) : p->to;
