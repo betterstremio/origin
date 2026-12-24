@@ -8,7 +8,7 @@
 
 #define CONNECT_MS 10000
 #define READ_MS 30000 /* an answer that does not come in this long: the connection is given up */
-#define BODY_MAX (16 << 20) /* a part is under 1 MB; one far larger is not a part of a film */
+#define BODY_MAX (4 << 20) /* a part is under 1 MB; one far larger is not a part of a film */
 
 struct NntpConn {
   NetSock *s;

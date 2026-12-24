@@ -101,7 +101,8 @@ other User-Agents, and a stream request can carry headers that the addon supplie
 ## On your device
 Settings, sign-in, caches and logs stay on your device. On Windows that is `%LOCALAPPDATA%\io.github.betterstremio.origin`.
 The Usenet provider you add (its address, user name and password) is kept there too, as are the Usenet servers an addon
-named for a stream you played; Origin never writes them to its logs.
+named for a stream you played. Origin never writes a user name or password to its logs; a server's host name is in them
+(the one a stream is played through, and one that could not be reached).
 The Windows version also keeps the "Check for updates automatically" choice in the registry
 (`HKEY_CURRENT_USER\Software\io.github.betterstremio.origin`), where the setup can read it.
 When you uninstall Origin on Windows, the uninstaller asks whether to delete that folder and that registry key, and
