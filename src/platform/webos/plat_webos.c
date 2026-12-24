@@ -227,6 +227,9 @@ const char *plat_ui_locale(void) {
   pthread_mutex_unlock(&locMu);
   return locSdl[0] ? locSdl : NULL;
 }
+int plat_clock_24h(void) {
+  return -1;
+} /* no clock setting the app can read: the TV's locale decides (en-US 12 hours) */
 int plat_take_locale_change(void) {
   pthread_mutex_lock(&locMu);
   int pending = locPending;
@@ -490,7 +493,9 @@ void plat_orientation(int landscape) {
 void plat_immersive(int on) {
   (void)on;
 }
-void plat_haptic(void) {}
+void plat_haptic(int kind) {
+  (void)kind;
+}
 void plat_safe_area(int *top, int *bottom, int *left, int *right) {
   *top = *bottom = *left = *right = 0;
 }

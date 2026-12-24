@@ -10,6 +10,7 @@
 #define SB_GAMEPAD 1 /* a game controller (MFi, Xbox, PlayStation) moves the focus: core/gamepad.c through SDL */
 #define SB_HAS_USB 0
 #define SB_NOWPLAYING 1 /* Now Playing and the system media commands (platform/apple/nowplaying.h) */
+#define SB_BG_AUDIO 1 /* Settings > Playback > Play in the background: a film's sound goes on with the app away */
 #define SB_HAS_CAST 0
 #define SB_HAS_DTS 0 /* mpv decodes DTS and TrueHD itself */
 #define SB_GL_ES 1
@@ -37,8 +38,9 @@
 #define SB_REMOTE_GUIDE 0 /* no remote: the first-start tour leaves out its keys */
 #define SB_PHONE_TYPE 0 /* no "Type on your phone" code in Search: the phone's own keyboard types */
 #define SB_UIKIT_KEYBOARD 1 /* SDL's UITextField is given each field's text and kind (keyboard_uikit.m) */
+#define SB_ROUTE_PICKER 1 /* AirPlay: the system's route button in the film's top row (plat_route_picker) */
 #define SB_NO_SELF_QUIT 1 /* the app never ends itself: Back at Home (a keyboard, a gamepad) does nothing */
-#define SB_FONT_DIR "/System/Library/Fonts"
-#define SB_FONTS_EXACT 1
+#define SB_FONTS_CORETEXT 1 /* the fallback fonts' files are asked of CoreText (fonts_ios.c), not looked up by name */
 #define SB_SYSTEM_REDUCE_MOTION 1 /* plat_reduce_motion: the system's own "reduce motion" is the default of Appearance > Reduce motion */
+#define SB_SYSTEM_TEXT_SCALE 1 /* plat_text_scale: a phone's pages grow with the system's text size (core/form.c) */
 #endif

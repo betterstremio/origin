@@ -73,3 +73,12 @@ int nv_home_ref(const cJSON *items, CatRef *r) {
   r->title = *ct ? ct : NULL;
   return 1;
 }
+int nv_home_local(const char *choice, CatRef *r) {
+  if (!strcmp(choice, "hide"))
+    return 0;
+  if (!strcmp(choice, "top")) {
+    r->listed = 1;
+    r->ord = 0;
+  }
+  return 1;
+}

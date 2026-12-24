@@ -7,6 +7,7 @@
 static cJSON *addons;
 static int disabled;
 static CatalogDef rows[64];
+static const char *hideKey, *topKey; /* Settings > Home rows: the catalogues set Hidden and First */
 cJSON *store_node(const char *key) {
   return !strcmp(key, "addons") ? addons : NULL;
 }
@@ -15,6 +16,10 @@ const char *store_get(const char *key, const char *fallback) {
     return "live";
   if (!strcmp(key, "adOn_live") && disabled)
     return "false";
+  if (hideKey && !strcmp(key, hideKey))
+    return "hide";
+  if (topKey && !strcmp(key, topKey))
+    return "top";
   return fallback;
 }
 int anime_addon_is_local(const cJSON *ad) {
@@ -26,6 +31,26 @@ cJSON *anime_addons_merge(cJSON *raw) {
 }
 const char *T(const char *en) {
   return en;
+}
+
+/* Settings > Home rows: each catalogue once, with a key of its own; Hidden leaves Home (not the Catalogue), First heads
+   it */
+static void home_rows(void) {
+  static HomeRow hr[8];
+  static CatalogDef hd[8];
+  assert(sb_home_rows(hr, 2) == 2);
+  int n = sb_home_rows(hr, 8);
+  assert(n == 4);
+  for (int i = 0; i < n; i++)
+    for (int j = 0; j < i; j++)
+      assert(strncmp(hr[i].key, "hrow_", 5) == 0 && strcmp(hr[i].key, hr[j].key));
+  assert(sb_home_defs_all(hd, 8) == 4 && strstr(hd[1].url, "/films.json"));
+  hideKey = hr[1].key;
+  topKey = hr[3].key;
+  assert(sb_home_defs_all(hd, 8) == 3);
+  assert(strstr(hd[0].url, "/news.json") && strstr(hd[1].url, "/countries.json") && strstr(hd[2].url, "/sport.json"));
+  assert(sb_all_defs(hd, 8) == 4 && strstr(hd[1].url, "/films.json"));
+  hideKey = topKey = NULL;
 }
 
 int main(void) {
@@ -43,6 +68,7 @@ int main(void) {
     snprintf(name, sizeof name, "Country%d", i);
     cJSON_AddItemToArray(options, cJSON_CreateString(name));
   }
+  home_rows();
   assert(sb_live_defs(NULL, 0) == 1);
   assert(sb_live_defs(rows, 0) == 0);
   assert(sb_live_defs(rows, 3) == 3);
@@ -69,6 +95,26 @@ int main(void) {
   assert(sb_live_defs(defs, 60) == 1 && strstr(defs[0].url, "/local.json"));
   disabled = 0;
   assert(sb_live_defs(defs, 60) == 60 && strstr(defs[59].url, "/news.json"));
+  /* Settings > Hero source: every catalogue is listed once, its id finds it again, and a gone one finds none. */
+  static CatPick picks[SB_PICK_MAX];
+  int np = sb_catalog_picks(picks, SB_PICK_MAX);
+  assert(np == 5 && sb_catalog_picks(picks, 2) == 2);
+  np = sb_catalog_picks(picks, SB_PICK_MAX);
+  for (int i = 0; i < np; i++) {
+    CatalogDef d;
+    char id[16];
+    assert(picks[i].title[0] && picks[i].addon[0]);
+    assert(sb_catalog_pick_def(picks[i].id, &d));
+    sb_catalog_id(&d, id, sizeof id);
+    assert(!strcmp(id, picks[i].id));
+    for (int j = 0; j < i; j++)
+      assert(strcmp(picks[j].id, picks[i].id));
+  }
+  CatalogDef gone;
+  assert(!sb_catalog_pick_def("", &gone) && !sb_catalog_pick_def("c00000000", &gone));
+  disabled = 1;
+  assert(sb_catalog_picks(picks, SB_PICK_MAX) == 1); /* (the addon switched off: only the other one is left) */
+  disabled = 0;
   cJSON_Delete(addons);
   puts("Live TV catalogue budget passed");
   return 0;

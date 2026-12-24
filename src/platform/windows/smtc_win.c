@@ -48,6 +48,11 @@ static const GUID kIidButtonHandler = {
   0x0557e996, 0x7b23, 0x5bae, { 0xaa, 0x81, 0xea, 0x0d, 0x67, 0x11, 0x43, 0xa4 }
 };
 static const GUID kIidSeekHandler = { 0x44e34f15, 0xbdc0, 0x50a7, { 0xac, 0xe4, 0x39, 0xe9, 0x1f, 0xb7, 0x53, 0xf1 } };
+/* (windows.foundation.idl, windows.storage.streams.idl) */
+static const GUID kIidUriFactory = { 0x44a9796f, 0x723e, 0x4fdf, { 0xa2, 0x18, 0x03, 0x3e, 0x75, 0xb0, 0xc0, 0x84 } };
+static const GUID kIidStreamRefStatics = {
+  0x857309dc, 0x3fbf, 0x4e7d, { 0x98, 0x6f, 0xef, 0x3b, 0x1a, 0x07, 0xa9, 0x64 }
+};
 
 /* a vtable slot: IUnknown 0-2, IInspectable 3-5, then the interface's own in the IDL's order */
 #define SLOT(o, i, T) ((T)((*(void *const *const *)(o))[i]))
@@ -59,6 +64,8 @@ typedef HRESULT(STDMETHODCALLTYPE *FnI64)(void *, INT64);
 typedef HRESULT(STDMETHODCALLTYPE *FnHstr)(void *, HStr);
 typedef HRESULT(STDMETHODCALLTYPE *FnObj)(void *, void *);
 typedef HRESULT(STDMETHODCALLTYPE *FnOut)(void *, void **);
+typedef HRESULT(STDMETHODCALLTYPE *FnHstrOut)(void *, HStr, void **);
+typedef HRESULT(STDMETHODCALLTYPE *FnObjOut)(void *, void *, void **);
 typedef HRESULT(STDMETHODCALLTYPE *FnNone)(void *);
 typedef HRESULT(STDMETHODCALLTYPE *FnAdd)(void *, void *, INT64 *);
 typedef HRESULT(STDMETHODCALLTYPE *FnWindow)(void *, HWND, REFIID, void **);
@@ -80,11 +87,16 @@ enum { /* ISystemMediaTransportControls */
        C2_ADD_SEEK = 13,
        /* ISystemMediaTransportControlsDisplayUpdater */
        U_PUT_TYPE = 7,
+       U_PUT_THUMBNAIL = 11,
        U_GET_VIDEO = 13,
        U_CLEAR = 16,
        U_UPDATE = 17,
        /* IVideoDisplayProperties */
        V_PUT_TITLE = 7,
+       V_PUT_SUBTITLE = 9,
+       /* IUriRuntimeClassFactory, IRandomAccessStreamReferenceStatics */
+       F_CREATE_URI = 6,
+       S_FROM_URI = 7,
        /* ISystemMediaTransportControlsTimelineProperties */
        T_PUT_START = 7,
        T_PUT_END = 9,
@@ -99,7 +111,7 @@ enum { /* ISystemMediaTransportControls */
 enum { ST_CLOSED = 0, ST_CHANGING = 1, ST_PLAYING = 3, ST_PAUSED = 4 }; /* MediaPlaybackStatus */
 enum { B_PLAY = 0, B_PAUSE = 1, B_FF = 4, B_REW = 5, B_NEXT = 6, B_PREV = 7 }; /* SystemMediaTransportControlsButton */
 
-static void *ctl, *ctl2, *upd, *video, *timeline;
+static void *ctl, *ctl2, *upd, *video, *timeline, *uriFactory, *refStatics;
 static int started;
 
 /* ---- a keyboard's media key is seen twice: the window gets it, and so may the controls. Whichever comes first acts,
@@ -290,6 +302,15 @@ void nowplaying_init(void) {
     }
   } else
     ctl2 = NULL;
+  /* the poster beside the title: Windows fetches it from its address itself (without these, no picture) */
+  HStr c = hs("Windows.Foundation.Uri");
+  if (!c || FAILED(R.RoGetActivationFactory(c, &kIidUriFactory, &uriFactory)))
+    uriFactory = NULL;
+  R.WindowsDeleteString(c);
+  c = hs("Windows.Storage.Streams.RandomAccessStreamReference");
+  if (!c || FAILED(R.RoGetActivationFactory(c, &kIidStreamRefStatics, &refStatics)))
+    refStatics = NULL;
+  R.WindowsDeleteString(c);
   SLOT(ctl, C_PUT_ENABLED, FnBool)(ctl, 0); /* off until a film plays */
   started = 1;
   fprintf(stderr, "[media] system media controls ready%s\n", ctl2 ? ", with the timeline" : "");
@@ -298,12 +319,30 @@ void nowplaying_init(void) {
 static void cast_command(int cmd, double pos) {
   player_cast(cmd, pos);
 }
-static void show_title(const char *title) {
+static void show_poster(const char *url) { /* an https address, or none */
+  void *uri = NULL, *ref = NULL;
+  if (!strncmp(url, "https://", 8) && uriFactory && refStatics) {
+    HStr u = hs(url);
+    if (u && SUCCEEDED(SLOT(uriFactory, F_CREATE_URI, FnHstrOut)(uriFactory, u, &uri)) && uri &&
+        FAILED(SLOT(refStatics, S_FROM_URI, FnObjOut)(refStatics, uri, &ref)))
+      ref = NULL;
+    R.WindowsDeleteString(u);
+  }
+  SLOT(upd, U_PUT_THUMBNAIL, FnObj)(upd, ref); /* (NULL: the last film's picture goes) */
+  if (ref)
+    SLOT(ref, 2, FnRelease)(ref);
+  if (uri)
+    SLOT(uri, 2, FnRelease)(uri);
+}
+static void show_title(const char *title, const char *sub, const char *poster) {
   if (!upd || !video)
     return;
-  HStr t = hs(title[0] ? title : "Origin");
+  HStr t = hs(title[0] ? title : "Origin"), s = hs(sub);
   SLOT(video, V_PUT_TITLE, FnHstr)(video, t);
+  SLOT(video, V_PUT_SUBTITLE, FnHstr)(video, s);
   R.WindowsDeleteString(t);
+  R.WindowsDeleteString(s);
+  show_poster(poster);
   SLOT(upd, U_UPDATE, FnNone)(upd);
 }
 static void show_timeline(double pos, double dur) {
@@ -322,7 +361,7 @@ void nowplaying_tick(int away) {
   if (!started)
     return;
   static int lastState = -1, commandsOn, seekOn, stepsOn = -1, active;
-  static char lastTitle[160];
+  static char lastTitle[160], lastSub[240], lastPoster[512];
   static double shownPos, shownDur;
   static Uint32 shownAt, stepsAt;
   double pos, dur;
@@ -372,10 +411,14 @@ void nowplaying_tick(int away) {
     lastState = state;
     return;
   }
-  if (!active || strcmp(title, lastTitle)) {
+  char sub[240], poster[512];
+  player_media_info(sub, sizeof sub, poster, sizeof poster);
+  if (!active || strcmp(title, lastTitle) || strcmp(sub, lastSub) || strcmp(poster, lastPoster)) {
     active = 1;
     snprintf(lastTitle, sizeof lastTitle, "%s", title);
-    show_title(title);
+    snprintf(lastSub, sizeof lastSub, "%s", sub);
+    snprintf(lastPoster, sizeof lastPoster, "%s", poster);
+    show_title(title, sub, poster);
   }
   if (state != lastState)
     SLOT(ctl, C_PUT_STATUS, FnU32)(ctl, state == 2 ? ST_PLAYING : state == 3 ? ST_PAUSED : ST_CHANGING);

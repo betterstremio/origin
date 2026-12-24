@@ -77,7 +77,7 @@ int plat_install_poll(char *msg, int cap) {
 
 /* ---- phones and tablets: MainActivity's ui* methods (each hops to the UI thread itself) ---- */
 static jclass act;
-static jmethodID mOri, mImm, mHap, mSafe, mOpen, mBrG, mBrS, mVoG, mVoS, mGest;
+static jmethodID mOri, mImm, mHap, mSafe, mOpen, mBrG, mBrS, mVoG, mVoS, mGest, mFont, mKbd;
 static SDL_atomic_t touchCancelEv; /* the event type, registered once on the app thread (0 not yet, -1 none to be had);
                                       SDL_PushEvent is thread-safe */
 static int act_ready(JNIEnv *e) {
@@ -94,7 +94,7 @@ static int act_ready(JNIEnv *e) {
   (*e)->DeleteLocalRef(e, c);
   mOri = (*e)->GetStaticMethodID(e, act, "uiOrientation", "(I)V");
   mImm = (*e)->GetStaticMethodID(e, act, "uiImmersive", "(I)V");
-  mHap = (*e)->GetStaticMethodID(e, act, "uiHaptic", "()V");
+  mHap = (*e)->GetStaticMethodID(e, act, "uiHaptic", "(I)V");
   mSafe = (*e)->GetStaticMethodID(e, act, "uiSafeArea", "()Ljava/lang/String;");
   mOpen = (*e)->GetStaticMethodID(e, act, "uiOpenUrl", "(Ljava/lang/String;)Z");
   mBrG = (*e)->GetStaticMethodID(e, act, "uiBrightnessGet", "()I");
@@ -102,7 +102,9 @@ static int act_ready(JNIEnv *e) {
   mVoG = (*e)->GetStaticMethodID(e, act, "uiVolumeGet", "()I");
   mVoS = (*e)->GetStaticMethodID(e, act, "uiVolumeSet", "(I)I");
   mGest = (*e)->GetStaticMethodID(e, act, "uiGestureInsets", "()Ljava/lang/String;");
-  if (!mOri || !mImm || !mHap || !mSafe || !mOpen || !mBrG || !mBrS || !mVoG || !mVoS || !mGest) {
+  mFont = (*e)->GetStaticMethodID(e, act, "uiFontScale", "()I");
+  mKbd = (*e)->GetStaticMethodID(e, act, "uiKeyboardKind", "(I)V");
+  if (!mOri || !mImm || !mHap || !mSafe || !mOpen || !mBrG || !mBrS || !mVoG || !mVoS || !mGest || !mFont || !mKbd) {
     (*e)->ExceptionClear(e);
     (*e)->DeleteGlobalRef(e, act);
     act = NULL;
@@ -126,13 +128,16 @@ void plat_immersive(int on) {
   if (act_ready(env()))
     call_int(mImm, on);
 }
-void plat_haptic(void) {
-  JNIEnv *e = env();
-  if (!act_ready(e))
-    return;
-  (*e)->CallStaticVoidMethod(e, act, mHap);
-  if ((*e)->ExceptionCheck(e))
-    (*e)->ExceptionClear(e);
+/* the input method is told the field's kind (its keys, its action key, a password kept out of its suggestions); the
+   text is SDL's to keep, as before */
+void plat_keyboard_field(const char *text, int kind) {
+  (void)text;
+  if (act_ready(env()))
+    call_int(mKbd, kind);
+}
+void plat_haptic(int kind) {
+  if (act_ready(env()))
+    call_int(mHap, kind);
 }
 void plat_safe_area(int *top, int *bottom, int *left, int *right) {
   *top = *bottom = *left = *right = 0;
@@ -186,6 +191,9 @@ int plat_brightness_set(int pct) {
     return 0;
   call_int(mBrS, pct);
   return 1;
+}
+float plat_text_scale(void) {
+  return call_ret_int(mFont, 0, 0, 100) / 100.0f;
 }
 int plat_sysvol_get(void) {
   return call_ret_int(mVoG, 0, 0, -1);

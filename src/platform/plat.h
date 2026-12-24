@@ -34,9 +34,17 @@ enum { KB_TEXT, KB_SEARCH, KB_EMAIL, KB_NAME, KB_SECRET };
 /* Before the system keyboard opens (SDL_StartTextInput), or as it moves to another field: the text the field holds now,
    so that the keyboard shows it and edits it, not what an earlier field left there, and its kind. KB_SECRET gives the
    keyboard nothing to show or learn. Only where SB_UIKIT_KEYBOARD is set (iOS, tvOS: SDL's one hidden UITextField
-   types every field); elsewhere nothing */
-#if SB_UIKIT_KEYBOARD
+   types every field) or SB_KEYBOARD_KINDS (Android: the kind only, SDL's hidden field keeps its own text); elsewhere
+   nothing */
+#if SB_UIKIT_KEYBOARD || SB_KEYBOARD_KINDS
 void plat_keyboard_field(const char *text, int kind);
+#else
+static inline void plat_keyboard_field(const char *text, int kind) {
+  (void)text;
+  (void)kind;
+}
+#endif
+#if SB_UIKIT_KEYBOARD
 /* a password typed in the system's own secure field, in a dialog of its own (the dialog's title, the password so far,
    its two buttons' words): 1 when it is up. plat_secret_poll then says 2 while it is, 1 with the text in out when Done
    closed it, -1 when Cancel or Menu did, 0 when nothing was asked */
@@ -55,17 +63,16 @@ static inline int plat_secret_poll(char *out, size_t cap) {
   (void)cap;
   return 0;
 }
-static inline void plat_keyboard_field(const char *text, int kind) {
-  (void)text;
-  (void)kind;
-}
 #endif
 /* the device's name for logs ("LG webOS 4.4.2 OLED55C9") */
 const char *plat_device_name(void);
 /* the device's RAM in MB (0 when unknown): picks the picture budget and the drawing size */
 int plat_mem_total_mb(void);
 #if SB_SYSTEM_REDUCE_MOTION
-int plat_reduce_motion(void); /* the system's own "reduce motion" (iOS, tvOS, macOS, Android: animations off) is on */
+int plat_reduce_motion(void); /* the system's own "reduce motion" (Apple; Android, Windows: animations off) is on */
+#endif
+#if SB_SYSTEM_TEXT_SCALE
+float plat_text_scale(void); /* the system's text size as a factor, 1 as usual (Android's font size, iOS's Text Size) */
 #endif
 void plat_thread_background(
     int nice); /* the calling thread yields to the drawing thread (and threads it starts inherit it) */
@@ -81,6 +88,8 @@ static inline void plat_thread_batch(void) {}
 int plat_lifecycle(const SDL_Event *e);
 /* the TV's own UI language ("fr-FR"), asked once; NULL when the platform does not say */
 const char *plat_ui_locale(void);
+/* the system's clock setting: 1 for 24 hours, 0 for 12, -1 when the platform does not say (the locale decides) */
+int plat_clock_24h(void);
 #if SB_WEBOS
 int plat_take_locale_change(void); /* a late answer, consumed on the main thread */
 #endif
@@ -132,11 +141,16 @@ int plat_setup_prefs_save(void);
 int plat_random(void *buf, int n);
 /* phones and tablets (core/form.h); no-ops elsewhere:
    the screen's turn (0 = as the device browses: a phone upright, a tablet either way; 1 = sideways, for a film),
-   the system bars hidden (a film) or shown, a short buzz under the finger (a long press), the system bars' and a
+   the system bars hidden (a film) or shown, a short buzz under the finger (HAPTIC_*), the system bars' and a
    cutout's room in surface pixels, and a link opened in the device's browser or the app that owns it */
+enum {
+  HAPTIC_PRESS, /* a long press took */
+  HAPTIC_TICK, /* a choice among chips, tabs or seasons moved */
+  HAPTIC_CONFIRM /* something asked for was done */
+};
 void plat_orientation(int landscape);
 void plat_immersive(int on);
-void plat_haptic(void);
+void plat_haptic(int kind);
 void plat_safe_area(int *top, int *bottom, int *left, int *right);
 int plat_open_url(const char *url);
 /* where the app cannot install its own update but a sideloading app can (SB_UPDATE_HANDOFF in target.h; iOS): asks
@@ -149,6 +163,11 @@ int plat_brightness_set(int pct); /* 0-100 for this window; -1 = follow the syst
 int plat_sysvol_get(void); /* the system's media volume 0-100; -1 unsupported */
 int plat_sysvol_set(int pct); /* returns 1 done, 0 unsupported, -2 fixed-volume route (can't change) */
 void plat_gesture_insets(int *left, int *top, int *right, int *bottom); /* the system's gesture edges in window px; 0 where none */
+#if SB_ROUTE_PICKER
+/* the system's AirPlay button over the film's top row (target.h; iOS): its square at x, y, size in the canvas' units
+   (canvasW wide), alpha 0 hides it. Called every frame; only a change reaches the system */
+void plat_route_picker(float x, float y, float size, float canvasW, float alpha);
+#endif
 /* the system took the finger away (Android's ACTION_CANCEL, which SDL reports as lifts): the platform pushes an SDL
    user event of this type, ahead of those lifts. 0 where there is none (it then never matches an event) */
 unsigned plat_touch_cancel_event(void);
@@ -166,18 +185,21 @@ void plat_gl_destroy(void *ctx);
    answered (*pw and *ph set), 0 when it did not (they stay as they were) */
 int plat_egl_surface_size(int *pw, int *ph);
 #endif
-#if SB_MAC_UI
-/* a key that edits a line of text rather than steering (the arrows with Shift, Option or Command, Home, End, Delete,
-   Command+A/C/X/V): the command for app_edit (ui/tedit.h), or 0 when it is not one. Asked on a key press first; when
-   no text line takes the command the key goes on as the remote's key */
+#if SB_TEXT_EDIT
+/* a key that edits a line of text rather than steering (the arrows with Shift, Option or Command on a Mac, Control on
+   Windows, Home, End, Delete, Command or Control +A/C/X/V): the command for app_edit (ui/tedit.h), or 0 when it is not
+   one. Asked on a key press first; when no text line takes the command the key goes on as the remote's key */
 int plat_edit_key(const SDL_KeyboardEvent *e);
 #endif
 #if SB_MAC_MENU
 /* the Mac's menu bar (mac_ui.m): built once the language is known, kept in that language, and its choices that the app
    itself carries out come back one at a time through plat_menu_poll (0 when there is none) */
-enum { PM_SETTINGS = 1, PM_FULLSCREEN, PM_PASTE, PM_CUT, PM_COPY, PM_SELALL };
+enum { PM_SETTINGS = 1, PM_FULLSCREEN, PM_PASTE, PM_CUT, PM_COPY, PM_SELALL, PM_SEARCH, PM_CLOSE };
 void plat_menu_init(void);
 int plat_menu_poll(void);
+/* the last scroll came from a trackpad or a Magic Mouse (fine steps), not a wheel's notches. While a film is open the
+   glide that runs on after the fingers lift is dropped (mac_ui.m), so it does not keep changing the volume */
+int plat_wheel_fine(void);
 #endif
 #if SB_WINDOWED
 void plat_fullscreen_toggle(void); /* a desktop window: fullscreen (borderless, the monitor's own mode) and back */

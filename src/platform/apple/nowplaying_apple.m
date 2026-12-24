@@ -5,6 +5,8 @@
 #import <TargetConditionals.h>
 #if TARGET_OS_IPHONE
 #import <AVFoundation/AVFoundation.h>
+#else
+#import <AppKit/AppKit.h>
 #endif
 #include "platform/apple/nowplaying.h"
 #include "platform/apple/nowplaying_queue.h"
@@ -101,11 +103,57 @@ static void seek_commands_enable(int on) {
 
 static void cast_command(int cmd, double pos) { player_cast(cmd, pos); }
 
+#if TARGET_OS_OSX
+/* the poster beside the title: fetched once per address by the system's own loader, on its thread; the tick takes it
+   when it is in (artUrl names the one wanted: an answer for an earlier film is dropped) */
+static char artUrl[512];
+static NSImage *artIn;
+static MPMediaItemArtwork *art;
+static int art_take(void) { /* 1: a new picture is in */
+  NSImage *img = nil;
+  @synchronized([MPNowPlayingInfoCenter class]) {
+    img = artIn;
+    artIn = nil;
+  }
+  if (!img)
+    return 0;
+  art = [[MPMediaItemArtwork alloc] initWithBoundsSize:img.size
+                                        requestHandler:^NSImage *(CGSize size) {
+                                          return img;
+                                        }];
+  return 1;
+}
+static void art_want(const char *url) {
+  if (!strcmp(url, artUrl))
+    return;
+  @synchronized([MPNowPlayingInfoCenter class]) {
+    snprintf(artUrl, sizeof artUrl, "%s", url);
+    artIn = nil;
+  }
+  art = nil;
+  NSString *want = [NSString stringWithUTF8String:url];
+  NSURL *u = strncmp(url, "https://", 8) && strncmp(url, "http://", 7) ? nil : [NSURL URLWithString:want ?: @""];
+  if (!u)
+    return;
+  [[[NSURLSession sharedSession]
+        dataTaskWithURL:u
+      completionHandler:^(NSData *data, NSURLResponse *resp, NSError *err) {
+        NSImage *img = data && !err ? [[NSImage alloc] initWithData:data] : nil;
+        if (!img)
+          return;
+        @synchronized([MPNowPlayingInfoCenter class]) {
+          if (!strcmp(artUrl, want.UTF8String))
+            artIn = img;
+        }
+      }] resume];
+}
+#endif
+
 void nowplaying_tick(int away) {
   if (!started)
     return;
   static int lastState = -1, active, commandsOn, seekCmdsOn, stepsOn;
-  static char lastTitle[160];
+  static char lastTitle[160], lastSub[240];
   static double shownPos, shownDur, shownRate;
   static Uint32 shownAt;
   double pos, dur;
@@ -141,6 +189,14 @@ void nowplaying_tick(int away) {
     on = state >= 1 && state <= 3;
   }
   Uint32 now = SDL_GetTicks();
+  char sub[240], poster[512];
+  player_media_info(sub, sizeof sub, poster, sizeof poster);
+  int newArt = 0;
+#if TARGET_OS_OSX
+  if (on)
+    art_want(poster);
+  newArt = art_take();
+#endif
   if (!on) {
     if (active) {
       active = 0;
@@ -155,8 +211,9 @@ void nowplaying_tick(int away) {
      a seek moved it, or now and then */
   double rate = state == 2 ? player_cast_rate() : 0; /* what the film plays at, a boost included */
   double expected = shownPos + (state == 2 && lastState == 2 ? (now - shownAt) / 1000.0 * shownRate : 0);
-  int changed = !active || state != lastState || strcmp(title, lastTitle) || fabs(dur - shownDur) > 1 ||
-                fabs(pos - expected) > 1.5 || fabs(rate - shownRate) > 0.01 || now - shownAt > 30000;
+  int changed = !active || state != lastState || strcmp(title, lastTitle) || strcmp(sub, lastSub) || newArt ||
+                fabs(dur - shownDur) > 1 || fabs(pos - expected) > 1.5 || fabs(rate - shownRate) > 0.01 ||
+                now - shownAt > 30000;
   lastState = state;
   if (!changed)
     return;
@@ -165,12 +222,19 @@ void nowplaying_tick(int away) {
     audio_session(1);
   }
   snprintf(lastTitle, sizeof lastTitle, "%s", title);
+  snprintf(lastSub, sizeof lastSub, "%s", sub);
   shownPos = pos;
   shownDur = dur;
   shownRate = rate;
   shownAt = now;
   NSMutableDictionary *d = [NSMutableDictionary dictionary];
   d[MPMediaItemPropertyTitle] = [NSString stringWithUTF8String:title[0] ? title : "Origin"] ?: @"Origin";
+  if (sub[0])
+    d[MPMediaItemPropertyArtist] = [NSString stringWithUTF8String:sub];
+#if TARGET_OS_OSX
+  if (art)
+    d[MPMediaItemPropertyArtwork] = art;
+#endif
   d[MPNowPlayingInfoPropertyMediaType] = @(MPNowPlayingInfoMediaTypeVideo);
   d[MPNowPlayingInfoPropertyElapsedPlaybackTime] = @(pos);
   d[MPNowPlayingInfoPropertyPlaybackRate] = @(rate);

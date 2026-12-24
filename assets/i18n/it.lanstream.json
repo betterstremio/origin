@@ -1,0 +1,8 @@
+{
+  "Streaming server": "Server di streaming",
+  "Use a Stremio server on your local network for torrents": "Usa un server Stremio della tua rete locale per i torrent",
+  "Server IP (clear for local)": "IP del server (vuoto per quello locale)",
+  "Enter a private IPv4 address and optional port": "Inserisci un indirizzo IPv4 privato e, se vuoi, una porta",
+  "Could not save the streaming server": "Impossibile salvare il server di streaming",
+  "Invalid streaming server or torrent address": "Server di streaming o indirizzo torrent non valido"
+}

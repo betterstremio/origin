@@ -1,0 +1,16 @@
+{
+  "We think you'll love this": "Вам это понравится",
+  "Loading profiles…": "Загрузка профилей…",
+  "Recommendations": "Рекомендации",
+  "Region": "Регион",
+  "Cinematic": "Кинематографичный",
+  "Classic": "Классический",
+  "Preserve addon order": "Сохранять порядок аддонов",
+  "Keep each addon's order when browsing sources manually": "Сохраняет порядок каждого аддона, когда вы выбираете источник сами",
+  "Use a matching subtitle in the file before any add-on": "Использовать подходящие субтитры из файла раньше субтитров аддонов",
+  "Getting the key from your Nuvio account…": "Получаем ключ из вашего аккаунта Nuvio…",
+  "Checking the key with TMDB…": "Проверяем ключ в TMDB…",
+  "Using the key from your Nuvio account. OK to use your own instead (Settings › Keys can remove it)": "Используется ключ из вашего аккаунта Nuvio. OK, чтобы использовать свой (удалить его можно в Настройки › Ключи)",
+  "Two keys bring more. OK adds one; you can always add them later in Settings › Keys.": "Два ключа дают больше. OK добавляет один; их всегда можно добавить позже в Настройки › Ключи.",
+  "Ratings and comments come built in. A TMDB key brings more: OK to paste it. You can always add it later in Settings › Keys.": "Оценки и комментарии встроены. Ключ TMDB даёт больше: OK, чтобы вставить его. Его всегда можно добавить позже в Настройки › Ключи."
+}

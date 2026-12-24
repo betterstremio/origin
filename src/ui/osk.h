@@ -1,11 +1,13 @@
-/* An on-screen keyboard for typing on the TV (the sign-in fields): the same keys as Search, with
-   symbols for addresses and a shift. Drawn under a field; the remote's arrows move the ring. */
+/* An on-screen keyboard for typing on the TV (the sign-in fields): the same keys as Search, with symbols for
+   addresses and a shift, then a page of the app language's letters and one of symbols. Drawn under a field; the
+   remote's arrows move the ring. */
 #ifndef SB_OSK_H
 #define SB_OSK_H
 #include "core/anim.h"
 #include "core/app.h"
 typedef struct {
   int r, c, shift, open;
+  int page; /* the letters, the app language's own, or the symbols (osk.c) */
   Tween a;
   Tween fx, fy, fw;
   int shown;
@@ -31,6 +33,8 @@ void nkb_open(const char *text, int kind);
  */
 void osk_system_open(const char *text, int kind);
 void nkb_close(void);
+/* where the field being typed is (layout units), for the system: iOS lifts the page if its keyboard would cover it */
+void nkb_field_rect(float x, float y, float w, float h);
 /* 1 when the keyboard that nkb_open showed has gone without the app closing it (Done, Menu); the app then ends the
    typing. 0 while it is up, and where the platform cannot say: SDL stays "text input active" after the system closed
    it, and a D-pad key that gets to the app is then what ends it (search.c) */
