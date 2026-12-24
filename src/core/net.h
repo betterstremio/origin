@@ -124,4 +124,15 @@ const char *net_range_location(NetRange *r);
 const char *net_range_why(NetRange *r);
 long net_range_conns(NetRange *r);
 void net_range_info(void);
+/* A connection kept open for a WebSocket: libcurl makes it (TLS included) and the caller speaks over it, from ONE worker
+   thread (every call blocks). net_ws_supported: libcurl is loaded and has curl_easy_send / curl_easy_recv. net_ws_open
+   takes an http:// or https:// address (of the host; the Upgrade request is the caller's) and gives NULL when it could not
+   connect. net_ws_send writes all n bytes: 0 ok, -1 failed or too slow. net_ws_recv: bytes read (1 up to cap), 0 when
+   timeoutMs passed with nothing, -1 when the peer closed or the socket failed. */
+typedef struct NetWs NetWs;
+int net_ws_supported(void);
+NetWs *net_ws_open(const char *url, int timeoutMs);
+int net_ws_send(NetWs *w, const void *buf, size_t n, int timeoutMs);
+int net_ws_recv(NetWs *w, void *buf, size_t cap, int timeoutMs);
+void net_ws_close(NetWs *w);
 #endif

@@ -15,6 +15,10 @@ The Android build adds (tools/android/build-deps.sh fetches and pins them; they 
 - curl 8.24.0 (curl licence, MIT-style, curl-MIT-like.txt): libcurl.so.
 - Mbed TLS 3.6.8 (Apache-2.0, mbedtls-Apache-2.0.txt): inside libcurl.so.
 - AndroidX Media3 1.5.0 / ExoPlayer and AndroidX Annotation (Apache-2.0, the same text as mbedtls-Apache-2.0.txt): the video player.
+- libffmpegJNI.so (Android): Media3's FFmpeg audio decoder (decoder_ffmpeg, Apache-2.0) on FFmpeg 6.0 with the flac, alac,
+  pcm_mulaw, pcm_alaw, mp3, aac, ac3, eac3, dca, mlp and truehd decoders, unmodified, as built by
+  github.com/jellyfin/jellyfin-androidx-media (tag v1.5.0+1; Maven org.jellyfin.media3:media3-ffmpeg-decoder 1.5.0+1);
+  GPL-3.0 as built (the text in torrent-engine-GPL-3.0.txt). Sources: that repository at that tag.
 The Windows build adds (tools/windows/build-deps.sh fetches and pins them; they are not in third_party/):
 - SDL 2.32.10 (sdl2-zlib.txt), curl 8.24.0 (curl-MIT-like.txt), Mbed TLS 3.6.8 (mbedtls-Apache-2.0.txt) and zlib 1.4
   (zlib licence, zlib-zlib.txt): linked into Origin.exe.
