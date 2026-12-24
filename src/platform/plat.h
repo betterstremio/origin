@@ -190,6 +190,9 @@ int plat_edit_key(const SDL_KeyboardEvent *e);
 enum { PM_SETTINGS = 1, PM_FULLSCREEN, PM_PASTE, PM_CUT, PM_COPY, PM_SELALL, PM_SEARCH, PM_CLOSE };
 void plat_menu_init(void);
 int plat_menu_poll(void);
+/* the last scroll came from a trackpad or a Magic Mouse (fine steps), not a wheel's notches. While a film is open the
+   glide that runs on after the fingers lift is dropped (mac_ui.m), so it does not keep changing the volume */
+int plat_wheel_fine(void);
 #endif
 #if SB_WINDOWED
 void plat_fullscreen_toggle(void); /* a desktop window: fullscreen (borderless, the monitor's own mode) and back */
