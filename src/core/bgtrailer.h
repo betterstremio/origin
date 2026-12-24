@@ -46,6 +46,9 @@ BgtState bgt_state(void);
 /* "true" or "false": whether previews are on for someone who never chose. A TV under 1200 MB has them off (a second
    decoder, big textures and the poster cache together run it out of memory); up to 2200 MB they start later */
 const char *bgt_default_on(void);
+/* the trailers' volume (0-100) as set, or its default: muted on a computer, 70 elsewhere */
+int bgt_volume(void);
+const char *bgt_default_volume(void);
 void bgt_addons_limited(
     const char *addon,
     const char *how); /* an addon said its rate limit is reached: its previews pause, IMDb plays instead */

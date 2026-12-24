@@ -34,6 +34,11 @@ static unsigned long long statePersisted; /* under stateMu: most recent durable 
 #define SAVE_WAIT_MS 1500u
 #define SAVE_RETRY_MAX_MS 60000u
 static Uint32 saveWait = SAVE_WAIT_MS;
+/* the only changes since the last save can wait this long: a film's place, kept every 10 s while it plays, would print
+   the whole state (the library, the addons: megabytes) on the drawing thread each time. A pause, the close, the end and
+   the app going to the back save it at once */
+#define SAVE_LAZY_MS 60000u
+static int dirtyLazy;
 static unsigned long long stateReport; /* atomic: generation and a low bit indicating failure */
 static unsigned long long handledReport; /* main thread only */
 
@@ -254,7 +259,7 @@ void store_init(const char *dataDir) {
   snprintf(bak, sizeof bak, "%s.bak", path);
   snprintf(bad, sizeof bad, "%s.corrupt", path);
   int present = 0;
-  dirty = 0;
+  dirty = dirtyLazy = 0;
   ixStale = 1;
   noSave = 0;
   snprintf(unreadable, sizeof unreadable, "%s.unreadable", path);
@@ -370,7 +375,16 @@ unsigned store_serial(void) {
 }
 static void touch(void) {
   dirty = 1;
+  dirtyLazy = 0;
   dirtyAt = SDL_GetTicks();
+  ixStale = 1;
+  serial++;
+}
+void store_touch_lazy(void) {
+  if (!dirty) { /* (a change already waiting keeps its wait; a second one here does not push the save back) */
+    dirty = dirtyLazy = 1;
+    dirtyAt = SDL_GetTicks();
+  }
   ixStale = 1;
   serial++;
 }
@@ -555,7 +569,7 @@ int cache_known(const char *key, long maxAge) {
    (its flash can take tens of ms) */
 #include <pthread.h>
 typedef struct CW {
-  int ix; /* a cache file: indexed (taken out again if the write fails) */
+  int ix; /* a cache file: indexed (taken out again if the write fails); CW_TOUCH: a read one, its access time set */
   unsigned long long generation; /* zero for cache jobs */
   unsigned long long h1;
   unsigned h2;
@@ -568,6 +582,8 @@ static CW *cwHead, *cwTail;
 static pthread_mutex_t cwMu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t cwCv = PTHREAD_COND_INITIALIZER;
 static int cwThread;
+#define CW_TOUCH 2
+static int cwTouches; /* (under cwMu) access times waiting: past 256 a read's is not kept, the order is near enough */
 static long capBytes, keptBytes = -1;
 static long free_bytes(void);
 static long eff_cap(long long kept);
@@ -670,8 +686,12 @@ static void *cw_run(void *a) {
     cwHead = w->next;
     if (!cwHead)
       cwTail = NULL;
+    cwTouches -= w->ix == CW_TOUCH;
     pthread_mutex_unlock(&cwMu);
-    if (w->ix < 0) { /* cache_room_start: every cache file goes (here, so that no write runs beside it) */
+    if (w->ix == CW_TOUCH) { /* last used: the access time (the change time says how fresh it is) */
+      struct timespec ts[2] = { { 0, UTIME_NOW }, { 0, UTIME_OMIT } };
+      utimensat(AT_FDCWD, w->path, ts, 0);
+    } else if (w->ix < 0) { /* cache_room_start: every cache file goes (here, so that no write runs beside it) */
       long total = prune_dir(0, 0);
       __atomic_store_n(&keptBytes, total, __ATOMIC_RELAXED);
       long fr = cw_free(1);
@@ -689,6 +709,16 @@ static void *cw_run(void *a) {
     free(w);
   }
   return NULL;
+}
+static int cw_started(void) { /* under cwMu */
+  if (!cwThread) {
+    pthread_t t;
+    if (pthread_create(&t, NULL, cw_run, NULL) == 0) {
+      pthread_detach(t);
+      cwThread = 1;
+    }
+  }
+  return cwThread;
 }
 static void write_later_x(const char *path, unsigned char *own, size_t len, int ix, unsigned long long h1,
                           unsigned h2, unsigned long long generation) {
@@ -710,14 +740,7 @@ static void write_later_x(const char *path, unsigned char *own, size_t len, int 
   w->len = len;
   w->next = NULL;
   pthread_mutex_lock(&cwMu);
-  if (!cwThread) {
-    pthread_t t;
-    if (pthread_create(&t, NULL, cw_run, NULL) == 0) {
-      pthread_detach(t);
-      cwThread = 1;
-    }
-  }
-  if (!cwThread) {
+  if (!cw_started()) {
     pthread_mutex_unlock(&cwMu);
     if (!write_job(w) && ix)
       cix_del(h1, h2);
@@ -786,7 +809,7 @@ int store_flush(void) {
     noSave = 0;
   if (noSave)
     return 0; /* (still dirty: the unreadable state.json stays as it is) */
-  dirty = 0;
+  dirty = dirtyLazy = 0;
 #if SB_STATE_MIRROR
   mirror_sync();
 #endif
@@ -872,7 +895,7 @@ void store_pump(void) {
     dirtyAt = SDL_GetTicks() - saveWait - 1;
   }
 #endif
-  if (!dirty || noSave || SDL_GetTicks() - dirtyAt <= saveWait)
+  if (!dirty || noSave || SDL_GetTicks() - dirtyAt <= (dirtyLazy && saveWait < SAVE_LAZY_MS ? SAVE_LAZY_MS : saveWait))
     return;
   unsigned long long generation = ++stateGeneration;
 #if SB_STATE_MIRROR
@@ -880,7 +903,7 @@ void store_pump(void) {
 #endif
   char *t = cJSON_PrintUnformatted(root);
   if (t) {
-    dirty = 0;
+    dirty = dirtyLazy = 0;
     write_later_x(path, (unsigned char *)t, strlen(t), 0, 0, 0, generation);
   } else {
     report_state(generation, 0);
@@ -999,27 +1022,50 @@ static void cache_path(const char *key, char *out, size_t cap) {
   cache_hash(key, &h1, &h2);
   snprintf(out, cap, "%s/cache/%016llx%08x", dir, h1, h2);
 }
+/* a read copy's access time is set on the writer thread, behind its writes: on the main thread that metadata write
+   waited behind them on the TV's flash */
+static void touch_later(const char *p) {
+  pthread_mutex_lock(&cwMu);
+  CW *w = cwTouches < 256 && cw_started() ? calloc(1, sizeof *w) : NULL;
+  if (w) {
+    w->ix = CW_TOUCH;
+    snprintf(w->path, sizeof w->path, "%s", p);
+    if (cwTail)
+      cwTail->next = w;
+    else
+      cwHead = w;
+    cwTail = w;
+    cwTouches++;
+    pthread_cond_signal(&cwCv);
+  }
+  pthread_mutex_unlock(&cwMu);
+}
 unsigned char *cache_read(const char *key, long maxAge, size_t *len) {
   char p[1200];
   cache_path(key, p, sizeof p);
-  struct stat st;
   unsigned long long h1;
   unsigned h2;
   cache_hash(key, &h1, &h2);
-  if (index_ready() && !cix_get(h1, h2))
-    return NULL; /* (not in the index: no copy; a stat of a missing file can wait seconds behind the writer on the TV's
-                    flash) */
-  if (stat(p, &st)) {
-    cix_del(h1, h2); /* (the index kept right: a miss) */
-    return NULL;
+  if (index_ready()) { /* the index knows whether there is a copy and how old it is: no stat (one of a missing file, or
+                          of one that exists, can wait seconds behind the writer on the TV's flash) */
+    long mt = cix_get(h1, h2);
+    if (mt <= 0 || (maxAge > 0 && (long)time(NULL) - mt > maxAge))
+      return NULL;
+  } else {
+    struct stat st;
+    if (stat(p, &st)) {
+      cix_del(h1, h2); /* (the index kept right: a miss) */
+      return NULL;
+    }
+    if (maxAge > 0 && time(NULL) - st.st_mtime > maxAge)
+      return NULL;
   }
-  if (maxAge > 0 && time(NULL) - st.st_mtime > maxAge)
-    return NULL;
+  errno = 0;
   unsigned char *b = (unsigned char *)read_all(p, len);
-  if (b) {
-    struct timespec ts[2] = { { 0, UTIME_NOW }, { 0, UTIME_OMIT } };
-    utimensat(AT_FDCWD, p, ts, 0);
-  } /* last used: the access time (the change time says how fresh it is) */
+  if (b)
+    touch_later(p);
+  else if (errno == ENOENT)
+    cix_del(h1, h2); /* (the index kept right: a miss) */
   return b;
 }
 /* the cache folder is kept under a cap, the least recently used files going first (the TV's app partition has

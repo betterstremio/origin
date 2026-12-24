@@ -113,6 +113,7 @@ final class SeekWatchdog {
 
     private void watchRetry(ExoPlayer p) {
         if (!monitor) return;
+        at = SystemClock.uptimeMillis();   // (the retry gets a whole watch of its own)
         ui.removeCallbacksAndMessages(token);
         AtomicInteger baseline = new AtomicInteger(-1);
         p.createMessage((type, payload) -> baseline.set(frames.get())).send();
@@ -122,8 +123,9 @@ final class SeekWatchdog {
 
     // The clock stopped: READY and playing, yet neither the position nor the frames moved for FROZEN_MS. On a TCL TV the
     // sound output takes its first buffer after a seek and then no more, and the picture waits on the sound's clock (#43).
-    // The item is reopened once (new decoders and sound output, as a first load, which plays there), and the film's later
-    // seeks reopen it straight away. Sampled every half second until the seek's watch ends.
+    // The item is reopened once (new decoders and sound output), and the film's later seeks reopen it straight away. A sound
+    // passed to that TV as it is (passthrough) froze again after the reopen (#373): then it is decoded here from now on, and
+    // the reopen plays. Sampled every half second until the seek's watch ends.
     void watchClock(int seq) { clockTick(seq, -1, -1, SystemClock.uptimeMillis()); }
 
     private void clockTick(int seq, long pos, int n, long since) {
@@ -135,9 +137,12 @@ final class SeekWatchdog {
             if (!canProbe(p, seq) || p.getPlaybackState() != Player.STATE_READY) { clockTick(seq, -1, -1, now); return; }
             if (at != pos || f != n) { clockTick(seq, at, f, now); return; }
             if (now - since < FROZEN_MS) { clockTick(seq, pos, n, since); return; }
-            if (!retried) {
+            // (with the sound passed to the TV as it is, a reopen froze the same way: it is decoded from now on, and the
+            // seek gets its reopen even after a retry, once, as the switch is made once)
+            boolean dropped = SbPlayer.dropPassthrough(p, "seek#" + seq, targetMs);
+            if (!retried || dropped) {
                 SbPlayer.xlog("seek#" + seq + " clock stopped at " + SbPlayer.sec(at) + ": reopening at " + SbPlayer.sec(targetMs));
-                hardSeeks = true;
+                if (!dropped) hardSeeks = true;
                 retryOnce(p, targetMs, true);
                 return;
             }

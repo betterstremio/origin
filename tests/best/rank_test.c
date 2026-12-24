@@ -20,11 +20,13 @@ double best_net_mbps(void) {
   return 0;
 }
 
+extern int sb_pure_truehd_off; /* best.c in the test build: Settings > Audio > TrueHD sound Off */
 static int fails;
 static const TvCaps TV4K = { 2160, 1, 1, 1, 1, 1, 0, 0 };
 static const TvCaps TVNODV = { 2160, 1, 0, 1, 1, 1, 0, 0 };
 static const TvCaps TVDVONLY = { 2160, 0, 1, 1, 1, 1, 0, 0 }; /* Dolby Vision but no HDR10 reported (Android reads
                                                                    them apart) */
+static const TvCaps TVNOTHD = { 2160, 1, 1, 1, 1, 0, 0, 0 }; /* webOS: TrueHD never counted */
 static const TvCaps TVNOAV1 = { 2160, 1, 1, 0, 1, 1, 0, 0 };
 static const TvCaps *tvc = &TV4K; /* the TV and the line the next picks are made on */
 static double lineMbps = 500;
@@ -125,6 +127,17 @@ int main(void) {
   /* the muted sound comes right after the resolution, before the rest */
   Stream mu[2] = { mk("A", "Movie 1080p BluRay TrueHD", 15, 0), mk("B", "Movie 1080p WEB-DL AAC", 10, 0) };
   want("custom quality first: res, then sound that plays, then quality", pick("custom", "res,quality", NULL, mu, 2), 0);
+  /* TrueHD sound: on a TV that doesn't count TrueHD its sound is muted (converted), and Off leaves it to the TV as
+     any other sound */
+  {
+    tvc = &TVNOTHD;
+    want("TrueHD converted: the TrueHD-only sound ranks below the AAC one", pick("custom", "res,quality", NULL, mu, 2),
+         1);
+    sb_pure_truehd_off = 1;
+    want("TrueHD Off: the BluRay with TrueHD is no longer muted", pick("custom", "res,quality", NULL, mu, 2), 0);
+    sb_pure_truehd_off = 0;
+    tvc = &TV4K;
+  }
   /* a 30 Mbps line, a 100 min film: 8 GB averages 10.7 Mbps (fits: 2.5 times that is 26.7), 40 GB 53 (does not) */
   lineMbps = 30;
   Stream fit[2] = { mk("A", "Movie 2160p WEB-DL HDR10 English", 8, 0),
