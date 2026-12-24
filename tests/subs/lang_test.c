@@ -52,6 +52,10 @@ int main(void) {
   assert(!strcmp(subs_lang_name("spl"), "Selepet"));
   assert(!strcmp(subs_lang_name("hr"), "Croatian"));
   assert(!strcmp(subs_lang_name("sr"), "Serbian"));
+  assert(!strcmp(subs_lang_iso2("spa"), "es") && !strcmp(subs_lang_iso2("es-ES"), "es"));
+  assert(!strcmp(subs_lang_iso2("pob"), "pt") && !strcmp(subs_lang_iso2("ukr"), "uk"));
+  assert(!strcmp(subs_lang_iso2("chi"), "zh") && !strcmp(subs_lang_iso2("zho"), "zh"));
+  assert(!subs_lang_iso2("zxx") && !subs_lang_iso2("") && !subs_lang_iso2(NULL));
   assert(subs_lang_count() > 7000);
   for (int i = 0; i < subs_lang_count(); i++) {
     const char *name;

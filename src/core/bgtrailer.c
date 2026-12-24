@@ -452,6 +452,42 @@ static void clip_go(double t) {
   if (H.load)
     H.load(u, "", tid, H.ud);
 }
+/* The preview of the card in focus, IMDb's. Where it is a trailer (not a clip of the title itself, whose sound is the
+   film's own), the one in the wanted language (Settings > Playback > Trailer language) is asked for this card alone,
+   as the preview's own find (S_FIND: its token, its generation, stop_soft ends it). It has a short budget
+   (trailer.c); with no answer in it, or none to be had, IMDb's plays: it is already known. */
+static struct {
+  char url[SB_URL_MAX], name[64];
+  int clip, local; /* a clip of the title itself; the trailer in the wanted language */
+} quickPick;
+static void on_quick_loc(const Trailer *t, const char *err, void *ud) {
+  (void)err;
+  if (!quick || st != S_FIND || (unsigned)(uintptr_t)ud != gen)
+    return;
+  tok = 0;
+  if (t && t->url[0]) {
+    snprintf(quickPick.url, sizeof quickPick.url, "%s", t->url);
+    snprintf(quickPick.name, sizeof quickPick.name, "%s", t->name);
+    quickPick.local = 1;
+  }
+}
+/* the focused card's IMDb preview is known: it plays now, or once the trailer in the wanted language is known */
+static void quick_begin(const BgtView *v) {
+  quickPick.clip = quickPick.local = 0;
+  if (trailer_clip_ready(v->focused->id, v->hero, quickPick.url, sizeof quickPick.url, &quickPick.clip, quickPick.name,
+                         sizeof quickPick.name) <= 0)
+    return;
+  idleOn = 1;
+  snprintf(tid, sizeof tid, "%s", v->focused->id);
+  snprintf(ttype, sizeof ttype, "%s", v->focused->type);
+  clip = 0;
+  quick = 1;
+  st = S_FIND;
+  gen++;
+  char two[3], rg[3];
+  if (!quickPick.clip && trailer_lang(two, rg))
+    tok = trailer_find_loc(tid, ttype, 1, on_quick_loc, (void *)(uintptr_t)gen);
+}
 static int imdb_for(const Item *it) {
   return it && !strcmp(preview_mode(), "imdb") && !strncmp(it->id, "tt", 2) &&
          (!strcmp(it->type, "movie") || !strcmp(it->type, "series"));
@@ -529,26 +565,25 @@ void bgt_tick(const BgtView *v) {
       if (v->near[i])
         trailer_clips_want(v->near[i]->id);
   }
-  if (isQuick && !idleOn && st == S_OFF && v->idle > quick_idle()) {
-    char qu[SB_URL_MAX], qn[64];
-    int qc = 0;
-    if (trailer_clip_ready(v->focused->id, v->hero, qu, sizeof qu, &qc, qn, sizeof qn) > 0 &&
-        swap_ok(v, t, "load")) { /* nothing to wait for: it plays now */
-      idleOn = 1;
-      snprintf(tid, sizeof tid, "%s", v->focused->id);
-      snprintf(ttype, sizeof ttype, "%s", v->focused->type);
-      clip = 0;
-      quick = 1;
-      gen++;
-      st = S_LOAD;
-      memAt = t + 10;
-      qLoadAt = t;
-      fprintf(stderr, "[btr] %s %s: %s, %d MB free\n", qc ? "imdb clip" : "imdb trailer", tid, qn, plat_mem_free_mb());
-      isTrailer = !qc;
-      if (H.load)
-        H.load(qu, "video/mp4", tid, H.ud);
-      return;
-    }
+  if (quick && st == S_FIND && (!isQuick || strcmp(tid, v->focused->id))) {
+    idleOn = 0; /* the card was left: its lookup ends with it, the next card starts its own */
+    stop_soft();
+  }
+  if (isQuick && !idleOn && st == S_OFF && v->idle > quick_idle())
+    quick_begin(v);
+  if (quick && st == S_FIND && !tok && swap_ok(v, t, "load")) { /* nothing left to wait for: it plays now */
+    st = S_LOAD;
+    memAt = t + 10;
+    qLoadAt = t;
+    fprintf(stderr, "[btr] %s %s: %s, %d MB free\n",
+            quickPick.clip    ? "imdb clip"
+            : quickPick.local ? "trailer in your language"
+                              : "imdb trailer",
+            tid, quickPick.name, plat_mem_free_mb());
+    isTrailer = !quickPick.clip;
+    if (H.load)
+      H.load(quickPick.url, "video/mp4", tid, H.ud);
+    return;
   }
   if (!v->browsing)
     for (int k = 0; k < 2; k++)
