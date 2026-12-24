@@ -11392,6 +11392,8 @@ void player_desk_text(const char *t) {
   if (!P.open || P.closing || !t[0] || t[1])
     return;
   int c = tolower((unsigned char)t[0]);
+  if (app_text_held && (c == 'f' || c == 'm'))
+    return; /* a held key: + - [ ] go on stepping, a toggle does not */
   if (c == 'f')
     plat_fullscreen_toggle();
   else if (c == 'm') {

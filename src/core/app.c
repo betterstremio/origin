@@ -2747,6 +2747,9 @@ int app_edit(int cmd) {
   app_key(K_PASTE, 0, 0);
   return 1;
 }
+#if SB_WINDOWED
+int app_text_held;
+#endif
 void app_text(const char *utf8) {
   idle_touch();
 #if SB_WINDOWED

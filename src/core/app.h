@@ -81,6 +81,9 @@ void app_back(void);
 int app_swipe_back_ok(void); /* a phone: Back has somewhere to go (the edge swipe is armed) */
 void app_key(int k, int down, int repeat);
 void app_text(const char *utf8);
+#if SB_WINDOWED
+extern int app_text_held; /* the last key press was the system's repeat of a held key (its text event follows it) */
+#endif
 void app_tick(float dt);
 void app_draw(void);
 void app_draw_under(void); /* the page under the sheets (for their glass): backdrop, screen, top bar */
