@@ -61,6 +61,10 @@ int board_ph_feat(int kind, const Item **out,
                   int max); /* the hero's picks (Home: the billboard's; Discover: the spotlight's) */
 int board_ph_empty(int kind); /* the Catalogue or Live TV has no rows to show (after a short wait) */
 int board_ph_waiting(int kind); /* Live TV has no row to show yet, but its catalogues are still answering */
+/* Home, Shows or Movies with the network missing: why (NET_WHY_*), else 0; *retrying: Try again was just pressed */
+int board_ph_offline(int kind, int *retrying);
+void board_ph_retry(int kind);
+const char *board_offline_reason(int why); /* the "No connection" card's line, in the device's words */
 void board_ph_seen(int kind, int row, int col); /* the furthest card of a row drawn so far */
 void board_ph_near_end(int kind, int row, int col);
 void board_ph_open(int kind, int row, int col);

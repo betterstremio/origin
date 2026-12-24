@@ -2891,10 +2891,13 @@ static int board_offline(const Board *b, int *retrying) {
   }
   return pending ? 0 : net_link_down();
 }
-static void board_retry(Board *b) {
+static void retry_mark(Board *b) { /* (the TV and the phones: the rows asked again, Trying again… for a moment) */
   net_link_reset();
   b->retryAt = app_now();
   b->built = 0;
+}
+static void board_retry(Board *b) {
+  retry_mark(b);
   board_enter_k(b);
 }
 static void offline_focus(int a, int c) {
@@ -2911,19 +2914,20 @@ static void offline_click(int a, int c) {
   if (b && board_offline(b, NULL))
     board_retry(b);
 }
-/* what the card says under its title: the reason, in words the TV's owner can act on (a Mac or a PC: the computer's) */
-static const char *offline_reason(int why) {
-#if SB_WINDOWED
-  return why == NET_WHY_NAME      ? T("This computer cannot find the servers. Check the network and its DNS settings.")
+/* what the card says under its title: the reason, in words the owner can act on (the TV's, a computer's, a phone's) */
+const char *board_offline_reason(int why) {
+  return why == NET_WHY_NAME
+             ? FORM_SAYS(T("The TV cannot find the servers. Check the network and its DNS settings."),
+                         T("This computer cannot find the servers. Check the network and its DNS settings."),
+                         T("This device cannot find the servers. Check the network and its DNS settings."))
          : why == NET_WHY_TIMEOUT ? T("The network answers too slowly. Check the Wi-Fi signal, then try again.")
-         : why == NET_WHY_SECURE  ? T("The secure connection failed. Check the date and time of this computer.")
-                                  : T("The connection failed. Check that the network works on this computer.");
-#else
-  return why == NET_WHY_NAME      ? T("The TV cannot find the servers. Check the network and its DNS settings.")
-         : why == NET_WHY_TIMEOUT ? T("The network answers too slowly. Check the Wi-Fi signal, then try again.")
-         : why == NET_WHY_SECURE  ? T("The secure connection failed. Check the date and time of the TV.")
-                                  : T("The connection failed. Check that the network works on this TV.");
-#endif
+         : why == NET_WHY_SECURE
+             ? FORM_SAYS(T("The secure connection failed. Check the date and time of the TV."),
+                         T("The secure connection failed. Check the date and time of this computer."),
+                         T("The secure connection failed. Check the date and time of this device."))
+             : FORM_SAYS(T("The connection failed. Check that the network works on this TV."),
+                         T("The connection failed. Check that the network works on this computer."),
+                         T("The connection failed. Check that the network works on this device."));
 }
 /* under the last row (or in the middle of an empty Home): the title, the reason, the button */
 static void offline_draw(Board *b, float y) {
@@ -2938,7 +2942,7 @@ static void offline_draw(Board *b, float y) {
   if (cy > SB_H - 330)
     cy = SB_H - 330;
   text_draw(T("No connection"), SB_W / 2, cy, 44, 700, WHITE_A(235), 0, SB_W - 96, ALIGN_CENTER);
-  text_draw_wrapped(retrying ? "" : offline_reason(why), SB_W / 2, cy + 74, 960, 3, 28, 400, WHITE_A(160), 0,
+  text_draw_wrapped(retrying ? "" : board_offline_reason(why), SB_W / 2, cy + 74, 960, 3, 28, 400, WHITE_A(160), 0,
                     ALIGN_CENTER, 40);
   const char *lbl = retrying ? T("Trying again…") : T("Try again");
   float bw = text_width(lbl, 30, 600, 0) + 96, bh = 72, bx = (SB_W - bw) / 2, by = cy + 196;
@@ -5036,6 +5040,16 @@ void board_ph_tick(int kind, int r0, int r1, float dt) {
       }
     }
   (void)dt;
+}
+int board_ph_offline(int kind, int *retrying) {
+  return board_offline(phb(kind), retrying);
+}
+void board_ph_retry(int kind) {
+  Board *b = phb(kind);
+  if (!board_offline(b, NULL))
+    return;
+  retry_mark(b);
+  board_ph_enter(kind);
 }
 unsigned board_ph_gen(int kind) {
   return phb(kind)->gen;
