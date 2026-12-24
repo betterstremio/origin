@@ -2397,7 +2397,7 @@ _Static_assert(ADDONS_MAX <= BEST_FIRST_ADDONS, "BestFirst must have a place for
 /* Next source: the streams the viewer passed over for one video. Left out of that video's choices only and never taken
    for failed (a stream that plays may have been passed for its quality); best_pass_clear() forgets them. By address
    and by the file the addon names (filename and size): some addons seal every answer's links anew */
-#define PASSED_MAX 64
+#define PASSED_MAX 256
 static unsigned long long passed[PASSED_MAX];
 static int nPassed;
 static char passedVid[80];
