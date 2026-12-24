@@ -16,5 +16,8 @@
   "Your device": "جهازك",
   "Their picture is converted on this computer so it shows in Dolby Vision, not HDR10": "تُحوَّل صورتها على هذا الكمبيوتر لتظهر بدولبي فيجن بدل HDR10",
   "Their picture is converted on this device so it shows in Dolby Vision, not HDR10": "تُحوَّل صورتها على هذا الجهاز لتظهر بدولبي فيجن بدل HDR10",
-  "Try remuxing when the screen does not report HDR": "جرّب إعادة الدمج (remux) عندما لا تبلّغ الشاشة عن HDR"
+  "Try remuxing when the screen does not report HDR": "جرّب إعادة الدمج (remux) عندما لا تبلّغ الشاشة عن HDR",
+  "This device cannot find the servers. Check the network and its DNS settings.": "لا يستطيع هذا الجهاز العثور على الخوادم. تحقق من الشبكة وإعدادات DNS.",
+  "The secure connection failed. Check the date and time of this device.": "فشل الاتصال الآمن. تحقق من تاريخ هذا الجهاز ووقته.",
+  "The connection failed. Check that the network works on this device.": "فشل الاتصال. تحقق من أن الشبكة تعمل على هذا الجهاز."
 }
