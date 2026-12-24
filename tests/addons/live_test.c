@@ -1,6 +1,7 @@
 /* Drive the production Live TV row builder with one installed addon. */
 #include "core/stremio.h"
 #include "core/iptv_lists.h"
+#include "core/addons.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -8,11 +9,22 @@
 static cJSON *addons;
 static int disabled;
 static CatalogDef rows[64];
+static char prio[4096]; /* Settings > Autoplay > Addon priority, as stored */
 static const char *hideKey, *topKey; /* Settings > Home rows: the catalogues set Hidden and First */
 cJSON *store_node(const char *key) {
   return !strcmp(key, "addons") ? addons : NULL;
 }
+void store_set(const char *key, const char *value) {
+  assert(!strcmp(key, "autoAddonOrder"));
+  snprintf(prio, sizeof prio, "%s", value);
+}
+void store_remove(const char *key) {
+  assert(!strcmp(key, "autoAddonOrder"));
+  prio[0] = 0;
+}
 const char *store_get(const char *key, const char *fallback) {
+  if (!strcmp(key, "autoAddonOrder"))
+    return prio;
   if (!strcmp(key, "liveAddon"))
     return "live";
   if (!strcmp(key, "adOn_live") && disabled)
@@ -72,7 +84,69 @@ static void home_rows(void) {
   hideKey = topKey = NULL;
 }
 
+/* Settings > Autoplay > Addon priority: A is installed twice (a1, a2), B names its streams in the object form, one addon
+   has no id (its address holds a key), one gives no streams */
+static cJSON *stream_addon(const char *url, const char *id, const char *name, const char *res) {
+  char b[400];
+  snprintf(b, sizeof b, "{\"transportUrl\":\"https://%s/manifest.json\",\"manifest\":{\"id\":\"%s\",\"name\":\"%s\","
+                        "\"types\":[\"anime\"],\"resources\":[%s]}}", url, id, name, res);
+  return cJSON_Parse(b);
+}
+static void prio_is(const char *names, const char *hosts) {
+  static StreamAddon l[ADDONS_MAX];
+  unsigned long long k[ADDONS_MAX];
+  char got[200] = "", inst[200] = "";
+  int n = sb_addon_prio(l, ADDONS_MAX), nk = sb_addon_prio_keys(k, ADDONS_MAX);
+  for (int i = 0; i < n; i++)
+    snprintf(got + strlen(got), sizeof got - strlen(got), "%s", l[i].name);
+  for (int i = 0; i < nk; i++) {
+    const cJSON *ad;
+    cJSON_ArrayForEach(ad, addons)
+      if (sb_addon_instance_key(ad) == k[i])
+        snprintf(inst + strlen(inst), sizeof inst - strlen(inst), "%.2s ",
+                 cJSON_GetObjectItem(ad, "transportUrl")->valuestring + 8);
+  }
+  if (strcmp(got, names) || strcmp(inst, hosts))
+    printf("addons %s (want %s), installations %s(want %s)\n", got, names, inst, hosts);
+  assert(!strcmp(got, names) && !strcmp(inst, hosts));
+}
+static void addon_priority(void) {
+  static StreamAddon l[ADDONS_MAX], w[4];
+  cJSON *kept = addons;
+  addons = cJSON_CreateArray();
+  cJSON_AddItemToArray(addons, stream_addon("a1.test", "a", "A", "\"stream\""));
+  cJSON_AddItemToArray(addons, stream_addon("m1.test", "m", "M", "\"meta\""));
+  cJSON_AddItemToArray(addons, stream_addon("b1.test", "live", "B", "{\"name\":\"stream\",\"types\":[\"tv\"]}"));
+  cJSON_AddItemToArray(addons, stream_addon("a2.test", "a", "A2", "\"catalog\",\"stream\""));
+  cJSON_AddItemToArray(addons, stream_addon("c1.test/key=secret", "", "C", "\"stream\""));
+  prio_is("ABC", "a1 b1 a2 c1 "); /* nothing saved: the account's order, each addon once */
+  assert(sb_addon_prio(l, ADDONS_MAX) == 3);
+  w[0] = l[1], w[1] = l[0];
+  sb_addon_prio_set(w, 2);
+  prio_is("BAC", "b1 a1 a2 c1 "); /* both of A move, C (not named) follows */
+  w[0] = l[2], w[1] = l[1], w[2] = l[0];
+  sb_addon_prio_set(w, 3);
+  prio_is("CBA", "c1 b1 a1 a2 ");
+  assert(!strstr(prio, "secret") && strlen(prio) <= 3 * 17); /* no address is stored */
+  disabled = 1; /* B switched off here: gone from both, back in its place after */
+  prio_is("CA", "c1 a1 a2 ");
+  disabled = 0;
+  prio_is("CBA", "c1 b1 a1 a2 ");
+  cJSON_AddItemToArray(addons, stream_addon("d1.test", "d", "D", "\"stream\"")); /* a new one joins at the end */
+  prio_is("CBAD", "c1 b1 a1 a2 d1 ");
+  char again[4096];
+  snprintf(again, sizeof again, "%.*s,1234,%s,zz", (int)strcspn(prio, ","), prio, prio);
+  store_set("autoAddonOrder", again); /* one named twice, one not installed, rubbish at the end */
+  prio_is("CBAD", "c1 b1 a1 a2 d1 ");
+  assert(sb_addon_prio(l, 2) == 2 && sb_addon_prio_keys((unsigned long long[2]){ 0 }, 2) == 2);
+  sb_addon_prio_set(NULL, 0);
+  prio_is("ABCD", "a1 b1 a2 c1 d1 ");
+  cJSON_Delete(addons);
+  addons = kept;
+}
+
 int main(void) {
+  addon_priority();
   addons = cJSON_Parse("[{\"transportUrl\":\"https://example.test/manifest.json\",\"manifest\":{\"id\":\"live\","
                        "\"catalogs\":[{\"id\":\"countries\",\"type\":\"tv\",\"extra\":[{\"name\":\"genre\",\"options\":[]}]},"
                        "{\"id\":\"films\",\"type\":\"movie\"},{\"id\":\"sport\",\"type\":\"tv\"},"
@@ -152,6 +226,6 @@ int main(void) {
   assert(sb_live_play("channel", "grtv:ch:x", "") && sb_live_play("channel", "grtv:ch:x", NULL));
   assert(!sb_live_play("channel", "yt_id:UC1", "yt_id:UC1:v1") && !sb_live_play("movie", "tt1", "tt1"));
   cJSON_Delete(addons);
-  puts("Live TV catalogue budget and channel types passed");
+  puts("Live TV catalogue budget, channel types and addon priority passed");
   return 0;
 }

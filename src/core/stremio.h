@@ -241,6 +241,12 @@ unsigned sb_streams_ex(const char *type, const char *vid, StreamPartCb part, Str
 /* the addons that serve streams for this video, in the user's order; then one of them alone, by that
  * place */
 int sb_stream_addons(const char *type, const char *vid, StreamAddon *out, int max); /* out NULL: count only */
+/* Settings > Autoplay > Addon priority: the viewer's order of the stream addons that are on here, first to last. An addon
+   the order does not name follows in the account's order; two installations of one addon are one entry and stay together
+   */
+int sb_addon_prio(StreamAddon *out, int max); /* the entries (key: the addon's, not an installation's): their count */
+void sb_addon_prio_set(const StreamAddon *l, int n); /* n 0: the account's order again */
+int sb_addon_prio_keys(unsigned long long *keys, int max); /* every installation's sb_addon_instance_key, in that order */
 unsigned sb_streams_one(const char *type, const char *vid, int which, StreamPartCb part, StreamDoneCb done, void *ud);
 void sb_stream_info(const Stream *s, char *out, size_t cap);
 /* the last played stream of a title/episode */

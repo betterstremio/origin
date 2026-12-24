@@ -66,7 +66,8 @@ typedef struct {
                Dolby Vision with no HDR fallback, on a TV lacking it); sized: its size is known (Stream.size, else its
                text), so need is its bitrate and not a guess from the resolution; tier: the language tier (see
                best_lang_tier, -1 no wanted language); rank: the source (REMUX 4, BluRay 3, WEB 2, HDTV 1, none 0);
-               place: the addon's place in the account's addon order (0 when the caller has none) */
+               place: the addon's place in the viewer's order (Settings > Autoplay > Addon priority), 0 when the caller
+               has none */
 /* 0 = the stream is left out (a cam, an uncached debrid file, a thin swarm, above the panel) */
 int best_rate(const Stream *s, const TvCaps *c, double mbps, double durMin, BestRate *out);
 StreamCache best_stream_cache_label(const char *name, const char *description);
@@ -153,7 +154,7 @@ void best_set_order(const BestOrder *o); /* the order best_pick_l uses in the pu
 const Stream *best_pick_o(const Stream *const *list, int n, double durMin, const TvCaps *c, double mbps, BestRate *out,
                           const BestLangs *langs, const BestOrder *ord);
 /* the "First in the addon's list" pick: no scoring, and one candidate kept however long the lists are. Every addon's
-   answer is offered with its place (gi) in the account's addon order; the candidate is the first playable stream (a url
+   answer is offered with its place (gi) in the viewer's addon order; the candidate is the first playable stream (a url
    set: a cam or a big file is still taken) of the lowest addon seen. ok (may be NULL) drops streams that cannot work */
 #define BEST_FIRST_ADDONS 128
 typedef struct {

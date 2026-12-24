@@ -3903,6 +3903,76 @@ int sb_stream_addons(const char *type, const char *vid, StreamAddon *out, int ma
     }
   return n;
 }
+/* the viewer's order of the addons ("autoAddonOrder"): the addons' ids hashed, as hex, a comma between (an addon without
+   an id goes by its address, which can hold a debrid key: never written out; a string is what tvOS keeps a copy of) */
+static unsigned long long prio_id(const cJSON *ad) {
+  char k[ADDON_URL_MAX];
+  sb_addon_key(ad, k, sizeof k);
+  return str_hash(k);
+}
+static int prio_sorted(const cJSON **out, unsigned long long *id, int max) {
+  unsigned long long want[ADDONS_MAX];
+  int rank[ADDONS_MAX], nw = 0, n = 0;
+  const cJSON *ad;
+  char *e;
+  for (const char *p = store_get("autoAddonOrder", ""); *p && nw < ADDONS_MAX; p = *e ? e + 1 : e) {
+    want[nw] = strtoull(p, &e, 16);
+    if (e == p)
+      break;
+    nw++;
+  }
+  cJSON_ArrayForEach(ad, sb_addons()) {
+    if (n >= max || n >= ADDONS_MAX)
+      break;
+    if (!addon_declares(ad, "stream"))
+      continue;
+    unsigned long long h = prio_id(ad);
+    int r = 0, j = n++;
+    while (r < nw && want[r] != h)
+      r++;
+    for (; j > 0 && rank[j - 1] > r; j--) {
+      rank[j] = rank[j - 1];
+      out[j] = out[j - 1];
+      id[j] = id[j - 1];
+    }
+    rank[j] = r;
+    out[j] = ad;
+    id[j] = h;
+  }
+  return n;
+}
+int sb_addon_prio(StreamAddon *out, int max) {
+  const cJSON *ad[ADDONS_MAX];
+  unsigned long long id[ADDONS_MAX];
+  int all = prio_sorted(ad, id, ADDONS_MAX), n = 0;
+  for (int i = 0; i < all && n < max; i++) {
+    int k = 0;
+    while (k < n && out[k].key != id[i])
+      k++;
+    if (k < n)
+      continue;
+    copy_str(out[n].name, sizeof out[n].name, addon_name(ad[i]));
+    out[n++].key = id[i];
+  }
+  return n;
+}
+void sb_addon_prio_set(const StreamAddon *l, int n) {
+  char b[ADDONS_MAX * 17 + 1];
+  size_t k = 0;
+  for (int i = 0; i < n && i < ADDONS_MAX; i++)
+    k += (size_t)snprintf(b + k, sizeof b - k, "%s%llx", i ? "," : "", l[i].key);
+  if (k)
+    store_set("autoAddonOrder", b);
+  else
+    store_remove("autoAddonOrder");
+}
+int sb_addon_prio_keys(unsigned long long *keys, int max) {
+  const cJSON *ad[ADDONS_MAX];
+  int n = prio_sorted(ad, keys, max);
+  for (int i = 0; i < n; i++)
+    keys[i] = sb_addon_instance_key(ad[i]);
+  return n;
+}
 /* only >= 0: that one of the addons serving the video (in the user's order), alone */
 static unsigned streams_req(const char *type, const char *vid, int only, StreamPartCb part, StreamDoneCb done,
                             StreamAnsCb ans, void *ud) {

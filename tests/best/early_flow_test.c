@@ -25,7 +25,12 @@ const char *T1(const char *en, const char *k, const char *v) {
   (void)v;
   return en;
 }
+static const char *storedRank, *storedOrder; /* autoBestRank, autoBestOrder */
 const char *store_get(const char *key, const char *fallback) {
+  if (storedRank && !strcmp(key, "autoBestRank"))
+    return storedRank;
+  if (storedOrder && !strcmp(key, "autoBestOrder"))
+    return storedOrder;
   return strcmp(key, "netMbps") ? fallback : speed;
 }
 void store_set(const char *key, const char *value) {
@@ -50,6 +55,31 @@ int sb_stream_is_limit(const Stream *s) {
 }
 const char *subs_lang_name(const char *code) {
   return code;
+}
+/* the addons asked for the title, by the index their answers come with, and the viewer's order of the installed ones */
+static unsigned long long asked[4], prioKeys[8];
+static int nAsked, nPrioKeys;
+int sb_stream_addons(const char *type, const char *vid, StreamAddon *out, int max) {
+  (void)type;
+  (void)vid;
+  for (int i = 0; i < nAsked && i < max; i++)
+    out[i].key = asked[i];
+  return nAsked;
+}
+int sb_addon_prio_keys(unsigned long long *keys, int max) {
+  for (int i = 0; i < nPrioKeys && i < max; i++)
+    keys[i] = prioKeys[i];
+  return nPrioKeys;
+}
+unsigned sb_streams_ex(const char *type, const char *vid, StreamPartCb part, StreamDoneCb done, StreamAnsCb ans,
+                       void *ud) {
+  (void)type;
+  (void)vid;
+  (void)part;
+  (void)done;
+  (void)ans;
+  (void)ud;
+  return 1;
 }
 static int p2pOk;
 int p2p_available(void) {
@@ -238,7 +268,101 @@ static void next_source_flow(void) {
   assert(first_usable_and_fresh(&a));
 }
 
+/* Settings > Autoplay > Addon priority: the account asks Torrentio (10), Comet (20), DebridSearch (30); the viewer wants
+   DebridSearch, X (not serving this title), Torrentio, Comet. Then the order changes while they answer: this choice
+   keeps the one it began with */
+static void prio_start(int first) {
+  static const unsigned long long A[] = { 10, 20, 30 }, P[] = { 30, 99, 10, 20 };
+  start("100");
+  F.first = first;
+  memcpy(asked, A, sizeof A);
+  memcpy(prioKeys, P, sizeof P);
+  nAsked = 3;
+  nPrioKeys = 4;
+  on_caps(NULL, (void *)(uintptr_t)1);
+  assert(F.nAt == 3 && F.at[0] == 1 && F.at[1] == 2 && F.at[2] == 0);
+  prioKeys[0] = 20;
+}
+static void addon_priority_flow(void) {
+  void *tok = (void *)(uintptr_t)1;
+  /* Advanced ranking with the addon on top: DebridSearch's 720p over Torrentio's 1080p, whatever came first */
+  prio_start(0);
+  want_order("custom", "addon,res,lang,quality,size,direct");
+  offer_as("Movie 1080p WEB-DL 4 GB Torrentio", 0);
+  offer_as("Movie 1080p WEB-DL 4 GB Comet", 1);
+  offer_as("Movie 720p WEB-DL 2 GB DebridSearch", 2);
+  on_done(3, tok);
+  assert(calls == 1 && strstr(lastTitle, "DebridSearch"));
+  /* ...the next addon when the first one has nothing the line carries */
+  prio_start(0);
+  want_order("custom", "addon,res,lang,quality,size,direct");
+  offer_as("Movie 1080p WEB-DL 4 GB Comet", 1);
+  offer_as("Movie 1080p REMUX 300 GB DebridSearch", 2);
+  offer_as("Movie 720p WEB-DL 2 GB Torrentio", 0);
+  on_done(3, tok);
+  assert(calls == 1 && strstr(lastTitle, "Torrentio"));
+  /* the addon last: only between equal streams; the picture ranking leaves it out */
+  prio_start(0);
+  want_order("custom", "res,lang,quality,size,direct,addon");
+  offer_as("Movie 1080p WEB-DL 4 GB Torrentio", 0);
+  offer_as("Movie 720p WEB-DL 2 GB DebridSearch", 2);
+  on_done(3, tok);
+  assert(calls == 1 && strstr(lastTitle, "Torrentio"));
+  prio_start(0);
+  want_order("custom", "res,lang,quality,size,direct,addon");
+  offer_as("Movie 1080p WEB-DL 4 GB Torrentio", 0);
+  offer_as("Movie 1080p WEB-DL 4 GB DebridSearch", 2);
+  on_done(3, tok);
+  assert(calls == 1 && strstr(lastTitle, "DebridSearch"));
+  prio_start(0);
+  want_order("picture", "");
+  offer_as("Movie 720p WEB-DL 2 GB DebridSearch", 2);
+  offer_as("Movie 1080p WEB-DL 4 GB Torrentio", 0);
+  on_done(3, tok);
+  assert(calls == 1 && strstr(lastTitle, "Torrentio"));
+  /* "First in the addon's list": DebridSearch's at once, though Torrentio answered first and Comet not yet */
+  prio_start(1);
+  offer_as("Movie 1080p Torrentio", 0);
+  on_ans(2, 3, 0, tok);
+  assert(calls == 0);
+  offer_as("Movie 720p DebridSearch", 2);
+  assert(calls == 1 && strstr(lastTitle, "DebridSearch"));
+  /* ...it has nothing: Torrentio's as soon as that is known */
+  prio_start(1);
+  offer_as("Movie 1080p Torrentio", 0);
+  on_ans(2, 3, 0, tok);
+  assert(calls == 0);
+  on_ans(1, 3, 2, tok);
+  assert(calls == 1 && strstr(lastTitle, "Torrentio"));
+  /* ...it never answers: the 12 s end the wait */
+  prio_start(1);
+  offer_as("Movie 1080p Comet", 1);
+  on_ans(2, 3, 1, tok);
+  on_ans(1, 3, 0, tok);
+  assert(calls == 0);
+  now = 12.2;
+  tick();
+  assert(calls == 1 && strstr(lastTitle, "Comet"));
+  /* a source list's own mark goes by the same order, by each stream's addon */
+  Stream a = { 0 }, b = { 0 };
+  const Stream *l[2] = { &a, &b };
+  snprintf(a.url, sizeof a.url, "https://example.test/a");
+  snprintf(b.url, sizeof b.url, "https://example.test/b");
+  snprintf(a.title, sizeof a.title, "Movie 1080p WEB-DL 4 GB");
+  snprintf(b.title, sizeof b.title, "Movie 720p WEB-DL 2 GB");
+  a.addonKey = 10;
+  b.addonKey = 30;
+  prioKeys[0] = 30;
+  TvCaps tv = { .maxRes = 1080 };
+  assert(best_pick_l(l, 2, 100, &tv, 100, NULL, NULL) == &a); /* (Picture) */
+  storedRank = "custom";
+  storedOrder = "addon";
+  assert(best_pick_l(l, 2, 100, &tv, 100, NULL, NULL) == &b);
+  storedRank = storedOrder = NULL;
+}
+
 int main(void) {
+  addon_priority_flow();
   next_episode_flow();
   next_source_flow();
   start("0");
