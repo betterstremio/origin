@@ -44,6 +44,7 @@
 #define SCAN_MIN_BUFFER_S 15.0
 #define TIMEOUT_MS 15000
 #define URGENT_TIMEOUT_MS 8000 /* the lines at the playhead: a stuck read is dropped and asked again sooner */
+#define URGENT_MAX_LEN (1024L * 1024) /* ...when it is no bigger than this */
 #define P2P_CHAPTERS_MAX (64LL * 1024 * 1024) /* P2P streams: Chapters stored further in would fetch pieces there */
 
 enum {
@@ -348,8 +349,10 @@ static int net_err(int e) {
   return e == NR_NET || e == NR_TIMEOUT || e == NR_BUSY;
 }
 
-static int read_timeout(const MkvSession *s) {
-  return s->urgentRead && !s->p2p ? URGENT_TIMEOUT_MS : TIMEOUT_MS; /* (a P2P stream's slow read is a piece coming) */
+/* the short limit is for the whole transfer, so only a small read gets it: a whole Cluster (up to 16 MiB) needs the
+ * long one on a slower link (a P2P stream's slow read is a piece coming) */
+static int read_timeout(const MkvSession *s, long len) {
+  return s->urgentRead && !s->p2p && len <= URGENT_MAX_LEN ? URGENT_TIMEOUT_MS : TIMEOUT_MS;
 }
 static void note_first(MkvSession *s, long long total, int status);
 /* reads exactly [start, start+len): some CDNs end a response early, so the rest is asked for while each follow-up
@@ -371,7 +374,7 @@ static int range_full(MkvSession *s, long long start, long len, unsigned char **
     long g;
     long long t;
     int st;
-    err = net_range_get(s->net, s->url, start + have, len - have, &b, &g, &t, &st, read_timeout(s));
+    err = net_range_get(s->net, s->url, start + have, len - have, &b, &g, &t, &st, read_timeout(s, len - have));
     note_first(s, t, st);
     if (t > 0)
       tot = t;
@@ -406,7 +409,7 @@ static int range_full(MkvSession *s, long long start, long len, unsigned char **
 static int range_once(MkvSession *s, long long start, long len, unsigned char **out, long *got) {
   long long t;
   int st;
-  return net_range_get(s->net, s->url, start, len, out, got, &t, &st, read_timeout(s));
+  return net_range_get(s->net, s->url, start, len, out, got, &t, &st, read_timeout(s, len));
 }
 
 /* ---- head: Segment, SeekHead, Info, Tracks, Chapters ---- */
