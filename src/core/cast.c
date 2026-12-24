@@ -1,6 +1,7 @@
 /* Cast receiver (cast.h). Everything happens in cast_tick on the main thread over non-blocking sockets: the
    discovery answer, the WebSocket handshake and frames, pairing, the commands and the state sent back. */
 #include "core/cast.h"
+#include "core/wsframe.h"
 #include "cJSON.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -67,78 +68,6 @@ static void hex(const unsigned char *b, int n, char *out) {
 static void nonblock(int fd) {
   int fl = fcntl(fd, F_GETFL, 0);
   fcntl(fd, F_SETFL, fl | O_NONBLOCK);
-}
-
-/* ---- SHA-1 and base64, for the WebSocket handshake only ---- */
-static uint32_t rol(uint32_t v, int s) {
-  return (v << s) | (v >> (32 - s));
-}
-static void sha1(const unsigned char *msg, size_t len, unsigned char out[20]) {
-  uint32_t h[5] = { 0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0 };
-  size_t ml = len + 9, nb = (ml + 63) / 64;
-  unsigned char *m = calloc(nb, 64);
-  if (!m)
-    return;
-  memcpy(m, msg, len);
-  m[len] = 0x80;
-  uint64_t bits = (uint64_t)len * 8;
-  for (int i = 0; i < 8; i++)
-    m[nb * 64 - 1 - i] = (unsigned char)(bits >> (8 * i));
-  for (size_t b = 0; b < nb; b++) {
-    uint32_t w[80];
-    const unsigned char *p = m + b * 64;
-    for (int i = 0; i < 16; i++)
-      w[i] = (uint32_t)p[4 * i] << 24 | (uint32_t)p[4 * i + 1] << 16 | (uint32_t)p[4 * i + 2] << 8 | p[4 * i + 3];
-    for (int i = 16; i < 80; i++)
-      w[i] = rol(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1);
-    uint32_t a = h[0], bb = h[1], c = h[2], d = h[3], e = h[4];
-    for (int i = 0; i < 80; i++) {
-      uint32_t f, k;
-      if (i < 20) {
-        f = (bb & c) | (~bb & d);
-        k = 0x5A827999;
-      } else if (i < 40) {
-        f = bb ^ c ^ d;
-        k = 0x6ED9EBA1;
-      } else if (i < 60) {
-        f = (bb & c) | (bb & d) | (c & d);
-        k = 0x8F1BBCDC;
-      } else {
-        f = bb ^ c ^ d;
-        k = 0xCA62C1D6;
-      }
-      uint32_t t = rol(a, 5) + f + e + k + w[i];
-      e = d;
-      d = c;
-      c = rol(bb, 30);
-      bb = a;
-      a = t;
-    }
-    h[0] += a;
-    h[1] += bb;
-    h[2] += c;
-    h[3] += d;
-    h[4] += e;
-  }
-  free(m);
-  for (int i = 0; i < 5; i++) {
-    out[4 * i] = h[i] >> 24;
-    out[4 * i + 1] = h[i] >> 16;
-    out[4 * i + 2] = h[i] >> 8;
-    out[4 * i + 3] = h[i];
-  }
-}
-static void b64(const unsigned char *in, int n, char *out) {
-  static const char *A = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-  int o = 0;
-  for (int i = 0; i < n; i += 3) {
-    uint32_t v = (uint32_t)in[i] << 16 | (i + 1 < n ? (uint32_t)in[i + 1] << 8 : 0) | (i + 2 < n ? in[i + 2] : 0);
-    out[o++] = A[v >> 18 & 63];
-    out[o++] = A[v >> 12 & 63];
-    out[o++] = i + 1 < n ? A[v >> 6 & 63] : '=';
-    out[o++] = i + 2 < n ? A[v & 63] : '=';
-  }
-  out[o] = 0;
 }
 
 /* ---- the TV's id, its MAC (for waking it), the phones' tokens ---- */
@@ -523,9 +452,9 @@ static void handshake(Client *c) {
   char cat[200];
   snprintf(cat, sizeof cat, "%s258EAFA5-E914-47DA-95CA-C5AB0DC85B11", key);
   unsigned char d[20];
-  sha1((const unsigned char *)cat, strlen(cat), d);
+  ws_sha1((const unsigned char *)cat, strlen(cat), d);
   char acc[40];
-  b64(d, 20, acc);
+  ws_b64(d, 20, acc);
   char r[256];
   int n = snprintf(
       r, sizeof r,

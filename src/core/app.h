@@ -74,6 +74,7 @@ int app_away_take_input_leave(void); /* 1 once, before queued input is filtered,
 int app_away_input_stale(unsigned stamp);
 int app_away_take_leave(void); /* 1 once for each transition to away */
 void app_away_tick(void); /* stop private playback once, before the away loop waits */
+int app_away_sound(void); /* 1 while away with the film going on as sound (Play in the background) */
 void app_register(Scr s, Screen *sc);
 void app_go(Scr s, const void *params, int noStack);
 void app_back(void);
@@ -183,6 +184,8 @@ void app_open_settings(void); /* Settings (the profile panel's row) */
 #if SB_MAC_MENU
 int app_settings_ok(void); /* the Mac menu's Settings can open now */
 void app_menu_settings(void); /* ... and opens it */
+int app_search_ok(void); /* the Mac menu's Search can open now */
+void app_menu_search(void); /* ... and opens it */
 #endif
 void app_profile_pic(float x, float y, float D, float r); /* the profile in use: its picture, or colour + initial */
 int profpanel_open(void); /* the profile menu out of the picture (screens/profpanel.c); 0 when it cannot open */
@@ -228,6 +231,8 @@ void app_pointer_leave(void);
 #endif
 void app_pointer_rest(void);
 void app_pointer_system(int show); /* the TV showed / hid its cursor */
+/* what the pointer is over, for a desktop window's cursor: 0 nothing to click, 1 something to click, 2 a text field */
+int app_pointer_shape(void);
 int app_pointer_menu(float x, float y); /* a desktop's right button: the card menu there (1), or nothing to show (0) */
 void app_menu_key(void); /* the keyboard's menu key: the focused card's menu */
 int app_ptr_pressing(void); /* the OK being handled is the pointer's button, not a key */

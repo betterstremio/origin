@@ -16,5 +16,8 @@
   "Your device": "Dein Gerät",
   "Their picture is converted on this computer so it shows in Dolby Vision, not HDR10": "Ihr Bild wird auf diesem Computer umgewandelt und erscheint in Dolby Vision statt HDR10",
   "Their picture is converted on this device so it shows in Dolby Vision, not HDR10": "Ihr Bild wird auf diesem Gerät umgewandelt und erscheint in Dolby Vision statt HDR10",
-  "Try remuxing when the screen does not report HDR": "Remuxen versuchen, wenn der Bildschirm kein HDR meldet"
+  "Try remuxing when the screen does not report HDR": "Remuxen versuchen, wenn der Bildschirm kein HDR meldet",
+  "This device cannot find the servers. Check the network and its DNS settings.": "Dieses Gerät findet die Server nicht. Prüfe das Netzwerk und seine DNS-Einstellungen.",
+  "The secure connection failed. Check the date and time of this device.": "Die sichere Verbindung ist fehlgeschlagen. Prüfe Datum und Uhrzeit dieses Geräts.",
+  "The connection failed. Check that the network works on this device.": "Die Verbindung ist fehlgeschlagen. Prüfe, ob das Netzwerk auf diesem Gerät funktioniert."
 }

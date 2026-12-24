@@ -381,6 +381,8 @@ static void close_act(int a, int b) {
 }
 static void chip_act(int g, int b) {
   (void)b;
+  if (g != S.filter)
+    plat_haptic(HAPTIC_TICK);
   S.filter = g;
   rebuild();
   scroller_set(&S.list, 0);
