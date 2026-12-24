@@ -22,4 +22,20 @@ static inline const VidTrack *file_first_track(const VidTrack *tracks, int n, co
   const char *fallback = subs_lang_fallback(want);
   return exact || !fallback ? exact : find_embedded_sub(tracks, n, fallback);
 }
+/* Settings > Subtitles > "Forced subtitles": with no other subtitle chosen, the file's forced track in the language of
+   the sound (the lines it translates: signs, a scene in another language), as Stremio does. None for a sound with no
+   language */
+static inline const VidTrack *find_forced_sub(const VidTrack *tracks, int n, const char *audio) {
+  if (!audio || !*audio || !strncasecmp(audio, "und", 3))
+    return NULL;
+  const char *fallback = subs_lang_fallback(audio);
+  for (int i = 0; i < n; i++) {
+    const char *lang = tracks[i].lang;
+    if (!*lang || (!strncasecmp(lang, "und", 3) && (!lang[3] || lang[3] == '-' || lang[3] == '_')))
+      lang = tracks[i].name;
+    if (tracks[i].forced && (subs_lang_match(lang, audio) || (fallback && subs_lang_match(lang, fallback))))
+      return &tracks[i];
+  }
+  return NULL;
+}
 #endif

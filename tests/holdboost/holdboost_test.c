@@ -11,6 +11,7 @@ static struct {
     int down, longPress, active, pausedAtDown, play;
   } playHold;
   Mo playHoldA;
+  float partyRate;
   int open, started, live, failed, closing, mode, rateI;
 } P;
 static struct {
@@ -298,6 +299,11 @@ static void play_key(void) {
 }
 int main(void) {
   play_key();
+  reset();
+  player_party_set_rate(1.05f);
+  assert(player_cast_rate() == 1.05f && speed == 1.05f);
+  player_party_reset_rate();
+  assert(player_cast_rate() == 1 && speed == 1);
   taps_and_disabled();
   hold_and_release();
   paused_and_interrupted();

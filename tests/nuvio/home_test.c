@@ -186,7 +186,21 @@ static void ordering(void) {
         "sorted: by order, then the listed ones with no order, then the rest in addon order");
 }
 
+static void local_choice(void) { /* Settings > Home rows, for an account with no Home settings of its own */
+  CatRef r = R(0, 2147483647, 3), t = R(0, 2147483647, 9), n = R(0, 2147483647, 1);
+  CHECK(nv_home_local("hide", &r) == 0, "a hidden catalogue is left out");
+  CHECK(nv_home_local("top", &t) == 1 && t.listed && t.ord == 0, "a catalogue set first is listed with order 0");
+  CHECK(nv_home_local("", &n) == 1 && !n.listed && n.ord == 2147483647, "no choice: the catalogue is as it was");
+  CHECK(nv_home_local("show", &n) == 1 && !n.listed, "Shown is the same as no choice");
+  CHECK(nv_home_local("top", &t) == 1 && nv_home_cmp(&t, &n) < 0,
+        "a first one comes before the others, whatever its place");
+  CatRef t2 = R(0, 2147483647, 2);
+  nv_home_local("top", &t2);
+  CHECK(nv_home_cmp(&t2, &t) < 0, "the ones set first keep addon order among themselves");
+}
+
 int main(void) {
+  local_choice();
   validation();
   refs();
   ordering();

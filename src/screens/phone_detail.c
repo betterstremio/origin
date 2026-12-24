@@ -536,7 +536,7 @@ static float episodes_draw(float y, float bottom) {
         gfx_rrect(x, y, w, 36, 18, on ? WHITE_A(255) : pr ? WHITE_A(50) : WHITE_A(24));
         text_draw(t, x + w / 2, y + 18 - text_line_height(PH_TX_BODY) / 2.0f, PH_TX_BODY, 700,
                   on ? RGB(18, 18, 20) : PH_TXT, 0, 0, ALIGN_CENTER);
-        hit_act(x, y, w, 36, season_act, i, 0);
+        hit_act(x - 4, y - 4, w + 8, PH_TOUCH, season_act, i, 0); /* (a 36 pill, a 44 target) */
       }
       x += w + 8;
     }

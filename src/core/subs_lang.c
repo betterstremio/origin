@@ -12,6 +12,9 @@ typedef struct {
   const char *code;
   unsigned short index;
 } LanguageCode;
+typedef struct {
+  const char *code, *iso2;
+} LanguageIso2;
 #include "core/language_catalog_data.h"
 
 int subs_lang_count(void) {
@@ -145,6 +148,14 @@ const char *subs_lang_canon(const char *code, char *out, size_t cap) {
   char key[4];
   snprintf(out,cap,"%s",canonical(code,key));
   return out;
+}
+const char *subs_lang_iso2(const char *code) {
+  char key[4];
+  const char *canon = canonical(code, key);
+  for (size_t i = 0; i < sizeof LANG_ISO2 / sizeof *LANG_ISO2; i++)
+    if (!strcmp(LANG_ISO2[i].code, canon))
+      return LANG_ISO2[i].iso2;
+  return NULL;
 }
 int subs_lang_match(const char *a, const char *b) {
   if (!a || !b || !*a || !*b)
