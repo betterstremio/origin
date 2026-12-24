@@ -888,7 +888,7 @@ static void fail(const char *t) {
   video_unload();
   P.live = 0;
   P.canNext = P.st.url[0] && strcmp(P.type, "other") && !P.isTrailer;
-  if (P.canNext && live_channel())
+  if (P.canNext && sb_live_play(P.type, P.id, P.vid))
     best_pass(P.vid, &P.st); /* (a channel off the air: left out until it is picked again) */
   else if (P.canNext)
     best_skip(&P.st); /* OK picks the best of the others */
