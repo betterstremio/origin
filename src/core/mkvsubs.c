@@ -409,7 +409,8 @@ static int read_bytes(MkvSession *s, long long start, long len, unsigned char **
     *got = 0;
     return err ? err : NR_NET;
   }
-  /* Keep the last complete subtitle range. A failed tail leaves its prefix available for retry. */
+  /* Keep the last complete subtitle range, so the next read that starts inside it is served from memory. A read that
+   * ends short returns above without storing its bytes. */
   if (reuse && have > cached && have <= 512 * 1024) {
     unsigned char *copy = realloc(s->window, have);
     if (copy) {
@@ -1923,10 +1924,8 @@ static int fetch_cluster(MkvSession *s, int *g, int ng) {
   e = subtitle_range(s, cl, d + (long)sz, &b, &n);
   if (e)
     return e;
-  if (n < d + (long)sz) {
-    free(b);
-    return NR_NET;
-  }
+  /* (n < d + sz here only where the file ends inside this Cluster: read_bytes fails any other short read. Its lines are
+   * read as far as it goes, as before) */
   ClCtx c = { s, g, ng, b, n, 0 };
   each(b, n, d, n, each_cluster, &c);
   free(b);

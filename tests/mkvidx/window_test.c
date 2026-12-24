@@ -26,7 +26,7 @@ int net_range_get(NetRange *r, const char *url, long long start, long len, unsig
   last = start;
   *total = 2000000;
   *status = fail ? 0 : 206;
-  *got = fail ? 0 : len;
+  *got = fail ? 0 : start + len > *total ? (long)(*total - start) : len; /* a file of 2000000 bytes */
   *out = fail ? NULL : malloc(len);
   for (long i = 0; i < *got; i++)
     (*out)[i] = (unsigned char)(start + i);
@@ -61,6 +61,13 @@ int main(void) {
   check_range(s, 0, 600000, 5);
   assert(s->windowLen == 500);
   check_range(s, 1000, 500, 5);
+  { /* a read that runs past the end of the file (a cut last Cluster) brings what is there, not an error */
+    unsigned char *b;
+    long n;
+    int e = subtitle_range(s, 1999900, 300, &b, &n);
+    assert(!e && n == 100 && b[0] == (unsigned char)1999900);
+    free(b);
+  }
   pthread_mutex_destroy(&s->mu);
   free(s->window);
   free(s);
