@@ -141,7 +141,6 @@ void btr_release(void) {
   tween_set(&CD.a, 0);
 }
 void btr_tick(float dt) {
-  trailer_tick();
   if (player_open() && (B.own || bgt_state() != BGT_OFF)) {
     B.own = 0;
     btr_release();

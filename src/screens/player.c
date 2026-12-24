@@ -1,6 +1,7 @@
 #include "core/partyapp.h"
 #include "core/seekpreview.h"
 #include "platform/tizen/alternate_audio.h"
+#include "screens/profiles.h"
 #include "core/loadwatch.h"
 #include "core/creditprompt.h"
 #include "core/postcredits.h"
@@ -4134,13 +4135,18 @@ void player_chapters(const char *url, const PlayerChapter *list, int n) {
   sk_done();
 }
 
+/* Kids mode, away from the parent's Live TV: nothing an addon names is shown (see restrict_to_rated) */
+static int kids_restricted(void) {
+  return kids_active() && strcmp(P.type, "tv");
+}
 /* ---- buttons ---- */
 /* Next source (#501): the video's next best stream, as Play would choose it, without going back to the list. The ones
    passed over stay out for this video only (best_pass) and are never taken for failed: one that plays may just be
    the wrong one. The button goes when the search finds nothing left (nsrcNone) */
 static char nsrcNone[80];
-static int next_source_ok(void) {
-  return P.open && !P.closing && !P.isTrailer && P.st.url[0] && strcmp(P.type, "other") && strcmp(nsrcNone, P.vid);
+static int next_source_ok(void) { /* (not in Kids mode, as Sources: it keeps to the stream chosen for it) */
+  return P.open && !P.closing && !P.isTrailer && P.st.url[0] && strcmp(P.type, "other") && strcmp(nsrcNone, P.vid) &&
+         !kids_restricted();
 }
 static void build_btns(void) {
   const char *fid = P.nbtn && P.bIdx < P.nbtn ? P.btns[P.bIdx].id
@@ -4170,11 +4176,13 @@ static void build_btns(void) {
     P.btns[i - 1].nx = 1;
   } /* films and episodes alike */
   P.nL = i;
-  if (!P.isTrailer && !P.liveCh && (!strcmp(P.type, "movie") || !strcmp(P.type, "series")) && partyapp_enabled())
+  if (!P.isTrailer && !P.liveCh && (!strcmp(P.type, "movie") || !strcmp(P.type, "series")) && partyapp_enabled() &&
+      !kids_restricted()) /* (a party plays what its host picks: no Kids rating) */
     B("party", "set_acct", T("Watch Together"), 0);
-  if (!P.isTrailer && episodic() && P.videos && cJSON_GetArraySize(P.videos))
+  /* (Kids mode: the episodes' names and pictures and the streams' names are the addons' own) */
+  if (!P.isTrailer && !kids_restricted() && episodic() && P.videos && cJSON_GetArraySize(P.videos))
     B("eps", "p_eps", T("Episodes"), 0);
-  if (!P.isTrailer)
+  if (!P.isTrailer && !kids_restricted())
     B("src", "p_src", T("Sources"), 0);
   if (P.isTrailer) {
     if (trSubsN)
@@ -5862,6 +5870,8 @@ static void render_tray(int fresh) {
 }
 static int subTab; /* the subtitle tab last used (kept while the app runs) */
 static void open_tray(int kind) {
+  if (kids_restricted() && (kind == 1 || kind == 2 || kind == 5))
+    return; /* (the episodes and the sources: see build_btns) */
   if (kind != 2 && kind != 5)
     srcs_free();
   else {
@@ -5968,6 +5978,8 @@ static void adjust(const char *k) {
 }
 /* a tapped alternate-audio row: 1 when it was handled here */
 static int alt_tray_choose(const TItem *it) {
+  if (!strcmp(it->u, "alt-pick") && kids_restricted())
+    return 1;
   if (!strcmp(it->u, "alt-pick")) {
     P.altPicking = 1;
     open_tray(2);
@@ -6589,7 +6601,18 @@ void player_key(int k, int down) {
 }
 
 /* ---- open / start / close ---- */
-static void fill_from_meta(void) {
+/* Kids mode: the one title shown is the one that was rated, under the name of the service that rated it. What an addon
+   says about it (its name, pictures, genre, year, episode names and summaries) is dropped, so the loading card, the
+   controls and the next-episode card carry nothing of the addon's (Live TV, when the parent allows it, excepted) */
+static char kidsTitle[256];
+static void restrict_to_rated(void) {
+  if (!kids_active() || !strcmp(P.type, "tv"))
+    return; /* (the opt-in Live TV keeps its channel names and logos) */
+  snprintf(P.name, sizeof P.name, "%s", kidsTitle);
+  P.logo[0] = P.poster[0] = P.bg[0] = P.epTitle[0] = P.year[0] = P.genre[0] = 0;
+  P.next.title[0] = P.next.thumb[0] = P.next.ov[0] = 0;
+}
+static void fill_from_addon_meta(void) {
   if (shuffleIds && shufflePos + 1 < shuffleCount) {
     P.next.has = 1;
     snprintf(P.next.vid, sizeof P.next.vid, "%s", shuffleIds[shufflePos + 1]);
@@ -6706,7 +6729,11 @@ static void fill_from_meta(void) {
       snprintf(P.next.ov, 600, "%s", js_str(nxt, "overview", js_str(nxt, "description", "")));
     }
   } else if (P.type[0] && strcmp(P.type, "other"))
-    P.sim = 1;
+    P.sim = !kids_active();
+}
+static void fill_from_meta(void) {
+  fill_from_addon_meta();
+  restrict_to_rated();
 }
 /* the title's metadata: from memory at once, else from the disk cache (that answer can come back before the player
    is open) or the network; a series still missing its episodes or next episode asks again 20 s later */
@@ -7005,7 +7032,7 @@ static struct {
 } X;
 static int ext_handoff(void) {
   if (strcmp(store_get("externalPlayer", "origin"), "other") || !strcmp(P.type, "other") || castOpen ||
-      partyapp_active())
+      partyapp_active() || kids_active()) /* (Kids mode stays in the app: another player has no limits) */
     return 0;
   int fromLib;
   double at = resume_sec(&fromLib);
@@ -7363,6 +7390,7 @@ static void prepare(const char *vid, double startAt, int keepSubs) {
     Item it = lib_item();
     sb_bg_mid(&it, P.bg, sizeof P.bg);
   }
+  restrict_to_rated();
 }
 static void on_p2p(void *ud, const char *url, const char *err, uint64_t size, P2pBackend backend) {
   if (!P.open || P.closing || (unsigned)(uintptr_t)ud != p2pTok)
@@ -7403,6 +7431,10 @@ static void on_yt(const Trailer *t, const char *err, void *ud) {
   start_video();
 }
 static void play_stream(const Stream *s, const char *vid, double startAt) {
+  if (!kids_playable(P.type, P.id, vid)) {
+    close_player(0, 0);
+    return;
+  }
   if (!s->url[0]) {
     if (s->ext[0])
       app_open_external(s->ext, s->name);
@@ -7468,7 +7500,8 @@ static void play_stream(const Stream *s, const char *vid, double startAt) {
    cancels, and the pick plays through the normal path */
 static unsigned bestTok, bestSess;
 static void on_best_status(const char *t, void *ud) {
-  if (P.open && !P.closing && !P.started && bestTok && (unsigned)(uintptr_t)ud == bestSess)
+  /* (Kids mode keeps the plain wait line: the choice's line can be the chosen addon's name) */
+  if (P.open && !P.closing && !P.started && bestTok && (unsigned)(uintptr_t)ud == bestSess && !kids_restricted())
     set_status(t);
 }
 static void on_best_done(const Stream *s, const BestRate *r, void *ud) {
@@ -7484,13 +7517,17 @@ static void on_best_done(const Stream *s, const BestRate *r, void *ud) {
       close_player(1, 0);
       return;
     }
+    if (kids_active()) { /* (there is no list to pick from) */
+      fail(T("No playable source for this title"));
+      return;
+    }
     fail(FORM_SAYS(T("No stream suits this TV. Pick one from the list"),
                    T("No stream suits this computer. Pick one from the list"),
                    T("No stream suits this device. Pick one from the list")));
     return;
   }
   fprintf(stderr, "[best] %s\n", r ? r->sum : "");
-  if (r)
+  if (r && !kids_restricted())
     set_status(r->sum);
   Stream c = *s;
   double at = 0;
@@ -7533,8 +7570,8 @@ static void next_auto(void) {
   autoTries = autoFromStart = 0;
   set_status(T("Finding the closest source\xe2\x80\xa6"));
   bestSess++;
-  bestTok = best_choose_preferred(P.type, P.vid, best_runtime(P.meta), on_best_status, next_best_done,
-                                  (void *)(uintptr_t)bestSess, next_release);
+  bestTok = best_choose_ex(P.type, P.vid, best_runtime(P.meta), on_best_status, next_best_done,
+                           (void *)(uintptr_t)bestSess, next_release, kids_active());
 }
 /* the logo the page showed (its own address, which can differ from the details' one: a translated logo, a board's):
    the player shows that very picture, already loaded, so it always flies in and is never drawn again */
@@ -7627,10 +7664,13 @@ static void open_title(const char *type, const char *id) {
     sb_logo_of(&it, lu, sizeof lu);
     accent_scope(id, pu, lu);
   }
+  restrict_to_rated();
 }
 /* the title's art at once, before there is anything to play (a trailer being found): status lines on it, a failure on
    it, Back closes it; the play that follows starts behind the same art */
 void player_prepare(const char *type, const char *id, const char *vid, const char *trailerName) {
+  if (kids_active())
+    return;
   open_title(type, id);
   prepare(vid, 0, 0);
   snprintf(P.trName, sizeof P.trName, "%s", trailerName ? trailerName : "");
@@ -7658,7 +7698,8 @@ static void try_next(void) {
   prepare(P.vid, 0, 0);
   set_status(T("Choosing the best stream"));
   bestSess++;
-  bestTok = best_choose(P.type, P.vid, best_runtime(P.meta), on_best_status, on_best_done, (void *)(uintptr_t)bestSess);
+  bestTok = best_choose_ex(P.type, P.vid, best_runtime(P.meta), on_best_status, on_best_done,
+                           (void *)(uintptr_t)bestSess, NULL, kids_active());
 }
 /* Next source: the film plays on while the next one is found, then that one plays from the same place (a debrid
    notice clip from the library's place); one that fails before its picture runs leads on to the next by itself */
@@ -7708,16 +7749,26 @@ static void choose_prepared(const char *vid, int fromStart) {
   prepare(vid, 0, 0);
   set_status(T("Choosing the best stream"));
   bestSess++;
-  bestTok = best_choose(P.type, P.vid, best_runtime(P.meta), on_best_status, on_best_done, (void *)(uintptr_t)bestSess);
+  bestTok = best_choose_ex(P.type, P.vid, best_runtime(P.meta), on_best_status, on_best_done,
+                           (void *)(uintptr_t)bestSess, NULL, kids_active());
 }
 void player_choose_best(const char *type, const char *id, const char *vid) {
+  if (!kids_playable(type, id, vid))
+    return;
   open_title(type, id);
   choose_prepared(vid, 0);
+}
+/* Kids mode's way in: the title as the service that rated it names it (kids_playable has the rest) */
+void player_choose_restricted(const char *type, const char *id, const char *vid, const char *title) {
+  snprintf(kidsTitle, sizeof kidsTitle, "%s", title ? title : "");
+  player_choose_best(type, id, vid);
 }
 static int compare_episode_ids(const void *a, const void *b) {
   return strcmp(a, b);
 }
 void player_shuffle_episodes(const char *type, const char *id, const cJSON *videos) {
+  if (kids_active())
+    return;
   int capacity = cJSON_GetArraySize(videos);
   if (capacity < 2)
     return;
@@ -7761,6 +7812,8 @@ void player_shuffle_episodes(const char *type, const char *id, const cJSON *vide
   choose_prepared(shuffleIds[0], 1);
 }
 void player_play(const Stream *s, const char *type, const char *id, const char *vid, int fromStart) {
+  if (kids_active())
+    return;
   autoPick = app_play_auto_pick; /* Resume's remembered stream; one picked from a list asks first */
   autoTries = 0;
   autoFromStart = fromStart;
@@ -7789,6 +7842,8 @@ void player_next_art(const char *name, const char *poster, const char *bg, const
   snprintf(artLogo, sizeof artLogo, "%s", logo ? logo : "");
 }
 void player_play_at(const Stream *s, const char *type, const char *id, const char *vid, double pos) {
+  if (kids_active())
+    return;
   autoPick = autoFromStart = 0; /* (a phone casting picked it) */
   open_title(type, id);
   castOpen = 1;
@@ -7858,8 +7913,8 @@ static void episode_step(int dir) {
   autoTries = autoFromStart = 0;
   set_status(T("Finding the closest source\xe2\x80\xa6"));
   bestSess++;
-  bestTok = best_choose_preferred(P.type, P.vid, best_runtime(P.meta), on_best_status, next_best_done,
-                                  (void *)(uintptr_t)bestSess, next_release);
+  bestTok = best_choose_ex(P.type, P.vid, best_runtime(P.meta), on_best_status, next_best_done,
+                           (void *)(uintptr_t)bestSess, next_release, kids_active());
 }
 void player_cast(int cmd, double pos) {
   if (!P.open || P.closing)
@@ -8053,6 +8108,8 @@ void player_party_local(PartyLocal *l) {
 }
 int player_party_open(const PartyMedia *m) {
   /* Resolve through this viewer's addons. Never play a URL from a room. */
+  if (kids_restricted())
+    return 0; /* (Kids mode plays only titles its own browser rated) */
   char vid[80];
   if (!party_video_id(m, vid, sizeof vid))
     return 0;
@@ -8435,7 +8492,10 @@ static void pg_ask(void) {
   P.pg.asked = 1;
   P.pg.askAt = now_();
   parental_get(P.id, on_pg, (void *)(uintptr_t)P.pg.sess);
-  rating_get(P.type, P.id, on_age, (void *)(uintptr_t)P.pg.sess);
+  if (kids_active()) /* (Kids mode's titles are TMDB's to rate: no IMDb ID goes to Wikidata) */
+    rating_get_local(P.type, P.id, on_age, (void *)(uintptr_t)P.pg.sess);
+  else
+    rating_get(P.type, P.id, on_age, (void *)(uintptr_t)P.pg.sess);
 }
 /* the page's classes, as targets: each motion goes there with the duration, curve and delay the page gives that state
  */
@@ -9200,6 +9260,8 @@ static float txt_sh(const char *t, float x, float y, int px, int wt, uint32_t co
   return text_draw(t, x, y, px, wt, col, ls, maxW, align);
 }
 static const char *logo_url(void) {
+  if (kids_restricted())
+    return P.logo; /* (empty: a page's logo left from before Kids mode is an addon's picture) */
   return pageLogo[0] && !strcmp(pageLogoId, P.id) ? pageLogo : P.logo;
 }
 static int
@@ -9952,7 +10014,7 @@ static void draw_osd(void) {
       snprintf(mt2, sizeof mt2, "%s", *v ? T1("via {a}", "a", v) : "");
     }
     const char *mt[3] = { P.isTrailer ? "" : P.year, P.isTrailer || !P.genre[0] ? "" : T(P.genre),
-                          P.isTrailer || !mt2[0] ? "" : mt2 };
+                          P.isTrailer || !mt2[0] || kids_restricted() ? "" : mt2 }; /* (an addon's name) */
     int hasMt = mt[0][0] || mt[1][0] || mt[2][0],
         hasSe = P.isTrailer || P.episode > 0; /* (an anime episode: "E5", no season) */
     float L30 = text_line_height(30);

@@ -2,6 +2,7 @@
 #include "core/app.h"
 #include "platform/plat.h"
 #include "core/bgtrailer.h"
+#include "core/trailer.h"
 #include "core/best.h"
 #include "core/keys.h"
 #include "core/store.h"
@@ -1658,6 +1659,8 @@ static int disc_cur(void) {
   return t ? t : 1;
 }
 void app_go(Scr s, const void *params, int noStack) {
+  if (kids_active() && app_splash_done)
+    return;
 #if SB_PRECISE_POINTER_NAV
   wheelPage++;
 #endif
@@ -1846,6 +1849,8 @@ void app_back(void) {
 /* an addon's link to somewhere else (a stream's externalUrl, a meta link): the app's own pages for stremio:///detail
    links, a code to open it on the phone for everything else (the TV has no browser of ours) */
 void app_open_external(const char *url, const char *name) {
+  if (kids_active())
+    return;
   if (!url || !*url)
     return;
   if (!strncmp(url, "stremio:///detail/", 18)) {
@@ -2212,6 +2217,8 @@ float app_fs_button(float right, float cy) {
 #endif
 }
 void app_pointer_move(float x, float y) {
+  if (kids_active())
+    return;
 #if SB_PRECISE_POINTER_NAV
   if (PTR.on && x == PTR.x && y == PTR.y)
 #else
@@ -2232,6 +2239,8 @@ void app_pointer_move(float x, float y) {
   PTR.dirty = 1;
 }
 void app_pointer_button(int down, float x, float y) {
+  if (kids_active())
+    return;
   double now = NOW;
   PTR.x = x;
   PTR.y = y;
@@ -2370,6 +2379,8 @@ static void content_wheel(float dx, float dy, float x, float y, int shift) {
 }
 
 void app_pointer_wheel_at(float dx, float dy, float x, float y, int shift) {
+  if (kids_active())
+    return;
   if ((!dx && !dy) || saver_on())
     return;
   lastIn = NOW;
@@ -2508,6 +2519,15 @@ void app_pointer_rest(void) {
   plat_cursor_visible(0);
 }
 void app_key(int k, int down, int repeat) {
+  if (kids_active()) {
+    if (down)
+      idle_touch();
+    if (player_open())
+      player_key(k, down);
+    else if (down && !(repeat && k == K_OK))
+      kids_key(k);
+    return;
+  }
   if (k == K_ERASE) {
     if (text_taker() && !player_open()) {
       if (down)
@@ -2768,6 +2788,8 @@ int app_edit(int cmd) {
 int app_text_held;
 #endif
 void app_text(const char *utf8) {
+  if (kids_active())
+    return;
   idle_touch();
 #if SB_WINDOWED
   if (player_open() && !app_overlay) { /* typed over the film: its shortcuts, never the page under it */
@@ -2907,10 +2929,19 @@ void app_away_tick(void) {
   }
 }
 
-void app_tick(float dt) {
-  DT = dt;
-  NOW = SDL_GetTicks() / 1000.0;
-  FRAME++;
+/* the regular UI's own overlays and warm-ups (not run in Kids mode) */
+static void tick_regular_overlays(float dt) {
+  {
+    extern void board_col_tick(void);
+    board_col_tick();
+  }
+  btr_tick(dt);
+  welcome_tick();
+  lift_tick(dt);
+  tabs_warm_tick();
+}
+/* the regular UI's own per-frame work: input, the page and its chrome (not run in Kids mode, which draws its own) */
+static void tick_regular_input_and_page(float dt) {
   ptr_frame();
   touch_tick();
   if (nkb_on() && SDL_IsTextInputActive() && nkb_lost())
@@ -2946,6 +2977,16 @@ void app_tick(float dt) {
   if (SCR == SCR_DISC && app_splash_done && !player_open() && !app_overlay && !app_disc_tab_on(disc_cur()))
     app_go(SCR_DISC, NULL, 1); /* the page's tab went (switched off from the phone app, its addon gone): Home */
   bg_tick(dt);
+}
+void app_tick(float dt) {
+  DT = dt;
+  NOW = SDL_GetTicks() / 1000.0;
+  FRAME++;
+  /* Kids mode has its own browser, but the services below (stream choice, sync, recommendations, previews, the player)
+     run as ever: the player and the tabs wait on them */
+  const int restricted = kids_active() && app_splash_done;
+  if (!restricted)
+    tick_regular_input_and_page(dt);
   sync_tick();
   partyapp_tick();
   recs_tick();
@@ -2954,15 +2995,10 @@ void app_tick(float dt) {
     lib_anime_tick();
   update_tick(dt);
   best_tick();
+  trailer_tick(); /* (the previews' resolver: the player takes a ytid: stream through it too) */
   curKey = 0; /* (a page switch later in the frame is not a key's) */
-  {
-    extern void board_col_tick(void);
-    board_col_tick();
-  }
-  btr_tick(dt);
-  welcome_tick();
-  lift_tick(dt);
-  tabs_warm_tick();
+  if (!restricted)
+    tick_regular_overlays(dt);
   {
     static int wasP;
     int po = player_open();
@@ -2993,6 +3029,11 @@ void app_tick(float dt) {
        and the canvas is the TV's (back upright after) */
   castlink_tick(dt); /* (a phone drives the film too: before the app rests under it) */
   player_tick(dt);
+  if (restricted) {
+    if (!player_open())
+      kids_tick(dt);
+    return;
+  }
   if (player_open() && player_cover() >= 0.999f)
     return; /* the app rests while the film plays (not while the player fades over it or away from it) */
   if (screens[SCR] && screens[SCR]->tick)
@@ -3165,6 +3206,8 @@ static void page_draw(void) {
 /* the page as it shows under the sheets and cards (its backdrop, the screen, the top bar), for their glass: drawn once
    into the glass's own small picture; what it adds for the pointer is dropped */
 void app_draw_under(void) {
+  if (kids_active())
+    return;
   int hn = hit_count();
   sx_ghost(1);
   int occWas = occOn;
@@ -3198,6 +3241,13 @@ void app_draw(void) {
   touch_begin_frame();
   sx_frame_begin();
   sx_layer(0);
+  if (kids_active()) {
+    if (player_open())
+      player_draw();
+    else
+      kids_draw();
+    return;
+  }
   /* the player fades in over the page and, leaving, fades off it onto the page: the page is drawn under it only
      while it does not cover it all (the video plane itself never fades: the art and the controls above it do) */
   if (player_open() && saver_covers()) {

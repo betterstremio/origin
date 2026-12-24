@@ -25,7 +25,8 @@ typedef struct {
 static Kept kept[KEEP];
 static int keptN, keptNext;
 typedef struct {
-  char type[8], id[24], lang[4], cc[4], k[40];
+  char type[8], id[24], lang[4], cc[4], k[40], title[128];
+  int local; /* TMDB only: no Wikidata fallback, and a miss is not kept */
   RatingCb cb;
   void *ud;
 } Ask;
@@ -49,8 +50,10 @@ static void done(Ask *a, const Rating *r) {
     memset(&z, 0, sizeof z);
     r = &z;
   }
-  keep(a->k, r);
-  a->cb(r, a->ud);
+  Rating titled = *r;
+  snprintf(titled.title, sizeof titled.title, "%s", a->title);
+  keep(a->k, &titled);
+  a->cb(&titled, a->ud);
   free(a);
 }
 static void on_wiki(int st, const unsigned char *body, size_t len, void *ud) {
@@ -72,6 +75,14 @@ static void on_wiki(int st, const unsigned char *body, size_t len, void *ud) {
   done(a, &r);
 }
 static void wiki(Ask *a) {
+  if (a->local) {
+    /* Nothing is kept: the same title asked for the player's notice later must still get its Wikidata answer */
+    Rating none;
+    memset(&none, 0, sizeof none);
+    a->cb(&none, a->ud);
+    free(a);
+    return;
+  }
   if (strcmp(a->type, "movie")) {
     done(a, NULL);
     return;
@@ -120,6 +131,50 @@ static void pick(const cJSON *list, const char *cc, const cJSON **a, const cJSON
       *us = x;
   }
 }
+/* The certificates a country uses for a kind of title that Kids mode accepts, with the age each one means, spelled as
+   TMDB's certification lists (/certification/movie/list and /tv/list) spell them. Anything else (a code from another
+   country, one this table does not know, a "1+" nobody uses) is not a certificate. Adult and ambiguous codes are left
+   out on purpose (NR, Italy's BA, the 18s); an "A" suffix (Turkey's 6A) is read as its number, the stricter reading */
+static int certificate_age(const char *cc, const char *kind, const char *code) {
+  static const struct {
+    const char *cc, *kind, *code; /* kind: "movie", "series", or "*" for both */
+    int age;
+  } C[] = {
+    /* clang-format off */
+    { "US", "movie", "G", 0 },        { "US", "movie", "PG", 7 },      { "US", "movie", "PG-13", 13 },
+    { "US", "series", "TV-Y", 0 },    { "US", "series", "TV-G", 0 },   { "US", "series", "TV-Y7", 7 },
+    { "US", "series", "TV-Y7-FV", 7 }, { "US", "series", "TV-PG", 7 }, { "US", "series", "TV-14", 14 },
+    { "DE", "*", "0", 0 },            { "DE", "*", "6", 6 },           { "DE", "*", "12", 12 },
+    { "DE", "*", "16", 16 },
+    { "FR", "movie", "TP", 0 },       { "FR", "movie", "U", 0 },       { "FR", "*", "10", 10 },
+    { "FR", "*", "12", 12 },          { "FR", "*", "16", 16 },
+    { "ES", "movie", "A", 0 },        { "ES", "movie", "Ai", 0 },      { "ES", "movie", "APTA", 0 },
+    { "ES", "movie", "7i", 7 },       { "ES", "series", "ERI", 0 },    { "ES", "*", "TP", 0 },
+    { "ES", "*", "7", 7 },            { "ES", "series", "10", 10 },    { "ES", "*", "12", 12 },
+    { "ES", "series", "13", 13 },     { "ES", "*", "16", 16 },
+    { "IT", "*", "T", 0 },            { "IT", "movie", "6+", 6 },      { "IT", "movie", "14+", 14 },
+    { "IT", "series", "VM12", 12 },   { "IT", "series", "VM14", 14 },
+    { "NL", "*", "AL", 0 },           { "NL", "*", "6", 6 },           { "NL", "*", "9", 9 },
+    { "NL", "*", "12", 12 },          { "NL", "*", "14", 14 },         { "NL", "*", "16", 16 },
+    { "PL", "*", "0", 0 },            { "PL", "*", "b.o.", 0 },        { "PL", "*", "7", 7 },
+    { "PL", "*", "12", 12 },          { "PL", "*", "16", 16 },
+    { "BR", "*", "L", 0 },            { "BR", "*", "10", 10 },         { "BR", "*", "12", 12 },
+    { "BR", "*", "14", 14 },          { "BR", "*", "16", 16 },
+    { "RU", "*", "0+", 0 },           { "RU", "*", "6+", 6 },          { "RU", "*", "12+", 12 },
+    { "RU", "*", "16+", 16 },
+    { "TR", "movie", "Genel \xC4\xB0zleyici Kitlesi", 0 }, { "TR", "series", "Genel \xC4\xB0zleyici", 0 },
+    { "TR", "movie", "6A", 6 },       { "TR", "movie", "6+", 6 },      { "TR", "*", "7+", 7 },
+    { "TR", "movie", "10A", 10 },     { "TR", "movie", "10+", 10 },    { "TR", "movie", "13A", 13 },
+    { "TR", "*", "13+", 13 },         { "TR", "movie", "16+", 16 },
+    { "AE", "movie", "G", 0 },        { "AE", "movie", "PG", 12 },     { "AE", "movie", "PG13", 13 },
+    { "AE", "movie", "PG15", 15 },    { "AE", "movie", "15+", 15 },
+    /* clang-format on */
+  };
+  for (size_t i = 0; i < sizeof C / sizeof *C; i++)
+    if (!strcmp(C[i].cc, cc) && (!strcmp(C[i].kind, "*") || !strcmp(C[i].kind, kind)) && !strcasecmp(C[i].code, code))
+      return C[i].age;
+  return -1;
+}
 static void on_tv(int st, const unsigned char *body, size_t len, void *ud) {
   Ask *a = ud;
   if (st == -1) {
@@ -134,8 +189,12 @@ static void on_tv(int st, const unsigned char *body, size_t len, void *ud) {
   else if (us && *js_str(us, "rating", ""))
     x = us;
   Rating r;
-  if (x)
+  if (x) {
     fill(&r, js_str(x, "rating", ""), js_arr(x, "descriptors"));
+    int age = x == c && !strcmp(a->type, "series") ? certificate_age(a->cc, "series", r.rating) : -1;
+    r.certified = age >= 0;
+    r.certifiedAge = age >= 0 ? age : 0;
+  }
   net_json_free(j);
   done(a, x ? &r : NULL);
 }
@@ -159,8 +218,19 @@ static void on_movie(int st, const unsigned char *body, size_t len, void *ud) {
   if (!d && us)
     d = certified(us);
   Rating r;
-  if (d)
+  if (d) {
     fill(&r, js_str(d, "certification", ""), js_arr(d, "descriptors"));
+    int age = c && certified(c) == d && !strcmp(a->type, "movie") ? certificate_age(a->cc, "movie", r.rating) : -1;
+    /* Multiple cuts can share an IMDb ID. Do not admit an ambiguous rating. */
+    const cJSON *release;
+    cJSON_ArrayForEach(release, js_arr(c, "release_dates")) {
+      const char *code = js_str(release, "certification", "");
+      if (*code && strcmp(code, r.rating))
+        age = -1;
+    }
+    r.certified = age >= 0;
+    r.certifiedAge = age >= 0 ? age : 0;
+  }
   net_json_free(j);
   if (d)
     done(a, &r);
@@ -178,6 +248,8 @@ static void on_find(int st, const unsigned char *body, size_t len, void *ud) {
               *tv = cJSON_GetArrayItem(js_arr(j, "tv_results"), 0);
   char p[96];
   unsigned ok = 0;
+  const cJSON *match = tv ? tv : mv;
+  snprintf(a->title, sizeof a->title, "%s", js_str(match, tv ? "name" : "title", ""));
   if (tv) {
     snprintf(p, sizeof p, "/tv/%d/content_ratings", (int)js_num(tv, "id", 0));
     ok = tmdb_request(p, on_tv, a);
@@ -189,20 +261,29 @@ static void on_find(int st, const unsigned char *body, size_t len, void *ud) {
   if (!ok)
     wiki(a);
 }
-void rating_get(const char *type, const char *id, RatingCb cb, void *ud) {
+static void ask(const char *type, const char *id, RatingCb cb, void *ud, int local) {
   Rating z;
   memset(&z, 0, sizeof z);
   if (!id || strncmp(id, "tt", 2) || !id[2] || strspn(id + 2, "0123456789") != strlen(id + 2)) {
     cb(&z, ud);
     return;
   }
+  if (strlen(id) >= sizeof ((Ask *)0)->id) {
+    cb(&z, ud);
+    return;
+  }
   Ask *a = calloc(1, sizeof *a);
+  if (!a) {
+    cb(&z, ud);
+    return;
+  }
   a->cb = cb;
   a->ud = ud;
+  a->local = local;
   snprintf(a->type, sizeof a->type, "%s", type && !strcmp(type, "series") ? "series" : "movie");
   snprintf(a->id, sizeof a->id, "%s", id);
   snprintf(a->lang, sizeof a->lang, "%.2s", i18n_lang());
-  snprintf(a->k, sizeof a->k, "r%s%s", a->id, a->lang);
+  snprintf(a->k, sizeof a->k, "r%s%s%s", a->type, a->id, a->lang);
   snprintf(a->cc, sizeof a->cc, "US");
   for (size_t i = 0; i < sizeof RATE_CC / sizeof RATE_CC[0]; i++)
     if (!strcmp(RATE_CC[i][0], a->lang))
@@ -218,6 +299,12 @@ void rating_get(const char *type, const char *id, RatingCb cb, void *ud) {
   snprintf(p, sizeof p, "/find/%s?external_source=imdb_id", a->id);
   if (!tmdb_request(p, on_find, a))
     wiki(a);
+}
+void rating_get(const char *type, const char *id, RatingCb cb, void *ud) {
+  ask(type, id, cb, ud, 0);
+}
+void rating_get_local(const char *type, const char *id, RatingCb cb, void *ud) {
+  ask(type, id, cb, ud, 1);
 }
 /* a certification as an age: digits as they are (12, 16), letters by what they mean in their country */
 int rating_age(const Rating *r) {
