@@ -121,20 +121,23 @@ void text_stats(double *lineMs, double *widthMs, int *raster, int *shape, int *l
 }
 
 /* ---- the viewer's own subtitle font: a file the device has installed, mapped when it is chosen -------------------
-   Never copied: the file is mapped read-only and the pages that are not drawn from cost nothing. A choice takes a slot,
-   and the slot is carried through the text caches as the weight (TEXT_USERFONT_BASE + slot), as Atkinson's is. A
-   slot's mapping is never undone (a thread may still be shaping with it); there are only a few, and choosing the same
-   font again takes the same slot. */
+   Never copied: the file is mapped read-only and the pages that are not drawn from cost nothing. A choice takes a slot
+   and a code that is never given again, carried through the text caches as the weight (TEXT_USERFONT_BASE + code), as
+   Atkinson's is; choosing the same font again takes the same slot. When the slots are full the oldest choice makes
+   room: its code is no longer found (a line asked with it is Onest's), and its mapping is left, not undone, as a thread
+   may still be shaping with it. What is left mapped that way is bounded (USER_MAP_BUDGET). */
 #define MAX_USER 12
 #define USER_FILE_MAX (64u << 20)
+#define USER_MAP_BUDGET (512u << 20) /* the address space all the fonts chosen in one session may take */
 typedef struct {
   char path[400];
-  int index;
+  int index, code;
   const unsigned char *data;
   size_t len;
 } UserFont;
-static UserFont userFont[MAX_USER];
-static int nUser;
+static UserFont userFont[MAX_USER]; /* a ring: the newest MAX_USER choices */
+static int nUser, nextCode; /* nextCode only grows */
+static size_t userMapped; /* every mapping made, kept or left */
 static pthread_mutex_t usermu = PTHREAD_MUTEX_INITIALIZER;
 static int face_has_table(hb_face_t *f, hb_tag_t t);
 int text_user_font(const char *path, int index) {
@@ -144,13 +147,14 @@ int text_user_font(const char *path, int index) {
   pthread_mutex_lock(&usermu);
   for (int i = 0; i < nUser; i++)
     if (userFont[i].index == index && !strcmp(userFont[i].path, path)) {
-      slot = TEXT_USERFONT_BASE + i;
+      slot = TEXT_USERFONT_BASE + userFont[i].code;
       break;
     }
-  if (!slot && nUser < MAX_USER) {
-    int fd = open(path, O_RDONLY);
+  if (!slot) {
+    int fd = open(path, O_RDONLY), over = 0;
     struct stat st;
-    if (fd >= 0 && !fstat(fd, &st) && st.st_size > 64 && (uint64_t)st.st_size <= USER_FILE_MAX) {
+    if (fd >= 0 && !fstat(fd, &st) && st.st_size > 64 && (uint64_t)st.st_size <= USER_FILE_MAX &&
+        !(over = userMapped + (size_t)st.st_size > USER_MAP_BUDGET)) {
       void *m = mmap(NULL, (size_t)st.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
       if (m != MAP_FAILED) {
         hb_blob_t *b = hb_blob_create((const char *)m, (unsigned)st.st_size, HB_MEMORY_MODE_READONLY, NULL, NULL);
@@ -159,12 +163,14 @@ int text_user_font(const char *path, int index) {
                           face_has_table(hf, HB_TAG('C', 'F', 'F', ' ')) ||
                           face_has_table(hf, HB_TAG('C', 'F', 'F', '2')));
         if (outl && hb_face_get_glyph_count(hf) > 1) {
-          UserFont *u = &userFont[nUser];
+          UserFont *u = &userFont[nUser < MAX_USER ? nUser++ : nextCode % MAX_USER]; /* (full: the oldest) */
           snprintf(u->path, sizeof u->path, "%s", path);
           u->index = index;
+          u->code = nextCode++;
           u->data = m;
           u->len = (size_t)st.st_size;
-          slot = TEXT_USERFONT_BASE + nUser++;
+          userMapped += u->len;
+          slot = TEXT_USERFONT_BASE + u->code;
         } else
           munmap(m, (size_t)st.st_size);
         if (hf)
@@ -175,24 +181,28 @@ int text_user_font(const char *path, int index) {
     if (fd >= 0)
       close(fd);
     const char *base = strrchr(path, '/'); /* (the file's name: a folder can hold the user's name) */
-    fprintf(stderr, "[text] subtitle font %s (face %d)%s\n", base ? base + 1 : path, index, slot ? "" : ": unusable");
+    fprintf(stderr, "[text] subtitle font %s (face %d)%s\n", base ? base + 1 : path, index,
+            slot   ? ""
+            : over ? ": not mapped, the fonts chosen this session take too much room"
+                   : ": unusable");
   }
   pthread_mutex_unlock(&usermu);
   return slot;
 }
-static int user_slot(int weight) { /* the slot a weight carries, or -1 */
-  int i = weight - TEXT_USERFONT_BASE;
-  return i >= 0 && i < MAX_USER ? i : -1;
+static int user_slot(int weight) { /* the code a weight carries, or -1 */
+  return weight >= TEXT_USERFONT_BASE ? weight - TEXT_USERFONT_BASE : -1;
 }
-static int user_map(int weight, const unsigned char **data, long *len, int *index) { /* a slot's file, or 0 */
-  int slot = user_slot(weight), ok = 0;
+static int user_map(int weight, const unsigned char **data, long *len, int *index) { /* a code's file, or 0 */
+  int code = user_slot(weight), ok = 0;
   pthread_mutex_lock(&usermu);
-  if (slot >= 0 && slot < nUser) {
-    *data = userFont[slot].data;
-    *len = (long)userFont[slot].len;
-    *index = userFont[slot].index;
-    ok = 1;
-  }
+  for (int i = 0; code >= 0 && i < nUser; i++)
+    if (userFont[i].code == code) {
+      *data = userFont[i].data;
+      *len = (long)userFont[i].len;
+      *index = userFont[i].index;
+      ok = 1;
+      break;
+    }
   pthread_mutex_unlock(&usermu);
   return ok;
 }
