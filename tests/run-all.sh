@@ -6,7 +6,7 @@
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"; cd "$ROOT"
 export OUT="${OUT:-$ROOT/build}"; mkdir -p "$OUT"
-TESTS="addons androidkeys androidmem anilist appleloc audiolang best/early.sh best/first.sh best/lang.sh best/rank.sh collections contain convstat eptag framestep fuzz gfxnest holdboost httpkeys i18n imgpolicy instantseek lanstream layout libwatch loadwatch logseal mkvidx netcap netproto nowplaying nuvio party rdpar realtime recs reltime seek stallwatch statemirror statewrite stprof streamid subs swipe tedit textcase tizen-alt tizen-load tizenkeys tmcol touchmirror trackmem updinst upnext usbmnt volwheel webos-load"
+TESTS="addons androidkeys androidmem anilist appleloc audiolang best/early.sh best/first.sh best/lang.sh best/rank.sh catcache collections contain convstat eptag framestep fuzz gfxnest holdboost httpkeys i18n imgpolicy instantseek lanstream layout libwatch loadwatch logseal mkvidx netcap netproto nowplaying nuvio party rdpar realtime recs reltime seek stallwatch statemirror statewrite stprof streamid subs swipe tedit textcase tizen-alt tizen-load tizenkeys tmcol touchmirror trackmem updinst upnext usbmnt volwheel webos-load"
 failed=""
 TESTS="$TESTS trailerloc"
 for t in $TESTS; do

@@ -1219,7 +1219,7 @@ static void on_catalog(int st, const unsigned char *b, size_t len, void *ud) {
       return;
     }
     Uint32 tq1 = SDL_GetTicks();
-    /* the slim list is what is cached; a copy under 12 h old stays on screen (the fresh order shows next launch) */
+    /* the slim list is what is cached; a copy under 12 h old stays on screen (catalog_url asks for none then) */
     cJSON *slim = cJSON_CreateArray();
     for (int i = 0; i < l->n; i++) {
       Item *it = &l->items[i];
@@ -1310,15 +1310,20 @@ static void catalog_url(const char *url, const char *type, int n, int noAnime, v
       free(t);
     cJSON_Delete(c);
   }
-  /* the addon's own cacheMaxAge: a copy younger than that is the answer (no request) */
+  /* a copy under 12 h old is the answer (on_catalog would neither show nor keep a newer one); past that, the addon's
+     own cacheMaxAge: a copy younger than that is. No request */
   if (r->cachedJson) {
     char hk[ADDON_URL_MAX + 270], cp[1200];
-    snprintf(hk, sizeof hk, "cah:%s", url);
-    size_t hl;
-    unsigned char *h = cache_read(hk, 0, &hl);
-    long age = h ? atol((const char *)h) : 0;
-    free(h);
-    if (age > 0 && cache_file(r->key, age, cp, sizeof cp)) {
+    int fresh = cache_file(r->key, 43200, cp, sizeof cp);
+    long age = 0;
+    if (!fresh) {
+      snprintf(hk, sizeof hk, "cah:%s", url);
+      size_t hl;
+      unsigned char *h = cache_read(hk, 0, &hl);
+      age = h ? atol((const char *)h) : 0;
+      free(h);
+    }
+    if (fresh || (age > 0 && cache_file(r->key, age, cp, sizeof cp))) {
       free(r->cachedJson);
       free(r);
       return;
