@@ -43,6 +43,8 @@
 #define SCAN_RATE 2
 #define SCAN_MIN_BUFFER_S 15.0
 #define TIMEOUT_MS 15000
+#define URGENT_TIMEOUT_MS 8000 /* the lines at the playhead: a stuck read is dropped and asked again sooner */
+#define URGENT_MAX_LEN (1024L * 1024) /* ...when it is no bigger than this */
 #define P2P_CHAPTERS_MAX (64LL * 1024 * 1024) /* P2P streams: Chapters stored further in would fetch pieces there */
 
 enum {
@@ -307,8 +309,13 @@ struct MkvSession {
   Point *all;
   unsigned char *status, *tries;
   int nall; /* tries: reads of that point that came back without its line */
+  /* Only the reader thread touches this window. Never shared across sessions or used for index validation. */
+  unsigned char *window;
+  long long windowStart;
+  long windowLen;
   NetRange *net;
-  double backoffUntil, backoffMs;
+  double backoffUntil, backoffMs; /* (under mu) */
+  int urgentRead; /* the read under way is for the playhead's lines (the session's thread only) */
   int fails;
   int haveFirst, firstDone;
   int firstSt; /* the file's first read (the latest try until one answers 2xx): its HTTP status (0 no answer) */
@@ -346,10 +353,16 @@ static int net_err(int e) {
   return e == NR_NET || e == NR_TIMEOUT || e == NR_BUSY;
 }
 
+/* the short limit is for the whole transfer, so only a small read gets it: a whole Cluster (up to 16 MiB) needs the
+ * long one on a slower link (a P2P stream's slow read is a piece coming) */
+static int read_timeout(const MkvSession *s, long len) {
+  return s->urgentRead && !s->p2p && len <= URGENT_MAX_LEN ? URGENT_TIMEOUT_MS : TIMEOUT_MS;
+}
 static void note_first(MkvSession *s, long long total, int status);
 /* reads exactly [start, start+len): some CDNs end a response early, so the rest is asked for while each follow-up
  * brings bytes (3 empty ones end it) */
-static int range_full(MkvSession *s, long long start, long len, unsigned char **out, long *got, long long *total) {
+static int read_bytes(MkvSession *s, long long start, long len, unsigned char **out, long *got, long long *total,
+                      int reuse) {
   unsigned char *acc = len > 0 ? malloc(len) : NULL;
   if (!acc) {
     if (total)
@@ -359,6 +372,14 @@ static int range_full(MkvSession *s, long long start, long len, unsigned char **
     return NR_NET;
   } /* (nothing to ask for, or no memory for it: as an answer that brought nothing) */
   long have = 0;
+  if (reuse && s->window && start >= s->windowStart && start - s->windowStart < s->windowLen) {
+    long off = (long)(start - s->windowStart);
+    have = s->windowLen - off;
+    if (have > len)
+      have = len;
+    memcpy(acc, s->window + off, have);
+  }
+  long cached = have;
   int empty = 0, err = NR_OK;
   long long tot = -1;
   while (have < len && !s->dead) {
@@ -366,7 +387,7 @@ static int range_full(MkvSession *s, long long start, long len, unsigned char **
     long g;
     long long t;
     int st;
-    err = net_range_get(s->net, s->url, start + have, len - have, &b, &g, &t, &st, TIMEOUT_MS);
+    err = net_range_get(s->net, s->url, start + have, len - have, &b, &g, &t, &st, read_timeout(s, len - have));
     note_first(s, t, st);
     if (t > 0)
       tot = t;
@@ -381,6 +402,8 @@ static int range_full(MkvSession *s, long long start, long len, unsigned char **
       err = NR_OK;
       break;
     }
+    if (reuse && !g)
+      break; /* let the session back off after a stalled request */
     if (err != NR_OK && err != NR_NET && err != NR_TIMEOUT)
       break;
     if (empty >= 3)
@@ -388,20 +411,42 @@ static int range_full(MkvSession *s, long long start, long len, unsigned char **
   }
   if (total)
     *total = tot;
-  if (!have) {
+  if (!have || (reuse && have < len && start + have != tot)) {
     free(acc);
     *out = NULL;
     *got = 0;
     return err ? err : NR_NET;
   }
+  /* Keep the last complete subtitle range, so the next read that starts inside it is served from memory. A read that
+   * ends short returns above without storing its bytes. */
+  if (reuse && have > cached && have <= 512 * 1024) {
+    unsigned char *copy = realloc(s->window, have);
+    if (copy) {
+      s->window = copy;
+      s->windowStart = start;
+      s->windowLen = have;
+      memcpy(copy, acc, have);
+    }
+  }
   *out = acc;
   *got = have;
   return NR_OK;
 }
+static int range_full(MkvSession *s, long long start, long len, unsigned char **out, long *got, long long *total) {
+  return read_bytes(s, start, len, out, got, total, 0);
+}
+static int subtitle_range(MkvSession *s, long long start, long len, unsigned char **out, long *got) {
+  if (start < 0 || len <= 0 || start > LLONG_MAX - len) {
+    *out = NULL;
+    *got = 0;
+    return NR_NET;
+  }
+  return read_bytes(s, start, len, out, got, NULL, 1);
+}
 static int range_once(MkvSession *s, long long start, long len, unsigned char **out, long *got) {
   long long t;
   int st;
-  return net_range_get(s->net, s->url, start, len, out, got, &t, &st, TIMEOUT_MS);
+  return net_range_get(s->net, s->url, start, len, out, got, &t, &st, read_timeout(s, len));
 }
 
 /* ---- head: Segment, SeekHead, Info, Tracks, Chapters ---- */
@@ -1867,7 +1912,7 @@ static int fetch_cluster(MkvSession *s, int *g, int ng) {
   long long cl = s->all[g[0]].cl;
   unsigned char *h;
   long hn;
-  int e = range_once(s, cl, 16, &h, &hn);
+  int e = subtitle_range(s, cl, 16, &h, &hn);
   if (e)
     return e;
   unsigned id;
@@ -1884,9 +1929,11 @@ static int fetch_cluster(MkvSession *s, int *g, int ng) {
   long d = il + sl;
   unsigned char *b;
   long n;
-  e = range_full(s, cl, d + (long)sz, &b, &n, NULL);
+  e = subtitle_range(s, cl, d + (long)sz, &b, &n);
   if (e)
     return e;
+  /* (n < d + sz here only where the file ends inside this Cluster: read_bytes fails any other short read. Its lines are
+   * read as far as it goes, as before) */
   ClCtx c = { s, g, ng, b, n, 0 };
   each(b, n, d, n, each_cluster, &c);
   free(b);
@@ -1914,7 +1961,7 @@ static int fetch_group(MkvSession *s, int *g, int ng) {
   long slack = 7;
   unsigned char *b;
   long n;
-  int e = range_full(s, start, (hi - lo) + slack + BLOCK_BYTES, &b, &n, NULL);
+  int e = subtitle_range(s, start, (hi - lo) + slack + BLOCK_BYTES, &b, &n);
   if (e)
     return e; /* a CDN that ends early would lose these lines for good */
   struct {
@@ -1949,15 +1996,16 @@ static int fetch_group(MkvSession *s, int *g, int ng) {
     long n2;
     Block blk;
     int ok = 0;
-    if (!range_full(s, pend[j].abs, pend[j].total, &b2, &n2, NULL)) {
-      if (read_block(b2, n2, 0, s->all[pend[j].i].num, &blk) && blk.len > 0) {
-        lock(s);
-        add_line(s, pend[j].i, &blk);
-        unlock(s);
-        ok = 1;
-      }
-      free(b2);
+    int readErr = subtitle_range(s, pend[j].abs, pend[j].total, &b2, &n2);
+    if (readErr)
+      return readErr; /* keep unread events pending for the session retry */
+    if (read_block(b2, n2, 0, s->all[pend[j].i].num, &blk) && blk.len > 0) {
+      lock(s);
+      add_line(s, pend[j].i, &blk);
+      unlock(s);
+      ok = 1;
     }
+    free(b2);
     if (!ok) {
       lock(s);
       mark_done(s, pend[j].i, 0);
@@ -2567,6 +2615,7 @@ static void session_free(MkvSession *s) {
   free(s->tries);
   free(s->scanned);
   free(s->seen);
+  free(s->window);
   net_range_free(s->net);
   pthread_mutex_destroy(&s->mu);
   pthread_cond_destroy(&s->cv);
@@ -2689,8 +2738,8 @@ static void *session_main(void *arg) {
     lock(s);
     if (mono() - s->prunedAt > PRUNE_EVERY)
       prune(s);
-    unlock(s);
     double w = s->backoffUntil - mono();
+    unlock(s);
     if (w > 0) {
       wait_for(s, w);
       continue;
@@ -2723,7 +2772,9 @@ static void *session_main(void *arg) {
       }
       sent_push(s->scanSent, &s->nscanSent);
       double askedAt = mono();
+      s->urgentRead = urg;
       e = s->cur.on ? scan_read(s, hi, urg && !s->p2p) : scan_locate(s, now - 4 > 0 ? now - 4 : 0);
+      s->urgentRead = 0;
       if (s->dead)
         break;
       if (s->jumpAt >= askedAt) {
@@ -2743,6 +2794,7 @@ static void *session_main(void *arg) {
           break;
         }
       }
+      lock(s);
       if (e) {
         s->backoffMs = s->backoffMs * 2;
         if (s->backoffMs < 1000)
@@ -2754,6 +2806,7 @@ static void *session_main(void *arg) {
         s->backoffMs = 0;
         s->fails = 0;
       }
+      unlock(s);
       continue;
     }
     double rw = rate_wait(s->sent, &s->nsent, urgent ? RATE_URGENT : RATE);
@@ -2768,7 +2821,9 @@ static void *session_main(void *arg) {
     unlock(s);
     sent_push(s->sent, &s->nsent);
     double askedAt = mono();
+    s->urgentRead = urgent;
     e = fetch_group(s, g, ng);
+    s->urgentRead = 0;
     if (s->dead)
       break;
     lock(s);
@@ -2789,9 +2844,8 @@ static void *session_main(void *arg) {
           break;
         }
       }
-      int calm =
-          e == NR_BUSY || (e == NR_TIMEOUT && !s->p2p); /* the server asks for calm: 10 s doubling to 60; else 0.5..8 s
-                                                           (a P2P stream's timeout is a piece still coming) */
+      int calm = e == NR_BUSY; /* the server asks for calm (429, 5xx): 10 s doubling to 60; else 0.5..8 s (#404: a
+                                  read that timed out is asked again soon, the next one often answers at once) */
       s->backoffMs = calm ? fmin(60000, fmax(10000, s->backoffMs * 2)) : fmin(8000, fmax(500, s->backoffMs * 2));
       s->backoffUntil = mono() + s->backoffMs / 1000;
     } else {
@@ -2906,6 +2960,8 @@ void mkv_select(MkvSession *s, int n) {
   if (!s)
     return;
   lock(s);
+  if (n != s->wantN)
+    s->backoffUntil = 0; /* another track: its lines are asked for now, not after a wait for a failed read */
   s->wantN = n;
   TState *t = n >= 0 ? ts_by_n(s, n) : NULL;
   s->sel = t ? t->tr->num : -1;
@@ -2923,6 +2979,7 @@ void mkv_set_pos(MkvSession *s, double t, double buffered) {
   s->buffered = buffered >= 0 ? buffered : -1;
   if (jumped) {
     s->jumpAt = mono();
+    s->backoffUntil = 0; /* (#404) the new place is read at once; a read that fails again backs off from where it was */
     s->cur.on = 0;
     if (s->state == MKV_HARVESTING)
       prune(s);

@@ -602,6 +602,9 @@ void toast(const char *msg, int ms, const char *key) {
 /* notices (one style everywhere): an opaque card, bottom centre; it comes up from below and goes back down (a calm
    'ease': a notice is read, not chased); a leading mark says what it is (working, done, failed); a key badge in the
    keycap style of the hints */
+int app_toast_on(void) {
+  return toastOn || toastA.v > 0.001f;
+}
 static void toast_tick(float dt) {
   tween_tick(&toastA, dt);
   timer_tick(&toastNew, dt);
@@ -2756,8 +2759,17 @@ int app_edit(int cmd) {
   app_key(K_PASTE, 0, 0);
   return 1;
 }
+#if SB_WINDOWED
+int app_text_held;
+#endif
 void app_text(const char *utf8) {
   idle_touch();
+#if SB_WINDOWED
+  if (player_open() && !app_overlay) { /* typed over the film: its shortcuts, never the page under it */
+    player_desk_text(utf8);
+    return;
+  }
+#endif
   if (app_overlay && app_overlay->text)
     app_overlay->text(utf8);
   else if (screens[SCR] && screens[SCR]->text)

@@ -4,6 +4,9 @@
    frame loop reads (plat_menu_poll), so nothing runs inside AppKit's event dispatch; the rest are AppKit's own actions
    (hide, minimise, zoom, quit). */
 #import <Cocoa/Cocoa.h>
+#include <SDL2/SDL_syswm.h>
+#include <IOKit/ps/IOPowerSources.h>
+#include <IOKit/ps/IOPSKeys.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -206,4 +209,43 @@ int plat_menu_poll(void) {
   int c = queue[0];
   memmove(queue, queue + 1, (size_t)--qn * sizeof queue[0]);
   return c;
+}
+/* AppKit's own word on whether any of the window shows (it follows covering windows, Spaces and the display's sleep;
+   asking is cheap, once a frame) */
+int plat_window_occluded(SDL_Window *w) {
+  static SDL_Window *was;
+  static NSWindow *nw;
+  if (w != was) {
+    was = w;
+    nw = nil;
+    SDL_SysWMinfo i;
+    SDL_VERSION(&i.version);
+    if (SDL_GetWindowWMInfo(w, &i) && i.subsystem == SDL_SYSWM_COCOA)
+      nw = i.info.cocoa.window;
+  }
+  return nw && !(nw.occlusionState & NSWindowOcclusionStateVisible);
+}
+/* Low Power Mode (macOS 12 on), or the power coming from the battery */
+int plat_power_saving(void) {
+  static Uint32 at;
+  static int lv = -1;
+  if (lv >= 0 && SDL_GetTicks() - at < 5000)
+    return lv;
+  at = SDL_GetTicks();
+  int was = lv;
+  lv = 0;
+  @autoreleasepool {
+    if (@available(macOS 12.0, *))
+      if (NSProcessInfo.processInfo.lowPowerModeEnabled)
+        lv = 2;
+    CFTypeRef info = lv ? NULL : IOPSCopyPowerSourcesInfo();
+    if (info) {
+      CFStringRef src = IOPSGetProvidingPowerSourceType(info);
+      lv = src && CFStringCompare(src, CFSTR(kIOPMBatteryPowerKey), 0) == kCFCompareEqualTo;
+      CFRelease(info);
+    }
+  }
+  if (lv != was && (was >= 0 || lv))
+    fprintf(stderr, "[power] %s\n", lv == 2 ? "Low Power Mode" : lv ? "on battery" : "plugged in");
+  return lv;
 }

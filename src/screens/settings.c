@@ -125,6 +125,8 @@ static const Opt UISC[] = { { "125", "125%" }, { "110", "110%" }, { "100", "100%
 #else
 static const Opt UITV[] = { { "100", "100%" }, { "110", "110%" }, { "125", "125%" } }; /* a TV: Text size */
 #endif
+/* a TV that cuts the edges off (overscan): how far in from each side the app is drawn */
+static const Opt FITO[] = { { "0", "Off" }, { "1", "1%" }, { "2", "2%" }, { "3", "3%" }, { "4", "4%" }, { "5", "5%" } };
 static const Opt SVOL[] = { { "10", "10%" }, { "20", "20%" }, { "30", "30%" }, { "40", "40%" }, { "50", "50%" },
                             { "60", "60%" }, { "70", "70%" }, { "80", "80%" }, { "90", "90%" }, { "100", "100%" } };
 static const Opt COMMON_LANGUAGES[] = { { "", "Off" },         { "eng", "English" },    { "ara", "Arabic" },
@@ -313,6 +315,9 @@ static const Opt SEEK[] = { { "5", "5s" }, { "10", "10s" }, { "15", "15s" }, { "
 static const Opt DTSM[] = {
   { "auto", "Auto" }, { "convert", "Convert" }, { "off", "Off" }
 }; /* DTS sound: found out by playing, always converted, or left to the TV */
+static const Opt EXTP[] = {
+  { "origin", "Origin" }, { "other", "Another app" }
+}; /* who plays a stream (Android): this app, or a video player picked each time */
 static const Opt THDM[] = {
   { "convert", "Convert" }, { "off", "Off" }
 }; /* TrueHD sound: always converted, or left to the TV */
@@ -435,10 +440,10 @@ static Setting prefBase[PB_N], prefS[PB_N], autoBase[AB_N], autoS[AB_N];
 #define MAXROWS MAX_ADDON_ROWS
 /* one array per line: a change to one array's size touches only its own line, so pull requests that each add a row to a
    different category do not conflict here */
-static Setting playBase[19], playS[19];
+static Setting playBase[20], playS[21]; /* (and the Trailer row) */
 static Setting subsS[16];
 static Setting audS[5];
-static Setting lookS[8];
+static Setting lookS[10]; /* (6 everywhere, a TV's Screensaver, Text size and Screen fit: 9) */
 static Setting tabS[6]; /* (the Live TV addon's choice comes after the five switches, with two addons or more) */
 static int ntabs = 5;
 #define HOME_SET_MAX 64 /* the catalogues Home can list (core/stremio.c HOME_MAX) */
@@ -1257,6 +1262,9 @@ static void play_layout(void) {
   if (ncat > 0 && S.cat >= 0 && S.cat < ncat && cats[S.cat].opts == playS && S.idx >= 0 && S.idx < cats[S.cat].n)
     snprintf(held, sizeof held, "%s", playS[S.idx].k);
   rank_refresh();
+#if defined(__ANDROID__)
+  playS[n++] = playBase[19]; /* the player: this app's or another app's */
+#endif
   for (int i = 0; i < 4; i++) {
     playS[n++] = playBase[i];
     if (i == 0)
@@ -1475,6 +1483,9 @@ static void build(void) {
         "Hold while playing; release to restore the previous speed", OO, 2, "false");
   set_s(&playBase[18], "bgAudio", "Play in the background",
         "The film's sound goes on when the screen locks or you leave the app", OO, 2, "false");
+  set_s(&playBase[19], "externalPlayer", "Player",
+        "Another app: each stream opens in a video player you pick, such as VLC, MX Player, Nova or Vimu", EXTP, 2,
+        "origin");
   set_s(&playBase[3], "bgTrailer", "Background trailers", "A trailer plays in the focused card after a few seconds", OO,
         2, bgt_default_on());
   set_s(&autoBase[AB_ON], "autoBest", "Play automatically", "", OO, 2, SB_BEST_ON_BY_DEFAULT ? "true" : "false");
@@ -1616,6 +1627,12 @@ static void build(void) {
 #else
   if (!form_touch())
     set_s(&lookS[nlook++], "uiScale", "Text size", "Larger is easier to read from across the room", UITV, 3, "100");
+#endif
+#if SB_SCREEN_FIT
+  if (!form_touch())
+    set_s(&lookS[nlook++], "screenFit", "Screen fit",
+          "For a TV that cuts the edges off: bring the app in until the white frame shows on all four sides", FITO, 6,
+          "0");
 #endif
   /* Tabs: each Discover tab, in the bar's order (Home, Search and My List are always there). Catalogue and Anime keep
      the keys they had under Appearance, so a choice made there stays */
@@ -1982,6 +1999,13 @@ void settings_ui_size_step(int dir) {
   toast(msg, 1500, NULL);
 }
 #endif
+/* Screen fit: the drawing comes in at once, and the pictures are made again at their new size */
+static void screen_fit_set(const char *v) {
+  if (form_touch())
+    return;
+  gfx_set_screen_fit(atoi(v) / 100.0f);
+  img_set_draw_scale(gfx_scale());
+}
 int settings_apply_pref(const char *k, const char *v) {
   if (!strcmp(store_get(k, ""), v))
     return 0;
@@ -2001,6 +2025,8 @@ int settings_apply_pref(const char *k, const char *v) {
   S.dirty = 1;
   if (!strcmp(k, "uiScale"))
     settings_ui_size_apply(atoi(v));
+  if (!strcmp(k, "screenFit"))
+    screen_fit_set(v);
   tabs_changed(k);
   if (!strcmp(k, "cwCards"))
     board_cw_stale(); /* the row's cards take the new shape */
@@ -2196,6 +2222,8 @@ static void set_val(Setting *o, const char *v, int dir) {
     store_set("enableNextVideo", v);
   if (!strcmp(o->k, "uiScale"))
     settings_ui_size_apply(atoi(v));
+  if (!strcmp(o->k, "screenFit"))
+    screen_fit_set(v);
   if (!strcmp(o->k, "accent"))
     accent_apply();
   /* only the row changes: a value slides in from the side pressed */
@@ -3968,6 +3996,15 @@ static void draw(void) {
     draw_phone();
     return;
   }
+#if SB_SCREEN_FIT
+  if (S.zone >= 1 && S.cat < ncat && S.idx < cats[S.cat].n && !strcmp(cats[S.cat].opts[S.idx].k, "screenFit")) {
+    uint32_t c = WHITE_A(230);
+    gfx_rect(0, 0, SB_W, 6, c);
+    gfx_rect(0, SB_H - 6, SB_W, 6, c);
+    gfx_rect(0, 6, 6, SB_H - 12, c);
+    gfx_rect(SB_W - 6, 6, 6, SB_H - 12, c);
+  } /* on Screen fit: the edges of the drawing, so each side shows whether the TV keeps it */
+#endif
   int rtl = app_rtl(), al = rtl ? ALIGN_RIGHT : ALIGN_LEFT;
   double now = app_now();
   /* the entrance: the pieces rise in once the screen is up (the panel itself stays) */
