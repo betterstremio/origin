@@ -275,6 +275,7 @@ static void on_crash(int sig, siginfo_t *si, void *uc) {
 #include "core/partyapp.h"
 #include "core/bgtrailer.h"
 #include "core/pace.h"
+#include "core/framestep.h"
 #include "core/stress.h"
 #include "core/nuvio.h"
 #include "screens/profiles.h"
@@ -1117,7 +1118,9 @@ int main(int argc, char **argv) {
   const char *shot = getenv("SB_SHOT");
   int shotAt = shot ? atoi(getenv("SB_SHOT_FRAME") ? getenv("SB_SHOT_FRAME") : "40") : -1;
   const char *script = getenv("SB_SCRIPT");
-  Uint32 last = SDL_GetTicks(), fpsT = last;
+  Uint32 fpsT = SDL_GetTicks();
+  Uint64 last = SDL_GetPerformanceCounter(); /* (frame times under a millisecond: a 120 Hz frame is 8.3 ms) */
+  static FrameStep fstep;
   int frames = 0, fps = 0, frame = 0;
   fprintf(stderr, "[loop] start, signed in: %d\n", sb_signed_in());
   stress_init();
@@ -1593,18 +1596,14 @@ int main(int argc, char **argv) {
       }
     }
 #endif
-    Uint32 now = SDL_GetTicks();
-    float dt = (now - last) / 1000.0f;
+    Uint64 now = SDL_GetPerformanceCounter();
+    float dt = (float)((double)(now - last) * 1000.0 / (double)SDL_GetPerformanceFrequency());
     last = now;
     {
-      float pp = (float)pace_period() / 1000.0f;
+      float pp = (float)pace_period();
       if (pp <= 0)
-        pp = 1 / 60.0f; /* motion on the 60 Hz clock: an on-time frame is one period (no millisecond jitter); a slow one
-                           moves it 3 periods at most (no jump) */
-      if (dt > pp * 0.5f && dt < pp * 1.5f)
-        dt = pp;
-      else if (dt > pp * 3)
-        dt = pp * 3;
+        pp = 1000 / 60.0f; /* motion on the 60 Hz clock, or a faster screen's (core/framestep.h) */
+      dt = frame_step(&fstep, dt, pp) / 1000.0f;
     }
     static int profSlow = -1;
     if (profSlow < 0)
@@ -2010,8 +2009,15 @@ int main(int argc, char **argv) {
       int pm = profN;
       if (!vsyncOn)
         pace_wait((double)(tSwap - tCpu0) + accPreFrame);
-      else
+      else {
         pace_observe();
+        static Uint64 shownAt; /* (the screen's own rate, for the time motion moves by) */
+        Uint64 tShown = SDL_GetPerformanceCounter();
+        float shownMs = (float)((double)(tShown - shownAt) * 1000.0 / (double)SDL_GetPerformanceFrequency());
+        if (shownAt && frame_step_note(&fstep, shownMs, (float)pace_period()))
+          fprintf(stderr, "[pace] motion steps by %.2f ms a frame\n", frame_step_period(&fstep, (float)pace_period()));
+        shownAt = tShown;
+      }
       if (profSlow)
         profN = pm;
     } /* the wait is not the frame's */
