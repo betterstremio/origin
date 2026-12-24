@@ -50,6 +50,8 @@ TRAKT_CLIENT_ID=...
 TMDB_API_KEY=...
 ```
 
+The Discord status (Settings > Playback on a Mac or a PC) is shown as Origin's own Discord application, whose id (public, not a key) is in `src/core/discord.c`. A build for another application sets `DISCORD_CLIENT_ID=...` in the same file or `SB_DISCORD_CLIENT_ID` in the environment (digits only); `0` leaves the switch out.
+
 Without that file, or with placeholder values (an address ending in `.invalid`, an anon key under 20 characters), the build works but cannot sign in to Nuvio: the sign-in screens say so, nothing is sent to Nuvio, `[nuvio] this build has no Nuvio keys` is logged at start, and `tools/build.sh` ends with a warning. The real values are held only by the maintainers, in their private keys file; they never go in the repo, an issue or a pull request. The official release has them.
 
 C tests: `SB_ASAN=1 bash tests/run-all.sh` builds and runs every test that needs only a compiler, SDL2's headers, libcurl and zlib, with AddressSanitizer and UBSan, and lists the ones that fail (the same command runs in `.github/workflows/tests.yml` on every pull request); one test alone is `bash tests/<dir>/run.sh`, `SB_ASAN=1` for the sanitizers. `tests/best/run.sh` (needs the web app's sources), `tests/dts` (a video) and `tests/nuvio/app_test.sh` (the whole app on xvfb) are run by hand. On a Mac, AddressSanitizer aborts in Homebrew SDL2's loader, so run `SKIP="nuvio subs" SB_ASAN=1 bash tests/run-all.sh` there.

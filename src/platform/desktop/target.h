@@ -12,6 +12,7 @@
 #define SB_HAS_USB 1
 #define SB_HAS_CAST 1
 #define SB_HAS_DTS 1
+#define SB_DISCORD 1 /* what plays, as a Discord status when switched on (core/discord.h) */
 #define SB_PREVIEW 1 /* scripted runs: a hidden window, backtraces, the network port on this machine only */
 #define SB_STATIC_CURL 1 /* curl is linked, not looked up at run time */
 #define SB_CACHE_MB 400

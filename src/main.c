@@ -262,6 +262,9 @@ static void on_crash(int sig, siginfo_t *si, void *uc) {
 #if SB_NOWPLAYING
 #include "platform/apple/nowplaying.h"
 #endif
+#if SB_DISCORD
+#include "core/discord.h"
+#endif
 #include "ui/gfx.h"
 #include "ui/text.h"
 #include "ui/img.h"
@@ -1538,6 +1541,9 @@ int main(int argc, char **argv) {
 #else
     nowplaying_tick(app_away() && !app_away_sound()); /* (its sound going on in the back: the lock screen drives it) */
 #endif
+#endif
+#if SB_DISCORD
+    discord_tick();
 #endif
 #if SB_WEBOS
     if (app_away() && plat_lifecycle(NULL) > 0)

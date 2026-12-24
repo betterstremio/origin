@@ -89,6 +89,13 @@ other User-Agents, and a stream request can carry headers that the addon supplie
   your addons or your profile picture.
 - **Trakt**: only if you add your own Trakt client id. Origin then asks `api.trakt.tv` for ratings and reviews, and
   checks the id once when you save it from your phone. It does not sign in to a Trakt account.
+- **Discord status** is off by default. When you turn on Settings > Playback > "Show what you watch on Discord" on a
+  Mac or a PC, Origin tells the Discord app running on the same computer, over its local connection, the name of the
+  film, series or channel that plays, the episode's number and title, the poster's address and where you are in it
+  (or that it is paused). Discord then shows that on your profile to the people who can see your status, and fetches
+  the poster through its own servers. Only pictures on public servers (Metahub, TMDB and the like) are named, never the
+  address of another one: it could hold a key of yours or name your playlist's provider. Nothing is sent while a
+  trailer plays or in Kids mode, and the status goes when the film ends or you turn the switch off. Origin sends nothing when Discord is not running.
 - **Live TV playlists**: only if you add your own M3U link or Xtream Codes login in Settings > Keys. Origin then asks
   the server in that link, and only that server, for the playlist: when you add it, again about every 12 hours while
   Live TV is on and nothing is playing, and when you choose "Refresh playlists now". For an Xtream login Origin builds
@@ -97,8 +104,9 @@ other User-Agents, and a stream request can carry headers that the addon supplie
   address the playlist gives for it, as with any stream. A channel's logo is loaded from the address the playlist
   names, which can be another server; it sees your IP address too. The playlist goes nowhere else: not to the developer,
   not to your Stremio or Nuvio account (channels you save to My List stay on this device), and Origin's own log lines
-  never name a playlist or a channel address (a request that fails is logged with the server's name only). The link, the login and a copy of the playlist stay on your device (the link
-  in `iptv-lists.json` in the data folder, the copy in the cache) and are deleted when you remove the playlist.
+  never name a playlist or a channel address (a request that fails is logged with the server's name only). The
+  link, the login and a copy of the playlist stay on your device (the link in `iptv-lists.json` in the data folder,
+  the copy in the cache) and are deleted when you remove the playlist.
   Favorites, custom categories, visibility, numbers, order, the optional XMLTV address and a salted PIN verifier
   stay in the same local file. The PIN limits access within Origin. It does not encrypt the file or the cache.
   If you add an XMLTV address, Origin downloads that guide directly from its server, which sees your IP address
@@ -134,5 +142,5 @@ Microsoft depends on your Windows settings.
 What those services do with a request is up to them: [TMDB](https://www.themoviedb.org/privacy-policy),
 [Stremio](https://www.stremio.com/privacy), [Trakt](https://trakt.tv/privacy),
 [GitHub](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement),
-[Cloudflare](https://www.cloudflare.com/privacypolicy/),
+[Cloudflare](https://www.cloudflare.com/privacypolicy/), [Discord](https://discord.com/privacy),
 [Wikimedia](https://foundation.wikimedia.org/wiki/Policy:Privacy_policy). Your addons have their own.

@@ -7896,6 +7896,23 @@ int player_episode_steps(void) {
     return 0;
   return (P.next.has ? 1 : 0) | (prev_episode(vid, sizeof vid) ? 2 : 0);
 }
+int player_now(PlayerNow *out) {
+  memset(out, 0, sizeof *out);
+  out->season = -1;
+  if (!P.open || P.closing)
+    return 0;
+  snprintf(out->id, sizeof out->id, "%s", P.id);
+  snprintf(out->name, sizeof out->name, "%s", P.name);
+  snprintf(out->poster, sizeof out->poster, "%s", P.poster);
+  out->trailer = P.isTrailer;
+  out->channel = live_channel();
+  if (P.episode > 0 && !P.isTrailer && !out->channel) {
+    out->season = P.season;
+    out->episode = P.episode;
+    snprintf(out->epTitle, sizeof out->epTitle, "%s", P.epTitle);
+  }
+  return 1;
+}
 /* the system's Next and Previous (a keyboard's media keys, Windows' media controls, a Mac's): the next episode as the
    card's "Next episode" plays it, or the one before, its source chosen the same way */
 static void episode_step(int dir) {

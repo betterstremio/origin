@@ -19,6 +19,7 @@
 #include "core/keys.h"
 #include "core/i18n.h"
 #include "core/bgtrailer.h"
+#include "core/discord.h"
 #include "core/store.h"
 #include "core/lanstream.h"
 #include "core/iptv.h"
@@ -474,7 +475,7 @@ static Setting prefBase[PB_N], prefS[PB_N], autoBase[AB_N], autoS[AB_N];
 #define MAXROWS MAX_ADDON_ROWS
 /* one array per line: a change to one array's size touches only its own line, so pull requests that each add a row to a
    different category do not conflict here */
-static Setting playBase[20], playS[21]; /* (and the Trailer row) */
+static Setting playBase[21], playS[22]; /* (and the Trailer row) */
 static Setting subsS[16];
 static Setting audS[5];
 static Setting lookS[10]; /* (6 everywhere, a TV's Screensaver, Text size and Screen fit: 9) */
@@ -1394,6 +1395,10 @@ static void play_layout(void) {
       playS[n++] = playBase[18]; /* the sound on with the app away: a phone's (UIBackgroundModes audio) */
 #endif
   }
+#if SB_DISCORD
+  if (discord_available())
+    playS[n++] = playBase[20]; /* the Discord status: a computer's, with the Discord app beside it */
+#endif
   if (on)
     playS[n++] = playBase[6];
   playS[n++] = trailBase; /* the manual Trailer button too, so it stays when the previews are off */
@@ -1589,6 +1594,10 @@ static void build(void) {
   set_s(&playBase[17], "ownConnectionFirst", "Open streams with the app\xe2\x80\x99s connection",
         "Skip the TV\xe2\x80\x99s own connection, which can take 30 seconds to give up on some links. Streams the TV "
         "opens by itself may start a little slower",
+        OO, 2, "false");
+  set_s(&playBase[20], "discordStatus", "Show what you watch on Discord",
+        "Your Discord status names the film or episode, with its poster and how far along it is. Discord must be open "
+        "on this computer",
         OO, 2, "false");
   set_s(&playBase[14], "matchFrameRate", "Match the film's frame rate",
         "The TV switches to the film's refresh rate; the screen goes black for a moment", OO, 2, "false");
