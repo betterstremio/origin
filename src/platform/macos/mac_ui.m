@@ -1,8 +1,8 @@
 /* The Mac's menu bar: Origin (About, Settings, Hide, Quit), Edit, View, Window and Help, in the app's language. It
-   replaces the stock one SDL puts up (English only, no Settings). What the app itself carries out (Settings, full screen,
-   Paste, Cut, Copy and Select All on a text line or a code card) goes into a queue the frame loop reads
-   (plat_menu_poll), so nothing runs inside AppKit's event dispatch; the rest are AppKit's own actions (hide, minimise,
-   zoom, quit). */
+   replaces the stock one SDL puts up (English only, no Settings). What the app itself carries out (Settings, Search,
+   full screen, closing the film, Paste, Cut, Copy and Select All on a text line or a code card) goes into a queue the
+   frame loop reads (plat_menu_poll), so nothing runs inside AppKit's event dispatch; the rest are AppKit's own actions
+   (hide, minimise, zoom, quit). */
 #import <Cocoa/Cocoa.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -10,6 +10,7 @@
 #include "platform/plat.h"
 #include "core/app.h"
 #include "core/i18n.h"
+#include "screens/player.h"
 #include "ui/tedit.h"
 
 #define HELP_URL "https://github.com/betterstremio/origin"
@@ -45,6 +46,18 @@ static NSString *S(const char *en) {
 - (void)selectAll:(id)sender {
   push(PM_SELALL);
 }
+- (void)search:(id)sender {
+  push(PM_SEARCH);
+}
+/* Command+W: the window's one document is the film, so Close closes it (Back would step through its panel first);
+   with no film open it closes the window the way a one-window Mac app does: hidden, the app running, and a click on
+   its Dock icon brings it back */
+- (void)closeTop:(id)sender {
+  if (player_open())
+    push(PM_CLOSE);
+  else
+    [NSApp hide:nil];
+}
 - (void)help:(id)sender {
   plat_open_url(HELP_URL);
 }
@@ -54,6 +67,8 @@ static NSString *S(const char *en) {
 - (BOOL)validateMenuItem:(NSMenuItem *)item {
   if (item.action == @selector(settings:))
     return app_settings_ok();
+  if (item.action == @selector(search:))
+    return app_search_ok();
   if (item.action == @selector(fullscreen:)) {
     item.title = S(plat_fullscreen_on() ? "Exit Full Screen" : "Enter Full Screen");
     return YES;
@@ -105,11 +120,14 @@ static void build(void) {
   add(e, S("Copy"), @selector(copy:), @"c", CMD, handler);
   add(e, S("Paste"), @selector(paste:), @"v", CMD, handler);
   add(e, S("Select All"), @selector(selectAll:), @"a", CMD, handler);
+  [e addItem:[NSMenuItem separatorItem]];
+  add(e, S("Search"), @selector(search:), @"f", CMD, handler);
 
   NSMenu *v = sub(bar, S("View"));
   add(v, S("Enter Full Screen"), @selector(fullscreen:), @"f", CMD | NSEventModifierFlagControl, handler);
 
   NSMenu *w = sub(bar, S("Window"));
+  add(w, S("Close"), @selector(closeTop:), @"w", CMD, handler);
   add(w, S("Minimize"), @selector(performMiniaturize:), @"m", CMD, nil);
   add(w, S("Zoom"), @selector(performZoom:), @"", 0, nil);
   [w addItem:[NSMenuItem separatorItem]];
@@ -141,9 +159,17 @@ static void dump(void) {
   }
 }
 
+static int fineWheel;
+int plat_wheel_fine(void) {
+  return fineWheel;
+}
 void plat_menu_init(void) {
   @autoreleasepool {
     handler = [OriginMenu new];
+    [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskScrollWheel handler:^NSEvent *(NSEvent *ev) {
+      fineWheel = ev.hasPreciseScrollingDeltas; /* (seen before SDL turns it into its event) */
+      return ev.momentumPhase != NSEventPhaseNone && player_open() ? nil : ev;
+    }];
     build();
     if (getenv("SB_MENU_DUMP"))
       dump();

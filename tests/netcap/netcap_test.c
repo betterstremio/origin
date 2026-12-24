@@ -1,6 +1,7 @@
 /* An answer kept in memory stops at a limit (net.c, NET_BODY_MAX): a body a few MB long comes whole, one of 40 MB (or
    a few KB of gzip that unpacks to it) fails the transfer, however it is fetched; a request that names a smaller limit
-   keeps it. Against tests/netcap/server.py. Run by tests/netcap/run.sh. */
+   keeps it. And answers that land together cost one frame at most a little past PUMP_MS. Against
+   tests/netcap/server.py. Run by tests/netcap/run.sh. */
 #include "../../src/core/net.c"
 #include <stdio.h>
 #include <stdlib.h>
@@ -83,8 +84,48 @@ static void check_capacity(void) {
   free(m.body);
 }
 
+/* answers that land together are handed out over several frames when they cost more than PUMP_MS, in order */
+static int pumpSeen[64], pumpN;
+static void on_pumped(int st, const unsigned char *b, size_t n, void *ud) {
+  (void)b;
+  (void)n;
+  if (st == 200)
+    pumpSeen[pumpN++] = (int)(intptr_t)ud;
+  if ((intptr_t)ud >= 100) { /* a slow one: longer than a frame's share */
+    struct timespec ts = { 0, (PUMP_MS + 4) * 1000000L };
+    nanosleep(&ts, NULL);
+  }
+}
+static void finished_add(intptr_t tag) {
+  Req *r = req_new();
+  r->cb = on_pumped;
+  r->ud = (void *)tag;
+  r->status = 200;
+  pthread_mutex_lock(&mu);
+  npending++;
+  finish_req(r);
+  pthread_mutex_unlock(&mu);
+}
+static void check_pump_budget(void) {
+  pumpN = 0;
+  for (int i = 0; i < 40; i++)
+    finished_add(i);
+  net_pump();
+  verdict("quick answers all come in one frame", pumpN == 40 && net_pending() == 0);
+  pumpN = 0;
+  for (int i = 0; i < 3; i++)
+    finished_add(100 + i);
+  net_pump();
+  int first = pumpN;
+  net_pump();
+  net_pump();
+  verdict("slow answers come one a frame, in order", first == 1 && pumpN == 3 && pumpSeen[0] == 100 &&
+                                                         pumpSeen[1] == 101 && pumpSeen[2] == 102 &&
+                                                         net_pending() == 0);
+}
 int main(int argc, char **argv) {
   check_capacity();
+  check_pump_budget();
   int port = argc > 1 ? atoi(argv[1]) : 8083;
   char u[160];
   if (!net_init(NULL)) {

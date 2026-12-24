@@ -1,0 +1,8 @@
+{
+  "Streaming server": "خادم البث",
+  "Use a Stremio server on your local network for torrents": "استخدام خادم Stremio على شبكتك المحلية للتورنت",
+  "Server IP (clear for local)": "عنوان IP للخادم (اتركه فارغًا للمحلي)",
+  "Enter a private IPv4 address and optional port": "أدخل عنوان IPv4 خاصًا ومنفذًا اختياريًا",
+  "Could not save the streaming server": "تعذّر حفظ خادم البث",
+  "Invalid streaming server or torrent address": "خادم بث أو عنوان تورنت غير صالح"
+}

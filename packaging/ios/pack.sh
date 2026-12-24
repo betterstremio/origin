@@ -34,6 +34,12 @@ for spec in "AppIcon60x60@2x:120" "AppIcon60x60@3x:180" "AppIcon76x76@2x:152" "A
 done
 
 PLATFORM=iPhoneOS; [ "$IOS_SLICE" = simulator ] && PLATFORM=iPhoneSimulator
+
+# the launch screen's colour: Info.plist's UILaunchScreen can only name a colour that is in an asset catalog (without
+# one iOS shows white until the app's first frame), so the one colour, the page's own, is compiled into Assets.car
+xcrun actool "$ROOT/packaging/ios/Assets.xcassets" --compile "$A" --platform "$(echo "$PLATFORM" | tr A-Z a-z)" \
+  --minimum-deployment-target 15.0 --target-device iphone --target-device ipad --output-format human-readable-text >/dev/null
+[ -s "$A/Assets.car" ] || { echo "STOPPED: actool made no Assets.car"; exit 1; }
 sed -e "s/@VERSION@/$V/g" -e "s/@APPID@/$APPID/g" -e "s/@PLATFORM@/$PLATFORM/g" "$ROOT/packaging/ios/Info.plist" > "$A/Info.plist"
 printf 'APPL????' > "$A/PkgInfo"
 
