@@ -3,6 +3,7 @@
    sends the requests the worker asks for and swaps in what it finished (see "threads" below). */
 #include "core/recs.h"
 #include "core/recs_core.h"
+#include "core/sbthread.h"
 #include "core/app.h"
 #include "core/i18n.h"
 #include "core/net.h"
@@ -926,6 +927,117 @@ out:
   return pg;
 }
 
+/* ---- what this profile has seen (lib_seen: a film watched, a series begun), never offered (M) ----
+   Every library entry counts, saved or not, however long ago: the seeds are only the few most recent. The library is
+   walked a slice at a time (SLICE_US, as the seeds are) and again whenever it changes; the finished set takes the
+   place of the last one, and when the two differ Home is told (ver_bump) so its rows drop the cards at once, the
+   cards it holds included. Kept: the IMDb numbers ("tt0137523") and the TMDB keys of "tmdb:550" entries, sorted. A
+   copy goes to W with each run, so the ranking fills the rows with titles not seen. */
+typedef struct {
+  unsigned *tt;
+  int ntt, ctt;
+  int *tm;
+  int ntm, ctm;
+} Seen;
+static Seen seenCur, seenNew; /* M only */
+static const cJSON *seenIt;
+static unsigned seenLv, seenSer, seenDoneLv;
+static int seenWalk, seenDone;
+static int cmp_uint(const void *a, const void *b) {
+  unsigned x = *(const unsigned *)a, y = *(const unsigned *)b;
+  return x < y ? -1 : x > y;
+}
+static int cmp_int(const void *a, const void *b) {
+  int x = *(const int *)a, y = *(const int *)b;
+  return x < y ? -1 : x > y;
+}
+/* p with room for one more of n (grown when full), or NULL (no memory: p is kept as it was) */
+static void *seen_room(void *p, int *cap, int n, size_t sz) {
+  if (n < *cap)
+    return p;
+  int nc = *cap ? *cap * 2 : 256;
+  void *q = realloc(p, sz * (size_t)nc);
+  if (q)
+    *cap = nc;
+  return q;
+}
+static void seen_add(const cJSON *it) {
+  const char *id = rjs(it, "_id");
+  unsigned num;
+  int dig;
+  if (tt_parse(id, &num, &dig)) {
+    unsigned *q = lib_seen(it) ? seen_room(seenNew.tt, &seenNew.ctt, seenNew.ntt, sizeof *q) : NULL;
+    if (q) {
+      seenNew.tt = q;
+      seenNew.tt[seenNew.ntt++] = num;
+    }
+  } else if (!strncmp(id, "tmdb:", 5)) { /* "tmdb:550": a TMDB addon's own id */
+    const char *ty = rjs(it, "type"), *d = id + 5;
+    size_t len = strlen(d);
+    int *q = len && len <= 9 && d[0] != '0' && strspn(d, "0123456789") == len &&
+                     (!strcmp(ty, "movie") || !strcmp(ty, "series")) && lib_seen(it)
+                 ? seen_room(seenNew.tm, &seenNew.ctm, seenNew.ntm, sizeof *q)
+                 : NULL;
+    if (q) {
+      seenNew.tm = q;
+      seenNew.tm[seenNew.ntm++] = recs_key(atoi(d), !strcmp(ty, "series") ? 't' : 'm');
+    }
+  }
+}
+/* one slice of the walk; at its end the new set goes live */
+static void seen_step(void) {
+  if (seenWalk && (lib_version() != seenLv || store_serial() != seenSer))
+    seenWalk = 0; /* the library moved under the walk (a node may be gone): again from the start */
+  if (!seenWalk) {
+    if (seenDone && seenDoneLv == lib_version())
+      return;
+    const cJSON *l = lib_all();
+    seenIt = l ? l->child : NULL;
+    seenNew.ntt = seenNew.ntm = 0;
+    seenLv = lib_version();
+    seenSer = store_serial();
+    seenWalk = 1;
+  }
+  long long t0 = us_now();
+  int k = 0;
+  while (seenIt) {
+    seen_add(seenIt);
+    seenIt = seenIt->next;
+    if ((++k & 7) == 0 && us_now() - t0 > SLICE_US)
+      return;
+  }
+  seenWalk = 0;
+  if (seenNew.ntt)
+    qsort(seenNew.tt, (size_t)seenNew.ntt, sizeof *seenNew.tt, cmp_uint);
+  if (seenNew.ntm)
+    qsort(seenNew.tm, (size_t)seenNew.ntm, sizeof *seenNew.tm, cmp_int);
+  int same = seenDone && seenNew.ntt == seenCur.ntt && seenNew.ntm == seenCur.ntm &&
+             (!seenNew.ntt || !memcmp(seenNew.tt, seenCur.tt, sizeof *seenNew.tt * (size_t)seenNew.ntt)) &&
+             (!seenNew.ntm || !memcmp(seenNew.tm, seenCur.tm, sizeof *seenNew.tm * (size_t)seenNew.ntm));
+  Seen t = seenCur;
+  seenCur = seenNew;
+  seenNew = t;
+  seenDone = 1;
+  seenDoneLv = seenLv;
+  if (!same && (seenCur.ntt || seenCur.ntm || t.ntt || t.ntm))
+    ver_bump(); /* (progress saves that change nothing seen move no row) */
+}
+/* another profile or account: its own set from the start (the last one's titles are not left out of its picks) */
+static void seen_reset(void) {
+  seenWalk = seenDone = 0;
+  seenCur.ntt = seenCur.ntm = 0;
+}
+static int seen_card(const PCard *c) {
+  return (c->imdb && seenCur.ntt &&
+          bsearch(&c->imdb, seenCur.tt, (size_t)seenCur.ntt, sizeof *seenCur.tt, cmp_uint)) ||
+         (seenCur.ntm && bsearch(&(int){ recs_key(c->tmdb, c->kind ? 't' : 'm') }, seenCur.tm, (size_t)seenCur.ntm,
+                                 sizeof *seenCur.tm, cmp_int));
+}
+/* what the getters hand out: a card with its id, not hidden, not seen (vis() stays W's and the publish check's) */
+static int shows(const PCard *c) {
+  return vis(c) && !seen_card(c);
+}
+
 /* ---- the getters (main thread): a few cards copied out under the mutex ---- */
 
 static void inflate(Item *it, const Page *p, const PCard *c) {
@@ -956,14 +1068,14 @@ static int items_of(const Page *p, int first, int n, ItemList *l) {
   memset(l, 0, sizeof *l);
   int k = 0;
   for (int i = 0; i < n; i++)
-    k += vis(&p->cards[first + i]);
+    k += shows(&p->cards[first + i]);
   if (!k)
     return 0;
   l->items = calloc((size_t)k, sizeof(Item));
   if (!l->items)
     return 0;
   for (int i = 0; i < n; i++)
-    if (vis(&p->cards[first + i]))
+    if (shows(&p->cards[first + i]))
       inflate(&l->items[l->n++], p, &p->cards[first + i]);
   l->total = l->n;
   return l->n;
@@ -1041,7 +1153,7 @@ int recs_row_info_k(int pg, int i, char *t, size_t cap, int *rank, int *count) {
     const PRow *r = &p->rows[i];
     int k = 0;
     for (int q = 0; q < r->n; q++)
-      k += vis(&p->cards[r->first + q]);
+      k += shows(&p->cards[r->first + q]);
     snprintf(t, cap, "%s", p->blob + r->title);
     *rank = r->rank;
     *count = k;
@@ -1118,10 +1230,6 @@ int recs_badges(const Item *it) {
   }
   pg_unlock();
   return b;
-}
-static int cmp_int(const void *a, const void *b) {
-  int x = *(const int *)a, y = *(const int *)b;
-  return x < y ? -1 : x > y;
 }
 int recs_dismissed_imdb(char (*out)[16], int max) {
   const cJSON *dm = store_node("recsDismissed"), *d;
@@ -1215,6 +1323,8 @@ typedef struct {
   long today;
   char region[8], explicitL[48], regionL[48], audio[4], secondL[4];
   int hideCinema, lowMem, noAnime, nseeds, ndis, *dis;
+  unsigned *seenTT; /* the seen set as M had it (sorted copies): IMDb numbers, TMDB keys */
+  int nseenTT, *seenTM, nseenTM;
   GSeed seeds[RECS_MAX_SEEDS];
 } RunCfg;
 static struct {
@@ -1954,6 +2064,25 @@ static int run(RunCfg *c) {
     ex[nex++] = recs_key(D[k].tmdb, D[k].kind);
   for (int k = 0; k < c->ndis; k++)
     ex[nex++] = c->dis[k];
+  if (c->nseenTT || c->nseenTM) { /* every title seen that the id file can name, and the "tmdb:" ones: after the seeds
+                                     and the dismissals, which the page builder must keep (it reads the first 4000) */
+    int base = nex, *grown = realloc(ex, sizeof(int) * (size_t)(nex + c->nseenTM + idn + 1));
+    if (grown) {
+      ex = grown;
+      for (int k = 0; k < c->nseenTM; k++)
+        ex[nex++] = c->seenTM[k];
+      for (int j = 0; c->nseenTT && j < idn; j++)
+        if (bsearch(&idr[j].num, c->seenTT, (size_t)c->nseenTT, sizeof *c->seenTT, cmp_uint))
+          ex[nex++] = recs_key((int)(idr[j].key >> 1), (idr[j].key & 1) ? 't' : 'm');
+      if (nex > base)
+        qsort(ex + base, (size_t)(nex - base), sizeof *ex, cmp_int); /* (a title the id file holds twice: once) */
+      int m = base;
+      for (int k = base; k < nex; k++)
+        if (k == base || ex[k] != ex[m - 1])
+          ex[m++] = ex[k];
+      nex = m;
+    }
+  }
   memset(&P, 0, sizeof P);
   for (int l = 0; l < nl; l++) {
     P.langPick[P.nlangs] = L[l].pick;
@@ -2222,6 +2351,8 @@ static void *worker_main(void *a) {
       int ok = c->gen == gen_now() ? run(c) : 0;
       __atomic_store_n(&wlastOk, ok, __ATOMIC_RELEASE);
       free(c->dis);
+      free(c->seenTT);
+      free(c->seenTM);
       free(c);
       __atomic_store_n(&wquiet, 0, __ATOMIC_RELEASE);
       __atomic_store_n(&wbusy, 0, __ATOMIC_RELEASE);
@@ -2363,6 +2494,14 @@ static void run_post(void) {
       if (cJSON_IsNumber(d))
         c->dis[c->ndis++] = d->valueint;
     }
+  if (seenCur.ntt && (c->seenTT = malloc(sizeof *c->seenTT * (size_t)seenCur.ntt))) {
+    memcpy(c->seenTT, seenCur.tt, sizeof *c->seenTT * (size_t)seenCur.ntt);
+    c->nseenTT = seenCur.ntt;
+  }
+  if (seenCur.ntm && (c->seenTM = malloc(sizeof *c->seenTM * (size_t)seenCur.ntm))) {
+    memcpy(c->seenTM, seenCur.tm, sizeof *c->seenTM * (size_t)seenCur.ntm);
+    c->nseenTM = seenCur.ntm;
+  }
   __atomic_store_n(&wbusy, 1, __ATOMIC_RELEASE);
   msg_post_type(MG_RUN, c);
 }
@@ -2480,7 +2619,7 @@ static void worker_start(void) {
   if (workerOn)
     return;
   pthread_t t;
-  if (!pthread_create(&t, NULL, worker_main, NULL)) {
+  if (!sb_thread_start(&t, worker_main, NULL)) {
     pthread_detach(t);
     workerOn = 1;
   }
@@ -2525,11 +2664,11 @@ void recs_status(char *out, size_t cap) {
     Page *cur = pgs[0];
     at = pgAt[0];
     for (int i = 0; i < cur->h.nbill; i++)
-      picks += vis(&cur->cards[i]);
+      picks += shows(&cur->cards[i]);
     if (cur->h.nrows) {
       const PRow *r = &cur->rows[0];
       for (int q = 0; q < r->n; q++)
-        picks += vis(&cur->cards[r->first + q]);
+        picks += shows(&cur->cards[r->first + q]);
     }
   }
   pthread_mutex_unlock(&mu);
@@ -2562,6 +2701,7 @@ void recs_account_changed(void) {
   curSig = settings_sig(sigNow, sizeof sigNow);
   __atomic_store_n(&loadWant, curSig, __ATOMIC_RELEASE);
   page_file_set(); /* the new profile's own page is read in the next tick: not a change of settings */
+  seen_reset();
   if (workerOn)
     msg_post_type(MG_DROP, NULL);
 }
@@ -2619,6 +2759,7 @@ void recs_tick(void) {
       phase = 0;
     return;
   }
+  seen_step();
   if (!loaded) {
     worker_start();
     if (!workerOn)

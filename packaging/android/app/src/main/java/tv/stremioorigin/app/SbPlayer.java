@@ -44,7 +44,10 @@ import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.analytics.AnalyticsListener;
 import androidx.media3.exoplayer.audio.AudioSink;
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector;
+import androidx.media3.exoplayer.mediacodec.MediaCodecUtil;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
+import androidx.media3.exoplayer.source.TrackGroupArray;
 import androidx.media3.ui.SubtitleView;
 
 import java.util.ArrayList;
@@ -132,7 +135,7 @@ public final class SbPlayer {
     };
     static long loadAt;                     // uptime of the last load
     static int wKind;                       // the stall watched: 0 none, 1 the clock stopped, 2 buffering
-    static long wPos = -1, wSince, wLogAt, wBytes; static int wFrames, wLines;
+    static long wPos = -1, wSince, wLogAt, wBytes; static int wFrames, wLines; static boolean wTried;
     static long sBuf, sAhead; static int sState; static boolean sLoading;   // the last sample (wPos is its position)
     // the player's own events (loading, underruns) are logged after a seek, in a load's first 30 s and in a stall
     static boolean watched() { return seekWd.afterSeek() || SystemClock.uptimeMillis() - loadAt < 30000 || wLines > 0; }
@@ -159,7 +162,19 @@ public final class SbPlayer {
             if (wLines > 0) stallEnd(hasError ? "ended in an error" : !p.getPlayWhenReady() ? "ended by a pause or stop"
                 : p.getPlaybackSuppressionReason() != Player.PLAYBACK_SUPPRESSION_REASON_NONE ? "ended by a suppression"
                 : s == Player.STATE_IDLE || s == Player.STATE_ENDED ? "ended (" + stateName(s) + ")" : "over");
-            wKind = kind; wSince = now; wLines = 0; wFrames = frames.get(); wBytes = loadBytes.get();
+            wKind = kind; wSince = now; wLines = 0; wFrames = frames.get(); wBytes = loadBytes.get(); wTried = false;
+        }
+        // a clock stall with Dolby passed through: decoded and reopened, once per stall, unless a seek's own watch has it
+        // (posted: stop() calls the listeners at once, and they come back here through refresh)
+        if (kind == 1 && !wTried && now - wSince >= 3000 && !passthroughOff && !decodeFailed && MainActivity.resumed && !(seekWd.afterSeek() && seekWd.monitor)) {
+            wTried = true; int load = loadId; ui.post(() -> passthroughReopen(p, pos, load));
+        }
+        // decoded since a switch: kept for this TV once the same film has played 5 s from a new decoded sound output
+        if (keepMs >= 0 && keepPcm && !audioOff && loadId == keepLoad && audioIn != null && hasDecoder(audioIn) && s == Player.STATE_READY && !outPassthrough
+            && wPos >= 0 && pos > wPos && pos - wPos < 1000 && (keepMs += pos - wPos) > 5000) {
+            keepMs = -1;
+            ctx.getSharedPreferences("player", Context.MODE_PRIVATE).edit().putString(PASSTHROUGH_STOPS, android.os.Build.FINGERPRINT).apply();
+            xlog("the sound decoded here plays: kept for this TV");
         }
         if (!hasError) wPos = pos;
         if (kind == 0 || now - wSince < (kind == 1 ? 3000 : 5000) || (wLines > 0 && now - wLogAt < 10000) || wLines >= 12) return;
@@ -167,6 +182,110 @@ public final class SbPlayer {
         xlog((kind == 1 ? "clock stopped" : "buffering") + " for " + sec(now - wSince) + " s, " + sec(now - loadAt) + " s after the load: " + where(p)
             + " ahead=" + sec(sAhead) + " frames+" + (f - wFrames) + " bytes+" + kb(b - wBytes) + (wLines == 0 ? " " + mem() : ""));
         wFrames = f; wBytes = b; wLogAt = now; wLines++;
+    }
+
+    // ---- #373: Dolby sound passed to the TV as it is (passthrough) that stops the clock ----
+    // A MediaTek TV sending Dolby to its own speakers plays a film's first sound output, then about one buffer (2 s) of each
+    // new one (a seek, a reopen, a resume) and no more: READY, playing, the position still, and a reopen froze the same way.
+    // The same TV played and seeked with the sound decoded here (its 3.3.3 log). So the first time the clock stops with Dolby
+    // passthrough, Dolby is decoded here (SbVideo.Sound) where this device has a decoder for the format; once that has played
+    // 5 s it is kept for this system build. If decoding fails, the sound goes back to passthrough for good in this run.
+    static volatile boolean passthroughOff, testFrozenSound;   // (read on the playback thread)
+    static boolean outPassthrough;   // the last sound output made was passthrough (set as each is made: a late release can't undo it)
+    static boolean decodeFailed;     // decoding here failed in this run: no more switching
+    static long keepMs = -1;         // since a switch: ms played decoded (-1: no switch waiting to be kept)
+    static int keepLoad; static boolean keepPcm;   // the load that switched; a PCM output was made after the switch
+    static Format audioIn;           // the sound's input format now (kept here: the player drops its own when a renderer stops)
+    static final String PASSTHROUGH_STOPS = "passthroughStops";  // (the build it happened on, in the "player" preferences)
+    static final java.util.Map<String, Boolean> decoders = new java.util.concurrent.ConcurrentHashMap<>();
+    // this Dolby format can be decoded here: by the app's own FFmpeg decoder (every device; a MediaTek TV keeps its Dolby
+    // decoder inside its sound system, out of the apps' reach: #373's 3.3.8 log), or a decoder of the device's that takes
+    // its channels and rate. Dev builds' frozen-sound test: any format
+    static boolean hasDecoder(Format f) {
+        if (!testFrozenSound && (f.sampleMimeType == null || !dolby(f.sampleMimeType))) return false;
+        return decodable(f);
+    }
+    // any compressed sound a decoder here takes (Stereo sound decodes them all)
+    static boolean decodable(Format f) {
+        String m = f.sampleMimeType;
+        if (m == null || MimeTypes.AUDIO_RAW.equals(m)) return false;
+        return ffmpegDecodes(m) || deviceDecodes(f);
+    }
+    static boolean dolby(String m) { return MimeTypes.AUDIO_AC3.equals(m) || MimeTypes.AUDIO_E_AC3.equals(m) || MimeTypes.AUDIO_E_AC3_JOC.equals(m); }
+    static boolean ffmpegDecodes(String m) {
+        try { return androidx.media3.decoder.ffmpeg.FfmpegLibrary.isAvailable() && androidx.media3.decoder.ffmpeg.FfmpegLibrary.supportsFormat(m); }
+        catch (Throwable t) { return false; }   // (its library failed to load)
+    }
+    static boolean deviceDecodes(Format f) {
+        String k = f.sampleMimeType + "/" + f.channelCount + "/" + f.sampleRate;
+        Boolean v = decoders.get(k);
+        if (v == null) {
+            try {
+                v = false;
+                for (androidx.media3.exoplayer.mediacodec.MediaCodecInfo i : MediaCodecUtil.getDecoderInfosSoftMatch(MediaCodecSelector.DEFAULT, f, false, false))
+                    if (i.isFormatSupported(f)) { v = true; break; }
+                decoders.put(k, v);
+            } catch (MediaCodecUtil.DecoderQueryException e) { return false; }   // (not kept: asked again next time)
+        }
+        return v;
+    }
+    // for the log, with each film (the logs roll): the device's own Dolby decoders and the app's FFmpeg one
+    static void logDecoders() {
+        StringBuilder s = new StringBuilder("Dolby decoders: device");
+        for (String m : new String[] { MimeTypes.AUDIO_AC3, MimeTypes.AUDIO_E_AC3, MimeTypes.AUDIO_E_AC3_JOC }) {
+            s.append(' ').append(m.substring(6)).append('=');
+            try {
+                List<androidx.media3.exoplayer.mediacodec.MediaCodecInfo> l = MediaCodecUtil.getDecoderInfos(m, false, false);
+                if (l.isEmpty()) s.append("none");
+                for (int i = 0; i < l.size(); i++) s.append(i > 0 ? "," : "").append(l.get(i).name);
+            } catch (MediaCodecUtil.DecoderQueryException e) { s.append("?"); }
+        }
+        String v = null;
+        try { if (androidx.media3.decoder.ffmpeg.FfmpegLibrary.isAvailable()) v = androidx.media3.decoder.ffmpeg.FfmpegLibrary.getVersion(); } catch (Throwable t) { /* not loaded */ }
+        s.append("; FFmpeg ").append(v != null ? v + " ac3=" + ffmpegDecodes(MimeTypes.AUDIO_AC3) + " eac3=" + ffmpegDecodes(MimeTypes.AUDIO_E_AC3) : "not available");
+        xlog(s.toString());
+    }
+    static boolean decodeHere(Format f) { return stereo ? decodable(f) : passthroughOff && hasDecoder(f); }
+    // the clock stopped: with Dolby going out as passthrough and a decoder here for it, it is decoded from now on. True when
+    // that switch is made now: the caller reopens the item at reopenAt, which makes the sound output again
+    static boolean dropPassthrough(ExoPlayer p, String who, long reopenAt) {
+        Format a = p.getAudioFormat();
+        if (a == null) a = audioIn;   // (the player's own can be gone a moment)
+        String no = passthroughOff ? "the sound is already decoded here" : decodeFailed ? "decoding here failed before"
+            : !(outPassthrough || testFrozenSound) ? "the sound goes out decoded (pcm)" : a == null ? "no sound format"
+            : !hasDecoder(a) ? "no decoder here for " + a.sampleMimeType : null;
+        if (no != null) {   // (once per stall: the log says why nothing was switched)
+            xlog(who + ": the clock stopped; not switched: " + no);
+            return false;
+        }
+        passthroughOff = true; keepMs = 0; keepLoad = loadId; keepPcm = false;
+        seekWd.hardSeeks = false;   // (they were for this freeze: decoded, a plain seek plays)
+        xlog(who + ": the clock stopped with the sound (" + a.sampleMimeType + " " + a.channelCount + " ch) passed to the TV as it is: it is decoded here now; reopening at " + sec(reopenAt));
+        return true;
+    }
+    // a clock stall outside a seek's own watch (a start, a resume, a seek's late freeze): reopened where it stopped, decoded
+    static void passthroughReopen(ExoPlayer p, long at, int load) {
+        if (p != player || load != loadId || hasError || !MainActivity.resumed || !p.getPlayWhenReady() || p.getPlaybackState() != Player.STATE_READY
+            || p.getCurrentPosition() != at || (seekWd.afterSeek() && seekWd.monitor)) { wTried = false; return; }   // (tried again when it can be)
+        if (!dropPassthrough(p, "clock", at)) return;
+        seekWd.end();
+        seeking = true;
+        p.stop(); p.seekTo(at); p.prepare();
+        refresh();
+    }
+    // the sound decoded here failed: back to passthrough (and nothing kept), the film reopened where it was. True when done
+    static boolean decodeFailedHere(ExoPlayer p, PlaybackException e) {
+        // the compressed format the renderer failed on decides (a decoder that fails to start comes before the input format is
+        // reported); without one (none, or the PCM the sink was given), the last input format
+        Format rf = e instanceof androidx.media3.exoplayer.ExoPlaybackException ? ((androidx.media3.exoplayer.ExoPlaybackException) e).rendererFormat : null;
+        Format f = rf != null && rf.sampleMimeType != null && !MimeTypes.AUDIO_RAW.equals(rf.sampleMimeType) ? rf : audioIn;
+        if (stereo || !passthroughOff || decodeFailed || f == null || !hasDecoder(f)) return false;   // (Stereo sound: nothing to go back to)
+        passthroughOff = false; decodeFailed = true; keepMs = -1;
+        ctx.getSharedPreferences("player", Context.MODE_PRIVATE).edit().remove(PASSTHROUGH_STOPS).apply();
+        long pos = p.getCurrentPosition();
+        xlog("decoding the sound here failed (" + e.getErrorCodeName() + "): passed to the TV as it is again, reopening at " + sec(pos));
+        p.seekTo(pos); p.prepare(); refresh();
+        return true;
     }
     // the error the C side reads as a unit: the flag, the text and the state
     static void fail(String m) {
@@ -222,8 +341,7 @@ public final class SbPlayer {
         DefaultHttpDataSource.Factory http = new DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(true).setConnectTimeoutMs(15000).setReadTimeoutMs(HTTP_READ_TIMEOUT_MS)
             .setUserAgent("StremioOrigin (Android; native)").setTransferListener(COUNT_BYTES);
-        DefaultRenderersFactory rf = new SbVideo.Renderers(ctx).setEnableDecoderFallback(true)
-            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER);
+        DefaultRenderersFactory rf = new SbVideo.Renderers(ctx).setEnableDecoderFallback(true);   // (it adds the FFmpeg audio renderer)
         ExoPlayer.Builder b = new ExoPlayer.Builder(ctx, rf).setMediaSourceFactory(new DefaultMediaSourceFactory(new DefaultDataSource.Factory(ctx, http)));
         if (!preview) { DefaultLoadControl lc = filmLoadControl(); if (lc != null) b.setLoadControl(lc); }
         // a preview buffers 10 s at most, not the default 50 s: it downloaded several MB at full speed the moment a card
@@ -234,8 +352,15 @@ public final class SbPlayer {
         // left out: it is a trailer behind a card, and taking the focus would silence the user's music at every card
         if (!preview) b.setAudioAttributes(AudioAttributes.DEFAULT, true).setHandleAudioBecomingNoisy(true);
         playerPreview = preview;
+        if (!preview) {
+            boolean dev = BuildConfig.DEV_HOOKS;
+            testFrozenSound = dev && "1".equals(MainActivity.env.get("SB_TEST_FROZEN_SOUND"));
+            if (!decodeFailed && (android.os.Build.FINGERPRINT.equals(ctx.getSharedPreferences("player", Context.MODE_PRIVATE).getString(PASSTHROUGH_STOPS, null))
+                || dev && "1".equals(MainActivity.env.get("SB_DECODE_DOLBY")))) passthroughOff = true;
+        }
         ExoPlayer p = b.build();
-        if (!preview) xlog("Media3 " + MediaLibraryInfo.VERSION);
+        if (!preview) { xlog("Media3 " + MediaLibraryInfo.VERSION + (passthroughOff ? "; Dolby sound is decoded here: passed to this TV as it is, it stopped the clock (#373)" : "")
+            + (stereo ? "; Stereo sound: every sound a decoder here takes is decoded here, more than 2 channels mixed down to 2" : "")); logDecoders(); }
         p.setVideoSurfaceView(surface);
         p.addListener(new Player.Listener() {
             @Override public void onPlaybackStateChanged(int s) {
@@ -258,9 +383,11 @@ public final class SbPlayer {
                 // the sound alone can't be played (a codec this device lacks): the picture goes on without it, as the TV's own
                 // player does; the app sees "audio unsupported" and offers what it can (another track, another stream)
                 String all = String.valueOf(e.getMessage()) + " " + (e.getCause() != null ? e.getCause().toString() : "");
+                boolean soundErr = all.contains("AudioRenderer") || e.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED || e.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED;
+                if (soundErr && player != null && decodeFailedHere(player, e)) return;
                 if (!audioOff && player != null && (all.contains("AudioRenderer") || e.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED || e.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED)) {
                     Log.w(TAG, "player: the sound can't be played here (" + e.getErrorCodeName() + "): the picture goes on without it");
-                    audioOff = true; long pos = player.getCurrentPosition();
+                    audioOff = true; keepMs = -1; long pos = player.getCurrentPosition();   // (no sound: nothing to keep)
                     player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true).build());
                     player.seekTo(pos); player.prepare(); player.play(); refresh(); return; }
                 if (retrySeek(e)) return;
@@ -276,9 +403,12 @@ public final class SbPlayer {
             @Override public void onDroppedVideoFrames(@NonNull AnalyticsListener.EventTime t, int dropped, long elapsedMs) { if (dropped > 0 && watched()) xlog("dropped " + dropped + " video frames in " + elapsedMs + " ms"); }
             // the sound's way out: decoded here (pcm) or handed to the TV as it is (passthrough), and when it starves
             @Override public void onAudioInputFormatChanged(@NonNull AnalyticsListener.EventTime t, @NonNull Format f, @Nullable DecoderReuseEvaluation r) {
+                audioIn = f;
                 xlog("audio in " + f.sampleMimeType + " " + f.channelCount + " ch " + f.sampleRate + " Hz" + (f.bitrate > 0 ? " " + f.bitrate / 1000 + " kbps" : "")); }
             @Override public void onAudioDecoderInitialized(@NonNull AnalyticsListener.EventTime t, @NonNull String name, long at, long initMs) { xlog("audio decoder " + name); }
             @Override public void onAudioTrackInitialized(@NonNull AnalyticsListener.EventTime t, @NonNull AudioSink.AudioTrackConfig c) {
+                outPassthrough = !Util.isEncodingLinearPcm(c.encoding);
+                if (keepMs >= 0 && !outPassthrough) keepPcm = true;
                 xlog("audio out " + (Util.isEncodingLinearPcm(c.encoding) ? "pcm" : "passthrough") + " encoding " + c.encoding + " " + c.sampleRate + " Hz buffer " + c.bufferSize + " B"
                     + (c.tunneling ? " tunneled" : "") + (c.offload ? " offload" : "")); }
             @Override public void onAudioUnderrun(@NonNull AnalyticsListener.EventTime t, int size, long sizeMs, long sinceFeedMs) { if (watched()) xlog("audio underrun (" + sinceFeedMs + " ms since fed)"); }
@@ -329,6 +459,17 @@ public final class SbPlayer {
         if (on) a.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); else a.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
 
+    // ---- Settings > Audio > Stereo sound (#490; off by default) ----
+    // For a box or TV that plays nothing above 2.0: no sound is passed to the TV as it is (every format a decoder here takes,
+    // the device's or the app's FFmpeg one, is decoded here: decodeHere), and decoded sound of more than two channels is
+    // mixed down to two before the AudioTrack (SbVideo.Stereo, on both sinks). Set by the C side at each load; the sinks
+    // read it as each sound output is made, so a change applies from the next film
+    static volatile boolean stereo;
+    public static void setStereo(boolean on) {
+        if (on != stereo) xlog("Stereo sound " + (on ? "on" : "off"));
+        stereo = on;
+    }
+
     // ---- the TV's refresh rate following the film (Settings > Playback, off by default; TVs only) ----
     // Media3 asks the system for the film's rate only where the switch is seamless, which on most boxes means never: a 24 fps
     // film on a 60 Hz output judders. With the setting on, the window asks for the display mode of the same resolution whose
@@ -370,6 +511,7 @@ public final class SbPlayer {
         ui.post(() -> {
             loadId = id; startRejected = false;
             stallEnd("ended by a new load"); wPos = -1; loadAt = SystemClock.uptimeMillis();   // (a stall or a transfer of the last load is not this one's)
+            audioIn = null; keepMs = -1;   // (a switch not yet kept is kept only by the film that made it)
             loadBytes = new java.util.concurrent.atomic.AtomicLong(); wBytes = 0; wFrames = frames.get();
             String lu0 = url.toLowerCase(Locale.ROOT);
             boolean preview = lu0.contains("imdb-video.") || lu0.contains("media-imdb.com");
@@ -450,10 +592,26 @@ public final class SbPlayer {
         if (d == C.TIME_UNSET || at >= d) { Log.w(TAG, "player: start place " + at + " ms is past the end: from the start"); startRejected = true; player.seekTo(0); }
     }
 
+    // the track groups in the file's order: Media3 lists them by renderer, so a sound the app's FFmpeg decoder plays (a second
+    // audio renderer) would come after the others, and the app matches its tracks to the file's own list by position
+    // (kept until Media3's own lists change: refresh() asks every 50 ms; main thread only)
+    static Tracks groupsOf; static TrackGroupArray groupsSrc; static List<Tracks.Group> groupsSorted;
+    @SuppressWarnings("deprecation")
+    static List<Tracks.Group> groups(Tracks t) {
+        if (player == null) return t.getGroups();
+        TrackGroupArray src = player.getCurrentTrackGroups();
+        if (t == groupsOf && src == groupsSrc) return groupsSorted;
+        List<Tracks.Group> l = new ArrayList<>(t.getGroups());
+        java.util.Collections.sort(l, (x, y) -> Integer.compare(groupAt(src, x), groupAt(src, y)));   // (stable)
+        groupsOf = t; groupsSrc = src; groupsSorted = l;
+        return l;
+    }
+    static int groupAt(TrackGroupArray src, Tracks.Group g) { int i = src.indexOf(g.getMediaTrackGroup()); return i < 0 ? Integer.MAX_VALUE : i; }
+
     static void select(int type, List<int[]> map, int idx) {
         if (player == null || idx < 0 || idx >= map.size()) return;
         int[] gt = map.get(idx); Tracks t = player.getCurrentTracks(); int gi = 0;
-        for (Tracks.Group g : t.getGroups()) { if (g.getType() != type) continue;
+        for (Tracks.Group g : groups(t)) { if (g.getType() != type) continue;
             if (gi++ == gt[0]) { player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
                     .setTrackTypeDisabled(type, false).setOverrideForType(new TrackSelectionOverride(g.getMediaTrackGroup(), gt[1])).build()); return; } }
     }
@@ -476,7 +634,7 @@ public final class SbPlayer {
             long d = player.getDuration(); dur = d == C.TIME_UNSET || d <= 0 ? 0 : d / 1000.0;
             buf = player.getBufferedPosition() / 1000.0;
             int ai = 0; boolean anyAudio = false, audioOn = false, audioOk = true;
-            for (Tracks.Group g : player.getCurrentTracks().getGroups()) {
+            for (Tracks.Group g : groups(player.getCurrentTracks())) {
                 if (g.getType() != C.TRACK_TYPE_AUDIO) continue;
                 for (int i = 0; i < g.length; i++) { anyAudio = true;
                     if (g.isTrackSelected(i)) { audioCur = ai; audioOn = true; audioOk = g.isTrackSupported(i); } ai++; } }
@@ -505,7 +663,7 @@ public final class SbPlayer {
     static void tracksChanged(Tracks t) {
         StringBuilder a = new StringBuilder(), x = new StringBuilder(); audioMap.clear(); textMap.clear();
         int ga = 0, gx = 0; String h = "";
-        for (Tracks.Group g : t.getGroups()) {
+        for (Tracks.Group g : groups(t)) {
             TrackGroup mg = g.getMediaTrackGroup();
             if (g.getType() == C.TRACK_TYPE_VIDEO) {
                 for (int i = 0; i < g.length; i++) if (g.isTrackSelected(i)) { Format f = g.getTrackFormat(i);

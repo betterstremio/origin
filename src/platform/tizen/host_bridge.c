@@ -294,6 +294,8 @@ static const struct { const char *name; SDL_Keycode key; } KEYS[] = {
   { "XF86AudioStop", SDLK_AUDIOSTOP }, { "MediaStop", SDLK_AUDIOSTOP }, { "Stop", SDLK_AUDIOSTOP },
   { "XF86AudioRewind", SDLK_AUDIOREWIND }, { "MediaRewind", SDLK_AUDIOREWIND }, { "Rewind", SDLK_AUDIOREWIND },
   { "XF86AudioForward", SDLK_AUDIOFASTFORWARD }, { "MediaFastForward", SDLK_AUDIOFASTFORWARD }, { "FastForward", SDLK_AUDIOFASTFORWARD },
+  { "XF86AudioNext", SDLK_AUDIONEXT }, { "MediaTrackNext", SDLK_AUDIONEXT }, { "XF86NextChapter", SDLK_AUDIONEXT },
+  { "XF86AudioPrev", SDLK_AUDIOPREV }, { "MediaTrackPrevious", SDLK_AUDIOPREV }, { "XF86PreviousChapter", SDLK_AUDIOPREV },
   { "XF86RaiseChannel", SDLK_PAGEUP }, { "ChannelUp", SDLK_PAGEUP }, { "XF86LowerChannel", SDLK_PAGEDOWN }, { "ChannelDown", SDLK_PAGEDOWN },
   { "XF86Red", SDLK_F1 }, { "Red", SDLK_F1 }, { "XF86Green", SDLK_F2 }, { "Green", SDLK_F2 },
   { "XF86Yellow", SDLK_F3 }, { "Yellow", SDLK_F3 }, { "XF86Blue", SDLK_F4 }, { "Blue", SDLK_F4 },

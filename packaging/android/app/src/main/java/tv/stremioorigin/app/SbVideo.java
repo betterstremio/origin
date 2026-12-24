@@ -17,19 +17,27 @@ import androidx.media3.common.ColorInfo;
 import androidx.media3.common.Format;
 import androidx.media3.common.MimeTypes;
 import androidx.media3.common.Tracks;
+import androidx.media3.common.audio.AudioProcessor;
+import androidx.media3.common.audio.BaseAudioProcessor;
 import androidx.media3.common.util.Util;
 import androidx.media3.exoplayer.DecoderCounters;
 import androidx.media3.exoplayer.DecoderReuseEvaluation;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.Renderer;
+import androidx.media3.decoder.ffmpeg.FfmpegAudioRenderer;
 import androidx.media3.exoplayer.analytics.AnalyticsListener;
+import androidx.media3.exoplayer.audio.AudioRendererEventListener;
+import androidx.media3.exoplayer.audio.AudioSink;
+import androidx.media3.exoplayer.audio.DefaultAudioSink;
+import androidx.media3.exoplayer.audio.ForwardingAudioSink;
 import androidx.media3.exoplayer.mediacodec.MediaCodecInfo;
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector;
 import androidx.media3.exoplayer.mediacodec.MediaCodecUtil;
 import androidx.media3.exoplayer.video.MediaCodecVideoRenderer;
 import androidx.media3.exoplayer.video.VideoRendererEventListener;
 
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -55,6 +63,99 @@ final class SbVideo {
                 if (out.get(i).getClass() == MediaCodecVideoRenderer.class)
                     out.set(i, new Video(c, getCodecAdapterFactory(), sel, joinMs, fallback, h, l, MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY));
         }
+        boolean floatOut, trackParams;   // (as Media3 made the first sink: the FFmpeg renderer's is made the same way)
+        // (as Media3's own, with the stereo mix: SbVideo.Stereo)
+        @Nullable @Override protected AudioSink buildAudioSink(@NonNull Context c, boolean floatOut, boolean trackParams) {
+            this.floatOut = floatOut; this.trackParams = trackParams;
+            return new Sound(new DefaultAudioSink.Builder(c).setEnableFloatOutput(floatOut).setEnableAudioTrackPlaybackParams(trackParams)
+                .setAudioProcessors(new AudioProcessor[] { new Stereo() }).build());
+        }
+        // the app's FFmpeg audio decoder (AC-3, E-AC-3, DTS, TrueHD...) after the device's own renderer, for a sound no decoder
+        // of the device's takes (#373: a MediaTek TV whose Dolby decoder apps can't use). With a sink of its own: a renderer
+        // takes over its sink's listener, and on a shared one the device renderer would miss the sink's position jumps
+        // (androidx/media#2258). Media3's own extension loading stays off (no reflection for R8 to keep). That sink is made
+        // without a Context: it only ever gets PCM, so it needs no watch on the TV's sound formats, and with a Context it
+        // registers one at its first format question that only its release() takes back, which 1.5.0's FFmpeg renderer
+        // never calls (a receiver left behind by every player)
+        @SuppressWarnings("deprecation")
+        @Override protected void buildAudioRenderers(@NonNull Context c, int mode, @NonNull MediaCodecSelector sel, boolean fallback, @NonNull AudioSink sink,
+                                                     @NonNull Handler h, @NonNull AudioRendererEventListener l, @NonNull ArrayList<Renderer> out) {
+            super.buildAudioRenderers(c, EXTENSION_RENDERER_MODE_OFF, sel, fallback, sink, h, l, out);
+            out.add(new FfmpegAudioRenderer(h, l, new Sound(new DefaultAudioSink.Builder().setEnableFloatOutput(floatOut)
+                .setEnableAudioTrackPlaybackParams(trackParams).setAudioProcessors(new AudioProcessor[] { new Stereo() }).build())));
+        }
+    }
+
+    /* #373: once SbPlayer.passthroughOff is set, a format this device has a decoder for is answered as one the sink can't take
+       as it is, so Media3 decodes it here instead of passing it to the TV (in 1.5.0 that choice is made only through
+       supportsFormat; getFormatSupport is asked about PCM float). A format with no decoder here still passes through.
+       Stereo sound (#490) answers so for every compressed format a decoder here takes, not only Dolby. */
+    static final class Sound extends ForwardingAudioSink {
+        long firstUs = C.TIME_UNSET;   // the frozen-sound test: the first sound since the sink was flushed
+        Sound(AudioSink s) { super(s); }
+        @Override public boolean supportsFormat(@NonNull Format f) { return !SbPlayer.decodeHere(f) && super.supportsFormat(f); }
+        @Override public int getFormatSupport(@NonNull Format f) { return SbPlayer.decodeHere(f) ? SINK_FORMAT_UNSUPPORTED : super.getFormatSupport(f); }
+        // dev builds with SB_TEST_FROZEN_SOUND: acts like that TV until the switch. After 2 s of sound the sink takes no more,
+        // so its clock stops where the sound written ends: READY, playing, the position still
+        @Override public boolean handleBuffer(@NonNull ByteBuffer b, long us, int n) throws InitializationException, WriteException {
+            if (SbPlayer.testFrozenSound && !SbPlayer.passthroughOff) {
+                if (firstUs == C.TIME_UNSET) firstUs = us;
+                else if (us - firstUs > 2_000_000) return false;
+            }
+            return super.handleBuffer(b, us, n);
+        }
+        @Override public void flush() { firstUs = C.TIME_UNSET; super.flush(); }
+        @Override public void reset() { firstUs = C.TIME_UNSET; super.reset(); }
+    }
+
+    /* #490: Stereo sound (SbPlayer.stereo) mixes decoded sound of more than two channels down to two, for a box that plays
+       nothing above 2.0. Media3 1.5.0's ChannelMixingMatrix has a default for 1 <-> 2 channels only, so the mix is ITU-R
+       BS.775's: the centre and each surround at -3 dB on its side, the LFE left out. Not scaled down: a mix whose parts
+       add up to 1 on each side can't clip, but plays some 8 dB quieter than a film's own stereo. As on Windows (video_win.c),
+       the plain mix goes through a peak limiter instead: loud scenes are held at -0.5 dBFS (the gain drops at once on a
+       peak and comes back over about 50 ms), the rest keeps its full level. Asked as each sound output is made; inactive
+       with the setting off, at 2 channels or fewer, or for PCM that isn't 16-bit (the sink hands its processors 16-bit:
+       the app leaves Media3's float output off, which would skip them) */
+    static final class Stereo extends BaseAudioProcessor {
+        static final float H = 0.7071f, LIMIT = 0.944f * 32767f;
+        // the input's channels in Android's order (FL FR FC LFE BL BR SL SR; 7 is 6.1, its back centre last): to L, to R
+        static final float[][] MIX = new float[9][];
+        static {
+            MIX[3] = new float[] { 1, 0, 0, 1, H, H };
+            MIX[4] = new float[] { 1, 0, 0, 1, H, 0, 0, H };                                  // quad: FL FR BL BR
+            MIX[5] = new float[] { 1, 0, 0, 1, H, H, H, 0, 0, H };                            // 5.0
+            MIX[6] = new float[] { 1, 0, 0, 1, H, H, 0, 0, H, 0, 0, H };                      // 5.1
+            MIX[7] = new float[] { 1, 0, 0, 1, H, H, 0, 0, H, 0, 0, H, H / 2, H / 2 };        // 6.1
+            MIX[8] = new float[] { 1, 0, 0, 1, H, H, 0, 0, H, 0, 0, H, H, 0, 0, H };          // 7.1
+        }
+        float gain = 1, release;   // the limiter's gain, and its step back towards 1 per frame
+        @NonNull @Override protected AudioFormat onConfigure(@NonNull AudioFormat in) {
+            int n = in.channelCount;
+            if (!SbPlayer.stereo || n <= 2 || n >= MIX.length || in.encoding != C.ENCODING_PCM_16BIT) return AudioFormat.NOT_SET;
+            SbPlayer.xlog("stereo mix: " + n + " ch -> 2 ch, " + in.sampleRate + " Hz, peaks limited");
+            return new AudioFormat(in.sampleRate, 2, C.ENCODING_PCM_16BIT);
+        }
+        // (the format in use: a new one is only configured, not yet in use, while the last drains)
+        @Override public void queueInput(@NonNull ByteBuffer b) {
+            int n = inputAudioFormat.channelCount, frames = b.remaining() / inputAudioFormat.bytesPerFrame;
+            float[] m = MIX[n];
+            ByteBuffer out = replaceOutputBuffer(frames * outputAudioFormat.bytesPerFrame);
+            for (int f = 0; f < frames; f++) {
+                float l = 0, r = 0;
+                for (int c = 0; c < n; c++) { float v = b.getShort(); l += v * m[2 * c]; r += v * m[2 * c + 1]; }
+                float peak = Math.max(Math.abs(l), Math.abs(r));
+                gain += (1 - gain) * release;
+                if (peak * gain > LIMIT) gain = LIMIT / peak;
+                out.putShort((short) Math.round(l * gain));
+                out.putShort((short) Math.round(r * gain));
+            }
+            out.flip();
+        }
+        @Override protected void onFlush() {
+            gain = 1;
+            release = outputAudioFormat.sampleRate > 0 ? (float) (1 - Math.exp(-1.0 / (0.05 * outputAudioFormat.sampleRate))) : 0;
+        }
+        @Override protected void onReset() { gain = 1; }
     }
 
     static final class Video extends MediaCodecVideoRenderer {
