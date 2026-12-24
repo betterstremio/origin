@@ -12,6 +12,7 @@
 #       then published, and the website's webOS listing, update files and download links pushed, all in this run
 #       (tools/ci/site-feed.sh). "Stop at a draft" keeps it a draft instead, to publish by hand (publish.yml then
 #       pushes the website's files).
+#   "Try the signing" on: a dry run whose Windows files SignPath signs with its test certificate (docs/code-signing-policy.md).
 # tools/release.sh build/publish on a PC still works as before.
 name: Release
 
@@ -45,6 +46,10 @@ on:
         default: false
       draft:
         description: "Stop at a draft (publish it by hand)"
+        type: boolean
+        default: false
+      sign_test:
+        description: "Try the signing: a dry run whose Windows files get SignPath's test certificate (enter the version on main)"
         type: boolean
         default: false
       mac_runner:
@@ -99,10 +104,16 @@ jobs:
           ONLY: ${{ inputs.only }}
           NO_MAC: ${{ inputs.no_mac }}
           NO_APPLE: ${{ inputs.no_apple }}
+          SIGN_TEST: ${{ inputs.sign_test }}
         run: |
           stop() { echo "::error::$*"; exit 1; }
           base=$(git rev-parse HEAD)
           suffix=-dry-run
+          if [ "$SIGN_TEST" = true ]; then
+            [ "$RELEASE" != true ] || stop "sign_test is a dry run: files signed with the test certificate are never released"
+            [ "$AUTOMATIC" != true ] || stop "sign_test needs the version on main entered: SignPath signs only what was built from main's own commit"
+            [ "$ONLY" = all ] || [ "$ONLY" = windows ] || stop "sign_test signs the Windows files (only: windows)"
+          fi
           if [ "$RELEASE" = true ]; then
             suffix=
             [ "$BASELINE" != "$base" ] || stop "main has no new commits since the previous release"
@@ -186,12 +197,18 @@ jobs:
     environment: release
     runs-on: ubuntu-24.04
     timeout-minutes: 120
+    permissions:
+      actions: read   # (SignPath reads this run and takes the files to sign from it)
+      contents: read
+    outputs:
+      uninstaller: ${{ steps.signed.outputs.uninstaller }}
     env:
       V: ${{ needs.check.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ needs.check.outputs.base }}
+          persist-credentials: false
       - if: inputs.version == ''
         uses: ./.github/actions/release-source
         with:
@@ -208,7 +225,9 @@ jobs:
       # The libraries as tools/windows/build-deps.sh leaves them, and the sources it downloaded (it checks every source's
       # SHA-256 again on each run). The key holds the script (every version, checksum and build flag in it), the runner image
       # and the compiler's version, so a change to any of them builds the libraries again from the pinned sources.
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      # Not for a signed build: SignPath's rules want nothing in it from an earlier run.
+      - if: ${{ !inputs.sign_test }}
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
             ~/wbuild/deps
@@ -219,7 +238,64 @@ jobs:
       - name: P2P engine
         run: bash tools/build-engine.sh windows
       - name: Setup and portable zip
+        env:
+          TO_SIGN: ${{ inputs.sign_test && format('{0}/to-sign', runner.temp) || '' }}
         run: BUILD_ROOT="$RUNNER_TEMP/obuild" bash tools/release.sh build "$V" --only windows
+      # The signing, in this job so that a release keeps its one approval on GitHub: SignPath signs Origin.exe and the
+      # uninstaller, the setup and the zip are made again around them, then it signs the setup. It takes the files from
+      # this run's artifacts (their names must not end in the version: the draft job collects those that do). Its token
+      # can only submit requests and goes to the two request steps alone, but what runs in this job is trusted with it,
+      # as it is with the app's keys.
+      - if: inputs.sign_test
+        id: app
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: windows-${{ needs.check.outputs.version }}-app-to-sign-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/to-sign/
+          if-no-files-found: error
+      - if: inputs.sign_test
+        name: SignPath signs Origin.exe and the uninstaller
+        uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3.3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: 3747b4e1-77a6-486f-a962-99f6b2a06edc
+          project-slug: origin
+          signing-policy-slug: test-signing
+          artifact-configuration-slug: windows-app
+          github-artifact-id: ${{ steps.app.outputs.artifact-id }}
+          parameters: |
+            version: "${{ needs.check.outputs.version }}"
+          output-artifact-directory: ${{ runner.temp }}/signed-app
+      - if: inputs.sign_test
+        id: signed
+        name: Setup and portable zip again, around the signed files
+        run: |
+          BUILD_ROOT="$RUNNER_TEMP/obuild" OUT="$PWD/dist/$V" TO_SIGN="$RUNNER_TEMP/to-sign" bash packaging/windows/pack.sh --repack "$RUNNER_TEMP/signed-app"
+          hash=$(sha256sum "$RUNNER_TEMP/signed-app/Uninstall.exe")
+          echo "uninstaller=${hash%% *}" >> "$GITHUB_OUTPUT"
+      - if: inputs.sign_test
+        id: setup
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: windows-${{ needs.check.outputs.version }}-setup-to-sign-${{ github.run_attempt }}
+          path: dist/${{ needs.check.outputs.version }}/*_windows_setup.exe
+          if-no-files-found: error
+      - if: inputs.sign_test
+        name: SignPath signs the setup
+        uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3.3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: 3747b4e1-77a6-486f-a962-99f6b2a06edc
+          project-slug: origin
+          signing-policy-slug: test-signing
+          artifact-configuration-slug: windows-setup
+          github-artifact-id: ${{ steps.setup.outputs.artifact-id }}
+          parameters: |
+            version: "${{ needs.check.outputs.version }}"
+          output-artifact-directory: ${{ runner.temp }}/signed-setup
+      - if: inputs.sign_test
+        name: The signed setup, with its checksum
+        run: bash tools/release.sh seal-windows "$V" "$RUNNER_TEMP/signed-setup/io.github.betterstremio.origin_${V}_windows_setup.exe"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: windows-${{ needs.check.outputs.version }}${{ needs.check.outputs.suffix }}
@@ -482,6 +558,11 @@ jobs:
           (cd "dist/$V" && bash ../../tools/windows/test/avscan.sh "${f[@]}")
           # "<sha256>  <name>;..." from inside the folder (Git for Windows' sha256sum writes binary files as *name)
           echo "hashes=$(cd "dist/$V" && sha256sum "${f[@]}" | sed 's/ \*/  /' | tr '\n' ';')" >> "$GITHUB_OUTPUT"
+      - if: inputs.sign_test
+        name: Signatures of the setup, what it installs, and the portable zip
+        shell: pwsh
+        run: |   # (the thumbprint of "Test certificate 2026" in SignPath)
+          ./tools/windows/test/signed.ps1 -Dist "dist/$env:V" -Version $env:V -Thumbprint 18E155222817CAD0BF0749EA50B9D2560BAF1CB7 -Uninstaller '${{ needs.windows.outputs.uninstaller }}'
 
   draft:
     needs: [check, webos, android, windows, tizen, macos, ios, tvos, scan]
