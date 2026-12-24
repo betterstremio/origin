@@ -232,6 +232,7 @@ void best_choose_cancel(unsigned tok);
 /* a stream that failed to play: left out of the next choices (until the app restarts), by its address and by its file
    (filename and size, when the addon gives them: the same file may come back under a new address) */
 void best_skip(const Stream *s);
+void best_skip_clear(void); /* every failed stream may be chosen again */
 
 void best_tick(void); /* once a frame: hands back worker results, runs the waits */
 #endif

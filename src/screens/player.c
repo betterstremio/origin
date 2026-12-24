@@ -7542,8 +7542,8 @@ static void on_best_done(const Stream *s, const BestRate *r, void *ud) {
       close_player(1, 0);
       return;
     }
-    if (kids_active()) { /* (there is no list to pick from) */
-      fail(T("No playable source for this title"));
+    if (kids_active() || live_channel()) { /* (there is no list to pick from) */
+      fail(T(kids_active() ? "No playable source for this title" : "Could not play"));
       return;
     }
     fail(FORM_SAYS(T("No stream suits this TV. Pick one from the list"),
@@ -7780,6 +7780,8 @@ static void choose_prepared(const char *vid, int fromStart) {
 void player_choose_best(const char *type, const char *id, const char *vid) {
   if (!kids_playable(type, id, vid))
     return;
+  if (sb_live_play(type, id, vid))
+    best_skip_clear(); /* a channel picked again is tried again: it was off the air, and often has one source */
   open_title(type, id);
   choose_prepared(vid, 0);
 }

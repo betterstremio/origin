@@ -465,6 +465,8 @@ int main(void) {
     snprintf(e.url, sizeof e.url, "https://plain.test/y.mkv");
     assert(was_skipped(&d) && !was_skipped(&e));
     assert(!first_usable_and_fresh(&b) && first_usable_and_fresh(&c));
+    best_skip_clear(); /* (a channel picked again) */
+    assert(first_usable_and_fresh(&a) && first_usable_and_fresh(&d));
   }
   puts("early autoplay flow passed");
 }

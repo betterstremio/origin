@@ -179,8 +179,11 @@ static int plays_itself(const Item *it) {
   if (!strcmp(it->type, "tv"))
     return 1;
   const cJSON *v, *m = sb_is_channel(it) ? sb_meta_cached(it->type, it->id) : NULL;
-  if (!m || js_str(js_obj(m, "behaviorHints"), "defaultVideoId", NULL))
+  if (!m)
     return 0;
+  const char *dv = js_str(js_obj(m, "behaviorHints"), "defaultVideoId", NULL);
+  if (dv)
+    return sb_live_play(it->type, it->id, dv);
   cJSON_ArrayForEach(v, js_arr(m, "videos")) {
     const char *id = js_str(v, "id", "");
     if (*id && strcmp(id, it->id))

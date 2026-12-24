@@ -4994,8 +4994,8 @@ void board_refresh_current(void) {
    card that changed says so itself) */
 void board_refresh_quiet(void) {
   Board *b = cur();
-  if (!b)
-    return;
+  if (!b || (live_list(b) && b->built && b->libVer == lib_version()))
+    return; /* (back from a channel to the list it was picked from: a long category keeps its pages and its place) */
   b->built = 1;
   b->libVer = lib_version();
   load_catalog_rows(b, b->kind == 1, b->n > 0);
