@@ -402,7 +402,7 @@ static const OrdC ORDC[6] = { { "lang", "Audio language", "Language" },
 #define ORD_DEFAULT "res,lang,quality,size,direct,addon"
 #define BEST_FIRST_DS "Plays the first stream your addons return, in the order of your addons"
 #define ADDONS_FIRST_DS "The addon on top goes first"
-#define ADDONS_LATER_DS "To use this order first, move Addon priority to the top in Advanced ranking"
+#define ADDONS_LATER_DS "Counts first when it is on top in Advanced ranking"
 #define ORD_LANGFIRST "lang,res,quality,size,direct,addon"
 static const Opt ASPECT[] = { { "fit", "Original" }, { "fill", "Fill the screen" }, { "zoom", "Zoom" } };
 /* the subtitles' size, smallest first; the values are core/subsize.h's ids (0..6 the first sizes, 7.. 10 % steps) */
@@ -1950,6 +1950,8 @@ static const char *cur_val(const Setting *o) {
   }
   if (!strcmp(o->k, "__bestLang"))
     return rank_by_lang() ? "true" : "false";
+  if (!strcmp(o->k, "autoAddonOrder"))
+    return ""; /* (its words are val_text's, made again with prioGen; the stored list is long to compare every frame) */
   if (!strcmp(o->k, "autoBest"))
     return best_switch_on() ? "true" : "false"; /* (what Play uses: unset or "" is the platform's default) */
   if (!strcmp(o->k, "posterShine") && motion_reduced())

@@ -5,7 +5,7 @@
  "Bitrate / size": "معدل البت / الحجم",
  "Addon priority": "أولوية الإضافات",
  "The addon on top goes first": "الإضافة في الأعلى لها الأولوية",
- "To use this order first, move Addon priority to the top in Advanced ranking": "لاستخدام هذا الترتيب أولًا، انقل «أولوية الإضافات» إلى الأعلى في «ترتيب متقدم»",
+ "Counts first when it is on top in Advanced ranking": "تُحتسب أولًا عندما تكون في أعلى «ترتيب متقدم»",
  "Language": "اللغة",
  "Quality": "الجودة",
  "Size": "الحجم",

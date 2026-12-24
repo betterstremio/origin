@@ -5,7 +5,7 @@
  "Bitrate / size": "Bitrate / boyut",
  "Addon priority": "Eklenti önceliği",
  "The addon on top goes first": "En üstteki eklenti önce gelir",
- "To use this order first, move Addon priority to the top in Advanced ranking": "Önce bu sıranın kullanılması için “Gelişmiş sıralama” içinde “Eklenti önceliği”ni en üste taşı",
+ "Counts first when it is on top in Advanced ranking": "“Gelişmiş sıralama” içinde en üstteyken önce sayılır",
  "Language": "Dil",
  "Quality": "Kalite",
  "Size": "Boyut",

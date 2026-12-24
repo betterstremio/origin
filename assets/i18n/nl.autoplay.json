@@ -5,7 +5,7 @@
  "Bitrate / size": "Bitrate / grootte",
  "Addon priority": "Prioriteit van addons",
  "The addon on top goes first": "De bovenste addon gaat voor",
- "To use this order first, move Addon priority to the top in Advanced ranking": "Zet ‘Prioriteit van addons’ bovenaan in ‘Geavanceerde rangschikking’ om eerst deze volgorde te gebruiken",
+ "Counts first when it is on top in Advanced ranking": "Telt als eerste als deze bovenaan staat in ‘Geavanceerde rangschikking’",
  "Language": "Taal",
  "Quality": "Kwaliteit",
  "Size": "Grootte",

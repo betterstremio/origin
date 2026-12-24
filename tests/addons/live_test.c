@@ -138,7 +138,9 @@ static void addon_priority(void) {
   snprintf(again, sizeof again, "%.*s,1234,%s,zz", (int)strcspn(prio, ","), prio, prio);
   store_set("autoAddonOrder", again); /* one named twice, one not installed, rubbish at the end */
   prio_is("CBAD", "c1 b1 a1 a2 d1 ");
-  assert(sb_addon_prio(l, 2) == 2 && sb_addon_prio_keys((unsigned long long[2]){ 0 }, 2) == 2);
+  unsigned long long all[ADDONS_MAX], two[2];
+  assert(sb_addon_prio(l, 2) == 2 && sb_addon_prio_keys(all, ADDONS_MAX) == 5 && sb_addon_prio_keys(two, 2) == 2);
+  assert(two[0] == all[0] && two[1] == all[1]);
   sb_addon_prio_set(NULL, 0);
   prio_is("ABCD", "a1 b1 a2 c1 d1 ");
   cJSON_Delete(addons);

@@ -3909,7 +3909,7 @@ static unsigned long long prio_id(const cJSON *ad) {
   const char *id = js_str(js_obj(ad, "manifest"), "id", "");
   return str_hash(*id ? id : js_str(ad, "transportUrl", ""));
 }
-static int prio_sorted(const cJSON **out, unsigned long long *id, int max) {
+static int prio_sorted(const cJSON **out, unsigned long long *id) { /* (each ADDONS_MAX long) */
   unsigned long long want[ADDONS_MAX];
   int rank[ADDONS_MAX], nw = 0, n = 0;
   const cJSON *ad;
@@ -3921,7 +3921,7 @@ static int prio_sorted(const cJSON **out, unsigned long long *id, int max) {
     nw++;
   }
   cJSON_ArrayForEach(ad, sb_addons()) {
-    if (n >= max || n >= ADDONS_MAX)
+    if (n >= ADDONS_MAX)
       break;
     if (!addon_declares(ad, "stream"))
       continue;
@@ -3943,7 +3943,7 @@ static int prio_sorted(const cJSON **out, unsigned long long *id, int max) {
 int sb_addon_prio(StreamAddon *out, int max) {
   const cJSON *ad[ADDONS_MAX];
   unsigned long long id[ADDONS_MAX];
-  int all = prio_sorted(ad, id, ADDONS_MAX), n = 0;
+  int all = prio_sorted(ad, id), n = 0;
   for (int i = 0; i < all && n < max; i++) {
     int k = 0;
     while (k < n && out[k].key != id[i])
@@ -3967,7 +3967,10 @@ void sb_addon_prio_set(const StreamAddon *l, int n) {
 }
 int sb_addon_prio_keys(unsigned long long *keys, int max) {
   const cJSON *ad[ADDONS_MAX];
-  int n = prio_sorted(ad, keys, max);
+  unsigned long long id[ADDONS_MAX];
+  int n = prio_sorted(ad, id);
+  if (n > max)
+    n = max;
   for (int i = 0; i < n; i++)
     keys[i] = sb_addon_instance_key(ad[i]);
   return n;

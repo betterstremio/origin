@@ -5,7 +5,7 @@
  "Bitrate / size": "Битрейт / размер",
  "Addon priority": "Приоритет аддонов",
  "The addon on top goes first": "Верхний аддон идёт первым",
- "To use this order first, move Addon priority to the top in Advanced ranking": "Чтобы сначала учитывался этот порядок, поднимите «Приоритет аддонов» наверх в разделе «Расширенный порядок»",
+ "Counts first when it is on top in Advanced ranking": "Учитывается первым, если стоит наверху в разделе «Расширенный порядок»",
  "Language": "Язык",
  "Quality": "Качество",
  "Size": "Размер",

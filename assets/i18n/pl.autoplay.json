@@ -5,7 +5,7 @@
  "Bitrate / size": "Bitrate / rozmiar",
  "Addon priority": "Priorytet dodatków",
  "The addon on top goes first": "Dodatek na górze ma pierwszeństwo",
- "To use this order first, move Addon priority to the top in Advanced ranking": "Aby najpierw używać tej kolejności, przenieś „Priorytet dodatków” na górę w „Zaawansowana kolejność”",
+ "Counts first when it is on top in Advanced ranking": "Liczy się najpierw, gdy jest na górze w „Zaawansowana kolejność”",
  "Language": "Język",
  "Quality": "Jakość",
  "Size": "Rozmiar",
