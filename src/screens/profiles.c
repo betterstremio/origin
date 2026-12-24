@@ -689,7 +689,17 @@ static void kids_submit(int index, const char *pin, NvDoneCb done, void *ud) {
     int limit = atoi(store_get("kidsAgeSetup", "7")), live = !strcmp(store_get("kidsLiveSetup", "false"), "true");
     result = limit >= 0 && limit <= 17 ? device_kids_start(index, limit, live, pin) : 0;
   }
-  done(result == 1, result < 0 ? "Could not save Kids mode. Try again" : NULL, ud);
+  if (result == -2 || (result == 0 && device_kids_exit_wait() > 0)) {
+    char m[96];
+    int s = device_kids_exit_wait(), min = (s + 59) / 60;
+    if (s < 60)
+      snprintf(m, sizeof m, "Too many wrong PINs. Try again in %d s", s < 1 ? 1 : s);
+    else
+      snprintf(m, sizeof m, "Too many wrong PINs. Try again in %d min", min);
+    done(0, m, ud);
+    return;
+  }
+  done(result == 1, result == -1 ? "Could not save Kids mode. Try again" : NULL, ud);
 }
 void kids_request(void) {
   int index = prof_current(), leaving = kids_active();

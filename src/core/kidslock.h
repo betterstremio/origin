@@ -15,6 +15,8 @@ int device_kids_pin_ok(const char *pin); /* the parent's PIN (false when there i
    changed */
 int device_kids_start(int index, int age, int live, const char *pin);
 /* Leave Kids mode with the parent's PIN. 1: the lock is gone and saved. 0: wrong PIN, or no lock. -1: it could not be
-   saved, and the lock stays */
+   saved, and the lock stays. -2: too many wrong PINs, the PIN was not tried (device_kids_exit_wait: seconds left).
+   After 5 wrong PINs in a row each one adds a wait, 30 s doubling up to 32 min, which a restart does not reset */
 int device_kids_exit(const char *pin);
+int device_kids_exit_wait(void);
 #endif

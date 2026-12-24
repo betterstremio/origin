@@ -93,6 +93,36 @@ int main(int argc, char **argv) {
       sp_select(SP_MAIN);
       CHECK(sp_current() == id && device_kids_exit("1235") == 0, "still protected after restart");
       CHECK(device_kids_exit("1234") == 1, "persist parent exit");
+    } else if (!strcmp(argv[2], "guess")) {
+      /* the parent PIN cannot be tried without end: after 5 misses in a row, a wait, and the right PIN waits too */
+      int id = sp_add("Child", "Parent");
+      sp_select(id);
+      sp_pin_set(id, "1234");
+      CHECK(device_kids_start(id, 7, 0, "1234") == 1, "guess: lock");
+      int free = 1;
+      for (int i = 0; i < 4; i++)
+        free &= device_kids_exit("0000") == 0 && device_kids_exit_wait() == 0;
+      CHECK(free, "four misses: no wait yet");
+      CHECK(device_kids_exit("0000") == 0 && device_kids_exit_wait() > 0 && device_kids_exit_wait() <= 30,
+            "the fifth miss: a wait of 30 s");
+      CHECK(device_kids_exit("1234") == -2 && device_kids_active(), "the right PIN is not tried while waiting");
+    } else if (!strcmp(argv[2], "guess-restart")) {
+      CHECK(device_kids_active() && device_kids_exit_wait() > 0, "the wait survives a restart");
+      CHECK(device_kids_exit("1234") == -2 && device_kids_active(), "still waiting after a restart");
+      cJSON *l = cJSON_Duplicate(store_node("deviceKidsLock"), 1);
+      cJSON_ReplaceItemInObject(l, "waitUntil", cJSON_CreateNumber(1)); /* (the wait is over) */
+      store_set_node("deviceKidsLock", l);
+      CHECK(device_kids_exit_wait() == 0, "the wait ends");
+      CHECK(device_kids_exit("0000") == 0 && device_kids_exit_wait() > 30, "the next miss waits longer (60 s)");
+      cJSON *l2 = cJSON_Duplicate(store_node("deviceKidsLock"), 1);
+      cJSON_ReplaceItemInObject(l2, "waitUntil", cJSON_CreateNumber(1));
+      store_set_node("deviceKidsLock", l2);
+      CHECK(device_kids_exit("1234") == -2, "the copy in memory holds the wait when the saved one is lost");
+    } else if (!strcmp(argv[2], "guess-end")) {
+      cJSON *l = cJSON_Duplicate(store_node("deviceKidsLock"), 1);
+      cJSON_ReplaceItemInObject(l, "waitUntil", cJSON_CreateNumber(1));
+      store_set_node("deviceKidsLock", l);
+      CHECK(device_kids_exit("1234") == 1 && !device_kids_active(), "the right PIN after the wait exits");
     } else if (!strcmp(argv[2], "failed")) {
       /* a write that fails leaves the mode as it was, in both directions, and the next try goes through */
       if (geteuid() == 0) {

@@ -18,6 +18,10 @@ done
 for phase in lock unlock verify; do
   ASAN_OPTIONS=detect_leaks=0 "$O/stprof" "$O/restart" "$phase" || rc=1
 done
+mkdir -p "$O/guess"
+for phase in guess guess-restart guess-end; do
+  ASAN_OPTIONS=detect_leaks=0 "$O/stprof" "$O/guess" "$phase" || rc=1
+done
 mkdir -p "$O/failed"
 ASAN_OPTIONS=detect_leaks=0 "$O/stprof" "$O/failed" failed || rc=1
 chmod -R u+rwx "$O" 2>/dev/null

@@ -6,6 +6,7 @@
 #include "core/json.h"
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 
 #define LOCK_KEY "deviceKidsLock"
 
@@ -58,8 +59,55 @@ int device_kids_start(int index, int age, int live, const char *pin) {
   }
   return store_commit_node(LOCK_KEY, l) ? 1 : -1;
 }
+/* wrong parent PINs: after 5 in a row, a wait that doubles with each further miss (30 s up to 32 min), kept in the lock
+   so that turning the TV off and on does not reset it, and in memory in case the disk cannot be written */
+#define KIDS_FREE_MISSES 5
+#define KIDS_WAIT_MAX (30L << 6)
+static int memMisses;
+static long memWaitUntil;
+static long wait_left(void) {
+  long now = (long)time(NULL), until = (long)js_num(lock(), "waitUntil", 0);
+  if (memWaitUntil > until)
+    until = memWaitUntil;
+  long left = until - now;
+  return left <= 0 ? 0 : left > KIDS_WAIT_MAX ? KIDS_WAIT_MAX : left; /* (a clock set back cannot stretch it) */
+}
+int device_kids_exit_wait(void) {
+  return device_kids_active() ? (int)wait_left() : 0;
+}
+static void count_miss(void) {
+  int misses = (int)js_num(lock(), "misses", 0);
+  if (memMisses > misses)
+    misses = memMisses;
+  memMisses = ++misses;
+  long until = 0;
+  if (misses >= KIDS_FREE_MISSES) {
+    int k = misses - KIDS_FREE_MISSES;
+    until = (long)time(NULL) + (30L << (k < 6 ? k : 6));
+    memWaitUntil = until;
+  }
+  cJSON *l = cJSON_Duplicate(lock(), 1);
+  if (!l)
+    return;
+  cJSON_DeleteItemFromObjectCaseSensitive(l, "misses");
+  cJSON_DeleteItemFromObjectCaseSensitive(l, "waitUntil");
+  cJSON_AddNumberToObject(l, "misses", misses);
+  if (until)
+    cJSON_AddNumberToObject(l, "waitUntil", (double)until);
+  store_commit_node(LOCK_KEY, l); /* (not saved: the copy in memory still holds the wait until the app closes) */
+}
 int device_kids_exit(const char *pin) {
-  if (!device_kids_pin_ok(pin))
+  if (!device_kids_active())
     return 0;
-  return store_commit_node(LOCK_KEY, NULL) ? 1 : -1;
+  if (wait_left() > 0)
+    return -2;
+  if (!device_kids_pin_ok(pin)) {
+    count_miss();
+    return 0;
+  }
+  if (!store_commit_node(LOCK_KEY, NULL))
+    return -1;
+  memMisses = 0;
+  memWaitUntil = 0;
+  return 1;
 }
