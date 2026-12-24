@@ -207,6 +207,8 @@ int plat_menu_poll(void);
 /* the last scroll came from a trackpad or a Magic Mouse (fine steps), not a wheel's notches. While a film is open the
    glide that runs on after the fingers lift is dropped (mac_ui.m), so it does not keep changing the volume */
 int plat_wheel_fine(void);
+/* nothing of the window can be seen: covered by other windows, on another Space, the display asleep */
+int plat_window_occluded(SDL_Window *w);
 #endif
 #if SB_WINDOWED
 void plat_fullscreen_toggle(void); /* a desktop window: fullscreen (borderless, the monitor's own mode) and back */

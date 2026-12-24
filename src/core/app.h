@@ -252,6 +252,7 @@ int app_ptr_hovers(void (*focus)(int, int),
 /* ---- toast / notices ---- */
 void notice_card(float x, float y, float w, float h);
 void toast(const char *msg, int ms, const char *key);
+int app_toast_on(void); /* a notice is up, or still coming or going */
 void exit_ask(void);
 #if SB_REMOTE_PAD && SB_NO_SELF_QUIT
 int app_back_leaves(void); /* tvOS: Back now would leave the app (remote_tvos.m gives the press to the system) */

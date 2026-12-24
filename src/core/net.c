@@ -1605,6 +1605,10 @@ cJSON *net_json(const unsigned char *body) {
 /* a frame's share for answers: past it the rest wait, in order, for the next frame (at start or on coming back many
    land at once, and a catalogue's answer is built into its row here) */
 #define PUMP_MS 6
+static unsigned delivered;
+unsigned net_delivered(void) {
+  return delivered;
+}
 void net_pump(void) {
   Uint32 t0 = SDL_GetTicks();
   pthread_mutex_lock(&mu);
@@ -1644,6 +1648,7 @@ void net_pump(void) {
     free(r->method);
     free(r->body);
     req_release(r);
+    delivered++;
     pthread_mutex_lock(&mu);
     npending--;
     if (SDL_GetTicks() - t0 >= PUMP_MS)
