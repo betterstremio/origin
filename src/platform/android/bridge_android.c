@@ -252,7 +252,7 @@ float plat_text_scale(void) {
   return call_ret_int(&mFont, 0, 0, 100) / 100.0f;
 }
 int plat_screen_reader(void) {
-  return call_ret_int(mSr, 0, 0, 0);
+  return call_ret_int(&mSr, 0, 0, 0);
 }
 void plat_announce(const char *utf8) {
   JNIEnv *e = env();
