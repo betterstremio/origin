@@ -85,6 +85,7 @@ public class MainActivity extends SDLActivity {
         ViewGroup parent = (ViewGroup) mLayout.getParent(); if (parent != null) parent.removeView(mLayout);
         box = new Box(this);
         SbPlayer.attach(this, box);            // the video frame and the subtitle view, under SDL's layout
+        SbSession.init();
         box.addView(mLayout, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(box);
         SbEdit.install(this);                  // SDL's hidden text field, told each field's kind (uiKeyboardKind)
@@ -351,6 +352,7 @@ public class MainActivity extends SDLActivity {
        the next launch would run main() again over the last run's C globals ("quitting" still set: the app closed on its
        first frame, issue #1). So the process ends here, and every launch starts a fresh one. */
     @Override protected void onDestroy() {
+        SbSession.release();
         SbPlayer.release();
         super.onDestroy();
         Log.i(TAG, "activity gone: ending the process");
