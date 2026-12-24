@@ -1,6 +1,11 @@
 {
-  "version": "3.3.13",
+  "version": "3.3.14",
   "items": [
+    {
+      "icon": "g_bolt",
+      "title": "Your addons, your order",
+      "text": "Settings > Autoplay > Addon priority sets which addon goes first. Put it on top in Advanced ranking to use it."
+    },
     {
       "icon": "wn_cast",
       "title": "Your own Live TV",
@@ -15,11 +20,6 @@
       "icon": "wn_subs",
       "title": "Subtitles that keep up",
       "text": "Subtitles stored in the video recover by themselves when loading stalls. Settings > Subtitles has more fonts."
-    },
-    {
-      "icon": "wn_new",
-      "title": "Easier to read",
-      "text": "Settings > Appearance has a larger Text size, and Screen fit for TVs that cut off the edges."
     }
   ],
   "support": {
