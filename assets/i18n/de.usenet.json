@@ -1,0 +1,20 @@
+{
+ "Getting the NZB file…": "NZB-Datei wird geladen…",
+ "Connecting to the Usenet server…": "Verbindung zum Usenet-Server…",
+ "Checking the release…": "Release wird geprüft…",
+ "Add your Usenet provider under Settings > Keys to play NZB sources": "Füge unter Einstellungen > Schlüssel deinen Usenet-Anbieter hinzu, um NZB-Quellen abzuspielen",
+ "Couldn’t get the NZB file": "NZB-Datei konnte nicht geladen werden",
+ "The Usenet server refused the sign-in": "Der Usenet-Server hat die Anmeldung abgelehnt",
+ "Couldn’t reach the Usenet server": "Usenet-Server nicht erreichbar",
+ "Parts of this release are missing from the Usenet server": "Teile dieses Releases fehlen auf dem Usenet-Server",
+ "This release is compressed or password-protected, so it can’t be streamed": "Dieses Release ist komprimiert oder passwortgeschützt und kann nicht gestreamt werden",
+ "No video file in this release": "Keine Videodatei in diesem Release",
+ "Usenet provider": "Usenet-Anbieter",
+ "None. NZB sources from addons play through it. OK to add one": "Keiner. NZB-Quellen aus Addons laufen darüber. OK, um einen hinzuzufügen",
+ "{host}. OK to change it": "{host}. OK zum Ändern",
+ "Remove the Usenet provider": "Usenet-Anbieter entfernen",
+ "NZB sources then play only through an addon’s own server": "NZB-Quellen laufen dann nur über den eigenen Server eines Addons",
+ "Enter it as nntps://user:password@server:563/8": "Gib ihn so ein: nntps://benutzer:passwort@server:563/8",
+ "Could not save the Usenet provider": "Usenet-Anbieter konnte nicht gespeichert werden",
+ "The Usenet provider is gone": "Der Usenet-Anbieter ist entfernt"
+}

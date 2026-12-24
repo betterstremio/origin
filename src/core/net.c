@@ -47,7 +47,7 @@ static CURLMcode (*f_multi_setopt)(CURLM *, CURLMoption, ...);
 static CURLMcode (*f_multi_add_handle)(CURLM *, CURL *);
 static CURLMcode (*f_multi_remove_handle)(CURLM *, CURL *);
 static CURLMcode (*f_multi_perform)(CURLM *, int *);
-static CURLcode (*f_easy_send)(CURL *, const void *, size_t, size_t *); /* optional: net_ws_* */
+static CURLcode (*f_easy_send)(CURL *, const void *, size_t, size_t *); /* optional: net_ws_*, net_sock_* */
 static CURLcode (*f_easy_recv)(CURL *, void *, size_t, size_t *);
 static CURLMcode (*f_multi_wait)(CURLM *, struct curl_waitfd *, unsigned int, int, int *);
 static CURLMsg *(*f_multi_info_read)(CURLM *, int *);
@@ -2505,4 +2505,125 @@ void net_ws_close(NetWs *w) {
     return;
   f_easy_cleanup(w->c);
   free(w);
+}
+
+/* ---- a raw connection (Usenet's NNTP): libcurl connects, with TLS when asked, then only carries bytes ---- */
+struct NetSock {
+  CURL *c;
+  curl_socket_t fd;
+};
+static int sock_wait(curl_socket_t fd, int out, int ms) { /* 1 ready, 0 timed out or failed */
+#ifdef _WIN32
+  fd_set set;
+  FD_ZERO(&set);
+  FD_SET(fd, &set);
+  struct timeval tv = { ms / 1000, (ms % 1000) * 1000 };
+  return select((int)fd + 1, out ? NULL : &set, out ? &set : NULL, NULL, &tv) > 0;
+#else
+  struct pollfd p = { fd, (short)(out ? POLLOUT : POLLIN), 0 };
+  int r;
+  do
+    r = poll(&p, 1, ms);
+  while (r < 0 && errno == EINTR);
+  return r > 0;
+#endif
+}
+NetSock *net_sock_open(const char *host, int port, int tls, int timeoutMs, char *why, size_t whyCap) {
+  snprintf(why, whyCap, "%s", "");
+  if (!__atomic_load_n(&curlReady, __ATOMIC_ACQUIRE) || !f_easy_send || !f_easy_recv) {
+    snprintf(why, whyCap, "%s", "this libcurl cannot carry other protocols");
+    return NULL;
+  }
+  if (!host[0] || strpbrk(host, "/@?#: \t\r\n") || port <= 0 || port > 65535) {
+    snprintf(why, whyCap, "%s", "not a server address");
+    return NULL;
+  }
+  CURL *c = f_easy_init();
+  if (!c) {
+    snprintf(why, whyCap, "%s", "no memory");
+    return NULL;
+  }
+  char url[320], eb[CURL_ERROR_SIZE];
+  snprintf(url, sizeof url, "%s://%s:%d/", tls ? "https" : "http", host, port);
+  eb[0] = 0;
+  http_only(c);
+  f_easy_setopt(c, CURLOPT_URL, url);
+  f_easy_setopt(c, CURLOPT_CONNECT_ONLY, 1L);
+  f_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
+  f_easy_setopt(c, CURLOPT_CONNECTTIMEOUT_MS, (long)timeoutMs);
+  f_easy_setopt(c, CURLOPT_TCP_KEEPALIVE, 1L);
+  f_easy_setopt(c, CURLOPT_ERRORBUFFER, eb);
+#if defined(__GNUC__) || defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+#endif
+  f_easy_setopt(c, CURLOPT_SSL_ENABLE_ALPN, 0L); /* (no HTTP is spoken: nothing to offer) */
+#if defined(__GNUC__) || defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
+  if (caPath[0])
+    f_easy_setopt(c, CURLOPT_CAINFO, caPath);
+  CURLcode rc = f_easy_perform(c);
+  f_easy_setopt(c, CURLOPT_ERRORBUFFER, (char *)NULL);
+  curl_socket_t fd = CURL_SOCKET_BAD;
+  if (rc == CURLE_OK && f_easy_getinfo(c, CURLINFO_ACTIVESOCKET, &fd) != CURLE_OK) {
+    long last = -1; /* (a TV's libcurl older than 7.45) */
+#if defined(__GNUC__) || defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+#endif
+    fd = f_easy_getinfo(c, CURLINFO_LASTSOCKET, &last) == CURLE_OK && last >= 0 ? (curl_socket_t)last : CURL_SOCKET_BAD;
+#if defined(__GNUC__) || defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
+  }
+  if (rc != CURLE_OK || fd == CURL_SOCKET_BAD) {
+    snprintf(why, whyCap, "%s (curl %d)", eb[0] ? eb : "no connection", (int)rc);
+    f_easy_cleanup(c);
+    return NULL;
+  }
+  NetSock *s = calloc(1, sizeof *s);
+  if (!s) {
+    f_easy_cleanup(c);
+    snprintf(why, whyCap, "%s", "no memory");
+    return NULL;
+  }
+  s->c = c;
+  s->fd = fd;
+  return s;
+}
+int net_sock_send(NetSock *s, const void *p, size_t n, int timeoutMs) {
+  const char *b = p;
+  unsigned long long until = ms_now() + (unsigned long long)timeoutMs;
+  while (n) {
+    size_t sent = 0;
+    CURLcode rc = f_easy_send(s->c, b, n, &sent);
+    if (rc == CURLE_OK) {
+      b += sent;
+      n -= sent;
+      continue;
+    }
+    unsigned long long now = ms_now();
+    if (rc != CURLE_AGAIN || now >= until || !sock_wait(s->fd, 1, (int)(until - now)))
+      return 0;
+  }
+  return 1;
+}
+long net_sock_recv(NetSock *s, void *p, size_t cap, int timeoutMs) {
+  unsigned long long until = ms_now() + (unsigned long long)timeoutMs;
+  for (;;) {
+    size_t got = 0;
+    CURLcode rc = f_easy_recv(s->c, p, cap, &got);
+    if (rc == CURLE_OK)
+      return (long)got;
+    unsigned long long now = ms_now();
+    if (rc != CURLE_AGAIN || now >= until || !sock_wait(s->fd, 0, (int)(until - now)))
+      return -1;
+  }
+}
+void net_sock_close(NetSock *s) {
+  if (!s)
+    return;
+  f_easy_cleanup(s->c);
+  free(s);
 }

@@ -1,0 +1,20 @@
+{
+ "Getting the NZB file…": "NZB-bestand ophalen…",
+ "Connecting to the Usenet server…": "Verbinden met de Usenet-server…",
+ "Checking the release…": "Release controleren…",
+ "Add your Usenet provider under Settings > Keys to play NZB sources": "Voeg je Usenet-provider toe onder Instellingen > Sleutels om NZB-bronnen af te spelen",
+ "Couldn’t get the NZB file": "Kon het NZB-bestand niet ophalen",
+ "The Usenet server refused the sign-in": "De Usenet-server weigerde de aanmelding",
+ "Couldn’t reach the Usenet server": "Kon de Usenet-server niet bereiken",
+ "Parts of this release are missing from the Usenet server": "Delen van deze release ontbreken op de Usenet-server",
+ "This release is compressed or password-protected, so it can’t be streamed": "Deze release is gecomprimeerd of met een wachtwoord beveiligd, dus hij kan niet gestreamd worden",
+ "No video file in this release": "Geen videobestand in deze release",
+ "Usenet provider": "Usenet-provider",
+ "None. NZB sources from addons play through it. OK to add one": "Geen. NZB-bronnen van addons spelen via deze af. OK om er een toe te voegen",
+ "{host}. OK to change it": "{host}. OK om te wijzigen",
+ "Remove the Usenet provider": "Usenet-provider verwijderen",
+ "NZB sources then play only through an addon’s own server": "NZB-bronnen spelen dan alleen nog via de eigen server van een addon",
+ "Enter it as nntps://user:password@server:563/8": "Voer hem zo in: nntps://gebruiker:wachtwoord@server:563/8",
+ "Could not save the Usenet provider": "Kon de Usenet-provider niet opslaan",
+ "The Usenet provider is gone": "De Usenet-provider is verwijderd"
+}

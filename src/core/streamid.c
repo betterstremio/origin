@@ -25,7 +25,7 @@ static size_t path_len(const char *u) {
   return strcspn(u, "?#");
 }
 int sb_stream_is_debrid_link(const Stream *s) {
-  return s->url[0] && !s->p2p && strncmp(s->url, "ytid:", 5);
+  return s->url[0] && !s->p2p && strncmp(s->url, "ytid:", 5) && strncmp(s->url, "nzb:", 4);
 }
 int sb_stream_same(const Stream *a, const Stream *b) {
   if (!sb_stream_is_debrid_link(a) || !sb_stream_is_debrid_link(b))

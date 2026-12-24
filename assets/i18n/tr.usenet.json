@@ -1,0 +1,20 @@
+{
+ "Getting the NZB file…": "NZB dosyası alınıyor…",
+ "Connecting to the Usenet server…": "Usenet sunucusuna bağlanılıyor…",
+ "Checking the release…": "Yayın denetleniyor…",
+ "Add your Usenet provider under Settings > Keys to play NZB sources": "NZB kaynaklarını oynatmak için Usenet sağlayıcınızı Ayarlar > Anahtarlar altında ekleyin",
+ "Couldn’t get the NZB file": "NZB dosyası alınamadı",
+ "The Usenet server refused the sign-in": "Usenet sunucusu girişi reddetti",
+ "Couldn’t reach the Usenet server": "Usenet sunucusuna ulaşılamadı",
+ "Parts of this release are missing from the Usenet server": "Bu yayının bazı parçaları Usenet sunucusunda eksik",
+ "This release is compressed or password-protected, so it can’t be streamed": "Bu yayın sıkıştırılmış veya parola korumalı, bu yüzden akış olarak oynatılamaz",
+ "No video file in this release": "Bu yayında video dosyası yok",
+ "Usenet provider": "Usenet sağlayıcısı",
+ "None. NZB sources from addons play through it. OK to add one": "Yok. Eklentilerden gelen NZB kaynakları onun üzerinden oynatılır. Eklemek için OK",
+ "{host}. OK to change it": "{host}. Değiştirmek için OK",
+ "Remove the Usenet provider": "Usenet sağlayıcısını kaldır",
+ "NZB sources then play only through an addon’s own server": "NZB kaynakları o zaman yalnızca bir eklentinin kendi sunucusu üzerinden oynatılır",
+ "Enter it as nntps://user:password@server:563/8": "Şu biçimde girin: nntps://kullanici:parola@sunucu:563/8",
+ "Could not save the Usenet provider": "Usenet sağlayıcısı kaydedilemedi",
+ "The Usenet provider is gone": "Usenet sağlayıcısı kaldırıldı"
+}

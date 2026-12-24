@@ -138,4 +138,14 @@ NetWs *net_ws_open(const char *url, int timeoutMs);
 int net_ws_send(NetWs *w, const void *buf, size_t n, int timeoutMs);
 int net_ws_recv(NetWs *w, void *buf, size_t cap, int timeoutMs);
 void net_ws_close(NetWs *w);
+
+/* A raw connection for a protocol other than HTTP (Usenet's NNTP, core/nntp.c): libcurl connects, with TLS when asked
+   (the app's certificates, the host name checked), then only carries bytes. Worker threads only: it blocks. why: the
+   reason when it fails. net_sock_recv: the bytes read (0: the server closed), -1 on an error or after timeoutMs with
+   nothing; net_sock_send: 1 when all of it went */
+typedef struct NetSock NetSock;
+NetSock *net_sock_open(const char *host, int port, int tls, int timeoutMs, char *why, size_t whyCap);
+int net_sock_send(NetSock *s, const void *p, size_t n, int timeoutMs);
+long net_sock_recv(NetSock *s, void *p, size_t cap, int timeoutMs);
+void net_sock_close(NetSock *s);
 #endif
