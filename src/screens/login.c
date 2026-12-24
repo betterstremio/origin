@@ -352,9 +352,9 @@ static char *edit_line(void) {
   tedit_sync(&L.te, f);
   return f;
 }
-#if SB_MAC_UI
-/* a keyboard types into the field the focus is on: no OK needed first (Command+V and a password manager's typing
-   need none either) */
+#if SB_TEXT_EDIT
+/* a keyboard types into the field the focus is on: no OK needed first (Command or Control+V and a password manager's
+   typing need none either) */
 static int field_start(void) {
   if (L.done || L.loadingProfiles || L.zone > 1 || L.osk.open)
     return 0;
@@ -367,7 +367,7 @@ static int field_start(void) {
 #endif
 static int ask_password(void);
 static int edit(int cmd) {
-#if SB_MAC_UI
+#if SB_TEXT_EDIT
   if (!field_start())
     return 0;
   char *f = edit_line();
@@ -413,7 +413,7 @@ static int key(int k) {
     return 1;
   }
   if (L.editing) {
-#if SB_MAC_UI
+#if SB_TEXT_EDIT
     if (k == K_BACK) { /* Escape: out of the field (the characters stay) */
       L.editing = 0;
       SDL_StopTextInput();
@@ -525,7 +525,7 @@ static int key(int k) {
   return 1;
 }
 static void text(const char *s) {
-#if SB_MAC_UI
+#if SB_TEXT_EDIT
   if (s[0] != '\b' && (unsigned char)s[0] >= ' ')
     field_start(); /* typing on a field starts it */
 #endif

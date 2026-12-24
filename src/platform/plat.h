@@ -178,10 +178,10 @@ void plat_gl_destroy(void *ctx);
    answered (*pw and *ph set), 0 when it did not (they stay as they were) */
 int plat_egl_surface_size(int *pw, int *ph);
 #endif
-#if SB_MAC_UI
-/* a key that edits a line of text rather than steering (the arrows with Shift, Option or Command, Home, End, Delete,
-   Command+A/C/X/V): the command for app_edit (ui/tedit.h), or 0 when it is not one. Asked on a key press first; when
-   no text line takes the command the key goes on as the remote's key */
+#if SB_TEXT_EDIT
+/* a key that edits a line of text rather than steering (the arrows with Shift, Option or Command on a Mac, Control on
+   Windows, Home, End, Delete, Command or Control +A/C/X/V): the command for app_edit (ui/tedit.h), or 0 when it is not
+   one. Asked on a key press first; when no text line takes the command the key goes on as the remote's key */
 int plat_edit_key(const SDL_KeyboardEvent *e);
 #endif
 #if SB_MAC_MENU

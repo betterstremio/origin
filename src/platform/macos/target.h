@@ -47,6 +47,7 @@
 #define SB_CAPS_FROM_ENV 1 /* what the display and decoders can do arrives in SB_TVCAPS (plat_pre_init sets it) */
 #define SB_P2P_DISK_ONLY 1 /* the P2P window in the data folder as segment files (no RAM-backed /tmp) */
 #define SB_MAC_UI 1 /* the player's controls in the Mac's own way (a glass panel, tooltips), not the TV's */
+#define SB_TEXT_EDIT 1 /* a keyboard edits a typed line: caret, selection, clipboard (plat_edit_key) */
 #define SB_KEYS_NEED_GAMEPAD 1 /* Search: the on-screen keys only while a gamepad is connected (a keyboard and pointer type here) */
 #define SB_REMOTE_GUIDE 0 /* the first-start tour leaves out the remote's keys, as on Windows */
 #define SB_BEST_ON_BY_DEFAULT 1 /* autoplay: no first-start guide here to switch it on, so on until switched off */
