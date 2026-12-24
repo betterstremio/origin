@@ -33,9 +33,9 @@ other User-Agents, and a stream request can carry headers that the addon supplie
 - **DNS fallback.** If a connection to `api.themoviedb.org`, `image.tmdb.org`, `api.trakt.tv`, or the Share logs
   service at `api.telegra.ph` fails, Origin may look up that host name over DNS-over-HTTPS, first at Cloudflare
   (`cloudflare-dns.com`), then at Google (`dns.google`). They see the host name and Origin's User-Agent.
-- **Android only:** choosing the best stream is on by default. The first time Origin checks that setting, it can
-  measure your connection in the background, even before you play anything (see "Play the best stream automatically"
-  below).
+- **Android, Windows and Mac:** Settings > Autoplay > Play automatically is on by default. The first time Origin
+  checks that setting, it can measure your connection in the background, even before you play anything (see "Play
+  automatically" below).
 - **Casting, on LG TVs and Android:** Origin answers phones on your local network that look for a screen to cast to.
   The answer includes the device's name, a cast id that stays the same, the platform, Origin's version, its port,
   whether a phone is paired, and the device's network (MAC) address when it has one. A paired phone receives the
@@ -76,7 +76,17 @@ other User-Agents, and a stream request can carry headers that the addon supplie
   switch decides only whether Origin skips; the lookup happens either way.
 - **P2P streams.** Like any BitTorrent app, Origin finds peers through trackers (the addon's own and a list of public
   ones), the DHT and other devices on your local network. Peers and trackers see your IP address and what is being
-  downloaded, and Origin uploads pieces to other peers while it plays.
+  downloaded, and Origin uploads pieces to other peers while it plays. If you set Settings > Keys > Streaming server,
+  Origin asks that Stremio server on your local network for the video instead, over plain HTTP. The request holds the
+  torrent's hash, the file's number and any trackers the addon gave.
+- **Watch Together** is off by default and needs a Nuvio account. Switching it on sends nothing by itself. When you
+  start or join a party, Origin uses your session to talk to Nuvio's account and real-time services until you leave.
+  Nuvio gets the party's code when you join, your profile's number, name and colour, and a random id Origin makes for
+  this device and keeps. Nuvio and the others in the party get your name, colour and member id in the party, the
+  title or episode (its ids, names and numbers), the shared position, speed and time of the last change, whether it
+  is paused or waiting, and your own state: browsing, loading, buffering, ready or behind, about how far behind, and
+  the id of the title open in your player, even when it is not the party's. Origin does not send your stream links,
+  your addons or your profile picture.
 - **Trakt**: only if you add your own Trakt client id. Origin then asks `api.trakt.tv` for ratings and reviews, and
   checks the id once when you save it from your phone. It does not sign in to a Trakt account.
 - **Live TV playlists**: only if you add your own M3U link or Xtream Codes login in Settings > Keys. Origin then asks
@@ -84,17 +94,19 @@ other User-Agents, and a stream request can carry headers that the addon supplie
   Live TV is on and nothing is playing, and when you choose "Refresh playlists now". For an Xtream login Origin builds
   the playlist link from the server, username and password you typed (`/get.php?username=...&password=...`). The
   server sees your IP address and Origin's User-Agent, and then every channel you play, which comes straight from the
-  address the playlist gives for it, as with any stream. The playlist goes nowhere else: not to the developer, not to
-  your Stremio or Nuvio account (channels you save to My List stay on this device), and Origin's own log lines never
-  name a playlist or a channel address. The link, the login and a copy of the playlist stay on your device (the link
+  address the playlist gives for it, as with any stream. A channel's logo is loaded from the address the playlist
+  names, which can be another server; it sees your IP address too. The playlist goes nowhere else: not to the developer,
+  not to your Stremio or Nuvio account (channels you save to My List stay on this device), and Origin's own log lines
+  never name a playlist or a channel address (a request that fails is logged with the server's name only). The link, the login and a copy of the playlist stay on your device (the link
   in `iptv-lists.json` in the data folder, the copy in the cache) and are deleted when you remove the playlist.
   Favorites, custom categories, visibility, numbers, order, the optional XMLTV address and a salted PIN verifier
   stay in the same local file. The PIN limits access within Origin. It does not encrypt the file or the cache.
   If you add an XMLTV address, Origin downloads that guide directly from its server, which sees your IP address
   and User-Agent. It retries failed requests after about 30 minutes and refreshes about every six hours while
   unlocked, or when you refresh playlists. Matching programme IDs to channels happens on this device.
-- **"Play the best stream automatically"**: switching it on measures your connection for about seven seconds, with up to
-  three downloads at a time from Cloudflare (`speed.cloudflare.com`); one that finishes early can be followed by another. Switching it off and on again measures again.
+- **"Play automatically"** (Settings > Autoplay): switching it on measures your connection for about seven seconds,
+  with up to three downloads at a time from Cloudflare (`speed.cloudflare.com`); one that finishes early can be
+  followed by another. Switching it off and on again measures again.
 - **Share logs**: only when you choose it. Origin removes sign-in details from the logs (and any crash report kept on
   the device), encrypts them so only the maintainers and contributors listed in `src/core/logkeys.inc` can read them (see
   [Sharing logs](sharing-logs.md)), uploads them to `api.telegra.ph` (or to `paste.rs`

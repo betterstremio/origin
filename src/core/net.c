@@ -275,10 +275,12 @@ static size_t on_data(char *p, size_t s, size_t n, void *ud) {
     return 0;
   size_t limit = r->maxBody ? r->maxBody : NET_BODY_MAX;
   if (r->len > limit || add > limit - r->len) {
-    if (!r->keepStart || r->len >= limit)
+    if (!r->keepStart)
       return 0;
-    add = limit - r->len; /* (the start that fits is kept, then the transfer stops: read_result keeps its status) */
-    r->cut = 1;
+    r->cut = 1; /* (the start that fits is kept, then the transfer stops: read_result keeps its status) */
+    if (r->len >= limit)
+      return 0; /* (it ended exactly on the limit before) */
+    add = limit - r->len;
   }
   size_t need = r->len + add + 1;
   if (need > r->cap) {
@@ -1620,6 +1622,10 @@ cJSON *net_json(const unsigned char *body) {
 /* a frame's share for answers: past it the rest wait, in order, for the next frame (at start or on coming back many
    land at once, and a catalogue's answer is built into its row here) */
 #define PUMP_MS 6
+static unsigned delivered;
+unsigned net_delivered(void) {
+  return delivered;
+}
 void net_pump(void) {
   Uint32 t0 = SDL_GetTicks();
   pthread_mutex_lock(&mu);
@@ -1659,6 +1665,7 @@ void net_pump(void) {
     free(r->method);
     free(r->body);
     req_release(r);
+    delivered++;
     pthread_mutex_lock(&mu);
     npending--;
     if (SDL_GetTicks() - t0 >= PUMP_MS)

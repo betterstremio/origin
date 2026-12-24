@@ -59,6 +59,7 @@ int iptv_item(const char *id, int group, int pos, Item *out);
 enum { IPTV_PIN_SET, IPTV_PIN_UNLOCK, IPTV_PIN_LOCK, IPTV_PIN_REMOVE };
 int iptv_pin(const char *id, int action, const char *pin);
 int iptv_allowed(const char *channelId);
+int iptv_hidden(const char *channelId); /* its playlist is there and locked: a saved channel is not listed */
 unsigned iptv_position_revision(void);
 int iptv_programme(const char *id, int group, int pos, int offset, char *out, size_t cap);
 int iptv_guide_set(const char *id, const char *url);

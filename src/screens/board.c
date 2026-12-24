@@ -1,3 +1,4 @@
+#include "core/a11y.h"
 #include "core/saved_collections.h"
 #include "core/iptv.h"
 #include "core/iptv_lists.h"
@@ -502,7 +503,7 @@ static Row *row_add(Board *b, const char *title, int wide, int label) {
 /* a catalog row from its definition: channels are 16:9 tiles, everything else keeps the shape the row was added with */
 static void row_set_def(Row *r, const CatalogDef *def) {
   r->def = *def;
-  if (!strcmp(def->type, "tv")) /* (the one place a catalog row learns it holds channels) */
+  if (sb_type_channel(def->type)) /* (the one place a catalog row learns it holds channels) */
     r->wide = 1;
   r->hasDef = 1;
 }
@@ -674,7 +675,7 @@ static void col_search(Board *b) {
     return;
   colSearched = 1;
   static CatalogDef x[8];
-  int n = sb_search_defs_type(colFolder->title, x, 8, NULL);
+  int n = sb_search_defs_type(colFolder->title, x, 8, 0);
   for (int i = 0; i < n; i++) {
     char ti[96];
     snprintf(ti, sizeof ti, "%s Â· %s", colFolder->title,
@@ -766,11 +767,15 @@ static void pinned_rows(Board *b) {
     col_disc_rows(b);
 }
 /* Discover's head, under its spotlight: the collections, the pinned first */
+static int favourite(const cJSON *item) {
+  return sb_type_channel(js_str(item, "type", "")) && !js_bool(item, "removed", 0) && !js_bool(item, "temp", 0) &&
+         !iptv_hidden(js_str(item, "_id", ""));
+}
 static void live_favourites(Board *b) {
   const cJSON *item, *library = lib_all();
   int n = 0;
   cJSON_ArrayForEach(item, library)
-    if (!strcmp(js_str(item, "type", ""), "tv") && !js_bool(item, "removed", 0) && !js_bool(item, "temp", 0))
+    if (favourite(item))
       n++;
   if (!n)
     return;
@@ -784,8 +789,8 @@ static void live_favourites(Board *b) {
   }
   int j = 0;
   cJSON_ArrayForEach(item, library)
-    if (!strcmp(js_str(item, "type", ""), "tv") && !js_bool(item, "removed", 0) && !js_bool(item, "temp", 0))
-      sb_fill_item(&items[j++], item, "tv");
+    if (favourite(item))
+      sb_fill_item(&items[j++], item, js_str(item, "type", ""));
   r->items = (ItemList){ .items = items, .n = j, .total = j };
   r->hidden = 0;
   r->asked = 1;
@@ -4400,7 +4405,8 @@ static void row_draw(Board *b, Row *r, int ri, float y, int near, float rowA) {
   }
   if (L.slot && near)
     row_ahead(r, (int)cw, (int)ch);
-  if (active && r->col < r->items.n) {
+  if (active && r->col >= 0 && r->col < r->items.n) {
+    a11y_focus(r->items.items[r->col].name); /* (the screen reader) */
     float x = 48 + lay_x(&L, r->col, step) + rk0 + (rem && r->col >= b->remIdx ? step * (1 - rk) : 0);
     if (rtl)
       x = SB_W - x - cw;
@@ -4469,6 +4475,8 @@ static void row_draw(Board *b, Row *r, int ri, float y, int near, float rowA) {
         if (on != pass)
           continue;
         const ColFolder *f = &r->tiles[i];
+        if (on)
+          a11y_focus(f->title);
         float x = 48 + i * step - off;
         if (rtl)
           x = SB_W - x - cw;
@@ -4503,6 +4511,8 @@ static void row_draw(Board *b, Row *r, int ri, float y, int near, float rowA) {
       if (ca < 1)
         gfx_opacity_push(ca);
       lift_begin(lk, on, 0, x, cy, cw, ch, CARD_R);
+      if (on)
+        a11y_focus(T("See All"));
       gfx_rrect(x, cy, cw, ch, CARD_R, WHITE_A(on ? 40 : 18));
       text_draw(T("See All"), x + cw / 2, cy + (ch - lh) / 2, 31, 600, WHITE_A(on ? 255 : 191), 0, cw - 32,
                 ALIGN_CENTER);

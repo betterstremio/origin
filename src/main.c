@@ -685,9 +685,12 @@ static int idle_k(void) {
     k = dK;
   return k > 4 ? 4 : k;
 }
-/* A window left alone for 30 s (nothing pressed or moved, no film playing, no trailer playing behind the Home, no
-   picture on its way) goes down to 30 frames a second (the fastest rate that still is a multiple of the monitor's, at
-   most every 4th refresh): the idle Home costs about half again. The same key, click or move brings the full rate back. */
+/* A window left alone for DEEP_IDLE_S, 30 s (on battery DEEP_IDLE_BATTERY_S, 10 s: nothing pressed or moved, no film
+   playing, no trailer playing behind the Home, no picture on its way) goes down to 30 frames a second (the fastest
+   rate that still is a multiple of the monitor's, at most every 4th refresh): the idle Home costs about half again.
+   The same key, click or move brings the full rate back. */
+#define DEEP_IDLE_S 30
+#define DEEP_IDLE_BATTERY_S 10
 static int dDeep;
 static int deep_k(void) {
   int k = (dHz + 29) / 30;
@@ -896,9 +899,15 @@ int main(int argc, char **argv) {
 #if SB_SETUP_PREFS
   plat_setup_prefs_load(); /* Windows: the setup's "Check for updates automatically" box, before the first request */
 #endif
+  { /* Interface size (a desktop) or Text size (a TV), before the first layout; a phone follows the system's */
+    int ui = form_touch() ? 100 : atoi(store_get("uiScale", "100"));
 #if SB_WINDOWED
-  gfx_set_ui_zoom(atoi(store_get("uiScale", "100")) / 100.0f); /* Interface size, before the first layout */
+    gfx_set_ui_zoom(ui < 100 ? ui / 100.0f : 1);
 #endif
+    text_set_zoom(ui > 100 ? ui / 100.0f : 1);
+  }
+  if (!form_touch())
+    gfx_set_screen_fit(atoi(store_get("screenFit", "0")) / 100.0f); /* Screen fit (a TV), before the first layout */
   int memMb = plat_mem_total_mb();
   int w, h;
   Uint32 flags;
@@ -1167,7 +1176,12 @@ int main(int argc, char **argv) {
       away_input_reset(); /* (also when no event is waiting: the finger state is clear by the time the app is back) */
     Uint32 tEv0 = SDL_GetTicks();
     unsigned cutoffSeen = touch_cutoff_get(); /* the leave whose queued touches this drain throws away */
+    static int winWake; /* a window event (maximised, restored, moved to another display) ends a rest at once */
     while (SDL_PollEvent(&e)) {
+      if (e.type == SDL_WINDOWEVENT && e.window.event != SDL_WINDOWEVENT_FOCUS_GAINED &&
+          e.window.event != SDL_WINDOWEVENT_FOCUS_LOST && e.window.event != SDL_WINDOWEVENT_ENTER &&
+          e.window.event != SDL_WINDOWEVENT_LEAVE)
+        winWake = 1;
 #if SB_GAMEPAD
       if (e.type == SDL_CONTROLLERDEVICEADDED)
         gamepad_device_changed();
@@ -1198,6 +1212,7 @@ int main(int argc, char **argv) {
         app_quit();
       } else if (e.type == SDL_KEYDOWN || e.type == SDL_KEYUP) {
 #if SB_WINDOWED
+        app_text_held = e.type == SDL_KEYDOWN && e.key.repeat; /* (the text event that follows is a held key's) */
         if (film_fullscreen_esc(&e.key))
           continue;
         if (e.key.keysym.sym == SDLK_APPLICATION || (e.key.keysym.sym == SDLK_F10 && (e.key.keysym.mod & KMOD_SHIFT))) {
@@ -1205,6 +1220,23 @@ int main(int argc, char **argv) {
             app_menu_key();
           continue;
         } /* the menu key, Shift+F10: the card's menu */
+        {
+          SDL_Keycode ks = e.key.keysym.sym;
+          int zk = ks == SDLK_EQUALS || ks == SDLK_PLUS || ks == SDLK_KP_PLUS ? 1
+                   : ks == SDLK_MINUS || ks == SDLK_KP_MINUS                  ? -1
+                   : ks == SDLK_0 || ks == SDLK_KP_0                          ? 0
+                                                                              : 2;
+#if SB_MAC_UI
+          int accel = (e.key.keysym.mod & KMOD_GUI) && !(e.key.keysym.mod & (KMOD_CTRL | KMOD_ALT));
+#else
+          int accel = (e.key.keysym.mod & KMOD_CTRL) && !(e.key.keysym.mod & (KMOD_GUI | KMOD_ALT));
+#endif
+          if (accel && zk != 2) {
+            if (e.type == SDL_KEYDOWN)
+              settings_ui_size_step(zk);
+            continue;
+          } /* Command (a Mac) or Control (a PC) with + - 0: Interface size, as a browser zooms */
+        }
 #endif
 #if SB_PRECISE_POINTER_NAV
         if (SCR == SCR_LOGIN && !app_overlay && e.key.keysym.sym == SDLK_TAB) {
@@ -1586,16 +1618,17 @@ int main(int argc, char **argv) {
       /* a paused film left alone rests as a still page does, once its controls are gone and no seek is on its way; Play
          from anywhere (a key, the media keys, Now Playing) brings the full rate back that frame */
       int idle = !off && app_idle() > 2 && (!player_open() || player_resting());
-      int deep = 0;
-      if (idle && app_idle() > 30) {
+      int deep = 0, save = off ? 0 : plat_power_saving();
+      if (idle && app_idle() > (save ? DEEP_IDLE_BATTERY_S : DEEP_IDLE_S)) {
         int q, w2;
         img_queue_stats(&q, &w2);
         BgtState bs = bgt_state();
         deep = !q && !w2 && (bs == BGT_OFF || bs == BGT_GONE);
       }
+      idle |= save == 2; /* Low Power Mode or Battery saver: never above 60 frames a second */
       if (idle != dIdle || deep != dDeep) {
         if (deep != dDeep)
-          fprintf(stderr, "[pace] %s\n", deep ? "idle for 30 s: 30 frames a second" : "idle over");
+          fprintf(stderr, "[pace] %s\n", deep ? "left alone: 30 frames a second" : "idle over");
         dIdle = idle;
         dDeep = deep;
         desktop_apply();
@@ -1699,21 +1732,66 @@ int main(int argc, char **argv) {
                getenv("SB_PLAY_ID") ? getenv("SB_PLAY_ID") : "tt27369017",
                getenv("SB_PLAY_VID") ? getenv("SB_PLAY_VID") : "", 0);
     } /* development: play a stream straight away */
-    /* a phone at rest (no finger, nothing scrolling or loading, no film, nothing pressed for 1.5 s): the screen keeps
-       its last frame and the loop waits for input, drawing twice a second for what arrives by itself (a row, a picture
-       asked for by that draw brings the full rate back until it is in). A TV and a scripted run draw every frame */
-    if (form_touch() && !script && !shot) {
+    /* at rest the screen keeps its last frame and the loop waits for input, drawing twice a second for what changes
+       by itself (a clock, a caret) and at once when an answer arrives (a row; a picture asked for by that draw brings
+       the full rate back until it is in). A phone rests with no finger down, nothing scrolling or loading and nothing
+       pressed for 1.5 s; a window once it has been left alone for DEEP_IDLE_S, 30 s (on battery DEEP_IDLE_BATTERY_S,
+       10 s: the idle rate above) with no slide coming and no screensaver. Both with no film, or a paused one left
+       alone, and no notice on the screen. A TV and a scripted run draw every frame */
+    int covered = 0;
+    if (!script && !shot && !stress_on()) {
       static Uint32 lastDraw;
-      int q, w2;
-      img_queue_stats(&q, &w2);
-      BgtState bs = bgt_state();
-      int rest = !touch_busy() && !player_open() && app_splash_done && app_idle() > 1.5f && !q && !w2 &&
-                 (bs == BGT_OFF || bs == BGT_GONE);
-      if (rest && SDL_GetTicks() - lastDraw < 500) {
-        SDL_WaitEventTimeout(NULL, 40);
+      static unsigned seen, moves;
+      int rest = 0;
+#if SB_MAC_MENU
+      /* a Mac window nobody can see (covered, on another Space, the display asleep) draws nothing at all, but still
+         ticks (below, about 13 times a second): the film plays on and is heard, its place is saved, the next episode
+         starts, a P2P stream is paced and a Watch Together room is followed; one frame as soon as some of it shows */
+      if (!(SDL_GetWindowFlags(win) & SDL_WINDOW_HIDDEN) && plat_window_occluded(win)) {
+        static Uint32 hidLog;
+        if (!hidLog || SDL_GetTicks() - hidLog >= 60000) {
+          hidLog = SDL_GetTicks() | 1;
+          fprintf(stderr, "[life] window covered: no frames drawn, the app still ticks\n");
+        }
+        covered = 1;
+      }
+#endif
+      if (!covered && app_splash_done && !app_toast_on() && (!player_open() || player_resting())) {
+        int q, w2;
+        img_queue_stats(&q, &w2);
+        BgtState bs = bgt_state();
+        rest = !q && !w2 && (bs == BGT_OFF || bs == BGT_GONE);
+        if (form_touch())
+          rest = rest && !touch_busy() && app_idle() > 1.5f;
+        else
+#if SB_WINDOWED
+        {
+          /* a tween or timer that moved in the last drawn frame (the clock's minute fade, a row fading in) is played
+             out at the full rate, not stepped twice a second; one that never stops does not hold the rest off for
+             more than 3 s */
+          static Uint32 movingSince;
+          if (anim_moves == moves)
+            movingSince = 0;
+          else if (!movingSince)
+            movingSince = SDL_GetTicks() | 1;
+          int moving = movingSince && SDL_GetTicks() - movingSince < 3000;
+          rest = rest && dDeep && !board_slides_on() && !saver_on() && (player_open() || video_state() == VID_IDLE) &&
+                 !moving;
+        }
+#else
+          rest = 0;
+#endif
+      }
+      Uint32 since = SDL_GetTicks() - lastDraw;
+      if (rest && since < 500 && net_delivered() == seen && !winWake) {
+        SDL_WaitEventTimeout(NULL, since > 400 ? (int)(500 - since) : 100);
         continue;
       }
-      lastDraw = SDL_GetTicks();
+      seen = net_delivered();
+      moves = anim_moves;
+      winWake = 0;
+      if (!covered)
+        lastDraw = SDL_GetTicks();
     }
 #if SB_TV_IDLE
     if (!form_touch() && !script && !shot && !stress_on()) {
@@ -1740,6 +1818,10 @@ int main(int argc, char **argv) {
     text_frame_begin();
     app_tick(dt);
     splash_tick(dt);
+    if (covered) {
+      SDL_WaitEventTimeout(NULL, 75); /* (ticked, not drawn: the loop's wait stands in for the swap's) */
+      continue;
+    }
     Uint32 tA = SDL_GetTicks();
     gfx_begin(player_live() ? RGBA(0, 0, 0, 0) : PAGE); /* the video plane shows through the transparent window */
     {

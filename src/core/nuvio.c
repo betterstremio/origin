@@ -6,6 +6,8 @@
    on this TV into what came down, and pushes the merged whole. What came down last time is kept ("nvLibIds",
    "nvW") so a removal on either side can be told from something the other side has not seen yet. */
 #include "core/nuvio.h"
+#include "core/stprof.h"
+#include "core/kidslock.h"
 #include "core/app.h"
 #include "core/sync.h"
 #include <limits.h>
@@ -360,6 +362,8 @@ void nv_scope(int index, char *out, size_t cap) { /* the file names of a profile
   snprintf(out, cap, "nv-%s-p%d", o, index);
 }
 int nv_logout(void) {
+  if (device_kids_active())
+    return 0;
   if (store_get("nvAccess", NULL) && !lost)
     post("/auth/v1/logout", NULL, BEAR_USER, NULL, NULL);
   static const char *const k[] = { "nvAccess",  "nvRefresh", "nvExp",    "nvUser",  "nvProfiles",
@@ -407,6 +411,8 @@ static void acct_moved(void) {
   recs_account_changed();
 }
 void acct_switch(void) {
+  if (device_kids_active())
+    return;
   if (!acct_other_kept())
     return;
   char s[160];
@@ -421,6 +427,8 @@ void acct_switch(void) {
   acct_moved();
 }
 void acct_begin_add(void) {
+  if (device_kids_active())
+    return;
   char s[160];
   nv_scope(nv_profile_current(), s, sizeof s); /* (to a name no file has: nothing comes back) */
   if (acct_is_nuvio()) {
@@ -431,6 +439,8 @@ void acct_begin_add(void) {
   acct_moved();
 }
 int acct_restore_kept(void) {
+  if (device_kids_active())
+    return 0;
   if (acct_is_nuvio() || sb_auth_key())
     return 0;
   if (stremio_file())
@@ -911,6 +921,11 @@ static void on_add_pulled(int st, const cJSON *j, void *ud) {
   rpc("sync_push_profiles", body, on_add_pushed, x);
 }
 void nv_profile_add(const char *name, NvDoneCb cb, void *ud) {
+  if (device_kids_active()) {
+    if (cb)
+      cb(0, "Kids mode", ud);
+    return;
+  }
   AddBox *x = calloc(1, sizeof *x);
   x->cb = cb;
   x->ud = ud;
@@ -918,6 +933,8 @@ void nv_profile_add(const char *name, NvDoneCb cb, void *ud) {
   rpc("sync_pull_profiles", NULL, on_add_pulled, x);
 }
 void nv_profile_select(int index) {
+  if (device_kids_active())
+    return;
   int cur = nv_profile_current();
   if (cur == index)
     return;
@@ -1678,7 +1695,8 @@ static void job_tick(Job *j) {
   for (int k = 0; k < APPLY_SLICE && j->at < o->nChanged; k++, j->at++) {
     cJSON *it = o->changed[j->at];
     const char *id = js_str(it, "_id", "");
-    cJSON *live = lib_get(id);
+    cJSON *live = cJSON_GetObjectItemCaseSensitive(lib, id); /* (not lib_get: this loop swaps titles, and lib_get's
+                                                                  index is only built again after store_set_node) */
     if (live && nm_row_ms(cJSON_GetObjectItemCaseSensitive(live, "_mtime")) >= j->startMs - 1000)
       continue;
     cJSON_DetachItemViaPointer(j->snap, it);

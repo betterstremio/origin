@@ -79,6 +79,11 @@ static void check_capacity(void) {
   verdict("chunked growth up to the limit stays within limit + 1", ok && g.len == 1000 && top <= 1001 && grew);
   verdict("one byte more than the limit fails", on_data(chunk, 1, 1, &g) == 0 && g.cap <= 1001);
   free(g.body);
+  Req e = { .maxBody = 1000, .keepStart = 1 };
+  on_data(chunk, 1, 1000, &e);
+  verdict("a start that ends exactly on the limit is kept", !e.cut && on_data(chunk, 1, 500, &e) == 0 && e.cut &&
+                                                                e.len == 1000);
+  free(e.body);
   Req m = { .maxBody = SIZE_MAX };
   verdict("a limit of SIZE_MAX does not overflow the capacity", on_data(chunk, 1, 10, &m) == 10 && m.cap == 22);
   free(m.body);

@@ -231,6 +231,11 @@ int iptv_allowed(const char *id) {
   PL *L = find(lid);
   return L && !locked(L);
 }
+int iptv_hidden(const char *id) {
+  char lid[9];
+  PL *L = id && iptv_id_list(id, lid) ? find(lid) : NULL;
+  return L && locked(L);
+}
 static void index_preferences(PL *L) {
   free(L->byChannel);
   L->byChannel = NULL;
