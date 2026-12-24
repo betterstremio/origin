@@ -289,6 +289,47 @@ static void refresh_then(NvReq *r) {
   send_req(q);
 }
 
+/* ---- Watch Together: what the party's module asks of the account ---------------------------------- */
+void nv_rpc_raw(const char *fn, const char *json, NvRpcCb cb, void *ud) {
+  char *body = strdup(json && *json ? json : "{}");
+  if (!body || nv_no_keys() || !nv_signed_in()) {
+    free(body);
+    cb(0, NULL, 0, ud);
+    return;
+  }
+  rpc_body(fn, body, cb, ud);
+}
+int nv_access_token(char *out, size_t cap) {
+  init();
+  const char *t = store_get("nvAccess", NULL);
+  if (!t || !*t || lost || nv_no_keys() || strlen(t) >= cap)
+    return 0;
+  snprintf(out, cap, "%s", t);
+  return 1;
+}
+int nv_realtime_url(char *out, size_t cap) {
+  init();
+  if (!nv_configured() || nv_no_keys())
+    return 0;
+  const char *rest = !strncmp(nvUrl, "https://", 8) ? nvUrl + 8 : !strncmp(nvUrl, "http://", 7) ? nvUrl + 7 : NULL;
+  if (!rest)
+    return 0;
+  size_t n = (size_t)snprintf(out, cap, "%s://%s/realtime/v1/websocket?nuvio_realtime=1&apikey=",
+                              nvUrl[4] == 's' ? "wss" : "ws", rest);
+  for (const char *k = nvKey; *k; k++) {
+    unsigned char c = (unsigned char)*k;
+    int safe = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' ||
+               c == '.' || c == '~';
+    if (n + 4 >= cap)
+      return 0;
+    n += (size_t)(safe ? snprintf(out + n, cap - n, "%c", c) : snprintf(out + n, cap - n, "%%%02X", c));
+  }
+  if (n + 12 >= cap)
+    return 0;
+  snprintf(out + n, cap - n, "&vsn=1.0.0");
+  return 1;
+}
+
 /* ---- account --------------------------------------------------------------------------------- */
 int nv_signed_in(void) {
   return store_get("nvRefresh", NULL) != NULL && !lost;

@@ -2,6 +2,7 @@
    the end), the focused category's settings on a see-through panel beside them; one accent highlight glides from
    row to row; switches flip with OK, choices drill in (the settings slide out to the left, the choices come in
    from the right); the accent blobs drift behind (app.c, shared with Search); a key-hint bar at the bottom. */
+#include "core/partyapp.h"
 #include "core/seekpreview.h"
 #include "core/subedge.h"
 #include "core/subpos.h"
@@ -1371,6 +1372,9 @@ static int prof_opts(void) {
     }
   }
   if (acct_is_nuvio()) {
+    set_s(&profS[nprof++], "partyOn", "Watch Together", "Start a party from the player or join with a code", OO, 2, "false");
+    if (partyapp_enabled())
+      set_act(&profS[nprof++], "__party", partyapp_active() ? "Leave party" : "Join party", "Watch Together");
     set_act(&profS[nprof++], "__profiles", "Switch profile", "See who\xe2\x80\x99s watching");
     set_s(&profS[nprof++], "askProfile", "Ask who\xe2\x80\x99s watching at start",
           "Off: straight into the last profile", OO, 2, "true");
@@ -2081,7 +2085,16 @@ static void set_val(Setting *o, const char *v, int dir) {
     }
     return;
   } /* the same place, in the new language */
+  if (!strcmp(o->k, "partyOn") && !strcmp(v, "true") && *partyapp_unavailable()) {
+    toast(partyapp_unavailable(), 4000, NULL);
+    return;
+  }
   store_set(o->k, v);
+  if (!strcmp(o->k, "partyOn")) {
+    if (!partyapp_enabled())
+      partyapp_stop();
+    prof_refresh();
+  }
   S.dirty = 1;
   tabs_changed(o->k);
   if (!strcmp(o->k, "cwCards"))
@@ -2430,6 +2443,12 @@ static const TextField languageField = { searchLanguages, "Language name or code
 static const TextField serverField = { "Server IP (clear for local)", "192.168.1.10:11470", "Save", KB_TEXT, 0,
                                        apply_server };
 
+static int apply_party(const char *draft) {
+  partyapp_join(draft, partyapp_result, NULL);
+  return 1;
+}
+static const TextField partyField = { "Join party", "Party code or invite link", "Join party", KB_TEXT, 1, apply_party };
+
 static void editor_text(const char *text) {
   if (!editor.field)
     return;
@@ -2771,6 +2790,15 @@ static int key(int k) {
         settings_open_keys();
         return 1;
       }
+      if (!strcmp(op->k, "__party")) {
+        if (partyapp_active()) {
+          partyapp_leave();
+          prof_refresh();
+        } else {
+          editor_open(&partyField, "");
+        }
+        return 1;
+      }
       if (!strcmp(op->k, "__acctswitch"))
         acct_swap();
       else if (!strcmp(op->k, "__acctadd"))
@@ -2827,6 +2855,11 @@ static int key(int k) {
 static void tick_phone(float dt);
 static void tick(float dt) {
   osk_tick(&editor.keyboard, dt);
+  static int hadParty;
+  if (hadParty != partyapp_active()) {
+    hadParty = partyapp_active();
+    prof_refresh();
+  }
   {
     static int profOpen;
     int o = profiles_is_open();

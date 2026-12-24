@@ -1,3 +1,4 @@
+#include "core/partyapp.h"
 #include "core/app.h"
 #include "platform/plat.h"
 #include "core/bgtrailer.h"
@@ -2843,6 +2844,7 @@ void app_tick(float dt) {
     app_go(SCR_DISC, NULL, 1); /* the page's tab went (switched off from the phone app, its addon gone): Home */
   bg_tick(dt);
   sync_tick();
+  partyapp_tick();
   recs_tick();
   anilist_tick();
   if (app_splash_done && !player_open() && app_anime_on())
