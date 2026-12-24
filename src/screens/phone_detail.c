@@ -52,11 +52,14 @@ static struct {
   time_t nowAt;
 } D;
 static float CL = PH_M, CW = 360; /* the column the page's words and rows sit in: the page's width, to 680 dp */
-static int is_tv(void) { /* a channel: no seasons (its videos are the programme), no trailer, nothing to mark watched */
-  return !strcmp(D.p.it.type, "tv");
+static int is_series(void);
+static int is_tv(void) { /* a channel that plays itself (sb_live_play): no seasons (a "tv" one's videos are the
+                            programme), no trailer, nothing to mark watched. A "channel" with videos is episodic */
+  return sb_live_play(D.p.it.type, D.p.it.id, js_str(js_obj(D.meta, "behaviorHints"), "defaultVideoId", NULL)) &&
+         !is_series();
 }
 static int is_series(void) {
-  if (is_tv())
+  if (!strcmp(D.p.it.type, "tv"))
     return 0;
   if (!strcmp(D.p.it.type, "series"))
     return 1;

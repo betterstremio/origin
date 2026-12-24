@@ -592,8 +592,27 @@ void text_frame_begin(void) {
 /* Inter's metrics scaled: ascent .969, descent .242 of the em (so the line box is ~1.21 em);
    Arabic lines use the same box so mixed layouts don't jump. Line height in the CSS was set per
    element; the box here is just where the texture starts and ends. */
-int text_line_height(int px) {
+static int line_h(int px) {
   return (int)(px * 1.21f + 0.999f);
+}
+/* Text size (Settings > Appearance): the sizes of running text grow by zoomK, headings much less and the largest (48
+   and up) not at all, so a page keeps its shape; held at 1 for subtitles, which have their own size */
+static float zoomK = 1;
+static int zoomHeld;
+void text_set_zoom(float k) {
+  zoomK = k >= 0.8f && k <= 1.5f ? k : 1;
+}
+void text_zoom_hold(int on) {
+  zoomHeld += on ? 1 : -1;
+}
+static int zp(int px) {
+  if (zoomK == 1 || zoomHeld > 0 || px <= 0 || px >= 48)
+    return px;
+  float w = px <= 24 ? 1 : (48 - px) / 24.0f;
+  return (int)(px * (1 + (zoomK - 1) * w) + 0.5f);
+}
+int text_line_height(int px) {
+  return line_h(zp(px));
 }
 
 /* ---- unicode helpers --------------------------------------------------------------------- */
@@ -1555,12 +1574,16 @@ static void build_key(char *b, size_t cap, const char *utf8, int px, int weight,
   q[n] = 0;
 }
 static const SbLine *text_line_(const char *utf8, int px, int weight, float tracking, float maxW);
-const SbLine *text_line(const char *utf8, int px, int weight, float tracking, float maxW) {
+/* (the _at functions take the size as drawn, the Text size already applied) */
+static const SbLine *line_at(const char *utf8, int px, int weight, float tracking, float maxW) {
   Uint32 t0 = SDL_GetTicks();
   const SbLine *l = text_line_(utf8, px, weight, tracking, maxW);
   statLineMs += SDL_GetTicks() - t0;
   statLookups++;
   return l;
+}
+const SbLine *text_line(const char *utf8, int px, int weight, float tracking, float maxW) {
+  return line_at(utf8, zp(px), weight, tracking, maxW);
 }
 static const SbLine *text_line_(const char *utf8, int px, int weight, float tracking, float maxW) {
   if (!utf8)
@@ -1644,7 +1667,7 @@ typedef struct {
   float w;
 } WEnt;
 static WEnt wcache[WC_N];
-float text_width(const char *utf8, int px, int weight, float tracking) {
+static float width_at(const char *utf8, int px, int weight, float tracking) {
   if (!utf8 || !*utf8)
     return 0;
   static char wk[4200];
@@ -1674,11 +1697,14 @@ float text_width(const char *utf8, int px, int weight, float tracking) {
   we->w = w;
   return w;
 }
-float text_draw(const char *utf8, float x, float y, int px, int weight, uint32_t color, float tracking, float maxW,
-                int align) {
+float text_width(const char *utf8, int px, int weight, float tracking) {
+  return width_at(utf8, zp(px), weight, tracking);
+}
+static float draw_at(const char *utf8, float x, float y, int px, int weight, uint32_t color, float tracking, float maxW,
+                     int align) {
   if (!utf8 || !*utf8)
     return 0;
-  const SbLine *l = text_line(utf8, px, weight, tracking, maxW);
+  const SbLine *l = line_at(utf8, px, weight, tracking, maxW);
   if (!l)
     return 0;
   {
@@ -1692,6 +1718,10 @@ float text_draw(const char *utf8, float x, float y, int px, int weight, uint32_t
   /* the bitmap is 2 px wider on the left (glyph overhang) */
   gfx_alpha_tex_uv(l->tex, x + dx - 2.0f / sscale, y, (float)l->w, (float)l->h, color, l->u0, l->v0, l->u1, l->v1);
   return l->width;
+}
+float text_draw(const char *utf8, float x, float y, int px, int weight, uint32_t color, float tracking, float maxW,
+                int align) {
+  return draw_at(utf8, x, y, zp(px), weight, color, tracking, maxW, align);
 }
 
 /* ---- wrapping ------------------------------------------------------------------------------- */
@@ -1765,7 +1795,7 @@ static int wrap_lines(const char *utf8, float maxW, int maxLines, int px, int we
       while (lo <= hi) {
         int mid = (lo + hi) / 2;
         cps_to_utf8(cps + at, cand[mid] - at, tmp, sizeof tmp);
-        if (text_width(tmp, px, weight, tracking) <= maxW) {
+        if (width_at(tmp, px, weight, tracking) <= maxW) {
           best = mid;
           lo = mid + 1;
         } else
@@ -1780,12 +1810,12 @@ static int wrap_lines(const char *utf8, float maxW, int maxLines, int px, int we
     if (fitEnd <= at)
       fitEnd = at + 1;
     cps_to_utf8(cps + at, fitEnd - at, tmp, sizeof tmp);
-    if (fitEnd > at + 1 && text_width(tmp, px, weight, tracking) > maxW) { /* a word wider than the line is cut */
+    if (fitEnd > at + 1 && width_at(tmp, px, weight, tracking) > maxW) { /* a word wider than the line is cut */
       int lo = at + 1, hi = fitEnd;
       while (hi - lo > 1) {
         int mid = (lo + hi) / 2;
         cps_to_utf8(cps + at, mid - at, tmp, sizeof tmp);
-        if (text_width(tmp, px, weight, tracking) <= maxW)
+        if (width_at(tmp, px, weight, tracking) <= maxW)
           lo = mid;
         else
           hi = mid;
@@ -1882,6 +1912,7 @@ static int wrap_cached(const char *utf8, float maxW, int maxLines, int px, int w
   return w->nl;
 }
 int text_wrap_count(const char *utf8, float maxW, int maxLines, int px, int weight, float tracking) {
+  px = zp(px);
   const char *lines[12];
   int ell;
   if (!utf8 || !*utf8)
@@ -1889,6 +1920,7 @@ int text_wrap_count(const char *utf8, float maxW, int maxLines, int px, int weig
   return wrap_cached(utf8, maxW, maxLines > 12 ? 12 : maxLines, px, weight, tracking, lines, &ell);
 }
 int text_wrap_page(const char *utf8, float maxW, int maxLines, int px, int weight, float tracking, size_t *next) {
+  px = zp(px);
   static char tmp[12][1024], win[TEXT_PAGE_WINDOW + 1];
   int e = 0, at = 0;
   if (next)
@@ -1918,18 +1950,23 @@ int text_wrap_page(const char *utf8, float maxW, int maxLines, int px, int weigh
   return nl;
 }
 int text_wrapped_ready(const char *utf8, float maxW, int maxLines, int px, int weight, float tracking) {
+  px = zp(px);
   const char *lines[12];
   int ell, ok = 1;
   if (!utf8 || !*utf8)
     return 1;
   int nl = wrap_cached(utf8, maxW, maxLines > 12 ? 12 : maxLines, px, weight, tracking, lines, &ell);
   for (int i = 0; i < nl; i++)
-    if (!text_line(lines[i], px, weight, tracking, (i == nl - 1 && ell) ? maxW : 0))
+    if (!line_at(lines[i], px, weight, tracking, (i == nl - 1 && ell) ? maxW : 0))
       ok = 0; /* asks for every missing one */
   return ok;
 }
 int text_draw_wrapped(const char *utf8, float x, float y, float maxW, int maxLines, int px, int weight, uint32_t color,
                       float tracking, int align, float lineHeight) {
+  int zpx = zp(px);
+  if (lineHeight > 0 && zpx != px && lineHeight < line_h(zpx))
+    lineHeight = line_h(zpx); /* (a larger Text size: the page's own spacing while the lines fit in it) */
+  px = zpx;
   const char *lines[12];
   int ell;
   if (!utf8 || !*utf8)
@@ -1939,16 +1976,16 @@ int text_draw_wrapped(const char *utf8, float x, float y, float maxW, int maxLin
      first line drawn alone made the rest pop in under it; nothing is drawn until every line is in */
   int miss = 0;
   for (int i = 0; i < nl; i++)
-    if (!text_line(lines[i], px, weight, tracking, (i == nl - 1 && ell) ? maxW : 0))
+    if (!line_at(lines[i], px, weight, tracking, (i == nl - 1 && ell) ? maxW : 0))
       miss = 1;
   if (miss)
     return nl;
-  float lh = lineHeight > 0 ? lineHeight : text_line_height(px);
+  float lh = lineHeight > 0 ? lineHeight : line_h(px);
   int rr = uiRtl && !gfx_mirrored(), al = align == ALIGN_START ? (rr ? ALIGN_RIGHT : ALIGN_LEFT)
                                           : align == ALIGN_END ? (rr ? ALIGN_LEFT : ALIGN_RIGHT)
                                                                : align;
   for (int i = 0; i < nl; i++) /* x is the anchor, as in text_draw: the left edge, the centre or the right edge */
-    text_draw(lines[i], x, y + i * lh, px, weight, color, tracking, (i == nl - 1 && ell) ? maxW : 0, al);
+    draw_at(lines[i], x, y + i * lh, px, weight, color, tracking, (i == nl - 1 && ell) ? maxW : 0, al);
   return nl;
 }
 

@@ -175,11 +175,64 @@ int plat_open_url(const char *url) {
   (*e)->DeleteLocalRef(e, a);
   return ok != 0;
 }
-static int call_ret_int(jmethodID m, int arg, int hasArg, int fail) {
+/* Settings > Playback > Player "Another app": MainActivity.uiPlayExternal opens the system's choice of video players,
+   and nativeExternalDone (onActivityResult, on the UI thread) says how the chosen one ended */
+static jmethodID mExt;
+static SDL_SpinLock extLock;
+static int extDone, extEnded;
+static double extPos, extDur;
+int plat_play_external(const char *url, const char *title, double startSec) {
+  JNIEnv *e = env();
+  if (!url || !act_ready(e))
+    return 0;
+  if (!mExt)
+    mExt = (*e)->GetStaticMethodID(e, act, "uiPlayExternal", "(Ljava/lang/String;Ljava/lang/String;I)Z");
+  if (!mExt) {
+    (*e)->ExceptionClear(e);
+    return 0;
+  }
+  SDL_AtomicLock(&extLock);
+  extDone = 0;
+  SDL_AtomicUnlock(&extLock);
+  jstring u = (*e)->NewStringUTF(e, url), t = (*e)->NewStringUTF(e, title ? title : "");
+  jint ms = startSec > 0 && startSec < 2e6 ? (jint)(startSec * 1000) : 0;
+  jboolean ok = (*e)->CallStaticBooleanMethod(e, act, mExt, u, t, ms);
+  if ((*e)->ExceptionCheck(e)) {
+    (*e)->ExceptionClear(e);
+    ok = 0;
+  }
+  (*e)->DeleteLocalRef(e, u);
+  (*e)->DeleteLocalRef(e, t);
+  return ok != 0;
+}
+JNIEXPORT void JNICALL Java_tv_stremioorigin_app_MainActivity_nativeExternalDone(JNIEnv *e, jclass c, jlong posMs,
+                                                                                 jlong durMs, jboolean ended) {
+  (void)e;
+  (void)c;
+  SDL_AtomicLock(&extLock);
+  extPos = posMs >= 0 ? posMs / 1000.0 : -1;
+  extDur = durMs > 0 ? durMs / 1000.0 : -1;
+  extEnded = ended != 0;
+  extDone = 1;
+  SDL_AtomicUnlock(&extLock);
+}
+int plat_external_done(double *posSec, double *durSec, int *ended) {
+  SDL_AtomicLock(&extLock);
+  int d = extDone;
+  extDone = 0;
+  *posSec = extPos;
+  *durSec = extDur;
+  *ended = extEnded;
+  SDL_AtomicUnlock(&extLock);
+  return d;
+}
+/* the method by its address: act_ready looks the ids up at the first call, so an id passed by value would still be the
+   NULL from before it, and Android ends the app on that (a phone's first call is plat_text_scale, before the first frame) */
+static int call_ret_int(const jmethodID *m, int arg, int hasArg, int fail) {
   JNIEnv *e = env();
   if (!act_ready(e))
     return fail;
-  jint r = hasArg ? (*e)->CallStaticIntMethod(e, act, m, (jint)arg) : (*e)->CallStaticIntMethod(e, act, m);
+  jint r = hasArg ? (*e)->CallStaticIntMethod(e, act, *m, (jint)arg) : (*e)->CallStaticIntMethod(e, act, *m);
   if ((*e)->ExceptionCheck(e)) {
     (*e)->ExceptionClear(e);
     return fail;
@@ -187,7 +240,7 @@ static int call_ret_int(jmethodID m, int arg, int hasArg, int fail) {
   return (int)r;
 }
 int plat_brightness_get(void) {
-  return call_ret_int(mBrG, 0, 0, -1);
+  return call_ret_int(&mBrG, 0, 0, -1);
 }
 int plat_brightness_set(int pct) {
   if (!act_ready(env()))
@@ -196,7 +249,7 @@ int plat_brightness_set(int pct) {
   return 1;
 }
 float plat_text_scale(void) {
-  return call_ret_int(mFont, 0, 0, 100) / 100.0f;
+  return call_ret_int(&mFont, 0, 0, 100) / 100.0f;
 }
 int plat_screen_reader(void) {
   return call_ret_int(mSr, 0, 0, 0);
@@ -218,10 +271,10 @@ void plat_announce(const char *utf8) {
     (*e)->DeleteLocalRef(e, a);
 }
 int plat_sysvol_get(void) {
-  return call_ret_int(mVoG, 0, 0, -1);
+  return call_ret_int(&mVoG, 0, 0, -1);
 }
 int plat_sysvol_set(int pct) {
-  return call_ret_int(mVoS, pct, 1, 0);
+  return call_ret_int(&mVoS, pct, 1, 0);
 }
 void plat_gesture_insets(int *left, int *top, int *right, int *bottom) {
   *left = *top = *right = *bottom = 0;

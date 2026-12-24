@@ -217,6 +217,9 @@ static unsigned langGen = 1;
 unsigned i18n_gen(void) {
   return langGen;
 }
+void i18n_bump_gen(void) {
+  langGen++;
+}
 /* 1 when the file is a whole language merged when the package was made ("__packed": true, tools/i18n-check.py
    --stage-assets) */
 static int merge_strings(const char *path) {

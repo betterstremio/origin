@@ -49,6 +49,9 @@ static int form_touch(void) {
 static double dur(void) {
   return 100;
 }
+static int live_channel(void) { /* (player.c's asks sb_live_play) */
+  return !strcmp(P.type, "tv");
+}
 #include "preview_time.inc"
 
 static void budget_checks(void) {

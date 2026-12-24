@@ -4,6 +4,17 @@
 #include "core/subs.h"
 #include <strings.h>
 
+/* The MKV index is the ordinal among all subtitle tracks, including bitmap tracks.
+   Reject a contradictory language or a non-text codec even when the ordinal matches. */
+static inline int native_text_match(const VidTrack *file, const VidTrack *backend) {
+  const char *c = backend->codec;
+  if (file->idx != backend->idx || (*c && strcasecmp(c, "srt") && strcasecmp(c, "subrip") &&
+                                    strcasecmp(c, "webvtt") && strcasecmp(c, "text")))
+    return 0;
+  return !*file->lang || !*backend->lang || !strcasecmp(file->lang, "und") ||
+         !strcasecmp(backend->lang, "und") || subs_lang_match(file->lang, backend->lang);
+}
+
 static inline const VidTrack *find_embedded_sub(const VidTrack *tracks, int n, const char *want) {
   const VidTrack *best = NULL;
   for (int i = 0; i < n; i++) {
