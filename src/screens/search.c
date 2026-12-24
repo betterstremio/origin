@@ -15,6 +15,7 @@
 #include "core/hit.h"
 #include "core/httpd.h"
 #include "core/tmdb.h"
+#include "core/tmcol.h"
 #include "ui/qr.h"
 #include "core/net.h"
 #include "core/store.h"
@@ -26,7 +27,7 @@
 #define SKEYS SEARCH_KEYS
 #define NK SEARCH_NK
 #define SMAX 24
-#define NCAT 16
+#define NCAT 32 /* (on_cat's token keeps the catalog's number in 5 bits) */
 #define SGC 4
 #define SROWH 456.0f /* the scroll step per row (the web's; its rows lie 420 apart) */
 #define SPITCH 420.0f /* a poster (354) and the space under it (66) */
@@ -70,7 +71,8 @@ static struct {
   char sug[6][128];
   int nsug;
   int loading, final;
-  ItemList top, cat[NCAT];
+  ItemList top, cat[NCAT], col; /* IMDb's, the catalogs', and the TMDB collections whose name fits (cards, first) */
+  int colDone;
   int topDone, ncat, catDone[NCAT], topFail, catFail[NCAT], allFailed;
   double liveAt, catAt;
   int livePending, catPending;
@@ -90,16 +92,15 @@ static struct {
   double qrAt, typedAt;
   int seq, seqKnown, phone; /* typing on the phone */
   char pu[SMAX][512]; /* each result's poster address, resolved when the results change */
-  unsigned reqSug,
+  unsigned reqSug, reqCol,
       reqCat[NCAT]; /* the requests out for the query asked (dropped from their queues when a newer one is asked) */
   char askedQ[48]; /* the query those answers are for */
   int catGone; /* its catalogs were asked (until then it is not whole) */
   int tImdb, tFirst, tCats, tSlow, slowC,
       nEmpty; /* for the one line each search leaves in the log (ms after the last key) */
-} S;
+} S = { .kr = 1 }; /* the keyboard starts on Q, not 1: a search nearly always starts with a letter */
 #define TYPE_PAUSE 0.15 /* IMDb is asked once the typing pauses this long (it answers in ~0.2 s and costs little) */
-#define CAT_PAUSE \
-  0.35 /* the catalogs (up to 16 addons) once it pauses this long: not on every letter of a word being typed */
+#define CAT_PAUSE 0.35 /* the catalogs (up to 32) once it pauses this long: not on every letter of a word typed */
 /* SB_SLOWLOG: how long each part of a search took, counted from the key that made the query */
 static double qAt;
 static int qLogged;
@@ -284,6 +285,9 @@ static void cancel_asked(void) {
   if (S.reqSug)
     net_cancel_queued(S.reqSug);
   S.reqSug = 0;
+  if (S.reqCol)
+    net_cancel_queued(S.reqCol);
+  S.reqCol = 0;
   for (int c = 0; c < S.ncat && c < NCAT; c++) {
     if (S.reqCat[c])
       net_cancel_queued(S.reqCat[c]);
@@ -294,6 +298,7 @@ static void drop_asked(void) { /* nothing asked or answered stays: its token is 
   cancel_asked();
   S.tok++;
   itemlist_clear(&S.top);
+  itemlist_clear(&S.col);
   for (int c = 0; c < S.ncat; c++)
     itemlist_clear(&S.cat[c]);
   S.ncat = 0;
@@ -316,6 +321,7 @@ static int from_memory(void) {
   S.nsug = m->nsug;
   snprintf(S.askedQ, sizeof S.askedQ, "%s", S.q);
   S.topDone = 1;
+  S.colDone = 1;
   S.topFail = 0;
   S.allFailed = 0;
   S.final = 1;
@@ -565,15 +571,17 @@ static int notice_item(const Item *it) {
 static void merge(void) {
   Item *out = calloc(SMAX, sizeof(Item));
   int n = 0;
-#define ADD(it)                          \
-  do {                                   \
-    int dup = notice_item(it);           \
-    for (int d = 0; d < n; d++)          \
-      if (same_title(&out[d], (it)))     \
-        dup = 1;                         \
-    if (!dup && (it)->id[0] && n < SMAX) \
-      out[n++] = *(it);                  \
+#define ADD(it)                                  \
+  do {                                           \
+    int dup = !tmcol_is(it) && notice_item(it);  \
+    for (int d = 0; d < n; d++)                  \
+      if (same_title(&out[d], (it)))             \
+        dup = 1;                                 \
+    if (!dup && (it)->id[0] && n < SMAX)         \
+      out[n++] = *(it);                          \
   } while (0)
+  for (int i = 0; i < S.col.n && n < SMAX; i++)
+    ADD(&S.col.items[i]); /* a collection card goes first; the titles stay as they were */
   for (int i = 0; i < S.top.n && n < SMAX; i++)
     ADD(&S.top.items[i]);
   for (int j = 0; j < 40 && n < SMAX; j++)
@@ -619,7 +627,8 @@ static void merge(void) {
         "[search] took: imdb %d ms, first results %d ms, %d catalogs asked at %d ms, %d empty or failed, slowest %d ms (catalog %d), %d results (%d MB device)\n",
         S.tImdb, S.tFirst, S.ncat, S.tCats, S.nEmpty, S.tSlow, S.slowC, n, plat_mem_total_mb());
   }
-  if (mine && all && !S.topFail)
+  /* (the collections are an extra: kept once they answered, never waited for) */
+  if (mine && all && S.colDone && !S.topFail)
     smem_put(S.q, &S.items);
   int failed = all && S.topFail;
   for (int c = 0; c < S.ncat; c++)
@@ -657,6 +666,21 @@ static void on_sug(ItemList *l, char names[6][128], int nn, void *ud) {
   SSTAT("imdb %s, %d titles", S.topFail ? "failed" : "answered", S.top.n);
   S.tImdb = (int)((app_now() - qAt) * 1000);
   S.topDone = 1;
+  merge();
+}
+/* the collections: a failed or empty answer leaves the results as they are (an extra, never an error) */
+static void on_col(ItemList *l, void *ud) {
+  if ((unsigned)(uintptr_t)ud != S.tok) {
+    itemlist_free(l);
+    return;
+  }
+  itemlist_clear(&S.col);
+  if (l) {
+    S.col = *l;
+    free(l);
+  }
+  SSTAT("tmdb collections answered, %d", S.col.n);
+  S.colDone = 1;
   merge();
 }
 /* a catalog's answer: the query's token above, the catalog's place in the low 5 bits */
@@ -728,6 +752,8 @@ static void live(void) {
   S.topDone = 0;
   S.topFail = 0;
   S.allFailed = 0;
+  S.colDone = 1;
+  itemlist_clear(&S.col);
   for (int c = 0; c < S.ncat; c++) {
     S.catDone[c] = 0;
     S.catFail[c] = 0;
@@ -753,6 +779,12 @@ static void live(void) {
   } else {
     SSTAT("asked imdb for \"%s\"", p);
     S.reqSug = sb_suggest(p, on_sug, (void *)(uintptr_t)S.tok);
+    /* the collections whose name fits, asked with the same pause as IMDb (not on a phone or tablet: their page is
+       the TV's grid, which has no touch layout) */
+    if (tmdb_has_key() && !form_touch()) {
+      S.reqCol = tmcol_search(p, i18n_lang(), on_col, (void *)(uintptr_t)S.tok);
+      S.colDone = S.reqCol == 0;
+    }
   }
   S.catAt = qAt + CAT_PAUSE;
   S.catPending = 1; /* (cat_go at once when the query came whole: a suggestion, the phone, Enter) */
@@ -766,10 +798,17 @@ static void cat_go(void) {
   const char *p = q;
   while (*p == ' ')
     p++;
-  CatalogDef defs[NCAT];
+  CatalogDef *defs = malloc(NCAT * sizeof *defs); /* (4-5 KB each: not on the stack) */
+  if (!defs) {
+    drop_asked();
+    S.catGone = 1;
+    merge();
+    return;
+  }
   channelSearchSerial = store_serial();
   int n = sb_search_defs_type(p, defs, NCAT, liveOnly ? "tv" : NULL);
   if (!n && liveOnly) { /* no Live TV catalogue searches: nothing to ask (the page says so) */
+    free(defs);
     drop_asked();
     S.catGone = 1;
     merge();
@@ -793,7 +832,8 @@ static void cat_go(void) {
   S.tCats = (int)((app_now() - qAt) * 1000);
   for (int c = 0; c < n; c++)
     S.catDone[c] = S.catFail[c] = 0;
-  fprintf(stderr, "[search] \"%s\" in %d catalog(s)\n", p, n);
+  fprintf(stderr, "[search] \"%s\" in %d catalog(s)%s\n", p, n,
+          n == NCAT ? " (the most asked: any more that search are left out)" : "");
   SSTAT("asked %d catalog(s)", n);
   int mb = plat_mem_total_mb(), two = !(mb > 0 && mb < 1200); /* a small device (Firestick): its previews' lane keeps no
                                                                  connections, so everything stays on the quick one */
@@ -802,6 +842,7 @@ static void cat_go(void) {
         defs[c].url, defs[c].type, 20, two && (c & 1), on_cat,
         (void *)(uintptr_t)(((uintptr_t)(S.tok & 0x7ffffff) << 5) |
                             (uintptr_t)c)); /* else every other one on the previews' lane: idle on Search */
+  free(defs);
 }
 static void cat_now(void) {
   if (S.catPending) {
@@ -868,8 +909,8 @@ static void warm_hosts(void) {
   if (now - catalogAt[liveOnly] < 60)
     return;
   catalogAt[liveOnly] = now;
-  CatalogDef d[NCAT];
-  int n = sb_search_defs_type("a", d, NCAT, liveOnly ? "tv" : NULL);
+  CatalogDef *d = malloc(NCAT * sizeof *d);
+  int n = d ? sb_search_defs_type("a", d, NCAT, liveOnly ? "tv" : NULL) : 0;
   char seen[8][128];
   int ns = 0;
   for (int i = 0; i < n && ns < 8; i++) {
@@ -896,6 +937,7 @@ static void warm_hosts(void) {
              d[i].path, q ? q : "");
     net_get_bg(u, 5000, warm_done, NULL);
   }
+  free(d);
 }
 static void enter(const void *p) {
   (void)p;
@@ -946,7 +988,8 @@ static int key(int k) {
       topnav_focus();
     } else if (k == K_DOWN && show_keys()) {
       S.zone = 0;
-      S.kr = S.kc = 0;
+      S.kr = 1; /* (on Q) */
+      S.kc = 0;
     } else if (k == K_DOWN || k == (app_rtl() ? K_LEFT : K_RIGHT)) {
       if (S.nsug) {
         S.zone = 1;
@@ -1250,8 +1293,10 @@ static void draw(void) {
   gfx_rrect(qx, qy, 552, 76, 20, WHITE_A(18));
   int keys = show_keys();
   gfx_ring(qx, qy, 552, 76, 20, act && S.zone == QUERY_FIELD ? 3 : 1, act && S.zone == QUERY_FIELD ? ACC : WHITE_A(26));
-  if (query_is_field())
+  if (query_is_field()) {
     hit_add(qx, qy, 552, 76, query_focus, query_activate, 0, 0);
+    hit_text_last();
+  }
   if (!keys && S.q[0]) {
     float bx = rtl ? qx : qx + 500;
     icon_draw("ph_close", bx + 14, qy + 26, 24, WHITE_A(191));
@@ -1456,6 +1501,8 @@ static void draw(void) {
           ph_surface(x, y, tw, th, 16);
         ph_picture(t, x, y, tw, th, 16, WHITE_A(255));
       }
+      if (tmcol_is(it))
+        card_ep_badge(T("Collection"), x, y, tw, 1);
       if (pass && hp > 0)
         hold_trace_draw(x, y, tw, th, 16, ease_apply(EASE_IN_OUT, hp));
       lift_end(lk, x, y, tw, th, 16);

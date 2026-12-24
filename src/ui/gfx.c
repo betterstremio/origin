@@ -208,6 +208,7 @@ int gfx_init(int w, int h) {
   glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
   gfx_resize(w, h);
   fprintf(stderr, "[gfx] %s | %s | %s\n", glGetString(GL_VENDOR), glGetString(GL_RENDERER), glGetString(GL_VERSION));
+  gfx_etc_caps(); /* here, with the context, before a picture loader thread asks (#499) */
   return 1;
 }
 static int vpX, vpY, vpW, vpH, winH; /* viewport in GL coordinates */
@@ -1255,12 +1256,16 @@ static int etc_wanted(void) {
 #endif
   return SB_TEX_COMPRESS;
 }
-static void etc_detect(void) {
-  etcCaps = 0;
+/* asked on the thread that owns the GL context (gfx_init): a picture loader thread has none, glGetString answers
+   nothing there, and an answer kept from it left compressed pictures off until the next start (#499) */
+static int etc_detect(void) {
+  int caps = 0;
   if (!etc_wanted())
     goto done;
   const char *ver = (const char *)glGetString(GL_VERSION);
   const char *ext = (const char *)glGetString(GL_EXTENSIONS);
+  if (!ver)
+    return 0; /* (no context on this thread: "off" for now, not kept) */
   int v3 = ver && !strncmp(ver, "OpenGL ES 3", 11), e2 = 0, e1 = 0;
   GLint n = 0;
   glGetIntegerv(GL_NUM_COMPRESSED_TEXTURE_FORMATS, &n);
@@ -1277,14 +1282,15 @@ static void etc_detect(void) {
   }
   if (ext && strstr(ext, "GL_OES_compressed_ETC1_RGB8_texture"))
     e1 = 1;
-  etcCaps = ((v3 || e2) ? 1 : 0) | (e1 || v3 || e2 ? 2 : 0);
+  caps = ((v3 || e2) ? 1 : 0) | (e1 || v3 || e2 ? 2 : 0);
 done:
-  fprintf(stderr, "[gfx] compressed pictures: %s\n", etcCaps & 1 ? "ETC2" : etcCaps & 2 ? "ETC1" : "off");
+  fprintf(stderr, "[gfx] compressed pictures: %s\n", caps & 1 ? "ETC2" : caps & 2 ? "ETC1" : "off");
+  etcCaps = caps;
+  return caps;
 }
 int gfx_etc_caps(void) {
-  if (etcCaps < 0)
-    etc_detect();
-  return etcCaps;
+  int caps = etcCaps;
+  return caps >= 0 ? caps : etc_detect();
 }
 static GLenum etc_format(int fmt) {
   return fmt == 2 ? GL_COMPRESSED_RGBA8_ETC2_EAC : (etcCaps & 1) ? GL_COMPRESSED_RGB8_ETC2 : GL_ETC1_RGB8_OES;

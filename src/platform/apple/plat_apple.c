@@ -75,6 +75,26 @@ const char *plat_ui_locale(void) {
   }
   return locale[0] ? locale : NULL;
 }
+/* the hour as the system writes it ("j": the locale's, with the 24-Hour Time switch of Settings > General > Date & Time
+   on iOS and tvOS, and of Date & Time on a Mac): "HH" 24 hours, "h a" 12 */
+int plat_clock_24h(void) {
+  CFLocaleRef l = CFLocaleCopyCurrent();
+  CFStringRef f = l ? CFDateFormatterCreateDateFormatFromTemplate(NULL, CFSTR("j"), 0, l) : NULL;
+  char s[32] = "";
+  int r = -1;
+  if (cf_str(f, s, sizeof s)) {
+    for (const char *p = s; *p && r < 0; p++)
+      if (*p == 'H' || *p == 'k')
+        r = 1;
+      else if (*p == 'h' || *p == 'K')
+        r = 0;
+  }
+  if (f)
+    CFRelease(f);
+  if (l)
+    CFRelease(l);
+  return r;
+}
 char *plat_luna_call(const char *uri, const char *payload, int timeoutMs) {
   (void)uri;
   (void)payload;

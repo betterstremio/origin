@@ -4,7 +4,12 @@
 #include <libavformat/avformat.h>
 #include <libavutil/intreadwrite.h>
 #include <math.h>
+#include <stdio.h>
 #include <string.h>
+
+/* Why the last sp_decode_v1 call on this thread gave no picture, for the app's log (no address, no file name) */
+static _Thread_local char why[112];
+#define WHY(...) snprintf(why, sizeof why, __VA_ARGS__)
 
 typedef struct {
   SpRead read;
@@ -43,8 +48,10 @@ static int sample(const AVFrame *f, int p, int x, int y, int ten) {
 static int scale_frame(const AVFrame *f, unsigned char *rgb) {
   int ten = f->format == AV_PIX_FMT_YUV420P10LE;
   if ((!ten && f->format != AV_PIX_FMT_YUV420P && f->format != AV_PIX_FMT_YUVJ420P) || f->width <= 0 ||
-      f->height <= 0 || f->width > 4096 || f->height > 4096)
+      f->height <= 0 || f->width > 4096 || f->height > 4096) {
+    WHY("picture not supported: pixel format %d, %dx%d", f->format, f->width, f->height);
     return 0;
+  }
   double scale = fmin((double)SP_WIDTH / f->width, (double)SP_HEIGHT / f->height);
   int w = (int)(f->width * scale + .5), h = (int)(f->height * scale + .5);
   if (!w || !h)
@@ -65,8 +72,11 @@ static int scale_frame(const AVFrame *f, unsigned char *rgb) {
 }
 
 __attribute__((visibility("default"))) int sp_decode_v1(SpRead read, void *ctx, double seconds, unsigned char *rgb) {
-  if (!isfinite(seconds) || seconds < 0 || seconds > 86400)
+  why[0] = 0;
+  if (!isfinite(seconds) || seconds < 0 || seconds > 86400) {
+    WHY("time out of range");
     return 0;
+  }
   /* The plugin links its own hidden FFmpeg. Bound individual allocations from container metadata. */
   av_max_alloc(24 * 1024 * 1024);
   av_log_set_level(AV_LOG_QUIET);
@@ -81,17 +91,23 @@ __attribute__((visibility("default"))) int sp_decode_v1(SpRead read, void *ctx, 
   AVIOContext *io = buf ? avio_alloc_context(buf, len, 0, &in, read_bytes, NULL, seek_bytes) : NULL;
   if (!io) {
     av_free(buf);
+    WHY("no memory for the reader");
     goto done;
   }
-  if (!fmt || !frame || !pkt)
+  if (!fmt || !frame || !pkt) {
+    WHY("no memory for the decoder");
     goto done;
+  }
   fmt->pb = io;
   fmt->flags |= AVFMT_FLAG_CUSTOM_IO;
   fmt->max_streams = 64;
   fmt->max_index_size = 2 << 20;
   fmt->format_probesize = len;
-  if (avformat_open_input(&fmt, NULL, NULL, NULL) < 0)
+  int rc = avformat_open_input(&fmt, NULL, NULL, NULL);
+  if (rc < 0) {
+    WHY("container not opened (error %d): not a file this reader knows, or its head could not be read", rc);
     goto done;
+  }
   for (unsigned i = 0; i < fmt->nb_streams; i++) {
     AVStream *s = fmt->streams[i];
     if (s->codecpar->codec_type == AVMEDIA_TYPE_VIDEO && !(s->disposition & AV_DISPOSITION_ATTACHED_PIC)) {
@@ -99,33 +115,53 @@ __attribute__((visibility("default"))) int sp_decode_v1(SpRead read, void *ctx, 
       break;
     }
   }
-  if (vi < 0)
+  if (vi < 0) {
+    WHY("no video stream in %s", fmt->iformat ? fmt->iformat->name : "the container");
     goto done;
+  }
   AVStream *s = fmt->streams[vi];
   const AVCodecParameters *par = s->codecpar;
   if ((par->codec_id != AV_CODEC_ID_H264 && par->codec_id != AV_CODEC_ID_HEVC) || par->width <= 0 || par->height <= 0 ||
-      (int64_t)par->width * par->height > 4096 * 2160)
+      (int64_t)par->width * par->height > 4096 * 2160) {
+    WHY("video not supported: %s profile %d level %d, %dx%d in %s (H.264 and HEVC up to 4096x2160 only)",
+        avcodec_get_name(par->codec_id), par->profile, par->level, par->width, par->height,
+        fmt->iformat ? fmt->iformat->name : "?");
     goto done;
+  }
   const AVCodec *codec = avcodec_find_decoder(par->codec_id);
-  if (!codec || !(dec = avcodec_alloc_context3(codec)) || avcodec_parameters_to_context(dec, par) < 0)
+  if (!codec || !(dec = avcodec_alloc_context3(codec)) || avcodec_parameters_to_context(dec, par) < 0) {
+    WHY("no decoder for %s", avcodec_get_name(par->codec_id));
     goto done;
+  }
   dec->max_pixels = 4096 * 2304;
   dec->thread_count = 1;
   dec->skip_frame = AVDISCARD_NONKEY;
   dec->skip_loop_filter = AVDISCARD_ALL;
-  if (avcodec_open2(dec, codec, NULL) < 0)
+  if (avcodec_open2(dec, codec, NULL) < 0) {
+    WHY("decoder for %s profile %d level %d would not open", avcodec_get_name(par->codec_id), par->profile,
+        par->level);
     goto done;
+  }
   int64_t ts = av_rescale_q((int64_t)(seconds * 1000), (AVRational){ 1, 1000 }, s->time_base);
-  if (av_seek_frame(fmt, vi, ts, AVSEEK_FLAG_BACKWARD) < 0)
+  if (av_seek_frame(fmt, vi, ts, AVSEEK_FLAG_BACKWARD) < 0) {
+    WHY("seek failed: no index for %s in the bytes read (%s)", avcodec_get_name(par->codec_id), fmt->iformat->name);
     goto done;
+  }
+  WHY("no key frame found in 128 packets after the seek");
   for (int i = 0; i < 128 && av_read_frame(fmt, pkt) >= 0; i++) {
     if (pkt->stream_index == vi && (pkt->flags & AV_PKT_FLAG_KEY)) {
-      if (pkt->pts == AV_NOPTS_VALUE || fabs(pkt->pts * av_q2d(s->time_base) - seconds) > 15)
+      if (pkt->pts == AV_NOPTS_VALUE || fabs(pkt->pts * av_q2d(s->time_base) - seconds) > 15) {
+        WHY("nearest key frame is not within 15 s of the target");
         break;
+      }
+      WHY("%s key frame did not decode (profile %d level %d)", avcodec_get_name(par->codec_id), par->profile,
+          par->level);
       if (avcodec_send_packet(dec, pkt) >= 0) {
         avcodec_send_packet(dec, NULL);
-        if (avcodec_receive_frame(dec, frame) >= 0)
+        if (avcodec_receive_frame(dec, frame) >= 0) {
+          why[0] = 0;
           ok = scale_frame(frame, rgb);
+        }
       }
       break;
     }
@@ -140,4 +176,9 @@ done:
     av_freep(&io->buffer);
   avio_context_free(&io);
   return ok;
+}
+
+/* The reason for the last empty answer on this thread ("" after a picture); older libraries lack this */
+__attribute__((visibility("default"))) const char *sp_why_v1(void) {
+  return why;
 }

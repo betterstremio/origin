@@ -18,6 +18,7 @@
 #include "core/i18n.h"
 #include "core/json.h"
 #include "core/trailer.h"
+#include "core/tmcol.h"
 #include "ui/gfx.h"
 #include "ui/glass.h"
 #include "ui/img.h"
@@ -82,13 +83,19 @@ static void add(int a, const char *icon, const char *label) {
   snprintf(M.labels[M.n], sizeof M.labels[M.n], "%s", label);
   M.n++;
 }
-static void on_meta_toggle(cJSON *m, void *ud) {
-  (void)ud;
-  Item it = M.it;
+static void toggle_watched(const Item *held, const cJSON *m) {
+  Item it = *held;
   lib_toggle_watched(&it, js_arr(m, "videos"));
   app_refresh_boards();
   if (SCR == SCR_DETAIL)
     detail_refresh_watched();
+}
+/* a series' episode list came: ud is the title the menu was held on, kept with the request, since the menu may be open
+   on another card by the time the addons answer (sb_meta calls this once, whatever the answer) */
+static void on_meta_toggle(cJSON *m, void *ud) {
+  Item *held = ud;
+  toggle_watched(held, m);
+  free(held);
 }
 /* what an action did, said on the title's own card: a glass chip over it ("Added to Library", "Marked as watched");
    adding, it then folds into its icon, which flies up to the Library tab in one eased arc (a faint trail behind it)
@@ -458,6 +465,13 @@ static void act(int a) {
     break;
   }
   case A_WATCHED: {
+    int series = !strcmp(it.type, "series");
+    cJSON *m = series ? sb_meta_cached(it.type, it.id) : NULL;
+    Item *held = series && !m ? malloc(sizeof *held) : NULL;
+    if (series && !m && !held) {
+      menu_close();
+      break; /* cannot wait for the episodes: leave the watched state and feedback alone */
+    }
     int was = lib_is_marked_watched(&it);
     sound_play(SND_TOGGLE);
     if (was)
@@ -466,17 +480,14 @@ static void act(int a) {
       fx_start(3, "check", T("Marked as watched"));
       card_mark_pop(it.id);
     }
-  }
     menu_close();
-    if (!strcmp(it.type, "series")) {
-      cJSON *m = sb_meta_cached(it.type, it.id);
-      if (m)
-        on_meta_toggle(m, NULL);
-      else
-        sb_meta(it.type, it.id, on_meta_toggle, NULL);
+    if (held) {
+      *held = it;
+      sb_meta(it.type, it.id, on_meta_toggle, held);
     } else
-      on_meta_toggle(NULL, NULL);
+      toggle_watched(&it, m);
     break;
+  }
   case A_TRAILER:
     menu_close();
     detail_trailer(it.type, it.id, it.name);
@@ -682,6 +693,8 @@ void cwmenu_fx_lib(int added, const Item *it) {
     sb_poster_of(it, FX.poster, sizeof FX.poster);
 }
 void cwmenu_show(const Item *it) {
+  if (tmcol_is(it))
+    return; /* a collection card is no title: nothing to play, save or mark */
   float fx, fy, fw, fh, fr;
   int held = hold_trace_rect(&fx, &fy, &fw, &fh, &fr);
   if (it->ep) {

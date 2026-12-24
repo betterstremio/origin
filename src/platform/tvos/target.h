@@ -9,6 +9,7 @@
 #define SB_NATIVE_KEYBOARD 1 /* the system keyboard types every field, not the drawn one */
 #define SB_UIKIT_KEYBOARD 1 /* ... through SDL's UITextField, given each field's text and kind (keyboard_uikit.m) */
 #define SB_NO_SELF_QUIT 1 /* no Exit row; Menu at the top: the Home screen, the app kept (remote_tvos.m) */
+#define SB_NO_SIGALTSTACK 1 /* tvOS has no sigaltstack: no spare stack for a crash report (main.c) */
 #define SB_PKG_KIND "_tvos.ipa"
 #define SB_DL_SUFFIX ".dylib"
 #define SB_HAS_USB 0
@@ -18,6 +19,7 @@
 #define SB_VIDEO_UNDER 1 /* the video is a texture put under each finished frame (video_apple.c) */
 #define SB_TV_PACER 1 /* the frame loop's own pacing */
 #define SB_VSYNC_DEFAULT 1 /* the display link */
+#define SB_TV_IDLE 1 /* a Home left alone draws every 33 ms (main.c) */
 #define SB_REMOTE_PAD 1 /* the Siri Remote's touch surface: swipes become steps of the focus (core/swipe.c) */
 #define SB_ADAPTIVE_LAYOUT 0 /* the TV's 16:9 design, as on every TV */
 #define SB_STATIC_CURL 1 /* libcurl linked in (tools/apple/build-deps.sh) */
