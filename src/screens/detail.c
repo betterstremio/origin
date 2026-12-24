@@ -10,6 +10,7 @@
 #include "screens/sheet.h"
 #include "screens/faces.h"
 #include "screens/player.h"
+#include "core/a11y.h"
 #include "core/keys.h"
 #include "core/i18n.h"
 #include "core/json.h"
@@ -2081,6 +2082,8 @@ static void draw_btns(float lx, int rtl) {
       }
     }
   }
+  if (D.zone == 0 && (revpanel_page_k() <= 0 || revpanel_page_btns()) && D.btnIdx >= 0 && D.btnIdx < D.nbtn)
+    a11y_focus(DC.btnLbl[D.btn[D.btnIdx].kind]); /* (the screen reader) */
   /* resting on Play with the best stream on: how to reach every stream, after the row */
   {
     int on = D.zone == 0 && (revpanel_page_k() <= 0 || revpanel_page_btns()) && D.btnIdx < D.nbtn &&

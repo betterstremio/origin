@@ -43,4 +43,5 @@
 #define SB_GAMEPAD 1 /* a game controller's shoulder buttons seek (core/gamepad.c through SDL) ... */
 #define SB_GAMEPAD_SYSTEM_KEYS 1 /* ... its D-pad, A, B and Start already arrive as the remote's keys */
 #define SB_SYSTEM_REDUCE_MOTION 1 /* plat_reduce_motion: the system's own "reduce motion" is the default of Appearance > Reduce motion */
+#define SB_SCREEN_READER 1 /* plat_screen_reader, plat_announce: the focused item is read out (core/a11y.c) */
 #endif

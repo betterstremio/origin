@@ -43,6 +43,7 @@
 #include "core/castlink.h"
 #include <SDL2/SDL.h>
 #include "core/form.h"
+#include "core/a11y.h"
 #include "core/touch.h"
 #include "screens/phone.h"
 #include "core/video.h"
@@ -1229,6 +1230,8 @@ void topnav_draw(void) {
         gfx_ring(x, BAR_Y - BAR_H / 2, w, BAR_H, BAR_H / 2, 1.5f, WHITE_A(175));
 #else
       int f = chipFocused(i);
+      if (f)
+        a11y_focus(i == NAV_SEARCH ? T("Search") : chipLabel(i)); /* (the screen reader) */
       tween_to(&em[i], f ? 1 : 0, 0.2f, EASE_CSS_EASE);
       tween_tick(&em[i], DT); /* the words go dark as the pill arrives under them */
       uint32_t rest = chipCur(i) && !topNav.active ? WHITE_A(255) : WHITE_A(230);
@@ -1246,6 +1249,8 @@ void topnav_draw(void) {
 #endif
     }
     /* the start: a notice out of the picture, then the picture, its caret and (an update waiting) a dot */
+    if (topNav.active && topNav.idx == NAV_SET && !update_pill_focused() && !profpanel_is_open())
+      a11y_focus(T("Settings"));
     float px = topNav.chipX[NAV_SET], py = BAR_Y - PIC_D / 2, nk = update_dot_hide();
     update_pill_draw(px - 14);
     float pk = profpanel_k(); /* the menu out: its card holds the picture */
@@ -3176,6 +3181,7 @@ void app_draw_under(void) {
   occOn = occWas;
 }
 void app_draw(void) {
+  a11y_tick(); /* (the focus the last frame named) */
   occOn = occNOn;
   occX = occNX;
   occY = occNY;

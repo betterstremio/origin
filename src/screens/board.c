@@ -1,3 +1,4 @@
+#include "core/a11y.h"
 #include "core/saved_collections.h"
 #include "core/fillstat.h"
 #include "screens/board.h"
@@ -4308,7 +4309,8 @@ static void row_draw(Board *b, Row *r, int ri, float y, int near, float rowA) {
   }
   if (L.slot && near)
     row_ahead(r, (int)cw, (int)ch);
-  if (active && r->col < r->items.n) {
+  if (active && r->col >= 0 && r->col < r->items.n) {
+    a11y_focus(r->items.items[r->col].name); /* (the screen reader) */
     float x = 48 + lay_x(&L, r->col, step) + rk0 + (rem && r->col >= b->remIdx ? step * (1 - rk) : 0);
     if (rtl)
       x = SB_W - x - cw;
@@ -4377,6 +4379,8 @@ static void row_draw(Board *b, Row *r, int ri, float y, int near, float rowA) {
         if (on != pass)
           continue;
         const ColFolder *f = &r->tiles[i];
+        if (on)
+          a11y_focus(f->title);
         float x = 48 + i * step - off;
         if (rtl)
           x = SB_W - x - cw;
@@ -4411,6 +4415,8 @@ static void row_draw(Board *b, Row *r, int ri, float y, int near, float rowA) {
       if (ca < 1)
         gfx_opacity_push(ca);
       lift_begin(lk, on, 0, x, cy, cw, ch, CARD_R);
+      if (on)
+        a11y_focus(T("See All"));
       gfx_rrect(x, cy, cw, ch, CARD_R, WHITE_A(on ? 40 : 18));
       text_draw(T("See All"), x + cw / 2, cy + (ch - lh) / 2, 31, 600, WHITE_A(on ? 255 : 191), 0, cw - 32,
                 ALIGN_CENTER);

@@ -3,6 +3,7 @@
    row to row; switches flip with OK, choices drill in (the settings slide out to the left, the choices come in
    from the right); the accent blobs drift behind (app.c, shared with Search); a key-hint bar at the bottom. */
 #include "core/partyapp.h"
+#include "core/a11y.h"
 #include "core/seekpreview.h"
 #include "core/subedge.h"
 #include "core/subpos.h"
@@ -3995,6 +3996,26 @@ static void draw(void) {
   if (form_touch()) {
     draw_phone();
     return;
+  }
+  /* the screen reader: the focused category, setting (with its value and what it does) or choice. Not while the top
+     bar has the focus: it names its own, and two names in one frame would keep restarting the wait */
+  if (!topNav.active && a11y_on()) {
+    char a[600], vb[200];
+    a[0] = 0;
+    if (S.zone == 0)
+      snprintf(a, sizeof a, "%s", T(cats[S.cat].lb));
+    else if (S.zone == 1 && S.idx >= 0 && S.idx < cats[S.cat].n) {
+      const Setting *o = &cats[S.cat].opts[S.idx];
+      int val = !o->action && !o->info;
+      const char *ds = o->raw || !o->ds[0] ? o->ds : T(o->ds);
+      snprintf(a, sizeof a, "%s%s%s%s%s", o->raw ? o->lb : T(o->lb), val ? ", " : "",
+               val ? val_text(o, vb, sizeof vb) : "", *ds ? ". " : "", ds);
+    } else if (S.zone == 2 && !ordMode) {
+      const Setting *o = pick_setting();
+      if (o && S.pick >= 0 && S.pick < o->nopts)
+        snprintf(a, sizeof a, "%s", T(o->opts[S.pick].lb));
+    }
+    a11y_focus(a);
   }
 #if SB_SCREEN_FIT
   if (S.zone >= 1 && S.cat < ncat && S.idx < cats[S.cat].n && !strcmp(cats[S.cat].opts[S.idx].k, "screenFit")) {
