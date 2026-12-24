@@ -5,6 +5,7 @@
 #include "core/net.h"
 #include "core/file_read.h"
 #include "core/update.h"
+#include "core/sbthread.h"
 #include "cJSON.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -18,6 +19,7 @@
 #ifndef _WIN32
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <unistd.h>
 #endif
 #include <SDL2/SDL.h>
@@ -45,6 +47,8 @@ static CURLMcode (*f_multi_setopt)(CURLM *, CURLMoption, ...);
 static CURLMcode (*f_multi_add_handle)(CURLM *, CURL *);
 static CURLMcode (*f_multi_remove_handle)(CURLM *, CURL *);
 static CURLMcode (*f_multi_perform)(CURLM *, int *);
+static CURLcode (*f_easy_send)(CURL *, const void *, size_t, size_t *); /* optional: net_ws_* */
+static CURLcode (*f_easy_recv)(CURL *, void *, size_t, size_t *);
 static CURLMcode (*f_multi_wait)(CURLM *, struct curl_waitfd *, unsigned int, int, int *);
 static CURLMsg *(*f_multi_info_read)(CURLM *, int *);
 static char caPath[1024];
@@ -109,6 +113,8 @@ static int resolve(void) {
   f_multi_perform = curl_multi_perform;
   f_multi_wait = curl_multi_wait;
   f_multi_info_read = curl_multi_info_read;
+  f_easy_send = curl_easy_send;
+  f_easy_recv = curl_easy_recv;
   return 1;
 #else
   static const char *names[] = { "libcurl.so.5", "libcurl.so.4", "libcurl.so", NULL };
@@ -141,6 +147,8 @@ static int resolve(void) {
   *(void **)(&f_share_setopt) = dlsym(h, "curl_share_setopt");
   *(void **)(&f_share_cleanup) = dlsym(h, "curl_share_cleanup");
   *(void **)(&f_version_info) = dlsym(h, "curl_version_info");
+  *(void **)(&f_easy_send) = dlsym(h, "curl_easy_send");
+  *(void **)(&f_easy_recv) = dlsym(h, "curl_easy_recv");
 #define M(name) *(void **)(&f_multi_##name) = dlsym(h, "curl_multi_" #name)
   M(init);
   M(cleanup);
@@ -582,7 +590,7 @@ static void fix_result(const char *host, CURLcode rc, long code, const char *ip)
   pthread_mutex_unlock(&fxMu);
   if (start) {
     pthread_t t;
-    if (pthread_create(&t, NULL, doh_main, (void *)(intptr_t)i) == 0)
+    if (sb_thread_start(&t, doh_main, (void *)(intptr_t)i) == 0)
       pthread_detach(t);
     else {
       pthread_mutex_lock(&fxMu);
@@ -1025,7 +1033,7 @@ static void *worker(void *arg) {
 }
 static int start_worker(int slot) {
   pthread_t t;
-  if (pthread_create(&t, NULL, worker, (void *)(size_t)slot))
+  if (sb_thread_start(&t, worker, (void *)(size_t)slot))
     return 0;
   pthread_detach(t);
   return 1;
@@ -1227,7 +1235,7 @@ static int start_slow_worker(void) {
     return 0;
   pthread_t t;
   if (f_multi_setopt(m, CURLMOPT_MAXCONNECTS, (long)keepConns) != CURLM_OK || !slow_wake_open() ||
-      pthread_create(&t, NULL, slow_worker, m) != 0) {
+      sb_thread_start(&t, slow_worker, m) != 0) {
     slow_wake_close();
     f_multi_cleanup(m);
     return 0;
@@ -1342,7 +1350,7 @@ int net_init(const char *ca) {
       slow += start_worker(i);
   }
   pthread_t t;
-  if (!quick || !slow || !background || pthread_create(&t, NULL, file_worker, NULL)) {
+  if (!quick || !slow || !background || sb_thread_start(&t, file_worker, NULL)) {
     fprintf(stderr, "[net] missing worker (quick %d slow %d background %d)\n", quick, slow, background);
     return -1;
   }
@@ -1567,7 +1575,7 @@ void net_json_free(cJSON *j) {
   pthread_mutex_lock(&jfMu);
   if (!jfThread) {
     pthread_t t;
-    if (pthread_create(&t, NULL, jf_run, NULL) == 0) {
+    if (sb_thread_start(&t, jf_run, NULL) == 0) {
       pthread_detach(t);
       jfThread = 1;
     }
@@ -1594,7 +1602,11 @@ cJSON *net_json(const unsigned char *body) {
   } /* the tree the worker made: the caller owns it */
   return body ? cJSON_Parse((const char *)body) : NULL;
 }
+/* a frame's share for answers: past it the rest wait, in order, for the next frame (at start or on coming back many
+   land at once, and a catalogue's answer is built into its row here) */
+#define PUMP_MS 6
 void net_pump(void) {
+  Uint32 t0 = SDL_GetTicks();
   pthread_mutex_lock(&mu);
   /* Keep the rest of this batch visible to cancellation, including from a callback. */
   Req *last = finishedTail;
@@ -1634,6 +1646,8 @@ void net_pump(void) {
     req_release(r);
     pthread_mutex_lock(&mu);
     npending--;
+    if (SDL_GetTicks() - t0 >= PUMP_MS)
+      break; /* (still in finished: a cancel reaches them there) */
   }
   pthread_mutex_unlock(&mu);
 }
@@ -2345,4 +2359,128 @@ int net_range_get(NetRange *h, const char *url, long long start, long len, unsig
   if (r.status >= 400)
     return NR_HTTP;
   return NR_NET;
+}
+
+/* ---- a connection kept open for a WebSocket (net.h, net_ws_*) ------------------------------------------------ */
+/* libcurl's connect-only mode: it makes the connection (the lookup, the TCP, and the TLS for https) and then lets go of
+   the protocol; the bytes go through curl_easy_send / curl_easy_recv. Every libcurl since 7.18 has these, which one
+   built without WebSocket support (a TV's system one) does too: the WebSocket is spoken in core/wsframe.c. */
+struct NetWs {
+  CURL *c;
+  curl_socket_t s;
+};
+int net_ws_supported(void) {
+  return __atomic_load_n(&curlReady, __ATOMIC_ACQUIRE) && f_easy_send && f_easy_recv;
+}
+/* 1 ready, 0 time is up, -1 the socket failed */
+static int ws_wait(curl_socket_t s, int forWrite, int ms) {
+  if (ms < 0)
+    ms = 0;
+#ifdef _WIN32
+  fd_set fds;
+  FD_ZERO(&fds);
+  FD_SET(s, &fds);
+  struct timeval tv = { ms / 1000, (ms % 1000) * 1000 };
+  int r = select(0, forWrite ? NULL : &fds, forWrite ? &fds : NULL, NULL, &tv);
+#else
+  struct pollfd p = { s, (short)(forWrite ? POLLOUT : POLLIN), 0 };
+  int r = poll(&p, 1, ms);
+  if (r < 0 && errno == EINTR)
+    return 0;
+#endif
+  return r < 0 ? -1 : r > 0;
+}
+NetWs *net_ws_open(const char *url, int timeoutMs) {
+  if (!net_ws_supported() || !url)
+    return NULL;
+  CURL *c = f_easy_init();
+  if (!c)
+    return NULL;
+  NetWs *w = calloc(1, sizeof *w);
+  if (!w) {
+    f_easy_cleanup(c);
+    return NULL;
+  }
+  char eb[CURL_ERROR_SIZE];
+  eb[0] = 0;
+  f_easy_setopt(c, CURLOPT_URL, url);
+  f_easy_setopt(c, CURLOPT_CONNECT_ONLY, 1L);
+  /* (no h2 in the ALPN: an Upgrade is HTTP/1.1's) */
+  f_easy_setopt(c, CURLOPT_HTTP_VERSION, (long)CURL_HTTP_VERSION_1_1);
+  f_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
+  f_easy_setopt(c, CURLOPT_CONNECTTIMEOUT_MS, (long)timeoutMs);
+  if (!http_only(c)) {
+    f_easy_cleanup(c);
+    free(w);
+    return NULL;
+  }
+  if (caPath[0])
+    f_easy_setopt(c, CURLOPT_CAINFO, caPath);
+  f_easy_setopt(c, CURLOPT_ERRORBUFFER, eb);
+  CURLcode rc = f_easy_perform(c);
+  f_easy_setopt(c, CURLOPT_ERRORBUFFER, (char *)NULL);
+  curl_socket_t s = CURL_SOCKET_BAD;
+  if (rc == CURLE_OK) {
+#ifdef CURLINFO_ACTIVESOCKET
+    if (f_easy_getinfo(c, CURLINFO_ACTIVESOCKET, &s) != CURLE_OK)
+      s = CURL_SOCKET_BAD;
+#endif
+    if (s == CURL_SOCKET_BAD) { /* (a libcurl before 7.45) */
+      long ls = -1;
+      if (f_easy_getinfo(c, CURLINFO_LASTSOCKET, &ls) == CURLE_OK && ls >= 0)
+        s = (curl_socket_t)ls;
+    }
+  }
+  if (rc != CURLE_OK || s == CURL_SOCKET_BAD) {
+    fprintf(stderr, "[net] ws connect failed: curl %d (%s)\n", (int)rc, eb[0] ? eb : "no message");
+    f_easy_cleanup(c);
+    free(w);
+    return NULL;
+  }
+  w->c = c;
+  w->s = s;
+  return w;
+}
+int net_ws_send(NetWs *w, const void *buf, size_t n, int timeoutMs) {
+  size_t off = 0;
+  unsigned long long end = ms_now() + (unsigned long long)(timeoutMs > 0 ? timeoutMs : 0);
+  while (off < n) {
+    size_t sent = 0;
+    CURLcode rc = f_easy_send(w->c, (const char *)buf + off, n - off, &sent);
+    if (rc == CURLE_OK) {
+      off += sent;
+      continue;
+    }
+    if (rc != CURLE_AGAIN)
+      return -1;
+    unsigned long long now = ms_now();
+    if (now >= end || ws_wait(w->s, 1, (int)(end - now)) < 0)
+      return -1;
+  }
+  return 0;
+}
+int net_ws_recv(NetWs *w, void *buf, size_t cap, int timeoutMs) {
+  unsigned long long end = ms_now() + (unsigned long long)(timeoutMs > 0 ? timeoutMs : 0);
+  for (;;) {
+    size_t got = 0;
+    CURLcode rc = f_easy_recv(w->c, buf, cap, &got);
+    if (rc == CURLE_OK)
+      return got ? (int)got : -1; /* (nothing and no error: the peer closed) */
+    if (rc != CURLE_AGAIN)
+      return -1;
+    unsigned long long now = ms_now();
+    if (now >= end)
+      return 0;
+    int r = ws_wait(w->s, 0, (int)(end - now));
+    if (r < 0)
+      return -1;
+    if (r == 0)
+      return 0;
+  }
+}
+void net_ws_close(NetWs *w) {
+  if (!w)
+    return;
+  f_easy_cleanup(w->c);
+  free(w);
 }

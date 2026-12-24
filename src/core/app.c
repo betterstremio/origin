@@ -1,3 +1,4 @@
+#include "core/partyapp.h"
 #include "core/app.h"
 #include "platform/plat.h"
 #include "core/bgtrailer.h"
@@ -11,6 +12,8 @@
 #include "ui/widgets.h"
 #include "ui/sound.h"
 #include "screens/revpanel.h"
+#include "screens/catgrid.h"
+#include "core/tmcol.h"
 #include "ui/glass.h"
 #include "screens/welcome.h"
 #include "ui/gfx.h"
@@ -676,13 +679,14 @@ static void toast_draw(void) {
     gfx_opacity_pop();
   gfx_opacity_pop();
 }
-#if !SB_MAC_UI
+#if !SB_MAC_UI && !SB_WINDOWED && !SB_NO_SELF_QUIT
 static double exitAt = -10;
 #endif
 void exit_ask(void) {
-#if SB_NO_SELF_QUIT && !SB_REMOTE_PAD
-  return; /* iOS: an app is left with the Home gesture, never ended by itself */
-#elif !SB_MAC_UI /* a Mac app never quits on Escape or Back (Command+Q does) */
+#if SB_NO_SELF_QUIT
+  return; /* iOS and tvOS: an app is left with the Home gesture or the remote's Menu (the system's), never ended by
+             itself: a keyboard's Escape at the top does nothing */
+#elif !SB_MAC_UI && !SB_WINDOWED /* a Mac or a PC never quits on Escape or Back (Command+Q, Alt+F4 do) */
   if (NOW - exitAt < 2.5) {
     app_quit();
     return;
@@ -692,9 +696,10 @@ void exit_ask(void) {
 #endif
 }
 #if SB_REMOTE_PAD && SB_NO_SELF_QUIT
-/* tvOS: 1 when Back now would leave the app: the second Back of "Press again to exit" at Home's top bar, Back on the
-   sign-in, or on a locked profile's "Who's watching?" at the start. remote_tvos.m then hands the remote's Menu press to
-   the system, which shows the Apple TV's Home screen and keeps the app suspended, instead of the app ending itself */
+/* tvOS: 1 when Back now would leave the app: Back at Home's top bar (the app's top: no "Press again to exit", as Apple
+   asks), Back on the sign-in, or on a locked profile's "Who's watching?" at the start. remote_tvos.m then hands the
+   remote's Menu press to the system, which shows the Apple TV's Home screen and keeps the app suspended, instead of the
+   app ending itself */
 int app_back_leaves(void) {
   if (form_touch() || saver_on() || player_open() || topNav.want >= 0)
     return 0;
@@ -704,7 +709,7 @@ int app_back_leaves(void) {
     return 0;
   if (SCR == SCR_LOGIN)
     return login_back_leaves();
-  return SCR == SCR_HOME && topNav.active && NOW - exitAt < 2.5;
+  return SCR == SCR_HOME && topNav.active;
 }
 #endif
 
@@ -1863,6 +1868,16 @@ void app_open_external(const char *url, const char *name) {
   qrcard_show(&o);
 }
 void app_open_item(const Item *it) {
+  if (tmcol_is(it)) { /* Search's collection card: a page of its films, each of which opens as any title */
+    CatParams cp;
+    memset(&cp, 0, sizeof cp);
+    cp.tmdbCol = tmcol_tmdb_id(it);
+    if (cp.tmdbCol) {
+      snprintf(cp.title, sizeof cp.title, "%s", it->name);
+      app_go(SCR_CAT, &cp, 0);
+    }
+    return;
+  }
   if (it->cw && !it->up) {
     Stream st;
     if (sb_resume_stream(it->id, it->videoId, &st)) {
@@ -1962,6 +1977,16 @@ int app_ptr_over(float x, float y, float w, float h) {
 int app_ptr_hovers(void (*focus)(int, int), int a) {
   return PTR.hasOver && PTR.over.focus == focus && PTR.over.a == a;
 } /* (last frame's rectangles) */
+int app_pointer_shape(void) {
+  if (!PTR.on || player_open())
+    return 0; /* (the film takes the pointer itself) */
+  const Hit *h = hit_at(PTR.x, PTR.y);
+  if (!h || h->shield || (!h->act && !h->focus))
+    return 0;
+  if (h->text)
+    return 2;
+  return h->w >= SB_W && h->h >= SB_H ? 0 : 1; /* (a click anywhere that closes a panel is not something to point at) */
+}
 static void ptr_show(void) {
   int was = PTR.arrowHid;
   PTR.arrowHid = 0;
@@ -2275,9 +2300,9 @@ void app_pointer_wheel_at(float dx, float dy, float x, float y, int shift) {
     return;
   lastIn = NOW;
   if (player_open()) {
-    extern void player_wheel(float dy);
+    extern void player_wheel(float dx, float dy);
     PTR.wheelAxis = 0;
-    player_wheel(dy);
+    player_wheel(dx, dy);
     return;
   }
   if (SCR == SCR_SET && !app_overlay) {
@@ -2304,8 +2329,8 @@ void app_pointer_wheel(float dx, float dy) {
     return;
   lastIn = now;
   if (player_open()) {
-    extern void player_wheel(float dy);
-    player_wheel(dy);
+    extern void player_wheel(float dx, float dy);
+    player_wheel(dx, dy);
     return;
   }
   if (now - PTR.wheelAt > 0.4)
@@ -2339,7 +2364,7 @@ void app_pointer_wheel(float dx, float dy) {
 #endif
 #endif
 }
-/* a desktop's right button: the menu of the card under it (as holding OK on it), or Back where there is none */
+/* a desktop's right button: the menu of the card under it (as holding OK on it); where there is none it does nothing */
 int app_pointer_menu(float x, float y) {
   if (saver_on() || player_open())
     return 0;
@@ -2576,6 +2601,16 @@ void app_menu_settings(void) {
     app_open_settings();
   }
 }
+/* ... and its Search (Command+F): the green key, where that key opens Search */
+int app_search_ok(void) {
+  return SCR != SCR_LOGIN && !app_overlay && !player_open() && !saver_on() && !form_touch();
+}
+void app_menu_search(void) {
+  if (app_search_ok()) {
+    app_key(K_GREEN, 1, 0);
+    app_key(K_GREEN, 0, 0);
+  }
+}
 #endif
 static void key_dispatch(int k, int repeat) {
   if (k == K_OK && repeat) {
@@ -2591,6 +2626,11 @@ static void key_dispatch(int k, int repeat) {
     int back = SCR == (k == K_RED ? SCR_SET : SCR_SEARCH) && colorFromSet;
     orbs_pulse(back ? ORB_BACK : k == K_RED ? ORB_RED : ORB_GREEN, back ? 0.8f : 1);
   } /* (its own page: they breathe out as it leaves) */
+  if (k == K_MENU) {
+    if (!repeat)
+      app_menu_key();
+    return;
+  } /* the remote's menu key: what holding OK opens (the card's menu, a title page's sources, a sheet row's own) */
   if (app_overlay) {
     if (k == K_OK && menuGuard)
       return;
@@ -2805,6 +2845,7 @@ void app_tick(float dt) {
     app_go(SCR_DISC, NULL, 1); /* the page's tab went (switched off from the phone app, its addon gone): Home */
   bg_tick(dt);
   sync_tick();
+  partyapp_tick();
   recs_tick();
   anilist_tick();
   if (app_splash_done && !player_open() && app_anime_on())
@@ -2833,6 +2874,17 @@ void app_tick(float dt) {
         plat_immersive(po);
         gfx_film_layout(po && !form_tablet() ? 1600 : 0);
         gfx_touch_layout(po ? 0 : form_density());
+      }
+    }
+    static Uint32 textAt;
+    if (form_touch() && SDL_GetTicks() - textAt >= 2000) {
+      textAt = SDL_GetTicks();
+      if (form_text_scale_changed()) { /* the system's text size changed while the app ran: the pages again at it */
+        fprintf(stderr, "[form] text size: %.2f px per dp\n", form_density());
+        img_set_draw_scale_up(form_density());
+        form_safe_refresh();
+        if (!po)
+          gfx_touch_layout(form_density());
       }
     }
   } /* into the player: one faint sound, then the film has the audio alone; a phone turns sideways for it, its bars go,

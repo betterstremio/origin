@@ -13,6 +13,8 @@
 static unsigned char *FILEB;
 static long FILEN;
 static int REFUSE_STRICT, STRICT_READS;
+static const unsigned char *TRACK_PRIV; /* the video track's CodecPrivate (hvcC), when set: the codec is then HEVC */
+static int TRACK_PRIVN;
 static long long TOTAL_SKEW; /* the size the server reports, off by this (the file changed between reads) */
 struct NetRange {
   int strict;
@@ -114,6 +116,7 @@ enum {
   E_TNUM = 0xD7,
   E_TTYPE = 0x83,
   E_CODEC = 0x86,
+  E_CODECPRIV = 0x63A2,
   E_CLUSTER = 0x1F43B675,
   E_TIMECODE = 0xE7,
   E_SIMPLEBLOCK = 0xA3,
@@ -164,7 +167,11 @@ static void part_body(const Part *p, const long long *rel, Buf *body) {
     Buf t = { 0 };
     put_uint(&t, E_TNUM, 1, 1);
     put_uint(&t, E_TTYPE, 1, 1);
-    put_raw_el(&t, E_CODEC, (const unsigned char *)"V_MPEG4/ISO/AVC", 15);
+    if (TRACK_PRIV) {
+      put_raw_el(&t, E_CODEC, (const unsigned char *)"V_MPEGH/ISO/HEVC", 16);
+      put_raw_el(&t, E_CODECPRIV, TRACK_PRIV, TRACK_PRIVN);
+    } else
+      put_raw_el(&t, E_CODEC, (const unsigned char *)"V_MPEG4/ISO/AVC", 15);
     put_el(body, E_TENTRY, &t);
     free(t.b);
   } else if (p->id == E_CLUSTER) {
@@ -246,6 +253,42 @@ static void check(const char *name, int want, int ask, int p2p, int expectStrict
   printf("  %-58s %-8s %s\n", name, kname(k), ok ? "ok" : "FAIL");
   if (!ok) {
     printf("    wanted %s, %d strict read(s) (got %d)\n", kname(want), expectStrictReads, STRICT_READS);
+    fails++;
+  }
+}
+
+/* #364: the video track's chroma format from its hvcC. Real records (HEVCDecoderConfigurationRecord: 22 bytes, then one
+   VPS array) of three encodes: Main 10 4:2:0, Format Range Extensions 4:2:2 10-bit and 4:4:4 10-bit */
+#define HVCC(profile, compat, c0, chroma)                                                                  \
+  { 0x01,   profile, compat, 0x00, 0x00, 0x00, c0,   0x00, 0x00, 0x00, 0x00, 0x00, 0x99, 0xF0, 0x00, 0xFC, \
+    chroma, 0xFA,    0xFA,   0x00, 0x00, 0x0F, 0x01, 0xA0, 0x00, 0x01, 0x00, 0x04, 0x40, 0x01, 0x0C, 0x01 }
+static const unsigned char HVCC_420[] = HVCC(0x02, 0x20, 0x90, 0xFD); /* Main 10 */
+static const unsigned char HVCC_422[] = HVCC(0x04, 0x08, 0x90, 0xFE); /* RExt, 4:2:2 */
+static const unsigned char HVCC_444[] = HVCC(0x04, 0x08, 0x84, 0xFF); /* RExt, 4:4:4 */
+static const unsigned char HVCC_GREY[] = HVCC(0x04, 0x08, 0x84, 0xFC);
+static const unsigned char HVCC_BADVER[] = HVCC(0x04, 0x08, 0x84, 0xFF); /* (patched to version 2 below) */
+static void check_chroma(const char *name, const unsigned char *priv, int n, int want) {
+  Part p[] = { { E_INFO }, { E_TRACKS }, { E_CLUSTER } };
+  TRACK_PRIV = priv;
+  TRACK_PRIVN = n;
+  build(p, 3);
+  TRACK_PRIV = NULL;
+  MkvSession *s = mkv_open("http://test/file.mkv", 0, 0);
+  int c = -1, listed = 0;
+  for (double t0 = now_s(); now_s() - t0 < 10;) {
+    listed = mkv_listed(s);
+    if (listed)
+      break;
+    struct timespec ts = { 0, 2000000 };
+    nanosleep(&ts, NULL);
+  }
+  if (listed)
+    c = mkv_video_chroma(s);
+  mkv_close(s);
+  int ok = listed && c == want;
+  printf("  %-58s %-8d %s\n", name, c, ok ? "ok" : "FAIL");
+  if (!ok) {
+    printf("    wanted %d (listed %d)\n", want, listed);
     fails++;
   }
 }
@@ -444,6 +487,23 @@ int main(int argc, char **argv) {
     FILEB = calloc(1, FILEN);
     memcpy(FILEB, "RIFF....AVI ", 12);
     check("not Matroska", MKV_IDX_UNKNOWN, 1, 0, 0);
+  }
+  /* the chroma format of an HEVC track, read from the head (#364) */
+  check_chroma("hvcC Main 10: 4:2:0", HVCC_420, sizeof HVCC_420, 1);
+  check_chroma("hvcC RExt: 4:2:2", HVCC_422, sizeof HVCC_422, 2);
+  check_chroma("hvcC RExt: 4:4:4", HVCC_444, sizeof HVCC_444, 3);
+  check_chroma("hvcC RExt: monochrome", HVCC_GREY, sizeof HVCC_GREY, 0);
+  check_chroma("hvcC cut short (21 bytes)", HVCC_444, 21, -1);
+  {
+    unsigned char bad[sizeof HVCC_BADVER];
+    memcpy(bad, HVCC_BADVER, sizeof bad);
+    bad[0] = 2;
+    check_chroma("hvcC of another version", bad, sizeof bad, -1);
+  }
+  check_chroma("an AVC track has no HEVC chroma", NULL, 0, -1);
+  if (mkv_hevc_chroma(NULL, 40) != -1 || mkv_hevc_chroma(HVCC_444, 0) != -1) {
+    printf("  mkv_hevc_chroma on nothing: FAIL\n");
+    fails++;
   }
   free(FILEB);
   printf(fails ? "mkvidx: %d FAILED\n" : "mkvidx: all passed\n", fails);

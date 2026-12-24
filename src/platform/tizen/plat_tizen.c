@@ -72,6 +72,8 @@ int plat_map_key(const SDL_KeyboardEvent *e) {
     case SDLK_AUDIOSTOP: return K_STOP;
     case SDLK_AUDIOREWIND: return K_REW;
     case SDLK_AUDIOFASTFORWARD: return K_FF;
+    case SDLK_AUDIONEXT: return K_NEXT_EP; /* (host_bridge.c: Next / Previous, and the chapter keys) */
+    case SDLK_AUDIOPREV: return K_PREV_EP;
     case SDLK_F1: return K_RED;
     case SDLK_F2: return K_GREEN;
     case SDLK_F3: return K_YELLOW;

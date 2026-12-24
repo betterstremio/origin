@@ -912,18 +912,21 @@ static void on_prop(mpv_event_property *p, int id) {
     break;
   }
 }
-static void keep_awake(int on) { /* a film playing keeps the display on; a preview in a card does not */
+/* a film playing keeps the display on (2); a preview in a card does not (0). A Mac's minimised or hidden window keeps
+   only the computer awake (1): the sound goes on, the screen may sleep (Windows does the same, video_win.c) */
+static void keep_awake(int on) {
   if (on == awake)
     return;
   awake = on;
 #if TARGET_OS_OSX
-  if (on)
-    IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleDisplaySleep, kIOPMAssertionLevelOn,
-                                CFSTR("Origin is playing a video"), &awakeId);
-  else if (awakeId) {
+  if (awakeId) {
     IOPMAssertionRelease(awakeId);
     awakeId = 0;
   }
+  if (on)
+    IOPMAssertionCreateWithName(on == 2 ? kIOPMAssertionTypePreventUserIdleDisplaySleep
+                                        : kIOPMAssertionTypePreventUserIdleSystemSleep,
+                                kIOPMAssertionLevelOn, CFSTR("Origin is playing a video"), &awakeId);
 #else /* the idle timer: SDL turns it off while a film plays */
   if (on)
     SDL_DisableScreenSaver();
@@ -1033,7 +1036,13 @@ void video_pump(void) {
   }
   if (!S.active && tgt.tex)
     gfx_target_free(&tgt); /* (no video: the texture's memory goes back) */
-  keep_awake(st == VID_PLAYING && R.w >= SB_W * 0.9f);
+  int on = st == VID_PLAYING && R.w >= SB_W * 0.9f ? 2 : 0;
+#if TARGET_OS_OSX
+  SDL_Window *w = SDL_GL_GetCurrentWindow();
+  if (on && w && (SDL_GetWindowFlags(w) & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN)))
+    on = 1;
+#endif
+  keep_awake(on);
 }
 /* playback speed: held controls and the phone's Speed choice */
 int video_set_rate(float rate) {

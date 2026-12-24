@@ -18,6 +18,7 @@
 #define SB_WINDOWED 1 /* a desktop window: resized, fullscreen, minimised; a mouse and a keyboard */
 #define SB_PRECISE_POINTER_NAV 1 /* keep pointer hover and wheel input out of tab focus */
 #define SB_ADAPTIVE_LAYOUT 1 /* use the entire window without stretching the 16:9 design */
+#define SB_SYSTEM_REDUCE_MOTION 1 /* plat_reduce_motion: "Animation effects" off is Reduce motion's default */
 #define SB_STATIC_CURL 1
 #define SB_CACHE_MB 400
 #define SB_IMG_BUDGET_MB 96
@@ -38,6 +39,7 @@
 #define SB_REMOTE_GUIDE 0 /* the first-start tour leaves out the remote's keys (user, 2026-11-10) */
 #define SB_BEST_ON_BY_DEFAULT 1 /* autoplay: no first-start guide here to switch it on, so on until switched off */
 #define SB_PHONE_TYPE 0 /* no "Type on your phone" code in Search: a keyboard types (user, 2026-11-11) */
+#define SB_TEXT_EDIT 1 /* a keyboard edits a typed line: caret, selection, clipboard (plat_edit_key) */
 #define SB_KEYS_NEED_GAMEPAD 1 /* the drawn keys (Search, a profile or collection name, the language filter) only while a
                                   gamepad is connected: a keyboard types, as on a Mac */
 const char *win_font_dir(void); /* (plat_win.c: where Windows keeps its fonts) */
