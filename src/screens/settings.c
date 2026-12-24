@@ -3,6 +3,7 @@
    row to row; switches flip with OK, choices drill in (the settings slide out to the left, the choices come in
    from the right); the accent blobs drift behind (app.c, shared with Search); a key-hint bar at the bottom. */
 #include "core/partyapp.h"
+#include "core/a11y.h"
 #include "core/seekpreview.h"
 #include "core/subedge.h"
 #include "core/subpos.h"
@@ -28,6 +29,9 @@
 #include "ui/glass.h"
 #include "ui/gfx.h"
 #include "ui/text.h"
+#include "ui/subfont.h"
+#include "ui/sysfont.h"
+#include <strings.h>
 #include "ui/icon.h"
 #include "ui/widgets.h"
 #include "ui/sound.h"
@@ -119,7 +123,14 @@ static const Opt CWC[] = { { "wide", "Wide cards" }, { "poster", "Vertical poste
 static const Opt TVOL[] = { { "0", "Muted" }, { "10", "10%" }, { "20", "20%" },  { "30", "30%" },
                             { "40", "40%" },  { "50", "50%" }, { "60", "60%" },  { "70", "70%" },
                             { "80", "80%" },  { "90", "90%" }, { "100", "100%" } };
-static const Opt UISC[] = { { "100", "100%" }, { "90", "90%" }, { "80", "80%" }, { "70", "70%" } };
+#if SB_WINDOWED
+static const Opt UISC[] = { { "125", "125%" }, { "110", "110%" }, { "100", "100%" },
+                            { "90", "90%" },   { "80", "80%" },   { "70", "70%" } };
+#else
+static const Opt UITV[] = { { "100", "100%" }, { "110", "110%" }, { "125", "125%" } }; /* a TV: Text size */
+#endif
+/* a TV that cuts the edges off (overscan): how far in from each side the app is drawn */
+static const Opt FITO[] = { { "0", "Off" }, { "1", "1%" }, { "2", "2%" }, { "3", "3%" }, { "4", "4%" }, { "5", "5%" } };
 static const Opt SVOL[] = { { "10", "10%" }, { "20", "20%" }, { "30", "30%" }, { "40", "40%" }, { "50", "50%" },
                             { "60", "60%" }, { "70", "70%" }, { "80", "80%" }, { "90", "90%" }, { "100", "100%" } };
 static const Opt COMMON_LANGUAGES[] = { { "", "Off" },         { "eng", "English" },    { "ara", "Arabic" },
@@ -137,6 +148,10 @@ static Opt *languageChoices;
 static Setting languagePicker;
 static int languageAll;
 static char languageQuery[96], savedLanguage[16];
+/* Subtitle font: Onest, Atkinson, then the families the device has installed (ui/sysfont.h; scanned the first time the
+   list opens). Where the system's fonts are not files (iOS, tvOS) the row is the two bundled ones. */
+static Opt *fontChoices;
+static Setting fontPicker;
 typedef struct {
   const char *title, *placeholder, *accept;
   int kind; /* KB_* (platform/plat.h): the system keyboard's keys */
@@ -207,6 +222,9 @@ static int language_offered(const Setting *o, const char *code) { /* Sources onl
   subs_lang_canon(code, canon, sizeof canon);
   return strlen(canon) == 3 && best_lang_known(canon);
 }
+static int is_font_row(const Setting *o) { /* Subtitle font: its list holds the device's fonts where it has them */
+  return !strcmp(o->k, "subsFont") && sysfont_supported();
+}
 static int is_track_language(const Setting *o) {
   return !strcmp(o->k, "subsLang") || !strcmp(o->k, "defaultAudioTrack") || !strcmp(o->k, "trailerLang") ||
          is_lang_filter(o);
@@ -221,6 +239,11 @@ static int filter_language_selected(const Setting *o, const char *code) {
   return 0;
 }
 static int choice_selected(const Setting *o, int i, const char *value) {
+  if (!strcmp(o->k, "subsFont")) { /* value: onest, atkinson, or system:<family> (cur_val) */
+    if (!strncmp(value, "system:", 7))
+      return i >= 2 && o->opts == fontChoices && !strcasecmp(o->opts[i].v, value + 7);
+    return i < 2 && !strcmp(o->opts[i].v, value);
+  }
   if (!strcmp(o->k, "prefQuality"))
     return (int)(qual_mask(value) >> i & 1u);
   const char *code = o->opts[i].v;
@@ -308,6 +331,9 @@ static const Opt SEEK[] = { { "5", "5s" }, { "10", "10s" }, { "15", "15s" }, { "
 static const Opt DTSM[] = {
   { "auto", "Auto" }, { "convert", "Convert" }, { "off", "Off" }
 }; /* DTS sound: found out by playing, always converted, or left to the TV */
+static const Opt EXTP[] = {
+  { "origin", "Origin" }, { "other", "Another app" }
+}; /* who plays a stream (Android): this app, or a video player picked each time */
 static const Opt THDM[] = {
   { "convert", "Convert" }, { "off", "Off" }
 }; /* TrueHD sound: always converted, or left to the TV */
@@ -391,6 +417,22 @@ static const Opt EDGE[] = {
   { "outline", "Outline" }, { "shadow", "Drop shadow" }, { "both", "Outline and shadow" }, { "none", "None" }
 };
 static const Opt SUBFONT[] = { { "onest", "Onest" }, { "atkinson", "Atkinson Hyperlegible Next" } };
+static int prepare_font_picker(const Setting *o) {
+  int n = 0;
+  const SysFont *l = sysfont_list(&n);
+  if (!fontChoices)
+    fontChoices = malloc((2 + SYSFONT_MAX) * sizeof *fontChoices);
+  if (!fontChoices)
+    return 0;
+  fontPicker = *o;
+  fontPicker.opts = fontChoices;
+  fontChoices[0] = SUBFONT[0];
+  fontChoices[1] = SUBFONT[1];
+  for (int i = 0; i < n; i++)
+    fontChoices[2 + i] = (Opt){ l[i].family, l[i].family };
+  fontPicker.nopts = 2 + n;
+  return 1;
+}
 static const Opt ASSO[] = { { "styled", "Styled" }, { "plain", "Plain" } };
 static const Opt SS_OPTS[] = {
   { "0", "Off" }, { "1", "1 min" }, { "2", "2 min" }, { "5", "5 min" }, { "10", "10 min" }
@@ -430,10 +472,10 @@ static Setting prefBase[PB_N], prefS[PB_N], autoBase[AB_N], autoS[AB_N];
 #define MAXROWS MAX_ADDON_ROWS
 /* one array per line: a change to one array's size touches only its own line, so pull requests that each add a row to a
    different category do not conflict here */
-static Setting playBase[19], playS[19];
+static Setting playBase[20], playS[21]; /* (and the Trailer row) */
 static Setting subsS[16];
 static Setting audS[5];
-static Setting lookS[8];
+static Setting lookS[10]; /* (6 everywhere, a TV's Screensaver, Text size and Screen fit: 9) */
 static Setting tabS[6]; /* (the Live TV addon's choice comes after the five switches, with two addons or more) */
 static int ntabs = 5;
 #define HOME_SET_MAX 64 /* the catalogues Home can list (core/stremio.c HOME_MAX) */
@@ -1254,6 +1296,9 @@ static void play_layout(void) {
   if (ncat > 0 && S.cat >= 0 && S.cat < ncat && cats[S.cat].opts == playS && S.idx >= 0 && S.idx < cats[S.cat].n)
     snprintf(held, sizeof held, "%s", playS[S.idx].k);
   rank_refresh();
+#if defined(__ANDROID__)
+  playS[n++] = playBase[19]; /* the player: this app's or another app's */
+#endif
   for (int i = 0; i < 4; i++) {
     playS[n++] = playBase[i];
     if (i == 0)
@@ -1483,6 +1528,9 @@ static void build(void) {
         "Hold while playing; release to restore the previous speed", OO, 2, "false");
   set_s(&playBase[18], "bgAudio", "Play in the background",
         "The film's sound goes on when the screen locks or you leave the app", OO, 2, "false");
+  set_s(&playBase[19], "externalPlayer", "Player",
+        "Another app: each stream opens in a video player you pick, such as VLC, MX Player, Nova or Vimu", EXTP, 2,
+        "origin");
   set_s(&playBase[3], "bgTrailer", "Background trailers", "A trailer plays in the focused card after a few seconds", OO,
         2, bgt_default_on());
   set_s(&autoBase[AB_ON], "autoBest", "Play automatically", "", OO, 2, SB_BEST_ON_BY_DEFAULT ? "true" : "false");
@@ -1599,7 +1647,8 @@ static void build(void) {
         STYPEO, sizeof STYPEO / sizeof *STYPEO, "both");
   set_s(&prefBase[PB_ONLY], "streamOnly", "Sources in these languages only",
         "Tick the languages to list and play. Sources that name no language, or are multi-audio, stay", ONLYO, 1, "all");
-  /* Appearance, row by row: Screensaver only where there is one (a TV), Interface size only on a desktop */
+  /* Appearance, row by row: Screensaver only where there is one (a TV), Interface size on a desktop, Text size on a
+     TV (a phone follows the system's text size) */
   int nlook = 0;
   set_s(&lookS[nlook++], "accent", "Accent colour", "Dynamic: the colours of the title you open", ACCENT_OPTS, 20,
         "logo");
@@ -1618,7 +1667,17 @@ static void build(void) {
     set_s(&lookS[nlook++], "ssDelay", "Screensaver",
           "After a while without a key, the titles of the moment fill the screen", SS_OPTS, 5, "5");
 #if SB_WINDOWED
-  set_s(&lookS[nlook++], "uiScale", "Interface size", "Smaller fits more on the screen", UISC, 4, "100");
+  set_s(&lookS[nlook++], "uiScale", "Interface size", "Smaller fits more on the screen, larger is easier to read", UISC,
+        6, "100");
+#else
+  if (!form_touch())
+    set_s(&lookS[nlook++], "uiScale", "Text size", "Larger is easier to read from across the room", UITV, 3, "100");
+#endif
+#if SB_SCREEN_FIT
+  if (!form_touch())
+    set_s(&lookS[nlook++], "screenFit", "Screen fit",
+          "For a TV that cuts the edges off: bring the app in until the white frame shows on all four sides", FITO, 6,
+          "0");
 #endif
   /* Tabs: each Discover tab, in the bar's order (Home, Search and My List are always there). Catalogue and Anime keep
      the keys they had under Appearance, so a choice made there stays */
@@ -1709,6 +1768,14 @@ static const char *cur_val(const Setting *o) {
   if (!strcmp(o->k, "reduceMotion"))
     return motion_reduced() ? "true" : "false"; /* (never set: what the system says) */
   const char *v = store_get(o->k, o->d);
+  if (!strcmp(o->k, "subsFont") && !strcmp(v, "system")) { /* the family is part of the value: a new one is a change */
+    static char sys[96];
+    char fam[72];
+    if (!subfont_system_ok(fam, sizeof fam))
+      return "onest"; /* its file is gone: Onest, as the player draws it */
+    snprintf(sys, sizeof sys, "system:%s", fam);
+    return sys;
+  }
   return o == &lookS[0] && !strcmp(v, "duo") ? "adaptive" : v;
 }
 static int is_switch(const Setting *o) {
@@ -1726,6 +1793,10 @@ static const char *val_text(const Setting *o, char *buf, size_t cap) {
     return buf;
   }
   const char *cur = cur_val(o);
+  if (!strcmp(o->k, "subsFont") && !strncmp(cur, "system:", 7)) {
+    snprintf(buf, cap, "%s", cur + 7); /* a family's own name: not translated */
+    return buf;
+  }
   if (is_only_filter(o) && !strcmp(cur, "custom")) { /* the languages chosen, by name */
     const cJSON *list = store_node("streamOnlyLangs"), *e;
     size_t n = 0;
@@ -1947,6 +2018,51 @@ void settings_reload_language(const char *lang) {
     S.enterAt = app_now() - 10;
   }
 }
+/* Interface size (#44) and a TV's Text size: below 100 % a desktop's canvas grows by 1/z (everything smaller, more
+   room); above it running text grows (ui/text.c) and the page keeps its layout */
+void settings_ui_size_apply(int pct) {
+  if (pct < 50 || pct > 150)
+    pct = 100;
+#if SB_ADAPTIVE_LAYOUT
+  gfx_set_ui_zoom(pct < 100 ? pct / 100.0f : 1); /* the canvas again, as a window resize does */
+  img_set_draw_scale(gfx_scale());
+  form_safe_refresh();
+#endif
+  text_set_zoom(pct > 100 ? pct / 100.0f : 1);
+  text_gc();
+  i18n_bump_gen(); /* the screens' own measurements (kept per language generation) are made again */
+  board_invalidate(); /* Home and Library laid out again at the new size */
+  topnav_relayout(); /* the tabs' words measured again */
+}
+#if SB_WINDOWED
+/* Command (a Mac) or Control (a PC) with + and -: Interface size a step larger or smaller; with 0, as designed */
+void settings_ui_size_step(int dir) {
+  int n = sizeof UISC / sizeof *UISC, cur = atoi(store_get("uiScale", "100")), at = -1, to = -1;
+  for (int i = 0; i < n; i++)
+    if (atoi(UISC[i].v) == cur)
+      at = i;
+  for (int i = 0; i < n; i++)
+    if (!strcmp(UISC[i].v, "100"))
+      to = i;
+  if (dir && at >= 0) /* (the list runs from the largest down) */
+    to = dir > 0 ? (at > 0 ? at - 1 : at) : (at < n - 1 ? at + 1 : at);
+  if (to == at)
+    return;
+  store_set("uiScale", UISC[to].v);
+  S.dirty = 1;
+  settings_ui_size_apply(atoi(UISC[to].v));
+  char msg[96];
+  snprintf(msg, sizeof msg, "%s %s", T("Interface size"), UISC[to].lb);
+  toast(msg, 1500, NULL);
+}
+#endif
+/* Screen fit: the drawing comes in at once, and the pictures are made again at their new size */
+static void screen_fit_set(const char *v) {
+  if (form_touch())
+    return;
+  gfx_set_screen_fit(atoi(v) / 100.0f);
+  img_set_draw_scale(gfx_scale());
+}
 int settings_apply_pref(const char *k, const char *v) {
   if (!strcmp(store_get(k, ""), v))
     return 0;
@@ -1964,13 +2080,10 @@ int settings_apply_pref(const char *k, const char *v) {
   }
   store_set(k, v);
   S.dirty = 1;
-#if SB_WINDOWED
-  if (!strcmp(k, "uiScale")) {
-    gfx_set_ui_zoom(atoi(v) / 100.0f); /* the canvas again, as a window resize does */
-    img_set_draw_scale(gfx_scale());
-    form_safe_refresh();
-  }
-#endif
+  if (!strcmp(k, "uiScale"))
+    settings_ui_size_apply(atoi(v));
+  if (!strcmp(k, "screenFit"))
+    screen_fit_set(v);
   tabs_changed(k);
   if (!strcmp(k, "cwCards"))
     board_cw_stale(); /* the row's cards take the new shape */
@@ -2164,13 +2277,10 @@ static void set_val(Setting *o, const char *v, int dir) {
     board_live_changed(); /* the Live TV tab's rows again, from the addon chosen */
   if (!strcmp(o->k, "bingeWatch"))
     store_set("enableNextVideo", v);
-#if SB_WINDOWED
-  if (!strcmp(o->k, "uiScale")) {
-    gfx_set_ui_zoom(atoi(v) / 100.0f);
-    img_set_draw_scale(gfx_scale());
-    form_safe_refresh();
-  }
-#endif
+  if (!strcmp(o->k, "uiScale"))
+    settings_ui_size_apply(atoi(v));
+  if (!strcmp(o->k, "screenFit"))
+    screen_fit_set(v);
   if (!strcmp(o->k, "accent"))
     accent_apply();
   /* only the row changes: a value slides in from the side pressed */
@@ -2421,6 +2531,8 @@ static const Setting *pick_setting(void) {
   if (ordMode)
     return &orderPicker;
   const Setting *o = &cats[S.cat].opts[S.idx];
+  if (is_font_row(o) && fontPicker.nopts)
+    return &fontPicker;
   return is_track_language(o) && languagePicker.nopts ? &languagePicker : o;
 }
 static void show_language_choices(int all, int first) {
@@ -2511,6 +2623,20 @@ static void leave(void) {
   if (editor.field)
     editor_close(0);
 }
+static void use_system_font(int i) { /* the i-th family of the device's list, if its file still maps */
+  int n = 0;
+  const SysFont *l = sysfont_list(&n);
+  if (i < 0 || i >= n)
+    return;
+  if (!text_user_font(l[i].path, l[i].index)) {
+    toast(T("This font could not be loaded"), 3000, NULL);
+    return;
+  }
+  store_set("subsFontName", l[i].family);
+  store_set("subsFontPath", l[i].path); /* (its face in a collection is found again from the two) */
+  close_pick();
+  set_val(&cats[S.cat].opts[S.idx], "system", 0);
+}
 static void open_pick(void) {
 #if SB_PRECISE_POINTER_NAV
   pointerScroll &= ~SCROLL_CHOICES;
@@ -2524,8 +2650,11 @@ static void open_pick(void) {
   languagePicker.nopts = 0;
   languageAll = 0;
   languageQuery[0] = 0;
+  fontPicker.nopts = 0;
   if (is_track_language(o))
     prepare_language_picker(o, 0);
+  if (is_font_row(o))
+    prepare_font_picker(o);
   o = pick_setting();
   const char *cur = cur_val(o);
   S.pick = 0;
@@ -2616,6 +2745,10 @@ static int key(int k) {
       }
       if (is_lang_filter(o) && strcmp(v, "all") && strcmp(v, "mine")) {
         toggle_filter_language(o, v);
+        return 1;
+      }
+      if (o == &fontPicker && S.pick >= 2) { /* a font the device has */
+        use_system_font(S.pick - 2);
         return 1;
       }
       if (is_only_filter(o)) /* Off: the languages ticked are forgotten, so the next choice starts clean */
@@ -2736,7 +2869,7 @@ static int key(int k) {
     nudge_start(&S.nudge, k);
   else if ((k == K_LEFT || k == K_RIGHT) && op && !op->action &&
            op->nopts > 0) { /* flick through the values: applied at once */
-    if (!strcmp(op->k, "uiLang") || is_track_language(op)) {
+    if (!strcmp(op->k, "uiLang") || is_track_language(op) || is_font_row(op)) {
       open_pick();
       return 1;
     } /* language preferences use the full picker */
@@ -3068,7 +3201,7 @@ static void preview_subs(float x, float y, float w, float h) {
   uint32_t col = hexcol(store_get("subsColor", "#ffffff")), ol = hexcol(store_get("subsOutlineColor", "#000000"));
   float bo = subbg_alpha(subbg_id(store_get("subsBgStyle", "0")));
   int edge = subedge_flags(store_get("subsEdge", "outline"));
-  int weight = !strcmp(store_get("subsFont", "onest"), "atkinson") ? TEXT_ATKINSON_SEMIBOLD : 600;
+  int weight = subfont_weight();
   int opc = atoi(store_get("subsOpacity", "100"));
   float op = opc >= 50 && opc < 100 ? opc / 100.0f : 1;
   int pos = SUBPOS_PCT[subpos_id(store_get("subsPos", "0"))];
@@ -3282,12 +3415,11 @@ static float about_hd(void) {
 } /* the head: icon and words, centred */
 static float about_h(void) {
   static float h;
-  static unsigned ser = ~0u;
-  static const char *lang;
-  if (ser == update_serial() && lang == i18n_lang())
-    return h; /* measured once per change, not per frame */
+  static unsigned ser = ~0u, lg;
+  if (ser == update_serial() && lg == i18n_gen())
+    return h; /* measured once per change (the notes, the language, the Text size), not per frame */
   ser = update_serial();
-  lang = i18n_lang();
+  lg = i18n_gen();
   int n = update_note_count();
   h = 28 + about_hd() + 28;
   if (n) {
@@ -3946,6 +4078,35 @@ static void draw(void) {
     draw_phone();
     return;
   }
+  /* the screen reader: the focused category, setting (with its value and what it does) or choice. Not while the top
+     bar has the focus: it names its own, and two names in one frame would keep restarting the wait */
+  if (!topNav.active && a11y_on()) {
+    char a[600], vb[200];
+    a[0] = 0;
+    if (S.zone == 0)
+      snprintf(a, sizeof a, "%s", T(cats[S.cat].lb));
+    else if (S.zone == 1 && S.idx >= 0 && S.idx < cats[S.cat].n) {
+      const Setting *o = &cats[S.cat].opts[S.idx];
+      int val = !o->action && !o->info;
+      const char *ds = o->raw || !o->ds[0] ? o->ds : T(o->ds);
+      snprintf(a, sizeof a, "%s%s%s%s%s", o->raw ? o->lb : T(o->lb), val ? ", " : "",
+               val ? val_text(o, vb, sizeof vb) : "", *ds ? ". " : "", ds);
+    } else if (S.zone == 2 && !ordMode) {
+      const Setting *o = pick_setting();
+      if (o && S.pick >= 0 && S.pick < o->nopts)
+        snprintf(a, sizeof a, "%s", T(o->opts[S.pick].lb));
+    }
+    a11y_focus(a);
+  }
+#if SB_SCREEN_FIT
+  if (S.zone >= 1 && S.cat < ncat && S.idx < cats[S.cat].n && !strcmp(cats[S.cat].opts[S.idx].k, "screenFit")) {
+    uint32_t c = WHITE_A(230);
+    gfx_rect(0, 0, SB_W, 6, c);
+    gfx_rect(0, SB_H - 6, SB_W, 6, c);
+    gfx_rect(0, 6, 6, SB_H - 12, c);
+    gfx_rect(SB_W - 6, 6, 6, SB_H - 12, c);
+  } /* on Screen fit: the edges of the drawing, so each side shows whether the TV keeps it */
+#endif
   int rtl = app_rtl(), al = rtl ? ALIGN_RIGHT : ALIGN_LEFT;
   double now = app_now();
   /* the entrance: the pieces rise in once the screen is up (the panel itself stays) */
@@ -4029,9 +4190,11 @@ static void draw(void) {
     if (c->prev) {
       if (!strcmp(c->prev, "about"))
         preview_about(clx, y, CLW);
-      else if (!strcmp(c->prev, "subs"))
+      else if (!strcmp(c->prev, "subs")) {
+        text_zoom_hold(1); /* (as the player draws them) */
         preview_subs(clx, y, CLW, 210);
-      else if (!strcmp(c->prev, "keys"))
+        text_zoom_hold(0);
+      } else if (!strcmp(c->prev, "keys"))
         preview_keys(clx, y, CLW, KEYS_H);
       else
         preview_look(clx, y, CLW, cur_val(&lookS[0]));

@@ -792,7 +792,7 @@ static void kids_load(void) {
       return;
     int n = 0;
     if (K.tab == KH_SEARCH && *K.query)
-      n = sb_search_defs_type(K.query, defs, 8, NULL);
+      n = sb_search_defs_type(K.query, defs, 8, 0);
     else if (K.tab == KH_LIVE)
       n = sb_live_defs(defs, 8);
     else if (K.tab == KH_CATALOG)

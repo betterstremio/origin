@@ -22,6 +22,7 @@ int update_pill_focused(void);
 float update_dot_hide(void); /* 0..1: the Settings icon's green dot steps aside while the notice is out */
 /* a key on the top bar: 0 = not taken (go on as usual), 1 = taken. onSettings: the Settings icon has the highlight */
 int update_pill_key(int k, int onSearch); /* the notice beside the picture: Left from Search reaches it */
+float update_pill_w(void); /* the notice's width, 0 when there is none */
 void update_pill_draw(float setX); /* setX: the left edge of the 76-wide end round the profile picture */
 void update_open(void); /* Settings > About */
 /* another notice in the same capsule (a USB drive found): a question and its one answer; OK (or a click) calls ok.

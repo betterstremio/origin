@@ -788,6 +788,9 @@ static float ver_w(void) {
 static float pill_w(void) {
   return 92 + text_width(pill_lb(), 23, 600, 0.1f) + ver_w() + 16 + KEY_W + 26;
 }
+float update_pill_w(void) {
+  return U.kind == 0 && !U.has ? 0 : pill_w();
+}
 void update_pill_draw(float setX) {
   float a = U.pa.v;
   if (a <= 0.001f || (U.kind == 0 && !U.has))

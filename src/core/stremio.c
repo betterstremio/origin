@@ -784,11 +784,11 @@ int sb_catalog_picks(CatPick *out, int max) {
 int sb_catalog_pick_def(const char *id, CatalogDef *def) {
   return id && *id && pick_walk(NULL, 0, id, def);
 }
-/* Live TV: a catalogue of channels (type "tv") that a board can ask with nothing chosen, or with the first option of
-   each required property */
+/* Live TV: a catalogue of channels (sb_type_channel) that a board can ask with nothing chosen, or with the first option
+   of each required property */
 static int live_cat(const cJSON *cat) {
   char ex[200];
-  return !strcmp(js_str(cat, "type", ""), "tv") && *js_str(cat, "id", "") &&
+  return sb_type_channel(js_str(cat, "type", "")) && *js_str(cat, "id", "") &&
          addon_cat_default_extra(cat, ex, sizeof ex) >= 0;
 }
 static int live_addon(const cJSON *ad) {
@@ -1404,9 +1404,8 @@ void sb_catalog_page(const CatalogDef *d, int skip, void (*cb)(ItemList *, int, 
   r->ud = ud;
   net_get(url, on_page, r);
 }
-/* every catalog that takes a search (and needs nothing else), in addon order; type NULL: of any type, else only that
-   type's (Live TV's search: "tv") */
-int sb_search_defs_type(const char *q, CatalogDef *out, int max, const char *type) {
+/* every catalog that takes a search (and needs nothing else), in addon order; live: only Live TV's (its channels) */
+int sb_search_defs_type(const char *q, CatalogDef *out, int max, int live) {
   int n = 0;
   cJSON *a = sb_addons();
   const cJSON *ad;
@@ -1422,7 +1421,7 @@ int sb_search_defs_type(const char *q, CatalogDef *out, int max, const char *typ
     if (cats)
       cJSON_ArrayForEach(cat, cats) {
         const char *ctype = js_str(cat, "type", NULL), *cid = js_str(cat, "id", NULL);
-        if (!ctype || !cid || (type && strcmp(ctype, type)) || !addon_cat_accepts(cat, SN, 1) || n >= max)
+        if (!ctype || !cid || (live && !sb_type_channel(ctype)) || !addon_cat_accepts(cat, SN, 1) || n >= max)
           continue;
         char path[ADDON_URL_MAX], te[96], ie[300], t[420], ex[300] = "";
         addon_urlenc(ctype, te, sizeof te);
@@ -1441,7 +1440,7 @@ int sb_live_search_available(void) {
   static int available;
   if (store_changed(&seen)) {
     CatalogDef d[1];
-    available = sb_search_defs_type("a", d, 1, "tv") > 0;
+    available = sb_search_defs_type("a", d, 1, 1) > 0;
   }
   return available;
 }
@@ -1505,8 +1504,14 @@ static const char *bg_of(const Item *it, char *buf, size_t cap) {
     copy_str(buf, cap, it->poster);
   return buf;
 }
+int sb_type_channel(const char *type) {
+  return type && (!strcmp(type, "tv") || !strcmp(type, "channel"));
+}
+int sb_live_play(const char *type, const char *id, const char *vid) {
+  return type && (!strcmp(type, "tv") || (!strcmp(type, "channel") && (!vid || !*vid || (id && !strcmp(vid, id)))));
+}
 int sb_is_channel(const Item *it) {
-  return it && !strcmp(it->type, "tv");
+  return it && sb_type_channel(it->type);
 }
 const char *sb_bg_small(const Item *it, char *buf, size_t cap) {
   if (sb_is_channel(it)) { /* a channel has no wide picture: its card is the logo on a plate */
@@ -1877,8 +1882,62 @@ static cJSON *lib_arr(void) {
 cJSON *lib_all(void) {
   return lib_arr();
 }
+/* lib_get by id from a hash index: it is asked for every card in every frame, and the library's own look-up walks
+   every title. Built again at the first ask after the store moves (a whole new library, an item swapped by a sync:
+   store_set_node), libVer moves, or a title is added or swapped here without either (libIxGen). Another module
+   that adds or swaps a title must move one of those before the next ask, or, while it swaps several before telling
+   the store (nuvio.c's apply slice), look them up in the library object itself. Main thread only, like the walk */
+static struct {
+  const cJSON **at;
+  unsigned cap, ser, lv, gen;
+  const cJSON *lib;
+} LIx;
+static unsigned libIxGen;
+static unsigned lib_ix_hash(const char *s) {
+  unsigned h = 2166136261u;
+  for (; *s; s++)
+    h = (h ^ (unsigned char)*s) * 16777619u;
+  return h;
+}
+static int lib_ix_build(const cJSON *lib) {
+  unsigned n = (unsigned)cJSON_GetArraySize(lib), cap = 64;
+  while (cap < n * 2)
+    cap <<= 1;
+  if (cap != LIx.cap) {
+    free(LIx.at);
+    LIx.at = malloc(cap * sizeof *LIx.at);
+    LIx.cap = LIx.at ? cap : 0;
+  }
+  if (!LIx.at)
+    return 0; /* no memory: the library is walked, as before the index */
+  memset(LIx.at, 0, cap * sizeof *LIx.at);
+  const cJSON *it;
+  cJSON_ArrayForEach(it, lib) {
+    if (!it->string)
+      continue;
+    unsigned i = lib_ix_hash(it->string) & (cap - 1);
+    while (LIx.at[i] && strcmp(LIx.at[i]->string, it->string))
+      i = (i + 1) & (cap - 1);
+    if (!LIx.at[i])
+      LIx.at[i] = it; /* (a name twice: the first, as the walk finds it) */
+  }
+  LIx.ser = store_serial();
+  LIx.lv = libVer;
+  LIx.gen = libIxGen;
+  LIx.lib = lib;
+  return 1;
+}
 cJSON *lib_get(const char *id) {
-  return cJSON_GetObjectItemCaseSensitive(lib_arr(), id);
+  cJSON *lib = lib_arr();
+  if (!lib || !id)
+    return cJSON_GetObjectItemCaseSensitive(lib, id);
+  if ((!LIx.at || LIx.lib != lib || LIx.ser != store_serial() || LIx.lv != libVer || LIx.gen != libIxGen) &&
+      !lib_ix_build(lib))
+    return cJSON_GetObjectItemCaseSensitive(lib, id);
+  for (unsigned i = lib_ix_hash(id) & (LIx.cap - 1); LIx.at[i]; i = (i + 1) & (LIx.cap - 1))
+    if (!strcmp(LIx.at[i]->string, id))
+      return (cJSON *)LIx.at[i];
+  return NULL;
 }
 int lib_has(const char *id) {
   cJSON *it = lib_get(id);
@@ -1978,6 +2037,7 @@ cJSON *lib_new_item(const Item *it) {
   cJSON_AddBoolToObject(s, "noNotif", 0);
   cJSON_AddItemToObject(o, "state", s);
   cJSON_AddItemToObject(lib_arr(), it->id, o);
+  libIxGen++;
   return o;
 }
 void lib_toggle(const Item *it) {
@@ -3122,6 +3182,7 @@ static void on_pull_get(int st, const unsigned char *b, size_t n, void *ud) {
       if (id) {
         cJSON_DeleteItemFromObjectCaseSensitive(lib_arr(), id);
         cJSON_AddItemToObject(lib_arr(), id, cJSON_Duplicate(it, 1));
+        libIxGen++;
         r->changed = 1;
       }
     }

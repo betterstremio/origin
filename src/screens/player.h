@@ -28,6 +28,7 @@ void player_choose_best(const char *type, const char *id, const char *vid);
 void player_choose_restricted(const char *type, const char *id, const char *vid, const char *title); /* Kids mode */
 void player_shuffle_episodes(const char *type, const char *id, const cJSON *videos);
 int player_open(void);
+void player_desk_text(const char *utf8); /* a desktop's keyboard over the film: F, M, + and -, [ and ] */
 int player_away(void); /* pause a stream for lifecycle away; never resumes it */
 void player_away_save(int leaving); /* desktop: save the place of a film that plays on while the window is away */
 #if SB_BG_AUDIO

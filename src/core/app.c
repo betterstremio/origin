@@ -44,6 +44,7 @@
 #include "core/castlink.h"
 #include <SDL2/SDL.h>
 #include "core/form.h"
+#include "core/a11y.h"
 #include "core/touch.h"
 #include "screens/phone.h"
 #include "core/video.h"
@@ -603,6 +604,9 @@ void toast(const char *msg, int ms, const char *key) {
 /* notices (one style everywhere): an opaque card, bottom centre; it comes up from below and goes back down (a calm
    'ease': a notice is read, not chased); a leading mark says what it is (working, done, failed); a key badge in the
    keycap style of the hints */
+int app_toast_on(void) {
+  return toastOn || toastA.v > 0.001f;
+}
 static void toast_tick(float dt) {
   tween_tick(&toastA, dt);
   timer_tick(&toastNew, dt);
@@ -875,6 +879,11 @@ static int chipFocused(int i) {
 static void topnav_layout(void) {
   float pad = 36, w[NAV_N] = { 0 }, tot = 0;
   liveVis = app_disc_tab_on(5);
+  /* the update notice out of the picture: the tabs keep clear of it (a long language, a larger Text size) */
+  topNav.noticeW = update_pill_w();
+  float side = topNav.noticeW > 0 ? PIC_X - 14 + topNav.noticeW + 16 : 200;
+  if (side < 200)
+    side = 200;
   for (int pass = 0; pass < 3; pass++) {
     tot = BAR_H;
     w[NAV_SEARCH] = BAR_H;
@@ -884,7 +893,7 @@ static void topnav_layout(void) {
       w[i] = text_width(chipLabel(i), tabPx, 500, 0) + 2 * pad;
       tot += 8 + w[i];
     }
-    if (tot <= SB_W - 400)
+    if (tot <= SB_W - 200 - side)
       break;
     if (pad > 24)
       pad = 24;
@@ -893,6 +902,10 @@ static void topnav_layout(void) {
   } /* a long language: less room round the words first, then smaller words */
   int rtl = app_rtl();
   float x = SB_W / 2 - tot / 2;
+  if (!rtl && x < side)
+    x = side;
+  else if (rtl && x + tot > SB_W - side)
+    x = SB_W - side - tot;
   for (int k = 0; k <= NAV_LIB; k++) {
     int i = rtl ? NAV_LIB - k : k; /* mirrored: Search at the right end */
     topNav.chipX[i] = x;
@@ -1149,8 +1162,8 @@ static void caret_draw(float x, float cy, uint32_t c) {
   gfx_quad_pts(px, py, cc);
 } /* a small down caret beside the picture */
 void topnav_draw(void) {
-  if (liveVis != app_disc_tab_on(5))
-    topNav.laidOut = 0; /* Live TV's addon came or went */
+  if (liveVis != app_disc_tab_on(5) || topNav.noticeW != update_pill_w())
+    topNav.laidOut = 0; /* Live TV's addon came or went, or the update notice */
   if (!topNav.laidOut)
     topnav_paint();
   int signin = SCR == SCR_LOGIN;
@@ -1218,6 +1231,8 @@ void topnav_draw(void) {
         gfx_ring(x, BAR_Y - BAR_H / 2, w, BAR_H, BAR_H / 2, 1.5f, WHITE_A(175));
 #else
       int f = chipFocused(i);
+      if (f)
+        a11y_focus(i == NAV_SEARCH ? T("Search") : chipLabel(i)); /* (the screen reader) */
       tween_to(&em[i], f ? 1 : 0, 0.2f, EASE_CSS_EASE);
       tween_tick(&em[i], DT); /* the words go dark as the pill arrives under them */
       uint32_t rest = chipCur(i) && !topNav.active ? WHITE_A(255) : WHITE_A(230);
@@ -1235,6 +1250,8 @@ void topnav_draw(void) {
 #endif
     }
     /* the start: a notice out of the picture, then the picture, its caret and (an update waiting) a dot */
+    if (topNav.active && topNav.idx == NAV_SET && !update_pill_focused() && !profpanel_is_open())
+      a11y_focus(T("Settings"));
     float px = topNav.chipX[NAV_SET], py = BAR_Y - PIC_D / 2, nk = update_dot_hide();
     update_pill_draw(px - 14);
     float pk = profpanel_k(); /* the menu out: its card holds the picture */
@@ -2767,10 +2784,19 @@ int app_edit(int cmd) {
   app_key(K_PASTE, 0, 0);
   return 1;
 }
+#if SB_WINDOWED
+int app_text_held;
+#endif
 void app_text(const char *utf8) {
   if (kids_active())
     return;
   idle_touch();
+#if SB_WINDOWED
+  if (player_open() && !app_overlay) { /* typed over the film: its shortcuts, never the page under it */
+    player_desk_text(utf8);
+    return;
+  }
+#endif
   if (app_overlay && app_overlay->text)
     app_overlay->text(utf8);
   else if (screens[SCR] && screens[SCR]->text)
@@ -3198,6 +3224,7 @@ void app_draw_under(void) {
   occOn = occWas;
 }
 void app_draw(void) {
+  a11y_tick(); /* (the focus the last frame named) */
   occOn = occNOn;
   occX = occNX;
   occY = occNY;
