@@ -3222,7 +3222,14 @@ static int key_disc(int k) {
 }
 static const Item *focused_cur(void) {
   Board *b = cur();
-  return b ? focused_of(b) : NULL;
+  return b && !(live_list(b) && livelist_on_category()) ? focused_of(b) : NULL;
+}
+static void open_disc(const Item *it) {
+  Board *b = cur();
+  if (b && live_list(b))
+    livelist_open(it);
+  else
+    app_open_item(it);
 }
 /* the pointer on a card: the highlight moves there, the row follows as for the arrows */
 static void card_focus(int r, int c) {
@@ -4995,7 +5002,7 @@ void board_refresh_quiet(void) {
 }
 Screen homeScreen = { enter_home, NULL, key_home, board_tick, board_draw, focused_cur, NULL, NULL, board_origin };
 Screen colScreen = { enter_col, NULL, key_col, board_tick, board_draw, focused_cur, NULL, NULL, board_origin };
-Screen discScreen = { enter_disc, NULL, key_disc, board_tick, board_draw, focused_cur, NULL, NULL, board_origin };
+Screen discScreen = { enter_disc, NULL, key_disc, board_tick, board_draw, focused_cur, open_disc, NULL, board_origin };
 __attribute__((constructor)) static void board_kinds(void) {
   boards[0].kind = 0;
   boards[1].kind = 1;
