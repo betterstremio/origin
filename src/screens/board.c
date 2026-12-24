@@ -494,7 +494,7 @@ static Row *row_add(Board *b, const char *title, int wide, int label) {
 /* a catalog row from its definition: channels are 16:9 tiles, everything else keeps the shape the row was added with */
 static void row_set_def(Row *r, const CatalogDef *def) {
   r->def = *def;
-  if (!strcmp(def->type, "tv")) /* (the one place a catalog row learns it holds channels) */
+  if (sb_type_channel(def->type)) /* (the one place a catalog row learns it holds channels) */
     r->wide = 1;
   r->hasDef = 1;
 }
@@ -666,7 +666,7 @@ static void col_search(Board *b) {
     return;
   colSearched = 1;
   static CatalogDef x[8];
-  int n = sb_search_defs_type(colFolder->title, x, 8, NULL);
+  int n = sb_search_defs_type(colFolder->title, x, 8, 0);
   for (int i = 0; i < n; i++) {
     char ti[96];
     snprintf(ti, sizeof ti, "%s Â· %s", colFolder->title,
@@ -762,7 +762,7 @@ static void live_favourites(Board *b) {
   const cJSON *item, *library = lib_all();
   int n = 0;
   cJSON_ArrayForEach(item, library)
-    if (!strcmp(js_str(item, "type", ""), "tv") && !js_bool(item, "removed", 0) && !js_bool(item, "temp", 0))
+    if (sb_type_channel(js_str(item, "type", "")) && !js_bool(item, "removed", 0) && !js_bool(item, "temp", 0))
       n++;
   if (!n)
     return;
@@ -776,8 +776,8 @@ static void live_favourites(Board *b) {
   }
   int j = 0;
   cJSON_ArrayForEach(item, library)
-    if (!strcmp(js_str(item, "type", ""), "tv") && !js_bool(item, "removed", 0) && !js_bool(item, "temp", 0))
-      sb_fill_item(&items[j++], item, "tv");
+    if (sb_type_channel(js_str(item, "type", "")) && !js_bool(item, "removed", 0) && !js_bool(item, "temp", 0))
+      sb_fill_item(&items[j++], item, js_str(item, "type", ""));
   r->items = (ItemList){ .items = items, .n = j, .total = j };
   r->hidden = 0;
   r->asked = 1;

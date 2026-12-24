@@ -779,11 +779,11 @@ int sb_catalog_picks(CatPick *out, int max) {
 int sb_catalog_pick_def(const char *id, CatalogDef *def) {
   return id && *id && pick_walk(NULL, 0, id, def);
 }
-/* Live TV: a catalogue of channels (type "tv") that a board can ask with nothing chosen, or with the first option of
-   each required property */
+/* Live TV: a catalogue of channels (sb_type_channel) that a board can ask with nothing chosen, or with the first option
+   of each required property */
 static int live_cat(const cJSON *cat) {
   char ex[200];
-  return !strcmp(js_str(cat, "type", ""), "tv") && *js_str(cat, "id", "") &&
+  return sb_type_channel(js_str(cat, "type", "")) && *js_str(cat, "id", "") &&
          addon_cat_default_extra(cat, ex, sizeof ex) >= 0;
 }
 static int live_addon(const cJSON *ad) {
@@ -1399,9 +1399,8 @@ void sb_catalog_page(const CatalogDef *d, int skip, void (*cb)(ItemList *, int, 
   r->ud = ud;
   net_get(url, on_page, r);
 }
-/* every catalog that takes a search (and needs nothing else), in addon order; type NULL: of any type, else only that
-   type's (Live TV's search: "tv") */
-int sb_search_defs_type(const char *q, CatalogDef *out, int max, const char *type) {
+/* every catalog that takes a search (and needs nothing else), in addon order; live: only Live TV's (its channels) */
+int sb_search_defs_type(const char *q, CatalogDef *out, int max, int live) {
   int n = 0;
   cJSON *a = sb_addons();
   const cJSON *ad;
@@ -1417,7 +1416,7 @@ int sb_search_defs_type(const char *q, CatalogDef *out, int max, const char *typ
     if (cats)
       cJSON_ArrayForEach(cat, cats) {
         const char *ctype = js_str(cat, "type", NULL), *cid = js_str(cat, "id", NULL);
-        if (!ctype || !cid || (type && strcmp(ctype, type)) || !addon_cat_accepts(cat, SN, 1) || n >= max)
+        if (!ctype || !cid || (live && !sb_type_channel(ctype)) || !addon_cat_accepts(cat, SN, 1) || n >= max)
           continue;
         char path[ADDON_URL_MAX], te[96], ie[300], t[420], ex[300] = "";
         addon_urlenc(ctype, te, sizeof te);
@@ -1436,7 +1435,7 @@ int sb_live_search_available(void) {
   static int available;
   if (store_changed(&seen)) {
     CatalogDef d[1];
-    available = sb_search_defs_type("a", d, 1, "tv") > 0;
+    available = sb_search_defs_type("a", d, 1, 1) > 0;
   }
   return available;
 }
@@ -1500,8 +1499,14 @@ static const char *bg_of(const Item *it, char *buf, size_t cap) {
     copy_str(buf, cap, it->poster);
   return buf;
 }
+int sb_type_channel(const char *type) {
+  return type && (!strcmp(type, "tv") || !strcmp(type, "channel"));
+}
+int sb_live_play(const char *type, const char *id, const char *vid) {
+  return type && (!strcmp(type, "tv") || (!strcmp(type, "channel") && (!vid || !*vid || (id && !strcmp(vid, id)))));
+}
 int sb_is_channel(const Item *it) {
-  return it && !strcmp(it->type, "tv");
+  return it && sb_type_channel(it->type);
 }
 const char *sb_bg_small(const Item *it, char *buf, size_t cap) {
   if (sb_is_channel(it)) { /* a channel has no wide picture: its card is the logo on a plate */
