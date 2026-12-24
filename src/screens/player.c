@@ -888,7 +888,9 @@ static void fail(const char *t) {
   video_unload();
   P.live = 0;
   P.canNext = P.st.url[0] && strcmp(P.type, "other") && !P.isTrailer;
-  if (P.canNext)
+  if (P.canNext && live_channel())
+    best_pass(P.vid, &P.st); /* (a channel off the air: left out until it is picked again) */
+  else if (P.canNext)
     best_skip(&P.st); /* OK picks the best of the others */
   int autoGo = P.canNext && autoPick && !P.pictured && autoTries < AUTO_TRIES;
   P.autoNextAt = autoGo ? now_() + 1.5 : 0;
@@ -7781,7 +7783,7 @@ void player_choose_best(const char *type, const char *id, const char *vid) {
   if (!kids_playable(type, id, vid))
     return;
   if (sb_live_play(type, id, vid))
-    best_skip_clear(); /* a channel picked again is tried again: it was off the air, and often has one source */
+    best_pass_clear(); /* a channel picked again is tried again, with Channel + / - too: it often has one source */
   open_title(type, id);
   choose_prepared(vid, 0);
 }

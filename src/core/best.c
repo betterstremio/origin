@@ -2333,9 +2333,6 @@ void best_skip(const Stream *s) {
   if (f)
     skip_add(f);
 }
-void best_skip_clear(void) {
-  nSkipped = 0;
-}
 static int was_skipped(const Stream *s) {
   unsigned long long h = url_hash(s->url), f = file_key(s);
   for (int i = 0; i < nSkipped && i < SKIPPED_MAX; i++)
