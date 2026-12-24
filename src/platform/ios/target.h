@@ -24,6 +24,10 @@
 #define SB_IMG_BUDGET_MB 64
 #define SB_UP_BUDGET_KB 4096
 #define SB_UP_PER_FRAME 32
+#define SB_VTX_CLIENT_ARRAYS                                                                                          \
+  1 /* vertices from memory, no buffer object, as on the Mac: a batch written into the frame's buffer while earlier  \
+       batches still read it cost Apple's OpenGL a copy (the Mac: 5-9 ms a frame in the draw calls, under 1 ms this   \
+       way). As Android, webOS and Tizen. SB_VBO=1 goes back to the buffer */
 #define SB_MANUAL_UPDATE 1 /* a sideloaded app cannot replace itself */
 #define SB_UPDATE_HANDOFF 1 /* the update is handed to AltStore or SideStore (plat_update_handoff) ... */
 #define SB_UPDATE_IN_BROWSER 1 /* ... and when neither is there, the new IPA opens in the browser */
@@ -32,6 +36,11 @@
 #define SB_P2P_DISK_ONLY 1 /* the P2P window in the data folder as segment files */
 #define SB_REMOTE_GUIDE 0 /* no remote: the first-start tour leaves out its keys */
 #define SB_PHONE_TYPE 0 /* no "Type on your phone" code in Search: the phone's own keyboard types */
+#define SB_UIKIT_KEYBOARD 1 /* SDL's UITextField is given each field's text and kind (keyboard_uikit.m) */
+#define SB_ROUTE_PICKER 1 /* AirPlay: the system's route button in the film's top row (plat_route_picker) */
+#define SB_NO_SELF_QUIT 1 /* the app never ends itself: Back at Home (a keyboard, a gamepad) does nothing */
 #define SB_FONT_DIR "/System/Library/Fonts"
 #define SB_FONTS_EXACT 1
+#define SB_SYSTEM_REDUCE_MOTION 1 /* plat_reduce_motion: the system's own "reduce motion" is the default of Appearance > Reduce motion */
+#define SB_SYSTEM_TEXT_SCALE 1 /* plat_text_scale: a phone's pages grow with the system's text size (core/form.c) */
 #endif

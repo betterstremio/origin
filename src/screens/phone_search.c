@@ -9,6 +9,7 @@
 #include "core/hit.h"
 #include "core/keys.h"
 #include "core/stremio.h"
+#include "platform/plat.h"
 #include "ui/gfx.h"
 #include "ui/text.h"
 #include "ui/icon.h"
@@ -27,6 +28,7 @@ static void kb(int on) {
   if (on && !SDL_IsTextInputActive()) {
     SDL_Rect r = { 0, 0, 10, 10 };
     SDL_SetTextInputRect(&r);
+    plat_keyboard_field(search_query(), KB_SEARCH);
     SDL_StartTextInput();
   } else if (!on && SDL_IsTextInputActive())
     SDL_StopTextInput();
@@ -155,8 +157,8 @@ static void draw_page(void) {
   int ns = *q ? search_sug_list(sg, 8) : 0, live = search_live_only();
   if (ns || live || sb_live_available()) {
     float cx = PH_M - Q.chips.off, c0 = cx;
-    touch_region(0, y, SB_W, 36, &Q.chips, NULL);
-    gfx_clip_push(0, y - 2, SB_W, 40);
+    touch_region(0, y - 6, SB_W, PH_TOUCH, &Q.chips, NULL); /* (a 32 chip, a 44 target: the clip trims it) */
+    gfx_clip_push(0, y - 6, SB_W, PH_TOUCH);
     { /* the Live TV scope: only channels, no IMDb */
       const char *w = T("Live TV only");
       float cw = text_width(w, PH_TX_SMALL + 1, 600, 0) + 26;
@@ -164,7 +166,7 @@ static void draw_page(void) {
       gfx_rrect(cx, y, cw, 32, 16, live ? RGB(0xd9, 0xd9, 0xd9) : pr ? WHITE_A(60) : WHITE_A(20));
       text_draw(w, cx + cw / 2, y + 16 - text_line_height(PH_TX_SMALL + 1) / 2.0f, PH_TX_SMALL + 1, 600,
                 live ? RGB(0x14, 0x14, 0x14) : PH_TXT, 0, cw - 16, ALIGN_CENTER);
-      hit_act(cx, y, cw, 32, scope_act, 0, 0);
+      hit_act(cx - 4, y - 6, cw + 8, PH_TOUCH, scope_act, 0, 0);
       cx += cw + 8;
     }
     for (int i = 0; i < ns; i++) {
@@ -175,7 +177,7 @@ static void draw_page(void) {
       gfx_rrect(cx, y, w, 32, 16, pr ? WHITE_A(60) : WHITE_A(20));
       text_draw(sg[i], cx + w / 2, y + 16 - text_line_height(PH_TX_SMALL + 1) / 2.0f, PH_TX_SMALL + 1, 600, PH_TXT, 0,
                 w - 16, ALIGN_CENTER);
-      hit_act(cx, y, w, 32, sug_act, i, 0);
+      hit_act(cx - 4, y - 6, w + 8, PH_TOUCH, sug_act, i, 0);
       cx += w + 8;
     }
     gfx_clip_pop();

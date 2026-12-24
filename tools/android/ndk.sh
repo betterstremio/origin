@@ -1,7 +1,7 @@
 # Keep host headers and libraries out of the Android sysroot.
 unset CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH OBJC_INCLUDE_PATH LIBRARY_PATH
 # The NDK uses the darwin-x86_64 directory on Apple Silicon as well.
-NDK="${NDK:-${ANDROID_HOME:-$HOME/android-sdk}/ndk/27.2.12479018}"
+NDK="${NDK:-${ANDROID_HOME:-$HOME/android-sdk}/ndk/30.0.16248370}"
 API="${API:-24}"
 case "$(uname -s)" in
   Darwin) NDK_HOST=darwin-x86_64;;

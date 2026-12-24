@@ -32,6 +32,7 @@ void best_learn(const char *what, int yes);
 int best_dv_prefer(void); /* Settings > Playback > Dolby Vision: 1 prefer HDR10 over Dolby Vision, 0 auto */
 void best_set_dv_prefer(int on); /* (the pure test build: what best_dv_prefer says) */
 int best_dts_mode(void); /* Settings > Audio > DTS sound: 0 auto, 1 convert, 2 off (the TV plays it) */
+int best_truehd_mode(void); /* Settings > Audio > TrueHD sound: 0 convert, 1 off (the TV plays it) */
 /* asks once (two luna calls on a worker, then kept); cb on the main thread, at once when already known */
 void best_caps_probe(void (*cb)(const TvCaps *c, void *ud), void *ud);
 
@@ -51,6 +52,8 @@ void best_speed_cancel(void); /* stops the downloads; cb is not called */
 int best_on(void); /* the setting; where it is on by default, the first call also measures the line */
 int best_switch_on(void); /* the setting as it stands (unset: the platform's default), nothing started */
 int best_first_on(void); /* Automatic pick (Settings > Playback) is "First in the addon's list" */
+int best_wait_all(
+    void); /* Autoplay > Wait for all addons (default off): no early pick, the choice waits for every addon */
 
 /* ---- the score (pure: no state, unit-testable) ---- */
 typedef struct {
@@ -87,21 +90,31 @@ typedef struct {
   /* the preferences (Settings > Playback > Automatic pick), read once per choice; all zero = the defaults:
      res: the ceiling in p (0 auto: the TV's own; else 2160 / 1080 / 720, the effective one is min(panel, res));
      qmask: the TICKED source types, bit 0 remux, 1 bluray, 2 web, 3 hdtv (0 and 15 = all ticked: no effect);
-     stype: 0 both, 1 debrid only (P2P is never played automatically), 2 prefer P2P */
+     stype: the kinds of stream (BEST_K_*) from best to worst, and whether P2P is left out: 0 Debrid, Direct, P2P (the
+     default: only the "Stream type" criterion of an advanced order uses it), 1 the same, P2P never played
+     automatically, 2 P2P, Debrid, Direct, 3 Direct, Debrid, P2P, 4 Debrid, P2P, Direct, 5 Direct, P2P, Debrid,
+     6 P2P, Direct, Debrid, 7 Direct, Debrid, P2P never played automatically. From 2 up the kind comes before the
+     resolution in the picture ranking too */
   int res;
   unsigned qmask;
   int stype;
 } BestOrder;
+enum { BEST_K_DEBRID, BEST_K_DIRECT, BEST_K_P2P };
+/* the kind of a stream: a debrid link (cached, or the addon says so; delivered over HTTPS), any other direct http(s)
+   link, or a P2P swarm. The badge and Autoplay's ranking both use it */
+int best_stream_kind(const Stream *s);
+int best_stype_parse(const char *v); /* "prefStreamType" (both, debrid, p2p, direct, debridp2p, directp2p, p2pdirect,
+                                        nop2pdirect) as BestOrder.stype; unknown: 0 */
 #define BEST_Q_REMUX 1u
 #define BEST_Q_BLURAY 2u
 #define BEST_Q_WEB 4u
 #define BEST_Q_HDTV 8u
 /* the preferences from the store: "prefRes" auto|2160|1080|720, "prefQuality" comma list of the ticked remux,bluray,
-   web,hdtv (unset or empty: all), "prefStreamType" both|debrid|p2p. Each reads the store (the pure test build: the
-   order best_set_order gave) */
+   web,hdtv (unset or empty: all), "prefStreamType" (see best_stype_parse). Each reads the store (the pure test build:
+   the order best_set_order gave) */
 int best_pref_res(void); /* the effective ceiling in p (min of the TV's panel and prefRes); 0 when prefRes is auto */
 unsigned best_pref_quality_mask(void); /* the ticked types as BEST_Q_* bits (all four when none is set) */
-int best_pref_stream_type(void); /* 0 both, 1 debrid, 2 p2p */
+int best_pref_stream_type(void); /* BestOrder.stype */
 /* a stream's source as its text names it: "REMUX", "Blu-ray", "WEB", "HDTV", or "" (none named) */
 const char *best_source_of(const char *label);
 /* the badge for a stream on the list: "Hindi · 1080p · Blu-ray · Debrid" (each part only when known: the language only
@@ -199,6 +212,10 @@ void best_audio_of(const char *label, char *out, size_t cap);
    from the list"). Returns a token for best_choose_cancel. */
 typedef void (*BestStatusCb)(const char *text, void *ud);
 typedef void (*BestDoneCb)(const Stream *s, const BestRate *r, void *ud);
+/* Next source: a stream the viewer passed over, left out of the choices for that video (vid) only, until
+   best_pass_clear() or another video is passed; never counted as failed (unlike best_skip) */
+void best_pass(const char *vid, const Stream *s);
+void best_pass_clear(void);
 void best_set_langs(const char *audio,
                     const char *subs); /* the user's languages: streams in them first, ones naming only others last */
 /* durMin: the title's own running time, 0 when unknown (45 min an episode, 110 a film stand in, and no early pick) */
@@ -208,8 +225,9 @@ unsigned best_choose(const char *type, const char *vid, int durMin, BestStatusCb
 unsigned best_choose_preferred(const char *type, const char *vid, int durMin, BestStatusCb status, BestDoneCb done,
                                void *ud, int (*prefer)(const Stream *s));
 void best_choose_cancel(unsigned tok);
-void best_skip(
-    const char *url); /* a stream that failed to play: left out of the next choices (until the app restarts) */
+/* a stream that failed to play: left out of the next choices (until the app restarts), by its address and by its file
+   (filename and size, when the addon gives them: the same file may come back under a new address) */
+void best_skip(const Stream *s);
 
 void best_tick(void); /* once a frame: hands back worker results, runs the waits */
 #endif

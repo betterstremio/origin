@@ -1,6 +1,6 @@
-# After the maintainer publishes a draft that release.yml made: the website's webOS listing and update files
-# (tools/webos-feed.sh), which the apps read before GitHub's release list. Releases published from a PC with
-# tools/release.sh publish push these files themselves, so this runs only for releases the workflow made.
+# The website's webOS listing, update files and download links (tools/ci/site-feed.sh) for a draft the maintainer
+# publishes by hand ("Stop at a draft" in release.yml): a normal release pushes them itself, in its publish job.
+# Releases published from a PC with tools/release.sh publish push these files themselves too.
 # Publishing a draft by hand dispatches this workflow on main, where the release environment can approve the push.
 # It can also be run again by hand for a version (Actions > Publish > Run workflow).
 name: Publish
@@ -85,23 +85,4 @@ jobs:
           ssh-key: ${{ secrets.SITE_DEPLOY_KEY }}
           path: site
       - name: Website listings
-        run: |
-          V="${V#v}"
-          rel="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/v$V")" || { echo "::error::no published release v$V"; exit 1; }
-          [ "$(jq -r '"\(.draft) \(.prerelease)"' <<<"$rel")" = "false false" ] || { echo "::error::v$V is a draft or a prerelease, not published"; exit 1; }
-          # never an older release over a newer one (a late retry)
-          cur="$(jq -r .version site/webos/api/apps/io.github.betterstremio.origin/manifest.json 2>/dev/null || echo 0.0.0)"
-          [ "$(printf '%s\n%s\n' "$cur" "$V" | sort -V | tail -1)" = "$V" ] || { echo "::error::the website lists $cur, newer than $V"; exit 1; }
-          jq -r .body <<<"$rel" > "$RUNNER_TEMP/notes.md"   # (the notes as published, with any edits made in the draft)
-          bash tools/webos-feed.sh "$V" "$RUNNER_TEMP/notes.md" site
-          # the download page's version, file names and sizes; staged only when it worked, so the feeds always go out
-          if ! { jq .assets <<<"$rel" > "$RUNNER_TEMP/assets.json" && pages="$(node tools/site-downloads.js "$V" site "$RUNNER_TEMP/assets.json")" &&
-                 git -C site add -- $pages; }; then   # (page paths, no spaces)
-            echo "::warning::the download page still shows the old version: run node tools/site-downloads.js $V <site> <assets.json> and push it"
-          fi
-          cd site
-          git add webos updates
-          if git diff --cached --quiet; then echo "the website already lists $V"; exit 0; fi
-          git -c user.name="Better Stremio" -c user.email="better-stremio@users.noreply.github.com" commit -q -m "webOS listing, update files and download links $V"
-          git push -q origin HEAD:main
-          echo "site: webOS listing, update files and download links $V pushed" | tee -a "$GITHUB_STEP_SUMMARY"
+        run: bash tools/ci/site-feed.sh "$V" site

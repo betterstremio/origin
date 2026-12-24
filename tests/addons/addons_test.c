@@ -66,6 +66,30 @@ int main(void) {
   addon_url(u, sizeof u, b, "stream", "movie", "tt0816692", NULL);
   snprintf(want, sizeof want, "https://meteor.example/%s/stream/movie/tt0816692.json", tok);
   eq("long stream URL kept whole", u, want);
+  /* a catalog asked with a genre picked from its options: that one, whether or not it is required, and the other
+     required properties as the default row has them */
+  {
+    char x[200];
+    cJSON *req =
+              cJSON_Parse("{\"extra\":[{\"name\":\"genre\",\"isRequired\":true,\"options\":[\"Sports\",\"News\"]}]}"),
+          *opt = cJSON_Parse("{\"extra\":[{\"name\":\"genre\",\"options\":[\"Docs\"]},{\"name\":\"search\"}]}"),
+          *two = cJSON_Parse("{\"extra\":[{\"name\":\"year\",\"isRequired\":true,\"options\":[\"2025\",\"2024\"]},"
+                             "{\"name\":\"genre\",\"isRequired\":true,\"options\":[\"A\"]}]}"),
+          *bad = cJSON_Parse("{\"extra\":[{\"name\":\"search\",\"isRequired\":true},{\"name\":\"genre\"}]}"),
+          *old = cJSON_Parse("{\"extraSupported\":[\"genre\"]}");
+    eq("genre picked, required", addon_cat_extra_with(req, "genre", "News", x, sizeof x) ? "-1" : x, "genre=News");
+    eq("genre picked, optional", addon_cat_extra_with(opt, "genre", "Docs", x, sizeof x) ? "-1" : x, "genre=Docs");
+    eq("genre with spaces encoded", addon_cat_extra_with(req, "genre", "Movies and series", x, sizeof x) ? "-1" : x,
+       "genre=Movies%20and%20series");
+    eq("other required kept", addon_cat_extra_with(two, "genre", "B", x, sizeof x) ? "-1" : x, "year=2025&genre=B");
+    eq("other required without options", addon_cat_extra_with(bad, "genre", "Docs", x, sizeof x) ? "-1" : x, "-1");
+    eq("old short form", addon_cat_extra_with(old, "genre", "News", x, sizeof x) ? "-1" : x, "genre=News");
+    cJSON_Delete(req);
+    cJSON_Delete(opt);
+    cJSON_Delete(two);
+    cJSON_Delete(bad);
+    cJSON_Delete(old);
+  }
   printf(fails ? "%d FAILED\n" : "all passed\n", fails);
   return fails != 0;
 }

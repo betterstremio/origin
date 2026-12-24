@@ -1,5 +1,7 @@
+#include "core/seekpreview.h"
 #include "platform/tizen/alternate_audio.h"
 #include "core/loadwatch.h"
+#include "core/creditprompt.h"
 #include "core/subedge.h"
 #include "core/subpos.h"
 #include "core/subsize.h"
@@ -8,7 +10,9 @@
 #endif
 #include "screens/player.h"
 #include "screens/board.h"
+#include "screens/detail.h"
 #include "screens/streams.h"
+#include "screens/saver.h"
 #include "core/app.h"
 #include "core/keys.h"
 #include "core/i18n.h"
@@ -16,6 +20,8 @@
 #include "core/net.h"
 #include "core/store.h"
 #include "core/subs.h"
+#include "core/subpick.h"
+#include "core/subretry.h"
 #include "core/video.h"
 #include "ui/shared.h"
 #include "ui/gfx.h"
@@ -308,7 +314,7 @@ static float kf(double at, float dur, const float *c, float delay) {
 }
 
 /* ---- state ---- */
-#define MAXBTN 8
+#define MAXBTN 10
 #define MAXROW 64
 #define AUDIO_MAX MAXROW /* the Matroska reader keeps up to 64 track entries */
 typedef struct {
@@ -354,6 +360,7 @@ static struct {
   LoadWatch nl;
   double lastPos;
   int isTrailer, isHls, liveCh;
+  int pvNoted; /* the "[seek] preview on/off" line of this play is written */
   double memLogAt;
   cJSON *meta;
   const cJSON *videos;
@@ -479,7 +486,7 @@ static struct {
   /* a desktop: the wheel's volume and its pill */ int volHm;
   double volUntil;
   Mo volA;
-  int extTry, embKnown, embWaitOver;
+  int extTry, embKnown, embMayGrow, embWaitOver;
   double extRetryAt, embWaitAt;
   /* the stream as its addon gave it (headers, group, file facts); the subtitles addons installed for this video, the
      language chosen in their tab */
@@ -589,6 +596,7 @@ static struct {
   const char *res;
   char infoKey[256];
   int pausedShown;
+  int pausedIdle; /* paused and untouched for a while: the controls and the dim are gone, the film stays paused */
   double pausedAt;
   /* P2P streams: resolved by the engine first; the file's own subtitles and chapters from the stream itself */
   int isP2p, resolving;
@@ -683,6 +691,16 @@ int player_away(void) {
     return 1;
   }
   return 0;
+}
+/* a desktop window gone away with the film playing on (core/app.c): the place is saved when it leaves, and every 10 s
+   while it stays away, since the player does not tick then */
+void player_away_save(int leaving) {
+  if (!P.open || P.closing)
+    return;
+  VidState s = video_state();
+  if (leaving ? (s == VID_PLAYING || s == VID_BUFFERING || s == VID_PAUSED)
+              : (s == VID_PLAYING && now_() - P.lastSave >= 10))
+    save_progress(leaving);
 }
 int player_art_full(void) {
   return P.open && P.artA.v > 0.98f;
@@ -827,7 +845,7 @@ static void fail(const char *t) {
   P.live = 0;
   P.canNext = P.st.url[0] && strcmp(P.type, "other") && !P.isTrailer;
   if (P.canNext)
-    best_skip(P.st.url); /* OK picks the best of the others */
+    best_skip(&P.st); /* OK picks the best of the others */
   int autoGo = P.canNext && autoPick && !P.pictured && autoTries < AUTO_TRIES;
   P.autoNextAt = autoGo ? now_() + 1.5 : 0;
   if (autoGo)
@@ -921,6 +939,12 @@ static void pl_load_resume(const char *u);
 /* a link the TV's player reads itself: not P2P, and not already the app's local address (a stream with its own headers) */
 static int native_remote_source(void) {
   return !P.isP2p && !strncmp(P.url, "http", 4) && !strstr(P.url, "://127.0.0.1:");
+}
+/* Settings > Playback > Open streams with the app's connection: every such link is loaded through the app's local
+   address from the start, with no wait for the TV's player to give up on it first. Not live channels, trailers or HLS */
+static int own_connection_first(const char *url) {
+  return !strcmp(store_get("ownConnectionFirst", "false"), "true") && !strncmp(url, "http", 4) &&
+         !strstr(url, "://127.0.0.1:") && !strstr(url, ".m3u8") && strcmp(P.type, "other") && strcmp(P.type, "tv");
 }
 static int own_connection_retry(const char *why) {
   if (P.viaApp || P.pictured || P.isTrailer || P.isHls || P.dts.conv || P.r81.on || !native_remote_source() ||
@@ -1287,12 +1311,16 @@ static const char *SUB_COLORS[] = { "#ffffff", "#d0d0d0", "#a0a0a0", "#f0e2a8", 
 static const int SUB_OPS[] = { 100, 90, 80, 70, 60, 50 };
 #define NSUBOP ((int)(sizeof SUB_OPS / sizeof *SUB_OPS))
 static GfxLayer subLayer; /* (the lines below full opacity: sub_layer_begin) */
+static int subHdrSeen; /* the stream playing was reported HDR once: kept until the next one starts (#21: some streams
+                          flip between "HLG" and "none" every few seconds, and the lines' opacity flipped with them) */
 static const char *hdr_sub_opacity(void) {
 #if SB_WEBOS
   const char *value = store_get("subsHdrOpacity", "sdr");
   char hdr[32];
-  if (strcmp(value, "sdr") && !P.isTrailer && video_hdr(hdr, sizeof hdr) &&
+  if (!subHdrSeen && !P.isTrailer && video_state() == VID_PLAYING && video_hdr(hdr, sizeof hdr) &&
       (strcasestr(hdr, "hdr") || strcasestr(hdr, "hlg") || strcasestr(hdr, "dolby")))
+    subHdrSeen = 1;
+  if (strcmp(value, "sdr") && !P.isTrailer && subHdrSeen)
     return value;
 #endif
   return NULL;
@@ -1333,8 +1361,9 @@ static unsigned cueTimesGen; /* bumped when the lines' times change in place (Au
    go to the log ([subs]), so the TV's log tells what happened. */
 static struct {
   unsigned tok;
-  double at, checkAt;
-  int wait, tv, mkv, failed, shown, retry, ready, pendingEnc;
+  double at, checkAt, waitAt; /* waitAt: an embedded track ready once went back to reading then */
+  int wait, tv, mkv, failed, shown, ready, pendingEnc;
+  double retryAt;
 } SL;
 static int embKind[EMB_MAX]; /* the listed embedded tracks: 1 plain text, 2 SubStation, 0 unknown (the TV's list) */
 /* an embedded track's name in the lists: its own title, else its language, else "Track 3" and what it is (some files
@@ -1362,7 +1391,8 @@ static void sub_begin(void) {
   SL.at = now_();
   SL.checkAt = 0;
   SL.wait = 1;
-  SL.tv = SL.mkv = SL.failed = SL.shown = SL.retry = SL.ready = SL.pendingEnc = 0;
+  SL.retryAt = 0;
+  SL.tv = SL.mkv = SL.failed = SL.shown = SL.ready = SL.pendingEnc = 0;
 }
 /* Only failed automatic loads need storage. Their URLs survive cumulative list replacements. */
 typedef struct FailedSub {
@@ -1429,12 +1459,10 @@ static void on_sub_cues(int status_, Cue *cues, int n, void *ud) {
     return;
   }
   subs_free(cues, n);
-  if (status_ <= 0 && P.subMode == SUB_MANUAL && !SL.retry) {
-    SL.retry = 1;
-    fprintf(stderr, "[subs] external: no answer, asking once more\n");
-    subs_load_as(P.curSub + 4, SL.pendingEnc ? SL.pendingEnc : P.subEnc, on_sub_cues, (void *)(uintptr_t)SL.tok);
+  if (sub_retry_schedule(&SL.retryAt, now_(), status_)) {
+    fprintf(stderr, "[subs] external: transient error %d, retry scheduled\n", status_);
     return;
-  } /* one network hiccup */
+  }
   if (SL.pendingEnc) {
     SL.pendingEnc = SL.wait = 0;
     fprintf(stderr, "[subs] external: re-read failed (HTTP %d), keeping the current lines\n", status_);
@@ -1476,6 +1504,11 @@ static int sub_row(int list, const SubEntry *l, int n) {
 }
 static void set_ext_sub(int list, const SubEntry *e, int automatic) {
   const char *u = e->url;
+  if (sub_is(list, e) && (P.ncues || SL.wait)) {
+    if (!automatic)
+      P.subMode = SUB_MANUAL;
+    return; /* tapping the selected row must not erase the cues or restart a pending download */
+  }
   P.subMode = automatic ? SUB_AUTO_PICKED : SUB_MANUAL;
   sync_stop(0);
   snprintf(P.curSub, sizeof P.curSub, "ext:%s", u);
@@ -1533,8 +1566,8 @@ static void set_emb_sub(int n, int mode) {
   refresh_tray(4);
 }
 /* the reader's progress for the chosen embedded track, a few times a second: ready (the TV lets go if it was drawing
-   meanwhile), still reading (a plain text track goes to the TV after 6 s, when the TV lists it), or given up (the TV
-   draws it when it can, else the viewer is told) */
+   meanwhile), still reading (a plain text track goes to the TV after 6 s, when the TV lists it; also after a seek or a
+   stall of the reader once it was ready), or given up (the TV draws it when it can, else the viewer is told) */
 static void sub_check(void) {
   if (!SL.mkv || strncmp(P.curSub, "emb:", 4) || now_() < SL.checkAt)
     return;
@@ -1548,6 +1581,8 @@ static void sub_check(void) {
     if (SL.tv && !SL.failed) {
       SL.tv = 0;
       video_select_text(-1);
+      if (SL.ready)
+        fprintf(stderr, "[subs] embedded #%d read again: drawn from the file\n", n);
     }
     if (!SL.ready)
       fprintf(stderr, "[subs] embedded #%d ready in %.1f s\n", n, now_() - SL.at);
@@ -1555,6 +1590,7 @@ static void sub_check(void) {
     refresh_tray(4);
   } else if (!st && !SL.wait && !SL.failed) {
     SL.wait = 1;
+    SL.waitAt = now_();
     refresh_tray(4);
   } /* after a seek: reading the new spot */
   else if (st < 0 && !SL.failed) {
@@ -1572,8 +1608,8 @@ static void sub_check(void) {
       mkv_select(mkv, -1);
     }
     refresh_tray(4);
-  } else if (!st && SL.wait && !SL.tv && !SL.ready && now_() - SL.at > 6 && k >= 0 && embKind[k] == 1 &&
-             tv_has_text(n)) {
+  } else if (!st && SL.wait && !SL.tv && now_() - (SL.ready ? SL.waitAt : SL.at) > 6 && k >= 0 && embKind[k] == 1 &&
+             tv_has_text(n)) { /* (#404) */
     SL.tv = 1;
     video_select_text(n);
     fprintf(stderr, "[subs] embedded #%d still being read: the TV draws it meanwhile\n", n);
@@ -1646,36 +1682,67 @@ static int auto_preferred(const char *w) {
   auto_external(2, &P.adx[preferred], "preferred add-on");
   return 1;
 }
+static int wait_for_embedded_sub(int settled) {
+  if (settled || P.embWaitOver)
+    return 0;
+  /* A live native decoder gets a short grace period for late metadata. Keep the longer
+     deadline for a file index still loading, or a decoder which has not started yet. */
+  double until = now_() + (P.embKnown ? 1 : 8);
+  if (!P.embWaitAt || until < P.embWaitAt)
+    P.embWaitAt = until;
+  return 1;
+}
+static void audio_lang_now(char *out, size_t cap);
+/* "Forced subtitles": when nothing else was found (or Subtitles is Off), the file's forced track in the language of the
+   sound playing. 1 when it decides: that track on, or the file's list still to come */
+static int auto_forced_sub(void) {
+  if (strcmp(store_get("subsForced", "true"), "true"))
+    return 0;
+  char audio[32];
+  audio_lang_now(audio, sizeof audio);
+  const VidTrack *track = find_forced_sub(P.emb, P.nEmb, audio);
+  if (!track)
+    return *audio && wait_for_embedded_sub(P.embKnown);
+  fprintf(stderr, "[subs] auto: forced/%s, the sound's language\n", track->lang);
+  set_emb_sub(track->idx, SUB_AUTO_PICKED);
+  return 1;
+}
 static void auto_sub(void) {
   if (!P.subAutoReady || P.subMode == SUB_MANUAL || P.subMode == SUB_AUTO_PICKED || P.isTrailer)
     return;
   const char *want = want_sub();
-  if (!*want)
+  if (!*want) {
+    auto_forced_sub();
     return;
-  /* "Subtitles in the file first": the file's own track in the language wins over the preferred add-on's */
-  int fileFirst = P.adxUsePreference && !strcmp(store_get("subsFileFirst", "false"), "true");
+  }
+  /* "Subtitles in the file first": the file's own track in the language wins over any add-on */
+  int fileFirst = !strcmp(store_get("subsFileFirst", "false"), "true");
+  if (fileFirst) {
+    const VidTrack *track = file_first_track(P.emb, P.nEmb, want);
+    if (track) {
+      set_emb_sub(track->idx, SUB_AUTO_PICKED);
+      return;
+    }
+    if (wait_for_embedded_sub(!P.embMayGrow) || P.subMode == SUB_INTERIM)
+      return;
+  }
   for (const char *w = want; w; w = w == want ? subs_lang_fallback(want) : NULL) {
-    if (P.adxUsePreference && !fileFirst && auto_preferred(w))
+    if (P.adxUsePreference && auto_preferred(w))
       return;
     if (P.subMode == SUB_INTERIM)
       return;
-    int em = -1;
-    for (int j = 0; j < P.nEmb; j++)
-      if (lang_match(P.emb[j].lang, w) && (em < 0 || (P.emb[em].forced && !P.emb[j].forced)))
-        em = j;
-    if (em >= 0) {
-      int interim = P.adxUsePreference && !fileFirst && (P.adxPreferredPending || P.adxRetryAt);
-      fprintf(stderr,"[subs] auto: %s -> embedded/%s\n",interim ? "waiting for preferred add-on" : "in file", P.emb[em].lang);
-      set_emb_sub(P.emb[em].idx, interim ? SUB_INTERIM : SUB_AUTO_PICKED);
-      return;
+    if (!fileFirst) {
+      const VidTrack *track = find_embedded_sub(P.emb, P.nEmb, w);
+      if (track) {
+        int interim = P.adxUsePreference && (P.adxPreferredPending || P.adxRetryAt);
+        fprintf(stderr, "[subs] auto: %s -> embedded/%s\n",
+                interim ? "waiting for preferred add-on" : "in file", track->lang);
+        set_emb_sub(track->idx, interim ? SUB_INTERIM : SUB_AUTO_PICKED);
+        return;
+      }
+      if (wait_for_embedded_sub(P.embKnown))
+        return;
     }
-    if (!P.embKnown && !P.embWaitOver) {
-      if (!P.embWaitAt)
-        P.embWaitAt = now_() + 8;
-      return;
-    }
-    if (fileFirst && auto_preferred(w))
-      return;
     if (P.adxUsePreference && (P.adxPreferredPending || (P.extLoading && !P.extRetryAt && !P.nExt)))
       return;
     for (int i = 0; i < P.nExt; i++)
@@ -1694,6 +1761,8 @@ static void auto_sub(void) {
     if ((P.adxLoading && !P.adxRetryAt) || (P.extLoading && !P.extRetryAt))
       return;
   }
+  if (P.subMode == SUB_SEARCH && !P.adxRetryAt && !P.extRetryAt) /* (a list asked again may still have the language) */
+    auto_forced_sub();
 }
 /* a trailer's captions (IMDb's or YouTube's): handed over with the trailer, read when the CC button turns them on */
 static TrailerSub trSubs[TRAILER_MAX_SUBS], trNext[TRAILER_MAX_SUBS];
@@ -1895,8 +1964,10 @@ static void load_emb_tracks(void) {
   for (int i = 0; i < P.nEmb; i++)
     sig = sig * 31 + (unsigned)P.emb[i].idx + 7;
   sig = sig * 3 + (unsigned)P.nEmb + (unsigned)P.embKnown * 101;
-  if (mkv && st != MKV_FALLBACK && !mkv_listed(mkv))
+  if (mkv && st != MKV_FALLBACK && !mkv_listed(mkv)) {
+    P.embMayGrow = 1;
     return; /* the file's head is still being read */
+  }
   if (mkv && st != MKV_FALLBACK) {
     MkvTrack t[EMB_MAX];
     int n = mkv_tracks(mkv, t, EMB_MAX), k = 0;
@@ -1914,11 +1985,14 @@ static void load_emb_tracks(void) {
     P.nEmb = k;
     P.embKnown = 1;
     P.mkvTracksOk = 1;
+    P.embMayGrow = 0;
   } else {
-    P.nEmb = video_text_tracks(P.emb, EMB_MAX);
+    int n = video_text_tracks(P.emb, EMB_MAX);
+    P.embMayGrow = n != VID_TEXT_TRACKS_UNSUPPORTED;
+    P.nEmb = P.embMayGrow ? n : 0;
     memset(embKind, 0, sizeof embKind);
     P.mkvTracksOk = 0;
-    if (P.nEmb || video_live())
+    if (!P.embMayGrow || P.nEmb || video_live())
       P.embKnown = 1;
   }
   unsigned sig2 = 0;
@@ -2320,18 +2394,21 @@ static void set_audio(int i, int fileOrd) {
     video_play();
   }
   P.infoKey[0] = 0;
+  if (P.subMode == SUB_SEARCH)
+    auto_sub(); /* (Forced subtitles: the sound's language is known now) */
 }
 static int aud_kind(const char *codec) { /* the platform's "dts" and Matroska's "A_DTS" */
   char c[32];
   lower(codec, c, sizeof c);
   return strstr(c, "dts") ? 1 : (strstr(c, "truehd") || strstr(c, "mlp")) ? 2 : 0;
 }
-static int dts_allowed(int kind) {
-  return kind == 2 || (kind == 1 && best_dts_mode() != 2);
+static int dts_allowed(int kind) { /* (DTS and TrueHD set to Off in Settings > Audio are left to the TV) */
+  return kind == 2 ? !best_truehd_mode() : (kind == 1 && best_dts_mode() != 2);
 }
 static int aud_convert_needed(int kind) {
   int mode = best_dts_mode();
-  return kind == 2 || (kind == 1 && mode != 2 && (mode == 1 || best_learned("dts") == 0 || getenv("SB_DTS_CONVERT")));
+  return kind == 2 ? !best_truehd_mode()
+                   : (kind == 1 && mode != 2 && (mode == 1 || best_learned("dts") == 0 || getenv("SB_DTS_CONVERT")));
 }
 static const char *aud_codec_name(const char *codec) {
   return !strncmp(codec, "A_", 2) ? codec + 2 : codec;
@@ -2382,6 +2459,30 @@ static void audio_map_languages(AudioTracks *a) {
   }
 }
 #endif
+static void audio_map_same_count(AudioTracks *a) {
+  /* Some TVs list the file's default track first, so the lists hold the same tracks in another order. Keep the
+     positions when every pair agrees; otherwise use each track's single match, if that is a one-to-one mapping. */
+  int pos = 1, byMatch[AUDIO_MAX], taken[AUDIO_MAX] = { 0 };
+  for (int i = 0; i < a->nFile; i++) {
+    a->map[i] = i;
+    pos &= audio_matches(&a->file[i], &a->native[i]);
+  }
+  if (pos)
+    return;
+  for (int i = 0; i < a->nFile; i++) {
+    int seen = 0;
+    byMatch[i] = -1;
+    for (int j = 0; j < a->nNative; j++)
+      if (audio_matches(&a->file[i], &a->native[j])) {
+        byMatch[i] = j;
+        seen++;
+      }
+    if (seen != 1 || taken[byMatch[i]]++)
+      return; /* ambiguous: the positions stay */
+  }
+  for (int i = 0; i < a->nFile; i++)
+    a->map[i] = byMatch[i];
+}
 static void audio_read(AudioTracks *a) {
   a->nFile = mkv_audio_tracks(mkv, a->file, AUDIO_MAX);
   a->nNative = P.dts.conv ? 0 : video_audio_tracks(a->native, AUDIO_MAX);
@@ -2397,9 +2498,13 @@ static void audio_read(AudioTracks *a) {
     }
   }
   for (int i = 0; i < a->nFile; i++)
-    a->map[i] = a->nFile == a->nNative ? i : -1;
-  if (!a->nNative || a->nNative == a->nFile)
+    a->map[i] = -1;
+  if (!a->nNative)
     return;
+  if (a->nNative == a->nFile) {
+    audio_map_same_count(a);
+    return;
+  }
   if (a->nNative > a->nFile) {
 #if SB_TPK
     audio_map_languages(a);
@@ -2488,6 +2593,17 @@ static int audio_file_current(const AudioTracks *a) {
     if (a->map[i] >= 0 && a->native[a->map[i]].idx == sel)
       return i;
   return -1;
+}
+/* the language of the sound playing (the one about to be chosen, before it is), "" when not known */
+static void audio_lang_now(char *out, size_t cap) {
+  AudioTracks a;
+  audio_read(&a);
+  int f = audio_file_current(&a), sel = audio_native_current();
+  const char *lang = f >= 0 && f < a.nFile ? a.file[f].lang : "";
+  for (int i = 0; !*lang && i < a.nNative; i++)
+    if (a.native[i].idx == sel)
+      lang = a.native[i].lang;
+  snprintf(out, cap, "%s", lang);
 }
 static void aud_format(const char *codec, int channels, char *out, size_t cap) {
   char c[32], ch[16] = "";
@@ -3117,6 +3233,21 @@ static void log_play_path(void) {
   fprintf(stderr, "[play] picture runs: sound track %d %s %s, %s; picture %s; %s\n", ord, lang[0] ? lang : "?", f, snd,
           pic, P.isP2p ? "from the P2P stream" : "from the link");
 }
+/* #364: LG's hardware decoder takes HEVC in 4:2:0 only; a Blu-ray encode in 4:2:2 or 4:4:4 (Range Extensions, often
+   anime) loads for ever with no error. The file's head says it (hvcC's chroma format), so before any picture the stream
+   fails with the usual reason, and the next source is tried by itself when the app chose this one */
+static int tv_cannot_decode_chroma(void) {
+  if (!SB_WEBOS || P.pictured || P.dts.conv || video_live())
+    return 0;
+  int chroma = mkv_video_chroma(mkv);
+  if (chroma < 2)
+    return 0;
+  fprintf(stderr, "[player] the file's HEVC is %s: this TV's decoder plays 4:2:0 only\n",
+          chroma == 2 ? "4:2:2" : "4:4:4");
+  P.dts.deferUntil = 0; /* (a load held back for the file's head is not made after the failure) */
+  fail(T("The video format isn’t supported by this TV"));
+  return 1;
+}
 static void dts_tick(void) {
   if (P.failed || P.isTrailer)
     return;
@@ -3127,6 +3258,8 @@ static void dts_tick(void) {
     refresh_tray(3);
     if (listed)
       log_audio_tracks();
+    if (listed && tv_cannot_decode_chroma())
+      return;
   }
   if (P.dts.conv) {
     dts_conv_tick();
@@ -3224,7 +3357,7 @@ static void dts_tick(void) {
     refresh_tray(3);
     return;
   }
-  if (unsup && (kind != 1 || dts_allowed(kind)) && !P.dts.warned && !P.dts.fellBack) {
+  if (unsup && (!kind || dts_allowed(kind)) && !P.dts.warned && !P.dts.fellBack) {
     P.dts.warned = 1;
     toast(audio_error(), 6000, NULL);
   }
@@ -3338,7 +3471,7 @@ static void sk_finish(void) {
       double off = atof(store_get(lk, "0"));
       if (off > 10) {
         has[2] = 1;
-        ss[2] = d - off;
+        ss[2] = d - episode_credit_lead(off);
         ee[2] = d;
       }
     }
@@ -3677,6 +3810,13 @@ void player_chapters(const char *url, const PlayerChapter *list, int n) {
 }
 
 /* ---- buttons ---- */
+/* Next source (#501): the video's next best stream, as Play would choose it, without going back to the list. The ones
+   passed over stay out for this video only (best_pass) and are never taken for failed: one that plays may just be
+   the wrong one. The button goes when the search finds nothing left (nsrcNone) */
+static char nsrcNone[80];
+static int next_source_ok(void) {
+  return P.open && !P.closing && !P.isTrailer && P.st.url[0] && strcmp(P.type, "other") && strcmp(nsrcNone, P.vid);
+}
 static void build_btns(void) {
   const char *fid = P.nbtn && P.bIdx < P.nbtn ? P.btns[P.bIdx].id
                                               : NULL; /* the focus stays on the same button when the row changes */
@@ -3694,6 +3834,10 @@ static void build_btns(void) {
   B("pp", "p_pause", "", 1);
   if (!P.isTrailer && P.next.has) {
     B("nxt", "p_next", T("Next episode"), 0);
+    P.btns[i - 1].nx = 1;
+  }
+  if (next_source_ok()) {
+    B("nsrc", "p_nsrc", T("Next source"), 0);
     P.btns[i - 1].nx = 1;
   }
   if (!P.isTrailer) {
@@ -3760,6 +3904,8 @@ static int btn_index(const char *id) {
 static void arm_hide(void) {
   P.hideAt = now_() + 5;
 }
+/* a paused film keeps its controls three seconds longer than a playing one, then they clear off the picture */
+#define PAUSED_HIDE_EXTRA 3
 static void chips_in(void);
 static void show_osd(int keepFocus) {
   if (P.locked)
@@ -3774,6 +3920,7 @@ static void show_osd(int keepFocus) {
   int was = P.osd;
   P.skm = 0;
   P.osd = 1;
+  P.pausedIdle = 0; /* any input brings the controls (and the paused dim) back */
   arm_hide();
   if (!was)
     chips_in(); /* the info chips come in again, one after the other */
@@ -3782,6 +3929,11 @@ static void hide_osd(void) {
   P.mode = 0;
   P.osd = 0;
   P.menu = 0;
+}
+/* paused, its controls gone a second ago (their fade is over) and no seek on its way: nothing over the film moves */
+int player_resting(void) {
+  return player_paused() && P.pausedIdle && now_() >= P.hideAt + PAUSED_HIDE_EXTRA + 1 && P.seekT < 0 &&
+         !video_settling();
 }
 static void toggle(void) {
   if (paused())
@@ -4028,7 +4180,7 @@ static void check_prompt(void) {
   else if (in_seg(P.recap.has, P.recap.s, P.recap.e, t, 2) && !P.dismissed[2])
     want = 2;
   else if (!P.dismissed[3] && (P.next.has || P.sim)) {
-    int credits = P.outro.has ? t >= P.outro.s : (d > 600 && d - t <= 90 && d - t > 2);
+    int credits = credit_prompt_due(d, t, P.next.has, P.outro.has, P.outro.s);
     if (credits) {
       want = 3;
       big = 1;
@@ -5758,6 +5910,7 @@ static void dly_key(int k) {
   else if (k == K_UP || k == K_DOWN)
     nudge_start(&P.nudge, k);
 }
+static void next_source(void);
 static void act(const char *id) {
   if (!strcmp(id, "pp"))
     toggle();
@@ -5767,6 +5920,8 @@ static void act(const char *id) {
     next_aspect();
   else if (!strcmp(id, "nxt"))
     next_auto();
+  else if (!strcmp(id, "nsrc"))
+    next_source();
   else if (!strcmp(id, "cc"))
     cc_toggle();
   else
@@ -5891,6 +6046,12 @@ void player_key(int k, int down) {
     episode_step(k == K_NEXT_EP ? 1 : -1);
     return;
   }
+#if !SB_WINDOWED
+  if (k == K_CH_UP || k == K_CH_DOWN) {
+    episode_step(k == K_CH_UP ? 1 : -1);
+    return;
+  } /* a film or a series: Channel + / - the next episode or the one before (a computer's Page Up / Down do not) */
+#endif
   if (k == K_REW) {
     seek_by(-1);
     return;
@@ -5899,8 +6060,36 @@ void player_key(int k, int down) {
     seek_by(1);
     return;
   }
+  if (k == K_MENU && !P.isTrailer && !P.locked && P.mode <= 2) {
+    /* the remote's menu key: the Subtitles tray, as the TV's own players have it; again, it closes */
+    int b = btn_index("subs");
+    if (P.mode == 2)
+      close_tray();
+    else if (b >= 0) {
+      show_osd(1);
+      P.row = 0;
+      P.bIdx = b;
+      open_tray(4);
+    }
+    return;
+  }
   if (k == K_BACK) {
     back();
+    return;
+  }
+  if ((k == K_YELLOW || k == K_BLUE) && !P.isTrailer && !P.locked && P.mode <= 2) {
+    /* the remote's yellow key: Subtitles, blue: Audio; the same key again closes it */
+    int kind = k == K_YELLOW ? 4 : 3, b = btn_index(kind == 4 ? "subs" : "aud");
+    if (P.mode == 2 && P.tray.kind == kind)
+      close_tray();
+    else if (b >= 0) {
+      if (P.mode == 2)
+        close_tray(); /* (the other tray: its state is kept as a Back would) */
+      show_osd(1);
+      P.row = 0;
+      P.bIdx = b;
+      open_tray(kind);
+    }
     return;
   }
   if (P.mode == 2) {
@@ -6398,6 +6587,10 @@ static int r81_tick(VidState vs) {
   return 0;
 }
 static void start_video(void) {
+  seek_preview_clear();
+  seek_preview_begin();
+  P.pvNoted = 0;
+  subHdrSeen = 0;
   P.started = 1;
   P.isTrailer = !strcmp(P.type, "other");
   P.isHls = strstr(P.url, ".m3u8") != NULL;
@@ -6698,7 +6891,7 @@ static void prepare(const char *vid, double startAt, int keepSubs) {
     sb_bg_mid(&it, P.bg, sizeof P.bg);
   }
 }
-static void on_p2p(void *ud, const char *url, const char *err, uint64_t size) {
+static void on_p2p(void *ud, const char *url, const char *err, uint64_t size, P2pBackend backend) {
   if (!P.open || P.closing || (unsigned)(uintptr_t)ud != p2pTok)
     return;
   P.resolving = 0;
@@ -6707,7 +6900,7 @@ static void on_p2p(void *ud, const char *url, const char *err, uint64_t size) {
     return;
   }
   snprintf(P.url, sizeof P.url, "%s", url);
-  P.isP2p = 1;
+  P.isP2p = backend == P2P_LOCAL;
   set_status("");
   if (size) {
     P.size = (double)size;
@@ -6768,6 +6961,15 @@ static void play_stream(const Stream *s, const char *vid, double startAt) {
     hproxy_url(s->url, s->hdrs, s->rhdrs, P.url, sizeof P.url);
     fprintf(stderr, "[player] the stream wants its own headers: through %s\n", P.url);
   } /* every request for it carries them */
+#if SB_WEBOS
+  else if (own_connection_first(s->url)) {
+    char u[SB_URL_MAX];
+    if (hproxy_url(s->url, NULL, NULL, u, sizeof u) && strstr(u, "://127.0.0.1:")) {
+      snprintf(P.url, sizeof P.url, "%s", u);
+      fprintf(stderr, "[player] Open streams with the app's connection is on: through %s\n", P.url);
+    }
+  }
+#endif
   char info[700];
   sb_stream_info(s, info, sizeof info);
   snprintf(P.sname, sizeof P.sname, "%s", info);
@@ -6867,6 +7069,8 @@ static void open_title(const char *type, const char *id) {
   }
   if (!P.open) {
     memset(&P, 0, sizeof P);
+    best_pass_clear(); /* (Next source's passes are this opening's alone) */
+    nsrcNone[0] = 0;
     sx_begin_quick(1); /* the page's logo moves into the player */
     char sk[80];
     snprintf(sk, sizeof sk, "logo:%s", id);
@@ -6966,6 +7170,47 @@ static void try_next(void) {
   set_status(T("Choosing the best stream"));
   bestSess++;
   bestTok = best_choose(P.type, P.vid, best_runtime(P.meta), on_best_status, on_best_done, (void *)(uintptr_t)bestSess);
+}
+/* Next source: the film plays on while the next one is found, then that one plays from the same place (a debrid
+   notice clip from the library's place); one that fails before its picture runs leads on to the next by itself */
+static unsigned nsrcSess;
+static void on_next_source(const Stream *s, const BestRate *r, void *ud) {
+  if (!P.open || P.closing || (unsigned)(uintptr_t)ud != bestSess || nsrcSess != bestSess)
+    return;
+  bestTok = 0;
+  if (!s) {
+    snprintf(nsrcNone, sizeof nsrcNone, "%s", P.vid);
+    toast(T("No other source"), 3000, NULL);
+    if (P.bIdx < P.nbtn && !strcmp(P.btns[P.bIdx].id, "nsrc"))
+      P.bIdx = 0; /* (the focus to Play, not to the button that took its place) */
+    build_btns();
+    return;
+  }
+  char lb[300];
+  const char *sum = r && r->sum[0] ? r->sum : "";
+  if (!sum[0] || strstr(sum, s->addon))
+    snprintf(lb, sizeof lb, "%s", sum[0] ? sum : s->addon);
+  else
+    snprintf(lb, sizeof lb, "%s  \xc2\xb7  %s", s->addon, sum);
+  fprintf(stderr, "[player] next source: %s\n", lb);
+  toast(lb, 4000, NULL);
+  double at = P.live && P.pictured && !clip_suspect() && strcmp(P.type, "tv") ? video_time() : 0;
+  Stream c = *s;
+  autoPick = 1;
+  autoTries = autoFromStart = 0;
+  play_stream(&c, P.vid, resume_sane(at) ? at : 0);
+}
+static void next_source(void) {
+  if (!next_source_ok() || (bestTok && nsrcSess == bestSess))
+    return; /* (pressed again while it looks: once is enough) */
+  fprintf(stderr, "[player] next source: passing over %s\n", P.sname);
+  best_pass(P.vid, &P.st);
+  toast(T("Finding the next source\xe2\x80\xa6"), 30000, NULL);
+  if (bestTok)
+    best_choose_cancel(bestTok);
+  nsrcSess = ++bestSess;
+  bestTok =
+      best_choose(P.type, P.vid, best_runtime(P.meta), on_best_status, on_next_source, (void *)(uintptr_t)bestSess);
 }
 static void choose_prepared(const char *vid, int fromStart) {
   autoPick = 1;
@@ -7266,6 +7511,19 @@ int player_cast_state(double *pos, double *du, char *title, int cap) {
   *du = dur();
   return vs == VID_ENDED ? 4 : vs == VID_ERROR ? 5 : paused() ? 3 : vs == VID_LOADING || vs == VID_BUFFERING ? 1 : 2;
 }
+int player_window_title(char *out, int cap) {
+  out[0] = 0;
+  if (!P.open || P.closing || !P.name[0])
+    return 0;
+  if (P.episode > 0 && !P.isTrailer) {
+    if (P.season >= 0)
+      snprintf(out, (size_t)cap, "%s · S%d:E%d", P.name, P.season, P.episode);
+    else
+      snprintf(out, (size_t)cap, "%s · E%d", P.name, P.episode);
+  } else
+    snprintf(out, (size_t)cap, "%s", P.name);
+  return 1;
+}
 static void finish_close(void) {
   shuffle_clear();
   sync_stop(0);
@@ -7294,6 +7552,8 @@ static void finish_close(void) {
   memset(&P, 0, sizeof P);
   sub_reset();
   app_refresh_boards();
+  if (SCR == SCR_DETAIL)
+    detail_refresh_watched(); /* (#368: the title page behind keeps its checkmarks of before the film) */
 }
 static int closeNext, closeSim, closeArt;
 static double closeAt,
@@ -7306,6 +7566,7 @@ static void close_player(int goNext, int goSim) {
     bestTok = 0;
   }
   P.closing = 1;
+  seek_preview_clear();
   if (form_touch()) {
     player_touch_cancel();
     ph_gest_restore();
@@ -7618,7 +7879,8 @@ static void pg_ask(void) {
 /* the page's classes, as targets: each motion goes there with the duration, curve and delay the page gives that state
  */
 static void css(void) {
-  int tr = P.mode == 2 && P.tray.kind > 0, ss = P.ssOn, osd = P.osd && !ss, pz = P.pausedShown, skm = P.skm && !osd;
+  int tr = P.mode == 2 && P.tray.kind > 0, ss = P.ssOn, osd = P.osd && !ss, pz = P.pausedShown && !P.pausedIdle,
+      skm = P.skm && !osd;
   if (osd && !tr) {
     mo_to(&P.ttlA, 1, .42f, C_OUT, 0);
     mo_to(&P.ttlX, 0, .42f, C_OUT, 0);
@@ -7770,7 +8032,77 @@ static void foc_update(void) {
 }
 static void vol_tick(void);
 static void vol_draw(void);
+/* Why this play cannot show seek previews at all (NULL: it can). The words go to the log. */
+static const char *preview_block(void) {
+  if (P.isTrailer)
+    return "trailer";
+  if (P.liveCh || !strcmp(P.type, "tv"))
+    return "live TV";
+  if (P.isHls)
+    return "HLS";
+  if (P.isP2p)
+    return "torrent (P2P)";
+  if (P.dts.conv)
+    return "converted audio";
+  return NULL;
+}
+/* Leave both the displayed time and the actual seek target untouched. */
+static double preview_time(void) {
+  if (!seek_preview_available())
+    return -1;
+  if ((P.seekT < 0 && !P.hvOn) || !P.open || !P.started || P.closing || P.failed ||
+      strcmp(store_get("seekPreview", "false"), "true"))
+    return -1;
+  const char *why = preview_block();
+  if (!why && video_state() == VID_BUFFERING)
+    why = "buffering";
+  if (why) {
+    seek_preview_note(why, "preview skipped: %s", why); /* (once per play for each reason) */
+    return -1;
+  }
+  if (P.seekT >= 0)
+    return P.seekT;
+  if (P.hvOn && !form_touch())
+    return P.hvP * dur();
+  return -1;
+}
+/* When playback starts with the setting on: one line saying whether a preview can come, so a log shows it */
+static void preview_announce(void) {
+  if (P.pvNoted || !P.open || !P.started || P.closing)
+    return;
+  P.pvNoted = 1;
+  if (strcmp(store_get("seekPreview", "false"), "true"))
+    return;
+  const char *why = seek_preview_available() ? preview_block() : "preview library not in the app";
+  if (why)
+    seek_preview_note("start", "preview off: %s", why);
+  else
+    seek_preview_note("start", "preview on (%d MB free, needs %d MB)", plat_mem_free_mb(), SP_MIN_FREE_MB);
+}
+static void preview_draw(float x, float bottom, float width) {
+  double t = preview_time();
+  if (t < 0)
+    return;
+  unsigned tex = seek_preview(P.url, t);
+  if (!tex)
+    return;
+  float w = fminf(width, fminf(SB_W - 24, (bottom - 12) * 16 / 9)), h = w * 9 / 16;
+  if (w < 48)
+    return;
+  x = fmaxf(12, fminf(x - w / 2, SB_W - 12 - w));
+  gfx_rrect(x - 2, bottom - h - 2, w + 4, h + 4, 10, RGBA(12, 12, 18, 230));
+  gfx_image(tex, x, bottom - h, w, h, 8, WHITE_A(255), 0, 0, 1, 1);
+}
+#if SB_ROUTE_PICKER
+static void route_picker_tick(void);
+#endif
 void player_tick(float dt) {
+#if SB_ROUTE_PICKER
+  route_picker_tick();
+#endif
+  preview_announce();
+  if (preview_time() < 0)
+    seek_preview_clear();
   if (P.open && tizen_audio_source_failed()) {
     toast(T("Alternate audio failed. Original audio restored"), 3500, NULL);
     refresh_tray(3);
@@ -7868,7 +8200,14 @@ void player_tick(float dt) {
     if (!P.isTrailer && (!P.embKnown || !P.mkvTracksOk || mkv_state(mkv) == MKV_FALLBACK))
       load_emb_tracks(); /* until the file's list settles (the TV's own list may come late) */
     if (P.isP2p) {
-      p2p_pace(vs == VID_PLAYING, vs == VID_BUFFERING || vs == VID_LOADING, dur());
+      /* the seconds it holds, for the P2P pace: unknown while a seek settles (webOS keeps the old buffered end until its
+         next report) and on Tizen (its buffered end is a whole percent of the film: 72 s a step in a 2 h film) */
+#if SB_TPK
+      double ahead = -1;
+#else
+      double ahead = !video_settling() && t >= 0 && b > t ? b - t : -1;
+#endif
+      p2p_pace(vs == VID_PLAYING, vs == VID_BUFFERING || vs == VID_LOADING || video_settling(), dur(), ahead);
       char ln[160];
       int has = p2p_peer_line(ln, sizeof ln);
       snprintf(P.p2pLine, sizeof P.p2pLine, "%s", has ? ln : "");
@@ -8022,6 +8361,8 @@ void player_tick(float dt) {
     P.embWaitOver = 1;
     auto_sub();
   }
+  if (SL.wait && sub_retry_due(&SL.retryAt, now_()) && !strncmp(P.curSub, "ext:", 4))
+    subs_load_as(P.curSub + 4, SL.pendingEnc ? SL.pendingEnc : P.subEnc, on_sub_cues, (void *)(uintptr_t)SL.tok);
   sub_check();
   ass_sync();
   sk_tick();
@@ -8099,6 +8440,7 @@ void player_tick(float dt) {
     } else if (!pz) {
       P.pausedAt = 0;
       P.pausedShown = 0;
+      P.pausedIdle = 0;
     }
     if (!video_settling())
       P.seekLast = -1;
@@ -8114,7 +8456,12 @@ void player_tick(float dt) {
       P.skOn = 0;
       P.skm = 0;
     }
-    if (P.mode == 1 && now_() >= P.hideAt && !paused() && P.seekT < 0 && !P.menu && !P.scrub) {
+    /* a paused film's controls leave too, so the text in the picture can be read (#363): the dim and the "Paused" label
+     * go with them; the film stays paused and any key or touch brings them back */
+    if (P.mode == 1 && now_() >= P.hideAt + (paused() ? PAUSED_HIDE_EXTRA : 0) && P.seekT < 0 && !P.menu &&
+        !P.scrub) {
+      if (paused())
+        P.pausedIdle = 1;
       hide_osd();
       if (SB_WEBOS)
         app_pointer_rest();
@@ -9211,6 +9558,8 @@ static void draw_osd(void) {
         gfx_circle(kx, trkC, 9, WHITE_A(255));
       gfx_opacity_pop();
     }
+    if (d > 0 && (P.seekT >= 0 || P.hvOn))
+      preview_draw(P.seekT >= 0 ? kx : tx + tw * P.hvP, ty - 92, 224);
     if (P.hvA.v > 0.001f && d > 0) {
       char ht[16];
       fmt_time(P.hvP * d, ht, sizeof ht);
@@ -10537,7 +10886,7 @@ typedef struct {
 #define PH_ROWS 12
 static struct PhGeo {
   float d, W, H, sl, sr, gb; /* a dp, the canvas, the sides (cutouts) and the bottom gesture inset */
-  PhR back, more, rw, pp, ff, band, chip, panel;
+  PhR back, more, air, rw, pp, ff, band, chip, panel;
   float topY, titleX, titleW, cy, barX, barW, barCy, timesY, k;
   int nact;
   struct {
@@ -10766,6 +11115,10 @@ static void ph_geo(void) {
   PHG.more = (PhR){ W - fmaxf(16 * d, sr) - 48 * d, st + 8 * d, 48 * d, 48 * d };
   PHG.titleX = PHG.back.x + 56 * d;
   PHG.titleW = PHG.more.x - PHG.titleX - 8 * d;
+#if SB_ROUTE_PICKER
+  PHG.air = (PhR){ PHG.more.x - 44 * d, PHG.more.y + 2 * d, 44 * d, 44 * d }; /* AirPlay, left of the dots */
+  PHG.titleW -= 44 * d;
+#endif
   /* the middle */
   float gap = form_tablet() ? fminf(0.15f * W, 160 * d) : 72 * d, cx = W / 2;
   PHG.cy = H / 2 - 6 * d;
@@ -10850,6 +11203,8 @@ static void ph_geo(void) {
   if (P.menu || P.phM.v > 0.01f) {
     if (!trailer)
       ph_row_add("beg", T("Play from the beginning"), 0);
+    if (next_source_ok())
+      ph_row_add("nsrc", T("Next source"), 0);
     ph_row_add("nerd", T("Stats for nerds"), nerds_on());
     for (int i = 0; i < nm; i++) {
       char lb[48];
@@ -10889,6 +11244,17 @@ static void ph_geo(void) {
     PHG.chip = (PhR){ W / 2 - cw / 2, H - fmaxf(28 * d, PHG.gb + 14 * d) - ch, cw, ch };
   }
 }
+#if SB_ROUTE_PICKER
+/* AirPlay and the other outputs (AVRoutePickerView, platform/ios): a view of the system's own over the top row, which
+   fades with the controls and goes with them (the menu open, a finger on the bar, the screen locked, the screensaver,
+   the player closed); the canvas' units are handed over with the canvas' width */
+static void route_picker_tick(void) {
+  float a = 0;
+  if (P.open && !P.closing && form_touch() && P.live && P.artA.v < 0.999f && !saver_covers())
+    a = P.in.v * P.phA.v * P.phS.v * (1 - P.phM.v);
+  plat_route_picker(PHG.air.x, PHG.air.y, PHG.air.w, SB_W, a > 0.01f ? a : 0);
+}
+#endif
 /* the shades: black 66 % at the top, 30 % from 24 % to 56 % of the height, 82 % at the bottom */
 static void ph_shades(void) {
   float a = P.phA.v;
@@ -11022,6 +11388,7 @@ static void ph_osd_draw(void) {
       float w1 = text_width(b1, pa, 700, 0), w2 = text_width(b2, pb, 400, 0), bw = fmaxf(w1, w2) + 20 * d,
             bh = 12 * d + text_line_height(pa) + text_line_height(pb), bx = kx - bw / 2, by = cy - 41 * d - bh;
       bx = fminf(fmaxf(bx, 4 * d), W - bw - 4 * d);
+      preview_draw(kx, by - 8 * d, 132 * d);
       gfx_rrect(bx, by, bw, bh, 10 * d, RGBA(18, 18, 20, 224));
       text_draw(b1, bx + bw / 2, by + 6 * d, pa, 700, WHITE_A(255), 0, 0, ALIGN_CENTER);
       text_draw(b2, bx + bw / 2, by + 6 * d + text_line_height(pa), pb, 400, WHITE_A(184), 0, 0, ALIGN_CENTER);

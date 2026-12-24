@@ -29,6 +29,7 @@ static struct {
   int idx;
   char title[300];
   int loading, empty, person;
+  char personLang[16];
   double loadT0;
   struct {
     float x, y;
@@ -45,7 +46,7 @@ typedef struct {
   char id[16], type[8], name[128];
 } PT;
 typedef struct {
-  char who[16];
+  char who[16], lang[16];
   int n;
   PT t[MAXPT];
 } PersonMem;
@@ -83,6 +84,7 @@ static void on_person(int st, const unsigned char *body, size_t len, void *ud) {
   PersonMem *m = &pmem[pmemN++ % 8];
   memset(m, 0, sizeof *m);
   snprintf(m->who, sizeof m->who, "%s", G.p.it.id);
+  snprintf(m->lang, sizeof m->lang, "%s", G.personLang);
   const cJSON *r;
   cJSON_ArrayForEach(r, b) {
     if (m->n >= MAXPT)
@@ -99,8 +101,12 @@ static void on_person(int st, const unsigned char *body, size_t len, void *ud) {
   person_show(m);
 }
 static void person_load(void) {
+  const char *lang = i18n_lang();
+  if (strlen(lang) >= sizeof G.personLang || strspn(lang, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-") != strlen(lang))
+    lang = "en";
+  snprintf(G.personLang, sizeof G.personLang, "%s", lang);
   for (int i = 0; i < 8; i++)
-    if (pmem[i].who[0] && !strcmp(pmem[i].who, G.p.it.id)) {
+    if (pmem[i].who[0] && !strcmp(pmem[i].who, G.p.it.id) && !strcmp(pmem[i].lang, lang)) {
       person_show(&pmem[i]);
       return;
     } /* kept in memory */
@@ -121,11 +127,14 @@ static void person_load(void) {
   char q[1600];
   snprintf(
       q, sizeof q,
-      "SELECT ?imdb (SAMPLE(?l) AS ?lab) (MIN(?yy) AS ?yr) (MAX(?ser) AS ?s) (MAX(?sl) AS ?pop) WHERE { ?p wdt:P345 \"%s\" . "
+      "SELECT ?imdb (SAMPLE(COALESCE(?local, ?base, ?en)) AS ?lab) (MIN(?yy) AS ?yr) (MAX(?ser) AS ?s) (MAX(?sl) AS ?pop) WHERE { ?p wdt:P345 \"%s\" . "
       "{ ?f wdt:P161 ?p } UNION { ?f wdt:P57 ?p } UNION { ?f wdt:P58 ?p } ?f wdt:P345 ?imdb . FILTER(STRSTARTS(?imdb, \"tt\")) "
       "{ ?f wdt:P31 ?t . VALUES ?t { %s } BIND(0 AS ?ser) } UNION { ?f wdt:P31 ?t . VALUES ?t { %s } BIND(1 AS ?ser) } "
-      "?f wikibase:sitelinks ?sl . OPTIONAL { ?f wdt:P577 ?d . BIND(YEAR(?d) AS ?yy) } OPTIONAL { ?f rdfs:label ?l . FILTER(LANG(?l) = \"en\") } } GROUP BY ?imdb ORDER BY DESC(?pop) LIMIT 60",
-      id, FILM, SER);
+      "?f wikibase:sitelinks ?sl . OPTIONAL { ?f wdt:P577 ?d . BIND(YEAR(?d) AS ?yy) } "
+      "OPTIONAL { ?f rdfs:label ?local . FILTER(LCASE(LANG(?local)) = LCASE(\"%s\")) } "
+      "OPTIONAL { ?f rdfs:label ?base . FILTER(LANG(?base) = \"%.2s\") } "
+      "OPTIONAL { ?f rdfs:label ?en . FILTER(LANG(?en) = \"en\") } } GROUP BY ?imdb ORDER BY DESC(?pop) LIMIT 60",
+      id, FILM, SER, lang, lang);
   char u[5200] = "https://query.wikidata.org/sparql?format=json&query=";
   size_t o = strlen(u);
   for (const char *s = q; *s && o + 4 < sizeof u; s++) {
@@ -265,15 +274,7 @@ static int sim_skip(const char *id, int upto, int key) {
   for (int i = 0; i < nDisTT; i++)
     if (!strcmp(disTT[i], id))
       return 1;
-  const cJSON *l = lib_get(id), *s = js_obj(l, "state");
-  if (!s)
-    return 0;
-  if (js_num(s, "timesWatched", 0) > 0 || js_num(s, "flaggedWatched", 0) > 0 || lib_movie_watched(l))
-    return 1;
-  if (!strcmp(js_str(l, "type", ""), "movie"))
-    return 0;
-  return js_num(s, "timeOffset", 0) > 0 || js_num(s, "overallTimeWatched", 0) > 0 || sb_watched_bits_any(js_str(s, "watched", "")) ||
-         cJSON_GetArraySize(js_arr(s, "watchedEpisodes")) > 0 || cJSON_GetArraySize(js_arr(s, "nvEps")) > 0;
+  return lib_seen(lib_get(id));
 }
 static void sim_shown(void) { /* the first cards in: the grid fades up */
   if (G.loading) {

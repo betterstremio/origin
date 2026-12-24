@@ -1,4 +1,4 @@
-#include "core/subs.h"
+#include "core/subpick.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -12,6 +12,23 @@ int main(void) {
     {"SPANISH","spa"}, {"hr","hrv"}, {"sr-Latn","srp"}, {"CY-GB","wel"}, {"mri","mao"}, {"French","fre"}, {"fra","fre"}, {"en-US","eng"},
     {"Make English subtitles","Make English subtitles"}, {"Unlisted_Name","Unlisted_Name"}
   };
+  VidTrack tracks[] = { {.lang = "und-Latn", .name = "Por"}, {.lang = "pt-BR", .forced = 1},
+                        {.name = "Brazilian Portuguese"}, {.lang = "eng", .name = "Por"} };
+  assert(file_first_track(tracks, 3, "pob") == tracks + 2);
+  assert(file_first_track(tracks, 2, "pob") == tracks + 1);
+  assert(file_first_track(tracks, 1, "pob") == tracks);
+  assert(!find_embedded_sub(tracks + 3, 1, "por"));
+  /* Forced subtitles: only a forced track, in the sound's language (its name when it has none), never for "und" */
+  VidTrack forced[] = { { .lang = "eng" },
+                        { .lang = "spa", .forced = 1 },
+                        { .lang = "und", .name = "English", .forced = 1 },
+                        { .lang = "pt-PT", .forced = 1 } };
+  assert(find_forced_sub(forced, 4, "en") == forced + 2);
+  assert(find_forced_sub(forced, 4, "Spanish") == forced + 1);
+  assert(find_forced_sub(forced, 4, "pob") == forced + 3);
+  assert(!find_forced_sub(forced, 1, "eng"));
+  assert(!find_forced_sub(forced, 4, "und") && !find_forced_sub(forced, 4, "") && !find_forced_sub(forced, 4, NULL));
+  assert(!find_forced_sub(forced, 4, "fre"));
   char buf[64];
   for (size_t i = 0; i < sizeof cases/sizeof cases[0]; i++) {
     assert(!strcmp(subs_lang_canon(cases[i][0],buf,sizeof buf),cases[i][1]));
@@ -21,6 +38,8 @@ int main(void) {
   assert(!subs_lang_match("pt-PT","pob"));
   assert(subs_lang_match("pt-PT",subs_lang_fallback("pob")));
   assert(subs_lang_match("pt_BR",subs_lang_fallback("por")));
+  assert(subs_lang_match("Por", subs_lang_fallback("pob")));
+  assert(subs_lang_match("Brazilian Portuguese", subs_lang_fallback("por")));
   assert(!subs_lang_fallback("eng"));
   assert(!subs_lang_match("Make English subtitles","eng"));
   assert(!subs_lang_match("Translate to Portuguese","pob"));

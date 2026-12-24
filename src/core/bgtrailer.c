@@ -49,6 +49,17 @@ const char *bgt_default_on(void) {
   int mb = plat_mem_total_mb();
   return mb > 0 && mb < LOW_MB ? "false" : "true";
 }
+/* a laptop is often in a quiet room, and the pointer resting on a card is enough to start one: muted until set */
+const char *bgt_default_volume(void) {
+#if SB_WINDOWED
+  return "0";
+#else
+  return "70";
+#endif
+}
+int bgt_volume(void) {
+  return atoi(store_get("bgTrailerVol", bgt_default_volume()));
+}
 #define QUICK_SECONDS 75
 static int quick;
 static char qFocus[64];

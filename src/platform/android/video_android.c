@@ -19,6 +19,7 @@ static jclass cls;
 static jmethodID mLoad, mUnload, mPlay, mPause, mSeek, mVol, mPoll, mWin, mCrop, mTracks, mSelA, mSelT, mErr, mHdr,
     mRate, mLog;
 static jmethodID mMatch; /* (optional: Settings > Playback > Match the film's frame rate) */
+static jmethodID mStereo; /* (optional: Settings > Audio > Stereo sound) */
 static struct {
   double st, t, dur, buf, w, h, fps, live, media, settling, audioBad, audioCur, loadId, rejected;
 } S;
@@ -149,6 +150,9 @@ int video_init(const char *appId) {
   mMatch = (*e)->GetStaticMethodID(e, cls, "setMatchRate", "(Z)V"); /* (Settings > Playback; not required) */
   if (!mMatch)
     clear_exc(e, "setMatchRate");
+  mStereo = (*e)->GetStaticMethodID(e, cls, "setStereo", "(Z)V"); /* (Settings > Audio; not required) */
+  if (!mStereo)
+    clear_exc(e, "setStereo");
   mLog = (*e)->GetStaticMethodID(e, cls, "logLines", "()Ljava/lang/String;"); /* (diagnostics only: not required) */
   if (!mLog)
     clear_exc(e, "logLines");
@@ -173,6 +177,10 @@ static void load_at(const char *url, double startSec) {
     (*e)->CallStaticVoidMethod(e, cls, mMatch, (jboolean)!strcmp(store_get("matchFrameRate", "false"), "true"));
     clear_exc(e, "setMatchRate");
   }
+  if (mStereo) { /* "Stereo sound", read at each load too: the next film's sound output takes it */
+    (*e)->CallStaticVoidMethod(e, cls, mStereo, (jboolean)!strcmp(store_get("audioStereo", "false"), "true"));
+    clear_exc(e, "setStereo");
+  }
   jstring s = (*e)->NewStringUTF(e, url);
   (*e)->CallStaticVoidMethod(e, cls, mLoad, s, startSec, ++requestedLoadId);
   (*e)->DeleteLocalRef(e, s);
@@ -184,10 +192,7 @@ static void load_at(const char *url, double startSec) {
   seenGen = ~0u;
   if (pauseWanted)
     call_v(mPause, "pause"); /* the Java load is asynchronous; preserve a pause that arrived during it */
-  if (startSec > 0)
-    fprintf(stderr, "[video] load %.200s at %.0f s\n", url, startSec);
-  else
-    fprintf(stderr, "[video] load %.200s\n", url);
+  fprintf(stderr, "[video] load at %.0f s\n", startSec);
 }
 void video_buffer_ahead(int secs) { /* (this player buffers on its own) */
   (void)secs;

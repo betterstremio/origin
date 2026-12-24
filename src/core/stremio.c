@@ -4,7 +4,9 @@
 #include "core/stremio.h"
 #include "core/streamid.h"
 #include "core/bgtrailer.h"
+#include "core/audiolang.h"
 #include "core/app.h"
+#include "platform/plat.h"
 #include <strings.h>
 #include "core/net.h"
 #include "core/store.h"
@@ -360,91 +362,139 @@ static const cJSON *nv_home_items(void) {
 static void ref_key(const CatRef *r, char *out, size_t cap) {
   snprintf(out, cap, "a%d_%d", r->ai, r->ci);
 }
-static void ref_def(const CatRef *r, CatalogDef *d) {
-  const char *ctype = js_str(r->cat, "type", ""), *cid = js_str(r->cat, "id", ""), *nm = js_str(r->cat, "name", "");
-  char base[ADDON_URL_MAX], ex[200], title[96], key[48], path[ADDON_URL_MAX], te[96], ie[300], t[420];
+static void ref_path(const CatRef *r, char *path,
+                     size_t cap) { /* where its first page is asked, before the extra part */
+  char base[ADDON_URL_MAX], te[96], ie[300], t[420];
   addon_base(r->ad, base, sizeof base);
+  addon_urlenc(js_str(r->cat, "type", ""), te, sizeof te);
+  addon_urlenc(js_str(r->cat, "id", ""), ie, sizeof ie);
+  snprintf(t, sizeof t, "/catalog/%s/%s", te, ie);
+  addon_join(path, cap, base, t);
+}
+static void ref_def(const CatRef *r, CatalogDef *d) {
+  const char *ctype = js_str(r->cat, "type", ""), *nm = js_str(r->cat, "name", "");
+  char ex[200], title[96], key[48], path[ADDON_URL_MAX];
   addon_cat_default_extra(r->cat, ex, sizeof ex);
   if (r->title)
     copy_str(title, sizeof title, r->title);
   else
     snprintf(title, sizeof title, "%s%s%s", nm, *nm ? " · " : "", type_label(ctype));
   ref_key(r, key, sizeof key);
-  addon_urlenc(ctype, te, sizeof te);
-  addon_urlenc(cid, ie, sizeof ie);
-  snprintf(t, sizeof t, "/catalog/%s/%s", te, ie);
-  addon_join(path, sizeof path, base, t);
+  ref_path(r, path, sizeof path);
   def_set(d, title, ctype, path, ex, addon_cat_extra(r->cat, "skip", NULL, NULL, NULL), key);
+}
+/* ---- Home's rows, this device's own say (Settings > Home rows) for an account with no Home settings of its own ----
+ */
+/* the store key that holds a catalogue's choice ("hide", "top", or none): a hash of where it is asked, so it keeps
+   across a change of the addons' order */
+static void home_row_key(const char *path, char *out, size_t cap) {
+  unsigned h = 5381;
+  for (const char *p = path; *p; p++)
+    h = h * 33 + (unsigned char)*p;
+  snprintf(out, cap, "hrow_%08x", h);
+}
+/* 0 when this device hides the catalogue; one set "top" is listed first (in the addons' order among them) */
+static int home_row_ref(const cJSON *items, CatRef *r) {
+  if (items)
+    return 1; /* (a Nuvio account's own settings rule) */
+  char path[ADDON_URL_MAX], key[24];
+  ref_path(r, path, sizeof path);
+  home_row_key(path, key, sizeof key);
+  return nv_home_local(store_get(key, ""), r);
 }
 #define HOME_ROWS 8
 #define HOME_MAX 64
-/* home: Home's list (a Nuvio account's own settings applied: only the best max, at most HOME_MAX, are kept while the
-   catalogues are walked, however many there are); else every catalogue, in addon order. eligible: how many catalogues
-   there were before the settings left some out. skipHome: leave out the ones Home shows */
-static int board_defs(CatalogDef *out, int max, int skipHome, int home, int *eligible) {
-  CatRef best[HOME_MAX];
-  CatalogDef onHome[HOME_ROWS];
-  int nHome = skipHome && !home ? board_defs(onHome, HOME_ROWS, 0, 1, NULL) : 0;
-  const cJSON *items = home ? nv_home_items() : NULL;
-  int nb = 0, n = 0, seen = 0;
-  cJSON *a = sb_addons();
+/* every installed catalogue a board can show, in addon order, to fn with its place (idx: its rank among them). The
+   pinned addon's are left out (they head Home by themselves), and so is a debrid service's own file list (a "library",
+   AIOStreams' "TorBox": no artwork, no row). Home, the Catalogue and Settings > Home rows all walk them here */
+static void cat_walk(void (*fn)(CatRef *ref, void *ud), void *ud) {
+  int ai = 0, seen = 0;
   const cJSON *ad;
-  if (eligible)
-    *eligible = 0;
-  if (!a)
-    return 0;
-  if (max > HOME_MAX && home)
-    max = HOME_MAX;
-  int ai = 0;
-  cJSON_ArrayForEach(ad, a) {
-    if (!sb_addon_on(ad) || addon_pinned(ad)) {
-      ai++;
-      continue;
-    }
-    const cJSON *cats = js_arr(js_obj(ad, "manifest"), "catalogs"), *cat;
+  cJSON_ArrayForEach(ad, sb_addons()) {
+    const cJSON *cat;
     int ci = 0;
-    if (cats)
-      cJSON_ArrayForEach(cat, cats) {
+    if (sb_addon_on(ad) && !addon_pinned(ad))
+      cJSON_ArrayForEach(cat, js_arr(js_obj(ad, "manifest"), "catalogs")) {
         const char *ctype = js_str(cat, "type", NULL), *cid = js_str(cat, "id", NULL);
         char ex[200];
-        if (ctype && !strcmp(ctype, "library")) {
-          ci++;
-          continue;
-        } /* a debrid service's own file list (AIOStreams' "TorBox" library): no artwork, no row */
-        if (ctype && cid && *ctype && *cid && addon_cat_default_extra(cat, ex, sizeof ex) == 0) {
-          CatRef ref = { ad, cat, ai, ci, seen, 0, 0, NULL };
-          if (home) {
-            if (nv_home_ref(items, &ref) && max > 0) {
-              int pos = nb;
-              while (pos > 0 && nv_home_cmp(&ref, &best[pos - 1]) < 0)
-                --pos;
-              if (pos < max) {
-                if (nb < max)
-                  ++nb;
-                memmove(best + pos + 1, best + pos, (size_t)(nb - pos - 1) * sizeof *best);
-                best[pos] = ref;
-              }
-            }
-          } else if (n < max) {
-            char key[48];
-            int shown = 0;
-            ref_key(&ref, key, sizeof key);
-            for (int i = 0; i < nHome && !shown; i++)
-              shown = !strcmp(onHome[i].key, key);
-            if (!shown)
-              ref_def(&ref, &out[n++]);
-          }
-          seen++;
+        if (ctype && cid && *ctype && *cid && strcmp(ctype, "library") &&
+            addon_cat_default_extra(cat, ex, sizeof ex) == 0) {
+          CatRef ref = { ad, cat, ai, ci, seen++, 0, 0, NULL };
+          fn(&ref, ud);
         }
         ci++;
       }
     ai++;
   }
+}
+typedef struct {
+  CatalogDef *out, onHome[HOME_ROWS];
+  CatRef best[HOME_MAX];
+  const cJSON *items;
+  int max, home, nHome, nb, n, seen;
+} DefsWalk;
+static void defs_one(CatRef *ref, void *ud) {
+  DefsWalk *w = ud;
+  w->seen++;
+  if (w->home) {
+    if (nv_home_ref(w->items, ref) && home_row_ref(w->items, ref) && w->max > 0) {
+      int pos = w->nb;
+      while (pos > 0 && nv_home_cmp(ref, &w->best[pos - 1]) < 0)
+        --pos;
+      if (pos < w->max) {
+        if (w->nb < w->max)
+          ++w->nb;
+        memmove(w->best + pos + 1, w->best + pos, (size_t)(w->nb - pos - 1) * sizeof *w->best);
+        w->best[pos] = *ref;
+      }
+    }
+  } else if (w->n < w->max) {
+    char key[48];
+    int shown = 0;
+    ref_key(ref, key, sizeof key);
+    for (int i = 0; i < w->nHome && !shown; i++)
+      shown = !strcmp(w->onHome[i].key, key);
+    if (!shown)
+      ref_def(ref, &w->out[w->n++]);
+  }
+}
+/* home: Home's list (a Nuvio account's own settings applied: only the best max, at most HOME_MAX, are kept while the
+   catalogues are walked, however many there are); else every catalogue, in addon order. eligible: how many catalogues
+   there were before the settings left some out. skipHome: leave out the ones Home shows */
+static int board_defs(CatalogDef *out, int max, int skipHome, int home, int *eligible) {
+  DefsWalk w = { .out = out, .max = home && max > HOME_MAX ? HOME_MAX : max, .home = home };
+  w.nHome = skipHome && !home ? board_defs(w.onHome, HOME_ROWS, 0, 1, NULL) : 0;
+  w.items = home ? nv_home_items() : NULL;
+  cat_walk(defs_one, &w);
   if (eligible)
-    *eligible = seen;
-  for (int i = 0; i < nb; i++)
-    ref_def(&best[i], &out[n++]);
-  return n;
+    *eligible = w.seen;
+  for (int i = 0; i < w.nb; i++)
+    ref_def(&w.best[i], &out[w.n++]);
+  return w.n;
+}
+typedef struct {
+  HomeRow *out;
+  int max, n;
+} RowsWalk;
+static void rows_one(CatRef *ref, void *ud) {
+  RowsWalk *w = ud;
+  CatalogDef d;
+  if (w->n >= w->max)
+    return;
+  ref_def(ref, &d);
+  copy_str(w->out[w->n].title, sizeof w->out[w->n].title, d.title);
+  copy_str(w->out[w->n].addon, sizeof w->out[w->n].addon, addon_name(ref->ad));
+  home_row_key(d.path, w->out[w->n].key, sizeof w->out[w->n].key);
+  w->n++;
+}
+/* Settings > Home rows: every catalogue Home can show, in addon order, with the key that holds its choice. 0 when the
+   account has Home settings of its own (Nuvio's): they rule, and there is nothing to choose here */
+int sb_home_rows(HomeRow *out, int max) {
+  RowsWalk w = { out, max, 0 };
+  if (nv_home_items())
+    return 0;
+  cat_walk(rows_one, &w);
+  return w.n;
 }
 int sb_pinned_defs(CatalogDef *out, int max) {
   int n = 0;
@@ -677,31 +727,192 @@ int sb_kind_defs(CatalogDef *out, int max, const char *type, int lowMem) {
 int sb_all_defs(CatalogDef *out, int max) {
   return board_defs(out, max, 0, 0, NULL);
 }
-int sb_live_defs(CatalogDef *out, int max) {
-  if (out && max <= 0)
-    return 0;
+/* Settings > Hero source: the installed catalogues one can pick, each with an id that holds when the addons are listed
+   in another order (a hash of where it is asked). With want, the walk stops at that id and fills def with it */
+static int pick_walk(CatPick *out, int max, const char *want, CatalogDef *def) {
+  int n = 0, ai = 0, seen = 0;
   const cJSON *ad;
-  int ai = 0, n = 0;
   cJSON_ArrayForEach(ad, sb_addons()) {
-    ai++;
-    if (!sb_addon_on(ad))
+    if (!sb_addon_on(ad) || addon_pinned(ad)) { /* (the same catalogues as board_defs lists) */
+      ai++;
       continue;
+    }
     const cJSON *cat;
     int ci = 0;
     cJSON_ArrayForEach(cat, js_arr(js_obj(ad, "manifest"), "catalogs")) {
-      ci++;
+      const char *ctype = js_str(cat, "type", NULL), *cid = js_str(cat, "id", NULL);
       char ex[200];
-      if (strcmp(js_str(cat, "type", ""), "tv") || !*js_str(cat, "id", "") ||
-          addon_cat_default_extra(cat, ex, sizeof ex) < 0)
+      if (ctype && cid && *ctype && *cid && strcmp(ctype, "library") &&
+          addon_cat_default_extra(cat, ex, sizeof ex) == 0 && (want || n < max)) {
+        CatRef ref = { ad, cat, ai, ci, seen++, 0, 0, NULL };
+        CatalogDef d;
+        char id[16];
+        ref_def(&ref, &d);
+        sb_catalog_id(&d, id, sizeof id);
+        if (want && !strcmp(want, id)) {
+          *def = d;
+          return 1;
+        }
+        if (out) {
+          copy_str(out[n].title, sizeof out[n].title, d.title);
+          copy_str(out[n].addon, sizeof out[n].addon, addon_name(ad));
+          copy_str(out[n].id, sizeof out[n].id, id);
+        }
+        n++;
+      }
+      ci++;
+    }
+    ai++;
+  }
+  return want ? 0 : n;
+}
+void sb_catalog_id(const CatalogDef *d, char *out, size_t cap) {
+  unsigned h = 5381;
+  for (const char *p = d->path; *p; p++)
+    h = h * 33 + (unsigned char)*p;
+  snprintf(out, cap, "c%08x", h);
+}
+int sb_catalog_picks(CatPick *out, int max) {
+  return pick_walk(out, max, NULL, NULL);
+}
+int sb_catalog_pick_def(const char *id, CatalogDef *def) {
+  return id && *id && pick_walk(NULL, 0, id, def);
+}
+/* Live TV: a catalogue of channels (type "tv") that a board can ask with nothing chosen, or with the first option of
+   each required property */
+static int live_cat(const cJSON *cat) {
+  char ex[200];
+  return !strcmp(js_str(cat, "type", ""), "tv") && *js_str(cat, "id", "") &&
+         addon_cat_default_extra(cat, ex, sizeof ex) >= 0;
+}
+static int live_addon(const cJSON *ad) {
+  const cJSON *cat;
+  if (!sb_addon_on(ad))
+    return 0;
+  cJSON_ArrayForEach(cat, js_arr(js_obj(ad, "manifest"), "catalogs"))
+    if (live_cat(cat))
+      return 1;
+  return 0;
+}
+/* what Settings stores to name the addon whose channels the tab shows: its key, or a short hash of one that is too long
+   to keep as a setting's value */
+void sb_live_addon_id(const cJSON *ad, char *out, size_t cap) {
+  char k[300];
+  sb_addon_key(ad, k, sizeof k);
+  if (strlen(k) < LIVE_ID_MAX) {
+    copy_str(out, cap, k);
+    return;
+  }
+  unsigned h = 5381;
+  for (const char *p = k; *p; p++)
+    h = h * 33 + (unsigned char)*p;
+  snprintf(out, cap, "#%08x", h);
+}
+int sb_live_addons(const cJSON **out, int max) {
+  int n = 0;
+  const cJSON *ad;
+  cJSON_ArrayForEach(ad, sb_addons())
+    if (live_addon(ad)) {
+      if (out && n < max)
+        out[n] = ad;
+      n++;
+    }
+  return n;
+}
+/* The tab's rows: a row per Live TV catalogue of every addon, in addon order. With one addon chosen in Settings (or one
+   that is the only one), each of its catalogues shows a row per category it offers (its "genre" options: sports, news,
+   films and series...), as many as fit; a catalogue with no categories is the one row it was */
+int sb_live_defs(CatalogDef *out, int max) {
+  if (out && max <= 0)
+    return 0;
+  const cJSON *ad, *only = NULL;
+  const char *want = store_get("liveAddon", "");
+  int ai = 0, n = 0, nlive = 0;
+  if (out) {
+    cJSON_ArrayForEach(ad, sb_addons()) {
+      char id[LIVE_ID_MAX + 12];
+      if (!live_addon(ad))
+        continue;
+      sb_live_addon_id(ad, id, sizeof id);
+      if (*want && !strcmp(id, want))
+        only = ad;
+      nlive++;
+    }
+    if (!only && nlive == 1)
+      cJSON_ArrayForEach(ad, sb_addons()) {
+        if (live_addon(ad))
+          only = ad;
+      }
+  }
+  cJSON_ArrayForEach(ad, sb_addons()) {
+    ai++;
+    if (!sb_addon_on(ad) || (only && ad != only))
+      continue;
+    const cJSON *cat;
+    const cJSON *cats = js_arr(js_obj(ad, "manifest"), "catalogs");
+    int ci = 0, fixed = 0, expandable = 0;
+    if (only) {
+      cJSON_ArrayForEach(cat, cats) {
+        if (!live_cat(cat))
+          continue;
+        const cJSON *opts;
+        addon_cat_extra(cat, "genre", NULL, &opts, NULL);
+        if (opts)
+          expandable++;
+        else
+          fixed++;
+      }
+    }
+    cJSON_ArrayForEach(cat, cats) {
+      ci++;
+      if (!live_cat(cat))
         continue;
       if (!out)
         return 1;
       char title[96];
       snprintf(title, sizeof title, "%s · %s", js_str(cat, "name", T("Live TV")), addon_name(ad));
       const CatRef ref = { .ad = ad, .cat = cat, .title = title, .ai = ai, .ci = ci };
-      ref_def(&ref, &out[n++]);
-      if (n >= max)
-        return n;
+      const cJSON *opts = NULL;
+      int req = 0;
+      int share = 1;
+      if (only) {
+        addon_cat_extra(cat, "genre", &req, &opts, NULL);
+        /* Reserve one row for each plain catalogue. Split the rest among
+           those with categories, including their optional all-channels row. */
+        if (opts) {
+          share = (max - n - fixed) / expandable;
+          expandable--;
+          if (share < 1)
+            share = 1;
+        } else
+          fixed--;
+      }
+      if (!opts || !req) { /* (a catalogue that does not need a category is a row of all its channels too) */
+        ref_def(&ref, &out[n++]);
+        share--;
+        if (n >= max)
+          return n;
+      }
+      if (!opts || !share)
+        continue;
+      int gi = 0;
+      const cJSON *g;
+      cJSON_ArrayForEach(g, opts) {
+        if (!cJSON_IsString(g) || !*g->valuestring)
+          continue;
+        if (++gi > share || gi > LIVE_GENRES)
+          break;
+        char ex[200];
+        if (addon_cat_extra_with(cat, "genre", g->valuestring, ex, sizeof ex) < 0)
+          break;
+        snprintf(title, sizeof title, "%s · %s", g->valuestring, js_str(cat, "name", T("Live TV")));
+        ref_def(&ref, &out[n]);
+        copy_str(out[n].extra, sizeof out[n].extra, ex);
+        snprintf(out[n].key, sizeof out[n].key, "a%d_%d_g%d", ai, ci, gi);
+        def_url(&out[n]);
+        if (++n >= max)
+          return n;
+      }
     }
   }
   return n;
@@ -1225,20 +1436,35 @@ int sb_live_search_available(void) {
 }
 
 /* ---- pictures ------------------------------------------------------------------------------ */
+/* The picture sizes asked for: the big ones where the device can afford them. A desktop always (its screen is bigger
+   and finer than a TV's share of it); a webOS TV with the memory the Home billboard asks for (board.c bill_hi: over 2.5
+   GB). The pictures are decoded at the size they are drawn whatever the source's, so this costs the network, the disk
+   cache and a little decoding time, not the picture memory. Any other TV keeps the small sizes. */
+int sb_img_hiq(void) {
+#if SB_IMG_HIQ
+  return 1;
+#elif SB_WEBOS
+  static int v = -1;
+  if (v < 0)
+    v = plat_mem_total_mb() > 2560;
+  return v;
+#else
+  return 0;
+#endif
+}
 const char *sb_poster_of(const Item *it, char *buf, size_t cap) {
   if (it->poster[0]) {
     copy_str(buf, cap, it->poster);
-#if SB_IMG_HIQ /* a desktop: the big size, 780 px of metahub's, TMDB's 500 */
-    if (find_in(buf, "images.metahub.space/poster/")) {
-      replace_in(buf, cap, "/poster/small/", "/poster/large/");
-      replace_in(buf, cap, "/poster/medium/", "/poster/large/");
-    } else if (find_in(buf, "image.tmdb.org/t/p/")) {
-      const char *k[] = { "/t/p/w92/", "/t/p/w154/", "/t/p/w185/", "/t/p/w342/", "/t/p/w780/", "/t/p/original/" };
-      for (int i = 0; i < 6; i++)
-        replace_in(buf, cap, k[i], "/t/p/w500/");
-    }
-#else
-    if (find_in(buf, "images.metahub.space/poster/")) {
+    if (sb_img_hiq()) { /* the big size: 780 px of metahub's, TMDB's 500 */
+      if (find_in(buf, "images.metahub.space/poster/")) {
+        replace_in(buf, cap, "/poster/small/", "/poster/large/");
+        replace_in(buf, cap, "/poster/medium/", "/poster/large/");
+      } else if (find_in(buf, "image.tmdb.org/t/p/")) {
+        const char *k[] = { "/t/p/w92/", "/t/p/w154/", "/t/p/w185/", "/t/p/w342/", "/t/p/w780/", "/t/p/original/" };
+        for (int i = 0; i < 6; i++)
+          replace_in(buf, cap, k[i], "/t/p/w500/");
+      }
+    } else if (find_in(buf, "images.metahub.space/poster/")) {
       replace_in(buf, cap, "/poster/small/", "/poster/medium/");
       replace_in(buf, cap, "/poster/large/", "/poster/medium/"); /* small is WebP; medium is JPEG */
     } else if (find_in(buf, "image.tmdb.org/t/p/")) {
@@ -1246,7 +1472,6 @@ const char *sb_poster_of(const Item *it, char *buf, size_t cap) {
       for (int i = 0; i < 4; i++)
         replace_in(buf, cap, k[i], "/t/p/w342/");
     }
-#endif
     return buf;
   }
   if (sb_is_imdb(it->id)) {
@@ -1278,21 +1503,20 @@ const char *sb_bg_small(const Item *it, char *buf, size_t cap) {
     return buf;
   }
   bg_of(it, buf, cap);
-/* a desktop: the cards (Continue Watching, rows of stills) are 350 px wide and more on a fine screen: the 1280 px
-   picture of live.metahub (a tenth of a megabyte) and TMDB's 780 */
-#if SB_IMG_HIQ
-  if (find_in(buf, "images.metahub.space/background/")) {
-    const char *k[] = { "/background/small/", "/background/large/", "/background/medium/" };
-    for (int i = 0; i < 3; i++)
-      replace_in(buf, cap, k[i], "/background/medium/");
-    replace_in(buf, cap, "//images.metahub.space/background/medium/", "//live.metahub.space/background/medium/");
-  } else if (find_in(buf, "image.tmdb.org/t/p/")) {
-    const char *k[] = { "/t/p/w300/", "/t/p/w500/", "/t/p/w1280/", "/t/p/original/" };
-    for (int i = 0; i < 4; i++)
-      replace_in(buf, cap, k[i], "/t/p/w780/");
-  }
-#else
-  if (find_in(buf, "images.metahub.space/background/")) {
+  /* the big size: the cards (Continue Watching, rows of stills) are 350 px wide and more on a fine screen: the 1280 px
+     picture of live.metahub (a tenth of a megabyte) and TMDB's 780 */
+  if (sb_img_hiq()) {
+    if (find_in(buf, "images.metahub.space/background/")) {
+      const char *k[] = { "/background/small/", "/background/large/", "/background/medium/" };
+      for (int i = 0; i < 3; i++)
+        replace_in(buf, cap, k[i], "/background/medium/");
+      replace_in(buf, cap, "//images.metahub.space/background/medium/", "//live.metahub.space/background/medium/");
+    } else if (find_in(buf, "image.tmdb.org/t/p/")) {
+      const char *k[] = { "/t/p/w300/", "/t/p/w500/", "/t/p/w1280/", "/t/p/original/" };
+      for (int i = 0; i < 4; i++)
+        replace_in(buf, cap, k[i], "/t/p/w780/");
+    }
+  } else if (find_in(buf, "images.metahub.space/background/")) {
     const char *k[] = { "/background/medium/", "/background/large/" };
     for (int i = 0; i < 2; i++)
       replace_in(buf, cap, k[i], "/background/small/");
@@ -1301,7 +1525,6 @@ const char *sb_bg_small(const Item *it, char *buf, size_t cap) {
     for (int i = 0; i < 4; i++)
       replace_in(buf, cap, k[i], "/t/p/w300/");
   }
-#endif
   return buf;
 }
 const char *sb_bg_mid(const Item *it, char *buf, size_t cap) {
@@ -1467,6 +1690,7 @@ static double meta_age(const char *type, const char *id) {
 }
 static void meta_put(const char *k, cJSON *m, double age) {
   metaVer++;
+  audiolang_alias(js_str(m, "id", ""), js_str(m, "imdb_id", "")); /* (Force original language for a Kitsu or MAL id) */
   int slot = 0, same = -1;
   unsigned old = 0xffffffffu;
   for (int i = 0; i < 40; i++) {
@@ -1681,18 +1905,21 @@ static void push_item(cJSON *it) {
   net_post_json(STREMIO_API "/api/datastorePut", body, NULL, NULL);
   free(body);
 }
-static void lib_store(cJSON *it, int push) {
+static void lib_store(cJSON *it, int push, int lazy) {
   char iso[40];
   now_iso(iso, sizeof iso);
   cJSON_DeleteItemFromObjectCaseSensitive(it, "_mtime");
   cJSON_AddStringToObject(it, "_mtime", iso);
   libVer++;
-  store_set_node("lib", store_node("lib"));
+  if (lazy)
+    store_touch_lazy();
+  else
+    store_set_node("lib", store_node("lib"));
   if (push)
     push_item(it);
 }
 void lib_save(cJSON *it) {
-  lib_store(it, 1);
+  lib_store(it, 1, 0);
 }
 static void set_str(cJSON *o, const char *k, const char *v) {
   cJSON_DeleteItemFromObjectCaseSensitive(o, k);
@@ -2183,7 +2410,9 @@ int lib_watch_again_items(ItemList *out, int noAnime, int max) {
   return out->n;
 }
 int lib_cw_info(const Item *it, CwInfo *out) {
-  cJSON *l = lib_get(it->id);
+  return lib_cw_info_node(lib_get(it->id), it, out);
+}
+int lib_cw_info_node(const cJSON *l, const Item *it, CwInfo *out) {
   const cJSON *s = js_obj(l, "state");
   if (!s)
     return 0;
@@ -2245,7 +2474,8 @@ void lib_set_progress(const char *id, const Item *it, const char *vid, double to
     copy_str(progId, sizeof progId, id);
     progPushT = SDL_GetTicks();
   }
-  lib_store(l, push);
+  /* (the place while playing reaches the disk within a minute; at a pause, the close or the end at once) */
+  lib_store(l, push, !force);
 }
 
 /* the watched bitfield (stremio-core's format): "<anchor video id>:<anchor index+1>:<base64(zlib(bits))>" */
@@ -2403,6 +2633,17 @@ int lib_movie_watched(const cJSON *l) {
       if (cJSON_IsString(e) && !strcmp(e->valuestring, id))
         return 1;
   return 0;
+}
+int lib_seen(const cJSON *l) {
+  const cJSON *s = js_obj(l, "state");
+  if (!s)
+    return 0;
+  if (!strcmp(js_str(l, "type", ""), "movie"))
+    return lib_movie_watched(l); /* (as the badge: flaggedWatched alone stays set after Stremio's "unwatched") */
+  /* the cheap marks first: the bitfield is a base64 + zlib decode */
+  return js_num(s, "timesWatched", 0) > 0 || js_num(s, "flaggedWatched", 0) > 0 || js_num(s, "timeOffset", 0) > 0 ||
+         js_num(s, "overallTimeWatched", 0) > 0 || cJSON_GetArraySize(js_arr(s, "watchedEpisodes")) > 0 ||
+         cJSON_GetArraySize(js_arr(s, "nvEps")) > 0 || sb_watched_bits_any(js_str(s, "watched", ""));
 }
 /* an episode that counts for "seen them all": a real season's, not out later (a future date or TBA; one with no date
    counts, as the title page shows it playable). The same rule for the check and for marking a series watched, so the
@@ -2592,7 +2833,7 @@ static SKeep *skeep_at(const char *id) {
   }
   return &sKeep[h & 2047];
 }
-static WMemo *lib_item_memo(const Item *it) {
+static WMemo *lib_item_memo_at(const Item *it, const cJSON *node, int known) {
   int series = !strcmp(it->type, "series");
   long mn = series ? (long)(time(NULL) / 60) : 0;
   unsigned h = 2166136261u;
@@ -2613,7 +2854,7 @@ static WMemo *lib_item_memo(const Item *it) {
       metaMem[w->slot].use = ++metaUse;
     return w;
   }
-  cJSON *l = lib_get(it->id);
+  const cJSON *l = known ? node : lib_get(it->id);
   int on = 0, caught = 0, slot = -1;
   SKeep *kp = series ? skeep_at(it->id) : NULL;
   if (l && kp && !strcmp(kp->id, it->id) && kp->stamp == lib_stamp(l) && meta_slot("series", it->id) < 0 &&
@@ -2671,8 +2912,16 @@ static WMemo *lib_item_memo(const Item *it) {
   w->slot = slot;
   return w;
 }
+static WMemo *lib_item_memo(const Item *it) {
+  return lib_item_memo_at(it, NULL, 0);
+}
 int lib_item_watched(const Item *it) {
   return lib_item_memo(it)->on;
+}
+int lib_node_watched(const cJSON *l, const Item *it, int *caught) {
+  WMemo *w = lib_item_memo_at(it, l, 1);
+  *caught = w->caught;
+  return w->on;
 }
 int lib_item_caught_up(const Item *it) {
   return lib_item_memo(it)->caught;

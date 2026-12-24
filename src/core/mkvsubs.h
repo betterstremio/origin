@@ -47,6 +47,10 @@ int mkv_audio_tracks(MkvSession *s, MkvAudio *out,
 int mkv_video_codec(MkvSession *s, char *out, int cap);
 int mkv_dovi(MkvSession *s, int *el); /* once listed: the first video track's Dolby Vision profile (0 none; *el: an
                                          enhancement layer), -1 not known yet */
+/* the first video track's chroma format when it is HEVC and its hvcC is in the head (0 grey, 1 4:2:0, 2 4:2:2,
+   3 4:4:4), -1 not known (not listed yet, not HEVC, no usable record); mkv_hevc_chroma reads the record's bytes */
+int mkv_video_chroma(MkvSession *s);
+int mkv_hevc_chroma(const unsigned char *hvcc, long n);
 int mkv_has_index(MkvSession *s);
 /* #81: how the Cues index is reached from the file's FIRST SeekHead, the only one LG's webOS player reads. CHAINED:
    only through a second SeekHead (the layout mkvpropedit leaves after an in-place edit), which that player can neither

@@ -136,7 +136,7 @@ static void add_open(void) {
   P.addName[0] = 0;
   P.err[0] = 0;
   if (osk_system()) {
-    osk_system_open();
+    osk_system_open(P.addName, KB_NAME);
     return;
   }
   osk_open(&P.osk);
@@ -229,6 +229,9 @@ static int current_locked(void) {
       return p.pin;
   return 0;
 }
+int profiles_back_leaves(void) {
+  return P.open && app_splash_done && !P.addMode && !P.pinMode && P.mode == PF_START && current_locked();
+}
 static int key(int k) {
   if (!P.open || (P.mode == PF_START && !app_splash_done))
     return 1;
@@ -247,7 +250,7 @@ static int key(int k) {
     }
     if (osk_system()) {
       if (k == K_OK && nkb_on() && !SDL_IsTextInputActive() && (!P.addName[0] || P.err[0]))
-        osk_system_open(); /* OK reopens the field after a validation or server error. */
+        osk_system_open(P.addName, KB_NAME); /* OK reopens the field after a validation or server error. */
       else if (k == K_OK) {
         if (nkb_on())
           nkb_close();
@@ -303,8 +306,8 @@ static int key(int k) {
       close_now();
       login_back_to_form();
     } else if (P.mode == PF_START && current_locked()) {
-#if !SB_MAC_UI
-      app_quit();
+#if !SB_MAC_UI && !SB_WINDOWED && !SB_NO_SELF_QUIT
+      app_quit(); /* (tvOS: the remote's Menu goes to the system first, remote_tvos.m; a keyboard's Escape: nothing) */
 #endif
     } else
       close_now();

@@ -346,7 +346,7 @@ static void flush_season(void) {
 
 /* ---- trailers: resolved first, then the player in trailer mode ---- */
 static struct {
-  unsigned tok;
+  unsigned tok, gen; /* gen: the trailer asked for last; an older one's metadata, answering late, is dropped */
   char type[16], id[64];
   int busy;
 } TR;
@@ -375,7 +375,7 @@ static void trailer_go(const cJSON *m) {
   TR.tok = trailer_find_meta(m, TR.id, 0, on_trailer, NULL);
 }
 static void on_trailer_meta(cJSON *m, void *ud) {
-  if ((unsigned)(uintptr_t)ud != TR.tok + 1 || !TR.busy)
+  if ((unsigned)(uintptr_t)ud != TR.gen || !TR.busy || TR.tok)
     return;
   trailer_go(m);
 }
@@ -387,12 +387,13 @@ void detail_trailer(const char *type, const char *id, const char *name) {
   snprintf(TR.id, sizeof TR.id, "%s", id);
   TR.busy = 1;
   TR.tok = 0;
+  TR.gen++;
   player_prepare("other", id, id, T("Trailer")); /* the title's art at once, the trailer found behind it */
   cJSON *m = sb_meta_cached(type, id);
   if (m)
     trailer_go(m);
   else
-    sb_meta(type, id, on_trailer_meta, (void *)(uintptr_t)1);
+    sb_meta(type, id, on_trailer_meta, (void *)(uintptr_t)TR.gen);
 }
 
 /* ---- the best stream for this TV (Play, and OK on an episode when the setting is on): chosen behind the player's art
@@ -1120,7 +1121,7 @@ static void ep_make(EpRec *r, int i) {
     snprintf(r->src, sizeof r->src, "%s", th);
   else if (sb_is_imdb(ID()) && season >= 0)
     snprintf(r->src, sizeof r->src, "https://episodes.metahub.space/%s/%d/%d/w780.jpg", ID(), season, r->epNum);
-  /* stills at the size they are drawn: TMDB serves 400 px */
+  /* stills at the size they are drawn: TMDB serves 400 px (780 where the device takes the big sizes) */
   {
     char *src = r->src, *p = strstr(src, "image.tmdb.org/t/p/");
     if (p) {
@@ -1129,7 +1130,7 @@ static void ep_make(EpRec *r, int i) {
       if (e) {
         char rest[512];
         snprintf(rest, sizeof rest, "%s", e);
-        snprintf(p, sizeof r->src - (p - src), "w400%s", rest);
+        snprintf(p, sizeof r->src - (p - src), "%s%s", sb_img_hiq() ? "w780" : "w400", rest);
       }
     }
   }
@@ -2087,7 +2088,7 @@ static void draw_btns(float lx, int rtl) {
       float end = lb->x.v + (lb->f ? BD + DC.btnW[lb->kind] + 26 : BD) + 28;
       gfx_opacity_push(D.hintA.v);
       gfx_offset_push((rtl ? 1 : -1) * 10 * (1 - D.hintA.v), 0);
-      key_hint(rtl ? lx - end : lx + end, BD / 2, K_OK, T(HOLD_STREAMS), WHITE_A(170), rtl);
+      key_hint(rtl ? lx - end : lx + end, BD / 2, SB_WINDOWED ? K_NONE : K_OK, T(HOLD_STREAMS), WHITE_A(170), rtl);
       gfx_offset_pop();
       gfx_opacity_pop();
     }

@@ -350,7 +350,7 @@ static const char *row_str2(const cJSON *r, const char *a, const char *b) {
 }
 
 /* ---- the Library: saved titles --------------------------------------------------------------- */
-static void merge_lib(Cx *c, Map *remote, Map *prevIds) {
+static void merge_lib(Cx *c, Map *remote, Map *prevIds, Map *prevLocalIds) {
   const NmIn *in = c->in;
   NmOut *o = c->out;
   const cJSON *row;
@@ -362,7 +362,8 @@ static void merge_lib(Cx *c, Map *remote, Map *prevIds) {
     if (!id || !*id)
       continue;
     cJSON *l = map_get(&c->items, id);
-    if (l && js_bool(l, "removed", 0) && !js_bool(l, "temp", 0) && map_get(prevIds, id) && item_mtime(l) > last)
+    if (l && js_bool(l, "removed", 0) && !js_bool(l, "temp", 0) &&
+        map_get(prevLocalIds, id) && item_mtime(l) > last)
       continue; /* removed here since: stays removed (the push drops it) */
     if (!l)
       l = ensure_item(c, id, js_str(row, "content_type", "movie"), js_str(row, "name", ""));
@@ -402,6 +403,7 @@ static void merge_lib(Cx *c, Map *remote, Map *prevIds) {
     if (js_bool(it, "removed", 1) || js_bool(it, "temp", 0) || !strcmp(js_str(it, "type", ""), "other"))
       continue;
     const char *id = js_str(it, "_id", "");
+    cJSON_AddItemToArray(o->libLocalIds, cJSON_CreateString(id));
     cJSON *r = cJSON_CreateObject();
     const cJSON *src = map_get(remote, id);
     if (!src)
@@ -441,7 +443,6 @@ static void merge_lib(Cx *c, Map *remote, Map *prevIds) {
       cJSON_AddNullToObject(r, "addon_base_url");
     cJSON_AddNumberToObject(r, "added_at", added);
     cJSON_AddItemToArray(rows, r);
-    cJSON_AddItemToArray(o->libIds, cJSON_CreateString(id));
   }
   int n = cJSON_GetArraySize(rows);
   if (n != nr)
@@ -777,6 +778,7 @@ static void merge_watched(Cx *c, Map *prevW) {
 void nm_merge(const NmIn *in, NmOut *o) {
   memset(o, 0, sizeof *o);
   o->libIds = cJSON_CreateArray();
+  o->libLocalIds = cJSON_CreateArray();
   o->wKeys = cJSON_CreateArray();
   Cx c;
   memset(&c, 0, sizeof c);
@@ -791,26 +793,60 @@ void nm_merge(const NmIn *in, NmOut *o) {
     if (id)
       map_put(&c.items, id, it);
   }
-  Map remote, prevIds, prevW;
+  Map remote, prevIds, prevLocalIds, prevW;
   const cJSON *row;
   map_init(&remote, in->rLib ? (unsigned)cJSON_GetArraySize(in->rLib) : 8);
   cJSON_ArrayForEach(row, in->rLib) {
     const char *id = js_str(row, "content_id", NULL);
-    if (id && *id)
-      map_put(&remote, id, (void *)row);
+    if (!id || !*id)
+      continue;
+    if (!map_get(&remote, id))
+      cJSON_AddItemToArray(o->libIds, cJSON_CreateString(id));
+    map_put(&remote, id, (void *)row);
   }
+  if (in->libCapped) {
+    cJSON_ArrayForEach(row, in->prevIds) {
+      if (cJSON_IsString(row) && row->valuestring && *row->valuestring && !map_get(&remote, row->valuestring))
+        cJSON_AddItemToArray(o->libIds, cJSON_CreateString(row->valuestring));
+    }
+  } /* A partial pull can confirm presence but cannot confirm absence. */
   map_init(&prevIds, in->prevIds ? (unsigned)cJSON_GetArraySize(in->prevIds) : 8);
   set_of(&prevIds, in->prevIds);
+  const cJSON *localIds = in->prevLocalIds ? in->prevLocalIds : in->prevIds;
+  map_init(&prevLocalIds, (unsigned)cJSON_GetArraySize(localIds));
+  set_of(&prevLocalIds, localIds);
   map_init(&prevW, in->prevW ? (unsigned)cJSON_GetArraySize(in->prevW) : 8);
   set_of(&prevW, in->prevW);
-  merge_lib(&c, &remote, &prevIds);
+  merge_lib(&c, &remote, &prevIds, &prevLocalIds);
   merge_prog(&c);
   merge_watched(&c, &prevW);
   map_free(&remote);
   map_free(&prevIds);
+  map_free(&prevLocalIds);
   map_free(&prevW);
   map_free(&c.items);
   map_free(&c.chg);
+}
+int nm_rows_from_pages(char **bodies, const int *kind, int nb, cJSON *rows[3]) {
+  int whole = 1;
+  for (int k = 0; k < 3; k++)
+    if (!(rows[k] = cJSON_CreateArray()))
+      whole = 0;
+  for (int i = 0; i < nb; i++) {
+    cJSON *t = whole ? cJSON_Parse(bodies[i]) : NULL;
+    free(bodies[i]);
+    bodies[i] = NULL;
+    if (!cJSON_IsArray(t) || kind[i] < 0 || kind[i] > 2) {
+      cJSON_Delete(t);
+      whole = 0;
+      continue;
+    }
+    cJSON *e;
+    while ((e = t->child))
+      cJSON_AddItemToArray(rows[kind[i]], cJSON_DetachItemViaPointer(t, e));
+    cJSON_Delete(t);
+  }
+  return whole;
 }
 void nm_out_free(NmOut *o) {
   free(o->changed);
@@ -820,6 +856,7 @@ void nm_out_free(NmOut *o) {
   free(o->pushW);
   free(o->delW);
   cJSON_Delete(o->libIds);
+  cJSON_Delete(o->libLocalIds);
   cJSON_Delete(o->wKeys);
   memset(o, 0, sizeof *o);
 }

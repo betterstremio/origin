@@ -37,6 +37,7 @@ try:
     info = info.replace('"id": "io.github.betterstremio.origin"', '"id": "%s"' % ID)
     open(A + '/appinfo.json', 'w', encoding='utf-8', newline='\n').write(info.replace('"version": "0.0.0"', '"version": "%s"' % VER))
     shutil.copy(BIN, A + '/stremioorigin')
+    shutil.copy(os.path.join(os.path.dirname(BIN), 'libseekpreview.so'), A + '/libseekpreview.so')
 
     # the P2P engine: ENGINE, else this checkout's own build (tools/build-engine.sh webos), else the official 1.0.0 one
     eng = os.environ.get('ENGINE') or f'{ROOT}/build/webos/libsbengine.so'
@@ -97,6 +98,10 @@ try:
     on = [renamed(m.name).rstrip('/') for m in o.getmembers()]; nn = [m.name.rstrip('/') for m in n.getmembers()]
     missing = [x for x in on if x not in nn]
     if missing: print('missing from the official list:', missing[:8])
+    preview = os.path.join(os.path.dirname(BIN), 'libseekpreview.so')
+    m = [x for x in n.getmembers() if x.name.endswith('/libseekpreview.so')]
+    if len(m) != 1 or n.extractfile(m[0]).read() != open(preview, 'rb').read():
+        sys.exit('seek preview library missing or changed in IPK')
     if eng:   # the engine in the package is the one built, byte for byte
         m = [x for x in n.getmembers() if x.name.endswith('/libsbengine.so')]
         if len(m) != 1 or n.extractfile(m[0]).read() != open(eng, 'rb').read(): sys.exit('the packed libsbengine.so is not ' + eng)

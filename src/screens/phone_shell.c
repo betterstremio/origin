@@ -7,11 +7,13 @@
 #include "core/i18n.h"
 #include "core/hit.h"
 #include "core/stremio.h"
+#include "core/update.h"
 #include "ui/gfx.h"
 #include "ui/text.h"
 #include "ui/icon.h"
 #include "ui/img.h"
 #include "ui/widgets.h"
+#include <math.h>
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
@@ -208,6 +210,7 @@ static void dock_draw(void) {
     gfx_rrect(ix, y + 6, w, 44, 22, pr ? WHITE_A(30) : dock_current(it->id) ? WHITE_A(46) : RGBA(0, 0, 0, 0));
     if (it->id == DOCK_PROFILE) {
       app_profile_pic(ix + 4, y + 10, 36, 18);
+      phone_update_dot(ix + 36, y + 13);
     } else if (it->icon) {
       icon_draw(it->icon, ix + w / 2 - 12, y + 16, 24, pr ? WHITE_A(30) : dock_current(it->id) ? WHITE_A(255) : WHITE_A(204));
     } else {
@@ -264,6 +267,21 @@ static void pic_note(int shown, int waiting) {
   picShown += shown;
   picWaiting += waiting;
 }
+void phone_pull_draw(float cy, float t, int busy) {
+  float cx = SB_W / 2, a = t < 0 ? 0 : t > 1 ? 1 : t;
+  if (a <= 0)
+    return;
+  gfx_shadow(cx - 18, cy - 18, 36, 36, 18, 10, BLACK_A((int)(110 * a)));
+  gfx_circle(cx, cy, 18, col_alpha(PH_SURF, a));
+  int head = busy ? (int)(app_now() * 12) % 8 : -1;
+  for (int i = 0; i < 8; i++) {
+    float ang = (i - 2) * 0.7853982f; /* (from the top, clockwise) */
+    float lit = busy ? 1 - ((head - i + 8) % 8) / 8.0f : i < (int)(a * 8 + 0.5f) ? 1 : 0.2f;
+    gfx_circle(cx + 9 * cosf(ang), cy + 9 * sinf(ang), 2.2f, col_alpha(PH_TXT, a * (0.15f + 0.85f * lit)));
+  }
+  if (busy)
+    touch_note_moving(); /* (frames for the dots to turn) */
+}
 void phone_pending(void) {
   pic_note(0, 1);
 }
@@ -287,6 +305,25 @@ void phone_press_scale(int pressed, float x, float y, float w, float h) {
   float s = pressed ? 0.96f : 1.0f;
   gfx_scale_push(s, s, x + w / 2, y + h / 2);
 }
+/* Continue Watching: the episode that will play, a badge in the card's top corner, and the time watched as a line at
+   its foot (the title is on the poster; a wide card has its name over the fade) */
+static void cw_marks(const Item *it, float x, float y, float w, float h, int poster) {
+  if (!it->cw)
+    return;
+  char tag[24];
+  if (card_ep_tag(it, tag, sizeof tag)) {
+    float tw = text_width(tag, PH_TX_SMALL + 1, 700, 0) + 14, bh = text_line_height(PH_TX_SMALL + 1) + 6;
+    if (tw > w - 12)
+      tw = w - 12;
+    gfx_rrect(x + 6, y + 6, tw, bh, bh / 2, ACC | 0xff000000u);
+    text_draw(tag, x + 6 + tw / 2, y + 9, PH_TX_SMALL + 1, 700, ACC_FG, 0, tw - 8, ALIGN_CENTER);
+  }
+  if (poster && it->progress > 0.001f) {
+    gfx_rrect_v(x, y + h - 26, w, 26, 0, RGBA(0, 0, 0, 0), RGBA(0, 0, 0, 170));
+    gfx_rrect(x + 6, y + h - 9, w - 12, 3, 1.5f, WHITE_A(70));
+    gfx_rrect(x + 6, y + h - 9, (w - 12) * (it->progress > 1 ? 1 : it->progress), 3, 1.5f, WHITE_A(235));
+  }
+}
 void phone_poster(const Item *it, float x, float y, float w, float h) {
   char pb[512];
   const char *u = sb_poster_of(it, pb, sizeof pb);
@@ -299,6 +336,7 @@ void phone_poster(const Item *it, float x, float y, float w, float h) {
     gfx_circle(x + w - 13, y + 13, 9, RGBA(0, 0, 0, 160));
     icon_draw("check", x + w - 20, y + 6, 14, WHITE_A(240));
   }
+  cw_marks(it, x, y, w, h, 1);
 }
 void phone_wide(const Item *it, float x, float y, float w, float h) {
   char bb[512];
@@ -324,6 +362,13 @@ void phone_wide(const Item *it, float x, float y, float w, float h) {
     gfx_rrect(x + 10, y + h - 9, w - 20, 3, 1.5f, WHITE_A(70));
     gfx_rrect(x + 10, y + h - 9, (w - 20) * (p > 1 ? 1 : p), 3, 1.5f, WHITE_A(235));
   }
+  cw_marks(it, x, y, w, h, 0);
+}
+void phone_update_dot(float cx, float cy) {
+  if (!update_avail())
+    return;
+  gfx_circle(cx, cy, 6, RGB(18, 18, 20));
+  gfx_circle(cx, cy, 4.5f, ACC | 0xff000000u);
 }
 float phone_button(const char *label, const char *icon, float x, float y, float w, float h, int primary, HitFn act,
                    int a, int b) {

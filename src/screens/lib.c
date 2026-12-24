@@ -22,28 +22,28 @@
 #include <time.h>
 #include <stddef.h>
 
-#define NF 6
+#define CHANNELS 6
+#define NF 7
 #define NB (NF + 1) /* the categories, then the sort */
 #define COLS 5
-#define MAXSHOW 200
+#define REM_MAX 200 /* the most titles the grid looks through to find the one just taken out (its fade) */
 #define LW 300.0f /* the posters */
-#define LH 450.0f
 #define LSTEP 352.0f
-#define LROWH 486.0f
 #define GRID_X 62.0f
 #define GRID_TOP 300.0f
 #define ROW0_Y (GRID_TOP + 36)
 #define RAIL_X 48.0f
 #define RAIL_Y 212.0f
 #define PILL_H 60.0f /* as the top bar's */
-static const char *F_LB[NF] = { "All", "Movies", "Shows", "In progress", "Watched", "Not watched" };
-static const char *F_IC[NF] = { "lib_all", "lib_movie", "lib_series", "lib_prog", "lib_seen", "lib_new" };
+static const char *F_LB[NF] = { "All", "Movies", "Shows", "In progress", "Watched", "Not watched", "TV Channels" };
 static const char *S_KEY[4] = { "added", "watched", "az", "year" };
 static const char *S_LB[4] = { "Recently added", "Recently watched", "A\xe2\x80\x93Z", "Newest" };
 
 typedef struct {
   Item it;
   int year, cw, done, caught; /* caught: a series still going, every aired episode seen (with Continue) */
+  int going, hist; /* going: In progress (part played, caught up, or a series begun and not seen to its end); hist:
+                      played but never saved, shown only under In progress and Watched */
   double added, seen;
   float pct, left;
   char poster[512];
@@ -102,6 +102,16 @@ static struct {
   double remAt; /* one just taken out: it fades and shrinks where it was while the ones after move back a place */
 } L;
 
+int lib_ph_channels(void) {
+  return L.tab == CHANNELS;
+}
+static float card_h(void) {
+  return lib_ph_channels() ? LW : 450.0f;
+}
+static float row_h(void) {
+  return lib_ph_channels() ? LW + 80 : 486.0f;
+}
+
 /* ---- the data ---- */
 static double iso_ms(const cJSON *v) {
   if (cJSON_IsNumber(v))
@@ -119,6 +129,11 @@ static double iso_ms(const cJSON *v) {
   }
   return 0;
 }
+/* a resume point that is not at the very end (Continue Watching's rule; the length may be unknown) */
+static int playing(const cJSON *st) {
+  double to = js_num(st, "timeOffset", 0), d = js_num(st, "duration", 0);
+  return to > 0 && !(d > 0 && to > d * 0.96);
+}
 static void load(void) {
   free(L.all);
   L.all = NULL;
@@ -132,13 +147,21 @@ static void load(void) {
   L.all = calloc(cap, sizeof *L.all);
   const cJSON *x;
   cJSON_ArrayForEach(x, lib) {
-    if (js_bool(x, "removed", 0) || !js_str(x, "name", "")[0])
+    if (!js_str(x, "name", "")[0])
+      continue;
+    const cJSON *st = js_obj(x, "state");
+    const char *ty = js_str(x, "type", "");
+    int movie = !strcmp(ty, "movie"), begun = !strcmp(ty, "series") && lib_seen(x), hist = js_bool(x, "removed", 0);
+    /* a title played but never saved is kept removed + temp (Continue Watching reads those): it counts as watched or in
+       progress here too. One taken out of the list (removed, not temp) stays out */
+    if (hist && (!js_bool(x, "temp", 0) || !(movie || begun) || !(begun || playing(st) || lib_movie_watched(x))))
       continue;
     LibIt *o = &L.all[L.nall++];
+    memset(o, 0, sizeof *o);
     Item *it = &o->it;
-    const cJSON *st = js_obj(x, "state");
     snprintf(it->id, sizeof it->id, "%s", js_str(x, "_id", ""));
-    snprintf(it->type, sizeof it->type, "%s", !strcmp(js_str(x, "type", ""), "series") ? "series" : "movie");
+    const char *type = js_str(x, "type", "");
+    snprintf(it->type, sizeof it->type, "%s", !strcmp(type, "tv") || !strcmp(type, "series") ? type : "movie");
     snprintf(it->name, sizeof it->name, "%s", js_str(x, "name", ""));
     snprintf(it->poster, sizeof it->poster, "%s", js_str(x, "poster", ""));
     snprintf(it->background, sizeof it->background, "%s", js_str(x, "background", ""));
@@ -152,20 +175,35 @@ static void load(void) {
     if (!o->added)
       o->added = iso_ms(cJSON_GetObjectItemCaseSensitive(x, "_mtime"));
     o->seen = iso_ms(cJSON_GetObjectItemCaseSensitive(st, "lastWatched"));
+    /* the entry at hand (lib_get(it->id) when kept under its own id): looking each one up again walked the library
+       once per title */
+    const cJSON *l = x->string && !strcmp(x->string, it->id) ? x : lib_get(it->id);
     CwInfo ci;
-    o->cw = lib_cw_info(it, &ci);
+    o->cw = lib_cw_info_node(l, it, &ci);
     if (o->cw) {
       o->pct = ci.pct;
       o->left = ci.leftMin;
       it->progress = ci.pct;
       it->left = ci.leftMin;
     }
-    o->done = lib_item_watched(it); /* (a series whose list left memory keeps its last answer: lib_item_watched) */
-    o->caught = !o->done && lib_item_caught_up(it);
+    int caught = 0;
+    o->done = lib_node_watched(l, it, &caught); /* (a series whose list left memory keeps its last answer) */
+    o->caught = !o->done && caught;
+    /* a series between two episodes is in progress too (it was filed under Not watched) */
+    o->going = !o->done && (o->cw || o->caught || begun || (movie && playing(st)));
+    o->hist = hist;
+    if (hist && !o->done && !o->going) {
+      L.nall--; /* (a film played to its very end without being marked: as Continue Watching, not shown) */
+      continue;
+    }
     sb_poster_of(it, o->poster, sizeof o->poster);
   }
 }
 static int pass(const LibIt *o, int f) {
+  if (f == CHANNELS || card_is_channel(&o->it))
+    return f == CHANNELS && card_is_channel(&o->it);
+  if (o->hist && f != 3 && f != 4)
+    return 0; /* played, never saved: My List itself is what was saved */
   switch (f) {
   case 0:
     return 1;
@@ -174,11 +212,11 @@ static int pass(const LibIt *o, int f) {
   case 2:
     return !strcmp(o->it.type, "series");
   case 3:
-    return o->cw || o->caught;
+    return o->going;
   case 4:
     return o->done;
   default:
-    return !o->done && !o->cw && !o->caught;
+    return !o->done && !o->going;
   }
 }
 static int sort_key(void) {
@@ -219,7 +257,7 @@ static void render(void) {
     if (pass(&L.all[j], L.tab))
       tmp[m++] = j;
   qsort(tmp, m, sizeof *tmp, cmp);
-  L.n = m < MAXSHOW ? m : MAXSHOW;
+  L.n = m; /* (every one: the watch history can run past a few hundred; only the rows in view are drawn) */
   L.items = tmp;
   if (L.idx > L.n - 1)
     L.idx = L.n ? L.n - 1 : 0;
@@ -243,6 +281,12 @@ static void rail_labels(void) {
       L.lw[i] = 24 + 30 + 10 + text_width(L.lbl[i], 26, 500, 0) + 28;
     }
   } /* (the sort: its icon, then the order in words) */
+  float room = SB_W - 2 * RAIL_X - L.lw[NF] - NF * 16, total = 0;
+  for (int i = 0; i < NF; i++)
+    total += L.lw[i];
+  if (total > room && room > 0)
+    for (int i = 0; i < NF; i++)
+      L.lw[i] *= room / total;
 }
 static int is_open(int i) {
   (void)i;
@@ -319,7 +363,7 @@ static void paint(void) {
   tween_to(&L.ringA, L.zone == 1 ? 1 : 0, 0.16f, EASE_IN_OUT);
   int row = L.zone == 1 ? L.idx / COLS : 0;
   if (!app_scroll_hold())
-    tween_to(&L.gridY, -row * LROWH, 0.32f, EASE_OUT);
+    tween_to(&L.gridY, -row * row_h(), 0.32f, EASE_OUT);
 } /* (a desktop's hover: the grid stays put) */
 static void enter(const void *p) {
   (void)p;
@@ -373,8 +417,8 @@ int lib_warm(void) {
     if (!src[0])
       continue;
     int fit = card_fit(&at(i)->it, 0);
-    img_get_shaped(src, (int)LW, (int)LH, CARD_R, fit);
-    if (!img_shaped_loaded(src, (int)LW, (int)LH, CARD_R, fit) && !img_shaped_failed(src, (int)LW, (int)LH, CARD_R, fit))
+    img_get_shaped(src, (int)LW, (int)card_h(), CARD_R, fit);
+    if (!img_shaped_loaded(src, (int)LW, (int)card_h(), CARD_R, fit) && !img_shaped_failed(src, (int)LW, (int)card_h(), CARD_R, fit))
       ok = 0;
   }
   const LibIt *o = at(0);
@@ -494,11 +538,21 @@ static int lib_meta_moved(void) {
   seen = sb_meta_version();
   minute = mn;
   at = app_now();
+  /* the library walked beside the list (load() took the titles in the library's order): none looked up by id, which
+     walked the library once per series */
+  const cJSON *lib = store_node("lib"), *x = cJSON_IsObject(lib) ? lib->child : NULL;
   for (int i = 0; i < L.nall; i++) {
     LibIt *o = &L.all[i];
+    while (x && strncmp(js_str(x, "_id", ""), o->it.id, sizeof o->it.id - 1))
+      x = x->next; /* (the entries load() left out) */
+    if (!x)
+      return 1; /* not where it was: the library moved under the list, which is read again */
+    const cJSON *l = x->string && !strcmp(x->string, o->it.id) ? x : lib_get(o->it.id);
+    x = x->next;
     if (strcmp(o->it.type, "series"))
-      continue; /* (a series whose list left memory answers as the badges do: lib_item_watched keeps its last state) */
-    int d = lib_item_watched(&o->it), c = !d && lib_item_caught_up(&o->it);
+      continue; /* (a series whose list left memory answers as the badges do: its last state is kept) */
+    int c = 0, d = lib_node_watched(l, &o->it, &c);
+    c = !d && c;
     if (d != o->done || c != o->caught)
       return 1;
   }
@@ -513,11 +567,13 @@ static void lib_series_warm(void) {
     double at;
   } tried[256]; /* the titles fetched lately (by id): each again after 10 minutes at the soonest */
   static int nt;
+  static int from; /* where the last look stopped: a long history is gone through in turn, not its start again */
   if (!L.built || app_now() - at < 2)
     return;
   at = app_now();
   int n = 0;
-  for (int i = 0; i < L.nall && n < 2; i++) {
+  for (int q = 0; q < L.nall && n < 2; q++) {
+    int i = (from + q) % L.nall;
     const Item *it = &L.all[i].it;
     if (strcmp(it->type, "series") || sb_meta_cached("series", it->id))
       continue;
@@ -532,6 +588,7 @@ static void lib_series_warm(void) {
     snprintf(tried[k].id, sizeof tried[k].id, "%s", it->id);
     tried[k].at = app_now();
     sb_meta_warm("series", it->id);
+    from = i + 1;
     n++;
   }
 }
@@ -542,7 +599,7 @@ static void tick(float dt) {
   if (L.built && L.ver != lib_version()) {
     L.ver = lib_version();
     int nw = L.n;
-    LibIt *was = nw ? malloc(sizeof(LibIt) * (size_t)nw) : NULL;
+    LibIt *was = nw && nw <= REM_MAX ? malloc(sizeof(LibIt) * (size_t)nw) : NULL;
     if (was)
       for (int i = 0; i < nw; i++)
         was[i] = *at(i); /* the grid as it was, to find one taken out */
@@ -615,17 +672,24 @@ static void card_focus(int i, int b) {
 static void draw_card(const LibIt *o, float x, float y, int load) {
   const char *src = o->poster;
   int fit = card_fit(&o->it, 0);
-  GLuint t = src[0] && (load || img_shaped_loaded(src, (int)LW, (int)LH, CARD_R, fit))
-                 ? img_get_shaped(src, (int)LW, (int)LH, CARD_R, fit)
+  GLuint t = src[0] && (load || img_shaped_loaded(src, (int)LW, (int)card_h(), CARD_R, fit))
+                 ? img_get_shaped(src, (int)LW, (int)card_h(), CARD_R, fit)
                  : 0;
-  int failed = !t && (!src[0] || img_shaped_failed(src, (int)LW, (int)LH, CARD_R, fit));
+  int failed = !t && (!src[0] || img_shaped_failed(src, (int)LW, (int)card_h(), CARD_R, fit));
+  if (card_is_channel(&o->it)) {
+    ph_surface(x, y, LW, LW, CARD_R);
+    if (t)
+      ph_picture(t, x, y, LW, LW, CARD_R, WHITE_A(255));
+    text_draw(o->it.name, x + LW / 2, y + LW + 10, 25, 500, WHITE_A(240), 0, LW, ALIGN_CENTER);
+    return;
+  }
   if (!failed && fit == FIT_CONTAIN && t)
-    ph_surface(x, y, LW, LH, CARD_R);
+    ph_surface(x, y, LW, card_h(), CARD_R);
   if (!failed)
-    ph_picture(t, x, y, LW, LH, CARD_R,
+    ph_picture(t, x, y, LW, card_h(), CARD_R,
                WHITE_A(255)); /* the waiting look until the poster has faded in over it (corners are in the picture) */
   else {
-    ph_surface(x, y, LW, LH, CARD_R);
+    ph_surface(x, y, LW, card_h(), CARD_R);
     text_draw_wrapped(o->it.name, app_rtl() ? x + LW - 16 : x + 16, y + 16, LW - 32, 6, 28, 400, WHITE_A(230), 0,
                       ALIGN_START, 28 * 1.3f);
   } /* the title only when the art failed */
@@ -636,10 +700,10 @@ static void draw_card(const LibIt *o, float x, float y, int load) {
     icon_draw("check", bx + 9, y + 12 + 9, 28, WHITE_A(255));
   }
   if (o->cw) {
-    gfx_rrect(x + 12, y + LH - 12 - 5, LW - 24, 5, 2.5f, WHITE_A(64));
+    gfx_rrect(x + 12, y + card_h() - 12 - 5, LW - 24, 5, 2.5f, WHITE_A(64));
     float pw = (LW - 24) * clampf(o->pct, 0, 1);
     if (pw > 1)
-      gfx_rrect(app_rtl() ? x + LW - 12 - pw : x + 12, y + LH - 12 - 5, pw, 5, 2.5f, WHITE_A(255));
+      gfx_rrect(app_rtl() ? x + LW - 12 - pw : x + 12, y + card_h() - 12 - 5, pw, 5, 2.5f, WHITE_A(255));
   }
 }
 static void facts_draw(Facts *F, float hx, float y, int al, int rtl) {
@@ -706,7 +770,8 @@ static void draw(void) {
     hit_add(x, RAIL_Y, w, PILL_H, rail_focus, NULL, i, 0);
     (void)open;
     uint32_t fg = f ? RGB(0x14, 0x14, 0x14) : WHITE_A(235);
-    float pad = 28, ty = RAIL_Y + PILL_H / 2 - text_line_height(26) / 2.0f + byn;
+    float pad = i < NF ? fmaxf(4, (w - text_width(L.lbl[i], 26, 500, 0) - 10 - text_width(L.cnt[i], 26, 500, 0)) / 2) : 28;
+    float ty = RAIL_Y + PILL_H / 2 - text_line_height(26) / 2.0f + byn;
     if (i == NB - 1) { /* the sort: its icon, then the order in words (OK moves to the next order) */
       icon_draw("lib_sort", (rtl ? x + w - 24 - 30 : x + 24) + bxn, RAIL_Y + 15 + byn, 30, fg);
       pad = 24 + 30 + 10;
@@ -731,7 +796,7 @@ static void draw(void) {
   }
 
   float gy = L.gridY.v;
-  int r0 = (int)(-gy / LROWH + 0.5f), fr = L.idx / COLS, rows = (L.n + COLS - 1) / COLS;
+  int r0 = (int)(-gy / row_h() + 0.5f), fr = L.idx / COLS, rows = (L.n + COLS - 1) / COLS;
   float gx = L.zone == 1 ? nudge_x(&L.nudge) : 0, gyn = L.zone == 1 ? nudge_y(&L.nudge) : 0, y0;
   float rk = L.remAt > 0 ? (float)((app_now() - L.remAt) / 0.4) : 1;
   int rem = rk < 1;
@@ -741,10 +806,10 @@ static void draw(void) {
     L.remAt = 0;
   if (rem) {
     int j = L.remIdx;
-    float sx = col_x(j % COLS), sy = ROW0_Y + (j / COLS) * LROWH + gy,
+    float sx = col_x(j % COLS), sy = ROW0_Y + (j / COLS) * row_h() + gy,
           s = 0.86f + 0.14f * (1 - rk); /* the one taken out, fading and shrinking where it was */
     gfx_opacity_push(1 - rk);
-    gfx_scale_push(s, s, sx + LW / 2, sy + LH / 2);
+    gfx_scale_push(s, s, sx + LW / 2, sy + card_h() / 2);
     draw_card(&L.remIt, sx, sy, 0);
     gfx_scale_pop();
     gfx_opacity_pop();
@@ -753,10 +818,10 @@ static void draw(void) {
     for (int r = r0 - 1; r < rows; r++) {
       if (r < 0)
         continue;
-      float y = ROW0_Y + r * LROWH + gy;
+      float y = ROW0_Y + r * row_h() + gy;
       if (y > SB_H)
         break;
-      if (y + LH < GRID_TOP)
+      if (y + card_h() < GRID_TOP)
         continue;
       int near = r >= fr - 1 && r <= fr + 3;
       for (int c = 0; c < COLS; c++) {
@@ -767,7 +832,7 @@ static void draw(void) {
         float x = col_x(c);
         if (rem && i >= L.remIdx) {
           int j = i + 1;
-          float ox = col_x(j % COLS), oy = ROW0_Y + (j / COLS) * LROWH + gy;
+          float ox = col_x(j % COLS), oy = ROW0_Y + (j / COLS) * row_h() + gy;
           x = ox + (x - ox) * rk;
           y0 = oy + (y - oy) * rk;
         } else
@@ -775,7 +840,7 @@ static void draw(void) {
         int isF = L.zone == 1 && i == L.idx;
         if (isF != pass)
           continue;
-        hit_add(x, y0, LW, LH, card_focus, NULL, i, 0);
+        hit_add(x, y0, LW, card_h(), card_focus, NULL, i, 0);
         float ia = 1, iy = 0;
         if (L.gridIn.on) {
           float t = L.gridIn.t - (c < 4 ? c * 0.03f : 0.12f);
@@ -789,11 +854,11 @@ static void draw(void) {
         float hold = isF ? app_hold_progress() : 0;
         unsigned long long lk = lift_key(&L, i);
         gfx_offset_push(isF ? gx : 0, (isF ? gyn : 0) + iy);
-        lift_begin(lk, isF, hold, x, y0, LW, LH, CARD_R);
+        lift_begin(lk, isF, hold, x, y0, LW, card_h(), CARD_R);
         draw_card(o, x, y0, isF || near);
         if (hold > 0)
-          hold_trace_draw(x, y0, LW, LH, CARD_R, ease_apply(EASE_IN_OUT, hold));
-        lift_end(lk, x, y0, LW, LH, CARD_R);
+          hold_trace_draw(x, y0, LW, card_h(), CARD_R, ease_apply(EASE_IN_OUT, hold));
+        lift_end(lk, x, y0, LW, card_h(), CARD_R);
         gfx_offset_pop();
         if (ia < 1)
           gfx_opacity_pop();
@@ -806,7 +871,7 @@ static int origin(float *x, float *y) {
     return 0;
   int c = L.idx % COLS, r = L.idx / COLS;
   *x = col_x(c) + LW / 2;
-  *y = ROW0_Y + r * LROWH + L.gridY.v + LH / 2;
+  *y = ROW0_Y + r * row_h() + L.gridY.v + card_h() / 2;
   return 1;
 }
 Screen libScreen = { enter, NULL, key, tick, draw, focused, NULL, NULL, origin };

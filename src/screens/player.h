@@ -21,6 +21,7 @@ void player_choose_best(const char *type, const char *id, const char *vid);
 void player_shuffle_episodes(const char *type, const char *id, const cJSON *videos);
 int player_open(void);
 int player_away(void); /* pause a stream for lifecycle away; never resumes it */
+void player_away_save(int leaving); /* desktop: save the place of a film that plays on while the window is away */
 int player_nerd_lines(char (*out)[120], int max); /* Stats for nerds: what plays and how */
 int player_art_full(void);
 int player_live(void); /* the picture is up: the window must be transparent */
@@ -51,6 +52,10 @@ typedef struct {
 extern void (*player_chapters_hook)(const char *url, int p2p);
 void player_chapters(const char *url, const PlayerChapter *list, int n);
 int player_paused(void);
+/* paused and left alone: nothing over the film moves (a window may draw it at its idle rate) */
+int player_resting(void);
+/* what the window's title names while a film is open ("Show · S1:E3", or the film's name); 0 with none open */
+int player_window_title(char *out, int cap);
 /* cast: the next play's subtitles as sent (n 0: none), a play at a moment (pos 0: where it was left), the phone's
    commands (1 pause, 2 resume, 3 seek to pos, 4 stop) and the state it is told (0 idle, 1 loading, 2 playing, 3 paused,
    4 ended, 5 error) */

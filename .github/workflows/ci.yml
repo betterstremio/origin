@@ -48,7 +48,7 @@ jobs:
           path: |
             ~/mbuild
             ~/mbuild-x86_64
-          key: mbuild-${{ runner.os }}-${{ hashFiles('tools/macos/build-deps.sh') }}
+          key: mbuild-${{ runner.os }}-${{ hashFiles('tools/native-versions.sh', 'tools/macos/build-deps.sh') }}
       - name: Libraries (SDL2.framework, libmpv, OpenSSL 3.5)
         run: bash tools/macos/build-deps.sh
       - name: Origin.app in a DMG (no P2P engine)

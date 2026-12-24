@@ -113,6 +113,9 @@ void app_touch(void); /* a key arrived: idle timers restart */
 void app_glow_kick(void);
 /* the phone sent words: Search's glows surge and spring back */ /* bumps each time a new backdrop takes over */
 float app_idle(void);
+/* Appearance > Reduce motion: the viewer's choice, else the system's own setting where the platform has one */
+int app_motion_reduced(void);
+int app_system_motion_reduced(void);
 float app_trailer_idle(void);
 /* seconds since a key other than OK (the background trailer's own idleness) */ /* seconds since the last key */
 int app_rtl(void);
@@ -180,6 +183,8 @@ void app_open_settings(void); /* Settings (the profile panel's row) */
 #if SB_MAC_MENU
 int app_settings_ok(void); /* the Mac menu's Settings can open now */
 void app_menu_settings(void); /* ... and opens it */
+int app_search_ok(void); /* the Mac menu's Search can open now */
+void app_menu_search(void); /* ... and opens it */
 #endif
 void app_profile_pic(float x, float y, float D, float r); /* the profile in use: its picture, or colour + initial */
 int profpanel_open(void); /* the profile menu out of the picture (screens/profpanel.c); 0 when it cannot open */
@@ -225,6 +230,8 @@ void app_pointer_leave(void);
 #endif
 void app_pointer_rest(void);
 void app_pointer_system(int show); /* the TV showed / hid its cursor */
+/* what the pointer is over, for a desktop window's cursor: 0 nothing to click, 1 something to click, 2 a text field */
+int app_pointer_shape(void);
 int app_pointer_menu(float x, float y); /* a desktop's right button: the card menu there (1), or nothing to show (0) */
 void app_menu_key(void); /* the keyboard's menu key: the focused card's menu */
 int app_ptr_pressing(void); /* the OK being handled is the pointer's button, not a key */
@@ -238,6 +245,9 @@ int app_ptr_hovers(void (*focus)(int, int),
 void notice_card(float x, float y, float w, float h);
 void toast(const char *msg, int ms, const char *key);
 void exit_ask(void);
+#if SB_REMOTE_PAD && SB_NO_SELF_QUIT
+int app_back_leaves(void); /* tvOS: Back now would leave the app (remote_tvos.m gives the press to the system) */
+#endif
 /* an editing command (ui/tedit.h) from the platform: the keyboard's caret keys and the menu bar's Edit items. 1 = a
    text line took it. Paste with no line to take it goes on to a card that wants a pasted code (K_PASTE) */
 int app_edit(int cmd);

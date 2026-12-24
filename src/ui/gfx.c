@@ -2,6 +2,7 @@
 #include "ui/atlas.h"
 #include "ui/etc.h"
 #include "ui/layout.h"
+#include "platform/plat.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -207,6 +208,7 @@ int gfx_init(int w, int h) {
   glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
   gfx_resize(w, h);
   fprintf(stderr, "[gfx] %s | %s | %s\n", glGetString(GL_VENDOR), glGetString(GL_RENDERER), glGetString(GL_VERSION));
+  gfx_etc_caps(); /* here, with the context, before a picture loader thread asks (#499) */
   return 1;
 }
 static int vpX, vpY, vpW, vpH, winH; /* viewport in GL coordinates */
@@ -1241,13 +1243,29 @@ static void pool_age(void) {
   0 /* a desktop driver would emulate ETC2 in software: only the TV and Android targets turn it on */
 #endif
 static int etcCaps = -1;
-static void etc_detect(void) {
-  etcCaps = 0;
+/* ETC1 keeps a picture at about 31 to 35 dB of the original (blocky colour, soft edges, banding in gradients): the
+   price of 8 times fewer bytes. A webOS TV with the memory the Home billboard asks for (over 2.5 GB, board.c bill_hi)
+   draws its pictures uncompressed: the budget there holds ~20 Home rows as they are. SB_TEXC=1 / 0 decide otherwise. */
+static int etc_wanted(void) {
   const char *ev = getenv("SB_TEXC");
-  if (SB_TEX_COMPRESS ? (ev && !strcmp(ev, "0")) : !(ev && !strcmp(ev, "1")))
+  if (ev && (!strcmp(ev, "0") || !strcmp(ev, "1")))
+    return ev[0] == '1';
+#if SB_WEBOS
+  if (plat_mem_total_mb() > 2560)
+    return 0;
+#endif
+  return SB_TEX_COMPRESS;
+}
+/* asked on the thread that owns the GL context (gfx_init): a picture loader thread has none, glGetString answers
+   nothing there, and an answer kept from it left compressed pictures off until the next start (#499) */
+static int etc_detect(void) {
+  int caps = 0;
+  if (!etc_wanted())
     goto done;
   const char *ver = (const char *)glGetString(GL_VERSION);
   const char *ext = (const char *)glGetString(GL_EXTENSIONS);
+  if (!ver)
+    return 0; /* (no context on this thread: "off" for now, not kept) */
   int v3 = ver && !strncmp(ver, "OpenGL ES 3", 11), e2 = 0, e1 = 0;
   GLint n = 0;
   glGetIntegerv(GL_NUM_COMPRESSED_TEXTURE_FORMATS, &n);
@@ -1264,14 +1282,15 @@ static void etc_detect(void) {
   }
   if (ext && strstr(ext, "GL_OES_compressed_ETC1_RGB8_texture"))
     e1 = 1;
-  etcCaps = ((v3 || e2) ? 1 : 0) | (e1 || v3 || e2 ? 2 : 0);
+  caps = ((v3 || e2) ? 1 : 0) | (e1 || v3 || e2 ? 2 : 0);
 done:
-  fprintf(stderr, "[gfx] compressed pictures: %s\n", etcCaps & 1 ? "ETC2" : etcCaps & 2 ? "ETC1" : "off");
+  fprintf(stderr, "[gfx] compressed pictures: %s\n", caps & 1 ? "ETC2" : caps & 2 ? "ETC1" : "off");
+  etcCaps = caps;
+  return caps;
 }
 int gfx_etc_caps(void) {
-  if (etcCaps < 0)
-    etc_detect();
-  return etcCaps;
+  int caps = etcCaps;
+  return caps >= 0 ? caps : etc_detect();
 }
 static GLenum etc_format(int fmt) {
   return fmt == 2 ? GL_COMPRESSED_RGBA8_ETC2_EAC : (etcCaps & 1) ? GL_COMPRESSED_RGB8_ETC2 : GL_ETC1_RGB8_OES;

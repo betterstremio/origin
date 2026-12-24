@@ -7,6 +7,9 @@
 #define SB_STATE_MIRROR 1 /* the sign-in and settings are also kept in the app's preferences: Caches can be emptied */
 #define SB_SEARCH_IME 1
 #define SB_NATIVE_KEYBOARD 1 /* the system keyboard types every field, not the drawn one */
+#define SB_UIKIT_KEYBOARD 1 /* ... through SDL's UITextField, given each field's text and kind (keyboard_uikit.m) */
+#define SB_NO_SELF_QUIT 1 /* no Exit row; Menu at the top: the Home screen, the app kept (remote_tvos.m) */
+#define SB_NO_SIGALTSTACK 1 /* tvOS has no sigaltstack: no spare stack for a crash report (main.c) */
 #define SB_PKG_KIND "_tvos.ipa"
 #define SB_DL_SUFFIX ".dylib"
 #define SB_HAS_USB 0
@@ -16,6 +19,7 @@
 #define SB_VIDEO_UNDER 1 /* the video is a texture put under each finished frame (video_apple.c) */
 #define SB_TV_PACER 1 /* the frame loop's own pacing */
 #define SB_VSYNC_DEFAULT 1 /* the display link */
+#define SB_TV_IDLE 1 /* a Home left alone draws every 33 ms (main.c) */
 #define SB_REMOTE_PAD 1 /* the Siri Remote's touch surface: swipes become steps of the focus (core/swipe.c) */
 #define SB_ADAPTIVE_LAYOUT 0 /* the TV's 16:9 design, as on every TV */
 #define SB_STATIC_CURL 1 /* libcurl linked in (tools/apple/build-deps.sh) */
@@ -23,6 +27,10 @@
 #define SB_IMG_BUDGET_MB 96
 #define SB_UP_BUDGET_KB 4096
 #define SB_UP_PER_FRAME 32
+#define SB_VTX_CLIENT_ARRAYS                                                                                          \
+  1 /* vertices from memory, no buffer object, as on the Mac: a batch written into the frame's buffer while earlier  \
+       batches still read it cost Apple's OpenGL a copy (the Mac: 5-9 ms a frame in the draw calls, under 1 ms this   \
+       way). As Android, webOS and Tizen. SB_VBO=1 goes back to the buffer */
 #define SB_MANUAL_UPDATE 1 /* a sideloaded app cannot replace itself: the settings say a new version is out */
 #define SB_UPDATE_BY_SIDELOAD 1 /* ... and to install it the way this one was (no app can install a package on tvOS, and
                                    AltStore and SideStore have no Apple TV app or install link) */
@@ -34,4 +42,5 @@
 #define SB_NOWPLAYING 1 /* Now Playing and the system media commands (platform/apple/nowplaying.h) */
 #define SB_GAMEPAD 1 /* a game controller's shoulder buttons seek (core/gamepad.c through SDL) ... */
 #define SB_GAMEPAD_SYSTEM_KEYS 1 /* ... its D-pad, A, B and Start already arrive as the remote's keys */
+#define SB_SYSTEM_REDUCE_MOTION 1 /* plat_reduce_motion: the system's own "reduce motion" is the default of Appearance > Reduce motion */
 #endif

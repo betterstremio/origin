@@ -34,6 +34,7 @@ static struct {
   int svc, polling, loadingProfiles,
       adding; /* svc: 0 Stremio, 1 Nuvio; adding: the other account waits, Back returns to it */
   int editing; /* OK on a field: typing goes in */
+  int asking; /* the password is being typed in the system's own secure dialog (plat_secret_ask) */
   char email[128], pass[128], err[256];
   char code[32], link[400], stat[256]; /* (a reason in the language: Russian's no-keys one is 222 bytes) */
   int qrOk, started;
@@ -364,6 +365,7 @@ static int field_start(void) {
   return 1;
 }
 #endif
+static int ask_password(void);
 static int edit(int cmd) {
 #if SB_MAC_UI
   if (!field_start())
@@ -375,8 +377,11 @@ static int edit(int cmd) {
   return 0;
 #endif
 }
+int login_back_leaves(void) {
+  return !L.done && !L.editing && !L.osk.open && !(L.adding && !L.loadingProfiles);
+}
 static int key(int k) {
-  if (L.done)
+  if (L.done || L.asking)
     return 1;
   if (form_touch() && L.editing && k == K_BACK) {
     L.editing = 0;
@@ -454,11 +459,14 @@ static int key(int k) {
     }
     return 1;
   }
-#if !SB_MAC_UI
+#if !SB_MAC_UI && !SB_WINDOWED
   if (k == K_BACK) {
+#if !SB_NO_SELF_QUIT
     app_quit();
+#endif
     return 1;
-  } /* nowhere to go back to: Back closes the app (on a Mac only Command+Q does) */
+  } /* nowhere to go back to: Back closes the app (on a Mac or a PC only Command+Q, Alt+F4 or the window's close button
+       do; iOS and tvOS: nothing, the remote's Menu goes to the system first, remote_tvos.m) */
 #endif
 #if SB_PRECISE_POINTER_NAV
   if (L.zone == 4) {
@@ -501,11 +509,12 @@ static int key(int k) {
   else if (k == K_UP)
     L.zone = L.zone > 0 ? L.zone - 1 : 0;
   else if (k == K_OK) {
+    if (L.zone == 1 && ask_password())
+      return 1; /* (iOS, tvOS: the system's secure field; elsewhere the drawn, masked keyboard or a computer's own) */
     if (L.zone < 2) {
       L.editing = 1;
-      if (nkb_on() && L.zone == 0)
-        nkb_open(); /* the system's keyboard for the email (an iPhone can type on it); the password keeps the drawn,
-                       masked one until SDL's field can be made secure */
+      if (nkb_on() && L.zone == 0) /* the system's keyboard for the email (an iPhone can type on it) */
+        nkb_open(L.email, KB_EMAIL);
       else if (plat_text_input())
         SDL_StartTextInput();
       else
@@ -529,7 +538,29 @@ static void text(const char *s) {
   } /* a keyboard's Backspace (or the selection) */
   tedit_insert(&L.te, f, 126, s);
 }
+/* the password in the system's secure dialog (iOS, tvOS: its dots, its AutoFill, an iPhone typing for an Apple TV) */
+static int ask_password(void) {
+  if (!plat_secret_ask(T("Password"), L.pass, T("Done"), T("Cancel")))
+    return 0;
+  L.zone = 1;
+  L.editing = 0;
+  L.asking = 1;
+  return 1;
+}
 static void tick(float dt) {
+  if (L.asking) {
+    char b[sizeof L.pass];
+    int r = plat_secret_poll(b, sizeof b);
+    if (r != 2) {
+      L.asking = 0;
+      if (r == 1) {
+        snprintf(L.pass, sizeof L.pass, "%s", b);
+        if (!form_touch())
+          L.zone = 2; /* Done: on to Sign in, as the drawn keyboard's Done goes */
+      }
+      memset(b, 0, sizeof b);
+    }
+  }
   if (L.editing && !L.osk.open && nkb_on() && !SDL_IsTextInputActive())
     L.editing = 0; /* the TV's keyboard went: the field is for OK again */
   timer_tick(&L.in, dt);
@@ -639,12 +670,17 @@ void login_backdrop_draw(void) {
 /* ---- a phone (core/form.h): one column, typed on the system's keyboard. "Sign in with your browser" opens the
    service's own page for the code on this phone; once it is approved there the app goes on by itself (the same
    polling as the TV's code). Or the email and password, as on the TV ---- */
+static float phFieldX, phFieldY[2], phFieldW, phLift; /* (the fields where last drawn; how much typing lifts them) */
 static void ph_field(int z, int b) {
   (void)b;
   if (L.done || L.loadingProfiles)
     return;
+  if (z == 1 && ask_password())
+    return;
+  nkb_field_rect(phFieldX, phFieldY[z] - (L.editing ? 0 : phLift), phFieldW, 50); /* (where it is once typing) */
   L.zone = z;
   L.editing = 1;
+  plat_keyboard_field(z ? NULL : L.email, z ? KB_SECRET : KB_EMAIL); /* (a tap on the other field moves the keyboard) */
   SDL_StartTextInput();
 }
 static void ph_signin(int a, int b) {
@@ -676,6 +712,9 @@ static void ph_svc_track(float frac) {
 }
 static void ph_input(float x, float y, float w, int z, const char *ph, const char *val, int secret) {
   int on = L.editing && L.zone == z;
+  phFieldX = x;
+  phFieldY[z] = y;
+  phFieldW = w;
   gfx_rrect(x, y, w, 50, 12, on ? WHITE_A(36) : WHITE_A(20));
   if (on)
     gfx_ring(x, y, w, 50, 12, 1.5f, col_alpha(ACC | 0xff000000u, 0.9f));
@@ -707,9 +746,11 @@ static void draw_phone(void) {
   float W = SB_W - 2 * PH_M;
   if (W > 440)
     W = 440;
-  float x = (SB_W - W) / 2, y = SB_H * 0.08f;
+  /* the title: lifted for the keyboard while typing, never under the status bar, the notch or the Dynamic Island */
+  float x = (SB_W - W) / 2, top = phone_top_inset() + 12, y = fmaxf(SB_H * 0.08f, top);
+  phLift = y - fmaxf(SB_H * 0.08f - 40, top);
   if (L.editing)
-    y -= 40; /* (room for the keyboard) */
+    y -= phLift;
   text_draw("Origin", SB_W / 2, y, 34, 800, PH_TXT, -0.8f, 0, ALIGN_CENTER);
   y += 56;
   if (L.done || L.loadingProfiles) {
@@ -923,6 +964,7 @@ static void draw(void) {
         snprintf(shown, sizeof shown, "%s", v);
       float nx = foc ? nudge_x(&L.nudge) : 0, ny = foc ? nudge_y(&L.nudge) : 0;
       hit_add(fx, y, fW, lin, zone_focus, NULL, f, 0);
+      hit_text_last();
       lpill(fx + nx, y + ny, fW, lin, 14, foc, 4 + f);
       if (foc && L.editing && !rtl) { /* what is selected, under the words */
         const char *line = edit_line();

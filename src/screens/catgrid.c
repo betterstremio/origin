@@ -15,6 +15,7 @@
 #include <math.h>
 #include "core/hit.h"
 #include "core/net.h"
+#include "core/tmcol.h"
 
 #define COLS 6
 static struct {
@@ -76,7 +77,7 @@ static void on_page(ItemList *l, int more, void *ud) {
   }
   (void)more;
   G.skipAt += l->total;
-  if (!l->total || !add || G.items.n >= MAXITEMS)
+  if (G.p.tmdbCol || !l->total || !add || G.items.n >= MAXITEMS)
     G.more = 0; /* the end: nothing new. hasMore is not believed: Cinemeta says false on any page it filtered to 49,
                    then has hundreds more */
   if (getenv("SB_SLOWLOG"))
@@ -88,6 +89,22 @@ static void on_page(ItemList *l, int more, void *ud) {
     timer_start(&G.fade, 0.3f);
   }
   itemlist_free(l);
+}
+/* a collection's films come whole, in release order: one page and no more */
+static void on_films(ItemList *l, void *ud) {
+  if ((unsigned)(uintptr_t)ud != G.gen) {
+    itemlist_free(l);
+    return;
+  }
+  if (!l || !l->n) {
+    itemlist_free(l);
+    G.paging = 0;
+    G.more = 0;
+    G.loading = 0;
+    G.empty = G.items.n == 0;
+    return;
+  }
+  on_page(l, 0, ud);
 }
 static void page_ask(void) {
   G.paging = 1;
@@ -106,6 +123,11 @@ static void load(void) {
   G.loadT0 = app_now();
   G.ring.shown = 0;
   tween_set(&G.gridY, 0);
+  if (G.p.tmdbCol) {
+    G.paging = 1;
+    tmcol_open(G.p.tmdbCol, i18n_lang(), on_films, (void *)(uintptr_t)G.gen);
+    return;
+  }
   page_ask();
 }
 static void enter(const void *pp) {
@@ -114,7 +136,7 @@ static void enter(const void *pp) {
     load();
     return;
   }
-  if (!G.items.n && !G.loading && G.p.def.path[0])
+  if (!G.items.n && !G.loading && (G.p.def.path[0] || G.p.tmdbCol))
     load(); /* back from a title's page: everything stays, the focus too */
 }
 static const Item *focused(void) {

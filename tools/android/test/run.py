@@ -230,18 +230,29 @@ def t_mkv():
 @test('play-hls')
 def t_hls(): return play_test('play-hls', 'http://%s:%d/media/hls/master.m3u8' % (HOST, PORT))
 
+@test('play-dash')
+def t_dash(): return play_test('play-dash', 'http://%s:%d/media/dash/master.mpd' % (HOST, PORT), need_tracks='1 audio')
+
 @test('audio-fallback')
-def t_audio():   # a sound the device can't decode: the picture plays on without it (the emulator has no E-AC-3 decoder)
-    caps = log(); launch_caps = [l for l in caps.splitlines() if 'device caps' in l]
+def t_audio():   # a sound the device has no decoder for (the emulator: E-AC-3): the app's FFmpeg decoder plays it (#373)
     ok, d = play_test('audio-fallback', 'http://%s:%d/media/clip-eac3.mkv' % (HOST, PORT))
     L = log()
-    if 'eac3=1' in L: return None, 'this device decodes E-AC-3: nothing to fall back from'
     if not ok: return False, d
-    # either ExoPlayer leaves the track out (no decoder listed) or its decoder fails and the bridge turns the sound off:
-    # both end in the app's own "can't play this sound" notice with the picture on
-    how = 'decoder failed, sound switched off' if "the sound can't be played here" in L else 'track left out'
-    if "can’t play this video’s sound" not in L and "can't play this video's sound" not in L: return False, 'played, but the app was never told the sound is missing: ' + d
-    return True, 'E-AC-3 only, no decoder (%s): the picture plays on and the app says so; %s' % (how, d)
+    if "the sound can't be played here" in L or "can't play this video's sound" in L or "can’t play this video’s sound" in L:
+        return False, 'the sound was switched off: ' + d
+    lines = L.splitlines()
+    ff = [i for i, l in enumerate(lines) if '[exo] audio decoder ffmpegLavc' in l]
+    if not ff:
+        if '[exo] audio out passthrough' in L: return None, 'this device takes E-AC-3 as it is (passthrough): nothing to decode'
+        dec = [l.split('[exo] ')[-1] for l in lines if '[exo] audio decoder' in l]
+        if dec: return None, 'this device decodes E-AC-3 itself (%s): nothing for FFmpeg to do' % dec[-1]
+        return False, 'E-AC-3 did not reach a decoder: ' + d
+    after = []
+    for l in lines[ff[-1] + 1:]:
+        if '[exo] audio decoder' in l: break
+        after.append(l)
+    if not any('[exo] audio out pcm' in l for l in after): return False, 'FFmpeg started, but no PCM sound output followed: ' + d
+    return True, 'E-AC-3 decoded by the app (%s) to PCM; %s' % (lines[ff[-1]].split('[exo] ')[-1], d)
 
 @test('seek-pause')
 def t_seek():

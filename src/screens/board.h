@@ -14,10 +14,12 @@ void tabs_warm_tick(void);
                                                                                  hero is set, the backdrop is up */
 void board_invalidate_all(void); /* another account: Discover too */
 void board_invalidate(void); /* the library changed: Home and Library rebuild when shown */
+void board_hero_changed(void); /* Settings > Hero source, or the addons, changed: Home's hero is asked for again */
 void board_cw_stale(void); /* Up next changed: Continue Watching is built again where it shows */
 void board_kinds_stale(void); /* Home's catalogues changed: Shows and Movies rebuild */
 void board_rebuild(void); /* the board on screen reloads its rows in place, focus kept */
 int board_is_live(void); /* the page is the Live TV tab's (board type 5) */
+void board_live_changed(void); /* the Live TV tab's rows are made again (Settings' choice of its addon) */
 int board_disc_type(void); /* 0 Discover (phones), 1 Shows, 2 Movies, 3 Catalogue, 4 Anime */
 void board_anime_off(void); /* the Anime tab went off: its rows and what its page keeps are let go */
 void board_anime_changed(void); /* typed tabs and Catalogue need the new anime preference */
@@ -49,6 +51,8 @@ typedef struct {
   int ntiles;
 } BoardRow;
 void board_ph_enter(int kind);
+void board_ph_refresh(int kind); /* pulled down: the rows are asked again */
+int board_ph_loading(int kind); /* a row asked for is still on its way */
 void board_ph_tick(int kind, int firstRow, int lastRow, float dt); /* the rows on screen: their cards loaded */
 unsigned board_ph_gen(int kind); /* changes when the rows are made again */
 int board_ph_nrows(int kind);

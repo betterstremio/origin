@@ -24,16 +24,30 @@ P="$ROOT/packaging/android"; cp -r "$P/settings.gradle" "$P/build.gradle" "$P/gr
 cp "$P/app/build.gradle" "$P/app/proguard-rules.pro" "$G/app/"; cp -r "$P/app/src" "$G/app/"
 mkdir -p "$G/app/build"; cp -r "$AB/deps/sdl-java" "$G/app/build/sdl-java"
 for ABI in $ABIS; do J="$G/app/src/main/jniLibs/$ABI"; mkdir -p "$J"; cp "$BA/out/$ABI"/{libmain.so,libSDL2.so,libcurl.so} "$J/"
+  BUILD_ROOT="$BUILD_ROOT" bash "$ROOT/tools/build-seek-preview.sh" "android-$ABI" "$J"
   [ -f "$BA/out/$ABI/libsbengine.so" ] && cp "$BA/out/$ABI/libsbengine.so" "$J/"; done
+mkdir -p "$G/app/src/main/assets/licenses"
+cp "$ROOT/third_party/licenses/"{seek-preview-SOURCE,ffmpeg-LGPL-2.1}.txt "$G/app/src/main/assets/licenses/"
 A="$G/app/src/main/assets/app"; mkdir -p "$A"; python3 "$ROOT/tools/i18n-check.py" --stage-assets "$A/assets"; cp "$APPINFO" "$A/appinfo.json"
-# the launcher icon and the TV banner, drawn from the webOS icons
+# the launcher icon (from the app's 256 px icon, as on Windows and the Mac: every size a reduction, never an enlargement)
+# and the TV banner (the logo)
 python3 - "$ROOT" "$G/app/src/main/res" <<'PY'
 import sys, os
 from PIL import Image
 root, res = sys.argv[1], sys.argv[2]
-icon = Image.open(os.path.join(root, 'packaging/webos/largeIcon.png')).convert('RGBA')
+icon = Image.open(os.path.join(root, 'assets/icon.png')).convert('RGBA')
 for d, s in (('mdpi', 48), ('hdpi', 72), ('xhdpi', 96), ('xxhdpi', 144), ('xxxhdpi', 192)):
     os.makedirs(f'{res}/mipmap-{d}', exist_ok=True); icon.resize((s, s), Image.LANCZOS).save(f'{res}/mipmap-{d}/ic_launcher.png')
+# the adaptive icon (Android 8+): the orb, 64 dp inside the 66 dp safe circle of the 108 dp layer, on the page colour
+# (app.h PAGE); from the 400 px splash orb so the 432 px layer is a reduction too
+orb = Image.open(os.path.join(root, 'assets/splashicon.png')).convert('RGBA'); orb = orb.crop(orb.getchannel('A').getbbox())
+for d, k in (('mdpi', 1), ('hdpi', 1.5), ('xhdpi', 2), ('xxhdpi', 3), ('xxxhdpi', 4)):
+    s, o = round(108 * k), round(64 * k); f = Image.new('RGBA', (s, s))
+    f.alpha_composite(orb.resize((o, o), Image.LANCZOS), ((s - o) // 2, (s - o) // 2)); f.save(f'{res}/mipmap-{d}/ic_launcher_foreground.png')
+os.makedirs(f'{res}/values', exist_ok=True); os.makedirs(f'{res}/mipmap-anydpi-v26', exist_ok=True)
+open(f'{res}/values/ic_launcher_background.xml', 'w').write('<resources><color name="ic_launcher_background">#121214</color></resources>\n')
+open(f'{res}/mipmap-anydpi-v26/ic_launcher.xml', 'w').write('<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">'
+    '<background android:drawable="@color/ic_launcher_background"/><foreground android:drawable="@mipmap/ic_launcher_foreground"/></adaptive-icon>\n')
 os.makedirs(f'{res}/drawable-xhdpi', exist_ok=True)
 b = Image.new('RGBA', (320, 180), (12, 11, 17, 255))
 logo = Image.open(os.path.join(root, 'assets/logo.png')).convert('RGBA'); k = min(260 / logo.width, 120 / logo.height); logo = logo.resize((max(1, int(logo.width * k)), max(1, int(logo.height * k))), Image.LANCZOS)
@@ -50,9 +64,9 @@ if [ ! -f "$KS" ]; then
 fi
 
 # ---- Gradle ----
-GV=8.9; GH="$AB/gradle-$GV"
+GV=9.9.4; GH="$AB/gradle-$GV"
 if [ ! -x "$GH/bin/gradle" ]; then curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 -o "$AB/gradle.zip" "https://services.gradle.org/distributions/gradle-$GV-bin.zip"
-  echo "d725d707bfabd4dfdc958c624003b3c80accc03f7037b5122c4b1d0ef15cecab  $AB/gradle.zip" | sha256sum -c - >/dev/null; (cd "$AB" && unzip -qo gradle.zip); fi
+  echo "b2e9488498a2495d12f499d55c9a16fc48b1961ef051d384e13276e333de9f9b  $AB/gradle.zip" | sha256sum -c - >/dev/null; (cd "$AB" && unzip -qo gradle.zip); fi
 echo "sdk.dir=$SDK" > "$G/local.properties"
 cd "$G"; rm -rf app/build/outputs/apk
 SB_ABIS="$ABIS" SB_APPINFO="$APPINFO" SB_KEYSTORE="$KS" SB_KEYSTORE_PASS="$(cat "$KP")" \
@@ -60,7 +74,7 @@ SB_ABIS="$ABIS" SB_APPINFO="$APPINFO" SB_KEYSTORE="$KS" SB_KEYSTORE_PASS="$(cat 
 OUTS="$G/app/build/outputs/apk/release"; mkdir -p "$BA/apk"
 one() {   # the Gradle output, the suffix in its release name
   [ -f "$OUTS/$1" ] || { echo "APK FAILED: no $1"; exit 1; }
-  "$SDK/build-tools/35.0.0/apksigner" verify "$OUTS/$1"
+  "$SDK/build-tools/37.0.0/apksigner" verify "$OUTS/$1"
   echo "signed ok"
   local n="${APPID}_${VER}_$2.apk"; cp "$OUTS/$1" "$BA/apk/$n"
   ls -l "$BA/apk/$n" | awk '{printf "%s  %.1f MB\n", $NF, $5/1048576}'; sha256sum "$BA/apk/$n" | cut -c1-64

@@ -1,0 +1,12 @@
+{
+ "Debrid, Direct, P2P": "Debrid, Прямые, P2P",
+ "Direct, Debrid, P2P": "Прямые, Debrid, P2P",
+ "Debrid, P2P, Direct": "Debrid, P2P, Прямые",
+ "Direct, P2P, Debrid": "Прямые, P2P, Debrid",
+ "P2P, Debrid, Direct": "P2P, Debrid, Прямые",
+ "P2P, Direct, Debrid": "P2P, Прямые, Debrid",
+ "Debrid, Direct, never P2P": "Debrid, Прямые, никогда P2P",
+ "Direct, Debrid, never P2P": "Прямые, Debrid, никогда P2P",
+ "stream types: {order}": "типы потоков: {order}",
+ "The order Autoplay prefers Debrid, Direct and P2P streams in. Never P2P keeps P2P out of autoplay, not out of the list": "Порядок, в котором автовоспроизведение предпочитает потоки Debrid, прямые и P2P. «Никогда P2P» исключает P2P из автовоспроизведения, но не из списка"
+}
