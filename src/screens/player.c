@@ -1688,6 +1688,19 @@ static int native_defaults(void) {
          !strcmp(store_get("subsFont", "onest"), "onest") && !strcmp(store_get("subsEdge", "outline"), "outline") &&
          !strcasecmp(store_get("subsOutlineColor", "#000000"), "#000000");
 }
+#if !SB_TEXT_SELECTION_ACK
+/* webOS names no language or codec in its list, so a track is matched by its number alone, and it cannot confirm the
+   selection. Only when every subtitle track before it in the file is plain text too does that number not depend on
+   whether the TV counts the bitmap or SubStation tracks it does not list: else the app's reader draws it */
+static int native_order_plain(int n) {
+  MkvTrack t[EMB_MAX];
+  int count = mkv_tracks(mkv, t, EMB_MAX);
+  for (int i = 0; i < count; i++)
+    if (t[i].n < n && (!t[i].text || strstr(t[i].codec, "ASS") || strstr(t[i].codec, "SSA")))
+      return 0;
+  return count > 0;
+}
+#endif
 #endif
 /* the reader's progress for the chosen embedded track, a few times a second: ready (the TV lets go if it was drawing
    meanwhile), still reading (a plain text track goes to the TV after 6 s, when the TV lists it; also after a seek or a
@@ -1727,7 +1740,7 @@ static void sub_check(void) {
     }
 #else
     /* webOS lists the track but cannot confirm selection. Hand back when the app has the lines. */
-    if (prefer && !st && !SL.tv) {
+    if (prefer && !st && !SL.tv && native_order_plain(n)) {
       video_select_text(n);
       SL.tv = 1;
       SL.nativeAt = now_();
