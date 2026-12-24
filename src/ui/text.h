@@ -21,7 +21,10 @@ enum {
 }; /* START/END follow the UI direction */
 
 /* Font choice for the subtitle renderer, carried through the text caches as a distinct weight. */
-enum { TEXT_ATKINSON_SEMIBOLD = 1600 };
+enum { TEXT_ATKINSON_SEMIBOLD = 1600, TEXT_USERFONT_BASE = 2000 }; /* BASE + n: the nth font chosen from the device's */
+/* The weight code of a font file the viewer chose (a face of a TTF, OTF or TTC at path): it is mapped, not copied, and
+   what Onest has no glyph for is still Onest's. 0 when the file cannot be used: the caller draws in Onest (600). */
+int text_user_font(const char *path, int index);
 
 typedef struct {
   GLuint tex; /* alpha texture of the whole line (0 while it is being made) */

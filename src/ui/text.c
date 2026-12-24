@@ -36,7 +36,8 @@
    One FT_Face per (family, weight): the variable fonts are set to that weight once, and glyph
    rendering never changes the coordinates again (changing them per glyph is what makes variable
    fonts slow). Sizes are set per line with FT_Set_Pixel_Sizes. */
-enum { FAM_LATIN = 0, FAM_ARABIC = 1, FAM_ATKINSON = 2, FAM_FB = 3 }; /* fam >= FAM_FB: the fallback file fam - FAM_FB */
+/* FAM_USER: the subtitle font the viewer chose from the device's. fam >= FAM_FB: the fallback file fam - FAM_FB */
+enum { FAM_LATIN = 0, FAM_ARABIC = 1, FAM_ATKINSON = 2, FAM_USER = 3, FAM_FB = 4 };
 enum { FID_NONE = -1, FID_TAG = -2 }; /* a run's font: no font has it (dropped); a flag drawn as a tag */
 /* bitmap: 1 = colour PNG glyphs only (drawn as a mask), -1 = FreeType could not open it; ftpx: the FT size of a
  * fallback face */
@@ -119,15 +120,114 @@ void text_stats(double *lineMs, double *widthMs, int *raster, int *shape, int *l
   statRaster = statShape = statLookups = 0;
 }
 
+/* ---- the viewer's own subtitle font: a file the device has installed, mapped when it is chosen -------------------
+   Never copied: the file is mapped read-only and the pages that are not drawn from cost nothing. A choice takes a slot
+   and a code that is never given again, carried through the text caches as the weight (TEXT_USERFONT_BASE + code), as
+   Atkinson's is; choosing the same font again takes the same slot. When the slots are full the oldest choice makes
+   room: its code is no longer found (a line asked with it is Onest's), and its mapping is left, not undone, as a thread
+   may still be shaping with it. What is left mapped that way is bounded (USER_MAP_BUDGET). */
+#define MAX_USER 12
+#define USER_FILE_MAX (64u << 20)
+#define USER_MAP_BUDGET (512u << 20) /* the address space all the fonts chosen in one session may take */
+typedef struct {
+  char path[400];
+  int index, code;
+  const unsigned char *data;
+  size_t len;
+} UserFont;
+static UserFont userFont[MAX_USER]; /* a ring: the newest MAX_USER choices */
+static int nUser, nextCode; /* nextCode only grows */
+static size_t userMapped; /* every mapping made, kept or left */
+static pthread_mutex_t usermu = PTHREAD_MUTEX_INITIALIZER;
+static int face_has_table(hb_face_t *f, hb_tag_t t);
+int text_user_font(const char *path, int index) {
+  if (!path || !path[0] || strlen(path) >= sizeof userFont[0].path || index < 0)
+    return 0;
+  int slot = 0;
+  pthread_mutex_lock(&usermu);
+  for (int i = 0; i < nUser; i++)
+    if (userFont[i].index == index && !strcmp(userFont[i].path, path)) {
+      slot = TEXT_USERFONT_BASE + userFont[i].code;
+      break;
+    }
+  if (!slot) {
+    int fd = open(path, O_RDONLY), over = 0;
+    struct stat st;
+    if (fd >= 0 && !fstat(fd, &st) && st.st_size > 64 && (uint64_t)st.st_size <= USER_FILE_MAX &&
+        !(over = userMapped + (size_t)st.st_size > USER_MAP_BUDGET)) {
+      void *m = mmap(NULL, (size_t)st.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
+      if (m != MAP_FAILED) {
+        hb_blob_t *b = hb_blob_create((const char *)m, (unsigned)st.st_size, HB_MEMORY_MODE_READONLY, NULL, NULL);
+        hb_face_t *hf = (unsigned)index < hb_face_count(b) ? hb_face_create(b, (unsigned)index) : NULL;
+        int outl = hf && (face_has_table(hf, HB_TAG('g', 'l', 'y', 'f')) ||
+                          face_has_table(hf, HB_TAG('C', 'F', 'F', ' ')) ||
+                          face_has_table(hf, HB_TAG('C', 'F', 'F', '2')));
+        if (outl && hb_face_get_glyph_count(hf) > 1) {
+          UserFont *u = &userFont[nUser < MAX_USER ? nUser++ : nextCode % MAX_USER]; /* (full: the oldest) */
+          snprintf(u->path, sizeof u->path, "%s", path);
+          u->index = index;
+          u->code = nextCode++;
+          u->data = m;
+          u->len = (size_t)st.st_size;
+          userMapped += u->len;
+          slot = TEXT_USERFONT_BASE + u->code;
+        } else
+          munmap(m, (size_t)st.st_size);
+        if (hf)
+          hb_face_destroy(hf);
+        hb_blob_destroy(b);
+      }
+    }
+    if (fd >= 0)
+      close(fd);
+    const char *base = strrchr(path, '/'); /* (the file's name: a folder can hold the user's name) */
+    fprintf(stderr, "[text] subtitle font %s (face %d)%s\n", base ? base + 1 : path, index,
+            slot   ? ""
+            : over ? ": not mapped, the fonts chosen this session take too much room"
+                   : ": unusable");
+  }
+  pthread_mutex_unlock(&usermu);
+  return slot;
+}
+static int user_slot(int weight) { /* the code a weight carries, or -1 */
+  return weight >= TEXT_USERFONT_BASE ? weight - TEXT_USERFONT_BASE : -1;
+}
+static int user_map(int weight, const unsigned char **data, long *len, int *index) { /* a code's file, or 0 */
+  int code = user_slot(weight), ok = 0;
+  pthread_mutex_lock(&usermu);
+  for (int i = 0; code >= 0 && i < nUser; i++)
+    if (userFont[i].code == code) {
+      *data = userFont[i].data;
+      *len = (long)userFont[i].len;
+      *index = userFont[i].index;
+      ok = 1;
+      break;
+    }
+  pthread_mutex_unlock(&usermu);
+  return ok;
+}
 static Font *font_get(int fam, int weight) {
   int i;
   for (i = 0; i < nfonts; i++)
     if (fonts[i].fam == fam && fonts[i].weight == weight)
       return &fonts[i];
-  if (nfonts >= MAX_FONTS || !fontData[fam])
+  const unsigned char *data = fontData[fam];
+  long dlen = fontLen[fam];
+  int index = 0, wght = weight, reuse = -1;
+  if (fam == FAM_USER) { /* the weight is the slot's code; the face itself is set to semibold like the bundled ones */
+    if (!user_map(weight, &data, &dlen, &index))
+      return NULL;
+    wght = 600;
+    if (nfonts >= MAX_FONTS) /* full: a subtitle font this thread used before makes room */
+      for (i = 0; i < nfonts; i++)
+        if (fonts[i].fam == FAM_USER)
+          reuse = i;
+  }
+  if ((nfonts >= MAX_FONTS && reuse < 0) || !data)
     return NULL;
-  Font *f = &fonts[nfonts];
-  if (FT_New_Memory_Face(ft, fontData[fam], fontLen[fam], 0, &f->face))
+  Font nf, *f = &nf;
+  memset(f, 0, sizeof *f);
+  if (FT_New_Memory_Face(ft, data, dlen, index, &f->face))
     return NULL;
   /* the weight axis of the variable font */
   FT_MM_Var *mm = NULL;
@@ -137,7 +237,7 @@ static Font *font_get(int fam, int weight) {
     for (a = 0; a < mm->num_axis && a < 8; a++) {
       coords[a] = mm->axis[a].def;
       if (mm->axis[a].tag == FT_MAKE_TAG('w', 'g', 'h', 't')) {
-        FT_Fixed w = (FT_Fixed)weight << 16;
+        FT_Fixed w = (FT_Fixed)wght << 16;
         if (w < mm->axis[a].minimum)
           w = mm->axis[a].minimum;
         if (w > mm->axis[a].maximum)
@@ -150,13 +250,16 @@ static Font *font_get(int fam, int weight) {
   }
   f->fam = fam;
   f->weight = weight;
-  f->px = 0;
-  f->ftpx = 0;
-  f->bitmap = 0;
   f->hb = hb_ft_font_create_referenced(f->face);
   hb_ft_font_set_load_flags(f->hb, FT_LOAD_DEFAULT | FT_LOAD_NO_HINTING);
-  nfonts++;
-  return f;
+  if (reuse >= 0) {
+    hb_font_destroy(fonts[reuse].hb);
+    FT_Done_Face(fonts[reuse].face);
+    fonts[reuse] = nf;
+    return &fonts[reuse];
+  }
+  fonts[nfonts] = nf;
+  return &fonts[nfonts++];
 }
 static void font_size(Font *f, int px) { /* px in surface pixels */
   if (f->px == px)
@@ -933,10 +1036,13 @@ static float shape_line(Shaped *out, const uint32_t *cps, int n, int px, int wei
     for (int i = 0; i < n; i++)
       levels[i] = 0;
   }
-  Font *atkinson = NULL;
+  Font *atkinson = NULL, *own = NULL; /* the subtitle font: Atkinson's, or one the viewer chose from the device's */
   if (weight == TEXT_ATKINSON_SEMIBOLD) {
     weight = 600;
     atkinson = font_get(FAM_ATKINSON, weight);
+  } else if (user_slot(weight) >= 0) {
+    own = font_get(FAM_USER, weight); /* NULL when it cannot be made: the line is Onest's */
+    weight = 600;
   }
   /* runs: same level, same font, and (for fallback fonts) one script; a Latin line is one cluster per letter, all Inter
    */
@@ -971,12 +1077,13 @@ static float shape_line(Shaped *out, const uint32_t *cps, int n, int px, int wei
       i = j;
       continue;
     }
-    if (atkinson && fid == FAM_LATIN) {
+    if ((atkinson || own) && fid == FAM_LATIN) { /* what the alternative has all of; Onest keeps the rest */
+      Font *alt = own ? own : atkinson;
       int covered = 1;
       for (int k = i; k < j && covered; k++)
-        covered = is_ign(cps[k]) || font_has(atkinson, cps[k]);
+        covered = is_ign(cps[k]) || font_has(alt, cps[k]);
       if (covered)
-        fid = FAM_ATKINSON;
+        fid = own ? FAM_USER : FAM_ATKINSON;
     }
     if (fid >= FAM_FB) {
       sc = hb_unicode_script(uf, c);
@@ -1024,7 +1131,7 @@ static float shape_line(Shaped *out, const uint32_t *cps, int n, int px, int wei
       pen += shape_tag(out, cps, r->a, r->b, px, tracking, pen);
       continue;
     }
-    Font *f = r->fid >= FAM_FB ? fb_font(r->fid - FAM_FB) : font_get(r->fid, weight);
+    Font *f = r->fid >= FAM_FB ? fb_font(r->fid - FAM_FB) : r->fid == FAM_USER ? own : font_get(r->fid, weight);
     if (!f)
       f = font_get(FAM_LATIN, weight);
     if (!f)
@@ -1279,7 +1386,8 @@ static unsigned char *raster_bitmap(Shaped *s, int px, int *ow, int *oh,
     if (!fc)
       continue;
     if (FT_Load_Glyph(fc, g->gid,
-                      FT_LOAD_DEFAULT | FT_LOAD_NO_HINTING | (g->font->fam >= FAM_FB ? FT_LOAD_NO_BITMAP : 0) |
+                      FT_LOAD_DEFAULT | FT_LOAD_NO_HINTING |
+                          (g->font->fam >= FAM_FB || g->font->fam == FAM_USER ? FT_LOAD_NO_BITMAP : 0) |
                           (g->bold ? 0 : FT_LOAD_RENDER)))
       continue;
     if (g->bold) {
