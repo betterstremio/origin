@@ -42,6 +42,11 @@ static void arm_hide(void) {}
 static void resume_drop(void) {
   P.seekLast = -1;
 }
+static int refused; /* a guest in a host-only party: the seek is not to be done */
+static int partyapp_user_seek(double t) {
+  (void)t;
+  return !refused;
+}
 static const char *store_get(const char *key, const char *fallback) {
   if (!strcmp(key, "instantSeek")) {
     preference_reads++;
@@ -95,6 +100,17 @@ static void delayed(void) {
   cancel_seek();
   commit_seek();
   assert(immediate_calls == 0 && delayed_calls == 0);
+}
+static void refusal(void) {
+  for (int i = 0; i < 2; i++) {
+    reset();
+    refused = 1;
+    instant = i ? "true" : "false";
+    seek_by(1);
+    commit_seek();
+    refused = 0;
+    assert(immediate_calls == 0 && delayed_calls == 0 && P.seekT < 0 && P.seekLast < 0 && !P.skOn);
+  }
 }
 static void immediate(void) {
   reset();
@@ -213,6 +229,7 @@ static void scrub_and_key_modes(void) {
 }
 int main(void) {
   delayed();
+  refusal();
   immediate();
   bounds_and_steps();
   rapid_steps();

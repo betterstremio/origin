@@ -14,6 +14,7 @@ void tabs_warm_tick(void);
                                                                                  hero is set, the backdrop is up */
 void board_invalidate_all(void); /* another account: Discover too */
 void board_invalidate(void); /* the library changed: Home and Library rebuild when shown */
+void board_hero_changed(void); /* Settings > Hero source, or the addons, changed: Home's hero is asked for again */
 void board_cw_stale(void); /* Up next changed: Continue Watching is built again where it shows */
 void board_kinds_stale(void); /* Home's catalogues changed: Shows and Movies rebuild */
 void board_rebuild(void); /* the board on screen reloads its rows in place, focus kept */
@@ -50,6 +51,8 @@ typedef struct {
   int ntiles;
 } BoardRow;
 void board_ph_enter(int kind);
+void board_ph_refresh(int kind); /* pulled down: the rows are asked again */
+int board_ph_loading(int kind); /* a row asked for is still on its way */
 void board_ph_tick(int kind, int firstRow, int lastRow, float dt); /* the rows on screen: their cards loaded */
 unsigned board_ph_gen(int kind); /* changes when the rows are made again */
 int board_ph_nrows(int kind);
@@ -58,6 +61,10 @@ int board_ph_feat(int kind, const Item **out,
                   int max); /* the hero's picks (Home: the billboard's; Discover: the spotlight's) */
 int board_ph_empty(int kind); /* the Catalogue or Live TV has no rows to show (after a short wait) */
 int board_ph_waiting(int kind); /* Live TV has no row to show yet, but its catalogues are still answering */
+/* Home, Shows or Movies with the network missing: why (NET_WHY_*), else 0; *retrying: Try again was just pressed */
+int board_ph_offline(int kind, int *retrying);
+void board_ph_retry(int kind);
+const char *board_offline_reason(int why); /* the "No connection" card's line, in the device's words */
 void board_ph_seen(int kind, int row, int col); /* the furthest card of a row drawn so far */
 void board_ph_near_end(int kind, int row, int col);
 void board_ph_open(int kind, int row, int col);

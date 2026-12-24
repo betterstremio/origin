@@ -1,0 +1,16 @@
+{
+  "We think you'll love this": "Bunu seveceğini düşünüyoruz",
+  "Loading profiles…": "Profiller yükleniyor…",
+  "Recommendations": "Öneriler",
+  "Region": "Bölge",
+  "Cinematic": "Sinematik",
+  "Classic": "Klasik",
+  "Preserve addon order": "Eklenti sırasını koru",
+  "Keep each addon's order when browsing sources manually": "Kaynakları kendin seçerken her eklentinin sırasını korur",
+  "Use a matching subtitle in the file before any add-on": "Herhangi bir eklentiden önce dosyadaki uygun bir altyazıyı kullan",
+  "Getting the key from your Nuvio account…": "Anahtar Nuvio hesabından alınıyor…",
+  "Checking the key with TMDB…": "Anahtar TMDB ile denetleniyor…",
+  "Using the key from your Nuvio account. OK to use your own instead (Settings › Keys can remove it)": "Nuvio hesabının anahtarını kullanıyorsun. Kendi anahtarını kullanmak için OK (Ayarlar › Anahtarlar’dan kaldırılabilir)",
+  "Two keys bring more. OK adds one; you can always add them later in Settings › Keys.": "İki anahtar daha fazlasını getirir. OK birini ekler; daha sonra Ayarlar › Anahtarlar’dan her zaman ekleyebilirsin.",
+  "Ratings and comments come built in. A TMDB key brings more: OK to paste it. You can always add it later in Settings › Keys.": "Puanlar ve yorumlar yerleşik gelir. Bir TMDB anahtarı daha fazlasını getirir: yapıştırmak için OK. Daha sonra Ayarlar › Anahtarlar bölümünden her zaman ekleyebilirsin."
+}

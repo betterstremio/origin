@@ -47,6 +47,7 @@ int main(int argc, char **argv) {
   /* the first one added makes the account's own first, and stays on it, its data untouched */
   put_lib("tt1", "A's film");
   store_set_node("streams", cJSON_Parse("{\"tt1_x\":{\"addon\":\"a\"}}"));
+  store_set_node("trackMem", cJSON_Parse("{\"tt1\":{\"a\":{\"lang\":\"en\"}}}"));
   int kid = sp_add("Kids", "Alice");
   CHECK(kid == 2 && sp_count() == 2 && sp_current() == SP_MAIN, "Kids is 2, the account's own is the one in use");
   NvProfile p;
@@ -63,19 +64,25 @@ int main(int argc, char **argv) {
   CHECK(sp_current() == kid && sp_local_only() && !strcmp(sp_name(), "Kids"), "Kids in use, and local only");
   CHECK(!store_node("lib") && !store_node("streams"), "a new profile starts empty");
   CHECK(cJSON_IsArray(store_node("spProfiles")) && store_node("user"), "the list and the account stay");
+  CHECK(!store_node("trackMem"), "Kids does not inherit the tracks the account's own remembered");
   put_lib("tt2", "Cartoon");
   store_set("recsLang1", "hi");
+  store_set_node("trackMem", cJSON_Parse("{\"tt2\":{\"a\":{\"lang\":\"hi\"}}}"));
   for (int i = 0; i < 20; i++) {
     sp_select(SP_MAIN);
     char *now = cJSON_PrintUnformatted(store_node("lib")), *ns = cJSON_PrintUnformatted(store_node("streams"));
     CHECK(now && !strcmp(now, before) && ns && !strcmp(ns, beforeStreams), "the account's own is back byte for byte");
     CHECK(!strcmp(store_get("recsLang1", ""), ""), "and Kids' language did not follow");
+    CHECK(!cJSON_GetObjectItem(store_node("trackMem"), "tt2") && cJSON_GetObjectItem(store_node("trackMem"), "tt1"),
+          "and Kids' remembered tracks did not follow, the account's own did");
     free(now);
     free(ns);
     sp_select(kid);
     CHECK(cJSON_GetObjectItem(store_node("lib"), "tt2") != NULL && !cJSON_GetObjectItem(store_node("lib"), "tt1"),
           "Kids has its own title only");
     CHECK(!strcmp(store_get("recsLang1", ""), "hi"), "and its language");
+    CHECK(cJSON_GetObjectItem(store_node("trackMem"), "tt2") && !cJSON_GetObjectItem(store_node("trackMem"), "tt1"),
+          "and its own remembered tracks only");
   }
   free(before);
   free(beforeStreams);
