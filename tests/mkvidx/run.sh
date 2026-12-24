@@ -10,6 +10,10 @@ mkdir -p "$OUT"
 "${CC:-cc}" -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Wno-missing-field-initializers ${SB_ASAN:+-g -fsanitize=address,undefined} -I"$ROOT/src" $(sdl2-config --cflags) ${EXTRA_CFLAGS:-} \
   "$ROOT/tests/mkvidx/mkvidx_test.c" "$ROOT/src/core/mkvsubs.c" -lz -lm -lpthread -o "$OUT/mkvidx_test"
 "$OUT/mkvidx_test"
+# #404: the reader's wait after a failed read (a timeout, a busy server) and what ends it
+"${CC:-cc}" -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Wno-missing-field-initializers ${SB_ASAN:+-g -fsanitize=address,undefined} -I"$ROOT/src" $(sdl2-config --cflags) ${EXTRA_CFLAGS:-} \
+  "$ROOT/tests/mkvidx/backoff_test.c" "$ROOT/src/core/mkvsubs.c" -lz -lm -lpthread -o "$OUT/mkv_backoff_test"
+"$OUT/mkv_backoff_test"
 # the strict ranged read (net.c) against a local server that misbehaves on purpose; needs libcurl and python3. Without python3
 # it is skipped out loud; with it, a build that fails stops the script with an error (set -e), never a silent pass
 if ! command -v python3 >/dev/null; then echo "SKIPPED strict_range_test: python3 not found"; exit 0; fi
