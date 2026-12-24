@@ -1121,19 +1121,23 @@ static void save_progress(int push) {
   lib_set_progress(P.id, &it, P.vid, at * 1000, d * 1000, push);
   P.lastSave = now_();
 }
+/* (also for a film another app played: Settings > Playback > Player) */
+static void mark_watched_of(const Item *it, const char *vid, const cJSON *videos, int eps) {
+  cJSON *l = lib_get(it->id);
+  if (!l)
+    l = lib_new_item(it);
+  if (eps && videos) {
+    const char *ids[1] = { vid };
+    lib_set_eps_watched(l, videos, ids, 1, 1);
+  } else
+    lib_set_movie_watched(l, 1);
+}
 static void mark_watched(void) {
   if (P.isTrailer || P.marked || live_channel() || getenv("SB_PLAY_NOSAVE") || clip_suspect())
     return;
   P.marked = 1;
   Item it = lib_item();
-  cJSON *l = lib_get(P.id);
-  if (!l)
-    l = lib_new_item(&it);
-  if (episodic() && P.videos) {
-    const char *ids[1] = { P.vid };
-    lib_set_eps_watched(l, P.videos, ids, 1, 1);
-  } else
-    lib_set_movie_watched(l, 1);
+  mark_watched_of(&it, P.vid, P.videos, episodic());
 }
 static char resumeMsg[80];
 /* The second this film begins at: the one rule behind both ways of getting there (pl_load_resume asks for it with the
@@ -1434,7 +1438,8 @@ static struct {
   unsigned tok;
   double at, checkAt, waitAt; /* waitAt: an embedded track ready once went back to reading then */
   int wait, tv, mkv, failed, shown, ready, pendingEnc;
-  double retryAt;
+  double retryAt, nativeAt;
+  int nativeRejected;
 } SL;
 static int embKind[EMB_MAX]; /* the listed embedded tracks: 1 plain text, 2 SubStation, 0 unknown (the TV's list) */
 /* an embedded track's name in the lists: its own title, else its language, else "Track 3" and what it is (some files
@@ -1460,7 +1465,8 @@ static void emb_label(int i, char *out, size_t cap) {
 static void sub_begin(void) {
   SL.tok++;
   SL.at = now_();
-  SL.checkAt = 0;
+  SL.checkAt = SL.nativeAt = 0;
+  SL.nativeRejected = 0;
   SL.wait = 1;
   SL.retryAt = 0;
   SL.tv = SL.mkv = SL.failed = SL.shown = SL.ready = SL.pendingEnc = 0;
@@ -1674,6 +1680,36 @@ static void choose_emb_sub(int n) {
       return;
     }
 }
+#if SB_NATIVE_TEXT_FIRST
+static int native_available(int k) {
+  if (k < 0 || embKind[k] != 1 || P.dts.conv || P.r81.on)
+    return 0;
+  VidTrack tracks[EMB_MAX];
+  int count = video_text_tracks(tracks, EMB_MAX);
+  for (int i = 0; i < count; i++)
+    if (native_text_match(&P.emb[k], &tracks[i]))
+      return 1;
+  return 0;
+}
+static int native_defaults(void) {
+  return !P.subDelay && size_idx() == SUBSIZE_DEF && pos_idx() == SUBPOS_DEF && !op_idx() && !bg_idx() && !color_idx() &&
+         !strcmp(store_get("subsFont", "onest"), "onest") && !strcmp(store_get("subsEdge", "outline"), "outline") &&
+         !strcasecmp(store_get("subsOutlineColor", "#000000"), "#000000");
+}
+#if !SB_TEXT_SELECTION_ACK
+/* webOS names no language or codec in its list, so a track is matched by its number alone, and it cannot confirm the
+   selection. Only when every subtitle track before it in the file is plain text too does that number not depend on
+   whether the TV counts the bitmap or SubStation tracks it does not list: else the app's reader draws it */
+static int native_order_plain(int n) {
+  MkvTrack t[EMB_MAX];
+  int count = mkv_tracks(mkv, t, EMB_MAX);
+  for (int i = 0; i < count; i++)
+    if (t[i].n < n && (!t[i].text || strstr(t[i].codec, "ASS") || strstr(t[i].codec, "SSA")))
+      return 0;
+  return count > 0;
+}
+#endif
+#endif
 /* the reader's progress for the chosen embedded track, a few times a second: ready (the TV lets go if it was drawing
    meanwhile), still reading (a plain text track goes to the TV after 6 s, when the TV lists it; also after a seek or a
    stall of the reader once it was ready), or given up (the TV draws it when it can, else the viewer is told) */
@@ -1685,10 +1721,53 @@ static void sub_check(void) {
   for (int i = 0; i < P.nEmb; i++)
     if (P.emb[i].idx == n)
       k = i;
+#if SB_NATIVE_TEXT_FIRST
+  /* Start plain text as soon as the backend lists it. The MKV reader stays warm so a lost
+     selection, a converted stream or a change to styling/delay can hand back immediately. */
+  if (st >= 0 && !SL.failed && !SL.nativeRejected && (SL.tv || !st || SL.wait)) {
+    int available = native_available(k);
+    int prefer = available && native_defaults();
+    int release = !available || (SL.nativeAt && !prefer);
+#if SB_TEXT_SELECTION_ACK
+    if (prefer && !SL.tv) {
+      video_select_text(n);
+      SL.tv = 1;
+      SL.nativeAt = now_();
+      refresh_tray(4);
+    }
+    if (prefer && SL.nativeAt) {
+      if (video_text_selected(n) || now_() - SL.nativeAt < 1.5) {
+        if (st && SL.wait) {
+          SL.ready = 1;
+          SL.wait = 0;
+          refresh_tray(4);
+        }
+        return;
+      }
+      release = 1; /* the decoder did not acknowledge the selection */
+    }
+#else
+    /* webOS lists the track but cannot confirm selection. Hand back when the app has the lines. */
+    if (prefer && !st && !SL.tv && native_order_plain(n)) {
+      video_select_text(n);
+      SL.tv = 1;
+      SL.nativeAt = now_();
+      refresh_tray(4);
+    }
+#endif
+    if (SL.tv && release) {
+      video_select_text(-1);
+      SL.tv = 0;
+      SL.nativeRejected = 1;
+      refresh_tray(4);
+    }
+  }
+#endif
   if (st > 0 && SL.wait) {
     SL.wait = 0;
     if (SL.tv && !SL.failed) {
       SL.tv = 0;
+      SL.nativeAt = 0;
       video_select_text(-1);
       if (SL.ready)
         fprintf(stderr, "[subs] embedded #%d read again: drawn from the file\n", n);
@@ -1705,22 +1784,36 @@ static void sub_check(void) {
   else if (st < 0 && !SL.failed) {
     SL.failed = 1;
     SL.wait = 0;
-    if (tv_has_text(n)) {
+    int fallback = tv_has_text(n);
+#if SB_NATIVE_TEXT_FIRST
+    if (k >= 0 && embKind[k] == 1)
+      fallback = !SL.nativeRejected && native_available(k);
+#endif
+    if (fallback) {
       if (!SL.tv)
         video_select_text(n);
       SL.tv = 1;
       fprintf(stderr, "[subs] embedded #%d: the file can't be read here (%s): the TV draws it\n", n, mkv_error(mkv));
     } else {
       fprintf(stderr, "[subs] embedded #%d: the file can't be read here (%s)\n", n, mkv_error(mkv));
+      if (SL.tv) {
+        video_select_text(-1);
+        SL.tv = 0;
+      }
       toast(T("Subtitle extraction failed"), 3000, NULL);
       snprintf(P.curSub, sizeof P.curSub, "off");
       mkv_select(mkv, -1);
     }
     refresh_tray(4);
   } else if (!st && SL.wait && !SL.tv && now_() - (SL.ready ? SL.waitAt : SL.at) > 6 && k >= 0 && embKind[k] == 1 &&
+#if SB_NATIVE_TEXT_FIRST
+             !SL.nativeRejected && native_available(k)) {
+#else
              tv_has_text(n)) { /* (#404) */
+#endif
     SL.tv = 1;
     video_select_text(n);
+    refresh_tray(4);
     fprintf(stderr, "[subs] embedded #%d still being read: the TV draws it meanwhile\n", n);
   }
 }
@@ -5243,7 +5336,7 @@ static void tray_data(void) {
             emb_label(i, x->lb, 200);
             x->i = P.emb[i].idx;
             x->on = !strcmp(P.curSub, k);
-            x->spin = x->on && SL.wait;
+            x->spin = x->on && SL.wait && !SL.tv; /* the reader can be catching up behind native text */
             snprintf(x->u, 1024, "%s", k);
           }
         if (P.nEmb && c1->n == 1) { /* only Off: the file's tracks are all in other languages */
@@ -6831,7 +6924,76 @@ static int r81_tick(VidState vs) {
   P.r81.release = 1; /* (handled as any stream's error from here, even if the TV's state has moved on) */
   return 0;
 }
+/* Settings > Playback > Player "Another app" (Android, #507): the stream, once its address is known (a P2P stream's
+   engine address, a header proxy's), goes to a video player the user picks (VLC, MX Player, Just Player, Nova, Vimu),
+   told where to begin, and the player closes. The P2P engine keeps the stream until that app hands back where it
+   stopped (or nothing): that place is saved as this player's would be. Not for trailers, a phone casting to this TV
+   or a watch party: those need this player. 0: play here (no other video player is installed) */
+static int castOpen; /* this opening came from a phone casting (player_play_at) */
+#if defined(__ANDROID__)
+static struct {
+  int on, eps;
+  Item it;
+  char vid[80];
+  cJSON *videos;
+} X;
+static int ext_handoff(void) {
+  if (strcmp(store_get("externalPlayer", "origin"), "other") || !strcmp(P.type, "other") || castOpen ||
+      partyapp_active())
+    return 0;
+  int fromLib;
+  double at = resume_sec(&fromLib);
+  char title[300];
+  if (!player_window_title(title, sizeof title))
+    title[0] = 0;
+  if (!plat_play_external(P.url, title, at)) {
+    toast(T("No other video player is installed: it plays here"), 3500, NULL);
+    return 0;
+  }
+  cJSON_Delete(X.videos);
+  memset(&X, 0, sizeof X);
+  X.on = 1;
+  X.it = lib_item();
+  X.eps = episodic();
+  snprintf(X.vid, sizeof X.vid, "%s", P.vid);
+  X.videos = P.videos ? cJSON_Duplicate(P.videos, 1) : NULL;
+  fprintf(stderr, "[player] handed to another app at %.0f s%s\n", at,
+          P.isP2p ? " (the P2P engine keeps the stream until it is back)" : "");
+  close_player(0, 0);
+  return 1;
+}
+/* the other app is done: where it stopped, if it said (MX Player, VLC, Just Player...), as the library's place */
+static void ext_tick(void) {
+  double pos, d;
+  int end;
+  if (!X.on || !plat_external_done(&pos, &d, &end))
+    return;
+  X.on = 0;
+  fprintf(stderr, "[player] back from the other app: %.0f of %.0f s%s\n", pos, d, end ? ", played to the end" : "");
+  if (!P.open)
+    p2p_player_closed(); /* (the engine's idle clock starts now; a closing player does it as it ends) */
+  int done = end || (d > 0 && pos > d * 0.95), place = d > 0 && pos > 0;
+  if (!sb_live_play(X.it.type, X.it.id, X.vid) && !getenv("SB_PLAY_NOSAVE") && (done || place)) {
+    if (place)
+      lib_set_progress(X.it.id, &X.it, X.vid, (done ? d : pos) * 1000, d * 1000, 1);
+    if (done && (!X.eps || X.videos))
+      mark_watched_of(&X.it, X.vid, X.videos, X.eps);
+    app_refresh_boards();
+    if (SCR == SCR_DETAIL)
+      detail_refresh_watched();
+  }
+  cJSON_Delete(X.videos);
+  X.videos = NULL;
+}
+#else
+static int ext_handoff(void) {
+  return 0;
+}
+static void ext_tick(void) {}
+#endif
 static void start_video(void) {
+  if (ext_handoff())
+    return;
   seek_preview_clear();
   seek_preview_begin();
   P.pvNoted = 0;
@@ -7311,8 +7473,12 @@ static void next_auto(void) {
 /* the logo the page showed (its own address, which can differ from the details' one: a translated logo, a board's):
    the player shows that very picture, already loaded, so it always flies in and is never drawn again */
 static char pageLogo[512], pageLogoId[64];
+#if SB_WINDOWED
+static int volMuted; /* Session only: prepare() resets P even on a source change or retry. */
+#endif
 static void open_title(const char *type, const char *id) {
   shuffle_clear();
+  castOpen = 0;
   if (P.open && P.rateI && strcmp(P.id, id)) {
     P.rateI = 0;
     video_set_rate(1);
@@ -7325,6 +7491,9 @@ static void open_title(const char *type, const char *id) {
     memset(&P, 0, sizeof P);
     best_pass_clear(); /* (Next source's passes are this opening's alone) */
     nsrcNone[0] = 0;
+#if SB_WINDOWED
+    volMuted = 0;
+#endif
     sx_begin_quick(1); /* the page's logo moves into the player */
     char sk[80];
     snprintf(sk, sizeof sk, "logo:%s", id);
@@ -7556,6 +7725,7 @@ void player_next_art(const char *name, const char *poster, const char *bg, const
 void player_play_at(const Stream *s, const char *type, const char *id, const char *vid, double pos) {
   autoPick = autoFromStart = 0; /* (a phone casting picked it) */
   open_title(type, id);
+  castOpen = 1;
   play_stream(s, vid, pos > 0 ? pos : 0);
 }
 /* the episode before the one that plays: the same season's one before, else the last of the season before (never the
@@ -7857,7 +8027,10 @@ static void finish_close(void) {
     mkv_close(mkv);
     mkv = NULL;
   }
-  p2p_player_closed();
+#if defined(__ANDROID__)
+  if (!X.on) /* (another app plays the stream: the engine keeps it until that app is done, ext_tick) */
+#endif
+    p2p_player_closed();
   p2pTok++;
   metaTok++;
   P.open = 0;
@@ -8423,6 +8596,7 @@ void player_tick(float dt) {
   route_picker_tick();
 #endif
   preview_announce();
+  ext_tick();
   static unsigned lastParty;
   if (P.open && P.mode == 2 && P.tray.kind == 6) {
     unsigned serial = partyapp_serial();
@@ -10987,6 +11161,7 @@ void player_wheel(float dx, float dy) {
   snprintf(b, sizeof b, "%d", v);
   store_set("playerVol", b);
   video_set_volume(v, 0);
+  volMuted = 0;
   P.volUntil = now_() + 1.2;
 #else
   (void)dx;
@@ -10997,7 +11172,7 @@ static void vol_tick(void) {
 #if SB_WINDOWED
   int hm = video_has_media();
   if (hm && !P.volHm)
-    video_set_volume(vol_pct(), 0);
+    video_set_volume(volMuted ? 0 : vol_pct(), 0);
   P.volHm = hm; /* each load starts at 100: the film's own level again */
   mo_to(&P.volA, now_() < P.volUntil ? 1 : 0, .16f, C_EASE, 0);
 #endif
@@ -11006,7 +11181,7 @@ static void vol_draw(void) {
 #if SB_WINDOWED
   if (P.volA.v <= 0.001f)
     return;
-  int v = vol_pct();
+  int v = volMuted ? 0 : vol_pct();
   float w = 360, h = 64, x = SB_W / 2 - w / 2, y = 64;
   gfx_opacity_push(P.volA.v);
   gfx_rrect(x, y, w, h, h / 2, RGBA(14, 12, 22, 219));
@@ -11361,6 +11536,57 @@ static void ph_rate_text(char *out, size_t cap) {
     snprintf(out, cap, "%.1f×", r);
   else
     snprintf(out, cap, "%.2f×", r);
+}
+#if SB_WINDOWED
+/* [ and ]: the Speed choice's rates a step slower or faster, from 0.5× to 2×, said in a toast */
+static void rate_step(int d) {
+  static const int order[6] = { 4, 5, 0, 1, 2, 3 }; /* PH_RATES from the slowest */
+  int at = 2;
+  for (int i = 0; i < 6; i++)
+    if (order[i] == P.rateI)
+      at = i;
+  at = at + d < 0 ? 0 : at + d > 5 ? 5 : at + d;
+  int was = P.rateI;
+  P.rateI = order[at];
+  if (!video_rate_supported() || !ph_rate_sync()) {
+    P.rateI = was;
+    toast(T("Could not change playback speed"), 3000, NULL);
+    return;
+  }
+  char t[16];
+  ph_rate_text(t, sizeof t);
+  toast(t, 1500, NULL);
+}
+#endif
+/* a desktop's keyboard over the film, as the character typed (so the + or [ of any layout works, and nothing typed goes
+   to the page under the film): F full screen, M mute, + (or =) and - the volume by 5, [ and ] the speed */
+void player_desk_text(const char *t) {
+#if SB_WINDOWED
+  if (!P.open || P.closing || !t[0] || t[1])
+    return;
+  int c = tolower((unsigned char)t[0]);
+  if (app_text_held && (c == 'f' || c == 'm'))
+    return; /* a held key: + - [ ] go on stepping, a toggle does not */
+  if (c == 'f')
+    plat_fullscreen_toggle();
+  else if (c == 'm') {
+    volMuted = !volMuted;
+    video_set_volume(volMuted ? 0 : vol_pct(), 0);
+    P.volUntil = now_() + 1.2;
+  } else if (c == '+' || c == '=' || c == '-') {
+    int v = vol_pct() + (c == '-' ? -5 : 5);
+    v = v < 0 ? 0 : v > 100 ? 100 : v;
+    char b[8];
+    snprintf(b, sizeof b, "%d", v);
+    store_set("playerVol", b);
+    volMuted = 0;
+    video_set_volume(v, 0);
+    P.volUntil = now_() + 1.2;
+  } else if (c == '[' || c == ']')
+    rate_step(c == ']' ? 1 : -1);
+#else
+  (void)t;
+#endif
 }
 /* a label's width, kept for each place in the row until its words or the language change */
 static float ph_lw(int slot, const char *lb) {

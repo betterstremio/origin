@@ -116,6 +116,28 @@ int main(void) {
            strstr(lo, "/seg.ts") == lo + strlen(lo) - 7,
        "a 2,000-character address");
   }
+  { /* the addon's login goes to the stream's own server only */
+    const char *s = "https://cdn.test/live/a.m3u8";
+    ok(hls_same_origin(s, "https://CDN.test/seg.ts?x=1") && hls_same_origin(s, "HTTPS://cdn.test:443/b") &&
+           hls_same_origin("http://cdn.test/a", "http://cdn.test:80") && hls_same_origin(s, "https://u:p@cdn.test/b") &&
+           hls_same_origin("https://[::1]:8443/a", "https://[::1]:8443/b"),
+       "the same server");
+    ok(!hls_same_origin(s, "https://cdn.test:8443/b") && !hls_same_origin(s, "http://cdn.test/b") &&
+           !hls_same_origin(s, "https://a.cdn.test/b") && !hls_same_origin(s, "https://cdn.test.evil.test/b") &&
+           !hls_same_origin(s, "https://cdn.test@evil.test/b") && !hls_same_origin(s, "https://evil.test/https://cdn.test/") &&
+           !hls_same_origin(s, "https://evil.test?@cdn.test/") && !hls_same_origin(s, "https://cdn.test:/b") &&
+           !hls_same_origin(s, "https://cdn.test:4294967739/b") && !hls_same_origin("ftp://cdn.test/a", "ftp://cdn.test/a") &&
+           !hls_same_origin("https:///a", "https:///a") && !hls_same_origin("", ""),
+       "another server");
+    char h[256] = "Referer: https://x/\nCookie: a=b\nauthorization : Bearer t\nProxy-Authorization: x\nCookie2: k\n"
+                  "User-Agent: Cookie: u\n COOKIE: c\nOrigin: https://x";
+    hls_strip_creds(h);
+    ok(!strcmp(h, "Referer: https://x/\nCookie2: k\nUser-Agent: Cookie: u\nOrigin: https://x"), "no login, the rest kept");
+    char last[] = "Cookie: a=b", none[] = "";
+    hls_strip_creds(last);
+    hls_strip_creds(none);
+    ok(!last[0] && !none[0], "nothing but a login");
+  }
   if (fails)
     printf("%d FAILED\n", fails);
   else

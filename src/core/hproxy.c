@@ -1302,6 +1302,8 @@ static void *serve(void *a) {
       }
     pthread_mutex_unlock(&mu);
     if (found && sub[0]) {
+      if (!hls_same_origin(e.url, sub))
+        hls_strip_creds(e.req); /* (another server than the stream's: not the addon's login for this one) */
       snprintf(e.url, sizeof e.url, "%s", sub);
       e.resp[0] = 0; /* (the addon's response headers are the stream's own) */
     }

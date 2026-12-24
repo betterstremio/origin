@@ -153,6 +153,13 @@ void plat_immersive(int on);
 void plat_haptic(int kind);
 void plat_safe_area(int *top, int *bottom, int *left, int *right);
 int plat_open_url(const char *url);
+#ifdef __ANDROID__
+/* Settings > Playback > Player "Another app": url to a video player the user picks, with its title and the second to
+   begin at. 1 when the choice opens, 0 when no other app here plays videos. plat_external_done: 1 once, when that app
+   is done, with where it stopped and the length in seconds (-1 each when it did not say), ended 1 when it played out */
+int plat_play_external(const char *url, const char *title, double startSec);
+int plat_external_done(double *posSec, double *durSec, int *ended);
+#endif
 /* where the app cannot install its own update but a sideloading app can (SB_UPDATE_HANDOFF in target.h; iOS): asks
    AltStore, then SideStore, to fetch and install the IPA at ipaUrl (https, ending .ipa). 1 when one of them was opened,
    0 when none is installed or the address is not an IPA's (the caller then opens the browser) */
@@ -200,9 +207,13 @@ int plat_menu_poll(void);
 /* the last scroll came from a trackpad or a Magic Mouse (fine steps), not a wheel's notches. While a film is open the
    glide that runs on after the fingers lift is dropped (mac_ui.m), so it does not keep changing the volume */
 int plat_wheel_fine(void);
+/* nothing of the window can be seen: covered by other windows, on another Space, the display asleep */
+int plat_window_occluded(SDL_Window *w);
 #endif
 #if SB_WINDOWED
 void plat_fullscreen_toggle(void); /* a desktop window: fullscreen (borderless, the monitor's own mode) and back */
+/* 0 on mains, 1 on battery, 2 when the system saves power (Low Power Mode, Battery saver); read every 5 s */
+int plat_power_saving(void);
 int plat_fullscreen_on(void); /* ... and whether it is now */
 void plat_live_draw(
     void (*fn)(void)); /* a frame drawn by fn while the window's border is dragged (the app's loop waits then) */

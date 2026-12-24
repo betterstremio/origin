@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #define NAME_MAX_ 120 /* the longest file name kept at the end of a local address */
 #define ABS_MAX 2000 /* an address longer than this stays as it is (its hex would not fit a request line we read) */
@@ -101,6 +102,54 @@ int hls_local(int port, unsigned id, const char *abs, char *out, size_t cap) {
                    : '_';
   out[k] = 0;
   return 1;
+}
+/* 1 http, 2 https, 0 neither (or a port that is not one); its host as written, and its port */
+static int origin_of(const char *u, const char **host, size_t *hl, int *port) {
+  int tls = !strncasecmp(u, "https://", 8);
+  if (!tls && strncasecmp(u, "http://", 7))
+    return 0;
+  const char *h = u + (tls ? 8 : 7), *end = h + strcspn(h, "/?#");
+  for (const char *p = h; p < end; p++)
+    if (*p == '@')
+      h = p + 1; /* (user:password@) */
+  const char *d = end;
+  while (d > h && d[-1] >= '0' && d[-1] <= '9')
+    d--;
+  *port = tls ? 443 : 80;
+  if (d > h && d[-1] == ':') {
+    if (d == end || end - d > 5)
+      return 0;
+    *port = atoi(d);
+    end = d - 1;
+  }
+  *host = h;
+  *hl = (size_t)(end - h);
+  return *hl ? 1 + tls : 0;
+}
+int hls_same_origin(const char *a, const char *b) {
+  const char *ha, *hb;
+  size_t la, lb;
+  int pa, pb, sa = origin_of(a, &ha, &la, &pa), sb = origin_of(b, &hb, &lb, &pb);
+  return sa && sa == sb && pa == pb && la == lb && !strncasecmp(ha, hb, la);
+}
+void hls_strip_creds(char *hdrs) {
+  static const char *const CRED[] = { "cookie", "authorization", "proxy-authorization" };
+  char *out = hdrs;
+  for (char *p = hdrs; *p;) {
+    size_t l = strcspn(p, "\n"), sp = strspn(p, " \t\r"), k = sp + strcspn(p + sp, ":\n");
+    l += p[l] == '\n';
+    while (k > sp && (p[k - 1] == ' ' || p[k - 1] == '\t'))
+      k--;
+    int cred = 0;
+    for (size_t i = 0; i < sizeof CRED / sizeof *CRED; i++)
+      cred |= strlen(CRED[i]) == k - sp && !strncasecmp(p + sp, CRED[i], k - sp);
+    if (!cred) {
+      memmove(out, p, l);
+      out += l;
+    }
+    p += l;
+  }
+  *out = 0;
 }
 static int hexv(char c) {
   return c >= '0' && c <= '9'   ? c - '0'
