@@ -1875,7 +1875,8 @@ cJSON *lib_all(void) {
 /* lib_get by id from a hash index: it is asked for every card in every frame, and the library's own look-up walks
    every title. Built again at the first ask after the store moves (a whole new library, an item swapped by a sync:
    store_set_node), libVer moves, or a title is added or swapped here without either (libIxGen). Another module
-   that adds or swaps a title must move one of those before the next ask */
+   that adds or swaps a title must move one of those before the next ask, or, while it swaps several before telling
+   the store (nuvio.c's apply slice), look them up in the library object itself. Main thread only, like the walk */
 static struct {
   const cJSON **at;
   unsigned cap, ser, lv, gen;

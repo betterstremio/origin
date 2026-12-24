@@ -81,6 +81,36 @@ int main(void) {
   assert(!lib_get("tt0000030") &&
          !strcmp(cJSON_GetObjectItemCaseSensitive(lib_get("tt0000020"), "name")->valuestring, "Swapped"));
   check_all(3100);
+  /* a Nuvio sync's apply slice (nuvio.c J_APPLY): titles looked up, swapped or added one after the other, and the
+     store told only after the whole slice. The index was built before it and still points at the swapped (freed)
+     titles, so the slice looks each one up in the library itself, as nuvio.c does; lib_get there would read a freed
+     title (SB_ASAN=1 shows it) */
+  cJSON *full = lib;
+  lib = make_lib(60, 0); /* (a small one, every title swapped: the probes cross the swapped titles' slots) */
+  serial++;
+  check_all(60);
+  for (int i = 0; i < 80; i++) {
+    char id[16], j[96];
+    snprintf(id, sizeof id, "tt%07d", i < 60 ? i : 7000 + i); /* (the last 20 are new) */
+    snprintf(j, sizeof j, "{\"_id\":\"%s\",\"name\":\"Synced\"}", id);
+    cJSON *in = cJSON_Parse(j), *live = cJSON_GetObjectItemCaseSensitive(lib, id);
+    if (live) {
+      in->string = strdup(id);
+      cJSON_ReplaceItemViaPointer(lib, live, in);
+    } else
+      cJSON_AddItemToObject(lib, id, in);
+  }
+  store_set_node("lib", lib);
+  for (int i = 0; i < 80; i++) {
+    char id[16];
+    snprintf(id, sizeof id, "tt%07d", i < 60 ? i : 7000 + i);
+    assert(!strcmp(cJSON_GetObjectItemCaseSensitive(lib_get(id), "name")->valuestring, "Synced"));
+  }
+  check_all(7100);
+  cJSON_Delete(lib);
+  lib = full;
+  serial++;
+  check_all(3100);
   /* the whole library replaced (another profile, a sign-out): the old one freed */
   cJSON_Delete(lib);
   lib = make_lib(500, 2000);
