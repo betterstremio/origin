@@ -172,11 +172,13 @@ int plat_open_url(const char *url) {
   (*e)->DeleteLocalRef(e, a);
   return ok != 0;
 }
-static int call_ret_int(jmethodID m, int arg, int hasArg, int fail) {
+/* the method by its address: act_ready looks the ids up at the first call, so an id passed by value would still be the
+   NULL from before it, and Android ends the app on that (a phone's first call is plat_text_scale, before the first frame) */
+static int call_ret_int(const jmethodID *m, int arg, int hasArg, int fail) {
   JNIEnv *e = env();
   if (!act_ready(e))
     return fail;
-  jint r = hasArg ? (*e)->CallStaticIntMethod(e, act, m, (jint)arg) : (*e)->CallStaticIntMethod(e, act, m);
+  jint r = hasArg ? (*e)->CallStaticIntMethod(e, act, *m, (jint)arg) : (*e)->CallStaticIntMethod(e, act, *m);
   if ((*e)->ExceptionCheck(e)) {
     (*e)->ExceptionClear(e);
     return fail;
@@ -184,7 +186,7 @@ static int call_ret_int(jmethodID m, int arg, int hasArg, int fail) {
   return (int)r;
 }
 int plat_brightness_get(void) {
-  return call_ret_int(mBrG, 0, 0, -1);
+  return call_ret_int(&mBrG, 0, 0, -1);
 }
 int plat_brightness_set(int pct) {
   if (!act_ready(env()))
@@ -193,13 +195,13 @@ int plat_brightness_set(int pct) {
   return 1;
 }
 float plat_text_scale(void) {
-  return call_ret_int(mFont, 0, 0, 100) / 100.0f;
+  return call_ret_int(&mFont, 0, 0, 100) / 100.0f;
 }
 int plat_sysvol_get(void) {
-  return call_ret_int(mVoG, 0, 0, -1);
+  return call_ret_int(&mVoG, 0, 0, -1);
 }
 int plat_sysvol_set(int pct) {
-  return call_ret_int(mVoS, pct, 1, 0);
+  return call_ret_int(&mVoS, pct, 1, 0);
 }
 void plat_gesture_insets(int *left, int *top, int *right, int *bottom) {
   *left = *top = *right = *bottom = 0;
