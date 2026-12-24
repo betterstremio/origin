@@ -4003,8 +4003,9 @@ static int kids_restricted(void) {
    passed over stay out for this video only (best_pass) and are never taken for failed: one that plays may just be
    the wrong one. The button goes when the search finds nothing left (nsrcNone) */
 static char nsrcNone[80];
-static int next_source_ok(void) {
-  return P.open && !P.closing && !P.isTrailer && P.st.url[0] && strcmp(P.type, "other") && strcmp(nsrcNone, P.vid);
+static int next_source_ok(void) { /* (not in Kids mode, as Sources: it keeps to the stream chosen for it) */
+  return P.open && !P.closing && !P.isTrailer && P.st.url[0] && strcmp(P.type, "other") && strcmp(nsrcNone, P.vid) &&
+         !kids_restricted();
 }
 static void build_btns(void) {
   const char *fid = P.nbtn && P.bIdx < P.nbtn ? P.btns[P.bIdx].id
@@ -4034,7 +4035,8 @@ static void build_btns(void) {
     P.btns[i - 1].nx = 1;
   } /* films and episodes alike */
   P.nL = i;
-  if (!P.isTrailer && !P.liveCh && (!strcmp(P.type, "movie") || !strcmp(P.type, "series")) && partyapp_enabled())
+  if (!P.isTrailer && !P.liveCh && (!strcmp(P.type, "movie") || !strcmp(P.type, "series")) && partyapp_enabled() &&
+      !kids_restricted()) /* (a party plays what its host picks: no Kids rating) */
     B("party", "set_acct", T("Watch Together"), 0);
   /* (Kids mode: the episodes' names and pictures and the streams' names are the addons' own) */
   if (!P.isTrailer && !kids_restricted() && episodic() && P.videos && cJSON_GetArraySize(P.videos))
@@ -7865,6 +7867,8 @@ void player_party_local(PartyLocal *l) {
 }
 int player_party_open(const PartyMedia *m) {
   /* Resolve through this viewer's addons. Never play a URL from a room. */
+  if (kids_restricted())
+    return 0; /* (Kids mode plays only titles its own browser rated) */
   char vid[80];
   if (!party_video_id(m, vid, sizeof vid))
     return 0;

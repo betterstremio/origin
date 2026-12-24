@@ -1,4 +1,5 @@
 #include "core/partyapp.h"
+#include "core/kidslock.h"
 #include "core/app.h"
 #include "core/i18n.h"
 #include "core/nuvio.h"
@@ -185,7 +186,9 @@ static void env_event(void *ud, const PartyEvent *e) {
 
 /* ---- the party ---- */
 int partyapp_enabled(void) {
-  return !strcmp(store_get("partyOn", "false"), "true") && acct_is_nuvio() && nv_signed_in() && !nv_no_keys();
+  /* (not in Kids mode: a party plays what its host picks, which the Kids lock has not rated; the tick leaves it) */
+  return !strcmp(store_get("partyOn", "false"), "true") && acct_is_nuvio() && nv_signed_in() && !nv_no_keys() &&
+         !device_kids_active();
 }
 const char *partyapp_unavailable(void) {
   if (!nv_configured())
