@@ -45,6 +45,7 @@
 #include <strings.h>
 #include <time.h>
 #include "core/p2p.h"
+#include "core/usenet.h"
 #include "core/mkvsubs.h"
 #include "core/audiolang.h"
 #include "core/trackmem.h"
@@ -7038,7 +7039,8 @@ static struct {
 } X;
 static int ext_handoff(void) {
   if (strcmp(store_get("externalPlayer", "origin"), "other") || !strcmp(P.type, "other") || castOpen ||
-      partyapp_active() || kids_active()) /* (Kids mode stays in the app: another player has no limits) */
+      partyapp_active() || kids_active() || /* (Kids mode stays in the app: another player has no limits) */
+      usenet_is_url(P.st.url)) /* (its connections and its cache go with this player) */
     return 0;
   int fromLib;
   double at = resume_sec(&fromLib);
@@ -7306,6 +7308,7 @@ static void prepare(const char *vid, double startAt, int keepSubs) {
     }
     if (P.isP2p || P.resolving)
       p2p_player_closed();
+    usenet_player_closed();
   }
   SubEntry *keep = NULL;
   int nkeep = 0;
@@ -7426,6 +7429,9 @@ static void on_p2p(void *ud, const char *url, const char *err, uint64_t size, P2
   }
   start_video();
 }
+static void on_usenet(void *ud, const char *url, const char *err, unsigned long long size) {
+  on_p2p(ud, url, err, size, P2P_LAN); /* (a plain local address, as a LAN server's: not the engine's) */
+}
 static void on_yt(const Trailer *t, const char *err, void *ud) {
   if (!P.open || P.closing || (unsigned)(uintptr_t)ud != p2pTok)
     return;
@@ -7506,6 +7512,13 @@ static void play_stream(const Stream *s, const char *vid, double startAt) {
     p2p_resolve(P.url, on_p2p, (void *)(uintptr_t)p2pTok);
     return;
   } /* the loading line alone while it is quick; a reason once it is slow */
+  if (usenet_is_url(P.url)) { /* an NZB: the release is checked, then its parts come as the player reads */
+    P.resolving = 1;
+    set_status("");
+    p2pTok++;
+    usenet_resolve(P.url, s->usenet, on_usenet, (void *)(uintptr_t)p2pTok);
+    return;
+  }
   start_video();
 }
 /* "Play the best stream automatically": the title art comes up at once with one quiet line about the wait, Back
@@ -8183,6 +8196,7 @@ static void finish_close(void) {
   if (!X.on) /* (another app plays the stream: the engine keeps it until that app is done, ext_tick) */
 #endif
     p2p_player_closed();
+  usenet_player_closed();
   p2pTok++;
   metaTok++;
   P.open = 0;
@@ -8833,8 +8847,10 @@ void player_tick(float dt) {
   close_step();
   if (P.closing)
     return;
+  if (P.resolving)
+    usenet_pump();
   if (P.resolving) {
-    const char *st = p2p_status();
+    const char *st = usenet_resolving() ? usenet_status() : p2p_status();
     if (strcmp(st, status))
       set_status(st);
     return;

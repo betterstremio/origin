@@ -1,0 +1,20 @@
+{
+ "Getting the NZB file…": "Загрузка файла NZB…",
+ "Connecting to the Usenet server…": "Подключение к серверу Usenet…",
+ "Checking the release…": "Проверка релиза…",
+ "Add your Usenet provider under Settings > Keys to play NZB sources": "Добавьте своего провайдера Usenet в Настройки > Ключи, чтобы воспроизводить источники NZB",
+ "Couldn’t get the NZB file": "Не удалось получить файл NZB",
+ "The Usenet server refused the sign-in": "Сервер Usenet отклонил вход",
+ "Couldn’t reach the Usenet server": "Не удалось подключиться к серверу Usenet",
+ "Parts of this release are missing from the Usenet server": "На сервере Usenet не хватает частей этого релиза",
+ "This release is compressed or password-protected, so it can’t be streamed": "Этот релиз сжат или защищён паролем, поэтому его нельзя смотреть потоком",
+ "No video file in this release": "В этом релизе нет видеофайла",
+ "Usenet provider": "Провайдер Usenet",
+ "None. NZB sources from addons play through it. OK to add one": "Нет. Источники NZB из аддонов воспроизводятся через него. OK, чтобы добавить",
+ "{host}. OK to change it": "{host}. OK, чтобы изменить",
+ "Remove the Usenet provider": "Удалить провайдера Usenet",
+ "NZB sources then play only through an addon’s own server": "Тогда источники NZB будут воспроизводиться только через собственный сервер аддона",
+ "Enter it as nntps://user:password@server:563/8": "Введите в виде nntps://пользователь:пароль@сервер:563/8",
+ "Could not save the Usenet provider": "Не удалось сохранить провайдера Usenet",
+ "The Usenet provider is gone": "Провайдер Usenet удалён"
+}

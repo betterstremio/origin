@@ -79,6 +79,9 @@ other User-Agents, and a stream request can carry headers that the addon supplie
   downloaded, and Origin uploads pieces to other peers while it plays. If you set Settings > Keys > Streaming server,
   Origin asks that Stremio server on your local network for the video instead, over plain HTTP. The request holds the
   torrent's hash, the file's number and any trackers the addon gave.
+- **Usenet (NZB) streams.** When you play an NZB source from an addon, Origin downloads the NZB file from the address
+  the addon gave and then the release's posts from your Usenet provider (Settings > Keys), or from the servers the addon
+  named, signing in with that account. The provider sees your IP address and which posts are read. Nothing is uploaded.
 - **Watch Together** is off by default and needs a Nuvio account. Switching it on sends nothing by itself. When you
   start or join a party, Origin uses your session to talk to Nuvio's account and real-time services until you leave.
   Nuvio gets the party's code when you join, your profile's number, name and colour, and a random id Origin makes for
@@ -101,7 +104,8 @@ other User-Agents, and a stream request can carry headers that the addon supplie
   (or that it is paused). Discord then shows that on your profile to the people who can see your status, and fetches
   the poster through its own servers. Only pictures on public servers (Metahub, TMDB and the like) are named, never the
   address of another one: it could hold a key of yours or name your playlist's provider. Nothing is sent while a
-  trailer plays or in Kids mode, and the status goes when the film ends or you turn the switch off. Origin sends nothing when Discord is not running.
+  trailer plays or in Kids mode, and the status goes when the film ends or you turn the switch off. Origin sends
+  nothing when Discord is not running.
 - **Live TV playlists**: only if you add your own M3U link or Xtream Codes login in Settings > Keys. Origin then asks
   the server in that link, and only that server, for the playlist: when you add it, again about every 12 hours while
   Live TV is on and nothing is playing, and when you choose "Refresh playlists now". For an Xtream login Origin builds
@@ -137,6 +141,9 @@ other User-Agents, and a stream request can carry headers that the addon supplie
 
 ## On your device
 Settings, sign-in, caches and logs stay on your device. On Windows that is `%LOCALAPPDATA%\io.github.betterstremio.origin`.
+The Usenet provider you add (its address, user name and password) is kept there too, as are the Usenet servers an addon
+named for a stream you played. Origin never writes a user name or password to its logs; a server's host name is in them
+(the one a stream is played through, and one that could not be reached).
 The Windows version also keeps the "Check for updates automatically" choice in the registry
 (`HKEY_CURRENT_USER\Software\io.github.betterstremio.origin`), where the setup can read it.
 When you uninstall Origin on Windows, the uninstaller asks whether to delete that folder and that registry key, and

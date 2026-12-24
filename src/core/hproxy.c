@@ -4,6 +4,7 @@
 #include "core/net.h"
 #include "core/rdpar.h"
 #include "core/sbdts.h"
+#include "core/usenet.h"
 #include "platform/plat.h"
 #include <SDL2/SDL.h>
 #include <dlfcn.h>
@@ -1264,6 +1265,9 @@ static void conv_serve(int fd, unsigned id, const char *path, int head) {
 }
 #endif
 
+static int send_fd(void *ctx, const void *p, size_t n) {
+  return send_all(*(int *)ctx, p, n);
+}
 static void *serve(void *a) {
   plat_thread_background(5);
   int fd = (int)(intptr_t)a;
@@ -1290,6 +1294,11 @@ static void *serve(void *a) {
 #else
   (void)sscanf(req, "%7s %4399s", method, path);
 #endif
+  if (!strncmp(path, "/n/", 3)) { /* a Usenet stream (core/usenet.c) */
+    usenet_serve(req, send_fd, &fd);
+    close(fd);
+    return NULL;
+  }
   /* /s/<id>/: the stream itself; /u/<id>/<hex>/: an address in its playlist, asked with its request headers */
   if (sscanf(path, "/s/%u", &id) == 1 || hls_local_parse(path, &id, sub, sizeof sub)) {
     Ent e;
@@ -1370,7 +1379,15 @@ static void *accept_loop(void *a) {
   }
   return NULL;
 }
-static int start(void) {
+static int start_locked(void);
+static int start(void) { /* (the main thread and the Usenet and conversion threads may each be first) */
+  static pthread_mutex_t startMu = PTHREAD_MUTEX_INITIALIZER;
+  pthread_mutex_lock(&startMu);
+  int r = start_locked();
+  pthread_mutex_unlock(&startMu);
+  return r;
+}
+static int start_locked(void) {
   if (lsock >= 0)
     return 1;
   int s = socket(AF_INET, SOCK_STREAM, 0);
@@ -1399,6 +1416,12 @@ static int start(void) {
   }
   pthread_detach(t);
   fprintf(stderr, "[hproxy] on 127.0.0.1:%d\n", port);
+  return 1;
+}
+int hproxy_base(char *out, size_t cap) {
+  if (!start())
+    return 0;
+  snprintf(out, cap, "http://127.0.0.1:%d", port);
   return 1;
 }
 int hproxy_url(const char *url, const char *req, const char *resp, char *out, size_t cap) {

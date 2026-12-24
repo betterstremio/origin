@@ -1,0 +1,20 @@
+{
+ "Getting the NZB file…": "Obtendo o arquivo NZB…",
+ "Connecting to the Usenet server…": "Conectando ao servidor Usenet…",
+ "Checking the release…": "Verificando a publicação…",
+ "Add your Usenet provider under Settings > Keys to play NZB sources": "Adicione seu provedor Usenet em Configurações > Chaves para reproduzir fontes NZB",
+ "Couldn’t get the NZB file": "Não foi possível obter o arquivo NZB",
+ "The Usenet server refused the sign-in": "O servidor Usenet recusou o login",
+ "Couldn’t reach the Usenet server": "Não foi possível acessar o servidor Usenet",
+ "Parts of this release are missing from the Usenet server": "Faltam partes desta publicação no servidor Usenet",
+ "This release is compressed or password-protected, so it can’t be streamed": "Esta publicação está compactada ou protegida por senha, então não pode ser transmitida",
+ "No video file in this release": "Nenhum arquivo de vídeo nesta publicação",
+ "Usenet provider": "Provedor Usenet",
+ "None. NZB sources from addons play through it. OK to add one": "Nenhum. As fontes NZB dos addons são reproduzidas por ele. OK para adicionar um",
+ "{host}. OK to change it": "{host}. OK para alterar",
+ "Remove the Usenet provider": "Remover o provedor Usenet",
+ "NZB sources then play only through an addon’s own server": "As fontes NZB passam a ser reproduzidas só pelo servidor próprio de um addon",
+ "Enter it as nntps://user:password@server:563/8": "Digite assim: nntps://usuario:senha@servidor:563/8",
+ "Could not save the Usenet provider": "Não foi possível salvar o provedor Usenet",
+ "The Usenet provider is gone": "O provedor Usenet foi removido"
+}
