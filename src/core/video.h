@@ -54,6 +54,9 @@ void video_select_audio(int idx);
 enum { VID_TEXT_TRACKS_UNSUPPORTED = -1 };
 /* Native subtitle track count, or VID_TEXT_TRACKS_UNSUPPORTED if the backend cannot publish a list. */
 int video_text_tracks(VidTrack *out, int max);
+#if SB_TEXT_SELECTION_ACK
+int video_text_selected(int idx); /* confirmed by the backend's track list */
+#endif
 void video_select_text(int idx); /* -1 = off */
 /* where the picture goes, in layout units; it is kept inside the screen (a TV's video plane goes black
    for a rectangle that leaves it) */

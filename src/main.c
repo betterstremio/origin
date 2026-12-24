@@ -1206,6 +1206,7 @@ int main(int argc, char **argv) {
         app_quit();
       } else if (e.type == SDL_KEYDOWN || e.type == SDL_KEYUP) {
 #if SB_WINDOWED
+        app_text_held = e.type == SDL_KEYDOWN && e.key.repeat; /* (the text event that follows is a held key's) */
         if (film_fullscreen_esc(&e.key))
           continue;
         if (e.key.keysym.sym == SDLK_APPLICATION || (e.key.keysym.sym == SDLK_F10 && (e.key.keysym.mod & KMOD_SHIFT))) {

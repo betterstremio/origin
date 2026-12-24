@@ -4,6 +4,19 @@
 #include <string.h>
 
 int main(void) {
+  VidTrack file = { .lang = "eng", .idx = 2 };
+  VidTrack backend = { .lang = "en", .codec = "srt", .idx = 2 };
+  assert(native_text_match(&file, &backend));
+  backend.idx = 1;
+  assert(!native_text_match(&file, &backend));
+  backend.idx = 2;
+  strcpy(backend.codec, "pgs");
+  assert(!native_text_match(&file, &backend));
+  backend.codec[0] = 0;
+  strcpy(backend.lang, "es");
+  assert(!native_text_match(&file, &backend));
+  backend.lang[0] = 0;
+  assert(native_text_match(&file, &backend));
   static const char *cases[][2] = {
     {"pob","pob"}, {"pt-BR","pob"}, {"pt_BR","pob"}, {"pt-br","pob"}, {"ptbr","pob"},
     {"Portuguese (Brazil)","pob"}, {"Portuguese (BR)","pob"}, {"Português (Brasil)","pob"},
