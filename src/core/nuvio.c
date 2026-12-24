@@ -341,9 +341,11 @@ const char *nv_email(void) {
   return js_str(store_node("nvUser"), "email", "");
 }
 static int syncGen = 1; /* moves with the profile: anything still out for the old one is dropped */
-static const char *const SCOPED[] = { "addons",     "lib",       "streams",   "recsDismissed", "recsDismissedTT", "cwDismissed",
-                                      "nvLastSync", "recsLang1", "recsLang2", "recsLang3",     "recsLang4",
-                                      "recsLang5",  "recsLang6", "recsLang7", "recsLang8",     "nvHomeCats",       "trackMem", "watchHistoryGrant" };
+static const char *const SCOPED[] = {
+  "addons",     "lib",       "streams",   "recsDismissed", "recsDismissedTT", "cwDismissed",
+  "nvLastSync", "recsLang1", "recsLang2", "recsLang3",     "recsLang4",       "recsLang5",
+  "recsLang6",  "recsLang7", "recsLang8", "nvHomeCats",    "trackMem",        "watchHistoryGrant"
+};
 /* (The audio and subtitles remembered for a series are each profile's own too: two viewers of one show on one device
    keep their own choices) */
 /* (For You's languages are each profile's own: one watches Hindi and Malayalam, another Tamil. The ones chosen before
@@ -381,10 +383,10 @@ int nv_logout(void) {
 /* one is in use (acctKind); the other's own data waits in a file: Stremio's in acct/stremio.json, a Nuvio profile's in
    its usual one. Nuvio's session keys have names of their own and simply stay. A Stremio user who never adds Nuvio
    never comes here */
-static const char *const ACCT_KEYS[] = {
-  "authKey",         "user",        "addons",     "lib",        "streams",  "recsDismissed",
-  "recsDismissedTT", "cwDismissed", "nvLastSync", "spProfiles", "spProfile", "trackMem", "watchHistoryGrant"
-}; /* (a Stremio account's profiles go with it) */
+static const char *const ACCT_KEYS[] = { "authKey",          "user",          "addons",          "lib",
+                                         "streams",          "recsDismissed", "recsDismissedTT", "cwDismissed",
+                                         "nvLastSync",       "spProfiles",    "spProfile",       "trackMem",
+                                         "watchHistoryGrant" }; /* (a Stremio account's profiles go with it) */
 #define NACCT ((int)(sizeof ACCT_KEYS / sizeof *ACCT_KEYS))
 static int stremio_file(void) {
   char p[1400];
