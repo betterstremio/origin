@@ -1,6 +1,8 @@
 {
 "DTS sound": "Som DTS",
-"Auto converts DTS when this TV can’t play it. Convert always tries, and plays the original sound if that fails. Off leaves DTS to the TV (TrueHD is still converted)": "Auto converte DTS quando esta TV não o reproduz. Converter tenta sempre e, se falhar, reproduz o som original. Desligado deixa o DTS à TV (TrueHD continua a ser convertido)",
+"Auto converts DTS when this TV can’t play it. Convert always tries, and plays the original sound if that fails. Off leaves DTS to the TV": "Auto converte DTS quando esta TV não o reproduz. Converter tenta sempre e, se falhar, reproduz o som original. Desligado deixa o DTS à TV",
+"TrueHD sound": "Som TrueHD",
+"Convert plays TrueHD as Dolby Digital 5.1. Off leaves TrueHD to the TV, for one that decodes it or passes it to a receiver": "Converter reproduz o TrueHD como Dolby Digital 5.1. Desligado deixa o TrueHD à TV, se o descodificar ou o passar a um recetor",
 "Convert": "Converter",
 "Default audio language, DTS, interface sounds": "Idioma de áudio predefinido, DTS, sons da interface",
 "Playing the sound as it is: it may be silent on this TV": "A reproduzir o som tal como está: pode ficar sem som nesta TV",
