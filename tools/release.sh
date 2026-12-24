@@ -4,6 +4,8 @@
 #   tools/release.sh build X.Y.Z --only P      one platform's packages (webos, android, windows or tizen), the others'
 #                                              files left as they are, and MANIFEST.P.sha256 (the commit, every file's
 #                                              sha256): what the release workflow builds on each runner
+#   tools/release.sh seal-windows X.Y.Z SETUP  the signed setup put in dist/X.Y.Z/, its .sha256 and MANIFEST.windows.sha256
+#                                              written again (the release workflow, once SignPath has signed it)
 #   tools/release.sh mac X.Y.Z                 on a Mac, from the same commit: the macOS DMGs (Apple Silicon and Intel)
 #                                              into dist/X.Y.Z/ (copy them, their .sha256 and COMMIT.macos to the
 #                                              publishing machine's dist/X.Y.Z/; build leaves them there)
@@ -34,7 +36,7 @@ AUTHOR="${RELEASE_AUTHOR:-Better Stremio <better-stremio@users.noreply.github.co
 D="$ROOT/dist/$V"
 die() { echo "STOPPED: $*"; exit 1; }
 unset SB_DEV_LAUNCH   # a release never takes launch-parameter switches (tools/build.sh), even from a shell that set it for a test
-[[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "usage: tools/release.sh build|mac|ios|tvos|verify|list|publish X.Y.Z [NOTES.md]"
+[[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "usage: tools/release.sh build|seal-windows|mac|ios|tvos|verify|list|publish X.Y.Z [NOTES.md]"
 g() {   # git for this checkout, also from WSL when the worktree's link is a Windows path
   if git -C "$ROOT" rev-parse >/dev/null 2>&1; then git -C "$ROOT" "$@"
   else git --git-dir="$(sed -n 's/^gitdir: //p' "$ROOT/.git" | sed -E 's#^([A-Za-z]):#/mnt/\L\1#')" --work-tree="$ROOT" "$@"; fi
@@ -54,6 +56,10 @@ IOS_FILES=("${APPID}_${V}_ios.ipa" "${APPID}_${V}_ios.ipa.sha256")
 TVOS_FILES=("${APPID}_${V}_tvos.ipa" "${APPID}_${V}_tvos.ipa.sha256")
 # the same files, per platform (build --only)
 WEBOS_FILES=("${FILES[@]:0:2}"); ANDROID_FILES=("${FILES[@]:2:3}" "${FILES[8]}"); WINDOWS_FILES=("${FILES[@]:5:3}"); TIZEN_FILES=("${FILES[@]:9:2}")
+manifest() {   # <platform> <its files>: MANIFEST.<platform>.sha256, what the release workflow takes from each runner
+  local m="$D/MANIFEST.$1.sha256"; shift
+  { echo "# commit $(g rev-parse HEAD)"; (cd "$D" && sha256sum "$@"); } > "$m"; cat "$m"
+}
 
 case "$CMD" in
 build)
@@ -104,13 +110,17 @@ build)
     windows) LIST=("${WINDOWS_FILES[@]}");; tizen) LIST=("${TIZEN_FILES[@]}");; esac
   for f in "${LIST[@]}"; do [ -f "$D/$f" ] || die "missing $f"; done
   for f in "${LIST[@]}"; do case "$f" in *.sha256) [ "$(sha256sum "$D/${f%.sha256}" | cut -c1-64)" = "$(cut -c1-64 "$D/$f")" ] || die "${f%.sha256} does not match its .sha256";; esac; done
-  if [ -n "$ONLY" ]; then   # (one platform: what the release workflow takes from each runner)
-    { echo "# commit $(g rev-parse HEAD)"; (cd "$D" && sha256sum "${LIST[@]}"); } > "$D/MANIFEST.$ONLY.sha256"
-    cat "$D/MANIFEST.$ONLY.sha256"; echo "built $ONLY $V"; exit 0
-  fi
+  if [ -n "$ONLY" ]; then manifest "$ONLY" "${LIST[@]}"; echo "built $ONLY $V"; exit 0; fi
   g rev-parse HEAD > "$D/COMMIT"
   ls -l "$D" | awk 'NR>1 {printf "  %-48s %6.1f MB\n", $NF, $5/1048576}'
   echo "built $V from $(cut -c1-7 "$D/COMMIT"): check them, add the Mac's and the IPAs' (tools/release.sh mac|ios|tvos $V), then tools/release.sh publish $V NOTES.md"
+  ;;
+seal-windows)
+  [ "$(cat "$ROOT/VERSION")" = "$V" ] || die "VERSION says $(cat "$ROOT/VERSION"), not $V"
+  [ -s "${3:-}" ] || die "no signed setup: tools/release.sh seal-windows X.Y.Z SETUP"
+  rm -f "$D/COMMIT"   # (for the workflow only: publish on a PC refuses these files)
+  cp "$3" "$D/${WINDOWS_FILES[0]}"; (cd "$D" && sha256sum "${WINDOWS_FILES[0]}" > "${WINDOWS_FILES[1]}")
+  manifest windows "${WINDOWS_FILES[@]}"
   ;;
 mac)
   [ "$(uname -s)" = Darwin ] || die "the macOS package is made on a Mac"
@@ -225,5 +235,5 @@ publish)
     git -C "$SITE" -c credential.helper= -c credential.helper='!gh auth git-credential' push -q "https://github.com/${SITE_SLUG:-betterstremio/betterstremio.github.io}.git" HEAD:main && echo "site: webOS listing and download links $V pushed"
   else echo "NOTE: no site clone at $SITE: run tools/webos-feed.sh $V $NOTES <site> and push it, or TVs fall back to GitHub's API"; fi
   ;;
-*) die "usage: tools/release.sh build|mac|ios|tvos|verify|list|publish X.Y.Z [NOTES.md]";;
+*) die "usage: tools/release.sh build|seal-windows|mac|ios|tvos|verify|list|publish X.Y.Z [NOTES.md]";;
 esac

@@ -163,6 +163,11 @@ static const char *film_vid(void) {
   const char *dv = js_str(js_obj(D.meta, "behaviorHints"), "defaultVideoId", NULL);
   return dv && *dv ? dv : D.p.it.id;
 }
+/* a channel that plays itself (sb_live_play): its sources to choose from, what is on now; a "channel" with videos of
+   its own is episodic */
+static int is_live(void) {
+  return sb_live_play(D.p.it.type, D.p.it.id, film_vid()) && !is_series();
+}
 static const char *mname(void) {
   const char *n = js_str(D.meta, "locName", NULL);
   if (!n || !*n)
@@ -634,7 +639,7 @@ static int eye_ep(const char **lbl, const char **icon, float *w) {
 }
 static void btn_act(int kind) {
   if (kind == B_PLAY) {
-    if (best_on() && strcmp(D.p.it.type, "tv"))
+    if (best_on() && !is_live())
       play_best();
     else {
       char vid[80];
@@ -863,7 +868,7 @@ static void programme_facts(void) {
 static void facts_build(void) {
   D.nfacts = 0;
   D.facts[0][0] = D.facts[1][0] = 0;
-  if (!strcmp(D.p.it.type, "tv")) {
+  if (is_live()) {
     programme_facts();
     return;
   }
@@ -1609,7 +1614,7 @@ static int key_in(int k) {
     } /* Up: the people, then the top tabs */
     else if (k == K_OK) {
       if (D.btnIdx < D.nbtn && D.btn[D.btnIdx].kind == B_PLAY && best_on() &&
-          strcmp(D.p.it.type, "tv")) { /* (a channel: its sources, as btn_act) */
+          !is_live()) { /* (a channel: its sources, as btn_act) */
         if (!D.playHold) {
           D.playHold = 1;
           D.holdSwell = 0;
@@ -1757,7 +1762,7 @@ static int key_in(int k) {
   return 1;
 }
 static void tick(float dt) {
-  if (D.meta && !strcmp(D.p.it.type, "tv") && time(NULL) >= D.liveFactsAt)
+  if (D.meta && is_live() && time(NULL) >= D.liveFactsAt)
     facts_build();
   if (D.meta && (rsLib != lib_version() || rsEp != D.epIdx || rsW != SB_W || rsGen != i18n_gen()))
     make_btns(); /* a place to resume from came or went (back from playing, another episode): the restart button */

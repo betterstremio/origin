@@ -2,7 +2,7 @@
 
 <p align="center">A fast, native app for your Stremio and Nuvio accounts and addons, written in C.<br>For LG webOS TVs, Android TV, Google TV, Fire TV, Android phones (beta), Windows, Macs (beta) and Samsung TVs (preview).</p>
 
-<p align="center"><a href="https://github.com/betterstremio/origin/releases/latest"><b>Download</b></a> · <a href="https://betterstremio.github.io/">Website</a> · <a href="docs/releases/3.2.1.md">What's new in 3.2.1</a> · <a href="https://github.com/betterstremio/origin/issues">Issues</a> · <a href="docs/code-signing-policy.md">Code signing policy</a> · <a href="docs/privacy.md">Privacy</a></p>
+<p align="center"><a href="https://github.com/betterstremio/origin/releases/latest"><b>Download</b></a> · <a href="https://betterstremio.github.io/">Website</a> · <a href="https://github.com/betterstremio/origin/releases">What's new</a> · <a href="https://github.com/betterstremio/origin/issues">Issues</a> · <a href="docs/code-signing-policy.md">Code signing policy</a> · <a href="docs/privacy.md">Privacy</a></p>
 
 ![Home, with the top bar, a billboard and Continue Watching](docs/shots/home.jpg)
 
@@ -13,7 +13,7 @@ You bring your own Stremio or Nuvio account and your own addons. The app ships e
 ## Speed comes first
 Speed is the reason Origin exists. It draws every screen itself, in C, with no browser engine inside.
 
-- The LG package is 5.5 MB.
+- The LG package is about 7 MB.
 - On an LG C1, Home's first row of pictures is ready about half a second after Home opens.
 - Posters stay compressed in memory. On the same TV, peak memory in our poster test fell from about 300 MB to about 150 MB in 3.0.0.
 - Rows fetch their titles only as you get near them.
@@ -118,7 +118,9 @@ If it will not install, or opens and closes at once, say which device and Fire O
 
 Download the phone-beta APK on the phone and open it. Android asks once to allow installs from your browser or file manager. Sign in with your browser on the same phone, or with your email.
 
-It is the same app as the TV one, with its own touch screens: rows you swipe, a card with a preview when you hold a title, and films that play sideways. Reviews, More like this and right-to-left languages are not there yet.
+It is the same app as the TV one, with its own touch screens: rows you swipe, a card with a preview when you hold a title, title pages with the cast and similar titles, and films that play sideways. Reviews are not there yet.
+
+On phones and tablets, 3.3.10 and 3.3.11 close as soon as they start, so they cannot update themselves. If you have one of them, install 3.3.12 or later by hand.
 
 <img src="docs/shots/phone.jpg" width="240" alt="Home on a phone">
 </details>
@@ -149,7 +151,7 @@ Settings and sign-in are kept in `~/Library/Application Support/io.github.better
 A first Samsung build, not yet run on a Samsung TV. You install it with Apps2Samsung on a TV in Developer Mode, and install updates the same way. It builds on Stremio Origin's Samsung port, which so far works best on TVs from about 2018 to 2020. See the [Samsung guide](docs/tizen.md).
 </details>
 
-**Updates:** Settings > About shows a new version when there is one. The app downloads it and checks its SHA-256 before installing. On Windows and on a Mac it closes, installs the new version and opens again. On a Mac, Origin replaces itself where it is, so it must sit in a folder you can write to, such as Applications; the download does not go through the browser, so there is nothing to run again from step 2. If Origin runs from the DMG or from a folder it cannot change, it opens the new DMG in your browser instead and says why: drag Origin to Applications as the first time. On an iPhone or iPad, an app cannot install itself: Origin hands the new IPA to AltStore or SideStore if one of them is installed, and opens it in your browser if not. On an Apple TV, Origin only says a new version is out: install the new IPA the way you installed the old one.
+**Updates:** Settings > About shows a new version when there is one. On Android, Windows and Mac the app downloads it and checks its SHA-256 before installing; on LG it has the Homebrew Channel do that. On Windows and on a Mac it closes, installs the new version and opens again. The portable Windows copy opens the release page instead: get the new portable zip there. On a Mac, Origin replaces itself where it is, so it must sit in a folder you can write to, such as Applications; the download does not go through the browser, so there is nothing to run again from step 2. If Origin runs from the DMG or from a folder it cannot change, it opens the new DMG in your browser instead and says why: drag Origin to Applications as the first time. On an iPhone or iPad, an app cannot install itself: Origin hands the new IPA to AltStore or SideStore if one of them is installed, and opens it in your browser if not. On an Apple TV, Origin only says a new version is out: install the new IPA the way you installed the old one.
 
 ## Coming from 2.x or from Stremio Origin
 From 3.0.0 the app id is `io.github.betterstremio.origin`. Origin and Stremio Origin no longer replace each other, so both can be installed on one TV.
@@ -163,11 +165,17 @@ From 3.0.0 the app id is `io.github.betterstremio.origin`. Origin and Stremio Or
 ## What it does
 **Tabs:** Search, Home, Shows, Movies, Anime, Catalogue, Live TV and My List across the top, with your profile picture on the left. Settings > Tabs turns Shows, Movies, Anime, Catalogue and Live TV on or off. Anime and Live TV start off, and Live TV shows only when an addon has a live catalogue. Phones show them as chips under the top bar, tablets in the dock.
 
-**For You:** about 36 rows made from what you watch: Because you watched, Top picks, your languages and genres, More with an actor, New on a service, and rows by mood. Shows and Movies get their own: Watch again, Binge-worthy and more. There is a rotating billboard, and Top 10 movies and series in your region. Continue Watching has no limit.
+**For You:** up to 36 rows made from what you watch (20 on devices with little memory): Because you watched, Top picks, your languages and genres, More with an actor, New on a service, and rows by mood. Shows and Movies get their own: Watch again, Binge-worthy and more. There is a rotating billboard, and Top 10 movies and series in your region. Continue Watching has no limit. Recommendations follow up to 8 languages you choose, and leave out films you have watched and series you have started. Settings > For You > Hero source fills the top of Home with a catalogue you pick, and Settings > Home rows shows or hides each addon catalogue and puts one first, unless your Nuvio account already sets their order.
 
 **Previews:** rest on a card and a short clip or trailer from IMDb plays inside it, with sound. These ask your stream addons for nothing. Previews can also play the title itself, or be turned off. [How previews work](docs/previews.md).
 
-**Watching:** the best stream for your device and connection in one press. Episodes, sources, subtitles and audio, skip intro and recap, a next-episode card, styled subtitles and subtitle sync, HDR and Dolby Vision where your screen supports them, and P2P with a buffer sized to your device.
+**Watching:** the best stream for your device and connection in one press. Episodes, sources, subtitles and audio, skip intro and recap, a next-episode card, styled subtitles and subtitle sync, HDR and Dolby Vision where your screen supports them, and P2P with a buffer sized to your device. Next source switches to the next best stream and keeps your place, a series remembers the audio and subtitles you picked, and Shuffle episodes plays a series in random order. On a remote that has them, Channel + and − change episodes, yellow opens Subtitles and blue opens Audio.
+
+**Your choice of streams:** Settings > Preferences sets your audio and subtitle languages, the highest resolution for autoplay and the source qualities it prefers. It can also hide sources in other languages; sources that name no language, and those marked MULTI or dual audio, stay. Settings > Autoplay decides what starts by itself and how streams are ranked.
+
+**Watch Together:** watch a film or an episode in step with friends on Nuvio. Play, pause and seeking are shared, unless the host keeps the controls, and the party waits a short while for someone whose stream is loading. Turn it on in Settings > Account. To host, choose Watch Together > Start a party in the player and share the six-character code. To join, choose Settings > Account > Join party and enter the code or an invite link. Everyone needs a Nuvio account and their own source for the title. It is new in 3.3.11 and not yet tried on every device or with every Nuvio app, so [reports](https://github.com/betterstremio/origin/issues) help.
+
+**Collections:** make your own from a title's menu, or import them from your phone. They are rows in the Catalogue tab, and Settings > Home rows can put them on Home too.
 
 **Settings > Playback > Seek previews** is off by default on webOS and Android. Turn it on to see a nearby frame when you pause over a position on the bar, drag the slider or queue a jump with the remote. Leave Instant seeking off for remote previews. Supported HTTP files include indexed MKV and MP4 with H.264 or HEVC. Previews use extra data and memory. Live TV, torrents, HLS and converted streams keep the time display alone.
 
@@ -175,14 +183,14 @@ Settings > Playback > Instant seeking applies each seek-button press immediately
 
 Settings > Playback > Hold Play/Pause for 2x enables temporary 2x playback while holding Play/Pause (Space on Windows) for 450 ms. Release restores the previous speed; a short tap still toggles play/pause. A top-centre notice in the app's notification style slides down during the boost, showing 2x followed by fast-forward arrows, and slides back up on release. Holds do not start paused videos, and interrupted input restores the speed without toggling playback. The setting is off by default and appears on platforms with playback-speed support.
 
-**Accounts and profiles:** sign in to Stremio or Nuvio with a QR code or your email, or keep both signed in and switch under Settings > Account. Each keeps its own library, addons and sign-in on the device. Nuvio profiles have their own addons, library and rows, with PIN locks, and you can add one from the picker, up to Nuvio's limit of 6. A Stremio account has none of its own, so Settings > Account > Add a profile makes them on this device (up to 6, with an optional PIN, a name and a colour each): each keeps its own list, watch progress and remembered streams, shares the account's addons, and only the first one syncs with Stremio.
+**Accounts and profiles:** sign in to Stremio or Nuvio with a QR code or your email, or keep both signed in and switch under Settings > Account. Each keeps its own library, addons and sign-in on the device. Nuvio profiles have their own library and rows, with PIN locks, and either their own addons or the first profile's. You can add one from the picker, up to Nuvio's limit of 6; it starts with the first profile's addons. A Stremio account has none of its own, so Settings > Account > Add a profile makes them on this device (up to 6, with an optional PIN, a name and a colour each): each keeps its own list, watch progress and remembered streams, shares the account's addons, and only the first one syncs with Stremio.
 
-**Everywhere:** made for a remote: the arrows, OK and Back do everything. 11 languages, including Arabic (right to left). Collections imported from your phone, in the Catalogue tab. Updates from inside the app.
+**Everywhere:** made for a remote: the arrows, OK and Back get you everywhere. 12 language choices, including Brazilian Portuguese and Arabic (right to left).
 
-**Per platform:** webOS: DTS converted on the TV, an optional USB drive for P2P, and casting from your phone. Android: DTS and TrueHD where the device decodes them or passes them to a receiver. Windows: mouse and keyboard (type on Home to search, F11 for fullscreen), a layout that fits the window, DTS and TrueHD played by the app itself, and 5.1 or 7.1 folded down to stereo for headphones without clipping. Mac (beta): the same as Windows, with the Command key where Windows has Ctrl, and hardware decoding with VideoToolbox.
+**Per platform:** webOS: DTS converted on the TV, an optional USB drive for P2P, and casting from your phone. Android: Dolby, DTS and TrueHD sound decoded by the app when the device cannot, or passed to a receiver that takes them, the system's media controls for headphones and Bluetooth remotes, and on a TV an optional switch to the film's frame rate. Windows: mouse and keyboard (type on Home to search, F11 for fullscreen), a gamepad, a layout that fits the window, DTS and TrueHD played by the app itself, and 5.1 or 7.1 folded down to stereo for headphones without clipping. Mac (beta): the same as Windows, with the Command key where Windows has Ctrl, and hardware decoding with VideoToolbox. iPhone, iPad and Apple TV: game controllers, and on an iPhone or iPad an AirPlay button for the sound and optional sound in the background. These packages have no P2P engine yet, but can use a Stremio streaming server on your local network.
 
 ## Set up For You
-Recommendations need your own free [TMDB](https://www.themoviedb.org/settings/api) API key. If you sign in with Nuvio and saved a TMDB key there, Origin uses it. Otherwise add it under Settings > For You > TMDB key: on a TV from your phone, on Windows by copying the key and pressing OK on that row. Trakt is optional and adds ratings and reviews, with your own client id. No keys are built into the app.
+Recommendations need your own free [TMDB](https://www.themoviedb.org/settings/api) API key. If you sign in with Nuvio and saved a TMDB key there, Origin can use it. Otherwise add it under Settings > For You > TMDB key: on a TV from your phone, on Windows by copying the key and choosing Paste key on the card that opens. Trakt is optional and adds ratings and reviews, with your own client id. No TMDB or Trakt key is built into the app.
 
 ## Tested on
 | Platform | Tested |
@@ -202,13 +210,14 @@ Reports are welcome, with your device and system version: [Issues](https://githu
 - Recommendations are worked out on your device. It asks TMDB about titles in your library, using your key.
 - Previews from IMDb look up clips on IMDb. When IMDb has none, Origin can fall back to a trailer and ask matching addons for the title's details. Only the optional "The title itself" preview asks your addons for stream links, for the card you rest on and the next one.
 - To find the next episode, Continue Watching can request episode lists for recently watched series from matching addons in the background. For IMDb titles, it may also ask Cinemeta.
+- Watch Together is off until you turn it on. In a party, Nuvio and the others in it get your profile's name and colour, the party's title and playback changes, the id of the title open in your player, and whether you are loading or behind. Nuvio also gets your profile's number and a random id kept for this device. Your stream links are not sent.
 - Logs stay on the device. Sharing them is your choice: the app seals them so only the maintainers and contributors listed in the repository can read them, and shows a short code ([who can read them, and how to join](docs/sharing-logs.md)).
 - Origin checks for a new version about eight seconds after it starts, once it is idle, and then about every 6 hours, on the project's website or GitHub. Like any request, it shows your IP address and the app's version, but nothing about your account or what you watch. Turn it off with "Check for updates automatically" in Settings > About, or in the Windows setup.
 
 Every request the app makes, and who receives it: [Privacy](docs/privacy.md).
 
 ## Building
-One codebase serves every platform, and everything builds in Linux or WSL. `tools/release.sh build X.Y.Z` makes every package. See [Building](docs/building.md) for each platform, the tests and the code style.
+One codebase serves every platform. `tools/release.sh build X.Y.Z` makes the LG, Android, Windows and Samsung packages in Linux or WSL. The Mac, iPhone and Apple TV packages are made on a Mac, with `mac`, `ios` or `tvos` in place of `build`. See [Building](docs/building.md) for each platform, the tests and the code style.
 
 ## Support
 - [ko-fi.com/blueee123](https://ko-fi.com/blueee123)

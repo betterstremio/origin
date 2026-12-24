@@ -161,7 +161,7 @@ static void load(void) {
     Item *it = &o->it;
     snprintf(it->id, sizeof it->id, "%s", js_str(x, "_id", ""));
     const char *type = js_str(x, "type", "");
-    snprintf(it->type, sizeof it->type, "%s", !strcmp(type, "tv") || !strcmp(type, "series") ? type : "movie");
+    snprintf(it->type, sizeof it->type, "%s", sb_type_channel(type) || !strcmp(type, "series") ? type : "movie");
     snprintf(it->name, sizeof it->name, "%s", js_str(x, "name", ""));
     snprintf(it->poster, sizeof it->poster, "%s", js_str(x, "poster", ""));
     snprintf(it->background, sizeof it->background, "%s", js_str(x, "background", ""));

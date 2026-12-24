@@ -52,7 +52,7 @@ static struct {
 } S;
 static VidTrack aT[24], tT[24];
 static int64_t aId[24], tId[24];
-static int nA, nT, curA = -1;
+static int nA, nT, curA = -1, curText = -1;
 static char url[4200], pendingUrl[4200];
 static double pendingAt;
 static int pending;
@@ -378,6 +378,7 @@ static void reset_state(void) {
   memset(&S, 0, sizeof S);
   S.reported = -1;
   nA = nT = 0;
+  curText = -1;
   curA = -1;
   seekTarget = -1;
   seekSent = 0;
@@ -612,6 +613,9 @@ int video_text_tracks(VidTrack *out, int max) {
   memcpy(out, tT, (size_t)n * sizeof *out);
   return n;
 }
+int video_text_selected(int idx) {
+  return idx >= 0 && curText == idx;
+}
 void video_select_text(int idx) {
   fprintf(stderr, "[video] subtitles: %s%d\n", idx < 0 ? "off" : "track ", idx < 0 ? 0 : idx);
   if (idx < 0 || idx >= nT) {
@@ -752,6 +756,7 @@ static const char *codec_name(const char *c) {
 }
 static void take_tracks(const mpv_node *n) {
   nA = nT = 0;
+  curText = -1;
   curA = -1;
   if (!n || n->format != MPV_FORMAT_NODE_ARRAY)
     return;
@@ -784,6 +789,8 @@ static void take_tracks(const mpv_node *n) {
     } else {
       t->idx = nT;
       tId[nT] = node_int(m, "id", 0);
+      if (node_int(m, "selected", 0))
+        curText = nT;
       nT++;
     }
   }

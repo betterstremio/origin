@@ -308,6 +308,9 @@ static const Opt SEEK[] = { { "5", "5s" }, { "10", "10s" }, { "15", "15s" }, { "
 static const Opt DTSM[] = {
   { "auto", "Auto" }, { "convert", "Convert" }, { "off", "Off" }
 }; /* DTS sound: found out by playing, always converted, or left to the TV */
+static const Opt EXTP[] = {
+  { "origin", "Origin" }, { "other", "Another app" }
+}; /* who plays a stream (Android): this app, or a video player picked each time */
 static const Opt THDM[] = {
   { "convert", "Convert" }, { "off", "Off" }
 }; /* TrueHD sound: always converted, or left to the TV */
@@ -430,7 +433,7 @@ static Setting prefBase[PB_N], prefS[PB_N], autoBase[AB_N], autoS[AB_N];
 #define MAXROWS MAX_ADDON_ROWS
 /* one array per line: a change to one array's size touches only its own line, so pull requests that each add a row to a
    different category do not conflict here */
-static Setting playBase[19], playS[19];
+static Setting playBase[20], playS[21]; /* (and the Trailer row) */
 static Setting subsS[16];
 static Setting audS[5];
 static Setting lookS[8];
@@ -1252,6 +1255,9 @@ static void play_layout(void) {
   if (ncat > 0 && S.cat >= 0 && S.cat < ncat && cats[S.cat].opts == playS && S.idx >= 0 && S.idx < cats[S.cat].n)
     snprintf(held, sizeof held, "%s", playS[S.idx].k);
   rank_refresh();
+#if defined(__ANDROID__)
+  playS[n++] = playBase[19]; /* the player: this app's or another app's */
+#endif
   for (int i = 0; i < 4; i++) {
     playS[n++] = playBase[i];
     if (i == 0)
@@ -1470,6 +1476,9 @@ static void build(void) {
         "Hold while playing; release to restore the previous speed", OO, 2, "false");
   set_s(&playBase[18], "bgAudio", "Play in the background",
         "The film's sound goes on when the screen locks or you leave the app", OO, 2, "false");
+  set_s(&playBase[19], "externalPlayer", "Player",
+        "Another app: each stream opens in a video player you pick, such as VLC, MX Player, Nova or Vimu", EXTP, 2,
+        "origin");
   set_s(&playBase[3], "bgTrailer", "Background trailers", "A trailer plays in the focused card after a few seconds", OO,
         2, bgt_default_on());
   set_s(&autoBase[AB_ON], "autoBest", "Play automatically", "", OO, 2, SB_BEST_ON_BY_DEFAULT ? "true" : "false");
