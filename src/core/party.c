@@ -24,6 +24,9 @@
 #define MAX_SEEK_LEAD_MS 3000
 #define BEHIND_STEP_MS 1000
 #define ENABLED_TTL_MS (10 * 60 * 1000)
+#define HINT_RETRY_MS 5000
+#define USER_SEEK_MS 300
+#define STALLED_MS 3000
 #define MAX_IGNORED 8
 #define MAX_ANNOUNCE 4
 
@@ -79,6 +82,10 @@ struct Party {
   /* timers (mono ms; 0: not set) */
   long long nextHeartbeat, persistAt, presenceAt, nextClock, nextLocalTick, nextCoordTick, resumedAt, waitStartedAt;
   int refreshing, refreshAgain, nAnnounce;
+  int hint, endHint; /* there is something to ask the server about soon; endHint: whether the party is over */
+  int tries; /* how often it could not be asked */
+  long long connectedAt;
+  long long snapSentAt, mediaAt; /* when the last snapshot taken was asked for; when this host last changed the film */
   char announce[MAX_ANNOUNCE][PARTY_ID];
   int rejoining;
 
@@ -92,6 +99,7 @@ struct Party {
   long long lastSeq;
   char lastSeqMember[PARTY_ID];
   long long lastSeek, lastCorrection, bufferingSince, mismatchSince, seekLead;
+  long long userSeekAt, userSeek; /* a seek made by hand here, told to the others at userSeekAt (0: none) */
   long long reportedBehind;
   int reportedStatus;
   char reportedKey[PARTY_KEY];
@@ -187,10 +195,21 @@ static void view_of(const Party *p, PartyView *v) {
   v->hostOnly = p->hostOnly;
   memcpy(v->members, p->members, sizeof(PartyMember) * (size_t)p->nMembers);
   v->nMembers = p->nMembers;
-  for (int i = 0; i < p->nPresence; i++)
-    if (strcmp(p->presence[i].memberId, p->self))
-      v->presence[v->nPresence++] = p->presence[i];
+  memcpy(v->presence, p->presence, sizeof(PartyPresence) * (size_t)p->nPresence);
+  v->nPresence = p->nPresence;
   snprintf(v->mediaKey, sizeof v->mediaKey, "%s", p->mediaKey);
+}
+/* nobody else has the party's film open: there is no one to keep in step with, so the party follows this device */
+static int watching_alone(const Party *p) {
+  if (p->nMembers > 1 && (!p->connected || mono(p) - p->connectedAt < STALLED_MS))
+    return 0; /* (the others can't be seen now, or have not said yet what they do) */
+  for (int i = 0; i < p->nPresence; i++) {
+    const PartyPresence *pr = &p->presence[i];
+    if (strcmp(pr->memberId, p->self) && pr->status != PM_BROWSING && pr->hasMediaKey &&
+        !strcmp(pr->mediaKey, p->mediaKey))
+      return 0;
+  }
+  return 1;
 }
 static void ignore_add(Party *p, const char *id) {
   for (int i = 0; i < p->nIgnored; i++)
@@ -283,7 +302,8 @@ static void rpc_simple(Party *p, int kind, const char *fn, cJSON *params) {
 }
 
 static void start_session(Party *p, const PartySnapshot *s, long long sentAt);
-static void apply_snapshot(Party *p, const PartySnapshot *s);
+static void apply_snapshot(Party *p, const PartySnapshot *s, const Call *c);
+static void refresh_members(Party *p, const char *announceId);
 static void stop_session(Party *p);
 static void finish(Party *p, int ev);
 static void rejoin_or_finish(Party *p);
@@ -403,9 +423,10 @@ static void on_reply(int status, const char *body, size_t n, void *ud) {
   case K_HEARTBEAT:
   case K_UPDATE:
   case K_HOSTONLY:
-  case K_REMOVE:
-    if (same && party_snapshot_parse(body, n, &s))
-      apply_snapshot(p, &s);
+  case K_REMOVE: {
+    int answered = status > 0 && status < 500 && party_snapshot_parse(body, n, &s) && strcmp(s.error, "rate_limited");
+    if (same && answered)
+      apply_snapshot(p, &s, c);
     if (c->kind == K_HEARTBEAT && same && p->active) { /* who joined, now that the list knows them */
       for (int i = 0; i < p->nAnnounce;) {
         const PartyMember *m = member_of(p, p->announce[i]);
@@ -426,8 +447,18 @@ static void on_reply(int status, const char *body, size_t n, void *ud) {
         p->refreshAgain = 0;
         p->nextHeartbeat = mono(p); /* (the tick sends it) */
       }
+      if (answered)
+        p->tries = 0;
+      if (answered && p->nextHeartbeat > mono(p))
+        p->hint = p->endHint = 0;
+    }
+    if (same && !answered && (p->hint || c->kind == K_UPDATE)) { /* (a change of film must not wait two minutes) */
+      p->hint = 1;
+      p->nextHeartbeat = mono(p) + ((long long)HINT_RETRY_MS << p->tries);
+      p->tries += p->tries < 4;
     }
     break;
+  }
   case K_CLOCK:
     if (same && status == 200 && body) {
       double v = strtod(body, NULL);
@@ -553,6 +584,8 @@ static void on_connection(Party *p, int connected) {
     return;
   }
   p->connected = 1;
+  p->connectedAt = mono(p);
+  refresh_members(p, NULL); /* (what the channel said while this device was not on it) */
   PartyPresence mine = own_presence(p);
   cJSON *j = party_presence_json(&mine);
   if (j) {
@@ -618,7 +651,8 @@ static void apply_media(Party *p, const PartyMedia *m, const PartyPlayback *pb) 
       p->hasPb = 1;
     }
     p->nIgnored = 0;
-    p->waitStartedAt = 0;
+    p->waitStartedAt = p->userSeekAt = 0;
+    request_state(p); /* (a state sent for this film before it was known here was dropped) */
     PartyEvent e;
     memset(&e, 0, sizeof e);
     e.ev = PE_MEDIA;
@@ -627,18 +661,37 @@ static void apply_media(Party *p, const PartyMedia *m, const PartyPlayback *pb) 
   } else if (pb)
     accept(p, pb);
 }
-static void apply_snapshot(Party *p, const PartySnapshot *s) {
+static void send_media(Party *p, int withPlayback) {
+  cJSON *o = party_params(p);
+  cJSON_AddItemToObject(o, "p_media", party_media_json(&p->media));
+  if (withPlayback && p->hasPb)
+    cJSON_AddItemToObject(o, "p_playback", party_playback_json(&p->pb));
+  rpc_simple(p, K_UPDATE, "watch_party_update", o);
+}
+static void apply_snapshot(Party *p, const PartySnapshot *s, const Call *c) {
   if (!p->active)
     return;
   if (s->error[0]) {
     if (!strcmp(s->error, "not_member"))
       rejoin_or_finish(p);
-    else if (!strcmp(s->error, "party_ended"))
+    else if (!strcmp(s->error, "removed"))
+      finish(p, PE_REMOVED);
+    else if (!strcmp(s->error, "party_ended") || !strcmp(s->error, "party_not_found") ||
+             (p->endHint && c->kind == K_HEARTBEAT))
       finish(p, PE_ENDED);
     return;
   }
-  if (!s->hasParty)
+  if (!s->hasParty) {
+    if (p->endHint && c->kind == K_HEARTBEAT)
+      finish(p, PE_ENDED);
     return;
+  }
+  if (c->sentAt < p->snapSentAt)
+    return; /* (an older question's answer, overtaken: it would undo the newer one) */
+  p->snapSentAt = c->sentAt;
+  PartyMember old[PARTY_MAX_MEMBERS];
+  int nOld = p->nMembers, wasHost = is_host(p), wasHostOnly = p->hostOnly;
+  memcpy(old, p->members, sizeof(PartyMember) * (size_t)nOld);
   p->nMembers = s->nMembers;
   memcpy(p->members, s->members, sizeof(PartyMember) * (size_t)s->nMembers);
   snprintf(p->host, sizeof p->host, "%s", s->hostMemberId);
@@ -650,10 +703,31 @@ static void apply_snapshot(Party *p, const PartySnapshot *s) {
     else
       i++;
   }
+  for (int i = 0; i < nOld; i++)
+    if (!member_of(p, old[i].id) && strcmp(old[i].id, p->self)) {
+      ignore_remove(p, old[i].id);
+      emit_simple(p, PE_MEMBER_LEFT, old[i].name);
+    }
+  if (p->hostOnly != wasHostOnly && !is_host(p)) {
+    /* While the rule changed, a state may have been refused by some and kept by others (this device's own last one
+       too): the live one is asked for, and in a host-only room any other than the host's gives way to it. */
+    if (p->hostOnly && p->hasPb && strcmp(p->pb.memberId, p->host))
+      p->pb.seq = 0;
+    request_state(p);
+    PartyEvent e;
+    memset(&e, 0, sizeof e);
+    e.ev = PE_CONTROL;
+    e.flag = p->hostOnly;
+    emit(p, &e);
+  }
   char key[PARTY_KEY];
   party_media_key(&s->media, key);
-  if (strcmp(key, p->mediaKey))
-    apply_media(p, &s->media, s->hasPlayback ? &s->playback : NULL);
+  if (strcmp(key, p->mediaKey)) {
+    if (!wasHost || !is_host(p))
+      apply_media(p, &s->media, s->hasPlayback ? &s->playback : NULL);
+    else if (c->kind == K_HEARTBEAT && c->sentAt > p->mediaAt)
+      send_media(p, 1); /* the host's own film is the party's: the server never got the change, so it is told again */
+  }
   if (s->hasPlayback)
     accept(p, &s->playback);
 }
@@ -683,10 +757,11 @@ static void start_session(Party *p, const PartySnapshot *s, long long sentAt) {
   p->waitStartedAt = p->resumedAt = 0;
   p->behind = p->wasBehind = p->wasRendered = p->publishedInitial = p->measureSeekLead = p->nudging = 0;
   p->haveSeq = 0;
-  p->lastSeek = p->lastCorrection = p->bufferingSince = p->mismatchSince = p->seekLead = 0;
+  p->lastSeek = p->lastCorrection = p->bufferingSince = p->mismatchSince = p->seekLead = p->userSeekAt = 0;
   p->haveReported = 0;
   p->prevKey[0] = 0;
-  p->refreshing = p->refreshAgain = p->nAnnounce = p->rejoining = 0;
+  p->refreshing = p->refreshAgain = p->nAnnounce = p->rejoining = p->hint = p->endHint = p->tries = 0;
+  p->snapSentAt = p->mediaAt = 0;
   long long now = mono(p);
   if (s->serverTimeMs >= 0)
     clock_sample(p, s->serverTimeMs, sentAt);
@@ -775,39 +850,13 @@ static void on_presence(Party *p, const cJSON *joins, const cJSON *leaves) {
     request_state(p);
 }
 static void refresh_members(Party *p, const char *announceId) {
+  p->hint = 1;
   if (announceId && announceId[0] && p->nAnnounce < MAX_ANNOUNCE)
     snprintf(p->announce[p->nAnnounce++], PARTY_ID, "%s", announceId);
   if (p->refreshing)
     p->refreshAgain = 1;
   else
     p->nextHeartbeat = mono(p); /* the tick sends it: bursts of joins are one call */
-}
-static void member_left(Party *p, const char *id, const char *reason, const char *host) {
-  if (!id)
-    return;
-  if (!strcmp(id, p->self)) {
-    if (reason && !strcmp(reason, "removed"))
-      finish(p, PE_REMOVED);
-    else
-      rejoin_or_finish(p);
-    return;
-  }
-  const PartyMember *m = member_of(p, id);
-  char name[64] = "";
-  if (m)
-    snprintf(name, sizeof name, "%s", m->name);
-  for (int i = 0; i < p->nMembers; i++)
-    if (!strcmp(p->members[i].id, id)) {
-      memmove(&p->members[i], &p->members[i + 1], sizeof(PartyMember) * (size_t)(p->nMembers - i - 1));
-      p->nMembers--;
-      break;
-    }
-  presence_drop(p, id);
-  if (host && *host)
-    snprintf(p->host, sizeof p->host, "%s", host);
-  ignore_remove(p, id);
-  if (name[0])
-    emit_simple(p, PE_MEMBER_LEFT, name);
 }
 static void on_message(Party *p, const char *event, const cJSON *payload) {
   if (!p->active)
@@ -829,34 +878,18 @@ static void on_message(Party *p, const char *event, const cJSON *payload) {
         ignore_remove(p, pr.memberId);
       presence_set(p, &pr);
     }
-  } else if (!strcmp(event, "control")) {
-    const cJSON *h = cJSON_GetObjectItemCaseSensitive(payload, "host_only");
-    if (!cJSON_IsBool(h) || p->hostOnly == cJSON_IsTrue(h))
-      return;
-    p->hostOnly = cJSON_IsTrue(h);
-    if (!is_host(p)) {
-      PartyEvent e;
-      memset(&e, 0, sizeof e);
-      e.ev = PE_CONTROL;
-      e.flag = p->hostOnly;
-      emit(p, &e);
-    }
   } else if (!strcmp(event, "member_joined")) {
     refresh_members(p, from);
-  } else if (!strcmp(event, "member_left")) {
-    member_left(p, from, js_str(payload, "reason", NULL), js_str(payload, "host_member_id", NULL));
-  } else if (!strcmp(event, "ended")) {
-    if (!strcmp(js_str(payload, "reason", ""), "disabled"))
-      p->enabled = 0;
-    finish(p, PE_ENDED);
-  } else if (!strcmp(event, "media")) {
-    PartyMedia m;
-    if (!party_media_parse(cJSON_GetObjectItemCaseSensitive(payload, "media"), &m))
-      return;
-    PartyPlayback pb;
-    const cJSON *pj = cJSON_GetObjectItemCaseSensitive(payload, "playback");
-    int hasPb = pj && !cJSON_IsNull(pj) && party_playback_parse(pj, &pb);
-    apply_media(p, &m, hasPb ? &pb : NULL);
+  } else if (!strcmp(event, "member_left") || !strcmp(event, "control") || !strcmp(event, "media") ||
+             !strcmp(event, "ended")) {
+    /* any member can send these on the channel, so they are only a reason to ask the server, whose answer says who is
+       the host, who may control, what plays and whether the party goes on (apply_snapshot) */
+    if (!strcmp(event, "ended")) {
+      p->endHint = 1;
+      if (!strcmp(js_str(payload, "reason", ""), "disabled"))
+        p->enabled = -1; /* (asked again before the next join) */
+    }
+    refresh_members(p, NULL);
   }
   /* "stream" (a URL the host shares): not used by this client */
 }
@@ -902,9 +935,8 @@ void party_media_changed(Party *p) {
   party_media_key(&m, key);
   int same = !strcmp(key, p->mediaKey);
   p->media = m;
+  p->mediaAt = mono(p);
   snprintf(p->mediaKey, sizeof p->mediaKey, "%s", key);
-  cJSON *o = party_params(p);
-  cJSON_AddItemToObject(o, "p_media", party_media_json(&m));
   if (!same) {
     PartyPlayback next;
     memset(&next, 0, sizeof next);
@@ -917,11 +949,10 @@ void party_media_changed(Party *p) {
     snprintf(next.mediaKey, sizeof next.mediaKey, "%s", key);
     p->pb = next;
     p->hasPb = 1;
-    cJSON_AddItemToObject(o, "p_playback", party_playback_json(&next));
     p->nIgnored = 0;
-    p->persistAt = 0;
+    p->persistAt = p->userSeekAt = 0;
   }
-  rpc_simple(p, K_UPDATE, "watch_party_update", o);
+  send_media(p, !same);
 }
 
 /* ---- the player, every 250 ms ---- */
@@ -961,6 +992,29 @@ void party_catch_up(Party *p) {
     set_behind(p, 0);
     p->haveSeq = 0;
   }
+}
+int party_user_seek(Party *p, double targetMs) {
+  PartyLocal L;
+  memset(&L, 0, sizeof L);
+  if (!p->active || !p->hasPb || !p->env.local)
+    return PS_GO;
+  p->env.local(p->env.ud, &L);
+  if (!L.open || strcmp(L.key, p->mediaKey))
+    return PS_GO; /* (not the party's film) */
+  long long target = (long long)targetMs, now = mono(p);
+  if (can_control(p)) {
+    p->userSeek = target;
+    p->userSeekAt = now + USER_SEEK_MS; /* (a held key is many seeks: the others get the last one) */
+  } else {
+    int own = party_own_seek(target, party_expected_ms(&p->pb, party_now_ms(p), (long long)L.durMs), p->behind);
+    if (own != OS_BEHIND) {
+      party_catch_up(p);
+      return own == OS_CATCH_UP ? PS_CAUGHT_UP : PS_BLOCKED;
+    }
+    set_behind(p, 1);
+  }
+  p->lastSeek = now;
+  return PS_GO;
 }
 static void sync_tick(Party *p, long long now) {
   PartyLocal L;
@@ -1015,6 +1069,7 @@ static void sync_tick(Party *p, long long now) {
 
   if (!L.open || !sameMedia || !L.hasPos || L.error || L.background) {
     clear_nudge(p);
+    p->haveSeq = 0; /* (back from there, the party's state is taken up anew: the system's pause is not the viewer's) */
     return;
   }
   if (!p->hasPb) {
@@ -1033,7 +1088,7 @@ static void sync_tick(Party *p, long long now) {
     clear_nudge(p);
     p->mismatchSince = 0;
     long long gap = party_expected_ms(&p->pb, party_now_ms(p), durMs) - posMs;
-    if (party_should_rejoin(gap, L.playing && !L.loading))
+    if (party_should_rejoin(gap, L.playing && !L.loading && !L.seeking))
       set_behind(p, 0);
     else {
       p->wasBehind = 1;
@@ -1049,6 +1104,11 @@ static void sync_tick(Party *p, long long now) {
 
   const PartyPlayback *pb = &p->pb;
   long long expected = party_expected_ms(pb, party_now_ms(p), durMs);
+  int lead = control && watching_alone(p);
+  if (!p->haveSeq && lead) { /* the film just opened, or the app is back, and no one else watches: from where it is */
+    publish(p, !L.playing, posMs, pb->rate, 0);
+    expected = posMs;
+  }
   if (!p->haveSeq || p->lastSeq != pb->seq || strcmp(p->lastSeqMember, pb->memberId)) {
     int forced = !p->haveSeq;
     p->haveSeq = 1;
@@ -1093,22 +1153,13 @@ static void sync_tick(Party *p, long long now) {
     return;
   p->lastCorrection = now;
   long long drift = posMs - expected, dist = drift < 0 ? -drift : drift;
-  if (control) {
-    /* someone with the controls seeks or changes the speed by hand: that is the party's new state */
-    if (dist > PARTY_SEEK_THRESHOLD_MS && !pb->paused) {
-      publish(p, 0, posMs, p->nudging ? pb->rate : L.speed, 0); /* (a nudge is not the speed the user chose) */
-      return;
-    }
-    if (pb->paused && dist > PARTY_PAUSED_TOLERANCE_MS && !L.seeking && p->lastSeek) {
-      publish(p, 1, posMs, pb->rate, 0);
-      return;
-    }
-    if (!p->nudging && fabsf(L.speed - pb->rate) > 0.01f) {
+  if (!p->nudging && fabsf(L.speed - pb->rate) > 0.01f) {
+    if (control) { /* the speed changed by hand is the party's new one */
       publish(p, !L.playing, posMs, L.speed, 0);
       return;
     }
-  } else if (!p->nudging && fabsf(L.speed - pb->rate) > 0.01f)
     p->env.set_rate(p->env.ud, pb->rate);
+  }
   if (p->measureSeekLead && !pb->paused) {
     p->measureSeekLead = 0;
     if (dist < MAX_SEEK_LEAD_MS) {
@@ -1116,8 +1167,16 @@ static void sync_tick(Party *p, long long now) {
       p->seekLead = lead < 0 ? 0 : lead > MAX_SEEK_LEAD_MS ? MAX_SEEK_LEAD_MS : lead;
     }
   }
+  /* A device that is off catches up with the party, also one that may control it: only a seek made by hand
+     (party_user_seek) moves the others. With no one else watching there is no one to catch up with. */
   double value = 0;
-  switch (party_correction(posMs, expected, pb, p->nudging, &value)) {
+  int fix = party_correction(posMs, expected, pb, p->nudging, &value);
+  if (fix != PC_INSYNC && lead) {
+    clear_nudge(p);
+    publish(p, pb->paused, posMs, pb->rate, 0);
+    return;
+  }
+  switch (fix) {
   case PC_SEEK: {
     clear_nudge(p);
     double target = pb->paused ? value : value + (double)p->seekLead;
@@ -1140,8 +1199,16 @@ static void sync_tick(Party *p, long long now) {
   }
 }
 
-/* the one who coordinates pauses the party for a member who is loading or buffering, and resumes it when they are ready
- */
+/* someone who has the party's film ready: worth playing on for */
+static int anyone_ready(const PartyView *v) {
+  for (int i = 0; i < v->nPresence; i++)
+    if (v->presence[i].status == PM_READY && v->presence[i].hasMediaKey &&
+        !strcmp(v->presence[i].mediaKey, v->mediaKey))
+      return 1;
+  return 0;
+}
+/* the one who coordinates pauses the party for a member who is loading or buffering (itself included), and resumes it
+   when they are ready */
 static void coord_tick(Party *p, long long now) {
   if (!p->connected)
     return;
@@ -1160,14 +1227,21 @@ static void coord_tick(Party *p, long long now) {
   PartyPlayback pb = p->pb;
   if (!pb.paused) {
     int graceOver = !p->resumedAt || now - p->resumedAt > RESUME_GRACE_MS;
-    if (waiting && graceOver) {
-      publish(p, 1, party_expected_ms(&pb, party_now_ms(p), 0), pb.rate, 1);
+    if (waiting && graceOver && !watching_alone(p)) {
+      long long at = party_expected_ms(&pb, party_now_ms(p), 0);
+      PartyLocal L;
+      memset(&L, 0, sizeof L);
+      if (p->env.local && p->hasLocal && p->local.status == PM_BUFFERING)
+        p->env.local(p->env.ud, &L);
+      if (L.hasPos && (long long)L.posMs < at)
+        at = (long long)L.posMs; /* held up here: from this device's own picture, or it would skip what it missed */
+      publish(p, 1, at, pb.rate, 1);
       p->waitStartedAt = now;
     }
   } else if (pb.waiting) {
     if (!p->waitStartedAt)
       p->waitStartedAt = now;
-    if (!waiting || now - p->waitStartedAt > WAIT_LIMIT_MS) {
+    if (!waiting || (now - p->waitStartedAt > WAIT_LIMIT_MS && anyone_ready(&v))) {
       for (int i = 0; i < waiting; i++)
         ignore_add(p, ids[i]);
       publish(p, 0, pb.positionMs, pb.rate, 0);
@@ -1212,7 +1286,19 @@ void party_tick(Party *p) {
     p->nextCoordTick = now + COORD_TICK_MS;
     coord_tick(p, now);
   }
+  if (p->userSeekAt && now >= p->userSeekAt) {
+    p->userSeekAt = 0;
+    if (p->hasPb && can_control(p)) {
+      publish(p, p->pb.paused, p->userSeek, p->pb.rate, p->pb.waiting);
+      p->haveSeq = 1; /* (the player is on its way there: nothing to take up) */
+      p->lastSeq = p->pb.seq;
+      snprintf(p->lastSeqMember, sizeof p->lastSeqMember, "%s", p->self);
+      p->lastSeek = now;
+    }
+  }
   if (now >= p->nextLocalTick) {
+    if (now - p->nextLocalTick > STALLED_MS)
+      p->haveSeq = 0; /* (the app was suspended: as back from the background) */
     p->nextLocalTick = now + LOCAL_TICK_MS;
     sync_tick(p, now);
   }
@@ -1348,6 +1434,8 @@ void party_set_host_only(Party *p, int on) {
   if (!p->active || !is_host(p) || p->hostOnly == on)
     return;
   p->hostOnly = on;
+  if (on && p->hasPb && strcmp(p->pb.memberId, p->self)) /* (only the host's own state counts from here on) */
+    publish(p, p->pb.paused, party_expected_ms(&p->pb, party_now_ms(p), 0), p->pb.rate, p->pb.waiting);
   cJSON *o = party_params(p);
   cJSON_AddBoolToObject(o, "p_host_only", on);
   rpc_simple(p, K_HOSTONLY, "watch_party_set_host_only", o);

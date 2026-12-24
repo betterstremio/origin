@@ -121,7 +121,7 @@ static void env_set_paused(void *ud, int paused) {
 }
 static void env_seek(void *ud, double ms) {
   (void)ud;
-  player_cast(3, ms / 1000.0);
+  player_party_seek(ms / 1000.0);
 }
 static void env_set_rate(void *ud, float rate) {
   (void)ud;
@@ -270,6 +270,12 @@ void partyapp_catch_up(void) {
   if (party)
     party_catch_up(party);
 }
+int partyapp_user_seek(double sec) {
+  int r = party ? party_user_seek(party, sec * 1000.0) : PS_GO;
+  if (r == PS_BLOCKED)
+    toast(T("Only the host controls playback"), 3000, NULL);
+  return r == PS_GO;
+}
 void partyapp_remove(const char *memberId) {
   if (party)
     party_remove_member(party, memberId);
@@ -365,6 +371,6 @@ void partyapp_tick(void) {
   if (!party)
     return; /* (what came in ended it: the player closed meanwhile) */
   party_tick(party);
-  if (!party_active(party))
+  if (party && !party_active(party))
     player_party_reset_rate();
 }

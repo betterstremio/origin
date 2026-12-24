@@ -4115,6 +4115,7 @@ static void toggle(void) {
 
 /* ---- seeking: presses add up and commit after 1.2 s, or on every press with Instant seeking ---- */
 static void commit_seek_mode(int instant);
+static void cancel_seek(void);
 static double seek_by(int dir) {
   if (P.barDown)
     return -1; /* the held scrub owns the target until release */
@@ -4170,6 +4171,10 @@ static void commit_seek_mode(int instant) {
   if (P.seekT < 0)
     return;
   double t = P.seekT, was = tlog() ? video_time() : 0;
+  if (!partyapp_user_seek(t)) {
+    cancel_seek();
+    return;
+  }
   P.seekT = -1;
   resume_drop();
   P.seekLast = t;
@@ -4331,8 +4336,10 @@ static void prompt_go(int i) {
     if (P.mode == 3)
       P.mode = 0;
     paint_prompt();
-    resume_drop();
-    video_seek(to);
+    if (partyapp_user_seek(to)) {
+      resume_drop();
+      video_seek(to);
+    }
   } else if (!strcmp(id, "credits"))
     dismiss_prompt();
   else
@@ -6050,6 +6057,8 @@ static int tray_key(int k) {
 /* from the very start: the skips and the credits card are offered again */
 static void from_start(void) {
   cancel_seek();
+  if (!partyapp_user_seek(0))
+    return;
   memset(P.dismissed, 0, sizeof P.dismissed);
   P.prompt.k = 0;
   paint_prompt();
@@ -7607,10 +7616,16 @@ void player_cast(int cmd, double pos) {
   } else if (cmd == 2 && paused())
     video_play();
   else if (cmd == 3 && P.live) {
-    resume_drop();
-    video_seek(pos < 0 ? 0 : pos);
+    if (partyapp_user_seek(pos < 0 ? 0 : pos))
+      player_party_seek(pos);
   } else if (cmd == 4)
     close_player(0, 0);
+}
+void player_party_seek(double sec) {
+  if (!P.open || P.closing || !P.live)
+    return;
+  resume_drop();
+  video_seek(sec < 0 ? 0 : sec);
 }
 /* the subtitles and audio as the trays list them, for a phone: ids it hands back as they are ("off", "emb:<track>",
    "ext1:<n>" the stream's and OpenSubtitles', "ext2:<n>" the addons', audio "<track>" or "file:<ordinal>") */
@@ -7773,6 +7788,14 @@ int player_party_open(const PartyMedia *m) {
   char vid[80];
   if (!party_video_id(m, vid, sizeof vid))
     return 0;
+  PartyMedia now;
+  char have[PARTY_KEY], want[PARTY_KEY];
+  if (player_party_describe(&now)) { /* autoplay may have moved to the same episode first: it is not opened twice */
+    party_media_key(&now, have);
+    party_media_key(m, want);
+    if (!strcmp(have, want))
+      return 1;
+  }
   open_title(m->metaType, m->metaId);
   choose_prepared(vid, 1);
   return 1;

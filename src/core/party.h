@@ -99,6 +99,11 @@ void party_end(Party *p); /* the host ends it for everyone */
 void party_set_host_only(Party *p, int on); /* the host only */
 void party_remove_member(Party *p, const char *memberId); /* the host only */
 void party_catch_up(Party *p); /* a guest who fell behind by hand rejoins the party's moment */
+/* The viewer seeks by hand: asked before the player does it. With the controls everyone follows; without them a seek
+   back leaves this device on its own timeline ("behind"), and any other is not done: one that lands near the party
+   ends being behind, the rest stay where the party is. */
+enum { PS_BLOCKED, PS_CAUGHT_UP, PS_GO };
+int party_user_seek(Party *p, double targetMs); /* PS_GO: do it */
 
 /* The player calls this when a film opens or its source changes under a running party: the host tells everyone the
    new media (env->describe) at position 0 */

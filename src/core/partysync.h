@@ -147,7 +147,7 @@ typedef struct {
   int hostOnly;
   PartyMember members[PARTY_MAX_MEMBERS];
   int nMembers;
-  PartyPresence presence[PARTY_MAX_MEMBERS]; /* the others who are in the channel (not self) */
+  PartyPresence presence[PARTY_MAX_MEMBERS]; /* those in the channel, self included once it has said what it does */
   int nPresence;
   char mediaKey[PARTY_KEY];
 } PartyView;

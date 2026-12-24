@@ -21,6 +21,7 @@ void partyapp_leave(void);
 void partyapp_end(void); /* the host: ends it for everyone */
 void partyapp_set_host_only(int on);
 void partyapp_catch_up(void);
+int partyapp_user_seek(double sec); /* before every seek the viewer makes: 0 when it is not to be done (core/party.h) */
 void partyapp_remove(const char *memberId);
 const char *partyapp_error_text(int err); /* translated, for a toast */
 

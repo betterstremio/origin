@@ -119,6 +119,7 @@ int player_party_describe(PartyMedia *m) {
 void player_party_set_rate(float speed) {}
 void player_party_reset_rate(void) {}
 void player_cast(int cmd, double pos) {}
+void player_party_seek(double sec) {}
 int player_party_open(const PartyMedia *m) {
   assert(!strcmp(m->metaId, "tt1"));
   opened++;

@@ -350,6 +350,9 @@ typedef struct {
   double seekTo;
   PartyMedia media;
   int noReply; /* RPCs never answered (a dead network) */
+  int slowBy; /* the answer to its next RPC takes this much longer */
+  int failFor; /* so many of its next RPCs answer with a server error */
+  int freeOnMedia; /* the app lets go of the party while it is being told of a film (its player closed) */
   /* what it was told */
   int nJoined, nLeft, nRemoved, nEnded, nMedia, nControl, nNotice, nCaught;
   int lastAction;
@@ -384,7 +387,7 @@ typedef struct {
   cJSON *media, *playback;
   struct {
     char id[16], dev[PARTY_ID], name[32];
-    int in;
+    int in, kicked;
   } m[8];
   int nextMember;
 } SParty;
@@ -507,7 +510,12 @@ static char *rpc_serve(int from, const char *fn, cJSON *a, int *status) {
     } else {
       int k = sp_by_device(sp, dev);
       int fresh = 0;
-      if (k < 0) {
+      for (int i = 0; i < sp->nm; i++)
+        if (sp->m[i].kicked && !strcmp(sp->m[i].dev, dev)) {
+          r = cJSON_CreateObject();
+          cJSON_AddStringToObject(r, "error", "removed");
+        }
+      if (!r && k < 0) {
         int count = 0;
         for (int i = 0; i < sp->nm; i++)
           count += sp->m[i].in;
@@ -585,6 +593,16 @@ static char *rpc_serve(int from, const char *fn, cJSON *a, int *status) {
             }
         cJSON_AddStringToObject(pl, "host_member_id", sp->host);
         to_channel(sp, from, "member_left", pl);
+      } else if (!strcmp(fn, "watch_party_remove_member")) {
+        int out = sp_member(sp, js_str(a, "p_member_id", ""));
+        if (out >= 0 && !strcmp(me, sp->host)) {
+          cJSON *pl = cJSON_CreateObject();
+          cJSON_AddStringToObject(pl, "member_id", sp->m[out].id);
+          cJSON_AddStringToObject(pl, "reason", "removed");
+          to_channel(sp, from, "member_left", pl); /* (the one removed is told too) */
+          sp->m[out].in = 0;
+          sp->m[out].kicked = 1;
+        }
       } else if (!strcmp(fn, "watch_party_end")) {
         sp->ended = 1;
         cJSON *pl = cJSON_CreateObject();
@@ -744,12 +762,18 @@ static void e_rpc(void *ud, const char *fn, const char *json, PartyRpcCb cb, voi
   int from = (int)(pe - peers);
   if (pe->noReply)
     return;
+  if (pe->failFor > 0) {
+    pe->failFor--;
+    queue_msg(NOW + 2 * LAT, from, 3, 0, "", cb, cbud, 503);
+    return;
+  }
   cJSON *a = cJSON_Parse(json);
   int status = 0;
   char *body = rpc_serve(from, fn, a, &status);
   cJSON_Delete(a);
   /* the server acts when the request arrives; the answer takes the same again */
-  queue_msg(NOW + 2 * LAT, from, 3, 0, body, cb, cbud, status);
+  queue_msg(NOW + 2 * LAT + pe->slowBy, from, 3, 0, body, cb, cbud, status);
+  pe->slowBy = 0;
   free(body);
 }
 static void e_connect(void *ud) {
@@ -790,7 +814,7 @@ static int e_local(void *ud, PartyLocal *l) {
   memset(l, 0, sizeof *l);
   l->open = pe->open;
   snprintf(l->key, sizeof l->key, "%s", pe->key);
-  l->hasPos = pe->open;
+  l->hasPos = pe->open && pe->rendered; /* (as player_party_local) */
   l->posMs = pe->pos;
   l->durMs = pe->dur;
   l->playing = pe->playing;
@@ -856,6 +880,11 @@ static void e_event(void *ud, const PartyEvent *e) {
   case PE_MEDIA:
     pe->nMedia++;
     pe->lastMedia = *e->media;
+    if (pe->freeOnMedia) {
+      party_free(pe->p);
+      pe->p = NULL;
+      break;
+    }
     /* the app opens the film where the party is */
     peer_open_film(pe, e->media, (double)party_resume_ms(pe->p));
     break;
@@ -1009,6 +1038,43 @@ static int do_join(int i, const char *code) {
     advance(STEP);
   return joined_err;
 }
+/* the viewer seeks, as the player does it: the party is asked first */
+static int hand_seek(int i, double to) {
+  int r = party_user_seek(peers[i].p, to);
+  if (r == PS_GO) {
+    peers[i].seeking = 1;
+    peers[i].seekAt = NOW + 300;
+    peers[i].seekTo = to;
+  }
+  return r;
+}
+/* a frame on the channel that no RPC stands behind: any member can send one */
+static void forge(int to, const char *event, const char *payload) {
+  char f[900];
+  snprintf(f, sizeof f,
+           "{\"topic\":\"realtime:watch-party:pid1\",\"event\":\"broadcast\",\"payload\":{\"type\":\"broadcast\","
+           "\"event\":\"%s\",\"payload\":%s}}",
+           event, payload);
+  party_socket_text(peers[to].p, f, strlen(f));
+}
+/* lets ms pass; the furthest a device's picture jumped back meanwhile */
+static double thrown_back(int who, int ms) {
+  double worst = 0, last = peers[who].pos;
+  for (int t = 0; t < ms; t += 50) {
+    advance(50);
+    if (last - peers[who].pos > worst)
+      worst = last - peers[who].pos;
+    last = peers[who].pos;
+  }
+  return worst;
+}
+static void two_playing(const PartyMedia *m) {
+  world_reset();
+  do_create(0, m);
+  advance(2000);
+  do_join(1, "KQ2N7A");
+  advance(15000);
+}
 static double gap(int a, int b) {
   double d = peers[a].pos - peers[b].pos;
   return d < 0 ? -d : d;
@@ -1063,9 +1129,7 @@ static void sim_tests(void) {
   verdict("the host resumes: the guest resumes, in step",
           peers[1].playing && peers[1].lastAction == PN_RESUMED && gap(0, 1) < 400);
   double before = peers[1].pos;
-  peers[0].seeking = 1;
-  peers[0].seekAt = NOW + 300;
-  peers[0].seekTo = 3000000;
+  hand_seek(0, 3000000);
   advance(4000);
   verdict("the host seeks to 50:00: the guest follows",
           peers[1].pos > 2990000 && peers[1].pos < 3015000 && before < 100000);
@@ -1079,9 +1143,7 @@ static void sim_tests(void) {
   peers[1].playing = 1;
   advance(3500);
   verdict("... and resumes", peers[0].playing && gap(0, 1) < 500);
-  peers[1].seeking = 1;
-  peers[1].seekAt = NOW + 300;
-  peers[1].seekTo = 1000000;
+  hand_seek(1, 1000000);
   advance(5000);
   verdict("a guest seeks back to 16:40: the host goes there",
           peers[0].pos > 1000000 && peers[0].pos < 1015000 && gap(0, 1) < 500);
@@ -1114,7 +1176,7 @@ static void sim_tests(void) {
   /* ---- a guest who is loading holds the party ---- */
   peers[1].loading = 1; /* it buffers */
   advance(2500);
-  verdict("a buffering guest: the host pauses the party for it (waiting)", !peers[0].playing || peers[0].pos > 0);
+  verdict("a buffering guest: the host pauses the party for it (waiting)", !peers[0].playing);
   advance(500);
   PartyPlayback seen = peers[0].p->pb;
   verdict("... the party's state says waiting", seen.waiting && seen.paused);
@@ -1169,11 +1231,16 @@ static void sim_tests(void) {
   verdict("a pause shorter than the grace is undone, no harm", peers[1].playing && gap(0, 1) < 800);
   int paused = 0;
   seeks = peers[1].nSeeks;
-  peers[1].seeking = 1;
-  peers[1].seekAt = NOW + 300;
-  peers[1].seekTo = peers[1].pos - 100000; /* a guest seeks back by hand: no one else follows */
+  verdict("a guest may not seek ahead of a host-only room", hand_seek(1, peers[1].pos + 60000) == PS_BLOCKED);
+  hand_seek(1, peers[1].pos - 100000); /* a guest seeks back by hand: no one else follows */
   advance(6000);
   verdict("a guest's own seek in a host-only room does not move the host", peers[0].pos > hostBefore + 8000 && !paused);
+  party_info(peers[1].p, &in);
+  verdict("... and the guest stays where it went, behind", in.behind && gap(0, 1) > 90000);
+  verdict("... until it seeks to the party again", hand_seek(1, peers[0].pos) == PS_CAUGHT_UP);
+  advance(3000);
+  party_info(peers[1].p, &in);
+  verdict("... which brings it back in step", !in.behind && gap(0, 1) < 600);
   party_set_host_only(peers[0].p, 0);
   advance(1500);
   verdict("host-only off: the guest can control again", peers[1].nControl == 2);
@@ -1337,6 +1404,192 @@ static void sim_tests(void) {
     advance(1500);
     verdict("host-only: a state from a member who is not the host is dropped", peers[1].playing);
   }
+
+  /* ---- a device that is off catches up; only what a viewer does moves the others ---- */
+  two_playing(&film);
+  peers[0].loading = 1; /* the host itself buffers */
+  advance(5000);
+  verdict("the host buffers: the party waits for it too", !peers[1].playing && peers[1].p->pb.waiting);
+  advance(5000);
+  peers[0].loading = 0;
+  verdict("... no one is thrown back when it recovers", thrown_back(1, 6000) < 600 && gap(0, 1) < 600);
+  verdict("... the host misses nothing, and both play", !peers[0].nSeeks && peers[0].playing && peers[1].playing);
+  two_playing(&film);
+  peers[1].loading = 1; /* a slow guest, past the 15 s the party waits */
+  advance(30000);
+  double ahead = peers[0].pos - peers[1].pos;
+  peers[1].loading = 0;
+  verdict("a guest far behind after a long wait does not drag the host back",
+          ahead > 5000 && thrown_back(0, 8000) < 600);
+  verdict("... it catches up itself", gap(0, 1) < 800);
+  two_playing(&film);
+  peers[1].background = 1; /* it leaves the app, whose player the system pauses */
+  peers[1].playing = 0;
+  advance(20000);
+  peers[1].background = 0;
+  verdict("back from the background: the host is not thrown back or paused", thrown_back(0, 8000) < 600 && peers[0].playing);
+  verdict("... the one who came back plays on with the party", peers[1].playing && gap(0, 1) < 800);
+  two_playing(&film);
+  peers[0].loading = peers[1].loading = 1; /* no one can play: no reason to go on without them */
+  advance(40000);
+  verdict("everyone buffers for 40 s: the film waits for them", peers[0].p->pb.waiting);
+  peers[0].loading = peers[1].loading = 0;
+  double held = peers[0].pos;
+  advance(3000);
+  verdict("... and goes on where it stopped", peers[0].playing && peers[0].pos - held < 4000 && gap(0, 1) < 800);
+
+  /* ---- alone in the party: it follows the one who watches ---- */
+  world_reset();
+  do_create(0, &film);
+  advance(10000);
+  peers[0].loading = 1;
+  advance(40000);
+  held = peers[0].pos;
+  peers[0].loading = 0;
+  advance(5000);
+  verdict("a host alone buffers for 40 s: nothing is skipped",
+          peers[0].playing && peers[0].pos - held > 4000 && peers[0].pos - held < 5500 && !peers[0].nSeeks);
+  held = peers[0].pos;
+  peers[0].background = 1;
+  peers[0].playing = 0;
+  advance(600000);
+  peers[0].background = 0;
+  advance(3000);
+  verdict("... away for ten minutes: the film is where it was left, still paused",
+          !peers[0].playing && peers[0].pos == held);
+
+  /* ---- a held key is many seeks: the others are told once ---- */
+  two_playing(&film);
+  long long seq = peers[0].p->pb.seq;
+  for (int i = 1; i <= 20; i++) {
+    hand_seek(0, 600000 + i * 10000);
+    advance(100);
+  }
+  advance(5000);
+  verdict("a held seek key is one new state for the party", peers[0].p->pb.seq == seq + 1);
+  verdict("... and the guest is there", peers[1].pos > 800000 && gap(0, 1) < 800);
+  /* a seek while the party waits for someone keeps it waiting */
+  peers[1].loading = 1;
+  advance(3000);
+  hand_seek(0, 2000000);
+  advance(1000);
+  verdict("a seek while the party waits: it still waits", peers[0].p->pb.waiting && peers[0].p->pb.positionMs == 2000000);
+  peers[1].loading = 0;
+  advance(4000);
+  verdict("... and plays on from there when everyone is ready",
+          peers[0].playing && peers[1].playing && peers[1].pos > 2000000 && gap(0, 1) < 800);
+
+  /* ---- what a member says on the channel is asked of the server ---- */
+  world_reset();
+  do_create(0, &film);
+  advance(2000);
+  do_join(1, "KQ2N7A");
+  do_join(2, "KQ2N7A");
+  advance(5000);
+  party_set_host_only(peers[0].p, 1);
+  advance(1500);
+  int films = peers[1].nMedia, ctl = peers[1].nControl;
+  forge(1, "control", "{\"host_only\":false}");
+  forge(1, "member_left", "{\"member_id\":\"m9\",\"host_member_id\":\"m3\"}");
+  forge(1, "media", "{\"media\":{\"type\":\"movie\",\"meta_id\":\"tt9999\",\"meta_type\":\"movie\"}}");
+  forge(1, "member_left", "{\"member_id\":\"m2\",\"reason\":\"removed\"}");
+  forge(1, "ended", "{}");
+  party_info(peers[1].p, &in);
+  verdict("a forged control, host, film, removal and end change nothing at once",
+          in.active && in.hostOnly && !in.canControl && !strcmp(peers[1].p->host, "m1"));
+  advance(2000);
+  party_info(peers[1].p, &in);
+  verdict("... nor after the server was asked", in.active && in.hostOnly && in.nMembers == 3 && peers[1].playing &&
+                                                    peers[1].nMedia == films && peers[1].nControl == ctl &&
+                                                    !peers[1].nRemoved && !peers[1].nEnded);
+  peers[1].failFor = 1; /* the question about the next film is lost */
+  peer_open_film(&peers[0], &ep2, 0);
+  advance(9000);
+  verdict("a change of film whose question fails is asked again within seconds",
+          !strcmp(peers[1].key, "series|tt0944947|1|2"));
+
+  /* a guest seeks in the moment the host takes the controls: the others refuse that state, so it may not keep it */
+  two_playing(&film);
+  peers[1].playing = 0; /* (the state in force is the guest's) */
+  advance(3000);
+  peers[1].playing = 1;
+  advance(4000);
+  hand_seek(1, 3000000);
+  advance(USER_SEEK_MS - 20);
+  party_set_host_only(peers[0].p, 1);
+  advance(12000);
+  verdict("the controls taken while a guest seeks: both end where the host is",
+          peers[0].pos < 60000 && peers[1].playing && gap(0, 1) < 800);
+  do_join(2, "KQ2N7A");
+  advance(8000);
+  verdict("... and one who joins then is in step too", peers[2].playing && gap(0, 2) < 800);
+
+  /* a real removal: the server says so when asked */
+  two_playing(&film);
+  party_remove_member(peers[0].p, peers[1].p->self);
+  advance(2000);
+  party_info(peers[0].p, &in);
+  verdict("the host removes a guest: it is told, and out", peers[1].nRemoved == 1 && !party_active(peers[1].p));
+  verdict("... the host sees one member, and plays on", in.nMembers == 1 && peers[0].nLeft == 1 && peers[0].playing);
+  verdict("... and the guest can't come back with the code", do_join(1, "KQ2N7A") == PERR_REMOVED);
+
+  /* an answer that was overtaken: the guest's own pause is stored, answered late, after the host moved on */
+  two_playing(&ep1);
+  peers[1].playing = 0;
+  while (!peers[1].p->persistAt)
+    advance(STEP);
+  peers[1].slowBy = 4000;
+  while (peers[1].p->persistAt)
+    advance(STEP);
+  verdict("(the guest's pause is the party's)", !peers[0].playing);
+  peer_open_film(&peers[0], &ep2, 0);
+  advance(8000);
+  verdict("an old answer that comes late does not take the guest back to the last episode",
+          peers[1].nMedia == 2 && !strcmp(peers[1].key, "series|tt0944947|1|2"));
+
+  /* the film changes while a guest's connection is down */
+  two_playing(&ep1);
+  e_close(&peers[1]);
+  party_socket_closed(peers[1].p);
+  peer_open_film(&peers[0], &ep2, 0);
+  advance(15000);
+  verdict("a guest back on the channel learns of the film it missed", !strcmp(peers[1].key, "series|tt0944947|1|2"));
+
+  /* ---- the host's film is the party's ---- */
+  PartyMedia ep3;
+  media_of(&ep3, "series", "tt0944947", 1, 3, "Game of Thrones");
+  world_reset();
+  LAT = 300;
+  do_create(0, &ep1);
+  advance(5000);
+  do_join(1, "KQ2N7A");
+  advance(8000);
+  films = peers[0].nMedia;
+  peer_open_film(&peers[0], &ep2, 0);
+  advance(400);
+  peer_open_film(&peers[0], &ep3, 0);
+  advance(8000);
+  verdict("the host skips two episodes on a slow link: it is not sent back to the one it left",
+          peers[0].nMedia == films && !strcmp(peers[0].key, "series|tt0944947|1|3"));
+  verdict("... and the guest ends on the same one", !strcmp(peers[1].key, "series|tt0944947|1|3") && gap(0, 1) < 800);
+  peers[0].failFor = 1; /* the server never hears of the next one */
+  peer_open_film(&peers[0], &ep1, 0);
+  advance(20000);
+  verdict("a change the server never got is told again within seconds",
+          !strcmp(peers[0].key, "series|tt0944947|1|1") && !strcmp(peers[1].key, "series|tt0944947|1|1"));
+
+  /* ---- the app lets go of the party in the middle of an answer (run with SB_ASAN=1) ---- */
+  world_reset();
+  do_create(0, &ep1);
+  advance(2000);
+  do_join(1, "KQ2N7A");
+  advance(3000);
+  peers[1].freeOnMedia = 1;
+  peer_open_film(&peers[0], &ep2, 0);
+  advance(4000);
+  party_info(peers[0].p, &in);
+  verdict("a player that closes while the new film is announced: that device is out, the host goes on",
+          !peers[1].p && in.active && in.nMembers == 1);
 }
 
 int main(void) {

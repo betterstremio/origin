@@ -11,6 +11,7 @@ int player_party_describe(PartyMedia *m);
 void player_party_set_rate(float rate);
 void player_party_reset_rate(void);
 int player_party_open(const PartyMedia *m);
+void player_party_seek(double sec); /* the party's own seek (player_cast's is the viewer's, and moves the party) */
 #include "core/trailer.h"
 void player_init(void);
 void player_play(const Stream *s, const char *type, const char *id, const char *vid, int fromStart);
