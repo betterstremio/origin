@@ -314,7 +314,7 @@ static float kf(double at, float dur, const float *c, float delay) {
 }
 
 /* ---- state ---- */
-#define MAXBTN 8
+#define MAXBTN 10
 #define MAXROW 64
 #define AUDIO_MAX MAXROW /* the Matroska reader keeps up to 64 track entries */
 typedef struct {
@@ -3809,6 +3809,13 @@ void player_chapters(const char *url, const PlayerChapter *list, int n) {
 }
 
 /* ---- buttons ---- */
+/* Next source (#501): the video's next best stream, as Play would choose it, without going back to the list. The ones
+   passed over stay out for this video only (best_pass) and are never taken for failed: one that plays may just be
+   the wrong one. The button goes when the search finds nothing left (nsrcNone) */
+static char nsrcNone[80];
+static int next_source_ok(void) {
+  return P.open && !P.closing && !P.isTrailer && P.st.url[0] && strcmp(P.type, "other") && strcmp(nsrcNone, P.vid);
+}
 static void build_btns(void) {
   const char *fid = P.nbtn && P.bIdx < P.nbtn ? P.btns[P.bIdx].id
                                               : NULL; /* the focus stays on the same button when the row changes */
@@ -3826,6 +3833,10 @@ static void build_btns(void) {
   B("pp", "p_pause", "", 1);
   if (!P.isTrailer && P.next.has) {
     B("nxt", "p_next", T("Next episode"), 0);
+    P.btns[i - 1].nx = 1;
+  }
+  if (next_source_ok()) {
+    B("nsrc", "p_nsrc", T("Next source"), 0);
     P.btns[i - 1].nx = 1;
   }
   if (!P.isTrailer) {
@@ -5898,6 +5909,7 @@ static void dly_key(int k) {
   else if (k == K_UP || k == K_DOWN)
     nudge_start(&P.nudge, k);
 }
+static void next_source(void);
 static void act(const char *id) {
   if (!strcmp(id, "pp"))
     toggle();
@@ -5907,6 +5919,8 @@ static void act(const char *id) {
     next_aspect();
   else if (!strcmp(id, "nxt"))
     next_auto();
+  else if (!strcmp(id, "nsrc"))
+    next_source();
   else if (!strcmp(id, "cc"))
     cc_toggle();
   else
@@ -7052,6 +7066,8 @@ static void open_title(const char *type, const char *id) {
   }
   if (!P.open) {
     memset(&P, 0, sizeof P);
+    best_pass_clear(); /* (Next source's passes are this opening's alone) */
+    nsrcNone[0] = 0;
     sx_begin_quick(1); /* the page's logo moves into the player */
     char sk[80];
     snprintf(sk, sizeof sk, "logo:%s", id);
@@ -7151,6 +7167,47 @@ static void try_next(void) {
   set_status(T("Choosing the best stream"));
   bestSess++;
   bestTok = best_choose(P.type, P.vid, best_runtime(P.meta), on_best_status, on_best_done, (void *)(uintptr_t)bestSess);
+}
+/* Next source: the film plays on while the next one is found, then that one plays from the same place (a debrid
+   notice clip from the library's place); one that fails before its picture runs leads on to the next by itself */
+static unsigned nsrcSess;
+static void on_next_source(const Stream *s, const BestRate *r, void *ud) {
+  if (!P.open || P.closing || (unsigned)(uintptr_t)ud != bestSess || nsrcSess != bestSess)
+    return;
+  bestTok = 0;
+  if (!s) {
+    snprintf(nsrcNone, sizeof nsrcNone, "%s", P.vid);
+    toast(T("No other source"), 3000, NULL);
+    if (P.bIdx < P.nbtn && !strcmp(P.btns[P.bIdx].id, "nsrc"))
+      P.bIdx = 0; /* (the focus to Play, not to the button that took its place) */
+    build_btns();
+    return;
+  }
+  char lb[300];
+  const char *sum = r && r->sum[0] ? r->sum : "";
+  if (!sum[0] || strstr(sum, s->addon))
+    snprintf(lb, sizeof lb, "%s", sum[0] ? sum : s->addon);
+  else
+    snprintf(lb, sizeof lb, "%s  \xc2\xb7  %s", s->addon, sum);
+  fprintf(stderr, "[player] next source: %s\n", lb);
+  toast(lb, 4000, NULL);
+  double at = P.live && P.pictured && !clip_suspect() && strcmp(P.type, "tv") ? video_time() : 0;
+  Stream c = *s;
+  autoPick = 1;
+  autoTries = autoFromStart = 0;
+  play_stream(&c, P.vid, resume_sane(at) ? at : 0);
+}
+static void next_source(void) {
+  if (!next_source_ok() || (bestTok && nsrcSess == bestSess))
+    return; /* (pressed again while it looks: once is enough) */
+  fprintf(stderr, "[player] next source: passing over %s\n", P.sname);
+  best_pass(P.vid, &P.st);
+  toast(T("Finding the next source\xe2\x80\xa6"), 30000, NULL);
+  if (bestTok)
+    best_choose_cancel(bestTok);
+  nsrcSess = ++bestSess;
+  bestTok =
+      best_choose(P.type, P.vid, best_runtime(P.meta), on_best_status, on_next_source, (void *)(uintptr_t)bestSess);
 }
 static void choose_prepared(const char *vid, int fromStart) {
   autoPick = 1;
@@ -11109,6 +11166,8 @@ static void ph_geo(void) {
   if (P.menu || P.phM.v > 0.01f) {
     if (!trailer)
       ph_row_add("beg", T("Play from the beginning"), 0);
+    if (next_source_ok())
+      ph_row_add("nsrc", T("Next source"), 0);
     ph_row_add("nerd", T("Stats for nerds"), nerds_on());
     for (int i = 0; i < nm; i++) {
       char lb[48];

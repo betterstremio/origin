@@ -2245,8 +2245,47 @@ static void say(void) {
    stream on a build without the P2P engine, one that just failed (the stream's address is also checked by
    best_first_offer); ranked mode checks the same */
 _Static_assert(ADDONS_MAX <= BEST_FIRST_ADDONS, "BestFirst must have a place for every addon");
+/* Next source: the streams the viewer passed over for one video. Left out of that video's choices only and never taken
+   for failed (a stream that plays may have been passed for its quality); best_pass_clear() forgets them. By address
+   and by the file the addon names (filename and size): some addons seal every answer's links anew */
+#define PASSED_MAX 64
+static unsigned long long passed[PASSED_MAX];
+static int nPassed;
+static char passedVid[80];
+static unsigned long long passed_file(const Stream *s) {
+  if (!s->filename[0] || !(s->size > 0))
+    return 0;
+  char k[300];
+  snprintf(k, sizeof k, "%s|%.0f", s->filename, s->size);
+  return url_hash(k) ^ 0x9e3779b97f4a7c15ull;
+}
+void best_pass(const char *vid, const Stream *s) {
+  if (!vid || !s || !s->url[0])
+    return;
+  if (strcmp(vid, passedVid)) {
+    nPassed = 0;
+    snprintf(passedVid, sizeof passedVid, "%s", vid);
+  }
+  passed[nPassed++ % PASSED_MAX] = url_hash(s->url);
+  unsigned long long f = passed_file(s);
+  if (f)
+    passed[nPassed++ % PASSED_MAX] = f;
+}
+void best_pass_clear(void) {
+  nPassed = 0;
+  passedVid[0] = 0;
+}
+static int was_passed(const Stream *s) {
+  if (!nPassed || strcmp(F.vid, passedVid))
+    return 0;
+  unsigned long long h = url_hash(s->url), f = passed_file(s);
+  for (int i = 0; i < nPassed && i < PASSED_MAX; i++)
+    if (passed[i] == h || (f && passed[i] == f))
+      return 1;
+  return 0;
+}
 static int first_usable_and_fresh(const Stream *s) {
-  if (sb_stream_is_limit(s) || was_skipped(s))
+  if (sb_stream_is_limit(s) || was_skipped(s) || was_passed(s))
     return 0;
   if (stype_no_p2p(&F.ord) && is_p2p(s))
     return 0; /* Stream type "never P2P": a P2P stream is never played automatically (the list still has it) */
