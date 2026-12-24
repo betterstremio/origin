@@ -656,6 +656,19 @@ const char *plat_ui_locale(void) {
   }
   return locale[0] ? locale : NULL;
 }
+/* Settings > Time & language > Region > Short time: "HH:mm" or "h:mm tt" ('H' 24 hours, 'h' 12; quoted text skipped) */
+int plat_clock_24h(void) {
+  wchar_t f[80];
+  if (GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, LOCALE_SSHORTTIME, f, 80) <= 0)
+    return -1;
+  int q = 0;
+  for (const wchar_t *p = f; *p; p++)
+    if (*p == L'\'')
+      q = !q;
+    else if (!q && (*p == L'H' || *p == L'h'))
+      return *p == L'H';
+  return -1;
+}
 char *plat_luna_call(const char *uri, const char *payload, int timeoutMs) {
   (void)uri;
   (void)payload;

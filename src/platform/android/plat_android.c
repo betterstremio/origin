@@ -310,6 +310,10 @@ int plat_lifecycle(const SDL_Event *e) {
 const char *plat_ui_locale(void) {
   return locale[0] ? locale : NULL;
 }
+int plat_clock_24h(void) {
+  const char *c = getenv("SB_CLOCK24"); /* MainActivity: Settings > System > Date & time > Use 24-hour format */
+  return c && *c ? atoi(c) != 0 : -1;
+}
 char *plat_luna_call(const char *uri, const char *payload, int timeoutMs) {
   (void)uri;
   (void)payload;

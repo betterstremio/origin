@@ -46,6 +46,7 @@
 #include "core/touch.h"
 #include "screens/phone.h"
 #include "core/video.h"
+#include "core/clockfmt.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -725,7 +726,7 @@ static void clock_tick(void) {
   struct tm tm;
   localtime_r(&t, &tm);
   char s[8];
-  snprintf(s, sizeof s, "%02d:%02d", tm.tm_hour, tm.tm_min);
+  clock_hm(s, sizeof s, tm.tm_hour, tm.tm_min);
   if (strcmp(s, clockTxt)) {
     int first = !clockTxt[0];
     snprintf(clockOld, sizeof clockOld, "%s", clockTxt);

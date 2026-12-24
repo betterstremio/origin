@@ -118,6 +118,9 @@ int plat_lifecycle(const SDL_Event *e) {
 const char *plat_ui_locale(void) {
   return NULL;
 } /* the Mac preview: $LANG decides */
+int plat_clock_24h(void) {
+  return -1;
+} /* ($LANG's region, or SB_CLOCK=12) */
 char *plat_luna_call(const char *uri, const char *payload, int timeoutMs) {
   (void)uri;
   (void)payload;

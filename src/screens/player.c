@@ -52,6 +52,7 @@
 #include "core/stallwatch.h"
 #include "core/addons.h"
 #include "core/subsync.h"
+#include "core/clockfmt.h"
 #include "ui/asssubs.h"
 #include "core/form.h"
 #include "screens/phone.h"
@@ -9646,7 +9647,7 @@ static void draw_osd(void) {
         struct tm tm;
         localtime_r(&t, &tm);
         char e[16];
-        snprintf(e, sizeof e, "%02d:%02d", tm.tm_hour, tm.tm_min);
+        clock_hm(e, sizeof e, tm.tm_hour, tm.tm_min);
         snprintf(s, sizeof s, "%s", T1("Ends at {t}", "t", e));
         text_upper(s, sizeof s);
       }

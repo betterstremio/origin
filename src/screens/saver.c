@@ -11,6 +11,7 @@
 #include "core/i18n.h"
 #include "core/store.h"
 #include "core/form.h"
+#include "core/clockfmt.h"
 #include "ui/gfx.h"
 #include "ui/text.h"
 #include "ui/img.h"
@@ -105,7 +106,7 @@ static void clock_update(void) {
   struct tm tm;
   localtime_r(&t, &tm);
   char h[4], m[4];
-  snprintf(h, sizeof h, "%02d", tm.tm_hour);
+  clock_hour(h, sizeof h, tm.tm_hour);
   snprintf(m, sizeof m, "%02d", tm.tm_min);
   if (strcmp(h, SS.hh)) {
     if (SS.hh[0])
@@ -489,8 +490,8 @@ void saver_draw(void) {
     cell -= 1.5f;
   } /* tabular figures, measured once */
   {
-    float tlh = text_line_height(88), dlh = text_line_height(24), wh = cell * 2, wm = cell * 2, tw = wh + wc + wm,
-          dw = SS.date[0] ? text_width(SS.date, 24, 400, 0.3f) : 0;
+    float tlh = text_line_height(88), dlh = text_line_height(24), wh = cell * (SS.hh[1] ? 2 : 1), wm = cell * 2,
+          tw = wh + wc + wm, dw = SS.date[0] ? text_width(SS.date, 24, 400, 0.3f) : 0;
     float cw = (tw > dw ? tw : dw) + 96, ch = tlh + 6 + dlh + 44, right = !SS.mir,
           tx = right ? SB_W - 96 + 48 - cw - SS.clockDx : 96 - 48 + SS.clockDx, ty = SB_H - 84 + 22 - ch - SS.clockDy;
     if (!SS.flowInit) {
