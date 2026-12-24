@@ -785,8 +785,8 @@ static void draw_page(void) {
   } else if (kind == 1 && board_disc_type() == 3 && board_ph_empty(kind)) {
     float ey = y0 + th + 120;
     text_draw(T("No catalogues yet"), SB_W / 2, ey, PH_TX_ROW + 5, 700, PH_TXT, 0, SB_W - 2 * PH_M, ALIGN_CENTER);
-    text_draw_wrapped(T("Addons you install in Stremio or Nuvio show their catalogues here. Collections imported from "
-                        "your phone show here too."),
+    text_draw_wrapped(T("Addons you install in Stremio or Nuvio show their catalogues here. Collections you import "
+                        "show here too."),
                       SB_W / 2, ey + 36, SB_W - 2 * PH_M - 16, 4, PH_TX_BODY, 400, PH_TXT2, 0, ALIGN_CENTER, 0);
     y = ey + 160;
   } else if (kind == 1 && board_is_live() && board_ph_empty(kind)) {

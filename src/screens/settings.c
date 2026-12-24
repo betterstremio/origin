@@ -713,19 +713,16 @@ static int recs_opts(void) {
   if (!tmdb_builtin()) { /* the key the picks need: pasted on a computer, from the phone on a TV, or from the Nuvio
                             account by itself */
     int ck = tmdb_key_check_state() == TK_CHECKING, has = tmdb_has_key(), nv = tmdb_key_from_nuvio();
-#if SB_WINDOWED
+    /* the TV's words, or where the key is added on the device itself (a computer pastes it, a phone opens the page) */
+#define HERE(tv, here) FORM_SAYS(tv, here, here)
     const char *d =
-        ck ? "Checking the key with TMDB\xe2\x80\xa6"
-        : nv
-            ? "Using the key from your Nuvio account. OK to use your own instead (Settings \xe2\x80\xba Keys can remove it)"
-        : has ? "Using your own key. OK to change it"
-              : "Needed for picks. OK to add your key";
-#else
-    const char *d = ck    ? "Checking the key with TMDB\xe2\x80\xa6"
-                    : nv  ? "In use, from your Nuvio account. Nothing to do. OK to use a different key from your phone"
-                    : has ? "In use. OK to use a different key from your phone"
-                          : "Needed for picks. OK to add it from your phone";
-#endif
+        ck    ? "Checking the key with TMDB\xe2\x80\xa6"
+        : nv  ? HERE("In use, from your Nuvio account. Nothing to do. OK to use a different key from your phone",
+                     "Using the key from your Nuvio account. OK to use your own instead (Settings \xe2\x80\xba Keys can "
+                      "remove it)")
+        : has ? HERE("In use. OK to use a different key from your phone", "Using your own key. OK to change it")
+              : HERE("Needed for picks. OK to add it from your phone", "Needed for picks. OK to add your key");
+#undef HERE
     set_act(&recsS[n++], "__tmdbKey", "TMDB key", d);
   }
   set_s(&recsS[n++], "homeLayout", "Home layout", "Cinematic: a billboard and cards that open, as on Netflix", HLAY, 2,
@@ -795,21 +792,21 @@ static int keys_opts(void) {
   int n = 0;
   tmdbOn = tmdb_has_key();
   traktOn = trakt_has_key();
-  set_act(&keyS[n++], "__coll", "Collections", "Rows of tiles on Home. OK to import or remove them from your phone");
+  set_act(&keyS[n++], "__coll", "Collections",
+          FORM_SAYS("Rows of tiles on Home. OK to import or remove them from your phone",
+                    "Rows of tiles on Home. OK to import or remove them from your phone",
+                    "Rows of tiles on Home. OK to import or remove them"));
   if (!tmdb_builtin()) { /* where the key comes from, said plainly, with each choice its own row: keep the Nuvio
        account's key, remove it and add your own, or go back to the account's */
     int nv = tmdbOn && tmdb_key_from_nuvio(), nvHas = acct_is_nuvio() && nv_has_tmdb_key();
-#if SB_WINDOWED
-#define ADD_HOW "paste"
-#else
-#define ADD_HOW "add from your phone"
-#endif
+#define TMDB_ROW(how) /* (a computer pastes the key; a phone opens the page, where it is pasted) */        \
+  (nv ? "Using the key from your Nuvio account, for For You picks and titles in your language. OK to " how \
+        " your own key instead"                                                                            \
+   : tmdbOn ? "Using your own key, for For You picks and titles in your language. OK to change it"         \
+            : "None. For You picks and titles in your language need one. OK to " how " your key")
     set_act(&keyS[n++], "__tmdb", "TMDB key",
-            nv ? "Using the key from your Nuvio account, for For You picks and titles in your language. OK to " ADD_HOW
-                 " your own key instead"
-            : tmdbOn ? "Using your own key, for For You picks and titles in your language. OK to change it"
-                     : "None. For You picks and titles in your language need one. OK to " ADD_HOW " your key");
-#undef ADD_HOW
+            FORM_SAYS(TMDB_ROW("add from your phone"), TMDB_ROW("paste"), TMDB_ROW("paste")));
+#undef TMDB_ROW
     if (nv)
       set_act(
           &keyS[n++], "__tmdbOff", "Stop using the Nuvio key",
@@ -827,7 +824,8 @@ static int keys_opts(void) {
   if (!trakt_builtin())
     set_act(&keyS[n++], "__trakt", "Ratings and reviews",
             traktOn ? "The rating, its spread and people\xe2\x80\x99s comments, from Trakt. OK to change the id"
-                    : "OK to add a Trakt client id from your phone");
+                    : FORM_SAYS("OK to add a Trakt client id from your phone",
+                                "OK to add a Trakt client id from your phone", "OK to add a Trakt client id"));
   if (traktOn && !trakt_builtin())
     set_act(&keyS[n++], "__traktOff", "Remove the Trakt id", "Ratings and comments from the other sources alone");
   const char *server = store_get("lanStream", "");
