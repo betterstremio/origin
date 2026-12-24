@@ -893,8 +893,15 @@ void lift_end(unsigned long long key, float x, float y, float w, float h, float 
   gfx_scale_pop();
 }
 /* a remote key drawn as on the remote, then what it does: OK, Back and Down round, the colour keys a small rounded
-   block with two dots; y is the line's middle. Returns the width taken. */
+   block with two dots; K_NONE the words alone (a desktop's hint for the mouse has no remote key). y is the line's
+   middle. Returns the width taken. */
 float key_hint(float x, float y, int key, const char *label, uint32_t col, int alignRight) {
+  if (key == K_NONE) {
+    float w = label && *label ? text_width(label, 22, 600, 0) : 0;
+    if (w > 0)
+      text_draw(label, alignRight ? x - w : x, y - text_line_height(22) / 2.0f, 22, 600, col, 0, 0, ALIGN_LEFT);
+    return w;
+  }
   float kw = key == K_RED || key == K_GREEN ? 42 : 38, kh = key == K_RED || key == K_GREEN ? 24 : 38,
         lw = label && *label ? 10 + text_width(label, 22, 600, 0) : 0, tot = kw + lw;
   float kx = alignRight ? x - tot : x, ky = y - kh / 2, a = ((col >> 24) & 255) / 255.0f;

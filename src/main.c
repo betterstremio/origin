@@ -26,10 +26,10 @@ static void on_alarm(int sig) {
 }
 static volatile int profN; /* the profiler is the TV's */
 #elif SB_CRASH_TO_SYSTEM
-/* Android: the crash is logged, then handed back to the system, which writes its own report (a tombstone, in logcat) */
 static volatile int profN;
 static void prof_start(void) {}
 static void prof_report(void) {}
+#ifndef __ANDROID__
 static void on_crash(int sig, siginfo_t *si, void *uc) {
   (void)uc;
   char b[160];
@@ -39,6 +39,7 @@ static void on_crash(int sig, siginfo_t *si, void *uc) {
   signal(sig, SIG_DFL);
   raise(sig);
 }
+#endif
 #else
 #include <ucontext.h>
 #include <time.h>
@@ -271,8 +272,10 @@ static void on_crash(int sig, siginfo_t *si, void *uc) {
 #include "core/keys.h"
 #include "ui/tedit.h"
 #include "core/app.h"
+#include "core/partyapp.h"
 #include "core/bgtrailer.h"
 #include "core/pace.h"
+#include "core/framestep.h"
 #include "core/stress.h"
 #include "core/nuvio.h"
 #include "screens/profiles.h"
@@ -659,11 +662,11 @@ static void to_layout(SDL_Window *win, int mx, int my, float *x, float *y) {
   *x = vw > 0 ? (mx * kx - vx) * SB_W / vw : 0;
   *y = vh > 0 ? (my * ky - vy) * SB_H / vh : 0;
 }
-#if SB_WEBOS || SB_TPK || defined(__ANDROID__)
-/* A TV left alone (webOS, Tizen, Android TV): after 30 s with nothing pressed, no film or trailer, no slide coming, no
-   picture on its way and no screensaver, the loop draws every 33 ms instead of every frame, as a Mac window does
-   (#216): the Home that only stands there costs about half the drawing. Any event wakes the wait at once, and a key
-   brings the full rate back on that same frame. Not while the panel's rate is being measured (it times consecutive
+#if SB_TV_IDLE
+/* A TV left alone (webOS, Tizen, Android TV, Apple TV): after 30 s with nothing pressed, no film or trailer, no slide
+   coming, no picture on its way and no screensaver, the loop draws every 33 ms instead of every frame, as a Mac window
+   does (#216): the Home that only stands there costs about half the drawing. Any event wakes the wait at once, and a
+   key brings the full rate back on that same frame. Not while the panel's rate is being measured (it times consecutive
    frames). */
 #define TV_IDLE_S 30
 #define TV_IDLE_MS 33
@@ -682,7 +685,7 @@ static int idle_k(void) {
     k = dK;
   return k > 4 ? 4 : k;
 }
-/* On a Mac, a window left alone for 30 s (nothing pressed or moved, no film, no trailer playing behind the Home, no
+/* A window left alone for 30 s (nothing pressed or moved, no film playing, no trailer playing behind the Home, no
    picture on its way) goes down to 30 frames a second (the fastest rate that still is a multiple of the monitor's, at
    most every 4th refresh): the idle Home costs about half again. The same key, click or move brings the full rate back. */
 static int dDeep;
@@ -796,6 +799,27 @@ static void boot_mark(const char *what) {
   snprintf(bootBuf + n, sizeof bootBuf - n, "%s%s %.0f", n ? ", " : "", what,
            (t.tv_sec - bootT0.tv_sec) * 1000.0 + (t.tv_nsec - bootT0.tv_nsec) / 1e6);
 }
+#if defined(SA_ONSTACK) && !SB_NO_SIGALTSTACK
+/* A stack overflow needs room for the report. Keep any stack the runtime set up. Alternate stacks are
+   per thread: we can supply one here for the main loop, other threads need one of their own. */
+static void crash_stack(void) {
+  stack_t current;
+  if (sigaltstack(NULL, &current) == 0 && (current.ss_flags & SS_DISABLE)) {
+    static unsigned char space[64 * 1024];
+    stack_t alt = { .ss_sp = space, .ss_size = sizeof space };
+    sigaltstack(&alt, NULL);
+  }
+  /* plat_pre_init installs the log's handlers over the previous ones. Keep that chain intact. */
+  const int faults[] = { SIGSEGV, SIGBUS };
+  for (size_t i = 0; i < sizeof faults / sizeof faults[0]; i++) {
+    struct sigaction sa;
+    if (sigaction(faults[i], NULL, &sa) == 0 && !(sa.sa_flags & SA_ONSTACK)) {
+      sa.sa_flags |= SA_ONSTACK;
+      sigaction(faults[i], &sa, NULL);
+    }
+  }
+}
+#endif
 int main(int argc, char **argv) {
   clock_gettime(CLOCK_MONOTONIC, &bootT0);
   scrollin_launch_params(argc, argv);
@@ -811,6 +835,9 @@ int main(int argc, char **argv) {
 #else
   if (getenv("SB_PROF"))
     prof_start();
+  /* On Android let applog call the system handler with the original fault and context for the tombstone.
+     Installing on_crash first would replace it and re-raise with the default disposition. */
+#ifndef __ANDROID__
   {
     struct sigaction sa;
     memset(&sa, 0, sizeof sa);
@@ -822,8 +849,12 @@ int main(int argc, char **argv) {
     sigaction(SIGABRT, &sa, NULL);
     sigaction(SIGFPE, &sa, NULL);
   }
+#endif
 #endif /* development: a stuck run stops itself (under a debugger: with a backtrace) */
   plat_pre_init(APP_ID);
+#if defined(SA_ONSTACK) && !SB_NO_SIGALTSTACK
+  crash_stack();
+#endif
   boot_mark("platform");
 #if SB_PREVIEW
   if (!getenv("SB_SHOW"))
@@ -1021,7 +1052,8 @@ int main(int argc, char **argv) {
         : memMb < 2000 ? 128
         : memMb < 3000 ? 256
                        : 384); /* pictures under the RAM the TV has (the shared atlas, backdrop and text add ~20 MB). A
-                                  full Home of crops is ~390 MB: the C1 (2.6 GB, 500 MB idle) keeps ~20 rows, a PC all */
+                                  full Home of crops is ~390 MB: the C1 (2.6 GB, 500 MB idle) keeps ~20 rows, a PC all.
+                                  This wins over target.h's SB_IMG_BUDGET_MB, the size when the RAM cannot be read */
   if (fill_dev_budget_pct() != 100 && img_budget_mb() > 0)
     img_set_budget_mb(img_budget_mb() * fill_dev_budget_pct() / 100); /* development: SB_DEV_BUDGET_PCT */
   i18n_init(plat_asset_dir(),
@@ -1086,12 +1118,16 @@ int main(int argc, char **argv) {
   const char *shot = getenv("SB_SHOT");
   int shotAt = shot ? atoi(getenv("SB_SHOT_FRAME") ? getenv("SB_SHOT_FRAME") : "40") : -1;
   const char *script = getenv("SB_SCRIPT");
-  Uint32 last = SDL_GetTicks(), fpsT = last;
+  Uint32 fpsT = SDL_GetTicks();
+  Uint64 last = SDL_GetPerformanceCounter(); /* (frame times under a millisecond: a 120 Hz frame is 8.3 ms) */
+  static FrameStep fstep;
   int frames = 0, fps = 0, frame = 0;
   fprintf(stderr, "[loop] start, signed in: %d\n", sb_signed_in());
   stress_init();
   scrollin_init();
-#if !SB_TV_PACER
+#if SB_TPK
+  pace_init(); /* (Samsung: the loop's wait after each frame, below) */
+#elif !SB_TV_PACER
   if (stress_on())
     pace_init();
 #endif
@@ -1121,6 +1157,10 @@ int main(int argc, char **argv) {
         app_edit(TE_COPY);
       else if (pm == PM_SELALL)
         app_edit(TE_SELALL);
+      else if (pm == PM_SEARCH)
+        app_menu_search();
+      else if (pm == PM_CLOSE && player_open()) /* (Command+W: the film; mac_ui.m hides the app when none is open) */
+        player_close();
     }
 #endif
     if (app_away_take_input_leave())
@@ -1332,15 +1372,13 @@ int main(int argc, char **argv) {
         }
         if (e.button.button == SDL_BUTTON_RIGHT && e.type == SDL_MOUSEBUTTONDOWN && app_pointer_menu(x, y))
           continue; /* right button: the card's menu there ... */
-#if SB_MAC_MENU
-        if (e.button.button == SDL_BUTTON_RIGHT) /* ... else nothing: a two-finger click is not Back on a Mac */
+        if (e.button.button == SDL_BUTTON_RIGHT) /* ... else nothing: not Back (a stray one would leave the page, two
+                                                    the film), and a Mac's two-finger click is not Back either */
           continue;
-#endif
-        if ((e.button.button == SDL_BUTTON_RIGHT || e.button.button == SDL_BUTTON_X1) &&
-            e.type == SDL_MOUSEBUTTONDOWN) {
+        if (e.button.button == SDL_BUTTON_X1 && e.type == SDL_MOUSEBUTTONDOWN) {
           app_key(K_BACK, 1, 0);
           app_key(K_BACK, 0, 0);
-        } /* ... else Back, as the mouse's back button */
+        } /* the mouse's back button: Back */
 #endif
         if (e.button.button == SDL_BUTTON_LEFT)
           app_pointer_button(e.type == SDL_MOUSEBUTTONDOWN, x, y);
@@ -1508,39 +1546,64 @@ int main(int argc, char **argv) {
       curHid = 0;
       SDL_ShowCursor(SDL_ENABLE);
     }
+    { /* the window's title names the film that is open ("Show · S1:E3 — Origin"), so Cmd+Tab, Mission Control, Alt+Tab
+         and the taskbar say what plays; "Origin" again when it closes */
+      static char shown[300] = "Origin";
+      char t[256], want[300];
+      if (player_window_title(t, sizeof t))
+        snprintf(want, sizeof want, "%s — Origin", t);
+      else
+        snprintf(want, sizeof want, "Origin");
+      if (strcmp(want, shown)) {
+        snprintf(shown, sizeof shown, "%s", want);
+        SDL_SetWindowTitle(win, shown);
+      }
+    }
+    { /* the cursor says what is under it: a hand over what a click acts on, the text cursor over a field */
+      static SDL_Cursor *cur[3];
+      static int shown;
+      int want = app_pointer_shape();
+      if (want != shown) {
+        static const SDL_SystemCursor kind[3] = { SDL_SYSTEM_CURSOR_ARROW, SDL_SYSTEM_CURSOR_HAND,
+                                                  SDL_SYSTEM_CURSOR_IBEAM };
+        if (!cur[want])
+          cur[want] = SDL_CreateSystemCursor(kind[want]);
+        if (cur[want])
+          SDL_SetCursor(cur[want]);
+        shown = want;
+      }
+    }
     { /* (with or without vsync: the Mac paces itself, and its idle Home ran at the monitor's full rate) */
       static int off = -1;
       if (off < 0)
         off = getenv("SB_IDLE_OFF") != NULL; /* (development: the old full rate, for comparisons) */
-      int idle = !off && app_idle() > 2 && !player_open();
+      /* a paused film left alone rests as a still page does, once its controls are gone and no seek is on its way; Play
+         from anywhere (a key, the media keys, Now Playing) brings the full rate back that frame */
+      int idle = !off && app_idle() > 2 && (!player_open() || player_resting());
       int deep = 0;
-#ifdef __APPLE__
       if (idle && app_idle() > 30) {
         int q, w2;
         img_queue_stats(&q, &w2);
         BgtState bs = bgt_state();
         deep = !q && !w2 && (bs == BGT_OFF || bs == BGT_GONE);
       }
-#endif
       if (idle != dIdle || deep != dDeep) {
+        if (deep != dDeep)
+          fprintf(stderr, "[pace] %s\n", deep ? "idle for 30 s: 30 frames a second" : "idle over");
         dIdle = idle;
         dDeep = deep;
         desktop_apply();
       }
     }
 #endif
-    Uint32 now = SDL_GetTicks();
-    float dt = (now - last) / 1000.0f;
+    Uint64 now = SDL_GetPerformanceCounter();
+    float dt = (float)((double)(now - last) * 1000.0 / (double)SDL_GetPerformanceFrequency());
     last = now;
     {
-      float pp = (float)pace_period() / 1000.0f;
+      float pp = (float)pace_period();
       if (pp <= 0)
-        pp = 1 / 60.0f; /* motion on the 60 Hz clock: an on-time frame is one period (no millisecond jitter); a slow one
-                           moves it 3 periods at most (no jump) */
-      if (dt > pp * 0.5f && dt < pp * 1.5f)
-        dt = pp;
-      else if (dt > pp * 3)
-        dt = pp * 3;
+        pp = 1000 / 60.0f; /* motion on the 60 Hz clock, or a faster screen's (core/framestep.h) */
+      dt = frame_step(&fstep, dt, pp) / 1000.0f;
     }
     static int profSlow = -1;
     if (profSlow < 0)
@@ -1642,7 +1705,7 @@ int main(int argc, char **argv) {
       }
       lastDraw = SDL_GetTicks();
     }
-#if SB_WEBOS || SB_TPK || defined(__ANDROID__)
+#if SB_TV_IDLE
     if (!form_touch() && !script && !shot && !stress_on()) {
       static Uint32 tvDrawAt;
       static int tvDeep;
@@ -1872,7 +1935,7 @@ int main(int argc, char **argv) {
         }
       } /* (no rate matched: something was still busy; again in 10 s) */
     hzDone:;
-#if SB_WEBOS || SB_TPK || defined(__ANDROID__)
+#if SB_TV_IDLE
       tvHzMeasuring = hzState == 1;
 #endif
       /* a 25 or 50 fps clip makes a 60 Hz TV run its screen at 50: the app follows it while the clip is loaded (the
@@ -1930,7 +1993,13 @@ int main(int argc, char **argv) {
     accCpu += tCpu1 - tCpu0;
     accSwap += tSwap - tCpu1;
     accN++;
-#if !SB_TV_PACER
+#if SB_TPK
+    /* Samsung: the swap (sbh_present) already waits for the host's next frame call, and that call waits for this frame.
+       A fixed 16 ms sleep here ran inside every host frame, so each one took 16 ms plus the frame's own work: one
+       refresh in two on a host that swaps with vsync. The pacer sleeps only what is left of the period (nothing when
+       the host already took that long), and still keeps a host that calls frames back to back without vsync at 60 */
+    pace_wait((double)(tSwap - tCpu0) + accPreFrame);
+#elif !SB_TV_PACER
     if (stress_on())
       pace_wait((double)(tSwap - tCpu0) + accPreFrame);
     else
@@ -1940,8 +2009,15 @@ int main(int argc, char **argv) {
       int pm = profN;
       if (!vsyncOn)
         pace_wait((double)(tSwap - tCpu0) + accPreFrame);
-      else
+      else {
         pace_observe();
+        static Uint64 shownAt; /* (the screen's own rate, for the time motion moves by) */
+        Uint64 tShown = SDL_GetPerformanceCounter();
+        float shownMs = (float)((double)(tShown - shownAt) * 1000.0 / (double)SDL_GetPerformanceFrequency());
+        if (shownAt && frame_step_note(&fstep, shownMs, (float)pace_period()))
+          fprintf(stderr, "[pace] motion steps by %.2f ms a frame\n", frame_step_period(&fstep, (float)pace_period()));
+        shownAt = tShown;
+      }
       if (profSlow)
         profN = pm;
     } /* the wait is not the frame's */
@@ -2081,6 +2157,7 @@ int main(int argc, char **argv) {
     }
   }
   fprintf(stderr, "[exit] after %d frames\n", frame);
+  partyapp_stop();
   p2p_shutdown(); /* the engine's threads end and its buffer files go */
   store_flush();
   GL_FREE(ctx);

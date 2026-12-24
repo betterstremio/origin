@@ -16,5 +16,8 @@
   "Your device": "Je apparaat",
   "Their picture is converted on this computer so it shows in Dolby Vision, not HDR10": "Hun beeld wordt op deze computer omgezet zodat het in Dolby Vision verschijnt, niet in HDR10",
   "Their picture is converted on this device so it shows in Dolby Vision, not HDR10": "Hun beeld wordt op dit apparaat omgezet zodat het in Dolby Vision verschijnt, niet in HDR10",
-  "Try remuxing when the screen does not report HDR": "Remuxen proberen wanneer het scherm geen HDR meldt"
+  "Try remuxing when the screen does not report HDR": "Remuxen proberen wanneer het scherm geen HDR meldt",
+  "This device cannot find the servers. Check the network and its DNS settings.": "Dit apparaat kan de servers niet vinden. Controleer het netwerk en de DNS-instellingen.",
+  "The secure connection failed. Check the date and time of this device.": "De beveiligde verbinding is mislukt. Controleer de datum en tijd van dit apparaat.",
+  "The connection failed. Check that the network works on this device.": "De verbinding is mislukt. Controleer of het netwerk op dit apparaat werkt."
 }

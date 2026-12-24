@@ -292,6 +292,35 @@ static void t_watched_up(void) {
   cJSON_Delete(lib);
   cJSON_Delete(e);
 }
+/* a watched push that was not taken: the keys kept list the title, the answer of the next sync does not. Read against
+   the sync that failed (nvLastSync moved) it is unwatched here; against the one before (nvLastSync kept, as nuvio.c
+   does after a failed push) it stays watched and goes up again */
+static void t_watched_push_failed(void) {
+  cJSON *lib = obj_with(item("tt4", "movie", 0, NEW, NEW, 0, 0, "")), *e = J("[]");
+  cJSON *s = cJSON_GetObjectItem(cJSON_GetObjectItem(lib, "tt4"), "state");
+  cJSON_ReplaceItemInObject(s, "timesWatched", cJSON_CreateNumber(1));
+  NmIn in = base(lib, e, e, e);
+  NmOut o;
+  nm_merge(&in, &o);
+  CHECK(o.pushW && strstr(o.pushW, "tt4"), "watched here goes up");
+  cJSON *kept = cJSON_Duplicate(o.wKeys, 1);
+  nm_out_free(&o);
+  in.prevW = kept;
+  in.last = NOW; /* the failed sync's start */
+  in.now = NOW + 60000;
+  nm_merge(&in, &o);
+  CHECK(js_num(s, "timesWatched", 1) == 0, "nvLastSync moved past a failed push: the title is unwatched here");
+  nm_out_free(&o);
+  cJSON_ReplaceItemInObject(s, "timesWatched", cJSON_CreateNumber(1));
+  in.last = LAST; /* kept where it was */
+  nm_merge(&in, &o);
+  CHECK(js_num(s, "timesWatched", 0) == 1 && o.pushW && strstr(o.pushW, "tt4"),
+        "nvLastSync kept: still watched here, and pushed again");
+  nm_out_free(&o);
+  cJSON_Delete(kept);
+  cJSON_Delete(lib);
+  cJSON_Delete(e);
+}
 static void t_big(void) { /* linear: 20000 rows against a library of 20000 */
   cJSON *lib = cJSON_CreateObject(), *rl = cJSON_CreateArray(), *e = J("[]");
   for (int i = 0; i < 20000; i++) {
@@ -388,6 +417,31 @@ static void t_absurd(void) { /* numbers and dates of any size: no overflow, no g
   cJSON_Delete(lib);
   cJSON_Delete(e);
 }
+/* the pulled pages into rows: whole pages are all taken; one page that does not parse makes the pull unusable */
+static void t_pages(void) {
+  char *b[4] = { strdup("[{\"content_id\":\"tt1\"},{\"content_id\":\"tt2\"}]"), strdup("[{\"content_id\":\"tt3\"}]"),
+                 strdup("[]"), strdup("[{\"content_id\":\"tt1\",\"video_id\":\"tt1\"}]") };
+  int kind[4] = { 0, 0, 1, 2 };
+  cJSON *rows[3];
+  CHECK(nm_rows_from_pages(b, kind, 4, rows) == 1, "whole pages: usable");
+  CHECK(cJSON_GetArraySize(rows[0]) == 3 && cJSON_GetArraySize(rows[1]) == 0 && cJSON_GetArraySize(rows[2]) == 1,
+        "each page's rows under its kind, both library pages in one list");
+  CHECK(!b[0] && !b[1] && !b[2] && !b[3], "each body freed once read");
+  for (int k = 0; k < 3; k++)
+    cJSON_Delete(rows[k]);
+  char *c[3] = { strdup("[{\"content_id\":\"tt1\"}]"), strdup("[{\"content_id\":\"tt2\",\"na"),
+                 strdup("[{\"content_id\":\"tt3\"}]") };
+  int ck[3] = { 0, 0, 2 };
+  CHECK(nm_rows_from_pages(c, ck, 3, rows) == 0, "a page cut short: the pull is not to be merged");
+  CHECK(!c[0] && !c[1] && !c[2], "and every body is freed all the same");
+  for (int k = 0; k < 3; k++)
+    cJSON_Delete(rows[k]);
+  char *d[1] = { strdup("{\"message\":\"not a list\"}") };
+  int dk[1] = { 1 };
+  CHECK(nm_rows_from_pages(d, dk, 1, rows) == 0, "an object where a list was expected: not merged");
+  for (int k = 0; k < 3; k++)
+    cJSON_Delete(rows[k]);
+}
 int main(void) {
   t_pull_new_title();
   t_removed_here_stays();
@@ -402,8 +456,10 @@ int main(void) {
   t_progress_finished();
   t_watched();
   t_watched_up();
+  t_watched_push_failed();
   t_big();
   t_absurd();
+  t_pages();
   printf("%d checks, %d failed\n", checks, fails);
   return fails != 0;
 }

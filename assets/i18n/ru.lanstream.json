@@ -1,0 +1,8 @@
+{
+  "Streaming server": "Сервер потоковой передачи",
+  "Use a Stremio server on your local network for torrents": "Использовать сервер Stremio в вашей локальной сети для торрентов",
+  "Server IP (clear for local)": "IP сервера (пусто — локальный)",
+  "Enter a private IPv4 address and optional port": "Введите частный IPv4-адрес и, при необходимости, порт",
+  "Could not save the streaming server": "Не удалось сохранить сервер потоковой передачи",
+  "Invalid streaming server or torrent address": "Неверный сервер потоковой передачи или адрес торрента"
+}
