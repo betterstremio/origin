@@ -1809,6 +1809,7 @@ static void sub_check(void) {
 #endif
     SL.tv = 1;
     video_select_text(n);
+    refresh_tray(4);
     fprintf(stderr, "[subs] embedded #%d still being read: the TV draws it meanwhile\n", n);
   }
 }
@@ -5331,7 +5332,7 @@ static void tray_data(void) {
             emb_label(i, x->lb, 200);
             x->i = P.emb[i].idx;
             x->on = !strcmp(P.curSub, k);
-            x->spin = x->on && SL.wait;
+            x->spin = x->on && SL.wait && !SL.tv; /* the reader can be catching up behind native text */
             snprintf(x->u, 1024, "%s", k);
           }
         if (P.nEmb && c1->n == 1) { /* only Off: the file's tracks are all in other languages */
