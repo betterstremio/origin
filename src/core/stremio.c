@@ -232,6 +232,7 @@ int sb_forget_local(void) {
   if (device_kids_active())
     return 0;
   store_scope_forget("stremio.");
+  store_remove("watchHistoryGrant");
   store_remove("authKey");
   store_remove("user");
   store_remove("addons");

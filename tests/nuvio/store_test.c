@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <SDL2/SDL.h>
 #include <unistd.h>
 void plat_thread_background(int nice) {
   (void)nice;
@@ -333,6 +334,141 @@ static void failed_scope_write(const char *base) {
         "the next switch away writes a new file beside it");
   CHECK(cJSON_GetObjectItem(store_node("lib"), "tt1") != NULL, "and A is back");
 }
+static cJSON *acct_file(const char *d, const char *name) {
+  char p[1300];
+  snprintf(p, sizeof p, "%s/acct/%s", d, name);
+  FILE *f = fopen(p, "rb");
+  char b[2048] = "";
+  size_t n = f ? fread(b, 1, sizeof b - 1, f) : 0;
+  if (f)
+    fclose(f);
+  b[n] = 0;
+  return cJSON_Parse(b);
+}
+static int acct_grant(const char *d, const char *name, const char *token) {
+  cJSON *o = acct_file(d, name);
+  int r = o && !strcmp(js_str(cJSON_GetObjectItem(o, "g"), "token", ""), token);
+  cJSON_Delete(o);
+  return r;
+}
+static int acct_lib(const char *d, const char *name, const char *title) {
+  cJSON *o = acct_file(d, name);
+  int r = o && !strcmp(js_str(cJSON_GetObjectItem(o, "lib"), "name", ""), title);
+  cJSON_Delete(o);
+  return r;
+}
+static const char *const KG[] = { "lib", "g" };
+static void set_grant(const char *title, const char *token) {
+  char b[200];
+  snprintf(b, sizeof b, "{\"name\":\"%s\"}", title);
+  store_set_node("lib", cJSON_Parse(b));
+  snprintf(b, sizeof b, "{\"service\":\"trakt\",\"token\":\"%s\"}", token);
+  store_set_node("g", cJSON_Parse(b));
+}
+/* Stremio, then Nuvio, then Stremio again: the copy of Stremio's data in acct/ still holds its grant. Disconnect
+   removes it from the state and from that copy, so the restore after an unreadable state.json does not bring it back.
+ */
+static void disconnected_everywhere(const char *base) {
+  char d[1200], p[1300];
+  fresh_dir(base, "grant", d, sizeof d);
+  store_init(d);
+  set_grant("Stremio film", "stremio-token");
+  store_scope_swap("stremio", "nv-x-p1", KG, 2);
+  set_grant("Nuvio film", "nuvio-token");
+  store_scope_swap("nv-x-p1", "stremio", KG, 2);
+  CHECK(acct_grant(d, "stremio.json", "stremio-token") &&
+            !strcmp(js_str(store_node("g"), "token", ""), "stremio-token"),
+        "back on Stremio: its copy in acct/ still holds the grant");
+  /* the token was renewed since: the live grant and the copy differ */
+  store_set_node("g", cJSON_Parse("{\"service\":\"trakt\",\"token\":\"renewed\"}"));
+  CHECK(store_disconnect_scoped_key("g") && !store_node("g"), "disconnect: removed from the state");
+  CHECK(!exists(d, "acct/stremio.json") || !acct_grant(d, "stremio.json", "stremio-token"), "and from the parked copy");
+  CHECK(acct_lib(d, "stremio.json", "Stremio film"), "the rest of that copy stays as it was");
+  CHECK(acct_grant(d, "nv-x-p1.json", "nuvio-token") && acct_lib(d, "nv-x-p1.json", "Nuvio film"),
+        "the other account's own grant and data stay");
+  /* the state is lost, with no good copy: start-up puts the parked account back */
+  store_init(d);
+  snprintf(p, sizeof p, "%s/state.json", d);
+  remove(p);
+  snprintf(p, sizeof p, "%s/state.json.bak", d);
+  remove(p);
+  store_init(d);
+  store_scope_swap(NULL, "stremio", KG, 2);
+  CHECK(!store_node("g") && !strcmp(js_str(store_node("lib"), "name", ""), "Stremio film"),
+        "the restored account has its data and stays disconnected");
+  /* Nuvio's own grant still opens when its profile is restored */
+  store_scope_swap(NULL, "nv-x-p1", KG, 2);
+  CHECK(!strcmp(js_str(store_node("g"), "token", ""), "nuvio-token"), "the other account keeps its opt-in");
+  /* a copy made before the markers, with the same grant */
+  put(d, "acct/old.json", "{\"g\":{\"service\":\"trakt\",\"token\":\"nuvio-token\"},\"lib\":{\"name\":\"Old\"}}");
+  CHECK(store_disconnect_scoped_key("g") && !acct_grant(d, "old.json", "nuvio-token") && acct_lib(d, "old.json", "Old"),
+        "a copy with the same grant and no marker goes too");
+  /* a copy that cannot be written is cleaned when it can */
+  if (geteuid() == 0)
+    return;
+  store_set_node("g", cJSON_Parse("{\"service\":\"trakt\",\"token\":\"again\"}"));
+  store_scope_swap("nv-x-p1", "stremio", KG, 2);
+  store_scope_swap("stremio", "nv-x-p1", KG, 2);
+  snprintf(p, sizeof p, "%s/acct", d);
+  chmod(p, 0500);
+  CHECK(!store_disconnect_scoped_key("g") && !store_node("g"), "a folder that cannot be written: not all done yet");
+  chmod(p, 0755);
+  CHECK(acct_grant(d, "nv-x-p1.json", "again"), "(the copy still has it)");
+  SDL_Delay(5100);
+  store_pump();
+  CHECK(!acct_grant(d, "nv-x-p1.json", "again") && acct_lib(d, "nv-x-p1.json", "Nuvio film"),
+        "the next try from the pump removes it, keeping the rest");
+}
+static int replaced = -100, answered;
+static void replace_done(int result, void *ud) {
+  replaced = result;
+  answered++;
+}
+static void wait_answer(int n) {
+  for (int i = 0; i < 300 && answered < n; i++) {
+    store_pump();
+    SDL_Delay(10);
+  }
+}
+/* A write to a profile that is set aside: stale and failed are different answers, and the second can be asked again. */
+static void replaced_later(const char *base) {
+  char d[1200], p[1300];
+  fresh_dir(base, "later", d, sizeof d);
+  store_init(d);
+  set_grant("A film", "old");
+  store_scope_swap("nv-x-p1", "nv-x-p2", KG, 2);
+  cJSON *old = cJSON_Parse("{\"service\":\"trakt\",\"token\":\"old\"}");
+  cJSON *fresh = cJSON_Parse("{\"service\":\"trakt\",\"token\":\"fresh\"}");
+  cJSON *other = cJSON_Parse("{\"service\":\"trakt\",\"token\":\"other\"}");
+  CHECK(store_scope_replace_later("nv-x-p1", "g", other, fresh, 0, replace_done, NULL), "queued (stale owner)");
+  wait_answer(1);
+  CHECK(replaced == STORE_SCOPE_STALE && acct_grant(d, "nv-x-p1.json", "old"),
+        "a grant that changed: stale, not written");
+  CHECK(store_scope_replace_later("nv-x-p9", "g", old, fresh, 0, replace_done, NULL), "queued (no such profile)");
+  wait_answer(2);
+  CHECK(replaced == STORE_SCOPE_STALE, "a profile that is gone: stale");
+  if (geteuid() != 0) {
+    snprintf(p, sizeof p, "%s/acct", d);
+    chmod(p, 0500);
+    CHECK(store_scope_replace_later("nv-x-p1", "g", old, fresh, 0, replace_done, NULL), "queued (write fails)");
+    wait_answer(3);
+    chmod(p, 0755);
+    CHECK(replaced == STORE_SCOPE_RETRY && acct_grant(d, "nv-x-p1.json", "old"),
+          "a failed write: retry, file untouched");
+  }
+  CHECK(store_scope_replace_later("nv-x-p1", "g", old, fresh, 0, replace_done, NULL), "queued again");
+  wait_answer(geteuid() != 0 ? 4 : 3);
+  CHECK(replaced == STORE_SCOPE_SAVED && acct_grant(d, "nv-x-p1.json", "fresh") &&
+            acct_lib(d, "nv-x-p1.json", "A film"),
+        "the same grant written when asked again, the rest of the file as it was");
+  CHECK(store_scope_replace_later("nv-x-p1", "g", old, fresh, 0, replace_done, NULL), "queued (already written)");
+  wait_answer(geteuid() != 0 ? 5 : 4);
+  CHECK(replaced == STORE_SCOPE_SAVED && acct_grant(d, "nv-x-p1.json", "fresh"),
+        "a file that already holds the new grant: saved");
+  cJSON_Delete(old);
+  cJSON_Delete(fresh);
+  cJSON_Delete(other);
+}
 static const char *const K[] = { "lib", "addons", "nvLastSync" };
 int main(int argc, char **argv) {
   if (argc < 2)
@@ -349,6 +485,15 @@ int main(int argc, char **argv) {
   store_set_node("addons", cJSON_Parse("[{\"transportUrl\":\"a\"}]"));
   char *before = cJSON_PrintUnformatted(store_node("lib"));
   store_scope_swap("nv-x-p1", "nv-x-p2", K, 3);
+  cJSON *expected = cJSON_CreateString("111"), *replacement = cJSON_CreateString("333");
+  cJSON *other = cJSON_CreateString("444");
+  CHECK(store_scope_replace("nv-x-p1", "nvLastSync", expected, replacement), "update the inactive profile");
+  CHECK(!store_scope_replace("nv-x-p1", "nvLastSync", expected, other), "reject stale replies");
+  CHECK(store_scope_replace("nv-x-p1", "nvLastSync", expected, replacement), "the same reply again: already saved");
+  CHECK(store_scope_replace("nv-x-p1", "nvLastSync", replacement, expected), "restore the original value");
+  cJSON_Delete(expected);
+  cJSON_Delete(replacement);
+  cJSON_Delete(other);
   CHECK(!store_node("lib") && !store_node("addons") && !store_get("nvLastSync", NULL),
         "a profile new here starts empty");
   CHECK(!strcmp(store_get("uiLang", ""), "fr"), "settings stay with the device");
@@ -374,6 +519,8 @@ int main(int argc, char **argv) {
   restored_and_forgotten(argv[1]);
   failed_print(argv[1]);
   failed_scope_write(argv[1]);
+  disconnected_everywhere(argv[1]);
+  replaced_later(argv[1]);
   printf("%d checks, %d failed\n", checks, fails);
   return fails != 0;
 }

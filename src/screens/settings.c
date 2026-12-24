@@ -52,6 +52,7 @@
 #include "core/usenet.h"
 #include "core/nntp.h"
 #include "core/trakt.h"
+#include "core/history.h"
 #include "screens/revpanel.h"
 #include "core/httpd.h"
 #include "ui/qrcard.h"
@@ -1552,6 +1553,15 @@ static int prof_opts(void) {
           profS[nprof - 1].raw = 1;
         }
     }
+  }
+  int sync = history_service();
+  if (sync)
+    set_act(&profS[nprof++], "__historyOff", "Disconnect watch history", sync == HISTORY_TRAKT ? "Trakt" : "Simkl");
+  else {
+    if (history_registered(HISTORY_TRAKT)) /* (needs the user's own registration: docs/watch-history.md) */
+      set_act(&profS[nprof++], "__historyTrakt", "Connect Trakt", "Share new movie and episode completions");
+    if (history_registered(HISTORY_SIMKL))
+      set_act(&profS[nprof++], "__historySimkl", "Connect Simkl", "Share new movie and episode completions");
   }
   return nprof;
 }
@@ -3172,6 +3182,7 @@ static const char *draft_shown(void) {
   return o;
 }
 static void leave(void) {
+  history_cancel();
   ord_drop(); /* a lifted row is saved on every way out */
   ordMode = 0;
   if (editor.field)
@@ -3534,6 +3545,15 @@ static int key(int k) {
         relang();
         recs_rows_again();
         toast(T("Getting the key from your Nuvio account\xe2\x80\xa6"), 2000, NULL);
+        return 1;
+      }
+      if (!strcmp(op->k, "__historyOff")) {
+        history_disconnect();
+        prof_refresh();
+        return 1;
+      }
+      if (!strcmp(op->k, "__historyTrakt") || !strcmp(op->k, "__historySimkl")) {
+        history_connect(!strcmp(op->k, "__historyTrakt") ? HISTORY_TRAKT : HISTORY_SIMKL, prof_refresh);
         return 1;
       }
       if (!strcmp(op->k, "__trakt")) {

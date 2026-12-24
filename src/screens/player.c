@@ -19,6 +19,7 @@
 #include "screens/streams.h"
 #include "screens/saver.h"
 #include "core/app.h"
+#include "core/history.h"
 #include "core/keys.h"
 #include "core/i18n.h"
 #include "core/json.h"
@@ -1151,10 +1152,12 @@ static void mark_watched_of(const Item *it, const char *vid, const cJSON *videos
   } else
     lib_set_movie_watched(l, 1);
 }
-static void mark_watched(void) {
+static void mark_watched(int completed) {
   if (P.isTrailer || P.marked || live_channel() || getenv("SB_PLAY_NOSAVE") || clip_suspect())
     return;
   P.marked = 1;
+  if (completed && (episodic() || !strcmp(P.type, "movie")))
+    history_completed(P.id, episodic(), P.season, P.episode);
   Item it = lib_item();
   mark_watched_of(&it, P.vid, P.videos, episodic());
 }
@@ -4687,7 +4690,7 @@ static void go_next(void) {
     P.nextTried = 1;
     next_auto();
   } else if (P.next.has) {
-    mark_watched();
+    mark_watched(0);
     snprintf(closeVid, sizeof closeVid, "%s", P.next.vid);
     close_player(1, 0);
   } else if (P.sim)
@@ -7029,7 +7032,7 @@ static int r81_tick(VidState vs) {
 static int castOpen; /* this opening came from a phone casting (player_play_at) */
 #if defined(__ANDROID__)
 static struct {
-  int on, eps;
+  int on, eps, season, episode;
   Item it;
   char vid[80];
   cJSON *videos;
@@ -7053,6 +7056,8 @@ static int ext_handoff(void) {
   X.on = 1;
   X.it = lib_item();
   X.eps = episodic();
+  X.season = P.season;
+  X.episode = P.episode;
   snprintf(X.vid, sizeof X.vid, "%s", P.vid);
   X.videos = P.videos ? cJSON_Duplicate(P.videos, 1) : NULL;
   fprintf(stderr, "[player] handed to another app at %.0f s%s\n", at,
@@ -7076,6 +7081,8 @@ static void ext_tick(void) {
       lib_set_progress(X.it.id, &X.it, X.vid, (done ? d : pos) * 1000, d * 1000, 1);
     if (done && (!X.eps || X.videos))
       mark_watched_of(&X.it, X.vid, X.videos, X.eps);
+    if (done && (X.eps || !strcmp(X.it.type, "movie")))
+      history_completed(X.it.id, X.eps, X.season, X.episode);
     app_refresh_boards();
     if (SCR == SCR_DETAIL)
       detail_refresh_watched();
@@ -7573,7 +7580,7 @@ static void next_auto(void) {
     go_next();
     return;
   }
-  mark_watched();
+  mark_watched(0);
   save_progress(1);
   if (shuffleIds && shufflePos + 1 < shuffleCount) {
     choose_prepared(shuffleIds[shufflePos + 1], 1); /* prepare() moves the position */
@@ -9142,7 +9149,7 @@ void player_tick(float dt) {
     if (vs == VID_PLAYING && now_() - P.lastSave >= 10) {
       save_progress(0);
       if (dur() > 0 && video_time() / dur() > 0.95 && r81_place_sure())
-        mark_watched();
+        mark_watched(1);
     }
     if (vs == VID_ENDED && !P.ended && r81_place_sure()) { /* (#81: not the end of a stream a seek replaces) */
       P.ended = 1;
@@ -9162,7 +9169,7 @@ void player_tick(float dt) {
         return;
       }
       save_progress(1);
-      mark_watched();
+      mark_watched(1);
       if (strcmp(store_get("bingeWatch", "true"), "false") && strcmp(store_get("enableNextVideo", "true"), "false") &&
           P.next.has)
         P.endGoAt = now_() + 0.6;
@@ -9188,6 +9195,10 @@ void player_tick(float dt) {
       prompt_go(0);
     else if (P.prompt.autoN && P.prompt.k == 3 && now_() - P.prompt.t0 >= 10) {
       P.prompt.autoN = 0;
+      /* the credits ran out and the next episode starts by itself: this one counts as watched, so it goes to Trakt or
+         Simkl once (mark_watched keeps P.marked, so the 95% rule does not send it twice). The Next Episode button and
+         the media key pass 0: skipping ahead is not completion. */
+      mark_watched(1);
       next_auto();
     }
     if (!P.live)

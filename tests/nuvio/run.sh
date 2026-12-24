@@ -5,7 +5,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"; ROOT="$HERE/../.."; O="${TMPDIR:-/tmp}/nu
 F="-std=c11 -D_GNU_SOURCE -g -O1 -w -fsanitize=address,undefined -fno-sanitize-recover=undefined -I$ROOT/src -I$ROOT/third_party/cjson"
 gcc $F "$HERE/merge_test.c" "$ROOT/src/core/nuvio_merge.c" "$ROOT/third_party/cjson/cJSON.c" -lm -o "$O/merge" || exit 1
 gcc $F "$HERE/home_test.c" "$ROOT/src/core/nuvio_home.c" "$ROOT/third_party/cjson/cJSON.c" -lm -o "$O/home" || exit 1
-gcc $F $(sdl2-config --cflags) "$HERE/store_test.c" "$ROOT/src/core/store.c" "$ROOT/third_party/cjson/cJSON.c" $(sdl2-config --libs) -lm -lpthread -o "$O/store" || exit 1
+gcc $F $(sdl2-config --cflags) "$HERE/store_test.c" "$ROOT/src/core/store.c" "$ROOT/src/core/storescope.c" "$ROOT/third_party/cjson/cJSON.c" $(sdl2-config --libs) -lm -lpthread -o "$O/store" || exit 1
 # leak checking exists on Linux only (macOS AddressSanitizer aborts when asked for it)
 LEAKS=0; [ "$(uname -s)" = Linux ] && LEAKS=1
 # macOS: AddressSanitizer intercepts dlopen, so the libSDL3 that Homebrew's sdl2-compat loads at start-up is no longer found by the

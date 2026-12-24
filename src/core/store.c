@@ -1,5 +1,6 @@
 #include "platform/plat.h"
 #include "core/store.h"
+#include "core/storescope.h"
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -790,9 +791,8 @@ void cache_write(const char *key, const unsigned char *data, size_t len) {
   cix_put(h1, h2, (long)time(NULL)); /* (the file will be there: asked about at once) */
   write_later_x(p, c, len, 1, h1, h2, 0);
 }
-static void held_retry(void);
 int store_flush(void) {
-  held_retry(); /* (a profile's data that could not be written at a switch) */
+  storescope_held_retry(); /* (a profile's data that could not be written at a switch) */
 #if SB_STATE_MIRROR
   int mirrorPending = mirrorFail;
 #else
@@ -895,6 +895,7 @@ static void prune_retry(void);
 static void cix_rescan_tick(void);
 void store_pump(void) {
   prune_retry();
+  storescope_pump(); /* (a grant replaced in a profile set aside, a removed key still in a copy) */
   cix_rescan_tick();
   if (cleanupPending && cleanupTries < 12 && SDL_GetTicks() - cleanupAt >= 5000) {
     if (state_current())
@@ -938,182 +939,18 @@ void store_pump(void) {
   }
 }
 
-/* ---- an account's own data, set aside (profiles) ------------------------------------------- */
-typedef struct {
-  cJSON *o;
-  char path[1300];
-} ScopeJob;
-static int scopeBusy;
-static pthread_mutex_t scopeMu = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t scopeCv = PTHREAD_COND_INITIALIZER;
-/* a profile's data whose file could not be written (a full disk, a folder that takes no file): it is no longer in the
-   state, so it is kept here, whole, until a later switch or save writes it, or a switch back takes it again */
-#define HELD_MAX 16
-static struct {
-  char path[1300];
-  cJSON *o;
-} held[HELD_MAX];
-static pthread_mutex_t heldMu = PTHREAD_MUTEX_INITIALIZER;
-static cJSON *held_take(const char *path) {
-  cJSON *o = NULL;
-  pthread_mutex_lock(&heldMu);
-  for (int i = 0; i < HELD_MAX && !o; i++)
-    if (held[i].o && !strcmp(held[i].path, path)) {
-      o = held[i].o;
-      held[i].o = NULL;
-    }
-  pthread_mutex_unlock(&heldMu);
-  return o;
+/* ---- an account's own data, set aside (profiles): core/storescope.c ---- */
+cJSON *store_root_live(void) {
+  return root;
 }
-static int held_put(cJSON *o, const char *path) { /* takes o when it answers 1 */
-  int at = -1;
-  pthread_mutex_lock(&heldMu);
-  for (int i = 0; i < HELD_MAX && at < 0; i++)
-    if (held[i].o && !strcmp(held[i].path, path)) {
-      cJSON_Delete(held[i].o); /* (an older copy of the same profile: this one is newer) */
-      held[i].o = NULL;
-      at = i;
-    }
-  for (int i = 0; i < HELD_MAX && at < 0; i++)
-    if (!held[i].o)
-      at = i;
-  if (at >= 0) {
-    snprintf(held[at].path, sizeof held[at].path, "%s", path);
-    held[at].o = o;
-  }
-  pthread_mutex_unlock(&heldMu);
-  return at >= 0;
-}
-static int scope_write_to(cJSON *o, const char *path) { /* takes o; 1 when the file was written */
-  char *t = cJSON_PrintUnformatted(o);
-  int ok = t && store_write_atomic(path, t, strlen(t));
-  free(t);
-  if (ok) {
-    cJSON_Delete(o);
-    return 1;
-  }
-  if (held_put(o, path))
-    fprintf(stderr, "[store] could not write %s: kept in memory until it can be\n", path);
-  else {
-    fprintf(stderr, "[store] could not write %s, and no room to keep it\n", path);
-    cJSON_Delete(o);
-  }
-  return 0;
-}
-static void held_retry(void) {
-  for (int i = 0; i < HELD_MAX; i++) {
-    char path[1300];
-    pthread_mutex_lock(&heldMu);
-    cJSON *o = held[i].o;
-    held[i].o = NULL;
-    snprintf(path, sizeof path, "%s", held[i].path);
-    pthread_mutex_unlock(&heldMu);
-    if (o && scope_write_to(o, path))
-      fprintf(stderr, "[store] %s written at last\n", path);
-  }
-}
-static void scope_write(ScopeJob *j) {
-  scope_write_to(j->o, j->path);
-  free(j);
-}
-static void *scope_run(void *a) {
-  plat_thread_background(15);
-  scope_write(a);
-  pthread_mutex_lock(&scopeMu);
-  scopeBusy--;
-  pthread_cond_broadcast(&scopeCv);
-  pthread_mutex_unlock(&scopeMu);
-  return NULL;
-}
-static void scope_wait(void) {
-  pthread_mutex_lock(&scopeMu);
-  while (scopeBusy)
-    pthread_cond_wait(&scopeCv, &scopeMu);
-  pthread_mutex_unlock(&scopeMu);
-} /* (A, B and straight back to A: A's file is complete before it is read) */
-void store_scope_swap(const char *from, const char *to, const char *const *keys, int n) {
-  char d[1100];
-  snprintf(d, sizeof d, "%s/acct", dir);
-  mkdir(d, 0755);
-  cJSON *o = cJSON_CreateObject();
-  for (int i = 0; i < n; i++) {
-    cJSON *v = cJSON_DetachItemFromObjectCaseSensitive(root, keys[i]);
-    if (v)
-      cJSON_AddItemToObject(o, keys[i], v);
-  }
-  touch();
-  if (!from)
-    cJSON_Delete(o);
-  else {
-    ScopeJob *j = malloc(sizeof *j);
-    if (!j) { /* no memory for a job: an account's data is written here, never dropped */
-      char path[1300];
-      snprintf(path, sizeof path, "%s/%s.json", d, from);
-      scope_write_to(o, path);
-    } else {
-      j->o = o;
-      snprintf(j->path, sizeof j->path, "%s/%s.json", d, from);
-      pthread_t t;
-      pthread_mutex_lock(&scopeMu);
-      scopeBusy++;
-      pthread_mutex_unlock(&scopeMu);
-      if (pthread_create(&t, NULL, scope_run, j) == 0)
-        pthread_detach(t);
-      else {
-        pthread_mutex_lock(&scopeMu);
-        scopeBusy--;
-        pthread_mutex_unlock(&scopeMu);
-        scope_write(j);
-      }
-    }
-  }
-  scope_wait();
-  held_retry();
-  char p[1300];
-  snprintf(p, sizeof p, "%s/%s.json", d, to);
-  cJSON *in = held_take(p); /* (newer than its file, when there is one) */
-  int present = 0;
-  if (!in)
-    in = load_json(p, &present);
-  if (!in && present) { /* there and not readable: moved aside whole, so the next switch away does not replace it */
-    char aside[1320];
-    snprintf(aside, sizeof aside, "%s.%s", p, present < 0 ? "unreadable" : "corrupt");
-    if (rename(p, aside) == 0)
-      fprintf(stderr, "[store] %s could not be read: kept as %s\n", p, aside);
-  }
-  if (in)
-    for (int i = 0; i < n; i++) {
-      cJSON *v = cJSON_DetachItemFromObjectCaseSensitive(in, keys[i]);
-      if (v)
-        cJSON_AddItemToObject(root, keys[i], v);
-    }
-  cJSON_Delete(in);
+void store_root_touched(void) {
   touch();
 }
-void store_scope_forget(const char *prefix) {
-  scope_wait();
-  char d[1100], held_prefix[1300];
-  snprintf(d, sizeof d, "%s/acct", dir);
-  int hl = snprintf(held_prefix, sizeof held_prefix, "%s/%s", d, prefix);
-  pthread_mutex_lock(&heldMu);
-  for (int i = 0; i < HELD_MAX; i++)
-    if (held[i].o && hl > 0 && !strncmp(held[i].path, held_prefix, (size_t)hl)) {
-      cJSON_Delete(held[i].o);
-      held[i].o = NULL;
-    }
-  pthread_mutex_unlock(&heldMu);
-  DIR *h = opendir(d);
-  if (!h)
-    return;
-  struct dirent *e;
-  size_t pl = strlen(prefix);
-  while ((e = readdir(h)))
-    if (!strncmp(e->d_name, prefix, pl)) {
-      char p[1400];
-      snprintf(p, sizeof p, "%s/%s", d, e->d_name);
-      remove(p);
-    }
-  closedir(h);
+char *store_read_file(const char *p, size_t *len) {
+  return read_all(p, len);
+}
+cJSON *store_load_json(const char *p, int *present) {
+  return load_json(p, present);
 }
 
 /* ---- file cache ---------------------------------------------------------------------------- */

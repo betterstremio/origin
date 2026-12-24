@@ -91,7 +91,13 @@ other User-Agents, and a stream request can carry headers that the addon supplie
   the id of the title open in your player, even when it is not the party's. Origin does not send your stream links,
   your addons or your profile picture.
 - **Trakt**: only if you add your own Trakt client id. Origin then asks `api.trakt.tv` for ratings and reviews, and
-  checks the id once when you save it from your phone. It does not sign in to a Trakt account.
+  checks the id once when you save it from your phone. This key does not sign in to a Trakt account.
+- **Watch history** (Settings > Account > Connect Simkl or Connect Trakt) is off until you connect an account by
+  entering a code on that service's site. Each time a film or an episode is watched to the end, Origin then sends its
+  IMDb id, and an episode's season and episode number, to `api.simkl.com` or `api.trakt.tv` for that account. The
+  service sees your IP address and Origin's version. Nothing is sent in Kids mode, and nothing you watched before is
+  sent. The sign-in token stays on your device, unencrypted, until you disconnect
+  (see [Watch history](watch-history.md)).
 - **Discord status** is off by default. When you turn on Settings > Playback > "Show what you watch on Discord" on a
   Mac or a PC, Origin tells the Discord app running on the same computer, over its local connection, the name of the
   film, series or channel that plays, the episode's number and title, the poster's address and where you are in it

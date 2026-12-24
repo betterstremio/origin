@@ -48,8 +48,25 @@ const char *store_data_dir(void);
    The old data is written by a thread; the new one is read here (a deliberate switch, a few ms). Data whose file could
    not be written is kept in memory until a later switch or store_flush writes it; a file that cannot be read is moved
    aside (.unreadable, .corrupt), never written over */
+/* Track a pending asynchronous write across profile switches on the main thread. */
+typedef void (*StoreScopeObserver)(const char *from, const char *to);
+void store_scope_observe(StoreScopeObserver fn);
+/* Replace one key of a profile that is set aside, if it still holds `expected` (saved too if it already holds
+   `replacement`). */
+/* retry: the file could not be read or written */
+enum { STORE_SCOPE_STALE = 0, STORE_SCOPE_SAVED = 1, STORE_SCOPE_RETRY = -1 };
+typedef void (*StoreScopeDone)(int result, void *ud);
+int store_scope_replace(const char *scope, const char *key, const cJSON *expected, const cJSON *replacement);
+/* The same on the writer thread, with the answer from store_pump() on the main thread (after delayMs). 0: not queued.
+   The caller keeps `ud` alive until `done` runs; it may ask again after a retry answer. */
+int store_scope_replace_later(const char *scope, const char *key, const cJSON *expected, const cJSON *replacement,
+                              int delayMs, StoreScopeDone done, void *ud);
 void store_scope_swap(const char *from, const char *to, const char *const *keys, int n);
 void store_scope_forget(const char *prefix); /* removes every acct/ file starting with prefix */
+/* Removes key from the state and from the copies of the same data kept in acct/ (what start-up can restore from),
+   leaving the rest of each copy as it is; a copy that cannot be written is tried again from store_pump(). 0: not all
+   saved yet */
+int store_disconnect_scoped_key(const char *key);
 int store_sign_out(void); /* flush the signed-out state and retire recovery files */
 int store_forget_copies(void); /* a sign-out: removes state.json.bak, .corrupt and .unreadable (they keep the sign-in key) */
 #endif
