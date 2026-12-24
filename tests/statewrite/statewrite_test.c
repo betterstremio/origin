@@ -17,6 +17,7 @@ static void *test_calloc(size_t count, size_t size) {
 }
 #define calloc test_calloc
 #include "../../src/core/store.c"
+#include "../../src/core/storescope.c" /* (the acct/ side of the store, split from it) */
 #undef calloc
 static pthread_mutex_t workerMu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t workerCv = PTHREAD_COND_INITIALIZER;
