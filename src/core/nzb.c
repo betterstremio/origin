@@ -281,8 +281,12 @@ int nzb_parse(const char *xml, size_t n, Nzb *out) {
       char num[24] = "", by[24] = "";
       attr(s, st, "number", num, sizeof num);
       attr(s, st, "bytes", by, sizeof by);
-      const char *c = find(st + 1, fe, "</segment");
-      if (!c || st[-1] == '/')
+      if (st[-1] == '/')
+        continue; /* (<segment .../>: no message id) */
+      /* the id is text, which has no "<" (XML writes it &lt;): the end tag is the next "<", or this is not a segment.
+         (A search to the file's end for each tag made a list of unclosed ones take time with the square of its size) */
+      const char *c = memchr(st + 1, '<', (size_t)(fe - st - 1));
+      if (!c || (size_t)(fe - c) < 9 || strncasecmp(c, "</segment", 9))
         continue;
       long number = strtol(num, NULL, 10), bytes = strtol(by, NULL, 10);
       if (number < 1 || number > NZB_SEGS_MAX || bytes < 0)

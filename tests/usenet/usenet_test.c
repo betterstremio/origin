@@ -13,6 +13,7 @@
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
+#include <time.h>
 #include <zlib.h>
 
 /* ---- what the code under test takes from the rest of the app ---- */
@@ -213,6 +214,28 @@ static void test_nzb(void) {
   verdict("the password", !strcmp(z.password, "p&w"));
   nzb_free(&z);
   verdict("not an NZB", !nzb_parse("<html>hi</html>", 15, &z));
+  { /* 200,000 segment tags with no id (self-closing, or never closed): read in one pass, not one pass for each */
+    enum { N = 100000 };
+    const char *h = "<nzb><file subject=\"a.mkv\"><segments>", *t = "<segment bytes=\"5\" number=\"1\">ok@x</segment>"
+                                                                    "</segments></file></nzb>";
+    const char *s1 = "<segment number=\"1\" bytes=\"1\"/>", *s2 = "<segment number=\"2\" bytes=\"1\">";
+    size_t cap = strlen(h) + N * (strlen(s1) + strlen(s2)) + strlen(t) + 1, k = 0;
+    char *big = malloc(cap);
+    if (big) {
+      k += (size_t)sprintf(big + k, "%s", h);
+      for (int i = 0; i < N; i++)
+        k += (size_t)sprintf(big + k, "%s%s", s1, s2);
+      k += (size_t)sprintf(big + k, "%s", t);
+      clock_t c0 = clock();
+      int bok = nzb_parse(big, k, &z);
+      double secs = (double)(clock() - c0) / CLOCKS_PER_SEC;
+      verdict("200,000 segment tags without an id: read at once",
+              bok && z.n == 1 && z.files[0].nsegs == 1 && !strcmp(z.files[0].segs[0].msgid, "ok@x") && secs < 3);
+      if (bok)
+        nzb_free(&z);
+      free(big);
+    }
+  }
   verdict("volume names", nzb_rar_vol("a.rar") == 0 && nzb_rar_vol("a.part01.rar") == 0 &&
                               nzb_rar_vol("a.part003.rar") == 2 && nzb_rar_vol("a.r00") == 1 &&
                               nzb_rar_vol("a.r15") == 16 && nzb_rar_vol("a.mkv") == -1);
@@ -379,6 +402,19 @@ static void test_rar(void) {
   b[at + 2] ^= 0x40;
   verdict("RAR 5: a damaged header is refused", rar_block(&a, b + at, n - (size_t)at, at, &e, &nx) == RAR_BAD);
   verdict("not RAR at all", !rar_open((const unsigned char *)"\x1a\x45\xdf\xa3 matroska....", 20, &a, &at));
+  /* a header that gives 2^63 bytes or so: the sums made with it would overflow (and a part index far outside the
+     release be read), so it is refused */
+  n = rar5_vol(b, 0, 1, "F.mkv", (size_t)0x7fffffffffffffffULL, 1000, 0, 0);
+  rar_open(b, n, &a, &at);
+  verdict("RAR 5: a piece of 2^63 bytes is refused", rar_block(&a, b + at, n - (size_t)at, at, &e, &nx) == RAR_BAD);
+  n = rar5_vol(b, 0, 1, "F.mkv", 1000, (size_t)1 << 62, 0, 0);
+  rar_open(b, n, &a, &at);
+  verdict("RAR 5: a file of 2^62 bytes is refused", rar_block(&a, b + at, n - (size_t)at, at, &e, &nx) == RAR_BAD);
+  n = rar5_vol(b, 0, 1, "F.mkv", (size_t)RAR_SIZE_MAX, (size_t)RAR_SIZE_MAX, 0, 0);
+  rar_open(b, n, &a, &at);
+  r = rar_block(&a, b + at, n - (size_t)at, at, &e, &nx);
+  verdict("RAR 5: the largest size taken",
+          r == RAR_FILE && e.packed == RAR_SIZE_MAX && nx == (long long)n + RAR_SIZE_MAX);
 }
 
 /* ---- the provider's address, the stream's fields, the mapping ---- */

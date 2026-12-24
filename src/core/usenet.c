@@ -396,7 +396,8 @@ static void *worker(void *a) {
       f->size = yi.size;
       f->part = yi.begin && yi.end >= yi.begin ? yi.end - yi.begin + 1 : yi.size;
       snprintf(f->yname, sizeof f->yname, "%s", yi.name);
-      if (f->part <= 0 || f->size <= 0 || f->part * (f->n - 1) >= f->size || f->part * f->n < f->size) {
+      /* (as many parts as the size needs, counted by a division: the header's numbers multiplied could overflow) */
+      if (f->part <= 0 || f->size <= 0 || f->part > f->size || (f->size - 1) / f->part + 1 != f->n) {
         fprintf(stderr, "[usenet] file %d: its parts are not of one size (%lld of %lld, %d parts): not streamable\n",
                 f->nz, f->part, f->size, f->n);
         f->part = -1;
@@ -692,7 +693,7 @@ static int rar_layout(Job *j, int *vols, int nv, const Match *m, const char **er
       *err = E_PACKED;
       break;
     }
-    if (best.dataAt + best.packed > f->size) {
+    if (best.dataAt < 0 || best.packed < 0 || best.dataAt > f->size || best.packed > f->size - best.dataAt) {
       *err = E_MISSING;
       break;
     }
@@ -962,6 +963,10 @@ static void *resolve_main(void *a) {
     const UsenetPiece *lp = &j->pc[j->npc - 1];
     const UFile *f = &j->f[lp->file];
     long long endOff = lp->off + lp->len - 1;
+    if (endOff < 0 || endOff / f->part >= f->n) { /* (rar_layout keeps a piece inside its volume: never, but checked) */
+      finish(j, E_MISSING);
+      goto out;
+    }
     int gl = f->base + (int)(endOff / f->part);
     int good = get_part(j, gl, -1), hole = 0;
     if (good)

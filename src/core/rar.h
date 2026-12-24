@@ -20,6 +20,9 @@ typedef struct {
   int splitBefore, splitAfter; /* it began in the volume before / goes on in the next one */
   int stored, encrypted, dir; /* stored: no compression (method 0) */
 } RarEntry;
+/* the largest size a header may give (a file's, a block's data): far over any real volume, and low enough that adding a
+   header's size and an offset in the volume to it cannot overflow. A header over it is RAR_BAD */
+#define RAR_SIZE_MAX (1LL << 60)
 enum { RAR_FILE = 1, RAR_SKIP = 2, RAR_END = 3, RAR_SHORT = 0, RAR_BAD = -1 };
 /* b: a volume's first n bytes. 1 when it is a RAR archive (*next: where the first block after the main header is),
    0 when it is not (or b is too short), and a with what the main header says */

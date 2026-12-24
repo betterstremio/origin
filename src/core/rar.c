@@ -65,7 +65,7 @@ static int block4(const unsigned char *b, size_t n, long long at, RarEntry *e, l
       size |= (unsigned long long)le32(b + 36) << 32;
       nameAt = 40;
     }
-    if (nameAt + nameLen > hs)
+    if (nameAt + nameLen > hs || packed > (unsigned long long)RAR_SIZE_MAX || size > (unsigned long long)RAR_SIZE_MAX)
       return RAR_BAD;
     memset(e, 0, sizeof *e);
     put_name(e->name, sizeof e->name, b + nameAt, nameLen);
@@ -124,7 +124,7 @@ static int head5(const unsigned char *b, size_t n, Head5 *h) {
       return RAR_BAD;
     p += k;
   }
-  if (h->extra > (unsigned long long)(h->end - p))
+  if (h->extra > (unsigned long long)(h->end - p) || h->data > (unsigned long long)RAR_SIZE_MAX)
     return RAR_BAD;
   h->body = p;
   h->extraAt = h->end - h->extra;
@@ -165,7 +165,7 @@ static int block5(const unsigned char *b, size_t n, long long at, RarEntry *e, l
   if (!(k = vint(p, pe, &nl)))
     return RAR_BAD;
   p += k;
-  if (nl > (unsigned long long)(pe - p))
+  if (nl > (unsigned long long)(pe - p) || (!(ff & 8) && size > (unsigned long long)RAR_SIZE_MAX))
     return RAR_BAD;
   memset(e, 0, sizeof *e);
   put_name(e->name, sizeof e->name, p, (size_t)nl);
