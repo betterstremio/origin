@@ -314,7 +314,7 @@ static float kf(double at, float dur, const float *c, float delay) {
 }
 
 /* ---- state ---- */
-#define MAXBTN 8
+#define MAXBTN 10
 #define MAXROW 64
 #define AUDIO_MAX MAXROW /* the Matroska reader keeps up to 64 track entries */
 typedef struct {
@@ -844,7 +844,7 @@ static void fail(const char *t) {
   P.live = 0;
   P.canNext = P.st.url[0] && strcmp(P.type, "other") && !P.isTrailer;
   if (P.canNext)
-    best_skip(P.st.url); /* OK picks the best of the others */
+    best_skip(&P.st); /* OK picks the best of the others */
   int autoGo = P.canNext && autoPick && !P.pictured && autoTries < AUTO_TRIES;
   P.autoNextAt = autoGo ? now_() + 1.5 : 0;
   if (autoGo)
@@ -1691,12 +1691,29 @@ static int wait_for_embedded_sub(int settled) {
     P.embWaitAt = until;
   return 1;
 }
+static void audio_lang_now(char *out, size_t cap);
+/* "Forced subtitles": when nothing else was found (or Subtitles is Off), the file's forced track in the language of the
+   sound playing. 1 when it decides: that track on, or the file's list still to come */
+static int auto_forced_sub(void) {
+  if (strcmp(store_get("subsForced", "true"), "true"))
+    return 0;
+  char audio[32];
+  audio_lang_now(audio, sizeof audio);
+  const VidTrack *track = find_forced_sub(P.emb, P.nEmb, audio);
+  if (!track)
+    return *audio && wait_for_embedded_sub(P.embKnown);
+  fprintf(stderr, "[subs] auto: forced/%s, the sound's language\n", track->lang);
+  set_emb_sub(track->idx, SUB_AUTO_PICKED);
+  return 1;
+}
 static void auto_sub(void) {
   if (!P.subAutoReady || P.subMode == SUB_MANUAL || P.subMode == SUB_AUTO_PICKED || P.isTrailer)
     return;
   const char *want = want_sub();
-  if (!*want)
+  if (!*want) {
+    auto_forced_sub();
     return;
+  }
   /* "Subtitles in the file first": the file's own track in the language wins over any add-on */
   int fileFirst = !strcmp(store_get("subsFileFirst", "false"), "true");
   if (fileFirst) {
@@ -1743,6 +1760,8 @@ static void auto_sub(void) {
     if ((P.adxLoading && !P.adxRetryAt) || (P.extLoading && !P.extRetryAt))
       return;
   }
+  if (P.subMode == SUB_SEARCH && !P.adxRetryAt && !P.extRetryAt) /* (a list asked again may still have the language) */
+    auto_forced_sub();
 }
 /* a trailer's captions (IMDb's or YouTube's): handed over with the trailer, read when the CC button turns them on */
 static TrailerSub trSubs[TRAILER_MAX_SUBS], trNext[TRAILER_MAX_SUBS];
@@ -2374,6 +2393,8 @@ static void set_audio(int i, int fileOrd) {
     video_play();
   }
   P.infoKey[0] = 0;
+  if (P.subMode == SUB_SEARCH)
+    auto_sub(); /* (Forced subtitles: the sound's language is known now) */
 }
 static int aud_kind(const char *codec) { /* the platform's "dts" and Matroska's "A_DTS" */
   char c[32];
@@ -2571,6 +2592,17 @@ static int audio_file_current(const AudioTracks *a) {
     if (a->map[i] >= 0 && a->native[a->map[i]].idx == sel)
       return i;
   return -1;
+}
+/* the language of the sound playing (the one about to be chosen, before it is), "" when not known */
+static void audio_lang_now(char *out, size_t cap) {
+  AudioTracks a;
+  audio_read(&a);
+  int f = audio_file_current(&a), sel = audio_native_current();
+  const char *lang = f >= 0 && f < a.nFile ? a.file[f].lang : "";
+  for (int i = 0; !*lang && i < a.nNative; i++)
+    if (a.native[i].idx == sel)
+      lang = a.native[i].lang;
+  snprintf(out, cap, "%s", lang);
 }
 static void aud_format(const char *codec, int channels, char *out, size_t cap) {
   char c[32], ch[16] = "";
@@ -3200,6 +3232,21 @@ static void log_play_path(void) {
   fprintf(stderr, "[play] picture runs: sound track %d %s %s, %s; picture %s; %s\n", ord, lang[0] ? lang : "?", f, snd,
           pic, P.isP2p ? "from the P2P stream" : "from the link");
 }
+/* #364: LG's hardware decoder takes HEVC in 4:2:0 only; a Blu-ray encode in 4:2:2 or 4:4:4 (Range Extensions, often
+   anime) loads for ever with no error. The file's head says it (hvcC's chroma format), so before any picture the stream
+   fails with the usual reason, and the next source is tried by itself when the app chose this one */
+static int tv_cannot_decode_chroma(void) {
+  if (!SB_WEBOS || P.pictured || P.dts.conv || video_live())
+    return 0;
+  int chroma = mkv_video_chroma(mkv);
+  if (chroma < 2)
+    return 0;
+  fprintf(stderr, "[player] the file's HEVC is %s: this TV's decoder plays 4:2:0 only\n",
+          chroma == 2 ? "4:2:2" : "4:4:4");
+  P.dts.deferUntil = 0; /* (a load held back for the file's head is not made after the failure) */
+  fail(T("The video format isn’t supported by this TV"));
+  return 1;
+}
 static void dts_tick(void) {
   if (P.failed || P.isTrailer)
     return;
@@ -3210,6 +3257,8 @@ static void dts_tick(void) {
     refresh_tray(3);
     if (listed)
       log_audio_tracks();
+    if (listed && tv_cannot_decode_chroma())
+      return;
   }
   if (P.dts.conv) {
     dts_conv_tick();
@@ -3760,6 +3809,13 @@ void player_chapters(const char *url, const PlayerChapter *list, int n) {
 }
 
 /* ---- buttons ---- */
+/* Next source (#501): the video's next best stream, as Play would choose it, without going back to the list. The ones
+   passed over stay out for this video only (best_pass) and are never taken for failed: one that plays may just be
+   the wrong one. The button goes when the search finds nothing left (nsrcNone) */
+static char nsrcNone[80];
+static int next_source_ok(void) {
+  return P.open && !P.closing && !P.isTrailer && P.st.url[0] && strcmp(P.type, "other") && strcmp(nsrcNone, P.vid);
+}
 static void build_btns(void) {
   const char *fid = P.nbtn && P.bIdx < P.nbtn ? P.btns[P.bIdx].id
                                               : NULL; /* the focus stays on the same button when the row changes */
@@ -3777,6 +3833,10 @@ static void build_btns(void) {
   B("pp", "p_pause", "", 1);
   if (!P.isTrailer && P.next.has) {
     B("nxt", "p_next", T("Next episode"), 0);
+    P.btns[i - 1].nx = 1;
+  }
+  if (next_source_ok()) {
+    B("nsrc", "p_nsrc", T("Next source"), 0);
     P.btns[i - 1].nx = 1;
   }
   if (!P.isTrailer) {
@@ -5849,6 +5909,7 @@ static void dly_key(int k) {
   else if (k == K_UP || k == K_DOWN)
     nudge_start(&P.nudge, k);
 }
+static void next_source(void);
 static void act(const char *id) {
   if (!strcmp(id, "pp"))
     toggle();
@@ -5858,6 +5919,8 @@ static void act(const char *id) {
     next_aspect();
   else if (!strcmp(id, "nxt"))
     next_auto();
+  else if (!strcmp(id, "nsrc"))
+    next_source();
   else if (!strcmp(id, "cc"))
     cc_toggle();
   else
@@ -7003,6 +7066,8 @@ static void open_title(const char *type, const char *id) {
   }
   if (!P.open) {
     memset(&P, 0, sizeof P);
+    best_pass_clear(); /* (Next source's passes are this opening's alone) */
+    nsrcNone[0] = 0;
     sx_begin_quick(1); /* the page's logo moves into the player */
     char sk[80];
     snprintf(sk, sizeof sk, "logo:%s", id);
@@ -7102,6 +7167,47 @@ static void try_next(void) {
   set_status(T("Choosing the best stream"));
   bestSess++;
   bestTok = best_choose(P.type, P.vid, best_runtime(P.meta), on_best_status, on_best_done, (void *)(uintptr_t)bestSess);
+}
+/* Next source: the film plays on while the next one is found, then that one plays from the same place (a debrid
+   notice clip from the library's place); one that fails before its picture runs leads on to the next by itself */
+static unsigned nsrcSess;
+static void on_next_source(const Stream *s, const BestRate *r, void *ud) {
+  if (!P.open || P.closing || (unsigned)(uintptr_t)ud != bestSess || nsrcSess != bestSess)
+    return;
+  bestTok = 0;
+  if (!s) {
+    snprintf(nsrcNone, sizeof nsrcNone, "%s", P.vid);
+    toast(T("No other source"), 3000, NULL);
+    if (P.bIdx < P.nbtn && !strcmp(P.btns[P.bIdx].id, "nsrc"))
+      P.bIdx = 0; /* (the focus to Play, not to the button that took its place) */
+    build_btns();
+    return;
+  }
+  char lb[300];
+  const char *sum = r && r->sum[0] ? r->sum : "";
+  if (!sum[0] || strstr(sum, s->addon))
+    snprintf(lb, sizeof lb, "%s", sum[0] ? sum : s->addon);
+  else
+    snprintf(lb, sizeof lb, "%s  \xc2\xb7  %s", s->addon, sum);
+  fprintf(stderr, "[player] next source: %s\n", lb);
+  toast(lb, 4000, NULL);
+  double at = P.live && P.pictured && !clip_suspect() && strcmp(P.type, "tv") ? video_time() : 0;
+  Stream c = *s;
+  autoPick = 1;
+  autoTries = autoFromStart = 0;
+  play_stream(&c, P.vid, resume_sane(at) ? at : 0);
+}
+static void next_source(void) {
+  if (!next_source_ok() || (bestTok && nsrcSess == bestSess))
+    return; /* (pressed again while it looks: once is enough) */
+  fprintf(stderr, "[player] next source: passing over %s\n", P.sname);
+  best_pass(P.vid, &P.st);
+  toast(T("Finding the next source\xe2\x80\xa6"), 30000, NULL);
+  if (bestTok)
+    best_choose_cancel(bestTok);
+  nsrcSess = ++bestSess;
+  bestTok =
+      best_choose(P.type, P.vid, best_runtime(P.meta), on_best_status, on_next_source, (void *)(uintptr_t)bestSess);
 }
 static void choose_prepared(const char *vid, int fromStart) {
   autoPick = 1;
@@ -11060,6 +11166,8 @@ static void ph_geo(void) {
   if (P.menu || P.phM.v > 0.01f) {
     if (!trailer)
       ph_row_add("beg", T("Play from the beginning"), 0);
+    if (next_source_ok())
+      ph_row_add("nsrc", T("Next source"), 0);
     ph_row_add("nerd", T("Stats for nerds"), nerds_on());
     for (int i = 0; i < nm; i++) {
       char lb[48];

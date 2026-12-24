@@ -405,7 +405,7 @@ static Setting prefBase[PB_N], prefS[PB_N], autoBase[AB_N], autoS[AB_N];
 /* one array per line: a change to one array's size touches only its own line, so pull requests that each add a row to a
    different category do not conflict here */
 static Setting playBase[18], playS[18];
-static Setting subsS[15];
+static Setting subsS[16];
 static Setting audS[5];
 static Setting lookS[7];
 static Setting tabS[6]; /* (the Live TV addon's choice comes after the five switches, with two addons or more) */
@@ -1451,8 +1451,10 @@ static void build(void) {
   set_s(&subsS[12], "subsFileFirst", "Subtitles in the file first",
         "Use a matching subtitle in the file before any add-on", OO, 2,
         "false");
-  set_s(&subsS[13], "subsFont", "Subtitle font", "", SUBFONT, 2, "onest");
-  int nsubs = 14;
+  set_s(&subsS[13], "subsForced", "Forced subtitles",
+        "When no other subtitle is chosen, the file\xe2\x80\x99s forced track in the language you hear", OO, 2, "true");
+  set_s(&subsS[14], "subsFont", "Subtitle font", "", SUBFONT, 2, "onest");
+  int nsubs = 15;
 #if SB_WEBOS
   set_s(&subsS[nsubs++], "subsHdrOpacity", "HDR subtitle opacity", "",
         HDRSUBOP, sizeof HDRSUBOP / sizeof *HDRSUBOP, "sdr");

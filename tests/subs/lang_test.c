@@ -18,6 +18,17 @@ int main(void) {
   assert(file_first_track(tracks, 2, "pob") == tracks + 1);
   assert(file_first_track(tracks, 1, "pob") == tracks);
   assert(!find_embedded_sub(tracks + 3, 1, "por"));
+  /* Forced subtitles: only a forced track, in the sound's language (its name when it has none), never for "und" */
+  VidTrack forced[] = { { .lang = "eng" },
+                        { .lang = "spa", .forced = 1 },
+                        { .lang = "und", .name = "English", .forced = 1 },
+                        { .lang = "pt-PT", .forced = 1 } };
+  assert(find_forced_sub(forced, 4, "en") == forced + 2);
+  assert(find_forced_sub(forced, 4, "Spanish") == forced + 1);
+  assert(find_forced_sub(forced, 4, "pob") == forced + 3);
+  assert(!find_forced_sub(forced, 1, "eng"));
+  assert(!find_forced_sub(forced, 4, "und") && !find_forced_sub(forced, 4, "") && !find_forced_sub(forced, 4, NULL));
+  assert(!find_forced_sub(forced, 4, "fre"));
   char buf[64];
   for (size_t i = 0; i < sizeof cases/sizeof cases[0]; i++) {
     assert(!strcmp(subs_lang_canon(cases[i][0],buf,sizeof buf),cases[i][1]));
