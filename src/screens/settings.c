@@ -4923,12 +4923,15 @@ static void ph_head(const char *t, int back) {
   if (back) {
     int pr = touch_pressed(NULL, ph_back, 0, 0);
     gfx_circle(PH_M + 18, top + PH_TOPBAR / 2, 18, pr ? WHITE_A(60) : WHITE_A(0));
-    icon_draw("ph_back", PH_M + 6, top + PH_TOPBAR / 2 - 12, 24, PH_TXT);
+    ph_icon_dir("ph_back", PH_M + 6, top + PH_TOPBAR / 2 - 12, 24, PH_TXT);
     hit_act(0, top, 64, PH_TOPBAR, ph_back, 0, 0);
     x = 60;
   }
   text_draw(t, x, top + PH_TOPBAR / 2 - text_line_height(back ? 19 : 22) / 2.0f, back ? 19 : 22, 800, PH_TXT, -0.3f,
             SB_W - x - PH_M, ALIGN_LEFT);
+}
+static void ph_chevron(float x, float y) { /* the Back arrow turned: pointing on */
+  icon_draw_rot("ph_back", x, y, 18, WHITE_A(70), gfx_mirrored() ? 0 : 180);
 }
 static void ph_switch(float x, float cy, int on) {
   gfx_rrect(x, cy - 14, 48, 28, 14, on ? SET_CURRENT : WHITE_A(46));
@@ -4967,7 +4970,7 @@ static void draw_phone(void) {
                 PH_TXT, 0, W - 60 - vw, ALIGN_LEFT);
       text_draw(v, X0 + W - 26, y + h / 2 - text_line_height(PH_TX_BODY + 1) / 2.0f, PH_TX_BODY + 1, 600, SET_VALUE, 0,
                 vw + 2, ALIGN_RIGHT);
-      icon_draw_rot("ph_back", X0 + W - 14, y + h / 2 - 9, 18, WHITE_A(70), 180);
+      ph_chevron(X0 + W - 14, y + h / 2 - 9);
       hit_act(X0 - 8, y, W + 16, h, ph_lang, 0, 0);
       y += h;
       gfx_rect(X0, y, W, 1, WHITE_A(14));
@@ -4989,7 +4992,7 @@ static void draw_phone(void) {
       if (h > 52)
         text_draw(T(c->ds), tx, y + 35, PH_TX_SMALL, 500, PH_TXT2, 0, tw, ALIGN_LEFT);
       if (!c->out)
-        icon_draw_rot("ph_back", X0 + W - 14, y + h / 2 - 9, 18, WHITE_A(70), 180); /* (turned: pointing on) */
+        ph_chevron(X0 + W - 14, y + h / 2 - 9);
       if (c->opts == supS)
         phone_update_dot(X0 + W - 30, y + h / 2); /* an update is waiting: in About */
       hit_act(X0 - 8, y, W + 16, h, ph_cat, i, 0);
@@ -5119,12 +5122,17 @@ static void draw_text_editor(void) {
     osk_draw(&editor.keyboard, (SB_W - 832) / 2, y + 142, 832);
 }
 static void draw(void) {
-  if (editor.field) {
-    draw_text_editor();
+  if (form_touch()) {
+    int m = ph_mirror_begin(); /* (Arabic: as the phone's other pages) */
+    if (editor.field)
+      draw_text_editor();
+    else
+      draw_phone();
+    ph_mirror_end(m);
     return;
   }
-  if (form_touch()) {
-    draw_phone();
+  if (editor.field) {
+    draw_text_editor();
     return;
   }
   /* the screen reader: the focused category, setting (with its value and what it does) or choice. Not while the top
