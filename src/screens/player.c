@@ -5304,6 +5304,17 @@ static void alt_choose(const Stream *source) {
   }
   toast(T("This source cannot be used for alternate audio"), 3000, NULL);
 }
+/* the place another source of this same video starts at (play_stream's startAt). A place asked and not reached yet is
+   kept, "from the beginning" too; so is what was asked while a notice clip plays: its seconds are not the title's */
+static double place_now(void) {
+  if (live_channel())
+    return 0;
+  if (clip_suspect())
+    return P.startAt;
+  int runs = P.live && P.pictured && P.didResume && !P.failed;
+  double at = P.loadAt > 0 ? P.loadAt : runs ? video_time() : P.didResume ? P.lastPos : 0;
+  return resume_sane(at) ? at : runs ? -1 : P.startAt;
+}
 static void src_choose(int i) {
   if (!src_focusable(i))
     return;
@@ -5319,7 +5330,7 @@ static void src_choose(int i) {
     src_rows();
     return;
   }
-  int same = P.tray.kind == 2;
+  int same = P.tray.kind == 2 || !strcmp(P.tray.epvid, P.vid);
   char v[80];
   snprintf(v, sizeof v, "%s", same ? P.vid : P.tray.epvid);
   Stream s = P.srcs.g[r.g].items[r.i];
@@ -5328,7 +5339,7 @@ static void src_choose(int i) {
     return;
   }
   autoPick = autoFromStart = 0; /* (picked from the tray) */
-  play_stream(&s, v, same ? video_time() : 0);
+  play_stream(&s, v, same ? place_now() : 0);
 }
 /* alternate audio rows of the Audio tray (none unless the platform offers it) */
 static void alt_tray_rows(void) {
@@ -6095,11 +6106,11 @@ static void choose(TItem *it) {
              js_str(v, "name", js_str(v, "title", "")));
     render_tray(1);
   } else if (it->k == 3) {
-    int same = P.tray.kind == 2;
+    int same = P.tray.kind == 2 || !strcmp(P.tray.epvid, P.vid);
     const char *vid = same ? P.vid : P.tray.epvid;
     Stream s = *it->st;
     autoPick = autoFromStart = 0; /* (picked from the tray) */
-    play_stream(&s, vid, same ? video_time() : 0);
+    play_stream(&s, vid, same ? place_now() : 0);
   }
 }
 static TItem *tray_cur(void) {
@@ -7758,11 +7769,10 @@ static void on_next_source(const Stream *s, const BestRate *r, void *ud) {
     snprintf(lb, sizeof lb, "%s  \xc2\xb7  %s", s->addon, sum);
   fprintf(stderr, "[player] next source: %s\n", lb);
   toast(lb, 4000, NULL);
-  double at = P.live && P.pictured && !clip_suspect() && !live_channel() ? video_time() : 0;
   Stream c = *s;
   autoPick = 1;
   autoTries = autoFromStart = 0;
-  play_stream(&c, P.vid, resume_sane(at) ? at : 0);
+  play_stream(&c, P.vid, place_now());
 }
 static void next_source(void) {
   if (!next_source_ok() || (bestTok && nsrcSess == bestSess))
