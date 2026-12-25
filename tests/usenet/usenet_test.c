@@ -23,8 +23,9 @@ unsigned SDL_GetTicks(void) {
 const char *plat_device_name(void) {
   return "test";
 }
+static int memMb = 2048;
 int plat_mem_total_mb(void) {
-  return 2048;
+  return memMb;
 }
 void plat_thread_background(int level) {
   (void)level;
@@ -352,6 +353,9 @@ static size_t rar4_vol(unsigned char *out, int vol, int last, const char *name, 
 }
 static void test_rar(void) {
   printf("RAR\n");
+  verdict("a volume's archive", nzb_rar_set("a.b.part01.rar") == 3 && nzb_rar_set("a.b.rar") == 3 &&
+                                    nzb_rar_set("a.b.r00") == 3 && nzb_rar_set("a.b.mkv") == 7 &&
+                                    nzb_rar_set("part1.rar") == 5 && nzb_rar_set(".rar") == 0);
   unsigned char b[1024];
   RarArc a;
   RarEntry e;
@@ -611,8 +615,9 @@ static void test_releases(int nntp, int hport, const char *fix) {
   } plays[] = { { "single", "movie.bin", "" },
                 { "rar4", "big.bin", "" },
                 { "rar5obf", "big.bin", "" },
-                { "match", "tiny.bin", "match:/wanted/i\n" } };
-  for (int i = 0; i < 4; i++) {
+                { "match", "tiny.bin", "match:/wanted/i\n" },
+                { "twosets", "big.bin", "" } };
+  for (int i = 0; i < (int)(sizeof plays / sizeof plays[0]); i++) {
     snprintf(u, sizeof u, "nzb:http://127.0.0.1:%d/%s.nzb", hport, plays[i].nzb);
     snprintf(f, sizeof f, "%s/%s", fix, plays[i].fix);
     int r = play_nzb(u, plays[i].extra);
@@ -645,6 +650,91 @@ static void test_releases(int nntp, int hport, const char *fix) {
   usenet_player_closed();
 }
 
+/* ---- a server that goes away, one with fewer connections than set, and what is asked of it ---- */
+static char *order(int hport, const char *path) { /* the fake server's own page (malloc'd) */
+  char u[100];
+  unsigned char *b;
+  long n;
+  snprintf(u, sizeof u, "http://127.0.0.1:%d%s", hport, path);
+  http(u, "GET", NULL, &b, &n, NULL, 0);
+  b[n] = 0;
+  return (char *)b;
+}
+static void pause_ms(int ms) {
+  struct timespec ts = { ms / 1000, (ms % 1000) * 1000000L };
+  nanosleep(&ts, NULL);
+}
+typedef struct {
+  const char *url;
+  const unsigned char *src;
+  long n;
+  int ok;
+} ReadJob;
+static void *read_main(void *a) {
+  ReadJob *r = a;
+  r->ok = range_ok(r->url, r->src, r->n, 0, r->n - 1);
+  return NULL;
+}
+static void test_trouble(int nntp, int hport, const char *fix) {
+  printf("Trouble, and what is asked of the server\n");
+  char u[200], f[400];
+  long n = 0;
+  snprintf(f, sizeof f, "%s/many.bin", fix);
+  unsigned char *src = load(f, &n);
+  snprintf(u, sizeof u, "nzb:http://127.0.0.1:%d/many.nzb", hport);
+  snprintf(provider, sizeof provider, "nntp://viewer:s3cretpw@127.0.0.1:%d/8", nntp);
+  memMb = 1000; /* a cache of 24 MB, and 36 MB of volumes, each one part */
+  free(order(hport, "/ctl?reset=1"));
+  verdict("60 volumes, more than the cache holds: resolves", play_nzb(u, ""));
+  char *a = order(hport, "/asked");
+  int asked = 0;
+  for (char *p = a; (p = strchr(p, '\n')); p++)
+    asked++;
+  free(a);
+  printf("  (%d parts asked for)\n", asked);
+  verdict("each volume's first part is asked for once", asked >= 60 && asked <= 62);
+  verdict("the whole of it, byte for byte", range_ok(gotUrl, src, n, 0, n - 1)); /* (the cache then holds its end) */
+  pause_ms(300);
+  free(order(hport, "/ctl?reset=1"));
+  verdict("bytes of volume 3", range_ok(gotUrl, src, n, 1300000, 1399999));
+  pause_ms(700);
+  a = order(hport, "/asked");
+  int ahead = 0, other = 0, v;
+  for (char *p = a; *p; p = strchr(p, '\n') + 1)
+    if (sscanf(p, "many.Movie.2024.part%d.rar", &v) == 1)
+      *(v >= 3 && v <= 21 ? &ahead : &other) += 1;
+  free(a);
+  printf("  (read ahead: %d parts of the next volumes, %d others)\n", ahead, other);
+  verdict("what is read ahead is what plays next, whatever the NZB's order", ahead >= 2 && !other);
+  free(order(hport, "/ctl?down=1"));
+  pthread_t t;
+  ReadJob r = { gotUrl, src, n, 0 };
+  pthread_create(&t, NULL, read_main, &r);
+  pause_ms(4000);
+  free(order(hport, "/ctl?down=0"));
+  pthread_join(t, NULL);
+  verdict("the server gone for 4 s: a read of the whole film waits and goes on", r.ok);
+  verdict("and so does the next", range_ok(gotUrl, src, n, 0, n - 1));
+  usenet_player_closed();
+  pause_ms(300);
+  free(order(hport, "/ctl?max=3"));
+  snprintf(u, sizeof u, "nzb:http://127.0.0.1:%d/rar4.nzb", hport);
+  int ok = play_nzb(u, "");
+  verdict("3 connections allowed of the 8 set: resolves", ok);
+  if (ok) {
+    snprintf(f, sizeof f, "%s/big.bin", fix);
+    read_all("3 of 8", gotUrl, f);
+  }
+  usenet_player_closed();
+  free(order(hport, "/ctl?max=0"));
+  double t0 = (double)ms_now();
+  verdict("no connection free at all: not said to be the sign-in", !play_nzb(u, "") && !strstr(gotErr, "refused"));
+  printf("  (after %.1f s)\n", ((double)ms_now() - t0) / 1000);
+  free(order(hport, "/ctl?max=1000"));
+  usenet_player_closed();
+  free(src);
+}
+
 int main(int argc, char **argv) {
   test_yenc();
   test_nzb();
@@ -656,6 +746,7 @@ int main(int argc, char **argv) {
       return 1;
     }
     test_releases(atoi(argv[1]), atoi(argv[2]), argv[3]);
+    test_trouble(atoi(argv[1]), atoi(argv[2]), argv[3]);
   }
   printf(fails ? "%d FAILED\n" : "all passed\n", fails);
   return fails ? 1 : 0;
