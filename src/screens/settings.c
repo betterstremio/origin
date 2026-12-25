@@ -910,7 +910,7 @@ static void hero_opts(Setting *s, int *n) {
 }
 static int recs_opts(void) {
   int n = 0;
-  char st[200];
+  char st[320];
   recs_status(st, sizeof st);
   set_s(&recsS[n++], "recsOn", T("Recommendations"), st, OO, 2, "true");
   recsS[0].raw = 1; /* (the status is said in the language already, so the title is translated here) */
@@ -929,14 +929,16 @@ static int recs_opts(void) {
 #undef HERE
     set_act(&recsS[n++], "__tmdbKey", "TMDB key", d);
   }
-  const char *hl = store_get("homeLayout", "cinematic");
-  set_s(&recsS[n++], "homeLayout", "Home layout",
-        !strcmp(hl, "combined") ? "Combined: the billboard, then the selected title stays at the top over the rows"
-                                : "Cinematic: a billboard and cards that open, as on Netflix",
-        HLAY, (int)(sizeof HLAY / sizeof HLAY[0]), "cinematic");
-  if (strcmp(hl, "classic") && strcmp(hl, "combined"))
-    set_s(&recsS[n++], "cardDelay", "Card opens after", "How long a card waits once you stop on it", CDLY,
-          (int)(sizeof CDLY / sizeof CDLY[0]), "250");
+  if (!form_touch()) { /* (a phone's Home is one layout, and no card opens by itself there) */
+    const char *hl = store_get("homeLayout", "cinematic");
+    set_s(&recsS[n++], "homeLayout", "Home layout",
+          !strcmp(hl, "combined") ? "Combined: the billboard, then the selected title stays at the top over the rows"
+                                  : "Cinematic: a billboard and cards that open, as on Netflix",
+          HLAY, (int)(sizeof HLAY / sizeof HLAY[0]), "cinematic");
+    if (strcmp(hl, "classic") && strcmp(hl, "combined"))
+      set_s(&recsS[n++], "cardDelay", "Card opens after", "How long a card waits once you stop on it", CDLY,
+            (int)(sizeof CDLY / sizeof CDLY[0]), "250");
+  }
   hero_opts(&recsS[n], &n);
   {
     Setting *s = &recsS[n++];
@@ -1013,7 +1015,10 @@ static void iptv_status(const IptvInfo *in, char *out, size_t cap) {
     if (in->truncated) /* (over 16 MiB or 20,000 channels: the first ones are kept) */
       snprintf(n + strlen(n), sizeof n - strlen(n), ". %s", T("Too large: only the first channels are kept"));
   }
-  snprintf(out, cap, "%s%s%s%s%s", n, n[0] && st[0] ? ". " : "", st, n[0] || st[0] ? ". " : "", T("OK to remove it"));
+  if (form_touch()) /* (no OK key there: a tap asks) */
+    snprintf(out, cap, "%s%s%s", n, n[0] && st[0] ? ". " : "", st);
+  else
+    snprintf(out, cap, "%s%s%s%s%s", n, n[0] && st[0] ? ". " : "", st, n[0] || st[0] ? ". " : "", T("OK to remove it"));
 }
 static int iptv_opts(Setting *s) {
   int n = 0, np = iptv_count();
@@ -1038,8 +1043,12 @@ static int iptv_opts(Setting *s) {
   if (np < IPTV_MAX_LISTS) {
     if (iptv_can_type())
       set_act(&s[n++], "__iptvAdd", "Add a playlist link", "An M3U link, typed here");
-    set_act(&s[n++], "__iptvPhone", "Add a playlist from your phone",
-            "Paste an M3U link or type an Xtream login on your phone");
+    if (form_touch()) /* (the same page, opened on the phone itself) */
+      set_act(&s[n++], "__iptvPhone", "Live TV playlists",
+              "Open the page and paste your M3U link, or type your Xtream login");
+    else
+      set_act(&s[n++], "__iptvPhone", "Add a playlist from your phone",
+              "Paste an M3U link or type an Xtream login on your phone");
     set_act(&s[n++], "__iptvXt", "Add an Xtream login", "Server, username and password, typed here");
   }
   if (np)
@@ -1081,9 +1090,10 @@ static int keys_opts(void) {
   }
   if (!trakt_builtin())
     set_act(&keyS[n++], "__trakt", "Ratings and reviews",
-            traktOn ? "The rating, its spread and people\xe2\x80\x99s comments, from Trakt. OK to change the id"
-                    : FORM_SAYS("OK to add a Trakt client id from your phone",
-                                "OK to add a Trakt client id from your phone", "OK to add a Trakt client id"));
+            traktOn        ? "The rating, its spread and people\xe2\x80\x99s comments, from Trakt. OK to change the id"
+            : form_touch() ? "Open the page and paste your Trakt Client ID. It says where to get it"
+                           : FORM_SAYS("OK to add a Trakt client id from your phone",
+                                       "OK to add a Trakt client id from your phone", "OK to add a Trakt client id"));
   if (traktOn && !trakt_builtin())
     set_act(&keyS[n++], "__traktOff", "Remove the Trakt id", "Ratings and comments from the other sources alone");
   const char *server = store_get("lanStream", "");
@@ -1148,7 +1158,8 @@ static void coll_card(void) {
   QrCardOpts o;
   memset(&o, 0, sizeof o);
   o.title = T("Collections");
-  o.sub = T("Scan with your phone, then pick or paste your export");
+  o.sub = form_touch() ? T("Open the page, then pick or paste your export")
+                       : T("Scan with your phone, then pick or paste your export");
   o.url = url;
   o.check = coll_done;
   o.doneTitle = T("Collections updated");
@@ -1668,7 +1679,7 @@ static void play_layout(void) {
       playS[n++] = playBase[16];
     if (i == 1)
       playS[n++] = playBase[8]; /* skip intro by itself: beside the next episode's */
-    if (i == 2 && video_rate_supported())
+    if (i == 2 && video_rate_supported() && !form_touch()) /* (a finger held on the film always does it) */
       playS[n++] = playBase[13];
 #if defined(__ANDROID__)
     if (i == 2 && !form_touch())
@@ -1882,7 +1893,8 @@ static const char *aud_sub(void) {
 static void build(void) {
   set_s(&playBase[15], "preserveAddonOrder", "Preserve addon order",
         "Keep each addon's order when browsing sources manually", OO, 2, "false");
-  set_s(&playBase[0], "seekStep", "Seek step", "How far Left / Right jumps in the player", SEEK, 5, "10");
+  set_s(&playBase[0], "seekStep", "Seek step", form_touch() ? "" : "How far Left / Right jumps in the player", SEEK, 5,
+        "10");
   set_s(&playBase[10], "instantSeek", "Instant seeking", "Seek on each press instead of waiting for more presses", OO,
         2, "false");
   set_s(&playBase[16], "seekPreview", "Seek previews",
@@ -2020,7 +2032,10 @@ static void build(void) {
         "A title in the language it was made in when a stream has it. Otherwise the default language", OO, 2, "false");
   set_s(&prefBase[PB_SUBS], "subsLang", "Subtitles", "Chosen by itself when a film starts", COMMON_LANGUAGES,
         sizeof COMMON_LANGUAGES / sizeof *COMMON_LANGUAGES, "eng");
-  set_s(&prefBase[PB_RES], "prefRes", "Resolution", "The highest picture autoplay picks", RESO, 4, "auto");
+  static Opt reso[sizeof RESO / sizeof *RESO]; /* (its first choice names what the app runs on) */
+  memcpy(reso, RESO, sizeof reso);
+  reso[0].lb = FORM_SAYS("Best this TV can show", "Best fit for this computer", "Best for this device");
+  set_s(&prefBase[PB_RES], "prefRes", "Resolution", "The highest picture autoplay picks", reso, 4, "auto");
   set_s(&prefBase[PB_QUAL], "prefQuality", "Source quality",
         "Unticked types are only played when nothing else is found", QUALO, 4, QUAL_ALL);
   set_s(&prefBase[PB_TYPE], "prefStreamType", "Stream type",
@@ -2034,9 +2049,10 @@ static void build(void) {
   int nlook = 0;
   set_s(&lookS[nlook++], "accent", "Accent colour", "Dynamic: the colours of the title you open", ACCENT_OPTS, 20,
         "logo");
-  set_s(&lookS[nlook++], "posterCards", "Poster cards",
-        "The posters your addons give, or each title\xe2\x80\x99s wide picture cut to fit the card", POSC, 2,
-        "original");
+  if (!form_touch()) /* (a phone's cards are the addons' posters) */
+    set_s(&lookS[nlook++], "posterCards", "Poster cards",
+          "The posters your addons give, or each title\xe2\x80\x99s wide picture cut to fit the card", POSC, 2,
+          "original");
   set_s(&lookS[nlook++], "cwCards", "Continue Watching cards",
         "Wide pictures, or vertical posters as in the other rows. The episode that plays shows on both", CWC, 2,
         "wide");
@@ -2048,6 +2064,8 @@ static void build(void) {
   set_s(&lookS[nlook++], "reduceMotion", "Reduce motion", "Stop automatic slides and card shine", OO, 2, "false");
   set_s(&lookS[nlook++], "posterShine", "Card shine", "The light that sweeps across a focused card", OO, 2, "true");
   lookS[nlook - 1].off = motion_reduced(); /* (Reduce motion stops it: greyed, and shown Off) */
+  if (form_touch())
+    nlook--; /* (no card has the focus on a phone: no such row) */
   if (saver_allowed())
     set_s(&lookS[nlook++], "ssDelay", "Screensaver",
           "After a while without a key, the titles of the moment fill the screen", SS_OPTS, 5, "5");
@@ -2116,7 +2134,8 @@ static void build(void) {
     { "Watch", "Subtitles", "set_subs", "Size, colour, opacity, background, provider", "subs", subsS, nsubs, 0 },
     { "Watch", "Audio", "set_aud", aud_sub(), NULL, audS, naud, 0 },
     { "Watch", "For You", "g_spark", "Recommendations on Home, region, languages", NULL, recsS, nr, 0 },
-    { "Screens", "Appearance", "set_look", "Accent colour, poster cards, card shine", "look", lookS, nlook, 0 },
+    { "Screens", "Appearance", "set_look", form_touch() ? "Accent colour" : "Accent colour, poster cards, card shine",
+      "look", lookS, nlook, 0 },
     { "Screens", "Tabs", "set_tabs", "Choose which tabs to show", NULL, tabS, ntabs, 0 },
     { "Screens", "Home rows", "ph_home", "Choose the addons, their catalogues and the order", NULL, homeS, nhome, 0 },
     { "Screens", "Language", "set_lang", "The language of the app", NULL, langS, nl, 0 },
@@ -3633,7 +3652,7 @@ static int key(int k) {
 #endif
   if (S.zone == 2 && *tvList)
     return tv_key(k);
-  if (form_touch() && k == K_BACK) {
+  if (form_touch() && k == K_BACK && !best_speed_busy()) { /* (a running speed test: Back stops it, below) */
     if (S.zone == 2) {
       back_from_pick();
       return 1;
@@ -4909,6 +4928,27 @@ static void ph_pick(int j, int b) {
   S.pick = j;
   key(K_OK);
 }
+/* what a row does, without the sentence that names the remote's OK: a row is tapped here */
+static const char *ph_says(const char *ds) {
+  static char o[640];
+  size_t n = 0;
+  if (!strstr(ds, "OK") || strlen(ds) >= sizeof o)
+    return ds;
+  for (const char *p = ds; *p;) {
+    const char *e = strstr(p, ". ");
+    size_t l = e ? (size_t)(e - p) + 2 : strlen(p);
+    const char *ok = strstr(p, "OK");
+    if (!ok || ok >= p + l) {
+      memcpy(o + n, p, l);
+      n += l;
+    }
+    p += l;
+  }
+  while (n && (o[n - 1] == ' ' || o[n - 1] == '.'))
+    n--;
+  o[n] = 0;
+  return o;
+}
 static void ph_back(int a, int b) {
   (void)a;
   (void)b;
@@ -4999,7 +5039,7 @@ static void draw_phone(void) {
     Cat *c = &cats[S.cat];
     for (int j = 0; j < c->n; j++) {
       Setting *o = &c->opts[j];
-      const char *lb = o->raw ? o->lb : T(o->lb), *ds = o->ds[0] ? (o->raw ? o->ds : T(o->ds)) : NULL;
+      const char *lb = o->raw ? o->lb : T(o->lb), *ds = o->ds[0] ? (o->raw ? o->ds : ph_says(T(o->ds))) : NULL;
       int sw = is_switch(o);
       char vb[160];
       const char *v = !sw && !o->action && (o->nopts || o->info) ? val_text(o, vb, sizeof vb) : NULL;
@@ -5088,6 +5128,11 @@ static void editor_button(int apply, int unused) {
   (void)unused;
   editor_close(apply);
 }
+static void editor_field(int a, int b) { /* the keyboard back, when the system put it away */
+  (void)a;
+  (void)b;
+  osk_system_open(editor.draft, editor.field->kind);
+}
 static void draw_text_editor(void) {
   int phone = form_touch();
   float width = phone ? SB_W - 32 : 880;
@@ -5108,9 +5153,18 @@ static void draw_text_editor(void) {
     dots[d] = 0;
     shown = dots;
   }
-  line(shown[0] ? shown : T(editor.field->placeholder), x + 16, y + 62, 56, phone ? 17 : 26, 500,
-       shown[0] ? SET_CURRENT : SET_VALUE, 0, width - 32, ALIGN_LEFT);
+  if (phone && shown[0]) { /* what is being typed stays in view: a long link shows its end */
+    float tw = text_width(shown, 17, 500, 0), room = width - 34, off = tw > room ? tw - room : 0;
+    gfx_clip_push(x + 14, y + 62, width - 28, 56);
+    line(shown, x + 16 - off, y + 62, 56, 17, 500, SET_CURRENT, 0, 0, ALIGN_LEFT);
+    if (SDL_IsTextInputActive() && fmod(app_now(), 1.0) < 0.6)
+      gfx_rect(x + 16 - off + tw + 1, y + 62 + 16, 2, 24, ACC | 0xff000000u);
+    gfx_clip_pop();
+  } else
+    line(shown[0] ? shown : T(editor.field->placeholder), x + 16, y + 62, 56, phone ? 17 : 26, 500,
+         shown[0] ? SET_CURRENT : SET_VALUE, 0, width - 32, ALIGN_LEFT);
   if (phone) {
+    hit_act(x, y + 62, width, 56, editor_field, 0, 0);
     line(T("Cancel"), x, y + 130, 48, 17, 600, SET_CURRENT, 0, width / 2, ALIGN_LEFT);
     hit_act(x, y + 130, width / 2, 48, editor_button, 0, 0);
     line(T(editor.field->accept), x + width, y + 130, 48, 17, 600, SET_CURRENT, 0, width / 2, ALIGN_RIGHT);

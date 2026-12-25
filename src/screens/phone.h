@@ -77,6 +77,17 @@ void phone_wide(const Item *it, float x, float y, float w,
                 float h); /* a Continue Watching card: its backdrop, name and progress */
 float phone_button(const char *label, const char *icon, float x, float y, float w, float h, int primary, HitFn act,
                    int a, int b); /* a pill button; its width (w 0: fits) */
+void phone_back_arrow(HitFn act); /* the way out of a page that covers the phone: an arrow at the top, under the bar */
+/* a question or a notice over the page: its title, its words and, under each other, a button for each answer (the first
+   is the one it proposes). a: how far it has come in; a tap outside runs outside(oa, 0); live 0: on its way out,
+   nothing can be tapped. extra: room under the words for what the caller draws, from the height it returns */
+typedef struct {
+  const char *label;
+  HitFn act;
+  int a;
+} PhoneAnswer;
+float phone_ask(float a, int live, const char *title, const char *body, float extra, const PhoneAnswer *ans, int n,
+                HitFn outside, int oa);
 void phone_press_scale(int pressed, float x, float y, float w,
                        float h); /* push: a pressed card sinks a little (pop with gfx_scale_pop) */
 void phone_update_dot(float cx, float cy); /* an update is waiting: a dot where Settings opens (the TV's badge) */

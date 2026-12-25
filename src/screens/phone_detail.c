@@ -763,7 +763,7 @@ static void draw_page(void) {
   CL = (W - CW) / 2;
   gfx_rect(0, 0, W, SB_H, PAGE);
   touch_region(0, 0, W, bottom, NULL, &D.page);
-  float y0 = -D.page.off, y = y0;
+  float y0 = -D.page.off, y = y0, similarAt = 0;
   int tv = is_tv();
   float ph;
   y += tv ? channel_head(y0, top, W, &ph) : title_head(y0, top, W, &ph);
@@ -849,12 +849,19 @@ static void draw_page(void) {
       y = episodes_draw(y, bottom);
     }
     if (!tv && D.meta && (!strcmp(D.it.type, "movie") || !strcmp(D.it.type, "series"))) {
-      if (y < bottom + 300)
+      if (y < bottom + 300 || D.p.similar)
         D.wantRelated = 1;
+      similarAt = y - y0 - top - PH_TOPBAR - 8;
       y = strip(y, bottom, 0);
     }
   }
   scroller_limits(&D.page, 0, y - y0 + 24 - bottom);
+  if (D.page.drag)
+    D.p.similar = 0; /* (the viewer has gone on already) */
+  if (D.p.similar && sim_row_items() && sim_row_items()->n) { /* opened for them: down to the row once it is there */
+    D.p.similar = 0;
+    scroller_to(&D.page, fminf(similarAt, D.page.max));
+  }
   /* the bar: clear over the picture, filling in as the page goes up under it; Back is always there */
   {
     float full = ph - top - PH_TOPBAR, k = (D.page.off - (full - 60)) / 60;

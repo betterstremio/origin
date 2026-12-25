@@ -1,0 +1,5 @@
+{
+  "Couldn’t reach the log service. Your network may block it: set Private DNS to dns.google in the device’s network settings, or try another network": "Nie można połączyć się z usługą logów. Twoja sieć może ją blokować: ustaw „Prywatny DNS” na dns.google w ustawieniach sieci urządzenia lub spróbuj innej sieci",
+  "TMDB can't be reached on this network (your provider may block it). Set Private DNS to dns.google in the device's network settings": "TMDB jest niedostępny w tej sieci (Twój operator może go blokować). W ustawieniach sieci urządzenia ustaw Prywatny DNS na dns.google",
+  "Open the page, then pick or paste your export": "Otwórz stronę, potem wybierz lub wklej swój eksport"
+}

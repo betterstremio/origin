@@ -1,7 +1,9 @@
 /* A question before something with a cost, in the look of the other cards (the sheets' glass). OK says yes, Back says
    no, the other keys do nothing: a key flicking through a setting must not answer it by accident. */
 #include "screens/confirmcard.h"
+#include "screens/phone.h"
 #include "core/app.h"
+#include "core/form.h"
 #include "core/keys.h"
 #include "core/hit.h"
 #include "ui/gfx.h"
@@ -17,7 +19,7 @@ static struct {
   int open, info; /* info: a text to read, closed with OK or Back (no question) */
   float ch;
   double at, outAt;
-  char title[120], body[480], yes[64], no[64];
+  char title[120], body[800], yes[64], no[64];
   char *full; /* info: the whole text */
   char page[TEXT_PAGE_WINDOW + 1]; /* the page shown (kept while the card fades out) */
   size_t *start; /* where each known page starts in full */
@@ -143,6 +145,11 @@ static void draw(void) {
   }
   if (op <= 0.001f)
     return;
+  if (form_touch() && !C.info) { /* a phone: the same question with a button for each answer */
+    PhoneAnswer ans[2] = { { C.yes, on_click, 1 }, { C.no, on_click, 0 } };
+    phone_ask(op, C.open, C.title, C.body, 0, ans, 2, on_click, 0);
+    return;
+  }
   int rtl = app_rtl(), al = rtl ? ALIGN_RIGHT : ALIGN_LEFT;
   float CH = C.ch, x = SB_W / 2 - CW / 2, y = SB_H / 2 - CH / 2, P = PAD, tw = CW - 2 * P,
         tx = rtl ? x + CW - P : x + P, ty = y + P;
@@ -234,7 +241,8 @@ static void show(int info, const char *title, const char *body, const char *yes,
     glass.ok = 0; /* a solid card: the bake would rebuild its targets for the new height before the card shows */
   } else {
     snprintf(C.body, sizeof C.body, "%s", body);
-    sglass_bake(&glass, SB_W / 2 - CW / 2, SB_H / 2 - C.ch / 2, CW, C.ch);
+    if (!form_touch())
+      sglass_bake(&glass, SB_W / 2 - CW / 2, SB_H / 2 - C.ch / 2, CW, C.ch);
   }
   app_overlay = &confirmCard;
 }
