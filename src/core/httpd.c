@@ -31,6 +31,7 @@
 
 static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
 static int alive, stopReq, nconn, netLogs;
+static int port = HTTPD_PORT; /* the one the server is on (main thread) */
 static double deadline; /* netLogs: the "Logs over the network" setting, pushed by the main thread (store_get is not for
                            this thread) */
 static char tok[17];
@@ -720,7 +721,7 @@ static void sock_opts(int fd) {
   setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
 #endif
 }
-static int listen_on(void) {
+static int listen_at(int p) {
   int fd = socket(AF_INET, SOCK_STREAM, 0);
   if (fd < 0)
     return -1;
@@ -730,17 +731,31 @@ static int listen_on(void) {
   struct sockaddr_in a;
   memset(&a, 0, sizeof a);
   a.sin_family = AF_INET;
-  a.sin_port = htons(HTTPD_PORT);
+  a.sin_port = htons((unsigned short)p);
   a.sin_addr.s_addr = htonl(INADDR_ANY);
 #if SB_PREVIEW
   a.sin_addr.s_addr = htonl(INADDR_LOOPBACK); /* the preview: this machine only (an open port made macOS ask for network
                                                  access at every new build) */
 #endif
   if (bind(fd, (struct sockaddr *)&a, sizeof a) || listen(fd, 8)) {
+    int e = errno;
     close(fd);
+    errno = e;
     return -1;
   }
   return fd;
+}
+/* the usual port, or one of the few after it when another program on the device has it */
+static int listen_on(void) {
+  for (int p = HTTPD_PORT; p < HTTPD_PORT + HTTPD_PORTS; p++) {
+    int fd = listen_at(p);
+    if (fd >= 0) {
+      port = p;
+      return fd;
+    }
+    fprintf(stderr, "[httpd] port %d: %s\n", p, strerror(errno));
+  }
+  return -1;
 }
 static void *srv_main(void *arg) {
   int lfd = (int)(size_t)arg;
@@ -798,10 +813,8 @@ int httpd_start(void) {
   } /* on already (or still closing: it stays) */
   pthread_mutex_unlock(&mu);
   int fd = listen_on();
-  if (fd < 0) {
-    fprintf(stderr, "[httpd] port %d: %s\n", HTTPD_PORT, strerror(errno));
+  if (fd < 0)
     return 0;
-  }
   pthread_mutex_lock(&mu);
   alive = 1;
   pthread_mutex_unlock(&mu);
@@ -813,6 +826,7 @@ int httpd_start(void) {
   int bad = pthread_create(&t, &at, srv_main, (void *)(size_t)fd);
   pthread_attr_destroy(&at);
   if (bad) {
+    fprintf(stderr, "[httpd] no thread for the server: %s\n", strerror(bad));
     close(fd);
     pthread_mutex_lock(&mu);
     alive = 0;
@@ -830,30 +844,60 @@ void httpd_net_logs(int on) {
   if (on)
     httpd_start();
 }
-/* the first IPv4 address that is up and not the loopback (nor a self-assigned 169.254 one) */
+/* a is one a phone can reach: not 0.0.0.0, the loopback or a self-assigned 169.254 one */
+static int lan_addr(struct in_addr a, char *out, size_t cap) {
+  unsigned h = ntohl(a.s_addr);
+  if (!h || (h >> 24) == 127 || (h >> 16) == 0xa9fe)
+    return 0;
+  return inet_ntop(AF_INET, &a, out, (socklen_t)cap) != NULL;
+}
+/* the address the device's own connections leave from: a UDP socket pointed at an outside address (192.0.2.1, one no
+   network uses) and asked where it is. Nothing is sent */
+static int route_ip(char *out, size_t cap) {
+  int fd = socket(AF_INET, SOCK_DGRAM, 0), ok = 0;
+  if (fd < 0)
+    return 0;
+  struct sockaddr_in a;
+  socklen_t n = sizeof a;
+  memset(&a, 0, sizeof a);
+  a.sin_family = AF_INET;
+  a.sin_port = htons(9);
+  a.sin_addr.s_addr = htonl(0xc0000201u);
+  if (!connect(fd, (struct sockaddr *)&a, sizeof a) && !getsockname(fd, (struct sockaddr *)&a, &n))
+    ok = lan_addr(a.sin_addr, out, cap);
+  close(fd);
+  return ok;
+}
+/* the first IPv4 address that is up and not the loopback (nor a self-assigned 169.254 one). Where the system does not
+   list its interfaces to an app, or lists none with an address (#523), the one its connections leave from */
 static int lan_ip(char *out, size_t cap) {
+  static int said;
   struct ifaddrs *ifs = NULL, *i;
   out[0] = 0;
-  if (getifaddrs(&ifs))
-    return 0;
+  int bad = getifaddrs(&ifs) ? errno : 0;
+  if (bad)
+    ifs = NULL;
   for (i = ifs; i && !out[0]; i = i->ifa_next) {
     if (!i->ifa_addr || i->ifa_addr->sa_family != AF_INET || (i->ifa_flags & IFF_LOOPBACK) || !(i->ifa_flags & IFF_UP))
       continue;
-    struct in_addr a = ((struct sockaddr_in *)i->ifa_addr)->sin_addr;
-    unsigned h = ntohl(a.s_addr);
-    if ((h >> 16) == 0xa9fe || h == 0)
-      continue;
-    inet_ntop(AF_INET, &a, out, (socklen_t)cap);
+    lan_addr(((struct sockaddr_in *)i->ifa_addr)->sin_addr, out, cap);
   }
-  freeifaddrs(ifs);
-  return out[0] != 0;
+  if (ifs)
+    freeifaddrs(ifs);
+  if (out[0])
+    return 1;
+  int ok = route_ip(out, cap);
+  if (!said++) /* (once: the search page asks again every few seconds) */
+    fprintf(stderr, "[httpd] no network address in the interface list (%s): %s\n", bad ? strerror(bad) : "none is up",
+            ok ? "the one connections leave from is used" : "none from a connection either");
+  return ok;
 }
 int httpd_url(const char *suffix, char *out, size_t cap) {
   char ip[64];
   out[0] = 0;
   if (!httpd_start() || !lan_ip(ip, sizeof ip))
     return 0;
-  snprintf(out, cap, "http://%s:%d/t/%s%s", ip, HTTPD_PORT, tok, suffix ? suffix : "");
+  snprintf(out, cap, "http://%s:%d/t/%s%s", ip, port, tok, suffix ? suffix : "");
   return 1;
 }
 void httpd_url_shown(const char *url, char *out, size_t cap) {

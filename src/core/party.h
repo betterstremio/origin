@@ -115,6 +115,8 @@ void party_tick(Party *p);
 void party_socket_open(Party *p);
 void party_socket_closed(Party *p);
 void party_socket_text(Party *p, const char *text, size_t n);
+/* the device slept (mono_ms stood still while wall_ms went on): the time is asked again, and what happened meanwhile */
+void party_clock_moved(Party *p);
 
 /* ---- what the screens show ---- */
 typedef struct {

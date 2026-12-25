@@ -29,6 +29,11 @@
 #define WORKERS_MAX 16
 #define WAIT_S 60 /* a part that has not come in this long: the read fails */
 #define SAMPLES 8 /* parts asked for (STAT) across the file before it plays: a release with holes fails at once */
+/* a file's first bytes, kept beside the cache: what it is, and a RAR volume's headers */
+#define HEAD_KEEP 1024
+#define BUSY_TRIES 3 /* a server with no connection free as a stream starts: asked again so many times (1, 2, 4 s) */
+#define PAUSE_NET_S 10 /* a server that does not answer is asked again after 1 s, then up to this many */
+#define PAUSE_BUSY_S 60 /* one that allows no more connections now: after 5 s, then up to this many */
 #define IDLE_S 50 /* a connection unused this long may have been closed by the server: a new one is opened instead */
 #define TRIES 3 /* a part that fails this many times for want of a connection is given up */
 
@@ -96,6 +101,8 @@ typedef struct {
   char yname[256]; /* the name in its first part's yEnc header */
   int sniff; /* NZB_MEDIA or NZB_RAR by its first bytes, NZB_OTHER when neither */
   int vol; /* its RAR volume's place (name, else the archive's own number), -1 unknown */
+  unsigned char *head; /* its first headLen bytes (HEAD_KEEP at most), once its first part came */
+  int headLen;
 } UFile;
 enum { P_NONE = 0, P_LOADING, P_READY, P_BAD };
 typedef struct {
@@ -103,6 +110,7 @@ typedef struct {
   int len, file;
   unsigned char st, fails;
   unsigned short pins;
+  int pos; /* its place in the stream (Job.seq), -1 when the stream does not use it */
   unsigned long long used;
 } Part;
 typedef struct Job {
@@ -113,6 +121,9 @@ typedef struct Job {
   char nzbUrl[4100], match[256];
   NntpServer sv[MAX_SERVERS];
   int nsv, open[MAX_SERVERS], limit[MAX_SERVERS];
+  int good[MAX_SERVERS]; /* it took the sign-in once: a later refusal is about the number of connections */
+  int why[MAX_SERVERS]; /* why it is paused (NNTP_*) */
+  double pause[MAX_SERVERS], step[MAX_SERVERS]; /* no new connection before this time; the wait that led to it */
   PConn *idle[MAX_SERVERS];
   Nzb z;
   UFile *f;
@@ -121,11 +132,12 @@ typedef struct Job {
   int np;
   UsenetPiece *pc;
   int npc;
+  int *seq, nseq; /* the stream's parts in the order it plays them (a release's files are listed in any order) */
   long long total, kept, budget;
   unsigned long long clock;
   int ahead, workers, ready;
   int want[WANT_MAX], wantN;
-  int cur[MAX_CURSORS];
+  int cur[MAX_CURSORS]; /* where each player's request reads: a place in seq; -1 unused */
   char name[128];
   int lastErr; /* the last connection error (NNTP_*), for the message */
 } Job;
@@ -163,8 +175,11 @@ static void job_free(Job *j) {
   for (int i = 0; i < j->np; i++)
     free(j->p[i].d);
   free(j->p);
+  for (int i = 0; i < j->nf; i++)
+    free(j->f[i].head);
   free(j->f);
   free(j->pc);
+  free(j->seq);
   nzb_free(&j->z);
   memset(j->sv, 0, sizeof j->sv); /* (the sign-in leaves memory with the job) */
   pthread_mutex_destroy(&j->mu);
@@ -225,14 +240,20 @@ static PConn *pool_get(Job *j, int s, int *err) {
       pthread_mutex_lock(&j->mu);
       continue;
     }
-    if (j->limit[s] <= 0) { /* (a server that refused the sign-in or could not be reached is not asked again) */
+    if (j->limit[s] <= 0) { /* (a server that refused the sign-in is not asked again) */
       pthread_mutex_unlock(&j->mu);
-      *err = j->lastErr ? j->lastErr : NNTP_NET;
+      *err = NNTP_AUTH;
       return NULL;
     }
-    if (j->open[s] < j->limit[s])
+    int paused = now_s() < j->pause[s];
+    if (j->open[s] < j->limit[s] && !paused)
       break;
-    pthread_cond_wait(&j->cv, &j->mu);
+    if (!j->open[s]) { /* (it could not be reached a moment ago) */
+      pthread_mutex_unlock(&j->mu);
+      *err = j->why[s];
+      return NULL;
+    }
+    pthread_cond_wait(&j->cv, &j->mu); /* (one of the open ones comes back) */
   }
   j->open[s]++;
   pthread_mutex_unlock(&j->mu);
@@ -241,18 +262,34 @@ static PConn *pool_get(Job *j, int s, int *err) {
   PConn *c = nc ? calloc(1, sizeof *c) : NULL;
   if (c) {
     c->c = nc;
+    pthread_mutex_lock(&j->mu);
+    j->good[s] = 1;
+    j->pause[s] = j->step[s] = 0;
+    pthread_mutex_unlock(&j->mu);
     return c;
   }
+  if (nc)
+    *err = NNTP_NET; /* (no memory) */
   nntp_close(nc);
   nntp_server_label(&j->sv[s], lb, sizeof lb);
   fprintf(stderr, "[usenet] %s: %s (%s)\n", lb, nntp_why(*err), why);
   pthread_mutex_lock(&j->mu);
   j->open[s]--;
-  j->lastErr = *err;
-  if (*err == NNTP_BUSY && j->open[s] > 0) /* more than the account allows: as many as are open now */
-    j->limit[s] = j->open[s];
-  else if (*err == NNTP_AUTH || (*err != NNTP_BUSY && !j->open[s]))
+  if (*err == NNTP_AUTH && j->good[s])
+    *err = NNTP_BUSY; /* (the same sign-in worked before: some servers say "too many connections" with this code) */
+  j->lastErr = j->why[s] = *err;
+  double now = now_s();
+  if (*err == NNTP_AUTH)
     j->limit[s] = 0;
+  else if (now >= j->pause[s]) { /* asked again later: the network may be back, another stream's connections closed.
+                                    (The others that failed at the same time do not make the wait longer) */
+    int busy = j->open[s] > 0;
+    double top = busy ? PAUSE_BUSY_S : PAUSE_NET_S;
+    j->step[s] = j->step[s] > 0 ? j->step[s] * 2 : busy ? 5 : 1;
+    if (j->step[s] > top)
+      j->step[s] = top;
+    j->pause[s] = now + j->step[s];
+  }
   pthread_cond_broadcast(&j->cv);
   pthread_mutex_unlock(&j->mu);
   return NULL;
@@ -275,12 +312,14 @@ static void pool_put(Job *j, int s, PConn *c, int keep) {
 }
 
 /* one part, decoded: from the first server that has it whole. NNTP_OK, NNTP_MISSING (none has it, or only damaged),
-   or why no server could be asked */
-static int fetch_part(Job *j, int g, unsigned char **out, int *outLen, YencInfo *yi) {
+   or why a server could not be asked (*asked: 0 when that goes for every one of them) */
+static int fetch_part(Job *j, int g, unsigned char **out, int *outLen, YencInfo *yi, int *asked) {
   const UFile *f = &j->f[j->p[g].file];
   const NzbSeg *sg = &j->z.files[f->nz].segs[g - f->base];
-  int last = NNTP_MISSING;
+  int fail = 0, missing = 0, refused = 0; /* fail: a server that could not be reached, or did not answer properly */
+  *asked = 0;
   for (int s = 0; s < j->nsv; s++) {
+    int last = NNTP_MISSING;
     for (int t = 0; t < TRIES; t++) {
       int err;
       PConn *c = pool_get(j, s, &err);
@@ -288,6 +327,7 @@ static int fetch_part(Job *j, int g, unsigned char **out, int *outLen, YencInfo 
         last = err;
         break;
       }
+      *asked = 1;
       char *body;
       size_t bl;
       int r = nntp_body(c->c, sg->msgid, &body, &bl);
@@ -311,16 +351,30 @@ static int fetch_part(Job *j, int g, unsigned char **out, int *outLen, YencInfo 
       if (r == NNTP_MISSING || r == NNTP_AUTH || j->dead)
         break;
     }
+    if (last == NNTP_MISSING)
+      missing = 1;
+    else if (last == NNTP_AUTH)
+      refused = 1;
+    else
+      fail = last;
   }
-  return last;
+  return fail ? fail : refused && !missing ? NNTP_AUTH : NNTP_MISSING;
 }
 
 /* ---- the parts wanted: asked for by name (want), or ahead of where a player reads (cursors) ---- */
 static int in_window(const Job *j, int g) {
-  for (int i = 0; i < MAX_CURSORS; i++)
-    if (j->cur[i] >= 0 && g >= j->cur[i] && g <= j->cur[i] + j->ahead)
+  int at = j->p[g].pos;
+  for (int i = 0; i < MAX_CURSORS && at >= 0; i++)
+    if (j->cur[i] >= 0 && at >= j->cur[i] && at <= j->cur[i] + j->ahead)
       return 1;
   return 0;
+}
+static void want_add(Job *j, int g) { /* (mu held) */
+  for (int i = 0; i < j->wantN; i++)
+    if (j->want[i] == g)
+      return;
+  if (j->wantN < WANT_MAX)
+    j->want[j->wantN++] = g;
 }
 static int pick(Job *j, int *urgent) { /* (mu held) the next part to fetch, -1 none */
   for (int i = 0; i < j->wantN; i++) {
@@ -337,9 +391,9 @@ static int pick(Job *j, int *urgent) { /* (mu held) the next part to fetch, -1 n
     if (j->cur[i] < 0)
       continue;
     for (int d = 0; d <= j->ahead && d < bd; d++) {
-      int g = j->cur[i] + d;
-      if (g >= j->np)
+      if (j->cur[i] + d >= j->nseq)
         break;
+      int g = j->seq[j->cur[i] + d];
       if (j->p[g].st == P_NONE) {
         best = g;
         bd = d;
@@ -373,6 +427,28 @@ static int expect_ok(const UFile *f, int k, const YencInfo *yi, int len) {
   long long len0 = k < f->n - 1 ? f->part : f->size - f->part * (f->n - 1);
   return len == len0 && (!yi->begin || yi->begin - 1 == (long long)k * f->part);
 }
+static void wait_until(Job *j, double at) { /* (mu held) */
+  double left;
+  while (!j->dead && (left = at - now_s()) > 0) {
+    struct timespec t;
+    clock_gettime(CLOCK_REALTIME, &t);
+    t.tv_sec += (time_t)left;
+    t.tv_nsec += (long)((left - (double)(time_t)left) * 1e9);
+    if (t.tv_nsec >= 1000000000L) {
+      t.tv_sec++;
+      t.tv_nsec -= 1000000000L;
+    }
+    pthread_cond_timedwait(&j->cv, &j->mu, &t);
+  }
+}
+/* (mu held) when a server may be asked for a connection again; -1 when all of them refused the sign-in */
+static double next_try(const Job *j) {
+  double at = -1;
+  for (int s = 0; s < j->nsv; s++)
+    if (j->limit[s] > 0 && (at < 0 || j->pause[s] < at))
+      at = j->pause[s];
+  return at;
+}
 static void *worker(void *a) {
   Job *j = a;
   plat_thread_background(3);
@@ -388,7 +464,7 @@ static void *worker(void *a) {
     unsigned char *d = NULL;
     int len = 0;
     YencInfo yi;
-    int r = fetch_part(j, g, &d, &len, &yi);
+    int asked, r = fetch_part(j, g, &d, &len, &yi, &asked);
     pthread_mutex_lock(&j->mu);
     UFile *f = &j->f[j->p[g].file];
     int k = g - f->base;
@@ -401,6 +477,11 @@ static void *worker(void *a) {
         fprintf(stderr, "[usenet] file %d: its parts are not of one size (%lld of %lld, %d parts): not streamable\n",
                 f->nz, f->part, f->size, f->n);
         f->part = -1;
+      }
+      int hl = len < HEAD_KEEP ? len : HEAD_KEEP;
+      if (hl > 0 && !f->head && (f->head = malloc((size_t)hl))) {
+        memcpy(f->head, d, (size_t)hl);
+        f->headLen = hl;
       }
     }
     if (r == NNTP_OK && f->part > 0 && !expect_ok(f, k, &yi, len)) {
@@ -417,11 +498,20 @@ static void *worker(void *a) {
     } else {
       free(d);
       j->p[g].st = P_BAD;
-      if (r != NNTP_MISSING) { /* no server could be asked: again later, a few times, then the reader gives up */
-        j->lastErr = r;
-        if (++j->p[g].fails < TRIES && !j->dead)
+      j->lastErr = r;
+      double again = -1;
+      if (r == NNTP_MISSING)
+        j->p[g].fails = 0; /* (for good) */
+      else {
+        again = next_try(j);
+        /* no server could be asked (the network is down): again once one may be, for as long as a reader waits. One
+           that was asked and broke off, or another that does not have the part: a few times */
+        if (again >= 0 && (!asked || ++j->p[g].fails < TRIES))
           j->p[g].st = P_NONE;
       }
+      pthread_cond_broadcast(&j->cv);
+      if (j->p[g].st == P_NONE)
+        wait_until(j, again);
     }
     pthread_cond_broadcast(&j->cv);
   }
@@ -435,14 +525,13 @@ static void *worker(void *a) {
 static int get_part(Job *j, int g, int ci) {
   pthread_mutex_lock(&j->mu);
   if (ci >= 0)
-    j->cur[ci] = g;
-  if (j->p[g].st == P_NONE && j->wantN < WANT_MAX) {
-    int seen = 0;
-    for (int i = 0; i < j->wantN && !seen; i++)
-      seen = j->want[i] == g;
-    if (!seen)
-      j->want[j->wantN++] = g;
+    j->cur[ci] = j->p[g].pos;
+  if (j->p[g].st == P_BAD && j->p[g].fails) { /* given up for want of a connection: a new request asks again */
+    j->p[g].st = P_NONE;
+    j->p[g].fails = 0;
   }
+  if (j->p[g].st == P_NONE)
+    want_add(j, g);
   pthread_cond_broadcast(&j->cv);
   struct timespec until;
   clock_gettime(CLOCK_REALTIME, &until);
@@ -457,13 +546,8 @@ static int get_part(Job *j, int g, int ci) {
     }
     if (j->p[g].st == P_BAD)
       break;
-    if (j->p[g].st == P_NONE) { /* (evicted before it was read, or not asked yet: ask again) */
-      int seen = 0;
-      for (int i = 0; i < j->wantN && !seen; i++)
-        seen = j->want[i] == g;
-      if (!seen && j->wantN < WANT_MAX)
-        j->want[j->wantN++] = g;
-    }
+    if (j->p[g].st == P_NONE) /* (evicted before it was read, or not asked yet: ask again) */
+      want_add(j, g);
     if (pthread_cond_timedwait(&j->cv, &j->mu, &until) == ETIMEDOUT)
       break;
   }
@@ -481,6 +565,10 @@ static void unpin(Job *j, int g) {
 static long file_read(Job *j, int fi, long long off, unsigned char *buf, long n) {
   const UFile *f = &j->f[fi];
   long got = 0;
+  if (f->part > 0 && off >= 0 && off + n <= f->headLen) { /* (set with part, before any reader sees it) */
+    memcpy(buf, f->head + off, (size_t)n);
+    return n;
+  }
   while (got < n && f->part > 0 && off < f->size) {
     long long k = off / f->part, within = off - k * f->part;
     int g = f->base + (int)k;
@@ -500,36 +588,51 @@ static long file_read(Job *j, int fi, long long off, unsigned char *buf, long n)
   }
   return got;
 }
+/* the first part of each file, side by side: what each file is, and its first bytes (UFile.head). The parts themselves
+   may leave the cache again before this returns: a release of a hundred volumes has more of them than it holds */
 static void want_first_parts(Job *j, const int *files, int n) {
   pthread_mutex_lock(&j->mu);
-  for (int i = 0; i < n && j->wantN < WANT_MAX; i++) {
-    int g = j->f[files[i]].base;
-    if (j->p[g].st == P_NONE)
-      j->want[j->wantN++] = g;
-  }
+  for (int i = 0; i < n; i++)
+    if (!j->f[files[i]].part && j->p[j->f[files[i]].base].st == P_NONE)
+      want_add(j, j->f[files[i]].base);
   pthread_cond_broadcast(&j->cv);
-  pthread_mutex_unlock(&j->mu);
-  for (int i = 0; i < n && !j->dead; i++) { /* (each waited for in turn: they are fetched side by side) */
-    int g = j->f[files[i]].base;
-    if (get_part(j, g, -1))
-      unpin(j, g);
+  for (int i = 0; i < n && !j->dead; i++) {
+    const UFile *f = &j->f[files[i]];
+    struct timespec until;
+    clock_gettime(CLOCK_REALTIME, &until);
+    until.tv_sec += WAIT_S;
+    int late = 0;
+    while (!j->dead && !late && !f->part && j->p[f->base].st != P_BAD) {
+      if (j->p[f->base].st == P_NONE)
+        want_add(j, f->base); /* (again, after a failed try) */
+      late = pthread_cond_timedwait(&j->cv, &j->mu, &until) == ETIMEDOUT;
+    }
+    if (late) /* (nothing in a minute: not another minute for every other file) */
+      break;
   }
+  pthread_mutex_unlock(&j->mu);
 }
-/* whether some server has the article (STAT), for the checks before playing */
+/* whether some server has the article (STAT), for the checks before playing: NNTP_OK, NNTP_MISSING, or why none could
+   say */
 static int part_exists(Job *j, int g) {
   const UFile *f = &j->f[j->p[g].file];
   const char *id = j->z.files[f->nz].segs[g - f->base].msgid;
+  int fail = 0;
   for (int s = 0; s < j->nsv; s++) {
-    int err;
-    PConn *c = pool_get(j, s, &err);
-    if (!c)
-      continue;
-    int r = nntp_stat(c->c, id);
-    pool_put(j, s, c, r == NNTP_OK || r == NNTP_MISSING);
+    int r = NNTP_NET;
+    for (int t = 0; t < TRIES && r != NNTP_OK && r != NNTP_MISSING && !j->dead; t++) { /* (a connection may be stale) */
+      PConn *c = pool_get(j, s, &r);
+      if (!c)
+        break;
+      r = nntp_stat(c->c, id);
+      pool_put(j, s, c, r == NNTP_OK || r == NNTP_MISSING);
+    }
     if (r == NNTP_OK)
-      return 1;
+      return r;
+    if (r != NNTP_MISSING && r != NNTP_AUTH)
+      fail = r;
   }
-  return 0;
+  return fail ? fail : NNTP_MISSING;
 }
 
 /* ---- what the release holds ---- */
@@ -601,11 +704,74 @@ static int vol_cmp(const void *a, const void *b) {
     return x->vol < y->vol ? -1 : 1;
   return x->nz < y->nz ? -1 : x->nz > y->nz;
 }
+/* A post may hold more than one archive (the film's, the subtitles', a sample's; a season's episodes): the files of
+   the one that holds the video, by their names, kept in ids; how many. The largest one, of those whose name matches
+   when some do. All of them when the names do not tell volumes apart (no two are the same volume of anything) */
+static int pick_set(const Job *j, const Match *m, int *ids, int n) {
+  int twice = 0;
+  for (int i = 0; i < n; i++) {
+    int v = nzb_rar_vol(fname(j, &j->f[ids[i]]));
+    if (v < 0)
+      return n;
+    for (int k = 0; k < i && !twice; k++)
+      twice = nzb_rar_vol(fname(j, &j->f[ids[k]])) == v;
+  }
+  if (!twice)
+    return n;
+  int best = -1, bestOk = 0;
+  long long bestSz = -1;
+  for (int i = 0; i < n; i++) {
+    const char *a = fname(j, &j->f[ids[i]]);
+    size_t al = nzb_rar_set(a);
+    long long sz = 0;
+    int first = 1;
+    for (int k = 0; k < n; k++) {
+      const char *b = fname(j, &j->f[ids[k]]);
+      if (nzb_rar_set(b) == al && !strncasecmp(a, b, al)) {
+        if (k < i)
+          first = 0; /* (a set seen already) */
+        sz += j->z.files[j->f[ids[k]].nz].bytes;
+      }
+    }
+    int ok = m->on && match_ok(m, a);
+    if (first && (ok > bestOk || (ok == bestOk && sz > bestSz))) {
+      best = ids[i];
+      bestOk = ok;
+      bestSz = sz;
+    }
+  }
+  const char *a = fname(j, &j->f[best]);
+  size_t al = nzb_rar_set(a);
+  int o = 0;
+  for (int i = 0; i < n; i++) {
+    const char *b = fname(j, &j->f[ids[i]]);
+    if (nzb_rar_set(b) == al && !strncasecmp(a, b, al))
+      ids[o++] = ids[i];
+  }
+  fprintf(stderr, "[usenet] more than one archive: the one of %d volume(s) of %d is read\n", o, n);
+  return o;
+}
 static void set_status(const Job *j, const char *k) {
   pthread_mutex_lock(&gmu);
   if (j->tok == curTok)
     statusKey = k;
   pthread_mutex_unlock(&gmu);
+}
+/* the block at at in volume fi: from the bytes kept of its start when they hold it all, else read, a little first */
+static int vol_block(Job *j, int fi, const RarArc *arc, long long at, unsigned char *b, long cap, RarEntry *e,
+                     long long *nx) {
+  const UFile *f = &j->f[fi];
+  long sizes[3] = { at < f->headLen ? (long)(f->headLen - at) : 0, 4096, cap };
+  int r = RAR_SHORT;
+  for (int i = 0; i < 3 && r == RAR_SHORT && !j->dead; i++) {
+    if (!sizes[i])
+      continue;
+    long n = file_read(j, fi, at, b, sizes[i]);
+    r = rar_block(arc, b, (size_t)n, at, e, nx);
+    if (n < sizes[i])
+      break;
+  }
+  return r;
 }
 /* the video as pieces of files, for a release of stored RAR volumes; 0 and *err when it cannot play */
 static int rar_layout(Job *j, int *vols, int nv, const Match *m, const char **err) {
@@ -629,10 +795,10 @@ static int rar_layout(Job *j, int *vols, int nv, const Match *m, const char **er
       *err = E_MISSING;
       break;
     }
-    long n = file_read(j, vols[v], 0, b, HB);
     RarArc arc;
     long long at;
-    if (!rar_open(b, (size_t)n, &arc, &at)) {
+    if (!rar_open(f->head, (size_t)f->headLen, &arc, &at) &&
+        !rar_open(b, (size_t)file_read(j, vols[v], 0, b, HB), &arc, &at)) {
       fprintf(stderr, "[usenet] volume %d is not a RAR volume\n", v + 1);
       *err = v ? E_MISSING : E_NOVIDEO;
       break;
@@ -645,13 +811,8 @@ static int rar_layout(Job *j, int *vols, int nv, const Match *m, const char **er
     int found = 0;
     long long bestSz = -1;
     for (int blocks = 0; blocks < 256 && at < f->size && !j->dead; blocks++) {
-      n = file_read(j, vols[v], at, b, 4096);
       long long nx;
-      int r = rar_block(&arc, b, (size_t)n, at, &e, &nx);
-      if (r == RAR_SHORT && n == 4096) {
-        n = file_read(j, vols[v], at, b, HB);
-        r = rar_block(&arc, b, (size_t)n, at, &e, &nx);
-      }
+      int r = vol_block(j, vols[v], &arc, at, b, HB, &e, &nx);
       if (r <= 0 || r == RAR_END)
         break;
       if (r == RAR_FILE && !e.dir) {
@@ -715,6 +876,30 @@ static int rar_layout(Job *j, int *vols, int nv, const Match *m, const char **er
   free(b);
   j->total = cum;
   return ok && cum > 0;
+}
+/* the parts the stream is made of, in the order it plays them: what is read ahead */
+static int stream_order(Job *j) {
+  long long n = 0;
+  for (int i = 0; i < j->npc; i++) {
+    const UsenetPiece *p = &j->pc[i];
+    if (p->len > 0)
+      n += (p->off + p->len - 1) / j->f[p->file].part - p->off / j->f[p->file].part + 1;
+  }
+  int *seq = n > 0 && n <= j->np ? malloc((size_t)n * sizeof *seq) : NULL;
+  if (!seq)
+    return 0;
+  pthread_mutex_lock(&j->mu);
+  j->seq = seq;
+  for (int i = 0; i < j->npc; i++) {
+    const UsenetPiece *p = &j->pc[i];
+    const UFile *f = &j->f[p->file];
+    for (long long k = p->off / f->part; p->len > 0 && k <= (p->off + p->len - 1) / f->part && k < f->n; k++) {
+      j->p[f->base + (int)k].pos = j->nseq;
+      seq[j->nseq++] = f->base + (int)k;
+    }
+  }
+  pthread_mutex_unlock(&j->mu);
+  return 1;
 }
 static void safe_name(char *s) {
   for (; *s; s++)
@@ -794,8 +979,10 @@ static void *resolve_main(void *a) {
     f->base = j->np;
     f->n = j->z.files[i].nsegs;
     f->vol = j->z.files[i].vol;
-    for (int k = 0; k < f->n; k++)
+    for (int k = 0; k < f->n; k++) {
       j->p[j->np + k].file = j->nf;
+      j->p[j->np + k].pos = -1;
+    }
     j->np += f->n;
     j->nf++;
   }
@@ -808,6 +995,13 @@ static void *resolve_main(void *a) {
     for (int s = 0; s < j->nsv && !ok; s++) {
       int ce;
       PConn *c = pool_get(j, s, &ce);
+      for (int t = 0; t < BUSY_TRIES && !c && ce == NNTP_BUSY && !j->dead; t++) {
+        /* the account's connections are all in use: often the last stream's, which are being closed */
+        pthread_mutex_lock(&j->mu);
+        wait_until(j, j->pause[s]);
+        pthread_mutex_unlock(&j->mu);
+        c = pool_get(j, s, &ce);
+      }
       if (c) {
         pool_put(j, s, c, 1);
         ok = 1;
@@ -867,13 +1061,12 @@ static void *resolve_main(void *a) {
       if (haveRar ? z->kind == NZB_RAR : z->kind == NZB_OTHER)
         ids[nid++] = i;
     }
+    nid = pick_set(j, &m, ids, nid);
     want_first_parts(j, ids, nid);
-    unsigned char head[256];
     int nr = 0;
     for (int i = 0; i < nid; i++) {
       UFile *f = &j->f[ids[i]];
-      long n = file_read(j, ids[i], 0, head, sizeof head);
-      f->sniff = sniff_kind(head, n);
+      f->sniff = sniff_kind(f->head, f->headLen);
       if (f->vol < 0 && f->yname[0])
         f->vol = nzb_rar_vol(f->yname); /* the name inside the post, when the subject hides it */
       if (f->sniff == NZB_RAR)
@@ -891,6 +1084,7 @@ static void *resolve_main(void *a) {
             media = i;
       }
     } else {
+      nr = pick_set(j, &m, ids, nr); /* (by the names inside the posts, when the subjects had none) */
       /* the volumes in order: by their names, else by the number RAR 5 keeps in each, else as listed */
       int named = 1;
       for (int i = 0; i < nr && named; i++)
@@ -900,11 +1094,9 @@ static void *resolve_main(void *a) {
         j->f[ids[0]].vol = 0;
       if (!named)
         for (int i = 0; i < nr; i++) {
-          unsigned char hb[4096];
           RarArc arc;
           long long at;
-          long n = file_read(j, ids[i], 0, hb, sizeof hb);
-          int ok = rar_open(hb, (size_t)n, &arc, &at);
+          int ok = rar_open(j->f[ids[i]].head, (size_t)j->f[ids[i]].headLen, &arc, &at);
           /* RAR 5 numbers its volumes; RAR 4 marks the first, and the rest keep the NZB's order */
           j->f[ids[i]].vol = ok && arc.version == 5 ? arc.volNum : ok && arc.first ? 0 : i + 1;
         }
@@ -948,6 +1140,10 @@ static void *resolve_main(void *a) {
     finish(j, E_NOVIDEO);
     goto out;
   }
+  if (!stream_order(j)) {
+    finish(j, E_NZB);
+    goto out;
+  }
   if (!strchr(j->name, '.') || !nzb_is_media_name(j->name))
     snprintf(j->name + strlen(j->name), sizeof j->name - strlen(j->name), "%s", ".mkv");
   {
@@ -981,14 +1177,16 @@ static void *resolve_main(void *a) {
       pthread_mutex_lock(&j->mu);
       int have = j->p[g].st == P_READY;
       pthread_mutex_unlock(&j->mu);
-      if (!have && !part_exists(j, g)) {
-        fprintf(stderr, "[usenet] part %d of %d is missing\n", g - sf->base + 1, sf->n);
+      int e = have ? NNTP_OK : part_exists(j, g);
+      if (e != NNTP_OK) {
+        fprintf(stderr, "[usenet] part %d of %d: %s\n", g - sf->base + 1, sf->n, nntp_why(e));
         good = 0;
-        hole = 1;
+        hole = e;
       }
     }
     if (!good) {
-      finish(j, !hole && j->lastErr && j->lastErr != NNTP_MISSING ? conn_err(j->lastErr) : E_MISSING);
+      int e = hole ? hole : j->lastErr;
+      finish(j, e && e != NNTP_MISSING ? conn_err(e) : E_MISSING);
       goto out;
     }
   }
@@ -1186,7 +1384,7 @@ static int cursor_take(Job *j) {
   for (int i = 0; i < MAX_CURSORS && ci < 0; i++)
     if (j->cur[i] < 0) {
       ci = i;
-      j->cur[i] = 0;
+      j->cur[i] = j->nseq; /* (taken; nothing ahead of it until its first part is asked for) */
     }
   pthread_mutex_unlock(&j->mu);
   return ci;

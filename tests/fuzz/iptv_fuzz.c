@@ -1,11 +1,13 @@
-/* A short mutation fuzz of the M3U reader and the playlist addresses (core/iptv.c): seed playlists with bytes changed,
-   cut, inserted and repeated, each handed over in a buffer of exactly its length (no NUL after it, so a read past the
-   text is caught), must give some channels or none, every one sound: its texts inside the arena and ended, its category
-   one of the list's, its id unique. Random server, name and password text through the Xtream address and the address
-   checks must never overrun a buffer (run under AddressSanitizer and UBSan by tests/fuzz/run.sh when SB_ASAN is set).
-   Then two lists a playlist could really be: a large text with no address at all, and many channels of one name, must
-   each be read quickly. Deterministic: the same seed, the same texts. */
+/* A short mutation fuzz of the M3U reader, the playlist addresses (core/iptv.c) and the XMLTV guide (iptv_guide.c):
+   seed playlists with bytes changed, cut, inserted and repeated, each handed over in a buffer of exactly its length (no
+   NUL after it, so a read past the text is caught), must give some channels or none, every one sound: its texts inside
+   the arena and ended, its category one of the list's, its id unique. A seed guide goes through the same. Random
+   server, name and password text through the Xtream address and the address checks must never overrun a buffer (run
+   under AddressSanitizer and UBSan by tests/fuzz/run.sh when SB_ASAN is set). Then two lists a playlist could really
+   be: a large text with no address at all, and many channels of one name, must each be read quickly. Deterministic: the
+   same seed, the same texts. */
 #include "core/iptv.h"
+#include "core/iptv_guide.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -96,6 +98,27 @@ static void rtext(char *o, size_t cap) {
     o[i] = rnd() % 3 ? "ab:/.@[]%? 1\t"[rnd() % 13] : (char)(rnd() % 255 + 1);
   o[n] = 0;
 }
+/* an XMLTV guide (core/iptv_guide.c), now and then called gzip so that its bytes reach the inflating too */
+static const char GUIDE[] =
+    "<tv><programme start=\"20300101090000 +0100\" stop='203001011000' channel=\"a&amp;b\"><title lang=\"en\">Don&#039;t "
+    "&#x1F600; &lt;x&gt;</title></programme>\n<programme channel='c' stop='20300101110000 UTC' start='20300101100000'>"
+    "<title><![CDATA[Tom & Jerry]]></title></programme></tv>";
+static void guide_round(char *buf, size_t cap) {
+  size_t n = mutate(GUIDE, buf, cap);
+  unsigned char *t = malloc(n ? n : 1);
+  memcpy(t, buf, n);
+  if (n > 10 && rnd() % 8 == 0)
+    memcpy(t, "\x1f\x8b\x08\0\0\0\0\0\0\x03", 10);
+  IptvGuide *g = iptv_guide_read(t, n, 1893490200);
+  free(t);
+  IptvShow sh[4];
+  char line[40];
+  int k = iptv_guide_shows(g, rnd() % 2 ? "c" : "a&b", 0, sh, 4);
+  while (k--)
+    rs += strlen(sh[k].title);
+  iptv_schedule(g, "c", 1893490200, line, 1 + rnd() % sizeof line, 3);
+  iptv_guide_free(g);
+}
 static double secs(void) {
   return (double)clock() / CLOCKS_PER_SEC;
 }
@@ -105,6 +128,7 @@ int main(int argc, char **argv) {
   size_t cap = 64 * 1024;
   char *buf = malloc(cap);
   for (long i = 0; i < it; i++) {
+    guide_round(buf, cap);
     size_t n = mutate(seeds[rnd() % (sizeof seeds / sizeof *seeds)], buf, cap);
     char *t = malloc(n ? n : 1); /* exactly the text: a read past it is caught */
     memcpy(t, buf, n);

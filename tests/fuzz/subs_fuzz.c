@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 static const char *seeds[] = {
+  "1\n00:00:01,000 --> 00:00:02,000\nI <3 &#x41;&amp;&nbsp;\xc3\xa9\xe9\n2\n00:00:03,000 --> 00:00:04,000\n\nlate --> &#39;\n \n",
   "1\n00:00:01,000 --> 00:00:02,500\nHello <i>there</i>\n\n2\n00:00:03,000 --> 00:00:04,000\n{\\an8}Top\nline2\n\n",
   "WEBVTT\n\n00:01.000 --> 00:02.000 align:start\nHi\n\n01:00:00.000 --> 01:00:01.000\nx\n",
   "[Script Info]\nTitle: x\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\an8\\p1}m 0 0 l 1 1{\\p0}Hi\\NThere\\h\n",

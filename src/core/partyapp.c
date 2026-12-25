@@ -25,11 +25,22 @@ static long long env_mono(void *ud) {
   (void)ud;
   return (long long)(app_now() * 1000.0);
 }
+static long long wallAnchor;
+static long long wall_offset(void) {
+  return (long long)time(NULL) * 1000LL - env_mono(NULL);
+}
 static long long env_wall(void *ud) { /* the clock's own seconds, then the monotonic clock's milliseconds from them */
-  static long long anchor;
-  if (!anchor)
-    anchor = (long long)time(NULL) * 1000LL - env_mono(ud);
-  return anchor + env_mono(ud);
+  if (!wallAnchor)
+    wallAnchor = wall_offset();
+  return wallAnchor + env_mono(ud);
+}
+/* the device slept (the monotonic clock does not count that on most systems), or its clock was set */
+static int clock_moved(void) {
+  long long now = wall_offset(), was = wallAnchor;
+  if (was && llabs(now - was) < 3000)
+    return 0;
+  wallAnchor = now;
+  return was != 0;
 }
 typedef struct {
   PartyRpcCb cb;
@@ -370,6 +381,8 @@ void partyapp_tick(void) {
     closedPending = 0;
     party_socket_closed(party);
   }
+  if (clock_moved())
+    party_clock_moved(party);
   wsconn_poll(ws_cb, NULL);
   if (!party)
     return; /* (what came in ended it: the player closed meanwhile) */

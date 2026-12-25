@@ -600,6 +600,13 @@ static void merge(void) {
   for (int i = 0; !changed && i < n; i++)
     if (strcmp(out[i].id, S.items.items[i].id))
       changed = 1;
+  /* an answer that comes later puts its titles among the others: the focus stays on its title, not on its place */
+  if (changed && S.zone == 2 && S.ri < S.items.n)
+    for (int i = 0; i < n; i++)
+      if (same_title(&out[i], &S.items.items[S.ri])) {
+        S.ri = i;
+        break;
+      }
   itemlist_clear(&S.items);
   S.items.items = out;
   S.items.n = n;

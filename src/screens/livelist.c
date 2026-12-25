@@ -6,6 +6,7 @@
 #include "screens/board.h"
 #include "screens/player.h"
 #include "core/app.h"
+#include "core/clockfmt.h"
 #include "core/hit.h"
 #include "core/i18n.h"
 #include "core/iptv.h"
@@ -30,10 +31,8 @@
 #define FOOT 48.0f
 #define CAT_X 48.0f
 #define CAT_W 372.0f
-#define CAT_H 80.0f
 #define CH_X (CAT_X + CAT_W + 24)
 #define CH_W 788.0f
-#define CH_H 116.0f
 #define LOGO_W 144.0f
 #define LOGO_H 81.0f
 #define INFO_X (CH_X + CH_W + 32)
@@ -121,7 +120,7 @@ static void hhmm(time_t t, char *out, size_t cap) {
   if (!localtime_r(&t, &tm))
     snprintf(out, cap, "--:--");
   else
-    snprintf(out, cap, "%02d:%02d", tm.tm_hour, tm.tm_min);
+    clock_hm(out, cap, tm.tm_hour, tm.tm_min);
 }
 
 /* ---- the state ---- */
@@ -130,11 +129,21 @@ static struct {
   int row; /* the category the list was laid out for (a new one: its list starts in place) */
   Tween catTop, chTop, catHl, guideK;
   int show; /* the guide: the focused show of the focused channel */
+  time_t start; /* when that show starts: a channel's shows are listed anew every minute, without the ones over */
   time_t at, from; /* the guide: the time the focus keeps going up and down; the start of the hours shown */
 } L = { .pane = 1, .row = -1 };
+static float catH = 80, chH = 116; /* a category's and a channel's row: their lines of text, taller at a larger size */
+static float line_h(int px, float least) {
+  float h = text_line_height(px);
+  return h > least ? h : least;
+}
+#define CH_LINE2 (10 + line_h(29, 38)) /* what is on, under the channel's name */
+#define CH_LINE3 (CH_LINE2 + line_h(24, 32)) /* and what comes next */
 static int cats[NCAT], ncat, mirrored; /* mirrored: right to left, while the page draws (app_rtl answers 0 then) */
 static void cats_make(void) {
   LiveRow r;
+  catH = 8 + line_h(27, 34) + line_h(20, 26) + 12;
+  chH = CH_LINE3 + line_h(21, 28) + 8;
   ncat = 0;
   for (int i = 0, n = board_live_rows(); i < n && ncat < NCAT; i++)
     if (board_live_row(i, &r))
@@ -213,6 +222,10 @@ static int show_at(const Shows *e, time_t t) {
       return i;
   return e->n ? e->n - 1 : 0;
 }
+static void show_set(const Shows *e, int i) {
+  L.show = i;
+  L.start = i < e->n ? e->s[i].start : 0;
+}
 static void guide_follow(const Shows *e, time_t now) {
   if (!e->n)
     return;
@@ -230,7 +243,9 @@ static void guide_open(const Item *it) {
   L.pane = 2;
   L.at = now;
   L.from = guide_base(now);
-  L.show = it ? show_at(shows_of(it, now), now) : 0;
+  L.show = 0;
+  if (it)
+    show_set(shows_of(it, now), show_at(shows_of(it, now), now));
   tween_to(&L.guideK, 1, 0.22f, EASE_CSS_EASE);
 }
 static void guide_close(void) {
@@ -328,14 +343,15 @@ int livelist_key(int k) {
     if (to >= n)
       return 1;
     board_live_go(row, to);
-    L.show = show_at(shows_of(&r.items[to], now), L.at > now ? L.at : now);
+    const Shows *t = shows_of(&r.items[to], now);
+    show_set(t, show_at(t, L.at > now ? L.at : now));
     sound_focus();
     return 1;
   }
   const Shows *e = it ? shows_of(it, now) : NULL;
   if (k == K_LEFT) {
     if (e && L.show > 0 && L.show < e->n && e->s[L.show - 1].stop > now)
-      L.show--;
+      show_set(e, L.show - 1);
     else {
       guide_close();
       sound_focus();
@@ -344,7 +360,7 @@ int livelist_key(int k) {
   } else if (k == K_RIGHT) {
     if (!e || L.show + 1 >= e->n)
       return 1;
-    L.show++;
+    show_set(e, L.show + 1);
   } else
     return 1;
   L.at = e->s[L.show].start > now ? e->s[L.show].start : now;
@@ -379,6 +395,7 @@ static void show_focus(int col, int show) {
   if (board_live_row(row, &r) && col < r.n) {
     time_t now = time(NULL);
     const Shows *e = shows_of(&r.items[col], now);
+    show_set(e, show);
     if (show < e->n)
       L.at = e->s[show].start > now ? e->s[show].start : now;
   }
@@ -447,19 +464,19 @@ static const Show *on_now(const Shows *e, time_t now) {
   return e->n && e->s[0].start <= now ? &e->s[0] : NULL;
 }
 static void cats_draw(int row, float a) {
-  int fit = rows_fit(TOP, CAT_H), ci = cat_pos(row);
+  int fit = rows_fit(TOP, catH), ci = cat_pos(row);
   float top = L.catTop.v;
   gfx_opacity_push(a);
   gfx_clip_push(CAT_X - 8, TOP - 8, CAT_W + 16, SB_H - FOOT - TOP + 16);
   if (ci >= 0) {
-    float hy = TOP + (L.catHl.v - top) * CAT_H;
-    gfx_rrect(CAT_X, hy, CAT_W, CAT_H - 8, 16, L.pane == 0 ? WHITE_A(240) : WHITE_A(26));
+    float hy = TOP + (L.catHl.v - top) * catH;
+    gfx_rrect(CAT_X, hy, CAT_W, catH - 8, 16, L.pane == 0 ? WHITE_A(240) : WHITE_A(26));
   }
   for (int i = (int)top; i < ncat && i <= (int)top + fit; i++) {
     LiveRow r;
     if (i < 0 || !board_live_row(cats[i], &r))
       continue;
-    float y = TOP + (i - top) * CAT_H;
+    float y = TOP + (i - top) * catH;
     int on = i == ci && L.pane == 0;
     char name[96];
     const char *from;
@@ -470,8 +487,8 @@ static void cats_draw(int row, float a) {
       text_draw(from, CAT_X + 20, y + 8 + text_line_height(27), 20, 500, on ? BLACK_A(150) : WHITE_A(120), 0,
                 CAT_W - 40, ALIGN_LEFT);
     } else
-      text_draw(name, CAT_X + 20, y + (CAT_H - 8 - text_line_height(27)) / 2, 27, 600, c, 0, CAT_W - 40, ALIGN_LEFT);
-    hit_act(CAT_X, y, CAT_W, CAT_H - 8, cat_click, cats[i], 0);
+      text_draw(name, CAT_X + 20, y + (catH - 8 - text_line_height(27)) / 2, 27, 600, c, 0, CAT_W - 40, ALIGN_LEFT);
+    hit_act(CAT_X, y, CAT_W, catH - 8, cat_click, cats[i], 0);
   }
   gfx_clip_pop();
   gfx_opacity_pop();
@@ -479,21 +496,22 @@ static void cats_draw(int row, float a) {
 /* a channel's line in the list: the logo, its name, what is on with how far it is, what comes next */
 static void channel_draw(const Item *it, float x, float y, float w, int on, int sel, time_t now) {
   if (on || sel)
-    gfx_rrect(x, y, w, CH_H - 8, 18, on ? WHITE_A(240) : WHITE_A(26));
-  logo_draw(it, x + 14, y + (CH_H - 8 - LOGO_H) / 2, LOGO_W, LOGO_H, 10);
+    gfx_rrect(x, y, w, chH - 8, 18, on ? WHITE_A(240) : WHITE_A(26));
+  logo_draw(it, x + 14, y + (chH - 8 - LOGO_H) / 2, LOGO_W, LOGO_H, 10);
   float tx = x + 14 + LOGO_W + 22, tw = x + w - 20 - tx;
   const Shows *e = shows_of(it, now);
   const Show *s = on_now(e, now), *nx = s ? (e->n > 1 ? &e->s[1] : NULL) : (e->n ? &e->s[0] : NULL);
   uint32_t c1 = on ? BLACK_A(235) : WHITE_A(245), c2 = on ? BLACK_A(170) : WHITE_A(175),
            c3 = on ? BLACK_A(130) : WHITE_A(120);
   if (!s && !nx) {
-    text_draw(it->name, tx, y + (CH_H - 8 - text_line_height(29)) / 2, 29, 600, c1, 0, tw, ALIGN_LEFT);
+    text_draw(it->name, tx, y + (chH - 8 - text_line_height(29)) / 2, 29, 600, c1, 0, tw, ALIGN_LEFT);
     return;
   }
   text_draw(it->name, tx, y + 10, 29, 600, c1, 0, tw, ALIGN_LEFT);
+  float y2 = y + CH_LINE2;
   if (s)
-    text_draw(s->title, tx, y + 48, 24, 500, c2, 0, tw, ALIGN_LEFT);
-  float by = y + 84, bw = 150;
+    text_draw(s->title, tx, y2, 24, 500, c2, 0, tw, ALIGN_LEFT);
+  float by = y + CH_LINE3 + 4, bw = 150;
   if (s)
     progress_bar(tx, by + 6, bw, 6, s, now, on ? BLACK_A(40) : WHITE_A(40), on ? BLACK_A(200) : acc_a(1));
   if (nx) {
@@ -501,24 +519,24 @@ static void channel_draw(const Item *it, float x, float y, float w, int on, int 
     hhmm(nx->start, t, sizeof t);
     snprintf(line, sizeof line, "%s  %s", t, nx->title);
     float nxX = s ? tx + bw + 16 : tx;
-    text_draw(line, nxX, s ? by - 4 : y + 48, 21, 500, c3, 0, x + w - 20 - nxX, ALIGN_LEFT);
+    text_draw(line, nxX, s ? by - 4 : y2, 21, 500, c3, 0, x + w - 20 - nxX, ALIGN_LEFT);
   }
 }
 static void channels_draw(int row, int col, const LiveRow *r, float a, time_t now) {
-  int fit = rows_fit(TOP, CH_H);
+  int fit = rows_fit(TOP, chH);
   float top = L.chTop.v;
   gfx_opacity_push(a);
   gfx_clip_push(CH_X - 8, TOP - 8, CH_W + 16, SB_H - FOOT - TOP + 16);
   if (!r->n && r->loading)
     for (int i = 0; i < 4; i++)
-      ph_box(CH_X, TOP + i * CH_H, CH_W, CH_H - 8, 18); /* its channels on the way */
+      ph_box(CH_X, TOP + i * chH, CH_W, chH - 8, 18); /* its channels on the way */
   for (int i = (int)top; i < r->n && i <= (int)top + fit; i++) {
     if (i < 0)
       continue;
-    float y = TOP + (i - top) * CH_H;
+    float y = TOP + (i - top) * chH;
     channel_draw(&r->items[i], CH_X, y, CH_W, i == col && L.pane == 1, i == col && L.pane == 0, now);
-    hit_add(CH_X, y, CH_W, CH_H - 8, ch_focus, NULL, row, i);
-    if (y + CH_H > SB_H - FOOT + 8)
+    hit_add(CH_X, y, CH_W, chH - 8, ch_focus, NULL, row, i);
+    if (y + chH > SB_H - FOOT + 8)
       hit_peek_last();
   }
   gfx_clip_pop();
@@ -561,8 +579,9 @@ static void info_draw(const LiveRow *r, int col, float a, time_t now) {
   const Show *s = on_now(e, now);
   char t0[8], t1[8], line[160];
   if (s) {
-    y += 34 * text_draw_wrapped(T1("On now: {name}", "name", s->title), x, y, w, 2, 28, 600, WHITE_A(240), 0,
-                                ALIGN_LEFT, 34);
+    float lh1 = line_h(28, 34);
+    y += lh1 * text_draw_wrapped(T1("On now: {name}", "name", s->title), x, y, w, 2, 28, 600, WHITE_A(240), 0,
+                                 ALIGN_LEFT, lh1);
     y += 10;
     hhmm(s->start, t0, sizeof t0);
     hhmm(s->stop, t1, sizeof t1);
@@ -582,17 +601,21 @@ static void info_draw(const LiveRow *r, int col, float a, time_t now) {
   if (e->n > first && y + 40 < bottom) {
     text_draw(T("Up next"), x, y, 22, 700, acc_a(1), 0, w, ALIGN_LEFT);
     y += text_line_height(22) + 10;
+    float tw = text_width("00:00", 25, 600, 0) + 18; /* the times' column */
+    if (tw < 90)
+      tw = 90;
     for (int i = first; i < e->n && y + text_line_height(25) <= bottom; i++) {
       hhmm(e->s[i].start, t0, sizeof t0);
       text_draw(t0, x, y, 25, 600, WHITE_A(170), 0, 0, ALIGN_LEFT);
-      text_draw(e->s[i].title, x + 90, y, 25, 500, WHITE_A(220), 0, w - 90, ALIGN_LEFT);
+      text_draw(e->s[i].title, x + tw, y, 25, 500, WHITE_A(220), 0, w - tw, ALIGN_LEFT);
       y += text_line_height(25) + 8;
     }
   } else if (!e->n) {
     const char *d = !iptv_is_id(it->id) && it->description[0] ? it->description : T("No guide for this channel");
-    int lines = (int)((bottom - y) / 36);
+    float dl = line_h(25, 36);
+    int lines = (int)((bottom - y) / dl);
     if (lines > 0)
-      text_draw_wrapped(d, x, y, w, lines > 6 ? 6 : lines, 25, 400, WHITE_A(170), 0, ALIGN_LEFT, 36);
+      text_draw_wrapped(d, x, y, w, lines > 6 ? 6 : lines, 25, 400, WHITE_A(170), 0, ALIGN_LEFT, dl);
   }
   if (L.pane == 1 || SB_WINDOWED) { /* (OK on a category opens its channels) */
     float hx = x, hy = SB_H - FOOT - HINT_H / 2;
@@ -607,7 +630,7 @@ static void guide_draw(int row, int col, const LiveRow *r, float a, time_t now) 
     return;
   float gx = CAT_X + G_CH_W, gw = SB_W - 48 - gx, rowsTop = TOP + G_HEAD, px = gw / (float)G_SPAN;
   float bottom = SB_H - FOOT;
-  int fit = rows_fit(rowsTop, CH_H);
+  int fit = rows_fit(rowsTop, chH);
   float top = L.chTop.v;
   gfx_opacity_push(a);
   /* the header: the focused show, its times and its channel */
@@ -624,7 +647,7 @@ static void guide_draw(int row, int col, const LiveRow *r, float a, time_t now) 
     text_draw(fi->name, CAT_X, TOP - 4, 36, 700, WHITE_A(250), -0.3f, SB_W - 96 - 520, ALIGN_LEFT);
     snprintf(line, sizeof line, "%s", T("No guide for this channel"));
   }
-  text_draw(line, CAT_X, TOP + 46, 23, 500, WHITE_A(160), 0, SB_W - 96 - 520, ALIGN_LEFT);
+  text_draw(line, CAT_X, TOP - 4 + line_h(36, 50), 23, 500, WHITE_A(160), 0, SB_W - 96 - 520, ALIGN_LEFT);
   float hx = SB_W - 48 - 480, hy = TOP + 24;
   hx += hint(hx, hy, K_OK, T("Watch"), watch_click) + 32;
   hint(hx, hy, K_BACK, T("Channels"), back_click);
@@ -646,7 +669,7 @@ static void guide_draw(int row, int col, const LiveRow *r, float a, time_t now) 
     if (i < 0)
       continue;
     const Item *it = &r->items[i];
-    float y = rowsTop + (i - top) * CH_H, h = CH_H - 10;
+    float y = rowsTop + (i - top) * chH, h = chH - 10;
     if (i == col)
       gfx_rrect(CAT_X, y, G_CH_W - 16, h, 16, WHITE_A(26));
     logo_draw(it, CAT_X + 10, y + (h - 63) / 2, 112, 63, 8);
@@ -739,7 +762,7 @@ void livelist_tick(float dt) {
   }
   int fresh = row != L.row, ci = cat_pos(row);
   L.row = row;
-  int cfit = rows_fit(TOP, CAT_H), nfit = rows_fit(list_top(), CH_H);
+  int cfit = rows_fit(TOP, catH), nfit = rows_fit(list_top(), chH);
   if (ci >= 0) {
     glide(&L.catTop, scroll_for(L.catTop.to, ci, ncat, cfit), 0);
     glide(&L.catHl, (float)ci, 0);
@@ -749,13 +772,19 @@ void livelist_tick(float dt) {
   tween_tick(&L.catHl, dt);
   tween_tick(&L.chTop, dt);
   tween_tick(&L.guideK, dt);
-  if (L.pane == 2 && n && col < n) { /* the hours move on with the clock */
+  if (L.pane == 2 && n && col < n) { /* the hours move on with the clock, the focus stays on its show */
     time_t now = time(NULL), base = guide_base(now);
-    if (L.from < base) {
+    if (L.from < base)
       L.from = base;
-      if (L.at < now)
-        L.at = now;
-      L.show = show_at(shows_of(&r.items[col], now), L.at);
+    if (L.at < now)
+      L.at = now;
+    const Shows *e = shows_of(&r.items[col], now);
+    if (L.show >= e->n || e->s[L.show].start != L.start) { /* the list moved up, or another channel (Channel +) */
+      int i = 0;
+      while (i < e->n && e->s[i].start != L.start)
+        i++;
+      show_set(e, i < e->n ? i : show_at(e, L.at));
+      guide_follow(e, now);
     }
   }
 }

@@ -345,9 +345,9 @@ const char *nv_email(void) {
 }
 static int syncGen = 1; /* moves with the profile: anything still out for the old one is dropped */
 static const char *const SCOPED[] = {
-  "addons",     "lib",       "streams",   "recsDismissed", "recsDismissedTT", "cwDismissed",
-  "nvLastSync", "recsLang1", "recsLang2", "recsLang3",     "recsLang4",       "recsLang5",
-  "recsLang6",  "recsLang7", "recsLang8", "nvHomeCats",    "trackMem",        "watchHistoryGrant"
+  "addons",    "lib",        "streams",   "recsDismissed",     "recsDismissedTT", "cwDismissed", "nvLastSync",
+  "recsLang1", "recsLang2",  "recsLang3", "recsLang4",         "recsLang5",       "recsLang6",   "recsLang7",
+  "recsLang8", "nvHomeCats", "trackMem",  "watchHistoryGrant", "homeRows"
 };
 /* (The audio and subtitles remembered for a series are each profile's own too: two viewers of one show on one device
    keep their own choices) */
@@ -388,10 +388,10 @@ int nv_logout(void) {
 /* one is in use (acctKind); the other's own data waits in a file: Stremio's in acct/stremio.json, a Nuvio profile's in
    its usual one. Nuvio's session keys have names of their own and simply stay. A Stremio user who never adds Nuvio
    never comes here */
-static const char *const ACCT_KEYS[] = { "authKey",          "user",          "addons",          "lib",
-                                         "streams",          "recsDismissed", "recsDismissedTT", "cwDismissed",
-                                         "nvLastSync",       "spProfiles",    "spProfile",       "trackMem",
-                                         "watchHistoryGrant" }; /* (a Stremio account's profiles go with it) */
+static const char *const ACCT_KEYS[] = {
+  "authKey",     "user",       "addons",     "lib",       "streams",  "recsDismissed",     "recsDismissedTT",
+  "cwDismissed", "nvLastSync", "spProfiles", "spProfile", "trackMem", "watchHistoryGrant", "homeRows"
+}; /* (a Stremio account's profiles go with it) */
 #define NACCT ((int)(sizeof ACCT_KEYS / sizeof *ACCT_KEYS))
 static int stremio_file(void) {
   char p[1400];
@@ -463,7 +463,17 @@ typedef struct {
   NvDoneCb cb;
   void *ud;
   char email[128];
+  int gen; /* a sign-in: syncGen when it was asked */
 } Box;
+/* the viewer went back to the other account (Add account, then Back) before the sign-in was answered: its answer must
+   not turn the account in use into a half of each */
+static int sign_in_left(Box *x) {
+  if (x->gen == syncGen)
+    return 0;
+  x->cb(0, "Sign-in failed", x->ud);
+  free(x);
+  return 1;
+}
 static char qrNonce[48], qrDevice[160], qrUser[32], qrLink[400];
 static double qrPoll = 3;
 const char *nv_qr_code(void) {
@@ -545,6 +555,8 @@ void nv_qr_start(NvDoneCb cb, void *ud) {
 }
 static void on_exchange(int st, const cJSON *j, void *ud) {
   Box *x = ud;
+  if (sign_in_left(x))
+    return;
   const cJSON *s = js_obj(j, "session");
   const cJSON *src = js_str(j, "access_token", NULL) ? j : s;
   if (st == 200 && js_str(src, "access_token", NULL) && js_str(src, "refresh_token", NULL)) {
@@ -559,6 +571,8 @@ static void on_exchange(int st, const cJSON *j, void *ud) {
 }
 static void on_poll(int st, const cJSON *j, void *ud) {
   Box *x = ud;
+  if (sign_in_left(x))
+    return;
   const cJSON *row = cJSON_IsArray(j) ? cJSON_GetArrayItem(j, 0) : j;
   const char *status = js_str(row, "status", "");
   if (st == 200 && !strcmp(status, "approved")) {
@@ -581,6 +595,7 @@ void nv_qr_poll(NvDoneCb cb, void *ud) {
   Box *x = calloc(1, sizeof *x);
   x->cb = cb;
   x->ud = ud;
+  x->gen = syncGen;
   if (!qrDevice[0]) {
     cb(0, "expired", ud);
     free(x);
@@ -593,6 +608,8 @@ void nv_qr_poll(NvDoneCb cb, void *ud) {
 }
 static void on_password(int st, const cJSON *j, void *ud) {
   Box *x = ud;
+  if (sign_in_left(x))
+    return;
   if (st == 200 && js_str(j, "access_token", NULL) && js_str(j, "refresh_token", NULL)) {
     lost = 0;
     keep_tokens(j);
@@ -609,6 +626,7 @@ void nv_login_email(const char *email, const char *password, NvDoneCb cb, void *
   Box *x = calloc(1, sizeof *x);
   x->cb = cb;
   x->ud = ud;
+  x->gen = syncGen;
   if (nv_no_keys()) {
     cb(0, NV_NO_KEYS, ud);
     free(x);
@@ -673,6 +691,7 @@ static void on_avatars(int st, const cJSON *j, void *ud) {
   store_set("nvAvAt", t);
   store_flush();
 }
+static int addon_profile(void);
 static void avatars_pull(void) {
   const cJSON *cat = store_node("nvAvCat"), *p;
   int missing = 0;
@@ -730,8 +749,12 @@ static void on_profiles(int st, const cJSON *j, void *ud) {
     cJSON_AddBoolToObject(p, "pa", 0);
     cJSON_AddItemToArray(out, p);
   }
+  int whose = addon_profile();
   store_set_node("nvProfiles", out);
   store_flush();
+  if (nv_profile_current() && addon_profile() != whose)
+    sync_addons_again(); /* "uses the main profile's addons" was changed in Nuvio's app: this profile's list is another
+                          */
   avatars_pull();
   rpc("sync_pull_profile_locks", NULL, on_locks, x);
 }
@@ -972,7 +995,7 @@ static int addon_profile(void) {
 typedef struct {
   void (*cb)(int, void *);
   void *ud;
-  int n, left, gen, fetched[ADDONS_MAX];
+  int n, left, gen, whose, fetched[ADDONS_MAX];
   char urls[ADDONS_MAX][ADDON_URL_MAX], names[ADDONS_MAX][96];
   cJSON *man[ADDONS_MAX];
 } AddReq;
@@ -1001,10 +1024,10 @@ static cJSON *old_entry(const char *url) {
   return NULL;
 }
 static void add_done(AddReq *r) {
-  if (r->gen != syncGen) {
+  if (r->gen != syncGen || r->whose != addon_profile()) {
     add_end(r, 0);
     return;
-  } /* another profile since it was asked */
+  } /* another profile since it was asked, or this one's addons are now its own, or the main profile's */
   cJSON *old = sb_addons_account();
   cJSON *o[ADDONS_MAX];
   int have[ADDONS_MAX], kept = 0, missing = 0, changed = 0, nOld = old ? cJSON_GetArraySize(old) : 0;
@@ -1309,6 +1332,7 @@ void nv_sync_addons(void (*cb)(int, void *), void *ud) {
   r->cb = cb;
   r->ud = ud;
   r->gen = syncGen;
+  r->whose = addon_profile();
   addonsOut++;
   char q[300];
   snprintf(q, sizeof q, "user_id=eq.%s&profile_id=eq.%d&select=*&order=sort_order.asc", store_get("nvOwner", ""),
@@ -1751,7 +1775,7 @@ void nv_tick(void) {
   }
   if (addonsRetryAt > 0 && (double)time(NULL) >= addonsRetryAt) {
     addonsRetryAt = 0;
-    nv_sync_addons(NULL, NULL);
+    sync_addons_again();
   }
   {
     static int asked;

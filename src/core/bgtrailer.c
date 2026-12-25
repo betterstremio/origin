@@ -292,14 +292,15 @@ static int clip_score(const Stream *s) {
   }
   return sc;
 }
-/* a slot's callbacks carry its generation and its number */
+/* a search's callbacks carry its generation: it is found in whichever slot it is by then */
 static void *slot_ud(int k) {
-  return (void *)(uintptr_t)((SL[k].g << 1) | (unsigned)k);
+  return (void *)(uintptr_t)SL[k].g;
 }
 static ClipPick *slot_of(void *ud) {
-  uintptr_t u = (uintptr_t)ud;
-  int k = (int)(u & 1);
-  return SL[k].g == (unsigned)(u >> 1) ? &SL[k] : NULL;
+  for (int k = 0; k < 2; k++)
+    if (SL[k].g && SL[k].g == (unsigned)(uintptr_t)ud)
+      return &SL[k];
+  return NULL;
 }
 static void keep_resolved(const ClipPick *P) {
   int k = ccNext++ % 12;
@@ -385,15 +386,9 @@ static void clip_search(const Item *it, int k) {
     sb_streams_cancel(SL[1].tok);
   if (k == 0 && !strcmp(SL[1].id, it->id)) {
     SL[0] = SL[1];
-    SL[0].g = ++pgen;
-    memset(&SL[1], 0, sizeof SL[1]); /* the one made ready ahead: now in focus */
-    if (SL[0].resolving && !SL[0].resolved) {
-      SL[0].resolving = 0;
-      SL[0].failed = 0;
-      pick_resolve(&SL[0], 0);
-    }
+    memset(&SL[1], 0, sizeof SL[1]); /* the one made ready ahead: now in focus (its answers still find it) */
     return;
-  } /* (its resolve answers went to the old slot: asked again, they come back at once) */
+  }
   memset(P, 0, sizeof *P);
   snprintf(P->id, sizeof P->id, "%s", it->id);
   P->askedAt = now_s();
@@ -506,10 +501,6 @@ static void try_start(const BgtView *v) {
   const char *mode = preview_mode();
   if (!strcmp(mode, "off") || getenv("SB_NOBTR"))
     return; /* (SB_NOBTR: development, measuring without it) */
-#if SB_WINDOWED
-  if (plat_power_saving() == 2)
-    return; /* Low Power Mode or Battery saver: no clip starts by itself */
-#endif
   snprintf(tid, sizeof tid, "%s", v->focused->id);
   snprintf(ttype, sizeof ttype, "%s", v->focused->type);
   quick = 0;
@@ -556,7 +547,11 @@ void bgt_tick(const BgtView *v) {
   static int noBtr = -1;
   if (noBtr < 0)
     noBtr = getenv("SB_NOBTR") != NULL;
-  int can = v->browsing && v->focused && !v->blocked && !v->spotlight && !v->shedding && !noBtr,
+  int saving = 0;
+#if SB_WINDOWED
+  saving = plat_power_saving() == 2; /* Low Power Mode or Battery saver: nothing starts, nothing is looked up */
+#endif
+  int can = v->browsing && v->focused && !v->blocked && !v->spotlight && !v->shedding && !noBtr && !saving,
       isClip = can && clip_for(v->focused), isQuick = can && imdb_for(v->focused);
   if (isQuick && v->idle > 0.1f &&
       strcmp(qFocus, v->focused->id)) { /* settled on a new card: its clip and the ones around it, in one request */
@@ -635,15 +630,13 @@ void bgt_tick(const BgtView *v) {
   if (t - lastCheck < 1)
     return;
   lastCheck = t;
-#if SB_WINDOWED
-  if ((st == S_LOAD || st == S_SHOW) && plat_power_saving() == 2) {
+  if ((st == S_LOAD || st == S_SHOW) && saving) {
     fprintf(stderr, "[btr] stop: Low Power Mode or Battery saver came on\n");
     stop_soft(); /* (one started on mains; idleOn stays, so none starts again until a key) */
     return;
   }
-#endif
   int idle = v->idle > 3 && v->browsing && v->focused && !v->blocked;
-  if (idle && !idleOn && st == S_OFF) {
+  if (idle && !idleOn && st == S_OFF && !saving) {
     idleOn = 1;
     try_start(v);
   } else if (!idle && idleOn && !(isClip && v->idle > CLIP_IDLE_READY) && !(isQuick && v->idle > quick_idle())) {

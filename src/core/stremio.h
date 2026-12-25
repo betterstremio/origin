@@ -64,19 +64,31 @@ unsigned long long sb_addon_instance_key(const cJSON *addon); /* this installati
 /* ---- catalogs ---- */
 /* a catalog callback may get list NULL: there was no memory to make the answer. The request is over all the same, so a
    caller counts it as an empty, failed answer (list->total -1) and stops waiting */
+#define LIVE_ID_MAX 60 /* what an addon's key may be to stand as a setting's value (a longer one is hashed) */
+/* Settings > Home rows: a catalogue Home can show. id: see core/homerows.h; addonId: sb_live_addon_id */
 typedef struct {
-  char title[96], addon[96], key[24];
+  char title[96], addon[96], addonId[LIVE_ID_MAX], id[12];
+  int hidden;
 } HomeRow;
-/* Settings > Home rows: the catalogues Home can show, in addon order (0 when the account's own Home settings rule). A
-   row's choice is the store value of its key: "hide", "top" (listed first), or none */
-int sb_home_rows(HomeRow *out, int max);
+/* where Home's list comes from: a Nuvio account's Home settings, this profile's choices in place of them, or the
+   choices because the account has no such settings */
+enum { HOME_FROM_ACCOUNT, HOME_FROM_HERE, HOME_FROM_ONLY_HERE };
+int sb_home_from(void);
+void sb_home_from_set(int from); /* the first time, the choices start as what the account showed */
+int sb_home_rows(HomeRow *out,
+                 int max); /* every catalogue, hidden ones too, in addon order; 0 while the account rules */
+void sb_home_hide(const HomeRow *l, int n, int hide);
+int sb_home_order(HomeRow *out,
+                  int max); /* the ones Home shows, in its order (never What to watch next's: they head it) */
+void sb_home_order_set(const HomeRow *l, int n); /* n 0: the addons' order again. One it does not name goes last */
+const char *sb_home_addon(void); /* the one addon Home takes its catalogues from, or "" for all */
+void sb_home_addon_set(const char *addonId);
 int sb_pinned_defs(CatalogDef *out, int max); /* the catalogs that always head Home, when their addon is installed */
 int sb_home_defs(CatalogDef *out, int max); /* the first 8: every row is asked at once */
 int sb_home_defs_all(CatalogDef *out, int max); /* all of them, up to max: the rows are asked as the focus nears */
 int sb_disc_defs(CatalogDef *out, int max, const char *type,
                  int own); /* type NULL, "series" or "movie"; own: Cinemeta's rows only (no installed addon's) */
 int sb_live_defs(CatalogDef *out, int max);
-#define LIVE_ID_MAX 60 /* what an addon's key may be to stand as a setting's value (a longer one is hashed) */
 #define LIVE_GENRES 60 /* the categories of one Live TV catalogue the tab shows */
 /* the addons that are on and offer channels, in addon order (out may be NULL): how many, up to max kept. Settings'
    choice of the addon the Live TV tab shows ("liveAddon": sb_live_addon_id, or empty for every one) */

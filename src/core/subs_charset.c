@@ -1,17 +1,27 @@
 #include "core/subs_charset.h"
 
-static int utf8_ok(const unsigned char *b, size_t n) {
-  for (size_t i = 0; i < n;) {
-    unsigned c = b[i];
-    int k = c < 0x80 ? 0 : (c & 0xe0) == 0xc0 ? 1 : (c & 0xf0) == 0xe0 ? 2 : (c & 0xf8) == 0xf0 ? 3 : -1;
-    if (k < 0 || (k == 1 && c < 0xc2) || i + k >= n)
+size_t subs_utf8_len(const unsigned char *b, size_t n) {
+  unsigned c = n ? b[0] : 0x80;
+  size_t k = c < 0x80 ? 1 : (c & 0xe0) == 0xc0 ? 2 : (c & 0xf0) == 0xe0 ? 3 : (c & 0xf8) == 0xf0 ? 4 : 0;
+  if (!k || (k == 2 && c < 0xc2) || k > n)
+    return 0;
+  for (size_t i = 1; i < k; i++)
+    if ((b[i] & 0xc0) != 0x80)
       return 0;
-    for (int j = 1; j <= k; j++)
-      if ((b[i + j] & 0xc0) != 0x80)
-        return 0;
-    i += k + 1;
+  return k;
+}
+/* One bad byte in a file of thousands of good characters (a cut line, a line pasted from an older file, a file cut
+   short) does not make it Windows-1252: read so, every accented letter and all of a Cyrillic or Asian file would be
+   garbage. In a file that is 1252 the accented letters are the bad ones */
+static int utf8_ok(const unsigned char *b, size_t n) {
+  size_t good = 0, bad = 0;
+  for (size_t i = 0; i < n;) {
+    size_t k = subs_utf8_len(b + i, n - i);
+    good += k > 1;
+    bad += !k;
+    i += k ? k : 1;
   }
-  return 1;
+  return good >= bad * 4;
 }
 
 /* Windows-1252's 0x80-0x9F (the rest of the byte range is Latin-1 as it stands) */
@@ -51,11 +61,11 @@ unsigned subs_charset_cp(int cs, unsigned char c) {
   return c < 0xa0 ? CP1252[c - 0x80] : c;
 }
 
-/* Not UTF-8 means Windows-1252 unless the caller says the file is in another code page, which is then honoured for any
-   BOM-less text (a Windows-1251 "В…" is the bytes C2 85, valid UTF-8 to a guess): telling Windows-1250, 1251 and
-   1252 apart from the bytes guesses wrong on short or accented Western text (a lone "Été" reads as Cyrillic, two "³"
-   as Polish), so the viewer picks the page of a track that needs one. legacy: SUBS_CS_1250 or SUBS_CS_1251; anything
-   else is 1252 */
+/* Not UTF-8 (utf8_ok) means Windows-1252 unless the caller says the file is in another code page, which is then
+   honoured for any BOM-less text (a Windows-1251 "В…" is the bytes C2 85, valid UTF-8 to a guess): telling
+   Windows-1250, 1251 and 1252 apart from the bytes guesses wrong on short or accented Western text (a lone "Été" reads
+   as Cyrillic, two "³" as Polish), so the viewer picks the page of a track that needs one. legacy: SUBS_CS_1250 or
+   SUBS_CS_1251; anything else is 1252 */
 int subs_charset(const unsigned char *b, size_t n, int legacy) {
   if (legacy == SUBS_CS_1250 || legacy == SUBS_CS_1251)
     return legacy;

@@ -327,6 +327,7 @@ struct MkvSession {
   int nscanSent;
   double prunedAt;
   int hasScan;
+  int scanEnd; /* the scan read up to the end of the file: nothing more to read until the playhead jumps (under mu) */
   /* scan cursor */
   struct {
     int on;
@@ -381,8 +382,10 @@ static int read_bytes(MkvSession *s, long long start, long len, unsigned char **
   }
   long cached = have;
   int empty = 0, err = NR_OK;
-  long long tot = -1;
-  while (have < len && !s->dead) {
+  /* (the size the file's first answer gave: with its last bytes at hand nothing is asked past its end, which a server
+     refuses with a 416, and seven of those in a row ended the session) */
+  long long tot = reuse && s->info.size > 0 ? s->info.size : -1;
+  while (have < len && !s->dead && !(have && tot > 0 && start + have >= tot)) {
     unsigned char *b;
     long g;
     long long t;
@@ -2189,11 +2192,13 @@ static int scan_read(MkvSession *s, double hi, int urgent) {
   if (i->size > 0 && len > i->size - start)
     len = start < i->size ? (long)(i->size - start) : 0; /* (a cursor past the end, from a size the file declared: no
                                                             gigabytes between them to narrow into a 32-bit long) */
-  if (len <= 0) {
+  if (len <= 0) { /* the end of the file */
+    lock(s);
     s->cur.on = 0;
-    s->hasScan = 0;
+    s->scanEnd = 1;
+    unlock(s);
     return NR_OK;
-  } /* the end of the file */
+  }
   unsigned char *b;
   long n;
   int e = range_once(s, start, len, &b, &n);
@@ -2748,7 +2753,10 @@ static void *session_main(void *arg) {
     int urgent = 0, i = pick(s, &urgent);
     unlock(s);
     if (i < 0) {
-      if (!s->hasScan) {
+      lock(s);
+      int idle = !s->hasScan || s->scanEnd;
+      unlock(s);
+      if (idle) {
         wait_for(s, 1.0);
         continue;
       } /* wait for the playhead */
@@ -2780,6 +2788,7 @@ static void *session_main(void *arg) {
       if (s->jumpAt >= askedAt) {
         lock(s);
         prune(s);
+        s->scanEnd = 0; /* (the end this read reached was the last place's) */
         unlock(s);
       }
       if (e && (e == NR_NORANGE || e == NR_HTTP)) { /* a server that will never answer these reads: given up as the
@@ -2981,6 +2990,7 @@ void mkv_set_pos(MkvSession *s, double t, double buffered) {
     s->jumpAt = mono();
     s->backoffUntil = 0; /* (#404) the new place is read at once; a read that fails again backs off from where it was */
     s->cur.on = 0;
+    s->scanEnd = 0;
     if (s->state == MKV_HARVESTING)
       prune(s);
     pthread_cond_signal(&s->cv);
@@ -3181,7 +3191,7 @@ int mkv_track_status(MkvSession *s, int n) {
       if (t->l[i].e >= lo && t->l[i].s <= hi)
         r = 1;
     if (!r && t->scan)
-      r = s->cur.on && s->cur.ts > hi;
+      r = s->scanEnd || (s->cur.on && s->cur.ts > hi);
     else if (!r) {
       int a = 0, z = s->nall;
       while (a < z) {
