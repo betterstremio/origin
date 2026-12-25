@@ -1,9 +1,16 @@
 {
   "Home rows": "Filas de Inicio",
-  "Collections, and hide or list first the rows of your addons": "Colecciones, y ocultar o poner primero las filas de tus addons",
   "Collections on Home": "Colecciones en Inicio",
   "Your lists and imported collections as rows on Home, as on the Catalogue tab": "Tus listas y colecciones importadas como filas en Inicio, como en la pestaña Catálogo",
-  "Shown": "Visible",
-  "Hidden": "Oculta",
-  "First": "Primera"
+  "Home rows follow": "Las filas siguen a",
+  "The catalogues and the order set in Nuvio, or your own choice here": "Los catálogos y el orden configurados en Nuvio, o tu propia elección aquí",
+  "This device": "Este dispositivo",
+  "Catalogues from": "Catálogos de",
+  "The rows of every addon, or only one addon's": "Las filas de todos los addons, o solo las de uno",
+  "Order of the rows": "Orden de las filas",
+  "Put Home's rows in the order you want": "Pon las filas de Inicio en el orden que quieras",
+  "Show all": "Mostrar todos",
+  "Hide all": "Ocultar todos",
+  "Choose the addons, their catalogues and the order": "Elige los addons, sus catálogos y el orden",
+  "Tap a row to pick it up, then tap its new place or use the arrows": "Toca una fila para cogerla y luego toca su nuevo sitio o usa las flechas"
 }

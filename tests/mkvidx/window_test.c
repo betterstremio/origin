@@ -67,6 +67,14 @@ int main(void) {
     int e = subtitle_range(s, 1999900, 300, &b, &n);
     assert(!e && n == 100 && b[0] == (unsigned char)1999900);
     free(b);
+    /* and with those last bytes at hand, the size known, nothing is asked past the end (a server says 416 there) */
+    s->info.size = 2000000;
+    int before = requests;
+    fail = 1;
+    e = subtitle_range(s, 1999950, 300, &b, &n);
+    assert(!e && n == 50 && requests == before && b[0] == (unsigned char)1999950);
+    fail = 0;
+    free(b);
   }
   pthread_mutex_destroy(&s->mu);
   free(s->window);

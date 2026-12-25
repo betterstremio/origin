@@ -1,9 +1,16 @@
 {
   "Home rows": "صفوف الرئيسية",
-  "Collections, and hide or list first the rows of your addons": "المجموعات، وإخفاء صفوف إضافاتك أو عرضها أولًا",
   "Collections on Home": "المجموعات في الرئيسية",
   "Your lists and imported collections as rows on Home, as on the Catalogue tab": "قوائمك ومجموعاتك المستوردة كصفوف في الرئيسية، كما في تبويب الكتالوج",
-  "Shown": "ظاهر",
-  "Hidden": "مخفي",
-  "First": "أولًا"
+  "Home rows follow": "الصفوف تتبع",
+  "The catalogues and the order set in Nuvio, or your own choice here": "الكتالوجات والترتيب المحددان في Nuvio، أو اختيارك الخاص هنا",
+  "This device": "هذا الجهاز",
+  "Catalogues from": "الكتالوجات من",
+  "The rows of every addon, or only one addon's": "صفوف كل الإضافات، أو إضافة واحدة فقط",
+  "Order of the rows": "ترتيب الصفوف",
+  "Put Home's rows in the order you want": "ضع صفوف الرئيسية بالترتيب الذي تريده",
+  "Show all": "إظهار الكل",
+  "Hide all": "إخفاء الكل",
+  "Choose the addons, their catalogues and the order": "اختر الإضافات وكتالوجاتها والترتيب",
+  "Tap a row to pick it up, then tap its new place or use the arrows": "اضغط على صف لالتقاطه، ثم اضغط على مكانه الجديد أو استخدم الأسهم"
 }

@@ -1,9 +1,16 @@
 {
   "Home rows": "Ряды на главной",
-  "Collections, and hide or list first the rows of your addons": "Коллекции, а также скрытие рядов ваших аддонов или вывод их первыми",
   "Collections on Home": "Коллекции на главной",
   "Your lists and imported collections as rows on Home, as on the Catalogue tab": "Ваши списки и импортированные коллекции рядами на главной, как во вкладке «Каталог»",
-  "Shown": "Показан",
-  "Hidden": "Скрыт",
-  "First": "Первым"
+  "Home rows follow": "Ряды как в",
+  "The catalogues and the order set in Nuvio, or your own choice here": "Каталоги и порядок из Nuvio или ваш собственный выбор здесь",
+  "This device": "Это устройство",
+  "Catalogues from": "Каталоги из",
+  "The rows of every addon, or only one addon's": "Ряды всех аддонов или только одного",
+  "Order of the rows": "Порядок рядов",
+  "Put Home's rows in the order you want": "Расставьте ряды главной в нужном порядке",
+  "Show all": "Показать все",
+  "Hide all": "Скрыть все",
+  "Choose the addons, their catalogues and the order": "Выберите аддоны, их каталоги и порядок",
+  "Tap a row to pick it up, then tap its new place or use the arrows": "Нажмите на ряд, чтобы взять его, затем на новое место или используйте стрелки"
 }

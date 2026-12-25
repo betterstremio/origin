@@ -1,9 +1,16 @@
 {
   "Home rows": "Wiersze na Starcie",
-  "Collections, and hide or list first the rows of your addons": "Kolekcje oraz ukrywanie lub umieszczanie na górze wierszy twoich dodatków",
   "Collections on Home": "Kolekcje na Starcie",
   "Your lists and imported collections as rows on Home, as on the Catalogue tab": "Twoje listy i zaimportowane kolekcje jako wiersze na Starcie, jak na karcie Katalog",
-  "Shown": "Widoczny",
-  "Hidden": "Ukryty",
-  "First": "Na górze"
+  "Home rows follow": "Wiersze według",
+  "The catalogues and the order set in Nuvio, or your own choice here": "Katalogi i kolejność ustawione w Nuvio albo własny wybór tutaj",
+  "This device": "To urządzenie",
+  "Catalogues from": "Katalogi z",
+  "The rows of every addon, or only one addon's": "Wiersze wszystkich dodatków albo tylko jednego",
+  "Order of the rows": "Kolejność wierszy",
+  "Put Home's rows in the order you want": "Ułóż wiersze ekranu głównego w wybranej kolejności",
+  "Show all": "Pokaż wszystkie",
+  "Hide all": "Ukryj wszystkie",
+  "Choose the addons, their catalogues and the order": "Wybierz dodatki, ich katalogi i kolejność",
+  "Tap a row to pick it up, then tap its new place or use the arrows": "Dotknij wiersza, aby go podnieść, a potem nowego miejsca lub użyj strzałek"
 }

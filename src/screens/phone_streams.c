@@ -687,12 +687,18 @@ static void draw_page(void) {
   gfx_rrect(x0 + W / 2 - 18, top + 8, 36, 5, 2.5f, WHITE_A(70)); /* the grab handle */
   /* the head: the title, then the episode and how many sources came */
   float y = top + 24;
-  text_draw(S.title, x0 + PH_M, y, PH_TX_ROW + 1, 800, PH_TXT, -0.2f, W - 2 * PH_M - 56, ALIGN_LEFT);
+  text_draw(S.title, x0 + PH_M, y, PH_TX_ROW + 1, 800, PH_TXT, -0.2f, W - 2 * PH_M - 100, ALIGN_LEFT);
   float cxb = x0 + W - PH_M - 22, cyb = top + 36;
   int pr = touch_pressed(NULL, close_act, 0, 0);
   gfx_circle(cxb, cyb, 16, pr ? WHITE_A(60) : WHITE_A(22));
   icon_draw("ph_close", cxb - 10, cyb - 10, 20, PH_TXT);
   hit_act(cxb - 22, cyb - 22, 44, 44, close_act, 0, 0);
+  float cxr = cxb - 44; /* the addons asked again, beside it; faint while they are being asked */
+  if (!S.loading) {
+    gfx_circle(cxr, cyb, 16, touch_pressed(NULL, retry_act, 0, 1) ? WHITE_A(60) : WHITE_A(22));
+    hit_act(cxr - 22, cyb - 22, 44, 44, retry_act, 0, 1);
+  }
+  icon_draw("refresh", cxr - 10, cyb - 10, 20, WHITE_A(S.loading ? 70 : 255));
   y += 26;
   int found = 0; /* the addons' rows: the last played one is there before any addon answers */
   for (int i = 0; i < S.n; i++)
@@ -705,7 +711,7 @@ static void draw_page(void) {
     else
       snprintf(sub, sizeof sub, "%s", S.label);
     if (sub[0])
-      text_draw(sub, x0 + PH_M, y, PH_TX_SMALL + 1, 500, PH_TXT2, 0, W - 2 * PH_M - 56, ALIGN_LEFT);
+      text_draw(sub, x0 + PH_M, y, PH_TX_SMALL + 1, 500, PH_TXT2, 0, W - 2 * PH_M - 100, ALIGN_LEFT);
     y += 22;
   }
   /* the chips (a 36 dp look on a 44 dp target) and, at the right, the sort */

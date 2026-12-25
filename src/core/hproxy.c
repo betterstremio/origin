@@ -106,6 +106,18 @@ static int head_make(const Conn *c, char *head, size_t cap, long long len) { /* 
     k += snprintf(head + k, cap - k, "Connection: close\r\n\r\n");
   return k < (int)cap ? k : (int)cap - 1;
 }
+/* a 206 that brings the whole of it: "Content-Range: bytes 0-<n-1>/<n>" (what "Range: bytes=0-" gets, which FFmpeg's
+   HTTP reader, so mpv, sends on every first request) */
+static int all_of_it(const Conn *c) {
+  for (const char *p = c->hdr, *end = c->hdr + c->hl; p < end;) {
+    const char *nl = memchr(p, '\n', (size_t)(end - p));
+    long long last, total;
+    if (!strncasecmp(p, "content-range:", 14))
+      return sscanf(p + 14, " bytes 0-%lld/%lld", &last, &total) == 2 && total > 0 && last == total - 1;
+    p = nl ? nl + 1 : end;
+  }
+  return 0;
+}
 static void on_hdr(const char *line, void *ud) {
   Conn *c = ud;
   if (c->sent || c->pl)
@@ -134,7 +146,7 @@ static void on_hdr(const char *line, void *ud) {
       return; /* the end of a redirect's head */
     const char *q = c->base + strcspn(c->base, "?#");
     int named = q - c->base >= 5 && (!strncasecmp(q - 5, ".m3u8", 5) || !strncasecmp(q - 4, ".m3u", 4));
-    if (!c->head && c->status == 200 && (c->plType || named)) {
+    if (!c->head && (c->status == 200 || (c->status == 206 && all_of_it(c))) && (c->plType || named)) {
       c->pl = 1; /* (said when the whole of it has come) */
       c->heldN = (size_t)head_make(c, c->held, sizeof c->held, -1);
       return;
@@ -202,6 +214,7 @@ static void pl_send(Conn *c) { /* the playlist, whole, its addresses local */
     return;
   }
   char head[3072];
+  c->status = 200; /* (a 206 of the whole is said as the whole: its length changed, and so would its range) */
   int k = head_make(c, head, sizeof head, (long long)n);
   c->pl = 0;
   c->sent = 1;
@@ -1336,7 +1349,7 @@ static void *serve(void *a) {
       c.id = id;
       snprintf(c.base, sizeof c.base, "%s", e.url);
       int st = net_pipe_sync(e.url, hdrs, c.head, on_hdr, on_body, &c, 60);
-      if (c.pl && !c.failed && st == 200)
+      if (c.pl && !c.failed && (st == 200 || st == 206))
         pl_send(&c); /* (one cut short is not sent: the player asks again) */
       free(c.body);
       if (!c.sent) {

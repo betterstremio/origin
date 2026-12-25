@@ -185,6 +185,7 @@ typedef struct {
   double remAt;
   /* the cinematic Home: its billboard (the Top picks in feat[]), the button in focus on it, its picture crossfading */
   int bill, cine, billBtn;
+  int autoRow; /* Home: the focus is on the first row shown because nothing has moved it yet (it follows that row) */
   int combo; /* the combined layout: the cinematic billboard, then the classic hero over the rows */
   int recsFeat; /* feat[] holds a For You page's billboard (else the Cinemeta spotlight's titles) */
   unsigned recsVer;
@@ -1334,7 +1335,7 @@ static void ani_rows(Board *b) {
 static double catAt; /* when the Catalogue last built: an empty page says so a moment after */
 static double liveAt; /* the same for Live TV */
 #define CATDEFS 60 /* the Catalogue: every installed catalogue of every addon, as many as fit the board's rows */
-#define HOME_CATS CATDEFS /* a TV's Home: every installed catalogue, as many as the board's rows hold */
+#define HOME_CATS CATDEFS /* Home: every installed catalogue, as many as the board's rows hold */
 static void build_catalog_rows(Board *b, int disc, int keep) {
   b->animeLibVer = lib_anime_version();
   b->kindsSeen = kindsAsk;
@@ -1409,7 +1410,8 @@ static void build_catalog_rows(Board *b, int disc, int keep) {
   }
   int kb = disc && (b->dtype == 1 || b->dtype == 2), an = disc && b->dtype == 4;
   int live = disc && b->dtype == 5;
-  int phCat = disc && b->dtype == 3 && form_touch(); /* (a phone's Catalogue asks its rows as they come near) */
+  int phCat =
+      form_touch() && (!disc || b->dtype == 3); /* (a phone's Home and Catalogue ask their rows as they come near) */
   int fy = kb && fy_ok(b), pg = b->dtype == 1 ? RECS_PG_SHOWS : RECS_PG_MOVIES;
   b->fy = fy;
   if (kb)
@@ -1440,7 +1442,7 @@ static void build_catalog_rows(Board *b, int disc, int keep) {
     for (int i = 0, hide = app_anime_on(); i < nd; i++)
       defs[i].noAnime = hide;
   } else
-    nd = !disc           ? (lazyHome ? sb_home_defs_all(defs, HOME_CATS) : sb_home_defs(defs, 12))
+    nd = !disc           ? sb_home_defs_all(defs, HOME_CATS)
          : b->dtype == 3 ? sb_all_defs(defs, CATDEFS)
                          : sb_disc_defs(defs, 12, NULL, 0);
   for (int d = 0; d < nd; d++) {
@@ -1491,7 +1493,7 @@ static void build_catalog_rows(Board *b, int disc, int keep) {
 /* Restore by row title because adding or removing Continue Watching shifts all later rows. */
 static void load_catalog_rows(Board *b, int disc, int keep) {
   static char titles[MAXROWS][96];
-  int cols[MAXROWS], wasCw[MAXROWS], n = b->n, focused = b->rowIdx, hadRecs = 0, wheel = -1;
+  int cols[MAXROWS], wasCw[MAXROWS], n = b->n, focused = b->autoRow ? 0 : b->rowIdx, hadRecs = 0, wheel = -1;
   char first[64] = "";
   float above = 0;
   unsigned char visible[MAXROWS];
@@ -2897,6 +2899,7 @@ void board_home_keyboard(void) {
   if (row >= b->n)
     return;
   b->rowIdx = row;
+  b->autoRow = 0;
   Row *r = &b->rows[row];
   int last = col_last(r);
   r->col = last < 0 ? 0 : (int)clampf(ceilf(r->pos.v), 0, last);
@@ -2996,6 +2999,7 @@ static void offline_draw(Board *b, float y) {
             ALIGN_CENTER);
 }
 static int board_key(Board *b, int k) {
+  b->autoRow = 0;
   if (live_list(b))
     return livelist_key(k);
   if (k == K_CH_UP || k == K_CH_DOWN) { /* on a row of channels: the next or previous one, as the player switches */
@@ -3272,6 +3276,7 @@ static void card_focus(int r, int c) {
     row->col = c;
     slide_row(row);
   }
+  b->autoRow = 0;
   hero_soon(b, 150);
   row_more(b, r);
 }
@@ -3450,6 +3455,19 @@ static void board_tick(float dt) {
     if (first >= 0) {
       b->rowIdx = first;
       hero_soon(b, 0);
+    }
+  }
+  /* Home with nothing to continue and no billboard: the rows kept for Continue Watching and My List are hidden, so the
+     focus goes to the first row there is, and up with it as rows come in above, until a key or the pointer moves it */
+  if (b->kind == 0 && b->n && !spotOn(b) &&
+      (b->autoRow || (b->rows[b->rowIdx].hidden && (b->rows[b->rowIdx].isCw || b->rows[b->rowIdx].isMl)))) {
+    int first = first_visible_row(b, 0, 1);
+    if (first >= 0) {
+      b->autoRow = 1;
+      if (first != b->rowIdx) {
+        b->rowIdx = first;
+        hero_soon(b, 0);
+      }
     }
   }
   if (b->tabReadyAt && first_cards(b, 1)) {
@@ -4009,6 +4027,7 @@ static void row_page(int ri, int dir) {
   topnav_leave();
   if (ri != b->rowIdx)
     b->rowIdx = ri;
+  b->autoRow = 0;
   r->col = c;
   slide_row_k(r, 1);
   hero_soon(b, 150);
@@ -5121,7 +5140,7 @@ void board_ph_tick(int kind, int r0, int r1, float dt) {
     if (b->kind == 0)
       board_ml_refresh(b);
   }
-  if (b->kind == 1 && (kindb(b) || b->dtype == 3 || b->dtype == 4)) {
+  if (b->kind == 0 || (b->kind == 1 && (kindb(b) || b->dtype == 3 || b->dtype == 4))) {
     /* Ask visible rows and at most three unresolved rows after them. Resolved-empty rows do not consume the
        look-ahead, so a later populated row cannot be stranded behind them. Anime uses ani_ask through kind_ask. */
     int budget = 3;

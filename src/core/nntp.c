@@ -164,6 +164,11 @@ static int code_of(const char *l) {
              ? (l[0] - '0') * 100 + (l[1] - '0') * 10 + (l[2] - '0')
              : -1;
 }
+/* a refusal that is about the account's connections, not its sign-in: servers say so with 400, 481, 482 or 502 alike,
+   and only the text tells ("481 too many connections", "502 Connection limit exceeded") */
+static int too_many(const char *l) {
+  return strcasestr(l, "too many") || strcasestr(l, "connection");
+}
 static int cmd(NntpConn *c, const char *line, char *ans, size_t cap) {
   if (!net_sock_send(c->s, line, strlen(line), READ_MS))
     return -1;
@@ -214,7 +219,7 @@ NntpConn *nntp_open(const NntpServer *sv, int *err, char *why, size_t whyCap) {
     }
     memset(line, 0, sizeof line);
     if (code != 281) {
-      *err = code < 0 ? NNTP_NET : code == 400 ? NNTP_BUSY : NNTP_AUTH;
+      *err = code < 0 ? NNTP_NET : code == 400 || too_many(l) ? NNTP_BUSY : NNTP_AUTH;
       snprintf(why, whyCap, "sign-in answered %d", code);
       nntp_close(c);
       return NULL;

@@ -152,6 +152,15 @@ int nzb_rar_vol(const char *name) {
     return atoi(x); /* .001, .002...: a split file, the first one is 1 */
   return -1;
 }
+size_t nzb_rar_set(const char *name) {
+  const char *x = ext_of(name);
+  if (nzb_rar_vol(name) < 0)
+    return strlen(name);
+  size_t l = (size_t)(x - name) - 1, d = l;
+  while (!strcasecmp(x, "rar") && d && isdigit((unsigned char)name[d - 1]))
+    d--;
+  return d < l && d >= 5 && !strncasecmp(name + d - 5, ".part", 5) ? d - 5 : l;
+}
 int nzb_kind(const char *name) {
   if (!name[0])
     return NZB_OTHER;

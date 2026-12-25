@@ -7,12 +7,22 @@
 #include <string.h>
 
 static cJSON *addons;
-static int disabled;
+static int disabled, nuvio;
 static CatalogDef rows[64];
 static char prio[4096]; /* Settings > Autoplay > Addon priority, as stored */
 static const char *hideKey, *topKey; /* Settings > Home rows: the catalogues set Hidden and First */
+static cJSON *homeRows, *nvHome; /* this profile's Home rows, and the Nuvio account's */
 cJSON *store_node(const char *key) {
-  return !strcmp(key, "addons") ? addons : NULL;
+  return !strcmp(key, "addons")       ? addons
+         : !strcmp(key, "homeRows")   ? homeRows
+         : !strcmp(key, "nvHomeCats") ? nvHome
+                                      : NULL;
+}
+int store_set_node(const char *key, cJSON *node) {
+  assert(!strcmp(key, "homeRows"));
+  cJSON_Delete(homeRows);
+  homeRows = node;
+  return 1;
 }
 void store_set(const char *key, const char *value) {
   assert(!strcmp(key, "autoAddonOrder"));
@@ -25,6 +35,8 @@ void store_remove(const char *key) {
 const char *store_get(const char *key, const char *fallback) {
   if (!strcmp(key, "autoAddonOrder"))
     return prio;
+  if (!strcmp(key, "acctKind"))
+    return nuvio ? "nuvio" : fallback;
   if (!strcmp(key, "liveAddon"))
     return "live";
   if (!strcmp(key, "adOn_live") && disabled)
@@ -64,24 +76,137 @@ unsigned iptv_generation(void) {
   return 0;
 }
 
-/* Settings > Home rows: each catalogue once, with a key of its own; Hidden leaves Home (not the Catalogue), First heads
-   it */
+/* Settings > Home rows. home_is: the files Home asks, in order */
+static void home_is(const char *want) {
+  static CatalogDef hd[16];
+  char got[300] = "";
+  int n = sb_home_defs_all(hd, 16);
+  for (int i = 0; i < n; i++) {
+    const char *f = strrchr(hd[i].url, '/') + 1;
+    snprintf(got + strlen(got), sizeof got - strlen(got), "%s%.*s", i ? " " : "", (int)strcspn(f, "."), f);
+  }
+  if (strcmp(got, want)) {
+    fprintf(stderr, "Home shows \"%s\", want \"%s\"\n", got, want);
+    assert(0);
+  }
+}
+static void home_reset(void) {
+  cJSON_Delete(homeRows);
+  homeRows = NULL;
+}
 static void home_rows(void) {
-  static HomeRow hr[8];
+  static HomeRow hr[8], ho[8];
   static CatalogDef hd[8];
   assert(sb_home_rows(hr, 2) == 2);
   int n = sb_home_rows(hr, 8);
-  assert(n == 4);
+  assert(n == 4 && sb_home_from() == HOME_FROM_ONLY_HERE);
   for (int i = 0; i < n; i++)
     for (int j = 0; j < i; j++)
-      assert(strncmp(hr[i].key, "hrow_", 5) == 0 && strcmp(hr[i].key, hr[j].key));
-  assert(sb_home_defs_all(hd, 8) == 4 && strstr(hd[1].url, "/films.json"));
-  hideKey = hr[1].key;
-  topKey = hr[3].key;
-  assert(sb_home_defs_all(hd, 8) == 3);
-  assert(strstr(hd[0].url, "/news.json") && strstr(hd[1].url, "/countries.json") && strstr(hd[2].url, "/sport.json"));
-  assert(sb_all_defs(hd, 8) == 4 && strstr(hd[1].url, "/films.json"));
+      assert(strcmp(hr[i].id, hr[j].id));
+  home_is("countries films sport news");
+  /* the older choices, one key a catalogue, still count */
+  char hide[24], top[24];
+  snprintf(hide, sizeof hide, "hrow_%s", hr[1].id);
+  snprintf(top, sizeof top, "hrow_%s", hr[3].id);
+  hideKey = hide;
+  topKey = top;
+  home_is("news countries sport");
+  assert(sb_all_defs(hd, 8) == 4 && strstr(hd[1].url, "/films.json")); /* (the Catalogue keeps it) */
+  assert(sb_home_rows(hr, 8) == 4 && hr[1].hidden && !hr[3].hidden);
+  /* the first change keeps them, and they are not read any more */
+  sb_home_hide(&hr[0], 1, 1);
+  home_is("news sport");
   hideKey = topKey = NULL;
+  home_is("news sport");
+  /* one shown again goes last of an order; the order is the viewer's */
+  sb_home_hide(&hr[1], 1, 0);
+  home_is("news sport films");
+  assert(sb_home_order(ho, 8) == 3);
+  HomeRow t = ho[0];
+  ho[0] = ho[2];
+  ho[2] = t;
+  sb_home_order_set(ho, 3);
+  home_is("films sport news");
+  sb_home_order_set(NULL, 0);
+  home_is("films sport news"); /* (the addon's order) */
+  sb_home_hide(hr, 4, 1);
+  home_is(""); /* all hidden: not Cinemeta's rows in their place */
+  sb_home_hide(hr, 4, 0);
+  home_is("countries films sport news");
+  home_reset();
+  /* with no order chosen, hiding one does not fix the places of the rest */
+  sb_home_hide(&hr[1], 1, 1);
+  assert(!cJSON_GetObjectItem(homeRows, "order"));
+  home_reset();
+}
+/* the catalogues of every addon, or of one; and a Nuvio account's settings, which rule until this device's are chosen
+ */
+static void home_addons(void) {
+  static HomeRow hr[8];
+  cJSON *was = addons;
+  addons = cJSON_Parse("[{\"transportUrl\":\"https://a.test/manifest.json\",\"manifest\":{\"id\":\"a\",\"name\":\"A\","
+                       "\"catalogs\":[{\"id\":\"a1\",\"type\":\"movie\"},{\"id\":\"a2\",\"type\":\"movie\"}]}},"
+                       "{\"transportUrl\":\"https://w.test/manifest.json\",\"manifest\":{\"id\":"
+                       "\"io.github.better-stremio.whattowatchnext\",\"name\":\"W\","
+                       "\"catalogs\":[{\"id\":\"w1\",\"type\":\"movie\"}]}},"
+                       "{\"transportUrl\":\"https://b.test/manifest.json\",\"manifest\":{\"id\":\"b\",\"name\":\"B\","
+                       "\"catalogs\":[{\"id\":\"b1\",\"type\":\"movie\"}]}}]");
+  assert(addons && sb_home_rows(hr, 8) == 4 && !strcmp(hr[2].addonId, "io.github.better-stremio.whattowatchnext"));
+  static CatalogDef pin[4];
+  home_is("a1 a2 b1");
+  assert(sb_pinned_defs(pin, 4) == 1);
+  sb_home_hide(&hr[2], 1, 1);
+  assert(sb_pinned_defs(pin, 4) == 0);
+  sb_home_hide(&hr[2], 1, 0);
+  sb_home_addon_set("b");
+  home_is("b1");
+  assert(sb_pinned_defs(pin, 4) == 0 && !strcmp(sb_home_addon(), "b"));
+  /* ordered while some are left out: those keep their places */
+  static HomeRow ho[8];
+  sb_home_addon_set("");
+  assert(sb_home_order(ho, 8) == 3);
+  HomeRow t = ho[0];
+  ho[0] = ho[2];
+  ho[2] = t;
+  sb_home_order_set(ho, 3);
+  home_is("b1 a2 a1");
+  sb_home_addon_set("a");
+  assert(sb_home_order(ho, 8) == 2);
+  t = ho[0];
+  ho[0] = ho[1];
+  ho[1] = t;
+  sb_home_order_set(ho, 2);
+  home_is("a1 a2");
+  sb_home_addon_set("");
+  home_is("b1 a1 a2");
+  sb_home_order_set(NULL, 0);
+  sb_home_addon_set("gone"); /* an addon that is not there: every one's, never an empty Home */
+  home_is("a1 a2 b1");
+  assert(!*sb_home_addon() && sb_pinned_defs(pin, 4) == 1);
+  sb_home_addon_set("");
+  home_reset();
+  nuvio = 1;
+  nvHome = cJSON_Parse(
+      "[{\"addon_id\":\"b\",\"type\":\"movie\",\"catalog_id\":\"b1\",\"order\":0,\"custom_title\":\"Mine\"},"
+      "{\"addon_id\":\"a\",\"type\":\"movie\",\"catalog_id\":\"a2\",\"order\":1},"
+      "{\"addon_id\":\"a\",\"type\":\"movie\",\"catalog_id\":\"a1\",\"order\":2,\"enabled\":false}]");
+  home_is("b1 a2");
+  assert(sb_home_from() == HOME_FROM_ACCOUNT && sb_home_rows(hr, 8) == 0);
+  sb_home_from_set(HOME_FROM_HERE); /* starts as the account's, its titles kept */
+  home_is("b1 a2");
+  assert(sb_home_from() == HOME_FROM_HERE && sb_home_rows(hr, 8) == 4 && hr[0].hidden && !strcmp(hr[3].title, "Mine"));
+  sb_home_hide(&hr[0], 1, 0);
+  home_is("b1 a2 a1");
+  sb_home_from_set(HOME_FROM_ACCOUNT);
+  home_is("b1 a2");
+  sb_home_from_set(HOME_FROM_HERE); /* (this device's choices were kept) */
+  home_is("b1 a2 a1");
+  nuvio = 0;
+  cJSON_Delete(nvHome);
+  nvHome = NULL;
+  home_reset();
+  cJSON_Delete(addons);
+  addons = was;
 }
 
 /* Settings > Autoplay > Addon priority: A is installed twice (a1, a2), B names its streams in the object form, one addon
@@ -164,6 +289,7 @@ int main(void) {
     cJSON_AddItemToArray(options, cJSON_CreateString(name));
   }
   home_rows();
+  home_addons();
   assert(sb_live_defs(NULL, 0) == 1);
   assert(sb_live_defs(rows, 0) == 0);
   assert(sb_live_defs(rows, 3) == 3);

@@ -29,6 +29,7 @@ int nzb_parse(const char *xml, size_t n, Nzb *out);
 void nzb_free(Nzb *z);
 int nzb_kind(const char *name); /* NZB_* by the name's extension */
 int nzb_rar_vol(const char *name); /* see NzbFile.vol */
+size_t nzb_rar_set(const char *name); /* how much of a volume's name is its archive's ("a.part01.rar", "a.r00": "a") */
 /* a name's extension is a video container a player opens (mkv, mp4, avi, m4v, mov, ts, m2ts, webm, wmv, mpg) */
 int nzb_is_media_name(const char *name);
 #endif
