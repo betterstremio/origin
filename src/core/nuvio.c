@@ -345,9 +345,9 @@ const char *nv_email(void) {
 }
 static int syncGen = 1; /* moves with the profile: anything still out for the old one is dropped */
 static const char *const SCOPED[] = {
-  "addons",    "lib",        "streams",   "recsDismissed",     "recsDismissedTT", "cwDismissed", "nvLastSync",
-  "recsLang1", "recsLang2",  "recsLang3", "recsLang4",         "recsLang5",       "recsLang6",   "recsLang7",
-  "recsLang8", "nvHomeCats", "trackMem",  "watchHistoryGrant", "homeRows"
+  "addons",    "lib",        "streams",   "recsDismissed",     "recsDismissedTT", "cwDismissed",  "nvLastSync",
+  "recsLang1", "recsLang2",  "recsLang3", "recsLang4",         "recsLang5",       "recsLang6",    "recsLang7",
+  "recsLang8", "nvHomeCats", "trackMem",  "watchHistoryGrant", "homeRows",        "catalogueRows"
 };
 /* (The audio and subtitles remembered for a series are each profile's own too: two viewers of one show on one device
    keep their own choices) */
@@ -389,8 +389,9 @@ int nv_logout(void) {
    its usual one. Nuvio's session keys have names of their own and simply stay. A Stremio user who never adds Nuvio
    never comes here */
 static const char *const ACCT_KEYS[] = {
-  "authKey",     "user",       "addons",     "lib",       "streams",  "recsDismissed",     "recsDismissedTT",
-  "cwDismissed", "nvLastSync", "spProfiles", "spProfile", "trackMem", "watchHistoryGrant", "homeRows"
+  "authKey",           "user",        "addons",       "lib",        "streams",   "recsDismissed",
+  "recsDismissedTT",   "cwDismissed", "nvLastSync",   "spProfiles", "spProfile", "trackMem",
+  "watchHistoryGrant", "homeRows",    "catalogueRows"
 }; /* (a Stremio account's profiles go with it) */
 #define NACCT ((int)(sizeof ACCT_KEYS / sizeof *ACCT_KEYS))
 static int stremio_file(void) {

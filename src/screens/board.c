@@ -1336,6 +1336,10 @@ static void ani_rows(Board *b) {
   }
 }
 static double catAt; /* when the Catalogue last built: an empty page says so a moment after */
+static int catHid; /* (and that there are catalogues, every one of them hidden in Settings > Catalogue rows) */
+const char *board_catalogue_hidden(void) {
+  return catHid ? T("Every catalogue is hidden. Choose the ones to show in Settings, under Catalogue rows.") : NULL;
+}
 static double liveAt; /* the same for Live TV */
 #define CATDEFS 60 /* the Catalogue: every installed catalogue of every addon, as many as fit the board's rows */
 #define HOME_CATS CATDEFS /* Home: every installed catalogue, as many as the board's rows hold */
@@ -1473,9 +1477,11 @@ static void build_catalog_rows(Board *b, int disc, int keep) {
   if (an)
     fprintf(stderr, "[anime] page: %d rows (%s) in %.0f ms\n", b->n, ANI_MODE[aniMode], (app_now() - t0) * 1000);
   if (disc && b->dtype && !an) {
-    if (b->dtype == 3)
+    if (b->dtype == 3) {
+      static HomeRow one;
       catAt = app_now();
-    else if (b->dtype == 5)
+      catHid = !nd && sb_home_rows(ROWS_CATALOGUE, &one, 1) > 0;
+    } else if (b->dtype == 5)
       liveAt = app_now();
     fprintf(stderr, "[tabs] %s: %d rows (%s) in %.0f ms\n",
             b->dtype == 1   ? "Shows"
@@ -4709,9 +4715,11 @@ static void board_draw(void) {
       any = !b->rows[i].hidden;
     if (!any && (!b->n || app_now() - catAt > 6)) {
       text_draw(T("No catalogues yet"), SB_W / 2, SB_H / 2 - 40, 44, 700, WHITE_A(230), 0, SB_W - 96, ALIGN_CENTER);
+      const char *hid = board_catalogue_hidden();
       text_draw_wrapped(
-          T("Addons you install in Stremio or Nuvio show their catalogues here. Collections imported from "
-            "your phone show here too."),
+          hid ? hid
+              : T("Addons you install in Stremio or Nuvio show their catalogues here. Collections imported from "
+                  "your phone show here too."),
           SB_W / 2, SB_H / 2 + 24, 960, 3, 28, 400, WHITE_A(150), 0, ALIGN_CENTER, 40);
     }
   }
@@ -4949,6 +4957,9 @@ void board_invalidate_all(void) {
   board_hero_changed(); /* (the catalogue Home's hero comes from: the new one's choice) */
   search_forget(); /* what the last one's addons found, too */
   streams_invalidate_cache();
+}
+void board_catalogue_stale(void) {
+  boards[B_CATALOGUE].built = 0;
 }
 /* the addons came or went, or one was switched on or off: every page made of their catalogues */
 void board_addons_changed(void) {
