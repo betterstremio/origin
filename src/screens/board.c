@@ -6,6 +6,8 @@
 #include "screens/board.h"
 #include "screens/btrailer.h"
 #include "screens/livelist.h"
+#include "screens/search.h"
+#include "screens/streams.h"
 #include "core/keys.h"
 #include "core/i18n.h"
 #include "core/tmdb.h"
@@ -128,6 +130,7 @@ typedef struct {
 } HeroLay;
 typedef struct {
   int kind; /* 0 home, 1 disc */
+  int other; /* its rows are another account's or profile's: none of them is kept when it is built again */
   int dtype; /* what a Discover-kind board holds: 0 everything (phones), 1 Shows, 2 Movies, 3 Catalogue, 4 Anime */
   Row rows[MAXROWS];
   int n, rowIdx, built, winRow;
@@ -1473,9 +1476,31 @@ static void build_catalog_rows(Board *b, int disc, int keep) {
         fprintf(stderr, "[tabs]   %2d %s\n", i + 1, b->rows[i].title);
   }
 }
+/* another account or profile: nothing of what the board held is carried over (its rows, billboard, focus, hero) */
+static void board_empty(Board *b) {
+  b->other = 0;
+  for (int i = 0; i < b->n; i++)
+    row_clear(&b->rows[i]);
+  b->n = b->rowIdx = 0;
+  b->gen++;
+  b->nfeat = b->featIdx = b->featLoad = b->featOn = b->bill = b->recsFeat = 0;
+  b->featGen++;
+  b->billBtn = 0;
+  if (b->kind == 1 && b->dtype != 3)
+    b->featOn = 1; /* (as it starts: the tab opens on its spotlight) */
+  b->remAt = 0;
+  tween_set(&b->heroA, 0);
+  b->heroSet = b->heroShown = 0;
+  b->heroPhase = HP_IDLE;
+  b->fadeHold = 0;
+}
 /* Restore by row title because adding or removing Continue Watching shifts all later rows. */
 static void load_catalog_rows(Board *b, int disc, int keep) {
   static char titles[MAXROWS][96];
+  if (b->other) {
+    board_empty(b);
+    keep = 0;
+  }
   int cols[MAXROWS], wasCw[MAXROWS], n = b->n, focused = b->rowIdx, hadRecs = 0, wheel = -1;
   char first[64] = "";
   float above = 0;
@@ -4875,8 +4900,25 @@ void board_invalidate_all(void) {
 #if SB_PRECISE_POINTER_NAV
   boards[0].pointerBrowse = 0;
 #endif
-  for (int i = 0; i < NBOARDS; i++)
+  for (int i = 0; i < NBOARDS; i++) {
     boards[i].built = 0;
+    boards[i].other = 1;
+  }
+  /* the tabs it has: the bar's words, and what the Anime tab brings with it */
+  int anime = app_anime_on();
+  topnav_relayout();
+  anime_addon_set(anime);
+  recs_set_no_anime(anime);
+  board_anime_changed();
+  board_anime_off(); /* (its page is made of what the last one watched) */
+  board_hero_changed(); /* (the catalogue Home's hero comes from: the new one's choice) */
+  search_forget(); /* what the last one's addons found, too */
+  streams_invalidate_cache();
+}
+/* the addons came or went, or one was switched on or off: every page made of their catalogues */
+void board_addons_changed(void) {
+  boards[0].built = boards[B_CATALOGUE].built = boards[B_LIVE].built = 0;
+  board_kinds_stale();
 }
 /* the bar hands the focus down: the first row (Discover: its spotlight) */
 void board_from_bar(void) {

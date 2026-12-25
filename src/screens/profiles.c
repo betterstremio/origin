@@ -81,17 +81,18 @@ static void leave_for(int index) {
   if (!prof_kept(index)) {
     static char arg[32];
     snprintf(arg, sizeof arg, "load:%d", index);
-    board_invalidate();
+    board_invalidate_all();
     app_go(SCR_LOGIN, arg, 1);
     return;
   } /* first time on this device: the loading screen while it comes down */
   prof_select(index);
-  board_invalidate();
+  board_invalidate_all();
   topNav.idx = NAV_HOME;
-  if (SCR == SCR_HOME)
+  extern void app_go_tab(Scr s);
+  int home = SCR == SCR_HOME;
+  app_go_tab(SCR_HOME); /* (Back does not go to the pages the last profile had open) */
+  if (home)
     board_rebuild();
-  else
-    app_go(SCR_HOME, NULL, 1);
   sync_after_switch();
 }
 static void on_pin(int ok, const char *err, void *ud) {

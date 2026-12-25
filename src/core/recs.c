@@ -605,7 +605,9 @@ enum { CF_LOVE = 1, CF_HIDE = 2, CF_NOID = 4 };
 static Page *pgs[NPG];
 static int shown = 1;
 static unsigned ver;
-static long pgAt[NPG]; /* pgs, shown, pgAt: under mu */
+/* pgs are still those of the profile used before (W lets them go at MG_DROP): not read, not saved */
+static int pgOther;
+static long pgAt[NPG]; /* pgs, shown, pgAt, pgOther: under mu */
 static const char PG_KIND[NPG] = { 0, 't', 'm', 'a' };
 static Page *page_alloc(int R, int N, unsigned blob) {
   unsigned ixn = 64;
@@ -656,7 +658,7 @@ static size_t page_bytes(const Page *p) {
 /* a copy of the live page's file image, taken under the mutex (a memcpy), written outside it */
 static void page_save_pg(int pg) {
   pthread_mutex_lock(&mu);
-  Page *p = pgs[pg];
+  Page *p = pgOther ? NULL : pgs[pg]; /* (their file's name is the new profile's already) */
   size_t n = p ? page_bytes(p) : 0;
   unsigned char *b = n ? malloc(n) : NULL;
   if (b) {
@@ -1055,7 +1057,7 @@ static void inflate(Item *it, const Page *p, const PCard *c) {
 }
 static Page *pg_lock(int pg) {
   pthread_mutex_lock(&mu);
-  if (pg < 0 || pg >= NPG || !pgs[pg] || !shown) {
+  if (pg < 0 || pg >= NPG || !pgs[pg] || !shown || pgOther) {
     pthread_mutex_unlock(&mu);
     return NULL;
   }
@@ -1359,6 +1361,10 @@ static int fetch(unsigned G, const Req *rq, int n, Got got, void *ud, int low) {
     wait++;
   }
   while (wait > 0 && ok) {
+    if (gen_now() != G) { /* (a run already void takes no message: the next one may be another profile's MG_DROP) */
+      ok = 0;
+      break;
+    }
     Msg *m = msg_take();
     if (gen_now() != G) {
       msg_free(m);
@@ -2340,6 +2346,7 @@ static void *worker_main(void *a) {
         pgs[i] = NULL;
         pgAt[i] = 0;
       }
+      pgOther = 0;
       pthread_mutex_unlock(&mu);
       for (int i = 0; i < NPG; i++)
         free(old[i]);
@@ -2702,8 +2709,12 @@ void recs_account_changed(void) {
   __atomic_store_n(&loadWant, curSig, __ATOMIC_RELEASE);
   page_file_set(); /* the new profile's own page is read in the next tick: not a change of settings */
   seen_reset();
-  if (workerOn)
+  if (workerOn) {
+    pthread_mutex_lock(&mu);
+    pgOther = 1;
+    pthread_mutex_unlock(&mu);
     msg_post_type(MG_DROP, NULL);
+  }
 }
 void recs_tick(void) {
   {

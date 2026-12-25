@@ -1550,6 +1550,18 @@ void search_set_live_only(int on) {
 const char *search_query(void) {
   return S.q;
 }
+void search_forget(void) {
+  for (int i = 0; i < 12; i++) {
+    free(smem[i].items);
+    memset(&smem[i], 0, sizeof smem[i]);
+  }
+  drop_asked();
+  itemlist_clear(&S.items);
+  S.askedQ[0] = 0;
+  S.zone = S.ri = S.si = S.nsug = 0;
+  if (S.q[0])
+    set_q("");
+}
 void search_set_query(const char *q) {
   set_q(q ? q : "");
 }

@@ -469,6 +469,61 @@ static void replaced_later(const char *base) {
   cJSON_Delete(fresh);
   cJSON_Delete(other);
 }
+/* what a profile sees (the addons switched off, Home's rows): each profile's own, and one that never chose keeps the
+   ones in use */
+static void seen_per_profile(const char *base) {
+  char d[1200];
+  fresh_dir(base, "s-seen", d, sizeof d);
+  store_init(d);
+  store_set("uiLang", "fr");
+  store_set("adOn_sports", "off");
+  store_set("hrow_1", "off");
+  store_set("heroSource", "films");
+  store_set("showsTab", "false");
+  store_set("liveTab", "true");
+  store_scope_swap("nv-x-p1", "nv-x-p2", KG, 2);
+  CHECK(!strcmp(store_get("adOn_sports", ""), "off") && !strcmp(store_get("heroSource", ""), "films"),
+        "a profile new here starts with the choices in use");
+  CHECK(!strcmp(store_get("showsTab", ""), "false") && !strcmp(store_get("liveTab", ""), "true"),
+        "and the tabs in use");
+  store_set("showsTab", "true");
+  store_set("liveTab", "false");
+  store_set("animeTab", "true");
+  store_remove("adOn_sports");
+  store_remove("hrow_1");
+  store_set("adOn_films", "off");
+  store_set("adOnly", "x"); /* (not one of them: only the start of the name is alike) */
+  store_set("uiLang", "de");
+  for (int i = 0; i < 3; i++) {
+    store_scope_swap("nv-x-p2", "nv-x-p1", KG, 2);
+    CHECK(!strcmp(store_get("adOn_sports", ""), "off") && !strcmp(store_get("hrow_1", ""), "off"),
+          "the first profile's choices are back");
+    CHECK(!store_get("adOn_films", NULL), "and the second's did not follow");
+    CHECK(!strcmp(store_get("showsTab", ""), "false") && !strcmp(store_get("liveTab", ""), "true") &&
+              !store_get("animeTab", NULL),
+          "the first profile's tabs are back");
+    CHECK(!strcmp(store_get("uiLang", ""), "de") && !strcmp(store_get("adOnly", ""), "x"), "the device's own stay");
+    CHECK(!store_node("seen"), "their place in the file is no key of the state");
+    store_scope_swap("nv-x-p1", "nv-x-p2", KG, 2);
+    CHECK(!strcmp(store_get("adOn_films", ""), "off") && !store_get("adOn_sports", NULL) && !store_get("hrow_1", NULL),
+          "the second profile's choices are back");
+    CHECK(!strcmp(store_get("showsTab", ""), "true") && !strcmp(store_get("liveTab", ""), "false") &&
+              !strcmp(store_get("animeTab", ""), "true"),
+          "and its tabs");
+  }
+  /* a profile set aside before the choices were each profile's own */
+  put(d, "acct/nv-x-p3.json", "{\"lib\":{\"tt3\":{\"_id\":\"tt3\"}}}");
+  store_scope_swap("nv-x-p2", "nv-x-p3", KG, 2);
+  CHECK(cJSON_GetObjectItem(store_node("lib"), "tt3") && !strcmp(store_get("adOn_films", ""), "off"),
+        "an older file: the ones in use stay");
+  /* with everything on: that is a choice too */
+  store_remove("adOn_films");
+  store_remove("heroSource");
+  store_scope_swap("nv-x-p3", "nv-x-p1", KG, 2);
+  store_scope_swap("nv-x-p1", "nv-x-p3", KG, 2);
+  CHECK(!store_get("adOn_films", NULL) && !store_get("adOn_sports", NULL) && !store_get("heroSource", NULL),
+        "a profile with every addon on stays so");
+}
 static const char *const K[] = { "lib", "addons", "nvLastSync" };
 int main(int argc, char **argv) {
   if (argc < 2)
@@ -521,6 +576,7 @@ int main(int argc, char **argv) {
   failed_scope_write(argv[1]);
   disconnected_everywhere(argv[1]);
   replaced_later(argv[1]);
+  seen_per_profile(argv[1]);
   printf("%d checks, %d failed\n", checks, fails);
   return fails != 0;
 }
