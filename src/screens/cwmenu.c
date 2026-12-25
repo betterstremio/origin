@@ -13,6 +13,7 @@
 #include "screens/detail.h"
 #include "screens/revpanel.h"
 #include "screens/sheet.h"
+#include "screens/streams.h"
 #include "core/app.h"
 #include "core/keys.h"
 #include "core/i18n.h"
@@ -33,11 +34,25 @@
 #define CW 640.0f
 #define PX 36.0f
 #define IH 64.0f /* an option, and 4 between them */
-#define MENU_ACTIONS 10
+#define MENU_ACTIONS 11
 #define COLLECTION_PAGE 6
 enum {
-  A_STREAMS, A_PLAY, A_RESTART, A_DETAILS, A_WATCHED, A_TRAILER, A_SIMILAR, A_REVIEWS, A_LIB, A_REMOVE_CW,
-  A_COLLECTIONS, A_COLLECTION_NEW, A_COLLECTION_PREV, A_COLLECTION_NEXT, A_COLLECTION_ENTRY
+  A_STREAMS,
+  A_PLAY,
+  A_RESTART,
+  A_DETAILS,
+  A_WATCHED,
+  A_TRAILER,
+  A_SIMILAR,
+  A_REVIEWS,
+  A_LIB,
+  A_REMOVE_CW,
+  A_REFRESH,
+  A_COLLECTIONS,
+  A_COLLECTION_NEW,
+  A_COLLECTION_PREV,
+  A_COLLECTION_NEXT,
+  A_COLLECTION_ENTRY
 };
 static Screen menu;
 static struct {
@@ -82,6 +97,18 @@ static void add(int a, const char *icon, const char *label) {
   M.icons[M.n] = icon;
   snprintf(M.labels[M.n], sizeof M.labels[M.n], "%s", label);
   M.n++;
+}
+static void drop(int a) {
+  for (int i = 0; i < M.n; i++)
+    if (M.acts[i] == a) {
+      M.n--;
+      for (; i < M.n; i++) {
+        M.acts[i] = M.acts[i + 1];
+        M.icons[i] = M.icons[i + 1];
+        memcpy(M.labels[i], M.labels[i + 1], sizeof M.labels[i]);
+      }
+      return;
+    }
 }
 static void toggle_watched(const Item *held, const cJSON *m) {
   Item it = *held;
@@ -464,6 +491,16 @@ static void act(int a) {
     app_go(SCR_DETAIL, &p, 0);
     break;
   }
+  case A_REFRESH: { /* its page, with the list of its streams (a series: the episode it goes on with) asked for again */
+    menu_close();
+    streams_invalidate_cache();
+    DetailParams p;
+    memset(&p, 0, sizeof p);
+    p.it = it;
+    p.openStreams = p.reopenStreams = 1;
+    app_go(SCR_DETAIL, &p, 0);
+    break;
+  }
   case A_WATCHED: {
     int series = !strcmp(it.type, "series");
     cJSON *m = series ? sb_meta_cached(it.type, it.id) : NULL;
@@ -751,6 +788,8 @@ void cwmenu_show(const Item *it) {
     add(A_REMOVE_CW, "minus", T("Remove from Continue Watching"));
   if (!it->ep)
     add(A_DETAILS, "info", T("Details"));
+  if (!it->ep && (!strcmp(it->type, "movie") || !strcmp(it->type, "series")))
+    add(A_REFRESH, "refresh", T("Refresh sources"));
   int canMark = strcmp(it->type, "series") || strchr(it->videoId, ':');
   if (canMark) {
     int w = lib_is_marked_watched(it);
@@ -771,6 +810,8 @@ void cwmenu_show(const Item *it) {
   M.titleLines = (float)text_wrap_count(it->name, CW - 2 * PX, 2, 38, 700, -0.5f);
   if (M.titleLines < 1)
     M.titleLines = 1;
+  if (items_y() + M.n * (IH + 4) + 30 > SB_H - 32)
+    drop(A_REFRESH); /* (every option and a zoomed interface: it is in the list of streams too) */
   M.h = items_y() + M.n * (IH + 4) + 30; /* as tall as its options */
   /* from closed: it slides in once with its glass baked (the card's own part of the page); reopened mid-close: it turns
    * back */
