@@ -1,0 +1,74 @@
+/* The SRT and WebVTT reader (subs_parse_body) with files as people make them. Each cue is written as
+   "start-end text", line breaks as "/", the cues joined by " | ". */
+#include "core/subs.h"
+#include <stdio.h>
+#include <string.h>
+
+static int failed;
+static void check(const char *name, const char *file, const char *want) {
+  Cue *c = NULL;
+  int n = subs_parse_body((const unsigned char *)file, strlen(file), &c);
+  char got[1000] = "";
+  size_t o = 0;
+  for (int i = 0; i < n && o + 200 < sizeof got; i++) {
+    o += (size_t)snprintf(got + o, sizeof got - o, "%s%g-%g ", i ? " | " : "", c[i].s, c[i].e);
+    for (const char *t = c[i].t; *t && o + 1 < sizeof got; t++)
+      got[o++] = *t == '\n' ? '/' : *t;
+    got[o] = 0;
+  }
+  subs_free(c, n);
+  int ok = !strcmp(got, want);
+  printf("%s %s\n", ok ? "ok  " : "FAIL", name);
+  if (!ok)
+    printf("     got  %s\n     want %s\n", got, want);
+  failed += !ok;
+}
+#define A "00:00:01,000 --> 00:00:02,000\n"
+#define B "00:00:03,000 --> 00:00:04,000\n"
+
+int main(void) {
+  check("SRT", "1\n" A "Hello\nthere\n\n2\n" B "Bye\n", "1-2 Hello/there | 3-4 Bye");
+  check("SRT, Windows line ends",
+        "1\r\n00:00:01,000 --> 00:00:02,000\r\nHello\r\n\r\n2\r\n00:00:03,000 --> "
+        "00:00:04,000\r\nBye\r\n",
+        "1-2 Hello | 3-4 Bye");
+  check("WebVTT with settings, a name, a note",
+        "WEBVTT\n\nNOTE made by hand\n\nintro\n00:01.000 --> 00:02.000 align:start line:0\n<v Bob>Hi</v>\n\n"
+        "NOTE 2\n\n01:00:00.000 --> 01:00:01.000\n<00:00:01.500><c.y>x</c>\n",
+        "1-2 Hi | 3600-3601 x");
+  check("tags and positions go", "1\n" A "{\\an8}<i>Top</i> <font color=\"#fff\">x</font>\n", "1-2 Top x");
+  /* what authors do */
+  check("cues parted by a line of spaces", "1\n" A "Hello\n \n2\n" B "Bye\n\t\n", "1-2 Hello | 3-4 Bye");
+  check("cues with nothing between them", "1\n" A "Hello\n2\n" B "Bye\n", "1-2 Hello | 3-4 Bye");
+  check("a cue that is a number", "1\n" A "42\n\n2\n" B "Bye\n", "1-2 42 | 3-4 Bye");
+  check("a cue with no text", "1\n" A "\n2\n" B "Bye\n", "3-4 Bye");
+  check("text after an empty line", "1\n" A "\nHello\n\n2\n" B "Bye\n", "1-2 Hello | 3-4 Bye");
+  check("every line end doubled (CR CR LF)",
+        "1\r\r\n00:00:01,000 --> 00:00:02,000\r\r\nHello\r\r\nthere\r\r\n\r\r\n2\r\r\n00:00:03,000 --> "
+        "00:00:04,000\r\r\nBye\r\r\n",
+        "1-2 Hello/there | 3-4 Bye");
+  check("a heart is text", "1\n" A "I <3 you\nso much\n", "1-2 I <3 you/so much");
+  check("a less-than sign is text", "1\n" A "if a < b, c > d\n", "1-2 if a < b, c > d");
+  check("an arrow in the text", "1\n" A "left --> right\n\n2\n" B "Bye\n", "1-2 left --> right | 3-4 Bye");
+  check("entities", "WEBVTT\n\n00:01.000 --> 00:02.000\nTom &amp; Jerry &lt;3&nbsp;x&#39;s &#x41;&lrm;\n",
+        "1-2 Tom & Jerry <3 x's A\xe2\x80\x8e");
+  check("an entity is read once", "1\n" A "&amp;lt; AT&T; R&D &#; &#xZ; &#0;\n", "1-2 &lt; AT&T; R&D &#; &#xZ; &#0;");
+  /* UTF-8 with a broken byte: a Spanish and a Russian line stay what they are */
+  check("one broken byte in a UTF-8 file", "1\n" A "¿Qué estás haciendo, niño? \xe9 ¡Mañana!\n",
+        "1-2 ¿Qué estás haciendo, niño? é ¡Mañana!");
+  check("a UTF-8 file cut in the middle of a letter", "1\n" A "Привет, как дела\xd0", "1-2 Привет, как делаÐ");
+  check("Windows-1252 with a pair that could be UTF-8", "1\n" A "\xc9t\xe9 \xc2\xab \xe0 l'\xe9t\xe9\n",
+        "1-2 Été Â« à l'été");
+  static char big[5000] = "1\n" A;
+  while (strlen(big) < 4000)
+    strcat(big, "é");
+  Cue *c = NULL;
+  int n = subs_parse_body((const unsigned char *)big, strlen(big), &c);
+  size_t l = n ? strlen(c[0].t) : 1;
+  int ok = n == 1 && l > 2000 && l % 2 == 0;
+  printf("%s a very long cue is cut between two letters\n", ok ? "ok  " : "FAIL");
+  failed += !ok;
+  subs_free(c, n);
+  puts(failed ? "parse: FAILED" : "parse: all passed");
+  return failed != 0;
+}

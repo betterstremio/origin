@@ -141,9 +141,16 @@ static char *to_text(const unsigned char *b, size_t n, int legacy) {
         o += put_utf8(out + o, c);
     }
   else if (cs == SUBS_CS_UTF8) {
-    for (size_t i = 0; i < n; i++)
-      if (b[i])
-        out[o++] = (char)b[i];
+    for (size_t i = 0, k; i < n; i += k) {
+      k = subs_utf8_len(b + i, n - i);
+      if (!k) { /* (a stray byte: an older file's letter, most often) */
+        o += put_utf8(out + o, subs_charset_cp(SUBS_CS_1252, b[i]));
+        k = 1;
+      } else if (b[i]) {
+        memcpy(out + o, b + i, k);
+        o += k;
+      }
+    }
   } else
     for (size_t i = 0; i < n; i++)
       if (b[i])
@@ -153,6 +160,8 @@ static char *to_text(const unsigned char *b, size_t n, int legacy) {
   for (size_t i = 0; i < o; i++) {
     if (out[i] == '\r') {
       out[w++] = '\n';
+      if (out[i + 1] == '\r' && out[i + 2] == '\n')
+        i++; /* ("\r\r\n", a file copied as text twice: one line end) */
       if (out[i + 1] == '\n')
         i++;
     } else
@@ -280,7 +289,111 @@ static int parse_ass(const char *txt, Cue **out) {
   return n;
 }
 
-/* blocks separated by blank lines; the line with "-->" times the text under it; tags and {..} are dropped */
+/* an entity at s (WebVTT must write "&" and "<" so, and many SRT files made from one do): what it stands for into out
+   (4 bytes at most), the length of the entity, 0 when there is none */
+static size_t entity(const char *s, const char *end, char *out, size_t *outLen) {
+  static const struct {
+    const char *name;
+    unsigned c;
+  } E[] = { { "&amp;", '&' },   { "&lt;", '<' },   { "&gt;", '>' },     { "&quot;", '"' },
+            { "&apos;", '\'' }, { "&nbsp;", ' ' }, { "&lrm;", 0x200e }, { "&rlm;", 0x200f } };
+  size_t left = (size_t)(end - s);
+  for (size_t i = 0; i < sizeof E / sizeof *E; i++) {
+    size_t l = strlen(E[i].name);
+    if (l <= left && !strncasecmp(s, E[i].name, l)) {
+      *outLen = put_utf8(out, E[i].c);
+      return l;
+    }
+  }
+  if (left < 4 || s[1] != '#')
+    return 0;
+  int hex = s[2] == 'x' || s[2] == 'X';
+  size_t i = hex ? 3 : 2, from = i;
+  unsigned c = 0;
+  for (; i < left && i - from < 7 && (hex ? isxdigit((unsigned char)s[i]) : isdigit((unsigned char)s[i])); i++)
+    c = c * (hex ? 16 : 10) + (unsigned)(isdigit((unsigned char)s[i]) ? s[i] - '0' : (s[i] | 32) - 'a' + 10);
+  if (i == from || i >= left || s[i] != ';' || c < 32 || c > 0x10ffff || (c >= 0xd800 && c < 0xe000))
+    return 0;
+  *outLen = put_utf8(out, c == 0xa0 ? ' ' : c);
+  return i + 1;
+}
+/* a cue's text as it shows: tags and {..} dropped, entities read; a "<" or "{" that opens none ("I <3 you") is text */
+static void cue_text(const char *p, const char *end, char *out, size_t cap) {
+  size_t o = 0;
+  while (p < end && o + 5 < cap) {
+    if (*p == '<' && end - p > 2 &&
+        (isalpha((unsigned char)p[1]) || p[1] == '/' ||
+         (isdigit((unsigned char)p[1]) && isdigit((unsigned char)p[2])))) { /* (<00:00:01.000>: karaoke times) */
+      const char *z = memchr(p, '>', (size_t)(end - p));
+      if (z) {
+        p = z + 1;
+        continue;
+      }
+    } else if (*p == '{') {
+      const char *z = memchr(p, '}', (size_t)(end - p));
+      if (z) {
+        p = z + 1;
+        continue;
+      }
+    } else if (*p == '&') {
+      size_t k = 0, l = entity(p, end, out + o, &k);
+      if (l) {
+        p += l;
+        o += k;
+        continue;
+      }
+    }
+    out[o++] = *p++;
+  }
+  if (p < end) /* (cut at the cap: not in the middle of a character) */
+    while (o && ((unsigned char)*p & 0xc0) == 0x80) {
+      p--;
+      o--;
+    }
+  out[o] = 0;
+}
+static const char *line_end(const char *p, const char *end) {
+  const char *z = memchr(p, '\n', (size_t)(end - p));
+  return z ? z : end;
+}
+static int blank(const char *p, const char *z) {
+  while (p < z && (*p == ' ' || *p == '\t'))
+    p++;
+  return p == z;
+}
+/* The text under a timing line: up to a blank line (one of spaces counts), or up to the next timing line (next) when
+   its author left none; then the last line is that cue's number */
+static void cue_block(Cue **cues, int *n, int *cap, double s, double e, const char *p, const char *end, int next) {
+  int late = 0; /* the text begins after a blank line */
+  const char *z = end;
+  for (; p < end && blank(p, z = line_end(p, end)); late = 1)
+    p = z < end ? z + 1 : end;
+  if (p >= end || (late && !strncmp(p, "NOTE", 4)))
+    return;
+  const char *last = p, *q = p;
+  while (q < end && !blank(q, z = line_end(q, end))) {
+    last = q;
+    q = z < end ? z + 1 : end;
+  }
+  if (q >= end && next) {
+    const char *d = last;
+    while (d < end && isdigit((unsigned char)*d))
+      d++;
+    if (late || (d > last && blank(d, line_end(last, end))))
+      q = last;
+  }
+  char text[2048];
+  cue_text(p, q, text, sizeof text);
+  char *t0 = text;
+  while (*t0 == ' ' || *t0 == '\n')
+    t0++;
+  char *t1 = t0 + strlen(t0);
+  while (t1 > t0 && (t1[-1] == ' ' || t1[-1] == '\n'))
+    *--t1 = 0;
+  if (*t0 && e > s)
+    cue_add(cues, n, cap, s, e, t0);
+}
+/* SRT and WebVTT: each line with "-->" and its two times, and the text under it */
 int subs_parse(const char *txt, Cue **out) {
   *out = NULL;
   if (!txt)
@@ -295,71 +408,30 @@ int subs_parse(const char *txt, Cue **out) {
   }
   Cue *cues = NULL;
   int n = 0, cap = 0;
-  char *blk = buf;
-  while (blk && *blk) {
-    char *next = strstr(blk, "\n\n");
-    if (next) {
-      *next = 0;
-      next += 2;
-      while (*next == '\n')
-        next++;
-    }
-    char *arrow = strstr(blk, "-->");
-    if (arrow) {
-      char *ls = arrow;
-      while (ls > blk && ls[-1] != '\n')
-        ls--;
-      double s, e;
-      const char *p1, *p2;
-      const char *a = ls;
-      while (*a == ' ')
-        a++;
-      if (tc(a, &s, &p1)) {
-        const char *b = arrow + 3;
-        while (*b == ' ')
-          b++;
-        if (tc(b, &e, &p2)) {
-          char *tl = strchr(arrow, '\n');
-          char text[2048] = "";
-          size_t o = 0;
-          if (tl) {
-            tl++;
-            int tag = 0, brace = 0;
-            for (const char *c = tl; *c && o < sizeof text - 1; c++) {
-              if (*c == '<') {
-                tag = 1;
-                continue;
-              }
-              if (*c == '>') {
-                tag = 0;
-                continue;
-              }
-              if (*c == '{') {
-                brace = 1;
-                continue;
-              }
-              if (*c == '}') {
-                brace = 0;
-                continue;
-              }
-              if (!tag && !brace)
-                text[o++] = *c;
-            }
-            text[o] = 0;
-          }
-          char *t0 = text;
-          while (*t0 == ' ' || *t0 == '\n')
-            t0++;
-          char *t1 = t0 + strlen(t0);
-          while (t1 > t0 && (t1[-1] == ' ' || t1[-1] == '\n'))
-            *--t1 = 0;
-          if (*t0 && e > s)
-            cue_add(&cues, &n, &cap, s, e, t0);
-        }
-      }
-    }
-    blk = next;
+  const char *end = buf + strlen(buf), *body = NULL; /* body: the text under the timing line before (s, e) */
+  double s = 0, e = 0;
+  for (const char *arrow = strstr(buf, "-->"); arrow; arrow = strstr(arrow, "-->")) {
+    const char *ls = arrow, *b = arrow + 3, *x;
+    while (ls > buf && ls[-1] != '\n')
+      ls--;
+    const char *a = ls;
+    arrow = b;
+    while (*a == ' ' || *a == '\t')
+      a++;
+    while (*b == ' ' || *b == '\t')
+      b++;
+    double s2, e2;
+    if ((body && ls < body) || !tc(a, &s2, &x) || !tc(b, &e2, &x))
+      continue; /* (an arrow in the text) */
+    if (body)
+      cue_block(&cues, &n, &cap, s, e, body, ls, 1);
+    const char *z = line_end(b, end);
+    s = s2;
+    e = e2;
+    body = arrow = z < end ? z + 1 : end;
   }
+  if (body)
+    cue_block(&cues, &n, &cap, s, e, body, end, 0);
   free(buf);
   if (n)
     qsort(cues, n, sizeof *cues, cmp_cue);
