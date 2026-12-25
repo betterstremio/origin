@@ -7285,7 +7285,19 @@ static void hand_draw(void) {
   if (handSnap.fbo && handA.v > 0.001f)
     gfx_image(handSnap.tex, 0, 0, SB_W, SB_H, 0, WHITE_A((int)(255 * handA.v + .5f)), 0, 1, 1, 0);
 }
+static unsigned bestTok, bestSess, nsrcSess;
+/* the choice of a stream that is out ends without an answer: something else was picked, or the player closes. "Finding
+   the next source" goes with it */
+static void best_drop(void) {
+  if (!bestTok)
+    return;
+  best_choose_cancel(bestTok);
+  bestTok = 0;
+  if (nsrcSess == bestSess)
+    toast_drop(T("Finding the next source\xe2\x80\xa6"));
+}
 static void prepare(const char *vid, double startAt, int keepSubs) {
+  best_drop(); /* (its answer would replace what is loaded now, even with another episode's stream) */
   resumeMsg[0] = 0;
   loadGen++;
   int again = P.open;
@@ -7525,7 +7537,6 @@ static void play_stream(const Stream *s, const char *vid, double startAt) {
 }
 /* "Play the best stream automatically": the title art comes up at once with one quiet line about the wait, Back
    cancels, and the pick plays through the normal path */
-static unsigned bestTok, bestSess;
 static void on_best_status(const char *t, void *ud) {
   /* (Kids mode keeps the plain wait line: the choice's line can be the chosen addon's name) */
   if (P.open && !P.closing && !P.started && bestTok && (unsigned)(uintptr_t)ud == bestSess && !kids_restricted())
@@ -7613,10 +7624,7 @@ static void open_title(const char *type, const char *id) {
     P.rateI = 0;
     video_set_rate(1);
   } /* another title plays at normal speed (the same one, a source change or a retry, keeps it: prepare() decides) */
-  if (bestTok) {
-    best_choose_cancel(bestTok);
-    bestTok = 0;
-  }
+  best_drop();
   if (!P.open) {
     memset(&P, 0, sizeof P);
     best_pass_clear(); /* (Next source's passes are this opening's alone) */
@@ -7730,7 +7738,6 @@ static void try_next(void) {
 }
 /* Next source: the film plays on while the next one is found, then that one plays from the same place (a debrid
    notice clip from the library's place); one that fails before its picture runs leads on to the next by itself */
-static unsigned nsrcSess;
 static void on_next_source(const Stream *s, const BestRate *r, void *ud) {
   if (!P.open || P.closing || (unsigned)(uintptr_t)ud != bestSess || nsrcSess != bestSess)
     return;
@@ -8225,10 +8232,7 @@ static double closeAt,
 static void close_player(int goNext, int goSim) {
   if (!P.open || P.closing)
     return;
-  if (bestTok) {
-    best_choose_cancel(bestTok);
-    bestTok = 0;
-  }
+  best_drop();
   partyapp_stop();
   P.closing = 1;
   seek_preview_clear();
