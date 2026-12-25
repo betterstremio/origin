@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """A small stand-in for Nuvio's server, for tests/nuvio/app_test.sh. Everything sent to it goes to LOG, one JSON line each.
 Control: GET /ctl?dead=1 (the third addon's manifest dies), ?dead=0, ?fail=N (the next N calls answer 500),
-?expire=1 (the next user call answers 401), ?refuse=1 (refreshing the session is refused).
+?expire=1 (the next user call answers 401), ?refuse=1 (refreshing the session is refused), ?primary=1
+(Kids uses Sam's addons, as switched on in Nuvio's app).
 Avatars: Sam's avatar_id "av1" is in get_avatar_catalog, its picture at /storage/v1/object/public/avatars/animals/av1.png
 (an orange disc with a yellow band, on white)."""
 import json, sys, time, threading, struct, zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 PORT, LOG = int(sys.argv[1]), sys.argv[2]
-S = {"dead": 0, "fail": 0, "expire": 0, "refuse": 0, "polls": 0}
+S = {"dead": 0, "fail": 0, "expire": 0, "refuse": 0, "polls": 0, "primary": 0}
 LK = threading.Lock()
 BASE = [
  {"profile_index": 1, "name": "Sam", "avatar_color_hex": "#1E88E5", "uses_primary_addons": False, "is_primary": True, "avatar_id": "av1", "avatar_url": None, "profile_background_id": "bg1", "profile_background_url": "https://example.test/b.png", "uses_primary_plugins": True},
@@ -89,7 +90,7 @@ class H(BaseHTTPRequestHandler):
             with LK: S["polls"] += 1; st = "approved" if S["polls"] >= 2 else "pending"
             return self.out(200, [{"status": st, "poll_interval_seconds": 2}])
         if fn == "get_sync_owner": return self.out(200, "owner-123")
-        if fn == "sync_pull_profiles": return self.out(200, PROFILES)
+        if fn == "sync_pull_profiles": return self.out(200, [dict(x, uses_primary_addons=True) if S["primary"] and x["profile_index"] == 2 else x for x in PROFILES])
         if fn == "get_avatar_catalog": self.note("avatars", 1); return self.out(200, [{"id": "av1", "display_name": "Bao", "storage_path": "animals/av1.png", "category": "animals", "sort_order": 1, "is_active": True, "bg_color": "#FF7900"}])
         if fn == "sync_pull_profile_locks": return self.out(200, [{"profile_index": 3, "pin_enabled": True}])
         if fn == "verify_profile_pin": self.note("pin", b.get("p_pin")); return self.out(200, b.get("p_pin") == "1234")
