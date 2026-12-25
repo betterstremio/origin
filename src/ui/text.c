@@ -1502,6 +1502,9 @@ static struct {
   unsigned hash;
 } pend[TQ];
 static int npend; /* asked of the thread, not back yet (drawing thread only) */
+int text_pending(void) {
+  return npend > 0;
+}
 static int pend_has(const char *k, unsigned h) {
   for (int i = 0; i < npend; i++)
     if (pend[i].hash == h && !strcmp(pend[i].key, k))

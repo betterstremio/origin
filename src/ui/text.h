@@ -67,6 +67,7 @@ int text_draw_wrapped(const char *utf8, float x, float y, float maxW, int maxLin
                       float tracking, int align, float lineHeight);
 /* whether every line of the wrap is rasterised (asks for the missing ones; drawing shows a paragraph only whole) */
 int text_wrapped_ready(const char *utf8, float maxW, int maxLines, int px, int weight, float tracking);
+int text_pending(void); /* lines asked for are still being made: a frame soon shows them */
 /* how many lines the wrap would take (for layout), without drawing */
 int text_wrap_count(const char *utf8, float maxW, int maxLines, int px, int weight, float tracking);
 
