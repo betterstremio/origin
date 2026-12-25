@@ -154,12 +154,12 @@ static void draw_page(void) {
   float y = fy + fh + 12;
   /* the suggested names */
   const char *sg[8];
-  int ns = *q ? search_sug_list(sg, 8) : 0, live = search_live_only();
-  if (ns || live || sb_live_available()) {
+  int ns = *q ? search_sug_list(sg, 8) : 0, live = search_live_only(), chip = live || sb_live_available();
+  if (ns || chip) {
     float cx = PH_M - Q.chips.off, c0 = cx;
     touch_region(0, y - 6, SB_W, PH_TOUCH, &Q.chips, NULL); /* (a 32 chip, a 44 target: the clip trims it) */
     gfx_clip_push(0, y - 6, SB_W, PH_TOUCH);
-    { /* the Live TV scope: only channels, no IMDb */
+    if (chip) { /* the Live TV scope: only channels, no IMDb */
       const char *w = T("Live TV only");
       float cw = text_width(w, PH_TX_SMALL + 1, 600, 0) + 26;
       int pr = touch_pressed(NULL, scope_act, 0, 0);
