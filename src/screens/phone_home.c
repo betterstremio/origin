@@ -360,17 +360,26 @@ static void tick(float dt) {
 static float tablet_hero_h(void) {
   return SB_H * (SB_W >= SB_H ? 0.58f : 0.42f);
 }
+static const char *tablet_hero_url(const Item *it, char *buf, size_t cap) {
+  const char *u = sb_bg_mid(it, buf, cap); /* (1280 wide: a card's 780 is a blur across a tablet) */
+  return u && *u ? u : sb_poster_of(it, buf, cap);
+}
 static void tablet_hero_art(const Item *it, float x, float y, float w, float h, float a) {
   char bb[512];
-  const char *art = sb_bg_card(it, bb, sizeof bb);
-  if (!art || !*art)
-    art = sb_bg_mid(it, bb, sizeof bb);
   gfx_opacity_push(a);
-  phone_art(art, x, y, w, h, 28);
-  gfx_clip_push(x, y, w, 28);
-  phone_art(art, x, y, w, h, 0); /* square top corners, with the same shaped-image cache */
-  gfx_clip_pop();
+  phone_art(tablet_hero_url(it, bb, sizeof bb), x, y, w, h, 0);
   gfx_opacity_pop();
+}
+/* the slide that comes next: its picture is asked for shortly before, else each slide begins as a grey plate */
+static void tablet_hero_ahead(Ph *p, float w, float h) {
+  const Item *f[8];
+  char bb[512];
+  int n = p->heroN > 1 && p->heroNextAt - app_now() < 4 ? board_ph_feat(p->kind, f, 8) : 0;
+  if (n < 2)
+    return;
+  img_prefetch_mode(1);
+  img_get_shaped(tablet_hero_url(f[(p->heroIndex + 1) % n], bb, sizeof bb), (int)(w + 0.5f), (int)(h + 0.5f), 0, 1);
+  img_prefetch_mode(0);
 }
 static void hero_type_line(const Item *it, char *out, size_t cap) {
   const char *kind = !strcmp(it->type, "movie") ? T("Movie") : T("Series");
@@ -392,8 +401,11 @@ static void tablet_hero_text(Ph *p, const Item *it, float x, float y, float w, f
       lh = lw / asp;
     }
     gfx_image(lt, rtl ? tx - lw : tx, metaY - 12 - lh, lw, lh, 0, WHITE_A(255), 0, 0, 1, 1); /* its foot on the line */
-  } else
-    text_draw(it->name, tx, metaY - 12 - text_line_height(44), 44, 800, PH_TXT, -0.5f, w * 0.4f, align);
+  } else {
+    float lh = text_line_height(44);
+    int nl = text_wrap_count(it->name, w * 0.65f, 2, 44, 800, -0.5f);
+    text_draw_wrapped(it->name, tx, metaY - 12 - nl * lh, w * 0.65f, 2, 44, 800, PH_TXT, -0.5f, align, lh);
+  }
   hero_type_line(it, meta, sizeof meta);
   text_draw(meta, tx, metaY, 17, 600, WHITE_A(230), 0, w * 0.65f, align);
   float dx = rtl ? tx : x, dir = rtl ? -1 : 1;
@@ -415,8 +427,9 @@ static float hero_draw_tablet(Ph *p, float y) {
     tablet_hero_art(&p->heroPrev, x, y, w, h, 1 - cross);
   tablet_hero_art(&p->hero, x, y, w, h, cross);
   gfx_rrect_h(x, y, w * 0.45f, h, 0, BLACK_A(178), BLACK_A(0));
-  gfx_rrect_v(x, y + h * 0.45f, w, h * 0.55f + 1, 28, BLACK_A(0), PAGE);
+  gfx_rrect_v(x, y + h * 0.45f, w, h * 0.55f + 1, 0, BLACK_A(0), PAGE);
   tablet_hero_text(p, &p->hero, 56, y, w - 112, h, cross);
+  tablet_hero_ahead(p, w, h);
   hit_add(x, y, w, h, NULL, hero_tap, 0, 0);
   return h + 24;
 }
