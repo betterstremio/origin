@@ -16,3 +16,10 @@ cc -std=c11 -D_GNU_SOURCE -ffunction-sections -fdata-sections -O1 -g ${SB_ASAN:+
   "$ROOT/tests/addons/live_test.c" "$ROOT/src/core/stremio.c" "$ROOT/src/core/addons.c" "$ROOT/src/core/nuvio_home.c" \
   "$ROOT/src/core/homerows.c" "$ROOT/third_party/cjson/cJSON.c" "$dead_strip" -lm -o "$OUT/live_test"
 "$OUT/live_test"
+
+# the Search tab's sources and results: search.c itself, with the parts of the app it does not reach left out
+cc -std=c11 -D_GNU_SOURCE -ffunction-sections -fdata-sections -O1 -g ${SB_ASAN:+-fsanitize=address,undefined} \
+  -I"$ROOT/src" -I"$ROOT/third_party/cjson" $(sdl2-config --cflags) -I"$(sdl2-config --prefix)/include" \
+  "$ROOT/tests/addons/search_test.c" "$ROOT/src/core/stremio.c" "$ROOT/src/core/addons.c" \
+  "$ROOT/third_party/cjson/cJSON.c" "$dead_strip" -lm -o "$OUT/search_test"
+"$OUT/search_test"

@@ -1613,16 +1613,95 @@ void sb_catalog_page(const CatalogDef *d, int skip, void (*cb)(ItemList *, int, 
   r->ud = ud;
   net_get(url, on_page, r);
 }
-/* every catalog that takes a search (and needs nothing else), in addon order; live: only Live TV's (its channels) */
-int sb_search_defs_type(const char *q, CatalogDef *out, int max, int live) {
+static int cat_searches(const cJSON *cat, int live) { /* it takes a search and needs nothing else */
+  static const char *const SN[1] = { "search" };
+  const char *type = js_str(cat, "type", NULL);
+  return type && js_str(cat, "id", NULL) && (!live || sb_type_channel(type)) && addon_cat_accepts(cat, SN, 1);
+}
+/* ---- where Search looks: IMDb and the addons whose catalogues take a search, each switched off by "seOn_<addon>" ----
+ */
+#define SEARCH_IMDB "#imdb"
+static int search_ticked(const char *key) {
+  char k[320];
+  snprintf(k, sizeof k, "seOn_%s", key);
+  return strcmp(store_get(k, "true"), "false") != 0;
+}
+static int search_addon_ticked(const cJSON *ad) {
+  char k[300];
+  sb_addon_key(ad, k, sizeof k);
+  return search_ticked(k);
+}
+static int addon_searches(const cJSON *ad, int live) {
+  const cJSON *cat;
+  if (sb_addon_on(ad))
+    cJSON_ArrayForEach(cat, js_arr(js_obj(ad, "manifest"), "catalogs"))
+      if (cat_searches(cat, live))
+        return 1;
+  return 0;
+}
+/* none of those left is ticked (the one chosen was removed or switched off): all of them are asked, never none */
+static int search_choice(int live) {
+  const cJSON *ad;
+  if (!live && search_ticked(SEARCH_IMDB))
+    return 1;
+  cJSON_ArrayForEach(ad, sb_addons())
+    if (addon_searches(ad, live) && search_addon_ticked(ad))
+      return 1;
+  return 0;
+}
+int sb_search_imdb(void) {
+  return search_ticked(SEARCH_IMDB) || !search_choice(0);
+}
+int sb_search_from(SearchFrom *out, int max) {
+  const cJSON *ad;
+  int n = 0, choice = search_choice(0);
+  if (max < 1)
+    return 0;
+  copy_str(out[n].key, sizeof out[n].key, SEARCH_IMDB);
+  copy_str(out[n].name, sizeof out[n].name, "IMDb");
+  out[n++].on = sb_search_imdb();
+  cJSON_ArrayForEach(ad, sb_addons()) {
+    const char *nm = js_str(js_obj(ad, "manifest"), "name", "");
+    if (n >= max || !*nm || !addon_searches(ad, 0))
+      continue;
+    char k[300];
+    sb_addon_key(ad, k, sizeof k);
+    int seen = 0; /* (one addon installed twice has one switch, as in Settings > Addons) */
+    for (int i = 0; i < n && !seen; i++)
+      seen = !strcmp(out[i].key, k);
+    if (seen)
+      continue;
+    copy_str(out[n].key, sizeof out[n].key, k);
+    copy_str(out[n].name, sizeof out[n].name, nm);
+    out[n++].on = !choice || search_ticked(k);
+  }
+  return n;
+}
+int sb_search_from_set(const SearchFrom *l, int n, int i, int on) {
+  int left = 0;
+  for (int j = 0; j < n; j++)
+    left += j == i ? on : l[j].on;
+  if (!left)
+    return 0;
+  for (int j = 0; j < n; j++) {
+    char k[320];
+    snprintf(k, sizeof k, "seOn_%s", l[j].key);
+    if (search_ticked(l[j].key) != (j == i ? on : l[j].on))
+      store_set(k, (j == i ? on : l[j].on) ? "true" : "false");
+  }
+  return 1;
+}
+/* every catalog that takes a search, in addon order; live: only Live TV's (its channels); chosen: only those of the
+   addons ticked for Search */
+static int search_defs(const char *q, CatalogDef *out, int max, int live, int chosen) {
   int n = 0;
   cJSON *a = sb_addons();
   const cJSON *ad;
   if (!a)
     return 0;
-  static const char *const SN[1] = { "search" };
+  chosen = chosen && search_choice(live);
   cJSON_ArrayForEach(ad, a) {
-    if (!sb_addon_on(ad))
+    if (!sb_addon_on(ad) || (chosen && !search_addon_ticked(ad)))
       continue;
     const cJSON *cats = js_arr(js_obj(ad, "manifest"), "catalogs"), *cat;
     char base[ADDON_URL_MAX];
@@ -1630,7 +1709,7 @@ int sb_search_defs_type(const char *q, CatalogDef *out, int max, int live) {
     if (cats)
       cJSON_ArrayForEach(cat, cats) {
         const char *ctype = js_str(cat, "type", NULL), *cid = js_str(cat, "id", NULL);
-        if (!ctype || !cid || (live && !sb_type_channel(ctype)) || !addon_cat_accepts(cat, SN, 1) || n >= max)
+        if (n >= max || !cat_searches(cat, live))
           continue;
         char path[ADDON_URL_MAX], te[96], ie[300], t[420], ex[300] = "";
         addon_urlenc(ctype, te, sizeof te);
@@ -1642,6 +1721,12 @@ int sb_search_defs_type(const char *q, CatalogDef *out, int max, int live) {
       }
   }
   return n;
+}
+int sb_search_defs_type(const char *q, CatalogDef *out, int max, int live) {
+  return search_defs(q, out, max, live, 0);
+}
+int sb_search_defs_chosen(const char *q, CatalogDef *out, int max, int live) {
+  return search_defs(q, out, max, live, 1);
 }
 /* some installed Live TV catalogue takes a search (kept until the addons change) */
 int sb_live_search_available(void) {
@@ -4373,6 +4458,22 @@ static void on_sug(int st, const unsigned char *b, size_t n, void *ud) {
   r->cb(l, names, nn, r->ud);
   free(r);
 }
+/* the words and the titles are in the language of Settings > Search, else the app's: IMDb goes by two headers of its
+   own (Accept-Language does nothing), and the country is what decides. NULL: English, as it answers without them */
+const char *sb_suggest_headers(char *buf, size_t cap) {
+  static const char *const LC[][2] = { { "pt-BR", "BR" }, { "pt", "PT" }, { "es", "ES" }, { "fr", "FR" },
+                                       { "de", "DE" },    { "it", "IT" }, { "nl", "NL" }, { "pl", "PL" },
+                                       { "ru", "RU" },    { "tr", "TR" }, { "ar", "SA" } };
+  const char *l = store_get("sugLang", "auto");
+  if (!strcmp(l, "auto"))
+    l = i18n_lang();
+  for (size_t i = 0; i < sizeof LC / sizeof *LC; i++)
+    if (!strcmp(l, LC[i][0])) {
+      snprintf(buf, cap, "x-imdb-user-country: %s\nx-imdb-user-language: %.2s-%s", LC[i][1], l, LC[i][1]);
+      return buf;
+    }
+  return NULL;
+}
 unsigned sb_suggest(const char *q, void (*cb)(ItemList *, char[6][128], int, void *), void *ud) {
   char s[128];
   copy_str(s, sizeof s, q);
@@ -4387,5 +4488,6 @@ unsigned sb_suggest(const char *q, void (*cb)(ItemList *, char[6][128], int, voi
   SugReq *r = malloc(sizeof *r);
   r->cb = cb;
   r->ud = ud;
-  return net_get_timeout(url, 8000, on_sug, r);
+  char hdr[96];
+  return net_send("GET", url, sb_suggest_headers(hdr, sizeof hdr), NULL, 0, 8000, on_sug, r);
 }

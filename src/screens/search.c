@@ -96,6 +96,8 @@ static struct {
       reqCat[NCAT]; /* the requests out for the query asked (dropped from their queues when a newer one is asked) */
   char askedQ[48]; /* the query those answers are for */
   int catGone; /* its catalogs were asked (until then it is not whole) */
+  int catCine[NCAT]; /* the catalog is Cinemeta's (English): the same title from another addon is shown as that one has
+                        it */
   int tImdb, tFirst, tCats, tSlow, slowC,
       nEmpty; /* for the one line each search leaves in the log (ms after the last key) */
 } S = { .kr = 1 }; /* the keyboard starts on Q, not 1: a search nearly always starts with a letter */
@@ -259,11 +261,19 @@ static int name_fits(const char *name, const char *q) {
   }
   return 1;
 }
+/* it stays while more is typed or taken off: its name still fits, or it was found by a name it is not shown with (the
+   original of a translated title) */
+static int still_fits(const char *name) {
+  if (name_fits(name, S.q))
+    return 1;
+  size_t a = strlen(S.askedQ), b = strlen(S.q);
+  return a && b && !strncasecmp(S.askedQ, S.q, a < b ? a : b) && !name_fits(name, S.askedQ);
+}
 static void results_draw_state(void);
 static void keep_fitting(void) {
   int k = 0;
   for (int i = 0; i < S.items.n; i++)
-    if (name_fits(S.items.items[i].name, S.q)) {
+    if (still_fits(S.items.items[i].name)) {
       if (k != i) {
         S.items.items[k] = S.items.items[i];
         memcpy(S.pu[k], S.pu[i], sizeof S.pu[k]);
@@ -273,7 +283,7 @@ static void keep_fitting(void) {
   S.items.n = k;
   int j = 0;
   for (int i = 0; i < S.nsug; i++)
-    if (name_fits(S.sug[i], S.q)) {
+    if (still_fits(S.sug[i])) {
       if (j != i)
         memcpy(S.sug[j], S.sug[i], sizeof S.sug[j]);
       j++;
@@ -570,29 +580,37 @@ static int notice_item(const Item *it) {
 }
 static void merge(void) {
   Item *out = calloc(SMAX, sizeof(Item));
+  char cine[SMAX] = { 0 };
   int n = 0;
-#define ADD(it)                                  \
-  do {                                           \
-    int dup = !tmcol_is(it) && notice_item(it);  \
-    for (int d = 0; d < n; d++)                  \
-      if (same_title(&out[d], (it)))             \
-        dup = 1;                                 \
-    if (!dup && (it)->id[0] && n < SMAX)         \
-      out[n++] = *(it);                          \
+#define ADD(it, isCine)                                                              \
+  do {                                                                               \
+    int dup = !tmcol_is(it) && notice_item(it);                                      \
+    for (int d = 0; d < n && !dup; d++)                                              \
+      if (same_title(&out[d], (it))) {                                               \
+        dup = 1;                                                                     \
+        if (cine[d] && !(isCine) && !strcmp(out[d].id, (it)->id) && (it)->name[0]) { \
+          out[d] = *(it);                                                            \
+          cine[d] = 0;                                                               \
+        }                                                                            \
+      }                                                                              \
+    if (!dup && (it)->id[0] && n < SMAX) {                                           \
+      cine[n] = (isCine) != 0;                                                       \
+      out[n++] = *(it);                                                              \
+    }                                                                                \
   } while (0)
   for (int i = 0; i < S.col.n && n < SMAX; i++)
-    ADD(&S.col.items[i]); /* a collection card goes first; the titles stay as they were */
+    ADD(&S.col.items[i], 0); /* a collection card goes first; the titles stay as they were */
   for (int i = 0; i < S.top.n && n < SMAX; i++)
-    ADD(&S.top.items[i]);
+    ADD(&S.top.items[i], 0);
   for (int j = 0; j < 40 && n < SMAX; j++)
     for (int c = 0; c < S.ncat && n < SMAX; c++)
       if (j < S.cat[c].n)
-        ADD(&S.cat[c].items[j]); /* the catalogs take turns */
+        ADD(&S.cat[c].items[j], S.catCine[c]); /* the catalogs take turns */
 #undef ADD
   if (strcmp(S.askedQ, S.q)) {
     int k = 0;
     for (int i = 0; i < n; i++)
-      if (name_fits(out[i].name, S.q))
+      if (still_fits(out[i].name))
         out[k++] = out[i];
     n = k;
   } /* typed on since: what still fits */
@@ -637,7 +655,7 @@ static void merge(void) {
   /* (the collections are an extra: kept once they answered, never waited for) */
   if (mine && all && S.colDone && !S.topFail)
     smem_put(S.q, &S.items);
-  int failed = all && S.topFail;
+  int failed = all && (S.topFail || !sb_search_imdb());
   for (int c = 0; c < S.ncat; c++)
     failed = failed && S.catFail[c];
   S.allFailed = failed && !n; /* every source failed: said in the hint line, never as a card */
@@ -660,6 +678,8 @@ static void on_sug(ItemList *l, char names[6][128], int nn, void *ud) {
   if (l) {
     S.top = *l;
     free(l);
+    if (!sb_search_imdb())
+      itemlist_clear(&S.top); /* (only its words, then) */
   }
   S.nsug = 0;
   for (int i = 0; i < nn && S.nsug < 6; i++) {
@@ -813,7 +833,7 @@ static void cat_go(void) {
     return;
   }
   channelSearchSerial = store_serial();
-  int n = sb_search_defs_type(p, defs, NCAT, liveOnly);
+  int n = sb_search_defs_chosen(p, defs, NCAT, liveOnly);
   if (!n && liveOnly) { /* no Live TV catalogue searches: nothing to ask (the page says so) */
     free(defs);
     drop_asked();
@@ -821,7 +841,7 @@ static void cat_go(void) {
     merge();
     return;
   }
-  if (!n) {
+  if (!n && !sb_search_defs_type(p, defs, 1, 0)) {
     char enc[200];
     urlenc(p, enc, sizeof enc);
     const char *ty[2] = { "movie", "series" }; /* no installed catalog searches: Cinemeta's */
@@ -839,6 +859,8 @@ static void cat_go(void) {
   S.tCats = (int)((app_now() - qAt) * 1000);
   for (int c = 0; c < n; c++)
     S.catDone[c] = S.catFail[c] = 0;
+  for (int c = 0; c < n; c++)
+    S.catCine[c] = !strncmp(defs[c].url, CINEMETA, strlen(CINEMETA));
   fprintf(stderr, "[search] \"%s\" in %d catalog(s)%s\n", p, n,
           n == NCAT ? " (the most asked: any more that search are left out)" : "");
   SSTAT("asked %d catalog(s)", n);
@@ -850,6 +872,8 @@ static void cat_go(void) {
         (void *)(uintptr_t)(((uintptr_t)(S.tok & 0x7ffffff) << 5) |
                             (uintptr_t)c)); /* else every other one on the previews' lane: idle on Search */
   free(defs);
+  if (!n)
+    merge(); /* only IMDb is asked: it is whole with IMDb's answer, which may be here already */
 }
 static void cat_now(void) {
   if (S.catPending) {
@@ -917,7 +941,7 @@ static void warm_hosts(void) {
     return;
   catalogAt[liveOnly] = now;
   CatalogDef *d = malloc(NCAT * sizeof *d);
-  int n = d ? sb_search_defs_type("a", d, NCAT, liveOnly) : 0;
+  int n = d ? sb_search_defs_chosen("a", d, NCAT, liveOnly) : 0;
   char seen[8][128];
   int ns = 0;
   for (int i = 0; i < n && ns < 8; i++) {

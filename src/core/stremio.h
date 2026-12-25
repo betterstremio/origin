@@ -123,6 +123,16 @@ int sb_source_def(const char *addonId, const char *base, const char *type, const
                   const char *title, CatalogDef *d);
 int sb_name_defs(const char *title, CatalogDef *out, int max);
 int sb_search_defs_type(const char *q, CatalogDef *out, int max, int live); /* live: only Live TV's catalogues */
+/* the same for the Search tab: only the addons ticked in Settings > Search */
+int sb_search_defs_chosen(const char *q, CatalogDef *out, int max, int live);
+typedef struct {
+  char key[300], name[96];
+  int on;
+} SearchFrom;
+int sb_search_from(SearchFrom *out, int max); /* IMDb, then every addon with a catalogue that takes a search */
+/* row i of that list on or off; 0: it was the last one on, and stays */
+int sb_search_from_set(const SearchFrom *list, int n, int i, int on);
+int sb_search_imdb(void); /* IMDb's titles are among the results */
 int sb_live_search_available(void); /* an installed Live TV catalogue that takes a search */
 void itemlist_free(ItemList *l); /* a malloc'd list (catalog answers) */
 void itemlist_clear(ItemList *l); /* the items of a list kept elsewhere */
@@ -287,5 +297,6 @@ typedef struct {
 int sb_stream_subs(const Stream *s, SubEntry **out);
 
 /* ---- search ---- */
+const char *sb_suggest_headers(char *buf, size_t cap); /* the request headers that ask for the language chosen */
 unsigned sb_suggest(const char *q, void (*cb)(ItemList *list, char names[6][128], int nnames, void *ud), void *ud);
 #endif

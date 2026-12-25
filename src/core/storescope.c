@@ -376,7 +376,7 @@ int store_disconnect_scoped_key(const char *key) {
 #define SEEN "seen"
 static const char *const SEEN_KEYS[] = { "adOn_*",     "hrow_*",      "heroSource",   "liveAddon", "showsTab",
                                          "moviesTab",  "animeTab",    "catalogueTab", "liveTab",   "homeCollections",
-                                         "homeMyList", "recsNoAnime", "recsOn" };
+                                         "homeMyList", "recsNoAnime", "recsOn",       "seOn_*",    "sugLang" };
 static int seen_key(const char *k) {
   for (unsigned i = 0; k && i < sizeof SEEN_KEYS / sizeof *SEEN_KEYS; i++) {
     size_t l = strlen(SEEN_KEYS[i]) - 1;
