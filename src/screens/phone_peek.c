@@ -152,7 +152,8 @@ static void draw_page(void) {
   if (W > 520)
     W = 520;
   float mh = W * 9 / 16, pad = 16;
-  int dl = K.it.description[0] ? text_wrap_count(K.it.description, W - 2 * pad, 4, PH_TX_BODY, 400, 0) : 0;
+  const char *story = phone_story(&K.it);
+  int dl = story[0] ? text_wrap_count(story, W - 2 * pad, 4, PH_TX_BODY, 400, 0) : 0;
   float H = mh + pad + 30 + (K.it.metaLine[0] ? 22 : 0) + (dl ? dl * 20 + 8 : 0) + 14 + 44 + pad;
   float X = (SB_W - W) / 2, Y = (SB_H - H) / 2;
   if (Y < phone_top_inset() + 16)
@@ -182,7 +183,7 @@ static void draw_page(void) {
   }
   float ty = Y + mh + pad - 6;
   char lb[512];
-  const char *lu = sb_logo_of(&K.it, lb, sizeof lb);
+  const char *lu = phone_logo(&K.it, lb, sizeof lb);
   float asp;
   GLuint lt = lu && *lu ? img_get(lu, 300, 100, &asp) : 0;
   if (lt && asp > 0) {
@@ -193,15 +194,15 @@ static void draw_page(void) {
     }
     gfx_image(lt, X + pad, ty + (30 - lh) / 2, lw, lh, 0, WHITE_A(255), 0, 0, 1, 1);
   } else
-    text_draw(K.it.name, X + pad, ty, 22, 800, PH_TXT, -0.3f, W - 2 * pad, ALIGN_LEFT);
+    text_draw(phone_name(&K.it), X + pad, ty, 22, 800, PH_TXT, -0.3f, W - 2 * pad, ALIGN_LEFT);
   ty += 34;
   if (K.it.metaLine[0]) {
     text_draw(K.it.metaLine, X + pad, ty, PH_TX_SMALL + 1, 600, PH_TXT2, 0, W - 2 * pad, ALIGN_LEFT);
     ty += 22;
   }
   if (dl) {
-    text_draw_wrapped(K.it.description, X + pad, ty, W - 2 * pad, 4, PH_TX_BODY, 400, RGBA(0xf2, 0xf1, 0xf6, 205), 0,
-                      ALIGN_LEFT, 20);
+    text_draw_wrapped(story, X + pad, ty, W - 2 * pad, 4, PH_TX_BODY, 400, RGBA(0xf2, 0xf1, 0xf6, 205), 0, ALIGN_LEFT,
+                      20);
     ty += dl * 20 + 8;
   }
   ty += 6;

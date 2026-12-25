@@ -209,7 +209,7 @@ static void draw_page(void) {
       phone_poster(&l->items[i], x, yy, cw, ch);
     gfx_scale_pop();
     if (!live)
-      text_draw(l->items[i].name, x, yy + ch + 6, PH_TX_SMALL, 600, PH_TXT2, 0, cw, ALIGN_LEFT);
+      text_draw(phone_name(&l->items[i]), x, yy + ch + 6, PH_TX_SMALL, 600, PH_TXT2, 0, cw, ALIGN_LEFT);
     hit_add_hold(x, yy, cw, ch + 24, NULL, res_tap, res_hold, i, 0);
   }
   float end = gy + ((l->n + cols - 1) / cols) * rowH;

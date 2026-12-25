@@ -694,7 +694,8 @@ static void tm_start(void) {
 static void on_meta(cJSON *m, void *ud) {
   if ((unsigned)(uintptr_t)ud != G.gen || !sim_active())
     return;
-  const char *nm = js_str(m, "name", G.p.it.name);
+  const TmdbLoc *L = tmdb_loc(G.p.it.type, G.p.it.id, 1);
+  const char *nm = L && L->name && L->name[0] ? L->name : js_str(m, "name", G.p.it.name);
   if (*nm)
     snprintf(G.title, sizeof G.title, "%s", T1("Similar to {name}", "name", nm));
   /* the first three genres in Cinemeta's English (also when the page shows them translated), for the fallback */
@@ -897,6 +898,14 @@ static void sim_focus(int i, int b) {
   if (was || G.idx != i)
     G.idx = i;
 }
+/* a card on screen takes its name and poster in the app's language once TMDB's answer is in (as Home's and Search's) */
+static void translate(Item *it) {
+  const TmdbLoc *L = tmdb_loc(it->type, it->id, 1);
+  if (L && L->name && L->name[0] && strcmp(it->name, L->name))
+    snprintf(it->name, sizeof it->name, "%s", L->name);
+  if (L && L->poster && L->poster[0] && strcmp(it->poster, L->poster))
+    snprintf(it->poster, sizeof it->poster, "%s", L->poster);
+}
 static void draw(void) {
   int rtl = app_rtl();
   text_draw(G.title, rtl ? SB_W - 48 : 48, 120, 44, 800, WHITE_A(255), -0.8f, SB_W - 96,
@@ -940,6 +949,7 @@ static void draw(void) {
         x = SB_W - x - CARD_W;
       unsigned long long lk = lift_key(&G, i);
       lift_begin(lk, pass, pass ? hp : 0, x, y, CARD_W, CARD_H, CARD_R);
+      translate(&G.items.items[i]);
       card_draw(&G.items.items[i], x, y, 0, 1, abs(row - G.idx / COLS) <= 2);
       if (pass && hp > 0)
         hold_trace_draw(x, y, CARD_W, CARD_H, CARD_R, ease_apply(EASE_IN_OUT, hp));
