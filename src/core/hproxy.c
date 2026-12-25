@@ -4,6 +4,7 @@
 #include "core/net.h"
 #include "core/rdpar.h"
 #include "core/sbdts.h"
+#include "core/sockgone.h"
 #include "core/usenet.h"
 #include "platform/plat.h"
 #include <SDL2/SDL.h>
@@ -1366,16 +1367,51 @@ static void *serve(void *a) {
   close(fd);
   return NULL;
 }
+/* listening on this device only, on port p (0: any free one); port: the one it got */
+static int listen_local(int p) {
+  int s = socket(AF_INET, SOCK_STREAM, 0);
+  if (s < 0)
+    return -1;
+  struct sockaddr_in a;
+  memset(&a, 0, sizeof a);
+  a.sin_family = AF_INET;
+  a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  a.sin_port = htons((unsigned short)p);
+  if (p) { /* (its last connections may still be closing) */
+    int one = 1;
+    setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+  }
+  socklen_t al = sizeof a;
+  if (bind(s, (struct sockaddr *)&a, sizeof a) || listen(s, 16) || getsockname(s, (struct sockaddr *)&a, &al)) {
+    close(s);
+    return -1;
+  }
+  port = ntohs(a.sin_port);
+  return s;
+}
 static void *accept_loop(void *a) {
   (void)a;
   plat_thread_background(5);
-  for (;;) {
-    int fd = accept(lsock, NULL, NULL);
+  for (int ls = lsock, bad = 0;;) {
+    int fd = accept(ls, NULL, NULL);
     if (fd < 0) {
-      if (errno != EINTR)
+      int e = errno;
+      if (e != EINTR)
         SDL_Delay(50); /* (out of descriptors: the error repeats at once, and this loop would take a whole core) */
+      if (!sock_gone(ls, e, &bad))
+        continue;
+      if (ls >= 0)
+        close(ls);
+      ls = listen_local(port);
+      if (ls < 0)
+        ls = listen_local(0); /* (taken meanwhile: what plays now is lost, the next film is not) */
+      if (ls >= 0) { /* (else again in a moment; lsock stays set: this thread is the server) */
+        lsock = ls;
+        fprintf(stderr, "[hproxy] the system had closed it: on 127.0.0.1:%d again\n", port);
+      }
       continue;
     }
+    bad = 0;
     { /* the request itself must come soon: a connection that never sends one would keep a thread and its socket */
       struct timeval tv = { 10, 0 };
       setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
@@ -1403,20 +1439,9 @@ static int start(void) { /* (the main thread and the Usenet and conversion threa
 static int start_locked(void) {
   if (lsock >= 0)
     return 1;
-  int s = socket(AF_INET, SOCK_STREAM, 0);
+  int s = listen_local(0);
   if (s < 0)
     return 0;
-  struct sockaddr_in a;
-  memset(&a, 0, sizeof a);
-  a.sin_family = AF_INET;
-  a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-  a.sin_port = 0; /* this device only, any free port */
-  socklen_t al = sizeof a;
-  if (bind(s, (struct sockaddr *)&a, sizeof a) || listen(s, 16) || getsockname(s, (struct sockaddr *)&a, &al)) {
-    close(s);
-    return 0;
-  }
-  port = ntohs(a.sin_port);
   unsigned char k[16];
   if (plat_random(k, sizeof k)) /* (without it a playlist is passed on as it came) */
     hls_set_key(k);
