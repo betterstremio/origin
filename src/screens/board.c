@@ -185,6 +185,7 @@ typedef struct {
   double remAt;
   /* the cinematic Home: its billboard (the Top picks in feat[]), the button in focus on it, its picture crossfading */
   int bill, cine, billBtn;
+  int autoRow; /* Home: the focus is on the first row shown because nothing has moved it yet (it follows that row) */
   int recsFeat; /* feat[] holds a For You page's billboard (else the Cinemeta spotlight's titles) */
   unsigned recsVer;
   double tabReadyAt;
@@ -1477,7 +1478,7 @@ static void build_catalog_rows(Board *b, int disc, int keep) {
 /* Restore by row title because adding or removing Continue Watching shifts all later rows. */
 static void load_catalog_rows(Board *b, int disc, int keep) {
   static char titles[MAXROWS][96];
-  int cols[MAXROWS], wasCw[MAXROWS], n = b->n, focused = b->rowIdx, hadRecs = 0, wheel = -1;
+  int cols[MAXROWS], wasCw[MAXROWS], n = b->n, focused = b->autoRow ? 0 : b->rowIdx, hadRecs = 0, wheel = -1;
   char first[64] = "";
   float above = 0;
   unsigned char visible[MAXROWS];
@@ -2881,6 +2882,7 @@ void board_home_keyboard(void) {
   if (row >= b->n)
     return;
   b->rowIdx = row;
+  b->autoRow = 0;
   Row *r = &b->rows[row];
   int last = col_last(r);
   r->col = last < 0 ? 0 : (int)clampf(ceilf(r->pos.v), 0, last);
@@ -2980,6 +2982,7 @@ static void offline_draw(Board *b, float y) {
             ALIGN_CENTER);
 }
 static int board_key(Board *b, int k) {
+  b->autoRow = 0;
   if (live_list(b))
     return livelist_key(k);
   if (k == K_CH_UP || k == K_CH_DOWN) { /* on a row of channels: the next or previous one, as the player switches */
@@ -3256,6 +3259,7 @@ static void card_focus(int r, int c) {
     row->col = c;
     slide_row(row);
   }
+  b->autoRow = 0;
   hero_soon(b, 150);
   row_more(b, r);
 }
@@ -3434,6 +3438,19 @@ static void board_tick(float dt) {
     if (first >= 0) {
       b->rowIdx = first;
       hero_soon(b, 0);
+    }
+  }
+  /* Home with nothing to continue and no billboard: the rows kept for Continue Watching and My List are hidden, so the
+     focus goes to the first row there is, and up with it as rows come in above, until a key or the pointer moves it */
+  if (b->kind == 0 && b->n && !spotOn(b) &&
+      (b->autoRow || (b->rows[b->rowIdx].hidden && (b->rows[b->rowIdx].isCw || b->rows[b->rowIdx].isMl)))) {
+    int first = first_visible_row(b, 0, 1);
+    if (first >= 0) {
+      b->autoRow = 1;
+      if (first != b->rowIdx) {
+        b->rowIdx = first;
+        hero_soon(b, 0);
+      }
     }
   }
   if (b->tabReadyAt && first_cards(b, 1)) {
@@ -3994,6 +4011,7 @@ static void row_page(int ri, int dir) {
   topnav_leave();
   if (ri != b->rowIdx)
     b->rowIdx = ri;
+  b->autoRow = 0;
   r->col = c;
   slide_row_k(r, 1);
   hero_soon(b, 150);
