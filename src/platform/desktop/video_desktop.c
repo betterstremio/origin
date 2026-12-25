@@ -1,7 +1,8 @@
 /* The Mac preview has no TV pipeline: playback is simulated (a clock that runs) so the player's
    screens can be worked on. For testing: a URL with "fail" in it errors 1.2 s after loading; SB_VID_SIZE=1920x1080
    sets the picture's size (1920x800 otherwise), SB_VID_DUR its length in seconds, SB_VID_START where the first load
-   starts, SB_VID_SUBS=1 adds two subtitle tracks in the file. */
+   starts, SB_VID_SUBS=1 adds two subtitle tracks in the file. SB_VID_LIVE=900: a live stream whose last 900 seconds
+   can be watched. */
 #include "core/video.h"
 #include "core/logurl.h"
 #include <SDL2/SDL.h>
@@ -11,6 +12,7 @@
 static VidState st = VID_IDLE;
 static double t0, pos, dur = 5400, pausedAt;
 static int live;
+static double liveLen, liveT0; /* SB_VID_LIVE, and when the load was asked for */
 static char url[4096];
 static int cur = 0;
 static int fails;
@@ -22,6 +24,8 @@ int video_init(const char *appId) {
     sscanf(e, "%dx%d", &vw, &vh);
   if (getenv("SB_VID_DUR"))
     dur = atof(getenv("SB_VID_DUR"));
+  if (getenv("SB_VID_LIVE"))
+    liveLen = atof(getenv("SB_VID_LIVE"));
   return 1;
 }
 void video_buffer_ahead(int secs) { /* (this player buffers on its own) */
@@ -31,6 +35,7 @@ void video_load(const char *u) {
   snprintf(url, sizeof url, "%s", u);
   st = VID_LOADING;
   t0 = SDL_GetTicks() / 1000.0 + 1.2;
+  liveT0 = SDL_GetTicks() / 1000.0;
   pos = 0;
   live = 0;
   fails = strstr(u, "fail") != NULL;
@@ -99,6 +104,9 @@ double video_time(void) {
 }
 double video_duration(void) {
   return st == VID_IDLE || st == VID_LOADING ? 0 : dur;
+}
+double video_live_from(void) {
+  return liveLen > 0 ? dur - liveLen : 0;
 }
 double video_buffered_end(void) {
   return pos + 90 > dur ? dur : pos + 90;
@@ -207,13 +215,15 @@ void video_set_window(float x, float y, float w, float h) {
 }
 void video_pump(void) {
   double now = SDL_GetTicks() / 1000.0;
+  if (liveLen > 0)
+    dur = 5000 + now - liveT0;
   if (st == VID_LOADING && fails && now >= t0) {
     st = VID_ERROR;
     return;
   }
   if (st == VID_LOADING && now >= t0) {
     static int first = 1;
-    double s0 = first && getenv("SB_VID_START") ? atof(getenv("SB_VID_START")) : 0;
+    double s0 = first && getenv("SB_VID_START") ? atof(getenv("SB_VID_START")) : liveLen > 0 ? dur - 8 : 0;
     first = 0;
     st = VID_PLAYING;
     live = 1;

@@ -67,6 +67,7 @@ static IOPMAssertionID awakeId;
 static struct {
   VidState st;
   int active, pendingStarts, started, loaded, live, paused, cache, eof, seeking, error;
+  double from; /* the first place kept of what was read (video_live_from), -1 none */
   double t, dur, buf, fps, reported;
   int w, h, dv;
   char gamma[16], hwdec[24], err[200];
@@ -107,6 +108,7 @@ enum {
   P_EOF,
   P_SEEKING,
   P_BUF,
+  P_KEPT,
   P_W,
   P_H,
   P_FPS,
@@ -374,6 +376,7 @@ static int ready(void) {
               { P_EOF, "eof-reached", MPV_FORMAT_FLAG },
               { P_SEEKING, "seeking", MPV_FORMAT_FLAG },
               { P_BUF, "demuxer-cache-time", MPV_FORMAT_DOUBLE },
+              { P_KEPT, "demuxer-cache-state", MPV_FORMAT_NODE },
               { P_W, "video-params/w", MPV_FORMAT_INT64 },
               { P_H, "video-params/h", MPV_FORMAT_INT64 },
               { P_FPS, "container-fps", MPV_FORMAT_DOUBLE },
@@ -408,7 +411,7 @@ static void set_dbl(const char *k, double v) {
 }
 static void reset_state(void) {
   memset(&S, 0, sizeof S);
-  S.reported = -1;
+  S.reported = S.from = -1;
   nA = nT = 0;
   curA = -1;
   seekTarget = -1;
@@ -578,6 +581,9 @@ double video_time(void) {
 }
 double video_duration(void) {
   return timed.on && timed.dur > 0 ? timed.dur : S.dur;
+}
+double video_live_from(void) {
+  return S.from >= 0 ? S.from : S.dur;
 }
 double video_buffered_end(void) {
   return S.buf + (timed.on ? timed.off : 0);
@@ -806,6 +812,12 @@ static int64_t node_int(const mpv_node *m, const char *k, int64_t def) {
     }
   return def;
 }
+static double node_num(const mpv_node *m, const char *k, double def) {
+  for (int i = 0; m->format == MPV_FORMAT_NODE_MAP && i < m->u.list->num; i++)
+    if (!strcmp(m->u.list->keys[i], k) && m->u.list->values[i].format == MPV_FORMAT_DOUBLE)
+      return m->u.list->values[i].u.double_;
+  return def;
+}
 static const char *codec_name(const char *c) {
   if (!c)
     return "";
@@ -857,6 +869,20 @@ static void take_tracks(const mpv_node *n) {
     }
   }
 }
+/* where the part of the stream that holds t begins, of the parts mpv has kept; -1 when none does */
+static double kept_from(const mpv_node *n, double t) {
+  for (int i = 0; n && n->format == MPV_FORMAT_NODE_MAP && i < n->u.list->num; i++) {
+    const mpv_node *l = &n->u.list->values[i];
+    if (strcmp(n->u.list->keys[i], "seekable-ranges") || l->format != MPV_FORMAT_NODE_ARRAY)
+      continue;
+    for (int k = 0; k < l->u.list->num; k++) {
+      double s = node_num(&l->u.list->values[k], "start", -1), e = node_num(&l->u.list->values[k], "end", -1);
+      if (s >= 0 && t >= s - 1 && t <= e + 1)
+        return s;
+    }
+  }
+  return -1;
+}
 static void on_prop(mpv_event_property *p, int id) {
   int none = p->format == MPV_FORMAT_NONE || !p->data;
   double d = !none && p->format == MPV_FORMAT_DOUBLE ? *(double *)p->data : 0;
@@ -887,6 +913,9 @@ static void on_prop(mpv_event_property *p, int id) {
     break;
   case P_BUF:
     S.buf = d;
+    break;
+  case P_KEPT:
+    S.from = kept_from(none ? NULL : (mpv_node *)p->data, S.t);
     break;
   case P_W:
     S.w = (int)i;

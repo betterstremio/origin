@@ -14,6 +14,7 @@
 #define SB_HAS_DTS 1
 #define SB_DISCORD 1 /* what plays, as a Discord status when switched on (core/discord.h) */
 #define SB_PREVIEW 1 /* scripted runs: a hidden window, backtraces, the network port on this machine only */
+#define SB_LIVE_FROM 1 /* video_live_from (core/video.h) */
 #define SB_STATIC_CURL 1 /* curl is linked, not looked up at run time */
 #define SB_CACHE_MB 400
 #define SB_IMG_BUDGET_MB 96

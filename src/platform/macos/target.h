@@ -14,6 +14,7 @@
 #define SB_DISCORD 1 /* what plays, as a Discord status when switched on (core/discord.h) */
 #define SB_HAS_CAST 0 /* the receiver would listen on every network at start: macOS asks for network access first */
 #define SB_HAS_DTS 0 /* mpv decodes DTS and TrueHD itself */
+#define SB_LIVE_FROM 1 /* video_live_from (core/video.h) */
 #define SB_VIDEO_UNDER                                                                       \
   1 /* the video is a texture put under each finished frame, showing where it is see-through \
        (video_macos.c) */

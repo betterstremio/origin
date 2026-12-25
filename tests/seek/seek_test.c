@@ -21,6 +21,14 @@ static void video_seek_now(double t, int exact) { (void)t; (void)exact; assert(0
 static int tlog(void) { return 0; }
 static void arm_hide(void) {}
 static void resume_drop(void) {}
+/* (a film: it begins at 0 and has no live to be behind) */
+static double dur_from(void) {
+  return 0;
+}
+static void live_moved(void) {}
+static int at_live(void) {
+  return 0;
+}
 static int partyapp_user_seek(double t) { (void)t; return 1; }
 static const char *store_get(const char *key, const char *fallback) {
   (void)fallback;

@@ -1,0 +1,11 @@
+{
+  "LIVE": "ЭФИР",
+  "Go to live": "Вернуться в эфир",
+  "Previous channel": "Предыдущий канал",
+  "Next channel": "Следующий канал",
+  "OK: try again  ·  Back: close": "OK: повторить  ·  Назад: закрыть",
+  "The channel stopped. Connecting again…": "Канал прервался. Подключаемся снова…",
+  "The channel stopped": "Канал прервался",
+  "The channel’s server refused it": "Сервер канала отклонил запрос",
+  "This channel isn’t available right now": "Этот канал сейчас недоступен"
+}
