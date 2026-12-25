@@ -2,10 +2,14 @@
 """server.py NNTP_PORT HTTP_PORT FIXTURES: a tiny Usenet server (NNTP: AUTHINFO, BODY, STAT, QUIT; user "viewer",
 password "s3cretpw") and the NZBs pointing at its posts over HTTP, for tests/usenet/run.sh. Every release is made here,
 from fixed bytes: a video file, the same video stored in RAR 4 volumes and in obfuscated RAR 5 volumes, one with a part
-missing, and one compressed. The videos are written to FIXTURES/<name>.bin, for the test to compare what it reads."""
+missing, one compressed, one with a second archive beside the film's, and one of 60 volumes. The videos are written to
+FIXTURES/<name>.bin, for the test to compare what it reads. The HTTP side also takes orders: /ctl?down=1 (every
+connection is cut and new ones refused; 0: back), /ctl?max=N (more connections than N are refused, as "481 too many
+connections"), /ctl?reset=1, and /asked (the Message-IDs whose bodies were sent since the reset, in order)."""
 import http.server
 import os
 import random
+import socket
 import socketserver
 import sys
 import threading
@@ -14,14 +18,26 @@ import zlib
 NNTP_PORT, HTTP_PORT, FIX = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3]
 USER, PASSWORD = "viewer", "s3cretpw"
 PART = 4000  # decoded bytes per post: small, so reads cross many parts
+ctl = {"down": 0, "max": 1000}
+live = set()  # the NNTP connections open now
+asked = []
 articles = {}  # Message-ID -> the body as sent (yEnc, CRLF lines, not yet dot-stuffed)
 nzbs = {}
+
+
+PLUS42 = bytes((b + 42) & 0xFF for b in range(256))
 
 
 def yenc(data, name, part, total, begin, size):
     out = bytearray()
     line = 0
-    for i, b in enumerate(data):
+    plain = data.translate(PLUS42)
+    if len(data) > 100000 and not any(c in plain for c in (0, 9, 10, 13, 32, 46, 61)):  # (the big ones: no escapes)
+        out = b"".join(plain[k:k + 128] + b"\r\n" for k in range(0, len(plain), 128))
+        data_loop = b""
+    else:
+        data_loop = data
+    for i, b in enumerate(data_loop):
         c = (b + 42) & 0xFF
         first = line == 0
         last = i == len(data) - 1 or line == 127
@@ -42,7 +58,7 @@ def yenc(data, name, part, total, begin, size):
     return head + bytes(out) + tail
 
 
-def post(key, name, data, subject=None, drop=()):
+def post(key, name, data, subject=None, drop=(), PART=PART):
     """a file posted in parts; returns its NZB <file> element. drop: part numbers never stored on the server"""
     n = (len(data) + PART - 1) // PART
     segs = []
@@ -154,6 +170,14 @@ def make():
     nzb("rar5obf", [files[2], files[0], files[3], files[1]])
     packed = rar4_volumes("Movie.2024.mkv", big, 1, method=0x33)
     nzb("packed", [post("p", "Movie.2024.rar", packed[0])], password="secret")
+    old = ["Movie.2024.rar", "Movie.2024.r00", "Movie.2024.r01"]
+    subs = rar4_volumes("Movie.2024.idx", video(7, 2500), 1)
+    nzb("twosets", [post("2s", "Movie.2024.Subs.rar", subs[0])] + [post("2s", old[v], r4[v]) for v in (1, 2, 0)])
+    many = b"\x1a\x45\xdf\xa3" + bytes(40 + (i * 7 + i // 997) % 100 for i in range(599996))
+    many = many + many[4:] * 59
+    open(os.path.join(FIX, "many.bin"), "wb").write(many)
+    m4 = rar4_volumes("Movie.2024.mkv", many, 60)
+    nzb("many", [post("many", "Movie.2024.part%02d.rar" % (v + 1), m4[v], PART=700000) for v in range(59, -1, -1)])
     tiny = video(5, 9000)
     open(os.path.join(FIX, "tiny.bin"), "wb").write(tiny)
     nzb("match", [post("x", "Other.Film.mp4", video(6, 30000)), post("x", "Wanted.Film.mkv", tiny)])
@@ -161,6 +185,17 @@ def make():
 
 class Nntp(socketserver.StreamRequestHandler):
     def handle(self):
+        if ctl["down"]:
+            return
+        live.add(self.connection)
+        try:
+            self.talk()
+        except OSError:
+            pass
+        finally:
+            live.discard(self.connection)
+
+    def talk(self):
         w = self.wfile
         w.write(b"200 test server ready\r\n")
         authed = False
@@ -178,6 +213,9 @@ class Nntp(socketserver.StreamRequestHandler):
                 user = parts[2]
                 w.write(b"381 password\r\n")
             elif verb == "AUTHINFO" and len(parts) >= 3 and parts[1].upper() == "PASS":
+                if len(live) > ctl["max"]:
+                    w.write(b"481 too many connections\r\n")
+                    return
                 authed = user == USER and " ".join(parts[2:]) == PASSWORD
                 w.write(b"281 ok\r\n" if authed else b"481 rejected\r\n")
             elif verb in ("BODY", "STAT") and len(parts) == 2:
@@ -191,6 +229,7 @@ class Nntp(socketserver.StreamRequestHandler):
                 elif verb == "STAT":
                     w.write(b"223 0 <%s>\r\n" % mid.encode())
                 else:
+                    asked.append(mid)
                     out = bytearray(b"222 0 <%s>\r\n" % mid.encode())
                     for l in body.split(b"\r\n")[:-1]:
                         out += (b"." + l if l.startswith(b".") else l) + b"\r\n"
@@ -206,6 +245,21 @@ class Http(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         body = nzbs.get(self.path)
+        if self.path.startswith("/ctl?"):
+            k, v = self.path[5:].split("=")
+            if k == "reset":
+                asked.clear()
+            else:
+                ctl[k] = int(v)
+            if k == "down" and ctl["down"]:
+                for c in list(live):
+                    try:
+                        c.shutdown(socket.SHUT_RDWR)
+                    except OSError:
+                        pass
+            body = b"ok"
+        elif self.path == "/asked":
+            body = ("\n".join(asked) + "\n").encode()
         self.send_response(200 if body else 404)
         self.send_header("Content-Length", str(len(body or b"")))
         self.end_headers()
