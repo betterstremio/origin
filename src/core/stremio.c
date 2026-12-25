@@ -2225,8 +2225,11 @@ void lib_save(cJSON *it) {
   lib_store(it, 1, 0);
 }
 static void set_str(cJSON *o, const char *k, const char *v) {
+  cJSON *s = cJSON_CreateString(v ? v : ""); /* (made first: v may be the very text that goes) */
+  if (!s)
+    return;
   cJSON_DeleteItemFromObjectCaseSensitive(o, k);
-  cJSON_AddStringToObject(o, k, v ? v : "");
+  cJSON_AddItemToObject(o, k, s);
 }
 static void set_bool(cJSON *o, const char *k, int v) {
   cJSON_DeleteItemFromObjectCaseSensitive(o, k);
