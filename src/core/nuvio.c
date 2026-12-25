@@ -673,6 +673,7 @@ static void on_avatars(int st, const cJSON *j, void *ud) {
   store_set("nvAvAt", t);
   store_flush();
 }
+static int addon_profile(void);
 static void avatars_pull(void) {
   const cJSON *cat = store_node("nvAvCat"), *p;
   int missing = 0;
@@ -730,8 +731,12 @@ static void on_profiles(int st, const cJSON *j, void *ud) {
     cJSON_AddBoolToObject(p, "pa", 0);
     cJSON_AddItemToArray(out, p);
   }
+  int whose = addon_profile();
   store_set_node("nvProfiles", out);
   store_flush();
+  if (nv_profile_current() && addon_profile() != whose)
+    sync_addons_again(); /* "uses the main profile's addons" was changed in Nuvio's app: this profile's list is another
+                          */
   avatars_pull();
   rpc("sync_pull_profile_locks", NULL, on_locks, x);
 }
@@ -972,7 +977,7 @@ static int addon_profile(void) {
 typedef struct {
   void (*cb)(int, void *);
   void *ud;
-  int n, left, gen, fetched[ADDONS_MAX];
+  int n, left, gen, whose, fetched[ADDONS_MAX];
   char urls[ADDONS_MAX][ADDON_URL_MAX], names[ADDONS_MAX][96];
   cJSON *man[ADDONS_MAX];
 } AddReq;
@@ -1001,10 +1006,10 @@ static cJSON *old_entry(const char *url) {
   return NULL;
 }
 static void add_done(AddReq *r) {
-  if (r->gen != syncGen) {
+  if (r->gen != syncGen || r->whose != addon_profile()) {
     add_end(r, 0);
     return;
-  } /* another profile since it was asked */
+  } /* another profile since it was asked, or this one's addons are now its own, or the main profile's */
   cJSON *old = sb_addons_account();
   cJSON *o[ADDONS_MAX];
   int have[ADDONS_MAX], kept = 0, missing = 0, changed = 0, nOld = old ? cJSON_GetArraySize(old) : 0;
@@ -1309,6 +1314,7 @@ void nv_sync_addons(void (*cb)(int, void *), void *ud) {
   r->cb = cb;
   r->ud = ud;
   r->gen = syncGen;
+  r->whose = addon_profile();
   addonsOut++;
   char q[300];
   snprintf(q, sizeof q, "user_id=eq.%s&profile_id=eq.%d&select=*&order=sort_order.asc", store_get("nvOwner", ""),
@@ -1751,7 +1757,7 @@ void nv_tick(void) {
   }
   if (addonsRetryAt > 0 && (double)time(NULL) >= addonsRetryAt) {
     addonsRetryAt = 0;
-    nv_sync_addons(NULL, NULL);
+    sync_addons_again();
   }
   {
     static int asked;
