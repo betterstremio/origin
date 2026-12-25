@@ -931,8 +931,10 @@ static void on_prop(mpv_event_property *p, int id) {
     break;
   }
 }
-/* a film playing keeps the display on (2); a preview in a card does not (0). A Mac's minimised or hidden window keeps
-   only the computer awake (1): the sound goes on, the screen may sleep (Windows does the same, video_win.c) */
+/* a film playing, or loading and buffering on its way to play, keeps the display on (2): a slow start or a long stall
+   outlasts a phone's auto-lock, which would pause it. A preview in a card does not (0). A Mac's minimised or hidden
+   window keeps only the computer awake (1): the sound goes on, the screen may sleep (Windows does the same,
+   video_win.c) */
 static void keep_awake(int on) {
   if (on == awake)
     return;
@@ -1055,7 +1057,8 @@ void video_pump(void) {
   }
   if (!S.active && tgt.tex)
     gfx_target_free(&tgt); /* (no video: the texture's memory goes back) */
-  int on = st == VID_PLAYING && R.w >= SB_W * 0.9f ? 2 : 0;
+  int runs = st == VID_PLAYING || ((st == VID_LOADING || st == VID_BUFFERING) && !S.paused);
+  int on = runs && R.w >= SB_W * 0.9f ? 2 : 0;
 #if TARGET_OS_OSX
   SDL_Window *w = SDL_GL_GetCurrentWindow();
   if (on && w && (SDL_GetWindowFlags(w) & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN)))
