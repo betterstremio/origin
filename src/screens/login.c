@@ -39,6 +39,8 @@ static struct {
   char code[32], link[400], stat[256]; /* (a reason in the language: Russian's no-keys one is 222 bytes) */
   int qrOk, started;
   double pollAt;
+  double qrAgain; /* no code came: when it is asked for again (0: not) */
+  int qrFails;
   unsigned pollReq;
   int revealed;
   double revealAt;
@@ -85,6 +87,14 @@ static void on_read(int status, const unsigned char *body, size_t len, void *ud)
   }
   cJSON_Delete(j);
 }
+/* no code: said in its place, and asked for again on its own (5, 10, 20, then every 40 s): a TV is often at this page
+   before its network is up */
+static void qr_failed(const char *why) {
+  snprintf(L.stat, sizeof L.stat, "%s", why);
+  L.qrAgain = app_now() + 5 * (1 << (L.qrFails < 3 ? L.qrFails : 3));
+  L.qrFails++;
+  reveal();
+}
 static void on_create(int status, const unsigned char *body, size_t len, void *ud) {
   (void)len;
   (void)ud;
@@ -93,8 +103,7 @@ static void on_create(int status, const unsigned char *body, size_t len, void *u
   cJSON *j = status == 200 ? net_json(body) : NULL;
   const char *code = js_str(j, "code", NULL), *link = js_str(j, "link", NULL);
   if (!code || !*code) {
-    snprintf(L.stat, sizeof L.stat, "%s", T("QR unavailable — use email"));
-    reveal();
+    qr_failed(T("QR unavailable — use email"));
     cJSON_Delete(j);
     return;
   }
@@ -103,6 +112,7 @@ static void on_create(int status, const unsigned char *body, size_t len, void *u
   if (!L.link[0])
     snprintf(L.link, sizeof L.link, "https://link.stremio.com/%s", code);
   L.stat[0] = 0;
+  L.qrFails = 0;
   L.qrOk = 1; /* (no status under the code: it simply works) */
   L.pollAt = app_now() + 2.5;
   reveal(); /* everything comes in once the code is drawn */
@@ -113,13 +123,13 @@ static void on_nv_qr(int ok, const char *err, void *ud) {
   if (!L.svc)
     return;
   if (!ok) {
-    snprintf(L.stat, sizeof L.stat, "%s", T(err && *err ? err : "QR unavailable \xe2\x80\x94 use email"));
-    reveal();
+    qr_failed(T(err && *err ? err : "QR unavailable \xe2\x80\x94 use email"));
     return;
   }
   snprintf(L.code, sizeof L.code, "%s", nv_qr_code());
   snprintf(L.link, sizeof L.link, "%s", nv_qr_link());
   L.stat[0] = 0;
+  L.qrFails = 0;
   L.qrOk = 1;
   L.pollAt = app_now() + nv_qr_poll_s();
   reveal();
@@ -128,7 +138,7 @@ static void start_qr(void) {
   if (L.started)
     return;
   L.started = 1;
-  L.stat[0] = 0;
+  L.qrAgain = 0;
   L.qrOk = 0;
   if (L.svc)
     nv_qr_start(on_nv_qr, NULL);
@@ -568,6 +578,10 @@ static void tick(float dt) {
   osk_tick(&L.osk, dt);
   if (!L.revealed && app_now() >= L.revealAt)
     reveal();
+  if (L.qrAgain && app_now() >= L.qrAgain && !L.done && !L.loadingProfiles) {
+    L.started = 0;
+    start_qr();
+  }
   if (L.svc) {
     if (L.qrOk && !L.done && !L.polling && app_now() >= L.pollAt) {
       L.polling = 1;
