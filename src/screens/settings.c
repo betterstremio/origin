@@ -1687,13 +1687,13 @@ static void play_layout(void) {
       playS[n++] = playBase[18]; /* the sound on with the app away: a phone's (UIBackgroundModes audio) */
 #endif
   }
+  if (on)
+    playS[n++] = playBase[6];
+  playS[n++] = trailBase; /* the manual Trailer button too, so it stays when the previews are off */
 #if SB_DISCORD
   if (discord_available())
     playS[n++] = playBase[20]; /* the Discord status: a computer's, with the Discord app beside it */
 #endif
-  if (on)
-    playS[n++] = playBase[6];
-  playS[n++] = trailBase; /* the manual Trailer button too, so it stays when the previews are off */
   const TvCaps *tc = best_caps();
   if (tc && tc->dv) {
     if (!best_dv_prefer())
