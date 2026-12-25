@@ -57,9 +57,7 @@ static void on_addons(int changed, void *ud) {
   if (!changed)
     return;
   toast(T("Addons updated"), 2600, NULL);
-  board_invalidate();
-  board_live_changed();
-  board_kinds_stale();
+  board_addons_changed();
   homeSettingsWanted = 0;
   if (SCR == SCR_HOME && !player_open()) {
     rebuildWanted = 0; /* (this rebuild covers one that was waiting) */
@@ -98,6 +96,7 @@ void sync_tick(void) {
       board_invalidate_all();
       toast(T("Your Nuvio session ended. Sign in again"), 4000, NULL);
       if (acct_restore_kept()) {
+        board_invalidate_all(); /* (the kept account's own tabs and rows) */
         app_go(SCR_HOME, NULL, 1);
         sync_after_switch();
       } else

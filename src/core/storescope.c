@@ -368,6 +368,54 @@ int store_disconnect_scoped_key(const char *key) {
   cJSON_Delete(same);
   return store_sign_out() && ok;
 }
+/* ---- what each profile sees --------------------------------------------------------------------- */
+/* The switches that say what a profile's pages are made of (a name ending in * stands for every key that starts so):
+   each profile keeps its own, together under SEEN in its file. A file without them (written before they were each
+   profile's own, or a new profile's) leaves the ones in use, so nothing changes until the viewer changes it there.
+   (Not autoAddonOrder: the addons' order is one for the device, as 3.3.14 says) */
+#define SEEN "seen"
+static const char *const SEEN_KEYS[] = { "adOn_*",     "hrow_*",      "heroSource",   "liveAddon", "showsTab",
+                                         "moviesTab",  "animeTab",    "catalogueTab", "liveTab",   "homeCollections",
+                                         "homeMyList", "recsNoAnime", "recsOn" };
+static int seen_key(const char *k) {
+  for (unsigned i = 0; k && i < sizeof SEEN_KEYS / sizeof *SEEN_KEYS; i++) {
+    size_t l = strlen(SEEN_KEYS[i]) - 1;
+    if (SEEN_KEYS[i][l] == '*' ? !strncmp(k, SEEN_KEYS[i], l) : !strcmp(k, SEEN_KEYS[i]))
+      return 1;
+  }
+  return 0;
+}
+static cJSON *seen_copy(void) { /* NULL: no memory (the file is then as one from before) */
+  cJSON *o = cJSON_CreateObject(), *it;
+  cJSON_ArrayForEach(it, store_root_live()) {
+    if (!o || !seen_key(it->string))
+      continue;
+    cJSON *c = cJSON_Duplicate(it, 1);
+    if (!c || !cJSON_AddItemToObject(o, it->string, c)) {
+      cJSON_Delete(c);
+      cJSON_Delete(o);
+      return NULL;
+    }
+  }
+  return o;
+}
+static void seen_put(cJSON *o) { /* o's in the place of the ones in use; takes o */
+  cJSON *root = store_root_live(), *it = root->child;
+  while (it) {
+    cJSON *next = it->next;
+    if (seen_key(it->string))
+      cJSON_Delete(cJSON_DetachItemViaPointer(root, it));
+    it = next;
+  }
+  while ((it = o->child)) {
+    cJSON_DetachItemViaPointer(o, it);
+    if (seen_key(it->string))
+      cJSON_AddItemToObject(root, it->string, it);
+    else
+      cJSON_Delete(it);
+  }
+  cJSON_Delete(o);
+}
 void store_scope_swap(const char *from, const char *to, const char *const *keys, int n) {
   if (scopeObserver)
     scopeObserver(from, to);
@@ -384,6 +432,9 @@ void store_scope_swap(const char *from, const char *to, const char *const *keys,
     if (v)
       cJSON_AddItemToObject(o, keys[i], v);
   }
+  cJSON *seen = from ? seen_copy() : NULL;
+  if (seen)
+    cJSON_AddItemToObject(o, SEEN, seen);
   store_root_touched();
   if (!from)
     cJSON_Delete(o);
@@ -430,6 +481,11 @@ void store_scope_swap(const char *from, const char *to, const char *const *keys,
       if (v)
         cJSON_AddItemToObject(store_root_live(), keys[i], v);
     }
+  seen = in ? cJSON_DetachItemFromObjectCaseSensitive(in, SEEN) : NULL;
+  if (cJSON_IsObject(seen))
+    seen_put(seen);
+  else
+    cJSON_Delete(seen);
   if (in)
     live_marker(to, 1);
   cJSON_Delete(in);

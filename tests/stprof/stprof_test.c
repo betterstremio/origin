@@ -172,6 +172,8 @@ int main(int argc, char **argv) {
   char *before = cJSON_PrintUnformatted(store_node("lib"));
   char *beforeStreams = cJSON_PrintUnformatted(store_node("streams"));
 
+  store_set("adOn_sports", "off");
+
   /* switching: each its own list, progress and streams, and back exactly */
   sp_select(kid);
   CHECK(sp_current() == kid && sp_local_only() && !strcmp(sp_name(), "Kids"), "Kids in use, and local only");
@@ -180,12 +182,17 @@ int main(int argc, char **argv) {
   CHECK(!store_node("trackMem"), "Kids does not inherit the tracks the account's own remembered");
   put_lib("tt2", "Cartoon");
   store_set("recsLang1", "hi");
+  CHECK(!strcmp(store_get("adOn_sports", ""), "off"), "a new profile starts with the addons as they are switched");
+  store_remove("adOn_sports");
+  store_set("adOn_films", "off");
   store_set_node("trackMem", cJSON_Parse("{\"tt2\":{\"a\":{\"lang\":\"hi\"}}}"));
   for (int i = 0; i < 20; i++) {
     sp_select(SP_MAIN);
     char *now = cJSON_PrintUnformatted(store_node("lib")), *ns = cJSON_PrintUnformatted(store_node("streams"));
     CHECK(now && !strcmp(now, before) && ns && !strcmp(ns, beforeStreams), "the account's own is back byte for byte");
     CHECK(!strcmp(store_get("recsLang1", ""), ""), "and Kids' language did not follow");
+    CHECK(!strcmp(store_get("adOn_sports", ""), "off") && !store_get("adOn_films", NULL),
+          "and the addon it switched off is off, not the one Kids did");
     CHECK(!cJSON_GetObjectItem(store_node("trackMem"), "tt2") && cJSON_GetObjectItem(store_node("trackMem"), "tt1"),
           "and Kids' remembered tracks did not follow, the account's own did");
     free(now);
@@ -194,6 +201,7 @@ int main(int argc, char **argv) {
     CHECK(cJSON_GetObjectItem(store_node("lib"), "tt2") != NULL && !cJSON_GetObjectItem(store_node("lib"), "tt1"),
           "Kids has its own title only");
     CHECK(!strcmp(store_get("recsLang1", ""), "hi"), "and its language");
+    CHECK(!strcmp(store_get("adOn_films", ""), "off") && !store_get("adOn_sports", NULL), "and its addons");
     CHECK(cJSON_GetObjectItem(store_node("trackMem"), "tt2") && !cJSON_GetObjectItem(store_node("trackMem"), "tt1"),
           "and its own remembered tracks only");
   }

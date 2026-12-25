@@ -2355,7 +2355,7 @@ static void acct_add(void) {
 static void logout(void) {
   toast(T("Signing out…"), 1500, NULL);
   int saved = sb_logout();
-  board_invalidate();
+  board_invalidate_all();
   if (acct_restore_kept())
     acct_landed();
   else
@@ -2366,10 +2366,8 @@ static void logout(void) {
 static void on_sync_addons(int changed, void *ud) {
   (void)ud;
   toast(T(changed ? "Addons updated" : "Addons up to date"), 2000, NULL);
-  if (changed) {
-    board_invalidate();
-    board_live_changed();
-  }
+  if (changed)
+    board_addons_changed();
   int ac = cat_of(addonS);
   if (ac >= 0) {
     cats[ac].n = addon_opts();
@@ -2717,14 +2715,13 @@ static void set_val(Setting *o, const char *v, int dir) {
     return;
   }
   if (!strncmp(o->k, "adOn_", 5)) {
-    board_invalidate();
+    board_addons_changed();
     board_hero_changed(); /* (the catalogue chosen may be the one gone, or back) */
     int ac = cat_of(addonS);
     if (ac >= 0)
       cats[ac].n = addon_opts();
     subs_provider_opts();
     tabs_refresh();
-    board_live_changed();
     home_refresh();
     return;
   } /* an addon on/off here: rows, metadata and streams follow */

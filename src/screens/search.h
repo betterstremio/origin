@@ -21,6 +21,7 @@ void search_key_pos(int ki, float *x, float *y, float *w); /* from the keyboard'
 /* phones (screens/phone_search.c) */
 const char *search_query(void);
 void search_set_query(const char *q);
+void search_forget(void); /* another profile: the words, the results and the searches kept in memory */
 const ItemList *search_results(void);
 int search_busy(void);
 int search_failed(void);
