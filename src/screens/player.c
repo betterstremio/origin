@@ -1124,6 +1124,31 @@ static int short_clip_undecided(void) {
 static int clip_suspect(void) {
   return short_clip() || short_clip_undecided();
 }
+static int resume_sane(double sec) { /* a second a film can be at */
+  return isfinite(sec) && sec > 0 && sec <= 7 * 86400.0;
+}
+/* An end the player reports far from the length: the connection dropped for longer than the player holds and it took
+ * what it had for the whole file (mpv gives up reconnecting and says "end of file"). That is no title watched to its
+ * end: the same stream is asked again at the place reached. A second end within EARLY_END_SAME_SEC of it is believed (a
+ * file that is shorter than it says). 0: the end is real. */
+#define EARLY_END_LEFT_SEC 60
+#define EARLY_END_SAME_SEC 10
+static struct {
+  char id[80], vid[80];
+  double at;
+} earlyEnd;
+static double ended_early(void) {
+  double d = dur(), at = fmax(video_time(), P.lastPos);
+  if (P.isTrailer || !strcmp(P.type, "other") || live_channel() || !resume_sane(at) || d - at < EARLY_END_LEFT_SEC ||
+      at > d * 0.9)
+    return 0;
+  if (!strcmp(earlyEnd.id, P.id) && !strcmp(earlyEnd.vid, P.vid) && fabs(earlyEnd.at - at) < EARLY_END_SAME_SEC)
+    return 0;
+  snprintf(earlyEnd.id, sizeof earlyEnd.id, "%s", P.id);
+  snprintf(earlyEnd.vid, sizeof earlyEnd.vid, "%s", P.vid);
+  earlyEnd.at = at;
+  return at;
+}
 static void save_progress(int push) {
   double d = dur();
   if (!P.id[0] || P.isTrailer || live_channel() || d <= 0 || getenv("SB_PLAY_NOSAVE"))
@@ -1170,9 +1195,6 @@ static char resumeMsg[80];
    the same moment). A negative P.startAt is "Watch from the beginning". A saved place counts when it is of this very
    video (series: this episode), past 5 s and not within the last 30 s (or the length is unknown). Either way a place
    that is not a number or is over a week is no place: from the start. */
-static int resume_sane(double sec) {
-  return isfinite(sec) && sec > 0 && sec <= 7 * 86400.0;
-}
 static double resume_sec(int *fromLib) {
   *fromLib = 0;
   if (P.isTrailer || P.startAt < 0)
@@ -4607,6 +4629,13 @@ static char closeVid[80];
 static void play_stream(const Stream *s, const char *vid, double startAt);
 static void prepare(const char *vid, double startAt, int keepSubs);
 static int ph_rate_sync(void);
+/* this stream again from its link, at a place */
+static void play_again(double at) {
+  Stream again = P.st;
+  char vid[80];
+  snprintf(vid, sizeof vid, "%s", P.vid);
+  play_stream(&again, vid, resume_sane(at) ? at : 0);
+}
 static int can_play(const Stream *s) {
   return !(s->p2p || !strncmp(s->url, "p2p://", 6)) || p2p_available();
 } /* P2P streams need the engine library beside the app */
@@ -9160,6 +9189,13 @@ void player_tick(float dt) {
         mark_watched(1);
     }
     if (vs == VID_ENDED && !P.ended && r81_place_sure()) { /* (#81: not the end of a stream a seek replaces) */
+      double cut = clip_suspect() ? 0 : ended_early();
+      if (cut > 0) {
+        fprintf(stderr, "[player] the stream ended at %.0f s of %.0f: again from there\n", cut, dur());
+        save_progress(1);
+        play_again(cut);
+        return;
+      }
       P.ended = 1;
       if (short_clip()) {
         /* a stale link's notice clip, not the title: nothing is saved or marked and the next episode does not start;
@@ -12573,13 +12609,10 @@ static void ps_act(int id) {
     close_player(0, 0);
   } else if (id == PSB_NEXT) {
     try_next();
-  } else if (id == PSB_RETRY) { /* this stream again, from where it was */
-    Stream again = P.st;
-    char vid[80];
-    snprintf(vid, sizeof vid, "%s", P.vid);
-    double at = P.loadAt > 0 ? P.loadAt : P.lastPos; /* the place asked and not reached, else the last one reached (a seek
-                                                         moved it past the library's saved place); 0: the library's */
-    play_stream(&again, vid, resume_sane(at) ? at : 0);
+  } else if (id == PSB_RETRY) {
+    /* the place asked and not reached, else the last one reached (a seek moved it past the library's saved place); 0:
+       the library's */
+    play_again(P.loadAt > 0 ? P.loadAt : P.lastPos);
   } else if (id == PSB_SRC) { /* the title's list of sources, over the page the player was opened from */
     char type[16], pid[64], vid[80], name[256];
     snprintf(type, sizeof type, "%s", P.type);
