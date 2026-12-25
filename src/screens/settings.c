@@ -186,6 +186,24 @@ static unsigned qual_mask(const char *list) { /* the ticked types as bits (QUALO
   }
   return m ? m : 15u;
 }
+/* what a film's or series' page shows (screens/detail.c): stored as the ones taken off, so one added later is there */
+static const Opt PAGEO[] = {
+  { "facts", "Awards and country" }, { "synopsis", "Synopsis" }, { "people", "Cast and crew" }, { "poster", "Poster" }
+};
+static unsigned page_mask(const char *hidden) {
+  unsigned m = 0;
+  for (int i = 0; i < 4; i++)
+    if (!strstr(hidden, PAGEO[i].v))
+      m |= 1u << i;
+  return m;
+}
+/* a list of ticks: OK ticks and unticks, the page stays */
+static int is_ticks(const Setting *o) {
+  return !strcmp(o->k, "prefQuality") || !strcmp(o->k, "titleHide");
+}
+static unsigned tick_mask(const Setting *o, const char *value) {
+  return !strcmp(o->k, "titleHide") ? page_mask(value) : qual_mask(value);
+}
 static int is_sub_filter(const Setting *o) {
   return !strcmp(o->k, "subsShown");
 }
@@ -257,8 +275,8 @@ static int choice_selected(const Setting *o, int i, const char *value) {
       return i >= 2 && o->opts == fontChoices && !strcasecmp(o->opts[i].v, value + 7);
     return i < 2 && !strcmp(o->opts[i].v, value);
   }
-  if (!strcmp(o->k, "prefQuality"))
-    return (int)(qual_mask(value) >> i & 1u);
+  if (is_ticks(o))
+    return (int)(tick_mask(o, value) >> i & 1u);
   const char *code = o->opts[i].v;
   if (is_lang_filter(o) && !strcmp(value, "custom"))
     return filter_language_selected(o, code);
@@ -490,7 +508,7 @@ static Setting prefBase[PB_N], prefS[PB_N], autoBase[AB_N], autoS[AB_N];
 static Setting playBase[21], playS[22]; /* (and the Trailer row) */
 static Setting subsS[16];
 static Setting audS[5];
-static Setting lookS[10]; /* (6 everywhere, a TV's Screensaver, Text size and Screen fit: 9) */
+static Setting lookS[10]; /* (6 everywhere, a TV's Title page, Screensaver, Text size and Screen fit: 10) */
 static Setting tabS[6]; /* (the Live TV addon's choice comes after the five switches, with two addons or more) */
 static int ntabs = 5;
 #define HOME_ADDON_MAX 64 /* the addons with catalogues Home rows lists */
@@ -2024,6 +2042,9 @@ static void build(void) {
         "wide");
   set_s(&lookS[nlook++], "homeMyList", "My List on Home",
         "A row of the films and series you saved, right under Continue Watching", OO, 2, "false");
+  if (!form_touch()) /* (a phone's page is another) */
+    set_s(&lookS[nlook++], "titleHide", "Title page shows",
+          "Untick what you do not want on the page of a film or series", PAGEO, 4, "");
   set_s(&lookS[nlook++], "reduceMotion", "Reduce motion", "Stop automatic slides and card shine", OO, 2, "false");
   set_s(&lookS[nlook++], "posterShine", "Card shine", "The light that sweeps across a focused card", OO, 2, "true");
   lookS[nlook - 1].off = motion_reduced(); /* (Reduce motion stops it: greyed, and shown Off) */
@@ -2213,15 +2234,23 @@ static const char *val_text(const Setting *o, char *buf, size_t cap) {
   }
   if (is_sub_filter(o) && !strcmp(cur, "custom"))
     return T("Custom");
-  if (!strcmp(o->k, "prefQuality")) {
-    unsigned m = qual_mask(cur);
+  if (is_ticks(o)) {
+    unsigned m = tick_mask(o, cur);
     if (m == 15u)
       return T("All");
+    if (!m)
+      return T("None");
     size_t n = 0;
     buf[0] = 0;
+    if (o->opts == PAGEO) { /* (their names are too long for the row) */
+      for (int i = 0; i < 4; i++)
+        n += m >> i & 1u;
+      snprintf(buf, cap, "%d/4", (int)n);
+      return buf;
+    }
     for (int i = 0; i < 4; i++)
       if (m >> i & 1u)
-        n += (size_t)snprintf(buf + n, cap - n, "%s%s", n ? ", " : "", T(QUALO[i].lb));
+        n += (size_t)snprintf(buf + n, cap - n, "%s%s", n ? ", " : "", T(o->opts[i].lb));
     return buf;
   }
   if (!strcmp(o->k, "uiLang")) {
@@ -2564,6 +2593,18 @@ static void qual_toggle(int i) { /* the source types: stored in QUALO's order, n
   sound_play(SND_TOGGLE);
   S.dirty = 1;
   play_layout();
+}
+static void page_toggle(int i) {
+  unsigned t = page_mask(store_get("titleHide", "")) ^ (1u << i);
+  char b[48];
+  size_t n = 0;
+  b[0] = 0;
+  for (int j = 0; j < 4; j++)
+    if (!(t >> j & 1u))
+      n += (size_t)snprintf(b + n, sizeof b - n, "%s%s", n ? "," : "", PAGEO[j].v);
+  store_set("titleHide", b);
+  sound_play(SND_TOGGLE);
+  S.dirty = 1;
 }
 static struct {
   Setting *o;
@@ -3653,6 +3694,10 @@ static int key(int k) {
         qual_toggle(S.pick);
         return 1;
       }
+      if (!strcmp(o->k, "titleHide")) {
+        page_toggle(S.pick);
+        return 1;
+      }
       close_pick();
       set_val(&cats[S.cat].opts[S.idx], v, 0);
       return 1;
@@ -3751,8 +3796,8 @@ static int key(int k) {
     S.zone = 0;
     return 1;
   } else if ((k == K_LEFT || k == K_RIGHT) && op &&
-             (!strcmp(op->k, "autoBestOrder") || !strcmp(op->k, "autoAddonOrder") || !strcmp(op->k, "prefQuality") ||
-              !strcmp(op->k, "homeOrder") || is_home_ticks(op))) {
+             (!strcmp(op->k, "autoBestOrder") || !strcmp(op->k, "autoAddonOrder") || !strcmp(op->k, "homeOrder") ||
+              is_ticks(op) || is_home_ticks(op))) {
     if (k == K_RIGHT)
       open_pick();
     else
