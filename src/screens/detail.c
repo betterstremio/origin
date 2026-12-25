@@ -1359,7 +1359,9 @@ static void render(void) {
   } else {
     char vid[80];
     snprintf(vid, sizeof vid, "%s", D.p.it.videoId);
-    int oe = D.p.openStreams && D.p.reopenStreams && vid[0];
+    int oe = D.p.openStreams && D.p.reopenStreams;
+    if (!vid[0])
+      snprintf(vid, sizeof vid, "%s", film_vid());
     D.p.openStreams = 0;
     paint(); /* (Play is the way in, the best stream on or off) */
     if (oe)
@@ -1385,7 +1387,10 @@ static void on_meta(cJSON *m, void *ud) {
   if ((unsigned)(uintptr_t)ud != D.gen || SCR != SCR_DETAIL)
     return;
   if (!m) {
-    if (!D.meta)
+    if (!D.meta && D.p.openStreams && D.p.reopenStreams && !is_series()) { /* a film's streams need no details */
+      D.p.openStreams = 0;
+      detail_open_streams(film_vid());
+    } else if (!D.meta)
       toast(T("Could not load title"), 2000, NULL);
     return;
   }
