@@ -58,7 +58,7 @@ typedef struct {
   int sord[SRC_MAX], iord[SRC_MAX];
 } Group;
 static struct {
-  int open, zone; /* 0 list, 1 chips */
+  int open, zone; /* 0 list, 1 chips, 2 an episode's Watched pill, 3 Refresh sources */
   Tween x,
       op; /* the panel's slide and fade: an even ease-out (the quick-tween curve put it all in the first two frames) */
   Tween out;
@@ -559,6 +559,34 @@ static char emptyNote[200]; /* said instead of "No streams found." (an episode t
 void streams_empty_note(const char *t) {
   snprintf(emptyNote, sizeof emptyNote, "%s", t ? t : "");
 }
+/* asks the addons for the title's sources, from an empty list: as it opens, and again on Refresh sources */
+static void ask(void) {
+  S.t = app_now();
+  S.n = 0;
+  S.rev++;
+  S.idx = 0;
+  S.nseen = 0;
+  S.bestShown = 0;
+  groups_clear();
+  S.filter = -1;
+  S.chipIdx = 0;
+  S.nchips = 0;
+  /* Cap the total even when every addon returns a full list. The resume row has its own slot. */
+  int na = sb_stream_addons(S.type, S.vid, NULL, ADDONS_MAX);
+  S.per = na > STREAMS_MAX_KEPT / 40 ? STREAMS_MAX_KEPT / na : 40;
+  S.extra = S.per < 40 ? STREAMS_MAX_KEPT % na : 0;
+  S.tok++;
+  S.loading = 1;
+  qt_set(&S.chipsX, 0);
+  qt_set(&S.listY, 0);
+  Stream r;
+  S.resumeSum[0] = 0;
+  if (resume_load(&r)) {
+    add(&r, 1, 0, T("Last used"), 1);
+  } else
+    rebuild();
+  sb_streams(S.type, S.vid, on_part, on_done, (void *)(uintptr_t)S.tok);
+}
 void streams_show(const char *type, const char *id, const char *vid, const char *title, const char *epLabel) {
   emptyNote[0] = 0;
   char k[160];
@@ -596,16 +624,9 @@ void streams_show(const char *type, const char *id, const char *vid, const char 
     return;
   }
   snprintf(S.key, sizeof S.key, "%s", k);
-  S.t = app_now();
-  S.n = 0;
-  S.rev++;
-  S.idx = 0;
-  S.nseen = 0;
-  S.bestShown = 0;
   S.showAll = 0;
   S.preserveOrder = !strcmp(store_get("preserveAddonOrder", "false"), "true");
   best_only_langs_sig(S.onlySig);
-  groups_clear();
   snprintf(S.type, sizeof S.type, "%s", type);
   snprintf(S.id, sizeof S.id, "%s", id);
   snprintf(S.vid, sizeof S.vid, "%s", vid);
@@ -614,24 +635,7 @@ void streams_show(const char *type, const char *id, const char *vid, const char 
   S.langVer = audiolang_version();
   fprintf(stderr, "[streams] audio languages %s%s%s\n", S.langs.pri[0] ? S.langs.pri : "(none)",
           S.langs.fb[0] ? ", then " : "", S.langs.fb);
-  S.filter = -1;
-  S.chipIdx = 0;
-  S.nchips = 0;
-  /* Cap the total even when every addon returns a full list. The resume row has its own slot. */
-  int na = sb_stream_addons(type, vid, NULL, ADDONS_MAX);
-  S.per = na > STREAMS_MAX_KEPT / 40 ? STREAMS_MAX_KEPT / na : 40;
-  S.extra = S.per < 40 ? STREAMS_MAX_KEPT % na : 0;
-  S.tok++;
-  S.loading = 1;
-  qt_set(&S.chipsX, 0);
-  qt_set(&S.listY, 0);
-  Stream r;
-  S.resumeSum[0] = 0;
-  if (resume_load(&r)) {
-    add(&r, 1, 0, T("Last used"), 1);
-  } else
-    rebuild();
-  sb_streams(type, vid, on_part, on_done, (void *)(uintptr_t)S.tok);
+  ask();
 }
 void streams_close(int instant) {
   if (!S.open && !instant)
@@ -804,35 +808,51 @@ static void chip_go(int i) {
 static int can_retry(void) {
   return S.open && !S.closing && !S.loading && !S.n && !emptyNote[0] && !all_hidden() && S.filter < 0;
 }
+/* Refresh sources: every addon asked again, whatever the list holds (a link that died, an addon that was down) */
+static void refresh(void) {
+  if (!S.open || S.closing || S.loading) /* (loading: they are being asked) */
+    return;
+  if (S.info)
+    info_close();
+  S.zone = 0;
+  tween_set(&S.phA, 1);
+  tween_set(&S.msgA, 0);
+  tween_set(&S.spA, 1);
+  fpill_snap(&S.pill);
+  S.enterAt = app_now();
+  ask();
+}
 static void retry_act(int a, int b) {
   (void)a;
   (void)b;
-  if (!can_retry())
-    return;
-  groups_clear();
-  S.t = app_now();
-  S.tok++;
-  S.loading = 1;
-  S.nseen = S.idx = S.chipIdx = 0;
-  S.rev++;
-  render_chips();
-  tween_set(&S.msgA, 0);
-  tween_set(&S.spA, 1);
-  sb_streams(S.type, S.vid, on_part, on_done, (void *)(uintptr_t)S.tok);
+  if (can_retry())
+    refresh();
+}
+static void refresh_act(int a, int b) {
+  (void)a;
+  (void)b;
+  refresh();
 }
 static void show_all_act(int a, int b) {
   (void)a;
   (void)b;
   show_all();
 }
+/* Up from the first line of the list or from the providers: the Watched pill, or Refresh sources above it */
+static void zone_up(void) {
+  S.zone = is_ep_list() && S.zone != 2 ? 2 : 3;
+  sound_focus();
+}
 static int key(int k) {
-  if (S.zone == 2) { /* the Watched pill */
+  if (S.zone >= 2) { /* the Watched pill, and Refresh sources above it */
     if (k == K_OK)
-      ep_toggle();
+      S.zone == 2 ? ep_toggle() : refresh();
     else if (k == K_DOWN) {
-      S.zone = S.nchips > 1 ? 1 : 0;
+      S.zone = S.zone == 3 && is_ep_list() ? 2 : S.nchips > 1 ? 1 : 0;
       sound_focus();
-    } else if (k == K_BACK || k == K_LEFT)
+    } else if (k == K_UP && S.zone == 2)
+      zone_up();
+    else if (k == K_BACK || k == K_LEFT)
       streams_close(0);
     else
       nudge_start(&S.nudge, k);
@@ -874,13 +894,9 @@ static int key(int k) {
         show_all();
       else if (k == K_DOWN)
         nudge_start(&S.nudge, k);
-    } else if (k == K_UP) {
-      if (is_ep_list()) {
-        S.zone = 2;
-        sound_focus();
-      } else
-        nudge_start(&S.nudge, k);
-    } else if (k == K_BACK)
+    } else if (k == K_UP)
+      zone_up();
+    else if (k == K_BACK)
       streams_close(0);
     return 1;
   }
@@ -894,11 +910,8 @@ static int key(int k) {
       S.idx--;
     else if (S.nchips > 1)
       S.zone = 1;
-    else if (is_ep_list()) {
-      S.zone = 2;
-      sound_focus();
-    } else
-      nudge_start(&S.nudge, k);
+    else
+      zone_up();
   } else if (k == K_RIGHT) {
     if (chip_cur() < S.nchips - 1)
       chip_go(chip_cur() + 1); /* the next source, without going up to the tabs (#36) */
@@ -1313,6 +1326,20 @@ static void draw(void) {
     spinner(rtl ? lx - hw - 14 - 10 : lx + hw + 14 + 10, y + 15 + 1);
     gfx_opacity_pop();
   }
+  { /* Refresh sources, at the line's other end; faint while they are being asked */
+    int f = S.zone == 3;
+    const char *lb = T("Refresh sources");
+    float h = 40, w = 36 + 10 + text_width(lb, 21, 600, 0) + 22, px = rtl ? x0 : x0 + LW - w, py = y + 15 - h / 2;
+    if (S.open)
+      hit_act(px, py, w, h, refresh_act, 0, 0);
+    if (!f)
+      gfx_opacity_push(1 - 0.5f * S.spA.v);
+    gfx_offset_push(f ? nudge_x(&S.nudge) : 0, 0);
+    draw_pill(px, py, w, h, f, WHITE_A(20), "refresh", lb, rtl, al);
+    gfx_offset_pop();
+    if (!f)
+      gfx_opacity_pop();
+  }
   y += 30 + 6;
   text_draw(S.title, lx, y + (44 - text_line_height(36)) / 2, 36, 700, WHITE_A(255), -0.4f, LW, al);
   y += 44;
@@ -1350,7 +1377,7 @@ static void draw(void) {
       float th = 40, w = 36 + 10 + text_width(lb, 21, 600, 0) + 22, py = my + nl * 36 + 18,
             px = rtl ? lx - w : lx;
       hit_act(px, py, w, th, show_all_act, 0, 0);
-      draw_pill(px, py, w, th, S.zone != 2, WHITE_A(20), "eye", lb, rtl, al); /* (focused unless the Watched pill is) */
+      draw_pill(px, py, w, th, S.zone < 2, WHITE_A(20), "eye", lb, rtl, al); /* (focused unless a pill above is) */
     } else {
       text_draw(m, rtl ? lx - 22 : lx + 22, 28 + 8 * (1 - S.msgA.v), 26, 400, WHITE_A((int)(199 * S.msgA.v)), 0,
                 LW - 44, al);

@@ -89,6 +89,8 @@
   "Needed for picks. OK to add it from your phone": "Nécessaire pour les recommandations. OK pour l’ajouter depuis votre téléphone",
   "TMDB key": "Clé TMDB",
   "Home layout": "Disposition de l’Accueil",
+  "Combined": "Combiné",
+  "Combined: the billboard, then the selected title stays at the top over the rows": "Combiné : l’affiche en vedette, puis le titre sélectionné reste en haut, au-dessus des rangées",
   "Cinematic: a billboard and cards that open, as on Netflix": "Cinématographique : une affiche en vedette et des cartes qui s’ouvrent, comme sur Netflix",
   "Card opens after": "La carte s’ouvre après",
   "How long a card waits once you stop on it": "Combien de temps une carte attend quand vous vous arrêtez dessus",

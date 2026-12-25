@@ -1,9 +1,16 @@
 {
   "Home rows": "Rangées de l’accueil",
-  "Collections, and hide or list first the rows of your addons": "Collections, et masquer ou placer en premier les rangées de vos extensions",
   "Collections on Home": "Collections à l’accueil",
   "Your lists and imported collections as rows on Home, as on the Catalogue tab": "Vos listes et collections importées en rangées sur l’accueil, comme dans l’onglet Catalogue",
-  "Shown": "Affichée",
-  "Hidden": "Masquée",
-  "First": "En premier"
+  "Home rows follow": "Les lignes suivent",
+  "The catalogues and the order set in Nuvio, or your own choice here": "Les catalogues et l’ordre définis dans Nuvio, ou votre propre choix ici",
+  "This device": "Cet appareil",
+  "Catalogues from": "Catalogues de",
+  "The rows of every addon, or only one addon's": "Les lignes de tous les addons, ou d’un seul",
+  "Order of the rows": "Ordre des lignes",
+  "Put Home's rows in the order you want": "Mettez les lignes de l’Accueil dans l’ordre voulu",
+  "Show all": "Tout afficher",
+  "Hide all": "Tout masquer",
+  "Choose the addons, their catalogues and the order": "Choisissez les addons, leurs catalogues et l’ordre",
+  "Tap a row to pick it up, then tap its new place or use the arrows": "Touchez une ligne pour la prendre, puis touchez sa nouvelle place ou utilisez les flèches"
 }

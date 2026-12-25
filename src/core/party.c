@@ -17,6 +17,7 @@
 #define WAIT_LIMIT_MS 15000
 #define CLOCK_GAP_MS 400
 #define CLOCK_SAMPLES 4
+#define CLOCK_SLIP_MS 1000 /* the server's time and the one kept here differ by more: the clock here stood still */
 #define BUFFERING_REPORT_MS 1000
 #define OUTSIDE_TOGGLE_MS 1200
 #define SEEK_SETTLE_MS 2500
@@ -140,6 +141,23 @@ static void clock_sample(Party *p, long long serverMs, long long sentAt) {
   p->anchorServer = serverMs + rtt / 2;
   p->anchorMono = now;
   p->synced = 1;
+}
+
+/* asks the server for its time again (the first answer replaces what is kept) */
+static void clock_ask(Party *p) {
+  p->bestRtt = (long long)1 << 60;
+  p->clockLeft = CLOCK_SAMPLES;
+  p->nextClock = mono(p);
+}
+/* An answer that says the server's time: a phone, a computer or a TV that slept has a monotonic clock that did not
+   count it, and would place the film that much too early for as long as the party lasts */
+static void clock_check(Party *p, long long serverMs, long long sentAt) {
+  long long half = (mono(p) - sentAt) / 2, off = serverMs + half - party_now_ms(p);
+  if (!p->synced || (off < 0 ? -off : off) <= half + CLOCK_SLIP_MS)
+    return;
+  p->bestRtt = (long long)1 << 60;
+  clock_sample(p, serverMs, sentAt);
+  clock_ask(p);
 }
 
 static void emit(Party *p, const PartyEvent *e) {
@@ -671,6 +689,8 @@ static void send_media(Party *p, int withPlayback) {
 static void apply_snapshot(Party *p, const PartySnapshot *s, const Call *c) {
   if (!p->active)
     return;
+  if (s->serverTimeMs >= 0)
+    clock_check(p, s->serverTimeMs, c->sentAt);
   if (s->error[0]) {
     if (!strcmp(s->error, "not_member"))
       rejoin_or_finish(p);
@@ -1312,6 +1332,14 @@ void party_socket_closed(Party *p) {
 }
 void party_socket_text(Party *p, const char *text, size_t n) {
   rt_text(p->rt, text, n, mono(p));
+}
+
+void party_clock_moved(Party *p) {
+  if (!p->active)
+    return;
+  p->synced = 0; /* (the device's own clock until the server has answered) */
+  clock_ask(p);
+  refresh_members(p, NULL);
 }
 
 /* ---- starting and ending ---- */

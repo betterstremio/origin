@@ -60,6 +60,11 @@ ctl "dead=0"
 # 5. switching back to a kept profile downloads nothing before Home; the sync follows
 run kids2 "340:right,380:ok" 800
 check "back on Kids from the kept copy" "s.get('nvProfile')=='2' and 'tt0317219' in shown and nadd==1"
+# 5b. Nuvio's app made Kids use Sam's addons: seen in this run, not after another start
+ctl "primary=1"; run primary "340:ok" 900
+check "the primary's addons as soon as Nuvio says so" "s.get('nvProfile')=='2' and nadd==3 and [r['b'] for r in log if r['k']=='addons'][-1]==1"
+ctl "primary=0"; run own "340:ok" 900
+check "its own addons again" "nadd==1 and [r['b'] for r in log if r['k']=='addons'][-1]==2"
 # 6. the PIN: Locked (Right), wrong then right
 PIN="340:right,370:ok,420:ok,450:down,480:down,510:down,540:right,570:right,600:ok,  660:left,690:left,720:up,750:up,780:up,810:ok,840:right,870:ok,900:right,930:ok,960:down,990:left,1020:left,1050:ok,1080:down,1110:down,1140:right,1170:right,1200:ok"
 run pin "${PIN// /}" 1700

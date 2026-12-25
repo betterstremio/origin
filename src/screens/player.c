@@ -7285,7 +7285,19 @@ static void hand_draw(void) {
   if (handSnap.fbo && handA.v > 0.001f)
     gfx_image(handSnap.tex, 0, 0, SB_W, SB_H, 0, WHITE_A((int)(255 * handA.v + .5f)), 0, 1, 1, 0);
 }
+static unsigned bestTok, bestSess, nsrcSess;
+/* the choice of a stream that is out ends without an answer: something else was picked, or the player closes. "Finding
+   the next source" goes with it */
+static void best_drop(void) {
+  if (!bestTok)
+    return;
+  best_choose_cancel(bestTok);
+  bestTok = 0;
+  if (nsrcSess == bestSess)
+    toast_drop(T("Finding the next source\xe2\x80\xa6"));
+}
 static void prepare(const char *vid, double startAt, int keepSubs) {
+  best_drop(); /* (its answer would replace what is loaded now, even with another episode's stream) */
   resumeMsg[0] = 0;
   loadGen++;
   int again = P.open;
@@ -7525,7 +7537,6 @@ static void play_stream(const Stream *s, const char *vid, double startAt) {
 }
 /* "Play the best stream automatically": the title art comes up at once with one quiet line about the wait, Back
    cancels, and the pick plays through the normal path */
-static unsigned bestTok, bestSess;
 static void on_best_status(const char *t, void *ud) {
   /* (Kids mode keeps the plain wait line: the choice's line can be the chosen addon's name) */
   if (P.open && !P.closing && !P.started && bestTok && (unsigned)(uintptr_t)ud == bestSess && !kids_restricted())
@@ -7613,10 +7624,7 @@ static void open_title(const char *type, const char *id) {
     P.rateI = 0;
     video_set_rate(1);
   } /* another title plays at normal speed (the same one, a source change or a retry, keeps it: prepare() decides) */
-  if (bestTok) {
-    best_choose_cancel(bestTok);
-    bestTok = 0;
-  }
+  best_drop();
   if (!P.open) {
     memset(&P, 0, sizeof P);
     best_pass_clear(); /* (Next source's passes are this opening's alone) */
@@ -7730,7 +7738,6 @@ static void try_next(void) {
 }
 /* Next source: the film plays on while the next one is found, then that one plays from the same place (a debrid
    notice clip from the library's place); one that fails before its picture runs leads on to the next by itself */
-static unsigned nsrcSess;
 static void on_next_source(const Stream *s, const BestRate *r, void *ud) {
   if (!P.open || P.closing || (unsigned)(uintptr_t)ud != bestSess || nsrcSess != bestSess)
     return;
@@ -8225,10 +8232,7 @@ static double closeAt,
 static void close_player(int goNext, int goSim) {
   if (!P.open || P.closing)
     return;
-  if (bestTok) {
-    best_choose_cancel(bestTok);
-    bestTok = 0;
-  }
+  best_drop();
   partyapp_stop();
   P.closing = 1;
   seek_preview_clear();
@@ -10796,14 +10800,15 @@ static float col_item_h(TItem *it) {
   ti_meas(it);
   if (it->tool && it->sub[0]) {
     if (it->hh <= 0)
-      it->hh = 24 + 23 * 1.25f + 2 + 26 * text_wrap_count(it->sub, 6 + 232 - 18 - 24, 2, 21, 600, 0);
+      it->hh = 24 + text_line_height(23) + 2 +
+               fmaxf(26, text_line_height(21)) * text_wrap_count(it->sub, 6 + 232 - 18 - 24, 2, 21, 600, 0);
     return it->hh;
   }
   return it->k == 0   ? 24 + text_line_height(23)
          : it->k == 1 ? 58
-         : it->tool   ? 30 + 23 * 1.25f
-         : it->sub[0] ? 24 + 24 * 1.25f + 2 + text_line_height(21)
-                      : 30 + 24 * 1.25f;
+         : it->tool   ? 30 + text_line_height(23)
+         : it->sub[0] ? 24 + text_line_height(24) + 2 + text_line_height(21)
+                      : 30 + text_line_height(24);
 }
 static void draw_tray(void) {
   int ak = P.tray.kind < 0 ? -P.tray.kind : P.tray.kind;
@@ -10993,9 +10998,15 @@ static void draw_tray(void) {
       near *= TM.colBA.v;
       static UMemo colU[4][2];
       const char *h2 = um_upper(&colU[c][0], col->title);
-      text_draw(h2, colX + 18, colTop + 12, 21, 800, col_mix(WHITE_A(184), ACC2, near), 1.8f, 236, ALIGN_LEFT);
-      if (col->vl[0]) {
-        const char *v2 = um_upper(&colU[c][1], col->vl);
+      const char *v2 = col->vl[0] ? um_upper(&colU[c][1], col->vl) : "";
+      /* (a long heading at a large Text size: smaller, so its value keeps its place beside it) */
+      float hw = v2[0] ? 236 - 14 - text_width(v2, 21, 800, 0.5f) : 236;
+      int hpx = 21;
+      while (hpx > 15 && text_width(h2, hpx, 800, 1.8f) > hw)
+        hpx--;
+      text_draw(h2, colX + 18, colTop + 12 + (L18 - text_line_height(hpx)) / 2, hpx, 800,
+                col_mix(WHITE_A(184), ACC2, near), 1.8f, hw, ALIGN_LEFT);
+      if (v2[0]) {
         float va = TM.vkC == c && !strcmp(TM.vkU, "dly") ? TM.vkA.v : 1;
         text_draw(v2, colX + 254, colTop + 12 + 6 * (1 - va), 21, 800, WHITE_A((int)(255 * va)), 0.5f, 0, ALIGN_RIGHT);
       }
@@ -11117,13 +11128,14 @@ static void draw_tray(void) {
         if (it->sub[0] && it->tool) {
           float ly = yy + 12;
           text_draw(it->lb, tx, ly, px, 700, WHITE_A(255), 0, right - tx - 4, ALIGN_LEFT);
-          text_draw_wrapped(it->sub, tx, ly + px * 1.25f + 2, 6 + 232 - 18 - tx, 2, 21, 600, WHITE_A(184), 0,
+          text_draw_wrapped(it->sub, tx, ly + text_line_height(px) + 2, 6 + 232 - 18 - tx, 2, 21, 600, WHITE_A(184), 0,
                             ALIGN_LEFT, 26);
         } /* Auto-sync: what it did, on up to two lines */
         else if (it->sub[0]) {
           float ly = yy + 12;
           text_draw(it->lb, tx, ly, px, 700, WHITE_A(255), 0, right - tx - 4, ALIGN_LEFT);
-          text_draw(it->sub, tx, ly + px * 1.25f + 2, 21, 600, WHITE_A(184), 0, 6 + 232 - 18 - tx, ALIGN_LEFT);
+          text_draw(it->sub, tx, ly + text_line_height(px) + 2, 21, 600, WHITE_A(184), 0, 6 + 232 - 18 - tx,
+                    ALIGN_LEFT);
         }
         /* an addon's subtitle: its addon under it */
         else

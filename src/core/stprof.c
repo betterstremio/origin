@@ -10,9 +10,10 @@
 #include <string.h>
 #include <strings.h>
 
-static const char *const KEYS[] = { "lib",       "streams",   "recsDismissed", "recsDismissedTT", "cwDismissed",
-                                    "recsLang1", "recsLang2", "recsLang3",     "recsLang4",       "recsLang5",
-                                    "recsLang6", "recsLang7", "recsLang8",     "trackMem",        "watchHistoryGrant" };
+static const char *const KEYS[] = { "lib",         "streams",   "recsDismissed",     "recsDismissedTT",
+                                    "cwDismissed", "recsLang1", "recsLang2",         "recsLang3",
+                                    "recsLang4",   "recsLang5", "recsLang6",         "recsLang7",
+                                    "recsLang8",   "trackMem",  "watchHistoryGrant", "homeRows" };
 const char *const *sp_keys(int *n) {
   *n = (int)(sizeof KEYS / sizeof *KEYS);
   return KEYS;

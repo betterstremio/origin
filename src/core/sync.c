@@ -66,6 +66,9 @@ static void on_addons(int changed, void *ud) {
     board_rebuild();
   }
 }
+void sync_addons_again(void) {
+  sb_sync_addons(on_addons, NULL);
+}
 void sb_sync_soon(int force) {
   if (!libBoot)
     return; /* the pull a moment after start covers it */

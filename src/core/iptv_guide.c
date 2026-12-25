@@ -1,13 +1,16 @@
 #include "core/iptv_guide.h"
 #include "core/iptv.h"
-#include "core/reltime.h"
 #include <ctype.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <zlib.h>
 
 /* XMLTV subset: programme start, stop, channel and first title. No external resources.
-   The strings point into one owned copy. Keep only the next day. */
+   The strings point into one owned copy. Keep only the next day. It is read on the main thread, and a big provider's
+   guide has 50 000 programmes in the 16 MB taken of it: nothing here may be slow per programme (a sscanf and a timegm
+   for each time made that 0.3 s on a desktop, seconds on a TV). */
 typedef struct {
   char *id, *title;
   time_t start, stop;
@@ -29,29 +32,80 @@ static int by_time(const void *a, const void *b) {
   int cmp = strcmp(x->id, y->id);
   return cmp ? cmp : (x->start > y->start) - (x->start < y->start);
 }
+static int digits(const char *s, int n) { /* n digits, known to be digits */
+  int v = 0;
+  while (n--)
+    v = v * 10 + (*s++ - '0');
+  return v;
+}
+/* "20260102150405 +0100": the zone may be missing or named UTC, GMT or Z (all UTC), and so may the seconds */
 static int stamp(const char *s, time_t *out) {
-  if (!s || strspn(s, "0123456789") != 14)
+  size_t n = s ? strspn(s, "0123456789") : 0;
+  if (n != 14 && n != 12)
     return 0;
-  const char *tz = s + 14;
+  const char *tz = s + n;
   while (isspace((unsigned char)*tz))
     tz++;
-  if (*tz && (strlen(tz) != 5 || (*tz != '+' && *tz != '-') || strspn(tz + 1, "0123456789") != 4))
+  long off = 0;
+  if (*tz == '+' || *tz == '-') {
+    if (strspn(tz + 1, "0123456789") != 4 || tz[5])
+      return 0;
+    off = (digits(tz + 1, 2) * 60L + digits(tz + 3, 2)) * (*tz == '-' ? -60 : 60);
+  } else if (*tz && strcmp(tz, "UTC") && strcmp(tz, "GMT") && strcmp(tz, "Z"))
     return 0;
-  char iso[32];
-  snprintf(iso, sizeof iso, "%.4s-%.2s-%.2sT%.2s:%.2s:%.2s%.5s", s, s+4, s+6, s+8, s+10, s+12, tz);
-  return sb_parse_release(iso, out);
+  int y = digits(s, 4), m = digits(s + 4, 2), d = digits(s + 6, 2), hh = digits(s + 8, 2), mm = digits(s + 10, 2),
+      ss = n == 14 ? digits(s + 12, 2) : 0;
+  if (y < 1970 || y > 9999 || m < 1 || m > 12 || d < 1 || d > 31 || hh > 24 || mm > 59 || ss > 60 || off < -50400 ||
+      off > 50400)
+    return 0;
+  y -= m < 3; /* (the days since 1970, the year counted from March so that a leap day is its last) */
+  long era = y / 400, yoe = y - era * 400, doy = (153 * (m > 2 ? m - 3 : m + 9) + 2) / 5 + d - 1;
+  long days = era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468;
+  *out = (time_t)days * 86400 + hh * 3600L + mm * 60L + ss - off;
+  return 1;
+}
+/* "&#039;", "&#x27;" (PHP writes an apostrophe so, and Xtream panels are PHP): its UTF-8 in out, how much of s it is;
+   0 when it is not one, or a control character */
+static int char_ref(const char *s, char *out, int *n) {
+  if (s[0] != '&' || s[1] != '#')
+    return 0;
+  int hex = s[2] == 'x' || s[2] == 'X';
+  const char *p = s + 2 + hex, *q = p;
+  unsigned long c = 0;
+  for (; isxdigit((unsigned char)*q) && (hex || isdigit((unsigned char)*q)) && q - p < 8; q++)
+    c = c * (hex ? 16 : 10) + (unsigned long)(isdigit((unsigned char)*q) ? *q - '0' : (*q | 32) - 'a' + 10);
+  if (q == p || *q != ';' || c < 32 || c > 0x10ffff || (c >= 0xd800 && c < 0xe000))
+    return 0;
+  int k = 0;
+  if (c < 0x80)
+    out[k++] = (char)c;
+  else {
+    int more = c < 0x800 ? 1 : c < 0x10000 ? 2 : 3;
+    out[k++] = (char)((more == 1 ? 0xc0 : more == 2 ? 0xe0 : 0xf0) | c >> (6 * more));
+    while (more--)
+      out[k++] = (char)(0x80 | ((c >> (6 * more)) & 0x3f));
+  }
+  *n = k; /* (never longer than what it stands for) */
+  return (int)(q + 1 - s);
 }
 static void unescape(char *s) {
   static const char *const entity[] = { "&amp;", "&lt;", "&gt;", "&quot;", "&apos;" };
   char *out = s;
   while (*s) {
-    int k = 0;
     if (*s == '&') {
+      int k = 0, n;
       while (k < 5 && strncmp(s, entity[k], strlen(entity[k])))
         k++;
       if (k < 5) {
         *out++ = "&<>\"'"[k];
         s += strlen(entity[k]);
+        continue;
+      }
+      char u[4];
+      if ((k = char_ref(s, u, &n))) {
+        memcpy(out, u, (size_t)n);
+        out += n;
+        s += k;
         continue;
       }
     }
@@ -101,16 +155,62 @@ static int programme(char *p, Show *show) {
     return 0;
   *end = 0;
   unescape(show->id);
-  unescape(show->title);
-  return 1;
+  p += strspn(p, " \t\r\n");
+  if (!strncmp(p, "<![CDATA[", 9) && (end = strstr(p, "]]>"))) { /* (text as it is) */
+    show->title = p + 9;
+    *end = 0;
+  } else
+    unescape(show->title);
+  return *show->title != 0;
+}
+/* a gzip file (guides are often published as guide.xml.gz), up to the size read of any guide: its text, or NULL */
+static char *gunzip(const unsigned char *body, size_t len, size_t *n) {
+  z_stream z;
+  memset(&z, 0, sizeof z);
+  if (inflateInit2(&z, 16 + MAX_WBITS) != Z_OK)
+    return NULL;
+  z.next_in = (Bytef *)(uintptr_t)body;
+  z.avail_in = (uInt)len;
+  size_t cap = 0, o = 0;
+  char *out = NULL;
+  for (int rc = Z_OK; o < IPTV_MAX_BYTES;) {
+    if (o == cap) {
+      size_t nc = cap ? cap * 2 : 1u << 20;
+      char *t = realloc(out, nc + 1);
+      if (!t)
+        break; /* (its start, then) */
+      out = t;
+      cap = nc;
+    }
+    z.next_out = (Bytef *)out + o;
+    z.avail_out = (uInt)(cap - o);
+    rc = inflate(&z, Z_NO_FLUSH);
+    o = cap - z.avail_out;
+    if (rc == Z_STREAM_END && z.avail_in && inflateReset(&z) == Z_OK)
+      continue; /* (several, one after the other) */
+    if (rc != Z_OK)
+      break; /* the end, or where it is cut or damaged: what came before it is read */
+  }
+  inflateEnd(&z);
+  if (!o) {
+    free(out);
+    return NULL;
+  }
+  *n = o < IPTV_MAX_BYTES ? o : IPTV_MAX_BYTES;
+  return out;
 }
 IptvGuide *iptv_guide_read(const unsigned char *body, size_t len, time_t now) {
   if (!body || !len || len > IPTV_MAX_BYTES)
     return NULL;
   IptvGuide *g = calloc(1, sizeof *g);
-  if (!g || !(g->xml = malloc(len + 1)))
+  if (!g)
+    return NULL;
+  if (len > 2 && body[0] == 0x1f && body[1] == 0x8b)
+    g->xml = gunzip(body, len, &len);
+  else if ((g->xml = malloc(len + 1)))
+    memcpy(g->xml, body, len);
+  if (!g->xml)
     goto fail;
-  memcpy(g->xml, body, len);
   g->xml[len] = 0;
   char *p = g->xml;
   int cap = 0;
