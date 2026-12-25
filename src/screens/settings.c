@@ -4816,14 +4816,14 @@ static void draw_row(const Setting *o, int i, float x, float y, float h, int f, 
     uint32_t knobOff = light ? SET_CURRENT : SET_ICON, knobOn = light ? SET_CURRENT : SET_FOCUS_TEXT;
     uint32_t track = col_mix(trackOff, trackOn, kc), knob = col_mix(knobOff, knobOn, kc);
     gfx_rrect(sx, sy, 64, 36, 18, track);
-    gfx_circle(sx + 18 + 28 * kk, sy + 18, 14, knob);
+    gfx_circle(sx + 18 + 28 * (rtl ? 1 - kk : kk), sy + 18, 14, knob); /* (on: at the end of the line of reading) */
   } else if (!o->action && !o->info) { /* the value; one changed with Left / Right slides in from that side */
     const char *vt = rc->vt;
     float vy = y + h / 2 - 17, ve = since(r->vAt);
     float aw = rc->aw, bw = f ? rc->bw : 0, vw = rc->vw;
     uint32_t vc = light ? col_alpha(SET_FOCUS_TEXT, 0.7f) : SET_VALUE, cc = light ? col_alpha(SET_FOCUS_TEXT, 0.7f) : SET_VALUE;
     if (!o->off)
-      line(" \xe2\x80\xba", R, vy, 34, 26, 600, cc, 0, 0, ar);
+      line(rtl ? "\xe2\x80\xb9 " : " \xe2\x80\xba", R, vy, 34, 26, 600, cc, 0, 0, ar);
     float vx = rtl ? R + aw : R - aw;
     float va = 1, vd = 0;
     if (r->vDir && ve < 0.18f) {
@@ -4838,7 +4838,7 @@ static void draw_row(const Setting *o, int i, float x, float y, float h, int f, 
     if (va < 1)
       gfx_opacity_pop();
     if (light)
-      line("\xe2\x80\xb9 ", rtl ? vx + vw : vx - vw, vy, 34, 26, 600, cc, 0, 0, ar);
+      line(rtl ? " \xe2\x80\xba" : "\xe2\x80\xb9 ", rtl ? vx + vw : vx - vw, vy, 34, 26, 600, cc, 0, 0, ar);
     (void)bw;
   }
   if (o->off)
@@ -5410,8 +5410,14 @@ static void draw(void) {
     gfx_offset_push(0, fy);
     float x = rtl ? SB_W - WX - 20 : WX + 20, cy = (form_touch() ? phone_bottom() : SB_H) - 44 - 20;
     for (int i = 0; i < n; i++) {
+      if (ks[i].k2 &&
+          rtl) { /* (a hint's key is left of its words there too: the pair together, not one on each side) */
+        x -= key_hint(x, cy, ks[i].k2, ks[i].l, WHITE_A(220), 1) + 8;
+        x -= key_hint(x, cy, ks[i].k, NULL, WHITE_A(220), 1) + 40;
+        continue;
+      }
       if (ks[i].k2)
-        x += (rtl ? -1 : 1) * (key_hint(x, cy, ks[i].k, NULL, WHITE_A(220), rtl) + 8);
+        x += key_hint(x, cy, ks[i].k, NULL, WHITE_A(220), 0) + 8;
       x += (rtl ? -1 : 1) * (key_hint(x, cy, ks[i].k2 ? ks[i].k2 : ks[i].k, ks[i].l, WHITE_A(220), rtl) + 40);
     }
     gfx_offset_pop();
