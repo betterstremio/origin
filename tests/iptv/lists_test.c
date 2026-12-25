@@ -12,7 +12,9 @@
 #include "platform/plat.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <stdint.h>
 #include <string.h>
+#include <zlib.h>
 #include <unistd.h>
 #include <sys/stat.h>
 #include <time.h>
@@ -442,6 +444,50 @@ int main(void) {
   CHECK(!iptv_guide_shows(guide, "ab", sample, shows, 4) && !iptv_guide_shows(NULL, "abc", sample, shows, 4));
   iptv_guide_free(guide);
   CHECK(!iptv_guide_read((const unsigned char *)xml, 60, sample));
+  /* what guides out there hold: numeric references, CDATA, times without seconds or with a named zone, gzip */
+  const char *wild = "<tv><programme start='203001010900' stop='20300101110000 UTC' channel='a&#38;b'>"
+                     "<title>Don&#039;t &#x4C;ook &#233;t&#xE9; &#8364; &#0; &#xD800; &#38</title></programme>"
+                     "<programme start='20300101110000 -0130' stop='20300101160000 GMT' channel='a&amp;b'>"
+                     "<title><![CDATA[Tom & Jerry <live> &amp;]]></title></programme></tv>";
+  for (int gz = 0; gz < 2; gz++) {
+    unsigned char packed[2000];
+    size_t pn = strlen(wild);
+    memcpy(packed, wild, pn);
+    if (gz) { /* (cut in two gzip members, one after the other) */
+      size_t half = pn / 2, o = 0;
+      for (int k = 0; k < 2; k++) {
+        z_stream z;
+        memset(&z, 0, sizeof z);
+        CHECK(deflateInit2(&z, 6, Z_DEFLATED, 16 + MAX_WBITS, 8, Z_DEFAULT_STRATEGY) == Z_OK);
+        z.next_in = (Bytef *)(uintptr_t)(wild + (k ? half : 0));
+        z.avail_in = (uInt)(k ? pn - half : half);
+        z.next_out = packed + o;
+        z.avail_out = (uInt)(sizeof packed - o);
+        CHECK(deflate(&z, Z_FINISH) == Z_STREAM_END);
+        o = sizeof packed - z.avail_out;
+        deflateEnd(&z);
+      }
+      pn = o;
+    }
+    guide = iptv_guide_read(packed, pn, sample);
+    CHECK(iptv_guide_shows(guide, "a&b", sample, shows, 4) == 2);
+    CHECK(!strcmp(shows[0].title, "Don't Look \xc3\xa9t\xc3\xa9 \xe2\x82\xac &#0; &#xD800; &#38"));
+    CHECK(shows[0].start == sample - 1800 && shows[0].stop == sample + 5400);
+    CHECK(!strcmp(shows[1].title, "Tom & Jerry <live> &amp;") && shows[1].start == sample + 10800);
+    iptv_guide_free(guide);
+  }
+  for (int k = 0; k < 3000; k++) { /* every time as timegm reads it, whatever the date and the zone */
+    time_t at = (time_t)(((unsigned long long)k * 2654435761u) % 7000000000ull) + 86400, till = at + 60,
+           off = (k % 29 - 14) * 3600, local = at + off;
+    char st[40], en[40], one[300];
+    strftime(st, sizeof st, "%Y%m%d%H%M%S", gmtime(&local));
+    strftime(en, sizeof en, "%Y%m%d%H%M%S", gmtime(&till));
+    snprintf(one, sizeof one, "<programme start='%s %c%02d00' stop='%s' channel='c'><title>x</title></programme>", st,
+             off < 0 ? '-' : '+', abs((int)(off / 3600)), en);
+    guide = iptv_guide_read((const unsigned char *)one, strlen(one), at - 5);
+    CHECK(iptv_guide_shows(guide, "c", at - 5, shows, 4) == 1 && shows[0].start == at && shows[0].stop == till);
+    iptv_guide_free(guide);
+  }
   CHECK(!iptv_guide_set(LID, "file:///test.xml"));
   CHECK(iptv_guide_set(LID, "https://tv.example/guide.xml"));
   CHECK(!strcmp(lastFetchUrl, "https://tv.example/guide.xml"));
