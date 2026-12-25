@@ -250,6 +250,7 @@ int sb_forget_local(void) {
   store_remove("recsDismissed"); /* (the account's "Not interested", as the Nuvio sign-out and the swap treat it) */
   store_remove("recsDismissedTT");
   store_remove("streams");
+  store_remove("recentSearches");
   store_remove("trackMem"); /* (the audio and subtitles it remembered per series) */
   sp_forget(); /* (the profiles made here, and what each of them kept) */
   int saved = store_sign_out();
