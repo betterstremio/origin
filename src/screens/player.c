@@ -9363,7 +9363,7 @@ static struct {
   int n, down;
 } PS;
 static int ps_wanted(int *ids) {
-  int n = 0, src = !P.isTrailer && strcmp(P.type, "other");
+  int n = 0, src = !P.isTrailer && strcmp(P.type, "other") && !kids_active(); /* (Kids mode has no list to pick from) */
   if (P.failed) {
     if (P.autoNextAt)
       return 0; /* the app is already trying the next one */

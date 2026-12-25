@@ -1,0 +1,21 @@
+{
+  "A parent needs to set a TMDB key to check ratings.": "Yaş sınırlarını denetlemek için bir ebeveynin TMDB anahtarı ayarlaması gerekir.",
+  "Checking ratings…": "Yaş sınırları denetleniyor…",
+  "No eligible titles yet": "Henüz uygun içerik yok",
+  "Parent PIN for this TV": "Bu TV için ebeveyn PIN’i",
+  "Parent PIN for this computer": "Bu bilgisayar için ebeveyn PIN’i",
+  "Parent PIN for this device": "Bu cihaz için ebeveyn PIN’i",
+  "Choose a parent PIN for this TV. Your Nuvio PIN stays unchanged.": "Bu TV için bir ebeveyn PIN’i seçin. Nuvio PIN’iniz değişmez.",
+  "Choose a parent PIN for this computer. Your Nuvio PIN stays unchanged.": "Bu bilgisayar için bir ebeveyn PIN’i seçin. Nuvio PIN’iniz değişmez.",
+  "Choose a parent PIN for this device. Your Nuvio PIN stays unchanged.": "Bu cihaz için bir ebeveyn PIN’i seçin. Nuvio PIN’iniz değişmez.",
+  "Kids maximum age": "Çocuk modunda en yüksek yaş",
+  "Only rated titles at or below this age": "Yalnızca bu yaşa kadar uygun içerikler",
+  "Allow unrated Live TV in Kids": "Çocuk modunda sınıflandırılmamış canlı TV’ye izin ver",
+  "All channels will be available": "Tüm kanallar kullanılabilir olur",
+  "Start Kids mode": "Çocuk modunu başlat",
+  "Use this profile's PIN to start or leave": "Girmek veya çıkmak için bu profilin PIN’ini kullanın",
+  "Back: parent PIN": "Geri: ebeveyn PIN’i",
+  "Press OK to search": "Aramak için OK’a basın",
+  "OK to type, Down to search": "Yazmak için OK, aramak için Aşağı",
+  "Could not save Kids mode. Try again": "Çocuk modu kaydedilemedi. Yeniden deneyin"
+}

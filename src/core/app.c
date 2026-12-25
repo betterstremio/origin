@@ -1767,9 +1767,14 @@ void app_go_tab(Scr s) {
     app_go(s, NULL, 1);
 }
 int app_swipe_back_ok(void) {
-  return form_touch() && SCR != SCR_LOGIN && (app_overlay || nback || SCR != SCR_HOME);
+  return form_touch() && (kids_active() || (SCR != SCR_LOGIN && (app_overlay || nback || SCR != SCR_HOME)));
 }
 void app_back(void) {
+  if (kids_active() && form_touch()) { /* the swipe from the side: the parent's PIN, or out of its pad */
+    if (!player_open())
+      kids_key(K_BACK);
+    return;
+  }
   if (form_touch()) { /* a phone: the sheet, the page's own step back, the last page, Home, then Back twice leaves */
     if (app_overlay) {
       app_overlay->key(K_BACK);
@@ -2243,8 +2248,18 @@ void app_pointer_move(float x, float y) {
   PTR.dirty = 1;
 }
 void app_pointer_button(int down, float x, float y) {
-  if (kids_active())
+  if (kids_active()) { /* only what the Kids page or its PIN pad drew this frame, and only a finger: no focus, no menu
+                        */
+    const Hit *k = down && form_touch() && !player_open() ? hit_at(x, y) : NULL;
+    if (k && k->act) {
+      Hit h = *k;
+      idle_touch();
+      if (h.focus)
+        h.focus(h.a, h.b);
+      h.act(h.a, h.b);
+    }
     return;
+  }
   double now = NOW;
   PTR.x = x;
   PTR.y = y;
@@ -2455,7 +2470,7 @@ void app_pointer_wheel(float dx, float dy) {
 }
 /* a desktop's right button: the menu of the card under it (as holding OK on it); where there is none it does nothing */
 int app_pointer_menu(float x, float y) {
-  if (saver_on() || player_open())
+  if (saver_on() || player_open() || kids_active())
     return 0;
   PTR.x = x;
   PTR.y = y;
@@ -2528,6 +2543,8 @@ void app_key(int k, int down, int repeat) {
       idle_touch();
     if (player_open())
       player_key(k, down);
+    else if (down && k == K_ERASE && form_touch())
+      kids_text("\b"); /* the phone's own keyboard deletes */
     else if (down && !(repeat && k == K_OK))
       kids_key(k);
     return;
@@ -2792,8 +2809,11 @@ int app_edit(int cmd) {
 int app_text_held;
 #endif
 void app_text(const char *utf8) {
-  if (kids_active())
+  if (kids_active()) {
+    if (form_touch() && !player_open())
+      kids_text(utf8);
     return;
+  }
   idle_touch();
 #if SB_WINDOWED
   if (player_open() && !app_overlay) { /* typed over the film: its shortcuts, never the page under it */

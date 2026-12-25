@@ -1,0 +1,21 @@
+{
+  "A parent needs to set a TMDB key to check ratings.": "Родителю нужно указать ключ TMDB, чтобы проверять возрастные рейтинги.",
+  "Checking ratings…": "Проверка возрастных рейтингов…",
+  "No eligible titles yet": "Подходящих фильмов и сериалов пока нет",
+  "Parent PIN for this TV": "Родительский PIN для этого телевизора",
+  "Parent PIN for this computer": "Родительский PIN для этого компьютера",
+  "Parent PIN for this device": "Родительский PIN для этого устройства",
+  "Choose a parent PIN for this TV. Your Nuvio PIN stays unchanged.": "Выберите родительский PIN для этого телевизора. Ваш PIN Nuvio не изменится.",
+  "Choose a parent PIN for this computer. Your Nuvio PIN stays unchanged.": "Выберите родительский PIN для этого компьютера. Ваш PIN Nuvio не изменится.",
+  "Choose a parent PIN for this device. Your Nuvio PIN stays unchanged.": "Выберите родительский PIN для этого устройства. Ваш PIN Nuvio не изменится.",
+  "Kids maximum age": "Максимальный возраст в детском режиме",
+  "Only rated titles at or below this age": "Только фильмы и сериалы с рейтингом до этого возраста",
+  "Allow unrated Live TV in Kids": "Разрешить ТВ без рейтинга в детском режиме",
+  "All channels will be available": "Будут доступны все каналы",
+  "Start Kids mode": "Включить детский режим",
+  "Use this profile's PIN to start or leave": "Вход и выход по PIN этого профиля",
+  "Back: parent PIN": "Назад: родительский PIN",
+  "Press OK to search": "Нажмите OK для поиска",
+  "OK to type, Down to search": "OK — ввод, вниз — поиск",
+  "Could not save Kids mode. Try again": "Не удалось сохранить детский режим. Повторите попытку"
+}

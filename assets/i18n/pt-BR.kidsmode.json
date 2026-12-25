@@ -1,0 +1,21 @@
+{
+  "A parent needs to set a TMDB key to check ratings.": "Um responsável precisa configurar uma chave do TMDB para verificar as classificações.",
+  "Checking ratings…": "Verificando classificações…",
+  "No eligible titles yet": "Ainda não há títulos adequados",
+  "Parent PIN for this TV": "PIN dos pais para esta TV",
+  "Parent PIN for this computer": "PIN dos pais para este computador",
+  "Parent PIN for this device": "PIN dos pais para este dispositivo",
+  "Choose a parent PIN for this TV. Your Nuvio PIN stays unchanged.": "Escolha um PIN dos pais para esta TV. Seu PIN do Nuvio não muda.",
+  "Choose a parent PIN for this computer. Your Nuvio PIN stays unchanged.": "Escolha um PIN dos pais para este computador. Seu PIN do Nuvio não muda.",
+  "Choose a parent PIN for this device. Your Nuvio PIN stays unchanged.": "Escolha um PIN dos pais para este dispositivo. Seu PIN do Nuvio não muda.",
+  "Kids maximum age": "Idade máxima do modo infantil",
+  "Only rated titles at or below this age": "Somente títulos classificados até esta idade",
+  "Allow unrated Live TV in Kids": "Permitir TV ao vivo sem classificação no modo infantil",
+  "All channels will be available": "Todos os canais ficarão disponíveis",
+  "Start Kids mode": "Iniciar o modo infantil",
+  "Use this profile's PIN to start or leave": "Use o PIN deste perfil para entrar ou sair",
+  "Back: parent PIN": "Voltar: PIN dos pais",
+  "Press OK to search": "Pressione OK para buscar",
+  "OK to type, Down to search": "OK para digitar, para baixo para buscar",
+  "Could not save Kids mode. Try again": "Não foi possível salvar o modo infantil. Tente novamente"
+}

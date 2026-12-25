@@ -29,5 +29,6 @@ int kids_active(void);
 void kids_key(int k);
 void kids_tick(float dt);
 void kids_draw(void);
+void kids_text(const char *utf8); /* a phone: typed on the system's keyboard in Kids mode's search ("\b" deletes) */
 int kids_playable(const char *type, const char *id, const char *vid);
 #endif

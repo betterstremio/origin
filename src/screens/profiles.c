@@ -6,6 +6,7 @@
 #include "core/recs.h"
 #include "core/json.h"
 #include "screens/player.h"
+#include "screens/phone.h"
 #include "screens/btrailer.h"
 #include <stdlib.h>
 
@@ -704,11 +705,13 @@ static void kids_submit(int index, const char *pin, NvDoneCb done, void *ud) {
 }
 void kids_request(void) {
   int index = prof_current(), leaving = kids_active();
-  if (!index || (!leaving && prof_local() && !current_locked()))
-    return; /* (a Stremio profile's own PIN is the parent's, so it needs one) */
+  if (!leaving && (!index || (prof_local() && !current_locked())))
+    return; /* (a Stremio profile's own PIN is the parent's, so it needs one; leaving asks for no profile:
+               core/kidslock.h) */
   profiles_open(PF_SWITCH);
   P.pinFor = (NvProfile){ .index = index };
-  snprintf(P.pinFor.name, sizeof P.pinFor.name, "%s", T("Parent PIN for this TV"));
+  snprintf(P.pinFor.name, sizeof P.pinFor.name, "%s",
+           FORM_SAYS(T("Parent PIN for this TV"), T("Parent PIN for this computer"), T("Parent PIN for this device")));
   P.kids = 1;
   P.submit = kids_submit;
   P.onPin = kids_applied;
@@ -839,12 +842,215 @@ static void kids_rated(const Rating *rating, void *ud) {
       return;
     }
 }
+static void kids_play(void) {
+  if (K.index < 0 || K.index >= K.shown || (K.tab != KH_LIVE && !tmdb_has_key()))
+    return;
+  K.playing = K.rows[K.visible[K.index]];
+  if (!kids_playable(K.playing.type, K.playing.id, K.playing.vid)) {
+    K.playing.id[0] = 0;
+    return;
+  }
+  player_choose_restricted(K.playing.type, K.playing.id, K.playing.vid, K.playing.name);
+}
+/* ---- the Kids browser on a phone or a tablet: the same lists for a finger, a chip for each and the titles under them.
+   The lock at the top right (or Back) asks for the parent's PIN. Nothing of the app's other pages is drawn or reached
+ */
+static struct {
+  Scroller chips, list;
+  int typing, shown; /* shown: the chip last brought into view, + 1 */
+  double typedAt; /* the search runs a moment after the last letter */
+} KP;
+static void kp_kb(int on) {
+  if (on && !SDL_IsTextInputActive()) {
+    SDL_Rect r = { 0, (int)(phone_top_inset() * gfx_scale()), 10, 10 }; /* (clear of the status bar: Android would
+                                                                            move the page down for it) */
+    SDL_SetTextInputRect(&r);
+    plat_keyboard_field(K.query, KB_SEARCH);
+    SDL_StartTextInput();
+  } else if (!on && SDL_IsTextInputActive())
+    SDL_StopTextInput();
+  KP.typing = on;
+}
+static void kp_search(void) {
+  KP.typedAt = 0;
+  kids_reset();
+  scroller_set(&KP.list, 0);
+}
+static void kp_tab(int t, int b) {
+  (void)b;
+  if (t == K.tab)
+    return;
+  plat_haptic(HAPTIC_TICK);
+  kp_kb(0);
+  K.tab = t;
+  kp_search();
+}
+static void kp_play(int i, int b) {
+  (void)b;
+  kp_kb(0);
+  K.index = i;
+  kids_play();
+}
+static void kp_field(int a, int b) {
+  (void)a;
+  (void)b;
+  kp_kb(1);
+}
+static void kp_clear(int a, int b) {
+  (void)a;
+  (void)b;
+  K.query[0] = 0;
+  kp_search();
+  kp_kb(1);
+}
+static void kp_leave(int a, int b) {
+  (void)a;
+  (void)b;
+  kp_kb(0);
+  kids_request();
+}
+void kids_text(const char *u) {
+  if (kids_pad() || K.tab != KH_SEARCH || !KP.typing || !u)
+    return;
+  size_t n = strlen(K.query), m = strlen(u);
+  if (!strcmp(u, "\b")) {
+    while (n && (K.query[n - 1] & 0xc0) == 0x80)
+      n--;
+    if (n)
+      n--;
+    K.query[n] = 0;
+  } else if ((unsigned char)u[0] >= ' ' && n + m < sizeof K.query)
+    memcpy(K.query + n, u, m + 1);
+  else
+    return;
+  KP.typedAt = app_now();
+}
+static void kp_tick(float dt) {
+  if (KP.typing && !SDL_IsTextInputActive())
+    KP.typing = 0; /* (the system put its keyboard away) */
+  if (KP.typing && KP.list.drag)
+    kp_kb(0);
+  if (KP.typedAt > 0 && app_now() - KP.typedAt > 0.6)
+    kp_search();
+  scroller_tick(&KP.chips, dt);
+  scroller_tick(&KP.list, dt);
+}
+/* the keys a phone can still send: Back, and the keyboard's Enter */
+static void kp_key(int k) {
+  if (k == K_BACK && KP.typing)
+    kp_kb(0);
+  else if (k == K_BACK)
+    kp_leave(0, 0);
+  else if (k == K_OK && KP.typing) {
+    kp_kb(0);
+    kp_search();
+  }
+}
+static void kp_draw(void) {
+  float st, sb, sl, sr;
+  form_safe(&st, &sb, &sl, &sr);
+  int mir = ph_mirror_begin();
+  float bottom = SB_H - sb, y = phone_top_inset();
+  /* whose, and up to which age; the way out */
+  char line[128];
+  const char *who = prof_name();
+  snprintf(line, sizeof line, "%s%s%d+", who, *who ? "  \xc2\xb7  " : "", device_kids_limit());
+  text_draw(T("Kids"), PH_M, y + 8, 22, 800, PH_TXT, -0.4f, SB_W / 2, ALIGN_LEFT);
+  text_draw(line, PH_M, y + 10 + text_line_height(22), PH_TX_SMALL + 1, 500, PH_TXT2, 0, SB_W - 2 * PH_M - 60,
+            ALIGN_LEFT);
+  float bx = SB_W - PH_M - 18, by = y + PH_TOPBAR / 2 + 2;
+  gfx_circle(bx, by, 18, touch_pressed(NULL, kp_leave, 0, 0) ? WHITE_A(70) : WHITE_A(28));
+  icon_draw("p_lock", bx - 10, by - 10, 20, PH_TXT);
+  hit_act(bx - 24, by - 24, 48, 48, kp_leave, 0, 0);
+  y += PH_TOPBAR + 8;
+  /* the lists */
+  int nt = device_kids_live() ? 7 : 6;
+  float cx = PH_M - KP.chips.off, c0 = cx, onX = 0, onW = 0;
+  touch_region(0, y - 6, SB_W, PH_TOUCH, &KP.chips, NULL);
+  gfx_clip_push(0, y - 6, SB_W, PH_TOUCH);
+  for (int i = 0; i < nt; i++) {
+    const char *lb = T(kidTabs[i]);
+    float w = text_width(lb, PH_TX_SMALL + 1, 700, 0) + 26;
+    int on = i == K.tab, pr = touch_pressed(NULL, kp_tab, i, 0);
+    gfx_rrect(cx, y, w, 32, 16, on ? WHITE_A(255) : pr ? WHITE_A(60) : WHITE_A(20));
+    text_draw(lb, cx + w / 2, y + 16 - text_line_height(PH_TX_SMALL + 1) / 2.0f, PH_TX_SMALL + 1, 700,
+              on ? RGB(18, 18, 20) : PH_TXT, 0, 0, ALIGN_CENTER);
+    hit_act(cx - 4, y - 6, w + 8, PH_TOUCH, kp_tab, i, 0);
+    if (on) {
+      onX = cx + KP.chips.off;
+      onW = w;
+    }
+    cx += w + 8;
+  }
+  gfx_clip_pop();
+  scroller_limits(&KP.chips, 0, cx - c0 - 8 + 2 * PH_M - SB_W);
+  if (KP.shown != K.tab + 1) {
+    KP.shown = K.tab + 1;
+    if (onX < KP.chips.off + PH_M || onX + onW + PH_M > KP.chips.off + SB_W)
+      scroller_to(&KP.chips, fmaxf(0, fminf(onX - PH_M - 44, KP.chips.max)));
+  }
+  y += 44;
+  int keyless = !tmdb_has_key() && K.tab != KH_LIVE;
+  if (K.tab == KH_SEARCH && !keyless) {
+    float fw = SB_W - 2 * PH_M, fh = 46, ty = y + fh / 2 - text_line_height(PH_TX_BODY + 2) / 2.0f;
+    gfx_rrect(PH_M, y, fw, fh, 12, KP.typing ? WHITE_A(34) : WHITE_A(22));
+    if (KP.typing)
+      gfx_ring(PH_M, y, fw, fh, 12, 1.5f, WHITE_A(90));
+    icon_draw("ph_search", PH_M + 12, y + fh / 2 - 11, 22, PH_TXT2);
+    float w = 0;
+    if (*K.query)
+      w = text_draw(K.query, PH_M + 44, ty, PH_TX_BODY + 2, 500, PH_TXT, 0, fw - 88, ALIGN_LEFT) + 2;
+    else
+      text_draw(T("Search films and series"), PH_M + 44, ty, PH_TX_BODY + 2, 500, PH_TXT2, 0, fw - 60, ALIGN_LEFT);
+    if (KP.typing && fmod(app_now(), 1.0) < 0.6)
+      gfx_rect(PH_M + 44 + w, y + 12, 2, fh - 24, ACC | 0xff000000u);
+    hit_act(PH_M, y, fw - (*K.query ? 44 : 0), fh, kp_field, 0, 0);
+    if (*K.query) {
+      gfx_circle(PH_M + fw - 22, y + fh / 2, 12, touch_pressed(NULL, kp_clear, 0, 0) ? WHITE_A(90) : WHITE_A(46));
+      icon_draw("ph_close", PH_M + fw - 30, y + fh / 2 - 8, 16, RGB(12, 18, 30));
+      hit_act(PH_M + fw - 44, y, 44, fh, kp_clear, 0, 0);
+    }
+    y += fh + 10;
+  }
+  const char *say = keyless ? "A parent needs to set a TMDB key to check ratings."
+                    : K.shown || (K.tab == KH_SEARCH && !*K.query) ? NULL
+                    : K.checked < K.count                          ? "Checking ratings\xe2\x80\xa6"
+                                                                   : "No eligible titles yet";
+  if (say)
+    text_draw_wrapped(T(say), SB_W / 2, y + 40, SB_W - 4 * PH_M, 4, PH_TX_BODY + 1, 500, PH_TXT2, 0, ALIGN_CENTER,
+                      text_line_height(PH_TX_BODY + 1) * 1.25f);
+  int n = keyless ? 0 : K.shown;
+  float h = 58, y0 = y - KP.list.off;
+  touch_region(0, y, SB_W, bottom - y, NULL, &KP.list);
+  gfx_clip_push(0, y, SB_W, SB_H - y);
+  for (int i = 0; i < n; i++) {
+    float yy = y0 + i * h;
+    if (yy + h < y || yy > SB_H)
+      continue;
+    const KidTitle *t = &K.rows[K.visible[i]];
+    gfx_rrect(PH_M, yy + 3, SB_W - 2 * PH_M, h - 6, 12,
+              touch_pressed(NULL, kp_play, i, 0) ? RGB(32, 83, 132) : WHITE_A(16));
+    const char *rt = t->certificate.rating;
+    float rw = *rt ? text_width(rt, PH_TX_SMALL + 1, 600, 0) : 0;
+    text_draw(t->name, PH_M + 14, yy + h / 2 - text_line_height(PH_TX_BODY + 2) / 2.0f, PH_TX_BODY + 2, 600, PH_TXT, 0,
+              SB_W - 2 * PH_M - 28 - (rw > 0 ? rw + 12 : 0), ALIGN_LEFT);
+    if (rw > 0)
+      text_draw(rt, SB_W - PH_M - 14 - rw, yy + h / 2 - text_line_height(PH_TX_SMALL + 1) / 2.0f, PH_TX_SMALL + 1, 600,
+                PH_TXT2, 0, 0, ALIGN_LEFT);
+    hit_act(PH_M, yy, SB_W - 2 * PH_M, h, kp_play, i, 0);
+  }
+  gfx_clip_pop();
+  scroller_limits(&KP.list, 0, n * h + 16 - (bottom - y));
+  ph_mirror_end(mir);
+}
 void kids_tick(float dt) {
   if (kids_pad()) {
     tick(dt);
     return;
   }
   K.playing.id[0] = 0; /* back in the browser: revoke the playback grant */
+  if (form_touch())
+    kp_tick(dt);
   if (K.tab != KH_LIVE && !tmdb_has_key())
     return;
   if (K.ready && kids_local_tab() && K.sourceVersion != kids_source_version())
@@ -869,6 +1075,10 @@ void kids_tick(float dt) {
 void kids_key(int k) {
   if (kids_pad()) {
     key(k);
+    return;
+  }
+  if (form_touch()) {
+    kp_key(k);
     return;
   }
   int step = k == K_RIGHT ? 1 : k == K_LEFT ? -1 : 0;
@@ -901,19 +1111,17 @@ void kids_key(int k) {
     K.index++;
   else if (k == K_OK && K.index < 0 && K.tab == KH_SEARCH)
     K.editing = 1;
-  else if (k == K_OK && K.index >= 0 && K.index < K.shown && (K.tab == KH_LIVE || tmdb_has_key())) {
-    K.playing = K.rows[K.visible[K.index]];
-    if (!kids_playable(K.playing.type, K.playing.id, K.playing.vid)) {
-      K.playing.id[0] = 0;
-      return;
-    }
-    player_choose_restricted(K.playing.type, K.playing.id, K.playing.vid, K.playing.name);
-  }
+  else if (k == K_OK)
+    kids_play();
 }
 void kids_draw(void) {
   gfx_rect(0, 0, SB_W, SB_H, RGB(12, 18, 30));
   if (kids_pad()) {
     draw();
+    return;
+  }
+  if (form_touch()) {
+    kp_draw();
     return;
   }
   char line[256];

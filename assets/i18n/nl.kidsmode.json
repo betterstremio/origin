@@ -1,0 +1,21 @@
+{
+  "A parent needs to set a TMDB key to check ratings.": "Een ouder moet een TMDB-sleutel instellen om leeftijdskeuringen te controleren.",
+  "Checking ratings…": "Leeftijdskeuringen controleren…",
+  "No eligible titles yet": "Nog geen geschikte titels",
+  "Parent PIN for this TV": "Ouderlijke pincode voor deze tv",
+  "Parent PIN for this computer": "Ouderlijke pincode voor deze computer",
+  "Parent PIN for this device": "Ouderlijke pincode voor dit apparaat",
+  "Choose a parent PIN for this TV. Your Nuvio PIN stays unchanged.": "Kies een ouderlijke pincode voor deze tv. Je Nuvio-pincode blijft gelijk.",
+  "Choose a parent PIN for this computer. Your Nuvio PIN stays unchanged.": "Kies een ouderlijke pincode voor deze computer. Je Nuvio-pincode blijft gelijk.",
+  "Choose a parent PIN for this device. Your Nuvio PIN stays unchanged.": "Kies een ouderlijke pincode voor dit apparaat. Je Nuvio-pincode blijft gelijk.",
+  "Kids maximum age": "Maximale leeftijd in de kindermodus",
+  "Only rated titles at or below this age": "Alleen titels met een keuring tot en met deze leeftijd",
+  "Allow unrated Live TV in Kids": "Live-tv zonder keuring toestaan in de kindermodus",
+  "All channels will be available": "Alle zenders zijn dan beschikbaar",
+  "Start Kids mode": "Kindermodus starten",
+  "Use this profile's PIN to start or leave": "Gebruik de pincode van dit profiel om te starten of te stoppen",
+  "Back: parent PIN": "Terug: ouderlijke pincode",
+  "Press OK to search": "Druk op OK om te zoeken",
+  "OK to type, Down to search": "OK om te typen, Omlaag om te zoeken",
+  "Could not save Kids mode. Try again": "De kindermodus kon niet worden opgeslagen. Probeer het opnieuw"
+}

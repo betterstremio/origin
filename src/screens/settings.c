@@ -1776,7 +1776,10 @@ static int kids_options(int n, int nuvio) {
   set_s(&profS[n++], "kidsAgeSetup", "Kids maximum age", "Only rated titles at or below this age", KIDS_AGES, 8, "7");
   set_s(&profS[n++], "kidsLiveSetup", "Allow unrated Live TV in Kids", "All channels will be available", OO, 2, "false");
   set_act(&profS[n++], "__kids", "Start Kids mode",
-          nuvio ? "Choose a parent PIN for this TV. Your Nuvio PIN stays unchanged." : "Use this profile's PIN to start or leave");
+          nuvio ? FORM_SAYS("Choose a parent PIN for this TV. Your Nuvio PIN stays unchanged.",
+                            "Choose a parent PIN for this computer. Your Nuvio PIN stays unchanged.",
+                            "Choose a parent PIN for this device. Your Nuvio PIN stays unchanged.")
+                : "Use this profile's PIN to start or leave");
   return n;
 }
 static int prof_opts(void) {
@@ -1801,7 +1804,7 @@ static int prof_opts(void) {
     set_act(&profS[nprof++], "__profiles", "Switch profile", "See who\xe2\x80\x99s watching");
     set_s(&profS[nprof++], "askProfile", "Ask who\xe2\x80\x99s watching at start",
           "Off: straight into the last profile", OO, 2, "true");
-    if (prof_current() > 0 && !form_touch())
+    if (prof_current() > 0)
       nprof = kids_options(nprof, 1);
   } else if (sb_signed_in()) { /* Stremio has no profiles of its own: these are kept on this device */
     int np = prof_count(), cur = prof_current();
@@ -1822,7 +1825,7 @@ static int prof_opts(void) {
       set_act(&profS[nprof++], "__profpin", T(locked ? "Change PIN" : "Set a PIN"),
               T1("For {s}: asked before it opens", "s", prof_name()));
       profS[nprof - 1].raw = 1;
-      if (locked && !form_touch())
+      if (locked)
         nprof = kids_options(nprof, 0);
       if (locked)
         set_act(&profS[nprof++], "__profpinoff", "Remove PIN", "");
