@@ -34,6 +34,9 @@ void player_away_save(int leaving); /* desktop: save the place of a film that pl
 #if SB_BG_AUDIO
 int player_away_sound(void); /* 1: the film goes on as sound while the app is away (Play in the background) */
 #endif
+#if SB_PIP
+void player_pip_tick(void); /* picture in picture: each turn of the loop, the app away or not */
+#endif
 int player_nerd_lines(char (*out)[120], int max); /* Stats for nerds: what plays and how */
 int player_art_full(void);
 int player_live(void); /* the picture is up: the window must be transparent */

@@ -2910,6 +2910,11 @@ void app_away_tick(void) {
     if (awaySound) {
       NOW = SDL_GetTicks() / 1000.0; /* (app_tick does not run while away: the saves every 10 s are timed by this) */
       player_away_save(0);
+#if SB_PIP
+      player_pip_tick();
+      if (video_pip_closed())
+        awaySound = 0; /* its window closed: the film is paused, as when the app is left without it */
+#endif
     }
     return;
   }

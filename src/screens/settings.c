@@ -397,6 +397,9 @@ static const Opt TRAILL[] = { { "auto", "Same as audio language" },
                               { "chi", "Chinese" } }; /* Trailer language: TMDB's trailers in these (trailer.c) */
 static Setting trailBase; /* its row: not in playBase, whose size another row changes too */
 static const Opt RESO[] = { { "auto", "Best this TV can show" }, { "2160", "4K" }, { "1080", "1080p" }, { "720", "720p" } };
+#if SB_PIP
+static Setting pipAutoBase; /* Picture in picture (iPhone, iPad) */
+#endif
 static const Opt STYPEO[] = {
   { "both", "Debrid, Direct, P2P" },         { "direct", "Direct, Debrid, P2P" },
   { "debridp2p", "Debrid, P2P, Direct" },    { "directp2p", "Direct, P2P, Debrid" },
@@ -1686,6 +1689,10 @@ static void play_layout(void) {
     if (i == 2)
       playS[n++] = playBase[18]; /* the sound on with the app away: a phone's (UIBackgroundModes audio) */
 #endif
+#if SB_PIP
+    if (i == 2 && video_pip_supported())
+      playS[n++] = pipAutoBase; /* the film in the system's small window over the other apps */
+#endif
   }
 #if SB_DISCORD
   if (discord_available())
@@ -1911,6 +1918,10 @@ static void build(void) {
   set_s(&playBase[19], "externalPlayer", "Player",
         "Another app: each stream opens in a video player you pick, such as VLC, MX Player, Nova or Vimu", EXTP, 2,
         "origin");
+#if SB_PIP
+  set_s(&pipAutoBase, "pipAuto", "Picture in Picture",
+        "When you leave the app, the film goes on in a small window over the other apps", OO, 2, "false");
+#endif
   set_s(&playBase[3], "bgTrailer", "Background trailers", "A trailer plays in the focused card after a few seconds", OO,
         2, bgt_default_on());
   set_s(&autoBase[AB_ON], "autoBest", "Play automatically", "", OO, 2, SB_BEST_ON_BY_DEFAULT ? "true" : "false");
