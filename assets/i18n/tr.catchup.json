@@ -89,6 +89,8 @@
   "Needed for picks. OK to add it from your phone": "Öneriler için gerekli. Telefondan eklemek için OK",
   "TMDB key": "TMDB anahtarı",
   "Home layout": "Ana Sayfa düzeni",
+  "Combined": "Birleşik",
+  "Combined: the billboard, then the selected title stays at the top over the rows": "Birleşik: öne çıkan afiş, ardından seçili yapım satırların üzerinde, en üstte kalır",
   "Cinematic: a billboard and cards that open, as on Netflix": "Sinematik: öne çıkan bir afiş ve açılan kartlar, Netflix’teki gibi",
   "Card opens after": "Kart şu süre sonra açılır",
   "How long a card waits once you stop on it": "Üzerinde durduktan sonra bir kartın ne kadar beklediği",

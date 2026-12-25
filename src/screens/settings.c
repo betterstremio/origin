@@ -726,7 +726,7 @@ static int lang_opts(void) {
 static const Opt PREV[] = {
   { "imdb", "Short clips" }, { "trailer", "Trailer" }, { "off", "Off" }, { "title", "The title itself" }
 }; /* (The title itself last: flicking through the values does not stop on its warning) */
-static const Opt HLAY[] = { { "cinematic", "Cinematic" }, { "classic", "Classic" } };
+static const Opt HLAY[] = { { "cinematic", "Cinematic" }, { "combined", "Combined" }, { "classic", "Classic" } };
 static const Opt CDLY[] = {
   { "120", "At once" }, { "250", "0.25 s" }, { "400", "0.4 s" },
   { "600", "0.6 s" },   { "1000", "1 s" },   { "1500", "1.5 s" }
@@ -790,9 +790,12 @@ static int recs_opts(void) {
 #undef HERE
     set_act(&recsS[n++], "__tmdbKey", "TMDB key", d);
   }
-  set_s(&recsS[n++], "homeLayout", "Home layout", "Cinematic: a billboard and cards that open, as on Netflix", HLAY, 2,
-        "cinematic");
-  if (strcmp(store_get("homeLayout", "cinematic"), "classic"))
+  const char *hl = store_get("homeLayout", "cinematic");
+  set_s(&recsS[n++], "homeLayout", "Home layout",
+        !strcmp(hl, "combined") ? "Combined: the billboard, then the selected title stays at the top over the rows"
+                                : "Cinematic: a billboard and cards that open, as on Netflix",
+        HLAY, (int)(sizeof HLAY / sizeof HLAY[0]), "cinematic");
+  if (strcmp(hl, "classic") && strcmp(hl, "combined"))
     set_s(&recsS[n++], "cardDelay", "Card opens after", "How long a card waits once you stop on it", CDLY,
           (int)(sizeof CDLY / sizeof CDLY[0]), "250");
   hero_opts(&recsS[n], &n);
@@ -2525,11 +2528,12 @@ static float right_w(const Setting *o,
 static int keep_ds(const Setting *o) {
   return (o >= supS && o < supS + sizeof supS / sizeof *supS) || (o > homeS && o < homeS + nhome) ||
          !strcmp(o->k, "autoBest") || !strcmp(o->k, "autoBestMode") || !strcmp(o->k, "autoBestWait") ||
-         !strcmp(o->k, "__bestLang") ||
-         !strcmp(o->k, "autoBestOrder") || !strcmp(o->k, "autoAddonOrder") || !strcmp(o->k, "prefRes") ||
-         !strcmp(o->k, "prefQuality") || !strcmp(o->k, "prefStreamType") || !strcmp(o->k, "bgPreview") || !strcmp(o->k, "__tmdbKey") ||
-         !strncmp(o->k, "__tmdb", 6);
-} /* (bgPreview: its warning about rate limits has to be read; the TMDB key: how to add it) */
+         !strcmp(o->k, "__bestLang") || !strcmp(o->k, "autoBestOrder") || !strcmp(o->k, "autoAddonOrder") ||
+         !strcmp(o->k, "prefRes") || !strcmp(o->k, "prefQuality") || !strcmp(o->k, "prefStreamType") ||
+         !strcmp(o->k, "bgPreview") || !strcmp(o->k, "__tmdbKey") || !strncmp(o->k, "__tmdb", 6) ||
+         (!strcmp(o->k, "homeLayout") && !strcmp(store_get("homeLayout", "cinematic"), "combined"));
+} /* (bgPreview: its warning about rate limits has to be read; the TMDB key: how to add it; the combined Home: its name
+     does not say what it does) */
 static int ds_lines(const Setting *o) {
   if (!o->ds[0] || !keep_ds(o))
     return 0;

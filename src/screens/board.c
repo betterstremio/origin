@@ -185,6 +185,7 @@ typedef struct {
   double remAt;
   /* the cinematic Home: its billboard (the Top picks in feat[]), the button in focus on it, its picture crossfading */
   int bill, cine, billBtn;
+  int combo; /* the combined layout: the cinematic billboard, then the classic hero over the rows */
   int recsFeat; /* feat[] holds a For You page's billboard (else the Cinemeta spotlight's titles) */
   unsigned recsVer;
   double tabReadyAt;
@@ -215,16 +216,30 @@ static Board *cur(void) {
 static int live_list(const Board *b) {
   return b->kind == 1 && b->dtype == 5 && !form_touch();
 }
-/* laid out as Home (the billboard, the cinematic rows): Home, and the Shows / Movies tabs in the cinematic layout; the
-   other Discover board (phones, the classic layout) keeps its own spotlight */
+/* Settings > Home layout, on Home and the Shows / Movies tabs */
+enum { LAY_CLASSIC, LAY_CINE, LAY_COMBO };
+static int layout_want(void) {
+  const char *l = store_get("homeLayout", "cinematic");
+  return !strcmp(l, "classic") ? LAY_CLASSIC : !strcmp(l, "combined") ? LAY_COMBO : LAY_CINE;
+}
+static void layout_set(Board *b, int l) {
+  b->cine = l == LAY_CINE;
+  b->combo = l == LAY_COMBO;
+}
+/* the layouts that open on a billboard */
+static int billed(const Board *b) {
+  return b->cine || b->combo;
+}
+/* laid out as Home (the billboard, the cinematic rows): Home, and the Shows / Movies tabs in the layouts with a
+   billboard; the other Discover board (phones, the classic layout) keeps its own spotlight */
 static int lay0(const Board *b) {
-  return b->kind == 0 || (b->kind == 1 && b->cine);
+  return b->kind == 0 || (b->kind == 1 && billed(b));
 }
 static int spot1(const Board *b) {
-  return b->kind == 1 && !b->cine && b->dtype != 3; /* (the Catalogue has no spotlight, in either layout) */
+  return b->kind == 1 && !billed(b) && b->dtype != 3; /* (the Catalogue has no spotlight, in either layout) */
 }
 static int spotk(const Board *b) {
-  return spot1(b) || (b->bill && b->cine);
+  return spot1(b) || (b->bill && billed(b));
 } /* a spotlight: Discover's, or the billboard */
 static int spotOn(Board *b) {
   return spotk(b) && b->featOn;
@@ -367,7 +382,7 @@ int board_on_billboard(void) {
   if (b && b->pointerBrowse)
     return 0;
 #endif
-  return b && !topNav.active && spotOn(b) && b->cine && b->bill;
+  return b && !topNav.active && spotOn(b) && billed(b) && b->bill;
 }
 /* Channel + / - in the Live TV player: the channel next to this one in the row it was picked from (the Live TV page
    first, then the other boards: Home's favourite channels), wrapping at the row's ends; that row's focus moves along,
@@ -454,7 +469,7 @@ int board_near_items(const Item **out, int max) {
 }
 int board_spot_up(void) {
   Board *b = cur();
-  return b && b->featOn && !topNav.active && !(b->cine && b->bill);
+  return b && b->featOn && !topNav.active && !(billed(b) && b->bill);
 } /* (a spotlight with no place for a video; the cinematic billboard has one) */
 
 /* ---- rows ---- */
@@ -1221,7 +1236,7 @@ static void bill_fill(Board *b, int first, int pg) {
     b->featIdx = 0;
   for (int i = 0; i < NFEAT; i++)
     tween_set(&b->dotW[i], i == b->featIdx ? 34 : 10);
-  if ((first || !was) && b->cine)
+  if ((first || !was) && billed(b))
     b->featOn = 1; /* Home opens on its billboard */
 }
 /* ---- the Anime tab (dtype 4): the rows are planned by core/anime_page.c from AniList and the taste; this is only the
@@ -1345,7 +1360,7 @@ static void build_catalog_rows(Board *b, int disc, int keep) {
   b->gen++;
   b->winRow = -1;
   if (!disc) {
-    b->cine = b->kind == 0 && strcmp(store_get("homeLayout", "cinematic"), "classic");
+    layout_set(b, b->kind == 0 ? layout_want() : LAY_CLASSIC);
     bill_fill(b, !keep, 0);
     board_cw_row(b);
     board_ml_row(b);
@@ -1388,7 +1403,7 @@ static void build_catalog_rows(Board *b, int disc, int keep) {
     pinned_rows(b);
   }
   if (disc) {
-    b->cine = b->dtype && strcmp(store_get("homeLayout", "cinematic"), "classic");
+    layout_set(b, b->dtype ? layout_want() : LAY_CLASSIC);
     if (b->dtype == 0 || b->dtype == 3)
       col_disc_rows(b); /* (the collections live on the Catalogue now; phones' Discover keeps them) */
   }
@@ -1599,7 +1614,7 @@ static void feat_done(Board *b) {
     return;
   }
   b->recsFeat = 0;
-  if (b->cine) {
+  if (billed(b)) {
     b->bill = 1;
     if (b->rowIdx == 0 && !(b->n && b->rows[0].col)) {
       b->featOn = 1; /* the tab opens on its billboard, as Home does (unless the rows were already being browsed) */
@@ -1653,7 +1668,7 @@ static void ani_feat_fill(Board *b) {
     anime_meta_ask(l.items[i].type, l.items[i].id);
   }
   itemlist_clear(&l);
-  if (b->cine) {
+  if (billed(b)) {
     b->bill = 1;
     if (b->rowIdx == 0 && !(b->n && b->rows[0].col)) {
       b->featOn = 1;
@@ -1939,10 +1954,10 @@ static void hero_apply(Board *b) {
   int delay = (app_splash_done && !fast) ? (int)((0.4f - idle) * 1000) : 0;
   if (delay < 0)
     delay = 0;
-  if (b->cine)
+  if (b->cine || (b->combo && spotOn(b)))
     bg_set(NULL, 0, NULL);
   else
-    bg_set(bgu, delay, pu); /* shown ~0.4 s after the last move (the cinematic Home has none) */
+    bg_set(bgu, delay, pu); /* shown ~0.4 s after the last move (the cinematic Home has none, nor a billboard) */
   if (spotOn(b) && b->nfeat) {
     char lu[512];
     accent_scope(it->id, pu, sb_logo_of(it, lu, sizeof lu));
@@ -1991,7 +2006,7 @@ static void hero_ahead(Board *b) {
     return;
   b->aheadDone = 1;
   if (spotOn(b)) {
-    if (b->nfeat > 1 && !b->cine) {
+    if (b->nfeat > 1 && !billed(b)) {
       const Item *nx = &b->feat[(b->featIdx + 1) % b->nfeat];
       if (sb_bg_mid(nx, bu, sizeof bu)[0])
         img_prefetch(bu, 1280, 720);
@@ -2369,7 +2384,7 @@ static void bill_draw(Board *b) {
   /* the words: logo (or name), facts, Play / More info; they fade between titles with the hero */
   float ha = b->heroA.v, x = rtl ? X + W - 60 : X + 60, by = Y + H - 56 - 66;
   int align = rtl ? ALIGN_RIGHT : ALIGN_LEFT;
-  if (b->heroSet && ha > 0.002f) {
+  if (b->heroSet && ha > 0.002f && (b->cine || b->heroSpot)) {
     HeroView *v = &b->view;
     HeroLay *hl = hero_lay(b);
     float lw, lh;
@@ -2534,12 +2549,8 @@ static void spot_focus(int a, int c) {
   feat_arm(b);
 }
 #endif
-static void hero_draw(Board *b) {
-  if (b->cine) {
-    if (b->bill)
-      bill_draw(b);
-    return;
-  } /* the cinematic Home: the billboard; the rows draw their own details */
+/* the hero at the top: the title in focus, or Discover's spotlight */
+static void hero_draw_top(Board *b) {
   if (spot1(b) && b->spotA.v > 0.001f)
     gfx_alpha_tex(scrim_tex(), 260, 170, SB_W - 520, 460,
                   RGBA(18, 18, 20, (int)(255 * b->spotA.v))); /* painted once, one quad */
@@ -2552,8 +2563,8 @@ static void hero_draw(Board *b) {
       hit_peek_last();
   } /* a desktop: the spotlight is clicked (from the rows: brought back first) */
 #endif
-  if (!b->heroSet)
-    return;
+  if (!b->heroSet || (b->combo && b->heroSpot))
+    return; /* (the billboard has its own words) */
   float a = b->heroA.v;
   if (a <= 0.001f && !(spot1(b) && b->heroSpot))
     return;
@@ -2598,6 +2609,12 @@ static void hero_draw(Board *b) {
   text_draw_wrapped(v->desc, x, y, HERO_W, 3, DESC_PX, 400, WHITE_A(204), 0, align, DESC_LH);
   gfx_offset_pop();
   gfx_opacity_pop();
+}
+static void hero_draw(Board *b) {
+  if (!b->cine)
+    hero_draw_top(b);
+  if (billed(b) && b->bill)
+    bill_draw(b); /* the billboard, over the hero it takes the place of; the cinematic rows draw their own details */
 }
 
 /* ---- the screen ---- */
@@ -3482,8 +3499,7 @@ static void board_tick(float dt) {
     int si = (int)(b - boards);
     if (store_serial() != ser[si]) {
       ser[si] = store_serial();
-      int c = strcmp(store_get("homeLayout", "cinematic"), "classic") != 0;
-      if (c != b->cine)
+      if (layout_want() != (b->cine ? LAY_CINE : b->combo ? LAY_COMBO : LAY_CLASSIC))
         board_rebuild();
     }
   } /* Settings > Home layout */
@@ -4751,7 +4767,7 @@ int board_home_ready(void) {
     return 0;
   if (!b->heroSet || !b->heroShown)
     return 0;
-  if (b->cine)
+  if (b->cine || spotOn(b))
     return 1; /* (no full-screen backdrop to wait for) */
   return bg_current()[0] && img_loaded(bg_current());
 }
@@ -4793,7 +4809,7 @@ static int board_warm(Board *b) {
       img_prefetch_pri(u, 520, 175);
       pics = pics && (img_loaded(u) || img_failed(u));
     }
-    if (b->cine && spotOn(b)) {
+    if (billed(b) && spotOn(b)) {
       bill_src(it, u, sizeof u);
       GLuint art = bill_art(u);
       pics = pics && (!u[0] || art || img_failed(u));
