@@ -1,7 +1,8 @@
 /* #404: the MKV subtitle reader after a failed read. A timeout is asked again within seconds (only a busy server, 429
    or 5xx, gets the long wait); a jump of the playhead or another track asks at once even then; a read for the
    playhead's lines gives up sooner than one in the background. A file with two text tracks and Cues at the front is
-   built here and served by a stub of the ranged reader that fails the reads of one Cluster on demand.
+   built here and served by a stub of the ranged reader that fails the reads of one Cluster on demand. The same file
+   without Cues is read by scanning near the playhead: once that reached the end of the file, going back reads again.
    Run by tests/mkvidx/run.sh. */
 #include "core/mkvsubs.h"
 #include "core/net.h"
@@ -126,7 +127,7 @@ static void put_track(Buf *o, int num, int type, const char *codec) {
   put_el(o, 0xAE, &t);
   free(t.b);
 }
-static void build(void) {
+static void build(int cued) {
   long long rel[NCL] = { 0 };
   Buf seg = { 0 };
   long long segData = 0;
@@ -134,6 +135,10 @@ static void build(void) {
     seg.n = 0;
     Buf info = { 0 }, tracks = { 0 }, cues = { 0 };
     put_uint(&info, 0x2AD7B1, 1000000, 4);
+    if (!cued) { /* 605 s, as a float: a scan finds its place by the bitrate */
+      static const unsigned char dur[8] = { 0x41, 0x22, 0x76, 0x90, 0, 0, 0, 0 };
+      put_raw(&info, 0x4489, dur, 8);
+    }
     put_el(&seg, 0x1549A966, &info);
     put_track(&tracks, 1, 1, "V_MPEG4/ISO/AVC");
     put_track(&tracks, 2, 17, "S_TEXT/UTF8");
@@ -150,7 +155,8 @@ static void build(void) {
         free(cp.b);
         free(tp.b);
       }
-    put_el(&seg, 0x1C53BB6B, &cues);
+    if (cued)
+      put_el(&seg, 0x1C53BB6B, &cues);
     for (int k = 0; k < NCL; k++) {
       rel[k] = seg.n;
       Buf cl = { 0 };
@@ -158,6 +164,13 @@ static void build(void) {
       for (int trk = 2; trk <= 3; trk++) {
         unsigned char blk[] = { (unsigned char)(0x80 | trk), 0, 0, 0x80, 'h', 'e', 'l', 'l', 'o' };
         put_raw(&cl, 0xA3, blk, sizeof blk);
+      }
+      if (!cued) { /* a picture: long, and short in the last Cluster, which a jump to the film's end then finds */
+        int n = k + 1 < NCL ? 600000 : 20000;
+        unsigned char *pic = calloc(1, n);
+        pic[0] = 0x81;
+        put_raw(&cl, 0xA3, pic, n);
+        free(pic);
       }
       put_el(&seg, 0x1F43B675, &cl);
       free(cl.b);
@@ -215,7 +228,7 @@ static int wait_reads(int cl, int k, double secs) {
   return 0;
 }
 int main(void) {
-  build();
+  build(1);
   { /* a read that timed out: asked again within seconds, not after 10 */
     reset(CL_A, NR_TIMEOUT, 1);
     MkvSession *s = mkv_open("http://test/file.mkv", 0, 0);
@@ -257,6 +270,33 @@ int main(void) {
     mkv_close(s);
   }
   nap(0.2); /* (the sessions' threads end after their current read) */
+  free(FILEB);
+  build(0);
+  { /* no Cues: the lines near the playhead are found by reading there */
+    reset(-1, 0, 0);
+    MkvSession *s = mkv_open("http://test/file.mkv", 604, 0);
+    mkv_select(s, 0);
+    MkvLine l[4];
+    char buf[200];
+    int got = 0;
+    for (double t0 = now_s(); now_s() - t0 < 5 && !got; nap(0.02))
+      got = mkv_lines_at(s, 0, 600.5, l, 4, buf, sizeof buf);
+    ok("no index: the lines at the end of the film", got && !mkv_lines_at(s, 0, 300.5, l, 4, buf, sizeof buf));
+    int st = 0;
+    for (double t0 = now_s(); now_s() - t0 < 3 && st != 1; nap(0.02)) {
+      mkv_set_pos(s, 604.5, -1);
+      st = mkv_track_status(s, 0);
+    }
+    ok("no index: ready there", st == 1);
+    nap(1.5); /* (the scan reaches the end of the file) */
+    mkv_set_pos(s, 300, -1);
+    got = 0;
+    for (double t0 = now_s(); now_s() - t0 < 5 && !got; nap(0.02))
+      got = mkv_lines_at(s, 0, 300.5, l, 4, buf, sizeof buf);
+    ok("no index, back from the end of the film: lines again", got);
+    mkv_close(s);
+  }
+  nap(0.2);
   free(FILEB);
   printf(fails ? "mkv back-off: %d FAILED\n" : "mkv back-off: all passed\n", fails);
   return fails != 0;
