@@ -334,6 +334,8 @@ typedef struct {
   Party *p;
   char device[PARTY_ID], name[32];
   long long wallOff; /* this device's clock against the real one */
+  int asleep; /* nothing of it runs, its monotonic clock included */
+  long long slept;
   /* the socket */
   int sockWanted, sockOpen;
   unsigned sockGen;
@@ -750,8 +752,7 @@ static void sock_gone(int i) {
 
 /* ---- a device's environment ---- */
 static long long e_mono(void *ud) {
-  (void)ud;
-  return NOW;
+  return NOW - ((Peer *)ud)->slept;
 }
 static long long e_wall(void *ud) {
   Peer *pe = ud;
@@ -983,6 +984,10 @@ static void advance(int ms) {
     for (int i = 0; i < NPEER; i++) {
       if (!peers[i].p)
         continue;
+      if (peers[i].asleep) {
+        peers[i].slept += STEP;
+        continue;
+      }
       peer_step(&peers[i], STEP);
       party_tick(peers[i].p);
     }
@@ -1554,6 +1559,27 @@ static void sim_tests(void) {
   peer_open_film(&peers[0], &ep2, 0);
   advance(15000);
   verdict("a guest back on the channel learns of the film it missed", !strcmp(peers[1].key, "series|tt0944947|1|2"));
+
+  /* ---- a phone or a laptop sleeps for ten minutes with the party on (its monotonic clock does not count that) ---- */
+  for (int told = 0; told < 2; told++) {
+    two_playing(&film);
+    sock_gone(1);
+    peers[1].asleep = 1;
+    advance(600000);
+    peers[1].asleep = 0;
+    party_socket_closed(peers[1].p); /* (told 0: its clocks were not compared, the server's answer shows it) */
+    if (told)
+      party_clock_moved(peers[1].p);
+    advance(15000);
+    verdict(told ? "a device that slept, seen by its clocks: back with the party"
+                 : "a device that slept: back with the party, not ten minutes behind",
+            peers[0].playing && peers[1].playing && gap(0, 1) < 800);
+    verdict("... the one who stayed was not moved", !peers[0].nSeeks);
+    hand_seek(1, 3000000);
+    advance(6000);
+    verdict("... its seek takes the others where it says, not ten minutes further",
+            peers[0].pos > 3000000 && peers[0].pos < 3010000 && gap(0, 1) < 800);
+  }
 
   /* ---- the host's film is the party's ---- */
   PartyMedia ep3;
