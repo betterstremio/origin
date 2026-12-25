@@ -2,5 +2,4 @@
  "Trailer language": "Fragman dili",
  "Trailers and previews play in this language when one exists, and in English when not": "Fragmanlar ve önizlemeler varsa bu dilde, yoksa İngilizce oynatılır",
  "Same as audio language": "Ses diliyle aynı",
- "Spanish (Spain)": "İspanyolca (İspanya)"
-}
+ "Spanish (Spain)": "İspanyolca (İspanya)", "Needs a TMDB key (under Keys) or an addon whose trailers are in this language. In English when there is none": "Bir TMDB anahtarı (Anahtarlar altında) ya da fragmanları bu dilde olan bir eklenti gerekir. Yoksa İngilizce"}
