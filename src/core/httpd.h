@@ -1,5 +1,5 @@
-/* The phone pages: a tiny HTTP server on the TV's network address, port 8099, only while a screen has
-   asked for it (15 min after the last ask it goes away). It serves only a few pages behind a random token:
+/* The phone pages: a tiny HTTP server on the TV's network address, port 8099 (or the next free one), only while a
+   screen has asked for it (15 min after the last ask it goes away). It serves only a few pages behind a random token:
    the search page (what is typed reaches the app), the TMDB key page, the Trakt id page and the Live TV playlists
    page. It runs on its own thread; everything here is for the main thread. */
 #ifndef SB_HTTPD_H
@@ -7,10 +7,11 @@
 #include <stddef.h>
 
 #define HTTPD_PORT 8099
+#define HTTPD_PORTS 8 /* tried one after the other from that one, when another program has it */
 
-/* on (or kept on) for 15 more minutes; the pages take the app's current language. 0 = the port is taken */
+/* on (or kept on) for 15 more minutes; the pages take the app's current language. 0 = every port is taken */
 int httpd_start(void);
-/* the address to put in a QR: "http://<LAN IP>:8099/t/<token><suffix>" (suffix "", "/tmdb", "/trakt");
+/* the address to put in a QR: "http://<LAN IP>:<port>/t/<token><suffix>" (suffix "", "/tmdb", "/trakt");
    0 (and "") when the TV has no network address. Starts the server. */
 int httpd_url(const char *suffix, char *out, size_t cap);
 /* "Logs over the network" on / off (main thread, at launch and when the setting changes): on, the server stays up with
