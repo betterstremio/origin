@@ -463,7 +463,17 @@ typedef struct {
   NvDoneCb cb;
   void *ud;
   char email[128];
+  int gen; /* a sign-in: syncGen when it was asked */
 } Box;
+/* the viewer went back to the other account (Add account, then Back) before the sign-in was answered: its answer must
+   not turn the account in use into a half of each */
+static int sign_in_left(Box *x) {
+  if (x->gen == syncGen)
+    return 0;
+  x->cb(0, "Sign-in failed", x->ud);
+  free(x);
+  return 1;
+}
 static char qrNonce[48], qrDevice[160], qrUser[32], qrLink[400];
 static double qrPoll = 3;
 const char *nv_qr_code(void) {
@@ -545,6 +555,8 @@ void nv_qr_start(NvDoneCb cb, void *ud) {
 }
 static void on_exchange(int st, const cJSON *j, void *ud) {
   Box *x = ud;
+  if (sign_in_left(x))
+    return;
   const cJSON *s = js_obj(j, "session");
   const cJSON *src = js_str(j, "access_token", NULL) ? j : s;
   if (st == 200 && js_str(src, "access_token", NULL) && js_str(src, "refresh_token", NULL)) {
@@ -559,6 +571,8 @@ static void on_exchange(int st, const cJSON *j, void *ud) {
 }
 static void on_poll(int st, const cJSON *j, void *ud) {
   Box *x = ud;
+  if (sign_in_left(x))
+    return;
   const cJSON *row = cJSON_IsArray(j) ? cJSON_GetArrayItem(j, 0) : j;
   const char *status = js_str(row, "status", "");
   if (st == 200 && !strcmp(status, "approved")) {
@@ -581,6 +595,7 @@ void nv_qr_poll(NvDoneCb cb, void *ud) {
   Box *x = calloc(1, sizeof *x);
   x->cb = cb;
   x->ud = ud;
+  x->gen = syncGen;
   if (!qrDevice[0]) {
     cb(0, "expired", ud);
     free(x);
@@ -593,6 +608,8 @@ void nv_qr_poll(NvDoneCb cb, void *ud) {
 }
 static void on_password(int st, const cJSON *j, void *ud) {
   Box *x = ud;
+  if (sign_in_left(x))
+    return;
   if (st == 200 && js_str(j, "access_token", NULL) && js_str(j, "refresh_token", NULL)) {
     lost = 0;
     keep_tokens(j);
@@ -609,6 +626,7 @@ void nv_login_email(const char *email, const char *password, NvDoneCb cb, void *
   Box *x = calloc(1, sizeof *x);
   x->cb = cb;
   x->ud = ud;
+  x->gen = syncGen;
   if (nv_no_keys()) {
     cb(0, NV_NO_KEYS, ud);
     free(x);
