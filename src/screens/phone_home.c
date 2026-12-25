@@ -267,12 +267,12 @@ static void enter_col(const void *a) {
   if (a) {
     const ColFolder *f = *(const ColFolder *const *)a;
     snprintf(colTitle, sizeof colTitle, "%s", f ? f->title : "");
+    P[PG_COL].entered = 0; /* (another one, from its top; Back from a title finds it as it was left) */
+    P[PG_COL].gen = 0;
+    P[PG_COL].hasHero = 0;
   }
   colScreen.enter(a);
-  P[PG_COL].entered = 0;
-  P[PG_COL].gen = 0;
   enter_k(&P[PG_COL]);
-  P[PG_COL].hasHero = 0;
 }
 static void back_act(int a, int b) {
   (void)a;
