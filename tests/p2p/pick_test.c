@@ -104,7 +104,7 @@ const char *T2(const char *s, const char *k, const char *v, const char *l, const
 }
 
 static int failed;
-static void on_stream(void *ud, const char *url, const char *err, unsigned long long size, P2pBackend kind) {
+static void on_stream(void *ud, const char *url, const char *err, uint64_t size, P2pBackend kind) {
   (void)ud;
   (void)size;
   (void)kind;
