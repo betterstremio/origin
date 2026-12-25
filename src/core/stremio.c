@@ -25,6 +25,7 @@
 #include "core/usenet.h"
 #include "core/iptv.h"
 #include "core/iptv_lists.h"
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -55,11 +56,14 @@ static int urlenc(const char *s, char *out, size_t cap) { /* 1: all of s fitted;
   out[o] = 0;
   return !*s;
 }
-static void now_iso(char *out, size_t cap) {
-  time_t t = time(NULL);
+static void iso_at(char *out, size_t cap, time_t t) {
   struct tm tm;
-  gmtime_r(&t, &tm);
-  strftime(out, cap, "%Y-%m-%dT%H:%M:%S.000Z", &tm);
+  out[0] = 0;
+  if (gmtime_r(&t, &tm))
+    strftime(out, cap, "%Y-%m-%dT%H:%M:%S.000Z", &tm);
+}
+static void now_iso(char *out, size_t cap) {
+  iso_at(out, cap, time(NULL));
 }
 static double tms(const cJSON *v) { /* _mtime as epoch ms or ISO text */
   if (cJSON_IsNumber(v))
@@ -193,7 +197,7 @@ void sb_login(const char *email, const char *password, SbCb cb, void *ud) {
 }
 static void on_user(int st, const unsigned char *b, size_t n, void *ud) {
   CbBox *x = ud;
-  cJSON *j = st == 200 ? net_json(b) : NULL;
+  cJSON *j = st == 200 && x->gen == acctGen ? net_json(b) : NULL; /* (not once another account is in) */
   const cJSON *r = js_obj(j, "result");
   if (r)
     store_set_node("user", cJSON_Duplicate(r, 1));
@@ -212,6 +216,7 @@ void sb_finish_login(const char *ak, SbCb cb, void *ud) {
   if (x) {
     x->cb = cb;
     x->ud = ud;
+    x->gen = acctGen;
   }
   if (!x || !body || !net_post_json(STREMIO_API "/api/getUser", body, on_user, x)) { /* (as in sb_login) */
     free(x);
@@ -239,6 +244,7 @@ int sb_logout(void) {
 int sb_forget_local(void) {
   if (device_kids_active())
     return 0;
+  sb_account_moved(); /* (a library or addon list still on its way must not land in the next account) */
   store_scope_forget("stremio.");
   store_remove("watchHistoryGrant");
   store_remove(HOMEROWS_KEY);
@@ -2208,9 +2214,17 @@ static void push_item(cJSON *it) {
   net_post_json(STREMIO_API "/api/datastorePut", body, NULL, NULL);
   free(body);
 }
+/* the time of a change: now, but always after the item's last one. The newest change wins between devices, so with this
+   device's clock behind the one that wrote last, what was watched here would be thrown away at the next sync. (Nuvio's
+   sync compares with this device's own clock instead) */
+static void next_mtime(const cJSON *it, char *out, size_t cap) {
+  time_t now = time(NULL);
+  double was = acct_is_nuvio() ? 0 : tms(cJSON_GetObjectItemCaseSensitive(it, "_mtime")) / 1000;
+  iso_at(out, cap, was >= (double)now && was < 32503680000.0 /* the year 3000 */ ? (time_t)was + 1 : now);
+}
 static void lib_store(cJSON *it, int push, int lazy) {
   char iso[40];
-  now_iso(iso, sizeof iso);
+  next_mtime(it, iso, sizeof iso);
   cJSON_DeleteItemFromObjectCaseSensitive(it, "_mtime");
   cJSON_AddStringToObject(it, "_mtime", iso);
   libVer++;
@@ -2283,6 +2297,9 @@ void lib_toggle(const Item *it) {
   } /* removing leaves temp as it was */
   if (!l)
     l = lib_new_item(it);
+  char added[40]; /* played before it was saved: added now, not when it was first played ("Recently added") */
+  now_iso(added, sizeof added);
+  set_str(l, "_ctime", added);
   set_bool(l, "removed", 0);
   set_bool(l, "temp", 0);
   /* what the title page knows wins over what the item had */
@@ -2731,6 +2748,10 @@ int lib_cw_info_node(const cJSON *l, const Item *it, CwInfo *out) {
   out->leftMin = (float)((d - to) / 60000.0);
   return 1;
 }
+/* the item's times are whole milliseconds: Stremio's own apps cannot read a fraction and leave the whole title out */
+static double whole_ms(double ms) {
+  return ms > 0 && ms < 1e15 ? floor(ms + 0.5) : 0;
+}
 static char progId[64];
 static Uint32 progPushT;
 void lib_set_progress(const char *id, const Item *it, const char *vid, double to, double dur, int force) {
@@ -2759,9 +2780,9 @@ void lib_set_progress(const char *id, const Item *it, const char *vid, double to
   char iso[40];
   now_iso(iso, sizeof iso);
   cJSON_DeleteItemFromObjectCaseSensitive(s, "timeOffset");
-  cJSON_AddNumberToObject(s, "timeOffset", to);
+  cJSON_AddNumberToObject(s, "timeOffset", whole_ms(to));
   cJSON_DeleteItemFromObjectCaseSensitive(s, "duration");
-  cJSON_AddNumberToObject(s, "duration", dur);
+  cJSON_AddNumberToObject(s, "duration", whole_ms(dur));
   cJSON_DeleteItemFromObjectCaseSensitive(s, "video_id");
   cJSON_AddStringToObject(s, "video_id", vid ? vid : "");
   cJSON_DeleteItemFromObjectCaseSensitive(s, "lastWatched");
@@ -3333,6 +3354,25 @@ static const cJSON *videos_cached(const char *id, cJSON **own) {
   const cJSON *mo = js_obj(*own, "meta");
   return js_arr(mo ? mo : *own, "videos");
 }
+/* times with a fraction (every title played with an older build): made whole, and dated just after the title's last
+   change, so the next sync sends it and a newer one from another device still wins */
+static int lib_whole_times(cJSON *it, cJSON *s) {
+  static const char *K[] = { "timeOffset", "duration" };
+  int ch = 0;
+  for (int i = 0; i < 2; i++) {
+    cJSON *n = cJSON_GetObjectItemCaseSensitive(s, K[i]);
+    if (cJSON_IsNumber(n) && n->valuedouble != whole_ms(n->valuedouble)) {
+      cJSON_SetNumberValue(n, whole_ms(n->valuedouble));
+      ch = 1;
+    }
+  }
+  if (ch) {
+    char iso[40];
+    iso_at(iso, sizeof iso, (time_t)(tms(cJSON_GetObjectItemCaseSensitive(it, "_mtime")) / 1000) + 1);
+    set_str(it, "_mtime", iso);
+  }
+  return ch;
+}
 /* one-time fixes for items older builds wrote: the private watched list goes into the shared bitfield, and
    removed:false + temp:true (which every app shows in the Library) becomes the official removed:true + temp:true */
 static int lib_migrate_legacy(void) {
@@ -3346,6 +3386,8 @@ static int lib_migrate_legacy(void) {
       lib_save(it);
       ch = 1;
     }
+    if (!acct_is_nuvio() && lib_whole_times(it, s))
+      ch = 1;
     const cJSON *we = js_arr(s, "watchedEpisodes");
     if (!we || !cJSON_GetArraySize(we))
       continue;
@@ -3391,125 +3433,172 @@ unsigned sb_lib_sync_age(void) {
 }
 
 /* two-way sync with the account, newest _mtime wins */
+#define PULL_PAGE 100 /* titles asked for at once */
+#define PULL_SHOW 500 /* the newest ones, after which the caller goes on; an older library follows behind */
+typedef struct {
+  const char *id; /* (in the answer; a title to ask for: its own copy) */
+  double mt;
+} PullRow;
 typedef struct {
   void (*cb)(int, void *);
   void *ud;
-  int changed, gen;
-  char ids[500][64];
+  int changed, gen, failed;
+  PullRow *want; /* what the account has newer than us, newest first */
   int nwant, at;
 } PullReq;
+static int cmp_row_id(const void *a, const void *b) {
+  return strcmp(((const PullRow *)a)->id, ((const PullRow *)b)->id);
+}
+static int cmp_row_new(const void *a, const void *b) {
+  const PullRow *x = a, *y = b;
+  return x->mt != y->mt ? (x->mt > y->mt ? -1 : 1) : strcmp(x->id, y->id);
+}
+static void pull_free(PullReq *r) {
+  for (int i = 0; i < r->nwant; i++)
+    free((char *)r->want[i].id);
+  free(r->want);
+  free(r);
+}
+/* the account changed under it: the answer is not this account's */
+static int pull_stale(PullReq *r) {
+  if (r->gen == acctGen)
+    return 0;
+  if (r->cb)
+    r->cb(0, r->ud);
+  pull_free(r);
+  return 1;
+}
+static void pull_commit(PullReq *r) {
+  if (!r->changed)
+    return;
+  libVer++;
+  store_set_node("lib", store_node("lib"));
+  store_flush();
+}
+/* tells the caller, once; whether this sync is still the one to go on with */
+static int pull_tell(PullReq *r) {
+  void (*cb)(int, void *) = r->cb;
+  r->cb = NULL;
+  if (cb)
+    cb(r->changed, r->ud);
+  return r->gen == acctGen;
+}
 static void pull_next(PullReq *r);
 static void on_pull_get(int st, const unsigned char *b, size_t n, void *ud) {
   PullReq *r = ud;
-  if (r->gen != acctGen) {
-    if (r->cb)
-      r->cb(0, r->ud);
-    free(r);
+  if (pull_stale(r))
     return;
-  }
   cJSON *j = st == 200 ? net_json(b) : NULL;
   const cJSON *items = js_arr(j, "result"), *it;
-  if (items)
+  r->failed = items ? 0 : r->failed + 1;
+  cJSON *lib = lib_arr();
+  if (items && lib)
     cJSON_ArrayForEach(it, items) {
       const char *id = js_str(it, "_id", NULL);
-      if (id) {
-        cJSON_DeleteItemFromObjectCaseSensitive(lib_arr(), id);
-        cJSON_AddItemToObject(lib_arr(), id, cJSON_Duplicate(it, 1));
-        libIxGen++;
-        r->changed = 1;
-      }
+      cJSON *live = id ? cJSON_GetObjectItemCaseSensitive(lib, id) : NULL, *in;
+      /* (not lib_get: this loop swaps titles. One changed here since it was asked for stays: it is newer) */
+      if (!id ||
+          (live && tms(cJSON_GetObjectItemCaseSensitive(live, "_mtime")) >
+                       tms(cJSON_GetObjectItemCaseSensitive(it, "_mtime"))) ||
+          !(in = cJSON_Duplicate(it, 1)))
+        continue;
+      if (live) {
+        in->string = strdup(live->string);
+        cJSON_ReplaceItemViaPointer(lib, live, in);
+      } else
+        cJSON_AddItemToObject(lib, id, in);
+      libIxGen++;
+      r->changed = 1;
     }
   net_json_free(j);
   pull_next(r);
 }
 static void pull_next(PullReq *r) {
-  if (r->at >= r->nwant) {
+  if (r->at >= r->nwant || r->failed > 1) { /* (two answers missing in a row: the next sync asks for the rest) */
     if (lib_migrate_legacy())
       r->changed = 1;
-    if (r->changed) {
-      libVer++;
-      store_set_node("lib", store_node("lib"));
-      store_flush();
-    }
+    pull_commit(r);
     libSyncing = 0;
-    if (r->cb)
-      r->cb(r->changed, r->ud);
-    free(r);
+    pull_tell(r);
+    pull_free(r);
     return;
+  }
+  if (r->at && r->at % PULL_SHOW == 0) {
+    pull_commit(r);
+    if (!pull_tell(r)) {
+      pull_free(r);
+      return;
+    }
+    r->changed = 0;
   }
   cJSON *o = cJSON_CreateObject();
   cJSON_AddStringToObject(o, "authKey", sb_auth_key());
   cJSON_AddStringToObject(o, "collection", "libraryItem");
   cJSON *ids = cJSON_CreateArray();
-  for (int k = 0; k < 100 && r->at < r->nwant; k++, r->at++)
-    cJSON_AddItemToArray(ids, cJSON_CreateString(r->ids[r->at]));
+  for (int k = 0; k < PULL_PAGE && r->at < r->nwant; k++, r->at++)
+    cJSON_AddItemToArray(ids, cJSON_CreateString(r->want[r->at].id));
   cJSON_AddItemToObject(o, "ids", ids);
   cJSON_AddBoolToObject(o, "all", 0);
   char *body = cJSON_PrintUnformatted(o);
   cJSON_Delete(o);
-  net_post_json(STREMIO_API "/api/datastoreGet", body, on_pull_get, r);
+  int sent = net_post_json(STREMIO_API "/api/datastoreGet", body, on_pull_get, r) != 0;
   free(body);
+  if (!sent) { /* (no request could be made: no answer comes) */
+    r->failed = 2;
+    pull_next(r);
+  }
 }
 static void on_pull_meta(int st, const unsigned char *b, size_t n, void *ud) {
   PullReq *r = ud;
-  if (r->gen != acctGen) {
-    if (r->cb)
-      r->cb(0, r->ud);
-    free(r);
+  if (pull_stale(r))
     return;
-  }
   cJSON *j = st == 200 ? net_json(b) : NULL;
-  const cJSON *rows = js_arr(j, "result");
-  if (!rows) {
+  const cJSON *rows = js_arr(j, "result"), *row;
+  int nr = 0, cap = cJSON_GetArraySize(rows);
+  PullRow *have = rows ? malloc(sizeof *have * (size_t)(cap + 1)) : NULL;
+  r->want = have ? malloc(sizeof *r->want * (size_t)(cap + 1)) : NULL;
+  if (!r->want) {
+    free(have);
     net_json_free(j);
     libSyncing = 0;
-    int ch = lib_migrate_legacy();
-    if (r->cb)
-      r->cb(ch, r->ud);
-    free(r);
+    r->changed = lib_migrate_legacy();
+    pull_tell(r);
+    pull_free(r);
     return;
   }
-  cJSON *lib = lib_arr();
-  const cJSON *row;
-  cJSON *remote = cJSON_CreateObject();
-  /* what the account has newer than us */
-  typedef struct {
-    char id[64];
-    double mt;
-  } Want;
-  static Want wants[2000];
-  int nw = 0;
   cJSON_ArrayForEach(row, rows) {
-    if (!cJSON_IsArray(row) || cJSON_GetArraySize(row) < 2)
+    const cJSON *id = cJSON_GetArrayItem(row, 0), *mt = cJSON_GetArrayItem(row, 1);
+    if (!cJSON_IsArray(row) || !cJSON_IsString(id) || !mt)
       continue;
-    const char *id = cJSON_GetArrayItem(row, 0)->valuestring;
-    double mt = tms(cJSON_GetArrayItem(row, 1));
-    if (!id)
+    have[nr++] = (PullRow){ id->valuestring, tms(mt) };
+    const cJSON *loc = lib_get(id->valuestring);
+    if (loc && tms(cJSON_GetObjectItemCaseSensitive(loc, "_mtime")) >= tms(mt))
       continue;
-    cJSON_AddNumberToObject(remote, id, mt);
-    cJSON *loc = cJSON_GetObjectItemCaseSensitive(lib, id);
-    if ((!loc || tms(cJSON_GetObjectItemCaseSensitive(loc, "_mtime")) < mt) && nw < 2000) {
-      copy_str(wants[nw].id, 64, id);
-      wants[nw].mt = mt;
-      nw++;
-    }
+    char *own = strdup(id->valuestring);
+    if (own)
+      r->want[r->nwant++] = (PullRow){ own, tms(mt) };
   }
+  qsort(have, (size_t)nr, sizeof *have, cmp_row_id);
+  qsort(r->want, (size_t)r->nwant, sizeof *r->want, cmp_row_new);
   /* what we have newer than the account (or it never saw) */
   cJSON *push = cJSON_CreateArray();
   int np = 0;
   const cJSON *it;
-  cJSON_ArrayForEach(it, lib) {
-    const char *id = js_str(it, "_id", NULL);
-    if (!id || !strcmp(js_str(it, "type", ""), "other") || iptv_is_id(id))
+  cJSON_ArrayForEach(it, lib_arr()) {
+    if (np >= 100)
+      break; /* (the rest with the next sync) */
+    PullRow key = { js_str(it, "_id", NULL), 0 };
+    if (!key.id || !strcmp(js_str(it, "type", ""), "other") || iptv_is_id(key.id))
       continue;
-    const cJSON *rm = cJSON_GetObjectItemCaseSensitive(remote, id);
-    int go = rm ? tms(cJSON_GetObjectItemCaseSensitive(it, "_mtime")) > rm->valuedouble
-                : (!js_bool(it, "removed", 0) || js_bool(it, "temp", 0));
-    if (go && np < 100) {
+    const PullRow *rm = bsearch(&key, have, (size_t)nr, sizeof *have, cmp_row_id);
+    if (rm ? tms(cJSON_GetObjectItemCaseSensitive(it, "_mtime")) > rm->mt
+           : (!js_bool(it, "removed", 0) || js_bool(it, "temp", 0))) {
       cJSON_AddItemToArray(push, cJSON_Duplicate(it, 1));
       np++;
     }
   }
+  free(have);
+  net_json_free(j);
   if (np) {
     cJSON *o = cJSON_CreateObject();
     cJSON_AddStringToObject(o, "authKey", sb_auth_key());
@@ -3521,22 +3610,6 @@ static void on_pull_meta(int st, const unsigned char *b, size_t n, void *ud) {
     free(body);
   } else
     cJSON_Delete(push);
-  cJSON_Delete(remote);
-  /* newest first, at most 500 */
-  for (int i = 1; i < nw; i++) {
-    Want w = wants[i];
-    int k = i - 1;
-    while (k >= 0 && wants[k].mt < w.mt) {
-      wants[k + 1] = wants[k];
-      k--;
-    }
-    wants[k + 1] = w;
-  }
-  r->nwant = nw > 500 ? 500 : nw;
-  for (int i = 0; i < r->nwant; i++)
-    copy_str(r->ids[i], 64, wants[i].id);
-  r->at = 0;
-  net_json_free(j);
   pull_next(r);
 }
 void sb_pull_library(void (*cb)(int, void *), void *ud) {
@@ -3561,8 +3634,13 @@ void sb_pull_library(void (*cb)(int, void *), void *ud) {
   r->cb = cb;
   r->ud = ud;
   r->gen = acctGen;
-  net_post_json(STREMIO_API "/api/datastoreMeta", body, on_pull_meta, r);
+  int sent = net_post_json(STREMIO_API "/api/datastoreMeta", body, on_pull_meta, r) != 0;
   free(body);
+  if (!sent) {
+    libSyncing = 0;
+    pull_tell(r);
+    pull_free(r);
+  }
 }
 void sb_account_moved(void) {
   acctGen++;
