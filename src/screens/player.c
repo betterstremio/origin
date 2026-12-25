@@ -4382,7 +4382,8 @@ static void cancel_seek(void) {
    with cinema bars baked in loses them; any other shape is cropped further). Chosen per title (a show keeps it from
    episode to episode), else the default from Settings ---- */
 static void aspect_key(char *k, size_t cap) {
-  snprintf(k, cap, "aspect_%.*s", (int)strcspn(P.id, ":"), P.id);
+  /* (an IMDb id ends at its first colon; in "kitsu:1376" or "tmdb:603" the part before it is every title's) */
+  snprintf(k, cap, "aspect_%.*s", (int)(strncmp(P.id, "tt", 2) ? strlen(P.id) : strcspn(P.id, ":")), P.id);
 }
 static void aspect_load(void) {
   char k[96];
