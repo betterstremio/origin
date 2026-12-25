@@ -54,6 +54,7 @@ static const char *PUBLIC_TRACKERS[] = { "udp://tracker.opentrackr.org:1337/anno
 #define START_SLOW 7.0 /* s before a slow start explains itself */
 #define STALL_SLOW 3.0 /* s of buffering mid-film before it explains itself */
 #define W_USB_MAX 8192 /* MB: a USB drive holds the whole film up to this */
+#define FILES_MAX 16384 /* files of one P2P stream looked at */
 #define SEG_MB 16 /* MB: segment files on drives that cannot free bytes inside a file (FAT32, exFAT) */
 
 static const sbe_api *E;
@@ -795,7 +796,8 @@ static int is_video(const char *n) {
   const char *d = strrchr(n, '.');
   if (!d)
     return 0;
-  static const char *ext[] = { ".mp4", ".mkv", ".avi", ".ts", ".m4v", ".webm", ".mov" };
+  static const char *ext[] = { ".mp4", ".mkv", ".avi", ".ts",   ".m4v",  ".webm", ".mov", ".m2ts", ".mts", ".wmv",
+                               ".mpg", ".flv", ".vob", ".mpeg", ".divx", ".ogm",  ".ogv", ".rmvb", ".3gp" };
   for (unsigned i = 0; i < sizeof ext / sizeof *ext; i++)
     if (!strcasecmp(d, ext[i]))
       return 1;
@@ -1128,8 +1130,7 @@ void p2p_pump(void) {
   snprintf(R.status, sizeof R.status, "%s",
            p2p_wait_reason(1)); /* the art's line: nothing while it is quick, then why it is slow */
   if (R.stage == 1) {
-    static sbe_file files[512];
-    int n = E->files(R.ih, files, 512);
+    int n = E->files(R.ih, NULL, 0);
     if (n == -2) {
       fprintf(stderr, "[p2p] %s: %s\n", R.ih, E->error(R.ih));
       E->remove(R.ih);
@@ -1138,9 +1139,15 @@ void p2p_pump(void) {
     }
     if (n < 0)
       return; /* no file list yet: it keeps looking, the line says so */
-    if (n > 512)
-      n = 512;
-    int idx = pick_file(files, n, R.want);
+    int cap = n < FILES_MAX ? n : FILES_MAX; /* (a whole series in one P2P stream can be over a thousand files) */
+    sbe_file *files = malloc((size_t)(cap ? cap : 1) * sizeof *files);
+    if (files)
+      n = E->files(R.ih, files, cap);
+    if (n > cap)
+      n = cap;
+    int idx = files && n > 0 ? pick_file(files, n, R.want) : -1;
+    uint64_t size = idx >= 0 ? files[idx].size : 0;
+    free(files);
     if (idx < 0) {
       fprintf(stderr, "[p2p] %s: file #%d is not a video of this P2P stream's %d file(s)\n", R.ih, R.want, n);
       E->remove(R.ih);
@@ -1148,7 +1155,7 @@ void p2p_pump(void) {
       return;
     }
     R.idx = (uint32_t)idx;
-    R.size = files[idx].size;
+    R.size = size;
     R.stage = 2;
     snprintf(A.ih, sizeof A.ih, "%s", R.ih);
     A.size = R.size;
