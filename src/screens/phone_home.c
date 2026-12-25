@@ -477,8 +477,9 @@ static float hero_draw(Ph *p, float y) {
   float pad = 16, by = top + h - pad - 44, row = w - 2 * pad;
   const char *plabel = T("Play"), *llabel = T("My List");
   float lw = text_width(llabel, PH_TX_BODY, 700, 0) + 20 + 6 + 32;
-  if (lw > row * 0.45f)
-    lw = row * 0.45f;
+  float lmax = fmaxf(row * 0.45f, row - 10 - phone_button_w(plabel)); /* (Play needs no more than its own label) */
+  if (lw > lmax)
+    lw = lmax;
   float pw = land ? 180 : row - 10 - lw;
   if (pw > row - 10 - lw)
     pw = row - 10 - lw;
