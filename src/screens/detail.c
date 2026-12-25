@@ -132,9 +132,16 @@ static struct {
   const cJSON *src;
   double epRestAt;
   int epRestKey; /* the episode the focus rests on, since when (the "all streams" hint after 3 s) */
+  int hide; /* the sections Settings > Appearance > Title page shows leaves out (H_*) */
   unsigned ver; /* bumps whenever what the page shows changes (details, translation, watched marks, the season): DC
                    follows it */
 } D;
+enum { H_FACTS = 1, H_SYNOPSIS = 2, H_PEOPLE = 4, H_POSTER = 8 };
+static int hide_now(void) {
+  const char *l = store_get("titleHide", "");
+  return (strstr(l, "facts") ? H_FACTS : 0) | (strstr(l, "synopsis") ? H_SYNOPSIS : 0) |
+         (strstr(l, "people") ? H_PEOPLE : 0) | (strstr(l, "poster") ? H_POSTER : 0);
+}
 static const char *ID(void) {
   return D.p.it.id;
 }
@@ -549,7 +556,7 @@ static void make_btns(void) {
   if (trailer_available(D.meta, ID()))
     kinds[n++] = B_TRAILER;
   if (desc_cut())
-    kinds[n++] = B_SYNOPSIS; /* the page shows 3 lines of it: this one reads all of it (#31) */
+    kinds[n++] = B_SYNOPSIS; /* the page shows 3 lines of it: this one reads all of it (#31), or a hidden one */
   kinds[n++] = B_SIMILAR;
   kinds[n++] = B_LIB;
   if (imdb_of(im, sizeof im)[0])
@@ -730,6 +737,8 @@ static void ppl_build(void) {
   Person kept[MAXPPL];
   memcpy(kept, D.ppl, sizeof kept);
   D.nppl = 0;
+  if (D.hide & H_PEOPLE)
+    return;
   const char *keys[3] = { "director", "writer", "cast" };
   int maxn[3] = { 2, 2, 8 };
   for (int k = 0; k < 3; k++) {
@@ -873,6 +882,8 @@ static void facts_build(void) {
     programme_facts();
     return;
   }
+  if (D.hide & H_FACTS)
+    return;
   const char *as = js_str(D.meta, "awards", "");
   int n;
   char ns[16];
@@ -935,13 +946,19 @@ static void facts_build(void) {
 static const char *desc_text(void) {
   return js_str(D.meta, "description", D.p.it.description);
 }
-/* the synopsis has more lines than the page shows (3) */
+/* the synopsis as the page shows it: not there when it is hidden (a channel's: what is on, always) */
+static const char *desc_page(void) {
+  return (D.hide & H_SYNOPSIS) && !is_live() ? "" : desc_text();
+}
+/* the synopsis has more lines than the page shows (3), or the page leaves it out */
 static int desc_cut(void) {
   const char *d = desc_text();
+  if (*d && !*desc_page())
+    return 1;
   return *d && text_wrap_count(d, (SB_W - 96) * 0.68f, 4, 28, 400, 0) > 3;
 }
 static float desc_h_now(void) {
-  const char *d = desc_text();
+  const char *d = desc_page();
   if (!*d)
     return 0;
   float h = text_wrap_count(d, (SB_W - 96) * 0.68f, 3, 28, 400, 0) * DESC_LH;
@@ -1082,7 +1099,7 @@ static void dc_check(void) {
     DC.sW[i][0] = text_width(lbl, 27, 600, 0);
     DC.sW[i][1] = text_width(lbl, 27, 700, 0);
   }
-  DC.desc = desc_text();
+  DC.desc = desc_page();
   DC.descH = desc_h_now();
   DC.namesH = names_h_now();
   if (DC.eps != D.eps || DC.nep != D.neps) {
@@ -1412,6 +1429,7 @@ static void enter(const void *pp) {
   D.gen++;
   D.ver++;
   D.openAt = app_now();
+  D.hide = hide_now();
   D.zone = 0;
   D.btnIdx = 0;
   D.nbtn = 0;
@@ -2297,7 +2315,7 @@ static void draw(void) {
                                  and the buttons at the top are clicked) */
   /* the cover: nothing in its place while it loads, then it fades in (one already in memory is simply there) */
   dc_check();
-  if (D.posterA.v > 0.001f) {
+  if (D.posterA.v > 0.001f && !(D.hide & H_POSTER)) {
     const char *src = DC.cover;
     GLuint t = src && *src ? img_get_shaped(src, 330, 495, 16, DC.coverFit) : 0;
     if (ph_hold())
