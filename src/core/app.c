@@ -58,13 +58,14 @@
 Scr SCR = SCR_HOME;
 Screen *screens[SCR_N];
 Screen *app_overlay;
-static Screen *seenOv[8];
+#define OV_MAX 16 /* (there are 12) */
+static Screen *seenOv[OV_MAX];
 static int nseenOv; /* overlays that have shown: drawn and ticked while they close */
 void app_overlay_keep(Screen *s) {
   for (int k = 0; k < nseenOv; k++)
     if (seenOv[k] == s)
       return;
-  if (nseenOv < 8)
+  if (nseenOv < OV_MAX)
     seenOv[nseenOv++] = s;
 } /* drawn and ticked from now on, shown or not */
 int app_splash_done;
@@ -3049,7 +3050,7 @@ void app_tick(float dt) {
     for (; k < nseenOv; k++)
       if (seenOv[k] == app_overlay)
         break;
-    if (k == nseenOv && nseenOv < 8)
+    if (k == nseenOv && nseenOv < OV_MAX)
       seenOv[nseenOv++] = app_overlay;
   }
   for (int k = 0; k < nseenOv; k++)
