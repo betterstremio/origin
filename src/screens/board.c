@@ -1319,7 +1319,7 @@ static void ani_rows(Board *b) {
 static double catAt; /* when the Catalogue last built: an empty page says so a moment after */
 static double liveAt; /* the same for Live TV */
 #define CATDEFS 60 /* the Catalogue: every installed catalogue of every addon, as many as fit the board's rows */
-#define HOME_CATS CATDEFS /* a TV's Home: every installed catalogue, as many as the board's rows hold */
+#define HOME_CATS CATDEFS /* Home: every installed catalogue, as many as the board's rows hold */
 static void build_catalog_rows(Board *b, int disc, int keep) {
   b->animeLibVer = lib_anime_version();
   b->kindsSeen = kindsAsk;
@@ -1394,7 +1394,8 @@ static void build_catalog_rows(Board *b, int disc, int keep) {
   }
   int kb = disc && (b->dtype == 1 || b->dtype == 2), an = disc && b->dtype == 4;
   int live = disc && b->dtype == 5;
-  int phCat = disc && b->dtype == 3 && form_touch(); /* (a phone's Catalogue asks its rows as they come near) */
+  int phCat =
+      form_touch() && (!disc || b->dtype == 3); /* (a phone's Home and Catalogue ask their rows as they come near) */
   int fy = kb && fy_ok(b), pg = b->dtype == 1 ? RECS_PG_SHOWS : RECS_PG_MOVIES;
   b->fy = fy;
   if (kb)
@@ -1425,7 +1426,7 @@ static void build_catalog_rows(Board *b, int disc, int keep) {
     for (int i = 0, hide = app_anime_on(); i < nd; i++)
       defs[i].noAnime = hide;
   } else
-    nd = !disc           ? (lazyHome ? sb_home_defs_all(defs, HOME_CATS) : sb_home_defs(defs, 12))
+    nd = !disc           ? sb_home_defs_all(defs, HOME_CATS)
          : b->dtype == 3 ? sb_all_defs(defs, CATDEFS)
                          : sb_disc_defs(defs, 12, NULL, 0);
   for (int d = 0; d < nd; d++) {
@@ -5105,7 +5106,7 @@ void board_ph_tick(int kind, int r0, int r1, float dt) {
     if (b->kind == 0)
       board_ml_refresh(b);
   }
-  if (b->kind == 1 && (kindb(b) || b->dtype == 3 || b->dtype == 4)) {
+  if (b->kind == 0 || (b->kind == 1 && (kindb(b) || b->dtype == 3 || b->dtype == 4))) {
     /* Ask visible rows and at most three unresolved rows after them. Resolved-empty rows do not consume the
        look-ahead, so a later populated row cannot be stranded behind them. Anime uses ani_ask through kind_ask. */
     int budget = 3;
