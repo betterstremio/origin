@@ -145,9 +145,15 @@ const char *sb_user_id(void) {
 typedef struct {
   SbCb cb;
   void *ud;
+  int gen;
 } CbBox;
 static void on_login(int st, const unsigned char *b, size_t n, void *ud) {
   CbBox *x = ud;
+  if (x->gen != acctGen) { /* (the viewer went back to the other account before this answer) */
+    x->cb(0, "Sign-in failed", x->ud);
+    free(x);
+    return;
+  }
   cJSON *j = st == 200 ? net_json(b) : NULL;
   const cJSON *r = js_obj(j, "result");
   const char *ak = js_str(r, "authKey", NULL);
@@ -175,6 +181,7 @@ void sb_login(const char *email, const char *password, SbCb cb, void *ud) {
   if (x) {
     x->cb = cb;
     x->ud = ud;
+    x->gen = acctGen;
   }
   /* no request could be made, not even from the reserve (0): the caller is told here, on its own (the UI's) thread */
   if (!x || !body || !net_post_json(STREMIO_API "/api/login", body, on_login, x)) {
