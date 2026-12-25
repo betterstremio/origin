@@ -1,9 +1,16 @@
 {
   "Home rows": "Rijen op Start",
-  "Collections, and hide or list first the rows of your addons": "Collecties, en rijen van je addons verbergen of vooraan zetten",
   "Collections on Home": "Collecties op Start",
   "Your lists and imported collections as rows on Home, as on the Catalogue tab": "Je lijsten en geïmporteerde collecties als rijen op Start, zoals op het tabblad Catalogus",
-  "Shown": "Zichtbaar",
-  "Hidden": "Verborgen",
-  "First": "Eerst"
+  "Home rows follow": "Rijen volgen",
+  "The catalogues and the order set in Nuvio, or your own choice here": "De catalogi en volgorde uit Nuvio, of je eigen keuze hier",
+  "This device": "Dit apparaat",
+  "Catalogues from": "Catalogi van",
+  "The rows of every addon, or only one addon's": "De rijen van alle addons, of van maar één",
+  "Order of the rows": "Volgorde van de rijen",
+  "Put Home's rows in the order you want": "Zet de rijen van Home in de volgorde die je wilt",
+  "Show all": "Alles tonen",
+  "Hide all": "Alles verbergen",
+  "Choose the addons, their catalogues and the order": "Kies de addons, hun catalogi en de volgorde",
+  "Tap a row to pick it up, then tap its new place or use the arrows": "Tik op een rij om die op te pakken en tik dan op de nieuwe plek of gebruik de pijlen"
 }
