@@ -687,6 +687,9 @@ static void r81_watch(void);
 static void show_osd(int keepFocus);
 static void ph_chip_show(void);
 static void hide_osd(void);
+#if SB_PIP_APP
+static void pip_tick(void);
+#endif
 static void render_tray(int fresh);
 static void tray_origin(void);
 static int play_hold_key(int down, int play);
@@ -8804,6 +8807,9 @@ void player_tick(float dt) {
   if (P.open)
     video_pump();
   play_hold_tick();
+#if SB_PIP_APP
+  pip_tick();
+#endif
   if (!P.open)
     return;
   r81_watch(); /* (#81: a reload the pump just sent restarts the converted stream's wait for a picture) */
@@ -9691,6 +9697,13 @@ static void draw_mkv_line(const MkvLine *l, float bx, float by, int px, int weig
 static void draw_subs(void) {
   float bottom = P.subB.v; /* the page's bottom: 8 %, above the controls (420), the seek bar (200) or an open tray (62
                               %), gliding 0.3 s */
+#if SB_PIP_APP
+  if (plat_pip_on()) { /* the small window shows the picture alone: on it, never on the black beside it */
+    float px, py, pw, ph;
+    pic_rect(&px, &py, &pw, &ph);
+    bottom = fmaxf(sub_rest(), SB_H - py - ph + ph * 0.05f);
+  }
+#endif
   if (asssubs_on()) {
     const char *hdr = hdr_sub_opacity();
     if (hdr)
@@ -11230,6 +11243,41 @@ void player_draw(void) {
   draw_art();
   gfx_opacity_pop();
 }
+#if SB_PIP_APP
+void player_pip_draw(void) {
+  if (!P.open || P.closing)
+    return;
+  if (P.live && P.artA.v < 0.999f)
+    draw_subs();
+  draw_art();
+}
+/* Picture in Picture: what the film allows, told every frame, and the window's coming and going. The player ticks in it
+   as ever (its place, the next episode, another source); the controls that were up are put away, an open tray stays */
+static void pip_tick(void) {
+  static int was;
+  int on = plat_pip_on(), f = 0;
+  if (P.open && !P.closing && !P.isTrailer && !P.failed && P.live) {
+    VidState s = video_state();
+    int plays = s == VID_PLAYING || s == VID_BUFFERING;
+    f = PLAT_PIP_FILM | (plays ? PLAT_PIP_PLAYS : 0) | (dur() > 0 ? PLAT_PIP_SEEKS : 0);
+    if (plays && strcmp(store_get("pictureInPicture", "true"), "false"))
+      f |= PLAT_PIP_AUTO;
+  }
+  plat_pip_state(f);
+  if (on != was) {
+    was = on;
+    fprintf(stderr, "[player] picture in picture %s\n", on ? "on" : "off");
+    if (on && P.open) {
+      player_touch_cancel();
+      if (P.mode == 1)
+        hide_osd();
+      save_progress(1); /* (the system may end the app without a word from here on) */
+    }
+  }
+  if (on && (!P.open || P.closing))
+    plat_pip_close();
+}
+#endif
 static void chapters_hook(const char *url, int p2p) {
   (void)url;
   (void)p2p;
@@ -11984,6 +12032,10 @@ static void ph_geo(void) {
       ph_row_add("beg", T("Play from the beginning"), 0);
     if (!trailer && btn_index("party") >= 0)
       ph_row_add("party", T("Watch Together"), 0);
+#if SB_PIP_APP
+    if (!trailer && plat_pip_ok())
+      ph_row_add("pip", T("Picture in Picture"), 0);
+#endif
     if (next_source_ok())
       ph_row_add("nsrc", T("Next source"), 0);
     ph_row_add("nerd", T("Stats for nerds"), nerds_on());
@@ -12229,6 +12281,10 @@ static void ph_do(const char *id) {
     store_set("nerdStats", nerds_on() ? "false" : "true");
   else if (!strcmp(id, "beg"))
     from_start();
+#if SB_PIP_APP
+  else if (!strcmp(id, "pip"))
+    plat_pip_enter();
+#endif
   else
     act(id);
 }
