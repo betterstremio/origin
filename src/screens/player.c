@@ -646,10 +646,23 @@ static struct {
     char err[160];
   } r81;
 } P;
+#if SB_AUDIO_DELAY
+/* the sound earlier or later than the picture, in ms: a soundbar's or Bluetooth headphones' own delay, so it is this
+   device's and stays for the next films */
+#define AUD_DELAY_STEP 25
+#define AUD_DELAY_MAX 2000
+static int aud_delay(void) {
+  int ms = atoi(store_get("audioDelay", "0"));
+  return ms < -AUD_DELAY_MAX ? -AUD_DELAY_MAX : ms > AUD_DELAY_MAX ? AUD_DELAY_MAX : ms;
+}
+#endif
 /* the film's loads read ahead as Settings > Playback > Buffer ahead says (a desktop's player; #44); a trailer the
    standard way */
 static void pl_buffer(void) {
   video_buffer_ahead(P.isTrailer ? 0 : atoi(store_get("bufferAhead", "0")));
+#if SB_AUDIO_DELAY
+  video_set_audio_delay(aud_delay());
+#endif
 }
 static void pl_load(const char *u) {
   pl_buffer();
@@ -5353,6 +5366,34 @@ static void alt_tray_rows(void) {
     }
   }
 }
+#if SB_AUDIO_DELAY
+static void delay_tray_rows(void) {
+  static const char *const labels[] = { "Audio earlier", "Audio later" };
+  for (int i = 0; i < 2 && !P.isTrailer; i++) {
+    TItem *x = add_item(P.tray.row, &P.tray.n, MAXROW, 4);
+    if (!x)
+      return;
+    x->tool = 1; /* (no tick, nor the room for it) */
+    x->i = -100 - i; /* (no track's: the focus stays on it as the list is made again) */
+    snprintf(x->lb, sizeof x->lb, "%s", T(labels[i]));
+    snprintf(x->u, sizeof x->u, "%s", i ? "delay-later" : "delay-earlier");
+    if (aud_delay())
+      snprintf(x->vl, sizeof x->vl, "%+d ms", aud_delay());
+  }
+}
+static int delay_tray_choose(const TItem *it) {
+  if (strncmp(it->u, "delay-", 6))
+    return 0;
+  int ms = aud_delay() + (!strcmp(it->u, "delay-later") ? AUD_DELAY_STEP : -AUD_DELAY_STEP);
+  char b[12];
+  snprintf(b, sizeof b, "%d", ms);
+  if (abs(ms) <= AUD_DELAY_MAX)
+    store_set("audioDelay", b);
+  video_set_audio_delay(aud_delay());
+  render_tray(0);
+  return 1;
+}
+#endif
 /* one "provider:N" shortcut in the Addons tab; returns whether it is the provider being browsed */
 static int provider_shortcut(TCol *c1, TCol *c2, const char *name, int order) {
   TItem *x = col_add(c1, 4);
@@ -5680,6 +5721,9 @@ static void tray_data(void) {
       snprintf(x->lb, 200, "%s", T("None"));
     }
     alt_tray_rows();
+#if SB_AUDIO_DELAY
+    delay_tray_rows();
+#endif
   } else if (t.kind == 1) { /* episodes: seasons on top, episode cards in a row */
     int ss[40], ns = 0;
     const cJSON *v;
@@ -6079,6 +6123,10 @@ static void choose(TItem *it) {
   } else if (it->k == 4 && P.tray.kind == 3) {
     if (alt_tray_choose(it))
       return;
+#if SB_AUDIO_DELAY
+    if (delay_tray_choose(it))
+      return;
+#endif
     tizen_audio_source_stop(); /* a no-op unless alternate audio is running */
     audio_select(it->i);
     render_tray(0);
@@ -10508,7 +10556,7 @@ static float item_w(TItem *it, int ak) {
   float tw = text_width(it->lb, 27, 700, 0),
         sw = it->sub[0] ? text_width(it->sub, 23, 600, 0) : 0; /* (a chip's two lines: the wider one) */
   float w = 20 + (it->tool ? 0 : 36) + (tw > sw ? tw : sw) + (it->vl[0] ? 16 + text_width(it->vl, 22, 700, 0) : 0) +
-            (it->sw ? 14 + 22 : 0) + 28;
+            (it->sw ? 14 + 22 : 0) + 32; /* (the text ends 30 before the edge: draw_item) */
   (void)ak;
   return it->ww = w < 240 ? 240 : w;
 }
