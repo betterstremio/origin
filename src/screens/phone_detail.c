@@ -359,7 +359,7 @@ static void watched_act(int a, int b) {
   if (is_series()) { /* the whole series: every aired episode, as the TV's title page does */
     cJSON *l = lib_get(ID());
     const cJSON *vs = js_arr(D.meta, "videos");
-    int on = !lib_series_marked_all(l, vs);
+    int on = !lib_series_watched(l, vs);
     if (!l) {
       Item it = D.it;
       snprintf(it.id, sizeof it.id, "%s", ID());
@@ -707,11 +707,10 @@ static float channel_actions(float y) {
 /* a title: My List, Trailer, Watched, Streams */
 static float title_actions(float y) {
   float tw4 = (CW - 3 * 8) / 4;
-  int seen = D.meta && (is_series() ? lib_series_marked_all(lib_get(ID()), js_arr(D.meta, "videos"))
+  int seen = D.meta && (is_series() ? lib_series_watched(lib_get(ID()), js_arr(D.meta, "videos"))
                                     : lib_movie_watched(lib_get(ID())));
   /* a series still going with every aired episode seen: "Up to date", not "Watched" (tapping still unmarks them) */
-  int upToDate = seen && is_series() && lib_series_watched(lib_get(ID()), js_arr(D.meta, "videos")) &&
-                 sb_series_ended(D.meta) != 1; /* (the strict check: a long series past 1024 is not "up to date") */
+  int upToDate = seen && is_series() && sb_series_ended(D.meta) != 1;
   int inlib = lib_has(ID());
   action_tile(inlib ? "check" : "plus", T("My List"), CL, y, tw4, inlib, mylist_act);
   action_tile("trailer", T("Trailer"), CL + (tw4 + 8), y, tw4, 0, trailer_act);
