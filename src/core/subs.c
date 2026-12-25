@@ -421,8 +421,10 @@ int subs_parse(const char *txt, Cue **out) {
     while (*b == ' ' || *b == '\t')
       b++;
     double s2, e2;
-    if ((body && ls < body) || !tc(a, &s2, &x) || !tc(b, &e2, &x))
-      continue; /* (an arrow in the text) */
+    if ((body && ls < body) || !tc(a, &s2, &x) || !tc(b, &e2, &x)) { /* (an arrow in the text) */
+      arrow = line_end(b, end); /* the rest of its line is text too: no line is walked back twice */
+      continue;
+    }
     if (body)
       cue_block(&cues, &n, &cap, s, e, body, ls, 1);
     const char *z = line_end(b, end);

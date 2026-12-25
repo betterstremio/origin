@@ -3,6 +3,7 @@
 #include "core/subs.h"
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 
 static int failed;
 static void check(const char *name, const char *file, const char *want) {
@@ -67,6 +68,19 @@ int main(void) {
   size_t l = n ? strlen(c[0].t) : 1;
   int ok = n == 1 && l > 2000 && l % 2 == 0;
   printf("%s a very long cue is cut between two letters\n", ok ? "ok  " : "FAIL");
+  failed += !ok;
+  subs_free(c, n);
+  /* a megabyte of arrows on one line: read once, not walked back to its start for each of them (minutes) */
+  enum { MANY = 350000 };
+  static char arrows[3 * MANY + 200];
+  size_t o = (size_t)sprintf(arrows, "1\n" A);
+  for (int i = 0; i < MANY; i++, o += 3)
+    memcpy(arrows + o, "-->", 3);
+  sprintf(arrows + o, "\n\n2\n" B "Bye\n");
+  clock_t t0 = clock();
+  n = subs_parse_body((const unsigned char *)arrows, strlen(arrows), &c);
+  ok = n == 2 && !strcmp(c[1].t, "Bye") && clock() - t0 < 10 * CLOCKS_PER_SEC;
+  printf("%s a long line of arrows\n", ok ? "ok  " : "FAIL");
   failed += !ok;
   subs_free(c, n);
   puts(failed ? "parse: FAILED" : "parse: all passed");
