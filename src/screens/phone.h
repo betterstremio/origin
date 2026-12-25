@@ -3,6 +3,7 @@
    are and are registered instead on a TV.
      phone_shell.c  the tab bar, Back, what the phone draws itself
      phone_home.c   Home and Discover: a hero, then every row, each a strip the finger flings
+     phone_live.c   Live TV: the channels, what is on, the guide
      phone_peek.c   the card a long press opens: bigger, its preview playing inside it
      phone_detail.c a title's page: Play, the story, seasons and episodes
      phone_streams.c the streams sheet */
@@ -91,6 +92,12 @@ int phone_peek_on(void);
 const Item *phone_peek_item(void); /* the title whose preview the card plays (btrailer.c), NULL when shut */
 float phone_peek_since(void); /* seconds it has been open */
 void phone_peek_shut_now(void); /* gone at once, no motion (the app sent to the back) */
+
+/* the Live TV tab (phone_live.c): SCR_DISC while its type is 5 */
+void phone_live_tick(float dt);
+void phone_live_draw(void);
+void phone_live_top(void); /* its tab again: back to the top */
+int phone_live_back(void); /* 1 when Back only shut its guide or its list of categories */
 
 /* the streams sheet */
 void phone_streams_show(const char *type, const char *id, const char *vid, const char *title, const char *label);
