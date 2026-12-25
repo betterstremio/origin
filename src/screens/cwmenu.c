@@ -29,6 +29,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "core/epid.h"
 #include "core/hit.h"
 
 #define CW 640.0f
@@ -752,19 +753,14 @@ void cwmenu_show(const Item *it) {
   app_overlay = &menu;
   snprintf(M.kind, sizeof M.kind, "%s", T(!strcmp(it->type, "series") ? "Series" : "Movie"));
   M.sub[0] = 0;
-  const char *c = strrchr(it->videoId, ':');
+  long vs, ve;
   int se = -1, ep = 0;
   if (it->up && it->upEp > 0) {
     se = it->upSe;
     ep = it->upEp;
-  } else if (c) {
-    const char *p = c - 1;
-    while (p > it->videoId && *p != ':')
-      p--;
-    if (*p == ':') {
-      se = atoi(p + 1);
-      ep = atoi(c + 1);
-    }
+  } else if (epid_read(it->videoId, &vs, &ve)) {
+    se = (int)vs;
+    ep = (int)ve;
   }
   if (se >= 0) {
     char s[8], e[8];
