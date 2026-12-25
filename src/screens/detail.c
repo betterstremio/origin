@@ -2139,7 +2139,7 @@ static void film_hint(void) {
   }
   gfx_opacity_pop();
 }
-static void draw_ep(int i, float x, float y) {
+static void draw_ep(int i, float x, float y, int ovMax) {
   const EpRec *r = ep_rec(i);
   if (!r)
     return;
@@ -2200,7 +2200,7 @@ static void draw_ep(int i, float x, float y) {
   }
   const char *ov = r->ov;
   if (*ov)
-    text_draw_wrapped(ov, tx, ty + 8 + (34 - text_line_height(25)) / 2, TW, 3, 25, 400, WHITE_A(196), 0, al, 34);
+    text_draw_wrapped(ov, tx, ty + 8 + (34 - text_line_height(25)) / 2, TW, ovMax, 25, 400, WHITE_A(196), 0, al, 34);
 }
 /* best stream on, the focus resting 3 s on an episode: a small glass chip on its still says Down lists all its streams;
    it fades and rises in softly, then breathes very gently and a faint sheen crosses it now and then, for as long as it
@@ -2506,7 +2506,7 @@ static void draw(void) {
     gfx_opacity_pop();
   } /* (risen from an episode: the row also in its place, coming back with the page) */
   if (is_series() && D.nseasons) {
-    float sy = BD + 30, sh = 60;
+    float h = 13 * 2 + text_line_height(27), sy = BD + 30, sh = fmaxf(60, h), sgap = 60 + 24;
     float cx = 0, xs[MAXSEASON], ws[MAXSEASON], tot = 0;
     for (int i = 0; i < D.nseasons; i++) {
       int f = D.zone == 1 && i == D.seasonIdx;
@@ -2523,7 +2523,6 @@ static void draw(void) {
     qt_to(&D.seasonsX, roundf(want), 0.24f);
     gfx_clip_push(rtl ? X1 - vw : X0, sy, vw, sh);
     gfx_offset_push(nudge_x(&D.nudge) * (D.zone == 1), nudge_y(&D.nudge) * (D.zone == 1));
-    float h = 13 * 2 + text_line_height(27);
     /* the highlight: it appears in place as the row takes the focus, then glides (and widens) from pill to pill */
     if (D.zone == 1) {
       if (!D.sPillOn) {
@@ -2588,7 +2587,12 @@ static void draw(void) {
       text_draw("\xe2\x80\xba", rtl ? X1 - vw + 2 : X0 + vw - 2, sy - 2, 44, 300, WHITE_A(255), 0, 0,
                 rtl ? ALIGN_LEFT : ALIGN_RIGHT);
     /* the episodes */
-    float ey = sy + sh + 24;
+    float ey = sy + sgap;
+    /* the lines of synopsis a focused (grown) episode has room for once the page has slid up to them: the third would
+       run off the screen at a large Text size */
+    float room = (SB_H - (moreTop + more_after() + 34 + sgap + 12 + 331 / 2.0f)) / 1.1f - 331 / 2.0f -
+                 (18 + text_line_height(31) + 5 + text_line_height(24) + 8);
+    int ovMax = (int)clampf(room / fmaxf(34, text_line_height(25)), 1, 3);
     gfx_clip_push(X0 - 40, ey - 30, W + 80,
                   604); /* room for the focused still to grow, and for the hold line around it */
     float ia = D.epsIn.on ? 1 - powf(1 - timer_x(&D.epsIn), 3) : 1;
@@ -2611,7 +2615,7 @@ static void draw(void) {
           x = SB_W - x - 589;
         unsigned long long lk = lift_key(D.eps, i);
         lift_begin_z(lk, pass, pass ? hp : 0, x, ey + 12, 589, 331, 18, 0.1f);
-        draw_ep(i, x, ey + 12); /* episodes sit close together: a clearer zoom */
+        draw_ep(i, x, ey + 12, ovMax); /* episodes sit close together: a clearer zoom */
         if (pass && hp > 0)
           hold_trace_draw(x, ey + 12, 589, 331, 18, ease_apply(EASE_IN_OUT, hp));
         if (pass && hp <= 0)
