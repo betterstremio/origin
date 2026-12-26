@@ -2,5 +2,4 @@
  "Trailer language": "لغة الإعلانات",
  "Trailers and previews play in this language when one exists, and in English when not": "تُعرض الإعلانات والمعاينات بهذه اللغة عند توفرها، وإلا فبالإنجليزية",
  "Same as audio language": "مثل لغة الصوت",
- "Spanish (Spain)": "الإسبانية (إسبانيا)"
-}
+ "Spanish (Spain)": "الإسبانية (إسبانيا)", "Needs a TMDB key (under Keys) or an addon whose trailers are in this language. In English when there is none": "يحتاج إلى مفتاح TMDB (ضمن المفاتيح) أو إضافة إعلاناتها بهذه اللغة. وبالإنجليزية عند عدم توفرها"}

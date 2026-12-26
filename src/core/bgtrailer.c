@@ -447,10 +447,11 @@ static void clip_go(double t) {
   if (H.load)
     H.load(u, "", tid, H.ud);
 }
-/* The preview of the card in focus, IMDb's. Where it is a trailer (not a clip of the title itself, whose sound is the
-   film's own), the one in the wanted language (Settings > Playback > Trailer language) is asked for this card alone,
-   as the preview's own find (S_FIND: its token, its generation, stop_soft ends it). It has a short budget
-   (trailer.c); with no answer in it, or none to be had, IMDb's plays: it is already known. */
+/* The preview of the card in focus, IMDb's. With another language than English wanted (Settings > Playback > Trailer
+   language), a trailer in it goes before IMDb's English one, and before a clip of the title too when a language was
+   named there (following the audio's, the clip stays: its sound is the film's own). It is asked for this card alone, as
+   the preview's own find (S_FIND: its token, its generation, stop_soft ends it). It has a short budget (trailer.c); with
+   no answer in it, or none to be had, IMDb's plays: it is already known. */
 static struct {
   char url[SB_URL_MAX], name[64];
   int clip, local; /* a clip of the title itself; the trailer in the wanted language */
@@ -464,6 +465,7 @@ static void on_quick_loc(const Trailer *t, const char *err, void *ud) {
     snprintf(quickPick.url, sizeof quickPick.url, "%s", t->url);
     snprintf(quickPick.name, sizeof quickPick.name, "%s", t->name);
     quickPick.local = 1;
+    quickPick.clip = 0;
   }
 }
 /* the focused card's IMDb preview is known: it plays now, or once the trailer in the wanted language is known */
@@ -480,8 +482,8 @@ static void quick_begin(const BgtView *v) {
   st = S_FIND;
   gen++;
   char two[3], rg[3];
-  if (!quickPick.clip && trailer_lang(two, rg))
-    tok = trailer_find_loc(tid, ttype, 1, on_quick_loc, (void *)(uintptr_t)gen);
+  if ((!quickPick.clip || strcmp(store_get("trailerLang", "auto"), "auto")) && trailer_lang(two, rg))
+    tok = trailer_find_loc(sb_meta_cached(ttype, tid), tid, ttype, 1, on_quick_loc, (void *)(uintptr_t)gen);
 }
 static int imdb_for(const Item *it) {
   return it && !strcmp(preview_mode(), "imdb") && !strncmp(it->id, "tt", 2) &&

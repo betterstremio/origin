@@ -1,0 +1,182 @@
+/* the Nuvio session when an account is signed out while a request is on its way, and what goes with an account when the
+   device changes to another one: src/core/nuvio.c over the real store, with a made-up network */
+#include "core/net.h"
+#include "core/nuvio.h"
+#include "core/store.h"
+#include "core/stremio.h"
+#include <SDL2/SDL.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static int fails;
+#define CHECK(c)                                          \
+  do {                                                    \
+    if (!(c)) {                                           \
+      fails++;                                            \
+      printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); \
+    }                                                     \
+  } while (0)
+
+/* ---- the network: each request waits for the test's answer --------------------------------------------------- */
+static struct {
+  char url[256], bearer[64];
+  NetCb cb;
+  void *ud;
+} q[16];
+static int nq;
+unsigned net_post_hdr_t(const char *url, const char *body, const char *type, const char *headers, int timeoutMs,
+                        NetCb cb, void *ud) {
+  (void)body;
+  (void)type;
+  (void)timeoutMs;
+  const char *b = strstr(headers, "Bearer ");
+  snprintf(q[nq].url, sizeof q[nq].url, "%s", url);
+  snprintf(q[nq].bearer, sizeof q[nq].bearer, "%.*s", b ? (int)strcspn(b + 7, "\n") : 0, b ? b + 7 : "");
+  q[nq].cb = cb;
+  q[nq].ud = ud;
+  return (unsigned)++nq;
+}
+unsigned net_send(const char *method, const char *url, const char *headers, const void *body, size_t len, int timeoutMs,
+                  NetCb cb, void *ud) {
+  (void)method;
+  (void)len;
+  return net_post_hdr_t(url, body, "", headers, timeoutMs, cb, ud);
+}
+static int asked(const char *part) { /* the place of a waiting request, -1: none */
+  for (int i = 0; i < nq; i++)
+    if (strstr(q[i].url, part))
+      return i;
+  return -1;
+}
+static void answer(const char *part, int st, const char *json) {
+  int i = asked(part);
+  CHECK(i >= 0);
+  if (i < 0)
+    return;
+  NetCb cb = q[i].cb;
+  void *ud = q[i].ud;
+  memmove(q + i, q + i + 1, sizeof q[0] * (size_t)(--nq - i));
+  cb(st, (const unsigned char *)json, strlen(json), ud);
+}
+/* ---- the rest of the app --------------------------------------------------------------------------------------- */
+void plat_thread_background(void) {}
+int acct_is_nuvio(void) {
+  return !strcmp(store_get("acctKind", ""), "nuvio");
+}
+int device_kids_active(void) {
+  return 0;
+}
+void lib_invalidate(void) {}
+void recs_account_changed(void) {}
+void sb_account_moved(void) {}
+const char *sb_auth_key(void) {
+  return store_get("authKey", NULL);
+}
+
+static int ok, answered;
+static void done(int o, const char *err, void *ud) {
+  (void)err;
+  (void)ud;
+  ok = o;
+  answered++;
+}
+static void sign_in(const char *who, int expiresIn) {
+  char j[400];
+  nv_login_email(who, "x", done, NULL);
+  snprintf(j, sizeof j,
+           "{\"access_token\":\"at-%s\",\"refresh_token\":\"rt-%s\",\"expires_in\":%d,\"user\":{\"id\":\"%s\"}}", who,
+           who, expiresIn, who);
+  answer("grant_type=password", 200, j);
+  CHECK(ok && nv_signed_in());
+}
+static const char *AGAIN = "{\"access_token\":\"at-new\",\"refresh_token\":\"rt-new\",\"expires_in\":3600}";
+static int st;
+static void on_rpc(int s, const unsigned char *b, size_t n, void *ud) {
+  (void)b;
+  (void)n;
+  (void)ud;
+  st = s;
+}
+
+/* signed out with a token that has to be renewed first: the renewal's answer comes after the sign-out */
+static void signed_out(void) {
+  sign_in("ann", 10);
+  nv_logout();
+  CHECK(!nv_signed_in());
+  answer("grant_type=refresh_token", 200, AGAIN);
+  CHECK(!nv_signed_in() && !store_get("nvAccess", NULL) && !store_get("nvRefresh", NULL));
+  int i = asked("/logout"); /* that session is still ended on the server */
+  CHECK(i >= 0 && !strcmp(q[i].bearer, "at-new"));
+  answer("/logout", 204, "");
+}
+/* the same, and somebody else is in before it comes */
+static void someone_else(void) {
+  sign_in("ann", 10);
+  nv_logout();
+  sign_in("bob", 3600);
+  answer("grant_type=refresh_token", 200, AGAIN);
+  CHECK(!strcmp(store_get("nvAccess", ""), "at-bob") && !strcmp(store_get("nvRefresh", ""), "rt-bob"));
+  answer("/logout", 204, "");
+  nv_logout();
+  CHECK(!strcmp(q[asked("/logout")].bearer, "at-bob"));
+  answer("/logout", 204, "");
+  /* refused, not renewed: it is not the new session that ended */
+  sign_in("ann", 10);
+  nv_logout();
+  sign_in("bob", 3600);
+  answer("grant_type=refresh_token", 400, "{}");
+  CHECK(nv_signed_in() && !nv_session_lost());
+  /* an answer for the first account does not reach the second */
+  st = -1;
+  nv_rpc_raw("anything", "{}", on_rpc, NULL);
+  nv_logout();
+  answer("/logout", 204, "");
+  sign_in("ann", 3600);
+  answer("rpc/anything", 200, "[]");
+  CHECK(st == 401 && nv_signed_in());
+  /* the server is down when the token has to be renewed: that is no answer, not "signed out" */
+  store_set("nvExp", "1");
+  nv_rpc_raw("anything", "{}", on_rpc, NULL);
+  answer("grant_type=refresh_token", 503, "");
+  CHECK(st == 0 && nv_signed_in());
+  store_set("nvExp", "1");
+  nv_rpc_raw("anything", "{}", on_rpc, NULL);
+  answer("grant_type=refresh_token", 200, AGAIN);
+  answer("rpc/anything", 200, "[]");
+  CHECK(st == 200 && !strcmp(store_get("nvAccess", ""), "at-new"));
+  nv_logout();
+  answer("/logout", 204, "");
+}
+/* two accounts on the device: For You's languages and Nuvio's Home settings go with their own */
+static void two_accounts(void) {
+  store_set("authKey", "stremio");
+  store_set("recsLang1", "es");
+  acct_begin_add();
+  CHECK(!store_get("recsLang1", NULL));
+  sign_in("ann", 3600);
+  store_set("nvOwner", "ann");
+  store_set("nvProfile", "1");
+  store_set("recsLang1", "hi");
+  store_set("recsLang2", "ml");
+  store_set_node("nvHomeCats", cJSON_Parse("[{\"catalog_id\":\"top\"}]"));
+  acct_switch();
+  CHECK(!strcmp(store_get("authKey", ""), "stremio") && !strcmp(store_get("recsLang1", ""), "es"));
+  CHECK(!store_get("recsLang2", NULL) && !store_node("nvHomeCats"));
+  acct_switch();
+  CHECK(!store_get("authKey", NULL) && !strcmp(store_get("recsLang1", ""), "hi"));
+  CHECK(!strcmp(store_get("recsLang2", ""), "ml") && cJSON_GetArraySize(store_node("nvHomeCats")) == 1);
+}
+
+int main(int argc, char **argv) {
+  if (argc < 2)
+    return 2;
+  setenv("SB_NV_URL", "http://nuvio.test", 1);
+  store_init(argv[1]);
+  signed_out();
+  someone_else();
+  two_accounts();
+  CHECK(nq == 0);
+  printf(fails ? "%d FAILED\n" : "all passed\n", fails);
+  return fails != 0;
+}

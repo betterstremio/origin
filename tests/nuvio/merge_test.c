@@ -1,4 +1,5 @@
 /* The Nuvio merge, alone: tests/nuvio/run.sh builds this under AddressSanitizer with nuvio_merge.c and cJSON. */
+#include "core/epid.h"
 #include "core/nuvio_merge.h"
 #include "core/json.h"
 #include <stdio.h>
@@ -235,6 +236,35 @@ static void t_progress_up(void) {
   cJSON_Delete(e);
   cJSON_Delete(rp);
 }
+/* an anime id has no season in it: its number is the title's ("kitsu:7442:5" was sent as season 7442) */
+static void t_progress_anime(void) {
+  long s = 0, n = 0;
+  CHECK(epid_read("tt123:2:5", &s, &n) == EPID_SEASON && s == 2 && n == 5, "an IMDb episode");
+  CHECK(epid_read("tmdb:1399:2:5", &s, &n) == EPID_SEASON && s == 2 && n == 5, "a TMDB one");
+  CHECK(epid_read("some:show:2:5", &s, &n) == EPID_SEASON && s == 2 && n == 5, "an addon's own");
+  CHECK(epid_read("kitsu:7442:5", &s, &n) == EPID_ANIME && s == 1 && n == 5, "Kitsu");
+  CHECK(epid_read("mal:21:1000", &s, &n) == EPID_ANIME && s == 1 && n == 1000, "MyAnimeList");
+  CHECK(!epid_read("kitsu:7442", &s, &n) && !epid_read("tt123", &s, &n) && !epid_read("", &s, &n) &&
+            !epid_read(NULL, &s, &n) && !epid_read("a:b:c", &s, &n) && !epid_read(":", &s, &n) &&
+            !epid_read("1:2", &s, &n) && !epid_read("x:1:", &s, &n) && !epid_read("x::2", &s, &n),
+        "no episode");
+  cJSON *lib = obj_with(item("kitsu:7442", "series", 0, NEW, NEW, 7000, 120000, "kitsu:7442:5")), *e = J("[]"),
+        *rp = J(
+            "[{\"content_id\":\"kitsu:7442\",\"content_type\":\"series\",\"video_id\":\"kitsu:7442:5\",\"season\":7442,"
+            "\"episode\":5,\"position\":9,\"duration\":100000,\"last_watched\":1,\"progress_key\":"
+            "\"kitsu:7442_s7442e5\"}]");
+  NmIn in = base(lib, e, rp, e);
+  NmOut o;
+  nm_merge(&in, &o);
+  CHECK(o.pushProg && strstr(o.pushProg, "\"kitsu:7442_s1e5\"") && strstr(o.pushProg, "\"season\":1,"),
+        "sent as season 1");
+  CHECK(o.pushProg && !strstr(o.pushProg, "s7442e5") && o.delProg && strstr(o.delProg, "kitsu:7442_s7442e5"),
+        "the row an older version sent goes");
+  nm_out_free(&o);
+  cJSON_Delete(lib);
+  cJSON_Delete(e);
+  cJSON_Delete(rp);
+}
 static void t_progress_finished(void) {
   cJSON *
       lib = obj_with(item("tt6", "movie", 0, NEW, NEW, 0, 120000, "tt6")),
@@ -453,6 +483,7 @@ int main(void) {
   t_capped_no_push();
   t_progress_down();
   t_progress_up();
+  t_progress_anime();
   t_progress_finished();
   t_watched();
   t_watched_up();

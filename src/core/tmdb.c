@@ -1085,10 +1085,10 @@ unsigned tmdb_request(const char *path, NetCb cb, void *ud) {
   return net_get_hdr(url, hdr[0] ? hdr : NULL, cb, ud);
 }
 /* the videos TMDB lists for a title, those in lang (two letters) */
-unsigned tmdb_title_videos(TmdbTitleRef title, const char *lang, NetCb cb, void *ud) {
+unsigned tmdb_title_videos(TmdbTitleRef title, const char *lang, const char *region, NetCb cb, void *ud) {
   if (!title.id || !lang || !*lang)
     return 0;
   char path[160];
-  trailerloc_videos_path(title.kind, title.id, lang, path, sizeof path);
+  trailerloc_videos_path(title.kind, title.id, lang, region, path, sizeof path);
   return tmdb_request(path, cb, ud);
 }

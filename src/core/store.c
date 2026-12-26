@@ -301,6 +301,13 @@ void store_init(const char *dataDir) {
     if (good && !store_write_atomic(bak, good, n))
       fprintf(stderr, "[store] could not write %s\n", bak);
     free(good);
+  } else if ((root = load_json(bak, NULL))) {
+    /* None there, but the last good copy is: a damaged state.json was set aside and the copy that ran in its place was
+       never written back (a full disk, a crash before the first save). A sign-out removes the copy, so this is not one
+     */
+    fprintf(stderr, "[store] there is no state.json: using the last good copy, state.json.bak\n");
+    dirty = 1;
+    dirtyAt = 0;
   }
 #if SB_STATE_MIRROR
   if (!root && present == 0) { /* no state.json and no last good copy: the system emptied the folder, or this is a first start */

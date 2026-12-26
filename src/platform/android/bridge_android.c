@@ -1,6 +1,8 @@
 #include "platform/plat.h"
 #include "platform/mem.h"
 #include "core/app.h"
+#include "core/form.h"
+#include "core/i18n.h"
 #include <SDL2/SDL.h>
 #include <jni.h>
 #include <stdio.h>
@@ -305,6 +307,91 @@ JNIEXPORT void JNICALL Java_tv_stremioorigin_app_MainActivity_nativeTouchCancel(
   SDL_zero(ev);
   ev.type = (Uint32)t;
   SDL_PushEvent(&ev);
+}
+/* Picture in Picture: SbPip.java has the window, its buttons and its shape */
+static jclass pip;
+static jmethodID mPipOk, mPipState, mPipEnter, mPipClose;
+static SDL_atomic_t pipOn;
+static int pip_ready(JNIEnv *e) {
+  if (pip)
+    return 1;
+  if (!e)
+    return 0;
+  jclass c = (*e)->FindClass(e, "tv/stremioorigin/app/SbPip");
+  if (!c) {
+    (*e)->ExceptionClear(e);
+    return 0;
+  }
+  mPipOk = (*e)->GetStaticMethodID(e, c, "allowed", "()Z");
+  mPipState = (*e)->GetStaticMethodID(e, c, "state", "(ILjava/lang/String;)V");
+  mPipEnter = (*e)->GetStaticMethodID(e, c, "enter", "()V");
+  mPipClose = (*e)->GetStaticMethodID(e, c, "close", "()V");
+  if (mPipOk && mPipState && mPipEnter && mPipClose)
+    pip = (*e)->NewGlobalRef(e, c);
+  if ((*e)->ExceptionCheck(e))
+    (*e)->ExceptionClear(e);
+  (*e)->DeleteLocalRef(e, c);
+  return pip != NULL;
+}
+int plat_pip_ok(void) { /* (asked every frame by the open menu: the system is asked every 2 s) */
+  static Uint32 at;
+  static int ok;
+  Uint32 now = SDL_GetTicks();
+  if (at && now - at < 2000)
+    return ok;
+  at = now | 1;
+  ok = 0;
+  JNIEnv *e = env();
+  if (form_touch() && pip_ready(e)) {
+    ok = (*e)->CallStaticBooleanMethod(e, pip, mPipOk) != 0;
+    if ((*e)->ExceptionCheck(e)) {
+      (*e)->ExceptionClear(e);
+      ok = 0;
+    }
+  }
+  return ok;
+}
+int plat_pip_on(void) {
+  return SDL_AtomicGet(&pipOn);
+}
+void plat_pip_state(int flags) {
+  static int last;
+  if (flags == last)
+    return;
+  JNIEnv *e = env();
+  if (!form_touch() || !pip_ready(e))
+    return;
+  last = flags;
+  char w[400];
+  snprintf(w, sizeof w, "%s\n%s\n%s\n%s", T("Play"), T("Pause"), T("Back 10 seconds"), T("Forward 10 seconds"));
+  jstring s = (*e)->NewStringUTF(e, w);
+  if (s)
+    (*e)->CallStaticVoidMethod(e, pip, mPipState, flags, s);
+  if ((*e)->ExceptionCheck(e))
+    (*e)->ExceptionClear(e);
+  if (s)
+    (*e)->DeleteLocalRef(e, s);
+}
+static int pip_call(jmethodID m) {
+  JNIEnv *e = env();
+  (*e)->CallStaticVoidMethod(e, pip, m);
+  int ok = !(*e)->ExceptionCheck(e);
+  if (!ok)
+    (*e)->ExceptionClear(e);
+  return ok;
+}
+int plat_pip_enter(void) {
+  return plat_pip_ok() && pip_call(mPipEnter);
+}
+void plat_pip_close(void) {
+  if (pip_ready(env()))
+    pip_call(mPipClose);
+}
+/* the window came or went (SbPip.changed, on the UI thread) */
+JNIEXPORT void JNICALL Java_tv_stremioorigin_app_SbPip_nativeOn(JNIEnv *e, jclass c, jboolean on) {
+  (void)e;
+  (void)c;
+  SDL_AtomicSet(&pipOn, on != 0);
 }
 /* MainActivity.onTrimMemory (the app running low on memory, or in the back and next to be ended): on the UI thread */
 JNIEXPORT void JNICALL Java_tv_stremioorigin_app_MainActivity_nativeTrimMemory(JNIEnv *e, jclass c, jint level) {

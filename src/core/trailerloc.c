@@ -54,7 +54,7 @@ int trailerloc_pick(const cJSON *results, const char *two, const char *region, c
     if (cJSON_IsTrue(off))
       sc += 20;
     if (region && *region && !strcasecmp(js_str(v, "iso_3166_1", ""), region))
-      sc += 10;
+      sc += 30; /* (before "official": the other country's official trailer speaks another Portuguese or Spanish) */
     if (sc > best) { /* a tie keeps the first: TMDB lists the newest first */
       best = sc;
       snprintf(key, 20, "%s", id);
@@ -63,9 +63,34 @@ int trailerloc_pick(const cJSON *results, const char *two, const char *region, c
   }
   return best > 0;
 }
-void trailerloc_videos_path(const char *kind, int id, const char *lang, char *out, size_t cap) {
-  if (kind && !strcmp(kind, "tv"))
-    snprintf(out, cap, "/tv/%d/videos?language=%s&include_video_language=%s", id, lang, lang);
-  else
-    snprintf(out, cap, "/%s/%d/videos?language=%s", kind ? kind : "movie", id, lang);
+int trailerloc_own(const cJSON *meta, const char *two, const char *region, char key[20], char name[64]) {
+  static const char *const LISTS[] = { "trailers", "trailerStreams" };
+  int best = 0;
+  key[0] = name[0] = 0;
+  if (!two || !*two)
+    return 0;
+  for (int i = 0; i < 2; i++) {
+    const cJSON *v;
+    cJSON_ArrayForEach(v, js_arr(meta, LISTS[i])) {
+      const char *lang = js_str(v, "lang", ""), *id = js_str(v, "ytId", js_str(v, "source", ""));
+      char r[3] = "";
+      if (strncasecmp(lang, two, 2) || (lang[2] && lang[2] != '-' && lang[2] != '_') || !valid_yt(id))
+        continue;
+      tag_region(lang, r);
+      int sc = region && *region && !strcmp(r, region) ? 2 : 1;
+      if (sc > best) {
+        best = sc;
+        snprintf(key, 20, "%s", id);
+        snprintf(name, 64, "%s", js_str(v, "name", js_str(v, "title", "")));
+      }
+    }
+  }
+  return best > 0;
+}
+void trailerloc_videos_path(const char *kind, int id, const char *lang, const char *region, char *out, size_t cap) {
+  char in[12] = "";
+  if (region && *region)
+    snprintf(in, sizeof in, "%s-%s,", lang, region);
+  snprintf(out, cap, "/%s/%d/videos?language=%s&include_video_language=%s%s", kind ? kind : "movie", id, lang, in,
+           lang);
 }
