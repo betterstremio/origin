@@ -43,6 +43,7 @@ typedef struct {
   Item it;
   int openStreams;
   int reopenStreams;
+  int similar; /* a phone: the page opens at its Similar row (app_go) */
 } DetailParams;
 
 extern Scr SCR;

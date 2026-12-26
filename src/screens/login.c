@@ -756,6 +756,15 @@ static void ph_input(float x, float y, float w, int z, const char *ph, const cha
     gfx_rect(rtl ? tx + 1 : tx + tw + 1, y + 13, 2, 24, ACC | 0xff000000u);
   hit_act(x, y, w, 50, ph_field, z, 0);
 }
+static void ph_give_up(int a, int b) { /* no account added after all: the one in use goes on */
+  (void)a;
+  (void)b;
+  if (L.editing) {
+    L.editing = 0;
+    SDL_StopTextInput();
+  }
+  key(K_BACK);
+}
 static void draw_phone(void) {
   login_backdrop_draw();
   gfx_rect(0, 0, SB_W, SB_H, BLACK_A(90));
@@ -767,6 +776,8 @@ static void draw_phone(void) {
   phLift = y - fmaxf(SB_H * 0.08f - 40, top);
   if (L.editing)
     y -= phLift;
+  if (L.adding && !L.done && !L.loadingProfiles)
+    phone_back_arrow(ph_give_up); /* (an iPhone has no Back key, and the page takes no swipe) */
   text_draw("Origin", SB_W / 2, y, 34, 800, PH_TXT, -0.8f, 0, ALIGN_CENTER);
   y += 56;
   if (L.done || L.loadingProfiles) {

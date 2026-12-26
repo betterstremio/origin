@@ -445,3 +445,48 @@ float phone_button(const char *label, const char *icon, float x, float y, float 
     hit_act(x, y, w, h, act, a, b);
   return w;
 }
+void phone_back_arrow(HitFn act) {
+  int m = ph_mirror_begin();
+  float cy = phone_top_inset() + PH_TOPBAR / 2;
+  gfx_circle(PH_M + 18, cy, 18, touch_pressed(NULL, act, 0, 0) ? WHITE_A(70) : WHITE_A(28));
+  ph_icon_dir("ph_back", PH_M + 6, cy - 12, 24, PH_TXT);
+  hit_act(0, cy - PH_TOPBAR / 2, 64, PH_TOPBAR, act, 0, 0);
+  ph_mirror_end(m);
+}
+float phone_ask(float a, int live, const char *title, const char *body, float extra, const PhoneAnswer *ans, int n,
+                HitFn outside, int oa) {
+  enum { PAD = 20, LH = 20, BTN = 48, GAP = 10 };
+  int m = ph_mirror_begin(), from = hit_count();
+  float st, sb, sl, sr, W = fminf(SB_W - 32, 440), w = W - 2 * PAD, x = (SB_W - W) / 2;
+  form_safe(&st, &sb, &sl, &sr);
+  st = phone_top_inset();
+  int tl = text_wrap_count(title, w, 2, 19, 800, -0.2f);
+  float fixed = 2 * PAD + tl * 25 + extra + PAD + n * (BTN + GAP) - GAP, room = SB_H - st - sb - 24 - fixed - 8;
+  int most = room < LH        ? 1
+             : room > 12 * LH ? 12
+                              : (int)(room / LH), /* (the answers always show) */
+      bl = body && *body ? text_wrap_count(body, w, most, PH_TX_BODY, 400, 0) : 0;
+  float H = fixed + (bl ? 8 + bl * LH : 0), y = st + (SB_H - st - sb - H) / 2;
+  gfx_opacity_push(a);
+  gfx_rect(0, 0, SB_W, SB_H, BLACK_A(150));
+  hit_act(0, 0, SB_W, SB_H, outside, oa, 0);
+  gfx_rrect(x, y, W, H, 18, PH_SURF);
+  hit_shield(x, y, W, H);
+  y += PAD;
+  text_draw_wrapped(title, x + PAD, y, w, 2, 19, 800, PH_TXT, -0.2f, ALIGN_LEFT, 25);
+  y += tl * 25;
+  if (bl) {
+    y += 8;
+    text_draw_wrapped(body, x + PAD, y, w, most, PH_TX_BODY, 400, PH_TXT2, 0, ALIGN_LEFT, LH);
+    y += bl * LH;
+  }
+  float at = y;
+  y += extra + PAD;
+  for (int i = 0; i < n; i++, y += BTN + GAP)
+    phone_button(ans[i].label, NULL, x + PAD, y, w, BTN, i == 0, ans[i].act, ans[i].a, 0);
+  gfx_opacity_pop();
+  if (!live)
+    hit_trim(from);
+  ph_mirror_end(m);
+  return at;
+}

@@ -5,6 +5,7 @@
 #include "core/recs_core.h"
 #include "core/sbthread.h"
 #include "core/app.h"
+#include "core/form.h"
 #include "core/i18n.h"
 #include "core/net.h"
 #include "core/store.h"
@@ -2655,8 +2656,10 @@ void recs_status(char *out, size_t cap) {
   }
   if (net_host_blocked() == 2) {
     snprintf(out, cap, "%s",
-             T("TMDB can't be reached on this network (your provider may block it). Set Private DNS to dns.google in "
-               "the TV's network settings"));
+             form_touch() ? T("TMDB can't be reached on this network (your provider may block it). Set Private DNS to "
+                              "dns.google in the device's network settings")
+                          : T("TMDB can't be reached on this network (your provider may block it). Set Private DNS to "
+                              "dns.google in the TV's network settings"));
     return;
   }
   if (phase == 1 || (phase == 2 && !__atomic_load_n(&wquiet, __ATOMIC_ACQUIRE))) {

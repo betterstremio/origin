@@ -1672,6 +1672,13 @@ void app_go(Scr s, const void *params, int noStack) {
   wheelPage++;
 #endif
   idle_touch();
+  static DetailParams atSimilar;
+  if (s == SCR_SIM && form_touch() && params) { /* the grid is a TV's page: a phone has the titles on the title's own */
+    atSimilar = *(const DetailParams *)params;
+    atSimilar.similar = 1;
+    params = &atSimilar;
+    s = SCR_DETAIL;
+  }
   int gone = s == SCR_DISC && !app_disc_tab_on(disc_cur());
   if (gone)
     s = SCR_HOME; /* a tab no longer shown (Settings > Tabs, Live TV's addon gone), from Back or a colour key: Home */
