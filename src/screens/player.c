@@ -749,6 +749,9 @@ static float clock_ph(double period) {
 int player_open(void) {
   return P.open;
 }
+int player_is(const char *id) {
+  return P.open && !P.closing && !P.isTrailer && !strcmp(P.id, id);
+}
 int player_away(void) {
   if (!P.open || P.closing)
     return 0;

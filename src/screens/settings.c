@@ -516,7 +516,8 @@ static Setting prefBase[PB_N], prefS[PB_N], autoBase[AB_N], autoS[AB_N];
 static Setting playBase[21], playS[22]; /* (and the Trailer row) */
 static Setting subsS[16];
 static Setting audS[5];
-static Setting lookS[11]; /* (6 everywhere, a TV's Title page, Cards grow, Screensaver, Text size and Screen fit: 11) */
+static Setting
+    lookS[12]; /* (6 everywhere, a TV's Title page, Cards grow, Screensaver, Text size, Screen fit, launcher row: 12) */
 static Setting tabS[6]; /* (the Live TV addon's choice comes after the five switches, with two addons or more) */
 static int ntabs = 5;
 #define HOME_ADDON_MAX 64 /* the addons with catalogues Home rows lists */
@@ -2175,6 +2176,12 @@ static void build(void) {
         "wide");
   set_s(&lookS[nlook++], "homeMyList", "My List on Home",
         "A row of the films and series you saved, right under Continue Watching", OO, 2, "false");
+#if SB_WATCH_NEXT
+  if (plat_watch_next_ok())
+    set_s(&lookS[nlook++], "watchNextRow", "Continue Watching on the TV's home screen",
+          "What you are watching, in the launcher's own row. Not shown while a profile or a PIN is asked for", OO, 2,
+          "false");
+#endif
   if (!form_touch()) /* (a phone's page is another) */
     set_s(&lookS[nlook++], "titleHide", "Title page shows",
           "Untick what you do not want on the page of a film or series", PAGEO, 4, "");

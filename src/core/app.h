@@ -110,6 +110,7 @@ void app_link(const char *url);
 void app_link_tick(void);
 void app_refresh_boards(void); /* the library changed: the boards rebuild */
 void app_cw_stale(void); /* Up next changed: Continue Watching is built again where it shows */
+unsigned app_cw_version(void); /* bumps with it, for a list of Continue Watching that is on no page */
 extern int app_splash_done;
 void app_reveal_start(void); /* first launch: the page rises in once the splash goes */
 float app_reveal_x(float delay, float dur); /* 0..1 of that entrance for a block with this delay (1 when none runs) */

@@ -23,6 +23,7 @@ void player_status(const char *text);
 void player_fail(const char *text);
 void player_close(void);
 int player_waiting(void);
+int player_is(const char *id); /* that title's film is open (not on its way out) */
 /* "Play the best stream automatically": the title art and the wait line at once, Back cancels, the pick plays */
 void player_choose_best(const char *type, const char *id, const char *vid);
 void player_choose_restricted(const char *type, const char *id, const char *vid, const char *title); /* Kids mode */

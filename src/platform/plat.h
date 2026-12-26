@@ -189,6 +189,13 @@ int plat_brightness_get(void); /* this window's brightness 0-100; when it follow
 int plat_brightness_set(int pct); /* 0-100 for this window; -1 = follow the system again; returns 1 done, 0 unsupported */
 int plat_sysvol_get(void); /* the system's media volume 0-100; -1 unsupported */
 int plat_sysvol_set(int pct); /* returns 1 done, 0 unsupported, -2 fixed-volume route (can't change) */
+#if SB_WATCH_NEXT
+/* the launcher's row (core/watchnext.c). list: a title a line, its fields apart by tabs: id, link, title, picture, when
+   it was last watched, then numbers: 1 a film, 1 its next episode, 1 a wide picture, season, episode, place and length
+   in ms */
+int plat_watch_next_ok(void); /* this device's launcher has such a row */
+void plat_watch_next(const char *list);
+#endif
 void plat_gesture_insets(int *left, int *top, int *right, int *bottom); /* the system's gesture edges in window px; 0 where none */
 #if SB_ROUTE_PICKER
 /* the system's AirPlay button over the film's top row (target.h; iOS): its square at x, y, size in the canvas' units
