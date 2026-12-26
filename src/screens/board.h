@@ -17,6 +17,8 @@ void board_addons_changed(void); /* an addon came, went or was switched: every p
 void board_invalidate(void); /* the library changed: Home and Library rebuild when shown */
 void board_hero_changed(void); /* Settings > Hero source, or the addons, changed: Home's hero is asked for again */
 void board_cw_stale(void); /* Up next changed: Continue Watching is built again where it shows */
+void board_catalogue_stale(void); /* Settings > Catalogue rows changed: that tab is built again when shown */
+const char *board_catalogue_hidden(void); /* the words for that tab with every catalogue hidden there, or NULL */
 void board_kinds_stale(void); /* Home's catalogues changed: Shows and Movies rebuild */
 void board_rebuild(void); /* the board on screen reloads its rows in place, focus kept */
 int board_is_live(void); /* the page is the Live TV tab's (board type 5) */
@@ -26,6 +28,7 @@ void board_anime_off(void); /* the Anime tab went off: its rows and what its pag
 void board_anime_changed(void); /* typed tabs and Catalogue need the new anime preference */
 void board_disc_type_set(int t); /* (a change: it builds afresh the next time it is entered) */
 int board_spot_up(void);
+int board_card_opens(void); /* 0: the focused card is a poster that keeps its size, with no room for a trailer */
 float board_open_wait(void); /* how much longer than its quickest the focused cinematic card waits to open */
 int board_on_billboard(void); /* the focus is on Home's cinematic billboard */
 int board_channel_step(const char *id, int step, Item *out); /* Channel + / -: the next channel in its row */

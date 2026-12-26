@@ -248,6 +248,7 @@ int sb_forget_local(void) {
   store_scope_forget("stremio.");
   store_remove("watchHistoryGrant");
   store_remove(HOMEROWS_KEY);
+  store_remove(CATROWS_KEY);
   store_remove("authKey");
   store_remove("user");
   store_remove("addons");
@@ -256,6 +257,7 @@ int sb_forget_local(void) {
   store_remove("recsDismissed"); /* (the account's "Not interested", as the Nuvio sign-out and the swap treat it) */
   store_remove("recsDismissedTT");
   store_remove("streams");
+  store_remove("recentSearches");
   store_remove("trackMem"); /* (the audio and subtitles it remembered per series) */
   sp_forget(); /* (the profiles made here, and what each of them kept) */
   int saved = store_sign_out();
@@ -415,15 +417,20 @@ static void ref_def(const CatRef *r, CatalogDef *d) {
 typedef struct {
   const cJSON *rules, *names, *own; /* the account's settings while they rule; its titles; this profile's choices */
   char only[LIVE_ID_MAX]; /* the one addon Home takes catalogues from, or "" */
+  int at; /* ROWS_HOME, or ROWS_CATALOGUE: the Catalogue tab has only this profile's choices */
 } HomeSay;
-static const cJSON *home_own(void) {
-  const cJSON *n = store_node(HOMEROWS_KEY);
+static const char *rows_key(int at) {
+  return at == ROWS_CATALOGUE ? CATROWS_KEY : HOMEROWS_KEY;
+}
+static const cJSON *home_own(int at) {
+  const cJSON *n = store_node(rows_key(at));
   return cJSON_IsObject(n) ? n : NULL;
 }
-static void home_say(HomeSay *h) {
+static void home_say(HomeSay *h, int at) {
   const cJSON *ad;
-  h->own = home_own();
-  h->names = nv_home_items();
+  h->at = at;
+  h->own = home_own(at);
+  h->names = at == ROWS_HOME ? nv_home_items() : NULL;
   h->rules = js_bool(h->own, "own", 0) ? NULL : h->names;
   h->only[0] = 0;
   const char *want = homerows_addon(h->own);
@@ -444,6 +451,8 @@ static int home_hides(const HomeSay *h, const char *id) {
   char key[24];
   if (h->own)
     return homerows_has(h->own, "hide", id) >= 0;
+  if (h->at != ROWS_HOME)
+    return 0;
   snprintf(key, sizeof key, "hrow_%s", id);
   return !strcmp(store_get(key, ""), "hide");
 }
@@ -458,6 +467,8 @@ static int home_takes(const HomeSay *h, CatRef *r) {
   r->title = *ct ? ct : NULL;
   r->listed = 0;
   r->ord = INT_MAX;
+  if (h->at != ROWS_HOME && !h->own)
+    return 1;
   sb_live_addon_id(r->ad, aid, sizeof aid);
   if (h->only[0] && strcmp(aid, h->only))
     return 0;
@@ -505,12 +516,12 @@ typedef struct {
   CatalogDef *out, onHome[HOME_ROWS];
   CatRef best[HOME_MAX];
   HomeSay say;
-  int max, home, nHome, nb, n, seen;
+  int max, chosen, nHome, nb, n, seen; /* chosen: the rows say picks, in its order */
 } DefsWalk;
 static void defs_one(CatRef *ref, void *ud) {
   DefsWalk *w = ud;
   w->seen++;
-  if (w->home) {
+  if (w->chosen) {
     if (home_takes(&w->say, ref) && w->max > 0) {
       int pos = w->nb;
       while (pos > 0 && nv_home_cmp(ref, &w->best[pos - 1]) < 0)
@@ -532,14 +543,17 @@ static void defs_one(CatRef *ref, void *ud) {
       ref_def(ref, &w->out[w->n++]);
   }
 }
-/* home: Home's list (what Settings > Home rows or the Nuvio account says applied: only the best max, at most HOME_MAX,
-   are kept while the catalogues are walked, however many there are); else every catalogue, in addon order. eligible:
-   how many catalogues there were before the settings left some out. skipHome: leave out the ones Home shows */
-static int board_defs(CatalogDef *out, int max, int skipHome, int home, int *eligible) {
-  DefsWalk w = { .out = out, .max = home && max > HOME_MAX ? HOME_MAX : max, .home = home };
-  w.nHome = skipHome && !home ? board_defs(w.onHome, HOME_ROWS, 0, 1, NULL) : 0;
-  if (home)
-    home_say(&w.say);
+/* at: ROWS_HOME or ROWS_CATALOGUE, that page's list (what Settings > Home rows or Catalogue rows, or the Nuvio account,
+   says applied: only the best max, at most HOME_MAX, are kept while the catalogues are walked, however many there are);
+   ROWS_ALL: every catalogue, in addon order. eligible: how many catalogues there were before the settings left some
+   out. skipHome: leave out the ones Home shows */
+enum { ROWS_ALL = -1 };
+static int board_defs(CatalogDef *out, int max, int skipHome, int at, int *eligible) {
+  int chosen = at != ROWS_ALL;
+  DefsWalk w = { .out = out, .max = chosen && max > HOME_MAX ? HOME_MAX : max, .chosen = chosen };
+  w.nHome = skipHome && !chosen ? board_defs(w.onHome, HOME_ROWS, 0, ROWS_HOME, NULL) : 0;
+  if (chosen)
+    home_say(&w.say, at);
   cat_walk(defs_one, &w, 0);
   if (eligible)
     *eligible = w.seen;
@@ -572,20 +586,20 @@ static void rows_one(CatRef *ref, void *ud) {
 }
 int sb_home_from(void) {
   HomeSay h;
-  home_say(&h);
+  home_say(&h, ROWS_HOME);
   return !h.names ? HOME_FROM_ONLY_HERE : h.rules ? HOME_FROM_ACCOUNT : HOME_FROM_HERE;
 }
-int sb_home_rows(HomeRow *out, int max) {
+int sb_home_rows(int at, HomeRow *out, int max) {
   RowsWalk w = { .out = out, .max = max };
-  home_say(&w.say);
+  home_say(&w.say, at);
   if (w.say.rules)
     return 0;
-  cat_walk(rows_one, &w, 1);
+  cat_walk(rows_one, &w, at == ROWS_HOME);
   return w.n;
 }
-int sb_home_order(HomeRow *out, int max) {
-  DefsWalk w = { .max = max > HOME_MAX ? HOME_MAX : max, .home = 1 };
-  home_say(&w.say);
+int sb_home_order(int at, HomeRow *out, int max) {
+  DefsWalk w = { .max = max > HOME_MAX ? HOME_MAX : max, .chosen = 1 };
+  home_say(&w.say, at);
   cat_walk(defs_one, &w, 0);
   for (int i = 0; i < w.nb; i++)
     row_of(&w.best[i], &out[i]);
@@ -619,15 +633,15 @@ static void seed_one(CatRef *ref, void *ud) {
   ref_row_id(ref, id);
   seed_take(w, homerows_with_hidden(w->node, id, 1));
 }
-static cJSON *home_seed(void) {
+static cJSON *home_seed(int at) {
   static HomeRow l[HOME_MAX]; /* (the main thread only) */
   HomeSay h;
-  home_say(&h);
+  home_say(&h, at);
   if (h.own)
     return NULL;
   SeedWalk w = { .node = homerows_with_own(NULL, 1), .say = &h, .ok = 1 };
-  cat_walk(seed_one, &w, 1);
-  int n = w.listed ? sb_home_order(l, HOME_MAX) : 0; /* (else new addons keep coming in at their place) */
+  cat_walk(seed_one, &w, at == ROWS_HOME);
+  int n = w.listed ? sb_home_order(at, l, HOME_MAX) : 0; /* (else new addons keep coming in at their place) */
   const char *ids[HOME_MAX];
   for (int i = 0; i < n; i++)
     ids[i] = l[i].id;
@@ -639,44 +653,44 @@ static cJSON *home_seed(void) {
   }
   return w.node;
 }
-static int home_put(cJSON *next) {
-  return next && store_set_node(HOMEROWS_KEY, next);
+static int home_put(int at, cJSON *next) {
+  return next && store_set_node(rows_key(at), next);
 }
 void sb_home_from_set(int from) {
-  cJSON *seed = home_seed();
-  home_put(homerows_with_own(seed ? seed : home_own(), from != HOME_FROM_ACCOUNT));
+  cJSON *seed = home_seed(ROWS_HOME);
+  home_put(ROWS_HOME, homerows_with_own(seed ? seed : home_own(ROWS_HOME), from != HOME_FROM_ACCOUNT));
   cJSON_Delete(seed);
 }
-const char *sb_home_addon(void) {
+const char *sb_home_addon(int at) {
   static HomeSay h; /* (the main thread only) */
-  home_say(&h);
+  home_say(&h, at);
   return h.only;
 }
-void sb_home_addon_set(const char *addonId) {
-  cJSON *seed = home_seed();
-  home_put(homerows_with_addon(seed ? seed : home_own(), addonId));
+void sb_home_addon_set(int at, const char *addonId) {
+  cJSON *seed = home_seed(at);
+  home_put(at, homerows_with_addon(seed ? seed : home_own(at), addonId));
   cJSON_Delete(seed);
 }
-void sb_home_hide(const HomeRow *l, int n, int hide) {
-  cJSON *seed = home_seed(), *cur = NULL;
+void sb_home_hide(int at, const HomeRow *l, int n, int hide) {
+  cJSON *seed = home_seed(at), *cur = NULL;
   for (int i = 0; i < n; i++) {
-    cJSON *next = homerows_with_hidden(cur ? cur : seed ? seed : home_own(), l[i].id, hide);
+    cJSON *next = homerows_with_hidden(cur ? cur : seed ? seed : home_own(at), l[i].id, hide);
     cJSON_Delete(cur);
     cur = next;
     if (!cur)
       break;
   }
-  home_put(cur);
+  home_put(at, cur);
   cJSON_Delete(seed);
 }
-void sb_home_order_set(const HomeRow *l, int n) {
+void sb_home_order_set(int at, const HomeRow *l, int n) {
   const char *ids[HOME_MAX];
-  cJSON *seed = home_seed();
+  cJSON *seed = home_seed(at);
   if (n > HOME_MAX)
     n = HOME_MAX;
   for (int i = 0; i < n; i++)
     ids[i] = l[i].id;
-  home_put(homerows_with_order(seed ? seed : home_own(), ids, n));
+  home_put(at, homerows_with_order(seed ? seed : home_own(at), ids, n));
   cJSON_Delete(seed);
 }
 int sb_pinned_defs(CatalogDef *out, int max) {
@@ -686,7 +700,7 @@ int sb_pinned_defs(CatalogDef *out, int max) {
   HomeSay say;
   if (!a)
     return 0;
-  home_say(&say);
+  home_say(&say, ROWS_HOME);
   cJSON_ArrayForEach(ad, a) {
     if (!sb_addon_on(ad) || !addon_pinned(ad))
       continue;
@@ -726,7 +740,7 @@ int sb_pinned_defs(CatalogDef *out, int max) {
   return n;
 }
 static int home_defs(CatalogDef *out, int max, int limit) {
-  int eligible, n = board_defs(out, max < limit ? max : limit, 0, 1, &eligible);
+  int eligible, n = board_defs(out, max < limit ? max : limit, 0, ROWS_HOME, &eligible);
   if (!n && !eligible) {
     const char *defs[4][4] = { { "Popular · Movies", "movie", CINEMETA "/catalog/movie/top", "cin_m_top" },
                                { "Popular · Series", "series", CINEMETA "/catalog/series/top", "cin_s_top" },
@@ -767,7 +781,7 @@ int sb_disc_defs(CatalogDef *out, int max, const char *type, int own) {
   }
   if (n < max &&
       !own) { /* own: the Shows / Movies tabs keep to their own rows; the addons' catalogues are on the Catalogue */
-    int m = board_defs(out + n, max - n, 1, 0, NULL), w = n;
+    int m = board_defs(out + n, max - n, 1, ROWS_ALL, NULL), w = n;
     for (int i = 0; i < m; i++)
       if (!type || !strcmp(out[n + i].type, type)) {
         if (w != n + i)
@@ -916,7 +930,7 @@ int sb_kind_defs(CatalogDef *out, int max, const char *type, int lowMem) {
 }
 /* the Catalogue tab: every installed catalogue of every addon, in addon order (Home's first rows too) */
 int sb_all_defs(CatalogDef *out, int max) {
-  return board_defs(out, max, 0, 0, NULL);
+  return board_defs(out, max, 0, ROWS_CATALOGUE, NULL);
 }
 /* Settings > Hero source: the installed catalogues one can pick, each with an id that holds when the addons are listed
    in another order (a hash of where it is asked). With want, the walk stops at that id and fills def with it */
@@ -1619,16 +1633,95 @@ void sb_catalog_page(const CatalogDef *d, int skip, void (*cb)(ItemList *, int, 
   r->ud = ud;
   net_get(url, on_page, r);
 }
-/* every catalog that takes a search (and needs nothing else), in addon order; live: only Live TV's (its channels) */
-int sb_search_defs_type(const char *q, CatalogDef *out, int max, int live) {
+static int cat_searches(const cJSON *cat, int live) { /* it takes a search and needs nothing else */
+  static const char *const SN[1] = { "search" };
+  const char *type = js_str(cat, "type", NULL);
+  return type && js_str(cat, "id", NULL) && (!live || sb_type_channel(type)) && addon_cat_accepts(cat, SN, 1);
+}
+/* ---- where Search looks: IMDb and the addons whose catalogues take a search, each switched off by "seOn_<addon>" ----
+ */
+#define SEARCH_IMDB "#imdb"
+static int search_ticked(const char *key) {
+  char k[320];
+  snprintf(k, sizeof k, "seOn_%s", key);
+  return strcmp(store_get(k, "true"), "false") != 0;
+}
+static int search_addon_ticked(const cJSON *ad) {
+  char k[300];
+  sb_addon_key(ad, k, sizeof k);
+  return search_ticked(k);
+}
+static int addon_searches(const cJSON *ad, int live) {
+  const cJSON *cat;
+  if (sb_addon_on(ad))
+    cJSON_ArrayForEach(cat, js_arr(js_obj(ad, "manifest"), "catalogs"))
+      if (cat_searches(cat, live))
+        return 1;
+  return 0;
+}
+/* none of those left is ticked (the one chosen was removed or switched off): all of them are asked, never none */
+static int search_choice(int live) {
+  const cJSON *ad;
+  if (!live && search_ticked(SEARCH_IMDB))
+    return 1;
+  cJSON_ArrayForEach(ad, sb_addons())
+    if (addon_searches(ad, live) && search_addon_ticked(ad))
+      return 1;
+  return 0;
+}
+int sb_search_imdb(void) {
+  return search_ticked(SEARCH_IMDB) || !search_choice(0);
+}
+int sb_search_from(SearchFrom *out, int max) {
+  const cJSON *ad;
+  int n = 0, choice = search_choice(0);
+  if (max < 1)
+    return 0;
+  copy_str(out[n].key, sizeof out[n].key, SEARCH_IMDB);
+  copy_str(out[n].name, sizeof out[n].name, "IMDb");
+  out[n++].on = sb_search_imdb();
+  cJSON_ArrayForEach(ad, sb_addons()) {
+    const char *nm = js_str(js_obj(ad, "manifest"), "name", "");
+    if (n >= max || !*nm || !addon_searches(ad, 0))
+      continue;
+    char k[300];
+    sb_addon_key(ad, k, sizeof k);
+    int seen = 0; /* (one addon installed twice has one switch, as in Settings > Addons) */
+    for (int i = 0; i < n && !seen; i++)
+      seen = !strcmp(out[i].key, k);
+    if (seen)
+      continue;
+    copy_str(out[n].key, sizeof out[n].key, k);
+    copy_str(out[n].name, sizeof out[n].name, nm);
+    out[n++].on = !choice || search_ticked(k);
+  }
+  return n;
+}
+int sb_search_from_set(const SearchFrom *l, int n, int i, int on) {
+  int left = 0;
+  for (int j = 0; j < n; j++)
+    left += j == i ? on : l[j].on;
+  if (!left)
+    return 0;
+  for (int j = 0; j < n; j++) {
+    char k[320];
+    snprintf(k, sizeof k, "seOn_%s", l[j].key);
+    if (search_ticked(l[j].key) != (j == i ? on : l[j].on))
+      store_set(k, (j == i ? on : l[j].on) ? "true" : "false");
+  }
+  return 1;
+}
+/* every catalog that takes a search, in addon order; live: only Live TV's (its channels); chosen: only those of the
+   addons ticked for Search */
+static int search_defs(const char *q, CatalogDef *out, int max, int live, int chosen) {
   int n = 0;
   cJSON *a = sb_addons();
   const cJSON *ad;
   if (!a)
     return 0;
-  static const char *const SN[1] = { "search" };
+  chosen = chosen && search_choice(live);
   cJSON_ArrayForEach(ad, a) {
-    if (!sb_addon_on(ad))
+    if (!sb_addon_on(ad) || (chosen && !search_addon_ticked(ad)))
       continue;
     const cJSON *cats = js_arr(js_obj(ad, "manifest"), "catalogs"), *cat;
     char base[ADDON_URL_MAX];
@@ -1636,7 +1729,7 @@ int sb_search_defs_type(const char *q, CatalogDef *out, int max, int live) {
     if (cats)
       cJSON_ArrayForEach(cat, cats) {
         const char *ctype = js_str(cat, "type", NULL), *cid = js_str(cat, "id", NULL);
-        if (!ctype || !cid || (live && !sb_type_channel(ctype)) || !addon_cat_accepts(cat, SN, 1) || n >= max)
+        if (n >= max || !cat_searches(cat, live))
           continue;
         char path[ADDON_URL_MAX], te[96], ie[300], t[420], ex[300] = "";
         addon_urlenc(ctype, te, sizeof te);
@@ -1648,6 +1741,12 @@ int sb_search_defs_type(const char *q, CatalogDef *out, int max, int live) {
       }
   }
   return n;
+}
+int sb_search_defs_type(const char *q, CatalogDef *out, int max, int live) {
+  return search_defs(q, out, max, live, 0);
+}
+int sb_search_defs_chosen(const char *q, CatalogDef *out, int max, int live) {
+  return search_defs(q, out, max, live, 1);
 }
 /* some installed Live TV catalogue takes a search (kept until the addons change) */
 int sb_live_search_available(void) {
@@ -1965,6 +2064,11 @@ typedef struct {
   int nb, bi;
 } MetaReq;
 static void meta_try(MetaReq *r);
+/* a title's details, and not an addon's way of saying it has none: {"meta":{}} (an empty object, which the addon
+   examples answer with) */
+static int meta_real(const cJSON *m) {
+  return cJSON_IsObject(m) && (js_str(m, "id", "")[0] || js_str(m, "name", "")[0]);
+}
 static void meta_done(MetaReq *r, cJSON *m) {
   if (r->prefetch || !r->fresh)
     r->cb(m, r->ud);
@@ -1975,7 +2079,7 @@ static void on_meta(int st, const unsigned char *b, size_t n, void *ud) {
   cJSON *j = st == 200 ? net_json(b) : NULL;
   cJSON *m = j ? cJSON_DetachItemFromObjectCaseSensitive(j, "meta") : NULL;
   net_json_free(j);
-  if (!cJSON_IsObject(m)) {
+  if (!meta_real(m)) {
     cJSON_Delete(m);
     meta_try(r);
     return;
@@ -2016,6 +2120,10 @@ static void on_meta_disk(int st, const unsigned char *b, size_t n, void *ud) {
     cJSON_Delete(c);
     c = m;
   } /* written as the answer came */
+  if (!meta_real(c)) { /* (an older build kept those too) */
+    cJSON_Delete(c);
+    c = NULL;
+  }
   if (h.maxAge > 0 && cJSON_IsObject(c)) {
     char ck[128], cp[1200];
     snprintf(ck, sizeof ck, "meta:%s", r->key);
@@ -2239,8 +2347,11 @@ void lib_save(cJSON *it) {
   lib_store(it, 1, 0);
 }
 static void set_str(cJSON *o, const char *k, const char *v) {
+  cJSON *s = cJSON_CreateString(v ? v : ""); /* (made first: v may be the very text that goes) */
+  if (!s)
+    return;
   cJSON_DeleteItemFromObjectCaseSensitive(o, k);
-  cJSON_AddStringToObject(o, k, v ? v : "");
+  cJSON_AddItemToObject(o, k, s);
 }
 static void set_bool(cJSON *o, const char *k, int v) {
   cJSON_DeleteItemFromObjectCaseSensitive(o, k);
@@ -3730,12 +3841,10 @@ static int magnet_url(const char *m, char *out, size_t cap) {
   if (!x)
     return 0;
   x += 12;
-  int n = 0;
-  while (n < 40 && ((x[n] >= '0' && x[n] <= '9') || (x[n] >= 'a' && x[n] <= 'f') || (x[n] >= 'A' && x[n] <= 'F')))
-    n++;
-  if (n != 40)
+  char ih[41];
+  if (!sb_magnet_hash(x, ih))
     return 0;
-  int o = snprintf(out, cap, "p2p://%.40s/?", x), nt = 0;
+  int o = snprintf(out, cap, "p2p://%s/?", ih), nt = 0;
   for (const char *t = strstr(m, "tr="); t && nt < 12; t = strstr(t + 3, "tr=")) {
     if (t[-1] != '&' && t[-1] != '?')
       continue;
@@ -4451,6 +4560,22 @@ static void on_sug(int st, const unsigned char *b, size_t n, void *ud) {
   r->cb(l, names, nn, r->ud);
   free(r);
 }
+/* the words and the titles are in the language of Settings > Search, else the app's: IMDb goes by two headers of its
+   own (Accept-Language does nothing), and the country is what decides. NULL: English, as it answers without them */
+const char *sb_suggest_headers(char *buf, size_t cap) {
+  static const char *const LC[][2] = { { "pt-BR", "BR" }, { "pt", "PT" }, { "es", "ES" }, { "fr", "FR" },
+                                       { "de", "DE" },    { "it", "IT" }, { "nl", "NL" }, { "pl", "PL" },
+                                       { "ru", "RU" },    { "tr", "TR" }, { "ar", "SA" } };
+  const char *l = store_get("sugLang", "auto");
+  if (!strcmp(l, "auto"))
+    l = i18n_lang();
+  for (size_t i = 0; i < sizeof LC / sizeof *LC; i++)
+    if (!strcmp(l, LC[i][0])) {
+      snprintf(buf, cap, "x-imdb-user-country: %s\nx-imdb-user-language: %.2s-%s", LC[i][1], l, LC[i][1]);
+      return buf;
+    }
+  return NULL;
+}
 unsigned sb_suggest(const char *q, void (*cb)(ItemList *, char[6][128], int, void *), void *ud) {
   char s[128];
   copy_str(s, sizeof s, q);
@@ -4465,5 +4590,6 @@ unsigned sb_suggest(const char *q, void (*cb)(ItemList *, char[6][128], int, voi
   SugReq *r = malloc(sizeof *r);
   r->cb = cb;
   r->ud = ud;
-  return net_get_timeout(url, 8000, on_sug, r);
+  char hdr[96];
+  return net_send("GET", url, sb_suggest_headers(hdr, sizeof hdr), NULL, 0, 8000, on_sug, r);
 }

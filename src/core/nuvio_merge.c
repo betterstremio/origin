@@ -1,6 +1,7 @@
 /* See nuvio_merge.h. Every lookup goes through a small hash map: a library of a few thousand titles against a few
    thousand rows must stay linear on a TV's CPU. */
 #include "core/nuvio_merge.h"
+#include "core/epid.h"
 #include "core/json.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -286,23 +287,15 @@ static cJSON *ensure_item(Cx *c, const char *id, const char *type, const char *n
   mark(c, l);
   return l;
 }
-/* "tt123:2:5" -> season 2, episode 5 */
+/* "tt123:2:5" -> season 2, episode 5 (EPID_SEASON); an anime id, "kitsu:7442:5", is season 1 (EPID_ANIME) */
 static int vid_se(const char *vid, int *se, int *ep) {
-  const char *b = strrchr(vid, ':');
-  if (!b || b == vid)
-    return 0;
-  const char *a = b - 1;
-  while (a > vid && *a != ':')
-    a--;
-  if (*a != ':')
-    return 0;
-  char *e1, *e2;
-  long s = strtol(a + 1, &e1, 10), e = strtol(b + 1, &e2, 10);
-  if (e1 != b || *e2)
+  long s, e;
+  int kind = epid_read(vid, &s, &e);
+  if (!kind)
     return 0;
   *se = clamp_int((double)s);
   *ep = clamp_int((double)e);
-  return 1;
+  return kind;
 }
 static int eps_has(const cJSON *s, int se, int ep) {
   char k[24];
@@ -548,7 +541,7 @@ static void merge_prog(Cx *c) {
     double lt = t_of(s, "lastWatched");
     if (lt <= last || !*vid)
       continue;
-    int se = 0, ep = 0, isEp = strcmp(vid, id) && vid_se(vid, &se, &ep);
+    int se = 0, ep = 0, isEp = strcmp(vid, id) ? vid_se(vid, &se, &ep) : EPID_NONE;
     char key[260];
     prog_key(id, isEp, se, ep, key, sizeof key);
     double off = js_num(s, "timeOffset", 0), dur = js_num(s, "duration", 0);
@@ -558,6 +551,16 @@ static void merge_prog(Cx *c) {
       if ((et > eu ? et : eu) + 1000 >= lt)
         continue;
     } /* Nuvio has it as new already (either of its times) */
+    if (isEp == EPID_ANIME) { /* a row sent before with the title's own number as its season: it goes */
+      char old[260];
+      prog_key(id, 1, clamp_int(strtod(strchr(vid, ':') + 1, NULL)), ep, old, sizeof old);
+      cJSON *was = strcmp(old, key) ? map_get(&byKey, old) : NULL;
+      if (was) {
+        map_put(&byKey, js_str(was, "progress_key", ""), NULL);
+        cJSON_AddItemToArray(del, cJSON_CreateString(old));
+        cJSON_AddItemToArray(grave, cJSON_DetachItemViaPointer(entries, was));
+      }
+    }
     if (off <= 0) {
       if (ex) {
         map_put(&byKey, js_str(ex, "progress_key", ""), NULL);

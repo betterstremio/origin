@@ -75,14 +75,17 @@ typedef struct {
 enum { HOME_FROM_ACCOUNT, HOME_FROM_HERE, HOME_FROM_ONLY_HERE };
 int sb_home_from(void);
 void sb_home_from_set(int from); /* the first time, the choices start as what the account showed */
-int sb_home_rows(HomeRow *out,
+/* at: whose rows. The Catalogue tab is chosen in the same way as Home (Settings > Catalogue rows), apart from it */
+enum { ROWS_HOME, ROWS_CATALOGUE };
+int sb_home_rows(int at, HomeRow *out,
                  int max); /* every catalogue, hidden ones too, in addon order; 0 while the account rules */
-void sb_home_hide(const HomeRow *l, int n, int hide);
-int sb_home_order(HomeRow *out,
-                  int max); /* the ones Home shows, in its order (never What to watch next's: they head it) */
-void sb_home_order_set(const HomeRow *l, int n); /* n 0: the addons' order again. One it does not name goes last */
-const char *sb_home_addon(void); /* the one addon Home takes its catalogues from, or "" for all */
-void sb_home_addon_set(const char *addonId);
+void sb_home_hide(int at, const HomeRow *l, int n, int hide);
+int sb_home_order(int at, HomeRow *out,
+                  int max); /* the ones it shows, in its order (never What to watch next's: they head Home) */
+void sb_home_order_set(int at, const HomeRow *l,
+                       int n); /* n 0: the addons' order again. One it does not name goes last */
+const char *sb_home_addon(int at); /* the one addon it takes its catalogues from, or "" for all */
+void sb_home_addon_set(int at, const char *addonId);
 int sb_pinned_defs(CatalogDef *out, int max); /* the catalogs that always head Home, when their addon is installed */
 int sb_home_defs(CatalogDef *out, int max); /* the first 8: every row is asked at once */
 int sb_home_defs_all(CatalogDef *out, int max); /* all of them, up to max: the rows are asked as the focus nears */
@@ -95,7 +98,8 @@ int sb_live_defs(CatalogDef *out, int max);
 int sb_live_addons(const cJSON **out, int max);
 void sb_live_addon_id(const cJSON *ad, char *out, size_t cap);
 int sb_live_available(void);
-int sb_all_defs(CatalogDef *out, int max); /* every installed catalogue (the Catalogue tab) */
+int sb_all_defs(CatalogDef *out,
+                int max); /* the Catalogue tab: every installed catalogue it was not told to leave out */
 /* a catalogue Settings offers as the source of Home's hero: its id (see sb_catalog_id), its name and its addon's */
 typedef struct {
   char title[96], addon[96], id[16];
@@ -123,6 +127,16 @@ int sb_source_def(const char *addonId, const char *base, const char *type, const
                   const char *title, CatalogDef *d);
 int sb_name_defs(const char *title, CatalogDef *out, int max);
 int sb_search_defs_type(const char *q, CatalogDef *out, int max, int live); /* live: only Live TV's catalogues */
+/* the same for the Search tab: only the addons ticked in Settings > Search */
+int sb_search_defs_chosen(const char *q, CatalogDef *out, int max, int live);
+typedef struct {
+  char key[300], name[96];
+  int on;
+} SearchFrom;
+int sb_search_from(SearchFrom *out, int max); /* IMDb, then every addon with a catalogue that takes a search */
+/* row i of that list on or off; 0: it was the last one on, and stays */
+int sb_search_from_set(const SearchFrom *list, int n, int i, int on);
+int sb_search_imdb(void); /* IMDb's titles are among the results */
 int sb_live_search_available(void); /* an installed Live TV catalogue that takes a search */
 void itemlist_free(ItemList *l); /* a malloc'd list (catalog answers) */
 void itemlist_clear(ItemList *l); /* the items of a list kept elsewhere */
@@ -287,5 +301,6 @@ typedef struct {
 int sb_stream_subs(const Stream *s, SubEntry **out);
 
 /* ---- search ---- */
+const char *sb_suggest_headers(char *buf, size_t cap); /* the request headers that ask for the language chosen */
 unsigned sb_suggest(const char *q, void (*cb)(ItemList *list, char names[6][128], int nnames, void *ud), void *ud);
 #endif
