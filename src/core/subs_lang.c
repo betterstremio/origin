@@ -119,6 +119,8 @@ static const char *canonical(const char *code, char key[4]) {
     return "";
   size_t len = strcspn(code, "-_");
   if (len == 2 || len == 3) {
+    static const char *const old[][2] = { { "scc", "srp" }, { "scr", "hrv" }, { "hbs", "sh" } };
+    /* (codes older files still carry; the three letters of Serbo-Croatian) */
     /* Only strip a subtag from a language tag. Add-ons also send free-form action labels. */
     if (code[len] && (strspn(code, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_") != strlen(code) ||
                       !code[len+1] || strcspn(code+len+1, "-_") > 8))
@@ -126,8 +128,11 @@ static const char *canonical(const char *code, char key[4]) {
     for (size_t i = 0; i < len; i++)
       key[i] = (char)tolower((unsigned char)code[i]);
     key[len] = 0;
-    if (!strcmp(key, "pt") && code[len] && !strncasecmp(code + len + 1, "BR", 2) &&
-        (!code[len+3] || code[len+3]=='-' || code[len+3]=='_'))
+    for (size_t i = 0; i < sizeof old / sizeof *old; i++)
+      if (!strcmp(key, old[i][0]))
+        return old[i][1];
+    if ((!strcmp(key, "pt") || !strcmp(key, "por")) && code[len] && !strncasecmp(code + len + 1, "BR", 2) &&
+        (!code[len + 3] || code[len + 3] == '-' || code[len + 3] == '_'))
       return "pob";
     const Language *language = standard_language(key);
     if (language)
@@ -167,7 +172,38 @@ int subs_lang_match(const char *a, const char *b) {
 }
 /* The second selection pass only. Grouping and per-language caps always use the exact key. */
 const char *subs_lang_fallback(const char *wanted) {
-  return !strcmp(wanted,"pob") ? "por" : !strcmp(wanted,"por") ? "pob" : NULL;
+  /* the same language to a viewer, under the two codes files and add-ons use for it */
+  static const char *const near[][2] = { { "pob", "por" }, { "por", "pob" }, { "nor", "nob" }, { "nob", "nor" },
+                                         { "nno", "nor" }, { "tgl", "fil" }, { "fil", "tgl" }, { "chi", "cmn" },
+                                         { "cmn", "chi" }, { "may", "zsm" }, { "zsm", "may" }, { "per", "pes" },
+                                         { "pes", "per" }, { "hrv", "sh" },  { "srp", "sh" },  { "bos", "sh" } };
+  for (size_t i = 0; i < sizeof near / sizeof *near; i++)
+    if (!strcmp(wanted, near[i][0]))
+      return near[i][1];
+  return NULL;
+}
+/* after `last` (wanted itself first): the next code its subtitles may have; NULL when no other. Chinese has several:
+   add-ons say apart the traditional script and the files with two languages */
+const char *subs_lang_after(const char *wanted, const char *last) {
+  static const char *const chinese[] = { "chi", "cmn", "zht", "zhe", "ze", "zhc", NULL };
+  if (strcmp(wanted, "chi"))
+    return last == wanted ? subs_lang_fallback(wanted) : NULL;
+  for (int i = 0; chinese[i]; i++)
+    if (!strcmp(last, chinese[i]))
+      return chinese[i + 1];
+  return NULL;
+}
+/* a viewer who chose `mine` reads this one: the same language under another code, not the other Portuguese */
+int subs_lang_reads(const char *mine, const char *lang) {
+  char key[24];
+  if (!mine || !*mine || !lang || !*lang)
+    return 0;
+  subs_lang_canon(mine, key, sizeof key);
+  int one = !strcmp(key, "por") || !strcmp(key, "pob");
+  for (const char *l = key; l; l = one ? NULL : subs_lang_after(key, l))
+    if (subs_lang_match(l, lang))
+      return 1;
+  return 0;
 }
 const char *subs_lang_name(const char *code) {
   char key[4];
