@@ -390,7 +390,7 @@ int board_on_billboard(void) {
 }
 /* Channel + / - in the Live TV player: the channel next to this one in the row it was picked from (the Live TV page
    first, then the other boards: Home's favourite channels), wrapping at the row's ends; that row's focus moves along,
-   so Back finds the list on the channel playing */
+   so Back finds the list on the channel playing (no out: only whether there is one, nothing moves) */
 int board_channel_step(const char *id, int step, Item *out) {
   int order[NBOARDS + 1], no = 0;
   order[no++] = B_LIVE;
@@ -423,6 +423,8 @@ int board_channel_step(const char *id, int step, Item *out) {
   for (int k = 1; k < n; k++) {
     int j = ((at + step * k) % n + n) % n;
     if (card_is_channel(&found->items.items[j])) {
+      if (!out)
+        return 1;
       found->col = j;
       *out = found->items.items[j];
       return 1;

@@ -29,6 +29,15 @@ void video_seek_now(double sec, int exact);
 double video_time(void);
 double video_duration(void); /* 0 while unknown */
 double video_buffered_end(void); /* seconds buffered ahead (absolute position) */
+/* a live stream: the earliest place that can still be sought (video_duration is the latest). mpv keeps what it has read
+   and seeks in that; elsewhere a live window's places count from its own start */
+#if SB_LIVE_FROM
+double video_live_from(void);
+#else
+static inline double video_live_from(void) {
+  return 0;
+}
+#endif
 VidState video_state(void);
 const char *video_error(void);
 int video_live(void); /* 1 once a first frame has been shown */

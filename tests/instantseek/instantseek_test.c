@@ -39,6 +39,14 @@ static int tlog(void) {
   return 0;
 }
 static void arm_hide(void) {}
+/* (a film: it begins at 0 and has no live to be behind) */
+static double dur_from(void) {
+  return 0;
+}
+static void live_moved(void) {}
+static int at_live(void) {
+  return 0;
+}
 static void resume_drop(void) {
   P.seekLast = -1;
 }
