@@ -7,6 +7,12 @@
 #include <stdio.h>
 #include <string.h>
 
+#ifdef _WIN32
+#define EXPORT __declspec(dllexport)
+#else
+#define EXPORT __attribute__((visibility("default")))
+#endif
+
 /* Why the last call on this thread gave nothing, for the app's log (no address, no file name) */
 static _Thread_local char why[112];
 #define WHY(...) snprintf(why, sizeof why, __VA_ARGS__)
@@ -100,7 +106,6 @@ static int one_picture(AVCodecContext *dec, AVFrame *f, int flags) {
   return 0;
 }
 
-#define EXPORT __attribute__((visibility("default")))
 EXPORT void sp_close_v2(SpFile *s) {
   if (!s)
     return;
