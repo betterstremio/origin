@@ -28,7 +28,7 @@ static int fails;
 
 /* ---- what the queue stands on ---- */
 static const char *dir;
-static int profile, profiles[8], nprofiles, away, status, statusAsks, titleAsked;
+static int profile, profiles[8], nprofiles, away, status, statusAsks, titleAsked, sourceAsks;
 static long long made = 100;
 static Stream offered[60];
 static int noffered;
@@ -121,6 +121,7 @@ void sb_meta(const char *type, const char *id, void (*cb)(cJSON *, void *), void
 unsigned sb_streams_ex(const char *type, const char *vid, StreamPartCb part, StreamDoneCb done, StreamAnsCb ans,
                        void *ud) {
   StreamGroup g = { 0 };
+  sourceAsks++;
   g.n = !titleAsked ? 0 : !ans && noffered > 40 ? 40 : noffered;
   g.items = calloc(60, sizeof(Stream));
   memcpy(g.items, offered, sizeof offered);
@@ -288,6 +289,10 @@ int main(int argc, char **argv) {
   downloads_remove(key);
   Download kept = item("tt2", "tt2", "Other", -1, 0);
   CHECK(downloads_add(&kept, &s, 0) == DL_ADD_OK && settle(0) == DL_READY, "it has its own");
+  Download same = item("tt1", "tt1", "Le film", -1, 0);
+  downloads_add(&same, &s, 0);
+  CHECK(downloads_count() == 2 && !strcmp(downloads_at(1)->title, "Le film"), "named as it named it");
+  downloads_remove(downloads_at(1)->key);
   int other = downloads_at(0)->key;
   char p[600];
   CHECK(downloads_path(other, p, sizeof p) && !access(p, F_OK), "its file is there");
@@ -341,6 +346,16 @@ int main(int argc, char **argv) {
   CHECK(settle(2) == DL_READY && !strcmp(lastUrl, "https://x/chosen.mkv"), "the chosen link is found again");
   downloads_retry(downloads_at(3)->key);
   CHECK(settle(3) == DL_UNAVAILABLE, "one of many alike is not guessed");
+
+  /* an expired link's short clip is no film: the source is asked for once more, then it is told */
+  Stream old = src("Old", "https://x/old.mkv");
+  old.size = 4e9;
+  offered[0] = old;
+  Download clip = item("tt7", "tt7", "D", -1, 0);
+  int before = sourceAsks;
+  downloads_add(&clip, &old, 0);
+  CHECK(settle(4) == DL_UNAVAILABLE && sourceAsks == before + 1, "a clip is not saved as the film");
+  downloads_remove(downloads_at(4)->key);
 
   /* a list that cannot be saved: told, and Android is not kept busy for it */
   snprintf(p, sizeof p, "%s/downloads/index.tmp", dir);

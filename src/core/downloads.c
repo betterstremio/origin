@@ -14,6 +14,7 @@
 #include "sha256.h"
 #include <SDL2/SDL.h>
 #include <errno.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -26,6 +27,7 @@ typedef struct {
   Download item;
   char owner[256], link[SHA256_BLOCK_SIZE * 2 + 1], hash[24], filename[256], name[256], description[512];
   unsigned long long addon;
+  double size; /* of the chosen source, as its addon says (0: not said) */
   int exact, maxRes, refreshed;
   Stream *source; /* URLs and request headers stay in memory */
 } Entry;
@@ -144,8 +146,9 @@ static int add_entry(cJSON *list, const Entry *e) { /* 0: out of memory */
          cJSON_AddNumberToObject(o, "position", d->position) && cJSON_AddNumberToObject(o, "maxRes", e->maxRes) &&
          (!e->exact ||
           (cJSON_AddStringToObject(o, "addon", addon) && cJSON_AddStringToObject(o, "link", e->link) &&
-           cJSON_AddStringToObject(o, "hash", e->hash) && cJSON_AddStringToObject(o, "filename", e->filename) &&
-           cJSON_AddStringToObject(o, "name", e->name) && cJSON_AddStringToObject(o, "description", e->description)));
+           cJSON_AddNumberToObject(o, "size", e->size) && cJSON_AddStringToObject(o, "hash", e->hash) &&
+           cJSON_AddStringToObject(o, "filename", e->filename) && cJSON_AddStringToObject(o, "name", e->name) &&
+           cJSON_AddStringToObject(o, "description", e->description)));
 }
 
 static void save(void) {
@@ -190,11 +193,12 @@ static int list_ok(const cJSON *list) {
   if (!list)
     return 0;
   cJSON_ArrayForEach(o, list) {
-    int key = (int)js_num(o, "key", 0);
-    if (key <= 0 || !*js_str(o, "owner", "") || !*js_str(o, "id", "") || !*js_str(o, "vid", ""))
+    double key = js_num(o, "key", 0);
+    if (!(key >= 1 && key < INT_MAX) || key != (int)key || !*js_str(o, "owner", "") || !*js_str(o, "id", "") ||
+        !*js_str(o, "vid", ""))
       return 0;
     for (p = list->child; p != o; p = p->next)
-      if ((int)js_num(p, "key", 0) == key)
+      if (js_num(p, "key", 0) == key)
         return 0;
   }
   return 1;
@@ -258,6 +262,7 @@ static void load(void) {
     e->exact = addon != NULL;
     e->addon = addon ? strtoull(addon, NULL, 10) : 0;
     snprintf(e->link, sizeof e->link, "%s", js_str(o, "link", ""));
+    e->size = js_num(o, "size", 0);
     snprintf(e->hash, sizeof e->hash, "%s", js_str(o, "hash", ""));
     snprintf(e->filename, sizeof e->filename, "%s", js_str(o, "filename", ""));
     snprintf(e->name, sizeof e->name, "%s", js_str(o, "name", ""));
@@ -310,6 +315,7 @@ static int select_source(Entry *e, const Stream *s) {
   e->exact = 1;
   e->addon = s->addonKey;
   link_digest(s, e->link);
+  e->size = s->size > 0 ? s->size : 0;
   snprintf(e->name, sizeof e->name, "%s", s->name);
   snprintf(e->filename, sizeof e->filename, "%s", s->filename);
   snprintf(e->hash, sizeof e->hash, "%s", s->hash);
@@ -429,7 +435,7 @@ typedef struct {
   char digest[SHA256_BLOCK_SIZE * 2 + 1], etag[256], previous[256];
   unsigned char probe[12];
   size_t probed;
-  int status, checked, rejected, encoded, failed, space, badRange;
+  int status, checked, rejected, encoded, failed, space, badRange, notice;
 } Response;
 
 static void response_header(const char *line, void *ud) {
@@ -478,6 +484,11 @@ static int fail_io(Response *r) {
   return 0;
 }
 
+/* a link that has run out often answers with a short clip saying so: a few MB where the addon told of a whole film */
+static int is_notice(const Response *r, long long bytes) {
+  return bytes >= 0 && bytes < 50 * 1000 * 1000 && r->t->source.size > bytes * 10.0;
+}
+
 static int start_response(Response *r) {
   if (r->encoded || (r->status != 200 && r->status != 206))
     return 0;
@@ -491,8 +502,12 @@ static int start_response(Response *r) {
   } else {
     r->offset = 0; /* If-Range failed or the server ignored Range: write a fresh file */
     r->total = r->length;
+    if (is_notice(r, r->total)) {
+      r->notice = 1;
+      return 0;
+    }
   }
-  if (!check_space(r->total - r->offset)) {
+  if (!check_space(r->total - file_size(r->t->part))) { /* (what is there is gone on with, or makes room) */
     r->space = 1;
     return 0;
   }
@@ -616,12 +631,14 @@ static int run_transfer(void *ud) {
     if (fclose(r.file))
       fail_io(&r);
   }
+  if (r.file && (st == 200 || st == 206) && is_notice(&r, r.bytes)) /* (its length was not told before) */
+    r.notice = r.rejected = 1;
   int answered = r.status == 200 || r.status == 206; /* (an error page says nothing about the file) */
   if (r.rejected && r.file) { /* what was written is no video */
     unlink(t->part);
     unlink(t->validator);
   }
-  t->result = r.space ? DL_NO_SPACE : r.rejected && answered ? DL_UNAVAILABLE : DL_FAILED;
+  t->result = r.space ? DL_NO_SPACE : (r.rejected && answered) || r.notice ? DL_UNAVAILABLE : DL_FAILED;
   if ((st == 200 || st == 206) && r.checked && !r.rejected && !r.failed && r.bytes >= (long long)sizeof r.probe &&
       (r.total < 0 || r.bytes == r.total) && !rename(t->part, t->final)) {
     unlink(t->validator);
@@ -629,7 +646,7 @@ static int run_transfer(void *ud) {
   } else if (r.status == 416 || r.badRange) {
     unlink(t->validator); /* the next attempt starts over */
   }
-  t->expired = r.status == 401 || r.status == 403 || r.status == 404 || r.status == 410;
+  t->expired = r.notice || r.status == 401 || r.status == 403 || r.status == 404 || r.status == 410;
   SDL_AtomicSet(&t->done, 1);
   return 0;
 }
@@ -652,7 +669,8 @@ static void begin_transfer(Entry *e, const Stream *source) {
   dirty = 1;
 }
 
-/* how surely this is the source that was chosen: 3 the same link, 2 the same file, 1 only the same words, 0 another */
+/* how surely this is the source that was chosen: 3 the same link, 2 the same file, 1 only the same name or words, 0
+ * another */
 static int match(const Entry *e, const Stream *s) {
   char link[sizeof e->link];
   if (s->addonKey != e->addon)
@@ -662,8 +680,11 @@ static int match(const Entry *e, const Stream *s) {
     return 3;
   if (e->hash[0] && s->hash[0])
     return strcmp(e->hash, s->hash) ? 0 : 2;
-  if (e->filename[0] && s->filename[0])
-    return strcmp(e->filename, s->filename) ? 0 : 2;
+  if (e->filename[0] && s->filename[0]) {
+    if (strcmp(e->filename, s->filename) || (e->size > 0 && s->size > 0 && e->size != s->size))
+      return 0;
+    return e->size > 0 && s->size > 0 ? 2 : 1;
+  }
   return (e->name[0] || e->description[0]) && !strcmp(e->name, s->name) && !strcmp(e->description, s->title);
 }
 
@@ -967,6 +988,9 @@ int downloads_count(void) {
 }
 const Download *downloads_at(int i) {
   return NULL;
+}
+int downloads_list(const Download **out, int max) {
+  return 0;
 }
 const Download *downloads_get(int key) {
   return NULL;
