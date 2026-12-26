@@ -227,7 +227,7 @@ static int watched_now(void) {
   cJSON *it = lib_get(ID());
   if (!it)
     return 0;
-  return is_series() ? lib_series_marked_all(it, js_arr(D.meta, "videos")) : lib_movie_watched(it);
+  return is_series() ? lib_series_watched(it, js_arr(D.meta, "videos")) : lib_movie_watched(it);
 }
 static const char *first_unwatched(void) {
   for (int s = 0; s < D.nseasons; s++) {

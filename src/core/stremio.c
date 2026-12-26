@@ -31,7 +31,6 @@
 #include <string.h>
 #include <strings.h>
 #include <time.h>
-#include <zlib.h>
 #include <SDL2/SDL.h>
 
 static unsigned libVer = 1;
@@ -2914,79 +2913,50 @@ void lib_set_progress(const char *id, const Item *it, const char *vid, double to
   lib_store(l, push, !force);
 }
 
-/* the watched bitfield (stremio-core's format): "<anchor video id>:<anchor index+1>:<base64(zlib(bits))>" */
-static int ordered_ids(const cJSON *videos, char ids[][80], int max) {
-  const cJSON *ord[1024];
-  int n = sb_ordered_videos(videos, ord, max);
-  for (int i = 0; i < n; i++)
-    copy_str(ids[i], 80, js_str(ord[i], "id", ""));
-  return n;
-}
-static void b64enc(const unsigned char *in, int n, char *out) {
-  static const char *A = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-  int o = 0;
-  for (int i = 0; i < n; i += 3) {
-    unsigned v = (in[i] << 16) | (i + 1 < n ? in[i + 1] << 8 : 0) | (i + 2 < n ? in[i + 2] : 0);
-    out[o++] = A[(v >> 18) & 63];
-    out[o++] = A[(v >> 12) & 63];
-    out[o++] = i + 1 < n ? A[(v >> 6) & 63] : '=';
-    out[o++] = i + 2 < n ? A[v & 63] : '=';
-  }
-  out[o] = 0;
-}
 void lib_ep_watched_map(const cJSON *lit, const cJSON *videos, int *flags) {
   sb_watched_map(lit, videos, flags);
 }
-static void ep_encode(cJSON *s, const cJSON *videos, const int *flags) {
-  static char ids[1024][80];
-  int nid = ordered_ids(videos, ids, 1024);
-  unsigned char bytes[128] = { 0 };
-  int last = -1;
-  for (int i = 0; i < nid; i++) {
-    int k = 0;
-    const cJSON *v;
-    int on = 0;
-    cJSON_ArrayForEach(v, videos) {
-      if (!strcmp(js_str(v, "id", ""), ids[i]))
-        on = flags[k];
-      k++;
-    }
-    if (on) {
-      bytes[i >> 3] |= 1 << (i & 7);
-      last = i;
-    }
-  }
-  if (last < 0)
-    last = 0;
-  int nb = (nid + 7) / 8;
-  unsigned char comp[256];
-  uLongf cn = sizeof comp;
-  compress(comp, &cn, bytes, nb);
-  char b64[400];
-  b64enc(comp, (int)cn, b64);
-  char out[512];
-  snprintf(out, sizeof out, "%s:%d:%s", nid ? ids[last] : "undefined", last + 1, b64);
+/* the marks into the item's shared bitfield (core/upnext.c); 0: no memory, nothing changed */
+static int ep_encode(cJSON *s, const cJSON *videos, const int *flags) {
+  char *bits = sb_watched_bits(videos, flags);
+  if (!bits)
+    return 0;
   cJSON_DeleteItemFromObjectCaseSensitive(s, "watched");
-  cJSON_AddStringToObject(s, "watched", out);
+  cJSON_AddStringToObject(s, "watched", bits);
   cJSON_DeleteItemFromObjectCaseSensitive(s, "watchedEpisodes");
+  free(bits);
+  return 1;
+}
+static int cmp_idp(const void *a, const void *b) {
+  return strcmp(*(const char *const *)a, *(const char *const *)b);
 }
 void lib_set_eps_watched(cJSON *lit, const cJSON *videos, const char **epIds, int n, int on) {
   int nv = cJSON_GetArraySize(videos);
   int *flags = calloc(nv ? nv : 1, sizeof *flags);
-  if (!flags)
+  const char **ids = malloc(sizeof *ids * (size_t)(n > 0 ? n : 1)); /* sorted: a whole series can be a few thousand */
+  if (!flags || !ids) {
+    free(flags);
+    free(ids);
     return;
+  }
   lib_ep_watched_map(lit, videos, flags);
+  for (int i = 0; i < n; i++)
+    ids[i] = epIds[i];
+  qsort(ids, (size_t)n, sizeof *ids, cmp_idp);
   int k = 0;
   const cJSON *v;
   cJSON_ArrayForEach(v, videos) {
     const char *id = js_str(v, "id", "");
-    for (int i = 0; i < n; i++)
-      if (!strcmp(epIds[i], id))
-        flags[k] = on;
+    if (bsearch(&id, ids, (size_t)n, sizeof *ids, cmp_idp))
+      flags[k] = on;
     k++;
   }
+  free(ids);
   cJSON *s = cJSON_GetObjectItemCaseSensitive(lit, "state");
-  ep_encode(s, videos, flags);
+  if (!ep_encode(s, videos, flags)) {
+    free(flags);
+    return;
+  }
   if (acct_is_nuvio()) {
     cJSON *ne = cJSON_GetObjectItemCaseSensitive(s, "nvEps");
     if (!cJSON_IsArray(ne)) {
@@ -3101,8 +3071,7 @@ int lib_series_watched(const cJSON *l, const cJSON *videos) {
   if (!flags)
     return 0;
   lib_ep_watched_map(l, videos, flags);
-  /* every aired episode watched. (A Stremio account's bitfield reaches the first 1024 episodes: a longer series is never
-     "seen them all" there, as before; nothing is left uncounted to say otherwise) */
+  /* every aired episode watched */
   int k = 0, n = 0;
   const cJSON *v;
   cJSON_ArrayForEach(v, videos) {
@@ -3115,48 +3084,6 @@ int lib_series_watched(const cJSON *l, const cJSON *videos) {
     }
     k++;
   }
-  free(flags);
-  return n > 0;
-}
-/* the Watched button's side: every aired episode the account can keep marked is marked. A Stremio account's bitfield
-   reaches the first 1024 episodes (in order), so on a longer series this is true once those are, and the button then
-   offers to unmark them; the badge (lib_series_watched) still never calls such a series seen */
-int lib_series_marked_all(const cJSON *l, const cJSON *videos) {
-  if (acct_is_nuvio() || cJSON_GetArraySize(videos) <= 1024)
-    return lib_series_watched(l, videos);
-  const cJSON *s = js_obj(l, "state");
-  if (!s)
-    return 0;
-  int nv = cJSON_GetArraySize(videos);
-  int *flags = calloc((size_t)nv, sizeof *flags);
-  const cJSON **vp = malloc(sizeof *vp * (size_t)nv);
-  static const cJSON *ord[1024];
-  if (!flags || !vp) {
-    free(flags);
-    free(vp);
-    return 0;
-  }
-  lib_ep_watched_map(l, videos, flags);
-  int k = 0, n = 0;
-  const cJSON *v;
-  cJSON_ArrayForEach(v, videos) vp[k++] = v;
-  int no = sb_ordered_videos(videos, ord, 1024);
-  for (int i = 0; i < no; i++) {
-    if (!ep_aired(ord[i]))
-      continue;
-    int at = -1;
-    for (int j = 0; j < nv && at < 0; j++)
-      if (vp[j] == ord[i])
-        at = j;
-    if (at < 0)
-      continue;
-    n++;
-    if (!flags[at]) {
-      n = 0;
-      break;
-    }
-  }
-  free(vp);
   free(flags);
   return n > 0;
 }
@@ -3385,10 +3312,6 @@ void lib_set_series_aired(cJSON *lit, const cJSON *videos, int on) {
       cJSON_AddNumberToObject(s, "flaggedWatched", 0);
     }
   }
-  /* a Stremio account keeps marks for the first 1024 episodes (in order) only: the rest are left alone (marking one
-     would also drop its resume point for a mark that is never saved) */
-  static const cJSON *ord[1024];
-  int no = !acct_is_nuvio() && nv > 1024 ? sb_ordered_videos(videos, ord, 1024) : -1;
   const cJSON *v;
   cJSON_ArrayForEach(v, videos) {
     /* a missing season is skipped as well as season 0 (not sb_video_special on purpose) */
@@ -3396,11 +3319,7 @@ void lib_set_series_aired(cJSON *lit, const cJSON *videos, int on) {
       continue;
     if (on && !ep_aired(v))
       continue;
-    int in = no < 0;
-    for (int i = 0; i < no && !in; i++)
-      in = ord[i] == v;
-    if (in)
-      ids[n++] = js_str(v, "id", "");
+    ids[n++] = js_str(v, "id", "");
   }
   if (n)
     lib_set_eps_watched(lit, videos, ids, n, on);
@@ -3517,9 +3436,11 @@ static int lib_migrate_legacy(void) {
         continue;
       }
       lib_ep_watched_map(it, vids, flags);
-      ep_encode(s, vids, flags);
+      int ok = ep_encode(s, vids, flags);
       free(flags);
       cJSON_Delete(own);
+      if (!ok)
+        continue;
     } else {
       int mine = 0;
       const cJSON *e;
