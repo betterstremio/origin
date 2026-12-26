@@ -12,6 +12,8 @@ typedef void (*NetCb)(int status, const unsigned char *body, size_t len, void *u
 /* caBundlePath may be NULL. 1 ready, 0 no libcurl (no network), -1 no workers */
 int net_init(const char *caBundlePath);
 unsigned net_get(const char *url, NetCb cb, void *ud);
+/* asked for each address a request is made for: the one to use in its place (malloc'd), or NULL (addon_full) */
+extern char *(*net_address)(const char *url);
 /* Read cached data up to the default response limit off the drawing thread. Missing, empty or oversized files
    give 404 so the caller can refresh the cache. */
 unsigned net_file(const char *path, NetCb cb, void *ud);

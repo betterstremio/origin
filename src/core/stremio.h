@@ -19,6 +19,7 @@ typedef struct {
   int airs, airsN; /* that episode is not out yet: when it airs (AIRS_* of core/upnext.h and its hours or days). It
                       cannot be played: videoId stays the finished episode's */
   int ep, anime;
+  int video; /* a video site's (core/videos.h): VID_VIDEO or VID_CHANNEL; 0 anything else */
   char epName[256]; /* an episode card on a title page: its menu offers the streams */
 } Item;
 typedef struct {
@@ -32,6 +33,7 @@ typedef struct {
 typedef struct {
   char title[96], type[16], url[ADDON_URL_MAX + 256], key[48], path[ADDON_URL_MAX], extra[200];
   int skip, noAnime;
+  int video; /* a catalogue of videos or their channels (core/videos.h) */
 } CatalogDef;
 
 int sb_init(void);
@@ -100,6 +102,20 @@ int sb_live_defs(CatalogDef *out, int max);
 int sb_live_addons(const cJSON **out, int max);
 void sb_live_addon_id(const cJSON *ad, char *out, size_t cap);
 int sb_live_available(void);
+/* Videos: the catalogues of YouTube's channels and videos (vid_catalogue). While their tab is on (Settings > Tabs) Live
+   TV leaves them out; switched off, those of the "channel" type are Live TV's again. src: the catalogue in its addon's
+   manifest, for its options */
+typedef struct {
+  CatalogDef def;
+  char name[96], addon[96];
+  const cJSON *cat;
+} VideoCat;
+int sb_videos_tab(void); /* the switch ("videosTab", on unless switched off) */
+int sb_videos_available(void); /* an addon offers one, be it only a search */
+int sb_video_cats(VideoCat *out, int max); /* those that can be asked with nothing chosen, in addon order */
+/* one of them with a category chosen (its "genre" option) in place of the first one; 0 when it cannot be asked so */
+int sb_video_cat_with(const VideoCat *c, const char *genre, CatalogDef *out);
+int sb_video_addons(void); /* how many addons offer one */
 int sb_all_defs(CatalogDef *out,
                 int max); /* the Catalogue tab: every installed catalogue it was not told to leave out */
 /* a catalogue Settings offers as the source of Home's hero: its id (see sb_catalog_id), its name and its addon's */
@@ -128,7 +144,9 @@ void sb_catalog_page(const CatalogDef *def, int skip, void (*cb)(ItemList *list,
 int sb_source_def(const char *addonId, const char *base, const char *type, const char *catalog, const char *genre,
                   const char *title, CatalogDef *d);
 int sb_name_defs(const char *title, CatalogDef *out, int max);
-int sb_search_defs_type(const char *q, CatalogDef *out, int max, int live); /* live: only Live TV's catalogues */
+/* where a search looks: every catalogue, only Live TV's, only those of videos */
+enum { SEARCH_ALL, SEARCH_LIVE, SEARCH_VIDEOS };
+int sb_search_defs_type(const char *q, CatalogDef *out, int max, int live); /* live: one of these */
 /* the same for the Search tab: only the addons ticked in Settings > Search */
 int sb_search_defs_chosen(const char *q, CatalogDef *out, int max, int live);
 typedef struct {
@@ -139,6 +157,7 @@ int sb_search_from(SearchFrom *out, int max); /* IMDb, then every addon with a c
 /* row i of that list on or off; 0: it was the last one on, and stays */
 int sb_search_from_set(const SearchFrom *list, int n, int i, int on);
 int sb_search_imdb(void); /* IMDb's titles are among the results */
+int sb_video_search_available(void); /* an installed video catalogue that takes a search */
 int sb_live_search_available(void); /* an installed Live TV catalogue that takes a search */
 void itemlist_free(ItemList *l); /* a malloc'd list (catalog answers) */
 void itemlist_clear(ItemList *l); /* the items of a list kept elsewhere */
@@ -165,7 +184,7 @@ const char *sb_poster_of(const Item *it, char *buf, size_t cap);
    live (no progress kept, Channel + and -, sources to choose from) is a "tv" one, or a "channel" played as itself */
 int sb_type_channel(const char *type);
 int sb_live_play(const char *type, const char *id, const char *vid); /* vid: the video playing (empty: id itself) */
-int sb_is_channel(const Item *it); /* a channel's card: sb_type_channel */
+int sb_is_channel(const Item *it); /* a channel's card: sb_type_channel, or a video site's channel */
 const char *sb_bg_small(const Item *it, char *buf, size_t cap);
 const char *sb_bg_mid(const Item *it, char *buf, size_t cap);
 const char *sb_bg_card(const Item *it, char *buf, size_t cap);

@@ -39,6 +39,8 @@
 #include "screens/btrailer.h"
 #include "screens/board.h"
 #include "screens/search.h"
+#include "core/videos.h"
+#include "screens/vidfeed.h"
 #include "screens/login.h"
 #include "screens/splash.h"
 #include "screens/settings.h"
@@ -183,7 +185,7 @@ int app_mirror_key(int k) {
   return k == K_LEFT ? K_RIGHT : k == K_RIGHT ? K_LEFT : k;
 }
 int app_is_board(Scr s) {
-  return s == SCR_HOME || s == SCR_DISC || s == SCR_LIB;
+  return s == SCR_HOME || s == SCR_DISC || s == SCR_LIB || s == SCR_VIDS;
 }
 static int xinLib; /* the Library's entrance runs 0.42 s on the page's main curve; the others 0.3 s ease-out */
 float app_screen_alpha(void) {
@@ -825,6 +827,7 @@ static const char *chipLabel(int i) {
          : i == NAV_ANIME     ? T("Anime")
          : i == NAV_CATALOGUE ? T("Catalogue")
          : i == NAV_LIVE      ? T("Live TV")
+         : i == NAV_VIDEOS    ? T("Videos")
                               : T("My List");
 }
 int app_catalogue_on(void) {
@@ -839,21 +842,28 @@ int app_disc_tab_on(int t) {
          : t == 3 ? app_catalogue_on()
          : t == 4 ? app_anime_on()
          : t == 5 ? !strcmp(store_get("liveTab", "false"), "true") && sb_live_available()
+         : t == 6 ? sb_videos_tab() && sb_videos_available()
                   : 0;
 }
-static int liveVis; /* Live TV was on the bar at its last layout (its addon can come or go) */
+static int comesGoes(void) { /* the tabs an addon coming or going shows or hides: Live TV, Videos */
+  return app_disc_tab_on(5) | app_disc_tab_on(6) << 1;
+}
+static int liveVis; /* which of them were on the bar at its last layout */
 static int chipOn(int i) {
   int t = i == NAV_SHOWS       ? 1
           : i == NAV_MOVIES    ? 2
           : i == NAV_CATALOGUE ? 3
           : i == NAV_ANIME     ? 4
           : i == NAV_LIVE      ? 5
+          : i == NAV_VIDEOS    ? 6
                                : 0;
   return !t || app_disc_tab_on(t);
 }
 /* the tab a page belongs to: a collection tile's page is the Catalogue's, the other pages under a tab are counted as
    Home's */
 static Scr tab_scr(void) {
+  if (SCR == SCR_CHAN)
+    return app_disc_tab_on(6) ? SCR_VIDS : SCR_HOME;
   return SCR == SCR_DETAIL || SCR == SCR_SIM || SCR == SCR_CAT ? SCR_HOME : SCR;
 }
 static int tab_of(Scr s) { /* the bar's item for a page, -1 none */
@@ -866,15 +876,17 @@ static int tab_of(Scr s) { /* the bar's item for a page, -1 none */
                                                      : NAV_SHOWS)
          : s == SCR_COL  ? NAV_CATALOGUE
          : s == SCR_LIB  ? NAV_LIB
+         : s == SCR_VIDS ? NAV_VIDEOS
          : s == SCR_SET  ? NAV_SET
                          : -1;
 }
 static Scr chipScr(int i) {
-  return i == NAV_SEARCH                                                             ? SCR_SEARCH
-         : i == NAV_HOME                                                             ? SCR_HOME
+  return i == NAV_SEARCH                                                                              ? SCR_SEARCH
+         : i == NAV_HOME                                                                              ? SCR_HOME
          : i == NAV_SHOWS || i == NAV_MOVIES || i == NAV_ANIME || i == NAV_CATALOGUE || i == NAV_LIVE ? SCR_DISC
-         : i == NAV_LIB                                                              ? SCR_LIB
-                                                                                     : SCR_SET;
+         : i == NAV_VIDEOS                                                                            ? SCR_VIDS
+         : i == NAV_LIB                                                                               ? SCR_LIB
+                                                                                                      : SCR_SET;
 }
 static int chipCur(int i) {
   return tab_of(tab_scr()) == i;
@@ -886,7 +898,7 @@ static int chipFocused(int i) {
 #endif
 static void topnav_layout(void) {
   float pad = 36, w[NAV_N] = { 0 }, tot = 0;
-  liveVis = app_disc_tab_on(5);
+  liveVis = comesGoes();
   /* the update notice out of the picture: the tabs keep clear of it (a long language, a larger Text size) */
   topNav.noticeW = update_pill_w();
   float side = topNav.noticeW > 0 ? PIC_X - 14 + topNav.noticeW + 16 : 200;
@@ -954,11 +966,13 @@ static void topnav_paint(void) {
 static int contentWheel;
 static unsigned wheelPage;
 #endif
-static int bodyLive; /* the page the focus left for the bar was Live TV: on the way to the Search button the bar passes
-                        over other tabs, and each shows its page */
+static int bodyLive; /* the page the focus left for the bar was Live TV (or Videos: the scope Search opens in): on the
+                        way to the Search button the bar passes over other tabs, and each shows its page */
 static void body_seen(void) { /* the focus is about to go from the page to the bar */
   if (!topNav.active)
-    bodyLive = SCR == SCR_DISC && board_is_live();
+    bodyLive = SCR == SCR_DISC && board_is_live()   ? SEARCH_LIVE
+               : SCR == SCR_VIDS || SCR == SCR_CHAN ? SEARCH_VIDEOS
+                                                    : SEARCH_ALL;
 }
 void topnav_focus(void) {
 #if SB_PRECISE_POINTER_NAV
@@ -1025,6 +1039,8 @@ static void topnav_enter_content(void) {
     board_from_bar(); /* a board: its first row (its spotlight) */
   else if (SCR == SCR_LIB)
     lib_from_bar(); /* My List: its categories */
+  else if (SCR == SCR_VIDS || SCR == SCR_CHAN)
+    videos_from_bar(); /* Videos: its catalogues; a channel's page: its button */
   else if (SCR != SCR_SEARCH && SCR != SCR_SET && screens[SCR] && screens[SCR]->key)
     screens[SCR]->key(K_DOWN); /* Search and Settings keep their own top highlight */
   topnav_paint();
@@ -1170,8 +1186,8 @@ static void caret_draw(float x, float cy, uint32_t c) {
   gfx_quad_pts(px, py, cc);
 } /* a small down caret beside the picture */
 void topnav_draw(void) {
-  if (liveVis != app_disc_tab_on(5) || topNav.noticeW != update_pill_w())
-    topNav.laidOut = 0; /* Live TV's addon came or went, or the update notice */
+  if (liveVis != comesGoes() || topNav.noticeW != update_pill_w())
+    topNav.laidOut = 0; /* Live TV's or Videos' addon came or went, or the update notice */
   if (!topNav.laidOut)
     topnav_paint();
   int signin = SCR == SCR_LOGIN;
@@ -1680,7 +1696,7 @@ void app_go(Scr s, const void *params, int noStack) {
     params = &atSimilar;
     s = SCR_DETAIL;
   }
-  int gone = s == SCR_DISC && !app_disc_tab_on(disc_cur());
+  int gone = (s == SCR_DISC && !app_disc_tab_on(disc_cur())) || (s == SCR_VIDS && !app_disc_tab_on(6));
   if (gone)
     s = SCR_HOME; /* a tab no longer shown (Settings > Tabs, Live TV's addon gone), from Back or a colour key: Home */
   if (!noStack && SCR != s) {
@@ -1700,7 +1716,8 @@ void app_go(Scr s, const void *params, int noStack) {
     backX[nback] = ox;
     backY[nback] = oy;
     backStack[nback++] = SCR;
-    if (navf.kind == NAV_NONE && has && (s == SCR_DETAIL || s == SCR_SIM || s == SCR_CAT || s == SCR_COL)) {
+    if (navf.kind == NAV_NONE && has &&
+        (s == SCR_DETAIL || s == SCR_SIM || s == SCR_CAT || s == SCR_COL || s == SCR_CHAN)) {
       navf.kind = NAV_ZOOM;
       navf.x = ox;
       navf.y = oy;
@@ -1722,8 +1739,7 @@ void app_go(Scr s, const void *params, int noStack) {
      layer and hand over on their own; signing in restarts behind the start screen */
   int xf = app_splash_done && old != s && old != SCR_LOGIN && !shared;
   {
-    int tab =
-        (old == SCR_HOME || old == SCR_DISC || old == SCR_LIB) && (s == SCR_HOME || s == SCR_DISC || s == SCR_LIB);
+    int tab = app_is_board(old) && app_is_board(s);
     if (old != s && app_splash_done && !tab)
       sx_begin(0);
   } /* page to page, the same logo, poster or words move across (never between the tabs) */
@@ -1863,12 +1879,15 @@ void app_back(void) {
 }
 /* an addon's link to somewhere else (a stream's externalUrl, a meta link): the app's own pages for stremio:///detail
    links, a code to open it on the phone for everything else (the TV has no browser of ours) */
+int app_opens_here(const char *url) {
+  return !strncmp(url, "stremio:///detail/", 18);
+}
 void app_open_external(const char *url, const char *name) {
   if (kids_active())
     return;
   if (!url || !*url)
     return;
-  if (!strncmp(url, "stremio:///detail/", 18)) {
+  if (app_opens_here(url)) {
     char t[300];
     snprintf(t, sizeof t, "%s", url + 18);
     char *ty = t, *id = strchr(t, '/');
@@ -1886,7 +1905,13 @@ void app_open_external(const char *url, const char *name) {
         p.openStreams = 1;
       }
       if (*ty && *id) {
-        app_go(SCR_DETAIL, &p, 0);
+        p.it.video = vid_kind(p.it.type, p.it.id, NULL);
+        if (p.it.video && player_open())
+          app_go(SCR_CHAN, &p.it, 0); /* (from the player's own Sources: there on the way back) */
+        else if (p.it.video)
+          videos_open(&p.it);
+        else
+          app_go(SCR_DETAIL, &p, 0);
         return;
       }
     }
@@ -2000,6 +2025,10 @@ void app_open_item(const Item *it) {
       app_play_auto(&st, it->type, it->id, it->videoId, 0);
       return;
     }
+  }
+  if (it->video) { /* a video plays, a channel opens its page: never a film's page */
+    videos_open(it);
+    return;
   }
   DetailParams p;
   memset(&p, 0, sizeof p);
@@ -3042,6 +3071,8 @@ static void tick_regular_input_and_page(float dt) {
   topnav_tick(dt);
   if (SCR == SCR_DISC && app_splash_done && !player_open() && !app_overlay && !app_disc_tab_on(disc_cur()))
     app_go(SCR_DISC, NULL, 1); /* the page's tab went (switched off from the phone app, its addon gone): Home */
+  if (SCR == SCR_VIDS && app_splash_done && !player_open() && !app_overlay && !app_disc_tab_on(6))
+    app_go(SCR_VIDS, NULL, 1);
   bg_tick(dt);
 }
 void app_tick(float dt) {

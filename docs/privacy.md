@@ -68,9 +68,10 @@ other User-Agents, and a stream request can carry headers that the addon supplie
 - **Previews and trailers.** With previews on, Origin can look up clips for the card you rest on and the ones next to
   it. Choosing Trailer looks one up too. Origin may ask IMDb, Cinemeta, YouTube, public Piped servers, or matching
   addons and the trailer hosts they name. "The title itself" previews ask matching addons for stream links.
-- **Seek previews** are off by default. When enabled on Android or webOS, moving along the seek bar can request
-  extra byte ranges from the current stream provider. Origin decodes a nearby frame locally and keeps the thumbnail
-  in memory while seeking. It sends nothing to a thumbnail service.
+- **Seek previews** are off by default. When enabled on Android or webOS, Origin reads the film's index from the current
+  stream provider a few seconds after playback starts, and moving along the seek bar can request extra byte ranges from
+  it. Origin decodes a nearby frame locally and keeps the thumbnail in memory while seeking. It sends nothing to a
+  thumbnail service.
 - **Skip markers.** For films and episodes with an IMDb id, Origin asks IntroDB and TheIntroDB where the intro is. For
   anime episodes with a Kitsu id, it asks Kitsu for the MyAnimeList id, then AniSkip. The "Skip intros by themselves"
   switch decides only whether Origin skips; the lookup happens either way.
@@ -112,6 +113,12 @@ other User-Agents, and a stream request can carry headers that the addon supplie
   pictures. A picture that is not on a public picture server is not given, as its address can carry a key of yours.
   Nothing is given while Origin asks for a profile or a PIN when it starts, or in Kids mode. Turning it off, or signing
   out, takes the titles away.
+- **The app's icon on an Android phone or tablet**: holding it lists Search, My List and Continue Watching. The list is
+  given to the phone's launcher, another app, which keeps it and shows it without Origin. It names no title unless you
+  turn on Settings > Appearance > "Name the title on the app's icon" (off by default): then the launcher gets the name
+  and the id of the first title in your Continue Watching. Even then none is named when the account has several profiles
+  or a PIN, in Kids mode, or signed out. Turning it off or signing out replaces it, also on an entry you put on the home
+  screen.
 - **Live TV playlists**: only if you add your own M3U link or Xtream Codes login in Settings > Keys. Origin then asks
   the server in that link, and only that server, for the playlist: when you add it, again about every 12 hours while
   Live TV is on and nothing is playing, and when you choose "Refresh playlists now". For an Xtream login Origin builds

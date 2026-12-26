@@ -25,8 +25,12 @@ void search_forget(void); /* another profile: the words, the results and the sea
 const ItemList *search_results(void);
 int search_busy(void);
 int search_failed(void);
-int search_live_only(void); /* the Live TV scope: only channels (kept for the session) */
-void search_set_live_only(int on); /* it re-asks the query on screen in the new scope */
+int search_live_only(void); /* the Live TV scope: only channels (kept for the session); SEARCH_VIDEOS: only videos */
+void search_set_live_only(int on); /* it re-asks the query on screen in the new scope (0, SEARCH_LIVE, SEARCH_VIDEOS) */
+int search_chip_scope(void); /* the scope the chip turns on or off, and its words */
+const char *search_chip_label(void);
+const char *search_scope_hint(void);
+const char *search_scope_none(void); /* no addon can search in the scope: said so; NULL when one can */
 int search_sug_list(const char **out, int max);
 int search_recent(void); /* 1: that list is the last searches (the box is empty), and its last entry is Clear */
 int search_recent_clear(int i); /* 1 when entry i is that Clear: the last searches are gone */

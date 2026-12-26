@@ -4,6 +4,7 @@
 #include "platform/plat.h"
 #include "core/net.h"
 #include "core/file_read.h"
+#include "core/logurl.h"
 #include "core/update.h"
 #include "core/sbthread.h"
 #include "cJSON.h"
@@ -1409,6 +1410,7 @@ static unsigned submit_req(Req *r) {
 }
 /* bg: the previews' lane. maxBody: the answer limit (0: the default). Both travel with the call, so two threads
    asking at once cannot hand each other's lane or limit on. */
+char *(*net_address)(const char *url);
 static unsigned enqueue_y(const char *url, const char *hdr, const char *post, const char *ctype, long timeoutMs,
                           int size, int bg, size_t maxBody, int keepStart, NetCb cb, void *ud) {
   Req *r = req_new();
@@ -1417,7 +1419,9 @@ static unsigned enqueue_y(const char *url, const char *hdr, const char *post, co
   r->bg = bg;
   r->maxBody = maxBody;
   r->keepStart = keepStart;
-  r->url = req_dup(r, url);
+  r->url = net_address ? net_address(url) : NULL;
+  if (!r->url)
+    r->url = req_dup(r, url);
   r->hdr = req_dup(r, hdr);
   r->post = req_dup(r, post);
   r->postLen = post ? strlen(post) : 0;
@@ -1651,8 +1655,11 @@ void net_pump(void) {
         else
           r->cb(r->status, r->body ? r->body : (const unsigned char *)"", r->len, r->ud);
       }
-      if (slowLog && SDL_GetTicks() - tc0 > 6)
-        fprintf(stderr, "[netcb] %u ms for %.120s (%zu bytes)\n", SDL_GetTicks() - tc0, r->url ? r->url : "", r->len);
+      if (slowLog && SDL_GetTicks() - tc0 > 6) {
+        char host[300];
+        fprintf(stderr, "[netcb] %u ms for %s (%zu bytes)\n", SDL_GetTicks() - tc0,
+                log_url(r->url ? r->url : "", host, sizeof host), r->len);
+      }
     } /* development: which answers cost a frame */
     if (curJson)
       net_json_free(curJson);
