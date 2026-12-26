@@ -6,6 +6,7 @@
 #include "core/a11y.h"
 #include "core/seekpreview.h"
 #include "core/subedge.h"
+#include "core/subfonts.h"
 #include "core/subpos.h"
 #include "core/subsize.h"
 #include "screens/search.h"
@@ -274,10 +275,10 @@ static int choice_selected(const Setting *o, int i, const char *value) {
     return i > 0 && home_ticked(i - 1);
   if (!strcmp(o->k, "__fromTicks"))
     return from_ticked(i);
-  if (!strcmp(o->k, "subsFont")) { /* value: onest, atkinson, or system:<family> (cur_val) */
+  if (!strcmp(o->k, "subsFont")) { /* value: an id of core/subfonts.h, or system:<family> (cur_val) */
     if (!strncmp(value, "system:", 7))
-      return i >= 2 && o->opts == fontChoices && !strcasecmp(o->opts[i].v, value + 7);
-    return i < 2 && !strcmp(o->opts[i].v, value);
+      return i >= SUBFONTS_N && o->opts == fontChoices && !strcasecmp(o->opts[i].v, value + 7);
+    return i < SUBFONTS_N && !strcmp(o->opts[i].v, value);
   }
   if (is_ticks(o))
     return (int)(tick_mask(o, value) >> i & 1u);
@@ -457,21 +458,20 @@ static const Opt BGS[] = { { "0", "None" }, { ".1", "10%" }, { ".2", "20%" }, { 
 static const Opt EDGE[] = {
   { "outline", "Outline" }, { "shadow", "Drop shadow" }, { "both", "Outline and shadow" }, { "none", "None" }
 };
-static const Opt SUBFONT[] = { { "onest", "Onest" }, { "atkinson", "Atkinson Hyperlegible Next" } };
+static Opt SUBFONT[SUBFONTS_N]; /* core/subfonts.h's list */
 static int prepare_font_picker(const Setting *o) {
   int n = 0;
   const SysFont *l = sysfont_list(&n);
   if (!fontChoices)
-    fontChoices = malloc((2 + SYSFONT_MAX) * sizeof *fontChoices);
+    fontChoices = malloc((SUBFONTS_N + SYSFONT_MAX) * sizeof *fontChoices);
   if (!fontChoices)
     return 0;
   fontPicker = *o;
   fontPicker.opts = fontChoices;
-  fontChoices[0] = SUBFONT[0];
-  fontChoices[1] = SUBFONT[1];
+  memcpy(fontChoices, SUBFONT, sizeof SUBFONT);
   for (int i = 0; i < n; i++)
-    fontChoices[2 + i] = (Opt){ l[i].family, l[i].family };
-  fontPicker.nopts = 2 + n;
+    fontChoices[SUBFONTS_N + i] = (Opt){ l[i].family, l[i].family };
+  fontPicker.nopts = SUBFONTS_N + n;
   return 1;
 }
 static const Opt ASSO[] = { { "styled", "Styled" }, { "plain", "Plain" } };
@@ -2127,7 +2127,11 @@ static void build(void) {
         "false");
   set_s(&subsS[13], "subsForced", "Forced subtitles",
         "When no other subtitle is chosen, the file\xe2\x80\x99s forced track in the language you hear", OO, 2, "true");
-  set_s(&subsS[14], "subsFont", "Subtitle font", "", SUBFONT, 2, "onest");
+  for (int i = 0; i < SUBFONTS_N; i++)
+    SUBFONT[i] = (Opt){ SUBFONTS[i].id, SUBFONTS[i].name };
+  set_s(&subsS[14], "subsFont", "Subtitle font",
+        "Also in the player, under Subtitles. Cairo and Amiri are for Arabic, Persian and Urdu", SUBFONT, SUBFONTS_N,
+        "onest");
   int nsubs = 15;
 #if SB_WEBOS
   set_s(&subsS[nsubs++], "subsHdrOpacity", "HDR subtitle opacity", "",
@@ -3881,8 +3885,8 @@ static int key(int k) {
         toggle_filter_language(o, v);
         return 1;
       }
-      if (o == &fontPicker && S.pick >= 2) { /* a font the device has */
-        use_system_font(S.pick - 2);
+      if (o == &fontPicker && S.pick >= SUBFONTS_N) { /* a font the device has */
+        use_system_font(S.pick - SUBFONTS_N);
         return 1;
       }
       if (is_only_filter(o)) /* Off: the languages ticked are forgotten, so the next choice starts clean */
@@ -4445,7 +4449,7 @@ static void preview_subs(float x, float y, float w, float h) {
   }
   gfx_rrect_v(x, y, w, h, 18, BLACK_A(0), BLACK_A(170)); /* the player's shade at the foot */
   const char *line = T("I came back to tell you something.");
-  float maxW = w - 80, lh = text_line_height(px) * 1.1f;
+  float maxW = w - 80, lh = text_line_height(px) * 1.1f * subfont_leading() / SUBFONTS_LEADING;
   static int cPx, cWeight, cN;
   static float cW, cMax;
   static unsigned cLg; /* measured once per size and language */

@@ -4,6 +4,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include "core/store.h"
+#include "core/subfonts.h"
+#include "platform/plat.h"
 #include "ui/sysfont.h"
 #include "ui/text.h"
 
@@ -11,6 +13,8 @@
    the device has it now. Kept until a setting changes, so a file that is gone is looked for once, not every frame. */
 static struct {
   int valid, ok, weight;
+  float leading;
+  char file[1200]; /* the bundled Arabic font chosen, "" for another choice */
   unsigned ser;
   char *font, *name, *path; /* the settings it was found from */
   SysFont f;
@@ -36,7 +40,18 @@ static void refresh(void) {
   keep(&C.path, path);
   C.ok = sysfont_resolve(name, path, &C.f);
   C.weight = 600;
-  if (!strcmp(font, "atkinson"))
+  C.leading = SUBFONTS_LEADING;
+  C.file[0] = 0;
+  const SubFont *own = subfonts_find(font);
+  if (own && own->file) {
+    snprintf(C.file, sizeof C.file, "%s/fonts/%s", plat_asset_dir(), own->file);
+    int w = text_user_font(C.file, 0);
+    if (w) {
+      C.weight = w;
+      C.leading = own->leading;
+    } else
+      C.file[0] = 0;
+  } else if (!strcmp(font, "atkinson"))
     C.weight = TEXT_ATKINSON_SEMIBOLD;
   else if (!strcmp(font, "system") && C.ok) {
     int w = text_user_font(C.f.path, C.f.index);
@@ -55,4 +70,12 @@ int subfont_system_ok(char *family, int cap) {
 int subfont_weight(void) {
   refresh();
   return C.weight;
+}
+float subfont_leading(void) {
+  refresh();
+  return C.leading;
+}
+const char *subfont_arabic_file(void) {
+  refresh();
+  return C.file;
 }

@@ -9,6 +9,7 @@
 #include "core/livewin.h"
 #include "core/postcredits.h"
 #include "core/subedge.h"
+#include "core/subfonts.h"
 #include "core/subpos.h"
 #include "core/subsize.h"
 #include "core/volwheel.h"
@@ -1632,6 +1633,35 @@ static int color_idx(void) {
 }
 static uint32_t hexcol(const char *h) {
   return 0xff000000u | (unsigned)strtoul(h + 1, NULL, 16);
+}
+/* whether the subtitles are in the Arabic script: the track on says so, or its lines do; with none on, or one
+   that names no language, the viewer's subtitle language. The fonts the Font row steps through depend on it */
+static int subs_arabic(void) {
+  const char *lang = P.pick.list ? P.pick.lang : "";
+  char canon[24];
+  if (!strncmp(P.curSub, "emb:", 4))
+    for (int i = 0; i < P.nEmb; i++)
+      if (P.emb[i].idx == atoi(P.curSub + 4))
+        lang = P.emb[i].lang;
+  int off = !strcmp(P.curSub, "off");
+  for (int i = 0; i < P.ncues && i < 40 && !off; i++)
+    if (subfonts_arabic_text(P.cues[i].t))
+      return 1;
+  if (off || !*lang)
+    lang = want_sub();
+  return subfonts_arabic_lang(subs_lang_canon(lang, canon, sizeof canon));
+}
+static void font_next(void) {
+  store_set("subsFont", subfonts_next(store_get("subsFont", "onest"), subs_arabic(), subfont_system_ok(NULL, 0)));
+}
+static void font_name(char *out, size_t cap) { /* the one the lines are drawn in: with Onest, Arabic is Noto's */
+  const char *id = store_get("subsFont", "onest");
+  const SubFont *f = subfonts_find(id);
+  if (!strcmp(id, "system") && subfont_system_ok(out, (int)cap))
+    return;
+  if (!f)
+    f = &SUBFONTS[0];
+  snprintf(out, cap, "%s", !f->file && subs_arabic() ? "Noto Sans Arabic" : f->name);
 }
 static void refresh_tray(int kind) {
   if (P.tray.kind == kind)
@@ -5888,6 +5918,11 @@ static void tray_data(void) {
     snprintf(x->lb, 200, "%s", T("Background"));
     snprintf(x->u, 1024, "bg");
     (void)ci;
+    x = col_add(c3, 4);
+    x->tool = 1;
+    snprintf(x->lb, 200, "%s", T("Font"));
+    font_name(x->sub, 120);
+    snprintf(x->u, 1024, "font");
     if (!P.isTrailer && !strncmp(P.curSub, "ext:", 4)) {
       x = col_add(c4, 4);
       x->tool = 1;
@@ -6301,7 +6336,8 @@ static void adjust(const char *k) {
     char v[8];
     subbg_value((bg_idx() + 1) % SUBBG_N, v, sizeof v);
     store_set("subsBgStyle", v);
-  }
+  } else if (!strcmp(k, "font"))
+    font_next();
   render_tray(0);
 }
 /* a tapped alternate-audio row: 1 when it was handled here */
@@ -10284,7 +10320,7 @@ static void sub_text(const char *s, float x, float y, int px, int weight, uint32
 /* one of the file's own events; returns the rows it took */
 static int draw_mkv_line(const MkvLine *l, float bx, float by, int px, int weight, uint32_t col, uint32_t ol, float bo,
                          int edge, int align) {
-  float lh = px * 1.35f;
+  float lh = px * subfont_leading();
   char buf[1024];
   snprintf(buf, sizeof buf, "%s", l->t);
   const char *lp[SUB_ROWS + SUBWRAP_ROWS];
@@ -10345,7 +10381,7 @@ static void draw_subs(void) {
     int px = sst->px;
     uint32_t col = sst->col, ol = sst->ol;
     float bo = sst->bo;
-    float lh = px * 1.35f, stackY = SB_H - bottom;
+    float lh = px * subfont_leading(), stackY = SB_H - bottom;
     unsigned sig = 2166136261u;
     for (int i = 0; i < n; i++) {
       for (const char *c = ls[i].t; *c; c++)
@@ -10435,7 +10471,7 @@ static void draw_subs(void) {
   int px = st->px;
   uint32_t col = st->col, ol = st->ol;
   float bo = st->bo;
-  float lh = px * 1.35f;
+  float lh = px * subfont_leading();
   /* the shown cues' lines, split and measured once while they stay up */
   static struct {
     const Cue *a, *b;

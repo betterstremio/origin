@@ -21,6 +21,7 @@
 #include "core/net.h"
 #include "platform/plat.h"
 #include "platform/mem.h"
+#include "ui/subfont.h"
 #include "libass/ass.h"
 #include <pthread.h>
 #include <stdio.h>
@@ -62,6 +63,7 @@ typedef struct Inst {
   unsigned gen;
   int fw, fh, vw, vh;
   float vx, vy, vww, vhh, scale, raise;
+  char font[1200]; /* the Arabic font chosen (ui/subfont.h), "" for Noto Sans Arabic */
   /* to it */
   Frame *pending;
   int slow, fail;
@@ -336,7 +338,7 @@ static void *run(void *arg) {
   FontLoad fonts = { .A = A };
   plat_thread_background(5); /* (below the drawing and the file reader: at normal priority its heavy renders kept the
                                 reader of the lines it draws waiting). Not batch: its frames are timed, see the slow-frame fallback */
-  char font[1200], fam[32];
+  char font[1200], fam[32], own[1200] = "";
   int ar = !strncasecmp(A->lang, "ar", 2) || !strncasecmp(A->lang, "fa", 2) || !strncasecmp(A->lang, "per", 3) ||
            !strncasecmp(A->lang, "ur", 2);
   snprintf(font, sizeof font, "%s/fonts/%s", plat_asset_dir(), ar ? "NotoSansArabic.ttf" : "OnestVariable.ttf");
@@ -381,7 +383,11 @@ static void *run(void *arg) {
     unsigned g = A->gen;
     int nfw = A->fw, nfh = A->fh, nvw = A->vw, nvh = A->vh;
     float nsc = A->scale, vx = A->vx, vy = A->vy, vww = A->vww, vhh = A->vhh, nraise = A->raise;
-    int fed = 0, fontsIn = fonts.in;
+    int fed = 0, fontsIn = fonts.in, newFont = 0;
+    if (ar && strcmp(own, A->font)) { /* the viewer chose another Arabic font: what the file brings no font for */
+      snprintf(own, sizeof own, "%s", A->font);
+      newFont = 1;
+    }
     if (!haveHeader && mkv_listed(A->mkv)) {
       mkv_style(A->mkv, A->track, 1);
       char *h = mkv_track_header(A->mkv, A->track);
@@ -409,6 +415,16 @@ static void *run(void *arg) {
       }
       pthread_mutex_unlock(&A->mu);
       continue;
+    }
+    if (newFont) {
+      if (own[0])
+        snprintf(font, sizeof font, "%s", own);
+      else
+        snprintf(font, sizeof font, "%s/fonts/NotoSansArabic.ttf", plat_asset_dir());
+      if (fontsAsked) {
+        ass_set_fonts(rd, font, fam, ASS_FONTPROVIDER_NONE, NULL, 1);
+        gen = ~0u;
+      }
     }
     if (!fontsAsked) {
       fontsAsked = 1;
@@ -668,6 +684,7 @@ void asssubs_open(MkvSession *mkv, int n, const char *url, const char *lang) {
   A->track = n;
   snprintf(A->url, sizeof A->url, "%s", url ? url : "");
   snprintf(A->lang, sizeof A->lang, "%s", lang ? lang : "");
+  snprintf(A->font, sizeof A->font, "%s", subfont_arabic_file());
   A->tAt = wall();
   A->scale = 1;
   pthread_mutex_init(&A->mu, NULL);
@@ -737,6 +754,11 @@ void asssubs_tick(double t, int playing, double fps, float vx, float vy, float v
   int nudge = fabs(pred - t) > 0.3 || playing != A->playing || fw != A->fw || fh != A->fh || videoW != A->vw ||
               videoH != A->vh || scale != A->scale || vx != A->vx || vy != A->vy || vw != A->vww || vh != A->vhh ||
               raise != A->raise;
+  const char *font = subfont_arabic_file();
+  if (strcmp(font, A->font)) {
+    snprintf(A->font, sizeof A->font, "%s", font);
+    nudge = 1;
+  }
   if (fabs(pred - t) > 0.3)
     A->gen++; /* a seek (or a delay changed): everything again at once */
   A->t = t;
