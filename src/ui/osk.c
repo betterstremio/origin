@@ -34,9 +34,17 @@ void osk_system_open(const char *text, int kind) {
   if (nkb_on())
     nkb_open(text, kind);
   else {
+    text_place_top();
     plat_keyboard_field(text, kind);
     SDL_StartTextInput();
   }
+}
+/* a phone's page keeps its field clear of the keyboard itself. Android moves the whole page until the field's place is
+   in the clear: at the very top it was under the status bar, and the page came down by that bar's height */
+void text_place_top(void) {
+  float t, b, l, r;
+  form_safe(&t, &b, &l, &r);
+  nkb_field_rect(l, t, 10, 10);
 }
 void nkb_field_rect(float x, float y, float w, float h) {
   SDL_Window *win = SDL_GL_GetCurrentWindow();

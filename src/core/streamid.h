@@ -14,4 +14,7 @@ int sb_stream_same(const Stream *a, const Stream *b);
 int sb_stream_refresh(Stream *old, const Stream *fresh);
 /* refresh from the first item that is the same stream: it decides, later look-alikes are ignored; 1 when changed */
 int sb_stream_refresh_first(Stream *old, const Stream *items, int n);
+/* the info hash a magnet link starts with (after "xt=urn:btih:"), as 40 hex digits: written so, or as the 32 letters
+   and digits of base32. 0 when it is neither */
+int sb_magnet_hash(const char *x, char out[41]);
 #endif

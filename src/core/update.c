@@ -242,7 +242,8 @@ static int notes_from(const char *md, char out[5][256]) {
     size_t sl = strlen(s);
     while (sl && (s[sl - 1] == ' ' || s[sl - 1] == '\t' || s[sl - 1] == '\r'))
       s[--sl] = 0;
-    snprintf(out[n++], 256, "%s", s);
+    if (upd_note_clean(s))
+      snprintf(out[n++], 256, "%s", s);
   }
   return n;
 }

@@ -328,6 +328,8 @@ static float kf(double at, float dur, const float *c, float delay) {
 /* ---- state ---- */
 #define MAXBTN 11
 #define MAXROW 64
+#define MAXTABS 80
+#define TRAY_EPS 50 /* episodes per tab in a season with more than MAXROW */
 #define AUDIO_MAX MAXROW /* the Matroska reader keeps up to 64 track entries */
 typedef struct {
   int k; /* 0 note 1 skel 2 ep 3 src 4 chip; ls: a subtitle row's list, 1 OpenSubtitles 2 the addons' */
@@ -529,8 +531,9 @@ static struct {
   unsigned adxReq;
   /* tray */ struct {
     int kind; /* 0 none 1 eps 2 src 3 aud 4 subs 5 epsrc */
-    char tabs[40][48];
-    int ntabs, tab, seasonList[40], season;
+    char tabs[MAXTABS][48];
+    int ntabs, tab, seasonList[MAXTABS], season; /* (season < 0: the playing episode's) */
+    int fromList[MAXTABS], from; /* a long season has a tab for every TRAY_EPS episodes: the first one's */
     int zone; /* 0 row 1 tabs 2 cols */
     TItem row[MAXROW];
     int n, idx, onBtn;
@@ -647,10 +650,23 @@ static struct {
     char err[160];
   } r81;
 } P;
+#if SB_AUDIO_DELAY
+/* the sound earlier or later than the picture, in ms: a soundbar's or Bluetooth headphones' own delay, so it is this
+   device's and stays for the next films */
+#define AUD_DELAY_STEP 25
+#define AUD_DELAY_MAX 2000
+static int aud_delay(void) {
+  int ms = atoi(store_get("audioDelay", "0"));
+  return ms < -AUD_DELAY_MAX ? -AUD_DELAY_MAX : ms > AUD_DELAY_MAX ? AUD_DELAY_MAX : ms;
+}
+#endif
 /* the film's loads read ahead as Settings > Playback > Buffer ahead says (a desktop's player; #44); a trailer the
    standard way */
 static void pl_buffer(void) {
   video_buffer_ahead(P.isTrailer ? 0 : atoi(store_get("bufferAhead", "0")));
+#if SB_AUDIO_DELAY
+  video_set_audio_delay(aud_delay());
+#endif
 }
 static void pl_load(const char *u) {
   pl_buffer();
@@ -684,7 +700,7 @@ static void close_player(int goNext, int goSim);
 static void save_progress(int push);
 static int r81_place_sure(void);
 static void r81_retire(void);
-static void r81_watch(void);
+static void conv_watch(void);
 static void show_osd(int keepFocus);
 static void ph_chip_show(void);
 static void hide_osd(void);
@@ -1134,6 +1150,31 @@ static int short_clip_undecided(void) {
 static int clip_suspect(void) {
   return short_clip() || short_clip_undecided();
 }
+static int resume_sane(double sec) { /* a second a film can be at */
+  return isfinite(sec) && sec > 0 && sec <= 7 * 86400.0;
+}
+/* An end the player reports far from the length: the connection dropped for longer than the player holds and it took
+ * what it had for the whole file (mpv gives up reconnecting and says "end of file"). That is no title watched to its
+ * end: the same stream is asked again at the place reached. A second end within EARLY_END_SAME_SEC of it is believed (a
+ * file that is shorter than it says). 0: the end is real. */
+#define EARLY_END_LEFT_SEC 60
+#define EARLY_END_SAME_SEC 10
+static struct {
+  char id[80], vid[80];
+  double at;
+} earlyEnd;
+static double ended_early(void) {
+  double d = dur(), at = fmax(video_time(), P.lastPos);
+  if (P.isTrailer || !strcmp(P.type, "other") || live_channel() || !resume_sane(at) || d - at < EARLY_END_LEFT_SEC ||
+      at > d * 0.9)
+    return 0;
+  if (!strcmp(earlyEnd.id, P.id) && !strcmp(earlyEnd.vid, P.vid) && fabs(earlyEnd.at - at) < EARLY_END_SAME_SEC)
+    return 0;
+  snprintf(earlyEnd.id, sizeof earlyEnd.id, "%s", P.id);
+  snprintf(earlyEnd.vid, sizeof earlyEnd.vid, "%s", P.vid);
+  earlyEnd.at = at;
+  return at;
+}
 static void save_progress(int push) {
   double d = dur();
   if (!P.id[0] || P.isTrailer || live_channel() || d <= 0 || getenv("SB_PLAY_NOSAVE"))
@@ -1180,9 +1221,6 @@ static char resumeMsg[80];
    the same moment). A negative P.startAt is "Watch from the beginning". A saved place counts when it is of this very
    video (series: this episode), past 5 s and not within the last 30 s (or the length is unknown). Either way a place
    that is not a number or is over a week is no place: from the start. */
-static int resume_sane(double sec) {
-  return isfinite(sec) && sec > 0 && sec <= 7 * 86400.0;
-}
 static double resume_sec(int *fromLib) {
   *fromLib = 0;
   if (P.isTrailer || P.startAt < 0)
@@ -2112,7 +2150,8 @@ static void cc_toggle(void) {
   P.cues = NULL;
   P.ncues = 0;
   sub_begin();
-  P.trSubTok++;
+  static unsigned trSubToks;
+  P.trSubTok = ++trSubToks; /* (counted outside P, which starts at 0 for every trailer) */
   trailer_sub_load(&trSubs[pick], on_tr_cues, (void *)(uintptr_t)P.trSubTok);
 }
 /* the built-in OpenSubtitles list; no answer: asked again 15, 30 and 45 s later */
@@ -4392,7 +4431,8 @@ static void cancel_seek(void) {
    with cinema bars baked in loses them; any other shape is cropped further). Chosen per title (a show keeps it from
    episode to episode), else the default from Settings ---- */
 static void aspect_key(char *k, size_t cap) {
-  snprintf(k, cap, "aspect_%.*s", (int)strcspn(P.id, ":"), P.id);
+  /* (an IMDb id ends at its first colon; in "kitsu:1376" or "tmdb:603" the part before it is every title's) */
+  snprintf(k, cap, "aspect_%.*s", (int)(strncmp(P.id, "tt", 2) ? strlen(P.id) : strcspn(P.id, ":")), P.id);
 }
 static void aspect_load(void) {
   char k[96];
@@ -4617,6 +4657,13 @@ static char closeVid[80];
 static void play_stream(const Stream *s, const char *vid, double startAt);
 static void prepare(const char *vid, double startAt, int keepSubs);
 static int ph_rate_sync(void);
+/* this stream again from its link, at a place */
+static void play_again(double at) {
+  Stream again = P.st;
+  char vid[80];
+  snprintf(vid, sizeof vid, "%s", P.vid);
+  play_stream(&again, vid, resume_sane(at) ? at : 0);
+}
 static int can_play(const Stream *s) {
   return !(s->p2p || !strncmp(s->url, "p2p://", 6)) || p2p_available();
 } /* P2P streams need the engine library beside the app */
@@ -4722,9 +4769,26 @@ static int first_on(const TItem *l, int n) {
       return i;
   return -1;
 }
-static int season_of(const char *vid) {
-  long se, ep;
-  return epid_read(vid, &se, &ep) ? (int)se : 1;
+static int ep_season(const cJSON *v) {
+  return cJSON_GetObjectItem(v, "season") ? (int)js_num(v, "season", 1) : 1;
+}
+/* a season's episodes in order (the numbers read once: a list can hold a thousand, newest first) */
+typedef struct {
+  const cJSON *v;
+  double num;
+} TrayEp;
+static int season_eps(int season, TrayEp *out, int max) {
+  int n = 0;
+  const cJSON *v;
+  cJSON_ArrayForEach(v, P.videos)
+    if (n < max && ep_season(v) == season) {
+      TrayEp e = { v, js_num(v, "episode", 0) };
+      int j = n++;
+      for (; j > 0 && out[j - 1].num > e.num; j--)
+        out[j] = out[j - 1];
+      out[j] = e;
+    }
+  return n;
 }
 static TItem *add_item(TItem *list, int *n, int max, int k) {
   if (*n >= max)
@@ -5309,6 +5373,17 @@ static void alt_choose(const Stream *source) {
   }
   toast(T("This source cannot be used for alternate audio"), 3000, NULL);
 }
+/* the place another source of this same video starts at (play_stream's startAt). A place asked and not reached yet is
+   kept, "from the beginning" too; so is what was asked while a notice clip plays: its seconds are not the title's */
+static double place_now(void) {
+  if (live_channel())
+    return 0;
+  if (clip_suspect())
+    return P.startAt;
+  int runs = P.live && P.pictured && P.didResume && !P.failed;
+  double at = P.loadAt > 0 ? P.loadAt : runs ? video_time() : P.didResume ? P.lastPos : 0;
+  return resume_sane(at) ? at : runs ? -1 : P.startAt;
+}
 static void src_choose(int i) {
   if (!src_focusable(i))
     return;
@@ -5324,7 +5399,7 @@ static void src_choose(int i) {
     src_rows();
     return;
   }
-  int same = P.tray.kind == 2;
+  int same = P.tray.kind == 2 || !strcmp(P.tray.epvid, P.vid);
   char v[80];
   snprintf(v, sizeof v, "%s", same ? P.vid : P.tray.epvid);
   Stream s = P.srcs.g[r.g].items[r.i];
@@ -5333,7 +5408,7 @@ static void src_choose(int i) {
     return;
   }
   autoPick = autoFromStart = 0; /* (picked from the tray) */
-  play_stream(&s, v, same ? video_time() : 0);
+  play_stream(&s, v, same ? place_now() : 0);
 }
 /* alternate audio rows of the Audio tray (none unless the platform offers it) */
 static void alt_tray_rows(void) {
@@ -5358,6 +5433,34 @@ static void alt_tray_rows(void) {
     }
   }
 }
+#if SB_AUDIO_DELAY
+static void delay_tray_rows(void) {
+  static const char *const labels[] = { "Audio earlier", "Audio later" };
+  for (int i = 0; i < 2 && !P.isTrailer; i++) {
+    TItem *x = add_item(P.tray.row, &P.tray.n, MAXROW, 4);
+    if (!x)
+      return;
+    x->tool = 1; /* (no tick, nor the room for it) */
+    x->i = -100 - i; /* (no track's: the focus stays on it as the list is made again) */
+    snprintf(x->lb, sizeof x->lb, "%s", T(labels[i]));
+    snprintf(x->u, sizeof x->u, "%s", i ? "delay-later" : "delay-earlier");
+    if (aud_delay())
+      snprintf(x->vl, sizeof x->vl, "%+d ms", aud_delay());
+  }
+}
+static int delay_tray_choose(const TItem *it) {
+  if (strncmp(it->u, "delay-", 6))
+    return 0;
+  int ms = aud_delay() + (!strcmp(it->u, "delay-later") ? AUD_DELAY_STEP : -AUD_DELAY_STEP);
+  char b[12];
+  snprintf(b, sizeof b, "%d", ms);
+  if (abs(ms) <= AUD_DELAY_MAX)
+    store_set("audioDelay", b);
+  video_set_audio_delay(aud_delay());
+  render_tray(0);
+  return 1;
+}
+#endif
 /* one "provider:N" shortcut in the Addons tab; returns whether it is the provider being browsed */
 static int provider_shortcut(TCol *c1, TCol *c2, const char *name, int order) {
   TItem *x = col_add(c1, 4);
@@ -5685,63 +5788,92 @@ static void tray_data(void) {
       snprintf(x->lb, 200, "%s", T("None"));
     }
     alt_tray_rows();
+#if SB_AUDIO_DELAY
+    delay_tray_rows();
+#endif
   } else if (t.kind == 1) { /* episodes: seasons on top, episode cards in a row */
-    int ss[40], ns = 0;
+    int ss[MAXTABS], cnt[MAXTABS], ns = 0, playing = P.season;
     const cJSON *v;
     cJSON_ArrayForEach(v, P.videos) {
-      int sn = cJSON_GetObjectItem(v, "season") ? (int)js_num(v, "season", 1) : 1;
-      int f = 0;
-      for (int i = 0; i < ns; i++)
-        if (ss[i] == sn)
+      int sn = ep_season(v), f = 0;
+      for (int i = 0; i < ns && !f; i++)
+        if (ss[i] == sn) {
+          cnt[i]++;
           f = 1;
-      if (!f && ns < 40)
+        }
+      if (!f && ns < MAXTABS) {
+        cnt[ns] = 1;
         ss[ns++] = sn;
+      }
+      if (P.tray.season < 0 && !strcmp(js_str(v, "id", ""), P.vid))
+        playing = sn;
     }
     for (int i = 1; i < ns; i++)
       for (int j = i; j > 0; j--) {
         int a = ss[j - 1], b = ss[j];
         if ((a == 0 && b != 0) || (a != 0 && b != 0 && a > b)) {
-          int tmp = ss[j];
+          int tmp = ss[j], tc = cnt[j];
           ss[j] = ss[j - 1];
           ss[j - 1] = tmp;
+          cnt[j] = cnt[j - 1];
+          cnt[j - 1] = tc;
         } else
           break;
       }
+    if (P.tray.season < 0)
+      P.tray.season = playing;
     int found = 0;
     for (int i = 0; i < ns; i++)
       if (ss[i] == P.tray.season)
         found = 1;
     if (!found && ns)
       P.tray.season = ss[0];
+    TrayEp *eps = NULL; /* the open tab's episodes */
+    int ne = 0, nt = 0;
     for (int i = 0; i < ns; i++) {
-      P.tray.seasonList[i] = ss[i];
-      if (ss[i] == 0)
-        snprintf(P.tray.tabs[i], 48, "%s", T("Specials"));
-      else {
-        char n[8];
-        snprintf(n, sizeof n, "%d", ss[i]);
-        snprintf(P.tray.tabs[i], 48, "%s", T1("Season {n}", "n", n));
+      TrayEp *l = malloc(cnt[i] * sizeof *l);
+      int n = 0, open = ss[i] == P.tray.season, paged = cnt[i] > MAXROW;
+      if (!l)
+        continue;
+      if (open || paged)
+        n = season_eps(ss[i], l, cnt[i]);
+      if (open && P.tray.from < 0)
+        for (int k = 0; k < n; k++)
+          if (!strcmp(js_str(l[k].v, "id", ""), P.vid))
+            P.tray.from = paged ? k / TRAY_EPS * TRAY_EPS : 0;
+      if (open && (P.tray.from < 0 || P.tray.from >= n))
+        P.tray.from = 0;
+      for (int from = 0; nt < MAXTABS && (!from || (paged && from < n)); from += TRAY_EPS) {
+        char *tab = P.tray.tabs[nt];
+        P.tray.seasonList[nt] = ss[i];
+        P.tray.fromList[nt] = from;
+        if (ss[i] == 0)
+          snprintf(tab, 48, "%s", T("Specials"));
+        else {
+          char sn[8];
+          snprintf(sn, sizeof sn, "%d", ss[i]);
+          snprintf(tab, 48, "%s", T1("Season {n}", "n", sn));
+        }
+        if (paged) {
+          int last = from + TRAY_EPS < n ? from + TRAY_EPS : n;
+          size_t at = strlen(tab);
+          snprintf(tab + at, 48 - at, "  \xc2\xb7  %d\xe2\x80\x93%d", l[from].num > 0 ? (int)l[from].num : from + 1,
+                   l[last - 1].num > 0 ? (int)l[last - 1].num : last);
+        }
+        if (open && from == P.tray.from)
+          P.tray.tab = nt;
+        nt++;
       }
-      if (ss[i] == P.tray.season)
-        P.tray.tab = i;
+      if (open) {
+        eps = l;
+        ne = paged && n - P.tray.from > TRAY_EPS ? TRAY_EPS : n - P.tray.from;
+      } else
+        free(l);
     }
-    P.tray.ntabs = ns;
-    const cJSON *eps[400];
-    int ne = 0;
-    cJSON_ArrayForEach(v, P.videos) {
-      int sn = cJSON_GetObjectItem(v, "season") ? (int)js_num(v, "season", 1) : 1;
-      if (sn == P.tray.season && ne < 400)
-        eps[ne++] = v;
-    }
-    for (int i = 1; i < ne; i++)
-      for (int j = i; j > 0 && js_num(eps[j - 1], "episode", 0) > js_num(eps[j], "episode", 0); j--) {
-        const cJSON *tmp = eps[j];
-        eps[j] = eps[j - 1];
-        eps[j - 1] = tmp;
-      }
+    P.tray.ntabs = nt;
     time_t nowT = time(NULL);
     for (int i = 0; i < ne && P.tray.n < MAXROW; i++) {
-      const cJSON *e = eps[i];
+      const cJSON *e = eps[P.tray.from + i].v;
       TItem *x = add_item(P.tray.row, &P.tray.n, MAXROW, 2);
       x->v = e;
       int en = (int)js_num(e, "episode", 0);
@@ -5792,6 +5924,7 @@ static void tray_data(void) {
       }
       x->on = !strcmp(js_str(e, "id", ""), P.vid);
     }
+    free(eps);
   } else if (t.kind == 2 || t.kind == 5) {
     if (t.kind == 2)
       snprintf(P.tray.title, 300, "%s",
@@ -5901,7 +6034,7 @@ static void open_tray(int kind) {
   P.tray.n = 0;
   P.tray.ntabs = 0;
   if (kind == 1)
-    P.tray.season = season_of(P.vid);
+    P.tray.season = P.tray.from = -1;
   if (kind == 4) {
     load_emb_tracks();
     P.tray.tab = subTab;
@@ -5960,6 +6093,7 @@ static void tray_back(void) {
     P.tray.kind = 1;
     P.tray.tab = P.tray.backTab;
     P.tray.season = P.tray.seasonList[P.tray.tab];
+    P.tray.from = P.tray.fromList[P.tray.tab];
     P.tray.zone = 0;
     render_tray(1);
     P.tray.idx = P.tray.backIdx;
@@ -6084,6 +6218,10 @@ static void choose(TItem *it) {
   } else if (it->k == 4 && P.tray.kind == 3) {
     if (alt_tray_choose(it))
       return;
+#if SB_AUDIO_DELAY
+    if (delay_tray_choose(it))
+      return;
+#endif
     tizen_audio_source_stop(); /* a no-op unless alternate audio is running */
     audio_select(it->i);
     render_tray(0);
@@ -6100,11 +6238,11 @@ static void choose(TItem *it) {
              js_str(v, "name", js_str(v, "title", "")));
     render_tray(1);
   } else if (it->k == 3) {
-    int same = P.tray.kind == 2;
+    int same = P.tray.kind == 2 || !strcmp(P.tray.epvid, P.vid);
     const char *vid = same ? P.vid : P.tray.epvid;
     Stream s = *it->st;
     autoPick = autoFromStart = 0; /* (picked from the tray) */
-    play_stream(&s, vid, same ? video_time() : 0);
+    play_stream(&s, vid, same ? place_now() : 0);
   }
 }
 static TItem *tray_cur(void) {
@@ -6126,8 +6264,10 @@ static void tray_tab(int to) {
     return;
   TM.swDir = to > P.tray.tab ? 1 : -1;
   P.tray.tab = to;
-  if (P.tray.kind == 1)
+  if (P.tray.kind == 1) {
     P.tray.season = P.tray.seasonList[to];
+    P.tray.from = P.tray.fromList[to];
+  }
   P.tray.idx = -1;
   TM.swPend = 1;
   mo_to(&TM.swA, 0, .1f, C_EASE, 0);
@@ -6922,17 +7062,17 @@ static void r81_fail(const char *why) {
 static int r81_place_sure(void) {
   return !P.r81.on || (P.dts.conv == 2 && P.seekT < 0 && video_clock_seen() && !video_settling());
 }
-/* the #81 stream's wait for a picture: restarted for each load of it (a seek is a reload) and while it is paused
-   before a picture; every frame right after video_pump, before the no-picture check reads it */
-static void r81_watch(void) {
-  if (!P.r81.on || P.dts.conv != 2)
+/* a converted stream's wait for a picture counts from the last one it showed (in a file without an index a seek is a
+   new load, and it had its 25 s since the film began), and not while it is paused before a picture; the #81 stream's
+   from each load of it as well. Every frame right after video_pump, before the no-picture check reads it */
+static void conv_watch(void) {
+  if (P.dts.conv != 2)
     return;
-  unsigned g = video_load_generation();
-  if (g != P.r81.clkGen) {
-    P.r81.clkGen = g;
+  if (P.r81.on && video_load_generation() != P.r81.clkGen) {
+    P.r81.clkGen = video_load_generation();
     P.dts.convT0 = now_();
   }
-  if (!video_live() && video_pause_intent())
+  if (video_live() || video_pause_intent())
     P.dts.convT0 = now_();
 }
 /* the native resume load stops being watched for a 702 (a seek by the viewer, the place confirmed, another load) */
@@ -6945,7 +7085,7 @@ static int r81_tick(VidState vs) {
   if (!SB_WEBOS || P.failed)
     return 0;
   if (P.r81.on) {
-    r81_watch();
+    conv_watch();
     if (!r81_place_sure()) { /* (a seek or an audio reload on its way, live or not: no automatic step meanwhile) */
       if (P.prompt.autoN)
         P.prompt.t0 = now_();
@@ -7318,7 +7458,10 @@ static void prepare(const char *vid, double startAt, int keepSubs) {
     if (P.isP2p || P.resolving)
       p2p_player_closed();
     usenet_player_closed();
+    if (P.ytTok)
+      trailer_cancel(P.ytTok);
   }
+  p2pTok++; /* (a stream still being found for the last play is not this one's) */
   SubEntry *keep = NULL;
   int nkeep = 0;
   if (again && keepSubs && !strcmp(vid, P.vid) && P.nExt && builtin_subs_on()) {
@@ -7379,7 +7522,8 @@ static void prepare(const char *vid, double startAt, int keepSubs) {
   P.pg.certAge = -1;
   P.pg.guideIn = P.pg.certIn = 0;
   P.pg.asked = 0;
-  P.pg.sess++;
+  static unsigned pgSess;
+  P.pg.sess = ++pgSess; /* (counted outside P, which starts at 0 for every title: a late answer is the last one's) */
   P.pg.at = P.pg.askAt = 0;
   mo_set(&P.pgA, 0);
   mo_set(&P.pgY, -10);
@@ -7624,6 +7768,7 @@ static void open_title(const char *type, const char *id) {
     snprintf(pageLogo, sizeof pageLogo, "%s", u ? u : "");
     snprintf(pageLogoId, sizeof pageLogoId, "%s", id);
   }
+  metaTok++; /* (details still on their way for the last title are not this one's) */
   if (P.open && strcmp(P.id, id)) {
     P.name[0] = P.poster[0] = P.bg[0] = P.logo[0] = P.epTitle[0] = P.year[0] = P.genre[0] = 0;
     P.season = P.episode = 0;
@@ -7743,11 +7888,10 @@ static void on_next_source(const Stream *s, const BestRate *r, void *ud) {
     snprintf(lb, sizeof lb, "%s  \xc2\xb7  %s", s->addon, sum);
   fprintf(stderr, "[player] next source: %s\n", lb);
   toast(lb, 4000, NULL);
-  double at = P.live && P.pictured && !clip_suspect() && !live_channel() ? video_time() : 0;
   Stream c = *s;
   autoPick = 1;
   autoTries = autoFromStart = 0;
-  play_stream(&c, P.vid, resume_sane(at) ? at : 0);
+  play_stream(&c, P.vid, place_now());
 }
 static void next_source(void) {
   if (!next_source_ok() || (bestTok && nsrcSess == bestSess))
@@ -8784,7 +8928,7 @@ void player_tick(float dt) {
   play_hold_tick();
   if (!P.open)
     return;
-  r81_watch(); /* (#81: a reload the pump just sent restarts the converted stream's wait for a picture) */
+  conv_watch(); /* (a reload the pump just sent restarts the converted stream's wait for a picture) */
   sync_tick();
   css();
   if (P.failed && !P.closing && P.autoNextAt && now_() >= P.autoNextAt) {
@@ -9138,6 +9282,13 @@ void player_tick(float dt) {
         mark_watched(1);
     }
     if (vs == VID_ENDED && !P.ended && r81_place_sure()) { /* (#81: not the end of a stream a seek replaces) */
+      double cut = clip_suspect() ? 0 : ended_early();
+      if (cut > 0) {
+        fprintf(stderr, "[player] the stream ended at %.0f s of %.0f: again from there\n", cut, dur());
+        save_progress(1);
+        play_again(cut);
+        return;
+      }
       P.ended = 1;
       if (short_clip()) {
         /* a stale link's notice clip, not the title: nothing is saved or marked and the next episode does not start;
@@ -9248,7 +9399,7 @@ static struct {
   int tray;
   float x, y, w, h;
   int ntab;
-  float tabX[40], tabW[40], tabY, tabH;
+  float tabX[MAXTABS], tabW[MAXTABS], tabY, tabH;
   int nrow;
   float rowX[MAXROW], rowW[MAXROW], rowY, rowH;
   float colX[4], colW, colTop, colBot;
@@ -9493,7 +9644,7 @@ static void draw_art(void) {
       {
         char sk[80];
         snprintf(sk, sizeof sk, "logo:%s", P.id);
-        sx_text_wrapped(sk, P.name, SB_W * 0.1f, y, SB_W * 0.8f, 3, 78, 800, WHITE_A((int)(255 * o * k)), -1.5f,
+        sx_text_wrapped(sk, P.name, SB_W / 2, y, SB_W * 0.8f, 3, 78, 800, WHITE_A((int)(255 * o * k)), -1.5f,
                         ALIGN_CENTER, 78 * 1.05f);
       }
     }
@@ -10486,7 +10637,7 @@ static float item_w(TItem *it, int ak) {
   float tw = text_width(it->lb, 27, 700, 0),
         sw = it->sub[0] ? text_width(it->sub, 23, 600, 0) : 0; /* (a chip's two lines: the wider one) */
   float w = 20 + (it->tool ? 0 : 36) + (tw > sw ? tw : sw) + (it->vl[0] ? 16 + text_width(it->vl, 22, 700, 0) : 0) +
-            (it->sw ? 14 + 22 : 0) + 28;
+            (it->sw ? 14 + 22 : 0) + 32; /* (the text ends 30 before the edge: draw_item) */
   (void)ak;
   return it->ww = w < 240 ? 240 : w;
 }
@@ -10799,8 +10950,8 @@ static void draw_tray(void) {
   float L24 = text_line_height(24), L30 = text_line_height(30),
         L18 = text_line_height(21); /* (the columns' headings) */
   /* the header: tabs (an episode's sources: its name above them), a title, or nothing */
-  float hdH = 0, hdW = 0, tabW[40], tabsW = 0;
-  static TMemo tabM[40], ttlM;
+  float hdH = 0, hdW = 0, tabW[MAXTABS], tabsW = 0;
+  static TMemo tabM[MAXTABS], ttlM;
   if (P.tray.ntabs) {
     for (int i = 0; i < P.tray.ntabs; i++) {
       tabW[i] = 48 + tm_width(&tabM[i], P.tray.tabs[i], 24, 700, 0);
@@ -10883,7 +11034,7 @@ static void draw_tray(void) {
       text_draw(P.tray.title, ix + 30, cy, 24, 800, WHITE_A(209), 0, W - 62, ALIGN_LEFT);
       cy += L24 + 14;
     }
-    float vw = W - 2 - 60, xt[40], tx = 0;
+    float vw = W - 2 - 60, xt[MAXTABS], tx = 0;
     for (int i = 0; i < P.tray.ntabs; i++) {
       xt[i] = tx;
       tx += tabW[i] + 10;
@@ -11765,6 +11916,19 @@ void player_desk_text(const char *t) {
     P.volUntil = now_() + 1.2;
   } else if (c == '[' || c == ']')
     rate_step(c == ']' ? 1 : -1);
+  else if (P.mode >= 2 || !P.live || P.failed)
+    return; /* (a list is open, or there is no picture to move in) */
+  /* as web players have them: 0 to 9 the place in tenths of the film, J and L back and forward, K play and pause */
+  else if (c >= '0' && c <= '9' && dur() > 0 && !P.barDown && !app_text_held) {
+    show_osd(1); /* the bar says where it went */
+    P.seekT = dur() * (c - '0') / 10;
+    commit_seek();
+  } else if (c == 'j' || c == 'l')
+    seek_by(c == 'l' ? 1 : -1); /* (as the arrows: more presses add up) */
+  else if (c == 'k' && !app_text_held) {
+    player_key(K_PLAYPAUSE, 1);
+    player_key(K_PLAYPAUSE, 0);
+  }
 #else
   (void)t;
 #endif
@@ -12551,13 +12715,10 @@ static void ps_act(int id) {
     close_player(0, 0);
   } else if (id == PSB_NEXT) {
     try_next();
-  } else if (id == PSB_RETRY) { /* this stream again, from where it was */
-    Stream again = P.st;
-    char vid[80];
-    snprintf(vid, sizeof vid, "%s", P.vid);
-    double at = P.loadAt > 0 ? P.loadAt : P.lastPos; /* the place asked and not reached, else the last one reached (a seek
-                                                         moved it past the library's saved place); 0: the library's */
-    play_stream(&again, vid, resume_sane(at) ? at : 0);
+  } else if (id == PSB_RETRY) {
+    /* the place asked and not reached, else the last one reached (a seek moved it past the library's saved place); 0:
+       the library's */
+    play_again(P.loadAt > 0 ? P.loadAt : P.lastPos);
   } else if (id == PSB_SRC) { /* the title's list of sources, over the page the player was opened from */
     char type[16], pid[64], vid[80], name[256];
     snprintf(type, sizeof type, "%s", P.type);

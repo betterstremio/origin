@@ -2600,11 +2600,11 @@ static void draw(void) {
     /* more seasons that way: arrows at the edges */
     float ml = D.seasonsX.v > 2 ? 1 : 0, mr = D.seasonsX.v < tot - vw - 2 ? 1 : 0;
     if (ml)
-      text_draw("\xe2\x80\xb9", rtl ? X1 - 2 : X0 + 2, sy - 2, 44, 300, WHITE_A(255), 0, 0,
+      text_draw(rtl ? "\xe2\x80\xba" : "\xe2\x80\xb9", rtl ? X1 - 2 : X0 + 2, sy - 2, 44, 300, WHITE_A(255), 0, 0,
                 rtl ? ALIGN_RIGHT : ALIGN_LEFT);
     if (mr)
-      text_draw("\xe2\x80\xba", rtl ? X1 - vw + 2 : X0 + vw - 2, sy - 2, 44, 300, WHITE_A(255), 0, 0,
-                rtl ? ALIGN_LEFT : ALIGN_RIGHT);
+      text_draw(rtl ? "\xe2\x80\xb9" : "\xe2\x80\xba", rtl ? X1 - vw + 2 : X0 + vw - 2, sy - 2, 44, 300, WHITE_A(255),
+                0, 0, rtl ? ALIGN_LEFT : ALIGN_RIGHT);
     /* the episodes */
     float ey = sy + sgap;
     /* the lines of synopsis a focused (grown) episode has room for once the page has slid up to them: the third would
