@@ -2,6 +2,7 @@
    "start-end text", line breaks as "/", the cues joined by " | ". */
 #include "core/subs.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
@@ -53,6 +54,12 @@ int main(void) {
   check("an arrow in the text", "1\n" A "left --> right\n\n2\n" B "Bye\n", "1-2 left --> right | 3-4 Bye");
   check("entities", "WEBVTT\n\n00:01.000 --> 00:02.000\nTom &amp; Jerry &lt;3&nbsp;x&#39;s &#x41;&lrm;\n",
         "1-2 Tom & Jerry <3 x's A\xe2\x80\x8e");
+  /* Hebrew typed for players that lay lines out from the left: told by the whole file */
+#define C "00:00:05,000 --> 00:00:06,000\n"
+  check("Hebrew marks typed first", A "?שלום, מה שלומך\n\n" B ".טוב\nואתה -\n\n" C "...אז\nBob, .\n",
+        "1-2 שלום, מה שלומך? | 3-4 טוב./- ואתה | 5-6 אז.../Bob, .");
+  check("Hebrew marks typed last", A "שלום, מה שלומך?\n\n" B "...טוב.\n- ואתה?\n\n" C "...אז\n...כן\n",
+        "1-2 שלום, מה שלומך? | 3-4 ...טוב./- ואתה? | 5-6 ...אז/...כן");
   check("an entity is read once", "1\n" A "&amp;lt; AT&T; R&D &#; &#xZ; &#0;\n", "1-2 &lt; AT&T; R&D &#; &#xZ; &#0;");
   /* UTF-8 with a broken byte: a Spanish and a Russian line stay what they are */
   check("one broken byte in a UTF-8 file", "1\n" A "¿Qué estás haciendo, niño? \xe9 ¡Mañana!\n",
@@ -60,6 +67,23 @@ int main(void) {
   check("a UTF-8 file cut in the middle of a letter", "1\n" A "Привет, как дела\xd0", "1-2 Привет, как делаÐ");
   check("Windows-1252 with a pair that could be UTF-8", "1\n" A "\xc9t\xe9 \xc2\xab \xe0 l'\xe9t\xe9\n",
         "1-2 Été Â« à l'été");
+  /* two people speaking at once stay in the file's order, in a file that is in no order too */
+  check("two cues of one start", "1\n" B "Third\n\n2\n" A "First\n\n3\n" A "Second\n\n4\n" B "Fourth\n",
+        "1-2 First | 1-2 Second | 3-4 Third | 3-4 Fourth");
+  static char mixed[200000];
+  size_t m = 0;
+  enum { CUES = 1001 };
+  for (int i = 0; i < CUES; i++) { /* starts of 0 to 49 s, each many times */
+    int at = i * 37 % 50;
+    m += (size_t)sprintf(mixed + m, "%d\n00:00:%02d,000 --> 00:01:00,000\n%d\n\n", i + 1, at, i);
+  }
+  Cue *q = NULL;
+  int nq = subs_parse_body((const unsigned char *)mixed, m, &q), inOrder = nq == CUES;
+  for (int i = 1; i < nq; i++)
+    inOrder = inOrder && (q[i - 1].s < q[i].s || (q[i - 1].s == q[i].s && atoi(q[i - 1].t) < atoi(q[i].t)));
+  printf("%s a thousand cues in no order\n", inOrder ? "ok  " : "FAIL");
+  failed += !inOrder;
+  subs_free(q, nq);
   static char big[5000] = "1\n" A;
   while (strlen(big) < 4000)
     strcat(big, "é");

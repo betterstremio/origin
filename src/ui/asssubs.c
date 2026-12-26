@@ -4,7 +4,7 @@
    only when what shows changes: at the next event start or end, after a seek, a new event that shows now, a new size;
    while an event with an animation (\t, \move, \k, \fad) shows, at the picture's rate, halved while a render takes over
    20 ms (down to a quarter). Renders above 100 ms for 3 s straight give up, not counting the 5 s after opening or a
-   seek while libass's caches fill: the lines are drawn plain again (asssubs_too_slow). The blurs run in NEON on ARM
+   seek while libass's caches fill: the lines are drawn plain again (asssubs_failed). The blurs run in NEON on ARM
    TVs (c/blur_template.h). A finished
    frame is handed over whole: its pieces copied tight (8-bit alpha, colour, place), or, when libass says only the
    places moved, just the places.
@@ -58,6 +58,7 @@ typedef struct Inst {
   /* from the main thread (under mu) */
   double t, tAt;
   int playing;
+  float speed;
   double fps;
   unsigned gen;
   int fw, fh, vw, vh;
@@ -283,10 +284,48 @@ static void ass_log(int level, const char *fmt, va_list va, void *ud) {
   vsnprintf(b, sizeof b, fmt, va);
   fprintf(stderr, "[ass] libass: %s\n", b);
 } /* errors and warnings only */
+/* letters of an event's text (after its eight fields, its {tags} apart) the app's own font for styled lines lacks:
+   Onest has the Latin and Cyrillic ones, Noto Sans Arabic the Arabic and Latin ones. Marks such as "♪" do not count */
+static int other_letters(const char *ev, int ar) {
+  for (int k = 0; k < 8 && ev; k++)
+    if ((ev = strchr(ev, ',')))
+      ev++;
+  for (const unsigned char *c = (const unsigned char *)ev; c && *c; c++) {
+    if (*c == '{') {
+      const char *z = strchr((const char *)c, '}');
+      if (z)
+        c = (const unsigned char *)z;
+      continue;
+    }
+    if (*c < 0xcd || !c[1])
+      continue;
+    unsigned u = 0;
+    if (*c < 0xe0)
+      u = (*c & 31u) << 6 | (c[1] & 63);
+    else if (*c < 0xf0 && c[2])
+      u = (*c & 15u) << 12 | (c[1] & 63u) << 6 | (c[2] & 63);
+    else if (*c >= 0xf0 && c[2] && c[3])
+      u = (*c & 7u) << 18 | (c[1] & 63u) << 12 | (c[2] & 63u) << 6 | (c[3] & 63);
+    int arabic = (u >= 0x600 && u < 0x780) || (u >= 0xfb50 && u < 0xfe00) || (u >= 0xfe70 && u < 0xfeff);
+    if (arabic ? !ar
+               : (u >= 0x370 && u < 0x400) || (u >= 0x530 && u < 0x600) || (u >= 0x780 && u < 0x1d00) ||
+                     (u >= 0x3040 && u < 0xd800) || (u >= 0xf900 && u < 0xfb00) || (u >= 0xff66 && u < 0xffdd) ||
+                     (u >= 0x20000 && u < 0x40000))
+      return 1;
+  }
+  return 0;
+}
+typedef struct {
+  ASS_Track *tr;
+  int ar, other;
+} Feed;
 static void feed(void *ud, const char *ev, double s, double e) {
+  Feed *f = ud;
   if (getenv("SB_ASS_EVLOG"))
     fprintf(stderr, "[ass] event %.2f-%.2f %.60s\n", s, e, ev);
-  ass_process_chunk((ASS_Track *)ud, (char *)ev, (int)strlen(ev), (long long)llround(s * 1000),
+  if (!f->other)
+    f->other = other_letters(ev, f->ar);
+  ass_process_chunk(f->tr, (char *)ev, (int)strlen(ev), (long long)llround(s * 1000),
                     (long long)llround((e - s) * 1000));
 }
 /* the next moment what shows can change (an event starting or ending), and whether an animated one shows now */
@@ -349,14 +388,15 @@ static void *run(void *arg) {
   if (!rd || !tr) {
     fprintf(stderr, "[ass] libass would not start\n");
     pthread_mutex_lock(&A->mu);
-    A->fail = 1;
+    A->fail = ASS_TOO_SLOW;
     pthread_mutex_unlock(&A->mu);
     goto out;
   }
+  Feed events = { tr, ar, 0 };
   ass_set_cache_limits(rd, 800, 12);
   ass_set_hinting(rd, ASS_HINTING_NONE);
   ass_set_shaper(rd, ASS_SHAPING_COMPLEX);
-  int fontsAsked = 0;
+  int fontsAsked = 0, ownFonts = 0;
   long long attach = -1;
   unsigned cursor = 0, gen = ~0u;
   int haveHeader = 0, fw = 0, fh = 0, vw = 0, vh = 0;
@@ -376,8 +416,9 @@ static void *run(void *arg) {
       pthread_mutex_unlock(&A->mu);
       break;
     }
-    double t = A->t + (A->playing ? wall() - A->tAt : 0), fps = A->fps > 1 ? A->fps : 24;
+    double t = A->t + (A->playing ? (wall() - A->tAt) * A->speed : 0), fps = A->fps > 1 ? A->fps : 24;
     int playing = A->playing;
+    float speed = A->speed;
     unsigned g = A->gen;
     int nfw = A->fw, nfh = A->fh, nvw = A->vw, nvh = A->vh;
     float nsc = A->scale, vx = A->vx, vy = A->vy, vww = A->vww, vhh = A->vhh, nraise = A->raise;
@@ -393,7 +434,7 @@ static void *run(void *arg) {
       attach = mkv_attachments_at(A->mkv);
     }
     if (haveHeader)
-      fed = mkv_events_since(A->mkv, A->track, &cursor, feed, tr); /* (under the reader's own lock, quick) */
+      fed = mkv_events_since(A->mkv, A->track, &cursor, feed, &events); /* (under the reader's own lock, quick) */
     pthread_mutex_unlock(&A->mu);
     if (!haveHeader || nfw <= 0) {
       pthread_mutex_lock(&A->mu);
@@ -419,6 +460,14 @@ static void *run(void *arg) {
     if (fontsIn && fonts_end(&fonts, lib)) {
       ass_set_fonts(rd, font, fam, ASS_FONTPROVIDER_NONE, NULL, 1);
       gen = ~0u;
+      ownFonts = 1;
+    }
+    if (events.other && !ownFonts && !fonts.on) { /* (the plain lines use the device's fonts for them) */
+      fprintf(stderr, "[ass] letters the app's font lacks and no fonts in the file: plain lines from now on\n");
+      pthread_mutex_lock(&A->mu);
+      A->fail = ASS_NO_FONT;
+      pthread_mutex_unlock(&A->mu);
+      break;
     }
     int resized = nfw != fw || nfh != fh || nvw != vw || nvh != vh || nsc != scale || vx != lastX || vy != lastY ||
                   vww != lastW || vhh != lastH || nraise != lastRaise;
@@ -553,7 +602,7 @@ static void *run(void *arg) {
         else if (wall() - slowSince > 3) {
           fprintf(stderr, "[ass] renders over 100 ms for 3 s: plain lines from now on\n");
           pthread_mutex_lock(&A->mu);
-          A->fail = 1;
+          A->fail = ASS_TOO_SLOW;
           pthread_mutex_unlock(&A->mu);
           break;
         }
@@ -565,7 +614,7 @@ static void *run(void *arg) {
     if (playing) {
       long long due = anim ? lastNow + ((long long)(1000 / fps) << level) : nextAt;
       if (due >= 0) {
-        double w = (due - now) / 1000.0 + 0.0005;
+        double w = (due - now) / 1000.0 / speed + 0.0005; /* (film time) */
         if (w < wait)
           wait = w;
       }
@@ -670,6 +719,7 @@ void asssubs_open(MkvSession *mkv, int n, const char *url, const char *lang) {
   snprintf(A->lang, sizeof A->lang, "%s", lang ? lang : "");
   A->tAt = wall();
   A->scale = 1;
+  A->speed = 1;
   pthread_mutex_init(&A->mu, NULL);
   pthread_cond_init(&A->cv, NULL);
   if (pthread_create(&A->th, NULL, run, A)) {
@@ -703,7 +753,7 @@ void asssubs_close(void) {
 int asssubs_on(void) {
   return cur != NULL;
 }
-int asssubs_too_slow(void) {
+int asssubs_failed(void) {
   if (!cur || failSaid)
     return 0;
   pthread_mutex_lock(&cur->mu);
@@ -713,8 +763,8 @@ int asssubs_too_slow(void) {
     failSaid = 1;
   return f;
 }
-void asssubs_tick(double t, int playing, double fps, float vx, float vy, float vw, float vh, int videoW, int videoH,
-                  float scale, float raise) {
+void asssubs_tick(double t, int playing, float speed, double fps, float vx, float vy, float vw, float vh, int videoW,
+                  int videoH, float scale, float raise) {
   Inst *A = cur;
   if (!A)
     return;
@@ -733,15 +783,18 @@ void asssubs_tick(double t, int playing, double fps, float vx, float vy, float v
   vy *= fh / SB_H;
   vh *= fh / SB_H;
   pthread_mutex_lock(&A->mu);
-  double pred = A->t + (A->playing ? wall() - A->tAt : 0);
-  int nudge = fabs(pred - t) > 0.3 || playing != A->playing || fw != A->fw || fh != A->fh || videoW != A->vw ||
-              videoH != A->vh || scale != A->scale || vx != A->vx || vy != A->vy || vw != A->vww || vh != A->vhh ||
-              raise != A->raise;
+  if (speed < 0.1f)
+    speed = 1;
+  double pred = A->t + (A->playing ? (wall() - A->tAt) * A->speed : 0);
+  int nudge = fabs(pred - t) > 0.3 || playing != A->playing || speed != A->speed || fw != A->fw || fh != A->fh ||
+              videoW != A->vw || videoH != A->vh || scale != A->scale || vx != A->vx || vy != A->vy || vw != A->vww ||
+              vh != A->vhh || raise != A->raise;
   if (fabs(pred - t) > 0.3)
     A->gen++; /* a seek (or a delay changed): everything again at once */
   A->t = t;
   A->tAt = wall();
   A->playing = playing;
+  A->speed = speed;
   A->fps = fps;
   A->fw = fw;
   A->fh = fh;

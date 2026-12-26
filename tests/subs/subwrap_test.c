@@ -66,6 +66,10 @@ int main(void) {
   memset(big, 'x', sizeof big - 1);
   big[sizeof big - 1] = 0;
   assert(sub_wrap(big, 100, 38, 500, r) == 1 && r[0] == big);
+  /* the direction is the line's own, not the app's */
+  assert(sub_rtl("שלום, מה שלומך?", 0) && sub_rtl("قناة iPhone جديدة!", 0) && sub_rtl("קניתי iPhone 15 אתמול!", 0));
+  assert(!sub_rtl("What? No.", 1) && !sub_rtl("He said שלום to me.", 1) && !sub_rtl("Привет, как дела?", 1));
+  assert(sub_rtl("♪ ... 1999", 1) && !sub_rtl("♪ ... 1999", 0));
   printf("subwrap: ok\n");
   return 0;
 }
