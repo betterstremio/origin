@@ -58,13 +58,14 @@
 Scr SCR = SCR_HOME;
 Screen *screens[SCR_N];
 Screen *app_overlay;
-static Screen *seenOv[8];
+#define OV_MAX 16 /* (there are 12) */
+static Screen *seenOv[OV_MAX];
 static int nseenOv; /* overlays that have shown: drawn and ticked while they close */
 void app_overlay_keep(Screen *s) {
   for (int k = 0; k < nseenOv; k++)
     if (seenOv[k] == s)
       return;
-  if (nseenOv < 8)
+  if (nseenOv < OV_MAX)
     seenOv[nseenOv++] = s;
 } /* drawn and ticked from now on, shown or not */
 int app_splash_done;
@@ -635,16 +636,18 @@ static void toast_draw(void) {
     keyW = keyG ? 38 + 14 - 6 : 24 + text_width(toastKey, 21, 600, 0) + 14 - 6;
   float w = 56 + kindW + keyW + tw, h = 72, x = SB_W / 2 - w / 2, y = SB_H - 64 - h + 36 * (1 - a);
   if (form_touch() &&
-      !player_open()) { /* a phone: a smaller pill above the tab bar, its words as wide as the screen allows */
-    float pw = text_width(toastMsg, 14, 600, 0) + 36;
-    if (pw > SB_W - 32)
-      pw = SB_W - 32;
-    float px = SB_W / 2 - pw / 2, py = phone_bottom() - 60 + 16 * (1 - a);
+      !player_open()) { /* a phone: a smaller pill above the tab bar, up to three lines on a narrow screen */
+    float full = SB_W - 32, tw14 = text_width(toastMsg, 14, 600, 0), lh = text_line_height(14);
+    int lines = tw14 + 36 > full ? text_wrap_count(toastMsg, full - 36, 3, 14, 600, 0) : 1;
+    float pw = lines > 1 ? full : tw14 + 36, ph = 44 + (lines - 1) * lh;
+    float px = SB_W / 2 - pw / 2, py = phone_bottom() - 16 - ph + 16 * (1 - a);
     gfx_opacity_push(a);
-    gfx_shadow(px, py + 8, pw, 44, 22, 24, BLACK_A(110));
-    gfx_rrect(px, py, pw, 44, 22, RGB(42, 42, 44));
-    text_draw(toastMsg, SB_W / 2, py + 22 - text_line_height(14) / 2.0f, 14, 600, WHITE_A(240), 0, pw - 28,
-              ALIGN_CENTER);
+    gfx_shadow(px, py + 8, pw, ph, 22, 24, BLACK_A(110));
+    gfx_rrect(px, py, pw, ph, 22, RGB(42, 42, 44));
+    if (lines > 1)
+      text_draw_wrapped(toastMsg, SB_W / 2, py + 22 - lh / 2, full - 36, 3, 14, 600, WHITE_A(240), 0, ALIGN_CENTER, lh);
+    else
+      text_draw(toastMsg, SB_W / 2, py + 22 - lh / 2, 14, 600, WHITE_A(240), 0, pw - 28, ALIGN_CENTER);
     gfx_opacity_pop();
     return;
   }
@@ -3049,7 +3052,7 @@ void app_tick(float dt) {
     for (; k < nseenOv; k++)
       if (seenOv[k] == app_overlay)
         break;
-    if (k == nseenOv && nseenOv < 8)
+    if (k == nseenOv && nseenOv < OV_MAX)
       seenOv[nseenOv++] = app_overlay;
   }
   for (int k = 0; k < nseenOv; k++)

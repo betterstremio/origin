@@ -230,7 +230,7 @@ unsigned best_choose_preferred(const char *type, const char *vid, int durMin, Be
 unsigned best_choose_ex(const char *type, const char *vid, int durMin, BestStatusCb status, BestDoneCb done, void *ud,
                         int (*prefer)(const Stream *s), int playAnyLanguage);
 void best_choose_cancel(unsigned tok);
-/* a stream that failed to play: left out of the next choices (until the app restarts), by its address and by its file
+/* a stream that failed to play: left out of the next choices for half an hour, by its address and by its file
    (filename and size, when the addon gives them: the same file may come back under a new address) */
 void best_skip(const Stream *s);
 

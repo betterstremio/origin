@@ -57,3 +57,30 @@ int sb_stream_refresh_first(Stream *old, const Stream *items, int n) {
       return sb_stream_refresh(old, &items[i]);
   return 0;
 }
+int sb_magnet_hash(const char *x, char out[41]) {
+  size_t n = 0;
+  while (n < 41 && isalnum((unsigned char)x[n]))
+    n++;
+  if (n == 40) {
+    for (int i = 0; i < 40; i++)
+      if (!isxdigit((unsigned char)x[i]))
+        return 0;
+    memcpy(out, x, 40);
+    out[40] = 0;
+    return 1;
+  }
+  if (n != 32)
+    return 0;
+  unsigned bits = 0, have = 0;
+  int o = 0;
+  for (int i = 0; i < 32; i++) {
+    int c = toupper((unsigned char)x[i]), v = c >= 'A' && c <= 'Z' ? c - 'A' : c >= '2' && c <= '7' ? c - '2' + 26 : -1;
+    if (v < 0)
+      return 0;
+    bits = (bits << 5 | (unsigned)v) & 0xfff;
+    for (have += 5; have >= 4; have -= 4)
+      out[o++] = "0123456789abcdef"[bits >> (have - 4) & 15];
+  }
+  out[40] = 0;
+  return 1;
+}
