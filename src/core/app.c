@@ -1914,14 +1914,34 @@ void app_link(const char *url) {
   snprintf(linkPending, sizeof linkPending, "%s", url);
   SDL_AtomicUnlock(&linkLock);
 }
+#if !SB_WINDOWED
+/* the title of an origin://detail/<type>/<id> link: 1 its film is open, 0 another's is, -1 the link names no title */
+static int link_is_open(const char *u) {
+  const char *p = strstr(u, "/detail/"), *id = p ? strchr(p + 8, '/') : NULL;
+  char t[64];
+  if (!id || !strcspn(id + 1, "/?#"))
+    return -1;
+  snprintf(t, sizeof t, "%.*s", (int)strcspn(id + 1, "/?#"), id + 1);
+  return player_is(t);
+}
+#endif
 void app_link_tick(void) {
   if (!app_splash_done || SCR == SCR_LOGIN || app_overlay)
     return;
-#if !SB_WINDOWED
-  if (player_open())
-    return;
-#endif
   char u[512];
+#if !SB_WINDOWED
+  if (player_open()) { /* a film left open: it stays when the link names it, and closes for another title */
+    SDL_AtomicLock(&linkLock);
+    snprintf(u, sizeof u, "%s", linkPending);
+    int same = *u ? link_is_open(u) : -1;
+    if (*u && same)
+      linkPending[0] = 0; /* (nothing to open, or a broken link: any app can send one, the film goes on) */
+    SDL_AtomicUnlock(&linkLock);
+    if (!same)
+      player_close();
+    return;
+  }
+#endif
   SDL_AtomicLock(&linkLock);
   snprintf(u, sizeof u, "%s", linkPending);
   linkPending[0] = 0;
@@ -2850,9 +2870,14 @@ void app_refresh_boards(void) {
   if (app_is_board(SCR))
     board_refresh_quiet();
 } /* in place: no row replays its entrance */
+static unsigned cwVersion;
 void app_cw_stale(void) {
   extern void board_cw_stale(void);
   board_cw_stale();
+  cwVersion++;
+}
+unsigned app_cw_version(void) {
+  return cwVersion;
 }
 void app_init(void) {
   nv_log_keys();

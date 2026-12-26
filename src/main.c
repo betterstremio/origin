@@ -308,6 +308,7 @@ static int vsyncOn
 #include "core/i18n.h"
 #include "core/stremio.h"
 #include "core/sync.h"
+#include "core/watchnext.h"
 #include "screens/board.h"
 #include "screens/saver.h"
 #include "screens/login.h"
@@ -1551,6 +1552,9 @@ int main(int argc, char **argv) {
     sync_away_tick();
 #endif
     if (app_away()) {
+#if SB_WATCH_NEXT
+      watchnext_tick(1); /* (the film's last place: SDL stops this thread soon) */
+#endif
       /* No app/UI tick or GL work while away. These are the callbacks that must still make progress. */
       net_pump();
       store_pump();
@@ -1716,6 +1720,9 @@ int main(int argc, char **argv) {
         free(bb);
       }
     }
+#if SB_WATCH_NEXT
+    watchnext_tick(0);
+#endif
     p2p_test_tick(frame); /* development: SB_P2PTEST / SB_P2PCYCLES */
     if (frame == 90 && getenv("SB_PLAY_FROM"))
       play_from_addon(); /* development: the first stream an addon gives, as its row would play it */
