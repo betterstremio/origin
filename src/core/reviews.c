@@ -25,11 +25,11 @@ static Reviews kept[KEEP];
 static int keptNext;
 static unsigned gen;
 typedef struct {
-  char key[48];
+  char key[sizeof((Reviews *)0)->key];
   int src;
 } Ask; /* a request on its way: which entry it is for (the entry may be gone by then) */
 typedef struct {
-  char type[16], id[24];
+  char type[16], id[64];
   int s, e;
 } Who;
 
@@ -41,7 +41,7 @@ static Reviews *find(const char *key) {
 }
 static void who_of(const Reviews *r, Who *w) {
   memset(w, 0, sizeof *w);
-  sscanf(r->key, "%15[^|]|%23[^|]|%d|%d", w->type, w->id, &w->s, &w->e);
+  sscanf(r->key, "%15[^|]|%63[^|]|%d|%d", w->type, w->id, &w->s, &w->e);
 }
 static void touched(Reviews *r) {
   r->ver++;
@@ -287,7 +287,7 @@ static void ask_tmdb(Reviews *r, int tid) {
     snprintf(p, sizeof p, "/%s/%d", tv ? "tv" : "movie", tid);
   a = ask_new(r, SRC_MVOTE);
   sent(r, tmdb_request(p, on_net, a), a);
-  if (!w.s) {
+  if (!w.s && !w.e) { /* (a special is episode n of season 0) */
     snprintf(p, sizeof p, "/%s/%d/reviews", tv ? "tv" : "movie", tid);
     a = ask_new(r, SRC_MREV);
     sent(r, tmdb_request(p, on_net, a), a); /* TMDB reviews are the title's */
@@ -375,9 +375,11 @@ static void meta_in(Reviews *r, const cJSON *m) {
     score(r, RK_IMDB, ir, 0, "IMDb");
   }
   int tid = (int)js_num(m, "moviedb_id", 0);
+  if (!tid && !strncmp(w.id, "tmdb:", 5))
+    tid = atoi(w.id + 5);
   if (tid)
     ask_tmdb(r, tid);
-  else if (tmdb_has_key()) {
+  else if (tmdb_has_key() && sb_is_imdb(w.id)) {
     char p[64];
     snprintf(p, sizeof p, "/find/%s?external_source=imdb_id", w.id);
     Ask *a = ask_new(r, SRC_FIND);
@@ -400,7 +402,7 @@ static void start(Reviews *r) {
   who_of(r, &w);
   r->asked = 1;
   if (sb_is_imdb(w.id)) {
-    if (!w.s)
+    if (!w.s && !w.e)
       ask_wiki(r);
     ask_trakt(r);
   }
@@ -414,9 +416,47 @@ static void start(Reviews *r) {
   }
   touched(r);
 }
+static int imdb_id(const char *s, char *out, size_t cap) {
+  size_t n = strncmp(s, "tt", 2) ? 0 : strspn(s + 2, "0123456789");
+  if (!n || n + 3 > cap || (s[n + 2] && s[n + 2] != ':'))
+    return 0;
+  snprintf(out, cap, "%.*s", (int)(n + 2), s);
+  return 1;
+}
+void reviews_who(const cJSON *m, const char *id, const char *vid, int season, int episode, RevWho *w) {
+  memset(w, 0, sizeof *w);
+  w->season = season;
+  w->episode = episode;
+  int own = imdb_id(id, w->id, sizeof w->id), other = !own && imdb_id(js_str(m, "imdb_id", ""), w->id, sizeof w->id);
+  if (!own && !other)
+    snprintf(w->id, sizeof w->id, "%s", id);
+  const cJSON *v, *at = NULL;
+  if (vid || season > 0)
+    cJSON_ArrayForEach(v, js_arr(m, "videos"))
+      if (vid ? !strcmp(js_str(v, "id", ""), vid) : (int)js_numstr(v, "season", 0) == season) {
+        at = v;
+        break;
+      }
+  if (at && vid && !sb_is_imdb(vid)) { /* (an IMDb episode's id has both numbers, another addon's need not) */
+    int e = (int)js_numstr(at, "episode", js_numstr(at, "number", 0));
+    if (e > 0) {
+      w->season = (int)js_numstr(at, "season", 1);
+      w->episode = e;
+    }
+  }
+  w->s = w->season;
+  w->e = w->episode;
+  if (at && other && !(vid && sb_is_imdb(vid))) {
+    int s = (int)js_numstr(at, "imdbSeason", -1), e = (int)js_numstr(at, "imdbEpisode", 0);
+    if (s >= 0 && (!vid || e > 0)) {
+      w->s = s;
+      w->e = vid ? e : 0;
+    }
+  }
+}
 const Reviews *reviews_get(const char *type, const char *id, int season, int episode) {
-  char key[48];
-  snprintf(key, sizeof key, "%s|%s|%d|%d", type, id, season, episode);
+  char key[sizeof((Reviews *)0)->key];
+  snprintf(key, sizeof key, "%s|%.63s|%d|%d", type, id, season, episode);
   {
     static unsigned tg, kg;
     static int seen;
