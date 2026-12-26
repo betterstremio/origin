@@ -52,6 +52,10 @@ const char *store_get(const char *key, const char *fallback) {
   (void)key;
   return fallback;
 }
+void store_set(const char *key, const char *value) {
+  (void)key;
+  (void)value;
+}
 unsigned store_serial(void) {
   return serial;
 }
