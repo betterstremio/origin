@@ -955,7 +955,7 @@ static void facts_build(void) {
           r++;
         if (!strncasecmp(r, "win", 3)) {
           snprintf(ns, sizeof ns, "%d", v);
-          snprintf(D.facts[0], sizeof D.facts[0], "%s", T1("{n} awards", "n", ns));
+          snprintf(D.facts[0], sizeof D.facts[0], "%s", v == 1 ? T("1 award") : T1("{n} awards", "n", ns));
           break;
         }
       }
