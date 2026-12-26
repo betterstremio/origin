@@ -48,6 +48,7 @@ void board_live_go(int row, int col); /* the focus moves there (col -1: its own)
    its end; an addon's channels are asked for their programmes, a few at a time, while the remote rests (a phone: only
    that, once its list rests) */
 void board_live_seen(int row, int first, int last);
+int board_live_more(int row, int col); /* a finger near a category's end: its next page; 0: there is none */
 int board_live_find(const char *id, int *row, int *col); /* where a channel is, its focused row first; 0: nowhere */
 int board_live_moved(const char *from, Item *to); /* once: Channel + / - went from this channel to another */
 void board_live_settled(void); /* forgets it */

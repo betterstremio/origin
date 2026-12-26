@@ -827,11 +827,10 @@ static void live_favourites(Board *b) {
   cJSON_ArrayForEach(item, library)
     if (favourite(item))
       n++;
-  if (!n && form_touch())
-    return; /* (a TV's or a computer's page keeps the row, hidden: the first favourite comes into it, live_fav_sync) */
   Item *items = calloc((size_t)n + 1, sizeof *items);
   if (!items)
     return;
+  /* (there with none too, hidden: the first favourite comes into it, live_fav_sync) */
   Row *r = row_add(b, T("Favourite channels"), 1, 0);
   if (!r) {
     free(items);
@@ -848,7 +847,7 @@ static void live_favourites(Board *b) {
 /* a channel was made a favourite, or is none any more: that row alone is made again. The others keep their pages and
    their place (made again, a long category would be back at its first page) */
 static int live_fav_sync(Board *b) {
-  if (!live_list(b) || !b->built || b->other || !b->n || b->rows[0].hasDef || b->kindsSeen != kindsAsk)
+  if (b->kind != 1 || b->dtype != 5 || !b->built || b->other || !b->n || b->rows[0].hasDef || b->kindsSeen != kindsAsk)
     return 0;
   int n = b->n, col = b->rows[0].col;
   row_clear(&b->rows[0]);
@@ -3340,7 +3339,8 @@ void board_live_seen(int row, int first, int last) {
   Board *b = &boards[B_LIVE];
   if (row < 0 || row >= b->n)
     return;
-  if (form_touch()) { /* (a phone says it once, when the finger's list is at rest) */
+  if (form_touch()) { /* (a phone says it once, when the finger's list is at rest; before, with none: the row alone) */
+    kind_ask(b, row);
     iptv_looked();
     const Row *q = &b->rows[row];
     for (int c = first; c >= 0 && c <= last && c < q->items.n && c < first + 16; c++)
@@ -3375,6 +3375,13 @@ void board_live_seen(int row, int first, int last) {
     left--;
     next = app_now() + 0.25;
   }
+}
+int board_live_more(int row, int col) {
+  Board *b = &boards[B_LIVE];
+  if (row < 0 || row >= b->n)
+    return 0;
+  row_more_at(b, row, col);
+  return b->rows[row].more;
 }
 int board_live_nothing(void) {
   return live_nothing(&boards[B_LIVE]);
@@ -5282,6 +5289,8 @@ void board_ph_enter(int kind) {
   }
   if (b == &boards[B_ANIME] && b->built)
     anime_page_open();
+  if (b->libVer != lib_version())
+    live_fav_sync(b); /* (Live TV: the other rows keep their pages and their place) */
   int fresh =
       !b->built || (b->kind == 0 && (b->libVer != lib_version() || b->recsVer != recs_version())) || kind_stale(b);
   if (fresh) {
@@ -5316,6 +5325,8 @@ void board_ph_tick(int kind, int r0, int r1, float dt) {
     b->libVer = lib_version();
     load_catalog_rows(b, 0, b->n > 0);
   }
+  if (b->libVer != lib_version())
+    live_fav_sync(b);
   if (kind_stale(b)) {
     b->recsVer = recs_version();
     b->libVer = lib_version();

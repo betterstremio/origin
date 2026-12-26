@@ -119,7 +119,15 @@ void phone_peek_shut_now(void); /* gone at once, no motion (the app sent to the 
 void phone_live_tick(float dt);
 void phone_live_draw(void);
 void phone_live_top(void); /* its tab again: back to the top */
+void phone_live_played(const char *id); /* a channel plays: the one at the top from now on */
 int phone_live_back(void); /* 1 when Back only shut its guide or its list of categories */
+/* a channel's page (phone_detail.c), from its top: the logo, name and what is on, in a column w wide (off: how far the
+   page is scrolled); its buttons; its shows to come and the others of its category, sliding across the screen. Each
+   returns where it ends */
+float phone_channel_head(const Item *it, float x, float y, float w, float off);
+float phone_channel_buttons(float x, float y, float w, HitFn watch, HitFn fav, int on, HitFn streams);
+float phone_channel_below(float x, float y, float bottom, Scroller *page);
+void phone_channel_tick(float dt);
 /* the Videos tab (phone_videos.c): its tab again: back to the top */
 void phone_videos_top(int scr);
 

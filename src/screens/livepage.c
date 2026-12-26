@@ -67,7 +67,7 @@ void livepage_open(const char *id) {
   tween_set(&P.offM, 0);
 }
 /* what the guide, or the addon, says of a show */
-static void desc_of(const Item *it, const LiveShow *s, char *out, size_t cap) {
+void livepage_desc(const Item *it, const LiveShow *s, char *out, size_t cap) {
   *out = 0;
   if (iptv_is_id(it->id)) {
     iptv_channel_desc(it->id, s->start, out, cap);
@@ -92,7 +92,7 @@ static void shows_make(const Item *it, time_t now) {
   P.n = live_fill_shows(it, now, P.s, NPG);
   P.pg = 0;
   for (int i = 0; i < P.n; i++) {
-    desc_of(it, &P.s[i], P.desc[i], sizeof P.desc[i]);
+    livepage_desc(it, &P.s[i], P.desc[i], sizeof P.desc[i]);
     if (was && P.s[i].start == was)
       P.pg = i;
   }
@@ -252,10 +252,7 @@ static void show_card(int i, float x, float y, float w, float h, int on, time_t 
   gfx_rrect_v(x, y, w, h, PG_R, live ? RGB(0x32, 0x32, 0x37) : RGB(0x26, 0x26, 0x2a), RGB(0x1b, 0x1b, 0x1e));
   gfx_ring(x, y, w, h, PG_R, 1, WHITE_A(live ? 34 : 18));
   char t0[8], t1[8], line[64];
-  struct tm a, b;
-  localtime_r(&now, &a);
-  localtime_r(&s->start, &b);
-  const char *tag = live ? T("On now") : next ? T("Up next") : a.tm_yday != b.tm_yday ? T("Tomorrow") : NULL;
+  const char *tag = live ? T("On now") : next ? T("Up next") : live_day_tag(s->start, now);
   if (tag) {
     float gw = text_width(tag, 22, 650, 0) + 30;
     gfx_rrect(tx, ty, gw, th, th / 2, live ? RED : WHITE_A(30));
@@ -312,7 +309,7 @@ static void line_draw(int guide, float y, time_t now) {
       if (guide)
         show_card(i, x, y, w, h, pass, now);
       else
-        live_card(it, x, y, w, h, pass, now);
+        live_card(it, x, y, w, h, 1, pass, now);
       if (hp > 0)
         hold_trace_draw(x, y, w, h, r, ease_apply(EASE_IN_OUT, hp));
       else
@@ -367,11 +364,11 @@ float livepage_draw(const Item *it, const char *desc, int cover, void (*btns)(fl
     gfx_rrect_v(cx, cy, COVER, COVER, 18, col_mix(RGB(0x24, 0x24, 0x28), tint, 0.8f), RGB(0x17, 0x17, 0x1a));
     gfx_glow_round(cx - 60, cy - 110, COVER + 120, COVER + 60, tint, cx, cy, COVER, COVER, 18);
     gfx_ring(cx, cy, COVER, COVER, 18, 1, WHITE_A(20));
-    live_logo_put(&c, it, cx + 35, cy + 45, COVER - 70, COVER - 90, 1);
+    live_logo_put(&c, it, cx + 35, cy + 45, COVER - 70, COVER - 90, 1, 1);
   }
   gfx_offset_push(0, 14 * (1 - in));
   if (!l.none) {
-    live_logo_put(&l, it, X0, y, LOGO_W, LOGO_H, 0);
+    live_logo_put(&l, it, X0, y, LOGO_W, LOGO_H, 0, 1);
     y += LOGO_H + 14;
   }
   gfx_opacity_pop();
