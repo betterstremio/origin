@@ -6657,8 +6657,13 @@ static void live_drop(const char *why) {
 }
 /* each frame of a live channel: 1 when it is between two connections */
 static int live_tick(VidState vs, float dt) {
-  if (!P.started || P.failed || !live_tv())
+  if (!P.started || P.failed)
     return 0;
+  if (!live_tv()) { /* what was opened as a channel turned out to be a recording: it gets a film's buttons */
+    if (P.liveKey)
+      build_btns();
+    return 0;
+  }
   double n = now_();
   if (n - P.on.at >= 5) {
     P.on.at = n;

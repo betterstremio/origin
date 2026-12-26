@@ -754,11 +754,11 @@ void cwmenu_show(const Item *it) {
   snprintf(M.kind, sizeof M.kind, "%s", T(!strcmp(it->type, "series") ? "Series" : "Movie"));
   M.sub[0] = 0;
   long vs, ve;
-  int se = -1, ep = 0;
+  int se = -1, ep = 0, kind = EPID_NONE;
   if (it->up && it->upEp > 0) {
     se = it->upSe;
     ep = it->upEp;
-  } else if (epid_read(it->videoId, &vs, &ve)) {
+  } else if ((kind = epid_read(it->videoId, &vs, &ve))) {
     se = (int)vs;
     ep = (int)ve;
   }
@@ -766,7 +766,10 @@ void cwmenu_show(const Item *it) {
     char s[8], e[8];
     snprintf(s, sizeof s, "%d", se);
     snprintf(e, sizeof e, "%d", ep);
-    snprintf(M.sub, sizeof M.sub, "%s", T2("Season {s} · Episode {e}", "s", s, "e", e));
+    if (kind == EPID_ANIME)
+      snprintf(M.sub, sizeof M.sub, "E%d", ep); /* (no season of its own: as on its card) */
+    else
+      snprintf(M.sub, sizeof M.sub, "%s", T2("Season {s} · Episode {e}", "s", s, "e", e));
     if (it->epName[0]) {
       size_t l = strlen(M.sub);
       snprintf(M.sub + l, sizeof M.sub - l, "  ·  %s", it->epName);

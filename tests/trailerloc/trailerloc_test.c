@@ -113,6 +113,9 @@ int main(void) {
   own(r, "es", "", NULL);
   own("{\"trailers\":[{\"source\":\"eeeeeeeeee1\",\"type\":\"Trailer\"}]}", "pt", "BR", NULL); /* not said: not taken */
   own("{\"trailers\":[{\"source\":\"eeeeeeeeee1\",\"lang\":\"p\"},{\"source\":\"a b\",\"lang\":\"pt\"}]}", "pt", "BR", NULL);
+  own("{\"trailers\":[{\"source\":\"ccccccccccc\",\"lang\":\"pt\",\"type\":\"Clip\"},"
+      "{\"source\":\"ttttttttttt\",\"lang\":\"pt\",\"type\":\"Teaser\"}]}",
+      "pt", "", "ttttttttttt"); /* a clip is not a trailer */
   own("{}", "pt", "BR", NULL);
   pick("[{\"iso_639_1\":\"en\",\"site\":\"YouTube\",\"key\":\"eeeeeeeeee1\",\"type\":\"Trailer\"}]", "es", "",
        NULL);
