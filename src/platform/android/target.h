@@ -41,6 +41,7 @@
 #define SB_ADAPTIVE_LAYOUT \
   1 /* the layout space follows the surface: 1920x1080 on a TV's 16:9 box, dp on a phone (core/form.h) */
 #define SB_SCREEN_FIT 1 /* a TV box: Settings > Appearance > Screen fit, for a TV that cuts the edges off */
+#define SB_WATCH_NEXT 1 /* a TV launcher's own row of films to go on with (core/watchnext.c; plat_watch_next) */
 #define SB_FONT_DIR "/system/fonts"
 #define SB_FONTS_EXACT 0
 #define SB_FONT_SKIP_STYLES 1 /* about 250 files: weights and styles are left out, one face per script stays */

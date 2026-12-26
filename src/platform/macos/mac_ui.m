@@ -225,6 +225,20 @@ int plat_window_occluded(SDL_Window *w) {
   }
   return nw && !(nw.occlusionState & NSWindowOcclusionStateVisible);
 }
+/* the mini player goes along to every Space and stays over another app's fullscreen, and keeps the corners of a window */
+void plat_mini_window(SDL_Window *w, int on) {
+  static NSWindowCollectionBehavior was;
+  SDL_SysWMinfo i;
+  SDL_VERSION(&i.version);
+  if (!SDL_GetWindowWMInfo(w, &i) || i.subsystem != SDL_SYSWM_COCOA)
+    return;
+  NSWindow *nw = i.info.cocoa.window;
+  if (on) {
+    was = nw.collectionBehavior;
+    nw.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary;
+  } else
+    nw.collectionBehavior = was;
+}
 /* Low Power Mode (macOS 12 on), or the power coming from the battery */
 int plat_power_saving(void) {
   static Uint32 at;

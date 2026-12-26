@@ -106,6 +106,12 @@ other User-Agents, and a stream request can carry headers that the addon supplie
   address of another one: it could hold a key of yours or name your playlist's provider. Nothing is sent while a
   trailer plays or in Kids mode, and the status goes when the film ends or you turn the switch off. Origin sends
   nothing when Discord is not running.
+- **The home screen's row on Android TV** is off by default. When you turn on Settings > Appearance > "Continue Watching
+  on the TV's home screen", Origin gives the TV the first titles of your Continue Watching, with their picture, how far
+  you are and when you last watched, for the launcher's own row. The launcher, another app, reads them and loads the
+  pictures. A picture that is not on a public picture server is not given, as its address can carry a key of yours.
+  Nothing is given while Origin asks for a profile or a PIN when it starts, or in Kids mode. Turning it off, or signing
+  out, takes the titles away.
 - **Live TV playlists**: only if you add your own M3U link or Xtream Codes login in Settings > Keys. Origin then asks
   the server in that link, and only that server, for the playlist: when you add it, again about every 12 hours while
   Live TV is on and nothing is playing, and when you choose "Refresh playlists now". For an Xtream login Origin builds

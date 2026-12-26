@@ -76,6 +76,9 @@ int trailerloc_own(const cJSON *meta, const char *two, const char *region, char 
       char r[3] = "";
       if (strncasecmp(lang, two, 2) || (lang[2] && lang[2] != '-' && lang[2] != '_') || !valid_yt(id))
         continue;
+      const char *ty = js_str(v, "type", "");
+      if (*ty && strcasecmp(ty, "Trailer") && strcasecmp(ty, "Teaser"))
+        continue; /* (a clip or a featurette, as in TMDB's list) */
       tag_region(lang, r);
       int sc = region && *region && !strcmp(r, region) ? 2 : 1;
       if (sc > best) {

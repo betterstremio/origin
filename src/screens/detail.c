@@ -1532,7 +1532,10 @@ static void ep_label(const char *vid, char *out, size_t cap) {
   }
   long se, ep;
   out[0] = 0;
-  if (epid_read(vid, &se, &ep))
+  int kind = epid_read(vid, &se, &ep);
+  if (kind == EPID_ANIME)
+    snprintf(out, cap, "E%ld", ep); /* (its season 1 is only for the services: the card and the player say "E5") */
+  else if (kind)
     snprintf(out, cap, "S%ld · E%ld", se, ep);
   for (int i = 0; i < D.neps; i++)
     if (!strcmp(js_str(D.eps[i], "id", ""), vid)) {

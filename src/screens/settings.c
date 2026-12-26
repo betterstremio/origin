@@ -506,8 +506,9 @@ static Setting recsS[12 + RECS_MAX_LANGS];
 static Setting prefBase[PB_N], prefS[PB_N], autoBase[AB_N], autoS[AB_N];
 /* the addons' switches, and the "Sync addons now" row before them. It was 40, so an account with more than 39 addons
    had the rest left out of this list (they still ran); a Setting is about 4 KB, so these rows are half a megabyte of
-   static memory: the sync row and a switch for each of the ADDONS_MAX addons an account can hold */
-#define MAX_ADDON_ROWS (ADDONS_MAX + 1)
+   static memory: the sync row, whose details go first and a switch for each of the ADDONS_MAX addons an account can
+   hold */
+#define MAX_ADDON_ROWS (ADDONS_MAX + 2)
 /* the rows the panel lays out, animates and scrolls (its position, height, animation and measure arrays): the longest
    list is the addons', so no other category can reach the cap */
 #define MAXROWS MAX_ADDON_ROWS
@@ -516,7 +517,8 @@ static Setting prefBase[PB_N], prefS[PB_N], autoBase[AB_N], autoS[AB_N];
 static Setting playBase[21], playS[22]; /* (and the Trailer row) */
 static Setting subsS[16];
 static Setting audS[5];
-static Setting lookS[11]; /* (6 everywhere, a TV's Title page, Cards grow, Screensaver, Text size and Screen fit: 11) */
+static Setting
+    lookS[12]; /* (6 everywhere, a TV's Title page, Cards grow, Screensaver, Text size, Screen fit, launcher row: 12) */
 static Setting tabS[6]; /* (the Live TV addon's choice comes after the five switches, with two addons or more) */
 static int ntabs = 5;
 #define HOME_ADDON_MAX 64 /* the addons with catalogues Home rows lists */
@@ -904,6 +906,12 @@ static int addon_opts(void) {
   const cJSON *a;
   set_act(&addonS[n++], "__sync", "Sync addons now",
           "Fetch your addon list from your account"); /* (either service's) */
+  if (sb_meta_choice())
+    set_s(
+        &addonS[n++], "addonMeta", "Details from my addons first",
+        "Titles, posters and descriptions come from your addons. Cinemeta, in English, only fills in what they do not "
+        "have",
+        OO, 2, "false");
   if (l)
     cJSON_ArrayForEach(a, l) {
       const cJSON *m = js_obj(a, "manifest");
@@ -2175,6 +2183,12 @@ static void build(void) {
         "wide");
   set_s(&lookS[nlook++], "homeMyList", "My List on Home",
         "A row of the films and series you saved, right under Continue Watching", OO, 2, "false");
+#if SB_WATCH_NEXT
+  if (plat_watch_next_ok())
+    set_s(&lookS[nlook++], "watchNextRow", "Continue Watching on the TV's home screen",
+          "What you are watching, in the launcher's own row. Not shown while a profile or a PIN is asked for", OO, 2,
+          "false");
+#endif
   if (!form_touch()) /* (a phone's page is another) */
     set_s(&lookS[nlook++], "titleHide", "Title page shows",
           "Untick what you do not want on the page of a film or series", PAGEO, 4, "");
@@ -2859,6 +2873,8 @@ static void set_val(Setting *o, const char *v, int dir) {
     play_layout(); /* the ranking's rows and words come and go with the pick, the ranking and the audio language */
   if (!strcmp(o->k, "bgTrailer"))
     play_layout(); /* its volume row comes and goes with it, right under it */
+  if (!strcmp(o->k, "addonMeta"))
+    sb_meta_addons_changed();
   if (!strcmp(o->k, "heroSource"))
     board_hero_changed(); /* Home's billboard from the catalogue chosen (or the Top picks) */
   if (!strcmp(o->k, "homeLayout"))
@@ -5077,6 +5093,15 @@ static void ph_pick(int j, int b) {
   S.pick = j;
   key(K_OK);
 }
+/* "OK" as a word in the first l bytes of s, not letters of a longer one (a server's name) */
+static int names_ok(const char *s, size_t l) {
+#define LETTER(c) (((c) >= 'A' && (c) <= 'Z') || ((c) >= 'a' && (c) <= 'z') || ((c) >= '0' && (c) <= '9'))
+  for (size_t i = 0; i + 2 <= l; i++)
+    if (s[i] == 'O' && s[i + 1] == 'K' && (!i || !LETTER(s[i - 1])) && (i + 2 >= l || !LETTER(s[i + 2])))
+      return 1;
+#undef LETTER
+  return 0;
+}
 /* what a row does, without the sentence that names the remote's OK: a row is tapped here */
 static const char *ph_says(const char *ds) {
   static char o[640];
@@ -5086,8 +5111,7 @@ static const char *ph_says(const char *ds) {
   for (const char *p = ds; *p;) {
     const char *e = strstr(p, ". ");
     size_t l = e ? (size_t)(e - p) + 2 : strlen(p);
-    const char *ok = strstr(p, "OK");
-    if (!ok || ok >= p + l) {
+    if (!names_ok(p, l)) {
       memcpy(o + n, p, l);
       n += l;
     }

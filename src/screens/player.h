@@ -23,6 +23,7 @@ void player_status(const char *text);
 void player_fail(const char *text);
 void player_close(void);
 int player_waiting(void);
+int player_is(const char *id); /* that title's film is open (not on its way out) */
 /* "Play the best stream automatically": the title art and the wait line at once, Back cancels, the pick plays */
 void player_choose_best(const char *type, const char *id, const char *vid);
 void player_choose_restricted(const char *type, const char *id, const char *vid, const char *title); /* Kids mode */
@@ -33,7 +34,8 @@ int player_open(void);
 void player_pip_draw(void);
 #endif
 void player_desk_text(const char *utf8); /* a desktop's keyboard over the film: F, M, + and -, [ and ] */
-int player_away(void); /* pause a stream for lifecycle away; never resumes it */
+int player_away(void); /* pause a stream for lifecycle away; one that was up is never resumed */
+void player_back(void); /* in front again: a stream still loading when the app left goes on loading */
 void player_away_save(int leaving); /* desktop: save the place of a film that plays on while the window is away */
 #if SB_BG_AUDIO
 int player_away_sound(void); /* 1: the film goes on as sound while the app is away (Play in the background) */

@@ -44,7 +44,7 @@ static inline int sub_wrap(const char *s, float maxW, int px, int weight, const 
     float lo = w / n, hi = maxW;
     for (int i = 0; i < 4 && n < SUBWRAP_ROWS; i++) { /* narrower while it takes no more rows */
       float mid = (lo + hi) / 2;
-      if (subwrap_at(s, mid, px, weight, at) <= n) {
+      if (subwrap_at(s, mid, px, weight, at) == n) {
         memcpy(best, at, sizeof best);
         hi = mid;
       } else

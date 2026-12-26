@@ -409,6 +409,48 @@ JNIEXPORT void JNICALL Java_tv_stremioorigin_app_MainActivity_nativeLink(JNIEnv 
   app_link(s);
   (*e)->ReleaseStringUTFChars(e, url, s);
 }
+/* the launcher's row: SbWatchNext.java */
+static jclass wnext;
+static jmethodID mWnHas, mWnList;
+static int wnext_ready(JNIEnv *e) {
+  if (wnext)
+    return 1;
+  jclass c = e ? (*e)->FindClass(e, "tv/stremioorigin/app/SbWatchNext") : NULL;
+  mWnHas = c ? (*e)->GetStaticMethodID(e, c, "has", "()Z") : NULL;
+  mWnList = mWnHas ? (*e)->GetStaticMethodID(e, c, "list", "([B)V") : NULL;
+  if (mWnList)
+    wnext = (*e)->NewGlobalRef(e, c);
+  if (e && (*e)->ExceptionCheck(e))
+    (*e)->ExceptionClear(e);
+  if (c)
+    (*e)->DeleteLocalRef(e, c);
+  return wnext != NULL;
+}
+int plat_watch_next_ok(void) {
+  static int ok = -1;
+  JNIEnv *e = env();
+  if (ok < 0 && wnext_ready(e)) {
+    ok = (*e)->CallStaticBooleanMethod(e, wnext, mWnHas) != 0;
+    if ((*e)->ExceptionCheck(e))
+      (*e)->ExceptionClear(e);
+  }
+  return ok > 0;
+}
+void plat_watch_next(const char *list) {
+  JNIEnv *e = env();
+  if (!wnext_ready(e))
+    return;
+  jsize n = (jsize)strlen(list);
+  jbyteArray a = (*e)->NewByteArray(e, n); /* (bytes: a title may have what NewStringUTF does not take) */
+  if (a)
+    (*e)->SetByteArrayRegion(e, a, 0, n, (const jbyte *)list);
+  if (a && !(*e)->ExceptionCheck(e))
+    (*e)->CallStaticVoidMethod(e, wnext, mWnList, a);
+  if ((*e)->ExceptionCheck(e))
+    (*e)->ExceptionClear(e);
+  if (a)
+    (*e)->DeleteLocalRef(e, a);
+}
 unsigned plat_touch_cancel_event(void) {
   int t = SDL_AtomicGet(&touchCancelEv);
   if (!t) {

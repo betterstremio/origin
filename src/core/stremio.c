@@ -2052,6 +2052,68 @@ static void meta_put(const char *k, cJSON *m, double age) {
   metaMem[slot].rev = metaVer;
   metaMem[slot].at = app_now() - age;
 }
+/* ---- who gives a title's details ----
+   The addons that describe it, in their order (as the official core picks them), and Cinemeta last for an IMDb id when
+   it is not among them. With "Details from my addons first" ("addonMeta", Settings > Addons) Cinemeta, in English,
+   comes after the others wherever it is installed. What was kept in memory or on disk came from the addons of its time:
+   when they change, it is asked again */
+static unsigned metaGen = 1; /* moves then: an answer still out for the old ones is not kept */
+static int meta_own_first(void) {
+  return !strcmp(store_get("addonMeta", "false"), "true");
+}
+static unsigned long long str_hash(const char *s);
+static void meta_sig(char *out, size_t cap) { /* the addons' bases that give details, in order, as one number */
+  unsigned long long h = meta_own_first() ? 7 : 0;
+  const cJSON *ad;
+  char b[ADDON_URL_MAX];
+  cJSON_ArrayForEach(ad, sb_addons())
+    if (addon_declares(ad, "meta")) {
+      addon_base(ad, b, sizeof b);
+      h = h * 1099511628211ULL + str_hash(b);
+    }
+  snprintf(out, cap, "%016llx", h);
+}
+int sb_meta_choice(void) {
+  int cine = 0, others = 0;
+  const cJSON *ad;
+  char b[ADDON_URL_MAX];
+  cJSON_ArrayForEach(ad, sb_addons())
+    if (addon_serves(ad, "meta", "movie", "tt0111161") || addon_serves(ad, "meta", "series", "tt0903747")) {
+      addon_base(ad, b, sizeof b);
+      if (!strcmp(b, CINEMETA))
+        cine = 1;
+      else
+        others = 1;
+    }
+  return cine && others;
+}
+void sb_meta_addons_changed(void) {
+  char sig[24], at[24];
+  meta_sig(sig, sizeof sig);
+  if (!strcmp(sig, store_get("metaSig", "")))
+    return;
+  store_set("metaSig", sig);
+  snprintf(at, sizeof at, "%lld", (long long)time(NULL));
+  store_set("metaSince", at);
+  metaGen++;
+  metaVer++;
+  for (int i = 0; i < 40; i++)
+    if (metaMem[i].meta && !strstr(metaMem[i].key, "_iptv:")) { /* (a playlist's channels are made here) */
+      cJSON_Delete(metaMem[i].meta);
+      metaMem[i].meta = NULL;
+    }
+}
+static long meta_disk_age(long maxAge) { /* the oldest a copy on disk may be; 0: none will do */
+  char sig[24];
+  if (!store_get("metaSig", "")[0]) { /* (the first time: what is kept is from these addons, as far as is known) */
+    meta_sig(sig, sizeof sig);
+    store_set("metaSig", sig);
+  }
+  long long since = atoll(store_get("metaSince", "0")), now = (long long)time(NULL);
+  if (since <= 0 || since > now) /* (never, or the clock was set back) */
+    return maxAge;
+  return now - since < maxAge ? (long)(now - since) : maxAge;
+}
 #define META_BASES 8
 #define META_PREFETCH_MAX (16u * 1024 * 1024 - 1)
 typedef struct {
@@ -2059,6 +2121,7 @@ typedef struct {
   void (*cb)(cJSON *, void *);
   void *ud;
   int fresh, prefetch;
+  unsigned gen;
   char bases[META_BASES][ADDON_URL_MAX];
   int nb, bi;
 } MetaReq;
@@ -2068,13 +2131,24 @@ static void meta_try(MetaReq *r);
 static int meta_real(const cJSON *m) {
   return cJSON_IsObject(m) && (js_str(m, "id", "")[0] || js_str(m, "name", "")[0]);
 }
+static void meta_ask(const char *type, const char *id, void (*cb)(cJSON *, void *), void *ud, int prefetch);
 static void meta_done(MetaReq *r, cJSON *m) {
   if (r->prefetch || !r->fresh)
     r->cb(m, r->ud);
   free(r);
 }
+static int meta_moved(MetaReq *r) { /* the addons changed since it was asked: asked of the new ones (1: r is gone) */
+  if (r->gen == metaGen)
+    return 0;
+  if (r->prefetch || !r->fresh)
+    meta_ask(r->type, r->id, r->cb, r->ud, r->prefetch);
+  free(r);
+  return 1;
+}
 static void on_meta(int st, const unsigned char *b, size_t n, void *ud) {
   MetaReq *r = ud;
+  if (meta_moved(r))
+    return;
   cJSON *j = st == 200 ? net_json(b) : NULL;
   cJSON *m = j ? cJSON_DetachItemFromObjectCaseSensitive(j, "meta") : NULL;
   net_json_free(j);
@@ -2111,6 +2185,8 @@ static void meta_go(MetaReq *r) {
 static void on_meta_disk(int st, const unsigned char *b, size_t n, void *ud) {
   MetaReq *r = ud;
   (void)n;
+  if (meta_moved(r))
+    return;
   cJSON *c = st == 200 ? net_json(b) : NULL;
   AddonCache h;
   addon_cache_hints(c, &h);
@@ -2159,8 +2235,7 @@ static void iptv_prime(const char *type, const char *id) {
   snprintf(k, sizeof k, "%s_%s", type, id);
   meta_put(k, m, 0);
 }
-/* the addons that describe this id, in addon order (as the official core picks them), each asked in turn until one
-   answers; Cinemeta last for an IMDb id when it is not among them */
+/* the addons that describe this id (above), each asked in turn until one answers */
 static void meta_ask(const char *type, const char *id, void (*cb)(cJSON *, void *), void *ud, int prefetch) {
   if (iptv_is_id(id)) {
     iptv_prime(type, id);
@@ -2183,16 +2258,20 @@ static void meta_ask(const char *type, const char *id, void (*cb)(cJSON *, void 
   r->cb = cb;
   r->ud = ud;
   r->prefetch = prefetch;
+  r->gen = metaGen;
   cJSON *a = sb_addons();
   const cJSON *ad;
-  int cine = 0;
+  int cine = 0, own = meta_own_first() && sb_is_imdb(id) && (!strcmp(type, "movie") || !strcmp(type, "series"));
   if (a)
     cJSON_ArrayForEach(ad, a) {
-      if (r->nb >= META_BASES || !addon_serves(ad, "meta", type, id))
+      if (r->nb >= META_BASES - own || !addon_serves(ad, "meta", type, id))
         continue;
       addon_base(ad, r->bases[r->nb], sizeof r->bases[r->nb]);
-      if (!strcmp(r->bases[r->nb], CINEMETA))
+      if (!strcmp(r->bases[r->nb], CINEMETA)) {
+        if (own)
+          continue; /* (it comes last, below) */
         cine = 1;
+      }
       r->nb++;
     }
   if (sb_is_imdb(id) && !cine && r->nb < META_BASES && (!strcmp(type, "movie") || !strcmp(type, "series")))
@@ -2200,8 +2279,9 @@ static void meta_ask(const char *type, const char *id, void (*cb)(cJSON *, void 
   /* a disk copy under 12 h old shows first (read and parsed on the file thread: a series' copy is a tree of hundreds of
      episodes), then the addons are asked anyway so the next visit is current */
   char ck[128], cp[1200];
+  long age = meta_disk_age(43200);
   snprintf(ck, sizeof ck, "meta:%s", r->key);
-  if (!m && (!prefetch || cache_known(ck, 43200)) && cache_file(ck, 43200, cp, sizeof cp)) {
+  if (!m && age > 0 && (!prefetch || cache_known(ck, age)) && cache_file(ck, age, cp, sizeof cp)) {
     if (!net_file(cp, on_meta_disk, r))
       on_meta_disk(0, NULL, 0, r);
     return;

@@ -6,6 +6,7 @@
 #include "core/keys.h"
 #include "core/applog.h"
 #include "core/store.h"
+#include "core/miniwin.h"
 #include "ui/tedit.h"
 #include "plat_win.h"
 #include <SDL2/SDL_syswm.h>
@@ -400,19 +401,6 @@ const char *plat_data_dir(void) {
 }
 /* ---- the window: where it was left (store key winGeom: "x y w h maximised fullscreen"), else 16:9 at 80 % of the
    screen's free area; SB_WINDOW=1280x720 for tests (centred, never the saved place) ---- */
-static int on_a_screen(int x, int y, int w,
-                       int h) { /* most of it on some monitor (one unplugged since must not strand it) */
-  for (int i = 0; i < SDL_GetNumVideoDisplays(); i++) {
-    SDL_Rect b;
-    if (SDL_GetDisplayUsableBounds(i, &b))
-      continue;
-    int ix = (x > b.x ? x : b.x), iy = (y > b.y ? y : b.y), ax = (x + w < b.x + b.w ? x + w : b.x + b.w),
-        ay = (y + h < b.y + b.h ? y + h : b.y + b.h);
-    if (ax - ix >= w / 2 && ay - iy >= h / 2)
-      return 1;
-  }
-  return 0;
-}
 void plat_window_size(int *w, int *h, Uint32 *flags) {
   int ww = 1280, hh = 720;
   const char *s = getenv("SB_WINDOW");
@@ -429,7 +417,7 @@ void plat_window_size(int *w, int *h, Uint32 *flags) {
     }
     const char *g = store_get("winGeom", NULL);
     if (g && sscanf(g, "%d %d %d %d %d %d", &G.x, &G.y, &G.w, &G.h, &G.max, &G.full) == 6 && G.w >= 640 && G.h >= 360 &&
-        on_a_screen(G.x, G.y, G.w, G.h)) {
+        window_on_a_screen(G.x, G.y, G.w, G.h)) {
       G.have = 1;
       ww = G.w;
       hh = G.h;
@@ -442,7 +430,7 @@ void plat_window_size(int *w, int *h, Uint32 *flags) {
       SDL_WINDOW_HIDDEN; /* (shown in plat_post_window, in its place; no SDL_WINDOW_OPENGL: the surface is ANGLE's) */
 }
 static void save_geom(void) {
-  if (!sw || testSize)
+  if (!sw || testSize || mini_on()) /* (the mini player keeps its own place) */
     return;
   Uint32 f = SDL_GetWindowFlags(sw); /* (a test's fixed size is never kept) */
   if (!(f & (SDL_WINDOW_MAXIMIZED | SDL_WINDOW_FULLSCREEN_DESKTOP | SDL_WINDOW_MINIMIZED))) {
@@ -458,6 +446,10 @@ static void save_geom(void) {
   const char *o = store_get("winGeom", "");
   if (strcmp(o, b))
     store_set("winGeom", b);
+}
+void plat_mini_window(SDL_Window *w, int on) { /* (SDL does all of it here) */
+  (void)w;
+  (void)on;
 }
 /* the battery: unplugged (AC line off) or Battery saver on (the status flag) */
 int plat_power_saving(void) {
@@ -479,6 +471,10 @@ int plat_fullscreen_on(void) {
 void plat_fullscreen_toggle(void) {
   if (!sw)
     return;
+  if (mini_on()) { /* the mini player: back to the window first */
+    mini_set(0);
+    return;
+  }
   int full = (SDL_GetWindowFlags(sw) & SDL_WINDOW_FULLSCREEN_DESKTOP) == SDL_WINDOW_FULLSCREEN_DESKTOP;
   SDL_SetWindowFullscreen(sw, full ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP);
   fprintf(stderr, "[window] %s\n", full ? "windowed" : "fullscreen");

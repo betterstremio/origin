@@ -6,6 +6,7 @@
 #include "core/best.h"
 #include "core/keys.h"
 #include "core/store.h"
+#include "core/miniwin.h"
 #include "core/i18n.h"
 #include "ui/shared.h"
 #include "ui/osk.h"
@@ -1913,14 +1914,34 @@ void app_link(const char *url) {
   snprintf(linkPending, sizeof linkPending, "%s", url);
   SDL_AtomicUnlock(&linkLock);
 }
+#if !SB_WINDOWED
+/* the title of an origin://detail/<type>/<id> link: 1 its film is open, 0 another's is, -1 the link names no title */
+static int link_is_open(const char *u) {
+  const char *p = strstr(u, "/detail/"), *id = p ? strchr(p + 8, '/') : NULL;
+  char t[64];
+  if (!id || !strcspn(id + 1, "/?#"))
+    return -1;
+  snprintf(t, sizeof t, "%.*s", (int)strcspn(id + 1, "/?#"), id + 1);
+  return player_is(t);
+}
+#endif
 void app_link_tick(void) {
   if (!app_splash_done || SCR == SCR_LOGIN || app_overlay)
     return;
-#if !SB_WINDOWED
-  if (player_open())
-    return;
-#endif
   char u[512];
+#if !SB_WINDOWED
+  if (player_open()) { /* a film left open: it stays when the link names it, and closes for another title */
+    SDL_AtomicLock(&linkLock);
+    snprintf(u, sizeof u, "%s", linkPending);
+    int same = *u ? link_is_open(u) : -1;
+    if (*u && same)
+      linkPending[0] = 0; /* (nothing to open, or a broken link: any app can send one, the film goes on) */
+    SDL_AtomicUnlock(&linkLock);
+    if (!same)
+      player_close();
+    return;
+  }
+#endif
   SDL_AtomicLock(&linkLock);
   snprintf(u, sizeof u, "%s", linkPending);
   linkPending[0] = 0;
@@ -2211,21 +2232,38 @@ static void fs_none(int a, int b) {
   (void)a;
   (void)b;
 }
-#endif
-float app_fs_button(float right, float cy) {
-#if SB_WINDOWED
+static void mini_act(int a, int b) {
+  (void)a;
+  (void)b;
+  mini_set(1);
+}
+static float win_button(float right, float cy, const char *icon, void (*act)(int, int), Tween *lit) {
   const float D = 60; /* as the bar's items: nothing at rest, a grey disc under the pointer */
   float x = right - D, y = cy - D / 2;
   int over = PTR.on && PTR.x >= x && PTR.x < x + D && PTR.y >= y && PTR.y < y + D;
-  static Tween lit;
-  tween_to(&lit, over ? 1 : 0, 0.18f, EASE_CSS_EASE);
-  tween_tick(&lit, DT);
-  hit_add(x, y, D, D, fs_none, fs_act, 0, 0);
-  if (lit.v > 0.001f)
-    gfx_rrect(x, y, D, D, D / 2, WHITE_A((int)(46 * lit.v)));
-  icon_draw(plat_fullscreen_on() ? "nav_unfull" : "nav_full", x + 14, y + 14, 32,
-            col_mix(WHITE_A(204), WHITE_A(255), lit.v));
+  tween_to(lit, over ? 1 : 0, 0.18f, EASE_CSS_EASE);
+  tween_tick(lit, DT);
+  hit_add(x, y, D, D, fs_none, act, 0, 0);
+  if (lit->v > 0.001f)
+    gfx_rrect(x, y, D, D, D / 2, WHITE_A((int)(46 * lit->v)));
+  icon_draw(icon, x + 14, y + 14, 32, col_mix(WHITE_A(204), WHITE_A(255), lit->v));
   return D + 16;
+}
+#endif
+float app_mini_button(float right, float cy) {
+#if SB_WINDOWED
+  static Tween lit;
+  return win_button(right, cy, "nav_mini", mini_act, &lit);
+#else
+  (void)right;
+  (void)cy;
+  return 0;
+#endif
+}
+float app_fs_button(float right, float cy) {
+#if SB_WINDOWED
+  static Tween lit;
+  return win_button(right, cy, plat_fullscreen_on() ? "nav_unfull" : "nav_full", fs_act, &lit);
 #else
   (void)right;
   (void)cy;
@@ -2273,12 +2311,12 @@ void app_pointer_button(int down, float x, float y) {
 #if SB_WINDOWED
     if (player_open()) {
       const Hit *f = hit_at(x, y);
-      if (f && f->act == fs_act) {
+      if (f && (f->act == fs_act || f->act == mini_act)) {
         PTR.down = 3;
         PTR.act = *f;
         return;
       }
-    } /* over a film: its corner's fullscreen button is the window's, not the player's */
+    } /* over a film: its corner's two buttons are the window's, not the player's */
 #endif
     if (player_open()) {
       extern void player_ptr(int type, float x, float y);
@@ -2832,9 +2870,14 @@ void app_refresh_boards(void) {
   if (app_is_board(SCR))
     board_refresh_quiet();
 } /* in place: no row replays its entrance */
+static unsigned cwVersion;
 void app_cw_stale(void) {
   extern void board_cw_stale(void);
   board_cw_stale();
+  cwVersion++;
+}
+unsigned app_cw_version(void) {
+  return cwVersion;
 }
 void app_init(void) {
   nv_log_keys();
@@ -2945,6 +2988,8 @@ void app_away_tick(void) {
 #if SB_WINDOWED
     fprintf(stderr, "[life] back: one redraw on return\n");
 #else
+    NOW = SDL_GetTicks() / 1000.0; /* (app_tick did not run while away) */
+    player_back();
     fprintf(stderr, "[life] back: one redraw on return; playback stays paused until Play\n");
 #endif
   }
