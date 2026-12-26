@@ -133,7 +133,7 @@ static void draw_page(void) {
       gfx_rrect(x + 6, yy + ch - 8, (cw - 12) * (ci.pct > 1 ? 1 : ci.pct), 3, 1.5f, ACC | 0xff000000u);
     }
     gfx_scale_pop();
-    text_draw(it->name, x, yy + ch + 6, PH_TX_SMALL, 600, PH_TXT2, 0, cw, ALIGN_LEFT);
+    text_draw(phone_name(it), x, yy + ch + 6, PH_TX_SMALL, 600, PH_TXT2, 0, cw, ALIGN_LEFT);
     hit_add_hold(x, yy, cw, ch + 24, NULL, tap, hold, i, 0);
   }
   float end = gy + ((n + cols - 1) / cols) * rowH;

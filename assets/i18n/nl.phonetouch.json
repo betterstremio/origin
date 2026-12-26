@@ -1,0 +1,5 @@
+{
+  "Couldn’t reach the log service. Your network may block it: set Private DNS to dns.google in the device’s network settings, or try another network": "De logdienst is niet bereikbaar. Je netwerk blokkeert hem misschien: stel in de netwerkinstellingen van het apparaat ‘Privé-DNS’ in op dns.google, of probeer een ander netwerk",
+  "TMDB can't be reached on this network (your provider may block it). Set Private DNS to dns.google in the device's network settings": "TMDB is op dit netwerk niet bereikbaar (je provider blokkeert het misschien). Stel in de netwerkinstellingen van het apparaat Privé-DNS in op dns.google",
+  "Open the page, then pick or paste your export": "Open de pagina en kies of plak dan je export"
+}

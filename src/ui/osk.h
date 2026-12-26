@@ -35,6 +35,7 @@ void osk_system_open(const char *text, int kind);
 void nkb_close(void);
 /* where the field being typed is (layout units), for the system: iOS lifts the page if its keyboard would cover it */
 void nkb_field_rect(float x, float y, float w, float h);
+void text_place_top(void); /* a phone, before its keyboard opens: the field's place, just under the status bar */
 /* 1 when the keyboard that nkb_open showed has gone without the app closing it (Done, Menu); the app then ends the
    typing. 0 while it is up, and where the platform cannot say: SDL stays "text input active" after the system closed
    it, and a D-pad key that gets to the app is then what ends it (search.c) */

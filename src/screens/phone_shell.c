@@ -8,6 +8,7 @@
 #include "core/i18n.h"
 #include "core/hit.h"
 #include "core/stremio.h"
+#include "core/tmdb.h"
 #include "core/update.h"
 #include "ui/gfx.h"
 #include "ui/text.h"
@@ -97,7 +98,6 @@ static void tab_act(int scr, int b) {
   phone_go_tab(scr);
 }
 void phone_go_tab(int scr) {
-  extern void app_go_tab(Scr s);
   if (scr == SCR_SEARCH &&
       SCR != SCR_SEARCH) /* from Live TV, Search looks among the channels; from anywhere else not */
     search_set_live_only(SCR == SCR_DISC && board_is_live());
@@ -326,13 +326,50 @@ static void cw_marks(const Item *it, float x, float y, float w, float h, int pos
     gfx_rrect(x + 6, y + h - 9, (w - 12) * (it->progress > 1 ? 1 : it->progress), 3, 1.5f, WHITE_A(235));
   }
 }
+const char *phone_name(const Item *it) {
+  const TmdbLoc *L = tmdb_loc(it->type, it->id, 1);
+  return L && L->name && L->name[0] ? L->name : it->name;
+}
+const char *phone_story(const Item *it) {
+  const TmdbLoc *L = tmdb_loc(it->type, it->id, 1);
+  return L && L->overview && L->overview[0] ? L->overview : it->description;
+}
+const char *phone_logo(const Item *it, char *buf, size_t cap) {
+  const TmdbLoc *L = tmdb_loc(it->type, it->id, 1);
+  if (L && L->logo && L->logo[0])
+    snprintf(buf, cap, "%s", L->logo);
+  else if (L && L->noLogo)
+    buf[0] = 0;
+  else
+    sb_logo_of(it, buf, cap);
+  return buf;
+}
+/* the poster for a card of w x h: the translated one, but the item's own stays while it is on screen and the other is
+   still loading */
+const char *phone_poster_url(const Item *it, float w, float h, float r, char *buf, size_t cap) {
+  const char *own = sb_poster_of(it, buf, cap);
+  const TmdbLoc *L = tmdb_loc(it->type, it->id, 1);
+  if (!L || !L->poster || !L->poster[0] || card_is_channel(it))
+    return own;
+  Item t;
+  memset(&t, 0, sizeof t);
+  snprintf(t.poster, sizeof t.poster, "%s", L->poster);
+  char lb[512];
+  sb_poster_of(&t, lb, sizeof lb); /* (the size this device takes) */
+  int pw = (int)(w + 0.5f), ph = (int)(h + 0.5f);
+  if (own && *own && img_shaped_loaded(own, pw, ph, r, 1) && !img_get_shaped(lb, pw, ph, r, 1))
+    return own;
+  snprintf(buf, cap, "%s", lb);
+  return buf;
+}
 void phone_poster(const Item *it, float x, float y, float w, float h) {
   char pb[512];
-  const char *u = sb_poster_of(it, pb, sizeof pb);
+  const char *u = phone_poster_url(it, w, h, PH_R, pb, sizeof pb);
   if (!phone_art_fit(u, x, y, w, h, PH_R, card_is_channel(it) ? FIT_CONTAIN : 1) &&
       !(u && *u)) { /* no poster at all: its name on the card */
     gfx_rrect(x, y, w, h, PH_R, PH_SURF);
-    text_draw_wrapped(it->name, x + w / 2, y + h / 2 - 18, w - 16, 3, PH_TX_SMALL, 600, PH_TXT2, 0, ALIGN_CENTER, 0);
+    text_draw_wrapped(phone_name(it), x + w / 2, y + h / 2 - 18, w - 16, 3, PH_TX_SMALL, 600, PH_TXT2, 0, ALIGN_CENTER,
+                      0);
   }
   if (lib_item_watched(it)) {
     gfx_circle(x + w - 13, y + 13, 9, RGBA(0, 0, 0, 160));
@@ -357,7 +394,7 @@ void phone_wide(const Item *it, float x, float y, float w, float h) {
   if (it->ep && it->epName[0])
     snprintf(nm, sizeof nm, "%s", it->epName);
   else
-    snprintf(nm, sizeof nm, "%s", it->name);
+    snprintf(nm, sizeof nm, "%s", phone_name(it));
   text_draw(nm, x + 10, y + h - 30, PH_TX_SMALL + 1, 700, PH_TXT, 0, w - 20, ALIGN_LEFT);
   float p = it->progress;
   if (p > 0.001f) {
@@ -372,6 +409,9 @@ void phone_update_dot(float cx, float cy) {
   gfx_circle(cx, cy, 6, RGB(18, 18, 20));
   gfx_circle(cx, cy, 4.5f, ACC | 0xff000000u);
 }
+float phone_button_w(const char *label) {
+  return text_width(label, PH_TX_BODY, 700, 0) + 20 + 6 + 2 * 12 + 1;
+}
 float phone_button(const char *label, const char *icon, float x, float y, float w, float h, int primary, HitFn act,
                    int a, int b) {
   float tw = label && *label ? text_width(label, PH_TX_BODY, 700, 0) : 0, iw = icon ? 20 : 0,
@@ -379,7 +419,7 @@ float phone_button(const char *label, const char *icon, float x, float y, float 
   if (w <= 0)
     w = tw + iw + gap + 32;
   /* the label is held inside the button (a longer translation is cut with an ellipsis, never drawn past its edge) */
-  float room = w - 2 * 12 - iw - gap, maxw = 0;
+  float room = w - 2 * 8 - iw - gap, maxw = 0;
   if (tw > 0 && tw > room) {
     if (room < 16) {
       tw = 0;
@@ -404,4 +444,49 @@ float phone_button(const char *label, const char *icon, float x, float y, float 
   else
     hit_act(x, y, w, h, act, a, b);
   return w;
+}
+void phone_back_arrow(HitFn act) {
+  int m = ph_mirror_begin();
+  float cy = phone_top_inset() + PH_TOPBAR / 2;
+  gfx_circle(PH_M + 18, cy, 18, touch_pressed(NULL, act, 0, 0) ? WHITE_A(70) : WHITE_A(28));
+  ph_icon_dir("ph_back", PH_M + 6, cy - 12, 24, PH_TXT);
+  hit_act(0, cy - PH_TOPBAR / 2, 64, PH_TOPBAR, act, 0, 0);
+  ph_mirror_end(m);
+}
+float phone_ask(float a, int live, const char *title, const char *body, float extra, const PhoneAnswer *ans, int n,
+                HitFn outside, int oa) {
+  enum { PAD = 20, LH = 20, BTN = 48, GAP = 10 };
+  int m = ph_mirror_begin(), from = hit_count();
+  float st, sb, sl, sr, W = fminf(SB_W - 32, 440), w = W - 2 * PAD, x = (SB_W - W) / 2;
+  form_safe(&st, &sb, &sl, &sr);
+  st = phone_top_inset();
+  int tl = text_wrap_count(title, w, 2, 19, 800, -0.2f);
+  float fixed = 2 * PAD + tl * 25 + extra + PAD + n * (BTN + GAP) - GAP, room = SB_H - st - sb - 24 - fixed - 8;
+  int most = room < LH        ? 1
+             : room > 12 * LH ? 12
+                              : (int)(room / LH), /* (the answers always show) */
+      bl = body && *body ? text_wrap_count(body, w, most, PH_TX_BODY, 400, 0) : 0;
+  float H = fixed + (bl ? 8 + bl * LH : 0), y = st + (SB_H - st - sb - H) / 2;
+  gfx_opacity_push(a);
+  gfx_rect(0, 0, SB_W, SB_H, BLACK_A(150));
+  hit_act(0, 0, SB_W, SB_H, outside, oa, 0);
+  gfx_rrect(x, y, W, H, 18, PH_SURF);
+  hit_shield(x, y, W, H);
+  y += PAD;
+  text_draw_wrapped(title, x + PAD, y, w, 2, 19, 800, PH_TXT, -0.2f, ALIGN_LEFT, 25);
+  y += tl * 25;
+  if (bl) {
+    y += 8;
+    text_draw_wrapped(body, x + PAD, y, w, most, PH_TX_BODY, 400, PH_TXT2, 0, ALIGN_LEFT, LH);
+    y += bl * LH;
+  }
+  float at = y;
+  y += extra + PAD;
+  for (int i = 0; i < n; i++, y += BTN + GAP)
+    phone_button(ans[i].label, NULL, x + PAD, y, w, BTN, i == 0, ans[i].act, ans[i].a, 0);
+  gfx_opacity_pop();
+  if (!live)
+    hit_trim(from);
+  ph_mirror_end(m);
+  return at;
 }

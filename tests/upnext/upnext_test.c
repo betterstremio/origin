@@ -1,5 +1,6 @@
 /* tests/upnext: Up next's stepped list reading (src/core/upnext.c), no app. The reference is the code as it was before
-   the reading was split into steps (the whole mapping in one call); every budget must give its answer. */
+   the reading was split into steps (the whole mapping in one call), counting the bitfield in stremio-core's order;
+   every budget must give its answer. */
 #include "core/upnext.h"
 #include "core/creditprompt.h"
 #include "core/json.h"
@@ -25,46 +26,52 @@ static void copy_str(char *dst, size_t cap, const char *s) {
   snprintf(dst, cap, "%s", s ? s : "");
 }
 
-/* ---- the reference: the mapping as it was ------------------------------------------------------------------- */
-static int ref_cmp_vid(const void *a, const void *b) {
-  const double *x = a, *y = b;
-  if (x[0] != y[0])
-    return x[0] < y[0] ? -1 : 1;
-  if (x[1] != y[1])
-    return x[1] < y[1] ? -1 : 1;
-  return x[2] < y[2] ? -1 : x[2] > y[2] ? 1 : 0;
+/* ---- the reference: the mapping as it was, in stremio-core's order (VideoSortedVecAdapter) ---------------------- */
+#define REF_MAX 4096
+static double ref_whole(const cJSON *v, const char *k) { /* a whole number from 0, else -1 */
+  const cJSON *n = cJSON_GetObjectItemCaseSensitive(v, k);
+  return cJSON_IsNumber(n) && n->valuedouble >= 0 && n->valuedouble == (double)(long)n->valuedouble ? n->valuedouble
+                                                                                                    : -1;
 }
-static int ref_ordered_ids(const cJSON *videos, char ids[][80],
-                           int max) { /* (season, episode) order, those without both first, stable */
-  int n = 0;
+static int ref_cmp(const cJSON *a, const cJSON *b, int series) {
+  double as = ref_whole(a, "season"), ae = ref_whole(a, "episode"), bs = ref_whole(b, "season"),
+         be = ref_whole(b, "episode");
+  int ai = as >= 0 && ae >= 0, bi = bs >= 0 && be >= 0;
+  if (ai && bi) {
+    if (as == 0)
+      as = 4294967295.0;
+    if (bs == 0)
+      bs = 4294967295.0;
+    return as != bs ? (as < bs ? -1 : 1) : ae != be ? (ae < be ? -1 : 1) : 0;
+  }
+  if (ai != bi)
+    return ai ? -1 : 1;
+  const char *ar = js_str(a, "released", ""), *br = js_str(b, "released", ""); /* (ISO dates of one shape here) */
+  if (!*ar != !*br)
+    return *ar ? -1 : 1;
+  return series ? strcmp(ar, br) : strcmp(br, ar);
+}
+static int ref_ordered_ids(const cJSON *videos, char ids[][80]) {
+  static const cJSON *o[REF_MAX];
+  int n = 0, series = 0;
   const cJSON *v;
-  double keys[1024][3];
-  const cJSON *ptr[1024];
   cJSON_ArrayForEach(v, videos) {
-    if (n >= max || n >= 1024)
-      break;
-    const cJSON *s = cJSON_GetObjectItemCaseSensitive(v, "season"), *e = cJSON_GetObjectItemCaseSensitive(v, "episode");
-    int both = cJSON_IsNumber(s) && cJSON_IsNumber(e);
-    keys[n][0] = both ? s->valuedouble : -1e18;
-    keys[n][1] = both ? e->valuedouble : -1e18;
-    keys[n][2] = n;
-    ptr[n] = v;
-    n++;
+    if (ref_whole(v, "season") >= 0 && ref_whole(v, "episode") >= 0)
+      series = 1;
+    int dup = 0;
+    for (int i = 0; i < n && !dup; i++)
+      dup = !strcmp(js_str(o[i], "id", ""), js_str(v, "id", ""));
+    if (!dup)
+      o[n++] = v;
   }
-  int idx[1024];
+  for (int i = 1; i < n; i++)
+    for (int j = i; j > 0 && ref_cmp(o[j - 1], o[j], series) > 0; j--) {
+      v = o[j];
+      o[j] = o[j - 1];
+      o[j - 1] = v;
+    }
   for (int i = 0; i < n; i++)
-    idx[i] = i;
-  /* sort indices by keys */
-  double tmp[1024][3];
-  for (int i = 0; i < n; i++) {
-    tmp[i][0] = keys[i][0];
-    tmp[i][1] = keys[i][1];
-    tmp[i][2] = keys[i][2];
-  }
-  qsort(tmp, n, sizeof tmp[0], ref_cmp_vid);
-  for (int i = 0; i < n; i++)
-    copy_str(ids[i], 80, js_str(ptr[(int)tmp[i][2]], "id", ""));
-  (void)idx;
+    copy_str(ids[i], 80, js_str(o[i], "id", ""));
   return n;
 }
 static int ref_b64dec(const char *s, unsigned char *out, int cap) {
@@ -102,8 +109,8 @@ static void ref_map(const cJSON *lit, const cJSON *videos, int *flags) {
     flags[i] = 0;
   const cJSON *s = js_obj(lit, "state");
   const char *str = js_str(s, "watched", "");
-  static char ids[1024][80];
-  int nid = ref_ordered_ids(videos, ids, 1024);
+  static char ids[REF_MAX][80];
+  int nid = ref_ordered_ids(videos, ids);
   if (*str && nid) {
     char buf[4096];
     copy_str(buf, sizeof buf, str);
@@ -129,7 +136,7 @@ static void ref_map(const cJSON *lit, const cJSON *videos, int *flags) {
             }
           if (ai >= 0) {
             int off = alen - ai - 1;
-            static int w[1024];
+            static int w[REF_MAX];
             for (int i = 0; i < nid; i++) {
               int p = i + off;
               w[i] = p >= 0 && p < nid && (p >> 3) < (int)bn && ((bytes[p >> 3] >> (p & 7)) & 1);
@@ -281,11 +288,7 @@ static cJSON *make_videos(int nv, int shuffle, int quirks) {
   free(order);
   return a;
 }
-static int ordered_n(const cJSON *videos) {
-  const cJSON *ord[1024];
-  return sb_ordered_videos(videos, ord, 1024);
-}
-/* the library item's state: a bitfield over the first 1024 videos in order (anchored with an offset when shift != 0),
+/* the library item's state: a bitfield over the videos in order (anchored with an offset when shift != 0),
    some "nvEps" and "watchedEpisodes", the finished current video */
 static cJSON *make_item(const cJSON *videos, int mode, int shift, int nne, int nwe, const char *cur, double to,
                         double dur) {
@@ -294,22 +297,22 @@ static cJSON *make_item(const cJSON *videos, int mode, int shift, int nne, int n
   cJSON_AddStringToObject(s, "video_id", cur);
   cJSON_AddNumberToObject(s, "timeOffset", to);
   cJSON_AddNumberToObject(s, "duration", dur);
-  const cJSON *ord[1024];
-  int nid = sb_ordered_videos(videos, ord, 1024);
-  if (mode && nid) {
-    unsigned char bytes[256] = { 0 };
+  static char ord[REF_MAX][80];
+  int nid = mode ? ref_ordered_ids(videos, ord) : 0;
+  if (nid) {
+    unsigned char bytes[REF_MAX / 8] = { 0 };
     int ai = (int)rnd((unsigned)nid);
     for (int i = 0; i < nid; i++) {
       int p = i + shift;
       if (p >= 0 && p < nid && rnd(3) != 0)
         bytes[p >> 3] |= (unsigned char)(1 << (p & 7));
     }
-    unsigned char comp[512];
+    unsigned char comp[1024];
     uLongf cn = sizeof comp;
     compress(comp, &cn, bytes, (uLong)((nid + 7) / 8));
-    char b64[800], out[1024];
+    char b64[1400], out[1500];
     ref_b64enc(comp, (int)cn, b64);
-    snprintf(out, sizeof out, "%s:%d:%s", js_str(ord[ai], "id", ""), ai + 1 + shift, b64);
+    snprintf(out, sizeof out, "%s:%d:%s", ord[ai], ai + 1 + shift, b64);
     cJSON_AddStringToObject(s, "watched", mode == 2 ? "garbage" : out);
   }
   int nv = cJSON_GetArraySize(videos);
@@ -334,10 +337,11 @@ static cJSON *make_item(const cJSON *videos, int mode, int shift, int nne, int n
   return l;
 }
 static long setup_cost_of(int nv) {
-  int n = nv < 1024 ? nv : 1024, lg = 0;
-  while ((1 << lg) < n)
+  int lg = 0;
+  while ((1 << lg) < nv)
     lg++;
-  return (long)n * (lg + 2) + 128;
+  long c = 2L * nv * (lg + 2) + 128;
+  return c < 100000 ? c : 100000;
 }
 
 /* ---- the checks --------------------------------------------------------------------------------------------- */
@@ -406,8 +410,7 @@ static void compare_case(const char *what, int nv, int shuffle, int quirks, int 
 }
 
 static void test_equivalence(void) {
-  (void)ordered_n;
-  int sizes[] = { 0, 1, 2, 7, 40, 150, 700, 1100 };
+  int sizes[] = { 0, 1, 2, 7, 40, 150, 700, 1300 };
   for (size_t i = 0; i < sizeof sizes / sizeof *sizes; i++)
     for (int variant = 0; variant < 8; variant++) {
       char what[96];
@@ -551,6 +554,120 @@ static void test_many_titles(void) {
   }
 }
 
+/* a list written by hand: "id:season:episode" with "-" for none, one space between; the date is PAST */
+static cJSON *list_of(const char *spec) {
+  cJSON *a = cJSON_CreateArray();
+  while (*spec) {
+    int se, ep, used = 0;
+    cJSON *v = cJSON_CreateObject();
+    char id[40];
+    if (sscanf(spec, "%d:%d%n", &se, &ep, &used) == 2) {
+      snprintf(id, sizeof id, "tt1:%d:%d", se, ep);
+      cJSON_AddNumberToObject(v, "season", se);
+      cJSON_AddNumberToObject(v, "episode", ep);
+    } else {
+      sscanf(spec, "%39s%n", id, &used);
+    }
+    cJSON_AddStringToObject(v, "id", id);
+    cJSON_AddStringToObject(v, "released", PAST);
+    cJSON_AddItemToArray(a, v);
+    spec += used;
+    while (*spec == ' ')
+      spec++;
+  }
+  return a;
+}
+static cJSON *item_of(const char *anchor, int len, const unsigned char *bits, int nb) {
+  cJSON *l = cJSON_CreateObject(), *s = cJSON_AddObjectToObject(l, "state");
+  unsigned char comp[1024];
+  uLongf cn = sizeof comp;
+  compress(comp, &cn, bits, (uLong)nb);
+  char b64[1400], out[1500];
+  ref_b64enc(comp, (int)cn, b64);
+  snprintf(out, sizeof out, "%s:%d:%s", anchor, len, b64);
+  cJSON_AddStringToObject(s, "watched", out);
+  return l;
+}
+static void check_flags(const char *what, const cJSON *l, const cJSON *videos, const char *want) {
+  int f[64], n = cJSON_GetArraySize(videos);
+  sb_watched_map(l, videos, f);
+  for (int i = 0; i < n; i++)
+    CHECK(f[i] == (want[i] == '1'), "%s: video %d read as %d, want %c", what, i, f[i], want[i]);
+}
+/* marks other apps and older versions of this one wrote */
+static void test_other_writers(void) {
+  /* an addon lists the specials first; Stremio counts them last. Seen there: 1:1, 1:2 and the special 0:1 */
+  cJSON *v = list_of("0:1 0:2 1:1 1:2 1:3 2:1");
+  cJSON *l = item_of("tt1:0:1", 5, (const unsigned char[]){ 0x13 }, 1);
+  check_flags("a special seen in Stremio", l, v, "101100");
+  /* and one more episode marked here keeps the rest, in the same order */
+  int f[6];
+  sb_watched_map(l, v, f);
+  f[4] = 1;
+  char *w = sb_watched_bits(v, f);
+  cJSON *l2 = item_of("tt1:0:1", 5, (const unsigned char[]){ 0x17 }, 1);
+  CHECK(w && !strcmp(w, js_str(js_obj(l2, "state"), "watched", "")), "written as %s", w);
+  free(w);
+  cJSON_Delete(l2);
+  cJSON_Delete(l);
+  /* this app's own older marks, the specials counted first: 0:1, 1:1 and 1:2 */
+  l = item_of("tt1:1:2", 4, (const unsigned char[]){ 0x0d }, 1);
+  check_flags("older marks with a special", l, v, "101100");
+  cJSON_Delete(l);
+  l = item_of("tt1:0:2", 2, (const unsigned char[]){ 0x02 }, 1);
+  check_flags("older marks, a special alone", l, v, "010000");
+  cJSON_Delete(l);
+  cJSON_Delete(v);
+  /* episodes added since: the anchor moves the marks to their place */
+  v = list_of("0:1 1:1 1:2 1:3 1:4 extra");
+  l = item_of("tt1:1:2", 2, (const unsigned char[]){ 0x03 }, 1);
+  check_flags("newer episodes", l, v, "011000");
+  cJSON_Delete(l);
+  /* a video without numbers comes after the specials */
+  l = item_of("extra", 6, (const unsigned char[]){ 0x21 }, 1);
+  check_flags("a video without numbers", l, v, "010001");
+  cJSON_Delete(l);
+  int none[6] = { 0 };
+  w = sb_watched_bits(v, none);
+  CHECK(w && !strncmp(w, "tt1:1:1:1:", 10) && !sb_watched_bits_any(w), "nothing seen: %s", w);
+  free(w);
+  cJSON_Delete(v);
+  v = cJSON_CreateArray();
+  w = sb_watched_bits(v, none);
+  CHECK(w && !strncmp(w, "undefined:1:", 12), "no videos: %s", w);
+  free(w);
+  cJSON_Delete(v);
+}
+/* a series of 1500 episodes: what was seen past number 1024 is read, kept and written back */
+static void test_long_series(void) {
+  enum { N = 1500 };
+  cJSON *v = make_videos(N, 1, 0);
+  static int f[N], g[N];
+  for (int i = 0; i < N; i++) {
+    const cJSON *e = cJSON_GetArrayItem(v, i);
+    f[i] = (js_num(e, "season", 0) - 1) * 20 + js_num(e, "episode", 0) <= 1400;
+  }
+  char *w = sb_watched_bits(v, f);
+  CHECK(w && !strncmp(w, "tt0001:70:20:1400:", 18), "written as %.40s", w);
+  cJSON *l = cJSON_CreateObject(), *s = cJSON_AddObjectToObject(l, "state");
+  cJSON_AddStringToObject(s, "watched", w ? w : "");
+  sb_watched_map(l, v, g);
+  CHECK(!memcmp(f, g, sizeof f), "a long series is not read back as written");
+  free(w);
+  cJSON_Delete(l);
+  cJSON_Delete(v);
+  /* far longer than a frame's share of list reading: still answered */
+  v = make_videos(12000, 0, 0);
+  l = make_item(v, 0, 0, 0, 0, "tt0001:1:1", 97, 100);
+  UpNextPick p;
+  long used;
+  int frames;
+  read_title(l, v, 9, 9, 200000, &p, &used, &frames);
+  CHECK(!strcmp(p.next, "tt0001:1:2"), "12000 episodes: %s", p.next);
+  cJSON_Delete(l);
+  cJSON_Delete(v);
+}
+
 int main(void) {
   CHECK(!credit_prompt_due(1320, 1235, 1, 0, 0), "85 seconds left without markers");
   CHECK(credit_prompt_due(1320, 1305, 1, 0, 0), "15 seconds left");
@@ -560,6 +677,8 @@ int main(void) {
   CHECK(credit_prompt_due(7200, 7115, 0, 0, 0), "movie recommendations");
   CHECK(episode_credit_lead(85) == 15 && episode_credit_lead(12) == 12, "learned estimate");
   test_equivalence();
+  test_other_writers();
+  test_long_series();
   test_huge_title();
   test_invalidation();
   test_many_titles();

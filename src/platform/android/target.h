@@ -3,6 +3,7 @@
 #ifndef SB_TARGET_H
 #define SB_TARGET_H
 #define SB_NOWPLAYING 1
+#define SB_PIP_APP 1 /* a phone's Picture in Picture: a film goes on in a small window (plat_pip_*) */
 #define SB_SEEK_PREVIEW 1
 #define SB_SEARCH_IME 1
 #define SB_KEYBOARD_KINDS 1 /* the input method is told each field's kind (plat_keyboard_field, bridge_android.c) */

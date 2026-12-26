@@ -152,8 +152,9 @@ static int mirror_pick(const cJSON *it) {
   if (cJSON_IsString(it))
     return it->valuestring && strlen(it->valuestring) <= MIRROR_STR_MAX;
   /* (the account's name and e-mail; the Kids lock, so that a folder the system empties does not end Kids mode;
-     Home's rows, picked one by one) */
-  return (!strcmp(it->string, "user") || !strcmp(it->string, "deviceKidsLock") || !strcmp(it->string, "homeRows")) &&
+     Home's rows and the Catalogue's, picked one by one) */
+  return (!strcmp(it->string, "user") || !strcmp(it->string, "deviceKidsLock") || !strcmp(it->string, "homeRows") ||
+          !strcmp(it->string, "catalogueRows")) &&
          cJSON_IsObject(it);
 }
 static void mirror_failed(void) { /* the snapshot could not be made or kept: the copy kept so far stays, the next flush tries again */
@@ -300,6 +301,13 @@ void store_init(const char *dataDir) {
     if (good && !store_write_atomic(bak, good, n))
       fprintf(stderr, "[store] could not write %s\n", bak);
     free(good);
+  } else if ((root = load_json(bak, NULL))) {
+    /* None there, but the last good copy is: a damaged state.json was set aside and the copy that ran in its place was
+       never written back (a full disk, a crash before the first save). A sign-out removes the copy, so this is not one
+     */
+    fprintf(stderr, "[store] there is no state.json: using the last good copy, state.json.bak\n");
+    dirty = 1;
+    dirtyAt = 0;
   }
 #if SB_STATE_MIRROR
   if (!root && present == 0) { /* no state.json and no last good copy: the system emptied the folder, or this is a first start */

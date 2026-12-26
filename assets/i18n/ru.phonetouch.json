@@ -1,0 +1,5 @@
+{
+  "Couldn’t reach the log service. Your network may block it: set Private DNS to dns.google in the device’s network settings, or try another network": "Не удаётся связаться со службой журналов. Возможно, её блокирует ваша сеть: укажите dns.google в «Частный DNS-сервер» в настройках сети устройства или попробуйте другую сеть",
+  "TMDB can't be reached on this network (your provider may block it). Set Private DNS to dns.google in the device's network settings": "TMDB недоступен в этой сети (возможно, его блокирует провайдер). В настройках сети устройства установите Частный DNS на dns.google",
+  "Open the page, then pick or paste your export": "Откройте страницу, затем выберите или вставьте экспорт"
+}

@@ -136,6 +136,7 @@ void gfx_tex_free(GLuint tex);
    opacity now (1 = settled), so a placeholder under it can stay until it is */
 void gfx_tex_fade_in(GLuint tex);
 float gfx_tex_fade(GLuint tex);
+int gfx_fading(void); /* the last frame drew a picture that had not faded in yet */
 /* an image in a rounded rectangle; uv = the part of the texture shown (cover-crop), tint = colour multiplier */
 /* liquid glass: tex a blurred picture of what is behind (u0..v1 the part under this box), drawn in towards the edges
    by up to `pull` units with a colour fringe, its colours richer */

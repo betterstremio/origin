@@ -180,7 +180,7 @@ typedef struct Job {
   double capsCapAt;
   int cineTi;
   char loc[3], locRegion[3]; /* the language TMDB is asked for a trailer in ("" = none: IMDb as ever) */
-  char locName[64];
+  char locName[64], own[20]; /* own: the YouTube id of the one the title's metadata marks in that language */
   int locPhase, locOnly; /* 1 while TMDB / the video is being asked; 0 once answered or given up; locOnly: no IMDb */
   double locCapAt;
   unsigned locReq; /* the TMDB request in flight for it */
@@ -951,16 +951,15 @@ static void cinemeta_yt(Job *j) {
   cine_next(j);
 }
 
-/* ---- a trailer in the wanted language: TMDB lists a title's videos with their language; the YouTube one in it is
-   played (the same resolver as the fallback), else IMDb's as ever. Never a reason to wait: no key, no network, no such
+/* ---- a trailer in the wanted language: the title's own metadata can mark one (an addon set to that language), and
+   TMDB lists a title's videos with their language; the YouTube one in it is played (the same resolver as the
+   fallback), else IMDb's as ever. Never a reason to wait: no key, no network, no such
    video, an unresolved one or more than 6 s all end in the usual lookup. The answer for a title is kept a day.
    ---------------- */
 #define LOC_PREVIEW_WAIT 2.5 /* a Home preview waits this long for the localized trailer, then IMDb's plays */
 int trailer_lang(char two[3], char region[3]) {
-  if (!trailerloc_code(store_get("trailerLang", "auto"), audiolang_auto(), store_get("defaultAudioTrack", "eng"),
-                       i18n_lang(), two, region))
-    return 0;
-  return tmdb_has_key();
+  return trailerloc_code(store_get("trailerLang", "auto"), audiolang_auto(), store_get("defaultAudioTrack", "eng"),
+                         i18n_lang(), two, region);
 }
 /* the answer kept for this job's key, delivered on the next tick; 0 when there is none */
 static int use_cached(Job *j) {
@@ -996,6 +995,7 @@ static void loc_stop(Job *j) {
     j->locReq = 0;
   }
 }
+static void loc_tmdb(Job *j);
 static void loc_giveup(Job *j) {
   if (!j->locPhase)
     return;
@@ -1007,7 +1007,11 @@ static void on_loc_url(Job *j, const char *vid, const char *url, const char *err
   if (!j->locPhase)
     return; /* given up meanwhile: the usual lookup is running */
   if (!*url) {
-    loc_giveup(j);
+    if (j->own[0]) { /* the addon's does not play: TMDB may know another */
+      j->own[0] = 0;
+      loc_tmdb(j);
+    } else
+      loc_giveup(j);
     return;
   }
   j->locPhase = 0;
@@ -1054,7 +1058,7 @@ static void on_loc_find(int st, const unsigned char *body, size_t len, void *ud)
     TmdbTitleRef title = tmdb_find_result(r, j->type);
     if (title.id) {
       j->refs++;
-      j->locReq = tmdb_title_videos(title, j->loc, on_loc_videos, j);
+      j->locReq = tmdb_title_videos(title, j->loc, j->locRegion, on_loc_videos, j);
       if (!j->locReq) {
         j->refs--;
         loc_giveup(j);
@@ -1072,11 +1076,21 @@ static void on_loc_find(int st, const unsigned char *body, size_t len, void *ud)
   job_unref(j);
 }
 static void loc_begin(Job *j) {
-  char k[40], p[160];
-  loc_key(j, k, sizeof k);
-  const cJSON *c = memo_get(locCache, k, 24 * 3600);
   j->locPhase = 1;
   j->locCapAt = now_s() + (j->locOnly ? LOC_PREVIEW_WAIT : 6.0);
+  if (j->own[0])
+    yt_resolve(j, j->own, on_loc_url); /* (locName is its name) */
+  else
+    loc_tmdb(j);
+}
+static void loc_tmdb(Job *j) {
+  char k[40], p[160];
+  if (!valid_tt(j->imdb, 5, 10) || !tmdb_has_key()) {
+    loc_giveup(j);
+    return;
+  }
+  loc_key(j, k, sizeof k);
+  const cJSON *c = memo_get(locCache, k, 24 * 3600);
   if (c) {
     const char *vid = js_str(c, "key", "");
     if (*vid) {
@@ -1394,8 +1408,8 @@ static void cl_pump(void) {
 
 /* ---- the API ----------------------------------------------------------------------------------------- */
 /* type: the title's own ("movie", "series"), when it is known: TMDB lists a series and a film apart */
-static unsigned find_job(const char *imdbId, const char *type, const char *ytIds, int lowQuality, int locOnly,
-                         TrailerCb cb, void *ud) {
+static unsigned find_job(const cJSON *meta, const char *imdbId, const char *type, const char *ytIds, int lowQuality,
+                         int locOnly, TrailerCb cb, void *ud) {
   Job *j = calloc(1, sizeof *j);
   j->tok = nextTok++;
   j->lq = !!lowQuality;
@@ -1407,12 +1421,15 @@ static unsigned find_job(const char *imdbId, const char *type, const char *ytIds
   j->locOnly = locOnly;
   cpy(j->imdb, sizeof j->imdb, imdbId);
   cpy(j->type, sizeof j->type, type);
-  if (!valid_tt(j->imdb, 5, 10) || !trailer_lang(j->loc, j->locRegion))
-    j->loc[0] = j->locRegion[0] = 0;
+  int wanted = trailer_lang(j->loc, j->locRegion);
+  if (wanted)
+    trailerloc_own(meta, j->loc, j->locRegion, j->own, j->locName);
+  if (!wanted || (!j->own[0] && !(valid_tt(j->imdb, 5, 10) && tmdb_has_key())))
+    j->loc[0] = j->locRegion[0] = 0; /* nobody to ask for one */
   snprintf(j->fallbackKey, sizeof j->fallbackKey, "%s|%s|%d", j->imdb, ytIds ? ytIds : "", j->lq);
   if (j->loc[0]) /* (what is kept under it is a trailer in that language, never the fallback) */
-    snprintf(j->key, sizeof j->key, "%s|%d|%s%s%s|loc", j->imdb, j->lq, j->loc, j->locRegion[0] ? "-" : "",
-             j->locRegion);
+    snprintf(j->key, sizeof j->key, "%s|%d|%s%s%s|%s|loc", j->imdb, j->lq, j->loc, j->locRegion[0] ? "-" : "",
+             j->locRegion, j->own);
   else
     cpy(j->key, sizeof j->key, j->fallbackKey);
   j->deadline =
@@ -1436,10 +1453,11 @@ static unsigned find_job(const char *imdbId, const char *type, const char *ytIds
   return tok;
 }
 unsigned trailer_find(const char *imdbId, const char *ytIds, int lowQuality, TrailerCb cb, void *ud) {
-  return find_job(imdbId, NULL, ytIds, lowQuality, 0, cb, ud);
+  return find_job(NULL, imdbId, NULL, ytIds, lowQuality, 0, cb, ud);
 }
-unsigned trailer_find_loc(const char *imdbId, const char *type, int lowQuality, TrailerCb cb, void *ud) {
-  return find_job(imdbId, type, NULL, lowQuality, 1, cb, ud);
+unsigned trailer_find_loc(const cJSON *meta, const char *imdbId, const char *type, int lowQuality, TrailerCb cb,
+                          void *ud) {
+  return find_job(meta, imdbId, type, NULL, lowQuality, 1, cb, ud);
 }
 unsigned trailer_find_meta(const cJSON *meta, const char *id, int lowQuality, TrailerCb cb, void *ud) {
   /* an addon's trailer given as a plain video address (a stream with a url, not a YouTube id): played as it is */
@@ -1487,7 +1505,7 @@ unsigned trailer_find_meta(const cJSON *meta, const char *id, int lowQuality, Tr
     jobs = j;
     return j->tok;
   }
-  return find_job(imdb, js_str(meta, "type", ""), yt, lowQuality, 0, cb, ud);
+  return find_job(meta, imdb, js_str(meta, "type", ""), yt, lowQuality, 0, cb, ud);
 }
 void trailer_cancel(unsigned tok) {
   for (Job *j = jobs; j; j = j->next)
@@ -1513,8 +1531,13 @@ void trailer_tick(void) {
       deliver(j);
       j->refs--;
     }
-    if (j->locPhase && t >= j->locCapAt)
-      loc_giveup(j); /* TMDB or the video took too long: the usual lookup */
+    if (j->locPhase && t >= j->locCapAt) { /* TMDB or the video took too long */
+      if (!j->locOnly)
+        loc_giveup(j); /* the usual lookup */
+      else if (!j->sent)
+        send(j, err_obj("timeout")); /* (a preview: IMDb's plays now, and what still comes in is kept, so the next
+                                        time on this card has it) */
+    }
     if (j->imdbRetryAt && t >= j->imdbRetryAt) {
       j->imdbRetryAt = 0;
       imdb_ask(j);

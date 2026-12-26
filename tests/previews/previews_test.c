@@ -11,7 +11,7 @@ static int test_clock(struct timespec *t) {
 #include "../../src/core/bgtrailer.c"
 
 static int fails, saving, loads, hides, clipsWanted, searches;
-static const char *mode = "";
+static const char *mode = "", *lang; /* lang: the Trailer language setting, NULL while never set */
 static char loaded[256];
 unsigned anim_moves;
 
@@ -25,7 +25,7 @@ int plat_mem_total_mb(void) {
   return 8000;
 }
 const char *store_get(const char *key, const char *def) {
-  return !strcmp(key, "bgPreview") && mode[0] ? mode : def;
+  return !strcmp(key, "trailerLang") && lang ? lang : !strcmp(key, "bgPreview") && mode[0] ? mode : def;
 }
 void store_set(const char *key, const char *value) {}
 const char *T(const char *s) {
@@ -51,15 +51,22 @@ void best_hdr_of(const char *label, char *out, size_t cap) {
 unsigned trailer_find(const char *imdbId, const char *ytIds, int low, TrailerCb cb, void *ud) {
   return 0;
 }
-unsigned trailer_find_loc(const char *imdbId, const char *type, int low, TrailerCb cb, void *ud) {
-  return 0;
+static TrailerCb locCb;
+static void *locUd;
+unsigned trailer_find_loc(const cJSON *meta, const char *imdbId, const char *type, int low, TrailerCb cb, void *ud) {
+  locCb = cb;
+  locUd = ud;
+  return 1;
+}
+cJSON *sb_meta_cached(const char *type, const char *id) {
+  return NULL;
 }
 unsigned trailer_find_meta(const cJSON *meta, const char *id, int low, TrailerCb cb, void *ud) {
   return 0;
 }
 void trailer_cancel(unsigned t) {}
 int trailer_lang(char two[3], char region[3]) {
-  return 0;
+  return lang != NULL;
 }
 const char *trailer_imdb_id(const cJSON *meta, const char *id, char *out, size_t cap) {
   out[0] = 0;
@@ -207,6 +214,28 @@ int main(void) {
   resolved("tt2");
   rest(&B, NULL, 0.6f, 3);
   check("moved to it meanwhile: its answer still counts", !strcmp(loaded, "http://debrid/tt2"));
+
+  /* another language wanted for trailers: the card's own clip is English */
+  fresh("", 0);
+  lang = "pob";
+  locCb = NULL;
+  rest(&A, NULL, 0, 3);
+  check("a language named: the trailer in it is looked for first", locCb && !loads);
+  Trailer t = { .url = "http://yt/pt" };
+  if (locCb)
+    locCb(&t, NULL, locUd);
+  rest(&A, NULL, 3, 4);
+  check("and it plays, past its opening card", !strcmp(loaded, "http://yt/pt") && bgt_trailer_skip() > 0);
+  fresh("", 0);
+  rest(&A, NULL, 0, 3);
+  if (locCb)
+    locCb(NULL, "unavailable", locUd);
+  rest(&A, NULL, 3, 4);
+  check("none in it: the clip", !strcmp(loaded, "http://clip/tt1") && bgt_trailer_skip() == 0);
+  fresh("", 0);
+  lang = "auto";
+  rest(&A, NULL, 0, 3);
+  check("following the audio's language: the clip, at once", !strcmp(loaded, "http://clip/tt1"));
 
   printf(fails ? "%d FAILED\n" : "all passed\n", fails);
   return fails != 0;

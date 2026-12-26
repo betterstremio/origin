@@ -217,7 +217,7 @@ class Nntp(socketserver.StreamRequestHandler):
                     w.write(b"481 too many connections\r\n")
                     return
                 authed = user == USER and " ".join(parts[2:]) == PASSWORD
-                w.write(b"281 ok\r\n" if authed else b"481 rejected\r\n")
+                w.write(b"281 ok\r\n" if authed else b"481 Connection refused: wrong login\r\n")
             elif verb in ("BODY", "STAT") and len(parts) == 2:
                 if not authed:
                     w.write(b"480 sign in first\r\n")

@@ -1740,10 +1740,10 @@ int main(int argc, char **argv) {
     } /* development: play a stream straight away */
     /* at rest the screen keeps its last frame and the loop waits for input, drawing twice a second for what changes
        by itself (a clock, a caret) and at once when an answer arrives (a row; a picture asked for by that draw brings
-       the full rate back until it is in). A phone rests with no finger down, nothing scrolling or loading and nothing
-       pressed for 1.5 s; a window once it has been left alone for DEEP_IDLE_S, 30 s (on battery DEEP_IDLE_BATTERY_S,
-       10 s: the idle rate above) with no slide coming and no screensaver. Both with no film, or a paused one left
-       alone, and no notice on the screen. A TV and a scripted run draw every frame */
+       the full rate back until it is in). A phone rests with no finger down, nothing scrolling, moving or loading and
+       nothing pressed for 1.5 s; a window once it has been left alone for DEEP_IDLE_S, 30 s (on battery
+       DEEP_IDLE_BATTERY_S, 10 s: the idle rate above) with no slide coming and no screensaver. Both with no film, or a
+       paused one left alone, and no notice on the screen. A TV and a scripted run draw every frame */
     int covered = 0;
     if (!script && !shot && !stress_on()) {
       static Uint32 lastDraw;
@@ -1766,24 +1766,21 @@ int main(int argc, char **argv) {
         int q, w2;
         img_queue_stats(&q, &w2);
         BgtState bs = bgt_state();
-        rest = !q && !w2 && (bs == BGT_OFF || bs == BGT_GONE);
+        /* a tween or timer that moved in the last drawn frame (a tablet's hero changing over, the clock's minute fade,
+           a row fading in) is played out at the full rate, not stepped twice a second; one that never stops does not
+           hold the rest off for more than 3 s. So is a picture still fading in, or a line still on its way */
+        static Uint32 movingSince;
+        if (anim_moves == moves)
+          movingSince = 0;
+        else if (!movingSince)
+          movingSince = SDL_GetTicks() | 1;
+        int moving = movingSince && SDL_GetTicks() - movingSince < 3000;
+        rest = !q && !w2 && !moving && !gfx_fading() && !text_pending() && (bs == BGT_OFF || bs == BGT_GONE);
         if (form_touch())
           rest = rest && !touch_busy() && app_idle() > 1.5f;
         else
 #if SB_WINDOWED
-        {
-          /* a tween or timer that moved in the last drawn frame (the clock's minute fade, a row fading in) is played
-             out at the full rate, not stepped twice a second; one that never stops does not hold the rest off for
-             more than 3 s */
-          static Uint32 movingSince;
-          if (anim_moves == moves)
-            movingSince = 0;
-          else if (!movingSince)
-            movingSince = SDL_GetTicks() | 1;
-          int moving = movingSince && SDL_GetTicks() - movingSince < 3000;
-          rest = rest && dDeep && !board_slides_on() && !saver_on() && (player_open() || video_state() == VID_IDLE) &&
-                 !moving;
-        }
+          rest = rest && dDeep && !board_slides_on() && !saver_on() && (player_open() || video_state() == VID_IDLE);
 #else
           rest = 0;
 #endif
@@ -1884,6 +1881,10 @@ int main(int argc, char **argv) {
             gfx_flush();
           }
       } /* full-screen layers */
+#if SB_PIP_APP
+      else if (plat_pip_on())
+        player_pip_draw(); /* the small window over another app: the film's own, nothing else */
+#endif
       else {
         { /* the start screen of a phone hides the page under it completely: the page still runs (it asks for its
              pictures as it draws), but nothing of it is painted, which is most of the cost of those frames */

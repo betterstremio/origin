@@ -35,6 +35,7 @@
 #include <string.h>
 #include <strings.h>
 #include <time.h>
+#include "core/epid.h"
 #include "core/hit.h"
 #include "core/reltime.h"
 
@@ -226,7 +227,7 @@ static int watched_now(void) {
   cJSON *it = lib_get(ID());
   if (!it)
     return 0;
-  return is_series() ? lib_series_marked_all(it, js_arr(D.meta, "videos")) : lib_movie_watched(it);
+  return is_series() ? lib_series_watched(it, js_arr(D.meta, "videos")) : lib_movie_watched(it);
 }
 static const char *first_unwatched(void) {
   for (int s = 0; s < D.nseasons; s++) {
@@ -1529,15 +1530,10 @@ static void ep_label(const char *vid, char *out, size_t cap) {
     snprintf(out, cap, "%s%s%s", y, *y && *rt ? "  " : "", rt);
     return;
   }
-  const char *c = strrchr(vid, ':');
+  long se, ep;
   out[0] = 0;
-  if (c) {
-    const char *p = c - 1;
-    while (p > vid && *p != ':')
-      p--;
-    if (*p == ':')
-      snprintf(out, cap, "S%d · E%d", atoi(p + 1), atoi(c + 1));
-  }
+  if (epid_read(vid, &se, &ep))
+    snprintf(out, cap, "S%ld · E%ld", se, ep);
   for (int i = 0; i < D.neps; i++)
     if (!strcmp(js_str(D.eps[i], "id", ""), vid)) {
       const char *n = js_str(D.eps[i], "name", js_str(D.eps[i], "title", ""));
@@ -2604,11 +2600,11 @@ static void draw(void) {
     /* more seasons that way: arrows at the edges */
     float ml = D.seasonsX.v > 2 ? 1 : 0, mr = D.seasonsX.v < tot - vw - 2 ? 1 : 0;
     if (ml)
-      text_draw("\xe2\x80\xb9", rtl ? X1 - 2 : X0 + 2, sy - 2, 44, 300, WHITE_A(255), 0, 0,
+      text_draw(rtl ? "\xe2\x80\xba" : "\xe2\x80\xb9", rtl ? X1 - 2 : X0 + 2, sy - 2, 44, 300, WHITE_A(255), 0, 0,
                 rtl ? ALIGN_RIGHT : ALIGN_LEFT);
     if (mr)
-      text_draw("\xe2\x80\xba", rtl ? X1 - vw + 2 : X0 + vw - 2, sy - 2, 44, 300, WHITE_A(255), 0, 0,
-                rtl ? ALIGN_LEFT : ALIGN_RIGHT);
+      text_draw(rtl ? "\xe2\x80\xb9" : "\xe2\x80\xba", rtl ? X1 - vw + 2 : X0 + vw - 2, sy - 2, 44, 300, WHITE_A(255),
+                0, 0, rtl ? ALIGN_LEFT : ALIGN_RIGHT);
     /* the episodes */
     float ey = sy + sgap;
     /* the lines of synopsis a focused (grown) episode has room for once the page has slid up to them: the third would

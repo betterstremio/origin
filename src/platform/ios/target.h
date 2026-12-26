@@ -8,6 +8,7 @@
 #define SB_PKG_KIND "_ios.ipa"
 #define SB_DL_SUFFIX ".dylib"
 #define SB_GAMEPAD 1 /* a game controller (MFi, Xbox, PlayStation) moves the focus: core/gamepad.c through SDL */
+#define SB_AUDIO_DELAY 1 /* the player's Audio list moves the sound earlier or later (mpv) */
 #define SB_HAS_USB 0
 #define SB_NOWPLAYING 1 /* Now Playing and the system media commands (platform/apple/nowplaying.h) */
 #define SB_BG_AUDIO 1 /* Settings > Playback > Play in the background: a film's sound goes on with the app away */
