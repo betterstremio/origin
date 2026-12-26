@@ -19,6 +19,7 @@
 #include "ui/qr.h"
 #include "core/net.h"
 #include "core/store.h"
+#include "core/recentq.h"
 #include "platform/plat.h"
 #include "ui/osk.h"
 #include "core/form.h"
@@ -69,7 +70,7 @@ static struct {
   int built;
   ItemList items;
   char sug[6][128];
-  int nsug;
+  int nsug, recent; /* recent: they are the last searches (the box is empty), and the last one is Clear */
   int loading, final;
   ItemList top, cat[NCAT], col; /* IMDb's, the catalogs', and the TMDB collections whose name fits (cards, first) */
   int colDone;
@@ -351,11 +352,29 @@ static size_t query_prefix(const char *text, size_t limit) {
 }
 static void copy_query(const char *query) {
   size_t len = query_prefix(query, 40);
-  memcpy(S.q, query, len);
+  memmove(S.q, query, len);
   S.q[len] = 0;
+  if (S.recent)
+    S.recent = S.nsug = 0;
+}
+/* the box is empty: the last searches stand where the suggestions will, and Clear after them */
+static void recent_show(void) {
+  char w[RQ_MAX][RQ_CAP];
+  _Static_assert(RQ_MAX < sizeof S.sug / sizeof *S.sug, "room for Clear");
+  int n = liveOnly || S.q[0] ? 0 : rq_read(store_node(RQ_KEY), w);
+  if (n || S.recent)
+    S.nsug = 0;
+  S.recent = n > 0;
+  if (!n)
+    return;
+  for (int i = 0; i < n; i++)
+    snprintf(S.sug[S.nsug++], sizeof *S.sug, "%s", w[i]);
+  snprintf(S.sug[S.nsug++], sizeof *S.sug, "%s", T("Clear"));
+  S.drawn = 1; /* (the line over them says what they are) */
 }
 static void set_q(const char *q) {
   copy_query(q);
+  S.phone = 0; /* (typed here: the focus stays) */
   qAt = app_now();
   qLogged = 0;
   if (from_memory())
@@ -793,6 +812,7 @@ static void live(void) {
     S.nsug = 0;
     S.loading = 0;
     S.final = 1;
+    recent_show();
     results_draw_state();
     return;
   }
@@ -975,6 +995,7 @@ static void enter(const void *p) {
   warm_hosts();
   if (liveOnly && channelSearchSerial != store_serial())
     set_q(S.q);
+  recent_show(); /* (another profile's, or one more since) */
   S.zone = (S.zone == 2 && S.items.n) ? 2 : query_is_field() ? QUERY_FIELD : 0;
   timer_start(&S.in, 0.42f);
   results_draw_state();
@@ -1105,12 +1126,21 @@ static int key(int k) {
         topnav_focus();
         return 1;
       }
+    } else if (k == K_OK && search_recent_clear(S.si)) {
+      return 1;
     } else if (k == K_OK) {
+      int again = S.recent;
       copy_query(S.sug[S.si]);
       qAt = app_now();
       qLogged = 0;
       S.livePending = 0;
-      if (!from_memory()) {
+      if (from_memory()) {
+        if (again && S.items.n) {
+          S.zone = 2;
+          S.ri = 0;
+        }
+      } else {
+        S.phone = again; /* (a search made before: the results take the focus when they come) */
         live();
         cat_now();
       }
@@ -1421,7 +1451,7 @@ static void draw(void) {
     static int hn = -1, hLive;
     static unsigned hLg; /* the hint line: made when the query, the results, the busy state or the language change */
     int noLive = liveOnly && !sb_live_search_available();
-    int hs = noLive ? 5 : !S.q[0] ? 0 : S.items.n ? 1 : busy ? 3 : S.allFailed ? 2 : 4;
+    int hs = noLive ? 5 : S.recent ? 6 : !S.q[0] ? 0 : S.items.n ? 1 : busy ? 3 : S.allFailed ? 2 : 4;
     if (hLg != i18n_gen() || hn != hs || hLive != liveOnly || strcmp(hq, S.q)) {
       hLg = i18n_gen();
       hn = hs;
@@ -1431,6 +1461,8 @@ static void draw(void) {
         h[0] = 0; /* the empty state below says it */
       else if (hs == 0)
         snprintf(h, sizeof h, "%s", liveOnly ? T("Search channels") : T("Type to search films and series"));
+      else if (hs == 6)
+        snprintf(h, sizeof h, "%s", T("Recent searches"));
       else if (hs == 3)
         snprintf(h, sizeof h, "%s", T("Searching…"));
       else if (hs == 2)
@@ -1488,7 +1520,10 @@ static void draw(void) {
       float x = rtl ? rx - xs[i] - S.sugX.v - ws[i] : rx + xs[i] + S.sugX.v, h = 20 + text_line_height(24);
       float nx = f ? nudge_x(&S.nudge) : 0;
       hit_add(x, ry, ws[i], h, sug_focus, NULL, i, 0);
-      gfx_rrect(x + nx, ry, ws[i], h, 24, f ? WHITE_A(255) : WHITE_A(18));
+      if (!f && S.recent && i == S.nsug - 1) /* Clear: not one of the searches */
+        gfx_ring(x + nx, ry, ws[i], h, 24, 1.5f, WHITE_A(60));
+      else
+        gfx_rrect(x + nx, ry, ws[i], h, 24, f ? WHITE_A(255) : WHITE_A(18));
       text_draw(S.sug[i], x + 20 + nx, ry + 10, 24, 600, f ? RGB(17, 17, 17) : WHITE_A(209), 0, ws[i] - 40, ALIGN_LEFT);
     }
     gfx_clip_pop();
@@ -1607,6 +1642,26 @@ int search_sug_list(const char **out, int max) {
   for (int i = 0; i < S.nsug && n < max; i++)
     out[n++] = S.sug[i];
   return n;
+}
+int search_recent(void) {
+  return S.recent;
+}
+int search_recent_clear(int i) {
+  if (!S.recent || i != S.nsug - 1)
+    return 0;
+  store_remove(RQ_KEY);
+  recent_show();
+  results_draw_state();
+  return 1;
+}
+void search_opened(const Item *it) {
+  if (liveOnly || !S.q[0])
+    return;
+  char w[RQ_CAP];
+  rq_words(S.q, it->name, name_fits(it->name, S.q), w);
+  cJSON *l = rq_with(store_node(RQ_KEY), w);
+  if (l)
+    store_set_node(RQ_KEY, l);
 }
 int search_failed(void) {
   return S.q[0] && S.allFailed && !search_busy() && !S.items.n;

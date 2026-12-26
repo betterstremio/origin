@@ -75,10 +75,6 @@ int iptv_live_defs(CatalogDef *out, int max, const char *want) {
 unsigned iptv_generation(void) {
   return 0;
 }
-const char *sb_poster_of(const Item *it, char *out, size_t cap) {
-  snprintf(out, cap, "%s", it->poster);
-  return out;
-}
 
 static void asks(const char *want, int live) {
   static CatalogDef d[8];

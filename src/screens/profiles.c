@@ -7,6 +7,7 @@
 #include "core/json.h"
 #include "screens/player.h"
 #include "screens/btrailer.h"
+#include "screens/phone.h"
 #include <stdlib.h>
 
 #include "core/tmdb.h"
@@ -88,7 +89,6 @@ static void leave_for(int index) {
   prof_select(index);
   board_invalidate_all();
   topNav.idx = NAV_HOME;
-  extern void app_go_tab(Scr s);
   int home = SCR == SCR_HOME;
   app_go_tab(SCR_HOME); /* (Back does not go to the pages the last profile had open) */
   if (home)
@@ -352,6 +352,27 @@ static void h_foc(int i, int b) {
   else
     P.pad = i;
 }
+static void h_back(int a, int b) {
+  (void)a;
+  (void)b;
+  if (P.open)
+    key(K_BACK);
+}
+static void h_field(int a, int b) { /* the keyboard back, when the system put it away */
+  (void)a;
+  (void)b;
+  if (P.open && !P.busy)
+    osk_system_open(P.addName, KB_NAME);
+}
+static void h_save(int a, int b) {
+  (void)a;
+  (void)b;
+  if (P.open && !P.busy) {
+    P.err[0] = 0;
+    nkb_close(); /* (the form may be gone after this; a tap on the field brings the keyboard back) */
+    add_submit();
+  }
+}
 static void h_act(int i, int b) {
   (void)b;
   if (!P.open)
@@ -436,13 +457,17 @@ static void draw(void) {
                                               page's own neutral grey, no blue) */
   if (P.open)
     hit_shield(0, 0, SB_W, SB_H);
+  if (P.open && form_touch() && (P.pinMode || P.addMode || P.mode != PF_START))
+    phone_back_arrow(h_back); /* (at the start a profile is chosen: the last one is as near as Back) */
   if (P.addMode) {
     int ph = form_touch();
-    float kw = ph ? SB_W - 32 : 10 * 76 + 9 * 8, fx = SB_W / 2 - kw / 2, fy = ph ? 120 : 270, fh = ph ? 52 : 92;
+    float bar = phone_top_inset() + PH_TOPBAR / 2; /* (a phone: the title in the bar beside the way back) */
+    float kw = ph ? fminf(SB_W - 32, 440) : 10 * 76 + 9 * 8, fx = SB_W / 2 - kw / 2,
+          fy = ph ? bar + PH_TOPBAR / 2 + 12 : 270, fh = ph ? 52 : 92;
     char shown[32];
     snprintf(shown, sizeof shown, "%s|", P.addName);
-    text_draw(P.rename ? T("Rename profile") : T("Add profile"), SB_W / 2, ph ? 50 : 130, ph ? 26 : 60, 700,
-              WHITE_A(255), -0.5f, 0, ALIGN_CENTER);
+    text_draw(P.rename ? T("Rename profile") : T("Add profile"), SB_W / 2, ph ? bar - text_line_height(22) / 2.0f : 130,
+              ph ? 22 : 60, 700, WHITE_A(255), -0.5f, ph ? SB_W - 128 : 0, ALIGN_CENTER);
     gfx_rrect(fx, fy, kw, fh, ph ? 12 : 20, WHITE_A(26));
     text_draw(shown, SB_W / 2, fy + fh / 2 - text_line_height(ph ? 18 : 38) / 2, ph ? 18 : 38, 600, WHITE_A(240), 0,
               kw - 40, ALIGN_CENTER);
@@ -451,6 +476,10 @@ static void draw(void) {
                 P.busy ? WHITE_A(190) : RGB(0xff, 0x9a, 0x9a), 0, SB_W - 32, ALIGN_CENTER);
     if (!ph)
       osk_draw(&P.osk, fx, fy + fh + 66, kw);
+    else if (P.open) {
+      hit_act(fx, fy, kw, fh, h_field, 0, 0);
+      phone_button(T(P.rename ? "Save" : "Add"), NULL, fx, fy + fh + 44, kw, 48, 1, h_save, 0, 0);
+    }
   } else if (!P.pinMode && form_touch()) { /* a phone: three a row */
     int n = tile_count(), cols = n < 3 ? n : 3, rows = (n + 2) / 3;
     float D = 92, G = 28, RH = D + 54, W = cols * D + (cols - 1) * G, y0 = SB_H / 2 - rows * RH / 2;
@@ -520,7 +549,7 @@ static void draw(void) {
 static void text_in(const char *u) {
   if (!P.open || !u)
     return;
-  if (!strcmp(u, "\b") && (!P.addMode || !P.addName[0])) {
+  if (!strcmp(u, "\b") && (!P.addMode || (!P.addName[0] && !form_touch()))) {
     key(K_BACK);
     return;
   } /* Backspace with nothing to delete: Back */

@@ -1,0 +1,5 @@
+{
+  "Couldn’t reach the log service. Your network may block it: set Private DNS to dns.google in the device’s network settings, or try another network": "تعذّر الوصول إلى خدمة السجلات. ربما تحجبها شبكتك: اضبط «DNS الخاص» على dns.google في إعدادات الشبكة بالجهاز، أو جرّب شبكة أخرى",
+  "TMDB can't be reached on this network (your provider may block it). Set Private DNS to dns.google in the device's network settings": "لا يمكن الوصول إلى TMDB على هذه الشبكة (قد يحجبه مزوّد الخدمة). في إعدادات شبكة الجهاز، اضبط DNS الخاص على dns.google",
+  "Open the page, then pick or paste your export": "افتح الصفحة، ثم اختر ملف التصدير أو الصقه"
+}

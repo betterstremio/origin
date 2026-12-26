@@ -121,6 +121,17 @@ static void norm(const char *in, char *out, size_t cap, int fold) {
   }
   out[o] = 0;
 }
+/* what a name is kept under: a name in letters norm() drops (Japanese, Cyrillic, Arabic...) as it is written, or every
+   one of them would be the same person */
+static void face_key(const char *name, char *out, size_t cap) {
+  norm(name, out, cap, 1);
+  const unsigned char *s = (const unsigned char *)name;
+  int c, other = !out[0];
+  while (!other && (c = utf8_next(&s)))
+    other = c > 0x24f && !(c >= 0x300 && c <= 0x36f) && !(c >= 0x2000 && c <= 0x206f); /* (accents, dashes, quotes) */
+  if (other)
+    snprintf(out, cap, "%s", name);
+}
 static const char *last_word(const char *folded) {
   const char *s = strrchr(folded, ' ');
   return s ? s + 1 : folded;
@@ -157,7 +168,7 @@ static void settle(int i) {
     return;
   p->state = 3;
   char k[128];
-  norm(p->name, k, sizeof k, 1);
+  face_key(p->name, k, sizeof k);
   if (!mem_find(k)) {
     FaceMem *m = &mem[memN++ % MEMN];
     snprintf(m->key, sizeof m->key, "%s", k);
@@ -212,8 +223,8 @@ static void on_wiki(int st, const unsigned char *body, size_t len, void *ud) {
     const char *u = js_str(js_obj(j, "thumbnail"), "source", "");
     char b[600];
     snprintf(b, sizeof b, "%s", u);
-    if (js_num(js_obj(j, "originalimage"), "width", 0) >= 400) {
-      char *px = strstr(b, "px-");
+    if (js_num(js_obj(j, "originalimage"), "width", 0) >= 500) {
+      char *px = strstr(b, "px-"); /* (500: one of the few widths Wikimedia makes; it answers 400 to any other) */
       if (px) {
         char *q = px;
         while (q > b && q[-1] >= '0' && q[-1] <= '9')
@@ -221,11 +232,11 @@ static void on_wiki(int st, const unsigned char *body, size_t len, void *ud) {
         if (q > b && q[-1] == '/') {
           char rest[600];
           snprintf(rest, sizeof rest, "%s", px);
-          snprintf(q, sizeof b - (q - b), "400%s", rest);
+          snprintf(q, sizeof b - (q - b), "500%s", rest);
         }
       }
     }
-    if (!strncmp(b, "https://upload.wikimedia.org/", 29))
+    if (!strncmp(b, "https://thumb.wikimedia.org/", 28) || !strncmp(b, "https://upload.wikimedia.org/", 29))
       snprintf(p->img, sizeof p->img, "%s", b);
   }
   net_json_free(j);
@@ -403,9 +414,10 @@ static void stage_free(void) {
     return;
   }
   for (int i = 0; i < F.n; i++)
-    if (F.p[i].state == 1) {
-      F.p[i].img[0] = 0;
-      settle(i);
+    if (F.p[i].state == 1) { /* (not kept: nobody said there is no photo, the next visit asks again) */
+      F.p[i].state = 3;
+      if (F.cb)
+        F.cb(i, F.p[i].id, "", F.ud);
     }
 }
 void faces_tick(void) {
@@ -441,7 +453,7 @@ void faces_find(const char *const *names, int n, FaceCb cb, void *ud) {
   }
   for (int i = 0; i < F.n; i++) {
     char k[128];
-    norm(F.p[i].name, k, sizeof k, 1);
+    face_key(F.p[i].name, k, sizeof k);
     FaceMem *m = mem_find(k);
     if (m) {
       snprintf(F.p[i].id, sizeof F.p[i].id, "%s", m->id);

@@ -1,0 +1,5 @@
+{
+  "Couldn’t reach the log service. Your network may block it: set Private DNS to dns.google in the device’s network settings, or try another network": "Kayıt hizmetine ulaşılamıyor. Ağınız onu engelliyor olabilir: cihazın ağ ayarlarında Özel DNS'i dns.google olarak ayarlayın veya başka bir ağ deneyin",
+  "TMDB can't be reached on this network (your provider may block it). Set Private DNS to dns.google in the device's network settings": "TMDB bu ağdan erişilemiyor (sağlayıcın engelliyor olabilir). Cihazın ağ ayarlarında Özel DNS’i dns.google olarak ayarla",
+  "Open the page, then pick or paste your export": "Sayfayı aç, sonra dışa aktarımını seç veya yapıştır"
+}
