@@ -121,6 +121,17 @@ static void someone_else(void) {
   nv_logout();
   CHECK(!strcmp(q[asked("/logout")].bearer, "at-bob"));
   answer("/logout", 204, "");
+  /* the other one is out as well before it comes: the renewed token ends its own session, not theirs */
+  sign_in("ann", 10);
+  nv_logout();
+  sign_in("bob", 10);
+  nv_logout();
+  answer("grant_type=refresh_token", 200, AGAIN);
+  int outs = 0;
+  for (int i = 0; i < nq; i++)
+    outs += strstr(q[i].url, "/logout") && !strcmp(q[i].bearer, "at-new");
+  CHECK(outs == 1);
+  answer("/logout", 204, "");
   /* refused, not renewed: it is not the new session that ended */
   sign_in("ann", 10);
   nv_logout();

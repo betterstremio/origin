@@ -279,7 +279,8 @@ static void on_refresh(int st, const cJSON *j, void *ud) {
     for (int i = 0; i < n; i++) {
       if (w[i]->sess == sessGen)
         refresh_then(w[i]); /* the new session's own */
-      else if (ok && !strcmp(w[i]->path, NV_LOGOUT) && (w[i]->tok = strdup(js_str(j, "access_token", ""))))
+      else if (ok && w[i]->sess == (int)(intptr_t)ud && !strcmp(w[i]->path, NV_LOGOUT) &&
+               (w[i]->tok = strdup(js_str(j, "access_token", ""))))
         send_req(w[i]);
       else
         finish(w[i], ok || refused ? 401 : 0, NULL);

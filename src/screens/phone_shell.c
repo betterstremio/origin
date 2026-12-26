@@ -384,7 +384,9 @@ const char *phone_poster_url(const Item *it, float w, float h, float r, char *bu
   char lb[512];
   sb_poster_of(&t, lb, sizeof lb); /* (the size this device takes) */
   int pw = (int)(w + 0.5f), ph = (int)(h + 0.5f);
-  if (own && *own && img_shaped_loaded(own, pw, ph, r, 1) && !img_get_shaped(lb, pw, ph, r, 1))
+  if (own && *own &&
+      ((img_shaped_loaded(own, pw, ph, r, 1) && !img_get_shaped(lb, pw, ph, r, 1)) ||
+       img_shaped_failed(lb, pw, ph, r, 1)))
     return own;
   snprintf(buf, cap, "%s", lb);
   return buf;

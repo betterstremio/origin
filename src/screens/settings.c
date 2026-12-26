@@ -5077,6 +5077,15 @@ static void ph_pick(int j, int b) {
   S.pick = j;
   key(K_OK);
 }
+/* "OK" as a word in the first l bytes of s, not letters of a longer one (a server's name) */
+static int names_ok(const char *s, size_t l) {
+#define LETTER(c) (((c) >= 'A' && (c) <= 'Z') || ((c) >= 'a' && (c) <= 'z') || ((c) >= '0' && (c) <= '9'))
+  for (size_t i = 0; i + 2 <= l; i++)
+    if (s[i] == 'O' && s[i + 1] == 'K' && (!i || !LETTER(s[i - 1])) && (i + 2 >= l || !LETTER(s[i + 2])))
+      return 1;
+#undef LETTER
+  return 0;
+}
 /* what a row does, without the sentence that names the remote's OK: a row is tapped here */
 static const char *ph_says(const char *ds) {
   static char o[640];
@@ -5086,8 +5095,7 @@ static const char *ph_says(const char *ds) {
   for (const char *p = ds; *p;) {
     const char *e = strstr(p, ". ");
     size_t l = e ? (size_t)(e - p) + 2 : strlen(p);
-    const char *ok = strstr(p, "OK");
-    if (!ok || ok >= p + l) {
+    if (!names_ok(p, l)) {
       memcpy(o + n, p, l);
       n += l;
     }

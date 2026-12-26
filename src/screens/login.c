@@ -155,7 +155,7 @@ static void set_service(int v) { /* only the chosen service is asked: a Stremio 
   L.polling = 0;
   L.qrOk = 0;
   L.code[0] = L.link[0] = L.stat[0] = L.err[0] = 0;
-  L.started = 0;
+  L.started = L.qrFails = 0;
   start_qr();
 }
 static void step(void) {
@@ -315,6 +315,8 @@ static void enter(const void *p) {
   } /* signed in, no profile chosen yet */
   L.zone = 0;
   L.editing = 0;
+  L.qrFails = 0; /* (a new visit: neither the longer waits nor the reason of the last one) */
+  L.stat[0] = 0;
   L.t0 = app_now();
   if (!L.revealed)
     L.revealAt = app_now() + 1.6; /* the halves wait for the QR code (1.6 s at most), then rise in together */
