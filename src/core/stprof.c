@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <time.h>
 
 static const char *const KEYS[] = { "lib",           "streams",   "recsDismissed",     "recsDismissedTT",
                                     "cwDismissed",   "recsLang1", "recsLang2",         "recsLang3",
@@ -85,6 +86,7 @@ static cJSON *row(int id, const char *name) {
   cJSON_AddNumberToObject(o, "i", id);
   cJSON_AddStringToObject(o, "name", name);
   cJSON_AddNumberToObject(o, "color", COLORS[id]);
+  cJSON_AddNumberToObject(o, "made", (double)time(NULL));
   return o;
 }
 static cJSON *find_row(int id) {
@@ -93,6 +95,9 @@ static cJSON *find_row(int id) {
     if ((int)js_num(p, "i", 0) == id)
       return (cJSON *)p;
   return NULL;
+}
+long long sp_made(int id) {
+  return (long long)js_num(find_row(id), "made", 0);
 }
 static void set_current(int id) {
   char v[16];

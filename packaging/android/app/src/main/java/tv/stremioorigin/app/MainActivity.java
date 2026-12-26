@@ -415,6 +415,19 @@ public class MainActivity extends SDLActivity {
     @SuppressWarnings("deprecation")
     static Object extra(Bundle b, String k) { return b != null ? b.get(k) : null; }
     static long millis(Bundle b, String k, long d) { Object o = extra(b, k); return o instanceof Number ? ((Number) o).longValue() : d; }
+    public static boolean uiDownloadNetwork(boolean wifiOnly) {
+        MainActivity a = self;
+        if (a == null || !touch) return false;
+        android.net.ConnectivityManager cm = a.getSystemService(android.net.ConnectivityManager.class);
+        android.net.Network network = cm == null ? null : cm.getActiveNetwork();
+        android.net.NetworkCapabilities caps = network == null ? null : cm.getNetworkCapabilities(network);
+        return caps != null && caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                && (!wifiOnly || caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI));
+    }
+    public static boolean uiDownloadStatus(int progress, boolean visible) {
+        MainActivity a = self;
+        return a != null && touch && SbDownloads.update(a, progress, visible);
+    }
     /* SDL's onDestroy waits for the C main() to return (its store is saved by then) but leaves the process alive, and
        the next launch would run main() again over the last run's C globals ("quitting" still set: the app closed on its
        first frame, issue #1). So the process ends here, and every launch starts a fresh one. */

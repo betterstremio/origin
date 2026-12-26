@@ -277,6 +277,7 @@ static void on_crash(int sig, siginfo_t *si, void *uc) {
 #include "ui/tedit.h"
 #include "core/app.h"
 #include "core/partyapp.h"
+#include "core/downloads.h"
 #include "core/bgtrailer.h"
 #include "core/pace.h"
 #include "core/framestep.h"
@@ -1566,6 +1567,7 @@ int main(int argc, char **argv) {
 #endif
       /* No app/UI tick or GL work while away. These are the callbacks that must still make progress. */
       net_pump();
+      downloads_pump();
       store_pump();
       p2p_pump();
       plat_luna_pump();
@@ -1577,7 +1579,11 @@ int main(int argc, char **argv) {
         awayLog = SDL_GetTicks() | 1;
         fprintf(stderr, "[life] away idle: no frames drawn; waiting for events\n");
       }
+#ifdef __ANDROID__
+      SDL_Delay(downloads_busy() ? 75 : 250); /* (SDL's wait polls every millisecond here: a phone's battery) */
+#else
       SDL_WaitEventTimeout(NULL, 75);
+#endif
       continue;
     }
 #if SB_WEBOS
@@ -1670,6 +1676,7 @@ int main(int argc, char **argv) {
     Uint32 tEv = SDL_GetTicks() - tEv0;
     Uint32 tP0 = SDL_GetTicks();
     net_pump();
+    downloads_pump();
     Uint32 tNet = SDL_GetTicks() - tP0;
     store_pump();
     p2p_pump();
@@ -2276,6 +2283,7 @@ int main(int argc, char **argv) {
   }
   fprintf(stderr, "[exit] after %d frames\n", frame);
   partyapp_stop();
+  downloads_shutdown();
   p2p_shutdown(); /* the engine's threads end and its buffer files go */
   store_flush();
   GL_FREE(ctx);

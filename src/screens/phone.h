@@ -121,13 +121,17 @@ int phone_live_back(void); /* 1 when Back only shut its guide or its list of cat
 void phone_videos_top(int scr);
 
 /* the streams sheet */
-void phone_streams_show(const char *type, const char *id, const char *vid, const char *title, const char *label);
+void phone_streams_show(const char *type, const char *id, const char *vid, const char *title, const char *label,
+                        int season, int episode); /* season -1: not an episode */
 /* from the player's failure screen (videos: the title's, to name the episode) */
 struct cJSON;
 void phone_streams_open_for(const char *type, const char *id, const char *vid, const char *title,
                             const struct cJSON *videos);
 void phone_streams_close(void);
 int phone_streams_on(void);
+void phone_downloads_enter(void);
+void phone_downloads_tick(float dt);
+void phone_downloads_draw(float x, float width, float top, float bottom);
 
 extern Screen phoneHome, phoneDisc, phoneCol, phoneDetail, phoneSearch, phoneLib;
 #endif

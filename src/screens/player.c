@@ -64,6 +64,7 @@
 #include "core/rating.h"
 #include "core/hproxy.h"
 #include "core/stallwatch.h"
+#include "core/downloads.h"
 #include "core/addons.h"
 #include "core/sleeptimer.h"
 #include "core/subsync.h"
@@ -381,6 +382,7 @@ typedef struct {
 static struct {
   int open, closing, live, failed, started;
   float partyRate;
+  int downloadKey;
   double openedAt;
   char type[16], id[64], vid[80], name[256], logo[512], bg[512], poster[512], sname[600], saddon[96], url[SB_URL_MAX],
       alt[SB_URL_MAX];
@@ -986,7 +988,7 @@ static void fail(const char *t) {
   P.failed = 1;
   video_unload();
   P.live = 0;
-  P.canNext = P.st.url[0] && strcmp(P.type, "other") && !P.isTrailer && !one_source();
+  P.canNext = P.st.url[0] && strcmp(P.type, "other") && !P.isTrailer && !one_source() && !P.downloadKey;
   if (P.canNext && sb_live_play(P.type, P.id, P.vid))
     best_pass(P.vid, &P.st); /* (a channel off the air: left out until it is picked again) */
   else if (P.canNext)
@@ -1324,8 +1326,12 @@ static void save_progress(int push) {
   double at = P.r81.on ? video_reported_time() : video_time();
   if (P.r81.on && !(at >= 0))
     return; /* (buffering: no clock this moment) */
-  Item it = lib_item();
-  lib_set_progress(P.id, &it, P.vid, at * 1000, d * 1000, push);
+  if (P.downloadKey) {
+    downloads_save_position(P.downloadKey, at >= d - 3 ? 0 : at);
+  } else {
+    Item it = lib_item();
+    lib_set_progress(P.id, &it, P.vid, at * 1000, d * 1000, push);
+  }
   P.lastSave = now_();
 }
 /* (also for a film another app played: Settings > Playback > Player) */
@@ -1340,7 +1346,7 @@ static void mark_watched_of(const Item *it, const char *vid, const cJSON *videos
     lib_set_movie_watched(l, 1);
 }
 static void mark_watched(int completed) {
-  if (P.isTrailer || P.marked || live_channel() || getenv("SB_PLAY_NOSAVE") || clip_suspect())
+  if (P.isTrailer || P.marked || P.downloadKey || live_channel() || getenv("SB_PLAY_NOSAVE") || clip_suspect())
     return;
   P.marked = 1;
   if (completed && (episodic() || !strcmp(P.type, "movie")))
@@ -4162,7 +4168,7 @@ static void sk_tick(void) {
     sk_finish();
 }
 static void load_skips(void) {
-  if (P.isTrailer || P.skipsAsked || !P.id[0] || live_channel())
+  if (P.isTrailer || P.downloadKey || P.skipsAsked || !P.id[0] || live_channel())
     return;
   P.skipsAsked = 1;
   const char *ts = getenv("SB_PLAY_SKIPS"); /* development: "intro:s-e,recap:s-e,outro:s-e,scene:s-e" instead of the
@@ -4401,8 +4407,8 @@ static void build_btns(void) {
     P.btns[i - 1].nx = 1;
   } /* films and episodes alike */
   P.nL = i;
-  if (!P.isTrailer && !P.liveCh && (!strcmp(P.type, "movie") || !strcmp(P.type, "series")) && partyapp_enabled() &&
-      !kids_restricted()) /* (a party plays what its host picks: no Kids rating) */
+  if (!P.isTrailer && !P.liveCh && !P.downloadKey && (!strcmp(P.type, "movie") || !strcmp(P.type, "series")) &&
+      partyapp_enabled() && !kids_restricted()) /* (a party plays what its host picks: no Kids rating) */
     B("party", "set_acct", T("Watch Together"), 0);
   /* (Kids mode: the episodes' names and pictures and the streams' names are the addons' own) */
   if (!P.isTrailer && !kids_restricted() && episodic() && P.videos && cJSON_GetArraySize(P.videos))
@@ -7481,6 +7487,7 @@ static struct {
 } X;
 static int ext_handoff(void) {
   if (strcmp(store_get("externalPlayer", "origin"), "other") || !strcmp(P.type, "other") || castOpen ||
+      P.downloadKey || /* (a file of the app's own: no other app may read it) */
       partyapp_active() || kids_active() || /* (Kids mode stays in the app: another player has no limits) */
       usenet_is_url(P.st.url)) /* (its connections and its cache go with this player) */
     return 0;
@@ -7585,8 +7592,8 @@ static void start_video(void) {
   build_btns();
   apply_aspect();
   P.res = res_of(P.sname);
-  if ((episodic() || (strcmp(P.type, "movie") && strcmp(P.type, "other") && strcmp(P.vid, P.id))) && !P.isTrailer &&
-      (!P.next.has || !P.videos)) {
+  if (!P.downloadKey && (episodic() || (strcmp(P.type, "movie") && strcmp(P.type, "other") && strcmp(P.vid, P.id))) &&
+      !P.isTrailer && (!P.next.has || !P.videos)) {
     ask_meta();
     P.metaRetryAt = now_() + 20;
   }
@@ -7601,8 +7608,10 @@ static void start_video(void) {
     mkv = mkv_open_index(P.url, P.startAt > 0 ? P.startAt : 0, P.isP2p, idx); /* not Matroska: it gives up after one
                                                                                    small read */
   }
-  load_ext_subs(0);
-  load_addon_subs(0);
+  if (!P.downloadKey) {
+    load_ext_subs(0);
+    load_addon_subs(0);
+  }
   load_emb_tracks();
   P.subAutoReady = 1;
   auto_sub();
@@ -7759,7 +7768,7 @@ static void prepare(const char *vid, double startAt, int keepSubs) {
   char type[16];
   snprintf(type, sizeof type, "%s", P.type);
   float artWas = again ? P.artA.v : 1; /* the art comes back from where it is (the page's .45 s), never at once */
-  if (again && P.live && artWas < 0.999f)
+  if (again && P.live && artWas < 0.999f && !app_away()) /* (nothing can be drawn while away) */
     hand_snap();
   if (again) {
     video_unload();
@@ -8062,7 +8071,8 @@ static char pageLogo[512], pageLogoId[64];
 #if SB_WINDOWED
 static int volMuted; /* Session only: prepare() resets P even on a source change or retry. */
 #endif
-static void open_title(const char *type, const char *id) {
+/* local: a downloaded file, whose name is in the queue: nothing is asked for */
+static void open_title(const char *type, const char *id, int local) {
   shuffle_clear();
   castOpen = 0;
   if (P.open && P.rateI && strcmp(P.id, id)) {
@@ -8097,6 +8107,14 @@ static void open_title(const char *type, const char *id) {
   } /* another title while it is open (a phone casting): never the last one's art while this one loads */
   snprintf(P.type, sizeof P.type, "%s", type);
   snprintf(P.id, sizeof P.id, "%s", id);
+  if (local) {
+    metaTok++;
+    cJSON_Delete(P.meta);
+    P.meta = NULL;
+    P.videos = NULL;
+    P.name[0] = P.logo[0] = P.bg[0] = P.poster[0] = 0;
+    return;
+  }
   cJSON *m = sb_meta_cached(type, id);
   if (!m && !strcmp(type, "other")) {
     m = sb_meta_cached("movie", id);
@@ -8152,7 +8170,7 @@ static void open_title(const char *type, const char *id) {
 void player_prepare(const char *type, const char *id, const char *vid, const char *trailerName) {
   if (kids_active())
     return;
-  open_title(type, id);
+  open_title(type, id, 0);
   prepare(vid, 0, 0);
   snprintf(P.trName, sizeof P.trName, "%s", trailerName ? trailerName : "");
 }
@@ -8244,7 +8262,7 @@ void player_choose_best(const char *type, const char *id, const char *vid) {
     return;
   if (sb_live_play(type, id, vid))
     best_pass_clear(); /* a channel picked again is tried again, with Channel + / - too: it often has one source */
-  open_title(type, id);
+  open_title(type, id, 0);
   choose_prepared(vid, 0);
 }
 /* Kids mode's way in: the title as the service that rated it names it (kids_playable has the rest) */
@@ -8295,7 +8313,7 @@ void player_shuffle_episodes(const char *type, const char *id, const cJSON *vide
     memcpy(ids[i], ids[j], sizeof temp);
     memcpy(ids[j], temp, sizeof temp);
   }
-  open_title(type, id);
+  open_title(type, id, 0);
   shuffleIds = ids;
   shuffleCount = unique;
   choose_prepared(shuffleIds[0], 1);
@@ -8306,8 +8324,25 @@ void player_play(const Stream *s, const char *type, const char *id, const char *
   autoPick = app_play_auto_pick; /* Resume's remembered stream; one picked from a list asks first */
   autoTries = 0;
   autoFromStart = fromStart;
-  open_title(type, id);
+  open_title(type, id, 0);
   play_stream(s, vid, fromStart ? -1 : 0);
+}
+int player_play_download(int key) {
+  const Download *d = downloads_get(key);
+  char file[512];
+  if (kids_active() || !d || !downloads_path(key, file, sizeof file))
+    return 0;
+  open_title(d->type, d->id, 1);
+  prepare(d->vid, d->position > 0 ? d->position : -1, 0);
+  P.downloadKey = key;
+  P.season = d->season;
+  P.episode = d->episode;
+  P.logo[0] = P.bg[0] = P.poster[0] = 0;
+  snprintf(P.name, sizeof P.name, "%s", d->title);
+  snprintf(P.epTitle, sizeof P.epTitle, "%.*s", (int)sizeof P.epTitle - 1, d->label);
+  snprintf(P.url, sizeof P.url, "file://%s", file);
+  start_video();
+  return 1;
 }
 /* ---- cast (core/castlink.c): a phone plays a stream here and drives it ---- */
 void player_next_subs(const char *const *urls, const char *const *langs, int n) {
@@ -8334,7 +8369,7 @@ void player_play_at(const Stream *s, const char *type, const char *id, const cha
   if (kids_active() || !iptv_allowed(id) || !iptv_allowed(vid))
     return;
   autoPick = autoFromStart = 0; /* (a phone casting picked it) */
-  open_title(type, id);
+  open_title(type, id, 0);
   castOpen = 1;
   play_stream(s, vid, pos > 0 ? pos : 0);
 }
@@ -8641,7 +8676,7 @@ int player_party_open(const PartyMedia *m) {
     if (!strcmp(have, want))
       return 1;
   }
-  open_title(m->metaType, m->metaId);
+  open_title(m->metaType, m->metaId, 0);
   choose_prepared(vid, 1);
   return 1;
 }
@@ -8914,7 +8949,7 @@ static void info_update(void) {
 }
 /* names and stories of the episodes in the app's language (TMDB), once they are known */
 static void loc_apply(void) {
-  if (P.locDone || P.isTrailer || strcmp(P.type, "series"))
+  if (P.locDone || P.isTrailer || P.downloadKey || strcmp(P.type, "series"))
     return;
   int st = tmdb_state(P.type, P.id, 0);
   if (st == TMDB_PENDING)
@@ -9001,7 +9036,7 @@ static void on_age(const Rating *r, void *ud) {
   pg_decide();
 }
 static void pg_ask(void) {
-  if (P.pg.asked || P.isTrailer || strncmp(P.id, "tt", 2))
+  if (P.pg.asked || P.isTrailer || P.downloadKey || strncmp(P.id, "tt", 2))
     return;
   P.pg.asked = 1;
   P.pg.askAt = now_();

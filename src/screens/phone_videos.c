@@ -72,7 +72,7 @@ static void hold(int i, int chan) {
     return;
   const Item *it = &l->items.items[i];
   if (it->ep) { /* a channel's video: its sources, with Mark as watched */
-    phone_streams_show(it->type, it->id, it->videoId, it->name, it->epName);
+    phone_streams_show(it->type, it->id, it->videoId, it->name, it->epName, -1, 0);
     return;
   }
   float x, y, w, h;

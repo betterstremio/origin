@@ -275,6 +275,9 @@ int main(void) {
   want("custom quality first: the stream that plays, not the AV1 remux", pick("custom", "quality,size", NULL, av, 2), 1);
   want("custom size first: the stream that plays", pick("custom", "size", NULL, av, 2), 1);
   want("lang: the stream that plays", pick("lang", "", NULL, av, 2), 1);
+  BestRate ar;
+  want("AV1 without the decoder is told as no picture", best_rate(&av[0], tvc, 500, 100, &ar) && ar.noPicture, 1);
+  want("the other is not", best_rate(&av[1], tvc, 500, 100, &ar) && !ar.noPicture, 1);
   tvc = &TV4K;
   /* ---- the preferences ---- */
   {

@@ -59,7 +59,7 @@ int best_wait_all(
 typedef struct {
   const Stream *s;
   double sc, need, cap;
-  int mute, res, weak, sized, tier, rank, place;
+  int mute, res, weak, sized, tier, rank, place, noPicture;
   char sum[192];
 } BestRate; /* mute: its text names only DTS / TrueHD and this TV can't decode it; res: the resolution read from its
                text (0 none); weak: it plays, but on a stand-in (the sound is another track), or not at all (AV1, or
@@ -67,7 +67,7 @@ typedef struct {
                text), so need is its bitrate and not a guess from the resolution; tier: the language tier (see
                best_lang_tier, -1 no wanted language); rank: the source (REMUX 4, BluRay 3, WEB 2, HDTV 1, none 0);
                place: the addon's place in the viewer's order (Settings > Autoplay > Addon priority), 0 when the caller
-               has none */
+               has none; noPicture: AV1 on a device that cannot play it */
 /* 0 = the stream is left out (a cam, an uncached debrid file, a thin swarm, above the panel) */
 int best_rate(const Stream *s, const TvCaps *c, double mbps, double durMin, BestRate *out);
 StreamCache best_stream_cache_label(const char *name, const char *description);

@@ -12,6 +12,7 @@
 #include "core/keys.h"
 #include "core/audiolang.h"
 #include "core/best.h"
+#include "core/downloads.h"
 #include "core/stremio.h"
 #include "core/streamid.h"
 #include "core/json.h"
@@ -40,7 +41,7 @@ typedef struct {
   int sord[SRC_MAX];
 } Group;
 static struct {
-  int open, closing;
+  int open, closing, season, episode;
   Tween k;
   unsigned tok;
   int loading, pending, asked;
@@ -312,7 +313,8 @@ static void pull_end(float dy, float v) {
     tween_to(&S.rel, 0, 0.25f, EASE_STD);
   }
 }
-void phone_streams_show(const char *type, const char *id, const char *vid, const char *title, const char *label) {
+void phone_streams_show(const char *type, const char *id, const char *vid, const char *title, const char *label,
+                        int season, int episode) {
   groups_clear();
   S.showAll = 0;
   S.hidden = 0;
@@ -338,6 +340,8 @@ void phone_streams_show(const char *type, const char *id, const char *vid, const
   S.langVer = audiolang_version();
   snprintf(S.title, sizeof S.title, "%s", title ? title : "");
   snprintf(S.label, sizeof S.label, "%s", label ? label : "");
+  S.season = season;
+  S.episode = episode;
   resume_load();
   S.open = 1;
   S.closing = 0;
@@ -354,15 +358,18 @@ void phone_streams_show(const char *type, const char *id, const char *vid, const
 void phone_streams_open_for(const char *type, const char *id, const char *vid, const char *title,
                             const struct cJSON *videos) {
   char lb[300] = "";
+  int season = -1, episode = 0;
   const cJSON *v;
   cJSON_ArrayForEach(v, videos)
     if (!strcmp(js_str(v, "id", ""), vid) && strcmp(vid, id)) {
       int sn = (int)js_num(v, "season", 0), ep = (int)js_num(v, "episode", js_num(v, "number", 0));
       const char *n = js_str(v, "name", js_str(v, "title", ""));
+      season = sn;
+      episode = ep;
       snprintf(lb, sizeof lb, "S%d \xc2\xb7 E%d%s%s", sn, ep, *n ? "  \xc2\xb7  " : "", n);
       break;
     }
-  phone_streams_show(type, id, vid, title, lb);
+  phone_streams_show(type, id, vid, title, lb, season, episode);
 }
 void phone_streams_close(void) {
   if (!S.open || S.closing)
@@ -431,6 +438,29 @@ static void play_act(int i, int b) {
     app_play_auto(&s, S.type, S.id, S.vid, 0);
   else
     app_play(&s, S.type, S.id, S.vid, 0);
+}
+
+static int downloadable(int i) {
+  return downloads_enabled() && S.kind[i] != R_RESUME && !sb_live_play(S.type, S.id, S.vid) &&
+         downloads_eligible(S.items[i]);
+}
+
+static void download_act(int i, int b) {
+  (void)b;
+  i = row_now(i);
+  if (i < 0 || i >= S.n || !downloadable(i))
+    return;
+  Download d = { .season = S.season, .episode = S.episode };
+  snprintf(d.type, sizeof d.type, "%s", S.type);
+  snprintf(d.id, sizeof d.id, "%s", S.id);
+  snprintf(d.vid, sizeof d.vid, "%s", S.vid);
+  snprintf(d.title, sizeof d.title, "%s", S.title);
+  snprintf(d.label, sizeof d.label, "%s", S.label);
+  int result = downloads_add(&d, S.items[i], 0);
+  toast(T(result == DL_ADD_OK       ? "Added to Downloads"
+          : result == DL_ADD_EXISTS ? "Already in Downloads"
+                                    : "Could not add download"),
+        2200, NULL);
 }
 
 static int key(int k) {
@@ -541,6 +571,8 @@ static float row_h(int i) {
   int np = pills_of(g, p, 8);
   float h = ROW_PAD + (S.kind[i] != R_PLAIN ? 16 : 0) + 20 + (np ? 4 + PILL_H : 0) + 4 + 18 + ROW_PAD;
   float min = ROW_PAD + BADGE_H + 6 + 16 + ROW_PAD;
+  if (downloadable(i))
+    min = 88; /* two buttons at its right: the (i), and the download under it */
   if (h < min)
     h = min;
   if (S.detail == i) {
@@ -586,7 +618,7 @@ static void retry_act(int a, int b) {
   snprintf(vid, sizeof vid, "%s", S.vid);
   snprintf(title, sizeof title, "%s", S.title);
   snprintf(label, sizeof label, "%s", S.label);
-  phone_streams_show(type, id, vid, title, label);
+  phone_streams_show(type, id, vid, title, label, S.season, S.episode);
 }
 static void draw_badge(const StreamTags *g, float x, float y) {
   int k4 = !strcmp(g->res, "4K"), hd = !strcmp(g->res, "1080p") || !strcmp(g->res, "1440p");
@@ -603,7 +635,8 @@ static void draw_row(int i, float x, float y, float W, float h, int withAddon) {
   const StreamTags *g = &S.tag[i];
   float cw = W - 2 * PH_M, cx = x + PH_M, tx = cx + ROW_PAD + BADGE_W + 12, rw = cw - (tx - cx) - ROW_PAD - 26;
   int pr = touch_pressed(NULL, play_act, i, 0), sp = S.kind[i] != R_PLAIN;
-  int on = pr || touch_pressed(NULL, detail_act, i, 0); /* the row, or its (i) */
+  int dl = downloadable(i), dp = dl && touch_pressed(NULL, download_act, i, 0);
+  int on = pr || dp || touch_pressed(NULL, detail_act, i, 0); /* the row, or a button of it */
   if (on && !S.hasPress) { /* the finger just came down on this row */
     S.hasPress = 1;
     S.pressKey = row_key(i);
@@ -654,6 +687,10 @@ static void draw_row(int i, float x, float y, float W, float h, int withAddon) {
   icon_draw("ph_info", cx + cw - ROW_PAD - 18, y + ROW_PAD + 2, 18, S.detail == i ? PH_TXT : PH_TXT2);
   hit_add_hold(cx, y, cw, h - 8, NULL, play_act, detail_act, i, 0);
   hit_act(cx + cw - 52, y, 52, 44, detail_act, i, 0);
+  if (dl) {
+    icon_draw("ph_download", cx + cw - ROW_PAD - 20, y + 54, 22, dp ? ACC : PH_TXT);
+    hit_act(cx + cw - 52, y + 44, 52, 44, download_act, i, 0);
+  }
 }
 static void draw_skeleton(float x, float y, float W, int n) {
   for (int q = 0; q < n; q++) {

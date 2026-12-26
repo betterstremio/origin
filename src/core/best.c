@@ -1049,6 +1049,7 @@ static int rate(const Stream *s, const TvCaps *c, double mbps, double dur, BestR
   o->mute = mute;
   o->res = r;
   o->weak = weak;
+  o->noPicture = has_word(l, "av1") && !c->av1;
   o->sized = mb > 0;
   o->tier = curLangs ? tier_of(s, t, l, NULL, NULL) : -1;
   o->rank = qrank;
