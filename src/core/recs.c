@@ -1748,8 +1748,7 @@ static int kind_page(const KIn *K, int pg) {
                      .seeds = K->D,
                      .nseeds = K->nx,
                      .lowMem = c->lowMem,
-                     .tr = tr_cb,
-                     .regionName = recs_region_name(c->region) };
+                     .tr = tr_cb };
     i18n_lock();
     nd = recs_rows_build_kind(&cx, kind, hd, nh, defs, maxDefs);
     i18n_unlock();

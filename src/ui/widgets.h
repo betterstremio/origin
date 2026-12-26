@@ -99,6 +99,7 @@ float key_hint(float x, float y, int key, const char *label, uint32_t col,
    stable number for the card: lift_key(owner, index)); a card no one draws for two frames is forgotten.
      lift_begin(key, focused, hold, x, y, w, h, r)   before the card's art (its scale, about the card's centre)
      lift_end(key, x, y, w, h, r)                     after it (the glass, then the scale goes) */
+int cards_keep_size(void); /* Settings > Appearance > Cards grow, off: a focused card stays as it is, with an outline */
 unsigned long long lift_key(const void *owner, int index);
 float lift_begin(unsigned long long key, int focused, float hold, float x, float y, float w, float h, float r);
 float lift_begin_z(unsigned long long key, int focused, float hold, float x, float y, float w, float h, float r,

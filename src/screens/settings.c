@@ -508,7 +508,7 @@ static Setting prefBase[PB_N], prefS[PB_N], autoBase[AB_N], autoS[AB_N];
 static Setting playBase[21], playS[22]; /* (and the Trailer row) */
 static Setting subsS[16];
 static Setting audS[5];
-static Setting lookS[10]; /* (6 everywhere, a TV's Title page, Screensaver, Text size and Screen fit: 10) */
+static Setting lookS[11]; /* (6 everywhere, a TV's Title page, Cards grow, Screensaver, Text size and Screen fit: 11) */
 static Setting tabS[6]; /* (the Live TV addon's choice comes after the five switches, with two addons or more) */
 static int ntabs = 5;
 #define HOME_ADDON_MAX 64 /* the addons with catalogues Home rows lists */
@@ -1698,13 +1698,13 @@ static void play_layout(void) {
       playS[n++] = playBase[18]; /* the sound on with the app away: a phone's (UIBackgroundModes audio) */
 #endif
   }
+  if (on)
+    playS[n++] = playBase[6];
+  playS[n++] = trailBase; /* the manual Trailer button too, so it stays when the previews are off */
 #if SB_DISCORD
   if (discord_available())
     playS[n++] = playBase[20]; /* the Discord status: a computer's, with the Discord app beside it */
 #endif
-  if (on)
-    playS[n++] = playBase[6];
-  playS[n++] = trailBase; /* the manual Trailer button too, so it stays when the previews are off */
   const TvCaps *tc = best_caps();
   if (tc && tc->dv) {
     if (!best_dv_prefer())
@@ -2062,6 +2062,9 @@ static void build(void) {
     set_s(&lookS[nlook++], "titleHide", "Title page shows",
           "Untick what you do not want on the page of a film or series", PAGEO, 4, "");
   set_s(&lookS[nlook++], "reduceMotion", "Reduce motion", "Stop automatic slides and card shine", OO, 2, "false");
+  if (!form_touch()) /* (no card has the focus under a finger) */
+    set_s(&lookS[nlook++], "cardGrow", "Cards grow",
+          "The selected card gets larger, or opens. Off: it keeps its size, with an outline", OO, 2, "true");
   set_s(&lookS[nlook++], "posterShine", "Card shine", "The light that sweeps across a focused card", OO, 2, "true");
   lookS[nlook - 1].off = motion_reduced(); /* (Reduce motion stops it: greyed, and shown Off) */
   if (form_touch())
@@ -4835,14 +4838,14 @@ static void draw_row(const Setting *o, int i, float x, float y, float h, int f, 
     uint32_t knobOff = light ? SET_CURRENT : SET_ICON, knobOn = light ? SET_CURRENT : SET_FOCUS_TEXT;
     uint32_t track = col_mix(trackOff, trackOn, kc), knob = col_mix(knobOff, knobOn, kc);
     gfx_rrect(sx, sy, 64, 36, 18, track);
-    gfx_circle(sx + 18 + 28 * kk, sy + 18, 14, knob);
+    gfx_circle(sx + 18 + 28 * (rtl ? 1 - kk : kk), sy + 18, 14, knob); /* (on: at the end of the line of reading) */
   } else if (!o->action && !o->info) { /* the value; one changed with Left / Right slides in from that side */
     const char *vt = rc->vt;
     float vy = y + h / 2 - 17, ve = since(r->vAt);
     float aw = rc->aw, bw = f ? rc->bw : 0, vw = rc->vw;
     uint32_t vc = light ? col_alpha(SET_FOCUS_TEXT, 0.7f) : SET_VALUE, cc = light ? col_alpha(SET_FOCUS_TEXT, 0.7f) : SET_VALUE;
     if (!o->off)
-      line(" \xe2\x80\xba", R, vy, 34, 26, 600, cc, 0, 0, ar);
+      line(rtl ? "\xe2\x80\xb9 " : " \xe2\x80\xba", R, vy, 34, 26, 600, cc, 0, 0, ar);
     float vx = rtl ? R + aw : R - aw;
     float va = 1, vd = 0;
     if (r->vDir && ve < 0.18f) {
@@ -4857,7 +4860,7 @@ static void draw_row(const Setting *o, int i, float x, float y, float h, int f, 
     if (va < 1)
       gfx_opacity_pop();
     if (light)
-      line("\xe2\x80\xb9 ", rtl ? vx + vw : vx - vw, vy, 34, 26, 600, cc, 0, 0, ar);
+      line(rtl ? " \xe2\x80\xba" : "\xe2\x80\xb9 ", rtl ? vx + vw : vx - vw, vy, 34, 26, 600, cc, 0, 0, ar);
     (void)bw;
   }
   if (o->off)
@@ -4963,12 +4966,15 @@ static void ph_head(const char *t, int back) {
   if (back) {
     int pr = touch_pressed(NULL, ph_back, 0, 0);
     gfx_circle(PH_M + 18, top + PH_TOPBAR / 2, 18, pr ? WHITE_A(60) : WHITE_A(0));
-    icon_draw("ph_back", PH_M + 6, top + PH_TOPBAR / 2 - 12, 24, PH_TXT);
+    ph_icon_dir("ph_back", PH_M + 6, top + PH_TOPBAR / 2 - 12, 24, PH_TXT);
     hit_act(0, top, 64, PH_TOPBAR, ph_back, 0, 0);
     x = 60;
   }
   text_draw(t, x, top + PH_TOPBAR / 2 - text_line_height(back ? 19 : 22) / 2.0f, back ? 19 : 22, 800, PH_TXT, -0.3f,
             SB_W - x - PH_M, ALIGN_LEFT);
+}
+static void ph_chevron(float x, float y) { /* the Back arrow turned: pointing on */
+  icon_draw_rot("ph_back", x, y, 18, WHITE_A(70), gfx_mirrored() ? 0 : 180);
 }
 static void ph_switch(float x, float cy, int on) {
   gfx_rrect(x, cy - 14, 48, 28, 14, on ? SET_CURRENT : WHITE_A(46));
@@ -5007,7 +5013,7 @@ static void draw_phone(void) {
                 PH_TXT, 0, W - 60 - vw, ALIGN_LEFT);
       text_draw(v, X0 + W - 26, y + h / 2 - text_line_height(PH_TX_BODY + 1) / 2.0f, PH_TX_BODY + 1, 600, SET_VALUE, 0,
                 vw + 2, ALIGN_RIGHT);
-      icon_draw_rot("ph_back", X0 + W - 14, y + h / 2 - 9, 18, WHITE_A(70), 180);
+      ph_chevron(X0 + W - 14, y + h / 2 - 9);
       hit_act(X0 - 8, y, W + 16, h, ph_lang, 0, 0);
       y += h;
       gfx_rect(X0, y, W, 1, WHITE_A(14));
@@ -5029,7 +5035,7 @@ static void draw_phone(void) {
       if (h > 52)
         text_draw(T(c->ds), tx, y + 35, PH_TX_SMALL, 500, PH_TXT2, 0, tw, ALIGN_LEFT);
       if (!c->out)
-        icon_draw_rot("ph_back", X0 + W - 14, y + h / 2 - 9, 18, WHITE_A(70), 180); /* (turned: pointing on) */
+        ph_chevron(X0 + W - 14, y + h / 2 - 9);
       if (c->opts == supS)
         phone_update_dot(X0 + W - 30, y + h / 2); /* an update is waiting: in About */
       hit_act(X0 - 8, y, W + 16, h, ph_cat, i, 0);
@@ -5173,12 +5179,17 @@ static void draw_text_editor(void) {
     osk_draw(&editor.keyboard, (SB_W - 832) / 2, y + 142, 832);
 }
 static void draw(void) {
-  if (editor.field) {
-    draw_text_editor();
+  if (form_touch()) {
+    int m = ph_mirror_begin(); /* (Arabic: as the phone's other pages) */
+    if (editor.field)
+      draw_text_editor();
+    else
+      draw_phone();
+    ph_mirror_end(m);
     return;
   }
-  if (form_touch()) {
-    draw_phone();
+  if (editor.field) {
+    draw_text_editor();
     return;
   }
   /* the screen reader: the focused category, setting (with its value and what it does) or choice. Not while the top
@@ -5464,8 +5475,14 @@ static void draw(void) {
     gfx_offset_push(0, fy);
     float x = rtl ? SB_W - WX - 20 : WX + 20, cy = (form_touch() ? phone_bottom() : SB_H) - 44 - 20;
     for (int i = 0; i < n; i++) {
+      if (ks[i].k2 &&
+          rtl) { /* (a hint's key is left of its words there too: the pair together, not one on each side) */
+        x -= key_hint(x, cy, ks[i].k2, ks[i].l, WHITE_A(220), 1) + 8;
+        x -= key_hint(x, cy, ks[i].k, NULL, WHITE_A(220), 1) + 40;
+        continue;
+      }
       if (ks[i].k2)
-        x += (rtl ? -1 : 1) * (key_hint(x, cy, ks[i].k, NULL, WHITE_A(220), rtl) + 8);
+        x += key_hint(x, cy, ks[i].k, NULL, WHITE_A(220), 0) + 8;
       x += (rtl ? -1 : 1) * (key_hint(x, cy, ks[i].k2 ? ks[i].k2 : ks[i].k, ks[i].l, WHITE_A(220), rtl) + 40);
     }
     gfx_offset_pop();

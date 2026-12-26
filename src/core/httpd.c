@@ -4,6 +4,7 @@
 #include "core/i18n.h"
 #include "core/applog.h"
 #include "core/logseal.h"
+#include "core/sockgone.h"
 #include "platform/plat.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -757,23 +758,42 @@ static int listen_on(void) {
   }
   return -1;
 }
+static void set_nonblock(int fd, int on) {
+  int fl = fcntl(fd, F_GETFL, 0);
+  fcntl(fd, F_SETFL, on ? fl | O_NONBLOCK : fl & ~O_NONBLOCK);
+}
 static void *srv_main(void *arg) {
   int lfd = (int)(size_t)arg;
-  for (;;) {
+  set_nonblock(lfd, 1);
+  for (int bad = 0;;) {
     pthread_mutex_lock(&mu);
     if (stopReq || (!netLogs && mono() > deadline)) {
-      close(lfd);
+      if (lfd >= 0)
+        close(lfd);
       alive = 0;
       pthread_mutex_unlock(&mu);
       return NULL;
     } /* closed before it says so: a new start can bind again */
     pthread_mutex_unlock(&mu);
     struct pollfd p = { lfd, POLLIN, 0 }; /* woken every half second to see whether it should go */
-    if (poll(&p, 1, 500) <= 0 || !(p.revents & POLLIN))
+    int r = poll(&p, 1, 500), c = accept(lfd, NULL, NULL); /* (asked every time: poll says nothing of a socket gone) */
+    if (c < 0) {
+      int gone = sock_gone(lfd, errno, &bad);
+      if (bad && r)
+        usleep(50000); /* (poll did not wait) */
+      if (gone) { /* on the same port: the code on the screen names it */
+        if (lfd >= 0)
+          close(lfd);
+        lfd = listen_at(port);
+        if (lfd >= 0) { /* (else again in half a second) */
+          set_nonblock(lfd, 1);
+          fprintf(stderr, "[httpd] the system had closed port %d: open again\n", port);
+        }
+      }
       continue;
-    int c = accept(lfd, NULL, NULL);
-    if (c < 0)
-      continue;
+    }
+    bad = 0;
+    set_nonblock(c, 0); /* (a Mac's comes as its listener is) */
     fcntl(c, F_SETFD, FD_CLOEXEC);
     sock_opts(c);
     pthread_mutex_lock(&mu);
