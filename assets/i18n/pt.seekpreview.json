@@ -1,4 +1,8 @@
 {
   "Seek previews": "Pré-visualização ao avançar e recuar",
-  "Show frames while seeking in supported files. Uses extra data and memory.": "Mostra fotogramas em ficheiros compatíveis. Consome mais dados e memória."
+  "Show frames while seeking in supported files. Uses extra data and memory.": "Mostra fotogramas em ficheiros compatíveis. Consome mais dados e memória.",
+  "Preview size": "Tamanho das pré-visualizações",
+  "Small": "Pequeno",
+  "Large": "Grande",
+  "Large: the scene in the middle of the screen, with the ones before and after it": "Grande: a cena no centro do ecrã, com a anterior e a seguinte ao lado"
 }

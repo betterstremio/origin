@@ -1,4 +1,8 @@
 {
   "Seek previews": "Vorschaubilder beim Spulen",
-  "Show frames while seeking in supported files. Uses extra data and memory.": "Zeigt beim Spulen in unterstützten Dateien Einzelbilder an. Verbraucht zusätzliche Daten und Speicher."
+  "Show frames while seeking in supported files. Uses extra data and memory.": "Zeigt beim Spulen in unterstützten Dateien Einzelbilder an. Verbraucht zusätzliche Daten und Speicher.",
+  "Preview size": "Größe der Vorschaubilder",
+  "Small": "Klein",
+  "Large": "Groß",
+  "Large: the scene in the middle of the screen, with the ones before and after it": "Groß: die Szene in der Mitte des Bildschirms, daneben die davor und die danach"
 }

@@ -1,4 +1,8 @@
 {
   "Seek previews": "معاينات شريط التقدّم",
-  "Show frames while seeking in supported files. Uses extra data and memory.": "عرض لقطات أثناء التنقل في الملفات المدعومة. يستهلك بيانات وذاكرة إضافية."
+  "Show frames while seeking in supported files. Uses extra data and memory.": "عرض لقطات أثناء التنقل في الملفات المدعومة. يستهلك بيانات وذاكرة إضافية.",
+  "Preview size": "حجم المعاينات",
+  "Small": "صغير",
+  "Large": "كبير",
+  "Large: the scene in the middle of the screen, with the ones before and after it": "كبير: المشهد في وسط الشاشة، ومعه المشهدان السابق والتالي"
 }

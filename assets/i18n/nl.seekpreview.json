@@ -1,4 +1,8 @@
 {
   "Seek previews": "Voorbeelden bij het spoelen",
-  "Show frames while seeking in supported files. Uses extra data and memory.": "Toont beelden tijdens het spoelen in ondersteunde bestanden. Gebruikt extra data en geheugen."
+  "Show frames while seeking in supported files. Uses extra data and memory.": "Toont beelden tijdens het spoelen in ondersteunde bestanden. Gebruikt extra data en geheugen.",
+  "Preview size": "Grootte van de voorbeelden",
+  "Small": "Klein",
+  "Large": "Groot",
+  "Large: the scene in the middle of the screen, with the ones before and after it": "Groot: de scène midden op het scherm, met de vorige en de volgende ernaast"
 }

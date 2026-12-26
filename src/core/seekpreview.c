@@ -25,7 +25,8 @@ typedef struct {
   int calls, bytes;
   int limit;            /* the budget that stopped a read (SP_LIM_*) */
   int fail, status, http; /* a read the server or network failed (fail 1), or answered oddly (2) */
-  unsigned char rgb[SP_BYTES];
+  int big; /* the size of the picture: the large layout's, or the small one */
+  unsigned char rgb[];
 } Request;
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
@@ -40,6 +41,12 @@ static Request *kept[SP_AHEAD + SP_RECENT]; /* this film's pictures: those made 
 static int recent; /* where the next one of a seek goes */
 static unsigned made; /* the pictures made ahead, or being made (a bit each; all of them: no more are to be made) */
 static GLuint texture;
+static int large, shownBig; /* the layout asked for last; the size of the picture shown */
+static struct {
+  GLuint tex;
+  int of, big;
+} side[2]; /* the large layout's scenes beside the chosen one */
+static int sidesTried; /* for this target: a bit each */
 static char path[1200];
 /* The film kept open between pictures: one connection and one reading of its index, or each picture would come after
    the seek it is for. The worker's while busy, the drawing thread's otherwise. */
@@ -49,6 +56,7 @@ static struct {
   void *lib;
   SpNeed need;
   SpFrame frame;
+  SpFrameSized sized;
   SpClose close;
   SpWhy why;
   NetRange *net;
@@ -198,9 +206,10 @@ static int film_load(void) {
   }
   S.need = (SpNeed)dlsym(S.lib, "sp_need_v2");
   S.frame = (SpFrame)dlsym(S.lib, "sp_frame_v2");
+  S.sized = (SpFrameSized)dlsym(S.lib, "sp_frame_sized_v2");
   S.close = (SpClose)dlsym(S.lib, "sp_close_v2");
   S.why = (SpWhy)dlsym(S.lib, "sp_why_v2");
-  if (!S.need || !S.frame || !S.close || !S.why || !dlsym(S.lib, "sp_open_v2")) {
+  if (!S.need || !S.frame || !S.sized || !S.close || !S.why || !dlsym(S.lib, "sp_open_v2")) {
     seek_preview_note("dlsym", "preview library is another version's");
     return 0;
   }
@@ -248,7 +257,7 @@ static void film_picture(Request *r) {
     return;
   }
   S.r = r;
-  r->ok = S.frame(S.file, r->second, r->rgb);
+  r->ok = r->big ? S.sized(S.file, r->second, SP_BIG_WIDTH, SP_BIG_HEIGHT, r->rgb) : S.frame(S.file, r->second, r->rgb);
   report(r, S.why());
 }
 static void *worker(void *opaque) {
@@ -278,7 +287,8 @@ static void *worker(void *opaque) {
   return NULL;
 }
 static void launch(const char *url, int second, int slot) {
-  Request *r = calloc(1, sizeof *r);
+  int big = large && second >= 0 && slot < 0; /* (the ones made ahead are small in both layouts) */
+  Request *r = calloc(1, sizeof *r + (big ? SP_BIG_BYTES : SP_BYTES));
   if (!r || !(r->url = strdup(url))) {
     free(r);
     return;
@@ -287,6 +297,7 @@ static void launch(const char *url, int second, int slot) {
   r->film = film;
   r->second = second;
   r->slot = slot;
+  r->big = big;
   jobAt = second;
   jobSlot = slot;
   r->start = SDL_GetTicks();
@@ -356,6 +367,11 @@ void seek_preview_clear(void) {
   if (texture)
     gfx_tex_free(texture);
   texture = 0;
+  for (int i = 0; i < 2; i++) {
+    if (side[i].tex)
+      gfx_tex_free(side[i].tex);
+    side[i].tex = 0;
+  }
 }
 
 void seek_preview_end(void) {
@@ -395,16 +411,28 @@ void seek_preview_ahead(const char *url, double at, double length) {
   launch(url, sp_ahead_place(k, length), k);
 }
 
+static GLuint upload(const Request *r) {
+  return gfx_tex_create(r->rgb, r->big ? SP_BIG_WIDTH : SP_WIDTH, r->big ? SP_BIG_HEIGHT : SP_HEIGHT, 3, 1);
+}
+/* the place chosen has its own picture (the large layout: a large one, not one of those made ahead) */
+static int its_own(void) {
+  return shown == target && shownBig >= large;
+}
+/* How far a picture is from the target. In the large layout, of two of one place the large one is the nearer. */
+static int off_by(int second, int big) {
+  return 2 * abs(second - target) + (large && !big);
+}
 /* The texture gets the picture nearest to the target, if it is nearer than the one it has. With none on the screen it
    must also be nearer than the place the seek began at, which the viewer still sees; `fresh`, made for this seek while
    it went on, is shown wherever it is by now. */
 static void show_nearest(const Request *fresh) {
   const Request *best = NULL;
-  int far = abs(target - first), d = shown >= 0 ? abs(shown - target) : (far < SP_NEAR_S ? far : SP_NEAR_S) + 1;
+  int far = abs(target - first),
+      d = shown >= 0 ? off_by(shown, shownBig) : 2 * ((far < SP_NEAR_S ? far : SP_NEAR_S) + 1);
   for (int i = 0; i < SP_AHEAD + SP_RECENT; i++)
-    if (kept[i] && abs(kept[i]->second - target) < d) {
+    if (kept[i] && off_by(kept[i]->second, kept[i]->big) < d) {
       best = kept[i];
-      d = abs(best->second - target);
+      d = off_by(best->second, best->big);
     }
   if (!best && shown < 0)
     best = fresh;
@@ -412,8 +440,9 @@ static void show_nearest(const Request *fresh) {
     return;
   if (texture)
     gfx_tex_free(texture);
-  texture = gfx_tex_create(best->rgb, SP_WIDTH, SP_HEIGHT, 3, 1);
+  texture = upload(best);
   shown = texture ? best->second : -1;
+  shownBig = best->big;
   shownAt = SDL_GetTicks();
   if (texture)
     seek_preview_note("shown", "first picture on the screen %u ms after the first press: of %d s, for %d s",
@@ -422,7 +451,7 @@ static void show_nearest(const Request *fresh) {
 int seek_preview_at(void) {
   return shown;
 }
-unsigned seek_preview(const char *url, double seconds) {
+static unsigned chosen(const char *url, double seconds) {
   if (!url || !isfinite(seconds) || seconds < 0 || seconds > 86400 || !seek_preview_available())
     return 0;
   if (!by_http(url)) {
@@ -438,15 +467,16 @@ unsigned seek_preview(const char *url, double seconds) {
   if (target != second) {
     target = second;
     attempted = -1;
+    sidesTried = 0;
     changed = now;
   }
-  if (shown == target)
+  if (its_own())
     return texture;
   Request *done = take();
   int asked = done && done->ok && done->slot < 0;
   keep(done);
   show_nearest(asked ? done : NULL);
-  if (shown == target)
+  if (its_own())
     return texture;
   pthread_mutex_lock(&lock);
   int working = busy, waiting = busy || hopeless == film;
@@ -462,11 +492,65 @@ unsigned seek_preview(const char *url, double seconds) {
   launch(url, second, -1);
   return texture;
 }
+unsigned seek_preview(const char *url, double seconds) {
+  large = 0;
+  return chosen(url, seconds);
+}
+
+unsigned seek_preview_shown(void) {
+  return texture;
+}
+unsigned seek_preview_side(int scene) {
+  for (int i = 0; i < 2; i++)
+    if (scene >= 0 && side[i].tex && side[i].of == scene)
+      return side[i].tex;
+  return 0;
+}
+/* a scene beside gets its picture on the screen, if it has one (a large one before a small one) */
+static const Request *side_show(int scene, int other) {
+  const Request *r = NULL;
+  for (int i = 0; i < SP_AHEAD + SP_RECENT; i++)
+    if (kept[i] && kept[i]->second == scene && (!r || kept[i]->big))
+      r = kept[i];
+  if (!r)
+    return NULL;
+  int at = side[0].tex && side[0].of == other; /* its place is the one the other scene does not have */
+  if (side[1].tex && side[1].of == scene)
+    at = 1;
+  if (side[at].tex && side[at].of == scene && side[at].big >= r->big)
+    return r;
+  if (side[at].tex)
+    gfx_tex_free(side[at].tex);
+  side[at].tex = upload(r);
+  side[at].of = scene;
+  side[at].big = r->big;
+  return r;
+}
+unsigned seek_preview_scenes(const char *url, const int scene[3]) {
+  large = 1;
+  unsigned tex = chosen(url, scene[0]);
+  if (target != scene[0])
+    return tex;
+  if (its_own())
+    keep(take()); /* (a scene beside it that is ready) */
+  int next = 0;
+  for (int i = 1; i < 3; i++) {
+    const Request *r = scene[i] < 0 ? NULL : side_show(scene[i], scene[3 - i]);
+    if (!next && scene[i] >= 0 && !(r && r->big) && !(sidesTried >> i & 1))
+      next = i;
+  }
+  /* The chosen one first, and only where the seek rests; then these, once each */
+  if (next && its_own() && SDL_GetTicks() - changed >= 140 && !running()) {
+    sidesTried |= 1 << next;
+    launch(url, scene[next], -1);
+  }
+  return tex;
+}
 
 int seek_preview_wait(double seconds, double late) {
   if (target != (int)seconds)
     return 0; /* (no place on the screen asked for it) */
-  if (shown == target)
+  if (its_own())
     return late < SP_WAIT_S && SDL_GetTicks() - shownAt < SP_SHOW_MS;
   int begun = attempted == target;
   pthread_mutex_lock(&lock);

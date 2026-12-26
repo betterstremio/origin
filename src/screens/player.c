@@ -408,6 +408,12 @@ static struct {
   int pvNoted; /* the "[seek] preview on/off" line of this play is written */
   int pvWarm; /* the index for the seek previews was asked for */
   double pvAt; /* since when the picture runs; then the last look at whether to make one more ahead */
+  /* the previews' large layout: its fade, the scenes before, at and after the chosen place, that place and how far it
+   * is */
+  Mo pvA;
+  int pvScene[3];
+  double pvT;
+  char pvOff[48];
   double memLogAt;
   cJSON *meta;
   const cJSON *videos;
@@ -4577,6 +4583,18 @@ static void toggle(void) {
 /* ---- seeking: presses add up and commit after 1.2 s, or on every press with Instant seeking ---- */
 static void commit_seek_mode(int instant);
 static void cancel_seek(void);
+/* how far a seek goes: "+1m 30s" */
+static void seek_words(double delta, char *out, size_t cap) {
+  int dd = (int)(delta + (delta >= 0 ? 0.5 : -0.5)), a = dd < 0 ? -dd : dd;
+  char m[16], s[16];
+  snprintf(m, sizeof m, "%d", a / 60);
+  snprintf(s, sizeof s, "%d", a % 60);
+  if (a >= 60)
+    snprintf(out, cap, "%s%s%s%s", dd >= 0 ? "+" : "-", T1("{m}m", "m", m), a % 60 ? " " : "",
+             a % 60 ? T1("{s}s", "s", s) : "");
+  else
+    snprintf(out, cap, "%s%s", dd >= 0 ? "+" : "-", T1("{s}s", "s", s));
+}
 static double seek_by(int dir) {
   if (P.barDown)
     return -1; /* the held scrub owns the target until release */
@@ -4610,16 +4628,7 @@ static double seek_by(int dir) {
   else
     arm_hide();
   P.seekOffset += P.seekT - base;
-  double delta = P.seekOffset;
-  int dd = (int)(delta + (delta >= 0 ? 0.5 : -0.5)), a = dd < 0 ? -dd : dd;
-  char m[16], s[16];
-  snprintf(m, sizeof m, "%d", a / 60);
-  snprintf(s, sizeof s, "%d", a % 60);
-  if (a >= 60)
-    snprintf(P.seekTxt, sizeof P.seekTxt, "%s%s%s%s", dd >= 0 ? "+" : "-", T1("{m}m", "m", m), a % 60 ? " " : "",
-             a % 60 ? T1("{s}s", "s", s) : "");
-  else
-    snprintf(P.seekTxt, sizeof P.seekTxt, "%s%s", dd >= 0 ? "+" : "-", T1("{s}s", "s", s));
+  seek_words(P.seekOffset, P.seekTxt, sizeof P.seekTxt);
   P.skOn = 1; /* the pill stays put while it is up: only its number changes */
   P.seekTxtUntil = 0;
   P.seekCommitAt = n + 1.2;
@@ -9338,6 +9347,15 @@ static double preview_time(void) {
     return P.hvP * dur();
   return -1;
 }
+/* Settings > Playback: the large layout (#648), a picture in the middle of the screen with the scenes beside it */
+static int preview_large(void) {
+  return !strcmp(store_get("seekPreviewSize", "small"), "large");
+}
+/* the scene a place shows in the large layout (`side` presses from it) */
+static int preview_scene(double t, int side) {
+  int step = atoi(store_get("seekStep", "10"));
+  return sp_scene(t, side, step > 0 ? step : 10, dur());
+}
 /* With seek previews on, a remote's seek (1.2 s after the last press) waits for its picture: a TV can need 3 s for a
    4K one (#629). Not in a party, where others wait too, nor in the last seconds, which could end meanwhile, nor until
    the film, still playing, gets to where a short jump goes. */
@@ -9348,7 +9366,7 @@ static int preview_holds(void) {
 #endif
   return !form_touch() && !partyapp_active() && P.barA.v > 0.001f && bar_shown() && preview_time() >= 0 &&
          dur() - video_time() > SP_WAIT_S + 2 && fabs(P.seekT - video_time()) > 3 &&
-         seek_preview_wait(P.seekT, now_() - P.seekCommitAt);
+         seek_preview_wait(preview_large() ? preview_scene(P.seekT, 0) : P.seekT, now_() - P.seekCommitAt);
 }
 /* When playback starts with the setting on: one line saying whether a preview can come, so a log shows it */
 static void preview_announce(void) {
@@ -9396,8 +9414,83 @@ static void preview_ahead(void) {
     return;
   seek_preview_ahead(P.url, at, d);
 }
+static int preview_seen(void) { /* the bar a preview belongs to is on the screen */
+#if SB_WINDOWED
+  if (mini_on())
+    return 0;
+#endif
+  return bar_shown() && (form_touch() ? P.scrub : P.barA.v > 0.001f);
+}
+static void preview_large_tick(void) {
+  double t = P.open && preview_large() && preview_seen() ? preview_time() : -1;
+  int up = 0;
+  if (t >= 0) {
+    int s[3] = { preview_scene(t, 0), preview_scene(t, 1), preview_scene(t, -1) };
+    if (P.seekDir < 0 && P.skOn) { /* the way the presses go first */
+      int k = s[1];
+      s[1] = s[2];
+      s[2] = k;
+    }
+    /* it comes with the first picture (none comes: the seek looks as it does without previews), then stays */
+    up = seek_preview_scenes(P.url, s) || P.pvA.to > 0;
+    P.pvT = t;
+    for (int i = 0; i < 3; i++)
+      P.pvScene[i] = preview_scene(t, i - 1);
+    if (P.skOn && P.seekT >= 0 && !P.barDown)
+      snprintf(P.pvOff, sizeof P.pvOff, "%s", P.seekTxt);
+    else
+      seek_words(t - video_time(), P.pvOff, sizeof P.pvOff);
+  }
+  mo_to(&P.pvA, up ? 1 : 0, .18f, C_EASE, 0);
+}
+/* The picture shown is the nearest there is, until the place's own comes: it says which moment it is of */
+static void preview_moment(float cx, float bottom, int px) {
+  char tx[24];
+  fmt_time(seek_preview_at(), tx, sizeof tx);
+  float tw = text_width(tx, px, 600, 0) + px, th = text_line_height(px) + px * .3f, ty = bottom - th;
+  gfx_rrect(cx - tw / 2, ty, tw, th, th / 2, RGBA(12, 12, 18, 200));
+  text_draw(tx, cx, ty + px * .15f, px, 600, WHITE_A(255), 0, 0, ALIGN_CENTER);
+}
+/* The large layout between top and bottom: the scene chosen in the middle (or the nearest there is), the ones a press
+   before and after smaller at its sides, then the time and how far it is (`words`: a phone's bubble says them). A scene
+   beside whose picture is not there yet is a dark card. */
+static void preview_large_draw(float top, float bottom, int words) {
+  if (P.pvA.v <= 0.001f)
+    return;
+  float W = SB_W, H = SB_H, tl = words ? 14 + text_line_height(44) + text_line_height(26) : 0,
+        w = fminf(W * (W < H ? .6f : .375f), (bottom - top - tl) * 16 / 9), h = w * 9 / 16;
+  if (w < 96)
+    return;
+  float y = top + (bottom - top - tl - h) / 2, gap = w * .04f, r = w * .03f;
+  gfx_opacity_push(P.pvA.v);
+  gfx_rect(0, 0, W, H, BLACK_A(110));
+  for (int i = 0; i < 3; i++) {
+    if (P.pvScene[i] < 0)
+      continue; /* (before the start, after the end) */
+    float k = i == 1 ? 1 : .62f, cw = w * k, ch = h * k,
+          x = i == 1   ? (W - w) / 2
+              : i == 0 ? (W - w) / 2 - gap - cw
+                       : (W + w) / 2 + gap,
+          cy = y + (h - ch) / 2;
+    unsigned tex = i == 1 ? seek_preview_shown() : seek_preview_side(P.pvScene[i]);
+    gfx_rrect(x, cy, cw, ch, r, RGBA(18, 18, 26, 240));
+    if (tex)
+      gfx_image(tex, x, cy, cw, ch, r, WHITE_A(i == 1 ? 255 : 205), 0, 0, 1, 1);
+    gfx_ring(x, cy, cw, ch, r, 2, WHITE_A(i == 1 ? 90 : 40));
+    if (i == 1 && tex && seek_preview_at() != P.pvScene[1])
+      preview_moment(W / 2, cy + h * .94f, (int)fmaxf(11, h * .07f));
+  }
+  if (words) {
+    char t[24];
+    fmt_time(P.pvT, t, sizeof t);
+    y += h + 14;
+    text_draw(t, W / 2, y, 44, 700, WHITE_A(255), 0, 0, ALIGN_CENTER);
+    text_draw(P.pvOff, W / 2, y + text_line_height(44), 26, 500, WHITE_A(200), 0, 0, ALIGN_CENTER);
+  }
+  gfx_opacity_pop();
+}
 static void preview_draw(float x, float bottom, float width) {
-  double t = preview_time();
+  double t = preview_large() ? -1 : preview_time();
   if (t < 0)
     return;
   unsigned tex = seek_preview(P.url, t);
@@ -9409,15 +9502,8 @@ static void preview_draw(float x, float bottom, float width) {
   x = fmaxf(12, fminf(x - w / 2, SB_W - 12 - w));
   gfx_rrect(x - 2, bottom - h - 2, w + 4, h + 4, 10, RGBA(12, 12, 18, 230));
   gfx_image(tex, x, bottom - h, w, h, 8, WHITE_A(255), 0, 0, 1, 1);
-  int of = seek_preview_at();
-  if (of == (int)t)
-    return;
-  char tx[24]; /* the nearest one there is, until this place's own comes: it says which moment it is of */
-  int px = (int)fmaxf(11, h * .15f);
-  fmt_time(of, tx, sizeof tx);
-  float tw = text_width(tx, px, 600, 0) + px, th = text_line_height(px) + px * .3f, ty = bottom - h * .06f - th;
-  gfx_rrect(x + (w - tw) / 2, ty, tw, th, th / 2, RGBA(12, 12, 18, 200));
-  text_draw(tx, x + w / 2, ty + px * .15f, px, 600, WHITE_A(255), 0, 0, ALIGN_CENTER);
+  if (seek_preview_at() != (int)t)
+    preview_moment(x + w / 2, bottom - h * .06f, (int)fmaxf(11, h * .15f));
 }
 #if SB_ROUTE_PICKER
 static void route_picker_tick(void);
@@ -9531,7 +9617,7 @@ void player_tick(float dt) {
       render_tray(0);
     lastParty = serial;
   }
-  if (preview_time() < 0)
+  if (preview_time() < 0 && P.pvA.v <= 0.001f) /* (the large layout fades out with its pictures) */
     seek_preview_clear();
   sleep_timer_tick();
   if (P.open && tizen_audio_source_failed()) {
@@ -9563,6 +9649,7 @@ void player_tick(float dt) {
   conv_watch(); /* (a reload the pump just sent restarts the converted stream's wait for a picture) */
   sync_tick();
   css();
+  preview_large_tick();
   if (P.failed && !P.closing && P.autoNextAt && now_() >= P.autoNextAt) {
     try_next(); /* an auto-picked stream that failed: the next one, nobody pressing OK */
     return;
@@ -9575,7 +9662,7 @@ void player_tick(float dt) {
                &P.dlyR,       &P.p2pA,       &P.focX,       &P.focY,      &P.focW,       &P.focH,      &P.focA,
                &P.tipA,       &P.hvA,        &P.volA,       &P.tray.open, &P.tray.openA, &P.tray.rowX, &P.tray.tabsX,
                &P.tray.ringX, &P.tray.ringY, &P.tray.ringA, &RL.t,        &P.phA,        &P.phS,       &P.phC,
-               &P.phM,        &P.playHoldA };
+               &P.phM,        &P.playHoldA,  &P.pvA };
   if (P.skA.v <= 0.001f && !P.skOn)
     RL.key[0] = 0; /* the pill gone: its next time shows at once */
   for (size_t i = 0; i < sizeof mo / sizeof *mo; i++)
@@ -10751,8 +10838,14 @@ static void draw_osd(void) {
 #if SB_PIP
   if (!video_pip()) /* (in the window with the picture) */
 #endif
+  {
+    gfx_opacity_push(1 - P.pvA.v); /* (the large seek preview is in their place) */
     draw_subs();
+    gfx_opacity_pop();
+  }
   text_zoom_hold(0);
+  if (!form_touch())
+    preview_large_draw(130, (MAC_UI ? og.py : barTop) - 40, 1);
   /* buffering: a quarter of the ring turning */
   if (P.bufA.v > 0.001f) {
     gfx_opacity_push(P.bufA.v);
@@ -10869,8 +10962,8 @@ static void draw_osd(void) {
    */
   if (MAC_UI && P.ttlA.v > 0.001f) /* the Mac: the title small, at the top left */
     mac_title(P.ttlA.v);
-  if (!form_touch() && !MAC_UI && P.ttlA.v > 0.001f) {
-    gfx_opacity_push(P.ttlA.v);
+  if (!form_touch() && !MAC_UI && P.ttlA.v * (1 - P.pvA.v) > 0.001f) {
+    gfx_opacity_push(P.ttlA.v * (1 - P.pvA.v));
     gfx_offset_push(P.ttlX.v, P.ttlY.v);
     static char viaSrc[96], mt2[96];
     static unsigned viaLg; /* "via addon": made when the addon or the language changes */
@@ -11096,10 +11189,10 @@ static void draw_osd(void) {
       text_draw(ht, bx2 + 14, by2 + 7, 24, 700, WHITE_A(255), 0, 0, ALIGN_LEFT);
       gfx_opacity_pop();
     }
-    if (P.skA.v > 0.001f &&
+    if (P.skA.v * (1 - P.pvA.v) > 0.001f &&
         P.seekTxt[0]) { /* the pill rises and grows from the knob; the number rolls the way it moved */
       float pw = roll_layout(P.seekTxt, P.seekDir) + 32, ph = 12 + L25, pb = ty + th - 34, s = .88f + .12f * P.skS.v;
-      gfx_opacity_push(P.skA.v);
+      gfx_opacity_push(P.skA.v * (1 - P.pvA.v));
       gfx_scale_push(s, s, kx, pb);
       gfx_offset_push(0, 10 * (1 - P.skS.v));
       gfx_rrect(kx - pw / 2, pb - ph, pw, ph, 20, RGBA(18, 15, 26, 199));
@@ -13207,6 +13300,8 @@ static void ph_osd_draw(void) {
     if (bar_shown()) {
       int p12 = ph_px(12);
       float th = (P.barDown || P.scrub) ? 6 * d : 4 * d, cy = PHG.barCy + dy, ty = cy - th / 2;
+      preview_large_draw(PHG.topY + 8 * d, cy - 61 * d - text_line_height(ph_px(15)) - text_line_height(ph_px(11)),
+                         0); /* (over the bubble below) */
       text_draw(c1, PHG.barX, PHG.timesY + dy, p12, 500, WHITE_A(224), 0, 0, ALIGN_LEFT);
       text_draw(c2, PHG.barX + PHG.barW, PHG.timesY + dy, p12, 500, WHITE_A(224), 0, 0, ALIGN_RIGHT);
       gfx_rrect(PHG.barX, ty, PHG.barW, th, th / 2, WHITE_A(71));

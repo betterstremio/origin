@@ -1,4 +1,8 @@
 {
   "Seek previews": "Miniaturas al avanzar y retroceder",
-  "Show frames while seeking in supported files. Uses extra data and memory.": "Muestra fotogramas en los archivos compatibles. Consume más datos y memoria."
+  "Show frames while seeking in supported files. Uses extra data and memory.": "Muestra fotogramas en los archivos compatibles. Consume más datos y memoria.",
+  "Preview size": "Tamaño de las miniaturas",
+  "Small": "Pequeño",
+  "Large": "Grande",
+  "Large: the scene in the middle of the screen, with the ones before and after it": "Grande: la escena en el centro de la pantalla, con la anterior y la siguiente a los lados"
 }

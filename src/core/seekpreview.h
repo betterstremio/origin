@@ -6,11 +6,18 @@
 #define SP_HEIGHT 108
 #define SP_BYTES (SP_WIDTH * SP_HEIGHT * 3)
 typedef int (*SpRead)(void *ctx, int64_t offset, unsigned char *dst, int n, int64_t *size);
+/* The large layout (#648): a sharper picture for each place, and places this many seconds apart, so that the scene
+   beside the one chosen is the next press's and is made once */
+#define SP_BIG_WIDTH 480
+#define SP_BIG_HEIGHT 270
+#define SP_BIG_BYTES (SP_BIG_WIDTH * SP_BIG_HEIGHT * 3)
+#define SP_SCENE_S 10
 typedef struct SpFile SpFile;
 /* libseekpreview's calls (tools/seek-decoder.c), by the names sp_open_v2 and so on */
 typedef SpFile *(*SpOpen)(SpRead read, void *ctx); /* the container's head and its index */
 typedef int (*SpNeed)(const SpFile *f); /* the memory a picture of it takes, in MB */
 typedef int (*SpFrame)(SpFile *f, double seconds, unsigned char *rgb);
+typedef int (*SpFrameSized)(SpFile *f, double seconds, int w, int h, unsigned char *rgb);
 typedef void (*SpClose)(SpFile *f);
 typedef const char *(*SpWhy)(void);
 
@@ -33,7 +40,8 @@ typedef const char *(*SpWhy)(void);
 #define SP_NEAR_S 180
 /* A slow TV needs a second or two for a picture, and held arrows cross the film in a few: this many (62 KB each) are
    made ahead while the film plays, spread over all of it, at least so far apart (s) and with this pause (ms) between
-   them. The last ones made for a seek are kept too. */
+   them. The last ones made for a seek are kept too (in the large layout 380 KB each: 5 MB with the others, and 1 MB of
+   textures). */
 #define SP_AHEAD 30
 #define SP_AHEAD_STEP 60
 #define SP_AHEAD_MS 4000
@@ -78,6 +86,17 @@ static inline int sp_ahead_next(unsigned made, double at, double length) {
   return best;
 }
 
+/* The scene (its second) of the place `side` presses of `step` seconds from `t` in a film of `len` seconds; -1 where
+   there is none, or it is the one of `t` itself */
+static inline int sp_scene(double t, int side, int step, double len) {
+  double at = t + side * (step < SP_SCENE_S ? SP_SCENE_S : step), last = len > 1 ? len - 1 : 0;
+  at = at < 0 ? 0 : at > last ? last : at;
+  int s = (int)(at / SP_SCENE_S + .5) * SP_SCENE_S;
+  if (s > last)
+    s -= SP_SCENE_S;
+  return side && s == sp_scene(t, 0, step, len) ? -1 : s;
+}
+
 /* Called on the drawing thread. Only an intentional seek asks for a picture of its place. */
 #if SB_SEEK_PREVIEW
 int seek_preview_available(void);
@@ -85,6 +104,11 @@ int seek_preview_available(void);
    given was asked for (-1: none). */
 unsigned seek_preview(const char *url, double seconds);
 int seek_preview_at(void);
+/* The same for the large layout, by sp_scene's seconds: the scene chosen, then the two beside it (-1: none) in the
+   order they are to be made once the chosen one has its picture. Gives the chosen one's, or the nearest. */
+unsigned seek_preview_scenes(const char *url, const int scene[3]);
+unsigned seek_preview_shown(void); /* the picture last given, 0 once the seek is cleared */
+unsigned seek_preview_side(int scene); /* the one of a scene beside it, 0 until it is made */
 void seek_preview_clear(void);
 /* Whether the seek queued to `seconds`, `late` seconds past its moment, is to wait: its picture is being made or is
    next, or has only just come. */
@@ -111,6 +135,18 @@ static inline unsigned seek_preview(const char *url, double seconds) {
 }
 static inline int seek_preview_at(void) {
   return -1;
+}
+static inline unsigned seek_preview_scenes(const char *url, const int scene[3]) {
+  (void)url;
+  (void)scene;
+  return 0;
+}
+static inline unsigned seek_preview_shown(void) {
+  return 0;
+}
+static inline unsigned seek_preview_side(int scene) {
+  (void)scene;
+  return 0;
 }
 static inline void seek_preview_clear(void) {}
 static inline int seek_preview_wait(double seconds, double late) {

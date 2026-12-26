@@ -1,4 +1,8 @@
 {
   "Seek previews": "Миниатюры при перемотке",
-  "Show frames while seeking in supported files. Uses extra data and memory.": "Показывает кадры при перемотке поддерживаемых файлов. Расходует больше трафика и памяти."
+  "Show frames while seeking in supported files. Uses extra data and memory.": "Показывает кадры при перемотке поддерживаемых файлов. Расходует больше трафика и памяти.",
+  "Preview size": "Размер миниатюр",
+  "Small": "Маленький",
+  "Large": "Большой",
+  "Large: the scene in the middle of the screen, with the ones before and after it": "Большой: сцена в центре экрана, а рядом предыдущая и следующая"
 }

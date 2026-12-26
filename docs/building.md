@@ -109,3 +109,8 @@ So a picture under way is finished though the arrows have moved on, and shown wi
 there. Not on phones and tablets, up to 30 pictures spread over the film (`SP_AHEAD`) are also made while it plays with 15 s
 buffered, one every 4 s at the most, the nearest to the place first. They take 62 KB each and stop for good when one fails or
 memory is short (100 MB must be left).
+
+The large layout (Preview size > Large) works the same way with pictures of 480x270 (`sp_frame_sized_v2`) of places 10 s
+apart: the chosen one first and, where the seek rests, the ones a press before and after. The pictures made ahead are the
+same small ones; one stands in for a place until its large one is there. All it keeps of a film is at most 38 pictures
+(30 of 62 KB and 8 of 380 KB, 5 MB) and three textures (1 MB). The small layout: 2.4 MB and one of 62 KB.
