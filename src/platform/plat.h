@@ -235,6 +235,7 @@ void plat_fullscreen_toggle(void); /* a desktop window: fullscreen (borderless, 
 /* 0 on mains, 1 on battery, 2 when the system saves power (Low Power Mode, Battery saver); read every 5 s */
 int plat_power_saving(void);
 int plat_fullscreen_on(void); /* ... and whether it is now */
+void plat_mini_window(SDL_Window *w, int on); /* the mini player (core/miniwin.h): what only the system can do for it */
 void plat_live_draw(
     void (*fn)(void)); /* a frame drawn by fn while the window's border is dragged (the app's loop waits then) */
 const char *

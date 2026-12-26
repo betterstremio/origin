@@ -72,6 +72,7 @@
 #include "core/form.h"
 #include "screens/phone.h"
 #include "platform/plat.h"
+#include "core/miniwin.h"
 #include "platform/mem.h"
 #include "ui/nerds.h"
 #include <math.h>
@@ -731,6 +732,10 @@ static void render_tray(int fresh);
 static void tray_origin(void);
 static int play_hold_key(int down, int play);
 static void play_hold_tick(void);
+#if SB_WINDOWED
+static int mini_key(int k);
+static void mini_player_tick(float dt);
+#endif
 static double now_(void) {
   return app_now();
 }
@@ -6827,6 +6832,10 @@ void player_key(int k, int down) {
     return;
   } /* the art is up (resolving): only Back does anything */
   P.hvOn = 0;
+#if SB_WINDOWED
+  if (mini_on() && mini_key(k))
+    return;
+#endif
   if ((k == K_PLAYPAUSE || k == K_PLAY) && play_hold_key(1, k == K_PLAY))
     return;
   if (P.mode == 4 && (k == K_PLAY || k == K_PAUSE || k == K_PLAYPAUSE)) {
@@ -9218,6 +9227,9 @@ void player_tick(float dt) {
   route_picker_tick();
 #endif
   preview_announce();
+#if SB_WINDOWED
+  mini_player_tick(dt);
+#endif
   ext_tick();
   static unsigned lastParty;
   if (P.open && P.mode == 2 && P.tray.kind == 6) {
@@ -10530,6 +10542,8 @@ static void draw_osd(void) {
     float fsR =
         app_fs_button(W - 38, 46 + text_line_height(38) /
                                        2); /* (Windows: the fullscreen button in the corner, the clock left of it) */
+    if (fsR > 0) /* a desktop: the mini player's beside it */
+      fsR += app_mini_button(W - 38 - fsR, 46 + text_line_height(38) / 2);
     app_clock_draw(W - 64 - fsR, 46, 1);
     int live = live_tv(); /* (a channel: the programme's end) */
     double d = live ? P.on.stop : dur();
@@ -11730,10 +11744,136 @@ static void draw_tray(void) {
   gfx_scale_pop();
   gfx_opacity_pop();
 }
+#if SB_WINDOWED
+/* ---- the mini player (core/miniwin.h): the picture, its subtitles, and with the mouse over it a few buttons that keep
+   their size whatever the window's. A click on the picture plays / pauses, held it carries the window, a double click,
+   Escape or the corner's button bring the window back ---- */
+enum { MB_BACK, MB_PP, MB_WINDOW, MB_FF, MB_N };
+static struct {
+  double seen; /* the mouse last moved over it */
+  Mo a;
+  int over, down; /* the button under the mouse and the one pressed, + 1 */
+} MP;
+static void mini_box(int i, float *x, float *y, float *d) {
+  float u = mini_unit(), s = i == MB_PP ? 44 * u : i == MB_WINDOW ? 28 * u : 36 * u;
+  *d = s;
+  *x = i == MB_WINDOW ? SB_W - 8 * u - s : SB_W / 2 - s / 2 + (i == MB_BACK ? -56 * u : i == MB_FF ? 56 * u : 0);
+  *y = i == MB_WINDOW ? 8 * u : SB_H / 2 - s / 2;
+}
+static int mini_hit(float x, float y) {
+  for (int i = 0; i < MB_N; i++) {
+    float bx, by, d;
+    mini_box(i, &bx, &by, &d);
+    if (x >= bx && x < bx + d && y >= by && y < by + d && (i == MB_PP || i == MB_WINDOW || dur() > 0))
+      return i + 1;
+  }
+  return 0;
+}
+static void mini_act(int i) {
+  if (i == MB_PP)
+    toggle();
+  else if (i == MB_WINDOW)
+    mini_set(0);
+  else if (seek_by(i == MB_FF ? 1 : -1) >= 0)
+    commit_seek();
+}
+static void mini_ptr(int type, float x, float y) {
+  MP.seen = now_();
+  MP.over = mini_hit(x, y);
+  if (type == 1) {
+    MP.down = MP.over;
+    if (!MP.down)
+      mini_drag(0);
+  } else if (type == 0)
+    mini_drag(1);
+  else {
+    mini_drag(2);
+    if (MP.down) {
+      if (MP.over == MP.down)
+        mini_act(MP.down - 1);
+    } else if (!mini_dragged())
+      toggle();
+    MP.down = 0;
+  }
+}
+/* the keys that mean the same without the controls; 0: as in the full window (the next episode, Stop...) */
+static int mini_key(int k) {
+  if (k == K_BACK)
+    mini_set(0);
+  else if (k == K_OK)
+    toggle();
+  else if (k == K_LEFT || k == K_RIGHT)
+    mini_act(k == K_LEFT ? MB_BACK : MB_FF);
+  else
+    return k == K_UP || k == K_DOWN; /* (they would open what cannot be read in it) */
+  return 1;
+}
+static void mini_draw(void) {
+  float u = mini_unit(), d;
+  if (P.live) {
+    text_zoom_hold(1);
+    draw_subs();
+    text_zoom_hold(0);
+  }
+  draw_art();
+  int show = P.live && (now_() - MP.seen < 2 || paused());
+  mo_to(&MP.a, show ? 1 : 0, .18f, C_EASE, 0);
+  if (P.live && P.bufA.v > 0.001f) {
+    float r = 18 * u, ph = clock_ph(0.9) * 6.2832f, cy = show ? SB_H - 34 * u : SB_H / 2;
+    gfx_opacity_push(P.bufA.v);
+    for (int i = 0; i <= 20; i++) {
+      float an = ph - 2.356f + 1.5708f * i / 20, k = show ? 0.4f : 1;
+      gfx_circle(SB_W / 2 + cosf(an) * r * k, cy + sinf(an) * r * k, 1.4f * u * k, ACC2);
+    }
+    gfx_opacity_pop();
+  }
+  if (MP.a.v <= 0.001f)
+    return;
+  gfx_opacity_push(MP.a.v);
+  gfx_rect(0, 0, SB_W, SB_H, BLACK_A(90));
+  static const char *const IC[MB_N] = { "p_rw", NULL, "nav_unfull", "p_ff" };
+  for (int i = 0; i < MB_N; i++) {
+    float x, y;
+    mini_box(i, &x, &y, &d);
+    if ((i == MB_BACK || i == MB_FF) && dur() <= 0)
+      continue; /* (a live channel) */
+    if (MP.over == i + 1)
+      gfx_circle(x + d / 2, y + d / 2, d / 2, WHITE_A(MP.down == i + 1 ? 70 : 46));
+    float is = d * (i == MB_WINDOW ? 0.6f : 0.62f);
+    icon_draw(i == MB_PP ? paused() ? "p_play" : "p_pause" : IC[i], x + (d - is) / 2, y + (d - is) / 2, is,
+              WHITE_A(240));
+  }
+  if (dur() > 0) { /* how far it is */
+    float x = 12 * u, w = SB_W - 24 * u, y = SB_H - 14 * u, h = 3 * u, k = (float)(video_time() / dur());
+    gfx_rrect(x, y, w, h, h / 2, WHITE_A(70));
+    gfx_rrect(x, y, w * (k < 0 ? 0 : k > 1 ? 1 : k), h, h / 2, WHITE_A(235));
+  }
+  gfx_opacity_pop();
+}
+static void mini_player_tick(float dt) {
+  if (!mini_on())
+    return;
+  mo_tick(&MP.a, dt);
+  if (!P.open || P.closing || P.failed) { /* over, or it needs a word with the viewer */
+    mini_set(0);
+    return;
+  }
+  if (P.mode == 1 || P.mode == 2 || P.mode == 4)
+    hide_osd();
+  int vw = video_width(), vh = video_height();
+  mini_tick(vw > 0 && vh > 0 && !strcmp(P.aspect, "fit") ? (float)vw / vh : 0);
+}
+#endif
 void player_draw(void) {
   if (!P.open)
     return;
   float a = P.in.v;
+#if SB_WINDOWED
+  if (mini_on()) {
+    mini_draw();
+    return;
+  }
+#endif
   gfx_opacity_push(a);
   if (P.live && P.artA.v < 0.999f) {
     draw_osd();
@@ -11964,6 +12104,12 @@ static float btn_ptr_w(int i) {
   return w + fmaxf(0, next_dx - P.btns[i].dx.v);
 }
 void player_ptr(int type, float x, float y) {
+#if SB_WINDOWED
+  if (P.open && !P.closing && mini_on()) {
+    mini_ptr(type, x, y);
+    return;
+  }
+#endif
   if (!P.open || P.closing || !P.live)
     return; /* the art is up (resolving): nothing to point at */
   const OsdGeom og = osd_geom();
@@ -12319,16 +12465,18 @@ static void rate_step(int d) {
 }
 #endif
 /* a desktop's keyboard over the film, as the character typed (so the + or [ of any layout works, and nothing typed goes
-   to the page under the film): F full screen, M mute, + (or =) and - the volume by 5, [ and ] the speed */
+   to the page under the film): F full screen, P the mini player, M mute, + (or =) and - the volume by 5, [ and ] the speed */
 void player_desk_text(const char *t) {
 #if SB_WINDOWED
   if (!P.open || P.closing || !t[0] || t[1])
     return;
   int c = tolower((unsigned char)t[0]);
-  if (app_text_held && (c == 'f' || c == 'm'))
+  if (app_text_held && (c == 'f' || c == 'm' || c == 'p'))
     return; /* a held key: + - [ ] go on stepping, a toggle does not */
   if (c == 'f')
     plat_fullscreen_toggle();
+  else if (c == 'p')
+    mini_set(!mini_on());
   else if (c == 'm') {
     volMuted = !volMuted;
     video_set_volume(volMuted ? 0 : vol_pct(), 0);

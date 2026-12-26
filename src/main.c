@@ -1403,7 +1403,7 @@ int main(int argc, char **argv) {
             app_key(K_PLAYPAUSE, 1, 0);
             app_key(K_PLAYPAUSE, 0, 0);
           }
-          plat_fullscreen_toggle();
+          plat_fullscreen_toggle(); /* (from the mini player: back to the window) */
           eatUp = 1;
           continue;
         }
