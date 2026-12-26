@@ -2189,6 +2189,12 @@ static void build(void) {
           "What you are watching, in the launcher's own row. Not shown while a profile or a PIN is asked for", OO, 2,
           "false");
 #endif
+#if SB_SHORTCUTS
+  if (form_touch())
+    set_s(&lookS[nlook++], "iconTitle", "Name the title on the app's icon",
+          "Holding the app's icon shows what you were watching. Anyone with the phone in hand can see it", OO, 2,
+          "false");
+#endif
   if (!form_touch()) /* (a phone's page is another) */
     set_s(&lookS[nlook++], "titleHide", "Title page shows",
           "Untick what you do not want on the page of a film or series", PAGEO, 4, "");
