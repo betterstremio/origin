@@ -259,3 +259,17 @@ int upd_work_marked(const char *dir) {
   return 0;
 }
 #endif
+
+int upd_note_clean(char *s) {
+  if (s[0] == '@' && strstr(s, " made their first contribution in http"))
+    return 0;
+  char *by = NULL;
+  for (char *p = s; (p = strstr(p, " by @")); p++)
+    by = p; /* the last one: a title may hold one of its own */
+  if (by) {
+    const char *in = strstr(by, " in https://");
+    if (in && !strchr(in + 12, ' '))
+      *by = 0;
+  }
+  return 1;
+}

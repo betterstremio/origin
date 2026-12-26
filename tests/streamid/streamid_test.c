@@ -70,6 +70,18 @@ int main(void) {
   Stream pk3 = pk1;
   pk3.cache = STREAM_CACHE_PENDING;
   CHECK(sb_stream_refresh_first(&pk3, dup, 2) && !strcmp(pk3.title, "z")); /* first listing wins */
+  char ih[41];
+  CHECK(sb_magnet_hash("c12fe1c06bba254a9dc9f519b335aa7c1367a88a&dn=x", ih) &&
+        !strcmp(ih, "c12fe1c06bba254a9dc9f519b335aa7c1367a88a"));
+  CHECK(sb_magnet_hash("YEX6DQDLXISUVHOJ6UM3GNNKPQJWPKEK&dn=x", ih) &&
+        !strcmp(ih, "c12fe1c06bba254a9dc9f519b335aa7c1367a88a"));
+  CHECK(sb_magnet_hash("yex6dqdlxisuvhoj6um3gnnkpqjwpkek", ih) &&
+        !strcmp(ih, "c12fe1c06bba254a9dc9f519b335aa7c1367a88a"));
+  CHECK(!sb_magnet_hash("c12fe1c06bba254a9dc9f519b335aa7c1367a88&tr=", ih)); /* one digit short */
+  CHECK(!sb_magnet_hash("c12fe1c06bba254a9dc9f519b335aa7c1367a88a0", ih)); /* one too many */
+  CHECK(!sb_magnet_hash("c12fe1c06bba254a9dc9f519b335aa7c1367a88g", ih));
+  CHECK(!sb_magnet_hash("YEX6DQDLXISUVHOJ6UM3GNNKPQJWPKE1", ih)); /* 0, 1, 8 and 9 are not in base32 */
+  CHECK(!sb_magnet_hash("", ih));
   if (fails)
     return 1;
   puts("streamid: ok");

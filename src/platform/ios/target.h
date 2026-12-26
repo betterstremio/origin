@@ -9,9 +9,11 @@
 #define SB_DL_SUFFIX ".dylib"
 #define SB_LIVE_FROM 1 /* video_live_from (core/video.h) */
 #define SB_GAMEPAD 1 /* a game controller (MFi, Xbox, PlayStation) moves the focus: core/gamepad.c through SDL */
+#define SB_AUDIO_DELAY 1 /* the player's Audio list moves the sound earlier or later (mpv) */
 #define SB_HAS_USB 0
 #define SB_NOWPLAYING 1 /* Now Playing and the system media commands (platform/apple/nowplaying.h) */
 #define SB_BG_AUDIO 1 /* Settings > Playback > Play in the background: a film's sound goes on with the app away */
+#define SB_PIP 1 /* Picture in picture: a button over the film, and Settings > Playback (pip_ios.m) */
 #define SB_HAS_CAST 0
 #define SB_HAS_DTS 0 /* mpv decodes DTS and TrueHD itself */
 #define SB_GL_ES 1

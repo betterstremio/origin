@@ -164,6 +164,22 @@ int plat_open_url(const char *url);
 int plat_play_external(const char *url, const char *title, double startSec);
 int plat_external_done(double *posSec, double *durSec, int *ended);
 #endif
+#if SB_PIP_APP
+/* Picture in Picture (SB_PIP_APP in target.h; Android phones and tablets): the film goes on in a small window over the
+   other apps. The system runs the window and its buttons (they come back as the media session's do, nowplaying.h); the
+   app keeps ticking and drawing in it as ever, and is away only when it is closed or the screen locks */
+enum {
+  PLAT_PIP_AUTO = 1, /* leaving the app now puts the film in the window */
+  PLAT_PIP_PLAYS = 2, /* it plays: the window's button pauses */
+  PLAT_PIP_SEEKS = 4, /* the window has 10 s back and forward too */
+  PLAT_PIP_FILM = 8 /* a film's picture is up */
+};
+int plat_pip_ok(void); /* this device has it, and its owner has not switched it off for the app */
+int plat_pip_on(void); /* the app is in the small window now */
+void plat_pip_state(int flags); /* PLAT_PIP_*, every frame: only a change reaches the system */
+int plat_pip_enter(void); /* into the window now; 0 when it can't be asked */
+void plat_pip_close(void); /* the film is over: the window goes, the app stays in the back */
+#endif
 /* where the app cannot install its own update but a sideloading app can (SB_UPDATE_HANDOFF in target.h; iOS): asks
    AltStore, then SideStore, to fetch and install the IPA at ipaUrl (https, ending .ipa). 1 when one of them was opened,
    0 when none is installed or the address is not an IPA's (the caller then opens the browser) */

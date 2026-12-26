@@ -47,6 +47,10 @@ void video_silent_start(void); /* the next load plays once the TV says volume 0 
 int video_silent_ready(void); /* 1 when no volume-0 request waits for the TV's answer (always 1 off webOS) */
 unsigned video_load_generation(void); /* changes whenever the stream is loaded afresh, a reload after a pipeline death
                                          included (webOS; always 0 elsewhere) */
+#if SB_AUDIO_DELAY
+/* the sound this much after the picture (before it: negative), for speakers that play late: kept for every load */
+void video_set_audio_delay(int ms);
+#endif
 int video_set_rate(float rate); /* playback speed, 1 = normal; returns 1 when applied or queued, 0 when unavailable */
 int video_rate_supported(void); /* 1 when video_set_rate works here */
 int video_settling(void); /* 1 while a seek is on its way (asked, not yet done): the picture is not where it will be */
@@ -124,6 +128,20 @@ int video_audio_unsupported(void); /* 1 when the TV plays the picture but not th
 void video_pump(void); /* delivers the platform's events; call per frame */
 #if SB_BG_AUDIO
 void video_sound_only(int on); /* 1: the film goes on as sound alone (the app in the back), 0: its picture again */
+#endif
+#if SB_PIP
+/* Picture in picture: the film goes on in the system's small window over the other apps (iPhone and iPad) */
+int video_pip_supported(void);
+int video_pip(void); /* 1 while the film is in the window */
+void video_pip_toggle(void); /* the button: into the window, or back */
+void video_pip_stop(void); /* back from it */
+/* each turn of the loop, the app away or not. film: one is up that may go there; byItself: it does when the app is
+   left; live: it has no end and cannot be sought */
+void video_pip_tick(int film, int byItself, int live);
+void video_pip_sub(const char *text); /* the subtitle the app would draw now, "" none */
+int video_pip_leaving(void); /* 1: the app is being left and the window may open: the film is not paused yet */
+int video_pip_closed(void); /* 1 once after the user closed the window (the film is paused) */
+int video_pip_failed(void); /* 1 once after the window did not open */
 #endif
 #if SB_VIDEO_UNDER
 /* where the video is a texture rather than a plane under the window (macOS): its newest frame drawn and shown under

@@ -4,8 +4,10 @@
 #include "core/iptv.h"
 #include "core/iptv_lists.h"
 #include "core/stremio.h"
+#include "core/upnext.h"
 #include <assert.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
@@ -24,8 +26,27 @@ cJSON *store_branch(const char *key, int create) {
   return NULL;
 }
 cJSON *store_node(const char *key) {
+  return !strcmp(key, "lib") ? lib : NULL;
+}
+int store_set_node(const char *key, cJSON *n) {
   (void)key;
-  return NULL;
+  (void)n;
+  serial++;
+  return 1;
+}
+void store_touch_lazy(void) {
+  serial++;
+}
+void nv_push_soon(void) {}
+int sp_local_only(void) {
+  return 0;
+}
+unsigned net_post_json(const char *url, const char *json, NetCb cb, void *ud) {
+  (void)url;
+  (void)json;
+  (void)cb;
+  (void)ud;
+  return 0;
 }
 const char *store_get(const char *key, const char *fallback) {
   (void)key;
@@ -125,6 +146,42 @@ static int caught(void) {
   return lib_item_caught_up(&it);
 }
 
+/* a talk show of 1300 episodes watched up to number 1200: read as such, and one more marked keeps the rest */
+static void long_series(void) {
+  enum { N = 1300 };
+  cJSON *videos = cJSON_CreateArray();
+  static int f[N];
+  char id[32];
+  for (int i = 0; i < N; i++) {
+    cJSON *v = cJSON_CreateObject();
+    snprintf(id, sizeof id, "tt9:1:%d", i + 1);
+    cJSON_AddStringToObject(v, "id", id);
+    cJSON_AddNumberToObject(v, "season", 1);
+    cJSON_AddNumberToObject(v, "episode", i + 1);
+    cJSON_AddStringToObject(v, "released", "2020-01-01T00:00:00.000Z");
+    cJSON_AddItemToArray(videos, v);
+    f[i] = i < 1200;
+  }
+  char *bits = sb_watched_bits(videos, f);
+  cJSON *l = cJSON_Parse("{\"_id\":\"tt9\",\"type\":\"series\",\"state\":{}}");
+  cJSON *s = cJSON_GetObjectItem(l, "state");
+  cJSON_AddStringToObject(s, "watched", bits);
+  free(bits);
+  const char *one[1] = { "tt9:1:1201" };
+  lib_set_eps_watched(l, videos, one, 1, 1);
+  f[1200] = 1;
+  bits = sb_watched_bits(videos, f);
+  assert(!strcmp(cJSON_GetObjectItem(s, "watched")->valuestring, bits));
+  free(bits);
+  assert(!lib_series_watched(l, videos));
+  lib_set_series_aired(l, videos, 1); /* Watched on the whole series: all of it, and the button then offers to undo */
+  assert(lib_series_watched(l, videos));
+  lib_set_series_aired(l, videos, 0);
+  assert(!sb_watched_bits_any(cJSON_GetObjectItem(s, "watched")->valuestring));
+  cJSON_Delete(l);
+  cJSON_Delete(videos);
+}
+
 int main(void) {
   lib = cJSON_Parse("{\"tt0000001\":{\"_id\":\"tt0000001\",\"type\":\"series\",\"_mtime\":\"2026-01-01T00:00:00Z\","
                     "\"state\":{\"watchedEpisodes\":[\"tt0000001:1:1\",\"tt0000001:1:2\"]}}}");
@@ -173,6 +230,8 @@ int main(void) {
     sleep(1);
   assert(caught() == 0);
   cJSON_Delete(lib);
+  lib = NULL;
+  long_series();
   puts("library watched badge passed");
   return 0;
 }

@@ -25,9 +25,19 @@ static void pick(const char *json, const char *two, const char *region, const ch
   cJSON_Delete(j);
 }
 
-static void path(const char *kind, int id, const char *lang, const char *want) {
+static void own(const char *json, const char *two, const char *region, const char *wantKey) {
+  cJSON *j = cJSON_Parse(json);
+  char key[20], name[64];
+  int got = trailerloc_own(j, two, region, key, name);
+  int pass = wantKey ? got && !strcmp(key, wantKey) : !got;
+  fails += !pass;
+  printf("%s addon's, %s %s -> %s\n", pass ? "ok  " : "FAIL", two, region, got ? key : "none");
+  cJSON_Delete(j);
+}
+
+static void path(const char *kind, int id, const char *lang, const char *region, const char *want) {
   char out[160];
-  trailerloc_videos_path(kind, id, lang, out, sizeof out);
+  trailerloc_videos_path(kind, id, lang, region, out, sizeof out);
   int pass = !strcmp(out, want);
   fails += !pass;
   printf("%s %s -> %s\n", pass ? "ok  " : "FAIL", kind, out);
@@ -82,10 +92,28 @@ int main(void) {
        NULL); /* a bad key */
   pick("[]", "es", "", NULL);
   pick("{}", "es", "", NULL);
-  /* a film is asked with language alone (TMDB documents include_video_language for TV only); the pick still keeps
-     only the wanted language, so a film answer holding other languages gives none rather than a wrong one */
-  path("movie", 603, "es", "/movie/603/videos?language=es");
-  path("tv", 1399, "pt", "/tv/1399/videos?language=pt&include_video_language=pt");
+  /* Portugal's official trailer and Brazil's own: each viewer gets their country's */
+  r = "[{\"iso_639_1\":\"pt\",\"iso_3166_1\":\"PT\",\"site\":\"YouTube\",\"key\":\"pppppppppp1\",\"type\":\"Trailer\","
+      "\"official\":true},"
+      "{\"iso_639_1\":\"pt\",\"iso_3166_1\":\"BR\",\"site\":\"YouTube\",\"key\":\"bbbbbbbbbb1\",\"type\":\"Trailer\"},"
+      "{\"iso_639_1\":\"pt\",\"iso_3166_1\":\"BR\",\"site\":\"YouTube\",\"key\":\"tttttttttt1\",\"type\":\"Teaser\","
+      "\"official\":true}]";
+  pick(r, "pt", "BR", "bbbbbbbbbb1");
+  pick(r, "pt", "PT", "pppppppppp1");
+  pick(r, "pt", "", "pppppppppp1");
+  path("movie", 603, "es", "", "/movie/603/videos?language=es&include_video_language=es");
+  path("movie", 603, "pt", "BR", "/movie/603/videos?language=pt&include_video_language=pt-BR,pt");
+  path("tv", 1399, "pt", "PT", "/tv/1399/videos?language=pt&include_video_language=pt-PT,pt");
+  /* the trailers a title's own metadata lists, marked with their language (AIOMetadata) or not */
+  r = "{\"trailers\":[{\"source\":\"eeeeeeeeee1\",\"type\":\"Trailer\",\"ytId\":\"eeeeeeeeee1\",\"lang\":\"en\"},"
+      "{\"source\":\"bbbbbbbbbb1\",\"type\":\"Trailer\",\"name\":\"Dublado\",\"lang\":\"pt\"}],"
+      "\"trailerStreams\":[{\"title\":\"PT\",\"ytId\":\"pppppppppp1\",\"lang\":\"pt-PT\"}]}";
+  own(r, "pt", "BR", "bbbbbbbbbb1");
+  own(r, "pt", "PT", "pppppppppp1");
+  own(r, "es", "", NULL);
+  own("{\"trailers\":[{\"source\":\"eeeeeeeeee1\",\"type\":\"Trailer\"}]}", "pt", "BR", NULL); /* not said: not taken */
+  own("{\"trailers\":[{\"source\":\"eeeeeeeeee1\",\"lang\":\"p\"},{\"source\":\"a b\",\"lang\":\"pt\"}]}", "pt", "BR", NULL);
+  own("{}", "pt", "BR", NULL);
   pick("[{\"iso_639_1\":\"en\",\"site\":\"YouTube\",\"key\":\"eeeeeeeeee1\",\"type\":\"Trailer\"}]", "es", "",
        NULL);
   printf(fails ? "FAILED: %d\n" : "all passed\n", fails);

@@ -276,8 +276,6 @@ typedef struct {
   const RecSeedX *seeds;
   int nseeds; /* for the Because-you-watched rows (needs recs/sim filled) */
   int lowMem; /* 1: fewer rows per family, at most 3 Because-you-watched, 12 mood rows */
-  const char
-      *regionName; /* "the US" for the title "Top 10 films in the US today" (recs_rows_build_kind), may be NULL */
   const char *(*tr)(const char *); /* translate callback or NULL */
 } RecRowCtx;
 /* Fills out with the candidate rows, best families first: RF_PERSONAL, RF_BYW (up to 5 most recent seeds with

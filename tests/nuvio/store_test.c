@@ -222,6 +222,16 @@ static void restored_and_forgotten(const char *base) {
         "and the good copy and the damaged file stay");
   store_init(d);
   CHECK(!strcmp(store_get("authKey", ""), "secret"), "the next start finds the signed-in state");
+  /* the write-back never happened (the disk was full, the app was closed): the start after that finds no state.json and
+     still runs the copy */
+  fresh_dir(base, "r-twice", d, sizeof d);
+  put(d, "state.json", "{\"uiLang\":");
+  put(d, "state.json.bak", keep);
+  store_init(d);
+  store_init(d);
+  CHECK(!strcmp(store_get("authKey", ""), "secret"), "the copy runs again when it was never written back");
+  store_flush();
+  CHECK(has(d, "state.json", keep) && has(d, "state.json.bak", keep), "and is written back then");
   /* the same for an unreadable state.json moved aside */
   if (geteuid() != 0) {
     fresh_dir(base, "r-unr", d, sizeof d);

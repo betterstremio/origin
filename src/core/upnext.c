@@ -27,36 +27,83 @@ int sb_video_release_at(const cJSON *v, time_t *out) {
   return found;
 }
 
-#define MAX_ORDERED 1024
+/* a season or episode number as Stremio's own apps take it: a whole number from 0 */
+static int ep_no(const cJSON *n) {
+  return cJSON_IsNumber(n) && n->valuedouble >= 0 && n->valuedouble <= UINT_MAX &&
+         n->valuedouble == (double)(unsigned)n->valuedouble;
+}
 typedef struct {
-  double s, e;
-  int i;
-  const cJSON *v;
+  const char *id;
+  double s, e; /* its season (the specials after every other one) and episode */
+  time_t at;
+  int i, both, dated, series; /* series: some video of the list has both numbers */
 } Ord;
+static int cmp_id(const void *a, const void *b) {
+  const Ord *x = a, *y = b;
+  int c = strcmp(x->id, y->id);
+  return c ? c : x->i < y->i ? -1 : x->i > y->i;
+}
 static int cmp_ord(const void *a, const void *b) {
   const Ord *x = a, *y = b;
-  if (x->s != y->s)
-    return x->s < y->s ? -1 : 1;
-  if (x->e != y->e)
-    return x->e < y->e ? -1 : 1;
-  return x->i < y->i ? -1 : x->i > y->i ? 1 : 0;
+  if (x->both != y->both)
+    return x->both ? -1 : 1;
+  if (x->both) {
+    if (x->s != y->s)
+      return x->s < y->s ? -1 : 1;
+    if (x->e != y->e)
+      return x->e < y->e ? -1 : 1;
+  } else {
+    if (x->dated != y->dated)
+      return x->dated ? -1 : 1;
+    if (x->dated && x->at != y->at)
+      return (x->at < y->at) == x->series ? -1 : 1;
+  }
+  return x->i < y->i ? -1 : x->i > y->i;
 }
-int sb_ordered_videos(const cJSON *videos, const cJSON **out, int max) {
-  Ord o[MAX_ORDERED];
-  int n = 0;
+int *sb_video_order(const cJSON *videos, int *count) {
+  int nv = cJSON_GetArraySize(videos), n = 0, series = 0;
+  *count = 0;
+  Ord *o = malloc(sizeof *o * (size_t)(nv ? nv : 1));
+  int *pos = malloc(sizeof *pos * (size_t)(nv ? nv : 1)), *first = malloc(sizeof *first * (size_t)(nv ? nv : 1));
+  if (!o || !pos || !first) {
+    free(o);
+    free(pos);
+    free(first);
+    return NULL;
+  }
   const cJSON *v;
   cJSON_ArrayForEach(v, videos) {
-    if (n >= max || n >= MAX_ORDERED)
-      break;
     const cJSON *s = cJSON_GetObjectItemCaseSensitive(v, "season"), *e = cJSON_GetObjectItemCaseSensitive(v, "episode");
-    int both = cJSON_IsNumber(s) && cJSON_IsNumber(e);
-    o[n] = (Ord){ both ? s->valuedouble : -1e18, both ? e->valuedouble : -1e18, n, v };
+    Ord *x = &o[n];
+    *x = (Ord){ .id = js_str(v, "id", ""), .i = n, .both = ep_no(s) && ep_no(e) };
+    if (x->both) {
+      x->s = s->valuedouble > 0 ? s->valuedouble : UINT_MAX;
+      x->e = e->valuedouble;
+      series = 1;
+    } else
+      x->dated = sb_parse_release(js_str(v, "released", NULL), &x->at);
     n++;
   }
-  qsort(o, (size_t)n, sizeof o[0], cmp_ord);
+  /* an id listed twice counts once, where it comes first */
+  qsort(o, (size_t)n, sizeof *o, cmp_id);
+  int nu = 0;
+  for (int i = 0; i < n; i++) {
+    int same = nu && !strcmp(o[nu - 1].id, o[i].id);
+    first[o[i].i] = same ? o[nu - 1].i : o[i].i;
+    if (!same)
+      o[nu++] = o[i];
+  }
+  for (int i = 0; i < nu; i++)
+    o[i].series = series;
+  qsort(o, (size_t)nu, sizeof *o, cmp_ord);
+  for (int i = 0; i < nu; i++)
+    pos[o[i].i] = i;
   for (int i = 0; i < n; i++)
-    out[i] = o[i].v;
-  return n;
+    pos[i] = pos[first[i]];
+  free(o);
+  free(first);
+  *count = nu;
+  return pos;
 }
 static int b64dec(const char *s, unsigned char *out, int cap) {
   static const char *A = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -76,15 +123,13 @@ static int b64dec(const char *s, unsigned char *out, int cap) {
   return o;
 }
 
-enum { PH_SETUP, PH_MAP, PH_NV, PH_WE, PH_CUR, PH_BEST };
+enum { PH_SETUP, PH_NV, PH_WE, PH_CUR, PH_BEST };
 typedef struct {
   char id[64], cur[80];
   unsigned lv, mrev, stamp;
   const cJSON *l, *videos; /* what the cursors point into: used only while these are still the current ones */
   int nv, phase, own;
   int *flags;
-  const cJSON **wp; /* the videos the bitfield marks */
-  int nw;
   const cJSON *vn, *en; /* the video being read and the entry it is compared with */
   int k, j, mid;
   double cs, ce, bs, be;
@@ -103,61 +148,119 @@ static void rewind_videos(Scan *s) {
   s->en = NULL;
   s->k = s->j = s->mid = 0;
 }
+/* (at most half of what the caller has for a frame, so the longest list still gets its turn) */
 static long setup_cost(int nv) {
-  int n = nv < MAX_ORDERED ? nv : MAX_ORDERED, lg = 0;
-  while ((1 << lg) < n)
+  int lg = 0;
+  while ((1 << lg) < nv && lg < 24)
     lg++;
-  return (long)n * (lg + 2) + 128;
+  long c = 2L * nv * (lg + 2) + 128;
+  return c < 100000 ? c : 100000;
 }
-/* the bitfield "<anchor video id>:<anchor index+1>:<base64(zlib(bits))>", read in one piece (bounded by 1024 videos) */
-static int setup_bits(Scan *s, const char *str) {
-  const cJSON *ord[MAX_ORDERED];
-  int nid = sb_ordered_videos(s->videos, ord, MAX_ORDERED);
-  char buf[4096];
-  snprintf(buf, sizeof buf, "%s", str);
-  char *last = strrchr(buf, ':');
-  if (!last || !nid)
-    return 0;
-  *last = 0;
-  char *b64 = last + 1, *c2 = strrchr(buf, ':');
-  if (!c2)
-    return 0;
-  *c2 = 0;
-  int alen = atoi(c2 + 1);
-  unsigned char comp[4096], bytes[4096];
+#define BITS_MAX 4096 /* bytes: 32768 episodes */
+/* the bits of "<anchor video id>:<anchor index+1>:<base64(zlib(bits))>"; how many bytes, 0 when it cannot be read */
+static int bits_read(const char *b64, unsigned char bytes[BITS_MAX]) {
+  unsigned char comp[BITS_MAX + 64];
   int cn = b64dec(b64, comp, sizeof comp);
-  uLongf bn = sizeof bytes;
-  if (cn <= 0 || uncompress(bytes, &bn, comp, (uLong)cn) != Z_OK)
+  uLongf bn = BITS_MAX;
+  return cn > 0 && uncompress(bytes, &bn, comp, (uLong)cn) == Z_OK ? (int)bn : 0;
+}
+/* the marks of the bitfield, read in one piece. The anchor says where the list it was written for starts in this one */
+static int setup_bits(Scan *s, const char *str) {
+  const char *b64 = strrchr(str, ':'), *len = b64;
+  while (len && len > str && len[-1] != ':')
+    len--;
+  if (!b64 || len == str)
     return 0;
-  int ai = -1;
-  for (int i = 0; i < nid; i++)
-    if (!strcmp(js_str(ord[i], "id", ""), buf)) {
-      ai = i;
-      break;
-    }
-  if (ai < 0)
+  size_t an = (size_t)(len - 1 - str);
+  unsigned char bytes[BITS_MAX];
+  int bn = bits_read(b64 + 1, bytes), nid;
+  if (!bn)
     return 0;
-  int off = alen - ai - 1;
-  s->wp = malloc(sizeof *s->wp * (size_t)nid);
-  if (!s->wp)
+  int *pos = sb_video_order(s->videos, &nid);
+  if (!pos)
     return -1;
-  for (int i = 0; i < nid; i++) {
-    int p = i + off;
-    if (p >= 0 && p < nid && (p >> 3) < (int)bn && ((bytes[p >> 3] >> (p & 7)) & 1))
-      s->wp[s->nw++] = ord[i];
+  int ai = -1, k = 0, specials = 0, bare = 0, anchorLate = 0;
+  const cJSON *v;
+  cJSON_ArrayForEach(v, s->videos) {
+    const char *id = js_str(v, "id", "");
+    const cJSON *se = cJSON_GetObjectItemCaseSensitive(v, "season");
+    int nb = !ep_no(se) || !ep_no(cJSON_GetObjectItemCaseSensitive(v, "episode")), sp = !nb && se->valuedouble == 0;
+    specials += sp;
+    bare += nb;
+    if (ai < 0 && !strncmp(id, str, an) && !id[an]) {
+      ai = pos[k];
+      anchorLate = nb || sp;
+    }
+    k++;
   }
+  if (ai >= 0) {
+    long off = strtol(len, NULL, 10) - ai - 1;
+    /* this app used to put the videos without numbers and then the specials before the first season instead of after
+       the last one: the specials' marks written so are read back (the bits just before the first season's) */
+    int regular = nid - specials - bare, old = specials && !anchorLate && off == specials + bare && nid == s->nv;
+    for (int i = 0; i < s->nv; i++) {
+      long p = pos[i] + off;
+      if (old && pos[i] >= regular && pos[i] < regular + specials)
+        p = pos[i] - regular + bare;
+      if (p >= 0 && p < nid && (p >> 3) < bn && ((bytes[p >> 3] >> (p & 7)) & 1))
+        s->flags[i] = 1;
+    }
+  }
+  free(pos);
   return 0;
+}
+static void b64enc(const unsigned char *in, size_t n, char *out) {
+  static const char *A = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  for (size_t i = 0; i < n; i += 3) {
+    unsigned v = (unsigned)in[i] << 16 | (i + 1 < n ? (unsigned)in[i + 1] << 8 : 0) | (i + 2 < n ? in[i + 2] : 0);
+    *out++ = A[(v >> 18) & 63];
+    *out++ = A[(v >> 12) & 63];
+    *out++ = i + 1 < n ? A[(v >> 6) & 63] : '=';
+    *out++ = i + 2 < n ? A[v & 63] : '=';
+  }
+  *out = 0;
+}
+char *sb_watched_bits(const cJSON *videos, const int *flags) {
+  int nid, k = 0, last = 0;
+  int *pos = sb_video_order(videos, &nid);
+  if (!pos)
+    return NULL;
+  unsigned char bytes[BITS_MAX] = { 0 }, comp[BITS_MAX + 64];
+  const char *anchor = NULL;
+  const cJSON *v;
+  cJSON_ArrayForEach(v, videos) {
+    int p = pos[k];
+    if (p < BITS_MAX * 8) {
+      if (flags[k])
+        bytes[p >> 3] |= (unsigned char)(1 << (p & 7));
+      if (!anchor ? p == 0 || flags[k] : flags[k] && p > last) {
+        anchor = js_str(v, "id", "");
+        last = p;
+      }
+    }
+    k++;
+  }
+  free(pos);
+  if (!anchor)
+    anchor = "undefined";
+  if (nid > BITS_MAX * 8)
+    nid = BITS_MAX * 8;
+  uLongf cn = sizeof comp;
+  if (compress(comp, &cn, bytes, (uLong)(nid + 7) / 8) != Z_OK)
+    return NULL;
+  size_t cap = strlen(anchor) + 16 + (cn + 2) / 3 * 4 + 1;
+  char *out = malloc(cap);
+  if (out)
+    b64enc(comp, cn, out + snprintf(out, cap, "%s:%d:", anchor, last + 1));
+  return out;
 }
 int sb_watched_bits_any(const char *str) {
   const char *b64 = str ? strrchr(str, ':') : NULL;
   if (!b64)
     return 0;
-  unsigned char comp[4096], bytes[4096];
-  int cn = b64dec(b64 + 1, comp, sizeof comp);
-  uLongf bn = sizeof bytes;
-  if (cn <= 0 || uncompress(bytes, &bn, comp, (uLong)cn) != Z_OK)
-    return 0;
-  for (uLongf i = 0; i < bn; i++)
+  unsigned char bytes[BITS_MAX];
+  int bn = bits_read(b64 + 1, bytes);
+  for (int i = 0; i < bn; i++)
     if (bytes[i])
       return 1;
   return 0;
@@ -171,28 +274,6 @@ static int map_run(Scan *s, const cJSON *st, long *work) {
         return 0;
       if (setup_bits(s, str) < 0)
         return -1;
-    }
-    s->phase = PH_MAP;
-    rewind_videos(s);
-  }
-  if (s->phase == PH_MAP) {
-    while (s->nw && s->vn) {
-      const char *id = js_str(s->vn, "id", "");
-      if (!s->mid) {
-        s->mid = 1;
-        s->j = 0;
-      }
-      for (; s->j < s->nw; s->j++) {
-        if (!spend(work, 1))
-          return 0;
-        if (!strcmp(js_str(s->wp[s->j], "id", ""), id)) {
-          s->flags[s->k] = 1;
-          break;
-        }
-      }
-      s->vn = s->vn->next;
-      s->k++;
-      s->mid = 0;
     }
     s->phase = PH_NV;
     rewind_videos(s);
@@ -261,7 +342,6 @@ void sb_watched_map(const cJSON *lit, const cJSON *videos, int *flags) {
   rewind_videos(&s);
   long work = LONG_MAX;
   map_run(&s, js_obj(lit, "state"), &work);
-  free(s.wp);
 }
 /* 1: done; 0: out of budget; -1: no memory */
 static int scan_run(Scan *s, long *work, time_t now) {
@@ -315,7 +395,6 @@ static void scan_free(int i) {
     return;
   if (scans[i]->own)
     free(scans[i]->flags);
-  free(scans[i]->wp);
   free(scans[i]);
   scans[i] = NULL;
 }
