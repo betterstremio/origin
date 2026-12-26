@@ -8,6 +8,7 @@
 #include <stddef.h>
 
 #define HOMEROWS_KEY "homeRows"
+#define CATROWS_KEY "catalogueRows" /* the same for the Catalogue tab ("own" says nothing there) */
 #define HOMEROW_ID 9 /* 8 hex digits and the end */
 void homerow_id(const char *path, char *out); /* out: HOMEROW_ID bytes */
 

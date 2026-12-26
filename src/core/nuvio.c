@@ -381,7 +381,8 @@ static int syncGen = 1; /* moves with the profile: anything still out for the ol
 static const char *const SCOPED[] = {
   "addons",    "lib",        "streams",   "recsDismissed",     "recsDismissedTT", "cwDismissed",   "nvLastSync",
   "recsLang1", "recsLang2",  "recsLang3", "recsLang4",         "recsLang5",       "recsLang6",     "recsLang7",
-  "recsLang8", "nvHomeCats", "trackMem",  "watchHistoryGrant", "homeRows",        "recentSearches"
+  "recsLang8", "nvHomeCats", "trackMem",  "watchHistoryGrant", "homeRows",        "recentSearches",
+  "catalogueRows"
 };
 /* (The audio and subtitles remembered for a series are each profile's own too: two viewers of one show on one device
    keep their own choices) */
@@ -427,7 +428,8 @@ static const char *const ACCT_KEYS[] = {
   "authKey",           "user",        "addons",     "lib",        "streams",   "recsDismissed",
   "recsDismissedTT",   "cwDismissed", "nvLastSync", "spProfiles", "spProfile", "trackMem",
   "watchHistoryGrant", "homeRows",    "nvHomeCats", "recsLang1",  "recsLang2", "recsLang3",
-  "recsLang4",         "recsLang5",   "recsLang6",  "recsLang7",  "recsLang8", "recentSearches"
+  "recsLang4",         "recsLang5",   "recsLang6",  "recsLang7",  "recsLang8", "recentSearches",
+  "catalogueRows"
 }; /* (a Stremio account's profiles go with it. What a Nuvio profile keeps for itself, SCOPED, is all here too) */
 #define NACCT ((int)(sizeof ACCT_KEYS / sizeof *ACCT_KEYS))
 static int stremio_file(void) {

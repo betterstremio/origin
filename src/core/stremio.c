@@ -242,6 +242,7 @@ int sb_forget_local(void) {
   store_scope_forget("stremio.");
   store_remove("watchHistoryGrant");
   store_remove(HOMEROWS_KEY);
+  store_remove(CATROWS_KEY);
   store_remove("authKey");
   store_remove("user");
   store_remove("addons");
@@ -410,15 +411,20 @@ static void ref_def(const CatRef *r, CatalogDef *d) {
 typedef struct {
   const cJSON *rules, *names, *own; /* the account's settings while they rule; its titles; this profile's choices */
   char only[LIVE_ID_MAX]; /* the one addon Home takes catalogues from, or "" */
+  int at; /* ROWS_HOME, or ROWS_CATALOGUE: the Catalogue tab has only this profile's choices */
 } HomeSay;
-static const cJSON *home_own(void) {
-  const cJSON *n = store_node(HOMEROWS_KEY);
+static const char *rows_key(int at) {
+  return at == ROWS_CATALOGUE ? CATROWS_KEY : HOMEROWS_KEY;
+}
+static const cJSON *home_own(int at) {
+  const cJSON *n = store_node(rows_key(at));
   return cJSON_IsObject(n) ? n : NULL;
 }
-static void home_say(HomeSay *h) {
+static void home_say(HomeSay *h, int at) {
   const cJSON *ad;
-  h->own = home_own();
-  h->names = nv_home_items();
+  h->at = at;
+  h->own = home_own(at);
+  h->names = at == ROWS_HOME ? nv_home_items() : NULL;
   h->rules = js_bool(h->own, "own", 0) ? NULL : h->names;
   h->only[0] = 0;
   const char *want = homerows_addon(h->own);
@@ -439,6 +445,8 @@ static int home_hides(const HomeSay *h, const char *id) {
   char key[24];
   if (h->own)
     return homerows_has(h->own, "hide", id) >= 0;
+  if (h->at != ROWS_HOME)
+    return 0;
   snprintf(key, sizeof key, "hrow_%s", id);
   return !strcmp(store_get(key, ""), "hide");
 }
@@ -453,6 +461,8 @@ static int home_takes(const HomeSay *h, CatRef *r) {
   r->title = *ct ? ct : NULL;
   r->listed = 0;
   r->ord = INT_MAX;
+  if (h->at != ROWS_HOME && !h->own)
+    return 1;
   sb_live_addon_id(r->ad, aid, sizeof aid);
   if (h->only[0] && strcmp(aid, h->only))
     return 0;
@@ -500,12 +510,12 @@ typedef struct {
   CatalogDef *out, onHome[HOME_ROWS];
   CatRef best[HOME_MAX];
   HomeSay say;
-  int max, home, nHome, nb, n, seen;
+  int max, chosen, nHome, nb, n, seen; /* chosen: the rows say picks, in its order */
 } DefsWalk;
 static void defs_one(CatRef *ref, void *ud) {
   DefsWalk *w = ud;
   w->seen++;
-  if (w->home) {
+  if (w->chosen) {
     if (home_takes(&w->say, ref) && w->max > 0) {
       int pos = w->nb;
       while (pos > 0 && nv_home_cmp(ref, &w->best[pos - 1]) < 0)
@@ -527,14 +537,17 @@ static void defs_one(CatRef *ref, void *ud) {
       ref_def(ref, &w->out[w->n++]);
   }
 }
-/* home: Home's list (what Settings > Home rows or the Nuvio account says applied: only the best max, at most HOME_MAX,
-   are kept while the catalogues are walked, however many there are); else every catalogue, in addon order. eligible:
-   how many catalogues there were before the settings left some out. skipHome: leave out the ones Home shows */
-static int board_defs(CatalogDef *out, int max, int skipHome, int home, int *eligible) {
-  DefsWalk w = { .out = out, .max = home && max > HOME_MAX ? HOME_MAX : max, .home = home };
-  w.nHome = skipHome && !home ? board_defs(w.onHome, HOME_ROWS, 0, 1, NULL) : 0;
-  if (home)
-    home_say(&w.say);
+/* at: ROWS_HOME or ROWS_CATALOGUE, that page's list (what Settings > Home rows or Catalogue rows, or the Nuvio account,
+   says applied: only the best max, at most HOME_MAX, are kept while the catalogues are walked, however many there are);
+   ROWS_ALL: every catalogue, in addon order. eligible: how many catalogues there were before the settings left some
+   out. skipHome: leave out the ones Home shows */
+enum { ROWS_ALL = -1 };
+static int board_defs(CatalogDef *out, int max, int skipHome, int at, int *eligible) {
+  int chosen = at != ROWS_ALL;
+  DefsWalk w = { .out = out, .max = chosen && max > HOME_MAX ? HOME_MAX : max, .chosen = chosen };
+  w.nHome = skipHome && !chosen ? board_defs(w.onHome, HOME_ROWS, 0, ROWS_HOME, NULL) : 0;
+  if (chosen)
+    home_say(&w.say, at);
   cat_walk(defs_one, &w, 0);
   if (eligible)
     *eligible = w.seen;
@@ -567,20 +580,20 @@ static void rows_one(CatRef *ref, void *ud) {
 }
 int sb_home_from(void) {
   HomeSay h;
-  home_say(&h);
+  home_say(&h, ROWS_HOME);
   return !h.names ? HOME_FROM_ONLY_HERE : h.rules ? HOME_FROM_ACCOUNT : HOME_FROM_HERE;
 }
-int sb_home_rows(HomeRow *out, int max) {
+int sb_home_rows(int at, HomeRow *out, int max) {
   RowsWalk w = { .out = out, .max = max };
-  home_say(&w.say);
+  home_say(&w.say, at);
   if (w.say.rules)
     return 0;
-  cat_walk(rows_one, &w, 1);
+  cat_walk(rows_one, &w, at == ROWS_HOME);
   return w.n;
 }
-int sb_home_order(HomeRow *out, int max) {
-  DefsWalk w = { .max = max > HOME_MAX ? HOME_MAX : max, .home = 1 };
-  home_say(&w.say);
+int sb_home_order(int at, HomeRow *out, int max) {
+  DefsWalk w = { .max = max > HOME_MAX ? HOME_MAX : max, .chosen = 1 };
+  home_say(&w.say, at);
   cat_walk(defs_one, &w, 0);
   for (int i = 0; i < w.nb; i++)
     row_of(&w.best[i], &out[i]);
@@ -614,15 +627,15 @@ static void seed_one(CatRef *ref, void *ud) {
   ref_row_id(ref, id);
   seed_take(w, homerows_with_hidden(w->node, id, 1));
 }
-static cJSON *home_seed(void) {
+static cJSON *home_seed(int at) {
   static HomeRow l[HOME_MAX]; /* (the main thread only) */
   HomeSay h;
-  home_say(&h);
+  home_say(&h, at);
   if (h.own)
     return NULL;
   SeedWalk w = { .node = homerows_with_own(NULL, 1), .say = &h, .ok = 1 };
-  cat_walk(seed_one, &w, 1);
-  int n = w.listed ? sb_home_order(l, HOME_MAX) : 0; /* (else new addons keep coming in at their place) */
+  cat_walk(seed_one, &w, at == ROWS_HOME);
+  int n = w.listed ? sb_home_order(at, l, HOME_MAX) : 0; /* (else new addons keep coming in at their place) */
   const char *ids[HOME_MAX];
   for (int i = 0; i < n; i++)
     ids[i] = l[i].id;
@@ -634,44 +647,44 @@ static cJSON *home_seed(void) {
   }
   return w.node;
 }
-static int home_put(cJSON *next) {
-  return next && store_set_node(HOMEROWS_KEY, next);
+static int home_put(int at, cJSON *next) {
+  return next && store_set_node(rows_key(at), next);
 }
 void sb_home_from_set(int from) {
-  cJSON *seed = home_seed();
-  home_put(homerows_with_own(seed ? seed : home_own(), from != HOME_FROM_ACCOUNT));
+  cJSON *seed = home_seed(ROWS_HOME);
+  home_put(ROWS_HOME, homerows_with_own(seed ? seed : home_own(ROWS_HOME), from != HOME_FROM_ACCOUNT));
   cJSON_Delete(seed);
 }
-const char *sb_home_addon(void) {
+const char *sb_home_addon(int at) {
   static HomeSay h; /* (the main thread only) */
-  home_say(&h);
+  home_say(&h, at);
   return h.only;
 }
-void sb_home_addon_set(const char *addonId) {
-  cJSON *seed = home_seed();
-  home_put(homerows_with_addon(seed ? seed : home_own(), addonId));
+void sb_home_addon_set(int at, const char *addonId) {
+  cJSON *seed = home_seed(at);
+  home_put(at, homerows_with_addon(seed ? seed : home_own(at), addonId));
   cJSON_Delete(seed);
 }
-void sb_home_hide(const HomeRow *l, int n, int hide) {
-  cJSON *seed = home_seed(), *cur = NULL;
+void sb_home_hide(int at, const HomeRow *l, int n, int hide) {
+  cJSON *seed = home_seed(at), *cur = NULL;
   for (int i = 0; i < n; i++) {
-    cJSON *next = homerows_with_hidden(cur ? cur : seed ? seed : home_own(), l[i].id, hide);
+    cJSON *next = homerows_with_hidden(cur ? cur : seed ? seed : home_own(at), l[i].id, hide);
     cJSON_Delete(cur);
     cur = next;
     if (!cur)
       break;
   }
-  home_put(cur);
+  home_put(at, cur);
   cJSON_Delete(seed);
 }
-void sb_home_order_set(const HomeRow *l, int n) {
+void sb_home_order_set(int at, const HomeRow *l, int n) {
   const char *ids[HOME_MAX];
-  cJSON *seed = home_seed();
+  cJSON *seed = home_seed(at);
   if (n > HOME_MAX)
     n = HOME_MAX;
   for (int i = 0; i < n; i++)
     ids[i] = l[i].id;
-  home_put(homerows_with_order(seed ? seed : home_own(), ids, n));
+  home_put(at, homerows_with_order(seed ? seed : home_own(at), ids, n));
   cJSON_Delete(seed);
 }
 int sb_pinned_defs(CatalogDef *out, int max) {
@@ -681,7 +694,7 @@ int sb_pinned_defs(CatalogDef *out, int max) {
   HomeSay say;
   if (!a)
     return 0;
-  home_say(&say);
+  home_say(&say, ROWS_HOME);
   cJSON_ArrayForEach(ad, a) {
     if (!sb_addon_on(ad) || !addon_pinned(ad))
       continue;
@@ -721,7 +734,7 @@ int sb_pinned_defs(CatalogDef *out, int max) {
   return n;
 }
 static int home_defs(CatalogDef *out, int max, int limit) {
-  int eligible, n = board_defs(out, max < limit ? max : limit, 0, 1, &eligible);
+  int eligible, n = board_defs(out, max < limit ? max : limit, 0, ROWS_HOME, &eligible);
   if (!n && !eligible) {
     const char *defs[4][4] = { { "Popular · Movies", "movie", CINEMETA "/catalog/movie/top", "cin_m_top" },
                                { "Popular · Series", "series", CINEMETA "/catalog/series/top", "cin_s_top" },
@@ -762,7 +775,7 @@ int sb_disc_defs(CatalogDef *out, int max, const char *type, int own) {
   }
   if (n < max &&
       !own) { /* own: the Shows / Movies tabs keep to their own rows; the addons' catalogues are on the Catalogue */
-    int m = board_defs(out + n, max - n, 1, 0, NULL), w = n;
+    int m = board_defs(out + n, max - n, 1, ROWS_ALL, NULL), w = n;
     for (int i = 0; i < m; i++)
       if (!type || !strcmp(out[n + i].type, type)) {
         if (w != n + i)
@@ -911,7 +924,7 @@ int sb_kind_defs(CatalogDef *out, int max, const char *type, int lowMem) {
 }
 /* the Catalogue tab: every installed catalogue of every addon, in addon order (Home's first rows too) */
 int sb_all_defs(CatalogDef *out, int max) {
-  return board_defs(out, max, 0, 0, NULL);
+  return board_defs(out, max, 0, ROWS_CATALOGUE, NULL);
 }
 /* Settings > Hero source: the installed catalogues one can pick, each with an id that holds when the addons are listed
    in another order (a hash of where it is asked). With want, the walk stops at that id and fills def with it */

@@ -495,7 +495,7 @@ static const Opt ACCENT_OPTS[] = { { "logo", "From the logo" },
                                    { "blue", "Blue" },
                                    { "indigo", "Indigo" },
                                    { "graphite", "Graphite" } };
-#define NCAT 16
+#define NCAT 17
 /* Preferences' and Autoplay's rows (the rows as built; prefS and autoS are the ones shown) */
 enum { PB_AUTO, PB_LANG, PB_BEST, PB_ORIG, PB_SUBS, PB_RES, PB_QUAL, PB_TYPE, PB_ONLY, PB_N };
 enum { AB_ON, AB_MODE, AB_WAIT, AB_NOLANG, AB_ORDER, AB_ADDONS, AB_N };
@@ -518,7 +518,7 @@ static Setting tabS[6]; /* (the Live TV addon's choice comes after the five swit
 static int ntabs = 5;
 #define HOME_ADDON_MAX 64 /* the addons with catalogues Home rows lists */
 static Setting homeS[4 + HOME_ADDON_MAX]; /* (whose rows, the collections, the addon, the order; then each addon) */
-static int nhome = 1;
+static Setting catalogueS[2 + HOME_ADDON_MAX]; /* (the same of the Catalogue tab: the addon, the order; then each) */
 static Setting searchS[2]; /* where the results come from (with two sources or more), and their language */
 static Setting langS[2];
 /* (collections, TMDB key, remove it, the Nuvio key, Trakt, remove it, streaming server, the Usenet provider, remove it;
@@ -666,90 +666,117 @@ static void tabs_refresh(void) { /* the addons changed: the Live TV choice comes
 }
 /* Home rows: whether the collections are rows of Home, which addon's catalogues it shows (every one's, or one's), their
    order, and for each addon a page where its catalogues are ticked. A Nuvio account with Home settings of its own first
-   says whether they rule: while they do, there is nothing else to choose here. homeCat: every catalogue, homeOrd: the
-   ones Home shows, in its order, both read again when the store changed; homeGen moves when they did */
+   says whether they rule: while they do, there is nothing else to choose here. Catalogue rows is the same page for that
+   tab. cat: every catalogue, ord: the ones shown, in their order, both read again when the store changed; gen moves
+   when they did */
 #define HOME_CAT_MAX 256
 #define HOME_ORD_MAX 64 /* (as many as Home can hold) */
-static HomeRow homeCat[HOME_CAT_MAX], homeOrd[HOME_ORD_MAX];
-static int homeCatN, homeOrdN;
-static unsigned homeGen;
-static void home_read(void) {
-  static HomeRow now[HOME_CAT_MAX], ord[HOME_ORD_MAX];
-  static unsigned serial;
-  static int from;
-  if (homeGen && serial == store_serial())
-    return;
-  serial = store_serial();
-  int n = sb_home_rows(now, HOME_CAT_MAX), no = sb_home_order(ord, HOME_ORD_MAX), f = sb_home_from();
-  if (homeGen && f == from && n == homeCatN && no == homeOrdN && !memcmp(now, homeCat, (size_t)n * sizeof *now) &&
-      !memcmp(ord, homeOrd, (size_t)no * sizeof *ord))
-    return;
-  from = f;
-  homeCatN = n;
-  homeOrdN = no;
-  memcpy(homeCat, now, (size_t)n * sizeof *now);
-  memcpy(homeOrd, ord, (size_t)no * sizeof *ord);
-  homeGen++;
+typedef struct {
+  int at; /* ROWS_HOME, ROWS_CATALOGUE */
+  const char *addon, *order, *ticks; /* its rows' keys: ticks begins an addon's, its id follows */
+  const char *orderSays;
+  Setting *s;
+  int n;
+  HomeRow cat[HOME_CAT_MAX], ord[HOME_ORD_MAX];
+  int catN, ordN, from;
+  unsigned gen, serial;
+} RowsPage;
+static RowsPage rowsPg[2] = { { ROWS_HOME, "homeAddon", "homeOrder", "homeOf_", "Put Home's rows in the order you want",
+                                .s = homeS, .n = 1 },
+                              { ROWS_CATALOGUE, "catalogueAddon", "catalogueOrder", "catalogueOf_",
+                                "Put the Catalogue's rows in the order you want", .s = catalogueS, .n = 1 } };
+#define ROWS_PAGES(p) for (RowsPage *p = rowsPg; p < rowsPg + 2; p++)
+static RowsPage *rows_page(const Setting *opts) { /* the page whose rows these are, or NULL */
+  ROWS_PAGES(p) if (p->s == opts) return p;
+  return NULL;
 }
-#define HOME_TICKS "homeOf_" /* an addon's row: its id follows */
+static RowsPage *rows_addon_row(const Setting *o) {
+  ROWS_PAGES(p) if (!strcmp(o->k, p->addon)) return p;
+  return NULL;
+}
+static RowsPage *rows_order_row(const Setting *o) {
+  ROWS_PAGES(p) if (!strcmp(o->k, p->order)) return p;
+  return NULL;
+}
+static RowsPage *rows_ticks_row(const Setting *o) {
+  ROWS_PAGES(p) if (!strncmp(o->k, p->ticks, strlen(p->ticks))) return p;
+  return NULL;
+}
+static void rows_read(RowsPage *p) {
+  static HomeRow now[HOME_CAT_MAX], ord[HOME_ORD_MAX];
+  if (p->gen && p->serial == store_serial())
+    return;
+  p->serial = store_serial();
+  int n = sb_home_rows(p->at, now, HOME_CAT_MAX), no = sb_home_order(p->at, ord, HOME_ORD_MAX), f = sb_home_from();
+  if (p->gen && f == p->from && n == p->catN && no == p->ordN && !memcmp(now, p->cat, (size_t)n * sizeof *now) &&
+      !memcmp(ord, p->ord, (size_t)no * sizeof *ord))
+    return;
+  p->from = f;
+  p->catN = n;
+  p->ordN = no;
+  memcpy(p->cat, now, (size_t)n * sizeof *now);
+  memcpy(p->ord, ord, (size_t)no * sizeof *ord);
+  p->gen++;
+}
 static const Opt HFROM[] = { { "account", "Nuvio" }, { "here", "This device" } };
 static const Opt HMORE[] = { { "", "" } }; /* (a row that opens a page: its words are val_text's) */
-static void home_opts(void) {
-  static Opt from[1 + HOME_ADDON_MAX];
-  static char ids[HOME_ADDON_MAX][LIVE_ID_MAX], names[HOME_ADDON_MAX][96];
-  int na = 0, src = sb_home_from();
-  home_read();
-  nhome = 0;
-  if (src != HOME_FROM_ONLY_HERE)
-    set_s(&homeS[nhome++], "homeFrom", "Home rows follow",
-          "The catalogues and the order set in Nuvio, or your own choice here", HFROM, 2, "account");
-  set_s(&homeS[nhome++], "homeCollections", "Collections on Home",
-        "Your lists and imported collections as rows on Home, as on the Catalogue tab", OO, 2, "false");
-  if (src == HOME_FROM_ACCOUNT)
-    return;
-  from[0] = (Opt){ "", "All addons" };
-  for (int i = 0; i < homeCatN && na < HOME_ADDON_MAX; i++) {
+static void rows_opts(RowsPage *p) {
+  static Opt from[2][1 + HOME_ADDON_MAX];
+  static char ids[2][HOME_ADDON_MAX][LIVE_ID_MAX], names[2][HOME_ADDON_MAX][96];
+  Opt *fr = from[p->at];
+  char (*id)[LIVE_ID_MAX] = ids[p->at], (*nm)[96] = names[p->at];
+  int na = 0;
+  rows_read(p);
+  p->n = 0;
+  if (p->at == ROWS_HOME) {
+    int src = sb_home_from();
+    if (src != HOME_FROM_ONLY_HERE)
+      set_s(&p->s[p->n++], "homeFrom", "Home rows follow",
+            "The catalogues and the order set in Nuvio, or your own choice here", HFROM, 2, "account");
+    set_s(&p->s[p->n++], "homeCollections", "Collections on Home",
+          "Your lists and imported collections as rows on Home, as on the Catalogue tab", OO, 2, "false");
+    if (src == HOME_FROM_ACCOUNT)
+      return;
+  }
+  fr[0] = (Opt){ "", "All addons" };
+  for (int i = 0; i < p->catN && na < HOME_ADDON_MAX; i++) {
     int k = 0;
-    while (k < na && strcmp(ids[k], homeCat[i].addonId))
+    while (k < na && strcmp(id[k], p->cat[i].addonId))
       k++;
     if (k < na)
       continue;
-    snprintf(ids[na], sizeof ids[na], "%s", homeCat[i].addonId);
-    snprintf(names[na], sizeof names[na], "%s", homeCat[i].addon);
-    from[na + 1] = (Opt){ ids[na], names[na] };
+    snprintf(id[na], sizeof id[na], "%s", p->cat[i].addonId);
+    snprintf(nm[na], sizeof nm[na], "%s", p->cat[i].addon);
+    fr[na + 1] = (Opt){ id[na], nm[na] };
     na++;
   }
   if (na > 1)
-    set_s(&homeS[nhome++], "homeAddon", "Catalogues from", "The rows of every addon, or only one addon's", from, na + 1,
-          "");
-  if (homeOrdN > 1)
-    set_s(&homeS[nhome++], "homeOrder", "Order of the rows", "Put Home's rows in the order you want", HMORE, 1, "");
-  const char *only = sb_home_addon();
+    set_s(&p->s[p->n++], p->addon, "Catalogues from", "The rows of every addon, or only one addon's", fr, na + 1, "");
+  if (p->ordN > 1)
+    set_s(&p->s[p->n++], p->order, "Order of the rows", p->orderSays, HMORE, 1, "");
+  const char *only = sb_home_addon(p->at);
   for (int i = 0; i < na; i++) {
-    if (*only && strcmp(only, ids[i]))
+    if (*only && strcmp(only, id[i]))
       continue;
-    Setting *s = &homeS[nhome++];
+    Setting *s = &p->s[p->n++];
     char k[sizeof s->k];
-    snprintf(k, sizeof k, HOME_TICKS "%s", ids[i]);
-    set_s(s, k, names[i], "", HMORE, 1, "");
+    snprintf(k, sizeof k, "%s%s", p->ticks, id[i]);
+    set_s(s, k, nm[i], "", HMORE, 1, "");
     s->raw = 1;
   }
 }
-/* the page of an addon's row: its catalogues, a tick on each one Home shows, under a row that ticks or unticks all */
+/* the page of an addon's row: its catalogues, a tick on each one shown, under a row that ticks or unticks all */
 static Setting tickPicker;
 static Opt tickOpts[1 + HOME_CAT_MAX];
 static HomeRow tickRows[HOME_CAT_MAX];
+static RowsPage *tickPg = rowsPg;
 static int tickN;
-static unsigned tickGen;
-static int is_home_ticks(const Setting *o) {
-  return !strncmp(o->k, HOME_TICKS, sizeof HOME_TICKS - 1);
-}
-static int home_shown_of(const char *addonId, int *all) {
+static int rows_shown_of(const RowsPage *p, const char *addonId, int *all) {
   int n = 0, on = 0;
-  for (int i = 0; i < homeCatN; i++)
-    if (!strcmp(homeCat[i].addonId, addonId)) {
+  for (int i = 0; i < p->catN; i++)
+    if (!strcmp(p->cat[i].addonId, addonId)) {
       n++;
-      on += !homeCat[i].hidden;
+      on += !p->cat[i].hidden;
     }
   *all = n;
   return on;
@@ -758,35 +785,41 @@ static int home_ticked(int i) {
   return !tickRows[i].hidden;
 }
 static void tick_fill(const Setting *o) {
+  RowsPage *p = rows_ticks_row(o);
   int on = 0;
-  home_read();
-  tickGen = homeGen;
   tickN = 0;
-  for (int i = 0; i < homeCatN; i++)
-    if (!strcmp(homeCat[i].addonId, o->k + sizeof HOME_TICKS - 1)) {
-      tickRows[tickN] = homeCat[i];
-      on += !homeCat[i].hidden;
-      tickN++;
-      tickOpts[tickN] = (Opt){ tickRows[tickN - 1].id, tickRows[tickN - 1].title };
-    }
+  if (p) {
+    tickPg = p;
+    rows_read(p);
+    for (int i = 0; i < p->catN; i++)
+      if (!strcmp(p->cat[i].addonId, o->k + strlen(p->ticks))) {
+        tickRows[tickN] = p->cat[i];
+        on += !p->cat[i].hidden;
+        tickN++;
+        tickOpts[tickN] = (Opt){ tickRows[tickN - 1].id, tickRows[tickN - 1].title };
+      }
+  }
   tickOpts[0] = (Opt){ "", on < tickN ? "Show all" : "Hide all" };
   set_s(&tickPicker, "__homeTicks", o->lb, "", tickOpts, tickN + 1, "");
   tickPicker.raw = 1;
 }
-static void home_changed(void) { /* Home's rows again (and the Shows and Movies rows that leave out Home's) */
-  board_invalidate();
-  board_kinds_stale();
+static void rows_changed(const RowsPage *p) {
+  if (p->at == ROWS_HOME) { /* Home's rows again (and the Shows and Movies rows that leave out Home's) */
+    board_invalidate();
+    board_kinds_stale();
+  } else
+    board_catalogue_stale();
   S.dirty = 1;
 }
-static void home_refresh(void);
+static void rows_refresh(void);
 static void tick_toggle(int i) {
   int hide = i ? !tickRows[i - 1].hidden : 1;
   for (int j = 0; !i && j < tickN; j++)
     hide &= !tickRows[j].hidden;
-  sb_home_hide(i ? &tickRows[i - 1] : tickRows, i ? 1 : tickN, hide);
+  sb_home_hide(tickPg->at, i ? &tickRows[i - 1] : tickRows, i ? 1 : tickN, hide);
   sound_play(SND_TOGGLE);
-  home_changed();
-  home_refresh();
+  rows_changed(tickPg);
+  rows_refresh();
   tick_fill(&cats[S.cat].opts[S.idx]);
 }
 /* Settings > Search: where the results come from (a tick each, as the catalogues of Home rows), and the language */
@@ -842,21 +875,24 @@ static void search_opts(void) {
     S.pick = S.pick < nsearchFrom ? S.pick : nsearchFrom - 1;
   }
 }
-static void home_refresh(void) { /* the addons or the choices changed: the rows, the focus kept on the one it is on */
-  int hc = cat_of(homeS), held = hc >= 0 && S.cat == hc && S.idx >= 0 && S.idx < nhome;
-  char k[sizeof homeS[0].k] = "";
-  if (held)
-    snprintf(k, sizeof k, "%s", homeS[S.idx].k);
-  home_opts();
+/* the addons or the choices changed: both pages' rows, the focus kept on the one it is on */
+static void rows_refresh(void) {
+  ROWS_PAGES(p) {
+    int hc = cat_of(p->s), held = hc >= 0 && S.cat == hc && S.idx >= 0 && S.idx < p->n;
+    char k[sizeof p->s[0].k] = "";
+    if (held)
+      snprintf(k, sizeof k, "%s", p->s[S.idx].k);
+    rows_opts(p);
+    if (hc < 0)
+      continue;
+    cats[hc].n = p->n;
+    for (int i = 0; held && i < p->n; i++)
+      if (!strcmp(p->s[i].k, k))
+        S.idx = i;
+    if (held && S.idx >= p->n)
+      S.idx = p->n - 1;
+  }
   search_opts();
-  if (hc < 0)
-    return;
-  cats[hc].n = nhome;
-  for (int i = 0; held && i < nhome; i++)
-    if (!strcmp(homeS[i].k, k))
-      S.idx = i;
-  if (held && S.idx >= nhome)
-    S.idx = nhome - 1;
 }
 /* a switch per addon: on or off on this TV only */
 static int addon_opts(void) {
@@ -1333,14 +1369,15 @@ static unsigned usbSeen;
    on, else not at all; Dolby Vision for Blu-ray copies only on a TV with Dolby Vision */
 static int iUsb = 5;
 /* An order's page (it takes the choices' place, zone 2): the ranking's six criteria, the addons of Addon priority, or
-   Home's rows. OK
+   the rows of Home or of the Catalogue. OK
    lifts a row, Up/Down move it, OK or Back drops it (saved), Back with none lifted closes it; a tap lifts or drops, the
    arrows move it */
 static char tvList[9];
 enum { ORD_NONE, ORD_CRITERIA, ORD_ADDONS, ORD_HOME };
 static int ordMode, ordN, ordIdx[ADDONS_MAX], ordOpen[ADDONS_MAX]; /* ordOpen: the order as last saved */
 static StreamAddon ordAds[ADDONS_MAX]; /* the page's own copy of the addons, as they were when it opened */
-static HomeRow ordHome[HOME_ORD_MAX]; /* (and of Home's rows) */
+static HomeRow ordHome[HOME_ORD_MAX]; /* (and of the rows of Home or of the Catalogue: ordPg) */
+static RowsPage *ordPg = rowsPg;
 static unsigned ordGen;
 static Opt ordOpts[ADDONS_MAX + 2];
 static Setting orderPicker;
@@ -1363,7 +1400,7 @@ static void prio_refresh(void) {
   prioGen++;
 }
 static const char *ord_key_of(int mode) {
-  return mode == ORD_ADDONS ? "autoAddonOrder" : mode == ORD_HOME ? "homeOrder" : "autoBestOrder";
+  return mode == ORD_ADDONS ? "autoAddonOrder" : mode == ORD_HOME ? ordPg->order : "autoBestOrder";
 }
 static void close_pick(void);
 static void play_layout(void);
@@ -1382,10 +1419,10 @@ static void ord_save(void) {
     static HomeRow l[HOME_ORD_MAX];
     for (int i = 0; i < ordN; i++)
       l[i] = ordHome[ordIdx[i]];
-    sb_home_order_set(l, ordN);
-    home_changed();
-    home_refresh();
-    ordGen = homeGen;
+    sb_home_order_set(ordPg->at, l, ordN);
+    rows_changed(ordPg);
+    rows_refresh();
+    ordGen = ordPg->gen;
     return;
   }
   if (ordMode == ORD_ADDONS) {
@@ -1433,10 +1470,10 @@ static void ord_open(int mode) {
     for (int i = 0; i < ordN; i++)
       ordIdx[i] = i;
   } else if (mode == ORD_HOME) {
-    home_read();
-    ordGen = homeGen;
-    ordN = homeOrdN;
-    memcpy(ordHome, homeOrd, sizeof ordHome);
+    rows_read(ordPg);
+    ordGen = ordPg->gen;
+    ordN = ordPg->ordN;
+    memcpy(ordHome, ordPg->ord, sizeof ordHome);
     for (int i = 0; i < ordN; i++)
       ordIdx[i] = i;
   } else {
@@ -1454,8 +1491,8 @@ static void ord_open(int mode) {
 /* the addons changed under the page (a sync, one switched off, another account): what it shows is not saved */
 static int ord_stale(void) {
   if (ordMode == ORD_HOME) {
-    home_read();
-    return ordGen != homeGen;
+    rows_read(ordPg);
+    return ordGen != ordPg->gen;
   }
   if (ordMode != ORD_ADDONS)
     return 0;
@@ -1551,9 +1588,9 @@ static int ord_key(int k) {
       ord_drop();
     else if (S.pick == ordN) {
       if (ordMode == ORD_HOME) {
-        sb_home_order_set(NULL, 0);
-        home_changed();
-        home_refresh();
+        sb_home_order_set(ordPg->at, NULL, 0);
+        rows_changed(ordPg);
+        rows_refresh();
         ord_open(ORD_HOME);
       } else if (ordMode == ORD_ADDONS) {
         sb_addon_prio_set(NULL, 0);
@@ -2191,7 +2228,7 @@ static void build(void) {
     s->opts = s->dyn;
     s->nopts = n;
   }
-  home_opts();
+  ROWS_PAGES(p) rows_opts(p);
   search_opts();
   int nl = lang_opts(), nk = keys_opts(), na = addon_opts(), nr = recs_opts();
   set_act(&acctS[0], "__logout", "Log out", S.acct);
@@ -2210,7 +2247,10 @@ static void build(void) {
     { "Screens", "Appearance", "set_look", form_touch() ? "Accent colour" : "Accent colour, poster cards, card shine",
       "look", lookS, nlook, 0 },
     { "Screens", "Tabs", "set_tabs", "Choose which tabs to show", NULL, tabS, ntabs, 0 },
-    { "Screens", "Home rows", "ph_home", "Choose the addons, their catalogues and the order", NULL, homeS, nhome, 0 },
+    { "Screens", "Home rows", "ph_home", "Choose the addons, their catalogues and the order", NULL, homeS,
+      rowsPg[ROWS_HOME].n, 0 },
+    { "Screens", "Catalogue rows", "g_stack", "Choose the addons, their catalogues and the order", NULL, catalogueS,
+      rowsPg[ROWS_CATALOGUE].n, 0 },
     { "Screens", "Search", "ph_search", "Where the results come from, and their language", NULL, searchS, nsearch, 0 },
     { "Screens", "Language", "set_lang", "The language of the app", NULL, langS, nl, 0 },
     { "Account and system", "Account", "set_acct", "Stremio or Nuvio, and your profiles", NULL, profS, nprof, 0 },
@@ -2242,9 +2282,10 @@ static const char *cur_val(const Setting *o) {
     return rank_by_lang() ? "true" : "false";
   if (!strcmp(o->k, "homeFrom"))
     return sb_home_from() == HOME_FROM_ACCOUNT ? "account" : "here";
-  if (!strcmp(o->k, "homeAddon"))
-    return sb_home_addon();
-  if (!strcmp(o->k, "homeOrder") || is_home_ticks(o) || is_from_ticks(o))
+  const RowsPage *rp = rows_addon_row(o);
+  if (rp)
+    return sb_home_addon(rp->at);
+  if (rows_order_row(o) || rows_ticks_row(o) || is_from_ticks(o))
     return "";
   if (!strcmp(o->k, "autoAddonOrder"))
     return ""; /* (its words are val_text's, made again with prioGen; the stored list is long to compare every frame) */
@@ -2279,15 +2320,16 @@ static const char *val_text(const Setting *o, char *buf, size_t cap) {
     snprintf(buf, cap, "%s, %s, %s\xe2\x80\xa6", T(ORDC[d[0]].sh), T(ORDC[d[1]].sh), T(ORDC[d[2]].sh));
     return buf;
   }
-  if (!strcmp(o->k, "homeOrder")) {
-    snprintf(buf, cap, "%d", homeOrdN);
+  const RowsPage *rp = rows_order_row(o);
+  if (rp) {
+    snprintf(buf, cap, "%d", rp->ordN);
     return buf;
   }
-  if (is_home_ticks(o) || is_from_ticks(o)) {
+  if ((rp = rows_ticks_row(o)) || is_from_ticks(o)) {
     char a[12], b[12];
     int all = nsearchFrom, on = 0;
-    if (is_home_ticks(o))
-      on = home_shown_of(o->k + sizeof HOME_TICKS - 1, &all);
+    if (rp)
+      on = rows_shown_of(rp, o->k + strlen(rp->ticks), &all);
     else
       for (int i = 0; i < nsearchFrom; i++)
         on += from_ticked(i);
@@ -2475,7 +2517,7 @@ static void on_sync_addons(int changed, void *ud) {
   }
   subs_provider_opts();
   tabs_refresh();
-  home_refresh();
+  rows_refresh();
   S.dirty = 1;
 }
 static void on_logout_asked(int yes, void *ud) {
@@ -2757,15 +2799,16 @@ static void set_val(Setting *o, const char *v, int dir) {
     }
     return;
   } /* the same place, in the new language */
-  if (!strcmp(o->k, "homeFrom") || !strcmp(o->k, "homeAddon")) {
+  const RowsPage *rp = !strcmp(o->k, "homeFrom") ? &rowsPg[ROWS_HOME] : rows_addon_row(o);
+  if (rp) {
     if (!strcmp(v, cur_val(o)))
       return;
     if (!strcmp(o->k, "homeFrom"))
       sb_home_from_set(!strcmp(v, "account") ? HOME_FROM_ACCOUNT : HOME_FROM_HERE);
     else
-      sb_home_addon_set(v);
-    home_changed();
-    home_refresh();
+      sb_home_addon_set(rp->at, v);
+    rows_changed(rp);
+    rows_refresh();
     return;
   }
   if (!strcmp(o->k, "partyOn") && !strcmp(v, "true") && *partyapp_unavailable()) {
@@ -2812,7 +2855,7 @@ static void set_val(Setting *o, const char *v, int dir) {
   if (!strcmp(o->k, "sugLang"))
     search_forget(); /* the titles found so far are in the other language */
   if (!strcmp(o->k, "homeCollections")) {
-    home_changed();
+    rows_changed(&rowsPg[ROWS_HOME]);
     return;
   }
   if (!strncmp(o->k, "adOn_", 5)) {
@@ -2823,7 +2866,7 @@ static void set_val(Setting *o, const char *v, int dir) {
       cats[ac].n = addon_opts();
     subs_provider_opts();
     tabs_refresh();
-    home_refresh();
+    rows_refresh();
     return;
   } /* an addon on/off here: rows, metadata and streams follow */
   if (!strcmp(o->k, "liveAddon"))
@@ -2867,11 +2910,12 @@ static float right_w(const Setting *o,
 static int keep_ds(const Setting *o) {
   if (o >= searchS && o < searchS + nsearch)
     return 1;
-  return (o >= supS && o < supS + sizeof supS / sizeof *supS) || (o >= homeS && o < homeS + nhome) ||
-         !strcmp(o->k, "autoBest") || !strcmp(o->k, "autoBestMode") || !strcmp(o->k, "autoBestWait") ||
-         !strcmp(o->k, "__bestLang") || !strcmp(o->k, "autoBestOrder") || !strcmp(o->k, "autoAddonOrder") ||
-         !strcmp(o->k, "prefRes") || !strcmp(o->k, "prefQuality") || !strcmp(o->k, "prefStreamType") ||
-         !strcmp(o->k, "bgPreview") || !strcmp(o->k, "__tmdbKey") || !strncmp(o->k, "__tmdb", 6) ||
+  return (o >= supS && o < supS + sizeof supS / sizeof *supS) || (o >= homeS && o < homeS + rowsPg[ROWS_HOME].n) ||
+         (o >= catalogueS && o < catalogueS + rowsPg[ROWS_CATALOGUE].n) || !strcmp(o->k, "autoBest") ||
+         !strcmp(o->k, "autoBestMode") || !strcmp(o->k, "autoBestWait") || !strcmp(o->k, "__bestLang") ||
+         !strcmp(o->k, "autoBestOrder") || !strcmp(o->k, "autoAddonOrder") || !strcmp(o->k, "prefRes") ||
+         !strcmp(o->k, "prefQuality") || !strcmp(o->k, "prefStreamType") || !strcmp(o->k, "bgPreview") ||
+         !strcmp(o->k, "__tmdbKey") || !strncmp(o->k, "__tmdb", 6) ||
          (!strcmp(o->k, "homeLayout") && !strcmp(store_get("homeLayout", "cinematic"), "combined"));
 } /* (bgPreview: its warning about rate limits has to be read; the TMDB key: how to add it; the combined Home: its name
      does not say what it does) */
@@ -3388,7 +3432,7 @@ static const Setting *pick_setting(void) {
     return &tvPicker;
   if (ordMode)
     return &orderPicker;
-  if ((is_home_ticks(&cats[S.cat].opts[S.idx]) || is_from_ticks(&cats[S.cat].opts[S.idx])) && tickPicker.nopts)
+  if ((rows_ticks_row(&cats[S.cat].opts[S.idx]) || is_from_ticks(&cats[S.cat].opts[S.idx])) && tickPicker.nopts)
     return &tickPicker;
   const Setting *o = &cats[S.cat].opts[S.idx];
   if (is_font_row(o) && fontPicker.nopts)
@@ -3674,9 +3718,13 @@ static void open_pick(void) {
     tv_page(TV_GROUP_MENU);
   }
   ordMode = ORD_NONE;
-  if (!strcmp(o->k, "autoBestOrder") || !strcmp(o->k, "autoAddonOrder") || !strcmp(o->k, "homeOrder"))
-    ord_open(!strcmp(o->k, "autoAddonOrder") ? ORD_ADDONS : !strcmp(o->k, "homeOrder") ? ORD_HOME : ORD_CRITERIA);
-  if (is_home_ticks(o))
+  RowsPage *rp = rows_order_row(o);
+  if (rp) {
+    ordPg = rp;
+    ord_open(ORD_HOME);
+  } else if (!strcmp(o->k, "autoBestOrder") || !strcmp(o->k, "autoAddonOrder"))
+    ord_open(!strcmp(o->k, "autoAddonOrder") ? ORD_ADDONS : ORD_CRITERIA);
+  if (rows_ticks_row(o))
     tick_fill(o);
   if (is_from_ticks(o))
     from_fill(o);
@@ -3901,8 +3949,8 @@ static int key(int k) {
     S.zone = 0;
     return 1;
   } else if ((k == K_LEFT || k == K_RIGHT) && op &&
-             (!strcmp(op->k, "autoBestOrder") || !strcmp(op->k, "autoAddonOrder") || !strcmp(op->k, "homeOrder") ||
-              is_ticks(op) || is_home_ticks(op) || is_from_ticks(op))) {
+             (!strcmp(op->k, "autoBestOrder") || !strcmp(op->k, "autoAddonOrder") || rows_order_row(op) ||
+              is_ticks(op) || rows_ticks_row(op) || is_from_ticks(op))) {
     if (k == K_RIGHT)
       open_pick();
     else
@@ -4180,11 +4228,12 @@ static void tick(float dt) {
     *tvList = 0;
   if (*tvList && S.zone == 2 && tvGeneration != iptv_position_revision())
     tv_page(TV_GROUP_MENU);
-  if (S.cat < ncat && cats[S.cat].opts == homeS) { /* the addons changed under Home rows (a sync, another device) */
-    unsigned g = homeGen;
-    home_read();
-    if (g != homeGen) {
-      home_refresh();
+  RowsPage *rp = S.cat < ncat ? rows_page(cats[S.cat].opts) : NULL;
+  if (rp) { /* the addons changed under Home rows or Catalogue rows (a sync, another device) */
+    unsigned g = rp->gen;
+    rows_read(rp);
+    if (g != rp->gen) {
+      rows_refresh();
       S.dirty = 1;
       if (S.zone == 2 && !ordMode) /* (an open choice may be of a row that moved or went; an order closes below) */
         close_pick();
