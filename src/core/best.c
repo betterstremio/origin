@@ -2324,9 +2324,12 @@ static void speed_landed(int ok, double mbps) {
 #define BEST_EARLY_GRACE 1.5 /* s from the first usable answer to the earliest early pick */
 /* streams that failed: by their address, and by their file as the addon describes it (behaviorHints.filename and
    videoSize), since some addons (AIOStreams on ElfHosted, #494) seal every answer's links anew, so the file that just
-   failed comes back from the next request under an address never seen */
+   failed comes back from the next request under an address never seen. Only for a while: a connection or a server that
+   was down fails every stream it is asked for, and a TV keeps the app running for days */
 #define SKIPPED_MAX 48
+#define SKIPPED_SEC 1800
 static unsigned long long skipped[SKIPPED_MAX];
+static double skippedAt[SKIPPED_MAX];
 static int nSkipped;
 static unsigned long long url_hash(const char *u) {
   unsigned long long h = 1469598103934665603ull;
@@ -2344,6 +2347,7 @@ static unsigned long long file_key(const Stream *s) { /* 0: the addon does not s
   return url_hash(k) ^ 0x9e3779b97f4a7c15ull;
 }
 static void skip_add(unsigned long long h) {
+  skippedAt[nSkipped % SKIPPED_MAX] = app_now();
   skipped[nSkipped++ % SKIPPED_MAX] = h;
 }
 void best_skip(const Stream *s) {
@@ -2357,7 +2361,7 @@ void best_skip(const Stream *s) {
 static int was_skipped(const Stream *s) {
   unsigned long long h = url_hash(s->url), f = file_key(s);
   for (int i = 0; i < nSkipped && i < SKIPPED_MAX; i++)
-    if (skipped[i] == h || (f && skipped[i] == f))
+    if ((skipped[i] == h || (f && skipped[i] == f)) && app_now() - skippedAt[i] < SKIPPED_SEC)
       return 1;
   return 0;
 }

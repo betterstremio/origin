@@ -165,9 +165,10 @@ static int code_of(const char *l) {
              : -1;
 }
 /* a refusal that is about the account's connections, not its sign-in: servers say so with 400, 481, 482 or 502 alike,
-   and only the text tells ("481 too many connections", "502 Connection limit exceeded") */
+   and only the text tells ("481 too many connections", "502 Connection limit exceeded"); a "connection" alone does not
+   ("481 Connection refused: wrong password") */
 static int too_many(const char *l) {
-  return strcasestr(l, "too many") || strcasestr(l, "connection");
+  return strcasestr(l, "too many") || strcasestr(l, "connections") || strcasestr(l, "connection limit");
 }
 static int cmd(NntpConn *c, const char *line, char *ans, size_t cap) {
   if (!net_sock_send(c->s, line, strlen(line), READ_MS))

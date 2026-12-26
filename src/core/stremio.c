@@ -2225,8 +2225,11 @@ void lib_save(cJSON *it) {
   lib_store(it, 1, 0);
 }
 static void set_str(cJSON *o, const char *k, const char *v) {
+  cJSON *s = cJSON_CreateString(v ? v : ""); /* (made first: v may be the very text that goes) */
+  if (!s)
+    return;
   cJSON_DeleteItemFromObjectCaseSensitive(o, k);
-  cJSON_AddStringToObject(o, k, v ? v : "");
+  cJSON_AddItemToObject(o, k, s);
 }
 static void set_bool(cJSON *o, const char *k, int v) {
   cJSON_DeleteItemFromObjectCaseSensitive(o, k);
@@ -3652,12 +3655,10 @@ static int magnet_url(const char *m, char *out, size_t cap) {
   if (!x)
     return 0;
   x += 12;
-  int n = 0;
-  while (n < 40 && ((x[n] >= '0' && x[n] <= '9') || (x[n] >= 'a' && x[n] <= 'f') || (x[n] >= 'A' && x[n] <= 'F')))
-    n++;
-  if (n != 40)
+  char ih[41];
+  if (!sb_magnet_hash(x, ih))
     return 0;
-  int o = snprintf(out, cap, "p2p://%.40s/?", x), nt = 0;
+  int o = snprintf(out, cap, "p2p://%s/?", ih), nt = 0;
   for (const char *t = strstr(m, "tr="); t && nt < 12; t = strstr(t + 3, "tr=")) {
     if (t[-1] != '&' && t[-1] != '?')
       continue;
