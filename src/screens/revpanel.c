@@ -4,6 +4,7 @@
    logo or name, the words, every source's score in a ring; right: the score with its spread, the comments' tabs and
    the comments (Up / Down through them, OK opens a long one whole or shows a spoiler). */
 #include "screens/revpanel.h"
+#include "screens/profiles.h"
 #include "screens/detail.h"
 #include "screens/sheet.h"
 #include "core/app.h"
@@ -1596,6 +1597,8 @@ void revpanel_seasons(const int *list, int n) {
     memcpy(nextList, list, sizeof(int) * (size_t)nextN);
 }
 void revpanel_show(const Item *it, int stackSeason, float fx, float fy, float fw, float fh, float fr) {
+  if (kids_active())
+    return;
   if (R.open)
     finish();
   memset(&R, 0, sizeof R);

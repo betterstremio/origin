@@ -11,6 +11,7 @@
 #include "core/store.h"
 #include "core/i18n.h"
 #include "core/keys.h"
+#include "core/kidslock.h"
 #include "core/hit.h"
 #include "core/updlogic.h"
 #include "platform/plat.h"
@@ -136,8 +137,8 @@ const char *update_current(void) {
   read_current();
   return U.cur;
 }
-const char *update_avail(void) {
-  return U.has ? U.avail.ver : NULL;
+const char *update_avail(void) { /* (a Kids profile is told of none: it is not a child's to install) */
+  return U.has && !device_kids_active() ? U.avail.ver : NULL;
 }
 int update_note_count(void) {
   return U.has ? U.avail.nnotes : 0;
@@ -665,8 +666,13 @@ static void install_go(void) {
 int update_pill_focused(void) {
   return U.pf;
 }
+static int quiet(void) { /* a Kids profile: the notices are for a parent */
+  if (device_kids_active())
+    U.pf = 0;
+  return device_kids_active();
+}
 float update_dot_hide(void) {
-  return U.dot.v;
+  return quiet() ? 0 : U.dot.v;
 }
 static void pill_show(void) {
   if (!U.has || U.pill)
@@ -744,6 +750,8 @@ void update_notice_cancel(void (*ok)(void)) {
   }
 }
 int update_pill_key(int k, int onSearch) {
+  if (quiet())
+    return 0;
   if (U.pf) {
     if (k == K_OK) {
       if (U.kind == 1)
@@ -790,11 +798,11 @@ static float pill_w(void) {
   return 92 + text_width(pill_lb(), 23, 600, 0.1f) + ver_w() + 16 + KEY_W + 26;
 }
 float update_pill_w(void) {
-  return U.kind == 0 && !U.has ? 0 : pill_w();
+  return quiet() || (U.kind == 0 && !U.has) ? 0 : pill_w();
 }
 void update_pill_draw(float setX) {
   float a = U.pa.v;
-  if (a <= 0.001f || (U.kind == 0 && !U.has))
+  if (a <= 0.001f || quiet() || (U.kind == 0 && !U.has))
     return;
   const char *lb = pill_lb(), *ver = pill_badge();
   int rtl = app_rtl(), f = U.pf;

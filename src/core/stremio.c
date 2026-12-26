@@ -2,6 +2,7 @@
 #include <limits.h>
 #include "core/anime_map.h"
 #include "core/stremio.h"
+#include "core/kidsgate.h"
 #include "core/streamid.h"
 #include "core/bgtrailer.h"
 #include "core/audiolang.h"
@@ -280,6 +281,8 @@ void sb_addon_key(const cJSON *a, char *out, size_t cap) {
   copy_str(out, cap, id && *id ? id : js_str(a, "transportUrl", ""));
 }
 int sb_addon_on(const cJSON *a) {
+  if (kg_on() && js_bool(js_obj(js_obj(a, "manifest"), "behaviorHints"), "adult", 0))
+    return 0;
   if (anime_addon_is_local(a))
     return 1;
   char k[300], sk[320];
@@ -885,6 +888,15 @@ static void kind_genre_row(CatalogDef *out, int *n, int cap, const CatalogDef *h
   snprintf(key, sizeof key, "k_%c_%c%d", type[0], top ? 'r' : 'g', gi);
   kind_push(out, n, cap, home, nh, title, type, top ? "imdbRating" : "top", g, key);
 }
+/* a Kids profile's Home: animation and family, films and series */
+int sb_kids_defs(CatalogDef *out, int max) {
+  int n = 0;
+  kind_genre_row(out, &n, max, NULL, 0, "movie", "Family", 90, 0);
+  kind_genre_row(out, &n, max, NULL, 0, "movie", "Animation", 91, 0);
+  kind_genre_row(out, &n, max, NULL, 0, "series", "Animation", 92, 0);
+  kind_genre_row(out, &n, max, NULL, 0, "series", "Family", 93, 0);
+  return n;
+}
 /* Shows ("series") or Movies ("movie") of Cinemeta: Trending, New in {year}, Top rated, then a row per genre (Drama,
    Comedy, Action, Crime, Sci-Fi first) with its "Top rated" row four places later. 36 rows, 20 when lowMem. A row whose
    address Home already has is left out */
@@ -892,7 +904,10 @@ int sb_kind_defs(CatalogDef *out, int max, const char *type, int lowMem) {
   int ser = !strcmp(type, "series"), cap = lowMem ? 20 : 36, n = 0, nh;
   static CatalogDef home[12]; /* (the main thread only) */
   char title[96], key[48], gl[KMAXG][32], gx[16];
-  static const char *const first[5] = { "Drama", "Comedy", "Action", "Crime", "Sci-Fi" };
+  static const char *const usual[5] = { "Drama", "Comedy", "Action", "Crime", "Sci-Fi" }, *const kids[5] = {
+    "Animation", "Family", "Adventure", "Fantasy", "Comedy"
+  };
+  const char *const *first = kg_on() ? kids : usual;
   time_t t = time(NULL);
   struct tm tm;
   if (max < cap)
@@ -1042,7 +1057,7 @@ static int live_playlist_chosen(const char *want) {
    that is the only one), each of its catalogues shows a row per category it offers (its "genre" options: sports, news,
    films and series...), as many as fit; a catalogue with no categories is the one row it was */
 int sb_live_defs(CatalogDef *out, int max) {
-  if (out && max <= 0)
+  if ((out && max <= 0) || !kg_state("tv", "*")) /* (a Kids profile without Live TV: none) */
     return 0;
   const cJSON *ad, *only = NULL;
   const char *want = store_get("liveAddon", "");
@@ -1155,6 +1170,8 @@ store_changed(unsigned *seen) { /* 1 the first time and whenever the addons chan
 int sb_live_available(void) {
   static unsigned seen, seenPlaylists;
   static int available;
+  if (!kg_state("tv", "*"))
+    return 0;
   int changed = store_changed(&seen);
   if (changed || seenPlaylists != iptv_generation()) { /* (a playlist added or removed is not a store change) */
     seenPlaylists = iptv_generation();
@@ -1472,9 +1489,43 @@ static ItemList *list_from_metas(const cJSON *metas, const char *type, int max) 
   }
   return l;
 }
+/* a list goes out: in a Kids profile through its gate (kidsgate.h), else as it is */
+typedef struct {
+  void (*cb)(ItemList *, int, void *);
+  void *ud;
+  int flag;
+} Gated;
+static void gate_done(ItemList *l, void *ud) {
+  Gated g = *(Gated *)ud;
+  free(ud);
+  g.cb(l, g.flag, g.ud);
+}
+static void hand_out(ItemList *l, int flag, int enough, int first, void (*cb)(ItemList *, int, void *), void *ud) {
+  Gated *g = l && kg_on() ? malloc(sizeof *g) : NULL;
+  if (!g) {
+    if (l && kg_on())
+      l->n = 0;
+    cb(l, flag, ud);
+    return;
+  }
+  *g = (Gated){ cb, ud, flag };
+  (first ? kg_list_first : kg_list)(l, enough, gate_done, g);
+}
+/* a playlist's channels: none of them in a Kids profile without Live TV */
+static int iptv_barred(void (*cb)(ItemList *, int, void *), int flag, void *ud) {
+  if (kg_state("tv", "*"))
+    return 0;
+  ItemList *l = calloc(1, sizeof *l);
+  cb(l, flag, ud);
+  return 1;
+}
+/* a row of a Kids profile picks its titles out of this many, and is content with these; a page of "See all" too */
+#define KIDS_ASK 48
+#define KIDS_SHOW 12
+#define KIDS_PAGE 24
 typedef struct {
   char url[ADDON_URL_MAX + 256], type[16], key[ADDON_URL_MAX + 270];
-  int n, nocache, noAnime;
+  int n, show, nocache, noAnime;
   void (*cb)(ItemList *, int, void *);
   void *ud;
   char *cachedJson;
@@ -1494,7 +1545,7 @@ static void cat_answer(const CatReq *r, ItemList *l, int cached) {
   }
   if (r->noAnime)
     exclude_anime(l);
-  r->cb(l, cached, r->ud);
+  hand_out(l, cached, r->show, 0, r->cb, r->ud);
 }
 static void on_catalog(int st, const unsigned char *b, size_t len, void *ud) {
   CatReq *r = ud;
@@ -1503,7 +1554,7 @@ static void on_catalog(int st, const unsigned char *b, size_t len, void *ud) {
   const cJSON *metas = js_arr(j, "metas");
   if (metas && cJSON_GetArraySize(metas) && r->nocache) {
     ItemList *l = list_from_metas(metas, r->type, r->n); /* a search: no disk copy */
-    r->cb(l, 0, r->ud); /* (NULL: no memory, the request still ends) */
+    hand_out(l, 0, 0, 1, r->cb, r->ud); /* (NULL: no memory, the request still ends) */
   } else if (metas && cJSON_GetArraySize(metas)) {
     ItemList *l = list_from_metas(metas, r->type, r->n);
     if (!l) { /* no memory: the callback is told with a NULL list, so its row stops waiting */
@@ -1581,6 +1632,8 @@ static void on_catalog(int st, const unsigned char *b, size_t len, void *ud) {
 static void catalog_url(const char *url, const char *type, int n, int noAnime, void (*cb)(ItemList *, int, void *),
                         void *ud) {
   if (iptv_is_def(url)) { /* a Live TV row of a playlist the viewer added: its channels are here, not on a server */
+    if (iptv_barred(cb, 0, ud))
+      return;
     iptv_catalog(url, 0, n, 1, cb, ud);
     return;
   }
@@ -1591,8 +1644,16 @@ static void catalog_url(const char *url, const char *type, int n, int noAnime, v
   }
   copy_str(r->url, sizeof r->url, url);
   copy_str(r->type, sizeof r->type, type);
-  /* Older slim lists lack anime metadata. Keep Home's cache and build a separate typed copy as needed. */
-  snprintf(r->key, sizeof r->key, "%s:%s", noAnime ? "cat2" : "cat", url);
+  r->show = n;
+  int kids = kg_on();
+  if (kids) {
+    n = KIDS_ASK;
+    if (r->show > KIDS_SHOW)
+      r->show = KIDS_SHOW;
+  }
+  /* Older slim lists lack anime metadata. Keep Home's cache and build a separate typed copy as needed. (A Kids
+     profile's copies are longer.) */
+  snprintf(r->key, sizeof r->key, "%s%s:%s", noAnime ? "cat2" : "cat", kids ? "k" : "", url);
   r->n = n;
   r->noAnime = noAnime;
   r->cb = cb;
@@ -1680,12 +1741,14 @@ static void on_page(int st, const unsigned char *b, size_t len, void *ud) {
   ItemList *l = st == 200 || st == 404 ? list_from_metas(metas, r->type, 200) : NULL;
   if (l && r->noAnime)
     exclude_anime(l);
-  r->cb(l, more, r->ud);
+  hand_out(l, more, KIDS_PAGE, 0, r->cb, r->ud);
   net_json_free(j);
   free(r);
 }
 void sb_catalog_page(const CatalogDef *d, int skip, void (*cb)(ItemList *, int, void *), void *ud) {
   if (iptv_is_def(d->path)) {
+    if (iptv_barred(cb, 0, ud))
+      return;
     iptv_catalog(d->path, skip, 100, 0, cb, ud);
     return;
   }
@@ -1849,6 +1912,8 @@ int sb_search_defs_chosen(const char *q, CatalogDef *out, int max, int live) {
 int sb_live_search_available(void) {
   static unsigned seen;
   static int available;
+  if (!kg_state("tv", "*"))
+    return 0;
   if (store_changed(&seen)) {
     CatalogDef d[1];
     available = sb_search_defs_type("a", d, 1, SEARCH_LIVE) > 0;
@@ -2113,7 +2178,26 @@ static int meta_slot(const char *type, const char *id) {
     }
   return -1;
 }
+/* a Kids profile's details are not the other profiles' (no addon's name, picture or link in them), so neither sees what
+   was kept for the other */
+static int metaKids;
+static void meta_follow(void) {
+  if (metaKids == kg_on())
+    return;
+  metaKids = !metaKids;
+  for (int i = 0; i < 40; i++) {
+    cJSON_Delete(metaMem[i].meta);
+    metaMem[i].meta = NULL;
+  }
+  metaVer++;
+}
+static void meta_disk_key(char *out, size_t cap, const char *key) {
+  snprintf(out, cap, "%s:%s", metaKids ? "metak" : "meta", key);
+}
 cJSON *sb_meta_cached(const char *type, const char *id) {
+  meta_follow();
+  if (metaKids && kg_state(type, id) != 1)
+    return NULL;
   if (iptv_is_id(id) && !iptv_allowed(id))
     return NULL;
   int i = meta_slot(type, id);
@@ -2230,7 +2314,7 @@ typedef struct {
   char type[16], id[64], key[96];
   void (*cb)(cJSON *, void *);
   void *ud;
-  int fresh, prefetch;
+  int fresh, prefetch, kids; /* kids: asked by a Kids profile (metaKids) */
   unsigned gen;
   char bases[META_BASES][ADDON_URL_MAX];
   int nb, bi;
@@ -2262,13 +2346,20 @@ static void on_meta(int st, const unsigned char *b, size_t n, void *ud) {
   cJSON *j = st == 200 ? net_json(b) : NULL;
   cJSON *m = j ? cJSON_DetachItemFromObjectCaseSensitive(j, "meta") : NULL;
   net_json_free(j);
-  if (!meta_real(m)) {
+  meta_follow();
+  if (r->kids != metaKids) { /* (asked for another profile) */
+    cJSON_Delete(m);
+    r->fresh = 0;
+    meta_done(r, NULL);
+    return;
+  }
+  if (!meta_real(m) || !kg_meta(m, r->type, r->id)) {
     cJSON_Delete(m);
     meta_try(r);
     return;
   }
   char ck[128];
-  snprintf(ck, sizeof ck, "meta:%s", r->key);
+  meta_disk_key(ck, sizeof ck, r->key);
   cache_write(ck, b, n); /* the answer as it came ({"meta":...}): printing a series' tree again took a frame */
   meta_put(r->key, m, 0);
   meta_done(r, m);
@@ -2305,13 +2396,19 @@ static void on_meta_disk(int st, const unsigned char *b, size_t n, void *ud) {
     cJSON_Delete(c);
     c = m;
   } /* written as the answer came */
-  if (!meta_real(c)) { /* (an older build kept those too) */
+  meta_follow();
+  if (r->kids != metaKids) {
+    cJSON_Delete(c);
+    meta_done(r, NULL);
+    return;
+  }
+  if (!meta_real(c) || !kg_meta(c, r->type, r->id)) { /* (an older build kept the ones with nothing in them too) */
     cJSON_Delete(c);
     c = NULL;
   }
   if (h.maxAge > 0 && cJSON_IsObject(c)) {
     char ck[128], cp[1200];
-    snprintf(ck, sizeof ck, "meta:%s", r->key);
+    meta_disk_key(ck, sizeof ck, r->key);
     if (r->prefetch ? cache_known(ck, h.maxAge) : cache_file(ck, h.maxAge, cp, sizeof cp))
       r->nb = 0;
   } /* younger than the addon's cacheMaxAge: no request */
@@ -2323,7 +2420,7 @@ static void on_meta_disk(int st, const unsigned char *b, size_t n, void *ud) {
       r->cb(m, r->ud);
   } else if (cJSON_IsObject(c)) {
     char ck[128];
-    snprintf(ck, sizeof ck, "meta:%s", r->key);
+    meta_disk_key(ck, sizeof ck, r->key);
     meta_put(r->key, c, cache_known(ck, META_REFRESH_S) ? 0 : META_REFRESH_S);
     r->fresh = 1;
     if (!r->prefetch)
@@ -2346,7 +2443,50 @@ static void iptv_prime(const char *type, const char *id) {
   meta_put(k, m, 0);
 }
 /* the addons that describe this id (above), each asked in turn until one answers */
+static void meta_ask(const char *type, const char *id, void (*cb)(cJSON *, void *), void *ud, int prefetch);
+/* a title a Kids profile has not been told about yet: its certificate first */
+typedef struct {
+  void (*cb)(cJSON *, void *);
+  void *ud;
+  int prefetch;
+  char type[16], id[64];
+} MetaKid;
+static void meta_rated(ItemList *l, void *ud) {
+  MetaKid *k = ud;
+  if (l->n && kg_state(k->type, k->id) == 1)
+    meta_ask(k->type, k->id, k->cb, k->ud, k->prefetch);
+  else
+    k->cb(NULL, k->ud);
+  itemlist_free(l);
+  free(k);
+}
+static void meta_rate(const char *type, const char *id, void (*cb)(cJSON *, void *), void *ud, int prefetch) {
+  MetaKid *k = calloc(1, sizeof *k);
+  ItemList *l = calloc(1, sizeof *l);
+  if (!k || !l || !(l->items = calloc(1, sizeof(Item)))) {
+    free(k);
+    free(l);
+    cb(NULL, ud);
+    return;
+  }
+  *k = (MetaKid){ .cb = cb, .ud = ud, .prefetch = prefetch };
+  copy_str(k->type, sizeof k->type, type);
+  copy_str(k->id, sizeof k->id, id);
+  copy_str(l->items[0].type, sizeof l->items[0].type, type);
+  copy_str(l->items[0].id, sizeof l->items[0].id, id);
+  l->n = l->total = 1;
+  kg_want(type, id); /* (ahead of the rows) */
+  kg_list(l, 0, meta_rated, k);
+}
 static void meta_ask(const char *type, const char *id, void (*cb)(cJSON *, void *), void *ud, int prefetch) {
+  int st = kg_state(type, id);
+  if (st != 1) {
+    if (st < 0)
+      meta_rate(type, id, cb, ud, prefetch);
+    else
+      cb(NULL, ud);
+    return;
+  }
   if (iptv_is_id(id)) {
     iptv_prime(type, id);
     cb(sb_meta_cached(type, id), ud);
@@ -2369,7 +2509,9 @@ static void meta_ask(const char *type, const char *id, void (*cb)(cJSON *, void 
   r->ud = ud;
   r->prefetch = prefetch;
   r->gen = metaGen;
-  cJSON *a = sb_addons();
+  r->kids = metaKids;
+  int cineOnly = metaKids && strcmp(type, "tv"); /* (a Kids profile's titles: no other addon tells about them) */
+  cJSON *a = cineOnly ? NULL : sb_addons();
   const cJSON *ad;
   int cine = 0, own = meta_own_first() && sb_is_imdb(id) && (!strcmp(type, "movie") || !strcmp(type, "series"));
   if (a)
@@ -2390,7 +2532,7 @@ static void meta_ask(const char *type, const char *id, void (*cb)(cJSON *, void 
      episodes), then the addons are asked anyway so the next visit is current */
   char ck[128], cp[1200];
   long age = meta_disk_age(43200);
-  snprintf(ck, sizeof ck, "meta:%s", r->key);
+  meta_disk_key(ck, sizeof ck, r->key);
   if (!m && age > 0 && (!prefetch || cache_known(ck, age)) && cache_file(ck, age, cp, sizeof cp)) {
     if (!net_file(cp, on_meta_disk, r))
       on_meta_disk(0, NULL, 0, r);
@@ -3000,7 +3142,8 @@ int lib_cw_items_k(ItemList *out, int kind) {
     }
   }
   free(picks);
-  return n;
+  kg_now(out);
+  return out->n;
 }
 int lib_cw_items(ItemList *out) {
   return lib_cw_items_k(out, LIB_CW_ALL);
@@ -3071,6 +3214,7 @@ int lib_watch_again_items(ItemList *out, int noAnime, int max) {
       copy_str(item->videoId, sizeof item->videoId, item->id);
       item->progress = item->left = 0;
     }
+    kg_now(out);
   }
   free(picks);
   return out->n;
@@ -4685,14 +4829,28 @@ typedef struct {
   void (*cb)(ItemList *, char[6][128], int, void *);
   void *ud;
 } SugReq;
+/* the words to finish a search with: the names of the titles found (a Kids profile's: of the ones it may see) */
+static void sug_done(ItemList *l, void *ud) {
+  SugReq *r = ud;
+  char names[6][128];
+  int nn = 0;
+  for (int k = 0; k < l->n && nn < 6; k++) {
+    int dup = 0;
+    for (int i = 0; i < nn; i++)
+      if (!strcasecmp(names[i], l->items[k].name))
+        dup = 1;
+    if (!dup)
+      copy_str(names[nn++], 128, l->items[k].name);
+  }
+  r->cb(l, names, nn, r->ud);
+  free(r);
+}
 static void on_sug(int st, const unsigned char *b, size_t n, void *ud) {
   SugReq *r = ud;
   cJSON *j = st == 200 ? net_json(b) : NULL;
   const cJSON *d = js_arr(j, "d"), *x;
   ItemList *l = calloc(1, sizeof *l);
   l->items = calloc(16, sizeof(Item));
-  char names[6][128];
-  int nn = 0;
   if (d)
     cJSON_ArrayForEach(x, d) {
       if (l->n >= 12)
@@ -4726,20 +4884,11 @@ static void on_sug(int st, const unsigned char *b, size_t n, void *ud) {
       double y = js_num(x, "y", 0);
       if (y)
         snprintf(it->metaLine, sizeof it->metaLine, "%d", (int)y);
-      if (nn < 6) {
-        int dup = 0;
-        for (int i = 0; i < nn; i++)
-          if (!strcasecmp(names[i], it->name))
-            dup = 1;
-        if (!dup)
-          copy_str(names[nn++], 128, it->name);
-      }
     }
   if (!d)
     l->total = -1; /* no answer */
   net_json_free(j);
-  r->cb(l, names, nn, r->ud);
-  free(r);
+  kg_list_first(l, 0, sug_done, r);
 }
 /* the words and the titles are in the language of Settings > Search, else the app's: IMDb goes by two headers of its
    own (Accept-Language does nothing), and the country is what decides. NULL: English, as it answers without them */

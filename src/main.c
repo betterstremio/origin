@@ -276,6 +276,7 @@ static void on_crash(int sig, siginfo_t *si, void *uc) {
 #include "core/keys.h"
 #include "ui/tedit.h"
 #include "core/app.h"
+#include "core/kidsgate.h"
 #include "core/partyapp.h"
 #include "core/downloads.h"
 #include "core/bgtrailer.h"
@@ -2285,6 +2286,7 @@ int main(int argc, char **argv) {
   partyapp_stop();
   downloads_shutdown();
   p2p_shutdown(); /* the engine's threads end and its buffer files go */
+  kg_flush();
   store_flush();
   GL_FREE(ctx);
   SDL_DestroyWindow(win);

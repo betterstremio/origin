@@ -6,6 +6,7 @@
 #include "screens/lib.h"
 #include "core/videos.h"
 #include "core/keys.h"
+#include "core/kidsgate.h"
 #include "core/i18n.h"
 #include "core/iptv_lists.h"
 #include "core/json.h"
@@ -180,6 +181,10 @@ static void load(void) {
     snprintf(it->logo, sizeof it->logo, "%s", js_str(x, "logo", ""));
     const char *vid = js_str(st, "video_id", "");
     snprintf(it->videoId, sizeof it->videoId, "%s", *vid ? vid : it->id);
+    if (!kg_item(it)) {
+      L.nall--; /* (not for this Kids profile, or not known yet: lib_version moves when it is) */
+      continue;
+    }
     o->year = atoi(js_str(x, "year", ""));
     if (!o->year)
       o->year = atoi(js_str(x, "releaseInfo", ""));

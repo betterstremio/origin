@@ -6,6 +6,7 @@
 #include "screens/board.h"
 #include "screens/player.h"
 #include "core/app.h"
+#include "core/kidsgate.h"
 #include "core/clockfmt.h"
 #include "core/hit.h"
 #include "core/i18n.h"
@@ -314,7 +315,7 @@ int live_opens_now(void) {
   return strcmp(store_get("liveOpen", "play"), "page") != 0;
 }
 void livelist_open(const Item *it) {
-  if (!it || !it->id[0])
+  if (!it || !it->id[0] || !kg_state(it->type, it->id)) /* (a Kids profile without Live TV) */
     return;
   int now = live_opens_now();
   if (L.pane == ON_GUIDE && !now) {

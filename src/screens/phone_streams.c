@@ -6,6 +6,8 @@
    languages, all read from the stream's text by the same code the player's info chips use (core/best.c). A tap plays
    a row; a long press or the (i) opens its raw text. The lookups are the TV sheet's (core/stremio.c). */
 #include "screens/phone.h"
+#include "screens/player.h"
+#include "screens/profiles.h"
 #include "core/form.h"
 #include "core/i18n.h"
 #include "core/hit.h"
@@ -315,6 +317,10 @@ static void pull_end(float dy, float v) {
 }
 void phone_streams_show(const char *type, const char *id, const char *vid, const char *title, const char *label,
                         int season, int episode) {
+  if (kids_active()) { /* no list of sources in a Kids profile: its best one plays, the title looked at again */
+    player_choose_best(type, id, vid);
+    return;
+  }
   groups_clear();
   S.showAll = 0;
   S.hidden = 0;

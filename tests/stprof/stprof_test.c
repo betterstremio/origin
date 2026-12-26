@@ -10,9 +10,14 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 void plat_thread_background(int nice) {
   (void)nice;
+}
+
+void nv_scope(int index, char *out, size_t cap) {
+  snprintf(out, cap, "nv-%s-p%d", store_get("nvOwner", ""), index);
 }
 
 /* the profile layer (core/prof.c) as the account kinds define it, without the Nuvio client behind it */
@@ -30,7 +35,7 @@ int prof_scope(char *out, size_t cap) {
   if (prof_local())
     sp_scope(cur, out, cap);
   else
-    snprintf(out, cap, "nv-%s-p%d", store_get("nvOwner", ""), cur);
+    nv_scope(cur, out, cap);
   return 1;
 }
 
@@ -54,97 +59,238 @@ static void put_lib(const char *id, const char *name) {
   snprintf(j, sizeof j, "{\"%s\":{\"_id\":\"%s\",\"name\":\"%s\"}}", id, id, name);
   store_set_node("lib", cJSON_Parse(j));
 }
+/* "kidsProfiles" with one number changed, as if the time had passed */
+static void set_kept(const char *k, double v) {
+  cJSON *o = cJSON_Duplicate(store_node("kidsProfiles"), 1);
+  cJSON_DeleteItemFromObject(o, k);
+  cJSON_AddNumberToObject(o, k, v);
+  store_set_node("kidsProfiles", o);
+}
+static const cJSON *mark(const char *scope) {
+  return cJSON_GetObjectItem(js_obj(store_node("kidsProfiles"), "marks"), scope);
+}
+static void household(int current) {
+  char n[8];
+  snprintf(n, sizeof n, "%d", current);
+  store_set("acctKind", "nuvio");
+  store_set("nvOwner", "household");
+  store_set("nvProfile", n);
+  store_set_node("nvProfiles", cJSON_Parse("[{\"i\":1,\"pin\":true},{\"i\":2,\"name\":\"Mia\",\"pin\":false}]"));
+}
+/* the lock 3.3.15 kept: profile 2 of the household, age 7, PIN 1234 */
+static cJSON *old_lock(int misses, long waitUntil) {
+  char h[24];
+  cJSON *o = cJSON_CreateObject();
+  sp_pin_digest("kids-nv-household-p2", "1234", h, sizeof h);
+  cJSON_AddStringToObject(o, "scope", "kids-nv-household-p2");
+  cJSON_AddStringToObject(o, "pin", h);
+  cJSON_AddNumberToObject(o, "profile", 2);
+  cJSON_AddNumberToObject(o, "kidsAge", 7);
+  cJSON_AddNumberToObject(o, "kidsLive", 0);
+  if (misses) {
+    cJSON_AddNumberToObject(o, "misses", misses);
+    cJSON_AddNumberToObject(o, "waitUntil", (double)waitUntil);
+  }
+  return o;
+}
 int main(int argc, char **argv) {
   if (argc < 2)
     return 2;
   const char *dir = argv[1];
   store_init(dir);
   if (argc > 2) {
-    if (!strcmp(argv[2], "nv-lock")) {
-      store_set("acctKind", "nuvio");
-      store_set("nvOwner", "household");
-      store_set("nvProfile", "2");
-      store_set_node("nvProfiles", cJSON_Parse("[{\"i\":1,\"pin\":true},{\"i\":2,\"name\":\"Kids\",\"pin\":false}]"));
-      CHECK(!device_kids_active() && device_kids_limit() < 0, "a name never activates the lock");
-      CHECK(device_kids_start(1, 7, 0, "1234") == 0, "cannot lock a different profile");
-      CHECK(device_kids_start(2, 7, 0, "12") == 0 && device_kids_start(2, 7, 0, "123a") == 0, "invalid PIN");
-      CHECK(device_kids_start(2, 7, 0, "1234") == 1, "set Nuvio TV lock");
-      CHECK(device_kids_start(2, 16, 1, "2222") == 0, "cannot overwrite the parent's lock");
-      CHECK(!device_kids_pin_ok("0000") && device_kids_pin_ok("1234"), "TV PIN verified locally");
-      CHECK(!js_bool(cJSON_GetArrayItem(store_node("nvProfiles"), 1), "pin", 1), "remote PIN untouched");
-      /* (no store_flush here: the lock is on disk when start returns, which the next phase reads) */
-    } else if (!strcmp(argv[2], "nv-unlock")) {
-      CHECK(device_kids_active() && device_kids_limit() == 7 && !device_kids_live(), "Nuvio restart remains locked");
+    if (!strcmp(argv[2], "nv-mark")) {
+      household(2);
+      CHECK(!device_kids_active() && device_kids_limit() < 0, "a name never makes a Kids profile");
+      CHECK(device_kids_start(1, 7, 0, "1234") == 0, "not a profile that is not in use");
+      CHECK(device_kids_start(2, 7, 0, "12") == 0 && device_kids_start(2, 7, 0, "123a") == 0 &&
+                device_kids_start(2, 7, 0, "123456789") == 0 && device_kids_start(2, 7, 0, "") == 0,
+            "a PIN that is not one");
+      CHECK(device_kids_start(2, 18, 0, "1234") == 0 && device_kids_start(2, -1, 0, "1234") == 0,
+            "an age that is not one");
+      CHECK(device_kids_start(2, 7, 0, "1234") == 1, "marked");
+      CHECK(device_kids_active() && device_kids_limit() == 7 && !device_kids_live(), "and restricted at once");
+      CHECK(device_kids_start(2, 16, 1, "2222") == 0, "a mark is not written over");
+      CHECK(!device_kids_pin_ok("0000") && device_kids_pin_ok("1234"), "the PIN is checked on the device");
+      CHECK(device_kids_marked(2) && !device_kids_marked(1) && !device_kids_marked(0), "the chooser knows which one");
+      CHECK(!js_bool(cJSON_GetArrayItem(store_node("nvProfiles"), 1), "pin", 1), "the account's own PIN is untouched");
+      char *kept = cJSON_PrintUnformatted(store_node("kidsProfiles"));
+      CHECK(kept && !strstr(kept, "1234"), "the PIN itself is not kept");
+      free(kept);
+      /* (no store_flush here: it is on disk when start returns, which the next phase reads) */
+    } else if (!strcmp(argv[2], "nv-hold")) {
+      CHECK(device_kids_active() && device_kids_limit() == 7 && !device_kids_live(), "a restart comes back restricted");
       store_set_node("nvProfiles", cJSON_CreateArray());
       store_remove("nvRefresh");
-      CHECK(device_kids_limit() == 7, "profile refresh and expired session preserve lock");
-      CHECK(device_kids_exit("0000") == 0 && device_kids_limit() == 7, "wrong exit PIN");
-      CHECK(device_kids_exit("1234") == 1, "parent can exit offline");
-      CHECK(!device_kids_active() && !device_kids_pin_ok("1234"), "clear lock after exit");
-    } else if (!strcmp(argv[2], "lock")) {
+      CHECK(device_kids_limit() == 7, "a refresh without the profile, or a lost session, does not end it");
+      store_set("nvProfile", "1");
+      device_kids_sync();
+      CHECK(device_kids_active() && device_kids_limit() == 7, "nor another profile put in its place without the PIN");
+      household(2);
+      CHECK(device_kids_set(17, 1) == 0 && device_kids_new_pin("9999") == 0 && device_kids_stop() == 0 &&
+                device_kids_let_go() == 0,
+            "without the parent nothing changes");
+      CHECK(device_kids_open("0000") == 0 && !device_kids_parent() && device_kids_set(17, 1) == 0, "a wrong PIN");
+      CHECK(device_kids_open("1234") == 1 && device_kids_parent() && device_kids_active(),
+            "the right one, offline; the app stays restricted meanwhile");
+      CHECK(device_kids_set(12, 1) == 1 && device_kids_limit() == 12 && device_kids_live(),
+            "the parent changes the age");
+      CHECK(device_kids_set(18, 1) == 0 && device_kids_limit() == 12, "to one that is one");
+      CHECK(device_kids_new_pin("12") == 0 && device_kids_new_pin("5678") == 1 && device_kids_pin_ok("5678") &&
+                !device_kids_pin_ok("1234") && device_kids_limit() == 12,
+            "and the PIN, the rest kept");
+      device_kids_parent_end();
+      CHECK(!device_kids_parent() && device_kids_stop() == 0 && device_kids_active(), "the parent's turn ends");
+      CHECK(device_kids_open("5678") == 1, "the parent again");
+    } else if (!strcmp(argv[2], "nv-switch")) {
+      CHECK(device_kids_active() && !device_kids_parent() && device_kids_let_go() == 0,
+            "a restart in the parent's turn: the PIN again");
+      CHECK(device_kids_open("5678") == 1 && device_kids_let_go() == 1, "let go for another profile");
+      device_kids_parent_end();
+      CHECK(device_kids_active(), "still restricted while the marked profile is the one in use");
+      store_set("nvProfile", "1");
+      CHECK(!device_kids_active() && device_kids_limit() == -1 && !device_kids_live() && device_kids_marked(2),
+            "the other profile is not restricted, the mark stays");
+      device_kids_sync();
+      CHECK(!device_kids_active() && device_kids_open("5678") == 0 && !device_kids_pin_ok("5678"),
+            "nothing to open there");
+      CHECK(device_kids_start(1, 0, 0, "4444") == 1 && device_kids_limit() == 0, "a second child, with its own limit");
+      CHECK(device_kids_open("5678") == 0 && device_kids_open("4444") == 1 && device_kids_let_go() == 1,
+            "and its own PIN");
+      store_set("nvProfile", "2");
+      device_kids_parent_end();
+      device_kids_sync();
+      CHECK(device_kids_limit() == 12, "back on the first: restricted by itself, by its own limit");
+      store_set("nvProfile", "1");
+      CHECK(device_kids_limit() == 12 && device_kids_pin_ok("5678"), "and held");
+      store_set("nvProfile", "2");
+      CHECK(device_kids_open("5678") == 1 && device_kids_stop() == 1, "no longer a Kids profile");
+      CHECK(!device_kids_active() && !device_kids_parent() && !device_kids_marked(2) && device_kids_marked(1),
+            "only that one");
+      store_set("nvOwner", "others");
+      store_set("nvProfile", "1");
+      device_kids_sync();
+      CHECK(!device_kids_active() && !device_kids_marked(1), "another account's profile 1 is not marked");
+      device_kids_forget("nv-household-");
+      CHECK(!mark("nv-household-p1"), "profiles that were removed leave no mark");
+    } else if (!strcmp(argv[2], "st-mark")) {
       int id = sp_add("Child", "Parent");
       sp_select(id);
-      CHECK(device_kids_start(id, 7, 0, "1234") == 0, "a profile with no PIN has no parent PIN");
-      sp_pin_set(id, "1234");
-      CHECK(device_kids_start(id, 7, 0, "1234") == 1, "persist lock");
-    } else if (!strcmp(argv[2], "unlock")) {
-      int id = sp_current();
-      CHECK(device_kids_active() && device_kids_limit() == 7 && !device_kids_live(), "lock survives restart");
+      CHECK(device_kids_start(id, 7, 0, "1234") == 1 && sp_pin_check(id, ""),
+            "a Stremio profile needs no PIN of its own");
       sp_select(SP_MAIN);
-      CHECK(sp_current() == id && device_kids_exit("1235") == 0, "still protected after restart");
-      CHECK(device_kids_exit("1234") == 1, "persist parent exit");
-    } else if (!strcmp(argv[2], "guess")) {
-      /* the parent PIN cannot be tried without end: after 5 misses in a row, a wait, and the right PIN waits too */
-      int id = sp_add("Child", "Parent");
+      CHECK(sp_current() == id, "no way to another profile");
+      sp_pin_set(id, "9999");
+      CHECK(sp_pin_check(id, ""), "nor a PIN set by the child");
+    } else if (!strcmp(argv[2], "st-hold")) {
+      int id = sp_current();
+      CHECK(id != SP_MAIN && device_kids_limit() == 7, "held after a restart");
+      sp_select(SP_MAIN);
+      CHECK(sp_current() == id, "still no way out");
+      CHECK(device_kids_open("1234") == 1 && device_kids_let_go() == 1, "the parent");
+      sp_select(SP_MAIN);
+      device_kids_parent_end();
+      CHECK(sp_current() == SP_MAIN && !device_kids_active() && device_kids_marked(id), "chose another profile");
       sp_select(id);
-      sp_pin_set(id, "1234");
-      CHECK(device_kids_start(id, 7, 0, "1234") == 1, "guess: lock");
+      device_kids_sync();
+      CHECK(sp_current() == id && device_kids_limit() == 7, "and the child's again: restricted");
+      sp_select(SP_MAIN);
+      CHECK(sp_current() == id, "held");
+      CHECK(device_kids_open("1234") == 1 && device_kids_stop() == 1 && !device_kids_active(), "ended for good");
+    } else if (!strcmp(argv[2], "old-lock")) { /* the lock 3.3.15 left, before anything here has run */
+      household(2);
+      store_set_node("deviceKidsLock", old_lock(0, 0));
+      CHECK(device_kids_limit() == 7 && device_kids_pin_ok("1234") && !device_kids_live(), "it holds as it is");
+      store_set("nvProfile", "1");
+      CHECK(device_kids_limit() == 7 && device_kids_marked(1), "whatever profile is loaded");
+      device_kids_sync();
+      CHECK(!store_node("deviceKidsLock") && mark("nv-household-p2") && device_kids_limit() == 7 &&
+                device_kids_pin_ok("1234"),
+            "it becomes the mark of its profile, and still holds");
+    } else if (!strcmp(argv[2], "old-restart")) {
+      CHECK(!store_node("deviceKidsLock") && device_kids_limit() == 7, "on disk");
+      CHECK(device_kids_open("1234") == 1 && device_kids_let_go() == 1, "its PIN is the parent's");
+      device_kids_parent_end();
+      CHECK(!device_kids_active() && device_kids_marked(2), "profile 1 was loaded: free, and 2 is a Kids profile");
+      /* an old lock with wrong PINs counted, and one nobody can read */
+      store_set("nvProfile", "2");
+      store_set_node("kidsProfiles", NULL);
+      store_set_node("deviceKidsLock", old_lock(7, (long)time(NULL) + 100));
+      CHECK(device_kids_exit_wait() > 60, "its wait holds");
+      device_kids_sync();
+      CHECK(!store_node("deviceKidsLock") && device_kids_exit_wait() > 60 && device_kids_open("1234") == -2,
+            "and goes with it");
+      store_set_node("kidsProfiles", NULL);
+      store_set_node("deviceKidsLock", cJSON_Parse("{\"scope\":7}"));
+      device_kids_sync();
+      CHECK(device_kids_active() && device_kids_limit() == 0 && !device_kids_live() && store_node("deviceKidsLock"),
+            "one that cannot be read is the strictest, and stays");
+    } else if (!strcmp(argv[2], "guess")) {
+      /* the parent's PIN cannot be tried without end: after 5 misses in a row, a wait, and the right PIN waits too */
+      household(2);
+      CHECK(device_kids_start(2, 7, 0, "1234") == 1, "guess: marked");
       int free = 1;
       for (int i = 0; i < 4; i++)
-        free &= device_kids_exit("0000") == 0 && device_kids_exit_wait() == 0;
+        free &= device_kids_open("0000") == 0 && device_kids_exit_wait() == 0;
       CHECK(free, "four misses: no wait yet");
-      CHECK(device_kids_exit("0000") == 0 && device_kids_exit_wait() > 0 && device_kids_exit_wait() <= 30,
+      CHECK(device_kids_open("0000") == 0 && device_kids_exit_wait() > 0 && device_kids_exit_wait() <= 30,
             "the fifth miss: a wait of 30 s");
-      CHECK(device_kids_exit("1234") == -2 && device_kids_active(), "the right PIN is not tried while waiting");
+      CHECK(device_kids_open("1234") == -2 && !device_kids_parent(), "the right PIN is not tried while waiting");
     } else if (!strcmp(argv[2], "guess-restart")) {
       CHECK(device_kids_active() && device_kids_exit_wait() > 0, "the wait survives a restart");
-      CHECK(device_kids_exit("1234") == -2 && device_kids_active(), "still waiting after a restart");
-      cJSON *l = cJSON_Duplicate(store_node("deviceKidsLock"), 1);
-      cJSON_ReplaceItemInObject(l, "waitUntil", cJSON_CreateNumber(1)); /* (the wait is over) */
-      store_set_node("deviceKidsLock", l);
+      CHECK(device_kids_open("1234") == -2 && !device_kids_parent(), "still waiting after a restart");
+      set_kept("waitUntil", 1); /* (the wait is over) */
       CHECK(device_kids_exit_wait() == 0, "the wait ends");
-      CHECK(device_kids_exit("0000") == 0 && device_kids_exit_wait() > 30, "the next miss waits longer (60 s)");
-      cJSON *l2 = cJSON_Duplicate(store_node("deviceKidsLock"), 1);
-      cJSON_ReplaceItemInObject(l2, "waitUntil", cJSON_CreateNumber(1));
-      store_set_node("deviceKidsLock", l2);
-      CHECK(device_kids_exit("1234") == -2, "the copy in memory holds the wait when the saved one is lost");
+      CHECK(device_kids_open("0000") == 0 && device_kids_exit_wait() > 30, "the next miss waits longer (60 s)");
+      set_kept("waitUntil", 1);
+      CHECK(device_kids_open("1234") == -2, "the copy in memory holds the wait when the saved one is lost");
     } else if (!strcmp(argv[2], "guess-end")) {
-      cJSON *l = cJSON_Duplicate(store_node("deviceKidsLock"), 1);
-      cJSON_ReplaceItemInObject(l, "waitUntil", cJSON_CreateNumber(1));
-      store_set_node("deviceKidsLock", l);
-      CHECK(device_kids_exit("1234") == 1 && !device_kids_active(), "the right PIN after the wait exits");
+      set_kept("waitUntil", 1);
+      CHECK(device_kids_open("1234") == 1 && device_kids_parent(), "the right PIN after the wait");
+      CHECK(!js_num(store_node("kidsProfiles"), "misses", 0), "and the misses are forgotten");
+      CHECK(device_kids_stop() == 1 && !device_kids_active(), "ended");
     } else if (!strcmp(argv[2], "failed")) {
-      /* a write that fails leaves the mode as it was, in both directions, and the next try goes through */
+      /* a write that fails leaves everything as it was, and the next try goes through */
       if (geteuid() == 0) {
         puts("failed: skipped (root ignores a folder's permissions)");
         return 0;
       }
-      int id = sp_add("Child", "Parent");
-      sp_select(id);
-      sp_pin_set(id, "1234");
+      household(2);
       CHECK(store_flush(), "the profiles are saved first");
       CHECK(chmod(dir, 0555) == 0, "make the data folder read-only");
-      CHECK(device_kids_start(id, 7, 0, "1234") == -1, "start: not saved");
-      CHECK(!device_kids_active() && !store_node("deviceKidsLock"), "start: the mode did not change");
+      CHECK(device_kids_start(2, 7, 0, "1234") == -1, "start: not saved");
+      CHECK(!device_kids_active() && !store_node("kidsProfiles"), "start: nothing changed");
       chmod(dir, 0755);
-      CHECK(device_kids_start(id, 7, 0, "1234") == 1 && device_kids_active(), "start: tried again");
+      CHECK(device_kids_start(2, 7, 0, "1234") == 1 && device_kids_active(), "start: tried again");
+      CHECK(device_kids_open("1234") == 1, "the parent");
       chmod(dir, 0555);
-      CHECK(device_kids_exit("1234") == -1, "exit: not saved");
-      CHECK(device_kids_active() && device_kids_limit() == 7 && device_kids_pin_ok("1234"), "exit: still locked");
+      CHECK(device_kids_set(17, 1) == -1 && device_kids_limit() == 7 && !device_kids_live(),
+            "set: not saved, as it was");
+      CHECK(device_kids_new_pin("5678") == -1 && device_kids_pin_ok("1234"), "new PIN: not saved, the old one holds");
+      CHECK(device_kids_let_go() == -1 && device_kids_stop() == -1, "let go, stop: not saved");
+      CHECK(device_kids_active() && device_kids_limit() == 7 && device_kids_pin_ok("1234"), "still restricted");
+      device_kids_parent_end();
+      int n = 0;
+      for (int i = 0; i < 5; i++)
+        n += device_kids_open("0000") == 0;
+      CHECK(n == 5 && device_kids_open("1234") == -2, "wrong PINs that cannot be saved still end in a wait");
       chmod(dir, 0755);
-      CHECK(device_kids_exit("1234") == 1 && !device_kids_active(), "exit: tried again");
+    } else if (!strcmp(argv[2], "failed-old")) { /* 3.3.15's lock on a disk that cannot be written */
+      if (geteuid() == 0)
+        return 0;
+      household(2);
+      CHECK(store_commit_node("deviceKidsLock", old_lock(0, 0)), "the old lock");
+      chmod(dir, 0555);
+      device_kids_sync();
+      CHECK(device_kids_limit() == 7 && device_kids_pin_ok("1234") && store_node("deviceKidsLock"),
+            "it goes on holding");
+      CHECK(device_kids_open("1234") == 1 && device_kids_stop() == -1 && device_kids_active(),
+            "and is not lifted unsaved");
+      chmod(dir, 0755);
+      CHECK(device_kids_stop() == 1 && !device_kids_active() && !store_node("deviceKidsLock"), "tried again");
     } else {
-      CHECK(!device_kids_active() && device_kids_limit() == -1 && !device_kids_live(), "exit survives restart");
+      CHECK(!device_kids_active() && device_kids_limit() == -1 && !device_kids_live(),
+            "what the parent ended stays ended");
     }
     printf("%s: %d checks, %d failed\n", argv[2], checks, fails);
     return !!fails;
@@ -211,21 +357,16 @@ int main(int argc, char **argv) {
 
   /* the PIN */
   CHECK(sp_pin_check(kid, "1234"), "no PIN: any is fine");
-  CHECK(device_kids_limit() == -1 && device_kids_start(kid, 7, 0, "") == 0, "requires a parent PIN");
-  sp_pin_set(kid, "1234");
-  CHECK(device_kids_start(kid, 7, 0, "1235") == 0, "wrong PIN cannot change restrictions");
-  CHECK(device_kids_start(kid, 7, 0, "1234") == 1 && device_kids_limit() == 7 && !device_kids_live(),
-        "locked, Live TV off");
+  CHECK(device_kids_limit() == -1 && device_kids_start(kid, 7, 0, "") == 0, "a Kids profile takes a parent PIN");
+  sp_pin_set(kid, "9999");
+  CHECK(device_kids_start(kid, 12, 1, "1234") == 1 && device_kids_limit() == 12 && device_kids_live(),
+        "its own, whatever the profile's is");
   sp_select(SP_MAIN);
   sp_pin_set(kid, "");
-  CHECK(sp_current() == kid && !sp_pin_check(kid, ""), "no switch or removing the lock");
-  CHECK(device_kids_exit("0") == 0 && device_kids_limit() == 7, "wrong exit PIN");
-  CHECK(device_kids_exit("1234") == 1 && device_kids_limit() == -1, "the PIN it was locked with exits");
-  sp_pin_set(kid, "");
-  CHECK(device_kids_start(kid, 12, 1, "1234") == 0, "no profile PIN, no parent PIN: nothing starts");
+  CHECK(sp_current() == kid && !sp_pin_check(kid, ""), "no switch, and the profile's PIN stays");
+  CHECK(device_kids_open("9999") == 0 && device_kids_open("1234") == 1, "the profile's PIN is not the parent's");
+  CHECK(device_kids_stop() == 1 && device_kids_limit() == -1, "the parent ends it");
   sp_pin_set(kid, "1234");
-  CHECK(device_kids_start(kid, 12, 1, "1234") == 1 && device_kids_live(), "explicit Live TV permission");
-  CHECK(device_kids_exit("1234") == 1 && !device_kids_live() && device_kids_limit() == -1, "parent exits");
   CHECK(!kids_allowed(NULL, 12) && !kids_allowed(&(Rating){.rating="G"}, 12), "unknown or other region");
   CHECK(kids_allowed(&(Rating){ .rating = "TV-Y7", .certified = 1, .certifiedAge = 7 }, 7), "boundary");
   CHECK(!kids_allowed(&(Rating){ .rating = "TV-14", .certified = 1, .certifiedAge = 14 }, 13), "over ceiling");

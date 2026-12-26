@@ -25,7 +25,8 @@ typedef struct {
 static Kept kept[KEEP];
 static int keptN, keptNext;
 typedef struct {
-  char type[8], id[24], lang[4], cc[4], k[40], title[128];
+  char type[8], id[24], lang[4], cc[4], k[40], title[128], poster[64], backdrop[64], year[8];
+  int adult, answered;
   int local; /* TMDB only: no Wikidata fallback, and a miss is not kept */
   RatingCb cb;
   void *ud;
@@ -44,6 +45,16 @@ static void keep(const char *k, const Rating *r) {
   snprintf(e->k, sizeof e->k, "%s", k);
   e->r = *r;
 }
+/* what the search told of the title, beside its rating */
+static void give(Rating *r, const Ask *a) {
+  snprintf(r->title, sizeof r->title, "%s", a->title);
+  snprintf(r->poster, sizeof r->poster, "%s", a->poster);
+  snprintf(r->backdrop, sizeof r->backdrop, "%s", a->backdrop);
+  snprintf(r->year, sizeof r->year, "%s", a->year);
+  r->answered = a->answered;
+  if (a->adult)
+    r->certified = r->certifiedAge = 0;
+}
 static void done(Ask *a, const Rating *r) {
   Rating z;
   if (!r) {
@@ -51,7 +62,7 @@ static void done(Ask *a, const Rating *r) {
     r = &z;
   }
   Rating titled = *r;
-  snprintf(titled.title, sizeof titled.title, "%s", a->title);
+  give(&titled, a);
   keep(a->k, &titled);
   a->cb(&titled, a->ud);
   free(a);
@@ -79,6 +90,7 @@ static void wiki(Ask *a) {
     /* Nothing is kept: the same title asked for the player's notice later must still get its Wikidata answer */
     Rating none;
     memset(&none, 0, sizeof none);
+    give(&none, a);
     a->cb(&none, a->ud);
     free(a);
     return;
@@ -182,6 +194,7 @@ static void on_tv(int st, const unsigned char *body, size_t len, void *ud) {
     return;
   }
   cJSON *j = st == 200 ? net_json(body) : NULL;
+  a->answered = js_arr(j, "results") != NULL;
   const cJSON *c, *us, *x = NULL;
   pick(js_arr(j, "results"), a->cc, &c, &us);
   if (c && *js_str(c, "rating", ""))
@@ -196,6 +209,10 @@ static void on_tv(int st, const unsigned char *body, size_t len, void *ud) {
     r.certifiedAge = age >= 0 ? age : 0;
   }
   net_json_free(j);
+  if (!x && a->local && !a->answered) {
+    wiki(a); /* (nobody answered: not kept) */
+    return;
+  }
   done(a, x ? &r : NULL);
 }
 static const cJSON *certified(const cJSON *x) {
@@ -212,6 +229,7 @@ static void on_movie(int st, const unsigned char *body, size_t len, void *ud) {
     return;
   }
   cJSON *j = st == 200 ? net_json(body) : NULL;
+  a->answered = js_arr(j, "results") != NULL;
   const cJSON *c, *us, *d;
   pick(js_arr(j, "results"), a->cc, &c, &us);
   d = c ? certified(c) : NULL;
@@ -250,6 +268,11 @@ static void on_find(int st, const unsigned char *body, size_t len, void *ud) {
   unsigned ok = 0;
   const cJSON *match = tv ? tv : mv;
   snprintf(a->title, sizeof a->title, "%s", js_str(match, tv ? "name" : "title", ""));
+  snprintf(a->poster, sizeof a->poster, "%s", js_str(match, "poster_path", ""));
+  snprintf(a->backdrop, sizeof a->backdrop, "%s", js_str(match, "backdrop_path", ""));
+  snprintf(a->year, sizeof a->year, "%.4s", js_str(match, tv ? "first_air_date" : "release_date", ""));
+  a->adult = js_bool(match, "adult", 0);
+  a->answered = j && !match; /* (asked, and not there; else the certificate's own answer says) */
   if (tv) {
     snprintf(p, sizeof p, "/tv/%d/content_ratings", (int)js_num(tv, "id", 0));
     ok = tmdb_request(p, on_tv, a);

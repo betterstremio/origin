@@ -62,7 +62,8 @@ other User-Agents, and a stream request can carry headers that the addon supplie
   Origin has none built in), IMDb, Stremio's image services (`images.metahub.space`, `episodes.metahub.space`),
   Wikidata and Wikipedia (ratings, reviews, cast pictures), AniList, Kitsu and `arm.haglund.dev` (anime), and Tiffara
   (the parents guide for IMDb titles, when you open a title or start playing it). They receive the title's id, and
-  sometimes its name, cast names or your language.
+  sometimes its name, cast names or your language. A Kids profile asks TMDB, with that key, for the age rating of the
+  titles in its rows, lists and searches, and keeps the answers on your device.
 - **Recommendations and key checks.** Recommendations are worked out on your device, by asking TMDB and AniList about
   titles in your library and what you watched. A TMDB key you add is checked with TMDB.
 - **Previews and trailers.** With previews on, Origin can look up clips for the card you rest on and the ones next to
@@ -96,8 +97,8 @@ other User-Agents, and a stream request can carry headers that the addon supplie
 - **Watch history** (Settings > Account > Connect Simkl or Connect Trakt) is off until you connect an account by
   entering a code on that service's site. Each time a film or an episode is watched to the end, Origin then sends its
   IMDb id, and an episode's season and episode number, to `api.simkl.com` or `api.trakt.tv` for that account. The
-  service sees your IP address and Origin's version. Nothing is sent in Kids mode, and nothing you watched before is
-  sent. The sign-in token stays on your device, unencrypted, until you disconnect
+  service sees your IP address and Origin's version. Nothing is sent from a Kids profile, and nothing you watched
+  before is sent. The sign-in token stays on your device, unencrypted, until you disconnect
   (see [Watch history](watch-history.md)).
 - **Discord status** is off by default. When you turn on Settings > Playback > "Show what you watch on Discord" on a
   Mac or a PC, Origin tells the Discord app running on the same computer, over its local connection, the name of the
@@ -105,7 +106,7 @@ other User-Agents, and a stream request can carry headers that the addon supplie
   (or that it is paused). Discord then shows that on your profile to the people who can see your status, and fetches
   the poster through its own servers. Only pictures on public servers (Metahub, TMDB and the like) are named, never the
   address of another one: it could hold a key of yours or name your playlist's provider. Nothing is sent while a
-  trailer plays or in Kids mode, and the status goes when the film ends or you turn the switch off. Origin sends
+  trailer plays or from a Kids profile, and the status goes when the film ends or you turn the switch off. Origin sends
   nothing when Discord is not running.
 - **The home screen's row on Android TV** is off by default. When you turn on Settings > Appearance > "Continue Watching
   on the TV's home screen", Origin gives the TV the first titles of your Continue Watching, with their picture, how far
