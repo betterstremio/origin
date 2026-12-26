@@ -8,6 +8,7 @@
 #include "core/keys.h"
 #include "core/applog.h"
 #include "core/form.h"
+#include "core/video.h"
 #include "core/updlogic.h"
 #include <errno.h>
 #include <math.h>
@@ -165,12 +166,16 @@ int plat_text_input(void) {
 } /* the phone's own keyboard types (core/form.h opens it per field) */
 /* the app going to the back (Home, another app, the lock) and coming back; only a return after a leave counts */
 int plat_lifecycle(const SDL_Event *e) {
-  static int away;
+  static int away, back;
   if (e->type == SDL_APP_LOWMEMORY) { /* the system's memory warning: pictures go (mem_apple.c) */
     fprintf(stderr, "[life] the system warned of low memory\n");
     plat_mem_warning();
     return 0;
   }
+  if (e->type == SDL_APP_WILLENTERBACKGROUND && !away && video_pip_leaving())
+    return 0; /* (picture in picture may open: the film goes on until the app really is in the back) */
+  if (e->type == SDL_APP_DIDENTERBACKGROUND)
+    back = 1;
   if (e->type == SDL_APP_WILLENTERBACKGROUND || e->type == SDL_APP_DIDENTERBACKGROUND) {
     if (!away) {
       fprintf(stderr, "[life] to the back\n");
@@ -182,6 +187,9 @@ int plat_lifecycle(const SDL_Event *e) {
   if ((e->type == SDL_APP_DIDENTERFOREGROUND || e->type == SDL_APP_WILLENTERFOREGROUND) && away) {
     away = 0;
     fprintf(stderr, "[life] back in front\n");
+    if (back) /* (not after Control Center or a call's banner) */
+      video_pip_stop();
+    back = 0;
     ios_ui_brightness_again(); /* (a film's brightness, if one was set and not given back) */
     return 1;
   }

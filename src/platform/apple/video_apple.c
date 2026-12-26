@@ -20,6 +20,11 @@
 #include <CoreAudio/CoreAudio.h>
 #include <IOKit/pwr_mgt/IOPMLib.h>
 #endif
+#if SB_PIP
+#include "platform/ios/pip_ios.h"
+#include "platform/ios/pip_tone.h"
+#include <dispatch/dispatch.h>
+#endif
 #include <dlfcn.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -44,6 +49,9 @@ static struct {
   void (*render_set_update_callback)(mpv_render_context *, mpv_render_update_fn, void *);
   uint64_t (*render_update)(mpv_render_context *);
   int (*render_render)(mpv_render_context *, mpv_render_param *);
+#if SB_PIP
+  void (*render_free)(mpv_render_context *);
+#endif
 } M;
 static mpv_handle *H;
 static mpv_render_context *RC;
@@ -68,7 +76,7 @@ static struct {
   VidState st;
   int active, pendingStarts, started, loaded, live, paused, cache, eof, seeking, error;
   double t, dur, buf, fps, reported;
-  int w, h, dv;
+  int w, h, dv, dw, dh, seekable;
   char gamma[16], hwdec[24], err[200];
 } S;
 static VidTrack aT[24], tT[24];
@@ -115,7 +123,10 @@ enum {
   P_TRACKS,
   P_HWDEC,
   P_DROP,
-  P_AO
+  P_AO,
+  P_DW,
+  P_DH,
+  P_SEEKABLE
 };
 enum { R_LOAD = 1, R_OTHER };
 
@@ -240,6 +251,9 @@ static void *loader(void *a) {
   L(render_set_update_callback, "mpv_render_context_set_update_callback")
   L(render_update, "mpv_render_context_update")
   L(render_render, "mpv_render_context_render")
+#if SB_PIP
+  L(render_free, "mpv_render_context_free")
+#endif
   // clang-format on
 #undef L
   if ((M.client_api_version() >> 16) != 2) {
@@ -272,6 +286,10 @@ static void *loader(void *a) {
   opt(h, "hwdec", "auto-safe"); /* (VideoToolbox) */
   opt(h, "gpu-shader-cache-dir", cache);
   opt(h, "tone-mapping", "bt.2390"); /* HDR shown on an SDR screen (the app reports no HDR yet) */
+#if SB_PIP
+  opt(h, "sws-scaler", "area"); /* (the CPU's pictures for picture in picture, always smaller than the film: a third
+                                   of the default's work on a 4K one) */
+#endif
   /* subtitles inside the file only when the app picks one; the app draws its own */
   opt(h, "sid", "no");
   opt(h, "sub-auto", "no");
@@ -345,24 +363,29 @@ static void *gl_proc(void *ctx, const char *name) {
   (void)ctx;
   return SDL_GL_GetProcAddress(name);
 }
+static int gl_context(void) {
+  mpv_opengl_init_params gp = { gl_proc, NULL };
+  mpv_render_param rp[] = { { MPV_RENDER_PARAM_API_TYPE, (void *)MPV_RENDER_API_TYPE_OPENGL },
+                            { MPV_RENDER_PARAM_OPENGL_INIT_PARAMS, &gp },
+                            { MPV_RENDER_PARAM_INVALID, NULL } };
+  int r = M.render_create(&RC, H, rp);
+  gfx_restore_state(); /* (mpv set up its own GL state) */
+  if (r < 0) {
+    fprintf(stderr, "[video] mpv cannot draw into this GL context: %s\n", M.error_string(r));
+    RC = NULL;
+    atomic_store(&loaderState, -1);
+    return 0;
+  }
+  M.render_set_update_callback(RC, on_update, NULL);
+  return 1;
+}
 static int ready(void) {
   if (atomic_load(&loaderState) != 2)
     return 0;
   if (!hooked) {
     hooked = 1;
-    mpv_opengl_init_params gp = { gl_proc, NULL };
-    mpv_render_param rp[] = { { MPV_RENDER_PARAM_API_TYPE, (void *)MPV_RENDER_API_TYPE_OPENGL },
-                              { MPV_RENDER_PARAM_OPENGL_INIT_PARAMS, &gp },
-                              { MPV_RENDER_PARAM_INVALID, NULL } };
-    int r = M.render_create(&RC, H, rp);
-    gfx_restore_state(); /* (mpv set up its own GL state) */
-    if (r < 0) {
-      fprintf(stderr, "[video] mpv cannot draw into this GL context: %s\n", M.error_string(r));
-      RC = NULL;
-      atomic_store(&loaderState, -1);
+    if (!gl_context())
       return 0;
-    }
-    M.render_set_update_callback(RC, on_update, NULL);
     static const struct {
       int id;
       const char *n;
@@ -382,6 +405,11 @@ static int ready(void) {
               { P_TRACKS, "track-list", MPV_FORMAT_NODE },
               { P_HWDEC, "hwdec-current", MPV_FORMAT_STRING },
               { P_DROP, "frame-drop-count", MPV_FORMAT_INT64 },
+#if SB_PIP
+              { P_DW, "video-params/dw", MPV_FORMAT_INT64 },
+              { P_DH, "video-params/dh", MPV_FORMAT_INT64 },
+              { P_SEEKABLE, "seekable", MPV_FORMAT_FLAG },
+#endif
               { P_AO, "current-ao", MPV_FORMAT_STRING } };
     for (size_t i = 0; i < sizeof O / sizeof O[0]; i++)
       M.observe_property(H, (uint64_t)O[i].id, O[i].n, O[i].f);
@@ -741,10 +769,183 @@ void video_set_surface(int w, int h) {
   (void)w;
   (void)h;
 }
+#if SB_PIP
+/* ---- picture in picture (platform/ios/pip_ios.m) ----
+   mpv has one drawing context at a time. While the system's small window is open it is the CPU one, into the window's
+   own small pictures, on a thread: the app may be in the back, where iOS ends an app that uses OpenGL. The video track
+   is let go for the change, as mpv ends its video output with the context; it is taken again at once, where the sound
+   has got to. Back in OpenGL only once a frame is drawn: the window can close while the app is in the back */
+#define PIP_SIDE 960 /* the longer side of the window's pictures: an iPhone's window is under 1200 pixels wide */
+static int cpuOn; /* the CPU context is mpv's */
+static int glWanted; /* no context: the OpenGL one at the next frame drawn */
+static atomic_int cpuRun;
+static dispatch_semaphore_t cpuSem;
+static pthread_t cpuTh;
+static struct {
+  int w, h;
+} cpuSz;
+
+void pip_shape(int *w, int *h) {
+  int vw = S.dw > 0 && S.dh > 0 ? S.dw : S.w, vh = S.dw > 0 && S.dh > 0 ? S.dh : S.h;
+  *w = *h = 0;
+  if (vw < 1 || vh < 1)
+    return;
+  double k = (double)PIP_SIDE / (vw > vh ? vw : vh);
+  if (k > 1)
+    k = 1;
+  *w = ((int)(vw * k + 0.5) + 1) & ~1;
+  *h = ((int)(vh * k + 0.5) + 1) & ~1;
+}
+int pip_seekable(void) {
+  return S.seekable;
+}
+double pip_rate(void) {
+  return state_now() == VID_PLAYING ? rateWanted : 0;
+}
+static void cpu_update(void *ud) { /* (mpv's thread) */
+  (void)ud;
+  dispatch_semaphore_signal(cpuSem);
+}
+static void *cpu_draw(void *a) {
+  (void)a;
+  pthread_setname_np("pip pictures");
+  pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED, 0);
+  double ms = 0;
+  int n = 0;
+  for (;;) {
+    dispatch_semaphore_wait(cpuSem, DISPATCH_TIME_FOREVER);
+    if (!atomic_load(&cpuRun))
+      break;
+    if (!(M.render_update(RC) & MPV_RENDER_UPDATE_FRAME))
+      continue;
+    CVPixelBufferRef b = pip_buffer(cpuSz.w, cpuSz.h);
+    if (!b)
+      continue;
+    CVPixelBufferLockBaseAddress(b, 0);
+    int sz[2] = { cpuSz.w, cpuSz.h }, block = 0;
+    size_t stride = CVPixelBufferGetBytesPerRow(b);
+    mpv_render_param rp[] = { { MPV_RENDER_PARAM_SW_SIZE, sz },
+                              { MPV_RENDER_PARAM_SW_FORMAT, (void *)"bgr0" },
+                              { MPV_RENDER_PARAM_SW_STRIDE, &stride },
+                              { MPV_RENDER_PARAM_SW_POINTER, CVPixelBufferGetBaseAddress(b) },
+                              { MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME, &block },
+                              { MPV_RENDER_PARAM_INVALID, NULL } };
+    Uint64 t0 = SDL_GetPerformanceCounter();
+    int r = M.render_render(RC, rp);
+    pip_tone(CVPixelBufferGetBaseAddress(b), sz[0], sz[1], stride);
+    ms += (double)(SDL_GetPerformanceCounter() - t0) * 1000 / SDL_GetPerformanceFrequency();
+    n++;
+    CVPixelBufferUnlockBaseAddress(b, 0);
+    if (r < 0)
+      CVPixelBufferRelease(b);
+    else
+      pip_show(b);
+  }
+  fprintf(stderr, "[pip] %d pictures of %dx%d drawn, %.1f ms each\n", n, cpuSz.w, cpuSz.h, n ? ms / n : 0);
+  return NULL;
+}
+int pip_engine(int on) {
+  if (!H || on == cpuOn)
+    return 0;
+  if (on) {
+    if (!RC)
+      return 0;
+    set_str("vid", "no");
+    M.render_free(RC);
+    RC = NULL;
+    glWanted = 1;
+    gfx_restore_state();
+    mpv_render_param rp[] = { { MPV_RENDER_PARAM_API_TYPE, (void *)MPV_RENDER_API_TYPE_SW },
+                              { MPV_RENDER_PARAM_INVALID, NULL } };
+    int r = M.render_create(&RC, H, rp);
+    if (r < 0) {
+      fprintf(stderr, "[pip] mpv cannot draw with the CPU: %s\n", M.error_string(r));
+      RC = NULL;
+      return 0;
+    }
+    pip_shape(&cpuSz.w, &cpuSz.h);
+    pip_tone_init(!strcmp(S.gamma, "pq") ? PIP_PQ : !strcmp(S.gamma, "hlg") ? PIP_HLG : PIP_SDR);
+    if (!cpuSem)
+      cpuSem = dispatch_semaphore_create(0);
+    atomic_store(&cpuRun, 1);
+    if (cpuSz.w < 2 || pthread_create(&cpuTh, NULL, cpu_draw, NULL)) {
+      M.render_free(RC);
+      RC = NULL;
+      return 0;
+    }
+    M.render_set_update_callback(RC, cpu_update, NULL);
+    glWanted = 0;
+    cpuOn = 1;
+    set_str("hwdec", "videotoolbox-copy"); /* (its pictures in memory the CPU reads; without VideoToolbox, the CPU) */
+    set_str("vid", "auto");
+    return 1;
+  }
+  cpuOn = 0;
+  M.render_set_update_callback(RC, NULL, NULL);
+  atomic_store(&cpuRun, 0);
+  dispatch_semaphore_signal(cpuSem);
+  pthread_join(cpuTh, NULL);
+  set_str("vid", "no");
+  M.render_free(RC);
+  RC = NULL;
+  glWanted = 1;
+  return 1;
+}
+int pip_still(void) {
+  int w, h, ok = 0;
+  pip_shape(&w, &h);
+  if (cpuOn || !RC || !S.live || w < 2)
+    return 0;
+  GfxTarget t;
+  GLint fbo = 0;
+  glGetIntegerv(GL_FRAMEBUFFER_BINDING, &fbo);
+  if (!gfx_target_create(&t, w, h))
+    return 0;
+  CVPixelBufferRef b = pip_buffer(w, h);
+  if (b) {
+    mpv_opengl_fbo mf = { (int)t.fbo, w, h, 0 };
+    int flip = 0, block = 0;
+    mpv_render_param rp[] = { { MPV_RENDER_PARAM_OPENGL_FBO, &mf },
+                              { MPV_RENDER_PARAM_FLIP_Y, &flip },
+                              { MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME, &block },
+                              { MPV_RENDER_PARAM_INVALID, NULL } };
+    M.render_render(RC, rp);
+    glBindFramebuffer(GL_FRAMEBUFFER, t.fbo);
+    CVPixelBufferLockBaseAddress(b, 0);
+    size_t stride = CVPixelBufferGetBytesPerRow(b);
+    char *p = CVPixelBufferGetBaseAddress(b);
+    while (glGetError() != GL_NO_ERROR)
+      ;
+    for (int y = 0; y < h && (stride != (size_t)w * 4 || !y); y++) /* (rows apart: one at a time) */
+      glReadPixels(0, y, w, stride == (size_t)w * 4 ? h : 1, 0x80E1 /* GL_BGRA_EXT */, GL_UNSIGNED_BYTE,
+                   p + stride * (size_t)y);
+    ok = glGetError() == GL_NO_ERROR;
+    CVPixelBufferUnlockBaseAddress(b, 0);
+    pip_show(b);
+  }
+  glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)fbo);
+  gfx_target_free(&t);
+  gfx_restore_state();
+  return ok;
+}
+static void gl_again(void) {
+  glWanted = 0;
+  if (!gl_context())
+    return;
+  set_str("hwdec", "auto-safe");
+  set_str("vid", "auto");
+}
+#endif
 /* the frame's end (gfx_end): mpv's newest picture drawn into the texture the size of the video's rectangle, then the
    texture shown under everything the app drew this frame. Frames are taken as they come, before the first picture
    counts as shown too: mpv's output waits for each one to be drawn */
 void video_frame_under(void) {
+#if SB_PIP
+  if (glWanted)
+    gl_again();
+  if (cpuOn)
+    return;
+#endif
   if (!RC || !S.active || !R.set)
     return;
   int vx, vy, W, Hh;
@@ -894,6 +1095,15 @@ static void on_prop(mpv_event_property *p, int id) {
     break;
   case P_H:
     S.h = (int)i;
+    break;
+  case P_DW:
+    S.dw = (int)i;
+    break;
+  case P_DH:
+    S.dh = (int)i;
+    break;
+  case P_SEEKABLE:
+    S.seekable = f;
     break;
   case P_FPS:
     S.fps = d;

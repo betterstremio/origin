@@ -29,6 +29,9 @@
 #include "core/subpick.h"
 #include "core/subretry.h"
 #include "core/video.h"
+#if SB_PIP
+#include "platform/ios/pip_ios.h"
+#endif
 #include "core/logurl.h"
 #include "ui/shared.h"
 #include "ui/gfx.h"
@@ -743,15 +746,30 @@ int player_away(void) {
   return 0;
 }
 #if SB_BG_AUDIO
+#if SB_PIP
+static int live_channel(void);
+static double dur(void);
+#endif
 /* the app gone to the back (the screen locked, Home, another app) with Settings > Playback > Play in the background
    on: a film that plays goes on as sound alone, its place saved now and every 10 s (player_away_save); 0 when it is
    off, nothing plays, or a trailer is up, and player_away pauses as before */
 int player_away_sound(void) {
+#if SB_PIP
+  video_pip_closed(); /* (one closed with the app in front, long ago) */
+  if (video_pip()) { /* the picture goes on too, in the system's window */
+    save_progress(1);
+    return 1;
+  }
+#endif
   if (!P.open || P.closing || P.isTrailer || strcmp(store_get("bgAudio", "false"), "true"))
     return 0;
   VidState s = video_state();
   if (s != VID_PLAYING && s != VID_BUFFERING)
     return 0;
+#if SB_PIP
+  if (!live_channel() && dur() > 0 && !pip_seekable())
+    return 0; /* (its picture could not be taken up again where the sound had got to: see video_pip_tick) */
+#endif
   save_progress(1);
   video_sound_only(1);
   return 1;
@@ -8894,7 +8912,47 @@ static void preview_draw(float x, float bottom, float width) {
 #if SB_ROUTE_PICKER
 static void route_picker_tick(void);
 #endif
+#if SB_PIP
+/* the lines draw_subs would show now, as plain text; the ones placed or drawn by the file (signs, styled lines) with
+ * them */
+static void pip_sub_text(char *out, size_t cap) {
+  size_t n = 0;
+  double t = video_time() - P.subDelay;
+  out[0] = 0;
+  if (!strncmp(P.curSub, "emb:", 4)) {
+    if (!SL.mkv || SL.tv || !mkv)
+      return; /* (mpv draws the track itself, into the window's pictures too) */
+    MkvLine ls[8];
+    static char tb[4096];
+    int k = mkv_lines_at(mkv, atoi(P.curSub + 4), t, ls, 8, tb, sizeof tb);
+    for (int i = 0; i < k && n < cap; i++)
+      n += (size_t)snprintf(out + n, cap - n, "%s%s", n ? "\n" : "", ls[i].t);
+    return;
+  }
+  for (int i = 0; i < P.ncues && n < cap; i++)
+    if (t >= P.cues[i].s && t <= P.cues[i].e)
+      n += (size_t)snprintf(out + n, cap - n, "%s%s", n ? "\n" : "", P.cues[i].t);
+}
+void player_pip_tick(void) {
+  int film = P.open && !P.closing && !P.failed && P.live && !P.isTrailer;
+  video_pip_tick(film, !strcmp(store_get("pipAuto", "false"), "true"), film && (live_channel() || dur() <= 0));
+  if (video_pip_failed())
+    toast(T("Picture in Picture could not start"), 3500, NULL);
+  if (!video_pip())
+    return;
+  if (app_away() && mkv) { /* (the file's subtitles are read along with the film; player_tick does not run then) */
+    double t = video_time(), b = video_buffered_end();
+    mkv_set_pos(mkv, t, b > t ? b - t : -1);
+  }
+  char tx[1024];
+  pip_sub_text(tx, sizeof tx);
+  video_pip_sub(tx);
+}
+#endif
 void player_tick(float dt) {
+#if SB_PIP
+  player_pip_tick();
+#endif
 #if SB_ROUTE_PICKER
   route_picker_tick();
 #endif
@@ -10091,8 +10149,22 @@ static void draw_osd(void) {
   }
   if (P.vig.v > 0.001f)
     gfx_alpha_tex(vigTex, 0, 0, W, H, BLACK_A((int)(255 * P.vig.v)));
+#if SB_PIP
+  if (video_pip() && P.live &&
+      P.phA.v < 0.99f) { /* the picture is in the small window: where it went, between the controls */
+    float d = tdp();
+    gfx_opacity_push(1 - P.phA.v);
+    icon_draw("ph_pip", W / 2 - 20 * d, H / 2 - 44 * d, 40 * d, WHITE_A(150));
+    text_draw(T("Playing in Picture in Picture"), W / 2, H / 2 + 8 * d, (int)(15 * d + 0.5f), 500, WHITE_A(150), 0,
+              W - 80 * d, ALIGN_CENTER);
+    gfx_opacity_pop();
+  }
+#endif
   text_zoom_hold(1); /* (subtitles keep their own size, whatever the Text size) */
-  draw_subs();
+#if SB_PIP
+  if (!video_pip()) /* (in the window with the picture) */
+#endif
+    draw_subs();
   text_zoom_hold(0);
   /* buffering: a quarter of the ring turning */
   if (P.bufA.v > 0.001f) {
@@ -11793,6 +11865,9 @@ typedef struct {
 static struct PhGeo {
   float d, W, H, sl, sr, gb; /* a dp, the canvas, the sides (cutouts) and the bottom gesture inset */
   PhR back, more, air, rw, pp, ff, band, chip, panel;
+#if SB_PIP
+  PhR pip;
+#endif
   float topY, titleX, titleW, cy, barX, barW, barCy, timesY, k;
   int nact;
   struct {
@@ -12098,6 +12173,13 @@ static void ph_geo(void) {
   PHG.air = (PhR){ PHG.more.x - 44 * d, PHG.more.y + 2 * d, 44 * d, 44 * d }; /* AirPlay, left of the dots */
   PHG.titleW -= 44 * d;
 #endif
+#if SB_PIP
+  if (video_pip_supported() && !P.isTrailer) { /* picture in picture, left of AirPlay */
+    PHG.pip = (PhR){ PHG.air.x - 44 * d, PHG.air.y, 44 * d, 44 * d };
+    PHG.titleW -= 44 * d;
+  } else
+    PHG.pip = (PhR){ 0, 0, 0, 0 };
+#endif
   /* the middle */
   float gap = form_tablet() ? fminf(0.15f * W, 160 * d) : 72 * d, cx = W / 2;
   PHG.cy = H / 2 - 6 * d;
@@ -12281,6 +12363,10 @@ static void ph_osd_draw(void) {
       gfx_opacity_push(s);
       icon_draw("ph_back", PHG.back.x + 12 * d, PHG.back.y + 12 * d, 24 * d, WHITE_A(255));
       icon_draw("ph_more", PHG.more.x + 13 * d, PHG.more.y + 13 * d, 22 * d, WHITE_A(255));
+#if SB_PIP
+      if (PHG.pip.w > 0)
+        icon_draw(video_pip() ? "ph_pipback" : "ph_pip", PHG.pip.x + 10 * d, PHG.pip.y + 10 * d, 24 * d, WHITE_A(255));
+#endif
       char l2[160] = "";
       if (P.isTrailer)
         l2[0] = 0;
@@ -12507,6 +12593,10 @@ static int ph_on_control(float x, float y) {
   if (ph_hit(&PHG.band, x, y) || ph_hit(&PHG.pp, x, y) || ph_hit(&PHG.rw, x, y) || ph_hit(&PHG.ff, x, y) ||
       ph_hit(&PHG.back, x, y) || ph_hit(&PHG.more, x, y))
     return 1;
+#if SB_PIP
+  if (ph_hit(&PHG.pip, x, y))
+    return 1;
+#endif
   for (int i = 0; i < PHG.nact; i++)
     if (ph_hit(&PHG.act[i].r, x, y))
       return 1;
@@ -12538,6 +12628,10 @@ static int ph_interactive(float x, float y) {
   if (ph_hit(&PHG.pp, x, y) || ph_hit(&PHG.rw, x, y) || ph_hit(&PHG.ff, x, y) || ph_hit(&PHG.back, x, y) ||
       ph_hit(&PHG.more, x, y))
     return 1;
+#if SB_PIP
+  if (ph_hit(&PHG.pip, x, y))
+    return 1;
+#endif
   for (int i = 0; i < PHG.nact; i++)
     if (ph_hit(&PHG.act[i].r, x, y))
       return 1;
@@ -13056,6 +13150,13 @@ void player_touch(int type, float x, float y) {
       close_player(0, 0);
       return;
     }
+#if SB_PIP
+    if (ph_hit(&PHG.pip, x, y)) {
+      video_pip_toggle();
+      arm_hide();
+      return;
+    }
+#endif
     if (ph_hit(&PHG.more, x, y)) {
       P.menu = 1;
       arm_hide();
