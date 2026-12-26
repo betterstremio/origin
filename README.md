@@ -120,6 +120,8 @@ Download the phone-beta APK on the phone and open it. Android asks once to allow
 
 It is the same app as the TV one, with its own touch screens: rows you swipe, a card with a preview when you hold a title, title pages with the cast and similar titles, and films that play sideways. Reviews are not there yet.
 
+Movies and episodes can be saved to watch offline: tap the download icon beside a source, or Download season on a series. They are in My List > Downloads. Only direct links can be saved, not torrents, Usenet or live channels.
+
 On phones and tablets, 3.3.10 and 3.3.11 close as soon as they start, so they cannot update themselves. If you have one of them, install 3.3.12 or later by hand.
 
 <img src="docs/shots/phone.jpg" width="240" alt="Home on a phone">

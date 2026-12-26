@@ -1,0 +1,290 @@
+/* The phone's download queue over a made-up server: a film saved whole, resumed after a stop, a list that cannot be
+   read left alone, each profile's downloads kept to itself and gone with it, and the source picked for an episode. */
+#include "core/downloads.h"
+#include "core/app.h"
+#include "core/audiolang.h"
+#include "core/best.h"
+#include "core/json.h"
+#include "core/net.h"
+#include "core/stprof.h"
+#include "core/store.h"
+#include "platform/plat.h"
+#include <SDL2/SDL.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+static int fails;
+#define CHECK(c, what)                               \
+  do {                                               \
+    if (!(c)) {                                      \
+      fails++;                                       \
+      printf("FAIL %s (line %d)\n", what, __LINE__); \
+    }                                                \
+  } while (0)
+
+/* ---- what the queue stands on ---- */
+static const char *dir;
+static int profile, profiles[8], nprofiles, away, status, statusAsks, best4k;
+static Stream offered[60];
+static int noffered;
+int form_touch(void) {
+  return 1;
+}
+const char *store_data_dir(void) {
+  return dir;
+}
+const char *store_get(const char *k, const char *d) {
+  return d;
+}
+void store_set(const char *k, const char *v) {}
+int sb_signed_in(void) {
+  return 1;
+}
+int acct_is_nuvio(void) {
+  return 0;
+}
+const char *sb_user_id(void) {
+  return "u1";
+}
+const char *sb_user_email(void) {
+  return "";
+}
+int sp_current(void) {
+  return profile;
+}
+int sp_local_only(void) {
+  return profile > SP_MAIN;
+}
+int sp_get(int i, NvProfile *o) {
+  if (i >= nprofiles)
+    return 0;
+  memset(o, 0, sizeof *o);
+  o->index = profiles[i];
+  return 1;
+}
+int app_away(void) {
+  return away;
+}
+int plat_download_network(int wifi) {
+  return 1;
+}
+int plat_download_status(int progress, int visible) {
+  statusAsks++;
+  status = progress;
+  return 0;
+}
+int sb_stream_is_limit(const Stream *s) {
+  return 0;
+}
+void audiolang_langs(const char *type, const char *id, BestLangs *l) {
+  memset(l, 0, sizeof *l);
+}
+int best_src_tier(const Stream *s, const BestLangs *l, int x) {
+  return 0;
+}
+int best_dur(const cJSON *m, const char *type) {
+  return 0;
+}
+void best_stream_info(const Stream *s, char *out, size_t cap) {
+  snprintf(out, cap, "%s", s->name);
+}
+const char *best_res_of(const char *l) {
+  return strstr(l, "4K") ? "4K" : strstr(l, "1080p") ? "1080p" : "";
+}
+/* this device plays 1080p at most; a later one wins */
+const Stream *best_pick_l(const Stream *const *list, int n, double dur, const TvCaps *c, double mbps, BestRate *out,
+                          const BestLangs *langs) {
+  const Stream *pick = NULL;
+  for (int i = 0; i < n; i++)
+    if (!strstr(list[i]->name, "4K"))
+      pick = list[i];
+  return pick;
+}
+unsigned sb_streams_ex(const char *type, const char *vid, StreamPartCb part, StreamDoneCb done, StreamAnsCb ans,
+                       void *ud) {
+  StreamGroup g = { 0 };
+  g.n = !ans && noffered > 40 ? 40 : noffered;
+  g.items = calloc(60, sizeof(Stream));
+  memcpy(g.items, offered, sizeof offered);
+  part(&g, 0, ud);
+  done(1, ud);
+  return 1;
+}
+unsigned sb_streams(const char *type, const char *vid, StreamPartCb part, StreamDoneCb done, void *ud) {
+  return sb_streams_ex(type, vid, part, done, NULL, ud);
+}
+
+/* ---- the server: a Matroska file of SIZE bytes, with ranges and an ETag; it stops after "cut" bytes when set ---- */
+enum { SIZE = 200000 };
+static int cut, lastFrom;
+static char lastUrl[64];
+static unsigned char byte_at(int i) {
+  static const unsigned char magic[] = { 0x1a, 0x45, 0xdf, 0xa3 };
+  return i < 4 ? magic[i] : (unsigned char)(i * 7 + i / 251);
+}
+int net_pipe_sync(const char *url, const char *headers, int head, NetHdrSink hs, NetSink sink, void *ud, int stall) {
+  char line[128];
+  const char *r = strstr(headers, "Range: bytes=");
+  int from = r && strstr(headers, "If-Range: \"v1\"") ? atoi(r + 13) : 0, sent = 0;
+  lastFrom = from;
+  snprintf(lastUrl, sizeof lastUrl, "%s", url);
+  hs(from ? "HTTP/1.1 206 Partial Content\r\n" : "HTTP/1.1 200 OK\r\n", ud);
+  hs("Content-Type: video/x-matroska\r\n", ud);
+  hs("ETag: \"v1\"\r\n", ud);
+  snprintf(line, sizeof line, "Content-Length: %d\r\n", SIZE - from);
+  hs(line, ud);
+  if (from) {
+    snprintf(line, sizeof line, "Content-Range: bytes %d-%d/%d\r\n", from, SIZE - 1, SIZE);
+    hs(line, ud);
+  }
+  while (from < SIZE) {
+    unsigned char b[1000];
+    if (cut && sent >= cut)
+      return 0;
+    for (int i = 0; i < 1000; i++)
+      b[i] = byte_at(from + i);
+    if (!sink(b, 1000, ud))
+      return 0;
+    from += 1000;
+    sent += 1000;
+  }
+  return r && lastFrom ? 206 : 200;
+}
+
+/* ---- helpers ---- */
+static Stream src(const char *name, const char *url) {
+  Stream s = { 0 };
+  snprintf(s.name, sizeof s.name, "%s", name);
+  snprintf(s.url, sizeof s.url, "%s", url);
+  s.addonKey = 7;
+  return s;
+}
+static Download item(const char *id, const char *vid, const char *title, int season, int episode) {
+  Download d = { .season = season, .episode = episode };
+  snprintf(d.type, sizeof d.type, season < 0 ? "movie" : "series");
+  snprintf(d.id, sizeof d.id, "%s", id);
+  snprintf(d.vid, sizeof d.vid, "%s", vid);
+  snprintf(d.title, sizeof d.title, "%s", title);
+  return d;
+}
+static DownloadState settle(int i) {
+  for (int k = 0; k < 400; k++) {
+    downloads_pump();
+    const Download *d = downloads_at(i);
+    if (d && d->state > DL_RUNNING && !downloads_busy())
+      return d->state;
+    SDL_Delay(10);
+  }
+  return DL_RUNNING;
+}
+static int whole(int key) {
+  char p[600];
+  if (!downloads_path(key, p, sizeof p))
+    return 0;
+  FILE *f = fopen(p, "rb");
+  int n = 0, c, ok = f != NULL;
+  while (f && (c = fgetc(f)) != EOF)
+    ok &= c == byte_at(n++);
+  if (f)
+    fclose(f);
+  return ok && n == SIZE;
+}
+static void write_index(const char *text) {
+  char p[600];
+  snprintf(p, sizeof p, "%s/downloads/index.json", dir);
+  FILE *f = fopen(p, "wb");
+  fputs(text, f);
+  fclose(f);
+}
+static char *read_index(void) {
+  static char b[8192];
+  char p[600];
+  snprintf(p, sizeof p, "%s/downloads/index.json", dir);
+  FILE *f = fopen(p, "rb");
+  size_t n = f ? fread(b, 1, sizeof b - 1, f) : 0;
+  if (f)
+    fclose(f);
+  b[n] = 0;
+  return b;
+}
+
+int main(int argc, char **argv) {
+  dir = argv[1];
+  Stream s = src("A 1080p", "https://x/film.mkv");
+
+  /* a film, cut off half way, then gone on with from where it was */
+  Download film = item("tt1", "tt1", "Film", -1, 0);
+  SDL_GetTicks();
+  SDL_Delay(20); /* (past the clock's zero) */
+  downloads_pump();
+  int asks = statusAsks;
+  cut = 90000;
+  CHECK(downloads_add(&film, &s, 0) == DL_ADD_OK, "a film is added");
+  downloads_pump(); /* (saved first) */
+  CHECK(statusAsks > asks && status == -1, "Android is asked for background time at once");
+  CHECK(settle(0) == DL_FAILED, "a cut transfer fails");
+  cut = 0;
+  int key = downloads_at(0)->key;
+  downloads_retry(key);
+  CHECK(settle(0) == DL_READY && lastFrom == 90000 && whole(key), "it goes on from its last byte and is whole");
+  CHECK(downloads_add(&film, &s, 0) == DL_ADD_EXISTS, "the same film is not added twice");
+  downloads_save_position(key, 42);
+  downloads_shutdown();
+  CHECK(downloads_count() == 1 && downloads_get(key)->position == 42 && whole(key), "it is there after a restart");
+
+  /* a list that cannot be read is left as it is, and so are the files */
+  downloads_shutdown();
+  char *good = strdup(read_index());
+  write_index("{\"items\":[{\"key\":1,");
+  CHECK(downloads_count() == 0 && downloads_add(&film, &s, 0) == DL_ADD_FAILED, "a damaged list takes nothing new");
+  downloads_pump();
+  downloads_shutdown();
+  CHECK(!strcmp(read_index(), "{\"items\":[{\"key\":1,"), "a damaged list is not written over");
+  write_index(good);
+  free(good);
+  SDL_Delay(5100); /* (it is tried again after 5 seconds) */
+  CHECK(downloads_count() == 1 && whole(key), "the list is back once it can be read");
+
+  /* profiles: each sees its own, and a removed one's go with it */
+  profile = 1, nprofiles = 2, profiles[0] = 1, profiles[1] = 2;
+  CHECK(downloads_count() == 1, "the account's own profile keeps what was there before profiles");
+  profile = 2;
+  CHECK(downloads_count() == 0 && !downloads_get(key), "another profile does not see it");
+  downloads_pause(key);
+  downloads_remove(key);
+  Download kept = item("tt2", "tt2", "Other", -1, 0);
+  CHECK(downloads_add(&kept, &s, 0) == DL_ADD_OK && settle(0) == DL_READY, "it has its own");
+  int other = downloads_at(0)->key;
+  char p[600];
+  CHECK(downloads_path(other, p, sizeof p) && !access(p, F_OK), "its file is there");
+  profile = 1;
+  CHECK(downloads_count() == 1 && downloads_at(0)->key == key && whole(key), "the first one's is untouched");
+  nprofiles = 0, profile = 0;
+  SDL_Delay(1000);
+  downloads_pump();
+  CHECK(access(p, F_OK), "a removed profile's file is deleted");
+  CHECK(whole(key), "and only that");
+  nprofiles = 2, profile = 2;
+  CHECK(downloads_count() == 0, "a new profile with the same number starts empty");
+  nprofiles = 0, profile = 0;
+
+  /* an episode's source: what this device cannot play is never taken, and the whole list is read */
+  for (int i = 0; i < 50; i++)
+    offered[i] = src("E 4K", "https://x/4k.mkv");
+  noffered = 50;
+  Download ep = item("tt3", "tt3:1:1", "Show", 1, 1);
+  CHECK(downloads_add(&ep, NULL, 0) == DL_ADD_OK && settle(1) == DL_UNAVAILABLE, "only unplayable sources: none");
+  offered[49] = src("E 1080p", "https://x/ep.mkv");
+  downloads_retry(downloads_at(1)->key);
+  CHECK(settle(1) == DL_READY && !strcmp(lastUrl, "https://x/ep.mkv"), "the last source of a long list is found");
+  Download ep2 = item("tt3", "tt3:1:2", "La serie", 1, 2);
+  CHECK(downloads_add(&ep2, NULL, 0) == DL_ADD_OK && !strcmp(downloads_at(2)->title, "Show"), "one title per show");
+  downloads_remove(downloads_at(2)->key);
+  downloads_shutdown();
+  if (!fails)
+    printf("downloads: ok\n");
+  return fails != 0;
+}
