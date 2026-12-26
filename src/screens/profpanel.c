@@ -333,6 +333,10 @@ static Screen ov = { NULL, NULL, key, tick, draw, NULL, NULL, NULL };
 int profpanel_open(void) {
   if (app_overlay || SCR == SCR_LOGIN || !sb_signed_in())
     return 0;
+  if (kids_active()) { /* (the parent's PIN first: the menu leads to other profiles and to Settings) */
+    kids_request();
+    return 1;
+  }
   PP.open = 1;
   PP.idx = 0; /* the profile in use ("Switch profiles"); a Stremio account: Settings */
   tween_set(&PP.pillH, 0);

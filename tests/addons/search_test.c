@@ -5,14 +5,15 @@
 #include "core/iptv_lists.h"
 #include <assert.h>
 
-static cJSON *addons;
+static cJSON *addons, *recent;
+extern int kidsoff_on; /* (kidsoff.c) */
 static struct {
   char k[64], v[16];
 } kv[16];
 static int nkv;
 static const char *appLang = "en";
 cJSON *store_node(const char *key) {
-  return !strcmp(key, "addons") ? addons : NULL;
+  return !strcmp(key, "addons") ? addons : !strcmp(key, RQ_KEY) ? recent : NULL;
 }
 void store_set(const char *key, const char *value) {
   int i = 0;
@@ -193,10 +194,23 @@ static void results(void) {
   keep_fitting();
   shown("");
 }
+/* the last searches under the empty box: not in a Kids profile, whose list may be from before it was one */
+static void recents(void) {
+  recent = cJSON_Parse("[\"The Shining\"]");
+  S.q[0] = 0;
+  recent_show();
+  assert(S.recent && S.nsug == 2 && !strcmp(S.sug[0], "The Shining") && !strcmp(S.sug[1], "Clear"));
+  kidsoff_on = 1;
+  recent_show();
+  assert(!S.recent && !S.nsug);
+  kidsoff_on = 0;
+  cJSON_Delete(recent);
+}
 int main(void) {
   sources();
   language();
   results();
-  puts("search sources, suggestion language and results passed");
+  recents();
+  puts("search sources, suggestion language, results and last searches passed");
   return 0;
 }

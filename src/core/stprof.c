@@ -143,11 +143,12 @@ int sp_add(const char *name, const char *mainName) {
   char s[160];
   sp_scope(id, s, sizeof s);
   store_scope_forget(s); /* (never an old profile's data in a freed slot) */
+  device_kids_forget(s);
   return id;
 }
 void sp_select(int id) {
   int cur = sp_current();
-  if (!cur || cur == id || !find_row(id) || device_kids_active())
+  if (!cur || cur == id || !find_row(id) || (device_kids_active() && !device_kids_parent()))
     return;
   char from[160], to[160];
   int n;
@@ -170,6 +171,7 @@ int sp_remove(int id) {
   char s[160];
   sp_scope(id, s, sizeof s);
   store_scope_forget(s);
+  device_kids_forget(s);
   if (cJSON_GetArraySize(a) == 1) { /* only the account's own left: no list at all, as before the first was added */
     cJSON_Delete(a);
     store_remove("spProfiles");
@@ -215,7 +217,7 @@ void sp_pin_digest(const char *scope, const char *pin, char *out, size_t cap) {
 }
 void sp_pin_set(int id, const char *pin) {
   if (device_kids_active())
-    return; /* (the parent's PIN is the one in the lock, and the profile stays as it was) */
+    return; /* (a Kids profile stays as the parent left it) */
   cJSON *r = find_row(id);
   if (!r)
     return;
@@ -228,6 +230,7 @@ void sp_pin_set(int id, const char *pin) {
   store_set_node("spProfiles", (cJSON *)list());
 }
 void sp_forget(void) {
+  device_kids_forget("sp-");
   store_scope_forget("sp-");
   store_remove("spProfiles");
   store_remove("spProfile");

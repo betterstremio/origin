@@ -126,6 +126,7 @@ typedef struct {
 void sb_catalog_id(const CatalogDef *def, char *out, size_t cap); /* "c1a2b3c4d": a hash of where it is asked */
 int sb_catalog_picks(CatPick *out, int max); /* every installed catalogue a board can ask, in addon order */
 int sb_catalog_pick_def(const char *id, CatalogDef *def); /* 1 when that catalogue is still installed and on */
+int sb_kids_defs(CatalogDef *out, int max); /* a Kids profile's first rows: family and animation, 4 at most */
 int sb_kind_defs(CatalogDef *out, int max, const char *type,
                  int lowMem); /* "series" or "movie": Cinemeta by genre, 36 rows (20 lowMem) */
 /* cached copy first (cb with cached=1), then the fresh one if it differs; the list is malloc'd for the callback owner

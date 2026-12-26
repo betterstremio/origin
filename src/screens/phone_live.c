@@ -7,6 +7,7 @@
 #include "screens/board.h"
 #include "screens/livelist.h"
 #include "screens/player.h"
+#include "screens/profiles.h"
 #include "screens/search.h"
 #include "core/clockfmt.h"
 #include "core/hit.h"
@@ -322,7 +323,7 @@ static void bar_draw(const LiveRow *r) {
   }
   float ti = phone_top_inset(), cy = ti + PH_TOPBAR / 2;
   hit_shield(0, 0, SB_W, th);
-  float bx = bar_button(SB_W - PH_M - 36, cy, "nav_set", 0, settings_act);
+  float bx = bar_button(SB_W - PH_M - 36, cy, kids_active() ? "p_lock" : "nav_set", 0, settings_act);
   phone_update_dot(SB_W - PH_M - 5, cy - 12);
   bx = bar_button(bx, cy, "ph_search", 0, search_act);
   bx = bar_button(bx, cy, "ph_guide", V.view == V_GUIDE, view_act);

@@ -31,7 +31,7 @@ static const char *dir;
 static int profile, profiles[8], nprofiles, away, status, statusAsks, titleAsked, sourceAsks;
 static long long made = 100;
 static Stream offered[60];
-static int noffered;
+static int noffered, kids;
 int form_touch(void) {
   return 1;
 }
@@ -42,6 +42,9 @@ const char *store_get(const char *k, const char *d) {
   return d;
 }
 void store_set(const char *k, const char *v) {}
+int device_kids_active(void) {
+  return kids;
+}
 int sb_signed_in(void) {
   return 1;
 }
@@ -257,6 +260,12 @@ int main(int argc, char **argv) {
   downloads_retry(key);
   CHECK(settle(0) == DL_READY && lastFrom == 90000 && whole(key), "it goes on from its last byte and is whole");
   CHECK(downloads_add(&film, &s, 0) == DL_ADD_EXISTS, "the same film is not added twice");
+  kids = 1;
+  downloads_pump();
+  CHECK(!downloads_count() && !downloads_at(0) && !downloads_get(key) && downloads_add(&film, &s, 0) == DL_ADD_FAILED,
+        "a Kids profile has none");
+  kids = 0;
+  CHECK(downloads_count() == 1 && whole(key), "and they are there again after it");
   downloads_save_position(key, 42);
   downloads_shutdown();
   CHECK(downloads_count() == 1 && downloads_get(key)->position == 42 && whole(key), "it is there after a restart");

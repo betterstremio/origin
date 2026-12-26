@@ -1907,11 +1907,15 @@ static void caps_known(const TvCaps *c, void *ud) {
 static char profKeys[SP_MAX][16];
 static const Opt PROFCOL[] = { { "1E88E5", "Blue" },   { "E53935", "Red" },    { "43A047", "Green" },
                                { "FB8C00", "Orange" }, { "8E24AA", "Purple" }, { "00ACC1", "Teal" } };
-static int kids_options(int n, int nuvio) {
+/* the profile in use becomes a Kids profile (core/kidslock.h); afterwards this page is out of its reach, and the
+   parent's panel changes these (screens/kidspanel.h) */
+static int kids_options(int n) {
   set_s(&profS[n++], "kidsAgeSetup", "Kids maximum age", "Only rated titles at or below this age", KIDS_AGES, 8, "7");
   set_s(&profS[n++], "kidsLiveSetup", "Allow unrated Live TV in Kids", "All channels will be available", OO, 2, "false");
-  set_act(&profS[n++], "__kids", "Start Kids mode",
-          nuvio ? "Choose a parent PIN for this TV. Your Nuvio PIN stays unchanged." : "Use this profile's PIN to start or leave");
+  set_act(
+      &profS[n], "__kids", T1("Make {s} a Kids profile", "s", prof_name()),
+      T("It always opens with only what this age allows. Changing that, or leaving it, takes the parent PIN you choose"));
+  profS[n++].raw = 1;
   return n;
 }
 static int prof_opts(void) {
@@ -1936,8 +1940,8 @@ static int prof_opts(void) {
     set_act(&profS[nprof++], "__profiles", "Switch profile", "See who\xe2\x80\x99s watching");
     set_s(&profS[nprof++], "askProfile", "Ask who\xe2\x80\x99s watching at start",
           "Off: straight into the last profile", OO, 2, "true");
-    if (prof_current() > 0 && !form_touch())
-      nprof = kids_options(nprof, 1);
+    if (prof_current() > 0)
+      nprof = kids_options(nprof);
   } else if (sb_signed_in()) { /* Stremio has no profiles of its own: these are kept on this device */
     int np = prof_count(), cur = prof_current();
     if (np < SP_MAX)
@@ -1957,8 +1961,6 @@ static int prof_opts(void) {
       set_act(&profS[nprof++], "__profpin", T(locked ? "Change PIN" : "Set a PIN"),
               T1("For {s}: asked before it opens", "s", prof_name()));
       profS[nprof - 1].raw = 1;
-      if (locked && !form_touch())
-        nprof = kids_options(nprof, 0);
       if (locked)
         set_act(&profS[nprof++], "__profpinoff", "Remove PIN", "");
       for (int i = 0; i < np; i++)
@@ -1968,6 +1970,8 @@ static int prof_opts(void) {
                   T("Its list, progress and remembered streams go"));
           profS[nprof - 1].raw = 1;
         }
+      if (cur > 0)
+        nprof = kids_options(nprof);
     }
   }
   int sync = history_service();
@@ -2966,10 +2970,11 @@ static int keep_ds(const Setting *o) {
          !strcmp(o->k, "autoBestMode") || !strcmp(o->k, "autoBestWait") || !strcmp(o->k, "__bestLang") ||
          !strcmp(o->k, "autoBestOrder") || !strcmp(o->k, "autoAddonOrder") || !strcmp(o->k, "prefRes") ||
          !strcmp(o->k, "prefQuality") || !strcmp(o->k, "prefStreamType") || !strcmp(o->k, "bgPreview") ||
-         !strcmp(o->k, "__tmdbKey") || !strncmp(o->k, "__tmdb", 6) ||
+         !strcmp(o->k, "__kids") || !strcmp(o->k, "kidsLiveSetup") || !strcmp(o->k, "__tmdbKey") ||
+         !strncmp(o->k, "__tmdb", 6) ||
          (!strcmp(o->k, "homeLayout") && !strcmp(store_get("homeLayout", "cinematic"), "combined"));
 } /* (bgPreview: its warning about rate limits has to be read; the TMDB key: how to add it; the combined Home: its name
-     does not say what it does) */
+     does not say what it does; a Kids profile: what it leaves to the PIN, and that channels have no ages) */
 static int ds_lines(const Setting *o) {
   if (!o->ds[0] || !keep_ds(o))
     return 0;

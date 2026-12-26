@@ -14,6 +14,8 @@ typedef struct {
      certificate for the title leave it 0 (rating above stays what a notice can show) */
   int certified, certifiedAge;
   char title[128]; /* the title as the service that rated it names it (empty when it did not say) */
+  char poster[64], backdrop[64], year[8]; /* its pictures there ("/x.jpg") and its year, "" when it has none */
+  int answered; /* TMDB did answer: no certificate means it has none, not that nobody could be asked */
 } Rating; /* rating "" = none known */
 /* cb on the main thread (straight away when it is known already); ud is handed back as given, so a caller
    that may be gone by then passes something it can check (a session number) */

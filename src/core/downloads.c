@@ -6,6 +6,7 @@
 #include "core/best.h"
 #include "core/form.h"
 #include "core/json.h"
+#include "core/kidslock.h"
 #include "core/net.h"
 #include "core/prof.h"
 #include "core/stprof.h"
@@ -68,7 +69,7 @@ int downloads_eligible(const Stream *s) {
 }
 
 static int owner_key(char *out, size_t cap) {
-  if (!sb_signed_in())
+  if (!sb_signed_in() || device_kids_active()) /* (a Kids profile has none: they wait, as another profile's do) */
     return 0;
   const char *id = sb_user_id();
   if (!*id)

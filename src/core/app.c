@@ -29,6 +29,9 @@
 #include "core/nuvio.h"
 #include "core/prof.h"
 #include "screens/profiles.h"
+#include "screens/kidspanel.h"
+#include "core/kidsgate.h"
+#include "core/kidslock.h"
 #include "ui/qrcard.h"
 #include "ui/tedit.h"
 #include "core/recs.h"
@@ -76,6 +79,11 @@ int (*app_resume_hook)(const Item *it);
 void (*app_card_menu_hook)(const Item *it);
 void (*app_play_hook)(const Stream *s, const char *type, const char *id, const char *vid, int fromStart);
 void app_play(const Stream *s, const char *type, const char *id, const char *vid, int fromStart) {
+  if (kids_active()) { /* never the stream a card or an addon names: the title is checked, and its best one looked for
+                        */
+    player_choose_best(type, id, vid);
+    return;
+  }
   if (!s->url[0]) {
     app_open_external(s->ext, s->name);
     return;
@@ -834,7 +842,7 @@ int app_catalogue_on(void) {
   return strcmp(store_get("catalogueTab", "true"), "false") != 0;
 }
 int app_anime_on(void) {
-  return strcmp(store_get("animeTab", "false"), "true") == 0;
+  return !kids_active() && strcmp(store_get("animeTab", "false"), "true") == 0; /* (its titles have no certificates) */
 }
 int app_disc_tab_on(int t) {
   return t == 1   ? strcmp(store_get("showsTab", "true"), "false") != 0
@@ -842,7 +850,7 @@ int app_disc_tab_on(int t) {
          : t == 3 ? app_catalogue_on()
          : t == 4 ? app_anime_on()
          : t == 5 ? !strcmp(store_get("liveTab", "false"), "true") && sb_live_available()
-         : t == 6 ? sb_videos_tab() && sb_videos_available()
+         : t == 6 ? !kids_active() && sb_videos_tab() && sb_videos_available() /* (nobody rates them) */
                   : 0;
 }
 static int comesGoes(void) { /* the tabs an addon coming or going shows or hides: Live TV, Videos */
@@ -1686,8 +1694,77 @@ static int disc_cur(void) {
   int t = board_disc_type();
   return t ? t : 1;
 }
+/* A Kids profile: the pages it may open. Settings, the account and its profiles take the parent's PIN; a title opens
+   once its certificate is known to pass, whatever led to it (a card, a link from outside, a page left open) */
+static struct {
+  DetailParams p;
+  Scr to, from;
+  double until; /* 0: nothing waits */
+} kidGo;
+static int kids_may_go(Scr s, const void *params) {
+  kidGo.until = 0;
+  if (s == SCR_SET || (s == SCR_LOGIN && sb_signed_in() && !device_kids_parent())) {
+    kids_request();
+    return 0;
+  }
+  if (s == SCR_COL || (s == SCR_CAT && params && ((const CatParams *)params)->tmdbCol))
+    return 0;
+  if (s == SCR_CHAN) { /* (a channel's videos: from a link, a card kept from before) */
+    toast(T("This title is not for this profile"), 3000, NULL);
+    return 0;
+  }
+  if ((s != SCR_DETAIL && s != SCR_SIM) || !params)
+    return 1;
+  const DetailParams *p = params;
+  if (s == SCR_SIM && !strcmp(p->it.type, "person"))
+    return 1; /* (its titles are looked at one by one) */
+  int k = kg_state(p->it.type, p->it.id);
+  if (k == 1)
+    return 1;
+  if (!k || kg_no_key())
+    toast(T(k ? "A parent needs to set a TMDB key to check ratings." : "This title is not for this profile"), 3000,
+          NULL);
+  else {
+    kidGo.p = *p;
+    kidGo.to = s;
+    kidGo.from = SCR;
+    kidGo.until = NOW + 15;
+    kg_want(p->it.type, p->it.id);
+    toast(T("Checking ratings\xe2\x80\xa6"), 2000, NULL);
+  }
+  return 0;
+}
+/* per frame: the certificates, the profile in use, and the end of the parent's turn */
+static void kids_frame(void) {
+  static int was;
+  static double syncAt;
+  kg_tick();
+  if (NOW - syncAt > 2) {
+    syncAt = NOW;
+    device_kids_sync();
+  }
+  if (device_kids_parent() && !app_overlay && SCR != SCR_LOGIN)
+    kidspanel_end(0);
+  int on = kids_active();
+  if (on != was) {
+    was = on;
+    kidGo.until = 0;
+    btr_release();
+    recs_set_no_anime(app_anime_on());
+    if (on && search_live_only() == SEARCH_VIDEOS)
+      search_set_live_only(0); /* (its chip is gone) */
+  }
+  if (!on || kidGo.until <= 0)
+    return;
+  if (NOW > kidGo.until || SCR != kidGo.from || app_overlay || player_open())
+    kidGo.until = 0;
+  else if (kg_state(kidGo.p.it.type, kidGo.p.it.id) != -1) {
+    DetailParams p = kidGo.p;
+    app_go(kidGo.to, &p, 0);
+  }
+}
 void app_go(Scr s, const void *params, int noStack) {
-  if (kids_active() && app_splash_done)
+  if (kids_active() && !kids_may_go(s, params))
     return;
 #if SB_PRECISE_POINTER_NAV
   wheelPage++;
@@ -1887,8 +1964,6 @@ int app_opens_here(const char *url) {
   return !strncmp(url, "stremio:///detail/", 18);
 }
 void app_open_external(const char *url, const char *name) {
-  if (kids_active())
-    return;
   if (!url || !*url)
     return;
   if (app_opens_here(url)) {
@@ -1906,7 +1981,7 @@ void app_open_external(const char *url, const char *name) {
       snprintf(p.it.id, sizeof p.it.id, "%s", id);
       if (vid && *vid) {
         snprintf(p.it.videoId, sizeof p.it.videoId, "%s", vid);
-        p.openStreams = 1;
+        p.openStreams = !kids_active();
       }
       if (*ty && *id) {
         p.it.video = vid_kind(p.it.type, p.it.id, NULL);
@@ -1920,6 +1995,8 @@ void app_open_external(const char *url, const char *name) {
       }
     }
   }
+  if (kids_active())
+    return; /* (nothing outside the app) */
   if (form_touch()) {
     if (!plat_open_url(url))
       toast(T("Could not open the link"), 2000, NULL);
@@ -2304,8 +2381,6 @@ float app_fs_button(float right, float cy) {
 #endif
 }
 void app_pointer_move(float x, float y) {
-  if (kids_active())
-    return;
 #if SB_PRECISE_POINTER_NAV
   if (PTR.on && x == PTR.x && y == PTR.y)
 #else
@@ -2326,8 +2401,6 @@ void app_pointer_move(float x, float y) {
   PTR.dirty = 1;
 }
 void app_pointer_button(int down, float x, float y) {
-  if (kids_active())
-    return;
   double now = NOW;
   PTR.x = x;
   PTR.y = y;
@@ -2466,8 +2539,6 @@ static void content_wheel(float dx, float dy, float x, float y, int shift) {
 }
 
 void app_pointer_wheel_at(float dx, float dy, float x, float y, int shift) {
-  if (kids_active())
-    return;
   if ((!dx && !dy) || saver_on())
     return;
   lastIn = NOW;
@@ -2606,15 +2677,6 @@ void app_pointer_rest(void) {
   plat_cursor_visible(0);
 }
 void app_key(int k, int down, int repeat) {
-  if (kids_active()) {
-    if (down)
-      idle_touch();
-    if (player_open())
-      player_key(k, down);
-    else if (down && !(repeat && k == K_OK))
-      kids_key(k);
-    return;
-  }
   if (k == K_ERASE) {
     if (text_taker() && !player_open()) {
       if (down)
@@ -2738,6 +2800,10 @@ static void key_core(int k, int down, int repeat) {
 }
 /* the remote's colour keys: red Settings (or the notice out), green Search; the profile panel hands them on too */
 void app_color_key(int k) {
+  if (k == K_RED && kids_active()) {
+    kids_request();
+    return;
+  }
   if (k == K_RED && update_notice_key()) {
     sound_play(SND_TAB);
     return;
@@ -2761,6 +2827,10 @@ void app_color_key(int k) {
 void app_open_settings(void) {
   if (SCR == SCR_SET)
     return;
+  if (kids_active()) {
+    kids_request();
+    return;
+  }
   if (form_touch()) {
     app_go(SCR_SET, NULL, 0); /* the tablet dock uses the same stack-preserving path as phone Settings */
     return;
@@ -2875,8 +2945,6 @@ int app_edit(int cmd) {
 int app_text_held;
 #endif
 void app_text(const char *utf8) {
-  if (kids_active())
-    return;
   idle_touch();
 #if SB_WINDOWED
   if (player_open() && !app_overlay) { /* typed over the film: its shortcuts, never the page under it */
@@ -3028,19 +3096,21 @@ void app_away_tick(void) {
   }
 }
 
-/* the regular UI's own overlays and warm-ups (not run in Kids mode) */
-static void tick_regular_overlays(float dt) {
+/* the overlays and warm-ups; a Kids profile gets no trailers behind its pages, no tour and no news */
+static void tick_overlays(float dt) {
   {
     extern void board_col_tick(void);
     board_col_tick();
   }
-  btr_tick(dt);
-  welcome_tick();
+  if (!kids_active()) {
+    btr_tick(dt);
+    welcome_tick();
+  }
   lift_tick(dt);
   tabs_warm_tick();
 }
-/* the regular UI's own per-frame work: input, the page and its chrome (not run in Kids mode, which draws its own) */
-static void tick_regular_input_and_page(float dt) {
+/* input, the page and its chrome */
+static void tick_input_and_page(float dt) {
   ptr_frame();
   touch_tick();
   if (nkb_on() && SDL_IsTextInputActive() && nkb_lost())
@@ -3083,11 +3153,8 @@ void app_tick(float dt) {
   DT = dt;
   NOW = SDL_GetTicks() / 1000.0;
   FRAME++;
-  /* Kids mode has its own browser, but the services below (stream choice, sync, recommendations, previews, the player)
-     run as ever: the player and the tabs wait on them */
-  const int restricted = kids_active() && app_splash_done;
-  if (!restricted)
-    tick_regular_input_and_page(dt);
+  kids_frame();
+  tick_input_and_page(dt);
   sync_tick();
   partyapp_tick();
   recs_tick();
@@ -3100,8 +3167,7 @@ void app_tick(float dt) {
   best_tick();
   trailer_tick(); /* (the previews' resolver: the player takes a ytid: stream through it too) */
   curKey = 0; /* (a page switch later in the frame is not a key's) */
-  if (!restricted)
-    tick_regular_overlays(dt);
+  tick_overlays(dt);
   {
     static int wasP;
     int po = player_open();
@@ -3132,11 +3198,6 @@ void app_tick(float dt) {
        and the canvas is the TV's (back upright after) */
   castlink_tick(dt); /* (a phone drives the film too: before the app rests under it) */
   player_tick(dt);
-  if (restricted) {
-    if (!player_open())
-      kids_tick(dt);
-    return;
-  }
   if (player_open() && player_cover() >= 0.999f)
     return; /* the app rests while the film plays (not while the player fades over it or away from it) */
   if (screens[SCR] && screens[SCR]->tick)
@@ -3309,8 +3370,6 @@ static void page_draw(void) {
 /* the page as it shows under the sheets and cards (its backdrop, the screen, the top bar), for their glass: drawn once
    into the glass's own small picture; what it adds for the pointer is dropped */
 void app_draw_under(void) {
-  if (kids_active())
-    return;
   int hn = hit_count();
   sx_ghost(1);
   int occWas = occOn;
@@ -3344,13 +3403,6 @@ void app_draw(void) {
   touch_begin_frame();
   sx_frame_begin();
   sx_layer(0);
-  if (kids_active()) {
-    if (player_open())
-      player_draw();
-    else
-      kids_draw();
-    return;
-  }
   /* the player fades in over the page and, leaving, fades off it onto the page: the page is drawn under it only
      while it does not cover it all (the video plane itself never fades: the art and the controls above it do) */
   if (player_open() && saver_covers()) {

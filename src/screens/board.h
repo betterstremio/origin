@@ -84,6 +84,7 @@ int board_ph_nrows(int kind);
 int board_ph_row(int kind, int i, BoardRow *out);
 int board_ph_feat(int kind, const Item **out,
                   int max); /* the hero's picks (Home: the billboard's; Discover: the spotlight's) */
+const char *board_ph_kids_empty(int kind); /* a Kids profile: why the page has no title to show; NULL when it has */
 int board_ph_empty(int kind); /* the Catalogue or Live TV has no rows to show (after a short wait) */
 int board_ph_waiting(int kind); /* Live TV has no row to show yet, but its catalogues are still answering */
 /* Home, Shows or Movies with the network missing: why (NET_WHY_*), else 0; *retrying: Try again was just pressed */

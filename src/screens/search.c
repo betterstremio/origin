@@ -16,6 +16,7 @@
 #include "core/httpd.h"
 #include "core/tmdb.h"
 #include "core/tmcol.h"
+#include "core/kidsgate.h"
 #include "ui/qr.h"
 #include "core/net.h"
 #include "core/store.h"
@@ -316,6 +317,7 @@ static void cancel_asked(void) {
   if (S.reqSug)
     net_cancel_queued(S.reqSug);
   S.reqSug = 0;
+  kg_search_new();
   if (S.reqCol)
     net_cancel_queued(S.reqCol);
   S.reqCol = 0;
@@ -377,11 +379,12 @@ static void copy_query(const char *query) {
   if (S.recent)
     S.recent = S.nsug = 0;
 }
-/* the box is empty: the last searches stand where the suggestions will, and Clear after them */
+/* the box is empty: the last searches stand where the suggestions will, and Clear after them (not in a Kids profile:
+   they may be from before it was one, and they are titles' names) */
 static void recent_show(void) {
   char w[RQ_MAX][RQ_CAP];
   _Static_assert(RQ_MAX < sizeof S.sug / sizeof *S.sug, "room for Clear");
-  int n = liveOnly || S.q[0] ? 0 : rq_read(store_node(RQ_KEY), w);
+  int n = liveOnly || S.q[0] || kg_on() ? 0 : rq_read(store_node(RQ_KEY), w);
   if (n || S.recent)
     S.nsug = 0;
   S.recent = n > 0;
@@ -850,7 +853,7 @@ static void live(void) {
     S.reqSug = sb_suggest(p, on_sug, (void *)(uintptr_t)S.tok);
     /* the collections whose name fits, asked with the same pause as IMDb (not on a phone or tablet: their page is
        the TV's grid, which has no touch layout) */
-    if (tmdb_has_key() && !form_touch()) {
+    if (tmdb_has_key() && !form_touch() && !kg_on()) { /* (a Kids profile finds titles only) */
       S.reqCol = tmcol_search(p, i18n_lang(), on_col, (void *)(uintptr_t)S.tok);
       S.colDone = S.reqCol == 0;
     }
@@ -1678,7 +1681,7 @@ int search_recent_clear(int i) {
   return 1;
 }
 void search_opened(const Item *it) {
-  if (liveOnly || !S.q[0])
+  if (liveOnly || !S.q[0] || kg_on())
     return;
   char w[RQ_CAP];
   rq_words(S.q, it->name, name_fits(it->name, S.q), w);

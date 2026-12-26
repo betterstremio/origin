@@ -5,6 +5,7 @@
 #endif
 #define HOLD_STREAMS (SB_WINDOWED ? "Right-click for streams" : "Hold for streams")
 #include "screens/detail.h"
+#include "screens/profiles.h"
 #include "screens/cwmenu.h"
 #include "screens/streams.h"
 #include "screens/sheet.h"
@@ -51,6 +52,10 @@
 #define BD 76.0f /* a round button */
 #define BG 16.0f /* between them */
 #define DESC_LH 42.0f /* the synopsis: 28px at 1.5, at most 122px */
+/* Play and an episode play the best stream, their list being held OK (a Kids profile has no lists) */
+static int best_hold(void) {
+  return best_on() && !kids_active();
+}
 typedef struct {
   int n;
   const cJSON **eps;
@@ -180,6 +185,10 @@ static const char *film_vid(void) {
    its own is episodic */
 static int is_live(void) {
   return sb_live_play(D.p.it.type, D.p.it.id, film_vid()) && !is_series();
+}
+/* Play held (or the right button on it): the list of sources, a channel's whichever way Play is set */
+static int play_hold(void) {
+  return best_hold() || (is_live() && !kids_active());
 }
 /* a channel's page has a layout of its own (screens/livepage.c), once it is known to be one */
 static int live_page(void) {
@@ -413,6 +422,8 @@ static void on_trailer_meta(cJSON *m, void *ud) {
 }
 void detail_trailer(const char *type, const char *id, const char *name) {
   (void)name;
+  if (kids_active())
+    return;
   if (TR.busy && TR.tok)
     trailer_cancel(TR.tok);
   snprintf(TR.type, sizeof TR.type, "%s", type);
@@ -546,6 +557,10 @@ static void btn_label_now(int kind, char *out, size_t cap, const char **icon) {
 }
 /* the title's IMDb id (an episode id or another addon's id has none) */
 static const char *imdb_of(char *buf, size_t cap) {
+  if (kids_active()) { /* (only the reviews ask: a Kids profile has none) */
+    buf[0] = 0;
+    return buf;
+  }
   const char *x = js_str(D.meta, "imdb_id", NULL);
   if (!x || !*x)
     x = ID();
@@ -589,9 +604,9 @@ static void make_btns(void) {
   if (live_page()) { /* a channel: watched, or not; similar titles and reviews are not for it */
     kinds[n++] = B_PLAY;
     kinds[n++] = B_LIB;
-    if (!iptv_is_id(ID()))
+    if (!iptv_is_id(ID()) && !kids_active())
       kinds[n++] = B_SOURCES; /* (a playlist's channel has the one) */
-    if (trailer_available(D.meta, ID()))
+    if (!kids_active() && trailer_available(D.meta, ID()))
       kinds[n++] = B_TRAILER;
     if (livepage_desc_cut(live_desc()) || ((D.hide & H_SYNOPSIS) && !iptv_is_id(ID()) && *desc_text()))
       kinds[n++] = B_SYNOPSIS;
@@ -600,9 +615,10 @@ static void make_btns(void) {
   kinds[n++] = B_PLAY; /* always: the best stream on, it plays it (held: all of them); off, it opens the list */
   if (restart_target(rv, sizeof rv, &rst))
     kinds[n++] = B_RESTART;
-  if (is_series() && cJSON_GetArraySize(js_arr(D.meta, "videos")) > 1)
+  int kids = kids_active();
+  if (!kids && is_series() && cJSON_GetArraySize(js_arr(D.meta, "videos")) > 1)
     kinds[n++] = B_SHUFFLE;
-  if (trailer_available(D.meta, ID()))
+  if (!kids && trailer_available(D.meta, ID()))
     kinds[n++] = B_TRAILER;
   if (desc_cut())
     kinds[n++] = B_SYNOPSIS; /* the page shows 3 lines of it: this one reads all of it (#31), or a hidden one */
@@ -697,7 +713,7 @@ static int eye_ep(const char **lbl, const char **icon, float *w) {
 }
 static void btn_act(int kind) {
   if (kind == B_PLAY) {
-    if (best_on() || is_live())
+    if (best_hold() || is_live())
       play_best();
     else {
       char vid[80];
@@ -1489,7 +1505,7 @@ static void enter(const void *pp) {
     D.p = *(const DetailParams *)pp;
   if (!strncmp(D.p.it.id, "tt", 2)) {
     parental_get(D.p.it.id, NULL, NULL);
-    rating_get(D.p.it.type, D.p.it.id, rating_ahead, NULL);
+    (kids_active() ? rating_get_local : rating_get)(D.p.it.type, D.p.it.id, rating_ahead, NULL);
   } /* (the viewer notice's data, ahead of Play) */
   D.gen++;
   D.ver++;
@@ -1640,7 +1656,7 @@ static void open_ep(const Item *it) { /* a short OK on an episode (the app's pre
       not_aired(it->videoId);
       return;
     }
-  if (best_on())
+  if (best_hold())
     play_best_vid(it->videoId);
   else
     detail_open_streams(it->videoId);
@@ -1723,7 +1739,7 @@ static int key_in(int k) {
       return 1;
     } /* Up: the people, then the top tabs */
     else if (k == K_OK) {
-      if (D.btnIdx < D.nbtn && D.btn[D.btnIdx].kind == B_PLAY && (best_on() || is_live())) {
+      if (D.btnIdx < D.nbtn && D.btn[D.btnIdx].kind == B_PLAY && play_hold()) {
         if (!D.playHold) {
           D.playHold = 1;
           D.holdSwell = 0;
@@ -1823,7 +1839,7 @@ static int key_in(int k) {
         not_aired(v);
         return 1;
       }
-      if (best_on()) {
+      if (best_hold()) {
         if (!D.epHold) {
           D.epHold = 1;
           D.epSwell = 0;
@@ -2206,8 +2222,8 @@ static void draw_btns(float lx, int rtl) {
   /* resting on Play with the best stream on: how to reach every stream, after the row */
   {
     int on = D.zone == 0 && (revpanel_page_k() <= 0 || revpanel_page_btns()) && D.btnIdx < D.nbtn &&
-             D.btn[D.btnIdx].kind == B_PLAY && (best_on() || is_live()) && !iptv_is_id(ID()) && !D.playHold &&
-             D.hk.v < 0.01f && app_now() - D.btn[D.btnIdx].fAt > 1.2;
+             D.btn[D.btnIdx].kind == B_PLAY && play_hold() && !iptv_is_id(ID()) && !D.playHold && D.hk.v < 0.01f &&
+             app_now() - D.btn[D.btnIdx].fAt > 1.2;
     tween_to(&D.hintA, on ? 1 : 0, on ? 0.4f : 0.2f, EASE_IN_OUT);
     tween_tick(&D.hintA, app_dt()); /* in slowly, away quickly, never cut */
     if (D.hintA.v > 0.002f) {
@@ -2343,7 +2359,7 @@ static void ep_hint(float x, float y, int rtl) {
   /* best stream on: the two ways on, in turn every 3.5 s (OK held for its streams first, then Down for its reviews),
    * crossfading */
   float m = 0;
-  if (best_on()) {
+  if (best_hold()) {
     float ph = (float)fmod(t, 7.0);
     m = ph < 3.15f ? 0 : ph < 3.5f ? (ph - 3.15f) / 0.35f : ph < 6.65f ? 1 : 1 - (ph - 6.65f) / 0.35f;
     m = m * m * (3 - 2 * m);
@@ -2819,7 +2835,7 @@ static int key(int k) {
 }
 /* a desktop's right button: on Play (best stream on) or an episode, its list of streams, as holding OK does */
 static int menu_streams(void) {
-  if (!best_on() && !is_live())
+  if (!play_hold())
     return 0;
   if (D.zone == 0 && D.btnIdx < D.nbtn && D.btn[D.btnIdx].kind == B_PLAY) {
     char vid[80];
@@ -2841,6 +2857,6 @@ static int menu_streams(void) {
   return 0;
 }
 static const Item *focused_menu(void) {
-  return best_on() && D.zone == 2 ? NULL : focused();
+  return best_hold() && D.zone == 2 ? NULL : focused();
 } /* best stream on: holding an episode is its streams, not its menu */
 Screen detailScreen = { enter, leave, key, tick, draw, focused_menu, open_ep, NULL, origin, out, menu_streams };

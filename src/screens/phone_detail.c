@@ -3,6 +3,7 @@
    cast's names, and for a series its seasons and episodes. The page scrolls; a tap on an episode plays it, a long
    press lists its streams. The data is the TV page's (the addons' details, the library, the best pick). */
 #include "screens/phone.h"
+#include "screens/profiles.h"
 #include "screens/player.h"
 #include "screens/detail.h"
 #include "screens/faces.h"
@@ -644,7 +645,7 @@ static float episodes_draw(float y, float bottom) {
     y += 34;
   }
   Season *s = &D.s[D.si];
-  if (downloads_enabled() && s->neps && strcmp(D.p.it.type, "channel")) {
+  if (downloads_enabled() && !kids_active() && s->neps && strcmp(D.p.it.type, "channel")) {
     float w = CW;
     float actionWidth = phone_is_tablet() && w > 320 ? 320 : w;
     phone_button(T(D.seasonDownload ? "Cancel season download" : "Download season"), NULL, CL, y, actionWidth, 44, 0,
@@ -777,21 +778,25 @@ static float channel_actions(float y) {
   float tw4 = (CW - 8) / 2;
   int inlib = lib_has(ID());
   action_tile(inlib ? "check" : "plus", T("My List"), CL, y, tw4, inlib, mylist_act);
-  action_tile("p_src", T("Streams"), CL + (tw4 + 8), y, tw4, 0, list_streams_act);
+  if (!kids_active())
+    action_tile("p_src", T("Streams"), CL + (tw4 + 8), y, tw4, 0, list_streams_act);
   return y + 56 + 18;
 }
 /* a title: My List, Trailer, Watched, Streams */
 static float title_actions(float y) {
-  float tw4 = (CW - 3 * 8) / 4;
+  int kids = kids_active(); /* My List and Watched alone */
+  float tw4 = kids ? (CW - 8) / 2 : (CW - 3 * 8) / 4;
   int seen = D.meta && (is_series() ? D.seenAll : lib_movie_watched(lib_get(ID())));
   /* a series still going with every aired episode seen: "Up to date", not "Watched" (tapping still unmarks them) */
   int upToDate = seen && is_series() && sb_series_ended(D.meta) != 1;
   int inlib = lib_has(ID());
   action_tile(inlib ? "check" : "plus", T("My List"), CL, y, tw4, inlib, mylist_act);
-  action_tile("trailer", T("Trailer"), CL + (tw4 + 8), y, tw4, 0, trailer_act);
-  action_tile(seen ? "eye" : "eyeOff", T(upToDate ? "Up to date" : "Watched"), CL + 2 * (tw4 + 8), y, tw4, seen,
-              watched_act);
-  action_tile("p_src", T("Streams"), CL + 3 * (tw4 + 8), y, tw4, 0, list_streams_act);
+  if (!kids)
+    action_tile("trailer", T("Trailer"), CL + (tw4 + 8), y, tw4, 0, trailer_act);
+  action_tile(seen ? "eye" : "eyeOff", T(upToDate ? "Up to date" : "Watched"), CL + (kids ? 1 : 2) * (tw4 + 8), y, tw4,
+              seen, watched_act);
+  if (!kids)
+    action_tile("p_src", T("Streams"), CL + 3 * (tw4 + 8), y, tw4, 0, list_streams_act);
   return y + 56 + 18;
 }
 static void related_tap(int i, int unused) {
@@ -889,7 +894,7 @@ static void draw_page(void) {
     gfx_opacity_pop();
     y += 48 + 10;
     y = tv ? channel_actions(y) : title_actions(y);
-    if (is_series() && cJSON_GetArraySize(js_arr(D.meta, "videos")) > 1) {
+    if (!kids_active() && is_series() && cJSON_GetArraySize(js_arr(D.meta, "videos")) > 1) {
       action_tile("shuffle", T("Shuffle episodes"), CL, y, CW, 0, shuffle_act);
       y += 56 + 18;
     }

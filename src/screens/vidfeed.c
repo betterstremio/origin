@@ -5,6 +5,7 @@
 #include "core/json.h"
 #include "core/store.h"
 #include "core/videos.h"
+#include "screens/profiles.h"
 #include "platform/plat.h"
 #include "screens/phone.h"
 #include "screens/player.h"
@@ -458,6 +459,10 @@ static void on_play_meta(cJSON *m, void *ud) {
   play_now(&P.it, m);
 }
 void videos_open(const Item *it) {
+  if (kids_active()) {
+    toast(T("This title is not for this profile"), 3000, NULL);
+    return;
+  }
   if (it->video == VID_CHANNEL && !(it->cw && it->videoId[0] && strcmp(it->videoId, it->id))) {
     app_go(SCR_CHAN, it, 0);
     return;
