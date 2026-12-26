@@ -142,6 +142,18 @@ static void tick(float dt) {
 static float lerp(float a, float b, float k) {
   return a + (b - a) * k;
 }
+/* the widths of n buttons that fill `row`, 8 apart, the last one `less` narrower (no icon). 0: the labels do not fit */
+static int button_widths(const char **lab, float *w, int n, float row, float less) {
+  float eq = (row - 8 * (n - 1)) / n, rest = row - 8 * (n - 1), most = 0;
+  for (int i = 0; i < n; i++) {
+    w[i] = phone_button_w(lab[i]) - (i == n - 1 ? less : 0);
+    rest -= w[i];
+    most = fmaxf(most, w[i]);
+  }
+  for (int i = 0; i < n; i++)
+    w[i] = most <= eq ? eq : w[i] + rest / n;
+  return rest >= 0;
+}
 static void draw_page(void) {
   if (!K.open)
     return;
@@ -153,7 +165,15 @@ static void draw_page(void) {
     W = 520;
   float mh = W * 9 / 16, pad = 16;
   int dl = K.it.description[0] ? text_wrap_count(K.it.description, W - 2 * pad, 4, PH_TX_BODY, 400, 0) : 0;
-  float H = mh + pad + 30 + (K.it.metaLine[0] ? 22 : 0) + (dl ? dl * 20 + 8 : 0) + 14 + 44 + pad;
+  /* the buttons: alike when their labels fit so, else each by its label; with no room for that in one row either (large
+     text, longer words) Play gets a row of its own */
+  const char *lab[3] = { T(K.it.cw ? "Resume" : "Play"), T("My List"), T("Details") };
+  int b0 = K.it.up ? 1 : 0;
+  float row = W - 2 * pad, bw[3] = { 0 };
+  int two = !b0 && !button_widths(lab, bw, 3, row, 0), bare = 0;
+  if ((two || b0) && (bare = !button_widths(lab + 1, bw + 1, 2, row, 0)))
+    button_widths(lab + 1, bw + 1, 2, row, 26); /* (still too little: Details goes without its icon) */
+  float H = mh + pad + 30 + (K.it.metaLine[0] ? 22 : 0) + (dl ? dl * 20 + 8 : 0) + 14 + 44 + (two ? 52 : 0) + pad;
   float X = (SB_W - W) / 2, Y = (SB_H - H) / 2;
   if (Y < phone_top_inset() + 16)
     Y = phone_top_inset() + 16;
@@ -174,6 +194,7 @@ static void draw_page(void) {
   phone_art(bu, X, Y, W, mh + 16, 16);
   gfx_clip_pop(); /* (cut square at the video's lower edge: none of it shows under the preview) */
   gfx_rrect_v(X, Y + mh - 50, W, 50, 0, PH_SURF & 0x00ffffffu, PH_SURF);
+  gfx_rrect(X, Y + mh - 1, W, 2, 0, PH_SURF); /* (no line of the picture under the fade, wherever its edge falls) */
   if (k > 0.999f && !K.closing) {
     btr_card_rect(X, Y, W, mh);
     float va = btr_card_alpha();
@@ -205,14 +226,16 @@ static void draw_page(void) {
     ty += dl * 20 + 8;
   }
   ty += 6;
-  int buttons = K.it.up ? 2 : 3;
-  float bw = (W - 2 * pad - 8 * (buttons - 1)) / buttons, bx = X + pad;
-  if (!K.it.up) {
-    phone_button(T(K.it.cw ? "Resume" : "Play"), "play", bx, ty, bw, 44, 1, play_act, 0, 0);
-    bx += bw + 8;
+  float bx = X + pad;
+  if (!b0) {
+    phone_button(lab[0], "play", bx, ty, two ? row : bw[0], 44, 1, play_act, 0, 0);
+    if (two)
+      ty += 52;
+    else
+      bx += bw[0] + 8;
   }
-  phone_button(T("My List"), lib_has(K.it.id) ? "check" : "plus", bx, ty, bw, 44, 0, list_act, 0, 0);
-  phone_button(T("Details"), "ph_info", bx + bw + 8, ty, bw, 44, K.it.up, info_act, 0, 0);
+  phone_button(lab[1], lib_has(K.it.id) ? "check" : "plus", bx, ty, bw[1], 44, 0, list_act, 0, 0);
+  phone_button(lab[2], bare ? NULL : "ph_info", bx + bw[1] + 8, ty, bw[2], 44, K.it.up, info_act, 0, 0);
   gfx_clip_pop();
   gfx_opacity_pop();
 }
