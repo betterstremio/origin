@@ -3059,6 +3059,8 @@ void app_tick(float dt) {
   anilist_tick();
   if (app_splash_done && !player_open() && app_anime_on())
     lib_anime_tick();
+  if (app_splash_done && !player_open())
+    lib_cw_tick();
   update_tick(dt);
   best_tick();
   trailer_tick(); /* (the previews' resolver: the player takes a ytid: stream through it too) */

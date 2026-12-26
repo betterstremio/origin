@@ -518,7 +518,8 @@ static Setting playBase[21], playS[22]; /* (and the Trailer row) */
 static Setting subsS[16];
 static Setting audS[5];
 static Setting
-    lookS[12]; /* (6 everywhere, a TV's Title page, Cards grow, Screensaver, Text size, Screen fit, launcher row: 12) */
+    lookS[13]; /* (7 everywhere, a TV's Title page, Cards grow, Screensaver, Text size, Screen fit, launcher row: 13) */
+static Setting upcomingBase; /* Upcoming episodes' row */
 static Setting tabS[6]; /* (the Live TV addon's choice comes after the five switches, with two addons or more) */
 static int ntabs = 5;
 #define HOME_ADDON_MAX 64 /* the addons with catalogues Home rows lists */
@@ -2181,6 +2182,10 @@ static void build(void) {
   set_s(&lookS[nlook++], "cwCards", "Continue Watching cards",
         "Wide pictures, or vertical posters as in the other rows. The episode that plays shows on both", CWC, 2,
         "wide");
+  set_s(&upcomingBase, "cwUpcoming", "Upcoming episodes",
+        "A series you are up to date with stays in Continue Watching, counting down to its next episode", OO, 2,
+        "true");
+  lookS[nlook++] = upcomingBase;
   set_s(&lookS[nlook++], "homeMyList", "My List on Home",
         "A row of the films and series you saved, right under Continue Watching", OO, 2, "false");
 #if SB_WATCH_NEXT
@@ -2682,7 +2687,7 @@ int settings_apply_pref(const char *k, const char *v) {
   if (!strcmp(k, "screenFit"))
     screen_fit_set(v);
   tabs_changed(k);
-  if (!strcmp(k, "cwCards"))
+  if (!strcmp(k, "cwCards") || !strcmp(k, "cwUpcoming"))
     board_cw_stale(); /* the row's cards take the new shape */
   if (!strcmp(k, "homeMyList"))
     board_invalidate(); /* Home's rows again, with My List or without it */
@@ -2848,7 +2853,7 @@ static void set_val(Setting *o, const char *v, int dir) {
   }
   S.dirty = 1;
   tabs_changed(o->k);
-  if (!strcmp(o->k, "cwCards"))
+  if (!strcmp(o->k, "cwCards") || !strcmp(o->k, "cwUpcoming"))
     board_cw_stale();
   if (!strcmp(o->k, "homeMyList"))
     board_invalidate();

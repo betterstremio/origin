@@ -1572,7 +1572,7 @@ static void draw(void) {
         ph_picture(t, x, y, tw, th, 16, WHITE_A(255));
       }
       if (tmcol_is(it))
-        card_ep_badge(T("Collection"), x, y, tw, 1);
+        card_ep_badge(T("Collection"), x, y, tw, 0, 1);
       if (pass && hp > 0)
         hold_trace_draw(x, y, tw, th, 16, ease_apply(EASE_IN_OUT, hp));
       lift_end(lk, x, y, tw, th, 16);

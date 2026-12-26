@@ -27,6 +27,49 @@ int sb_video_release_at(const cJSON *v, time_t *out) {
   return found;
 }
 
+static int date_alone(time_t at) {
+  return at % 86400 == 0;
+}
+static long day_no(const struct tm *tm) { /* (days between two calendar dates, whatever the clocks do in between) */
+  struct tm d = { .tm_year = tm->tm_year, .tm_mon = tm->tm_mon, .tm_mday = tm->tm_mday };
+  return (long)(timegm(&d) / 86400);
+}
+int sb_airs_in(time_t now, time_t at, int *n) {
+  struct tm a, b;
+  *n = 0;
+  if (at <= now)
+    return AIRS_NOT;
+  if (!date_alone(at) && at - now < 86400) {
+    *n = (int)((at - now + 3599) / 3600);
+    return AIRS_HOURS;
+  }
+  localtime_r(&now, &a);
+  if (date_alone(at))
+    gmtime_r(&at, &b);
+  else
+    localtime_r(&at, &b);
+  long days = day_no(&b) - day_no(&a);
+  if (days > AIRS_DAYS_MAX)
+    return AIRS_NOT;
+  *n = days > 0 ? (int)days : 0;
+  return days <= 0 ? AIRS_TODAY : days == 1 ? AIRS_TOMORROW : AIRS_DAYS;
+}
+time_t sb_airs_change(time_t now, time_t at) {
+  if (at <= now)
+    return 0;
+  if (!date_alone(at) && at - now < 86400)
+    return at - (at - now - 1) / 3600 * 3600;
+  struct tm tm;
+  localtime_r(&now, &tm);
+  tm.tm_mday++;
+  tm.tm_hour = tm.tm_min = tm.tm_sec = 0;
+  tm.tm_isdst = -1;
+  time_t next = mktime(&tm), hours = date_alone(at) ? at : at - 86400 + 1;
+  if (next <= now) /* (a clock that cannot say) */
+    next = now + 3600;
+  return next < hours ? next : hours;
+}
+
 /* a season or episode number as Stremio's own apps take it: a whole number from 0 */
 static int ep_no(const cJSON *n) {
   return cJSON_IsNumber(n) && n->valuedouble >= 0 && n->valuedouble <= UINT_MAX &&
@@ -133,8 +176,10 @@ typedef struct {
   const cJSON *vn, *en; /* the video being read and the entry it is compared with */
   int k, j, mid;
   double cs, ce, bs, be;
-  int curDone, haveBest;
-  char bestId[80];
+  int curDone, haveBest, haveSoon;
+  char bestId[80], soonId[80];
+  double ss, se; /* the first episode not out yet, and when it airs (0: no date, or no name) */
+  time_t airs;
 } Scan;
 
 static int spend(long *work, long n) {
@@ -374,9 +419,19 @@ static int scan_run(Scan *s, long *work, time_t now) {
     time_t released;
     s->vn = v->next;
     s->k++;
-    if (!js_str(v, "id", "")[0] || seen || se <= 0 || !(se > s->cs || (se == s->cs && ep > s->ce)) ||
-        sb_video_is_tba(v) || !sb_video_release_at(v, &released) || released > now)
+    if (!js_str(v, "id", "")[0] || seen || se <= 0 || !(se > s->cs || (se == s->cs && ep > s->ce)))
       continue;
+    int dated = !sb_video_is_tba(v) && sb_video_release_at(v, &released);
+    if (!dated || released > now) {
+      if (!s->haveSoon || se < s->ss || (se == s->ss && ep < s->se)) {
+        s->haveSoon = 1;
+        s->ss = se;
+        s->se = ep;
+        s->airs = dated ? released : 0;
+        snprintf(s->soonId, sizeof s->soonId, "%s", js_str(v, "id", ""));
+      }
+      continue;
+    }
     if (!s->haveBest || se < s->bs || (se == s->bs && ep < s->be)) {
       s->haveBest = 1;
       s->bs = se;
@@ -440,8 +495,7 @@ static Scan *scan_new(const cJSON *l, const cJSON *videos, unsigned lv, unsigned
 }
 int sb_next_scan_step(const cJSON *l, const cJSON *videos, unsigned lv, unsigned mrev, long *work, time_t now,
                       UpNextPick *pick) {
-  pick->next[0] = 0;
-  pick->se = pick->ep = 0;
+  *pick = (UpNextPick){ 0 };
   for (int i = 0; i < SCANS; i++)
     if (scans[i] && scans[i]->lv != lv)
       scan_free(i);
@@ -482,6 +536,11 @@ int sb_next_scan_step(const cJSON *l, const cJSON *videos, unsigned lv, unsigned
     snprintf(pick->next, sizeof pick->next, "%s", s->bestId);
     pick->se = (int)s->bs;
     pick->ep = (int)s->be;
+  } else if (r == 1 && s->haveSoon && s->airs) {
+    snprintf(pick->soon, sizeof pick->soon, "%s", s->soonId);
+    pick->soonSe = (int)s->ss;
+    pick->soonEp = (int)s->se;
+    pick->airs = s->airs;
   }
   if (r != 0)
     scan_free(at);
