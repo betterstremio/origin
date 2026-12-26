@@ -24,6 +24,12 @@ int addon_serves_subs(const cJSON *ad, const char *type, const char *id);
 int addon_count_subs(const char *type, const char *id);
 void addon_base(const cJSON *ad, char *out,
                 size_t cap); /* the transport URL without /manifest.json (its ?query kept) */
+/* An addon that keeps a whole sign-in in its address (5-10 KB) does not fit the lists that hold ADDON_URL_MAX per
+   catalogue. addon_base gives such an address as a short stand-in on the same host; what is joined to it stays legible,
+   and addon_full, which the network layer asks just before a request goes out, puts the real address back (malloc'd;
+   NULL: not a stand-in). Any thread */
+#define ADDON_URL_LONG 1900
+char *addon_full(const char *url);
 /* base with tail put in before its ?query, as the official core does: ".../x?a=b" + "/stream/movie/tt1.json" ->
    ".../x/stream/movie/tt1.json?a=b" */
 void addon_join(char *out, size_t cap, const char *base, const char *tail);

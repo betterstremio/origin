@@ -5,7 +5,7 @@ d="$(mktemp -d)"; trap 'rm -rf "$d"' EXIT
 for fmt in mkv mp4; do
   codec=libx264; [ "$fmt" = mp4 ] && codec=libx265
   ffmpeg -v error -f lavfi -i color=red:s=320x180:d=3 -f lavfi -i color=blue:s=320x180:d=3 \
-    -filter_complex '[0:v][1:v]concat=n=2:v=1:a=0' -c:v "$codec" -g 25 -pix_fmt yuv420p -preset ultrafast \
+    -filter_complex '[0:v][1:v]concat=n=2:v=1:a=0,noise=alls=20:allf=t' -c:v "$codec" -crf 12 -g 25 -pix_fmt yuv420p -preset ultrafast \
     "$d/test.$fmt"
 done
 python3 tests/seekpreview/decode.py "$1" "$d/test.mkv" "$d/test.mp4"

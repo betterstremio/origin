@@ -3,6 +3,7 @@
 #include "screens/board.h"
 #include "screens/search.h"
 #include "screens/player.h"
+#include "screens/vidfeed.h"
 #include "core/form.h"
 #include "platform/plat.h"
 #include "core/i18n.h"
@@ -47,10 +48,12 @@ void phone_register(void) {
   app_register(SCR_SEARCH, &phoneSearch);
   app_register(SCR_LIB, &phoneLib);
   app_register(SCR_COL, &phoneCol);
+  app_register(SCR_VIDS, &phoneVideos);
+  app_register(SCR_CHAN, &phoneChannel);
 }
 int phone_owns(int scr) {
   return scr == SCR_HOME || scr == SCR_DISC || scr == SCR_DETAIL || scr == SCR_SEARCH || scr == SCR_LIB ||
-         scr == SCR_SET || scr == SCR_LOGIN || scr == SCR_COL;
+         scr == SCR_SET || scr == SCR_LOGIN || scr == SCR_COL || scr == SCR_VIDS || scr == SCR_CHAN;
 }
 
 int phone_is_tablet(void) {
@@ -67,9 +70,13 @@ static const struct {
   const char *icon, *label;
 } TABS[] = { { SCR_HOME, "ph_home", "Home" },
              { SCR_SEARCH, "ph_search", "Search" },
+             { SCR_VIDS, "ph_videos", "Videos" }, /* (only with an addon that has them) */
              { TAB_LIVE, "ph_live", "Live TV" },
              { SCR_LIB, "ph_lib", "My List" } };
 #define NTABS (int)(sizeof TABS / sizeof *TABS)
+static int tab_there(int scr) {
+  return scr == SCR_VIDS ? phone_tab_on(6) : scr == TAB_LIVE ? phone_tab_on(5) : 1;
+}
 static int tab_lit(int scr) {
   int live = SCR == SCR_DISC && board_is_live();
   return scr == TAB_LIVE ? live : scr == (int)SCR || (scr == SCR_HOME && SCR == SCR_DISC && !live);
@@ -78,7 +85,7 @@ static int tab_shown(void) {
   /* Settings is a page pushed over the tabs, with its own back arrow: on a phone no tab is lit there, so no bar (the
      tablet's dock lights its profile) */
   return !player_open() && (SCR == SCR_HOME || SCR == SCR_DISC || SCR == SCR_SEARCH || SCR == SCR_LIB ||
-                            (SCR == SCR_SET && phone_is_tablet()));
+                            SCR == SCR_VIDS || (SCR == SCR_SET && phone_is_tablet()));
 }
 float phone_content_top(void) {
   return phone_top_inset() + (phone_is_tablet() ? 80 : 0); /* 12 + 56 dock + 12 breathing room */
@@ -111,6 +118,7 @@ static void tab_act(int scr, int b) {
     return;
   }
   if (scr == (int)SCR) {
+    phone_videos_top(scr);
     phone_home_top(scr);
     return;
   } /* the page's own tab again: back to its top */
@@ -123,12 +131,25 @@ static void tab_act(int scr, int b) {
 }
 void phone_go_tab(int scr) {
   if (scr == SCR_SEARCH &&
-      SCR != SCR_SEARCH) /* from Live TV, Search looks among the channels; from anywhere else not */
-    search_set_live_only(SCR == SCR_DISC && board_is_live());
+      SCR != SCR_SEARCH) /* from Live TV or Videos, Search looks among those; from anywhere else not */
+    search_set_live_only(SCR == SCR_DISC && board_is_live()   ? SEARCH_LIVE
+                         : SCR == SCR_VIDS || SCR == SCR_CHAN ? SEARCH_VIDEOS
+                                                              : SEARCH_ALL);
   app_go_tab((Scr)scr);
 }
 
-enum { DOCK_SEARCH, DOCK_HOME, DOCK_SHOWS, DOCK_MOVIES, DOCK_ANIME, DOCK_CATALOGUE, DOCK_LIVE, DOCK_LIB, DOCK_PROFILE };
+enum {
+  DOCK_SEARCH,
+  DOCK_HOME,
+  DOCK_SHOWS,
+  DOCK_MOVIES,
+  DOCK_ANIME,
+  DOCK_CATALOGUE,
+  DOCK_LIVE,
+  DOCK_VIDEOS,
+  DOCK_LIB,
+  DOCK_PROFILE
+};
 typedef struct {
   int id, type;
   const char *label, *icon;
@@ -144,6 +165,8 @@ static int dock_current(int id) {
     return SCR == SCR_HOME;
   if (id == DOCK_LIB)
     return SCR == SCR_LIB;
+  if (id == DOCK_VIDEOS)
+    return SCR == SCR_VIDS;
   if (id == DOCK_PROFILE)
     return SCR == SCR_SET;
   if (SCR != SCR_DISC)
@@ -170,6 +193,10 @@ static void dock_act(int id, int b) {
     phone_go_tab(SCR_LIB);
     return;
   }
+  if (id == DOCK_VIDEOS) {
+    phone_go_tab(SCR_VIDS);
+    return;
+  }
   int type = id == DOCK_MOVIES ? 2 : id == DOCK_ANIME ? 4 : id == DOCK_CATALOGUE ? 3 : id == DOCK_LIVE ? 5 : 1;
   if (SCR == SCR_DISC && board_disc_type() == type)
     return;
@@ -190,12 +217,11 @@ int phone_tab_on(int type) { /* Search, Home, My List (no type) always are */
   return !type || app_disc_tab_on(type);
 }
 int phone_dock_bounds(float *x, float *y, float *w, float *h) {
-  static const DockItem all[] = {
-      { DOCK_SEARCH, 0, "Search", "ph_search" }, { DOCK_HOME, 0, "Home", NULL },
-      { DOCK_SHOWS, 1, "Shows", NULL },          { DOCK_MOVIES, 2, "Movies", NULL },
-      { DOCK_ANIME, 4, "Anime", NULL },          { DOCK_CATALOGUE, 3, "Catalogue", NULL },
-      { DOCK_LIVE, 5, "Live TV", NULL },         { DOCK_LIB, 0, "My List", NULL },
-      { DOCK_PROFILE, 0, NULL, NULL } };
+  static const DockItem all[] = { { DOCK_SEARCH, 0, "Search", "ph_search" }, { DOCK_HOME, 0, "Home", NULL },
+                                  { DOCK_SHOWS, 1, "Shows", NULL },          { DOCK_MOVIES, 2, "Movies", NULL },
+                                  { DOCK_ANIME, 4, "Anime", NULL },          { DOCK_CATALOGUE, 3, "Catalogue", NULL },
+                                  { DOCK_LIVE, 5, "Live TV", NULL },         { DOCK_VIDEOS, 6, "Videos", NULL },
+                                  { DOCK_LIB, 0, "My List", NULL },          { DOCK_PROFILE, 0, NULL, NULL } };
   if (!phone_is_tablet() || !dock_shown())
     return 0;
   float total = 8;
@@ -209,12 +235,11 @@ int phone_dock_bounds(float *x, float *y, float *w, float *h) {
   return 1;
 }
 static void dock_draw(void) {
-  static const DockItem all[] = {
-      { DOCK_SEARCH, 0, "Search", "ph_search" }, { DOCK_HOME, 0, "Home", NULL },
-      { DOCK_SHOWS, 1, "Shows", NULL },          { DOCK_MOVIES, 2, "Movies", NULL },
-      { DOCK_ANIME, 4, "Anime", NULL },          { DOCK_CATALOGUE, 3, "Catalogue", NULL },
-      { DOCK_LIVE, 5, "Live TV", NULL },         { DOCK_LIB, 0, "My List", NULL },
-      { DOCK_PROFILE, 0, NULL, NULL } };
+  static const DockItem all[] = { { DOCK_SEARCH, 0, "Search", "ph_search" }, { DOCK_HOME, 0, "Home", NULL },
+                                  { DOCK_SHOWS, 1, "Shows", NULL },          { DOCK_MOVIES, 2, "Movies", NULL },
+                                  { DOCK_ANIME, 4, "Anime", NULL },          { DOCK_CATALOGUE, 3, "Catalogue", NULL },
+                                  { DOCK_LIVE, 5, "Live TV", NULL },         { DOCK_VIDEOS, 6, "Videos", NULL },
+                                  { DOCK_LIB, 0, "My List", NULL },          { DOCK_PROFILE, 0, NULL, NULL } };
   DockItem items[sizeof all / sizeof *all];
   int n = 0, rtl = app_rtl();
   for (size_t i = 0; i < sizeof all / sizeof *all; i++) {
@@ -256,12 +281,12 @@ static void bars_draw_page(void) {
     return;
   }
   float y = phone_bottom(),
-        w = SB_W / (phone_tab_on(5) ? NTABS : NTABS - 1); /* (phone_bottom is already the bar's top) */
+        w = SB_W / (NTABS - !tab_there(SCR_VIDS) - !tab_there(TAB_LIVE)); /* (phone_bottom is already the bar's top) */
   gfx_rect(0, y, SB_W, SB_H - y, RGBA(18, 18, 20, 246)); /* down behind the system's navigation bar */
   gfx_rect(0, y, SB_W, 1, WHITE_A(18));
   hit_shield(0, y, SB_W, SB_H - y);
   for (int i = 0, k = 0; i < NTABS; i++) {
-    if (TABS[i].scr == TAB_LIVE && !phone_tab_on(5))
+    if (!tab_there(TABS[i].scr))
       continue;
     float x = k++ * w;
     int on = tab_lit(TABS[i].scr);
@@ -339,13 +364,14 @@ void phone_press_scale(int pressed, float x, float y, float w, float h) {
 static void cw_marks(const Item *it, float x, float y, float w, float h, int poster) {
   if (!it->cw)
     return;
-  char tag[24];
+  char tag[CARD_TAG];
   if (card_ep_tag(it, tag, sizeof tag)) {
-    float tw = text_width(tag, PH_TX_SMALL + 1, 700, 0) + 14, bh = text_line_height(PH_TX_SMALL + 1) + 6;
+    int sz = card_badge_size(tag, PH_TX_SMALL + 1, 9, w - 12 - 8);
+    float lh = text_line_height(sz), tw = text_width(tag, sz, 700, 0) + 14, bh = text_line_height(PH_TX_SMALL + 1) + 6;
     if (tw > w - 12)
       tw = w - 12;
     gfx_rrect(x + 6, y + 6, tw, bh, bh / 2, ACC | 0xff000000u);
-    text_draw(tag, x + 6 + tw / 2, y + 9, PH_TX_SMALL + 1, 700, ACC_FG, 0, tw - 8, ALIGN_CENTER);
+    text_draw(tag, x + 6 + tw / 2, y + 6 + (bh - lh) / 2, sz, 700, ACC_FG, 0, tw - 8, ALIGN_CENTER);
   }
   if (poster && it->progress > 0.001f) {
     gfx_rrect_v(x, y + h - 26, w, 26, 0, RGBA(0, 0, 0, 0), RGBA(0, 0, 0, 170));
@@ -394,7 +420,7 @@ const char *phone_poster_url(const Item *it, float w, float h, float r, char *bu
 void phone_poster(const Item *it, float x, float y, float w, float h) {
   char pb[512];
   const char *u = phone_poster_url(it, w, h, PH_R, pb, sizeof pb);
-  if (!phone_art_fit(u, x, y, w, h, PH_R, card_is_channel(it) ? FIT_CONTAIN : 1) &&
+  if (!phone_art_fit(u, x, y, w, h, PH_R, card_is_channel(it) && !it->video ? FIT_CONTAIN : 1) &&
       !(u && *u)) { /* no poster at all: its name on the card */
     gfx_rrect(x, y, w, h, PH_R, PH_SURF);
     text_draw_wrapped(phone_name(it), x + w / 2, y + h / 2 - 18, w - 16, 3, PH_TX_SMALL, 600, PH_TXT2, 0, ALIGN_CENTER,
@@ -408,8 +434,8 @@ void phone_poster(const Item *it, float x, float y, float w, float h) {
 }
 void phone_wide(const Item *it, float x, float y, float w, float h) {
   char bb[512];
-  if (card_is_channel(
-          it)) { /* a channel: its logo on the plate (phone_art_fit draws it) above the name (no wide picture) */
+  if (card_is_channel(it) &&
+      !it->video) { /* a channel: its logo on the plate (phone_art_fit draws it) above the name (no wide picture) */
     phone_art_fit(sb_poster_of(it, bb, sizeof bb), x, y, w, h, PH_R, FIT_CONTAIN);
     text_draw(it->name, x + 10, y + h - 30, PH_TX_SMALL + 1, 700, PH_TXT, 0, w - 20, ALIGN_LEFT);
     return;

@@ -4,6 +4,7 @@
      phone_shell.c  the tab bar, Back, what the phone draws itself
      phone_home.c   Home and Discover: a hero, then every row, each a strip the finger flings
      phone_live.c   Live TV: the channels, what is on, the guide
+     phone_videos.c Videos and a channel's page: the data is the TV's (vidfeed.c)
      phone_peek.c   the card a long press opens: bigger, its preview playing inside it
      phone_detail.c a title's page: Play, the story, seasons and episodes
      phone_streams.c the streams sheet */
@@ -116,6 +117,8 @@ void phone_live_tick(float dt);
 void phone_live_draw(void);
 void phone_live_top(void); /* its tab again: back to the top */
 int phone_live_back(void); /* 1 when Back only shut its guide or its list of categories */
+/* the Videos tab (phone_videos.c): its tab again: back to the top */
+void phone_videos_top(int scr);
 
 /* the streams sheet */
 void phone_streams_show(const char *type, const char *id, const char *vid, const char *title, const char *label);

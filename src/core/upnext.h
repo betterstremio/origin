@@ -9,7 +9,20 @@
 typedef struct {
   char next[80]; /* the video id of the episode to open; empty: none */
   int se, ep;
+  /* with no such episode: the first one not seen yet, when it has a name and a date still to come. Not to be played
+     before airs; empty (airs 0) otherwise */
+  char soon[80];
+  int soonSe, soonEp;
+  time_t airs;
 } UpNextPick;
+
+/* how long until an episode airs, in the viewer's own days (*n: hours or days). A time of midnight UTC is a date
+   alone: its day is the one written, and it is never counted in hours. AIRS_NOT: out, or more than AIRS_DAYS_MAX
+   days away */
+enum { AIRS_NOT, AIRS_HOURS, AIRS_TODAY, AIRS_TOMORROW, AIRS_DAYS };
+#define AIRS_DAYS_MAX 14
+int sb_airs_in(time_t now, time_t at, int *n);
+time_t sb_airs_change(time_t now, time_t at); /* when that answer changes next; 0: it is out */
 
 int sb_video_is_tba(const cJSON *v);
 /* the latest valid released or firstAired of an episode, a date alone being midnight UTC */

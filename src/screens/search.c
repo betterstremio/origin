@@ -38,7 +38,8 @@
 #define GRID_W (SB_W - 72 - RIGHT_X)
 /* the Live TV scope: only the channels of the installed Live TV catalogues, no IMDb, in 16:9 tiles of 3 a row. Kept for
    the session (not across restarts) */
-static int liveOnly;
+static int liveOnly; /* SEARCH_LIVE, or SEARCH_VIDEOS: the same page over the Videos tab's catalogues; 0 everything */
+static int chipScope = SEARCH_LIVE; /* which of the two the chip turns on: the one Search was last opened from */
 static unsigned channelSearchSerial;
 #define LV_W 360.0f
 #define LV_H 202.5f
@@ -58,8 +59,27 @@ static float tile_x(int i, int rtl) { /* the RTL mirror, once (tick() and draw()
   float off = (i % g->cols) * g->px;
   return rtl ? SB_W - RIGHT_X - g->w - off : RIGHT_X + off;
 }
+static int scope_there(int s) {
+  return s == SEARCH_VIDEOS ? app_disc_tab_on(6) && sb_video_search_available() : sb_live_available();
+}
+int search_chip_scope(void) { /* what the chip stands for */
+  int other = SEARCH_LIVE + SEARCH_VIDEOS - chipScope;
+  return liveOnly ? liveOnly : scope_there(chipScope) ? chipScope : scope_there(other) ? other : SEARCH_LIVE;
+}
+const char *search_chip_label(void) {
+  return search_chip_scope() == SEARCH_VIDEOS ? T("Only videos") : T("Live TV only");
+}
+/* the words of the scope: the field's, and an empty page's when no addon can search it (NULL: one can) */
+const char *search_scope_hint(void) {
+  return liveOnly == SEARCH_VIDEOS ? T("Search videos") : T("Search channels");
+}
+const char *search_scope_none(void) {
+  return liveOnly == SEARCH_VIDEOS
+             ? (sb_video_search_available() ? NULL : T("None of your video addons can search"))
+             : (sb_live_search_available() ? NULL : T("None of your Live TV addons can search channels"));
+}
 static int chip_shown(void) {
-  return liveOnly || sb_live_available();
+  return liveOnly || scope_there(SEARCH_LIVE) || scope_there(SEARCH_VIDEOS);
 }
 enum { QUERY_FIELD = 3, LIVE_CHIP = 4 };
 static struct {
@@ -195,7 +215,7 @@ static void q_key(const char *q, char *out, size_t cap) { /* trimmed, lower case
     q++;
   size_t n = liveOnly ? 1 : 0, n0 = n;
   if (liveOnly)
-    out[0] = 1;
+    out[0] = (char)liveOnly;
   for (; *q && n + 1 < cap; q++)
     out[n++] = (*q >= 'A' && *q <= 'Z') ? *q + 32 : *q;
   while (n > n0 && out[n - 1] == ' ')
@@ -572,6 +592,8 @@ static void results_draw_state(void) {
 }
 /* the same title from two sources (an IMDb id and another addon's id): the same kind, name and year */
 static int same_title(const Item *a, const Item *b) {
+  if (a->video || b->video)
+    return !strcmp(a->id, b->id); /* (two videos may well have one name) */
   return !strcmp(a->id, b->id) ||
          (!strcmp(a->type, b->type) && !strcasecmp(a->name, b->name) && !strncmp(a->metaLine, b->metaLine, 4));
 }
@@ -951,7 +973,7 @@ static void warm_done(int st, const unsigned char *b, size_t n, void *ud) {
   (void)ud;
 }
 static void warm_hosts(void) {
-  static double imdbAt = -100, catalogAt[2] = { -100, -100 };
+  static double imdbAt = -100, catalogAt[3] = { -100, -100, -100 };
   double now = app_now();
   if (!liveOnly && now - imdbAt >= 60) {
     imdbAt = now;
@@ -1166,7 +1188,7 @@ static int key(int k) {
       topnav_focus();
       return 1;
     } else if (k == K_OK)
-      search_set_live_only(!liveOnly);
+      search_set_live_only(liveOnly ? 0 : search_chip_scope());
     else if (k == K_BACK) {
       S.zone = 0;
       return 1;
@@ -1318,7 +1340,7 @@ static void chip_click(int i, int b) {
   (void)b;
   ptr_off();
   S.zone = LIVE_CHIP;
-  search_set_live_only(!liveOnly);
+  search_set_live_only(liveOnly ? 0 : search_chip_scope());
 }
 static void res_focus(int i, int b) {
   (void)b;
@@ -1374,7 +1396,7 @@ static void draw(void) {
   if (S.q[0])
     cw = text_draw(S.q, tx, qy + (76 - th) / 2, 32, 600, WHITE_A(255), 0, 552 - 120, rtl ? ALIGN_RIGHT : ALIGN_LEFT);
   else
-    text_draw(liveOnly ? T("Search channels") : T("Search films and series"), rtl ? tx - 14 : tx + 14,
+    text_draw(liveOnly ? search_scope_hint() : T("Search films and series"), rtl ? tx - 14 : tx + 14,
               qy + (76 - th) / 2, 32, 500, WHITE_A(133), 0, 552 - 120, rtl ? ALIGN_RIGHT : ALIGN_LEFT);
   {
     float want = S.q[0] ? cw + 4 : 0;
@@ -1445,12 +1467,12 @@ static void draw(void) {
   float rx = rtl ? SB_W - RIGHT_X : RIGHT_X, ry = TOP_Y;
   int al = rtl ? ALIGN_RIGHT : ALIGN_LEFT;
   int busy = search_busy(); /* (typing's pause before the search, or answers still out) */
-  float chipW = chip_shown() ? text_width(T("Live TV only"), 24, 600, 0) + 56 : 0; /* (the hint leaves room for it) */
+  float chipW = chip_shown() ? text_width(search_chip_label(), 24, 600, 0) + 56 : 0; /* (the hint leaves room for it) */
   if (S.drawn || busy) {
     static char h[160], hq[48];
     static int hn = -1, hLive;
     static unsigned hLg; /* the hint line: made when the query, the results, the busy state or the language change */
-    int noLive = liveOnly && !sb_live_search_available();
+    int noLive = liveOnly && search_scope_none();
     int hs = noLive ? 5 : S.recent ? 6 : !S.q[0] ? 0 : S.items.n ? 1 : busy ? 3 : S.allFailed ? 2 : 4;
     if (hLg != i18n_gen() || hn != hs || hLive != liveOnly || strcmp(hq, S.q)) {
       hLg = i18n_gen();
@@ -1460,7 +1482,7 @@ static void draw(void) {
       if (hs == 5)
         h[0] = 0; /* the empty state below says it */
       else if (hs == 0)
-        snprintf(h, sizeof h, "%s", liveOnly ? T("Search channels") : T("Type to search films and series"));
+        snprintf(h, sizeof h, "%s", liveOnly ? search_scope_hint() : T("Type to search films and series"));
       else if (hs == 6)
         snprintf(h, sizeof h, "%s", T("Recent searches"));
       else if (hs == 3)
@@ -1472,8 +1494,8 @@ static void draw(void) {
     }
     text_draw(h, rx, ry, 24, 600, WHITE_A(191), 0, GRID_W - (chipW ? chipW + 16 : 0), al);
   }
-  if (chip_shown()) { /* the Live TV scope: a chip at the end of the hint's line */
-    const char *cl = T("Live TV only");
+  if (chip_shown()) { /* the Live TV or Videos scope: a chip at the end of the hint's line */
+    const char *cl = search_chip_label();
     float cwid = chipW, chh = 20 + text_line_height(24) + 4;
     float cx = rtl ? rx - GRID_W : rx + GRID_W - cwid, cy = ry - 12;
     int f = act && S.zone == LIVE_CHIP;
@@ -1567,12 +1589,12 @@ static void draw(void) {
       if (!t && (!src || !*src || img_shaped_failed(src, tw, th, 16, card_fit(it, 0))))
         ph_surface(x, y, tw, th, 16);
       else {
-        if (t && card_is_channel(it))
+        if (t && card_fit(it, 0) == FIT_CONTAIN)
           ph_surface(x, y, tw, th, 16);
         ph_picture(t, x, y, tw, th, 16, WHITE_A(255));
       }
       if (tmcol_is(it))
-        card_ep_badge(T("Collection"), x, y, tw, 1);
+        card_ep_badge(T("Collection"), x, y, tw, 0, 1);
       if (pass && hp > 0)
         hold_trace_draw(x, y, tw, th, 16, ease_apply(EASE_IN_OUT, hp));
       lift_end(lk, x, y, tw, th, 16);
@@ -1586,10 +1608,9 @@ static void draw(void) {
   gfx_clip_pop();
   gfx_offset_pop();
   gfx_opacity_pop();
-  if (liveOnly && !sb_live_search_available()) { /* nothing to ask: said, not an empty page */
+  if (liveOnly && search_scope_none()) { /* nothing to ask: said, not an empty page */
     float ex = rtl ? rx - GRID_W : rx;
-    text_draw_wrapped(T("None of your Live TV addons can search channels"), ex, TOP_Y + 120, GRID_W - 80, 3, 30, 600,
-                      WHITE_A(191), 0, al, 40);
+    text_draw_wrapped(search_scope_none(), ex, TOP_Y + 120, GRID_W - 80, 3, 30, 600, WHITE_A(191), 0, al, 40);
   }
 }
 Screen searchScreen = { enter, leave, key, tick, draw, focused, NULL, text_in, NULL, NULL, NULL, edit };
@@ -1599,7 +1620,9 @@ int search_live_only(void) {
   return liveOnly;
 }
 void search_set_live_only(int on) {
-  on = on != 0;
+  if (on)
+    chipScope = on == SEARCH_VIDEOS ? SEARCH_VIDEOS : SEARCH_LIVE;
+  on = on ? chipScope : 0;
   if (on == liveOnly)
     return;
   liveOnly = on;
