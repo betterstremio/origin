@@ -11,7 +11,7 @@ trap 'rm -rf "$W"' EXIT
 S="$W/Origin"
 mkdir -p "$S/fallback" "$S/assets/i18n" "$S/licenses"
 # the root files pack.sh puts there, by the same names (manifest.sh records them; the uninstaller removes them)
-for f in Origin.exe libEGL.dll libGLESv2.dll libmpv-2.dll libsbengine.dll appinfo.json PRIVACY.md; do
+for f in Origin.exe libEGL.dll libGLESv2.dll libmpv-2.dll libsbengine.dll libseekpreview.dll appinfo.json PRIVACY.md; do
   printf 'placeholder %s\n' "$f" > "$S/$f"
 done
 printf 'placeholder\n' > "$S/fallback/vulkan-1.dll"

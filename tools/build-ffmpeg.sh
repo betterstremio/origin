@@ -1,6 +1,6 @@
 #!/bin/bash
 # One FFmpeg source and toolchain for the sound converter and seek thumbnails:
-#   tools/build-ffmpeg.sh webos|desktop|android-<abi> seekpreview <output-directory>
+#   tools/build-ffmpeg.sh webos|desktop|windows|android-<abi> seekpreview <output-directory>
 #   tools/build-ffmpeg.sh webos  -> build/webos/libsbdts.so      (ARMv7 soft-float, glibc 2.17)
 #   tools/build-ffmpeg.sh mac    -> build/mac/libsbdts.dylib     (the Mac preview)
 # Inside: tools/dts/sbdts.c (Matroska / MP4 in, MPEG-TS segments out: video copied, a Dolby Vision profile 7 picture
@@ -15,7 +15,7 @@ TARGET="${1:-webos}"
 LIB="${2:-dts}"
 case "$LIB:$TARGET" in
   dts:webos|dts:mac) ;;
-  seekpreview:webos|seekpreview:desktop|seekpreview:android-*)
+  seekpreview:webos|seekpreview:desktop|seekpreview:windows|seekpreview:android-*)
     OUTDIR="${3:?output directory}"; mkdir -p "$OUTDIR"; OUTDIR="$(cd "$OUTDIR" && pwd)" ;;
   *) echo "unsupported FFmpeg library or target: $LIB $TARGET" >&2; exit 1 ;;
 esac
@@ -55,6 +55,7 @@ case "$LIB" in
 esac
 cc=cc
 suffix=so
+libs=(-lm)
 link=(-Wl,--gc-sections -Wl,--exclude-libs,ALL -Wl,-z,defs -Wl,-soname,libseekpreview.so)
 XC="-O2 -ffunction-sections -fdata-sections -ffile-prefix-map=$HOME=/src"
 XL=""
@@ -84,6 +85,12 @@ case "$TARGET" in
     ARCH="--cc=cc"
     OUT="$ROOT/build/mac/libsbdts.dylib"
     if [ "$(uname -s)" = Darwin ]; then suffix=dylib; link=(-Wl,-dead_strip); fi ;;
+  windows)   # mingw-w64, as the app (tools/targets/windows.sh); its runtime goes inside, so the DLL needs only Windows' own
+    X=x86_64-w64-mingw32
+    cc="$X-gcc-posix"
+    ARCH="--enable-cross-compile --arch=x86_64 --target-os=mingw32 --cc=$cc --cross-prefix=$X- --disable-w32threads"
+    suffix=dll
+    link=(-static -static-libgcc -Wl,--gc-sections -Wl,--strip-all); libs+=(-lbcrypt) ;;
   android-*)
     source "$ROOT/tools/android/ndk.sh"
     case "${TARGET#android-}" in
@@ -101,7 +108,7 @@ if [ "$LIB" = seekpreview ]; then
   XC="$XC -fvisibility=hidden"
   # Only the external x86 assembler needs NASM. Keep inline assembly and ARM SIMD.
   case "$TARGET:$(uname -m)" in
-    android-x86*|desktop:x86_64|desktop:i?86)
+    android-x86*|windows:*|desktop:x86_64|desktop:i?86)
       if ! command -v nasm >/dev/null && ! command -v yasm >/dev/null; then
         ARCH="$ARCH --disable-x86asm"
       fi ;;
@@ -118,7 +125,7 @@ fi
 if [ "$LIB" = seekpreview ]; then
   "$cc" -std=c11 -O2 -fPIC -shared -fvisibility=hidden -I"$P/include" -I"$ROOT/src" \
     "$ROOT/tools/seek-decoder.c" "$P/lib/libavformat.a" "$P/lib/libavcodec.a" "$P/lib/libavutil.a" \
-    "${link[@]}" -lm -o "$OUTDIR/libseekpreview.$suffix"
+    "${link[@]}" "${libs[@]}" -o "$OUTDIR/libseekpreview.$suffix"
   exit 0
 fi
 # the line a rebuild needs (local paths left out), kept beside the LGPL text

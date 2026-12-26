@@ -7,6 +7,12 @@
 #include <stdio.h>
 #include <string.h>
 
+#ifdef _WIN32
+#define EXPORT __declspec(dllexport)
+#else
+#define EXPORT __attribute__((visibility("default")))
+#endif
+
 /* Why the last sp_decode_v1 call on this thread gave no picture, for the app's log (no address, no file name) */
 static _Thread_local char why[112];
 #define WHY(...) snprintf(why, sizeof why, __VA_ARGS__)
@@ -71,7 +77,7 @@ static int scale_frame(const AVFrame *f, unsigned char *rgb) {
   return 1;
 }
 
-__attribute__((visibility("default"))) int sp_decode_v1(SpRead read, void *ctx, double seconds, unsigned char *rgb) {
+EXPORT int sp_decode_v1(SpRead read, void *ctx, double seconds, unsigned char *rgb) {
   why[0] = 0;
   if (!isfinite(seconds) || seconds < 0 || seconds > 86400) {
     WHY("time out of range");
@@ -179,6 +185,6 @@ done:
 }
 
 /* The reason for the last empty answer on this thread ("" after a picture); older libraries lack this */
-__attribute__((visibility("default"))) const char *sp_why_v1(void) {
+EXPORT const char *sp_why_v1(void) {
   return why;
 }
