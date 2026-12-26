@@ -19,6 +19,7 @@ typedef struct {
   char *url;
   unsigned generation, film;
   int second, ok; /* second -1: only the film's index is wanted */
+  int slot; /* which of the pictures made ahead it is, -1 for one a seek asks for */
   int opening; /* the head and the index are being read: they serve whichever second is wanted next */
   Uint32 start;
   int calls, bytes;
@@ -28,11 +29,16 @@ typedef struct {
 } Request;
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
-static unsigned generation, film = 1; /* they move when another second is wanted, and with every film */
+static unsigned generation, film = 1; /* they move when the picture under way is given up, and with every film */
 static int busy; /* 1 on a picture, 2 on the index alone */
 static Request *ready;
-static int target = -1, attempted = -1, shown = -1;
-static Uint32 changed, launched, shownAt;
+static int target = -1, attempted = -1, shown = -1; /* shown: the second the texture is of, not always the target */
+static int first; /* where the seek's first press led */
+static int jobAt = -1, jobSlot; /* what the worker is on, while busy (jobAt -1: given up, or the index alone) */
+static Uint32 changed, launched, shownAt, began;
+static Request *kept[SP_AHEAD + SP_RECENT]; /* this film's pictures: those made ahead, then the last ones of seeks */
+static int recent; /* where the next one of a seek goes */
+static unsigned made; /* the pictures made ahead, or being made (a bit each; all of them: no more are to be made) */
 static GLuint texture;
 static char path[1200];
 /* The film kept open between pictures: one connection and one reading of its index, or each picture would come after
@@ -235,6 +241,8 @@ static int film_open(Request *r) {
 }
 static void film_picture(Request *r) {
   int mb = plat_mem_free_mb(), need = S.need(S.file) + SP_LEAVE_MB;
+  if (r->slot >= 0 && !sp_memory_ok(mb, need + SP_LEAVE_MB))
+    return; /* (one nobody has asked for yet leaves more) */
   if (!sp_memory_ok(mb, need)) {
     seek_preview_note("mem", "preview skipped: %d MB free, this film needs %d MB", mb, need);
     return;
@@ -262,14 +270,14 @@ static void *worker(void *opaque) {
     pthread_mutex_lock(&lock);
   }
   busy = 0;
-  if (generation == r->generation && r->second >= 0)
-    ready = r;
+  if (r->film == film && r->second >= 0 && (r->ok || generation == r->generation))
+    ready = r; /* (one that came after all is kept, though the seek is over) */
   else
     free(r);
   pthread_mutex_unlock(&lock);
   return NULL;
 }
-static void launch(const char *url, int second) {
+static void launch(const char *url, int second, int slot) {
   Request *r = calloc(1, sizeof *r);
   if (!r || !(r->url = strdup(url))) {
     free(r);
@@ -278,6 +286,9 @@ static void launch(const char *url, int second) {
   r->generation = generation;
   r->film = film;
   r->second = second;
+  r->slot = slot;
+  jobAt = second;
+  jobSlot = slot;
   r->start = SDL_GetTicks();
   pthread_mutex_lock(&lock);
   busy = second < 0 ? 2 : 1;
@@ -303,17 +314,44 @@ static int by_http(const char *url) {
   return !strncmp(url, "https://", 8) || !strncmp(url, "http://", 7);
 }
 
-static void invalidate(void) {
+static Request *take(void) {
   pthread_mutex_lock(&lock);
-  generation++;
-  free(ready);
+  Request *r = ready;
   ready = NULL;
   pthread_mutex_unlock(&lock);
+  return r;
+}
+static void keep(Request *r) {
+  if (!r || !r->ok) {
+    if (r && r->slot >= 0)
+      made = ~0u; /* little memory, or a slow server: this film is let be */
+    free(r);
+    return;
+  }
+  int i = r->slot;
+  if (i >= 0)
+    made |= 1u << i;
+  else {
+    i = SP_AHEAD + recent;
+    recent = (recent + 1) % SP_RECENT;
+  }
+  free(kept[i]);
+  kept[i] = r;
+}
+/* The picture under way is not wanted any more: its next read stops it */
+static void give_up(void) {
+  pthread_mutex_lock(&lock);
+  generation++;
+  if (busy == 1 && jobSlot >= 0)
+    made &= ~(1u << jobSlot); /* (its turn comes again) */
+  pthread_mutex_unlock(&lock);
+  jobAt = -1;
 }
 void seek_preview_clear(void) {
   if (target < 0)
     return;
-  invalidate();
+  keep(take());
+  give_up();
   target = attempted = shown = -1;
   if (texture)
     gfx_tex_free(texture);
@@ -326,6 +364,12 @@ void seek_preview_end(void) {
   int b = busy; /* (then the worker closes it) */
   pthread_mutex_unlock(&lock);
   warmed = 0;
+  free(take());
+  for (int i = 0; i < SP_AHEAD + SP_RECENT; i++) {
+    free(kept[i]);
+    kept[i] = NULL;
+  }
+  made = 0;
   if (!b)
     film_close();
 }
@@ -333,9 +377,51 @@ void seek_preview_warm(const char *url) {
   if (warmed || !url || !by_http(url) || !seek_preview_available() || running())
     return;
   warmed = 1;
-  launch(url, -1);
+  launch(url, -1, -1);
+}
+void seek_preview_ahead(const char *url, double at, double length) {
+  if (target >= 0 || !url || !by_http(url) || !seek_preview_available())
+    return;
+  keep(take());
+  pthread_mutex_lock(&lock);
+  int waiting = busy || hopeless == film;
+  pthread_mutex_unlock(&lock);
+  Uint32 now = SDL_GetTicks();
+  int k = waiting || (launched && now - launched < SP_AHEAD_MS) ? -1 : sp_ahead_next(made, at, length);
+  if (k < 0)
+    return;
+  made |= 1u << k;
+  launched = now;
+  launch(url, sp_ahead_place(k, length), k);
 }
 
+/* The texture gets the picture nearest to the target, if it is nearer than the one it has. With none on the screen it
+   must also be nearer than the place the seek began at, which the viewer still sees; `fresh`, made for this seek while
+   it went on, is shown wherever it is by now. */
+static void show_nearest(const Request *fresh) {
+  const Request *best = NULL;
+  int far = abs(target - first), d = shown >= 0 ? abs(shown - target) : (far < SP_NEAR_S ? far : SP_NEAR_S) + 1;
+  for (int i = 0; i < SP_AHEAD + SP_RECENT; i++)
+    if (kept[i] && abs(kept[i]->second - target) < d) {
+      best = kept[i];
+      d = abs(best->second - target);
+    }
+  if (!best && shown < 0)
+    best = fresh;
+  if (!best)
+    return;
+  if (texture)
+    gfx_tex_free(texture);
+  texture = gfx_tex_create(best->rgb, SP_WIDTH, SP_HEIGHT, 3, 1);
+  shown = texture ? best->second : -1;
+  shownAt = SDL_GetTicks();
+  if (texture)
+    seek_preview_note("shown", "first picture on the screen %u ms after the first press: of %d s, for %d s",
+                      (unsigned)(shownAt - began), shown, target);
+}
+int seek_preview_at(void) {
+  return shown;
+}
 unsigned seek_preview(const char *url, double seconds) {
   if (!url || !isfinite(seconds) || seconds < 0 || seconds > 86400 || !seek_preview_available())
     return 0;
@@ -345,36 +431,36 @@ unsigned seek_preview(const char *url, double seconds) {
   }
   int second = (int)seconds;
   Uint32 now = SDL_GetTicks();
+  if (target < 0) {
+    first = second;
+    began = now;
+  }
   if (target != second) {
-    invalidate();
     target = second;
     attempted = -1;
     changed = now;
   }
   if (shown == target)
     return texture;
+  Request *done = take();
+  int asked = done && done->ok && done->slot < 0;
+  keep(done);
+  show_nearest(asked ? done : NULL);
+  if (shown == target)
+    return texture;
   pthread_mutex_lock(&lock);
-  Request *done = ready;
-  ready = NULL;
-  int waiting = busy || hopeless == film;
+  int working = busy, waiting = busy || hopeless == film;
   pthread_mutex_unlock(&lock);
-  if (done) {
-    if (done->ok && done->second == target) {
-      if (texture)
-        gfx_tex_free(texture);
-      texture = gfx_tex_create(done->rgb, SP_WIDTH, SP_HEIGHT, 3, 1);
-      shown = texture ? target : -1;
-      shownAt = SDL_GetTicks();
-    }
-    free(done);
-    return shown == target ? texture : 0;
-  }
-  if (waiting || attempted == target || now - changed < 140 || (launched && now - launched < 500))
-    return 0;
+  if (working == 1 && jobAt >= 0 && jobAt != target && now - changed >= SP_REST_MS)
+    give_up(); /* the jump is near: its own picture is next */
+  /* While the target still moves a picture is made for where it is now, unless a near one is shown */
+  int moving = now - changed < 140, lost = shown < 0 || abs(shown - target) > SP_NEAR_S;
+  if (waiting || attempted == target || (moving && (!lost || now - began < 140)) || (launched && now - launched < 500))
+    return texture;
   attempted = target;
   launched = now;
-  launch(url, second);
-  return 0;
+  launch(url, second, -1);
+  return texture;
 }
 
 int seek_preview_wait(double seconds, double late) {
