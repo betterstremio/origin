@@ -134,7 +134,7 @@ def restore_signin():
     sh("run-as %s sh -c 'mkdir -p files/data && cat /data/local/tmp/sb-state.json > files/data/state.json'" % PKG); sh('rm /data/local/tmp/sb-state.json')
     return True
 def signed_out():
-    sh('am force-stop ' + PKG); sh("run-as %s rm -f files/data/state.json" % PKG)
+    sh('am force-stop ' + PKG); sh("run-as %s rm -f files/data/state.json files/data/state.json.bak" % PKG)   # (without its copy too: a start with no state.json runs that one)
 
 # ---- the tests: each returns (ok, detail) ----
 R = []
