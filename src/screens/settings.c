@@ -8,6 +8,7 @@
 #include "core/subedge.h"
 #include "core/subpos.h"
 #include "core/subsize.h"
+#include "screens/search.h"
 #include "screens/settings.h"
 #include <SDL2/SDL.h>
 #include <ctype.h>
@@ -264,12 +265,15 @@ static int filter_language_selected(const Setting *o, const char *code) {
   return 0;
 }
 static int home_ticked(int i);
+static int from_ticked(int i);
 static int ordLift = -1; /* the lifted row of an order's page (orderPicker) */
 static int choice_selected(const Setting *o, int i, const char *value) {
   if (!strcmp(o->k, "__ordPick"))
     return i == ordLift;
   if (!strcmp(o->k, "__homeTicks"))
     return i > 0 && home_ticked(i - 1);
+  if (!strcmp(o->k, "__fromTicks"))
+    return from_ticked(i);
   if (!strcmp(o->k, "subsFont")) { /* value: onest, atkinson, or system:<family> (cur_val) */
     if (!strncmp(value, "system:", 7))
       return i >= 2 && o->opts == fontChoices && !strcasecmp(o->opts[i].v, value + 7);
@@ -491,7 +495,7 @@ static const Opt ACCENT_OPTS[] = { { "logo", "From the logo" },
                                    { "blue", "Blue" },
                                    { "indigo", "Indigo" },
                                    { "graphite", "Graphite" } };
-#define NCAT 15
+#define NCAT 16
 /* Preferences' and Autoplay's rows (the rows as built; prefS and autoS are the ones shown) */
 enum { PB_AUTO, PB_LANG, PB_BEST, PB_ORIG, PB_SUBS, PB_RES, PB_QUAL, PB_TYPE, PB_ONLY, PB_N };
 enum { AB_ON, AB_MODE, AB_WAIT, AB_NOLANG, AB_ORDER, AB_ADDONS, AB_N };
@@ -515,6 +519,7 @@ static int ntabs = 5;
 #define HOME_ADDON_MAX 64 /* the addons with catalogues Home rows lists */
 static Setting homeS[4 + HOME_ADDON_MAX]; /* (whose rows, the collections, the addon, the order; then each addon) */
 static int nhome = 1;
+static Setting searchS[2]; /* where the results come from (with two sources or more), and their language */
 static Setting langS[2];
 /* (collections, TMDB key, remove it, the Nuvio key, Trakt, remove it, streaming server, the Usenet provider, remove it;
    then the Live TV playlists, and the rows that add one, fetch them again) */
@@ -784,12 +789,66 @@ static void tick_toggle(int i) {
   home_refresh();
   tick_fill(&cats[S.cat].opts[S.idx]);
 }
+/* Settings > Search: where the results come from (a tick each, as the catalogues of Home rows), and the language */
+static SearchFrom searchFrom[HOME_ADDON_MAX];
+static int nsearchFrom, nsearch;
+static int is_from_ticks(const Setting *o) {
+  return !strcmp(o->k, "searchFrom");
+}
+static int from_ticked(int i) {
+  return searchFrom[i].on;
+}
+static void from_fill(const Setting *o) {
+  nsearchFrom = sb_search_from(searchFrom, HOME_ADDON_MAX);
+  for (int i = 0; i < nsearchFrom; i++)
+    tickOpts[i] = (Opt){ searchFrom[i].key, searchFrom[i].name };
+  set_s(&tickPicker, "__fromTicks", o->lb, "", tickOpts, nsearchFrom, "");
+}
+static void from_toggle(int i) {
+  if (!sb_search_from_set(searchFrom, nsearchFrom, i, !searchFrom[i].on)) {
+    toast(T("Keep at least one ticked"), 2000, NULL);
+    return;
+  }
+  sound_play(SND_TOGGLE);
+  search_forget();
+  S.dirty = 1;
+  from_fill(&cats[S.cat].opts[S.idx]);
+}
+static void search_opts(void) {
+  static char autoName[96];
+  nsearch = 0;
+  nsearchFrom = sb_search_from(searchFrom, HOME_ADDON_MAX);
+  if (nsearchFrom > 1)
+    set_s(&searchS[nsearch++], "searchFrom", "Results from", "Only the ones ticked are asked when you search", HMORE, 1,
+          "");
+  Setting *s = &searchS[nsearch++];
+  set_s(s, "sugLang", "Language of the suggestions", "The words shown while you type, and the titles IMDb finds",
+        langS[0].opts, langS[0].nopts, "auto");
+  for (int i = 0; i < langS[0].nopts && i < 40; i++)
+    s->dyn[i] = langS[0].opts[i];
+  snprintf(autoName, sizeof autoName, "%s", T1("Auto ({lang})", "lang", i18n_lang_name(i18n_lang())));
+  s->dyn[0].lb = autoName;
+  s->opts = s->dyn;
+  int sc = cat_of(searchS);
+  if (sc < 0)
+    return;
+  cats[sc].n = nsearch;
+  if (S.cat == sc && S.idx >= nsearch) {
+    S.idx = nsearch - 1;
+    if (S.zone == 2)
+      S.zone = 1;
+  } else if (S.cat == sc && S.zone == 2 && is_from_ticks(&searchS[S.idx])) {
+    from_fill(&searchS[S.idx]);
+    S.pick = S.pick < nsearchFrom ? S.pick : nsearchFrom - 1;
+  }
+}
 static void home_refresh(void) { /* the addons or the choices changed: the rows, the focus kept on the one it is on */
   int hc = cat_of(homeS), held = hc >= 0 && S.cat == hc && S.idx >= 0 && S.idx < nhome;
   char k[sizeof homeS[0].k] = "";
   if (held)
     snprintf(k, sizeof k, "%s", homeS[S.idx].k);
   home_opts();
+  search_opts();
   if (hc < 0)
     return;
   cats[hc].n = nhome;
@@ -2133,13 +2192,14 @@ static void build(void) {
     s->nopts = n;
   }
   home_opts();
+  search_opts();
   int nl = lang_opts(), nk = keys_opts(), na = addon_opts(), nr = recs_opts();
   set_act(&acctS[0], "__logout", "Log out", S.acct);
   acctS[0].raw = 1;
   int nprof = prof_opts();
   int nab = about_opts();
   /* grouped by task: what you watch, what the screens look like, account and system; Log out on its own, last */
-  Cat c[NCAT] = {
+  Cat c[] = {
     { "Watch", "Preferences", "g_heart", "Audio, subtitles, resolution, source quality", NULL, prefS, PB_N,
       0 }, /* (the counts: play_layout) */
     { "Watch", "Autoplay", "g_bolt", "Plays a stream by itself", NULL, autoS, AB_N, 0 },
@@ -2151,6 +2211,7 @@ static void build(void) {
       "look", lookS, nlook, 0 },
     { "Screens", "Tabs", "set_tabs", "Choose which tabs to show", NULL, tabS, ntabs, 0 },
     { "Screens", "Home rows", "ph_home", "Choose the addons, their catalogues and the order", NULL, homeS, nhome, 0 },
+    { "Screens", "Search", "ph_search", "Where the results come from, and their language", NULL, searchS, nsearch, 0 },
     { "Screens", "Language", "set_lang", "The language of the app", NULL, langS, nl, 0 },
     { "Account and system", "Account", "set_acct", "Stremio or Nuvio, and your profiles", NULL, profS, nprof, 0 },
     { "Account and system", "Addons", "set_addon", "", NULL, addonS, na, 0 },
@@ -2158,6 +2219,7 @@ static void build(void) {
     { "Account and system", "About", "info", "Version, updates, logs and support", "about", supS, nab, 0 },
     { "", "Log out", "set_out", "", NULL, acctS, 1, 1 }
   };
+  _Static_assert(sizeof c / sizeof *c == NCAT, "NCAT is how many pages there are");
   ncat = 0;
   for (int i = 0; i < NCAT; i++)
     if (c[i].opts != keyS || nk)
@@ -2182,7 +2244,7 @@ static const char *cur_val(const Setting *o) {
     return sb_home_from() == HOME_FROM_ACCOUNT ? "account" : "here";
   if (!strcmp(o->k, "homeAddon"))
     return sb_home_addon();
-  if (!strcmp(o->k, "homeOrder") || is_home_ticks(o))
+  if (!strcmp(o->k, "homeOrder") || is_home_ticks(o) || is_from_ticks(o))
     return "";
   if (!strcmp(o->k, "autoAddonOrder"))
     return ""; /* (its words are val_text's, made again with prioGen; the stored list is long to compare every frame) */
@@ -2221,9 +2283,14 @@ static const char *val_text(const Setting *o, char *buf, size_t cap) {
     snprintf(buf, cap, "%d", homeOrdN);
     return buf;
   }
-  if (is_home_ticks(o)) {
+  if (is_home_ticks(o) || is_from_ticks(o)) {
     char a[12], b[12];
-    int all, on = home_shown_of(o->k + sizeof HOME_TICKS - 1, &all);
+    int all = nsearchFrom, on = 0;
+    if (is_home_ticks(o))
+      on = home_shown_of(o->k + sizeof HOME_TICKS - 1, &all);
+    else
+      for (int i = 0; i < nsearchFrom; i++)
+        on += from_ticked(i);
     snprintf(a, sizeof a, "%d", on);
     snprintf(b, sizeof b, "%d", all);
     snprintf(buf, cap, "%s", on ? T2("{a} of {n} on", "a", a, "n", b) : T("Off"));
@@ -2742,6 +2809,8 @@ static void set_val(Setting *o, const char *v, int dir) {
     board_hero_changed(); /* Home's billboard from the catalogue chosen (or the Top picks) */
   if (!strcmp(o->k, "homeLayout"))
     recs_rows_again(); /* "Card opens after" is there only with the cinematic Home */
+  if (!strcmp(o->k, "sugLang"))
+    search_forget(); /* the titles found so far are in the other language */
   if (!strcmp(o->k, "homeCollections")) {
     home_changed();
     return;
@@ -2796,6 +2865,8 @@ static float right_w(const Setting *o,
 #define DS_LH 32.0f
 /* the words under a row: only About's rows and the best stream's (its connection measured) keep them */
 static int keep_ds(const Setting *o) {
+  if (o >= searchS && o < searchS + nsearch)
+    return 1;
   return (o >= supS && o < supS + sizeof supS / sizeof *supS) || (o >= homeS && o < homeS + nhome) ||
          !strcmp(o->k, "autoBest") || !strcmp(o->k, "autoBestMode") || !strcmp(o->k, "autoBestWait") ||
          !strcmp(o->k, "__bestLang") || !strcmp(o->k, "autoBestOrder") || !strcmp(o->k, "autoAddonOrder") ||
@@ -3317,7 +3388,7 @@ static const Setting *pick_setting(void) {
     return &tvPicker;
   if (ordMode)
     return &orderPicker;
-  if (is_home_ticks(&cats[S.cat].opts[S.idx]) && tickPicker.nopts)
+  if ((is_home_ticks(&cats[S.cat].opts[S.idx]) || is_from_ticks(&cats[S.cat].opts[S.idx])) && tickPicker.nopts)
     return &tickPicker;
   const Setting *o = &cats[S.cat].opts[S.idx];
   if (is_font_row(o) && fontPicker.nopts)
@@ -3607,6 +3678,8 @@ static void open_pick(void) {
     ord_open(!strcmp(o->k, "autoAddonOrder") ? ORD_ADDONS : !strcmp(o->k, "homeOrder") ? ORD_HOME : ORD_CRITERIA);
   if (is_home_ticks(o))
     tick_fill(o);
+  if (is_from_ticks(o))
+    from_fill(o);
   languagePicker.nopts = 0;
   languageAll = 0;
   languageQuery[0] = 0;
@@ -3716,7 +3789,10 @@ static int key(int k) {
       if (is_only_filter(o)) /* Off: the languages ticked are forgotten, so the next choice starts clean */
         store_set_node("streamOnlyLangs", cJSON_CreateArray());
       if (o == &tickPicker) { /* ticks: the page stays */
-        tick_toggle(S.pick);
+        if (is_from_ticks(&cats[S.cat].opts[S.idx]))
+          from_toggle(S.pick);
+        else
+          tick_toggle(S.pick);
         return 1;
       }
       if (!strcmp(o->k, "prefQuality")) { /* ticks: the page stays; the last tick cannot be taken off */
@@ -3826,7 +3902,7 @@ static int key(int k) {
     return 1;
   } else if ((k == K_LEFT || k == K_RIGHT) && op &&
              (!strcmp(op->k, "autoBestOrder") || !strcmp(op->k, "autoAddonOrder") || !strcmp(op->k, "homeOrder") ||
-              is_ticks(op) || is_home_ticks(op))) {
+              is_ticks(op) || is_home_ticks(op) || is_from_ticks(op))) {
     if (k == K_RIGHT)
       open_pick();
     else
