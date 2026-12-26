@@ -307,6 +307,7 @@ static int vsyncOn
 #include "core/store.h"
 #include "core/migrate.h"
 #include "core/i18n.h"
+#include "core/shortcuts.h"
 #include "core/stremio.h"
 #include "core/sync.h"
 #include "core/watchnext.h"
@@ -1560,6 +1561,9 @@ int main(int argc, char **argv) {
 #if SB_WATCH_NEXT
       watchnext_tick(1); /* (the film's last place: SDL stops this thread soon) */
 #endif
+#if SB_SHORTCUTS
+      shortcuts_away(); /* (SDL stops this thread soon) */
+#endif
       /* No app/UI tick or GL work while away. These are the callbacks that must still make progress. */
       net_pump();
       store_pump();
@@ -1738,6 +1742,9 @@ int main(int argc, char **argv) {
         app_open_external(getenv("SB_OPEN"), "");
     }
     app_link_tick();
+#if SB_SHORTCUTS
+    shortcuts_tick();
+#endif
     if (frame == 90 && getenv("SB_PLAY")) {
       Stream st;
       memset(&st, 0, sizeof st);

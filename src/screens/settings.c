@@ -514,7 +514,7 @@ static Setting prefBase[PB_N], prefS[PB_N], autoBase[AB_N], autoS[AB_N];
 #define MAXROWS MAX_ADDON_ROWS
 /* one array per line: a change to one array's size touches only its own line, so pull requests that each add a row to a
    different category do not conflict here */
-static Setting playBase[21], playS[22]; /* (and the Trailer row) */
+static Setting playBase[22], playS[23]; /* (and the Trailer row) */
 static Setting subsS[16];
 static Setting audS[5];
 static Setting
@@ -1788,6 +1788,8 @@ static void play_layout(void) {
       playS[n++] = playBase[16];
     if (i == 1)
       playS[n++] = playBase[8]; /* skip intro by itself: beside the next episode's */
+    if (i == 2 && !form_touch())
+      playS[n++] = playBase[21]; /* the sleep timer's button (a phone has it in the player's menu) */
     if (i == 2 && video_rate_supported() && !form_touch()) /* (a finger held on the film always does it) */
       playS[n++] = playBase[13];
 #if defined(__ANDROID__)
@@ -2033,6 +2035,8 @@ static void build(void) {
         OO, 2, "false");
   set_s(&playBase[14], "matchFrameRate", "Match the film's frame rate",
         "The TV switches to the film's refresh rate; the screen goes black for a moment", OO, 2, "false");
+  set_s(&playBase[21], "sleepTimer", "Sleep timer",
+        "A button in the player: pause after 15 to 90 minutes, or stop at the end of the episode", OO, 2, "false");
   set_s(&playBase[13], "holdToBoost", "Hold Play/Pause for 2x",
         "Hold while playing; release to restore the previous speed", OO, 2, "false");
   set_s(&playBase[18], "bgAudio", "Play in the background",
@@ -2188,6 +2192,12 @@ static void build(void) {
   if (plat_watch_next_ok())
     set_s(&lookS[nlook++], "watchNextRow", "Continue Watching on the TV's home screen",
           "What you are watching, in the launcher's own row. Not shown while a profile or a PIN is asked for", OO, 2,
+          "false");
+#endif
+#if SB_SHORTCUTS
+  if (form_touch())
+    set_s(&lookS[nlook++], "iconTitle", "Name the title on the app's icon",
+          "Holding the app's icon shows what you were watching. Anyone with the phone in hand can see it", OO, 2,
           "false");
 #endif
   if (!form_touch()) /* (a phone's page is another) */

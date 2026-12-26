@@ -65,6 +65,7 @@
 #include "core/hproxy.h"
 #include "core/stallwatch.h"
 #include "core/addons.h"
+#include "core/sleeptimer.h"
 #include "core/subsync.h"
 #include "core/clockfmt.h"
 #include "core/epid.h"
@@ -812,11 +813,21 @@ int player_away_sound(void) {
 }
 #endif
 /* a desktop window gone away with the film playing on (core/app.c): the place is saved when it leaves, and every 10 s
-   while it stays away, since the player does not tick then */
+   while it stays away, since the player does not tick then; the sleep timer pauses it here too */
+static SleepTimer sleepT;
 void player_away_save(int leaving) {
   if (!P.open || P.closing)
     return;
   VidState s = video_state();
+  if (!leaving && sleep_tick(&sleepT, now_()) == SLEEP_NOW) {
+    P.prompt.autoN = 0; /* (no next episode by itself on the return) */
+    P.endGoAt = 0;
+    if (s != VID_PAUSED) {
+      video_pause();
+      save_progress(1);
+    }
+    return;
+  }
   if (leaving ? (s == VID_PLAYING || s == VID_BUFFERING || s == VID_PAUSED)
               : (s == VID_PLAYING && now_() - P.lastSave >= 10))
     save_progress(leaving);
@@ -4331,6 +4342,22 @@ static int next_source_ok(void) { /* (not in Kids mode, as Sources: it keeps to 
 static int live_key(void) {
   return live_tv() ? 1 | (P.lw.behind > 0) << 1 | (P.nEmb || P.nExt) << 2 : 0;
 }
+/* The sleep timer (Settings > Playback > Sleep timer; a phone has it in its menu): each press of its button chooses
+   the next time, then "End of the episode". When it is up the film is paused, its place saved */
+static int sleep_btn_on(void) {
+  return !P.isTrailer && (form_touch() || sleepT.mode || !strcmp(store_get("sleepTimer", "false"), "true"));
+}
+static void sleep_label(char *out, size_t cap) {
+  char n[8];
+  int left = sleep_left(&sleepT, now_());
+  snprintf(n, sizeof n, "%d", left);
+  if (!sleepT.mode)
+    snprintf(out, cap, "%s", T("Sleep timer"));
+  else if (sleepT.mode == SLEEP_EPISODE)
+    snprintf(out, cap, "%s", T("Sleep: end of episode"));
+  else
+    snprintf(out, cap, "%s", T1("Sleep: {n} min", "n", n));
+}
 static void build_btns(void) {
   const char *fid = P.nbtn && P.bIdx < P.nbtn ? P.btns[P.bIdx].id
                                               : NULL; /* the focus stays on the same button when the row changes */
@@ -4388,6 +4415,11 @@ static void build_btns(void) {
     B("subs", "p_subs", T("Subtitles"), 0);
   if (!P.isTrailer)
     B("aud", "p_aud", T("Audio"), 0);
+  if (sleep_btn_on()) {
+    char sl[48];
+    sleep_label(sl, sizeof sl);
+    B("slp", "p_sleep", sl, 0);
+  }
   const char *am = !strcmp(P.aspect, "fill") ? "Fill the screen" : !strcmp(P.aspect, "zoom") ? "Zoom" : "Original";
   B("asp", "p_asp", T(am), 0);
 #undef B
@@ -4776,7 +4808,7 @@ static void check_prompt(void) {
     P.prompt.b[1].main = 1;
     P.prompt.nbtn = 2;
     /* credits + autoplay on: "Next episode" fills up and plays by itself unless you pick something */
-    if (P.next.has && strcmp(store_get("bingeWatch", "true"), "false") &&
+    if (P.next.has && sleepT.mode != SLEEP_EPISODE && strcmp(store_get("bingeWatch", "true"), "false") &&
         strcmp(store_get("enableNextVideo", "true"), "false")) {
       P.prompt.autoN = 1;
       P.prompt.t0 = P.prompt.tick = now_();
@@ -6731,6 +6763,11 @@ static int live_tick(VidState vs, float dt) {
   return 0;
 }
 static void next_source(void);
+static void sleep_press(void) {
+  sleep_step(&sleepT, now_(), P.next.has);
+  build_btns(); /* (its label says what is chosen) */
+  arm_hide();
+}
 static void act(const char *id) {
   if (!strcmp(id, "pp"))
     toggle();
@@ -6740,6 +6777,8 @@ static void act(const char *id) {
     from_start();
   else if (!strcmp(id, "asp"))
     next_aspect();
+  else if (!strcmp(id, "slp"))
+    sleep_press();
   else if (!strcmp(id, "nxt"))
     next_auto();
   else if (!strcmp(id, "nsrc"))
@@ -8670,6 +8709,8 @@ static void close_player(int goNext, int goSim) {
   closeT0 = now_();
   sx_begin_quick(0); /* the player's logo moves back to the page */
   closeNext = goNext;
+  if (!goNext && sleepT.mode == SLEEP_EPISODE)
+    sleepT.mode = SLEEP_OFF; /* (it was about this film, not one opened later) */
   closeSim = goSim;
   P.ssOn = 0;
   P.sk.tok = 0;
@@ -9222,6 +9263,24 @@ void player_pip_tick(void) {
   video_pip_sub(tx);
 }
 #endif
+static void sleep_timer_tick(void) {
+  static int shown;
+  int left = sleep_left(&sleepT, now_()), what = sleep_tick(&sleepT, now_());
+  if (what == SLEEP_NOW && P.open && !P.closing) {
+    P.prompt.autoN = 0; /* (no next episode by itself over a paused film) */
+    P.endGoAt = 0;
+    if (!paused()) {
+      video_pause();
+      save_progress(1);
+      toast(T("Paused by the sleep timer"), 6000, NULL);
+    }
+    show_osd(0);
+  } else if (what == SLEEP_WARN && P.open && P.live && !P.closing && !paused())
+    toast(T("The sleep timer pauses in a minute"), 5000, NULL);
+  if (P.open && left != shown) /* the button says how long is left */
+    build_btns();
+  shown = left;
+}
 void player_tick(float dt) {
 #if SB_PIP
   player_pip_tick();
@@ -9243,6 +9302,7 @@ void player_tick(float dt) {
   }
   if (preview_time() < 0)
     seek_preview_clear();
+  sleep_timer_tick();
   if (P.open && tizen_audio_source_failed()) {
     toast(T("Alternate audio failed. Original audio restored"), 3500, NULL);
     refresh_tray(3);
@@ -9658,7 +9718,7 @@ void player_tick(float dt) {
       save_progress(1);
       mark_watched(1);
       if (strcmp(store_get("bingeWatch", "true"), "false") && strcmp(store_get("enableNextVideo", "true"), "false") &&
-          P.next.has)
+          P.next.has && sleepT.mode != SLEEP_EPISODE)
         P.endGoAt = now_() + 0.6;
       else
         close_player(0, 0);
@@ -12724,6 +12784,11 @@ static void ph_geo(void) {
 #endif
     if (next_source_ok())
       ph_row_add("nsrc", T("Next source"), 0);
+    if (sleep_btn_on()) {
+      char sl[48];
+      sleep_label(sl, sizeof sl);
+      ph_row_add("slp", sl, sleepT.mode != 0);
+    }
     ph_row_add("nerd", T("Stats for nerds"), nerds_on());
     for (int i = 0; i < nm; i++) {
       char lb[48];
@@ -13599,7 +13664,7 @@ void player_touch(int type, float x, float y) {
       for (int i = 0; i < PHG.nrow; i++)
         if (ph_hit(&PHG.row[i].r, x, y) && ph_hit(&PHG.panel, x, y)) {
           const char *id = PHG.row[i].id;
-          P.menu = 0;
+          P.menu = !strcmp(id, "slp"); /* (stays: each tap is the next time, its row says which) */
           ph_do(id);
           return;
         }

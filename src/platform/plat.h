@@ -156,6 +156,10 @@ void plat_orientation(int landscape);
 void plat_immersive(int on);
 void plat_haptic(int kind);
 void plat_safe_area(int *top, int *bottom, int *left, int *right);
+#if SB_SHORTCUTS
+/* the entries of the long press on the app's icon (core/shortcuts.c): a line each, what it opens, a tab, its name */
+void plat_shortcuts(const char *list);
+#endif
 int plat_open_url(const char *url);
 #ifdef __ANDROID__
 /* Settings > Playback > Player "Another app": url to a video player the user picks, with its title and the second to

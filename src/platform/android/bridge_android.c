@@ -1,5 +1,6 @@
 #include "platform/plat.h"
 #include "platform/mem.h"
+#include "core/shortcuts.h"
 #include "core/app.h"
 #include "core/form.h"
 #include "core/i18n.h"
@@ -459,4 +460,30 @@ unsigned plat_touch_cancel_event(void) {
     SDL_AtomicSet(&touchCancelEv, t);
   }
   return t > 0 ? (unsigned)t : 0;
+}
+/* SbShortcuts.take: an entry of the icon's long press was tapped, on the UI thread */
+JNIEXPORT void JNICALL Java_tv_stremioorigin_app_SbShortcuts_nativeOpen(JNIEnv *e, jclass c, jstring what) {
+  (void)c;
+  const char *s = what ? (*e)->GetStringUTFChars(e, what, NULL) : NULL;
+  if (!s)
+    return;
+  shortcuts_open(s);
+  (*e)->ReleaseStringUTFChars(e, what, s);
+}
+void plat_shortcuts(const char *list) {
+  JNIEnv *e = env();
+  jclass c = e ? (*e)->FindClass(e, "tv/stremioorigin/app/SbShortcuts") : NULL;
+  jmethodID m = c ? (*e)->GetStaticMethodID(e, c, "list", "([B)V") : NULL;
+  jsize n = (jsize)strlen(list);
+  jbyteArray a = m ? (*e)->NewByteArray(e, n) : NULL; /* (bytes: a title may have what NewStringUTF does not take) */
+  if (a)
+    (*e)->SetByteArrayRegion(e, a, 0, n, (const jbyte *)list);
+  if (a && !(*e)->ExceptionCheck(e))
+    (*e)->CallStaticVoidMethod(e, c, m, a);
+  if (e && (*e)->ExceptionCheck(e))
+    (*e)->ExceptionClear(e);
+  if (a)
+    (*e)->DeleteLocalRef(e, a);
+  if (c)
+    (*e)->DeleteLocalRef(e, c);
 }

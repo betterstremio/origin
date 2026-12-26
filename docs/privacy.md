@@ -112,6 +112,12 @@ other User-Agents, and a stream request can carry headers that the addon supplie
   pictures. A picture that is not on a public picture server is not given, as its address can carry a key of yours.
   Nothing is given while Origin asks for a profile or a PIN when it starts, or in Kids mode. Turning it off, or signing
   out, takes the titles away.
+- **The app's icon on an Android phone or tablet**: holding it lists Search, My List and Continue Watching. The list is
+  given to the phone's launcher, another app, which keeps it and shows it without Origin. It names no title unless you
+  turn on Settings > Appearance > "Name the title on the app's icon" (off by default): then the launcher gets the name
+  and the id of the first title in your Continue Watching. Even then none is named when the account has several profiles
+  or a PIN, in Kids mode, or signed out. Turning it off or signing out replaces it, also on an entry you put on the home
+  screen.
 - **Live TV playlists**: only if you add your own M3U link or Xtream Codes login in Settings > Keys. Origin then asks
   the server in that link, and only that server, for the playlist: when you add it, again about every 12 hours while
   Live TV is on and nothing is playing, and when you choose "Refresh playlists now". For an Xtream login Origin builds
