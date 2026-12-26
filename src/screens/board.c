@@ -3305,8 +3305,16 @@ static void card_focus(int r, int c) {
   hero_soon(b, 150);
   row_more(b, r);
 }
+int board_card_opens(void) {
+  Board *b = cur();
+  return !cards_keep_size() || !b || spotOn(b) || b->rowIdx >= b->n || b->rows[b->rowIdx].wide;
+}
 static void card_open_tick(Board *b, float dt) {
   const Row *r = b->rowIdx < b->n ? &b->rows[b->rowIdx] : NULL;
+  if (r && !r->wide && cards_keep_size()) { /* a poster never opens into the wide box */
+    tween_set(&b->exp, 0);
+    return;
+  }
   int here = r && r->col < r->items.n && focusOn(b) && !app_overlay;
   if (here && b->exp.to >= 1 && b->expRow != b->rowIdx && !r->wide && !r->ntiles) {
     b->expRow = b->rowIdx;
