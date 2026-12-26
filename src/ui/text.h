@@ -28,7 +28,7 @@ int text_user_font(const char *path, int index);
 
 typedef struct {
   GLuint tex; /* alpha texture of the whole line (0 while it is being made) */
-  int w, h; /* texture size in layout units (the line box: ascent + descent) */
+  int w, h; /* texture size in layout units (the line box, taller when a letter's tail goes below it) */
   float width; /* advance width of the text in layout units */
   int baseline; /* baseline offset from the top of the box */
   int ellipsis; /* 1 when the text was cut to fit */
@@ -67,6 +67,7 @@ int text_draw_wrapped(const char *utf8, float x, float y, float maxW, int maxLin
                       float tracking, int align, float lineHeight);
 /* whether every line of the wrap is rasterised (asks for the missing ones; drawing shows a paragraph only whole) */
 int text_wrapped_ready(const char *utf8, float maxW, int maxLines, int px, int weight, float tracking);
+int text_pending(void); /* lines asked for are still being made: a frame soon shows them */
 /* how many lines the wrap would take (for layout), without drawing */
 int text_wrap_count(const char *utf8, float maxW, int maxLines, int px, int weight, float tracking);
 

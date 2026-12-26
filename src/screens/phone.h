@@ -75,6 +75,7 @@ int phone_pictures_in(void); /* the last frame drew pictures and none was still 
 void phone_poster(const Item *it, float x, float y, float w, float h); /* a title's poster card */
 void phone_wide(const Item *it, float x, float y, float w,
                 float h); /* a Continue Watching card: its backdrop, name and progress */
+float phone_button_w(const char *label); /* the least width that shows its label whole, beside an icon */
 float phone_button(const char *label, const char *icon, float x, float y, float w, float h, int primary, HitFn act,
                    int a, int b); /* a pill button; its width (w 0: fits) */
 void phone_press_scale(int pressed, float x, float y, float w,

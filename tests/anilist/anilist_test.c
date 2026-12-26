@@ -70,9 +70,11 @@ unsigned net_file(const char *path, NetCb cb, void *ud) { /* the cache is read a
 static NetCb sentCb;
 static void *sentUd;
 static int sent;
+static char sentBody[4096];
 unsigned net_post_hdr_t(const char *url, const char *body, const char *contentType, const char *headers, int timeoutMs,
                         NetCb cb, void *ud) {
-  (void)url, (void)body, (void)contentType, (void)headers, (void)timeoutMs;
+  snprintf(sentBody, sizeof sentBody, "%s", body);
+  (void)url, (void)contentType, (void)headers, (void)timeoutMs;
   sentCb = cb;
   sentUd = ud;
   sent++;
@@ -102,6 +104,16 @@ static void on_info(const AlInfo *in, int cached, void *ud) {
   gotInfo = in != NULL;
   gotId = in ? in->id : 0;
   snprintf(gotGenre, sizeof gotGenre, "%s", in && in->ngenres ? in->genres[0] : "");
+}
+static int listed;
+static char firstId[64];
+static void on_list(ItemList *l, int cached, void *ud) {
+  (void)cached, (void)ud;
+  calls++;
+  listed = l->n;
+  snprintf(firstId, sizeof firstId, "%s", l->n ? l->items[0].id : "");
+  free(l->items);
+  free(l);
 }
 static int cache_files(void) {
   int n = 0;
@@ -144,6 +156,35 @@ int main(int argc, char **argv) {
   int before = sent;
   anilist_media_info(23, on_info, NULL);
   CHECK(calls == 1 && gotId == 23 && sent == before, "asked again: answered from the cache");
+
+  /* the seasons: December's is autumn, and the one after it is the next year's winter */
+  int year = 2026;
+  CHECK(!strcmp(season_of(11, 0, &year), "FALL") && year == 2026, "December is in the autumn season");
+  CHECK(!strcmp(season_of(11, 1, &year), "WINTER") && year == 2027, "after it: winter, of the next year");
+  CHECK(!strcmp(season_of(0, 1, &year), "SPRING") && year == 2027, "January: spring comes next, the same year");
+  time_t t = time(NULL);
+  struct tm *tm = localtime(&t);
+  char want[80];
+  year = tm->tm_year + 1900;
+  const char *season = season_of(tm->tm_mon, 1, &year);
+  snprintf(want, sizeof want, "season:%s,seasonYear:%d,status:NOT_YET_RELEASED,", season, year);
+  anilist_row(AL_ROW_NEXT_SEASON, "", on_list, NULL);
+  CHECK(strstr(sentBody, want), "\"Coming next season\" asks for the next season");
+  answer(200, "{\"data\":{\"Page\":{\"media\":[]}}}");
+
+  /* a title's recommendations and a studio's titles: the adult ones are left out */
+  calls = 0;
+  anilist_row(AL_ROW_RECS_FOR, "11617", on_list, NULL);
+  CHECK(strstr(sentBody, "isAdult"), "the recommendations say which are adult");
+  answer(200,
+         "{\"data\":{\"Media\":{\"recommendations\":{\"nodes\":[{\"mediaRecommendation\":{\"id\":1,\"isAdult\":true}},"
+         "{\"mediaRecommendation\":{\"id\":2,\"isAdult\":false}},{\"mediaRecommendation\":null}]}}}}");
+  CHECK(calls == 1 && listed == 1 && !strcmp(firstId, "anilist:2"), "an adult recommendation is left out");
+  calls = 0;
+  anilist_row(AL_ROW_STUDIO, "Passione", on_list, NULL);
+  CHECK(strstr(sentBody, "isAdult"), "a studio's titles say which are adult");
+  answer(200, "{\"data\":{\"Studio\":{\"media\":{\"nodes\":[{\"id\":3,\"isAdult\":true},{\"id\":4}]}}}}");
+  CHECK(calls == 1 && listed == 1 && !strcmp(firstId, "anilist:4"), "an adult title of the studio is left out");
 
   printf("%d checks, %d failed\n", checks, fails);
   return fails != 0;
