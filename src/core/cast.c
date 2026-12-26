@@ -1,6 +1,7 @@
 /* Cast receiver (cast.h). Everything happens in cast_tick on the main thread over non-blocking sockets: the
    discovery answer, the WebSocket handshake and frames, pairing, the commands and the state sent back. */
 #include "core/cast.h"
+#include "core/sockgone.h"
 #include "core/wsframe.h"
 #include "cJSON.h"
 #include <stdio.h>
@@ -43,6 +44,7 @@ typedef struct {
 } Client; /* trHash: the tracks last told */ /* msg: a message arriving in fragments */
 static CastHooks H;
 static int udp = -1, lis = -1, on;
+static double reopenAt; /* when the two ports are opened again (the system took them away); 0: they are well */
 static Client C[MAXC];
 static char tvId[40], mac[24], code[8];
 static int codeFor = -1, wrong, lockouts; /* wrong: misses since the last lock or pairing; lockouts: locks in a row */
@@ -612,13 +614,7 @@ static void states(double now) {
   }
 }
 
-int cast_start(const CastHooks *h) {
-  if (on)
-    return 1;
-  H = *h;
-  for (int i = 0; i < MAXC; i++)
-    C[i].fd = -1;
-  ids();
+static void sockets_open(void) {
   int one = 1;
   struct sockaddr_in a;
   memset(&a, 0, sizeof a);
@@ -645,6 +641,22 @@ int cast_start(const CastHooks *h) {
     } else
       nonblock(lis);
   }
+}
+static void sockets_close(void) {
+  if (udp >= 0)
+    close(udp);
+  if (lis >= 0)
+    close(lis);
+  udp = lis = -1;
+}
+int cast_start(const CastHooks *h) {
+  if (on)
+    return 1;
+  H = *h;
+  for (int i = 0; i < MAXC; i++)
+    C[i].fd = -1;
+  ids();
+  sockets_open();
   on = udp >= 0 || lis >= 0;
   fprintf(stderr, "[cast] receiver: discovery %s, control %s, mac %s\n", udp >= 0 ? "on" : "off",
           lis >= 0 ? "on" : "off", mac[0] ? "known" : "unknown");
@@ -654,6 +666,14 @@ void cast_tick(void) {
   if (!on)
     return;
   double now = mono();
+  static int bad;
+  if (reopenAt && now >= reopenAt) { /* both: the phones look for the one and connect to the other */
+    sockets_close();
+    sockets_open();
+    reopenAt = lis >= 0 ? 0 : now + 1; /* (not free: tried again in a moment) */
+    if (lis >= 0)
+      fprintf(stderr, "[cast] the system had closed the receiver's ports: open again\n");
+  }
   if (udp >= 0)
     for (int k = 0; k < 8; k++) {
       char b[64];
@@ -678,8 +698,11 @@ void cast_tick(void) {
       struct sockaddr_in from;
       socklen_t fl = sizeof from;
       int fd = accept(lis, (struct sockaddr *)&from, &fl);
-      if (fd < 0)
+      if (fd < 0) {
+        if (sock_gone(lis, errno, &bad))
+          reopenAt = now;
         break;
+      }
       int slot = -1;
       for (int i = 0; i < MAXC; i++)
         if (C[i].fd < 0) {
@@ -766,10 +789,7 @@ void cast_stop(void) {
   for (int i = 0; i < MAXC; i++)
     if (C[i].fd >= 0)
       drop(&C[i]);
-  if (udp >= 0)
-    close(udp);
-  if (lis >= 0)
-    close(lis);
-  udp = lis = -1;
+  sockets_close();
+  reopenAt = 0;
   on = 0;
 }
