@@ -28,7 +28,7 @@ int text_user_font(const char *path, int index);
 
 typedef struct {
   GLuint tex; /* alpha texture of the whole line (0 while it is being made) */
-  int w, h; /* texture size in layout units (the line box: ascent + descent) */
+  int w, h; /* texture size in layout units (the line box, taller when a letter's tail goes below it) */
   float width; /* advance width of the text in layout units */
   int baseline; /* baseline offset from the top of the box */
   int ellipsis; /* 1 when the text was cut to fit */
