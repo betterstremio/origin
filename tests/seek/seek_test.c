@@ -21,9 +21,9 @@ static void video_seek_now(double t, int exact) { (void)t; (void)exact; assert(0
 static int tlog(void) { return 0; }
 static void arm_hide(void) {}
 static void resume_drop(void) {}
-/* (a film: it begins at 0 and has no live to be behind) */
+static double from; /* (a film begins at 0; a live channel's window moves on) */
 static double dur_from(void) {
-  return 0;
+  return from;
 }
 static void live_moved(void) {}
 static int at_live(void) {
@@ -112,5 +112,16 @@ int main(void) {
   duration = 0;
   seek_by(1);
   assert(P.seekT < 0 && !P.skOn && sends == 0);
+
+  /* a live channel, back to the oldest it keeps: some of that is gone when the press is sent */
+  reset(320);
+  from = 100;
+  duration = 250;
+  P.seekT = 100;
+  commit_seek();
+  assert(sends == 1 && sent == 103);
+  P.seekT = 200;
+  commit_seek();
+  assert(sends == 2 && sent == 200);
   return 0;
 }
