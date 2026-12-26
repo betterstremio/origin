@@ -311,7 +311,7 @@ static void watch(const Item *it) {
     app_open_item(it);
 }
 int live_opens_now(void) {
-  return !strcmp(store_get("liveOpen", "page"), "play");
+  return strcmp(store_get("liveOpen", "play"), "page") != 0;
 }
 void livelist_open(const Item *it) {
   if (!it || !it->id[0])

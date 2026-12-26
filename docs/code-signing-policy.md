@@ -21,6 +21,8 @@ projects build them, keeping any signature they already have, or as built here f
 - `fallback/vulkan-1.dll`: the [Khronos Vulkan loader](https://github.com/KhronosGroup/Vulkan-Loader)
 - `libsbengine.dll`: the [Nuvio Engine](https://github.com/NuvioMedia/nuvio-engine) torrent engine, built from its source
   with the patches in `tools/engine/`
+- `libseekpreview.dll`: the pictures over the seek bar, a small [FFmpeg](https://ffmpeg.org/) built from its source with
+  `tools/build-ffmpeg.sh`
 
 Their licences and versions are in [third_party/licenses/README.txt](../third_party/licenses/README.txt); the Nuvio Engine
 revision is pinned in [tools/build-engine.sh](../tools/build-engine.sh).

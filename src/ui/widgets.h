@@ -55,9 +55,13 @@ int card_is_channel(const Item *it); /* a Live TV channel: a 16:9 tile that neve
 int card_fit(const Item *it, int wide);
 void card_prep(CardPrep *cp, const Item *it, int wide, const char *artOverride);
 /* Continue Watching: the episode a card will play ("S3 E16", "E17" for anime) into out, 1 when there is one (a film, or
-   a card that is not Continue Watching, has none); and its badge, drawn over the top corner of the card x,y,w */
+   a card that is not Continue Watching, has none), or the countdown to an episode that is not out yet ("Airs in 7
+   days"); and its badge, drawn over the top corner of the card x,y,w */
+#define CARD_TAG 96 /* room for it in any language */
 int card_ep_tag(const Item *it, char *out, size_t cap);
-void card_ep_badge(const char *tag, float x, float y, float w, float a);
+int card_badge_size(const char *tag, int size, int least, float room); /* the text size at which it fits in room */
+#define CARD_MARK 50 /* a poster's saved mark, in the other corner */
+void card_ep_badge(const char *tag, float x, float y, float w, float taken, float a);
 int card_draw_prep(const Item *it, const CardPrep *cp, float x, float y, float w, float h, int wide, int label,
                    int loadArt);
 /* the same at any size (the boards' rows: 300x450 and 500x281); returns 1 when the art is in, 0 while it waits, -1 when

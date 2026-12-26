@@ -66,15 +66,29 @@ Samsung: see [the Samsung guide](tizen.md#build).
 
 ## Seek previews
 
-Android and webOS packaging builds the separate libseekpreview library with the target compiler.
+Android, webOS and Windows packaging builds the separate libseekpreview library with the target compiler.
 The sound converter and seek decoder share FFmpeg 7.1.1 and its verified archive in
 `$ORIGIN_BUILD/src`. A failed download or checksum tries the MacPorts mirror, which can be
 overridden with `FFMPEG_MIRROR` (the directory containing the archive). Builds use separate
 target and library directories under `$ORIGIN_BUILD/ffmpeg` or `FFMPEG_WORK`.
 The preview build enables the Matroska and MOV/MP4 demuxers and H.264 and HEVC decoders.
 The webOS build uses Cortex-A9 with the softfp ABI and an explicit NEON directive for the
-assembler. On x86, install NASM or YASM for the external assembly routines.
+assembler. On x86 and for Windows, install NASM or YASM for the external assembly routines (without one the decoders are
+slower).
 The app supplies the input through its own HTTP range reader.
+
+A film stays open between previews: its container and index are read once (`sp_open_v2`, ahead of the first seek when the
+setting is on), and each picture then reads its own key frame. The app asks the library how much memory a picture of the film
+takes (`sp_need_v2`) and shows none when that would leave the device less than 50 MB. Measured on a Mac, the most one picture
+took:
+
+| Film | Memory |
+| --- | --- |
+| HEVC 10-bit, 3840x2160 | 68 MB |
+| HEVC 10-bit, 3840x1608 | 46 MB |
+| H.264, 3840x2160 | 25 MB |
+| HEVC, 1920x1080 | 19 MB |
+| H.264, 1920x1080 | 10 MB |
 
 For a desktop development build, run the following after building the app. Use `.so` on Linux.
 The integration test needs SDL2 headers and an ffmpeg command with libx264 and libx265.

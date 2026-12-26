@@ -64,6 +64,8 @@ static struct {
   Item it, it_ep; /* it_ep: as given (an episode keeps its video id) */ /* page: risen from the foot of the title page
                                                                            (Down), not grown out of a button */
   int season, episode, stackSeason, sel; /* sel: 0 the show, 1 the season (the switch) */
+  RevWho who; /* what the reviews are asked by (IMDb's id and count) */
+  const cJSON *whoMeta; /* the details it was worked out from (compared only, never read) */
   const Reviews *rv;
   float from[5];
   Timer1 in, out;
@@ -153,14 +155,16 @@ static const cJSON *meta(void) {
 }
 static const cJSON *video(void) {
   const cJSON *v;
-  char vid[80];
   if (!is_ep())
     return NULL;
-  snprintf(vid, sizeof vid, "%s:%d:%d", R.it.id, R.season, R.episode);
   cJSON_ArrayForEach(v, js_arr(meta(), "videos"))
-    if (!strcmp(js_str(v, "id", ""), vid))
+    if (!strcmp(js_str(v, "id", ""), R.it.videoId))
       return v;
   return NULL;
+}
+/* the reviews of what is shown */
+static const Reviews *reviews_now(void) {
+  return reviews_get(is_ep() ? "series" : R.it.type, R.who.id, R.who.s, R.who.e);
 }
 /* "Jan 8, 2021" from "2021-01-08..." (as the title page writes it) */
 static void date_of(const char *r, char *out, size_t cap) {
@@ -247,11 +251,11 @@ static void make_opts(void) {
   int kinds[MAXOPT], n = 0, onPage = SCR == SCR_DETAIL && !strcmp(detail_id(), R.it.id);
   if (is_ep())
     kinds[n++] = O_STREAMS;
-  else if (!onPage)
+  else if (!onPage && !R.it.airs) /* (nothing to play before it airs) */
     kinds[n++] = O_PLAY;
   else if (strcmp(R.it.type, "series"))
     kinds[n++] = O_STREAMS;
-  if (is_ep() || strcmp(R.it.type, "series") || !R.season)
+  if (is_ep() || strcmp(R.it.type, "series") || (!R.season && !R.it.airs))
     kinds[n++] = O_WATCHED;
   if (trailer_available(meta(), R.it.id))
     kinds[n++] = O_TRAILER;
@@ -344,12 +348,20 @@ static void tab_go(int t) {
   R.tabAt = app_now();
   sound_focus();
 }
+/* whose reviews these are, by the details in memory: worked out again when they come in after the panel opened */
+static void who_find(void) {
+  R.whoMeta = meta();
+  reviews_who(R.whoMeta, R.it.id, is_ep() ? R.it.videoId : NULL, R.season, R.episode, &R.who);
+  R.season = R.who.season;
+  R.episode = R.who.episode;
+}
 static void select_sel(int sel) {
   if (sel == R.sel || sel < 0 || sel > R.ns)
     return;
   R.sel = sel;
   R.season = sel ? R.seasonList[sel - 1] : 0;
-  R.rv = reviews_get(R.it.type, R.it.id, R.season, 0);
+  reviews_who(meta(), R.it.id, NULL, R.season, 0, &R.who);
+  R.rv = reviews_now();
   R.cIdx = 0;
   R.expanded = -1;
   R.animN = 0;
@@ -719,7 +731,9 @@ static void tick(float dt) {
       finish();
     return;
   }
-  R.rv = reviews_get(R.it.type, R.it.id, R.season, R.episode);
+  if (meta() != R.whoMeta)
+    who_find();
+  R.rv = reviews_now();
   layout();
   /* the options: the focused one opens into a pill with its name, the others slide aside */
   {
@@ -1600,11 +1614,9 @@ void revpanel_show(const Item *it, int stackSeason, float fx, float fy, float fw
     R.season = 0;
     R.stackSeason = !strcmp(it->type, "series") ? stackSeason : 0;
   } /* (the switch is the title's) */
-  {
-    char *cl = strchr(R.it.id, ':');
-    if (cl)
-      *cl = 0;
-  } /* the title's own id */
+  if (sb_is_imdb(R.it.id)) /* the title's own id (another addon's has a colon in it: kitsu:7442) */
+    R.it.id[strcspn(R.it.id, ":")] = 0;
+  who_find();
   if (!R.stackSeason || !nextN)
     R.stackSeason = 0;
   else {
@@ -1612,7 +1624,7 @@ void revpanel_show(const Item *it, int stackSeason, float fx, float fy, float fw
     memcpy(R.seasonList, nextList, sizeof(int) * (size_t)nextN);
   }
   nextN = 0; /* (the seasons, from the title page) */
-  R.rv = reviews_get(R.it.type, R.it.id, R.season, R.episode);
+  R.rv = reviews_now();
   R.from[0] = fx;
   R.from[1] = fy;
   R.from[2] = fw;

@@ -15,6 +15,7 @@
 #include "core/best.h"
 #include "core/tmdb.h"
 #include "core/stremio.h"
+#include "core/upnext.h"
 #include "ui/gfx.h"
 #include "ui/text.h"
 #include "ui/icon.h"
@@ -140,19 +141,9 @@ static void build_seasons(void) {
         D.si = i;
   D.siToView = 1;
 }
-static int unreleased(const cJSON *v) {
-  const char *r = js_str(v, "released", NULL);
-  if (!r)
-    r = js_str(v, "firstAired", NULL);
-  if (!r || strlen(r) < 10)
-    return 0;
-  struct tm tm;
-  memset(&tm, 0, sizeof tm);
-  if (sscanf(r, "%d-%d-%d", &tm.tm_year, &tm.tm_mon, &tm.tm_mday) != 3)
-    return 0;
-  tm.tm_year -= 1900;
-  tm.tm_mon -= 1;
-  return mktime(&tm) > time(NULL);
+static int unreleased(const cJSON *v) { /* (by the time it airs, as the countdown on its card) */
+  time_t at;
+  return sb_video_release_at(v, &at) && at > time(NULL);
 }
 static void watched_check(void) { /* one flag per video, made again when the library moves */
   if (!D.meta || D.watchedVer == lib_version() + 1)

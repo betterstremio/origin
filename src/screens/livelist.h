@@ -13,8 +13,8 @@ int livelist_now(const char *type, const char *id, time_t at, char *title, size_
 void livelist_draw(void);
 int livelist_key(int k);
 void livelist_tick(float dt);
-/* OK on a channel: its page, or it plays at once (Settings > Tabs, "liveOpen"; what is on now in the guide always
-   does). One that is a list of videos: its page */
+/* OK on a channel: it plays at once, or its page opens (Settings > Tabs, "liveOpen"; what is on now in the guide always
+   plays). One that is a list of videos: its page */
 void livelist_open(const Item *it);
 int livelist_on_category(void); /* the focus is on the chips, not on a channel */
 int livelist_origin(float *x, float *y); /* the focused card's middle */

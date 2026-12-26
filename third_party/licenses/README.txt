@@ -29,6 +29,8 @@ The Windows build adds (tools/windows/build-deps.sh fetches and pins them; they 
 - libmpv-2.dll: mpv and FFmpeg, unmodified, as built by github.com/shinchiro/mpv-winbuild-cmake (release 20261110, mpv
   git a61f6c3abd); GPL-3.0 as built (the text in torrent-engine-GPL-3.0.txt). Sources: mpv-SOURCE.txt.
 - libsbengine.dll: the torrent engine above, built for Windows with tools/engine/windows.patch as well.
+- libseekpreview.dll: FFmpeg 7.1.1, unmodified, LGPL-2.1 or later (seek-preview-SOURCE.txt, ffmpeg-LGPL-2.1.txt), with the
+  mingw-w64 runtime above linked in.
 - fallback/vulkan-1.dll: the Khronos Vulkan loader 1.4.304 (github.com/KhronosGroup/Vulkan-Loader), unmodified,
   Apache-2.0 (the same text as mbedtls-Apache-2.0.txt). Loaded only on a PC without a Vulkan loader of its own.
 The Samsung Tizen build adds:

@@ -430,6 +430,7 @@ public class MainActivity extends SDLActivity {
        once it can (app_link); only that scheme, as the manifest asks for */
     static native void nativeLink(String url);
     static void takeLink(Intent i) {
+        SbShortcuts.take(i);
         android.net.Uri u = i != null && Intent.ACTION_VIEW.equals(i.getAction()) ? i.getData() : null;
         if (u == null || !"origin".equalsIgnoreCase(u.getScheme())) return;
         try { nativeLink(u.toString()); } catch (UnsatisfiedLinkError e) { /* the native library is not loaded */ }

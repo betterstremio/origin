@@ -514,14 +514,16 @@ static Setting prefBase[PB_N], prefS[PB_N], autoBase[AB_N], autoS[AB_N];
 #define MAXROWS MAX_ADDON_ROWS
 /* one array per line: a change to one array's size touches only its own line, so pull requests that each add a row to a
    different category do not conflict here */
-static Setting playBase[21], playS[22]; /* (and the Trailer row) */
+static Setting playBase[22], playS[23]; /* (and the Trailer row) */
 static Setting subsS[16];
 static Setting audS[5];
 static Setting
-    lookS[12]; /* (6 everywhere, a TV's Title page, Cards grow, Screensaver, Text size, Screen fit, launcher row: 12) */
-static Setting tabS[7]; /* (after the five switches: what a channel opens, not on a phone, and the Live TV addon, with
+    lookS[13]; /* (7 everywhere, a TV's Title page, Cards grow, Screensaver, Text size, Screen fit, launcher row: 13) */
+static Setting upcomingBase; /* Upcoming episodes' row */
+static Setting videosBase; /* the Videos tab's switch */
+static Setting tabS[8]; /* (after the six switches: what a channel opens, not on a phone, and the Live TV addon, with
                           two addons or more) */
-static int ntabs = 5;
+static int ntabs = 6;
 #define HOME_ADDON_MAX 64 /* the addons with catalogues Home rows lists */
 static Setting homeS[4 + HOME_ADDON_MAX]; /* (whose rows, the collections, the addon, the order; then each addon) */
 static Setting catalogueS[2 + HOME_ADDON_MAX]; /* (the same of the Catalogue tab: the addon, the order; then each) */
@@ -656,11 +658,11 @@ static void live_addon_opts(void) {
     liveOpts[k + 1] = (Opt){ liveIds[k], liveNames[k] };
     k++;
   }
-  ntabs = 5;
-  static const Opt OPENS[] = { { "page", "Its page" }, { "play", "Plays at once" } };
+  ntabs = 6;
+  static const Opt OPENS[] = { { "play", "Plays at once" }, { "page", "Its page" } };
   if (!form_touch())
     set_s(&tabS[ntabs++], "liveOpen", "Opening a Live TV channel",
-          "Its page has the programme guide. Hold OK on a channel for the other choice", OPENS, 2, "page");
+          "Its page has the programme guide. Hold OK on a channel for the other choice", OPENS, 2, "play");
   if (k < 2)
     return;
   set_s(&tabS[ntabs++], "liveAddon", "Live TV addon",
@@ -1791,6 +1793,8 @@ static void play_layout(void) {
       playS[n++] = playBase[16];
     if (i == 1)
       playS[n++] = playBase[8]; /* skip intro by itself: beside the next episode's */
+    if (i == 2 && !form_touch())
+      playS[n++] = playBase[21]; /* the sleep timer's button (a phone has it in the player's menu) */
     if (i == 2 && video_rate_supported() && !form_touch()) /* (a finger held on the film always does it) */
       playS[n++] = playBase[13];
 #if defined(__ANDROID__)
@@ -2036,6 +2040,8 @@ static void build(void) {
         OO, 2, "false");
   set_s(&playBase[14], "matchFrameRate", "Match the film's frame rate",
         "The TV switches to the film's refresh rate; the screen goes black for a moment", OO, 2, "false");
+  set_s(&playBase[21], "sleepTimer", "Sleep timer",
+        "A button in the player: pause after 15 to 90 minutes, or stop at the end of the episode", OO, 2, "false");
   set_s(&playBase[13], "holdToBoost", "Hold Play/Pause for 2x",
         "Hold while playing; release to restore the previous speed", OO, 2, "false");
   set_s(&playBase[18], "bgAudio", "Play in the background",
@@ -2185,12 +2191,22 @@ static void build(void) {
   set_s(&lookS[nlook++], "cwCards", "Continue Watching cards",
         "Wide pictures, or vertical posters as in the other rows. The episode that plays shows on both", CWC, 2,
         "wide");
+  set_s(&upcomingBase, "cwUpcoming", "Upcoming episodes",
+        "A series you are up to date with stays in Continue Watching, counting down to its next episode", OO, 2,
+        "true");
+  lookS[nlook++] = upcomingBase;
   set_s(&lookS[nlook++], "homeMyList", "My List on Home",
         "A row of the films and series you saved, right under Continue Watching", OO, 2, "false");
 #if SB_WATCH_NEXT
   if (plat_watch_next_ok())
     set_s(&lookS[nlook++], "watchNextRow", "Continue Watching on the TV's home screen",
           "What you are watching, in the launcher's own row. Not shown while a profile or a PIN is asked for", OO, 2,
+          "false");
+#endif
+#if SB_SHORTCUTS
+  if (form_touch())
+    set_s(&lookS[nlook++], "iconTitle", "Name the title on the app's icon",
+          "Holding the app's icon shows what you were watching. Anyone with the phone in hand can see it", OO, 2,
           "false");
 #endif
   if (!form_touch()) /* (a phone's page is another) */
@@ -2229,6 +2245,8 @@ static void build(void) {
         OO, 2, "true");
   set_s(&tabS[4], "liveTab", "Live TV", "Shown when an addon offers a Live TV catalogue, or you add a playlist", OO, 2,
         "false");
+  set_s(&videosBase, "videosTab", "Videos", "Shown when an addon brings YouTube videos and channels", OO, 2, "true");
+  tabS[5] = videosBase;
   live_addon_opts();
   /* language names are shown in their own language, never translated */
   set_s(&langS[0], "uiLang", "Language", "The app restarts in the new language", NULL, 0, "auto");
@@ -2591,9 +2609,11 @@ static void on_speed(int ok, double mbps, void *ud) {
    leave anime out of Shows and Movies */
 static void tabs_changed(const char *k) {
   if (strcmp(k, "showsTab") && strcmp(k, "moviesTab") && strcmp(k, "animeTab") && strcmp(k, "catalogueTab") &&
-      strcmp(k, "liveTab"))
+      strcmp(k, "liveTab") && strcmp(k, "videosTab"))
     return;
   topnav_relayout();
+  if (!strcmp(k, "videosTab"))
+    board_live_changed(); /* (Live TV has their channels while the tab is off) */
   if (strcmp(k, "animeTab"))
     return;
   int on = app_anime_on();
@@ -2686,7 +2706,7 @@ int settings_apply_pref(const char *k, const char *v) {
   if (!strcmp(k, "screenFit"))
     screen_fit_set(v);
   tabs_changed(k);
-  if (!strcmp(k, "cwCards"))
+  if (!strcmp(k, "cwCards") || !strcmp(k, "cwUpcoming"))
     board_cw_stale(); /* the row's cards take the new shape */
   if (!strcmp(k, "homeMyList"))
     board_invalidate(); /* Home's rows again, with My List or without it */
@@ -2852,7 +2872,7 @@ static void set_val(Setting *o, const char *v, int dir) {
   }
   S.dirty = 1;
   tabs_changed(o->k);
-  if (!strcmp(o->k, "cwCards"))
+  if (!strcmp(o->k, "cwCards") || !strcmp(o->k, "cwUpcoming"))
     board_cw_stale();
   if (!strcmp(o->k, "homeMyList"))
     board_invalidate();

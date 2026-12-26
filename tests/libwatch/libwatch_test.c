@@ -1,5 +1,6 @@
 /* The watched badge of a series whose episode list left memory: the kept answer is asked for every card in every
-   frame, so it must not read the library again until the store moves or its next episode airs. */
+   frame, so it must not read the library again until the store moves or its next episode airs. And Continue Watching:
+   the series whose next episode is not out yet, after what can be played, until it airs. */
 #include "core/net.h"
 #include "core/iptv.h"
 #include "core/iptv_lists.h"
@@ -12,7 +13,9 @@
 #include <time.h>
 #include <unistd.h>
 
-static cJSON *lib;
+static cJSON *lib, *dismissed;
+static const char *cwUpcoming;
+static int cwStale;
 static unsigned serial = 1;
 static int libReads;
 static NetCb pendCb;
@@ -23,10 +26,10 @@ cJSON *store_branch(const char *key, int create) {
     libReads++;
     return lib;
   }
-  return NULL;
+  return !strcmp(key, "cwDismissed") ? dismissed : NULL;
 }
 cJSON *store_node(const char *key) {
-  return !strcmp(key, "lib") ? lib : NULL;
+  return !strcmp(key, "lib") ? lib : !strcmp(key, "cwDismissed") ? dismissed : NULL;
 }
 int store_set_node(const char *key, cJSON *n) {
   (void)key;
@@ -49,8 +52,17 @@ unsigned net_post_json(const char *url, const char *json, NetCb cb, void *ud) {
   return 0;
 }
 const char *store_get(const char *key, const char *fallback) {
-  (void)key;
-  return fallback;
+  return !strcmp(key, "cwUpcoming") && cwUpcoming ? cwUpcoming : fallback;
+}
+void app_cw_stale(void) {
+  cwStale++;
+}
+int app_anime_on(void) {
+  return 0;
+}
+int anime_map_alid(const char *imdb) {
+  (void)imdb;
+  return 0;
 }
 void store_set(const char *key, const char *value) {
   (void)key;
@@ -186,6 +198,86 @@ static void long_series(void) {
   cJSON_Delete(videos);
 }
 
+/* a series with its first episode finished `ago` seconds ago and its second out at `next` */
+static void cw_series(const char *id, long ago, time_t next) {
+  char when[40], seen[40], b[1024];
+  time_t t = time(NULL) - ago;
+  strftime(seen, sizeof seen, "%Y-%m-%dT%H:%M:%S.000Z", gmtime(&t));
+  strftime(when, sizeof when, "%Y-%m-%dT%H:%M:%S.000Z", gmtime(&next));
+  snprintf(b, sizeof b,
+           "{\"_id\":\"%s\",\"type\":\"series\",\"name\":\"%s\",\"state\":{\"lastWatched\":\"%s\",\"timeOffset\":0,"
+           "\"duration\":1000,\"video_id\":\"%s:1:1\",\"watchedEpisodes\":[\"%s:1:1\"]}}",
+           id, id, seen, id, id);
+  cJSON_DeleteItemFromObject(lib, id);
+  cJSON_AddItemToObject(lib, id, cJSON_Parse(b));
+  snprintf(b, sizeof b,
+           "{\"id\":\"%s:1:1\",\"season\":1,\"episode\":1,\"released\":\"2020-01-01T00:00:00.000Z\"},"
+           "{\"id\":\"%s:1:2\",\"season\":1,\"episode\":2,\"released\":\"%s\"}",
+           id, id, when);
+  load_meta(id, b);
+}
+/* the row's titles in order, those still to air in brackets */
+static const char *cw_row(int kind) {
+  static char out[256];
+  ItemList l = { 0 };
+  lib_cw_items_k(&l, kind);
+  out[0] = 0;
+  for (int i = 0; i < l.n; i++) {
+    const Item *it = &l.items[i];
+    size_t n = strlen(out);
+    snprintf(out + n, sizeof out - n, it->airs ? "[%s]" : "%s ", it->id);
+    assert(it->up && it->upSe == 1 && it->upEp == 2 && it->progress == 0);
+    /* an episode that is not out is nowhere in the item as one to play */
+    assert(!strcmp(strrchr(it->videoId, ':'), it->airs ? ":1" : ":2"));
+  }
+  free(l.items);
+  return out;
+}
+static void upcoming(void) {
+  time_t now = time(NULL), soon = now + 3;
+  lib = cJSON_CreateObject();
+  dismissed = cJSON_CreateObject();
+  cw_series("tta", 100, now + 9 * 86400);
+  cw_series("ttb", 200, soon);
+  cw_series("ttc", 300, now - 86400);
+  cw_series("ttd", 400, now + 40 * 86400);
+  lib_invalidate();
+  assert(!strcmp(cw_row(LIB_CW_ALL | LIB_CW_UPCOMING), "ttc [ttb][tta]"));
+  assert(!strcmp(cw_row(LIB_CW_SERIES | LIB_CW_UPCOMING), "ttc [ttb][tta]"));
+  assert(!strcmp(cw_row(LIB_CW_MOVIES | LIB_CW_UPCOMING), ""));
+  assert(!strcmp(cw_row(LIB_CW_ALL), "ttc ")); /* a list to play from */
+  cwUpcoming = "false";
+  assert(!strcmp(cw_row(LIB_CW_ALL | LIB_CW_UPCOMING), "ttc "));
+  cwUpcoming = NULL;
+  assert(!strcmp(cw_row(LIB_CW_ALL | LIB_CW_UPCOMING), "ttc [ttb][tta]"));
+  /* it airs: the rows are told once, and it is the next episode, in its own place */
+  cwStale = 0;
+  lib_cw_tick();
+  assert(!cwStale || time(NULL) >= soon);
+  while (time(NULL) < soon)
+    usleep(100000);
+  cwStale = 0;
+  lib_cw_tick();
+  lib_cw_tick();
+  assert(cwStale == 1);
+  assert(!strcmp(cw_row(LIB_CW_ALL | LIB_CW_UPCOMING), "ttb ttc [tta]"));
+  /* the same with its list out of memory */
+  for (int i = 100; i < 142; i++) {
+    char id[16];
+    snprintf(id, sizeof id, "tt%07d", i);
+    load_meta(id, "");
+  }
+  assert(!strcmp(cw_row(LIB_CW_ALL | LIB_CW_UPCOMING), "ttb ttc [tta]"));
+  /* taken out of the row, it stays out (the library moved: the lists are read again) */
+  cw_series("ttb", 200, soon);
+  cw_series("ttc", 300, now - 86400);
+  cw_series("tta", 100, now + 9 * 86400);
+  assert(lib_cw_remove("tta"));
+  assert(!strcmp(cw_row(LIB_CW_ALL | LIB_CW_UPCOMING), "ttb ttc "));
+  cJSON_Delete(lib);
+  cJSON_Delete(dismissed);
+  lib = dismissed = NULL;
+}
 int main(void) {
   lib = cJSON_Parse("{\"tt0000001\":{\"_id\":\"tt0000001\",\"type\":\"series\",\"_mtime\":\"2026-01-01T00:00:00Z\","
                     "\"state\":{\"watchedEpisodes\":[\"tt0000001:1:1\",\"tt0000001:1:2\"]}}}");
@@ -236,6 +328,7 @@ int main(void) {
   cJSON_Delete(lib);
   lib = NULL;
   long_series();
+  upcoming();
   puts("library watched badge passed");
   return 0;
 }

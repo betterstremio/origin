@@ -214,7 +214,7 @@ jobs:
         with:
           sha: ${{ needs.check.outputs.sha }}
       - name: Tools
-        run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends mingw-w64 nsis p7zip-full cmake ninja-build unzip python3-pil
+        run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends mingw-w64 nasm nsis p7zip-full cmake ninja-build unzip python3-pil
       - name: App keys
         env:
           KEYS_ENV: ${{ inputs.release && secrets.KEYS_ENV || '' }}

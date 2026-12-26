@@ -1,3 +1,4 @@
+#include "core/videos.h"
 #include "core/a11y.h"
 #include "core/saved_collections.h"
 #include "core/iptv.h"
@@ -540,10 +541,11 @@ static Row *row_add(Board *b, const char *title, int wide, int label) {
   tween_set(&r->a, 1);
   return r;
 }
-/* a catalog row from its definition: channels are 16:9 tiles, everything else keeps the shape the row was added with */
+/* a catalog row from its definition: channels and videos are 16:9 tiles, everything else keeps the shape the row was
+ * added with */
 static void row_set_def(Row *r, const CatalogDef *def) {
   r->def = *def;
-  if (sb_type_channel(def->type)) /* (the one place a catalog row learns it holds channels) */
+  if (sb_type_channel(def->type) || def->video) /* (the one place a catalog row learns it holds channels or videos) */
     r->wide = 1;
   r->hasDef = 1;
 }
@@ -585,8 +587,14 @@ static void board_cw_fill(Board *b, Row *r, int kind) {
   ItemList cw;
   int noAnime = b->kind != 0 && kind != LIB_CW_ANIME && app_anime_on();
   b->cwStale = 0; /* a lookup may schedule another pass */
-  lib_cw_items_k(&cw, kind | (noAnime ? LIB_CW_NO_ANIME : 0));
+  lib_cw_items_k(&cw, kind | LIB_CW_UPCOMING | (noAnime ? LIB_CW_NO_ANIME : 0));
   int col = cw.n && r->items.n && !strcmp(cw.items[0].id, r->items.items[0].id) ? r->col : 0;
+  if (col > 0 && col < r->items.n) /* (an episode that airs moves its card: the focus stays on its own) */
+    for (int i = 0; i < cw.n; i++)
+      if (!strcmp(cw.items[i].id, r->items.items[col].id)) {
+        col = i;
+        break;
+      }
   row_clear(r);
   r->isCw = 1;
   r->wide = cw_wide(); /* (the cards of a row kept from before follow a changed setting) */
@@ -809,7 +817,7 @@ static void pinned_rows(Board *b) {
 /* Discover's head, under its spotlight: the collections, the pinned first */
 static int favourite(const cJSON *item) {
   return sb_type_channel(js_str(item, "type", "")) && !js_bool(item, "removed", 0) && !js_bool(item, "temp", 0) &&
-         !iptv_hidden(js_str(item, "_id", ""));
+         !(sb_videos_tab() && vid_id(js_str(item, "_id", ""))) && !iptv_hidden(js_str(item, "_id", ""));
 }
 static unsigned kindsAsk; /* bumped when Home's catalogues changed: the Shows / Movies rows leave out Home's */
 static void live_favourites(Board *b) {
@@ -4447,9 +4455,10 @@ static void card_wide(Board *b, const Row *r, const Item *it, const CardPrep *cp
   gfx_clip_pop();
   if (fc >= 0)
     crop_logo(it, cp, wx + left, cy, cw, ch, clampf(1 - 3 * ek, 0, 1));
-  char tag[24];
+  char tag[CARD_TAG];
   if (card_ep_tag(it, tag, sizeof tag))
-    card_ep_badge(tag, x, cy, cw, 1); /* (Continue Watching as posters: the episode stays on the card as it opens) */
+    card_ep_badge(tag, x, cy, cw, r->wide ? 0 : CARD_MARK,
+                  1); /* (Continue Watching as posters: the episode stays on the card as it opens) */
 }
 static void row_draw(Board *b, Row *r, int ri, float y, int near, float rowA) {
   int rtl = app_rtl();

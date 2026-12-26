@@ -21,6 +21,7 @@
 #include "core/homerows.h"
 #include "core/best.h"
 #include "core/reltime.h"
+#include "core/videos.h"
 #include "core/upnext.h"
 #include "core/usenet.h"
 #include "core/iptv.h"
@@ -408,6 +409,7 @@ static void ref_def(const CatRef *r, CatalogDef *d) {
   ref_key(r, key, sizeof key);
   ref_path(r, path, sizeof path);
   def_set(d, title, ctype, path, ex, addon_cat_extra(r->cat, "skip", NULL, NULL, NULL), key);
+  d->video = vid_catalogue(js_obj(r->ad, "manifest"), r->cat);
 }
 /* ---- what Home shows (Settings > Home rows) -----------------------------------------------------
    A Nuvio account's Home settings rule until the viewer picks "This device"; then, as on every other account, this
@@ -984,8 +986,10 @@ int sb_catalog_pick_def(const char *id, CatalogDef *def) {
 }
 /* Live TV: a catalogue of channels (sb_type_channel) that a board can ask with nothing chosen, or with the first option
    of each required property */
-static int live_cat(const cJSON *cat) {
+static int live_cat(const cJSON *ad, const cJSON *cat) {
   char ex[200];
+  if (sb_videos_tab() && vid_catalogue(js_obj(ad, "manifest"), cat))
+    return 0; /* (the Videos tab's) */
   return sb_type_channel(js_str(cat, "type", "")) && *js_str(cat, "id", "") &&
          addon_cat_default_extra(cat, ex, sizeof ex) >= 0;
 }
@@ -994,7 +998,7 @@ static int live_addon(const cJSON *ad) {
   if (!sb_addon_on(ad))
     return 0;
   cJSON_ArrayForEach(cat, js_arr(js_obj(ad, "manifest"), "catalogs"))
-    if (live_cat(cat))
+    if (live_cat(ad, cat))
       return 1;
   return 0;
 }
@@ -1074,7 +1078,7 @@ int sb_live_defs(CatalogDef *out, int max) {
     int ci = 0, fixed = 0, expandable = 0;
     if (only) {
       cJSON_ArrayForEach(cat, cats) {
-        if (!live_cat(cat))
+        if (!live_cat(ad, cat))
           continue;
         const cJSON *opts;
         addon_cat_extra(cat, "genre", NULL, &opts, NULL);
@@ -1086,7 +1090,7 @@ int sb_live_defs(CatalogDef *out, int max) {
     }
     cJSON_ArrayForEach(cat, cats) {
       ci++;
-      if (!live_cat(cat))
+      if (!live_cat(ad, cat))
         continue;
       if (!out)
         return 1;
@@ -1158,6 +1162,62 @@ int sb_live_available(void) {
   }
   return available;
 }
+/* ---- Videos ---- */
+int sb_videos_tab(void) {
+  return strcmp(store_get("videosTab", "true"), "false") != 0;
+}
+static int video_walk(VideoCat *out, int max, int *addons) { /* out NULL: any one, a search too */
+  int n = 0, ai = 0;
+  const cJSON *ad, *cat;
+  cJSON_ArrayForEach(ad, sb_addons()) {
+    int ci = 0, any = 0;
+    ai++;
+    if (!sb_addon_on(ad))
+      continue;
+    const cJSON *mf = js_obj(ad, "manifest");
+    cJSON_ArrayForEach(cat, js_arr(mf, "catalogs")) {
+      char ex[200];
+      ci++;
+      if (!*js_str(cat, "id", "") || !vid_catalogue(mf, cat))
+        continue;
+      any = 1;
+      if (!out || n >= max || addon_cat_default_extra(cat, ex, sizeof ex) < 0)
+        continue;
+      const CatRef ref = { .ad = ad, .cat = cat, .title = js_str(cat, "name", ""), .ai = ai, .ci = ci };
+      ref_def(&ref, &out[n].def);
+      copy_str(out[n].name, sizeof out[n].name, js_str(cat, "name", ""));
+      copy_str(out[n].addon, sizeof out[n].addon, addon_name(ad));
+      out[n++].cat = cat;
+    }
+    *addons += any;
+  }
+  return n;
+}
+int sb_video_cats(VideoCat *out, int max) {
+  int a = 0;
+  return video_walk(out, max, &a);
+}
+int sb_video_addons(void) {
+  static unsigned seen;
+  static int n;
+  if (store_changed(&seen)) {
+    n = 0;
+    video_walk(NULL, 0, &n);
+  }
+  return n;
+}
+int sb_videos_available(void) {
+  return sb_video_addons() > 0;
+}
+int sb_video_cat_with(const VideoCat *c, const char *genre, CatalogDef *out) {
+  char ex[200];
+  if (addon_cat_extra_with(c->cat, "genre", genre, ex, sizeof ex) < 0)
+    return 0;
+  *out = c->def;
+  copy_str(out->extra, sizeof out->extra, ex);
+  def_url(out);
+  return 1;
+}
 /* ---- a collection's sources (the order of Nuvio's fetchAddonSourceItems, GPL-3.0) ---- */
 static const cJSON *cat_find(const cJSON *ad, const char *id, const char *type, int comma) {
   const cJSON *cats = js_arr(js_obj(ad, "manifest"), "catalogs"), *c;
@@ -1186,6 +1246,8 @@ static void cat_def(CatalogDef *d, const cJSON *ad, const char *type, const char
   addon_join(path, sizeof path, base, t);
   snprintf(key, sizeof key, "c%08x", h);
   def_set(d, title, type, path, extra, skip, key);
+  const cJSON *cat = cat_find(ad, id, type, 0);
+  d->video = cat && vid_catalogue(js_obj(ad, "manifest"), cat);
 }
 /* a source to a catalog: its addon by id, then address; the catalog by id and type, then the id before its comma; else
    any addon listing it. An addon that lists no such catalog is still asked (with the source's own type): AIOMetadata
@@ -1351,6 +1413,9 @@ static int meta_is_anime(const cJSON *m) {
       return 1;
   return 0;
 }
+static const char *video_shape(int kind) {
+  return kind == VID_VIDEO ? "landscape" : kind == VID_CHANNEL ? "square" : "poster";
+}
 void sb_fill_item(Item *it, const cJSON *m, const char *type) {
   memset(it, 0, sizeof *it);
   copy_str(it->id, sizeof it->id, js_str(m, "id", js_str(m, "_id", "")));
@@ -1362,7 +1427,13 @@ void sb_fill_item(Item *it, const cJSON *m, const char *type) {
   copy_str(it->logo, sizeof it->logo, js_str(m, "logo", ""));
   copy_str(it->description, sizeof it->description, js_str(m, "description", ""));
   const char *ml = js_str(m, "metaLine", NULL);
-  if (ml)
+  it->video = vid_kind(it->type, it->id, js_str(m, "posterShape", NULL));
+  if (it->video && !ml) {
+    char pic[sizeof it->poster];
+    vid_line(m, it->metaLine, sizeof it->metaLine);
+    vid_picture(it->poster, pic, sizeof pic);
+    copy_str(it->poster, sizeof it->poster, pic);
+  } else if (ml)
     copy_str(it->metaLine, sizeof it->metaLine, ml);
   else
     sb_meta_line(m, it->metaLine, sizeof it->metaLine); /* the cached slim list keeps it ready-made */
@@ -1459,6 +1530,8 @@ static void on_catalog(int st, const unsigned char *b, size_t len, void *ud) {
       cJSON_AddStringToObject(o, "metaLine", it->metaLine);
       if (it->anime)
         cJSON_AddBoolToObject(o, "anime", 1);
+      if (it->video)
+        cJSON_AddStringToObject(o, "posterShape", video_shape(it->video));
       cJSON_AddItemToArray(slim, o);
     }
     char *txt = cJSON_PrintUnformatted(slim);
@@ -1582,7 +1655,8 @@ unsigned sb_search_catalog(const char *url, const char *type, int n, int bg, voi
   r->nocache = 1;
   r->cb = cb;
   r->ud = ud;
-  return bg ? net_get_bg(url, 10000, on_catalog, r) : net_get_timeout(url, 10000, on_catalog, r);
+  int ms = vid_type(type) ? 25000 : 10000; /* (a video addon looks each search up on the site: 3-15 s) */
+  return bg ? net_get_bg(url, ms, on_catalog, r) : net_get_timeout(url, ms, on_catalog, r);
 }
 void sb_catalog(const CatalogDef *d, void (*cb)(ItemList *, int, void *), void *ud) {
   catalog_url(d->url, d->type, 16, d->noAnime, cb, ud);
@@ -1631,6 +1705,25 @@ void sb_catalog_page(const CatalogDef *d, int skip, void (*cb)(ItemList *, int, 
   r->cb = cb;
   r->ud = ud;
   net_get(url, on_page, r);
+}
+/* the video catalogues that take a search, in addon order */
+static int video_search_defs(const char *q, CatalogDef *out, int max) {
+  static const char *const SN[1] = { "search" };
+  const cJSON *ad, *cat;
+  int n = 0;
+  cJSON_ArrayForEach(ad, sb_addons()) {
+    const cJSON *mf = js_obj(ad, "manifest");
+    if (!sb_addon_on(ad))
+      continue;
+    cJSON_ArrayForEach(cat, js_arr(mf, "catalogs")) {
+      char ex[300] = "";
+      if (n >= max || !*js_str(cat, "id", "") || !vid_catalogue(mf, cat) || !addon_cat_accepts(cat, SN, 1))
+        continue;
+      addon_extra_add(ex, sizeof ex, "search", q);
+      cat_def(&out[n++], ad, js_str(cat, "type", ""), js_str(cat, "id", ""), ex, 0, js_str(cat, "name", ""));
+    }
+  }
+  return n;
 }
 static int cat_searches(const cJSON *cat, int live) { /* it takes a search and needs nothing else */
   static const char *const SN[1] = { "search" };
@@ -1716,6 +1809,8 @@ static int search_defs(const char *q, CatalogDef *out, int max, int live, int ch
   int n = 0;
   cJSON *a = sb_addons();
   const cJSON *ad;
+  if (live == SEARCH_VIDEOS)
+    return video_search_defs(q, out, max);
   if (!a)
     return 0;
   chosen = chosen && search_choice(live);
@@ -1737,6 +1832,9 @@ static int search_defs(const char *q, CatalogDef *out, int max, int live, int ch
         addon_join(path, sizeof path, base, t);
         addon_extra_add(ex, sizeof ex, "search", q);
         def_set(&out[n++], js_str(cat, "name", ""), ctype, path, ex, 0, "");
+        out[n - 1].video = vid_catalogue(js_obj(ad, "manifest"), cat);
+        if (live && out[n - 1].video && sb_videos_tab())
+          n--; /* (the Videos tab's) */
       }
   }
   return n;
@@ -1753,7 +1851,16 @@ int sb_live_search_available(void) {
   static int available;
   if (store_changed(&seen)) {
     CatalogDef d[1];
-    available = sb_search_defs_type("a", d, 1, 1) > 0;
+    available = sb_search_defs_type("a", d, 1, SEARCH_LIVE) > 0;
+  }
+  return available;
+}
+int sb_video_search_available(void) {
+  static unsigned seen;
+  static int available;
+  if (store_changed(&seen)) {
+    CatalogDef d[1];
+    available = sb_videos_tab() && sb_search_defs_type("a", d, 1, SEARCH_VIDEOS) > 0;
   }
   return available;
 }
@@ -1821,10 +1928,12 @@ int sb_type_channel(const char *type) {
   return type && (!strcmp(type, "tv") || !strcmp(type, "channel"));
 }
 int sb_live_play(const char *type, const char *id, const char *vid) {
+  if (vid_id(id) || vid_id(vid))
+    return 0; /* a video of its own, whatever type its addon gives it */
   return type && (!strcmp(type, "tv") || (!strcmp(type, "channel") && (!vid || !*vid || (id && !strcmp(vid, id)))));
 }
 int sb_is_channel(const Item *it) {
-  return it && sb_type_channel(it->type);
+  return it && (it->video ? it->video == VID_CHANNEL : sb_type_channel(it->type));
 }
 const char *sb_bg_small(const Item *it, char *buf, size_t cap) {
   if (sb_is_channel(it)) { /* a channel has no wide picture: its card is the logo on a plate */
@@ -2022,6 +2131,7 @@ static double meta_age(const char *type, const char *id) {
   return i >= 0 ? app_now() - metaMem[i].at : 0;
 }
 static void meta_put(const char *k, cJSON *m, double age) {
+  vid_tidy(m);
   metaVer++;
   audiolang_alias(js_str(m, "id", ""), js_str(m, "imdb_id", "")); /* (Force original language for a Kitsu or MAL id) */
   int slot = 0, same = -1;
@@ -2445,6 +2555,13 @@ static void meta_year(const Item *it, char *out, size_t cap) {
   else if (cJSON_IsNumber(y))
     snprintf(out, cap, "%d", (int)y->valuedouble);
 }
+/* a video's or a channel's own shape, kept so that the entry is known for what it is; the player's items name none */
+static const char *lib_shape(const Item *it) {
+  int kind = it->video;
+  if (!kind)
+    kind = vid_kind(it->type, it->id, js_str(sb_meta_cached(it->type, it->id), "posterShape", NULL));
+  return video_shape(kind);
+}
 cJSON *lib_new_item(const Item *it) {
   char iso[40];
   now_iso(iso, sizeof iso);
@@ -2453,7 +2570,7 @@ cJSON *lib_new_item(const Item *it) {
   cJSON_AddStringToObject(o, "name", it->name);
   cJSON_AddStringToObject(o, "type", it->type);
   cJSON_AddStringToObject(o, "poster", it->poster);
-  cJSON_AddStringToObject(o, "posterShape", "poster");
+  cJSON_AddStringToObject(o, "posterShape", lib_shape(it));
   cJSON_AddStringToObject(o, "background", it->background);
   cJSON_AddStringToObject(o, "logo", it->logo);
   cJSON_AddStringToObject(o, "year", "");
@@ -2498,7 +2615,7 @@ void lib_toggle(const Item *it) {
   set_str(l, "name", it->name[0] ? it->name : js_str(l, "name", ""));
   set_str(l, "type", it->type[0] ? it->type : js_str(l, "type", ""));
   set_str(l, "poster", it->poster[0] ? it->poster : js_str(l, "poster", ""));
-  set_str(l, "posterShape", "poster");
+  set_str(l, "posterShape", lib_shape(it));
   set_str(l, "background", it->background[0] ? it->background : js_str(l, "background", ""));
   set_str(l, "logo", it->logo[0] ? it->logo : js_str(l, "logo", ""));
   set_str(l, "year", yr[0] ? yr : js_str(l, "year", ""));
@@ -2513,6 +2630,7 @@ static void item_from_lib(Item *out, const cJSON *l) {
   copy_str(out->poster, sizeof out->poster, js_str(l, "poster", ""));
   copy_str(out->background, sizeof out->background, js_str(l, "background", ""));
   copy_str(out->logo, sizeof out->logo, js_str(l, "logo", ""));
+  out->video = vid_kind(out->type, out->id, js_str(l, "posterShape", NULL));
   const char *vid = js_str(s, "video_id", "");
   copy_str(out->videoId, sizeof out->videoId, *vid ? vid : out->id);
   double d = js_num(s, "duration", 0), t = js_num(s, "timeOffset", 0);
@@ -2524,6 +2642,7 @@ typedef struct {
   double watched;
   char next[80]; /* up next: the episode to open (the library item's episode is finished); empty: as it stands */
   int up, se, ep;
+  time_t airs; /* that episode is not out before this (0: it is) */
 } CwPick;
 static int cmp_cw(const void *a, const void *b) {
   const CwPick *x = a, *y = b;
@@ -2532,6 +2651,12 @@ static int cmp_cw(const void *a, const void *b) {
   if (x->watched > y->watched)
     return -1;
   return strcmp(js_str(x->item, "_id", ""), js_str(y->item, "_id", ""));
+}
+static int cmp_cw_airs(const void *a, const void *b) { /* what can play now as it was, then the soonest to air */
+  const CwPick *x = a, *y = b;
+  if (x->airs != y->airs)
+    return !x->airs ? -1 : !y->airs ? 1 : x->airs < y->airs ? -1 : 1;
+  return cmp_cw(a, b);
 }
 int lib_id_is_anime(const char *type, const char *id) {
   if (type && !strcmp(type, "anime"))
@@ -2644,8 +2769,10 @@ int sb_video_unreleased(const cJSON *v) {
    built again. A title shows "Up next" once its list has been loaded in this session (by this, or by opening it); one
    never resolved simply does not. The first episode after it that is not watched, has a valid release time that has
    passed and is not TBA; none when the list is not there (yet), the episode is not finished, or no such episode
-   exists. The answer is kept for ten minutes per title and episode, until the library or that title's list changes,
-   and stays valid when the list has left memory; "list not there yet" is not kept, so its arrival is not ignored.
+   exists. When none is out, the first not watched is given with the time it airs, if it has a name and a date to come.
+   The answer is kept for ten minutes per title and episode (six hours once the list has left memory, so a countdown's
+   change does not ask for it again), until the library or that title's list changes; "list not there yet" is not kept,
+   so its arrival is not ignored.
    Reading lists (the watched mapping and the search for the episode, see upnext.h) is done in steps of counted work
    against UP_WORK per build, whatever the number of titles; a title the budget runs out on keeps its cursors (up to
    eight titles, dropped when the library or that title's list changes) and carries on in the next build, asked for by
@@ -2658,7 +2785,7 @@ int sb_video_unreleased(const cJSON *v) {
 static struct {
   char id[64], cur[80], next[80];
   unsigned lv, mrev;
-  time_t at;
+  time_t at, airs; /* airs: next is not out before it (0: it is) */
   int se, ep;
 } nextMemo[256];
 static struct {
@@ -2721,6 +2848,7 @@ static int next_episode(const cJSON *l, CwPick *pick) {
   const char *id = js_str(l, "_id", ""), *cur = js_str(s, "video_id", "");
   pick->next[0] = 0;
   pick->se = pick->ep = 0;
+  pick->airs = 0;
   const cJSON *meta = sb_meta_cached("series", id);
   unsigned mrev = meta ? meta_rev("series", id) : 0, lv = libVer;
   if (meta && meta_age("series", id) >= META_REFRESH_S)
@@ -2728,11 +2856,12 @@ static int next_episode(const cJSON *l, CwPick *pick) {
   time_t now = time(NULL);
   int slot = 0;
   for (int i = 0; i < 256; i++) {
-    if (nextMemo[i].at && now - nextMemo[i].at < 600 && nextMemo[i].lv == lv && (!meta || nextMemo[i].mrev == mrev) &&
-        !strcmp(nextMemo[i].id, id) && !strcmp(nextMemo[i].cur, cur)) {
+    if (nextMemo[i].at && now - nextMemo[i].at < (meta ? 600 : META_REFRESH_S) && nextMemo[i].lv == lv &&
+        (!meta || nextMemo[i].mrev == mrev) && !strcmp(nextMemo[i].id, id) && !strcmp(nextMemo[i].cur, cur)) {
       copy_str(pick->next, sizeof pick->next, nextMemo[i].next);
       pick->se = nextMemo[i].se;
       pick->ep = nextMemo[i].ep;
+      pick->airs = nextMemo[i].airs > now ? nextMemo[i].airs : 0; /* (aired since: it is the next one now) */
       return pick->next[0] != 0;
     }
     if (nextMemo[i].at < nextMemo[slot].at)
@@ -2750,12 +2879,15 @@ static int next_episode(const cJSON *l, CwPick *pick) {
       upMore = 1;
     return 0;
   }
-  copy_str(pick->next, sizeof pick->next, found.next);
-  pick->se = found.se;
-  pick->ep = found.ep;
+  int out = found.next[0] != 0;
+  copy_str(pick->next, sizeof pick->next, out ? found.next : found.soon);
+  pick->se = out ? found.se : found.soonSe;
+  pick->ep = out ? found.ep : found.soonEp;
+  pick->airs = found.airs;
   nextMemo[slot].lv = lv;
   nextMemo[slot].mrev = mrev;
   nextMemo[slot].at = now;
+  nextMemo[slot].airs = pick->airs;
   nextMemo[slot].se = pick->se;
   nextMemo[slot].ep = pick->ep;
   copy_str(nextMemo[slot].id, sizeof nextMemo[slot].id, id);
@@ -2763,9 +2895,17 @@ static int next_episode(const cJSON *l, CwPick *pick) {
   copy_str(nextMemo[slot].next, sizeof nextMemo[slot].next, pick->next);
   return pick->next[0] != 0;
 }
+static time_t cwDue; /* when a countdown of the rows built last changes, or its episode airs; 0: none shown */
+void lib_cw_tick(void) {
+  if (!cwDue || time(NULL) < cwDue)
+    return;
+  cwDue = 0; /* (the row built again says the next one) */
+  app_cw_stale();
+}
 int lib_cw_items_k(ItemList *out, int kind) {
   const cJSON *lib = lib_arr(), *dismissed = store_node("cwDismissed");
-  int base = kind & 7, noAnime = kind & LIB_CW_NO_ANIME;
+  int base = kind & 7, noAnime = kind & LIB_CW_NO_ANIME, soon = 0;
+  int upcoming = (kind & LIB_CW_UPCOMING) && strcmp(store_get("cwUpcoming", "true"), "false");
   CwPick *picks = NULL;
   int n = 0, cap = 0;
   const cJSON *it;
@@ -2820,12 +2960,24 @@ int lib_cw_items_k(ItemList *out, int kind) {
   int kept = 0;
   upBudget = 2;
   upWork = UP_WORK;
+  time_t now = time(NULL);
   for (int i = 0; i < n; i++) {
     if (picks[i].up && !next_episode(picks[i].item, &picks[i]))
       continue;
+    if (picks[i].airs) { /* its next episode is not out yet */
+      int days;
+      time_t change = sb_airs_change(now, picks[i].airs);
+      if (upcoming && change && (!cwDue || change < cwDue))
+        cwDue = change;
+      if (!upcoming || !sb_airs_in(now, picks[i].airs, &days))
+        continue;
+      soon++;
+    }
     picks[kept++] = picks[i];
   }
   n = kept;
+  if (soon)
+    qsort(picks, (size_t)n, sizeof *picks, cmp_cw_airs);
   up_settle();
   out->items = calloc(n ? n : 1, sizeof(Item));
   if (!out->items)
@@ -2837,7 +2989,10 @@ int lib_cw_items_k(ItemList *out, int kind) {
     out->items[i].cw = 1;
     out->items[i].anime = base == LIB_CW_ANIME;
     if (picks[i].up) { /* the next episode, from the start: no progress */
-      copy_str(out->items[i].videoId, sizeof out->items[i].videoId, picks[i].next);
+      if (picks[i].airs) /* (nothing to play yet: videoId stays the finished episode's) */
+        out->items[i].airs = sb_airs_in(now, picks[i].airs, &out->items[i].airsN);
+      else
+        copy_str(out->items[i].videoId, sizeof out->items[i].videoId, picks[i].next);
       out->items[i].progress = out->items[i].left = 0;
       out->items[i].up = 1;
       out->items[i].upSe = picks[i].se;
@@ -3857,6 +4012,30 @@ static int magnet_url(const char *m, char *out, size_t cap) {
   }
   return 1;
 }
+/* "stremio:///discover/<addon>/<type>/<id>", a video addon's link to a channel: as the link to that channel's page here
+   (all the app needs of it, and the addon's own address can be longer than what is kept). 0: another link */
+static int channel_link(const char *u, char *out, size_t cap) {
+  const char *ty = strstr(u, ":///discover/"), *id;
+  char t[24], v[64];
+  size_t n = 0;
+  if (!ty || !(ty = strchr(ty + 13, '/')) || !(id = strchr(++ty, '/')) || id - ty >= (int)sizeof t)
+    return 0;
+  snprintf(t, sizeof t, "%.*s", (int)(id++ - ty), ty);
+  for (; *id && *id != '?' && *id != '/' && n + 1 < sizeof v; id++) {
+    unsigned c = (unsigned char)*id;
+    if (c == '%' && isxdigit((unsigned char)id[1]) && isxdigit((unsigned char)id[2])) {
+      char h[3] = { id[1], id[2], 0 };
+      c = (unsigned)strtoul(h, NULL, 16);
+      id += 2;
+    }
+    v[n++] = (char)c;
+  }
+  v[n] = 0;
+  if ((*id && *id != '?') || !vid_kind(t, v, NULL) || strchr(v, '/'))
+    return 0;
+  snprintf(out, cap, "stremio:///detail/%s/%s", t, v);
+  return 1;
+}
 /* one stream object as the app keeps it; 0 when it has nothing to play or open */
 static int stream_parse(Stream *o, const cJSON *s, const char *addon) {
   memset(o, 0, sizeof *o);
@@ -3906,9 +4085,10 @@ static int stream_parse(Stream *o, const cJSON *s, const char *addon) {
     o->p2p = 1;
   } else if (usenet_from_stream(s, o->url, sizeof o->url, o->usenet, sizeof o->usenet)) {
     /* an NZB: played through a Usenet server (core/usenet.c) */
-  } else if (ext && *ext)
-    copy_str(o->ext, sizeof o->ext, ext); /* a web page (or a stremio:// link): another device opens it */
-  else
+  } else if (ext && *ext) {
+    if (!channel_link(ext, o->ext, sizeof o->ext))
+      copy_str(o->ext, sizeof o->ext, ext); /* a web page (or a stremio:// link): another device opens it */
+  } else
     return 0;
   copy_str(o->addon, sizeof o->addon, addon);
   copy_str(o->name, sizeof o->name, js_str(s, "name", ""));

@@ -1038,7 +1038,7 @@ typedef struct {
   void (*cb)(int, void *);
   void *ud;
   int n, left, gen, whose, fetched[ADDONS_MAX];
-  char urls[ADDONS_MAX][ADDON_URL_MAX], names[ADDONS_MAX][96];
+  char *urls[ADDONS_MAX], names[ADDONS_MAX][96];
   cJSON *man[ADDONS_MAX];
 } AddReq;
 static int addonsForce, addonsRetries, addonsOut;
@@ -1053,8 +1053,10 @@ static void add_end(AddReq *r, int changed) {
   addonsOut--;
   if (r->cb)
     r->cb(changed, r->ud);
-  for (int i = 0; i < r->n; i++)
+  for (int i = 0; i < r->n; i++) {
     cJSON_Delete(r->man[i]);
+    free(r->urls[i]);
+  }
   free(r);
 }
 static cJSON *old_entry(const char *url) {
@@ -1202,18 +1204,23 @@ static void addons_from_rows(AddReq *r, const cJSON *j) {
       base--;
     int hasMan = base >= 14 && !strncmp(u + base - 14, "/manifest.json", 14);
     int dup = 0;
-    char url[ADDON_URL_MAX];
+    size_t cap = strlen(u) + sizeof "/manifest.json"; /* (as long as it comes: an addon's sign-in can take 10 KB) */
+    char *url = malloc(cap);
+    if (!url)
+      break;
     if (hasMan)
-      snprintf(url, sizeof url, "%s", u);
+      snprintf(url, cap, "%s", u);
     else
-      snprintf(url, sizeof url, "%.*s/manifest.json%s", (int)base, u, q ? q : "");
+      snprintf(url, cap, "%.*s/manifest.json%s", (int)base, u, q ? q : "");
     for (int d = 0; d < r->n; d++)
       if (!strcmp(r->urls[d], url))
         dup = 1;
-    if (!dup) {
+    if (dup)
+      free(url);
+    else {
       const char *dn = js_str(rows[i], "display_name", js_str(rows[i], "custom_name", js_str(rows[i], "alias", "")));
       snprintf(r->names[r->n], 96, "%s", dn);
-      snprintf(r->urls[r->n++], sizeof r->urls[0], "%s", url);
+      r->urls[r->n++] = url;
     }
   }
   if (!r->n) {

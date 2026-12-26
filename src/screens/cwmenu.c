@@ -22,6 +22,7 @@
 #include "core/json.h"
 #include "core/trailer.h"
 #include "core/tmcol.h"
+#include "core/videos.h"
 #include "ui/gfx.h"
 #include "ui/glass.h"
 #include "ui/img.h"
@@ -490,6 +491,10 @@ static void act(int a) {
     break;
   case A_DETAILS: {
     menu_close();
+    if (it.video == VID_CHANNEL) { /* its page of videos (a card of Continue Watching would play the last one) */
+      app_go(SCR_CHAN, &it, 0);
+      break;
+    }
     DetailParams p;
     memset(&p, 0, sizeof p);
     p.it = it;
@@ -749,6 +754,10 @@ void cwmenu_show(const Item *it) {
     return; /* a collection card is no title: nothing to play, save or mark */
   float fx, fy, fw, fh, fr;
   int held = hold_trace_rect(&fx, &fy, &fw, &fh, &fr);
+  if (it->ep && it->video) { /* a channel's video: its sources, with Mark as watched */
+    streams_show(it->type, it->id, it->videoId, it->name, it->epName);
+    return;
+  }
   if (it->ep) {
     revpanel_show(it, 0, held ? fx : 0, held ? fy : 0, held ? fw : 0, held ? fh : 0, held ? fr : 0);
     return;
@@ -760,7 +769,7 @@ void cwmenu_show(const Item *it) {
   M.from[4] = held ? fr : 0;
   float cur = M.closing ? M.out.v : M.open ? M.op.v : 0;
   M.it = *it;
-  int live = !form_touch() && sb_is_channel(it) && !it->ep, plays = live && live_plays_itself(it),
+  int live = !form_touch() && sb_is_channel(it) && !it->video && !it->ep, plays = live && live_plays_itself(it),
       page = plays && !live_opens_now();
   M.open = 1;
   M.closing = 0;
@@ -768,16 +777,18 @@ void cwmenu_show(const Item *it) {
   M.n = 0;
   app_overlay = &menu;
   snprintf(M.kind, sizeof M.kind, "%s",
-           T(!strcmp(it->type, "series") ? "Series"
-             : live && plays             ? "Live TV"
-                                         : "Movie"));
+           T(it->video == VID_CHANNEL      ? "Channel"
+             : it->video                   ? "Video"
+             : !strcmp(it->type, "series") ? "Series"
+             : plays                       ? "Live TV"
+                                           : "Movie"));
   M.sub[0] = 0;
   long vs, ve;
   int se = -1, ep = 0, kind = EPID_NONE;
   if (it->up && it->upEp > 0) {
     se = it->upSe;
     ep = it->upEp;
-  } else if ((kind = epid_read(it->videoId, &vs, &ve))) {
+  } else if (!it->video && (kind = epid_read(it->videoId, &vs, &ve))) { /* (a video's id can end as an episode's) */
     se = (int)vs;
     ep = (int)ve;
   }
@@ -798,7 +809,7 @@ void cwmenu_show(const Item *it) {
     add(A_STREAMS, "play", T("Streams"));
   else if (plays && page)
     add(A_WATCH, "play", T("Watch live"));
-  else if (!it->up && !plays)
+  else if (!it->up && !plays && (it->video != VID_CHANNEL || it->cw))
     add(A_PLAY, "play", T(it->cw ? "Resume" : "Play"));
   Uint32 tm0 = SDL_GetTicks();
   CwInfo ci;
@@ -810,16 +821,17 @@ void cwmenu_show(const Item *it) {
     add(A_DETAILS, "info", T("Details"));
   if (plays && !page)
     add(A_WATCH, "play", T("Watch live"));
-  if (!it->ep && (!strcmp(it->type, "movie") || !strcmp(it->type, "series")))
+  if (!it->ep && !it->airs && (!strcmp(it->type, "movie") || !strcmp(it->type, "series")))
     add(A_REFRESH, "refresh", T("Refresh sources"));
-  int canMark = (!plays && strcmp(it->type, "series")) || strchr(it->videoId, ':');
+  int canMark = !it->airs && it->video != VID_CHANNEL &&
+                ((!plays && strcmp(it->type, "series")) || strchr(it->videoId, ':'));
   if (canMark) {
     int w = lib_is_marked_watched(it);
     add(A_WATCHED, w ? "eyeOff" : "eye", T(w ? "Mark as unwatched" : "Mark as watched"));
   }
   if (trailer_available(sb_meta_cached(it->type, it->id), it->id))
     add(A_TRAILER, "trailer", T("Trailer"));
-  if (!it->ep && !plays)
+  if (!it->ep && !it->video && !plays)
     add(A_SIMILAR, "similar", T("Watch something similar"));
   if (!it->ep && sb_is_imdb(it->id))
     add(A_REVIEWS, "reviews", T("Reviews"));

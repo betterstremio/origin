@@ -417,7 +417,7 @@ static void play_act(int i, int b) {
   if (i < 0 || i >= S.n)
     return;
   Stream s = *S.items[i];
-  if (!s.url[0] && s.ext[0]) {
+  if (!s.url[0] && s.ext[0] && !app_opens_here(s.ext)) {
     if (!plat_open_url(s.ext))
       toast(T("Could not open the link"), 2000, NULL);
     return;
@@ -526,7 +526,7 @@ static void meta_text(int i, int withAddon, char *out, size_t cap) {
     snprintf(parts[n++], 96, "%s", g->langs);
   else if (g->multi)
     snprintf(parts[n++], 96, "%s", T("Multi"));
-  if (!s->url[0] && s->ext[0])
+  if (!s->url[0] && s->ext[0] && !app_opens_here(s->ext))
     snprintf(parts[n++], 96, "%s", T("Opens in your browser"));
   if (withAddon && s->addon[0])
     snprintf(parts[n++], 96, "%s", s->addon);

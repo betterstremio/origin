@@ -17,8 +17,9 @@ if [ -n "$SIGNED" ]; then
   NSIS=(-DUNINST_REF="${TO_SIGN:?}/Uninstall.exe" -DUNINST_SIGNED="$SIGNED/Uninstall.exe")
 else
   [ -f "$WB/engine/libsbengine.dll" ] || { echo "no P2P engine: tools/build-engine.sh windows"; exit 1; }
+  bash "$ROOT/tools/build-seek-preview.sh" windows "$O"
   rm -rf "$P"; mkdir -p "$S" "$OUT"
-  cp "$O/Origin.exe" "$O/libEGL.dll" "$O/libGLESv2.dll" "$O/libmpv-2.dll" "$WB/engine/libsbengine.dll" "$S/"
+  cp "$O/Origin.exe" "$O/libEGL.dll" "$O/libGLESv2.dll" "$O/libmpv-2.dll" "$O/libseekpreview.dll" "$WB/engine/libsbengine.dll" "$S/"
   mkdir -p "$S/fallback"; cp "$O/fallback/vulkan-1.dll" "$S/fallback/"   # (used only on a PC without a Vulkan loader of its own)
   python3 "$ROOT/tools/i18n-check.py" --stage-assets "$S/assets"
   cp -r "$ROOT/third_party/licenses" "$S/licenses"; rm -rf "$S/licenses/dovi"; cp "$WB/deps/bin/LICENSES.chromium.html.gz" "$S/licenses/"
