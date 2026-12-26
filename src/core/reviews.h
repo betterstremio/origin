@@ -15,7 +15,7 @@ typedef struct {
   int days, score, likes, replies, spoiler;
 } RevComment; /* days: ago (-1 unknown); score 0 = none */
 typedef struct {
-  char key[48];
+  char key[100];
   unsigned ver;
   int pending, asked; /* ver bumps as answers land; pending: answers still to come */
   float score;
@@ -33,4 +33,15 @@ typedef struct {
 /* the entry for a title (season 0, episode 0), a season (episode 0) or an episode: fetched when first asked, then
    filled in as the sources answer (watch ver); never NULL */
 const Reviews *reviews_get(const char *type, const char *id, int season, int episode);
+/* What to ask reviews_get for. The sources know IMDb's ids and count seasons as IMDb does; a title from an addon with
+   ids of its own (kitsu:, tmdb:) names its IMDb id in its details, and each episode there can name its place in
+   IMDb's count (the second season of an anime is a title of its own, with a season 1). In: the title's details, its
+   id, the episode's id (NULL: the title or a season), the season and episode shown (0: none). season and episode come
+   out as the title page shows them, s and e as IMDb counts them; id stays the title's own when no IMDb id is known. */
+typedef struct {
+  char id[64];
+  int season, episode, s, e;
+} RevWho;
+struct cJSON;
+void reviews_who(const struct cJSON *meta, const char *id, const char *vid, int season, int episode, RevWho *w);
 #endif
