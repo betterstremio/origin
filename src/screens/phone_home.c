@@ -387,7 +387,7 @@ static void hero_type_line(const Item *it, char *out, size_t cap) {
 }
 static void tablet_hero_text(Ph *p, const Item *it, float x, float y, float w, float h, float a) {
   char lb[512], meta[128];
-  const char *lu = sb_logo_of(it, lb, sizeof lb);
+  const char *lu = phone_logo(it, lb, sizeof lb);
   float dotsY = y + h - 34, metaY = dotsY - 34;
   int rtl = app_rtl(), align = rtl ? ALIGN_RIGHT : ALIGN_LEFT;
   float tx = rtl ? x + w : x;
@@ -402,9 +402,10 @@ static void tablet_hero_text(Ph *p, const Item *it, float x, float y, float w, f
     }
     gfx_image(lt, rtl ? tx - lw : tx, metaY - 12 - lh, lw, lh, 0, WHITE_A(255), 0, 0, 1, 1); /* its foot on the line */
   } else {
+    const char *nm = phone_name(it);
     float lh = text_line_height(44);
-    int nl = text_wrap_count(it->name, w * 0.65f, 2, 44, 800, -0.5f);
-    text_draw_wrapped(it->name, tx, metaY - 12 - nl * lh, w * 0.65f, 2, 44, 800, PH_TXT, -0.5f, align, lh);
+    int nl = text_wrap_count(nm, w * 0.65f, 2, 44, 800, -0.5f);
+    text_draw_wrapped(nm, tx, metaY - 12 - nl * lh, w * 0.65f, 2, 44, 800, PH_TXT, -0.5f, align, lh);
   }
   hero_type_line(it, meta, sizeof meta);
   text_draw(meta, tx, metaY, 17, 600, WHITE_A(230), 0, w * 0.65f, align);
@@ -466,7 +467,9 @@ static float hero_draw(Ph *p, float y) {
   uint32_t tint[4];
   char pb[512], lb[512];
   const char *pu = sb_poster_of(it, pb, sizeof pb), *lu = sb_logo_of(it, lb, sizeof lb);
-  if (accent_tint_of(it->id, pu, lu, tint)) {
+  int tinted = accent_tint_of(it->id, pu, lu, tint); /* (by the item's own pictures, as they were asked for) */
+  lu = phone_logo(it, lb, sizeof lb);
+  if (tinted) {
     uint32_t c = tint[0] & 0x00ffffffu;
     float span = top + h + 40 - y, ov = 16; /* (pieces overlap the card by its corner, which is rounded) */
     gfx_opacity_push(a);
@@ -480,9 +483,9 @@ static float hero_draw(Ph *p, float y) {
   gfx_opacity_push(a);
   phone_press_scale(pr, x, top, w, h);
   char bb[512];
-  const char *art = wideArt ? sb_bg_large(it, bb, sizeof bb) : pu;
-  if (wideArt && (!art || !*art))
-    art = pu;
+  const char *art = wideArt ? sb_bg_large(it, bb, sizeof bb) : NULL;
+  if (!wideArt || !art || !*art)
+    art = phone_poster_url(it, w, h, 14, pb, sizeof pb);
   phone_art(art, x, top, w, h, 14);
   gfx_rrect_v(x, top + h * 0.38f, w, h * 0.62f, 14, BLACK_A(0), BLACK_A(236)); /* (dark under the facts) */
   hit_add_hold(x, top, w, h, NULL, hero_tap, hero_hold, 0, 0);
@@ -514,7 +517,7 @@ static float hero_draw(Ph *p, float y) {
       }
       gfx_image(lt, bx, ty - mh, mw, mh, 0, WHITE_A(255), 0, 0, 1, 1);
     } else if (room >= text_line_height(land ? 26 : 22))
-      text_draw(it->name, bx, ty - text_line_height(land ? 26 : 22), land ? 26 : 22, 800, PH_TXT, -0.5f, row,
+      text_draw(phone_name(it), bx, ty - text_line_height(land ? 26 : 22), land ? 26 : 22, 800, PH_TXT, -0.5f, row,
                 ALIGN_LEFT);
     if (it->metaLine[0])
       text_draw(it->metaLine, bx, my, PH_TX_SMALL + 1, 600, WHITE_A(235), 0, row, ALIGN_LEFT);
