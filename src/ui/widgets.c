@@ -12,6 +12,7 @@
 #include "core/i18n.h"
 #include "core/store.h"
 #include "core/eptag.h"
+#include "core/form.h"
 #include <stdio.h>
 #include <string.h>
 #include <ctype.h>
@@ -371,6 +372,12 @@ static float ph_breath(void) {
 static float ph_lx(float X, int rtl) {
   return rtl ? SB_W - X : X;
 }
+/* a piece of a shape cut in several: on a mirrored page the pieces change sides, so each is turned too (gfx.c turns the
+   places only: a picture or a word has to stay as it is) */
+static void piece(GLuint tex, float x, float y, float w, float h, uint32_t c, float u0, float v0, float u1, float v1) {
+  int m = gfx_mirrored();
+  gfx_alpha_tex_uv(tex, x, y, w, h, c, m ? u1 : u0, v0, m ? u0 : u1, v1);
+}
 /* the light over one rectangle of a placeholder (layout units), uv taken at its screen position, cut at the tiles'
  * seams */
 static void ph_light_rect(GLuint tex, const AtlasSlot *s, float ph, int rtl, float x, float y, float w, float h,
@@ -415,8 +422,7 @@ static void ph_light_rect(GLuint tex, const AtlasSlot *s, float ph, int rtl, flo
       u0 = u1;
       u1 = t;
     }
-    gfx_alpha_tex_uv(tex, x + (q0 - X0) / sx, y + (cy0 - Y0) / sy, (q1 - q0) / sx, (cy1 - cy0) / sy, col, u0, v0, u1,
-                     v1);
+    piece(tex, x + (q0 - X0) / sx, y + (cy0 - Y0) / sy, (q1 - q0) / sx, (cy1 - cy0) / sy, col, u0, v0, u1, v1);
   }
 }
 /* the light's value at a layout point */
@@ -490,7 +496,7 @@ void ph_box(float x, float y, float w, float h, float r) {
               u1 = fx ? mu0 + (mu1 - mu0) * (1 - a1) : mu0 + (mu1 - mu0) * a1;
         float v0 = fy ? mv0 + (mv1 - mv0) * (1 - b0) : mv0 + (mv1 - mv0) * b0,
               v1 = fy ? mv0 + (mv1 - mv0) * (1 - b1) : mv0 + (mv1 - mv0) * b1;
-        gfx_alpha_tex_uv(mt, tx, ty, tile, tile, col_alpha(PH_TINT, PH_PEAK * v), u0, v0, u1, v1);
+        piece(mt, tx, ty, tile, tile, col_alpha(PH_TINT, PH_PEAK * v), u0, v0, u1, v1);
       }
   }
 }
@@ -838,6 +844,15 @@ void lift_tick(float dt) {
     tween_tick(&e->k, dt);
   }
 }
+int cards_keep_size(void) { /* (read again only when a setting changes) */
+  static unsigned ser = ~0u;
+  static int v;
+  if (store_serial() != ser) {
+    ser = store_serial();
+    v = !form_touch() && !strcmp(store_get("cardGrow", "true"), "false");
+  }
+  return v;
+}
 float lift_begin(unsigned long long key, int focused, float hold, float x, float y, float w, float h, float r) {
   return lift_begin_z(key, focused, hold, x, y, w, h, r, LIFT);
 }
@@ -860,16 +875,20 @@ float lift_begin_z(unsigned long long key, int focused, float hold, float x, flo
     k = e->k.v;
   }
   float hk = hold > 0 ? ease_apply(EASE_IN_OUT, hold) : 0,
-        s = (1 + zoom * k) * (1 - 0.04f * hk); /* held: it sinks a little while the line runs */
+        s = (1 + (cards_keep_size() ? 0 : zoom) * k) *
+            (1 - 0.04f * hk); /* held: it sinks a little while the line runs */
   gfx_scale_push(s, s, x + w / 2, y + h / 2);
   if (k > 0.002f)
     gfx_shadow(x, y + 14, w, h, r, 34, BLACK_A((int)(160 * k)));
   return k;
 }
-void lift_ring(unsigned long long key, float x, float y, float w, float h, float r) {
-  LiftE *e = lift_find(key, 0);
+static void ring_draw(const LiftE *e, float x, float y, float w, float h, float r) {
   if (e && e->k.v > 0.002f)
     gfx_ring_out(x, y, w, h, r, 3, acc_a(0.95f * e->k.v));
+}
+void lift_ring(unsigned long long key, float x, float y, float w, float h, float r) {
+  if (!cards_keep_size()) /* (else every card has it: lift_end) */
+    ring_draw(lift_find(key, 0), x, y, w, h, r);
 }
 void lift_end(unsigned long long key, float x, float y, float w, float h, float r) {
   LiftE *e = lift_find(key, 0);
@@ -890,6 +909,8 @@ void lift_end(unsigned long long key, float x, float y, float w, float h, float 
       gfx_glare(x, y, w, h, r, pos, WHITE_A((int)(al * k)));
     }
   }
+  if (cards_keep_size()) /* it does not grow: the outline says where the focus is */
+    ring_draw(e, x, y, w, h, r);
   gfx_scale_pop();
 }
 /* a remote key drawn as on the remote, then what it does: OK, Back and Down round, the colour keys a small rounded
@@ -965,8 +986,8 @@ static void band_corner(const Band *b, float cx, float cy, int dix, int diy, int
   float la = dix ? 1 - t0 / b->Q : 1 - s0 / b->Q, lb = dix ? 1 - t1 / b->Q : 1 - s1 / b->Q; /* along y */
   float x0 = xa < xb ? xa : xb, x1 = xa < xb ? xb : xa, y0 = ya < yb ? ya : yb, y1 = ya < yb ? yb : ya;
   float kx0 = xa < xb ? ka : kb, kx1 = xa < xb ? kb : ka, ly0 = ya < yb ? la : lb, ly1 = ya < yb ? lb : la;
-  gfx_alpha_tex_uv(b->tex, x0, y0, x1 - x0, y1 - y0, col, b->u0 + (b->u1 - b->u0) * kx0, b->v0 + (b->v1 - b->v0) * ly0,
-                   b->u0 + (b->u1 - b->u0) * kx1, b->v0 + (b->v1 - b->v0) * ly1);
+  piece(b->tex, x0, y0, x1 - x0, y1 - y0, col, b->u0 + (b->u1 - b->u0) * kx0, b->v0 + (b->v1 - b->v0) * ly0,
+        b->u0 + (b->u1 - b->u0) * kx1, b->v0 + (b->v1 - b->v0) * ly1);
 }
 /* a straight part between two points on one side (side 0 top, 1 right, 2 bottom, 3 left; c = the side's arc-centre
  * line) */
@@ -980,13 +1001,13 @@ static void band_side(const Band *b, int side, float c, float p0, float p1, uint
     return;
   float Q = b->Q;
   if (side == 0)
-    gfx_alpha_tex_uv(b->tex, p0, c - Q, p1 - p0, Q, col, b->u1, b->v0, b->u1, b->v1);
+    piece(b->tex, p0, c - Q, p1 - p0, Q, col, b->u1, b->v0, b->u1, b->v1);
   else if (side == 2)
-    gfx_alpha_tex_uv(b->tex, p0, c, p1 - p0, Q, col, b->u1, b->v1, b->u1, b->v0);
+    piece(b->tex, p0, c, p1 - p0, Q, col, b->u1, b->v1, b->u1, b->v0);
   else if (side == 1)
-    gfx_alpha_tex_uv(b->tex, c, p0, Q, p1 - p0, col, b->u1, b->v1, b->u0, b->v1);
+    piece(b->tex, c, p0, Q, p1 - p0, col, b->u1, b->v1, b->u0, b->v1);
   else
-    gfx_alpha_tex_uv(b->tex, c - Q, p0, Q, p1 - p0, col, b->u0, b->v1, b->u1, b->v1);
+    piece(b->tex, c - Q, p0, Q, p1 - p0, col, b->u0, b->v1, b->u1, b->v1);
 }
 /* a round end: a half disc on a flat side from (ax, ay) to (bx, by) (axis-aligned), bulging dep units toward dir (0 +x,
  * 1 -x, 2 +y, 3 -y) */
@@ -1004,18 +1025,18 @@ static void band_cap(float ax, float ay, float bx, float by, float dep, int dir,
     if (hi - lo < 0.01f)
       return;
     if (dir == 0)
-      gfx_alpha_tex_uv(t, ax, lo, dep, hi - lo, col, u0, v0, u1, v1);
+      piece(t, ax, lo, dep, hi - lo, col, u0, v0, u1, v1);
     else
-      gfx_alpha_tex_uv(t, ax - dep, lo, dep, hi - lo, col, u1, v0, u0, v1);
+      piece(t, ax - dep, lo, dep, hi - lo, col, u1, v0, u0, v1);
   } else {
     lo = ax < bx ? ax : bx;
     hi = ax < bx ? bx : ax;
     if (hi - lo < 0.01f)
       return;
     if (dir == 2)
-      gfx_alpha_tex_uv(t, lo, ay, hi - lo, dep, col, u0, v0, u1, v1);
+      piece(t, lo, ay, hi - lo, dep, col, u0, v0, u1, v1);
     else
-      gfx_alpha_tex_uv(t, lo, ay - dep, hi - lo, dep, col, u0, v1, u1, v0);
+      piece(t, lo, ay - dep, hi - lo, dep, col, u0, v1, u1, v0);
   }
 }
 /* the stroke of width wid on the path rc = r + C around the box, revealed over the fraction p of its length */

@@ -181,6 +181,29 @@ int main(void) {
   }
 #endif
 
+  { /* a point of the release notes GitHub writes, as Settings > About shows it */
+    static const struct {
+      const char *in, *out;
+    } N[] = {
+      { "Home: rows in any order (#369) by @someone in https://github.com/o/r/pull/528",
+        "Home: rows in any order (#369)" },
+      { "Player: a source picked by hand stays by @a-b1 in https://github.com/o/r/pull/9",
+        "Player: a source picked by hand stays" },
+      { "Bump x by @dependabot[bot] in https://github.com/o/r/pull/9", "Bump x" },
+      { "The whole button takes the click (#34, reported by @someone with the fix).",
+        "The whole button takes the click (#34, reported by @someone with the fix)." },
+      { "Links by @name in https://example.com open again", "Links by @name in https://example.com open again" },
+      { "@someone made their first contribution in https://github.com/o/r/pull/9", NULL },
+      { "", "" },
+    };
+    for (size_t i = 0; i < sizeof N / sizeof N[0]; i++) {
+      char b[256];
+      snprintf(b, sizeof b, "%s", N[i].in);
+      int k = upd_note_clean(b);
+      check(N[i].out ? k && !strcmp(b, N[i].out) : !k, N[i].in);
+    }
+  }
+
   printf(fails ? "FAILED: %d\n" : "all passed\n", fails);
   return fails != 0;
 }
