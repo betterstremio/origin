@@ -1,14 +1,16 @@
 #!/bin/bash
-# tests/catcache/run.sh : builds the catalogue copy test against stremio.c (its catalogue path only, with a stub disk
-# cache and network) and runs it; SB_ASAN=1 for a sanitizer build
+# tests/catcache/run.sh : builds the catalogue copy test and the title details test against stremio.c (those paths only,
+# with a stub disk cache and network) and runs them; SB_ASAN=1 for a sanitizer build
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"; OUT="${OUT:-$ROOT/build}"; mkdir -p "$OUT"
 case "$(uname -s)" in
   Darwin) dead_strip=-Wl,-dead_strip ;;
   *) dead_strip=-Wl,--gc-sections ;;
 esac
-cc -std=c11 -D_GNU_SOURCE -ffunction-sections -fdata-sections -O1 -g ${SB_ASAN:+-fsanitize=address,undefined} \
-  -I"$ROOT/src" -I"$ROOT/third_party/cjson" $(sdl2-config --cflags) -I"$(sdl2-config --prefix)/include" \
-  "$ROOT/tests/catcache/catcache_test.c" "$ROOT/src/core/stremio.c" "$ROOT/src/core/addons.c" \
-  "$ROOT/third_party/cjson/cJSON.c" "$dead_strip" -lm -o "$OUT/catcache_test"
-"$OUT/catcache_test"
+for t in catcache meta; do
+  cc -std=c11 -D_GNU_SOURCE -ffunction-sections -fdata-sections -O1 -g ${SB_ASAN:+-fsanitize=address,undefined} \
+    -I"$ROOT/src" -I"$ROOT/third_party/cjson" $(sdl2-config --cflags) -I"$(sdl2-config --prefix)/include" \
+    "$ROOT/tests/catcache/${t}_test.c" "$ROOT/src/core/stremio.c" "$ROOT/src/core/addons.c" \
+    "$ROOT/third_party/cjson/cJSON.c" "$dead_strip" -lm -o "$OUT/${t}_test"
+  "$OUT/${t}_test"
+done

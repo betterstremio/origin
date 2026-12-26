@@ -4976,6 +4976,7 @@ void board_invalidate_all(void) {
   board_anime_off(); /* (its page is made of what the last one watched) */
   board_hero_changed(); /* (the catalogue Home's hero comes from: the new one's choice) */
   search_forget(); /* what the last one's addons found, too */
+  sb_meta_addons_changed();
   streams_invalidate_cache();
 }
 void board_catalogue_stale(void) {
@@ -4983,6 +4984,7 @@ void board_catalogue_stale(void) {
 }
 /* the addons came or went, or one was switched on or off: every page made of their catalogues */
 void board_addons_changed(void) {
+  sb_meta_addons_changed();
   boards[0].built = boards[B_CATALOGUE].built = boards[B_LIVE].built = 0;
   board_kinds_stale();
 }

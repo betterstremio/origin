@@ -506,8 +506,9 @@ static Setting recsS[12 + RECS_MAX_LANGS];
 static Setting prefBase[PB_N], prefS[PB_N], autoBase[AB_N], autoS[AB_N];
 /* the addons' switches, and the "Sync addons now" row before them. It was 40, so an account with more than 39 addons
    had the rest left out of this list (they still ran); a Setting is about 4 KB, so these rows are half a megabyte of
-   static memory: the sync row and a switch for each of the ADDONS_MAX addons an account can hold */
-#define MAX_ADDON_ROWS (ADDONS_MAX + 1)
+   static memory: the sync row, whose details go first and a switch for each of the ADDONS_MAX addons an account can
+   hold */
+#define MAX_ADDON_ROWS (ADDONS_MAX + 2)
 /* the rows the panel lays out, animates and scrolls (its position, height, animation and measure arrays): the longest
    list is the addons', so no other category can reach the cap */
 #define MAXROWS MAX_ADDON_ROWS
@@ -904,6 +905,12 @@ static int addon_opts(void) {
   const cJSON *a;
   set_act(&addonS[n++], "__sync", "Sync addons now",
           "Fetch your addon list from your account"); /* (either service's) */
+  if (sb_meta_choice())
+    set_s(
+        &addonS[n++], "addonMeta", "Details from my addons first",
+        "Titles, posters and descriptions come from your addons. Cinemeta, in English, only fills in what they do not "
+        "have",
+        OO, 2, "false");
   if (l)
     cJSON_ArrayForEach(a, l) {
       const cJSON *m = js_obj(a, "manifest");
@@ -2859,6 +2866,8 @@ static void set_val(Setting *o, const char *v, int dir) {
     play_layout(); /* the ranking's rows and words come and go with the pick, the ranking and the audio language */
   if (!strcmp(o->k, "bgTrailer"))
     play_layout(); /* its volume row comes and goes with it, right under it */
+  if (!strcmp(o->k, "addonMeta"))
+    sb_meta_addons_changed();
   if (!strcmp(o->k, "heroSource"))
     board_hero_changed(); /* Home's billboard from the catalogue chosen (or the Top picks) */
   if (!strcmp(o->k, "homeLayout"))

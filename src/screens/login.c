@@ -171,8 +171,9 @@ static void on_user(int ok, const char *err, void *ud) {
   step();
 }
 static void on_addons(int changed, void *ud) {
-  (void)changed;
   (void)ud;
+  if (changed)
+    sb_meta_addons_changed(); /* (a profile's first time here: its addons come in after Home was dropped) */
   step();
 }
 static void on_lib(int changed, void *ud) {
