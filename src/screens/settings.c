@@ -396,6 +396,7 @@ static const Opt TRAILL[] = { { "auto", "Same as audio language" },
                               { "kor", "Korean" },
                               { "chi", "Chinese" } }; /* Trailer language: TMDB's trailers in these (trailer.c) */
 static Setting trailBase; /* its row: not in playBase, whose size another row changes too */
+static Setting pipBase; /* Picture in Picture's: the same */
 static const Opt RESO[] = { { "auto", "Best this TV can show" }, { "2160", "4K" }, { "1080", "1080p" }, { "720", "720p" } };
 static const Opt STYPEO[] = {
   { "both", "Debrid, Direct, P2P" },         { "direct", "Direct, Debrid, P2P" },
@@ -1693,6 +1694,10 @@ static void play_layout(void) {
     if (i == 2)
       playS[n++] = playBase[9]; /* buffer ahead: a desktop's player (the TVs' players keep their own) */
 #endif
+#if SB_PIP_APP
+    if (i == 2 && plat_pip_ok())
+      playS[n++] = pipBase; /* (in the room of the rows only other devices have) */
+#endif
 #if SB_BG_AUDIO
     if (i == 2)
       playS[n++] = playBase[18]; /* the sound on with the app away: a phone's (UIBackgroundModes audio) */
@@ -1920,6 +1925,8 @@ static void build(void) {
         "Hold while playing; release to restore the previous speed", OO, 2, "false");
   set_s(&playBase[18], "bgAudio", "Play in the background",
         "The film's sound goes on when the screen locks or you leave the app", OO, 2, "false");
+  set_s(&pipBase, "pictureInPicture", "Picture in Picture",
+        "A film that plays goes on in a small window when you leave the app", OO, 2, "true");
   set_s(&playBase[19], "externalPlayer", "Player",
         "Another app: each stream opens in a video player you pick, such as VLC, MX Player, Nova or Vimu", EXTP, 2,
         "origin");

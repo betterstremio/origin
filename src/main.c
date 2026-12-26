@@ -1881,6 +1881,10 @@ int main(int argc, char **argv) {
             gfx_flush();
           }
       } /* full-screen layers */
+#if SB_PIP_APP
+      else if (plat_pip_on())
+        player_pip_draw(); /* the small window over another app: the film's own, nothing else */
+#endif
       else {
         { /* the start screen of a phone hides the page under it completely: the page still runs (it asks for its
              pictures as it draws), but nothing of it is painted, which is most of the cost of those frames */

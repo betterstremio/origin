@@ -176,10 +176,20 @@ public class MainActivity extends SDLActivity {
        film goes on, its watchdogs too, until onStop */
     @Override protected void onPause() {
         super.onPause();
+        if (SbPip.entering()) { SbPip.changed(true); return; }   // the film goes on in the small window (until onStop: closed, or the screen locked)
         if (Build.VERSION.SDK_INT >= 24 && isInMultiWindowMode()) return;
         resumed = false; if (touch) SbPlayer.pause();
     }
     @Override protected void onStop() { super.onStop(); resumed = false; if (touch) SbPlayer.pause(); }
+    /* the screen unlocked with the small window still up: it never has the focus SDL waits for before its thread goes on */
+    @Override protected void onStart() { if (SbPip.on) { mHasFocus = true; resumed = true; } super.onStart(); }
+    @Override protected void onUserLeaveHint() { super.onUserLeaveHint(); SbPip.leaving(); }
+    @Override public void onPictureInPictureModeChanged(boolean on, android.content.res.Configuration c) { super.onPictureInPictureModeChanged(on, c); SbPip.changed(on); }
+    /* SDL's surface keeps the full screen's size in the small window: SDL and the C side see no change */
+    static void keepSurface(boolean on) {
+        if (mSurface == null || box == null || box.fullW <= 0) return;
+        if (on) mSurface.getHolder().setFixedSize(box.fullW, box.fullH); else mSurface.getHolder().setSizeFromLayout();
+    }
     @Override protected void onResume() { super.onResume(); resumed = true; SbUpdater.onResume(this); if (touch && film == 1) applyFilm(true); }
 
     // ---- phones and tablets (src/platform/android/bridge_android.c calls these from the app's thread) ----
@@ -237,7 +247,9 @@ public class MainActivity extends SDLActivity {
     }
     /* the room occupied by visible system bars and a camera cutout: "top,bottom,left,right" in window pixels. The C
        side converts these physical pixels to its dp layout units. */
-    public static String uiSafeArea() {
+    static String lastSafe = "0,0,0,0";
+    public static String uiSafeArea() { if (!SbPip.on) lastSafe = safeArea(); return lastSafe; }   // (the small window has none: the full screen's are kept)
+    static String safeArea() {
         Box b = box; if (b == null || Build.VERSION.SDK_INT < 23) return "0,0,0,0";
         android.view.WindowInsets wi = b.getRootWindowInsets(); if (wi == null) return "0,0,0,0";
         int top = 0, bottom = 0, left = 0, right = 0;
@@ -599,13 +611,19 @@ public class MainActivity extends SDLActivity {
     /* a 16:9 box in the middle of the screen: every child is laid out in it (a wider screen gets black bars); a phone
        or a tablet: the whole screen */
     static class Box extends FrameLayout {
-        int bx, by, bw, bh;
+        int bx, by, bw, bh, fullW, fullH;   // full: the size on the whole screen, kept in the small window
         Box(Context c) { super(c); setBackgroundColor(touch ? PAGE : Color.BLACK); setClipChildren(true); }
         @Override protected void onMeasure(int ws, int hs) {
             int w = MeasureSpec.getSize(ws), h = MeasureSpec.getSize(hs);
             bw = w; bh = w * 9 / 16; if (bh > h) { bh = h; bw = h * 16 / 9; }
             if (touch) { bw = w; bh = h; }
             bx = (w - bw) / 2; by = (h - bh) / 2;
+            if (!SbPip.on) { fullW = bw; fullH = bh; }
+            else if (fullW > 0 && fullH > 0) {   // Picture in Picture: all of it, at the scale at which the film's part fills the window
+                float vw = SbPip.view.width() * fullW, vh = SbPip.view.height() * fullH, s = Math.min(w / vw, h / vh);
+                bw = Math.round(fullW * s); bh = Math.round(fullH * s);
+                bx = Math.round((w - vw * s) / 2 - SbPip.view.left * bw); by = Math.round((h - vh * s) / 2 - SbPip.view.top * bh);
+            }
             setMeasuredDimension(w, h);
             for (int i = 0; i < getChildCount(); i++) getChildAt(i).measure(MeasureSpec.makeMeasureSpec(bw, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(bh, MeasureSpec.EXACTLY));
         }
