@@ -10,7 +10,7 @@
 enum {
   AL_ROW_TRENDING,
   AL_ROW_THIS_SEASON, /* the season of today's date */
-  AL_ROW_NEXT_SEASON, /* announced, not released yet */
+  AL_ROW_NEXT_SEASON, /* the season after it, what is not out yet */
   AL_ROW_POPULAR,
   AL_ROW_TOP_RATED,
   AL_ROW_GENRE, /* arg: the genre ("Action") */

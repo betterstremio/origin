@@ -1,9 +1,11 @@
 /* Share logs: a card in the look of the others (the sheets' glass) with the 4-character code that finds the sealed
    logs and a code to scan that opens a new issue for this build with the log code already in it: the viewer says
    what happened and sends it. A running line while the logs are sealed and sent, the reason when that failed. Any
-   key or click closes it (the remote's OK drawn at its foot). It rises in and settles (0.3 s). */
+   key or click closes it (the remote's OK drawn at its foot). It rises in and settles (0.3 s). A phone or a tablet
+   cannot scan its own screen: there a button opens the issue. */
 #include "screens/logcard.h"
 #include "screens/confirmcard.h"
+#include "screens/phone.h"
 #include "core/app.h"
 #include "core/applog.h"
 #include "core/i18n.h"
@@ -50,10 +52,14 @@ static const char *plat_label(void) {
 #define DNS_HINT                                                                                                  \
   "Couldn’t reach the log service. Your network may block it: set Private DNS to dns.google in the TV’s network " \
   "settings, or try another network"
+#define DNS_HINT_HERE                                                                                                 \
+  "Couldn’t reach the log service. Your network may block it: set Private DNS to dns.google in the device’s network " \
+  "settings, or try another network"
 #else
 #define DNS_HINT                                                                                             \
   "Couldn’t reach the log service. Your network may block it: set the DNS server to 8.8.8.8 in the network " \
   "settings, or try another network"
+#define DNS_HINT_HERE DNS_HINT
 #endif
 #define CW 1040.0f
 #define CH 470.0f
@@ -106,7 +112,7 @@ static void tick(float dt) {
         snprintf(where, sizeof where, "%%20(%s)", C.where);
       snprintf(C.url, sizeof C.url,
                "%s?title=%s&body=Log%%20code%%3A%%20%s%s%%0AVersion%%3A%%20%s%%20(%s)%%0A%%0AWhat%%20happened%%3A%%20",
-               SB_ISSUES, "Issue%20from%20the%20TV", o, where, ver, plat);
+               SB_ISSUES, form_touch() ? "Issue%20from%20the%20app" : "Issue%20from%20the%20TV", o, where, ver, plat);
     } else if (st == -1 || (st == 0 && app_now() - C.at > 90)) { /* (the share ends itself within ~80 s) */
       C.state = -1;
       C.doneAt = app_now();
@@ -117,6 +123,7 @@ static void tick(float dt) {
                T(st == -1 && !strcmp(o, "relay")
                      ? "The log service didn’t take the logs. Try again in a moment, or on another network"
                  : st == -1 && !strcmp(o, "seal") ? "Couldn’t share the logs. Try again in a moment"
+                 : form_touch()                   ? DNS_HINT_HERE
                                                   : DNS_HINT));
     }
   }
@@ -126,9 +133,50 @@ static void on_click(int a, int b) {
   (void)b;
   close_card();
 }
+static void on_open(int a, int b) {
+  (void)a;
+  (void)b;
+  plat_open_url(C.url);
+}
 static float ease_q(float x) {
   return x <= 0 ? 0 : x >= 1 ? 1 : 1 - powf(1 - x, 4);
 } /* ~ cubic-bezier(.23,1,.32,1) */
+/* the running line: a light that crosses a thin track */
+static void draw_running(float sx, float sy) {
+  gfx_rrect(sx, sy, 220, 3, 1.5f, WHITE_A(31));
+  float ph = (float)(app_now() - C.at) / 1.1f;
+  ph -= (int)ph;
+  ph = ph < 0.5f ? 2 * ph * ph : 1 - powf(-2 * ph + 2, 2) / 2;
+  float lx = sx - 88 + ph * (88 + 220);
+  gfx_clip_push(sx, sy, 220, 3);
+  gfx_rrect_h(lx, sy, 44, 3, 0, col_alpha(ACC2, 0), ACC2);
+  gfx_rrect_h(lx + 44, sy, 44, 3, 0, ACC2, col_alpha(ACC2, 0));
+  gfx_clip_pop();
+}
+static void draw_phone(float op) {
+  static char why[sizeof C.err + sizeof C.why + 2];
+  snprintf(why, sizeof why, "%s%s%s", C.err, C.why[0] ? "\n" : "", C.why);
+  PhoneAnswer ans[2] = { { T("Open the page"), on_open, 0 }, { T("Close"), on_click, 0 } };
+  int got = C.state == 1;
+  float extra = got       ? 104 + (C.where[0] ? 22 : 0)
+                : C.state ? 0
+                          : 40,
+        cx = SB_W / 2,
+        y = phone_ask(op, C.open, T("Share logs"),
+                      got       ? T("Share the code and describe the issue")
+                      : C.state ? why
+                                : NULL,
+                      extra, got ? ans : ans + 1, got ? 2 : 1, on_click, 0);
+  gfx_opacity_push(op);
+  if (got) {
+    text_draw(T("Log code"), cx, y + 16, PH_TX_SMALL, 600, PH_TXT2, 0.4f, 0, ALIGN_CENTER);
+    text_draw(C.out, cx + 5, y + 34, 52, 700, PH_TXT, 10, 0, ALIGN_CENTER); /* (the last letter's space evened out) */
+    if (C.where[0])
+      text_draw(C.where, cx, y + 102, PH_TX_BODY, 500, PH_TXT2, 0, 0, ALIGN_CENTER);
+  } else if (!C.state)
+    draw_running(cx - 110, y + 28);
+  gfx_opacity_pop();
+}
 static void draw(void) {
   float op, dy, sc;
   if (C.open) {
@@ -145,6 +193,10 @@ static void draw(void) {
   }
   if (op <= 0.001f)
     return;
+  if (form_touch()) {
+    draw_phone(op);
+    return;
+  }
   if (C.open)
     hit_act(0, 0, SB_W, SB_H, on_click, 0, 0); /* a click anywhere closes it */
   int rtl = app_rtl();
@@ -191,17 +243,8 @@ static void draw(void) {
       ty += text_wrap_count(C.err, CW - 2 * P, 4, 26, 500, 0) * plh + 18;
       text_draw_wrapped(C.why, tx, ty, CW - 2 * P, 3, 22, 500, WHITE_A(150), 0, al, 22 * 1.4f);
     }
-  } else { /* the running line: a light that crosses a thin track; the code's place waits, quiet */
-    float sx = tx - (rtl ? 220 : 0), sy = ty + 40;
-    gfx_rrect(sx, sy, 220, 3, 1.5f, WHITE_A(31));
-    float ph = (float)(app_now() - C.at) / 1.1f;
-    ph -= (int)ph;
-    ph = ph < 0.5f ? 2 * ph * ph : 1 - powf(-2 * ph + 2, 2) / 2;
-    float lx = sx - 88 + ph * (88 + 220);
-    gfx_clip_push(sx, sy, 220, 3);
-    gfx_rrect_h(lx, sy, 44, 3, 0, col_alpha(ACC2, 0), ACC2);
-    gfx_rrect_h(lx + 44, sy, 44, 3, 0, ACC2, col_alpha(ACC2, 0));
-    gfx_clip_pop();
+  } else { /* the code's place waits, quiet */
+    draw_running(tx - (rtl ? 220 : 0), ty + 40);
     gfx_rrect(qx, qy, QS, QS, 28, WHITE_A(18));
     gfx_ring(qx, qy, QS, QS, 28, 1, WHITE_A(26));
   }
@@ -222,7 +265,8 @@ static void logcard_open(void) {
   C.started = 0;
   C.at = app_now();
   C.open = 1;
-  sglass_bake(&glass, SB_W / 2 - CW / 2, SB_H / 2 - CH / 2, CW, CH);
+  if (!form_touch())
+    sglass_bake(&glass, SB_W / 2 - CW / 2, SB_H / 2 - CH / 2, CW, CH);
   app_overlay = &logCard;
 }
 static void on_asked(int yes, void *ud) {

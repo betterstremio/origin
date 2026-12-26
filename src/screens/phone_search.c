@@ -12,6 +12,7 @@
 #include "platform/plat.h"
 #include "ui/gfx.h"
 #include "ui/text.h"
+#include "ui/osk.h"
 #include "ui/icon.h"
 #include "ui/widgets.h"
 #include <SDL2/SDL.h>
@@ -26,8 +27,7 @@ static struct {
 } Q;
 static void kb(int on) {
   if (on && !SDL_IsTextInputActive()) {
-    SDL_Rect r = { 0, 0, 10, 10 };
-    SDL_SetTextInputRect(&r);
+    text_place_top();
     plat_keyboard_field(search_query(), KB_SEARCH);
     SDL_StartTextInput();
   } else if (!on && SDL_IsTextInputActive())
@@ -56,7 +56,7 @@ static void sug_act(int i, int b) {
   (void)b;
   const char *s[8];
   int n = search_sug_list(s, 8);
-  if (i < n) {
+  if (i < n && !search_recent_clear(i)) {
     search_set_query(s[i]);
     search_now();
     kb(0);
@@ -119,10 +119,33 @@ static void tick(float dt) {
   searchScreen.tick(dt);
   scroller_tick(&Q.page, dt);
   scroller_tick(&Q.chips, dt);
+  if (Q.typing && !SDL_IsTextInputActive())
+    Q.typing = 0; /* the phone put its keyboard away itself (its Back, a swipe): the next Back is the page's */
   if (Q.typing && fabsf(Q.page.off - Q.lastOff) > 24)
     kb(0); /* scrolling the results: the keyboard goes */
   if (!Q.typing)
     Q.lastOff = Q.page.off;
+}
+/* the box is empty: the last searches, one under the other, with Clear beside their title. Answers where they end */
+static float draw_recent(float y) {
+  const char *sg[8];
+  int n = search_sug_list(sg, 8) - 1; /* (the last one is Clear) */
+  float hh = text_line_height(PH_TX_BODY), cw = text_width(sg[n], PH_TX_BODY, 600, 0);
+  text_draw(T("Recent searches"), PH_M, y + (PH_TOUCH - hh) / 2, PH_TX_BODY, 600, PH_TXT2, 0, SB_W - 3 * PH_M - cw,
+            ALIGN_LEFT);
+  int pr = touch_pressed(NULL, sug_act, n, 0);
+  text_draw(sg[n], SB_W - PH_M, y + (PH_TOUCH - hh) / 2, PH_TX_BODY, 600, pr ? PH_TXT2 : PH_TXT, 0, 0, ALIGN_RIGHT);
+  hit_act(SB_W - 2 * PH_M - cw, y, cw + 2 * PH_M, PH_TOUCH, sug_act, n, 0);
+  y += PH_TOUCH;
+  for (int i = 0; i < n; i++, y += PH_TOUCH) {
+    if (touch_pressed(NULL, sug_act, i, 0))
+      gfx_rect(0, y, SB_W, PH_TOUCH, WHITE_A(20));
+    icon_draw("ph_search", PH_M, y + PH_TOUCH / 2 - 9, 18, PH_TXT2);
+    text_draw(sg[i], PH_M + 32, y + (PH_TOUCH - text_line_height(PH_TX_ROW)) / 2, PH_TX_ROW, 500, PH_TXT, 0,
+              SB_W - 2 * PH_M - 32, ALIGN_LEFT);
+    hit_act(0, y, SB_W, PH_TOUCH, sug_act, i, 0);
+  }
+  return y;
 }
 static void draw_page(void) {
   float bottom = phone_bottom();
@@ -154,12 +177,12 @@ static void draw_page(void) {
   float y = fy + fh + 12;
   /* the suggested names */
   const char *sg[8];
-  int ns = *q ? search_sug_list(sg, 8) : 0, live = search_live_only();
-  if (ns || live || sb_live_available()) {
+  int ns = *q ? search_sug_list(sg, 8) : 0, live = search_live_only(), chip = live || sb_live_available();
+  if (ns || chip) {
     float cx = PH_M - Q.chips.off, c0 = cx;
     touch_region(0, y - 6, SB_W, PH_TOUCH, &Q.chips, NULL); /* (a 32 chip, a 44 target: the clip trims it) */
     gfx_clip_push(0, y - 6, SB_W, PH_TOUCH);
-    { /* the Live TV scope: only channels, no IMDb */
+    if (chip) { /* the Live TV scope: only channels, no IMDb */
       const char *w = T("Live TV only");
       float cw = text_width(w, PH_TX_SMALL + 1, 600, 0) + 26;
       int pr = touch_pressed(NULL, scope_act, 0, 0);
@@ -209,11 +232,13 @@ static void draw_page(void) {
       phone_poster(&l->items[i], x, yy, cw, ch);
     gfx_scale_pop();
     if (!live)
-      text_draw(l->items[i].name, x, yy + ch + 6, PH_TX_SMALL, 600, PH_TXT2, 0, cw, ALIGN_LEFT);
+      text_draw(phone_name(&l->items[i]), x, yy + ch + 6, PH_TX_SMALL, 600, PH_TXT2, 0, cw, ALIGN_LEFT);
     hit_add_hold(x, yy, cw, ch + 24, NULL, res_tap, res_hold, i, 0);
   }
   float end = gy + ((l->n + cols - 1) / cols) * rowH;
-  if (!l->n) {
+  if (!l->n && !*q && search_recent())
+    end = draw_recent(top - Q.page.off);
+  else if (!l->n) {
     int retry = search_failed() && (!live || sb_live_search_available());
     const char *m = retry ? T("Search is unavailable right now. Try again in a moment")
                     : live && !sb_live_search_available() ? T("None of your Live TV addons can search channels")
