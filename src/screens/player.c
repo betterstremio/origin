@@ -407,7 +407,7 @@ static struct {
   int zap, liveKey;
   int pvNoted; /* the "[seek] preview on/off" line of this play is written */
   int pvWarm; /* the index for the seek previews was asked for */
-  double pvAt; /* since when the picture runs */
+  double pvAt; /* since when the picture runs; then the last look at whether to make one more ahead */
   double memLogAt;
   cJSON *meta;
   const cJSON *videos;
@@ -9381,6 +9381,21 @@ static void preview_warm(void) {
   if (seek_preview_available() && !strcmp(store_get("seekPreview", "false"), "true") && !preview_block())
     seek_preview_warm(P.url);
 }
+/* Then a few pictures of the whole film are made, one now and then, while enough of it is buffered: a TV that needs two
+   seconds for each has something to show while the arrows are held (#629). Not on phones and tablets: they are fast,
+   and may be on mobile data. */
+#define PREVIEW_AHEAD_S 15
+static void preview_ahead(void) {
+  double t = now_(), at = video_time(), d = dur();
+  if (!P.pvWarm || form_touch() || t - P.pvAt < 1)
+    return;
+  P.pvAt = t;
+  if (!P.open || P.closing || P.failed || P.seekT >= 0 || video_state() != VID_PLAYING ||
+      video_buffered_end() < fmin(at + PREVIEW_AHEAD_S, d - 1) || strcmp(store_get("seekPreview", "false"), "true") ||
+      preview_block())
+    return;
+  seek_preview_ahead(P.url, at, d);
+}
 static void preview_draw(float x, float bottom, float width) {
   double t = preview_time();
   if (t < 0)
@@ -9394,6 +9409,15 @@ static void preview_draw(float x, float bottom, float width) {
   x = fmaxf(12, fminf(x - w / 2, SB_W - 12 - w));
   gfx_rrect(x - 2, bottom - h - 2, w + 4, h + 4, 10, RGBA(12, 12, 18, 230));
   gfx_image(tex, x, bottom - h, w, h, 8, WHITE_A(255), 0, 0, 1, 1);
+  int of = seek_preview_at();
+  if (of == (int)t)
+    return;
+  char tx[24]; /* the nearest one there is, until this place's own comes: it says which moment it is of */
+  int px = (int)fmaxf(11, h * .15f);
+  fmt_time(of, tx, sizeof tx);
+  float tw = text_width(tx, px, 600, 0) + px, th = text_line_height(px) + px * .3f, ty = bottom - h * .06f - th;
+  gfx_rrect(x + (w - tw) / 2, ty, tw, th, th / 2, RGBA(12, 12, 18, 200));
+  text_draw(tx, x + w / 2, ty + px * .15f, px, 600, WHITE_A(255), 0, 0, ALIGN_CENTER);
 }
 #if SB_ROUTE_PICKER
 static void route_picker_tick(void);
@@ -9495,6 +9519,7 @@ void player_tick(float dt) {
 #endif
   preview_announce();
   preview_warm();
+  preview_ahead();
 #if SB_WINDOWED
   mini_player_tick(dt);
 #endif
