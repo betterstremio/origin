@@ -153,6 +153,7 @@ int app_ok_down(void); /* OK is held down now (a sheet's own hold reads it) */
 void app_clock_draw(float right, float y, float alpha); /* the pages' clock, its right edge at x (the player's too) */
 float app_fs_button(
     float right, float cy); /* Windows: the fullscreen button, right edge at right; the room it takes (0 elsewhere) */
+float app_mini_button(float right, float cy); /* the same for the mini player (core/miniwin.h) */
 float app_hold_k(double since); /* 0..1 of a hold begun then, on the same clock as the card menu's line */
 
 /* ---- the top bar ---- */

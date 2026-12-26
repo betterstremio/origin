@@ -140,7 +140,7 @@ Settings and sign-in are kept in `%LOCALAPPDATA%\io.github.betterstremio.origin`
 
 1. Open the DMG and drag Origin to Applications. Macs with Apple Silicon (M1 and newer) use `_macos-arm64.dmg`, Macs with an Intel chip `_macos-intel.dmg` (Apple menu > About This Mac says which).
 2. The app is not signed with an Apple Developer ID. Before you open it the first time, open Terminal and run `xattr -dr com.apple.quarantine /Applications/Origin.app`. Without this, macOS may refuse to open it, and on macOS 26 even Open Anyway in System Settings can leave Origin bouncing in the Dock with no window. If that already happened, quit it first (Option-Command-Esc, Force Quit), then run the command. To check a download, compare its SHA-256 with the `.sha256` file next to it in the release.
-3. The keyboard stands in for the remote: arrows, Return and Escape, Space to play and pause. Command-F searches, Control-Command-F or F11 is fullscreen, and Command-Q quits.
+3. The keyboard stands in for the remote: arrows, Return and Escape, Space to play and pause. Command-F searches, Control-Command-F or F11 is fullscreen, and Command-Q quits. Over a film, P (or the button in its corner) is the mini player: a small window that stays over the other apps.
 
 Settings and sign-in are kept in `~/Library/Application Support/io.github.betterstremio.origin`.
 </details>
