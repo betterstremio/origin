@@ -327,6 +327,8 @@ static float kf(double at, float dur, const float *c, float delay) {
 /* ---- state ---- */
 #define MAXBTN 11
 #define MAXROW 64
+#define MAXTABS 80
+#define TRAY_EPS 50 /* episodes per tab in a season with more than MAXROW */
 #define AUDIO_MAX MAXROW /* the Matroska reader keeps up to 64 track entries */
 typedef struct {
   int k; /* 0 note 1 skel 2 ep 3 src 4 chip; ls: a subtitle row's list, 1 OpenSubtitles 2 the addons' */
@@ -528,8 +530,9 @@ static struct {
   unsigned adxReq;
   /* tray */ struct {
     int kind; /* 0 none 1 eps 2 src 3 aud 4 subs 5 epsrc */
-    char tabs[40][48];
-    int ntabs, tab, seasonList[40], season;
+    char tabs[MAXTABS][48];
+    int ntabs, tab, seasonList[MAXTABS], season; /* (season < 0: the playing episode's) */
+    int fromList[MAXTABS], from; /* a long season has a tab for every TRAY_EPS episodes: the first one's */
     int zone; /* 0 row 1 tabs 2 cols */
     TItem row[MAXROW];
     int n, idx, onBtn;
@@ -4756,14 +4759,26 @@ static int first_on(const TItem *l, int n) {
       return i;
   return -1;
 }
-static int season_of(const char *vid) {
-  const char *c = strrchr(vid, ':');
-  if (!c)
-    return 1;
-  const char *p = c - 1;
-  while (p > vid && *p != ':')
-    p--;
-  return *p == ':' ? atoi(p + 1) : 1;
+static int ep_season(const cJSON *v) {
+  return cJSON_GetObjectItem(v, "season") ? (int)js_num(v, "season", 1) : 1;
+}
+/* a season's episodes in order (the numbers read once: a list can hold a thousand, newest first) */
+typedef struct {
+  const cJSON *v;
+  double num;
+} TrayEp;
+static int season_eps(int season, TrayEp *out, int max) {
+  int n = 0;
+  const cJSON *v;
+  cJSON_ArrayForEach(v, P.videos)
+    if (n < max && ep_season(v) == season) {
+      TrayEp e = { v, js_num(v, "episode", 0) };
+      int j = n++;
+      for (; j > 0 && out[j - 1].num > e.num; j--)
+        out[j] = out[j - 1];
+      out[j] = e;
+    }
+  return n;
 }
 static TItem *add_item(TItem *list, int *n, int max, int k) {
   if (*n >= max)
@@ -5767,62 +5782,88 @@ static void tray_data(void) {
     delay_tray_rows();
 #endif
   } else if (t.kind == 1) { /* episodes: seasons on top, episode cards in a row */
-    int ss[40], ns = 0;
+    int ss[MAXTABS], cnt[MAXTABS], ns = 0, playing = P.season;
     const cJSON *v;
     cJSON_ArrayForEach(v, P.videos) {
-      int sn = cJSON_GetObjectItem(v, "season") ? (int)js_num(v, "season", 1) : 1;
-      int f = 0;
-      for (int i = 0; i < ns; i++)
-        if (ss[i] == sn)
+      int sn = ep_season(v), f = 0;
+      for (int i = 0; i < ns && !f; i++)
+        if (ss[i] == sn) {
+          cnt[i]++;
           f = 1;
-      if (!f && ns < 40)
+        }
+      if (!f && ns < MAXTABS) {
+        cnt[ns] = 1;
         ss[ns++] = sn;
+      }
+      if (P.tray.season < 0 && !strcmp(js_str(v, "id", ""), P.vid))
+        playing = sn;
     }
     for (int i = 1; i < ns; i++)
       for (int j = i; j > 0; j--) {
         int a = ss[j - 1], b = ss[j];
         if ((a == 0 && b != 0) || (a != 0 && b != 0 && a > b)) {
-          int tmp = ss[j];
+          int tmp = ss[j], tc = cnt[j];
           ss[j] = ss[j - 1];
           ss[j - 1] = tmp;
+          cnt[j] = cnt[j - 1];
+          cnt[j - 1] = tc;
         } else
           break;
       }
+    if (P.tray.season < 0)
+      P.tray.season = playing;
     int found = 0;
     for (int i = 0; i < ns; i++)
       if (ss[i] == P.tray.season)
         found = 1;
     if (!found && ns)
       P.tray.season = ss[0];
+    TrayEp *eps = NULL; /* the open tab's episodes */
+    int ne = 0, nt = 0;
     for (int i = 0; i < ns; i++) {
-      P.tray.seasonList[i] = ss[i];
-      if (ss[i] == 0)
-        snprintf(P.tray.tabs[i], 48, "%s", T("Specials"));
-      else {
-        char n[8];
-        snprintf(n, sizeof n, "%d", ss[i]);
-        snprintf(P.tray.tabs[i], 48, "%s", T1("Season {n}", "n", n));
+      TrayEp *l = malloc(cnt[i] * sizeof *l);
+      int n = 0, open = ss[i] == P.tray.season, paged = cnt[i] > MAXROW;
+      if (!l)
+        continue;
+      if (open || paged)
+        n = season_eps(ss[i], l, cnt[i]);
+      if (open && P.tray.from < 0)
+        for (int k = 0; k < n; k++)
+          if (!strcmp(js_str(l[k].v, "id", ""), P.vid))
+            P.tray.from = paged ? k / TRAY_EPS * TRAY_EPS : 0;
+      if (open && (P.tray.from < 0 || P.tray.from >= n))
+        P.tray.from = 0;
+      for (int from = 0; nt < MAXTABS && (!from || (paged && from < n)); from += TRAY_EPS) {
+        char *tab = P.tray.tabs[nt];
+        P.tray.seasonList[nt] = ss[i];
+        P.tray.fromList[nt] = from;
+        if (ss[i] == 0)
+          snprintf(tab, 48, "%s", T("Specials"));
+        else {
+          char sn[8];
+          snprintf(sn, sizeof sn, "%d", ss[i]);
+          snprintf(tab, 48, "%s", T1("Season {n}", "n", sn));
+        }
+        if (paged) {
+          int last = from + TRAY_EPS < n ? from + TRAY_EPS : n;
+          size_t at = strlen(tab);
+          snprintf(tab + at, 48 - at, "  \xc2\xb7  %d\xe2\x80\x93%d", l[from].num > 0 ? (int)l[from].num : from + 1,
+                   l[last - 1].num > 0 ? (int)l[last - 1].num : last);
+        }
+        if (open && from == P.tray.from)
+          P.tray.tab = nt;
+        nt++;
       }
-      if (ss[i] == P.tray.season)
-        P.tray.tab = i;
+      if (open) {
+        eps = l;
+        ne = paged && n - P.tray.from > TRAY_EPS ? TRAY_EPS : n - P.tray.from;
+      } else
+        free(l);
     }
-    P.tray.ntabs = ns;
-    const cJSON *eps[400];
-    int ne = 0;
-    cJSON_ArrayForEach(v, P.videos) {
-      int sn = cJSON_GetObjectItem(v, "season") ? (int)js_num(v, "season", 1) : 1;
-      if (sn == P.tray.season && ne < 400)
-        eps[ne++] = v;
-    }
-    for (int i = 1; i < ne; i++)
-      for (int j = i; j > 0 && js_num(eps[j - 1], "episode", 0) > js_num(eps[j], "episode", 0); j--) {
-        const cJSON *tmp = eps[j];
-        eps[j] = eps[j - 1];
-        eps[j - 1] = tmp;
-      }
+    P.tray.ntabs = nt;
     time_t nowT = time(NULL);
     for (int i = 0; i < ne && P.tray.n < MAXROW; i++) {
-      const cJSON *e = eps[i];
+      const cJSON *e = eps[P.tray.from + i].v;
       TItem *x = add_item(P.tray.row, &P.tray.n, MAXROW, 2);
       x->v = e;
       int en = (int)js_num(e, "episode", 0);
@@ -5873,6 +5914,7 @@ static void tray_data(void) {
       }
       x->on = !strcmp(js_str(e, "id", ""), P.vid);
     }
+    free(eps);
   } else if (t.kind == 2 || t.kind == 5) {
     if (t.kind == 2)
       snprintf(P.tray.title, 300, "%s",
@@ -5982,7 +6024,7 @@ static void open_tray(int kind) {
   P.tray.n = 0;
   P.tray.ntabs = 0;
   if (kind == 1)
-    P.tray.season = season_of(P.vid);
+    P.tray.season = P.tray.from = -1;
   if (kind == 4) {
     load_emb_tracks();
     P.tray.tab = subTab;
@@ -6041,6 +6083,7 @@ static void tray_back(void) {
     P.tray.kind = 1;
     P.tray.tab = P.tray.backTab;
     P.tray.season = P.tray.seasonList[P.tray.tab];
+    P.tray.from = P.tray.fromList[P.tray.tab];
     P.tray.zone = 0;
     render_tray(1);
     P.tray.idx = P.tray.backIdx;
@@ -6211,8 +6254,10 @@ static void tray_tab(int to) {
     return;
   TM.swDir = to > P.tray.tab ? 1 : -1;
   P.tray.tab = to;
-  if (P.tray.kind == 1)
+  if (P.tray.kind == 1) {
     P.tray.season = P.tray.seasonList[to];
+    P.tray.from = P.tray.fromList[to];
+  }
   P.tray.idx = -1;
   TM.swPend = 1;
   mo_to(&TM.swA, 0, .1f, C_EASE, 0);
@@ -9371,7 +9416,7 @@ static struct {
   int tray;
   float x, y, w, h;
   int ntab;
-  float tabX[40], tabW[40], tabY, tabH;
+  float tabX[MAXTABS], tabW[MAXTABS], tabY, tabH;
   int nrow;
   float rowX[MAXROW], rowW[MAXROW], rowY, rowH;
   float colX[4], colW, colTop, colBot;
@@ -10922,8 +10967,8 @@ static void draw_tray(void) {
   float L24 = text_line_height(24), L30 = text_line_height(30),
         L18 = text_line_height(21); /* (the columns' headings) */
   /* the header: tabs (an episode's sources: its name above them), a title, or nothing */
-  float hdH = 0, hdW = 0, tabW[40], tabsW = 0;
-  static TMemo tabM[40], ttlM;
+  float hdH = 0, hdW = 0, tabW[MAXTABS], tabsW = 0;
+  static TMemo tabM[MAXTABS], ttlM;
   if (P.tray.ntabs) {
     for (int i = 0; i < P.tray.ntabs; i++) {
       tabW[i] = 48 + tm_width(&tabM[i], P.tray.tabs[i], 24, 700, 0);
@@ -11006,7 +11051,7 @@ static void draw_tray(void) {
       text_draw(P.tray.title, ix + 30, cy, 24, 800, WHITE_A(209), 0, W - 62, ALIGN_LEFT);
       cy += L24 + 14;
     }
-    float vw = W - 2 - 60, xt[40], tx = 0;
+    float vw = W - 2 - 60, xt[MAXTABS], tx = 0;
     for (int i = 0; i < P.tray.ntabs; i++) {
       xt[i] = tx;
       tx += tabW[i] + 10;
