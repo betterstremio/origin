@@ -10,10 +10,12 @@
 #include "core/hit.h"
 #include "core/keys.h"
 #include "core/stremio.h"
+#include "core/videos.h"
 #include "ui/gfx.h"
 #include "ui/text.h"
 #include "ui/icon.h"
 #include "ui/widgets.h"
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -22,6 +24,7 @@ static struct {
   int pullArmed; /* pulled past PH_PULL: letting go pulls the library from the account */
   double refreshAt;
   int downloads;
+  int chip; /* the category last brought into view */
 } B;
 static void downloads_act(int a, int b) {
   (void)a;
@@ -60,7 +63,7 @@ static void hold(int i, int b) {
 }
 static void enter(const void *p) {
   (void)p;
-  lib_ph_refresh();
+  lib_ph_enter();
 }
 static void tick(float dt) {
   if (B.downloads) {
@@ -121,9 +124,9 @@ static void draw_page(void) {
   }
   /* the categories */
   {
-    const char *lb[8];
-    int cnt[8], n = lib_ph_filters(lb, cnt, 8), cur = lib_ph_filter();
-    float cx = PH_M - B.chips.off, c0 = cx;
+    const char *lb[9];
+    int cnt[9], n = lib_ph_filters(lb, cnt, 9), cur = lib_ph_filter();
+    float cx = PH_M - B.chips.off, c0 = cx, onX = 0, onW = 0;
     touch_region(0, y - 4, SB_W, PH_TOUCH, &B.chips, NULL); /* (a 32 chip, a 44 target: the clip trims it) */
     gfx_clip_push(0, y - 4, SB_W, PH_TOUCH);
     for (int i = 0; i < n; i++) {
@@ -135,10 +138,21 @@ static void draw_page(void) {
       text_draw(t, cx + w / 2, y + 16 - text_line_height(PH_TX_SMALL + 1) / 2.0f, PH_TX_SMALL + 1, 700,
                 on ? RGB(18, 18, 20) : PH_TXT, 0, 0, ALIGN_CENTER);
       hit_act(cx - 4, y - 4, w + 8, PH_TOUCH, chip_act, i, 0);
+      if (on)
+        onX = cx - c0, onW = w;
       cx += w + 8;
     }
     gfx_clip_pop();
     scroller_limits(&B.chips, 0, cx - c0 - 8 + 2 * PH_M - SB_W);
+    if (cur != B.chip) { /* the page can open on one past the edge */
+      B.chip = cur;
+      float to = B.chips.off;
+      if (onX + onW + 2 * PH_M - SB_W > to)
+        to = onX + onW + 2 * PH_M - SB_W;
+      if (onX < to)
+        to = onX;
+      scroller_to(&B.chips, to);
+    }
     y += 46;
   }
   /* the titles */
@@ -148,8 +162,14 @@ static void draw_page(void) {
   int cols = (int)((SB_W - 2 * PH_M + 8) / 126);
   if (cols < 3)
     cols = 3;
-  int channels = lib_ph_channels();
-  float gap = 8, cw = (SB_W - 2 * PH_M - (cols - 1) * gap) / cols, ch = channels ? cw : cw * 1.5f, rowH = ch + 34;
+  int channels = lib_ph_channels(), videos = lib_ph_videos();
+  if (videos) { /* wide pictures: two across on a phone */
+    cols = (int)((SB_W - 2 * PH_M + 8) / 220);
+    if (cols < 2)
+      cols = 2;
+  }
+  float gap = 8, cw = (SB_W - 2 * PH_M - (cols - 1) * gap) / cols;
+  float ch = videos ? cw * 9 / 16 : channels ? cw : cw * 1.5f, rowH = ch + (videos ? 54 : 34);
   int n = lib_ph_count();
   float gy = grid_top + 2 - B.page.off;
   for (int i = 0; i < n; i++) {
@@ -161,15 +181,27 @@ static void draw_page(void) {
     if (!it)
       continue;
     int pr = touch_pressed(NULL, tap, i, 0);
-    phone_press_scale(pr, x, yy, cw, ch);
-    phone_poster(it, x, yy, cw, ch);
+    /* a video keeps its picture's own shape, its channel is round: among posters both would lose their sides */
+    int face = it->video == VID_CHANNEL;
+    float ph = it->video == VID_VIDEO ? cw * 9 / 16 : face ? fminf(cw, ch) : ch;
+    phone_press_scale(pr, x, yy, cw, ph);
+    if (face) {
+      char u[512];
+      sb_poster_of(it, u, sizeof u);
+      phone_art(u, x + (cw - ph) / 2, yy, ph, ph, ph / 2);
+    } else
+      phone_poster(it, x, yy, cw, ph);
     CwInfo ci;
-    if (lib_cw_info(it, &ci) && ci.pct > 0.01f) {
-      gfx_rrect(x + 6, yy + ch - 8, cw - 12, 3, 1.5f, WHITE_A(80));
-      gfx_rrect(x + 6, yy + ch - 8, (cw - 12) * (ci.pct > 1 ? 1 : ci.pct), 3, 1.5f, ACC | 0xff000000u);
+    if (!face && lib_cw_info(it, &ci) && ci.pct > 0.01f) {
+      gfx_rrect(x + 6, yy + ph - 8, cw - 12, 3, 1.5f, WHITE_A(80));
+      gfx_rrect(x + 6, yy + ph - 8, (cw - 12) * (ci.pct > 1 ? 1 : ci.pct), 3, 1.5f, ACC | 0xff000000u);
     }
     gfx_scale_pop();
-    text_draw(phone_name(it), x, yy + ch + 6, PH_TX_SMALL, 600, PH_TXT2, 0, cw, ALIGN_LEFT);
+    if (it->video) /* (its name says what it is: two lines) */
+      text_draw_wrapped(phone_name(it), face ? x + cw / 2 : x, yy + ph + 6, cw, 2, PH_TX_SMALL, 600, PH_TXT2, 0,
+                        face ? ALIGN_CENTER : ALIGN_LEFT, 18);
+    else
+      text_draw(phone_name(it), x, yy + ch + 6, PH_TX_SMALL, 600, PH_TXT2, 0, cw, ALIGN_LEFT);
     hit_add_hold(x, yy, cw, ch + 24, NULL, tap, hold, i, 0);
   }
   float end = gy + ((n + cols - 1) / cols) * rowH;
