@@ -208,6 +208,8 @@ typedef struct Img {
   int pfOnly; /* only a look-ahead has asked for it so far (not on screen) */
   int saveLater; /* its small copy is written once the decode slot is free */
   int gone; /* the host said it does not exist (404/410): not asked again */
+  int unreached; /* the last load got no answer (no network, a host that is down): tried again for as long as it is
+                    asked */
   double readyAt; /* when its decode was done (an on-screen one may wait a moment for the ones before it) */
   struct Img *dnext;
   int inDone; /* decoded, waiting for upload (inDone: in that list now) */
@@ -434,7 +436,7 @@ static int small_load(Img *im) {
     while ((w / st) * (h / st) > 40000)
       st++;
     palette_of(px, w, h, im->palAlpha, st, &im->pal);
-    im->palReady = 1;
+    __atomic_store_n(&im->palReady, 1, __ATOMIC_RELEASE);
   }
   if (im->fit >= 0) {
     round_corners(px, w, h, im->radius);
@@ -718,6 +720,7 @@ static void load_(Img *im) {
     int st = 0;
     data = net_fetch_sync(im->src, &len, &st, 20000);
     fromNet = 1;
+    im->unreached = !data && (st <= 0 || st >= 500);
     if (!data && (st == 404 || st == 410)) {
       cache_write(nk, (const unsigned char *)"1", 1);
       im->gone = 1;
@@ -815,7 +818,7 @@ static void decode_part(Img *im, unsigned char *data, size_t len, int fromNet, c
     while ((w / st) * (h / st) > 40000)
       st++;
     palette_of(px, w, h, im->palAlpha, st, &im->pal);
-    im->palReady = 1;
+    __atomic_store_n(&im->palReady, 1, __ATOMIC_RELEASE);
   }
   if (im->fit >= 0) { /* the exact box: crop (or stretch), scale, round the corners */
     float cx = 0, cy = 0, cw = (float)w, ch = (float)h, ba = (float)im->w / im->h, ta = (float)w / h;
@@ -847,7 +850,9 @@ static void decode_part(Img *im, unsigned char *data, size_t len, int fromNet, c
                              ? contain_on_plate(px, w, h, im->w, im->h) /* (a channel's logo, whole, on a plate) */
                              : resample(px, w, h, cx, cy, cw, ch, im->w, im->h);
     free(px);
-    if (!out) {
+    if (!out) { /* (no memory for it now) */
+      im->fails++;
+      im->failAt = mono_s();
       im->state = 3;
       return;
     }
@@ -1048,6 +1053,11 @@ static void enqueue_at(Img *im, int front) {
 static void enqueue(Img *im) {
   enqueue_at(im, 0);
 }
+/* seconds a picture that failed waits before it is tried again: 1.5, 3, 6, 12, 24; after those one that got no answer
+   goes on once a minute (a network gone for a while left the pictures on the screen blank for good), the others stop */
+static double again_after(const Img *im) {
+  return im->fails < 6 ? 1.5 * (1 << (im->fails - 1)) : im->unreached ? 60 : 1e9;
+}
 static int pfMode; /* the caller is looking ahead (img_prefetch_mode): what it asks for is not on screen */
 void img_prefetch_mode(int on) {
   pfMode = on;
@@ -1062,16 +1072,17 @@ static Img *request_as(const char *key, const char *src, int w, int h, int fit, 
       im->pfOnly = 0;
     if (im->state == 5)
       enqueue(im);
-    if (im->state == 3 && !im->gone && im->fails > 0 && im->fails < 6 && mono_s() - im->failAt > 1.5 * (1 << (im->fails - 1))) {
+    if (im->state == 3 && !im->gone && im->fails > 0 && mono_s() - im->failAt > again_after(im)) {
       fprintf(stderr, "[img] again (%d) %s\n", im->fails, im->src);
       enqueue(im);
-    } /* failed (a network blip): asked for again, it tries again after 1.5, 3, 6, 12, 24 s */
+    } /* failed (a network blip): asked for again, it tries again */
     if (!im->wantTex) {
+      pthread_mutex_lock(&mu); /* (a worker letting it go writes both under mu) */
       im->wantTex = 1;
-      if (im->state == 2 && !im->tex && !im->px) {
-        im->state = 0;
+      int let_go = im->state == 2 && !im->tex && !im->px;
+      pthread_mutex_unlock(&mu);
+      if (let_go)
         enqueue(im);
-      }
     } /* it was loaded for its colours only: now load it to draw */
     return im;
   }
@@ -1356,23 +1367,22 @@ int img_palette(const char *url, int w, int h, int alpha, Palette *out) {
   } /* only its colours: decoded, never uploaded */
   if (im->state == 3)
     return -1;
-  if (im->palReady) {
+  if (__atomic_load_n(&im->palReady, __ATOMIC_ACQUIRE)) {
     *out = im->pal;
     return 1;
   }
   if (!im->wantPal) {
-    im->wantPal = 1;
     im->palAlpha = alpha;
-    if ((im->state == 2 || im->tex) &&
-        !im->px) { /* already decoded without it: load again for the colours (not while its pixels wait to go up) */
-      pthread_mutex_lock(&mu);
-      if (qn < 1024) {
-        q_push(im, 0);
-        pthread_cond_signal(&cv);
-      }
-      pthread_mutex_unlock(&mu);
-    }
+    im->wantPal = 1;
   }
+  /* decoded without them (before they were asked for, or they were asked for while it was past that point): loaded
+     again for the colours, once its pixels no longer wait to go up. Looked at on every ask: the title's accent waited
+     for ever otherwise */
+  pthread_mutex_lock(&mu);
+  int again = (im->state == 2 && !im->px && !im->inDone) || im->state == 5;
+  pthread_mutex_unlock(&mu);
+  if (again)
+    enqueue(im);
   return 0;
 }
 int img_failed(const char *url) {

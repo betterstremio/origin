@@ -6,3 +6,7 @@ cc -std=c11 -D_GNU_SOURCE -Wall -Wextra -O1 -g ${SB_ASAN:+-fsanitize=address} -I
   "$ROOT/tests/trailerloc/trailerloc_test.c" "$ROOT/src/core/trailerloc.c" "$ROOT/src/core/subs_lang.c" "$ROOT/third_party/cjson/cJSON.c" -lm \
   -o "$ROOT/build/trailerloc_test"
 "$ROOT/build/trailerloc_test"
+cc -std=c11 -D_GNU_SOURCE -Wall -Wextra -Wno-unused-parameter -O1 -g ${SB_ASAN:+-fsanitize=address,undefined} -I"$ROOT/src" -I"$ROOT/third_party/cjson" \
+  "$ROOT/tests/trailerloc/trailer_test.c" "$ROOT/src/core/trailerloc.c" "$ROOT/src/core/subs_lang.c" "$ROOT/third_party/cjson/cJSON.c" -lm \
+  -o "$ROOT/build/trailer_test"
+"$ROOT/build/trailer_test"

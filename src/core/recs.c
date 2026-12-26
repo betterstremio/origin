@@ -5,6 +5,7 @@
 #include "core/recs_core.h"
 #include "core/sbthread.h"
 #include "core/app.h"
+#include "core/form.h"
 #include "core/i18n.h"
 #include "core/net.h"
 #include "core/store.h"
@@ -1747,8 +1748,7 @@ static int kind_page(const KIn *K, int pg) {
                      .seeds = K->D,
                      .nseeds = K->nx,
                      .lowMem = c->lowMem,
-                     .tr = tr_cb,
-                     .regionName = recs_region_name(c->region) };
+                     .tr = tr_cb };
     i18n_lock();
     nd = recs_rows_build_kind(&cx, kind, hd, nh, defs, maxDefs);
     i18n_unlock();
@@ -2656,8 +2656,10 @@ void recs_status(char *out, size_t cap) {
   }
   if (net_host_blocked() == 2) {
     snprintf(out, cap, "%s",
-             T("TMDB can't be reached on this network (your provider may block it). Set Private DNS to dns.google in "
-               "the TV's network settings"));
+             form_touch() ? T("TMDB can't be reached on this network (your provider may block it). Set Private DNS to "
+                              "dns.google in the device's network settings")
+                          : T("TMDB can't be reached on this network (your provider may block it). Set Private DNS to "
+                              "dns.google in the TV's network settings"));
     return;
   }
   if (phase == 1 || (phase == 2 && !__atomic_load_n(&wquiet, __ATOMIC_ACQUIRE))) {

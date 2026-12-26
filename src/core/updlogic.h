@@ -56,4 +56,8 @@ int upd_dir_busy(const char *dir);
 int upd_work_name_ok(const char *name);
 int upd_leftover_app_ok(const char *name);
 int upd_work_marked(const char *dir);
+
+/* one point of a release's notes, as plain text: what GitHub's generated notes put after a pull request's title goes
+   (" by @someone in https://..."). 0 when the point is no change ("@someone made their first contribution in ...") */
+int upd_note_clean(char *s);
 #endif
