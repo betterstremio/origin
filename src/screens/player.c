@@ -368,7 +368,7 @@ static float fill_ease(double t);
 typedef struct {
   int k; /* 0 none 1 intro 2 recap 3 outro 4 skip credits */
   int big, nbtn, idx, autoN;
-  double t0, adur;
+  double t0, tick, adur; /* tick: the clock at the last frame of its countdown */
   struct {
     const char *id;
     char lb[48];
@@ -4758,7 +4758,7 @@ static void check_prompt(void) {
     if (P.next.has && strcmp(store_get("bingeWatch", "true"), "false") &&
         strcmp(store_get("enableNextVideo", "true"), "false")) {
       P.prompt.autoN = 1;
-      P.prompt.t0 = now_();
+      P.prompt.t0 = P.prompt.tick = now_();
       P.prompt.adur = 10;
     }
   }
@@ -9631,6 +9631,10 @@ void player_tick(float dt) {
     check_prompt();
     if (P.prompt.autoN && !r81_place_sure())
       P.prompt.t0 = now_(); /* (#81: a seek on its way: the countdown waits for the stream's clock) */
+    else if (P.prompt.autoN && P.prompt.k == 3 && (paused() || P.seekT >= 0))
+      P.prompt.t0 += now_() - P.prompt.tick; /* paused, or a place being chosen: no next episode by itself, the
+                                                countdown goes on after (the clock, not dt: no frames while away) */
+    P.prompt.tick = now_();
     if (P.prompt.autoN && clip_suspect())
       P.prompt.autoN = 0; /* (a notice clip is not skipped through, and no credits start the next episode) */
     if (P.prompt.autoN && (P.prompt.k == 1 || P.prompt.k == 2) && now_() - P.prompt.t0 >= P.prompt.adur && !paused())
