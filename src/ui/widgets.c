@@ -12,6 +12,7 @@
 #include "core/i18n.h"
 #include "core/store.h"
 #include "core/eptag.h"
+#include "core/upnext.h"
 #include "core/form.h"
 #include <stdio.h>
 #include <string.h>
@@ -582,24 +583,43 @@ static int card_episode(const Item *it, int *se, int *ep) {
     return 0; /* (a video's id can end as an episode's: "yt_id:abc:1:1") */
   return ep_parse(it->videoId, it->up, it->upSe, it->upEp, se, ep);
 }
+static int card_ep_name(const Item *it, char *out, size_t cap) {
+  return ep_tag(it->type, it->id, it->videoId, it->up, it->upSe, it->upEp,
+                it->anime || lib_id_is_anime(it->type, it->id), out, cap);
+}
 int card_ep_tag(const Item *it, char *out, size_t cap) {
   out[0] = 0;
   if (!it->cw || it->video)
     return 0;
-  return ep_tag(it->type, it->id, it->videoId, it->up, it->upSe, it->upEp,
-                it->anime || lib_id_is_anime(it->type, it->id), out, cap);
+  if (it->airs) {
+    snprintf(out, cap, "%s",
+             it->airs == AIRS_HOURS      ? Tn("Airs in {n} h", it->airsN)
+             : it->airs == AIRS_TODAY    ? T("Airs today")
+             : it->airs == AIRS_TOMORROW ? T("Airs tomorrow")
+                                         : Tn("Airs in {n} days", it->airsN));
+    return 1;
+  }
+  return card_ep_name(it, out, cap);
+}
+int card_badge_size(const char *tag, int size, int least, float room) {
+  while (size > least && text_width(tag, size, 700, 0) > room)
+    size--;
+  return size;
 }
 /* the badge of a Continue Watching card: the episode that will play, in the accent over the picture's top corner (the
-   leading one: the other holds the watched and saved marks), kept inside the card whatever the name's length */
-void card_ep_badge(const char *tag, float x, float y, float w, float a) {
-  float lh = text_line_height(24), bh = lh + 12, bw = text_width(tag, 24, 700, 0) + 28, mx = w - 24;
+   leading one: the other holds the watched and saved marks), kept inside the card whatever the name's length, and off
+   the `taken` px at the other corner */
+void card_ep_badge(const char *tag, float x, float y, float w, float taken, float a) {
+  float mx = w - 24 - taken;
+  int sz = card_badge_size(tag, 24, 17, mx - 20);
+  float lh = text_line_height(sz), bh = text_line_height(24) + 12, bw = text_width(tag, sz, 700, 0) + 28;
   if (bw > mx)
     bw = mx;
   float bx = app_rtl() ? x + w - 12 - bw : x + 12, by = y + 12;
   gfx_shadow(bx, by + 3, bw, bh, bh / 2, 12, BLACK_A((int)(120 * a)));
   gfx_rrect(bx, by, bw, bh, bh / 2, col_alpha(ACC | 0xff000000u, a));
   gfx_rrect_v(bx, by, bw, bh, bh / 2, WHITE_A((int)(70 * a)), WHITE_A(0));
-  text_draw(tag, bx + bw / 2, by + (bh - lh) / 2, 24, 700, col_alpha(ACC_FG, a), 0, bw - 20, ALIGN_CENTER);
+  text_draw(tag, bx + bw / 2, by + (bh - lh) / 2, sz, 700, col_alpha(ACC_FG, a), 0, bw - 20, ALIGN_CENTER);
 }
 void card_prep(CardPrep *cp, const Item *it, int wide, const char *artOverride) {
   cp->lg = i18n_gen();
@@ -633,7 +653,7 @@ void card_prep(CardPrep *cp, const Item *it, int wide, const char *artOverride) 
   if (!wide)
     return;
   int ep, se, c = card_episode(it, &se, &ep);
-  char tag[24];
+  char tag[CARD_TAG];
   int badge =
       card_ep_tag(it, tag, sizeof tag); /* Continue Watching: the episode is in its own badge, not in the name */
   /* anime episodes are numbered without seasons: "Name" with "E17 · 9 min left" in the chip, "E6 next" for the next one
@@ -657,6 +677,9 @@ void card_prep(CardPrep *cp, const Item *it, int wide, const char *artOverride) 
       snprintf(l, sizeof l, "%s", T1("{t} left", "t", r));
       snprintf(cp->left, sizeof cp->left, "%s%s", ea, l);
     }
+    cp->leftW = text_width(cp->left, 22, 500, 0) + 16;
+  } else if (it->airs) { /* the countdown is the badge: the episode's number stands here */
+    card_ep_name(it, cp->left, sizeof cp->left);
     cp->leftW = text_width(cp->left, 22, 500, 0) + 16;
   } else if (it->up) { /* Continue Watching's next episode of a finished one */
     snprintf(cp->left, sizeof cp->left, "%s%s", ea, T("Up next"));
@@ -696,7 +719,7 @@ static int card_body(const Item *it, const CardPrep *cp, float x, float y, float
     char pu[512];
     card_art(sb_poster_of(it, pu, sizeof pu), x, y, w, h, CARD_R, card_fit(it, 0), loadArt, &shown);
   }
-  char tag[24];
+  char tag[CARD_TAG];
   int ep = card_ep_tag(it, tag, sizeof tag);
   gfx_clip_push(x, y, w, h);
   if (shown < 0)
@@ -771,7 +794,7 @@ static int card_body(const Item *it, const CardPrep *cp, float x, float y, float
     }
   }
   if (ep)
-    card_ep_badge(tag, x, y, w, 1);
+    card_ep_badge(tag, x, y, w, wide ? 0 : CARD_MARK, 1);
   gfx_clip_pop();
   return shown;
 }

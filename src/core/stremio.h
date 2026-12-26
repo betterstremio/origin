@@ -16,6 +16,8 @@ typedef struct {
   float progress, left;
   int cw;
   int up, upSe, upEp; /* Continue Watching's "Up next": videoId is the episode after the finished one, numbered so */
+  int airs, airsN; /* that episode is not out yet: when it airs (AIRS_* of core/upnext.h and its hours or days). It
+                      cannot be played: videoId stays the finished episode's */
   int ep, anime;
   int video; /* a video site's (core/videos.h): VID_VIDEO or VID_CHANNEL; 0 anything else */
   char epName[256]; /* an episode card on a title page: its menu offers the streams */
@@ -199,13 +201,23 @@ cJSON *lib_all(void); /* the whole library (an object keyed by id; belongs to th
 cJSON *lib_get(const char *id); /* the account's item or NULL (belongs to the store) */
 int lib_has(const char *id); /* in the Library (not removed) */
 void lib_toggle(const Item *it);
-/* Continue Watching kinds; LIB_CW_NO_ANIME (or-ed with SERIES, MOVIES or ALL) leaves anime out */
-enum { LIB_CW_ALL = 0, LIB_CW_SERIES = 1, LIB_CW_MOVIES = 2, LIB_CW_ANIME = 3, LIB_CW_NO_ANIME = 8 };
+/* Continue Watching kinds; LIB_CW_NO_ANIME (or-ed with SERIES, MOVIES or ALL) leaves anime out. LIB_CW_UPCOMING adds,
+   after everything that can be played, the series whose next episode airs within two weeks (Settings > Appearance >
+   Upcoming episodes): for a list drawn with card_ep_tag only */
+enum {
+  LIB_CW_ALL = 0,
+  LIB_CW_SERIES = 1,
+  LIB_CW_MOVIES = 2,
+  LIB_CW_ANIME = 3,
+  LIB_CW_NO_ANIME = 8,
+  LIB_CW_UPCOMING = 16
+};
 int lib_id_is_anime(const char *type,
                     const char *id); /* type "anime", or an anime id (kitsu:, anilist:, mal:, anidb:) */
 int lib_cw_items_k(ItemList *out, int kind); /* Continue Watching of one kind, newest first: every one there is */
 int lib_watch_again_items(ItemList *out, int noAnime, int max);
-int lib_cw_items(ItemList *out); /* Continue Watching, newest first (all kinds) */
+int lib_cw_items(ItemList *out); /* Continue Watching, newest first (all kinds): what can be played now */
+void lib_cw_tick(void); /* a countdown changed, or its episode aired: the rows are built again */
 int lib_cw_remove(const char *id); /* dismiss the row's card, keeping its playback progress */
 typedef struct {
   char vid[80];

@@ -251,11 +251,11 @@ static void make_opts(void) {
   int kinds[MAXOPT], n = 0, onPage = SCR == SCR_DETAIL && !strcmp(detail_id(), R.it.id);
   if (is_ep())
     kinds[n++] = O_STREAMS;
-  else if (!onPage)
+  else if (!onPage && !R.it.airs) /* (nothing to play before it airs) */
     kinds[n++] = O_PLAY;
   else if (strcmp(R.it.type, "series"))
     kinds[n++] = O_STREAMS;
-  if (is_ep() || strcmp(R.it.type, "series") || !R.season)
+  if (is_ep() || strcmp(R.it.type, "series") || (!R.season && !R.it.airs))
     kinds[n++] = O_WATCHED;
   if (trailer_available(meta(), R.it.id))
     kinds[n++] = O_TRAILER;

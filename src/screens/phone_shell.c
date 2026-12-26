@@ -364,13 +364,14 @@ void phone_press_scale(int pressed, float x, float y, float w, float h) {
 static void cw_marks(const Item *it, float x, float y, float w, float h, int poster) {
   if (!it->cw)
     return;
-  char tag[24];
+  char tag[CARD_TAG];
   if (card_ep_tag(it, tag, sizeof tag)) {
-    float tw = text_width(tag, PH_TX_SMALL + 1, 700, 0) + 14, bh = text_line_height(PH_TX_SMALL + 1) + 6;
+    int sz = card_badge_size(tag, PH_TX_SMALL + 1, 9, w - 12 - 8);
+    float lh = text_line_height(sz), tw = text_width(tag, sz, 700, 0) + 14, bh = text_line_height(PH_TX_SMALL + 1) + 6;
     if (tw > w - 12)
       tw = w - 12;
     gfx_rrect(x + 6, y + 6, tw, bh, bh / 2, ACC | 0xff000000u);
-    text_draw(tag, x + 6 + tw / 2, y + 9, PH_TX_SMALL + 1, 700, ACC_FG, 0, tw - 8, ALIGN_CENTER);
+    text_draw(tag, x + 6 + tw / 2, y + 6 + (bh - lh) / 2, sz, 700, ACC_FG, 0, tw - 8, ALIGN_CENTER);
   }
   if (poster && it->progress > 0.001f) {
     gfx_rrect_v(x, y + h - 26, w, 26, 0, RGBA(0, 0, 0, 0), RGBA(0, 0, 0, 170));

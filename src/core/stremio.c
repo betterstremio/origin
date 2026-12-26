@@ -2642,6 +2642,7 @@ typedef struct {
   double watched;
   char next[80]; /* up next: the episode to open (the library item's episode is finished); empty: as it stands */
   int up, se, ep;
+  time_t airs; /* that episode is not out before this (0: it is) */
 } CwPick;
 static int cmp_cw(const void *a, const void *b) {
   const CwPick *x = a, *y = b;
@@ -2650,6 +2651,12 @@ static int cmp_cw(const void *a, const void *b) {
   if (x->watched > y->watched)
     return -1;
   return strcmp(js_str(x->item, "_id", ""), js_str(y->item, "_id", ""));
+}
+static int cmp_cw_airs(const void *a, const void *b) { /* what can play now as it was, then the soonest to air */
+  const CwPick *x = a, *y = b;
+  if (x->airs != y->airs)
+    return !x->airs ? -1 : !y->airs ? 1 : x->airs < y->airs ? -1 : 1;
+  return cmp_cw(a, b);
 }
 int lib_id_is_anime(const char *type, const char *id) {
   if (type && !strcmp(type, "anime"))
@@ -2762,8 +2769,10 @@ int sb_video_unreleased(const cJSON *v) {
    built again. A title shows "Up next" once its list has been loaded in this session (by this, or by opening it); one
    never resolved simply does not. The first episode after it that is not watched, has a valid release time that has
    passed and is not TBA; none when the list is not there (yet), the episode is not finished, or no such episode
-   exists. The answer is kept for ten minutes per title and episode, until the library or that title's list changes,
-   and stays valid when the list has left memory; "list not there yet" is not kept, so its arrival is not ignored.
+   exists. When none is out, the first not watched is given with the time it airs, if it has a name and a date to come.
+   The answer is kept for ten minutes per title and episode (six hours once the list has left memory, so a countdown's
+   change does not ask for it again), until the library or that title's list changes; "list not there yet" is not kept,
+   so its arrival is not ignored.
    Reading lists (the watched mapping and the search for the episode, see upnext.h) is done in steps of counted work
    against UP_WORK per build, whatever the number of titles; a title the budget runs out on keeps its cursors (up to
    eight titles, dropped when the library or that title's list changes) and carries on in the next build, asked for by
@@ -2776,7 +2785,7 @@ int sb_video_unreleased(const cJSON *v) {
 static struct {
   char id[64], cur[80], next[80];
   unsigned lv, mrev;
-  time_t at;
+  time_t at, airs; /* airs: next is not out before it (0: it is) */
   int se, ep;
 } nextMemo[256];
 static struct {
@@ -2839,6 +2848,7 @@ static int next_episode(const cJSON *l, CwPick *pick) {
   const char *id = js_str(l, "_id", ""), *cur = js_str(s, "video_id", "");
   pick->next[0] = 0;
   pick->se = pick->ep = 0;
+  pick->airs = 0;
   const cJSON *meta = sb_meta_cached("series", id);
   unsigned mrev = meta ? meta_rev("series", id) : 0, lv = libVer;
   if (meta && meta_age("series", id) >= META_REFRESH_S)
@@ -2846,11 +2856,12 @@ static int next_episode(const cJSON *l, CwPick *pick) {
   time_t now = time(NULL);
   int slot = 0;
   for (int i = 0; i < 256; i++) {
-    if (nextMemo[i].at && now - nextMemo[i].at < 600 && nextMemo[i].lv == lv && (!meta || nextMemo[i].mrev == mrev) &&
-        !strcmp(nextMemo[i].id, id) && !strcmp(nextMemo[i].cur, cur)) {
+    if (nextMemo[i].at && now - nextMemo[i].at < (meta ? 600 : META_REFRESH_S) && nextMemo[i].lv == lv &&
+        (!meta || nextMemo[i].mrev == mrev) && !strcmp(nextMemo[i].id, id) && !strcmp(nextMemo[i].cur, cur)) {
       copy_str(pick->next, sizeof pick->next, nextMemo[i].next);
       pick->se = nextMemo[i].se;
       pick->ep = nextMemo[i].ep;
+      pick->airs = nextMemo[i].airs > now ? nextMemo[i].airs : 0; /* (aired since: it is the next one now) */
       return pick->next[0] != 0;
     }
     if (nextMemo[i].at < nextMemo[slot].at)
@@ -2868,12 +2879,15 @@ static int next_episode(const cJSON *l, CwPick *pick) {
       upMore = 1;
     return 0;
   }
-  copy_str(pick->next, sizeof pick->next, found.next);
-  pick->se = found.se;
-  pick->ep = found.ep;
+  int out = found.next[0] != 0;
+  copy_str(pick->next, sizeof pick->next, out ? found.next : found.soon);
+  pick->se = out ? found.se : found.soonSe;
+  pick->ep = out ? found.ep : found.soonEp;
+  pick->airs = found.airs;
   nextMemo[slot].lv = lv;
   nextMemo[slot].mrev = mrev;
   nextMemo[slot].at = now;
+  nextMemo[slot].airs = pick->airs;
   nextMemo[slot].se = pick->se;
   nextMemo[slot].ep = pick->ep;
   copy_str(nextMemo[slot].id, sizeof nextMemo[slot].id, id);
@@ -2881,9 +2895,17 @@ static int next_episode(const cJSON *l, CwPick *pick) {
   copy_str(nextMemo[slot].next, sizeof nextMemo[slot].next, pick->next);
   return pick->next[0] != 0;
 }
+static time_t cwDue; /* when a countdown of the rows built last changes, or its episode airs; 0: none shown */
+void lib_cw_tick(void) {
+  if (!cwDue || time(NULL) < cwDue)
+    return;
+  cwDue = 0; /* (the row built again says the next one) */
+  app_cw_stale();
+}
 int lib_cw_items_k(ItemList *out, int kind) {
   const cJSON *lib = lib_arr(), *dismissed = store_node("cwDismissed");
-  int base = kind & 7, noAnime = kind & LIB_CW_NO_ANIME;
+  int base = kind & 7, noAnime = kind & LIB_CW_NO_ANIME, soon = 0;
+  int upcoming = (kind & LIB_CW_UPCOMING) && strcmp(store_get("cwUpcoming", "true"), "false");
   CwPick *picks = NULL;
   int n = 0, cap = 0;
   const cJSON *it;
@@ -2938,12 +2960,24 @@ int lib_cw_items_k(ItemList *out, int kind) {
   int kept = 0;
   upBudget = 2;
   upWork = UP_WORK;
+  time_t now = time(NULL);
   for (int i = 0; i < n; i++) {
     if (picks[i].up && !next_episode(picks[i].item, &picks[i]))
       continue;
+    if (picks[i].airs) { /* its next episode is not out yet */
+      int days;
+      time_t change = sb_airs_change(now, picks[i].airs);
+      if (upcoming && change && (!cwDue || change < cwDue))
+        cwDue = change;
+      if (!upcoming || !sb_airs_in(now, picks[i].airs, &days))
+        continue;
+      soon++;
+    }
     picks[kept++] = picks[i];
   }
   n = kept;
+  if (soon)
+    qsort(picks, (size_t)n, sizeof *picks, cmp_cw_airs);
   up_settle();
   out->items = calloc(n ? n : 1, sizeof(Item));
   if (!out->items)
@@ -2955,7 +2989,10 @@ int lib_cw_items_k(ItemList *out, int kind) {
     out->items[i].cw = 1;
     out->items[i].anime = base == LIB_CW_ANIME;
     if (picks[i].up) { /* the next episode, from the start: no progress */
-      copy_str(out->items[i].videoId, sizeof out->items[i].videoId, picks[i].next);
+      if (picks[i].airs) /* (nothing to play yet: videoId stays the finished episode's) */
+        out->items[i].airs = sb_airs_in(now, picks[i].airs, &out->items[i].airsN);
+      else
+        copy_str(out->items[i].videoId, sizeof out->items[i].videoId, picks[i].next);
       out->items[i].progress = out->items[i].left = 0;
       out->items[i].up = 1;
       out->items[i].upSe = picks[i].se;

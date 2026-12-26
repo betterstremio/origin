@@ -800,9 +800,10 @@ void cwmenu_show(const Item *it) {
     add(A_REMOVE_CW, "minus", T("Remove from Continue Watching"));
   if (!it->ep)
     add(A_DETAILS, "info", T("Details"));
-  if (!it->ep && (!strcmp(it->type, "movie") || !strcmp(it->type, "series")))
+  if (!it->ep && !it->airs && (!strcmp(it->type, "movie") || !strcmp(it->type, "series")))
     add(A_REFRESH, "refresh", T("Refresh sources"));
-  int canMark = it->video != VID_CHANNEL && (strcmp(it->type, "series") || strchr(it->videoId, ':'));
+  int canMark =
+      !it->airs && it->video != VID_CHANNEL && (strcmp(it->type, "series") || strchr(it->videoId, ':'));
   if (canMark) {
     int w = lib_is_marked_watched(it);
     add(A_WATCHED, w ? "eyeOff" : "eye", T(w ? "Mark as unwatched" : "Mark as watched"));

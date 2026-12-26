@@ -668,6 +668,97 @@ static void test_long_series(void) {
   cJSON_Delete(v);
 }
 
+/* the episode that is not out yet: the first one not seen, when it has a name and a date to come */
+static UpNextPick soon_of(const char *e4, const char *n4, const char *e5, const char *seen) {
+  cJSON *v = list_of("1:1 1:2 1:3 1:4 1:5"), *l = cJSON_CreateObject(), *s = cJSON_AddObjectToObject(l, "state");
+  const char *at[2] = { e4, e5 }, *name[2] = { n4, "Fifth" };
+  for (int i = 0; i < 2; i++) {
+    cJSON *e = cJSON_GetArrayItem(v, 3 + i);
+    cJSON_DeleteItemFromObject(e, "released");
+    if (at[i])
+      cJSON_AddStringToObject(e, "released", at[i]);
+    cJSON_AddStringToObject(e, "name", name[i]);
+  }
+  cJSON_AddStringToObject(s, "video_id", seen);
+  cJSON *we = cJSON_AddArrayToObject(s, "watchedEpisodes");
+  cJSON_AddItemToArray(we, cJSON_CreateString(seen));
+  UpNextPick p;
+  long used;
+  int frames;
+  read_title(l, v, 1, 1, 200000, &p, &used, &frames);
+  sb_next_scan_reset();
+  cJSON_Delete(l);
+  cJSON_Delete(v);
+  return p;
+}
+static void test_soon(void) {
+  /* (NOW is 2023-11-14 22:13:20 UTC) */
+  UpNextPick p = soon_of("2023-11-21T20:00:00.000Z", "Fourth", FUTURE, "tt1:1:3");
+  CHECK(!p.next[0] && !strcmp(p.soon, "tt1:1:4") && p.soonSe == 1 && p.soonEp == 4 && p.airs == 1700596800,
+        "a week ahead: %s %ld", p.soon, (long)p.airs);
+  p = soon_of("2023-11-21T20:00:00.000Z", "Fourth", FUTURE, "tt1:1:2");
+  CHECK(!strcmp(p.next, "tt1:1:3") && !p.soon[0] && !p.airs, "one is out: %s %s", p.next, p.soon);
+  p = soon_of("2023-11-21T20:00:00.000Z", "TBA", FUTURE, "tt1:1:3");
+  CHECK(!p.next[0] && !p.soon[0] && !p.airs, "TBA, and the one after it is not the next: %s", p.soon);
+  p = soon_of(NULL, "Fourth", FUTURE, "tt1:1:3");
+  CHECK(!p.next[0] && !p.soon[0] && !p.airs, "no date: %s", p.soon);
+  p = soon_of(PAST, "Fourth", FUTURE, "tt1:1:3");
+  CHECK(!strcmp(p.next, "tt1:1:4") && !p.airs, "aired: %s", p.next);
+  p = soon_of(PAST, "Fourth", FUTURE, "tt1:1:5");
+  CHECK(!p.next[0] && !p.soon[0], "the last one seen: %s %s", p.next, p.soon);
+}
+static time_t utc(int y, int mo, int d, int h, int mi) {
+  struct tm tm = { .tm_year = y - 1900, .tm_mon = mo - 1, .tm_mday = d, .tm_hour = h, .tm_min = mi };
+  return timegm(&tm);
+}
+static void test_countdown(void) {
+  static const struct {
+    const char *tz;
+    int now[5], at[5], unit, n;
+  } C[] = {
+    { "UTC0", { 2026, 12, 26, 10, 0 }, { 2027, 1, 2, 9, 0 }, AIRS_DAYS, 7 },
+    { "UTC0", { 2026, 12, 26, 10, 0 }, { 2026, 12, 27, 11, 0 }, AIRS_TOMORROW, 1 },
+    { "UTC0", { 2026, 12, 26, 10, 0 }, { 2026, 12, 27, 10, 0 }, AIRS_TOMORROW, 1 }, /* a day to the minute */
+    { "UTC0", { 2026, 12, 26, 10, 0 }, { 2026, 12, 27, 9, 59 }, AIRS_HOURS, 24 },
+    { "UTC0", { 2026, 12, 26, 10, 0 }, { 2026, 12, 26, 15, 0 }, AIRS_HOURS, 5 },
+    { "UTC0", { 2026, 12, 26, 10, 0 }, { 2026, 12, 26, 10, 1 }, AIRS_HOURS, 1 },
+    { "UTC0", { 2026, 12, 26, 10, 0 }, { 2026, 12, 26, 10, 0 }, AIRS_NOT, 0 }, /* out */
+    { "UTC0", { 2026, 12, 26, 10, 0 }, { 2027, 1, 9, 23, 0 }, AIRS_DAYS, 14 },
+    { "UTC0", { 2026, 12, 26, 10, 0 }, { 2027, 1, 10, 1, 0 }, AIRS_NOT, 0 }, /* too far */
+    /* a date alone (midnight UTC): the day written, in the viewer's calendar, never hours */
+    { "UTC0", { 2026, 12, 26, 23, 0 }, { 2026, 12, 27, 0, 0 }, AIRS_TOMORROW, 1 },
+    { "EST5", { 2026, 12, 26, 15, 0 }, { 2026, 12, 27, 0, 0 }, AIRS_TOMORROW, 1 },
+    { "JST-9", { 2026, 12, 26, 16, 0 }, { 2026, 12, 27, 0, 0 }, AIRS_TODAY, 0 }, /* 1:00 of the 27th there */
+    /* a time: the day it is where the viewer is */
+    { "EST5", { 2026, 12, 26, 15, 0 }, { 2026, 12, 29, 2, 0 }, AIRS_DAYS, 2 }, /* 21:00 of the 28th there */
+    { "JST-9", { 2026, 12, 26, 14, 0 }, { 2026, 12, 28, 16, 0 }, AIRS_DAYS, 3 }, /* 1:00 of the 29th there */
+    /* the clocks change in between: 23 and 25 hour days */
+    { "CET-1CEST,M3.5.0,M10.5.0/3", { 2026, 3, 27, 22, 30 }, { 2026, 3, 29, 22, 15 }, AIRS_DAYS, 3 },
+    { "CET-1CEST,M3.5.0,M10.5.0/3", { 2026, 10, 24, 21, 30 }, { 2026, 10, 26, 22, 30 }, AIRS_DAYS, 2 },
+  };
+  for (size_t i = 0; i < sizeof C / sizeof *C; i++) {
+    setenv("TZ", C[i].tz, 1);
+    tzset();
+    const int *a = C[i].now, *b = C[i].at;
+    time_t now = utc(a[0], a[1], a[2], a[3], a[4]), at = utc(b[0], b[1], b[2], b[3], b[4]);
+    int n, unit = sb_airs_in(now, at, &n);
+    CHECK(unit == C[i].unit && n == C[i].n, "countdown %zu: %d %d, want %d %d", i, unit, n, C[i].unit, C[i].n);
+    /* the time it says it changes at is the first second with another answer (or the next midnight, which may say the
+       same), and following it ends when the episode is out */
+    int steps = 0;
+    for (time_t t = now, c; (c = sb_airs_change(t, at)) && steps < 100; t = c, steps++) {
+      int n0, n1, u0 = sb_airs_in(t, at, &n0), u1 = sb_airs_in(c - 1, at, &n1);
+      CHECK(c > t && c <= at && u0 == u1 && n0 == n1, "countdown %zu, step %d: %d %d, then %d %d", i, steps, u0, n0, u1,
+            n1);
+      if (c == at)
+        CHECK(!sb_airs_change(c, at) && sb_airs_in(c, at, &n0) == AIRS_NOT, "countdown %zu: out", i);
+    }
+    CHECK(steps < 45, "countdown %zu: %d steps", i, steps);
+  }
+  unsetenv("TZ");
+  tzset();
+}
+
 int main(void) {
   CHECK(!credit_prompt_due(1320, 1235, 1, 0, 0), "85 seconds left without markers");
   CHECK(credit_prompt_due(1320, 1305, 1, 0, 0), "15 seconds left");
@@ -682,6 +773,8 @@ int main(void) {
   test_huge_title();
   test_invalidation();
   test_many_titles();
+  test_soon();
+  test_countdown();
   printf(fails ? "%d FAILED\n" : "all passed\n", fails);
   return fails != 0;
 }
