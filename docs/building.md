@@ -76,6 +76,19 @@ The webOS build uses Cortex-A9 with the softfp ABI and an explicit NEON directiv
 assembler. On x86, install NASM or YASM for the external assembly routines.
 The app supplies the input through its own HTTP range reader.
 
+A film stays open between previews: its container and index are read once (`sp_open_v2`, ahead of the first seek when the
+setting is on), and each picture then reads its own key frame. The app asks the library how much memory a picture of the film
+takes (`sp_need_v2`) and shows none when that would leave the device less than 50 MB. Measured on a Mac, the most one picture
+took:
+
+| Film | Memory |
+| --- | --- |
+| HEVC 10-bit, 3840x2160 | 68 MB |
+| HEVC 10-bit, 3840x1608 | 46 MB |
+| H.264, 3840x2160 | 25 MB |
+| HEVC, 1920x1080 | 19 MB |
+| H.264, 1920x1080 | 10 MB |
+
 For a desktop development build, run the following after building the app. Use `.so` on Linux.
 The integration test needs SDL2 headers and an ffmpeg command with libx264 and libx265.
 

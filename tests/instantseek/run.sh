@@ -30,7 +30,8 @@ cc -std=c11 -Wall -Wextra -O1 -g ${SB_ASAN:+-fsanitize=address,undefined} -I"$OU
 "$OUT/webos_seek_test"
 
 sed -n -e '/^static const char \*preview_block(void) {/,/^}/p' -e '/^static double preview_time(void) {/,/^}/p' \
-  -e '/^static void preview_announce(void) {/,/^}/p' \
+  -e '/^static void preview_announce(void) {/,/^}/p' -e '/^#define PREVIEW_WARM_S/p' \
+  -e '/^static void preview_warm(void) {/,/^}/p' \
   "$ROOT/src/screens/player.c" > "$OUT/preview_time.inc"
 for enabled in 0 1; do
   cc -std=c11 -Wall -Wextra -O1 -g ${SB_ASAN:+-fsanitize=address,undefined} -I"$OUT" -I"$ROOT/src" \

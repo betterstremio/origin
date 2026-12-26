@@ -12,6 +12,9 @@ static struct {
   struct {
     int conv;
   } dts;
+  const char *url;
+  int pvWarm;
+  double pvAt;
 } P;
 static const char *setting;
 static int buffering, touch, settings_reads, freeMb = 300;
@@ -33,8 +36,13 @@ void seek_preview_note(const char *key, const char *fmt, ...) {
   va_end(ap);
   notes++;
 }
+static const char *warm;
+void seek_preview_warm(const char *url) {
+  assert(!warm); /* once a play */
+  warm = url;
+}
 #endif
-enum { VID_BUFFERING = 1 };
+enum { VID_BUFFERING = 1, VID_PLAYING = 2 };
 static const char *store_get(const char *k, const char *fallback) {
   ++settings_reads;
   assert(!strcmp(k, "seekPreview"));
@@ -42,6 +50,10 @@ static const char *store_get(const char *k, const char *fallback) {
 }
 static int video_state(void) {
   return buffering;
+}
+static double clock_s;
+static double now_(void) {
+  return clock_s;
 }
 static int form_touch(void) {
   return touch;
@@ -55,17 +67,22 @@ static int live_channel(void) { /* (player.c's asks sb_live_play) */
 #include "preview_time.inc"
 
 static void budget_checks(void) {
-  assert(sp_limit(0, 1, 0) == SP_LIM_NONE);
-  assert(sp_limit(1499, 16, (3 << 20) - 1) == SP_LIM_NONE);
-  assert(sp_limit(1500, 1, 0) == SP_LIM_TIME);
-  assert(sp_limit(0, 17, 0) == SP_LIM_READS);
-  assert(sp_limit(0, 1, 3 << 20) == SP_LIM_BYTES);
-  assert(sp_limit(1500, 17, 3 << 20) == SP_LIM_TIME); /* (the order the reader checks them in) */
-  assert(sp_limit(0, 17, 3 << 20) == SP_LIM_READS);
+  assert(sp_limit(0, 0, 1, 0) == SP_LIM_NONE);
+  assert(sp_limit(0, SP_BUDGET_MS - 1, SP_BUDGET_READS, SP_BUDGET_BYTES - 1) == SP_LIM_NONE);
+  assert(sp_limit(0, SP_BUDGET_MS, 1, 0) == SP_LIM_TIME);
+  assert(sp_limit(0, 0, SP_BUDGET_READS + 1, 0) == SP_LIM_READS);
+  assert(sp_limit(0, 0, 1, SP_BUDGET_BYTES) == SP_LIM_BYTES);
+  /* (the order the reader checks them in) */
+  assert(sp_limit(0, SP_BUDGET_MS, SP_BUDGET_READS + 1, SP_BUDGET_BYTES) == SP_LIM_TIME);
+  assert(sp_limit(0, 0, SP_BUDGET_READS + 1, SP_BUDGET_BYTES) == SP_LIM_READS);
+  /* the index has a budget of its own */
+  assert(sp_limit(1, SP_BUDGET_MS, SP_BUDGET_READS + 1, SP_BUDGET_BYTES) == SP_LIM_NONE);
+  assert(sp_limit(1, SP_OPEN_MS, 1, 0) == SP_LIM_TIME && sp_limit(1, 0, SP_OPEN_READS + 1, 0) == SP_LIM_READS);
+  assert(sp_limit(1, 0, 1, SP_OPEN_BYTES) == SP_LIM_BYTES);
   assert(strcmp(sp_limit_name(SP_LIM_TIME), sp_limit_name(SP_LIM_READS)));
   assert(strcmp(sp_limit_name(SP_LIM_BYTES), sp_limit_name(SP_LIM_NONE)));
-  assert(sp_memory_ok(-1) && sp_memory_ok(160) && sp_memory_ok(4096));
-  assert(!sp_memory_ok(159) && !sp_memory_ok(0));
+  assert(sp_memory_ok(-1, 160) && sp_memory_ok(110, 110) && sp_memory_ok(4096, 110));
+  assert(!sp_memory_ok(109, 110) && !sp_memory_ok(0, 1));
   puts("seek previews: budget and memory limits OK");
 }
 
@@ -81,6 +98,12 @@ int main(void) {
   seek_preview_begin();
   preview_announce();
   assert(P.pvNoted);
+  buffering = VID_PLAYING;
+  clock_s = 1;
+  preview_warm();
+  clock_s = 60;
+  preview_warm();
+  assert(P.pvWarm);
   puts("seek previews: unsupported target skips settings and decoder OK");
 #else
   available = 1;
@@ -136,7 +159,7 @@ int main(void) {
   P.pvNoted = 0;
   setting = "true";
   preview_announce();
-  assert(notes == 1 && !strcmp(last, "preview on (300 MB free, needs 160 MB)"));
+  assert(notes == 1 && !strcmp(last, "preview on (300 MB free)"));
   preview_announce();
   assert(notes == 1); /* once */
   P.pvNoted = 0;
@@ -149,5 +172,34 @@ int main(void) {
   preview_announce();
   assert(!strcmp(last, "preview off: preview library not in the app"));
   puts("seek previews: the start-of-play line names the verdict OK");
+
+  /* the film's index, read ahead: only with the setting on, after the film has run a while without a wait */
+  available = 1;
+  P.url = "http://x/film.mkv";
+  clock_s = 100;
+  buffering = VID_PLAYING;
+  preview_warm();
+  clock_s += 7;
+  buffering = VID_BUFFERING;
+  preview_warm();
+  buffering = VID_PLAYING;
+  clock_s += 2;
+  preview_warm();
+  assert(!warm && !P.pvWarm);
+  clock_s += 8;
+  preview_warm();
+  assert(P.pvWarm && warm == P.url);
+  clock_s += 100;
+  preview_warm();
+  for (int why = 0; why < 2; why++) {
+    warm = NULL;
+    P.pvWarm = 0;
+    setting = why ? "true" : "false";
+    P.isHls = why;
+    preview_warm();
+    assert(P.pvWarm && !warm);
+  }
+  P.isHls = 0;
+  puts("seek previews: the index is read once, while the film plays OK");
 #endif
 }

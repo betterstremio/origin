@@ -404,6 +404,8 @@ static struct {
   } on;
   int zap, liveKey;
   int pvNoted; /* the "[seek] preview on/off" line of this play is written */
+  int pvWarm; /* the index for the seek previews was asked for */
+  double pvAt; /* since when the picture runs */
   double memLogAt;
   cJSON *meta;
   const cJSON *videos;
@@ -7547,8 +7549,10 @@ static void start_video(void) {
   if (ext_handoff())
     return;
   seek_preview_clear();
+  seek_preview_end();
   seek_preview_begin();
-  P.pvNoted = 0;
+  P.pvNoted = P.pvWarm = 0;
+  P.pvAt = 0;
   subHdrSeen = 0;
   P.started = 1;
   P.isTrailer = !strcmp(P.type, "other");
@@ -8699,6 +8703,7 @@ static void close_player(int goNext, int goSim) {
   partyapp_stop();
   P.closing = 1;
   seek_preview_clear();
+  seek_preview_end();
   if (form_touch()) {
     player_touch_cancel();
     ph_gest_restore();
@@ -9207,7 +9212,25 @@ static void preview_announce(void) {
   if (why)
     seek_preview_note("start", "preview off: %s", why);
   else
-    seek_preview_note("start", "preview on (%d MB free, needs %d MB)", plat_mem_free_mb(), SP_MIN_FREE_MB);
+    seek_preview_note("start", "preview on (%d MB free)", plat_mem_free_mb());
+}
+/* Once the film has run for a while without a wait, its index is read for the previews: on a TV the first picture would
+   otherwise come after the seek (1.2 s after the last press) */
+#define PREVIEW_WARM_S 8
+static void preview_warm(void) {
+  if (P.pvWarm || !P.open || !P.started || P.closing || P.failed)
+    return;
+  if (video_state() != VID_PLAYING) {
+    P.pvAt = 0;
+    return;
+  }
+  if (P.pvAt <= 0)
+    P.pvAt = now_();
+  if (now_() - P.pvAt < PREVIEW_WARM_S)
+    return;
+  P.pvWarm = 1;
+  if (seek_preview_available() && !strcmp(store_get("seekPreview", "false"), "true") && !preview_block())
+    seek_preview_warm(P.url);
 }
 static void preview_draw(float x, float bottom, float width) {
   double t = preview_time();
@@ -9289,6 +9312,7 @@ void player_tick(float dt) {
   route_picker_tick();
 #endif
   preview_announce();
+  preview_warm();
 #if SB_WINDOWED
   mini_player_tick(dt);
 #endif
