@@ -35,6 +35,7 @@
 #include <string.h>
 #include <strings.h>
 #include <time.h>
+#include "core/epid.h"
 #include "core/hit.h"
 #include "core/reltime.h"
 
@@ -1529,15 +1530,10 @@ static void ep_label(const char *vid, char *out, size_t cap) {
     snprintf(out, cap, "%s%s%s", y, *y && *rt ? "  " : "", rt);
     return;
   }
-  const char *c = strrchr(vid, ':');
+  long se, ep;
   out[0] = 0;
-  if (c) {
-    const char *p = c - 1;
-    while (p > vid && *p != ':')
-      p--;
-    if (*p == ':')
-      snprintf(out, cap, "S%d · E%d", atoi(p + 1), atoi(c + 1));
-  }
+  if (epid_read(vid, &se, &ep))
+    snprintf(out, cap, "S%ld · E%ld", se, ep);
   for (int i = 0; i < D.neps; i++)
     if (!strcmp(js_str(D.eps[i], "id", ""), vid)) {
       const char *n = js_str(D.eps[i], "name", js_str(D.eps[i], "title", ""));

@@ -60,6 +60,7 @@
 #include "core/addons.h"
 #include "core/subsync.h"
 #include "core/clockfmt.h"
+#include "core/epid.h"
 #include "ui/asssubs.h"
 #include "core/form.h"
 #include "screens/phone.h"
@@ -1078,6 +1079,15 @@ static int episodic(void) {
     return 0;
   const cJSON *v = P.meta ? js_arr(P.meta, "videos") : NULL;
   return v && cJSON_GetArraySize(v) > 1;
+}
+/* the season and episode in the id of what plays (an anime id has no season) */
+static void vid_numbers(void) {
+  long se, ep;
+  int kind = epid_read(P.vid, &se, &ep);
+  if (!kind)
+    return;
+  P.season = kind == EPID_ANIME ? -1 : (int)se;
+  P.episode = (int)ep;
 }
 static Item lib_item(void) {
   Item it;
@@ -6784,18 +6794,8 @@ static void fill_from_addon_meta(void) {
   if (P.videos && strcmp(P.vid, P.id)) {
     P.season = P.episode = -1; /* from the video's own numbers; a series' id ("tt..:s:e") as the fallback (an anime id
                                   like "kitsu:123:5" is no season) */
-    {
-      const char *c = strrchr(P.vid, ':');
-      if (c && !strcmp(P.type, "series")) {
-        const char *p = c - 1;
-        while (p > P.vid && *p != ':')
-          p--;
-        if (*p == ':') {
-          P.season = atoi(p + 1);
-          P.episode = atoi(c + 1);
-        }
-      }
-    }
+    if (!strcmp(P.type, "series"))
+      vid_numbers();
     {
       const cJSON *v0;
       cJSON_ArrayForEach(v0, P.videos)
@@ -7515,18 +7515,8 @@ static void prepare(const char *vid, double startAt, int keepSubs) {
   P.startAt = startAt;
   aspect_load();
   set_status("");
-  if (!strcmp(P.type, "series")) {
-    const char *c = strrchr(P.vid, ':');
-    if (c && c > P.vid) {
-      const char *q = c - 1;
-      while (q > P.vid && *q != ':')
-        q--;
-      if (*q == ':') {
-        P.season = atoi(q + 1);
-        P.episode = atoi(c + 1);
-      }
-    }
-  } /* known from the id, the metadata or not */
+  if (!strcmp(P.type, "series"))
+    vid_numbers(); /* known from the id, the metadata or not */
   memset(&P.pg.g, 0, sizeof P.pg.g);
   P.pg.age = 0;
   P.pg.certAge = -1;
@@ -8598,16 +8588,9 @@ static void loc_apply(void) {
   if (P.season > 0 && P.episode > 0 && tmdb_episode(L, P.season, P.episode, &nm, &ov) && *nm)
     snprintf(P.epTitle, sizeof P.epTitle, "%s", nm);
   if (P.next.has) {
-    int s = 0, e = 0;
-    const char *c = strrchr(P.next.vid, ':');
-    if (c && c > P.next.vid) {
-      const char *q = c - 1;
-      while (q > P.next.vid && *q != ':')
-        q--;
-      s = atoi(q + 1);
-      e = atoi(c + 1);
-    }
-    if (tmdb_episode(L, s, e, &nm, &ov)) {
+    long s = 0, e = 0;
+    epid_read(P.next.vid, &s, &e);
+    if (tmdb_episode(L, (int)s, (int)e, &nm, &ov)) {
       if (*nm)
         snprintf(P.next.title, sizeof P.next.title, "%s", nm);
       if (*ov)
