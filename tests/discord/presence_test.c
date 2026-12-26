@@ -201,7 +201,7 @@ int main(void) {
     cJSON_Delete(r);
 
   /* a film again, then it ends */
-  pNow.trailer = 0, pNow.episode = 0, pNow.season = -1;
+  pNow.trailer = 0, pNow.episode = 0, pNow.season = -1, pNow.epTitle[0] = 0;
   snprintf(pNow.name, sizeof pNow.name, "Dune");
   snprintf(pNow.id, sizeof pNow.id, "tt1160419");
   snprintf(pNow.poster, sizeof pNow.poster, "https://posters.example/my-key/tt1160419.jpg");

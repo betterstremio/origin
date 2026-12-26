@@ -14,6 +14,7 @@
 #include "core/best.h"
 #include "core/downloads.h"
 #include "core/stremio.h"
+#include "core/videos.h"
 #include "core/streamid.h"
 #include "core/json.h"
 #include "platform/plat.h"
@@ -366,7 +367,11 @@ void phone_streams_open_for(const char *type, const char *id, const char *vid, c
       const char *n = js_str(v, "name", js_str(v, "title", ""));
       season = sn;
       episode = ep;
-      snprintf(lb, sizeof lb, "S%d \xc2\xb7 E%d%s%s", sn, ep, *n ? "  \xc2\xb7  " : "", n);
+      if (vid_kind(type, vid, "landscape")) { /* a channel's video: the numbers are only its place in the list */
+        season = -1;
+        snprintf(lb, sizeof lb, "%s", n);
+      } else
+        snprintf(lb, sizeof lb, "S%d \xc2\xb7 E%d%s%s", sn, ep, *n ? "  \xc2\xb7  " : "", n);
       break;
     }
   phone_streams_show(type, id, vid, title, lb, season, episode);

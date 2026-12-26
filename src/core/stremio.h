@@ -20,6 +20,7 @@ typedef struct {
                       cannot be played: videoId stays the finished episode's */
   int ep, anime;
   int video; /* a video site's (core/videos.h): VID_VIDEO or VID_CHANNEL; 0 anything else */
+  char channel[88]; /* a video's: its channel as "type/id", when its addon links to it */
   char epName[256]; /* an episode card on a title page: its menu offers the streams */
 } Item;
 typedef struct {
@@ -165,6 +166,8 @@ void itemlist_clear(ItemList *l); /* the items of a list kept elsewhere */
 /* ---- metadata ---- */
 void sb_meta(const char *type, const char *id, void (*cb)(cJSON *meta, void *ud),
              void *ud); /* meta belongs to the cache (do not free) */
+/* the same asked of its addon again, whatever is in memory; that copy is handed back when no addon answers */
+void sb_meta_again(const char *type, const char *id, void (*cb)(cJSON *, void *), void *ud);
 /* The tree belongs to the cache and is valid only until the next answer for a title is stored (the next net_pump):
    use it at once, on the main thread, or cJSON_Duplicate it. A kept pointer may only be compared (as detail.c's D.src
    is), never read. */

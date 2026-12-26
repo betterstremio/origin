@@ -1431,11 +1431,13 @@ void sb_fill_item(Item *it, const cJSON *m, const char *type) {
   if (it->video && !ml) {
     char pic[sizeof it->poster];
     vid_line(m, it->metaLine, sizeof it->metaLine);
+    vid_channel(m, it->channel, sizeof it->channel);
     vid_picture(it->poster, pic, sizeof pic);
     copy_str(it->poster, sizeof it->poster, pic);
-  } else if (ml)
+  } else if (ml) {
     copy_str(it->metaLine, sizeof it->metaLine, ml);
-  else
+    copy_str(it->channel, sizeof it->channel, js_str(m, "channelId", ""));
+  } else
     sb_meta_line(m, it->metaLine, sizeof it->metaLine); /* the cached slim list keeps it ready-made */
 }
 void itemlist_free(ItemList *l) {
@@ -1532,6 +1534,8 @@ static void on_catalog(int st, const unsigned char *b, size_t len, void *ud) {
         cJSON_AddBoolToObject(o, "anime", 1);
       if (it->video)
         cJSON_AddStringToObject(o, "posterShape", video_shape(it->video));
+      if (it->channel[0])
+        cJSON_AddStringToObject(o, "channelId", it->channel);
       cJSON_AddItemToArray(slim, o);
     }
     char *txt = cJSON_PrintUnformatted(slim);
@@ -2241,6 +2245,7 @@ static void meta_try(MetaReq *r);
 static int meta_real(const cJSON *m) {
   return cJSON_IsObject(m) && (js_str(m, "id", "")[0] || js_str(m, "name", "")[0]);
 }
+#define META_RENEW 2 /* prefetch: also when the copy in memory is young */
 static void meta_ask(const char *type, const char *id, void (*cb)(cJSON *, void *), void *ud, int prefetch);
 static void meta_done(MetaReq *r, cJSON *m) {
   if (r->prefetch || !r->fresh)
@@ -2353,7 +2358,7 @@ static void meta_ask(const char *type, const char *id, void (*cb)(cJSON *, void 
     return;
   }
   cJSON *m = sb_meta_cached(type, id);
-  if (m && (!prefetch || meta_age(type, id) < META_REFRESH_S)) {
+  if (m && (!prefetch || (prefetch != META_RENEW && meta_age(type, id) < META_REFRESH_S))) {
     cb(m, ud);
     return;
   }
@@ -2400,6 +2405,9 @@ static void meta_ask(const char *type, const char *id, void (*cb)(cJSON *, void 
 }
 void sb_meta(const char *type, const char *id, void (*cb)(cJSON *, void *), void *ud) {
   meta_ask(type, id, cb, ud, 0);
+}
+void sb_meta_again(const char *type, const char *id, void (*cb)(cJSON *, void *), void *ud) {
+  meta_ask(type, id, cb, ud, META_RENEW);
 }
 static void warm_done(cJSON *m, void *ud) {
   (void)m;
@@ -4017,26 +4025,11 @@ static int magnet_url(const char *m, char *out, size_t cap) {
   }
   return 1;
 }
-/* "stremio:///discover/<addon>/<type>/<id>", a video addon's link to a channel: as the link to that channel's page here
-   (all the app needs of it, and the addon's own address can be longer than what is kept). 0: another link */
+/* a video addon's link to a channel, as the link to that channel's page here (all the app needs of it, and the addon's
+   own address can be longer than what is kept). 0: another link */
 static int channel_link(const char *u, char *out, size_t cap) {
-  const char *ty = strstr(u, ":///discover/"), *id;
   char t[24], v[64];
-  size_t n = 0;
-  if (!ty || !(ty = strchr(ty + 13, '/')) || !(id = strchr(++ty, '/')) || id - ty >= (int)sizeof t)
-    return 0;
-  snprintf(t, sizeof t, "%.*s", (int)(id++ - ty), ty);
-  for (; *id && *id != '?' && *id != '/' && n + 1 < sizeof v; id++) {
-    unsigned c = (unsigned char)*id;
-    if (c == '%' && isxdigit((unsigned char)id[1]) && isxdigit((unsigned char)id[2])) {
-      char h[3] = { id[1], id[2], 0 };
-      c = (unsigned)strtoul(h, NULL, 16);
-      id += 2;
-    }
-    v[n++] = (char)c;
-  }
-  v[n] = 0;
-  if ((*id && *id != '?') || !vid_kind(t, v, NULL) || strchr(v, '/'))
+  if (!strstr(u, ":///discover/") || !vid_channel_link(u, t, sizeof t, v, sizeof v))
     return 0;
   snprintf(out, cap, "stremio:///detail/%s/%s", t, v);
   return 1;

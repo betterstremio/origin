@@ -25,7 +25,8 @@
 #define V_H (V_W * 9 / 16)
 #define T_PX 25 /* a card's title, two lines */
 #define T_LH 32.0f
-#define V_ROW (V_H + 14 + 2 * T_LH + 6 + 30 + 28)
+#define V_META 36.0f /* the line under it */
+#define V_ROW (V_H + 14 + 2 * T_LH + V_META + 28)
 #define C_COLS 6 /* channels: round, six across */
 #define C_W ((SB_W - 2 * MX - (C_COLS - 1) * GAP) / C_COLS)
 #define C_D 224.0f
@@ -35,7 +36,10 @@
 enum { Z_CATS, Z_OPTS, Z_GRID }; /* on a channel's page the first is its button */
 typedef struct {
   int zone, chip, opt, idx;
-  unsigned gen;
+  unsigned gen, rev;
+  int onIdx;
+  char on[144]; /* the entry at onIdx: the focus stays on it when the list is put in another order */
+  int own; /* the first chip was Continue Watching */
   Tween y, cx, ox; /* the page's scroll; the two rows of chips slid along */
   Timer1 fade;
   Nudge nudge;
@@ -57,7 +61,7 @@ static int chips_n(void) {
   return vf_cats() + search_chip();
 }
 static float row_h(const Page *p) {
-  return list(p)->channels ? C_ROW : V_ROW;
+  return list(p)->channels ? C_ROW : V_ROW - (list(p)->bare ? V_META : 0);
 }
 static float grid_top(const Page *p) { /* the first row's place on the page */
   return chan(p) ? HEAD_H : 12;
@@ -79,8 +83,14 @@ static void cell(const Page *p, int i, float *x, float *y, float *w, float *h) {
 }
 
 /* ---- keys ---- */
+static int retry_there(const Page *p) { /* the addon did not answer: Try again stands in the grid's place */
+  return list(p)->failed && !list(p)->items.n;
+}
 static int zone_ok(const Page *p, int z) {
-  return z == Z_GRID ? list(p)->items.n > 0 : chan(p) ? z == Z_CATS : z == Z_CATS ? chips_n() > 0 : vf_opts() > 0;
+  return z == Z_GRID   ? list(p)->items.n > 0 || retry_there(p)
+         : chan(p)     ? z == Z_CATS
+         : z == Z_CATS ? chips_n() > 0
+                       : vf_opts() > 0;
 }
 static void zone_go(Page *p, int dir, int k) {
   int z = p->zone + dir;
@@ -105,16 +115,29 @@ static void library_toggle(void) {
   cwmenu_fx_lib(!in, it);
   app_refresh_boards();
 }
+static void again(Page *p) { /* asked for anew */
+  if (chan(p))
+    vc_refresh();
+  else
+    vf_refresh();
+}
 static int press(Page *p) {
   if (p->zone == Z_CATS) {
     if (chan(p))
       library_toggle();
     else if (search_chip() && !p->chip)
       vf_search();
+    else if (p->chip - search_chip() == vf_cat()) /* the one shown: what is new in it */
+      again(p);
     else
       vf_set_cat(p->chip - search_chip());
-  } else if (p->zone == Z_OPTS)
-    vf_set_opt(p->opt);
+  } else if (p->zone == Z_OPTS) {
+    if (p->opt == vf_opt())
+      again(p);
+    else
+      vf_set_opt(p->opt);
+  } else if (retry_there(p))
+    again(p);
   else if (p->idx < list(p)->items.n)
     app_open_item(&list(p)->items.items[p->idx]);
   return 1;
@@ -167,18 +190,43 @@ static const Item *page_focused(const Page *p) {
 }
 
 /* ---- time ---- */
+static void entry_key(const Item *it, char *out, size_t cap) {
+  snprintf(out, cap, "%s %s", it->id, it->ep && !it->cw ? it->videoId : "");
+}
 static void page_tick(Page *p, float dt) {
   const VidList *l = list(p);
+  if (!chan(p) && p->own != vf_own()) { /* a chip more or less before the others: the focus stays on its own */
+    if (p->zone == Z_CATS && p->chip >= search_chip()) {
+      p->chip += vf_own() - p->own;
+      p->chip = p->chip < search_chip() ? search_chip() : p->chip;
+    }
+    p->own = vf_own();
+  }
   if (p->gen != l->gen) { /* the list started over */
     p->gen = l->gen;
     p->idx = 0;
     tween_set(&p->y, 0);
     p->fade.on = 0;
-  }
+  } else if (p->rev != l->rev && p->idx == p->onIdx)
+    for (int i = 0; i < l->items.n; i++) {
+      char k[sizeof p->on];
+      entry_key(&l->items.items[i], k, sizeof k);
+      if (!strcmp(k, p->on)) {
+        p->idx = i;
+        break;
+      }
+    }
+  p->rev = l->rev;
   if (l->loading || !l->items.n)
     timer_start(&p->fade, 0.3f); /* (it runs from the first cards) */
+  if (p->idx >= l->items.n && l->items.n) /* (one of Continue Watching was finished or taken off) */
+    p->idx = l->items.n - 1;
+  p->onIdx = p->idx;
+  p->on[0] = 0;
+  if (p->idx < l->items.n)
+    entry_key(&l->items.items[p->idx], p->on, sizeof p->on);
   if (!zone_ok(p, p->zone) && !topNav.active && !l->loading)
-    p->zone = l->items.n ? Z_GRID : Z_CATS;
+    p->zone = zone_ok(p, Z_GRID) ? Z_GRID : Z_CATS;
   timer_tick(&p->fade, dt);
   tween_tick(&p->y, dt);
   tween_tick(&p->cx, dt);
@@ -187,7 +235,8 @@ static void page_tick(Page *p, float dt) {
   float y = 0;
   if (p->zone == Z_GRID && p->idx / cols(p) > 0)
     y = grid_top(p) + (p->idx / cols(p)) * row_h(p) - (chan(p) ? 40 : 12);
-  float end = grid_top(p) + ((l->items.n + cols(p) - 1) / cols(p)) * row_h(p) + 20 - (SB_H - clip_top(p));
+  float end =
+      grid_top(p) + ((l->items.n + cols(p) - 1) / cols(p) + (l->more != 0)) * row_h(p) + 20 - (SB_H - clip_top(p));
   if (y > end)
     y = end > 0 ? end : 0;
   if (!app_scroll_hold())
@@ -213,20 +262,17 @@ static void chip_focus(int i, int z) {
   V.zone = z;
   *(z ? &V.opt : &V.chip) = i;
 }
-static void card(const Page *p, int i, int f, float hp) {
-  const VidList *l = list(p);
+void vid_card(const VidList *l, int i, unsigned long long lk, float x, float y, float w, float h, int f, float hp) {
   const Item *it = &l->items.items[i];
-  float x, y, w, h, pct;
+  float pct;
   int rtl = app_rtl(), round = it->video == VID_CHANNEL, seen = vid_state(l, i, &pct);
-  cell(p, i, &x, &y, &w, &h);
   float cx = x + w / 2, r = round ? C_D / 2 : CARD_R, px = x, pw = w, ph = h, py = y;
-  if (round && !l->channels) { /* a channel among videos: its circle in the card's place */
+  if (round && w > h) { /* a channel among videos: its circle in the card's place */
     pw = ph = h - 8;
     px = cx - pw / 2;
     py = y + 4;
     r = pw / 2;
   }
-  unsigned long long lk = lift_key(p, i);
   lift_begin(lk, f, f ? hp : 0, px, py, pw, ph, r);
   char u[512];
   sb_poster_of(it, u, sizeof u);
@@ -241,6 +287,14 @@ static void card(const Page *p, int i, int f, float hp) {
     gfx_rrect(px + 14, py + ph - 19, bw, 6, 3, WHITE_A(61));
     gfx_rrect(rtl ? px + 14 + bw - fw : px + 14, py + ph - 19, fw, 6, 3, WHITE_A(235));
   }
+  char m[200];
+  vid_length(it, m, sizeof m);
+  if (m[0] && !round) { /* how long it is, over the picture's lower corner (above the bar of what was watched) */
+    float bw = text_width(m, 21, 700, 0) + 20, bx = rtl ? px + 10 : px + pw - 10 - bw;
+    float by = py + ph - 10 - 32 - (pct > 0.005f ? 20 : 0);
+    gfx_rrect(bx, by, bw, 32, 8, BLACK_A(190));
+    text_draw(m, bx + bw / 2, by + 16 - text_line_height(21) / 2.0f, 21, 700, WHITE_A(240), 0, bw, ALIGN_CENTER);
+  }
   if (seen) {
     float bx = rtl ? px + 12 : px + pw - 12 - 42;
     gfx_circle(bx + 21, py + 12 + 21, 21, ACC | 0xff000000u);
@@ -249,18 +303,22 @@ static void card(const Page *p, int i, int f, float hp) {
   if (f && hp > 0)
     hold_trace_draw(px, py, pw, ph, r, ease_apply(EASE_IN_OUT, hp));
   lift_end(lk, px, py, pw, ph, r);
-  hit_add(x, y, w, h, grid_focus, NULL, i, chan(p));
   uint32_t c = f ? WHITE_A(255) : WHITE_A(217);
   if (round) {
-    text_draw(it->name, cx, y + h + 18, 26, 600, c, 0, l->channels ? C_W : w, ALIGN_CENTER);
+    text_draw(it->name, cx, y + h + 18, 26, 600, c, 0, w > h ? w : C_W, ALIGN_CENTER);
     return;
   }
-  char m[200];
-  vid_meta(it, !it->ep, m, sizeof m);
+  vid_meta(it, !it->ep || it->cw, m, sizeof m);
   int al = rtl ? ALIGN_RIGHT : ALIGN_LEFT;
   float tx = rtl ? x + w - 2 : x + 2, ty = y + h + 14;
   int n = text_draw_wrapped(vid_title(it), tx, ty, w - 4, 2, T_PX, 600, c, 0, al, T_LH);
   text_draw(m, tx, ty + (n < 2 ? 1 : 2) * T_LH + 6, 22, 500, WHITE_A(150), 0, w - 4, al);
+}
+static void card(const Page *p, int i, int f, float hp) {
+  float x, y, w, h;
+  cell(p, i, &x, &y, &w, &h);
+  hit_add(x, y, w, h, grid_focus, NULL, i, chan(p));
+  vid_card(list(p), i, lift_key(p, i), x, y, w, h, f, hp);
 }
 /* a row of chips: `on` is chosen, `f` focused (-1 none); slid along so that the focused one shows whole */
 static void chips(int z, int n, int on, int f, float y, Tween *sl) {
@@ -323,16 +381,55 @@ static void head(const Page *p, int act) { /* a channel's own part */
   text_draw(lb, rtl ? bx + bw - 70 : bx + 70, by + 32 - text_line_height(26) / 2.0f, 26, 600, c, 0, bw - 90, al);
   hit_add(bx, by, bw, 64, chip_focus, NULL, 0, 2);
 }
-static void loading_draw(const Page *p) { /* the cards' places while the first ones come */
-  int n = V_COLS;
-  for (int i = 0; i < 2 * n; i++) {
-    float x = MX + (i % n) * (V_W + GAP), y = grid_top(p) + (i / n) * V_ROW;
-    ph_picture(0, x, y, V_W, V_H, CARD_R, WHITE_A(255));
+/* the cards' places from the a-th to before the z-th, while what goes there comes */
+static void waiting_draw(const Page *p, int a, int z) {
+  int rtl = app_rtl(), round = list(p)->channels;
+  for (int i = a; i < z; i++) {
+    float x, y, w, h;
+    cell(p, i, &x, &y, &w, &h);
+    if (y - p->y.v > SB_H)
+      return;
+    if (round) {
+      ph_circle(x + w / 2, y + h / 2, w / 2);
+      ph_text(x + w / 2 - 70, y + h + 18, 140, 1, 26, 34, ALIGN_CENTER);
+    } else {
+      ph_box(x, y, w, h, CARD_R);
+      ph_text(rtl ? x + w - 2 : x + 2, y + h + 14, w - 4, 2, T_PX, T_LH, rtl ? ALIGN_RIGHT : ALIGN_LEFT);
+    }
   }
+}
+static void retry_focus(int i, int b) {
+  (void)i;
+  topnav_leave();
+  (b ? &H : &V)->zone = Z_GRID;
+}
+/* nothing to show: why, in the middle of the page, and a way to ask again when the addon failed */
+static void empty_draw(const Page *p, int act) {
+  const VidList *l = list(p);
+  int none = !chan(p) && !vf_cats();
+  float room = SB_H - clip_top(p) - grid_top(p), y = grid_top(p) + room / 2 - 150, cx = SB_W / 2;
+  gfx_circle(cx, y + 56, 56, WHITE_A(16));
+  icon_draw(none ? "ph_search" : "ph_videos", cx - 27, y + 29, 54, WHITE_A(170));
+  text_draw(T(l->failed ? "The addon did not answer"
+              : none    ? "Search to find videos and channels"
+                        : "Nothing here yet"),
+            cx, y + 140, 32, 600, WHITE_A(217), 0, SB_W - 2 * MX, ALIGN_CENTER);
+  if (!l->failed)
+    return;
+  const char *t = T("Try again");
+  int f = act && p->zone == Z_GRID;
+  float w = text_width(t, 26, 600, 0) + 100, x = cx - w / 2;
+  uint32_t c = f ? RGB(20, 20, 20) : WHITE_A(230);
+  y += 206;
+  gfx_rrect(x, y, w, 64, 32, f ? WHITE_A(235) : WHITE_A(34));
+  icon_draw("refresh", app_rtl() ? x + w - 56 : x + 28, y + 18, 28, c);
+  text_draw(t, app_rtl() ? x + w - 70 : x + 70, y + 32 - text_line_height(26) / 2.0f, 26, 600, c, 0, w - 90,
+            app_rtl() ? ALIGN_RIGHT : ALIGN_LEFT);
+  hit_add(x, y, w, 64, retry_focus, NULL, 0, chan(p));
 }
 static void page_draw(Page *p) {
   const VidList *l = list(p);
-  int act = !topNav.active, rtl = app_rtl();
+  int act = !topNav.active;
   if (!chan(p)) {
     chips(Z_CATS, chips_n(), vf_cat(), act && p->zone == Z_CATS ? p->chip : -1, TOP, &p->cx);
     if (vf_opts())
@@ -344,18 +441,16 @@ static void page_draw(Page *p) {
   if (chan(p) && p->y.v < HEAD_H)
     head(p, act);
   if (l->loading)
-    loading_draw(p);
-  else if (!l->items.n) {
-    const char *t = l->failed                ? T("The addon did not answer")
-                    : !chan(p) && !vf_cats() ? T("Search to find videos and channels")
-                                             : T("Nothing found.");
-    text_draw(t, rtl ? SB_W - MX : MX, grid_top(p) + 30, 30, 500, WHITE_A(191), 0, SB_W - 2 * MX,
-              rtl ? ALIGN_RIGHT : ALIGN_LEFT);
-  } else {
+    waiting_draw(p, 0, 3 * cols(p));
+  else if (!l->items.n)
+    empty_draw(p, act);
+  else {
     int fi = act && p->zone == Z_GRID ? p->idx : -1, c = cols(p);
     int a = (int)((p->y.v - grid_top(p)) / row_h(p)) * c, z = a + ((int)(SB_H / row_h(p)) + 3) * c;
     a = a < 0 ? 0 : a;
     z = z > l->items.n ? l->items.n : z;
+    if (l->more) /* the next page's, after the last ones */
+      waiting_draw(p, l->items.n > a ? l->items.n : a, (l->items.n / c + 2) * c);
     gfx_opacity_push(p->fade.on ? 1 - powf(1 - timer_x(&p->fade), 2) : 1);
     for (int i = a; i < z; i++)
       if (i != fi)
@@ -380,6 +475,7 @@ static int page_origin(const Page *p, float *ox, float *oy) {
 /* ---- the tab ---- */
 static void v_enter(const void *q) {
   (void)q;
+  bg_set(NULL, 0, NULL); /* (not the backdrop of the title one came from) */
   vf_enter();
 }
 static int v_key(int k) {
@@ -404,6 +500,7 @@ void videos_from_bar(void) {
     return;
   }
   V.zone = Z_CATS;
+  V.own = vf_own();
   V.chip = vf_cats() ? vf_cat() + search_chip() : 0;
   if (!chips_n())
     V.zone = Z_GRID;
@@ -412,6 +509,7 @@ Screen videosScreen = { v_enter, NULL, v_key, v_tick, v_draw, v_focused, NULL, N
 
 /* ---- a channel's page ---- */
 static void c_enter(const void *q) {
+  bg_set(NULL, 0, NULL);
   vc_open(q);
   if (q) {
     H.zone = Z_GRID;

@@ -1,6 +1,7 @@
 #ifndef SB_SEARCH_H
 #define SB_SEARCH_H
 #include "core/app.h"
+#include "screens/vidfeed.h"
 extern Screen searchScreen;
 /* The Search keyboard: QWERTY, staggered as on a real keyboard (digits, Q row, A row half a key in, Z row a key in),
    then a row of Space, Backspace and Clear. Key i of SEARCH_KEYS, or SEARCH_NK + 0/1/2 for that last row. The tour's
@@ -23,6 +24,7 @@ const char *search_query(void);
 void search_set_query(const char *q);
 void search_forget(void); /* another profile: the words, the results and the searches kept in memory */
 const ItemList *search_results(void);
+const VidList *search_videos(void); /* the same as the Videos tab's cards take them; NULL out of that scope */
 int search_busy(void);
 int search_failed(void);
 int search_live_only(void); /* the Live TV scope: only channels (kept for the session); SEARCH_VIDEOS: only videos */

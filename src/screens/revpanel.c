@@ -196,7 +196,7 @@ static void compact(int n, char *out, size_t cap) {
   else
     snprintf(out, cap, "%d", n);
 }
-static void ago(int days, char *out, size_t cap) {
+void days_ago_text(int days, char *out, size_t cap) {
   if (days < 0) {
     out[0] = 0;
     return;
@@ -701,7 +701,7 @@ static void layout(void) {
   float y = 0;
   for (int i = 0; i < R.nvis; i++) {
     const RevComment *c = &R.rv->c[R.vis[i]];
-    ago(c->days, R.when[i], sizeof R.when[i]);
+    days_ago_text(c->days, R.when[i], sizeof R.when[i]);
     int lines = i == R.expanded ? CM_FULL : CM_LINES;
     R.more[i] = !c->spoiler && text_wrap_count(c->text, RW - 32, CM_LINES + 1, 23, 400, 0) >
                                    CM_LINES; /* (cut short: OK reads it whole) */
@@ -1075,7 +1075,7 @@ float revpanel_draw_comment(float x, float y, float w, const RevComment *c, int 
         nw = text_draw(c->user, nx, ny, 24, 700, fg, 0, (w - 84 - sw) * 0.6f, al);
   if (when > 0) {
     char ws[48];
-    ago(c->days, ws, sizeof ws);
+    days_ago_text(c->days, ws, sizeof ws);
     if (ws[0]) {
       char l[64];
       snprintf(l, sizeof l, "\xc2\xb7  %s", ws);

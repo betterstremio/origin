@@ -16,6 +16,7 @@
 #include "screens/revpanel.h"
 #include "screens/sheet.h"
 #include "screens/streams.h"
+#include "screens/vidfeed.h"
 #include "core/app.h"
 #include "core/keys.h"
 #include "core/i18n.h"
@@ -55,6 +56,7 @@ enum {
   A_COLLECTIONS,
   A_WATCH,
   A_FAV,
+  A_CHANNEL,
   A_COLLECTION_NEW,
   A_COLLECTION_PREV,
   A_COLLECTION_NEXT,
@@ -511,12 +513,17 @@ static void act(int a) {
       app_refresh_boards();
     }
     break;
+  case A_CHANNEL: { /* the page of videos of the channel, or of the one this video is from */
+    Item ch;
+    menu_close();
+    if (it.video == VID_CHANNEL)
+      app_go(SCR_CHAN, &it, 0);
+    else if (vid_channel_of(&it, &ch))
+      app_go(SCR_CHAN, &ch, 0);
+    break;
+  }
   case A_DETAILS: {
     menu_close();
-    if (it.video == VID_CHANNEL) { /* its page of videos (a card of Continue Watching would play the last one) */
-      app_go(SCR_CHAN, &it, 0);
-      break;
-    }
     DetailParams p;
     memset(&p, 0, sizeof p);
     p.it = it;
@@ -787,6 +794,7 @@ void cwmenu_fx_lib(int added, const Item *it) {
 void cwmenu_show(const Item *it) {
   if (tmcol_is(it))
     return; /* a collection card is no title: nothing to play, save or mark */
+  it = vf_held(it);
   float fx, fy, fw, fh, fr;
   int held = hold_trace_rect(&fx, &fy, &fw, &fh, &fr);
   if (it->ep && it->video) { /* a channel's video: its sources, with Mark as watched */
@@ -839,7 +847,10 @@ void cwmenu_show(const Item *it) {
       size_t l = strlen(M.sub);
       snprintf(M.sub + l, sizeof M.sub - l, "  ·  %s", it->epName);
     }
-  }
+  } else if (it->video && it->epName[0]) /* a channel in Continue Watching: which of its videos */
+    snprintf(M.sub, sizeof M.sub, "%s", it->epName);
+  else if (it->video == VID_VIDEO)
+    vid_meta(it, 1, M.sub, sizeof M.sub);
   if (it->ep)
     add(A_STREAMS, "play", T("Streams"));
   else if (plays && page)
@@ -852,8 +863,13 @@ void cwmenu_show(const Item *it) {
     add(A_RESTART, "restart", T("Watch from the beginning"));
   if (it->cw)
     add(A_REMOVE_CW, "minus", T("Remove from Continue Watching"));
-  if (!it->ep)
+  Item ch;
+  if (it->video == VID_CHANNEL)
+    add(A_CHANNEL, "ph_videos", T("Open channel"));
+  else if (!it->ep)
     add(A_DETAILS, "info", T("Details"));
+  if (vid_channel_of(it, &ch))
+    add(A_CHANNEL, "ph_videos", T("Open channel"));
   if (plays && !page)
     add(A_WATCH, "play", T("Watch live"));
   if (!it->ep && !it->airs && (!strcmp(it->type, "movie") || !strcmp(it->type, "series")))
