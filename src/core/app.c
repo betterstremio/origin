@@ -1954,6 +1954,8 @@ void app_link_tick(void) {
     app_open_external(t, "");
 }
 void app_open_item(const Item *it) {
+  if (SCR == SCR_SEARCH)
+    search_opened(it);
   if (tmcol_is(it)) { /* Search's collection card: a page of its films, each of which opens as any title */
     CatParams cp;
     memset(&cp, 0, sizeof cp);
