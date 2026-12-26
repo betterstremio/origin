@@ -241,6 +241,9 @@ void nowplaying_tick(int away) {
   d[MPNowPlayingInfoPropertyDefaultPlaybackRate] = @(1.0);
   if (dur > 0)
     d[MPMediaItemPropertyPlaybackDuration] = @(dur);
+  PlayerNow pn;
+  if (dur <= 0 && player_now(&pn) && pn.channel)
+    d[MPNowPlayingInfoPropertyIsLiveStream] = @YES; /* (no length to show, and none missing) */
   [MPNowPlayingInfoCenter defaultCenter].nowPlayingInfo = d;
   [MPNowPlayingInfoCenter defaultCenter].playbackState =
       state == 2 ? MPNowPlayingPlaybackStatePlaying : MPNowPlayingPlaybackStatePaused;

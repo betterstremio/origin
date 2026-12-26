@@ -87,7 +87,7 @@ typedef struct {
   int id;
 } TmdbTitleRef;
 TmdbTitleRef tmdb_find_result(const cJSON *find, const char *type);
-/* its videos (YouTube links, trailers, teasers) in lang, two letters; the answer on the main thread like
-   tmdb_request, 0 when there is no key or no title */
-unsigned tmdb_title_videos(TmdbTitleRef title, const char *lang, NetCb cb, void *ud);
+/* its videos (YouTube links, trailers, teasers) in lang, two letters, and its region or ""; the answer on the main
+   thread like tmdb_request, 0 when there is no key or no title */
+unsigned tmdb_title_videos(TmdbTitleRef title, const char *lang, const char *region, NetCb cb, void *ud);
 #endif

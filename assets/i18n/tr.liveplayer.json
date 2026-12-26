@@ -1,0 +1,11 @@
+{
+  "LIVE": "CANLI",
+  "Go to live": "Canlıya dön",
+  "Previous channel": "Önceki kanal",
+  "Next channel": "Sonraki kanal",
+  "OK: try again  ·  Back: close": "OK: tekrar dene  ·  Geri: kapat",
+  "The channel stopped. Connecting again…": "Kanal kesildi. Yeniden bağlanılıyor…",
+  "The channel stopped": "Kanal kesildi",
+  "The channel’s server refused it": "Kanalın sunucusu isteği reddetti",
+  "This channel isn’t available right now": "Bu kanal şu anda kullanılamıyor"
+}

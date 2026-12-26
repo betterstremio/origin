@@ -1,0 +1,11 @@
+{
+  "LIVE": "LIVE",
+  "Go to live": "Zurück zu Live",
+  "Previous channel": "Vorheriger Sender",
+  "Next channel": "Nächster Sender",
+  "OK: try again  ·  Back: close": "OK: erneut versuchen  ·  Zurück: schließen",
+  "The channel stopped. Connecting again…": "Der Sender ist ausgefallen. Verbindung wird neu hergestellt…",
+  "The channel stopped": "Der Sender ist ausgefallen",
+  "The channel’s server refused it": "Der Server des Senders hat die Anfrage abgelehnt",
+  "This channel isn’t available right now": "Dieser Sender ist gerade nicht verfügbar"
+}

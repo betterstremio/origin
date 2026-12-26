@@ -5,6 +5,9 @@
 #ifndef SB_LIVELIST_H
 #define SB_LIVELIST_H
 #include "core/stremio.h"
+#include <time.h>
+/* what a channel shows at a moment (the player's title and bar): 0 when its guide does not say */
+int livelist_now(const char *type, const char *id, time_t at, char *title, size_t cap, time_t *start, time_t *stop);
 void livelist_draw(void);
 int livelist_key(int k);
 void livelist_tick(float dt);

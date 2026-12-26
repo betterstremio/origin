@@ -1,0 +1,11 @@
+{
+  "LIVE": "DIRECTO",
+  "Go to live": "Volver al directo",
+  "Previous channel": "Canal anterior",
+  "Next channel": "Canal siguiente",
+  "OK: try again  ·  Back: close": "OK: reintentar  ·  Atrás: cerrar",
+  "The channel stopped. Connecting again…": "El canal se ha cortado. Conectando de nuevo…",
+  "The channel stopped": "El canal se ha cortado",
+  "The channel’s server refused it": "El servidor del canal lo rechazó",
+  "This channel isn’t available right now": "Este canal no está disponible ahora"
+}

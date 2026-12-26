@@ -790,3 +790,18 @@ void livelist_tick(float dt) {
     }
   }
 }
+int livelist_now(const char *type, const char *id, time_t at, char *title, size_t cap, time_t *start, time_t *stop) {
+  Item it;
+  memset(&it, 0, sizeof it);
+  snprintf(it.type, sizeof it.type, "%s", type);
+  snprintf(it.id, sizeof it.id, "%s", id);
+  const Shows *e = shows_of(&it, time(NULL));
+  for (int i = 0; i < e->n; i++)
+    if (e->s[i].start <= at && at < e->s[i].stop) {
+      snprintf(title, cap, "%s", e->s[i].title);
+      *start = e->s[i].start;
+      *stop = e->s[i].stop;
+      return 1;
+    }
+  return 0;
+}

@@ -1,5 +1,7 @@
 /* lib_get finds a title from an index: the same answer as walking the library, after titles are added, swapped,
    removed and the whole library is replaced. Run under SB_ASAN=1 a stale index shows as a use after free. */
+#include "core/iptv.h"
+#include "core/net.h"
 #include "core/stremio.h"
 #include <assert.h>
 #include <stdio.h>
@@ -31,6 +33,30 @@ unsigned store_serial(void) {
 }
 const char *T(const char *en) {
   return en;
+}
+/* what saving a title reaches: nothing is sent from here, and no channel is asked about */
+int iptv_is_id(const char *id) {
+  (void)id;
+  return 0;
+}
+int iptv_allowed(const char *channelId) {
+  (void)channelId;
+  return 1;
+}
+unsigned iptv_meta_rev(void) {
+  return 0;
+}
+int sp_local_only(void) {
+  return 1;
+}
+void nv_push_soon(void) {}
+void store_touch_lazy(void) {}
+unsigned net_post_json(const char *url, const char *body, NetCb cb, void *ud) {
+  (void)url;
+  (void)body;
+  (void)cb;
+  (void)ud;
+  return 0;
 }
 static void check(const char *id) {
   assert(lib_get(id) == cJSON_GetObjectItemCaseSensitive(lib, id));
@@ -124,6 +150,20 @@ int main(void) {
   cJSON_AddItemToObject(lib, "tt0002200", cJSON_Parse("{\"_id\":\"dup\"}"));
   lib_invalidate();
   check("tt0002200");
+  /* a title taken out and added again by a card that knows only its name keeps the texts it had */
+  static const char *const K[] = { "poster", "background", "logo", "year" };
+  static const char LONG[] = "https://images.example/a/long/address/that/is/not/kept/inside/its/own/node.jpg";
+  cJSON *old = cJSON_AddObjectToObject(lib, "tt9000001");
+  cJSON_AddStringToObject(old, "_id", "tt9000001");
+  cJSON_AddBoolToObject(old, "removed", 1);
+  for (int i = 0; i < 4; i++)
+    cJSON_AddStringToObject(old, K[i], LONG);
+  lib_invalidate();
+  Item back = { .id = "tt9000001", .type = "movie", .name = "Back" };
+  lib_toggle(&back);
+  assert(lib_has("tt9000001") && !strcmp(cJSON_GetObjectItem(old, "name")->valuestring, "Back"));
+  for (int i = 0; i < 4; i++)
+    assert(!strcmp(cJSON_GetObjectItem(old, K[i])->valuestring, LONG));
   /* no library at all */
   cJSON *keep = lib;
   lib = NULL;

@@ -9,11 +9,13 @@
 #define SB_PKG_KIND "_macos-arm64.dmg"
 #endif
 #define SB_DL_SUFFIX ".dylib"
+#define SB_AUDIO_DELAY 1 /* the player's Audio list moves the sound earlier or later (mpv) */
 #define SB_HAS_USB 0
 #define SB_NOWPLAYING 1 /* Now Playing and the system media commands (platform/apple/nowplaying.h) */
 #define SB_DISCORD 1 /* what plays, as a Discord status when switched on (core/discord.h) */
 #define SB_HAS_CAST 0 /* the receiver would listen on every network at start: macOS asks for network access first */
 #define SB_HAS_DTS 0 /* mpv decodes DTS and TrueHD itself */
+#define SB_LIVE_FROM 1 /* video_live_from (core/video.h) */
 #define SB_VIDEO_UNDER                                                                       \
   1 /* the video is a texture put under each finished frame, showing where it is see-through \
        (video_macos.c) */

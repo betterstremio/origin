@@ -2,5 +2,4 @@
  "Trailer language": "Lingua dei trailer",
  "Trailers and previews play in this language when one exists, and in English when not": "Trailer e anteprime partono in questa lingua se ne esiste uno, altrimenti in inglese",
  "Same as audio language": "Come la lingua audio",
- "Spanish (Spain)": "Spagnolo (Spagna)"
-}
+ "Spanish (Spain)": "Spagnolo (Spagna)", "Needs a TMDB key (under Keys) or an addon whose trailers are in this language. In English when there is none": "Serve una chiave TMDB (in Chiavi) o un addon con trailer in questa lingua. In inglese se non ce ne sono"}

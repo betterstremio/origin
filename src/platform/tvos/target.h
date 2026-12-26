@@ -12,9 +12,11 @@
 #define SB_NO_SIGALTSTACK 1 /* tvOS has no sigaltstack: no spare stack for a crash report (main.c) */
 #define SB_PKG_KIND "_tvos.ipa"
 #define SB_DL_SUFFIX ".dylib"
+#define SB_AUDIO_DELAY 1 /* the player's Audio list moves the sound earlier or later (mpv) */
 #define SB_HAS_USB 0
 #define SB_HAS_CAST 0
 #define SB_HAS_DTS 0 /* mpv decodes DTS and TrueHD itself */
+#define SB_LIVE_FROM 1 /* video_live_from (core/video.h) */
 #define SB_GL_ES 1
 #define SB_VIDEO_UNDER 1 /* the video is a texture put under each finished frame (video_apple.c) */
 #define SB_TV_PACER 1 /* the frame loop's own pacing */

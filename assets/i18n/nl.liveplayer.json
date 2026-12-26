@@ -1,0 +1,11 @@
+{
+  "LIVE": "LIVE",
+  "Go to live": "Terug naar live",
+  "Previous channel": "Vorige zender",
+  "Next channel": "Volgende zender",
+  "OK: try again  ·  Back: close": "OK: opnieuw proberen  ·  Terug: sluiten",
+  "The channel stopped. Connecting again…": "De zender is weggevallen. Opnieuw verbinden…",
+  "The channel stopped": "De zender is weggevallen",
+  "The channel’s server refused it": "De server van de zender heeft het geweigerd",
+  "This channel isn’t available right now": "Deze zender is nu niet beschikbaar"
+}

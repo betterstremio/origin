@@ -32,6 +32,10 @@ static int paused(void) {
 static int video_state(void) {
   return state;
 }
+static int video_rate_supported(void);
+static int speed_ok(void) { /* (a film) */
+  return video_rate_supported();
+}
 static int video_rate_supported(void) {
   return supported;
 }

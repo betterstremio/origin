@@ -28,11 +28,18 @@ void player_choose_best(const char *type, const char *id, const char *vid);
 void player_choose_restricted(const char *type, const char *id, const char *vid, const char *title); /* Kids mode */
 void player_shuffle_episodes(const char *type, const char *id, const cJSON *videos);
 int player_open(void);
+#if SB_PIP_APP
+/* what the Picture in Picture window shows over the film: its subtitles, or the loading art */
+void player_pip_draw(void);
+#endif
 void player_desk_text(const char *utf8); /* a desktop's keyboard over the film: F, M, + and -, [ and ] */
 int player_away(void); /* pause a stream for lifecycle away; never resumes it */
 void player_away_save(int leaving); /* desktop: save the place of a film that plays on while the window is away */
 #if SB_BG_AUDIO
 int player_away_sound(void); /* 1: the film goes on as sound while the app is away (Play in the background) */
+#endif
+#if SB_PIP
+void player_pip_tick(void); /* picture in picture: each turn of the loop, the app away or not */
 #endif
 int player_nerd_lines(char (*out)[120], int max); /* Stats for nerds: what plays and how */
 int player_art_full(void);
