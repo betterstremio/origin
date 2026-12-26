@@ -12,6 +12,7 @@
 #include "platform/plat.h"
 #include "ui/gfx.h"
 #include "ui/text.h"
+#include "ui/osk.h"
 #include "ui/icon.h"
 #include "ui/widgets.h"
 #include <SDL2/SDL.h>
@@ -26,8 +27,7 @@ static struct {
 } Q;
 static void kb(int on) {
   if (on && !SDL_IsTextInputActive()) {
-    SDL_Rect r = { 0, 0, 10, 10 };
-    SDL_SetTextInputRect(&r);
+    text_place_top();
     plat_keyboard_field(search_query(), KB_SEARCH);
     SDL_StartTextInput();
   } else if (!on && SDL_IsTextInputActive())
@@ -119,6 +119,8 @@ static void tick(float dt) {
   searchScreen.tick(dt);
   scroller_tick(&Q.page, dt);
   scroller_tick(&Q.chips, dt);
+  if (Q.typing && !SDL_IsTextInputActive())
+    Q.typing = 0; /* the phone put its keyboard away itself (its Back, a swipe): the next Back is the page's */
   if (Q.typing && fabsf(Q.page.off - Q.lastOff) > 24)
     kb(0); /* scrolling the results: the keyboard goes */
   if (!Q.typing)
@@ -154,12 +156,12 @@ static void draw_page(void) {
   float y = fy + fh + 12;
   /* the suggested names */
   const char *sg[8];
-  int ns = *q ? search_sug_list(sg, 8) : 0, live = search_live_only();
-  if (ns || live || sb_live_available()) {
+  int ns = *q ? search_sug_list(sg, 8) : 0, live = search_live_only(), chip = live || sb_live_available();
+  if (ns || chip) {
     float cx = PH_M - Q.chips.off, c0 = cx;
     touch_region(0, y - 6, SB_W, PH_TOUCH, &Q.chips, NULL); /* (a 32 chip, a 44 target: the clip trims it) */
     gfx_clip_push(0, y - 6, SB_W, PH_TOUCH);
-    { /* the Live TV scope: only channels, no IMDb */
+    if (chip) { /* the Live TV scope: only channels, no IMDb */
       const char *w = T("Live TV only");
       float cw = text_width(w, PH_TX_SMALL + 1, 600, 0) + 26;
       int pr = touch_pressed(NULL, scope_act, 0, 0);
@@ -209,7 +211,7 @@ static void draw_page(void) {
       phone_poster(&l->items[i], x, yy, cw, ch);
     gfx_scale_pop();
     if (!live)
-      text_draw(l->items[i].name, x, yy + ch + 6, PH_TX_SMALL, 600, PH_TXT2, 0, cw, ALIGN_LEFT);
+      text_draw(phone_name(&l->items[i]), x, yy + ch + 6, PH_TX_SMALL, 600, PH_TXT2, 0, cw, ALIGN_LEFT);
     hit_add_hold(x, yy, cw, ch + 24, NULL, res_tap, res_hold, i, 0);
   }
   float end = gy + ((l->n + cols - 1) / cols) * rowH;

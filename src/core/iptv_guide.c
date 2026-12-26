@@ -8,9 +8,9 @@
 #include <zlib.h>
 
 /* XMLTV subset: programme start, stop, channel and first title. No external resources.
-   The strings point into one owned copy. Keep only the next day. It is read on the main thread, and a big provider's
-   guide has 50 000 programmes in the 16 MB taken of it: nothing here may be slow per programme (a sscanf and a timegm
-   for each time made that 0.3 s on a desktop, seconds on a TV). */
+   The strings point into one owned copy. Keep only the next day. A big provider's guide has 50 000 programmes in the
+   16 MB taken of it: it is read on a thread of its own (iptv_lists.c), and nothing here may be slow per programme (a
+   sscanf and a timegm for each time made that 0.3 s on a desktop, seconds on a TV). */
 typedef struct {
   char *id, *title;
   time_t start, stop;
@@ -61,8 +61,9 @@ static int stamp(const char *s, time_t *out) {
   y -= m < 3; /* (the days since 1970, the year counted from March so that a leap day is its last) */
   long era = y / 400, yoe = y - era * 400, doy = (153 * (m > 2 ? m - 3 : m + 9) + 2) / 5 + d - 1;
   long days = era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468;
-  *out = (time_t)days * 86400 + hh * 3600L + mm * 60L + ss - off;
-  return 1;
+  int64_t t = (int64_t)days * 86400 + hh * 3600L + mm * 60L + ss - off;
+  *out = (time_t)t;
+  return (int64_t)*out == t; /* (a 32-bit TV's time_t ends in January 2038) */
 }
 /* "&#039;", "&#x27;" (PHP writes an apostrophe so, and Xtream panels are PHP): its UTF-8 in out, how much of s it is;
    0 when it is not one, or a control character */

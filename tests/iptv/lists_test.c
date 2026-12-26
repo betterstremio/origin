@@ -132,6 +132,16 @@ static void answer_fetch(int status, const char *body) {
   if (cb)
     cb(status, (const unsigned char *)(body ? body : ""), body ? strlen(body) : 0, fetchUd);
 }
+static void guide_wait(void) { /* the guide is read on a thread, and taken in by a frame */
+  IptvInfo in;
+  for (int i = 0; i < 200; i++) {
+    struct timespec ms = {0, 1000000};
+    nanosleep(&ms, NULL);
+    iptv_tick(1);
+    if (i > 20 && iptv_info(0, &in) && in.guideState != 1)
+      return;
+  }
+}
 static void *httpHandler;
 void httpd_set_iptv_handler(int (*fn)(const char *body)) {
   httpHandler = (void *)fn;
@@ -498,6 +508,20 @@ int main(void) {
   snprintf(program, sizeof program, "<tv><programme start='%s' stop='%s' channel='c11'>"
            "<title>Local news</title></programme></tv>", a, b);
   answer_fetch(200, program);
+  guide_wait();
+  CHECK(iptv_info(0, &in) && in.guideState == 2);
+  /* the address changed while the last one is read: that guide is dropped, and the new one is waited for */
+  CHECK(iptv_guide_set(LID, "https://tv.example/old.xml"));
+  answer_fetch(200, program);
+  CHECK(iptv_guide_set(LID, "https://tv.example/guide.xml"));
+  guide_wait();
+  CHECK(iptv_info(0, &in) && in.guideState == 1);
+  answer_fetch(200, "<tv></tv>");
+  guide_wait();
+  CHECK(iptv_info(0, &in) && in.guideState == -1);
+  CHECK(iptv_guide_set(LID, "https://tv.example/guide.xml"));
+  answer_fetch(200, program);
+  guide_wait();
   CHECK(iptv_info(0, &in) && in.guideState == 2);
   Item channel;
   CHECK(iptv_item(LID, 0, 0, &channel) && strstr(channel.description, "Local news"));

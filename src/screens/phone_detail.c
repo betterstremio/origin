@@ -38,8 +38,10 @@ static struct {
   Item it;
   Season s[MAXS];
   int ns, si;
+  int siToView; /* the season's pill is to be brought into view */
   int *watched;
   unsigned watchedVer;
+  int seenAll, seenEvery; /* a series: its Watched button's state, and the strict one (made with the flags above) */
   const cJSON *const *vids;
   int nvids;
   Scroller page, seasons;
@@ -136,6 +138,7 @@ static void build_seasons(void) {
     for (int e = 0; e < D.s[i].neps; e++)
       if (!strcmp(js_str(D.s[i].eps[e], "id", ""), cur))
         D.si = i;
+  D.siToView = 1;
 }
 static int unreleased(const cJSON *v) {
   const char *r = js_str(v, "released", NULL);
@@ -162,6 +165,9 @@ static void watched_check(void) { /* one flag per video, made again when the lib
   cJSON *lit = lib_get(ID());
   if (lit && D.watched)
     lib_ep_watched_map(lit, videos, D.watched);
+  /* (a walk over every episode, twice, with the account's marks unpacked: not for each frame) */
+  D.seenAll = is_series() && lib_series_marked_all(lit, videos);
+  D.seenEvery = D.seenAll && lib_series_watched(lit, videos);
 }
 static int ep_watched(const cJSON *v) {
   if (!D.watched)
@@ -418,6 +424,7 @@ static void enter(const void *pp) {
   free(D.watched);
   D.watched = NULL;
   D.watchedVer = 0;
+  D.seenAll = D.seenEvery = 0;
   D.it = D.p.it;
   D.nowAt = 0;
   D.now[0][0] = D.now[1][0] = 0;
@@ -432,9 +439,6 @@ static void enter(const void *pp) {
   memset(&D.tw, 0, sizeof D.tw);
   scroller_set(&D.page, 0);
   scroller_set(&D.seasons, 0);
-  cJSON *mm = sb_meta_cached(D.p.it.type, ID());
-  if (mm)
-    on_meta(mm, (void *)(uintptr_t)D.gen);
   sb_meta(D.p.it.type, ID(), on_meta, (void *)(uintptr_t)D.gen);
   if (D.p.openStreams) {
     D.p.openStreams = 0;
@@ -562,7 +566,7 @@ static float episodes_draw(float y, float bottom) {
     return y;
   /* the seasons: a strip of pills */
   if (D.ns > 1) {
-    float x = CL - D.seasons.off, x0 = x;
+    float x = CL - D.seasons.off, x0 = x, sx = 0;
     touch_region(0, y - 4, SB_W, 44, &D.seasons, NULL);
     for (int i = 0; i < D.ns; i++) {
       char t[48];
@@ -572,6 +576,8 @@ static float episodes_draw(float y, float bottom) {
         snprintf(t, sizeof t, "%s", T("Specials"));
       float w = text_width(t, PH_TX_BODY, 700, 0) + 28;
       int on = i == D.si, pr = touch_pressed(NULL, season_act, i, 0);
+      if (on)
+        sx = x - x0 + w / 2;
       if (x + w > 0 && x < SB_W) {
         gfx_rrect(x, y, w, 36, 18, on ? WHITE_A(255) : pr ? WHITE_A(50) : WHITE_A(24));
         text_draw(t, x + w / 2, y + 18 - text_line_height(PH_TX_BODY) / 2.0f, PH_TX_BODY, 700,
@@ -580,7 +586,13 @@ static float episodes_draw(float y, float bottom) {
       }
       x += w + 8;
     }
-    scroller_limits(&D.seasons, 0, x - x0 - 8 + 2 * CL - SB_W);
+    float max = x - x0 - 8 + 2 * CL - SB_W;
+    scroller_limits(&D.seasons, 0, max);
+    if (D.siToView) { /* season 21 is not on the first pills */
+      D.siToView = 0;
+      float off = sx + CL - SB_W / 2;
+      scroller_set(&D.seasons, off > max ? (max > 0 ? max : 0) : off > 0 ? off : 0);
+    }
     y += 52;
   } else {
     char t[48];
@@ -707,10 +719,9 @@ static float channel_actions(float y) {
 /* a title: My List, Trailer, Watched, Streams */
 static float title_actions(float y) {
   float tw4 = (CW - 3 * 8) / 4;
-  int seen = D.meta && (is_series() ? lib_series_marked_all(lib_get(ID()), js_arr(D.meta, "videos"))
-                                    : lib_movie_watched(lib_get(ID())));
+  int seen = D.meta && (is_series() ? D.seenAll : lib_movie_watched(lib_get(ID())));
   /* a series still going with every aired episode seen: "Up to date", not "Watched" (tapping still unmarks them) */
-  int upToDate = seen && is_series() && lib_series_watched(lib_get(ID()), js_arr(D.meta, "videos")) &&
+  int upToDate = seen && is_series() && D.seenEvery &&
                  sb_series_ended(D.meta) != 1; /* (the strict check: a long series past 1024 is not "up to date") */
   int inlib = lib_has(ID());
   action_tile(inlib ? "check" : "plus", T("My List"), CL, y, tw4, inlib, mylist_act);

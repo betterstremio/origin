@@ -1377,10 +1377,11 @@ static int listen_local(int p) {
   a.sin_family = AF_INET;
   a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
   a.sin_port = htons((unsigned short)p);
-  if (p) { /* (its last connections may still be closing) */
-    int one = 1;
-    setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
-  }
+#ifndef _WIN32 /* (there it would let another program take the port) */
+  /* its last connections may still be closing when it is opened again, and Linux wants this on the first one too */
+  int one = 1;
+  setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+#endif
   socklen_t al = sizeof a;
   if (bind(s, (struct sockaddr *)&a, sizeof a) || listen(s, 16) || getsockname(s, (struct sockaddr *)&a, &al)) {
     close(s);

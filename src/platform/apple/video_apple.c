@@ -97,7 +97,7 @@ static struct {
 } V = { 100, 100, 100, 0, 0, 0 };
 static int awake;
 static int pauseWanted;
-static double rateWanted = 1;
+static double rateWanted = 1, audioDelay; /* audioDelay: seconds */
 
 enum {
   P_TIME = 1,
@@ -464,6 +464,7 @@ static void start_load(const char *u, double at) {
   }
   pending = 0;
   set_dbl("speed", rateWanted);
+  set_dbl("audio-delay", audioDelay);
   char o[200];
   snprintf(o, sizeof o, "start=%.3f", at > 0 ? at : 0.0);
   if (bufAhead > 0) /* Buffer ahead (#44): this file only, so a trailer after it reads the standard 150 MiB */
@@ -931,8 +932,10 @@ static void on_prop(mpv_event_property *p, int id) {
     break;
   }
 }
-/* a film playing keeps the display on (2); a preview in a card does not (0). A Mac's minimised or hidden window keeps
-   only the computer awake (1): the sound goes on, the screen may sleep (Windows does the same, video_win.c) */
+/* a film playing, or loading and buffering on its way to play, keeps the display on (2): a slow start or a long stall
+   outlasts a phone's auto-lock, which would pause it. A preview in a card does not (0). A Mac's minimised or hidden
+   window keeps only the computer awake (1): the sound goes on, the screen may sleep (Windows does the same,
+   video_win.c) */
 static void keep_awake(int on) {
   if (on == awake)
     return;
@@ -1055,7 +1058,8 @@ void video_pump(void) {
   }
   if (!S.active && tgt.tex)
     gfx_target_free(&tgt); /* (no video: the texture's memory goes back) */
-  int on = st == VID_PLAYING && R.w >= SB_W * 0.9f ? 2 : 0;
+  int runs = st == VID_PLAYING || ((st == VID_LOADING || st == VID_BUFFERING) && !S.paused);
+  int on = runs && R.w >= SB_W * 0.9f ? 2 : 0;
 #if TARGET_OS_OSX
   SDL_Window *w = SDL_GL_GetCurrentWindow();
   if (on && w && (SDL_GetWindowFlags(w) & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN)))
@@ -1064,6 +1068,14 @@ void video_pump(void) {
   keep_awake(on);
 }
 /* playback speed: held controls and the phone's Speed choice */
+void video_set_audio_delay(int ms) {
+  double s = ms / 1000.0;
+  if (s == audioDelay)
+    return;
+  audioDelay = s;
+  if (ready()) /* (else start_load applies it) */
+    set_dbl("audio-delay", audioDelay);
+}
 int video_set_rate(float rate) {
   rateWanted = rate;
   if (!ready())

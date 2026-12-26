@@ -1398,6 +1398,15 @@ static unsigned char *raster_bitmap(Shaped *s, int px, int *ow, int *oh,
     }
     FT_Bitmap *b = &fc->glyph->bitmap;
     int gx = (int)floorf(g->x + 0.5f) + fc->glyph->bitmap_left + 2, gy = asc - fc->glyph->bitmap_top + (int)g->y;
+    int below = gy + (int)b->rows; /* a deep tail (Arabic's final letters, Thai's lower vowels) under the line box */
+    if (below > hgt && below <= hgt + px) {
+      unsigned char *taller = realloc(bmp, (size_t)w * below);
+      if (taller) { /* (no memory: the tail is cut at the box) */
+        memset(taller + (size_t)w * hgt, 0, (size_t)w * (below - hgt));
+        bmp = taller;
+        hgt = below;
+      }
+    }
     for (unsigned r = 0; r < b->rows; r++) {
       int y = gy + (int)r;
       if (y < 0 || y >= hgt)
@@ -1502,6 +1511,9 @@ static struct {
   unsigned hash;
 } pend[TQ];
 static int npend; /* asked of the thread, not back yet (drawing thread only) */
+int text_pending(void) {
+  return npend > 0;
+}
 static int pend_has(const char *k, unsigned h) {
   for (int i = 0; i < npend; i++)
     if (pend[i].hash == h && !strcmp(pend[i].key, k))
