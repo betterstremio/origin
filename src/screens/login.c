@@ -732,12 +732,14 @@ static void ph_input(float x, float y, float w, int z, const char *ph, const cha
   } else
     snprintf(shown, sizeof shown, "%s", val);
   float ty = y + 25 - text_line_height(PH_TX_BODY + 2) / 2.0f, tw = 0;
+  int rtl = app_rtl(); /* (from the right, as the TV's two fields) */
+  float tx = rtl ? x + w - 14 : x + 14;
   if (*shown)
-    tw = text_draw(shown, x + 14, ty, PH_TX_BODY + 2, 500, PH_TXT, 0, w - 28, ALIGN_LEFT);
+    tw = text_draw(shown, tx, ty, PH_TX_BODY + 2, 500, PH_TXT, 0, w - 28, rtl ? ALIGN_RIGHT : ALIGN_LEFT);
   else
-    text_draw(ph, x + 14, ty, PH_TX_BODY + 2, 500, PH_TXT2, 0, w - 28, ALIGN_LEFT);
+    text_draw(ph, tx, ty, PH_TX_BODY + 2, 500, PH_TXT2, 0, w - 28, rtl ? ALIGN_RIGHT : ALIGN_LEFT);
   if (on && fmod(app_now(), 1.0) < 0.6)
-    gfx_rect(x + 14 + tw + 1, y + 13, 2, 24, ACC | 0xff000000u);
+    gfx_rect(rtl ? tx + 1 : tx + tw + 1, y + 13, 2, 24, ACC | 0xff000000u);
   hit_act(x, y, w, 50, ph_field, z, 0);
 }
 static void draw_phone(void) {
