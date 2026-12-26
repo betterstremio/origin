@@ -1959,6 +1959,11 @@ typedef struct {
   int nb, bi;
 } MetaReq;
 static void meta_try(MetaReq *r);
+/* a title's details, and not an addon's way of saying it has none: {"meta":{}} (an empty object, which the addon
+   examples answer with) */
+static int meta_real(const cJSON *m) {
+  return cJSON_IsObject(m) && (js_str(m, "id", "")[0] || js_str(m, "name", "")[0]);
+}
 static void meta_done(MetaReq *r, cJSON *m) {
   if (r->prefetch || !r->fresh)
     r->cb(m, r->ud);
@@ -1969,7 +1974,7 @@ static void on_meta(int st, const unsigned char *b, size_t n, void *ud) {
   cJSON *j = st == 200 ? net_json(b) : NULL;
   cJSON *m = j ? cJSON_DetachItemFromObjectCaseSensitive(j, "meta") : NULL;
   net_json_free(j);
-  if (!cJSON_IsObject(m)) {
+  if (!meta_real(m)) {
     cJSON_Delete(m);
     meta_try(r);
     return;
@@ -2010,6 +2015,10 @@ static void on_meta_disk(int st, const unsigned char *b, size_t n, void *ud) {
     cJSON_Delete(c);
     c = m;
   } /* written as the answer came */
+  if (!meta_real(c)) { /* (an older build kept those too) */
+    cJSON_Delete(c);
+    c = NULL;
+  }
   if (h.maxAge > 0 && cJSON_IsObject(c)) {
     char ck[128], cp[1200];
     snprintf(ck, sizeof ck, "meta:%s", r->key);
