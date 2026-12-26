@@ -215,6 +215,7 @@ typedef struct Img {
   int inDone; /* decoded, waiting for upload (inDone: in that list now) */
   int wantPal, palAlpha, palReady;
   Palette pal; /* the colours of the picture, asked for by the accent */
+  LogoLook look; /* and, of a logo, what it needs behind it (made with them) */
   int wantTex; /* someone draws it (a picture only asked for its colours is never uploaded) */
   unsigned lastUse;
   int row;       /* the Home row that asked for it last (-1: none): eviction goes by distance from the focus */
@@ -417,6 +418,17 @@ static void small_save(const Img *im, const unsigned char *px, int w, int h) {
   }
   free(b.b);
 }
+static void pal_make(Img *im, const unsigned char *px, int w, int h) {
+  int st = 1;
+  while ((w / st) * (h / st) > 40000)
+    st++;
+  palette_of(px, w, h, im->palAlpha, st, &im->pal);
+  if (im->fit == FIT_LOGO) {
+    logo_look(px, w, h, &im->look);
+    im->look.tint = logo_tint(&im->pal);
+  }
+  __atomic_store_n(&im->palReady, 1, __ATOMIC_RELEASE);
+}
 static int small_load(Img *im) {
   char key[2400];
   snprintf(key, sizeof key, "%s:%dx%d:%s", im->fit == FIT_CONTAIN ? "smp" : "sm", im->w, im->h, im->url);
@@ -432,11 +444,7 @@ static int small_load(Img *im) {
   if (!px)
     return 0;
   if (im->wantPal && !im->palReady) {
-    int st = 1;
-    while ((w / st) * (h / st) > 40000)
-      st++;
-    palette_of(px, w, h, im->palAlpha, st, &im->pal);
-    __atomic_store_n(&im->palReady, 1, __ATOMIC_RELEASE);
+    pal_make(im, px, w, h);
   }
   if (im->fit >= 0) {
     round_corners(px, w, h, im->radius);
@@ -759,7 +767,7 @@ static float cover_scale(const Img *im, int w0, int h0) {
     return (float)im->h / rh;
   }
   float sx = (float)im->w / w0, sy = (float)im->h / h0;
-  return sx > sy ? sx : sy;
+  return (sx > sy) == (im->fit != FIT_LOGO) ? sx : sy;
 }
 static void decode_part(Img *im, unsigned char *data, size_t len, int fromNet, const char *key) {
   int w, h, ch = 4;
@@ -802,7 +810,7 @@ static void decode_part(Img *im, unsigned char *data, size_t len, int fromNet, c
     if (!px)
       px = stbi_load_from_memory(data, (int)len, &w, &h, &ch, 4);
   }
-  if (px && fromNet && im->fit != 3 && !(im->fit < 0 && im->w * im->h <= 260 * 88))
+  if (px && fromNet && im->fit != 3 && !(im->fit == -1 && im->w * im->h <= 260 * 88))
     cache_write(key, data, len); /* (not the big original behind a card's crop or a card's logo: only what they keep,
                                     saved small below; a full original each would push the cards out of a TV's cache) */
   free(data);
@@ -814,11 +822,7 @@ static void decode_part(Img *im, unsigned char *data, size_t len, int fromNet, c
     return;
   }
   if (im->wantPal && !im->palReady) {
-    int st = 1;
-    while ((w / st) * (h / st) > 40000)
-      st++;
-    palette_of(px, w, h, im->palAlpha, st, &im->pal);
-    __atomic_store_n(&im->palReady, 1, __ATOMIC_RELEASE);
+    pal_make(im, px, w, h);
   }
   if (im->fit >= 0) { /* the exact box: crop (or stretch), scale, round the corners */
     float cx = 0, cy = 0, cw = (float)w, ch = (float)h, ba = (float)im->w / im->h, ta = (float)w / h;
@@ -864,9 +868,9 @@ static void decode_part(Img *im, unsigned char *data, size_t len, int fromNet, c
     im->aspect = ba;
     return;
   }
-  /* scale down to the shown size (cover: the smaller of the two scale factors keeps it covering) */
+  /* scale down to the shown size (cover: the smaller of the two scale factors keeps it covering; a logo fits in it) */
   int tw = im->w, th = im->h;
-  float sx = (float)tw / w, sy = (float)th / h, s = sx > sy ? sx : sy;
+  float sx = (float)tw / w, sy = (float)th / h, s = (sx > sy) == (im->fit != FIT_LOGO) ? sx : sy;
   if (s < 1.0f) {
     int nw = (int)(w * s + 0.5f), nh = (int)(h * s + 0.5f);
     if (nw < 1)
@@ -1109,6 +1113,7 @@ static Img *request_as(const char *key, const char *src, int w, int h, int fit, 
   im->w = w;
   im->h = h;
   im->fit = fit;
+  im->wantPal = im->palAlpha = fit == FIT_LOGO; /* (a logo's colours come with it, always) */
   im->focal = -1;
   im->radius = radius;
   im->lastUse = frameNo;
@@ -1271,6 +1276,27 @@ GLuint img_get_sized(const char *url, int w, int h, float *aspect) {
     *aspect = im->aspect > 0 ? im->aspect : (float)w / h;
   return im->tex;
 } /* a picture at a size of its own (img_get keeps one size per address: the first asked) */
+GLuint img_get_logo(const char *url, int w, int h, float *aspect, LogoLook *look) {
+  *aspect = 0;
+  memset(look, 0, sizeof *look);
+  if (!url || !*url)
+    return 0;
+  char k[2300];
+  const Img *im = request_as(shaped_key(k, sizeof k, url, w, h, 0, FIT_LOGO), url, w, h, FIT_LOGO, 0);
+  if (!im || !im->tex)
+    return 0;
+  *aspect = im->aspect;
+  *look = im->look;
+  return im->tex;
+}
+int img_logo_failed(const char *url, int w, int h) {
+  if (!url || !*url)
+    return 1;
+  char k[2300];
+  shaped_key(k, sizeof k, url, w, h, 0, FIT_LOGO);
+  const Img *im = find(k, fnv(k));
+  return im && im->state == 3;
+}
 int img_idle(void) {
   return qn == 0 && !urg;
 } /* nothing waits to load: room for what only makes things nicer (a sharp card, its logo) */

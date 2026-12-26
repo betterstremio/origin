@@ -393,6 +393,18 @@ int board_on_billboard(void) {
 /* Channel + / - in the Live TV player: the channel next to this one in the row it was picked from (the Live TV page
    first, then the other boards: Home's favourite channels), wrapping at the row's ends; that row's focus moves along,
    so Back finds the list on the channel playing (no out: only whether there is one, nothing moves) */
+static char stepFrom[64]; /* where Channel + / - began, and where it got to */
+static Item stepTo;
+void board_live_settled(void) {
+  stepFrom[0] = stepTo.id[0] = 0;
+}
+int board_live_moved(const char *from, Item *to) {
+  if (!stepTo.id[0] || strcmp(stepFrom, from))
+    return 0;
+  *to = stepTo;
+  board_live_settled();
+  return strcmp(from, to->id) != 0;
+}
 int board_channel_step(const char *id, int step, Item *out) {
   int order[NBOARDS + 1], no = 0;
   order[no++] = B_LIVE;
@@ -403,7 +415,10 @@ int board_channel_step(const char *id, int step, Item *out) {
   int at = -1;
   for (int o = 0; o < no; o++) {
     Board *b = &boards[order[o]];
-    for (int ri = 0; ri < b->n; ri++) {
+    for (int k = -1; k < b->n; k++) { /* (the focused row first: a favourite is in its category too) */
+      int ri = k < 0 ? b->rowIdx : k;
+      if (ri < 0 || ri >= b->n)
+        continue;
       Row *r = &b->rows[ri];
       for (int i = 0; i < r->items.n; i++)
         if (card_is_channel(&r->items.items[i]) && !strcmp(r->items.items[i].id, id)) {
@@ -429,6 +444,9 @@ int board_channel_step(const char *id, int step, Item *out) {
         return 1;
       found->col = j;
       *out = found->items.items[j];
+      if (strcmp(stepTo.id, id))
+        snprintf(stepFrom, sizeof stepFrom, "%s", id);
+      stepTo = *out;
       return 1;
     }
   }
@@ -801,15 +819,16 @@ static int favourite(const cJSON *item) {
   return sb_type_channel(js_str(item, "type", "")) && !js_bool(item, "removed", 0) && !js_bool(item, "temp", 0) &&
          !(sb_videos_tab() && vid_id(js_str(item, "_id", ""))) && !iptv_hidden(js_str(item, "_id", ""));
 }
+static unsigned kindsAsk; /* bumped when Home's catalogues changed: the Shows / Movies rows leave out Home's */
 static void live_favourites(Board *b) {
   const cJSON *item, *library = lib_all();
   int n = 0;
   cJSON_ArrayForEach(item, library)
     if (favourite(item))
       n++;
-  if (!n)
-    return;
-  Item *items = calloc((size_t)n, sizeof *items);
+  if (!n && form_touch())
+    return; /* (a TV's or a computer's page keeps the row, hidden: the first favourite comes into it, live_fav_sync) */
+  Item *items = calloc((size_t)n + 1, sizeof *items);
   if (!items)
     return;
   Row *r = row_add(b, T("Favourite channels"), 1, 0);
@@ -822,8 +841,24 @@ static void live_favourites(Board *b) {
     if (favourite(item))
       sb_fill_item(&items[j++], item, js_str(item, "type", ""));
   r->items = (ItemList){ .items = items, .n = j, .total = j };
-  r->hidden = 0;
+  r->hidden = !j;
   r->asked = 1;
+}
+/* a channel was made a favourite, or is none any more: that row alone is made again. The others keep their pages and
+   their place (made again, a long category would be back at its first page) */
+static int live_fav_sync(Board *b) {
+  if (!live_list(b) || !b->built || b->other || !b->n || b->rows[0].hasDef || b->kindsSeen != kindsAsk)
+    return 0;
+  int n = b->n, col = b->rows[0].col;
+  row_clear(&b->rows[0]);
+  b->n = 0;
+  live_favourites(b); /* (into the first row's place) */
+  b->n = n;
+  Row *r = &b->rows[0];
+  r->col = col < r->items.n ? col : r->items.n ? r->items.n - 1 : 0;
+  b->libVer = lib_version();
+  b->animeLibVer = lib_anime_version();
+  return 1;
 }
 static void col_disc_rows(Board *b) {
   const cJSON *collection;
@@ -1081,7 +1116,6 @@ static int fy_ok(const Board *b) {
   return (b->dtype == 1 || b->dtype == 2) && recs_on() && tmdb_has_key() &&
          recs_page_ready(b->dtype == 1 ? RECS_PG_SHOWS : RECS_PG_MOVIES);
 }
-static unsigned kindsAsk; /* bumped when Home's catalogues changed: the Shows / Movies rows leave out Home's */
 void board_kinds_stale(void) {
   kindsAsk++;
 }
@@ -2665,6 +2699,8 @@ static void hero_draw(Board *b) {
 static void board_enter_k(Board *b) {
   if (getenv("SB_TABLOG") && (b->kind == 0 || b->dtype == 1 || b->dtype == 2 || b->dtype == 4))
     b->tabReadyAt = app_now();
+  if (b->libVer != lib_version())
+    live_fav_sync(b);
   int fresh =
           !b->built || (b->kind == 0 && (b->libVer != lib_version() || b->recsVer != recs_version())) || kind_stale(b),
       keep = b->n > 0;
@@ -2863,15 +2899,19 @@ static void on_home_page(ItemList *l, int more, void *ud) {
   else
     itemlist_free(l);
 }
+static void row_more_at(Board *b, int ri, int col);
 static void row_more(Board *b, int ri) {
   if (ri < 0 || ri >= b->n)
     return;
-  Row *r = &b->rows[ri];
-  int col = r->col;
+  int col = b->rows[ri].col;
 #if SB_PRECISE_POINTER_NAV
   if (b->pointerBrowse)
-    col = (int)r->pos.v;
+    col = (int)b->rows[ri].pos.v;
 #endif
+  row_more_at(b, ri, col);
+}
+static void row_more_at(Board *b, int ri, int col) {
+  Row *r = &b->rows[ri];
   if (!r->more || r->paging || r->items.n - col > 8 || app_now() < r->pageAt)
     return;
   r->paging = 1;
@@ -3246,6 +3286,8 @@ int board_live_row(int i, LiveRow *out) {
   out->items = r->items.items;
   out->n = r->items.n;
   out->loading = r->hasDef && (!r->resolved || r->paging);
+  const char *row = r->hasDef && iptv_is_def(r->def.url) ? strrchr(r->def.url, '/') : NULL;
+  out->fav = !r->hasDef || (row && !strcmp(row, "/-2")); /* (iptv_live_defs: its favourites) */
   return !r->closing && (r->items.n > 0 || (r->hasDef && !r->resolved));
 }
 void board_live_focus(int *row, int *col) {
@@ -3274,14 +3316,62 @@ void board_live_go(int row, int col) {
   if (moved)
     hero_soon(b, 300);
 }
+int board_live_find(const char *id, int *row, int *col) {
+  const Board *b = &boards[B_LIVE];
+  for (int k = -1; k < b->n; k++) {
+    int ri = k < 0 ? b->rowIdx : k;
+    if (ri < 0 || ri >= b->n || b->rows[ri].hidden || b->rows[ri].closing)
+      continue;
+    for (int i = 0; i < b->rows[ri].items.n; i++)
+      if (!strcmp(b->rows[ri].items.items[i].id, id)) {
+        *row = ri;
+        *col = i;
+        return 1;
+      }
+  }
+  return 0;
+}
+unsigned board_live_gen(void) {
+  return boards[B_LIVE].gen;
+}
 void board_live_seen(int row, int first, int last) {
   Board *b = &boards[B_LIVE];
   if (row < 0 || row >= b->n)
     return;
-  const Row *r = &b->rows[row];
-  for (int c = first; c >= 0 && c <= last && c < r->items.n && c < first + 16; c++)
-    if (!iptv_is_id(r->items.items[c].id) && !sb_meta_cached(r->items.items[c].type, r->items.items[c].id))
-      meta_ask(b, row, c);
+  if (form_touch()) { /* (a phone says it once, when the finger's list is at rest) */
+    const Row *q = &b->rows[row];
+    for (int c = first; c >= 0 && c <= last && c < q->items.n && c < first + 16; c++)
+      if (!iptv_is_id(q->items.items[c].id) && !sb_meta_cached(q->items.items[c].type, q->items.items[c].id))
+        meta_ask(b, row, c);
+    return;
+  }
+  kind_ask(b, row);
+  Row *r = &b->rows[row];
+  if (r->items.n)
+    row_more_at(b, row, last);
+  static unsigned asked[256]; /* (once each: an addon that answers nothing is not asked again and again) */
+  static int na;
+  static double next;
+  if (app_idle() < 0.3f || app_now() < next)
+    return;
+  int left = 3;
+  for (int c = first < 0 ? 0 : first; c <= last && c < r->items.n && left; c++) {
+    const Item *it = &r->items.items[c];
+    if (iptv_is_id(it->id) || sb_meta_cached(it->type, it->id))
+      continue;
+    unsigned h = 2166136261u;
+    for (const char *s = it->id; *s; s++)
+      h = (h ^ (unsigned char)*s) * 16777619u;
+    int seen = 0;
+    for (int i = 0; i < 256 && !seen; i++)
+      seen = asked[i] == h;
+    if (seen)
+      continue;
+    asked[na++ & 255] = h;
+    meta_ask(b, row, c);
+    left--;
+    next = app_now() + 0.25;
+  }
 }
 int board_live_nothing(void) {
   return live_nothing(&boards[B_LIVE]);
@@ -3580,6 +3670,8 @@ static void board_tick(float dt) {
         board_rebuild();
     }
   } /* Settings > Home layout */
+  if (b->libVer != lib_version())
+    live_fav_sync(b);
   if ((b->kind == 0 && b->recsVer != recs_version()) || kind_stale(b)) {
     b->recsVer = recs_version();
     board_rebuild(); /* (a tab's page just became ready, or changed: the rows swap in place, the focus row kept) */
@@ -5000,7 +5092,7 @@ void board_addons_changed(void) {
 /* the bar hands the focus down: the first row (Discover: its spotlight) */
 void board_from_bar(void) {
   Board *b = cur();
-  if (!b)
+  if (!b || live_list(b)) /* (Live TV's page has its own place to come back to) */
     return;
   int n = first_visible_row(b, 0, 1);
   b->rowIdx = n >= 0 ? n : 0;
@@ -5048,6 +5140,8 @@ static int board_origin(float *x, float *y) {
   Board *b = cur();
   if (!b)
     return 0;
+  if (live_list(b))
+    return livelist_origin(x, y);
   int row = b->rowIdx, col = -1;
 #if SB_PRECISE_POINTER_NAV
   if (SCR == SCR_HOME && clickedHomeRow >= 0) {
@@ -5113,7 +5207,7 @@ void board_refresh_current(void) {
    card that changed says so itself) */
 void board_refresh_quiet(void) {
   Board *b = cur();
-  if (!b || (b->kind == 1 && b->dtype == 5 && b->built && b->libVer == lib_version()))
+  if (!b || (b->kind == 1 && b->dtype == 5 && b->built && (b->libVer == lib_version() || live_fav_sync(b))))
     return; /* (back from a channel to the list it was picked from: a long category keeps its pages and its place) */
   b->built = 1;
   b->libVer = lib_version();

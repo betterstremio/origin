@@ -10,12 +10,16 @@
 #include "screens/sheet.h"
 #include "screens/faces.h"
 #include "screens/player.h"
+#include "screens/board.h"
+#include "screens/livelist.h"
+#include "screens/livepage.h"
 #include "core/a11y.h"
 #include "core/keys.h"
 #include "core/i18n.h"
 #include "core/json.h"
 #include "core/audiolang.h"
 #include "core/best.h"
+#include "core/iptv.h"
 #include "core/tmdb.h"
 #include "core/trailer.h"
 #include "ui/shared.h"
@@ -67,7 +71,7 @@ typedef struct {
 static struct {
   DetailParams p;
   cJSON *meta, *pend;
-  int zone; /* 0 btns, 1 seasons, 2 eps, 3 the people */
+  int zone; /* 0 btns, 1 seasons, 2 eps, 3 the people, Z_LIVE a channel's guide and the others of its category */
   Person ppl[MAXPPL];
   int nppl, pIdx;
   Timer1 pRingPop;
@@ -76,7 +80,6 @@ static struct {
   float pplY, btnsY0;
   char facts[2][160];
   int nfacts;
-  time_t liveFactsAt;
   Btn btn[MAXBTN];
   int btnIdx, nbtn;
   FPill pill;
@@ -137,6 +140,7 @@ static struct {
   unsigned ver; /* bumps whenever what the page shows changes (details, translation, watched marks, the season): DC
                    follows it */
 } D;
+enum { Z_LIVE = 4 };
 enum { H_FACTS = 1, H_SYNOPSIS = 2, H_PEOPLE = 4, H_POSTER = 8 };
 static int hide_now(void) {
   const char *l = store_get("titleHide", "");
@@ -176,6 +180,20 @@ static const char *film_vid(void) {
    its own is episodic */
 static int is_live(void) {
   return sb_live_play(D.p.it.type, D.p.it.id, film_vid()) && !is_series();
+}
+/* a channel's page has a layout of its own (screens/livepage.c), once it is known to be one */
+static int live_page(void) {
+  return is_live() && (D.meta || !strcmp(D.p.it.type, "tv"));
+}
+int detail_is_channel(void) {
+  return live_page();
+}
+/* what its addon says of it (a playlist's details have the guide there) */
+static const char *live_desc(void) {
+  return iptv_is_id(ID()) || (D.hide & H_SYNOPSIS) ? "" : js_str(D.meta, "description", D.p.it.description);
+}
+void detail_below(void) {
+  D.zone = Z_LIVE;
 }
 static const char *mname(void) {
   const char *n = js_str(D.meta, "locName", NULL);
@@ -444,6 +462,10 @@ static float hold_w(void) {
 }
 static void play_best(void) {
   char vid[80];
+  if (is_live()) {
+    play_best_vid(film_vid());
+    return;
+  }
   cJSON *lb = lib_get(ID());
   const cJSON *st = js_obj(lb, "state");
   if (!play_target(vid, sizeof vid))
@@ -458,18 +480,27 @@ static void play_best(void) {
 }
 
 /* ---- buttons: Play (best stream on), Trailer, Similar, Library, Reviews, the watched eye ---- */
-enum { B_PLAY, B_TRAILER, B_SIMILAR, B_LIB, B_EYE, B_REVIEWS, B_RESTART, B_SYNOPSIS, B_SHUFFLE, NB_KIND };
+enum { B_PLAY, B_TRAILER, B_SIMILAR, B_LIB, B_EYE, B_REVIEWS, B_RESTART, B_SYNOPSIS, B_SHUFFLE, B_SOURCES, NB_KIND };
 static const char *desc_text(void);
 static int desc_cut(void);
 static void btn_label_now(int kind, char *out, size_t cap, const char **icon) {
   switch (kind) {
   case B_PLAY: {
+    if (live_page()) {
+      *icon = "play";
+      snprintf(out, cap, "%s", T("Watch live"));
+      break;
+    }
     cJSON *lb = lib_get(ID());
     int rs = js_num(js_obj(lb, "state"), "timeOffset", 0) > 60000;
     *icon = "play";
     snprintf(out, cap, "%s", T(rs ? "Resume" : "Play"));
     break;
   }
+  case B_SOURCES:
+    *icon = "p_src";
+    snprintf(out, cap, "%s", T("Sources"));
+    break;
   case B_SHUFFLE:
     *icon = "shuffle";
     snprintf(out, cap, "%s", T("Shuffle episodes"));
@@ -495,6 +526,12 @@ static void btn_label_now(int kind, char *out, size_t cap, const char **icon) {
     snprintf(out, cap, "%s", T("Synopsis"));
     break;
   case B_LIB: {
+    if (live_page()) {
+      int fav = live_favourite(ID());
+      *icon = fav ? "lt_star" : "g_star";
+      snprintf(out, cap, "%s", T(fav ? "In favorites" : "Add to favorites"));
+      break;
+    }
     int on = lib_has(ID());
     *icon = on ? "check" : "plus";
     snprintf(out, cap, "%s", T(on ? "In Library" : "Library"));
@@ -549,6 +586,17 @@ static void make_btns(void) {
   rsEp = D.epIdx;
   rsW = SB_W;
   rsGen = i18n_gen();
+  if (live_page()) { /* a channel: watched, or not; similar titles and reviews are not for it */
+    kinds[n++] = B_PLAY;
+    kinds[n++] = B_LIB;
+    if (!iptv_is_id(ID()))
+      kinds[n++] = B_SOURCES; /* (a playlist's channel has the one) */
+    if (trailer_available(D.meta, ID()))
+      kinds[n++] = B_TRAILER;
+    if (livepage_desc_cut(live_desc()) || ((D.hide & H_SYNOPSIS) && !iptv_is_id(ID()) && *desc_text()))
+      kinds[n++] = B_SYNOPSIS;
+    goto made;
+  }
   kinds[n++] = B_PLAY; /* always: the best stream on, it plays it (held: all of them); off, it opens the list */
   if (restart_target(rv, sizeof rv, &rst))
     kinds[n++] = B_RESTART;
@@ -563,6 +611,7 @@ static void make_btns(void) {
   if (imdb_of(im, sizeof im)[0])
     kinds[n++] = B_REVIEWS;
   kinds[n++] = B_EYE;
+made:;
   int same = n == D.nbtn;
   for (int i = 0; same && i < n; i++)
     same = D.btn[i].kind == kinds[i];
@@ -648,13 +697,21 @@ static int eye_ep(const char **lbl, const char **icon, float *w) {
 }
 static void btn_act(int kind) {
   if (kind == B_PLAY) {
-    if (best_on() && !is_live())
+    if (best_on() || is_live())
       play_best();
     else {
       char vid[80];
       if (play_target(vid, sizeof vid))
         detail_open_streams(vid);
     }
+  } else if (kind == B_SOURCES) {
+    detail_open_streams(film_vid());
+  } else if (kind == B_LIB && live_page()) {
+    Item it = meta_item();
+    sound_play(SND_TOGGLE);
+    live_favourite_set(&it, !live_favourite(it.id));
+    D.ver++;
+    app_refresh_boards();
   } else if (kind == B_SHUFFLE) {
     player_shuffle_episodes(D.p.it.type, ID(), js_arr(D.meta, "videos"));
   } else if (kind == B_RESTART) {
@@ -872,19 +929,11 @@ int detail_programme_facts(const cJSON *videos, char out[2][160]) {
     snprintf(out[1], 160, "%s", T1("Up next: {name}", "name", next));
   return any;
 }
-static void programme_facts(void) {
-  D.nfacts = detail_programme_facts(js_arr(D.meta, "videos"), D.facts);
-  D.liveFactsAt = time(NULL) + 30;
-}
 static void facts_build(void) {
   D.nfacts = 0;
   D.facts[0][0] = D.facts[1][0] = 0;
-  if (is_live()) {
-    programme_facts();
-    return;
-  }
-  if (D.hide & H_FACTS)
-    return;
+  if (is_live() || (D.hide & H_FACTS))
+    return; /* (a channel: its guide is on the page) */
   const char *as = js_str(D.meta, "awards", "");
   int n;
   char ns[16];
@@ -1244,6 +1293,16 @@ static void bg_follow(void) {
 }
 static void bg_apply(void) {
   D.bgPending = 0;
+  if (live_page()) { /* (a channel's picture is its logo: a backdrop only when it has a wide one of its own) */
+    const char *b = js_str(D.meta, "background", D.p.it.background);
+    char bu[512];
+    Item it = meta_item();
+    if (!*b || !strcmp(b, it.logo) || !strcmp(b, it.poster))
+      bg_set(NULL, 0, NULL);
+    else if (strcmp(sb_bg_mid(&it, bu, sizeof bu), bg_current()))
+      bg_set(bu, 0, NULL);
+    return;
+  }
   char u[512], alt[512];
   const char *src = D.bgKeep[0] ? D.bgKeep : NULL;
   if (!src) {
@@ -1435,6 +1494,8 @@ static void enter(const void *pp) {
   D.gen++;
   D.ver++;
   D.openAt = app_now();
+  livepage_open(ID());
+  board_live_settled(); /* (a switch in the player before this page is not its own) */
   D.hide = hide_now();
   D.zone = 0;
   D.btnIdx = 0;
@@ -1508,7 +1569,7 @@ static void enter(const void *pp) {
     D.moreUntil = app_now() + 0.7; /* the card's words come in with the page (one motion); without them the synopsis
                                       waits for the details (0.7 s at most) */
     make_btns();
-    if (!D.bgKeep[0] && (D.p.it.background[0] || D.p.it.poster[0])) {
+    if (!live_page() && !D.bgKeep[0] && (D.p.it.background[0] || D.p.it.poster[0])) {
       char u[512], a[512];
       bg_set(sb_bg_mid(&D.p.it, u, sizeof u), 0, sb_poster_of(&D.p.it, a, sizeof a));
     }
@@ -1555,6 +1616,8 @@ void detail_open_streams(const char *vid) {
   streams_show(D.p.it.type, ID(), vid, mname(), lbl);
 }
 static const Item *focused(void) {
+  if (D.zone == Z_LIVE)
+    return livepage_focused();
   if (D.zone != 2 || D.epIdx >= D.neps)
     return NULL;
   const cJSON *v = D.eps[D.epIdx];
@@ -1568,6 +1631,10 @@ static const Item *focused(void) {
 }
 static void not_aired(const char *vid);
 static void open_ep(const Item *it) { /* a short OK on an episode (the app's press path): as the key does */
+  if (D.zone == Z_LIVE) { /* (another channel) */
+    livelist_open(it);
+    return;
+  }
   for (int i = 0; i < D.neps; i++)
     if (!strcmp(js_str(D.eps[i], "id", ""), it->videoId) && unreleased(D.eps[i])) {
       not_aired(it->videoId);
@@ -1618,6 +1685,26 @@ int detail_page_btn_key(int k) {
   return key_in(k);
 }
 static int key_in(int k) {
+  if (D.zone == Z_LIVE) {
+    int r = livepage_key(k);
+    if (r < 0) {
+      D.zone = 0;
+      paint();
+    }
+    return r != 0;
+  }
+  if (D.zone == 0 && live_page() && k == K_DOWN) {
+    if (livepage_enter()) {
+      D.zone = Z_LIVE;
+      paint();
+    } else
+      nudge_btn(k);
+    return 1;
+  }
+  if (live_page() && (k == K_PLAY || k == K_PLAYPAUSE)) {
+    play_best();
+    return 1;
+  }
   if (D.zone == 0) {
     int b0 = D.btnIdx;
     if (k == K_RIGHT)
@@ -1636,8 +1723,7 @@ static int key_in(int k) {
       return 1;
     } /* Up: the people, then the top tabs */
     else if (k == K_OK) {
-      if (D.btnIdx < D.nbtn && D.btn[D.btnIdx].kind == B_PLAY && best_on() &&
-          !is_live()) { /* (a channel: its sources, as btn_act) */
+      if (D.btnIdx < D.nbtn && D.btn[D.btnIdx].kind == B_PLAY && (best_on() || is_live())) {
         if (!D.playHold) {
           D.playHold = 1;
           D.holdSwell = 0;
@@ -1785,8 +1871,19 @@ static int key_in(int k) {
   return 1;
 }
 static void tick(float dt) {
-  if (D.meta && is_live() && time(NULL) >= D.liveFactsAt)
-    facts_build();
+  if (live_page()) {
+    Item it;
+    if (!player_open() && board_live_moved(ID(), &it)) { /* back from Channel + / -: the page of the channel left on */
+      DetailParams p;
+      memset(&p, 0, sizeof p);
+      p.it = it;
+      enter(&p);
+    }
+    it = meta_item();
+    livepage_tick(&it, D.zone == Z_LIVE, dt);
+    if (D.zone == Z_LIVE && !livepage_in())
+      D.zone = 0;
+  }
   if (D.meta && (rsLib != lib_version() || rsEp != D.epIdx || rsW != SB_W || rsGen != i18n_gen()))
     make_btns(); /* a place to resume from came or went (back from playing, another episode): the restart button */
   nudge_tick(&D.nudge, dt);
@@ -2109,8 +2206,8 @@ static void draw_btns(float lx, int rtl) {
   /* resting on Play with the best stream on: how to reach every stream, after the row */
   {
     int on = D.zone == 0 && (revpanel_page_k() <= 0 || revpanel_page_btns()) && D.btnIdx < D.nbtn &&
-             D.btn[D.btnIdx].kind == B_PLAY && best_on() && !D.playHold && D.hk.v < 0.01f &&
-             app_now() - D.btn[D.btnIdx].fAt > 1.2;
+             D.btn[D.btnIdx].kind == B_PLAY && (best_on() || is_live()) && !iptv_is_id(ID()) && !D.playHold &&
+             D.hk.v < 0.01f && app_now() - D.btn[D.btnIdx].fAt > 1.2;
     tween_to(&D.hintA, on ? 1 : 0, on ? 0.4f : 0.2f, EASE_IN_OUT);
     tween_tick(&D.hintA, app_dt()); /* in slowly, away quickly, never cut */
     if (D.hintA.v > 0.002f) {
@@ -2303,7 +2400,16 @@ static void face_none(float x, float y) {
   gfx_clip_pop();
 }
 static float OUTK; /* Back: how far the page is through leaving (0 while it is the page) */
+static void live_btns(float lx, int rtl) {
+  draw_btns(lx, rtl);
+}
 static void draw(void) {
+  if (live_page()) {
+    Item it = meta_item();
+    dc_check();
+    D.btnsY0 = livepage_draw(&it, live_desc(), !(D.hide & H_POSTER), live_btns);
+    return;
+  }
   int rtl = app_rtl();
   float X0 = 48, X1 = SB_W - 48, W = X1 - X0;
   int al = rtl ? ALIGN_RIGHT : ALIGN_LEFT;
@@ -2676,6 +2782,8 @@ static void draw(void) {
 static int origin(float *x, float *y) {
   if (topNav.active)
     return 0;
+  if (D.zone == Z_LIVE)
+    return livepage_origin(x, y);
   int rtl = app_rtl();
   float lx = rtl ? SB_W - 48 : 48;
   if (D.zone == 3 && D.pIdx < D.nppl) {
@@ -2711,7 +2819,7 @@ static int key(int k) {
 }
 /* a desktop's right button: on Play (best stream on) or an episode, its list of streams, as holding OK does */
 static int menu_streams(void) {
-  if (!best_on())
+  if (!best_on() && !is_live())
     return 0;
   if (D.zone == 0 && D.btnIdx < D.nbtn && D.btn[D.btnIdx].kind == B_PLAY) {
     char vid[80];

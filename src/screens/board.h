@@ -32,20 +32,27 @@ int board_card_opens(void); /* 0: the focused card is a poster that keeps its si
 float board_open_wait(void); /* how much longer than its quickest the focused cinematic card waits to open */
 int board_on_billboard(void); /* the focus is on Home's cinematic billboard */
 int board_channel_step(const char *id, int step, Item *out); /* Channel + / -: the next channel in its row */
-/* the Live TV tab's rows as a list of categories (screens/livelist.c): screens/phone_live.c on a phone) */
+/* the Live TV tab's rows as categories: screens/livelist.c on a TV or a computer, screens/phone_live.c on a phone */
 typedef struct {
   const char *title;
   const Item *items;
   int n, loading; /* loading: its channels (or more of them) are on the way */
+  int fav; /* the favourites: the Library's channels, or those starred in the channel editor */
 } LiveRow;
 int board_live_rows(void); /* the rows there are (some may have nothing to show) */
 int board_live_row(int i, LiveRow *out); /* 1 when row i is a category to show: it has channels or is still asked */
 void board_live_focus(int *row, int *col); /* the category and the channel in it with the focus */
 void board_live_go(int row, int col); /* the focus moves there (col -1: its own); the row asked, its next page near its
                                          end */
+/* the channels first..last of a row are on screen: its catalogue asked if it was not, its next page when they are near
+   its end; an addon's channels are asked for their programmes, a few at a time, while the remote rests (a phone: only
+   that, once its list rests) */
+void board_live_seen(int row, int first, int last);
+int board_live_find(const char *id, int *row, int *col); /* where a channel is, its focused row first; 0: nowhere */
+int board_live_moved(const char *from, Item *to); /* once: Channel + / - went from this channel to another */
+void board_live_settled(void); /* forgets it */
+unsigned board_live_gen(void); /* changes when the rows are made again */
 int board_live_nothing(void); /* no category is coming (the tab's "No live channels") */
-void board_live_seen(int row, int first, int last); /* a phone: these channels are in view, at rest: an addon's are
-                                                       asked for their details (what is on) */
 int board_slides_on(void); /* the page's spotlight is set to turn by itself (a slide is coming) */
 #if SB_PRECISE_POINTER_NAV
 int board_wheel_row(float x, float y);

@@ -239,6 +239,7 @@ void iptv_free(IptvList *l) {
   free(l->arena);
   free(l->groupName);
   free(l->groupCount);
+  free(l->slots);
   memset(l, 0, sizeof *l);
 }
 
@@ -294,6 +295,27 @@ static int make_ids(Ctx *c) {
   free(s.h);
   free(s.c);
   return 1;
+}
+/* where an id starts in the table: the end of its own hash */
+static unsigned id_slot(const char *id, unsigned nslots) {
+  size_t n = strlen(id);
+  return (unsigned)strtoul(id + (n > 7 ? n - 7 : 0), NULL, 16) & (nslots - 1);
+}
+/* the channels by id: Live TV looks one up for every card it shows, among up to 20 000 */
+static void index_ids(IptvList *l) {
+  unsigned n = 64;
+  while (n < (unsigned)l->n * 2)
+    n *= 2;
+  l->slots = calloc(n, sizeof *l->slots);
+  if (!l->slots)
+    return;
+  l->nslots = n;
+  for (int i = 0; i < l->n; i++) {
+    unsigned k = id_slot(l->ch[i].id, n);
+    while (l->slots[k])
+      k = (k + 1) & (n - 1);
+    l->slots[k] = i + 1;
+  }
 }
 /* room for one more channel and its key */
 static int grow(Ctx *c, int *chCap) {
@@ -454,6 +476,7 @@ int iptv_parse(const char *text, size_t len, const char *listId, IptvList *out) 
     if (k)
       out->ch = k;
   }
+  index_ids(out);
   rc = out->n;
   free(c.key);
   return rc;
@@ -485,6 +508,12 @@ const char *iptv_group(const IptvList *l, int i) {
   return iptv_group_name(l, l->ch[i].group);
 }
 int iptv_find(const IptvList *l, const char *id) {
+  if (l->slots) {
+    for (unsigned k = id_slot(id, l->nslots); l->slots[k]; k = (k + 1) & (l->nslots - 1))
+      if (!strcmp(l->ch[l->slots[k] - 1].id, id))
+        return l->slots[k] - 1;
+    return -1;
+  }
   for (int i = 0; i < l->n; i++)
     if (!strcmp(l->ch[i].id, id))
       return i;

@@ -112,3 +112,65 @@ void palette_of(const unsigned char *px, int w, int h, int alpha, int stride, Pa
   pick(sw, ns, maxN, .3f, .5f, 0, .4f, .3f, .7f, used, &out->muted);
   pick(sw, ns, maxN, .3f, .26f, 0, .4f, 0, .45f, used, &out->darkMuted);
 }
+/* The edge of the picture says whether it has a ground; the drawing's own outline (its pixels next to nothing) says
+   whether it would be lost on a dark card: a black word with a red dot still needs the plate, a dark badge inside a
+   white ring does not */
+void logo_look(const unsigned char *px, int w, int h, LogoLook *out) {
+  *out = (LogoLook){ .ground = LOGO_BARE };
+  if (w < 3 || h < 3)
+    return;
+  int edge = 0, solid = 0, lo[3] = { 255, 255, 255 }, hi[3] = { 0, 0, 0 };
+  long sum[3] = { 0, 0, 0 };
+  int sx = w > 64 ? w / 32 : 1, sy = h > 64 ? h / 32 : 1;
+  for (int side = 0; side < 4; side++)
+    for (int i = 0, n = side < 2 ? w : h; i < n; i += side < 2 ? sx : sy) {
+      int x = side < 2 ? i : side == 2 ? 0 : w - 1, y = side == 0 ? 0 : side == 1 ? h - 1 : i;
+      const unsigned char *p = px + ((size_t)y * w + x) * 4;
+      edge++;
+      if (p[3] < 200)
+        continue;
+      solid++;
+      for (int c = 0; c < 3; c++) {
+        sum[c] += p[c];
+        lo[c] = p[c] < lo[c] ? p[c] : lo[c];
+        hi[c] = p[c] > hi[c] ? p[c] : hi[c];
+      }
+    }
+  if (solid * 10 >= edge * 9) {
+    int even = hi[0] - lo[0] < 40 && hi[1] - lo[1] < 40 && hi[2] - lo[2] < 40;
+    out->ground = even ? LOGO_OWN : LOGO_PICTURE;
+    out->r = (unsigned char)(sum[0] / solid);
+    out->g = (unsigned char)(sum[1] / solid);
+    out->b = (unsigned char)(sum[2] / solid);
+    return;
+  }
+  int st = 1, n = 0, dark = 0;
+  while ((w / st) * (long)(h / st) > 40000)
+    st++;
+  for (int y = 1; y + 1 < h; y += st) {
+    const unsigned char *row = px + (size_t)y * w * 4;
+    for (int x = 1; x + 1 < w; x++) {
+      const unsigned char *p = row + (size_t)x * 4;
+      if (p[3] < 200)
+        continue;
+      int out4 = 0; /* (a soft edge: nothing within two pixels) */
+      for (int d = 1; d <= 2 && !out4; d++)
+        out4 = (x >= d && p[3 - 4 * d] < 60) || (x + d < w && p[3 + 4 * d] < 60) ||
+               (y >= d && p[3 - (long)w * 4 * d] < 60) || (y + d < h && p[3 + (long)w * 4 * d] < 60);
+      if (!out4)
+        continue;
+      n++;
+      dark += p[0] * 299 + p[1] * 587 + p[2] * 114 < 62000;
+    }
+  }
+  if (n && dark * 2 > n)
+    out->ground = LOGO_LIGHT;
+}
+/* deep enough for white words over it, however bright the logo is */
+unsigned logo_tint(const Palette *p) {
+  const Swatch *s = p->vibrant.ok ? &p->vibrant : p->dark.ok ? &p->dark : p->light.ok ? &p->light : NULL;
+  if (!s)
+    return 0;
+  float sat = s->s < .25f ? .25f : s->s > .62f ? .62f : s->s;
+  return hsl2rgb(s->h, sat, .27f);
+}

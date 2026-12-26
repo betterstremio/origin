@@ -7,6 +7,8 @@
 #include "ui/sound.h"
 #include "ui/orbs.h"
 #include "screens/cwmenu.h"
+#include "screens/livelist.h"
+#include "screens/player.h"
 #include <SDL2/SDL.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -51,6 +53,8 @@ enum {
   A_REMOVE_CW,
   A_REFRESH,
   A_COLLECTIONS,
+  A_WATCH,
+  A_FAV,
   A_COLLECTION_NEW,
   A_COLLECTION_PREV,
   A_COLLECTION_NEXT,
@@ -547,6 +551,16 @@ static void act(int a) {
     menu_close();
     revpanel_show(&it, 0, M.from[0], M.from[1], M.from[2], M.from[3], M.from[4]);
     break;
+  case A_WATCH:
+    menu_close();
+    player_choose_best(it.type, it.id, it.id);
+    break;
+  case A_FAV:
+    menu_close();
+    sound_play(SND_TOGGLE);
+    live_favourite_set(&it, !live_favourite(it.id));
+    app_refresh_boards();
+    break;
   case A_LIB: {
     int in = lib_has(it.id);
     sound_play(SND_TOGGLE);
@@ -755,6 +769,8 @@ void cwmenu_show(const Item *it) {
   M.from[4] = held ? fr : 0;
   float cur = M.closing ? M.out.v : M.open ? M.op.v : 0;
   M.it = *it;
+  int live = !form_touch() && sb_is_channel(it) && !it->video && !it->ep, plays = live && live_plays_itself(it),
+      page = plays && !live_opens_now();
   M.open = 1;
   M.closing = 0;
   M.idx = 0;
@@ -764,6 +780,7 @@ void cwmenu_show(const Item *it) {
            T(it->video == VID_CHANNEL      ? "Channel"
              : it->video                   ? "Video"
              : !strcmp(it->type, "series") ? "Series"
+             : plays                       ? "Live TV"
                                            : "Movie"));
   M.sub[0] = 0;
   long vs, ve;
@@ -790,7 +807,9 @@ void cwmenu_show(const Item *it) {
   }
   if (it->ep)
     add(A_STREAMS, "play", T("Streams"));
-  else if (!it->up && (it->video != VID_CHANNEL || it->cw))
+  else if (plays && page)
+    add(A_WATCH, "play", T("Watch live"));
+  else if (!it->up && !plays && (it->video != VID_CHANNEL || it->cw))
     add(A_PLAY, "play", T(it->cw ? "Resume" : "Play"));
   Uint32 tm0 = SDL_GetTicks();
   CwInfo ci;
@@ -800,22 +819,28 @@ void cwmenu_show(const Item *it) {
     add(A_REMOVE_CW, "minus", T("Remove from Continue Watching"));
   if (!it->ep)
     add(A_DETAILS, "info", T("Details"));
+  if (plays && !page)
+    add(A_WATCH, "play", T("Watch live"));
   if (!it->ep && !it->airs && (!strcmp(it->type, "movie") || !strcmp(it->type, "series")))
     add(A_REFRESH, "refresh", T("Refresh sources"));
-  int canMark =
-      !it->airs && it->video != VID_CHANNEL && (strcmp(it->type, "series") || strchr(it->videoId, ':'));
+  int canMark = !it->airs && it->video != VID_CHANNEL &&
+                ((!plays && strcmp(it->type, "series")) || strchr(it->videoId, ':'));
   if (canMark) {
     int w = lib_is_marked_watched(it);
     add(A_WATCHED, w ? "eyeOff" : "eye", T(w ? "Mark as unwatched" : "Mark as watched"));
   }
   if (trailer_available(sb_meta_cached(it->type, it->id), it->id))
     add(A_TRAILER, "trailer", T("Trailer"));
-  if (!it->ep && !it->video)
+  if (!it->ep && !it->video && !plays)
     add(A_SIMILAR, "similar", T("Watch something similar"));
   if (!it->ep && sb_is_imdb(it->id))
     add(A_REVIEWS, "reviews", T("Reviews"));
   int inL = lib_has(it->id);
-  add(A_LIB, inL ? "minus" : "plus", T(inL ? "Remove from Library" : "Add to Library"));
+  if (live)
+    add(A_FAV, live_favourite(it->id) ? "lt_star" : "g_star",
+        T(live_favourite(it->id) ? "Remove from favorites" : "Add to favorites"));
+  else
+    add(A_LIB, inL ? "minus" : "plus", T(inL ? "Remove from Library" : "Add to Library"));
   if (!it->ep && (!strcmp(it->type, "movie") || !strcmp(it->type, "series") || it->anime))
     add(A_COLLECTIONS, "similar", T("Collections"));
   if (getenv("SB_SLOWLOG"))

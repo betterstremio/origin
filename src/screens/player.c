@@ -1112,7 +1112,7 @@ static int bar_shown(void) {
 }
 /* A live channel's bar and the words at its ends: how far behind live and LIVE when there is a part to move in, else
    the programme on now between its times. The share of the bar that is filled. */
-static float live_bar(double t, char *l, size_t lcap, char *r, size_t rcap) {
+static float live_line(double t, char *l, size_t lcap, char *r, size_t rcap) {
   l[0] = r[0] = 0;
   if (P.lw.on) {
     double len = dur(), p = len > 0 ? (t - P.lw.lo) / len : 1, ago = P.lw.lo + len - t;
@@ -10832,7 +10832,7 @@ static void draw_osd(void) {
     live_ago(d - t, c2, sizeof c2);
     int live = live_tv();
     if (live)
-      p = live_bar(t, c1, sizeof c1, c2, sizeof c2);
+      p = live_line(t, c1, sizeof c1, c2, sizeof c2);
     int f = P.mode == 1 && P.row == 1, sk = P.skOn;
     int hov = MAC_UI && P.hvOn; /* the pointer on the bar: the track thickens, as a Mac's slider does */
     float th = MAC_UI ? (f || sk || hov ? 8 : 5) : f || sk ? 10 : 6;
@@ -12990,7 +12990,7 @@ static void ph_osd_draw(void) {
     live_ago(du - t, c2, sizeof c2);
     int live = live_tv();
     if (live)
-      p = live_bar(t, c1, sizeof c1, c2, sizeof c2);
+      p = live_line(t, c1, sizeof c1, c2, sizeof c2);
     if (bar_shown()) {
       int p12 = ph_px(12);
       float th = (P.barDown || P.scrub) ? 6 * d : 4 * d, cy = PHG.barCy + dy, ty = cy - th / 2;

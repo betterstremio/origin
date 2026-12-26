@@ -13,6 +13,19 @@ typedef struct {
 } Palette;
 /* rgba pixels; alpha = ignore transparent pixels (logos); stride = sample every n-th pixel */
 void palette_of(const unsigned char *px, int w, int h, int alpha, int stride, Palette *out);
+/* What a logo needs behind it to be read on a dark card, from its pixels */
+enum {
+  LOGO_BARE, /* transparent around it and light or coloured enough: the card's own colour */
+  LOGO_LIGHT, /* transparent around it and dark: a light plate */
+  LOGO_OWN, /* on a ground of its own of one colour (r, g, b): that colour goes on around it */
+  LOGO_PICTURE /* a whole picture */
+};
+typedef struct {
+  unsigned char ground, r, g, b;
+  unsigned tint; /* the card's colour that goes with it, 0xffRRGGBB (0: it has no colour of its own) */
+} LogoLook;
+unsigned logo_tint(const Palette *p);
+void logo_look(const unsigned char *px, int w, int h, LogoLook *out);
 void rgb2hsl(float r, float g, float b, float *h, float *s, float *l);
 unsigned hsl2rgb(float h, float s, float l); /* 0xffRRGGBB */
 #endif

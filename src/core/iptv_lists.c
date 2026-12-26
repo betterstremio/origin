@@ -375,6 +375,7 @@ static void guide_done(GuideRequest *r) {
     }
     metaRev++;
     gen++;
+    clockGen++; /* (the channels are the same: only what is on is new) */
   }
   iptv_guide_free(r->guide); /* (its playlist left, or its address changed, meanwhile) */
   free(r);
@@ -679,6 +680,44 @@ int iptv_channel_shows(const char *channelId, time_t from, IptvShow *out, int ma
     return 0;
   int i = iptv_find(&L->data, channelId);
   return i < 0 ? 0 : iptv_guide_shows(L->guide, iptv_tvg_id(&L->data, i), from, out, max);
+}
+/* a channel by its id: its playlist, open and read, and its place in it */
+static PL *channel_of(const char *channelId, int *i) {
+  char lid[IPTV_LIST_ID_LEN + 1];
+  PL *L = channelId && iptv_id_list(channelId, lid) ? find(lid) : NULL;
+  return L && !locked(L) && L->loaded && (*i = iptv_find(&L->data, channelId)) >= 0 ? L : NULL;
+}
+int iptv_channel_desc(const char *channelId, time_t start, char *out, size_t cap) {
+  int i;
+  const PL *L = channel_of(channelId, &i);
+  if (cap)
+    *out = 0;
+  return L && iptv_guide_desc(L->guide, iptv_tvg_id(&L->data, i), start, out, cap);
+}
+int iptv_channel_facts(const char *channelId, char *group, size_t gcap, char *list, size_t lcap) {
+  int i;
+  const PL *L = channel_of(channelId, &i);
+  snprintf(group, gcap, "%s", L ? iptv_group(&L->data, i) : "");
+  snprintf(list, lcap, "%s", L ? L->name : "");
+  return L != NULL;
+}
+int iptv_channel_favorite(const char *channelId, int set) {
+  int i;
+  PL *L = channel_of(channelId, &i);
+  if (!L)
+    return 0;
+  const cJSON *was = channel_pref(L, i);
+  if (set < 0 || js_bool(was, "favorite", 0) == set)
+    return js_bool(was, "favorite", 0);
+  char key[17];
+  order_key(&L->data, 0, i, key);
+  cJSON *p = was ? cJSON_Duplicate(was, 1) : cJSON_CreateObject();
+  cJSON_DeleteItemFromObjectCaseSensitive(p, "favorite");
+  if (!p || !cJSON_AddBoolToObject(p, "favorite", set)) {
+    cJSON_Delete(p);
+    return !set;
+  }
+  return save_pref(L, key, p) ? set : !set;
 }
 int iptv_item(const char *id, int group, int pos, Item *out) {
   PL *L = find(id);

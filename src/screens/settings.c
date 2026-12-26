@@ -521,7 +521,8 @@ static Setting
     lookS[13]; /* (7 everywhere, a TV's Title page, Cards grow, Screensaver, Text size, Screen fit, launcher row: 13) */
 static Setting upcomingBase; /* Upcoming episodes' row */
 static Setting videosBase; /* the Videos tab's switch */
-static Setting tabS[7]; /* (the Live TV addon's choice comes after the six switches, with two addons or more) */
+static Setting tabS[8]; /* (after the six switches: what a channel opens, not on a phone, and the Live TV addon, with
+                          two addons or more) */
 static int ntabs = 6;
 #define HOME_ADDON_MAX 64 /* the addons with catalogues Home rows lists */
 static Setting homeS[4 + HOME_ADDON_MAX]; /* (whose rows, the collections, the addon, the order; then each addon) */
@@ -658,11 +659,14 @@ static void live_addon_opts(void) {
     k++;
   }
   ntabs = 6;
+  static const Opt OPENS[] = { { "play", "Plays at once" }, { "page", "Its page" } };
+  if (!form_touch())
+    set_s(&tabS[ntabs++], "liveOpen", "Opening a Live TV channel",
+          "Its page has the programme guide. Hold OK on a channel for the other choice", OPENS, 2, "play");
   if (k < 2)
     return;
-  set_s(&tabS[6], "liveAddon", "Live TV addon",
+  set_s(&tabS[ntabs++], "liveAddon", "Live TV addon",
         "Which addon's or playlist's channels the Live TV tab shows, with all its categories", liveOpts, k + 1, "");
-  ntabs = 7;
 }
 static int cat_of(const Setting *opts);
 static void tabs_refresh(void) { /* the addons changed: the Live TV choice comes or goes */

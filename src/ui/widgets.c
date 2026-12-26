@@ -859,6 +859,10 @@ static LiftE *lift_find(unsigned long long key, int make) {
   free_->key = key;
   return free_;
 }
+float lift_of(unsigned long long key) {
+  LiftE *e = lift_find(key, 0);
+  return e ? e->k.v : 0;
+}
 void lift_tick(float dt) {
   liftFrame++;
   for (int i = 0; i < LIFT_N; i++) {
