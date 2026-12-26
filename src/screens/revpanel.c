@@ -12,6 +12,7 @@
 #include "core/json.h"
 #include "core/tmdb.h"
 #include "core/hit.h"
+#include "core/epid.h"
 #include "core/trakt.h"
 #include "core/trailer.h"
 #include "ui/qrcard.h"
@@ -1589,15 +1590,10 @@ void revpanel_show(const Item *it, int stackSeason, float fx, float fy, float fw
   R.open = 1;
   R.expanded = -1;
   R.openAt = app_now();
-  const char *c = strrchr(it->videoId, ':'); /* an episode card: "tt123:1:2" */
-  if (it->ep && c) {
-    const char *p = c - 1;
-    while (p > it->videoId && *p != ':')
-      p--;
-    if (*p == ':') {
-      R.season = atoi(p + 1);
-      R.episode = atoi(c + 1);
-    }
+  long se, ep;
+  if (it->ep && epid_read(it->videoId, &se, &ep)) { /* an episode card */
+    R.season = (int)se;
+    R.episode = (int)ep;
   }
   if (R.episode <= 0) {
     R.episode = 0;

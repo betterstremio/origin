@@ -43,6 +43,7 @@ typedef struct {
   Item it;
   int openStreams;
   int reopenStreams;
+  int similar; /* a phone: the page opens at its Similar row (app_go) */
 } DetailParams;
 
 extern Scr SCR;
@@ -77,6 +78,7 @@ void app_away_tick(void); /* stop private playback once, before the away loop wa
 int app_away_sound(void); /* 1 while away with the film going on as sound (Play in the background) */
 void app_register(Scr s, Screen *sc);
 void app_go(Scr s, const void *params, int noStack);
+void app_go_tab(Scr s); /* a tab: the stack of pages starts again from it */
 void app_back(void);
 int app_swipe_back_ok(void); /* a phone: Back has somewhere to go (the edge swipe is armed) */
 void app_key(int k, int down, int repeat);

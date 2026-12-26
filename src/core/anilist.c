@@ -27,6 +27,8 @@
   "id idMal format episodes seasonYear status title{english romaji} genres averageScore popularity "         \
   "coverImage{extraLarge} bannerImage description(asHtml:false) startDate{year} nextAiringEpisode{episode} " \
   "studios(isMain:true){nodes{name}} trailer{id site}"
+/* the lists that cannot be asked without adult titles (a studio's, a title's recommendations): each says so itself */
+#define MFA "isAdult " MF
 
 enum { JK_ROW, JK_INFO, JK_MAL };
 
@@ -270,7 +272,7 @@ void anilist_meta_line(const AlFacts *f, const char *imdb, char *out, size_t cap
 }
 static int fill_media(Item *it, const cJSON *m) {
   int id = (int)js_num(m, "id", 0);
-  if (id <= 0)
+  if (id <= 0 || js_bool(m, "isAdult", 0))
     return 0;
   memset(it, 0, sizeof *it);
   snprintf(it->id, sizeof it->id, "anilist:%d", id);
@@ -535,6 +537,14 @@ static unsigned submit(Job *j, const char *query, const char *vars) {
   }
   return id;
 }
+/* the season a day is in (month 0-11), or the one after it; its year is moved with it */
+static const char *season_of(int month, int next, int *year) {
+  static const char *SEAS[] = { "WINTER", "SPRING", "SUMMER", "FALL" };
+  int s = month / 3 + (next != 0);
+  if (s > 3)
+    ++*year;
+  return SEAS[s & 3];
+}
 static char *jstr(const char *s) { /* a JSON string with its quotes */
   cJSON *c = cJSON_CreateString(s ? s : "");
   char *o = cJSON_PrintUnformatted(c);
@@ -543,7 +553,6 @@ static char *jstr(const char *s) { /* a JSON string with its quotes */
 }
 
 unsigned anilist_row(int kind, const char *arg, AlCb cb, void *ud) {
-  static const char *SEAS[] = { "WINTER", "SPRING", "SUMMER", "FALL" };
   char q[900], v[300] = "{}";
   const char *page = "Page(perPage:50){media(type:ANIME,";
   const char *tail = ",isAdult:false){" MF "}}";
@@ -554,16 +563,16 @@ unsigned anilist_row(int kind, const char *arg, AlCb cb, void *ud) {
   case AL_ROW_TRENDING:
     snprintf(q, sizeof q, "{%ssort:TRENDING_DESC%s}", page, tail);
     break;
-  case AL_ROW_THIS_SEASON: {
+  case AL_ROW_THIS_SEASON:
+  case AL_ROW_NEXT_SEASON: {
     time_t t = time(NULL);
     struct tm *tm = localtime(&t);
-    snprintf(q, sizeof q, "{%sseason:%s,seasonYear:%d,sort:POPULARITY_DESC%s}", page, SEAS[tm->tm_mon / 3],
-             tm->tm_year + 1900, tail);
+    int next = kind == AL_ROW_NEXT_SEASON, year = tm->tm_year + 1900;
+    const char *season = season_of(tm->tm_mon, next, &year);
+    snprintf(q, sizeof q, "{%sseason:%s,seasonYear:%d,%ssort:POPULARITY_DESC%s}", page, season, year,
+             next ? "status:NOT_YET_RELEASED," : "", tail);
     break;
   }
-  case AL_ROW_NEXT_SEASON:
-    snprintf(q, sizeof q, "{%sstatus:NOT_YET_RELEASED,sort:POPULARITY_DESC%s}", page, tail);
-    break;
   case AL_ROW_POPULAR:
     snprintf(q, sizeof q, "{%ssort:POPULARITY_DESC%s}", page, tail);
     break;
@@ -586,7 +595,7 @@ unsigned anilist_row(int kind, const char *arg, AlCb cb, void *ud) {
   case AL_ROW_STUDIO: {
     char *s = jstr(arg);
     snprintf(q, sizeof q,
-             "query($s:String){Studio(search:$s){media(perPage:50,sort:POPULARITY_DESC,isMain:true){nodes{" MF "}}}}");
+             "query($s:String){Studio(search:$s){media(perPage:50,sort:POPULARITY_DESC,isMain:true){nodes{" MFA "}}}}");
     snprintf(v, sizeof v, "{\"s\":%s}", s);
     free(s);
     break;
@@ -594,7 +603,7 @@ unsigned anilist_row(int kind, const char *arg, AlCb cb, void *ud) {
   case AL_ROW_RECS_FOR:
     snprintf(q, sizeof q,
              "query($id:Int){Media(id:$id,type:ANIME){recommendations(perPage:20,sort:RATING_DESC){nodes{"
-             "mediaRecommendation{" MF "}}}}}");
+             "mediaRecommendation{" MFA "}}}}}");
     snprintf(v, sizeof v, "{\"id\":%d}", arg ? atoi(arg) : 0);
     ttl = TTL_RECS;
     break;

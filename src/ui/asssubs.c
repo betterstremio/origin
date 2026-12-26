@@ -135,21 +135,56 @@ static int is_font(const char *name, const char *mime) {
   return strstr(mime, "font") || strstr(mime, "truetype") || strstr(mime, "opentype") ||
          (e && (!strcasecmp(e, ".ttf") || !strcasecmp(e, ".otf") || !strcasecmp(e, ".ttc")));
 }
-static int load_fonts(Inst *A, ASS_Library *lib, long long at) {
+/* read by a thread of their own (tens of files and megabytes at some seconds each on a slow stream), and handed to
+   libass, which is the renderer's alone, once they are all in */
+typedef struct {
+  Inst *A;
+  long long at;
+  pthread_t th;
+  int on, in; /* the thread is there; it has read them (under A->mu) */
+  struct FontFile {
+    char name[256];
+    unsigned char *d;
+    int len;
+  } *f;
+  int n;
+} FontLoad;
+static int is_dead(Inst *A) {
+  pthread_mutex_lock(&A->mu);
+  int d = A->dead;
+  pthread_mutex_unlock(&A->mu);
+  return d;
+}
+static int font_keep(FontLoad *L, const char *name, unsigned char *d, int len) {
+  if (L->n % 16 == 0) {
+    struct FontFile *f = realloc(L->f, (size_t)(L->n + 16) * sizeof *f);
+    if (!f)
+      return 0;
+    L->f = f;
+  }
+  struct FontFile *f = &L->f[L->n++];
+  snprintf(f->name, sizeof f->name, "%s", name);
+  f->d = d;
+  f->len = len;
+  return 1;
+}
+static void read_fonts(FontLoad *L) {
+  Inst *A = L->A;
+  long long at = L->at;
   long long cap = 32ll << 20;
   int fm = plat_mem_free_mb();
   if (fm > 0 && (long long)fm * (1 << 20) / 8 < cap)
     cap = (long long)fm * (1 << 20) / 8;
   NetRange *r = net_range_new();
   if (!r)
-    return 0;
+    return;
   unsigned char *b;
   long n;
   int fonts = 0;
   long long used = 0;
   if (!read_at(r, A->url, at, 16, &b, &n)) {
     net_range_free(r);
-    return 0;
+    return;
   }
   unsigned id;
   long long sz;
@@ -157,10 +192,10 @@ static int load_fonts(Inst *A, ASS_Library *lib, long long at) {
   free(b);
   if (!il || id != 0x1941A469 || !sl) {
     net_range_free(r);
-    return 0;
+    return;
   }
   long long p = at + il + sl, end = p + sz;
-  while (p < end && !A->dead) {
+  while (p < end && !is_dead(A)) {
     if (!read_at(r, A->url, p, 4096, &b, &n))
       break; /* an AttachedFile's head: name, type, then its data */
     int al = ebml_id(b, (int)n, 0, &id), as = al ? ebml_size(b, (int)n, al, &sz) : 0;
@@ -196,12 +231,12 @@ static int load_fonts(Inst *A, ASS_Library *lib, long long at) {
     if (dataAt > 0 && dataLen > 0 && dataLen < (24 << 20) && is_font(name, mime) && used + dataLen <= cap) {
       unsigned char *f;
       long got;
-      if (read_at(r, A->url, dataAt, (long)dataLen, &f, &got) && got == dataLen) {
-        ass_add_font(lib, name, (char *)f, (int)dataLen);
+      if (read_at(r, A->url, dataAt, (long)dataLen, &f, &got) && got == dataLen &&
+          font_keep(L, name, f, (int)dataLen)) {
         used += dataLen;
         fonts++;
-      }
-      free(f); /* (libass keeps its own copy) */
+      } else
+        free(f);
     }
     if (fileEnd <= p)
       break;
@@ -210,7 +245,33 @@ static int load_fonts(Inst *A, ASS_Library *lib, long long at) {
   net_range_free(r);
   fprintf(stderr, "[ass] %d font(s) from the file, %.1f MB (at most %.0f MB here)\n", fonts, used / 1048576.0,
           cap / 1048576.0);
-  return fonts;
+}
+static void *font_thread(void *arg) {
+  FontLoad *L = arg;
+  plat_thread_background(5);
+  read_fonts(L);
+  pthread_mutex_lock(&L->A->mu);
+  L->in = 1;
+  pthread_cond_signal(&L->A->cv);
+  pthread_mutex_unlock(&L->A->mu);
+  return NULL;
+}
+/* the thread's end (it stops at the file it is reading), its fonts given to `lib` when there is one; how many */
+static int fonts_end(FontLoad *L, ASS_Library *lib) {
+  if (!L->on)
+    return 0;
+  pthread_join(L->th, NULL);
+  L->on = 0;
+  int n = L->n;
+  for (int i = 0; i < n; i++) {
+    if (lib)
+      ass_add_font(lib, L->f[i].name, (char *)L->f[i].d, L->f[i].len);
+    free(L->f[i].d); /* (libass keeps its own copy) */
+  }
+  free(L->f);
+  L->f = NULL;
+  L->n = 0;
+  return n;
 }
 
 /* ---- the thread ---- */
@@ -272,6 +333,7 @@ static long long next_change(ASS_Track *t, long long now, int *anim) {
 }
 static void *run(void *arg) {
   Inst *A = arg;
+  FontLoad fonts = { .A = A };
   plat_thread_background(5); /* (below the drawing and the file reader: at normal priority its heavy renders kept the
                                 reader of the lines it draws waiting). Not batch: its frames are timed, see the slow-frame fallback */
   char font[1200], fam[32];
@@ -294,7 +356,7 @@ static void *run(void *arg) {
   ass_set_cache_limits(rd, 800, 12);
   ass_set_hinting(rd, ASS_HINTING_NONE);
   ass_set_shaper(rd, ASS_SHAPING_COMPLEX);
-  int fontsDone = 0;
+  int fontsAsked = 0;
   long long attach = -1;
   unsigned cursor = 0, gen = ~0u;
   int haveHeader = 0, fw = 0, fh = 0, vw = 0, vh = 0;
@@ -319,7 +381,7 @@ static void *run(void *arg) {
     unsigned g = A->gen;
     int nfw = A->fw, nfh = A->fh, nvw = A->vw, nvh = A->vh;
     float nsc = A->scale, vx = A->vx, vy = A->vy, vww = A->vww, vhh = A->vhh, nraise = A->raise;
-    int fed = 0;
+    int fed = 0, fontsIn = fonts.in;
     if (!haveHeader && mkv_listed(A->mkv)) {
       mkv_style(A->mkv, A->track, 1);
       char *h = mkv_track_header(A->mkv, A->track);
@@ -348,13 +410,15 @@ static void *run(void *arg) {
       pthread_mutex_unlock(&A->mu);
       continue;
     }
-    if (!fontsDone) {
-      fontsDone = 1;
+    if (!fontsAsked) {
+      fontsAsked = 1;
       ass_set_fonts(rd, font, fam, ASS_FONTPROVIDER_NONE, NULL, 0); /* first lines in the bundled font at once */
-      if (attach >= 0 && load_fonts(A, lib, attach)) {
-        ass_set_fonts(rd, font, fam, ASS_FONTPROVIDER_NONE, NULL, 1);
-        gen = ~0u;
-      }
+      fonts.at = attach;
+      fonts.on = attach >= 0 && !pthread_create(&fonts.th, NULL, font_thread, &fonts);
+    }
+    if (fontsIn && fonts_end(&fonts, lib)) {
+      ass_set_fonts(rd, font, fam, ASS_FONTPROVIDER_NONE, NULL, 1);
+      gen = ~0u;
     }
     int resized = nfw != fw || nfh != fh || nvw != vw || nvh != vh || nsc != scale || vx != lastX || vy != lastY ||
                   vww != lastW || vhh != lastH || nraise != lastRaise;
@@ -510,7 +574,7 @@ static void *run(void *arg) {
       wait = 0.002; /* (never a spin while the moment comes) */
     if (wait > 0.001) {
       pthread_mutex_lock(&A->mu);
-      if (!A->dead && A->gen == gen) {
+      if (!A->dead && A->gen == gen && !(fonts.on && fonts.in)) {
         struct timespec ts;
         clock_gettime(CLOCK_REALTIME, &ts);
         long long ns = ts.tv_nsec + (long long)(wait * 1e9);
@@ -522,6 +586,7 @@ static void *run(void *arg) {
     }
   }
 out:
+  fonts_end(&fonts, NULL);
   if (tr)
     ass_free_track(tr);
   if (rd)
