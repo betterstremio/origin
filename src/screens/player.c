@@ -9616,7 +9616,7 @@ static void draw_art(void) {
       {
         char sk[80];
         snprintf(sk, sizeof sk, "logo:%s", P.id);
-        sx_text_wrapped(sk, P.name, SB_W * 0.1f, y, SB_W * 0.8f, 3, 78, 800, WHITE_A((int)(255 * o * k)), -1.5f,
+        sx_text_wrapped(sk, P.name, SB_W / 2, y, SB_W * 0.8f, 3, 78, 800, WHITE_A((int)(255 * o * k)), -1.5f,
                         ALIGN_CENTER, 78 * 1.05f);
       }
     }

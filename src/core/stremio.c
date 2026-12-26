@@ -3655,12 +3655,10 @@ static int magnet_url(const char *m, char *out, size_t cap) {
   if (!x)
     return 0;
   x += 12;
-  int n = 0;
-  while (n < 40 && ((x[n] >= '0' && x[n] <= '9') || (x[n] >= 'a' && x[n] <= 'f') || (x[n] >= 'A' && x[n] <= 'F')))
-    n++;
-  if (n != 40)
+  char ih[41];
+  if (!sb_magnet_hash(x, ih))
     return 0;
-  int o = snprintf(out, cap, "p2p://%.40s/?", x), nt = 0;
+  int o = snprintf(out, cap, "p2p://%s/?", ih), nt = 0;
   for (const char *t = strstr(m, "tr="); t && nt < 12; t = strstr(t + 3, "tr=")) {
     if (t[-1] != '&' && t[-1] != '?')
       continue;

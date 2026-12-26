@@ -12,6 +12,7 @@
 #include "platform/plat.h"
 #include "ui/gfx.h"
 #include "ui/text.h"
+#include "ui/osk.h"
 #include "ui/icon.h"
 #include "ui/widgets.h"
 #include <SDL2/SDL.h>
@@ -26,8 +27,7 @@ static struct {
 } Q;
 static void kb(int on) {
   if (on && !SDL_IsTextInputActive()) {
-    SDL_Rect r = { 0, 0, 10, 10 };
-    SDL_SetTextInputRect(&r);
+    text_place_top();
     plat_keyboard_field(search_query(), KB_SEARCH);
     SDL_StartTextInput();
   } else if (!on && SDL_IsTextInputActive())
