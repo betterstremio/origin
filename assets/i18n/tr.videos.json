@@ -1,0 +1,14 @@
+{
+"Videos": "Videolar",
+"Video": "Video",
+"Channel": "Kanal",
+"Only videos": "Yalnızca videolar",
+"Search videos": "Video ara",
+"None of your video addons can search": "Video eklentilerinizin hiçbiri arama yapamıyor",
+"Loading the video…": "Video yükleniyor…",
+"1 video": "1 video",
+"{n} videos": "{n} video",
+"The addon did not answer": "Eklenti yanıt vermedi",
+"Search to find videos and channels": "Video ve kanal bulmak için arama yapın",
+"Shown when an addon brings YouTube videos and channels": "Bir eklenti YouTube videoları ve kanalları sunduğunda görünür"
+}

@@ -514,13 +514,14 @@ static Setting prefBase[PB_N], prefS[PB_N], autoBase[AB_N], autoS[AB_N];
 #define MAXROWS MAX_ADDON_ROWS
 /* one array per line: a change to one array's size touches only its own line, so pull requests that each add a row to a
    different category do not conflict here */
-static Setting playBase[21], playS[22]; /* (and the Trailer row) */
+static Setting playBase[22], playS[23]; /* (and the Trailer row) */
 static Setting subsS[16];
 static Setting audS[5];
 static Setting
     lookS[12]; /* (6 everywhere, a TV's Title page, Cards grow, Screensaver, Text size, Screen fit, launcher row: 12) */
-static Setting tabS[6]; /* (the Live TV addon's choice comes after the five switches, with two addons or more) */
-static int ntabs = 5;
+static Setting videosBase; /* the Videos tab's switch */
+static Setting tabS[7]; /* (the Live TV addon's choice comes after the six switches, with two addons or more) */
+static int ntabs = 6;
 #define HOME_ADDON_MAX 64 /* the addons with catalogues Home rows lists */
 static Setting homeS[4 + HOME_ADDON_MAX]; /* (whose rows, the collections, the addon, the order; then each addon) */
 static Setting catalogueS[2 + HOME_ADDON_MAX]; /* (the same of the Catalogue tab: the addon, the order; then each) */
@@ -655,12 +656,12 @@ static void live_addon_opts(void) {
     liveOpts[k + 1] = (Opt){ liveIds[k], liveNames[k] };
     k++;
   }
-  ntabs = 5;
+  ntabs = 6;
   if (k < 2)
     return;
-  set_s(&tabS[5], "liveAddon", "Live TV addon",
+  set_s(&tabS[6], "liveAddon", "Live TV addon",
         "Which addon's or playlist's channels the Live TV tab shows, with all its categories", liveOpts, k + 1, "");
-  ntabs = 6;
+  ntabs = 7;
 }
 static int cat_of(const Setting *opts);
 static void tabs_refresh(void) { /* the addons changed: the Live TV choice comes or goes */
@@ -1787,6 +1788,8 @@ static void play_layout(void) {
       playS[n++] = playBase[16];
     if (i == 1)
       playS[n++] = playBase[8]; /* skip intro by itself: beside the next episode's */
+    if (i == 2 && !form_touch())
+      playS[n++] = playBase[21]; /* the sleep timer's button (a phone has it in the player's menu) */
     if (i == 2 && video_rate_supported() && !form_touch()) /* (a finger held on the film always does it) */
       playS[n++] = playBase[13];
 #if defined(__ANDROID__)
@@ -2032,6 +2035,8 @@ static void build(void) {
         OO, 2, "false");
   set_s(&playBase[14], "matchFrameRate", "Match the film's frame rate",
         "The TV switches to the film's refresh rate; the screen goes black for a moment", OO, 2, "false");
+  set_s(&playBase[21], "sleepTimer", "Sleep timer",
+        "A button in the player: pause after 15 to 90 minutes, or stop at the end of the episode", OO, 2, "false");
   set_s(&playBase[13], "holdToBoost", "Hold Play/Pause for 2x",
         "Hold while playing; release to restore the previous speed", OO, 2, "false");
   set_s(&playBase[18], "bgAudio", "Play in the background",
@@ -2189,6 +2194,12 @@ static void build(void) {
           "What you are watching, in the launcher's own row. Not shown while a profile or a PIN is asked for", OO, 2,
           "false");
 #endif
+#if SB_SHORTCUTS
+  if (form_touch())
+    set_s(&lookS[nlook++], "iconTitle", "Name the title on the app's icon",
+          "Holding the app's icon shows what you were watching. Anyone with the phone in hand can see it", OO, 2,
+          "false");
+#endif
   if (!form_touch()) /* (a phone's page is another) */
     set_s(&lookS[nlook++], "titleHide", "Title page shows",
           "Untick what you do not want on the page of a film or series", PAGEO, 4, "");
@@ -2225,6 +2236,8 @@ static void build(void) {
         OO, 2, "true");
   set_s(&tabS[4], "liveTab", "Live TV", "Shown when an addon offers a Live TV catalogue, or you add a playlist", OO, 2,
         "false");
+  set_s(&videosBase, "videosTab", "Videos", "Shown when an addon brings YouTube videos and channels", OO, 2, "true");
+  tabS[5] = videosBase;
   live_addon_opts();
   /* language names are shown in their own language, never translated */
   set_s(&langS[0], "uiLang", "Language", "The app restarts in the new language", NULL, 0, "auto");
@@ -2587,9 +2600,11 @@ static void on_speed(int ok, double mbps, void *ud) {
    leave anime out of Shows and Movies */
 static void tabs_changed(const char *k) {
   if (strcmp(k, "showsTab") && strcmp(k, "moviesTab") && strcmp(k, "animeTab") && strcmp(k, "catalogueTab") &&
-      strcmp(k, "liveTab"))
+      strcmp(k, "liveTab") && strcmp(k, "videosTab"))
     return;
   topnav_relayout();
+  if (!strcmp(k, "videosTab"))
+    board_live_changed(); /* (Live TV has their channels while the tab is off) */
   if (strcmp(k, "animeTab"))
     return;
   int on = app_anime_on();

@@ -1,0 +1,15 @@
+{
+"Videos": "Filmiki",
+"Video": "Filmik",
+"Channel": "Kanał",
+"Only videos": "Tylko filmiki",
+"Search videos": "Szukaj filmików",
+"None of your video addons can search": "Żaden z Twoich dodatków z filmikami nie umie szukać",
+"Loading the video…": "Wczytywanie filmiku…",
+"1 video": "1 filmik",
+"{n} videos": "{n} filmików",
+"The addon did not answer": "Dodatek nie odpowiedział",
+"Search to find videos and channels": "Wyszukaj filmiki i kanały",
+"Shown when an addon brings YouTube videos and channels": "Widoczne, gdy dodatek dostarcza filmiki i kanały z YouTube",
+"{n} videos#few": "{n} filmiki"
+}

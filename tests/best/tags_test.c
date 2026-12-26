@@ -135,6 +135,14 @@ int main(void) {
     best_raw_text(&w, big, sizeof big);
     eq("raw joiners and lines", big, "AB  \xc2\xb7  one two  \xc2\xb7  three  \xc2\xb7  f");
   }
+  /* a size written out, as yt-dlp's addons name their sources; a word with an x in it is none */
+  eq("size 1080", best_res_of("YT-DLP Player 1920x1080\n96 - 1920x1080"), "1080p");
+  eq("size 720", best_res_of("SB Player 1280x720"), "720p");
+  eq("size upright", best_res_of("Player 1080x1920"), "1080p");
+  eq("size 360", best_res_of("YT-DLP Player 640x360 18 - 640x360 (360p)"), "SD");
+  eq("size 4K", best_res_of("Player 3840x2160"), "4K");
+  eq("size named with p first", best_res_of("Film 720p 1920x1080"), "720p");
+  eq("no size", best_res_of("Film x264 5x20 S01x02 maxx1080"), "");
   printf(fails ? "%d FAILED\n" : "tags: all passed\n", fails);
   return fails != 0;
 }

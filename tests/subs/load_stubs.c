@@ -49,6 +49,10 @@ const char *net_range_url(NetRange *r) {
   (void)r;
   return NULL;
 }
+char *addon_full(const char *url) {
+  (void)url;
+  return NULL;
+}
 cJSON *sb_addons(void) {
   return NULL;
 }
