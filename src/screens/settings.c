@@ -1957,7 +1957,10 @@ static void build(void) {
   set_s(&playBase[6], "bgTrailerVol", "Volume", "The sound comes up softly to this level", TVOL, 11,
         bgt_default_volume());
   set_s(&trailBase, "trailerLang", "Trailer language",
-        "Trailers and previews play in this language when one exists, and in English when not", TRAILL,
+        tmdb_has_key() ? "Trailers and previews play in this language when one exists, and in English when not"
+                       : "Needs a TMDB key (under Keys) or an addon whose trailers are in this language. In English when "
+                         "there is none",
+        TRAILL,
         sizeof TRAILL / sizeof *TRAILL, "auto");
   playBase[6].sub = 1; /* (shown right under the trailers while they are on: play_layout; drawn as theirs, set in) */
   usb_row();
