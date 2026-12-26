@@ -45,12 +45,10 @@
 #define NCAT 64 /* (the board's rows) */
 
 /* ---- what is on ---- */
-#define NSHOW 10
+#define NSHOW 24 /* (a phone's guide is dragged far on) */
+#define NINFO 10 /* the details list so many */
 #define NCACHE 40
-typedef struct {
-  time_t start, stop;
-  char title[88];
-} Show;
+typedef LiveShow Show;
 typedef struct {
   char id[64];
   unsigned stamp, use;
@@ -114,6 +112,11 @@ static const Shows *shows_of(const Item *it, time_t now) {
     fill_shows(e, it, now);
   }
   return e;
+}
+int livelist_shows(const Item *it, time_t now, const LiveShow **out) {
+  const Shows *e = shows_of(it, now);
+  *out = e->s;
+  return e->n;
 }
 static void hhmm(time_t t, char *out, size_t cap) {
   struct tm tm;
@@ -424,8 +427,7 @@ static void back_click(int a, int b) {
 }
 
 /* ---- drawing ---- */
-/* a category's title "Sports · My playlist": its name, then where it comes from, smaller */
-static void title_parts(const char *t, char *name, size_t ncap, const char **from) {
+void livelist_title(const char *t, char *name, size_t ncap, const char **from) {
   const char *dot = strstr(t, " \xc2\xb7 ");
   size_t n = dot ? (size_t)(dot - t) : strlen(t);
   snprintf(name, ncap, "%.*s", (int)n, t);
@@ -480,7 +482,7 @@ static void cats_draw(int row, float a) {
     int on = i == ci && L.pane == 0;
     char name[96];
     const char *from;
-    title_parts(T(r.title), name, sizeof name, &from);
+    livelist_title(T(r.title), name, sizeof name, &from);
     uint32_t c = on ? BLACK_A(235) : i == ci ? WHITE_A(250) : WHITE_A(190);
     if (*from) {
       text_draw(name, CAT_X + 20, y + 8, 27, 600, c, 0, CAT_W - 40, ALIGN_LEFT);
@@ -571,7 +573,7 @@ static void info_draw(const LiveRow *r, int col, float a, time_t now) {
   y += text_line_height(40) + 2;
   char name[96];
   const char *from;
-  title_parts(T(r->title), name, sizeof name, &from);
+  livelist_title(T(r->title), name, sizeof name, &from);
   text_draw(name, x, y, 23, 500, WHITE_A(140), 0, w, ALIGN_LEFT);
   y += text_line_height(23) + 22;
   float bottom = SB_H - FOOT - HINT_H - 16;
@@ -604,7 +606,7 @@ static void info_draw(const LiveRow *r, int col, float a, time_t now) {
     float tw = text_width("00:00", 25, 600, 0) + 18; /* the times' column */
     if (tw < 90)
       tw = 90;
-    for (int i = first; i < e->n && y + text_line_height(25) <= bottom; i++) {
+    for (int i = first; i < e->n && i < NINFO && y + text_line_height(25) <= bottom; i++) {
       hhmm(e->s[i].start, t0, sizeof t0);
       text_draw(t0, x, y, 25, 600, WHITE_A(170), 0, 0, ALIGN_LEFT);
       text_draw(e->s[i].title, x + tw, y, 25, 500, WHITE_A(220), 0, w - tw, ALIGN_LEFT);

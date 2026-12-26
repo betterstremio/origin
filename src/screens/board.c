@@ -216,7 +216,8 @@ static double colAt;
 static Board *cur(void) {
   return SCR == SCR_HOME ? &boards[0] : SCR == SCR_DISC ? &boards[discBoard] : SCR == SCR_COL ? &boards[2] : NULL;
 }
-/* Live TV on a TV or a computer: its rows drawn as a channel list (screens/livelist.c); phones keep the rows */
+/* Live TV on a TV or a computer: its rows drawn as a channel list (screens/livelist.c); a phone's page draws its own
+   (screens/phone_live.c) */
 static int live_list(const Board *b) {
   return b->kind == 1 && b->dtype == 5 && !form_touch();
 }
@@ -2765,7 +2766,7 @@ void board_col_tick(void) {
       clock = iptv_clock_generation();
   if (iptvGen != iptvSeen) { /* their channels or the playlists themselves changed: Live TV's rows are made again */
     /* (only the minute: the list reads the guide itself, and a row made again would lose its pages and its place) */
-    int minute = iptvGen - iptvSeen == clock - clockSeen && !form_touch();
+    int minute = iptvGen - iptvSeen == clock - clockSeen;
     iptvSeen = iptvGen;
     clockSeen = clock;
     if (!minute) {
@@ -2837,7 +2838,7 @@ static void on_page(ItemList *l, int more, void *ud) {
     }
   }
   r->skipAt += l->total;
-  if (!l->total || !add || more == 0 || r->items.n >= (live_list(b) ? LIVE_LIST_MAX : SEEALL_AT))
+  if (!l->total || !add || more == 0 || r->items.n >= (b->kind == 1 && b->dtype == 5 ? LIVE_LIST_MAX : SEEALL_AT))
     r->more = 0;
   static int slowLog = -1;
   if (slowLog < 0)
@@ -3264,6 +3265,15 @@ void board_live_go(int row, int col) {
     row_more(b, row);
   if (moved)
     hero_soon(b, 300);
+}
+void board_live_seen(int row, int first, int last) {
+  Board *b = &boards[B_LIVE];
+  if (row < 0 || row >= b->n)
+    return;
+  const Row *r = &b->rows[row];
+  for (int c = first; c >= 0 && c <= last && c < r->items.n && c < first + 16; c++)
+    if (!iptv_is_id(r->items.items[c].id) && !sb_meta_cached(r->items.items[c].type, r->items.items[c].id))
+      meta_ask(b, row, c);
 }
 int board_live_nothing(void) {
   return live_nothing(&boards[B_LIVE]);
@@ -5092,7 +5102,7 @@ void board_refresh_current(void) {
    card that changed says so itself) */
 void board_refresh_quiet(void) {
   Board *b = cur();
-  if (!b || (live_list(b) && b->built && b->libVer == lib_version()))
+  if (!b || (b->kind == 1 && b->dtype == 5 && b->built && b->libVer == lib_version()))
     return; /* (back from a channel to the list it was picked from: a long category keeps its pages and its place) */
   b->built = 1;
   b->libVer = lib_version();

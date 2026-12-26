@@ -59,13 +59,21 @@ int phone_is_tablet(void) {
 }
 
 /* ---- the tab bar ---- */
+#define TAB_LIVE                                                                                       \
+  -1 /* Live TV: SCR_DISC with its type (board_is_live), shown with an addon or a playlist that has it \
+      */
 static const struct {
   int scr;
   const char *icon, *label;
 } TABS[] = { { SCR_HOME, "ph_home", "Home" },
              { SCR_SEARCH, "ph_search", "Search" },
+             { TAB_LIVE, "ph_live", "Live TV" },
              { SCR_LIB, "ph_lib", "My List" } };
-#define NTABS 3
+#define NTABS (int)(sizeof TABS / sizeof *TABS)
+static int tab_lit(int scr) {
+  int live = SCR == SCR_DISC && board_is_live();
+  return scr == TAB_LIVE ? live : scr == (int)SCR || (scr == SCR_HOME && SCR == SCR_DISC && !live);
+}
 static int tab_shown(void) {
   /* Settings is a page pushed over the tabs, with its own back arrow: on a phone no tab is lit there, so no bar (the
      tablet's dock lights its profile) */
@@ -84,8 +92,24 @@ float phone_top_inset(void) {
   return inset_top;
 }
 void phone_home_top(int scr);
+static void live_go(void) {
+  board_disc_type_set(5);
+  if (SCR == SCR_DISC)
+    app_go(SCR_DISC, NULL, 1); /* (from another tab page) */
+  else
+    phone_go_tab(SCR_DISC);
+}
 static void tab_act(int scr, int b) {
   (void)b;
+  if (scr == TAB_LIVE) {
+    if (tab_lit(TAB_LIVE)) {
+      phone_home_top(SCR_DISC);
+      return;
+    }
+    plat_haptic(HAPTIC_TICK);
+    live_go();
+    return;
+  }
   if (scr == (int)SCR) {
     phone_home_top(scr);
     return;
@@ -231,13 +255,16 @@ static void bars_draw_page(void) {
       dock_draw();
     return;
   }
-  float y = phone_bottom(), w = SB_W / NTABS; /* (phone_bottom is already the bar's top) */
+  float y = phone_bottom(),
+        w = SB_W / (phone_tab_on(5) ? NTABS : NTABS - 1); /* (phone_bottom is already the bar's top) */
   gfx_rect(0, y, SB_W, SB_H - y, RGBA(18, 18, 20, 246)); /* down behind the system's navigation bar */
   gfx_rect(0, y, SB_W, 1, WHITE_A(18));
   hit_shield(0, y, SB_W, SB_H - y);
-  for (int i = 0; i < NTABS; i++) {
-    float x = i * w;
-    int on = TABS[i].scr == (int)SCR || (TABS[i].scr == SCR_HOME && SCR == SCR_DISC);
+  for (int i = 0, k = 0; i < NTABS; i++) {
+    if (TABS[i].scr == TAB_LIVE && !phone_tab_on(5))
+      continue;
+    float x = k++ * w;
+    int on = tab_lit(TABS[i].scr);
     uint32_t c = on ? PH_TXT : RGBA(0xf2, 0xf1, 0xf6, 130);
     int pr = touch_pressed(NULL, tab_act, TABS[i].scr, 0);
     if (pr)

@@ -4,7 +4,7 @@
    are the TV's own (board.c builds them; the For You rows load their cards as they come near the screen). */
 #include "screens/phone.h"
 #include "screens/board.h"
-#include "screens/search.h"
+#include "core/keys.h"
 #include <stdio.h>
 #include "screens/player.h"
 #include "core/form.h"
@@ -70,7 +70,7 @@ static Ph *cur(void) {
   }
 }
 static int chips_any(void) { /* every tab off: no strip */
-  for (int t = 1; t <= 5; t++)
+  for (int t = 1; t <= 4; t++) /* (Live TV is a tab of the bar) */
     if (phone_tab_on(t))
       return 1;
   return 0;
@@ -279,7 +279,14 @@ static void back_act(int a, int b) {
   (void)b;
   app_back();
 }
+static int live_page(void) { /* phone_live.c draws it */
+  return SCR == SCR_DISC && board_is_live();
+}
 void phone_home_top(int scr) {
+  if (live_page()) {
+    phone_live_top();
+    return;
+  }
   if (scr == SCR_HOME || scr == SCR_DISC)
     scroller_to(&(scr == SCR_DISC ? cur() : &P[PG_HOME])->page, 0);
 }
@@ -303,6 +310,10 @@ static void chips_close(int a, int b) {
 }
 
 static void tick(float dt) {
+  if (live_page()) {
+    phone_live_tick(dt);
+    return;
+  }
   Ph *p = cur();
   int kind = p->kind;
   if (p->gen != board_ph_gen(kind))
@@ -594,13 +605,13 @@ static void row_draw(Ph *p, int ri, const BoardRow *r, float y) {
   if (a < 1)
     gfx_opacity_pop();
 }
-/* the chips under the top bar: Shows, Movies, Anime, Catalogue, Live TV (a tab page starts with a round X, back to Home) */
+/* the chips under the top bar: Shows, Movies, Anime, Catalogue (a tab page starts with a round X, back to Home) */
 static void chips_draw(Ph *p, int onTab, float k) {
   float ti = phone_top_inset(), y = ti + PH_TOPBAR + (PH_CHIPS - 36) / 2, x0 = PH_M;
   static const struct {
     int t;
     const char *w;
-  } C[] = { { 1, "Shows" }, { 2, "Movies" }, { 4, "Anime" }, { 3, "Catalogue" }, { 5, "Live TV" } };
+  } C[] = { { 1, "Shows" }, { 2, "Movies" }, { 4, "Anime" }, { 3, "Catalogue" } };
   (void)p;
   (void)k;
   if (!chips_any())
@@ -652,17 +663,9 @@ static const char *tab_name(void) {
     return "Catalogue";
   case 4:
     return "Anime";
-  case 5:
-    return "Live TV";
   default:
     return "Shows";
   }
-}
-static void search_live(int a, int b) {
-  (void)a;
-  (void)b;
-  search_set_live_only(1);
-  phone_go_tab(SCR_SEARCH);
 }
 static void topbar_contents(Ph *p) {
   if (phone_is_tablet() && p->kind != 2)
@@ -704,12 +707,6 @@ static void topbar_contents(Ph *p) {
   phone_update_dot(bx + 31, ti + PH_TOPBAR / 2 - 12);
   hit_shield(0, ti, SB_W, PH_TOPBAR); /* (first: the button goes on top of it) */
   hit_act(bx - 6, ti, 48, PH_TOPBAR, open_settings, 0, 0);
-  if (p->kind == 1 && board_is_live()) { /* Live TV: a search that looks among the channels only */
-    int ps = touch_pressed(NULL, search_live, 0, 0);
-    gfx_circle(bx - 26, ti + PH_TOPBAR / 2, 17, ps ? WHITE_A(60) : WHITE_A(26));
-    icon_draw("ph_search", bx - 26 - 11, ti + PH_TOPBAR / 2 - 11, 22, PH_TXT);
-    hit_act(bx - 52, ti, 46, PH_TOPBAR, search_live, 0, 0);
-  }
   chips_draw(p, p->kind == 1, k);
 }
 static void topbar_draw(Ph *p) {
@@ -810,10 +807,6 @@ static void draw_page(void) {
                               "import show here too."),
                       SB_W / 2, ey + 36, SB_W - 2 * PH_M - 16, 4, PH_TX_BODY, 400, PH_TXT2, 0, ALIGN_CENTER, 0);
     y = ey + 160;
-  } else if (kind == 1 && board_is_live() && board_ph_empty(kind)) {
-    text_draw(T("No live channels"), SB_W / 2, y0 + th + 120, PH_TX_ROW + 5, 700, PH_TXT, 0, SB_W - 2 * PH_M,
-              ALIGN_CENTER);
-    y = y0 + th + 200;
   } else if (!nr || board_ph_waiting(kind)) {
     phone_pending();
     for (int i = 0; i < 3; i++) {
@@ -835,8 +828,7 @@ static void draw_page(void) {
                     p->refreshAt > 0);
 }
 static int key(int k) {
-  (void)k;
-  return 0;
+  return k == K_BACK && live_page() && phone_live_back();
 } /* (a keyboard or a remote on a phone: nothing to move between; Back leaves) */
 static int origin(float *x, float *y) {
   (void)x;
@@ -844,6 +836,10 @@ static int origin(float *x, float *y) {
   return 0;
 }
 static void draw(void) {
+  if (live_page()) {
+    phone_live_draw();
+    return;
+  }
   int m = ph_mirror_begin();
   draw_page();
   ph_mirror_end(m);

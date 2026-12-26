@@ -27,6 +27,9 @@ Uint32 SDL_GetTicks(void) {
 int form_touch(void) {
   return 1;
 }
+float gfx_touch_dp(void) {
+  return 1;
+}
 void gfx_xform_point(float *x, float *y) {
   (void)x;
   (void)y;

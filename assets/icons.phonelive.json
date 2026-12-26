@@ -1,0 +1,5 @@
+{
+ "ph_live": "<svg viewBox=\"0 0 24 24\" stroke-width=\"2\"><path d=\"M5 7.5h14A1.5 1.5 0 0 1 20.5 9v9.5A1.5 1.5 0 0 1 19 20H5a1.5 1.5 0 0 1-1.5-1.5V9A1.5 1.5 0 0 1 5 7.5z M8 3l4 4.3L16 3\"/></svg>",
+ "ph_guide": "<svg viewBox=\"0 0 24 24\" stroke-width=\"2\"><path d=\"M3.5 5h17v14h-17z M3.5 9.7h17 M3.5 14.3h17 M9 5v14 M15 9.7v4.6\"/></svg>",
+ "ph_list": "<svg viewBox=\"0 0 24 24\" stroke-width=\"2.2\"><path d=\"M4 6.5h16 M4 12h16 M4 17.5h16\"/></svg>"
+}
