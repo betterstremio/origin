@@ -699,7 +699,7 @@ static void close_player(int goNext, int goSim);
 static void save_progress(int push);
 static int r81_place_sure(void);
 static void r81_retire(void);
-static void r81_watch(void);
+static void conv_watch(void);
 static void show_osd(int keepFocus);
 static void ph_chip_show(void);
 static void hide_osd(void);
@@ -7062,17 +7062,17 @@ static void r81_fail(const char *why) {
 static int r81_place_sure(void) {
   return !P.r81.on || (P.dts.conv == 2 && P.seekT < 0 && video_clock_seen() && !video_settling());
 }
-/* the #81 stream's wait for a picture: restarted for each load of it (a seek is a reload) and while it is paused
-   before a picture; every frame right after video_pump, before the no-picture check reads it */
-static void r81_watch(void) {
-  if (!P.r81.on || P.dts.conv != 2)
+/* a converted stream's wait for a picture counts from the last one it showed (in a file without an index a seek is a
+   new load, and it had its 25 s since the film began), and not while it is paused before a picture; the #81 stream's
+   from each load of it as well. Every frame right after video_pump, before the no-picture check reads it */
+static void conv_watch(void) {
+  if (P.dts.conv != 2)
     return;
-  unsigned g = video_load_generation();
-  if (g != P.r81.clkGen) {
-    P.r81.clkGen = g;
+  if (P.r81.on && video_load_generation() != P.r81.clkGen) {
+    P.r81.clkGen = video_load_generation();
     P.dts.convT0 = now_();
   }
-  if (!video_live() && video_pause_intent())
+  if (video_live() || video_pause_intent())
     P.dts.convT0 = now_();
 }
 /* the native resume load stops being watched for a 702 (a seek by the viewer, the place confirmed, another load) */
@@ -7085,7 +7085,7 @@ static int r81_tick(VidState vs) {
   if (!SB_WEBOS || P.failed)
     return 0;
   if (P.r81.on) {
-    r81_watch();
+    conv_watch();
     if (!r81_place_sure()) { /* (a seek or an audio reload on its way, live or not: no automatic step meanwhile) */
       if (P.prompt.autoN)
         P.prompt.t0 = now_();
@@ -8945,7 +8945,7 @@ void player_tick(float dt) {
   play_hold_tick();
   if (!P.open)
     return;
-  r81_watch(); /* (#81: a reload the pump just sent restarts the converted stream's wait for a picture) */
+  conv_watch(); /* (a reload the pump just sent restarts the converted stream's wait for a picture) */
   sync_tick();
   css();
   if (P.failed && !P.closing && P.autoNextAt && now_() >= P.autoNextAt) {
