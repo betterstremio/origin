@@ -11804,6 +11804,19 @@ void player_desk_text(const char *t) {
     P.volUntil = now_() + 1.2;
   } else if (c == '[' || c == ']')
     rate_step(c == ']' ? 1 : -1);
+  else if (P.mode >= 2 || !P.live || P.failed)
+    return; /* (a list is open, or there is no picture to move in) */
+  /* as web players have them: 0 to 9 the place in tenths of the film, J and L back and forward, K play and pause */
+  else if (c >= '0' && c <= '9' && dur() > 0 && !P.barDown && !app_text_held) {
+    show_osd(1); /* the bar says where it went */
+    P.seekT = dur() * (c - '0') / 10;
+    commit_seek();
+  } else if (c == 'j' || c == 'l')
+    seek_by(c == 'l' ? 1 : -1); /* (as the arrows: more presses add up) */
+  else if (c == 'k' && !app_text_held) {
+    player_key(K_PLAYPAUSE, 1);
+    player_key(K_PLAYPAUSE, 0);
+  }
 #else
   (void)t;
 #endif
