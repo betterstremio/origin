@@ -374,10 +374,10 @@ int store_disconnect_scoped_key(const char *key) {
    profile's own, or a new profile's) leaves the ones in use, so nothing changes until the viewer changes it there.
    (Not autoAddonOrder: the addons' order is one for the device, as 3.3.14 says) */
 #define SEEN "seen"
-static const char *const SEEN_KEYS[] = { "adOn_*",   "hrow_*",          "heroSource", "liveAddon",
-                                         "showsTab", "moviesTab",       "animeTab",   "catalogueTab",
-                                         "liveTab",  "homeCollections", "homeMyList", "recsNoAnime",
-                                         "recsOn",   "seOn_*",          "sugLang",    "addonMeta" };
+static const char *const SEEN_KEYS[] = { "adOn_*",     "hrow_*",      "heroSource",   "liveAddon", "showsTab",
+                                         "moviesTab",  "animeTab",    "catalogueTab", "liveTab",   "homeCollections",
+                                         "homeMyList", "recsNoAnime", "recsOn",       "seOn_*",    "sugLang",
+                                         "addonMeta",  "videosTab" };
 static int seen_key(const char *k) {
   for (unsigned i = 0; k && i < sizeof SEEN_KEYS / sizeof *SEEN_KEYS; i++) {
     size_t l = strlen(SEEN_KEYS[i]) - 1;

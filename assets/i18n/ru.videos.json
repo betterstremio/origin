@@ -1,0 +1,14 @@
+{
+"Videos": "Видео",
+"Video": "Видео",
+"Channel": "Канал",
+"Only videos": "Только видео",
+"Search videos": "Поиск видео",
+"None of your video addons can search": "Ни одно из ваших дополнений с видео не умеет искать",
+"Loading the video…": "Загрузка видео…",
+"1 video": "1 видео",
+"{n} videos": "{n} видео",
+"The addon did not answer": "Дополнение не ответило",
+"Search to find videos and channels": "Воспользуйтесь поиском, чтобы найти видео и каналы",
+"Shown when an addon brings YouTube videos and channels": "Появляется, когда дополнение даёт видео и каналы YouTube"
+}

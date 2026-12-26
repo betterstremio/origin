@@ -146,6 +146,21 @@ void best_stream_info(const Stream *s, char *out, size_t cap) {
   out[o] = 0;
 }
 
+/* a picture's size written out ("1920x1080", as yt-dlp's addons name their sources): the class of its longer side */
+static const char *size_named(const char *s) {
+  for (const char *p = strchr(s, 'x'); p; p = strchr(p + 1, 'x')) {
+    const char *b = p;
+    while (b > s && isdigit((unsigned char)b[-1]))
+      b--;
+    size_t h = strspn(p + 1, "0123456789");
+    if (p - b < 3 || p - b > 4 || h < 3 || h > 4 || (b > s && isalpha((unsigned char)b[-1])) ||
+        isalpha((unsigned char)p[1 + h]))
+      continue;
+    int w = atoi(b), v = atoi(p + 1), n = w > v ? w : v;
+    return n >= 3200 ? "4K" : n >= 2400 ? "1440p" : n >= 1700 ? "1080p" : n >= 1200 ? "720p" : "SD";
+  }
+  return "";
+}
 const char *best_res_of(const char *label) {
   char s[2048];
   lower(label, s, sizeof s);
@@ -159,7 +174,7 @@ const char *best_res_of(const char *label) {
     return "720p";
   if (strstr(s, "576p") || strstr(s, "480p") || has_word(s, "sd"))
     return "SD";
-  return "";
+  return size_named(s);
 }
 /* Dolby Vision as best_hdr_of and the scoring both read it; s is lower case, "._" already blanked. dvp5, dvp7 and dvp8
    are the profile tags ("HDR.DVP8" is a hybrid), whole words as "dv" is: "dvp" inside another word never counts */

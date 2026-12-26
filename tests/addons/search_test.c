@@ -55,6 +55,10 @@ int tmcol_is(const Item *it) {
   (void)it;
   return 0;
 }
+int app_disc_tab_on(int dtype) {
+  (void)dtype;
+  return 0;
+}
 const char *T(const char *en) {
   return en;
 }

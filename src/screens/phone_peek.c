@@ -9,6 +9,8 @@
 #include "core/hit.h"
 #include "core/keys.h"
 #include "core/stremio.h"
+#include "core/videos.h"
+#include "screens/vidfeed.h"
 #include "ui/gfx.h"
 #include "ui/text.h"
 #include "ui/icon.h"
@@ -94,7 +96,7 @@ static void play_act(int a, int b) {
   shut();
   app_overlay = NULL;
   K.open = 0;
-  if (it.cw) {
+  if (it.cw || it.video) {
     app_open_item(&it);
     return;
   }
@@ -111,6 +113,10 @@ static void info_act(int a, int b) {
   shut();
   app_overlay = NULL;
   K.open = 0;
+  if (it.video == VID_CHANNEL) {
+    app_go(SCR_CHAN, &it, 0);
+    return;
+  }
   DetailParams d;
   memset(&d, 0, sizeof d);
   d.it = it;
@@ -169,7 +175,7 @@ static void draw_page(void) {
   /* the buttons: alike when their labels fit so, else each by its label; with no room for that in one row either (large
      text, longer words) Play gets a row of its own */
   const char *lab[3] = { T(K.it.cw ? "Resume" : "Play"), T("My List"), T("Details") };
-  int b0 = K.it.up ? 1 : 0;
+  int b0 = K.it.up || (K.it.video == VID_CHANNEL && !K.it.cw); /* (no Play: what is not out, a channel) */
   float row = W - 2 * pad, bw[3] = { 0 };
   int two = !b0 && !button_widths(lab, bw, 3, row, 0), bare = 0;
   if ((two || b0) && (bare = !button_widths(lab + 1, bw + 1, 2, row, 0)))
@@ -217,8 +223,11 @@ static void draw_page(void) {
   } else
     text_draw(phone_name(&K.it), X + pad, ty, 22, 800, PH_TXT, -0.3f, W - 2 * pad, ALIGN_LEFT);
   ty += 34;
+  char vm[200];
+  if (K.it.video)
+    vid_meta(&K.it, 1, vm, sizeof vm);
   if (K.it.metaLine[0]) {
-    text_draw(K.it.metaLine, X + pad, ty, PH_TX_SMALL + 1, 600, PH_TXT2, 0, W - 2 * pad, ALIGN_LEFT);
+    text_draw(K.it.video ? vm : K.it.metaLine, X + pad, ty, PH_TX_SMALL + 1, 600, PH_TXT2, 0, W - 2 * pad, ALIGN_LEFT);
     ty += 22;
   }
   if (dl) {
@@ -236,7 +245,7 @@ static void draw_page(void) {
       bx += bw[0] + 8;
   }
   phone_button(lab[1], lib_has(K.it.id) ? "check" : "plus", bx, ty, bw[1], 44, 0, list_act, 0, 0);
-  phone_button(lab[2], bare ? NULL : "ph_info", bx + bw[1] + 8, ty, bw[2], 44, K.it.up, info_act, 0, 0);
+  phone_button(lab[2], bare ? NULL : "ph_info", bx + bw[1] + 8, ty, bw[2], 44, b0, info_act, 0, 0);
   gfx_clip_pop();
   gfx_opacity_pop();
 }

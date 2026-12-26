@@ -519,8 +519,9 @@ static Setting subsS[16];
 static Setting audS[5];
 static Setting
     lookS[12]; /* (6 everywhere, a TV's Title page, Cards grow, Screensaver, Text size, Screen fit, launcher row: 12) */
-static Setting tabS[6]; /* (the Live TV addon's choice comes after the five switches, with two addons or more) */
-static int ntabs = 5;
+static Setting videosBase; /* the Videos tab's switch */
+static Setting tabS[7]; /* (the Live TV addon's choice comes after the six switches, with two addons or more) */
+static int ntabs = 6;
 #define HOME_ADDON_MAX 64 /* the addons with catalogues Home rows lists */
 static Setting homeS[4 + HOME_ADDON_MAX]; /* (whose rows, the collections, the addon, the order; then each addon) */
 static Setting catalogueS[2 + HOME_ADDON_MAX]; /* (the same of the Catalogue tab: the addon, the order; then each) */
@@ -655,12 +656,12 @@ static void live_addon_opts(void) {
     liveOpts[k + 1] = (Opt){ liveIds[k], liveNames[k] };
     k++;
   }
-  ntabs = 5;
+  ntabs = 6;
   if (k < 2)
     return;
-  set_s(&tabS[5], "liveAddon", "Live TV addon",
+  set_s(&tabS[6], "liveAddon", "Live TV addon",
         "Which addon's or playlist's channels the Live TV tab shows, with all its categories", liveOpts, k + 1, "");
-  ntabs = 6;
+  ntabs = 7;
 }
 static int cat_of(const Setting *opts);
 static void tabs_refresh(void) { /* the addons changed: the Live TV choice comes or goes */
@@ -2235,6 +2236,8 @@ static void build(void) {
         OO, 2, "true");
   set_s(&tabS[4], "liveTab", "Live TV", "Shown when an addon offers a Live TV catalogue, or you add a playlist", OO, 2,
         "false");
+  set_s(&videosBase, "videosTab", "Videos", "Shown when an addon brings YouTube videos and channels", OO, 2, "true");
+  tabS[5] = videosBase;
   live_addon_opts();
   /* language names are shown in their own language, never translated */
   set_s(&langS[0], "uiLang", "Language", "The app restarts in the new language", NULL, 0, "auto");
@@ -2597,9 +2600,11 @@ static void on_speed(int ok, double mbps, void *ud) {
    leave anime out of Shows and Movies */
 static void tabs_changed(const char *k) {
   if (strcmp(k, "showsTab") && strcmp(k, "moviesTab") && strcmp(k, "animeTab") && strcmp(k, "catalogueTab") &&
-      strcmp(k, "liveTab"))
+      strcmp(k, "liveTab") && strcmp(k, "videosTab"))
     return;
   topnav_relayout();
+  if (!strcmp(k, "videosTab"))
+    board_live_changed(); /* (Live TV has their channels while the tab is off) */
   if (strcmp(k, "animeTab"))
     return;
   int on = app_anime_on();

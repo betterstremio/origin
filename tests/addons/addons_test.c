@@ -3,6 +3,7 @@
  */
 #include "core/addons.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 /* addons.c asks the store for the addon list only in code this test does not reach */
@@ -66,6 +67,34 @@ int main(void) {
   addon_url(u, sizeof u, b, "stream", "movie", "tt0816692", NULL);
   snprintf(want, sizeof want, "https://meteor.example/%s/stream/movie/tt0816692.json", tok);
   eq("long stream URL kept whole", u, want);
+  /* a whole sign-in in the address (8000 characters): short and legible in the lists, whole on the way out */
+  {
+    static char big[8001], url[9000], full[9000];
+    for (int i = 0; i < 8000; i++)
+      big[i] = "0123456789abcdef"[(i * 7 + i / 16) % 16];
+    snprintf(url, sizeof url, "https://videos.example/%s/manifest.json", big);
+    base_of(url, b, sizeof b);
+    addon_url(u, sizeof u, b, "meta", "YouTube", "yt_id:abc", NULL);
+    eq("long: on its own host", strncmp(b, "https://videos.example/", 23) ? "no" : "yes", "yes");
+    eq("long: short in the lists", strlen(b) < 80 && !strstr(b, "0123456789abcdef0123") ? "yes" : "no", "yes");
+    char *f = addon_full(u);
+    snprintf(full, sizeof full, "https://videos.example/%s/meta/YouTube/yt_id%%3Aabc.json", big);
+    eq("long: whole on the way out", f ? f : "(none)", full);
+    free(f);
+    snprintf(url, sizeof url, "https://videos.example/manifest.json?setup=%s", big);
+    char b2[ADDON_URL_MAX];
+    base_of(url, b2, sizeof b2);
+    eq("long: another address, another stand-in", strcmp(b, b2) ? "yes" : "no", "yes");
+    addon_join(u, sizeof u, b2, "/catalog/YouTube/a.json");
+    f = addon_full(u);
+    snprintf(full, sizeof full, "https://videos.example/catalog/YouTube/a.json?setup=%s", big);
+    eq("long: its query last", f ? f : "(none)", full);
+    free(f);
+    eq("long: an ordinary address is left alone", addon_full("https://videos.example/x/meta/a/b.json") ? "no" : "yes",
+       "yes");
+    eq("long: an unknown stand-in", addon_full("https://videos.example/.long/0123456789abcdef/a.json") ? "no" : "yes",
+       "yes");
+  }
   /* a catalog asked with a genre picked from its options: that one, whether or not it is required, and the other
      required properties as the default row has them */
   {

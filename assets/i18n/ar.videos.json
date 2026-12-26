@@ -1,0 +1,16 @@
+{
+"Videos": "الفيديوهات",
+"Video": "فيديو",
+"Channel": "قناة",
+"Only videos": "الفيديوهات فقط",
+"Search videos": "ابحث عن فيديوهات",
+"None of your video addons can search": "لا توجد إضافة فيديو مثبتة تدعم البحث",
+"Loading the video…": "جارٍ تحميل الفيديو…",
+"1 video": "فيديو واحد",
+"{n} videos": "{n} فيديو",
+"The addon did not answer": "لم تُجب الإضافة",
+"Search to find videos and channels": "ابحث لتجد فيديوهات وقنوات",
+"Shown when an addon brings YouTube videos and channels": "تظهر عندما تقدّم إحدى الإضافات فيديوهات وقنوات من YouTube",
+"{n} videos#two": "فيديوهان",
+"{n} videos#few": "{n} فيديوهات"
+}
