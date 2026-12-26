@@ -877,7 +877,6 @@ static void t_kind(void) {
   recs_taste_build(seeds, 8, &t);
   RecLang L[2] = { { "hi", 1 }, { "en", 1 } };
   RecRowCtx cx = mkctx(L, 2, &t, seeds, 8, "IE", "2026-11-09");
-  cx.regionName = "Ireland";
   int nh = recs_rows_build(&cx, home, 160);
   for (int k = 0; k < 2; k++) {
     char kind = k ? 't' : 'm';
@@ -965,7 +964,6 @@ static RecCand g_kc[60][RECS_ROW_CARDS];
 static int kind_chosen_page(const RecSeedX *seeds, int ns, const RecTaste *t, const RecLang *L, int nl, char kind,
                             int low, RecRowDef *home, int *nh, RecRowDef *d, int *nd, RecRowIn *in, RecPage *pg) {
   RecRowCtx cx = mkctx(L, nl, t, seeds, ns, "IN", "2026-11-29");
-  cx.regionName = "India";
   cx.lowMem = low;
   *nh = recs_rows_build(&cx, home, 160);
   *nd = recs_rows_build_kind(&cx, kind, home, *nh, d, low ? 26 : 44);

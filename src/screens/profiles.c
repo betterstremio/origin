@@ -88,7 +88,6 @@ static void leave_for(int index) {
   prof_select(index);
   board_invalidate_all();
   topNav.idx = NAV_HOME;
-  extern void app_go_tab(Scr s);
   int home = SCR == SCR_HOME;
   app_go_tab(SCR_HOME); /* (Back does not go to the pages the last profile had open) */
   if (home)

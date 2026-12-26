@@ -1404,6 +1404,7 @@ static struct {
   GLuint tex;
   Uint32 t0;
 } fades[FADE_N];
+static unsigned fadeFrame; /* the last frame that drew a picture still fading in */
 void gfx_tex_fade_in(GLuint t) {
   if (!t)
     return;
@@ -1421,7 +1422,11 @@ float gfx_tex_fade(GLuint t) {
     fades[i].tex = 0;
     return 1;
   }
+  fadeFrame = gfx_frame();
   return 1 - (1 - x) * (1 - x); /* ease out */
+}
+int gfx_fading(void) {
+  return fadeFrame && fadeFrame == gfx_frame();
 }
 void gfx_tex_free(GLuint t) {
   if (!t)

@@ -1145,7 +1145,14 @@ void p2p_pump(void) {
       n = E->files(R.ih, files, cap);
     if (n > cap)
       n = cap;
-    int idx = files && n > 0 ? pick_file(files, n, R.want) : -1;
+    if (!files || n < 0) { /* no memory for the list, or the engine let go of it between the two calls */
+      free(files);
+      fprintf(stderr, "[p2p] %s: its file list could not be read\n", R.ih);
+      E->remove(R.ih);
+      fail(T("Couldn’t start the P2P engine"));
+      return;
+    }
+    int idx = n > 0 ? pick_file(files, n, R.want) : -1;
     uint64_t size = idx >= 0 ? files[idx].size : 0;
     free(files);
     if (idx < 0) {

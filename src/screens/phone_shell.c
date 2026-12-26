@@ -98,7 +98,6 @@ static void tab_act(int scr, int b) {
   phone_go_tab(scr);
 }
 void phone_go_tab(int scr) {
-  extern void app_go_tab(Scr s);
   if (scr == SCR_SEARCH &&
       SCR != SCR_SEARCH) /* from Live TV, Search looks among the channels; from anywhere else not */
     search_set_live_only(SCR == SCR_DISC && board_is_live());
@@ -410,6 +409,9 @@ void phone_update_dot(float cx, float cy) {
   gfx_circle(cx, cy, 6, RGB(18, 18, 20));
   gfx_circle(cx, cy, 4.5f, ACC | 0xff000000u);
 }
+float phone_button_w(const char *label) {
+  return text_width(label, PH_TX_BODY, 700, 0) + 20 + 6 + 2 * 12 + 1;
+}
 float phone_button(const char *label, const char *icon, float x, float y, float w, float h, int primary, HitFn act,
                    int a, int b) {
   float tw = label && *label ? text_width(label, PH_TX_BODY, 700, 0) : 0, iw = icon ? 20 : 0,
@@ -417,7 +419,7 @@ float phone_button(const char *label, const char *icon, float x, float y, float 
   if (w <= 0)
     w = tw + iw + gap + 32;
   /* the label is held inside the button (a longer translation is cut with an ellipsis, never drawn past its edge) */
-  float room = w - 2 * 12 - iw - gap, maxw = 0;
+  float room = w - 2 * 8 - iw - gap, maxw = 0;
   if (tw > 0 && tw > room) {
     if (room < 16) {
       tw = 0;
