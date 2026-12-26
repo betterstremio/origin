@@ -87,13 +87,6 @@ static float guide_h(void) {
 static float per_min(void) {
   return wide() ? 5.0f : 3.4f;
 }
-static void hhmm(time_t t, char *out, size_t cap) {
-  struct tm tm;
-  if (!localtime_r(&t, &tm))
-    snprintf(out, cap, "--:--");
-  else
-    clock_hm(out, cap, tm.tm_hour, tm.tm_min);
-}
 
 /* ---- what a finger does ---- */
 static void tops(void) {
@@ -184,8 +177,8 @@ static void show_act(int col, int k) {
     return;
   }
   char a[8], b[8], line[240];
-  hhmm(s[k].start, a, sizeof a);
-  hhmm(s[k].stop, b, sizeof b);
+  live_hhmm(s[k].start, a, sizeof a);
+  live_hhmm(s[k].stop, b, sizeof b);
   snprintf(line, sizeof line, "%s \xe2\x80\x93 %s  \xc2\xb7  %s", a, b, s[k].title);
   toast(line, 2800, NULL);
 }
@@ -322,7 +315,7 @@ static void bar_draw(const LiveRow *r) {
     float cy = phone_content_top() + 22, x = left_x();
     char name[96];
     const char *from;
-    livelist_title(r ? r->title : "Live TV", name, sizeof name, &from);
+    live_title(r ? r->title : T("Live TV"), name, sizeof name, &from);
     text_draw(name, x, cy - text_line_height(22) / 2.0f, 22, 800, PH_TXT, -0.4f, SB_W - x - PH_M - 60, ALIGN_LEFT);
     bar_button(SB_W - PH_M - 36, cy, "ph_guide", V.view == V_GUIDE, view_act);
     return;
@@ -344,7 +337,7 @@ static int many_sources(void) {
     const char *from;
     if (!board_live_row(cats[i], &r))
       continue;
-    livelist_title(T(r.title), name, sizeof name, &from);
+    live_title(T(r.title), name, sizeof name, &from);
     if (!*from)
       continue;
     if (first)
@@ -374,7 +367,7 @@ static void chips_draw(int row) {
       continue;
     char name[96];
     const char *from;
-    livelist_title(T(r.title), name, sizeof name, &from);
+    live_title(T(r.title), name, sizeof name, &from);
     float nw = text_width(name, PH_TX_BODY, 600, 0), fw = many && *from ? text_width(from, PH_TX_SMALL, 500, 0) + 6 : 0;
     if (nw > 200)
       nw = 200;
@@ -416,7 +409,7 @@ static void cats_draw(int row, float x, float w, float top, float bottom) {
       continue;
     char name[96];
     const char *from;
-    livelist_title(T(r.title), name, sizeof name, &from);
+    live_title(T(r.title), name, sizeof name, &from);
     int on = cats[i] == row, pr = touch_pressed(NULL, cat_act, cats[i], 0);
     if (on || pr)
       gfx_rrect(x, y + 2, w, CAT_H - 4, 12, on ? WHITE_A(34) : WHITE_A(20));
@@ -462,7 +455,7 @@ static void channel_draw(const Item *it, int i, float x, float y, float w, float
   }
   if (nx) {
     char t[8], line[128];
-    hhmm(nx->start, t, sizeof t);
+    live_hhmm(nx->start, t, sizeof t);
     snprintf(line, sizeof line, "%s  %s", t, nx->title);
     text_draw(line, tx, ty, PH_TX_SMALL, 500, RGBA(0xf2, 0xf1, 0xf6, 120), 0, x + w - tx, ALIGN_LEFT);
   }
@@ -528,7 +521,7 @@ static void guide_draw(int row, const LiveRow *r, float x, float w, float top, f
       break;
     if (tx < gx - 60)
       continue;
-    hhmm(t, t0, sizeof t0);
+    live_hhmm(t, t0, sizeof t0);
     text_draw(t0, tx + 6, top + (G_TIMES - text_line_height(PH_TX_SMALL)) / 2, PH_TX_SMALL, 600, PH_TXT2, 0, 0,
               ALIGN_LEFT);
     gfx_rect(tx, top + 8, 1, bottom - top - 8, WHITE_A(20));
@@ -584,7 +577,7 @@ static void guide_draw(int row, const LiveRow *r, float x, float w, float top, f
         float l1 = text_line_height(PH_TX_SMALL + 1), ty = y + (h - l1 - text_line_height(11) - 2) / 2;
         text_draw(s[k].title, tx, ty, PH_TX_SMALL + 1, 600, live ? PH_TXT : RGBA(0xf2, 0xf1, 0xf6, 215), 0, tw,
                   ALIGN_LEFT);
-        hhmm(s[k].start, t0, sizeof t0);
+        live_hhmm(s[k].start, t0, sizeof t0);
         text_draw(t0, tx, ty + l1 + 2, 11, 500, PH_TXT2, 0, tw, ALIGN_LEFT);
       }
       hit_act(a, y, b - a, h, show_act, i, k);

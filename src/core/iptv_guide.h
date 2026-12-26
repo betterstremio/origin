@@ -15,3 +15,5 @@ typedef struct {
   time_t start, stop;
 } IptvShow;
 int iptv_guide_shows(const IptvGuide *guide, const char *id, time_t from, IptvShow *out, int max);
+/* what the guide says of a channel's show that starts then, as much as fits: 1, or 0 when it says nothing */
+int iptv_guide_desc(const IptvGuide *guide, const char *id, time_t start, char *out, size_t cap);

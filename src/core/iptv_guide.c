@@ -13,6 +13,7 @@
    sscanf and a timegm for each time made that 0.3 s on a desktop, seconds on a TV). */
 typedef struct {
   char *id, *title;
+  const char *rest; /* the programme's text after its title, read only when it is asked for */
   time_t start, stop;
 } Show;
 struct IptvGuide {
@@ -155,6 +156,7 @@ static int programme(char *p, Show *show) {
   if (!end || end == p)
     return 0;
   *end = 0;
+  show->rest = end + 8;
   unescape(show->id);
   p += strspn(p, " \t\r\n");
   if (!strncmp(p, "<![CDATA[", 9) && (end = strstr(p, "]]>"))) { /* (text as it is) */
@@ -264,6 +266,40 @@ int iptv_guide_shows(const IptvGuide *g, const char *id, time_t from, IptvShow *
     if (g->shows[i].stop > from)
       out[n++] = (IptvShow){ g->shows[i].title, g->shows[i].start, g->shows[i].stop };
   return n;
+}
+int iptv_guide_desc(const IptvGuide *g, const char *id, time_t start, char *out, size_t cap) {
+  if (!cap)
+    return 0;
+  *out = 0;
+  if (!g || !id || !*id)
+    return 0;
+  for (int i = first_show(g, id); i < g->n && !strcmp(id, g->shows[i].id); i++) {
+    if (g->shows[i].start != start)
+      continue;
+    const char *p = strstr(g->shows[i].rest, "<desc"), *end = p ? strstr(p, "</desc>") : NULL;
+    if (!end || !(p = strchr(p, '>')) || p > end)
+      return 0;
+    p++;
+    p += strspn(p, " \t\r\n");
+    int raw = !strncmp(p, "<![CDATA[", 9);
+    if (raw) {
+      p += 9;
+      const char *e = strstr(p, "]]>");
+      end = e && e < end ? e : end;
+    }
+    size_t n = end > p ? (size_t)(end - p) : 0;
+    if (n >= cap) {
+      n = cap - 1;
+      while (n && ((unsigned char)p[n] & 0xc0) == 0x80)
+        n--; /* (never half a letter) */
+    }
+    memcpy(out, p, n);
+    out[n] = 0;
+    if (!raw)
+      unescape(out);
+    return *out != 0;
+  }
+  return 0;
 }
 static int format_shows(const IptvGuide *g, const char *id, time_t now, char *out, size_t cap, int skip, int limit) {
   if (!cap)

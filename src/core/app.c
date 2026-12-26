@@ -869,6 +869,10 @@ static int tab_of(Scr s) { /* the bar's item for a page, -1 none */
          : s == SCR_SET  ? NAV_SET
                          : -1;
 }
+static int tab_now(void) { /* the bar's item for the page on screen (a channel's page: Live TV's) */
+  extern int detail_is_channel(void);
+  return SCR == SCR_DETAIL && liveVis && detail_is_channel() ? NAV_LIVE : tab_of(tab_scr());
+}
 static Scr chipScr(int i) {
   return i == NAV_SEARCH                                                             ? SCR_SEARCH
          : i == NAV_HOME                                                             ? SCR_HOME
@@ -877,7 +881,7 @@ static Scr chipScr(int i) {
                                                                                      : SCR_SET;
 }
 static int chipCur(int i) {
-  return tab_of(tab_scr()) == i;
+  return tab_now() == i;
 }
 #if !SB_PRECISE_POINTER_NAV
 static int chipFocused(int i) {
@@ -984,10 +988,10 @@ void topnav_switch(int i) {
   i = i < 0 ? 0 : i > NAV_SET ? NAV_SET : i;
   if (i == NAV_SHOWS || i == NAV_MOVIES || i == NAV_ANIME || i == NAV_CATALOGUE || i == NAV_LIVE)
     board_disc_type_set(i == NAV_SHOWS ? 1 : i == NAV_MOVIES ? 2 : i == NAV_ANIME ? 4 : i == NAV_LIVE ? 5 : 3); /* a board per tab */
-  if (i == topNav.idx && (app_is_board(SCR) || SCR == SCR_SEARCH || SCR == SCR_SET) && tab_of(tab_scr()) == i)
+  if (i == topNav.idx && (app_is_board(SCR) || SCR == SCR_SEARCH || SCR == SCR_SET) && tab_now() == i)
     return;
   {
-    int cs = tab_of(tab_scr());
+    int cs = tab_now();
     if (i == NAV_SEARCH || i == NAV_SET) {
       navf.kind = NAV_ZOOM;
       navf.x = topNav.chipX[i] + topNav.chipW[i] / 2;
@@ -1010,7 +1014,7 @@ static void topnav_flush(int drop) {
   if (drop)
     return;
   if (!chipOn(w)) { /* Live TV's addon went while the pill travelled: the pill back on the page's own tab */
-    int c = tab_of(tab_scr());
+    int c = tab_now();
     topNav.idx = c >= 0 && chipOn(c) ? c : NAV_HOME;
     topnav_paint();
     return;
@@ -1081,7 +1085,7 @@ static int topnav_key(int k) {
         topnav_enter_content();
         return 1;
       }
-      int c = tab_of(tab_scr()); /* Down from Search: into the page you are on */
+      int c = tab_now(); /* Down from Search: into the page you are on */
       if (c >= 0 && c <= NAV_LIB)
         topNav.idx = c;
     }
@@ -1132,7 +1136,7 @@ static void chip_act(int i, int b) {
   topNav.idx = i;
   if (i == NAV_SEARCH)
     topnav_key(K_OK); /* opens it, the highlight inside */
-  else if (i != tab_of(tab_scr()) || !app_is_board(SCR)) {
+  else if (i != tab_now() || !app_is_board(SCR)) {
     topNav.idx = -1;
     topnav_switch(i);
   } else
@@ -1807,7 +1811,7 @@ void app_back(void) {
   }
   if (topNav.want >= 0) {
     topnav_flush(1);
-    topNav.idx = tab_of(tab_scr());
+    topNav.idx = tab_now();
     topnav_paint();
     return;
   } /* Back while the pill travels: it returns */
@@ -2141,7 +2145,7 @@ static int ptr_tremor(double now) {
 static void ptr_nav_back(void) {
   if (topNav.want >= 0)
     return;
-  int c = tab_of(tab_scr());
+  int c = tab_now();
   if (c >= NAV_HOME && c <= NAV_LIB && topNav.idx != c) {
     topNav.idx = c;
     topnav_paint();

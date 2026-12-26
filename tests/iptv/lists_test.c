@@ -399,6 +399,17 @@ int main(void) {
   pump();
   CHECK(got && got->n == 1 && !gotMore && strstr(got->items[0].id, newId));
   clear_got();
+  { /* a channel by its id: its category and playlist, a favourite made and undone with its number and folder kept */
+    char group[64], list[64];
+    IptvChoice was;
+    CHECK(iptv_channel_facts(protectedId, group, sizeof group, list, sizeof list) && *list);
+    CHECK(!iptv_channel_facts("iptv:aaaaaaaa:000000000000", group, sizeof group, list, sizeof list) && !*list);
+    CHECK(iptv_channel_favorite(protectedId, -1) == 1 && iptv_channel_favorite(protectedId, 0) == 0);
+    CHECK(iptv_choice(LID, 0, 0, &was) && !was.favorite && was.number == 72 && *was.folder);
+    CHECK(iptv_channel_favorite(protectedId, -1) == 0 && iptv_channel_favorite(protectedId, 1) == 1);
+    CHECK(iptv_choice(LID, 0, 0, &was) && was.favorite && was.number == 72);
+    CHECK(!iptv_channel_favorite("tt0111161", 1));
+  }
   CHECK(iptv_live_defs(defs, 40, "iptv:aaaaaaaa") == 5);
   pref.hidden = 1;
   CHECK(iptv_customize(LID, 0, 0, &pref));
@@ -419,6 +430,11 @@ int main(void) {
   CHECK(iptv_pin(LID, IPTV_PIN_SET, "4862"));
   CHECK(iptv_info(0, &in) && in.locked && in.protectedList);
   CHECK(!iptv_allowed(protectedId) && !iptv_meta(protectedId));
+  {
+    char group[64], list[64];
+    CHECK(!iptv_channel_facts(protectedId, group, sizeof group, list, sizeof list) && !*group && !*list);
+    CHECK(!iptv_channel_favorite(protectedId, 0));
+  }
   CHECK(!iptv_order_count(LID, -1) && !iptv_customize(LID, 0, 0, &pref));
   CHECK(!iptv_live_defs(defs, 40, "iptv:aaaaaaaa"));
   iptv_catalog(defs[1].url, 0, 10, 0, on_items, NULL);
@@ -456,9 +472,11 @@ int main(void) {
   CHECK(!iptv_guide_read((const unsigned char *)xml, 60, sample));
   /* what guides out there hold: numeric references, CDATA, times without seconds or with a named zone, gzip */
   const char *wild = "<tv><programme start='203001010900' stop='20300101110000 UTC' channel='a&#38;b'>"
-                     "<title>Don&#039;t &#x4C;ook &#233;t&#xE9; &#8364; &#0; &#xD800; &#38</title></programme>"
+                     "<title>Don&#039;t &#x4C;ook &#233;t&#xE9; &#8364; &#0; &#xD800; &#38</title>"
+                     "<desc lang='en'> Caf&#233; &amp; more </desc></programme>"
                      "<programme start='20300101110000 -0130' stop='20300101160000 GMT' channel='a&amp;b'>"
-                     "<title><![CDATA[Tom & Jerry <live> &amp;]]></title></programme></tv>";
+                     "<title><![CDATA[Tom & Jerry <live> &amp;]]></title>"
+                     "<desc><![CDATA[<b>&amp;]]></desc></programme></tv>";
   for (int gz = 0; gz < 2; gz++) {
     unsigned char packed[2000];
     size_t pn = strlen(wild);
@@ -484,6 +502,12 @@ int main(void) {
     CHECK(!strcmp(shows[0].title, "Don't Look \xc3\xa9t\xc3\xa9 \xe2\x82\xac &#0; &#xD800; &#38"));
     CHECK(shows[0].start == sample - 1800 && shows[0].stop == sample + 5400);
     CHECK(!strcmp(shows[1].title, "Tom & Jerry <live> &amp;") && shows[1].start == sample + 10800);
+    char said[64];
+    CHECK(iptv_guide_desc(guide, "a&b", shows[0].start, said, sizeof said) && !strcmp(said, "Caf\xc3\xa9 & more "));
+    CHECK(iptv_guide_desc(guide, "a&b", shows[1].start, said, sizeof said) && !strcmp(said, "<b>&amp;"));
+    CHECK(iptv_guide_desc(guide, "a&b", shows[1].start, said, 4) && !strcmp(said, "<b>"));
+    CHECK(!iptv_guide_desc(guide, "a&b", shows[1].start + 1, said, sizeof said) && !*said);
+    CHECK(!iptv_guide_desc(guide, "b", shows[1].start, said, sizeof said));
     iptv_guide_free(guide);
   }
   for (int k = 0; k < 3000; k++) { /* every time as timegm reads it, whatever the date and the zone */

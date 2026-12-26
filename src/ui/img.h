@@ -9,6 +9,8 @@
 #define FIT_CONTAIN \
   4 /* img_get_shaped's fit 4: the whole picture at its own aspect, centred, on a plate (a channel's logo) */
 
+#define FIT_LOGO (-2) /* img_get_logo's copies */
+
 int img_init(const char *cacheDir);
 /* w,h = the size the picture is shown at (layout units); the decode scales to cover it. Returns the
    texture or 0. Also reports the texture's own aspect so the caller can cover-crop. */
@@ -30,6 +32,10 @@ int img_back_shaped(const char *url, int w, int h, float radius,
 int img_seen_shaped(const char *url, int w, int h, float radius, int fit); /* it had a texture before (a hash find, no disk) */
 int img_idle(void); /* no picture waits to load */
 GLuint img_get_sized(const char *url, int w, int h, float *aspect); /* its own copy at this size */
+/* a channel's logo, whole, no larger than w x h (not cropped, not stretched: its own aspect), and what it needs behind
+   it. A copy of its own at each size; 0 while it loads (look is then all 0) */
+GLuint img_get_logo(const char *url, int w, int h, float *aspect, LogoLook *look);
+int img_logo_failed(const char *url, int w, int h);
 void img_drop_shaped(const char *url, int w, int h, float radius, int fit); /* its texture freed now (not wanted) */
 int img_palette(const char *url, int w, int h, int alpha, Palette *out); /* 1 ready, 0 loading, -1 failed */
 int img_failed(const char *url); /* 1 when the picture could not be loaded */

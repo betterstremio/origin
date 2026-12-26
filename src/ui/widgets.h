@@ -107,6 +107,7 @@ float lift_begin_z(unsigned long long key, int focused, float hold, float x, flo
 void lift_end(unsigned long long key, float x, float y, float w, float h, float r);
 /* the accent outline of a focused tile, fading in with its lift (between lift_begin and lift_end) */
 void lift_ring(unsigned long long key, float x, float y, float w, float h, float r);
+float lift_of(unsigned long long key); /* how far up it is, 0 at rest */
 void lift_tick(float dt); /* once a frame, from the app */
 
 /* the hold-OK line: runs once around a rounded box, a few px outside its edge, over a faint track */

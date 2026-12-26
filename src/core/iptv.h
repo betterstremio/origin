@@ -30,6 +30,8 @@ typedef struct {
   int ngroups;
   int skipped; /* entries left out: an address that is not http or https, or none */
   int truncated; /* a cap above was reached: this is the start of a larger playlist */
+  int *slots; /* iptv_find's table: a channel's place + 1 by its id (0: empty; NULL: no memory, each is looked at) */
+  unsigned nslots;
 } IptvList;
 
 /* The channels of an M3U text. listId: 8 hex digits naming the playlist, in every id made (a playlist's channels never

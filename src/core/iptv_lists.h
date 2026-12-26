@@ -41,7 +41,7 @@ unsigned iptv_phone_generation(void); /* bumps when a playlist came in from the 
    playlists themselves, changed: the Live TV tab's rows are made again */
 unsigned iptv_tick(int busy);
 unsigned iptv_generation(void);
-unsigned iptv_clock_generation(void); /* the part of it that is the minute moving on (what is on may have changed) */
+unsigned iptv_clock_generation(void); /* the part of it that is only what is on: the minute moving on, a guide read */
 
 /* Display positions, zero based. Group -1 edits categories. Move to a final position,
    or pass -1 for both positions to restore the provider order for this row. */
@@ -66,6 +66,11 @@ int iptv_guide_set(const char *id, const char *url);
 /* a channel's shows from its playlist's guide that end after from, in order (the Live TV list and its guide); 0 when
    the playlist has no guide or none for it. The titles point into the guide: copy them before the next frame */
 int iptv_channel_shows(const char *channelId, time_t from, IptvShow *out, int max);
+int iptv_channel_desc(const char *channelId, time_t start, char *out, size_t cap); /* and what it says of one of them */
+/* a channel's category ("" none) and playlist: 1, or 0 when its playlist is gone or locked */
+int iptv_channel_facts(const char *channelId, char *group, size_t gcap, char *list, size_t lcap);
+/* a favourite of the channel editor's: asked (set -1), or made one (1) or not (0), its other choices kept */
+int iptv_channel_favorite(const char *channelId, int set);
 
 /* ---- Live TV ---- */
 /* the rows of the Live TV tab for the playlists: want is the tab's choice of source ("" all, "iptv:<id>" one playlist;

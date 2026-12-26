@@ -204,6 +204,12 @@ static void ids(void) {
       same++;
   }
   CHECK(same == 300);
+  for (int i = 0; i < a.n; i++) /* and each is found where it is, with the table or without it */
+    CHECK(iptv_find(&a, a.ch[i].id) == i);
+  CHECK(a.nslots >= 600 && iptv_find(&a, "iptv:" LID ":000000000000") < 0 && iptv_find(&a, "") < 0);
+  free(a.slots);
+  a.slots = NULL;
+  CHECK(iptv_find(&a, a.ch[299].id) == 299 && iptv_find(&a, "x") < 0);
   for (int i = 0; i < a.n; i += 7) /* all different, all well formed */
     CHECK(strlen(a.ch[i].id) == 26 && !strncmp(a.ch[i].id, "iptv:" LID ":", 14));
   for (int i = 1; i < 50; i++)
