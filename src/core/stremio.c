@@ -1960,6 +1960,11 @@ typedef struct {
   int nb, bi;
 } MetaReq;
 static void meta_try(MetaReq *r);
+/* a title's details, and not an addon's way of saying it has none: {"meta":{}} (an empty object, which the addon
+   examples answer with) */
+static int meta_real(const cJSON *m) {
+  return cJSON_IsObject(m) && (js_str(m, "id", "")[0] || js_str(m, "name", "")[0]);
+}
 static void meta_done(MetaReq *r, cJSON *m) {
   if (r->prefetch || !r->fresh)
     r->cb(m, r->ud);
@@ -1970,7 +1975,7 @@ static void on_meta(int st, const unsigned char *b, size_t n, void *ud) {
   cJSON *j = st == 200 ? net_json(b) : NULL;
   cJSON *m = j ? cJSON_DetachItemFromObjectCaseSensitive(j, "meta") : NULL;
   net_json_free(j);
-  if (!cJSON_IsObject(m)) {
+  if (!meta_real(m)) {
     cJSON_Delete(m);
     meta_try(r);
     return;
@@ -2011,6 +2016,10 @@ static void on_meta_disk(int st, const unsigned char *b, size_t n, void *ud) {
     cJSON_Delete(c);
     c = m;
   } /* written as the answer came */
+  if (!meta_real(c)) { /* (an older build kept those too) */
+    cJSON_Delete(c);
+    c = NULL;
+  }
   if (h.maxAge > 0 && cJSON_IsObject(c)) {
     char ck[128], cp[1200];
     snprintf(ck, sizeof ck, "meta:%s", r->key);
@@ -2226,8 +2235,11 @@ void lib_save(cJSON *it) {
   lib_store(it, 1, 0);
 }
 static void set_str(cJSON *o, const char *k, const char *v) {
+  cJSON *s = cJSON_CreateString(v ? v : ""); /* (made first: v may be the very text that goes) */
+  if (!s)
+    return;
   cJSON_DeleteItemFromObjectCaseSensitive(o, k);
-  cJSON_AddStringToObject(o, k, v ? v : "");
+  cJSON_AddItemToObject(o, k, s);
 }
 static void set_bool(cJSON *o, const char *k, int v) {
   cJSON_DeleteItemFromObjectCaseSensitive(o, k);
@@ -3653,12 +3665,10 @@ static int magnet_url(const char *m, char *out, size_t cap) {
   if (!x)
     return 0;
   x += 12;
-  int n = 0;
-  while (n < 40 && ((x[n] >= '0' && x[n] <= '9') || (x[n] >= 'a' && x[n] <= 'f') || (x[n] >= 'A' && x[n] <= 'F')))
-    n++;
-  if (n != 40)
+  char ih[41];
+  if (!sb_magnet_hash(x, ih))
     return 0;
-  int o = snprintf(out, cap, "p2p://%.40s/?", x), nt = 0;
+  int o = snprintf(out, cap, "p2p://%s/?", ih), nt = 0;
   for (const char *t = strstr(m, "tr="); t && nt < 12; t = strstr(t + 3, "tr=")) {
     if (t[-1] != '&' && t[-1] != '?')
       continue;

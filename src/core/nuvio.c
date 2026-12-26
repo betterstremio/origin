@@ -105,6 +105,7 @@ static double now_ms(void) {
   "This build has no Nuvio keys, so it cannot sign in to Nuvio. Use the official release or add your keys (docs/building.md)"
 #define NV_NO_ROUTE \
   "Can\xe2\x80\x99t reach Nuvio from this network. Check the connection or try another network, then try again"
+#define NV_LOGOUT "/auth/v1/logout"
 enum { BEAR_KEY, BEAR_USER, BEAR_QR };
 typedef void (*RawCb)(int st, const cJSON *j, void *ud);
 typedef void (*BodyCb)(int st, const unsigned char *b, size_t n,
@@ -113,12 +114,15 @@ typedef struct NvReq {
   char path[400];
   char *body;
   int bear, retried, fb, get;
+  int sess; /* sessGen when it was asked */
+  char *tok; /* the logout: its session's own token, not the one in use by the time it goes out again */
   RawCb cb;
   BodyCb bcb;
   void *ud;
 } NvReq;
 static char qrBearer[2048];
 static int lost;
+static int sessGen = 1; /* moves with every sign-in and sign-out: which session a request, or a renewal, belongs to */
 static void send_req(NvReq *r);
 static void refresh_then(NvReq *r);
 static void finish(NvReq *r, int st, const cJSON *j) {
@@ -127,16 +131,22 @@ static void finish(NvReq *r, int st, const cJSON *j) {
   else if (r->cb)
     r->cb(st, j, r->ud);
   free(r->body);
+  free(r->tok);
   free(r);
 }
 static void on_resp(int st, const unsigned char *b, size_t n, void *ud) {
   NvReq *r = ud;
+  if (r->bear == BEAR_USER && r->sess != sessGen && !r->tok) {
+    finish(r, 401, NULL); /* (that account has been signed out: what was asked for it is for nobody, and is not asked
+                             again with the next account's token) */
+    return;
+  }
   if ((st == 0 || st == 408 || st >= 500) && !r->fb && nvFallback[0]) {
     r->fb = 1;
     send_req(r);
     return;
   } /* the second address on a network failure or a server error */
-  if (st == 401 && r->bear == BEAR_USER && !r->retried) {
+  if (st == 401 && r->bear == BEAR_USER && !r->retried && !r->tok) {
     r->retried = 1;
     refresh_then(r);
     return;
@@ -146,6 +156,7 @@ static void on_resp(int st, const unsigned char *b, size_t n, void *ud) {
   if (r->bcb) {
     r->bcb(st, b, n, r->ud);
     free(r->body);
+    free(r->tok);
     free(r);
     return;
   }
@@ -155,8 +166,13 @@ static void on_resp(int st, const unsigned char *b, size_t n, void *ud) {
 }
 static void send_req(NvReq *r) {
   char url[700], hdr[3000];
+  if (!r->tok && !strcmp(r->path, NV_LOGOUT))
+    r->tok = strdup(store_get("nvAccess", ""));
   snprintf(url, sizeof url, "%s%s", r->fb ? nvFallback : nvUrl, r->path);
-  const char *bearer = r->bear == BEAR_USER ? store_get("nvAccess", nvKey) : r->bear == BEAR_QR ? qrBearer : nvKey;
+  const char *bearer = r->tok                 ? r->tok
+                       : r->bear == BEAR_USER ? store_get("nvAccess", nvKey)
+                       : r->bear == BEAR_QR   ? qrBearer
+                                              : nvKey;
   snprintf(hdr, sizeof hdr, "apikey: %s\nAuthorization: Bearer %s\nAccept: application/json", nvKey, bearer);
   if (r->get)
     net_send("GET", url, hdr, "", 0, 25000, on_resp, r);
@@ -169,6 +185,7 @@ static void post_str(const char *path, char *bodyOwned, int bear, RawCb cb, Body
   snprintf(r->path, sizeof r->path, "%s", path);
   r->body = bodyOwned;
   r->bear = bear;
+  r->sess = sessGen;
   r->cb = cb;
   r->bcb = bcb;
   r->ud = ud;
@@ -199,6 +216,7 @@ static void table_get(const char *table, const char *query, RawCb cb,
   r->body = strdup("");
   r->get = 1;
   r->bear = BEAR_USER;
+  r->sess = sessGen;
   r->cb = cb;
   r->ud = ud;
   if (!nv_configured() || nv_no_keys() || !store_get("nvRefresh", NULL) || lost) {
@@ -250,12 +268,27 @@ static void keep_tokens(const cJSON *j) {
   store_flush();
 }
 static void on_refresh(int st, const cJSON *j, void *ud) {
-  (void)ud;
   refreshing = 0;
-  int ok = st == 200 && js_str(j, "access_token", NULL);
+  int ok = st == 200 && js_str(j, "access_token", NULL), refused = st == 400 || st == 401 || st == 403;
+  if ((int)(intptr_t)ud != sessGen) { /* signed out (or in as somebody else) since: that session is not kept again, and
+                                         only its logout still goes out */
+    int n = nWaiting;
+    NvReq *w[64];
+    memcpy(w, waiting, sizeof(NvReq *) * n);
+    nWaiting = 0;
+    for (int i = 0; i < n; i++) {
+      if (w[i]->sess == sessGen)
+        refresh_then(w[i]); /* the new session's own */
+      else if (ok && !strcmp(w[i]->path, NV_LOGOUT) && (w[i]->tok = strdup(js_str(j, "access_token", ""))))
+        send_req(w[i]);
+      else
+        finish(w[i], ok || refused ? 401 : 0, NULL);
+    }
+    return;
+  }
   if (ok)
     keep_tokens(j);
-  else if (st == 400 || st == 401 || st == 403) {
+  else if (refused) {
     lost = 1;
     fprintf(stderr, "[nuvio] the session was refused (HTTP %d): signed out\n", st);
   }
@@ -268,7 +301,7 @@ static void on_refresh(int st, const cJSON *j, void *ud) {
       w[i]->retried = 1;
       send_req(w[i]);
     } else
-      finish(w[i], st ? 401 : 0, NULL);
+      finish(w[i], refused ? 401 : 0, NULL); /* (a server that is down is not a session that ended) */
   }
 }
 static void refresh_then(NvReq *r) {
@@ -289,6 +322,7 @@ static void refresh_then(NvReq *r) {
   cJSON_Delete(b);
   q->bear = BEAR_KEY;
   q->cb = on_refresh;
+  q->ud = (void *)(intptr_t)sessGen;
   send_req(q);
 }
 
@@ -367,7 +401,8 @@ int nv_logout(void) {
   if (device_kids_active())
     return 0;
   if (store_get("nvAccess", NULL) && !lost)
-    post("/auth/v1/logout", NULL, BEAR_USER, NULL, NULL);
+    post(NV_LOGOUT, NULL, BEAR_USER, NULL, NULL); /* (sent with the token as it is now, or after its renewal) */
+  sessGen++;
   static const char *const k[] = { "nvAccess",  "nvRefresh", "nvExp",    "nvUser",  "nvProfiles",
                                    "nvProfile", "nvOwner",   "acctKind", "nvAvCat", "nvAvAt" };
   for (unsigned i = 0; i < sizeof k / sizeof *k; i++)
@@ -389,10 +424,11 @@ int nv_logout(void) {
    its usual one. Nuvio's session keys have names of their own and simply stay. A Stremio user who never adds Nuvio
    never comes here */
 static const char *const ACCT_KEYS[] = {
-  "authKey",           "user",        "addons",        "lib",        "streams",   "recsDismissed",
-  "recsDismissedTT",   "cwDismissed", "nvLastSync",    "spProfiles", "spProfile", "trackMem",
-  "watchHistoryGrant", "homeRows",    "recentSearches"
-}; /* (a Stremio account's profiles go with it) */
+  "authKey",           "user",        "addons",     "lib",        "streams",   "recsDismissed",
+  "recsDismissedTT",   "cwDismissed", "nvLastSync", "spProfiles", "spProfile", "trackMem",
+  "watchHistoryGrant", "homeRows",    "nvHomeCats", "recsLang1",  "recsLang2", "recsLang3",
+  "recsLang4",         "recsLang5",   "recsLang6",  "recsLang7",  "recsLang8", "recentSearches"
+}; /* (a Stremio account's profiles go with it. What a Nuvio profile keeps for itself, SCOPED, is all here too) */
 #define NACCT ((int)(sizeof ACCT_KEYS / sizeof *ACCT_KEYS))
 static int stremio_file(void) {
   char p[1400];
@@ -562,6 +598,7 @@ static void on_exchange(int st, const cJSON *j, void *ud) {
   const cJSON *src = js_str(j, "access_token", NULL) ? j : s;
   if (st == 200 && js_str(src, "access_token", NULL) && js_str(src, "refresh_token", NULL)) {
     lost = 0;
+    sessGen++;
     keep_tokens(j);
     store_set("acctKind", "nuvio");
     store_flush();
@@ -613,6 +650,7 @@ static void on_password(int st, const cJSON *j, void *ud) {
     return;
   if (st == 200 && js_str(j, "access_token", NULL) && js_str(j, "refresh_token", NULL)) {
     lost = 0;
+    sessGen++;
     keep_tokens(j);
     store_set("acctKind", "nuvio");
     store_flush();

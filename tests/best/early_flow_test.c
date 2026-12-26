@@ -589,6 +589,13 @@ int main(void) {
     snprintf(e.url, sizeof e.url, "https://plain.test/y.mkv");
     assert(was_skipped(&d) && !was_skipped(&e));
     assert(!first_usable_and_fresh(&b) && first_usable_and_fresh(&c));
+    double failedAt = now; /* half an hour later both are streams like any other: the connection may have been down */
+    now = failedAt + 1700;
+    assert(was_skipped(&b) && was_skipped(&d));
+    best_skip(&d); /* (failed again: counted from now) */
+    now = failedAt + 1900;
+    assert(!was_skipped(&a) && !was_skipped(&b) && first_usable_and_fresh(&b) && was_skipped(&d));
+    now = failedAt;
   }
   puts("early autoplay flow passed");
 }
