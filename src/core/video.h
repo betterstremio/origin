@@ -38,6 +38,10 @@ void video_silent_start(void); /* the next load plays once the TV says volume 0 
 int video_silent_ready(void); /* 1 when no volume-0 request waits for the TV's answer (always 1 off webOS) */
 unsigned video_load_generation(void); /* changes whenever the stream is loaded afresh, a reload after a pipeline death
                                          included (webOS; always 0 elsewhere) */
+#if SB_AUDIO_DELAY
+/* the sound this much after the picture (before it: negative), for speakers that play late: kept for every load */
+void video_set_audio_delay(int ms);
+#endif
 int video_set_rate(float rate); /* playback speed, 1 = normal; returns 1 when applied or queued, 0 when unavailable */
 int video_rate_supported(void); /* 1 when video_set_rate works here */
 int video_settling(void); /* 1 while a seek is on its way (asked, not yet done): the picture is not where it will be */

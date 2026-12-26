@@ -79,7 +79,7 @@ static struct {
 } V = { 100, 100, 100, 0, 0, 0 };
 static int awake;
 static int pauseWanted;
-static double rateWanted = 1;
+static double rateWanted = 1, audioDelay; /* audioDelay: seconds */
 
 enum {
   P_TIME = 1,
@@ -407,6 +407,7 @@ static void start_load(const char *u, double at) {
   }
   pending = 0;
   set_dbl("speed", rateWanted);
+  set_dbl("audio-delay", audioDelay);
   char o[200];
   snprintf(o, sizeof o, "start=%.3f", at > 0 ? at : 0.0);
   if (bufAhead > 0) /* Buffer ahead (#44): this file only, so a trailer after it reads the standard 150 MiB */
@@ -554,6 +555,14 @@ unsigned video_load_generation(void) {
 }
 int video_has_media(void) {
   return S.active && (S.started || S.pendingStarts > 0);
+}
+void video_set_audio_delay(int ms) {
+  double s = ms / 1000.0;
+  if (s == audioDelay)
+    return;
+  audioDelay = s;
+  if (ready()) /* (else start_load applies it) */
+    set_dbl("audio-delay", audioDelay);
 }
 int video_set_rate(float rate) {
   rateWanted = rate;
