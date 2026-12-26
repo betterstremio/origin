@@ -6,6 +6,7 @@
 #include "core/best.h"
 #include "core/json.h"
 #include "core/net.h"
+#include "core/prof.h"
 #include "core/stprof.h"
 #include "core/store.h"
 #include "platform/plat.h"
@@ -27,7 +28,8 @@ static int fails;
 
 /* ---- what the queue stands on ---- */
 static const char *dir;
-static int profile, profiles[8], nprofiles, away, status, statusAsks, best4k;
+static int profile, profiles[8], nprofiles, away, status, statusAsks, titleAsked;
+static long long made = 100;
 static Stream offered[60];
 static int noffered;
 int form_touch(void) {
@@ -58,7 +60,13 @@ int sp_current(void) {
 int sp_local_only(void) {
   return profile > SP_MAIN;
 }
-int sp_get(int i, NvProfile *o) {
+long long sp_made(int id) {
+  return made;
+}
+int prof_count(void) {
+  return nprofiles;
+}
+int prof_get(int i, NvProfile *o) {
   if (i >= nprofiles)
     return 0;
   memset(o, 0, sizeof *o);
@@ -94,19 +102,26 @@ void best_stream_info(const Stream *s, char *out, size_t cap) {
 const char *best_res_of(const char *l) {
   return strstr(l, "4K") ? "4K" : strstr(l, "1080p") ? "1080p" : "";
 }
-/* this device plays 1080p at most; a later one wins */
+/* this device plays 1080p at most, and no AV1; a later one wins */
 const Stream *best_pick_l(const Stream *const *list, int n, double dur, const TvCaps *c, double mbps, BestRate *out,
                           const BestLangs *langs) {
   const Stream *pick = NULL;
   for (int i = 0; i < n; i++)
     if (!strstr(list[i]->name, "4K"))
       pick = list[i];
+  if (pick)
+    out->noPicture = strstr(pick->name, "AV1") != NULL;
   return pick;
+}
+/* a title's own links are only known once its details are in memory */
+void sb_meta(const char *type, const char *id, void (*cb)(cJSON *, void *), void *ud) {
+  titleAsked = 1;
+  cb(NULL, ud);
 }
 unsigned sb_streams_ex(const char *type, const char *vid, StreamPartCb part, StreamDoneCb done, StreamAnsCb ans,
                        void *ud) {
   StreamGroup g = { 0 };
-  g.n = !ans && noffered > 40 ? 40 : noffered;
+  g.n = !titleAsked ? 0 : !ans && noffered > 40 ? 40 : noffered;
   g.items = calloc(60, sizeof(Stream));
   memcpy(g.items, offered, sizeof offered);
   part(&g, 0, ud);
@@ -119,7 +134,7 @@ unsigned sb_streams(const char *type, const char *vid, StreamPartCb part, Stream
 
 /* ---- the server: a Matroska file of SIZE bytes, with ranges and an ETag; it stops after "cut" bytes when set ---- */
 enum { SIZE = 200000 };
-static int cut, lastFrom;
+static int cut, lastFrom, busy;
 static char lastUrl[64];
 static unsigned char byte_at(int i) {
   static const unsigned char magic[] = { 0x1a, 0x45, 0xdf, 0xa3 };
@@ -131,6 +146,12 @@ int net_pipe_sync(const char *url, const char *headers, int head, NetHdrSink hs,
   int from = r && strstr(headers, "If-Range: \"v1\"") ? atoi(r + 13) : 0, sent = 0;
   lastFrom = from;
   snprintf(lastUrl, sizeof lastUrl, "%s", url);
+  if (busy) {
+    hs("HTTP/1.1 503 Service Unavailable\r\n", ud);
+    hs("Content-Type: text/html\r\n", ud);
+    sink((const unsigned char *)"<html>busy</html>", 17, ud);
+    return 503;
+  }
   hs(from ? "HTTP/1.1 206 Partial Content\r\n" : "HTTP/1.1 200 OK\r\n", ud);
   hs("Content-Type: video/x-matroska\r\n", ud);
   hs("ETag: \"v1\"\r\n", ud);
@@ -228,6 +249,10 @@ int main(int argc, char **argv) {
   CHECK(settle(0) == DL_FAILED, "a cut transfer fails");
   cut = 0;
   int key = downloads_at(0)->key;
+  busy = 1;
+  downloads_retry(key);
+  CHECK(settle(0) == DL_FAILED && downloads_at(0)->bytes == 90000, "an error page takes nothing of it away");
+  busy = 0;
   downloads_retry(key);
   CHECK(settle(0) == DL_READY && lastFrom == 90000 && whole(key), "it goes on from its last byte and is whole");
   CHECK(downloads_add(&film, &s, 0) == DL_ADD_EXISTS, "the same film is not added twice");
@@ -243,9 +268,15 @@ int main(int argc, char **argv) {
   downloads_pump();
   downloads_shutdown();
   CHECK(!strcmp(read_index(), "{\"items\":[{\"key\":1,"), "a damaged list is not written over");
+  SDL_Delay(5100); /* (it is tried again after 5 seconds) */
+  char odd[] = "{\"items\":[{\"key\":1,\"id\":\"tt1\",\"vid\":\"tt1\"}],\"next\":2}";
+  write_index(odd);
+  CHECK(downloads_count() == 0, "one with an entry that is nobody's is not read either");
+  downloads_shutdown();
+  CHECK(!strcmp(read_index(), odd), "nor written over");
   write_index(good);
   free(good);
-  SDL_Delay(5100); /* (it is tried again after 5 seconds) */
+  SDL_Delay(5100);
   CHECK(downloads_count() == 1 && whole(key), "the list is back once it can be read");
 
   /* profiles: each sees its own, and a removed one's go with it */
@@ -269,7 +300,12 @@ int main(int argc, char **argv) {
   CHECK(whole(key), "and only that");
   nprofiles = 2, profile = 2;
   CHECK(downloads_count() == 0, "a new profile with the same number starts empty");
+  CHECK(downloads_add(&kept, &s, 0) == DL_ADD_OK && settle(0) == DL_READY && downloads_count() == 1, "it saves one");
+  made = 200; /* (that one removed and another made while the queue was not looking) */
+  CHECK(downloads_count() == 0, "a later one with its number does not see it");
   nprofiles = 0, profile = 0;
+  SDL_Delay(1000);
+  downloads_pump();
 
   /* an episode's source: what this device cannot play is never taken, and the whole list is read */
   for (int i = 0; i < 50; i++)
@@ -277,12 +313,47 @@ int main(int argc, char **argv) {
   noffered = 50;
   Download ep = item("tt3", "tt3:1:1", "Show", 1, 1);
   CHECK(downloads_add(&ep, NULL, 0) == DL_ADD_OK && settle(1) == DL_UNAVAILABLE, "only unplayable sources: none");
+  offered[49] = src("E AV1 1080p", "https://x/av1.mkv");
+  downloads_retry(downloads_at(1)->key);
+  CHECK(settle(1) == DL_UNAVAILABLE, "nor one whose picture cannot be shown");
   offered[49] = src("E 1080p", "https://x/ep.mkv");
+  offered[48] = src("E AV1 1080p", "https://x/av1.mkv");
   downloads_retry(downloads_at(1)->key);
   CHECK(settle(1) == DL_READY && !strcmp(lastUrl, "https://x/ep.mkv"), "the last source of a long list is found");
   Download ep2 = item("tt3", "tt3:1:2", "La serie", 1, 2);
   CHECK(downloads_add(&ep2, NULL, 0) == DL_ADD_OK && !strcmp(downloads_at(2)->title, "Show"), "one title per show");
   downloads_remove(downloads_at(2)->key);
+
+  /* a source the user chose is found again after a restart: by its link, never by words two of them share */
+  for (int i = 0; i < 50; i++)
+    offered[i] = src("Same words", i == 30 ? "https://x/chosen.mkv" : "https://x/other.mkv");
+  Stream chosen = src("Same words", "https://x/chosen.mkv"), gone = src("Same words", "https://x/gone.mkv");
+  Download a = item("tt4", "tt4", "A", -1, 0), b = item("tt5", "tt5", "B", -1, 0);
+  downloads_add(&a, &chosen, 0);
+  downloads_add(&b, &gone, 0);
+  downloads_pause(downloads_at(2)->key);
+  downloads_pause(downloads_at(3)->key);
+  downloads_shutdown();
+  downloads_count();
+  CHECK(!strstr(read_index(), "https://"), "no link is written to disk");
+  titleAsked = 0; /* (nothing in memory after a restart) */
+  downloads_retry(downloads_at(2)->key);
+  CHECK(settle(2) == DL_READY && !strcmp(lastUrl, "https://x/chosen.mkv"), "the chosen link is found again");
+  downloads_retry(downloads_at(3)->key);
+  CHECK(settle(3) == DL_UNAVAILABLE, "one of many alike is not guessed");
+
+  /* a list that cannot be saved: told, and Android is not kept busy for it */
+  snprintf(p, sizeof p, "%s/downloads/index.tmp", dir);
+  mkdir(p, 0700);
+  Download late = item("tt6", "tt6", "C", -1, 0);
+  downloads_add(&late, &s, 0);
+  CHECK(settle(4) == DL_FAILED, "it is not started");
+  SDL_Delay(1000);
+  downloads_pump();
+  CHECK(status == -2, "and nothing is asked of Android");
+  rmdir(p);
+  downloads_retry(downloads_at(4)->key);
+  CHECK(settle(4) == DL_READY, "it goes on once the list can be saved");
   downloads_shutdown();
   if (!fails)
     printf("downloads: ok\n");

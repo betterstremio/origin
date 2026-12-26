@@ -16,6 +16,7 @@ int sp_count(void); /* 0 while the account has no profiles */
 int sp_get(int i, NvProfile *out); /* the profile at list position i (index is its id, 1..SP_MAX) */
 int sp_current(void); /* the id in use, 0 when there is no list */
 const char *sp_name(void); /* the name of the one in use ("" when none) */
+long long sp_made(int id); /* when it was made: tells it from an earlier one that had its number (0: not known) */
 int sp_local_only(void); /* the one in use is not the account's own: nothing of it goes to or comes from Stremio */
 /* one more profile. With no list yet, the account's own is made first, called mainName. Returns its id, or 0 (full, or
    no name). A name already there answers with that one's id */

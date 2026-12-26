@@ -229,13 +229,10 @@ void phone_downloads_draw(float x, float w, float top, float bottom) {
   phone_button(network, NULL, x, top, networkWidth, 44, 0, wifi_act, 0, 0);
   int n = downloads_count();
   const Download **items = n ? malloc((size_t)n * sizeof *items) : NULL;
-  if (!items)
-    n = 0;
+  n = items ? downloads_list(items, n) : 0;
   long long used = 0;
-  for (int i = 0; i < n; i++) {
-    items[i] = downloads_at(i);
+  for (int i = 0; i < n; i++)
     used += items[i]->bytes;
-  }
   if (n > 1)
     qsort(items, (size_t)n, sizeof *items, compare);
   char bytes[32];

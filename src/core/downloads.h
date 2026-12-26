@@ -32,6 +32,7 @@ int downloads_eligible(const Stream *s);
 int downloads_add(const Download *item, const Stream *source, int maxResolution);
 int downloads_count(void);
 const Download *downloads_at(int i);
+int downloads_list(const Download **out, int max); /* all of them in one go; valid until the queue changes */
 const Download *downloads_get(int key);
 int downloads_waiting_wifi(void);
 int downloads_busy(void); /* one is being found or transferred */

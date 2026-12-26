@@ -7,6 +7,7 @@
 #include "core/form.h"
 #include "core/json.h"
 #include "core/net.h"
+#include "core/prof.h"
 #include "core/stprof.h"
 #include "core/store.h"
 #include "platform/plat.h"
@@ -23,7 +24,7 @@
 /* Only the app thread edits the queue and asks addons for sources. The transfer thread owns its files. */
 typedef struct {
   Download item;
-  char owner[256], hash[24], filename[256], name[256], description[512];
+  char owner[256], link[SHA256_BLOCK_SIZE * 2 + 1], hash[24], filename[256], name[256], description[512];
   unsigned long long addon;
   int exact, maxRes, refreshed;
   Stream *source; /* URLs and request headers stay in memory */
@@ -41,11 +42,12 @@ typedef struct {
 
 static Entry *entries;
 static int count, nextKey, loaded, active, allowed, background, connected;
-static int dirty;
+static int dirty, saveOk = 1;
+static Uint32 lastSaveAttempt;
 static Uint32 netChecked;
 static unsigned lookup;
 static Stream candidate;
-static int candidateFound;
+static int candidateFound, twins;
 static SDL_Thread *worker;
 static Transfer transfer;
 static char directory[448];
@@ -71,10 +73,11 @@ static int owner_key(char *out, size_t cap) {
     id = sb_user_email();
   if (!*id)
     return 0;
-  /* (a Nuvio id names its profile; a Stremio account's own profile has the plain id, the others made here add theirs)
-   */
-  int n = !acct_is_nuvio() && sp_local_only() ? snprintf(out, cap, "stremio:%s#%d", id, sp_current())
-                                              : snprintf(out, cap, "%s:%s", acct_is_nuvio() ? "nuvio" : "stremio", id);
+  /* (a Nuvio id names its profile; a Stremio account's own profile has the plain id, the others made here add their
+     number and when they were made: the number is given again once one is removed) */
+  int n = !acct_is_nuvio() && sp_local_only()
+              ? snprintf(out, cap, "stremio:%s#%d.%lld", id, sp_current(), sp_made(sp_current()))
+              : snprintf(out, cap, "%s:%s", acct_is_nuvio() ? "nuvio" : "stremio", id);
   return n > 0 && (size_t)n < cap;
 }
 
@@ -93,7 +96,7 @@ static Entry *find(int key) {
 /* one title per show, whatever language each episode was added in: the list is sorted and grouped by it */
 static void share_title(Entry *e) {
   for (const Entry *o = entries; o < e; o++)
-    if (!strcmp(o->item.id, e->item.id)) {
+    if (!strcmp(o->item.id, e->item.id) && !strcmp(o->owner, e->owner)) {
       memcpy(e->item.title, o->item.title, sizeof e->item.title);
       return;
     }
@@ -116,53 +119,85 @@ static void delete_files(int key) {
   }
 }
 
+/* what cannot be written is told as a failure and tried again when the user asks, not kept going in the back */
+static void save_failed(int err) {
+  fprintf(stderr, "[downloads] the list could not be saved: %s\n", strerror(err));
+  for (int i = 0; i < count; i++)
+    if (entries[i].item.state == DL_QUEUED)
+      entries[i].item.state = err == ENOSPC || err == EDQUOT ? DL_NO_SPACE : DL_FAILED;
+}
+
+static int add_entry(cJSON *list, const Entry *e) { /* 0: out of memory */
+  const Download *d = &e->item;
+  cJSON *o = cJSON_CreateObject();
+  if (!o || !cJSON_AddItemToArray(list, o)) {
+    cJSON_Delete(o);
+    return 0;
+  }
+  char addon[24];
+  snprintf(addon, sizeof addon, "%llu", e->addon);
+  return cJSON_AddNumberToObject(o, "key", d->key) && cJSON_AddStringToObject(o, "owner", e->owner) &&
+         cJSON_AddStringToObject(o, "id", d->id) && cJSON_AddStringToObject(o, "vid", d->vid) &&
+         cJSON_AddStringToObject(o, "type", d->type) && cJSON_AddStringToObject(o, "title", d->title) &&
+         cJSON_AddStringToObject(o, "label", d->label) && cJSON_AddNumberToObject(o, "season", d->season) &&
+         cJSON_AddNumberToObject(o, "episode", d->episode) && cJSON_AddNumberToObject(o, "state", d->state) &&
+         cJSON_AddNumberToObject(o, "position", d->position) && cJSON_AddNumberToObject(o, "maxRes", e->maxRes) &&
+         (!e->exact ||
+          (cJSON_AddStringToObject(o, "addon", addon) && cJSON_AddStringToObject(o, "link", e->link) &&
+           cJSON_AddStringToObject(o, "hash", e->hash) && cJSON_AddStringToObject(o, "filename", e->filename) &&
+           cJSON_AddStringToObject(o, "name", e->name) && cJSON_AddStringToObject(o, "description", e->description)));
+}
+
 static void save(void) {
   cJSON *root = cJSON_CreateObject();
   cJSON *list = cJSON_AddArrayToObject(root, "items");
-  cJSON_AddNumberToObject(root, "next", nextKey);
-  for (int i = 0; i < count; i++) {
-    const Entry *e = &entries[i];
-    const Download *d = &e->item;
-    cJSON *o = cJSON_CreateObject();
-    cJSON_AddItemToArray(list, o);
-    cJSON_AddNumberToObject(o, "key", d->key);
-    cJSON_AddStringToObject(o, "owner", e->owner);
-    cJSON_AddStringToObject(o, "id", d->id);
-    cJSON_AddStringToObject(o, "vid", d->vid);
-    cJSON_AddStringToObject(o, "type", d->type);
-    cJSON_AddStringToObject(o, "title", d->title);
-    cJSON_AddStringToObject(o, "label", d->label);
-    cJSON_AddNumberToObject(o, "season", d->season);
-    cJSON_AddNumberToObject(o, "episode", d->episode);
-    cJSON_AddNumberToObject(o, "state", d->state);
-    cJSON_AddNumberToObject(o, "position", d->position);
-    cJSON_AddNumberToObject(o, "maxRes", e->maxRes);
-    if (e->exact) {
-      char addon[24];
-      snprintf(addon, sizeof addon, "%llu", e->addon);
-      cJSON_AddStringToObject(o, "addon", addon);
-      cJSON_AddStringToObject(o, "hash", e->hash);
-      cJSON_AddStringToObject(o, "filename", e->filename);
-      cJSON_AddStringToObject(o, "name", e->name);
-      cJSON_AddStringToObject(o, "description", e->description);
-    }
-  }
-  char *json = cJSON_PrintUnformatted(root);
+  int ok = list && cJSON_AddNumberToObject(root, "next", nextKey);
+  for (int i = 0; ok && i < count; i++)
+    ok = add_entry(list, &entries[i]);
+  char *json = ok ? cJSON_PrintUnformatted(root) : NULL;
   cJSON_Delete(root);
-  if (!json)
+  if (!json) {
+    save_failed(ENOMEM);
     return;
+  }
   char file[512], temp[512];
   snprintf(file, sizeof file, "%s/index.json", directory);
   snprintf(temp, sizeof temp, "%s/index.tmp", directory);
+  errno = 0;
   FILE *f = fopen(temp, "wb");
-  if (f) {
-    int ok = fputs(json, f) >= 0 && !fflush(f) && !fsync(fileno(f));
-    if (fclose(f) == 0 && ok && !rename(temp, file))
-      dirty = 0;
-    else
-      unlink(temp);
+  ok = f && fputs(json, f) >= 0 && !fflush(f) && !fsync(fileno(f));
+  int err = errno;
+  if (f && fclose(f) && ok) {
+    ok = 0;
+    err = errno;
+  }
+  if (ok && rename(temp, file)) {
+    ok = 0;
+    err = errno;
+  }
+  if (ok) {
+    dirty = 0;
+  } else {
+    unlink(temp);
+    save_failed(err);
   }
   free(json);
+}
+
+/* every entry names its files, its video and whose it is, and no two have the same files */
+static int list_ok(const cJSON *list) {
+  const cJSON *o, *p;
+  if (!list)
+    return 0;
+  cJSON_ArrayForEach(o, list) {
+    int key = (int)js_num(o, "key", 0);
+    if (key <= 0 || !*js_str(o, "owner", "") || !*js_str(o, "id", "") || !*js_str(o, "vid", ""))
+      return 0;
+    for (p = list->child; p != o; p = p->next)
+      if ((int)js_num(p, "key", 0) == key)
+        return 0;
+  }
+  return 1;
 }
 
 /* An index that is there but cannot be read leaves "loaded" off: nothing is added or written over it, and it is tried
@@ -193,7 +228,7 @@ static void load(void) {
     fclose(f);
   }
   const cJSON *list = js_arr(root, "items"), *o;
-  entries = f && !list ? NULL : calloc((size_t)cJSON_GetArraySize(list) + 1, sizeof *entries);
+  entries = f && !list_ok(list) ? NULL : calloc((size_t)cJSON_GetArraySize(list) + 1, sizeof *entries);
   if (!entries) {
     fprintf(stderr, "[downloads] the saved list could not be read\n");
     cJSON_Delete(root);
@@ -222,12 +257,11 @@ static void load(void) {
     const char *addon = js_str(o, "addon", NULL);
     e->exact = addon != NULL;
     e->addon = addon ? strtoull(addon, NULL, 10) : 0;
+    snprintf(e->link, sizeof e->link, "%s", js_str(o, "link", ""));
     snprintf(e->hash, sizeof e->hash, "%s", js_str(o, "hash", ""));
     snprintf(e->filename, sizeof e->filename, "%s", js_str(o, "filename", ""));
     snprintf(e->name, sizeof e->name, "%s", js_str(o, "name", ""));
     snprintf(e->description, sizeof e->description, "%s", js_str(o, "description", ""));
-    if (d->key <= 0 || !d->id[0] || !d->vid[0] || !e->owner[0] || find(d->key))
-      continue;
     if (nextKey <= d->key)
       nextKey = d->key + 1;
     if (d->state == DL_REMOVING) {
@@ -254,6 +288,18 @@ static void load(void) {
   cJSON_Delete(root);
 }
 
+/* a link and its headers as a digest: they can hold credentials, so they are never written to disk */
+static void link_digest(const Stream *s, char out[SHA256_BLOCK_SIZE * 2 + 1]) {
+  SHA256_CTX hash;
+  unsigned char sum[SHA256_BLOCK_SIZE];
+  sha256_init(&hash);
+  sha256_update(&hash, (const unsigned char *)s->url, strlen(s->url) + 1);
+  sha256_update(&hash, (const unsigned char *)s->hdrs, strlen(s->hdrs));
+  sha256_final(&hash, sum);
+  for (size_t i = 0; i < sizeof sum; i++)
+    snprintf(out + 2 * i, 3, "%02x", sum[i]);
+}
+
 static int select_source(Entry *e, const Stream *s) {
   Stream *copy = malloc(sizeof *copy);
   if (!copy)
@@ -263,6 +309,7 @@ static int select_source(Entry *e, const Stream *s) {
   e->source = copy;
   e->exact = 1;
   e->addon = s->addonKey;
+  link_digest(s, e->link);
   snprintf(e->name, sizeof e->name, "%s", s->name);
   snprintf(e->filename, sizeof e->filename, "%s", s->filename);
   snprintf(e->hash, sizeof e->hash, "%s", s->hash);
@@ -307,6 +354,7 @@ int downloads_add(const Download *item, const Stream *source, int maxResolution)
   share_title(e);
   count++;
   dirty = 1;
+  saveOk = 1;
   netChecked = 0; /* Android is asked for background time now, not at the next check: the user may leave at once */
   return DL_ADD_OK;
 }
@@ -324,6 +372,17 @@ const Download *downloads_at(int i) {
     if (entries[j].item.state != DL_REMOVING && visible(&entries[j]) && i-- == 0)
       return &entries[j].item;
   return NULL;
+}
+
+int downloads_list(const Download **out, int max) {
+  char owner[256];
+  int n = 0;
+  if (!owner_key(owner, sizeof owner))
+    return 0;
+  for (int i = 0; i < count && n < max; i++)
+    if (entries[i].item.state != DL_REMOVING && !strcmp(entries[i].owner, owner))
+      out[n++] = &entries[i].item;
+  return n;
 }
 
 const Download *downloads_get(int key) {
@@ -512,14 +571,7 @@ static int response_data(const unsigned char *p, size_t n, void *ud) {
 }
 
 static void resume_info(Response *r) {
-  SHA256_CTX hash;
-  unsigned char sum[SHA256_BLOCK_SIZE];
-  sha256_init(&hash);
-  sha256_update(&hash, (const unsigned char *)r->t->source.url, strlen(r->t->source.url) + 1);
-  sha256_update(&hash, (const unsigned char *)r->t->source.hdrs, strlen(r->t->source.hdrs));
-  sha256_final(&hash, sum);
-  for (size_t i = 0; i < sizeof sum; i++)
-    snprintf(r->digest + 2 * i, 3, "%02x", sum[i]);
+  link_digest(&r->t->source, r->digest);
   FILE *v = fopen(r->t->validator, "r");
   if (!v)
     return;
@@ -564,11 +616,12 @@ static int run_transfer(void *ud) {
     if (fclose(r.file))
       fail_io(&r);
   }
-  if (r.rejected) {
+  int answered = r.status == 200 || r.status == 206; /* (an error page says nothing about the file) */
+  if (r.rejected && r.file) { /* what was written is no video */
     unlink(t->part);
     unlink(t->validator);
   }
-  t->result = r.space ? DL_NO_SPACE : r.rejected ? DL_UNAVAILABLE : DL_FAILED;
+  t->result = r.space ? DL_NO_SPACE : r.rejected && answered ? DL_UNAVAILABLE : DL_FAILED;
   if ((st == 200 || st == 206) && r.checked && !r.rejected && !r.failed && r.bytes >= (long long)sizeof r.probe &&
       (r.total < 0 || r.bytes == r.total) && !rename(t->part, t->final)) {
     unlink(t->validator);
@@ -599,13 +652,18 @@ static void begin_transfer(Entry *e, const Stream *source) {
   dirty = 1;
 }
 
+/* how surely this is the source that was chosen: 3 the same link, 2 the same file, 1 only the same words, 0 another */
 static int match(const Entry *e, const Stream *s) {
+  char link[sizeof e->link];
   if (s->addonKey != e->addon)
     return 0;
+  link_digest(s, link);
+  if (!strcmp(e->link, link))
+    return 3;
   if (e->hash[0] && s->hash[0])
-    return !strcmp(e->hash, s->hash);
+    return strcmp(e->hash, s->hash) ? 0 : 2;
   if (e->filename[0] && s->filename[0])
-    return !strcmp(e->filename, s->filename);
+    return strcmp(e->filename, s->filename) ? 0 : 2;
   return (e->name[0] || e->description[0]) && !strcmp(e->name, s->name) && !strcmp(e->description, s->title);
 }
 
@@ -628,19 +686,28 @@ static void on_sources(StreamGroup *group, int index, void *ud) {
     audiolang_langs(e->item.type, e->item.id, &langs);
     for (int i = 0; i < group->n; i++) {
       const Stream *s = &group->items[i];
-      if (!downloads_eligible(s) || (e->exact && !match(e, s)))
+      if (!downloads_eligible(s))
         continue;
-      if (!e->exact && best_src_tier(s, &langs, 0) == BEST_TIER_HIDDEN)
+      if (e->exact) {
+        int sure = match(e, s);
+        twins = sure == 1 && candidateFound == 1 ? 1 : sure > candidateFound ? 0 : twins;
+        if (sure > candidateFound) {
+          candidate = *s;
+          candidateFound = sure;
+        }
         continue;
-      if (!e->exact && e->maxRes) {
+      }
+      if (best_src_tier(s, &langs, 0) == BEST_TIER_HIDDEN)
+        continue;
+      if (e->maxRes) {
         int height = resolution(s);
         if (height < 0 || height > e->maxRes)
           continue;
       }
       const Stream *both[] = { &candidate, s }, **options = both + !candidateFound; /* (the first is scored too) */
-      if (e->exact ? !candidateFound
-                   : best_pick_l(options, 1 + candidateFound, best_dur(NULL, e->item.type), NULL, 10000, NULL,
-                                 &langs) == s) {
+      BestRate rate;
+      if (best_pick_l(options, 1 + candidateFound, best_dur(NULL, e->item.type), NULL, 10000, &rate, &langs) == s &&
+          !rate.noPicture) {
         candidate = *s;
         candidateFound = 1;
       }
@@ -664,7 +731,7 @@ static void sources_done(int total, void *ud) {
     return;
   if (!visible(e) || !allowed) {
     e->item.state = DL_QUEUED;
-  } else if (candidateFound) {
+  } else if (candidateFound && !twins) { /* (two that only read the same: which was chosen cannot be told) */
     begin_transfer(e, &candidate);
     return;
   } else {
@@ -672,6 +739,14 @@ static void sources_done(int total, void *ud) {
   }
   active = 0;
   dirty = 1;
+}
+
+/* the title's details are in memory now if there are any: they can hold the video's own links */
+static void on_title(cJSON *meta, void *ud) {
+  (void)meta;
+  Entry *e = find(active);
+  if ((unsigned)(uintptr_t)ud == lookup && e && e->item.state == DL_FINDING)
+    sb_streams_ex(e->item.type, e->item.vid, on_sources, sources_done, on_answer, ud);
 }
 
 static void stop_active(Entry *e) {
@@ -701,7 +776,7 @@ void downloads_retry(int key) {
        e->item.state == DL_NO_SPACE)) {
     e->refreshed = 0;
     e->item.state = DL_QUEUED;
-    dirty = 1;
+    dirty = saveOk = 1; /* (the user asks: saved now, whatever happened before) */
     netChecked = 0;
   }
 }
@@ -730,20 +805,28 @@ void downloads_remove(int key) {
     drop(e);
 }
 
-/* A Stremio profile that was removed takes its downloads with it, before another one can get its number. */
+/* A profile that was removed takes its downloads with it. (An account with no profile list yet loses nothing.) */
 static void drop_lost_profiles(void) {
   char own[256];
-  if (!sb_signed_in() || acct_is_nuvio() || !*sb_user_id())
+  int here = prof_count();
+  if (!owner_key(own, sizeof own) || (acct_is_nuvio() && !here))
     return;
-  int n = snprintf(own, sizeof own, "stremio:%s#", sb_user_id());
+  size_t n = strcspn(own, "#");
   for (int i = count - 1; i >= 0; i--) {
     Entry *e = &entries[i];
-    if (e->item.state == DL_REMOVING || strncmp(e->owner, own, (size_t)n))
+    if (e->item.state == DL_REMOVING || strncmp(e->owner, own, n) || e->owner[n] != '#')
       continue;
-    int id = atoi(e->owner + n), there = 0;
+    int there = 0;
     NvProfile p;
-    for (int k = 0; sp_get(k, &p); k++)
-      there |= p.index == id;
+    for (int k = 0; k < here && !there; k++)
+      if (prof_get(k, &p)) {
+        char tail[48];
+        if (acct_is_nuvio())
+          snprintf(tail, sizeof tail, "%d", p.index);
+        else
+          snprintf(tail, sizeof tail, "%d.%lld", p.index, sp_made(p.index));
+        there = !strcmp(e->owner + n + 1, tail);
+      }
     if (!there)
       drop(e);
   }
@@ -790,11 +873,11 @@ void downloads_pump(void) {
   load();
   if (!loaded)
     return;
-  static Uint32 lastSaveAttempt;
   Uint32 now = SDL_GetTicks();
-  if (dirty && (!lastSaveAttempt || now - lastSaveAttempt >= 100)) {
+  if (dirty && now - lastSaveAttempt >= (saveOk ? 100 : 5000)) {
     lastSaveAttempt = now;
     save();
+    saveOk = !dirty;
   }
   int check = !netChecked || now - netChecked >= 1000;
   if (check)
@@ -838,8 +921,8 @@ void downloads_pump(void) {
       begin_transfer(e, e->source);
     } else {
       e->item.state = DL_FINDING;
-      candidateFound = 0;
-      sb_streams_ex(e->item.type, e->item.vid, on_sources, sources_done, on_answer, (void *)(uintptr_t)++lookup);
+      candidateFound = twins = 0;
+      sb_meta(e->item.type, e->item.id, on_title, (void *)(uintptr_t)++lookup);
     }
     break;
   }
