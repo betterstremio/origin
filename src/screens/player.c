@@ -33,6 +33,7 @@
 #include "ui/shared.h"
 #include "ui/gfx.h"
 #include "ui/text.h"
+#include "ui/subwrap.h"
 #include "ui/subfont.h"
 #include "ui/img.h"
 #include "ui/icon.h"
@@ -9791,16 +9792,21 @@ static void sub_text(const char *s, float x, float y, int px, int weight, uint32
     }
   text_draw(s, x, y, px, weight, col, 0, 0, align);
 }
-static void draw_mkv_line(const MkvLine *l, float bx, float by, int px, int weight, uint32_t col, uint32_t ol, float bo, int edge,
-                          int align) {
+#define SUB_MAXW (SB_W * 0.9f) /* a longer line is broken into rows (ui/subwrap.h) */
+#define SUB_ROWS 12
+/* one of the file's own events; returns the rows it took */
+static int draw_mkv_line(const MkvLine *l, float bx, float by, int px, int weight, uint32_t col, uint32_t ol, float bo,
+                         int edge, int align) {
   float lh = px * 1.35f;
   char buf[1024];
   snprintf(buf, sizeof buf, "%s", l->t);
-  char *lp[12];
+  const char *lp[SUB_ROWS + SUBWRAP_ROWS];
   int n = 0;
   char *tokenState = NULL;
-  for (char *c = strtok_r(buf, "\n", &tokenState); c && n < 12; c = strtok_r(NULL, "\n", &tokenState))
-    lp[n++] = c;
+  for (char *c = strtok_r(buf, "\n", &tokenState); c && n < SUB_ROWS; c = strtok_r(NULL, "\n", &tokenState))
+    n += sub_wrap(c, SUB_MAXW, px, weight, lp + n);
+  if (n > SUB_ROWS)
+    n = SUB_ROWS;
   int an = l->an ? l->an : 2;
   float y = an >= 7   ? by
             : an >= 4 ? by - n * lh / 2
@@ -9816,6 +9822,7 @@ static void draw_mkv_line(const MkvLine *l, float bx, float by, int px, int weig
     sub_text(lp[i], bx, y + (lh - text_line_height(px)) / 2, px, weight, col, ol, edge, align);
     y += lh;
   }
+  return n;
 }
 static void draw_subs(void) {
   float bottom = P.subB.v; /* the page's bottom: 8 %, above the controls (420), the seek bar (200) or an open tray (62
@@ -9871,18 +9878,12 @@ static void draw_subs(void) {
                       : al == ALIGN_RIGHT ? SB_W - 80
                                           : SB_W / 2,
                       SB_H / 2, px, sst->weight, col, ol, bo, sst->edge, al);
-      else {
-        int nl = 1;
-        for (const char *c = l->t; *c; c++)
-          if (*c == '\n')
-            nl++;
-        draw_mkv_line(l,
-                      al == ALIGN_LEFT    ? 80
-                      : al == ALIGN_RIGHT ? SB_W - 80
-                                          : SB_W / 2,
-                      stackY, px, sst->weight, col, ol, bo, sst->edge, al);
-        stackY -= nl * lh;
-      }
+      else
+        stackY -= lh * draw_mkv_line(l,
+                                     al == ALIGN_LEFT    ? 80
+                                     : al == ALIGN_RIGHT ? SB_W - 80
+                                                         : SB_W / 2,
+                                     stackY, px, sst->weight, col, ol, bo, sst->edge, al);
     } /* the dialogue stacks up from the bottom */
     sub_layer_end(sst, lr);
     return;
@@ -9946,27 +9947,36 @@ static void draw_subs(void) {
     const Cue *a, *b;
     unsigned gen;
     int px, weight, lines;
-    char buf[4096];
-    char *lp[12];
-    float mw;
+    char buf[4096 + SUBWRAP_ROWS * SUB_ROWS];
+    char *lp[SUB_ROWS];
+    float mw, w;
   } SC;
   const Cue *ca = show[0], *cb = ns > 1 ? show[1] : NULL;
-  if (SC.a != ca || SC.b != cb || SC.gen != ix->gen || SC.px != px || SC.weight != st->weight) {
+  if (SC.a != ca || SC.b != cb || SC.gen != ix->gen || SC.px != px || SC.weight != st->weight || SC.w != SB_W) {
     SC.a = ca;
     SC.b = cb;
     SC.gen = ix->gen;
     SC.px = px;
     SC.weight = st->weight;
+    SC.w = SB_W;
     char all[4096] = "";
     for (int i = 0; i < ns; i++) {
       size_t l = strlen(all);
       snprintf(all + l, sizeof all - l, "%s%s", i ? "\n" : "", show[i]->t);
     }
     SC.lines = 0;
-    snprintf(SC.buf, sizeof SC.buf, "%s", all);
-    char *tokenState = NULL;
-    for (char *c = strtok_r(SC.buf, "\n", &tokenState); c && SC.lines < 12; c = strtok_r(NULL, "\n", &tokenState))
-      SC.lp[SC.lines++] = c;
+    char *tokenState = NULL, *to = SC.buf;
+    for (char *c = strtok_r(all, "\n", &tokenState); c; c = strtok_r(NULL, "\n", &tokenState)) {
+      const char *rows[SUBWRAP_ROWS];
+      int n = sub_wrap(c, SUB_MAXW, px, st->weight, rows);
+      for (int i = 0; i < n && SC.lines < SUB_ROWS; i++) {
+        size_t l = strlen(rows[i]) + 1;
+        if (l > (size_t)(SC.buf + sizeof SC.buf - to))
+          break;
+        SC.lp[SC.lines++] = memcpy(to, rows[i], l);
+        to += l;
+      }
+    }
     SC.mw = 0;
     for (int i = 0; i < SC.lines; i++)
       SC.mw = fmaxf(SC.mw, text_width(SC.lp[i], px, st->weight, 0));
