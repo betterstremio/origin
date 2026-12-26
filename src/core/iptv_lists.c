@@ -8,6 +8,7 @@
 #include "core/i18n.h"
 #include "core/json.h"
 #include "core/net.h"
+#include "core/sbthread.h"
 #include "core/store.h"
 #include "platform/plat.h"
 #include <ctype.h>
@@ -347,28 +348,74 @@ int iptv_pin(const char *id, int action, const char *pin) {
   return 1;
 }
 
-typedef struct {
+/* a guide asked for: fetched by the network, unpacked and read on a thread of its own (up to 16 MB of text: a TV would
+   stand still for it), then taken in by the next iptv_tick */
+typedef struct GuideRequest {
   char id[9];
   unsigned serial;
+  unsigned char *body;
+  size_t len;
+  IptvGuide *guide;
+  struct GuideRequest *next;
 } GuideRequest;
 static unsigned guideSerial;
-static void guide_received(int status, const unsigned char *body, size_t len, void *ud) {
-  GuideRequest *r = ud;
+static pthread_mutex_t guideMu = PTHREAD_MUTEX_INITIALIZER;
+static GuideRequest *guideRead; /* read, not taken in yet */
+static void guide_done(GuideRequest *r) {
   PL *L = find(r->id);
   if (L && r->serial == L->guidePending) {
     L->guidePending = 0;
     time_t now = time(NULL);
-    IptvGuide *guide = status == 200 ? iptv_guide_read(body, len, now) : NULL;
-    L->guideDue = now + (guide ? 6 * 3600 : RETRY_S);
-    L->guideError = !guide;
-    if (guide) {
+    L->guideDue = now + (r->guide ? 6 * 3600 : RETRY_S);
+    L->guideError = !r->guide;
+    if (r->guide) {
       iptv_guide_free(L->guide);
-      L->guide = guide;
+      L->guide = r->guide;
+      r->guide = NULL;
     }
     metaRev++;
     gen++;
   }
+  iptv_guide_free(r->guide); /* (its playlist left, or its address changed, meanwhile) */
   free(r);
+}
+static void *guide_main(void *ud) {
+  GuideRequest *r = ud;
+  r->guide = iptv_guide_read(r->body, r->len, time(NULL));
+  free(r->body);
+  r->body = NULL;
+  pthread_mutex_lock(&guideMu);
+  r->next = guideRead;
+  guideRead = r;
+  pthread_mutex_unlock(&guideMu);
+  return NULL;
+}
+static void guide_take(void) {
+  pthread_mutex_lock(&guideMu);
+  GuideRequest *r = guideRead;
+  guideRead = NULL;
+  pthread_mutex_unlock(&guideMu);
+  while (r) {
+    GuideRequest *next = r->next;
+    guide_done(r);
+    r = next;
+  }
+}
+static void guide_received(int status, const unsigned char *body, size_t len, void *ud) {
+  GuideRequest *r = ud;
+  const PL *L = find(r->id);
+  pthread_t t;
+  if (status == 200 && len && L && r->serial == L->guidePending && (r->body = malloc(len))) {
+    memcpy(r->body, body, len);
+    r->len = len;
+    if (!sb_thread_start(&t, guide_main, r)) {
+      pthread_detach(t);
+      return;
+    }
+    free(r->body);
+    r->body = NULL;
+  }
+  guide_done(r);
 }
 static void guide_fetch(PL *L) {
   const char *url = js_str(L->prefs, "guide", "");
@@ -381,6 +428,7 @@ static void guide_fetch(PL *L) {
   GuideRequest *r = malloc(sizeof *r);
   if (!r)
     return;
+  memset(r, 0, sizeof *r);
   memcpy(r->id, L->id, sizeof r->id);
   r->serial = L->guidePending = ++guideSerial;
   /* (a guide over the limit: its start, the channels listed first; iptv_guide_read reads up to a cut programme) */
@@ -1008,6 +1056,7 @@ static void take_phone(void) {
 unsigned iptv_tick(int busy) {
   init();
   take_phone();
+  guide_take();
   if (!busy && nlists && app_now() > 15 && !fetching()) {
     time_t now = time(NULL);
     static time_t minute;
