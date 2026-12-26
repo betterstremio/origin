@@ -12,6 +12,7 @@
 #include "core/i18n.h"
 #include "core/store.h"
 #include "core/eptag.h"
+#include "core/form.h"
 #include <stdio.h>
 #include <string.h>
 #include <ctype.h>
@@ -843,6 +844,15 @@ void lift_tick(float dt) {
     tween_tick(&e->k, dt);
   }
 }
+int cards_keep_size(void) { /* (read again only when a setting changes) */
+  static unsigned ser = ~0u;
+  static int v;
+  if (store_serial() != ser) {
+    ser = store_serial();
+    v = !form_touch() && !strcmp(store_get("cardGrow", "true"), "false");
+  }
+  return v;
+}
 float lift_begin(unsigned long long key, int focused, float hold, float x, float y, float w, float h, float r) {
   return lift_begin_z(key, focused, hold, x, y, w, h, r, LIFT);
 }
@@ -865,16 +875,20 @@ float lift_begin_z(unsigned long long key, int focused, float hold, float x, flo
     k = e->k.v;
   }
   float hk = hold > 0 ? ease_apply(EASE_IN_OUT, hold) : 0,
-        s = (1 + zoom * k) * (1 - 0.04f * hk); /* held: it sinks a little while the line runs */
+        s = (1 + (cards_keep_size() ? 0 : zoom) * k) *
+            (1 - 0.04f * hk); /* held: it sinks a little while the line runs */
   gfx_scale_push(s, s, x + w / 2, y + h / 2);
   if (k > 0.002f)
     gfx_shadow(x, y + 14, w, h, r, 34, BLACK_A((int)(160 * k)));
   return k;
 }
-void lift_ring(unsigned long long key, float x, float y, float w, float h, float r) {
-  LiftE *e = lift_find(key, 0);
+static void ring_draw(const LiftE *e, float x, float y, float w, float h, float r) {
   if (e && e->k.v > 0.002f)
     gfx_ring_out(x, y, w, h, r, 3, acc_a(0.95f * e->k.v));
+}
+void lift_ring(unsigned long long key, float x, float y, float w, float h, float r) {
+  if (!cards_keep_size()) /* (else every card has it: lift_end) */
+    ring_draw(lift_find(key, 0), x, y, w, h, r);
 }
 void lift_end(unsigned long long key, float x, float y, float w, float h, float r) {
   LiftE *e = lift_find(key, 0);
@@ -895,6 +909,8 @@ void lift_end(unsigned long long key, float x, float y, float w, float h, float 
       gfx_glare(x, y, w, h, r, pos, WHITE_A((int)(al * k)));
     }
   }
+  if (cards_keep_size()) /* it does not grow: the outline says where the focus is */
+    ring_draw(e, x, y, w, h, r);
   gfx_scale_pop();
 }
 /* a remote key drawn as on the remote, then what it does: OK, Back and Down round, the colour keys a small rounded

@@ -508,7 +508,7 @@ static Setting prefBase[PB_N], prefS[PB_N], autoBase[AB_N], autoS[AB_N];
 static Setting playBase[21], playS[22]; /* (and the Trailer row) */
 static Setting subsS[16];
 static Setting audS[5];
-static Setting lookS[10]; /* (6 everywhere, a TV's Title page, Screensaver, Text size and Screen fit: 10) */
+static Setting lookS[11]; /* (6 everywhere, a TV's Title page, Cards grow, Screensaver, Text size and Screen fit: 11) */
 static Setting tabS[6]; /* (the Live TV addon's choice comes after the five switches, with two addons or more) */
 static int ntabs = 5;
 #define HOME_ADDON_MAX 64 /* the addons with catalogues Home rows lists */
@@ -2046,6 +2046,9 @@ static void build(void) {
     set_s(&lookS[nlook++], "titleHide", "Title page shows",
           "Untick what you do not want on the page of a film or series", PAGEO, 4, "");
   set_s(&lookS[nlook++], "reduceMotion", "Reduce motion", "Stop automatic slides and card shine", OO, 2, "false");
+  if (!form_touch()) /* (no card has the focus under a finger) */
+    set_s(&lookS[nlook++], "cardGrow", "Cards grow",
+          "The selected card gets larger, or opens. Off: it keeps its size, with an outline", OO, 2, "true");
   set_s(&lookS[nlook++], "posterShine", "Card shine", "The light that sweeps across a focused card", OO, 2, "true");
   lookS[nlook - 1].off = motion_reduced(); /* (Reduce motion stops it: greyed, and shown Off) */
   if (saver_allowed())
