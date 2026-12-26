@@ -30,6 +30,7 @@
 #include "ui/icon.h"
 #include "ui/widgets.h"
 #include "ui/sound.h"
+#include "core/spoiler.h"
 #include "core/store.h"
 #include "screens/revpanel.h"
 #include "screens/confirmcard.h"
@@ -2277,10 +2278,11 @@ static void draw_ep(int i, float x, float y, int ovMax) {
     return;
   int unrel = r->unrel, w = r->w;
   const char *src = r->src;
+  int hid = !w && spoilers_off(D.p.it.type, ID()), fit = hid ? FIT_BLUR : 1;
   float TW = 589, TH = 331;
   /* stills cut to the card with their corners once (the plain image program draws them) */
-  GLuint t = src[0] ? img_get_shaped(src, (int)TW, (int)TH, 18, 1) : 0;
-  int fb = !src[0] || img_shaped_failed(src, (int)TW, (int)TH, 18, 1);
+  GLuint t = src[0] ? img_get_shaped(src, (int)TW, (int)TH, 18, fit) : 0;
+  int fb = !src[0] || img_shaped_failed(src, (int)TW, (int)TH, 18, fit);
   if (ph_hold() && !fb)
     t = 0;
   float tf = t ? gfx_tex_fade(t) : 0, shade = 1;
@@ -2331,6 +2333,8 @@ static void draw_ep(int i, float x, float y, int ovMax) {
     ty += text_line_height(24);
   }
   const char *ov = r->ov;
+  if (hid && *ov && ov != r->ovb)
+    ov = T(SPOILER_WORDS);
   if (*ov)
     text_draw_wrapped(ov, tx, ty + 8 + (34 - text_line_height(25)) / 2, TW, ovMax, 25, 400, WHITE_A(196), 0, al, 34);
 }

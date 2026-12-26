@@ -31,6 +31,7 @@
 #define STBI_NO_GIF
 #include "stb_image.h"
 #include "ui/palette.h"
+#include "ui/img_blur.h"
 #include "ui/img_contain.h"
 #include "ui/img_policy.h"
 #include "stb_image_write.h"
@@ -854,6 +855,10 @@ static void decode_part(Img *im, unsigned char *data, size_t len, int fromNet, c
                              ? contain_on_plate(px, w, h, im->w, im->h) /* (a channel's logo, whole, on a plate) */
                              : resample(px, w, h, cx, cy, cw, ch, im->w, im->h);
     free(px);
+    if (out && im->fit == FIT_BLUR && !img_blur(out, im->w, im->h)) {
+      free(out);
+      out = NULL;
+    }
     if (!out) { /* (no memory for it now) */
       im->fails++;
       im->failAt = mono_s();

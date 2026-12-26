@@ -15,6 +15,7 @@
 #include "core/best.h"
 #include "core/tmdb.h"
 #include "core/downloads.h"
+#include "core/spoiler.h"
 #include "core/stremio.h"
 #include "core/upnext.h"
 #include "ui/gfx.h"
@@ -699,6 +700,7 @@ static float episodes_draw(float y, float bottom) {
   }
   float tw = SB_W >= 600 ? 200 : 136, th = tw * 9 / 16, rowH = th + 16 + 44;
   const char *cur = js_str(js_obj(lib_get(ID()), "state"), "video_id", "");
+  int hide = spoilers_off(D.p.it.type, ID());
   for (int e = 0; e < s->neps; e++) {
     const cJSON *v = s->eps[e];
     if (y + rowH > 0 && y < bottom) {
@@ -706,10 +708,12 @@ static float episodes_draw(float y, float bottom) {
       if (pr)
         gfx_rrect(CL - 6, y - 6, CW + 12, rowH - 4, 10, WHITE_A(14));
       const char *thumb = js_str(v, "thumbnail", "");
+      int hid = hide && !ep_watched(v);
       char bb[512];
-      if (!*thumb)
-        thumb = sb_bg_mid(&D.it, bb, sizeof bb);
-      phone_art(thumb, CL, y, tw, th, 6);
+      if (*thumb && hid)
+        phone_art_soft(thumb, CL, y, tw, th, 6);
+      else
+        phone_art(*thumb ? thumb : sb_bg_mid(&D.it, bb, sizeof bb), CL, y, tw, th, 6);
       if (unreleased(v)) {
         gfx_rrect(CL, y, tw, th, 6, BLACK_A(140));
         text_draw(T("Soon"), CL + tw / 2, y + th / 2 - 8, PH_TX_SMALL, 700, PH_TXT, 0, 0, ALIGN_CENTER);
@@ -745,7 +749,8 @@ static float episodes_draw(float y, float bottom) {
         text_draw(rel, tx, y + 44, PH_TX_SMALL, 500, PH_TXT2, 0, tww, ALIGN_LEFT);
       const char *ov = js_str(v, "overview", js_str(v, "description", ""));
       if (*ov)
-        text_draw_wrapped(ov, CL, y + th + 8, CW, 2, PH_TX_SMALL + 1, 400, PH_TXT2, 0, ALIGN_LEFT, 18);
+        text_draw_wrapped(hid ? T(SPOILER_WORDS) : ov, CL, y + th + 8, CW, 2, PH_TX_SMALL + 1, 400, PH_TXT2, 0,
+                          ALIGN_LEFT, 18);
       hit_add_hold(CL - 6, y - 6, CW + 12, rowH - 4, NULL, ep_tap, ep_hold, D.si, e);
     }
     y += *js_str(v, "overview", js_str(v, "description", "")) ? rowH : th + 18;

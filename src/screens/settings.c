@@ -518,7 +518,7 @@ static Setting playBase[22], playS[23]; /* (and the Trailer row) */
 static Setting subsS[16];
 static Setting audS[5];
 static Setting
-    lookS[13]; /* (7 everywhere, a TV's Title page, Cards grow, Screensaver, Text size, Screen fit, launcher row: 13) */
+    lookS[14]; /* (8 everywhere, a TV's Title page, Cards grow, Screensaver, Text size, Screen fit, launcher row: 14) */
 static Setting upcomingBase; /* Upcoming episodes' row */
 static Setting videosBase; /* the Videos tab's switch */
 static Setting tabS[8]; /* (after the six switches: what a channel opens, not on a phone, and the Live TV addon, with
@@ -2212,6 +2212,8 @@ static void build(void) {
   if (!form_touch()) /* (a phone's page is another) */
     set_s(&lookS[nlook++], "titleHide", "Title page shows",
           "Untick what you do not want on the page of a film or series", PAGEO, 4, "");
+  set_s(&lookS[nlook++], "hideSpoilers", "Hide episode spoilers",
+        "Blurs the picture and hides the story of episodes you have not watched", OO, 2, "false");
   set_s(&lookS[nlook++], "reduceMotion", "Reduce motion", "Stop automatic slides and card shine", OO, 2, "false");
   if (!form_touch()) /* (no card has the focus under a finger) */
     set_s(&lookS[nlook++], "cardGrow", "Cards grow",

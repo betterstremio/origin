@@ -27,6 +27,7 @@
 #include "core/i18n.h"
 #include "core/json.h"
 #include "core/net.h"
+#include "core/spoiler.h"
 #include "core/store.h"
 #include "core/subs.h"
 #include "core/subpick.h"
@@ -351,6 +352,7 @@ typedef struct {
   char u[1024];
   float d, hh, ww, vw;
   uint32_t sw;
+  int soft; /* an episode whose picture is out of focus (Hide episode spoilers) */
   unsigned mlg; /* the i18n_gen() hh, ww and vw were measured at (a language or a Text size since: measured again) */
 } TItem; /* hh, ww, vw: measured on first draw (items are made fresh, zeroed) */
 static void ti_meas(TItem *it) {
@@ -416,6 +418,7 @@ static struct {
   struct {
     int has;
     char vid[80], se[32], title[256], thumb[512], ov[600];
+    int soft; /* its picture is out of focus and its story not told (Hide episode spoilers) */
   } next;
   int sim;
   double startAt;
@@ -5015,6 +5018,28 @@ static int first_on(const TItem *l, int n) {
 static int ep_season(const cJSON *v) {
   return cJSON_GetObjectItem(v, "season") ? (int)js_num(v, "season", 1) : 1;
 }
+/* Hide episode spoilers: which of P.videos were watched (free it), NULL while nothing is hidden; and whether an episode
+   is one to hide by it */
+static int *spoiler_marks(void) {
+  if (!P.videos || !spoilers_off(P.type, P.id))
+    return NULL;
+  int *seen = calloc((size_t)cJSON_GetArraySize(P.videos) + 1, sizeof *seen);
+  const cJSON *l = lib_get(P.id);
+  if (seen && l)
+    lib_ep_watched_map(l, P.videos, seen);
+  return seen;
+}
+static int spoiler_ep(const int *seen, const cJSON *ep) {
+  int i = 0;
+  const cJSON *v;
+  if (seen)
+    cJSON_ArrayForEach(v, P.videos) {
+      if (v == ep)
+        return !seen[i];
+      i++;
+    }
+  return 0;
+}
 /* a season's episodes in order (the numbers read once: a list can hold a thousand, newest first) */
 typedef struct {
   const cJSON *v;
@@ -6123,6 +6148,7 @@ static void tray_data(void) {
         free(l);
     }
     P.tray.ntabs = nt;
+    int *seen = spoiler_marks();
     for (int i = 0; i < ne && P.tray.n < MAXROW; i++) {
       const cJSON *e = eps[P.tray.from + i].v;
       TItem *x = add_item(P.tray.row, &P.tray.n, MAXROW, 2);
@@ -6147,6 +6173,9 @@ static void tray_data(void) {
       else
         snprintf(x->sub, 120, "%s", ds);
       snprintf(x->ov, 300, "%s", js_str(e, "overview", js_str(e, "description", "")));
+      x->soft = spoiler_ep(seen, e);
+      if (x->soft && x->ov[0])
+        snprintf(x->ov, 300, "%s", T(SPOILER_WORDS));
       const char *th = js_str(e, "thumbnail", NULL);
       if (th && *th)
         snprintf(x->th, 512, "%s", th);
@@ -6166,6 +6195,7 @@ static void tray_data(void) {
       }
       x->on = !strcmp(js_str(e, "id", ""), P.vid);
     }
+    free(seen);
     free(eps);
   } else if (t.kind == 2 || t.kind == 5) {
     if (t.kind == 2)
@@ -7249,6 +7279,11 @@ static void fill_from_addon_meta(void) {
       snprintf(P.next.title, 256, "%s", js_str(nxt, "name", js_str(nxt, "title", "")));
       snprintf(P.next.thumb, 512, "%s", js_str(nxt, "thumbnail", ""));
       snprintf(P.next.ov, 600, "%s", js_str(nxt, "overview", js_str(nxt, "description", "")));
+      int *seen = spoiler_marks();
+      P.next.soft = spoiler_ep(seen, nxt);
+      free(seen);
+      if (P.next.soft)
+        P.next.ov[0] = 0;
     }
   } else if (P.type[0] && strcmp(P.type, "other"))
     P.sim = !kids_active() && !live_channel();
@@ -9071,7 +9106,7 @@ static void loc_apply(void) {
     if (tmdb_episode(L, (int)s, (int)e, &nm, &ov)) {
       if (*nm)
         snprintf(P.next.title, sizeof P.next.title, "%s", nm);
-      if (*ov)
+      if (*ov && !P.next.soft)
         snprintf(P.next.ov, sizeof P.next.ov, "%s", ov);
     }
   }
@@ -11181,7 +11216,8 @@ static void draw_osd(void) {
       lglass_shell(cx, cy, cw, ch, 28, RGBA(14, 12, 22, 220), 1);
       float ax = cx + 16, ay = cy + 16;
       const char *th = P.next.thumb[0] ? P.next.thumb : P.bg;
-      GLuint t = th[0] ? img_get_shaped(th, (int)(cw - 32), (int)artH, 18, 1) : 0;
+      GLuint t =
+          th[0] ? img_get_shaped(th, (int)(cw - 32), (int)artH, 18, th != P.bg && P.next.soft ? FIT_BLUR : 1) : 0;
       ph_picture(t, ax, ay, cw - 32, artH, 18, WHITE_A(255));
       if (pr->autoN) {
         float k = fill_ease((now_() - pr->t0) / 10);
@@ -11370,8 +11406,9 @@ static void draw_card(TItem *it, float x, float y, float w, float h, int f) {
     gfx_ring(x, y, w, h, 20, 2, acc_a(0.7f));
   if (it->k == 2) {
     float th = 189;
-    GLuint t = it->th[0] ? img_get_shaped(it->th, (int)w, (int)th + 20, 20, 1) : 0;
-    if (!t && (!it->th[0] || img_shaped_failed(it->th, (int)w, (int)th + 20, 20, 1)) && P.bg[0])
+    int fit = it->soft ? FIT_BLUR : 1;
+    GLuint t = it->th[0] ? img_get_shaped(it->th, (int)w, (int)th + 20, 20, fit) : 0;
+    if (!t && (!it->th[0] || img_shaped_failed(it->th, (int)w, (int)th + 20, 20, fit)) && P.bg[0])
       t = img_get_shaped(P.bg, (int)w, (int)th + 20, 20, 1);
     gfx_clip_push(x, y, w, th);
     ph_picture(t, x, y, w, th + 20, 20, WHITE_A(255));

@@ -13,6 +13,7 @@
 #include "core/tmdb.h"
 #include "core/hit.h"
 #include "core/epid.h"
+#include "core/spoiler.h"
 #include "core/trakt.h"
 #include "core/trailer.h"
 #include "ui/qrcard.h"
@@ -82,6 +83,7 @@ static struct {
   int layExp, laySel;
   char tag[64], chip[MAXSW][40], title[300], info[200], syn[1100], still[512], logo[512], spost[160];
   int logoOn, layLogo;
+  int hid; /* an episode not watched, with Hide episode spoilers on */
   int synN, synMax, nShown;
   const RevTile *tiles[6];
   char scoreS[16], votesS[64], when[REV_MAXC][48];
@@ -556,6 +558,9 @@ static void layout(void) {
       sb_fmt_runtime(mn, rt, sizeof rt);
     snprintf(R.info, sizeof R.info, "%s%s%s", rt, rt[0] && d[0] ? "  \xc2\xb7  " : "", d);
     snprintf(R.syn, sizeof R.syn, "%s", js_str(v, "overview", js_str(v, "description", "")));
+    R.hid = !ep_watched() && spoilers_off(R.it.type, R.it.id);
+    if (R.hid && R.syn[0])
+      snprintf(R.syn, sizeof R.syn, "%s", T(SPOILER_WORDS));
     const char *th = js_str(v, "thumbnail", NULL);
     if (th && *th)
       snprintf(R.still, sizeof R.still, "%s", th);
@@ -1129,7 +1134,7 @@ static void draw_left(float x, float top, int rtl) {
     GLuint t = 0;
     float u0 = 0, v0 = 0, u1 = 1, v1 = 1, rad = 0;
     if (R.still[0] && is_ep()) {
-      t = img_get_shaped(R.still, 589, 331, 18, 1);
+      t = img_get_shaped(R.still, 589, 331, 18, R.hid ? FIT_BLUR : 1);
     } /* the episode list's own cut of the still */
     else if (R.still[0]) {
       float asp;

@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "ui/img_contain.h"
+#include "ui/img_blur.h"
 
 static int fails;
 #define CHECK(c)                                  \
@@ -125,6 +126,27 @@ int main(void) {
   }
   CHECK(!contain_on_plate(NULL, 1, 1, 10, 10));
   CHECK(!contain_on_plate((const unsigned char *)"abcd", 0, 1, 10, 10));
+  /* a picture out of focus: fine detail goes, its colours and its alpha stay, the ends do not darken */
+  {
+    int w = 120, h = 68, lo = 255, hi = 0;
+    unsigned char *in = solid(w, h, 0, 0, 0, 255);
+    for (int y = 0; y < h; y++)
+      for (int x = 0; x < w; x++)
+        in[((size_t)y * w + x) * 4] = (x / 4 + y / 4) % 2 ? 200 : 0;
+    CHECK(img_blur(in, w, h));
+    for (int i = 0; i < w * h; i++) {
+      int v = in[i * 4];
+      lo = v < lo ? v : lo;
+      hi = v > hi ? v : hi;
+      CHECK(in[i * 4 + 1] == 0 && in[i * 4 + 3] == 255);
+    }
+    CHECK(lo > 60 && hi < 140);
+    free(in);
+    in = solid(3, 1, 90, 40, 10, 255); /* smaller than the blur */
+    CHECK(img_blur(in, 3, 1) && in[0] == 90 && in[1] == 40 && in[11] == 255);
+    free(in);
+    CHECK(!img_blur(NULL, 4, 4));
+  }
   if (fails) {
     printf("%d failed\n", fails);
     return 1;
