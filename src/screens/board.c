@@ -1,3 +1,4 @@
+#include "core/videos.h"
 #include "core/a11y.h"
 #include "core/saved_collections.h"
 #include "core/iptv.h"
@@ -522,10 +523,11 @@ static Row *row_add(Board *b, const char *title, int wide, int label) {
   tween_set(&r->a, 1);
   return r;
 }
-/* a catalog row from its definition: channels are 16:9 tiles, everything else keeps the shape the row was added with */
+/* a catalog row from its definition: channels and videos are 16:9 tiles, everything else keeps the shape the row was
+ * added with */
 static void row_set_def(Row *r, const CatalogDef *def) {
   r->def = *def;
-  if (sb_type_channel(def->type)) /* (the one place a catalog row learns it holds channels) */
+  if (sb_type_channel(def->type) || def->video) /* (the one place a catalog row learns it holds channels or videos) */
     r->wide = 1;
   r->hasDef = 1;
 }
@@ -791,7 +793,7 @@ static void pinned_rows(Board *b) {
 /* Discover's head, under its spotlight: the collections, the pinned first */
 static int favourite(const cJSON *item) {
   return sb_type_channel(js_str(item, "type", "")) && !js_bool(item, "removed", 0) && !js_bool(item, "temp", 0) &&
-         !iptv_hidden(js_str(item, "_id", ""));
+         !(sb_videos_tab() && vid_id(js_str(item, "_id", ""))) && !iptv_hidden(js_str(item, "_id", ""));
 }
 static void live_favourites(Board *b) {
   const cJSON *item, *library = lib_all();

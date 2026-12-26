@@ -66,7 +66,7 @@ static void sug_act(int i, int b) {
 static void scope_act(int a, int b) {
   (void)a;
   (void)b;
-  search_set_live_only(!search_live_only());
+  search_set_live_only(search_live_only() ? 0 : search_chip_scope());
   scroller_set(&Q.page, 0);
 }
 static void res_tap(int i, int b) {
@@ -168,7 +168,7 @@ static void draw_page(void) {
     icon_draw("ph_close", fx + fw - 30, fy + fh / 2 - 8, 16, PAGE | 0xff000000u);
     hit_act(fx + fw - 44, fy, 44, fh, clear_act, 0, 0);
   } else {
-    text_draw(search_live_only() ? T("Search channels") : T("Films, series, people"), tx, ty, PH_TX_BODY + 2, 500,
+    text_draw(search_live_only() ? search_scope_hint() : T("Films, series, people"), tx, ty, PH_TX_BODY + 2, 500,
               PH_TXT2, 0, fw - 60, ALIGN_LEFT);
     if (Q.typing && fmod(app_now(), 1.0) < 0.6)
       gfx_rect(tx, fy + 12, 2, fh - 24, ACC | 0xff000000u);
@@ -177,13 +177,14 @@ static void draw_page(void) {
   float y = fy + fh + 12;
   /* the suggested names */
   const char *sg[8];
-  int ns = *q ? search_sug_list(sg, 8) : 0, live = search_live_only(), chip = live || sb_live_available();
+  int ns = *q ? search_sug_list(sg, 8) : 0, live = search_live_only(),
+      chip = live || sb_live_available() || app_disc_tab_on(6);
   if (ns || chip) {
     float cx = PH_M - Q.chips.off, c0 = cx;
     touch_region(0, y - 6, SB_W, PH_TOUCH, &Q.chips, NULL); /* (a 32 chip, a 44 target: the clip trims it) */
     gfx_clip_push(0, y - 6, SB_W, PH_TOUCH);
-    if (chip) { /* the Live TV scope: only channels, no IMDb */
-      const char *w = T("Live TV only");
+    if (chip) { /* the Live TV or Videos scope: only those, no IMDb */
+      const char *w = search_chip_label();
       float cw = text_width(w, PH_TX_SMALL + 1, 600, 0) + 26;
       int pr = touch_pressed(NULL, scope_act, 0, 0);
       gfx_rrect(cx, y, cw, 32, 16, live ? RGB(0xd9, 0xd9, 0xd9) : pr ? WHITE_A(60) : WHITE_A(20));
@@ -239,12 +240,12 @@ static void draw_page(void) {
   if (!l->n && !*q && search_recent())
     end = draw_recent(top - Q.page.off);
   else if (!l->n) {
-    int retry = search_failed() && (!live || sb_live_search_available());
-    const char *m = retry ? T("Search is unavailable right now. Try again in a moment")
-                    : live && !sb_live_search_available() ? T("None of your Live TV addons can search channels")
-                    : !*q           ? (live ? T("Search channels") : T("Search your addons and IMDb"))
-                    : search_busy() ? T("Searching…")
-                                    : T("Nothing found.");
+    int retry = search_failed() && (!live || !search_scope_none());
+    const char *m = retry                         ? T("Search is unavailable right now. Try again in a moment")
+                    : live && search_scope_none() ? search_scope_none()
+                    : !*q                         ? (live ? search_scope_hint() : T("Search your addons and IMDb"))
+                    : search_busy()               ? T("Searching…")
+                                                  : T("Nothing found.");
     text_draw_wrapped(m, SB_W / 2, top + 40, SB_W - 32, 3, PH_TX_BODY, 600, PH_TXT2, 0, ALIGN_CENTER, 0);
     if (retry) {
       float w = fminf(SB_W - 32, text_width(T("Try again"), PH_TX_ROW, 600, 0) + 72);

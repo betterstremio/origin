@@ -1,7 +1,9 @@
 #include "core/addons.h"
 #include "core/stremio.h"
 #include "core/json.h"
+#include <pthread.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 /* as encodeURIComponent: what the addon SDK's router decodes */
@@ -22,6 +24,65 @@ void addon_urlenc(const char *s, char *out, size_t cap) {
   }
   out[o] = 0;
 }
+/* ---- long addresses: the stand-in is "scheme://host" LONG_MARK and the address' hash in hex ---- */
+#define LONG_MARK "/.long/"
+#define LONG_MAX 64
+static pthread_mutex_t longMu = PTHREAD_MUTEX_INITIALIZER;
+static struct {
+  unsigned long long h;
+  char *base;
+} longs[LONG_MAX];
+static int nextLong;
+static void long_base(const char *u, size_t n, const char *q, char *out, size_t cap) {
+  char *b = malloc(n + strlen(q) + 1);
+  const char *host = strstr(u, "://");
+  size_t hl = host ? (size_t)(host + 3 - u) + strcspn(host + 3, "/?#") : 0;
+  if (!b || !hl || hl + sizeof LONG_MARK + 16 > cap) {
+    free(b);
+    snprintf(out, cap, "%s", "");
+    return;
+  }
+  memcpy(b, u, n);
+  strcpy(b + n, q);
+  unsigned long long h = 14695981039346656037ull;
+  for (const char *p = b; *p; p++)
+    h = (h ^ (unsigned char)*p) * 1099511628211ull;
+  snprintf(out, cap, "%.*s" LONG_MARK "%016llx", (int)hl, u, h);
+  pthread_mutex_lock(&longMu);
+  int i = 0;
+  while (i < LONG_MAX && !(longs[i].base && longs[i].h == h))
+    i++;
+  if (i == LONG_MAX) {
+    i = nextLong;
+    nextLong = (nextLong + 1) % LONG_MAX;
+    free(longs[i].base);
+    longs[i].h = h;
+    longs[i].base = b;
+    b = NULL;
+  }
+  pthread_mutex_unlock(&longMu);
+  free(b);
+}
+char *addon_full(const char *url) {
+  const char *host = url ? strstr(url, "://") : NULL, *m = host ? host + 3 + strcspn(host + 3, "/?#") : NULL;
+  if (!m || strncmp(m, LONG_MARK, sizeof LONG_MARK - 1))
+    return NULL;
+  char *end, *out = NULL;
+  m += sizeof LONG_MARK - 1;
+  unsigned long long h = strtoull(m, &end, 16);
+  if (end - m != 16)
+    return NULL;
+  pthread_mutex_lock(&longMu);
+  for (int i = 0; i < LONG_MAX && !out; i++)
+    if (longs[i].base && longs[i].h == h) {
+      size_t cap = strlen(longs[i].base) + strlen(end) + 1;
+      if (!(out = malloc(cap)))
+        break;
+      addon_join(out, cap, longs[i].base, end);
+    }
+  pthread_mutex_unlock(&longMu);
+  return out;
+}
 void addon_base(const cJSON *ad, char *out, size_t cap) {
   const char *u = js_str(ad, "transportUrl", ""), *q = strchr(u, '?');
   size_t n = q ? (size_t)(q - u) : strlen(u);
@@ -29,6 +90,10 @@ void addon_base(const cJSON *ad, char *out, size_t cap) {
     n -= 14;
   while (n && u[n - 1] == '/')
     n--;
+  if (n + (q ? strlen(q) : 0) > ADDON_URL_LONG) {
+    long_base(u, n, q ? q : "", out, cap);
+    return;
+  }
   snprintf(out, cap, "%.*s%s", (int)n, u, q ? q : "");
 }
 void addon_join(char *out, size_t cap, const char *base, const char *tail) {

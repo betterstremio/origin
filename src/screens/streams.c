@@ -660,6 +660,13 @@ void streams_close(int instant) {
 static void play(int i) {
   const Stream *s = S.items[i];
   fpill_press(&S.pill);
+  if (!s->url[0] && app_opens_here(s->ext)) { /* a page of this app: not under the list */
+    char u[sizeof s->ext];
+    snprintf(u, sizeof u, "%s", s->ext);
+    streams_close(0);
+    app_open_external(u, "");
+    return;
+  }
   if (S.kind[i] != R_PLAIN) /* the last played and the best rows: chosen by the app, a failure moves on by itself */
     app_play_auto(s, S.type, S.id, S.vid, 0);
   else
@@ -981,7 +988,7 @@ static const char *row_desc(int i) {
   }
   if (S.kind[i] == R_RESUME && S.resumeSum[0])
     return S.resumeSum;
-  if (!s->url[0] && s->ext[0]) {
+  if (!s->url[0] && s->ext[0] && !app_opens_here(s->ext)) {
     static char b[600];
     snprintf(b, sizeof b, "%s%s%s", s->title, s->title[0] ? "\n" : "", T("Open on another device"));
     return b;

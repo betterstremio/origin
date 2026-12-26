@@ -1,3 +1,4 @@
+#include "core/addons.h"
 #include "core/fillstat.h"
 #include "core/scrollin.h"
 #include "core/form.h"
@@ -316,6 +317,7 @@ static int vsyncOn
 #include "screens/similar.h"
 #include "screens/catgrid.h"
 #include "screens/cwmenu.h"
+#include "screens/vidfeed.h"
 #include "screens/search.h"
 #include "screens/settings.h"
 #include "screens/splash.h"
@@ -1046,6 +1048,7 @@ int main(int argc, char **argv) {
   /* data + the services */
   char p[1100];
   snprintf(p, sizeof p, "%s/cacert.pem", plat_asset_dir());
+  net_address = addon_full;
   int networkReady = net_init(p) >= 0; /* (0, no libcurl: the app starts without the network, as before) */
   cache_prune_start(SB_CACHE_MB);
   snprintf(p, sizeof p, "%s/cache", store_data_dir());
@@ -1093,6 +1096,8 @@ int main(int argc, char **argv) {
   app_register(SCR_SIM, &simScreen);
   app_register(SCR_CAT, &catScreen);
   app_register(SCR_COL, &colScreen);
+  app_register(SCR_VIDS, &videosScreen);
+  app_register(SCR_CHAN, &channelScreen);
   app_register(SCR_SEARCH, &searchScreen);
   app_register(SCR_SET, &setScreen);
   app_card_menu_hook = cwmenu_show;

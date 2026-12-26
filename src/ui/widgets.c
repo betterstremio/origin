@@ -572,14 +572,19 @@ int card_is_channel(const Item *it) {
   return sb_is_channel(it);
 }
 int card_fit(const Item *it, int wide) {
-  return card_is_channel(it) ? FIT_CONTAIN : wide ? 1 : 0; /* a channel's logo is contained */
+  return it->video             ? 1 /* (a video's picture, or its channel's face: never on a logo's light plate) */
+         : card_is_channel(it) ? FIT_CONTAIN /* a channel's logo is contained */
+         : wide                ? 1
+                               : 0;
 }
 static int card_episode(const Item *it, int *se, int *ep) {
+  if (it->video)
+    return 0; /* (a video's id can end as an episode's: "yt_id:abc:1:1") */
   return ep_parse(it->videoId, it->up, it->upSe, it->upEp, se, ep);
 }
 int card_ep_tag(const Item *it, char *out, size_t cap) {
   out[0] = 0;
-  if (!it->cw)
+  if (!it->cw || it->video)
     return 0;
   return ep_tag(it->type, it->id, it->videoId, it->up, it->upSe, it->upEp,
                 it->anime || lib_id_is_anime(it->type, it->id), out, cap);

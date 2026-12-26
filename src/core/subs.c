@@ -503,7 +503,7 @@ int subs_parse_body(const unsigned char *body, size_t len, Cue **out) {
 typedef struct FindQ FindQ;
 typedef struct SubJob {
   struct SubJob *next;
-  char *url;
+  char *url, *plain; /* plain: the same list asked with nothing but the id, or NULL */
   int list, status;
   unsigned char *body;
   size_t len;
@@ -536,6 +536,10 @@ static void *job_main(void *a) {
   int timeout = j->list && !j->os ? 35000 : 20000;
   Uint32 started = SDL_GetTicks();
   j->body = net_fetch_sync(j->url, &j->len, &j->status, timeout);
+  if (j->status == 404 && j->plain) { /* an addon with no place in its addresses for the file's hash and name */
+    free(j->body);
+    j->body = net_fetch_sync(j->plain, &j->len, &j->status, timeout);
+  }
   j->elapsed = SDL_GetTicks() - started;
   if (j->os) {
   } /* read on the main thread (on_list) */
@@ -581,6 +585,7 @@ void subs_pump(void) {
       j->cb(j->status, j->cues, j->n, j->ud);
     free(j->body);
     free(j->url);
+    free(j->plain);
     free(j->got);
     free(j);
   }
@@ -827,8 +832,11 @@ static void list_parse(SubJob *j) {
   char langs[64][24];
   int per[64], nl = 0;
   const SubFindSource *source = &j->fq->sources[j->src];
-  if (arr)
+  /* the languages with a name here take the 64 places first: machine-made captions come in 150 languages, by letter */
+  for (int rest = 0; rest < 2; rest++)
     cJSON_ArrayForEach(s, arr) {
+      if ((subs_sub_name(js_str(s, "lang", "und")) == NULL) != rest)
+        continue;
       if (j->ngot >= n) {
         j->sourceCap = j->raw - j->ngot - j->noUrl - j->longUrl - j->langCap;
         break;
@@ -995,7 +1003,15 @@ static void *find_main(void *a) {
     SubJob *j = calloc(1, sizeof *j);
     char url[ADDON_URL_MAX + 2000];
     addon_url(url, sizeof url, f->base[i], "subtitles", q->type, q->vid, ex);
-    j->url = strdup(url);
+    j->url = addon_full(url);
+    if (!j->url)
+      j->url = strdup(url);
+    if (*ex) {
+      addon_url(url, sizeof url, f->base[i], "subtitles", q->type, q->vid, NULL);
+      j->plain = addon_full(url);
+      if (!j->plain)
+        j->plain = strdup(url);
+    }
     j->list = 1;
     j->fq = f;
     j->src = i;
