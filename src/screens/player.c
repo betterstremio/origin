@@ -1653,7 +1653,25 @@ static struct {
   double retryAt, nativeAt;
   int nativeRejected;
 } SL;
-static int embKind[EMB_MAX]; /* the listed embedded tracks: 1 plain text, 2 SubStation, 0 unknown (the TV's list) */
+static int embKind[EMB_MAX]; /* the listed embedded tracks: 1 plain text, 2 SubStation, 0 unknown (the TV's list), from
+                                EMB_PICTURE on pictures of the lines (a disc's): the platform's player draws those */
+enum { EMB_PICTURE = 3 };
+static const char *const EMB_PICTURES[] = { "PGS", "VobSub", "DVB" };
+/* which of EMB_PICTURES a codec is, as Matroska or the platform names it; -1 none */
+static int picture_codec(const char *codec) {
+  static const char *const part[] = { "pgs", "vobsub", "dvb" };
+  for (int k = 0; k < 3; k++)
+    for (const char *c = codec; *c; c++)
+      if (!strncasecmp(c, part[k], strlen(part[k])))
+        return k;
+  return -1;
+}
+static int emb_picture(int n) { /* the file's subtitle track n is one of pictures */
+  for (int i = 0; i < P.nEmb; i++)
+    if (P.emb[i].idx == n)
+      return embKind[i] >= EMB_PICTURE;
+  return 0;
+}
 /* an embedded track's name in the lists: its own title, else its language, else "Track 3" and what it is (some files
    name and tag none of their tracks: a bare "#" said nothing) */
 static void emb_label(int i, char *out, size_t cap) {
@@ -1671,7 +1689,10 @@ static void emb_label(int i, char *out, size_t cap) {
     snprintf(out, cap, "%s", T1("Track {n}", "n", num));
   if (!(t->name[0] && strcmp(t->name, "#")) && i < EMB_MAX && embKind[i]) {
     size_t l = strlen(out);
-    snprintf(out + l, cap - l, " · %s", embKind[i] == 2 ? "ASS" : T("Text"));
+    snprintf(out + l, cap - l, " · %s",
+             embKind[i] >= EMB_PICTURE ? EMB_PICTURES[embKind[i] - EMB_PICTURE]
+             : embKind[i] == 2         ? "ASS"
+                                       : T("Text"));
   } /* (the format's own short name: the column is narrow) */
 }
 static void sub_begin(void) {
@@ -1865,7 +1886,7 @@ static void set_emb_sub(int n, int mode) {
   P.cues = NULL;
   P.ncues = 0;
   sub_begin();
-  if (P.mkvTracksOk && mkv) {
+  if (P.mkvTracksOk && mkv && !emb_picture(n)) {
     SL.mkv = 1;
     video_select_text(-1);
     mkv_select(mkv, n);
@@ -1874,6 +1895,8 @@ static void set_emb_sub(int n, int mode) {
   else {
     SL.wait = 0;
     SL.tv = 1;
+    if (mkv)
+      mkv_select(mkv, -1);
     video_select_text(n);
     fprintf(stderr, "[subs] chose embedded #%d: drawn by the TV\n", n);
   }
@@ -2462,10 +2485,33 @@ static void load_emb_tracks(void) {
       v->idx = t[i].n;
       v->forced = t[i].forced;
     }
+    /* the tracks of pictures after those of text (which are chosen first, and can be styled), when the platform's
+       player has them too, at the same place in its list. That list can come after the file's head */
+    VidTrack tv[EMB_MAX];
+    int ntv = video_text_tracks(tv, EMB_MAX), waits = 0;
+    for (int i = 0; i < n && k < EMB_MAX; i++) {
+      int pic = t[i].text ? -1 : picture_codec(t[i].codec);
+      if (pic < 0)
+        continue;
+      const VidTrack *has = NULL;
+      for (int j = 0; j < ntv && !has; j++)
+        if (tv[j].idx == t[i].n && picture_codec(tv[j].codec) == pic)
+          has = &tv[j];
+      waits |= !has && ntv != VID_TEXT_TRACKS_UNSUPPORTED;
+      if (!has)
+        continue;
+      embKind[k] = EMB_PICTURE + pic;
+      VidTrack *v = &P.emb[k++];
+      memset(v, 0, sizeof *v);
+      snprintf(v->lang, sizeof v->lang, "%s", t[i].lang);
+      snprintf(v->name, sizeof v->name, "%s", t[i].name);
+      v->idx = t[i].n;
+      v->forced = t[i].forced;
+    }
     P.nEmb = k;
     P.embKnown = 1;
     P.mkvTracksOk = 1;
-    P.embMayGrow = 0;
+    P.embMayGrow = waits && !video_live();
   } else {
     int n = video_text_tracks(P.emb, EMB_MAX);
     P.embMayGrow = n != VID_TEXT_TRACKS_UNSUPPORTED;
