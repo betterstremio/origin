@@ -2,6 +2,7 @@
 #include "platform/plat.h"
 #include "ui/text.h"
 #include "ui/textcase.h"
+#include "ui/bidi.h"
 #include <SDL2/SDL.h>
 #include "ui/gfx.h"
 #include "ui/atlas.h"
@@ -15,7 +16,6 @@
 #include <hb.h>
 #include <hb-ft.h>
 #include <hb-ot.h>
-#include <fribidi.h>
 #include "stb_image.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -1011,31 +1011,10 @@ static int strong_script(hb_script_t sc) {
 static float shape_line(Shaped *out, const uint32_t *cps, int n, int px, int weight, float tracking) {
   if (n <= 0)
     return 0;
-  FriBidiCharType *types = malloc(n * sizeof *types);
-  FriBidiBracketType *brk = malloc(n * sizeof *brk);
-  FriBidiLevel *levels = malloc(n * sizeof *levels);
-  if (!types || !brk || !levels) {
-    free(types);
-    free(brk);
-    free(levels);
+  signed char *levels = malloc((size_t)n);
+  if (!levels)
     return 0;
-  }
-  FriBidiParType base = shapeRtl ? FRIBIDI_PAR_RTL : FRIBIDI_PAR_LTR;
-  fribidi_get_bidi_types((const FriBidiChar *)cps, n, types);
-  /* Arabic UI: a line with no right-to-left letter at all (an addon's stream name, a Latin title) is laid out left to
-     right, as the page does with unicode-bidi: plaintext; otherwise its emoji and numbers jump to the far end */
-  if (base == FRIBIDI_PAR_RTL) {
-    int i = 0;
-    while (i < n && !FRIBIDI_IS_RTL(types[i]))
-      i++;
-    if (i == n)
-      base = FRIBIDI_PAR_LTR;
-  }
-  fribidi_get_bracket_types((const FriBidiChar *)cps, n, types, brk);
-  if (!fribidi_get_par_embedding_levels_ex(types, brk, n, &base, levels)) {
-    for (int i = 0; i < n; i++)
-      levels[i] = 0;
-  }
+  bidi_levels(cps, n, shapeRtl, levels);
   Font *atkinson = NULL, *own = NULL; /* the subtitle font: Atkinson's, or one the viewer chose from the device's */
   if (weight == TEXT_ATKINSON_SEMIBOLD) {
     weight = 600;
@@ -1049,12 +1028,10 @@ static float shape_line(Shaped *out, const uint32_t *cps, int n, int px, int wei
   typedef struct {
     int a, b, fid;
     hb_script_t sc;
-    FriBidiLevel lv;
+    signed char lv;
   } Run;
   Run *runs = malloc(n * sizeof *runs);
   if (!runs) {
-    free(types);
-    free(brk);
     free(levels);
     return 0;
   }
@@ -1113,18 +1090,14 @@ static float shape_line(Shaped *out, const uint32_t *cps, int n, int px, int wei
     i = j;
   }
   /* visual order of the runs: reorder an index list by the runs' levels */
-  FriBidiLevel *rl = malloc((nr + 1) * sizeof *rl);
-  FriBidiStrIndex *map = malloc((nr + 1) * sizeof *map);
+  signed char *rl = malloc((size_t)nr + 1);
+  int *map = malloc((nr + 1) * sizeof *map);
   float pen = 0;
   if (!rl || !map)
     goto done;
-  for (int r = 0; r < nr; r++) {
+  for (int r = 0; r < nr; r++)
     rl[r] = runs[r].lv;
-    map[r] = r;
-  }
-  if (nr && !fribidi_reorder_line(0, types, nr, 0, base, rl, NULL, map))
-    for (int r = 0; r < nr; r++)
-      map[r] = r;
+  bidi_order(rl, nr, map);
   for (int k = 0; k < nr; k++) {
     Run *r = &runs[map[k]];
     if (r->fid == FID_TAG) {
@@ -1139,8 +1112,6 @@ static float shape_line(Shaped *out, const uint32_t *cps, int n, int px, int wei
     pen += shape_run(out, f, cps, r->a, r->b, r->lv & 1, px, tracking, pen, r->sc, weight >= 600 && f->fam >= FAM_FB);
   }
 done:
-  free(types);
-  free(brk);
   free(levels);
   free(runs);
   free(rl);
