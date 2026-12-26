@@ -2102,7 +2102,8 @@ static void cc_toggle(void) {
   P.cues = NULL;
   P.ncues = 0;
   sub_begin();
-  P.trSubTok++;
+  static unsigned trSubToks;
+  P.trSubTok = ++trSubToks; /* (counted outside P, which starts at 0 for every trailer) */
   trailer_sub_load(&trSubs[pick], on_tr_cues, (void *)(uintptr_t)P.trSubTok);
 }
 /* the built-in OpenSubtitles list; no answer: asked again 15, 30 and 45 s later */
@@ -7324,7 +7325,10 @@ static void prepare(const char *vid, double startAt, int keepSubs) {
     if (P.isP2p || P.resolving)
       p2p_player_closed();
     usenet_player_closed();
+    if (P.ytTok)
+      trailer_cancel(P.ytTok);
   }
+  p2pTok++; /* (a stream still being found for the last play is not this one's) */
   SubEntry *keep = NULL;
   int nkeep = 0;
   if (again && keepSubs && !strcmp(vid, P.vid) && P.nExt && builtin_subs_on()) {
@@ -7395,7 +7399,8 @@ static void prepare(const char *vid, double startAt, int keepSubs) {
   P.pg.certAge = -1;
   P.pg.guideIn = P.pg.certIn = 0;
   P.pg.asked = 0;
-  P.pg.sess++;
+  static unsigned pgSess;
+  P.pg.sess = ++pgSess; /* (counted outside P, which starts at 0 for every title: a late answer is the last one's) */
   P.pg.at = P.pg.askAt = 0;
   mo_set(&P.pgA, 0);
   mo_set(&P.pgY, -10);
@@ -7640,6 +7645,7 @@ static void open_title(const char *type, const char *id) {
     snprintf(pageLogo, sizeof pageLogo, "%s", u ? u : "");
     snprintf(pageLogoId, sizeof pageLogoId, "%s", id);
   }
+  metaTok++; /* (details still on their way for the last title are not this one's) */
   if (P.open && strcmp(P.id, id)) {
     P.name[0] = P.poster[0] = P.bg[0] = P.logo[0] = P.epTitle[0] = P.year[0] = P.genre[0] = 0;
     P.season = P.episode = 0;
