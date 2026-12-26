@@ -561,8 +561,8 @@ static void tick(float dt) {
       memset(b, 0, sizeof b);
     }
   }
-  if (L.editing && !L.osk.open && nkb_on() && !SDL_IsTextInputActive())
-    L.editing = 0; /* the TV's keyboard went: the field is for OK again */
+  if (L.editing && !L.osk.open && osk_system() && !SDL_IsTextInputActive())
+    L.editing = 0; /* the system's keyboard went: a TV's field is for OK again, a phone's page comes down */
   timer_tick(&L.in, dt);
   nudge_tick(&L.nudge, dt);
   osk_tick(&L.osk, dt);

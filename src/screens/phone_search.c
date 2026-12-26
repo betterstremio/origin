@@ -119,6 +119,8 @@ static void tick(float dt) {
   searchScreen.tick(dt);
   scroller_tick(&Q.page, dt);
   scroller_tick(&Q.chips, dt);
+  if (Q.typing && !SDL_IsTextInputActive())
+    Q.typing = 0; /* the phone put its keyboard away itself (its Back, a swipe): the next Back is the page's */
   if (Q.typing && fabsf(Q.page.off - Q.lastOff) > 24)
     kb(0); /* scrolling the results: the keyboard goes */
   if (!Q.typing)
