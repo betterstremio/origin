@@ -97,7 +97,6 @@ static void tab_act(int scr, int b) {
   phone_go_tab(scr);
 }
 void phone_go_tab(int scr) {
-  extern void app_go_tab(Scr s);
   if (scr == SCR_SEARCH &&
       SCR != SCR_SEARCH) /* from Live TV, Search looks among the channels; from anywhere else not */
     search_set_live_only(SCR == SCR_DISC && board_is_live());
