@@ -51,7 +51,7 @@ case "$LIB" in
     COMPONENTS="--enable-zlib --enable-swresample --enable-decoder=dca,truehd,mlp --enable-encoder=ac3 --enable-muxer=mpegts,adts \
       --enable-parser=dca,h264,hevc,ac3,aac,mlp --enable-bsf=h264_mp4toannexb,hevc_mp4toannexb,dca_core" ;;
   seekpreview)
-    COMPONENTS="--disable-swresample --enable-small --disable-pthreads --disable-vulkan --enable-decoder=h264,hevc --enable-parser=h264,hevc" ;;
+    COMPONENTS="--disable-swresample --disable-pthreads --disable-vulkan --enable-decoder=h264,hevc --enable-parser=h264,hevc" ;;
 esac
 cc=cc
 suffix=so

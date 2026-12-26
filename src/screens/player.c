@@ -4744,6 +4744,7 @@ static void prompt_go(int i) {
       P.mode = 0;
     paint_prompt();
     if (partyapp_user_seek(to)) {
+      cancel_seek(); /* (one still queued would undo this) */
       resume_drop();
       video_seek(to);
     }
@@ -8490,6 +8491,7 @@ void player_cast(int cmd, double pos) {
 void player_party_seek(double sec) {
   if (!P.open || P.closing || !P.live)
     return;
+  cancel_seek(); /* (one still queued would undo this) */
   resume_drop();
   video_seek(sec < 0 ? 0 : sec);
 }
@@ -9236,6 +9238,18 @@ static double preview_time(void) {
     return P.hvP * dur();
   return -1;
 }
+/* With seek previews on, a remote's seek (1.2 s after the last press) waits for its picture: a TV can need 3 s for a
+   4K one (#629). Not in a party, where others wait too, nor in the last seconds, which could end meanwhile, nor until
+   the film, still playing, gets to where a short jump goes. */
+static int preview_holds(void) {
+#if SB_WINDOWED
+  if (mini_on())
+    return 0; /* (it shows no bar) */
+#endif
+  return !form_touch() && !partyapp_active() && P.barA.v > 0.001f && bar_shown() && preview_time() >= 0 &&
+         dur() - video_time() > SP_WAIT_S + 2 && fabs(P.seekT - video_time()) > 3 &&
+         seek_preview_wait(P.seekT, now_() - P.seekCommitAt);
+}
 /* When playback starts with the setting on: one line saying whether a preview can come, so a log shows it */
 static void preview_announce(void) {
   if (P.pvNoted || !P.open || !P.started || P.closing)
@@ -9723,7 +9737,7 @@ void player_tick(float dt) {
     }
     if (!video_settling())
       P.seekLast = -1;
-    if (P.seekT >= 0 && now_() >= P.seekCommitAt)
+    if (P.seekT >= 0 && now_() >= P.seekCommitAt && !preview_holds())
       commit_seek();
     if (tlogCheckAt && now_() >= tlogCheckAt) {
       tlogCheckAt = 0;
@@ -9793,11 +9807,12 @@ void player_tick(float dt) {
         return;
     }
     check_prompt();
-    if (P.prompt.autoN && !r81_place_sure())
-      P.prompt.t0 = now_(); /* (#81: a seek on its way: the countdown waits for the stream's clock) */
-    else if (P.prompt.autoN && P.prompt.k == 3 && (paused() || P.seekT >= 0))
-      P.prompt.t0 += now_() - P.prompt.tick; /* paused, or a place being chosen: no next episode by itself, the
-                                                countdown goes on after (the clock, not dt: no frames while away) */
+    if (P.prompt.autoN && (P.seekT >= 0 || video_settling() || !r81_place_sure()))
+      P.prompt.t0 = now_(); /* a place being chosen or a seek on its way (#81: or no clock of the stream yet): the
+                               countdown begins again after */
+    else if (P.prompt.autoN && P.prompt.k == 3 && paused())
+      P.prompt.t0 += now_() - P.prompt.tick; /* paused: no next episode by itself, the countdown goes on after (the
+                                                clock, not dt: no frames while away) */
     P.prompt.tick = now_();
     if (P.prompt.autoN && clip_suspect())
       P.prompt.autoN = 0; /* (a notice clip is not skipped through, and no credits start the next episode) */

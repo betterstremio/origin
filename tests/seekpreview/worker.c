@@ -100,16 +100,25 @@ int main(int argc, char **argv) {
   S.r = NULL;
   assert(seek_preview_available());
   assert(!seek_preview("file:///ignored", 1) && !seek_preview(url, NAN));
+  assert(!seek_preview_wait(1, 0));
   assert(!seek_preview(url, 1));
   ticks = 100;
   assert(!seek_preview(url, 1) && !reads);
+  assert(seek_preview_wait(1, 0)); /* about to begin */
   blocked = 1;
   ticks = 200;
   assert(!seek_preview(url, 1));
   for (int i = 0; i < 5000 && !reads; ++i)
     usleep(1000);
   assert(reads == 1);
+  /* a queued seek waits for the picture being made for it, not for another second's, and not for ever */
+  assert(seek_preview_wait(1.5, 0) && seek_preview_wait(1, SP_WAIT_S - .1));
+  assert(!seek_preview_wait(2, 0) && !seek_preview_wait(1, SP_WAIT_S));
   /* the seek is over before its picture: nothing is shown, but the film's index stays for the next one */
+  seek_preview_clear();
+  assert(!seek_preview_wait(1, 0));
+  assert(!seek_preview(url, 2) && running());
+  assert(seek_preview_wait(2, 0) && !seek_preview_wait(2, SP_WAIT_S)); /* its turn is after the one before */
   seek_preview_clear();
   blocked = 0;
   wait_done();
@@ -120,7 +129,8 @@ int main(int argc, char **argv) {
   ticks = 800;
   assert(!seek_preview(url, 4));
   wait_done();
-  assert(!seek_preview(url, 4) && reads == head);
+  assert(ready && !seek_preview_wait(4, 0)); /* no picture came of it */
+  assert(!seek_preview(url, 4) && reads == head && !seek_preview_wait(4, 0));
   seek_preview_clear();
   memory = 512;
   wanted = "https://cdn.invalid/token"; /* where the link led to, not the link again */
@@ -128,7 +138,12 @@ int main(int argc, char **argv) {
   ticks = 1400;
   assert(!seek_preview(url, 4));
   wait_done();
+  assert(seek_preview_wait(4, 0)); /* made, not drawn yet */
   assert(seek_preview(url, 4) == 1 && reads > head && conns == 1);
+  assert(seek_preview_wait(4, 0) && !seek_preview_wait(4, SP_WAIT_S)); /* seen for a moment */
+  ticks += SP_SHOW_MS;
+  assert(!seek_preview_wait(4, 0));
+  ticks -= SP_SHOW_MS;
   int count = reads;
   assert(seek_preview(url, 4.5) == 1 && reads == count);
   seek_preview_clear();
@@ -140,9 +155,21 @@ int main(int argc, char **argv) {
   assert(!seek_preview(url, 5));
   wait_done();
   assert(!seek_preview(url, 5) && !S.file && !open_conns);
-  seek_preview_clear();
+  /* only the index is being read after a picture that failed: a seek there has none to wait for */
   refuse = 0;
   wanted = NULL;
+  blocked = 1;
+  int before = reads;
+  seek_preview_warm(url);
+  assert(running() && !seek_preview_wait(5, 0));
+  for (int i = 0; i < 5000 && reads == before; ++i)
+    usleep(1000);
+  assert(!seek_preview(url, 6) && !seek_preview_wait(6, 0));
+  blocked = 0;
+  wait_done();
+  assert(S.file && conns == 2);
+  warmed = 0;
+  seek_preview_clear();
   assert(!seek_preview(url, 4));
   ticks = 2600;
   assert(!seek_preview(url, 4));
@@ -173,6 +200,25 @@ int main(int argc, char **argv) {
   assert(!seek_preview(url, 4));
   wait_done();
   assert(seek_preview(url, 4) == 3 && conns == 4);
+  /* pressed again while a picture is made: the second place waits for its turn, and its picture is shown */
+  blocked = 1;
+  count = reads;
+  assert(!seek_preview(url, 1));
+  ticks = 3800;
+  assert(!seek_preview(url, 1));
+  for (int i = 0; i < 5000 && reads == count; ++i)
+    usleep(1000);
+  assert(!seek_preview(url, 3));
+  ticks = 4400;
+  assert(!seek_preview(url, 3) && running() && seek_preview_wait(3, 0));
+  blocked = 0;
+  wait_done();
+  assert(!ready && seek_preview_wait(3, 0));
+  assert(!seek_preview(url, 3) && seek_preview_wait(3, 0));
+  wait_done();
+  assert(seek_preview(url, 3) == 4 && seek_preview_wait(3, 0));
+  ticks += SP_SHOW_MS;
+  assert(!seek_preview_wait(3, 0));
   seek_preview_clear();
   seek_preview_end();
   /* not a film the library knows: asked once */
@@ -181,9 +227,10 @@ int main(int argc, char **argv) {
   wait_done();
   count = reads;
   assert(!S.file && count > 0 && !seek_preview(url, 2));
-  ticks = 4000;
-  assert(!seek_preview(url, 2) && !running() && reads == count);
+  ticks = 6000;
+  assert(!seek_preview(url, 2) && !running() && reads == count && !seek_preview_wait(2, 0));
   seek_preview_clear();
   seek_preview_end();
-  puts("debounce, cancellation, low memory, one connection a film, reading ahead, texture reuse and cleanup OK");
+  puts("debounce, cancellation, low memory, one connection a film, reading ahead, the wait of a queued seek, texture "
+       "reuse and cleanup OK");
 }

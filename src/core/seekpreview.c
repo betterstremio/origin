@@ -29,10 +29,10 @@ typedef struct {
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static unsigned generation, film = 1; /* they move when another second is wanted, and with every film */
-static int busy;
+static int busy; /* 1 on a picture, 2 on the index alone */
 static Request *ready;
 static int target = -1, attempted = -1, shown = -1;
-static Uint32 changed, launched;
+static Uint32 changed, launched, shownAt;
 static GLuint texture;
 static char path[1200];
 /* The film kept open between pictures: one connection and one reading of its index, or each picture would come after
@@ -280,7 +280,7 @@ static void launch(const char *url, int second) {
   r->second = second;
   r->start = SDL_GetTicks();
   pthread_mutex_lock(&lock);
-  busy = 1;
+  busy = second < 0 ? 2 : 1;
   pthread_mutex_unlock(&lock);
   pthread_t th;
   if (!pthread_create(&th, NULL, worker, r))
@@ -364,6 +364,7 @@ unsigned seek_preview(const char *url, double seconds) {
         gfx_tex_free(texture);
       texture = gfx_tex_create(done->rgb, SP_WIDTH, SP_HEIGHT, 3, 1);
       shown = texture ? target : -1;
+      shownAt = SDL_GetTicks();
     }
     free(done);
     return shown == target ? texture : 0;
@@ -373,6 +374,25 @@ unsigned seek_preview(const char *url, double seconds) {
   attempted = target;
   launched = now;
   launch(url, second);
+  return 0;
+}
+
+int seek_preview_wait(double seconds, double late) {
+  if (target != (int)seconds)
+    return 0; /* (no place on the screen asked for it) */
+  if (shown == target)
+    return late < SP_WAIT_S && SDL_GetTicks() - shownAt < SP_SHOW_MS;
+  int begun = attempted == target;
+  pthread_mutex_lock(&lock);
+  int working = busy, coming = begun ? (ready ? ready->ok : busy == 1) : busy != 2 && hopeless != film;
+  pthread_mutex_unlock(&lock);
+  if (coming && late < SP_WAIT_S)
+    return 1;
+  if (coming && begun)
+    seek_preview_note("late", "preview at %d s came too late for its seek: not shown %u ms after it was begun", target,
+                      (unsigned)(SDL_GetTicks() - launched));
+  else if (!begun && working)
+    seek_preview_note("late", "preview at %d s not begun before its seek: earlier work was still going on", target);
   return 0;
 }
 #endif

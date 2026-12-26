@@ -71,7 +71,8 @@ The sound converter and seek decoder share FFmpeg 7.1.1 and its verified archive
 `$ORIGIN_BUILD/src`. A failed download or checksum tries the MacPorts mirror, which can be
 overridden with `FFMPEG_MIRROR` (the directory containing the archive). Builds use separate
 target and library directories under `$ORIGIN_BUILD/ffmpeg` or `FFMPEG_WORK`.
-The preview build enables the Matroska and MOV/MP4 demuxers and H.264 and HEVC decoders.
+The preview build enables the Matroska and MOV/MP4 demuxers and H.264 and HEVC decoders. It is built for speed, not
+size (`--enable-small` made a picture take up to three times as long).
 The webOS build uses Cortex-A9 with the softfp ABI and an explicit NEON directive for the
 assembler. On x86 and for Windows, install NASM or YASM for the external assembly routines (without one the decoders are
 slower).
@@ -100,4 +101,6 @@ SB_ASAN=1 bash tests/seekpreview/run.sh build/desktop/libseekpreview.dylib
 
 On hardware, try a remote seek with Instant seeking off, a pointer hover and a touch drag. Check low memory,
 an origin ignoring ranges, switching episodes during a request and disabling previews before the next seek.
-The normal seek timer, numeric target and playback should work even if no thumbnail arrives.
+The numeric target and playback should work even if no thumbnail arrives. A remote's seek comes 1.2 s after the last press;
+with previews on it waits up to 2.5 s more for a picture that is being made (`preview_holds`), and OK seeks at once. On a TV
+with four Cortex-A55 cores a picture took 0.3 to 1 s for 1080p H.264 and HEVC, and 1.4 to 2.1 s for 4K 10-bit HEVC.

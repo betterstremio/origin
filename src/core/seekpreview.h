@@ -24,6 +24,9 @@ typedef const char *(*SpWhy)(void);
 /* The free memory (MB) a picture must leave, and what reading the index wants to find */
 #define SP_LEAVE_MB 50
 #define SP_OPEN_MB 60
+/* A queued seek waits for its picture at most this long (s) past its moment, and leaves it on screen this long (ms) */
+#define SP_WAIT_S 2.5
+#define SP_SHOW_MS 700
 enum { SP_LIM_NONE, SP_LIM_TIME, SP_LIM_READS, SP_LIM_BYTES };
 /* The limit the read about to be made (the calls-th of this attempt, after `bytes` bytes) would break, in the order
    the reader checks them; SP_LIM_NONE when it may go ahead */
@@ -49,6 +52,9 @@ static inline int sp_memory_ok(int freeMb, int needMb) {
 int seek_preview_available(void);
 unsigned seek_preview(const char *url, double seconds);
 void seek_preview_clear(void);
+/* Whether the seek queued to `seconds`, `late` seconds past its moment, is to wait: its picture is being made or is
+   next, or has only just come. */
+int seek_preview_wait(double seconds, double late);
 /* Reads the film's index ahead of the first seek, once, so that its picture comes in time. */
 void seek_preview_warm(const char *url);
 /* The film is closed, or another one comes: its connection and index go. */
@@ -67,6 +73,11 @@ static inline unsigned seek_preview(const char *url, double seconds) {
   return 0;
 }
 static inline void seek_preview_clear(void) {}
+static inline int seek_preview_wait(double seconds, double late) {
+  (void)seconds;
+  (void)late;
+  return 0;
+}
 static inline void seek_preview_warm(const char *url) {
   (void)url;
 }

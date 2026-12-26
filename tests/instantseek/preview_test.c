@@ -1,12 +1,16 @@
 /* Exercise the player's gate without a decoder, GPU or network. */
 #include "core/seekpreview.h"
 #include <assert.h>
+#include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 
 static struct {
-  double seekT, hvP;
+  double seekT, seekCommitAt, hvP;
+  struct {
+    float v;
+  } barA;
   int open, started, closing, failed, isTrailer, liveCh, isHls, isP2p, hvOn, pvNoted;
   const char *type;
   struct {
@@ -36,6 +40,12 @@ void seek_preview_note(const char *key, const char *fmt, ...) {
   va_end(ap);
   notes++;
 }
+static double waited;
+int seek_preview_wait(double seconds, double late) {
+  assert(seconds == P.seekT);
+  waited = late;
+  return 1;
+}
 static const char *warm;
 void seek_preview_warm(const char *url) {
   assert(!warm); /* once a play */
@@ -60,6 +70,17 @@ static int form_touch(void) {
 }
 static double dur(void) {
   return 100;
+}
+static double at;
+static double video_time(void) {
+  return at;
+}
+static int party, noBar;
+static int partyapp_active(void) {
+  return party;
+}
+static int bar_shown(void) {
+  return !noBar;
 }
 static int live_channel(void) { /* (player.c's asks sb_live_play) */
   return !strcmp(P.type, "tv");
@@ -91,7 +112,8 @@ int main(void) {
   P.type = "movie";
   P.open = P.started = 1;
   P.seekT = 23;
-  assert(preview_time() < 0 && !settings_reads);
+  P.barA.v = 1;
+  assert(preview_time() < 0 && !settings_reads && !preview_holds());
 #if !SB_SEEK_PREVIEW
   assert(!seek_preview("unused", 23));
   seek_preview_clear();
@@ -148,6 +170,36 @@ int main(void) {
   setting = "false";
   assert(preview_time() < 0);
   puts("seek previews: default off, explicit toggle, input modes and exclusions OK");
+
+  /* a remote's queued seek waits for its picture, and only where one can be seen */
+  assert(!preview_holds());
+  setting = "true";
+  assert(!preview_holds()); /* (touch) */
+  touch = 0;
+  P.seekCommitAt = 10;
+  clock_s = 10.5;
+  assert(preview_holds() && waited == .5);
+  party = 1;
+  assert(!preview_holds());
+  party = 0;
+  noBar = 1;
+  assert(!preview_holds());
+  noBar = 0;
+  P.barA.v = 0;
+  assert(!preview_holds());
+  P.barA.v = 1;
+  at = 97; /* the film could end meanwhile */
+  assert(!preview_holds());
+  at = 40; /* a short jump: the film would get there first */
+  assert(!preview_holds());
+  at = 0;
+  P.isHls = 1;
+  assert(!preview_holds());
+  P.isHls = 0;
+  assert(preview_holds());
+  touch = 1;
+  clock_s = 0;
+  puts("seek previews: a queued seek waits only for a picture that can be seen OK");
 
   /* the line at the start of a play: on with the memory, or off with the reason; only with the setting on */
   P.type = "movie";
