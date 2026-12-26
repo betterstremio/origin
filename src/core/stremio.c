@@ -302,7 +302,7 @@ static void on_addons(int st, const unsigned char *b, size_t n, void *ud) {
   }
   cJSON *j = st == 200 ? net_json(b) : NULL;
   const cJSON *got = js_arr(js_obj(j, "result"), "addons");
-  int changed = 0;
+  int changed = got ? 0 : -1;
   if (got && cJSON_GetArraySize(got)) {
     char *next = cJSON_PrintUnformatted(got);
     cJSON *cur = sb_addons_account();

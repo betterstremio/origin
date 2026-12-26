@@ -172,7 +172,7 @@ static void on_user(int ok, const char *err, void *ud) {
 }
 static void on_addons(int changed, void *ud) {
   (void)ud;
-  if (changed)
+  if (changed > 0)
     sb_meta_addons_changed(); /* (a profile's first time here: its addons come in after Home was dropped) */
   step();
 }

@@ -54,6 +54,7 @@ void sb_login(const char *email, const char *password, SbCb cb, void *ud);
 void sb_finish_login(const char *authKey, SbCb cb, void *ud); /* QR sign-in: fetches the user */
 int sb_logout(void);
 int sb_forget_local(void); /* this TV signs out (its kept account, addons, library), the session itself left alone */
+/* changed: 1 the list is another one now, 0 it is as it was, -1 the account could not be asked */
 void sb_sync_addons(void (*cb)(int changed, void *ud), void *ud);
 void sb_pull_library(void (*cb)(int changed, void *ud), void *ud);
 void sb_sync_soon(int force); /* pull if the last one was a while ago (core/sync.c: boards rebuild when it changed) */
