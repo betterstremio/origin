@@ -652,6 +652,7 @@ static struct {
   double pausedAt;
   /* P2P streams: resolved by the engine first; the file's own subtitles and chapters from the stream itself */
   int isP2p, resolving;
+  int awayHeld, startBack; /* paused by leaving before its picture came; found while the app was in the back */
   double posTick;
   int mkvTracksOk, chapWant;
   Nudge nudge;
@@ -754,11 +755,23 @@ int player_away(void) {
     return 0;
   VidState s = video_state();
   if (s == VID_PLAYING || s == VID_BUFFERING || s == VID_LOADING) {
+    P.awayHeld = !P.live;
     video_pause();
     save_progress(1);
     return 1;
   }
   return 0;
+}
+/* the app in front again: a film that had not come up when it left goes on loading (the TV's player shows no picture
+   while it is paused, and the loading screen has no Play). One that was up stays paused until Play. The waits for a
+   first picture (the TV's player, the converter) count from here, not from before the app left */
+void player_back(void) {
+  lw_reset(&P.nl);
+  if (P.dts.conv)
+    P.dts.convT0 = now_();
+  if (P.awayHeld && P.open && !P.closing && !P.failed && !P.live)
+    video_play();
+  P.awayHeld = 0;
 }
 #if SB_BG_AUDIO
 #if SB_PIP
@@ -7468,6 +7481,13 @@ static int ext_handoff(void) {
 static void ext_tick(void) {}
 #endif
 static void start_video(void) {
+#if !SB_WINDOWED
+  if (app_away()) { /* found after the app went to the back: nothing plays there, player_tick starts it on the return */
+    fprintf(stderr, "[player] the stream is ready: it starts when the app is in front again\n");
+    P.startBack = 1;
+    return;
+  }
+#endif
   if (ext_handoff())
     return;
   seek_preview_clear();
@@ -9286,6 +9306,11 @@ void player_tick(float dt) {
       set_status(st);
     return;
   } /* the art: nothing for a few seconds, then why it is slow ("Finding peers…", "Getting the file list…") */
+  if (P.startBack) {
+    P.startBack = 0;
+    if (!P.failed)
+      start_video();
+  }
   VidState vs = video_state();
   if (P.started && !P.failed && !P.pictured && video_live()) {
     P.pictured = 1;

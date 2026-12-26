@@ -2945,6 +2945,8 @@ void app_away_tick(void) {
 #if SB_WINDOWED
     fprintf(stderr, "[life] back: one redraw on return\n");
 #else
+    NOW = SDL_GetTicks() / 1000.0; /* (app_tick did not run while away) */
+    player_back();
     fprintf(stderr, "[life] back: one redraw on return; playback stays paused until Play\n");
 #endif
   }
