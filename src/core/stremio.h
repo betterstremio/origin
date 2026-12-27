@@ -238,6 +238,7 @@ int sb_series_ended(const cJSON *meta); /* 1 ended, 0 still going, -1 can't tell
 void lib_set_series_aired(cJSON *lit, const cJSON *videos, int on); /* every aired episode watched / not */
 int lib_is_marked_watched(const Item *it);
 void lib_toggle_watched(const Item *it, const cJSON *videos);
+int lib_resumes(const cJSON *lit); /* Play goes on from a place: past the first minute, and not at the end */
 int lib_movie_watched(const cJSON *lit);
 int lib_item_is_anime(const cJSON *lit);
 void lib_anime_tick(void); /* classify older IMDb Continue Watching entries when the Anime tab is enabled */

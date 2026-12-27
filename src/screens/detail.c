@@ -472,7 +472,7 @@ static void play_best(void) {
   if (!play_target(vid, sizeof vid))
     return;
   Stream r;
-  if (st && js_num(st, "timeOffset", 0) > 60000 && (!is_series() || !strcmp(js_str(st, "video_id", ""), vid)) &&
+  if (lib_resumes(lb) && (!is_series() || !strcmp(js_str(st, "video_id", ""), vid)) &&
       sb_resume_stream(ID(), vid, &r)) {
     app_play_auto(&r, D.p.it.type, ID(), vid, 0);
     return;
@@ -493,7 +493,7 @@ static void btn_label_now(int kind, char *out, size_t cap, const char **icon) {
       break;
     }
     cJSON *lb = lib_get(ID());
-    int rs = js_num(js_obj(lb, "state"), "timeOffset", 0) > 60000;
+    int rs = lib_resumes(lb);
     *icon = "play";
     snprintf(out, cap, "%s", T(rs ? "Resume" : "Play"));
     break;
@@ -568,8 +568,8 @@ static const char *imdb_of(char *buf, size_t cap) {
 /* "Watch from the beginning" (#28): what Play would resume, when there is a place to resume from and the stream it was
    playing is remembered (it plays that one from 0; without it the choice of stream would resume again) */
 static int restart_target(char *vid, size_t cap, Stream *st) {
-  const cJSON *ls = js_obj(lib_get(ID()), "state");
-  if (!ls || js_num(ls, "timeOffset", 0) <= 60000 || !play_target(vid, cap))
+  const cJSON *l = lib_get(ID()), *ls = js_obj(l, "state");
+  if (!lib_resumes(l) || !play_target(vid, cap))
     return 0;
   if (is_series() && strcmp(js_str(ls, "video_id", ""), vid))
     return 0;

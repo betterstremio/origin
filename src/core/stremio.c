@@ -21,6 +21,7 @@
 #include "core/homerows.h"
 #include "core/best.h"
 #include "core/reltime.h"
+#include "core/resume.h"
 #include "core/videos.h"
 #include "core/upnext.h"
 #include "core/usenet.h"
@@ -3260,6 +3261,11 @@ void lib_set_movie_watched(cJSON *lit, int on) {
   }
   cJSON_DeleteItemFromObjectCaseSensitive(s, "watchedEpisodes");
   lib_save(lit);
+}
+int lib_resumes(const cJSON *l) {
+  const cJSON *s = js_obj(l, "state");
+  double at = js_num(s, "timeOffset", 0) / 1000;
+  return at > 60 && resume_kept(at, js_num(s, "duration", 0) / 1000) > 0;
 }
 int lib_movie_watched(const cJSON *l) {
   const cJSON *s = js_obj(l, "state");
