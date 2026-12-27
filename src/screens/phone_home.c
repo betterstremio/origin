@@ -500,12 +500,15 @@ static float hero_draw(Ph *p, float y) {
   phone_art(art, x, top, w, h, 14);
   gfx_rrect_v(x, top + h * 0.38f, w, h * 0.62f, 14, BLACK_A(0), BLACK_A(236)); /* (dark under the facts) */
   hit_add_hold(x, top, w, h, NULL, hero_tap, hero_hold, 0, 0);
-  /* the buttons: Play takes the width that My List (as wide as its label, no more) leaves */
+  /* the buttons: Play takes the width that My List (as wide as its label, no more) leaves; with no room for both names
+     (large text, a narrow phone) My List is its icon alone, so that Play keeps its name */
   float pad = 16, by = top + h - pad - 44, row = w - 2 * pad;
   const char *plabel = T("Play"), *llabel = T("My List");
-  float lw = text_width(llabel, PH_TX_BODY, 700, 0) + 20 + 6 + 32;
-  float lmax = fmaxf(row * 0.45f, row - 10 - phone_button_w(plabel)); /* (Play needs no more than its own label) */
-  if (lw > lmax)
+  float lw = text_width(llabel, PH_TX_BODY, 700, 0) + 20 + 6 + 32, lmax = row - 10 - phone_button_w(plabel);
+  if (phone_button_w(llabel) - 8 > lmax) { /* (8: the room around the name may be a little less) */
+    llabel = "";
+    lw = 48;
+  } else if (lw > lmax)
     lw = lmax;
   float pw = land ? 180 : row - 10 - lw;
   if (pw > row - 10 - lw)

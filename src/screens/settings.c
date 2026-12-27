@@ -5196,17 +5196,21 @@ static void draw_phone(void) {
     if (lc >= 0) { /* the language of the app: one tap from the root, its value read at a glance */
       char vb[160];
       const char *v = val_text(&langS[0], vb, sizeof vb);
-      float h = 56, vw = text_width(v, PH_TX_BODY + 1, 600, 0);
-      if (vw > W * 0.5f)
-        vw = W * 0.5f;
+      float vw = text_width(v, PH_TX_BODY + 1, 600, 0);
+      /* (no room for both on one line: large text, a narrow phone. The value goes under the name) */
+      int under = text_width(T("Language"), PH_TX_BODY + 2, 600, 0) + 12 + vw > W - 66;
+      float h = under ? 64 : 56;
       int pr = touch_pressed(NULL, ph_lang, 0, 0);
       if (pr)
         gfx_rrect(X0 - 8, y, W + 16, h, 10, WHITE_A(18));
       icon_draw(cats[lc].ic, X0, y + h / 2 - 12, 24, PH_TXT2);
-      text_draw(T("Language"), X0 + 40, y + h / 2 - text_line_height(PH_TX_BODY + 2) / 2.0f, PH_TX_BODY + 2, 600,
-                PH_TXT, 0, W - 60 - vw, ALIGN_LEFT);
-      text_draw(v, X0 + W - 26, y + h / 2 - text_line_height(PH_TX_BODY + 1) / 2.0f, PH_TX_BODY + 1, 600, SET_VALUE, 0,
-                vw + 2, ALIGN_RIGHT);
+      text_draw(T("Language"), X0 + 40, y + (under ? 11 : h / 2 - text_line_height(PH_TX_BODY + 2) / 2.0f),
+                PH_TX_BODY + 2, 600, PH_TXT, 0, W - 60, ALIGN_LEFT);
+      if (under)
+        text_draw(v, X0 + 40, y + 34, PH_TX_SMALL + 1, 600, SET_VALUE, 0, W - 60, ALIGN_LEFT);
+      else
+        text_draw(v, X0 + W - 26, y + h / 2 - text_line_height(PH_TX_BODY + 1) / 2.0f, PH_TX_BODY + 1, 600, SET_VALUE,
+                  0, vw + 2, ALIGN_RIGHT);
       ph_chevron(X0 + W - 14, y + h / 2 - 9);
       hit_act(X0 - 8, y, W + 16, h, ph_lang, 0, 0);
       y += h;
@@ -5243,6 +5247,13 @@ static void draw_phone(void) {
       int sw = is_switch(o);
       char vb[160];
       const char *v = !sw && !o->action && (o->nopts || o->info) ? val_text(o, vb, sizeof vb) : NULL;
+      /* a value that leaves too little for the name, or has too little itself, goes under both */
+      const char *under = NULL;
+      float vw = v ? text_width(v, PH_TX_SMALL + 1, 600, 0) : 0;
+      if (vw > W * 0.4f || (v && text_width(lb, PH_TX_BODY + 1, 600, 0) + 20 + vw > W)) {
+        under = v;
+        v = NULL;
+      }
       float rw = sw  ? 60
                  : v ? (text_width(v, PH_TX_SMALL + 1, 600, 0) > W * 0.4f ? W * 0.4f
                                                                           : text_width(v, PH_TX_SMALL + 1, 600, 0)) +
@@ -5250,6 +5261,7 @@ static void draw_phone(void) {
                      : 0;
       int dl = ds ? text_wrap_count(ds, W - rw - 8, 3, PH_TX_SMALL, 400, 0) : 0;
       float h = 22 + 20 + (dl ? 4 + dl * 17 : 0);
+      h += under ? 22 : 0;
       if (h < 56)
         h = 56;
       if (y + h > top && y < bottom) {
@@ -5263,6 +5275,8 @@ static void draw_phone(void) {
           text_draw_wrapped(ds, X0, y + 34, W - rw - 8, 3, PH_TX_SMALL, 400, PH_TXT2, 0, ALIGN_LEFT, 17);
         if (sw)
           ph_switch(X0 + W - 48, y + h / 2, !strcmp(cur_val(o), "true"));
+        else if (under)
+          text_draw(under, X0, y + h - 31, PH_TX_SMALL + 1, 600, SET_VALUE, 0, W, ALIGN_LEFT);
         else if (v)
           text_draw(v, X0 + W, y + h / 2 - text_line_height(PH_TX_SMALL + 1) / 2.0f, PH_TX_SMALL + 1, 600, SET_VALUE, 0,
                     W * 0.4f, ALIGN_RIGHT);

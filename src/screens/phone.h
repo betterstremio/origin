@@ -75,6 +75,9 @@ int phone_art(const char *url, float x, float y, float w, float h,
 void phone_pending(void); /* a page draws a placeholder for rows that have not come: its pictures are not all in */
 int phone_pictures_in(void); /* the last frame drew pictures and none was still to come (for the start screen) */
 void phone_poster(const Item *it, float x, float y, float w, float h); /* a title's poster card */
+/* the name under an icon (a tab, a tile): it keeps its size when it fits in w, else it shrinks, down to 9 dp, else it
+   takes two lines, else it is cut with an ellipsis. y is the top of one line at px */
+void phone_icon_name(const char *name, float cx, float y, float w, int px, int weight, uint32_t color);
 /* a card's words and pictures in the app's language, as far as TMDB has them and they are in (needs a TMDB key, as on
    the TV's pages); until then, and without, the item's own */
 const char *phone_name(const Item *it);

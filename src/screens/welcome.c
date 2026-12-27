@@ -2918,12 +2918,16 @@ static void tour_draw(void) {
   float ty = y + (big ? 100 : 12);
   text_draw(title, cx, ty, 22, 800, PH_TXT, 0, w - 32, ALIGN_CENTER);
   text_draw_wrapped(hint, cx, ty + 36, w - 36, h < 190 ? 2 : 4, PH_TX_BODY, 500, PH_TXT2, 0, ALIGN_CENTER, 19);
-  float by = y + h - 62, bw = (w - 44) / 2;
+  const char *no = T("Skip"), *yes = tourStep == 2 ? T("Done") : T("Next");
+  float by = y + h - 62, bw = (w - 44) / 2, least = text_width(no, PH_TX_BODY, 700, 0) + 18,
+        rest = w - 44 - text_width(yes, PH_TX_BODY, 700, 0) - 18;
+  bw =
+      fmaxf(fminf(bw, rest), least); /* (alike when both names fit, else each by its own: large text, a narrow phone) */
   if (h >= 230)
     for (int i = 0; i < 3; i++)
       gfx_circle(cx + (i - 1) * 14, by - 20, 3, i == tourStep ? PH_TXT : WHITE_A(60));
-  phone_button(T("Skip"), NULL, x + 16, by, bw, 46, 0, tour_act, 0, 0);
-  phone_button(tourStep == 2 ? T("Done") : T("Next"), NULL, x + 28 + bw, by, bw, 46, 1, tour_act, 1, 0);
+  phone_button(no, NULL, x + 16, by, bw, 46, 0, tour_act, 0, 0);
+  phone_button(yes, NULL, x + 28 + bw, by, w - 44 - bw, 46, 1, tour_act, 1, 0);
   ph_mirror_end(mirror);
 }
 static Screen tour = { NULL, NULL, tour_key, NULL, tour_draw };

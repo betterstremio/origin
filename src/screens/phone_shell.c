@@ -295,7 +295,7 @@ static void bars_draw_page(void) {
     if (pr)
       c = WHITE_A(200);
     icon_draw(TABS[i].icon, x + w / 2 - 12, y + 9, 24, c);
-    text_draw(T(TABS[i].label), x + w / 2, y + 37, 11, on ? 700 : 500, c, 0, w - 4, ALIGN_CENTER);
+    phone_icon_name(T(TABS[i].label), x + w / 2, y + 37, w - 4, 11, on ? 700 : 500, c);
     hit_act(x, y, w, PH_TABBAR, tab_act, TABS[i].scr, 0);
   }
 }
@@ -335,6 +335,27 @@ void phone_pull_draw(float cy, float t, int busy) {
   }
   if (busy)
     touch_note_moving(); /* (frames for the dots to turn) */
+}
+void phone_icon_name(const char *name, float cx, float y, float w, int px, int weight, uint32_t color) {
+  enum { LEAST = 9 };
+  int one = px;
+  while (one > LEAST && text_width(name, one, weight, 0) > w)
+    one--;
+  if (text_width(name, one, weight, 0) > w && strchr(name, ' ')) { /* whole words, in two lines */
+    char word[64];
+    float most = 0;
+    for (const char *p = name; *p; p += strspn(p, " ")) {
+      size_t n = strcspn(p, " ");
+      snprintf(word, sizeof word, "%.*s", (int)n, p);
+      most = fmaxf(most, text_width(word, LEAST, weight, 0));
+      p += n;
+    }
+    if (most <= w && text_wrap_count(name, w, 3, LEAST, weight, 0) == 2) {
+      text_draw_wrapped(name, cx, y - 3, w, 2, LEAST, weight, color, 0, ALIGN_CENTER, 10);
+      return;
+    }
+  }
+  text_draw(name, cx, y + (px - one) / 2, one, weight, color, 0, w, ALIGN_CENTER);
 }
 void phone_pending(void) {
   pic_note(0, 1);
