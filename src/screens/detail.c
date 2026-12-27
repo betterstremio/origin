@@ -387,8 +387,8 @@ static void on_trailer(const Trailer *t, const char *err, void *ud) {
   (void)ud;
   TR.busy = 0;
   TR.tok = 0;
-  if (!player_waiting())
-    return; /* Back while it was being found */
+  if (!player_waiting_trailer(TR.id))
+    return; /* Back while it was being found; a film may have been started since */
   if (!t) {
     player_close();
     toast(T("No trailer available"), 2600, NULL);

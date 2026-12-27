@@ -8189,6 +8189,9 @@ void player_close(void) {
 int player_waiting(void) {
   return P.open && !P.closing && !P.started && !P.failed;
 }
+int player_waiting_trailer(const char *id) {
+  return player_waiting() && P.trName[0] && !strcmp(P.id, id);
+}
 /* a playlist's channel after a failure: the same address once more */
 static void channel_again(void) {
   Stream again = P.st;
