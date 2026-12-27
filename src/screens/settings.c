@@ -41,6 +41,7 @@
 #include "ui/sound.h"
 #include "ui/orbs.h"
 #include "ui/osk.h"
+#include "ui/field.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -169,6 +170,7 @@ typedef struct {
 static struct {
   const TextField *field;
   Osk keyboard;
+  Field line; /* a computer: the caret and the selection in the draft */
   char draft[IPTV_URL_MAX + 1]; /* (a playlist link is long; a Usenet provider's address holds its sign-in) */
 } editor;
 
@@ -3654,24 +3656,20 @@ static void on_iptv_card(int added, void *ud) {
 }
 
 static void editor_text(const char *text) {
-  if (!editor.field)
-    return;
-  size_t len = strlen(editor.draft);
-  if (!strcmp(text, "\b")) {
-    if (len) {
-      do {
-        len--;
-      } while (len && ((unsigned char)editor.draft[len] & 0xc0) == 0x80);
-      editor.draft[len] = 0;
-    }
-  } else if (strlen(text) < sizeof editor.draft - len)
-    strcpy(editor.draft + len, text);
+  if (editor.field)
+    field_type(&editor.line, editor.draft, sizeof editor.draft - 1, text);
+}
+static int editor_edit(int cmd) {
+  return editor.field && field_edit(&editor.line, editor.draft, sizeof editor.draft - 1, cmd,
+                                    editor.field->kind == KB_SECRET || editor.field == &usenetField, &editor.keyboard);
 }
 
 static void editor_open(const TextField *field, const char *value) {
   snprintf(editor.draft, sizeof editor.draft, "%s", value);
   editor.field = field;
+  field_begin(&editor.line);
   setScreen.text = editor_text;
+  setScreen.edit = editor_edit;
   if (osk_system())
     osk_system_open(editor.draft, field->kind);
   else
@@ -3695,6 +3693,7 @@ static void editor_close(int apply) {
     memset(tvNewPin, 0, sizeof tvNewPin);
   editor.field = NULL;
   setScreen.text = NULL;
+  setScreen.edit = NULL;
   if (osk_system())
     nkb_close();
   else
@@ -5363,6 +5362,14 @@ static void draw_text_editor(void) {
       }
     dots[d] = 0;
     shown = dots;
+  }
+  if (field_here(&editor.keyboard)) {
+    if (!shown[0])
+      line(T(editor.field->placeholder), x + 16, y + 62, 56, 26, 500, SET_VALUE, 0, width - 32, ALIGN_LEFT);
+    field_draw(&editor.line, editor.draft, shown, x + 16, y + 62, width - 32, 56, 26, 500, SET_CURRENT, ALIGN_LEFT);
+    field_box(x, y + 62, width, 56);
+    field_buttons(T(editor.field->accept), T("Cancel"), SB_W / 2, y + 142, editor_button);
+    return;
   }
   if (phone && shown[0]) { /* what is being typed stays in view: a long link shows its end */
     float tw = text_width(shown, 17, 500, 0), room = width - 34, off = tw > room ? tw - room : 0;

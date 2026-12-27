@@ -273,7 +273,7 @@ static void on_nv_login(int ok, const char *err, void *ud) {
 static void on_login(int ok, const char *err, void *ud) {
   (void)ud;
   if (!ok) {
-    snprintf(L.err, sizeof L.err, "%s", err && *err ? err : T("Sign-in failed"));
+    snprintf(L.err, sizeof L.err, "%s", T(err && *err ? err : "Sign-in failed"));
     return;
   }
   L.err[0] = 0; /* sb_login stored the key and the user */
@@ -430,6 +430,15 @@ static int key(int k) {
     if (k == K_BACK) { /* Escape: out of the field (the characters stay) */
       L.editing = 0;
       SDL_StopTextInput();
+      return 1;
+    }
+    if (k == K_OK && app_ptr_pressing())
+      return 1; /* a click in the field being typed in stays there */
+    if (k == K_OK && L.zone == 1 && L.email[0] && L.pass[0]) { /* Enter after the password signs in */
+      L.editing = 0;
+      SDL_StopTextInput();
+      L.zone = 2;
+      do_email();
       return 1;
     }
 #endif

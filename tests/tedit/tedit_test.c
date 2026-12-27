@@ -7,7 +7,7 @@
 #include <string.h>
 
 /* the clipboard, without SDL's video */
-static char clip[512];
+static char clip[8192];
 char *SDL_GetClipboardText(void) {
   return strdup(clip);
 }
@@ -101,6 +101,22 @@ int main(void) {
   CHECK(tedit_insert(&t, buf, 6, "x\ty\xc3\xb1"));
   CHECK(!strcmp(buf, "abcdxy"));
   CHECK(!tedit_insert(&t, buf, 6, "z"));
+  /* a playlist's address is long: all of it is pasted and copied, up to the field's own cap */
+  static char longBuf[4001], url[4101];
+  memset(url, 'a', 1000);
+  snprintf(clip, sizeof clip, "%s", url);
+  tedit_sync(&t, longBuf);
+  tedit_cmd(&t, longBuf, 4000, TE_PASTE, 0);
+  CHECK(!strcmp(longBuf, url) && t.caret == 1000);
+  tedit_cmd(&t, longBuf, 4000, TE_SELALL, 0);
+  clip[0] = 0;
+  tedit_cmd(&t, longBuf, 4000, TE_CUT, 0);
+  CHECK(!strcmp(clip, url) && !longBuf[0]);
+  memset(url, 'b', 3999);
+  snprintf(url + 3999, sizeof url - 3999, "\xc3\xb1 end"); /* the cap falls inside a character */
+  snprintf(clip, sizeof clip, "%s", url);
+  tedit_cmd(&t, longBuf, 4000, TE_PASTE, 0);
+  CHECK(strlen(longBuf) == 3999);
   /* a change made from outside puts the caret at the end */
   snprintf(buf, sizeof buf, "new text");
   tedit_cmd(&t, buf, 126, TE_PROBE, 0);
