@@ -209,6 +209,15 @@ int main(int argc, char **argv) {
   cix_del(h1, h2);
   cix_put(h1, h2, (long)time(NULL) - 100);
   CHECK(!cache_read("rescan-me", 50, &rl), "the index's age decides, not the file's");
+  cix_del(h1, h2);
+  cix_put(h1, h2, (long)time(NULL) + 3600);
+  CHECK(cache_known("rescan-me", 50), "a clock an hour off does not matter");
+  cix_del(h1, h2);
+  cix_put(h1, h2, (long)time(NULL) + 10 * 365 * 86400L); /* (kept while the device's clock was years ahead) */
+  CHECK(!cache_known("rescan-me", 50) && !cache_read("rescan-me", 50, &rl), "a copy from the future is an old one");
+  rb = cache_read("rescan-me", 0, &rl);
+  CHECK(rb && cache_known("rescan-me", 0), "and is there still when its age does not matter");
+  free(rb);
   remove(rp);
   CHECK(!cache_read("rescan-me", 0, &rl) && !cix_get(h1, h2), "a copy gone from the disk leaves the index");
   free(pic);

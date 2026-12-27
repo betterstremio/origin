@@ -1,3 +1,4 @@
+#include "core/age.h"
 #include "core/anime_map.h"
 #include "core/json.h"
 #include "core/net.h"
@@ -319,7 +320,7 @@ static void parse_map(int status, const unsigned char *body, size_t len) {
 static int known_entry(const MapEntry *e) {
   if (!e)
     return 0;
-  return e->imdb[0] || time(NULL) - (time_t)e->stamp <= MISS_TTL;
+  return e->imdb[0] || !age_over(e->stamp, MISS_TTL);
 }
 
 static int pending_find(int alid) {

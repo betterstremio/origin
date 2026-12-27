@@ -1,6 +1,7 @@
 /* "For You" (see recs.h): the watch history -> seeds -> TMDB lists -> recs_core ranking -> Home's rows.
    One worker thread does every file read, JSON parse, ranking and page build; the main thread only decides when,
    sends the requests the worker asks for and swaps in what it finished (see "threads" below). */
+#include "core/age.h"
 #include "core/recs.h"
 #include "core/recs_core.h"
 #include "core/sbthread.h"
@@ -718,7 +719,7 @@ static int page_publish(int pg, Page *p, int tfail) {
 }
 /* the live page pg is missing, shaky, or older than RESULT_AGE (under mu) */
 static int page_stale(int pg) {
-  return !pgs[pg] || (pgs[pg]->h.ver & PG_SHAKY) || time(NULL) - pgAt[pg] >= RESULT_AGE;
+  return !pgs[pg] || (pgs[pg]->h.ver & PG_SHAKY) || age_over(pgAt[pg], RESULT_AGE - 1);
 }
 /* a Shows / Movies page also depends on the "Anime tab" switch (anime is left out of them) */
 static unsigned kind_sig(unsigned sig, int pg, int noAnime) {

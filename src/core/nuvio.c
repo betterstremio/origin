@@ -5,6 +5,7 @@
    Sync rule: Nuvio replaces a profile's whole list on each push, so a sync always pulls first, merges what changed
    on this TV into what came down, and pushes the merged whole. What came down last time is kept ("nvLibIds",
    "nvW") so a removal on either side can be told from something the other side has not seen yet. */
+#include "core/age.h"
 #include "core/nuvio.h"
 #include "core/stprof.h"
 #include "core/kidslock.h"
@@ -252,9 +253,9 @@ static void keep_tokens(const cJSON *j) {
   store_set("nvAccess", at);
   if (rt && *rt)
     store_set("nvRefresh", rt);
-  double exp = js_num(src, "expires_at", 0);
-  if (!exp)
-    exp = (double)time(NULL) + js_num(src, "expires_in", 3600);
+  /* by this device's clock, which it is compared with: one that is hours ahead renewed the session before every call */
+  double exp = js_num(src, "expires_in", 0);
+  exp = exp > 0 ? (double)time(NULL) + exp : js_num(src, "expires_at", (double)time(NULL) + 3600);
   char e[32];
   snprintf(e, sizeof e, "%.0f", exp);
   store_set("nvExp", e);
@@ -741,13 +742,13 @@ static int addon_profile(void);
 static void avatars_pull(void) {
   const cJSON *cat = store_node("nvAvCat"), *p;
   int missing = 0;
-  double now = (double)time(NULL), mono = SDL_GetTicks() / 1000.0;
+  double mono = SDL_GetTicks() / 1000.0;
   cJSON_ArrayForEach(p, store_node("nvProfiles")) {
     const char *aid = js_str(p, "aid", "");
     if (*aid && !js_str(p, "au", NULL) && !js_str(cat, aid, NULL))
       missing = 1;
   }
-  if (!missing && cat && now - atof(store_get("nvAvAt", "0")) < 86400)
+  if (!missing && cat && !age_over(atoll(store_get("nvAvAt", "0")), 86400))
     return;
   if (avAskedAt && mono - avAskedAt < 900)
     return;
@@ -1180,7 +1181,6 @@ static void addons_from_rows(AddReq *r, const cJSON *j) {
   const cJSON *row;
   int force = addonsForce;
   addonsForce = 0;
-  double now = (double)time(NULL);
   cJSON_ArrayForEach(row, j) {
     const char *u = js_str(row, "url", js_str(row, "base_url", NULL));
     const cJSON *en = cJSON_GetObjectItemCaseSensitive(row, "enabled");
@@ -1232,7 +1232,7 @@ static void addons_from_rows(AddReq *r, const cJSON *j) {
   /* a manifest younger than a day is not asked for again: a start costs one small query, not one per addon */
   for (int i = 0; i < r->n; i++) {
     cJSON *e = old_entry(r->urls[i]);
-    r->fetched[i] = force || !e || now - js_num(e, "nvAt", 0) > MANIFEST_MAX_AGE;
+    r->fetched[i] = force || !e || age_over((long long)js_num(e, "nvAt", 0), MANIFEST_MAX_AGE);
     if (r->fetched[i])
       r->left++;
   }

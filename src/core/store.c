@@ -1,3 +1,4 @@
+#include "core/age.h"
 #include "platform/plat.h"
 #include "core/store.h"
 #include "core/storescope.h"
@@ -615,7 +616,7 @@ int cache_known(const char *key, long maxAge) {
   unsigned h2;
   cache_hash(key, &h1, &h2);
   long mt = cix_get(h1, h2);
-  return mt > 0 && !(maxAge > 0 && (long)time(NULL) - mt > maxAge);
+  return mt > 0 && !(maxAge > 0 && age_over(mt, maxAge));
 }
 
 /* cache files are written on a thread of their own: a disk write in the middle of a frame was a long frame on the TV
@@ -1038,7 +1039,7 @@ unsigned char *cache_read(const char *key, long maxAge, size_t *len) {
   if (index_ready()) { /* the index knows whether there is a copy and how old it is: no stat (one of a missing file, or
                           of one that exists, can wait seconds behind the writer on the TV's flash) */
     long mt = cix_get(h1, h2);
-    if (mt <= 0 || (maxAge > 0 && (long)time(NULL) - mt > maxAge))
+    if (mt <= 0 || (maxAge > 0 && age_over(mt, maxAge)))
       return NULL;
   } else {
     struct stat st;
@@ -1046,7 +1047,7 @@ unsigned char *cache_read(const char *key, long maxAge, size_t *len) {
       cix_del(h1, h2); /* (the index kept right: a miss) */
       return NULL;
     }
-    if (maxAge > 0 && time(NULL) - st.st_mtime > maxAge)
+    if (maxAge > 0 && age_over(st.st_mtime, maxAge))
       return NULL;
   }
   errno = 0;
@@ -1304,7 +1305,7 @@ int cache_file(const char *key, long maxAge, char *p, size_t cap) {
     if (index_ready()) { /* the index knows both whether there is a copy and how old it is: the disk is not asked (a stat of
                        a file that exists waited 2.3 s on the TV's flash behind the writer, on the main thread) */
       long mt = cix_get(h1, h2);
-      return mt > 0 && !(maxAge > 0 && (long)time(NULL) - mt > maxAge);
+      return mt > 0 && !(maxAge > 0 && age_over(mt, maxAge));
     }
   }
   static int slowLog = -1; /* SB_SLOWLOG: a lookup that waited on the disk is logged (development) */
@@ -1324,5 +1325,5 @@ int cache_file(const char *key, long maxAge, char *p, size_t cap) {
     cix_del(h1, h2);
     return 0;
   }
-  return !(maxAge > 0 && time(NULL) - st.st_mtime > maxAge);
+  return !(maxAge > 0 && age_over(st.st_mtime, maxAge));
 }

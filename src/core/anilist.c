@@ -1,5 +1,6 @@
 /* AniList rows, ids and taste data (see anilist.h). Main thread only: the network and the disk are reached through
    net_post_hdr_t and net_file, whose workers parse the JSON. */
+#include "core/age.h"
 #include "core/anilist.h"
 #include "core/anime_map.h"
 #include "core/json.h"
@@ -74,7 +75,7 @@ static int cache_age_ok(const Job *j, int anyAge) {
   struct stat st;
   char p[1100];
   cache_path(j, p, sizeof p);
-  return stat(p, &st) == 0 && st.st_size > 20 && (anyAge || time(NULL) - st.st_mtime < j->ttl);
+  return stat(p, &st) == 0 && st.st_size > 20 && (anyAge || !age_over(st.st_mtime, j->ttl));
 }
 static void cache_put(const Job *j, const unsigned char *body, size_t len) {
   char p[1100], t[1110];

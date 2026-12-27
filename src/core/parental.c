@@ -1,3 +1,4 @@
+#include "core/age.h"
 #include "core/parental.h"
 #include "core/net.h"
 #include "core/json.h"
@@ -40,7 +41,7 @@ static int disk_read(const char *id, ParGuide *g) {
     ok = fscanf(f, "%d %d", &g->cat[i], &g->lvl[i]) == 2 && g->cat[i] >= 0 && g->cat[i] < PG_CATS && g->lvl[i] >= 1 &&
          g->lvl[i] <= 3;
   fclose(f);
-  if (!ok || time(NULL) - at > (n ? 30 : 3) * 86400L)
+  if (!ok || age_over(at, (n ? 30 : 3) * 86400L))
     return 0;
   g->n = n;
   return 1;

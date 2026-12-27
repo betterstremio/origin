@@ -1,3 +1,4 @@
+#include "core/age.h"
 #include "core/iptv_lists.h"
 #include "core/iptv.h"
 #include "core/iptv_guide.h"
@@ -151,7 +152,7 @@ static void init(void) {
       L->prefs = cJSON_Duplicate(prefs, 1);
     L->at = (time_t)js_num(o, "at", 0);
     L->n = (int)js_num(o, "n", 0);
-    L->nextTry = L->at ? L->at + REFRESH_S : 0;
+    L->nextTry = L->at && !age_over(L->at, REFRESH_S) ? L->at + REFRESH_S : 0;
     L->state = L->at ? IPTV_OK : IPTV_NEW;
   }
   cJSON_Delete(a);
@@ -1116,6 +1117,11 @@ unsigned iptv_tick(int busy) {
     time_t now = time(NULL);
     static time_t minute;
     for (int i = 0; i < nlists; i++) {
+      /* (the clock was set back since: nothing is due later than a whole REFRESH_S from now) */
+      if (lists[i].nextTry > now + REFRESH_S)
+        lists[i].nextTry = now;
+      if (lists[i].guideDue > now + REFRESH_S)
+        lists[i].guideDue = now;
       if (now >= lists[i].guideDue && lists[i].prefs && wanted)
         guide_fetch(&lists[i]);
       if (lists[i].guide && minute != now / 60) {

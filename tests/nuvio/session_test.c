@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 static int fails;
 #define CHECK(c)                                          \
@@ -182,6 +183,23 @@ static void someone_else(void) {
     nv_logout(); /* (nothing to tell the server) */
   }
 }
+/* a device whose clock is hours ahead of the server's: the session is judged by how long it lasts */
+static void clock_ahead(void) {
+  char j[300];
+  nv_login_email("cat", "x", done, NULL);
+  snprintf(j, sizeof j,
+           "{\"access_token\":\"at-cat\",\"refresh_token\":\"rt-cat\",\"expires_in\":3600,\"expires_at\":%ld,"
+           "\"user\":{\"id\":\"cat\"}}",
+           (long)time(NULL) - 3600);
+  answer("grant_type=password", 200, j);
+  st = -1;
+  nv_rpc_raw("anything", "{}", on_rpc, NULL);
+  CHECK(asked("grant_type=refresh_token") < 0);
+  answer("rpc/anything", 200, "[]");
+  CHECK(st == 200);
+  nv_logout();
+  answer("/logout", 204, "");
+}
 /* two accounts on the device: For You's languages and Nuvio's Home settings go with their own */
 static void two_accounts(void) {
   store_set("authKey", "stremio");
@@ -209,6 +227,7 @@ int main(int argc, char **argv) {
   store_init(argv[1]);
   signed_out();
   someone_else();
+  clock_ahead();
   two_accounts();
   CHECK(nq == 0);
   printf(fails ? "%d FAILED\n" : "all passed\n", fails);
