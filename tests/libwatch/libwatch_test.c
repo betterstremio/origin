@@ -13,6 +13,7 @@
 #include <time.h>
 #include <unistd.h>
 
+static cJSON *looked; /* the finished series looked at, by id */
 static cJSON *lib, *dismissed, *addons; /* addons: NULL, the default one, which knows "tt" ids only */
 static const char *cwUpcoming;
 static int cwStale;
@@ -20,6 +21,11 @@ static unsigned serial = 1;
 static int libReads;
 static NetCb pendCb;
 static void *pendUd;
+static struct {
+  NetCb cb;
+  void *ud;
+} askedNet[64]; /* the requests not answered yet */
+static int nAsked;
 cJSON *store_branch(const char *key, int create) {
   (void)create;
   if (!strcmp(key, "lib")) {
@@ -29,11 +35,17 @@ cJSON *store_branch(const char *key, int create) {
   return !strcmp(key, "cwDismissed") ? dismissed : NULL;
 }
 cJSON *store_node(const char *key) {
-  return !strcmp(key, "lib") ? lib : !strcmp(key, "cwDismissed") ? dismissed : !strcmp(key, "addons") ? addons : NULL;
+  return !strcmp(key, "lib")           ? lib
+         : !strcmp(key, "cwDismissed") ? dismissed
+         : !strcmp(key, "addons")      ? addons
+         : !strcmp(key, "cwLooked")    ? looked
+                                       : NULL;
 }
 int store_set_node(const char *key, cJSON *n) {
-  (void)key;
-  (void)n;
+  if (!strcmp(key, "cwLooked") && n != looked) {
+    cJSON_Delete(looked);
+    looked = n;
+  }
   serial++;
   return 1;
 }
@@ -130,6 +142,10 @@ unsigned net_get(const char *url, NetCb cb, void *ud) {
   (void)url;
   pendCb = cb;
   pendUd = ud;
+  if (nAsked < 64) {
+    askedNet[nAsked].cb = cb;
+    askedNet[nAsked++].ud = ud;
+  }
   return 1;
 }
 unsigned net_get_bg_max(const char *url, int timeoutMs, size_t maxBody, NetCb cb, void *ud) {
@@ -157,7 +173,14 @@ static void load_meta_of(const char *type, const char *id, const char *videos) {
   pendCb = NULL;
   sb_meta(type, id, meta_cb, NULL);
   assert(pendCb);
+  nAsked--;
   pendCb(200, (const unsigned char *)body, strlen(body), pendUd);
+}
+static void answer_none(void) { /* no addon knows any of them */
+  int n = nAsked;
+  nAsked = 0;
+  for (int i = 0; i < n; i++)
+    askedNet[i].cb(404, (const unsigned char *)"", 0, askedNet[i].ud);
 }
 static void load_meta(const char *id, const char *videos) {
   load_meta_of("series", id, videos);
@@ -357,6 +380,79 @@ static void at_the_end(void) {
   cJSON_Delete(lib);
   lib = NULL;
 }
+/* a series all watched long ago: out of the row, until it goes on */
+static void back(void) {
+  const long day = 86400;
+  time_t now = time(NULL);
+  lib = cJSON_CreateObject();
+  dismissed = cJSON_CreateObject();
+  cw_series("ttnew", 400 * day, now - 5 * day); /* a new season since */
+  cw_series("ttleft", 400 * day, now - 500 * day); /* left in the middle: the next one was out already */
+  cw_series("ttlong", 400 * day, now - 200 * day); /* it went on, but not lately */
+  cw_series("ttsoon", 300 * day, now + 3 * day); /* about to go on */
+  cw_series("ttfar", 300 * day, now + 60 * day);
+  cw_series("ttage", 3000 * day, now - 5 * day);
+  cw_series("tthere", 10 * day, now - 9 * day);
+  cw_series("ttthis", 2 * day, now - 9 * day);
+  lib_invalidate();
+  assert(!strcmp(cw_row(LIB_CW_ALL | LIB_CW_UPCOMING), "ttthis ttnew tthere [ttsoon]"));
+  assert(!strcmp(cw_row(LIB_CW_ALL), "ttthis ttnew tthere "));
+  /* those that did not go on are not looked at again for some days; the others are not noted */
+  assert(cJSON_GetArraySize(looked) == 3 && cJSON_GetObjectItem(looked, "ttleft") &&
+         cJSON_GetObjectItem(looked, "ttlong") && cJSON_GetObjectItem(looked, "ttfar"));
+  for (int i = 200; i < 242; i++) { /* (its list out of memory, to read another) */
+    char id[16];
+    snprintf(id, sizeof id, "tt%07d", i);
+    load_meta(id, "");
+  }
+  cw_series("ttleft", 400 * day, now - 4 * day);
+  cw_series("ttnew", 400 * day, now - 5 * day);
+  cw_series("tthere", 10 * day, now - 9 * day);
+  cw_series("ttthis", 2 * day, now - 9 * day);
+  lib_invalidate();
+  assert(!strcmp(cw_row(LIB_CW_ALL), "ttthis ttnew tthere "));
+  cJSON_SetNumberValue(cJSON_GetObjectItem(looked, "ttleft"), (double)(now - 4 * day));
+  assert(!strcmp(cw_row(LIB_CW_ALL), "ttthis ttleft ttnew tthere "));
+  /* taken out of the row, it stays out */
+  assert(lib_cw_remove("ttnew"));
+  assert(!strcmp(cw_row(LIB_CW_ALL), "ttthis ttleft tthere "));
+  /* a library full of old series whose lists are not in memory: a few of them are asked for, two at a time. One no
+     addon knows makes room for the next */
+  cJSON_Delete(lib);
+  lib = cJSON_CreateObject();
+  cJSON_Delete(looked);
+  looked = NULL;
+  for (int i = 0; i < 60; i++) {
+    char id[16];
+    snprintf(id, sizeof id, "tt9%06d", i);
+    cw_series(id, (100 + i) * day, now - 500 * day);
+  }
+  for (int i = 300; i < 342; i++) {
+    char id[16];
+    snprintf(id, sizeof id, "tt%07d", i);
+    load_meta(id, "");
+  }
+  answer_none();
+  int asks = 0;
+  for (int k = 0; k < 100; k++) {
+    lib_invalidate();
+    cw_row(LIB_CW_ALL);
+    assert(nAsked <= 2);
+    asks += nAsked;
+    answer_none();
+  }
+  assert(asks > 15 && asks <= 24 && !looked); /* (some were looked at above; without an answer nothing is noted) */
+  /* another profile with other addons: they are asked at once, and theirs is the answer that counts */
+  sb_meta_addons_changed();
+  lib_invalidate();
+  cw_row(LIB_CW_ALL);
+  assert(nAsked == 2 && !looked);
+  answer_none();
+  cJSON_Delete(lib);
+  cJSON_Delete(dismissed);
+  cJSON_Delete(looked);
+  lib = dismissed = looked = NULL;
+}
 int main(void) {
   lib = cJSON_Parse("{\"tt0000001\":{\"_id\":\"tt0000001\",\"type\":\"series\",\"_mtime\":\"2026-01-01T00:00:00Z\","
                     "\"state\":{\"watchedEpisodes\":[\"tt0000001:1:1\",\"tt0000001:1:2\"]}}}");
@@ -410,6 +506,7 @@ int main(void) {
   upcoming();
   marks();
   at_the_end();
+  back();
   puts("library watched badge passed");
   return 0;
 }

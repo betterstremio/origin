@@ -9,6 +9,7 @@
 typedef struct {
   char next[80]; /* the video id of the episode to open; empty: none */
   int se, ep;
+  time_t out; /* when it came out; 0: its date is not known */
   /* with no such episode: the first one not seen yet, when it has a name and a date still to come. Not to be played
      before airs; empty (airs 0) otherwise */
   char soon[80];

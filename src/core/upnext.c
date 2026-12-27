@@ -197,6 +197,7 @@ typedef struct {
   double cs, ce, bs, be;
   int curDone, haveBest, haveSoon;
   char bestId[80], soonId[80];
+  time_t bestOut;
   double ss, se; /* the first episode not out yet, and when it airs (0: no date, or no name) */
   time_t airs;
 } Scan;
@@ -455,6 +456,7 @@ static int scan_run(Scan *s, long *work, time_t now) {
       s->haveBest = 1;
       s->bs = se;
       s->be = ep;
+      s->bestOut = released;
       snprintf(s->bestId, sizeof s->bestId, "%s", js_str(v, "id", ""));
     }
   }
@@ -624,6 +626,7 @@ int sb_next_scan_step(const cJSON *l, const cJSON *videos, unsigned lv, unsigned
     snprintf(pick->next, sizeof pick->next, "%s", s->bestId);
     pick->se = (int)s->bs;
     pick->ep = (int)s->be;
+    pick->out = s->bestOut;
   } else if (r == 1 && s->haveSoon && s->airs) {
     snprintf(pick->soon, sizeof pick->soon, "%s", s->soonId);
     pick->soonSe = (int)s->ss;

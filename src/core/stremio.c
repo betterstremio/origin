@@ -254,6 +254,7 @@ int sb_forget_local(void) {
   store_remove("addons");
   store_remove("lib");
   store_remove("cwDismissed");
+  store_remove("cwLooked");
   store_remove("recsDismissed"); /* (the account's "Not interested", as the Nuvio sign-out and the swap treat it) */
   store_remove("recsDismissedTT");
   store_remove("streams");
@@ -2197,6 +2198,7 @@ int sb_meta_choice(void) {
     }
   return cine && others;
 }
+static void up_forget(void);
 void sb_meta_addons_changed(void) {
   char sig[24], at[24];
   meta_sig(sig, sizeof sig);
@@ -2207,6 +2209,7 @@ void sb_meta_addons_changed(void) {
   store_set("metaSince", at);
   metaGen++;
   metaVer++;
+  up_forget();
   for (int i = 0; i < 40; i++)
     if (metaMem[i].meta && !strstr(metaMem[i].key, "_iptv:")) { /* (a playlist's channels are made here) */
       cJSON_Delete(metaMem[i].meta);
@@ -2643,6 +2646,9 @@ typedef struct {
   char next[80]; /* up next: the episode to open (the library item's episode is finished); empty: as it stands */
   int up, se, ep;
   time_t airs; /* that episode is not out before this (0: it is) */
+  time_t out; /* when it came out, 0 when not known */
+  int known; /* its episode list was read: with no next, there is none */
+  int old; /* watched longer ago than CW_DAYS: only there when it goes on since */
 } CwPick;
 static int cmp_cw(const void *a, const void *b) {
   const CwPick *x = a, *y = b;
@@ -2783,8 +2789,9 @@ int sb_video_unreleased(const cJSON *v) {
 static struct {
   char id[64], cur[80], next[80];
   unsigned lv, mrev;
-  time_t at, airs; /* airs: next is not out before it (0: it is) */
+  time_t at, airs, out; /* airs: next is not out before it (0: it is); out: when it came out */
   int se, ep;
+  unsigned h; /* lib_ix_hash(id) */
 } nextMemo[256];
 static struct {
   char id[64];
@@ -2796,6 +2803,7 @@ static long upWork; /* list reading left for this build, in the units of sb_next
 static int upBudget; /* asks left for this build */
 static int upGot, upMore; /* a list came in; a title was left waiting */
 static int upSync; /* the ask being made answered on the spot */
+static int upHold; /* no asks: only what is in memory */
 static void up_settle(void) {
   if (upPending || !(upGot || upMore))
     return;
@@ -2815,7 +2823,7 @@ static void on_up_meta(cJSON *m, void *ud) {
   up_settle();
 }
 static void up_ask(const char *id, time_t gap) {
-  if (!id[0])
+  if (!id[0] || upHold)
     return;
   time_t now = time(NULL);
   int at = 0;
@@ -2841,25 +2849,42 @@ static void up_ask(const char *id, time_t gap) {
   meta_ask("series", id, on_up_meta, NULL, 1);
   upSync = 0;
 }
+/* other addons: what the old ones had no list of may be asked for again */
+static int backLooks, backNoneN;
+static void up_forget(void) {
+  memset(upAsked, 0, sizeof upAsked);
+  backLooks = backNoneN = 0;
+}
+/* asked for lately, and nothing is on its way any more */
+static int up_answered(const char *id) {
+  for (int i = 0; i < UP_ASKED; i++)
+    if (upAsked[i].id[0] && !strcmp(upAsked[i].id, id))
+      return !upPending;
+  return 0;
+}
 static int next_episode(const cJSON *l, CwPick *pick) {
   const cJSON *s = js_obj(l, "state");
   const char *id = js_str(l, "_id", ""), *cur = js_str(s, "video_id", "");
   pick->next[0] = 0;
-  pick->se = pick->ep = 0;
-  pick->airs = 0;
+  pick->se = pick->ep = pick->known = 0;
+  pick->airs = pick->out = 0;
   const cJSON *meta = sb_meta_cached("series", id);
   unsigned mrev = meta ? meta_rev("series", id) : 0, lv = libVer;
   if (meta && meta_age("series", id) >= META_REFRESH_S)
     up_ask(id, UP_REFRESH_GAP);
   time_t now = time(NULL);
   int slot = 0;
+  unsigned h = lib_ix_hash(id);
   for (int i = 0; i < 256; i++) {
-    if (nextMemo[i].at && now - nextMemo[i].at < (meta ? 600 : META_REFRESH_S) && nextMemo[i].lv == lv &&
-        (!meta || nextMemo[i].mrev == mrev) && !strcmp(nextMemo[i].id, id) && !strcmp(nextMemo[i].cur, cur)) {
+    if (nextMemo[i].h == h && nextMemo[i].at && now - nextMemo[i].at < (meta ? 600 : META_REFRESH_S) &&
+        nextMemo[i].lv == lv && (!meta || nextMemo[i].mrev == mrev) && !strcmp(nextMemo[i].id, id) &&
+        !strcmp(nextMemo[i].cur, cur)) {
       copy_str(pick->next, sizeof pick->next, nextMemo[i].next);
       pick->se = nextMemo[i].se;
       pick->ep = nextMemo[i].ep;
       pick->airs = nextMemo[i].airs > now ? nextMemo[i].airs : 0; /* (aired since: it is the next one now) */
+      pick->out = pick->airs ? 0 : nextMemo[i].airs ? nextMemo[i].airs : nextMemo[i].out;
+      pick->known = 1;
       return pick->next[0] != 0;
     }
     if (nextMemo[i].at < nextMemo[slot].at)
@@ -2882,12 +2907,16 @@ static int next_episode(const cJSON *l, CwPick *pick) {
   pick->se = out ? found.se : found.soonSe;
   pick->ep = out ? found.ep : found.soonEp;
   pick->airs = found.airs;
+  pick->out = found.out;
+  pick->known = 1;
+  nextMemo[slot].out = pick->out;
   nextMemo[slot].lv = lv;
   nextMemo[slot].mrev = mrev;
   nextMemo[slot].at = now;
   nextMemo[slot].airs = pick->airs;
   nextMemo[slot].se = pick->se;
   nextMemo[slot].ep = pick->ep;
+  nextMemo[slot].h = h;
   copy_str(nextMemo[slot].id, sizeof nextMemo[slot].id, id);
   copy_str(nextMemo[slot].cur, sizeof nextMemo[slot].cur, cur);
   copy_str(nextMemo[slot].next, sizeof nextMemo[slot].next, pick->next);
@@ -2900,10 +2929,95 @@ void lib_cw_tick(void) {
   cwDue = 0; /* (the row built again says the next one) */
   app_cw_stale();
 }
+/* A series all watched leaves the row CW_DAYS after it was last watched, and comes back when it goes on: its next
+   episode came out after that, in the last BACK_DAYS (a series left in the middle stays out: its next one is older).
+   Whether it does is in its episode list, which has to be fetched, so a series is looked at once in BACK_LOOK_DAYS and
+   no more than BACK_LOOKS of them in BACK_LOOKS_S, those watched last first. "cwLooked" keeps when, by id. One without
+   an answer (no network, or no addon has it) is passed over for BACK_LOOKS_S only: that says nothing about the series
+ */
+#define CW_DAYS 60
+#define BACK_DAYS 90
+#define BACK_YEARS 5
+#define BACK_LOOK_DAYS 3
+#define BACK_LOOKS 24
+#define BACK_LOOKS_S META_REFRESH_S
+#define BACK_AT_ONCE 8 /* waiting for their list */
+static time_t backLooksAt;
+static char backNone[BACK_LOOKS][64]; /* (backNoneN of them) */
+static int back_none(const char *id) {
+  for (int i = 0; i < backNoneN; i++)
+    if (!strcmp(backNone[i], id))
+      return 1;
+  return 0;
+}
+static int look_counts(double at, time_t now) {
+  return at > 0 && at <= (double)now && (double)now - at < BACK_LOOK_DAYS * 86400.0;
+}
+/* those of "cwLooked" that still count, sorted by the id's hash: every old series of the library is looked for in it.
+   Filled at the first question of a build of the row (backSeenN -1 before) */
+static struct BackSeen {
+  unsigned h;
+  const char *id;
+} *backSeen;
+static int backSeenN = -1, backSeenCap;
+static int cmp_seen(const void *a, const void *b) {
+  unsigned x = ((const struct BackSeen *)a)->h, y = ((const struct BackSeen *)b)->h;
+  return x < y ? -1 : x > y;
+}
+static void back_seen_fill(time_t now) {
+  const cJSON *e;
+  backSeenN = 0;
+  cJSON_ArrayForEach(e, store_node("cwLooked")) {
+    if (!e->string || !look_counts(e->valuedouble, now))
+      continue;
+    if (backSeenN == backSeenCap) {
+      int cap = backSeenCap ? backSeenCap * 2 : 64;
+      struct BackSeen *grow = realloc(backSeen, sizeof *grow * (size_t)cap);
+      if (!grow)
+        break; /* no memory: the rest is looked at once more */
+      backSeen = grow;
+      backSeenCap = cap;
+    }
+    backSeen[backSeenN++] = (struct BackSeen){ lib_ix_hash(e->string), e->string };
+  }
+  if (backSeenN)
+    qsort(backSeen, (size_t)backSeenN, sizeof *backSeen, cmp_seen);
+}
+static int back_looked(const char *id, time_t now) {
+  if (backSeenN < 0)
+    back_seen_fill(now);
+  unsigned h = lib_ix_hash(id);
+  int lo = 0, hi = backSeenN;
+  while (lo < hi) {
+    int mid = (lo + hi) / 2;
+    if (backSeen[mid].h < h)
+      lo = mid + 1;
+    else
+      hi = mid;
+  }
+  for (; lo < backSeenN && backSeen[lo].h == h; lo++)
+    if (!strcmp(backSeen[lo].id, id))
+      return 1;
+  return 0;
+}
+static void back_note(cJSON **looked, const char *id, time_t now) {
+  if (!*looked) { /* a new one, without those of days ago */
+    *looked = cJSON_CreateObject();
+    const cJSON *e;
+    cJSON_ArrayForEach(e, store_node("cwLooked"))
+      if (*looked && e->string && look_counts(e->valuedouble, now))
+        cJSON_AddNumberToObject(*looked, e->string, e->valuedouble);
+  }
+  if (*looked && !cJSON_GetObjectItemCaseSensitive(*looked, id))
+    cJSON_AddNumberToObject(*looked, id, (double)now);
+  backLooks++;
+}
 int lib_cw_items_k(ItemList *out, int kind) {
   const cJSON *lib = lib_arr(), *dismissed = store_node("cwDismissed");
+  backSeenN = -1; /* (its ids are the stored ones: never kept from one build to the next) */
   int base = kind & 7, noAnime = kind & LIB_CW_NO_ANIME, soon = 0;
   int upcoming = (kind & LIB_CW_UPCOMING) && strcmp(store_get("cwUpcoming", "true"), "false");
+  time_t now = time(NULL);
   CwPick *picks = NULL;
   int n = 0, cap = 0;
   const cJSON *it;
@@ -2919,8 +3033,11 @@ int lib_cw_items_k(ItemList *out, int kind) {
     if (!js_str(it, "name", "")[0])
       continue;
     double watched = tms(cJSON_GetObjectItemCaseSensitive(s, "lastWatched"));
-    if (up && !(watched > (double)time(NULL) * 1000 - 60.0 * 24 * 60 * 60 * 1000))
-      continue; /* (watched in the last 60 days) */
+    double days = ((double)now * 1000 - watched) / 86400000;
+    int old = up && !(days < CW_DAYS);
+    if (old &&
+        (!(days < BACK_YEARS * 366) || back_looked(js_str(it, "_id", ""), now) || back_none(js_str(it, "_id", ""))))
+      continue;
     const cJSON *mark = cJSON_GetObjectItemCaseSensitive(dismissed, js_str(it, "_id", ""));
     if (mark) {
       const char *vid = js_str(s, "video_id", "");
@@ -2949,18 +3066,46 @@ int lib_cw_items_k(ItemList *out, int kind) {
       cap = ncap;
     }
     double recency = watched > 0 ? watched : tms(cJSON_GetObjectItemCaseSensitive(it, "_mtime"));
-    picks[n++] = (CwPick){ .item = it, .watched = recency, .up = up };
+    picks[n++] = (CwPick){ .item = it, .watched = recency, .up = up, .old = old };
   }
   if (n)
     qsort(picks, n, sizeof *picks, cmp_cw);
   /* the finished episodes' next ones, newest first (two asked for and UP_WORK of list reading per build, the rest on
      the next one); those without one are left out */
-  int kept = 0;
+  int kept = 0, waits = 0, back = 0;
+  cJSON *looked = NULL;
   upBudget = 2;
   upWork = UP_WORK;
-  time_t now = time(NULL);
+  if (now - backLooksAt >= BACK_LOOKS_S) {
+    backLooks = backNoneN = 0;
+    backLooksAt = now;
+  }
   for (int i = 0; i < n; i++) {
-    if (picks[i].up && !next_episode(picks[i].item, &picks[i]))
+    const char *id = js_str(picks[i].item, "_id", "");
+    upHold = picks[i].old && (backLooks >= BACK_LOOKS || waits >= BACK_AT_ONCE);
+    int more = !picks[i].up || next_episode(picks[i].item, &picks[i]);
+    if (picks[i].old && !picks[i].known) {
+      waits++;
+      if (!upHold && !sb_meta_cached("series", id) && up_answered(id) && backNoneN < BACK_LOOKS) {
+        copy_str(backNone[backNoneN], sizeof *backNone, id);
+        backNoneN++;
+        backLooks++;
+      }
+    }
+    if (picks[i].old && picks[i].known) {
+      double since = picks[i].watched / 1000;
+      int days;
+      if (!more || (picks[i].airs ? !sb_airs_in(now, picks[i].airs, &days)
+                                  : (double)picks[i].out <= since || now - picks[i].out > BACK_DAYS * 86400)) {
+        back_note(&looked, id, now);
+        continue;
+      }
+      if (!picks[i].airs) { /* its place is that of the new episode */
+        picks[i].watched = (double)picks[i].out * 1000;
+        back = 1;
+      }
+    }
+    if (!more)
       continue;
     if (picks[i].airs) { /* its next episode is not out yet */
       int days;
@@ -2974,6 +3119,11 @@ int lib_cw_items_k(ItemList *out, int kind) {
     picks[kept++] = picks[i];
   }
   n = kept;
+  upHold = 0;
+  if (looked)
+    store_set_node("cwLooked", looked);
+  if (back)
+    qsort(picks, (size_t)n, sizeof *picks, cmp_cw);
   if (soon)
     qsort(picks, (size_t)n, sizeof *picks, cmp_cw_airs);
   up_settle();
