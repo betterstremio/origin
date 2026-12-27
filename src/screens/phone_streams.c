@@ -14,6 +14,7 @@
 #include "core/best.h"
 #include "core/downloads.h"
 #include "core/stremio.h"
+#include "core/upnext.h"
 #include "core/streamid.h"
 #include "core/json.h"
 #include "platform/plat.h"
@@ -362,7 +363,8 @@ void phone_streams_open_for(const char *type, const char *id, const char *vid, c
   const cJSON *v;
   cJSON_ArrayForEach(v, videos)
     if (!strcmp(js_str(v, "id", ""), vid) && strcmp(vid, id)) {
-      int sn = (int)js_num(v, "season", 0), ep = (int)js_num(v, "episode", js_num(v, "number", 0));
+      int sn, ep;
+      sb_episode_numbers(videos, v, &sn, &ep);
       const char *n = js_str(v, "name", js_str(v, "title", ""));
       season = sn;
       episode = ep;

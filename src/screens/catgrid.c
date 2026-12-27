@@ -130,6 +130,9 @@ static void load(void) {
   }
   page_ask();
 }
+const CatParams *catgrid_now(void) {
+  return &G.p;
+}
 static void enter(const void *pp) {
   if (pp) {
     G.p = *(const CatParams *)pp;

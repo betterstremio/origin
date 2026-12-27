@@ -18,11 +18,13 @@
 #include "core/keys.h"
 #include "core/i18n.h"
 #include "core/json.h"
+#include "core/net.h"
 #include "core/audiolang.h"
 #include "core/best.h"
 #include "core/iptv.h"
 #include "core/tmdb.h"
 #include "core/trailer.h"
+#include "core/upnext.h"
 #include "ui/shared.h"
 #include "ui/gfx.h"
 #include "ui/text.h"
@@ -46,17 +48,11 @@
 
 #define EP_W 617.0f /* episode card 589 + gap */
 #define MAXBTN 9
-#define MAXSEASON 64
 #define MAXPPL 9
 #define PP_STEP 154.0f /* a face's column 140 + 14 */
 #define BD 76.0f /* a round button */
 #define BG 16.0f /* between them */
 #define DESC_LH 42.0f /* the synopsis: 28px at 1.5, at most 122px */
-typedef struct {
-  int n;
-  const cJSON **eps;
-  int neps;
-} Season;
 typedef struct {
   char name[128], id[16], img[600];
   int settled;
@@ -85,7 +81,7 @@ static struct {
   int btnIdx, nbtn;
   FPill pill;
   Nudge nudge;
-  Season seasons[MAXSEASON];
+  Season *seasons;
   int nseasons, seasonIdx, epIdx;
   const cJSON **eps;
   int neps;
@@ -134,6 +130,9 @@ static struct {
   int posterLate, logoLate, posterPh;
   Timer1 posterIn, logoIn;
   int posterSeen, logoSeen;
+  int failed; /* the details did not come (detail_miss_why): 0 they did, or are on their way */
+  int asking; /* Try again was pressed: asked once more */
+  MissAgain again; /* ... or it is asked by itself */
   const cJSON *src;
   double epRestAt;
   int epRestKey; /* the episode the focus rests on, since when (the "all streams" hint after 3 s) */
@@ -260,11 +259,6 @@ static const char *first_unwatched(void) {
 }
 
 /* ---- seasons / episodes ---- */
-static int cmp_ep(const void *a, const void *b) {
-  const cJSON *x = *(const cJSON **)a, *y = *(const cJSON **)b;
-  double ex = js_num(x, "episode", js_num(x, "number", 0)), ey = js_num(y, "episode", js_num(y, "number", 0));
-  return ex < ey ? -1 : ex > ey;
-}
 static void build_eps(void) {
   D.ver++;
   Season *se = D.seasonIdx < D.nseasons ? &D.seasons[D.seasonIdx] : NULL;
@@ -276,46 +270,15 @@ static void build_eps(void) {
   tween_set(&D.epsX, 0);
   tween_set(&D.epRingX, 0);
 }
+static void seasons_free(void) {
+  sb_seasons_free(D.seasons, D.nseasons);
+  D.seasons = NULL;
+  D.nseasons = 0;
+}
 static void build_seasons(void) {
   D.ver++;
-  for (int i = 0; i < D.nseasons; i++)
-    free(D.seasons[i].eps);
-  D.nseasons = 0;
-  const cJSON *videos = js_arr(D.meta, "videos");
-  const cJSON *v;
-  cJSON_ArrayForEach(v, videos) {
-    int sn = (int)js_num(v, "season", 0);
-    int k = -1;
-    for (int i = 0; i < D.nseasons; i++)
-      if (D.seasons[i].n == sn) {
-        k = i;
-        break;
-      }
-    if (k < 0) {
-      if (D.nseasons >= MAXSEASON)
-        continue;
-      k = D.nseasons++;
-      D.seasons[k].n = sn;
-      D.seasons[k].eps = NULL;
-      D.seasons[k].neps = 0;
-    }
-    Season *s = &D.seasons[k];
-    s->eps = realloc(s->eps, (s->neps + 1) * sizeof *s->eps);
-    s->eps[s->neps++] = v;
-  }
-  /* seasons in order, specials (0) last */
-  for (int i = 1; i < D.nseasons; i++)
-    for (int j = i; j > 0; j--) {
-      int a = D.seasons[j - 1].n, b = D.seasons[j].n;
-      if ((a == 0 && b != 0) || (a != 0 && b != 0 && a > b)) {
-        Season t = D.seasons[j];
-        D.seasons[j] = D.seasons[j - 1];
-        D.seasons[j - 1] = t;
-      } else
-        break;
-    }
-  for (int i = 0; i < D.nseasons; i++)
-    qsort(D.seasons[i].eps, D.seasons[i].neps, sizeof *D.seasons[i].eps, cmp_ep);
+  seasons_free();
+  D.nseasons = sb_seasons_make(js_arr(D.meta, "videos"), &D.seasons);
   D.seasonIdx = 0;
   D.epIdx = 0;
   build_eps();
@@ -481,7 +444,20 @@ static void play_best(void) {
 }
 
 /* ---- buttons: Play (best stream on), Trailer, Similar, Library, Reviews, the watched eye ---- */
-enum { B_PLAY, B_TRAILER, B_SIMILAR, B_LIB, B_EYE, B_REVIEWS, B_RESTART, B_SYNOPSIS, B_SHUFFLE, B_SOURCES, NB_KIND };
+enum {
+  B_PLAY,
+  B_TRAILER,
+  B_SIMILAR,
+  B_LIB,
+  B_EYE,
+  B_REVIEWS,
+  B_RESTART,
+  B_SYNOPSIS,
+  B_SHUFFLE,
+  B_SOURCES,
+  B_RETRY,
+  NB_KIND
+};
 static const char *desc_text(void);
 static int desc_cut(void);
 static void btn_label_now(int kind, char *out, size_t cap, const char **icon) {
@@ -501,6 +477,10 @@ static void btn_label_now(int kind, char *out, size_t cap, const char **icon) {
   case B_SOURCES:
     *icon = "p_src";
     snprintf(out, cap, "%s", T("Sources"));
+    break;
+  case B_RETRY:
+    *icon = "restart";
+    snprintf(out, cap, "%s", T(D.asking ? "Trying again…" : "Try again"));
     break;
   case B_SHUFFLE:
     *icon = "shuffle";
@@ -598,7 +578,12 @@ static void make_btns(void) {
       kinds[n++] = B_SYNOPSIS;
     goto made;
   }
-  kinds[n++] = B_PLAY; /* always: the best stream on, it plays it (held: all of them); off, it opens the list */
+  /* the best stream on, it plays it (held: all of them); off, it opens the list. Always there, but for a series whose
+     episodes are not known: nothing to play */
+  if (!D.failed || play_target(rv, sizeof rv))
+    kinds[n++] = B_PLAY;
+  if (D.failed)
+    kinds[n++] = B_RETRY;
   if (restart_target(rv, sizeof rv, &rst))
     kinds[n++] = B_RESTART;
   if (is_series() && cJSON_GetArraySize(js_arr(D.meta, "videos")) > 1)
@@ -696,6 +681,7 @@ static int eye_ep(const char **lbl, const char **icon, float *w) {
   *w = text_width(*lbl, 26, 600, 0);
   return 1;
 }
+static void on_meta(cJSON *m, void *ud);
 static void btn_act(int kind) {
   if (kind == B_PLAY) {
     if (best_on() || is_live())
@@ -704,6 +690,12 @@ static void btn_act(int kind) {
       char vid[80];
       if (play_target(vid, sizeof vid))
         detail_open_streams(vid);
+    }
+  } else if (kind == B_RETRY) {
+    if (!D.asking) {
+      D.asking = 1;
+      D.ver++;
+      sb_meta(D.p.it.type, ID(), on_meta, (void *)(uintptr_t)D.gen);
     }
   } else if (kind == B_SOURCES) {
     detail_open_streams(film_vid());
@@ -1044,8 +1036,12 @@ static struct {
   int nameN;
   float descH, namesH;
   MetaParts mp[2]; /* the meta line: without / with the translated name */
-  char sLbl[MAXSEASON][48];
-  float sW[MAXSEASON][2]; /* the seasons, at 600 and 700 */
+  struct {
+    char lbl[48];
+    float w[2]; /* at 600 and 700 */
+    float x, pw; /* its pill (draw) */
+  } *sea; /* the seasons */
+  int nsea;
   EpRec *ep;
   unsigned char *epOk;
   int nep;
@@ -1138,17 +1134,24 @@ static void dc_check(void) {
     meta_prep(&DC.mp[0], ml, gen, NULL, 27);
     meta_prep(&DC.mp[1], ml, gen, *ln && !*ll ? ln : NULL, 27);
   }
-  for (int i = 0; i < D.nseasons; i++) {
-    char *lbl = DC.sLbl[i];
+  if (DC.nsea < D.nseasons) {
+    void *more = realloc(DC.sea, (size_t)D.nseasons * sizeof *DC.sea);
+    if (more) {
+      DC.sea = more;
+      DC.nsea = D.nseasons;
+    }
+  }
+  for (int i = 0; i < D.nseasons && i < DC.nsea; i++) {
+    char *lbl = DC.sea[i].lbl;
     if (D.seasons[i].n == 0)
-      snprintf(lbl, sizeof DC.sLbl[i], "%s", T("Specials"));
+      snprintf(lbl, sizeof DC.sea[i].lbl, "%s", T("Specials"));
     else {
       char n[8];
       snprintf(n, sizeof n, "%d", D.seasons[i].n);
-      snprintf(lbl, sizeof DC.sLbl[i], "%s", T1("Season {n}", "n", n));
+      snprintf(lbl, sizeof DC.sea[i].lbl, "%s", T1("Season {n}", "n", n));
     }
-    DC.sW[i][0] = text_width(lbl, 27, 600, 0);
-    DC.sW[i][1] = text_width(lbl, 27, 700, 0);
+    DC.sea[i].w[0] = text_width(lbl, 27, 600, 0);
+    DC.sea[i].w[1] = text_width(lbl, 27, 700, 0);
   }
   DC.desc = desc_page();
   DC.descH = desc_h_now();
@@ -1446,6 +1449,30 @@ static void render(void) {
       detail_open_streams(vid);
   }
 }
+/* why a title's details did not come, inside the callback that was told so, and its words under "Could not load title"
+ */
+enum { MISS_NONE = 1, MISS_SILENT, MISS_OFFLINE };
+int detail_miss_why(void) {
+  return !sb_meta_unanswered() ? MISS_NONE : net_link_down() ? MISS_OFFLINE : MISS_SILENT;
+}
+const char *detail_miss_text(int why) {
+  return T(why == MISS_OFFLINE  ? "No internet connection"
+           : why == MISS_SILENT ? "The addon did not answer"
+                                : "None of your addons has details for this title.");
+}
+int detail_miss_again(MissAgain *m, int why) {
+  double now = app_now();
+  if (why != MISS_OFFLINE || m->busy)
+    return 0;
+  if (!m->at)
+    m->at = now + (m->tries < 3 ? 5 << m->tries : 30);
+  if (now < m->at)
+    return 0;
+  m->at = 0;
+  m->tries++;
+  m->busy = 1;
+  return 1;
+}
 /* the details as they come: held back while their translation is on its way (1.5 s at most) */
 static void adopt(void) {
   if (D.meta)
@@ -1464,14 +1491,24 @@ static void adopt(void) {
 static void on_meta(cJSON *m, void *ud) {
   if ((unsigned)(uintptr_t)ud != D.gen || SCR != SCR_DETAIL)
     return;
+  int quiet = D.again.busy && !D.asking;
+  D.again.busy = 0;
   if (!m) {
-    if (!D.meta && D.p.openStreams && D.p.reopenStreams && !is_series()) { /* a film's streams need no details */
+    if (D.meta)
+      return;
+    if (D.asking || (live_page() && !quiet)) /* (else the page says so) */
+      toast(T("Could not load title"), 2000, NULL);
+    D.failed = detail_miss_why();
+    D.asking = 0;
+    D.ver++;
+    make_btns();
+    if (D.p.openStreams && D.p.reopenStreams && !is_series()) { /* a film's streams need no details */
       D.p.openStreams = 0;
       detail_open_streams(film_vid());
-    } else if (!D.meta)
-      toast(T("Could not load title"), 2000, NULL);
+    }
     return;
   }
+  D.failed = D.asking = 0;
   if (m == D.src && (D.meta || D.pend))
     return; /* the copy on the page is this one */
   D.src = m;
@@ -1494,6 +1531,8 @@ static void enter(const void *pp) {
   } /* (the viewer notice's data, ahead of Play) */
   D.gen++;
   D.ver++;
+  D.failed = D.asking = 0;
+  memset(&D.again, 0, sizeof D.again);
   D.openAt = app_now();
   livepage_open(ID());
   board_live_settled(); /* (a switch in the player before this page is not its own) */
@@ -1517,9 +1556,7 @@ static void enter(const void *pp) {
   memset(&D.tw, 0, sizeof D.tw);
   D.tgen = tmdb_generation();
   D.locDone = 0;
-  for (int i = 0; i < D.nseasons; i++)
-    free(D.seasons[i].eps);
-  D.nseasons = 0;
+  seasons_free();
   D.eps = NULL;
   D.neps = 0;
   D.sPending = 0;
@@ -1890,6 +1927,7 @@ static void tick(float dt) {
       DetailParams p;
       memset(&p, 0, sizeof p);
       p.it = it;
+      app_title_set(&p);
       enter(&p);
     }
     it = meta_item();
@@ -1897,6 +1935,8 @@ static void tick(float dt) {
     if (D.zone == Z_LIVE && !livepage_in())
       D.zone = 0;
   }
+  if (!D.meta && !D.asking && detail_miss_again(&D.again, D.failed))
+    sb_meta(D.p.it.type, ID(), on_meta, (void *)(uintptr_t)D.gen);
   if (D.meta && (rsLib != lib_version() || rsEp != D.epIdx || rsW != SB_W || rsGen != i18n_gen()))
     make_btns(); /* a place to resume from came or went (back from playing, another episode): the restart button */
   nudge_tick(&D.nudge, dt);
@@ -2652,19 +2692,19 @@ static void draw(void) {
     gfx_offset_pop();
     gfx_opacity_pop();
   } /* (risen from an episode: the row also in its place, coming back with the page) */
-  if (is_series() && D.nseasons) {
+  if (is_series() && D.nseasons && D.nseasons <= DC.nsea) {
     float h = 13 * 2 + text_line_height(27), sy = BD + 30, sh = fmaxf(60, h), sgap = 60 + 24;
-    float cx = 0, xs[MAXSEASON], ws[MAXSEASON], tot = 0;
+    float cx = 0, tot = 0;
     for (int i = 0; i < D.nseasons; i++) {
       int f = D.zone == 1 && i == D.seasonIdx;
-      ws[i] = DC.sW[i][f] + 60;
-      xs[i] = cx;
-      cx += ws[i] + 12;
+      DC.sea[i].pw = DC.sea[i].w[f] + 60;
+      DC.sea[i].x = cx;
+      cx += DC.sea[i].pw + 12;
     }
     tot = cx - 12;
     float vw = W < 1060 ? W : 1060, want = 0;
     if (tot > vw) {
-      float c = xs[D.seasonIdx] + ws[D.seasonIdx] / 2 - vw / 2;
+      float c = DC.sea[D.seasonIdx].x + DC.sea[D.seasonIdx].pw / 2 - vw / 2;
       want = c < 0 ? 0 : c > tot - vw ? tot - vw : c;
     }
     qt_to(&D.seasonsX, roundf(want), 0.24f);
@@ -2676,7 +2716,7 @@ static void draw(void) {
         fpill_snap(&D.sPill);
         D.sPillOn = 1;
       }
-      fpill_to(&D.sPill, xs[D.seasonIdx], 0, ws[D.seasonIdx], h, GLIDE_DUR);
+      fpill_to(&D.sPill, DC.sea[D.seasonIdx].x, 0, DC.sea[D.seasonIdx].pw, h, GLIDE_DUR);
     } else if (D.sPillOn) {
       D.sPillOn = 0;
       fpill_hide(&D.sPill);
@@ -2687,14 +2727,15 @@ static void draw(void) {
   ((more0 ? clampf(((x) + (w) - vx0) / 110.0f, 0, 1) : 1) * (more1 ? clampf((vx1 - (x)) / 110.0f, 0, 1) : 1))
     for (int i = 0; i < D.nseasons; i++) { /* the plates first */
       int cur = i == D.seasonIdx;
-      float x = rtl ? X1 - (xs[i] - D.seasonsX.v) - ws[i] : X0 + xs[i] - D.seasonsX.v, ea = EDGE_A(x, ws[i]);
+      float x = rtl ? X1 - (DC.sea[i].x - D.seasonsX.v) - DC.sea[i].pw : X0 + DC.sea[i].x - D.seasonsX.v,
+            ea = EDGE_A(x, DC.sea[i].pw);
       if (ea < 0.01f)
         continue;
-      hit_add(x, sy, ws[i], h, season_focus, season_act, i, 0);
+      hit_add(x, sy, DC.sea[i].pw, h, season_focus, season_act, i, 0);
       if (ea < 1)
         gfx_opacity_push(ea);
-      gfx_rrect(x, sy, ws[i], h, 30, cur && D.zone != 1 ? acc_a(0.38f) : WHITE_A(26));
-      gfx_ring(x, sy, ws[i], h, 30, 1, WHITE_A(23));
+      gfx_rrect(x, sy, DC.sea[i].pw, h, 30, cur && D.zone != 1 ? acc_a(0.38f) : WHITE_A(26));
+      gfx_ring(x, sy, DC.sea[i].pw, h, 30, 1, WHITE_A(23));
       if (ea < 1)
         gfx_opacity_pop();
     }
@@ -2707,14 +2748,15 @@ static void draw(void) {
       gfx_opacity_pop();
     }
     for (int i = 0; i < D.nseasons; i++) {
-      const char *lbl = DC.sLbl[i];
+      const char *lbl = DC.sea[i].lbl;
       int f = D.zone == 1 && i == D.seasonIdx, cur = i == D.seasonIdx;
-      float x = rtl ? X1 - (xs[i] - D.seasonsX.v) - ws[i] : X0 + xs[i] - D.seasonsX.v, ea = EDGE_A(x, ws[i]);
+      float x = rtl ? X1 - (DC.sea[i].x - D.seasonsX.v) - DC.sea[i].pw : X0 + DC.sea[i].x - D.seasonsX.v,
+            ea = EDGE_A(x, DC.sea[i].pw);
       if (ea < 0.01f)
         continue;
       if (ea < 1)
         gfx_opacity_push(ea);
-      text_draw(lbl, x + ws[i] / 2, sy + 13, 27, f ? 700 : 600,
+      text_draw(lbl, x + DC.sea[i].pw / 2, sy + 13, 27, f ? 700 : 600,
                 f     ? ACC_FG
                 : cur ? WHITE_A(255)
                       : WHITE_A(209),
@@ -2773,6 +2815,10 @@ static void draw(void) {
     gfx_offset_pop();
     gfx_opacity_pop();
     gfx_clip_pop();
+  } else if (D.failed) { /* where the seasons would be */
+    float fy = BD + 34;
+    text_draw(T("Could not load title"), lx, fy, 30, 700, WHITE_A(235), 0, W, al);
+    text_draw(detail_miss_text(D.failed), lx, fy + text_line_height(30) + 8, 26, 400, WHITE_A(180), 0, W, al);
   }
   gfx_offset_pop();
   film_hint();
