@@ -25,6 +25,7 @@ static SDL_Window *sw;
 /* ios_ui.m */
 void ios_ui_orientation(int landscape);
 void ios_ui_install(void);
+void ios_reader_window(SDL_Window *w); /* a11y_ios.m */
 void ios_ui_log_geometry(SDL_Window *w, const char *why, int dw, int dh);
 void ios_ui_immersive(SDL_Window *w, int on);
 void ios_ui_status_bar(SDL_Window *w, int shown);
@@ -96,6 +97,7 @@ void plat_pre_init(const char *appId) {
 }
 void plat_post_window(SDL_Window *w) {
   sw = w;
+  ios_reader_window(w);
   int ww = 0, wh = 0, pw = 0, ph = 0;
   SDL_GetWindowSize(w, &ww, &wh);
   SDL_GL_GetDrawableSize(w, &pw, &ph);

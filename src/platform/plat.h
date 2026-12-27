@@ -82,6 +82,11 @@ float plat_text_scale(void); /* the system's text size as a factor, 1 as usual (
 int plat_screen_reader(void); /* the system's screen reader (TalkBack, VoiceOver) is running */
 void plat_announce(const char *utf8); /* it reads these words out (core/a11y.c) */
 #endif
+#if SB_READER_ITEMS
+/* the list of what is on the screen (core/reader.h) is new: 0 the reader went, 1 things moved or read otherwise, 2 some
+   came or went, 3 another page */
+void plat_reader_changed(int how);
+#endif
 void plat_thread_background(
     int nice); /* the calling thread yields to the drawing thread (and threads it starts inherit it) */
 /* the calling thread gets no wake-up preemption of the drawing thread (SCHED_BATCH, Android only; elsewhere nothing).

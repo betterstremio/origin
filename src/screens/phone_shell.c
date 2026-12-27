@@ -269,6 +269,9 @@ static void dock_draw(void) {
       text_draw(T(it->label), ix + w / 2, y + 28 - text_line_height(15) / 2.0f, 15, 600, c, 0, w - 8, ALIGN_CENTER);
     }
     hit_act(ix, y + 6, w, 44, dock_act, it->id, 0);
+    reader_chosen(dock_current(it->id));
+    if (it->id == DOCK_PROFILE || it->icon)
+      reader_name(it->id == DOCK_PROFILE ? T("Profile") : it->label ? T(it->label) : NULL);
     x += w;
   }
 }
@@ -297,6 +300,7 @@ static void bars_draw_page(void) {
     icon_draw(TABS[i].icon, x + w / 2 - 12, y + 9, 24, c);
     text_draw(T(TABS[i].label), x + w / 2, y + 37, 11, on ? 700 : 500, c, 0, w - 4, ALIGN_CENTER);
     hit_act(x, y, w, PH_TABBAR, tab_act, TABS[i].scr, 0);
+    reader_chosen(on);
   }
 }
 
@@ -524,6 +528,7 @@ float phone_button(const char *label, const char *icon, float x, float y, float 
     hit_act(x, y - (PH_TOUCH - h) / 2, w, PH_TOUCH, act, a, b);
   else
     hit_act(x, y, w, h, act, a, b);
+  reader_name(label); /* (also with no room for it) */
   return w;
 }
 void phone_back_arrow(HitFn act) {

@@ -72,6 +72,7 @@
 #include "core/epid.h"
 #include "ui/asssubs.h"
 #include "core/form.h"
+#include "core/reader.h"
 #include "screens/phone.h"
 #include "platform/plat.h"
 #include "core/miniwin.h"
@@ -7781,6 +7782,7 @@ static void draw_tray(void);
 static float tdp(void);
 static void ph_shades(void);
 static void ph_osd_draw(void);
+static void ph_reader(void);
 static void ph_gest_draw(void);
 static void play_hold_draw(void);
 static void ph_gest_tick(float dt);
@@ -9884,8 +9886,11 @@ void player_tick(float dt) {
     }
     /* a paused film's controls leave too, so the text in the picture can be read (#363): the dim and the "Paused" label
      * go with them; the film stays paused and any key or touch brings them back */
+    int read = reader_on(); /* (a finger that goes over the screen for its words needs them to stay) */
+    if (read && P.mode == 0 && !P.osd)
+      show_osd(1);
     if (P.mode == 1 && now_() >= P.hideAt + (paused() ? PAUSED_HIDE_EXTRA : 0) && P.seekT < 0 && !P.menu &&
-        !P.scrub) {
+        !P.scrub && !read) {
       if (paused())
         P.pausedIdle = 1;
       hide_osd();
@@ -10188,6 +10193,7 @@ static void ps_draw(void) {
   PS.back.id = PSB_BACK;
   gfx_circle(PS.back.x + 24 * d, PS.back.y + 24 * d, 20 * d, PS.down == PSB_BACK ? WHITE_A(70) : BLACK_A(110));
   icon_draw("ph_back", PS.back.x + 12 * d, PS.back.y + 12 * d, 24 * d, WHITE_A(255));
+  reader_item(PS.back.x, PS.back.y, PS.back.w, PS.back.h, T("Back"), READ_BUTTON);
   for (int i = 0; i < PS.n; i++) {
     int id = PS.b[i].id, pr = PS.down == id, first = i == 0 && id == PSB_NEXT;
     gfx_rrect(PS.b[i].x, PS.b[i].y, PS.b[i].w, PS.b[i].h, PS.b[i].h / 2,
@@ -10200,6 +10206,7 @@ static void ps_draw(void) {
     icon_draw(ic, x, PS.b[i].y + 14 * d, 20 * d, fg);
     text_draw(lb, x + 28 * d, PS.b[i].y + 24 * d - text_line_height((int)(15 * d + 0.5f)) / 2.0f, (int)(15 * d + 0.5f),
               700, fg, 0, room, ALIGN_LEFT);
+    reader_item(PS.b[i].x, PS.b[i].y, PS.b[i].w, PS.b[i].h, lb, READ_BUTTON);
   }
 }
 static void draw_art(void) {
@@ -12150,6 +12157,7 @@ void player_draw(void) {
   if (P.live && P.artA.v < 0.999f) {
     draw_osd();
     ph_osd_draw();
+    ph_reader();
     ph_gest_draw();
     play_hold_draw();
     draw_tray();
@@ -13249,9 +13257,158 @@ static void ph_osd_draw(void) {
     gfx_opacity_pop();
   }
 }
+/* the same controls for a screen reader (core/reader.h): their names, and the bar as a value that goes up and down */
+static void ph_reader_step(int dir) {
+  seek_by(dir);
+  show_osd(1);
+}
+void player_reader_back(void) { /* (its controls stay up: Back is not theirs to go, as it is with no reader) */
+  if (!P.open || P.closing)
+    return;
+  if (P.menu)
+    P.menu = 0;
+  else if (P.live && (P.mode == 2 || P.mode == 4)) {
+    player_key(K_BACK, 1);
+    player_key(K_BACK, 0);
+  } else if (!P.locked)
+    close_player(0, 0);
+}
+/* a row of a tray as one thing: all its words, and whether it is the chosen one. Of a row cut by the list's edge, the
+   part that shows */
+static void tray_said(float x, float y, float w, float h, float top, float bot, const char *const *say, int n, int on) {
+  char t[400] = "";
+  size_t k = 0;
+  float y0 = fmaxf(y, top), y1 = fminf(y + h, bot);
+  if (y1 - y0 < 6)
+    return;
+  for (int i = 0; i < n; i++)
+    if (say[i] && *say[i] && k < sizeof t)
+      k += (size_t)snprintf(t + k, sizeof t - k, "%s%s", k ? ", " : "", say[i]);
+  if (k >= sizeof t) { /* cut: not in the middle of a character */
+    k = sizeof t - 1;
+    while (k && ((unsigned char)t[k - 1] & 0xC0) == 0x80)
+      k--;
+    if (k && (unsigned char)t[k - 1] >= 0xC0)
+      k--;
+    t[k] = 0;
+  }
+  reader_item(x, y0, w, y1 - y0, t, READ_BUTTON | (on ? READ_ON : 0));
+}
+static void tray_reader(void) {
+  for (int i = 0; i < PG.ntab && i < P.tray.ntabs; i++) {
+    float x0 = fmaxf(PG.tabX[i], PG.x), x1 = fminf(PG.tabX[i] + PG.tabW[i], PG.x + PG.w);
+    if (x1 - x0 > 6)
+      tray_said(x0, PG.tabY, x1 - x0, PG.tabH, PG.tabY, PG.tabY + PG.tabH, (const char *[]){ P.tray.tabs[i] }, 1,
+                i == P.tray.tab);
+  }
+  if (PG.src && src_tray()) {
+    for (int i = 0; i < SR.n; i++) {
+      const SRow *r = &SR.r[i];
+      if (!src_focusable(i) || r->g < 0)
+        continue;
+      float y = PG.srcTop + r->y - SR.y.v;
+      if (r->k == 5)
+        tray_said(PG.srcX, y, SRC_RW, r->h, PG.srcTop, PG.srcTop + SRC_VH,
+                  (const char *[]){ P.srcs.g[r->g].addon.name }, 1, 0);
+      else if (r->k == 3) {
+        const Stream *st = &P.srcs.g[r->g].items[r->i];
+        int on = r->g == SR.playingGroup && r->i == SR.playingItem;
+        tray_said(PG.srcX, y, SRC_RW, r->h, PG.srcTop, PG.srcTop + SRC_VH,
+                  (const char *[]){ on ? T("Playing") : NULL, st->name[0] ? st->name : st->addon, st->title }, 3, on);
+      }
+    }
+    return;
+  }
+  for (int c = 0; c < P.tray.ncols; c++)
+    for (int i = 0; i < PG.nit[c] && i < P.tray.cols[c].n; i++) {
+      const TItem *it = &P.tray.cols[c].items[i];
+      if (focusable(it))
+        tray_said(PG.colX[c], PG.itY[c][i], PG.colW, PG.itH[c][i], PG.colTop, PG.colBot,
+                  (const char *[]){ it->lb, it->vl, it->sub }, 3, item_on(it));
+    }
+  for (int i = 0; !P.tray.ncols && i < PG.nrow && i < P.tray.n; i++) {
+    const TItem *it = &P.tray.row[i];
+    float x0 = fmaxf(PG.rowX[i], PG.x), x1 = fminf(PG.rowX[i] + PG.rowW[i], PG.x + PG.w);
+    if (focusable(it) && x1 - x0 > 6)
+      tray_said(x0, PG.rowY, x1 - x0, PG.rowH, PG.rowY, PG.rowY + PG.rowH,
+                (const char *[]){ it->lb, it->vl, it->sub, it->ov }, 4, item_on(it));
+  }
+}
+/* the reader came to something: in a tray that is the row in focus, and the list goes on to show the ones after it */
+void player_reader_seen(float x, float y) {
+  if (P.live && !P.closing && P.mode == 2 && form_touch())
+    ptr_tray(x, y, 0);
+}
+static void ph_reader(void) {
+  if (!reader_on() || !form_touch() || !P.live || P.closing)
+    return;
+#define ITEM(r, words, flags) reader_item((r).x, (r).y, (r).w, (r).h, words, flags)
+  if (P.locked) { /* (the chip is there for a moment after a tap: anywhere brings it, on it unlocks) */
+    ph_geo();
+    if (P.phC.v > 0.5f && P.chipUntil > now_())
+      ITEM(PHG.chip, T("Tap to unlock"), READ_BUTTON);
+    else
+      reader_item(0, 0, SB_W, SB_H, T("Screen locked"), READ_BUTTON);
+    return;
+  }
+  if (P.mode == 2) {
+    if (PG.tray && PG.y > 40)
+      reader_item(0, 0, SB_W, PG.y - 8, T("Close"), READ_BUTTON); /* (a tap beside the tray) */
+    tray_reader();
+    return;
+  }
+  if (P.mode == 4) { /* each of its words can be tapped */
+    reader_words_tap();
+    return;
+  }
+  if (P.prompt.k && PG.prompt)
+    for (int i = 0; i < (PG.card ? 1 : PG.npr) && (PG.card || i < P.prompt.nbtn); i++)
+      reader_item(PG.prX[i], PG.prY[i], PG.prW[i], PG.prH[i], PG.card ? T("Next episode") : P.prompt.b[i].lb, READ_BUTTON);
+  if (!P.osd)
+    return;
+  ph_geo();
+  if (P.menu) {
+    reader_alone();
+    reader_item(0, 0, PHG.panel.x, SB_H, T("Close"), READ_BUTTON);
+    for (int i = 0; i < PHG.nrow; i++) {
+      const PhR *r = &PHG.row[i].r;
+      float y0 = fmaxf(r->y, PHG.panel.y), y1 = fminf(r->y + r->h, PHG.panel.y + PHG.panel.h);
+      if (y1 - y0 > r->h / 2)
+        reader_item(r->x, y0, r->w, y1 - y0, PHG.row[i].lb, READ_BUTTON | (PHG.row[i].on ? READ_ON : 0));
+    }
+    return;
+  }
+  char n[8], w[96], a[16], b[16];
+  int step = atoi(store_get("seekStep", "10"));
+  snprintf(n, sizeof n, "%d", step > 0 ? step : 10);
+  ITEM(PHG.back, T("Back"), READ_BUTTON);
+  ITEM(PHG.more, T("More options"), READ_BUTTON);
+#if SB_PIP
+  if (PHG.pip.w > 0)
+    ITEM(PHG.pip, T("Picture in Picture"), READ_BUTTON);
+#endif
+  if (!live_tv()) {
+    ITEM(PHG.rw, T1("Back {n} seconds", "n", n), READ_BUTTON);
+    ITEM(PHG.ff, T1("Forward {n} seconds", "n", n), READ_BUTTON);
+  } else if (P.zap) {
+    ITEM(PHG.rw, T("Previous channel"), READ_BUTTON);
+    ITEM(PHG.ff, T("Next channel"), READ_BUTTON);
+  }
+  ITEM(PHG.pp, T(paused() ? "Play" : "Pause"), READ_BUTTON);
+  for (int i = 0; i < PHG.nact; i++)
+    ITEM(PHG.act[i].r, PHG.act[i].lb, READ_BUTTON);
+  if (dur() > 0) {
+    ph_clock((P.seekT >= 0 ? P.seekT : video_time()) - dur_from(), a, sizeof a);
+    ph_clock(dur(), b, sizeof b);
+    snprintf(w, sizeof w, "%s / %s", a, b);
+    ITEM(PHG.band, w, READ_ADJUST);
+    reader_adjust(ph_reader_step);
+  }
+#undef ITEM
+}
 /* the lock's chip: where a tap on a locked screen shows it for 3 s */
 static void ph_chip_show(void) {
-  P.chipUntil = now_() + 3;
+  P.chipUntil = now_() + (reader_on() ? 15 : 3); /* (a reader needs time to come to it and say it) */
 }
 /* what a tap on an action item or a menu row does */
 static void ph_do(const char *id) {

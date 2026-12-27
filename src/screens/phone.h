@@ -12,6 +12,7 @@
 #define SB_PHONE_H
 #include "core/app.h"
 #include "core/touch.h"
+#include "core/reader.h"
 #include "core/i18n.h"
 #include "ui/gfx.h"
 #include "ui/icon.h"

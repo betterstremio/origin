@@ -773,6 +773,7 @@ static void draw_page(void) {
         text_draw(t, cx + w / 2, y + 18 - text_line_height(PH_TX_SMALL + 1) / 2.0f, PH_TX_SMALL + 1, 700,
                   on ? RGB(18, 18, 20) : PH_TXT, 0, w - 16, ALIGN_CENTER);
         hit_act(cx, y - 4, w, 44, chip_act, g, 0);
+        reader_chosen(on);
       }
       cx += w + 8;
     }

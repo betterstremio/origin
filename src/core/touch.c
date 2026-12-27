@@ -164,6 +164,18 @@ static int reg_has(const Region *r, float x, float y) {
   return x >= r->x && x < r->x + r->w && y >= r->y && y < r->y + r->h;
 }
 
+int touch_scroller_at(float x, float y, int axis, ScrollAt *out) {
+  for (int i = nreg - 1; i >= 0; i--) {
+    const Region *r = &reg[i];
+    Scroller *s = axis ? r->sy : r->sx;
+    if (!s || !reg_has(r, x, y))
+      continue;
+    *out = (ScrollAt){ s, r->x, r->y, r->w, r->h, !axis && r->flip };
+    return 1;
+  }
+  return 0;
+}
+
 /* ---- the finger ---- */
 #define NS 8
 static struct {
@@ -435,9 +447,12 @@ void touch_tick(void) {
   if (now_s() - F.t0 < HOLD_S)
     return;
   F.held = 1;
-  const Hit *h = hit_at(F.x0, F.y0);
+  touch_hold_at(F.x0, F.y0);
+}
+void touch_hold_at(float x, float y) {
+  const Hit *h = hit_at(x, y);
   if (getenv("SB_TOUCHLOG"))
-    fprintf(stderr, "[touch] long press %.0f,%.0f%s\n", F.x0, F.y0, h && h->hold ? "" : " (as a held OK)");
+    fprintf(stderr, "[touch] long press %.0f,%.0f%s\n", x, y, h && h->hold ? "" : " (as a held OK)");
   if (h && h->hold) {
     holdR[0] = h->mir ? SB_W - (h->x + h->w) : h->x; /* (where the page drew it, before the mirror) */
     holdR[1] = h->y;
@@ -447,7 +462,7 @@ void touch_tick(void) {
     h->hold(h->a, h->b);
     return;
   }
-  if (app_pointer_menu(F.x0, F.y0))
+  if (app_pointer_menu(x, y))
     plat_haptic(HAPTIC_PRESS); /* a TV page: the card's menu */
 }
 int touch_busy(void) {

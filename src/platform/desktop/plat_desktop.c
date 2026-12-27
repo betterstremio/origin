@@ -199,3 +199,14 @@ int plat_open_url(const char *url) {
   fprintf(stderr, "[form] open %s\n", url);
   return 1;
 }
+/* SB_READER=1 stands in for TalkBack or VoiceOver: what it would read out goes to the log */
+int plat_screen_reader(void) {
+  return getenv("SB_READER") != NULL;
+}
+void plat_announce(const char *utf8) {
+  fprintf(stderr, "[say %u] %s\n", (unsigned)SDL_GetTicks(), utf8);
+}
+void plat_reader_changed(int how) {
+  if (how > 1 && getenv("SB_READERLOG"))
+    fprintf(stderr, "[reader] %s\n", how == 3 ? "another page" : "things came or went");
+}

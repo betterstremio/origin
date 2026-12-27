@@ -57,6 +57,8 @@ float text_width(const char *utf8, int px, int weight, float tracking);
 void text_upper(char *s, size_t cap);
 const SbLine *text_line(const char *utf8, int px, int weight, float tracking, float maxW);
 
+/* set while a screen reader runs on a phone (core/reader.c): told of every line and paragraph drawn, and where */
+extern void (*text_seen)(const char *s, float x, float y, float w, float h, uint32_t color);
 /* Draws a single line at (x, y = top of the line box). Returns the drawn width. */
 float text_draw(const char *utf8, float x, float y, int px, int weight, uint32_t color, float tracking, float maxW,
                 int align);

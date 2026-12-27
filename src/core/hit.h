@@ -25,5 +25,9 @@ void hit_add_hold(float x, float y, float w, float h, HitFn focus, HitFn act, Hi
 void hit_shield(float x, float y, float w, float h);
 void hit_act(float x, float y, float w, float h, HitFn act, int a, int b); /* acts on release, no focus */
 const Hit *hit_at(float x, float y); /* the topmost one, or NULL */
+const Hit *hit_get(int i); /* the i-th registered, 0 to hit_count() - 1 */
 int hit_same(const Hit *a, const Hit *b); /* the same element (not the same rect) */
+/* set while a screen reader runs on a phone (core/reader.c): the list starts again; it was cut back to to */
+extern void (*hit_began)(void);
+extern void (*hit_trimmed)(int to);
 #endif

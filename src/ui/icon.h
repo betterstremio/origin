@@ -7,6 +7,8 @@ int icon_init(const char *assetDir);
 /* draws icon `name` fitted in a size x size box at (x, y) */
 void icon_draw(const char *name, float x, float y, float size, uint32_t color);
 /* the same, turned by `deg` degrees around its centre */
+/* set while a screen reader runs on a phone (core/reader.c): told of every icon drawn */
+extern void (*icon_seen)(const char *name, float x, float y, float size, uint32_t color);
 void icon_draw_rot(const char *name, float x, float y, float size, uint32_t color, float deg);
 int icon_exists(const char *name);
 #endif
