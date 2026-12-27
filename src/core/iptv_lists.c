@@ -22,7 +22,7 @@
 #define REFRESH_S (12 * 3600) /* a playlist is fetched again after this long */
 #define RETRY_S (30 * 60) /* and after this long when the fetch failed */
 #define GUIDE_S (6 * 3600) /* a guide too; one that failed, after 1 minute, then 2, 4 ... RETRY_S */
-#define GUIDE_KEPT (4u << 20) /* the most of the disk a guide's copy takes (gzip: some 40 MB of XMLTV) */
+#define GUIDE_KEPT (4u << 20) /* the most of the disk a guide's copy takes (gzip) */
 #define PULL_S 30 /* a page pulled down asks for the playlists again, not more often than this */
 #define FETCH_MS 90000 /* big Xtream lists are slow to make */
 #define MAX_WAITS 48
@@ -43,6 +43,7 @@ typedef struct {
   time_t guideDue, guideAt; /* the next fetch; when the copy on the disk was fetched (0: there is none) */
   int guideFails, guideRead; /* guideRead: that copy has been read (or there was none) */
   unsigned guidePending;
+  int guideStale; /* the channels changed while it was on its way: it holds the programmes of those there were */
   int *channels, groups[IPTV_MAX_GROUPS], start[IPTV_MAX_GROUPS], ng;
   int loaded, diskTried, busy, state, force; /* force: fetched again though Live TV is off */
   uint64_t shape; /* a hash of its channels' ids, names and categories (not their addresses) */
@@ -393,12 +394,23 @@ int iptv_pin(const char *id, int action, const char *pin) {
   return 1;
 }
 
-/* a guide asked for: fetched by the network, unpacked and read on a thread of its own (up to 16 MB of text: a TV would
+/* a guide asked for: fetched, unpacked and read on a thread of its own (a provider's can be 200 MB of text: a TV would
    stand still for it), then taken in by the next iptv_tick */
+#define GUIDE_DOWN (128u << 20) /* the most that is downloaded of one: its start, then */
+#define GUIDE_TIME_S 300 /* the same for the time it takes */
 typedef struct GuideRequest {
   char id[9];
   unsigned serial;
   int disk; /* the copy kept on the disk is read, nothing is fetched */
+  char lang[3]; /* the viewer's language */
+  char *url;
+  uint64_t *keys; /* the channels whose programmes are kept (iptv_guide_key) */
+  int nkeys, cut; /* cut: the connection broke or it took too long, there is more of it */
+  int late;
+  time_t began; /* when it was asked for (the time of day can be set meanwhile) */
+  size_t down; /* what was downloaded */
+  time_t from;
+  IptvSieve *sieve;
   unsigned char *body, *pack; /* what came; the same made small, to be kept */
   size_t len, packLen;
   IptvGuide *guide;
@@ -422,16 +434,20 @@ static void guide_done(GuideRequest *r) {
     time_t now = time(NULL);
     if (r->disk) /* (a copy that is gone, or whose programmes are over: fetched now) */
       L->guideDue = r->guide && L->guideAt <= now ? L->guideAt + GUIDE_S : 0;
-    else if (r->guide) {
+    else if (r->guide && !r->cut) {
       L->guideDue = now + GUIDE_S;
-      guide_keep(L, r->pack, r->packLen, now);
+      guide_keep(L, r->pack, r->packLen, L->guideStale ? now - GUIDE_S : now);
       if (saveDue <= 0) /* (only when it was fetched: not in the middle of a picture) */
         saveDue = app_now() + SAVE_AT_LATEST_S;
-    } else
+    } else if (!r->cut && r->down > 1u << 20) /* (large, and nothing in it for this playlist: not soon again) */
+      L->guideDue = now + GUIDE_S;
+    else
       L->guideDue = now + (L->guideFails < 5 ? 60 << L->guideFails : RETRY_S);
-    L->guideFails = r->guide || r->disk ? 0 : L->guideFails + 1;
+    if (L->guideStale && !r->cut && (r->guide || r->down)) /* (read well, for the channels there were) */
+      L->guideDue = 0;
+    L->guideFails = (r->guide && !r->cut) || r->disk ? 0 : L->guideFails + 1;
     L->guideError = !r->guide && !r->disk;
-    if (r->guide) {
+    if (r->guide && (!r->cut || !L->guide)) { /* (half a guide is better than none) */
       iptv_guide_free(L->guide);
       L->guide = r->guide;
       r->guide = NULL;
@@ -442,7 +458,56 @@ static void guide_done(GuideRequest *r) {
   }
   iptv_guide_free(r->guide); /* (its playlist left, or its address changed, meanwhile) */
   free(r->pack);
+  free(r->keys);
+  free(r->url);
   free(r);
+}
+static int by_key(const void *a, const void *b) {
+  uint64_t x = *(const uint64_t *)a, y = *(const uint64_t *)b;
+  return (x > y) - (x < y);
+}
+static time_t steady_s(void) {
+  struct timespec t;
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return t.tv_sec;
+}
+static int guide_piece(const unsigned char *p, size_t n, void *ud) {
+  GuideRequest *r = ud;
+  if (steady_s() - r->began > GUIDE_TIME_S) {
+    r->late = 1;
+    return 0;
+  }
+  if (!n)
+    return 1;
+  r->down += n;
+  if (!iptv_sieve_add(r->sieve, p, n) || r->down > GUIDE_DOWN)
+    return 0;
+  struct timespec rest = { 0, (long)(n / 8) * 1000 }; /* (8 MB a second at most: a channel may be playing) */
+  nanosleep(&rest, NULL);
+  return 1;
+}
+static void guide_get(GuideRequest *r) {
+  if (r->nkeys)
+    qsort(r->keys, (size_t)r->nkeys, sizeof *r->keys, by_key);
+  r->from = time(NULL);
+  r->began = steady_s();
+  if (!(r->sieve = iptv_sieve_new(r->keys, r->nkeys, r->from)))
+    return;
+  iptv_sieve_lang(r->sieve, r->lang);
+  int status = net_text_sync(r->url, guide_piece, r, 60);
+  r->cut = !status || r->late;
+  r->body = iptv_sieve_end(r->sieve, &r->len);
+  if (status != 200 && status != -1 && status) { /* (-1: guide_piece had enough) */
+    free(r->body);
+    r->body = NULL;
+    r->down = 0;
+  }
+  if (r->body)
+    fprintf(stderr, "[iptv] a guide of %zu KB read%s: %zu KB kept\n", r->down >> 10,
+            r->cut       ? ", cut short"
+            : status < 0 ? " (the start of a larger one)"
+                         : "",
+            r->len >> 10);
 }
 static void *guide_main(void *ud) {
   GuideRequest *r = ud;
@@ -450,7 +515,8 @@ static void *guide_main(void *ud) {
     char key[24];
     guide_key(r->id, key, sizeof key);
     r->body = cache_read(key, 0, &r->len);
-  }
+  } else
+    guide_get(r);
   if (r->body && (r->guide = iptv_guide_read(r->body, r->len, time(NULL))) && !r->disk)
     r->pack = iptv_guide_pack(r->body, r->len, GUIDE_KEPT, &r->packLen);
   free(r->body);
@@ -472,38 +538,34 @@ static void guide_take(void) {
     r = next;
   }
 }
-static void guide_received(int status, const unsigned char *body, size_t len, void *ud) {
-  GuideRequest *r = ud;
-  const PL *L = find(r->id);
-  pthread_t t;
-  if (status == 200 && len && L && r->serial == L->guidePending && (r->body = malloc(len))) {
-    memcpy(r->body, body, len);
-    r->len = len;
-    if (!sb_thread_start(&t, guide_main, r)) {
-      pthread_detach(t);
-      return;
-    }
-    free(r->body);
-    r->body = NULL;
-  }
-  guide_done(r);
-}
 static GuideRequest *guide_request(PL *L) {
   GuideRequest *r = calloc(1, sizeof *r);
   if (!r)
     return NULL;
   memcpy(r->id, L->id, sizeof r->id);
   r->serial = L->guidePending = ++guideSerial;
+  L->guideStale = 0;
   return r;
 }
 static void guide_fetch(PL *L) {
   const char *url = js_str(L->prefs, "guide", "");
-  GuideRequest *r = *url && !locked(L) && !L->guidePending ? guide_request(L) : NULL;
+  /* (only the programmes of its channels are kept: they are read first) */
+  GuideRequest *r = *url && !locked(L) && !L->guidePending && L->loaded ? guide_request(L) : NULL;
   if (!r)
     return;
-  /* (a guide over the limit: its start, the channels listed first; iptv_guide_read reads up to a cut programme) */
-  if (!net_get_bg_start(url, FETCH_MS, IPTV_MAX_BYTES, guide_received, r))
-    guide_received(0, NULL, 0, r);
+  const IptvList *d = &L->data;
+  if ((r->keys = malloc(((size_t)d->n + 1) * sizeof *r->keys))) {
+    r->keys[r->nkeys++] = iptv_guide_key(""); /* (of no channel: a playlist without ids asks for none) */
+    for (int i = 0; i < d->n; i++)
+      if (*iptv_tvg_id(d, i))
+        r->keys[r->nkeys++] = iptv_guide_key(iptv_tvg_id(d, i));
+  }
+  pthread_t t;
+  snprintf(r->lang, sizeof r->lang, "%s", i18n_lang());
+  if ((r->url = strdup(url)) && !sb_thread_start(&t, guide_main, r))
+    pthread_detach(t);
+  else
+    guide_done(r);
 }
 /* the guide on the disk first, so that a start has one at once; then the network, when it is due */
 static void guide_tick(PL *L, time_t now) {
@@ -525,6 +587,7 @@ static void guide_tick(PL *L, time_t now) {
   if (now >= L->guideDue)
     guide_fetch(L);
 }
+static int load(PL *L);
 int iptv_guide_set(const char *id, const char *url) {
   PL *L = find(id);
   if (!L || locked(L) || !url || (*url && !iptv_url_ok(url)) || !save_pref(L, "guide", cJSON_CreateString(url)))
@@ -537,6 +600,7 @@ int iptv_guide_set(const char *id, const char *url) {
     guide_keep(L, NULL, 0, 0);
     save_lists();
   }
+  load(L);
   guide_fetch(L);
   return 1;
 }
@@ -982,6 +1046,10 @@ static void on_fetch(int status, const unsigned char *body, size_t len, void *ud
       L->state = IPTV_OK;
       metaRev++; /* (the addresses may have changed) */
       if (changed) {
+        L->guideDue = 0; /* (a guide holds the programmes of the channels there were) */
+        L->guideStale = 1; /* (so does the one on its way: asked for once more when it is in) */
+        if (L->guideAt > now - GUIDE_S)
+          L->guideAt = now - GUIDE_S; /* (and the copy on the disk, at the next start) */
         positionRev++;
         gen++;
       }

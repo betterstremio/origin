@@ -109,6 +109,22 @@ static void guide_round(char *buf, size_t cap) {
   memcpy(t, buf, n);
   if (n > 10 && rnd() % 8 == 0)
     memcpy(t, "\x1f\x8b\x08\0\0\0\0\0\0\x03", 10);
+  uint64_t key = iptv_guide_key(rnd() % 2 ? "c" : "A&b"); /* the same in pieces, as it is downloaded */
+  IptvSieve *sv = iptv_sieve_new(&key, rnd() % 3 ? 1 : 0, 1893490200);
+  for (size_t i = 0, k; i < n; i += k) {
+    k = 1 + rnd() % (rnd() % 2 ? 9 : 900);
+    k = k < n - i ? k : n - i;
+    unsigned char *part = malloc(k);
+    memcpy(part, t + i, k);
+    int more = iptv_sieve_add(sv, part, k);
+    free(part);
+    if (!more)
+      break;
+  }
+  size_t kept;
+  unsigned char *few = iptv_sieve_end(sv, &kept);
+  iptv_guide_free(iptv_guide_read(few, kept, 1893490200));
+  free(few);
   IptvGuide *g = iptv_guide_read(t, n, 1893490200);
   free(t);
   IptvShow sh[4];

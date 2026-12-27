@@ -2019,6 +2019,15 @@ static int pipe_poll(void *ud, curl_off_t a, curl_off_t b, curl_off_t c, curl_of
   }
   return 0;
 }
+static void no_header(const char *line, void *ud) {
+  (void)line;
+  (void)ud;
+}
+int net_text_sync(const char *url, NetSink sink, void *ud, int stallSec) {
+  char headers[400];
+  snprintf(headers, sizeof headers, "User-Agent: %s\nAccept-Encoding: gzip", ua());
+  return net_pipe_sync(url, headers, 0, no_header, sink, ud, stallSec);
+}
 int net_pipe_sync(const char *url, const char *headers, int head, NetHdrSink hs, NetSink sink, void *ud, int stallSec) {
   if (!f_easy_init && !resolve())
     return 0;

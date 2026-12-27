@@ -9,4 +9,6 @@ cc -std=c11 -D_GNU_SOURCE -Wall -Wextra -O1 -g ${SB_ASAN:+-fsanitize=address,und
 cc -std=c11 -D_GNU_SOURCE -Wall -Wextra -O1 -g ${SB_ASAN:+-fsanitize=address,undefined} -I"$ROOT/src" -I"$ROOT/third_party/cjson" -I"$ROOT/third_party/crypto" $(sdl2-config --cflags) \
   "$ROOT/tests/iptv/lists_test.c" "$ROOT/src/core/iptv_lists.c" "$ROOT/src/core/iptv.c" "$ROOT/src/core/iptv_guide.c" \
   "$ROOT/third_party/crypto/"{sbcrypto,aes,sha256}.c "$ROOT/third_party/cjson/cJSON.c" -lz -lm -lpthread -o "$OUT/iptv_lists_test"
+# (the sanitizer measures the whole text at every strstr: far too slow for the large guides of this test)
+export ASAN_OPTIONS="intercept_strstr=0${ASAN_OPTIONS:+:$ASAN_OPTIONS}"
 "$OUT/iptv_lists_test"

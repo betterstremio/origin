@@ -144,8 +144,9 @@ other User-Agents, and a stream request can carry headers that the addon or your
   If you add an XMLTV address, Origin downloads that guide directly from its server, which sees your IP address
   and User-Agent. It asks when Live TV shows the playlist, or about 15 seconds after the start, also while a channel
   plays; again about every six hours while unlocked, or when you refresh playlists; after a failure in one minute, then
-  two, four and so on up to 30. A copy of the guide (at most 4 MB) stays in the cache and is deleted when you remove
-  the guide or the playlist. Matching programme IDs to channels happens on this device.
+  two, four and so on up to 30. At most 128 MB of a guide are downloaded, and only the programmes of the playlist's own
+  channels are kept. A copy of those (at most 4 MB) stays in the cache and is deleted when you remove the guide or the
+  playlist. Matching programme IDs to channels happens on this device.
 - **"Play automatically"** (Settings > Autoplay): switching it on measures your connection for about seven seconds,
   with up to three downloads at a time from Cloudflare (`speed.cloudflare.com`); one that finishes early can be
   followed by another. Switching it off and on again measures again.
