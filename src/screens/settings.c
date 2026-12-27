@@ -504,7 +504,7 @@ static const Opt ACCENT_OPTS[] = { { "logo", "From the logo" },
                                    { "graphite", "Graphite" } };
 #define NCAT 17
 /* Preferences' and Autoplay's rows (the rows as built; prefS and autoS are the ones shown) */
-enum { PB_AUTO, PB_LANG, PB_BEST, PB_ORIG, PB_SUBS, PB_RES, PB_QUAL, PB_SIZE, PB_TYPE, PB_ONLY, PB_N };
+enum { PB_AUTO, PB_LANG, PB_BEST, PB_ORIG, PB_SUBS, PB_RES, PB_QUAL, PB_SIZE, PB_WORDS, PB_TYPE, PB_ONLY, PB_N };
 enum { AB_ON, AB_MODE, AB_WAIT, AB_NOLANG, AB_ORDER, AB_ADDONS, AB_N };
 static Setting recsS[12 + RECS_MAX_LANGS];
 static Setting prefBase[PB_N], prefS[PB_N], autoBase[AB_N], autoS[AB_N];
@@ -1729,12 +1729,12 @@ static char rankSig[640];
 static int rank_refresh(void) {
   char sig[640];
   prio_refresh();
-  snprintf(sig, sizeof sig, "%u|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%u|%d", prioGen, store_get("autoBestRank", "picture"),
-           store_get("autoBestOrder", ""), store_get("autoBestNoLang", "play"),
+  snprintf(sig, sizeof sig, "%u|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%u|%d", prioGen,
+           store_get("autoBestRank", "picture"), store_get("autoBestOrder", ""), store_get("autoBestNoLang", "play"),
            store_get("enableDefaultAudioTrack", "true"), store_get("defaultAudioTrack", "eng"),
            store_get("forceOrigAudio", "false"), store_get("autoBestMode", "best"), store_get("prefRes", "auto"),
            store_get("prefQuality", QUAL_ALL), store_get("prefStreamType", "both"), store_get("prefMaxGB", "0"),
-           i18n_gen(), best_switch_on()); /* (autoplay on or off: its rows come and go) */
+           store_get("prefAvoid", ""), i18n_gen(), best_switch_on()); /* (autoplay on or off: its rows come and go) */
   if (!strcmp(sig, rankSig))
     return 0;
   snprintf(rankSig, sizeof rankSig, "%s", sig);
@@ -2014,6 +2014,10 @@ static void prof_remove_confirm(int id) {
                      "account and the other profiles are not touched."),
                    T("Remove"), T("Cancel"), prof_remove_asked, (void *)(intptr_t)id);
 }
+static const char *avoid_said(void) { /* the row says the words, or what they are for */
+  const char *w = store_get("prefAvoid", "");
+  return *w ? w : "Sources with one of them in their text are only played when nothing else is found";
+}
 /* the Audio category's line: what its page has here (Android: no DTS rows; Stereo sound on TVs) */
 static const char *aud_sub(void) {
   if (SB_HAS_DTS)
@@ -2186,6 +2190,7 @@ static void build(void) {
   set_s(&prefBase[PB_SIZE], "prefMaxGB", "Largest file",
         "Larger files are only played when nothing else is found. For a slow line or limited data", MAXGBO, NMAXGB,
         "0");
+  set_act(&prefBase[PB_WORDS], "__avoid", "Words to avoid", avoid_said());
   set_s(&prefBase[PB_TYPE], "prefStreamType", "Stream type",
         "The order Autoplay prefers Debrid, Direct and P2P streams in. Never P2P keeps P2P out of autoplay, "
         "not out of the list",
@@ -2989,8 +2994,9 @@ static int keep_ds(const Setting *o) {
          (o >= catalogueS && o < catalogueS + rowsPg[ROWS_CATALOGUE].n) || !strcmp(o->k, "autoBest") ||
          !strcmp(o->k, "autoBestMode") || !strcmp(o->k, "autoBestWait") || !strcmp(o->k, "__bestLang") ||
          !strcmp(o->k, "autoBestOrder") || !strcmp(o->k, "autoAddonOrder") || !strcmp(o->k, "prefRes") ||
-         !strcmp(o->k, "prefQuality") || !strcmp(o->k, "prefMaxGB") || !strcmp(o->k, "prefStreamType") ||
-         !strcmp(o->k, "bgPreview") || !strcmp(o->k, "__tmdbKey") || !strncmp(o->k, "__tmdb", 6) ||
+         !strcmp(o->k, "prefQuality") || !strcmp(o->k, "prefMaxGB") || !strcmp(o->k, "__avoid") ||
+         !strcmp(o->k, "prefStreamType") || !strcmp(o->k, "bgPreview") || !strcmp(o->k, "__tmdbKey") ||
+         !strncmp(o->k, "__tmdb", 6) ||
          (!strcmp(o->k, "homeLayout") && !strcmp(store_get("homeLayout", "cinematic"), "combined"));
 } /* (bgPreview: its warning about rate limits has to be read; the TMDB key: how to add it; the combined Home: its name
      does not say what it does) */
@@ -3546,6 +3552,16 @@ static int apply_server(const char *draft) {
   return 1;
 }
 
+static int apply_avoid(const char *draft) {
+  if (strlen(draft) >= BEST_AVOID_MAX) {
+    toast(T("That is too long"), 3000, NULL);
+    return 0;
+  }
+  store_set("prefAvoid", draft);
+  snprintf(prefBase[PB_WORDS].ds, sizeof prefBase[PB_WORDS].ds, "%s", avoid_said());
+  relang();
+  return 1;
+}
 /* the Usenet provider as one address, the form addons use: "nntps://user:password@host:563/8". Opened with the saved
    one less its password, which a Save keeps when the server and user stay the same; the password is never drawn */
 static int apply_usenet(const char *draft) {
@@ -3579,6 +3595,7 @@ static const TextField languageField = { searchLanguages, "Language name or code
                                          apply_language_query };
 static const TextField serverField = { "Server IP (clear for local)", "192.168.1.10:11470", "Save", KB_TEXT, 0,
                                        apply_server };
+static const TextField avoidField = { "Words to avoid", "x265, HDTV, 10bit", "Save", KB_TEXT, 0, apply_avoid };
 /* (the address's form as the hint, never a real one) */
 static const TextField usenetField = {
   "Usenet provider", "nntps://user:password@news.example.com:563/8", "Save", KB_TEXT, 0, apply_usenet
@@ -4064,6 +4081,10 @@ static int key(int k) {
     if (op->action) {
       if (!strcmp(op->k, "__lanStream")) {
         editor_open(&serverField, store_get("lanStream", ""));
+        return 1;
+      }
+      if (!strcmp(op->k, "__avoid")) {
+        editor_open(&avoidField, store_get("prefAvoid", ""));
         return 1;
       }
       if (!strcmp(op->k, "__usenet")) {
