@@ -97,22 +97,35 @@ static void draw_page(void) {
     phone_downloads_draw(x, width, top + PH_TOPBAR, bottom);
     return;
   }
-  text_draw(T("My List"), PH_M, heading, 22, 800, PH_TXT, -0.4f, SB_W / 2, ALIGN_LEFT);
   int downloadToolbar = downloads_enabled() && phone_is_tablet();
   {
     const char *sl = lib_ph_sort_label();
-    float w = text_width(sl, PH_TX_SMALL + 1, 600, 0) + 40, x = SB_W - PH_M - w;
+    float w = text_width(sl, PH_TX_SMALL + 1, 600, 0) + 40;
+    /* no room for the page's name beside the order's words (large text, a narrow phone): the order is an icon */
+    int words = w + text_width(T("My List"), 16, 800, -0.4f) + 10 + 2 * PH_M <= SB_W;
+    if (!words)
+      w = 36;
+    float x = SB_W - PH_M - w;
     int pr = touch_pressed(NULL, sort_act, 0, 0);
     gfx_rrect(x, top + PH_TOPBAR / 2 - 16, w, 32, 16, pr ? WHITE_A(60) : WHITE_A(20));
     icon_draw("lib_sort", x + 8, top + PH_TOPBAR / 2 - 9, 18, PH_TXT2);
-    text_draw(sl, x + 30, top + PH_TOPBAR / 2 - text_line_height(PH_TX_SMALL + 1) / 2.0f, PH_TX_SMALL + 1, 600, PH_TXT, 0,
-              w - 34, ALIGN_LEFT);
+    if (words)
+      text_draw(sl, x + 30, top + PH_TOPBAR / 2 - text_line_height(PH_TX_SMALL + 1) / 2.0f, PH_TX_SMALL + 1, 600,
+                PH_TXT, 0, w - 34, ALIGN_LEFT);
     hit_act(x, top + PH_TOPBAR / 2 - 22, w, 44, sort_act, 0, 0);
     if (downloadToolbar) {
       const char *label = T("Downloads");
       float dw = text_width(label, PH_TX_BODY, 700, 0) + 32;
-      phone_button(label, NULL, x - dw - 8, top + 6, dw, 44, 0, downloads_act, 0, 0);
+      x -= dw + 8;
+      phone_button(label, NULL, x, top + 6, dw, 44, 0, downloads_act, 0, 0);
     }
+    /* the title takes the room the buttons leave: smaller first, then cut */
+    float room = x - 10 - PH_M;
+    int px = 22;
+    while (px > 16 && text_width(T("My List"), px, 800, -0.4f) > room)
+      px--;
+    text_draw(T("My List"), PH_M, top + PH_TOPBAR / 2 - text_line_height(px) / 2.0f, px, 800, PH_TXT, -0.4f, room,
+              ALIGN_LEFT);
   }
   float y = top + PH_TOPBAR + 2;
   if (downloads_enabled() && !downloadToolbar) {

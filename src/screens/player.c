@@ -568,6 +568,12 @@ static struct {
     int backIdx, backTab;
     Mo open, openA;
     float ox, oy;
+    /* a phone's finger on the cards or on the tabs: they stay where it leaves them (rowX, tabsX follow s) until the
+       focus (idx; -2: any) or the tab changes some other way */
+    struct TrayPan {
+      Scroller s;
+      int on, idx, tab;
+    } rowPan, tabsPan;
     Mo rowX, tabsX, colY[4], ringX, ringY, ringA, plY[4], plA[4];
     float ringW, ringH;
     int loading;
@@ -729,6 +735,7 @@ static void r81_retire(void);
 static void conv_watch(void);
 static void show_osd(int keepFocus);
 static void ph_chip_show(void);
+static void ph_chip_draw(void);
 static void hide_osd(void);
 #if SB_PIP_APP
 static void pip_tick(void);
@@ -6230,6 +6237,7 @@ static void open_tray(int kind) {
   mo_set(&P.tray.openA, 0);
   mo_set(&P.tray.rowX, 0);
   mo_set(&P.tray.tabsX, 0);
+  P.tray.rowPan.on = P.tray.tabsPan.on = 0;
   for (int i = 0; i < 4; i++)
     mo_set(&P.tray.colY[i], 0);
   mo_set(&P.tray.ringA, 0);
@@ -6802,10 +6810,15 @@ static void act(const char *id) {
     open_tray(!strcmp(id, "eps") ? 1 : !strcmp(id, "src") ? 2 : !strcmp(id, "aud") ? 3 : 4);
   arm_hide();
 }
+/* the screen is locked: also while the next episode or another source loads, but not on a failure that waits for the
+   viewer (its buttons are the only way on) */
+static int locked(void) {
+  return P.locked && (!P.failed || P.autoNextAt > 0);
+}
 static void back(void) {
   if (P.closing)
     return;
-  if (P.locked) {
+  if (locked()) {
     ph_chip_show();
     return;
   } /* locked: Back shows the chip, it doesn't leave */
@@ -7813,10 +7826,13 @@ static void prepare(const char *vid, double startAt, int keepSubs) {
   snprintf(logo, sizeof logo, "%s", P.logo);
   char v[80];
   snprintf(v, sizeof v, "%s", vid && *vid ? vid : id);
+  /* the next episode or another source by itself: a locked screen stays locked (a player that was closing is over) */
+  int keepLock = again && !P.closing ? P.locked : 0;
   int keepRate = form_touch() && again && !strcmp(v, P.vid) ? P.rateI : 0; /* the same title keeps its speed */
   sync_stop(0);
   memset(&P, 0, sizeof P);
   P.rateI = keepRate;
+  P.locked = keepLock;
   ph_rate_sync(); /* (the player's side agrees: load() reapplies what it holds) */
   sub_reset();
   P.open = 1;
@@ -8340,7 +8356,13 @@ int player_play_download(int key) {
   P.episode = d->episode;
   P.logo[0] = P.bg[0] = P.poster[0] = 0;
   snprintf(P.name, sizeof P.name, "%s", d->title);
-  snprintf(P.epTitle, sizeof P.epTitle, "%.*s", (int)sizeof P.epTitle - 1, d->label);
+  /* (an episode's label begins with its numbers, which the player writes itself) */
+  char num[32];
+  int nn = snprintf(num, sizeof num, "S%d · E%d", d->season, d->episode);
+  const char *lb = d->label;
+  if (d->episode > 0 && !strncmp(lb, num, (size_t)nn) && (!lb[nn] || !strncmp(lb + nn, "  ·  ", 6)))
+    lb += lb[nn] ? nn + 6 : nn;
+  snprintf(P.epTitle, sizeof P.epTitle, "%.*s", (int)sizeof P.epTitle - 1, lb);
   snprintf(P.url, sizeof P.url, "file://%s", file);
   start_video();
   return 1;
@@ -10175,7 +10197,7 @@ static void draw_art(void) {
     if (bk < 1)
       gfx_opacity_pop();
   }
-  if (form_touch() && !P.live && !P.closing && !P.ssOn)
+  if (form_touch() && !P.live && !P.closing && !P.ssOn && !locked())
     ps_draw();
   gfx_opacity_pop();
 }
@@ -11478,6 +11500,18 @@ static float col_item_h(TItem *it) {
          : it->sub[0] ? 24 + text_line_height(24) + 2 + text_line_height(21)
                       : 30 + text_line_height(24);
 }
+/* where a tray's cards or tabs are scrolled to: with the focus (`want`), or where a finger put them */
+static void tray_pan_step(struct TrayPan *t, Mo *at, float want, float max, float dur, const float *curve, float dt) {
+  t->s.max = fmaxf(0, max); /* (not scroller_limits: it leaves the pages alone while the film has the canvas) */
+  if (t->on && !t->s.drag && (t->tab != P.tray.tab || (t->idx != -2 && t->idx != P.tray.idx)))
+    t->on = 0;
+  if (!t->on) {
+    mo_to(at, want, dur, curve, 0);
+    return;
+  }
+  scroller_tick(&t->s, dt);
+  mo_set(at, t->s.off);
+}
 static void draw_tray(void) {
   int ak = P.tray.kind < 0 ? -P.tray.kind : P.tray.kind;
   PG.tray = 0;
@@ -11524,6 +11558,7 @@ static void draw_tray(void) {
                    : fminf(SB_W * 0.6f, 2 + 60 + fmaxf(rowW, hdW)),
         H = 2 + 22 + hdH + 8 + listH + 8 + 20, x = SB_W - 72 - W, y;
   /* every tray takes the size of what is in it, and glides there when that changes (a group folded, a tab switched) */
+  float fdt;
   {
     static Mo tH, tW;
     static int tk;
@@ -11539,7 +11574,7 @@ static void draw_tray(void) {
     }
     static double lt;
     double nw = now_();
-    float fdt = lt ? (float)(nw - lt) : 0;
+    fdt = lt ? (float)(nw - lt) : 0;
     lt = nw;
     if (fdt > 0.05f)
       fdt = 0.05f;
@@ -11586,7 +11621,8 @@ static void draw_tray(void) {
       if (want < 0)
         want = 0;
     }
-    mo_to(&P.tray.tabsX, want, .25f, C_EASE, 0); /* the chosen tab stays in view */
+    /* the chosen tab stays in view */
+    tray_pan_step(&P.tray.tabsPan, &P.tray.tabsX, want, tabsW - vw, .25f, C_EASE, fdt);
     float bh = 20 + L24;
     gfx_clip_push(ix + 30, cy, vw, bh);
     /* one pill under the chosen tab, gliding from tab to tab; lit with the accent while the tabs have the focus */
@@ -11827,7 +11863,7 @@ static void draw_tray(void) {
       want = mx;
     if (want < 0)
       want = 0;
-    mo_to(&P.tray.rowX, want, .3f, C_OUT, 0);
+    tray_pan_step(&P.tray.rowPan, &P.tray.rowX, want, mx, .3f, C_OUT, fdt);
     float ox = ix - P.tray.rowX.v, oy = lstTop + 8;
     PG.nrow = P.tray.n;
     PG.rowY = oy;
@@ -12022,6 +12058,8 @@ void player_draw(void) {
   } else if (P.artA.v < 0.999f)
     hand_draw();
   draw_art();
+  if (!P.live && form_touch())
+    ph_chip_draw();
   gfx_opacity_pop();
 }
 #if SB_PIP_APP
@@ -12418,6 +12456,8 @@ void player_ptr(int type, float x, float y) {
 #define DTAP_MS 300
 static struct {
   int down, moved, onBar, barLater, lastSide, osdBefore, quick, menuDrag;
+  struct TrayPan *pan; /* the tray's cards or tabs under this finger */
+  int panning, caught; /* it moves them; it landed on them while they moved (that is no tap) */
   float x0, y0, ylast, acc, menuOff0;
   unsigned lastUpMs, downMs, gapMs; /* when the last tap on the film lifted (0: no tap to follow); this finger's landing
                                        and how long after that lift */
@@ -12931,6 +12971,23 @@ static void ph_clock(double s, char *out, size_t cap) {
     s = 0;
   fmt_time(s, out, cap);
 }
+/* the lock chip: over the film, and over the art while the next one loads */
+static void ph_chip_draw(void) {
+  if (P.phC.v <= 0.01f || !locked())
+    return;
+  ph_geo();
+  gfx_opacity_push(P.phC.v);
+  const PhR *c = &PHG.chip;
+  float d = tdp();
+  gfx_rrect(c->x, c->y, c->w, c->h, c->h / 2, RGBA(18, 18, 20, 209));
+  icon_draw("p_lock", c->x + 16 * d, c->y + c->h / 2 - 11 * d, 22 * d, WHITE_A(255));
+  int pa = ph_px(14), pb = ph_px(12);
+  float th = text_line_height(pa) + d + text_line_height(pb), ty = c->y + (c->h - th) / 2,
+        tx = c->x + 16 * d + 22 * d + 12 * d;
+  text_draw(T("Screen locked"), tx, ty, pa, 600, WHITE_A(255), 0, 0, ALIGN_LEFT);
+  text_draw(T("Tap to unlock"), tx, ty + text_line_height(pa) + d, pb, 400, WHITE_A(184), 0, 0, ALIGN_LEFT);
+  gfx_opacity_pop();
+}
 static void ph_osd_draw(void) {
   if (!form_touch() || !P.live)
     return;
@@ -12944,7 +13001,7 @@ static void ph_osd_draw(void) {
     gfx_rect(0, H - 3 * d, W * p, 3 * d, ACC);
     gfx_opacity_pop();
   }
-  if (a > 0.01f || P.phM.v > 0.01f || (P.phC.v > 0.01f && P.locked))
+  if (a > 0.01f || P.phM.v > 0.01f)
     ph_geo(); /* (once a frame, and only while something of it shows) */
   if (a > 0.01f) {
     float s = P.phS.v; /* (a finger on the bar: everything else steps back) */
@@ -13097,19 +13154,7 @@ static void ph_osd_draw(void) {
     gfx_clip_pop();
     gfx_opacity_pop();
   }
-  /* the lock chip */
-  if (P.phC.v > 0.01f && P.locked) {
-    gfx_opacity_push(P.phC.v);
-    const PhR *c = &PHG.chip;
-    gfx_rrect(c->x, c->y, c->w, c->h, c->h / 2, RGBA(18, 18, 20, 209));
-    icon_draw("p_lock", c->x + 16 * d, c->y + c->h / 2 - 11 * d, 22 * d, WHITE_A(255));
-    int pa = ph_px(14), pb = ph_px(12);
-    float th = text_line_height(pa) + d + text_line_height(pb), ty = c->y + (c->h - th) / 2,
-          tx = c->x + 16 * d + 22 * d + 12 * d;
-    text_draw(T("Screen locked"), tx, ty, pa, 600, WHITE_A(255), 0, 0, ALIGN_LEFT);
-    text_draw(T("Tap to unlock"), tx, ty + text_line_height(pa) + d, pb, 400, WHITE_A(184), 0, 0, ALIGN_LEFT);
-    gfx_opacity_pop();
-  }
+  ph_chip_draw();
 }
 /* the lock's chip: where a tap on a locked screen shows it for 3 s */
 static void ph_chip_show(void) {
@@ -13525,19 +13570,38 @@ static void ph_start_touch(int type, float x, float y) {
       ps_act(id);
   }
 }
+/* a finger lands on an open tray. Its cards and its tabs hold still under it (they would glide to the focus it gives),
+   so a drag moves them from where they are and a tap picks what was seen */
+static void ph_tray_land(float x, float y) {
+  int in = PG.tray && in_box(x, y, PG.x, PG.y, PG.w, PG.h);
+  int row = in && PG.nrow && y >= PG.rowY && y <= PG.rowY + PG.rowH;
+  TP.pan = in && PG.ntab && y >= PG.tabY && y <= PG.tabY + PG.tabH ? &P.tray.tabsPan : row ? &P.tray.rowPan : NULL;
+  if (TP.pan) {
+    TP.caught = TP.pan->on && scroller_catch(&TP.pan->s);
+    if (!TP.pan->on)
+      scroller_set(&TP.pan->s, row ? P.tray.rowX.v : P.tray.tabsX.v);
+    TP.pan->on = 1;
+  }
+  if (!TP.caught)
+    player_ptr(0, x, y); /* (the row under the finger is pointed at, not picked: a lift picks it) */
+  if (TP.pan) {
+    TP.pan->idx = row ? P.tray.idx : -2;
+    TP.pan->tab = P.tray.tab;
+  }
+}
 void player_touch(int type, float x, float y) {
   if (!P.open || P.closing)
     return;
-  if (!P.live) {
+  float d = tdp();
+  if (!P.live && !locked()) {
     if (form_touch())
       ph_start_touch(type, x, y);
     return;
   }
-  float d = tdp();
   if (tlog() && type != 1)
     fprintf(stderr, "[touch] %s t=%u ms (frame %.3f) at %.0f,%.0f osd %d mode %d dur %.1f\n", type ? "up" : "down",
             touch_evt_ms, now_(), x, y, P.osd, P.mode, dur());
-  if (P.locked) { /* every finger gesture is ignored but a tap: it shows the chip, a tap on the chip unlocks */
+  if (locked()) { /* every finger gesture is ignored but a tap: it shows the chip, a tap on the chip unlocks */
     if (type == 0) {
       TP.down = 1;
       TP.moved = 0;
@@ -13554,7 +13618,8 @@ void player_touch(int type, float x, float y) {
         if (P.phC.v > 0.5f && P.chipUntil > now_() && ph_hit(&PHG.chip, x, y)) {
           P.locked = 0;
           P.chipUntil = 0;
-          show_osd(1);
+          if (P.live)
+            show_osd(1);
           if (tlog())
             fprintf(stderr, "[touch] locked: the chip's tap, unlocked\n");
         } else {
@@ -13587,9 +13652,10 @@ void player_touch(int type, float x, float y) {
     if (tlog() && TP.lastUpMs)
       fprintf(stderr, "[touch] landed %u ms after the last lift%s\n", TP.gapMs,
               TP.quick ? ": may be a double tap" : "");
+    TP.pan = NULL;
+    TP.panning = TP.caught = 0;
     if (P.mode == 2)
-      player_ptr(0, x, y); /* (a tray: the row under the finger is pointed at, not picked: a drag moves through its
-                              column, a lift picks it) */
+      ph_tray_land(x, y);
     int band = 0;
     if (P.osd && P.mode != 2 && P.mode != 4 && !P.menu && !ph_on_prompt(x, y)) {
       ph_geo();
@@ -13615,8 +13681,12 @@ void player_touch(int type, float x, float y) {
   if (type == 1) {
     if (!TP.down)
       return;
-    if (!TP.moved && hypotf(x - TP.x0, y - TP.y0) > 10 * d) {
+    if (!TP.moved && hypotf(x - TP.x0, y - TP.y0) > (TP.pan ? 8 : 10) * d) { /* (cards slip as a page's do) */
       TP.moved = 1;
+      if (TP.pan && P.mode == 2 && TP.pan->s.max > 0 && fabsf(x - TP.x0) > fabsf(y - TP.y0)) {
+        TP.panning = 1;
+        touch_drag_begin(&TP.pan->s, x, PG.w);
+      }
       if (TP.onBar)
         P.scrub = 1; /* a drag along the bar: the rest of the controls step back */
       if (TP.barLater) { /* it moved: a drag along the bar after all, not a tap */
@@ -13629,6 +13699,10 @@ void player_touch(int type, float x, float y) {
       }
       if (!TP.onBar && !GS.holdOn)
         ph_swipe_begin(x, y);
+    }
+    if (TP.panning) {
+      touch_drag_move(x);
+      return;
     }
     if (GS.swOn && !GS.holdOn)
       ph_swipe_move(y);
@@ -13692,7 +13766,10 @@ void player_touch(int type, float x, float y) {
     arm_hide();
     return;
   }
-  if (TP.moved) {
+  if (TP.moved || TP.caught) {
+    if (TP.panning)
+      touch_drag_end(1);
+    TP.panning = 0;
     TP.lastUpMs = 0;
     if (tlog())
       fprintf(stderr, "[touch] -> moved: no tap\n");
@@ -13723,6 +13800,10 @@ void player_touch(int type, float x, float y) {
   }
   TP.lastUpMs = 0; /* (only a tap that reaches the film seeds a double tap: set where it does) */
   if (P.mode == 2) {
+    if (TP.pan) { /* (the card or the tab it landed on, not its neighbour after a small slip) */
+      x = TP.x0;
+      y = TP.y0;
+    }
     player_ptr(1, x, y);
     player_ptr(2, x, y);
     return;
@@ -13796,6 +13877,9 @@ void player_touch_cancel(void) {
   TP.down = 0;
   TP.menuDrag = 0;
   TP.lastUpMs = 0;
+  if (TP.panning)
+    touch_drag_end(0);
+  TP.panning = 0;
   P.scrub = 0;
   if (TP.onBar) {
     P.barDown = 0;
