@@ -2,6 +2,7 @@
    the most notable first, from Wikidata (cast, director, writer, with their IMDb ids; ranked by how many wikis
    cover each). */
 #include "screens/similar.h"
+#include "core/a11y.h"
 #include "core/keys.h"
 #include "core/i18n.h"
 #include "core/json.h"
@@ -974,6 +975,8 @@ static void draw(void) {
     }
   } /* the stroke enters and leaves at the line's ends */
   if (G.empty && !G.loading)
+    a11y_note(T("Nothing found."));
+  if (G.empty && !G.loading)
     text_draw(T("Nothing found."), rtl ? SB_W - 48 - 40 : 48 + 40, 40, 27, 400, WHITE_A(191), 0, 0,
               rtl ? ALIGN_RIGHT : ALIGN_LEFT);
   /* the cards; the focused one last, over its neighbours as it grows */
@@ -994,6 +997,10 @@ static void draw(void) {
       lift_begin(lk, pass, pass ? hp : 0, x, y, CARD_W, CARD_H, CARD_R);
       translate(&G.items.items[i]);
       card_draw(&G.items.items[i], x, y, 0, 1, abs(row - G.idx / COLS) <= 2);
+      if (pass) {
+        a11y_in(G.title);
+        card_say(&G.items.items[i], NULL);
+      }
       if (pass && hp > 0)
         hold_trace_draw(x, y, CARD_W, CARD_H, CARD_R, ease_apply(EASE_IN_OUT, hp));
       lift_end(lk, x, y, CARD_W, CARD_H, CARD_R);

@@ -6,6 +6,7 @@
 #include "screens/revpanel.h"
 #include "screens/detail.h"
 #include "screens/sheet.h"
+#include "core/a11y.h"
 #include "core/app.h"
 #include "core/keys.h"
 #include "core/i18n.h"
@@ -1489,9 +1490,37 @@ static void draw_right(float x, float top, float bottom, int rtl) {
   gfx_opacity_pop();
   gfx_clip_pop();
 }
+/* the screen reader: the button, the tab with the score, or the comment that has the focus */
+static void say(void) {
+  char s[160] = "", sc[16] = "", ws[48] = "";
+  if (R.zone == 2) {
+    a11y_in(T("Ratings and reviews"));
+    a11y_focus(R.chip[R.sel]);
+  } else if (R.zone == 0 && !R.page && R.optIdx < R.nopt) {
+    a11y_in(R.title);
+    a11y_focus(R.optLbl[R.optIdx]);
+  } else if (R.zone == 1) {
+    for (int i = 0, o = 0; i < R.nShown && i < 6 && o < (int)sizeof s - 40; i++) /* (every source's score, once) */
+      o += snprintf(s + o, sizeof s - (size_t)o, "%s%s %s", i ? ", " : "", R.tiles[i]->src, R.tiles[i]->val);
+    a11y_in(s);
+    if (key_card())
+      a11y_item(T("People\xe2\x80\x99s comments come with a Trakt id"),
+                T("OK shows a code for your phone; later, Settings \xe2\x80\xba Keys"), NULL);
+    else if (R.rv->nc && R.cIdx < R.nvis) {
+      const RevComment *c = &R.rv->c[R.vis[R.cIdx]];
+      if (c->score > 0)
+        snprintf(sc, sizeof sc, "%d/10", c->score);
+      ago(c->days, ws, sizeof ws);
+      a11y_item(c->user, sc, ws, c->spoiler && !R.nl[R.cIdx] ? T("Spoiler  \xc2\xb7  OK shows it") : c->text, NULL);
+    } else
+      a11y_item(T("Ratings and reviews"), R.rv->pending ? "" : T("No comments yet"), NULL);
+  }
+}
 static void draw(void) {
   if (!R.open && !R.closing)
     return;
+  if (R.open && !R.closing && a11y_on())
+    say();
   float u = R.closing ? 1 - timer_x(&R.out)
             : R.in.on ? timer_x(&R.in)
                       : 1,

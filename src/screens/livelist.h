@@ -24,6 +24,10 @@ int live_opens_now(void); /* the setting: OK on a channel plays it at once */
 int live_plays_itself(const Item *it); /* a channel, not a list of videos */
 int live_fill_shows(const Item *it, time_t now, LiveShow *out, int max); /* its shows from now on, in order */
 int livelist_shows(const Item *it, time_t now, const LiveShow **out); /* the same, kept for the channels in view */
+/* the screen reader's words for a focused channel: its name, what is on and until when */
+void live_say(const Item *it, time_t now);
+/* the same for a show: what it is, now or next, its times, and the rest */
+void live_show_say(const LiveShow *s, const char *tag, const char *left, const char *desc);
 int live_favourite(const char *id); /* in the Library, or starred in the channel editor */
 void live_favourite_set(const Item *it, int on); /* made one of the Library's, or none of either */
 void live_card_size(float *w, float *h, int *cols);

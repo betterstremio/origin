@@ -5,6 +5,7 @@
 #include "screens/livelist.h"
 #include "screens/board.h"
 #include "screens/player.h"
+#include "core/a11y.h"
 #include "core/app.h"
 #include "core/clockfmt.h"
 #include "core/hit.h"
@@ -124,6 +125,34 @@ void live_hhmm(time_t t, char *out, size_t cap) {
     snprintf(out, cap, "--:--");
   else
     clock_hm(out, cap, tm.tm_hour, tm.tm_min);
+}
+void live_show_say(const LiveShow *s, const char *tag, const char *left, const char *desc) {
+  if (!a11y_on())
+    return;
+  char t0[8], t1[8], times[24];
+  live_hhmm(s->start, t0, sizeof t0);
+  live_hhmm(s->stop, t1, sizeof t1);
+  snprintf(times, sizeof times, "%s \xe2\x80\x93 %s", t0, t1);
+  a11y_item(s->title, tag, times, left, desc, NULL);
+}
+void live_say(const Item *it, time_t now) {
+  if (!a11y_on())
+    return;
+  const Shows *e = shows_of(it, now);
+  const LiveShow *s = live_on_now(e->s, e->n, now), *nx = s ? NULL : live_up_next(e->s, e->n, now);
+  char t[8] = "", when[24] = "";
+  if (s || nx)
+    live_hhmm(s ? s->start : nx->start, t, sizeof t);
+  if (s) {
+    char stop[8];
+    live_hhmm(s->stop, stop, sizeof stop);
+    snprintf(when, sizeof when, "%s \xe2\x80\x93 %s", t, stop);
+  }
+  a11y_item(it->name, s ? T("On now") : "",
+            s    ? s->title
+            : nx ? T1("Up next: {name}", "name", nx->title)
+                 : "",
+            s ? when : t, live_favourite(it->id) ? T("Favorites") : "", NULL);
 }
 int live_favourite(const char *id) {
   return lib_has(id) || (iptv_is_id(id) && iptv_channel_favorite(id, -1));
@@ -1063,8 +1092,10 @@ void livelist_draw(void) {
   cats_make();
   time_t now = time(NULL);
   if (!ncat) {
-    if (board_live_nothing())
+    if (board_live_nothing()) {
       text_draw(T("No live channels"), SB_W / 2, SB_H / 2, 36, 700, WHITE_A(230), 0, SB_W - 96, ALIGN_CENTER);
+      a11y_note(T("No live channels"));
+    }
     return;
   }
   LiveRow r;
@@ -1073,6 +1104,24 @@ void livelist_draw(void) {
   if (rtl) {
     app_rtl_hold(1);
     gfx_mirror_push(SB_W / 2); /* right to left: the whole page turned, the words and logos as they are */
+  }
+  if (!topNav.active && a11y_on()) {
+    const Item *it = has && col < r.n ? &r.items[col] : NULL;
+    if (L.pane == ON_CHIPS) {
+      a11y_in(T("Live TV"));
+      a11y_item(chip_label(L.hl), L.hl == L.chip ? T("Selected") : "", NULL);
+    } else if (it && L.pane == ON_CARDS) {
+      a11y_in(T(r.title));
+      live_say(it, now);
+    } else if (it) { /* the guide: the channel when it changes, then its show */
+      const Shows *e = shows_of(it, now);
+      a11y_in(it->name);
+      if (e->n) {
+        const LiveShow *s = &e->s[L.show < e->n ? L.show : e->n - 1];
+        live_show_say(s, s->start <= now ? T("On now") : "", "", "");
+      } else
+        a11y_focus(T("No guide for this channel"));
+    }
   }
   float g = L.guideK.v;
   if (g < 0.999f) {

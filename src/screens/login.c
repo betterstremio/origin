@@ -1,6 +1,7 @@
 /* Sign in: a code to scan with the phone on the left, email and password on the right. */
 #include "screens/login.h"
 #include "screens/splash.h"
+#include "core/a11y.h"
 #include "core/keys.h"
 #include "core/i18n.h"
 #include "core/net.h"
@@ -913,6 +914,8 @@ static void draw(void) {
       static const char *const N[2] = { "Stremio", "Nuvio" };
       float sw = 220, sh = 72, sx = SB_W / 2 - sw, sy = by - 112;
       int foc = L.zone == 3;
+      if (foc)
+        a11y_item(T("Account"), N[L.svc != 0], NULL);
       gfx_opacity_push(k1 < 0.004f ? 0.004f : k1);
       float nx = foc ? nudge_x(&L.nudge) : 0, ny = foc ? nudge_y(&L.nudge) : 0;
       lpill(sx + nx, sy + ny, 2 * sw, sh, sh / 2, 0, 7);
@@ -978,6 +981,8 @@ static void draw(void) {
     for (int f = 0; f < 2; f++) {
       int foc = L.zone == f;
       const char *v = f ? L.pass : L.email;
+      if (foc)
+        osk_say(&L.osk, T(f ? "Password" : "Email"), v, f, L.editing);
       char shown[3 * PW_BULLETS + 1]; /* (was 256: a password of 86 characters or more wrote past it) */
       if (f) {
         size_t n = 0;
@@ -1022,12 +1027,20 @@ static void draw(void) {
     {
       int foc = L.zone == 2;
       const char *lbl = T("Sign in");
+      if (foc)
+        a11y_focus(lbl);
       float bw = text_width(lbl, 29, 700, 0.2f) + 92, bh = 16 * 2 + text_line_height(29), bxx = fx + fW / 2 - bw / 2;
       float nx = foc ? nudge_x(&L.nudge) : 0, ny = foc ? nudge_y(&L.nudge) : 0;
       hit_add(bxx, y, bw, bh, zone_focus, NULL, 2, 0);
       lpill(bxx + nx, y + ny, bw, bh, bh / 2, foc, 6);
       text_draw(lbl, bxx + bw / 2 + nx, y + 16 + ny, 29, 700, foc ? INK : WHITE_A(255), 0.2f, 0, ALIGN_CENTER);
       y += bh + 16;
+    }
+    if (a11y_on()) { /* the error; else the other way in, its code letter by letter */
+      char code[96], s[256];
+      a11y_spell(L.qrOk ? L.code : "", code, sizeof code);
+      snprintf(s, sizeof s, "%s: %s %s", T("Sign in with your phone"), T("Code"), code);
+      a11y_note(L.err[0] ? L.err : L.stat[0] ? L.stat : code[0] ? s : "");
     }
     if (L.err[0])
       text_draw_wrapped(L.err, rtl ? fx + fW : fx, y, fW, 4, 24, 400, RGB(0xff, 0x9a, 0x9a), 0,
@@ -1050,6 +1063,7 @@ static void draw(void) {
 void login_loading_draw(double since, float a) {
   if (a <= 0.004f)
     return;
+  a11y_note(T("Signed in! Loading…"));
   gfx_opacity_push(a);
   text_draw(T("Signed in! Loading…"), SB_W / 2, SB_H / 2 - 44, 32, 700, WHITE_A(255), 0, 0, ALIGN_CENTER);
   float ly = SB_H / 2 - 44 + text_line_height(32) + 28, lx = SB_W / 2 - 190;

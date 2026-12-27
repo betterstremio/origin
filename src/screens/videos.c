@@ -1,6 +1,7 @@
 /* Videos on a TV or a desktop: the tab (the addon's catalogues as chips, its own choices under them, then the videos
    as wide cards or the channels as round pictures) and a channel's page (its picture, name and videos, newest first).
    A press plays a video or opens a channel; holding it has the rest. The data: screens/vidfeed.c. */
+#include "core/a11y.h"
 #include "core/hit.h"
 #include "core/i18n.h"
 #include "core/keys.h"
@@ -252,11 +253,15 @@ static void card(const Page *p, int i, int f, float hp) {
   hit_add(x, y, w, h, grid_focus, NULL, i, chan(p));
   uint32_t c = f ? WHITE_A(255) : WHITE_A(217);
   if (round) {
+    if (f)
+      a11y_item(it->name, T("Channel"), NULL);
     text_draw(it->name, cx, y + h + 18, 26, 600, c, 0, l->channels ? C_W : w, ALIGN_CENTER);
     return;
   }
   char m[200];
   vid_meta(it, !it->ep, m, sizeof m);
+  if (f)
+    a11y_item(vid_title(it), m, seen ? T("Watched") : pct > 0.005f ? T("In progress") : "", NULL);
   int al = rtl ? ALIGN_RIGHT : ALIGN_LEFT;
   float tx = rtl ? x + w - 2 : x + 2, ty = y + h + 14;
   int n = text_draw_wrapped(vid_title(it), tx, ty, w - 4, 2, T_PX, 600, c, 0, al, T_LH);
@@ -267,6 +272,12 @@ static void chips(int z, int n, int on, int f, float y, Tween *sl) {
   int rtl = app_rtl(), s = z == Z_CATS ? search_chip() : 0;
   float x = MX, want = sl->to, at[2] = { 0, 0 };
   gfx_clip_push(0, y - 10, SB_W, CHIP_H + 20);
+  if (f >= 0 && f < n) {
+    if (s && !f)
+      a11y_focus(T("Search videos"));
+    else
+      a11y_item(z ? vf_opt_name(f) : vf_cat_name(f - s), f - s == on ? T("Selected") : "", NULL);
+  }
   for (int i = 0; i < n; i++) {
     int glass = s && !i;
     const char *t = glass ? "" : z ? vf_opt_name(i) : vf_cat_name(i - s);
@@ -322,6 +333,8 @@ static void head(const Page *p, int act) { /* a channel's own part */
   icon_draw(lib_has(it->id) ? "check" : "plus", rtl ? bx + bw - 28 - 28 : bx + 28, by + 18, 28, c);
   text_draw(lb, rtl ? bx + bw - 70 : bx + 70, by + 32 - text_line_height(26) / 2.0f, 26, 600, c, 0, bw - 90, al);
   hit_add(bx, by, bw, 64, chip_focus, NULL, 0, 2);
+  if (f)
+    a11y_focus(lb);
 }
 static void loading_draw(const Page *p) { /* the cards' places while the first ones come */
   int n = V_COLS;
@@ -333,6 +346,8 @@ static void loading_draw(const Page *p) { /* the cards' places while the first o
 static void page_draw(Page *p) {
   const VidList *l = list(p);
   int act = !topNav.active, rtl = app_rtl();
+  if (act)
+    a11y_in(chan(p) ? vc_channel()->name : T("Videos"));
   if (!chan(p)) {
     chips(Z_CATS, chips_n(), vf_cat(), act && p->zone == Z_CATS ? p->chip : -1, TOP, &p->cx);
     if (vf_opts())
@@ -349,6 +364,7 @@ static void page_draw(Page *p) {
     const char *t = l->failed                ? T("The addon did not answer")
                     : !chan(p) && !vf_cats() ? T("Search to find videos and channels")
                                              : T("Nothing found.");
+    a11y_note(t);
     text_draw(t, rtl ? SB_W - MX : MX, grid_top(p) + 30, 30, 500, WHITE_A(191), 0, SB_W - 2 * MX,
               rtl ? ALIGN_RIGHT : ALIGN_LEFT);
   } else {

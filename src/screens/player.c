@@ -1,3 +1,4 @@
+#include "core/a11y.h"
 #include "core/partyapp.h"
 #include "core/iptv.h"
 #include "core/iptv_lists.h"
@@ -12136,9 +12137,143 @@ static void mini_player_tick(float dt) {
   mini_tick(vw > 0 && vh > 0 && !strcmp(P.aspect, "fit") ? (float)vw / vh : 0);
 }
 #endif
+/* ---- the screen reader: what has the focus in the film's controls. A hidden control names nothing, and nothing is
+   read because time goes by: the film is what is listened to ---- */
+static void say_time(double s, char *out, size_t cap) { /* "1h 20min 5s" ("1:20:05" is read as a time of day) */
+  int t = s > 0 ? (int)s : 0, h = t / 3600;
+  char n[12], a[24] = "", b[24], c[24];
+  if (h) {
+    snprintf(n, sizeof n, "%d", h);
+    snprintf(a, sizeof a, "%s ", T1("{h}h", "h", n));
+  }
+  snprintf(n, sizeof n, "%d", t / 60 % 60);
+  snprintf(b, sizeof b, "%s", T1("{m}min", "m", n));
+  snprintf(n, sizeof n, "%d", t % 60);
+  snprintf(c, sizeof c, "%s", T1("{s}s", "s", n));
+  snprintf(out, cap, "%s%s %s", a, b, c);
+}
+static void say_item(const TItem *it, int on) {
+  a11y_item(it->lb, it->sub, it->vl, it->spin ? T("Searching…") : "",
+            !on          ? ""
+            : it->k == 2 ? T("Playing")
+                         : T("Selected"),
+            it->ov, NULL);
+}
+static void say_tray(void) {
+  int ak = P.tray.kind;
+  const char *tab = P.tray.tab < P.tray.ntabs ? P.tray.tabs[P.tray.tab] : "";
+  a11y_in(P.tray.title[0] ? P.tray.title
+          : ak == 1       ? T("Episodes")
+          : ak == 2       ? T("Sources")
+          : ak == 3       ? T("Audio")
+          : ak == 4       ? T("Subtitles")
+                          : "");
+  if (P.tray.zone == 1)
+    a11y_item(tab, T("Selected"), NULL); /* (moving along the tabs chooses) */
+  else if (ak == 4) {
+    if (P.tray.c >= P.tray.ncols)
+      return;
+    const TCol *c = &P.tray.cols[P.tray.c];
+    a11y_in(c->title);
+    if (P.tray.r[P.tray.c] < c->n && c->items[P.tray.r[P.tray.c]].k)
+      say_item(&c->items[P.tray.r[P.tray.c]], item_on(&c->items[P.tray.r[P.tray.c]]));
+  } else if (ak == 2 || ak == 5) {
+    if (!src_focusable(SR.idx))
+      return;
+    const SRow *r = &SR.r[SR.idx];
+    if (r->k == 5) {
+      char n[12] = "";
+      if (P.srcs.g[r->g].st == 2)
+        snprintf(n, sizeof n, "%d", P.srcs.g[r->g].n);
+      a11y_item(P.srcs.g[r->g].addon.name, n, P.srcs.g[r->g].st == 1 ? T("Searching streams…") : "", NULL);
+    } else {
+      const Stream *s = &P.srcs.g[r->g].items[r->i];
+      a11y_item(s->name[0] ? s->name : s->addon, r->g == SR.playingGroup && r->i == SR.playingItem ? T("Playing") : "",
+                s->title, NULL);
+    }
+  } else if (P.tray.idx < P.tray.n) {
+    const TItem *it = &P.tray.row[P.tray.idx];
+    if (tab[0])
+      a11y_in(tab);
+    say_item(it, it->on);
+  }
+}
+static void say_button(int i) {
+  if (i >= 0 && i < P.nbtn)
+    a11y_item(!strcmp(P.btns[i].id, "asp") ? T("Aspect ratio") : "",
+              !strcmp(P.btns[i].id, "pp") ? T(paused() ? "Play" : "Pause") : P.btns[i].lb, NULL);
+}
+static void player_say(void) {
+  static char barAt[96];
+  static int onBar;
+  if (!a11y_on() || form_touch() || P.closing)
+    return;
+  if (P.artA.v >
+      0.5f) { /* before the picture: the film's name, then how the start goes (its seconds are not counted) */
+    static char st[sizeof status], key[sizeof status];
+    char k[sizeof status];
+    size_t o = 0;
+    for (const char *c = status; *c; c++)
+      if (*c < '0' || *c > '9')
+        k[o++] = *c;
+    k[o] = 0;
+    if (strcmp(k, key)) {
+      memcpy(key, k, sizeof key);
+      memcpy(st, status, sizeof st);
+    }
+    a11y_in(P.name);
+    if (!P.ssOn)
+      a11y_note(st);
+    return;
+  }
+  if (!P.live)
+    return;
+  int bar = (P.mode == 1 && P.row == 1) || P.seekT >= 0 || P.skOn;
+  if (bar && (!onBar || P.seekT >= 0)) { /* where it is as the focus comes to the line, then where each jump lands */
+    char at[48], left[96] = "", l[48];
+    double t = P.seekT >= 0 ? P.seekT : video_time();
+    say_time(t, at, sizeof at);
+    if (!live_tv() && dur() > 0) {
+      say_time(dur() - t, l, sizeof l);
+      snprintf(left, sizeof left, ", %s", T1("{t} left", "t", l));
+    }
+    snprintf(barAt, sizeof barAt, "%s%s", at, P.mode == 1 && P.seekT < 0 ? left : "");
+  }
+  onBar = bar;
+  a11y_note(P.mode && paused() ? T("Paused") : "");
+  if (P.mode == 4) {
+    char v[32];
+    snprintf(v, sizeof v, "%+.2f s", P.subDelay);
+    a11y_in(T("Subtitle delay"));
+    a11y_note(v);
+    a11y_focus(P.dlyF == 0   ? T("Subtitles earlier")
+               : P.dlyF == 1 ? T("Subtitles later")
+               : P.dlyF == 2 ? T(paused() ? "Play" : "Pause")
+                             : T("Done"));
+  } else if (P.mode == 2 && P.tray.kind > 0) {
+    if (P.tray.onBtn)
+      say_button(P.bIdx);
+    else
+      say_tray();
+  } else if (bar)
+    a11y_focus(barAt);
+  else if (P.mode == 1)
+    say_button(P.bIdx);
+  else if (P.prA.v > 0.5f && P.prompt.k) {
+    const PPrompt *pr = &P.prompt;
+    if (pr->k == 3 && P.next.has) {
+      char ok[96], bk[96];
+      snprintf(ok, sizeof ok, "OK: %s", T("Next episode"));
+      snprintf(bk, sizeof bk, "%s: %s", T("Back"), T("Watch credits"));
+      a11y_item(T("Next episode"), P.next.se, P.next.title, ok, bk, NULL);
+    } else if (pr->idx < pr->nbtn && (P.mode == 3 || !pr->big))
+      a11y_focus(pr->b[pr->idx].lb);
+  }
+}
 void player_draw(void) {
   if (!P.open)
     return;
+  player_say();
   float a = P.in.v;
 #if SB_WINDOWED
   if (mini_on()) {

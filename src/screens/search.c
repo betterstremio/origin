@@ -1,6 +1,7 @@
 /* Search shows suggestions and results alongside the platform's available text input.
    IMDb answers first, then the installed catalogues. */
 #include "screens/search.h"
+#include "core/a11y.h"
 #include "core/keys.h"
 #include "core/i18n.h"
 #include "ui/gfx.h"
@@ -1419,6 +1420,8 @@ static void draw(void) {
     float cx = rtl ? tx - S.caretX.v - 3 : tx + S.caretX.v;
     gfx_rrect(cx, qy + 20, 3, 36, 1.5f, col_alpha(ACC2 | 0xff000000u, ca));
   }
+  if (act && S.zone == QUERY_FIELD)
+    osk_say(NULL, T("Search"), S.q, 0, SDL_IsTextInputActive());
   if (keys) {
     /* the keyboard: the accent block slides under the focused key */
     for (int i = 0; i < NK + 3; i++) {
@@ -1438,8 +1441,16 @@ static void draw(void) {
       int f = act && S.zone == 0 && key_at(S.kr, S.kc) == i;
       float nx = f ? nudge_x(&S.nudge) : 0, ny = f ? nudge_y(&S.nudge) : 0;
       uint32_t fg = f ? ACC_FG : WHITE_A(219);
+      if (f && i >= NK) {
+        a11y_in(T("Search"));
+        a11y_focus(i == NK + 2 ? T("Clear") : i == NK ? T("Space") : T("Delete"));
+      }
       if (i < NK) {
         char s[2] = { (char)(SKEYS[i] >= 'a' ? SKEYS[i] - 32 : SKEYS[i]), 0 };
+        if (f) {
+          a11y_in(T("Search"));
+          a11y_focus(s);
+        }
         text_draw(s, x + w / 2 + nx, y + (66 - text_line_height(28)) / 2 + ny, 28, 700, fg, 0, 0, ALIGN_CENTER);
       } else if (i == NK + 2)
         text_draw(T("Clear"), x + w / 2 + nx, y + (66 - text_line_height(24)) / 2 + ny, 24, 700, fg, 0.4f, w - 16,
@@ -1498,6 +1509,8 @@ static void draw(void) {
       else
         snprintf(h, sizeof h, "%s", T1(hs == 1 ? "Results for “{q}”" : "No results for “{q}”", "q", S.q));
     }
+    if (act && S.q[0] && hs != 3) /* what was typed and what it found */
+      a11y_note(h);
     text_draw(h, rx, ry, 24, 600, WHITE_A(191), 0, GRID_W - (chipW ? chipW + 16 : 0), al);
   }
   if (chip_shown()) { /* the Live TV or Videos scope: a chip at the end of the hint's line */
@@ -1506,6 +1519,8 @@ static void draw(void) {
     float cx = rtl ? rx - GRID_W : rx + GRID_W - cwid, cy = ry - 12;
     int f = act && S.zone == LIVE_CHIP;
     float nx = f ? nudge_x(&S.nudge) : 0;
+    if (f)
+      a11y_item(cl, T(liveOnly ? "On" : "Off"), NULL);
     hit_add(cx, cy, cwid, chh, chip_focus, chip_click, 0, 0);
     gfx_rrect(cx + nx, cy, cwid, chh, chh / 2, liveOnly ? ACC : WHITE_A(18));
     if (f)
@@ -1547,6 +1562,10 @@ static void draw(void) {
       int f = act && S.zone == 1 && i == S.si;
       float x = rtl ? rx - xs[i] - S.sugX.v - ws[i] : rx + xs[i] + S.sugX.v, h = 20 + text_line_height(24);
       float nx = f ? nudge_x(&S.nudge) : 0;
+      if (f) {
+        a11y_in(T(S.recent ? "Recent searches" : "Search"));
+        a11y_focus(S.sug[i]);
+      }
       hit_add(x, ry, ws[i], h, sug_focus, NULL, i, 0);
       if (!f && S.recent && i == S.nsug - 1) /* Clear: not one of the searches */
         gfx_ring(x + nx, ry, ws[i], h, 24, 1.5f, WHITE_A(60));
@@ -1573,6 +1592,11 @@ static void draw(void) {
       const Grid *g = grid();
       float tw = g->w, th = g->h, x = tile_x(i, rtl), y = i / g->cols * g->py;
       const Item *it = &S.items.items[i];
+      if (pass) {
+        const TmdbLoc *N = liveOnly ? NULL : tmdb_loc(it->type, it->id, 1);
+        a11y_in(T1("Results for “{q}”", "q", S.q));
+        card_say(it, N ? N->name : NULL);
+      }
       if (liveOnly) { /* a channel: its 16:9 tile, the logo on its plate and the name in the band (as the rows') */
         unsigned long long lk = lift_key(&S, i);
         lift_begin(lk, pass, pass ? hp : 0, x, y, tw, th, 16);

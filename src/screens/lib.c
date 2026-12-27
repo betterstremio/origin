@@ -4,6 +4,7 @@
    order), and a grid of large posters under them, the focused row on top. */
 #include "screens/board.h"
 #include "screens/lib.h"
+#include "core/a11y.h"
 #include "core/videos.h"
 #include "core/keys.h"
 #include "core/i18n.h"
@@ -790,6 +791,17 @@ static void draw(void) {
     gfx_rrect(px, RAIL_Y + ny, L.pf.w.v, PILL_H, PILL_H / 2, RGB(0xe5, 0xe5, 0xe5));
     gfx_scale_pop();
     gfx_opacity_pop();
+  }
+  if (!topNav.active && a11y_on()) {
+    const LibIt *o = L.zone == 1 ? at(L.idx) : NULL;
+    a11y_in(T("My List"));
+    if (o)
+      card_say(&o->it, NULL);
+    else if (L.zone == 0 && L.ri < NF)
+      a11y_item(L.lbl[L.ri], L.cnt[L.ri], L.ri == L.tab ? T("Selected") : "", NULL);
+    else if (L.zone == 0)
+      a11y_item(T("Sort by"), L.lbl[L.ri], NULL);
+    a11y_note(L.n ? "" : L.nall > 0 ? T("Nothing here yet") : T("Your library is empty."));
   }
   for (int i = 0; i < NB; i++) {
     int f = L.zone == 0 && i == L.ri, open = is_open(i);

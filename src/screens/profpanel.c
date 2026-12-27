@@ -6,6 +6,7 @@
 #include "screens/profpanel.h"
 #include "screens/profiles.h"
 #include "screens/logcard.h"
+#include "core/a11y.h"
 #include "core/app.h"
 #include "core/keys.h"
 #include "core/hit.h"
@@ -306,11 +307,17 @@ static void draw(void) {
       if (!i) {
         text_draw(p.name, mx(TXT_X, 0), cy - text_line_height(28) + 2, 28, 600, ink, 0, 0, al);
         text_draw(T("Switch profiles"), mx(TXT_X, 0), cy + 2, 24, 400, sub, 0, 0, al);
+        if (on)
+          a11y_item(p.name, T("Switch profiles"), NULL);
       } else
         text_draw(p.name, mx(TXT_X, 0), cy - text_line_height(28) / 2.0f, 28, 500, ink, 0, 0, al);
+      if (i && on)
+        a11y_item(T("Switch profiles"), p.name, NULL);
       gfx_opacity_pop();
     } else {
       int r = i - np;
+      if (on)
+        a11y_item(lb[r], r == R_SET && upd > 0 ? T("Update available") : "", NULL);
       gfx_opacity_push(ca);
       icon_draw(ic[r], mx(PIC_X + 8, 32), cy - 16, 32, ink);
       text_draw(lb[r], mx(TXT_X, 0), cy - text_line_height(28) / 2.0f, 28, 500, ink, 0, 0, al);

@@ -3,6 +3,7 @@
 #include "screens/confirmcard.h"
 #include "screens/livelist.h"
 #include "screens/player.h"
+#include "core/a11y.h"
 #include "core/app.h"
 #include "core/hit.h"
 #include "core/i18n.h"
@@ -278,6 +279,8 @@ static void show_card(int i, float x, float y, float w, float h, int on, time_t 
   int left = (int)(((live ? s->stop - now : s->stop - s->start) + 59) / 60);
   sb_fmt_runtime(left < 1 ? 1 : left, rt, sizeof rt);
   float by = y + h - 22 - text_line_height(20);
+  if (on)
+    live_show_say(s, tag ? tag : "", live ? T1("{t} left", "t", rt) : "", P.desc[i]);
   if (live) {
     const char *l = T1("{t} left", "t", rt);
     float lw = text_width(l, 20, 500, 0);
@@ -311,8 +314,11 @@ static void line_draw(int guide, float y, time_t now) {
       lift_begin_z(lk, pass, hp, x, y, w, h, r, guide ? 0.03f : 0.06f);
       if (guide)
         show_card(i, x, y, w, h, pass, now);
-      else
+      else {
         live_card(it, x, y, w, h, pass, now);
+        if (pass)
+          live_say(it, now);
+      }
       if (hp > 0)
         hold_trace_draw(x, y, w, h, r, ease_apply(EASE_IN_OUT, hp));
       else
@@ -407,6 +413,8 @@ float livepage_draw(const Item *it, const char *desc, int cover, void (*btns)(fl
   text_draw(T("Programme guide"), X0, y, 32, 650, WHITE_A(240), -0.2f, 0, ALIGN_LEFT);
   y += text_line_height(32) + 16;
   if (P.n) {
+    if (P.zone == Z_GUIDE)
+      a11y_in(T("Programme guide"));
     line_draw(1, y, now);
     y += guide_h();
   } else {
@@ -421,6 +429,8 @@ float livepage_draw(const Item *it, const char *desc, int cover, void (*btns)(fl
       text_draw(from, X0 + nw + 16, y + (text_line_height(32) - text_line_height(22)) * 0.72f, 22, 500, WHITE_A(125), 0,
                 FULL_W * 0.35f, ALIGN_LEFT);
     y += text_line_height(32) + 16;
+    if (P.zone == Z_MORE)
+      a11y_in(name);
     line_draw(0, y, now);
     int cols;
     float cw, ch;

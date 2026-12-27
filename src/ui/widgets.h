@@ -59,6 +59,9 @@ void card_prep(CardPrep *cp, const Item *it, int wide, const char *artOverride);
    days"); and its badge, drawn over the top corner of the card x,y,w */
 #define CARD_TAG 96 /* room for it in any language */
 int card_ep_tag(const Item *it, char *out, size_t cap);
+/* the screen reader, for the focused card: its name (name: a translated one, else NULL), film or series, the episode it
+   goes on with, the time left, watched, in the Library. Each frame it is drawn; nothing while no reader runs */
+void card_say(const Item *it, const char *name);
 int card_badge_size(const char *tag, int size, int least, float room); /* the text size at which it fits in room */
 #define CARD_MARK 50 /* a poster's saved mark, in the other corner */
 void card_ep_badge(const char *tag, float x, float y, float w, float taken, float a);

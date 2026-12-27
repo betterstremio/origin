@@ -6,6 +6,7 @@
 #include "screens/logcard.h"
 #include "screens/confirmcard.h"
 #include "screens/phone.h"
+#include "core/a11y.h"
 #include "core/app.h"
 #include "core/applog.h"
 #include "core/i18n.h"
@@ -213,6 +214,13 @@ static void draw(void) {
     gfx_shadow(x, y + 30, CW, CH, 32, 80, BLACK_A(150));
   sglass_draw(&glass, x, y, CW, CH, 32);
   gfx_ring(x, y, CW, CH, 32, 1, WHITE_A(22));
+  if (a11y_on()) {
+    char code[48], s[400];
+    a11y_spell(C.out, code, sizeof code);
+    snprintf(s, sizeof s, "%s %s. %s", T("Log code"), code, T("Scan the code and describe the issue."));
+    a11y_note(C.state == 1 ? s : C.state == -1 ? C.err : "");
+    a11y_item(T("Share logs"), T("Close"), NULL);
+  }
   float ty = y + P;
   text_draw(T("Share logs"), tx, ty, 40, 700, WHITE_A(255), -0.5f, tw, al);
   ty += text_line_height(40) + 14;

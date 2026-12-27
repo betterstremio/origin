@@ -1,5 +1,6 @@
 /* The card menu (hold OK on any card or episode): a glass card as tall as its options, centred on its side, the
    accent highlight gliding under the focus. */
+#include "core/a11y.h"
 #include "core/saved_collections.h"
 #include "core/form.h"
 #include "platform/plat.h"
@@ -169,6 +170,7 @@ static struct {
 } FX; /* poster: the title's, carried in the bubble; lx..vy its last place and speed */ /* kind: 1 added, 2 removed, 3
                                                                                            watched, 4 unwatched */
 static void fx_start(int kind, const char *icon, const char *text) {
+  a11y_say(text);
   float x = SB_W / 2, y = SB_H / 2;
   if (!card_at(&x, &y)) {
     x = SB_W / 2;
@@ -509,6 +511,8 @@ static void act(int a) {
     if (lib_cw_remove(it.id)) {
       sound_play(SND_TOGGLE);
       app_refresh_boards();
+      a11y_say(T("Remove from Continue Watching"));
+      a11y_say(T("Done"));
     }
     break;
   case A_DETAILS: {
@@ -589,6 +593,8 @@ static void act(int a) {
   case A_FAV:
     menu_close();
     sound_play(SND_TOGGLE);
+    a11y_say(T(live_favourite(it.id) ? "Remove from favorites" : "Add to favorites"));
+    a11y_say(T("Done"));
     live_favourite_set(&it, !live_favourite(it.id));
     app_refresh_boards();
     break;
@@ -692,6 +698,7 @@ static void draw(void) {
     hit_shield(0, 0, SB_W, SB_H);
     text_draw(T("New collection"), x + w / 2, y, 34, 700, WHITE_A(255), 0, w, ALIGN_CENTER);
     gfx_rrect(x, y + 52, w, 62, 16, WHITE_A(32));
+    osk_say(&M.keyboard, T("New collection"), M.collectionName, 0, 1);
     text_draw(M.collectionName[0] ? M.collectionName : T("Enter a name"), app_rtl() ? x + w - 20 : x + 20, y + 66, 27,
               600, WHITE_A(230), 0, w - 40, ALIGN_START);
     if (form_touch()) {
@@ -761,6 +768,11 @@ static void draw_menu(void) {
     } /* leaving, they sink, the last ones furthest */
     if (M.open)
       hit_add(x0, iy, W, IH, item_focus, item_act, i, 0);
+    if (f && M.open) {
+      a11y_in(M.it.name);
+      a11y_item(M.labels[i], M.acts[i] >= A_COLLECTION_ENTRY && !strcmp(M.icons[i], "check") ? T("Selected") : "",
+                NULL);
+    }
     if (ia < 1)
       gfx_opacity_push(ia);
     float ix = rtl ? x0 + W - 20 - 30 + nx : x0 + 20 + nx, ty = iy + iy2 + ny;
