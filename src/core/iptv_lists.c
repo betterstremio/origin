@@ -23,6 +23,7 @@
 
 #define REFRESH_S (12 * 3600) /* a playlist is fetched again after this long */
 #define RETRY_S (30 * 60) /* and after this long when the fetch failed */
+#define GUIDE_IDLE_S (20 * 60) /* a guide nothing asked for this long is let go: a big one is 20 MB */
 #define FETCH_MS 90000 /* big Xtream lists are slow to make */
 #define MAX_WAITS 48
 #define LIST_FILE_LIMIT (4u << 20) /* includes saved positions for up to three large playlists */
@@ -251,8 +252,11 @@ int iptv_hidden(const char *id) {
 static void index_preferences(PL *L) {
   free(L->byChannel);
   L->byChannel = NULL;
-  if (!L->prefs || !L->data.n)
-    return;
+  cJSON *entry = L->prefs ? L->prefs->child : NULL;
+  while (entry && strlen(entry->string ? entry->string : "") != 12)
+    entry = entry->next;
+  if (!entry || !L->data.n)
+    return; /* (nothing is kept for any channel) */
   int n = L->data.n;
   OrderKey *keys = calloc(n, sizeof *keys);
   L->byChannel = calloc(n, sizeof *L->byChannel);
@@ -265,7 +269,6 @@ static void index_preferences(PL *L) {
     keys[i].index = i;
   }
   qsort(keys, n, sizeof *keys, compare_keys);
-  cJSON *entry;
   cJSON_ArrayForEach(entry, L->prefs) {
     if (!entry->string || strlen(entry->string) != 12)
       continue;
@@ -462,6 +465,15 @@ static void guide_fetch(PL *L) {
   if (!net_get_bg_start(url, FETCH_MS, IPTV_MAX_BYTES, guide_received, r))
     guide_received(0, NULL, 0, r);
 }
+/* the guide, for whoever shows what is on: only then is it fetched (iptv_tick), and kept */
+static double guideAt; /* when something last wanted to know what is on (app_now; 0: never) */
+void iptv_guide_want(void) {
+  guideAt = app_now();
+}
+static const IptvGuide *guide_of(const PL *L) {
+  iptv_guide_want();
+  return L->guide;
+}
 int iptv_guide_set(const char *id, const char *url) {
   PL *L = find(id);
   if (!L || locked(L) || !url || (*url && !iptv_url_ok(url)) || !save_pref(L, "guide", cJSON_CreateString(url)))
@@ -470,6 +482,7 @@ int iptv_guide_set(const char *id, const char *url) {
   L->guide = NULL;
   L->guidePending = L->guideError = 0;
   L->guideDue = 0;
+  iptv_guide_want();
   guide_fetch(L);
   return 1;
 }
@@ -746,9 +759,10 @@ static void fill_item(Item *it, const PL *L, int i) {
   snprintf(it->logo, sizeof it->logo, "%s", iptv_logo(d, i));
   const char *id = iptv_tvg_id(d, i);
   time_t now = time(NULL);
-  if (!iptv_schedule(L->guide, id, now, it->description, sizeof it->description, 6))
+  const IptvGuide *guide = guide_of(L);
+  if (!iptv_schedule(guide, id, now, it->description, sizeof it->description, 6))
     snprintf(it->description, sizeof it->description, "%s", iptv_group(d, i));
-  if (!iptv_schedule(L->guide, id, now, it->metaLine, sizeof it->metaLine, 1))
+  if (!iptv_schedule(guide, id, now, it->metaLine, sizeof it->metaLine, 1))
     snprintf(it->metaLine, sizeof it->metaLine, "%s", iptv_group(d, i));
 }
 int iptv_programme(const char *id, int group, int pos, int offset, char *out, size_t cap) {
@@ -757,12 +771,12 @@ int iptv_programme(const char *id, int group, int pos, int offset, char *out, si
   int *row = order_row(L, group, &n);
   if (group < 0 || !row || pos < 0 || pos >= n)
     return 0;
-  return iptv_show_at(L->guide, iptv_tvg_id(&L->data, row[pos]), time(NULL), offset, out, cap);
+  return iptv_show_at(guide_of(L), iptv_tvg_id(&L->data, row[pos]), time(NULL), offset, out, cap);
 }
 int iptv_channel_shows(const char *channelId, time_t from, IptvShow *out, int max) {
   char lid[IPTV_LIST_ID_LEN + 1];
   PL *L = iptv_id_list(channelId, lid) ? find(lid) : NULL;
-  if (!L || !L->guide || locked(L) || !L->loaded)
+  if (!L || locked(L) || !L->loaded || !guide_of(L))
     return 0;
   int i = iptv_find(&L->data, channelId);
   return i < 0 ? 0 : iptv_guide_shows(L->guide, iptv_tvg_id(&L->data, i), from, out, max);
@@ -778,7 +792,7 @@ int iptv_channel_desc(const char *channelId, time_t start, char *out, size_t cap
   const PL *L = channel_of(channelId, &i);
   if (cap)
     *out = 0;
-  return L && iptv_guide_desc(L->guide, iptv_tvg_id(&L->data, i), start, out, cap);
+  return L && iptv_guide_desc(guide_of(L), iptv_tvg_id(&L->data, i), start, out, cap);
 }
 int iptv_channel_facts(const char *channelId, char *group, size_t gcap, char *list, size_t lcap) {
   int i;
@@ -1214,13 +1228,20 @@ unsigned iptv_tick(int busy) {
   if (saveDue > 0 && (app_idle() > 1.5f || app_now() > saveDue))
     save_lists();
   read_take();
+  int guides = guideAt > 0 && app_now() - guideAt <= GUIDE_IDLE_S;
+  for (int i = 0; !guides && i < nlists; i++) /* (the titles given out are copied by then: iptv_guide.h) */
+    if (lists[i].guide) {
+      iptv_guide_free(lists[i].guide);
+      lists[i].guide = NULL;
+      lists[i].guideDue = 0;
+    }
   if (!busy && nlists && !fetching()) {
     int wanted = looked || !whenAsked;
     time_t now = time(NULL);
     static time_t minute;
     int started = app_now() > 15;
     for (int i = 0; started && i < nlists; i++) {
-      if (now >= lists[i].guideDue && lists[i].prefs && wanted)
+      if (now >= lists[i].guideDue && lists[i].prefs && wanted && guides)
         guide_fetch(&lists[i]);
       if (lists[i].guide && minute != now / 60) {
         minute = now / 60;

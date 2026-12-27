@@ -726,6 +726,26 @@ int main(int argc, char **argv) {
   CHECK(iptv_channel_shows(channel.id, now, shows, 4) == 1 && !strcmp(shows[0].title, "Local news") &&
         shows[0].start == start && shows[0].stop == end);
   CHECK(!iptv_channel_shows(channel.id, end, shows, 4) && !iptv_channel_shows("iptv:00000000:x", now, shows, 4));
+  /* nothing shows what is on for 20 minutes: the guide is let go, and not fetched while nothing does */
+  int before = fetches;
+  nowIs += 19 * 60;
+  iptv_tick(1);
+  CHECK(iptv_info(0, &in) && in.guideState == 2);
+  CHECK(iptv_channel_shows(channel.id, now, shows, 4) == 1);
+  nowIs += 19 * 60;
+  iptv_tick(1);
+  CHECK(iptv_info(0, &in) && in.guideState == 2);
+  nowIs += 2 * 60;
+  iptv_tick(1);
+  iptv_tick(0);
+  CHECK(iptv_info(0, &in) && in.guideState == 1 && fetches == before);
+  CHECK(!iptv_channel_shows(channel.id, now, shows, 4)); /* asked for again */
+  iptv_tick(0);
+  iptv_tick(0);
+  CHECK(fetches == before + 1 && !strcmp(lastFetchUrl, "https://tv.example/guide.xml"));
+  answer_fetch(200, program);
+  guide_wait();
+  CHECK(iptv_channel_shows(channel.id, now, shows, 4) == 1 && !strcmp(shows[0].title, "Local news"));
   CHECK(iptv_guide_set(LID, ""));
   CHECK(iptv_item(LID, 0, 0, &channel) && !strstr(channel.description, "Local news"));
   CHECK(!iptv_channel_shows(channel.id, now, shows, 4));

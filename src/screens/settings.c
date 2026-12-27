@@ -3245,9 +3245,11 @@ static const char *tv_label(int j, char *out, size_t cap) {
       return T("Search by channel or number");
     if (j == TV_SORT)
       return T("Reorder categories");
-    if (j == TV_GUIDE)
+    if (j == TV_GUIDE) {
+      iptv_guide_want();
       return T(info.guideState == 2 ? "TV guide · XMLTV connected" : info.guideState < 0 ? "TV guide · unavailable"
                : info.guideState ? "TV guide · loading" : "Add XMLTV guide");
+    }
     if (j == TV_PIN)
       return T(info.protectedList ? "Remove PIN" : "Lock playlist with PIN");
     return T("Lock again");
