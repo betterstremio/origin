@@ -528,6 +528,7 @@ static struct {
      autoNextAt: an auto-picked stream that failed tries the next one by itself then */
   int pictured;
   double autoNextAt;
+  int notice; /* this stream was found to be a notice clip, and left for the next one if there is one */
   int lastVw, lastVh;
   float layoutW, layoutH;
   PicRect picture;
@@ -979,6 +980,7 @@ static void set_status(const char *t) {
 /* a stream the app chose (the best one, the next episode's, Resume's remembered one) rather than one picked from a
    list: when it fails before its picture ever ran, the next best is tried by itself, a few times at most */
 #define AUTO_TRIES 5
+static int noticeN; /* notice clips passed over since the viewer pressed Play (notice_moves_on) */
 static int autoPick, autoTries, autoFromStart; /* autoFromStart: "Watch from the beginning", kept by the retries */
 static int one_source(void) { /* a playlist's channel is one address: there is no other to try or to choose */
   return iptv_is_id(P.id);
@@ -8247,9 +8249,22 @@ static void next_source(void) {
   bestTok =
       best_choose(P.type, P.vid, best_runtime(P.meta), on_best_status, on_next_source, (void *)(uintptr_t)bestSess);
 }
+/* The stream turns out to be a debrid service's notice, not the title (short_clip). One the app chose is left for the
+   next source, as the button does: nobody asked for that clip. It plays on meanwhile, and to its end when there is no
+   other, for what it says; so does one picked from the list. A few in a row for a video: more would be a slide show */
+static void notice_moves_on(void) {
+  if (P.notice || !autoPick || !short_clip() || !next_source_ok())
+    return;
+  P.notice = 1;
+  if (++noticeN > AUTO_TRIES)
+    return;
+  fprintf(stderr, "[player] the stream is a notice clip of %.0f s\n", dur());
+  sb_forget_stream(P.id, P.vid); /* (Resume would play it again) */
+  next_source();
+}
 static void choose_prepared(const char *vid, int fromStart) {
   autoPick = 1;
-  autoTries = 0;
+  autoTries = noticeN = 0;
   autoFromStart = fromStart;
   prepare(vid, 0, 0);
   if (!live_channel()) /* (a channel just comes on) */
@@ -9764,6 +9779,8 @@ void player_tick(float dt) {
       if (dur() > 0 && video_time() / dur() > 0.95 && r81_place_sure())
         mark_watched(1);
     }
+    if (vs == VID_PLAYING)
+      notice_moves_on();
     if (vs == VID_ENDED && !P.ended && r81_place_sure()) { /* (#81: not the end of a stream a seek replaces) */
       double cut = clip_suspect() ? 0 : ended_early();
       if (cut > 0) {
