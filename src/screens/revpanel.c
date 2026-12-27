@@ -1143,7 +1143,7 @@ static void draw_left(float x, float top, int rtl) {
       gfx_image(t, x, y, LW, STILL_H, rad, WHITE_A((int)(255 * sa)), u0, v0, u1,
                 v1); /* (the picture fades in over the waiting look) */
     if (t)
-      gfx_rrect_v(x, y + STILL_H * 0.6f, LW, STILL_H * 0.4f, 0, BLACK_A(0), BLACK_A((int)(110 * sa)));
+      gfx_rrect_v(x, y + STILL_H * 0.6f, LW, STILL_H * 0.4f, 18, BLACK_A(0), BLACK_A((int)(110 * sa)));
   }
   /* a season: its own poster on the picture, crossfading as the season changes */
   {

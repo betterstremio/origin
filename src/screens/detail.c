@@ -2284,7 +2284,7 @@ static void draw_ep(int i, float x, float y, int ovMax) {
       gfx_image(bt, x, y, TW, TH, 0, WHITE_A(107), 0, 0, 1, 1);
   } /* the show's backdrop, dimmed */
   if (shade > 0.001f)
-    gfx_rrect_v(x, y + TH * 0.55f, TW, TH * 0.45f, 0, BLACK_A(0), BLACK_A((int)(128 * shade)));
+    gfx_rrect_v(x, y + TH * 0.55f, TW, TH * 0.45f, 18, BLACK_A(0), BLACK_A((int)(128 * shade)));
   if (unrel) {
     const char *tag = r->tag;
     /* the same dark glass as the episode hint: a small accent dot, then the words, readable on any still */
