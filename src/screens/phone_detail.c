@@ -6,6 +6,7 @@
 #include "screens/player.h"
 #include "screens/detail.h"
 #include "screens/faces.h"
+#include "screens/profiles.h"
 #include "screens/similar.h"
 #include "core/form.h"
 #include "platform/plat.h"
@@ -323,12 +324,18 @@ static void queue_season_act(int a, int b) {
 static const cJSON *resume_state(void) { /* a live channel has nothing to resume */
   return is_tv() ? NULL : js_obj(lib_get(ID()), "state");
 }
+static const Download *ready(const char *vid) { /* its file is here */
+  return kids_active() ? NULL : downloads_ready(ID(), vid);
+}
 static void play_vid(const char *vid) {
   const cJSON *v = is_series() ? video_of(vid) : NULL;
   if (v && unreleased(v)) {
     toast(T("This episode has not aired yet"), 2200, NULL);
     return;
   }
+  const Download *file = ready(vid); /* (another source: Streams, or a long press on the episode) */
+  if (file && player_play_download(file->key))
+    return;
   const cJSON *st = resume_state();
   Stream r;
   if (st && js_num(st, "timeOffset", 0) > 60000 && (!is_series() || !strcmp(js_str(st, "video_id", ""), vid)) &&
@@ -618,9 +625,21 @@ static float facts_draw(float y) {
       x = CL;
       y += 30;
     }
-    imdb_chip(ir, x, y);
+    x += imdb_chip(ir, x, y) + 8;
   }
-  return y + (*yr || *rt || *ir ? 32 : 0);
+  int here = !is_series() && ready(film_vid());
+  if (here) {
+    float w = 24 + text_width(T("Downloaded"), PH_TX_SMALL, 700, 0) + 16;
+    if (x + w > x1 && x > CL) {
+      x = CL;
+      y += 30;
+    }
+    gfx_rrect(x, y, w, 24, 6, WHITE_A(28));
+    icon_draw("ph_download", x + 7, y + 4, 16, PH_TXT);
+    text_draw(T("Downloaded"), x + 28, y + 12 - text_line_height(PH_TX_SMALL) / 2.0f, PH_TX_SMALL, 700, PH_TXT, 0, 0,
+              ALIGN_LEFT);
+  }
+  return y + (*yr || *rt || *ir || here ? 32 : 0);
 }
 /* a labelled action: its icon above its name, the whole tile 56 dp high */
 static void action_tile(const char *icon, const char *label, float x, float y, float w, int on, HitFn act) {
@@ -676,7 +695,8 @@ static float episodes_draw(float y, float bottom) {
     y += 34;
   }
   Season *s = &D.s[D.si];
-  if (downloads_enabled() && s->neps && strcmp(D.p.it.type, "channel")) {
+  if (downloads_enabled() && s->neps && strcmp(D.p.it.type, "channel") &&
+      downloads_ready_season(ID(), s->n) < s->neps) {
     float w = CW;
     float actionWidth = phone_is_tablet() && w > 320 ? 320 : w;
     phone_button(T(D.seasonDownload ? "Cancel season download" : "Download season"), NULL, CL, y, actionWidth, 44, 0,
@@ -731,6 +751,10 @@ static float episodes_draw(float y, float bottom) {
       if (ep_watched(v)) {
         gfx_circle(CL + tw - 12, y + 12, 9, BLACK_A(170));
         icon_draw("check", CL + tw - 19, y + 5, 14, WHITE_A(240));
+      }
+      if (ready(js_str(v, "id", ""))) {
+        gfx_circle(CL + 12, y + 12, 9, BLACK_A(170));
+        icon_draw("ph_download", CL + 5, y + 5, 14, WHITE_A(240));
       }
       char t[300];
       int num = (int)js_num(v, "episode", js_num(v, "number", e + 1));
