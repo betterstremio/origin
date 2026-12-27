@@ -1512,6 +1512,26 @@ int main(int argc, char **argv) {
         desktop_rate(win);
 #endif
     }
+#if SB_WINDOWED
+    { /* the events of the time away were dropped: a screen unplugged then may have changed the window's size (or its
+         density), and the monitor's rate */
+      static int wasAway;
+      int away = app_away(), gw, gh;
+      if (wasAway && !away) {
+        GL_SIZE(win, &gw, &gh);
+        if (gw > 0 && gh > 0 && (gw != dw || gh != dh)) {
+          fprintf(stderr, "[win] resized while away: drawable %dx%d, drawing %dx%d\n", gw, gh, dw, dh);
+          dw = gw;
+          dh = gh;
+          gfx_resize(dw, dh);
+          applog_display(dw, dh, memMb);
+          form_safe_refresh();
+        }
+        desktop_rate(win);
+      }
+      wasAway = away;
+    }
+#endif
     if (!app_away())
       touch_cutoff_retire(cutoffSeen); /* the queue is read: later touches are new, whatever the clock says */
 #if SB_REMOTE_PAD
@@ -1558,7 +1578,7 @@ int main(int argc, char **argv) {
       app_away_set(0); /* SAM can answer before focus loss; SDL focus is the final webOS backstop */
     sync_away_tick();
 #endif
-    if (app_away()) {
+    if (app_away() && !app_away_ticks()) {
 #if SB_WATCH_NEXT
       watchnext_tick(1); /* (the film's last place: SDL stops this thread soon) */
 #endif
@@ -1599,7 +1619,7 @@ int main(int argc, char **argv) {
 #if SB_WINDOWED
     if (plat_text_input() && !SDL_IsTextInputActive())
       SDL_StartTextInput(); /* (the sign-in page stops it when a field closes) */
-    if (!curHid && player_open() && SDL_GetTicks() - ptrMovedAt > 2500) {
+    if (!curHid && !app_away() && player_open() && SDL_GetTicks() - ptrMovedAt > 2500) {
       curHid = 1;
       SDL_ShowCursor(SDL_DISABLE);
       app_pointer_system(0);
@@ -1770,7 +1790,7 @@ int main(int argc, char **argv) {
        nothing pressed for 1.5 s; a window once it has been left alone for DEEP_IDLE_S, 30 s (on battery
        DEEP_IDLE_BATTERY_S, 10 s: the idle rate above) with no slide coming and no screensaver. Both with no film, or a
        paused one left alone, and no notice on the screen. A TV and a scripted run draw every frame */
-    int covered = 0;
+    int covered = app_away_ticks(); /* (a minimised or hidden desktop window with a film: as a covered one) */
     if (!script && !shot && !stress_on()) {
       static Uint32 lastDraw;
       static unsigned seen, moves;
@@ -1779,7 +1799,7 @@ int main(int argc, char **argv) {
       /* a Mac window nobody can see (covered, on another Space, the display asleep) draws nothing at all, but still
          ticks (below, about 13 times a second): the film plays on and is heard, its place is saved, the next episode
          starts, a P2P stream is paced and a Watch Together room is followed; one frame as soon as some of it shows */
-      if (!(SDL_GetWindowFlags(win) & SDL_WINDOW_HIDDEN) && plat_window_occluded(win)) {
+      if (!covered && !(SDL_GetWindowFlags(win) & SDL_WINDOW_HIDDEN) && plat_window_occluded(win)) {
         static Uint32 hidLog;
         if (!hidLog || SDL_GetTicks() - hidLog >= 60000) {
           hidLog = SDL_GetTicks() | 1;

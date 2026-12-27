@@ -816,8 +816,9 @@ int player_away_sound(void) {
   return 1;
 }
 #endif
-/* a desktop window gone away with the film playing on (core/app.c): the place is saved when it leaves, and every 10 s
-   while it stays away, since the player does not tick then; the sleep timer pauses it here too */
+/* the app gone away with the film playing on (core/app.c): the place is saved when it leaves. Where the player does not
+   tick then (Play in the background; a desktop window ticks on), it is saved every 10 s and the sleep timer pauses it
+   here too */
 static SleepTimer sleepT;
 void player_away_save(int leaving) {
   if (!P.open || P.closing)

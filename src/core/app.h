@@ -77,6 +77,7 @@ int app_away_take_input_leave(void); /* 1 once, before queued input is filtered,
 int app_away_input_stale(unsigned stamp);
 int app_away_take_leave(void); /* 1 once for each transition to away */
 void app_away_tick(void); /* stop private playback once, before the away loop waits */
+int app_away_ticks(void); /* 1 while away with a film or a Watch Together room in a desktop window: ticked, not drawn */
 int app_away_sound(void); /* 1 while away with the film going on as sound (Play in the background) */
 void app_register(Scr s, Screen *sc);
 void app_go(Scr s, const void *params, int noStack);
