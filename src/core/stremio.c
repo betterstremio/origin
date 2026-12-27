@@ -2490,25 +2490,189 @@ unsigned lib_version(void) {
 unsigned sb_meta_version(void) {
   return metaVer;
 }
-static void push_item(cJSON *it) {
-  if (iptv_is_id(js_str(it, "_id", "")))
-    return; /* a channel of the viewer's own playlist: kept on this device, never sent to an account */
-  if (acct_is_nuvio()) {
-    nv_push_soon();
+/* ---- the account's copy of a title ----
+   Other devices write to it too, and it is written whole: sending this device's copy without a look at it would undo
+   what was watched or marked elsewhere since. So a title changed here keeps what it was before (SYNCED, never sent)
+   until the account has the change. With that, a title changed on both sides is made one: what changed here as here,
+   the rest as there (lib_join). */
+#define SYNCED "synced"
+static int libPulled; /* a whole sync was made since the start or the sign-in: what is not changed here is as there */
+/* not an account's title: a channel of the viewer's own playlist is kept on this device; Nuvio takes whole lists; a
+   profile that is not the account's own keeps its list here */
+static int lib_shared(const cJSON *it) {
+  return !acct_is_nuvio() && sb_auth_key() && !sp_local_only() && !iptv_is_id(js_str(it, "_id", ""));
+}
+static void set_node(cJSON *o, const char *k, cJSON *v) {
+  if (!v)
     return;
-  } /* Nuvio takes whole lists: the next sync carries it */
-  const char *ak = sb_auth_key();
-  if (!ak || sp_local_only())
-    return; /* (a profile that is not the account's own keeps its list on this device) */
+  cJSON_DeleteItemFromObjectCaseSensitive(o, k);
+  cJSON_AddItemToObject(o, k, v);
+}
+/* before a change to the title */
+static void lib_base(cJSON *it) {
+  if (!it || cJSON_GetObjectItemCaseSensitive(it, SYNCED) || !lib_shared(it))
+    return;
+  cJSON *b = cJSON_Duplicate(it, 1);
+  if (b && !libPulled) /* (an older build may have left a change that never went) */
+    cJSON_AddBoolToObject(b, "unsure", 1);
+  set_node(it, SYNCED, b);
+}
+/* the account's copy, dated mt, is one this device wrote or had: nobody else changed it */
+static int lib_ours(const cJSON *it, double mt) {
+  const cJSON *b = js_obj(it, SYNCED);
+  return b && mt > 0 &&
+         (mt == tms(cJSON_GetObjectItemCaseSensitive(b, "_mtime")) ||
+          mt == tms(cJSON_GetObjectItemCaseSensitive(b, "sent")));
+}
+typedef struct {
+  int gen;
+  cJSON *sent; /* as they went */
+} PutReq;
+static void on_put(int st, const unsigned char *b, size_t n, void *ud) {
+  PutReq *r = ud;
+  cJSON *j = st == 200 && r->gen == acctGen ? net_json(b) : NULL;
+  const cJSON *res = cJSON_GetObjectItemCaseSensitive(j, "result");
+  int ok = res && !cJSON_IsNull(res) && !cJSON_IsFalse(res), ch = 0;
+  while (ok && r->sent->child) { /* the account has it */
+    cJSON *it = cJSON_DetachItemViaPointer(r->sent, r->sent->child), *l = lib_get(js_str(it, "_id", ""));
+    if (cJSON_GetObjectItemCaseSensitive(l, SYNCED)) {
+      ch = 1;
+      if (tms(cJSON_GetObjectItemCaseSensitive(l, "_mtime")) == tms(cJSON_GetObjectItemCaseSensitive(it, "_mtime")))
+        cJSON_DeleteItemFromObjectCaseSensitive(l, SYNCED);
+      else { /* (changed again meanwhile: from here on) */
+        set_node(l, SYNCED, it);
+        it = NULL;
+      }
+    }
+    cJSON_Delete(it);
+  }
+  if (ch)
+    store_touch_lazy();
+  net_json_free(j);
+  cJSON_Delete(r->sent);
+  free(r);
+}
+static void send_add(cJSON *list, cJSON *it) {
+  cJSON *b = cJSON_GetObjectItemCaseSensitive(it, SYNCED), *c = cJSON_Duplicate(it, 1);
+  cJSON_DeleteItemFromObjectCaseSensitive(c, SYNCED);
+  if (c)
+    cJSON_AddItemToArray(list, c);
+  if (b)
+    set_node(b, "sent", cJSON_Duplicate(cJSON_GetObjectItemCaseSensitive(it, "_mtime"), 1));
+}
+/* the titles of `list` (send_add) to the account; it is this one's to free */
+static void send_items(cJSON *list) {
+  PutReq *r = cJSON_GetArraySize(list) ? calloc(1, sizeof *r) : NULL;
+  if (!r) {
+    cJSON_Delete(list);
+    return;
+  }
+  r->gen = acctGen;
+  r->sent = list;
   cJSON *o = cJSON_CreateObject();
-  cJSON_AddStringToObject(o, "authKey", ak);
+  cJSON_AddStringToObject(o, "authKey", sb_auth_key());
   cJSON_AddStringToObject(o, "collection", "libraryItem");
-  cJSON *ch = cJSON_CreateArray();
-  cJSON_AddItemToArray(ch, cJSON_Duplicate(it, 1));
-  cJSON_AddItemToObject(o, "changes", ch);
+  cJSON_AddItemReferenceToObject(o, "changes", list);
   char *body = cJSON_PrintUnformatted(o);
   cJSON_Delete(o);
-  net_post_json(STREMIO_API "/api/datastorePut", body, NULL, NULL);
+  if (!body || !net_post_json(STREMIO_API "/api/datastorePut", body, on_put, r)) {
+    cJSON_Delete(list);
+    free(r);
+  }
+  free(body);
+}
+static void send_item(cJSON *it) {
+  cJSON *list = cJSON_CreateArray();
+  send_add(list, it);
+  send_items(list);
+}
+static int lib_join(cJSON *l, const cJSON *there);
+/* the account's copy of a title changed here: 1: this device's (joined with it) is to be sent. *changed (only ever
+   set): the title is another one than it was */
+static int lib_settle(cJSON *l, const cJSON *there, int *changed) {
+  double mt = tms(cJSON_GetObjectItemCaseSensitive(there, "_mtime")),
+         was = tms(cJSON_GetObjectItemCaseSensitive(l, "_mtime"));
+  if (mt == was) {
+    cJSON_DeleteItemFromObjectCaseSensitive(l, SYNCED);
+    return 0;
+  }
+  if (lib_ours(l, mt))
+    return 1;
+  int send = lib_join(l, there);
+  *changed |= was != tms(cJSON_GetObjectItemCaseSensitive(l, "_mtime"));
+  return send;
+}
+typedef struct PushAsk {
+  char id[256];
+  int gen;
+  struct PushAsk *next;
+} PushAsk;
+static PushAsk *pushAsks; /* on their way */
+static struct {
+  char id[256];
+  int gen;
+  Uint32 at;
+} pushHeard; /* the title last looked at in the account */
+static void on_push_ask(int st, const unsigned char *b, size_t n, void *ud) {
+  PushAsk *a = ud;
+  for (PushAsk **p = &pushAsks; *p; p = &(*p)->next)
+    if (*p == a) {
+      *p = a->next;
+      break;
+    }
+  cJSON *j = st == 200 && a->gen == acctGen ? net_json(b) : NULL, *l = j ? lib_get(a->id) : NULL;
+  const cJSON *items = js_arr(j, "result"), *it, *there = NULL;
+  cJSON_ArrayForEach(it, items)
+    if (!strcmp(js_str(it, "_id", ""), a->id))
+      there = it;
+  if (items && l) { /* (no answer: it goes with the next sync) */
+    int ch = 0;
+    if (!there || lib_settle(l, there, &ch))
+      send_item(l);
+    if (ch)
+      libVer++;
+    copy_str(pushHeard.id, sizeof pushHeard.id, a->id);
+    pushHeard.gen = acctGen;
+    pushHeard.at = SDL_GetTicks();
+    store_touch_lazy();
+  }
+  net_json_free(j);
+  free(a);
+}
+static void push_item(cJSON *it) {
+  const char *id = js_str(it, "_id", "");
+  if (acct_is_nuvio() && !iptv_is_id(id)) {
+    nv_push_soon(); /* (the next sync carries it) */
+    return;
+  }
+  if (!lib_shared(it))
+    return;
+  /* leaving the app: it may be stopped before an answer comes. While playing, the account was looked at a minute ago */
+  if (app_away() && pushHeard.gen == acctGen && !strcmp(pushHeard.id, id) && SDL_GetTicks() - pushHeard.at < 90000) {
+    send_item(it);
+    return;
+  }
+  for (const PushAsk *a = pushAsks; a; a = a->next)
+    if (a->gen == acctGen && !strcmp(a->id, id))
+      return; /* (its answer finds the title as it is then) */
+  PushAsk *a = strlen(id) < sizeof a->id ? calloc(1, sizeof *a) : NULL;
+  if (!a)
+    return;
+  copy_str(a->id, sizeof a->id, id);
+  a->gen = acctGen;
+  cJSON *o = cJSON_CreateObject();
+  cJSON_AddStringToObject(o, "authKey", sb_auth_key());
+  cJSON_AddStringToObject(o, "collection", "libraryItem");
+  cJSON_AddItemToArray(cJSON_AddArrayToObject(o, "ids"), cJSON_CreateString(id));
+  cJSON_AddBoolToObject(o, "all", 0);
+  char *body = cJSON_PrintUnformatted(o);
+  cJSON_Delete(o);
+  a->next = pushAsks;
+  pushAsks = a;
+  if (!body || !net_post_json(STREMIO_API "/api/datastoreGet", body, on_push_ask, a)) {
+    pushAsks = a->next;
+    free(a);
+  }
   free(body);
 }
 /* the time of a change: now, but always after the item's last one. The newest change wins between devices, so with this
@@ -2520,6 +2684,11 @@ static void next_mtime(const cJSON *it, char *out, size_t cap) {
   iso_at(out, cap, was >= (double)now && was < 32503680000.0 /* the year 3000 */ ? (time_t)was + 1 : now);
 }
 static void lib_store(cJSON *it, int push, int lazy) {
+  if (lib_shared(it) && !cJSON_GetObjectItemCaseSensitive(it, SYNCED)) { /* (changed without lib_base: only its date) */
+    cJSON *b = cJSON_AddObjectToObject(it, SYNCED);
+    set_node(b, "_mtime", cJSON_Duplicate(cJSON_GetObjectItemCaseSensitive(it, "_mtime"), 1));
+    cJSON_AddBoolToObject(b, "unsure", 1);
+  }
   char iso[40];
   next_mtime(it, iso, sizeof iso);
   cJSON_DeleteItemFromObjectCaseSensitive(it, "_mtime");
@@ -2592,10 +2761,12 @@ cJSON *lib_new_item(const Item *it) {
   cJSON_AddItemToObject(o, "state", s);
   cJSON_AddItemToObject(lib_arr(), it->id, o);
   libIxGen++;
+  lib_base(o);
   return o;
 }
 void lib_toggle(const Item *it) {
   cJSON *l = lib_get(it->id);
+  lib_base(l);
   const cJSON *rm = cJSON_GetObjectItemCaseSensitive(l, "removed");
   if (l && cJSON_IsFalse(rm)) {
     set_bool(l, "removed", 1);
@@ -3101,6 +3272,7 @@ void lib_set_progress(const char *id, const Item *it, const char *vid, double to
   cJSON *l = lib_get(id);
   if (!l)
     l = lib_new_item(it);
+  lib_base(l);
   if (to > 0 && js_bool(l, "removed", 0) && !js_bool(l, "temp", 0)) {
     cJSON_DeleteItemFromObjectCaseSensitive(l, "temp");
     cJSON_AddBoolToObject(l, "temp", 1);
@@ -3149,19 +3321,49 @@ void lib_set_progress(const char *id, const Item *it, const char *vid, double to
 void lib_ep_watched_map(const cJSON *lit, const cJSON *videos, int *flags) {
   sb_watched_map(lit, videos, flags);
 }
-/* the marks into the item's shared bitfield (core/upnext.c); 0: no memory, nothing changed */
-static int ep_encode(cJSON *s, const cJSON *videos, const int *flags) {
-  char *bits = sb_watched_bits(videos, flags);
-  if (!bits)
-    return 0;
-  cJSON_DeleteItemFromObjectCaseSensitive(s, "watched");
-  cJSON_AddStringToObject(s, "watched", bits);
-  cJSON_DeleteItemFromObjectCaseSensitive(s, "watchedEpisodes");
-  free(bits);
-  return 1;
-}
 static int cmp_idp(const void *a, const void *b) {
   return strcmp(*(const char *const *)a, *(const char *const *)b);
+}
+/* the marks into the item's shared bitfield (core/upnext.c). The ones there may be of another list than this one (its
+   last episode seen is not here): then the bitfield stays, for the day that list is back and for the viewer's other
+   devices, and what is marked here is kept by its id in "watchedEpisodes". That list also has the episodes seen that
+   left the title's list. 1: in the bitfield; 0: beside it; -1: no memory, nothing changed */
+static int ep_encode(cJSON *s, const cJSON *videos, const int *flags) {
+  char *bits, gone[EP_ID_MAX];
+  int r = sb_watched_replace(js_str(s, "watched", ""), videos, flags, &bits, gone), nv = cJSON_GetArraySize(videos);
+  const char **ids = malloc(sizeof *ids * (size_t)(nv + 1));
+  if (r < 0 || !ids) {
+    free(bits);
+    free(ids);
+    return -1;
+  }
+  int n = 0, i = 0;
+  const cJSON *v, *e;
+  cJSON_ArrayForEach(v, videos)
+    ids[n++] = js_str(v, "id", "");
+  qsort(ids, (size_t)n, sizeof *ids, cmp_idp);
+  cJSON *was = cJSON_GetObjectItemCaseSensitive(s, "watchedEpisodes"), *we = cJSON_CreateArray();
+  cJSON_ArrayForEach(e, was) { /* those of other episodes than the list's stay */
+    const char *id = cJSON_IsString(e) ? e->valuestring : "";
+    if (*id && strcmp(id, r ? gone : "") && !bsearch(&id, ids, (size_t)n, sizeof *ids, cmp_idp))
+      cJSON_AddItemToArray(we, cJSON_CreateString(id));
+  }
+  free(ids);
+  if (!r)
+    cJSON_ArrayForEach(v, videos)
+      if (flags[i++])
+        cJSON_AddItemToArray(we, cJSON_CreateString(js_str(v, "id", "")));
+  if (r) {
+    if (gone[0])
+      cJSON_AddItemToArray(we, cJSON_CreateString(gone));
+    set_str(s, "watched", bits);
+  }
+  if (was || we->child) /* (an empty one says that there are none, a missing one that another app wrote the title) */
+    set_node(s, "watchedEpisodes", we);
+  else
+    cJSON_Delete(we);
+  free(bits);
+  return r;
 }
 void lib_set_eps_watched(cJSON *lit, const cJSON *videos, const char **epIds, int n, int on) {
   int nv = cJSON_GetArraySize(videos);
@@ -3172,6 +3374,7 @@ void lib_set_eps_watched(cJSON *lit, const cJSON *videos, const char **epIds, in
     free(ids);
     return;
   }
+  lib_base(lit);
   lib_ep_watched_map(lit, videos, flags);
   for (int i = 0; i < n; i++)
     ids[i] = epIds[i];
@@ -3186,7 +3389,7 @@ void lib_set_eps_watched(cJSON *lit, const cJSON *videos, const char **epIds, in
   }
   free(ids);
   cJSON *s = cJSON_GetObjectItemCaseSensitive(lit, "state");
-  if (!ep_encode(s, videos, flags)) {
+  if (ep_encode(s, videos, flags) < 0) {
     free(flags);
     return;
   }
@@ -3237,6 +3440,7 @@ void lib_set_eps_watched(cJSON *lit, const cJSON *videos, const char **epIds, in
   lib_save(lit);
 }
 void lib_set_movie_watched(cJSON *lit, int on) {
+  lib_base(lit);
   cJSON *s = cJSON_GetObjectItemCaseSensitive(lit, "state");
   if (!s)
     return;
@@ -3530,13 +3734,46 @@ int lib_node_watched(const cJSON *l, const Item *it, int *caught) {
 int lib_item_caught_up(const Item *it) {
   return lib_item_memo(it)->caught;
 }
+/* what a series was before "Mark as watched", for the press that takes it back: the episodes really seen, and the place
+   in the one being watched. Good for as long as nothing else changed it */
+static struct {
+  char id[256];
+  int gen;
+  cJSON *before, *after;
+} markAll;
+static void mark_all_forget(void) {
+  cJSON_Delete(markAll.before);
+  cJSON_Delete(markAll.after);
+  markAll.before = markAll.after = NULL;
+}
+static int mark_all_undo(cJSON *lit) {
+  cJSON *s = cJSON_GetObjectItemCaseSensitive(lit, "state");
+  if (!s || !markAll.before || !markAll.after || markAll.gen != acctGen || strcmp(markAll.id, js_str(lit, "_id", "")) ||
+      !cJSON_Compare(s, markAll.after, 1))
+    return 0;
+  lib_base(lit);
+  cJSON *was = s->child; /* (what it holds changes, not the object: callers may have it at hand) */
+  s->child = markAll.before->child;
+  markAll.before->child = was;
+  mark_all_forget();
+  lib_save(lit);
+  return 1;
+}
 /* a series' "Mark as watched" / "unwatched": every episode that has aired (not the specials) */
 void lib_set_series_aired(cJSON *lit, const cJSON *videos, int on) {
+  if (!on && mark_all_undo(lit))
+    return;
   int nv = cJSON_GetArraySize(videos), n = 0;
   const char **ids = nv ? malloc(sizeof *ids * (size_t)nv) : NULL;
   if (!ids)
     return;
-  if (!on) { /* unwatched: an older whole-title mark (a phone's Watched once set it as for a film) goes too */
+  lib_base(lit);
+  mark_all_forget();
+  if (on) {
+    copy_str(markAll.id, sizeof markAll.id, js_str(lit, "_id", ""));
+    markAll.gen = acctGen;
+    markAll.before = cJSON_Duplicate(js_obj(lit, "state"), 1);
+  } else { /* unwatched: an older whole-title mark (a phone's Watched once set it as for a film) goes too */
     cJSON *s = cJSON_GetObjectItemCaseSensitive(lit, "state");
     if (s) {
       cJSON_DeleteItemFromObjectCaseSensitive(s, "timesWatched");
@@ -3556,6 +3793,8 @@ void lib_set_series_aired(cJSON *lit, const cJSON *videos, int on) {
   }
   if (n)
     lib_set_eps_watched(lit, videos, ids, n, on);
+  if (on)
+    markAll.after = cJSON_Duplicate(js_obj(lit, "state"), 1);
   free(ids);
 }
 /* the item stands for one episode of its title, not for the title: its video is another one than the title itself, as
@@ -3619,6 +3858,7 @@ static cJSON *lib_entry(const Item *it) {
   cJSON *l = lib_get(it->id);
   if (!l)
     l = lib_new_item(it);
+  lib_base(l);
   lib_name(l, it);
   return l;
 }
@@ -3641,14 +3881,14 @@ void lib_toggle_watched(const Item *it, const cJSON *videos) {
     lib_set_movie_watched(lib_entry(it), on);
 }
 
-/* the series' episode list from the memory or the disk copy of its metadata (any age); *own = what to free */
-static const cJSON *videos_cached(const char *id, cJSON **own) {
+/* the title's episode list from the memory or the disk copy of its metadata (any age); *own = what to free */
+static const cJSON *videos_cached(const char *type, const char *id, cJSON **own) {
   *own = NULL;
-  cJSON *m = sb_meta_cached("series", id);
+  cJSON *m = sb_meta_cached(type, id);
   if (m)
     return js_arr(m, "videos");
   char ck[128];
-  snprintf(ck, sizeof ck, "meta:series_%s", id);
+  snprintf(ck, sizeof ck, "meta:%s_%s", type, id);
   size_t cl;
   unsigned char *t = cache_read(ck, 0, &cl);
   if (!t)
@@ -3666,6 +3906,7 @@ static int lib_whole_times(cJSON *it, cJSON *s) {
   for (int i = 0; i < 2; i++) {
     cJSON *n = cJSON_GetObjectItemCaseSensitive(s, K[i]);
     if (cJSON_IsNumber(n) && n->valuedouble != whole_ms(n->valuedouble)) {
+      lib_base(it);
       cJSON_SetNumberValue(n, whole_ms(n->valuedouble));
       ch = 1;
     }
@@ -3686,45 +3927,51 @@ static int lib_migrate_legacy(void) {
     cJSON *s = cJSON_GetObjectItemCaseSensitive(it, "state");
     if (cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(it, "removed")) &&
         cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(it, "temp"))) {
+      lib_base(it);
       set_bool(it, "removed", 1);
       lib_save(it);
       ch = 1;
     }
     if (!acct_is_nuvio() && lib_whole_times(it, s))
       ch = 1;
-    const cJSON *we = js_arr(s, "watchedEpisodes");
-    if (!we || !cJSON_GetArraySize(we))
+    const cJSON *we = js_arr(s, "watchedEpisodes"), *e, *v;
+    if (!cJSON_GetArraySize(we))
       continue;
-    const char *id = js_str(it, "_id", "");
-    if (!strcmp(js_str(it, "type", ""), "series")) {
-      cJSON *own;
-      const cJSON *vids = videos_cached(id, &own);
-      int n = cJSON_GetArraySize(vids);
-      if (!vids || !n) {
-        cJSON_Delete(own);
-        continue;
+    const char *id = js_str(it, "_id", ""), *type = js_str(it, "type", "");
+    if (strcmp(type, "movie")) {
+      /* (with a bitfield they are what it could not take: looked at when the list is in memory, not read for it) */
+      cJSON *own = NULL;
+      const cJSON *vids =
+          js_str(s, "watched", "")[0] ? js_arr(sb_meta_cached(type, id), "videos") : videos_cached(type, id, &own);
+      int n = cJSON_GetArraySize(vids), here = 0;
+      cJSON_ArrayForEach(v, vids)
+        cJSON_ArrayForEach(e, we)
+          here |= cJSON_IsString(e) && !strcmp(e->valuestring, js_str(v, "id", ""));
+      int *flags = here ? calloc((size_t)n, sizeof *flags) : NULL, r = 0;
+      if (flags) {
+        lib_base(it);
+        lib_ep_watched_map(it, vids, flags);
+        r = ep_encode(s, vids, flags);
       }
-      int *flags = calloc(n ? n : 1, sizeof *flags);
-      if (!flags) {
-        cJSON_Delete(own);
-        continue;
-      }
-      lib_ep_watched_map(it, vids, flags);
-      int ok = ep_encode(s, vids, flags);
       free(flags);
       cJSON_Delete(own);
-      if (!ok)
-        continue;
-    } else {
-      int mine = 0;
-      const cJSON *e;
-      cJSON_ArrayForEach(e, we)
-        if (cJSON_IsString(e) && !strcmp(e->valuestring, id))
-          mine = 1;
-      if (mine && !(js_num(s, "timesWatched", 0) > 0)) {
-        cJSON_DeleteItemFromObjectCaseSensitive(s, "timesWatched");
-        cJSON_AddNumberToObject(s, "timesWatched", 1);
+      if (r > 0) {
+        lib_save(it);
+        ch = 1;
       }
+      if (n || !strcmp(type, "series"))
+        continue;
+    }
+    int mine = 0;
+    cJSON_ArrayForEach(e, we)
+      if (cJSON_IsString(e) && !strcmp(e->valuestring, id))
+        mine = 1;
+    if (!mine)
+      continue;
+    lib_base(it);
+    if (!(js_num(s, "timesWatched", 0) > 0)) {
+      cJSON_DeleteItemFromObjectCaseSensitive(s, "timesWatched");
+      cJSON_AddNumberToObject(s, "timesWatched", 1);
     }
     cJSON_DeleteItemFromObjectCaseSensitive(s, "watchedEpisodes");
     lib_save(it);
@@ -3732,13 +3979,129 @@ static int lib_migrate_legacy(void) {
   }
   return ch;
 }
+/* a field of a title changed on both sides since `base` had it (NULL: not known). Whether the account's is taken */
+static int field_theirs(const cJSON *base, const cJSON *here, const cJSON *there, const char *k, int newer) {
+  const cJSON *h = cJSON_GetObjectItemCaseSensitive(here, k), *t = cJSON_GetObjectItemCaseSensitive(there, k),
+              *b = cJSON_GetObjectItemCaseSensitive(base, k);
+  if (!h || cJSON_Compare(h, t, 1))
+    return !h;
+  if (base && cJSON_Compare(h, b, 1))
+    return 1;
+  return newer && !(base && cJSON_Compare(t, b, 1));
+}
+static int id_in(const cJSON *a, const char *id) {
+  const cJSON *e;
+  cJSON_ArrayForEach(e, a)
+    if (cJSON_IsString(e) && !strcmp(e->valuestring, id))
+      return 1;
+  return 0;
+}
+static void id_add(cJSON *a, const char *id) {
+  if (*id && !id_in(a, id))
+    cJSON_AddItemToArray(a, cJSON_CreateString(id));
+}
+/* the marks of both into the state `hs`; 0: not possible now (nothing is changed) */
+static int join_marks(const cJSON *l, cJSON *hs, const cJSON *ts, const cJSON *bs) {
+  const char *h = js_str(hs, "watched", ""), *t = js_str(ts, "watched", ""), *b = bs ? js_str(bs, "watched", "") : NULL;
+  const cJSON *hw = js_arr(hs, "watchedEpisodes"), *tw = js_arr(ts, "watchedEpisodes"),
+              *bw = js_arr(bs, "watchedEpisodes"), *e;
+  cJSON *own = NULL, *we = cJSON_CreateArray();
+  char *w = NULL;
+  int ok = 1;
+  if (b ? !strcmp(h, b) : !sb_watched_bits_any(h)) /* nothing marked here since: as there */
+    w = strdup(b || *t ? t : h);
+  else if (!strcmp(h, t) || (b ? !strcmp(t, b) : !sb_watched_bits_any(t))) /* only here */
+    w = strdup(h);
+  else {
+    const char *type = js_str(l, "type", ""), *id = js_str(l, "_id", "");
+    const cJSON *vids = videos_cached(type, id, &own), *v;
+    int n = cJSON_GetArraySize(vids), i = 0, *aside = calloc(n ? (size_t)n : 1, sizeof *aside);
+    char gone[2][EP_ID_MAX];
+    ok = n && aside && sb_watched_join(h, t, b, vids, &w, aside, gone) > 0;
+    if (ok) {
+      cJSON_ArrayForEach(v, vids)
+        if (aside[i++])
+          id_add(we, js_str(v, "id", ""));
+      id_add(we, gone[0]);
+      id_add(we, gone[1]);
+    }
+    free(aside);
+  }
+  if (ok && w) {
+    cJSON_ArrayForEach(e, hw) /* (another app's copy has no such list at all: that says nothing) */
+      if (cJSON_IsString(e) && !(tw && id_in(bw, e->valuestring) && !id_in(tw, e->valuestring)))
+        id_add(we, e->valuestring);
+    cJSON_ArrayForEach(e, tw)
+      if (cJSON_IsString(e) && !id_in(bw, e->valuestring))
+        id_add(we, e->valuestring);
+    set_str(hs, "watched", w);
+    if (hw || tw || we->child) {
+      set_node(hs, "watchedEpisodes", we);
+      we = NULL;
+    }
+  }
+  cJSON_Delete(we);
+  cJSON_Delete(own);
+  ok = ok && w;
+  free(w);
+  return ok;
+}
+/* A title changed here and in the account, made one in l. What only one side changed is as there; the place with its
+   episode goes together, and of two the one watched last stays. 1: l is to be sent; 0: it is as the account's now, or
+   it stays as it is until its episode list is at hand, which its page and the player bring (then nothing is sent
+   either) */
+static int lib_join(cJSON *l, const cJSON *there) {
+  static const char *PLACE[] = { "video_id", "timeOffset", "duration" };
+  const cJSON *old = js_obj(l, SYNCED);
+  const cJSON *base = old && !js_bool(old, "unsure", 0) ? old : NULL, *bs = js_obj(base, "state"),
+              *ts = js_obj(there, "state"), *f;
+  cJSON *hs = cJSON_GetObjectItemCaseSensitive(l, "state");
+  double hm = tms(cJSON_GetObjectItemCaseSensitive(l, "_mtime")),
+         tm = tms(cJSON_GetObjectItemCaseSensitive(there, "_mtime"));
+  int newer = tm > hm;
+  if (hs && ts) {
+    if (!join_marks(l, hs, ts, bs))
+      return 0;
+    double hl = tms(cJSON_GetObjectItemCaseSensitive(hs, "lastWatched")),
+           tl = tms(cJSON_GetObjectItemCaseSensitive(ts, "lastWatched"));
+    int hp = 0, tp = 0;
+    for (int i = 0; i < 2; i++) {
+      const cJSON *b = cJSON_GetObjectItemCaseSensitive(bs, PLACE[i]);
+      hp |= !cJSON_Compare(cJSON_GetObjectItemCaseSensitive(hs, PLACE[i]), b, 1);
+      tp |= !cJSON_Compare(cJSON_GetObjectItemCaseSensitive(ts, PLACE[i]), b, 1);
+    }
+    int place = bs ? !hp || (tp && tl > hl) : tl > hl;
+    cJSON_ArrayForEach(f, ts) {
+      const char *k = f->string;
+      int group = !strcmp(k, PLACE[0]) || !strcmp(k, PLACE[1]) || !strcmp(k, PLACE[2]);
+      if (!strcmp(k, "watched") || !strcmp(k, "watchedEpisodes"))
+        continue;
+      if (group ? place : !strcmp(k, "lastWatched") ? tl > hl : field_theirs(bs, hs, ts, k, newer))
+        set_node(hs, k, cJSON_Duplicate(f, 1));
+    }
+  } else if (ts)
+    set_node(l, "state", cJSON_Duplicate(ts, 1));
+  cJSON_ArrayForEach(f, there)
+    if (strcmp(f->string, "_id") && strcmp(f->string, "_mtime") && strcmp(f->string, "state") &&
+        field_theirs(base, l, there, f->string, newer))
+      set_node(l, f->string, cJSON_Duplicate(f, 1));
+  cJSON_DeleteItemFromObjectCaseSensitive(l, SYNCED);
+  set_node(l, "_mtime", cJSON_Duplicate(cJSON_GetObjectItemCaseSensitive(there, "_mtime"), 1));
+  if (cJSON_Compare(l, there, 1))
+    return 0;
+  set_node(l, SYNCED, cJSON_Duplicate(there, 1));
+  char iso[40];
+  iso_at(iso, sizeof iso, (time_t)((newer ? tm : hm) / 1000) + 1); /* (later than both, so every device takes it) */
+  set_str(l, "_mtime", iso);
+  return 1;
+}
 unsigned sb_lib_sync_age(void) {
   if (acct_is_nuvio())
     return nv_lib_sync_age();
   return libSyncT ? SDL_GetTicks() - libSyncT : 0xffffffffu;
 }
 
-/* two-way sync with the account, newest _mtime wins */
+/* two-way sync with the account: the newest _mtime wins, but for a title changed on both sides (lib_join) */
 #define PULL_PAGE 100 /* titles asked for at once */
 #define PULL_SHOW 500 /* the newest ones, after which the caller goes on; an older library follows behind */
 typedef struct {
@@ -3749,8 +4112,8 @@ typedef struct {
   void (*cb)(int, void *);
   void *ud;
   int changed, gen, failed;
-  PullRow *want; /* what the account has newer than us, newest first */
-  int nwant, at;
+  PullRow *want; /* what the account has newer than us, or changed as well as we did; newest first */
+  int nwant, at, whole; /* whole: the account's list came */
 } PullReq;
 static int cmp_row_id(const void *a, const void *b) {
   return strcmp(((const PullRow *)a)->id, ((const PullRow *)b)->id);
@@ -3802,18 +4165,27 @@ static void on_pull_get(int st, const unsigned char *b, size_t n, void *ud) {
   cJSON *j = st == 200 ? net_json(b) : NULL;
   const cJSON *items = js_arr(j, "result"), *it;
   r->failed = items ? 0 : r->failed + 1;
-  cJSON *lib = lib_arr();
+  cJSON *lib = lib_arr(), *send = cJSON_CreateArray();
   if (items && lib)
     cJSON_ArrayForEach(it, items) {
       const char *id = js_str(it, "_id", NULL);
       cJSON *live = id ? cJSON_GetObjectItemCaseSensitive(lib, id) : NULL, *in;
-      /* (not lib_get: this loop swaps titles. One changed here since it was asked for stays: it is newer) */
-      if (!id ||
-          (live && tms(cJSON_GetObjectItemCaseSensitive(live, "_mtime")) >
-                       tms(cJSON_GetObjectItemCaseSensitive(it, "_mtime"))) ||
-          !(in = cJSON_Duplicate(it, 1)))
+      /* (not lib_get: this loop swaps titles) */
+      if (live && (cJSON_GetObjectItemCaseSensitive(live, SYNCED) ||
+                   tms(cJSON_GetObjectItemCaseSensitive(live, "_mtime")) >
+                       tms(cJSON_GetObjectItemCaseSensitive(it, "_mtime")))) { /* changed here too */
+        if (lib_settle(live, it, &r->changed))
+          send_add(send, live);
+        continue;
+      }
+      if (!id || !(in = cJSON_Duplicate(it, 1)))
         continue;
       if (live) {
+        /* another app's copy comes without the marks kept by id */
+        const cJSON *we = js_arr(js_obj(live, "state"), "watchedEpisodes");
+        cJSON *is = cJSON_GetObjectItemCaseSensitive(in, "state");
+        if (we && is && !cJSON_GetObjectItemCaseSensitive(is, "watchedEpisodes"))
+          cJSON_AddItemToObject(is, "watchedEpisodes", cJSON_Duplicate(we, 1));
         in->string = strdup(live->string);
         cJSON_ReplaceItemViaPointer(lib, live, in);
       } else
@@ -3822,10 +4194,13 @@ static void on_pull_get(int st, const unsigned char *b, size_t n, void *ud) {
       r->changed = 1;
     }
   net_json_free(j);
+  send_items(send);
   pull_next(r);
 }
 static void pull_next(PullReq *r) {
   if (r->at >= r->nwant || r->failed > 1) { /* (two answers missing in a row: the next sync asks for the rest) */
+    if (r->whole && !r->failed)
+      libPulled = 1;
     if (lib_migrate_legacy())
       r->changed = 1;
     pull_commit(r, 1);
@@ -3882,9 +4257,12 @@ static void on_pull_meta(int st, const unsigned char *b, size_t n, void *ud) {
     if (!cJSON_IsArray(row) || !cJSON_IsString(id) || !mt)
       continue;
     have[nr++] = (PullRow){ id->valuestring, tms(mt) };
-    const cJSON *loc = lib_get(id->valuestring);
-    if (loc && tms(cJSON_GetObjectItemCaseSensitive(loc, "_mtime")) >= tms(mt))
-      continue;
+    cJSON *loc = lib_get(id->valuestring);
+    double lm = tms(cJSON_GetObjectItemCaseSensitive(loc, "_mtime"));
+    if (loc && lm == tms(mt))
+      cJSON_DeleteItemFromObjectCaseSensitive(loc, SYNCED); /* (what was sent arrived) */
+    if (loc && (lm == tms(mt) || (lm > tms(mt) && lib_ours(loc, tms(mt))) || iptv_is_id(id->valuestring)))
+      continue; /* (one changed on both sides is asked for too) */
     char *own = strdup(id->valuestring);
     if (own)
       r->want[r->nwant++] = (PullRow){ own, tms(mt) };
@@ -3894,7 +4272,7 @@ static void on_pull_meta(int st, const unsigned char *b, size_t n, void *ud) {
   /* what we have newer than the account (or it never saw) */
   cJSON *push = cJSON_CreateArray();
   int np = 0;
-  const cJSON *it;
+  cJSON *it;
   cJSON_ArrayForEach(it, lib_arr()) {
     if (np >= 100)
       break; /* (the rest with the next sync) */
@@ -3902,25 +4280,16 @@ static void on_pull_meta(int st, const unsigned char *b, size_t n, void *ud) {
     if (!key.id || !strcmp(js_str(it, "type", ""), "other") || iptv_is_id(key.id))
       continue;
     const PullRow *rm = bsearch(&key, have, (size_t)nr, sizeof *have, cmp_row_id);
-    if (rm ? tms(cJSON_GetObjectItemCaseSensitive(it, "_mtime")) > rm->mt
+    if (rm ? tms(cJSON_GetObjectItemCaseSensitive(it, "_mtime")) > rm->mt && lib_ours(it, rm->mt)
            : (!js_bool(it, "removed", 0) || js_bool(it, "temp", 0))) {
-      cJSON_AddItemToArray(push, cJSON_Duplicate(it, 1));
+      send_add(push, it);
       np++;
     }
   }
   free(have);
   net_json_free(j);
-  if (np) {
-    cJSON *o = cJSON_CreateObject();
-    cJSON_AddStringToObject(o, "authKey", sb_auth_key());
-    cJSON_AddStringToObject(o, "collection", "libraryItem");
-    cJSON_AddItemToObject(o, "changes", push);
-    char *body = cJSON_PrintUnformatted(o);
-    cJSON_Delete(o);
-    net_post_json(STREMIO_API "/api/datastorePut", body, NULL, NULL);
-    free(body);
-  } else
-    cJSON_Delete(push);
+  send_items(push);
+  r->whole = 1;
   pull_next(r);
 }
 void sb_pull_library(void (*cb)(int, void *), void *ud) {
@@ -3955,6 +4324,7 @@ void sb_pull_library(void (*cb)(int, void *), void *ud) {
 }
 void sb_account_moved(void) {
   acctGen++;
+  libPulled = 0;
   libSyncing = 0;
 }
 

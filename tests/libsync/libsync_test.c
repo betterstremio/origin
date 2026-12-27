@@ -3,6 +3,7 @@
    clock that is behind, times with a fraction. */
 #include "core/net.h"
 #include "core/stremio.h"
+#include "core/upnext.h"
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
@@ -71,6 +72,10 @@ void sp_forget(void) {}
 int device_kids_active(void) {
   return 0;
 }
+static int away;
+int app_away(void) {
+  return away;
+}
 int iptv_is_id(const char *id) {
   return id && !strncmp(id, "iptv:", 5);
 }
@@ -110,11 +115,14 @@ int cache_known(const char *key, long maxAge) {
   (void)maxAge;
   return 0;
 }
+static cJSON *details; /* tt1's, as kept on the disk; NULL: not there */
 unsigned char *cache_read(const char *key, long maxAge, size_t *n) {
-  (void)key;
   (void)maxAge;
-  (void)n;
-  return NULL;
+  if (!details || strcmp(key, "meta:series_tt1"))
+    return NULL;
+  char *s = cJSON_PrintUnformatted(details);
+  *n = strlen(s);
+  return (unsigned char *)s;
 }
 /* ---- the account server: what was asked waits until server_answer ------------------------------------------- */
 static cJSON *account; /* id: item */
@@ -124,7 +132,7 @@ static struct {
   NetCb cb;
   void *ud;
 } asked[64];
-static int nAsked, pages, refuse;
+static int nAsked, pages, refuse, writes;
 unsigned net_post_json(const char *url, const char *json, NetCb cb, void *ud) {
   if (refuse)
     return 0;
@@ -164,9 +172,10 @@ static int answer(int status) { /* the oldest question; 0: none */
     pages++;
     cJSON_ArrayForEach(it, cJSON_GetObjectItem(body, "ids"))
       cJSON_AddItemToArray(res, cJSON_Duplicate(cJSON_GetObjectItem(account, it->valuestring), 1));
-  } else if (!strcmp(path, "datastorePut") && status == 200)
+  } else if (!strcmp(path, "datastorePut") && status == 200 && ++writes)
     cJSON_ArrayForEach(it, cJSON_GetObjectItem(body, "changes")) {
       const char *id = cJSON_GetObjectItem(it, "_id")->valuestring;
+      assert(!cJSON_GetObjectItem(it, "synced")); /* (this device's own note) */
       cJSON_DeleteItemFromObject(account, id);
       cJSON_AddItemToObject(account, id, cJSON_Duplicate(it, 1));
     }
@@ -341,6 +350,260 @@ static void test_no_request(void) {
   sb_forget_local();
 }
 
+/* ---- a series watched on this device and on a phone ---------------------------------------------------------- */
+static cJSON *list_of(int s1, int s2) { /* season 1 of s1 episodes, season 2 of s2 */
+  cJSON *m = cJSON_CreateObject(), *a = cJSON_AddArrayToObject(m, "videos");
+  for (int i = 0; i < s1 + s2; i++) {
+    char id[24];
+    int se = i < s1 ? 1 : 2, ep = i < s1 ? i + 1 : i - s1 + 1;
+    snprintf(id, sizeof id, "tt1:%d:%d", se, ep);
+    cJSON *v = cJSON_CreateObject();
+    cJSON_AddStringToObject(v, "id", id);
+    cJSON_AddNumberToObject(v, "season", se);
+    cJSON_AddNumberToObject(v, "episode", ep);
+    cJSON_AddStringToObject(v, "released", "2020-01-01T00:00:00.000Z");
+    cJSON_AddItemToArray(a, v);
+  }
+  return m;
+}
+static void use_list(int s1, int s2) {
+  cJSON_Delete(details);
+  details = list_of(s1, s2);
+}
+static cJSON *videos(void) {
+  return cJSON_GetObjectItem(details, "videos");
+}
+static cJSON *series(const char *marks, const char *mtime, const char *vid, double offset) {
+  cJSON *it = item("tt1", mtime, offset), *s = cJSON_GetObjectItem(it, "state");
+  int f[32] = { 0 };
+  for (int i = 0; marks[i]; i++)
+    f[i] = marks[i] == '1';
+  char *w = sb_watched_bits(videos(), f);
+  cJSON_AddStringToObject(s, "watched", w);
+  free(w);
+  cJSON_AddStringToObject(s, "lastWatched", mtime);
+  cJSON_ReplaceItemInObject(s, "video_id", cJSON_CreateString(vid));
+  cJSON_ReplaceItemInObject(it, "type", cJSON_CreateString("series"));
+  return it;
+}
+static void check(int line, const cJSON *it, const char *marks, const char *vid, double offset) {
+  int f[32], n = cJSON_GetArraySize(videos());
+  char got[33] = "";
+  sb_watched_map(it, videos(), f);
+  for (int i = 0; i < n; i++)
+    got[i] = f[i] ? '1' : '0';
+  got[n] = 0;
+  const cJSON *s = cJSON_GetObjectItem(it, "state");
+  if (strcmp(got, marks) || strcmp(str(s, "video_id"), vid) || st(it, "timeOffset") != offset) {
+    fprintf(stderr, "line %d: %s %s %.0f, want %s %s %.0f\n", line, got, str(s, "video_id"), st(it, "timeOffset"),
+            marks, vid, offset);
+    abort();
+  }
+}
+#define HERE lib_get("tt1")
+#define THERE cJSON_GetObjectItem(account, "tt1")
+#define BOTH(marks, vid, offset)                \
+  do {                                          \
+    check(__LINE__, HERE, marks, vid, offset);  \
+    check(__LINE__, THERE, marks, vid, offset); \
+  } while (0)
+static void in_step(const char *marks, const char *vid, double offset) { /* signed in and synced, both the same */
+  sign_in();
+  use_list(8, 0);
+  cJSON_AddItemToObject(account, "tt1", series(marks, "2020-01-01T00:00:00.000Z", vid, offset));
+  sb_pull_library(NULL, NULL);
+  answer_all();
+  writes = 0;
+}
+static void phone(const char *marks, long ahead, const char *vid, double offset) {
+  char mt[32];
+  iso(mt, sizeof mt, ahead);
+  cJSON_DeleteItemFromObject(account, "tt1");
+  cJSON_AddItemToObject(account, "tt1", series(marks, mt, vid, offset));
+}
+static void play(const char *vid, double offset) {
+  Item it = { .id = "tt1", .type = "series" };
+  lib_set_progress("tt1", &it, vid, offset, 1500000, 1);
+}
+static void mark(const char *vid, int on) {
+  lib_set_eps_watched(HERE, videos(), &vid, 1, on);
+}
+static void pull(void) {
+  sb_pull_library(NULL, NULL);
+  answer_all();
+}
+static void done(void) {
+  assert(!cJSON_GetObjectItem(HERE, "synced"));
+  sb_forget_local();
+  nAsked = 0;
+}
+static void test_both_changed(void) {
+  /* a phone marked E2 to E4 a moment ago; one save here must not undo it */
+  in_step("10000000", "tt1:1:1", 0);
+  phone("11110000", -300, "tt1:1:4", 0);
+  play("tt1:1:2", 60000);
+  answer_all();
+  BOTH("11110000", "tt1:1:2", 60000);
+  pull();
+  BOTH("11110000", "tt1:1:2", 60000);
+  done();
+  /* the phone marks while this device plays on, and one is unmarked here */
+  in_step("11000000", "tt1:1:2", 0);
+  play("tt1:1:3", 60000);
+  answer_all();
+  phone("11000110", 5, "tt1:1:3", 60000);
+  play("tt1:1:3", 120000);
+  mark("tt1:1:1", 0);
+  answer_all();
+  BOTH("01000110", "tt1:1:3", 120000);
+  done();
+  /* marked here, played on the phone: the marks of here, the place of there */
+  in_step("10000000", "tt1:1:1", 0);
+  phone("10000000", -60, "tt1:1:5", 90000);
+  mark("tt1:1:2", 1);
+  answer_all();
+  BOTH("11000000", "tt1:1:5", 90000);
+  done();
+  /* unmarked on the phone, another marked here */
+  in_step("11110000", "tt1:1:4", 0);
+  phone("11100000", -60, "tt1:1:4", 0);
+  mark("tt1:1:8", 1);
+  answer_all();
+  BOTH("11100001", "tt1:1:4", 0);
+  done();
+  /* saved to My List on the phone, played here */
+  in_step("10000000", "tt1:1:1", 0);
+  phone("10000000", -60, "tt1:1:1", 0);
+  cJSON_ReplaceItemInObject(THERE, "name", cJSON_CreateString("New name"));
+  play("tt1:1:2", 1000);
+  answer_all();
+  assert(!strcmp(str(HERE, "name"), "New name") && !strcmp(str(THERE, "name"), "New name"));
+  done();
+}
+/* no connection while it was watched here: the next sync joins, and sends only once */
+static void test_joined_later(void) {
+  in_step("10000000", "tt1:1:1", 0);
+  play("tt1:1:2", 60000);
+  mark("tt1:1:2", 1);
+  answer(0);
+  answer_all();
+  assert(!writes && cJSON_GetObjectItem(HERE, "synced"));
+  phone("10010000", 60, "tt1:1:4", 5000);
+  pull();
+  assert(writes == 1);
+  BOTH("11010000", "tt1:1:4", 5000); /* (watched there last) */
+  pull();
+  assert(writes == 1);
+  done();
+  /* the phone wrote before this device did: this device's date is the newer one, and theirs is kept all the same */
+  in_step("10000000", "tt1:1:1", 0);
+  phone("10010000", -600, "tt1:1:4", 5000);
+  play("tt1:1:2", 60000);
+  nAsked = 0; /* (the request is lost) */
+  sb_account_moved(); /* (the app starts again) */
+  pull();
+  BOTH("10010000", "tt1:1:2", 60000);
+  done();
+  /* sent, but its answer never came: no join with one's own copy */
+  in_step("10000000", "tt1:1:1", 0);
+  mark("tt1:1:2", 1);
+  answer(200);
+  asked[0].cb = NULL;
+  answer(200);
+  mark("tt1:1:2", 0);
+  answer_all();
+  BOTH("10000000", "tt1:1:1", 0);
+  done();
+}
+/* the episode list is not at hand: neither side is written over, and the next sync with it joins them */
+static void test_no_list(void) {
+  in_step("10000000", "tt1:1:1", 0);
+  phone("10010000", -60, "tt1:1:1", 0);
+  mark("tt1:1:2", 1);
+  cJSON *d = details;
+  details = NULL;
+  writes = 0;
+  answer(200);
+  details = d;
+  assert(!writes);
+  check(__LINE__, HERE, "11000000", "tt1:1:1", 0);
+  check(__LINE__, THERE, "10010000", "tt1:1:1", 0);
+  nAsked = 0;
+  pull();
+  BOTH("11010000", "tt1:1:1", 0);
+  done();
+}
+/* leaving the app: sent at once when the account was looked at a moment before, as no answer may come any more */
+static void test_leaving(void) {
+  in_step("10000000", "tt1:1:1", 0);
+  play("tt1:1:2", 60000);
+  answer_all();
+  away = 1;
+  play("tt1:1:2", 70000);
+  assert(nAsked == 1 && !strcmp(asked[0].path, "datastorePut"));
+  answer_all();
+  away = 0;
+  BOTH("10000000", "tt1:1:2", 70000);
+  done();
+}
+/* the list in hand does not have the last episode seen, and is numbered otherwise: the marks stay for the day it does
+ */
+static void test_other_list(void) {
+  in_step("00000000", "tt1:1:1", 0);
+  use_list(4, 4);
+  phone("11111111", -60, "tt1:2:4", 0);
+  pull();
+  char *was = strdup(str(cJSON_GetObjectItem(HERE, "state"), "watched"));
+  use_list(12, 0);
+  check(__LINE__, HERE, "000000000000", "tt1:2:4", 0);
+  mark("tt1:1:9", 1);
+  mark("tt1:1:10", 1);
+  mark("tt1:1:10", 0);
+  answer_all();
+  BOTH("000000001000", "tt1:2:4", 0);
+  assert(!strcmp(str(cJSON_GetObjectItem(THERE, "state"), "watched"), was));
+  /* another app writes the title and drops what it does not know: this device still has it */
+  writes = 0;
+  cJSON_DeleteItemFromObject(cJSON_GetObjectItem(THERE, "state"), "watchedEpisodes");
+  char mt[32];
+  iso(mt, sizeof mt, 100);
+  cJSON_ReplaceItemInObject(THERE, "_mtime", cJSON_CreateString(mt));
+  pull();
+  check(__LINE__, HERE, "000000001000", "tt1:2:4", 0);
+  pull();
+  assert(!writes); /* (nothing to send again and again) */
+  use_list(4, 4);
+  check(__LINE__, HERE, "11111111", "tt1:2:4", 0);
+  free(was);
+  done();
+}
+/* "Mark as watched" on the whole series by mistake, and again to take it back */
+static void test_undo(void) {
+  in_step("11111000", "tt1:1:6", 750000);
+  cJSON *was = cJSON_Duplicate(cJSON_GetObjectItem(HERE, "state"), 1);
+  for (int i = 0; i < 2; i++) { /* (also a second time) */
+    lib_set_series_aired(HERE, videos(), 1);
+    if (i)
+      answer_all();
+    check(__LINE__, HERE, "11111111", "tt1:1:6", 0);
+    lib_set_series_aired(HERE, videos(), 0);
+    assert(cJSON_Compare(cJSON_GetObjectItem(HERE, "state"), was, 1));
+    answer_all();
+    BOTH("11111000", "tt1:1:6", 750000);
+  }
+  cJSON_Delete(was);
+  /* something watched in between: no way back, they are all unmarked as asked */
+  lib_set_series_aired(HERE, videos(), 1);
+  play("tt1:1:7", 1000);
+  lib_set_series_aired(HERE, videos(), 0);
+  answer_all();
+  BOTH("00000000", "tt1:1:7", 1000);
+  lib_set_series_aired(HERE, videos(), 0);
+  BOTH("00000000", "tt1:1:7", 1000);
+  answer_all();
+  done();
+}
+
 int main(void) {
   root = cJSON_CreateObject();
   test_large();
@@ -350,6 +613,13 @@ int main(void) {
   test_whole_times();
   test_added();
   test_no_request();
+  test_both_changed();
+  test_joined_later();
+  test_no_list();
+  test_leaving();
+  test_other_list();
+  test_undo();
+  cJSON_Delete(details);
   cJSON_Delete(account);
   cJSON_Delete(root);
   puts("library sync passed");

@@ -10,5 +10,5 @@ esac
 cc -std=c11 -D_GNU_SOURCE -ffunction-sections -fdata-sections -O1 -g ${SB_ASAN:+-fsanitize=address,undefined} \
   -I"$ROOT/src" -I"$ROOT/third_party/cjson" $(sdl2-config --cflags) -I"$(sdl2-config --prefix)/include" \
   "$ROOT/tests/libindex/libindex_test.c" "$ROOT/src/core/stremio.c" "$ROOT/src/core/videos.c" "$ROOT/src/core/addons.c" \
-  "$ROOT/third_party/cjson/cJSON.c" "$dead_strip" -lm -o "$OUT/libindex_test"
+  "$ROOT/src/core/upnext.c" "$ROOT/src/core/reltime.c" "$ROOT/third_party/cjson/cJSON.c" "$dead_strip" -lz -lm -o "$OUT/libindex_test"
 "$OUT/libindex_test"

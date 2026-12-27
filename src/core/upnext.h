@@ -53,6 +53,16 @@ int sb_eps_season(const cJSON *videos, const int *flags, int season, time_t now,
 int *sb_video_order(const cJSON *videos, int *count);
 /* the bitfield string for videos[i] watched as flags[i]; the caller frees it. NULL: no memory */
 char *sb_watched_bits(const cJSON *videos, const int *flags);
+#define EP_ID_MAX 160
+/* that string in the place of `was`, what the title holds now. The marks of episodes this list does not have are kept.
+   1: *out is the caller's to free, and gone the id of an episode seen that no bit can say any more (empty: none);
+   0: `was` has marks that cannot be read in this list: it must stay as it is; -1: no memory */
+int sb_watched_replace(const char *was, const cJSON *videos, const int *flags, char **out, char gone[EP_ID_MAX]);
+/* two devices' marks of a title made one. base: what both had before (NULL: not known, all the marks of both are
+   kept); an episode changed here since then is as here, any other as there. aside[i] (one per video): marked here, and
+   to be kept by its id, as the marks there cannot be read in this list. 1, 0: cannot be joined in this list, -1 */
+int sb_watched_join(const char *here, const char *there, const char *base, const cJSON *videos, char **out, int *aside,
+                    char gone[2][EP_ID_MAX]);
 /* flags[i] (zeroed here) for videos[i]: watched per the library item's bitfield, "nvEps" and "watchedEpisodes" */
 void sb_watched_map(const cJSON *lit, const cJSON *videos, int *flags);
 /* the bitfield string has at least one episode marked (an all-clear one, as unmarking leaves, has none) */

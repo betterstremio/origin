@@ -640,6 +640,118 @@ static void test_other_writers(void) {
   free(w);
   cJSON_Delete(v);
 }
+/* what stremio-core reads in a list (ref_map) of a string this app wrote */
+static void check_core(const char *what, const char *str, const char *list, const char *want) {
+  cJSON *v = list_of(list), *l = cJSON_CreateObject();
+  int f[64], n = cJSON_GetArraySize(v);
+  cJSON_AddStringToObject(cJSON_AddObjectToObject(l, "state"), "watched", str ? str : "");
+  ref_map(l, v, f);
+  for (int i = 0; i < n; i++)
+    CHECK(f[i] == (want[i] == '1'), "%s: stremio-core reads episode %d as %d", what, i, f[i]);
+  cJSON_Delete(l);
+  cJSON_Delete(v);
+}
+#define FULL "1:1 1:2 1:3 1:4 2:1 2:2 2:3 2:4"
+/* marks made with one list, read and written with another: none is lost, none lands on another episode */
+static void test_list_changed(void) {
+  char *w, gone[EP_ID_MAX];
+  int f[16];
+  cJSON *all = item_of("tt1:2:4", 8, (const unsigned char[]){ 0xff }, 1);
+  const char *was = js_str(js_obj(all, "state"), "watched", "");
+  /* the last one seen left the list: as many come before it, so the others are read, and it is kept by its id */
+  cJSON *v = list_of("1:1 1:2 1:3 1:4 2:1 2:2 2:3 3:1");
+  check_flags("the last one seen is gone", all, v, "11111110");
+  sb_watched_map(all, v, f);
+  CHECK(sb_watched_replace(was, v, f, &w, gone) == 1 && !strcmp(gone, "tt1:2:4"), "gone: %s", gone);
+  check_core("the last one seen is gone", w, "1:1 1:2 1:3 1:4 2:1 2:2 2:3 3:1", "11111110");
+  free(w);
+  cJSON_Delete(v);
+  /* numbered otherwise: eleven episodes come before a "2:4", not seven. Nothing is read, and nothing written */
+  v = list_of("1:1 1:2 1:3 1:4 1:5 1:6 1:7 1:8 2:1 2:2 2:3");
+  check_flags("another numbering", all, v, "00000000000");
+  CHECK(sb_watched_replace(was, v, f, &w, gone) == 0 && !w, "another numbering is written over");
+  cJSON_Delete(v);
+  v = list_of("a b c");
+  CHECK(sb_watched_replace(was, v, f, &w, gone) == 0 && !w, "a list with other ids is written over");
+  CHECK(sb_watched_replace("tt1:1:1:1:garbage", v, f, &w, gone) == 0 && !w, "a broken one is written over");
+  memset(f, 0, sizeof f);
+  CHECK(sb_watched_replace("", v, f, &w, gone) == 1 && w, "none yet");
+  free(w);
+  cJSON *none = item_of("tt1:1:1", 1, (const unsigned char[]){ 0 }, 1);
+  CHECK(sb_watched_replace(js_str(js_obj(none, "state"), "watched", ""), v, f, &w, gone) == 1 && w, "none marked");
+  free(w);
+  cJSON_Delete(none);
+  cJSON_Delete(v);
+  /* an addon that leaves season 1 out: season 2 is read, and season 1 keeps its marks */
+  v = list_of("2:1 2:2 2:3 2:4 2:5");
+  check_flags("season 1 left out", all, v, "11110");
+  static const struct {
+    int f[5];
+    const char *full;
+  } C[] = { { { 1, 1, 1, 1, 1 }, "111111111" },
+            { { 0, 1, 0, 0, 0 }, "111101000" },
+            { { 0, 0, 0, 0, 0 }, "111100000" } };
+  for (size_t i = 0; i < sizeof C / sizeof *C; i++) {
+    CHECK(sb_watched_replace(was, v, C[i].f, &w, gone) == 1 && !gone[0], "season 1 left out");
+    check_core("season 1 is back", w, FULL " 2:5", C[i].full);
+    free(w);
+  }
+  cJSON_Delete(v);
+  /* a first season added in front: the marks move with their episodes */
+  cJSON *two = item_of("tt1:2:4", 4, (const unsigned char[]){ 0x0b }, 1);
+  v = list_of(FULL);
+  check_flags("season 1 added", two, v, "00001101");
+  sb_watched_map(two, v, f);
+  f[0] = 1;
+  CHECK(sb_watched_replace(js_str(js_obj(two, "state"), "watched", ""), v, f, &w, gone) == 1, "season 1 added");
+  check_core("season 1 added", w, FULL, "10001101");
+  free(w);
+  cJSON_Delete(two);
+  cJSON_Delete(v);
+  cJSON_Delete(all);
+}
+static char *marks_of(const char *list, const char *on) {
+  cJSON *v = list_of(list);
+  int f[16];
+  for (int i = 0; on[i]; i++)
+    f[i] = on[i] == '1';
+  char *w = sb_watched_bits(v, f);
+  cJSON_Delete(v);
+  return w;
+}
+/* two devices' marks: `hl` the list this one's were made with, `tl` the other's; read with the list `l` */
+static void joined(const char *l, const char *hl, const char *h, const char *tl, const char *t, const char *b, int want,
+                   const char *marks, const char *beside, int line) {
+  char *hs = marks_of(hl, h), *ts = marks_of(tl, t), *bs = b ? marks_of(hl, b) : NULL, *w, gone[2][EP_ID_MAX];
+  cJSON *v = list_of(l);
+  int aside[16];
+  int r = sb_watched_join(hs, ts, bs, v, &w, aside, gone);
+  CHECK(r == want && (r == 1) == (w != NULL), "line %d: joined %d", line, r);
+  if (r == 1)
+    check_core("joined", w, marks[0] == '=' ? tl : FULL, marks[0] == '=' ? t : marks);
+  for (int i = 0; r == 1 && beside[i]; i++)
+    CHECK(aside[i] == (beside[i] == '1'), "line %d: beside %d", line, i);
+  free(w);
+  free(hs);
+  free(ts);
+  free(bs);
+  cJSON_Delete(v);
+}
+#define JOINED(...) joined(__VA_ARGS__, __LINE__)
+static void test_join(void) {
+  const char *S2 = "2:1 2:2 2:3 2:4", *TWELVE = "1:1 1:2 1:3 1:4 1:5 1:6 1:7 1:8 1:9 1:10 1:11 1:12";
+  JOINED(FULL, FULL, "11000000", FULL, "10010000", NULL, 1, "11010000", "00000000"); /* nothing known: all of both */
+  JOINED(FULL, FULL, "11000000", FULL, "10010000", "10000000", 1, "11010000", "00000000");
+  JOINED(FULL, FULL, "01000000", FULL, "11010000", "11000000", 1, "01010000", "00000000"); /* unmarked here */
+  JOINED(FULL, FULL, "11100000", FULL, "01000000", "11000000", 1, "01100000", "00000000"); /* unmarked there */
+  JOINED(FULL, S2, "1100", FULL, "11110000", "1000", 1, "11110100", "00000000"); /* this one's list was short */
+  JOINED(S2, S2, "0110", FULL, "11110001", NULL, 1, "11110111", "0000"); /* and still is: season 1 stays */
+  JOINED(S2, FULL, "11110100", S2, "0010", NULL, 1, "11110110", "0000"); /* the other's was */
+  /* theirs is of a list unknown here: it stays, this one's go beside it */
+  JOINED(FULL, FULL, "11000000", TWELVE, "111111111000", "10000000", 1, "=", "01000000");
+  /* this one's cannot be read any more */
+  JOINED(FULL, TWELVE, "111111111000", FULL, "11000000", NULL, 0, "", "");
+}
 /* a series of 1500 episodes: what was seen past number 1024 is read, kept and written back */
 static void test_long_series(void) {
   enum { N = 1500 };
@@ -914,6 +1026,8 @@ int main(void) {
   test_air_day();
   test_equivalence();
   test_other_writers();
+  test_list_changed();
+  test_join();
   test_long_series();
   test_huge_title();
   test_invalidation();

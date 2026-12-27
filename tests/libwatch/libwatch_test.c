@@ -12,6 +12,7 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include <SDL2/SDL_timer.h>
 
 static cJSON *lib, *dismissed, *addons; /* addons: NULL, the default one, which knows "tt" ids only */
 static const char *cwUpcoming;
@@ -39,6 +40,18 @@ int store_set_node(const char *key, cJSON *n) {
 }
 void store_touch_lazy(void) {
   serial++;
+}
+int app_away(void) {
+  return 0;
+}
+unsigned char *cache_read(const char *key, long maxAge, size_t *n) {
+  (void)key;
+  (void)maxAge;
+  (void)n;
+  return NULL;
+}
+Uint32 SDL_GetTicks(void) {
+  return 0;
 }
 void nv_push_soon(void) {}
 int sp_local_only(void) {
@@ -197,7 +210,11 @@ static void long_series(void) {
   assert(!lib_series_watched(l, videos));
   lib_set_series_aired(l, videos, 1); /* Watched on the whole series: all of it, and the button then offers to undo */
   assert(lib_series_watched(l, videos));
-  lib_set_series_aired(l, videos, 0);
+  bits = sb_watched_bits(videos, f);
+  lib_set_series_aired(l, videos, 0); /* back to those seen before */
+  assert(!strcmp(cJSON_GetObjectItem(s, "watched")->valuestring, bits));
+  free(bits);
+  lib_set_series_aired(l, videos, 0); /* (not just marked: all of them) */
   assert(!sb_watched_bits_any(cJSON_GetObjectItem(s, "watched")->valuestring));
   cJSON_Delete(l);
   cJSON_Delete(videos);
