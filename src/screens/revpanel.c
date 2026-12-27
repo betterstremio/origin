@@ -1410,7 +1410,8 @@ static void draw_right(float x, float top, float bottom, int rtl) {
         ph_text(tx, cy + 64, RW - 32, 2, 23, CM_LH, al);
       }
     } else if (trakt_has_key())
-      text_draw(T("No comments yet"), tx, y + 6, 24, 400, WHITE_A(150), 0, RW, al);
+      text_draw(T(reviews_missing(R.rv) ? "The comments couldn’t be loaded. Trying again shortly" : "No comments yet"),
+                tx, y + 6, 24, 400, WHITE_A(150), 0, RW, al);
     else { /* no Trakt id yet: a card in the comments' place, OK on it shows the code for the phone */
       int f = R.zone == 1;
       float h = 32 + text_line_height(26) + 6 + 2 * 28, kx = rtl ? x + RW - 24 - 36 : x + 24,
