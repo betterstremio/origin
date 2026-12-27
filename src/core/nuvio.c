@@ -1810,6 +1810,15 @@ static void job_tick(Job *j) {
   fill_names();
   job_end(j, 1);
 }
+int nv_push_now(void) {
+  if (pushAt > 0 && !J) {
+    pushAt = 0;
+    nv_sync_library(NULL, NULL);
+  }
+  if (J)
+    job_tick(J);
+  return J != NULL;
+}
 void nv_tick(void) {
   double now = SDL_GetTicks() / 1000.0;
   if (J)

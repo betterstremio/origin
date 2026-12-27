@@ -50,6 +50,7 @@ unsigned net_delivered(void); /* how many it has delivered: a resting loop draws
 struct cJSON *net_json(const unsigned char *body);
 void net_json_free(struct cJSON *j); /* a parsed answer freed off the drawing thread */
 int net_pending(void);
+int net_sending(void); /* of them, those with something to send: a place, a mark, the library */
 /* TMDB through an ISP block (net.c, "ISP blocks"; TMDB's hosts alone): 0 nothing seen, 1 this network's DNS answer for
    a TMDB host did not connect and a DNS-over-HTTPS answer is used, 2 a TMDB host does not answer at all for now
    (skipped for 5 minutes) */

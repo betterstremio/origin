@@ -831,6 +831,34 @@ static void crash_stack(void) {
   }
 }
 #endif
+/* The app is quitting. A film that is open is closed as with Back: its place is on the disk, and it goes to the
+   account, which during a film hears of it once a minute only. The window goes at once; what is on its way gets a
+   moment. */
+#if SB_WINDOWED
+#define LEAVE_MS 3000u
+#else
+#define LEAVE_MS 1000u
+#endif
+static void leave_film(SDL_Window *win) {
+  if (player_open())
+    player_close();
+  store_flush();
+  int left = nv_push_now() || net_sending();
+  if (!left || getenv("SB_SHOT_EXIT"))
+    return;
+#if SB_WINDOWED
+  SDL_HideWindow(win);
+#else
+  (void)win;
+#endif
+  Uint32 t0 = SDL_GetTicks();
+  while (left && SDL_GetTicks() - t0 < LEAVE_MS) {
+    SDL_Delay(5);
+    net_pump();
+    left = nv_push_now() || net_sending();
+  }
+  fprintf(stderr, "[exit] %s after %u ms\n", left ? "not all was sent" : "everything sent", SDL_GetTicks() - t0);
+}
 int main(int argc, char **argv) {
   clock_gettime(CLOCK_MONOTONIC, &bootT0);
   scrollin_launch_params(argc, argv);
@@ -2282,6 +2310,7 @@ int main(int argc, char **argv) {
     }
   }
   fprintf(stderr, "[exit] after %d frames\n", frame);
+  leave_film(win);
   partyapp_stop();
   downloads_shutdown();
   p2p_shutdown(); /* the engine's threads end and its buffer files go */
