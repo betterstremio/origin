@@ -174,6 +174,17 @@ void ios_ui_immersive(SDL_Window *w, int on) {
    row, in points; alpha 0 hides it. The film's sound is mpv's AudioUnit, which follows the route picked; the picture
    stays on the device (a TV gets it by Screen Mirroring, which the app leaves to the system) */
 static AVRoutePickerView *picker;
+static atomic_int soundAway;
+int ios_ui_route_sound_only(void) {
+  return atomic_exchange(&soundAway, 0);
+}
+static void route_changed(void) { /* on the main queue */
+  if (UIScreen.mainScreen.captured) /* (mirrored: the picture is there too) */
+    return;
+  for (AVAudioSessionPortDescription *p in AVAudioSession.sharedInstance.currentRoute.outputs)
+    if ([p.portType isEqualToString:AVAudioSessionPortAirPlay])
+      atomic_store(&soundAway, 1);
+}
 void ios_ui_route_picker(SDL_Window *w, float x, float y, float size, float alpha) {
   UIWindow *uw = ui_window(w);
   on_main(^{
@@ -182,6 +193,12 @@ void ios_ui_route_picker(SDL_Window *w, float x, float y, float size, float alph
       picker = [[AVRoutePickerView alloc] initWithFrame:CGRectZero];
       picker.tintColor = UIColor.whiteColor;
       [v addSubview:picker];
+      [NSNotificationCenter.defaultCenter addObserverForName:AVAudioSessionRouteChangeNotification
+                                                      object:nil
+                                                       queue:NSOperationQueue.mainQueue
+                                                  usingBlock:^(NSNotification *n) {
+                                                    route_changed();
+                                                  }];
     }
     if (!picker)
       return;

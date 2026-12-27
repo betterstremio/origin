@@ -39,6 +39,7 @@ int ios_ui_open_url(const char *url);
 int ios_ui_text_pct(void);
 int ios_ui_open_if_handled(const char *url);
 void ios_ui_route_picker(SDL_Window *w, float x, float y, float size, float alpha);
+int ios_ui_route_sound_only(void);
 
 static void mkdirs(const char *p) {
   char b[1024];
@@ -212,6 +213,9 @@ void plat_immersive(int on) {
 }
 void plat_haptic(int kind) {
   ios_ui_haptic(kind);
+}
+int plat_route_sound_only(void) {
+  return ios_ui_route_sound_only();
 }
 void plat_route_picker(float x, float y, float size, float canvasW, float alpha) {
   static float lx, ly, ls, la;

@@ -12911,6 +12911,11 @@ static void route_picker_tick(void) {
   if (P.open && !P.closing && form_touch() && P.live && P.artA.v < 0.999f && !saver_covers())
     a = P.in.v * P.phA.v * P.phS.v * (1 - P.phM.v);
   plat_route_picker(PHG.air.x, PHG.air.y, PHG.air.w, SB_W, a > 0.01f ? a : 0);
+  static int said; /* (once until the app is closed: whoever picks a speaker knows) */
+  if (plat_route_sound_only() && P.open && !P.closing && !said) {
+    said = 1;
+    toast(T("AirPlay sends only the sound. For the picture on a TV, use Screen Mirroring in Control Center"), 7000, NULL);
+  }
 }
 #endif
 /* the shades: black 66 % at the top, 30 % from 24 % to 56 % of the height, 82 % at the bottom */

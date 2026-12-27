@@ -209,6 +209,8 @@ void plat_gesture_insets(int *left, int *top, int *right, int *bottom); /* the s
 /* the system's AirPlay button over the film's top row (target.h; iOS): its square at x, y, size in the canvas' units
    (canvasW wide), alpha 0 hides it. Called every frame; only a change reaches the system */
 void plat_route_picker(float x, float y, float size, float canvasW, float alpha);
+/* 1, once: the sound has just gone to an AirPlay device and the picture is still on this screen alone */
+int plat_route_sound_only(void);
 #endif
 /* the system took the finger away (Android's ACTION_CANCEL, which SDL reports as lifts): the platform pushes an SDL
    user event of this type, ahead of those lifts. 0 where there is none (it then never matches an event) */
