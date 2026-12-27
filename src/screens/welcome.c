@@ -74,6 +74,7 @@
 #define TI_LH 78.0f
 #define LE_PX 34
 #define LE_LH 48.0f
+#define LE_MAX 6 /* the lead's most lines: the keys page's ends with where to add a key later */
 #define PO_PX 32
 #define PO_LH 42.0f
 #define CHIP 60.0f
@@ -182,6 +183,7 @@ static struct {
   Tween dot, focus, knob;
   Nudge nudge;
   unsigned lg;
+  float hintW; /* the widest row of keys at the bottom of the tour's pages */
   char speed[200];
   double doneAt;
   int speedFail;
@@ -1995,14 +1997,47 @@ static float colX(void) {
 static float frameX(void) {
   return app_rtl() ? MX : SB_W - MX - FW;
 }
+/* a key and its words, with the space beside them, as hints() draws them */
+static float hint_w(const char *s) {
+  return (38 + 10 + text_width(s, 22, 600, 0) + 44) * 1.25f;
+}
+/* the most that hints() takes on any page of the tour, in this language */
+static float hints_most(void) {
+  float most = 0;
+  for (int i = 0; i < W.n; i++) {
+    int last = i == W.n - 1;
+    float w = hint_w(T("Next"));
+    if (W.p[i].pv == PV_YOURKEYS)
+      w = fmaxf(w, fmaxf(hint_w(T("Show the code")), SB_WINDOWED ? hint_w(T("Add the key")) : 0));
+    if (W.p[i].pv == PV_THANKS)
+      w = fmaxf(w, fmaxf(hint_w(T("Buy me a coffee")), hint_w(T("Star on GitHub"))));
+    if (W.p[i].ctl)
+      w = fmaxf(w, fmaxf(hint_w(T("Turn on")), hint_w(T("Measuring\xe2\x80\xa6"))));
+    most = fmaxf(most, w + (last ? hint_w(T("Close")) : hint_w(T("Next page")) + hint_w(T("Skip"))));
+  }
+  return most;
+}
+/* the row of dots, whichever is the page: R their radius, STEP from one to the next, L the current page's pill */
+#define DOT_R 6.0f
+#define DOT_STEP 26.0f
+#define DOT_L 43.2f
+/* the dots are in the middle of the page, or under the words where the keys would reach them: one place on every page
+ */
+static float dots_x(void) {
+  float half = ((W.n - 1) * DOT_STEP + DOT_L) / 2;
+  if (SB_W / 2 + half <= SB_W - MX - W.hintW)
+    return SB_W / 2;
+  return app_rtl() ? SB_W - MX - half : MX + half;
+}
 static void measure(void) {
   if (W.lg == i18n_gen())
     return;
   W.lg = i18n_gen();
+  W.hintW = hints_most();
   for (int i = 0; i < W.n; i++) {
     Page *p = &W.p[i];
     p->nt = text_wrap_count(T(p->title), COLW, 2, TI_PX, 800, -1.4f);
-    p->nl = p->lead[0] ? text_wrap_count(T(p->lead), COLW, 3, LE_PX, 500, 0) : 0;
+    p->nl = p->lead[0] ? text_wrap_count(T(p->lead), COLW, LE_MAX, LE_PX, 500, 0) : 0;
     for (int b = 0; b < p->nb; b++)
       p->nbl[b] =
           text_wrap_count(T(p->b[b]), COLW - CHIP - 24 - (p->ctl && b == p->nb - 1 ? 90 : 0), 3, PO_PX, 700, -0.2f);
@@ -2088,7 +2123,7 @@ static void words(int i, float a, float dx) {
   } else {
     if (p->nl) {
       y += 20;
-      text_draw_wrapped(T(p->lead), x, y, COLW, 3, LE_PX, 500, WHITE_A(225), 0, al, LE_LH);
+      text_draw_wrapped(T(p->lead), x, y, COLW, LE_MAX, LE_PX, 500, WHITE_A(225), 0, al, LE_LH);
       y += p->nl * LE_LH;
     }
     y += 40;
@@ -2198,7 +2233,7 @@ static void frame_draw(int slot, float a, float dx) {
 static void page_dots(float cx, float y) {
   if (W.n < 2)
     return;
-  float r = 6, d = 2 * r, L = 3.6f * d, sp = 26 - d, w[MAXP], tot = 0, cur = W.dot.v;
+  float r = DOT_R, d = 2 * r, L = DOT_L, sp = DOT_STEP - d, w[MAXP], tot = 0, cur = W.dot.v;
   int n = W.n;
   for (int i = 0; i < n; i++) {
     float k = 1 - fabsf(i - cur);
@@ -2561,7 +2596,7 @@ static void draw(void) {
   }
   gfx_ring(fx, FY, FW, FH, FR, 1.5f, WHITE_A(34));
   gfx_offset_pop();
-  page_dots(SB_W / 2, BOTY);
+  page_dots(dots_x(), BOTY);
   hints(1);
   gfx_opacity_pop();
 }

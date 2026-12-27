@@ -716,7 +716,7 @@ static struct {
   int pinch, pinchDone; /* two fingers down; the step made, nothing more until they lift */
   float pinchSpan0;
   int rpSide; /* the double-tap ripple: -1 left, 1 right */
-  char rpTot[32], rpTime[16], toL1[32], toL2[64];
+  char rpTot[32], rpTime[16], toL1[32], toL2[128];
   double rpUntil, toUntil;
   Mo rpA, rpG, hudA, chipA, toA;
 } GS;
@@ -13469,15 +13469,18 @@ static void ph_gest_draw(void) {
   /* the pinch's toast, in the middle */
   if (GS.toA.v > 0.01f) {
     int p1 = ph_px(14), p2 = ph_px(12);
-    float tw = fmaxf(text_width(GS.toL1, p1, 600, 0), text_width(GS.toL2, p2, 400, 0)),
-          th = text_line_height(p1) + d + text_line_height(p2), h = fmaxf(24 * d, th) + 24 * d,
+    float room = W - (18 + 24 + 12 + 22 + 24) * d; /* (a small phone with large text: the second line wraps) */
+    int n2 = text_wrap_count(GS.toL2, room, 3, p2, 400, 0);
+    float tw = fminf(fmaxf(text_width(GS.toL1, p1, 600, 0), text_width(GS.toL2, p2, 400, 0)), room),
+          th = text_line_height(p1) + d + n2 * text_line_height(p2), h = fmaxf(24 * d, th) + 24 * d,
           w = 18 * d + 24 * d + 12 * d + tw + 22 * d, x = (W - w) / 2, y = (H - h) / 2;
     gfx_opacity_push(GS.toA.v);
     ph_pill(x, y, w, h);
     icon_draw("p_asp", x + 18 * d, y + (h - 24 * d) / 2, 24 * d, WHITE_A(255));
     float tx = x + 18 * d + 24 * d + 12 * d, ty = y + (h - th) / 2;
     text_draw(GS.toL1, tx, ty, p1, 600, WHITE_A(255), 0, 0, ALIGN_LEFT);
-    text_draw(GS.toL2, tx, ty + text_line_height(p1) + d, p2, 400, WHITE_A(184), 0, 0, ALIGN_LEFT);
+    text_draw_wrapped(GS.toL2, tx, ty + text_line_height(p1) + d, tw + 1, 3, p2, 400, WHITE_A(184), 0, ALIGN_LEFT,
+                      text_line_height(p2));
     gfx_opacity_pop();
   }
 }

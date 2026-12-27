@@ -32,7 +32,7 @@ int nv_profile_count(void);
    catalogue has not come yet: the colour and initial then */
 typedef struct {
   int index;
-  char name[64];
+  char name[96]; /* (the PIN pad also shows a sentence here: "Parent PIN for this TV", two bytes a letter in Russian) */
   unsigned color;
   int pin;
   int primaryAddons;

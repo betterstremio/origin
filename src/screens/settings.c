@@ -4640,8 +4640,29 @@ static void preview_look(float x, float y, float w, const char *mode) {
 }
 /* About: the app's icon, name, version and update state, then what the new version brings */
 #define AB_ICO 140.0f
+static const char *about_state(void) {
+  const char *av = update_avail();
+  int st = update_state();
+  return av                   ? T1("Version {v} is available", "v", av)
+         : st == UPD_CHECKING ? T("Checking for updates…")
+         : st == UPD_ERROR    ? T("Could not check for updates")
+                              : T("Up to date");
+}
+static float about_state_w(void) {
+  return 40 + text_width(about_state(), 26, 700, 0);
+}
+static float about_new_w(void) { /* the What's new button */
+  return 40 + 26 + 10 + text_width(T("What\xe2\x80\x99s new"), 26, 700, 0);
+}
+static int about_two_rows(void) { /* the button goes under the state where the two are too long for one line */
+  return about_state_w() + 14 + about_new_w() > CLW - 30 - AB_ICO - 30 - 30;
+}
+static float about_bh(void) { /* the words beside the icon */
+  float sh = 16 + text_line_height(26);
+  return text_line_height(46) + 4 + text_line_height(28) + 14 + sh + (about_two_rows() ? 12 + sh : 0);
+}
 static float about_hd(void) {
-  float b = text_line_height(46) + 4 + text_line_height(28) + 14 + 16 + text_line_height(26);
+  float b = about_bh();
   return b > AB_ICO ? b : AB_ICO;
 } /* the head: icon and words, centred */
 static float about_h(void) {
@@ -4675,7 +4696,6 @@ static void preview_about(float x, float y, float w) {
   int rtl = app_rtl(), al = rtl ? ALIGN_RIGHT : ALIGN_LEFT;
   float h = about_h();
   const char *av = update_avail();
-  int st = update_state();
   gfx_rrect(x, y, w, h, 18, RGB(0x1c, 0x1a, 0x24));
   static char icon[1100];
   if (!icon[0])
@@ -4684,24 +4704,25 @@ static void preview_about(float x, float y, float w) {
   GLuint t = img_get(icon, 256, 256, &asp);
   if (t)
     gfx_image(t, ix, y + 28 + (about_hd() - AB_ICO) / 2, AB_ICO, AB_ICO, 0, WHITE_A(255), 0, 0, 1, 1);
-  const char *stt = av                   ? T1("Version {v} is available", "v", av)
-                    : st == UPD_CHECKING ? T("Checking for updates…")
-                    : st == UPD_ERROR    ? T("Could not check for updates")
-                                         : T("Up to date");
-  float sh = 16 + text_line_height(26), bh = text_line_height(46) + 4 + text_line_height(28) + 14 + sh, hd = about_hd(),
-        ty = y + 28 + hd / 2 - bh / 2, tx = rtl ? ix - 30 : ix + AB_ICO + 30;
+  const char *stt = about_state();
+  float sh = 16 + text_line_height(26), ty = y + 28 + about_hd() / 2 - about_bh() / 2,
+        tx = rtl ? ix - 30 : ix + AB_ICO + 30;
   text_draw("Origin", tx, ty, 46, 800, WHITE_A(255), -0.8f, 0, al);
   ty += text_line_height(46) + 4;
   text_draw(T1("Version {v}", "v", update_current()[0] ? update_current() : "…"), tx, ty, 28, 500, WHITE_A(200), 0, 0,
             al);
   ty += text_line_height(28) + 14;
-  float sw = 40 + text_width(stt, 26, 700, 0), sx = rtl ? tx - sw : tx;
+  float sw = about_state_w(), sx = rtl ? tx - sw : tx;
   gfx_rrect(sx, ty, sw, sh, sh / 2, av ? ACC : WHITE_A(24));
   text_draw(stt, sx + 20, ty + sh / 2 - text_line_height(26) / 2.0f, 26, 700, av ? ACC_FG : WHITE_A(230), 0, 0,
             ALIGN_LEFT);
   {
     const char *wl = T("What\xe2\x80\x99s new");
-    float ww = 40 + 26 + 10 + text_width(wl, 26, 700, 0), wx = rtl ? sx - 14 - ww : sx + sw + 14;
+    float ww = about_new_w(), wx = rtl ? sx - 14 - ww : sx + sw + 14;
+    if (about_two_rows()) {
+      wx = rtl ? tx - ww : tx;
+      ty += sh + 12;
+    }
     int f = wnBtn; /* the version's page again */
     if (f) {
       gfx_rrect(wx, ty, ww, sh, sh / 2, ACC);
@@ -5512,7 +5533,7 @@ static void draw(void) {
       if (S.optY[i] + S.optH[i] < vis0 || S.optY[i] > vis1)
         continue; /* only what can be seen */
       float ry = S.optY[i] + S.ra[i].dy.v;
-      int f = inZ && i == S.idx;
+      int f = inZ && i == S.idx && !wnBtn;
       if (S.zone != 2 && S.cat == S.shown)
 #if SB_PRECISE_POINTER_NAV
         hit_act(clx, ry, CLW, S.optH[i], settings_click, i, SCROLL_OPTIONS);
