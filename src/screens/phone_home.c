@@ -750,7 +750,7 @@ static void retry_act(int a, int b) {
    the TV; returns the height taken */
 static float offline_draw(int why, int retrying, float y) {
   float tw = SB_W - 2 * PH_M - 16;
-  text_draw(T("No connection"), SB_W / 2, y, PH_TX_ROW + 5, 700, PH_TXT, 0, SB_W - 2 * PH_M, ALIGN_CENTER);
+  text_draw(board_offline_title(why), SB_W / 2, y, PH_TX_ROW + 5, 700, PH_TXT, 0, SB_W - 2 * PH_M, ALIGN_CENTER);
   const char *why_s = retrying ? "" : board_offline_reason(why);
   int nl = text_draw_wrapped(why_s, SB_W / 2, y + 36, tw, 4, PH_TX_BODY, 400, PH_TXT2, 0, ALIGN_CENTER, 0);
   float by = y + 36 + (nl > 2 ? nl : 2) * text_line_height(PH_TX_BODY) + 16;
@@ -800,11 +800,14 @@ static void draw_page(void) {
     y = ey + offline_draw(why, retrying, ey);
   } else if (kind == 1 && board_disc_type() == 3 && board_ph_empty(kind)) {
     float ey = y0 + th + 120;
-    text_draw(T("No catalogues yet"), SB_W / 2, ey, PH_TX_ROW + 5, 700, PH_TXT, 0, SB_W - 2 * PH_M, ALIGN_CENTER);
+    int none = board_ph_empty(kind) == 1;
+    text_draw(none ? T("No catalogues yet") : T("Nothing found."), SB_W / 2, ey, PH_TX_ROW + 5, 700, PH_TXT, 0,
+              SB_W - 2 * PH_M, ALIGN_CENTER);
     const char *hid = board_catalogue_hidden();
-    text_draw_wrapped(hid ? hid
-                          : T("Addons you install in Stremio or Nuvio show their catalogues here. Collections you "
-                              "import show here too."),
+    text_draw_wrapped(!none ? ""
+                      : hid ? hid
+                            : T("Addons you install in Stremio or Nuvio show their catalogues here. Collections you "
+                                "import show here too."),
                       SB_W / 2, ey + 36, SB_W - 2 * PH_M - 16, 4, PH_TX_BODY, 400, PH_TXT2, 0, ALIGN_CENTER, 0);
     y = ey + 160;
   } else if (kind == 2 && board_col_note()) {
@@ -812,7 +815,7 @@ static void draw_page(void) {
     text_draw_wrapped(board_col_note(), SB_W / 2, ey, SB_W - 2 * PH_M - 16, 4, PH_TX_BODY, 600, PH_TXT, 0, ALIGN_CENTER,
                       0);
     y = ey + 160;
-  } else if (!nr || board_ph_waiting(kind)) {
+  } else if (!nr || board_ph_waiting(kind) || (!shown && board_ph_loading(kind))) {
     phone_pending();
     for (int i = 0; i < 3; i++) {
       ph_text(PH_M, y + 4, 140, 1, PH_TX_ROW, 0, ALIGN_LEFT);

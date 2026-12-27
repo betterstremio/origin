@@ -127,6 +127,7 @@ static struct {
   int locDone;
   unsigned tgen;
   int moreWait;
+  int noMeta; /* the addons were asked for its details, and none has them */
   double moreUntil;
   Timer1 moreIn, pplIn, faceIn;
   int hadPpl, facesShown;
@@ -1257,9 +1258,19 @@ static const EpRec *ep_rec(int i) {
 static float ppl_h(void) {
   return 124 + 12 + names_h();
 }
+/* the details are on their way for over a second: grey shapes stand in their place (0 to 1, fading in) */
+static float late_a(void) {
+  return D.meta || D.pend || D.noMeta ? 0 : clampf((float)(app_now() - D.openAt - 1) / 0.3f, 0, 1);
+}
+static int late_desc(void) { /* the synopsis is among them */
+  return late_a() > 0 && !*desc_text() && !(D.hide & H_SYNOPSIS);
+}
+static int late_faces(void) { /* a film whose synopsis came with its card: the people are what is missing */
+  return late_a() > 0 && !late_desc() && !is_series() && !D.nppl;
+}
 static float more_h(void) {
-  float dh = desc_h();
-  return 20 + (dh ? 22 + dh : 0) + (D.nppl ? 16 + ppl_h() : 0);
+  float dh = late_desc() ? 3 * DESC_LH : desc_h();
+  return 20 + (dh ? 22 + dh : 0) + (D.nppl || late_faces() ? 16 + ppl_h() : 0);
 } /* dMore: the synopsis, then the faces */
 /* the faces' bottom margin (or the empty credits' top one) sits below the block, outside what the lower block slides
  * over */
@@ -1470,6 +1481,7 @@ static void on_meta(cJSON *m, void *ud) {
       detail_open_streams(film_vid());
     } else if (!D.meta)
       toast(T("Could not load title"), 2000, NULL);
+    D.noMeta = 1;
     return;
   }
   if (m == D.src && (D.meta || D.pend))
@@ -1494,6 +1506,7 @@ static void enter(const void *pp) {
   } /* (the viewer notice's data, ahead of Play) */
   D.gen++;
   D.ver++;
+  D.noMeta = 0;
   D.openAt = app_now();
   livepage_open(ID());
   board_live_settled(); /* (a switch in the player before this page is not its own) */
@@ -2535,6 +2548,12 @@ static void draw(void) {
     char sk[80];
     snprintf(sk, sizeof sk, "logo:%s", ID());
     int n = sx_text_wrapped(sk, DC.name, lx, y, W * 0.7f, 2, 78, 800, WHITE_A(255), -1.6f, al, 78 * 1.04f);
+    if (!DC.name[0] && late_a() > 0) { /* (opened from a link: not even its name is known) */
+      gfx_opacity_push(late_a());
+      ph_text(lx, y, W * 0.32f, 1, 78, 78 * 1.04f, al);
+      gfx_opacity_pop();
+      n = 1;
+    }
     y += n * 78 * 1.04f;
   }
   y += 22;
@@ -2568,6 +2587,14 @@ static void draw(void) {
       text_draw_wrapped(desc, lx, yy + 22 + (DESC_LH - text_line_height(28)) / 2, W * 0.68f, 3, 28, 400, WHITE_A(219),
                         0, al, DESC_LH);
       yy += 22 + dh;
+    }
+    if (late_a() > 0) {
+      gfx_opacity_push(late_a());
+      if (late_desc())
+        ph_text(lx, yy + 22, W * 0.68f, 3, 28, DESC_LH, al);
+      for (int i = 0; late_faces() && i < 5; i++)
+        ph_circle(rtl ? lx - i * PP_STEP - 70 : lx + i * PP_STEP + 70, yy + 16 + 62, 62);
+      gfx_opacity_pop();
     }
     if (D.nppl) {
       float py = yy + 16;
@@ -2652,6 +2679,13 @@ static void draw(void) {
     gfx_offset_pop();
     gfx_opacity_pop();
   } /* (risen from an episode: the row also in its place, coming back with the page) */
+  if (is_series() && !D.nseasons && late_a() > 0) { /* its first season's episodes, on their way */
+    gfx_opacity_push(late_a());
+    ph_box(rtl ? X1 - 180 : X0, BD + 30, 180, 60, 30);
+    for (float x = X0; x < SB_W; x += EP_W)
+      ph_box(rtl ? SB_W - x - 589 : x, BD + 30 + 60 + 24 + 12, 589, 331, 18);
+    gfx_opacity_pop();
+  }
   if (is_series() && D.nseasons) {
     float h = 13 * 2 + text_line_height(27), sy = BD + 30, sh = fmaxf(60, h), sgap = 60 + 24;
     float cx = 0, xs[MAXSEASON], ws[MAXSEASON], tot = 0;
