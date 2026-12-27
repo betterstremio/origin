@@ -171,7 +171,10 @@ static void on_login(int st, const unsigned char *b, size_t n, void *ud) {
     x->cb(1, NULL, x->ud);
   } else {
     const cJSON *e = js_obj(j, "error");
-    x->cb(0, js_str(e, "message", st ? "Sign-in failed" : "No connection"), x->ud);
+    /* 2: no such user, 3: another password (the server's own words are always English) */
+    int code = (int)js_num(e, "code", 0);
+    const char *why = js_str(e, "message", st ? "Sign-in failed" : "No connection");
+    x->cb(0, code == 2 || code == 3 ? "Wrong email or password" : why, x->ud);
   }
   net_json_free(j);
   free(x);
@@ -195,19 +198,26 @@ void sb_login(const char *email, const char *password, SbCb cb, void *ud) {
   }
   free(body);
 }
+static int userOut = -1; /* the account's details are being asked for (the acctGen it was asked in) */
 static void on_user(int st, const unsigned char *b, size_t n, void *ud) {
   CbBox *x = ud;
   cJSON *j = st == 200 && x->gen == acctGen ? net_json(b) : NULL; /* (not once another account is in) */
   const cJSON *r = js_obj(j, "result");
-  if (r)
-    store_set_node("user", cJSON_Duplicate(r, 1));
+  cJSON *u = r ? cJSON_Duplicate(r, 1) : NULL;
+  if (u) {
+    sp_keep_scope(u);
+    store_set_node("user", u);
+  }
   store_flush();
   net_json_free(j);
-  x->cb(1, NULL, x->ud);
+  if (x->gen == userOut)
+    userOut = -1;
+  if (x->cb)
+    x->cb(1, NULL, x->ud);
   free(x);
 }
-void sb_finish_login(const char *ak, SbCb cb, void *ud) {
-  store_set("authKey", ak);
+/* whose account it is: the name, the address and the id its data is kept under */
+static void ask_user(const char *ak, SbCb cb, void *ud) {
   cJSON *o = cJSON_CreateObject();
   cJSON_AddStringToObject(o, "authKey", ak);
   char *body = cJSON_PrintUnformatted(o);
@@ -218,11 +228,25 @@ void sb_finish_login(const char *ak, SbCb cb, void *ud) {
     x->ud = ud;
     x->gen = acctGen;
   }
+  userOut = acctGen;
   if (!x || !body || !net_post_json(STREMIO_API "/api/getUser", body, on_user, x)) { /* (as in sb_login) */
+    userOut = -1;
     free(x);
-    cb(1, NULL, ud); /* (the key is stored; the user's details come with the next start) */
+    if (cb)
+      cb(1, NULL, ud); /* (the key is stored; the user's details are asked for again: user_again) */
   }
   free(body);
+}
+void sb_finish_login(const char *ak, SbCb cb, void *ud) {
+  store_set("authKey", ak);
+  ask_user(ak, cb, ud);
+}
+/* whose account this is never came (the app was closed during the sign-in, or that one request failed): no name, and
+   no downloads, which are kept by it. Asked for again; no answer, or a refusal, changes nothing */
+static void user_again(void) {
+  const char *ak = sb_auth_key();
+  if (ak && !acct_is_nuvio() && !*sb_user_id() && userOut != acctGen)
+    ask_user(ak, NULL, NULL);
 }
 int sb_logout(void) {
   if (device_kids_active())
@@ -325,6 +349,7 @@ void sb_sync_addons(void (*cb)(int, void *), void *ud) {
     nv_sync_addons(cb, ud);
     return;
   }
+  user_again();
   const char *ak = sb_auth_key();
   if (!ak) {
     if (cb)
