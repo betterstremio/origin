@@ -18,6 +18,8 @@ mkdir -p "$OUT"
 "$OUT/subs_parse_test"
 "$OUT/subs_charset_test"
 "${CC:-cc}" -std=c11 -Wall -Wextra ${SB_ASAN:+-g -fsanitize=address,undefined} -I"$ROOT/src" "$ROOT/tests/subs/subpos_test.c" -o "$OUT/subpos_test"
+"${CC:-cc}" -std=c11 -Wall -Wextra ${SB_ASAN:+-g -fsanitize=address,undefined} -I"$ROOT/src" "$ROOT/tests/subs/namecut_test.c" -o "$OUT/namecut_test"
+"$OUT/namecut_test"
 "$OUT/subpos_test"
 "${CC:-cc}" -std=c11 -Wall -Wextra ${SB_ASAN:+-g -fsanitize=address,undefined} -I"$ROOT/src" "$ROOT/tests/subs/subedge_test.c" -o "$OUT/subedge_test" -lm
 "$OUT/subedge_test"

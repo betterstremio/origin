@@ -5462,7 +5462,8 @@ static void draw(void) {
     line(T(c->lb), (rtl ? cx + CATW - 70 : cx + 70) + nx, y + ny, 64, 30, 500, tc, -0.2f,
          CATW - 90 - (c->opts == supS && update_avail() ? 30 : 0), al);
     if (c->opts == supS && update_avail())
-      gfx_circle((rtl ? cx + 22 + 5 : cx + CATW - 22 - 5) + nx, y + 32 + ny, 5, SET_CURRENT); /* an update is waiting */
+      gfx_circle((rtl ? cx + 22 + 5 : cx + CATW - 22 - 5) + nx, y + 32 + ny, 5,
+                 f ? SET_FOCUS_TEXT : SET_CURRENT); /* an update is waiting */
     gfx_opacity_pop();
   }
   gfx_offset_pop();
@@ -5592,7 +5593,7 @@ static void draw(void) {
         hit_act(ax + 36, y, 52, 68, ord_arrow, 1, 0);
       } else if (on)
         icon_draw("check", (rtl ? clx + 24 + 2 : clx + CLW - 24 - 2 - 28) + nx + ex, y + 20 + ny, 28,
-                  SET_CURRENT);
+                  f ? SET_FOCUS_TEXT : SET_CURRENT);
       gfx_opacity_pop();
     }
     gfx_offset_pop();
