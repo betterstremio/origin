@@ -3619,6 +3619,50 @@ static const cJSON *videos_cached(const char *id, cJSON **own) {
   const cJSON *mo = js_obj(*own, "meta");
   return js_arr(mo ? mo : *own, "videos");
 }
+double lib_watched_at(const cJSON *lit) {
+  return tms(cJSON_GetObjectItemCaseSensitive(js_obj(lit, "state"), "lastWatched"));
+}
+static void list_add(cJSON *s, const char *k, const char *what) { /* once */
+  cJSON *l = cJSON_GetObjectItemCaseSensitive(s, k), *e;
+  if (!cJSON_IsArray(l)) {
+    cJSON_DeleteItemFromObjectCaseSensitive(s, k);
+    l = cJSON_AddArrayToObject(s, k);
+  }
+  cJSON_ArrayForEach(e, l)
+    if (cJSON_IsString(e) && !strcmp(e->valuestring, what))
+      return;
+  cJSON_AddItemToArray(l, cJSON_CreateString(what));
+}
+/* The account's marks are bits in the order of the show's list of episodes: the copy on disk will do, however old.
+   Without one the episode is noted by its id, as older builds did: it shows as watched here, and the first sync that
+   finds the list puts it among the bits (lib_migrate_legacy). Nuvio's rows have the numbers. */
+void lib_set_ep_watched(cJSON *lit, const char *vid, int season, int episode) {
+  cJSON *own, *s = cJSON_GetObjectItemCaseSensitive(lit, "state");
+  const cJSON *videos = videos_cached(js_str(lit, "_id", ""), &own), *v;
+  cJSON_ArrayForEach(v, videos)
+    if (!strcmp(js_str(v, "id", ""), vid)) {
+      lib_set_eps_watched(lit, videos, &vid, 1, 1);
+      cJSON_Delete(own);
+      return;
+    }
+  cJSON_Delete(own);
+  if (!s)
+    return;
+  if (acct_is_nuvio() && season > 0 && episode > 0) {
+    char key[24];
+    snprintf(key, sizeof key, "%d:%d", season, episode);
+    list_add(s, "nvEps", key);
+  } else
+    list_add(s, "watchedEpisodes", vid);
+  char iso[40];
+  now_iso(iso, sizeof iso);
+  set_str(s, "lastWatched", iso);
+  if (!strcmp(js_str(s, "video_id", ""), vid)) {
+    cJSON_DeleteItemFromObjectCaseSensitive(s, "timeOffset");
+    cJSON_AddNumberToObject(s, "timeOffset", 0);
+  }
+  lib_save(lit);
+}
 /* times with a fraction (every title played with an older build): made whole, and dated just after the title's last
    change, so the next sync sends it and a newer one from another device still wins */
 static int lib_whole_times(cJSON *it, cJSON *s) {

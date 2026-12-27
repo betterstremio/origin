@@ -222,7 +222,7 @@ static void write_index(const char *text) {
   fclose(f);
 }
 static char *read_index(void) {
-  static char b[8192];
+  static char b[16384];
   char p[600];
   snprintf(p, sizeof p, "%s/downloads/index.json", dir);
   FILE *f = fopen(p, "rb");
@@ -231,6 +231,54 @@ static char *read_index(void) {
     fclose(f);
   b[n] = 0;
   return b;
+}
+
+/* what a title page and the player ask: is it here, which one comes next, and where does it begin */
+static void title_page(int film) {
+  noffered = 1;
+  offered[0] = src("E 1080p", "https://x/ep.mkv");
+  int first = downloads_count();
+  static const int eps[4][2] = { { 1, 2 }, { 1, 1 }, { 1, 4 }, { 2, 1 } };
+  for (int i = 0; i < 4; i++) {
+    char vid[32];
+    snprintf(vid, sizeof vid, "tt20:%d:%d", eps[i][0], eps[i][1]);
+    Download e = item("tt20", vid, "Eight", eps[i][0], eps[i][1]);
+    CHECK(downloads_add(&e, NULL, 0) == DL_ADD_OK, "an episode is added");
+    CHECK(!downloads_ready("tt20", vid), "it is not here before its file is");
+    CHECK(settle(first + i) == DL_READY, "it is saved");
+  }
+  const Download *e1 = downloads_ready("tt20", "tt20:1:1");
+  CHECK(e1 && e1->episode == 1 && !downloads_ready("tt21", "tt20:1:1") && !downloads_ready("tt20", "tt20:1:3"),
+        "a title's file is found by title and episode");
+  CHECK(downloads_ready_season("tt20", 1) == 3 && downloads_ready_season("tt20", 2) == 1 &&
+            !downloads_ready_season("tt20", 3),
+        "a season's files are counted");
+  int k1 = e1->key, k2 = downloads_ready("tt20", "tt20:1:2")->key;
+  const Download *n = downloads_next(k1, NULL);
+  CHECK(n && n->key == k2 && !downloads_next(k2, NULL), "without the list of episodes: the next number, or none");
+  n = downloads_next(k2, "tt20:1:4");
+  CHECK(n && n->episode == 4, "with it: the one it says");
+  CHECK(!downloads_next(k2, "tt20:1:3") && !downloads_next(k2, ""), "never one that is not here, or past the last");
+  CHECK(!downloads_next(film, NULL), "nothing comes after a film");
+  nprofiles = 2, profiles[0] = 1, profiles[1] = 2, profile = 2;
+  CHECK(!downloads_ready("tt20", "tt20:1:1") && !downloads_ready_season("tt20", 1) && !downloads_next(k1, NULL) &&
+            !downloads_next(k1, "tt20:1:2"),
+        "another profile has none of them");
+  nprofiles = 0, profile = 0;
+  downloads_save_position(k1, 600);
+  downloads_shutdown();
+  downloads_count();
+  const Download *d1 = downloads_get(k1);
+  double at = d1->positionAt;
+  CHECK(d1->position == 600 && at > 1.6e12, "a place keeps when it was reached");
+  CHECK(downloads_start(d1, 0, 0) == 600, "the file's own place when the library has none");
+  CHECK(downloads_start(d1, 900, at + 1000) == 900 && downloads_start(d1, 300, at) == 300, "the library's when newer");
+  CHECK(downloads_start(d1, 0, at + 1000) == 0, "seen to the end elsewhere since: from the beginning");
+  CHECK(downloads_start(d1, 900, at - 1000) == 600, "the file's own when newer");
+  Download undated = *d1;
+  undated.positionAt = 0;
+  CHECK(downloads_start(&undated, 900, at) == 900 && downloads_start(&undated, 300, at) == 600,
+        "an older version's place has no date: the farther of the two");
 }
 
 int main(int argc, char **argv) {
@@ -369,6 +417,8 @@ int main(int argc, char **argv) {
   rmdir(p);
   downloads_retry(downloads_at(4)->key);
   CHECK(settle(4) == DL_READY, "it goes on once the list can be saved");
+
+  title_page(key);
   downloads_shutdown();
   if (!fails)
     printf("downloads: ok\n");

@@ -1,5 +1,6 @@
 #include "core/partyapp.h"
 #include "core/app.h"
+#include "core/downloads.h"
 #include "platform/plat.h"
 #include "core/bgtrailer.h"
 #include "core/trailer.h"
@@ -2024,6 +2025,9 @@ void app_open_item(const Item *it) {
     return;
   }
   if (it->cw && !it->up) {
+    const Download *file = kids_active() ? NULL : downloads_ready(it->id, *it->videoId ? it->videoId : it->id);
+    if (file && player_play_download(file->key))
+      return;
     Stream st;
     if (sb_resume_stream(it->id, it->videoId, &st)) {
       app_play_auto(&st, it->type, it->id, it->videoId, 0);

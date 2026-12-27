@@ -1213,6 +1213,8 @@ static int episodic(void) {
     return 1;
   if (!strcmp(P.type, "movie") || !strcmp(P.type, "other") || !P.vid[0] || !strcmp(P.vid, P.id))
     return 0;
+  if (P.downloadKey) /* (its details may be out of reach) */
+    return 1;
   const cJSON *v = P.meta ? js_arr(P.meta, "videos") : NULL;
   return v && cJSON_GetArraySize(v) > 1;
 }
@@ -1326,33 +1328,43 @@ static void save_progress(int push) {
   double at = P.r81.on ? video_reported_time() : video_time();
   if (P.r81.on && !(at >= 0))
     return; /* (buffering: no clock this moment) */
-  if (P.downloadKey) {
-    downloads_save_position(P.downloadKey, at >= d - 3 ? 0 : at);
-  } else {
-    Item it = lib_item();
-    lib_set_progress(P.id, &it, P.vid, at * 1000, d * 1000, push);
-  }
+  if (P.downloadKey) /* (the file's own place too: the library keeps one episode of a show) */
+    downloads_save_position(P.downloadKey, at >= d - 30 ? 0 : at);
+  Item it = lib_item();
+  lib_set_progress(P.id, &it, P.vid, at * 1000, d * 1000, push);
   P.lastSave = now_();
 }
 /* (also for a film another app played: Settings > Playback > Player) */
-static void mark_watched_of(const Item *it, const char *vid, const cJSON *videos, int eps) {
+static void mark_watched_of(const Item *it, const char *vid, const cJSON *videos, int eps, int season, int episode) {
   cJSON *l = lib_get(it->id);
   if (!l)
     l = lib_new_item(it);
   if (eps && videos) {
     const char *ids[1] = { vid };
     lib_set_eps_watched(l, videos, ids, 1, 1);
-  } else
+  } else if (eps)
+    lib_set_ep_watched(l, vid, season, episode);
+  else
     lib_set_movie_watched(l, 1);
 }
 static void mark_watched(int completed) {
-  if (P.isTrailer || P.marked || P.downloadKey || live_channel() || getenv("SB_PLAY_NOSAVE") || clip_suspect())
+  if (P.isTrailer || P.marked || live_channel() || getenv("SB_PLAY_NOSAVE") || clip_suspect())
     return;
   P.marked = 1;
   if (completed && (episodic() || !strcmp(P.type, "movie")))
     history_completed(P.id, episodic(), P.season, P.episode);
   Item it = lib_item();
-  mark_watched_of(&it, P.vid, P.videos, episodic());
+  mark_watched_of(&it, P.vid, P.videos, episodic(), P.season, P.episode);
+}
+/* the library's place in this very video (s), 0 when it has none to go on from */
+static double lib_place(const char *id, const char *vid) {
+  const cJSON *st = js_obj(lib_get(id), "state");
+  if (st && !strcmp(js_str(st, "video_id", ""), vid) && js_num(st, "timeOffset", 0) > 5000) {
+    double sec = js_num(st, "timeOffset", 0) / 1000, d = js_num(st, "duration", 0) / 1000;
+    if (resume_sane(sec) && (!d || sec < d - 30))
+      return sec;
+  }
+  return 0;
 }
 static char resumeMsg[80];
 /* The second this film begins at: the one rule behind both ways of getting there (pl_load_resume asks for it with the
@@ -1367,18 +1379,9 @@ static double resume_sec(int *fromLib) {
     return 0;
   if (P.startAt != 0)
     return resume_sane(P.startAt) ? P.startAt : 0;
-  cJSON *l = lib_get(P.id);
-  const cJSON *st = js_obj(l, "state");
-  if (!st)
-    return 0;
-  if (!strcmp(js_str(st, "video_id", ""), P.vid) && js_num(st, "timeOffset", 0) > 5000) {
-    double sec = js_num(st, "timeOffset", 0) / 1000, d = js_num(st, "duration", 0) / 1000;
-    if (resume_sane(sec) && (!d || sec < d - 30)) {
-      *fromLib = 1;
-      return sec;
-    }
-  }
-  return 0;
+  double sec = lib_place(P.id, P.vid);
+  *fromLib = sec > 0;
+  return sec;
 }
 /* said as the picture comes up, not while it loads behind the art */
 static void resume_say(double sec) {
@@ -7187,8 +7190,30 @@ static void fill_from_addon_meta(void) {
   } else if (P.type[0] && strcmp(P.type, "other"))
     P.sim = !kids_active() && !live_channel();
 }
+/* "Episode name" of a download's "S1 · E2  ·  Episode name" */
+static const char *download_name(const Download *d) {
+  const char *n = strstr(d->label, "  ·  ");
+  return n ? n + strlen("  ·  ") : d->label;
+}
+/* A download goes on with downloads only: the viewer may have no network, or no wish to use it. The show's list of
+   episodes says which one is next when it is known. No network, no pictures: the name stands for the logo */
+static void fill_download(void) {
+  const Download *d = downloads_next(P.downloadKey, P.videos ? P.next.has ? P.next.vid : "" : NULL);
+  P.logo[0] = P.bg[0] = 0;
+  P.sim = 0;
+  if (!d || strcmp(d->vid, P.next.vid))
+    memset(&P.next, 0, sizeof P.next);
+  if (!d || P.next.has)
+    return;
+  P.next.has = 1;
+  snprintf(P.next.vid, sizeof P.next.vid, "%s", d->vid);
+  snprintf(P.next.se, sizeof P.next.se, "S%d · E%d", d->season, d->episode);
+  snprintf(P.next.title, sizeof P.next.title, "%s", download_name(d));
+}
 static void fill_from_meta(void) {
   fill_from_addon_meta();
+  if (P.downloadKey)
+    fill_download();
   restrict_to_rated();
 }
 /* the title's metadata: from memory at once, else from the disk cache (that answer can come back before the player
@@ -7530,7 +7555,7 @@ static void ext_tick(void) {
     if (place)
       lib_set_progress(X.it.id, &X.it, X.vid, (done ? d : pos) * 1000, d * 1000, 1);
     if (done && (!X.eps || X.videos))
-      mark_watched_of(&X.it, X.vid, X.videos, X.eps);
+      mark_watched_of(&X.it, X.vid, X.videos, X.eps, X.season, X.episode);
     if (done && (X.eps || !strcmp(X.it.type, "movie")))
       history_completed(X.it.id, X.eps, X.season, X.episode);
     app_refresh_boards();
@@ -8050,6 +8075,13 @@ static void next_auto(void) {
   }
   mark_watched(0);
   save_progress(1);
+  if (P.downloadKey) {
+    const Download *d = downloads_ready(P.id, P.next.vid);
+    downloads_save_position(P.downloadKey, 0); /* (seen: the credits are no place to go on from) */
+    if (!d || !player_play_download(d->key))
+      close_player(0, 0);
+    return;
+  }
   if (shuffleIds && shufflePos + 1 < shuffleCount) {
     choose_prepared(shuffleIds[shufflePos + 1], 1); /* prepare() moves the position */
     return;
@@ -8072,7 +8104,7 @@ static char pageLogo[512], pageLogoId[64];
 #if SB_WINDOWED
 static int volMuted; /* Session only: prepare() resets P even on a source change or retry. */
 #endif
-/* local: a downloaded file, whose name is in the queue: nothing is asked for */
+/* local: a downloaded file, whose name is in the queue */
 static void open_title(const char *type, const char *id, int local) {
   shuffle_clear();
   castOpen = 0;
@@ -8333,15 +8365,21 @@ int player_play_download(int key) {
   char file[512];
   if (kids_active() || !d || !downloads_path(key, file, sizeof file))
     return 0;
+  autoPick = 0;
   open_title(d->type, d->id, 1);
-  prepare(d->vid, d->position > 0 ? d->position : -1, 0);
+  cJSON *l = lib_get(d->id);
+  int known = !strcmp(js_str(js_obj(l, "state"), "video_id", ""), d->vid);
+  double at = downloads_start(d, lib_place(d->id, d->vid), known ? lib_watched_at(l) : 0);
+  prepare(d->vid, at > 0 ? at : -1, 0);
   P.downloadKey = key;
   P.season = d->season;
   P.episode = d->episode;
   P.logo[0] = P.bg[0] = P.poster[0] = 0;
   snprintf(P.name, sizeof P.name, "%s", d->title);
-  snprintf(P.epTitle, sizeof P.epTitle, "%.*s", (int)sizeof P.epTitle - 1, d->label);
+  snprintf(P.epTitle, sizeof P.epTitle, "%s", download_name(d));
   snprintf(P.url, sizeof P.url, "file://%s", file);
+  fill_download();
+  ask_meta(); /* (the poster for the library, the list of episodes for the watched mark; without them it goes on) */
   start_video();
   return 1;
 }
@@ -8379,7 +8417,7 @@ void player_play_at(const Stream *s, const char *type, const char *id, const cha
    there is none: the first episode, a film, a trailer, a shuffle */
 static int prev_episode(char *out, size_t cap) {
   out[0] = 0;
-  if (!P.open || P.closing || P.isTrailer || !P.videos || shuffleIds)
+  if (!P.open || P.closing || P.isTrailer || P.downloadKey || !P.videos || shuffleIds)
     return 0;
   const cJSON *v, *cur = NULL, *before = NULL, *last = NULL, *best = NULL;
   cJSON_ArrayForEach(v, P.videos) {

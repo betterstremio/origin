@@ -20,6 +20,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
+#include <time.h>
 #include <unistd.h>
 
 /* Only the app thread edits the queue and asks addons for sources. The transfer thread owns its files. */
@@ -143,7 +144,8 @@ static int add_entry(cJSON *list, const Entry *e) { /* 0: out of memory */
          cJSON_AddStringToObject(o, "type", d->type) && cJSON_AddStringToObject(o, "title", d->title) &&
          cJSON_AddStringToObject(o, "label", d->label) && cJSON_AddNumberToObject(o, "season", d->season) &&
          cJSON_AddNumberToObject(o, "episode", d->episode) && cJSON_AddNumberToObject(o, "state", d->state) &&
-         cJSON_AddNumberToObject(o, "position", d->position) && cJSON_AddNumberToObject(o, "maxRes", e->maxRes) &&
+         cJSON_AddNumberToObject(o, "position", d->position) &&
+         cJSON_AddNumberToObject(o, "positionAt", d->positionAt) && cJSON_AddNumberToObject(o, "maxRes", e->maxRes) &&
          (!e->exact ||
           (cJSON_AddStringToObject(o, "addon", addon) && cJSON_AddStringToObject(o, "link", e->link) &&
            cJSON_AddNumberToObject(o, "size", e->size) && cJSON_AddStringToObject(o, "hash", e->hash) &&
@@ -251,6 +253,7 @@ static void load(void) {
     d->episode = (int)js_num(o, "episode", 0);
     d->state = (int)js_num(o, "state", DL_FAILED);
     d->position = js_num(o, "position", 0);
+    d->positionAt = js_num(o, "positionAt", 0);
     e->maxRes = (int)js_num(o, "maxRes", 0);
     snprintf(d->id, sizeof d->id, "%s", js_str(o, "id", ""));
     snprintf(d->vid, sizeof d->vid, "%s", js_str(o, "vid", ""));
@@ -396,6 +399,55 @@ const Download *downloads_get(int key) {
   return e && e->item.state != DL_REMOVING && visible(e) ? &e->item : NULL;
 }
 
+const Download *downloads_ready(const char *id, const char *vid) {
+  char owner[256];
+  load();
+  if (!count || !owner_key(owner, sizeof owner))
+    return NULL;
+  for (int i = 0; i < count; i++) {
+    const Download *d = &entries[i].item;
+    if (d->state == DL_READY && !strcmp(d->vid, vid) && !strcmp(d->id, id) && !strcmp(entries[i].owner, owner))
+      return d;
+  }
+  return NULL;
+}
+
+int downloads_ready_season(const char *id, int season) {
+  char owner[256];
+  int n = 0;
+  load();
+  if (!count || !owner_key(owner, sizeof owner))
+    return 0;
+  for (int i = 0; i < count; i++) {
+    const Download *d = &entries[i].item;
+    n += d->state == DL_READY && d->season == season && !strcmp(d->id, id) && !strcmp(entries[i].owner, owner);
+  }
+  return n;
+}
+
+const Download *downloads_next(int key, const char *vid) {
+  const Download *now = downloads_get(key);
+  if (!now || now->season < 0)
+    return NULL;
+  if (vid)
+    return *vid ? downloads_ready(now->id, vid) : NULL;
+  for (int i = 0; i < count; i++) {
+    const Download *d = &entries[i].item;
+    if (d->state == DL_READY && d->season == now->season && d->episode == now->episode + 1 && !strcmp(d->id, now->id) &&
+        visible(&entries[i]))
+      return d;
+  }
+  return NULL;
+}
+
+double downloads_start(const Download *d, double libSec, double libAt) {
+  if (libAt <= 0)
+    return d->position;
+  if (d->positionAt > 0)
+    return libAt >= d->positionAt ? libSec : d->position;
+  return libSec > d->position ? libSec : d->position; /* (left by an older version, with no date: the farther one) */
+}
+
 int downloads_path(int key, char *out, size_t cap) {
   const Download *d = downloads_get(key);
   if (!d || d->state != DL_READY)
@@ -408,6 +460,7 @@ void downloads_save_position(int key, double position) {
   Entry *e = find(key);
   if (e && visible(e) && e->item.state == DL_READY) {
     e->item.position = position;
+    e->item.positionAt = time(NULL) * 1000.0; /* (whole seconds, as the library's) */
     dirty = 1;
   }
 }
@@ -994,6 +1047,18 @@ int downloads_list(const Download **out, int max) {
 }
 const Download *downloads_get(int key) {
   return NULL;
+}
+const Download *downloads_ready(const char *id, const char *vid) {
+  return NULL;
+}
+int downloads_ready_season(const char *id, int season) {
+  return 0;
+}
+const Download *downloads_next(int key, const char *vid) {
+  return NULL;
+}
+double downloads_start(const Download *d, double libSec, double libAt) {
+  return 0;
 }
 int downloads_waiting_wifi(void) {
   return 0;
