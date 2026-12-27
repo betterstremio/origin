@@ -657,8 +657,8 @@ static void draw(void) {
     hit_shield(0, 0, SB_W, SB_H);
     text_draw(T("New collection"), x + w / 2, y, 34, 700, WHITE_A(255), 0, w, ALIGN_CENTER);
     gfx_rrect(x, y + 52, w, 62, 16, WHITE_A(32));
-    text_draw(M.collectionName[0] ? M.collectionName : T("Enter a name"), x + 20, y + 66, 27, 600, WHITE_A(230),
-              0, w - 40, ALIGN_START);
+    text_draw(M.collectionName[0] ? M.collectionName : T("Enter a name"), app_rtl() ? x + w - 20 : x + 20, y + 66, 27,
+              600, WHITE_A(230), 0, w - 40, ALIGN_START);
     if (form_touch()) {
       gfx_rrect(x, y + 130, w, 52, 16, acc_a(0.55f));
       text_draw(T("Done"), x + w / 2, y + 142, 24, 600, WHITE_A(255), 0, w - 24, ALIGN_CENTER);

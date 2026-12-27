@@ -2580,8 +2580,8 @@ static void cine_card_art(const Item *it, float ox, float cy, float ow, float ch
     gfx_image(lt, rtl ? ox + ow - 28 - lw : ox + 28, cy + ch - 28 - lh, lw, lh, 0, WHITE_A((int)(255 * ek)), 0, 0, 1,
               1);
   else if ((!lu[0] || img_failed(lu)) && it->name[0])
-    text_draw_wrapped(it->name, ox + 28, cy + ch - 28 - 2 * 44, ow - 56, 2, 40, 700, WHITE_A((int)(255 * ek)), -0.4f,
-                      rtl ? ALIGN_RIGHT : ALIGN_LEFT,
+    text_draw_wrapped(it->name, rtl ? ox + ow - 28 : ox + 28, cy + ch - 28 - 2 * 44, ow - 56, 2, 40, 700,
+                      WHITE_A((int)(255 * ek)), -0.4f, rtl ? ALIGN_RIGHT : ALIGN_LEFT,
                       44); /* no logo: the title in words (an anime without fanart, an Indian film metahub has no
                               logo for: the open card showed a picture and no name) */
   int bd = recs_badges(it);

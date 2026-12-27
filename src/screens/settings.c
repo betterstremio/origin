@@ -5334,12 +5334,12 @@ static void editor_field(int a, int b) { /* the keyboard back, when the system p
   osk_system_open(editor.draft, editor.field->kind);
 }
 static void draw_text_editor(void) {
-  int phone = form_touch();
+  int phone = form_touch(), rtl = app_rtl(), al = rtl ? ALIGN_RIGHT : ALIGN_LEFT;
   float width = phone ? SB_W - 32 : 880;
   float x = (SB_W - width) / 2;
   float y = phone ? phone_content_top() + 16 : (SB_H - osk_height() - 180) / 2;
   gfx_rect(0, 0, SB_W, SB_H, PAGE);
-  line(T(editor.field->title), x, y, 56, phone ? 22 : 38, 700, SET_CURRENT, 0, width, ALIGN_LEFT);
+  line(T(editor.field->title), rtl ? x + width : x, y, 56, phone ? 22 : 38, 700, SET_CURRENT, 0, width, al);
   gfx_rrect(x, y + 62, width, 56, 12, WHITE_A(26));
   char dots[160];
   const char *shown = draft_shown();
@@ -5361,8 +5361,8 @@ static void draw_text_editor(void) {
       gfx_rect(x + 16 - off + tw + 1, y + 62 + 16, 2, 24, ACC | 0xff000000u);
     gfx_clip_pop();
   } else
-    line(shown[0] ? shown : T(editor.field->placeholder), x + 16, y + 62, 56, phone ? 17 : 26, 500,
-         shown[0] ? SET_CURRENT : SET_VALUE, 0, width - 32, ALIGN_LEFT);
+    line(shown[0] ? shown : T(editor.field->placeholder), rtl ? x + width - 16 : x + 16, y + 62, 56, phone ? 17 : 26,
+         500, shown[0] ? SET_CURRENT : SET_VALUE, 0, width - 32, al);
   if (phone) {
     hit_act(x, y + 62, width, 56, editor_field, 0, 0);
     line(T("Cancel"), x, y + 130, 48, 17, 600, SET_CURRENT, 0, width / 2, ALIGN_LEFT);

@@ -1609,8 +1609,7 @@ static void draw(void) {
   gfx_offset_pop();
   gfx_opacity_pop();
   if (liveOnly && search_scope_none()) { /* nothing to ask: said, not an empty page */
-    float ex = rtl ? rx - GRID_W : rx;
-    text_draw_wrapped(search_scope_none(), ex, TOP_Y + 120, GRID_W - 80, 3, 30, 600, WHITE_A(191), 0, al, 40);
+    text_draw_wrapped(search_scope_none(), rx, TOP_Y + 120, GRID_W - 80, 3, 30, 600, WHITE_A(191), 0, al, 40);
   }
 }
 Screen searchScreen = { enter, leave, key, tick, draw, focused, NULL, text_in, NULL, NULL, NULL, edit };
