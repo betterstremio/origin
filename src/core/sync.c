@@ -54,8 +54,10 @@ static void on_lib(int changed, void *ud) {
 }
 static void on_addons(int changed, void *ud) {
   (void)ud;
-  if (!changed)
-    return;
+  if (changed)
+    sync_addons_came();
+}
+void sync_addons_came(void) {
   toast(T("Addons updated"), 2600, NULL);
   board_addons_changed();
   homeSettingsWanted = 0;
