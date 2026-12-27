@@ -9,6 +9,7 @@
    properties, read once a frame in video_pump. */
 #include "core/video.h"
 #include "core/logurl.h"
+#include "core/store.h"
 #include "ui/gfx.h"
 #include "platform/plat.h"
 #include "platform/mem.h"
@@ -138,7 +139,10 @@ enum { R_LOAD = 1, R_OTHER };
    fold-down is normalised so it never clips (this FFmpeg has no limiter filter for Windows' louder way). The device is
    asked at mpv's start and again on a thread at each video start (headphones plugged in, AirPods). */
 static atomic_int mixCh; /* the default output device's channels; 0 unknown */
-static int afOn = -1; /* the normalised fold-down as last set: -1 never */
+static int afOn = -1; /* the normalised fold-down as last set: -1 never, 2 with clearer voices */
+/* Settings > Audio > Clearer voices: the centre, where the voices are, 4.5 dB up in the mix and the surrounds 3 dB
+   down. The normalised mix takes back what that adds, so nothing clips */
+#define FOLD_VOICES "clev=1.189,slev=0.5"
 #if TARGET_OS_OSX
 static int device_channels(void) {
   AudioObjectPropertyAddress a = { kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectPropertyScopeGlobal,
@@ -177,12 +181,17 @@ static void *ask_device(void *a) {
 static void set_str(const char *k, const char *v);
 static void apply_fold_down(void) { /* (drawing thread) */
   int ch = atomic_load(&mixCh), want = ch == 2 && !getenv("SB_NO_FOLD");
+  if (want && !strcmp(store_get("audioVoices", "false"), "true"))
+    want = 2;
   if (want == afOn || !ch)
     return;
   afOn = want;
   set_str("audio-normalize-downmix", want ? "yes" : "no");
+  set_str("audio-swresample-o", want == 2 ? FOLD_VOICES : "");
   fprintf(stderr, "[video] sound device plays %d channels: %s\n", ch,
-          want ? "surround folded to stereo without clipping" : "mpv's own mapping");
+          want == 2 ? "surround folded to stereo without clipping, voices up"
+          : want    ? "surround folded to stereo without clipping"
+                    : "mpv's own mapping");
 }
 
 /* ---- starting mpv ---- */

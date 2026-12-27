@@ -2012,7 +2012,7 @@ static const char *aud_sub(void) {
   if (!form_touch())
     return "Stereo sound, interface sounds";
 #endif
-  return "Interface sounds";
+  return SB_HAS_VOICES ? "Clearer voices, interface sounds" : "Interface sounds";
 }
 static void build(void) {
   set_s(&playBase[15], "preserveAddonOrder", "Preserve addon order",
@@ -2151,6 +2151,11 @@ static void build(void) {
           "For a TV or speakers that play nothing from 5.1 or 7.1 sound: it is mixed down to two channels here. From "
           "the next film",
           OO, 2, "false");
+#endif
+#if SB_HAS_VOICES
+  set_s(&audS[naud++], "audioVoices", "Clearer voices",
+        "For a film in surround on two speakers or headphones: voices louder, effects softer. From the next film", OO,
+        2, "false");
 #endif
   set_s(&audS[naud++], "uiSound", "Interface sounds", "A soft click as you move between titles", OO, 2, "false");
   set_s(&audS[naud++], "uiSoundVol", "Interface sound level",

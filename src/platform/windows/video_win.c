@@ -7,6 +7,7 @@
    knows arrives as events and observed properties, read once a frame in video_pump. */
 #include "core/video.h"
 #include "core/logurl.h"
+#include "core/store.h"
 #include "ui/gfx.h"
 #include "platform/plat.h"
 #include "platform/mem.h"
@@ -111,8 +112,12 @@ enum { R_LOAD = 1, R_OTHER };
    asked once at mpv's start and again on a thread at each video start (headset unplugged, speakers chosen). */
 int win_audio_channels(void); /* (audiodev_win.c) */
 static volatile LONG mixCh; /* the channels the default output device mixes in; 0 unknown */
-static int afOn = -1; /* the fold-down chain as last set: -1 never */
-#define FOLD_DOWN "lavfi=[aformat=channel_layouts=stereo,alimiter=limit=0.944:attack=5:release=50:level=0:latency=1]"
+static int afOn = -1; /* the fold-down chain as last set: -1 never, 2 with clearer voices */
+#define LIMITER "alimiter=limit=0.944:attack=5:release=50:level=0:latency=1"
+#define FOLD_DOWN "lavfi=[aformat=channel_layouts=stereo," LIMITER "]"
+/* Settings > Audio > Clearer voices: the centre, where the voices are, 4.5 dB up in the mix and the surrounds 3 dB
+   down */
+#define FOLD_VOICES "lavfi=[aresample=ochl=stereo:clev=1.189:slev=0.5," LIMITER "]"
 static void *ask_device(void *a) {
   (void)a;
   plat_thread_background(5);
@@ -123,13 +128,15 @@ static void *ask_device(void *a) {
 }
 static void set_str(const char *k, const char *v);
 static void apply_fold_down(void) { /* (drawing thread) */
-  int want = mixCh == 2 && !getenv("SB_NO_FOLD");
+  int want = mixCh == 2 && !getenv("SB_NO_FOLD") ? 1 + !strcmp(store_get("audioVoices", "false"), "true") : 0;
   if (want == afOn || !mixCh)
     return;
   afOn = want;
-  set_str("af", want ? FOLD_DOWN : "");
+  set_str("af", want == 2 ? FOLD_VOICES : want ? FOLD_DOWN : "");
   fprintf(stderr, "[video] sound device mixes %ld channels: %s\n", (long)mixCh,
-          want ? "surround folded to stereo here, peaks limited" : "mpv's own mapping");
+          want == 2 ? "surround folded to stereo here, voices up, peaks limited"
+          : want    ? "surround folded to stereo here, peaks limited"
+                    : "mpv's own mapping");
 }
 
 /* ---- starting mpv ---- */

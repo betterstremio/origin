@@ -47,6 +47,9 @@ void video_silent_start(void); /* the next load plays once the TV says volume 0 
 int video_silent_ready(void); /* 1 when no volume-0 request waits for the TV's answer (always 1 off webOS) */
 unsigned video_load_generation(void); /* changes whenever the stream is loaded afresh, a reload after a pipeline death
                                          included (webOS; always 0 elsewhere) */
+#ifndef SB_HAS_VOICES
+#define SB_HAS_VOICES 0
+#endif
 #if SB_AUDIO_DELAY
 /* the sound this much after the picture (before it: negative), for speakers that play late: kept for every load */
 void video_set_audio_delay(int ms);
