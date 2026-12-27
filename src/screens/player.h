@@ -31,6 +31,7 @@ void player_choose_best(const char *type, const char *id, const char *vid);
 void player_choose_restricted(const char *type, const char *id, const char *vid, const char *title); /* Kids mode */
 void player_shuffle_episodes(const char *type, const char *id, const cJSON *videos);
 int player_open(void);
+int player_on_air(void); /* what is open is a live channel */
 #if SB_PIP_APP
 /* what the Picture in Picture window shows over the film: its subtitles, or the loading art */
 void player_pip_draw(void);

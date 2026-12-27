@@ -38,7 +38,7 @@ static struct {
   double at;
   int zone, pg, mo; /* the focus: which row, and its place in each */
   LiveShow s[NPG];
-  char desc[NPG][240];
+  char desc[NPG][480]; /* (what a card has room for: OK reads the whole of it) */
   int n;
   unsigned stamp;
   int row, col, rn; /* the category it is in (-1: not loaded), and its place there */
@@ -67,17 +67,17 @@ void livepage_open(const char *id) {
   tween_set(&P.offM, 0);
 }
 /* what the guide, or the addon, says of a show */
-static void desc_of(const Item *it, const LiveShow *s, char *out, size_t cap) {
+static void desc_of(const char *type, const char *id, const LiveShow *s, char *out, size_t cap) {
   *out = 0;
-  if (iptv_is_id(it->id)) {
-    iptv_channel_desc(it->id, s->start, out, cap);
+  if (iptv_is_id(id)) {
+    iptv_channel_desc(id, s->start, out, cap);
     return;
   }
   const cJSON *v;
-  cJSON_ArrayForEach(v, js_arr(sb_meta_cached(it->type, it->id), "videos")) {
+  cJSON_ArrayForEach(v, js_arr(sb_meta_cached(type, id), "videos")) {
     time_t a;
     if (sb_parse_release(js_str(v, "startTime", ""), &a) && a == s->start) {
-      snprintf(out, cap, "%s", js_str(v, "overview", js_str(v, "description", "")));
+      live_text(js_str(v, "overview", js_str(v, "description", "")), out, cap);
       return;
     }
   }
@@ -92,7 +92,7 @@ static void shows_make(const Item *it, time_t now) {
   P.n = live_fill_shows(it, now, P.s, NPG);
   P.pg = 0;
   for (int i = 0; i < P.n; i++) {
-    desc_of(it, &P.s[i], P.desc[i], sizeof P.desc[i]);
+    desc_of(it->type, it->id, &P.s[i], P.desc[i], sizeof P.desc[i]);
     if (was && P.s[i].start == was)
       P.pg = i;
   }
@@ -156,8 +156,12 @@ int livepage_key(int k) {
     const LiveShow *s = &P.s[P.pg];
     if (s->start <= time(NULL))
       player_choose_best(P.type, P.id, P.id);
-    else if (P.desc[P.pg][0])
-      info_show(s->title, P.desc[P.pg], T("Close"));
+    else {
+      char all[8192];
+      desc_of(P.type, P.id, s, all, sizeof all);
+      if (*all)
+        info_show(s->title, all, T("Close"));
+    }
   } else if (k == K_OK) {
     const Item *it = more_item(P.mo);
     if (it)

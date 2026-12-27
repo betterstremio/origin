@@ -2,6 +2,20 @@
 #include <stdio.h>
 #include <string.h>
 
+void live_text(const char *text, char *out, size_t cap) {
+  size_t n = strlen(text);
+  if (n < cap) {
+    memcpy(out, text, n + 1);
+    return;
+  }
+  n = cap - 4;
+  while (n && ((unsigned char)text[n] & 0xc0) == 0x80)
+    n--; /* (never half a letter) */
+  while (n && text[n - 1] == ' ')
+    n--;
+  memcpy(out, text, n);
+  memcpy(out + n, "\xe2\x80\xa6", 4);
+}
 int live_show_put(LiveShow *s, int n, int max, const char *title, time_t start, time_t stop) {
   int at = n;
   while (at > 0 && s[at - 1].start > start)
@@ -13,7 +27,7 @@ int live_show_put(LiveShow *s, int n, int max, const char *title, time_t start, 
   memmove(&s[at + 1], &s[at], (size_t)(n - at) * sizeof *s);
   s[at].start = start;
   s[at].stop = stop;
-  snprintf(s[at].title, sizeof s[at].title, "%s", title);
+  live_text(title, s[at].title, sizeof s[at].title);
   return n + 1;
 }
 const LiveShow *live_on_now(const LiveShow *s, int n, time_t now) {

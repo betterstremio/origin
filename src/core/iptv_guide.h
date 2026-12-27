@@ -5,6 +5,8 @@
 typedef struct IptvGuide IptvGuide;
 IptvGuide *iptv_guide_read(const unsigned char *body, size_t len, time_t now);
 void iptv_guide_free(IptvGuide *guide);
+/* the text of a guide made small for the disk (gzip, which iptv_guide_read takes too); NULL when it is over cap */
+unsigned char *iptv_guide_pack(const unsigned char *body, size_t len, size_t cap, size_t *n);
 /* Upcoming shows, including one in progress, in local time. */
 int iptv_schedule(const IptvGuide *guide, const char *id, time_t now, char *out, size_t cap, int limit);
 int iptv_show_at(const IptvGuide *guide, const char *id, time_t now, int pos, char *out, size_t cap);

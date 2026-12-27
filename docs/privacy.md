@@ -5,7 +5,7 @@ you choose **Share logs**. This page lists every kind of request the app makes, 
 
 Every request carries your IP address, as any internet request does. Most of Origin's requests also name the app, its
 version and the platform (`StremioOrigin/<version> (<platform>; native)`). Video playback and update downloads can send
-other User-Agents, and a stream request can carry headers that the addon supplied.
+other User-Agents, and a stream request can carry headers that the addon or your playlist supplied.
 
 ## Without you doing anything
 - **The update check.** About eight seconds after Origin starts, once the start screen is gone and the app is idle, it
@@ -128,10 +128,12 @@ other User-Agents, and a stream request can carry headers that the addon supplie
   screen.
 - **Live TV playlists**: only if you add your own M3U link or Xtream Codes login in Settings > Keys. Origin then asks
   the server in that link, and only that server, for the playlist: when you add it, again about every 12 hours while
-  Live TV is on and nothing is playing, and when you choose "Refresh playlists now". For an Xtream login Origin builds
+  Live TV is on and nothing is playing, when you choose "Refresh playlists now", and when you pull the Live TV page
+  down on a phone. For an Xtream login Origin builds
   the playlist link from the server, username and password you typed (`/get.php?username=...&password=...`). The
   server sees your IP address and Origin's User-Agent, and then every channel you play, which comes straight from the
-  address the playlist gives for it, as with any stream. A channel's logo is loaded from the address the playlist
+  address the playlist gives for it, as with any stream, with the User-Agent and Referer the playlist names for it, if
+  any. A channel's logo is loaded from the address the playlist
   names, which can be another server; it sees your IP address too. The playlist goes nowhere else: not to the developer,
   not to your Stremio or Nuvio account (channels you save to My List stay on this device), and Origin's own log lines
   never name a playlist or a channel address (a request that fails is logged with the server's name only). The
@@ -140,8 +142,10 @@ other User-Agents, and a stream request can carry headers that the addon supplie
   Favorites, custom categories, visibility, numbers, order, the optional XMLTV address and a salted PIN verifier
   stay in the same local file. The PIN limits access within Origin. It does not encrypt the file or the cache.
   If you add an XMLTV address, Origin downloads that guide directly from its server, which sees your IP address
-  and User-Agent. It retries failed requests after about 30 minutes and refreshes about every six hours while
-  unlocked, or when you refresh playlists. Matching programme IDs to channels happens on this device.
+  and User-Agent. It asks when Live TV shows the playlist, or about 15 seconds after the start, also while a channel
+  plays; again about every six hours while unlocked, or when you refresh playlists; after a failure in one minute, then
+  two, four and so on up to 30. A copy of the guide (at most 4 MB) stays in the cache and is deleted when you remove
+  the guide or the playlist. Matching programme IDs to channels happens on this device.
 - **"Play automatically"** (Settings > Autoplay): switching it on measures your connection for about seven seconds,
   with up to three downloads at a time from Cloudflare (`speed.cloudflare.com`); one that finishes early can be
   followed by another. Switching it off and on again measures again.

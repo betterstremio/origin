@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <zlib.h>
 
 /* XMLTV subset: programme start, stop, channel and first title. No external resources.
@@ -28,9 +29,15 @@ void iptv_guide_free(IptvGuide *g) {
     free(g);
   }
 }
+/* ids in order whatever their capitals ("La1.es" in a playlist is "la1.ES" in a guide from elsewhere), and, when a
+   guide holds two that differ only in those, each one's shows together */
+static int by_id(const char *a, const char *b) {
+  int cmp = strcasecmp(a, b);
+  return cmp ? cmp : strcmp(a, b);
+}
 static int by_time(const void *a, const void *b) {
   const Show *x = a, *y = b;
-  int cmp = strcmp(x->id, y->id);
+  int cmp = by_id(x->id, y->id);
   return cmp ? cmp : (x->start > y->start) - (x->start < y->start);
 }
 static int digits(const char *s, int n) { /* n digits, known to be digits */
@@ -148,13 +155,15 @@ static int programme(char *p, Show *show) {
   }
   if (!show->id || !*show->id || !show->start || show->stop <= show->start)
     return 0;
-  p = strstr(end, "<title");
-  if (!p || !(p = strchr(p, '>')))
-    return 0;
-  show->title = ++p;
-  end = strstr(p, "</title>");
-  if (!end || end == p)
-    return 0;
+  for (p = end;; p = end + 8) { /* the first title that says something: "<title/>" and "<title></title>" do not */
+    while ((p = strstr(p, "<title")) && (p = strchr(p, '>')) && p[-1] == '/')
+      ;
+    if (!p || !(end = strstr(++p, "</title>")))
+      return 0;
+    if (end > p)
+      break;
+  }
+  show->title = p;
   *end = 0;
   show->rest = end + 8;
   unescape(show->id);
@@ -247,22 +256,64 @@ fail:
   iptv_guide_free(g);
   return NULL;
 }
-static int first_show(const IptvGuide *g, const char *id) {
+static int id_place(const IptvGuide *g, const char *id, int (*cmp)(const char *, const char *)) {
   int lo = 0, hi = g->n;
   while (lo < hi) {
     int mid = (lo + hi) / 2;
-    if (strcmp(g->shows[mid].id, id) < 0)
+    if (cmp(g->shows[mid].id, id) < 0)
       lo = mid + 1;
     else
       hi = mid;
   }
   return lo;
 }
+/* the first show of a channel; *id becomes the guide's own way to write it: as it is, else with other capitals */
+static int first_show(const IptvGuide *g, const char **id) {
+  int i = id_place(g, *id, by_id);
+  if (i < g->n && !strcmp(g->shows[i].id, *id))
+    return i;
+  i = id_place(g, *id, strcasecmp);
+  if (i < g->n && !strcasecmp(g->shows[i].id, *id))
+    *id = g->shows[i].id;
+  return i;
+}
+/* a guide as it came, as a gzip file, to be kept on the device: NULL when it is over cap even so */
+unsigned char *iptv_guide_pack(const unsigned char *body, size_t len, size_t cap, size_t *n) {
+  int packed = len > 2 && body[0] == 0x1f && body[1] == 0x8b;
+  if (!len || (packed && len > cap))
+    return NULL;
+  unsigned char *out = malloc(packed ? len : cap);
+  if (!out)
+    return NULL;
+  if (packed) {
+    memcpy(out, body, *n = len);
+    return out;
+  }
+  z_stream z;
+  memset(&z, 0, sizeof z);
+  if (deflateInit2(&z, 1, Z_DEFLATED, 16 + MAX_WBITS, 8, Z_DEFAULT_STRATEGY) != Z_OK) {
+    free(out);
+    return NULL;
+  }
+  z.next_in = (Bytef *)(uintptr_t)body;
+  z.avail_in = (uInt)len;
+  z.next_out = out;
+  z.avail_out = (uInt)cap;
+  int done = deflate(&z, Z_FINISH) == Z_STREAM_END;
+  *n = cap - z.avail_out;
+  deflateEnd(&z);
+  if (!done) {
+    free(out);
+    return NULL;
+  }
+  unsigned char *fit = realloc(out, *n);
+  return fit ? fit : out;
+}
 int iptv_guide_shows(const IptvGuide *g, const char *id, time_t from, IptvShow *out, int max) {
   int n = 0;
   if (!g || !id || !*id)
     return 0;
-  for (int i = first_show(g, id); i < g->n && n < max && !strcmp(id, g->shows[i].id); i++)
+  for (int i = first_show(g, &id); i < g->n && n < max && !strcmp(id, g->shows[i].id); i++)
     if (g->shows[i].stop > from)
       out[n++] = (IptvShow){ g->shows[i].title, g->shows[i].start, g->shows[i].stop };
   return n;
@@ -273,7 +324,7 @@ int iptv_guide_desc(const IptvGuide *g, const char *id, time_t start, char *out,
   *out = 0;
   if (!g || !id || !*id)
     return 0;
-  for (int i = first_show(g, id); i < g->n && !strcmp(id, g->shows[i].id); i++) {
+  for (int i = first_show(g, &id); i < g->n && !strcmp(id, g->shows[i].id); i++) {
     if (g->shows[i].start != start)
       continue;
     const char *p = strstr(g->shows[i].rest, "<desc"), *end = p ? strstr(p, "</desc>") : NULL;
@@ -307,7 +358,7 @@ static int format_shows(const IptvGuide *g, const char *id, time_t now, char *ou
   *out = 0;
   if (!g || !id || !*id)
     return 0;
-  int lo = first_show(g, id), count = 0;
+  int lo = first_show(g, &id), count = 0;
   for (; lo < g->n && count < limit; lo++) {
     const Show *s = &g->shows[lo];
     if (strcmp(id, s->id))
