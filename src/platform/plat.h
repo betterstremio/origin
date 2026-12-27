@@ -132,6 +132,9 @@ int plat_install_start(const char *url, const char *sha256, const char *version)
    where it is; msg: why). A progress line may end in a number after an ellipsis ("Downloading… 12 MB"): what comes before
    the ellipsis and every why is an English key of the translations, which update.c shows in the app's language */
 int plat_install_poll(char *msg, int cap);
+/* 1 while a film is open: a package that is ready waits before the step that closes the app or puts a page of the
+   system in front of it */
+void plat_install_hold(int on);
 /* where the data folder is one the system may empty (SB_STATE_MIRROR in target.h; tvOS keeps it in Caches): the sign-in
    and the small settings, as one JSON object, are kept a second place the system does not clear. save replaces what was
    kept (NULL: forgets it); load returns it, to free(), or NULL when nothing is kept. store.c reads it only when

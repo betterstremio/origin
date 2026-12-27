@@ -11,7 +11,7 @@
 #include <strings.h>
 
 static jclass upd;
-static jmethodID mStart, mPoll;
+static jmethodID mStart, mPoll, mHold;
 static JNIEnv *env(void) {
   return (JNIEnv *)SDL_AndroidGetJNIEnv();
 }
@@ -29,7 +29,8 @@ static int ready(JNIEnv *e) {
   (*e)->DeleteLocalRef(e, c);
   mStart = (*e)->GetStaticMethodID(e, upd, "start", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Z");
   mPoll = (*e)->GetStaticMethodID(e, upd, "poll", "()Ljava/lang/String;");
-  if (!mStart || !mPoll) {
+  mHold = (*e)->GetStaticMethodID(e, upd, "hold", "(Z)V");
+  if (!mStart || !mPoll || !mHold) {
     (*e)->ExceptionClear(e);
     (*e)->DeleteGlobalRef(e, upd); /* (asked again at the next poll: one reference each time otherwise) */
     upd = NULL;
@@ -52,6 +53,14 @@ int plat_install_start(const char *url, const char *sha256, const char *version)
   (*e)->DeleteLocalRef(e, b);
   (*e)->DeleteLocalRef(e, c);
   return ok != 0;
+}
+void plat_install_hold(int on) {
+  JNIEnv *e = env();
+  if (!ready(e))
+    return;
+  (*e)->CallStaticVoidMethod(e, upd, mHold, (jboolean)(on != 0));
+  if ((*e)->ExceptionCheck(e))
+    (*e)->ExceptionClear(e);
 }
 /* the Java side answers "<state>|<message>" */
 int plat_install_poll(char *msg, int cap) {

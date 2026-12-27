@@ -881,6 +881,7 @@ static FILE *open_staged_setup(const wchar_t *path) {
   }
   return stream;
 }
+static volatile LONG installHold; /* plat_install_hold */
 static void *up_thread(void *a) {
   (void)a;
   plat_thread_background(5);
@@ -940,6 +941,8 @@ static void *up_thread(void *a) {
     fprintf(stderr, "[update] checksum %s, expected %s\n", hex, UP.sha);
     goto discard;
   }
+  while (InterlockedCompareExchange(&installHold, 0, 0)) /* a film is open: the setup closes the app, so it waits */
+    Sleep(200);
   wchar_t cmd[MAX_PATH + 40];
   _snwprintf(cmd, MAX_PATH + 40, L"\"%ls\" /S /RELAUNCH", path);
   cmd[MAX_PATH + 39] = 0;
@@ -1033,6 +1036,9 @@ int plat_install_start(const char *url, const char *sha256, const char *version)
   pthread_detach(t);
   fprintf(stderr, "[update] downloading %s\n", UP.url);
   return 1;
+}
+void plat_install_hold(int on) {
+  InterlockedExchange(&installHold, on);
 }
 int plat_install_poll(char *msg, int cap) {
   LONG st = UP.st;

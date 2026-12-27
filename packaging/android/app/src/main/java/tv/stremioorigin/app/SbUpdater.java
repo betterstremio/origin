@@ -37,7 +37,10 @@ public final class SbUpdater {
     static BroadcastReceiver receiver;
     static volatile String otherPkg;   // the APK's package when it is not ours (the 2.1.12 bridge): opened once installed
 
+    static volatile boolean held;      // a film is open: the installer and its pages wait until it is closed
+
     public static String poll() { return state; }
+    public static void hold(boolean on) { held = on; }
 
     public static boolean start(String url, String sha, String version) {
         if (busy) return true;
@@ -51,6 +54,7 @@ public final class SbUpdater {
                 String got = sha256(f);
                 if (!got.equalsIgnoreCase(sha)) { f.delete(); fail("the download is damaged (checksum " + got.substring(0, 12) + "… instead of " + sha.substring(0, Math.min(12, sha.length())) + "…)"); return; }
                 Log.i(TAG, "update: " + f.length() + " bytes, checksum ok");
+                while (held) Thread.sleep(200);
                 install(a, f);   // here, not on the UI thread: it copies the whole APK into the installer's session, seconds on a TV's flash
             } catch (Exception e) { Log.w(TAG, "update download", e); f.delete(); fail(e.getMessage() != null ? e.getMessage() : e.toString()); }
         }, "sb-update").start();
