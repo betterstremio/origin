@@ -452,6 +452,11 @@ static int play_target(char *vid, size_t cap) {
   snprintf(vid, cap, "%s", v);
   return 1;
 }
+/* a series announced with no episode in its details, and none known from before: nothing to play */
+static int no_episodes(void) {
+  return D.meta && is_series() && !cJSON_GetArraySize(js_arr(D.meta, "videos")) &&
+         !*js_str(js_obj(lib_get(ID()), "state"), "video_id", "");
+}
 static float hold_w(void) {
   static float w;
   static unsigned lg;
@@ -598,7 +603,8 @@ static void make_btns(void) {
       kinds[n++] = B_SYNOPSIS;
     goto made;
   }
-  kinds[n++] = B_PLAY; /* always: the best stream on, it plays it (held: all of them); off, it opens the list */
+  if (!no_episodes())
+    kinds[n++] = B_PLAY; /* the best stream on, it plays it (held: all of them); off, it opens the list */
   if (restart_target(rv, sizeof rv, &rst))
     kinds[n++] = B_RESTART;
   if (is_series() && cJSON_GetArraySize(js_arr(D.meta, "videos")) > 1)
@@ -2773,7 +2779,8 @@ static void draw(void) {
     gfx_offset_pop();
     gfx_opacity_pop();
     gfx_clip_pop();
-  }
+  } else if (no_episodes()) /* where the seasons would be */
+    text_draw(T("No episodes yet"), lx, BD + 34, 30, 700, WHITE_A(235), 0, W, al);
   gfx_offset_pop();
   film_hint();
   if (PK > 0.001f) {

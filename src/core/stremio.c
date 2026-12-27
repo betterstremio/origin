@@ -11,6 +11,7 @@
 #include "core/net.h"
 #include "core/store.h"
 #include "core/json.h"
+#include "core/plaintext.h"
 #include "core/i18n.h"
 #include "core/addons.h"
 #include "core/anime_addon.h"
@@ -1416,6 +1417,84 @@ static int meta_is_anime(const cJSON *m) {
 static const char *video_shape(int kind) {
   return kind == VID_VIDEO ? "landscape" : kind == VID_CHANNEL ? "square" : "poster";
 }
+/* ---- what an addon sent, put right once as it comes in, so that every reader finds what the protocol says ---- */
+static void tidy_list(cJSON *o, const char *k) { /* {"1":{…},"3":{…}}: a list as PHP writes one with gaps */
+  cJSON *l = cJSON_GetObjectItemCaseSensitive(o, k);
+  if (cJSON_IsObject(l) && (!l->child || cJSON_IsObject(l->child)))
+    l->type = (l->type & ~0xff) | cJSON_Array;
+}
+static void tidy_text(cJSON *v) { /* a text; a whole number in its place (an id, the film "1917") becomes one */
+  if (cJSON_IsString(v) && v->valuestring)
+    plain_text(v->valuestring);
+  else if (cJSON_IsNumber(v) && v->valuedouble >= 0 && v->valuedouble < 1e15 &&
+           v->valuedouble == (double)(long long)v->valuedouble) {
+    char *t = cJSON_malloc(24);
+    if (!t)
+      return;
+    snprintf(t, 24, "%lld", (long long)v->valuedouble);
+    v->valuestring = t;
+    v->type = (v->type & ~0xff) | cJSON_String;
+  }
+}
+static void tidy_minutes(cJSON *v) { /* 95 for "95 min" */
+  tidy_text(v);
+  if (!cJSON_IsString(v))
+    return;
+  char *t = v->valuestring;
+  if (*t == '0')
+    *t = 0;
+  else if (strlen(t) < 8)
+    strcat(t, " min"); /* (tidy_text's 24 bytes) */
+}
+static void tidy_number(cJSON *v) { /* "2" for 2 */
+  const char *t = cJSON_IsString(v) && v->valuestring ? v->valuestring : "";
+  size_t l = strspn(t, "0123456789");
+  if (l && l < 9 && !t[l]) {
+    v->valueint = atoi(t);
+    v->valuedouble = v->valueint;
+    v->type = (v->type & ~0xff) | cJSON_Number;
+  }
+}
+static void tidy_fields(cJSON *o, int video) { /* one walk: a series can have thousands of episodes */
+  cJSON *f, *x;
+  if (!cJSON_IsObject(o))
+    return;
+  cJSON_ArrayForEach(f, o) {
+    const char *k = f->string ? f->string : "";
+    if (!strcmp(k, "id") ? cJSON_IsNumber(f) : !strcmp(k, "name") || !strcmp(k, "description"))
+      tidy_text(f);
+    else if (video && (!strcmp(k, "title") || !strcmp(k, "overview")))
+      tidy_text(f);
+    else if (!video && !strcmp(k, "releaseInfo") && cJSON_IsNumber(f))
+      tidy_text(f);
+    else if (!video && !strcmp(k, "runtime") && cJSON_IsNumber(f))
+      tidy_minutes(f);
+    else if (video && (!strcmp(k, "season") || !strcmp(k, "episode") || !strcmp(k, "number")))
+      tidy_number(f);
+    else if (!video && cJSON_IsArray(f) &&
+             (!strcmp(k, "genres") || !strcmp(k, "cast") || !strcmp(k, "director") || !strcmp(k, "writer")))
+      cJSON_ArrayForEach(x, f)
+        if (cJSON_IsString(x))
+          tidy_text(x);
+  }
+}
+static void meta_tidy(cJSON *m) {
+  if (!cJSON_IsObject(m))
+    return;
+  tidy_fields(m, 0);
+  tidy_list(m, "videos");
+  cJSON *v;
+  cJSON_ArrayForEach(v, cJSON_GetObjectItemCaseSensitive(m, "videos"))
+    tidy_fields(v, 1);
+}
+static const cJSON *metas_in(cJSON *answer) { /* the titles of a catalogue's answer; NULL: it has no list of them */
+  cJSON *m;
+  tidy_list(answer, "metas");
+  const cJSON *l = js_arr(answer, "metas");
+  cJSON_ArrayForEach(m, l)
+    meta_tidy(m);
+  return l;
+}
 void sb_fill_item(Item *it, const cJSON *m, const char *type) {
   memset(it, 0, sizeof *it);
   copy_str(it->id, sizeof it->id, js_str(m, "id", js_str(m, "_id", "")));
@@ -1500,7 +1579,7 @@ static void on_catalog(int st, const unsigned char *b, size_t len, void *ud) {
   CatReq *r = ud;
   Uint32 tq0 = SDL_GetTicks();
   cJSON *j = st == 200 ? net_json(b) : NULL;
-  const cJSON *metas = js_arr(j, "metas");
+  const cJSON *metas = metas_in(j);
   if (metas && cJSON_GetArraySize(metas) && r->nocache) {
     ItemList *l = list_from_metas(metas, r->type, r->n); /* a search: no disk copy */
     r->cb(l, 0, r->ud); /* (NULL: no memory, the request still ends) */
@@ -1672,7 +1751,7 @@ static void on_page(int st, const unsigned char *b, size_t len, void *ud) {
   (void)len;
   PageReq *r = ud;
   cJSON *j = st == 200 ? net_json(b) : NULL;
-  const cJSON *metas = js_arr(j, "metas");
+  const cJSON *metas = metas_in(j);
   const cJSON *hm = cJSON_GetObjectItemCaseSensitive(j, "hasMore");
   int more = cJSON_IsBool(hm) ? cJSON_IsTrue(hm) : -1;
   if (st == 200 && !j)
@@ -2262,6 +2341,7 @@ static void on_meta(int st, const unsigned char *b, size_t n, void *ud) {
   cJSON *j = st == 200 ? net_json(b) : NULL;
   cJSON *m = j ? cJSON_DetachItemFromObjectCaseSensitive(j, "meta") : NULL;
   net_json_free(j);
+  meta_tidy(m);
   if (!meta_real(m)) {
     cJSON_Delete(m);
     meta_try(r);
@@ -2305,6 +2385,7 @@ static void on_meta_disk(int st, const unsigned char *b, size_t n, void *ud) {
     cJSON_Delete(c);
     c = m;
   } /* written as the answer came */
+  meta_tidy(c);
   if (!meta_real(c)) { /* (an older build kept those too) */
     cJSON_Delete(c);
     c = NULL;
