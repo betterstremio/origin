@@ -63,6 +63,7 @@
 #include "ui/glass.h"
 #include "core/rating.h"
 #include "core/hproxy.h"
+#include "core/hlsrw.h"
 #include "core/stallwatch.h"
 #include "core/downloads.h"
 #include "core/addons.h"
@@ -739,6 +740,7 @@ static void render_tray(int fresh);
 static void tray_origin(void);
 static int play_hold_key(int down, int play);
 static void play_hold_tick(void);
+static void speed_tick(void);
 #if SB_WINDOWED
 static int mini_key(int k);
 static void mini_player_tick(float dt);
@@ -7613,6 +7615,19 @@ static int ext_handoff(void) {
 }
 static void ext_tick(void) {}
 #endif
+/* http://user:password@server/... (a channel of a home server's playlist): Android's player asks for it without the
+   login and is refused. It goes through the app's own local address, which sends the login to that server only; the
+   other platforms' players read it from the address themselves */
+static void url_login(void) {
+#if defined(__ANDROID__)
+  char bare[SB_URL_MAX], login[400], local[SB_URL_MAX];
+  if (!hls_url_login(P.url, bare, sizeof bare, login, sizeof login) ||
+      !hproxy_url(bare, login, NULL, local, sizeof local))
+    return;
+  snprintf(P.url, sizeof P.url, "%s", local);
+  fprintf(stderr, "[player] the address has a login: through the app's own connection\n");
+#endif
+}
 static void start_video(void) {
 #if !SB_WINDOWED
   if (app_away()) { /* found after the app went to the back: nothing plays there, player_tick starts it on the return */
@@ -7623,6 +7638,7 @@ static void start_video(void) {
 #endif
   if (ext_handoff())
     return;
+  url_login();
   seek_preview_clear();
   seek_preview_end();
   seek_preview_begin();
@@ -9530,6 +9546,7 @@ void player_tick(float dt) {
   if (P.open)
     video_pump();
   play_hold_tick();
+  speed_tick();
 #if SB_PIP_APP
   pip_tick();
 #endif
@@ -12684,6 +12701,17 @@ static void play_hold_tick(void) {
     }
   }
 }
+/* the way the sound goes out is known only once it plays (another source, another audio track): a speed chosen before
+   that the TV's own decoder can't follow is taken back, and said */
+static void speed_tick(void) {
+#if defined(__ANDROID__)
+  if (!P.live || !P.rateI || P.partyRate > 0 || GS.holdOn || P.playHold.active || ph_rate_sync())
+    return;
+  P.rateI = 0;
+  ph_rate_sync();
+  toast(T("Could not change playback speed"), 3000, NULL);
+#endif
+}
 static void play_hold_draw(void) {
   float a = P.playHoldA.v;
   if (a <= 0.001f || (form_touch() && GS.chipA.v > 0.01f))
@@ -13257,7 +13285,11 @@ static void ph_chip_show(void) {
 static void ph_do(const char *id) {
   if (!strcmp(id, "spd")) {
     P.rateI = (P.rateI + 1) % 6;
-    ph_rate_sync();
+    if (!ph_rate_sync()) {
+      P.rateI = 0;
+      ph_rate_sync();
+      toast(T("Could not change playback speed"), 3000, NULL);
+    }
     arm_hide();
   } else if (!strcmp(id, "lock")) {
     P.locked = 1;
@@ -13502,11 +13534,12 @@ static void ph_gest_tick(float dt) {
     ph_tap_fire();
   if (GS.arm && TP.down && !GS.holdOn && !TP.moved && !P.locked && SDL_GetTicks() - TP.downMs >= HOLD_MS) {
     GS.arm = 0;
-    if (speed_ok()) {
+    if (speed_ok() && !video_set_rate(2))
+      toast(T("Could not change playback speed"), 3000, NULL);
+    else if (speed_ok()) {
       GS.holdOn = 1;
       TP.lastUpMs = 0;
       GS.tapAt = 0;
-      video_set_rate(2);
       plat_haptic(HAPTIC_PRESS);
       mo_to(&GS.chipA, 1, .15f, C_EASE, 0);
       if (tlog())

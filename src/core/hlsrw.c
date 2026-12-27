@@ -1,4 +1,5 @@
 #include "core/hlsrw.h"
+#include "core/wsframe.h"
 #include "sbcrypto.h"
 #include <stdint.h>
 #include <stdio.h>
@@ -156,6 +157,31 @@ static int hexv(char c) {
          : c >= 'a' && c <= 'f' ? c - 'a' + 10
          : c >= 'A' && c <= 'F' ? c - 'A' + 10
                                 : -1;
+}
+int hls_url_login(const char *url, char *bare, size_t cap, char *hdr, size_t hcap) {
+  size_t s = !strncasecmp(url, "http://", 7) ? 7 : !strncasecmp(url, "https://", 8) ? 8 : 0;
+  const char *u = url + s, *end = u + strcspn(u, "/?#"), *at = NULL;
+  for (const char *p = u; s && p < end; p++)
+    if (*p == '@')
+      at = p;
+  if (!at || at == u)
+    return 0;
+  unsigned char login[260];
+  int n = 0, colon = 0;
+  for (const char *p = u; p < at; p++) { /* (%40 is an @ in it) */
+    if (n >= (int)sizeof login - 1)
+      return 0;
+    int a = *p == '%' && at - p > 2 ? hexv(p[1]) : -1, b = a >= 0 ? hexv(p[2]) : -1;
+    colon |= *p == ':';
+    login[n++] = (unsigned char)(b >= 0 ? a << 4 | b : *p);
+    p += b >= 0 ? 2 : 0;
+  }
+  if (!colon)
+    login[n++] = ':'; /* (a name alone: an empty password) */
+  char b64[4 * ((sizeof login + 2) / 3) + 1];
+  ws_b64(login, n, b64);
+  int h = snprintf(hdr, hcap, "Authorization: Basic %s\n", b64), k = snprintf(bare, cap, "%.*s%s", (int)s, url, at + 1);
+  return h > 0 && (size_t)h < hcap && k > 0 && (size_t)k < cap;
 }
 int hls_local_parse(const char *path, unsigned *id, char *url, size_t cap) {
   int at = 0;
