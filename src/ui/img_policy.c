@@ -21,6 +21,42 @@ int img_url_is_file(const char *url) {
   return url && !strncmp(url, "file://", 7);
 }
 
+unsigned img_url_host(const char *url) {
+  const char *p = strstr(url, "://");
+  unsigned h = 2166136261u;
+  for (p = p ? p + 3 : url; *p && !strchr("/?#", *p); p++)
+    h = (h ^ (unsigned char)*p) * 16777619u;
+  return h ? h : 1;
+}
+int img_host_room(const ImgHost *h, int running, int late, int workers, double now) {
+  if (now < h->restUntil)
+    return 0;
+  if (h->missed)
+    return running < 2;
+  if (!late)
+    return h->answered || running < workers - 2; /* (not heard from yet: two are left for another server) */
+  if (now - h->heardAt <= IMG_LATE_S)
+    return running <= workers; /* (its answers keep coming, however slow the network) */
+  /* it may be those pictures and not the server: one or two others are tried, never on the last free thread */
+  return running - late < 2 && running < workers + h->answered;
+}
+int img_host_ended(ImgHost *h, int answer, double began, double now, double othersAt) {
+  if (answer) {
+    h->answered = 1;
+    h->missed = 0;
+    h->heardAt = now;
+    h->restUntil = 0;
+    return 0;
+  }
+  if (now - began < IMG_LATE_S || h->heardAt >= began)
+    return 0; /* (refused at once, or no network: that holds nobody up. Or it gave others meanwhile: only this picture)
+               */
+  if (++h->missed < 2)
+    return 0;
+  h->restUntil = now + (!h->answered && othersAt >= began ? IMG_REST_S : IMG_REST_SHORT_S);
+  return 1;
+}
+
 static char norm(char c) {
 #ifdef _WIN32
   if (c == '\\')

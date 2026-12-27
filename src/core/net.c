@@ -1739,12 +1739,19 @@ static CURL *kept_handle(int *kept) {
 }
 #endif
 static unsigned char *fetch_sync_once(const char *url, const char *hdr, const void *post, size_t postLen, size_t *len,
-                                      int *status, int timeoutMs, int *early, int *gen, NetPost *np);
+                                      int *status, int timeoutMs, int *early, int *gen, NetPost *np, int *heard);
 unsigned char *net_fetch_sync_hdr(const char *url, const char *hdr, size_t *len, int *status, int timeoutMs) {
-  unsigned char *b = fetch_sync_once(url, hdr, NULL, 0, len, status, timeoutMs, NULL, NULL, NULL);
+  unsigned char *b = fetch_sync_once(url, hdr, NULL, 0, len, status, timeoutMs, NULL, NULL, NULL, NULL);
   if (!b && *status == 0 && fix_retry(url))
-    b = fetch_sync_once(url, hdr, NULL, 0, len, status, timeoutMs, NULL, NULL,
+    b = fetch_sync_once(url, hdr, NULL, 0, len, status, timeoutMs, NULL, NULL, NULL,
                         NULL); /* (once more, by the DoH address: see fix_retry) */
+  return b;
+}
+unsigned char *net_fetch_picture(const char *url, size_t *len, int *status, int *heard) {
+  *heard = 0;
+  unsigned char *b = fetch_sync_once(url, NULL, NULL, 0, len, status, 90000, NULL, NULL, NULL, heard);
+  if (!b && !*status && !*heard && fix_retry(url))
+    b = fetch_sync_once(url, NULL, NULL, 0, len, status, 90000, NULL, NULL, NULL, heard);
   return b;
 }
 unsigned char *net_post_sync(const char *url, const char *hdr, const void *body, size_t blen, size_t *len, int *status,
@@ -1759,7 +1766,7 @@ unsigned char *net_post_sync(const char *url, const char *hdr, const void *body,
     *len = 0;
     return NULL;
   }
-  return fetch_sync_once(url, hdr, body ? body : "", blen, len, status, timeoutMs, unsent, dnsGen, np);
+  return fetch_sync_once(url, hdr, body ? body : "", blen, len, status, timeoutMs, unsent, dnsGen, np, NULL);
 }
 void *net_post_cache_new(void) {
   CURLSH *sh = f_share_init && f_share_setopt && f_share_cleanup ? f_share_init() : NULL;
@@ -1795,7 +1802,7 @@ void net_host_retry_now(const char *url) {
 }
 /* early (when given): 1 when the request failed before anything was sent (no connection, or none made safe) */
 static unsigned char *fetch_sync_once(const char *url, const char *hdr, const void *post, size_t postLen, size_t *len,
-                                      int *status, int timeoutMs, int *early, int *gen, NetPost *np) {
+                                      int *status, int timeoutMs, int *early, int *gen, NetPost *np, int *heard) {
   Req r;
   memset(&r, 0, sizeof r);
   r.url = (char *)url;
@@ -1844,6 +1851,10 @@ static unsigned char *fetch_sync_once(const char *url, const char *hdr, const vo
   f_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
   f_easy_setopt(c, CURLOPT_CONNECTTIMEOUT_MS, 8000L);
   f_easy_setopt(c, CURLOPT_TIMEOUT_MS, (long)timeoutMs);
+  if (heard) {
+    f_easy_setopt(c, CURLOPT_LOW_SPEED_LIMIT, 1024L);
+    f_easy_setopt(c, CURLOPT_LOW_SPEED_TIME, 20L);
+  }
   f_easy_setopt(c, CURLOPT_USERAGENT, ua());
   f_easy_setopt(c, CURLOPT_ACCEPT_ENCODING, "");
   if (post) {
@@ -1861,6 +1872,8 @@ static unsigned char *fetch_sync_once(const char *url, const char *hdr, const vo
   CURLcode rc = f_easy_perform(c);
   long code = 0;
   f_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &code);
+  if (heard)
+    *heard = (code >= 200 && (code < 300 || code >= 400)) || r.len > 0; /* (a redirect to a server that hangs: no) */
   f_easy_setopt(c, CURLOPT_ERRORBUFFER, (char *)NULL);
   /* a POST's Retry-After in s (clamped before it narrows), whether the transfer ended whole, whether it failed at the
      name lookup (a lookup that hung may have outlasted the timeout) */

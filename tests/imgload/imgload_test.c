@@ -6,7 +6,8 @@
 #include <time.h>
 static _Atomic long fakeMs = 1000;
 static int fake_clock(clockid_t c, struct timespec *t) {
-  (void)c;
+  if (c == CLOCK_REALTIME) /* (a worker's wait: the real one) */
+    return clock_gettime(c, t);
   long ms = fakeMs;
   t->tv_sec = ms / 1000;
   t->tv_nsec = (ms % 1000) * 1000000L;
@@ -22,9 +23,22 @@ static unsigned char *png;
 static int pngLen;
 static _Atomic int netStatus, asked; /* 200: the picture; anything else: that status and no body */
 static _Atomic int held, inNet, mostNet; /* held: no answer comes; how many wait for one at once */
-unsigned char *net_fetch_sync(const char *url, size_t *len, int *status, int timeoutMs) {
-  (void)url;
-  (void)timeoutMs;
+static _Atomic int hungAsked, hungNow, hungMost,
+    letGo; /* http://hung/, and http://mix/ up to 11: no answer, until the test lets go */
+unsigned char *net_fetch_picture(const char *url, size_t *len, int *status, int *heard) {
+  *heard = 0;
+  if (!strncmp(url, "http://hung/", 12) || (!strncmp(url, "http://mix/", 11) && atoi(url + 11) < 12)) {
+    int turn = letGo, now = ++hungNow;
+    hungAsked++;
+    if (now > hungMost)
+      hungMost = now;
+    while (letGo == turn)
+      usleep(1000);
+    hungNow--;
+    *status = 0;
+    *len = 0;
+    return NULL;
+  }
   asked++;
   int in = ++inNet;
   if (in > mostNet)
@@ -139,7 +153,7 @@ static int resting(void) { /* nothing queued, no worker at work */
   int q, w, b = 0;
   img_queue_stats(&q, &w);
   pthread_mutex_lock(&mu);
-  for (int i = 0; i < 8; i++)
+  for (int i = 0; i < WORKERS_MAX + WORKERS_SPARE; i++)
     b |= busy[i] != NULL;
   pthread_mutex_unlock(&mu);
   return !q && !b;
@@ -188,6 +202,106 @@ static void twice(const char *url, int guard) {
   held = 0;
   rest();
   CHECK(show(url, 3) != 0); /* (and it comes back) */
+}
+/* a page of 12 pictures of one server that never answers, then 12 of one that does. The seconds are those of the clock
+   that stands in; a wait for the workers is real, and short */
+static int page(const char *host, int n) {
+  int up = 0;
+  for (int i = 0; i < n; i++) {
+    char u[64];
+    snprintf(u, sizeof u, "http://%s/%d", host, i);
+    up += img_get(u, 64, 64, NULL) != 0;
+  }
+  return up;
+}
+static int until_up(const char *host, int n) { /* (up to 3 s) */
+  int up = 0;
+  for (int i = 0; i < 600 && up < n; i++) {
+    img_frame();
+    page("hung", 12);
+    up = page(host, n);
+    usleep(5000);
+    fakeMs += 5;
+    img_pump();
+  }
+  return up;
+}
+static void hung_server(void) {
+  netStatus = 200;
+  CHECK(until_up("good", 12) == 12); /* no answer yet, and none waited for: two workers were left */
+  CHECK(hungNow == WORKERS_MAX - 2 && hungMost == WORKERS_MAX - 2);
+  fakeMs += 5000; /* they are late: others take their place, and two more of the same are tried */
+  CHECK(until_up("other", 12) == 12);
+  fakeMs += 5000;
+  usleep(300000);
+  CHECK(hungNow == WORKERS_MAX);
+  fakeMs += 10000; /* they time out: that server is left alone, and its pictures have failed */
+  letGo++;
+  for (int i = 0; i < 1000 && !(resting() && img_failed("http://hung/11")); i++)
+    usleep(1000);
+  CHECK(resting());
+  int n = hungAsked;
+  CHECK(n == WORKERS_MAX);
+  for (int i = 0; i < 12; i++) {
+    char u[64];
+    snprintf(u, sizeof u, "http://hung/%d", i);
+    CHECK(img_failed(u));
+  }
+  fakeMs += 50000;
+  CHECK(until_up("third", 4) == 4);
+  CHECK(hungAsked == n);
+  fakeMs += 11000; /* a minute later: tried again, by two workers */
+  CHECK(until_up("fourth", 12) == 12);
+  usleep(300000);
+  CHECK(hungNow == 2 && hungAsked == n + 2);
+  fakeMs += 20000;
+  letGo++;
+  rest();
+  CHECK(hungAsked == n + 2);
+}
+/* a server that answers for some pictures only: a row of 12 it does not give, then 12 it gives */
+static void half_hung_server(void) {
+  int up = 0, n = hungAsked;
+  for (int i = 0; i < 600 && up < 12; i++) {
+    img_frame();
+    up = page("mix", 24);
+    usleep(5000);
+    fakeMs += i == 100 ? 4000 : 5;
+    img_pump();
+    CHECK(i > 100 || !up);
+  }
+  CHECK(up == 12);
+  for (int i = 0; i < 100 && !resting(); i++) { /* they all time out */
+    fakeMs += 20000;
+    letGo++;
+    usleep(20000);
+  }
+  CHECK(show("http://mix/99", 12) != 0); /* (left alone for a moment only: it gave the others) */
+  CHECK(hungAsked > n);
+}
+/* a server that asks for fewer requests (429) for a minute, then gives its pictures: it is not asked for them all at
+   once again and again, and they come */
+static void busy_server(void) {
+  int up = 0, n = asked;
+  netStatus = 429;
+  for (int i = 0; i < 90; i++) {
+    fakeMs += 1000;
+    img_frame();
+    page("busy", 12);
+    rest();
+    img_pump();
+  }
+  printf("  busy for 90 s: %d requests for 12 pictures\n", asked - n);
+  CHECK(asked - n <= 12 * 8);
+  netStatus = 200;
+  for (int i = 0; i < 90 && up < 12; i++) {
+    fakeMs += 1000;
+    img_frame();
+    up = page("busy", 12);
+    rest();
+    img_pump();
+  }
+  CHECK(up == 12);
 }
 int main(void) {
   unsigned char px[64 * 64 * 4];
@@ -248,6 +362,9 @@ int main(void) {
   asked = 0;
   CHECK(show("http://h/gone", 400) == 0);
   CHECK(asked == 1);
+  hung_server();
+  half_hung_server();
+  busy_server();
   puts(bad ? "imgload: FAILED" : "imgload: ok");
   return bad;
 }
