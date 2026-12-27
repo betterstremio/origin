@@ -28,7 +28,9 @@
 #include "core/json.h"
 #include "core/net.h"
 #include "core/store.h"
+#include "core/a11y.h"
 #include "core/subs.h"
+#include "core/subs2.h"
 #include "core/subpick.h"
 #include "core/subretry.h"
 #include "core/video.h"
@@ -342,7 +344,8 @@ static float kf(double at, float dur, const float *c, float delay) {
 #define TRAY_EPS 50 /* episodes per tab in a season with more than MAXROW */
 #define AUDIO_MAX MAXROW /* the Matroska reader keeps up to 64 track entries */
 typedef struct {
-  int k; /* 0 note 1 skel 2 ep 3 src 4 chip; ls: a subtitle row's list, 1 OpenSubtitles 2 the addons' */
+  int k; /* 0 note 1 skel 2 ep 3 src 4 chip; ls: a subtitle row's list, 1 OpenSubtitles 2 the addons'; the
+            second subtitle's: 3 a language 4 a file */
   char lb[200], sub[120], ov[300], th[512], vl[48];
   int on, spin, tool;
   int i, ls;
@@ -434,7 +437,7 @@ static struct {
   /* the page's classes as motions: the title block, bar and buttons, the clock, the shades, the paused label, the
      spinner, the loading line, the seek pill, the knob, the prompt, the subtitles' lift */
   Mo in, artA, ttlA, ttlX, ttlY, barA, barY, btnA, btnY, topR, topY, dim, dimT, vig, pzA, bufA, lnA, skA, skS, knA, prA,
-      prY, prB, subB, ccS, pgA, pgY;
+      prY, prB, subB, subT, ccS, pgA, pgY;
   struct {
     ParGuide g;
     int age, certAge, guideIn, certIn, asked;
@@ -1618,7 +1621,7 @@ static const char *SUB_COLORS[] = { "#ffffff", "#d0d0d0", "#a0a0a0", "#f0e2a8", 
 #define NSUBCOL ((int)(sizeof SUB_COLORS / sizeof *SUB_COLORS))
 static const int SUB_OPS[] = { 100, 90, 80, 70, 60, 50 };
 #define NSUBOP ((int)(sizeof SUB_OPS / sizeof *SUB_OPS))
-static GfxLayer subLayer; /* (the lines below full opacity: sub_layer_begin) */
+static GfxLayer subLayer, subLayer2; /* (the lines below full opacity: sub_layer_begin; the second subtitle's) */
 static int subHdrSeen; /* the stream playing was reported HDR once: kept until the next one starts (#21: some streams
                           flip between "HLG" and "none" every few seconds, and the lines' opacity flipped with them) */
 static const char *hdr_sub_opacity(void) {
@@ -1721,6 +1724,7 @@ static void sub_reset(void) {
   SL.tok = t;
   P.subEnc = SUBS_CS_1252;
   memset(embKind, 0, sizeof embKind);
+  subs2_reset();
 }
 static int tv_has_text(int n) {
   VidTrack t[EMB_MAX];
@@ -2104,6 +2108,35 @@ static void ass_sync(void) {
   VidState vs = video_state();
   asssubs_tick(video_time() - P.subDelay, vs == VID_PLAYING && !video_settling(), video_fps(), vx, vy, vw, vh, w, h,
                SUB_SIZES[size_idx()] / 100.0f, (float)SUBPOS_PCT[pos_idx()]);
+}
+/* the second subtitle (core/subs2.h): a language of its own, kept for every title; "" is off, the default */
+static const char *sub2_first_url(void) {
+  return strncmp(P.curSub, "ext:", 4) ? "" : P.curSub + 4;
+}
+static const char *sub2_first_lang(void) {
+  if (*sub2_first_url())
+    return P.pick.lang;
+  if (!strncmp(P.curSub, "emb:", 4))
+    for (int i = 0; i < P.nEmb; i++)
+      if (P.emb[i].idx == atoi(P.curSub + 4) && !P.emb[i].forced) /* (a forced track has only a few of the lines) */
+        return P.emb[i].lang;
+  return "";
+}
+static void sub2_tick(void) {
+  Subs2In in = { store_get("subs2Lang", ""), { P.adx, P.ext }, { P.nAdx, P.nExt }, "", "", 0, 0, 0 };
+  if ((!*in.lang && !*subs2_url()) || P.isTrailer)
+    return;
+  in.firstUrl = sub2_first_url();
+  in.firstLang = sub2_first_lang();
+  in.playing = P.live;
+  in.busy = (P.adxLoading && !P.adxRetryAt) || (P.extLoading && !P.extRetryAt) || SL.wait ||
+            (P.subMode == SUB_SEARCH && P.embWaitAt && !P.embWaitOver); /* (the first one is not chosen yet) */
+  in.now = now_();
+  int f = subs2_tick(&in);
+  if (f & SUBS2_FAILED)
+    toast(T("Couldn’t load these subtitles"), 3000, NULL);
+  if (f)
+    refresh_tray(4);
 }
 static void sync_auto_arm(void);
 static int auto_url_ok(const SubEntry *e) {
@@ -5719,6 +5752,91 @@ static int provider_shortcut(TCol *c1, TCol *c2, const char *name, int order) {
     snprintf(c2->title, sizeof c2->title, "%s", name);
   return x->on;
 }
+/* the second subtitle's tab, the last one: there once a list has something, or while a language is kept. It is known by
+   its name, as the add-ons' tab before it can come while the tray is open */
+static int sub2_tab_open(void) {
+  return P.tray.tab > 0 && !strcmp(P.tray.tabs[P.tray.tab], T("Second subtitles"));
+}
+static int sub2_tab_add(int open) {
+  if (P.isTrailer || (!P.nExt && !P.nAdx && !*store_get("subs2Lang", "")))
+    return 0;
+  if (!P.tray.ntabs)
+    snprintf(P.tray.tabs[P.tray.ntabs++], 48, "%s", T("Subtitles"));
+  snprintf(P.tray.tabs[P.tray.ntabs], 48, "%s", T("Second subtitles"));
+  if (open)
+    P.tray.tab = P.tray.ntabs;
+  P.tray.ntabs++;
+  return open;
+}
+static void sub2_lang_row(TCol *c, const char *lang, const char *name, int on) {
+  int at = 1;
+  for (int i = 1; i < c->n; i++) {
+    if (!strcmp(c->items[i].u, lang))
+      return;
+    if (strcasecmp(c->items[i].lb, name) <= 0)
+      at = i + 1;
+  }
+  col_add(c, 4);
+  memmove(&c->items[at + 1], &c->items[at], (size_t)(c->n - 1 - at) * sizeof *c->items);
+  TItem *x = &c->items[at];
+  memset(x, 0, sizeof *x);
+  x->k = 4;
+  x->ls = 3;
+  x->on = on;
+  snprintf(x->lb, sizeof x->lb, "%s", name);
+  snprintf(x->u, sizeof x->u, "%s", lang);
+}
+/* Off and the languages the lists have (not the first subtitle's), by name, then the files of the one chosen (the best
+   is taken by itself). Files only: a track the TV draws, a picture or a styled one cannot be drawn beside another */
+static void sub2_rows(TCol *c1, TCol *c2) {
+  const char *lang = store_get("subs2Lang", ""), *first = sub2_first_url();
+  snprintf(c1->title, sizeof c1->title, "%s", T("Language"));
+  TItem *x = col_add(c1, 4);
+  snprintf(x->lb, sizeof x->lb, "%s", T("Off"));
+  x->ls = 3;
+  x->on = !*lang;
+  if (*lang) { /* (listed though this video has none of it: it is on for the next) */
+    const char *name = subs_sub_name(lang);
+    name = name ? T(name) : lang;
+    sub2_lang_row(c1, lang, name, 1);
+    snprintf(c2->title, sizeof c2->title, "%s", name);
+  }
+  for (int k = 0; k < 2; k++)
+    for (int i = 0; i < (k ? P.nExt : P.nAdx); i++) {
+      const SubEntry *e = k ? &P.ext[i] : &P.adx[i];
+      if (*e->lang && strcmp(e->lang, lang) && sub_lang_shown(e->lang) && !subs_lang_match(e->lang, sub2_first_lang()))
+        sub2_lang_row(c1, e->lang, T(e->name), 0);
+      if (!*lang || strcmp(e->lang, lang) || !strcmp(e->url, first))
+        continue;
+      x = col_add(c2, 4);
+      if (e->label[0])
+        snprintf(x->lb, sizeof x->lb, "%s", e->label);
+      else if (e->n > 1)
+        snprintf(x->lb, sizeof x->lb, "%s %d", T(e->name), e->n);
+      else
+        snprintf(x->lb, sizeof x->lb, "%s", T(e->name));
+      snprintf(x->sub, sizeof x->sub, "%s", e->addon[0] ? e->addon : "OpenSubtitles");
+      snprintf(x->u, sizeof x->u, "%s", e->url);
+      x->ls = 4;
+      x->on = !strcmp(e->url, subs2_url());
+      x->spin = x->on && subs2_loading();
+    }
+  if (*lang && !c2->n) {
+    x = col_add(c2, P.adxLoading || P.extLoading);
+    snprintf(x->lb, sizeof x->lb, "%s", T("None found"));
+  }
+}
+/* a row of that tab: 1 when it was one */
+static int sub2_choose(const TItem *it) {
+  if (it->ls == 3)
+    store_set("subs2Lang", it->u);
+  else if (it->ls != 4)
+    return 0;
+  else
+    subs2_pick(it->u, store_get("subs2Lang", ""));
+  render_tray(0);
+  return 1;
+}
 static void tray_data(void) {
   struct {
     int kind;
@@ -5731,7 +5849,7 @@ static void tray_data(void) {
                         second tab lists theirs by language */
     TCol *c1 = &P.tray.cols[0], *c2 = &P.tray.cols[1], *c3 = &P.tray.cols[2], *c4 = &P.tray.cols[3];
     P.tray.ncols = 4;
-    int addonsTab = 0;
+    int addonsTab = 0, second = sub2_tab_open();
     if (!P.isTrailer && (P.nAdxSources > 0 || P.nAdx > 0)) {
       P.tray.ntabs = 2;
       snprintf(P.tray.tabs[0], 48, "%s", T("Subtitles"));
@@ -5741,6 +5859,7 @@ static void tray_data(void) {
       addonsTab = P.tray.tab == 1;
     } else
       P.tray.tab = 0;
+    second = sub2_tab_add(second);
     snprintf(c3->title, 64, "%s", T("Style"));
     snprintf(c4->title, 64, "%s", T("Delay"));
     {
@@ -5749,7 +5868,9 @@ static void tray_data(void) {
       snprintf(c4->vl, 32, "%s", T1("{n} s", "n", dl));
     }
     TItem *x;
-    if (!addonsTab) {
+    if (second)
+      sub2_rows(c1, c2);
+    else if (!addonsTab) {
       snprintf(c1->title, 64, "%s", P.isTrailer ? T("Subtitles") : T("In the file"));
       snprintf(c2->title, 64, "%s", P.isTrailer ? T("Languages") : "OpenSubtitles");
       x = col_add(c1, 4);
@@ -5977,7 +6098,14 @@ static void tray_data(void) {
     x->d = 0;
     snprintf(x->lb, 200, "%s", T("Reset"));
     snprintf(x->u, 1024, "dly");
-    if (P.isTrailer || (!addonsTab && !builtin_subs_on() && !P.nExt)) {
+    if (second) { /* (the delay is the first one's; no list of files while it is off) */
+      P.tray.ncols = 3;
+      if (!c2->n) {
+        *c2 = *c3;
+        memset(c3, 0, sizeof *c3);
+        P.tray.ncols = 2;
+      }
+    } else if (P.isTrailer || (!addonsTab && !builtin_subs_on() && !P.nExt)) {
       /* One track list when the built-in provider is off; trailers put their languages under Off. */
       TCol *m = c1;
       for (int i = 0; i < c2->n; i++)
@@ -6280,7 +6408,7 @@ static void open_tray(int kind) {
   if (kind == 4) {
     load_emb_tracks();
     P.tray.tab = subTab;
-    P.tray.zone = 1;
+    P.tray.zone = P.nAdxSources > 0 || P.nAdx > 0; /* (not for the second subtitle's tab alone) */
   } /* the subtitles open on their tabs (kept when there are any) */
   tm_reset();
   TM.quiet = 1;
@@ -6314,7 +6442,7 @@ static void dly_open(void);
 static void close_tray(void) {
   P.altPicking = 0;
   if (P.tray.kind == 4)
-    subTab = P.tray.tab;
+    subTab = sub2_tab_open() ? 0 : P.tray.tab;
   SR.focusPlaying = 0;
   P.mode = 1;
   P.tray.kind = -P.tray.kind;
@@ -6409,6 +6537,8 @@ static void choose(TItem *it) {
     return;
   }
   if (it->k == 4 && P.tray.kind == 4) {
+    if (sub2_choose(it))
+      return;
     if (sub_filter(it)) {
       browse_subs(it);
       render_tray(0);
@@ -7779,6 +7909,7 @@ static void roll_draw(float cx, float y, float lh, uint32_t col) {
 static void draw_osd(void);
 static void draw_tray(void);
 static float tdp(void);
+static float ph_top_foot(void);
 static void ph_shades(void);
 static void ph_osd_draw(void);
 static void ph_gest_draw(void);
@@ -7924,6 +8055,7 @@ static void prepare(const char *vid, double startAt, int keepSubs) {
   mo_set(&P.lnA, 1);
   mo_set(&P.prB, 104);
   mo_set(&P.subB, sub_rest());
+  mo_set(&P.subT, SB_H * 0.08f);
   mo_set(&P.ttlX, -30);
   mo_set(&P.barY, 18);
   mo_set(&P.btnY, 24);
@@ -8797,6 +8929,7 @@ static void finish_close(void) {
   sync_stop(0);
   gfx_target_free(&handSnap);
   gfx_layer_free(&subLayer);
+  gfx_layer_free(&subLayer2);
   mo_set(&handA, 0);
   video_unload();
   asssubs_close();
@@ -9238,6 +9371,8 @@ static void css(void) {
         : P.skm ? fmaxf(200, sub_rest())
                 : sub_rest(),
         .3f, C_EASE, 0); /* (above the controls, never lower than where the viewer put them) */
+  /* the second subtitle: as far from the top as the first is from the foot, under what the controls show there */
+  mo_to(&P.subT, P.mode == 4 ? 190 : !osd ? SB_H * 0.08f : form_touch() ? ph_top_foot() : 150, .3f, C_EASE, 0);
   mo_to(&P.hvA, P.hvOn ? 1 : 0, .15f, C_EASE, 0);
   mo_to(&P.ccS, strcmp(P.curSub, "off") ? 0 : 1, .26f, C_OUT, 0);
   mo_to(&P.p2pA, P.isP2p && P.p2pLine[0] && osd ? 1 : 0, .3f, C_EASE, 0);
@@ -9550,7 +9685,7 @@ void player_tick(float dt) {
                &P.dlyR,       &P.p2pA,       &P.focX,       &P.focY,      &P.focW,       &P.focH,      &P.focA,
                &P.tipA,       &P.hvA,        &P.volA,       &P.tray.open, &P.tray.openA, &P.tray.rowX, &P.tray.tabsX,
                &P.tray.ringX, &P.tray.ringY, &P.tray.ringA, &RL.t,        &P.phA,        &P.phS,       &P.phC,
-               &P.phM,        &P.playHoldA };
+               &P.phM,        &P.playHoldA,  &P.subT };
   if (P.skA.v <= 0.001f && !P.skOn)
     RL.key[0] = 0; /* the pill gone: its next time shows at once */
   for (size_t i = 0; i < sizeof mo / sizeof *mo; i++)
@@ -9791,6 +9926,7 @@ void player_tick(float dt) {
     subs_load_as(P.curSub + 4, SL.pendingEnc ? SL.pendingEnc : P.subEnc, on_sub_cues, (void *)(uintptr_t)SL.tok);
   sub_check();
   ass_sync();
+  sub2_tick();
   sk_tick();
   loc_apply();
   if (P.started && !P.ldd && dur() > 0)
@@ -10342,24 +10478,24 @@ static const SubStyle *sub_style(void) {
 static unsigned sub_mix(unsigned h, unsigned v) {
   return (h ^ v) * 16777619u;
 }
-static int sub_layer_begin(const SubStyle *st, unsigned sig) {
+static int sub_layer_begin(GfxLayer *l, const SubStyle *st, unsigned sig) {
   if (st->op >= 0.999f) {
-    if (subLayer.t.fbo)
-      gfx_layer_free(&subLayer);
+    if (l->t.fbo)
+      gfx_layer_free(l);
     return -2; /* drawn straight */
   }
   sig = sub_mix(sub_mix(sig, st->ser), (unsigned)(P.subB.v * 4)); /* the style, and where the foot of the page is */
-  int r = gfx_layer_begin(&subLayer, sig ? sig : 1);
+  int r = gfx_layer_begin(l, sig ? sig : 1);
   if (r < 0)
     gfx_opacity_push(st->op); /* (no offscreen drawing: a plain fade, the outline showing through the letters) */
   return r;
 }
-static void sub_layer_end(const SubStyle *st, int r) {
+static void sub_layer_end(GfxLayer *l, const SubStyle *st, int r) {
   if (r == -2)
     return;
   if (r < 0)
     gfx_opacity_pop();
-  gfx_layer_end(&subLayer, st->op, 0, 0);
+  gfx_layer_end(l, st->op, 0, 0);
 }
 /* the cue list's index, made once per list: whether it runs in start order, and the latest end so far at each cue */
 typedef struct {
@@ -10416,6 +10552,13 @@ static void sub_text(const char *s, float x, float y, int px, int weight, uint32
 }
 #define SUB_MAXW (SB_W * 0.9f) /* a longer line is broken into rows (ui/subwrap.h) */
 #define SUB_ROWS 12
+/* where the first subtitle's lines are now: the second one keeps off them (draw_subs2) */
+static SubBox subBox[10];
+static int nSubBox, subBoxOn;
+static void sub_box(float x, float y, float w, float h) {
+  if (*subs2_url())
+    nSubBox = subs2_box(subBox, nSubBox, 10, (SubBox){ x - 16, y, x + w + 16, y + h });
+}
 /* one of the file's own events; returns the rows it took */
 static int draw_mkv_line(const MkvLine *l, float bx, float by, int px, int weight, uint32_t col, uint32_t ol, float bo,
                          int edge, int align) {
@@ -10441,6 +10584,7 @@ static int draw_mkv_line(const MkvLine *l, float bx, float by, int px, int weigh
                                                                           : bx;
     if (bo > 0)
       gfx_rrect(x0 - 16, y - 2, tw + 32, lh + 4, 8, BLACK_A((int)(bo * 255)));
+    sub_box(x0, y, tw, lh);
     sub_text(lp[i], bx, y + (lh - text_line_height(px)) / 2, px, weight, col, ol, edge, align);
     y += lh;
   }
@@ -10456,6 +10600,7 @@ static void draw_subs(void) {
     bottom = fmaxf(sub_rest(), SB_H - py - ph + ph * 0.05f);
   }
 #endif
+  subBoxOn = 0;
   if (asssubs_on()) {
     const char *hdr = hdr_sub_opacity();
     if (hdr)
@@ -10489,7 +10634,10 @@ static void draw_subs(void) {
           sub_mix(sig, (unsigned)(int)(ls[i].x * 64) ^ (unsigned)(int)(ls[i].y * 64) << 12 ^ (unsigned)ls[i].an << 24);
       sig = sub_mix(sig, ls[i].color);
     }
-    int lr = sub_layer_begin(sst, sig);
+    int lr = sub_layer_begin(&subLayer, sst, sig);
+    subBoxOn = 1;
+    if (lr)
+      nSubBox = 0; /* (else the picture's lines are where they were) */
     for (int i = n - 1; i >= 0 && lr; i--) {
       const MkvLine *l = &ls[i];
       int an = l->an ? l->an : 2, al = an % 3 == 1 ? ALIGN_LEFT : an % 3 == 0 ? ALIGN_RIGHT : ALIGN_CENTER;
@@ -10514,7 +10662,7 @@ static void draw_subs(void) {
                                                          : SB_W / 2,
                                      stackY, px, sst->weight, col, ol, bo, sst->edge, al);
     } /* the dialogue stacks up from the bottom */
-    sub_layer_end(sst, lr);
+    sub_layer_end(&subLayer, sst, lr);
     return;
   }
   if (!P.ncues || !strncmp(P.curSub, "emb", 3))
@@ -10613,8 +10761,12 @@ static void draw_subs(void) {
   int lines = SC.lines;
   char **lp = SC.lp;
   float y = SB_H - bottom - lines * lh;
+  subBoxOn = 1;
+  nSubBox = 0;
+  sub_box(SB_W / 2 - SC.mw / 2, y, SC.mw, lines * lh);
   int lr = sub_layer_begin(
-      st, sub_mix(sub_mix(sub_mix((unsigned)(uintptr_t)SC.a, (unsigned)(uintptr_t)SC.b), SC.gen), (unsigned)px));
+      &subLayer, st,
+      sub_mix(sub_mix(sub_mix((unsigned)(uintptr_t)SC.a, (unsigned)(uintptr_t)SC.b), SC.gen), (unsigned)px));
   if (!lr)
     lines = 0; /* (the picture already holds these lines) */
   if (bo > 0 && lines) {
@@ -10625,7 +10777,50 @@ static void draw_subs(void) {
     sub_text(lp[i], SB_W / 2, y + (lh - text_line_height(px)) / 2, px, st->weight, col, ol, st->edge, ALIGN_CENTER);
     y += lh;
   }
-  sub_layer_end(st, lr);
+  sub_layer_end(&subLayer, st, lr);
+}
+/* the second subtitle: at the top of the picture, a bit smaller, in the viewer's style and with its own times (the
+   delay is the first one's). Out of the way of whatever the first has up there; with no room left it waits */
+static void draw_subs2(void) {
+  const char *t[2], *lp[SUB_ROWS + SUBWRAP_ROWS];
+  int n = *subs2_url() ? subs2_at(video_time(), t) : 0, rows = 0;
+  if (!n)
+    return;
+  char buf[1024], *tokenState = NULL;
+  snprintf(buf, sizeof buf, "%s%s%s", t[0], n > 1 ? "\n" : "", n > 1 ? t[1] : "");
+  const SubStyle *st = sub_style();
+  int px = (int)(st->px * 0.8f + 0.5f);
+  float w = 0, lh = px * 1.35f;
+  for (char *c = strtok_r(buf, "\n", &tokenState); c && rows < SUB_ROWS; c = strtok_r(NULL, "\n", &tokenState))
+    rows += sub_wrap(c, SUB_MAXW, px, st->weight, lp + rows);
+  if (rows > SUB_ROWS)
+    rows = SUB_ROWS;
+  unsigned sig = 2166136261u;
+  for (int i = 0; i < rows; i++) {
+    w = fmaxf(w, text_width(lp[i], px, st->weight, 0));
+    for (const char *c = lp[i]; *c; c++)
+      sig = sub_mix(sig, (unsigned char)*c);
+    sig = sub_mix(sig, '\n');
+  }
+  SubBox ass[16];
+  int styled = asssubs_on(), nb = styled ? asssubs_boxes(ass, 16) : subBoxOn ? nSubBox : 0;
+  float x = SB_W / 2 - w / 2 - 16,
+        y = subs2_place(x, x + w + 32, rows * lh, P.subT.v, SB_H - P.subB.v, styled ? ass : subBox, nb);
+  if (y < 0)
+    return;
+  int lr = sub_layer_begin(&subLayer2, st, sub_mix(sig, (unsigned)(y * 4)));
+  if (lr && st->bo > 0)
+    gfx_rrect(x, y - 2, w + 32, rows * lh + 4, 8, BLACK_A((int)(st->bo * 255)));
+  for (int i = 0; i < rows && lr; i++) {
+    char rtl[1040];
+    if (subs2_rtl(lp[i])) { /* laid out from the right whatever the app's language: its full stop is at the left */
+      snprintf(rtl, sizeof rtl, "\xe2\x80\xab%s\xe2\x80\xac", lp[i]);
+      lp[i] = rtl;
+    }
+    sub_text(lp[i], SB_W / 2, y + i * lh + (lh - text_line_height(px)) / 2, px, st->weight, st->col, st->ol, st->edge,
+             ALIGN_CENTER);
+  }
+  sub_layer_end(&subLayer2, st, lr);
 }
 /* the CC button of a trailer: the subtitles icon, and when they are off a slash drawn from its top-left (0.26 s) with a
  * gap cut around it */
@@ -10726,7 +10921,10 @@ static void draw_osd(void) {
 #if SB_PIP
   if (!video_pip()) /* (in the window with the picture) */
 #endif
+  {
     draw_subs();
+    draw_subs2();
+  }
   text_zoom_hold(0);
   /* buffering: a quarter of the ring turning */
   if (P.bufA.v > 0.001f) {
@@ -11727,6 +11925,8 @@ static void draw_tray(void) {
     /* one pill under the chosen tab, gliding from tab to tab; lit with the accent while the tabs have the focus */
     if (P.tray.tab < P.tray.ntabs) {
       int tf = P.tray.zone == 1 && !P.tray.onBtn && P.tray.kind > 0;
+      if (tf && P.mode == 2)
+        a11y_focus(P.tray.tabs[P.tray.tab]);
       if (!TM.tabSeen) {
         mo_set(&TM.tabX, xt[P.tray.tab]);
         mo_set(&TM.tabW, tabW[P.tray.tab]);
@@ -11874,6 +12074,12 @@ static void draw_tray(void) {
         TItem *it = &col->items[i];
         int f = cur && i == fi && !P.tray.onBtn;
         float h = hh[i], yy = ys[i];
+        if (f && P.mode == 2 && P.tray.kind > 0 && a11y_on()) { /* (the screen reader) */
+          char w[400];
+          snprintf(w, sizeof w, "%s, %s%s%s%s%s", col->title, it->lb, it->vl[0] ? ", " : "", it->vl,
+                   it->sub[0] ? ", " : "", it->sub);
+          a11y_focus(w);
+        }
         if (it->k == 0) {
           text_draw(it->lb, 14, yy + 12, 23, 400, WHITE_A(184), 0, 224, ALIGN_LEFT);
           continue;
@@ -13051,6 +13257,9 @@ static void route_picker_tick(void) {
   plat_route_picker(PHG.air.x, PHG.air.y, PHG.air.w, SB_W, a > 0.01f ? a : 0);
 }
 #endif
+static float ph_top_foot(void) { /* where the line with Back and the title ends */
+  return PHG.topY + 64 * tdp();
+}
 /* the shades: black 66 % at the top, 30 % from 24 % to 56 % of the height, 82 % at the bottom */
 static void ph_shades(void) {
   float a = P.phA.v;

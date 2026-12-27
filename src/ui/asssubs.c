@@ -785,6 +785,18 @@ void asssubs_tick(double t, int playing, double fps, float vx, float vy, float v
   for (int i = 0; i < shown.n; i++)
     upload(i);
 }
+int asssubs_boxes(SubBox *out, int cap) {
+  if (!cur || !shown.n || shown.fw <= 0)
+    return 0;
+  float kx = SB_W / shown.fw, ky = SB_H / shown.fh;
+  int n = 0;
+  for (int i = 0; i < shown.n; i++) {
+    const Piece *p = &shown.p[i];
+    if ((p->color & 0xff) != 0xff) /* (its low byte is how see-through it is) */
+      n = subs2_box(out, n, cap, (SubBox){ p->x * kx, p->y * ky, (p->x + p->w) * kx, (p->y + p->h) * ky });
+  }
+  return n;
+}
 void asssubs_draw(void) {
   if (!cur || !shown.n || shown.fw <= 0)
     return;
