@@ -355,7 +355,7 @@ static const char *type_label(const char *t) {
   return !strcmp(t, "movie") ? T("Movies") : !strcmp(t, "series") ? T("Series") : t;
 }
 static void def_url(CatalogDef *d) {
-  char t[220];
+  char t[DEF_EXTRA_MAX + 8];
   snprintf(t, sizeof t, "%s%s.json", d->extra[0] ? "/" : "", d->extra);
   addon_join(d->url, sizeof d->url, d->path, t);
 }
@@ -1473,7 +1473,7 @@ static ItemList *list_from_metas(const cJSON *metas, const char *type, int max) 
   return l;
 }
 typedef struct {
-  char url[ADDON_URL_MAX + 256], type[16], key[ADDON_URL_MAX + 270];
+  char url[ADDON_URL_MAX + DEF_EXTRA_MAX + 16], type[16], key[ADDON_URL_MAX + DEF_EXTRA_MAX + 30];
   int n, nocache, noAnime;
   void (*cb)(ItemList *, int, void *);
   void *ud;
@@ -1544,7 +1544,7 @@ static void on_catalog(int st, const unsigned char *b, size_t len, void *ud) {
     {
       AddonCache h;
       addon_cache_hints(j, &h);
-      char hk[ADDON_URL_MAX + 270], v[24];
+      char hk[ADDON_URL_MAX + DEF_EXTRA_MAX + 30], v[24];
       snprintf(hk, sizeof hk, "cah:%s", r->url);
       int k = snprintf(v, sizeof v, "%ld", h.maxAge > 0 ? h.maxAge : 0);
       cache_write(hk, (unsigned char *)v, (size_t)k);
@@ -1615,7 +1615,7 @@ static void catalog_url(const char *url, const char *type, int n, int noAnime, v
   /* a copy under 12 h old is the answer (on_catalog would neither show nor keep a newer one); past that, the addon's
      own cacheMaxAge: a copy younger than that is. No request */
   if (r->cachedJson) {
-    char hk[ADDON_URL_MAX + 270], cp[1200];
+    char hk[ADDON_URL_MAX + DEF_EXTRA_MAX + 30], cp[1200];
     int fresh = cache_file(r->key, 43200, cp, sizeof cp);
     long age = 0;
     if (!fresh) {
@@ -1689,7 +1689,7 @@ void sb_catalog_page(const CatalogDef *d, int skip, void (*cb)(ItemList *, int, 
     iptv_catalog(d->path, skip, 100, 0, cb, ud);
     return;
   }
-  char ex[260], sk[16], t[280], url[ADDON_URL_MAX + 300];
+  char ex[DEF_EXTRA_MAX + 16], sk[16], t[sizeof ex + 8], url[ADDON_URL_MAX + sizeof t];
   copy_str(ex, sizeof ex, d->extra);
   snprintf(sk, sizeof sk, "%d", skip);
   addon_extra_add(ex, sizeof ex, "skip", sk);
@@ -1716,7 +1716,7 @@ static int video_search_defs(const char *q, CatalogDef *out, int max) {
     if (!sb_addon_on(ad))
       continue;
     cJSON_ArrayForEach(cat, js_arr(mf, "catalogs")) {
-      char ex[300] = "";
+      char ex[DEF_EXTRA_MAX] = "";
       if (n >= max || !*js_str(cat, "id", "") || !vid_catalogue(mf, cat) || !addon_cat_accepts(cat, SN, 1))
         continue;
       addon_extra_add(ex, sizeof ex, "search", q);
@@ -1825,7 +1825,7 @@ static int search_defs(const char *q, CatalogDef *out, int max, int live, int ch
         const char *ctype = js_str(cat, "type", NULL), *cid = js_str(cat, "id", NULL);
         if (n >= max || !cat_searches(cat, live))
           continue;
-        char path[ADDON_URL_MAX], te[96], ie[300], t[420], ex[300] = "";
+        char path[ADDON_URL_MAX], te[96], ie[300], t[420], ex[DEF_EXTRA_MAX] = "";
         addon_urlenc(ctype, te, sizeof te);
         addon_urlenc(cid, ie, sizeof ie);
         snprintf(t, sizeof t, "/catalog/%s/%s", te, ie);
@@ -4758,15 +4758,15 @@ const char *sb_suggest_headers(char *buf, size_t cap) {
   return NULL;
 }
 unsigned sb_suggest(const char *q, void (*cb)(ItemList *, char[6][128], int, void *), void *ud) {
-  char s[128];
+  char s[200];
   copy_str(s, sizeof s, q);
   for (char *p = s; *p; p++)
     if (*p >= 'A' && *p <= 'Z')
       *p += 32;
   char first = (s[0] >= 'a' && s[0] <= 'z') || (s[0] >= '0' && s[0] <= '9') ? s[0] : 'x';
-  char enc[400];
+  char enc[sizeof s * 3 + 1];
   urlenc(s, enc, sizeof enc);
-  char url[600];
+  char url[sizeof enc + 80];
   snprintf(url, sizeof url, "https://v3.sg.media-imdb.com/suggestion/%c/%s.json", first, enc);
   SugReq *r = malloc(sizeof *r);
   r->cb = cb;
