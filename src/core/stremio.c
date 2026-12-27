@@ -1,5 +1,6 @@
 #include <ctype.h>
 #include <limits.h>
+#include "core/ahead.h"
 #include "core/anime_map.h"
 #include "core/stremio.h"
 #include "core/streamid.h"
@@ -4173,6 +4174,7 @@ typedef struct {
   unsigned ids[ADDONS_MAX];
 } StreamReq;
 /* previews: the requests still out (to cancel), and the addons that gave no answer twice running (left out 10 min) */
+#define STREAMS_WAIT_MS 45000 /* slow debrid addons can take 20-30 s: the phone and PC apps wait as long */
 static StreamReq *bgLive[8];
 static int bgReq;
 static struct {
@@ -4607,9 +4609,7 @@ static unsigned streams_req(const char *type, const char *vid, int only, StreamP
       addon_url(url, sizeof url, base, "stream", type, vid, NULL);
       r->pending++;
       unsigned id = r->bg ? net_get_bg(url, 5000, on_streams, p)
-                          : net_get_timeout(url, 45000, on_streams,
-                                            p); /* slow debrid addons can take 20-30 s: the phone and PC apps wait as
-                                                   long (a preview: 5 s, it would be too late anyway) */
+                          : ahead_get(url, STREAMS_WAIT_MS, on_streams, p); /* (a preview: 5 s, later is too late) */
       if (!id) { /* not even the reserve had a record: this addon is not asked, and not waited for */
         r->pending--;
         free(p);
@@ -4631,6 +4631,25 @@ static unsigned streams_req(const char *type, const char *vid, int only, StreamP
       bgLive[k] = r;
   }
   return r->tok;
+}
+void sb_streams_ahead(const char *type, const char *vid) {
+  ahead_clear();
+  if (iptv_is_id(vid) || video_streams(type, vid))
+    return;
+  const cJSON *ad;
+  int n = 0;
+  cJSON_ArrayForEach(ad, sb_addons()) {
+    if (n >= ADDONS_MAX)
+      break;
+    if (!addon_serves(ad, "stream", type, vid))
+      continue;
+    char base[ADDON_URL_MAX], url[ADDON_URL_MAX + 512];
+    addon_base(ad, base, sizeof base);
+    addon_url(url, sizeof url, base, "stream", type, vid, NULL);
+    ahead_ask(url, STREAMS_WAIT_MS);
+    n++;
+  }
+  fprintf(stderr, "[addon] the next episode's streams asked ahead, %d addon%s\n", n, n == 1 ? "" : "s");
 }
 void sb_stream_info(const Stream *s, char *out, size_t cap) {
   snprintf(out, cap, "%s %s %s", s->name[0] ? s->name : s->addon, s->title, s->filename);

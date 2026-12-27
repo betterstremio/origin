@@ -4,6 +4,7 @@
 #include "core/seekpreview.h"
 #include "platform/tizen/alternate_audio.h"
 #include "screens/profiles.h"
+#include "core/ahead.h"
 #include "core/loadwatch.h"
 #include "core/creditprompt.h"
 #include "core/livewin.h"
@@ -4816,6 +4817,26 @@ static void prompt_go(int i) {
   else
     go_next();
 }
+/* Auto-play next episode is on, there is one, and the sleep timer does not stop at the end of this one */
+static int next_by_itself(void) {
+  return P.next.has && sleepT.mode != SLEEP_EPISODE && strcmp(store_get("bingeWatch", "true"), "false") &&
+         strcmp(store_get("enableNextVideo", "true"), "false");
+}
+/* A minute before the next episode is offered its sources are asked for, so it starts without the wait for every addon.
+   Only when it would start by itself: an addon is not asked for an episode nobody may want */
+#define NEXT_AHEAD_S 60
+static char aheadVid[80]; /* asked for already (it outlives prepare(): another source of this episode) */
+static void next_ahead(void) {
+  double d = dur(), t = video_time();
+  if (d <= 0 || P.isTrailer || P.downloadKey || P.seekT >= 0 || !r81_place_sure() || !next_by_itself() ||
+      !strcmp(aheadVid, P.next.vid))
+    return;
+  if (!credit_prompt_due(d, t, 1, P.outro.has, P.outro.s) &&
+      !credit_prompt_due(d, t + NEXT_AHEAD_S, 1, P.outro.has, P.outro.s))
+    return;
+  snprintf(aheadVid, sizeof aheadVid, "%s", P.next.vid);
+  sb_streams_ahead(P.type, P.next.vid);
+}
 static void check_prompt(void) {
   double d = dur();
   if (d <= 0 || P.seekT >= 0 || !r81_place_sure())
@@ -4880,8 +4901,7 @@ static void check_prompt(void) {
     P.prompt.b[1].main = 1;
     P.prompt.nbtn = 2;
     /* credits + autoplay on: "Next episode" fills up and plays by itself unless you pick something */
-    if (P.next.has && sleepT.mode != SLEEP_EPISODE && strcmp(store_get("bingeWatch", "true"), "false") &&
-        strcmp(store_get("enableNextVideo", "true"), "false")) {
+    if (next_by_itself()) {
       P.prompt.autoN = 1;
       P.prompt.t0 = P.prompt.tick = now_();
       P.prompt.adur = 10;
@@ -8836,6 +8856,9 @@ static void close_player(int goNext, int goSim) {
   best_drop();
   partyapp_stop();
   P.closing = 1;
+  aheadVid[0] = 0;
+  if (!goNext) /* (the next one's own page may still ask for its sources) */
+    ahead_clear();
   seek_preview_clear();
   seek_preview_end();
   if (form_touch()) {
@@ -9925,8 +9948,7 @@ void player_tick(float dt) {
       }
       save_progress(1);
       mark_watched(1);
-      if (strcmp(store_get("bingeWatch", "true"), "false") && strcmp(store_get("enableNextVideo", "true"), "false") &&
-          P.next.has && sleepT.mode != SLEEP_EPISODE)
+      if (next_by_itself())
         P.endGoAt = now_() + 0.6;
       else
         close_player(0, 0);
@@ -9941,6 +9963,7 @@ void player_tick(float dt) {
       if (!P.open || P.closing)
         return;
     }
+    next_ahead();
     check_prompt();
     if (P.prompt.autoN && (P.seekT >= 0 || video_settling() || !r81_place_sure()))
       P.prompt.t0 = now_(); /* a place being chosen or a seek on its way (#81: or no clock of the stream yet): the

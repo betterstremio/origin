@@ -50,7 +50,8 @@ other User-Agents, and a stream request can carry headers that the addon supplie
 - **Addons and catalogues.** Catalogues, details, streams and subtitles come from the addons you installed, and from
   Cinemeta (`v3-cinemeta.strem.io`) and OpenSubtitles (`opensubtitles-v3.strem.io`), which Origin includes. TMDB (when
   you have a key) and AniList also supply rows such as trending films and seasonal anime. Addons see what you
-  browse, search and play. A subtitles lookup sends the video's id. To sync subtitles, Origin can also send
+  browse, search and play. When the next episode starts by itself, they are asked for its streams about a minute
+  before this one ends. A subtitles lookup sends the video's id. To sync subtitles, Origin can also send
   OpenSubtitles the video's size and a hash of its first and last 64 KB, which it reads from the video's server.
   Subtitle addons can receive the id, the hash, the size and the file name. Addons can point to pictures, streams and
   subtitles on other servers, which Origin then contacts.
