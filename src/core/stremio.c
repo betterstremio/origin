@@ -1496,6 +1496,49 @@ static void cat_answer(const CatReq *r, ItemList *l, int cached) {
     exclude_anime(l);
   r->cb(l, cached, r->ud);
 }
+static int says_one(const char *s, const char *const *w, int n) { /* w lower-case; whole words */
+  for (int i = 0; i < n; i++) {
+    size_t L = strlen(w[i]);
+    for (const char *p = s; *p; p++)
+      if (!strncasecmp(p, w[i], L) && !isalpha((unsigned char)p[L]) && (p == s || !isalpha((unsigned char)p[-1])))
+        return 1;
+  }
+  return 0;
+}
+int sb_item_notice(const Item *it, int alone) {
+  static const char *const ID[] = { "error", "unavailable", "notice", "placeholder", "failed" },
+                           *NM[] = { "unavailable", "error", "failed", "api key", "not configured", "try again" };
+  static const char *const TP[] = { "tt", "tmdb:", "tvdb:", "kitsu:", "mal:", "anilist:", "anidb:", "imdb" };
+  if (it->video)
+    return 0;
+  if (says_one(it->id, ID, 5))
+    return 1;
+  for (int i = 0; i < 8; i++)
+    if (!strncmp(it->id, TP[i], strlen(TP[i])) && (i || (it->id[2] >= '0' && it->id[2] <= '9')))
+      return 0;
+  return alone && says_one(it->name, NM, 6);
+}
+static int only_notices(const ItemList *l) {
+  for (int i = 0; i < l->n; i++)
+    if (!sb_item_notice(&l->items[i], l->n == 1))
+      return 0;
+  return l->n > 0;
+}
+/* A copy on disk is the answer while it is young enough: 12 h, or as long as the addon says it holds (a watchlist, what
+   airs today), but never less than CAT_MIN, or Home would ask on every visit. No request until then */
+#define CAT_HOLD 43200
+#define CAT_MIN 900
+static int cat_fresh(const char *key, const char *url) {
+  char hk[ADDON_URL_MAX + 270], cp[1200];
+  if (cache_file(key, CAT_MIN, cp, sizeof cp))
+    return 1;
+  snprintf(hk, sizeof hk, "cah:%s", url);
+  size_t n;
+  unsigned char *h = cache_read(hk, 0, &n);
+  long age = h ? atol((const char *)h) : 0; /* (0: it did not say) */
+  free(h);
+  return cache_file(key, age <= 0 ? CAT_HOLD : age < CAT_MIN ? CAT_MIN : age, cp, sizeof cp);
+}
 static void on_catalog(int st, const unsigned char *b, size_t len, void *ud) {
   CatReq *r = ud;
   Uint32 tq0 = SDL_GetTicks();
@@ -1514,8 +1557,19 @@ static void on_catalog(int st, const unsigned char *b, size_t len, void *ud) {
       free(r);
       return;
     }
+    if (only_notices(l)) { /* "Rate limit reached, try again": shown, never kept. The titles of a kept copy stay */
+      fprintf(stderr, "[addon] a catalog of nothing but a notice, not kept: %s\n", l->items[0].name);
+      if (r->cachedJson)
+        itemlist_free(l);
+      else
+        cat_answer(r, l, 0);
+      net_json_free(j);
+      free(r->cachedJson);
+      free(r);
+      return;
+    }
     Uint32 tq1 = SDL_GetTicks();
-    /* the slim list is what is cached; a copy under 12 h old stays on screen (catalog_url asks for none then) */
+    /* the slim list is what is cached; a copy still fresh stays on screen (catalog_url asks for none then) */
     cJSON *slim = cJSON_CreateArray();
     for (int i = 0; i < l->n; i++) {
       Item *it = &l->items[i];
@@ -1537,18 +1591,22 @@ static void on_catalog(int st, const unsigned char *b, size_t len, void *ud) {
     char *txt = cJSON_PrintUnformatted(slim);
     cJSON_Delete(slim);
     int same = r->cachedJson && !strcmp(r->cachedJson, txt);
-    char cp[1200];
-    int fresh = r->cachedJson && cache_file(r->key, 43200, cp, sizeof cp);
+    int fresh = r->cachedJson && cat_fresh(r->key, r->url);
     if (!fresh)
       cache_write(r->key, (unsigned char *)txt, strlen(txt));
     {
       AddonCache h;
       addon_cache_hints(j, &h);
+      if (h.maxAge < 0) { /* many addons say it in the header alone; that one may only shorten the 12 hours */
+        h.maxAge = net_answer_age();
+        if (h.maxAge > CAT_HOLD)
+          h.maxAge = -1;
+      }
       char hk[ADDON_URL_MAX + 270], v[24];
       snprintf(hk, sizeof hk, "cah:%s", r->url);
-      int k = snprintf(v, sizeof v, "%ld", h.maxAge > 0 ? h.maxAge : 0);
+      int k = snprintf(v, sizeof v, "%ld", h.maxAge < 0 ? 0 : h.maxAge < CAT_MIN ? CAT_MIN : h.maxAge);
       cache_write(hk, (unsigned char *)v, (size_t)k);
-    } /* how long the addon says it holds */
+    } /* how long the addon says it holds; 0: it does not say */
     Uint32 tq2 = SDL_GetTicks();
     if (!same && !fresh)
       cat_answer(r, l, 0);
@@ -1603,7 +1661,10 @@ static void catalog_url(const char *url, const char *type, int n, int noAnime, v
     cJSON *c = cJSON_Parse((const char *)t);
     if (cJSON_IsArray(c) && cJSON_GetArraySize(c)) {
       ItemList *kept = list_from_metas(c, type, n);
-      if (kept) {
+      if (kept && only_notices(kept)) { /* (kept by an older version) */
+        itemlist_free(kept);
+        free(t);
+      } else if (kept) {
         r->cachedJson = (char *)t;
         cat_answer(r, kept, 1);
       } else /* no memory for the kept copy: the request goes out as if there were none */
@@ -1612,24 +1673,11 @@ static void catalog_url(const char *url, const char *type, int n, int noAnime, v
       free(t);
     cJSON_Delete(c);
   }
-  /* a copy under 12 h old is the answer (on_catalog would neither show nor keep a newer one); past that, the addon's
-     own cacheMaxAge: a copy younger than that is. No request */
-  if (r->cachedJson) {
-    char hk[ADDON_URL_MAX + 270], cp[1200];
-    int fresh = cache_file(r->key, 43200, cp, sizeof cp);
-    long age = 0;
-    if (!fresh) {
-      snprintf(hk, sizeof hk, "cah:%s", url);
-      size_t hl;
-      unsigned char *h = cache_read(hk, 0, &hl);
-      age = h ? atol((const char *)h) : 0;
-      free(h);
-    }
-    if (fresh || (age > 0 && cache_file(r->key, age, cp, sizeof cp))) {
-      free(r->cachedJson);
-      free(r);
-      return;
-    }
+  /* a fresh copy is the answer: no request (on_catalog would neither show nor keep a newer one) */
+  if (r->cachedJson && cat_fresh(r->key, url)) {
+    free(r->cachedJson);
+    free(r);
+    return;
   }
   net_get(url, on_catalog, r);
 }
@@ -1677,7 +1725,8 @@ static void on_page(int st, const unsigned char *b, size_t len, void *ud) {
   int more = cJSON_IsBool(hm) ? cJSON_IsTrue(hm) : -1;
   if (st == 200 && !j)
     fprintf(stderr, "[addon] a catalog page that is not JSON\n");
-  ItemList *l = st == 200 || st == 404 ? list_from_metas(metas, r->type, 200) : NULL;
+  /* (a login page of the network, a page cut short: no answer, and asked again; never the end of the list) */
+  ItemList *l = j || st == 404 ? list_from_metas(metas, r->type, 200) : NULL;
   if (l && r->noAnime)
     exclude_anime(l);
   r->cb(l, more, r->ud);

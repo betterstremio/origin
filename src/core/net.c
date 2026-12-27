@@ -191,6 +191,7 @@ typedef struct Req {
   int cut;
   char *eff;
   int file; /* net_file: url is a local path */
+  long maxAge; /* the answer's Cache-Control in seconds, -1 when it has none (net_answer_age) */
   struct curl_slist *res; /* CURLOPT_RESOLVE for this transfer (fix_apply), freed with it */
   unsigned long long qAt; /* ms_now() when it was queued */
   double waitMs; /* how long it waited for a worker (for the [net] lines) */
@@ -315,6 +316,25 @@ static size_t on_header(char *p, size_t s, size_t n, void *ud) {
       r->total = atof(sl + 1);
   } else if (!strncasecmp(h, "content-length:", 15) && r->status == 200)
     r->total = atof(h + 15);
+  return len;
+}
+/* Cache-Control: max-age, or 0 when the answer is not to be kept without asking again; each redirect starts over */
+static size_t on_age_header(char *p, size_t s, size_t n, void *ud) {
+  Req *r = ud;
+  size_t len = s * n, k = 0;
+  char h[256];
+  for (; k < len && k < sizeof h - 1; k++)
+    h[k] = (char)(p[k] >= 'A' && p[k] <= 'Z' ? p[k] + 32 : p[k]);
+  h[k] = 0;
+  if (!strncmp(h, "http/", 5))
+    r->maxAge = -1;
+  else if (!strncmp(h, "cache-control:", 14)) {
+    const char *a = strstr(h, "max-age=");
+    if (strstr(h, "no-store") || strstr(h, "no-cache"))
+      r->maxAge = 0;
+    else if (a && a[8] >= '0' && a[8] <= '9')
+      r->maxAge = strtol(a + 8, NULL, 10);
+  }
   return len;
 }
 static size_t on_size_data(char *p, size_t s, size_t n, void *ud) {
@@ -822,7 +842,11 @@ static int prepare(CURL *c, Req *r, struct curl_slist **hs) {
     f_easy_setopt(c, CURLOPT_WRITEFUNCTION, on_size_data);
     if (!append_header(hs, "Range: bytes=0-0"))
       return 0;
+  } else if (!r->post) {
+    f_easy_setopt(c, CURLOPT_HEADERFUNCTION, on_age_header);
+    f_easy_setopt(c, CURLOPT_HEADERDATA, r);
   }
+  r->maxAge = -1;
   /* one header per line; one the caller names (User-Agent...) replaces curl's own */
   for (char *h = r->hdr, *nl; h && *h; h = nl ? nl + 1 : NULL) {
     nl = strchr(h, '\n');
@@ -1630,6 +1654,10 @@ static unsigned delivered;
 unsigned net_delivered(void) {
   return delivered;
 }
+static long curAge = -1;
+long net_answer_age(void) {
+  return curAge;
+}
 void net_pump(void) {
   Uint32 t0 = SDL_GetTicks();
   pthread_mutex_lock(&mu);
@@ -1644,6 +1672,7 @@ void net_pump(void) {
     curBody = r->body;
     curJson = r->json;
     r->json = NULL;
+    curAge = r->file || cancelled ? -1 : r->maxAge;
     {
       static int slowLog = -1;
       if (slowLog < 0)
@@ -1665,6 +1694,7 @@ void net_pump(void) {
       net_json_free(curJson);
     curJson = NULL;
     curBody = NULL; /* the callback did not want the tree */
+    curAge = -1;
     free(r->url);
     free(r->hdr);
     free(r->post);

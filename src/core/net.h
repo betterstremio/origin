@@ -49,6 +49,9 @@ unsigned net_delivered(void); /* how many it has delivered: a resting loop draws
 /* inside a callback: the JSON body, already parsed on the network worker (else parsed now); the caller owns the tree */
 struct cJSON *net_json(const unsigned char *body);
 void net_json_free(struct cJSON *j); /* a parsed answer freed off the drawing thread */
+/* inside a net_get callback: for how many seconds the answer's Cache-Control says it holds; 0: ask again each time
+   (no-cache, no-store); -1: it does not say */
+long net_answer_age(void);
 int net_pending(void);
 /* TMDB through an ISP block (net.c, "ISP blocks"; TMDB's hosts alone): 0 nothing seen, 1 this network's DNS answer for
    a TMDB host did not connect and a DNS-over-HTTPS answer is used, 2 a TMDB host does not answer at all for now

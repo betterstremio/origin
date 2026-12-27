@@ -134,6 +134,9 @@ void sb_catalog(const CatalogDef *def, void (*cb)(ItemList *list, int cached, vo
 void sb_catalog_url(const char *url, const char *type, int n, void (*cb)(ItemList *list, int cached, void *ud),
                     void *ud);
 void sb_catalog_url_no_anime(const char *url, const char *type, int n, void (*cb)(ItemList *, int, void *), void *ud);
+/* a card an addon sends in place of its titles (its source failing, a missing key). Its id says so, or, on an id that
+   is no title's, its name, when it is all the addon answered (alone) */
+int sb_item_notice(const Item *it, int alone);
 /* a search's catalog: never cached on disk; bg: on the previews' lane; returns the request's id */
 unsigned sb_search_catalog(const char *url, const char *type, int n, int bg,
                            void (*cb)(ItemList *list, int cached, void *ud), void *ud);
