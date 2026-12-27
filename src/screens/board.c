@@ -135,7 +135,7 @@ typedef struct {
   int other; /* its rows are another account's or profile's: none of them is kept when it is built again */
   int dtype; /* what a Discover-kind board holds: 0 everything (phones), 1 Shows, 2 Movies, 3 Catalogue, 4 Anime */
   Row rows[MAXROWS];
-  int n, rowIdx, built, winRow;
+  int n, rowIdx, built, winRow, winTop; /* winTop: view_top when rows_window last ran */
   unsigned gen, libVer, animeLibVer, kindsSeen;
   int cwStale;
   int errOn; /* the focus is on the offline card's Try again */
@@ -1086,11 +1086,7 @@ static void kind_ask(Board *b, int ri) {
 }
 /* Home's catalogue rows near the anchor: KIND_ASK rows each way that are asked or on screen. A row that came back empty
    is hidden and takes no place in the count, so it cannot strand the populated rows behind it */
-static void home_ask(Board *b, int anchor) {
-  static int filling;
-  if (form_touch() || filling)
-    return;
-  filling = 1;
+static void home_ask_around(Board *b, int anchor) {
   if (anchor >= b->n)
     anchor = b->n - 1;
   if (anchor < 0)
@@ -1107,6 +1103,26 @@ static void home_ask(Board *b, int anchor) {
         left--;
     }
   }
+}
+static int first_visible_row(Board *b, int from, int dir);
+/* the focus is in the bar (Back from a low row, with no billboard to go to): the page shows its first rows, although
+   the row it goes back to is far down. The first one shown, -1 while the rows have the focus */
+static int view_top(Board *b) {
+#if SB_PRECISE_POINTER_NAV
+  if (b->pointerBrowse)
+    return -1;
+#endif
+  return focusOn(b) ? -1 : first_visible_row(b, 0, 1);
+}
+static void home_ask(Board *b, int anchor) {
+  static int filling;
+  if (form_touch() || filling)
+    return;
+  filling = 1;
+  home_ask_around(b, anchor);
+  int top = view_top(b);
+  if (top >= 0)
+    home_ask_around(b, top);
   filling = 0;
 }
 static int kindb(const Board *b) {
@@ -1126,6 +1142,10 @@ static int kind_stale(const Board *b) {
                       (b->animeLibVer != lib_anime_version() && app_anime_on()) ||
                       ((b->dtype == 1 || b->dtype == 2 || b->dtype == 5) && b->kindsSeen != kindsAsk));
 }
+static int win_far(int row, int anchor, int top) { /* how many rows from what is looked at, or gone back to */
+  int d = abs(row - anchor), t = top < 0 ? d : abs(row - top);
+  return t < d ? t : d;
+}
 static void rows_window(Board *b) {
   int anchor = b->rowIdx;
 #if SB_PRECISE_POINTER_NAV
@@ -1133,10 +1153,11 @@ static void rows_window(Board *b) {
     anchor = b->winRow;
 #endif
   b->winRow = anchor;
+  int top = b->winTop = view_top(b);
   if (kindb(b)) { /* (Cinemeta rows already loaded stay: freed ones could not come back without the network) */
     for (int i = 0; i < b->n; i++) {
       Row *r = &b->rows[i];
-      int d = abs(i - anchor);
+      int d = win_far(i, anchor, top);
       if (d <= KIND_ASK)
         kind_ask(b, i);
       if (r->recsIdx < 0)
@@ -1159,13 +1180,19 @@ static void rows_window(Board *b) {
     limited = mem > 0 && mem <= 2048;
   }
   if (limited > 0 && anchor >= 0 && anchor < b->n) {
+    int seen = -1; /* the last of the first rows, while the page is at its top */
+    for (int i = top, left = KIND_ASK; i >= 0 && i < b->n && left > 0; i++)
+      if (!b->rows[i].resolved || !b->rows[i].hidden) {
+        seen = i;
+        left--;
+      }
     for (int dir = -1; dir <= 1; dir += 2) {
       int distance = 0;
       for (int i = anchor + dir; i >= 0 && i < b->n; i += dir) {
         Row *r = &b->rows[i];
         if (r->resolved && r->hidden)
           continue;
-        if (++distance <= KIND_ASK + 2 || !r->lazyHome || !r->asked || !r->resolved || r->paging)
+        if (++distance <= KIND_ASK + 2 || i <= seen || !r->lazyHome || !r->asked || !r->resolved || r->paging)
           continue;
         row_clear(r);
         r->homeRequest = 0;
@@ -1177,7 +1204,7 @@ static void rows_window(Board *b) {
   }
   for (int i = 0; i < b->n; i++) {
     Row *r = &b->rows[i];
-    int d = abs(i - anchor);
+    int d = win_far(i, anchor, top);
     if (r->recsIdx < 0)
       continue;
     if (d <= WIN_LOAD)
@@ -3705,8 +3732,8 @@ static void board_tick(float dt) {
     }
   } else
 #endif
-  if ((b->kind == 0 || kindb(b)) && b->winRow != b->rowIdx)
-    rows_window(b); /* (the focused row changed) */
+      if ((b->kind == 0 || kindb(b)) && (b->winRow != b->rowIdx || b->winTop != view_top(b)))
+    rows_window(b); /* (the focused row changed, or the focus left the rows or came back) */
   if (lay0(b)) { /* the focused row's details make room under it; the rows dock under the bar */
     int fo = focusOn(b);
     for (int i = 0; i < b->n; i++)
