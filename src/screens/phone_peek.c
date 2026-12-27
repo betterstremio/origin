@@ -203,9 +203,13 @@ static void draw_page(void) {
       snprintf(vm + strlen(vm), sizeof vm - strlen(vm), "%s%s", vm[0] ? "  ·  " : "", len);
   }
   const char *line = K.it.video ? vm : K.it.metaLine;
-  /* a phone on its side is too low for all of it: a narrower card (its picture is lower), then fewer lines, so that the
-     buttons are always on the screen */
-  float H, wide = W;
+  /* a phone on its side is too low for all of it: a narrower card (its picture is lower), then fewer lines, then as
+     wide as puts the buttons in one row, no year line, and a picture as low as it takes, so that the buttons are always
+     on the screen */
+  float H, wide = W, st, sb, sl, sr;
+  form_safe(&st, &sb, &sl, &sr);
+  float room = SB_H - top - fmaxf(16, sb);
+  int low = 0;
   for (;;) {
     mh = W * 9 / 16;
     row = W - 2 * pad;
@@ -215,18 +219,35 @@ static void draw_page(void) {
     if ((two || b0) && (bare = !button_widths(lab + 1, bw + 1, 2, row, 0)))
       button_widths(lab + 1, bw + 1, 2, row, 26); /* (still too little: Details goes without its icon) */
     H = mh + pad + 30 + (line[0] ? 22 : 0) + (ch ? 52 : 0) + (dl ? dl * 20 + 8 : 0) + 14 + 44 + (two ? 52 : 0) + pad;
-    if (H <= SB_H - top - 16 || (W <= 340 && !lines))
+    if (H <= room)
       break;
-    if (W > 340)
-      W -= 20;
-    else {
-      W = wide;
-      lines--;
+    if (!low) {
+      if (W > 340) {
+        W -= 20;
+        continue;
+      }
+      if (lines) {
+        W = wide;
+        lines--;
+        continue;
+      }
+      low = 1;
     }
+    if (two && W + 20 <= wide) {
+      W += 20;
+      continue;
+    }
+    float left = room - (H - mh); /* what the rest leaves for the picture */
+    if (left < 40 && line[0]) {
+      line = "";
+      continue;
+    }
+    mh = left < 32 ? 0 : left; /* (lower than its round corners it is left out) */
+    H += mh - W * 9 / 16;
+    break;
   }
-  float X = (SB_W - W) / 2, Y = (SB_H - H) / 2;
-  if (Y < top)
-    Y = top;
+  float X = (SB_W - W) / 2, Y = fmaxf(top, (SB_H - H) / 2);
+  Y = fmaxf(0, fminf(Y, SB_H - fmaxf(16, sb) - H));
   /* it grows out of the held card: the frame moves from there, the contents fade in once it is nearly there */
   float x = lerp(K.fx, X, k), y = lerp(K.fy, Y, k), w = lerp(K.fw, W, k), h = lerp(K.fh, H, k);
   gfx_shadow(x, y + 12, w, h, 16, 40, BLACK_A((int)(170 * k)));
@@ -240,12 +261,15 @@ static void draw_page(void) {
   char bb[512];
   const char *bu = sb_bg_mid(&K.it, bb, sizeof bb);
   gfx_clip_push(x, y, w, h);
-  gfx_clip_push(X, Y, W, mh);
-  phone_art(bu, X, Y, W, mh + 16, 16);
-  gfx_clip_pop(); /* (cut square at the video's lower edge: none of it shows under the preview) */
-  gfx_rrect_v(X, Y + mh - 50, W, 50, 0, PH_SURF & 0x00ffffffu, PH_SURF);
-  gfx_rrect(X, Y + mh - 1, W, 2, 0, PH_SURF); /* (no line of the picture under the fade, wherever its edge falls) */
-  if (k > 0.999f && !K.closing) {
+  if (mh > 0) {
+    float fade = fminf(50, mh);
+    gfx_clip_push(X, Y, W, mh);
+    phone_art(bu, X, Y, W, mh + 16, 16);
+    gfx_clip_pop(); /* (cut square at the video's lower edge: none of it shows under the preview) */
+    gfx_rrect_v(X, Y + mh - fade, W, fade, 0, PH_SURF & 0x00ffffffu, PH_SURF);
+    gfx_rrect(X, Y + mh - 1, W, 2, 0, PH_SURF); /* (no line of the picture under the fade, wherever its edge falls) */
+  }
+  if (k > 0.999f && !K.closing && mh >= 60) { /* (a strip of picture is no place for a film) */
     btr_card_rect(X, Y, W, mh);
     float va = btr_card_alpha();
     if (va > 0.001f)
