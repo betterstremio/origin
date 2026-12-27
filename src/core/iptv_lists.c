@@ -121,6 +121,9 @@ static int save_lists(void) {
   pthread_mutex_lock(&pmu);
   phoneRoom = IPTV_MAX_LISTS - nlists;
   pthread_mutex_unlock(&pmu);
+#if SB_STATE_MIRROR
+  store_touch_lazy(); /* (the copy kept beside the state has it too) */
+#endif
   return ok;
 }
 static void init(void) {
