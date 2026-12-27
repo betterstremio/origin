@@ -306,10 +306,10 @@ static void mark_one(const char *type, const char *id, const char *vid, const ch
   assert(!strncmp(cJSON_GetObjectItem(l, "name")->valuestring, "Name of ", 8));
   snprintf(it.videoId, sizeof it.videoId, "%s", next);
   assert(!lib_is_marked_watched(&it));
-  /* a series: Continue Watching goes on with the next one */
+  /* Continue Watching goes on with the next one; a channel's videos do not follow each other */
   ItemList row = { 0 };
   lib_cw_items_k(&row, LIB_CW_ALL);
-  assert(row.n == !strcmp(type, "series") && (!row.n || !strcmp(row.items[0].videoId, next)));
+  assert(row.n == !!strcmp(type, "channel") && (!row.n || !strcmp(row.items[0].videoId, next)));
   free(row.items);
   /* and back: the title itself was never touched */
   snprintf(it.videoId, sizeof it.videoId, "%s", vid);
@@ -323,12 +323,13 @@ static void marks(void) {
   lib = cJSON_CreateObject();
   addons =
       cJSON_Parse("[{\"transportUrl\":\"http://a/manifest.json\",\"manifest\":{\"id\":\"a\",\"resources\":[\"meta\"],"
-                  "\"types\":[\"series\",\"anime\",\"movie\"]}}]");
+                  "\"types\":[\"series\",\"anime\",\"movie\",\"channel\"]}}]");
   lib_invalidate();
   mark_one("series", "tt5", "tt5:1:4", "tt5:1:5");
   mark_one("series", "plain", "vid4", "vid5");
   mark_one("series", "kitsu:123", "kitsu:123:4", "kitsu:123:5");
   mark_one("anime", "kitsu:124", "kitsu:124:4", "kitsu:124:5");
+  mark_one("channel", "chan:1", "chan:1:a", "chan:1:b");
   /* the title itself: a film, also one whose video has an id of its own, or that comes as an anime of one video */
   Item film = { .id = "tt6", .type = "movie", .videoId = "tt6" },
        own = { .id = "f:1", .type = "movie", .videoId = "x:1:1" },
@@ -353,6 +354,14 @@ static void at_the_end(void) {
                        940);
   lib_invalidate();
   assert(lib_cw_items_k(&row, LIB_CW_ALL) == 1);
+  free(row.items);
+  cJSON_Delete(lib);
+  /* at the very start of an episode, where a series watched again is left: "Up next", with nothing of it seen */
+  lib = cJSON_Parse("{\"tts\":{\"_id\":\"tts\",\"type\":\"series\",\"name\":\"Show\",\"state\":{\"timeOffset\":1,"
+                    "\"duration\":1500000,\"video_id\":\"tts:1:3\"}}}");
+  lib_invalidate();
+  assert(lib_cw_items_k(&row, LIB_CW_ALL) == 1);
+  assert(row.items[0].up && !strcmp(row.items[0].videoId, "tts:1:3") && row.items[0].progress == 0);
   free(row.items);
   cJSON_Delete(lib);
   lib = NULL;

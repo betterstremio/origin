@@ -653,6 +653,7 @@ static struct {
   int assPlain; /* styled subtitles were too slow here: plain for the rest of this film */
   double lastSave;
   int marked;
+  char again[80]; /* it was seen before, and so is all that follows: the one after it, where the series goes on */
   char aspect[8];
   const char *res;
   char infoKey[256];
@@ -1366,7 +1367,10 @@ static void save_progress(int push) {
     /* an episode already marked and still in its credits has no place to go on from (0, as the mark leaves it):
        otherwise it would be "being watched" again */
     int over = P.marked && P.videos && episodic() && over_at(at);
-    lib_set_progress(P.id, &it, P.vid, over ? 0 : at * 1000, d * 1000, push);
+    if (over && P.again[0]) /* a series watched again: at the start of the next one */
+      lib_set_progress(P.id, &it, P.again, 1, d * 1000, push);
+    else
+      lib_set_progress(P.id, &it, P.vid, over ? 0 : at * 1000, d * 1000, push);
   }
   P.lastSave = now_();
 }
@@ -1381,12 +1385,16 @@ static void mark_watched_of(const Item *it, const char *vid, const cJSON *videos
   } else
     lib_set_movie_watched(l, 1);
 }
+static char (*shuffleIds)[80];
 static void mark_watched(int completed) {
   if (P.isTrailer || P.marked || P.downloadKey || live_channel() || getenv("SB_PLAY_NOSAVE") || clip_suspect())
     return;
   P.marked = 1;
   if (completed && (episodic() || !strcmp(P.type, "movie")))
     history_completed(P.id, episodic(), P.season, P.episode);
+  if (P.videos && episodic() && !shuffleIds)
+    snprintf(P.again, sizeof P.again, "%s",
+             js_str(sb_again_after(lib_get(P.id), P.videos, P.vid, time(NULL)), "id", ""));
   Item it = lib_item();
   mark_watched_of(&it, P.vid, P.videos, episodic());
 }
@@ -7210,36 +7218,14 @@ static void fill_from_addon_meta(void) {
           break;
         }
     }
-    const cJSON *cur = NULL, *nxt = NULL, *first = NULL, *v;
+    const cJSON *cur = NULL, *same = NULL, *nxt, *v;
     cJSON_ArrayForEach(v, P.videos) {
       if (!strcmp(js_str(v, "id", ""), P.vid))
         cur = v;
-      int s = (int)js_num(v, "season", -1), e = (int)js_num(v, "episode", -1);
-      if (s == P.season && e == P.episode + 1)
-        nxt = v;
-      if (P.season >= 0 && s == P.season + 1 && (!first || e < (int)js_num(first, "episode", 0)))
-        first = v;
+      if (P.season >= 0 && (int)js_num(v, "season", -1) == P.season && (int)js_num(v, "episode", -1) == P.episode)
+        same = v; /* (the list's own id for it, when that is another one) */
     }
-    if (!nxt && first)
-      nxt = first; /* last episode of a season -> first of the next one */
-    if (cur && !nxt &&
-        js_num(cur, "season", -1) <
-            0) { /* no seasons (anime, channels): the next in the list, by episode number when given, else in order */
-      int ce = (int)js_num(cur, "episode", -1), seen = 0;
-      const cJSON *after = NULL;
-      cJSON_ArrayForEach(v, P.videos) {
-        if (ce >= 0 && (int)js_num(v, "episode", -1) == ce + 1) {
-          nxt = v;
-          break;
-        }
-        if (seen && !after)
-          after = v;
-        if (v == cur)
-          seen = 1;
-      }
-      if (!nxt)
-        nxt = after;
-    }
+    nxt = sb_episode_after(P.videos, cur || !same ? P.vid : js_str(same, "id", ""), time(NULL));
     if (shuffleIds) {
       nxt = NULL;
       if (shufflePos + 1 < shuffleCount)
@@ -7249,17 +7235,6 @@ static void fill_from_addon_meta(void) {
             break;
           }
     }
-    if (nxt) {
-      const char *rel = js_str(nxt, "released", "");
-      struct tm tm;
-      memset(&tm, 0, sizeof tm);
-      if (strlen(rel) >= 10 && sscanf(rel, "%d-%d-%d", &tm.tm_year, &tm.tm_mon, &tm.tm_mday) == 3) {
-        tm.tm_year -= 1900;
-        tm.tm_mon--;
-        if (timegm(&tm) > time(NULL))
-          nxt = NULL;
-      }
-    } /* not out yet */
     if (cur)
       snprintf(P.epTitle, sizeof P.epTitle, "%s", js_str(cur, "name", js_str(cur, "title", "")));
     if (nxt) {
@@ -7621,8 +7596,12 @@ static void ext_tick(void) {
   if (!sb_live_play(X.it.type, X.it.id, X.vid) && !getenv("SB_PLAY_NOSAVE") && (done || place)) {
     if (place)
       lib_set_progress(X.it.id, &X.it, X.vid, (done ? d : pos) * 1000, d * 1000, 1);
-    if (done && (!X.eps || X.videos))
+    if (done && (!X.eps || X.videos)) {
+      const cJSON *again = X.eps ? sb_again_after(lib_get(X.it.id), X.videos, X.vid, time(NULL)) : NULL;
       mark_watched_of(&X.it, X.vid, X.videos, X.eps);
+      if (again && place) /* (as save_progress) */
+        lib_set_progress(X.it.id, &X.it, js_str(again, "id", ""), 1, d * 1000, 1);
+    }
     if (done && (X.eps || !strcmp(X.it.type, "movie")))
       history_completed(X.it.id, X.eps, X.season, X.episode);
     app_refresh_boards();
@@ -8490,41 +8469,14 @@ void player_play_at(const Stream *s, const char *type, const char *id, const cha
   castOpen = 1;
   play_stream(s, vid, pos > 0 ? pos : 0);
 }
-/* the episode before the one that plays: the same season's one before, else the last of the season before (never the
-   specials of season 0); in a list with no seasons, the one numbered before it, else the one listed before it. 0 when
-   there is none: the first episode, a film, a trailer, a shuffle */
+/* the episode before the one that plays (sb_episode_before). 0 when there is none: the first episode or special, a
+   film, a trailer, a shuffle */
 static int prev_episode(char *out, size_t cap) {
   out[0] = 0;
   if (!P.open || P.closing || P.isTrailer || !P.videos || shuffleIds)
     return 0;
-  const cJSON *v, *cur = NULL, *before = NULL, *last = NULL, *best = NULL;
-  cJSON_ArrayForEach(v, P.videos) {
-    if (!cur && !strcmp(js_str(v, "id", ""), P.vid)) {
-      cur = v;
-      before = last;
-    }
-    last = v;
-  }
-  if (!cur)
-    return 0;
-  int s = (int)js_num(cur, "season", -1), e = (int)js_num(cur, "episode", -1);
-  if (e >= 0)
-    cJSON_ArrayForEach(v, P.videos) {
-      if ((int)js_num(v, "season", -1) == s && (int)js_num(v, "episode", -1) == e - 1) {
-        best = v;
-        break;
-      }
-    }
-  if (!best && s > 1)
-    cJSON_ArrayForEach(v, P.videos) {
-      if ((int)js_num(v, "season", -1) == s - 1 && (!best || js_num(v, "episode", -1) > js_num(best, "episode", -1)))
-        best = v;
-    }
-  if (!best && s < 0)
-    best = before;
-  if (best)
-    snprintf(out, cap, "%s", js_str(best, "id", ""));
-  return out[0] != 0 && strcmp(out, P.vid);
+  snprintf(out, cap, "%s", js_str(sb_episode_before(P.videos, P.vid), "id", ""));
+  return out[0] != 0;
 }
 int player_episode_steps(void) {
   char vid[80];

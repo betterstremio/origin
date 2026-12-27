@@ -43,6 +43,9 @@ cJSON *iptv_meta(const char *id) {
   (void)id;
   return NULL;
 }
+void sb_videos_undated(cJSON *videos) {
+  (void)videos;
+}
 void audiolang_alias(const char *id, const char *imdb) {
   (void)id;
   (void)imdb;

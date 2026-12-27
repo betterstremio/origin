@@ -712,7 +712,7 @@ static float episodes_draw(float y, float bottom) {
       if (!strcmp(cur, js_str(v, "id", ""))) {
         double off = js_num(js_obj(lib_get(ID()), "state"), "timeOffset", 0),
                dur = js_num(js_obj(lib_get(ID()), "state"), "duration", 0);
-        if (dur > 0 && off > 0) {
+        if (dur > 0 && off >= 1000) {
           float k = (float)(off / dur);
           if (k > 1)
             k = 1;

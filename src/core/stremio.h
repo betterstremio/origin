@@ -15,7 +15,8 @@ typedef struct {
   char videoId[80];
   float progress, left;
   int cw;
-  int up, upSe, upEp; /* Continue Watching's "Up next": videoId is the episode after the finished one, numbered so */
+  int up, upSe, upEp; /* Continue Watching's "Up next": videoId is the episode after the finished one, numbered so (upEp
+                         -1: not numbered) */
   int airs, airsN; /* that episode is not out yet: when it airs (AIRS_* of core/upnext.h and its hours or days). It
                       cannot be played: videoId stays the finished episode's */
   int ep, anime;

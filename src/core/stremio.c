@@ -2132,6 +2132,7 @@ static double meta_age(const char *type, const char *id) {
 }
 static void meta_put(const char *k, cJSON *m, double age) {
   vid_tidy(m);
+  sb_videos_undated(js_arr(m, "videos"));
   metaVer++;
   audiolang_alias(js_str(m, "id", ""), js_str(m, "imdb_id", "")); /* (Force original language for a Kitsu or MAL id) */
   int slot = 0, same = -1;
@@ -2765,8 +2766,8 @@ int sb_video_unreleased(const cJSON *v) {
    the cache index already knows it; else the addons), two at a time and two per build, newest first. When the asks
    have all finished (answered or not) and some title was left waiting, the boards are told so Continue Watching is
    built again. A title shows "Up next" once its list has been loaded in this session (by this, or by opening it); one
-   never resolved simply does not. The first episode after it that is not watched and has a valid release time that has
-   passed; none when the list is not there (yet), the episode is not finished, or no such episode
+   never resolved simply does not. The first episode after it that is not watched and is out (the rule is in
+   upnext.h); none when the list is not there (yet), the episode is not finished, or no such episode
    exists. When none is out, the first not watched is given with the time it airs, if it has a name and a date to come.
    The answer is kept for ten minutes per title and episode (six hours once the list has left memory, so a countdown's
    change does not ask for it again), until the library or that title's list changes; "list not there yet" is not kept,
@@ -2814,7 +2815,7 @@ static void on_up_meta(cJSON *m, void *ud) {
   }
   up_settle();
 }
-static void up_ask(const char *id, time_t gap) {
+static void up_ask(const char *type, const char *id, time_t gap) {
   if (!id[0])
     return;
   time_t now = time(NULL);
@@ -2838,19 +2839,19 @@ static void up_ask(const char *id, time_t gap) {
   upBudget--;
   upPending++;
   upSync = 1;
-  meta_ask("series", id, on_up_meta, NULL, 1);
+  meta_ask(type, id, on_up_meta, NULL, 1);
   upSync = 0;
 }
 static int next_episode(const cJSON *l, CwPick *pick) {
   const cJSON *s = js_obj(l, "state");
-  const char *id = js_str(l, "_id", ""), *cur = js_str(s, "video_id", "");
+  const char *type = js_str(l, "type", ""), *id = js_str(l, "_id", ""), *cur = js_str(s, "video_id", "");
   pick->next[0] = 0;
   pick->se = pick->ep = 0;
   pick->airs = 0;
-  const cJSON *meta = sb_meta_cached("series", id);
-  unsigned mrev = meta ? meta_rev("series", id) : 0, lv = libVer;
-  if (meta && meta_age("series", id) >= META_REFRESH_S)
-    up_ask(id, UP_REFRESH_GAP);
+  const cJSON *meta = sb_meta_cached(type, id);
+  unsigned mrev = meta ? meta_rev(type, id) : 0, lv = libVer;
+  if (meta && meta_age(type, id) >= META_REFRESH_S)
+    up_ask(type, id, UP_REFRESH_GAP);
   time_t now = time(NULL);
   int slot = 0;
   for (int i = 0; i < 256; i++) {
@@ -2867,7 +2868,7 @@ static int next_episode(const cJSON *l, CwPick *pick) {
   }
   if (!meta) {
     sb_next_scan_forget(id);
-    up_ask(id, UP_ASK_GAP);
+    up_ask(type, id, UP_ASK_GAP);
     return 0;
   }
   UpNextPick found;
@@ -2893,6 +2894,11 @@ static int next_episode(const cJSON *l, CwPick *pick) {
   copy_str(nextMemo[slot].next, sizeof nextMemo[slot].next, pick->next);
   return pick->next[0] != 0;
 }
+/* a title that can have episodes which follow each other: a series, an addon's anime... Not a channel or a video site's
+   video */
+static int goes_on(const char *type, const char *id) {
+  return strcmp(type, "movie") && strcmp(type, "other") && !sb_type_channel(type) && !vid_id(id);
+}
 static time_t cwDue; /* when a countdown of the rows built last changes, or its episode airs; 0: none shown */
 void lib_cw_tick(void) {
   if (!cwDue || time(NULL) < cwDue)
@@ -2914,7 +2920,7 @@ int lib_cw_items_k(ItemList *out, int kind) {
       continue;
     double to = js_num(s, "timeOffset", 0), d = js_num(s, "duration", 0);
     int up = to <= 0 || sb_at_end(to, d); /* finished: a series may still have its next episode to show */
-    if (up && (strcmp(ty, "series") || !js_str(s, "video_id", "")[0]))
+    if (up && (!goes_on(ty, js_str(it, "_id", "")) || !js_str(s, "video_id", "")[0]))
       continue;
     if (!js_str(it, "name", "")[0])
       continue;
@@ -2995,6 +3001,10 @@ int lib_cw_items_k(ItemList *out, int kind) {
       out->items[i].up = 1;
       out->items[i].upSe = picks[i].se;
       out->items[i].upEp = picks[i].ep;
+    } else if (js_num(js_obj(picks[i].item, "state"), "timeOffset", 0) < 1000 && lib_item_is_ep(&out->items[i])) {
+      out->items[i].progress = out->items[i].left = 0; /* at its very start: the next one of a series watched again */
+      out->items[i].up = 1;
+      out->items[i].upEp = -1; /* (its number is in its id) */
     }
   }
   free(picks);
