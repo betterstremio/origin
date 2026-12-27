@@ -565,7 +565,7 @@ static float facts_draw(float y) {
     else if (cJSON_IsString(r))
       snprintf(ir, sizeof ir, "%s", r->valuestring);
   } else if (D.it.metaLine[0]) { /* the card's line until the details are in */
-    text_draw(D.it.metaLine, CL, y + 2, PH_TX_BODY, 600, PH_TXT2, 0, CW, ALIGN_LEFT);
+    text_draw(phone_meta(D.it.metaLine), CL, y + 2, PH_TX_BODY, 600, PH_TXT2, 0, CW, ALIGN_LEFT);
     return y + 30;
   }
   float x = CL, x1 = CL + CW;

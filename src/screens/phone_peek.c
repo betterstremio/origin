@@ -227,7 +227,8 @@ static void draw_page(void) {
   if (K.it.video)
     vid_meta(&K.it, 1, vm, sizeof vm);
   if (K.it.metaLine[0]) {
-    text_draw(K.it.video ? vm : K.it.metaLine, X + pad, ty, PH_TX_SMALL + 1, 600, PH_TXT2, 0, W - 2 * pad, ALIGN_LEFT);
+    text_draw(K.it.video ? vm : phone_meta(K.it.metaLine), X + pad, ty, PH_TX_SMALL + 1, 600, PH_TXT2, 0, W - 2 * pad,
+              ALIGN_LEFT);
     ty += 22;
   }
   if (dl) {
