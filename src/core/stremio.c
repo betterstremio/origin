@@ -6,6 +6,7 @@
 #include "core/bgtrailer.h"
 #include "core/audiolang.h"
 #include "core/app.h"
+#include "core/clock.h"
 #include "platform/plat.h"
 #include <strings.h>
 #include "core/net.h"
@@ -35,7 +36,7 @@
 #include <SDL2/SDL.h>
 
 static unsigned libVer = 1;
-static Uint32 libSyncT;
+static double libSyncT, libAnswerT = -1; /* when the last pull began, and the last one the account answered whole */
 static int libSyncing;
 
 /* ---- small helpers ------------------------------------------------------------------------ */
@@ -3696,7 +3697,11 @@ static int lib_migrate_legacy(void) {
 unsigned sb_lib_sync_age(void) {
   if (acct_is_nuvio())
     return nv_lib_sync_age();
-  return libSyncT ? SDL_GetTicks() - libSyncT : 0xffffffffu;
+  double ms = (clock_now() - libSyncT) * 1000;
+  return libSyncT && ms < 0xffffffffu ? (unsigned)ms : 0xffffffffu;
+}
+double sb_lib_answered(void) {
+  return acct_is_nuvio() ? nv_lib_answered() : libAnswerT;
 }
 
 /* two-way sync with the account, newest _mtime wins */
@@ -3790,6 +3795,8 @@ static void pull_next(PullReq *r) {
     if (lib_migrate_legacy())
       r->changed = 1;
     pull_commit(r, 1);
+    if (!r->failed)
+      libAnswerT = libSyncT;
     libSyncing = 0;
     pull_tell(r);
     pull_free(r);
@@ -3896,7 +3903,7 @@ void sb_pull_library(void (*cb)(int, void *), void *ud) {
     return;
   }
   libSyncing = 1;
-  libSyncT = SDL_GetTicks();
+  libSyncT = clock_now();
   cJSON *o = cJSON_CreateObject();
   cJSON_AddStringToObject(o, "authKey", ak);
   cJSON_AddStringToObject(o, "collection", "libraryItem");

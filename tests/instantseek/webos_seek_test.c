@@ -28,6 +28,9 @@ static struct {
 static Uint32 SDL_GetTicks(void) {
   return clock_at;
 }
+static double clock_now(void) {
+  return clock_at / 1000.0;
+}
 static void hold_on(void) {}
 static void start_load(int mute) {
   (void)mute;

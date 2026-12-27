@@ -9,6 +9,7 @@
 #include "core/stprof.h"
 #include "core/kidslock.h"
 #include "core/app.h"
+#include "core/clock.h"
 #include "core/sync.h"
 #include <limits.h>
 #include <strings.h>
@@ -741,7 +742,7 @@ static int addon_profile(void);
 static void avatars_pull(void) {
   const cJSON *cat = store_node("nvAvCat"), *p;
   int missing = 0;
-  double now = (double)time(NULL), mono = SDL_GetTicks() / 1000.0;
+  double now = (double)time(NULL), mono = clock_now();
   cJSON_ArrayForEach(p, store_node("nvProfiles")) {
     const char *aid = js_str(p, "aid", "");
     if (*aid && !js_str(p, "au", NULL) && !js_str(cat, aid, NULL))
@@ -1117,12 +1118,14 @@ static void add_done(AddReq *r) {
     }
   }
   if (!changed) {
+    int dated = 0;
     for (int i = 0; i < r->n; i++)
       if (r->fetched[i] && r->man[i] && o[i]) {
+        dated = 1;
         cJSON_DeleteItemFromObjectCaseSensitive(o[i], "nvAt");
         cJSON_AddNumberToObject(o[i], "nvAt", now);
       }
-    if (old)
+    if (old && dated) /* (nothing new: nothing written, and nothing that follows the store looks again) */
       store_set_node("addons", old);
   } else {
     cJSON *out = cJSON_CreateArray(); /* the kept ones moved across, not copied */
@@ -1314,7 +1317,7 @@ static void on_creds(int st, const cJSON *j, void *ud) {
 }
 static double credsAt;
 static void pull_creds(void) {
-  double now = SDL_GetTicks() / 1000.0;
+  double now = clock_now();
   if (credsAt && now - credsAt < 600)
     return;
   credsAt = now; /* (at most every 10 minutes) */
@@ -1414,16 +1417,20 @@ static Job *J;
 static int pendSync;
 static void (*pendCb)(int, void *);
 static void *pendUd;
-static Uint32 syncT;
+static double syncT, answerT = -1; /* when the last sync began, and the last one that came to its end */
 static double pushAt, lastSyncDone;
 static int fillDirty;
 static double fillAt;
 unsigned nv_lib_sync_age(void) {
-  return syncT ? SDL_GetTicks() - syncT : 0xffffffffu;
+  double ms = (clock_now() - syncT) * 1000;
+  return syncT && ms < 0xffffffffu ? (unsigned)ms : 0xffffffffu;
+}
+double nv_lib_answered(void) {
+  return answerT;
 }
 void nv_push_soon(void) {
   if (nv_signed_in() && !pushAt)
-    pushAt = SDL_GetTicks() / 1000.0 + 5;
+    pushAt = clock_now() + 5;
 }
 static void job_free(Job *j) {
   for (int i = 0; i < j->nb; i++)
@@ -1441,9 +1448,11 @@ static void job_end(Job *j, int ok) {
   void (*cb)(int, void *) = j->cb;
   void *ud = j->ud;
   int ch = ok && j->changed;
+  if (ok)
+    answerT = syncT;
   J = NULL;
   job_free(j);
-  lastSyncDone = SDL_GetTicks() / 1000.0;
+  lastSyncDone = clock_now();
   if (cb)
     cb(ch, ud);
   if (pendSync) {
@@ -1633,7 +1642,7 @@ void nv_sync_library(void (*cb)(int, void *), void *ud) {
     c[32] = 0;
     store_set("nvClient", c);
   }
-  syncT = SDL_GetTicks();
+  syncT = clock_now();
   pushAt = 0;
   Job *j = calloc(1, sizeof *j);
   j->cb = cb;
@@ -1660,7 +1669,7 @@ static void on_meta_fill(cJSON *m, void *ud) {
       cJSON_DeleteItemFromObjectCaseSensitive(l, k[i]);
       cJSON_AddStringToObject(l, k[i], v);
       fillDirty = 1;
-      fillAt = SDL_GetTicks() / 1000.0 + 1;
+      fillAt = clock_now() + 1;
     }
   }
 }
@@ -1812,7 +1821,7 @@ static void job_tick(Job *j) {
   job_end(j, 1);
 }
 void nv_tick(void) {
-  double now = SDL_GetTicks() / 1000.0;
+  double now = clock_now();
   if (J)
     job_tick(J);
   if (pushAt > 0 && now >= pushAt && !J && (!player_open() || now - lastSyncDone >= 180)) {

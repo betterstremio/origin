@@ -6,5 +6,5 @@ OUT="${OUT:-$ROOT/build}"
 mkdir -p "$OUT"
 "${CC:-cc}" -std=c11 -D_GNU_SOURCE -Wall -Wextra ${SB_ASAN:+-g -fsanitize=address,undefined} -I"$ROOT/src" \
   -I"$ROOT/third_party/cjson" -I"$ROOT/src/platform/desktop" -include target.h $(sdl2-config --cflags) \
-  "$ROOT/tests/p2p/pick_test.c" $(sdl2-config --libs) -lpthread -o "$OUT/p2p_pick_test"
+  "$ROOT/tests/p2p/pick_test.c" "$ROOT/src/core/clock.c" $(sdl2-config --libs) -lpthread -o "$OUT/p2p_pick_test"
 "$OUT/p2p_pick_test"

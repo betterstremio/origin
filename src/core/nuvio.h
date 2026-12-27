@@ -56,6 +56,7 @@ int nv_addons_pending(void); /* an addon sync is out */
 void nv_sync_addons(void (*cb)(int changed, void *ud), void *ud);
 void nv_sync_library(void (*cb)(int changed, void *ud), void *ud);
 unsigned nv_lib_sync_age(void); /* ms since the last library sync began (huge when none yet) */
+double nv_lib_answered(void); /* clock_now() when the last sync that came to its end began (below 0: none yet) */
 void nv_push_soon(void); /* a change here: synced a few seconds later */
 int nv_has_tmdb_key(void); /* the signed-in account keeps a TMDB key (seen at the last sync) */
 void nv_use_tmdb_key(void); /* use that key here: the user's own one goes */

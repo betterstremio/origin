@@ -608,7 +608,7 @@ static void search_page(float a, int typed, float res, float qrRing) {
     text_draw(T("Search films and series"), tx + 14, qy + (76 - text_line_height(32)) / 2, 32, 500, WHITE_A(133), 0,
               420, ALIGN_LEFT);
   gfx_rrect(tx + (typed ? cw + 4 : 0), qy + 20, 3, 36, 1.5f,
-            col_alpha(ACC2 | 0xff000000u, 0.6f + 0.4f * cosf((float)app_now() * 5)));
+            col_alpha(ACC2 | 0xff000000u, 0.6f + 0.4f * cosf(app_wave_t() * 5)));
   static const char *K = SEARCH_KEYS;
   int hot = typed > 0 && typed <= 4 ? (int)(strchr(K, WORD[typed - 1]) - K) : -1; /* the same keyboard as Search's */
   for (int i = 0; i < SEARCH_NK + 3; i++) {
@@ -631,7 +631,7 @@ static void search_page(float a, int typed, float res, float qrRing) {
   float qr = qy + 94 + (SEARCH_KROWS + 1) * SEARCH_KROWH + 30;
   if (SB_PHONE_TYPE) { /* (the phone's code, as Search shows it) */
     if (qrRing > 0)
-      gfx_ring_out(qx - 8, qr - 8, 166, 166, 20, 4 + 3 * sinf((float)app_now() * 6), col_alpha(ACC2, qrRing));
+      gfx_ring_out(qx - 8, qr - 8, 166, 166, 20, 4 + 3 * sinf(app_wave_t() * 6), col_alpha(ACC2, qrRing));
     if (!qr_draw(qrUrl, qx, qr, 150, 14, 8))
       gfx_rrect(qx, qr, 150, 150, 14, WHITE_A(20));
     text_draw(T("Type on your phone"), qx + 172, qr + 40, 24, 700, WHITE_A(255), 0, 380, ALIGN_LEFT);
@@ -1034,7 +1034,7 @@ static void speed_card(void) {
   gfx_rrect(x, y, w, h, 36, RGBA(24, 21, 34, 250));
   gfx_rrect_v(x, y, w, h * 0.5f, 36, WHITE_A(16), WHITE_A(0));
   gfx_ring(x, y, w, h, 36, 1, busy ? WHITE_A(40) : col_alpha(ACC2, 0.7f));
-  glow(x + w / 2, y + 190, 560, 300, ACC, busy ? 0.18f + 0.08f * sinf((float)app_now() * 2.4f) : 0.3f);
+  glow(x + w / 2, y + 190, 560, 300, ACC, busy ? 0.18f + 0.08f * sinf(app_wave_t() * 2.4f) : 0.3f);
   text_draw(busy ? T("Testing your internet speed") : T("Your internet speed"), x + w / 2, y + 44, 30, 700,
             WHITE_A(240), -0.2f, 0, ALIGN_CENTER);
   double mb = busy ? best_speed_live() : best_net_mbps();
@@ -1055,7 +1055,7 @@ static void speed_card(void) {
     float p = sc > 0 ? (float)(1 - exp(-sc / 4.0)) : 0;
     gfx_rrect_h(bx, by, bw * p, 8, 4, ACC | 0xff000000u,
                 ACC2 | 0xff000000u); /* (it eases towards the end as it goes) */
-    float ph = fmodf((float)app_now() / 1.2f, 1), sx = bx + bw * p * ph;
+    float ph = fmodf(app_wave_t() / 1.2f, 1), sx = bx + bw * p * ph;
     gfx_clip_push(bx, by, bw * p, 8);
     gfx_rrect_h(sx - 40, by, 40, 8, 0, WHITE_A(0), WHITE_A(90));
     gfx_clip_pop();
@@ -1092,7 +1092,7 @@ static void speed_pill(void) {
   gfx_ring(x, y, w, h, h / 2, 1, on ? col_alpha(ACC2, 0.6f) : WHITE_A(36));
   float tx = x + (on || busy ? 96 : 36);
   if (busy) {
-    float lx = x + 30, ly = y + h / 2 - 1.5f, ph = fmodf((float)app_now() / 1.1f, 1), p = ease_apply(EASE_IN_OUT, ph),
+    float lx = x + 30, ly = y + h / 2 - 1.5f, ph = fmodf(app_wave_t() / 1.1f, 1), p = ease_apply(EASE_IN_OUT, ph),
           sx = lx + 46 * 0.4f * (-1 + 3.5f * p); /* the app's loading line, small */
     gfx_rrect(lx, ly, 46, 3, 1.5f, WHITE_A(40));
     gfx_clip_push(lx, ly, 46, 3);

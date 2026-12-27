@@ -4,6 +4,7 @@
    starts, SB_VID_SUBS=1 adds two subtitle tracks in the file. SB_VID_LIVE=900: a live stream whose last 900 seconds
    can be watched. */
 #include "core/video.h"
+#include "core/clock.h"
 #include "core/logurl.h"
 #include <SDL2/SDL.h>
 #include <string.h>
@@ -34,8 +35,8 @@ void video_buffer_ahead(int secs) { /* (this player buffers on its own) */
 void video_load(const char *u) {
   snprintf(url, sizeof url, "%s", u);
   st = VID_LOADING;
-  t0 = SDL_GetTicks() / 1000.0 + 1.2;
-  liveT0 = SDL_GetTicks() / 1000.0;
+  t0 = clock_now() + 1.2;
+  liveT0 = clock_now();
   pos = 0;
   live = 0;
   fails = strstr(u, "fail") != NULL;
@@ -57,7 +58,7 @@ void video_unload(void) {
 void video_play(void) {
   if (st == VID_PAUSED) {
     st = VID_PLAYING;
-    t0 = SDL_GetTicks() / 1000.0 - pos;
+    t0 = clock_now() - pos;
   }
 }
 void video_silent_start(void) {}
@@ -82,7 +83,7 @@ void video_pause(void) {
 }
 void video_seek(double s) {
   pos = s < 0 ? 0 : s > dur ? dur : s;
-  t0 = SDL_GetTicks() / 1000.0 - pos;
+  t0 = clock_now() - pos;
 }
 void video_seek_now(double s, int exact) {
   (void)exact;
@@ -214,7 +215,7 @@ void video_set_window(float x, float y, float w, float h) {
   }
 }
 void video_pump(void) {
-  double now = SDL_GetTicks() / 1000.0;
+  double now = clock_now();
   if (liveLen > 0)
     dur = 5000 + now - liveT0;
   if (st == VID_LOADING && fails && now >= t0) {

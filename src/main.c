@@ -254,6 +254,7 @@ static void on_crash(int sig, siginfo_t *si, void *uc) {
 }
 #endif
 #include "core/castlink.h"
+#include "core/clock.h"
 #include "core/applog.h"
 #include "core/httpd.h"
 #include "platform/plat.h"
@@ -881,6 +882,7 @@ int main(int argc, char **argv) {
     fprintf(stderr, "SDL_Init: %s\n", SDL_GetError());
     return 1;
   }
+  clock_now(); /* (its start, before there is another thread) */
 #if !SB_GL_ES
   SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_COMPATIBILITY);
   SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);

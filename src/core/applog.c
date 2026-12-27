@@ -4,6 +4,7 @@
    before the crash report is written, so the report reaches the terminal / device log even though this
    thread never sees it. */
 #include "core/applog.h"
+#include "core/clock.h"
 #include "core/logseal.h"
 #include "core/sbthread.h"
 #include "core/net.h"
@@ -641,7 +642,7 @@ static void bundle_head(Buf *bp) {
     snprintf(rs, sizeof rs, "%ld", rss / 1024);
   if (avail >= 0)
     snprintf(av, sizeof av, "%ld", avail / 1024);
-  snprintf(l, sizeof l, "\nnative · app %s MB · TV free %s MB · up %u s", rs, av, (unsigned)(SDL_GetTicks() / 1000));
+  snprintf(l, sizeof l, "\nnative · app %s MB · TV free %s MB · up %u s", rs, av, (unsigned)clock_now());
   b_add(&b, l);
   pthread_mutex_lock(&mu);
   snprintf(l, sizeof l, "\ndrawable %dx%d -> %dx%d, %d changes, RAM %d MB", firstW, firstH, lastW, lastH, resizes, ram);
@@ -889,7 +890,7 @@ static void form_add(Buf *b, const char *k, const char *v) {
   }
 }
 static double now_s(void) {
-  return SDL_GetTicks() / 1000.0;
+  return clock_now();
 }
 static void sleep_s(double s) {
   struct timespec ts = { (time_t)s, (long)((s - (double)(time_t)s) * 1e9) };
@@ -1173,7 +1174,7 @@ static void *share_job(void *arg) {
 }
 int applog_share_start(void) {
   pthread_mutex_lock(&mu);
-  int busy = SH.running, fresh = SH.state == 1 && SDL_GetTicks() / 1000.0 - SH.at < 600;
+  int busy = SH.running, fresh = SH.state == 1 && clock_now() - SH.at < 600;
   pthread_mutex_unlock(&mu);
   if (busy || fresh)
     return 1; /* the running share answers this one too; opened again soon after: the same code */
@@ -1189,7 +1190,7 @@ int applog_share_start(void) {
   SH.where[0] = 0;
   SH.why[0] = 0;
   memcpy(SH.code, code, 5);
-  SH.at = SDL_GetTicks() / 1000.0;
+  SH.at = clock_now();
   pthread_mutex_unlock(&mu);
   fprintf(stderr, "[logs] sharing\n");
   fflush(stderr); /* the latest lines reach the kept file first */

@@ -85,6 +85,10 @@ Uint32 SDL_GetTicks(void) {
   static Uint32 t;
   return ++t;
 }
+double clock_now(void) {
+  static double t;
+  return t += 0.001;
+}
 const char *T(const char *en) {
   return en;
 }
@@ -94,6 +98,9 @@ int nv_logout(void) {
 }
 unsigned nv_lib_sync_age(void) {
   return 0;
+}
+double nv_lib_answered(void) {
+  return -1;
 }
 void nv_sync_library(void (*cb)(int, void *), void *ud) {
   (void)cb;
@@ -341,6 +348,27 @@ static void test_no_request(void) {
   sb_forget_local();
 }
 
+/* when the library was last known to be the account's (core/sync.c asks until it is) */
+static void test_answered(void) {
+  sign_in();
+  cJSON_AddItemToObject(account, "tt1", item("tt1", "2020-01-01T00:00:00.000Z", 0));
+  double before = clock_now();
+  assert(sb_lib_answered() < before);
+  refuse = 1;
+  sb_pull_library(on_told, NULL);
+  assert(sb_lib_answered() < before);
+  refuse = 0;
+  sb_pull_library(on_told, NULL);
+  assert(sb_lib_answered() < before); /* (asked is not answered) */
+  answer_all();
+  assert(sb_lib_answered() > before);
+  before = clock_now();
+  sb_pull_library(on_told, NULL); /* the server is there, and has no answer */
+  answer(503);
+  assert(sb_lib_answered() < before && sb_lib_sync_age() < 60000);
+  sb_forget_local();
+}
+
 int main(void) {
   root = cJSON_CreateObject();
   test_large();
@@ -350,6 +378,7 @@ int main(void) {
   test_whole_times();
   test_added();
   test_no_request();
+  test_answered();
   cJSON_Delete(account);
   cJSON_Delete(root);
   puts("library sync passed");

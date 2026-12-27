@@ -3,6 +3,7 @@
    (dlopen), so the app still starts on a set without it. Its callbacks come on the player's threads: they only set
    flags; everything else runs on the app's thread in video_pump(). */
 #include "core/video.h"
+#include "core/clock.h"
 #include "core/logurl.h"
 #include "alternate_audio.h"
 #include "alternate_audio_worker.h"
@@ -56,7 +57,9 @@ static void screen(int *w, int *h) { sbh_drawable(w, h); if (*w < 640 || *h < 36
 /* (each call into the TV's player service timed: one that takes 30 ms or more is named in the log) */
 #define TC(nm, e) ({ Uint32 tc0_ = SDL_GetTicks(); __typeof__(e) tcr_ = (e); Uint32 tcd_ = SDL_GetTicks() - tc0_; if (tcd_ >= 30) fprintf(stderr, "[video-tizen] slow call: %s %u ms%s\n", nm, (unsigned)tcd_, pthread_equal(pthread_self(), qThread) ? " (worker)" : ""); tcr_; })
 static pthread_t qThread;
-static double now_s(void) { return SDL_GetTicks() / 1000.0; }
+static double now_s(void) {
+  return clock_now();
+}
 static unsigned tGen = 1; /* (the stream and its track choice) */
 
 /* Every call into the TV's player service after a stream is created goes to one worker thread, in the order asked:

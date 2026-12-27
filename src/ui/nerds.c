@@ -8,6 +8,7 @@
 #include "ui/img.h"
 #include "ui/asssubs.h"
 #include "core/app.h"
+#include "core/clock.h"
 #include "core/store.h"
 #include "core/net.h"
 #include "core/update.h"
@@ -174,7 +175,7 @@ static void refresh(void) {
   cpuN = 0;
   static const char *SN[] = { "sign-in", "home", "discover", "library", "title", "similar", "search", "settings" };
   add("screen", "%s · %d requests", (unsigned)SCR < 8 ? SN[SCR] : "?", net_pending());
-  Uint32 up = SDL_GetTicks() / 1000;
+  unsigned up = (unsigned)clock_now();
   add("app", "%s · up %u:%02u:%02u", update_current(), up / 3600, up / 60 % 60, up % 60);
   if (player_open()) {
     char pl[6][120];
