@@ -165,6 +165,15 @@ int plat_random(void *buf, int n) {
 }
 static double nowIs = 100;
 static float idleIs = 5;
+/* the app's clock (run.sh: -Dtime=t_time), moved forward by a test */
+static time_t shift;
+time_t t_time(time_t *out) {
+  struct timespec ts;
+  clock_gettime(CLOCK_REALTIME, &ts);
+  if (out)
+    *out = ts.tv_sec + shift;
+  return ts.tv_sec + shift;
+}
 double app_now(void) {
   return nowIs;
 }
@@ -414,6 +423,33 @@ int main(void) {
   CHECK(got && got->n > 0);
   clear_got();
   CHECK(iptv_meta(id0) != NULL);
+
+  /* a playlist without channels here (just added) that nothing answers: asked again after 1 minute, 2, 4 ... and not
+     half an hour later; once it came, the next failure starts at 1 minute again */
+  {
+    CHECK(iptv_add_url("Late", "http://late.example/list.m3u") == 1);
+    static const int wait[] = { 60, 120, 240, 480, 960, 1800, 1800 };
+    for (int i = 0; i < 7; i++) {
+      answer_fetch(i == 2 ? 503 : 0, NULL);
+      int was = fetches;
+      shift += wait[i] - 2;
+      iptv_tick(0);
+      CHECK(fetches == was);
+      shift += 3;
+      iptv_tick(0);
+      CHECK(fetches == was + 1 && strstr(lastFetchUrl, "late.example"));
+    }
+    char *late = playlist(3, 0, 1);
+    answer_fetch(200, late);
+    free(late);
+    CHECK(iptv_info(2, &in) && in.state == IPTV_OK && in.channels == 3);
+    int was = fetches;
+    shift += 3600;
+    iptv_tick(0);
+    CHECK(fetches == was);
+    iptv_remove(in.id);
+    CHECK(iptv_count() == 2);
+  }
 
   /* Favorites and named folders aggregate across playlists, with source filtering. */
   IptvChoice pref = { .favorite = 1, .number = 72, .folder = "Family" };

@@ -2234,6 +2234,7 @@ typedef struct {
   unsigned gen;
   char bases[META_BASES][ADDON_URL_MAX];
   int nb, bi;
+  int answered; /* one of them did, with details or without */
 } MetaReq;
 static void meta_try(MetaReq *r);
 /* a title's details, and not an addon's way of saying it has none: {"meta":{}} (an empty object, which the addon
@@ -2242,7 +2243,9 @@ static int meta_real(const cJSON *m) {
   return cJSON_IsObject(m) && (js_str(m, "id", "")[0] || js_str(m, "name", "")[0]);
 }
 static void meta_ask(const char *type, const char *id, void (*cb)(cJSON *, void *), void *ud, int prefetch);
+static int metaSilent; /* (while a callback runs) no addon answered at all: the network, not the title */
 static void meta_done(MetaReq *r, cJSON *m) {
+  metaSilent = !m && r->nb > 0 && !r->answered;
   if (r->prefetch || !r->fresh)
     r->cb(m, r->ud);
   free(r);
@@ -2259,6 +2262,7 @@ static void on_meta(int st, const unsigned char *b, size_t n, void *ud) {
   MetaReq *r = ud;
   if (meta_moved(r))
     return;
+  r->answered |= st > 0 && st < 500 && st != 429;
   cJSON *j = st == 200 ? net_json(b) : NULL;
   cJSON *m = j ? cJSON_DetachItemFromObjectCaseSensitive(j, "meta") : NULL;
   net_json_free(j);
@@ -2782,6 +2786,7 @@ int sb_video_unreleased(const cJSON *v) {
 #define UP_ASKED 256
 #define UP_ASK_GAP 600
 #define UP_REFRESH_GAP 1800
+#define UP_SILENT_GAP 30 /* no addon answered (no network yet): then 60, 120 ... UP_ASK_GAP */
 static struct {
   char id[64], cur[80], next[80];
   unsigned lv, mrev;
@@ -2791,6 +2796,7 @@ static struct {
 static struct {
   char id[64];
   time_t at;
+  int silent; /* asks in a row that nobody answered */
 } upAsked[UP_ASKED]; /* the titles asked for lately, answered or not: one ask per UP_ASK_GAP each (UP_REFRESH_GAP when
                        only refreshing an old list, so a failing refresh is not retried on every build) */
 static unsigned upPending; /* asks in flight */
@@ -2804,10 +2810,21 @@ static void up_settle(void) {
   upGot = upMore = 0;
   app_cw_stale();
 }
+static time_t cwDue; /* when a countdown of the rows built last changes, its episode airs, or a list nobody answered is
+                        asked for again; 0: none */
 static void on_up_meta(cJSON *m, void *ud) {
-  (void)ud;
+  int at = (int)(intptr_t)ud;
   if (upPending)
     upPending--;
+  if (m)
+    upAsked[at].silent = 0;
+  else if (metaSilent && !upSync) {
+    int wait = upAsked[at].silent < 5 ? UP_SILENT_GAP << upAsked[at].silent++ : UP_ASK_GAP;
+    time_t now = time(NULL);
+    upAsked[at].at = now - UP_ASK_GAP + wait;
+    if (!cwDue || now + wait < cwDue)
+      cwDue = now + wait; /* (the rows are built again then, which asks) */
+  }
   if (m && js_arr(m, "videos"))
     upGot = 1;
   if (upSync) {
@@ -2835,12 +2852,14 @@ static void up_ask(const char *id, time_t gap) {
     upMore = 1;
     return;
   }
+  if (strcmp(upAsked[at].id, id))
+    upAsked[at].silent = 0;
   copy_str(upAsked[at].id, sizeof upAsked[at].id, id);
   upAsked[at].at = now;
   upBudget--;
   upPending++;
   upSync = 1;
-  meta_ask("series", id, on_up_meta, NULL, 1);
+  meta_ask("series", id, on_up_meta, (void *)(intptr_t)at, 1);
   upSync = 0;
 }
 static int next_episode(const cJSON *l, CwPick *pick) {
@@ -2895,7 +2914,6 @@ static int next_episode(const cJSON *l, CwPick *pick) {
   copy_str(nextMemo[slot].next, sizeof nextMemo[slot].next, pick->next);
   return pick->next[0] != 0;
 }
-static time_t cwDue; /* when a countdown of the rows built last changes, or its episode airs; 0: none shown */
 void lib_cw_tick(void) {
   if (!cwDue || time(NULL) < cwDue)
     return;

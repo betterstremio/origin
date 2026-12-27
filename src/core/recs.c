@@ -2765,7 +2765,10 @@ void recs_tick(void) {
       for (int pg = 0; pg < NPG_SAVED; pg++)
         shaky |= pgs[pg] && (pgs[pg]->h.ver & PG_SHAKY);
       pthread_mutex_unlock(&mu);
-      startAt = now + (__atomic_load_n(&wlastOk, __ATOMIC_ACQUIRE) && !shaky ? RESULT_AGE : 300);
+      static int failed; /* runs in a row that gave nothing: the first are asked again soon (the network came late) */
+      int ok = __atomic_load_n(&wlastOk, __ATOMIC_ACQUIRE);
+      failed = ok ? 0 : failed + 1;
+      startAt = now + (ok && !shaky ? RESULT_AGE : failed == 1 ? 30 : failed == 2 ? 60 : 300);
     }
   }
   if (!on) {

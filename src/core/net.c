@@ -563,6 +563,7 @@ static void *doh_main(void *arg) {
     fprintf(stderr, "[net] %s: no other address found over DNS-over-HTTPS\n", FIX_HOSTS[i]);
   return NULL;
 }
+static int link_lost(void);
 /* after every request to one of FIX_HOSTS: count connection failures, look up again, give up for a while */
 static void fix_result(const char *host, CURLcode rc, long code, const char *ip) {
   char h[64];
@@ -577,7 +578,7 @@ static void fix_result(const char *host, CURLcode rc, long code, const char *ip)
              rc == CURLE_COULDNT_RESOLVE_HOST || rc == CURLE_GOT_NOTHING || rc == CURLE_RECV_ERROR ||
              rc == CURLE_SEND_ERROR || rc == CURLE_PEER_FAILED_VERIFICATION;
   unsigned long long now = ms_now();
-  int start = 0, gaveUp = 0;
+  int start = 0, gaveUp = 0, lost = conn && link_lost();
   pthread_mutex_lock(&fxMu);
   if (rc == CURLE_OK && code > 0) {
     fx[i].fails = 0;
@@ -590,7 +591,7 @@ static void fix_result(const char *host, CURLcode rc, long code, const char *ip)
       fx[i].busy = 1;
       fx[i].triedAt = now;
       start = 1;
-    } else if (fx[i].fails >= 4 && !fx[i].busy && now >= fx[i].downUntil) {
+    } else if (fx[i].fails >= 4 && !lost && !fx[i].busy && now >= fx[i].downUntil) {
       fx[i].downUntil = now + 5 * 60000;
       fx[i].fails = 0;
       gaveUp = 1;
@@ -638,9 +639,9 @@ static int fix_retry(const char *url) {
 /* Is the link itself down? Every request tells it how it ended; connection failures in a row, with no answer between
    them from any host, mean the network (or its DNS, or the TV's clock) and not one addon. */
 static pthread_mutex_t lkMu = PTHREAD_MUTEX_INITIALIZER;
-static int lkFails, lkWhy;
+static int lkFails, lkWhy, lkOthers; /* lkOthers: of the failures in a row, those of hosts that are not in FIX_HOSTS */
 static unsigned long long lkAt;
-static void link_note(CURLcode rc, long code) {
+static void link_note(const char *host, CURLcode rc, long code) {
   int why = rc == CURLE_COULDNT_RESOLVE_HOST || rc == CURLE_COULDNT_RESOLVE_PROXY ? NET_WHY_NAME
             : rc == CURLE_COULDNT_CONNECT                                         ? NET_WHY_CONNECT
             : rc == CURLE_OPERATION_TIMEDOUT                                      ? NET_WHY_TIMEOUT
@@ -649,9 +650,10 @@ static void link_note(CURLcode rc, long code) {
                 : 0;
   pthread_mutex_lock(&lkMu);
   if (rc == CURLE_OK && code > 0)
-    lkFails = 0;
+    lkFails = lkOthers = 0;
   else if (why) {
     lkFails++;
+    lkOthers += fix_idx(host) < 0;
     lkWhy = why;
     lkAt = ms_now();
   }
@@ -659,8 +661,15 @@ static void link_note(CURLcode rc, long code) {
 }
 void net_link_reset(void) {
   pthread_mutex_lock(&lkMu);
-  lkFails = 0;
+  lkFails = lkOthers = 0;
   pthread_mutex_unlock(&lkMu);
+}
+/* the whole network is gone, not only a provider's way to TMDB: another host failed too, and none has answered since */
+static int link_lost(void) {
+  pthread_mutex_lock(&lkMu);
+  int d = lkFails >= 2 && lkOthers > 0 && ms_now() - lkAt < 90000;
+  pthread_mutex_unlock(&lkMu);
+  return d;
 }
 int net_link_down(void) {
   pthread_mutex_lock(&lkMu);
@@ -696,7 +705,7 @@ static void net_stats(CURL *c, CURLcode rc, double waitMs) {
   char *pip = NULL;
   f_easy_getinfo(c, CURLINFO_PRIMARY_IP, &pip);
   fix_result(host, rc, code, pip);
-  link_note(rc, code);
+  link_note(host, rc, code);
   int failed = rc != CURLE_OK || code == 0 || code == 429 || code >= 500;
   pthread_mutex_lock(&mu);
   if (netLog < 0)
@@ -1888,13 +1897,13 @@ static unsigned char *fetch_sync_once(const char *url, const char *hdr, const vo
   if (kept)
     net_stats(c, rc, -1);
   else {
+    char *pip = NULL, h[64];
+    url_host(url, h, sizeof h);
     if (fix_idx_url(url) >= 0) {
-      char *pip = NULL, h[64];
       f_easy_getinfo(c, CURLINFO_PRIMARY_IP, &pip);
-      url_host(url, h, sizeof h);
       fix_result(h, rc, code, pip); /* (net_stats does this for kept handles) */
     }
-    link_note(rc, code);
+    link_note(h, rc, code);
     f_easy_cleanup(c);
   }
   if (hs)

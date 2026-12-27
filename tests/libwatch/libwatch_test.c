@@ -96,6 +96,15 @@ unsigned iptv_meta_rev(void) {
 const char *T(const char *en) {
   return en;
 }
+/* the app's clock (run.sh: -Dtime=t_time), moved forward by a test */
+static time_t shift;
+time_t t_time(time_t *out) {
+  struct timespec ts;
+  clock_gettime(CLOCK_REALTIME, &ts);
+  if (out)
+    *out = ts.tv_sec + shift;
+  return ts.tv_sec + shift;
+}
 double app_now(void) {
   return 0;
 }
@@ -278,6 +287,44 @@ static void upcoming(void) {
   cJSON_Delete(dismissed);
   lib = dismissed = NULL;
 }
+/* the network comes after the app: a series whose list nobody answered is asked for again soon, and the row is built
+   again for it; one that an addon has no list of is not */
+static void late_network(void) {
+  lib = cJSON_CreateObject();
+  dismissed = cJSON_CreateObject();
+  cw_series("ttn", 100, time(NULL) - 86400);
+  for (int i = 200; i < 242; i++) { /* (its list out of memory) */
+    char id[16];
+    snprintf(id, sizeof id, "tt%07d", i);
+    load_meta(id, "");
+  }
+  lib_invalidate();
+  static const int wait[] = { 30, 60, 120, 240, 480, 600, 600 };
+  for (int i = 0; i < 7; i++) {
+    pendCb = NULL;
+    assert(!strcmp(cw_row(LIB_CW_ALL), "") && pendCb);
+    pendCb(i == 1 ? 503 : 0, NULL, 0, pendUd);
+    pendCb = NULL;
+    cwStale = 0;
+    shift += wait[i] - 2;
+    lib_cw_tick();
+    assert(!cwStale && !strcmp(cw_row(LIB_CW_ALL), "") && !pendCb);
+    shift += 3;
+    lib_cw_tick();
+    assert(cwStale == 1);
+  }
+  assert(!strcmp(cw_row(LIB_CW_ALL), "") && pendCb);
+  static const char none[] = "{\"meta\":{}}";
+  pendCb(200, (const unsigned char *)none, sizeof none - 1, pendUd);
+  pendCb = NULL;
+  cwStale = 0;
+  shift += 590;
+  lib_cw_tick();
+  assert(!cwStale && !strcmp(cw_row(LIB_CW_ALL), "") && !pendCb);
+  cJSON_Delete(lib);
+  cJSON_Delete(dismissed);
+  lib = dismissed = NULL;
+}
 int main(void) {
   lib = cJSON_Parse("{\"tt0000001\":{\"_id\":\"tt0000001\",\"type\":\"series\",\"_mtime\":\"2026-01-01T00:00:00Z\","
                     "\"state\":{\"watchedEpisodes\":[\"tt0000001:1:1\",\"tt0000001:1:2\"]}}}");
@@ -328,6 +375,7 @@ int main(void) {
   cJSON_Delete(lib);
   lib = NULL;
   long_series();
+  late_network();
   upcoming();
   puts("library watched badge passed");
   return 0;
