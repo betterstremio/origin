@@ -4492,6 +4492,18 @@ int sb_stream_addons(const char *type, const char *vid, StreamAddon *out, int ma
     }
   return n;
 }
+const char *sb_no_stream_addon(void) {
+  const cJSON *ad;
+  cJSON_ArrayForEach(ad, sb_addons_account())
+    if (addon_names(ad, "stream"))
+      return NULL;
+  return T1("You have no addon with streams. Install one in {service}.", "service",
+            acct_is_nuvio() ? "Nuvio" : "Stremio");
+}
+const char *sb_streams_need_addon(const char *type, const char *vid) {
+  const char *none = iptv_is_id(vid) || sb_stream_addons(type, vid, NULL, 1) ? NULL : sb_no_stream_addon();
+  return none && net_link_down() ? T("No internet connection") : none;
+}
 /* the viewer's order of the addons ("autoAddonOrder"): the addons' ids hashed, as hex, a comma between (an addon without
    an id goes by its address, which can hold a debrid key: never written out; a string is what tvOS keeps a copy of) */
 static unsigned long long prio_id(const cJSON *ad) {

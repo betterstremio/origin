@@ -69,6 +69,7 @@
 #include "core/srclist.h"
 #include "core/sleeptimer.h"
 #include "core/subsync.h"
+#include "core/sync.h"
 #include "core/clockfmt.h"
 #include "core/epid.h"
 #include "ui/asssubs.h"
@@ -2763,7 +2764,7 @@ static void sync_auto_tick(void) {
   SY.center = video_time();
   fprintf(stderr, "[sync] checking the subtitle chosen at the start, by itself (at %.0f s)\n", SY.center);
 }
-static void sync_tick(void) {
+static void autosync_tick(void) {
   sync_auto_tick();
   if (!SY.phase)
     return;
@@ -7824,7 +7825,9 @@ static void hand_draw(void) {
 static unsigned bestTok, bestSess, nsrcSess;
 /* the choice of a stream that is out ends without an answer: something else was picked, or the player closes. "Finding
    the next source" goes with it */
+static unsigned addonAsk; /* moves on when what waited for the account's addons (choose_again) is not wanted any more */
 static void best_drop(void) {
+  addonAsk++;
   if (!bestTok)
     return;
   best_choose_cancel(bestTok);
@@ -8079,8 +8082,9 @@ static void on_best_done(const Stream *s, const BestRate *r, void *ud) {
     }
     int none = best_why_none();
     if (none == BEST_NO_ANSWER || (none == BEST_NO_STREAMS && !kids_active() && !live_channel())) {
+      const char *need = sb_streams_need_addon(P.type, P.vid);
       P.askAgain = 1;
-      fail(none == BEST_NO_STREAMS ? T("No streams found.")
+      fail(none == BEST_NO_STREAMS ? need ? need : T("No streams found.")
            : net_link_down()       ? T("No internet connection")
                                    : T("Your addons did not answer"));
       return;
@@ -8303,6 +8307,10 @@ static void on_next_source(const Stream *s, const BestRate *r, void *ud) {
   if (!P.open || P.closing || (unsigned)(uintptr_t)ud != bestSess || nsrcSess != bestSess)
     return;
   bestTok = 0;
+  if (!s && best_why_none() == BEST_NO_ANSWER) { /* (there may be one: the button stays) */
+    toast(net_link_down() ? T("No internet connection") : T("Your addons did not answer"), 3000, NULL);
+    return;
+  }
   if (!s) {
     snprintf(nsrcNone, sizeof nsrcNone, "%s", P.vid);
     toast(T("No other source"), 3000, NULL);
@@ -8349,21 +8357,33 @@ static void notice_moves_on(void) {
   sb_forget_stream(P.id, P.vid); /* (Resume would play it again) */
   next_source();
 }
-static void choose_prepared(const char *vid, int fromStart) {
+static void choose_go(void) {
+  bestSess++;
+  bestTok = best_choose_ex(P.type, P.vid, best_runtime(P.meta), on_best_status, on_best_done,
+                           (void *)(uintptr_t)bestSess, NULL, kids_active());
+}
+static void choose_ready(const char *vid, int fromStart) {
   autoPick = 1;
   autoTries = noticeN = 0;
   autoFromStart = fromStart;
   prepare(vid, 0, 0);
   if (!live_channel()) /* (a channel just comes on) */
     set_status(T("Choosing the best stream"));
-  bestSess++;
-  bestTok = best_choose_ex(P.type, P.vid, best_runtime(P.meta), on_best_status, on_best_done,
-                           (void *)(uintptr_t)bestSess, NULL, kids_active());
+}
+static void choose_prepared(const char *vid, int fromStart) {
+  choose_ready(vid, fromStart);
+  choose_go();
+}
+static void on_addons_asked(void *ud) {
+  if ((unsigned)(uintptr_t)ud == addonAsk && P.open && !P.closing)
+    choose_go();
 }
 static void choose_again(void) { /* (nothing came to choose from) */
   char vid[80];
   snprintf(vid, sizeof vid, "%s", P.vid);
-  choose_prepared(vid, autoFromStart);
+  choose_ready(vid, autoFromStart);
+  if (!sync_addons_first(P.type, P.vid, on_addons_asked, (void *)(uintptr_t)addonAsk))
+    choose_go();
 }
 void player_choose_best(const char *type, const char *id, const char *vid) {
   if (!kids_playable(type, id, vid))
@@ -9558,7 +9578,7 @@ void player_tick(float dt) {
   if (!P.open)
     return;
   conv_watch(); /* (a reload the pump just sent restarts the converted stream's wait for a picture) */
-  sync_tick();
+  autosync_tick();
   css();
   if (P.failed && !P.closing && P.autoNextAt && now_() >= P.autoNextAt) {
     try_next(); /* an auto-picked stream that failed: the next one, nobody pressing OK */

@@ -15,6 +15,7 @@
 #include "core/downloads.h"
 #include "core/stremio.h"
 #include "core/srclist.h"
+#include "core/sync.h"
 #include "core/store.h"
 #include "core/streamid.h"
 #include "core/json.h"
@@ -41,6 +42,7 @@ static struct {
   Tween k;
   unsigned tok;
   int loading, pending, asked;
+  int syncing; /* the account is being asked for its addons first (sync_addons_first) */
   StreamsMissed missed; /* the addons that gave no answer */
   char type[16], id[64], vid[80], title[256], label[300];
   Group g[MAXG];
@@ -250,8 +252,20 @@ static void pull_end(float dy, float v) {
     tween_to(&S.rel, 0, 0.25f, EASE_STD);
   }
 }
-void phone_streams_show(const char *type, const char *id, const char *vid, const char *title, const char *label,
-                        int season, int episode) {
+static void room_share(void) { /* the streams kept of each addon, so that all of them fit */
+  int na = sb_stream_addons(S.type, S.vid, NULL, ADDONS_MAX);
+  S.per = na > STREAMS_MAX_KEPT / SRCLIST_MAX ? STREAMS_MAX_KEPT / na : SRCLIST_MAX;
+  S.extra = S.per < SRCLIST_MAX ? STREAMS_MAX_KEPT % na : 0;
+}
+static void ask_addons(void *ud) {
+  if ((unsigned)(uintptr_t)ud != S.tok)
+    return; /* (closed, or another title's sheet since) */
+  S.syncing = 0;
+  room_share(); /* (an addon may have come in while it waited) */
+  sb_streams_ex(S.type, S.vid, on_part, on_done, on_ans, ud);
+}
+static void show(const char *type, const char *id, const char *vid, const char *title, const char *label, int season,
+                 int episode, int again) {
   groups_clear();
   S.showAll = 0;
   S.hidden = 0;
@@ -266,9 +280,6 @@ void phone_streams_show(const char *type, const char *id, const char *vid, const
   S.bestSum[0] = S.bestBadge[0] = 0;
   S.pending = 0;
   S.asked = 0;
-  int na = sb_stream_addons(type, vid, NULL, ADDONS_MAX);
-  S.per = na > STREAMS_MAX_KEPT / SRCLIST_MAX ? STREAMS_MAX_KEPT / na : SRCLIST_MAX;
-  S.extra = S.per < SRCLIST_MAX ? STREAMS_MAX_KEPT % na : 0;
   S.preserveOrder = !strcmp(store_get("preserveAddonOrder", "false"), "true");
   snprintf(S.type, sizeof S.type, "%s", type);
   snprintf(S.id, sizeof S.id, "%s", id);
@@ -290,7 +301,14 @@ void phone_streams_show(const char *type, const char *id, const char *vid, const
   scroller_set(&S.chips, 0);
   rebuild();
   app_overlay = &sheet;
-  sb_streams_ex(type, vid, on_part, on_done, on_ans, (void *)(uintptr_t)S.tok);
+  void *tok = (void *)(uintptr_t)S.tok;
+  S.syncing = again && sync_addons_first(S.type, S.vid, ask_addons, tok);
+  if (!S.syncing)
+    ask_addons(tok);
+}
+void phone_streams_show(const char *type, const char *id, const char *vid, const char *title, const char *label,
+                        int season, int episode) {
+  show(type, id, vid, title, label, season, episode, 0);
 }
 /* the player's failure screen asks for the list: the episode's label is read from the videos the player holds */
 void phone_streams_open_for(const char *type, const char *id, const char *vid, const char *title,
@@ -552,7 +570,7 @@ static void retry_act(int a, int b) {
   snprintf(vid, sizeof vid, "%s", S.vid);
   snprintf(title, sizeof title, "%s", S.title);
   snprintf(label, sizeof label, "%s", S.label);
-  phone_streams_show(type, id, vid, title, label, S.season, S.episode);
+  show(type, id, vid, title, label, S.season, S.episode, 1);
 }
 static void draw_badge(const StreamTags *g, float x, float y) {
   int k4 = !strcmp(g->res, "4K"), hd = !strcmp(g->res, "1080p") || !strcmp(g->res, "1440p");
@@ -789,7 +807,10 @@ static void draw_page(void) {
     draw_skeleton(x0, yy, W, 4);
     yy += 4 * 80;
     char m[120];
-    snprintf(m, sizeof m, "%s (%d)", T("Asking your addons"), S.pending);
+    if (S.syncing)
+      snprintf(m, sizeof m, "%s", T("Syncing…"));
+    else
+      snprintf(m, sizeof m, "%s (%d)", T("Asking your addons"), S.pending);
     text_draw(m, x0 + W / 2, yy + 4, PH_TX_BODY, 600, PH_TXT2, 0, W - 32, ALIGN_CENTER);
     yy += 36;
   } else if (S.loading) {
@@ -809,15 +830,17 @@ static void draw_page(void) {
     yy = cy + 30 + nl * 20 + 90;
   } else if (!found) { /* (a last played row alone is not a list) */
     int none = sb_stream_addons(S.type, S.vid, NULL, ADDONS_MAX) == 0;
+    const char *need = none ? sb_streams_need_addon(S.type, S.vid) : NULL;
     float cy = yy + 56; /* nobody answered is not "nothing found" */
     text_draw(!none && S.missed.all ? T("Your addons did not answer") : T("No streams found."), x0 + W / 2, cy,
               PH_TX_ROW + 1, 800, PH_TXT, 0, W - 48, ALIGN_CENTER);
-    int nl = text_draw_wrapped(none           ? T("None of your addons offers streams for this title.")
+    int nl = text_draw_wrapped(need           ? need
+                               : none         ? T("None of your addons offers streams for this title.")
                                : S.missed.all ? T("Check your connection and try again.")
                                : S.missed.n   ? T1("No answer from {names}", "names", S.missed.names)
                                               : T("Your addons found nothing for this title."),
                                x0 + W / 2, cy + 30, W - 64, 4, PH_TX_BODY, 400, PH_TXT2, 0, ALIGN_CENTER, 20);
-    if (!none) {
+    if (!none || need) {
       float bw = fmaxf(160, text_width(T("Try again"), PH_TX_BODY, 700, 0) + 64);
       phone_button(T("Try again"), "restart", x0 + W / 2 - bw / 2, cy + 30 + nl * 20 + 20, bw, 44, 1, retry_act, 0, 0);
     }

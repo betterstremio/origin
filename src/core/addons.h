@@ -17,6 +17,8 @@
 int addon_serves(const cJSON *ad, const char *resource, const char *type, const char *id);
 /* it names the resource, whatever its types and ids (switched on here) */
 int addon_declares(const cJSON *ad, const char *resource);
+/* the same, switched on here or not */
+int addon_names(const cJSON *ad, const char *resource);
 /* how many addons switched on answer it */
 /* subtitles, leniently: declared at all, movie and series are always asked (the id prefixes still apply); and their
  * count */

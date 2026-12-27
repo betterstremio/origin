@@ -25,6 +25,7 @@
 #include "core/hit.h"
 #include "core/stremio.h"
 #include "core/srclist.h"
+#include "core/sync.h"
 #include "core/streamid.h"
 #include "core/json.h"
 
@@ -414,8 +415,21 @@ static char emptyNote[200]; /* said instead of "No streams found." (an episode t
 void streams_empty_note(const char *t) {
   snprintf(emptyNote, sizeof emptyNote, "%s", t ? t : "");
 }
-/* asks the addons for the title's sources, from an empty list: as it opens, and again on Refresh sources */
-static void ask(void) {
+/* Cap the total even when every addon returns a full list. The resume row has its own slot. */
+static void room_share(void) {
+  int na = sb_stream_addons(S.type, S.vid, NULL, ADDONS_MAX);
+  S.per = na > STREAMS_MAX_KEPT / SRCLIST_MAX ? STREAMS_MAX_KEPT / na : SRCLIST_MAX;
+  S.extra = S.per < SRCLIST_MAX ? STREAMS_MAX_KEPT % na : 0;
+}
+static void ask_addons(void *ud) {
+  if ((unsigned)(uintptr_t)ud != S.tok)
+    return; /* (another title's list since) */
+  room_share(); /* (an addon may have come in while it waited) */
+  sb_streams(S.type, S.vid, on_part, on_done, ud);
+}
+/* asks the addons for the title's sources, from an empty list: as it opens, and again on Refresh sources (then with the
+   addons that were installed since, if there was none to ask) */
+static void ask(int again) {
   S.t = app_now();
   S.n = 0;
   S.rev++;
@@ -426,10 +440,7 @@ static void ask(void) {
   S.filter = -1;
   S.chipIdx = 0;
   S.nchips = 0;
-  /* Cap the total even when every addon returns a full list. The resume row has its own slot. */
-  int na = sb_stream_addons(S.type, S.vid, NULL, ADDONS_MAX);
-  S.per = na > STREAMS_MAX_KEPT / SRCLIST_MAX ? STREAMS_MAX_KEPT / na : SRCLIST_MAX;
-  S.extra = S.per < SRCLIST_MAX ? STREAMS_MAX_KEPT % na : 0;
+  room_share();
   S.tok++;
   S.loading = 1;
   qt_set(&S.chipsX, 0);
@@ -442,7 +453,9 @@ static void ask(void) {
     free(r);
     rebuild();
   }
-  sb_streams(S.type, S.vid, on_part, on_done, (void *)(uintptr_t)S.tok);
+  void *tok = (void *)(uintptr_t)S.tok;
+  if (!again || !sync_addons_first(S.type, S.vid, ask_addons, tok))
+    ask_addons(tok);
 }
 void streams_show(const char *type, const char *id, const char *vid, const char *title, const char *epLabel) {
   emptyNote[0] = 0;
@@ -492,7 +505,7 @@ void streams_show(const char *type, const char *id, const char *vid, const char 
   S.langVer = audiolang_version();
   fprintf(stderr, "[streams] audio languages %s%s%s\n", S.langs.pri[0] ? S.langs.pri : "(none)",
           S.langs.fb[0] ? ", then " : "", S.langs.fb);
-  ask();
+  ask(0);
 }
 void streams_close(int instant) {
   if (!S.open && !instant)
@@ -691,7 +704,7 @@ static void refresh(void) {
   tween_set(&S.spA, 1);
   fpill_snap(&S.pill);
   S.enterAt = app_now();
-  ask();
+  ask(1);
 }
 static void retry_act(int a, int b) {
   (void)a;
@@ -1266,8 +1279,11 @@ static void draw(void) {
       text_draw(m, rtl ? lx - 22 : lx + 22, 28 + 8 * (1 - S.msgA.v), 26, 400, WHITE_A((int)(199 * S.msgA.v)), 0,
                 LW - 44, al);
       float py = 80;
-      if (silent)
-        py += text_draw_wrapped(S.missed.all ? T("Check your connection and try again.") : missed_text(),
+      const char *need = S.filter < 0 && !emptyNote[0] ? sb_streams_need_addon(S.type, S.vid) : NULL;
+      if (silent || need)
+        py += text_draw_wrapped(need           ? need
+                                : S.missed.all ? T("Check your connection and try again.")
+                                               : missed_text(),
                                 rtl ? lx - 22 : lx + 22, 68, LW - 44, 2, 24, 400, WHITE_A((int)(150 * S.msgA.v)), 0, al,
                                 34) *
               34;

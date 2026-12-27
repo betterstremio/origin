@@ -309,6 +309,12 @@ unsigned sb_streams_ex(const char *type, const char *vid, StreamPartCb part, Str
 /* the addons that serve streams for this video, in the user's order; then one of them alone, by that
  * place */
 int sb_stream_addons(const char *type, const char *vid, StreamAddon *out, int max); /* out NULL: count only */
+/* The account has no addon with streams at all (a new one has none): that, and where one is installed, in the app's
+   language. NULL: it has one, even if it is switched off here */
+const char *sb_no_stream_addon(void);
+/* what a title's empty list says when the reason is that; NULL when there was an addon to ask. (Offline: that first, a
+   new addon could not have come in.) Try again looks for one: sync_addons_first() in core/sync.h */
+const char *sb_streams_need_addon(const char *type, const char *vid);
 /* Settings > Autoplay > Addon priority: the viewer's order of the stream addons that are on here, first to last. An addon
    the order does not name follows in the account's order; two installations of one addon are one entry and stay together
    */

@@ -910,8 +910,10 @@ static int addon_opts(void) {
   int n = 0;
   cJSON *l = sb_addons_account();
   const cJSON *a;
-  set_act(&addonS[n++], "__sync", "Sync addons now",
-          "Fetch your addon list from your account"); /* (either service's) */
+  const char *need = sb_no_stream_addon(); /* (in the app's language already, so the title is translated here) */
+  set_act(&addonS[n], "__sync", need ? T("Sync addons now") : "Sync addons now",
+          need ? need : "Fetch your addon list from your account"); /* (either service's) */
+  addonS[n++].raw = need != NULL;
   if (sb_meta_choice())
     set_s(
         &addonS[n++], "addonMeta", "Details from my addons first",
@@ -2977,7 +2979,7 @@ static int keep_ds(const Setting *o) {
          !strcmp(o->k, "autoBestMode") || !strcmp(o->k, "autoBestWait") || !strcmp(o->k, "__bestLang") ||
          !strcmp(o->k, "autoBestOrder") || !strcmp(o->k, "autoAddonOrder") || !strcmp(o->k, "prefRes") ||
          !strcmp(o->k, "prefQuality") || !strcmp(o->k, "prefStreamType") || !strcmp(o->k, "bgPreview") ||
-         !strcmp(o->k, "__tmdbKey") || !strncmp(o->k, "__tmdb", 6) ||
+         (!strcmp(o->k, "__sync") && o->raw) || !strcmp(o->k, "__tmdbKey") || !strncmp(o->k, "__tmdb", 6) ||
          (!strcmp(o->k, "homeLayout") && !strcmp(store_get("homeLayout", "cinematic"), "combined"));
 } /* (bgPreview: its warning about rate limits has to be read; the TMDB key: how to add it; the combined Home: its name
      does not say what it does) */
