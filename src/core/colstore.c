@@ -1,5 +1,6 @@
 #include "core/file_read.h"
 #include "core/colstore.h"
+#include "core/store.h"
 #include "platform/plat.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -34,20 +35,9 @@ int colstore_import(const char *json) {
     col_free(&s);
     return -1;
   }
-  char p[1200], tmp[1240];
+  char p[1200];
   file_path(p, sizeof p);
-  snprintf(tmp, sizeof tmp, "%s.tmp", p);
-  FILE *f = fopen(tmp, "wb");
-  size_t len = strlen(json);
-  if (!f || fwrite(json, 1, len, f) != len) {
-    if (f)
-      fclose(f);
-    remove(tmp);
-    col_free(&s);
-    return -1;
-  }
-  if (fclose(f) || rename(tmp, p)) {
-    remove(tmp);
+  if (!store_write_atomic(p, json, strlen(json))) { /* (whole on the disk before it takes the old one's place) */
     col_free(&s);
     return -1;
   }

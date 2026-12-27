@@ -10,3 +10,4 @@ cc -std=c11 -D_GNU_SOURCE -Wall -Wextra -O1 -g ${SB_ASAN:+-fsanitize=address,und
   "$ROOT/tests/iptv/lists_test.c" "$ROOT/src/core/iptv_lists.c" "$ROOT/src/core/iptv.c" "$ROOT/src/core/iptv_guide.c" \
   "$ROOT/third_party/crypto/"{sbcrypto,aes,sha256}.c "$ROOT/third_party/cjson/cJSON.c" -lz -lm -lpthread -o "$OUT/iptv_lists_test"
 "$OUT/iptv_lists_test"
+for start in good damaged nocopy gone unreadable; do "$OUT/iptv_lists_test" $start; done

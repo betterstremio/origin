@@ -14,6 +14,7 @@
 #include <ctype.h>
 #include <pthread.h>
 #include <stdint.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -78,6 +79,55 @@ static uint64_t fnv(uint64_t h, const void *p, size_t n) {
 static void file_path(char *out, size_t cap) {
   snprintf(out, cap, "%s/iptv-lists.json", store_data_dir());
 }
+/* The file that was there and could not be used is kept beside it, never written over: the playlists' addresses and
+   sign-ins are nowhere else. The last good copy (.bak, made at each start that read a good file) is used instead. */
+static const char *const SIDE[] = { ".bak", ".corrupt", ".unreadable" };
+static const char *stuck; /* the file is in its place still: where it has to go before anything is saved */
+static int side_file(int i, char *out, size_t cap) {
+  char p[1200];
+  file_path(p, sizeof p);
+  return snprintf(out, cap, "%s%s", p, SIDE[i]) < (int)cap;
+}
+static int set_aside(void) {
+  char p[1200], to[1220];
+  file_path(p, sizeof p);
+  snprintf(to, sizeof to, "%s%s", p, stuck);
+  if (rename(p, to) && errno != ENOENT)
+    return 0;
+  fprintf(stderr, "[iptv] the file of playlists could not be used: kept as iptv-lists.json%s\n", stuck);
+  stuck = NULL;
+  return 1;
+}
+static cJSON *read_lists(void) {
+  char p[1200], bak[1220];
+  size_t len, blen;
+  file_path(p, sizeof p);
+  side_file(0, bak, sizeof bak);
+  errno = 0;
+  char *t = file_read_all(p, LIST_FILE_LIMIT, &len);
+  int gone = !t && errno == ENOENT;
+  cJSON *a = t ? cJSON_Parse(t) : NULL;
+  if (cJSON_IsArray(a)) {
+    char *b = file_read_all(bak, LIST_FILE_LIMIT, &blen);
+    if (len > 2 && (!b || blen != len || memcmp(b, t, len))) /* (an empty list needs no copy) */
+      store_write_atomic(bak, t, len);
+    free(b);
+    free(t);
+    return a;
+  }
+  cJSON_Delete(a);
+  if (!gone) {
+    stuck = SIDE[t ? 1 : 2];
+    set_aside();
+  }
+  free(t);
+  char *b = file_read_all(bak, LIST_FILE_LIMIT, &blen);
+  a = b ? cJSON_Parse(b) : NULL;
+  if (a)
+    fprintf(stderr, "[iptv] using the last good copy of the playlists\n");
+  free(b);
+  return a;
+}
 static void cache_key(const PL *L, char *out, size_t cap) {
   snprintf(out, cap, "iptv:%s", L->id);
 }
@@ -87,6 +137,8 @@ static void cache_key(const PL *L, char *out, size_t cap) {
 static double saveDue;
 static int save_lists(void) {
   saveDue = 0;
+  if (stuck && !set_aside())
+    return 0;
   cJSON *a = cJSON_CreateArray();
   if (!a)
     return 0;
@@ -127,12 +179,7 @@ static void init(void) {
   if (inited)
     return;
   inited = 1;
-  char p[1200];
-  file_path(p, sizeof p);
-  size_t len;
-  char *t = file_read_all(p, LIST_FILE_LIMIT, &len);
-  cJSON *a = t ? cJSON_Parse(t) : NULL;
-  free(t);
+  cJSON *a = read_lists();
   const cJSON *o;
   cJSON_ArrayForEach(o, a) {
     const char *id = js_str(o, "id", ""), *url = js_str(o, "url", "");
@@ -1001,7 +1048,12 @@ void iptv_remove(const char *id) {
     nlists--;
     positionRev++;
     memset(&lists[nlists], 0, sizeof lists[nlists]);
-    save_lists();
+    if (save_lists())
+      for (int k = 0; k < 3; k++) { /* (they have its address and sign-in too) */
+        char p[1220];
+        if (side_file(k, p, sizeof p))
+          remove(p);
+      }
     gen++;
     metaRev++;
     return;

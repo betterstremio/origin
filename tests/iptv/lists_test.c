@@ -30,6 +30,15 @@ static int fails;
 
 /* ---- stubs ---- */
 static char dir[200];
+static void leave_dir(void) { /* the file of playlists, what is kept beside it, and the folder */
+  static const char *const ext[] = { "", ".bak", ".corrupt", ".unreadable" };
+  for (int i = 0; i < 4; i++) {
+    char p[300];
+    snprintf(p, sizeof p, "%s/iptv-lists.json%s", dir, ext[i]);
+    remove(p);
+  }
+  rmdir(dir);
+}
 static int storeSets, failWrite;
 static char lastFetchUrl[4100];
 static NetCb fetchCb;
@@ -211,9 +220,71 @@ void itemlist_free(ItemList *l) {
 }
 static const char *LID = "aaaaaaaa";
 
-int main(void) {
-  snprintf(dir, sizeof dir, "/tmp/iptv_lists_test_%d", (int)getpid());
-  mkdir(dir, 0700);
+/* One start with the file of playlists as `what` says (the lists are read once a run, so each is a run of its own) */
+static void put_file(const char *name, const char *text) {
+  char p[300];
+  snprintf(p, sizeof p, "%s/%s", dir, name);
+  FILE *f = fopen(p, "wb");
+  CHECK(f && fputs(text, f) >= 0);
+  if (f)
+    fclose(f);
+}
+static int file_has(const char *name, const char *text) { /* NULL: whether it is there */
+  char p[300], b[4096] = "";
+  snprintf(p, sizeof p, "%s/%s", dir, name);
+  FILE *f = fopen(p, "rb");
+  if (!f)
+    return 0;
+  size_t n = fread(b, 1, sizeof b - 1, f);
+  fclose(f);
+  b[n] = 0;
+  return !text || strstr(b, text) != NULL;
+}
+static int one_start(const char *what) {
+  const char *good =
+      "[{\"id\":\"aaaaaaaa\",\"name\":\"Kept\",\"url\":\"http://kept.example/list.m3u?k=1\",\"at\":0,\"n\":9}]";
+  char p[300];
+  snprintf(p, sizeof p, "%s/iptv-lists.json", dir);
+  if (!strcmp(what, "good")) {
+    put_file("iptv-lists.json", good);
+    CHECK(iptv_count() == 1 && file_has("iptv-lists.json.bak", "kept.example"));
+    iptv_remove(LID); /* its address is in no copy then */
+    CHECK(!iptv_count() && !file_has("iptv-lists.json", "kept") && !file_has("iptv-lists.json.bak", NULL));
+  } else if (!strcmp(what, "damaged")) {
+    put_file("iptv-lists.json", "[{\"id\":\"aaaaaaaa");
+    put_file("iptv-lists.json.bak", good);
+    CHECK(iptv_count() == 1 && file_has("iptv-lists.json.corrupt", LID));
+    CHECK(iptv_add_url("Two", "http://two.example/l.m3u") == 1);
+    CHECK(file_has("iptv-lists.json", "kept.example") && file_has("iptv-lists.json", "two.example"));
+  } else if (!strcmp(what, "nocopy")) { /* damaged, and no copy: kept beside the new one */
+    put_file("iptv-lists.json", "[{\"id\":\"kept.example");
+    CHECK(iptv_count() == 0 && iptv_add_url("Two", "http://two.example/l.m3u") == 1);
+    CHECK(file_has("iptv-lists.json", "two.example") && file_has("iptv-lists.json.corrupt", "kept.example"));
+  } else if (!strcmp(what, "gone")) { /* moved aside, and the app ended before it was saved again */
+    put_file("iptv-lists.json.bak", good);
+    CHECK(iptv_count() == 1);
+  } else if (!strcmp(what, "unreadable") && geteuid()) {
+    put_file("iptv-lists.json", good);
+    chmod(p, 0);
+    chmod(dir, 0500); /* (it cannot be moved either) */
+    CHECK(iptv_count() == 0 && iptv_add_url("Two", "http://two.example/l.m3u") != 1);
+    chmod(dir, 0700);
+    CHECK(iptv_add_url("Two", "http://two.example/l.m3u") == 1 && file_has("iptv-lists.json", "two.example"));
+    snprintf(p, sizeof p, "%s/iptv-lists.json.unreadable", dir);
+    chmod(p, 0600);
+    CHECK(file_has("iptv-lists.json.unreadable", "kept.example"));
+  }
+  leave_dir();
+  printf("iptv lists, start %s: %s\n", what, fails ? "FAILED" : "all checks passed");
+  return fails != 0;
+}
+int main(int argc, char **argv) {
+  /* (a new folder each run: one named after the process could hold what an older run with that number left) */
+  snprintf(dir, sizeof dir, "/tmp/iptv_lists_test_XXXXXX");
+  if (!mkdtemp(dir))
+    return 1;
+  if (argc > 1)
+    return one_start(argv[1]);
   /* a playlist kept from an earlier run: its file and its copy */
   char path[300];
   snprintf(path, sizeof path, "%s/iptv-lists.json", dir);
@@ -664,7 +735,7 @@ int main(void) {
   buf[got_n] = 0;
   CHECK(strstr(buf, "http://phone.example:99/get.php") != NULL && !strstr(buf, "kept.example"));
   unlink(path);
-  rmdir(dir);
+  leave_dir();
   if (fails) {
     fprintf(stderr, "%d check(s) failed\n", fails);
     return 1;
