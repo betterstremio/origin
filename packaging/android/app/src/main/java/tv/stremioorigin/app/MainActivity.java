@@ -180,7 +180,7 @@ public class MainActivity extends SDLActivity {
         if (Build.VERSION.SDK_INT >= 24 && isInMultiWindowMode()) return;
         resumed = false; if (touch) SbPlayer.pause();
     }
-    @Override protected void onStop() { super.onStop(); resumed = false; if (touch) SbPlayer.pause(); }
+    @Override protected void onStop() { super.onStop(); resumed = false; if (touch || SbPlayer.held()) SbPlayer.pause(); }
     /* the screen unlocked with the small window still up: it never has the focus SDL waits for before its thread goes on */
     @Override protected void onStart() { if (SbPip.on) { mHasFocus = true; resumed = true; } super.onStart(); }
     @Override protected void onUserLeaveHint() { super.onUserLeaveHint(); SbPip.leaving(); }

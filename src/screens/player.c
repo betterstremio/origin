@@ -6892,6 +6892,8 @@ void player_key(int k, int down) {
   if (P.mode == 4 && (k == K_PLAY || k == K_PAUSE || k == K_PLAYPAUSE)) {
     if (k == K_PLAYPAUSE || (k == K_PLAY) == paused())
       toggle();
+    else if (k == K_PAUSE)
+      video_pause();
     return;
   } /* the card stays: the controls don't come */
   if (k == K_PLAY) {
@@ -6901,10 +6903,10 @@ void player_key(int k, int down) {
     return;
   }
   if (k == K_PAUSE) {
-    if (!paused()) {
-      video_pause();
+    int was = paused();
+    video_pause(); /* (also one that stands still while a call has the sound: it would go on by itself after it) */
+    if (!was)
       save_progress(1);
-    }
     show_osd(1);
     return;
   }
@@ -8472,9 +8474,11 @@ void player_cast(int cmd, double pos) {
     episode_step(cmd == 5 ? 1 : -1);
     return;
   }
-  if (cmd == 1 && !paused()) {
-    video_pause();
-    save_progress(1);
+  if (cmd == 1) {
+    int was = paused();
+    video_pause(); /* (as the Pause key) */
+    if (!was)
+      save_progress(1);
   } else if (cmd == 2 && paused())
     video_play();
   else if (cmd == 3 && P.live && live_tv()) {
