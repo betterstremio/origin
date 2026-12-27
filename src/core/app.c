@@ -2966,6 +2966,15 @@ int app_away_take_leave(void) {
   return SDL_AtomicCAS(&awayLeave, 1, 0);
 }
 
+#if SB_WINDOWED
+/* The lid closed, or Sleep chosen: the film would go on by itself when the computer wakes, perhaps before anybody has
+   signed in. It is paused until Play, and what is known is on the disk in case the battery runs out meanwhile */
+void app_sleeps(void) {
+  int paused = player_sleep();
+  store_flush();
+  fprintf(stderr, "[life] the computer goes to sleep%s\n", paused ? ": the film is paused" : "");
+}
+#endif
 void app_away_tick(void) {
   if (app_away_take_leave() || (app_away() && !awayHandled)) {
     player_key_cancel(); /* the player does not tick while away */

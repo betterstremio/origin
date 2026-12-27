@@ -173,6 +173,13 @@ void plat_menu_init(void) {
       fineWheel = ev.hasPreciseScrollingDeltas; /* (seen before SDL turns it into its event) */
       return ev.momentumPhase != NSEventPhaseNone && player_open() ? nil : ev;
     }];
+    /* (on the main thread, and the Mac waits for it to return before it sleeps) */
+    [NSWorkspace.sharedWorkspace.notificationCenter addObserverForName:NSWorkspaceWillSleepNotification
+                                                                object:nil
+                                                                 queue:nil
+                                                            usingBlock:^(NSNotification *n) {
+                                                              app_sleeps();
+                                                            }];
     build();
     if (getenv("SB_MENU_DUMP"))
       dump();

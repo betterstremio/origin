@@ -3,6 +3,7 @@
    transparent the video shows through, as the TVs' video plane does. Settings and caches live in
    %LOCALAPPDATA%\<app id>; the bundled assets beside the exe. */
 #include "platform/plat.h"
+#include "core/app.h"
 #include "core/keys.h"
 #include "core/applog.h"
 #include "core/store.h"
@@ -342,6 +343,8 @@ static LRESULT CALLBACK live_proc(HWND h, UINT m, WPARAM a, LPARAM b) {
     live_now();
     return 0;
   }
+  if (m == WM_POWERBROADCAST && a == PBT_APMSUSPEND)
+    app_sleeps();
   LRESULT r = CallWindowProcW(sdlProc, h, m, a, b);
   if (m == WM_SIZE) {
     live_now(); /* (after SDL has heard of the size) */

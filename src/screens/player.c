@@ -836,6 +836,14 @@ void player_away_save(int leaving) {
               : (s == VID_PLAYING && now_() - P.lastSave >= 10))
     save_progress(leaving);
 }
+int player_sleep(void) {
+  VidState s = video_state();
+  if (!P.open || P.closing || !P.live || (s != VID_PLAYING && s != VID_BUFFERING))
+    return 0;
+  video_pause();
+  save_progress(1);
+  return 1;
+}
 int player_art_full(void) {
   return P.open && P.artA.v > 0.98f;
 } /* the loading art covers the screen */
