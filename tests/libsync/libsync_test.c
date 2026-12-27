@@ -90,6 +90,10 @@ int nv_logout(void) {
 unsigned nv_lib_sync_age(void) {
   return 0;
 }
+void nv_sync_addons(void (*cb)(int, void *), void *ud) {
+  (void)cb;
+  (void)ud;
+}
 void nv_sync_library(void (*cb)(int, void *), void *ud) {
   (void)cb;
   (void)ud;
@@ -202,6 +206,54 @@ static const char *str(const cJSON *it, const char *k) {
   return cJSON_GetObjectItem(it, k)->valuestring;
 }
 
+/* the session ended elsewhere: known from the account's own answer alone, and nothing kept here is taken away */
+static void answer_with(int status, const char *text) {
+  NetCb cb = asked[0].cb;
+  void *ud = asked[0].ud;
+  cJSON_Delete(asked[0].body);
+  memmove(asked, asked + 1, sizeof asked[0] * (size_t)--nAsked);
+  cb(status, (const unsigned char *)text, strlen(text), ud);
+}
+static void test_session_ended(void) {
+  static const char *ended = "{\"error\":{\"message\":\"Session does not exist\",\"code\":1}}";
+  sign_in();
+  cJSON_AddItemToObject(store_branch("lib", 0), "tt1", item("tt1", "2020-01-01T00:00:00.000Z", 100));
+  store_set_node("addons", cJSON_Parse("[{\"transportUrl\":\"https://a.example/manifest.json\"}]"));
+  static const struct {
+    int status;
+    const char *text;
+  } trouble[] = { { 0, "" },
+                  { 500, "{\"error\":{\"code\":1}}" },
+                  { 200, "<html>Bad gateway</html>" },
+                  { 200, "{\"error\":{\"message\":\"Too many requests\",\"code\":429}}" },
+                  { 200, "{\"error\":\"1\"}" } };
+  for (int i = 0; i < 5; i++) {
+    sb_sync_addons(on_told, NULL);
+    answer_with(trouble[i].status, trouble[i].text);
+    sb_pull_library(on_told, NULL);
+    answer_with(trouble[i].status, trouble[i].text);
+    assert(!sb_session_lost());
+  }
+  sb_sync_addons(on_told, NULL);
+  answer_with(200, ended);
+  assert(sb_session_lost());
+  sb_sync_addons(on_told, NULL);
+  answer_with(0, ""); /* (no network after it: still ended) */
+  assert(sb_session_lost());
+  sb_pull_library(on_told, NULL); /* the account answers again: in order */
+  answer_all();
+  assert(!sb_session_lost());
+  sb_pull_library(on_told, NULL);
+  answer_with(200, ended);
+  assert(sb_session_lost() && !nAsked && sb_auth_key() && lib_get("tt1") &&
+         cJSON_GetArraySize(store_node("addons")) == 1);
+  sb_sync_addons(on_told, NULL);
+  sb_forget_local(); /* signed out, and in again before the old session's answer */
+  sign_in();
+  answer_with(200, ended);
+  assert(!sb_session_lost());
+  sb_forget_local();
+}
 /* 5200 titles, the newest last in the server's list: all of them come, the newest 500 first, and the caller (the
    sign-in's loading) goes on after those */
 static void test_large(void) {
@@ -335,6 +387,7 @@ static void test_no_request(void) {
 
 int main(void) {
   root = cJSON_CreateObject();
+  test_session_ended();
   test_large();
   test_changed_meanwhile();
   test_sign_out();

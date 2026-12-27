@@ -94,6 +94,8 @@ static int ccNext; /* resolved links, an hour each */
 static double limitUntil;
 static double now_s(void);
 static const char *preview_mode(void) {
+  if (!bgt_on())
+    return "off";
   const char *m = store_get("bgPreview", "");
   if (!strcmp(m, "clip")) {
     store_set("bgPreview", "imdb");
@@ -102,9 +104,21 @@ static const char *preview_mode(void) {
        Chosen again now, it is stored as "title") */
   if (!strcmp(m, "title") && limitUntil > 0 && now_s() < limitUntil)
     return "imdb";
-  if (m[0])
-    return m;
-  return strcmp(store_get("bgTrailer", bgt_default_on()), "false") ? "imdb" : "off";
+  return m[0] ? m : "imdb";
+}
+/* Two settings, one answer: Off in either is off. A preview chosen on a TV whose switch was never touched is a yes (a
+   small TV's own default is off) */
+int bgt_on(void) {
+  const char *sw = store_get("bgTrailer", ""), *m = store_get("bgPreview", "");
+  if (!strcmp(sw, "false") || !strcmp(m, "off"))
+    return 0;
+  return m[0] || strcmp(sw[0] ? sw : bgt_default_on(), "false");
+}
+void bgt_chosen(const char *key, const char *v) {
+  if (!strcmp(key, "bgTrailer") && !strcmp(v, "true") && !strcmp(store_get("bgPreview", ""), "off"))
+    store_remove("bgPreview");
+  if (!strcmp(key, "bgPreview") && strcmp(v, "off") && !strcmp(store_get("bgTrailer", ""), "false"))
+    store_set("bgTrailer", "true");
 }
 void bgt_addons_limited(const char *addon, const char *how) {
   double t = now_s();

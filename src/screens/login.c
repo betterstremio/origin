@@ -273,7 +273,7 @@ static void on_nv_login(int ok, const char *err, void *ud) {
 static void on_login(int ok, const char *err, void *ud) {
   (void)ud;
   if (!ok) {
-    snprintf(L.err, sizeof L.err, "%s", err && *err ? err : T("Sign-in failed"));
+    snprintf(L.err, sizeof L.err, "%s", T(err && *err ? err : "Sign-in failed"));
     return;
   }
   L.err[0] = 0; /* sb_login stored the key and the user */
