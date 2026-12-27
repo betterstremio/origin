@@ -331,9 +331,10 @@ static void on_msg(Client *c, const char *s) {
         }
       }
       const cJSON *m = cJSON_GetObjectItemCaseSensitive(j, "meta");
-      CastPlay p = { js(j, "url"),         js(j, "title"),        js(m, "type"), js(m, "id"),
-                     js(m, "poster"),      js(m, "background"),   js(m, "logo"), jn(j, "pos"),
-                     (int)jn(m, "season"), (int)jn(m, "episode"), subs,          ns };
+      int season = cJSON_IsNumber(cJSON_GetObjectItemCaseSensitive(m, "season")) ? (int)jn(m, "season") : -1;
+      CastPlay p = { js(j, "url"),    js(j, "title"),        js(m, "type"), js(m, "id"),
+                     js(m, "poster"), js(m, "background"),   js(m, "logo"), jn(j, "pos"),
+                     season,          (int)jn(m, "episode"), subs,          ns };
       if (*p.url && H.play) {
         fprintf(stderr, "[cast] play \"%s\" at %.0f s, %d subtitles\n", p.title, p.pos, ns);
         H.play(&p);

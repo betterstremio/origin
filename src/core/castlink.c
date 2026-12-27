@@ -4,6 +4,7 @@
 #include "core/castlink.h"
 #include "core/cast.h"
 #include "core/app.h"
+#include "core/epid.h"
 #include "core/keys.h"
 #include "core/store.h"
 #include "core/i18n.h"
@@ -37,12 +38,9 @@ static void on_play(const CastPlay *p) {
   snprintf(s.url, sizeof s.url, "%s", p->url);
   snprintf(s.name, sizeof s.name, "%s", p->title);
   snprintf(s.title, sizeof s.title, "%s", p->title);
-  const char *type = *p->type ? p->type : "movie", *id = *p->id ? p->id : "cast";
+  const char *type = *p->type ? p->type : "movie", *id = *p->id ? p->id : PLAYER_NO_TITLE;
   char vid[96];
-  if (!strcmp(type, "series") && p->season > 0)
-    snprintf(vid, sizeof vid, "%s:%d:%d", id, p->season, p->episode);
-  else
-    snprintf(vid, sizeof vid, "%s", id);
+  epid_write(vid, sizeof vid, id, p->season, strcmp(type, "series") ? 0 : p->episode);
   const char *urls[16], *langs[16];
   for (int i = 0; i < p->nsubs && i < 16; i++) {
     urls[i] = p->subs[i].url;
