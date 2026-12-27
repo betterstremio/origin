@@ -31,6 +31,8 @@ typedef struct {
   int r0, r1, entered;
   float lastX, lastY;
   float headerOff, lastScroll;
+  float placeW, placeHero, placePart; /* the window's width and the big picture's height when last drawn, and... */
+  int placeRow; /* ...the row under the top bar, with how much of it had gone by (-1: the big picture is there) */
   Item hero;
   Item heroPrev;
   int hasHero, noHero, heroIndex, heroN, heroPrevHas;
@@ -759,6 +761,24 @@ static float offline_draw(int why, int retrying, float y) {
   phone_button(lbl, retrying ? NULL : "restart", (SB_W - w) / 2, by, w, 44, 1, retry_act, 0, 0);
   return by + 44 + 24 - y;
 }
+/* the window has another width (a tablet turned, a split screen moved): the big picture and the rows have other
+   heights, and what was under the top bar stays there */
+static void keep_place(Ph *p, float hero, float line) {
+  if (p->placeW <= 0 || fabsf(p->placeW - SB_W) < 0.5f || p->page.off <= 0)
+    return;
+  float off;
+  if (p->placeRow < 0)
+    off = p->placeHero > 0 ? p->page.off * hero / p->placeHero : p->page.off;
+  else {
+    BoardRow r;
+    off = hero - line;
+    for (int i = 0; i <= p->placeRow; i++)
+      if (board_ph_row(p->kind, i, &r))
+        off += row_h(&r) * (i < p->placeRow ? 1 : p->placePart);
+  }
+  scroller_set(&p->page, fmaxf(0, off));
+  p->lastScroll = p->page.off; /* (the bar neither goes nor comes) */
+}
 static void draw_page(void) {
   Ph *p = cur();
   int kind = p->kind;
@@ -778,6 +798,16 @@ static void draw_page(void) {
   y += hero_draw(p, y);
   if (!p->hasHero)
     y += top_h(p) + 8;
+  int real = gfx_touch_dp() > 0, line = -1; /* (not on the player's canvas, as in scroller_limits) */
+  if (real) {
+    float hero = y - y0;
+    keep_place(p, hero, visibleTop);
+    y0 = -p->page.off;
+    y = y0 + hero;
+    p->placeW = SB_W;
+    p->placeHero = hero;
+    p->placeRow = -1;
+  }
   int nr = board_ph_nrows(kind), r0 = -1, r1 = -1, shown = 0, retrying = 0, why = board_ph_offline(kind, &retrying);
   for (int i = 0; i < nr; i++) {
     BoardRow r;
@@ -787,6 +817,13 @@ static void draw_page(void) {
     if (h <= 0)
       continue;
     shown++;
+    if (real && line < 0 && y + h > visibleTop) {
+      line = i;
+      if (y <= visibleTop) {
+        p->placeRow = i;
+        p->placePart = (visibleTop - y) / h;
+      }
+    }
     if (y + h > 0 && y < bottom) {
       if (r0 < 0)
         r0 = i;

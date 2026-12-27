@@ -47,6 +47,21 @@ void scroller_set(Scroller *s, float off) {
   s->vel = 0;
   s->settling = 0;
 }
+void grid_place(Scroller *s, GridPlace *g, float w, int cols, float rowH) {
+  if (cols < 1 || rowH <= 0 || (form_touch() && gfx_touch_dp() <= 0)) /* (the player's canvas, as above) */
+    return;
+  if (g->cols > 0 && fabsf(w - g->w) > 0.5f && s->off > 0) {
+    int row = (int)(s->off / g->rowH + 0.5f); /* (the first one of which most is seen) */
+    if (fabsf(s->off - g->off) > 1) /* (not moved since the last turn: the same title still, so turning back returns) */
+      g->item = row * g->cols;
+    float part = s->off / g->rowH - row;
+    scroller_set(s, (g->item / cols + part) * rowH);
+    g->off = s->off;
+  }
+  g->w = w;
+  g->cols = cols;
+  g->rowH = rowH;
+}
 void scroller_to(Scroller *s, float off) {
   if (fabsf(off - s->off) < 0.5f) {
     scroller_set(s, off);

@@ -21,6 +21,13 @@ void scroller_tick(Scroller *s, float dt); /* the fling and the spring back: eac
 int scroller_moving(const Scroller *s);
 void scroller_to(Scroller *s, float off); /* glides there (0.3 s) */
 void scroller_set(Scroller *s, float off); /* there at once */
+/* A grid whose window got another width (a tablet turned, a split screen moved) has other columns: what was at the top
+   stays there. Each frame, before the page reads its offset; one GridPlace for each grid, zeroed */
+typedef struct {
+  float w, rowH, off;
+  int cols, item;
+} GridPlace;
+void grid_place(Scroller *s, GridPlace *g, float w, int cols, float rowH);
 
 /* A sheet that follows the finger down (a bottom sheet's body): while a finger drags down from inside the region,
    dy is how far, and the screen draws the sheet that much lower; when it lifts, end(dy, v) is told how far it is and how

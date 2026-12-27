@@ -219,6 +219,8 @@ static void draw_page(void) {
     cols = (int)((SB_W - 2 * PH_M + 8) / 220) < 2 ? 2 : (int)((SB_W - 2 * PH_M + 8) / 220);
   float gap = 8, cw = (SB_W - 2 * PH_M - (cols - 1) * gap) / cols, ch = live ? cw * 9 / 16 : cw * 1.5f,
         rowH = live ? ch + 8 : ch + 34;
+  static GridPlace place;
+  grid_place(&Q.page, &place, SB_W, cols, rowH);
   float gy = top + 4 - Q.page.off;
   for (int i = 0; i < l->n; i++) {
     int r = i / cols, c = i % cols;

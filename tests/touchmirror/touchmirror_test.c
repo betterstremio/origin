@@ -5,6 +5,7 @@
 #include "core/hit.h"
 #include "core/touch.h"
 #include <SDL2/SDL.h>
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -191,6 +192,25 @@ int main(void) {
   touch_cutoff_retire(seen);
   CHECK(touch_cutoff_get() == 0);
   CHECK(!touch_cutoff_stale(5000u + 0x90000000u) && !touch_cutoff_stale(4000));
+  /* a grid of 6 columns whose window turns and gets 9: the first title mostly in view stays in the first row, turning
+     back returns to the same place, and a grid at its top stays there */
+  Scroller s = { 0 };
+  GridPlace g = { 0 };
+  scroller_limits(&s, 0, 10000);
+  grid_place(&s, &g, 834, 6, 200);
+  CHECK(s.off == 0);
+  scroller_set(&s, 3 * 200 + 20); /* titles 18 to 23 */
+  grid_place(&s, &g, 834, 6, 200);
+  CHECK(s.off == 620);
+  grid_place(&s, &g, 1194, 9, 210); /* title 18 begins the third row */
+  CHECK(fabsf(s.off - (2 * 210 + 21)) < 0.1f);
+  grid_place(&s, &g, 834, 6, 200);
+  CHECK(fabsf(s.off - 620) < 0.1f);
+  scroller_set(&s, 2 * 200 - 30); /* the row before is nearly gone: title 12 counts, in the second row of 9 */
+  grid_place(&s, &g, 1194, 9, 210);
+  CHECK(fabsf(s.off - (1 * 210 - 31.5f)) < 0.1f);
+  grid_place(&s, &g, 834, 6, 200);
+  CHECK(fabsf(s.off - 370) < 0.1f);
   printf(fails ? "%d FAILED\n" : "touchmirror: all passed\n", fails);
   return fails != 0;
 }
