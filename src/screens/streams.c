@@ -24,6 +24,7 @@
 #include <string.h>
 #include "core/hit.h"
 #include "core/stremio.h"
+#include "core/srclist.h"
 #include "core/streamid.h"
 #include "core/json.h"
 
@@ -39,23 +40,16 @@
            was cut */
 #define DS_MAX 6 /* a row's words: at most this many lines, then an ellipsis */
 enum { R_PLAIN, R_RESUME, R_BEST };
-#define SRC_MAX 40 /* streams kept per addon (the most it can show) */
 typedef struct {
   char name[96];
-  Stream *items;
-  int n;
-  int resume;
+  SrcList l;
+  int resume, shown; /* shown: rows on the list now (All may have room for some of them only) */
   /* its best stream for this TV, scored once when its streams come (and again only if the speed or length
      changes), so the pick over every addon compares one stream per addon, not all of them, on each answer */
   const Stream *best;
   int bestOk, bestDur, bestCapsOn;
   double bestMbps;
   TvCaps bestCaps;
-  /* what the addon sent (see derive()): its streams, their tiers and order of arrival; iord: each row's */
-  Stream *src;
-  int nsrc, nextOrd;
-  signed char tier[SRC_MAX];
-  int sord[SRC_MAX], iord[SRC_MAX];
 } Group;
 static struct {
   int open, zone; /* 0 list, 1 chips, 2 an episode's Watched pill, 3 Refresh sources */
@@ -111,7 +105,7 @@ static struct {
    * total */
   char nm[MAXITEMS][600];
   int total, chipsLaid;
-  char chLbl[MAXG + 1][120], chCnt[MAXG + 1][12];
+  char chLbl[MAXG + 1][120], chCnt[MAXG + 1][40];
   float chW[MAXG + 1];
   unsigned chLg;
   BestLangs langs; /* this title's audio languages, for the order and the best pick */
@@ -119,7 +113,7 @@ static struct {
   int preserveOrder;
   int showAll, hidden; /* showAll: "Show all sources" was chosen for this list; hidden: the sources the language setting hides */
   char onlySig[96];
-  int fixOn, fixG, fixOrd; /* the focused row, by addon and order of arrival, while its rows are taken again */
+  StreamsMissed missed; /* the addons that gave no answer */
 } S;
 void streams_invalidate_cache(void) {
   S.key[0] = '\0';
@@ -132,8 +126,8 @@ static void count_redo(void) {
   S.hidden = 0;
   for (int g = 0; g < S.ng; g++)
     if (!S.groups[g].resume) {
-      n += S.groups[g].n;
-      S.hidden += best_tiers_hidden(S.groups[g].tier, S.groups[g].nsrc);
+      n += srclist_total(&S.groups[g].l, S.showAll);
+      S.hidden += srclist_hidden(&S.groups[g].l);
     }
   S.total = n;
   S.chipsLaid = 0;
@@ -142,13 +136,11 @@ static int count(void) {
   return S.total;
 }
 static void groups_clear(void) {
-  for (int g = 0; g < S.ng; g++) {
-    free(S.groups[g].items);
-    free(S.groups[g].src);
-  }
+  for (int g = 0; g < S.ng; g++)
+    srclist_free(&S.groups[g].l);
   memset(S.groups, 0, sizeof S.groups);
+  memset(&S.missed, 0, sizeof S.missed);
   S.ng = 0;
-  S.fixOn = 0;
   count_redo();
 }
 static void render_chips(void) {
@@ -157,7 +149,7 @@ static void render_chips(void) {
   S.nchips = 0;
   S.chips[S.nchips++] = -1;
   for (int g = 0; g < S.ng; g++)
-    if (S.groups[g].n && !S.groups[g].resume)
+    if (S.groups[g].l.n && !S.groups[g].resume)
       S.chips[S.nchips++] = g;
   int k = 0;
   for (int i = 0; i < S.nchips; i++)
@@ -174,68 +166,53 @@ static int was_seen(const Stream *s) {
 static void rebuild(void) {
   const Stream *sel = S.idx < S.n ? S.items[S.idx] : NULL;
   int selKind = S.idx < S.n ? S.kind[S.idx] : 0;
-  if (S.fixOn) { /* the rows were taken again: the focused one by who it is, not where it was */
-    S.fixOn = 0;
-    if (selKind == R_PLAIN) {
-      sel = NULL;
-      for (int j = 0; S.fixG >= 0 && S.fixG < S.ng && j < S.groups[S.fixG].n; j++)
-        if (S.groups[S.fixG].iord[j] == S.fixOrd)
-          sel = &S.groups[S.fixG].items[j];
-    }
-  }
   double now = app_now();
   int n = 0;
   double nw[MAXITEMS];
-  /* All, with more rows than fit: each addon an equal share from its top, the rows left over to the addons with
-     more, and the focused row always kept (the first addons used to fill it, and the later ones' rows were only
-     under their tabs, #18) */
+  /* All, with more rows than fit: each addon an equal share (some of each resolution), the rows left over to the
+     addons with more, and the focused row always kept (the first addons used to fill it, and the later ones' rows were
+     only under their tabs, #18) */
   int take[MAXG];
   const Stream *keep = selKind == R_PLAIN ? sel : NULL;
+  int sum = 0, room = MAXITEMS - 1;
   for (int g = 0; g < S.ng; g++)
-    take[g] = S.groups[g].n;
-  int keepG = -1, keepI = 0;
-  if (keep) {
-    int g = S.itemGroup[S.idx];
-    for (int i = 0; g >= 0 && g < S.ng && i < S.groups[g].n && keepG < 0; i++)
-      if (&S.groups[g].items[i] == keep)
-        keepG = g, keepI = i;
-  }
-  for (int pass = 0; S.filter < 0 && pass < 2; pass++) {
-    int sum = 0, room = MAXITEMS - 1 - pass; /* (pass 1: one row kept for the focused one, left out by pass 0) */
-    for (int g = 0; g < S.ng; g++)
-      sum += take[g] = S.groups[g].n;
-    if (sum > room) {
-      int q = 0, t = 0;
-      for (;; q++) {
-        int u = 0;
-        for (int g = 0; g < S.ng; g++)
-          u += S.groups[g].n < q + 1 ? S.groups[g].n : q + 1;
-        if (u > room)
-          break;
-        t = u;
-      }
-      for (int g = 0; g < S.ng; g++) {
-        take[g] = S.groups[g].n < q ? S.groups[g].n : q;
-        if (t < room && S.groups[g].n > take[g])
-          take[g]++, t++;
-      }
+    sum += take[g] = S.groups[g].l.n;
+  if (S.filter < 0 && sum > room) {
+    int q = 0, t = 0;
+    for (;; q++) {
+      int u = 0;
+      for (int g = 0; g < S.ng; g++)
+        u += S.groups[g].l.n < q + 1 ? S.groups[g].l.n : q + 1;
+      if (u > room)
+        break;
+      t = u;
     }
-    if (keepG < 0 || keepI < take[keepG])
-      break;
+    for (int g = 0; g < S.ng; g++) {
+      take[g] = S.groups[g].l.n < q ? S.groups[g].l.n : q;
+      if (t < room && S.groups[g].l.n > take[g])
+        take[g]++, t++;
+    }
   }
   for (int g = 0; g < S.ng && n < MAXITEMS - 1; g++) {
-    if (!S.groups[g].n)
+    const SrcList *l = &S.groups[g].l;
+    S.groups[g].shown = 0;
+    if (!l->n || (S.filter >= 0 && g != S.filter))
       continue;
-    if (S.filter >= 0 && g != S.filter)
-      continue;
-    for (int i = 0; i < S.groups[g].n && n < MAXITEMS - 1; i++) {
-      const Stream *s = &S.groups[g].items[i];
-      if (i >= take[g] && s != keep)
+    unsigned char some[SRCLIST_MAX];
+    int must = -1;
+    for (int i = 0; keep && i < l->n; i++)
+      if (srclist_at(l, i) == keep)
+        must = i;
+    srclist_share(l, take[g], must, some);
+    for (int i = 0; i < l->n && n < MAXITEMS - 1; i++) {
+      const Stream *s = srclist_at(l, i);
+      if (!some[i])
         continue;
       S.items[n] = s;
       S.itemGroup[n] = g;
       S.kind[n] = S.groups[g].resume ? R_RESUME : R_PLAIN;
       nw[n] = was_seen(s) ? 0 : now;
+      S.groups[g].shown++;
       n++;
     }
   } /* rows new to the list fade in (never pop) */
@@ -254,19 +231,14 @@ static void rebuild(void) {
       caps = *cp;
     for (int g = 0; g < S.ng; g++) {
       Group *G = &S.groups[g];
-      if (G->resume || !G->n)
+      if (G->resume || !G->l.n)
         continue;
       if (!G->bestOk || G->bestDur != dur || G->bestMbps != mbps || G->bestCapsOn != (cp != NULL) ||
           memcmp(&G->bestCaps, &caps, sizeof caps)) {
-        const Stream *one[40];
+        const Stream *one[SRCLIST_MAX];
         int k = 0;
-        if (S.preserveOrder) { /* the rows shown may have cut its best: all that came (not the hidden ones) */
-          for (int i = 0; i < G->nsrc && k < 40; i++)
-            if (G->tier[i] != BEST_TIER_HIDDEN)
-              one[k++] = &G->src[i];
-        } else
-          for (int i = 0; i < G->n && k < 40; i++)
-            one[k++] = &G->items[i];
+        for (; k < G->l.n; k++) /* all it lists, not only the rows shown */
+          one[k] = srclist_at(&G->l, k);
         G->best = best_pick_l(one, k, dur, NULL, mbps, NULL, &S.langs);
         G->bestOk = 1, G->bestDur = dur, G->bestMbps = mbps, G->bestCapsOn = cp != NULL, G->bestCaps = caps;
       }
@@ -316,104 +288,12 @@ static void rebuild(void) {
   S.laid = 0;
   S.rev++;
 }
-/* ---- each addon's rows, in the user's audio language first ----
-   A group keeps what its addon sent (up to SRC_MAX: past that a stream in a better-fitting language takes the place
-   of the last one in the worst), each with its order of arrival and how its language fits. Its rows are taken from
-   those again whenever they change, or the languages do (the title's original one comes in): the fitting ones
-   first, each tier in the addon's own order, cut to the addon's share, its best stream for this TV kept in the last
-   place (so the best fit sees it). */
-static void focus_save(void) {
-  if (S.fixOn)
-    return; /* (one already waits for the rebuild: the same stream) */
-  S.fixOn = 1;
-  S.fixG = -1;
-  if (S.idx >= S.n || S.kind[S.idx] != R_PLAIN)
-    return;
-  int g = S.itemGroup[S.idx];
-  if (g < 0 || g >= S.ng || S.groups[g].resume)
-    return;
-  for (int j = 0; j < S.groups[g].n; j++)
-    if (&S.groups[g].items[j] == S.items[S.idx]) { /* (compared, never read: the rows may be gone) */
-      S.fixG = g;
-      S.fixOrd = S.groups[g].iord[j];
-    }
-}
-/* A single visible tier preserves arrival order even at the per-addon cap. */
-static int manual_tier(const Stream *stream) {
-  int tier = best_src_tier(stream, &S.langs, S.showAll);
-  return S.preserveOrder && tier != BEST_TIER_HIDDEN ? 0 : tier;
-}
-static int src_add(Group *g, const Stream *arr, int n) {
-  g->bestOk = 0; /* the streams move or change below: the best row is picked again (even if an add fails) */
-  for (int i = 0; i < n; i++) {
-    int t = manual_tier(&arr[i]), at = g->nsrc;
-    if (g->nsrc >= SRC_MAX) {
-      at = -1; /* full: it takes the place of the last one in the worst tier, if that is worse than its own */
-      for (int q = 0; q < g->nsrc; q++)
-        if (g->tier[q] > t &&
-            (at < 0 || g->tier[q] > g->tier[at] || (g->tier[q] == g->tier[at] && g->sord[q] > g->sord[at])))
-          at = q;
-      if (at < 0)
-        continue;
-    } else {
-      Stream *s = realloc(g->src, (g->nsrc + 1) * sizeof *s);
-      if (!s)
-        return 0;
-      g->src = s;
-      g->nsrc++;
-    }
-    g->src[at] = arr[i];
-    g->tier[at] = (signed char)t;
-    g->sord[at] = g->nextOrd++;
-  }
-  return 1;
-}
-static void derive(int gIdx) {
-  Group *g = &S.groups[gIdx];
-  int lim = S.per + (gIdx <= S.extra), ord[SRC_MAX], m = 0;
-  for (int t = 0; t < BEST_TIER_HIDDEN; t++) /* each tier in the order the addon sent it */
-    for (int pass = 0, last = -1; pass < g->nsrc; pass++) {
-      int pick = -1;
-      for (int i = 0; i < g->nsrc; i++)
-        if (g->tier[i] == t && g->sord[i] > last && (pick < 0 || g->sord[i] < g->sord[pick]))
-          pick = i;
-      if (pick < 0)
-        break;
-      ord[m++] = pick;
-      last = g->sord[pick];
-    }
-  int k = m < lim ? m : lim;
-  if (!S.preserveOrder && k < m && best_on()) {
-    const Stream *all[SRC_MAX];
-    int na = 0;
-    for (int i = 0; i < g->nsrc; i++)
-      if (g->tier[i] != BEST_TIER_HIDDEN)
-        all[na++] = &g->src[i];
-    const Stream *b =
-        best_pick_l(all, na, best_dur(sb_meta_cached(S.type, S.id), S.type), NULL, -1, NULL, &S.langs);
-    int bi = b ? (int)(b - g->src) : -1, kept = 0;
-    for (int i = 0; i < k; i++)
-      if (ord[i] == bi)
-        kept = 1;
-    if (bi >= 0 && !kept)
-      ord[k - 1] = bi;
-  }
-  Stream *items = k > 0 ? realloc(g->items, k * sizeof *items) : g->items;
-  if (k > 0 && !items)
-    return;
-  g->items = items;
-  for (int i = 0; i < k; i++) {
-    g->items[i] = g->src[ord[i]];
-    g->iord[i] = g->sord[ord[i]];
-  }
-  g->n = k;
-  g->bestOk = 0;
-  if (getenv("SB_LANGLOG")) /* development: each addon's first rows, how their language fits, when each came */
-    for (int i = 0; i < k && i < 6; i++) {
-      char t[2048];
-      best_stream_info(&g->items[i], t, sizeof t);
-      fprintf(stderr, "[langlog] %s row %d: tier %d, sent #%d of %d | %.90s\n", g->name, i, g->tier[ord[i]],
-              g->sord[ord[i]], g->nsrc, t);
+/* each addon's rows again: the languages changed, or Show all sources was chosen (the streams stay in their places) */
+static void rows_redo(void) {
+  for (int g = 0; g < S.ng; g++)
+    if (!S.groups[g].resume) {
+      srclist_rows(&S.groups[g].l, &S.langs, S.showAll, S.preserveOrder);
+      S.groups[g].bestOk = 0;
     }
 }
 /* the languages for this title, again (the settings, or its original language came in): 1 when the rows changed */
@@ -429,32 +309,13 @@ static int langs_refresh(void) {
   S.langs = L;
   fprintf(stderr, "[streams] audio languages now %s%s%s: rows taken again\n", L.pri[0] ? L.pri : "(none)",
           L.fb[0] ? ", then " : "", L.fb);
-  focus_save();
-  for (int g = 0; g < S.ng; g++) {
-    Group *G = &S.groups[g];
-    if (G->resume)
-      continue;
-    for (int i = 0; i < G->nsrc; i++)
-      G->tier[i] = (signed char)manual_tier(&G->src[i]);
-    G->bestOk = 0;
-    if (G->nsrc)
-      derive(g);
-  }
+  rows_redo();
   return 1;
 }
 /* "Show all sources": the streams the language setting hid are listed for this list (the setting itself is kept) */
 static void show_all(void) {
   S.showAll = 1;
-  for (int g = 0; g < S.ng; g++) {
-    Group *G = &S.groups[g];
-    if (G->resume)
-      continue;
-    for (int i = 0; i < G->nsrc; i++)
-      G->tier[i] = (signed char)manual_tier(&G->src[i]);
-    G->bestOk = 0;
-    if (G->nsrc)
-      derive(g);
-  }
+  rows_redo();
   count_redo();
   render_chips();
   S.enterAt = app_now();
@@ -464,12 +325,14 @@ static void show_all(void) {
 static int all_hidden(void) {
   return !S.loading && !S.n && S.filter < 0 && S.hidden > 0 && !S.showAll;
 }
-static void add(const Stream *arr, int n, int gIdx, const char *gName, int resume) {
+/* an addon's answer, or the Resume row (arr is the list's from here on) */
+static void add(Stream *arr, int n, int gIdx, const char *gName, int resume) {
   if (gIdx < 0 || gIdx >= MAXG) {
     static unsigned told; /* once per lookup */
     if (told != S.tok)
       fprintf(stderr, "[streams] more than %d addons answered: the rest are left out of the list\n", ADDONS_MAX);
     told = S.tok;
+    free(arr);
     return;
   }
   Group *g = &S.groups[gIdx];
@@ -478,21 +341,12 @@ static void add(const Stream *arr, int n, int gIdx, const char *gName, int resum
   if (!g->name[0])
     snprintf(g->name, sizeof g->name, "%s", gName ? gName : T("Addon"));
   g->resume = resume;
-  if (resume) {
-    int k = n < 40 - g->n ? n : 40 - g->n;
-    Stream *items = k > 0 ? realloc(g->items, (g->n + k) * sizeof *items) : NULL;
-    if (!items)
-      return;
-    g->items = items;
-    memcpy(g->items + g->n, arr, k * sizeof *arr);
-    g->n += k;
-  } else {
-    focus_save();
-    /* (even when it ran out of memory part way: the streams kept before may have moved, and with the addons' order
-       kept the best row points into them, so the rows are taken again all the same) */
-    src_add(g, arr, n);
-    derive(gIdx);
-  }
+  g->bestOk = 0;
+  if (resume)
+    srclist_take(&g->l, arr, n, 1, 0, NULL, 1, 1);
+  else
+    srclist_take(&g->l, arr, n, S.per + (gIdx <= S.extra), best_dur(sb_meta_cached(S.type, S.id), S.type), &S.langs,
+                 S.showAll, S.preserveOrder);
   count_redo();
   if (S.open) {
     render_chips();
@@ -516,20 +370,21 @@ static void on_part(StreamGroup *g, int gi, void *ud) {
     /* core refreshed the saved stream (a file that was still downloading when chosen) before this part: read it again */
     if (sb_resume_version() != S.resumeVer)
       for (int k = 0; k < S.ng; k++)
-        if (S.groups[k].resume && S.groups[k].n) {
+        if (S.groups[k].resume && S.groups[k].l.n) {
           Stream r;
           if (resume_load(&r))
-            S.groups[k].items[0] = r;
+            S.groups[k].l.src[0] = r;
         }
     add(g->items, g->n, gi + 1, g->name, 0);
-  }
-  free(g->items);
-} /* the part is ours: add() keeps copies */
+  } else
+    free(g->items);
+}
 static void on_done(int total, void *ud) {
   (void)total;
   if ((unsigned)(uintptr_t)ud != S.tok)
     return;
   S.loading = 0;
+  S.missed = *sb_streams_missed();
   if (S.open)
     rebuild();
 }
@@ -573,18 +428,20 @@ static void ask(void) {
   S.nchips = 0;
   /* Cap the total even when every addon returns a full list. The resume row has its own slot. */
   int na = sb_stream_addons(S.type, S.vid, NULL, ADDONS_MAX);
-  S.per = na > STREAMS_MAX_KEPT / 40 ? STREAMS_MAX_KEPT / na : 40;
-  S.extra = S.per < 40 ? STREAMS_MAX_KEPT % na : 0;
+  S.per = na > STREAMS_MAX_KEPT / SRCLIST_MAX ? STREAMS_MAX_KEPT / na : SRCLIST_MAX;
+  S.extra = S.per < SRCLIST_MAX ? STREAMS_MAX_KEPT % na : 0;
   S.tok++;
   S.loading = 1;
   qt_set(&S.chipsX, 0);
   qt_set(&S.listY, 0);
-  Stream r;
+  Stream *r = malloc(sizeof *r);
   S.resumeSum[0] = 0;
-  if (resume_load(&r)) {
-    add(&r, 1, 0, T("Last used"), 1);
-  } else
+  if (r && resume_load(r))
+    add(r, 1, 0, T("Last used"), 1);
+  else {
+    free(r);
     rebuild();
+  }
   sb_streams(S.type, S.vid, on_part, on_done, (void *)(uintptr_t)S.tok);
 }
 void streams_show(const char *type, const char *id, const char *vid, const char *title, const char *epLabel) {
@@ -1153,6 +1010,14 @@ static void spinner(float cx, float cy) {
     gfx_circle(cx + cosf(an) * 8.5f, cy + sinf(an) * 8.5f, 1.5f, ACC2);
   }
 }
+/* "40", or "40 of 100" where there is no room for all of an addon's streams */
+static void count_text(const SrcList *l, int shown, char *out, size_t cap) {
+  char a[16], b[16];
+  int total = srclist_total(l, S.showAll);
+  snprintf(a, sizeof a, "%d", shown);
+  snprintf(b, sizeof b, "%d", total);
+  snprintf(out, cap, "%s", shown < total ? T2("{n} of {total}", "n", a, "total", b) : a);
+}
 static void chip_text(int i, char *lbl, size_t lc, char *cnt, size_t cc) {
   int g = S.chips[i];
   if (g < 0) {
@@ -1160,7 +1025,7 @@ static void chip_text(int i, char *lbl, size_t lc, char *cnt, size_t cc) {
     snprintf(cnt, cc, "%d", count());
   } else {
     snprintf(lbl, lc, "%s", S.groups[g].name);
-    snprintf(cnt, cc, "%d", S.groups[g].n);
+    count_text(&S.groups[g].l, S.groups[g].l.n, cnt, cc);
   }
 }
 static void draw_chip_row(float x0, float y, int rtl) {
@@ -1306,6 +1171,9 @@ static void draw_info(float x0, int rtl) {
     gfx_opacity_pop();
   }
 }
+static const char *missed_text(void) {
+  return T1("No answer from {names}", "names", S.missed.names);
+}
 static void draw(void) {
   float a = S.closing ? S.out.v : S.open ? S.op.v : 0;
   if (a <= 0.001f)
@@ -1378,9 +1246,11 @@ static void draw(void) {
   gfx_clip_push(x0 - 16, CLIP_Y, LW + 32, SB_H - CLIP_Y);
   gfx_offset_push(0, CLIP_Y + LIST_PAD + S.listY.v); /* (room at the sides for a held row's line too) */
   if (S.msgA.v > 0.001f && !S.n) {
-    const char *m = S.filter >= 0  ? T("No streams from this provider yet…")
-                    : emptyNote[0] ? emptyNote
-                                   : T("No streams found.");
+    int silent = S.filter < 0 && !emptyNote[0] ? S.missed.n : 0; /* nobody answered is not "nothing found" */
+    const char *m = S.filter >= 0            ? T("No streams from this provider yet…")
+                    : emptyNote[0]           ? emptyNote
+                    : silent && S.missed.all ? T("Your addons did not answer")
+                                             : T("No streams found.");
     if (all_hidden()) { /* every source is in a language the setting leaves out: said, with the way to see them */
       char cnt[16];
       snprintf(cnt, sizeof cnt, "%d", S.hidden);
@@ -1395,12 +1265,18 @@ static void draw(void) {
     } else {
       text_draw(m, rtl ? lx - 22 : lx + 22, 28 + 8 * (1 - S.msgA.v), 26, 400, WHITE_A((int)(199 * S.msgA.v)), 0,
                 LW - 44, al);
+      float py = 80;
+      if (silent)
+        py += text_draw_wrapped(S.missed.all ? T("Check your connection and try again.") : missed_text(),
+                                rtl ? lx - 22 : lx + 22, 68, LW - 44, 2, 24, 400, WHITE_A((int)(150 * S.msgA.v)), 0, al,
+                                34) *
+              34;
       if (can_retry()) {
         const char *label = T("Try again");
         float w = text_width(label, 21, 600, 0) + 86;
         float px = rtl ? lx - 22 - w : lx + 22;
-        hit_act(px, 80, w, 44, retry_act, 0, 0);
-        draw_pill(px, 80, w, 44, S.zone == 0, WHITE_A(20), "restart", label, rtl, al);
+        hit_act(px, py, w, 44, retry_act, 0, 0);
+        draw_pill(px, py, w, 44, S.zone == 0, WHITE_A(20), "restart", label, rtl, al);
       }
     }
   }
@@ -1461,8 +1337,16 @@ a name line and two lines of words in the waiting look), fading down the list */
       gfx_opacity_push(fa);
     if (rdy > 0.01f)
       gfx_offset_push(0, rdy);
-    if (S.headY[i] >= 0)
-      text_draw(S.groups[g].name, rtl ? lx - 22 : lx + 22, S.headY[i] + 26, 24, 600, WHITE_A(184), 0, LW - 44, al);
+    if (S.headY[i] >= 0) {
+      const Group *G = &S.groups[g];
+      float hx = rtl ? lx - 22 : lx + 22, hy = S.headY[i] + 26;
+      float nw = text_draw(G->name, hx, hy, 24, 600, WHITE_A(184), 0, LW - 44 - 200, al);
+      if (G->shown < srclist_total(&G->l, S.showAll)) { /* (the rest: in its tab, as far as there is room) */
+        char c[40];
+        count_text(&G->l, G->shown, c, sizeof c);
+        text_draw(c, rtl ? hx - nw - 14 : hx + nw + 14, hy, 24, 600, WHITE_A(120), 0, 186, al);
+      }
+    }
     int f = S.zone == 0 && i == S.idx;
     float nx = f ? nudge_x(&S.nudge) : 0, ny = f ? nudge_y(&S.nudge) : 0;
     hit_add(x0, iy, LW, ih, item_focus, item_act, i, S.rev);
@@ -1505,6 +1389,9 @@ a name line and two lines of words in the waiting look), fading down the list */
     if (fa < 1)
       gfx_opacity_pop();
   }
+  if (S.n && S.filter < 0 && !S.loading && S.missed.n) /* who is not in the list, quietly under its last row */
+    text_draw_wrapped(missed_text(), rtl ? lx - 22 : lx + 22, S.itemY[S.n - 1] + S.itemH[S.n - 1] + 26, LW - 44, 2, 24,
+                      400, WHITE_A((int)(150 * (1 - S.spA.v))), 0, al, 34);
   gfx_offset_pop();
   gfx_clip_pop();
   if (S.infoK.v > 0.001f && S.infoS)

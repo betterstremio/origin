@@ -14,6 +14,8 @@
 #include "core/best.h"
 #include "core/downloads.h"
 #include "core/stremio.h"
+#include "core/srclist.h"
+#include "core/store.h"
 #include "core/streamid.h"
 #include "core/json.h"
 #include "platform/plat.h"
@@ -30,21 +32,16 @@
 #define MAXG ADDONS_MAX
 #define MAXI (STREAMS_MAX_KEPT + 2) /* resume and best-pick rows */
 enum { R_PLAIN, R_RESUME, R_BEST };
-#define SRC_MAX 60 /* streams kept per addon (the most it can show) */
 typedef struct {
   char name[96];
-  Stream *items;
-  int n;
-  Stream *src; /* what the addon sent: its rows are taken from these (derive) */
-  int nsrc, nextOrd;
-  signed char tier[SRC_MAX];
-  int sord[SRC_MAX];
+  SrcList l;
 } Group;
 static struct {
   int open, closing, season, episode;
   Tween k;
   unsigned tok;
   int loading, pending, asked;
+  StreamsMissed missed; /* the addons that gave no answer */
   char type[16], id[64], vid[80], title[256], label[300];
   Group g[MAXG];
   int ng, per, extra;
@@ -58,6 +55,7 @@ static struct {
   Scroller list, chips;
   BestLangs langs; /* this title's audio languages */
   unsigned langVer;
+  int preserveOrder; /* "Preserve addon order": no language goes first */
   int showAll, hidden; /* showAll: "Show all sources" was tapped for this list; hidden: what the language setting hides */
   int sort; /* 0 the addons' own order, in sections; 1 best first, one list */
   int detail; /* the row whose raw text is open, -1 none */
@@ -71,11 +69,10 @@ static struct {
 static Screen sheet;
 
 static void groups_clear(void) {
-  for (int i = 0; i < S.ng; i++) {
-    free(S.g[i].items);
-    free(S.g[i].src);
-  }
+  for (int i = 0; i < S.ng; i++)
+    srclist_free(&S.g[i].l);
   memset(S.g, 0, sizeof S.g);
+  memset(&S.missed, 0, sizeof S.missed);
   S.ng = 0;
 }
 typedef struct {
@@ -104,7 +101,7 @@ static void rebuild(void) {
   int n = 0;
   S.hidden = 0;
   for (int g = 0; g < S.ng; g++)
-    S.hidden += best_tiers_hidden(S.g[g].tier, S.g[g].nsrc);
+    S.hidden += srclist_hidden(&S.g[g].l);
   if (S.hasResume && S.filter < 0) {
     S.items[n] = &S.resume;
     S.kind[n] = R_RESUME;
@@ -119,8 +116,10 @@ static void rebuild(void) {
     for (int g = 0; g < S.ng; g++) {
       if (S.filter >= 0 && g != S.filter)
         continue;
-      for (int i = 0; i < S.g[g].n && m < MAXI - 2; i++, m++)
-        rk[m] = (Ranked){ &S.g[g].items[i], g, m, rank_of(&S.g[g].items[i], dur) };
+      for (int i = 0; i < S.g[g].l.n && m < MAXI - 2; i++, m++) {
+        const Stream *s = srclist_at(&S.g[g].l, i);
+        rk[m] = (Ranked){ s, g, m, rank_of(s, dur) };
+      }
     }
     qsort(rk, (size_t)m, sizeof rk[0], ranked_cmp);
     for (int i = 0; i < m && n < MAXI - 1; i++) {
@@ -133,8 +132,8 @@ static void rebuild(void) {
     for (int g = 0; g < S.ng && n < MAXI - 1; g++) {
       if (S.filter >= 0 && g != S.filter)
         continue;
-      for (int i = 0; i < S.g[g].n && n < MAXI - 1; i++) {
-        S.items[n] = &S.g[g].items[i];
+      for (int i = 0; i < S.g[g].l.n && n < MAXI - 1; i++) {
+        S.items[n] = srclist_at(&S.g[g].l, i);
         S.kind[n] = R_PLAIN;
         S.group[n] = g;
         n++;
@@ -170,81 +169,24 @@ static void rebuild(void) {
   S.detail = -1;
   tags_read();
 }
-/* each addon's rows, the user's audio language first: as the TV sheet takes them (streams.c derive()), from what the
-   addon sent, again when the languages change */
-static int src_add(Group *g, const Stream *arr, int n) {
-  for (int i = 0; i < n; i++) {
-    int t = best_src_tier(&arr[i], &S.langs, S.showAll), at = g->nsrc;
-    if (g->nsrc >= SRC_MAX) {
-      at = -1; /* full: it takes the place of the last one in the worst tier, if that is worse than its own */
-      for (int q = 0; q < g->nsrc; q++)
-        if (g->tier[q] > t &&
-            (at < 0 || g->tier[q] > g->tier[at] || (g->tier[q] == g->tier[at] && g->sord[q] > g->sord[at])))
-          at = q;
-      if (at < 0)
-        continue;
-    } else {
-      Stream *s = realloc(g->src, (size_t)(g->nsrc + 1) * sizeof *s);
-      if (!s)
-        return 0;
-      g->src = s;
-      g->nsrc++;
-    }
-    g->src[at] = arr[i];
-    g->tier[at] = (signed char)t;
-    g->sord[at] = g->nextOrd++;
-  }
-  return 1;
+/* each addon's rows again: the languages changed, or Show all sources was tapped */
+static void rows_redo(void) {
+  for (int g = 0; g < S.ng; g++)
+    srclist_rows(&S.g[g].l, &S.langs, S.showAll, S.preserveOrder);
+  rebuild();
 }
-static void derive(int gi) {
-  Group *g = &S.g[gi];
-  int lim = S.per + (gi < S.extra), ord[SRC_MAX], m = 0;
-  for (int t = 0; t < BEST_TIER_HIDDEN; t++)
-    for (int last = -1;;) {
-      int pick = -1;
-      for (int i = 0; i < g->nsrc; i++)
-        if (g->tier[i] == t && g->sord[i] > last && (pick < 0 || g->sord[i] < g->sord[pick]))
-          pick = i;
-      if (pick < 0)
-        break;
-      ord[m++] = pick;
-      last = g->sord[pick];
-    }
-  int k = m < lim ? m : lim;
-  if (k < m && best_on()) {
-    const Stream *all[SRC_MAX];
-    int na = 0;
-    for (int i = 0; i < g->nsrc; i++)
-      if (g->tier[i] != BEST_TIER_HIDDEN)
-        all[na++] = &g->src[i];
-    const Stream *b =
-        best_pick_l(all, na, best_dur(sb_meta_cached(S.type, S.id), S.type), NULL, -1, NULL, &S.langs);
-    int bi = b ? (int)(b - g->src) : -1, kept = 0;
-    for (int i = 0; i < k; i++)
-      if (ord[i] == bi)
-        kept = 1;
-    if (bi >= 0 && !kept)
-      ord[k - 1] = bi;
+static void add(Stream *arr, int n, int gi, const char *name) { /* (arr is the list's from here on) */
+  if (gi < 0 || gi >= MAXG) {
+    free(arr);
+    return;
   }
-  Stream *x = k > 0 ? realloc(g->items, (size_t)k * sizeof *x) : g->items;
-  if (k > 0 && !x)
-    return;
-  g->items = x;
-  for (int i = 0; i < k; i++)
-    g->items[i] = g->src[ord[i]];
-  g->n = k;
-}
-static void add(const Stream *arr, int n, int gi, const char *name) {
-  if (gi < 0 || gi >= MAXG)
-    return;
   Group *g = &S.g[gi];
   if (gi >= S.ng)
     S.ng = gi + 1;
   if (!g->name[0])
     snprintf(g->name, sizeof g->name, "%s", name ? name : T("Addon"));
-  if (!src_add(g, arr, n))
-    return;
-  derive(gi);
+  srclist_take(&g->l, arr, n, S.per + (gi < S.extra), best_dur(sb_meta_cached(S.type, S.id), S.type), &S.langs,
+               S.showAll, S.preserveOrder);
   rebuild();
 }
 static void langs_refresh(void) {
@@ -254,13 +196,7 @@ static void langs_refresh(void) {
   if (best_langs_eq(&L, &S.langs))
     return;
   S.langs = L;
-  for (int g = 0; g < S.ng; g++) {
-    for (int i = 0; i < S.g[g].nsrc; i++)
-      S.g[g].tier[i] = (signed char)best_src_tier(&S.g[g].src[i], &S.langs, S.showAll);
-    if (S.g[g].nsrc)
-      derive(g);
-  }
-  rebuild();
+  rows_redo();
 }
 static void resume_load(void) {
   S.resumeVer = sb_resume_version();
@@ -278,13 +214,14 @@ static void on_part(StreamGroup *g, int gi, void *ud) {
     if (S.hasResume && sb_resume_version() != S.resumeVer) /* core refreshed the saved stream before this part */
       resume_load();
     add(g->items, g->n, gi, g->name);
-  }
-  free(g->items);
+  } else
+    free(g->items);
 }
 static void on_done(int total, void *ud) {
   (void)total;
   if ((unsigned)(uintptr_t)ud == S.tok) {
     S.loading = 0;
+    S.missed = *sb_streams_missed();
     rebuild();
   }
 }
@@ -330,8 +267,9 @@ void phone_streams_show(const char *type, const char *id, const char *vid, const
   S.pending = 0;
   S.asked = 0;
   int na = sb_stream_addons(type, vid, NULL, ADDONS_MAX);
-  S.per = na > STREAMS_MAX_KEPT / 60 ? STREAMS_MAX_KEPT / na : 60;
-  S.extra = S.per < 60 ? STREAMS_MAX_KEPT % na : 0;
+  S.per = na > STREAMS_MAX_KEPT / SRCLIST_MAX ? STREAMS_MAX_KEPT / na : SRCLIST_MAX;
+  S.extra = S.per < SRCLIST_MAX ? STREAMS_MAX_KEPT % na : 0;
+  S.preserveOrder = !strcmp(store_get("preserveAddonOrder", "false"), "true");
   snprintf(S.type, sizeof S.type, "%s", type);
   snprintf(S.id, sizeof S.id, "%s", id);
   snprintf(S.vid, sizeof S.vid, "%s", vid);
@@ -603,13 +541,7 @@ static void show_all_act(int a, int b) {
   (void)a;
   (void)b;
   S.showAll = 1;
-  for (int g = 0; g < S.ng; g++) {
-    for (int i = 0; i < S.g[g].nsrc; i++)
-      S.g[g].tier[i] = (signed char)best_src_tier(&S.g[g].src[i], &S.langs, S.showAll);
-    if (S.g[g].nsrc)
-      derive(g);
-  }
-  rebuild();
+  rows_redo();
 }
 static void retry_act(int a, int b) {
   (void)a;
@@ -703,6 +635,13 @@ static void draw_skeleton(float x, float y, float W, int n) {
     ph_box(cx + ROW_PAD + BADGE_W + 12, ty + 40, (cw - 100) * 0.5f, 10, 5);
   }
 }
+/* "150 of 400" */
+static void count_text(int shown, int total, char *out, size_t cap) {
+  char a[16], b[16];
+  snprintf(a, sizeof a, "%d", shown);
+  snprintf(b, sizeof b, "%d", total);
+  snprintf(out, cap, "%s", T2("{n} of {total}", "n", a, "total", b));
+}
 static void draw_page(void) {
   if (!S.open)
     return;
@@ -743,10 +682,21 @@ static void draw_page(void) {
   for (int i = 0; i < S.n; i++)
     found += S.kind[i] == R_PLAIN;
   {
-    char sub[340], c[16];
-    snprintf(c, sizeof c, "%d", found);
+    char sub[340], c[60], n[16];
+    int shown = 0, total = 0;
+    for (int g = 0; g < S.ng; g++)
+      if (S.filter < 0 || g == S.filter) {
+        shown += S.g[g].l.n;
+        total += srclist_total(&S.g[g].l, S.showAll);
+      }
+    if (total > shown) /* no room for all of them */
+      count_text(shown, total, c, sizeof c);
+    else {
+      snprintf(n, sizeof n, "%d", shown);
+      snprintf(c, sizeof c, "%s", T1("{n} found", "n", n));
+    }
     if (found > 0)
-      snprintf(sub, sizeof sub, "%s%s%s", S.label, S.label[0] ? "  \xc2\xb7  " : "", T1("{n} found", "n", c));
+      snprintf(sub, sizeof sub, "%s%s%s", S.label, S.label[0] ? "  \xc2\xb7  " : "", c);
     else
       snprintf(sub, sizeof sub, "%s", S.label);
     if (sub[0])
@@ -761,7 +711,7 @@ static void draw_page(void) {
     touch_region(x0, y - 4, cw, 44, &S.chips, NULL);
     gfx_clip_push(x0, y - 4, cw, 44);
     for (int g = -1; g < S.ng; g++) {
-      if (g >= 0 && !S.g[g].n)
+      if (g >= 0 && !S.g[g].l.n)
         continue;
       const char *t = g < 0 ? T("All") : S.g[g].name;
       float w = text_width(t, PH_TX_SMALL + 1, 700, 0) + 28;
@@ -818,9 +768,17 @@ static void draw_page(void) {
       sh = SEC_H;
     float h = row_h(i) + 8;
     if (yy + sh + h > ly && yy < bottom) {
-      if (sh)
-        text_draw(S.g[S.group[i]].name, x0 + PH_M + 4, yy + 8, PH_TX_SMALL, 700, PH_TXT2, 0.2f, W - 2 * PH_M,
-                  ALIGN_LEFT);
+      if (sh) {
+        const Group *G = &S.g[S.group[i]];
+        int total = srclist_total(&G->l, S.showAll);
+        float nw =
+            text_draw(G->name, x0 + PH_M + 4, yy + 8, PH_TX_SMALL, 700, PH_TXT2, 0.2f, W - 2 * PH_M - 90, ALIGN_LEFT);
+        if (G->l.n < total) {
+          char c[40];
+          count_text(G->l.n, total, c, sizeof c);
+          text_draw(c, x0 + PH_M + 4 + nw + 8, yy + 8, PH_TX_SMALL, 500, PH_TXT2, 0, 82, ALIGN_LEFT);
+        }
+      }
       draw_row(i, x0, yy + sh, W, h, !sections);
     }
     yy += sh + h;
@@ -851,19 +809,22 @@ static void draw_page(void) {
     yy = cy + 30 + nl * 20 + 90;
   } else if (!found) { /* (a last played row alone is not a list) */
     int none = sb_stream_addons(S.type, S.vid, NULL, ADDONS_MAX) == 0;
-    float cy = yy + 56;
-    text_draw(T("No streams found."), x0 + W / 2, cy, PH_TX_ROW + 1, 800, PH_TXT, 0, W - 48, ALIGN_CENTER);
-    int nl = text_draw_wrapped(
-        none
-            ? T("None of your addons offers streams for this title.")
-            : T("Your addons found nothing for this title, or could not be reached. Check your connection and try again."),
-        x0 + W / 2, cy + 30, W - 64, 4, PH_TX_BODY, 400, PH_TXT2, 0, ALIGN_CENTER, 20);
+    float cy = yy + 56; /* nobody answered is not "nothing found" */
+    text_draw(!none && S.missed.all ? T("Your addons did not answer") : T("No streams found."), x0 + W / 2, cy,
+              PH_TX_ROW + 1, 800, PH_TXT, 0, W - 48, ALIGN_CENTER);
+    int nl = text_draw_wrapped(none           ? T("None of your addons offers streams for this title.")
+                               : S.missed.all ? T("Check your connection and try again.")
+                               : S.missed.n   ? T1("No answer from {names}", "names", S.missed.names)
+                                              : T("Your addons found nothing for this title."),
+                               x0 + W / 2, cy + 30, W - 64, 4, PH_TX_BODY, 400, PH_TXT2, 0, ALIGN_CENTER, 20);
     if (!none) {
       float bw = fmaxf(160, text_width(T("Try again"), PH_TX_BODY, 700, 0) + 64);
       phone_button(T("Try again"), "restart", x0 + W / 2 - bw / 2, cy + 30 + nl * 20 + 20, bw, 44, 1, retry_act, 0, 0);
     }
     yy = cy + 30 + nl * 20 + 90;
-  }
+  } else if (S.missed.n && S.filter < 0) /* who is not in the list, quietly under its last row */
+    yy += 8 + 18 * text_draw_wrapped(T1("No answer from {names}", "names", S.missed.names), x0 + W / 2, yy + 8, W - 64,
+                                     3, PH_TX_SMALL, 500, PH_TXT2, 0, ALIGN_CENTER, 18);
   gfx_clip_pop();
   scroller_limits(&S.list, 0, yy + S.list.off - ly + 16 - lh);
 }
