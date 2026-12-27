@@ -13,6 +13,10 @@
 #include <string.h>
 #include <unistd.h>
 
+#ifndef SB_LIB_DIR /* where the app's libraries are, from the folder SDL_GetBasePath gives */
+#define SB_LIB_DIR ""
+#endif
+
 /* One request at a time across stream changes. Only the drawing thread touches the texture.
    A cancelled worker finishes its current bounded read and discards the result. */
 typedef struct {
@@ -89,7 +93,7 @@ int seek_preview_available(void) {
     char *dir = SDL_GetBasePath();
     if (!dir)
       return 0;
-    snprintf(path, sizeof path, "%slibseekpreview" SB_DL_SUFFIX, dir);
+    snprintf(path, sizeof path, "%s" SB_LIB_DIR "libseekpreview" SB_DL_SUFFIX, dir);
     SDL_free(dir);
 #endif
     available = access(path, R_OK) == 0;

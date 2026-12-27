@@ -75,7 +75,7 @@ other User-Agents, and a stream request can carry headers that the addon supplie
 - **Downloads on a phone or tablet**: when you save a film or an episode, or a whole season, Origin asks your addons for
   the stream links of what you chose, again when a link has run out, and gets the files from the servers those links
   name, also while the app is not in front. The files stay on your device until you delete them.
-- **Seek previews** are off by default. When enabled on Android, webOS or Windows, Origin reads the film's index from the
+- **Seek previews** are off by default. When enabled, Origin reads the film's index from the
   current stream provider a few seconds after playback starts, and moving along the seek bar can request extra byte
   ranges from it. Origin decodes a nearby frame locally and keeps the thumbnail in memory while seeking. It sends
   nothing to a thumbnail service.
