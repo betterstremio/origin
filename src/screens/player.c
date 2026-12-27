@@ -8141,7 +8141,9 @@ static int volMuted; /* Session only: prepare() resets P even on a source change
 static void open_title(const char *type, const char *id, int local) {
   shuffle_clear();
   castOpen = 0;
-  if (P.open && P.rateI && strcmp(P.id, id)) {
+  /* (a phone's videos without an id all share one: each is another title) */
+  int other = P.open && (strcmp(P.id, id) || !strcmp(id, PLAYER_NO_TITLE));
+  if (other && P.rateI) {
     P.rateI = 0;
     video_set_rate(1);
   } /* another title plays at normal speed (the same one, a source change or a retry, keeps it: prepare() decides) */
@@ -8161,7 +8163,8 @@ static void open_title(const char *type, const char *id, int local) {
     snprintf(pageLogoId, sizeof pageLogoId, "%s", id);
   }
   metaTok++; /* (details still on their way for the last title are not this one's) */
-  if (P.open && strcmp(P.id, id)) {
+  if (other) {
+    P.vid[0] = 0;
     P.name[0] = P.poster[0] = P.bg[0] = P.logo[0] = P.epTitle[0] = P.year[0] = P.genre[0] = 0;
     P.season = P.episode = 0;
     P.locked = P.menu = P.scrub = 0;
@@ -8227,7 +8230,12 @@ static void open_title(const char *type, const char *id, int local) {
     Item it = lib_item();
     sb_poster_of(&it, pu, sizeof pu);
     sb_logo_of(&it, lu, sizeof lu);
-    accent_scope(id, pu, lu);
+    char own[24] = PLAYER_NO_TITLE; /* (the colour is kept by id: a video without one goes by its picture) */
+    unsigned h = 2166136261u;
+    for (const char *c = pu; *c; c++)
+      h = (h ^ (unsigned char)*c) * 16777619u;
+    snprintf(own + strlen(own), sizeof own - strlen(own), ":%08x", h);
+    accent_scope(strcmp(id, PLAYER_NO_TITLE) ? id : own, pu, lu);
   }
   restrict_to_rated();
 }
@@ -8463,7 +8471,8 @@ void player_play_at(const Stream *s, const char *type, const char *id, const cha
   autoPick = autoFromStart = 0; /* (a phone casting picked it) */
   open_title(type, id, 0);
   castOpen = 1;
-  play_stream(s, vid, pos > 0 ? pos : 0);
+  /* (0: where this title was left; a video without an id has no place of its own) */
+  play_stream(s, vid, pos > 0 ? pos : !strcmp(id, PLAYER_NO_TITLE) ? -1 : 0);
 }
 /* the episode before the one that plays: the same season's one before, else the last of the season before (never the
    specials of season 0); in a list with no seasons, the one numbered before it, else the one listed before it. 0 when
@@ -8562,9 +8571,30 @@ static void episode_step(int dir) {
   bestTok = best_choose_ex(P.type, P.vid, best_runtime(P.meta), on_best_status, next_best_done,
                            (void *)(uintptr_t)bestSess, next_release, kids_active());
 }
+/* a phone or the system's media controls did something: somebody is there, as with a key of the remote. The
+   screensaver counts from here, and leaves a paused film it covers */
+static void here_from_afar(void) {
+  app_touch();
+  saver_stop();
+}
+/* a jump asked for before the picture runs: the film starts there (0: at its beginning) */
+static void start_at(double pos) {
+  resumeMsg[0] = 0;
+  P.startAt = pos > 0 ? pos : -1;
+  if (!P.started || P.dts.deferUntil)
+    return; /* nothing is loaded yet: the load takes it */
+  cancel_seek();
+  resume_drop(); /* (the place the load was asked for) */
+  P.didResume = video_live();
+  if (P.didResume)
+    video_seek(pos > 0 ? pos : 0);
+  else if (P.startAt < 0)
+    P.startAt = 0.01; /* a jump at the first picture (try_resume), as the load may carry another place */
+}
 void player_cast(int cmd, double pos) {
   if (!P.open || P.closing)
     return;
+  here_from_afar();
   if (cmd == 5 || cmd == 6) {
     episode_step(cmd == 5 ? 1 : -1);
     return;
@@ -8582,7 +8612,9 @@ void player_cast(int cmd, double pos) {
   } else if (cmd == 3 && P.live) {
     if (partyapp_user_seek(pos < 0 ? 0 : pos))
       player_party_seek(pos);
-  } else if (cmd == 4)
+  } else if (cmd == 3 && !P.failed && !P.isTrailer && !live_tv() && !partyapp_active())
+    start_at(pos);
+  else if (cmd == 4)
     close_player(0, 0);
 }
 void player_party_seek(double sec) {
@@ -8663,6 +8695,7 @@ char *player_cast_tracks(void) {
 void player_cast_track(const char *kind, const char *id, int ms) {
   if (!P.open || P.closing)
     return;
+  here_from_afar();
   if (!strcmp(kind, "subdelay")) {
     double v = ms / 1000.0;
     if (v > 120)

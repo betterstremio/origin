@@ -62,6 +62,9 @@ static void kids_submit(int index, const char *pin, NvDoneCb done, void *ud);
 int profiles_is_open(void) {
   return P.open;
 }
+int profiles_asking(void) {
+  return P.open && !P.direct && !P.setPin && !P.onPin;
+}
 static void close_now(void) {
   if (!P.open)
     return;

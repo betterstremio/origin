@@ -8,6 +8,7 @@
 #include "core/store.h"
 #include "core/i18n.h"
 #include "core/update.h"
+#include "screens/login.h"
 #include "screens/player.h"
 #include "screens/profiles.h"
 #include "screens/settings.h"
@@ -26,11 +27,16 @@ static Tween codeA;
 static const char *tv_name(void) {
   return plat_device_name();
 }
+/* why a phone's play waits (core/cast.c keeps it): another app is on the screen; nobody has said who is watching, so
+   it would be saved in the wrong profile; or that profile is still being loaded */
+static const char *play_waits(void) {
+  if (app_away())
+    return T("Open Origin on the TV");
+  if (profiles_asking())
+    return T("Choose a profile on the TV");
+  return login_loading() ? "" : NULL;
+}
 static void on_play(const CastPlay *p) {
-  if (app_away()) {
-    fprintf(stderr, "[life] cast play ignored while away\n");
-    return;
-  }
   snprintf(castTitle, sizeof castTitle, "%s", p->title);
   Stream s;
   memset(&s, 0, sizeof s);
@@ -136,6 +142,7 @@ void castlink_start(void) {
   h.get = store_get;
   h.set = store_set;
   h.play = on_play;
+  h.wait = play_waits;
   h.cmd = on_cmd;
   h.key = on_key;
   h.state = on_state;

@@ -40,6 +40,8 @@ typedef struct {
   const char *(*get)(const char *key, const char *def); /* the app's kept settings (the TV's id, the phones' tokens) */
   void (*set)(const char *key, const char *value);
   void (*play)(const CastPlay *p);
+  const char *(*wait)(void); /* why a play cannot start now, a sentence for the phone's viewer ("": only a moment,
+                                nothing to say); NULL: it can. The play is kept a minute and starts once it can */
   void (*cmd)(int cmd, double pos); /* 1 pause, 2 resume, 3 seek, 4 stop */
   void (*key)(int castKey);
   int (*state)(double *pos, double *dur, char *title, int cap); /* CAST_* */
