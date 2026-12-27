@@ -27,6 +27,7 @@
 #include <stdlib.h>
 #include <math.h>
 #include "core/form.h"
+#include "core/touch.h"
 #include "screens/phone.h"
 
 static struct {
@@ -560,6 +561,7 @@ static int ask_password(void) {
   L.asking = 1;
   return 1;
 }
+static Scroller phPage; /* a low window (a phone on its side, half a screen): the page is taller than it, and scrolls */
 static void tick(float dt) {
   if (L.asking) {
     char b[sizeof L.pass];
@@ -576,6 +578,8 @@ static void tick(float dt) {
   }
   if (L.editing && !L.osk.open && osk_system() && !SDL_IsTextInputActive())
     L.editing = 0; /* the system's keyboard went: a TV's field is for OK again, a phone's page comes down */
+  if (form_touch())
+    scroller_tick(&phPage, dt);
   timer_tick(&L.in, dt);
   nudge_tick(&L.nudge, dt);
   osk_tick(&L.osk, dt);
@@ -688,13 +692,21 @@ void login_backdrop_draw(void) {
    service's own page for the code on this phone; once it is approved there the app goes on by itself (the same
    polling as the TV's code). Or the email and password, as on the TV ---- */
 static float phFieldX, phFieldY[2], phFieldW, phLift; /* (the fields where last drawn; how much typing lifts them) */
+static float phTop; /* (the first place under the status bar, where a field typed in goes in a low window) */
+#define PH_LOW 600
 static void ph_field(int z, int b) {
   (void)b;
   if (L.done || L.loadingProfiles)
     return;
   if (z == 1 && ask_password())
     return;
-  nkb_field_rect(phFieldX, phFieldY[z] - (L.editing ? 0 : phLift), phFieldW, 50); /* (where it is once typing) */
+  float fy = phFieldY[z] - (L.editing ? 0 : phLift); /* (where it is once typing) */
+  if (SB_H < PH_LOW) { /* the keyboard takes the lower half: the field goes to the top */
+    float to = fmaxf(0, fy + phPage.off - phTop);
+    fy += phPage.off - to;
+    scroller_to(&phPage, to);
+  }
+  nkb_field_rect(phFieldX, fy, phFieldW, 50);
   L.zone = z;
   L.editing = 1;
   plat_keyboard_field(z ? NULL : L.email, z ? KB_SECRET : KB_EMAIL); /* (a tap on the other field moves the keyboard) */
@@ -776,11 +788,22 @@ static void draw_phone(void) {
     W = 440;
   /* the title: lifted for the keyboard while typing, never under the status bar, the notch or the Dynamic Island */
   float x = (SB_W - W) / 2, top = phone_top_inset() + 12, y = fmaxf(SB_H * 0.08f, top);
-  phLift = y - fmaxf(SB_H * 0.08f - 40, top);
+  int low = SB_H < PH_LOW;
+  phTop = top;
+  phLift = low ? 0 : y - fmaxf(SB_H * 0.08f - 40, top); /* (a low window scrolls to the field instead) */
   if (L.editing)
     y -= phLift;
-  if (L.adding && !L.done && !L.loadingProfiles)
+  if (L.done || L.loadingProfiles)
+    scroller_set(&phPage, 0);
+  else
+    touch_region(0, 0, SB_W, SB_H, NULL, &phPage); /* (a page that fits has nowhere to go) */
+  float off = phPage.off;
+  if (L.adding && !L.done && !L.loadingProfiles) {
+    gfx_offset_push(0, -off);
     phone_back_arrow(ph_give_up); /* (an iPhone has no Back key, and the page takes no swipe) */
+    gfx_offset_pop();
+  }
+  y -= off;
   text_draw("Origin", SB_W / 2, y, 34, 800, PH_TXT, -0.8f, 0, ALIGN_CENTER);
   y += 56;
   if (L.done || L.loadingProfiles) {
@@ -846,7 +869,14 @@ static void draw_phone(void) {
     y += 62;
   }
   if (L.err[0])
-    text_draw_wrapped(L.err, SB_W / 2, y, W, 3, PH_TX_SMALL + 1, 600, RGB(0xff, 0x8a, 0x8a), 0, ALIGN_CENTER, 18);
+    y += 18 *
+         text_draw_wrapped(L.err, SB_W / 2, y, W, 3, PH_TX_SMALL + 1, 600, RGB(0xff, 0x8a, 0x8a), 0, ALIGN_CENTER, 18);
+  float st, sb, sl, sr;
+  form_safe(&st, &sb, &sl, &sr);
+  float end = y + off + sb + 12 - SB_H;
+  if (low && L.editing) /* (room for the field typed in to go up, over the keyboard) */
+    end = fmaxf(end, phFieldY[1] + off - top);
+  scroller_limits(&phPage, 0, end);
 }
 /* the width of what is shown (the words, or one bullet for each character of a password) before byte `at` of the
    field's text */

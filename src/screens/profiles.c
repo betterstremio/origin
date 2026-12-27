@@ -518,8 +518,17 @@ static void draw(void) {
   } else {
     static const char *const L[12] = { "1", "2", "3", "4", "5", "6", "7", "8", "9", "<", "0", "OK" };
     int ph = form_touch();
-    float K = ph ? 0.6f : 1; /* a phone: the same pad, smaller, and no highlight (a finger presses the key itself) */
-    float KW = 130 * K, KH = 92 * K, G = 14 * K, pw = 3 * KW + 2 * G, x0 = SB_W / 2 - pw / 2, y0 = SB_H / 2 - 110 * K;
+    float K = 1, mid = SB_H / 2;
+    if (ph) { /* a phone: the same pad, smaller, and no highlight (a finger presses the key itself) */
+      float st, sb, sl, sr;
+      form_safe(&st, &sb, &sl, &sr);
+      K = (SB_H - st - sb - 24) / 680;
+      if (K < 0.6f) /* a low window: smaller still, so that all of it is there, between the bars */
+        mid = (st + SB_H - sb) / 2;
+      else
+        K = 0.6f;
+    }
+    float KW = 130 * K, KH = 92 * K, G = 14 * K, pw = 3 * KW + 2 * G, x0 = SB_W / 2 - pw / 2, y0 = mid - 110 * K;
     text_draw(P.setPin ? T(P.pinFirst[0] ? "Enter it again" : "Choose a PIN") : T("Enter PIN"), SB_W / 2, y0 - 240 * K, (int)(52 * K), 700, WHITE_A(255),
               -0.5f, 0, ALIGN_CENTER);
     text_draw(P.pinFor.name, SB_W / 2, y0 - 240 * K + text_line_height((int)(52 * K)) + 4, (int)(30 * K), 500,
