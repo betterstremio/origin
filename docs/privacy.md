@@ -90,6 +90,10 @@ other User-Agents, and a stream request can carry headers that the addon supplie
 - **Usenet (NZB) streams.** When you play an NZB source from an addon, Origin downloads the NZB file from the address
   the addon gave and then the release's posts from your Usenet provider (Settings > Keys), or from the servers the addon
   named, signing in with that account. The provider sees your IP address and which posts are read. Nothing is uploaded.
+- **Keep next episodes** (phones and tablets, off until you choose a number for a series with a download): about every
+  ten minutes while the app is open Origin looks for the next episodes of that series, asking the addon it comes from
+  or Cinemeta for its episode list, and your addons for the stream links of the episodes to fetch. It then downloads
+  them from the servers those links name, without you doing anything more, on Wi-Fi only unless you allowed mobile data.
 - **Watch Together** is off by default and needs a Nuvio account. Switching it on sends nothing by itself. When you
   start or join a party, Origin uses your session to talk to Nuvio's account and real-time services until you leave.
   Nuvio gets the party's code when you join, your profile's number, name and colour, and a random id Origin makes for

@@ -23,6 +23,13 @@ typedef struct {
   double position, positionAt; /* the place reached (s), and when that was (ms since 1970; 0: not known) */
 } Download;
 
+/* A show whose next episodes are kept downloaded (core/keepnext.h has the rule): off until the viewer asks for it */
+typedef struct {
+  char type[16], id[64], title[256];
+  int keep, deleteWatched;
+  long long spare; /* waiting for space: this much stays free on the device (0: not waiting) */
+} DownloadKeep;
+
 enum { DL_ADD_FAILED = -1, DL_ADD_EXISTS, DL_ADD_OK };
 int downloads_enabled(void);
 void downloads_pump(void);
@@ -50,5 +57,9 @@ int downloads_path(int key, char *out, size_t cap);
 void downloads_pause(int key);
 void downloads_retry(int key);
 void downloads_remove(int key);
+const Download *downloads_show(const char *id); /* the first of a show's episodes here; NULL: none */
+const DownloadKeep *downloads_keep(const char *id); /* NULL: off */
+const DownloadKeep *downloads_keep_at(int i); /* this profile's shows with it on */
+void downloads_keep_set(const char *id, int keep, int deleteWatched); /* keep 0: off */
 void downloads_save_position(int key, double position);
 #endif

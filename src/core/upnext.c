@@ -14,6 +14,11 @@ int sb_video_is_tba(const cJSON *v) {
     n++;
   return !strncasecmp(n, "TBA", 3) && (n[3] == 0 || n[3] == ' ');
 }
+void sb_video_label(const cJSON *v, char *out, size_t cap) {
+  const char *n = js_str(v, "name", js_str(v, "title", ""));
+  snprintf(out, cap, "S%d · E%d%s%s", (int)js_num(v, "season", 0), (int)js_num(v, "episode", js_num(v, "number", 0)),
+           *n ? "  ·  " : "", n);
+}
 int sb_video_release_at(const cJSON *v, time_t *out) {
   const char *keys[2] = { "released", "firstAired" };
   int found = 0;
@@ -388,6 +393,69 @@ void sb_watched_map(const cJSON *lit, const cJSON *videos, int *flags) {
   long work = LONG_MAX;
   map_run(&s, js_obj(lit, "state"), &work);
 }
+static int played_out(const cJSON *st) { /* the episode the item is at was played to its credits */
+  double to = js_num(st, "timeOffset", 0), d = js_num(st, "duration", 0);
+  return to > 0 && d > 0 && to > d * 0.96;
+}
+/* what v is to season cs, episode ce: no next one (seen, a special, not after it), a later one not out yet (*airs:
+   when, 0: no date or no name), or one that can be played */
+enum { NEXT_NO, NEXT_SOON, NEXT_OUT };
+static int follows(const cJSON *v, int seen, double cs, double ce, time_t now, time_t *airs) {
+  double se = js_num(v, "season", -1), ep = js_num(v, "episode", 0);
+  if (!js_str(v, "id", "")[0] || seen || se <= 0 || !(se > cs || (se == cs && ep > ce)))
+    return NEXT_NO;
+  int dated = !sb_video_is_tba(v) && sb_video_release_at(v, airs);
+  if (dated && *airs <= now)
+    return NEXT_OUT;
+  if (!dated)
+    *airs = 0;
+  return NEXT_SOON;
+}
+const cJSON *sb_next_place(const cJSON *l, const cJSON *videos, const int *flags, int *done) {
+  const cJSON *st = js_obj(l, "state"), *v, *at = NULL;
+  const char *cur = js_str(st, "video_id", "");
+  int k = 0;
+  cJSON_ArrayForEach(v, videos) {
+    if (*cur && !strcmp(js_str(v, "id", ""), cur) && js_num(v, "season", -1) > 0) {
+      at = v;
+      *done = flags[k] || played_out(st);
+    }
+    k++;
+  }
+  return at;
+}
+const cJSON *sb_next_after(const cJSON *videos, const int *flags, double cs, double ce, time_t now) {
+  const cJSON *v, *best = NULL;
+  double bs = 0, be = 0, ns = -1, ne = 0; /* (the last one that is out by its date) */
+  time_t airs;
+  int k = 0, dates = 0;
+  cJSON_ArrayForEach(v, videos) {
+    double se = js_num(v, "season", -1), ep = js_num(v, "episode", 0);
+    if (se <= 0 || !sb_video_release_at(v, &airs))
+      continue;
+    dates = 1;
+    if (airs <= now && (se > ns || (se == ns && ep > ne))) {
+      ns = se;
+      ne = ep;
+    }
+  }
+  cJSON_ArrayForEach(v, videos) {
+    double se = js_num(v, "season", -1), ep = js_num(v, "episode", 0);
+    int seen = flags[k++];
+    if (best && !(se < bs || (se == bs && ep < be)))
+      continue;
+    int is = follows(v, seen, cs, ce, now, &airs);
+    /* one without a date is out when a later one is, or when no episode has a date: the player goes on with it too */
+    if (is == NEXT_SOON && !airs && !sb_video_is_tba(v) && (!dates || se < ns || (se == ns && ep < ne)))
+      is = NEXT_OUT;
+    if (is != NEXT_OUT)
+      continue;
+    best = v;
+    bs = se;
+    be = ep;
+  }
+  return best;
+}
 /* 1: done; 0: out of budget; -1: no memory */
 static int scan_run(Scan *s, long *work, time_t now) {
   const cJSON *st = js_obj(s->l, "state");
@@ -395,14 +463,13 @@ static int scan_run(Scan *s, long *work, time_t now) {
   if (r <= 0)
     return r;
   if (s->phase == PH_CUR) {
-    double to = js_num(st, "timeOffset", 0), d = js_num(st, "duration", 0);
     while (s->cur[0] && s->vn) {
       if (!spend(work, 1))
         return 0;
       if (!strcmp(js_str(s->vn, "id", ""), s->cur)) {
         s->cs = js_num(s->vn, "season", -1);
         s->ce = js_num(s->vn, "episode", 0);
-        s->curDone = s->flags[s->k] || (to > 0 && d > 0 && to > d * 0.96);
+        s->curDone = s->flags[s->k] || played_out(st);
       }
       s->vn = s->vn->next;
       s->k++;
@@ -415,19 +482,18 @@ static int scan_run(Scan *s, long *work, time_t now) {
       return 0;
     const cJSON *v = s->vn;
     double se = js_num(v, "season", -1), ep = js_num(v, "episode", 0);
-    int seen = s->flags[s->k];
-    time_t released;
+    time_t airs;
+    int next = follows(v, s->flags[s->k], s->cs, s->ce, now, &airs);
     s->vn = v->next;
     s->k++;
-    if (!js_str(v, "id", "")[0] || seen || se <= 0 || !(se > s->cs || (se == s->cs && ep > s->ce)))
+    if (next == NEXT_NO)
       continue;
-    int dated = !sb_video_is_tba(v) && sb_video_release_at(v, &released);
-    if (!dated || released > now) {
+    if (next == NEXT_SOON) {
       if (!s->haveSoon || se < s->ss || (se == s->ss && ep < s->se)) {
         s->haveSoon = 1;
         s->ss = se;
         s->se = ep;
-        s->airs = dated ? released : 0;
+        s->airs = airs;
         snprintf(s->soonId, sizeof s->soonId, "%s", js_str(v, "id", ""));
       }
       continue;

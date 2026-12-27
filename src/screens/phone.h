@@ -134,6 +134,9 @@ void phone_streams_close(void);
 int phone_streams_on(void);
 void phone_downloads_enter(void);
 void phone_downloads_tick(float dt);
+/* the two settings of a show's next episodes (core/keepnext.h), once it has a download: the next y. The Downloads page
+   and the title's page share it */
+float phone_keep_draw(const char *id, float x, float y, float w);
 void phone_downloads_draw(float x, float width, float top, float bottom);
 
 extern Screen phoneHome, phoneDisc, phoneCol, phoneDetail, phoneSearch, phoneLib;

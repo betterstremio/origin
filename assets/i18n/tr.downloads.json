@@ -34,5 +34,11 @@
   "Wi-Fi only": "Yalnızca Wi-Fi",
   "Wi-Fi and mobile data": "Wi-Fi ve mobil veri",
   "No downloads yet": "Henüz indirme yok",
-  "The downloaded file could not be opened": "İndirilen dosya açılamadı"
+  "The downloaded file could not be opened": "İndirilen dosya açılamadı",
+  "Keep next episodes: Off": "Sonraki bölümleri hazır tut: Kapalı",
+  "Keep next episodes: {n}": "Sonraki bölümleri hazır tut: {n}",
+  "Delete when watched: Off": "İzlenince sil: Kapalı",
+  "Delete when watched: On": "İzlenince sil: Açık",
+  "The next episodes wait for storage: {size} is kept free on this device": "Sonraki bölümler depolama alanı bekliyor: bu cihazda {size} boş bırakılır",
+  "Waiting for the next episode": "Sonraki bölüm bekleniyor"
 }

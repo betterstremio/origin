@@ -34,5 +34,11 @@
   "Wi-Fi only": "Только Wi-Fi",
   "Wi-Fi and mobile data": "Wi-Fi и мобильные данные",
   "No downloads yet": "Загрузок пока нет",
-  "The downloaded file could not be opened": "Не удалось открыть загруженный файл"
+  "The downloaded file could not be opened": "Не удалось открыть загруженный файл",
+  "Keep next episodes: Off": "Загружать следующие серии: выкл.",
+  "Keep next episodes: {n}": "Загружать следующие серии: {n}",
+  "Delete when watched: Off": "Удалять после просмотра: выкл.",
+  "Delete when watched: On": "Удалять после просмотра: вкл.",
+  "The next episodes wait for storage: {size} is kept free on this device": "Следующие серии ждут места: {size} остаётся свободным на этом устройстве",
+  "Waiting for the next episode": "Ожидание следующей серии"
 }

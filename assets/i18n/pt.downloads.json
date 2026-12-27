@@ -34,5 +34,11 @@
   "Wi-Fi only": "Só Wi-Fi",
   "Wi-Fi and mobile data": "Wi-Fi e dados móveis",
   "No downloads yet": "Ainda não há transferências",
-  "The downloaded file could not be opened": "Não foi possível abrir o ficheiro transferido"
+  "The downloaded file could not be opened": "Não foi possível abrir o ficheiro transferido",
+  "Keep next episodes: Off": "Manter próximos episódios: não",
+  "Keep next episodes: {n}": "Manter próximos episódios: {n}",
+  "Delete when watched: Off": "Eliminar depois de ver: não",
+  "Delete when watched: On": "Eliminar depois de ver: sim",
+  "The next episodes wait for storage: {size} is kept free on this device": "Os próximos episódios aguardam espaço: {size} ficam livres neste dispositivo",
+  "Waiting for the next episode": "À espera do próximo episódio"
 }

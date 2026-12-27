@@ -25,6 +25,7 @@ int sb_airs_in(time_t now, time_t at, int *n);
 time_t sb_airs_change(time_t now, time_t at); /* when that answer changes next; 0: it is out */
 
 int sb_video_is_tba(const cJSON *v);
+void sb_video_label(const cJSON *v, char *out, size_t cap); /* "S1 · E2  ·  its name" */
 /* the latest valid released or firstAired of an episode, a date alone being midnight UTC */
 int sb_video_release_at(const cJSON *v, time_t *out);
 
@@ -48,6 +49,11 @@ int sb_watched_bits_any(const char *str);
    were made for; otherwise the scan starts again. */
 int sb_next_scan_step(const cJSON *l, const cJSON *videos, unsigned lv, unsigned mrev, long *work, time_t now,
                       UpNextPick *pick);
+/* The same rule in one go, for a caller off the frame (core/keepnext.c). sb_next_place: the episode the library item is
+   at, NULL when it is at none of a real season's; *done: it was finished. sb_next_after: the first episode after season
+   se, episode ep that is not seen (flags) and is out; NULL: none */
+const cJSON *sb_next_place(const cJSON *l, const cJSON *videos, const int *flags, int *done);
+const cJSON *sb_next_after(const cJSON *videos, const int *flags, double se, double ep, time_t now);
 void sb_next_scan_forget(const char *id); /* the title's cursors, if any, are dropped */
 void sb_next_scan_reset(void); /* all of them */
 int sb_next_scans_open(void); /* how many are kept */

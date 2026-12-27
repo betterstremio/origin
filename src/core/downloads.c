@@ -6,11 +6,15 @@
 #include "core/best.h"
 #include "core/form.h"
 #include "core/json.h"
+#include "core/keepnext.h"
+#include "core/kidslock.h"
 #include "core/net.h"
 #include "core/prof.h"
 #include "core/stprof.h"
 #include "core/store.h"
+#include "core/upnext.h"
 #include "platform/plat.h"
+#include "screens/player.h"
 #include "sha256.h"
 #include <SDL2/SDL.h>
 #include <errno.h>
@@ -30,20 +34,33 @@ typedef struct {
   unsigned long long addon;
   double size; /* of the chosen source, as its addon says (0: not said) */
   int exact, maxRes, refreshed;
+  int automatic, tries; /* queued by keepnext's rule; how often that failed, */
+  double triedAt; /* and when it last did (s since 1970; 0: not since it was queued) */
   Stream *source; /* URLs and request headers stay in memory */
 } Entry;
+
+typedef struct {
+  DownloadKeep show;
+  char owner[256];
+  int maxRes, nrefused;
+  char refused[16][80]; /* what the viewer deleted meanwhile (the latest) */
+  Uint32 askedAt; /* for its list of episodes */
+} Keep;
 
 typedef struct {
   Stream source;
   char part[512], validator[512], final[512];
   SDL_atomic_t stop, done;
   SDL_SpinLock progressLock;
-  long long bytes, total;
+  long long bytes, total, spare;
   DownloadState result;
   int expired;
 } Transfer;
 
 static Entry *entries;
+static Keep *keeps;
+static int nkeeps, keepDue;
+static Uint32 keepAt; /* the rule was last looked at, or its setting changed */
 static int count, nextKey, loaded, active, allowed, background, connected;
 static int dirty, saveOk = 1;
 static Uint32 lastSaveAttempt;
@@ -131,6 +148,47 @@ static void save_failed(int err) {
       entries[i].item.state = err == ENOSPC || err == EDQUOT ? DL_NO_SPACE : DL_FAILED;
 }
 
+static Keep *keep_of(const char *id, const char *owner) {
+  for (int i = 0; i < nkeeps; i++)
+    if (!strcmp(keeps[i].show.id, id) && !strcmp(keeps[i].owner, owner))
+      return &keeps[i];
+  return NULL;
+}
+static int add_keep(cJSON *list, const Keep *k) { /* 0: out of memory */
+  cJSON *o = cJSON_CreateObject(), *refused;
+  if (!o || !cJSON_AddItemToArray(list, o)) {
+    cJSON_Delete(o);
+    return 0;
+  }
+  int ok = cJSON_AddStringToObject(o, "owner", k->owner) && cJSON_AddStringToObject(o, "type", k->show.type) &&
+           cJSON_AddStringToObject(o, "id", k->show.id) && cJSON_AddStringToObject(o, "title", k->show.title) &&
+           cJSON_AddNumberToObject(o, "keep", k->show.keep) &&
+           cJSON_AddNumberToObject(o, "deleteWatched", k->show.deleteWatched) &&
+           cJSON_AddNumberToObject(o, "maxRes", k->maxRes) && (refused = cJSON_AddArrayToObject(o, "refused"));
+  for (int i = 0; ok && i < k->nrefused; i++)
+    ok = cJSON_AddItemToArray(refused, cJSON_CreateString(k->refused[i]));
+  return ok;
+}
+static void load_keeps(const cJSON *list) {
+  const cJSON *o, *r;
+  keeps = calloc((size_t)cJSON_GetArraySize(list) + 1, sizeof *keeps);
+  cJSON_ArrayForEach(o, list) {
+    if (!keeps || !*js_str(o, "owner", "") || !*js_str(o, "id", ""))
+      continue;
+    Keep *k = &keeps[nkeeps++];
+    snprintf(k->owner, sizeof k->owner, "%s", js_str(o, "owner", ""));
+    snprintf(k->show.type, sizeof k->show.type, "%s", js_str(o, "type", ""));
+    snprintf(k->show.id, sizeof k->show.id, "%s", js_str(o, "id", ""));
+    snprintf(k->show.title, sizeof k->show.title, "%s", js_str(o, "title", ""));
+    k->show.keep = (int)js_num(o, "keep", 0);
+    k->show.deleteWatched = js_num(o, "deleteWatched", 0) != 0;
+    k->maxRes = (int)js_num(o, "maxRes", 0);
+    cJSON_ArrayForEach(r, js_arr(o, "refused"))
+      if (cJSON_IsString(r) && k->nrefused < (int)(sizeof k->refused / sizeof *k->refused))
+        snprintf(k->refused[k->nrefused++], sizeof *k->refused, "%s", r->valuestring);
+  }
+}
+
 static int add_entry(cJSON *list, const Entry *e) { /* 0: out of memory */
   const Download *d = &e->item;
   cJSON *o = cJSON_CreateObject();
@@ -147,6 +205,9 @@ static int add_entry(cJSON *list, const Entry *e) { /* 0: out of memory */
          cJSON_AddNumberToObject(o, "episode", d->episode) && cJSON_AddNumberToObject(o, "state", d->state) &&
          cJSON_AddNumberToObject(o, "position", d->position) &&
          cJSON_AddNumberToObject(o, "positionAt", d->positionAt) && cJSON_AddNumberToObject(o, "maxRes", e->maxRes) &&
+         (!e->automatic ||
+          (cJSON_AddNumberToObject(o, "automatic", 1) && cJSON_AddNumberToObject(o, "tries", e->tries) &&
+           cJSON_AddNumberToObject(o, "triedAt", e->triedAt) && cJSON_AddNumberToObject(o, "total", d->total))) &&
          (!e->exact ||
           (cJSON_AddStringToObject(o, "addon", addon) && cJSON_AddStringToObject(o, "link", e->link) &&
            cJSON_AddNumberToObject(o, "size", e->size) && cJSON_AddStringToObject(o, "hash", e->hash) &&
@@ -160,6 +221,10 @@ static void save(void) {
   int ok = list && cJSON_AddNumberToObject(root, "next", nextKey);
   for (int i = 0; ok && i < count; i++)
     ok = add_entry(list, &entries[i]);
+  if (ok && nkeeps)
+    ok = (list = cJSON_AddArrayToObject(root, "keep")) != NULL;
+  for (int i = 0; ok && i < nkeeps; i++)
+    ok = add_keep(list, &keeps[i]);
   char *json = ok ? cJSON_PrintUnformatted(root) : NULL;
   cJSON_Delete(root);
   if (!json) {
@@ -183,6 +248,7 @@ static void save(void) {
   }
   if (ok) {
     dirty = 0;
+    keepDue = 1; /* (the queue changed: a place in it may be free, or an episode wanted) */
   } else {
     unlink(temp);
     save_failed(err);
@@ -256,6 +322,10 @@ static void load(void) {
     d->position = js_num(o, "position", 0);
     d->positionAt = js_num(o, "positionAt", 0);
     e->maxRes = (int)js_num(o, "maxRes", 0);
+    e->automatic = js_num(o, "automatic", 0) != 0;
+    e->tries = (int)js_num(o, "tries", 0);
+    e->triedAt = js_num(o, "triedAt", 0);
+    d->total = (long long)js_num(o, "total", 0);
     snprintf(d->id, sizeof d->id, "%s", js_str(o, "id", ""));
     snprintf(d->vid, sizeof d->vid, "%s", js_str(o, "vid", ""));
     snprintf(d->type, sizeof d->type, "%s", js_str(o, "type", ""));
@@ -294,6 +364,8 @@ static void load(void) {
     share_title(e);
     count++;
   }
+  load_keeps(js_arr(root, "keep"));
+  keepDue = 1;
   cJSON_Delete(root);
 }
 
@@ -327,7 +399,29 @@ static int select_source(Entry *e, const Stream *s) {
   return 1;
 }
 
-int downloads_add(const Download *item, const Stream *source, int maxResolution) {
+static int resolution(const Stream *s) {
+  char label[850];
+  best_stream_info(s, label, sizeof label);
+  const char *res = best_res_of(label);
+  if (!res || !*res)
+    return -1;
+  if (!strcmp(res, "SD"))
+    return 480;
+  return !strcmp(res, "4K") ? 2160 : atoi(res);
+}
+/* the quality limit the next episodes get from one the viewer chose: the same, or that of the source picked by hand */
+static int limit_of(const Entry *e) {
+  if (!e->exact)
+    return e->maxRes;
+  Stream s = { 0 };
+  snprintf(s.name, sizeof s.name, "%s", e->name);
+  snprintf(s.title, sizeof s.title, "%s", e->description);
+  snprintf(s.filename, sizeof s.filename, "%s", e->filename);
+  int height = resolution(&s);
+  return height <= 0 || height > 1080 ? 0 : height > 720 ? 1080 : 720;
+}
+
+static int add(const Download *item, const Stream *source, int maxResolution, int automatic) {
   load();
   char owner[256];
   if (!loaded || !item->id[0] || !item->vid[0] || !owner_key(owner, sizeof owner) ||
@@ -340,6 +434,10 @@ int downloads_add(const Download *item, const Stream *source, int maxResolution)
     if (item->season >= 0 && (e->item.season != item->season || e->item.episode != item->episode)) {
       e->item.season = item->season;
       e->item.episode = item->episode;
+      dirty = 1;
+    }
+    if (e->automatic && !automatic) { /* (the viewer wants it too: it is never removed by itself) */
+      e->automatic = 0;
       dirty = 1;
     }
     if (!source || e->item.key == active ||
@@ -355,7 +453,7 @@ int downloads_add(const Download *item, const Stream *source, int maxResolution)
     return DL_ADD_FAILED;
   entries = next;
   Entry *e = &entries[count];
-  *e = (Entry){ .item = *item, .maxRes = maxResolution };
+  *e = (Entry){ .item = *item, .maxRes = maxResolution, .automatic = automatic };
   if (source && !select_source(e, source))
     return DL_ADD_FAILED;
   snprintf(e->owner, sizeof e->owner, "%s", owner);
@@ -366,7 +464,13 @@ int downloads_add(const Download *item, const Stream *source, int maxResolution)
   dirty = 1;
   saveOk = 1;
   netChecked = 0; /* Android is asked for background time now, not at the next check: the user may leave at once */
+  Keep *k = automatic ? NULL : keep_of(item->id, owner);
+  if (k)
+    k->maxRes = limit_of(e);
   return DL_ADD_OK;
+}
+int downloads_add(const Download *item, const Stream *source, int maxResolution) {
+  return add(item, source, maxResolution, 0);
 }
 
 int downloads_count(void) {
@@ -411,6 +515,71 @@ const Download *downloads_ready(const char *id, const char *vid) {
       return d;
   }
   return NULL;
+}
+
+const Download *downloads_show(const char *id) {
+  char owner[256];
+  load();
+  if (!count || !owner_key(owner, sizeof owner))
+    return NULL;
+  for (int i = 0; i < count; i++) {
+    const Download *d = &entries[i].item;
+    if (d->season >= 0 && d->state != DL_REMOVING && !strcmp(d->id, id) && !strcmp(entries[i].owner, owner))
+      return d;
+  }
+  return NULL;
+}
+
+const DownloadKeep *downloads_keep(const char *id) {
+  char owner[256];
+  load();
+  Keep *k = nkeeps && owner_key(owner, sizeof owner) ? keep_of(id, owner) : NULL;
+  return k && k->show.keep ? &k->show : NULL;
+}
+
+const DownloadKeep *downloads_keep_at(int i) {
+  char owner[256];
+  load();
+  if (!nkeeps || !owner_key(owner, sizeof owner))
+    return NULL;
+  for (int j = 0; j < nkeeps; j++)
+    if (keeps[j].show.keep && !strcmp(keeps[j].owner, owner) && i-- == 0)
+      return &keeps[j].show;
+  return NULL;
+}
+
+void downloads_keep_set(const char *id, int keep, int deleteWatched) {
+  char owner[256];
+  load();
+  if (!loaded || !owner_key(owner, sizeof owner))
+    return;
+  Keep *k = keep_of(id, owner);
+  if (!k) {
+    const Download *d = downloads_show(id);
+    Keep *more = d && keep > 0 ? realloc(keeps, (size_t)(nkeeps + 1) * sizeof *keeps) : NULL;
+    if (!more)
+      return;
+    keeps = more;
+    k = &keeps[nkeeps++];
+    *k = (Keep){ 0 };
+    snprintf(k->owner, sizeof k->owner, "%s", owner);
+    snprintf(k->show.id, sizeof k->show.id, "%s", d->id);
+    snprintf(k->show.type, sizeof k->show.type, "%s", d->type);
+    snprintf(k->show.title, sizeof k->show.title, "%s", d->title);
+    int chosen = 0; /* as the last one the viewer chose, else the last one of all */
+    for (int i = 0; i < count; i++)
+      if (!strcmp(entries[i].item.id, id) && !strcmp(entries[i].owner, owner) && (!entries[i].automatic || !chosen)) {
+        chosen |= !entries[i].automatic;
+        k->maxRes = limit_of(&entries[i]);
+      }
+  }
+  if (k->show.keep != keep)
+    k->nrefused = 0;
+  k->show.keep = keep > KEEP_MAX ? KEEP_MAX : keep;
+  k->show.deleteWatched = deleteWatched;
+  k->show.spare = 0;
+  dirty = 1;
+  keepAt = SDL_GetTicks(); /* (not acted on before the last press: a press goes on to the next number) */
 }
 
 int downloads_ready_season(const char *id, int season) {
@@ -521,15 +690,18 @@ static void response_header(const char *line, void *ud) {
   }
 }
 
-static int check_space(long long remaining) {
+/* what can be written with "spare" left free; without an answer from the system there is no limit */
+static long long room(long long spare) {
   struct statvfs fs;
-  if (!statvfs(directory, &fs)) {
-    unsigned long long freeBytes = (unsigned long long)fs.f_bavail * fs.f_frsize;
-    if (freeBytes < 32 * 1024 * 1024ULL ||
-        (remaining > 0 && freeBytes - 32 * 1024 * 1024ULL < (unsigned long long)remaining))
-      return 0;
-  }
-  return 1;
+  return statvfs(directory, &fs) ? LLONG_MAX : (long long)fs.f_bavail * (long long)fs.f_frsize - spare;
+}
+static long long keep_free(void) {
+  struct statvfs fs;
+  return statvfs(directory, &fs) ? 0 : keep_spare((long long)fs.f_blocks * (long long)fs.f_frsize);
+}
+static int check_space(long long remaining, long long spare) {
+  long long left = room(spare);
+  return left >= 0 && left >= remaining;
 }
 
 static int fail_io(Response *r) {
@@ -561,7 +733,10 @@ static int start_response(Response *r) {
       return 0;
     }
   }
-  if (!check_space(r->total - file_size(r->t->part))) { /* (what is there is gone on with, or makes room) */
+  if (!check_space(r->total - file_size(r->t->part), r->t->spare)) {
+    SDL_AtomicLock(&r->t->progressLock);
+    r->t->total = r->total; /* (so it is known what it waits for) */
+    SDL_AtomicUnlock(&r->t->progressLock); /* (what is there is gone on with, or makes room) */
     r->space = 1;
     return 0;
   }
@@ -593,7 +768,7 @@ static int write_data(Response *r, const unsigned char *p, size_t n) {
     return 0;
   }
   if (r->total < 0 && (r->bytes / (8 * 1024 * 1024) != (r->bytes + (long long)n) / (8 * 1024 * 1024)) &&
-      !check_space((long long)n)) {
+      !check_space((long long)n, r->t->spare)) {
     r->space = 1;
     return 0;
   }
@@ -708,6 +883,7 @@ static int run_transfer(void *ud) {
 static void begin_transfer(Entry *e, const Stream *source) {
   memset(&transfer, 0, sizeof transfer);
   transfer.source = *source;
+  transfer.spare = e->automatic ? keep_free() : 32 * 1024 * 1024;
   path(active, "part", transfer.part, sizeof transfer.part);
   path(active, "etag", transfer.validator, sizeof transfer.validator);
   path(active, "video", transfer.final, sizeof transfer.final);
@@ -745,17 +921,6 @@ static int match(const Entry *e, const Stream *s) {
 /* the line a source is weighed against: a phone's storage is what is short, not the line. A file of up to about 16 Mbps
    goes before a remux of twice that and more, which is still taken when there is nothing lighter */
 #define LINE_MBPS 40
-static int resolution(const Stream *s) {
-  char label[850];
-  best_stream_info(s, label, sizeof label);
-  const char *res = best_res_of(label);
-  if (!res || !*res)
-    return -1;
-  if (!strcmp(res, "SD"))
-    return 480;
-  return !strcmp(res, "4K") ? 2160 : atoi(res);
-}
-
 static void on_sources(StreamGroup *group, int index, void *ud) {
   (void)index;
   Entry *e = find(active);
@@ -786,7 +951,8 @@ static void on_sources(StreamGroup *group, int index, void *ud) {
       BestRate rate = { 0 };
       best_pick_l(&s, 1, dur, NULL, LINE_MBPS, &rate, &langs);
       /* (not dropped: a text can give the size of the whole season) */
-      int large = rate.sized && !check_space((long long)(rate.need * dur * 60 / 8 * 1e6) - e->item.bytes);
+      int large = rate.sized && !check_space((long long)(rate.need * dur * 60 / 8 * 1e6) - e->item.bytes,
+                                             e->automatic ? keep_free() : 32 * 1024 * 1024);
       int worse = large;
       if (worse > candidateWorse && candidateFound)
         continue;
@@ -856,11 +1022,14 @@ void downloads_pause(int key) {
   }
 }
 
+static int failed(DownloadState state) {
+  return state == DL_FAILED || state == DL_UNAVAILABLE || state == DL_NO_SPACE;
+}
 void downloads_retry(int key) {
   Entry *e = find(key);
-  if (e && visible(e) &&
-      (e->item.state == DL_PAUSED || e->item.state == DL_FAILED || e->item.state == DL_UNAVAILABLE ||
-       e->item.state == DL_NO_SPACE)) {
+  if (e && visible(e) && (e->item.state == DL_PAUSED || failed(e->item.state))) {
+    e->tries = 0;
+    e->triedAt = 0;
     e->refreshed = 0;
     e->item.state = DL_QUEUED;
     dirty = saveOk = 1; /* (the user asks: saved now, whatever happened before) */
@@ -888,8 +1057,39 @@ static void drop(Entry *e) {
 
 void downloads_remove(int key) {
   Entry *e = find(key);
-  if (e && visible(e))
-    drop(e);
+  if (!e || !visible(e))
+    return;
+  Keep *k = keep_of(e->item.id, e->owner);
+  if (k) { /* the viewer does not want this one: it is not brought back */
+    int max = (int)(sizeof k->refused / sizeof *k->refused);
+    if (k->nrefused == max)
+      memmove(k->refused[0], k->refused[1], (size_t)--k->nrefused * sizeof *k->refused);
+    snprintf(k->refused[k->nrefused++], sizeof *k->refused, "%s", e->item.vid);
+  }
+  drop(e);
+}
+
+static void forget_keep(int i) {
+  nkeeps--;
+  memmove(&keeps[i], &keeps[i + 1], (size_t)(nkeeps - i) * sizeof *keeps);
+  dirty = 1;
+}
+
+static int lost(const char *owner, const char *own, size_t n, int here) {
+  if (strncmp(owner, own, n) || owner[n] != '#')
+    return 0;
+  NvProfile p;
+  for (int k = 0; k < here; k++)
+    if (prof_get(k, &p)) {
+      char tail[48];
+      if (acct_is_nuvio())
+        snprintf(tail, sizeof tail, "%d", p.index);
+      else
+        snprintf(tail, sizeof tail, "%d.%lld", p.index, sp_made(p.index));
+      if (!strcmp(owner + n + 1, tail))
+        return 0;
+    }
+  return 1;
 }
 
 /* A profile that was removed takes its downloads with it. (An account with no profile list yet loses nothing.) */
@@ -899,24 +1099,12 @@ static void drop_lost_profiles(void) {
   if (!owner_key(own, sizeof own) || (acct_is_nuvio() && !here))
     return;
   size_t n = strcspn(own, "#");
-  for (int i = count - 1; i >= 0; i--) {
-    Entry *e = &entries[i];
-    if (e->item.state == DL_REMOVING || strncmp(e->owner, own, n) || e->owner[n] != '#')
-      continue;
-    int there = 0;
-    NvProfile p;
-    for (int k = 0; k < here && !there; k++)
-      if (prof_get(k, &p)) {
-        char tail[48];
-        if (acct_is_nuvio())
-          snprintf(tail, sizeof tail, "%d", p.index);
-        else
-          snprintf(tail, sizeof tail, "%d.%lld", p.index, sp_made(p.index));
-        there = !strcmp(e->owner + n + 1, tail);
-      }
-    if (!there)
-      drop(e);
-  }
+  for (int i = count - 1; i >= 0; i--)
+    if (entries[i].item.state != DL_REMOVING && lost(entries[i].owner, own, n, here))
+      drop(&entries[i]);
+  for (int i = nkeeps - 1; i >= 0; i--)
+    if (lost(keeps[i].owner, own, n, here))
+      forget_keep(i);
 }
 
 static void worker_update(Entry *e) {
@@ -952,6 +1140,126 @@ static void worker_update(Entry *e) {
     }
   }
   dirty = 1;
+}
+
+/* ---- the next episodes of a show (core/keepnext.h) ---- */
+
+/* what failed: noted once, and queued again when it is time, or when there is room for it */
+static void keep_retry(Entry *e, long long left, time_t now) {
+  if (!e->triedAt) {
+    e->triedAt = (double)now;
+    e->tries++;
+    dirty = 1;
+  }
+  int sized = e->item.state == DL_NO_SPACE && e->item.total > 0; /* (known before a byte is written: no try is lost) */
+  if (sized ? left > e->item.total - e->item.bytes : left > 0 && keep_try_again(e->tries, (time_t)e->triedAt, now)) {
+    if (sized)
+      e->tries--;
+    e->triedAt = 0;
+    e->refreshed = 0;
+    e->item.state = DL_QUEUED;
+    dirty = 1;
+  }
+}
+
+static void keep_show(Keep *k, const cJSON *videos, long long spare) {
+  int n = 0, full = 0;
+  long long left = room(spare);
+  KeepFile *files = calloc((size_t)count + 1, sizeof *files);
+  int *keys = calloc((size_t)count + 1, sizeof *keys), *drops = calloc((size_t)count + 1, sizeof *drops);
+  time_t now = time(NULL);
+  for (int i = 0; i < count && files && keys && drops; i++) {
+    Entry *e = &entries[i];
+    if (e->item.state == DL_REMOVING || strcmp(e->item.id, k->show.id) || strcmp(e->owner, k->owner))
+      continue;
+    if (e->automatic && k->show.keep && failed(e->item.state))
+      keep_retry(e, left, now);
+    full |= e->automatic && e->item.state == DL_NO_SPACE;
+    keys[n] = e->item.key;
+    files[n++] = (KeepFile){ .vid = e->item.vid,
+                             .season = e->item.season,
+                             .episode = e->item.episode,
+                             .automatic = e->automatic,
+                             .ready = e->item.state == DL_READY,
+                             .paused = e->item.state == DL_PAUSED,
+                             .position = e->item.position };
+  }
+  const cJSON *next[KEEP_MAX];
+  int nadd = 0;
+  if (files && keys && drops && k->show.keep) {
+    KeepRule rule = { .keep = k->show.keep,
+                      .deleteWatched = k->show.deleteWatched,
+                      .playing = player_open(),
+                      .refused = (const char (*)[80])k->refused,
+                      .nrefused = k->nrefused,
+                      .now = now };
+    nadd = keep_plan(lib_get(k->show.id), videos, &rule, files, n, next, drops);
+  } else if (files && drops) { /* turned off: what it was still to bring is not brought, what is here stays */
+    for (int i = 0; i < n; i++)
+      drops[i] = files[i].automatic && !files[i].ready && !files[i].paused;
+  }
+  for (int i = 0; i < n; i++)
+    if (drops[i])
+      drop(find(keys[i]));
+  k->show.spare = full || (nadd && left <= 0) ? spare : 0;
+  for (int i = 0; i < nadd && left > 0; i++) {
+    Download d = { .season = (int)js_num(next[i], "season", 0),
+                   .episode = (int)js_num(next[i], "episode", js_num(next[i], "number", 0)) };
+    snprintf(d.type, sizeof d.type, "%s", k->show.type);
+    snprintf(d.id, sizeof d.id, "%s", k->show.id);
+    snprintf(d.vid, sizeof d.vid, "%s", js_str(next[i], "id", ""));
+    snprintf(d.title, sizeof d.title, "%s", k->show.title);
+    sb_video_label(next[i], d.label, sizeof d.label);
+    if (add(&d, NULL, k->maxRes, 1) == DL_ADD_OK)
+      fprintf(stderr, "[downloads] S%dE%d queued by itself\n", d.season, d.episode);
+  }
+  free(files);
+  free(keys);
+  free(drops);
+}
+
+/* Looked at when the library or the queue changed, the player was opened or left, and every ten minutes (an episode
+   airs, a failed one's time comes). Nothing without a network that may be used. In Kids mode no download can be played
+   and only titles rated for the child may be asked for: it waits until the parent has left it */
+#ifndef KEEP_EVERY
+#define KEEP_EVERY 2500 /* ms; the tests do not wait that long */
+#endif
+static void keep_tick(Uint32 now) {
+  static Uint32 allAt;
+  static unsigned lib;
+  static int playing;
+  if (!nkeeps || !allowed || dirty || now - keepAt < KEEP_EVERY || device_kids_active())
+    return;
+  keepAt = now;
+  if (!keepDue && lib == lib_version() && playing == player_open() && now - allAt < 600000)
+    return;
+  keepDue = 0;
+  lib = lib_version();
+  playing = player_open();
+  allAt = now;
+  char owner[256];
+  if (!owner_key(owner, sizeof owner))
+    return;
+  long long spare = keep_free();
+  for (int i = nkeeps - 1; i >= 0; i--) {
+    Keep *k = &keeps[i];
+    if (strcmp(k->owner, owner))
+      continue;
+    if (!k->show.keep) {
+      keep_show(k, NULL, spare);
+      forget_keep(i);
+      continue;
+    }
+    if (!k->askedAt || now - k->askedAt >= 600000) { /* (one that is new enough is not asked for again) */
+      k->askedAt = now | 1;
+      sb_meta_warm(k->show.type, k->show.id);
+    }
+    const cJSON *videos = js_arr(sb_meta_cached(k->show.type, k->show.id), "videos");
+    if (videos)
+      keep_show(k, videos, spare);
+    else
+      keepDue = 1; /* (on its way) */
+  }
 }
 
 void downloads_pump(void) {
@@ -997,6 +1305,7 @@ void downloads_pump(void) {
   }
   if (worker)
     worker_update(e);
+  keep_tick(now);
   if (active || !allowed || dirty)
     return;
   for (int i = 0; i < count; i++) {
@@ -1035,8 +1344,10 @@ void downloads_shutdown(void) {
   for (int i = 0; i < count; i++)
     free(entries[i].source);
   free(entries);
+  free(keeps);
   entries = NULL;
-  count = loaded = active = 0;
+  keeps = NULL;
+  count = nkeeps = loaded = active = 0;
 }
 #else
 int downloads_enabled(void) {
@@ -1065,6 +1376,16 @@ const Download *downloads_get(int key) {
 const Download *downloads_ready(const char *id, const char *vid) {
   return NULL;
 }
+const Download *downloads_show(const char *id) {
+  return NULL;
+}
+const DownloadKeep *downloads_keep(const char *id) {
+  return NULL;
+}
+const DownloadKeep *downloads_keep_at(int i) {
+  return NULL;
+}
+void downloads_keep_set(const char *id, int keep, int deleteWatched) {}
 int downloads_ready_season(const char *id, int season) {
   return 0;
 }

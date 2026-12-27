@@ -65,6 +65,60 @@ static void item_act(int key, int b) {
   }
 }
 
+/* A show in the buttons' number: one of its downloads, or with none left its place among the shows that are on */
+static const char *show_of(int ref) {
+  const Download *d = ref > 0 ? downloads_get(ref) : NULL;
+  const DownloadKeep *k = ref < 0 ? downloads_keep_at(-ref - 1) : NULL;
+  return d ? d->id : k ? k->id : NULL;
+}
+static int ref_of(const char *id) {
+  const Download *d = downloads_show(id);
+  const DownloadKeep *k;
+  if (d)
+    return strcmp(d->type, "channel") ? d->key : 0;
+  for (int i = 0; (k = downloads_keep_at(i)); i++)
+    if (!strcmp(k->id, id))
+      return -i - 1;
+  return 0;
+}
+static void keep_act(int ref, int toggleDelete) {
+  const char *id = show_of(ref);
+  const DownloadKeep *k = id ? downloads_keep(id) : NULL;
+  int n = k ? k->keep : 0, del = k && k->deleteWatched;
+  if (!id || (toggleDelete && !k))
+    return;
+  if (toggleDelete)
+    del = !del;
+  else
+    n = !n ? 1 : n < 3 ? 3 : n < 5 ? 5 : 0;
+  char show[64]; /* (the setting goes with its last use) */
+  snprintf(show, sizeof show, "%s", id);
+  downloads_keep_set(show, n, del);
+}
+float phone_keep_draw(const char *id, float x, float y, float w) {
+  int ref = ref_of(id);
+  if (!ref)
+    return y;
+  const DownloadKeep *k = downloads_keep(id);
+  int two = w >= 600;
+  float bw = two ? (w - 8) / 2 : w;
+  char n[16], size[32];
+  snprintf(n, sizeof n, "%d", k ? k->keep : 0);
+  phone_button(k ? T1("Keep next episodes: {n}", "n", n) : T("Keep next episodes: Off"), NULL, x, y, bw, 44, 0,
+               keep_act, ref, 0);
+  if (k)
+    phone_button(T(k->deleteWatched ? "Delete when watched: On" : "Delete when watched: Off"), NULL,
+                 two ? x + bw + 8 : x, two ? y : y + 50, bw, 44, 0, keep_act, ref, 1);
+  y += k && !two ? 102 : 52;
+  if (k && k->spare) {
+    snprintf(size, sizeof size, "%.0f GB", k->spare / 1e9);
+    const char *why = T1("The next episodes wait for storage: {size} is kept free on this device", "size", size);
+    text_draw_wrapped(why, x, y, w, 2, PH_TX_SMALL, 600, PH_TXT, 0, ALIGN_LEFT, 17);
+    y += 17 * text_wrap_count(why, w, 2, PH_TX_SMALL, 600, 0) + 8;
+  }
+  return y;
+}
+
 static void season_action(int key, int pause) {
   const Download *group = downloads_get(key);
   if (!group)
@@ -240,8 +294,10 @@ void phone_downloads_draw(float x, float w, float top, float bottom) {
   text_draw(T1("{size} used by downloads", "size", bytes), x, top + 53, PH_TX_SMALL, 600, PH_TXT2, 0, w, ALIGN_LEFT);
   touch_region(x, y0, w, bottom - y0, NULL, &page);
   gfx_clip_push(x, y0, w, bottom - y0);
+  int rows = n;
   for (int i = 0; i < n;) {
     const Download *d = items[i];
+    int show = d->season >= 0 && (!i || strcmp(items[i - 1]->id, d->id)); /* (its first season here) */
     int end = i + 1;
     while (end < n && same_season(d, items[end]))
       end++;
@@ -255,6 +311,8 @@ void phone_downloads_draw(float x, float w, float top, float bottom) {
       if (y + h > y0 && y < bottom)
         group_draw(d, x, y, w, end - i, ready, busy);
       y += h;
+      if (show)
+        y = phone_keep_draw(d->id, x, y, w);
     }
     for (; i < end; i++) {
       if (y + 104 > y0 && y < bottom)
@@ -262,7 +320,16 @@ void phone_downloads_draw(float x, float w, float top, float bottom) {
       y += 112;
     }
   }
-  if (!n)
+  const DownloadKeep *k; /* on, with nothing here just now */
+  for (int i = 0; (k = downloads_keep_at(i)); i++) {
+    if (downloads_show(k->id))
+      continue;
+    text_draw(k->title, x, y + 4, PH_TX_ROW, 800, PH_TXT, 0, w, ALIGN_LEFT);
+    text_draw(T("Waiting for the next episode"), x, y + 30, PH_TX_SMALL, 500, PH_TXT2, 0, w, ALIGN_LEFT);
+    y = phone_keep_draw(k->id, x, y + 50, w);
+    rows++;
+  }
+  if (!rows)
     text_draw(T("No downloads yet"), x + w / 2, y + 36, PH_TX_BODY, 600, PH_TXT2, 0, w, ALIGN_CENTER);
   gfx_clip_pop();
   free(items);

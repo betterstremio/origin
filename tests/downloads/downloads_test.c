@@ -1,5 +1,6 @@
 /* The phone's download queue over a made-up server: a film saved whole, resumed after a stop, a list that cannot be
-   read left alone, each profile's downloads kept to itself and gone with it, and the source picked for an episode. */
+   read left alone, each profile's downloads kept to itself and gone with it, the source picked for an episode, and the
+   next episodes of a show kept here by themselves. */
 #include "core/downloads.h"
 #include "core/app.h"
 #include "core/audiolang.h"
@@ -15,6 +16,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
+#include <time.h>
 #include <unistd.h>
 
 static int fails;
@@ -76,8 +79,38 @@ int prof_get(int i, NvProfile *o) {
 int app_away(void) {
   return away;
 }
+static int offline, kids, playing;
+static double freeGb = 100;
+static unsigned libVer;
+static cJSON *library, *details;
 int plat_download_network(int wifi) {
-  return 1;
+  return !offline;
+}
+int statvfs(const char *path, struct statvfs *fs) { /* (named made_up_disk: run.sh) */
+  memset(fs, 0, sizeof *fs);
+  fs->f_frsize = 1000;
+  fs->f_blocks = 64000000; /* 64 GB: 3.2 stay free */
+  fs->f_bavail = freeGb * 1e6;
+  return 0;
+}
+int device_kids_active(void) {
+  return kids;
+}
+int player_open(void) {
+  return playing;
+}
+cJSON *lib_get(const char *id) {
+  return library && !strcmp(id, "tt30") ? library : NULL;
+}
+unsigned lib_version(void) {
+  return libVer;
+}
+static int warmed;
+void sb_meta_warm(const char *type, const char *id) {
+  warmed++;
+}
+cJSON *sb_meta_cached(const char *type, const char *id) {
+  return warmed && !strcmp(id, "tt30") ? details : NULL;
 }
 int plat_download_status(int progress, int visible) {
   statusAsks++;
@@ -282,6 +315,175 @@ static void title_page(int film) {
         "an older version's place has no date: the farther of the two");
 }
 
+/* the library: episode cur of season 1 finished, and every one before it */
+static void watched_to(int cur) {
+  char vid[32];
+  cJSON_Delete(library);
+  library = cJSON_CreateObject();
+  cJSON *s = cJSON_AddObjectToObject(library, "state"), *w = cJSON_AddArrayToObject(s, "watchedEpisodes");
+  for (int e = 1; e <= cur; e++) {
+    snprintf(vid, sizeof vid, "tt30:1:%d", e);
+    cJSON_AddItemToArray(w, cJSON_CreateString(vid));
+  }
+  cJSON_AddStringToObject(s, "video_id", vid);
+  libVer++;
+}
+static void run_for(int ms) {
+  for (Uint32 t = SDL_GetTicks(); SDL_GetTicks() - t < (Uint32)ms;) {
+    downloads_pump();
+    SDL_Delay(5);
+  }
+}
+/* the show's episodes in the queue: "1 2 3?" (?: not here yet, !: no source, $: no space) */
+static const char *episodes(void) {
+  static char out[128];
+  int has[10] = { 0 }, n = 0;
+  const Download *d;
+  for (int i = 0; (d = downloads_at(i)); i++)
+    if (!strcmp(d->id, "tt30"))
+      has[d->episode] = d->state == DL_READY ? 1 : d->state == DL_UNAVAILABLE ? 3 : d->state == DL_NO_SPACE ? 4 : 2;
+  out[0] = 0;
+  for (int e = 1; e < 10; e++)
+    if (has[e])
+      n += snprintf(out + n, sizeof out - n, "%s%d%s", n ? " " : "", e, &"\0\0?\0!\0$"[2 * has[e] - 2]);
+  return out;
+}
+static void expect(const char *want, const char *what) {
+  if (strcmp(episodes(), want)) {
+    fails++;
+    printf("FAIL %s: \"%s\", not \"%s\"\n", what, episodes(), want);
+  }
+}
+static int key_of(int episode) {
+  char vid[32];
+  snprintf(vid, sizeof vid, "tt30:1:%d", episode);
+  const Download *d = downloads_ready("tt30", vid);
+  return d ? d->key : 0;
+}
+static void set_failed_at(double when) { /* the time of the last failure, written as after a day away */
+  downloads_shutdown();
+  char *json = strdup(read_index());
+  cJSON *root = cJSON_Parse(json), *e;
+  cJSON_ArrayForEach(e, cJSON_GetObjectItem(root, "items"))
+    if (cJSON_GetObjectItem(e, "triedAt") && cJSON_GetObjectItem(e, "triedAt")->valuedouble > 0)
+      cJSON_SetNumberValue(cJSON_GetObjectItem(e, "triedAt"), when);
+  free(json);
+  json = cJSON_PrintUnformatted(root);
+  write_index(json);
+  free(json);
+  cJSON_Delete(root);
+}
+static void next_episodes(void) {
+  enum { TICK = 1500 }; /* (it is looked at every 0.1 s here: run.sh) */
+  details = cJSON_CreateObject();
+  cJSON *videos = cJSON_AddArrayToObject(details, "videos");
+  for (int e = 1; e <= 8; e++) {
+    char vid[32];
+    snprintf(vid, sizeof vid, "tt30:1:%d", e);
+    cJSON *v = cJSON_CreateObject();
+    cJSON_AddStringToObject(v, "id", vid);
+    cJSON_AddStringToObject(v, "name", "Name");
+    cJSON_AddNumberToObject(v, "season", 1);
+    cJSON_AddNumberToObject(v, "episode", e);
+    cJSON_AddStringToObject(v, "released", e == 8 ? "2999-01-01" : "2020-01-01");
+    cJSON_AddItemToArray(videos, v);
+  }
+  noffered = 1;
+  offered[0] = src("E 1080p", "https://x/ep.mkv");
+  downloads_keep_set("tt30", 3, 0);
+  CHECK(!downloads_keep("tt30") && !downloads_show("tt30"), "a show with no download has no such setting");
+  Download first = item("tt30", "tt30:1:1", "Nine", 1, 1);
+  downloads_add(&first, NULL, 1080);
+  watched_to(1);
+  run_for(TICK);
+  expect("1", "off by default");
+
+  offline = 1;
+  run_for(1100); /* (the network is looked at once a second) */
+  downloads_keep_set("tt30", 1, 0);
+  downloads_keep_set("tt30", 3, 0);
+  downloads_keep_set("tt30", 2, 0);
+  CHECK(downloads_keep("tt30")->keep == 2 && downloads_keep_at(0) && !downloads_keep_at(1), "it is on");
+  run_for(TICK);
+  expect("1", "nothing without a network");
+  offline = 0, kids = 1;
+  run_for(TICK);
+  expect("1", "nor in Kids mode");
+  kids = 0;
+  run_for(TICK);
+  expect("1 2 3", "the next two are fetched");
+  const Download *two = downloads_get(key_of(2));
+  CHECK(two && !strcmp(two->title, "Nine") && !strcmp(two->label, "S1 · E2  ·  Name"), "named as one added by hand");
+
+  watched_to(2);
+  run_for(TICK);
+  expect("1 2 3 4", "one watched: one more, and it stays");
+  downloads_shutdown();
+  watched_to(3);
+  run_for(TICK);
+  expect("1 2 3 4 5", "it goes on after a restart");
+
+  downloads_add(&(Download){ .season = 1, .episode = 2, .type = "series", .id = "tt30", .vid = "tt30:1:2" }, NULL, 0);
+  playing = 1;
+  downloads_keep_set("tt30", 2, 1);
+  run_for(TICK);
+  expect("1 2 3 4 5", "nothing goes while something plays");
+  playing = 0;
+  run_for(TICK);
+  expect("1 2 4 5", "the player left: the watched one goes, never those added by hand");
+
+  downloads_remove(key_of(5));
+  run_for(TICK);
+  expect("1 2 4", "one the viewer deleted does not come back");
+
+  offered[0] = src("E 4K", "https://x/4k.mkv");
+  watched_to(5);
+  int asks = sourceAsks;
+  run_for(TICK);
+  expect("1 2 6! 7!", "no source is told");
+  run_for(TICK);
+  CHECK(sourceAsks == asks + 2, "and not asked for again at once");
+  offered[0] = src("E 1080p", "https://x/ep.mkv");
+  set_failed_at(time(NULL) - 3700);
+  freeGb = 3.1;
+  run_for(TICK);
+  expect("1 2 6! 7!", "nor without space");
+  freeGb = 100;
+  downloads_shutdown();
+  run_for(TICK);
+  expect("1 2 6 7", "an hour later it is");
+
+  profiles[0] = 1, profiles[1] = 2, nprofiles = 2, profile = 2;
+  CHECK(!downloads_keep("tt30") && !downloads_keep_at(0), "another profile has its own");
+  nprofiles = 0, profile = 0;
+
+  downloads_keep_set("tt30", 0, 0);
+  CHECK(!downloads_keep("tt30"), "it is off");
+  run_for(TICK);
+  expect("1 2 6 7", "what is here stays");
+  downloads_remove(key_of(6));
+  downloads_remove(key_of(7));
+  freeGb = 3.1;
+  downloads_keep_set("tt30", 1, 0);
+  run_for(TICK);
+  expect("1 2", "a full device: nothing is queued");
+  CHECK(downloads_keep("tt30")->spare == 3200000000, "and why is told");
+  freeGb = 3.2 + SIZE / 2e9;
+  run_for(200);
+  watched_to(5);
+  run_for(TICK);
+  expect("1 2 6$", "one that would fill it is not begun");
+  CHECK(downloads_keep("tt30")->spare, "told as well");
+  freeGb = 100;
+  libVer++;
+  run_for(TICK);
+  expect("1 2 6", "it goes on once there is space");
+  CHECK(!downloads_keep("tt30")->spare, "and is no longer told");
+  downloads_shutdown();
+  cJSON_Delete(details);
+  cJSON_Delete(library);
+}
+
 int main(int argc, char **argv) {
   dir = argv[1];
   Stream s = src("A 1080p", "https://x/film.mkv");
@@ -442,6 +644,7 @@ int main(int argc, char **argv) {
   CHECK(settle(4) == DL_READY, "it goes on once the list can be saved");
 
   title_page(key);
+  next_episodes();
   downloads_shutdown();
   if (!fails)
     printf("downloads: ok\n");

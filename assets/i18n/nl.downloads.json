@@ -34,5 +34,11 @@
   "Wi-Fi only": "Alleen wifi",
   "Wi-Fi and mobile data": "Wifi en mobiele data",
   "No downloads yet": "Nog geen downloads",
-  "The downloaded file could not be opened": "Het gedownloade bestand kon niet worden geopend"
+  "The downloaded file could not be opened": "Het gedownloade bestand kon niet worden geopend",
+  "Keep next episodes: Off": "Volgende afleveringen klaarzetten: uit",
+  "Keep next episodes: {n}": "Volgende afleveringen klaarzetten: {n}",
+  "Delete when watched: Off": "Verwijderen na het kijken: uit",
+  "Delete when watched: On": "Verwijderen na het kijken: aan",
+  "The next episodes wait for storage: {size} is kept free on this device": "De volgende afleveringen wachten op opslagruimte: {size} blijft vrij op dit apparaat",
+  "Waiting for the next episode": "Wacht op de volgende aflevering"
 }

@@ -255,9 +255,7 @@ static void ep_label(const cJSON *v, char *out, size_t cap) {
     snprintf(out, cap, "%s", js_str(D.meta, "releaseInfo", ""));
     return;
   }
-  int s = (int)js_num(v, "season", 0), e = (int)js_num(v, "episode", js_num(v, "number", 0));
-  const char *n = js_str(v, "name", js_str(v, "title", ""));
-  snprintf(out, cap, "S%d · E%d%s%s", s, e, *n ? "  ·  " : "", n);
+  sb_video_label(v, out, cap);
 }
 static const cJSON *video_of(const char *vid) {
   const cJSON *v;
@@ -717,6 +715,7 @@ static float episodes_draw(float y, float bottom) {
       y += (2 / columns) * 50 + 54;
     }
   }
+  y = phone_keep_draw(ID(), CL, y, CW);
   float tw = SB_W >= 600 ? 200 : 136, th = tw * 9 / 16, rowH = th + 16 + 44;
   const char *cur = js_str(js_obj(lib_get(ID()), "state"), "video_id", "");
   for (int e = 0; e < s->neps; e++) {

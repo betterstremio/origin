@@ -34,5 +34,11 @@
   "Wi-Fi only": "Wi-Fi فقط",
   "Wi-Fi and mobile data": "Wi-Fi وبيانات الجوال",
   "No downloads yet": "لا توجد تنزيلات بعد",
-  "The downloaded file could not be opened": "تعذر فتح الملف الذي تم تنزيله"
+  "The downloaded file could not be opened": "تعذر فتح الملف الذي تم تنزيله",
+  "Keep next episodes: Off": "الاحتفاظ بالحلقات التالية: إيقاف",
+  "Keep next episodes: {n}": "الاحتفاظ بالحلقات التالية: {n}",
+  "Delete when watched: Off": "الحذف بعد المشاهدة: إيقاف",
+  "Delete when watched: On": "الحذف بعد المشاهدة: تشغيل",
+  "The next episodes wait for storage: {size} is kept free on this device": "الحلقات التالية تنتظر مساحة تخزين: يبقى {size} خاليًا على هذا الجهاز",
+  "Waiting for the next episode": "في انتظار الحلقة التالية"
 }
