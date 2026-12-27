@@ -17,6 +17,7 @@
 #include "core/nuvio.h"
 #include "core/stprof.h"
 #include "core/kidslock.h"
+#include "core/services.h"
 #include "core/nuvio_home.h"
 #include "core/homerows.h"
 #include "core/best.h"
@@ -269,9 +270,10 @@ cJSON *sb_addons_account(void) {
   cJSON *a = store_node("addons");
   return cJSON_IsArray(a) ? a : NULL;
 }
-/* the account's addons, and (Anime tab on) the Anime Kitsu addon after them: kept on this device only */
+/* the account's addons, then the streaming services ticked in Settings and (Anime tab on) the Anime Kitsu addon: those
+   two are kept on this device only */
 cJSON *sb_addons(void) {
-  return anime_addons_merge(sb_addons_account());
+  return anime_addons_merge(services_merge(sb_addons_account()));
 }
 /* an addon can be switched off on this TV only (Settings > Addons): a local choice, never synced back to the
    account. Off, it gives no rows, metadata or streams here */
@@ -1578,8 +1580,44 @@ static void on_catalog(int st, const unsigned char *b, size_t len, void *ud) {
   free(r->cachedJson);
   free(r);
 }
+/* a streaming service's row (core/services.c): its titles come from TMDB, not from an address */
+typedef struct {
+  char type[16];
+  int noAnime, page;
+  void (*cb)(ItemList *, int, void *);
+  void *ud;
+} ServiceReq;
+static void on_service(const cJSON *metas, int counted, int more, void *ud) {
+  ServiceReq *r = ud;
+  ItemList *l = list_from_metas(metas, r->type, SERVICES_PAGE);
+  if (l) {
+    l->total = metas ? counted : -1; /* (with those left out: the next page starts after them) */
+    if (r->noAnime)
+      exclude_anime(l);
+  }
+  r->cb(l, r->page ? more : 0, r->ud);
+  free(r);
+}
+static void service_rows(const char *url, const char *type, int noAnime, int page, void (*cb)(ItemList *, int, void *),
+                         void *ud) {
+  ServiceReq *r = calloc(1, sizeof *r);
+  if (!r) {
+    cb(NULL, page ? -1 : 0, ud);
+    return;
+  }
+  copy_str(r->type, sizeof r->type, type);
+  r->noAnime = noAnime;
+  r->page = page;
+  r->cb = cb;
+  r->ud = ud;
+  services_catalog(url, on_service, r);
+}
 static void catalog_url(const char *url, const char *type, int n, int noAnime, void (*cb)(ItemList *, int, void *),
                         void *ud) {
+  if (services_is(url)) {
+    service_rows(url, type, noAnime, 0, cb, ud);
+    return;
+  }
   if (iptv_is_def(url)) { /* a Live TV row of a playlist the viewer added: its channels are here, not on a server */
     iptv_catalog(url, 0, n, 1, cb, ud);
     return;
@@ -1644,6 +1682,10 @@ void sb_catalog_url_no_anime(const char *url, const char *type, int n, void (*cb
    net_cancel */
 unsigned sb_search_catalog(const char *url, const char *type, int n, int bg, void (*cb)(ItemList *, int, void *),
                            void *ud) {
+  if (services_is(url)) {
+    service_rows(url, type, 0, 0, cb, ud);
+    return 0;
+  }
   CatReq *r = calloc(1, sizeof *r);
   if (!r) {
     cb(NULL, 0, ud); /* no memory: the callback is told with a NULL list */
@@ -1695,6 +1737,10 @@ void sb_catalog_page(const CatalogDef *d, int skip, void (*cb)(ItemList *, int, 
   addon_extra_add(ex, sizeof ex, "skip", sk);
   snprintf(t, sizeof t, "/%s.json", ex);
   addon_join(url, sizeof url, d->path, t);
+  if (services_is(url)) {
+    service_rows(url, d->type, d->noAnime, 1, cb, ud);
+    return;
+  }
   PageReq *r = calloc(1, sizeof *r);
   if (!r) {
     cb(NULL, -1, ud);

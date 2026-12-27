@@ -5,6 +5,7 @@
 #include "core/partyapp.h"
 #include "core/a11y.h"
 #include "core/seekpreview.h"
+#include "core/services.h"
 #include "core/subedge.h"
 #include "core/subpos.h"
 #include "core/subsize.h"
@@ -266,6 +267,7 @@ static int filter_language_selected(const Setting *o, const char *code) {
 }
 static int home_ticked(int i);
 static int from_ticked(int i);
+static int svc_ticked(int i);
 static int ordLift = -1; /* the lifted row of an order's page (orderPicker) */
 static int choice_selected(const Setting *o, int i, const char *value) {
   if (!strcmp(o->k, "__ordPick"))
@@ -274,6 +276,8 @@ static int choice_selected(const Setting *o, int i, const char *value) {
     return i > 0 && home_ticked(i - 1);
   if (!strcmp(o->k, "__fromTicks"))
     return from_ticked(i);
+  if (!strcmp(o->k, "__svcTicks"))
+    return svc_ticked(i);
   if (!strcmp(o->k, "subsFont")) { /* value: onest, atkinson, or system:<family> (cur_val) */
     if (!strncmp(value, "system:", 7))
       return i >= 2 && o->opts == fontChoices && !strcasecmp(o->opts[i].v, value + 7);
@@ -502,7 +506,7 @@ static const Opt ACCENT_OPTS[] = { { "logo", "From the logo" },
 /* Preferences' and Autoplay's rows (the rows as built; prefS and autoS are the ones shown) */
 enum { PB_AUTO, PB_LANG, PB_BEST, PB_ORIG, PB_SUBS, PB_RES, PB_QUAL, PB_TYPE, PB_ONLY, PB_N };
 enum { AB_ON, AB_MODE, AB_WAIT, AB_NOLANG, AB_ORDER, AB_ADDONS, AB_N };
-static Setting recsS[12 + RECS_MAX_LANGS];
+static Setting recsS[13 + RECS_MAX_LANGS];
 static Setting prefBase[PB_N], prefS[PB_N], autoBase[AB_N], autoS[AB_N];
 /* the addons' switches, and the "Sync addons now" row before them. It was 40, so an account with more than 39 addons
    had the rest left out of this list (they still ran); a Setting is about 4 KB, so these rows are half a megabyte of
@@ -842,6 +846,35 @@ static int is_from_ticks(const Setting *o) {
 static int from_ticked(int i) {
   return searchFrom[i].on;
 }
+/* Settings > For You > Streaming services: a tick for each one of the region (core/services.c) */
+static Service svcs[SERVICES_LIST];
+static int nsvcs;
+static unsigned svcsGen;
+static int is_svc_ticks(const Setting *o) {
+  return !strcmp(o->k, "svcTicks");
+}
+static int svc_ticked(int i) {
+  return svcs[i].on;
+}
+static void svc_fill(const Setting *o) {
+  nsvcs = services_list(svcs, SERVICES_LIST);
+  svcsGen = services_gen();
+  for (int i = 0; i < nsvcs; i++)
+    tickOpts[i] = (Opt){ "", svcs[i].name };
+  set_s(&tickPicker, "__svcTicks", T(o->lb), "", tickOpts, nsvcs, "");
+  tickPicker.raw = 1;
+}
+static void svc_toggle(int i) {
+  if (!services_set(&svcs[i], !svcs[i].on)) {
+    toast(T("No more than 12 services"), 2000, NULL); /* (SERVICES_MAX) */
+    return;
+  }
+  sound_play(SND_TOGGLE);
+  ROWS_PAGES(p) rows_changed(p);
+  rows_refresh();
+  int on = !svcs[i].on;
+  svcs[i].on = on; /* (the list keeps its order while it is open) */
+}
 static void from_fill(const Setting *o) {
   nsearchFrom = sb_search_from(searchFrom, HOME_ADDON_MAX);
   for (int i = 0; i < nsearchFrom; i++)
@@ -1070,6 +1103,12 @@ static int recs_opts(void) {
     s->opts = s->dyn;
     s->nopts = k;
   }
+  if (tmdb_has_key())
+    set_s(
+        &recsS[n++], "svcTicks", "Streaming services",
+        "Rows of what each one has now in your region, on Home and in the Catalogue. Where a title streams comes from "
+        "JustWatch, through TMDB",
+        HMORE, 1, "");
   {
     Setting *s = &recsS[n++];
     set_s(s, "recsLang1", "Main language",
@@ -2332,7 +2371,7 @@ static const char *cur_val(const Setting *o) {
   const RowsPage *rp = rows_addon_row(o);
   if (rp)
     return sb_home_addon(rp->at);
-  if (rows_order_row(o) || rows_ticks_row(o) || is_from_ticks(o))
+  if (rows_order_row(o) || rows_ticks_row(o) || is_from_ticks(o) || is_svc_ticks(o))
     return "";
   if (!strcmp(o->k, "autoAddonOrder"))
     return ""; /* (its words are val_text's, made again with prioGen; the stored list is long to compare every frame) */
@@ -2370,6 +2409,13 @@ static const char *val_text(const Setting *o, char *buf, size_t cap) {
   const RowsPage *rp = rows_order_row(o);
   if (rp) {
     snprintf(buf, cap, "%d", rp->ordN);
+    return buf;
+  }
+  if (is_svc_ticks(o)) {
+    snprintf(buf, cap, "%s", T("Off"));
+    int n = cJSON_GetArraySize(store_node(SERVICES_KEY));
+    if (n)
+      snprintf(buf, cap, "%d", n);
     return buf;
   }
   if ((rp = rows_ticks_row(o)) || is_from_ticks(o)) {
@@ -2915,6 +2961,12 @@ static void set_val(Setting *o, const char *v, int dir) {
     play_layout(); /* its volume row comes and goes with it, right under it */
   if (!strcmp(o->k, "addonMeta"))
     sb_meta_addons_changed();
+  if (!strcmp(o->k, "recsRegion") && cJSON_GetArraySize(store_node(SERVICES_KEY))) {
+    ROWS_PAGES(p) rows_changed(p); /* (what the streaming services have there) */
+    svcsGen = services_gen();
+    nsvcs =
+        services_list(svcs, SERVICES_LIST); /* (the region's own, asked now: a service can have another number there) */
+  }
   if (!strcmp(o->k, "heroSource"))
     board_hero_changed(); /* Home's billboard from the catalogue chosen (or the Top picks) */
   if (!strcmp(o->k, "homeLayout"))
@@ -3494,7 +3546,9 @@ static const Setting *pick_setting(void) {
     return &tvPicker;
   if (ordMode)
     return &orderPicker;
-  if ((rows_ticks_row(&cats[S.cat].opts[S.idx]) || is_from_ticks(&cats[S.cat].opts[S.idx])) && tickPicker.nopts)
+  if ((rows_ticks_row(&cats[S.cat].opts[S.idx]) || is_from_ticks(&cats[S.cat].opts[S.idx]) ||
+       is_svc_ticks(&cats[S.cat].opts[S.idx])) &&
+      tickPicker.nopts)
     return &tickPicker;
   const Setting *o = &cats[S.cat].opts[S.idx];
   if (is_font_row(o) && fontPicker.nopts)
@@ -3790,6 +3844,8 @@ static void open_pick(void) {
     tick_fill(o);
   if (is_from_ticks(o))
     from_fill(o);
+  if (is_svc_ticks(o))
+    svc_fill(o);
   languagePicker.nopts = 0;
   languageAll = 0;
   languageQuery[0] = 0;
@@ -3901,6 +3957,8 @@ static int key(int k) {
       if (o == &tickPicker) { /* ticks: the page stays */
         if (is_from_ticks(&cats[S.cat].opts[S.idx]))
           from_toggle(S.pick);
+        else if (is_svc_ticks(&cats[S.cat].opts[S.idx]))
+          svc_toggle(S.pick);
         else
           tick_toggle(S.pick);
         return 1;
@@ -4012,7 +4070,7 @@ static int key(int k) {
     return 1;
   } else if ((k == K_LEFT || k == K_RIGHT) && op &&
              (!strcmp(op->k, "autoBestOrder") || !strcmp(op->k, "autoAddonOrder") || rows_order_row(op) ||
-              is_ticks(op) || rows_ticks_row(op) || is_from_ticks(op))) {
+              is_ticks(op) || rows_ticks_row(op) || is_from_ticks(op) || is_svc_ticks(op))) {
     if (k == K_RIGHT)
       open_pick();
     else
@@ -4290,6 +4348,15 @@ static void tick(float dt) {
     *tvList = 0;
   if (*tvList && S.zone == 2 && tvGeneration != iptv_position_revision())
     tv_page(TV_GROUP_MENU);
+  if (svcsGen != services_gen()) { /* the region's streaming services came in */
+    svcsGen = services_gen();
+    if (cJSON_GetArraySize(store_node(SERVICES_KEY)))
+      ROWS_PAGES(p) rows_changed(p);
+    if (S.zone == 2 && !strcmp(pick_setting()->k, "__svcTicks")) {
+      svc_fill(&cats[S.cat].opts[S.idx]);
+      S.pick = S.pick < nsvcs ? S.pick : nsvcs ? nsvcs - 1 : 0;
+    }
+  }
   RowsPage *rp = S.cat < ncat ? rows_page(cats[S.cat].opts) : NULL;
   if (rp) { /* the addons changed under Home rows or Catalogue rows (a sync, another device) */
     unsigned g = rp->gen;
