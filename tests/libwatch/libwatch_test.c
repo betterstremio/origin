@@ -115,6 +115,12 @@ int cache_known(const char *key, long maxAge) {
   (void)maxAge;
   return 0;
 }
+unsigned char *cache_read(const char *key, long maxAge, size_t *n) {
+  (void)key;
+  (void)maxAge;
+  (void)n;
+  return NULL;
+}
 void cache_write(const char *key, const unsigned char *data, size_t n) {
   (void)key;
   (void)data;
@@ -194,6 +200,40 @@ static void long_series(void) {
   assert(lib_series_watched(l, videos));
   lib_set_series_aired(l, videos, 0);
   assert(!sb_watched_bits_any(cJSON_GetObjectItem(s, "watched")->valuestring));
+  cJSON_Delete(l);
+  cJSON_Delete(videos);
+}
+
+/* a download seen without a network: its show's list of episodes may be nowhere, and the mark is kept all the same */
+static void one_episode(void) {
+  const char *text = "{\"id\":\"tt8:1:1\",\"season\":1,\"episode\":1,\"released\":\"2020-01-01T00:00:00.000Z\"},"
+                     "{\"id\":\"tt8:1:2\",\"season\":1,\"episode\":2,\"released\":\"2020-01-08T00:00:00.000Z\"},"
+                     "{\"id\":\"tt8:1:3\",\"season\":1,\"episode\":3,\"released\":\"2020-01-15T00:00:00.000Z\"}";
+  char b[1024];
+  snprintf(b, sizeof b, "[%s]", text);
+  cJSON *videos = cJSON_Parse(b);
+  int f[3] = { 1, 0, 0 };
+  char *bits = sb_watched_bits(videos, f);
+  cJSON *l =
+      cJSON_Parse("{\"_id\":\"tt8\",\"type\":\"series\",\"state\":{\"video_id\":\"tt8:1:2\",\"timeOffset\":9000}}");
+  cJSON *s = cJSON_GetObjectItem(l, "state");
+  cJSON_AddStringToObject(s, "watched", bits);
+  free(bits);
+  assert(lib_watched_at(l) == 0);
+  lib_set_ep_watched(l, "tt8:1:2", 1, 2);
+  lib_set_ep_watched(l, "tt8:1:2", 1, 2);
+  assert(cJSON_GetArraySize(cJSON_GetObjectItem(s, "watchedEpisodes")) == 1);
+  assert(cJSON_GetObjectItem(s, "timeOffset")->valuedouble == 0);
+  assert(time(NULL) * 1000.0 - lib_watched_at(l) < 5000);
+  lib_ep_watched_map(l, videos, f);
+  assert(f[0] && f[1] && !f[2]); /* beside what the account had */
+  /* with the list at hand it goes where the other apps read it, and takes the noted one along */
+  load_meta("tt8", text);
+  lib_set_ep_watched(l, "tt8:1:3", 1, 3);
+  assert(!cJSON_GetObjectItem(s, "watchedEpisodes"));
+  memset(f, 0, sizeof f);
+  lib_ep_watched_map(l, videos, f);
+  assert(f[0] && f[1] && f[2]);
   cJSON_Delete(l);
   cJSON_Delete(videos);
 }
@@ -328,6 +368,7 @@ int main(void) {
   cJSON_Delete(lib);
   lib = NULL;
   long_series();
+  one_episode();
   upcoming();
   puts("library watched badge passed");
   return 0;

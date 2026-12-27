@@ -245,6 +245,9 @@ unsigned lib_anime_version(void);
 void lib_anime_changed(void); /* library titles may have changed kind (the anime map came in) */
 int lib_series_watched(const cJSON *lit, const cJSON *videos); /* every aired episode, the specials aside */
 void lib_set_eps_watched(cJSON *lit, const cJSON *videos, const char **epIds, int n, int on);
+/* one episode watched, when the show's list of episodes is not in hand (a download played without a network) */
+void lib_set_ep_watched(cJSON *lit, const char *vid, int season, int episode);
+double lib_watched_at(const cJSON *lit); /* when something of it was last watched: ms since 1970, 0 never */
 void lib_set_movie_watched(cJSON *lit, int on);
 void lib_ep_watched_map(const cJSON *lit, const cJSON *videos, int *outFlags); /* flags[i] per videos[i] */
 cJSON *lib_new_item(const Item *it);
