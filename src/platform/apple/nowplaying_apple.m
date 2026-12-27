@@ -13,6 +13,8 @@
 #include "screens/player.h"
 #include <SDL2/SDL.h>
 #include <math.h>
+#include <stdatomic.h>
+#include <stdio.h>
 #include <string.h>
 
 static int started;
@@ -42,6 +44,47 @@ static void audio_session(int on) {
 #endif
 }
 
+#if TARGET_OS_IPHONE
+static atomic_int filmOn; /* a film has the session (read on the system's threads) */
+/* worn or carried: the ones whose going away means that nobody is listening. A TV's cable that is switched is not */
+static int worn(AVAudioSessionRouteDescription *r) {
+  for (AVAudioSessionPortDescription *p in r.outputs)
+    if ([@[ AVAudioSessionPortHeadphones, AVAudioSessionPortBluetoothA2DP, AVAudioSessionPortBluetoothLE,
+            AVAudioSessionPortBluetoothHFP, AVAudioSessionPortUSBAudio, AVAudioSessionPortCarAudio ]
+            containsObject:p.portType])
+      return 1;
+  return 0;
+}
+static void cuts_watch(void) {
+  NSNotificationCenter *c = [NSNotificationCenter defaultCenter];
+  [c addObserverForName:AVAudioSessionRouteChangeNotification
+                 object:nil
+                  queue:nil
+             usingBlock:^(NSNotification *n) {
+               if ([n.userInfo[AVAudioSessionRouteChangeReasonKey] unsignedIntegerValue] ==
+                       AVAudioSessionRouteChangeReasonOldDeviceUnavailable &&
+                   worn(n.userInfo[AVAudioSessionRouteChangePreviousRouteKey]))
+                 npq_cut(NPQ_CUT_ROUTE);
+             }];
+  [c addObserverForName:AVAudioSessionInterruptionNotification
+                 object:nil
+                  queue:nil
+             usingBlock:^(NSNotification *n) {
+               if ([n.userInfo[AVAudioSessionInterruptionTypeKey] unsignedIntegerValue] ==
+                   AVAudioSessionInterruptionTypeBegan) {
+                 npq_cut(NPQ_CUT_BEGAN);
+                 return;
+               }
+               if (atomic_load(&filmOn)) /* (the system took it: no sound until it is asked for again) */
+                 [[AVAudioSession sharedInstance] setActive:YES error:nil];
+               npq_cut([n.userInfo[AVAudioSessionInterruptionOptionKey] unsignedIntegerValue] &
+                               AVAudioSessionInterruptionOptionShouldResume
+                           ? NPQ_CUT_RESUME
+                           : NPQ_CUT_ENDED);
+             }];
+}
+#endif
+
 void nowplaying_init(void) {
   if (started)
     return;
@@ -50,6 +93,7 @@ void nowplaying_init(void) {
   AVAudioSession *s = [AVAudioSession sharedInstance];
   /* (not active yet: music goes on until a film plays) */
   [s setCategory:AVAudioSessionCategoryPlayback mode:AVAudioSessionModeMoviePlayback options:0 error:nil];
+  cuts_watch();
 #endif
   MPRemoteCommandCenter *c = [MPRemoteCommandCenter sharedCommandCenter];
   [c.playCommand addTargetWithHandler:^MPRemoteCommandHandlerStatus(MPRemoteCommandEvent *e) {
@@ -188,6 +232,16 @@ void nowplaying_tick(int away) {
     state = player_cast_state(&pos, &dur, title, sizeof title);
     on = state >= 1 && state <= 3;
   }
+#if TARGET_OS_IPHONE
+  atomic_store(&filmOn, on);
+  int cut = npq_cut_take(allow, state);
+  if (cut) {
+    fprintf(stderr, "[player] the system's sound: %s\n", cut == 1 ? "taken away, paused" : "back, playing on");
+    cast_command(cut, 0);
+    state = player_cast_state(&pos, &dur, title, sizeof title);
+    on = state >= 1 && state <= 3;
+  }
+#endif
   Uint32 now = SDL_GetTicks();
   char sub[240], poster[512];
   player_media_info(sub, sizeof sub, poster, sizeof poster);
