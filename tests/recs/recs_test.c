@@ -63,6 +63,25 @@ static void synthetic(void) {
   CHECK(recs_seed_weight(1, 0.1, 0, 1, 4) > fresh, "a series 4 episodes in counts more than a film");
   CHECK(recs_tried(0.1, 0, 0) && !recs_tried(0.3, 0, 0) && !recs_tried(0, 1, 0) && !recs_tried(0.1, 0, 1),
         "a film left early was only tried; one marked watched, or a series, was not");
+  { /* a library of 1000 with the newest last: the strongest are kept, wherever they are */
+    double w[RECS_MAX_SEEDS], sum = 0, want = 0;
+    int n = 0;
+    for (int i = 0; i < 1000; i++) {
+      double nw = recs_seed_weight(1000 - i, 1, 0, 0, 0);
+      int at = recs_seed_slot(w, n, nw);
+      if (at < 0)
+        continue;
+      if (at == n)
+        n++;
+      w[at] = nw;
+    }
+    for (int i = 0; i < n; i++)
+      sum += w[i];
+    for (int i = 1; i <= RECS_MAX_SEEDS; i++)
+      want += recs_seed_weight(i, 1, 0, 0, 0);
+    CHECK(n == RECS_MAX_SEEDS && sum > want - 1e-9 && sum < want + 1e-9, "the newest of a big library are the seeds");
+    CHECK(recs_seed_slot(w, n, 0.0001) == -1, "a weaker one takes nobody's place");
+  }
   CHECK(recs_key(5, 'm') != recs_key(5, 't'), "movie and tv ids kept apart");
   CHECK(recs_days("1970-01-02") == 1 && recs_days("2026-11-08") > 20000, "date to days");
 

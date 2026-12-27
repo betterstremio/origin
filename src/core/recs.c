@@ -2454,7 +2454,8 @@ static void pump_wants(void) {
 }
 /* the library's strongest seeds, in slices of SLICE_US (a big library is hundreds of entries). If the library or the
    store changes under the walk it starts again (the walk holds a pointer into the library) */
-static GSeed gAll[256];
+static GSeed gAll[RECS_MAX_SEEDS];
+static double gW[RECS_MAX_SEEDS]; /* their weights, for the walk (the run sorts gAll) */
 static cJSON *gIt;
 static int gN, gRestart;
 static unsigned gLib, gSer, curSig;
@@ -2489,7 +2490,7 @@ static void run_post(void) {
     int mb = plat_mem_total_mb();
     c->lowMem = mb > 0 && mb <= 1200;
   }
-  c->nseeds = gN < RECS_MAX_SEEDS ? gN : RECS_MAX_SEEDS;
+  c->nseeds = gN;
   memcpy(c->seeds, gAll, sizeof(GSeed) * (size_t)c->nseeds);
   const cJSON *dm = store_node("recsDismissed"), *d;
   int n = cJSON_IsArray(dm) ? cJSON_GetArraySize(dm) : 0, skip = n > 600 ? n - 600 : 0;
@@ -2528,7 +2529,7 @@ static int gather_step(double now, double *startAt) {
   long long t0 = us_now();
   long today = today_days();
   int k = 0;
-  while (gIt && gN < 256) {
+  while (gIt) {
     const cJSON *it = gIt;
     gIt = gIt->next;
     const char *id = rjs(it, "_id"), *ty = rjs(it, "type");
@@ -2544,8 +2545,12 @@ static int gather_step(double now, double *startAt) {
       long d = recs_days(lw);
       double age = d ? (double)(today - d) : 365;
       double w = recs_seed_weight(age, frac, marked, series, eps);
-      if (w > 0.001) {
-        GSeed *x = &gAll[gN++];
+      int at = w > 0.001 ? recs_seed_slot(gW, gN, w) : -1;
+      if (at >= 0) {
+        GSeed *x = &gAll[at];
+        if (at == gN)
+          gN++;
+        gW[at] = w;
         memset(x, 0, sizeof *x);
         snprintf(x->imdb, sizeof x->imdb, "%s", id);
         x->tk = series ? 't' : 'm';

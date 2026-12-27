@@ -26,6 +26,15 @@ double recs_seed_weight(double ageDays, double frac, int marked, int isSeries, i
 int recs_tried(double frac, int marked, int isSeries) {
   return !isSeries && !marked && frac < 0.20;
 }
+int recs_seed_slot(const double *w, int n, double nw) {
+  if (n < RECS_MAX_SEEDS)
+    return n;
+  int lo = 0;
+  for (int i = 1; i < n; i++)
+    if (w[i] < w[lo])
+      lo = i;
+  return w[lo] < nw ? lo : -1;
+}
 
 int recs_key(int tmdb, char kind) {
   return kind == 't' ? -tmdb : tmdb;
