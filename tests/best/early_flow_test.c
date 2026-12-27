@@ -569,6 +569,41 @@ int main(void) {
   on_done(2, (void *)(uintptr_t)1);
   assert(calls == 1 && !F.on && strstr(lastTitle, "seeds"));
   p2pOk = 0;
+  /* a file that names another episode is not played while there is one that does not, however good it looks */
+  start("100");
+  snprintf(F.vid, sizeof F.vid, "tt1:2:5");
+  offer_as("Show.S02E06.1080p.WEB-DL.EAC3 6 GB", 0);
+  now = 2;
+  tick();
+  assert(calls == 0 && F.on); /* no early pick of it */
+  offer_as("Show.S02E05.720p.WEB-DL 1 GB", 1);
+  on_done(2, (void *)(uintptr_t)1);
+  assert(calls == 1 && strstr(lastTitle, "S02E05"));
+  start("100"); /* the other way round */
+  snprintf(F.vid, sizeof F.vid, "tt1:2:5");
+  offer_as("Show.S02E05.720p.WEB-DL 1 GB", 0);
+  offer_as("Show.S02E06.1080p.WEB-DL.EAC3 6 GB", 1);
+  on_done(2, (void *)(uintptr_t)1);
+  assert(calls == 1 && strstr(lastTitle, "S02E05"));
+  start("100"); /* all of them do (another numbering): the best of them */
+  snprintf(F.vid, sizeof F.vid, "tt1:2:5");
+  offer_as("Show.S01E17.720p.WEB-DL 1 GB", 0);
+  offer_as("Show.S01E17.1080p.WEB-DL.EAC3 6 GB", 1);
+  on_done(2, (void *)(uintptr_t)1);
+  assert(calls == 1 && strstr(lastTitle, "1080p"));
+  for (int all = 0; all < 2; all++) { /* "First in the addon's list" */
+    start("100");
+    F.first = 1;
+    F.nAt = 2;
+    F.at[1] = 1;
+    snprintf(F.vid, sizeof F.vid, "tt1:2:5");
+    offer_as("Show.S02E06.1080p", 0);
+    offer_as(all ? "Show.S02E07.720p" : "Show.S02E05.720p", 1);
+    on_ans(0, 2, 1, (void *)(uintptr_t)1);
+    if (F.on)
+      on_done(2, (void *)(uintptr_t)1);
+    assert(calls == 1 && strstr(lastTitle, all ? "S02E06" : "S02E05"));
+  }
   /* a failed stream stays out when its addon gives the same file a new address on the next request (#494) */
   {
     Stream a = { 0 }, b = { 0 }, c = { 0 }, d = { 0 };

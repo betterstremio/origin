@@ -102,6 +102,14 @@ void best_stream_info(const Stream *s, char *out, size_t cap) {
 const char *best_res_of(const char *l) {
   return strstr(l, "4K") ? "4K" : strstr(l, "1080p") ? "1080p" : "";
 }
+/* the file's name says which episode it is: "S01E05" */
+int best_episodes(const char *type, const char *vid, int **eps, int *cap) {
+  return 0;
+}
+int best_other_episode(const Stream *s, const char *vid, const int *eps, int n) {
+  const char *p = strstr(s->filename, "S01E0"), *v = strrchr(vid, ':');
+  return p && v && atoi(p + 5) != atoi(v + 1);
+}
 /* this device plays 1080p at most, and no AV1; a later one wins */
 const Stream *best_pick_l(const Stream *const *list, int n, double dur, const TvCaps *c, double mbps, BestRate *out,
                           const BestLangs *langs) {
@@ -345,8 +353,31 @@ int main(int argc, char **argv) {
   CHECK(downloads_add(&large, NULL, 0) == DL_ADD_OK && settle(downloads_count() - 1) == DL_READY,
         "with no other it is tried: only its server knows its size");
   downloads_remove(downloads_at(downloads_count() - 1)->key);
+  Download third = item("tt3", "tt3:1:3", "Show", 1, 3);
+  noffered = 3;
+  offered[0] = src("E 1080p", "https://x/e5.mkv"), offered[1] = src("E 1080p", "https://x/e3.mkv"),
+  offered[2] = offered[0];
+  strcpy(offered[0].filename, "Show.S01E05.mkv"), strcpy(offered[1].filename, "Show.S01E03.mkv");
+  strcpy(offered[2].filename, "Show.S01E05.mkv");
+  CHECK(downloads_add(&third, NULL, 0) == DL_ADD_OK && settle(downloads_count() - 1) == DL_READY &&
+            !strcmp(lastUrl, "https://x/e3.mkv"),
+        "a file that names another episode is left for the right one");
+  downloads_remove(downloads_at(downloads_count() - 1)->key);
+  strcpy(offered[1].name, "E AV1 1080p"), noffered = 2;
+  downloads_pump();
+  CHECK(downloads_add(&third, NULL, 0) == DL_ADD_OK && settle(downloads_count() - 1) == DL_READY &&
+            !strcmp(lastUrl, "https://x/e5.mkv"),
+        "but not for one that cannot be shown here");
+  noffered = 3;
+  downloads_remove(downloads_at(downloads_count() - 1)->key);
+  offered[1] = offered[0];
+  downloads_pump();
+  CHECK(downloads_add(&third, NULL, 0) == DL_ADD_OK && settle(downloads_count() - 1) == DL_READY &&
+            !strcmp(lastUrl, "https://x/e5.mkv"),
+        "and taken when there is no other");
+  downloads_remove(downloads_at(downloads_count() - 1)->key);
   noffered = 50;
-  for (int i = 0; i < 2; i++)
+  for (int i = 0; i < 3; i++)
     offered[i] = src("E 4K", "https://x/4k.mkv");
   Download ep2 = item("tt3", "tt3:1:2", "La serie", 1, 2);
   CHECK(downloads_add(&ep2, NULL, 0) == DL_ADD_OK && !strcmp(downloads_at(2)->title, "Show"), "one title per show");

@@ -59,7 +59,7 @@ int best_wait_all(
 typedef struct {
   const Stream *s;
   double sc, need, cap;
-  int mute, res, weak, sized, tier, rank, place, noPicture;
+  int mute, res, weak, sized, tier, rank, place, noPicture, other;
   char sum[192];
 } BestRate; /* mute: its text names only DTS / TrueHD and this TV can't decode it; res: the resolution read from its
                text (0 none); weak: it plays, but on a stand-in (the sound is another track), or not at all (AV1, or
@@ -67,7 +67,18 @@ typedef struct {
                text), so need is its bitrate and not a guess from the resolution; tier: the language tier (see
                best_lang_tier, -1 no wanted language); rank: the source (REMUX 4, BluRay 3, WEB 2, HDTV 1, none 0);
                place: the addon's place in the viewer's order (Settings > Autoplay > Addon priority), 0 when the caller
-               has none; noPicture: AV1 on a device that cannot play it */
+               has none; noPicture: AV1 on a device that cannot play it; other: its file
+               names another episode (best_other_episode, not set by best_pick_l) */
+/* 1: the file (or, with no file name, the title) says SxxEyy and none of them is the episode of `vid` (tt123:2:5). 0
+   for a film, for ids without a season, and for files that name no episode that way (packs, absolute numbers). eps: the
+   show's n episodes in their order, each as BEST_EP(season, episode); 0 when they are not known. With them a file
+   numbered in its release's own way is not taken for another episode: one through the whole show (S21E1000 is
+   tt123:21:109 when it is the thousandth), or one the show does not have */
+#define BEST_EP(season, episode) ((season) * 100000 + (episode))
+int best_other_episode(const Stream *s, const char *vid, const int *eps, int n);
+/* those episodes, sorted, from the show's details when they are in memory; returns how many. *eps is the caller's, with
+   room for *cap, and grows (realloc) */
+int best_episodes(const char *type, const char *vid, int **eps, int *cap);
 /* 0 = the stream is left out (a cam, an uncached debrid file, a thin swarm, above the panel) */
 int best_rate(const Stream *s, const TvCaps *c, double mbps, double durMin, BestRate *out);
 StreamCache best_stream_cache_label(const char *name, const char *description);
