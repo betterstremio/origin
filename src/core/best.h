@@ -60,6 +60,7 @@ typedef struct {
   const Stream *s;
   double sc, need, cap;
   int mute, res, weak, sized, tier, rank, place, noPicture;
+  double mb; /* its size in MB, 0 when it is not known */
   char sum[192];
 } BestRate; /* mute: its text names only DTS / TrueHD and this TV can't decode it; res: the resolution read from its
                text (0 none); weak: it plays, but on a stand-in (the sound is another track), or not at all (AV1, or
@@ -99,6 +100,7 @@ typedef struct {
   int res;
   unsigned qmask;
   int stype;
+  int maxGB; /* a file larger than this is only played when nothing else is found, the smallest first; 0: no limit */
 } BestOrder;
 enum { BEST_K_DEBRID, BEST_K_DIRECT, BEST_K_P2P };
 /* the kind of a stream: a debrid link (cached, or the addon says so; delivered over HTTPS), any other direct http(s)
@@ -111,8 +113,8 @@ int best_stype_parse(const char *v); /* "prefStreamType" (both, debrid, p2p, dir
 #define BEST_Q_WEB 4u
 #define BEST_Q_HDTV 8u
 /* the preferences from the store: "prefRes" auto|2160|1080|720, "prefQuality" comma list of the ticked remux,bluray,
-   web,hdtv (unset or empty: all), "prefStreamType" (see best_stype_parse). Each reads the store (the pure test build:
-   the order best_set_order gave) */
+   web,hdtv (unset or empty: all), "prefStreamType" (see best_stype_parse), "prefMaxGB" a number (0 or unset: no limit).
+   Each reads the store (the pure test build: the order best_set_order gave) */
 int best_pref_res(void); /* the effective ceiling in p (min of the TV's panel and prefRes); 0 when prefRes is auto */
 unsigned best_pref_quality_mask(void); /* the ticked types as BEST_Q_* bits (all four when none is set) */
 int best_pref_stream_type(void); /* BestOrder.stype */

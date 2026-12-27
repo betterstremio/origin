@@ -405,6 +405,10 @@ static const Opt RESO[] = { { "auto", "Best this TV can show" }, { "2160", "4K" 
 #if SB_PIP
 static Setting pipAutoBase; /* Picture in picture (iPhone, iPad) */
 #endif
+static const Opt MAXGBO[] = { { "0", "No limit" }, { "2", "2 GB" },   { "4", "4 GB" },   { "6", "6 GB" },
+                              { "10", "10 GB" },   { "15", "15 GB" }, { "20", "20 GB" }, { "30", "30 GB" },
+                              { "40", "40 GB" },   { "60", "60 GB" } };
+#define NMAXGB (int)(sizeof MAXGBO / sizeof *MAXGBO)
 static const Opt STYPEO[] = {
   { "both", "Debrid, Direct, P2P" },         { "direct", "Direct, Debrid, P2P" },
   { "debridp2p", "Debrid, P2P, Direct" },    { "directp2p", "Direct, P2P, Debrid" },
@@ -500,7 +504,7 @@ static const Opt ACCENT_OPTS[] = { { "logo", "From the logo" },
                                    { "graphite", "Graphite" } };
 #define NCAT 17
 /* Preferences' and Autoplay's rows (the rows as built; prefS and autoS are the ones shown) */
-enum { PB_AUTO, PB_LANG, PB_BEST, PB_ORIG, PB_SUBS, PB_RES, PB_QUAL, PB_TYPE, PB_ONLY, PB_N };
+enum { PB_AUTO, PB_LANG, PB_BEST, PB_ORIG, PB_SUBS, PB_RES, PB_QUAL, PB_SIZE, PB_TYPE, PB_ONLY, PB_N };
 enum { AB_ON, AB_MODE, AB_WAIT, AB_NOLANG, AB_ORDER, AB_ADDONS, AB_N };
 static Setting recsS[12 + RECS_MAX_LANGS];
 static Setting prefBase[PB_N], prefS[PB_N], autoBase[AB_N], autoS[AB_N];
@@ -1704,6 +1708,12 @@ static int rank_clauses(char *out, size_t cap) {
       snprintf(one, sizeof one, "%s", T1("{q} first", "q", l));
     RANK_ADD();
   }
+  const char *gb = store_get("prefMaxGB", "0");
+  for (int i = 1; i < NMAXGB; i++)
+    if (!strcmp(gb, MAXGBO[i].v)) {
+      snprintf(one, sizeof one, "%s", T1("up to {res}", "res", MAXGBO[i].lb));
+      RANK_ADD();
+    }
   const char *t = store_get("prefStreamType", "both");
   for (int i = 1; i < (int)(sizeof STYPEO / sizeof *STYPEO); i++)
     if (!strcmp(t, STYPEO[i].v)) {
@@ -1719,12 +1729,12 @@ static char rankSig[640];
 static int rank_refresh(void) {
   char sig[640];
   prio_refresh();
-  snprintf(sig, sizeof sig, "%u|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%u|%d", prioGen, store_get("autoBestRank", "picture"),
+  snprintf(sig, sizeof sig, "%u|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%u|%d", prioGen, store_get("autoBestRank", "picture"),
            store_get("autoBestOrder", ""), store_get("autoBestNoLang", "play"),
            store_get("enableDefaultAudioTrack", "true"), store_get("defaultAudioTrack", "eng"),
            store_get("forceOrigAudio", "false"), store_get("autoBestMode", "best"), store_get("prefRes", "auto"),
-           store_get("prefQuality", QUAL_ALL), store_get("prefStreamType", "both"), i18n_gen(),
-           best_switch_on()); /* (autoplay on or off: its rows come and go) */
+           store_get("prefQuality", QUAL_ALL), store_get("prefStreamType", "both"), store_get("prefMaxGB", "0"),
+           i18n_gen(), best_switch_on()); /* (autoplay on or off: its rows come and go) */
   if (!strcmp(sig, rankSig))
     return 0;
   snprintf(rankSig, sizeof rankSig, "%s", sig);
@@ -2173,6 +2183,9 @@ static void build(void) {
   set_s(&prefBase[PB_RES], "prefRes", "Resolution", "The highest picture autoplay picks", reso, 4, "auto");
   set_s(&prefBase[PB_QUAL], "prefQuality", "Source quality",
         "Unticked types are only played when nothing else is found", QUALO, 4, QUAL_ALL);
+  set_s(&prefBase[PB_SIZE], "prefMaxGB", "Largest file",
+        "Larger files are only played when nothing else is found. For a slow line or limited data", MAXGBO, NMAXGB,
+        "0");
   set_s(&prefBase[PB_TYPE], "prefStreamType", "Stream type",
         "The order Autoplay prefers Debrid, Direct and P2P streams in. Never P2P keeps P2P out of autoplay, "
         "not out of the list",
@@ -2723,7 +2736,7 @@ int settings_apply_pref(const char *k, const char *v) {
   if (!strcmp(k, "bgTrailer") || !strcmp(k, "autoBestMode") || !strcmp(k, "autoBestRank") ||
       !strcmp(k, "autoBestNoLang") || !strcmp(k, "autoBestOrder") || !strcmp(k, "defaultAudioTrack") ||
       !strcmp(k, "forceOrigAudio") || !strcmp(k, "enableDefaultAudioTrack") || !strcmp(k, "prefRes") ||
-      !strcmp(k, "prefQuality") || !strcmp(k, "prefStreamType") || !strcmp(k, "dvPrefer"))
+      !strcmp(k, "prefQuality") || !strcmp(k, "prefMaxGB") || !strcmp(k, "prefStreamType") || !strcmp(k, "dvPrefer"))
     play_layout();
   if (!strcmp(k, "accent"))
     accent_apply();
@@ -2893,7 +2906,7 @@ static void set_val(Setting *o, const char *v, int dir) {
   if (!strcmp(o->k, "autoBestMode") || !strcmp(o->k, "autoBestRank") || !strcmp(o->k, "autoBestNoLang") ||
       !strcmp(o->k, "defaultAudioTrack") || !strcmp(o->k, "forceOrigAudio") ||
       !strcmp(o->k, "enableDefaultAudioTrack") || !strcmp(o->k, "prefRes") || !strcmp(o->k, "prefQuality") ||
-      !strcmp(o->k, "prefStreamType"))
+      !strcmp(o->k, "prefMaxGB") || !strcmp(o->k, "prefStreamType"))
     play_layout(); /* the ranking's rows and words come and go with the pick, the ranking and the audio language */
   if (!strcmp(o->k, "bgTrailer"))
     play_layout(); /* its volume row comes and goes with it, right under it */
@@ -2965,8 +2978,8 @@ static int keep_ds(const Setting *o) {
          (o >= catalogueS && o < catalogueS + rowsPg[ROWS_CATALOGUE].n) || !strcmp(o->k, "autoBest") ||
          !strcmp(o->k, "autoBestMode") || !strcmp(o->k, "autoBestWait") || !strcmp(o->k, "__bestLang") ||
          !strcmp(o->k, "autoBestOrder") || !strcmp(o->k, "autoAddonOrder") || !strcmp(o->k, "prefRes") ||
-         !strcmp(o->k, "prefQuality") || !strcmp(o->k, "prefStreamType") || !strcmp(o->k, "bgPreview") ||
-         !strcmp(o->k, "__tmdbKey") || !strncmp(o->k, "__tmdb", 6) ||
+         !strcmp(o->k, "prefQuality") || !strcmp(o->k, "prefMaxGB") || !strcmp(o->k, "prefStreamType") ||
+         !strcmp(o->k, "bgPreview") || !strcmp(o->k, "__tmdbKey") || !strncmp(o->k, "__tmdb", 6) ||
          (!strcmp(o->k, "homeLayout") && !strcmp(store_get("homeLayout", "cinematic"), "combined"));
 } /* (bgPreview: its warning about rate limits has to be read; the TMDB key: how to add it; the combined Home: its name
      does not say what it does) */

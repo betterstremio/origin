@@ -1051,6 +1051,7 @@ static int rate(const Stream *s, const TvCaps *c, double mbps, double dur, BestR
   o->weak = weak;
   o->noPicture = has_word(l, "av1") && !c->av1;
   o->sized = mb > 0;
+  o->mb = mb;
   o->tier = curLangs ? tier_of(s, t, l, NULL, NULL) : -1;
   o->rank = qrank;
   o->place = 0;
@@ -1135,9 +1136,18 @@ static int fits_line(const BestRate *r) {
    type last, a P2P stream first when P2P is preferred), the highest resolution (never above the panel's or the
    ceiling set), sound that plays here, and the score. When neither fits, the same preferences, resolution and sound,
    then the lighter one (the lower average bitrate), then the score. Ties keep the addon order. */
-/* the preferences' place in the ranking, right after "fits the line": a source type the user unticked loses (1 the
-   candidate wins, -1 loses, 0 level); with p2p set (and p2pFirst) a P2P stream beats a direct one. Defaults: 0 */
+/* the preferences' place in the ranking, right after "fits the line": a file over the largest size loses, then a source
+   type the user unticked (1 the candidate wins, -1 loses, 0 level); with p2p set (and p2pFirst) a P2P stream beats a
+   direct one. Defaults: 0 */
+static int too_large(const BestRate *r, const BestOrder *ord) { /* (GB as the addons write them; not known: it stays) */
+  return ord && ord->maxGB > 0 && r->sized && r->mb > ord->maxGB * 1024.0;
+}
 static int pref_cmp(const BestRate *a, const BestRate *b, const BestOrder *ord, int p2pFirst) {
+  int la = too_large(a, ord), lb = too_large(b, ord);
+  if (la != lb)
+    return la < lb ? 1 : -1;
+  if (la && a->mb != b->mb)
+    return a->mb < b->mb ? 1 : -1;
   unsigned m = qmask_of(ord);
   if (m != 15u) {
     int qa = qok_of(a, m), qb = qok_of(b, m);
@@ -1545,7 +1555,7 @@ int best_langs_eq(const BestLangs *a, const BestLangs *b) {
 static int ideal_ord(const BestRate *r, const TvCaps *c, double mbps, const BestLangs *langs, const BestOrder *ord) {
   if (!r || !r->s || !c || !isfinite(mbps) || mbps <= 0)
     return 0;
-  if (r->res != ceiling_of(c, ord) || r->s->p2p || !qok_of(r, qmask_of(ord)))
+  if (r->res != ceiling_of(c, ord) || r->s->p2p || !qok_of(r, qmask_of(ord)) || too_large(r, ord))
     return 0; /* (the user's ceiling is the "panel" here) */
   if (stype_first(ord) && kind_rank(ord, r->s) != 2)
     return 0; /* another kind of stream is wanted first (with P2P first nothing is ever ideal): a later one may be it */
@@ -1841,6 +1851,8 @@ static void best_prefs_read(BestOrder *o) {
     p = *e ? e + 1 : e;
   }
   o->qmask = m == 15u ? 0 : m; /* none (or all) ticked: no effect */
+  int gb = atoi(store_get("prefMaxGB", "0"));
+  o->maxGB = gb > 0 ? gb : 0;
 }
 void best_order_load(BestOrder *o) {
   best_order_for(store_get("autoBestRank", "picture"), store_get("autoBestOrder", ""), o);
