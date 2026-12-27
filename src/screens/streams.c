@@ -1356,7 +1356,7 @@ static void draw(void) {
     if (is_ep_list()) {
       Item it = ep_item();
       int on = lib_is_marked_watched(&it), f = S.zone == 2;
-      const char *lb = T(on ? "Watched" : "Mark as watched"); /* its Watched pill */
+      const char *lb = on ? Tn("Watched", 1) : T("Mark as watched"); /* its Watched pill */
       float th = text_line_height(24), h = 40, w = 36 + 10 + text_width(lb, 21, 600, 0) + 22,
             px = rtl ? lx - ew - 20 - w : lx + ew + 20, py = y + th / 2 - h / 2, nx = f ? nudge_x(&S.nudge) : 0;
       hit_add(px, py, w, h, NULL, ep_act, 0, 0);

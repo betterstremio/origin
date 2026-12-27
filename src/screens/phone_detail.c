@@ -789,7 +789,7 @@ static float title_actions(float y) {
   int inlib = lib_has(ID());
   action_tile(inlib ? "check" : "plus", T("My List"), CL, y, tw4, inlib, mylist_act);
   action_tile("trailer", T("Trailer"), CL + (tw4 + 8), y, tw4, 0, trailer_act);
-  action_tile(seen ? "eye" : "eyeOff", T(upToDate ? "Up to date" : "Watched"), CL + 2 * (tw4 + 8), y, tw4, seen,
+  action_tile(seen ? "eye" : "eyeOff", upToDate ? T("Up to date") : Tn("Watched", 1), CL + 2 * (tw4 + 8), y, tw4, seen,
               watched_act);
   action_tile("p_src", T("Streams"), CL + 3 * (tw4 + 8), y, tw4, 0, list_streams_act);
   return y + 56 + 18;

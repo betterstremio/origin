@@ -2955,7 +2955,9 @@ static float right_w(const Setting *o,
   return 24 + text_width(vt, 26, 600, 0) + text_width(" \xe2\x80\xba", 26, 600, 0) +
          (focused ? text_width("\xe2\x80\xb9 ", 26, 600, 0) : 0);
 }
-#define DS_PX 24 /* a setting's description: 24 px on 32 px lines, at most 3 lines */
+#define DS_PX \
+  24 /* a setting's description: 24 px on 32 px lines, at most DS_MAX of them (three hold the English ones) */
+#define DS_MAX 6
 #define DS_LH 32.0f
 /* the words under a row: only About's rows and the best stream's (its connection measured) keep them */
 static int keep_ds(const Setting *o) {
@@ -2975,7 +2977,7 @@ static int ds_lines(const Setting *o) {
     return 0;
   /* the width draw_row has for them, at its narrowest: with the focus's arrow, and set in */
   float w = CLW - 48 - right_w(o, 1) - (o->sub ? SUBIN : 0);
-  int n = text_wrap_count(o->raw ? o->ds : T(o->ds), w, 3, DS_PX, 400, 0);
+  int n = text_wrap_count(o->raw ? o->ds : T(o->ds), w, DS_MAX, DS_PX, 400, 0);
   return n < 1 ? 1 : n;
 }
 static unsigned hash_s(const char *s, unsigned h) {
@@ -4970,7 +4972,7 @@ static void draw_row(const Setting *o, int i, float x, float y, float h, int f, 
   }
   line(o->raw ? o->lb : T(o->lb), L, y + 16, 34, o->sub ? 26 : 30, o->sub ? 500 : 500, lc, -0.2f, tw, al);
   if (o->ds[0] && keep_ds(o)) {
-    text_draw_wrapped(o->raw ? o->ds : T(o->ds), L, y + 16 + 34 + 4 + (DS_LH - text_line_height(DS_PX)) / 2, tw, 3,
+    text_draw_wrapped(o->raw ? o->ds : T(o->ds), L, y + 16 + 34 + 4 + (DS_LH - text_line_height(DS_PX)) / 2, tw, DS_MAX,
                       DS_PX, 400, dc, 0, al, DS_LH);
   }
   if (tk < 1) {
@@ -5248,7 +5250,7 @@ static void draw_phone(void) {
                                                                           : text_width(v, PH_TX_SMALL + 1, 600, 0)) +
                            12
                      : 0;
-      int dl = ds ? text_wrap_count(ds, W - rw - 8, 3, PH_TX_SMALL, 400, 0) : 0;
+      int dl = ds ? text_wrap_count(ds, W - rw - 8, DS_MAX, PH_TX_SMALL, 400, 0) : 0;
       float h = 22 + 20 + (dl ? 4 + dl * 17 : 0);
       if (h < 56)
         h = 56;
@@ -5260,7 +5262,7 @@ static void draw_phone(void) {
           gfx_opacity_push(0.4f);
         text_draw(lb, X0, y + 11, PH_TX_BODY + 1, 600, PH_TXT, 0, W - rw - 8, ALIGN_LEFT);
         if (dl)
-          text_draw_wrapped(ds, X0, y + 34, W - rw - 8, 3, PH_TX_SMALL, 400, PH_TXT2, 0, ALIGN_LEFT, 17);
+          text_draw_wrapped(ds, X0, y + 34, W - rw - 8, DS_MAX, PH_TX_SMALL, 400, PH_TXT2, 0, ALIGN_LEFT, 17);
         if (sw)
           ph_switch(X0 + W - 48, y + h / 2, !strcmp(cur_val(o), "true"));
         else if (v)

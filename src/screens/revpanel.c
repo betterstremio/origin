@@ -196,6 +196,12 @@ static void compact(int n, char *out, size_t cap) {
   else
     snprintf(out, cap, "%d", n);
 }
+/* (a shortened number, "1.2k", takes the plain form) */
+static const char *ratings(int n) {
+  char c[16];
+  compact(n, c, sizeof c);
+  return n == 1 ? T("1 rating") : n < 1000 ? Tn("{n} ratings", n) : T1("{n} ratings", "n", c);
+}
 static void ago(int days, char *out, size_t cap) {
   if (days < 0) {
     out[0] = 0;
@@ -655,10 +661,8 @@ static void layout(void) {
   snprintf(R.scoreS, sizeof R.scoreS, "%.1f", R.rv->score);
   R.votesS[0] = 0;
   if (R.rv->scoreSrc[0]) {
-    char c[16];
-    compact(R.rv->votes, c, sizeof c);
     if (R.rv->votes > 0)
-      snprintf(R.votesS, sizeof R.votesS, "%s  \xc2\xb7  %s", T1("{n} ratings", "n", c), R.rv->scoreSrc);
+      snprintf(R.votesS, sizeof R.votesS, "%s  \xc2\xb7  %s", ratings(R.rv->votes), R.rv->scoreSrc);
     else
       snprintf(R.votesS, sizeof R.votesS, "%s", R.rv->scoreSrc);
   }
@@ -1003,10 +1007,8 @@ float revpanel_draw_score(float x, float y, float w, float score, const char *sr
   text_draw("/10", rtl ? sx - nw - 6 : sx + nw + 6, y + 30, 24, 700, WHITE_A(120), 0, 0, al); /* (out of what) */
   float bdw = revpanel_badge(sx, y + 72, 28, src, score / 10, rtl) + 10;
   {
-    char c[16];
-    compact(votes, c, sizeof c);
     if (votes > 0)
-      snprintf(vs, sizeof vs, "%s", T1("{n} ratings", "n", c));
+      snprintf(vs, sizeof vs, "%s", ratings(votes));
     else
       snprintf(vs, sizeof vs, "%s", src);
   }
@@ -1101,16 +1103,12 @@ float revpanel_draw_comment(float x, float y, float w, const RevComment *c, int 
     text_draw_wrapped(c->text, tx, by + (CM_LH - text_line_height(23)) / 2, w - 32, lines, 23, 400, body, 0, al, CM_LH);
   {
     char f[96] = "";
-    char n[16];
-    if (c->likes > 0) {
-      snprintf(n, sizeof n, "%d", c->likes);
-      snprintf(f, sizeof f, "%s", c->likes == 1 ? T("1 like") : T1("{n} likes", "n", n));
-    }
+    if (c->likes > 0)
+      snprintf(f, sizeof f, "%s", c->likes == 1 ? T("1 like") : Tn("{n} likes", c->likes));
     if (c->replies > 0) {
-      snprintf(n, sizeof n, "%d", c->replies);
       size_t l = strlen(f);
       snprintf(f + l, sizeof f - l, "%s%s", l ? "  \xc2\xb7  " : "",
-               c->replies == 1 ? T("1 reply") : T1("{n} replies", "n", n));
+               c->replies == 1 ? T("1 reply") : Tn("{n} replies", c->replies));
     }
     float fy = by + lines * CM_LH + 10, bh = text_line_height(20) - 4, bw = badge_w(bh, c->from);
     revpanel_badge(tx, fy + 2, bh, c->from, 0.8f, rtl); /* where it was written */
