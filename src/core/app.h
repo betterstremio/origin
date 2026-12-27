@@ -204,6 +204,7 @@ int app_search_ok(void); /* the Mac menu's Search can open now */
 void app_menu_search(void); /* ... and opens it */
 #endif
 void app_profile_pic(float x, float y, float D, float r); /* the profile in use: its picture, or colour + initial */
+void app_caret_draw(float x, float cy, uint32_t c); /* the small down caret beside it */
 int profpanel_open(void); /* the profile menu out of the picture (screens/profpanel.c); 0 when it cannot open */
 float profpanel_k(void); /* 0 closed .. 1 open: the bar leaves its picture to the menu meanwhile */
 int profpanel_is_open(void);
