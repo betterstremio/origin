@@ -546,6 +546,7 @@ static void card_art(const char *src, float x, float y, float w, float h, float 
     tex = img_get_shaped(src, (int)w, (int)h, r, fit);
   if (!src || !*src) {
     ph_surface(x, y, w, h, r);
+    *shown = -1; /* (its name in the picture's place) */
     fill_art(1); /* (nothing to wait for) */
     return;
   }

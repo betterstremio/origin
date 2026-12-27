@@ -807,6 +807,11 @@ static void draw_page(void) {
                               "import show here too."),
                       SB_W / 2, ey + 36, SB_W - 2 * PH_M - 16, 4, PH_TX_BODY, 400, PH_TXT2, 0, ALIGN_CENTER, 0);
     y = ey + 160;
+  } else if (kind == 2 && board_col_note()) {
+    float ey = y0 + th + 120;
+    text_draw_wrapped(board_col_note(), SB_W / 2, ey, SB_W - 2 * PH_M - 16, 4, PH_TX_BODY, 600, PH_TXT, 0, ALIGN_CENTER,
+                      0);
+    y = ey + 160;
   } else if (!nr || board_ph_waiting(kind)) {
     phone_pending();
     for (int i = 0; i < 3; i++) {

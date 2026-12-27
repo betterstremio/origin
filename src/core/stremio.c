@@ -1302,7 +1302,11 @@ int sb_source_def(const char *addonId, const char *baseUrl, const char *type, co
     addon_extra_add(ex, sizeof ex, "genre", genre);
   if (cat) {
     const char *nm = js_str(cat, "name", "");
-    snprintf(t2, sizeof t2, "%s · %s", *nm ? nm : title, type_label(js_str(cat, "type", type)));
+    char t3[300];
+    int k = snprintf(t3, sizeof t3, "%s · %s", *nm ? nm : title, type_label(js_str(cat, "type", type)));
+    if (*genre && k > 0 && k < (int)sizeof t3) /* (a tile can have several genres of one catalogue) */
+      snprintf(t3 + k, sizeof t3 - (size_t)k, " · %s", genre);
+    copy_str(t2, sizeof t2, t3);
     title = t2;
   }
   cat_def(d, ad, cat ? js_str(cat, "type", type) : type, cat ? js_str(cat, "id", catalog) : catalog, ex,
@@ -1474,11 +1478,30 @@ static ItemList *list_from_metas(const cJSON *metas, const char *type, int max) 
 }
 typedef struct {
   char url[ADDON_URL_MAX + 256], type[16], key[ADDON_URL_MAX + 270];
-  int n, nocache, noAnime;
+  int n, nocache, noAnime, brief; /* brief: the kept copy holds far fewer than are wanted now */
   void (*cb)(ItemList *, int, void *);
   void *ud;
   char *cachedJson;
 } CatReq;
+/* A catalogue that had titles now answers with none. Many addons do so for a moment when their own source fails, so it
+   is believed the second time, ten minutes later or more; until then the kept copy stays. n: the titles it has now */
+static int cat_emptied(const char *url, int n) {
+  char k[ADDON_URL_MAX + 270], cp[1200];
+  size_t len;
+  snprintf(k, sizeof k, "cae:%s", url);
+  unsigned char *t = cache_read(k, 0, &len);
+  int marked = t && *t == '1';
+  free(t);
+  if (n) {
+    if (marked)
+      cache_write(k, (const unsigned char *)"0", 1);
+    return 0;
+  }
+  if (marked)
+    return !cache_file(k, 600, cp, sizeof cp);
+  cache_write(k, (const unsigned char *)"1", 1);
+  return 0;
+}
 static void exclude_anime(ItemList *l) {
   int n = 0;
   for (int i = 0; i < l->n; i++)
@@ -1492,8 +1515,11 @@ static void cat_answer(const CatReq *r, ItemList *l, int cached) {
       r->cb(NULL, 0, r->ud);
     return;
   }
-  if (r->noAnime)
+  if (r->noAnime) {
+    int n = l->n;
     exclude_anime(l);
+    l->total -= n - l->n; /* (more than n: the answer had titles this list has no room for) */
+  }
   r->cb(l, cached, r->ud);
 }
 static void on_catalog(int st, const unsigned char *b, size_t len, void *ud) {
@@ -1528,6 +1554,8 @@ static void on_catalog(int st, const unsigned char *b, size_t len, void *ud) {
       cJSON_AddStringToObject(o, "logo", it->logo);
       cJSON_AddStringToObject(o, "description", it->description);
       cJSON_AddStringToObject(o, "metaLine", it->metaLine);
+      if (!i && l->total > l->n) /* (how many there were) */
+        cJSON_AddNumberToObject(o, "of", l->total);
       if (it->anime)
         cJSON_AddBoolToObject(o, "anime", 1);
       if (it->video)
@@ -1538,7 +1566,8 @@ static void on_catalog(int st, const unsigned char *b, size_t len, void *ud) {
     cJSON_Delete(slim);
     int same = r->cachedJson && !strcmp(r->cachedJson, txt);
     char cp[1200];
-    int fresh = r->cachedJson && cache_file(r->key, 43200, cp, sizeof cp);
+    int fresh = r->cachedJson && !r->brief && cache_file(r->key, 43200, cp, sizeof cp);
+    cat_emptied(r->url, l->n);
     if (!fresh)
       cache_write(r->key, (unsigned char *)txt, strlen(txt));
     {
@@ -1564,7 +1593,9 @@ static void on_catalog(int st, const unsigned char *b, size_t len, void *ud) {
               : fresh ? "fresh copy shown"
                       : "new");
     free(txt);
-  } else if (!r->cachedJson) {
+  } else if (!r->cachedJson || (metas && cat_emptied(r->url, 0))) {
+    if (r->cachedJson)
+      cache_write(r->key, (const unsigned char *)"[]", 2);
     ItemList *l = calloc(1, sizeof *l);
     if (l && !(l->items = calloc(1, sizeof(Item)))) {
       free(l);
@@ -1604,6 +1635,10 @@ static void catalog_url(const char *url, const char *type, int n, int noAnime, v
     if (cJSON_IsArray(c) && cJSON_GetArraySize(c)) {
       ItemList *kept = list_from_metas(c, type, n);
       if (kept) {
+        int of = (int)js_num(cJSON_GetArrayItem(c, 0), "of", 0), has = cJSON_GetArraySize(c);
+        if (of > kept->total)
+          kept->total = of;
+        r->brief = of > has && has * 2 < n;
         r->cachedJson = (char *)t;
         cat_answer(r, kept, 1);
       } else /* no memory for the kept copy: the request goes out as if there were none */
@@ -1614,7 +1649,7 @@ static void catalog_url(const char *url, const char *type, int n, int noAnime, v
   }
   /* a copy under 12 h old is the answer (on_catalog would neither show nor keep a newer one); past that, the addon's
      own cacheMaxAge: a copy younger than that is. No request */
-  if (r->cachedJson) {
+  if (r->cachedJson && !r->brief) {
     char hk[ADDON_URL_MAX + 270], cp[1200];
     int fresh = cache_file(r->key, 43200, cp, sizeof cp);
     long age = 0;
@@ -1677,7 +1712,7 @@ static void on_page(int st, const unsigned char *b, size_t len, void *ud) {
   int more = cJSON_IsBool(hm) ? cJSON_IsTrue(hm) : -1;
   if (st == 200 && !j)
     fprintf(stderr, "[addon] a catalog page that is not JSON\n");
-  ItemList *l = st == 200 || st == 404 ? list_from_metas(metas, r->type, 200) : NULL;
+  ItemList *l = st == 200 || st == 404 ? list_from_metas(metas, r->type, 1000) : NULL;
   if (l && r->noAnime)
     exclude_anime(l);
   r->cb(l, more, r->ud);
