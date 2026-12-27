@@ -363,6 +363,7 @@ static int prepare_language_picker(const Setting *o, int all) {
   return 1;
 }
 static const Opt PVSIZE[] = { { "small", "Small" }, { "large", "Large" } };
+static const Opt PVREADY[] = { { "off", "Off" }, { "third", "A third" }, { "all", "All of them" } };
 static const Opt SEEK[] = { { "5", "5s" }, { "10", "10s" }, { "15", "15s" }, { "20", "20s" }, { "30", "30s" } };
 static const Opt DTSM[] = {
   { "auto", "Auto" }, { "convert", "Convert" }, { "off", "Off" }
@@ -515,7 +516,7 @@ static Setting prefBase[PB_N], prefS[PB_N], autoBase[AB_N], autoS[AB_N];
 #define MAXROWS MAX_ADDON_ROWS
 /* one array per line: a change to one array's size touches only its own line, so pull requests that each add a row to a
    different category do not conflict here */
-static Setting playBase[23], playS[24]; /* (and the Trailer row) */
+static Setting playBase[24], playS[25]; /* (and the Trailer row) */
 static Setting subsS[16];
 static Setting audS[5];
 static Setting
@@ -1792,8 +1793,10 @@ static void play_layout(void) {
       playS[n++] = playBase[10];
     if (i == 0 && seek_preview_available())
       playS[n++] = playBase[16];
-    if (i == 0 && seek_preview_available() && !strcmp(store_get("seekPreview", "false"), "true"))
+    if (i == 0 && seek_preview_available() && !strcmp(store_get("seekPreview", "false"), "true")) {
       playS[n++] = playBase[22]; /* how large they are, right under them while they are on */
+      playS[n++] = playBase[23]; /* and whether the film waits for them */
+    }
     if (i == 1)
       playS[n++] = playBase[8]; /* skip intro by itself: beside the next episode's */
     if (i == 2 && !form_touch())
@@ -2029,6 +2032,9 @@ static void build(void) {
   set_s(&playBase[22], "seekPreviewSize", "Preview size",
         "Large: the scene in the middle of the screen, with the ones before and after it", PVSIZE, 2, "small");
   playBase[22].sub = 1;
+  set_s(&playBase[23], "seekPreviewReady", "Prepare previews before playing",
+        "The film waits, a minute at most, while they are made. Play now starts it at once", PVREADY, 3, "off");
+  playBase[23].sub = 1;
   set_s(&playBase[1], "bingeWatch", "Auto-play next episode", "When an episode ends, the next one starts", OO, 2,
         "true");
   set_s(&playBase[8], "autoSkipIntro", "Skip intros by themselves",
@@ -2983,10 +2989,10 @@ static int keep_ds(const Setting *o) {
          !strcmp(o->k, "autoBestMode") || !strcmp(o->k, "autoBestWait") || !strcmp(o->k, "__bestLang") ||
          !strcmp(o->k, "autoBestOrder") || !strcmp(o->k, "autoAddonOrder") || !strcmp(o->k, "prefRes") ||
          !strcmp(o->k, "prefQuality") || !strcmp(o->k, "prefStreamType") || !strcmp(o->k, "bgPreview") ||
-         !strcmp(o->k, "__tmdbKey") || !strncmp(o->k, "__tmdb", 6) ||
+         !strcmp(o->k, "seekPreviewReady") || !strcmp(o->k, "__tmdbKey") || !strncmp(o->k, "__tmdb", 6) ||
          (!strcmp(o->k, "homeLayout") && !strcmp(store_get("homeLayout", "cinematic"), "combined"));
 } /* (bgPreview: its warning about rate limits has to be read; the TMDB key: how to add it; the combined Home: its name
-     does not say what it does) */
+     does not say what it does; the seek previews made first: that the film waits, and for how long) */
 static int ds_lines(const Setting *o) {
   if (!o->ds[0] || !keep_ds(o))
     return 0;

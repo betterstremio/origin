@@ -114,3 +114,11 @@ The large layout (Preview size > Large) works the same way with pictures of 480x
 apart: the chosen one first and, where the seek rests, the ones a press before and after. The pictures made ahead are the
 same small ones; one stands in for a place until its large one is there. All it keeps of a film is at most 38 pictures
 (30 of 62 KB and 8 of 380 KB, 5 MB) and three textures (1 MB). The small layout: 2.4 MB and one of 62 KB.
+
+With **Prepare previews before playing** on, the film loads, is paused at its first picture and waits behind the loading
+screen while those same 30 pictures (or a third of them, every third place first) are made one after the other. "Play now"
+ends the wait, and so do 60 s in all, 12 s without a new picture, three failures in a row, no memory, a file the library does
+not know, and the film's own loading standing still for 10 s with less than 5 s of it ahead (`sp_prep_state`,
+`sp_film_loads`). Only the first film of an opening waits: not the next episode, another source or a retry, nor a watch
+party, a film sent from a phone or a stream without previews. A film that fails while it waits is loaded once more without
+the wait. The log says how long it was, how many were made and why it ended.

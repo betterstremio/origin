@@ -4,5 +4,11 @@
   "Preview size": "حجم المعاينات",
   "Small": "صغير",
   "Large": "كبير",
-  "Large: the scene in the middle of the screen, with the ones before and after it": "كبير: المشهد في وسط الشاشة، ومعه المشهدان السابق والتالي"
+  "Large: the scene in the middle of the screen, with the ones before and after it": "كبير: المشهد في وسط الشاشة، ومعه المشهدان السابق والتالي",
+  "Prepare previews before playing": "تجهيز المعاينات قبل التشغيل",
+  "The film waits, a minute at most, while they are made. Play now starts it at once": "ينتظر الفيلم دقيقة على الأكثر ريثما تُجهَّز. «شغّل الآن» يبدأه فورًا",
+  "A third": "الثلث",
+  "Preparing seek previews: {n} of {total}": "تجهيز المعاينات: {n} من {total}",
+  "Play now": "شغّل الآن",
+  "All of them": "كلها"
 }

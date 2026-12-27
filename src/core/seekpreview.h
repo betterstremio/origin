@@ -86,6 +86,63 @@ static inline int sp_ahead_next(unsigned made, double at, double length) {
   return best;
 }
 
+/* Settings > Playback > Prepare previews before playing (#648): the film waits, loaded and paused, until these many are
+   made: all of them, or a third, itself spread over the whole film. They are made without a pause between them, still
+   one at a time. The wait ends early after this long in all (ms), this long without a new one (reading the index and
+   one picture may take 10.5 s) or this many failures one after the other. */
+#define SP_PREP_MS 60000
+#define SP_PREP_STUCK_MS 12000
+#define SP_PREP_FAILS 3
+enum { SP_PREP_OFF, SP_PREP_THIRD, SP_PREP_ALL }; /* the setting */
+enum { SP_PREP_WAIT, SP_PREP_DONE, SP_PREP_NONE, SP_PREP_FAILED, SP_PREP_STUCK, SP_PREP_TIME };
+/* The next one to make while the film waits: every third, from the second on, then those between; -1 when none is left
+ */
+static inline int sp_prep_next(unsigned made, double length) {
+  static const int from[] = { 1, 0, 2 };
+  for (int i = 0; i < 3; i++)
+    for (int k = from[i]; k < SP_AHEAD; k += 3)
+      if (!(made >> k & 1) && sp_ahead_place(k, length) >= 0)
+        return k;
+  return -1;
+}
+/* How many the film waits for */
+static inline int sp_prep_goal(int share, double length) {
+  int n = 0;
+  while (sp_ahead_place(n, length) >= 0)
+    n++;
+  return share == SP_PREP_ALL || n < 2 ? n : (n + 1) / 3;
+}
+/* Whether the wait is over, and why. left: one is being made or is still to be tried; never: this film, or this device
+   now, can have none; ms: since the wait began; quietMs: since the last new picture */
+static inline int sp_prep_state(int done, int goal, int left, int never, int fails, unsigned ms, unsigned quietMs) {
+  return never                         ? SP_PREP_NONE
+         : done >= goal || !left       ? SP_PREP_DONE
+         : fails >= SP_PREP_FAILS      ? SP_PREP_FAILED
+         : ms >= SP_PREP_MS            ? SP_PREP_TIME
+         : quietMs >= SP_PREP_STUCK_MS ? SP_PREP_STUCK
+                                       : SP_PREP_WAIT;
+}
+/* The film's own loading goes first: no picture is made with less than SP_FILM_S seconds of it ahead, and when it then
+   does not grow for SP_FILM_STALL_S (a server that gives one connection only) the film is not made to wait any more */
+#define SP_FILM_S 5
+#define SP_FILM_STALL_S 10
+enum { SP_FILM_OK, SP_FILM_LOW, SP_FILM_STALLED };
+typedef struct {
+  double at, ahead; /* when what is loaded last grew, and how much there was (at 0: enough) */
+} SpLoad;
+/* ahead: the seconds loaded past the place, 0 or less where the platform does not say; left: the seconds to the end */
+static inline int sp_film_loads(SpLoad *f, double now, double ahead, double left) {
+  if (ahead <= 0 || ahead >= SP_FILM_S || ahead >= left - 1) {
+    f->at = 0;
+    return SP_FILM_OK;
+  }
+  if (!f->at || ahead > f->ahead + .2) {
+    f->at = now;
+    f->ahead = ahead;
+  }
+  return now - f->at >= SP_FILM_STALL_S ? SP_FILM_STALLED : SP_FILM_LOW;
+}
+
 /* The scene (its second) of the place `side` presses of `step` seconds from `t` in a film of `len` seconds; -1 where
    there is none, or it is the one of `t` itself */
 static inline int sp_scene(double t, int side, int step, double len) {
@@ -118,6 +175,11 @@ void seek_preview_warm(const char *url);
 /* Makes the next picture ahead of a seek, if it is time for one; to be called now and then while the film plays with
    enough of it buffered. `at` is the place it is at. */
 void seek_preview_ahead(const char *url, double at, double length);
+/* Called every frame while the film waits for its pictures: makes the next one (not while `hold`) and tells how far it
+   is, of how many; SP_PREP_WAIT until the wait is over. seek_preview_prepared ends it: with `goOn` the rest are made
+   while the film plays (seek_preview_ahead), else none. */
+int seek_preview_prepare(const char *url, double length, int share, int hold, int *done, int *goal);
+void seek_preview_prepared(int goOn);
 /* The film is closed, or another one comes: its connection and index go. */
 void seek_preview_end(void);
 /* A new play: the log lines below may be written again. */
@@ -161,6 +223,17 @@ static inline void seek_preview_ahead(const char *url, double at, double length)
   (void)url;
   (void)at;
   (void)length;
+}
+static inline int seek_preview_prepare(const char *url, double length, int share, int hold, int *done, int *goal) {
+  (void)url;
+  (void)length;
+  (void)share;
+  (void)hold;
+  *done = *goal = 0;
+  return SP_PREP_NONE;
+}
+static inline void seek_preview_prepared(int goOn) {
+  (void)goOn;
 }
 static inline void seek_preview_end(void) {}
 static inline void seek_preview_begin(void) {}

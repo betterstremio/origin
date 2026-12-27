@@ -21,7 +21,7 @@ static struct {
   int pvWarm;
   double pvAt;
 } P;
-static const char *setting, *size;
+static const char *setting, *size, *ready;
 static int buffering, touch, settings_reads, freeMb = 300;
 __attribute__((unused)) static int plat_mem_free_mb(void) {
   return freeMb;
@@ -64,6 +64,8 @@ enum { VID_BUFFERING = 1, VID_PLAYING = 2 };
 static const char *store_get(const char *k, const char *fallback) {
   if (!strcmp(k, "seekPreviewSize"))
     return size ? size : fallback;
+  if (!strcmp(k, "seekPreviewReady"))
+    return ready ? ready : fallback;
   if (!strcmp(k, "seekStep"))
     return fallback;
   ++settings_reads;
@@ -152,8 +154,55 @@ static void scene_checks(void) {
   puts("seek previews: the scenes of the large layout OK");
 }
 
+/* the film waits for its previews: which ones, how many, and when it does not wait any longer */
+static void prepare_checks(void) {
+  for (double len = 10; len < 9000; len += 47) {
+    int n = 0, third = sp_prep_goal(SP_PREP_THIRD, len), last = -1;
+    unsigned made = 0;
+    while (sp_ahead_place(n, len) >= 0)
+      n++;
+    assert(sp_prep_goal(SP_PREP_ALL, len) == n && third <= n && !third == !n);
+    for (int i = 0; i < n; i++) {
+      int k = sp_prep_next(made, len);
+      assert(k >= 0 && k < n && !(made >> k & 1));
+      if (i && i < third) /* a third of them: every third one, so they are all over the film */
+        assert(k == last + 3);
+      if (i == third - 1)
+        assert(k >= n - 3 && k < n);
+      made |= 1u << k;
+      last = k;
+    }
+    assert(sp_prep_next(made, len) == -1 && sp_prep_next(~0u, len) == -1);
+  }
+  assert(sp_prep_goal(SP_PREP_THIRD, 7200) == 10 && sp_prep_goal(SP_PREP_ALL, 7200) == 30);
+  assert(sp_prep_goal(SP_PREP_THIRD, 1320) == 7 && sp_prep_goal(SP_PREP_ALL, 1320) == 22);
+  assert(!sp_prep_goal(SP_PREP_ALL, 0) && !sp_prep_goal(SP_PREP_ALL, 20)); /* nothing to wait for */
+
+  assert(sp_prep_state(0, 10, 1, 0, 0, 0, 0) == SP_PREP_WAIT);
+  assert(sp_prep_state(10, 10, 1, 0, 0, 0, 0) == SP_PREP_DONE);
+  assert(sp_prep_state(28, 30, 0, 0, 1, 0, 0) == SP_PREP_DONE); /* (two came to nothing: there are no others) */
+  assert(sp_prep_state(0, 10, 1, 1, 0, 0, 0) == SP_PREP_NONE);
+  assert(sp_prep_state(4, 10, 1, 0, SP_PREP_FAILS - 1, 0, 0) == SP_PREP_WAIT);
+  assert(sp_prep_state(4, 10, 1, 0, SP_PREP_FAILS, 0, 0) == SP_PREP_FAILED);
+  assert(sp_prep_state(4, 10, 1, 0, 0, SP_PREP_MS - 1, SP_PREP_STUCK_MS - 1) == SP_PREP_WAIT);
+  assert(sp_prep_state(4, 10, 1, 0, 0, SP_PREP_MS, 0) == SP_PREP_TIME);
+  assert(sp_prep_state(4, 10, 1, 0, 0, SP_PREP_STUCK_MS, SP_PREP_STUCK_MS) == SP_PREP_STUCK);
+  assert(SP_PREP_STUCK_MS > SP_OPEN_MS + SP_BUDGET_MS); /* the first one: the index, then a picture */
+
+  /* the film's own loading goes first */
+  SpLoad f = { 0, 0 };
+  assert(sp_film_loads(&f, 100, 30, 5000) == SP_FILM_OK && sp_film_loads(&f, 101, 0, 5000) == SP_FILM_OK);
+  assert(sp_film_loads(&f, 102, 1, 5000) == SP_FILM_LOW && sp_film_loads(&f, 111, 1.1, 5000) == SP_FILM_LOW);
+  assert(sp_film_loads(&f, 111.5, 2, 5000) == SP_FILM_LOW); /* (it grew) */
+  assert(sp_film_loads(&f, 121, 2, 5000) == SP_FILM_LOW && sp_film_loads(&f, 121.5, 2, 5000) == SP_FILM_STALLED);
+  assert(sp_film_loads(&f, 122, SP_FILM_S, 5000) == SP_FILM_OK && sp_film_loads(&f, 140, 2, 5000) == SP_FILM_LOW);
+  assert(sp_film_loads(&f, 200, 2, 2.5) == SP_FILM_OK); /* (all there is to the end) */
+  puts("seek previews: what the film waits for, and when it stops waiting OK");
+}
+
 int main(void) {
   budget_checks();
+  prepare_checks();
   scene_checks();
   P.type = "movie";
   P.open = P.started = 1;
@@ -334,6 +383,17 @@ int main(void) {
     preview_ahead();
   }
   assert(aheads == 2);
+  /* a phone makes none by itself, but those that were to be ready before the film, it goes on with */
+  setting = "true";
+  P.isP2p = 0;
+  touch = 1;
+  for (int i = 0; i < 3; i++) {
+    ready = i == 0 ? "off" : i == 1 ? "third" : "all";
+    assert(prep_share() == (i == 0 ? SP_PREP_OFF : i == 1 ? SP_PREP_THIRD : SP_PREP_ALL));
+    clock_s += 2;
+    preview_ahead();
+  }
+  assert(aheads == 4);
   puts("seek previews: pictures are made ahead only while the film plays with enough buffered OK");
 #endif
 }

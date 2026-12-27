@@ -4,5 +4,11 @@
   "Preview size": "Grootte van de voorbeelden",
   "Small": "Klein",
   "Large": "Groot",
-  "Large: the scene in the middle of the screen, with the ones before and after it": "Groot: de scène midden op het scherm, met de vorige en de volgende ernaast"
+  "Large: the scene in the middle of the screen, with the ones before and after it": "Groot: de scène midden op het scherm, met de vorige en de volgende ernaast",
+  "Prepare previews before playing": "Voorbeelden klaarzetten voor het afspelen",
+  "The film waits, a minute at most, while they are made. Play now starts it at once": "De film wacht, hoogstens een minuut, terwijl ze worden gemaakt. Nu afspelen start hem meteen",
+  "A third": "Een derde",
+  "Preparing seek previews: {n} of {total}": "Voorbeelden voorbereiden: {n} van {total}",
+  "Play now": "Nu afspelen",
+  "All of them": "Allemaal"
 }

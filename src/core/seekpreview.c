@@ -25,6 +25,7 @@ typedef struct {
   int calls, bytes;
   int limit;            /* the budget that stopped a read (SP_LIM_*) */
   int fail, status, http; /* a read the server or network failed (fail 1), or answered oddly (2) */
+  int never; /* short memory, or no library: the next one would not come either */
   int big; /* the size of the picture: the large layout's, or the small one */
   unsigned char rgb[];
 } Request;
@@ -40,6 +41,10 @@ static Uint32 changed, launched, shownAt, began;
 static Request *kept[SP_AHEAD + SP_RECENT]; /* this film's pictures: those made ahead, then the last ones of seeks */
 static int recent; /* where the next one of a seek goes */
 static unsigned made; /* the pictures made ahead, or being made (a bit each; all of them: no more are to be made) */
+static struct {
+  int on, fails, never; /* fails: one after the other */
+  Uint32 began, last; /* last: when the last new one came */
+} prep; /* the film waits for its pictures (seek_preview_prepare) */
 static GLuint texture;
 static int large, shownBig; /* the layout asked for last; the size of the picture shown */
 static struct {
@@ -228,10 +233,13 @@ static int film_open(Request *r) {
   int mb = plat_mem_free_mb();
   if (!sp_memory_ok(mb, SP_OPEN_MB)) {
     seek_preview_note("mem", "preview skipped: %d MB free, needs %d MB", mb, SP_OPEN_MB);
+    r->never = 1;
     return 0;
   }
-  if (!(S.url = strdup(r->url)) || !film_load())
+  if (!(S.url = strdup(r->url)) || !film_load()) {
+    r->never = 1;
     return 0;
+  }
   r->opening = 1;
   S.r = r;
   S.file = ((SpOpen)dlsym(S.lib, "sp_open_v2"))(read_part, NULL);
@@ -250,12 +258,14 @@ static int film_open(Request *r) {
 }
 static void film_picture(Request *r) {
   int mb = plat_mem_free_mb(), need = S.need(S.file) + SP_LEAVE_MB;
+  r->never = 1;
   if (r->slot >= 0 && !sp_memory_ok(mb, need + SP_LEAVE_MB))
     return; /* (one nobody has asked for yet leaves more) */
   if (!sp_memory_ok(mb, need)) {
     seek_preview_note("mem", "preview skipped: %d MB free, this film needs %d MB", mb, need);
     return;
   }
+  r->never = 0;
   S.r = r;
   r->ok = r->big ? S.sized(S.file, r->second, SP_BIG_WIDTH, SP_BIG_HEIGHT, r->rgb) : S.frame(S.file, r->second, r->rgb);
   report(r, S.why());
@@ -334,15 +344,20 @@ static Request *take(void) {
 }
 static void keep(Request *r) {
   if (!r || !r->ok) {
-    if (r && r->slot >= 0)
+    if (r && r->slot >= 0 && prep.on) { /* (one of many while the film waits for them: that place is passed over) */
+      prep.fails++;
+      prep.never |= r->never;
+    } else if (r && r->slot >= 0)
       made = ~0u; /* little memory, or a slow server: this film is let be */
     free(r);
     return;
   }
   int i = r->slot;
-  if (i >= 0)
+  if (i >= 0) {
     made |= 1u << i;
-  else {
+    prep.fails = 0;
+    prep.last = SDL_GetTicks();
+  } else {
     i = SP_AHEAD + recent;
     recent = (recent + 1) % SP_RECENT;
   }
@@ -386,6 +401,7 @@ void seek_preview_end(void) {
     kept[i] = NULL;
   }
   made = 0;
+  memset(&prep, 0, sizeof prep);
   if (!b)
     film_close();
 }
@@ -409,6 +425,37 @@ void seek_preview_ahead(const char *url, double at, double length) {
   made |= 1u << k;
   launched = now;
   launch(url, sp_ahead_place(k, length), k);
+}
+int seek_preview_prepare(const char *url, double length, int share, int hold, int *done, int *goal) {
+  *done = 0;
+  *goal = sp_prep_goal(share, length);
+  if (!url || !by_http(url) || !seek_preview_available())
+    return SP_PREP_NONE;
+  Uint32 now = SDL_GetTicks();
+  if (!prep.on) {
+    prep.on = warmed = 1;
+    prep.fails = prep.never = 0;
+    prep.began = prep.last = now;
+  }
+  keep(take());
+  for (int k = 0; k < SP_AHEAD; k++)
+    *done += kept[k] != NULL;
+  pthread_mutex_lock(&lock);
+  int working = busy, none = hopeless == film;
+  pthread_mutex_unlock(&lock);
+  int k = sp_prep_next(made, length), st = sp_prep_state(*done, *goal, working || k >= 0, none || prep.never,
+                                                         prep.fails, now - prep.began, now - prep.last);
+  if (st == SP_PREP_WAIT && !working && !hold && k >= 0) {
+    made |= 1u << k;
+    launched = now;
+    launch(url, sp_ahead_place(k, length), k);
+  }
+  return st;
+}
+void seek_preview_prepared(int goOn) {
+  prep.on = 0;
+  if (!goOn)
+    made = ~0u;
 }
 
 static GLuint upload(const Request *r) {

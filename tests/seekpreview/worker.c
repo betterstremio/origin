@@ -161,6 +161,74 @@ static void large_checks(const char *url) {
   seek_preview_end();
   assert(!ready && textures - had == freed - gone && !S.file && !open_conns);
 }
+/* one frame of the wait before a film, with the worker done with what the last one began */
+static int prepare(const char *url, int share, int hold, int *done, int *goal) {
+  wait_done();
+  ticks += 16;
+  return seek_preview_prepare(url, 340, share, hold, done, goal); /* (6 places; the clip has pictures for 2 of them) */
+}
+static void prepare_checks(const char *url) {
+  int done, goal, count;
+  movie = "ahead.mkv";
+  assert(prepare("file:///x", SP_PREP_ALL, 0, &done, &goal) == SP_PREP_NONE && goal == 6);
+  /* one after the other with no pause between them, every third place first; not while the film needs the line */
+  count = reads;
+  assert(prepare(url, SP_PREP_ALL, 1, &done, &goal) == SP_PREP_WAIT && !running() && reads == count);
+  assert(prepare(url, SP_PREP_ALL, 0, &done, &goal) == SP_PREP_WAIT && jobAt == 90 && !done);
+  assert(prepare(url, SP_PREP_ALL, 0, &done, &goal) == SP_PREP_WAIT && jobAt == 270 && done == 1);
+  /* a place with no picture is passed over, and the wait goes on */
+  assert(prepare(url, SP_PREP_ALL, 0, &done, &goal) == SP_PREP_WAIT && jobAt == 30 && done == 1 && prep.fails == 1);
+  assert(prepare(url, SP_PREP_ALL, 0, &done, &goal) == SP_PREP_WAIT && done == 2 && !prep.fails);
+  int st = SP_PREP_WAIT;
+  for (int i = 0; i < 9 && st == SP_PREP_WAIT; i++)
+    st = prepare(url, SP_PREP_ALL, 0, &done, &goal);
+  assert(st == SP_PREP_DONE || st == SP_PREP_FAILED);
+  assert(done == 2);
+  wait_done();
+  seek_preview_prepared(0);
+  count = reads;
+  ticks += SP_AHEAD_MS;
+  seek_preview_ahead(url, 80, 340);
+  assert(!running() && reads == count); /* (no more while it plays) */
+  seek_preview_end();
+  /* "Play now": the rest while the film plays, at its own pace */
+  assert(prepare(url, SP_PREP_ALL, 0, &done, &goal) == SP_PREP_WAIT && jobAt == 90);
+  seek_preview_prepared(1);
+  wait_done();
+  seek_preview_ahead(url, 10, 120);
+  assert(kept[1] && !running());
+  ticks += SP_AHEAD_MS;
+  seek_preview_ahead(url, 10, 120);
+  assert(jobAt == 30);
+  wait_done();
+  seek_preview_end();
+  /* nobody waits where there is no memory for it, for a film the library does not know, or when nothing comes */
+  memory = 55;
+  assert(prepare(url, SP_PREP_THIRD, 0, &done, &goal) == SP_PREP_WAIT && goal == 2);
+  assert(prepare(url, SP_PREP_THIRD, 0, &done, &goal) == SP_PREP_NONE);
+  memory = 512;
+  seek_preview_end();
+  movie = "OpenGL/gl.h";
+  assert(prepare(url, SP_PREP_THIRD, 0, &done, &goal) == SP_PREP_WAIT);
+  assert(prepare(url, SP_PREP_THIRD, 0, &done, &goal) == SP_PREP_NONE);
+  seek_preview_end();
+  movie = "ahead.mkv";
+  refuse = 1;
+  for (int i = 0; i < SP_PREP_FAILS; i++)
+    assert(prepare(url, SP_PREP_ALL, 0, &done, &goal) == SP_PREP_WAIT);
+  assert(prepare(url, SP_PREP_ALL, 0, &done, &goal) == SP_PREP_FAILED);
+  refuse = 0;
+  seek_preview_end();
+  blocked = 1;
+  assert(seek_preview_prepare(url, 340, SP_PREP_ALL, 0, &done, &goal) == SP_PREP_WAIT);
+  ticks += SP_PREP_STUCK_MS;
+  assert(seek_preview_prepare(url, 340, SP_PREP_ALL, 0, &done, &goal) == SP_PREP_STUCK);
+  seek_preview_end();
+  blocked = 0;
+  wait_done();
+  assert(!ready && !S.file && !open_conns);
+  puts("before the film: the places in turn, those passed over, and when nobody waits OK");
+}
 int main(int argc, char **argv) {
   assert(argc == 2);
   movie = argv[1];
@@ -373,6 +441,7 @@ int main(int argc, char **argv) {
   seek_preview_end();
   movie = argv[1];
   large_checks(url);
+  prepare_checks(url);
   /* not a film the library knows: asked once */
   movie = "OpenGL/gl.h"; /* (any text) */
   seek_preview_warm(url);

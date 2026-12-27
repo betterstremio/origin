@@ -4,5 +4,11 @@
   "Preview size": "Önizleme boyutu",
   "Small": "Küçük",
   "Large": "Büyük",
-  "Large: the scene in the middle of the screen, with the ones before and after it": "Büyük: sahne ekranın ortasında, önceki ve sonraki sahneler yanlarında"
+  "Large: the scene in the middle of the screen, with the ones before and after it": "Büyük: sahne ekranın ortasında, önceki ve sonraki sahneler yanlarında",
+  "Prepare previews before playing": "Önizlemeleri oynatmadan önce hazırla",
+  "The film waits, a minute at most, while they are made. Play now starts it at once": "Film, onlar hazırlanırken en fazla bir dakika bekler. Şimdi oynat hemen başlatır",
+  "A third": "Üçte biri",
+  "Preparing seek previews: {n} of {total}": "Önizlemeler hazırlanıyor: {n} / {total}",
+  "Play now": "Şimdi oynat",
+  "All of them": "Tümü"
 }

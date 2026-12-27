@@ -4,5 +4,11 @@
   "Preview size": "Größe der Vorschaubilder",
   "Small": "Klein",
   "Large": "Groß",
-  "Large: the scene in the middle of the screen, with the ones before and after it": "Groß: die Szene in der Mitte des Bildschirms, daneben die davor und die danach"
+  "Large: the scene in the middle of the screen, with the ones before and after it": "Groß: die Szene in der Mitte des Bildschirms, daneben die davor und die danach",
+  "Prepare previews before playing": "Vorschaubilder vor dem Start erstellen",
+  "The film waits, a minute at most, while they are made. Play now starts it at once": "Der Film wartet höchstens eine Minute, während sie entstehen. Jetzt abspielen startet ihn sofort",
+  "A third": "Ein Drittel",
+  "Preparing seek previews: {n} of {total}": "Vorschaubilder werden erstellt: {n} von {total}",
+  "Play now": "Jetzt abspielen",
+  "All of them": "Alle"
 }

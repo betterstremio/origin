@@ -408,6 +408,13 @@ static struct {
   int pvNoted; /* the "[seek] preview on/off" line of this play is written */
   int pvWarm; /* the index for the seek previews was asked for */
   double pvAt; /* since when the picture runs; then the last look at whether to make one more ahead */
+  struct {
+    int on, paused; /* the film, loaded, waits for its seek previews; it has been seen paused since */
+    int done, goal; /* the pictures made, and how many it waits for */
+    double t0;
+    SpLoad film;
+    float x, y, w, h; /* "Play now", where the last frame drew it (a phone's is one of PS's) */
+  } prep;
   /* the previews' large layout: its fade, the scenes before, at and after the chosen place, that place and how far it
    * is */
   Mo pvA;
@@ -745,6 +752,7 @@ static void render_tray(int fresh);
 static void tray_origin(void);
 static int play_hold_key(int down, int play);
 static void play_hold_tick(void);
+static void prep_end(const char *why, int play, int goOn);
 #if SB_WINDOWED
 static int mini_key(int k);
 static void mini_player_tick(float dt);
@@ -6948,6 +6956,11 @@ void player_key(int k, int down) {
     channel_again();
     return;
   }
+  if (P.prep.on && (k == K_OK || k == K_PLAY || k == K_PLAYPAUSE)) {
+    if (!app_key_held())
+      prep_end("Play now", 1, 1);
+    return;
+  }
   if (P.r81.on && P.started && !P.live && !P.failed && (k == K_PLAY || k == K_PLAYPAUSE) && video_pause_intent()) {
     video_play(); /* (#81: the converted stream was loaded paused, as the film was) */
     return;
@@ -8146,6 +8159,7 @@ static char pageLogo[512], pageLogoId[64];
 #if SB_WINDOWED
 static int volMuted; /* Session only: prepare() resets P even on a source change or retry. */
 #endif
+static int prepSpent; /* a film came up in this opening of the player: the next one in it does not wait (prep_holds) */
 /* local: a downloaded file, whose name is in the queue: nothing is asked for */
 static void open_title(const char *type, const char *id, int local) {
   shuffle_clear();
@@ -8159,6 +8173,7 @@ static void open_title(const char *type, const char *id, int local) {
     memset(&P, 0, sizeof P);
     best_pass_clear(); /* (Next source's passes are this opening's alone) */
     nsrcNone[0] = 0;
+    prepSpent = 0;
 #if SB_WINDOWED
     volMuted = 0;
 #endif
@@ -9399,13 +9414,18 @@ static void preview_warm(void) {
   if (seek_preview_available() && !strcmp(store_get("seekPreview", "false"), "true") && !preview_block())
     seek_preview_warm(P.url);
 }
+/* Settings > Playback > Prepare previews before playing (SP_PREP_*) */
+static int prep_share(void) {
+  const char *v = store_get("seekPreviewReady", "off");
+  return !strcmp(v, "all") ? SP_PREP_ALL : !strcmp(v, "third") ? SP_PREP_THIRD : SP_PREP_OFF;
+}
 /* Then a few pictures of the whole film are made, one now and then, while enough of it is buffered: a TV that needs two
    seconds for each has something to show while the arrows are held (#629). Not on phones and tablets: they are fast,
-   and may be on mobile data. */
+   and may be on mobile data (unless they are to be prepared before playing: the rest is made then, too). */
 #define PREVIEW_AHEAD_S 15
 static void preview_ahead(void) {
   double t = now_(), at = video_time(), d = dur();
-  if (!P.pvWarm || form_touch() || t - P.pvAt < 1)
+  if (!P.pvWarm || t - P.pvAt < 1 || (form_touch() && !prep_share()))
     return;
   P.pvAt = t;
   if (!P.open || P.closing || P.failed || P.seekT >= 0 || video_state() != VID_PLAYING ||
@@ -9413,6 +9433,92 @@ static void preview_ahead(void) {
       preview_block())
     return;
   seek_preview_ahead(P.url, at, d);
+}
+/* ---- the film waits for its seek previews (#648): loaded and paused behind its art, with their count and "Play now".
+   Only the first film of an opening does: the next episode, another source or a retry in the same player starts at
+   once. Why this one does not wait, or not any longer (NULL: it may). The words go to the log. ---- */
+static const char *prep_block(void) {
+  if (!seek_preview_available() || strcmp(store_get("seekPreview", "false"), "true"))
+    return "previews are off";
+  const char *why = preview_block();
+  if (why)
+    return why;
+  if (strncmp(P.url, "http", 4))
+    return "not a stream";
+  if (castOpen)
+    return "played from a phone";
+  if (partyapp_active())
+    return "watch party"; /* (the others would wait too) */
+#if SB_WINDOWED
+  if (mini_on())
+    return "mini player";
+#endif
+  return clip_suspect() ? "a notice clip" : NULL;
+}
+/* The wait is over: the film plays (not `play`: it stays paused), the rest of the pictures come while it does (goOn) */
+static void prep_end(const char *why, int play, int goOn) {
+  if (!P.prep.on)
+    return;
+  P.prep.on = 0;
+  prepSpent = P.pvWarm = 1;
+  P.pvAt = now_();
+  seek_preview_prepared(goOn);
+  if (play)
+    video_play();
+  fprintf(stderr, "[player] waited %.1f s for seek previews, %d of %d made: %s\n", now_() - P.prep.t0, P.prep.done,
+          P.prep.goal, why);
+}
+/* Each frame while it waits. 1: the film failed, and is loaded once more without a wait (its server may allow only one
+   connection) */
+static int prep_tick(VidState vs) {
+  if (!P.prep.on)
+    return 0;
+  if (P.failed) {
+    prep_end("failed", 0, 0);
+    return 0;
+  }
+  if (vs == VID_ERROR) {
+    prep_end("the film failed", 0, 0);
+    Stream again = P.st;
+    char vid[80];
+    snprintf(vid, sizeof vid, "%s", P.vid);
+    if (P.alt[0])
+      player_fallback(P.alt);
+    play_stream(&again, vid, P.lastPos > 5 ? P.lastPos : P.startAt);
+    return 1;
+  }
+  P.prep.paused |= vs == VID_PAUSED;
+  const char *why = prep_block();
+  if (!why && (vs == VID_ENDED || (vs == VID_PLAYING && P.prep.paused)))
+    why = "played"; /* (a media key, a phone) */
+  if (why) {
+    prep_end(why, 1, 1);
+    return 0;
+  }
+  static const char *const over[] = { "",           "enough", "none can be made", "they fail", "no new one for a while",
+                                      "long enough" };
+  double at = video_time();
+  int load = sp_film_loads(&P.prep.film, now_(), video_buffered_end() - at, dur() - at),
+      st = seek_preview_prepare(P.url, dur(), prep_share(), load != SP_FILM_OK, &P.prep.done, &P.prep.goal);
+  if (load == SP_FILM_STALLED)
+    prep_end("the film itself does not load", 1, 0);
+  else if (st != SP_PREP_WAIT)
+    prep_end(over[st], 1, st == SP_PREP_DONE || st == SP_PREP_TIME);
+  return 0;
+}
+/* The film's picture runs steadily, at its place: whether its art stays up all the same, for the previews */
+static int prep_holds(void) {
+  if (P.prep.on)
+    return 1;
+  if (prepSpent || !prep_share() || prep_block() || !sp_prep_goal(prep_share(), dur()))
+    return 0;
+  if (P.loadAt > 0) /* (paused, some TVs would never say whether they began at the saved place) */
+    return now_() - P.liveT0 < 3;
+  P.prep.on = 1;
+  P.prep.t0 = now_();
+  P.prep.goal = sp_prep_goal(prep_share(), dur());
+  video_pause();
+  return 1;
 }
 static int preview_seen(void) { /* the bar a preview belongs to is on the screen */
 #if SB_WINDOWED
@@ -9583,6 +9689,7 @@ static void sleep_timer_tick(void) {
   if (what == SLEEP_NOW && P.open && !P.closing) {
     P.prompt.autoN = 0; /* (no next episode by itself over a paused film) */
     P.endGoAt = 0;
+    prep_end("the sleep timer", 0, 1);
     if (!paused()) {
       video_pause();
       save_progress(1);
@@ -9803,6 +9910,8 @@ void player_tick(float dt) {
     fprintf(stderr, "[player] live channel: %d MB free, this app %d MB (swap %d MB), %.0f s ahead\n",
             plat_mem_free_mb(), rss, swp, video_buffered_end() - video_time());
   }
+  if (prep_tick(video_state()))
+    return;
   vs = video_state(); /* (one snapshot for #81 and the error handling below) */
   if (r81_tick(vs))
     return;
@@ -9932,8 +10041,10 @@ void player_tick(float dt) {
       P.steadyAt = 0;
     else if (!P.steadyAt)
       P.steadyAt = now_();
-    if ((P.steadyAt && now_() - P.steadyAt > 0.35) || now_() - P.liveT0 > 15) {
-      P.live = 1;
+    /* (a film that is to wait is paused at once: its sound is not heard behind the art) */
+    if (!(steady && prep_holds()) && !P.prep.on &&
+        ((P.steadyAt && now_() - P.steadyAt > 0.35) || now_() - P.liveT0 > 15)) {
+      P.live = prepSpent = 1;
       pg_ask();
       fprintf(stderr, "[player] picture running after %.1f s\n", now_() - P.liveT0);
       say_resume();
@@ -10218,7 +10329,7 @@ static const char *trailer_name(void) {
 /* ---- a phone's loading and failure screens: a Back chevron always, and when a stream failed (or loading takes long)
    buttons in place of the TV's key hints: try the next source, choose another one from the list, try this one again.
    draw_art lays them out and keeps the rectangles; ph_start_touch reads them ---- */
-enum { PSB_NONE, PSB_NEXT, PSB_SRC, PSB_RETRY, PSB_BACK };
+enum { PSB_NONE, PSB_NEXT, PSB_SRC, PSB_RETRY, PSB_BACK, PSB_PLAY };
 static struct {
   struct {
     float x, y, w, h;
@@ -10226,6 +10337,11 @@ static struct {
   } b[4], back;
   int n, down;
 } PS;
+/* The wait is said once it has lasted a moment: where no picture can be made it is over by then */
+#define PREP_SHOWS_S .3
+static int prep_shown(void) {
+  return P.prep.on && now_() - P.prep.t0 > PREP_SHOWS_S;
+}
 static int ps_wanted(int *ids) {
   int n = 0, src = !P.isTrailer && strcmp(P.type, "other") && !one_source();
   if (P.failed) {
@@ -10237,12 +10353,19 @@ static int ps_wanted(int *ids) {
       ids[n++] = PSB_SRC;
     if (P.st.url[0])
       ids[n++] = PSB_RETRY;
-  } else if (src && !P.live && now_() - P.openedAt > 8)
-    ids[n++] = PSB_SRC; /* a long wait: the list is one tap away */
+  } else {
+    if (prep_shown())
+      ids[n++] = PSB_PLAY;
+    if (src && !P.live && now_() - P.openedAt > 8)
+      ids[n++] = PSB_SRC; /* a long wait: the list is one tap away */
+  }
   return n;
 }
 static const char *ps_label(int id) {
-  return id == PSB_NEXT ? T("Try the next source") : id == PSB_SRC ? T("Choose another source") : T("Try again");
+  return id == PSB_NEXT   ? T("Try the next source")
+         : id == PSB_SRC  ? T("Choose another source")
+         : id == PSB_PLAY ? T("Play now")
+                          : T("Try again");
 }
 /* the buttons' widths, and whether they go in a column: a row that does not fit between the screen's sides (less its
    margins and insets) stacks, every button as wide as the widest, none wider than the space */
@@ -10301,10 +10424,13 @@ static void ps_draw(void) {
   gfx_circle(PS.back.x + 24 * d, PS.back.y + 24 * d, 20 * d, PS.down == PSB_BACK ? WHITE_A(70) : BLACK_A(110));
   icon_draw("ph_back", PS.back.x + 12 * d, PS.back.y + 12 * d, 24 * d, WHITE_A(255));
   for (int i = 0; i < PS.n; i++) {
-    int id = PS.b[i].id, pr = PS.down == id, first = i == 0 && id == PSB_NEXT;
+    int id = PS.b[i].id, pr = PS.down == id, first = i == 0 && (id == PSB_NEXT || id == PSB_PLAY);
     gfx_rrect(PS.b[i].x, PS.b[i].y, PS.b[i].w, PS.b[i].h, PS.b[i].h / 2,
               first ? (pr ? WHITE_A(200) : WHITE_A(255)) : (pr ? WHITE_A(70) : WHITE_A(46)));
-    const char *lb = ps_label(id), *ic = id == PSB_NEXT ? "p_next" : id == PSB_SRC ? "p_src" : "restart";
+    const char *lb = ps_label(id), *ic = id == PSB_NEXT   ? "p_next"
+                                         : id == PSB_SRC  ? "p_src"
+                                         : id == PSB_PLAY ? "p_play"
+                                                          : "restart";
     uint32_t fg = first ? RGB(18, 18, 20) : WHITE_A(255);
     float room = PS.b[i].w - 64 * d + 1; /* (a label longer than its button is cut with an ellipsis) */
     float tw = fminf(text_width(lb, (int)(15 * d + 0.5f), 700, 0), room);
@@ -10313,6 +10439,24 @@ static void ps_draw(void) {
     text_draw(lb, x + 28 * d, PS.b[i].y + 24 * d - text_line_height((int)(15 * d + 0.5f)) / 2.0f, (int)(15 * d + 0.5f),
               700, fg, 0, room, ALIGN_LEFT);
   }
+}
+/* "Play now" under the loading screen's block, for a remote, keys and a pointer: the only button, so in focus */
+static void prep_button(float y) {
+  static TMemo tw;
+  const char *t = T("Play now");
+  float w = tm_width(&tw, t, 26, 700, 0), tl = text_line_height(26),
+        a = clampf((float)((now_() - P.prep.t0 - PREP_SHOWS_S) / .25), 0, 1);
+  P.prep.h = fmaxf(72, tl + 32);
+  P.prep.w = w + 34 + 6 + 64;
+  P.prep.x = SB_W / 2 - P.prep.w / 2;
+  P.prep.y = y;
+  float x = P.prep.x + 30, cy = y + P.prep.h / 2;
+  gfx_opacity_push(a);
+  gfx_rrect(P.prep.x, y, P.prep.w, P.prep.h, P.prep.h / 2, ACC);
+  gfx_ring_out(P.prep.x, y, P.prep.w, P.prep.h, P.prep.h / 2, 4, acc_a(0.35f));
+  icon_draw("p_play", app_rtl() ? x + w + 10 : x, cy - 17, 34, ACC_FG);
+  text_draw(t, app_rtl() ? x + 4 : x + 34 + 6, cy - tl / 2, 26, 700, ACC_FG, 0, 0, ALIGN_LEFT);
+  gfx_opacity_pop();
 }
 static void draw_art(void) {
   float a = P.artA.v;
@@ -10400,7 +10544,12 @@ static void draw_art(void) {
     }
     if (ln) {
       y += 46;
-      if (P.lnA.v > 0.001f) {
+      if (prep_shown()) { /* how far the previews are */
+        float w = P.prep.goal > 0 ? 260.0f * P.prep.done / P.prep.goal : 0;
+        gfx_rrect(SB_W / 2 - 130, y, 260, 3, 1.5f, WHITE_A(46));
+        if (w > 0)
+          gfx_rrect(app_rtl() ? SB_W / 2 + 130 - w : SB_W / 2 - 130, y, w, 3, 1.5f, ACC2);
+      } else if (P.lnA.v > 0.001f) {
         float x0 = SB_W / 2 - 130, p = bez(C_INOUT, clock_ph(1.5)),
               sx = x0 - 117 + 380.25f * p; /* 45 % of the line, from -100 % to 225 % of itself */
         gfx_opacity_push(P.lnA.v);
@@ -10414,10 +10563,19 @@ static void draw_art(void) {
     }
     if (!ss) {
       y += 20;
-      xline_draw(&stX[0], loading_line(status), SB_W / 2, y, 25, P.failed ? RGB(0xff, 0xb9, 0xb9) : WHITE_A(168),
-                 SB_W - 200, ALIGN_CENTER);
+      char prepTx[200];
+      if (prep_shown()) {
+        char n[8], of[8];
+        snprintf(n, sizeof n, "%d", P.prep.done);
+        snprintf(of, sizeof of, "%d", P.prep.goal);
+        snprintf(prepTx, sizeof prepTx, "%s", T2("Preparing seek previews: {n} of {total}", "n", n, "total", of));
+      }
+      xline_draw(&stX[0], prep_shown() ? prepTx : loading_line(status), SB_W / 2, y, 25,
+                 P.failed ? RGB(0xff, 0xb9, 0xb9) : WHITE_A(168), SB_W - 200, ALIGN_CENTER);
       if (psH)
         ps_layout(y + fmaxf(34, L25) + 24 * tdp());
+      else if (prep_shown() && !P.closing)
+        prep_button(y + fmaxf(34, L25) + 36);
     }
     if (bk < 1)
       gfx_opacity_pop();
@@ -12500,6 +12658,8 @@ void player_ptr(int type, float x, float y) {
     return;
   }
 #endif
+  if (P.open && P.prep.on && type == 1 && in_box(x, y, P.prep.x, P.prep.y, P.prep.w, P.prep.h))
+    prep_end("Play now", 1, 1);
   if (!P.open || P.closing || !P.live)
     return; /* the art is up (resolving): nothing to point at */
   const OsdGeom og = osd_geom();
@@ -13743,6 +13903,8 @@ static void ph_gest_draw(void) {
 static void ps_act(int id) {
   if (id == PSB_BACK) {
     close_player(0, 0);
+  } else if (id == PSB_PLAY) {
+    prep_end("Play now", 1, 1);
   } else if (id == PSB_NEXT) {
     try_next();
   } else if (id == PSB_RETRY) {
