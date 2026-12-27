@@ -25,6 +25,7 @@
 #include <string.h>
 #include <time.h>
 #include "core/hit.h"
+#include "core/hidden.h"
 #include "core/form.h"
 #include "screens/player.h"
 #include "screens/lib.h"
@@ -344,10 +345,11 @@ static const ColFolder *tile_cur(const Board *b) {
   const Row *r = &b->rows[b->rowIdx];
   return r->ntiles && r->col < r->ntiles ? &r->tiles[r->col] : NULL;
 }
-static void see_all_open(const Row *r) {
+static void see_all_open(const Board *b, const Row *r) {
   CatParams p;
   memset(&p, 0, sizeof p);
   p.def = r->def;
+  p.hides = b->kind != 2; /* (a collection's page shows all of it) */
   snprintf(p.title, sizeof p.title, "%s", T(r->title));
   app_go(SCR_CAT, &p, 0);
 }
@@ -658,6 +660,7 @@ static void *tok(Board *b, int row) {
 }
 static void col_search(Board *b);
 static void home_ask(Board *b, int anchor);
+static int row_hides(const Board *b, const Row *r);
 static int colPend, colSearched;
 static void on_catalog(ItemList *l, int cached, void *ud) {
   (void)cached;
@@ -671,7 +674,10 @@ static void on_catalog(ItemList *l, int cached, void *ud) {
   }
   Row *r = &b->rows[row];
   row_clear(r);
+  r->closing = 0;
   if (l) {
+    if (row_hides(b, r))
+      hidden_filter(l); /* (total stays: the next page starts after what the addon sent) */
     r->items = *l;
     free(l);
   } else { /* no memory for the answer: the row counts as answered and empty */
@@ -1248,7 +1254,8 @@ static int hero_cat_fill(Board *b) {
     return 0;
   b->nfeat = 0;
   for (int i = 0; i < heroCat.n && b->nfeat < NFEAT; i++)
-    b->feat[b->nfeat++] = heroCat.items[i];
+    if (!hidden_has(heroCat.items[i].type, heroCat.items[i].id))
+      b->feat[b->nfeat++] = heroCat.items[i];
   return b->nfeat;
 }
 void board_hero_changed(void) {
@@ -1301,6 +1308,13 @@ static const char *const ANI_MODE[] = { "foryou", "popular", "kitsu" };
 static unsigned aniMapV;
 static unsigned char aniDirty[MAXROWS]; /* rows the map has news for (done once the focus is off them) */
 static unsigned aniFeatTodo; /* the billboard's titles the same */
+/* a row of what is offered: the titles put away as "Not interested" (core/hidden.c) are left out of it. The viewer's
+   own choices keep them: Continue Watching, My List, the collections (their pages too) and AniList's lists */
+static int row_hides(const Board *b, const Row *r) {
+  if (b->kind == 2 || r->isCw || r->isMl)
+    return 0;
+  return r->alIdx1 ? aniPlan[r->alIdx1 - 1].src != AS_LIST : r->hasDef || r->recsIdx >= 0;
+}
 static int ani_same(const Item *a, const Item *b) {
   return !strcmp(a->id, b->id) || (a->name[0] && !strcasecmp(a->name, b->name));
 }
@@ -1660,7 +1674,7 @@ static void load_catalog_rows(Board *b, int disc, int keep) {
 static void hero_soon(Board *b, int ms);
 static void logos_ahead(Board *b, int force);
 static int feat_keep(const Item *it) {
-  return it->id[0] && (it->background[0] || it->poster[0]);
+  return it->id[0] && (it->background[0] || it->poster[0]) && !hidden_has(it->type, it->id);
 }
 static void feat_done(Board *b) {
   if (!b->featGotM || !b->featGotS || b->nfeat)
@@ -1742,6 +1756,7 @@ static void ani_feat_fill(Board *b) {
       b->featLoad = 0; /* (nothing came: no billboard, the rows as they are) */
     return;
   }
+  hidden_filter(&l);
   for (int i = 0; i < l.n && b->nfeat < NFEAT; i++) {
     b->feat[b->nfeat++] = l.items[i];
     anime_meta_ask(l.items[i].type, l.items[i].id);
@@ -2697,7 +2712,78 @@ static void hero_draw(Board *b) {
 }
 
 /* ---- the screen ---- */
+/* "Not interested": the pages follow the titles hidden. One hidden from a card's menu leaves the rows where it stands
+   (board_title_hidden); after any other change, one brought back, the pages are made again as they are entered */
+static void row_more(Board *b, int ri);
+static unsigned hiddenSeen;
+static void hidden_follow(void) {
+  if (hiddenSeen == hidden_version())
+    return;
+  hiddenSeen = hidden_version();
+  for (int i = 0; i < NBOARDS; i++)
+    if (i != 2 && i != B_LIVE)
+      boards[i].built = 0;
+}
+static void feat_drop(Board *b, const Item *it) {
+  ItemList l = { b->feat, b->nfeat, 0 };
+  int at = hidden_drop(&l, it);
+  if (at < 0)
+    return;
+  b->nfeat = l.n;
+  if (at < b->featIdx)
+    b->featIdx--;
+  if (b->featIdx >= b->nfeat)
+    b->featIdx = 0;
+  for (int i = 0; i < NFEAT; i++)
+    tween_set(&b->dotW[i], i == b->featIdx ? 34 : 10);
+  if (!b->nfeat)
+    b->bill = b->featOn = b->featLoad = 0;
+}
+void board_title_hidden(const Item *it) {
+  for (int k = 0; k < NBOARDS; k++) {
+    Board *b = &boards[k];
+    if (b->kind != 2)
+      feat_drop(b, it);
+    for (int i = 0; i < b->n; i++) {
+      Row *r = &b->rows[i];
+      int at = row_hides(b, r) && r->items.items ? hidden_drop(&r->items, it) : -1;
+      if (at < 0)
+        continue;
+      prep_free(r);
+      if (r->recsIdx >= 0)
+        r->nrec = r->items.n;
+      if (i == b->rowIdx) { /* it fades where it was while the ones after it close the gap, as in Continue Watching */
+        b->remIt = *it;
+        b->remRow = i;
+        b->remIdx = at;
+        b->remAt = app_now();
+      }
+      if (at < r->col || r->col >= r->items.n) {
+        r->col = r->col > 0 ? r->col - 1 : 0;
+        slide_row(r);
+      }
+      if (!r->items.n && !r->hidden) { /* its last one: the row closes */
+        r->closing = 1;
+        r->closeAt = app_now();
+        r->more = r->paging = 0;
+      }
+    }
+    if (b->rowIdx < b->n && (b->rows[b->rowIdx].closing || b->rows[b->rowIdx].hidden)) {
+      int nx = first_visible_row(b, b->rowIdx + 1, 1);
+      if (nx < 0)
+        nx = first_visible_row(b, b->rowIdx - 1, -1);
+      if (nx >= 0)
+        b->rowIdx = nx;
+    }
+    if (b == cur() && !form_touch()) {
+      hero_soon(b, 150);
+      row_more(b, b->rowIdx); /* (few left: the next page, as when the focus nears the end) */
+    }
+  }
+  hiddenSeen = hidden_version();
+}
 static void board_enter_k(Board *b) {
+  hidden_follow();
   if (getenv("SB_TABLOG") && (b->kind == 0 || b->dtype == 1 || b->dtype == 2 || b->dtype == 4))
     b->tabReadyAt = app_now();
   if (b->libVer != lib_version())
@@ -2871,7 +2957,7 @@ static void on_page(ItemList *l, int more, void *ud) {
     r->pageAt = app_now() + 10;
     return;
   }
-  int add = 0;
+  int add = 0, dups = 0, hid = row_hides(b, r) ? hidden_filter(l) : 0;
   Item *grow = realloc(r->items.items, (size_t)(r->items.n + l->n) * sizeof(Item));
   if (grow) {
     r->items.items = grow;
@@ -2881,10 +2967,13 @@ static void on_page(ItemList *l, int more, void *ud) {
         dup = !strcmp(r->items.items[k].id, l->items[i].id);
       if (!dup && l->items[i].id[0])
         r->items.items[r->items.n++] = l->items[i], add++;
+      dups += dup;
     }
   }
   r->skipAt += l->total;
-  if (!l->total || !add || more == 0 || r->items.n >= (b->kind == 1 && b->dtype == 5 ? LIVE_LIST_MAX : SEEALL_AT))
+  /* (a page whose every title is hidden is not the end) */
+  if (!l->total || (!add && (dups || !hid)) || more == 0 ||
+      r->items.n >= (b->kind == 1 && b->dtype == 5 ? LIVE_LIST_MAX : SEEALL_AT))
     r->more = 0;
   static int slowLog = -1;
   if (slowLog < 0)
@@ -3261,7 +3350,7 @@ static int board_key(Board *b, int k) {
       const ColFolder *f = &r->tiles[r->col];
       app_go(SCR_COL, &f, 0);
     } else if (see_all(r) && r->col == r->items.n)
-      see_all_open(r);
+      see_all_open(b, r);
   } else if (k == K_BACK) {
     if (lay0(b) && b->bill && b->nfeat) {
       int n = first_visible_row(b, 0, 1);
@@ -3504,7 +3593,7 @@ static void ani_tick(Board *b) {
     if (near && aniDirty[i] == 2)
       continue;
     aniDirty[i] = near ? 2 : 0;
-    if (r->items.n > 0 && anime_page_map_list_k(&r->items, !near)) {
+    if (r->items.n > 0 && (anime_page_map_list_k(&r->items, !near) | (!near && hidden_filter(&r->items)))) {
       prep_free(r);
       r->hidden = !r->items.n;
       if (r->col >= r->items.n)
@@ -4107,7 +4196,7 @@ static void home_card_click(int ri, int col) {
     const ColFolder *folder = &r->tiles[col];
     app_go(SCR_COL, &folder, 0);
   } else if (see_all(r) && col == r->items.n)
-    see_all_open(r);
+    see_all_open(b, r);
   clickedHomeRow = -1;
 }
 #endif
@@ -5216,6 +5305,7 @@ void board_refresh_current(void) {
 /* the library changed under the page (watched, added, removed): its rows take the change in place, nothing replays (the
    card that changed says so itself) */
 void board_refresh_quiet(void) {
+  hidden_follow();
   Board *b = cur();
   if (!b || (b->kind == 1 && b->dtype == 5 && b->built && (b->libVer == lib_version() || live_fav_sync(b))))
     return; /* (back from a channel to the list it was picked from: a long category keeps its pages and its place) */
@@ -5276,6 +5366,7 @@ static Board *phb(int kind) {
 }
 void board_ph_enter(int kind) {
   Board *b = phb(kind);
+  hidden_follow();
   if (b == &boards[1] && b->dtype != 1) { /* (the phones' Shows: set before its first use, not by the warm-up alone) */
     b->dtype = 1;
     b->built = 0;
@@ -5479,5 +5570,5 @@ void board_ph_open(int kind, int row, int col) {
     return;
   }
   if (see_all(r) && col == r->items.n)
-    see_all_open(r);
+    see_all_open(b, r);
 }

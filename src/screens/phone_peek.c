@@ -3,6 +3,7 @@
    plays it behind the rectangle this card makes see-through). Under the picture: the name, the year and length, the
    description, and Play, My List, Details. A tap outside or Back closes it. */
 #include "screens/phone.h"
+#include "screens/cwmenu.h"
 #include "screens/btrailer.h"
 #include "core/form.h"
 #include "core/i18n.h"
@@ -21,7 +22,7 @@
 #include <string.h>
 
 static struct {
-  int open, closing;
+  int open, closing, hide;
   Item it;
   float fx, fy, fw, fh;
   Tween k;
@@ -63,6 +64,7 @@ void phone_peek_open(const Item *it, float x, float y, float w, float h) {
   K.open = 1;
   K.closing = 0;
   K.at = app_now();
+  K.hide = cwmenu_can_hide(it);
   K.req++;
   tween_set(&K.k, 0);
   tween_to(&K.k, 1, 0.28f, EASE_STD);
@@ -129,6 +131,12 @@ static void list_act(int a, int b) {
   lib_toggle(&K.it);
   toast(T(had ? "Removed from your Library" : "Added to your Library"), 1800, NULL);
 }
+static void hide_act(int a, int b) {
+  (void)a;
+  (void)b;
+  shut();
+  cwmenu_hide(&K.it);
+}
 
 static int key(int k) {
   if (k == K_BACK) {
@@ -180,7 +188,8 @@ static void draw_page(void) {
   int two = !b0 && !button_widths(lab, bw, 3, row, 0), bare = 0;
   if ((two || b0) && (bare = !button_widths(lab + 1, bw + 1, 2, row, 0)))
     button_widths(lab + 1, bw + 1, 2, row, 26); /* (still too little: Details goes without its icon) */
-  float H = mh + pad + 30 + (K.it.metaLine[0] ? 22 : 0) + (dl ? dl * 20 + 8 : 0) + 14 + 44 + (two ? 52 : 0) + pad;
+  float H = mh + pad + 30 + (K.it.metaLine[0] ? 22 : 0) + (dl ? dl * 20 + 8 : 0) + 14 + 44 + (two ? 52 : 0) +
+            (K.hide ? 52 : 0) + pad; /* ("Not interested" has a row of its own, under the others) */
   float X = (SB_W - W) / 2, Y = (SB_H - H) / 2;
   if (Y < phone_top_inset() + 16)
     Y = phone_top_inset() + 16;
@@ -247,6 +256,8 @@ static void draw_page(void) {
   }
   phone_button(lab[1], lib_has(K.it.id) ? "check" : "plus", bx, ty, bw[1], 44, 0, list_act, 0, 0);
   phone_button(lab[2], bare ? NULL : "ph_info", bx + bw[1] + 8, ty, bw[2], 44, b0, info_act, 0, 0);
+  if (K.hide && !lib_has(K.it.id)) /* (not while it is in My List: its place stays, so the card does not jump) */
+    phone_button(T("Not interested"), "eyeOff", X + pad, ty + 52, row, 44, 0, hide_act, 0, 0);
   gfx_clip_pop();
   gfx_opacity_pop();
 }

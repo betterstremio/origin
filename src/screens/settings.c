@@ -45,6 +45,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include "core/hidden.h"
 #include "core/hit.h"
 #include "core/form.h"
 #include "screens/saver.h"
@@ -502,7 +503,7 @@ static const Opt ACCENT_OPTS[] = { { "logo", "From the logo" },
 /* Preferences' and Autoplay's rows (the rows as built; prefS and autoS are the ones shown) */
 enum { PB_AUTO, PB_LANG, PB_BEST, PB_ORIG, PB_SUBS, PB_RES, PB_QUAL, PB_TYPE, PB_ONLY, PB_N };
 enum { AB_ON, AB_MODE, AB_WAIT, AB_NOLANG, AB_ORDER, AB_ADDONS, AB_N };
-static Setting recsS[12 + RECS_MAX_LANGS];
+static Setting recsS[13 + RECS_MAX_LANGS];
 static Setting prefBase[PB_N], prefS[PB_N], autoBase[AB_N], autoS[AB_N];
 /* the addons' switches, and the "Sync addons now" row before them. It was 40, so an account with more than 39 addons
    had the rest left out of this list (they still ran); a Setting is about 4 KB, so these rows are half a megabyte of
@@ -858,6 +859,63 @@ static void from_toggle(int i) {
   S.dirty = 1;
   from_fill(&cats[S.cat].opts[S.idx]);
 }
+/* For You > Hidden titles: the ones put away as "Not interested", the latest first, under a row that brings them all
+   back (those an older build kept have no name here: only that row reaches them) */
+typedef struct {
+  char id[64], type[16], name[256];
+} HiddenRow;
+static HiddenRow *hiddenRows;
+static Opt *hiddenOpts;
+static int is_hidden_row(const Setting *o) {
+  return !strcmp(o->k, "hiddenTitles");
+}
+/* a choice's words: a title's name is said as it is (a film called "Home" is not the tab) */
+static const char *opt_words(const Setting *o, int i) {
+  return hiddenOpts && o->opts == hiddenOpts && i ? o->opts[i].lb : T(o->opts[i].lb);
+}
+/* "Show all again" stands out like the choice of a list, but it is a deed: no tick */
+static int is_deed(const Setting *o) {
+  return hiddenOpts && o->opts == hiddenOpts;
+}
+static void hidden_fill(const Setting *o) {
+  static Opt all[] = { { "", "Show all again" } };
+  const cJSON *l = hidden_list(), *e;
+  int n = cJSON_GetArraySize(l), k = 1;
+  free(hiddenRows);
+  free(hiddenOpts);
+  hiddenRows = malloc((size_t)(n + 1) * sizeof *hiddenRows);
+  hiddenOpts = malloc((size_t)(n + 1) * sizeof *hiddenOpts);
+  if (hiddenRows && hiddenOpts) {
+    hiddenOpts[0] = all[0];
+    for (e = l && l->child ? l->child->prev : NULL; e; e = e == l->child ? NULL : e->prev) {
+      const char *type, *id, *name;
+      if (!hidden_entry(e, &type, &id, &name) || !*name)
+        continue;
+      snprintf(hiddenRows[k].id, sizeof hiddenRows[k].id, "%s", id);
+      snprintf(hiddenRows[k].type, sizeof hiddenRows[k].type, "%s", type);
+      snprintf(hiddenRows[k].name, sizeof hiddenRows[k].name, "%s", name);
+      hiddenOpts[k] = (Opt){ hiddenRows[k].id, hiddenRows[k].name };
+      k++;
+    }
+  }
+  set_s(&tickPicker, "__hiddenTitles", o->lb, "", hiddenOpts && hiddenRows ? hiddenOpts : all, k, "");
+}
+static void close_pick(void);
+static void hidden_back(int i) {
+  if (i)
+    hidden_remove(hiddenRows[i].type, hiddenRows[i].id);
+  else
+    hidden_clear();
+  sound_play(SND_TOGGLE);
+  S.dirty = 1;
+  if (!hidden_count()) {
+    close_pick(); /* (the list stays as it was while it fades out; its row goes after: tick) */
+    return;
+  }
+  hidden_fill(&cats[S.cat].opts[S.idx]);
+  if (S.pick >= tickPicker.nopts)
+    S.pick = tickPicker.nopts - 1;
+}
 static void search_opts(void) {
   static char autoName[96];
   nsearch = 0;
@@ -1107,6 +1165,9 @@ static int recs_opts(void) {
         2, "false");
   set_s(&recsS[n++], "recsPaused", "Pause history", "What you watch from now on is not used for picks", OO, 2, "false");
   set_act(&recsS[n++], "__recsNow", "Refresh picks now", "Ask TMDB again with your latest watching");
+  if (hidden_count())
+    set_s(&recsS[n++], "hiddenTitles", "Hidden titles", "The titles you are not interested in. OK to bring one back",
+          HMORE, 1, "");
   return n;
 }
 static void recs_rows_again(void);
@@ -2332,7 +2393,7 @@ static const char *cur_val(const Setting *o) {
   const RowsPage *rp = rows_addon_row(o);
   if (rp)
     return sb_home_addon(rp->at);
-  if (rows_order_row(o) || rows_ticks_row(o) || is_from_ticks(o))
+  if (rows_order_row(o) || rows_ticks_row(o) || is_from_ticks(o) || is_hidden_row(o))
     return "";
   if (!strcmp(o->k, "autoAddonOrder"))
     return ""; /* (its words are val_text's, made again with prioGen; the stored list is long to compare every frame) */
@@ -2370,6 +2431,10 @@ static const char *val_text(const Setting *o, char *buf, size_t cap) {
   const RowsPage *rp = rows_order_row(o);
   if (rp) {
     snprintf(buf, cap, "%d", rp->ordN);
+    return buf;
+  }
+  if (is_hidden_row(o)) {
+    snprintf(buf, cap, "%d", hidden_count());
     return buf;
   }
   if ((rp = rows_ticks_row(o)) || is_from_ticks(o)) {
@@ -3494,9 +3559,9 @@ static const Setting *pick_setting(void) {
     return &tvPicker;
   if (ordMode)
     return &orderPicker;
-  if ((rows_ticks_row(&cats[S.cat].opts[S.idx]) || is_from_ticks(&cats[S.cat].opts[S.idx])) && tickPicker.nopts)
-    return &tickPicker;
   const Setting *o = &cats[S.cat].opts[S.idx];
+  if ((rows_ticks_row(o) || is_from_ticks(o) || is_hidden_row(o)) && tickPicker.nopts)
+    return &tickPicker;
   if (is_font_row(o) && fontPicker.nopts)
     return &fontPicker;
   return is_track_language(o) && languagePicker.nopts ? &languagePicker : o;
@@ -3790,6 +3855,9 @@ static void open_pick(void) {
     tick_fill(o);
   if (is_from_ticks(o))
     from_fill(o);
+  int hid = is_hidden_row(o);
+  if (hid)
+    hidden_fill(o);
   languagePicker.nopts = 0;
   languageAll = 0;
   languageQuery[0] = 0;
@@ -3800,7 +3868,7 @@ static void open_pick(void) {
     prepare_font_picker(o);
   o = pick_setting();
   const char *cur = cur_val(o);
-  S.pick = 0;
+  S.pick = hid && o->nopts > 1; /* (on the latest title, not on the row that brings them all back) */
   for (int j = 0; !*tvList && o != &tickPicker && j < o->nopts; j++)
     if (choice_selected(o, j, cur))
       S.pick = j;
@@ -3901,6 +3969,8 @@ static int key(int k) {
       if (o == &tickPicker) { /* ticks: the page stays */
         if (is_from_ticks(&cats[S.cat].opts[S.idx]))
           from_toggle(S.pick);
+        else if (is_hidden_row(&cats[S.cat].opts[S.idx]))
+          hidden_back(S.pick);
         else
           tick_toggle(S.pick);
         return 1;
@@ -4012,7 +4082,7 @@ static int key(int k) {
     return 1;
   } else if ((k == K_LEFT || k == K_RIGHT) && op &&
              (!strcmp(op->k, "autoBestOrder") || !strcmp(op->k, "autoAddonOrder") || rows_order_row(op) ||
-              is_ticks(op) || rows_ticks_row(op) || is_from_ticks(op))) {
+              is_ticks(op) || rows_ticks_row(op) || is_from_ticks(op) || is_hidden_row(op))) {
     if (k == K_RIGHT)
       open_pick();
     else
@@ -4288,6 +4358,11 @@ static void tick(float dt) {
   tween_tick(&S.pkA, dt);
   if (*tvList && S.zone != 2 && S.pkA.v < 0.001f)
     *tvList = 0;
+  static unsigned hiddenSeen;
+  if (hiddenSeen != hidden_version() && S.zone != 2 && S.pkA.v < 0.001f) {
+    hiddenSeen = hidden_version();
+    recs_rows_again(); /* (Hidden titles: its number, or no row at all) */
+  }
   if (*tvList && S.zone == 2 && tvGeneration != iptv_position_revision())
     tv_page(TV_GROUP_MENU);
   RowsPage *rp = S.cat < ncat ? rows_page(cats[S.cat].opts) : NULL;
@@ -5303,12 +5378,12 @@ static void draw_phone(void) {
       if (pr)
         gfx_rrect(X0 - 8, y, W + 16, h, 10, WHITE_A(18));
       char ob[160];
-      const char *lb = *tvList ? tv_label(j, ob, sizeof ob) : ordMode ? ord_label(j, ob, sizeof ob)
-                       : !strcmp(o->k, "uiLang")
-                           ? (!strcmp(o->opts[j].v, "auto")
-                                  ? T1("Auto ({lang})", "lang", i18n_lang_name(i18n_tv_lang()))
-                                  : i18n_lang_name(o->opts[j].v))
-                           : T(o->opts[j].lb);
+      const char *lb = *tvList                   ? tv_label(j, ob, sizeof ob)
+                       : ordMode                 ? ord_label(j, ob, sizeof ob)
+                       : !strcmp(o->k, "uiLang") ? (!strcmp(o->opts[j].v, "auto")
+                                                        ? T1("Auto ({lang})", "lang", i18n_lang_name(i18n_tv_lang()))
+                                                        : i18n_lang_name(o->opts[j].v))
+                                                 : opt_words(o, j);
       text_draw(lb, X0, y + h / 2 - text_line_height(PH_TX_BODY + 1) / 2.0f, PH_TX_BODY + 1, on ? 700 : 500,
                 on ? PH_TXT : PH_TXT2, 0, W - (ordMode && on ? 100 : 40), ALIGN_LEFT);
       hit_act(X0 - 8, y, W + 16, h, ph_pick, j, 0);
@@ -5318,7 +5393,7 @@ static void draw_phone(void) {
         icon_draw("k_down", X0 + W - 36, y + h / 2 - 12, 24, j < ordN - 1 ? SET_CURRENT : WHITE_A(70));
         hit_act(X0 + W - 92, y, 48, h, ord_arrow, -1, 0);
         hit_act(X0 + W - 48, y, 56, h, ord_arrow, 1, 0);
-      } else if (on)
+      } else if (on && !is_deed(o))
         icon_draw("check", X0 + W - 22, y + h / 2 - 11, 22, SET_CURRENT);
       y += h;
     }
@@ -5413,7 +5488,7 @@ static void draw(void) {
     } else if (S.zone == 2 && !ordMode) {
       const Setting *o = pick_setting();
       if (o && S.pick >= 0 && S.pick < o->nopts)
-        snprintf(a, sizeof a, "%s", T(o->opts[S.pick].lb));
+        snprintf(a, sizeof a, "%s", opt_words(o, S.pick));
     }
     a11y_focus(a);
   }
@@ -5586,9 +5661,10 @@ static void draw(void) {
 #endif
       gfx_opacity_push(e);
       char ob[160];
-      const char *lb = *tvList ? tv_label(j, ob, sizeof ob)
-                       : ordMode ? ord_label(j, ob, sizeof ob)
-                       : !strcmp(o->k, "uiLang") ? o->opts[j].lb : T(o->opts[j].lb);
+      const char *lb = *tvList                   ? tv_label(j, ob, sizeof ob)
+                       : ordMode                 ? ord_label(j, ob, sizeof ob)
+                       : !strcmp(o->k, "uiLang") ? o->opts[j].lb
+                                                 : opt_words(o, j);
       line(lb, (rtl ? clx + CLW - 24 : clx + 24) + nx + ex, y + ny, 68, 30, on ? 600 : 500,
            f    ? col_alpha(SET_FOCUS_TEXT, 0.7f)
            : on ? SET_CURRENT
@@ -5601,7 +5677,7 @@ static void draw(void) {
         icon_draw("k_down", ax + 44 + nx, y + 20 + ny, 28, j < ordN - 1 ? ac : col_alpha(ac, 0.3f));
         hit_act(ax - 8, y, 52, 68, ord_arrow, -1, 0);
         hit_act(ax + 36, y, 52, 68, ord_arrow, 1, 0);
-      } else if (on)
+      } else if (on && !is_deed(o))
         icon_draw("check", (rtl ? clx + 24 + 2 : clx + CLW - 24 - 2 - 28) + nx + ex, y + 20 + ny, 28,
                   SET_CURRENT);
       gfx_opacity_pop();

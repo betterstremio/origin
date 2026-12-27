@@ -1,6 +1,7 @@
 /* A Stremio account's library coming down and going up (sb_pull_library), against a made-up server that answers when
    the test says so: a large library, a title changed while an answer is on its way, a sign-out in the middle, a device
    clock that is behind, times with a fraction. */
+#include "core/hidden.h"
 #include "core/net.h"
 #include "core/stremio.h"
 #include <assert.h>
@@ -327,6 +328,23 @@ static void test_added(void) {
   answer_all();
   sb_forget_local();
 }
+/* a title put away as "Not interested" comes back once it is saved to My List or played, not when it is taken out */
+static void test_wanted_again(void) {
+  sign_in();
+  Item a = { .id = "tt1", .type = "movie", .name = "One" }, b = { .id = "x:2", .type = "series", .name = "Two" };
+  hidden_add(&a);
+  hidden_add(&b);
+  lib_toggle(&a);
+  assert(!hidden_has("movie", "tt1") && hidden_has("series", "x:2"));
+  hidden_add(&a);
+  lib_toggle(&a);
+  assert(!lib_has("tt1") && hidden_has("movie", "tt1"));
+  lib_set_progress("x:2", &b, "x:2:1:1", 61000, 2400000, 1);
+  assert(!hidden_has("series", "x:2") && hidden_count() == 1);
+  answer_all();
+  sb_forget_local();
+  assert(!hidden_count()); /* (signed out: they were the account's) */
+}
 /* no request could be made: the caller is told and the next sync works */
 static void test_no_request(void) {
   sign_in();
@@ -349,6 +367,7 @@ int main(void) {
   test_clock_behind();
   test_whole_times();
   test_added();
+  test_wanted_again();
   test_no_request();
   cJSON_Delete(account);
   cJSON_Delete(root);

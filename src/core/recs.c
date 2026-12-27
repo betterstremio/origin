@@ -6,6 +6,7 @@
 #include "core/sbthread.h"
 #include "core/app.h"
 #include "core/form.h"
+#include "core/hidden.h"
 #include "core/i18n.h"
 #include "core/net.h"
 #include "core/store.h"
@@ -292,10 +293,10 @@ static unsigned settings_sig(char *buf, size_t cap) {
    threads: the worker (W) owns every file read, JSON parse, recs_parse, ranking, page build and file write; the
    main thread (M) never parses and never walks more than SLICE_US of the library or the old id map per tick.
      M: recs_tick (decides, gathers seeds in slices, pumps requests), on_resp (copies a body, posts it), the
-        getters (copy a few cards out of the page under the mutex), recs_dismiss
+        getters (copy a few cards out of the page under the mutex)
      W: worker_main, do_load, run (the pipeline), fetch (cache reads, waits for answers), pass-1/2 id lookups,
         page_make / page_save / the id table
-   They talk through two lists under one mutex: messages M -> W (load, run, a response, save, ...) and wants
+   They talk through two lists under one mutex: messages M -> W (load, run, a response, ...) and wants
    W -> M ("please ask TMDB for this"). The page W built is swapped in with a pointer under the same mutex;
    only W ever frees a page, so the pointer a getter holds is good while it holds the mutex.
    ===================================================================================================== */
@@ -313,7 +314,7 @@ typedef struct Msg {
   size_t len;
   void *p;
 } Msg;
-enum { MG_NOP, MG_LOAD, MG_RUN, MG_RESP, MG_SAVE, MG_MIG, MG_DROP };
+enum { MG_NOP, MG_LOAD, MG_RUN, MG_RESP, MG_MIG, MG_DROP };
 static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t cv = PTHREAD_COND_INITIALIZER;
 static Msg *inH, *inT;
@@ -593,7 +594,7 @@ typedef struct {
   unsigned short *ix;
   unsigned ixn;
 } Page;
-enum { CF_LOVE = 1, CF_HIDE = 2, CF_NOID = 4 };
+enum { CF_LOVE = 1, CF_NOID = 4 };
 #define PG_MAGIC 0x31475052u /* "RPG1" */
 /* in h.ver: built by a run whose TMDB requests partly failed (an ISP block, a timeout). Shown, but asked again soon
    instead of trusted for RESULT_AGE. Builds before this flag read such a file as no page, which is safe. */
@@ -651,7 +652,7 @@ static void page_ix_add(Page *p, int i) {
   p->ix[h] = (unsigned short)(i + 1);
 }
 static int vis(const PCard *c) {
-  return c->imdb && !(c->flags & (CF_HIDE | CF_NOID));
+  return c->imdb && !(c->flags & CF_NOID);
 }
 static size_t page_bytes(const Page *p) {
   return sizeof(PHdr) + sizeof(PRow) * (size_t)p->h.nrows + sizeof(PCard) * (size_t)p->h.ncards + p->h.blobLen;
@@ -964,6 +965,15 @@ static void *seen_room(void *p, int *cap, int n, size_t sz) {
     *cap = nc;
   return q;
 }
+/* "tmdb:550", a TMDB addon's own id, as its key; 0: not one */
+static int tmdb_key_of(const char *id, const char *ty) {
+  const char *d = id + 5;
+  size_t len = strncmp(id, "tmdb:", 5) ? 0 : strlen(d);
+  return len && len <= 9 && d[0] != '0' && strspn(d, "0123456789") == len &&
+                 (!strcmp(ty, "movie") || !strcmp(ty, "series"))
+             ? recs_key(atoi(d), !strcmp(ty, "series") ? 't' : 'm')
+             : 0;
+}
 static void seen_add(const cJSON *it) {
   const char *id = rjs(it, "_id");
   unsigned num;
@@ -974,16 +984,12 @@ static void seen_add(const cJSON *it) {
       seenNew.tt = q;
       seenNew.tt[seenNew.ntt++] = num;
     }
-  } else if (!strncmp(id, "tmdb:", 5)) { /* "tmdb:550": a TMDB addon's own id */
-    const char *ty = rjs(it, "type"), *d = id + 5;
-    size_t len = strlen(d);
-    int *q = len && len <= 9 && d[0] != '0' && strspn(d, "0123456789") == len &&
-                     (!strcmp(ty, "movie") || !strcmp(ty, "series")) && lib_seen(it)
-                 ? seen_room(seenNew.tm, &seenNew.ctm, seenNew.ntm, sizeof *q)
-                 : NULL;
+  } else {
+    int key = tmdb_key_of(id, rjs(it, "type"));
+    int *q = key && lib_seen(it) ? seen_room(seenNew.tm, &seenNew.ctm, seenNew.ntm, sizeof *q) : NULL;
     if (q) {
       seenNew.tm = q;
-      seenNew.tm[seenNew.ntm++] = recs_key(atoi(d), !strcmp(ty, "series") ? 't' : 'm');
+      seenNew.tm[seenNew.ntm++] = key;
     }
   }
 }
@@ -1036,9 +1042,21 @@ static int seen_card(const PCard *c) {
          (seenCur.ntm && bsearch(&(int){ recs_key(c->tmdb, c->kind ? 't' : 'm') }, seenCur.tm, (size_t)seenCur.ntm,
                                  sizeof *seenCur.tm, cmp_int));
 }
+/* put away as "Not interested" (core/hidden.c), by either of its ids */
+static int hidden_card(const PCard *c) {
+  char id[24];
+  const char *type = c->kind ? "series" : "movie";
+  if (!hidden_count())
+    return 0;
+  snprintf(id, sizeof id, "tt%0*u", c->dig, c->imdb);
+  if (hidden_has(type, id))
+    return 1;
+  snprintf(id, sizeof id, "tmdb:%d", c->tmdb);
+  return hidden_has(type, id);
+}
 /* what the getters hand out: a card with its id, not hidden, not seen (vis() stays W's and the publish check's) */
 static int shows(const PCard *c) {
-  return vis(c) && !seen_card(c);
+  return vis(c) && !seen_card(c) && !hidden_card(c);
 }
 
 /* ---- the getters (main thread): a few cards copied out under the mutex ---- */
@@ -1234,81 +1252,6 @@ int recs_badges(const Item *it) {
   pg_unlock();
   return b;
 }
-int recs_dismissed_imdb(char (*out)[16], int max) {
-  const cJSON *dm = store_node("recsDismissed"), *d;
-  int nd = cJSON_GetArraySize(dm), n = 0, k = 0;
-  if (max <= 0)
-    return 0;
-  cJSON_ArrayForEach(d, store_node("recsDismissedTT")) /* kept with the dismissal (from this build on) */
-    if (cJSON_IsString(d) && n < max)
-      snprintf(out[n++], 16, "%s", d->valuestring);
-  if (!nd)
-    return n;
-  int *keys = malloc(sizeof *keys * (size_t)nd);
-  if (!keys)
-    return n;
-  cJSON_ArrayForEach(d, dm)
-    if (cJSON_IsNumber(d) && k < nd)
-      keys[k++] = d->valueint;
-  qsort(keys, (size_t)k, sizeof *keys, cmp_int);
-  char p[1300];
-  FILE *f = fopen(dpath("recsids.bin", p, sizeof p), "rb"); /* (written beside and renamed over: always whole) */
-  unsigned h[2];
-  if (f && fread(h, 4, 2, f) == 2 && h[0] == ID_MAGIC && h[1] <= 4 * ID_KEEP) {
-    IdRec r;
-    for (unsigned i = 0; i < h[1] && n < max && fread(&r, sizeof r, 1, f) == 1; i++) {
-      int tmdb = (int)(r.key >> 1), rk = recs_key(tmdb, (r.key & 1) ? 't' : 'm');
-      if (bsearch(&rk, keys, (size_t)k, sizeof *keys, cmp_int))
-        snprintf(out[n++], 16, "tt%0*u", r.dig, r.num);
-    }
-  }
-  if (f)
-    fclose(f);
-  free(keys);
-  return n;
-}
-void recs_dismiss(const Item *it) {
-  unsigned num;
-  int dig, key = 0;
-  if (!tt_parse(it->id, &num, &dig))
-    return;
-  { /* its IMDb id kept too, so lists without TMDB ids (Similar's) leave it out whatever the id file holds */
-    cJSON *tt = store_branch("recsDismissedTT", 1), *s = tt ? cJSON_CreateString(it->id) : NULL;
-    if (s && cJSON_AddItemToArray(tt, s))
-      store_set_node("recsDismissedTT", tt);
-    else
-      cJSON_Delete(s);
-  }
-  pthread_mutex_lock(&mu);
-  for (int pg = 0; pg < NPG && !key; pg++) /* the title is found on any page, then hidden on all of them */
-    if (pgs[pg]) {
-      int i = page_find(pgs[pg], num, dig);
-      if (i >= 0) {
-        int k = pgs[pg]->cards[i].kind;
-        key = recs_key(pgs[pg]->cards[i].tmdb, k ? 't' : 'm');
-      }
-    }
-  if (key)
-    for (int pg = 0; pg < NPG; pg++)
-      for (int j = 0; pgs[pg] && j < pgs[pg]->h.ncards; j++) {
-        PCard *c = &pgs[pg]->cards[j];
-        if (recs_key(c->tmdb, c->kind ? 't' : 'm') == key)
-          c->flags |= CF_HIDE;
-      }
-  pthread_mutex_unlock(&mu);
-  if (!key)
-    return;
-  cJSON *dm = store_branch("recsDismissed", 1), *item = dm ? cJSON_CreateNumber(key) : NULL;
-  if (!item)
-    return;
-  if (!cJSON_AddItemToArray(dm, item)) {
-    cJSON_Delete(item);
-    return;
-  }
-  store_set_node("recsDismissed", dm);
-  ver_bump();
-  msg_post_type(MG_SAVE, NULL);
-}
 
 /* =====================================================================================================
    W: the run
@@ -1373,9 +1316,7 @@ static int fetch(unsigned G, const Req *rq, int n, Got got, void *ud, int low) {
       ok = 0;
       break;
     }
-    if (m->type == MG_SAVE)
-      page_save_cur();
-    else if (m->type == MG_RESP && m->gen == G && m->tag >= 0 && m->tag < n && !seen[m->tag]) {
+    if (m->type == MG_RESP && m->gen == G && m->tag >= 0 && m->tag < n && !seen[m->tag]) {
       seen[m->tag] = 1;
       wait--;
       st.requests++;
@@ -2367,9 +2308,6 @@ static void *worker_main(void *a) {
       __atomic_store_n(&wbusy, 0, __ATOMIC_RELEASE);
       break;
     }
-    case MG_SAVE:
-      page_save_cur();
-      break;
     case MG_MIG:
       do_mig(m->p);
       break;
@@ -2503,14 +2441,32 @@ static void run_post(void) {
       if (cJSON_IsNumber(d))
         c->dis[c->ndis++] = d->valueint;
     }
-  if (seenCur.ntt && (c->seenTT = malloc(sizeof *c->seenTT * (size_t)seenCur.ntt))) {
-    memcpy(c->seenTT, seenCur.tt, sizeof *c->seenTT * (size_t)seenCur.ntt);
+  /* what was seen, and what was hidden with it: the ranking fills the rows with other titles */
+  int nh = cJSON_GetArraySize(hidden_list());
+  if (seenCur.ntt + nh && (c->seenTT = malloc(sizeof *c->seenTT * (size_t)(seenCur.ntt + nh)))) {
+    if (seenCur.ntt)
+      memcpy(c->seenTT, seenCur.tt, sizeof *c->seenTT * (size_t)seenCur.ntt);
     c->nseenTT = seenCur.ntt;
   }
-  if (seenCur.ntm && (c->seenTM = malloc(sizeof *c->seenTM * (size_t)seenCur.ntm))) {
-    memcpy(c->seenTM, seenCur.tm, sizeof *c->seenTM * (size_t)seenCur.ntm);
+  if (seenCur.ntm + nh && (c->seenTM = malloc(sizeof *c->seenTM * (size_t)(seenCur.ntm + nh)))) {
+    if (seenCur.ntm)
+      memcpy(c->seenTM, seenCur.tm, sizeof *c->seenTM * (size_t)seenCur.ntm);
     c->nseenTM = seenCur.ntm;
   }
+  cJSON_ArrayForEach(d, hidden_list()) {
+    const char *type, *id, *name;
+    unsigned num;
+    int dig, key;
+    if (!hidden_entry(d, &type, &id, &name))
+      continue;
+    if (tt_parse(id, &num, &dig)) {
+      if (c->seenTT)
+        c->seenTT[c->nseenTT++] = num;
+    } else if ((key = tmdb_key_of(id, type)) && c->seenTM)
+      c->seenTM[c->nseenTM++] = key;
+  }
+  if (nh && c->nseenTT)
+    qsort(c->seenTT, (size_t)c->nseenTT, sizeof *c->seenTT, cmp_uint);
   __atomic_store_n(&wbusy, 1, __ATOMIC_RELEASE);
   msg_post_type(MG_RUN, c);
 }

@@ -16,7 +16,7 @@
 #include "core/net.h"
 #include "core/tmdb.h"
 #include "core/recs_core.h"
-#include "core/recs.h"
+#include "core/hidden.h"
 #include "core/upnext.h"
 #include "core/store.h"
 #include <stdlib.h>
@@ -167,7 +167,7 @@ static void person_load(void) {
    Hindi film is not followed by Hollywood's top list), each given its IMDb id a few at a time, cards appearing in
    rank order as their ids come. The list is kept on disk for 3 days. Without a key, too few, or TMDB failing: the
    Cinemeta top lists of the title's first three genres, the titles in more of them first. Always left out: the title,
-   what was watched, what Home was told "Not interested". ---- */
+   what was watched, what was put away as "Not interested". ---- */
 #define SIM_MAX 30
 #define SIM_CAND 48
 #define SIM_FLY 4
@@ -187,9 +187,7 @@ static struct {
   cJSON *keep; /* what is kept on disk: every candidate with its id, in order, before what this profile has seen */
   double until;
 } TM;
-static int *simDis, nDis; /* "Not interested" on Home (TMDB keys), read on entering */
-static char (*disTT)[16]; /* the same as IMDb ids, as far as Home's id file knows them (for cards with no TMDB key) */
-static int nDisTT;
+static int *simDis, nDis; /* "Not interested" as builds before core/hidden.c kept it (TMDB keys), read on entering */
 static struct {
   unsigned gen;
   int on, base, ng, answered; /* answered: a bit per genre list that has come */
@@ -257,12 +255,6 @@ static void sim_dis_load(void) {
     cJSON_ArrayForEach(d, dm)
       if (cJSON_IsNumber(d) && nDis < cap)
         simDis[nDis++] = d->valueint;
-  free(disTT);
-  nDisTT = 0;
-  int tcap = 2 * cap + cJSON_GetArraySize(store_node("recsDismissedTT")) + 8;
-  disTT = malloc(sizeof *disTT * (size_t)tcap);
-  if (disTT)
-    nDisTT = recs_dismissed_imdb(disTT, tcap);
 }
 static int sim_dismissed(int key) {
   for (int i = 0; key && i < nDis; i++)
@@ -271,7 +263,7 @@ static int sim_dismissed(int key) {
   return 0;
 }
 /* left out: the title, one already in the list, one put away as "Not interested" (key: its TMDB key, 0 = look it up
-   among the ids met this session, or by its IMDb id in Home's id file), a film seen, a series begun (an episode watched or part played;
+   among the ids met this session), a film seen, a series begun (an episode watched or part played;
    being in My List is not) */
 static int sim_skip(const char *id, int upto, int key) {
   if (!id[0] || !strcmp(id, G.p.it.id))
@@ -283,11 +275,8 @@ static int sim_skip(const char *id, int upto, int key) {
     for (int i = 0; i < 256 && !key; i++)
       if (simIds[i].tt[0] && !strcmp(simIds[i].tt, id))
         key = simIds[i].key;
-  if (sim_dismissed(key))
+  if (sim_dismissed(key) || hidden_has(NULL, id))
     return 1;
-  for (int i = 0; i < nDisTT; i++)
-    if (!strcmp(disTT[i], id))
-      return 1;
   return lib_seen(lib_get(id));
 }
 static void sim_shown(void) { /* the first cards in: the grid fades up */
@@ -814,6 +803,16 @@ void sim_row_stop(void) {
   tm_free();
   fb_free();
   itemlist_clear(&G.items);
+}
+void sim_title_hidden(const Item *it) {
+  int at = G.person || !G.items.items ? -1 : hidden_drop(&G.items, it);
+  if (at < 0)
+    return;
+  if (at < FB.base)
+    FB.base--; /* (the genre lists go on after the ones from TMDB) */
+  if (at < G.idx || G.idx >= G.items.n)
+    G.idx = G.idx > 0 ? G.idx - 1 : 0;
+  G.empty = G.items.n == 0;
 }
 const ItemList *sim_row_items(void) {
   return inlineRow ? &G.items : NULL;

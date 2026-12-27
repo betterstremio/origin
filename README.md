@@ -207,6 +207,8 @@ Settings > Playback > Hold Play/Pause for 2x enables temporary 2x playback while
 ## Set up For You
 Recommendations need your own free [TMDB](https://www.themoviedb.org/settings/api) API key. If you sign in with Nuvio and saved a TMDB key there, Origin can use it. Otherwise add it under Settings > For You > TMDB key: on a TV from your phone, on Windows by copying the key and choosing Paste key on the card that opens. Trakt is optional and adds ratings and reviews, with your own client id. No TMDB or Trakt key is built into the app.
 
+Hold OK on a film or series (hold a finger on it on a phone) and choose Not interested to keep it out of the rows of Home, Shows, Movies and Catalogue, For You and similar titles. Search, collections and My List still show it. Settings > For You > Hidden titles brings it back, and so does adding it to My List or playing it.
+
 ## Tested on
 | Platform | Tested |
 |---|---|

@@ -33,12 +33,16 @@
 #include <stdlib.h>
 #include <string.h>
 #include "core/epid.h"
+#include "core/hidden.h"
 #include "core/hit.h"
+#include "screens/board.h"
+#include "screens/catgrid.h"
+#include "screens/similar.h"
 
 #define CW 640.0f
 #define PX 36.0f
 #define IH 64.0f /* an option, and 4 between them */
-#define MENU_ACTIONS 11
+#define MENU_ACTIONS 12
 #define COLLECTION_PAGE 6
 enum {
   A_STREAMS,
@@ -55,6 +59,7 @@ enum {
   A_COLLECTIONS,
   A_WATCH,
   A_FAV,
+  A_HIDE,
   A_COLLECTION_NEW,
   A_COLLECTION_PREV,
   A_COLLECTION_NEXT,
@@ -460,6 +465,28 @@ static void collection_submit(void) {
     }
   collection_apply(start);
 }
+static int in_cw(const char *id) {
+  ItemList l = { NULL, 0, 0 };
+  int in = 0;
+  lib_cw_items(&l);
+  for (int i = 0; i < l.n && !in; i++)
+    in = !strcmp(l.items[i].id, id);
+  itemlist_clear(&l);
+  return in;
+}
+int cwmenu_can_hide(const Item *it) {
+  return (!strcmp(it->type, "movie") || !strcmp(it->type, "series")) && it->id[0] && !it->ep && !it->video &&
+         !sb_is_channel(it) && !lib_has(it->id) && !hidden_has(it->type, it->id) && !in_cw(it->id);
+}
+void cwmenu_hide(const Item *held) {
+  Item it = *held; /* (it may be a card of a row that is about to lose it) */
+  hidden_add(&it);
+  board_title_hidden(&it);
+  cat_title_hidden(&it);
+  sim_title_hidden(&it);
+  sound_play(SND_TOGGLE);
+  toast(T("Hidden. Undo in Settings \xe2\x80\xba For You"), 4000, NULL);
+}
 static void act(int a) {
   Item it = M.it;
   fpill_press(&M.pill);
@@ -591,6 +618,10 @@ static void act(int a) {
     sound_play(SND_TOGGLE);
     live_favourite_set(&it, !live_favourite(it.id));
     app_refresh_boards();
+    break;
+  case A_HIDE:
+    menu_close();
+    cwmenu_hide(&it);
     break;
   case A_LIB: {
     int in = lib_has(it.id);
@@ -878,13 +909,17 @@ void cwmenu_show(const Item *it) {
     add(A_LIB, inL ? "minus" : "plus", T(inL ? "Remove from Library" : "Add to Library"));
   if (!it->ep && (!strcmp(it->type, "movie") || !strcmp(it->type, "series") || it->anime))
     add(A_COLLECTIONS, "similar", T("Collections"));
+  if (cwmenu_can_hide(it))
+    add(A_HIDE, "eyeOff", T("Not interested"));
   if (getenv("SB_SLOWLOG"))
     fprintf(stderr, "[menu] options in %u ms\n", SDL_GetTicks() - tm0);
   M.titleLines = (float)text_wrap_count(it->name, CW - 2 * PX, 2, 38, 700, -0.5f);
   if (M.titleLines < 1)
     M.titleLines = 1;
-  if (items_y() + M.n * (IH + 4) + 30 > SB_H - 32)
-    drop(A_REFRESH); /* (every option and a zoomed interface: it is in the list of streams too) */
+  /* (every option and a zoomed interface: these are in the list of streams or on the title's page too) */
+  static const int spare[] = { A_REFRESH, A_REVIEWS, A_TRAILER };
+  for (int i = 0; i < 3 && items_y() + M.n * (IH + 4) + 30 > SB_H - 32; i++)
+    drop(spare[i]);
   M.h = items_y() + M.n * (IH + 4) + 30; /* as tall as its options */
   /* from closed: it slides in once with its glass baked (the card's own part of the page); reopened mid-close: it turns
    * back */

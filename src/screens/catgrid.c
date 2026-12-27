@@ -13,6 +13,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include <math.h>
+#include "core/hidden.h"
 #include "core/hit.h"
 #include "core/net.h"
 #include "core/tmcol.h"
@@ -59,7 +60,7 @@ static void on_page(ItemList *l, int more, void *ud) {
     return;
   }
   G.items.items = a;
-  int add = 0;
+  int add = 0, dups = 0, hid = G.p.hides ? hidden_filter(l) : 0;
   for (int i = 0; i < l->n && G.items.n < MAXITEMS; i++) {
     const Item *it = &l->items[i];
     if (!it->id[0])
@@ -70,6 +71,7 @@ static void on_page(ItemList *l, int more, void *ud) {
         dup = 1;
         break;
       }
+    dups += dup;
     if (dup)
       continue;
     G.items.items[G.items.n++] = *it;
@@ -77,7 +79,7 @@ static void on_page(ItemList *l, int more, void *ud) {
   }
   (void)more;
   G.skipAt += l->total;
-  if (G.p.tmdbCol || !l->total || !add || G.items.n >= MAXITEMS)
+  if (G.p.tmdbCol || !l->total || (!add && (dups || !hid)) || G.items.n >= MAXITEMS)
     G.more = 0; /* the end: nothing new. hasMore is not believed: Cinemeta says false on any page it filtered to 49,
                    then has hundreds more */
   if (getenv("SB_SLOWLOG"))
@@ -138,6 +140,14 @@ static void enter(const void *pp) {
   }
   if (!G.items.n && !G.loading && (G.p.def.path[0] || G.p.tmdbCol))
     load(); /* back from a title's page: everything stays, the focus too */
+}
+void cat_title_hidden(const Item *it) {
+  int at = G.p.hides && G.items.items ? hidden_drop(&G.items, it) : -1;
+  if (at < 0)
+    return;
+  if (at < G.idx || G.idx >= G.items.n)
+    G.idx = G.idx > 0 ? G.idx - 1 : 0;
+  G.empty = !G.items.n && !G.more;
 }
 static const Item *focused(void) {
   return G.idx < G.items.n ? &G.items.items[G.idx] : NULL;

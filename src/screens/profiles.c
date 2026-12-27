@@ -20,6 +20,7 @@
 #include "core/app.h"
 #include "core/keys.h"
 #include "core/hit.h"
+#include "core/hidden.h"
 #include "core/i18n.h"
 #include "core/nuvio.h"
 #include "core/prof.h"
@@ -784,8 +785,11 @@ static void kids_items(ItemList *l) {
 }
 static void kids_result(ItemList *l, int cached, void *ud) {
   (void)cached;
-  if ((unsigned)(uintptr_t)ud == K.generation && kids_active())
+  if ((unsigned)(uintptr_t)ud == K.generation && kids_active()) {
+    if (K.tab != KH_SEARCH)
+      hidden_filter(l);
     kids_items(l);
+  }
   if (l)
     itemlist_free(l);
 }

@@ -19,6 +19,7 @@
 #include "core/kidslock.h"
 #include "core/nuvio_home.h"
 #include "core/homerows.h"
+#include "core/hidden.h"
 #include "core/best.h"
 #include "core/reltime.h"
 #include "core/videos.h"
@@ -2602,6 +2603,7 @@ void lib_toggle(const Item *it) {
     lib_save(l);
     return;
   } /* removing leaves temp as it was */
+  hidden_remove(it->type, it->id); /* (wanted after all) */
   if (!l)
     l = lib_new_item(it);
   char added[40]; /* played before it was saved: added now, not when it was first played ("Recently added") */
@@ -3137,6 +3139,8 @@ void lib_set_progress(const char *id, const Item *it, const char *vid, double to
     cJSON_DeleteItemFromObjectCaseSensitive(dismissed, id);
     store_set_node("cwDismissed", dismissed);
   }
+  if (to > 0)
+    hidden_remove(js_str(l, "type", ""), id); /* (played: no longer "Not interested") */
   /* kept here every time; sent to the account at most once a minute, and at a pause, the close and the end
      (the sync picks up anything that did not go) */
   int push = force || strcmp(progId, id) || SDL_GetTicks() - progPushT >= 60000;
