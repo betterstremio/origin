@@ -434,6 +434,9 @@ static const OrdC ORDC[6] = { { "lang", "Audio language", "Language" },
 #define ADDONS_LATER_DS "Counts first when it is on top in Advanced ranking"
 #define ORD_LANGFIRST "lang,res,quality,size,direct,addon"
 static const Opt ASPECT[] = { { "fit", "Original" }, { "fill", "Fill the screen" }, { "zoom", "Zoom" } };
+static const Opt ASPECT_BARS[] = {
+  { "fit", "Original" }, { "bars", "No black bars" }, { "fill", "Fill the screen" }, { "zoom", "Zoom" }
+}; /* (where the bars can be found) */
 /* the subtitles' size, smallest first; the values are core/subsize.h's ids (0..6 the first sizes, 7.. 10 % steps) */
 static const Opt SIZES[] = { { "0", "72%" },   { "1", "80%" },   { "7", "90%" },   { "2", "100%" }, { "8", "110%" },
                              { "3", "120%" },  { "9", "130%" },  { "4", "140%" },  { "10", "150%" }, { "5", "160%" },
@@ -2029,7 +2032,11 @@ static void build(void) {
         "Intro and recap: the button fills up and skips. Off, press it to skip", OO, 2, "false");
   set_s(&playBase[9], "bufferAhead", "Buffer ahead",
         "How much of the film is loaded ahead. Longer uses up to 1 or 2 GB of memory", BUFA, 3, "0");
-  set_s(&playBase[2], "aspectMode", "Picture size", "Original, fill the screen or zoom", ASPECT, 3, "fit");
+  if (seek_preview_available())
+    set_s(&playBase[2], "aspectMode", "Picture size",
+          "Original, without the black bars that are part of a film, fill the screen or zoom", ASPECT_BARS, 4, "fit");
+  else
+    set_s(&playBase[2], "aspectMode", "Picture size", "Original, fill the screen or zoom", ASPECT, 3, "fit");
   set_s(&playBase[17], "ownConnectionFirst", "Open streams with the app\xe2\x80\x99s connection",
         "Skip the TV\xe2\x80\x99s own connection, which can take 30 seconds to give up on some links. Streams the TV "
         "opens by itself may start a little slower",

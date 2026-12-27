@@ -38,6 +38,7 @@ static int jobAt = -1, jobSlot; /* what the worker is on, while busy (jobAt -1: 
 static Uint32 changed, launched, shownAt, began;
 static Request *kept[SP_AHEAD + SP_RECENT]; /* this film's pictures: those made ahead, then the last ones of seeks */
 static int recent; /* where the next one of a seek goes */
+static SpBars bars;
 static unsigned made; /* the pictures made ahead, or being made (a bit each; all of them: no more are to be made) */
 static GLuint texture;
 static char path[1200];
@@ -337,6 +338,10 @@ static void keep(Request *r) {
   }
   free(kept[i]);
   kept[i] = r;
+  sp_bars_add(&bars, r->rgb);
+}
+const SpBars *seek_preview_bars(void) {
+  return &bars;
 }
 /* The picture under way is not wanted any more: its next read stops it */
 static void give_up(void) {
@@ -370,6 +375,7 @@ void seek_preview_end(void) {
     kept[i] = NULL;
   }
   made = 0;
+  memset(&bars, 0, sizeof bars);
   if (!b)
     film_close();
 }

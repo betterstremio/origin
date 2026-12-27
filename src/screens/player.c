@@ -532,6 +532,7 @@ static struct {
   int lastVw, lastVh;
   float layoutW, layoutH;
   PicRect picture;
+  float barHigh, barSide; /* the black bars left out of it (the size "No black bars") */
   double aspRefreshAt;
   /* the pointer: the time bubble over the bar */ int hvOn, barDown;
   float hvP;
@@ -4425,6 +4426,18 @@ static void sleep_label(char *out, size_t cap) {
   else
     snprintf(out, cap, "%s", T1("Sleep: {n} min", "n", n));
 }
+static const struct {
+  const char *id, *name;
+} ASPECTS[] = { { "fit", "Original" }, { "bars", "No black bars" }, { "fill", "Fill the screen" }, { "zoom", "Zoom" } };
+#define NASPECT ((int)(sizeof ASPECTS / sizeof *ASPECTS))
+#define ASPECT_BARS 1
+static int bars_can(void);
+static int aspect_mode(void) { /* the picture size chosen, in ASPECTS */
+  for (int k = 0; k < NASPECT; k++)
+    if (!strcmp(ASPECTS[k].id, P.aspect))
+      return k;
+  return 0;
+}
 static void build_btns(void) {
   const char *fid = P.nbtn && P.bIdx < P.nbtn ? P.btns[P.bIdx].id
                                               : NULL; /* the focus stays on the same button when the row changes */
@@ -4487,8 +4500,7 @@ static void build_btns(void) {
     sleep_label(sl, sizeof sl);
     B("slp", "p_sleep", sl, 0);
   }
-  const char *am = !strcmp(P.aspect, "fill") ? "Fill the screen" : !strcmp(P.aspect, "zoom") ? "Zoom" : "Original";
-  B("asp", "p_asp", T(am), 0);
+  B("asp", "p_asp", T(ASPECTS[aspect_mode()].name), 0);
 #undef B
   P.nbtn = i;
   if (P.bIdx >= i)
@@ -4664,10 +4676,11 @@ static void cancel_seek(void) {
   P.seekTxtUntil = 0;
 }
 
-/* ---- picture size, three states always in this order: Original (the whole picture), Fill (fills the screen: a file
-   of another shape is cropped to it; a 16:9 file, which already fills it, gets a light crop) and Zoom (a 16:9 file
-   with cinema bars baked in loses them; any other shape is cropped further). Chosen per title (a show keeps it from
-   episode to episode), else the default from Settings ---- */
+/* ---- picture size, always in this order: Original (the whole picture), No black bars (as large as the screen takes
+   what is between the bars that are part of the file; only where its small pictures can be made to find them), Fill
+   (fills the screen: a file of another shape is cropped to it; a 16:9 file, which already fills it, gets a light crop)
+   and Zoom (a 16:9 file with cinema bars baked in loses them; any other shape is cropped further). Chosen per title (a
+   show keeps it from episode to episode), else the default from Settings ---- */
 static void aspect_key(char *k, size_t cap) {
   /* (an IMDb id ends at its first colon; in "kitsu:1376" or "tmdb:603" the part before it is every title's) */
   snprintf(k, cap, "aspect_%s%.*s", strcmp(P.type, "other") ? "" : "trailer_", /* (it has its title's id) */
@@ -4681,6 +4694,25 @@ static void aspect_load(void) {
     a = store_get("aspectMode", "fit");
   snprintf(P.aspect, sizeof P.aspect, "%s", strcmp(a, "stretch") ? a : "fit");
 }
+/* the film's black bars, from the pictures of this play, else (until there are some) from an earlier one of the same
+   title and size */
+static void bars_key(char *k, size_t cap) {
+  aspect_key(k, cap);
+  memcpy(k, "barsof", 6); /* (in place of "aspect") */
+}
+static int bars_now(int vw, int vh, float *high, float *side) {
+  char k[96];
+  int w = 0, h = 0;
+  *high = *side = 0;
+  if (sp_bars_of(seek_preview_bars(), vw, vh, high, side))
+    return 1;
+  bars_key(k, sizeof k);
+  if (sscanf(store_get(k, ""), "%dx%d %f %f", &w, &h, high, side) == 4 && w == vw && h == vh && *high >= 0 &&
+      *high < 0.3f && *side >= 0 && *side < 0.3f && bars_can()) /* (else nothing would put a wrong one right) */
+    return 1;
+  *high = *side = 0;
+  return 0;
+}
 /* the web sizes the picture's box (Fill / Zoom go past the screen); a TV's plane blanks for a rectangle that leaves
    the screen, so the part of that box on the screen is shown as a crop of the frame instead */
 static void apply_aspect(void) {
@@ -4690,17 +4722,24 @@ static void apply_aspect(void) {
   P.lastVh = vh;
   P.layoutW = W;
   P.layoutH = H;
+  P.barHigh = P.barSide = 0;
   P.picture = (PicRect){ 0, 0, W, H };
   if (!vw || !vh) {
     video_set_window(0, 0, W, H);
     return;
   }
-  float fit = fminf(W / vw, H / vh), fill = fmaxf(W / vw, H / vh), k = fit;
+  float fit = fminf(W / vw, H / vh), fill = fmaxf(W / vw, H / vh), k = fit, high, side;
   int wide = fabsf((float)vw / vh - W / H) < 0.03f;
   if (!strcmp(P.aspect, "fill"))
     k = wide ? fit * 1.12f : fill;
   else if (!strcmp(P.aspect, "zoom"))
     k = wide ? fit * 2.39f / (W / H) : fill * 1.15f;
+  else if (!strcmp(P.aspect, "bars") && bars_now(vw, vh, &high, &side)) {
+    P.barHigh = high;
+    P.barSide = side;
+    k = fminf(W / (vw * (1 - 2 * side)), H / (vh * (1 - 2 * high)));
+    k = k < fit * 1.02f ? fit : k; /* (cinema bars on a TV: the film is as wide as the screen already) */
+  }
   float fw = roundf(vw * fit), fh = roundf(vh * fit), fx = roundf((W - fw) / 2), fy = roundf((H - fh) / 2);
   P.picture = (PicRect){ fx, fy, fw, fh };
   if (k == fit) {
@@ -4721,24 +4760,20 @@ static void apply_aspect(void) {
   else
     video_set_window(fx, fy, fw, fh); /* no crop on this TV: the picture stays whole */
 }
-static int aspect_index(void) {
+static int aspect_index(void) { /* a pinch's three steps ("bars" is Original's) */
   static const char *A[3] = { "fit", "fill", "zoom" };
   for (int k = 0; k < 3; k++)
     if (!strcmp(A[k], P.aspect))
       return k;
   return 0;
 }
-/* the size by its name ("fit", "fill" or "zoom"): kept for the title and applied */
+/* the size by its name in ASPECTS: kept for the title and applied */
 static void set_aspect(const char *name) {
-  static const char *A[3] = { "fit", "fill", "zoom" };
-  static const char *N[3] = { "Original", "Fill the screen", "Zoom" };
-  int n = 0;
-  for (int k = 0; k < 3; k++)
-    if (!strcmp(A[k], name))
-      n = k;
   char key[96];
   aspect_key(key, sizeof key);
-  snprintf(P.aspect, sizeof P.aspect, "%s", A[n]);
+  snprintf(P.aspect, sizeof P.aspect, "%s", name);
+  int n = aspect_mode();
+  snprintf(P.aspect, sizeof P.aspect, "%s", ASPECTS[n].id);
   if (strcmp(P.aspect, store_get("aspectMode", "fit"))) /* (back to what Settings say: it follows Settings again) */
     store_set(key, P.aspect);
   else
@@ -4748,13 +4783,16 @@ static void set_aspect(const char *name) {
      seek: the stream buffered, a trailer jumped back) */
   int b = btn_index("asp");
   if (b >= 0) {
-    snprintf(P.btns[b].lb, 48, "%s", T(N[n]));
+    snprintf(P.btns[b].lb, 48, "%s", T(ASPECTS[n].name));
     P.btns[b].lw = text_width(P.btns[b].lb, 24, 700, 0) + 22;
   } /* the button names the mode it is in */
 }
 static void next_aspect(void) {
-  static const char *A[3] = { "fit", "fill", "zoom" };
-  set_aspect(A[(aspect_index() + 1) % 3]);
+  int n = aspect_mode();
+  do
+    n = (n + 1) % NASPECT;
+  while (n == ASPECT_BARS && !bars_can());
+  set_aspect(ASPECTS[n].id);
 }
 
 /* ---- prompts: skip intro / recap, the credits card ---- */
@@ -9381,19 +9419,45 @@ static void preview_warm(void) {
   if (seek_preview_available() && !strcmp(store_get("seekPreview", "false"), "true") && !preview_block())
     seek_preview_warm(P.url);
 }
+/* With the size "No black bars" they are found from the first pictures made ahead (on a phone too, only as many as it
+   takes), and the picture grows once they are known. */
+static int bars_can(void) {
+  return seek_preview_available() && !preview_block();
+}
+static int bars_wanted(void) {
+  const SpBars *b = strcmp(P.aspect, "bars") ? NULL : seek_preview_bars();
+  return b && b->n < SP_BARS_N && b->seen < SP_BARS_TRY;
+}
+static void bars_tick(void) {
+  int vw = video_width(), vh = video_height();
+  float t, s;
+  char k[96], v[64];
+  if (strcmp(P.aspect, "bars") || !P.open || P.closing || !sp_bars_of(seek_preview_bars(), vw, vh, &t, &s) ||
+      (fabsf(t - P.barHigh) < 0.0005f && fabsf(s - P.barSide) < 0.0005f))
+    return;
+  snprintf(v, sizeof v, "%dx%d %.3f %.3f", vw, vh, t, s);
+  bars_key(k, sizeof k);
+  if (strcmp(store_get(k, ""), v))
+    store_set(k, v);
+  fprintf(stderr, "[player] black bars in the picture: %.1f %% above and below, %.1f %% at each side\n", t * 100,
+          s * 100);
+  apply_aspect();
+}
 /* Then a few pictures of the whole film are made, one now and then, while enough of it is buffered: a TV that needs two
    seconds for each has something to show while the arrows are held (#629). Not on phones and tablets: they are fast,
    and may be on mobile data. */
 #define PREVIEW_AHEAD_S 15
 static void preview_ahead(void) {
   double t = now_(), at = video_time(), d = dur();
-  if (!P.pvWarm || form_touch() || t - P.pvAt < 1)
+  int look = bars_wanted();
+  if (!P.pvWarm || t - P.pvAt < 1 || (!look && (form_touch() || strcmp(store_get("seekPreview", "false"), "true"))))
     return;
   P.pvAt = t;
   if (!P.open || P.closing || P.failed || P.seekT >= 0 || video_state() != VID_PLAYING ||
-      video_buffered_end() < fmin(at + PREVIEW_AHEAD_S, d - 1) || strcmp(store_get("seekPreview", "false"), "true") ||
-      preview_block())
+      video_buffered_end() < fmin(at + PREVIEW_AHEAD_S, d - 1) || preview_block())
     return;
+  if (look) /* (all over the film: a scene may be higher than the others) */
+    at = d * (float[]){ .5f, .2f, .8f, .35f, .65f, .1f, .9f }[seek_preview_bars()->seen % 7];
   seek_preview_ahead(P.url, at, d);
 }
 static void preview_draw(float x, float bottom, float width) {
@@ -9520,6 +9584,7 @@ void player_tick(float dt) {
   preview_announce();
   preview_warm();
   preview_ahead();
+  bars_tick();
 #if SB_WINDOWED
   mini_player_tick(dt);
 #endif
@@ -11151,11 +11216,13 @@ static void draw_osd(void) {
                                                   gliding on each press */
       if (cyc) { /* the name and its dots centred together in the pill's open part, whatever the name's length */
         float cx = P.focX.v + 70 + (P.focW.v - 70 - 24) / 2;
-        int ai = !strcmp(P.aspect, "fill") ? 1 : !strcmp(P.aspect, "zoom") ? 2 : 0;
+        int ai = aspect_mode(), all = bars_can() || ai == ASPECT_BARS ? NASPECT : NASPECT - 1;
+        if (all < NASPECT && ai > ASPECT_BARS)
+          ai--;
         text_draw(P.tip, cx, P.focY.v + 38 - text_line_height(24) / 2.0f - 8, 24, 700, col_alpha(ACC_FG, ta), 0, 0,
                   ALIGN_CENTER);
-        cycle_dots(0, 3, ai, cx, P.focY.v + 38 + text_line_height(24) / 2.0f + 2, 11, 2.5f, col_alpha(ACC_FG, .3f * ta),
-                   col_alpha(ACC_FG, ta), 0);
+        cycle_dots(0, all, ai, cx, P.focY.v + 38 + text_line_height(24) / 2.0f + 2, 11, 2.5f,
+                   col_alpha(ACC_FG, .3f * ta), col_alpha(ACC_FG, ta), 0);
       } else
         text_draw(P.tip, P.focX.v + 70, P.focY.v + 38 - text_line_height(24) / 2.0f, 24, 700, col_alpha(ACC_FG, ta), 0,
                   0, ALIGN_LEFT);
@@ -12850,10 +12917,7 @@ static const char *ph_item_label(const char *id, char *buf, size_t cap) {
   else if (!strcmp(id, "aud"))
     snprintf(buf, cap, "%s", T("Audio"));
   else if (!strcmp(id, "asp"))
-    snprintf(buf, cap, "%s",
-             !strcmp(P.aspect, "fill")   ? T("Fill")
-             : !strcmp(P.aspect, "zoom") ? T("Zoom")
-                                         : T("Original"));
+    snprintf(buf, cap, "%s", T(!strcmp(P.aspect, "fill") ? "Fill" : ASPECTS[aspect_mode()].name));
   else if (!strcmp(id, "nxt"))
     snprintf(buf, cap, "%s", T("Next episode"));
   else if (!strcmp(id, "live"))

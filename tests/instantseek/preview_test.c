@@ -12,14 +12,14 @@ static struct {
     float v;
   } barA;
   int open, started, closing, failed, isTrailer, liveCh, isHls, isP2p, hvOn, pvNoted;
-  const char *type;
+  const char *type, *aspect;
   struct {
     int conv;
   } dts;
   const char *url;
   int pvWarm;
   double pvAt;
-} P;
+} P = { .aspect = "fit" };
 static const char *setting;
 static int buffering, touch, settings_reads, freeMb = 300;
 __attribute__((unused)) static int plat_mem_free_mb(void) {
@@ -39,6 +39,10 @@ void seek_preview_note(const char *key, const char *fmt, ...) {
   vsnprintf(last, sizeof last, fmt, ap);
   va_end(ap);
   notes++;
+}
+static SpBars bars;
+const SpBars *seek_preview_bars(void) {
+  return &bars;
 }
 static double waited;
 static double ahead;
@@ -303,5 +307,32 @@ int main(void) {
   }
   assert(aheads == 2);
   puts("seek previews: pictures are made ahead only while the film plays with enough buffered OK");
+
+  /* the size "No black bars" asks for them too, with the setting off and on a phone, from all over the film, until the
+     bars are known or it has tried enough */
+  P.aspect = "bars";
+  P.pvWarm = 1;
+  P.seekT = -1;
+  P.isP2p = 0;
+  buffering = VID_PLAYING;
+  setting = "false";
+  touch = 1;
+  double low = 100, high = 0;
+  for (; aheads < 100; bars.seen++, bars.n = bars.seen / 2) { /* (every second one is too dark to say anything) */
+    int before = aheads;
+    clock_s += 2;
+    preview_ahead();
+    if (aheads == before)
+      break;
+    low = fmin(low, ahead);
+    high = fmax(high, ahead);
+  }
+  assert(bars.n == SP_BARS_N && low <= 20 && high >= 80);
+  bars = (SpBars){ .seen = SP_BARS_TRY };
+  aheads = 0;
+  clock_s += 2;
+  preview_ahead();
+  assert(!aheads);
+  puts("seek previews: some are made to find a film's black bars OK");
 #endif
 }

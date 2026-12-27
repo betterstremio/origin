@@ -78,6 +78,57 @@ static inline int sp_ahead_next(unsigned made, double at, double length) {
   return best;
 }
 
+/* The black bars that are part of the film's picture, found from its small pictures: x0, y0 to x1, y1 is what was ever
+   lit. A picture mostly dark says nothing, and one that lights a bar (words in it, another shape for a while) counts */
+typedef struct {
+  int n, seen; /* the pictures that said something, and all of them */
+  int x0, y0, x1, y1;
+} SpBars;
+#define SP_BARS_N 6 /* so many must agree */
+#define SP_BARS_TRY 14 /* and no more than these are made only for it */
+static inline void sp_bars_add(SpBars *b, const unsigned char *rgb) {
+  int row[SP_HEIGHT] = { 0 }, col[SP_WIDTH] = { 0 }, all = 0, x0 = 0, y0 = 0, x1 = SP_WIDTH, y1 = SP_HEIGHT;
+  for (int y = 0; y < SP_HEIGHT; y++)
+    for (int x = 0; x < SP_WIDTH; x++, rgb += 3)
+      if (rgb[0] > 28 || rgb[1] > 28 || rgb[2] > 28) {
+        row[y]++;
+        col[x]++;
+        all++;
+      }
+  b->seen++;
+  if (all < SP_WIDTH * SP_HEIGHT / 5)
+    return;
+  while (y0 < SP_HEIGHT && row[y0] < 3)
+    y0++;
+  while (y1 > y0 && row[y1 - 1] < 3)
+    y1--;
+  while (x0 < SP_WIDTH && col[x0] < 3)
+    x0++;
+  while (x1 > x0 && col[x1 - 1] < 3)
+    x1--;
+  b->x0 = !b->n || x0 < b->x0 ? x0 : b->x0;
+  b->y0 = !b->n || y0 < b->y0 ? y0 : b->y0;
+  b->x1 = !b->n || x1 > b->x1 ? x1 : b->x1;
+  b->y1 = !b->n || y1 > b->y1 ? y1 : b->y1;
+  b->n++;
+}
+/* The bars of a film of w x h: the share of its height above and below what is shown, and of its width at each side
+   (the narrower of two that differ: nothing of the film is lost). 0 when it is not known yet */
+static inline int sp_bars_of(const SpBars *b, int w, int h, float *high, float *side) {
+  *high = *side = 0;
+  if (!b || b->n < SP_BARS_N || w <= 0 || h <= 0)
+    return 0;
+  /* the film's own place in the small picture */
+  double k = (double)SP_WIDTH / w < (double)SP_HEIGHT / h ? (double)SP_WIDTH / w : (double)SP_HEIGHT / h, fw = w * k,
+         fh = h * k, fx = (SP_WIDTH - fw) / 2, fy = (SP_HEIGHT - fh) / 2;
+  double t = b->y0 - fy, u = fy + fh - b->y1, l = b->x0 - fx, r = fx + fw - b->x1;
+  t = (u < t ? u : t) / fh;
+  l = (r < l ? r : l) / fw;
+  *high = t > .02 && t < .3 ? (float)t : 0; /* (a row or two is the edge of the picture; more than that, no film) */
+  *side = l > .02 && l < .3 ? (float)l : 0;
+  return 1;
+}
+
 /* Called on the drawing thread. Only an intentional seek asks for a picture of its place. */
 #if SB_SEEK_PREVIEW
 int seek_preview_available(void);
@@ -96,6 +147,8 @@ void seek_preview_warm(const char *url);
 void seek_preview_ahead(const char *url, double at, double length);
 /* The film is closed, or another one comes: its connection and index go. */
 void seek_preview_end(void);
+/* What the film's pictures made so far say of its black bars */
+const SpBars *seek_preview_bars(void);
 /* A new play: the log lines below may be written again. */
 void seek_preview_begin(void);
 /* One "[seek] ..." log line, written once per play for each key (never put an address in it) */
@@ -127,6 +180,9 @@ static inline void seek_preview_ahead(const char *url, double at, double length)
   (void)length;
 }
 static inline void seek_preview_end(void) {}
+static inline const SpBars *seek_preview_bars(void) {
+  return 0;
+}
 static inline void seek_preview_begin(void) {}
 #define seek_preview_note(...) ((void)0)
 #endif
