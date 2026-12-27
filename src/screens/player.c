@@ -9335,6 +9335,38 @@ void player_pip_tick(void) {
   video_pip_sub(tx);
 }
 #endif
+#if SB_WINDOWED
+static int vol_pct(void);
+#endif
+/* a film that falls silent at once wakes the one who sleeps: its sound goes down over the timer's last seconds. It is
+   back when the film plays on, or when the timer is changed or switched off meanwhile */
+static void sleep_fade_tick(int now) {
+  enum { NONE, DOWN, PAUSING, PAUSED };
+  static int st;
+  static double at;
+  int playing = P.open && P.live && !P.closing && !paused();
+  double left = sleep_fading(&sleepT, now_());
+  if (!P.open || (st == DOWN && !P.live)) { /* (every video starts at its own full level) */
+    st = NONE;
+    return;
+  }
+  if (now && st == DOWN) {
+    st = PAUSING;
+    at = now_();
+  } else if (st == NONE && playing && left > 0) {
+    st = DOWN;
+    video_set_volume(0, (int)(left * 1000));
+  } else if (st == PAUSING && paused())
+    st = PAUSED;
+  else if ((st == DOWN && left <= 0) || (st == PAUSED && playing) || (st == PAUSING && now_() - at > 3)) {
+    st = NONE;
+#if SB_WINDOWED
+    video_set_volume(volMuted ? 0 : vol_pct(), 400);
+#else
+    video_set_volume(100, 400);
+#endif
+  }
+}
 static void sleep_timer_tick(void) {
   static int shown;
   int left = sleep_left(&sleepT, now_()), what = sleep_tick(&sleepT, now_());
@@ -9349,6 +9381,7 @@ static void sleep_timer_tick(void) {
     show_osd(0);
   } else if (what == SLEEP_WARN && P.open && P.live && !P.closing && !paused())
     toast(T("The sleep timer pauses in a minute"), 5000, NULL);
+  sleep_fade_tick(what == SLEEP_NOW);
   if (P.open && left != shown) /* the button says how long is left */
     build_btns();
   shown = left;
