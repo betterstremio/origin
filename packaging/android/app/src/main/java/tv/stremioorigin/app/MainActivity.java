@@ -97,7 +97,14 @@ public class MainActivity extends SDLActivity {
                 onNativeKeyDown(KeyEvent.KEYCODE_BACK);
                 onNativeKeyUp(KeyEvent.KEYCODE_BACK);
             });
-        takeLink(getIntent());
+        if (newLink(saved, getIntent())) takeLink(getIntent());
+        SbUpdater.goOn(this);
+    }
+    /* the intent the activity was made for is news only once. Android keeps it and hands it over again when it makes the
+       activity anew (saved: the system had ended the app) and when the app is picked from the recent ones: a link of days
+       ago is not what the viewer opened now. A new link then comes through onNewIntent */
+    static boolean newLink(Bundle saved, Intent i) {
+        return saved == null && i != null && (i.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0;
     }
 
     // Low-memory TVs (under 1200 MB, the same cut-off as the C-side tiers) draw the interface at 720p: it saves about
@@ -381,7 +388,7 @@ public class MainActivity extends SDLActivity {
        when no other app here plays videos (the manifest's <queries> lets them be seen) */
     static final int EXTERNAL_PLAY = 0x5b07;
     static native void nativeExternalDone(long posMs, long durMs, boolean ended);
-    public static boolean uiPlayExternal(String url, String title, int posMs) {
+    public static boolean uiPlayExternal(String url, String title, int posMs, String serving) {
         final MainActivity a = self; if (a == null || url == null) return false;
         final Intent i = new Intent(Intent.ACTION_VIEW);
         i.setDataAndType(android.net.Uri.parse(url), "video/*");
@@ -393,8 +400,9 @@ public class MainActivity extends SDLActivity {
         if (posMs > 0) { i.putExtra("position", posMs); i.putExtra("startfrom", posMs); }
         i.putExtra("return_result", true);
         a.runOnUiThread(() -> {
+            if ("127.0.0.1".equals(android.net.Uri.parse(url).getHost())) SbServing.hold(a, serving);   // (this app's own server: it must go on running)
             try { a.startActivityForResult(Intent.createChooser(i, null), EXTERNAL_PLAY); }
-            catch (Exception e) { Log.w(TAG, "external player: " + e.getClass().getSimpleName()); nativeExternalDone(-1, -1, false); }
+            catch (Exception e) { SbServing.done(a); Log.w(TAG, "external player: " + e.getClass().getSimpleName()); nativeExternalDone(-1, -1, false); }
         });
         return true;
     }
@@ -403,6 +411,7 @@ public class MainActivity extends SDLActivity {
     @Override protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
         if (req != EXTERNAL_PLAY) return;
+        SbServing.done(this);
         long pos = -1, dur = -1; Object end = null;
         try {
             Bundle b = data != null ? data.getExtras() : null;
@@ -461,6 +470,7 @@ public class MainActivity extends SDLActivity {
         }
     }
 
+    boolean hookOurs;   // the headphones' button went down with a film open: its release is the film's too
     /* the remote's keys SDL has no name for, as keys it does (plat_map_key reads them back); every key as a
        keyboard's, so a remote that calls itself a gamepad still sends keys and not joystick buttons */
     @Override public boolean dispatchKeyEvent(KeyEvent e) {
@@ -474,6 +484,14 @@ public class MainActivity extends SDLActivity {
             case KeyEvent.KEYCODE_CHANNEL_DOWN: m = KeyEvent.KEYCODE_PAGE_DOWN; break;
             case KeyEvent.KEYCODE_MEDIA_PLAY: m = KeyEvent.KEYCODE_MEDIA_EJECT; break;   // SDL has no name for Play: Eject (no remote has it) carries it, plat_map_key reads it as K_PLAY, so a Play key never pauses
             case KeyEvent.KEYCODE_MEDIA_PAUSE: m = KeyEvent.KEYCODE_BREAK; break;
+            // skip keys of some remotes, and the button on wired headphones: SDL knows neither, and takes them all the same. That
+            // button pauses the film; with none open it is left to the system, for the app that plays music behind this one
+            case KeyEvent.KEYCODE_MEDIA_SKIP_FORWARD: case KeyEvent.KEYCODE_MEDIA_STEP_FORWARD: m = KeyEvent.KEYCODE_MEDIA_FAST_FORWARD; break;
+            case KeyEvent.KEYCODE_MEDIA_SKIP_BACKWARD: case KeyEvent.KEYCODE_MEDIA_STEP_BACKWARD: m = KeyEvent.KEYCODE_MEDIA_REWIND; break;
+            case KeyEvent.KEYCODE_HEADSETHOOK:
+                if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) hookOurs = SbSession.session != null && SbSession.session.isActive();
+                if (!hookOurs) return false;
+                m = KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE; break;
             case KeyEvent.KEYCODE_BUTTON_A: m = KeyEvent.KEYCODE_DPAD_CENTER; break;
             case KeyEvent.KEYCODE_BUTTON_B: m = KeyEvent.KEYCODE_BACK; break;
             default: break;
@@ -693,6 +711,9 @@ public class MainActivity extends SDLActivity {
             try {
                 Display d = a.getWindowManager().getDefaultDisplay();
                 for (Display.Mode m : d.getSupportedModes()) if (Math.min(m.getPhysicalWidth(), m.getPhysicalHeight()) >= 2160) maxRes = 2160;
+                // a TV whose own menus are drawn at 1080p lists only that mode, and says its panel's size elsewhere: Media3 knows where
+                android.graphics.Point panel = androidx.media3.common.util.Util.getCurrentDisplayModeSize(a, d);
+                if (Math.min(panel.x, panel.y) >= 2160 && maxRes < 2160) { maxRes = 2160; Log.i(TAG, "the screen's modes stop at 1080p, its panel is " + panel.x + "x" + panel.y); }
                 Display.HdrCapabilities hc = d.getHdrCapabilities();
                 if (hc != null) for (int t : hc.getSupportedHdrTypes()) {
                     if (t == Display.HdrCapabilities.HDR_TYPE_HDR10) hdr = 1;

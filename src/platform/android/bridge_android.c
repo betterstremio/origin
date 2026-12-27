@@ -215,7 +215,8 @@ int plat_play_external(const char *url, const char *title, double startSec) {
   if (!url || !act_ready(e))
     return 0;
   if (!mExt)
-    mExt = (*e)->GetStaticMethodID(e, act, "uiPlayExternal", "(Ljava/lang/String;Ljava/lang/String;I)Z");
+    mExt =
+        (*e)->GetStaticMethodID(e, act, "uiPlayExternal", "(Ljava/lang/String;Ljava/lang/String;ILjava/lang/String;)Z");
   if (!mExt) {
     (*e)->ExceptionClear(e);
     return 0;
@@ -223,15 +224,17 @@ int plat_play_external(const char *url, const char *title, double startSec) {
   SDL_AtomicLock(&extLock);
   extDone = 0;
   SDL_AtomicUnlock(&extLock);
-  jstring u = (*e)->NewStringUTF(e, url), t = (*e)->NewStringUTF(e, title ? title : "");
+  jstring u = (*e)->NewStringUTF(e, url), t = (*e)->NewStringUTF(e, title ? title : ""),
+          s = (*e)->NewStringUTF(e, T("Sending the stream to another app"));
   jint ms = startSec > 0 && startSec < 2e6 ? (jint)(startSec * 1000) : 0;
-  jboolean ok = (*e)->CallStaticBooleanMethod(e, act, mExt, u, t, ms);
+  jboolean ok = (*e)->CallStaticBooleanMethod(e, act, mExt, u, t, ms, s);
   if ((*e)->ExceptionCheck(e)) {
     (*e)->ExceptionClear(e);
     ok = 0;
   }
   (*e)->DeleteLocalRef(e, u);
   (*e)->DeleteLocalRef(e, t);
+  (*e)->DeleteLocalRef(e, s);
   return ok != 0;
 }
 JNIEXPORT void JNICALL Java_tv_stremioorigin_app_MainActivity_nativeExternalDone(JNIEnv *e, jclass c, jlong posMs,

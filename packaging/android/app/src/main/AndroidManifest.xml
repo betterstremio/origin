@@ -48,6 +48,9 @@
             android:permission="android.permission.BIND_JOB_SERVICE" />
         <service android:name=".SbDownloads$LegacyService" android:exported="false"
             android:foregroundServiceType="dataSync" />
+        <!-- another app plays a stream served here (SbServing) -->
+        <service android:name=".SbServing" android:exported="false"
+            android:foregroundServiceType="dataSync" />
         <activity
             android:name=".MainActivity"
             android:exported="true"
