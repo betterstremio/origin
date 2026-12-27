@@ -3615,23 +3615,30 @@ static void lib_name(cJSON *l, const Item *it) {
   set_str(l, "logo", t->logo);
   free(t);
 }
-void lib_toggle_watched(const Item *it, const cJSON *videos) {
-  int ep = lib_item_is_ep(it), on = !lib_is_marked_watched(it);
-  if (ep && !videos)
-    return; /* (without the list there is no mark to make, and no entry for it) */
+static cJSON *lib_entry(const Item *it) {
   cJSON *l = lib_get(it->id);
   if (!l)
     l = lib_new_item(it);
   lib_name(l, it);
-  if (ep) {
+  return l;
+}
+void lib_mark_eps(const Item *it, const cJSON *videos, const char **epIds, int n, int on) {
+  if (!videos || n < 1)
+    return; /* (without the list there is no mark to make, and no entry for it) */
+  cJSON *l = lib_entry(it);
+  /* the first thing known of this series: it goes on from here, in Continue Watching too */
+  cJSON *s = cJSON_GetObjectItemCaseSensitive(l, "state");
+  if (on && s && !js_str(s, "video_id", "")[0])
+    set_str(s, "video_id", epIds[n - 1]);
+  lib_set_eps_watched(l, videos, epIds, n, on);
+}
+void lib_toggle_watched(const Item *it, const cJSON *videos) {
+  int on = !lib_is_marked_watched(it);
+  if (lib_item_is_ep(it)) {
     const char *ids[1] = { it->videoId };
-    /* the first thing known of this series: it goes on from here, in Continue Watching too */
-    cJSON *s = cJSON_GetObjectItemCaseSensitive(l, "state");
-    if (on && s && !js_str(s, "video_id", "")[0])
-      set_str(s, "video_id", it->videoId);
-    lib_set_eps_watched(l, videos, ids, 1, on);
+    lib_mark_eps(it, videos, ids, 1, on);
   } else
-    lib_set_movie_watched(l, on);
+    lib_set_movie_watched(lib_entry(it), on);
 }
 
 /* the series' episode list from the memory or the disk copy of its metadata (any age); *own = what to free */

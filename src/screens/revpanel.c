@@ -4,6 +4,7 @@
    logo or name, the words, every source's score in a ring; right: the score with its spread, the comments' tabs and
    the comments (Up / Down through them, OK opens a long one whole or shows a spoiler). */
 #include "screens/revpanel.h"
+#include "screens/markeps.h"
 #include "screens/detail.h"
 #include "screens/sheet.h"
 #include "core/app.h"
@@ -288,6 +289,8 @@ static void toggle_watched(void) {
     detail_refresh_watched();
   if (ep_watched() && !is_ep())
     card_mark_pop(it.id);
+  if (is_ep())
+    markeps_earlier(&it);
 }
 static void close_panel(void) {
   if (!R.open || R.closing)

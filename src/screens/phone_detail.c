@@ -3,6 +3,7 @@
    cast's names, and for a series its seasons and episodes. The page scrolls; a tap on an episode plays it, a long
    press lists its streams. The data is the TV page's (the addons' details, the library, the best pick). */
 #include "screens/phone.h"
+#include "screens/markeps.h"
 #include "screens/player.h"
 #include "screens/detail.h"
 #include "screens/faces.h"
@@ -470,6 +471,31 @@ static void season_act(int i, int b) {
     D.si = i;
   }
 }
+static void season_hold(int i, int b) {
+  (void)b;
+  season_act(i, 0);
+  Item it = D.it;
+  snprintf(it.id, sizeof it.id, "%s", ID());
+  if (!it.type[0])
+    snprintf(it.type, sizeof it.type, "%s", D.p.it.type);
+  if (i >= 0 && i < D.ns)
+    markeps_season(&it, D.s[i].n);
+}
+static void ep_mark(int s, int e) { /* the eye at the end of an episode's line */
+  if (s >= D.ns || e >= D.s[s].neps)
+    return;
+  Item it = D.it;
+  snprintf(it.id, sizeof it.id, "%s", ID());
+  if (!it.type[0])
+    snprintf(it.type, sizeof it.type, "%s", D.p.it.type);
+  snprintf(it.videoId, sizeof it.videoId, "%s", js_str(D.s[s].eps[e], "id", ""));
+  it.ep = 1;
+  plat_haptic(HAPTIC_TICK);
+  lib_toggle_watched(&it, js_arr(D.meta, "videos"));
+  app_refresh_boards();
+  D.watchedVer = 0;
+  markeps_earlier(&it);
+}
 static void ep_tap(int s, int e) {
   if (s < D.ns && e < D.s[s].neps)
     play_vid(js_str(D.s[s].eps[e], "id", ""));
@@ -649,7 +675,7 @@ static float episodes_draw(float y, float bottom) {
         gfx_rrect(x, y, w, 36, 18, on ? WHITE_A(255) : pr ? WHITE_A(50) : WHITE_A(24));
         text_draw(t, x + w / 2, y + 18 - text_line_height(PH_TX_BODY) / 2.0f, PH_TX_BODY, 700,
                   on ? RGB(18, 18, 20) : PH_TXT, 0, 0, ALIGN_CENTER);
-        hit_act(x - 4, y - 4, w + 8, PH_TOUCH, season_act, i, 0); /* (a 36 pill, a 44 target) */
+        hit_add_hold(x - 4, y - 4, w + 8, PH_TOUCH, NULL, season_act, season_hold, i, 0); /* (a 36 pill, a 44 target) */
       }
       x += w + 8;
     }
@@ -727,7 +753,8 @@ static float episodes_draw(float y, float bottom) {
       char t[300];
       int num = (int)js_num(v, "episode", js_num(v, "number", e + 1));
       snprintf(t, sizeof t, "%d. %s", num, js_str(v, "name", js_str(v, "title", "")));
-      float tx = CL + tw + 12, tww = CL + CW - tx;
+      int out = !sb_video_unreleased(v);
+      float tx = CL + tw + 12, tww = CL + CW - tx - (out ? 40 : 0);
       text_draw_wrapped(t, tx, y + 2, tww, 2, PH_TX_BODY, 700, PH_TXT, 0, ALIGN_LEFT, 19);
       char rel[16];
       if (sb_video_air_day(v, rel))
@@ -736,6 +763,14 @@ static float episodes_draw(float y, float bottom) {
       if (*ov)
         text_draw_wrapped(ov, CL, y + th + 8, CW, 2, PH_TX_SMALL + 1, 400, PH_TXT2, 0, ALIGN_LEFT, 18);
       hit_add_hold(CL - 6, y - 6, CW + 12, rowH - 4, NULL, ep_tap, ep_hold, D.si, e);
+      if (out) { /* seen or not, by hand */
+        int seen = ep_watched(v), prm = touch_pressed(NULL, ep_mark, D.si, e);
+        icon_draw(seen ? "eye" : "eyeOff", CL + CW - 28, y + th / 2 - 12, 24,
+                  prm    ? WHITE_A(255)
+                  : seen ? ACC | 0xff000000u
+                         : WHITE_A(120));
+        hit_act(CL + CW - 38, y + th / 2 - PH_TOUCH / 2.0f, PH_TOUCH, PH_TOUCH, ep_mark, D.si, e);
+      }
     }
     y += *js_str(v, "overview", js_str(v, "description", "")) ? rowH : th + 18;
   }

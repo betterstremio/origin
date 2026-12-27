@@ -240,6 +240,8 @@ void lib_set_series_aired(cJSON *lit, const cJSON *videos, int on); /* every air
 int lib_item_is_ep(const Item *it); /* it stands for one episode, not for its title */
 int lib_is_marked_watched(const Item *it);
 void lib_toggle_watched(const Item *it, const cJSON *videos);
+/* episodes of the title it (videoId: the one it stands for, or empty) watched or not; its entry is made if need be */
+void lib_mark_eps(const Item *it, const cJSON *videos, const char **epIds, int n, int on);
 int lib_movie_watched(const cJSON *lit);
 int lib_item_is_anime(const cJSON *lit);
 void lib_anime_tick(void); /* classify older IMDb Continue Watching entries when the Anime tab is enabled */

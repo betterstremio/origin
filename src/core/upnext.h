@@ -38,6 +38,15 @@ int sb_at_end(double at, double length);
    to air, or the first of all. The specials count only when there is nothing else. NULL: no episodes. l may be NULL */
 const cJSON *sb_series_next(const cJSON *l, const cJSON *videos, time_t now);
 
+/* The episodes to mark in one go, for flags as sb_watched_map gives them; ids holds one per video, and points into the
+   list. Only what has aired is marked as watched.
+   before: those not seen before episode vid, in the order a series is watched in (its specials left out). 0 too when
+   the one right before it is seen
+   season: *on = 1 and those not seen; with all of them seen *on = 0 and every one that is marked. An episode without a
+   season belongs to season 0 */
+int sb_eps_before(const cJSON *videos, const int *flags, const char *vid, time_t now, const char **ids);
+int sb_eps_season(const cJSON *videos, const int *flags, int season, time_t now, const char **ids, int *on);
+
 /* each video's place in the order the watched bitfield counts in, which is stremio-core's: by season and episode, the
    specials (season 0) after the last season, then those without both numbers by release date. An id listed twice has
    one place. *count: how many places. The caller frees it; NULL: no memory */

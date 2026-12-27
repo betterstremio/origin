@@ -530,6 +530,48 @@ const cJSON *sb_series_next(const cJSON *l, const cJSON *videos, time_t now) {
   return next ? next : missed ? missed : soon ? soon : first;
 }
 
+int sb_eps_before(const cJSON *videos, const int *flags, const char *vid, time_t now, const char **ids) {
+  const cJSON *v, *at = NULL, *prev = NULL;
+  int regular = 0, prevSeen = 0, n = 0, k = 0;
+  cJSON_ArrayForEach(v, videos) {
+    regular |= js_num(v, "season", 0) > 0;
+    if (!at && *vid && !strcmp(js_str(v, "id", ""), vid))
+      at = v;
+  }
+  if (!at || (regular && !(js_num(at, "season", 0) > 0)))
+    return 0;
+  cJSON_ArrayForEach(v, videos) {
+    int seen = flags[k++];
+    const char *id = js_str(v, "id", "");
+    if (!*id || (regular && !(js_num(v, "season", 0) > 0)) || !ep_after(at, v) || !sb_video_out(v, now))
+      continue;
+    if (!prev || ep_after(v, prev)) {
+      prev = v;
+      prevSeen = seen;
+    }
+    if (!seen)
+      ids[n++] = id;
+  }
+  return prevSeen ? 0 : n;
+}
+int sb_eps_season(const cJSON *videos, const int *flags, int season, time_t now, const char **ids, int *on) {
+  const cJSON *v;
+  int n = 0;
+  for (*on = 1; *on >= 0; --*on) { /* first those to mark; none: those to unmark */
+    int k = 0;
+    cJSON_ArrayForEach(v, videos) {
+      int seen = flags[k++];
+      const char *id = js_str(v, "id", "");
+      if (*id && (int)js_num(v, "season", 0) == season && (*on ? !seen && sb_video_out(v, now) : seen))
+        ids[n++] = id;
+    }
+    if (n)
+      return n;
+  }
+  *on = 1;
+  return 0;
+}
+
 #define SCANS 8
 static Scan *scans[SCANS];
 static unsigned scanStamp;

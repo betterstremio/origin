@@ -6,6 +6,7 @@
 #include "core/form.h"
 #include "core/store.h"
 #include "screens/streams.h"
+#include "screens/markeps.h"
 #include <SDL2/SDL.h>
 #include "screens/sheet.h"
 #include "core/app.h"
@@ -799,6 +800,7 @@ static void ep_toggle(void) {
   sound_play(SND_TOGGLE);
   lib_toggle_watched(&it, js_arr(sb_meta_cached(S.type, S.id), "videos"));
   app_refresh_boards();
+  markeps_earlier(&it);
 }
 static void ep_act(int a, int b) {
   (void)a;

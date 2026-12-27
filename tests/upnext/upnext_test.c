@@ -848,6 +848,43 @@ static void test_countdown(void) {
   tzset();
 }
 
+/* the episodes marked in one go: what comes before one, and a whole season */
+static void test_mark_many(void) {
+  cJSON *vs = cJSON_Parse("[{\"id\":\"s1\",\"season\":0,\"episode\":1,\"released\":\"2020-01-01T00:00:00Z\"},"
+                          "{\"id\":\"b2\",\"season\":2,\"episode\":2,\"released\":\"2021-01-08T00:00:00Z\"},"
+                          "{\"id\":\"b1\",\"season\":2,\"episode\":1,\"released\":\"2021-01-01T00:00:00Z\"},"
+                          "{\"id\":\"a1\",\"season\":1,\"episode\":1,\"released\":\"2020-01-01T00:00:00Z\"},"
+                          "{\"id\":\"a2\",\"season\":1,\"episode\":2,\"released\":\"2020-01-08T00:00:00Z\"},"
+                          "{\"id\":\"b3\",\"season\":2,\"episode\":3,\"released\":\"2099-01-01T00:00:00Z\"}]");
+  time_t now = 1700000000;
+  int flags[6] = { 0 }, on;
+  const char *ids[6];
+  CHECK(sb_eps_before(vs, flags, "b2", now, ids) == 3, "two of season 1 and one of season 2");
+  for (int i = 0; i < 3; i++)
+    CHECK(strcmp(ids[i], "s1") && strcmp(ids[i], "b2") && strcmp(ids[i], "b3"), "%s is not before it", ids[i]);
+  CHECK(sb_eps_before(vs, flags, "a1", now, ids) == 0, "the first has none before it");
+  CHECK(sb_eps_before(vs, flags, "s1", now, ids) == 0, "a special");
+  CHECK(sb_eps_before(vs, flags, "gone", now, ids) == 0 && sb_eps_before(vs, flags, "", now, ids) == 0, "not listed");
+  flags[4] = 1; /* a2 */
+  CHECK(sb_eps_before(vs, flags, "b2", now, ids) == 2, "a2 is marked already");
+  CHECK(sb_eps_before(vs, flags, "b1", now, ids) == 0, "the one right before is marked");
+  CHECK(sb_eps_season(vs, flags, 1, now, ids, &on) == 1 && on && !strcmp(ids[0], "a1"), "what is left of season 1");
+  flags[3] = 1;
+  CHECK(sb_eps_season(vs, flags, 1, now, ids, &on) == 2 && !on, "season 1 is seen: to unmark");
+  CHECK(sb_eps_season(vs, flags, 2, now, ids, &on) == 2 && on, "b3 is still to air");
+  flags[1] = flags[2] = flags[5] = 1;
+  CHECK(sb_eps_season(vs, flags, 2, now, ids, &on) == 3 && !on, "one marked before it aired is unmarked too");
+  CHECK(sb_eps_season(vs, flags, 0, now, ids, &on) == 1 && on && !strcmp(ids[0], "s1"), "the specials");
+  CHECK(sb_eps_season(vs, flags, 7, now, ids, &on) == 0, "no such season");
+  cJSON_Delete(vs);
+  vs = cJSON_Parse("[{\"id\":\"e1\",\"episode\":1},{\"id\":\"e2\",\"episode\":2},{\"id\":\"e3\",\"episode\":3}]");
+  memset(flags, 0, sizeof flags);
+  CHECK(sb_eps_before(vs, flags, "e3", now, ids) == 2, "a list without seasons");
+  cJSON_Delete(vs);
+  CHECK(sb_eps_before(NULL, flags, "e3", now, ids) == 0 && sb_eps_season(NULL, flags, 1, now, ids, &on) == 0,
+        "no list");
+}
+
 int main(void) {
   static const char *const TBA[] = { "{\"name\":\"TBA\"}",     "{\"title\":\"TBA\"}",
                                      "{\"title\":\" tba 4\"}", "{\"name\":\"Pilot\",\"title\":\"TBA\"}",
@@ -873,6 +910,7 @@ int main(void) {
   CHECK(!episode_over(0, 6600, 6500, 0), "a film's credits");
   CHECK(sb_at_end(95.1, 100) && !sb_at_end(95, 100) && !sb_at_end(5, 0), "95 %%");
   test_series_next();
+  test_mark_many();
   test_air_day();
   test_equivalence();
   test_other_writers();

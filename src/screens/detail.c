@@ -5,6 +5,7 @@
 #endif
 #define HOLD_STREAMS (SB_WINDOWED ? "Right-click for streams" : "Hold for streams")
 #include "screens/detail.h"
+#include "screens/markeps.h"
 #include "screens/cwmenu.h"
 #include "screens/streams.h"
 #include "screens/sheet.h"
@@ -122,6 +123,9 @@ static struct {
   int epHold, epSwell;
   double epHoldAt;
   float epK;
+  int snHold, snSwell, snHeld; /* the season's pill held, as an episode */
+  double snHoldAt;
+  float snK;
   char epVid[80]; /* Play held (best stream on): its pill fills and grows into Hold for streams (lblA: the words,
                      quickly); an episode held: its streams; the film page's Reviews hint */
   Item focusedEp;
@@ -751,6 +755,7 @@ static void btn_act(int kind) {
       lib_toggle_watched(&ep, js_arr(D.meta, "videos"));
       app_refresh_boards();
       detail_refresh_watched();
+      markeps_earlier(&ep);
     } else
       toggle_watched_all();
   } /* (in an episode's reviews: that episode) */
@@ -1665,6 +1670,11 @@ static const Item *focused(void) {
   it->cw = 0; /* (its kind stays the title's: an anime's episode is asked as one) */
   return it;
 }
+static void season_mark(void) {
+  Item it = meta_item();
+  if (D.seasonIdx < D.nseasons)
+    markeps_season(&it, D.seasons[D.seasonIdx].n);
+}
 static void not_aired(const char *vid);
 static void open_ep(const Item *it) { /* a short OK on an episode (the app's press path): as the key does */
   if (D.zone == Z_LIVE) { /* (another channel) */
@@ -1846,11 +1856,20 @@ static int key_in(int k) {
     } else if (k == K_UP) {
       flush_season();
       D.zone = 0;
-    } else if (k == K_DOWN || k == K_OK) {
+    } else if (k == K_OK) { /* a tap goes to its episodes, a hold marks them all */
+      flush_season();
+      if (!D.snHold) {
+        D.snHold = 1;
+        D.snSwell = 0;
+        D.snHoldAt = app_now();
+        D.snHeld = D.seasonIdx;
+      }
+      return 1;
+    } else if (k == K_DOWN) {
       flush_season();
       if (D.neps)
         D.zone = 2;
-      else if (k == K_DOWN)
+      else
         nudge_start(&D.nudge, K_DOWN);
     } else if (k == K_BACK)
       return 0;
@@ -1892,6 +1911,7 @@ static int key_in(int k) {
       app_refresh_boards();
       detail_refresh_watched();
       toast(T(lib_is_marked_watched(&it) ? "Marked as watched" : "Marked as unwatched"), 1800, NULL);
+      markeps_earlier(&it);
     }
     return 1;
   } /* the yellow or blue key: this episode watched, or not */
@@ -2006,6 +2026,27 @@ static void tick(float dt) {
       D.epHold = 0;
       D.epK = 0;
       detail_open_streams(D.epVid);
+    }
+  }
+  if (D.snHold) {
+    float k = (float)((app_now() - D.snHoldAt - 0.2) / 0.6);
+    k = k < 0 ? 0 : k > 1 ? 1 : k;
+    D.snK = k;
+    if (k > 0 && !D.snSwell) {
+      D.snSwell = 1;
+      sound_play(SND_HOLD);
+    }
+    int there = D.zone == 1 && D.seasonIdx == D.snHeld, up = !app_ok_down();
+    if (!there || up || k >= 1) {
+      D.snHold = 0;
+      D.snK = 0;
+      if (there && !up)
+        season_mark();
+      else if (there && k < 0.35f && D.neps) {
+        D.zone = 2;
+        sound_focus();
+        paint();
+      }
     }
   }
   /* Play held: 0.2 s is still a tap, then its pill fills over 0.6 s and grows into "Hold for streams"; full, the list
@@ -2764,6 +2805,10 @@ static void draw(void) {
 #undef EDGE_A
     gfx_offset_pop();
     gfx_clip_pop();
+    if (D.zone == 1 && D.snK > 0) { /* held: its line, as round a card */
+      float hw = ws[D.seasonIdx], hx = xs[D.seasonIdx] - D.seasonsX.v;
+      hold_trace_draw(rtl ? X1 - hx - hw : X0 + hx, sy, hw, h, h / 2, ease_apply(EASE_IN_OUT, D.snK));
+    }
     /* more seasons that way: arrows at the edges */
     float ml = D.seasonsX.v > 2 ? 1 : 0, mr = D.seasonsX.v < tot - vw - 2 ? 1 : 0;
     if (ml)
@@ -2877,6 +2922,11 @@ static int key(int k) {
 }
 /* a desktop's right button: on Play (best stream on) or an episode, its list of streams, as holding OK does */
 static int menu_streams(void) {
+  if (D.zone == 1) { /* on a season: its episodes marked, in every mode */
+    D.snHold = 0;
+    season_mark();
+    return 1;
+  }
   if (!best_on() && !is_live())
     return 0;
   if (D.zone == 0 && D.btnIdx < D.nbtn && D.btn[D.btnIdx].kind == B_PLAY) {
