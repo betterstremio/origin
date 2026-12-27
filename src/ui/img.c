@@ -6,6 +6,7 @@
 #include "ui/gfx.h"
 #include "ui/etc.h"
 #include "core/net.h"
+#include "core/logurl.h"
 #include "core/store.h"
 #include "core/sbthread.h"
 #include <stdio.h>
@@ -482,9 +483,10 @@ static int decode_size_ok(const Img *im, const unsigned char *data, size_t len) 
   int got = isWebp ? WebPGetInfo(data, len, &w0, &h0) : stbi_info_from_memory(data, (int)len, &w0, &h0, &c0);
   if (got && img_pixels_ok(w0, h0))
     return 1;
+  char at[280];
   if (got)
     fprintf(stderr, "[img] refused a %dx%d picture (over %lld megapixels) %s\n", w0, h0, IMG_MAX_PIXELS / 1000000,
-            im->src);
+            log_url(im->src, at, sizeof at));
   return 0; /* (a header nothing can read is no picture either: the decoders would only fail on it) */
 }
 static void decode_part(Img *im, unsigned char *data, size_t len, int fromNet, const char *key);
@@ -735,10 +737,11 @@ static void load_(Img *im) {
     }
   }
   if (!data || len < 64) {
+    char at[280];
     if (img_url_is_file(im->src))
       fprintf(stderr, "[img] could not read local picture\n");
     else
-      fprintf(stderr, "[img] failed %s\n", im->src);
+      fprintf(stderr, "[img] failed %s\n", log_url(im->src, at, sizeof at));
     free(data);
     im->fails++;
     im->failAt = mono_s();
@@ -815,7 +818,8 @@ static void decode_part(Img *im, unsigned char *data, size_t len, int fromNet, c
                                     saved small below; a full original each would push the cards out of a TV's cache) */
   free(data);
   if (!px) {
-    fprintf(stderr, "[img] undecodable %s\n", im->src);
+    char at[280];
+    fprintf(stderr, "[img] undecodable %s\n", log_url(im->src, at, sizeof at));
     im->fails++;
     im->failAt = mono_s();
     im->state = 3;
@@ -1077,7 +1081,8 @@ static Img *request_as(const char *key, const char *src, int w, int h, int fit, 
     if (im->state == 5)
       enqueue(im);
     if (im->state == 3 && !im->gone && im->fails > 0 && mono_s() - im->failAt > again_after(im)) {
-      fprintf(stderr, "[img] again (%d) %s\n", im->fails, im->src);
+      char at[280];
+      fprintf(stderr, "[img] again (%d) %s\n", im->fails, log_url(im->src, at, sizeof at));
       enqueue(im);
     } /* failed (a network blip): asked for again, it tries again */
     if (!im->wantTex) {
