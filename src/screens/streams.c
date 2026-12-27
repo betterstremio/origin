@@ -778,10 +778,6 @@ static void info_close(void) {
   S.info = 0;
   tween_to(&S.infoK, 0, 0.26f, EASE_ROW);
 }
-/* an episode's list: its Watched pill by its name at the top (Up from the list or the providers) */
-static int is_ep_list(void) {
-  return S.ep[0] && strchr(S.vid, ':') != NULL;
-}
 static Item ep_item(void) {
   Item it;
   memset(&it, 0, sizeof it);
@@ -790,6 +786,13 @@ static Item ep_item(void) {
   snprintf(it.videoId, sizeof it.videoId, "%s", S.vid);
   it.ep = 1;
   return it;
+}
+/* an episode's list: its Watched pill by its name at the top (Up from the list or the providers) */
+static int is_ep_list(void) {
+  if (!S.ep[0])
+    return 0;
+  Item it = ep_item();
+  return lib_item_is_ep(&it);
 }
 static void ep_toggle(void) {
   Item it = ep_item();

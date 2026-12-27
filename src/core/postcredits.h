@@ -72,6 +72,16 @@ static inline void pc_add(PcScenes *sc, double s, double e) {
   sc->v[j].e = e;
 }
 
+/* does more of the episode come after the credits, seen from t in a file of d seconds: a scene not over yet, or the end
+   of the credits a source marks (ce) more than PC_REST before the file's */
+#define PC_REST 60
+static inline int pc_more(const PcScenes *sc, int marked, double ce, double d, double t) {
+  for (int i = 0; sc && i < sc->n; i++)
+    if (sc->v[i].e > t)
+      return 1;
+  return marked && d - ce > PC_REST;
+}
+
 /* where "Skip credits" jumps to from t: the start of the next scene. cs is when the credits start (a source's, < 0:
    not known) and the button is not offered before it, nor with the playhead in a scene (or about to be) so none is
    cut short, nor when no scene is left ahead. -1: no button */

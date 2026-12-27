@@ -36,6 +36,15 @@ int main(void) {
   CHECK(!pc_chapter_is_scene("chapter 12"), "a numbered chapter");
   CHECK(!pc_chapter_is_scene(""), "no name");
 
+  /* does more of the episode come after the credits */
+  PcScenes stinger = { 1, { { 1400, 1450 } } }, no = { 0 };
+  CHECK(pc_more(&stinger, 1, 1390, 1460, 1300), "a scene ahead");
+  CHECK(pc_more(&stinger, 1, 1390, 1460, 1420), "in the scene");
+  CHECK(!pc_more(&stinger, 1, 1450, 1460, 1452), "past it");
+  CHECK(pc_more(&no, 1, 1290, 1500, 1295), "the credits end long before the file");
+  CHECK(!pc_more(&no, 1, 1490, 1500, 1300), "the credits go on to the end");
+  CHECK(!pc_more(NULL, 0, 0, 1500, 1300), "nothing marked");
+
   /* a scene must fit the file */
   CHECK(pc_fits(7200, 7000, 7100), "late scene");
   CHECK(pc_fits(7200, 7100, 7230), "a little past the end is rounding");
