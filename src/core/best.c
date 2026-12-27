@@ -634,22 +634,36 @@ static LangMask codes_named(const char *raw) {
   }
   return m;
 }
+/* the first two letters of every word of l, so that only the names that can be in it are searched for: there are over a
+   hundred of them, for every stream of every answer */
+static void word_starts(const char *l, uint32_t pair[26]) {
+  memset(pair, 0, 26 * sizeof *pair);
+  for (const char *p = l; *p; p++)
+    if (p[0] >= 'a' && p[0] <= 'z' && p[1] >= 'a' && p[1] <= 'z' && (p == l || !wch((unsigned char)p[-1])))
+      pair[p[0] - 'a'] |= UINT32_C(1) << (p[1] - 'a');
+}
 static LangMask langs_in(const char *raw, const char *l) {
+  const char *flags = strstr(raw, "\xf0\x9f\x87"); /* how every flag begins */
+  uint32_t starts[26];
+  word_starts(l, starts);
   int strict = curLangs != NULL, nl = strict ? NLANG : NLANG_WEB, otherIndian = 0;
   LangMask m = strict ? codes_named(raw) : 0; /* (the web app reads no codes) */
   for (int i = 0; i < nl; i++) {
     int f = (m & LBIT(i)) != 0;
-    for (int k = 0; k < 9 && LANG[i].w[k] && !f; k++)
-      if (strict ? audio_word(l, LANG[i].w[k]) : has_word(l, LANG[i].w[k]))
+    for (int k = 0; k < 9 && LANG[i].w[k] && !f; k++) {
+      const char *w = LANG[i].w[k];
+      if ((starts[w[0] - 'a'] >> (w[1] - 'a') & 1) && (strict ? audio_word(l, w) : has_word(l, w)))
         f = 1;
+    }
     if (f) {
       m |= LBIT(i);
       if (LANG[i].indian && strcmp(LANG[i].code, "hin"))
         otherIndian = 1;
     }
   }
-  for (int i = 0; i < nl; i++)
-    if (!(m & LBIT(i)) && ((LANG[i].flag && strstr(raw, LANG[i].flag)) || (LANG[i].flag2 && strstr(raw, LANG[i].flag2))) &&
+  for (int i = 0; flags && i < nl; i++)
+    if (!(m & LBIT(i)) &&
+        ((LANG[i].flag && strstr(flags, LANG[i].flag)) || (LANG[i].flag2 && strstr(flags, LANG[i].flag2))) &&
         !(strict && LANG[i].indian && otherIndian))
       m |= LBIT(i); /* a flag (India's: Hindi, unless another Indian language is named) */
   return m;
