@@ -842,14 +842,13 @@ static bool on_event(LSHandle *h, LSMessage *m, void *ctx) {
   }
   {
     double v = num_of(p, "\"currentTime\":");
-    int wait =
-        seekWait && SDL_GetTicks() - seekWaitAt < 8000; /* (a seek on its way: the old place may still be reported) */
+    int wait = (seekWait &&
+                SDL_GetTicks() - seekWaitAt < 8000) || /* (a seek on its way: the old place may still be reported) */
+               (resume.on && !timed.on && resume.at > 1); /* (loaded again: its first reports are of its beginning) */
     if (v >= 0 && seekTarget < 0 && !wait) {
-      v /= 1000.0;
+      v = v / 1000.0 + (timed.on ? timed.off : 0);
       if (hold && S.st != VID_BUFFERING && lastCT >= 0 && v - lastCT > 0.05 && v - lastCT < 2)
         hold = 0; /* the picture runs again (moving on as playback does, not a jump) */
-      if (timed.on)
-        v += timed.off;
       lastCT = v;
       S.clockSeen = 1;
       S.pos = v;
@@ -1431,11 +1430,19 @@ void video_seek_now(double sec, int exact) {
   Uint32 t = SDL_GetTicks(), next = seekSentAt + 350;
   seekAt = seekSent && !SDL_TICKS_PASSED(t, next) ? next : t;
 }
+/* the tracks to come back with, when the load before this one never got as far as choosing them */
+static void resume_tracks(int *aud, int *txt) {
+  if (!resume.on)
+    return;
+  *aud = resume.aud;
+  *txt = resume.txt;
+}
 static void seek_now(double sec) {
   if (timed.on) { /* the stream starts again from there, with the tracks it had */
     pthread_mutex_lock(&mu);
     int aud = S.curAud, txt = S.curTxt, requireMute = S.muteGate;
     pthread_mutex_unlock(&mu);
+    resume_tracks(&aud, &txt);
     timed.off = sec;
     snprintf(url, sizeof url, "%s?t=%.3f", timed.base, sec);
     fprintf(stderr, "[video] the stream again from %.0f s\n", sec);
@@ -1581,6 +1588,8 @@ void video_select_audio(int idx) {
   S.curAud = idx; /* a pick clears the refusal, even of the same index: the TV reports a track it hides (TrueHD) as the
                      first listed one */
   pthread_mutex_unlock(&mu);
+  if (resume.on)
+    resume.aud = idx; /* (picked while the film is loaded again) */
   if (!mid[0])
     return;
   char b[192];
@@ -1713,7 +1722,7 @@ void video_pump(void) {
   }
   int bind = 0, again = 0, died = 0;
   unsigned sess = 0;
-  double pos = 0;
+  double pos = 0, dur = 0;
   int aud = 0, txt = -1, loaded = 0, requireMute = 0;
   pthread_mutex_lock(&mu);
   sess = session;
@@ -1731,7 +1740,8 @@ void video_pump(void) {
   if (S.died) {
     S.died = 0;
     died = 1;
-    pos = S.pos;
+    pos = resume.on && resume.at > 1 ? resume.at : S.pos;
+    dur = S.dur;
     aud = S.curAud;
     txt = S.curTxt;
     requireMute = S.muteGate;
@@ -1744,16 +1754,37 @@ void video_pump(void) {
     apply_plane();
   if (died && url[0]) {
     fprintf(stderr, "[video] the pipeline died: loading the same source again at %.0f s\n", pos);
+    if (timed.on) {
+      seek_now(pos);
+      return;
+    }
+    resume_tracks(&aud, &txt);
     resume.on = 1;
     resume.at = pos;
     resume.aud = aud;
     resume.txt = txt;
     start_load(requireMute);
+    pthread_mutex_lock(&mu);
+    if (!S.error) { /* the place stays where it was, on the bar and for a jump counted from it */
+      S.pos = pos;
+      S.dur = dur;
+      posAt = SDL_GetTicks() / 1000.0;
+      hold_on();
+    }
+    pthread_mutex_unlock(&mu);
     return;
   }
   if (txtPending != -2 && loaded && !resume.on)
     video_select_text(txtPending);
   if (resume.on && loaded) { /* tracks first, then the position: a track change restarts the decode */
+    if (seekTarget >= 0 && !timed.on) { /* a jump asked meanwhile: there, not to the old place first */
+      resume.at = seekTarget;
+      seekTarget = -1;
+    }
+    if (resume.at > 1) { /* (from here on the reports of the new load's own beginning are not the place) */
+      seekWait = 1;
+      seekWaitAt = SDL_GetTicks();
+    }
     resume.on = 0;
     if (resume.aud > 0)
       video_select_audio(resume.aud);
@@ -1763,7 +1794,8 @@ void video_pump(void) {
       seek_now(resume.at);
     }
   }
-  if (seekTarget >= 0 && SDL_TICKS_PASSED(SDL_GetTicks(), seekAt)) {
+  /* (a load on its way takes it) */
+  if (seekTarget >= 0 && (!resume.on || timed.on) && SDL_TICKS_PASSED(SDL_GetTicks(), seekAt)) {
     double t = seekTarget;
     seekTarget = -1;
     seek_now(t);
