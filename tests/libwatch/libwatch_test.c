@@ -148,10 +148,12 @@ static void meta_cb(cJSON *m, void *ud) {
   (void)ud;
 }
 /* the title's metadata comes from the (stubbed) addon and lands in the app's memory */
+static const char *metaMore = ""; /* more of the title */
 static void load_meta(const char *id, const char *videos) {
   char body[2048];
   snprintf(body, sizeof body,
-           "{\"meta\":{\"id\":\"%s\",\"type\":\"series\",\"status\":\"Continuing\",\"videos\":[%s]}}", id, videos);
+           "{\"meta\":{\"id\":\"%s\",\"type\":\"series\",\"status\":\"Continuing\",%s\"videos\":[%s]}}", id, metaMore,
+           videos);
   pendCb = NULL;
   sb_meta("series", id, meta_cb, NULL);
   assert(pendCb);
@@ -278,6 +280,18 @@ static void upcoming(void) {
   cJSON_Delete(dismissed);
   lib = dismissed = NULL;
 }
+/* anime by the kind or number of its id, or by what its details say; an episode is its title's */
+static void anime(void) {
+  assert(lib_title_is_anime("anime", "x1") && lib_title_is_anime("series", "kitsu:7442:3"));
+  metaMore = "\"country\":\"Japan\",\"genres\":[\"Animation\",\"Action\"],";
+  load_meta("tt7000001", "");
+  metaMore = "\"country\":\"Japan\",\"genres\":[\"Drama\"],";
+  load_meta("tt7000002", "");
+  metaMore = "";
+  assert(lib_title_is_anime("series", "tt7000001") && lib_title_is_anime("series", "tt7000001:1:4"));
+  assert(!lib_title_is_anime("series", "tt7000002:1:1") && !lib_title_is_anime("series", "tt7000003"));
+  assert(!lib_title_is_anime("series", "") && !lib_title_is_anime("series", NULL));
+}
 int main(void) {
   lib = cJSON_Parse("{\"tt0000001\":{\"_id\":\"tt0000001\",\"type\":\"series\",\"_mtime\":\"2026-01-01T00:00:00Z\","
                     "\"state\":{\"watchedEpisodes\":[\"tt0000001:1:1\",\"tt0000001:1:2\"]}}}");
@@ -329,6 +343,7 @@ int main(void) {
   lib = NULL;
   long_series();
   upcoming();
+  anime();
   puts("library watched badge passed");
   return 0;
 }

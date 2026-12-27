@@ -240,6 +240,7 @@ int lib_is_marked_watched(const Item *it);
 void lib_toggle_watched(const Item *it, const cJSON *videos);
 int lib_movie_watched(const cJSON *lit);
 int lib_item_is_anime(const cJSON *lit);
+int lib_title_is_anime(const char *type, const char *id); /* the same for a title, or for the id of its episode */
 void lib_anime_tick(void); /* classify older IMDb Continue Watching entries when the Anime tab is enabled */
 unsigned lib_anime_version(void);
 void lib_anime_changed(void); /* library titles may have changed kind (the anime map came in) */

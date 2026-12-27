@@ -43,6 +43,9 @@ int store_set_node(const char *key, cJSON *node) {
 double app_now(void) {
   return 1000;
 }
+int lib_title_is_anime(const char *type, const char *id) {
+  return !strcmp(type, "anime") || !strncmp(id, "kitsu:", 6) || !strncmp(id, "tt16", 4);
+}
 const char *anime_map_imdb(int alid) {
   return alid == 16498 ? "tt2560140" : NULL;
 }
@@ -139,6 +142,25 @@ int main(void) {
   answer("{\"tv_results\":[{\"original_language\":\"ko\"}]}");
   CHECK(!strcmp(audiolang_original("series", "kitsu:1039"), "")); /* the IMDb id changed: asked for again */
   CHECK(!strcmp(lastPath, "/find/tt777?external_source=imdb_id"));
+
+  /* only for anime: a film keeps the default language and nothing is asked; an anime is wanted in Japanese, also when
+     nobody says which language it was made in */
+  set_setting("forceOrigAudio", "anime");
+  asked = 0;
+  audiolang_prefetch("movie", "tt0944947");
+  audiolang_for("movie", "tt4242", pri, fb);
+  CHECK(asked == 0 && !strcmp(pri, "eng") && !fb[0]);
+  audiolang_for("series", "kitsu:7442:1", pri, fb); /* (off the table by now: no IMDb id) */
+  CHECK(asked == 0 && !strcmp(pri, "jpn") && !strcmp(fb, "eng"));
+  audiolang_for("movie", "tt1600", pri, fb);
+  CHECK(asked == 1 && !strcmp(pri, "jpn") && !strcmp(fb, "eng")); /* (asked, not known yet) */
+  answer("{\"movie_results\":[{\"original_language\":\"ko\"}]}");
+  audiolang_for("movie", "tt1600", pri, fb);
+  CHECK(!strcmp(pri, "kor") && !strcmp(fb, "eng"));
+  set_setting("defaultAudioTrack", "jpn");
+  audiolang_for("series", "kitsu:7442:1", pri, fb);
+  CHECK(!strcmp(pri, "jpn") && !fb[0]);
+  set_setting("defaultAudioTrack", "eng");
 
   /* Force original language off: nothing is asked, the default stands */
   set_setting("forceOrigAudio", "false");
