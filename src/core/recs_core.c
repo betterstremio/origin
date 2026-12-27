@@ -23,6 +23,10 @@ double recs_seed_weight(double ageDays, double frac, int marked, int isSeries, i
   return w;
 }
 
+int recs_tried(double frac, int marked, int isSeries) {
+  return !isSeries && !marked && frac < 0.20;
+}
+
 int recs_key(int tmdb, char kind) {
   return kind == 't' ? -tmdb : tmdb;
 }
@@ -1084,7 +1088,7 @@ static void byw_rows(Bld *b, char kind, const RecRowDef *home, int nHome, int wa
   int pick[RECS_MAX_SEEDS], np = 0;
   for (int i = 0; i < cx->nseeds && i < 64; i++) {
     const RecSeedX *s = &cx->seeds[i];
-    if (s->w <= 0 || s->nrecs + s->nsim < 8 || (kind && s->kind != kind))
+    if (s->w <= 0 || s->tried || s->nrecs + s->nsim < 8 || (kind && s->kind != kind))
       continue;
     if (home && nHome && byw_on_home(s, home, nHome))
       continue;
