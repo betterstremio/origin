@@ -19,7 +19,7 @@ static struct {
   int open, info; /* info: a text to read, closed with OK or Back (no question) */
   float ch;
   double at, outAt;
-  char title[120], body[800], yes[64], no[64];
+  char title[120], body[800], yes[64], also[96], no[64];
   char *full; /* info: the whole text */
   char page[TEXT_PAGE_WINDOW + 1]; /* the page shown (kept while the card fades out) */
   size_t *start; /* where each known page starts in full */
@@ -146,8 +146,11 @@ static void draw(void) {
   if (op <= 0.001f)
     return;
   if (form_touch() && !C.info) { /* a phone: the same question with a button for each answer */
-    PhoneAnswer ans[2] = { { C.yes, on_click, 1 }, { C.no, on_click, 0 } };
-    phone_ask(op, C.open, C.title, C.body, 0, ans, 2, on_click, 0);
+    PhoneAnswer ans[3] = { { C.yes, on_click, 1 }, { C.also, on_click, 2 }, { C.no, on_click, 0 } };
+    int two = !C.also[0];
+    if (two)
+      ans[1] = ans[2];
+    phone_ask(op, C.open, C.title, C.body, 0, ans, 3 - two, on_click, 0);
     return;
   }
   int rtl = app_rtl(), al = rtl ? ALIGN_RIGHT : ALIGN_LEFT;
@@ -226,6 +229,7 @@ static void show(int info, const char *title, const char *body, const char *yes,
     return;
   snprintf(C.title, sizeof C.title, "%s", title);
   snprintf(C.yes, sizeof C.yes, "%s", yes);
+  C.also[0] = 0;
   snprintf(C.no, sizeof C.no, "%s", no);
   C.cb = cb;
   C.ud = ud;
@@ -248,6 +252,11 @@ static void show(int info, const char *title, const char *body, const char *yes,
 }
 void confirm_show(const char *title, const char *body, const char *yes, const char *no, ConfirmCb cb, void *ud) {
   show(0, title, body, yes, no, cb, ud);
+}
+void confirm_choice(const char *title, const char *body, const char *yes, const char *also, const char *no,
+                    ConfirmCb cb, void *ud) {
+  show(0, title, body, yes, no, cb, ud);
+  snprintf(C.also, sizeof C.also, "%s", also);
 }
 void info_show(const char *title, const char *body, const char *close) {
   show(1, title, body, "", close, NULL, NULL);

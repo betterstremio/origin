@@ -288,6 +288,13 @@ typedef struct {
 typedef void (*StreamPartCb)(StreamGroup *g, int groupIdx, void *ud);
 typedef void (*StreamDoneCb)(int total, void *ud);
 unsigned sb_streams(const char *type, const char *vid, StreamPartCb part, StreamDoneCb done, void *ud);
+/* inside a StreamDoneCb: the addons that gave no answer to that lookup (no connection, an error, something that is not
+   a list): how many, whether that was all of them, and their names ("Torrentio, Comet") */
+typedef struct {
+  int n, all;
+  char names[300];
+} StreamsMissed;
+const StreamsMissed *sb_streams_missed(void);
 /* a preview's lookup: on the previews' own network lane, 5 s per addon, addons that keep failing left out for a while,
    and cancellable (the card left: what is still out stops) */
 int sb_stream_is_limit(const Stream *s); /* the entry is an addon saying its rate limit is reached */

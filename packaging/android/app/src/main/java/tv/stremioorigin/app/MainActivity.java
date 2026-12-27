@@ -422,11 +422,19 @@ public class MainActivity extends SDLActivity {
         android.net.Network network = cm == null ? null : cm.getActiveNetwork();
         android.net.NetworkCapabilities caps = network == null ? null : cm.getNetworkCapabilities(network);
         return caps != null && caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
-                && (!wifiOnly || caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI));
+                && (!wifiOnly || caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)
+                || caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET));   // (a Chromebook, a tablet in a dock)
     }
     public static boolean uiDownloadStatus(int progress, boolean visible) {
         MainActivity a = self;
         return a != null && touch && SbDownloads.update(a, progress, visible);
+    }
+    /* Back at Home while downloads are left: to the back, as with the Home button, or onDestroy would end the process */
+    public static boolean uiDownloadLeave() {
+        MainActivity a = self;
+        if (a == null || !touch) return false;
+        a.runOnUiThread(() -> a.moveTaskToBack(true));
+        return true;
     }
     /* SDL's onDestroy waits for the C main() to return (its store is saved by then) but leaves the process alive, and
        the next launch would run main() again over the last run's C globals ("quitting" still set: the app closed on its

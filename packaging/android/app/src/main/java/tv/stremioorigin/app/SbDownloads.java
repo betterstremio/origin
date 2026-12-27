@@ -22,7 +22,7 @@ import android.os.PowerManager;
 public final class SbDownloads {
     private static final String CHANNEL = "video-downloads";
     private static final int ID = 7321;
-    private static final int IDLE = -2;
+    private static final int IDLE = -2, NO_NETWORK = -3;   // plat.h DL_*
     private static volatile int progress = IDLE;
     private static volatile boolean running;
     private static boolean scheduled;
@@ -44,7 +44,8 @@ public final class SbDownloads {
                 }
                 return;
             }
-            if (visible && activity.hasWindowFocus() && !scheduled) {
+            // (without a network nothing is started, but what runs is kept: the network may be back in a moment)
+            if (value != NO_NETWORK && visible && activity.hasWindowFocus() && !scheduled) {
                 try {
                     if (Build.VERSION.SDK_INT >= 34) {
                         JobInfo info = new JobInfo.Builder(ID, new ComponentName(activity, TransferJob.class))
@@ -94,12 +95,12 @@ public final class SbDownloads {
         int value = progress;
         return builder.setSmallIcon(android.R.drawable.stat_sys_download)
                 .setContentTitle("Origin")
-                .setContentText("Downloading for offline viewing")
+                .setContentText(value == NO_NETWORK ? "Waiting for the network" : "Downloading for offline viewing")
                 .setContentIntent(PendingIntent.getActivity(context, ID, show,
                         PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT))
                 .setOnlyAlertOnce(true)
                 .setOngoing(true)
-                .setProgress(100, Math.max(0, value), value < 0)
+                .setProgress(100, Math.max(0, value), value == -1)
                 .build();
     }
 
@@ -116,8 +117,12 @@ public final class SbDownloads {
 
         @Override public boolean onStopJob(JobParameters params) {
             running = false;
-            scheduled = false;
-            return false;
+            // Without any network Android stops the job. With work left it is asked to start it again when there is one,
+            // unless the viewer stopped it, or the app did (update).
+            int why = params.getStopReason();
+            scheduled = progress != IDLE && why != JobParameters.STOP_REASON_USER
+                    && why != JobParameters.STOP_REASON_CANCELLED_BY_APP;
+            return scheduled;
         }
     }
 

@@ -46,6 +46,7 @@
 #include "screens/settings.h"
 #include "core/castlink.h"
 #include <SDL2/SDL.h>
+#include "core/downloads.h"
 #include "core/form.h"
 #include "core/a11y.h"
 #include "core/touch.h"
@@ -704,7 +705,9 @@ void exit_ask(void) {
              itself: a keyboard's Escape at the top does nothing */
 #elif !SB_MAC_UI && !SB_WINDOWED /* a Mac or a PC never quits on Escape or Back (Command+Q, Alt+F4 do) */
   if (NOW - exitAt < 2.5) {
-    app_quit();
+    exitAt = -10;
+    if (!downloads_leave()) /* (what is being downloaded goes on: the app leaves the screen, as with Home) */
+      app_quit();
     return;
   }
   exitAt = NOW;

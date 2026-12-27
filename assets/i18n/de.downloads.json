@@ -34,5 +34,8 @@
   "Wi-Fi only": "Nur WLAN",
   "Wi-Fi and mobile data": "WLAN und mobile Daten",
   "No downloads yet": "Noch keine Downloads",
-  "The downloaded file could not be opened": "Die heruntergeladene Datei konnte nicht geöffnet werden"
+  "The downloaded file could not be opened": "Die heruntergeladene Datei konnte nicht geöffnet werden",
+  "Your addons did not answer": "Deine Add-ons haben nicht geantwortet",
+  "Your downloads ({size}) are kept until then.": "Deine Downloads ({size}) bleiben bis dahin erhalten.",
+  "Log out and delete the downloads": "Abmelden und Downloads löschen"
 }

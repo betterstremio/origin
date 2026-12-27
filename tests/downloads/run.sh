@@ -7,7 +7,7 @@ CC="${CC:-gcc}"
 SAN="${SAN:-$([ "$(uname)" = Darwin ] && echo undefined || echo address,undefined)}"
 F="-std=c11 -D_GNU_SOURCE -g -O1 -w -fsanitize=$SAN -I$ROOT/src -I$ROOT/third_party/cjson -I$ROOT/third_party/crypto $(sdl2-config --cflags) -I$(sdl2-config --prefix)/include"
 rc=0
-$CC $F -D__ANDROID__ -c "$ROOT/src/core/downloads.c" -o "$O/downloads.o" &&
+$CC $F -D__ANDROID__ -DDL_SECOND=1 -c "$ROOT/src/core/downloads.c" -o "$O/downloads.o" &&
   $CC $F "$HERE/downloads_test.c" "$O/downloads.o" "$ROOT/third_party/cjson/cJSON.c" "$ROOT/third_party/crypto/sha256.c" $(sdl2-config --libs) -lm -lpthread -o "$O/t" &&
   "$O/t" "$O/data" || rc=1
 # the other platforms' half has every function the screens call

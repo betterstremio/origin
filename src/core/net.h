@@ -58,6 +58,9 @@ int net_host_blocked(void);
    last 90 seconds): the name lookup, the connection, a timeout, or the secure handshake (often a wrong clock) */
 enum { NET_WHY_NAME = 1, NET_WHY_CONNECT, NET_WHY_TIMEOUT, NET_WHY_SECURE };
 int net_link_down(void);
+/* Is the internet there? Asks the hosts that answered this app last, one after the other, but not the one of "but" (an
+   address, or NULL) and none of the home network: cb's status is above 0 when one answers. 0: there is none to ask */
+int net_link_ask(const char *but, NetCb cb, void *ud);
 void net_link_reset(void); /* a retry by hand starts the count again */
 /* synchronous fetch for worker threads of other modules (images); returns malloc'd body or NULL */
 unsigned char *net_fetch_sync(const char *url, size_t *len, int *status, int timeoutMs);
