@@ -38,6 +38,7 @@
 #include "core/update.h"
 #include "screens/btrailer.h"
 #include "screens/board.h"
+#include "screens/detail.h"
 #include "screens/search.h"
 #include "core/videos.h"
 #include "screens/vidfeed.h"
@@ -2426,7 +2427,9 @@ static void content_wheel(float dx, float dy, float x, float y, int shift) {
     PTR.wacc = 0;
     PTR.wheelPage = wheelPage;
     PTR.wheelOverlay = app_overlay;
-    PTR.wheelRow = PTR.wheelAxis == WHEEL_HORIZONTAL && !app_overlay ? board_wheel_row(x, y) : -1;
+    PTR.wheelRow = PTR.wheelAxis == WHEEL_HORIZONTAL && !app_overlay
+                       ? (SCR == SCR_DETAIL ? detail_wheel_row(x, y) : board_wheel_row(x, y))
+                       : -1;
   }
   PTR.wheelAt = NOW;
   float delta = PTR.wheelAxis == WHEEL_HORIZONTAL ? dx : dy;
@@ -2446,7 +2449,11 @@ static void content_wheel(float dx, float dy, float x, float y, int shift) {
     int dir = PTR.wacc > 0 ? 1 : -1;
     PTR.wacc -= dir;
     if (PTR.wheelAxis == WHEEL_HORIZONTAL) {
-      board_wheel_step(PTR.wheelRow, dir);
+      int along = app_rtl() ? -dir : dir;
+      if (SCR == SCR_DETAIL)
+        detail_wheel_step(PTR.wheelRow, along);
+      else
+        board_wheel_step(PTR.wheelRow, along);
     } else {
       if (!app_overlay && topNav.active) {
         topnav_flush(1);

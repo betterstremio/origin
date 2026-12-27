@@ -140,6 +140,12 @@ static struct {
   unsigned ver; /* bumps whenever what the page shows changes (details, translation, watched marks, the season): DC
                    follows it */
 } D;
+/* a computer's sideways wheel: where the rows of seasons and episodes are on the screen (0: not there), how far the
+   seasons go, and where the wheel left them (own: the season it was then + 1; another one takes the row back) */
+static struct {
+  float sTop, sBot, eTop, eBot, max, off;
+  int own;
+} SW;
 enum { Z_LIVE = 4 };
 enum { H_FACTS = 1, H_SYNOPSIS = 2, H_PEOPLE = 4, H_POSTER = 8 };
 static int hide_now(void) {
@@ -1547,6 +1553,7 @@ static void enter(const void *pp) {
   tween_set(&D.posterS, 1);
   tween_set(&D.epsX, 0);
   qt_set(&D.seasonsX, 0);
+  SW.own = 0;
   fpill_snap(&D.pill);
   D.epRingOn = 0;
   tween_set(&D.epRingA, 0);
@@ -2136,6 +2143,32 @@ static void ep_focus(int i, int b) {
     paint();
   }
 }
+#if SB_PRECISE_POINTER_NAV
+int detail_wheel_row(float x, float y) {
+  (void)x;
+  return y >= SW.sTop && y < SW.sBot ? 0 : y >= SW.eTop && y < SW.eBot ? 1 : -1;
+}
+void detail_wheel_step(int row, int dir) {
+  if (row == 0) { /* the seasons: only the row moves, the season stays */
+    if (SW.max <= 0)
+      return;
+    ptr_off();
+    SW.off = clampf((SW.own ? SW.off : D.seasonsX.to) + (float)dir * 200, 0, SW.max);
+    SW.own = D.seasonIdx + 1;
+  } else if (row == 1) {
+    int seen = (int)((SB_W - 48) / EP_W), last = D.neps > seen ? D.neps - seen : 0,
+        first = (int)(-D.epsX.to / EP_W + 0.5f) + dir;
+    if (first < 0 || (dir > 0 && first > last))
+      return;
+    ptr_off();
+    tween_to(&D.epsX, -(float)first * EP_W, 0.26f, EASE_OUT);
+    if (D.zone == 2 && (D.epIdx < first || D.epIdx > first + seen - 1)) { /* the focus stays in view */
+      D.epIdx = D.epIdx < first ? first : first + seen - 1;
+      ep_ring();
+    }
+  }
+}
+#endif
 static float bx_of(int i, int rtl, float lx) {
   return rtl ? lx - D.btn[i].x.v - BD : lx + D.btn[i].x.v;
 }
@@ -2421,6 +2454,7 @@ static void draw(void) {
     gfx_opacity_push(1 - PK);
     gfx_offset_push(0, -220 * PK);
   } /* the reviews rising: the page goes up and away, its buttons stay */
+  SW.sTop = SW.sBot = SW.eTop = SW.eBot = 0;
   int pageHits = hit_count(); /* (what the page under the reviews registers is dropped once they rise: only the panel
                                  and the buttons at the top are clicked) */
   /* the cover: nothing in its place while it loads, then it fades in (one already in memory is simply there) */
@@ -2648,7 +2682,24 @@ static void draw(void) {
       float c = xs[D.seasonIdx] + ws[D.seasonIdx] / 2 - vw / 2;
       want = c < 0 ? 0 : c > tot - vw ? tot - vw : c;
     }
+    if (SW.own != D.seasonIdx + 1)
+      SW.own = 0;
+    SW.max = tot - vw;
+    if (SW.own)
+      want = clampf(SW.off, 0, fmaxf(0, SW.max));
     qt_to(&D.seasonsX, roundf(want), 0.24f);
+    if (PK <= 0.001f) {
+      extern void gfx_xform_point(float *x, float *y);
+      float zx = 0, sb = sy + sh, et = sy + sgap + 12, eb = et + 331 + 18 + text_line_height(31);
+      SW.sTop = sy;
+      gfx_xform_point(&zx, &SW.sTop);
+      gfx_xform_point(&zx, &sb);
+      gfx_xform_point(&zx, &et);
+      gfx_xform_point(&zx, &eb);
+      SW.sBot = sb;
+      SW.eTop = et;
+      SW.eBot = eb;
+    }
     gfx_clip_push(rtl ? X1 - vw : X0, sy, vw, sh);
     gfx_offset_push(nudge_x(&D.nudge) * (D.zone == 1), nudge_y(&D.nudge) * (D.zone == 1));
     /* the highlight: it appears in place as the row takes the focus, then glides (and widens) from pill to pill */

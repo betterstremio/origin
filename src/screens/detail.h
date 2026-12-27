@@ -2,6 +2,11 @@
 #define SB_DETAIL_H
 #include "core/app.h"
 extern Screen detailScreen;
+#if SB_PRECISE_POINTER_NAV
+/* a mouse's sideways wheel: the row under a point (seasons, episodes; -1: neither), and a step along it */
+int detail_wheel_row(float x, float y);
+void detail_wheel_step(int row, int dir);
+#endif
 void detail_open_streams(const char *vid);
 void detail_refresh_watched(void); /* after a watched change elsewhere */
 void detail_paint_lib(void);
