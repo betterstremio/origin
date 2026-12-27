@@ -1988,11 +1988,171 @@ typedef struct {
   NetSink sink;
   void *ud;
   int stopped;
+  CURL *c;
+  NetJar *jar; /* NULL: none, or its cookies were taken back */
+  struct curl_slist *had;
 } PipeCtx;
+static void jar_in(NetJar *j, CURL *c, const struct curl_slist *had);
+/* Not libcurl's own shared cookies: one request reads those while another replaces them, and the app goes down with it
+   (seen with 8.14). Each request has a copy, and what its answers changed is put back */
+#define JAR_MAX 100
+struct NetJar {
+  pthread_mutex_t mu;
+  char *line[JAR_MAX]; /* as CURLINFO_COOKIELIST gives them: domain, subdomains too, path, Secure, end, name, value */
+  char *own; /* the addon's, one a line in the same form; NULL: none, or they stay the header they are */
+  int n, refs;
+};
+static int is_cookie_line(const char *h) {
+  h += strspn(h, " \t");
+  return !strncasecmp(h, "cookie", 6) && h[6 + strspn(h + 6, " \t")] == ':';
+}
+/* The addon's Cookie as cookies of url's host. Left a header beside the ones kept here it would be a second Cookie
+   line, which many servers misread, and an older libcurl sends such a header on to the host a redirect names. NULL when
+   there is none, or one that cannot be written so */
+static char *own_cookies(const char *url, const char *headers) {
+  const char *sep = strstr(url, "://"), *h = sep ? sep + 3 : "", *end = h + strcspn(h, "/?#");
+  int tls = !strncasecmp(url, "https:", 6);
+  for (const char *p = h; p < end; p++)
+    if (*p == '@')
+      h = p + 1; /* (user:password@) */
+  if (h == end)
+    return NULL;
+  size_t hl = *h == '[' ? strcspn(++h, "]") : strcspn(h, ":/?#"), n = 0, cap = 0;
+  for (size_t i = 0; i < hl; i++)
+    if ((unsigned char)h[i] <= ' ' || (unsigned char)h[i] >= 127 || h[i] == '%')
+      return NULL; /* (libcurl writes such a host another way) */
+  char *out = NULL;
+  for (const char *p = headers ? headers : ""; *p; p += strcspn(p, "\n"), p += *p == '\n') {
+    if (!is_cookie_line(p))
+      continue;
+    const char *stop = p + strcspn(p, "\n"), *c = strchr(p, ':') + 1;
+    while (c < stop) {
+      size_t l = strcspn(c, ";\n");
+      const char *a = c, *z = c + l, *eq;
+      c = z < stop ? z + 1 : stop;
+      while (a < z && (*a == ' ' || *a == '\t'))
+        a++;
+      while (z > a && (z[-1] == ' ' || z[-1] == '\t'))
+        z--;
+      if (a == z)
+        continue;
+      eq = memchr(a, '=', (size_t)(z - a));
+      size_t need = hl + (size_t)(z - a) + 32;
+      char *g = !eq || eq == a || memchr(a, '\t', (size_t)(z - a)) || (!tls && !strncmp(a, "__", 2))
+                    ? NULL
+                    : realloc(out, cap = n + need);
+      if (!g) {
+        free(out);
+        return NULL;
+      }
+      out = g;
+      /* host, not its subdomains, every path, Secure, no end date, name, value */
+      n += (size_t)snprintf(out + n, cap - n, "%.*s\tFALSE\t/\t%s\t0\t%.*s\t%.*s\n", (int)hl, h, tls ? "TRUE" : "FALSE",
+                            (int)(eq - a), a, (int)(z - eq - 1), eq + 1);
+    }
+  }
+  return out;
+}
+NetJar *net_jar_new(const char *url, const char *headers) {
+  NetJar *j = calloc(1, sizeof *j);
+  if (!j)
+    return NULL;
+  pthread_mutex_init(&j->mu, NULL);
+  j->own = own_cookies(url, headers);
+  j->refs = 1;
+  return j;
+}
+NetJar *net_jar_ref(NetJar *j) {
+  if (j)
+    __atomic_add_fetch(&j->refs, 1, __ATOMIC_RELAXED);
+  return j;
+}
+void net_jar_unref(NetJar *j) {
+  if (!j || __atomic_sub_fetch(&j->refs, 1, __ATOMIC_ACQ_REL))
+    return;
+  for (int i = 0; i < j->n; i++)
+    free(j->line[i]);
+  free(j->own);
+  pthread_mutex_destroy(&j->mu);
+  free(j);
+}
+static int jar_find(NetJar *j, const char *line) { /* that very line's place, -1 when it is not there; under mu */
+  for (int i = 0; i < j->n; i++)
+    if (!strcmp(j->line[i], line))
+      return i;
+  return -1;
+}
+static void jar_drop(NetJar *j, int i) {
+  free(j->line[i]);
+  memmove(j->line + i, j->line + i + 1, (size_t)(--j->n - i) * sizeof *j->line);
+}
+static int same_cookie(const char *a, const char *b) { /* one replaces the other: domain, path and name are equal */
+  a += strncmp(a, "#HttpOnly_", 10) ? 0 : 10;
+  b += strncmp(b, "#HttpOnly_", 10) ? 0 : 10;
+  for (int f = 0; f < 6; f++) {
+    size_t l = strcspn(a, "\t"), m = strcspn(b, "\t");
+    if (f != 3 && f != 4 && (l != m || memcmp(a, b, l))) /* (Secure and the end date may change) */
+      return 0;
+    a += l + (a[l] != 0);
+    b += m + (b[m] != 0);
+  }
+  return 1;
+}
+static int in_list(const struct curl_slist *l, const char *line) {
+  for (; l; l = l->next)
+    if (!strcmp(l->data, line))
+      return 1;
+  return 0;
+}
+/* the stream's cookies on a request's handle, the addon's last: an answer may have set another under the same name.
+   had: the handle's cookies now. 1: the addon's are among them, so its header is not sent as well */
+static int jar_out(NetJar *j, CURL *c, struct curl_slist **had) {
+  if (f_easy_setopt(c, CURLOPT_COOKIEFILE, "") != CURLE_OK)
+    return 0;
+  pthread_mutex_lock(&j->mu);
+  for (int i = 0; i < j->n; i++)
+    f_easy_setopt(c, CURLOPT_COOKIELIST, j->line[i]);
+  pthread_mutex_unlock(&j->mu);
+  char *lines = j->own ? strdup(j->own) : NULL;
+  int ok = lines != NULL;
+  for (char *l = lines, *nl; l && (nl = strchr(l, '\n')); l = nl + 1) {
+    *nl = 0;
+    ok &= f_easy_setopt(c, CURLOPT_COOKIELIST, l) == CURLE_OK;
+  }
+  free(lines);
+  f_easy_getinfo(c, CURLINFO_COOKIELIST, had);
+  return ok;
+}
+/* what the answers set or took away, for the stream's next requests (others may have changed the rest meanwhile) */
+static void jar_in(NetJar *j, CURL *c, const struct curl_slist *had) {
+  struct curl_slist *now = NULL;
+  if (f_easy_getinfo(c, CURLINFO_COOKIELIST, &now) != CURLE_OK)
+    return;
+  pthread_mutex_lock(&j->mu);
+  for (const struct curl_slist *l = had; l; l = l->next) {
+    int i = in_list(now, l->data) ? -1 : jar_find(j, l->data);
+    if (i >= 0)
+      jar_drop(j, i);
+  }
+  for (const struct curl_slist *l = now; l; l = l->next) {
+    char *line = in_list(had, l->data) ? NULL : strdup(l->data);
+    if (!line)
+      continue;
+    for (int i = j->n - 1; i >= 0; i--)
+      if (same_cookie(j->line[i], line))
+        jar_drop(j, i);
+    if (j->n == JAR_MAX)
+      jar_drop(j, 0);
+    j->line[j->n++] = line;
+  }
+  pthread_mutex_unlock(&j->mu);
+  f_slist_free_all(now);
+}
 static size_t pipe_hdr(char *p, size_t s, size_t n, void *ud) {
   PipeCtx *x = ud;
   size_t l = s * n;
-  char line[1024];
+  char
+      line[4096 + 16]; /* (a redirect's address: cut, a playlist's own addresses would be worked out from half of it) */
   size_t k = l < sizeof line - 1 ? l : sizeof line - 1;
   memcpy(line, p, k);
   line[k] = 0;
@@ -2001,6 +2161,9 @@ static size_t pipe_hdr(char *p, size_t s, size_t n, void *ud) {
 }
 static size_t pipe_data(char *p, size_t s, size_t n, void *ud) {
   PipeCtx *x = ud;
+  if (x->jar) /* (before the player has a byte: it may ask for the next part while this one goes on) */
+    jar_in(x->jar, x->c, x->had);
+  x->jar = NULL;
   if (!x->sink((const unsigned char *)p, s * n, x->ud)) {
     x->stopped = 1;
     return 0;
@@ -2020,6 +2183,10 @@ static int pipe_poll(void *ud, curl_off_t a, curl_off_t b, curl_off_t c, curl_of
   return 0;
 }
 int net_pipe_sync(const char *url, const char *headers, int head, NetHdrSink hs, NetSink sink, void *ud, int stallSec) {
+  return net_pipe_jar(url, headers, head, hs, sink, ud, stallSec, NULL);
+}
+int net_pipe_jar(const char *url, const char *headers, int head, NetHdrSink hs, NetSink sink, void *ud, int stallSec,
+                 NetJar *jar) {
   if (!f_easy_init && !resolve())
     return 0;
   CURL *c = f_easy_init();
@@ -2029,14 +2196,15 @@ int net_pipe_sync(const char *url, const char *headers, int head, NetHdrSink hs,
     f_easy_cleanup(c);
     return 0;
   }
-  PipeCtx x = { hs, sink, ud, 0 };
+  PipeCtx x = { hs, sink, ud, 0, c, jar, NULL };
+  int own = jar && jar_out(jar, c, &x.had);
   struct curl_slist *sl = NULL;
   char *hd = headers ? strdup(headers) : NULL;
   for (char *h = hd, *nl; h && *h; h = nl ? nl + 1 : NULL) {
     nl = strchr(h, '\n');
     if (nl)
       *nl = 0;
-    if (*h)
+    if (*h && !(own && is_cookie_line(h)))
       sl = f_slist_append(sl, h);
   }
   f_easy_setopt(c, CURLOPT_URL, url);
@@ -2066,6 +2234,10 @@ int net_pipe_sync(const char *url, const char *headers, int head, NetHdrSink hs,
   CURLcode rc = f_easy_perform(c);
   long code = 0;
   f_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &code);
+  if (x.jar)
+    jar_in(x.jar, c, x.had);
+  if (x.had)
+    f_slist_free_all(x.had);
   f_easy_cleanup(c);
   if (sl)
     f_slist_free_all(sl);

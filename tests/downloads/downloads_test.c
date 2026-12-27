@@ -136,7 +136,7 @@ unsigned sb_streams(const char *type, const char *vid, StreamPartCb part, Stream
 
 /* ---- the server: a Matroska file of SIZE bytes, with ranges and an ETag; it stops after "cut" bytes when set ---- */
 enum { SIZE = 200000 };
-static int cut, lastFrom, busy;
+static int cut, lastFrom, busy, longHdr;
 static char lastUrl[64];
 static unsigned char byte_at(int i) {
   static const unsigned char magic[] = { 0x1a, 0x45, 0xdf, 0xa3 };
@@ -147,6 +147,8 @@ int net_pipe_sync(const char *url, const char *headers, int head, NetHdrSink hs,
   const char *r = strstr(headers, "Range: bytes=");
   int from = r && strstr(headers, "If-Range: \"v1\"") ? atoi(r + 13) : 0, sent = 0;
   lastFrom = from;
+  const char *au = strstr(headers, "Authorization: ");
+  longHdr = au ? (int)strcspn(au + 15, "\n") : 0;
   snprintf(lastUrl, sizeof lastUrl, "%s", url);
   if (busy) {
     hs("HTTP/1.1 503 Service Unavailable\r\n", ud);
@@ -237,6 +239,7 @@ static char *read_index(void) {
 int main(int argc, char **argv) {
   dir = argv[1];
   Stream s = src("A 1080p", "https://x/film.mkv");
+  snprintf(s.hdrs, sizeof s.hdrs, "Authorization: %01500d\nReferer: https://x/\n", 1);
 
   /* a film, cut off half way, then gone on with from where it was */
   Download film = item("tt1", "tt1", "Film", -1, 0);
@@ -257,6 +260,7 @@ int main(int argc, char **argv) {
   busy = 0;
   downloads_retry(key);
   CHECK(settle(0) == DL_READY && lastFrom == 90000 && whole(key), "it goes on from its last byte and is whole");
+  CHECK(longHdr == 1500, "asked with the addon's headers, a long one too");
   CHECK(downloads_add(&film, &s, 0) == DL_ADD_EXISTS, "the same film is not added twice");
   downloads_save_position(key, 42);
   downloads_shutdown();

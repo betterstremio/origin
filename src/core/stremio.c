@@ -3980,7 +3980,9 @@ int sb_stream_subs(const Stream *s, SubEntry **out) {
     }
   return 0;
 }
-static void hdr_lines(const cJSON *o, char *out, size_t cap) { /* {"User-Agent": "x"} -> "User-Agent: x\n" */
+/* {"User-Agent": "x"} -> "User-Agent: x\n". One that does not fit is left out, and said: the stream will likely be
+   refused, and nothing else would tell why */
+static void hdr_lines(const cJSON *o, char *out, size_t cap, const char *addon) {
   out[0] = 0;
   size_t l = 0;
   const cJSON *h;
@@ -3990,8 +3992,13 @@ static void hdr_lines(const cJSON *o, char *out, size_t cap) { /* {"User-Agent":
         continue; /* no header smuggling */
       int k = snprintf(out + l, cap - l, "%s: %s\n", h->string, h->valuestring);
       if (k < 0 || (size_t)k >= cap - l) {
+        static time_t said; /* (an answer may hold hundreds of such streams) */
         out[l] = 0;
-        break;
+        if (time(NULL) - said >= 5)
+          fprintf(stderr, "[streams] %s: the header \"%.40s\" (%d bytes) does not fit in the %d kept, left out\n",
+                  addon, h->string, k, (int)cap);
+        said = time(NULL);
+        continue;
       }
       l += (size_t)k;
     }
@@ -4136,8 +4143,8 @@ static int stream_parse(Stream *o, const cJSON *s, const char *addon) {
   copy_str(o->hash, sizeof o->hash, js_str(bh, "videoHash", ""));
   const cJSON *ph = js_obj(bh, "proxyHeaders");
   if (sb_stream_is_debrid_link(o)) {
-    hdr_lines(js_obj(ph, "request"), o->hdrs, sizeof o->hdrs);
-    hdr_lines(js_obj(ph, "response"), o->rhdrs, sizeof o->rhdrs);
+    hdr_lines(js_obj(ph, "request"), o->hdrs, sizeof o->hdrs, addon);
+    hdr_lines(js_obj(ph, "response"), o->rhdrs, sizeof o->rhdrs, addon);
   }
   const cJSON *subs = js_arr(s, "subtitles");
   o->nsubs = subs ? cJSON_GetArraySize(subs) : 0;
