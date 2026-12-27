@@ -3802,7 +3802,8 @@ static void board_tick(float dt) {
   hero_tick(b, dt);
   logos_ahead(b, 0);
   /* the rows above the focused one scroll out of the way and fade as they go (0.14 s); only the focused row and
-     the next one are shown, a row coming into view fades in (0.28 s) */
+     the next one are shown, a row coming into view fades in (0.28 s). In a window taller than a TV's picture (half of a
+     computer's screen) so is every row after them that has room for more than its name */
   int fo = focusOn(b), vi = fo ? b->rowIdx : first_visible_row(b, 0, 1);
   if (vi < 0)
     vi = 0;
@@ -3821,8 +3822,12 @@ static void board_tick(float dt) {
     tween_tick(&b->hostY, dt);
   }
   int nx = first_visible_row(b, vi + 1, 1);
+  float below = (lay0(b) ? b->topY.v : ROWS_TOP) + (spotk(b) ? b->spotY.v : 0); /* where the next row begins */
   for (int i = 0; i < b->n; i++) {
     Row *r = &b->rows[i];
+    int room = SB_H > 1080 && i > vi && below + 160 < SB_H;
+    if (i >= vi && !r->hidden)
+      below += row_h(r);
     if (r->closing) {
       float k = (float)((app_now() - r->closeAt) / 0.45);
       if (k >= 1) {
@@ -3836,7 +3841,7 @@ static void board_tick(float dt) {
     tween_tick(&r->pos, dt);
     focus_tick(&r->pop, dt);
     nudge_tick(&r->nudge, dt);
-    int gone = i < vi, show = i == vi || i == nx;
+    int gone = i < vi, show = i == vi || i == nx || room;
     if (r->closing)
       tween_to(&r->a, 0, 0.4f, EASE_CSS_EASEOUT); /* (its last title fades out with it, not in a flash) */
     else if (gone)
