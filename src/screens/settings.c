@@ -2484,7 +2484,7 @@ static void enter(const void *p) {
       time_t t = timegm(&tm);
       if (t > time(NULL)) {
         char d[64];
-        strftime(d, sizeof d, "%a %b %d %Y", &tm);
+        sb_fmt_date(pe, d, sizeof d);
         snprintf(prem, sizeof prem, "%s", T1("Premium until {d}", "d", d));
       }
     }

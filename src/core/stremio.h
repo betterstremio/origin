@@ -195,6 +195,8 @@ int sb_is_imdb(const char *id);
 void sb_meta_line(const cJSON *m, char *out, size_t cap);
 int sb_runtime_min(const char *s);
 void sb_fmt_runtime(int mn, char *out, size_t cap);
+/* "2020-01-04..." as the viewer writes a date: "Jan 4, 2020", "4 ene 2020". "" when it is none */
+void sb_fmt_date(const char *r, char *out, size_t cap);
 
 /* ---- library / Continue Watching / watched ---- */
 cJSON *lib_all(void); /* the whole library (an object keyed by id; belongs to the store) */

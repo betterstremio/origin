@@ -339,31 +339,7 @@ static int unreleased(const cJSON *v) {
   return sb_video_unreleased(v);
 }
 static void rel_date(const cJSON *v, char *out, size_t cap) {
-  out[0] = 0;
-  const char *r = js_str(v, "released", NULL);
-  if (!r)
-    r = js_str(v, "firstAired", NULL);
-  if (!r || strlen(r) < 10)
-    return;
-  int y, m, d;
-  if (sscanf(r, "%d-%d-%d", &y, &m, &d) != 3 || m < 1 || m > 12)
-    return;
-  static const char *M[] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
-  char ds[8], ys[8];
-  snprintf(ds, sizeof ds, "%d", d);
-  snprintf(ys, sizeof ys, "%d", y);
-  char mon[32];
-  snprintf(mon, sizeof mon, "%s", T(M[m - 1]));
-  const char *t = T2("{mon} {d}, {y}", "mon", mon, "d", ds);
-  char tmp[64];
-  snprintf(tmp, sizeof tmp, "%s", t);
-  /* T2 fills two: the year by hand */
-  char *yp = strstr(tmp, "{y}");
-  if (yp) {
-    *yp = 0;
-    snprintf(out, cap, "%s%s%s", tmp, ys, yp + 3);
-  } else
-    snprintf(out, cap, "%s", tmp);
+  sb_fmt_date(js_str(v, "released", js_str(v, "firstAired", "")), out, cap);
 }
 static void queue_season(void) {
   D.epsStale = 1;

@@ -352,7 +352,26 @@ void sb_sync_addons(void (*cb)(int, void *), void *ud) {
 }
 /* ---- catalogs ------------------------------------------------------------------------------ */
 static const char *type_label(const char *t) {
-  return !strcmp(t, "movie") ? T("Movies") : !strcmp(t, "series") ? T("Series") : t;
+  return !strcmp(t, "movie")     ? T("Movies")
+         : !strcmp(t, "series")  ? T("Series")
+         : !strcmp(t, "anime")   ? T("Anime")
+         : !strcmp(t, "tv")      ? T("TV Channels")
+         : !strcmp(t, "channel") ? T("Channels")
+                                 : t;
+}
+/* a catalogue's row title, "Popular · Movies", in the viewer's language: the whole of it where the dictionary has that,
+   else its name where that is a word it knows ("Popular"; an addon's own name stays) and its type */
+static void cat_title(const char *nm, const char *type, char *out, size_t cap) {
+  if (!strcmp(type, "movie") || !strcmp(type, "series")) {
+    char en[128];
+    snprintf(en, sizeof en, "%s · %s", nm, *type == 'm' ? "Movies" : "Series");
+    const char *t = T(en);
+    if (strcmp(t, en)) {
+      copy_str(out, cap, t);
+      return;
+    }
+  }
+  snprintf(out, cap, "%s%s%s", *nm ? T(nm) : "", *nm ? " · " : "", type_label(type));
 }
 static void def_url(CatalogDef *d) {
   char t[220];
@@ -405,7 +424,7 @@ static void ref_def(const CatRef *r, CatalogDef *d) {
   if (r->title)
     copy_str(title, sizeof title, r->title);
   else
-    snprintf(title, sizeof title, "%s%s%s", nm, *nm ? " · " : "", type_label(ctype));
+    cat_title(nm, ctype, title, sizeof title);
   ref_key(r, key, sizeof key);
   ref_path(r, path, sizeof path);
   def_set(d, title, ctype, path, ex, addon_cat_extra(r->cat, "skip", NULL, NULL, NULL), key);
@@ -1302,7 +1321,7 @@ int sb_source_def(const char *addonId, const char *baseUrl, const char *type, co
     addon_extra_add(ex, sizeof ex, "genre", genre);
   if (cat) {
     const char *nm = js_str(cat, "name", "");
-    snprintf(t2, sizeof t2, "%s · %s", *nm ? nm : title, type_label(js_str(cat, "type", type)));
+    cat_title(*nm ? nm : title, js_str(cat, "type", type), t2, sizeof t2);
     title = t2;
   }
   cat_def(d, ad, cat ? js_str(cat, "type", type) : type, cat ? js_str(cat, "id", catalog) : catalog, ex,
@@ -1373,7 +1392,7 @@ int sb_name_defs(const char *title, CatalogDef *out, int max) {
       name_norm(nm, nn, sizeof nn);
       if (!strcmp(nn, t) || has_word(ci, t) || has_word(nm, t) || (*t2 && (has_word(ci, t2) || has_word(nm, t2)))) {
         char ti[96];
-        snprintf(ti, sizeof ti, "%s%s%s", nm, *nm ? " · " : "", type_label(ct));
+        cat_title(nm, ct, ti, sizeof ti);
         cat_def(&out[n++], ad, ct, ci, ex, addon_cat_extra(cat, "skip", NULL, NULL, NULL), ti);
       }
     }
@@ -2092,6 +2111,31 @@ void sb_fmt_runtime(int mn, char *out, size_t cap) {
     copy_str(out, cap, mn % 60 ? T2("{h}h {m}min", "h", h, "m", m) : T1("{h}h", "h", h));
   else
     copy_str(out, cap, T1("{m}min", "m", m));
+}
+
+void sb_fmt_date(const char *r, char *out, size_t cap) {
+  out[0] = 0;
+  if (strlen(r) < 10 || !strncmp(r, "1970-01-01", 10)) /* (the zero date: an addon that does not know it) */
+    return;
+  int y, m, d;
+  if (sscanf(r, "%d-%d-%d", &y, &m, &d) != 3 || m < 1 || m > 12)
+    return;
+  static const char *M[] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
+  char ds[8], ys[8];
+  snprintf(ds, sizeof ds, "%d", d);
+  snprintf(ys, sizeof ys, "%d", y);
+  char mon[32];
+  snprintf(mon, sizeof mon, "%s", T(M[m - 1]));
+  const char *t = T2("{mon} {d}, {y}", "mon", mon, "d", ds);
+  char tmp[64];
+  snprintf(tmp, sizeof tmp, "%s", t);
+  /* T2 fills two: the year by hand */
+  char *yp = strstr(tmp, "{y}");
+  if (yp) {
+    *yp = 0;
+    snprintf(out, cap, "%s%s%s", tmp, ys, yp + 3);
+  } else
+    snprintf(out, cap, "%s", tmp);
 }
 
 /* ---- metadata cache ------------------------------------------------------------------------ */

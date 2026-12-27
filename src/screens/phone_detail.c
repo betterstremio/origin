@@ -590,7 +590,11 @@ static float facts_draw(float y) {
       snprintf(yr, sizeof yr, "%d", (int)js_num(D.meta, "year", 0));
     else
       snprintf(yr, sizeof yr, "%s", js_str(D.meta, "year", ""));
-    snprintf(rt, sizeof rt, "%s", js_str(D.meta, "runtime", ""));
+    int mn = sb_runtime_min(js_str(D.meta, "runtime", ""));
+    if (mn > 0)
+      sb_fmt_runtime(mn, rt, sizeof rt);
+    else
+      snprintf(rt, sizeof rt, "%s", js_str(D.meta, "runtime", ""));
     const cJSON *r = cJSON_GetObjectItemCaseSensitive(D.meta, "imdbRating");
     if (cJSON_IsNumber(r))
       snprintf(ir, sizeof ir, "%.1f", r->valuedouble);
@@ -737,10 +741,8 @@ static float episodes_draw(float y, float bottom) {
       snprintf(t, sizeof t, "%d. %s", num, js_str(v, "name", js_str(v, "title", "")));
       float tx = CL + tw + 12, tww = CL + CW - tx;
       text_draw_wrapped(t, tx, y + 2, tww, 2, PH_TX_BODY, 700, PH_TXT, 0, ALIGN_LEFT, 19);
-      char rel[32] = "";
-      const char *r = js_str(v, "released", js_str(v, "firstAired", ""));
-      if (strlen(r) >= 10)
-        snprintf(rel, sizeof rel, "%.10s", r);
+      char rel[64];
+      sb_fmt_date(js_str(v, "released", js_str(v, "firstAired", "")), rel, sizeof rel);
       if (rel[0])
         text_draw(rel, tx, y + 44, PH_TX_SMALL, 500, PH_TXT2, 0, tww, ALIGN_LEFT);
       const char *ov = js_str(v, "overview", js_str(v, "description", ""));

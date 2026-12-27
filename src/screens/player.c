@@ -6137,10 +6137,8 @@ static void tray_data(void) {
         snprintf(x->lb, 200, "%d. %s", en, T1("Episode {n}", "n", n));
       }
       const char *rel = js_str(e, "released", js_str(e, "firstAired", ""));
-      int y, m, d;
-      char ds[32] = "";
-      if (sscanf(rel, "%d-%d-%d", &y, &m, &d) == 3)
-        snprintf(ds, sizeof ds, "%d/%d/%d", d, m, y);
+      char ds[64];
+      sb_fmt_date(rel, ds, sizeof ds);
       int up = sb_video_unreleased(e) && ds[0]; /* (as the title page: by its hour too) */
       if (up)
         snprintf(x->sub, 120, "%s", T1("Upcoming · {d}", "d", ds));
