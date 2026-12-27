@@ -10464,7 +10464,9 @@ static int draw_mkv_line(const MkvLine *l, float bx, float by, int px, int weigh
   text_set_rtl(uiRtl);
   return n;
 }
+#define SUB_TOP 70.0f /* where lines at the top of the picture hang from */
 static void draw_subs(void) {
+  float top = SUB_TOP;
   float bottom = P.subB.v; /* the page's bottom: 8 %, above the controls (420), the seek bar (200) or an open tray (62
                               %), gliding 0.3 s */
 #if SB_PIP_APP
@@ -10472,6 +10474,7 @@ static void draw_subs(void) {
     float px, py, pw, ph;
     pic_rect(&px, &py, &pw, &ph);
     bottom = fmaxf(sub_rest(), SB_H - py - ph + ph * 0.05f);
+    top = py + ph * 0.05f;
   }
 #endif
   if (asssubs_on()) {
@@ -10518,7 +10521,7 @@ static void draw_subs(void) {
                       al == ALIGN_LEFT    ? 80
                       : al == ALIGN_RIGHT ? SB_W - 80
                                           : SB_W / 2,
-                      70, px, sst->weight, col, ol, bo, sst->edge, al);
+                      top, px, sst->weight, col, ol, bo, sst->edge, al);
       else if (an >= 4)
         draw_mkv_line(l,
                       al == ALIGN_LEFT    ? 80
@@ -10586,7 +10589,8 @@ static void draw_subs(void) {
     char buf[4096 + SUBWRAP_ROWS * SUB_ROWS];
     char *lp[SUB_ROWS];
     char rtl[SUB_ROWS];
-    float mw, w;
+    int ntop; /* the first ones hang from the top of the picture */
+    float mw[2], w; /* the widest of those, and of the rest */
   } SC;
   int uiRtl = text_rtl();
   if (SC.n != ns || memcmp(SC.c, show, (size_t)ns * sizeof *show) || SC.gen != ix->gen || SC.px != px ||
@@ -10598,10 +10602,13 @@ static void draw_subs(void) {
     SC.px = px;
     SC.weight = st->weight;
     SC.w = SB_W;
-    SC.lines = 0;
-    SC.mw = 0;
+    SC.lines = SC.ntop = 0;
+    SC.mw[0] = SC.mw[1] = 0;
     char *to = SC.buf;
-    for (int k = 0; k < ns; k++) {
+    for (int j = 0; j < 2 * ns; j++) { /* the ones at the top, then the others */
+      int k = j % ns, low = j >= ns;
+      if (low == (show[k]->top != 0))
+        continue;
       char all[4096], *tokenState = NULL;
       snprintf(all, sizeof all, "%s", show[k]->t);
       int rtl = sub_rtl(all, uiRtl);
@@ -10615,7 +10622,8 @@ static void draw_subs(void) {
             break;
           SC.rtl[SC.lines] = (char)rtl;
           SC.lp[SC.lines] = memcpy(to, rows[i], l);
-          SC.mw = fmaxf(SC.mw, text_width(SC.lp[SC.lines++], px, st->weight, 0));
+          SC.mw[low] = fmaxf(SC.mw[low], text_width(SC.lp[SC.lines++], px, st->weight, 0));
+          SC.ntop += !low;
           to += l;
         }
       }
@@ -10624,21 +10632,23 @@ static void draw_subs(void) {
   }
   int lines = SC.lines;
   char **lp = SC.lp;
-  float y = SB_H - bottom - lines * lh;
   unsigned sig = sub_mix(SC.gen, (unsigned)px);
   for (int i = 0; i < ns; i++)
     sig = sub_mix(sig, (unsigned)(uintptr_t)show[i]);
   int lr = sub_layer_begin(st, sig);
   if (!lr)
     lines = 0; /* (the picture already holds these lines) */
-  if (bo > 0 && lines) {
-    float mw = SC.mw;
-    gfx_rrect(SB_W / 2 - mw / 2 - 16, y - 2, mw + 32, lines * lh + 4, 8, BLACK_A((int)(bo * 255)));
-  } /* one box around the lines, as the page's span */
-  for (int i = 0; i < lines; i++) {
-    text_set_rtl(SC.rtl[i]);
-    sub_text(lp[i], SB_W / 2, y + (lh - text_line_height(px)) / 2, px, st->weight, col, ol, st->edge, ALIGN_CENTER);
-    y += lh;
+  for (int low = 0; low < 2 && lines; low++) {
+    int from = low ? SC.ntop : 0, to = low ? lines : SC.ntop;
+    float y = low ? SB_H - bottom - (to - from) * lh : top, mw = SC.mw[low];
+    if (bo > 0 && to > from)
+      gfx_rrect(SB_W / 2 - mw / 2 - 16, y - 2, mw + 32, (to - from) * lh + 4, 8,
+                BLACK_A((int)(bo * 255))); /* one box around the lines, as the page's span */
+    for (int i = from; i < to; i++) {
+      text_set_rtl(SC.rtl[i]);
+      sub_text(lp[i], SB_W / 2, y + (lh - text_line_height(px)) / 2, px, st->weight, col, ol, st->edge, ALIGN_CENTER);
+      y += lh;
+    }
   }
   text_set_rtl(uiRtl);
   sub_layer_end(st, lr);

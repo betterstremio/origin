@@ -8,6 +8,7 @@
 typedef struct {
   double s, e;
   char *t;
+  int top; /* its author put it at the top of the picture (the words there are read out, or something is under it) */
 } Cue;
 int subs_parse(const char *txt, Cue **out); /* returns the count; free with subs_free */
 int subs_parse_body(const unsigned char *body, size_t len,
