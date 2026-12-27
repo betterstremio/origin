@@ -2241,6 +2241,7 @@ static void meta_try(MetaReq *r);
 static int meta_real(const cJSON *m) {
   return cJSON_IsObject(m) && (js_str(m, "id", "")[0] || js_str(m, "name", "")[0]);
 }
+#define META_RENEW 2 /* prefetch: also when the copy in memory is young */
 static void meta_ask(const char *type, const char *id, void (*cb)(cJSON *, void *), void *ud, int prefetch);
 static void meta_done(MetaReq *r, cJSON *m) {
   if (r->prefetch || !r->fresh)
@@ -2353,7 +2354,7 @@ static void meta_ask(const char *type, const char *id, void (*cb)(cJSON *, void 
     return;
   }
   cJSON *m = sb_meta_cached(type, id);
-  if (m && (!prefetch || meta_age(type, id) < META_REFRESH_S)) {
+  if (m && (!prefetch || (prefetch != META_RENEW && meta_age(type, id) < META_REFRESH_S))) {
     cb(m, ud);
     return;
   }
@@ -2404,6 +2405,9 @@ void sb_meta(const char *type, const char *id, void (*cb)(cJSON *, void *), void
 static void warm_done(cJSON *m, void *ud) {
   (void)m;
   (void)ud;
+}
+void sb_meta_renew(const char *type, const char *id) {
+  meta_ask(type, id, warm_done, NULL, META_RENEW);
 }
 void sb_meta_warm(const char *type, const char *id) {
   meta_ask(type, id, warm_done, NULL, 1); /* (the disk copy when there is one, else the addons) */
