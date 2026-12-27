@@ -2513,17 +2513,61 @@ static void push_item(cJSON *it) {
 }
 /* the time of a change: now, but always after the item's last one. The newest change wins between devices, so with this
    device's clock behind the one that wrote last, what was watched here would be thrown away at the next sync. (Nuvio's
-   sync compares with this device's own clock instead) */
+   sync goes by nvAt instead) */
 static void next_mtime(const cJSON *it, char *out, size_t cap) {
   time_t now = time(NULL);
   double was = acct_is_nuvio() ? 0 : tms(cJSON_GetObjectItemCaseSensitive(it, "_mtime")) / 1000;
   iso_at(out, cap, was >= (double)now && was < 32503680000.0 /* the year 3000 */ ? (time_t)was + 1 : now);
+}
+/* Nuvio's sync asks what changed here since the last one. The clock alone cannot say: it may have been ahead at that
+   sync and put right since, and then nothing done here would count for as long as it was ahead */
+double lib_change_ms(void) {
+  static double top;
+  double now = (double)time(NULL) * 1000, last = atof(store_get("nvLastSync", "0"));
+  if (last > top)
+    top = last;
+  top = now > top ? now : top + 1;
+  return top;
+}
+static void stamp_num(cJSON *o, const char *k, double v) {
+  cJSON_DeleteItemFromObjectCaseSensitive(o, k);
+  cJSON_AddNumberToObject(o, k, v);
+}
+/* A mark set (or taken off) here by the viewer or the player: state.nvMine, "S:E" or "film" to when, below 0 when taken
+   off. Only what is noted here is ever taken off the account: a mark that is merely missing here may be one that has
+   not arrived yet */
+static void mark_mine(cJSON *s, const char *key, int on) {
+  if (!acct_is_nuvio())
+    return;
+  cJSON *m = cJSON_GetObjectItemCaseSensitive(s, "nvMine");
+  if (!m)
+    m = cJSON_AddObjectToObject(s, "nvMine");
+  double at = lib_change_ms();
+  stamp_num(m, key, on ? at : -at);
+}
+/* The date of what is watched here. Between a Nuvio account's devices the later one wins, so with this device's clock
+   behind the one that wrote last, it goes just after that one: 2 seconds, as rows less than one apart count as the
+   same and this date holds whole seconds only */
+static void set_watched_now(cJSON *s) {
+  char iso[40];
+  time_t now = time(NULL);
+  if (acct_is_nuvio()) {
+    double was = tms(cJSON_GetObjectItemCaseSensitive(s, "lastWatched")) / 1000;
+    if (was + 2 > (double)now && was < 32503680000.0 /* the year 3000 */)
+      now = (time_t)was + 2;
+    stamp_num(s, "nvPlayed", lib_change_ms());
+  }
+  iso_at(iso, sizeof iso, now);
+  cJSON_DeleteItemFromObjectCaseSensitive(s, "lastWatched");
+  cJSON_AddStringToObject(s, "lastWatched", iso);
 }
 static void lib_store(cJSON *it, int push, int lazy) {
   char iso[40];
   next_mtime(it, iso, sizeof iso);
   cJSON_DeleteItemFromObjectCaseSensitive(it, "_mtime");
   cJSON_AddStringToObject(it, "_mtime", iso);
+  if (acct_is_nuvio())
+    stamp_num(it, "nvAt", lib_change_ms());
   libVer++;
   if (lazy)
     store_touch_lazy();
@@ -2599,6 +2643,8 @@ void lib_toggle(const Item *it) {
   const cJSON *rm = cJSON_GetObjectItemCaseSensitive(l, "removed");
   if (l && cJSON_IsFalse(rm)) {
     set_bool(l, "removed", 1);
+    if (acct_is_nuvio()) /* (a note of its own: playing it before the next sync must not undo this) */
+      stamp_num(l, "nvSaved", -lib_change_ms());
     lib_save(l);
     return;
   } /* removing leaves temp as it was */
@@ -2609,6 +2655,8 @@ void lib_toggle(const Item *it) {
   set_str(l, "_ctime", added);
   set_bool(l, "removed", 0);
   set_bool(l, "temp", 0);
+  if (acct_is_nuvio())
+    stamp_num(l, "nvSaved", lib_change_ms());
   /* what the title page knows wins over what the item had */
   char yr[32];
   meta_year(it, yr, sizeof yr);
@@ -3122,16 +3170,13 @@ void lib_set_progress(const char *id, const Item *it, const char *vid, double to
         cJSON_AddStringToObject(l, k[i], v[i]);
       }
   }
-  char iso[40];
-  now_iso(iso, sizeof iso);
   cJSON_DeleteItemFromObjectCaseSensitive(s, "timeOffset");
   cJSON_AddNumberToObject(s, "timeOffset", whole_ms(to));
   cJSON_DeleteItemFromObjectCaseSensitive(s, "duration");
   cJSON_AddNumberToObject(s, "duration", whole_ms(dur));
   cJSON_DeleteItemFromObjectCaseSensitive(s, "video_id");
   cJSON_AddStringToObject(s, "video_id", vid ? vid : "");
-  cJSON_DeleteItemFromObjectCaseSensitive(s, "lastWatched");
-  cJSON_AddStringToObject(s, "lastWatched", iso);
+  set_watched_now(s);
   cJSON *dismissed = store_node("cwDismissed");
   if (to > 0 && cJSON_GetObjectItemCaseSensitive(dismissed, id)) {
     cJSON_DeleteItemFromObjectCaseSensitive(dismissed, id);
@@ -3186,9 +3231,9 @@ void lib_set_eps_watched(cJSON *lit, const cJSON *videos, const char **epIds, in
       flags[k] = on;
     k++;
   }
-  free(ids);
   cJSON *s = cJSON_GetObjectItemCaseSensitive(lit, "state");
   if (!ep_encode(s, videos, flags)) {
+    free(ids);
     free(flags);
     return;
   }
@@ -3215,19 +3260,24 @@ void lib_set_eps_watched(cJSON *lit, const cJSON *videos, const char **epIds, in
             at = i;
           i++;
         }
+        const char *vid = js_str(v2, "id", "");
+        int named = bsearch(&vid, ids, (size_t)n, sizeof *ids, cmp_idp) != NULL;
         if (flags[k2] && at < 0 && se->valuedouble > 0) /* (a special is never added, as before; one synced in can go) */
           cJSON_AddItemToArray(ne, cJSON_CreateString(key));
-        else if (!flags[k2] && at >= 0)
+        else if (!flags[k2] && at >= 0) {
           cJSON_DeleteItemFromArray(ne, at);
+          if (named)
+            mark_mine(s, key, 0);
+        }
+        if (on && named && (at >= 0 || se->valuedouble > 0))
+          mark_mine(s, key, 1);
       }
       k2++;
     }
   }
+  free(ids);
   if (on) {
-    char iso[40];
-    now_iso(iso, sizeof iso);
-    cJSON_DeleteItemFromObjectCaseSensitive(s, "lastWatched");
-    cJSON_AddStringToObject(s, "lastWatched", iso);
+    set_watched_now(s);
     const char *cur = js_str(s, "video_id", "");
     for (int i = 0; i < n; i++)
       if (!strcmp(epIds[i], cur)) {
@@ -3244,15 +3294,15 @@ void lib_set_movie_watched(cJSON *lit, int on) {
     return;
   if (on) {
     double tw = js_num(s, "timesWatched", 0) + 1;
-    char iso[40];
-    now_iso(iso, sizeof iso);
     cJSON_DeleteItemFromObjectCaseSensitive(s, "timesWatched");
     cJSON_AddNumberToObject(s, "timesWatched", tw);
-    cJSON_DeleteItemFromObjectCaseSensitive(s, "lastWatched");
-    cJSON_AddStringToObject(s, "lastWatched", iso);
+    mark_mine(s, "film", 1);
+    set_watched_now(s);
     cJSON_DeleteItemFromObjectCaseSensitive(s, "timeOffset");
     cJSON_AddNumberToObject(s, "timeOffset", 0);
   } else {
+    if (js_num(s, "timesWatched", 0) > 0)
+      mark_mine(s, "film", 0);
     cJSON_DeleteItemFromObjectCaseSensitive(s, "timesWatched");
     cJSON_AddNumberToObject(s, "timesWatched", 0);
     cJSON_DeleteItemFromObjectCaseSensitive(s, "flaggedWatched");
@@ -3541,6 +3591,8 @@ void lib_set_series_aired(cJSON *lit, const cJSON *videos, int on) {
   if (!on) { /* unwatched: an older whole-title mark (a phone's Watched once set it as for a film) goes too */
     cJSON *s = cJSON_GetObjectItemCaseSensitive(lit, "state");
     if (s) {
+      if (js_num(s, "timesWatched", 0) > 0)
+        mark_mine(s, "film", 0);
       cJSON_DeleteItemFromObjectCaseSensitive(s, "timesWatched");
       cJSON_AddNumberToObject(s, "timesWatched", 0);
       cJSON_DeleteItemFromObjectCaseSensitive(s, "flaggedWatched");
@@ -3685,6 +3737,7 @@ static int lib_migrate_legacy(void) {
       if (mine && !(js_num(s, "timesWatched", 0) > 0)) {
         cJSON_DeleteItemFromObjectCaseSensitive(s, "timesWatched");
         cJSON_AddNumberToObject(s, "timesWatched", 1);
+        mark_mine(s, "film", 1);
       }
     }
     cJSON_DeleteItemFromObjectCaseSensitive(s, "watchedEpisodes");

@@ -200,6 +200,8 @@ void sb_fmt_runtime(int mn, char *out, size_t cap);
 cJSON *lib_all(void); /* the whole library (an object keyed by id; belongs to the store) */
 cJSON *lib_get(const char *id); /* the account's item or NULL (belongs to the store) */
 int lib_has(const char *id); /* in the Library (not removed) */
+/* Nuvio: when a change was made here, ms: always later than the last one and than nvLastSync */
+double lib_change_ms(void);
 void lib_toggle(const Item *it);
 /* Continue Watching kinds; LIB_CW_NO_ANIME (or-ed with SERIES, MOVIES or ALL) leaves anime out. LIB_CW_UPCOMING adds,
    after everything that can be played, the series whose next episode airs within two weeks (Settings > Appearance >

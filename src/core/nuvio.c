@@ -1403,9 +1403,10 @@ typedef struct Job {
   cJSON *snap, *walk;
   unsigned libV;
   double startMs, last;
+  double mark; /* the snapshot, as lib_change_ms counts: what it holds was changed before, what comes after it, later */
   char scope[160], client[48];
   int done;
-  cJSON *rows[3], *prevIds, *prevLocalIds, *prevW;
+  cJSON *rows[3], *prevIds, *prevLocalIds, *prevW, *prevSent;
   NmIn in;
   NmOut out;
 } Job;
@@ -1433,6 +1434,7 @@ static void job_free(Job *j) {
   cJSON_Delete(j->prevIds);
   cJSON_Delete(j->prevLocalIds);
   cJSON_Delete(j->prevW);
+  cJSON_Delete(j->prevSent);
   nm_out_free(&j->out);
   free(j);
 }
@@ -1508,6 +1510,7 @@ static void on_pull(int st, const unsigned char *b, size_t n, void *ud) {
     j->snap = cJSON_CreateObject();
     j->walk = lib_all()->child;
     j->libV = lib_version();
+    j->mark = lib_change_ms();
     j->phase = J_SNAP;
     return;
   }
@@ -1560,9 +1563,19 @@ static void *merge_thread(void *a) {
   j->prevIds = kept ? cJSON_DetachItemFromObjectCaseSensitive(kept, "ids") : NULL;
   j->prevLocalIds = kept ? cJSON_DetachItemFromObjectCaseSensitive(kept, "localIds") : NULL;
   j->prevW = kept ? cJSON_DetachItemFromObjectCaseSensitive(kept, "w") : NULL;
-  cJSON_Delete(kept);
   NmIn *in = &j->in;
   memset(in, 0, sizeof *in);
+  /* "at" is the sync these lists come from. Unless that is the last one the account took whole, what it sent may not be
+     there: marks added go up again, marks taken off are still to be taken off */
+  const cJSON *at = cJSON_GetObjectItemCaseSensitive(kept, "at");
+  in->oldKeys = !cJSON_IsNumber(at);
+  if (!in->oldKeys && at->valuedouble != j->last) {
+    j->prevSent = cJSON_DetachItemFromObjectCaseSensitive(kept, "wOn");
+    cJSON *off = cJSON_GetObjectItemCaseSensitive(kept, "wOff"), *e;
+    while (cJSON_IsArray(j->prevW) && off && (e = off->child))
+      cJSON_AddItemToArray(j->prevW, cJSON_DetachItemViaPointer(off, e));
+  }
+  cJSON_Delete(kept);
   in->lib = j->snap;
   in->rLib = j->rows[0];
   in->rProg = j->rows[1];
@@ -1570,6 +1583,7 @@ static void *merge_thread(void *a) {
   in->prevIds = j->prevIds;
   in->prevLocalIds = j->prevLocalIds;
   in->prevW = j->prevW;
+  in->prevSent = j->prevSent;
   in->last = j->last;
   in->now = j->startMs;
   in->profile = j->profile;
@@ -1582,6 +1596,9 @@ static void *merge_thread(void *a) {
     cJSON_AddItemReferenceToObject(o, "ids", j->out.libIds);
     cJSON_AddItemReferenceToObject(o, "localIds", j->out.libLocalIds);
     cJSON_AddItemReferenceToObject(o, "w", j->out.wKeys);
+    cJSON_AddItemReferenceToObject(o, "wOn", j->out.wOn);
+    cJSON_AddItemReferenceToObject(o, "wOff", j->out.wOff);
+    cJSON_AddNumberToObject(o, "at", j->mark);
     char *t = cJSON_PrintUnformatted(o);
     cJSON_Delete(o);
     if (t) {
@@ -1677,7 +1694,7 @@ static void fill_names(void) {
 }
 #define SNAP_SLICE 40
 #define APPLY_SLICE 40
-/* The pushes of one sync. nvLastSync moves to the sync's start once all of them were taken, not before: the watched
+/* The pushes of one sync. nvLastSync moves to the sync's snapshot once all of them were taken, not before: the watched
    keys kept for the next merge already list what was pushed, so after a push that failed the next sync found titles
    watched here in the keys, missing from the answer and not changed since nvLastSync, read them as unwatched on the
    phone and unwatched them here. With nvLastSync left where it was, they count as changed here since the last sync,
@@ -1743,6 +1760,7 @@ static void job_tick(Job *j) {
       j->snap = cJSON_CreateObject();
       j->walk = lib_all()->child;
       j->libV = lib_version();
+      j->mark = lib_change_ms();
       return;
     } /* changed under the walk (it holds a pointer in) */
     for (int k = 0; k < SNAP_SLICE && j->walk; k++, j->walk = j->walk->next) {
@@ -1764,7 +1782,7 @@ static void job_tick(Job *j) {
       pthread_detach(t);
     return;
   }
-  /* J_APPLY: into the live library; a title changed here since the walk began is left for the next sync */
+  /* J_APPLY: into the live library; a title changed here since the walk began keeps its place for the next sync */
   cJSON *lib = lib_all();
   NmOut *o = &j->out;
   for (int k = 0; k < APPLY_SLICE && j->at < o->nChanged; k++, j->at++) {
@@ -1772,8 +1790,11 @@ static void job_tick(Job *j) {
     const char *id = js_str(it, "_id", "");
     cJSON *live = cJSON_GetObjectItemCaseSensitive(lib, id); /* (not lib_get: this loop swaps titles, and lib_get's
                                                                   index is only built again after store_set_node) */
-    if (live && nm_row_ms(cJSON_GetObjectItemCaseSensitive(live, "_mtime")) >= j->startMs - 1000)
+    if (live && js_num(live, "nvAt", 0) != js_num(it, "nvAt", 0)) {
+      nm_into_live(live, it, j->mark);
+      j->changed = 1;
       continue;
+    }
     cJSON_DetachItemViaPointer(j->snap, it);
     if (live)
       cJSON_ReplaceItemViaPointer(lib, live, it);
@@ -1791,7 +1812,7 @@ static void job_tick(Job *j) {
   if (ps) {
     ps->left = 1; /* (held until every push is sent: one answered at once does not settle them) */
     ps->gen = j->gen;
-    ps->start = j->startMs;
+    ps->start = j->mark;
   }
   send_body("sync_push_library", &o->pushLib, o->nLib, "library", ps);
   send_body("sync_delete_watch_progress", &o->delProg, 0, "", ps);
@@ -1802,7 +1823,7 @@ static void job_tick(Job *j) {
     pushes_settle(ps);
   else { /* (no memory to follow them: as before, the sync counts as done) */
     char t[32];
-    snprintf(t, sizeof t, "%.0f", j->startMs);
+    snprintf(t, sizeof t, "%.0f", j->mark);
     store_set("nvLastSync", t);
   }
   if (j->changed)
