@@ -81,4 +81,6 @@ int mkv_chapters(MkvSession *s, MkvChapter *out, int max); /* -1 not read yet, e
 int mkv_track_status(
     MkvSession *s,
     int n); /* track n: 1 its lines are here (or none near the playhead), 0 still reading, -1 it cannot be read */
+void mkv_rest(MkvSession *s, int on); /* 1 while the player's own drawing has the chosen track */
+int mkv_track_ahead(MkvSession *s, int n); /* 1 when track n is read well past the playhead, not just up to it */
 #endif

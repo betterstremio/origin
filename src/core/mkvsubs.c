@@ -42,6 +42,8 @@
 #define SCAN_AHEAD_S 60.0
 #define SCAN_RATE 2
 #define SCAN_MIN_BUFFER_S 15.0
+#define SCAN_LATE_S 1.0 /* a scan further than this behind the playhead reads lines too late to show them... */
+#define SCAN_LEAD_S 3.0 /* ...and is late until it is this far past it again */
 #define TIMEOUT_MS 15000
 #define URGENT_TIMEOUT_MS 8000 /* the lines at the playhead: a stuck read is dropped and asked again sooner */
 #define URGENT_MAX_LEN (1024L * 1024) /* ...when it is no bigger than this */
@@ -327,6 +329,7 @@ struct MkvSession {
   int nscanSent;
   double prunedAt;
   int hasScan;
+  int rest; /* mpv draws the chosen track: a scan leaves the connection to the film (mkv_rest) */
   int scanEnd; /* the scan read up to the end of the file: nothing more to read until the playhead jumps (under mu) */
   /* scan cursor */
   struct {
@@ -334,7 +337,8 @@ struct MkvSession {
     long long pos, clStart, end, need;
     int inCl;
     long long raw;
-    double ts;
+    double ts, at; /* at: the time of the last block passed (-1 none yet), kept from one Cluster to the next */
+    int late;
   } cur;
   struct {
     long long cl;
@@ -2061,7 +2065,7 @@ static void scanned_add(MkvSession *s, long long cl, double t) {
   s->scanned[s->nscanned].t = t;
   s->nscanned++;
 }
-static int block_track(cu8 *b, long n, long o, unsigned id, int il, int sl) {
+static int block_track(cu8 *b, long n, long o, unsigned id, int il, int sl, int *ts) {
   long d = o + il + sl;
   if (id == ID_BLOCKGROUP) {
     unsigned c;
@@ -2074,10 +2078,14 @@ static int block_track(cu8 *b, long n, long o, unsigned id, int il, int sl) {
   }
   long long tv;
   int tl = read_size(b, n, d, &tv);
+  if (tl && d + tl + 2 <= n)
+    *ts = (short)(b[d + tl] << 8 | b[d + tl + 1]);
   return tl ? (int)tv : -1;
 }
 static int scan_locate(MkvSession *s, double target) {
   Info *i = &s->info;
+  s->cur.at = -1;
+  s->cur.late = 0;
   if (i->ncls) {
     int a = 0, z = i->ncls;
     while (a < z) {
@@ -2251,7 +2259,7 @@ static int scan_read(MkvSession *s, double hi, int urgent) {
       if (d + sz > n)
         break;
       s->cur.raw = (long long)read_uint(b, d, sz);
-      s->cur.ts = s->cur.raw * scale;
+      s->cur.ts = s->cur.at = s->cur.raw * scale;
       if (s->cur.ts > hi) {
         s->cur.pos = s->cur.clStart;
         s->cur.inCl = 0;
@@ -2259,7 +2267,9 @@ static int scan_read(MkvSession *s, double hi, int urgent) {
         return NR_OK;
       } /* past the window: wait at this Cluster */
     } else if (id == ID_BLOCKGROUP || id == ID_SIMPLEBLOCK) {
-      int num = block_track(b, n, o, id, il, sl);
+      int rel = 0, num = block_track(b, n, o, id, il, sl, &rel);
+      if (s->cur.raw >= 0)
+        s->cur.at = (s->cur.raw + rel) * scale;
       TState *t = num > 0 ? ts_of(s, num) : NULL;
       if (t && t->scan) {
         if (o + total > n) {
@@ -2762,7 +2772,12 @@ static void *session_main(void *arg) {
       } /* wait for the playhead */
       /* scan: the lines at the playhead are urgent; beyond that gently, never while the player's buffer is low */
       double now = now_pos(s), lo = now - BEHIND_S, hi = now + SCAN_AHEAD_S;
-      if (s->cur.on && ((s->cur.ts >= 0 && s->cur.ts < lo - 120) || s->cur.ts > hi + 120))
+      /* (unknown, -1, counts as low: mpv has nothing buffered just after it is given a track) */
+      if (s->rest && s->buffered < SCAN_MIN_BUFFER_S) {
+        wait_for(s, 1.0);
+        continue;
+      }
+      if (s->cur.on && ((s->cur.ts >= 0 && s->cur.ts < lo - (s->rest ? 0 : 120)) || s->cur.ts > hi + 120))
         s->cur.on = 0;
       if (s->cur.on && !s->cur.inCl && s->cur.ts > hi) {
         wait_for(s, 1.0);
@@ -2965,9 +2980,24 @@ int mkv_tracks(MkvSession *s, MkvTrack *out, int max) {
   unlock(s);
   return n < max ? n : max;
 }
+/* on: mpv draws the chosen track, so a scan reads on only while the film has enough buffered. Off: the lines at the
+   playhead are wanted again, not the ones passed since */
+void mkv_rest(MkvSession *s, int on) {
+  if (!s)
+    return;
+  lock(s);
+  if (s->rest && !on) {
+    if (s->cur.at < now_pos(s))
+      s->cur.on = 0;
+    pthread_cond_signal(&s->cv);
+  }
+  s->rest = on;
+  unlock(s);
+}
 void mkv_select(MkvSession *s, int n) {
   if (!s)
     return;
+  mkv_rest(s, 0);
   lock(s);
   if (n != s->wantN)
     s->backoffUntil = 0; /* another track: its lines are asked for now, not after a wait for a failed read */
@@ -3174,7 +3204,9 @@ int mkv_listed(MkvSession *s) {
   unlock(s);
   return l;
 }
-/* ready: it has lines near the playhead, or everything there has been read (a quiet stretch has none to show) */
+/* ready: it has lines from the playhead on, or everything there has been read (a quiet stretch has none to show). Lines
+   behind the playhead say nothing: a scan slower than the film (a high bitrate) trails the picture by a few seconds, so
+   it always has some, none of them in time to be shown (#658) */
 int mkv_track_status(MkvSession *s, int n) {
   if (!s)
     return -1;
@@ -3186,13 +3218,16 @@ int mkv_track_status(MkvSession *s, int n) {
   else if (s->listed && !t)
     r = -1; /* not a text track */
   else if (t && s->state == MKV_HARVESTING) {
-    double now = now_pos(s), lo = now - BEHIND_S, hi = now + READY_AHEAD_S;
+    double lo = now_pos(s), hi = lo + READY_AHEAD_S;
+    if (t->scan)
+      lo += s->cur.late ? SCAN_LEAD_S : -SCAN_LATE_S;
     for (int i = 0; i < t->n && !r; i++)
-      if (t->l[i].e >= lo && t->l[i].s <= hi)
+      if ((t->scan ? t->l[i].s : t->l[i].e) >= lo && t->l[i].s <= hi)
         r = 1;
-    if (!r && t->scan)
-      r = s->scanEnd || (s->cur.on && s->cur.ts > hi);
-    else if (!r) {
+    if (!r && t->scan) {
+      r = s->scanEnd || (s->cur.on && s->cur.at >= lo);
+      s->cur.late = !r && s->cur.at >= 0;
+    } else if (!r) {
       int a = 0, z = s->nall;
       while (a < z) {
         int m = (a + z) >> 1;
@@ -3209,6 +3244,17 @@ int mkv_track_status(MkvSession *s, int n) {
         }
     } /* a point read without its line is not covered: the TV keeps drawing there */
   }
+  unlock(s);
+  return r;
+}
+/* a scan that fell behind the film once is trusted again only when it is well past the playhead; a track with index
+   points needs no head start */
+int mkv_track_ahead(MkvSession *s, int n) {
+  if (!s)
+    return 0;
+  lock(s);
+  TState *t = ts_by_n(s, n);
+  int r = t && (!t->scan || s->scanEnd || (s->cur.on && s->cur.at > now_pos(s) + READY_AHEAD_S));
   unlock(s);
   return r;
 }

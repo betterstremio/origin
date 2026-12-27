@@ -1922,6 +1922,16 @@ static int native_order_plain(int n) {
 }
 #endif
 #endif
+/* the backend draws a track the reader had ready once: mpv, which reads the last 10 s of the film again each time it is
+   given a track, so it keeps this one until the reader is well ahead. Not webOS's first choice (nativeAt), which only
+   stands in until the app has the lines */
+static int sub_handed(void) {
+#if !SB_TEXT_SELECTION_ACK
+  if (SL.nativeAt)
+    return 0;
+#endif
+  return SL.tv && SL.ready;
+}
 /* the reader's progress for the chosen embedded track, a few times a second: ready (the TV lets go if it was drawing
    meanwhile), still reading (a plain text track goes to the TV after 6 s, when the TV lists it; also after a seek or a
    stall of the reader once it was ready), or given up (the TV draws it when it can, else the viewer is told) */
@@ -1933,6 +1943,7 @@ static void sub_check(void) {
   for (int i = 0; i < P.nEmb; i++)
     if (P.emb[i].idx == n)
       k = i;
+  mkv_rest(mkv, sub_handed());
 #if SB_NATIVE_TEXT_FIRST
   /* Start plain text as soon as the backend lists it. The MKV reader stays warm so a lost
      selection, a converted stream or a change to styling/delay can hand back immediately. */
@@ -1970,12 +1981,14 @@ static void sub_check(void) {
     if (SL.tv && release) {
       video_select_text(-1);
       SL.tv = 0;
-      SL.nativeRejected = 1;
+      SL.nativeAt = 0;
+      SL.nativeRejected = !available || prefer; /* (not for a style changed while watching: the backend can still draw
+                                                   the track when the reader falls behind, #658) */
       refresh_tray(4);
     }
   }
 #endif
-  if (st > 0 && SL.wait) {
+  if (st > 0 && SL.wait && (!sub_handed() || mkv_track_ahead(mkv, n))) {
     SL.wait = 0;
     if (SL.tv && !SL.failed) {
       SL.tv = 0;
