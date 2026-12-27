@@ -20,6 +20,7 @@
 #ifndef _WIN32
 #include <errno.h>
 #include <fcntl.h>
+#include <netinet/in.h>
 #include <poll.h>
 #include <unistd.h>
 #endif
@@ -193,6 +194,7 @@ typedef struct Req {
   int file; /* net_file: url is a local path */
   struct curl_slist *res; /* CURLOPT_RESOLVE for this transfer (fix_apply), freed with it */
   unsigned long long qAt; /* ms_now() when it was queued */
+  unsigned long long began; /* ... and when it set out */
   double waitMs; /* how long it waited for a worker (for the [net] lines) */
   int spare; /* made from the reserve (no memory for a new record): given back, not freed */
   struct Req *next;
@@ -330,6 +332,36 @@ static size_t on_size_data(char *p, size_t s, size_t n, void *ud) {
    one per worker. */
 static CURL *handles[WORKERS];
 static int keepSlots, keepConns;
+/* After another Wi-Fi, a VPN, a router's restart or a short sleep the kept connections lead nowhere: what is sent on
+   them is never acknowledged, and a request waited out its whole time on one. The system gives such a connection up
+   after SILENT_MS instead; libcurl then sends the request again on a new one by itself, as nothing of an answer had
+   come. A server that takes its time is not meant: it has acknowledged the request. */
+#define SILENT_MS 6000
+static unsigned connGen; /* atomic: moves when one was given up so: the other kept ones are not trusted either */
+static int slowFresh; /* the slow lane's thread: this many requests more do not take a kept connection */
+static int on_socket(void *ud, curl_socket_t fd, curlsocktype why) {
+  const unsigned long long *began = ud;
+#if defined(_WIN32)
+  DWORD s = SILENT_MS / 1000;
+  setsockopt(fd, IPPROTO_TCP, 5 /* TCP_MAXRT */, (const char *)&s, sizeof s);
+#elif defined(__APPLE__)
+  int s = SILENT_MS / 1000;
+  setsockopt(fd, IPPROTO_TCP, 0x80 /* TCP_RXT_CONNDROPTIME */, &s, sizeof s);
+#else
+  unsigned ms = SILENT_MS;
+  setsockopt(fd, IPPROTO_TCP, 18 /* TCP_USER_TIMEOUT */, &ms, sizeof ms);
+#endif
+  (void)why;
+  if (began && ms_now() - *began >= SILENT_MS - 500) { /* a new one only now: the first try was on a dead one */
+    __atomic_add_fetch(&connGen, 1, __ATOMIC_RELAXED);
+    fprintf(stderr, "[net] a kept connection was dead: the others are made anew\n");
+  }
+  return 0;
+}
+static void silent_limit(CURL *c, const unsigned long long *began) { /* began: when the request set out, or NULL */
+  f_easy_setopt(c, CURLOPT_SOCKOPTFUNCTION, on_socket);
+  f_easy_setopt(c, CURLOPT_SOCKOPTDATA, (void *)began);
+}
 static void keep_limits(void) {
   int mb = plat_mem_total_mb(), lowMemory = mb > 0 && mb < 1200;
   slowLimit = mb < 1200 ? 16 : SLOW_MAX;
@@ -805,6 +837,8 @@ static int prepare(CURL *c, Req *r, struct curl_slist **hs) {
   f_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
   f_easy_setopt(c, CURLOPT_CONNECTTIMEOUT_MS, 8000L);
   f_easy_setopt(c, CURLOPT_TIMEOUT_MS, r->timeoutMs > 0 ? r->timeoutMs : 20000L);
+  r->began = ms_now();
+  silent_limit(c, &r->began);
   f_easy_setopt(c, CURLOPT_USERAGENT, ua());
   if (!r->size)
     f_easy_setopt(c, CURLOPT_ACCEPT_ENCODING, "");
@@ -884,6 +918,14 @@ static void perform(Req *r, int slot) {
   }
   int kept = slot >= 0 && slot < keepSlots;
   CURL *c = kept ? handles[slot] : NULL;
+  static unsigned gens[WORKERS]; /* (each worker its own) */
+  unsigned gen = __atomic_load_n(&connGen, __ATOMIC_RELAXED);
+  if (c && gens[slot] != gen) { /* (its connections go with it) */
+    f_easy_cleanup(c);
+    c = handles[slot] = NULL;
+  }
+  if (kept)
+    gens[slot] = gen;
   if (c)
     f_easy_reset(c);
   else
@@ -1117,6 +1159,16 @@ static int slow_add(CURLM *m, SlowTransfer *t) {
   if (!prepare(t->easy, t->req, &t->headers))
     return 0;
   f_easy_setopt(t->easy, CURLOPT_DNS_CACHE_TIMEOUT, 300L);
+  static unsigned gen;
+  unsigned now = __atomic_load_n(&connGen, __ATOMIC_RELAXED);
+  if (gen != now) {
+    gen = now;
+    slowFresh = keepConns + 1; /* (each new one kept puts the oldest out) */
+  }
+  if (slowFresh > 0) {
+    slowFresh--;
+    f_easy_setopt(t->easy, CURLOPT_FRESH_CONNECT, 1L);
+  }
   if (f_easy_setopt(t->easy, CURLOPT_PRIVATE, (void *)t) != CURLE_OK)
     return 0;
   return f_multi_add_handle(m, t->easy) == CURLM_OK;
@@ -1843,6 +1895,8 @@ static unsigned char *fetch_sync_once(const char *url, const char *hdr, const vo
   f_easy_setopt(c, CURLOPT_MAXREDIRS, 8L);
   f_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
   f_easy_setopt(c, CURLOPT_CONNECTTIMEOUT_MS, 8000L);
+  unsigned long long began = ms_now();
+  silent_limit(c, &began);
   f_easy_setopt(c, CURLOPT_TIMEOUT_MS, (long)timeoutMs);
   f_easy_setopt(c, CURLOPT_USERAGENT, ua());
   f_easy_setopt(c, CURLOPT_ACCEPT_ENCODING, "");
