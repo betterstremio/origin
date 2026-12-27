@@ -1064,7 +1064,7 @@ static int key(int k) {
       S.zone = 0;
       S.kr = 1; /* (on Q) */
       S.kc = 0;
-    } else if (k == K_DOWN || k == (app_rtl() ? K_LEFT : K_RIGHT)) {
+    } else if (k == K_DOWN || k == K_RIGHT) {
       if (S.nsug) {
         S.zone = 1;
         S.si = 0;

@@ -437,7 +437,7 @@ static int key(int k) {
   }
   if (R.zone == 2) {
     if (k == K_LEFT || k == K_RIGHT) {
-      int d = (k == K_RIGHT) != app_rtl() ? 1 : -1, s = R.sel + d;
+      int d = k == K_RIGHT ? 1 : -1, s = R.sel + d; /* (keys come mirrored already: Right is onwards) */
       if (s >= 0 && s <= R.ns)
         select_sel(s);
       else
@@ -466,7 +466,7 @@ static int key(int k) {
   }
   if (R.zone == 3) { /* the tabs */
     if (k == K_LEFT || k == K_RIGHT) {
-      int rtl = app_rtl(), d = (k == K_RIGHT) != rtl ? 1 : -1, t = R.tab + d;
+      int d = k == K_RIGHT ? 1 : -1, t = R.tab + d;
       if (t >= 0 && t < R.ntab)
         tab_go(t);
       else
