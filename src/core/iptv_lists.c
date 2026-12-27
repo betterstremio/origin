@@ -42,6 +42,7 @@ typedef struct {
   int *channels, groups[IPTV_MAX_GROUPS], start[IPTV_MAX_GROUPS], ng;
   int *shown, nshown[IPTV_MAX_GROUPS]; /* channels without the hidden ones: a category's begin where they do there */
   int loaded, diskTried, busy, state, force; /* force: fetched again though Live TV is off */
+  int reading; /* its kept copy is being read on a thread */
   int wanted; /* the Live TV tab is up and waits for it: its first read does not wait for the app's start to be over */
   uint64_t shape; /* a hash of its channels' ids, names and categories (not their addresses) */
 } PL;
@@ -501,22 +502,79 @@ static void rebuild_order(PL *L) {
   }
   index_shown(L);
 }
+/* ---- reading a playlist's text on a thread: a big one takes a TV half a second ---- */
+typedef struct ReadJob {
+  struct ReadJob *next;
+  char id[IPTV_LIST_ID_LEN + 1], key[24];
+  unsigned char *text; /* what was fetched; NULL: the kept copy, read there too */
+  size_t len;
+  int fetched, n;
+  IptvList data;
+  uint64_t shape;
+} ReadJob;
+static pthread_mutex_t readMu = PTHREAD_MUTEX_INITIALIZER;
+static ReadJob *readDone; /* read, not taken in yet */
+static void read_text(ReadJob *j) {
+  if (!j->fetched)
+    j->text = cache_read(j->key, 0, &j->len);
+  j->n = j->text ? iptv_parse((const char *)j->text, j->len, j->id, &j->data) : 0;
+  if (j->n > 0)
+    j->shape = shape_of(&j->data);
+}
+static void *read_main(void *ud) {
+  ReadJob *j = ud;
+  read_text(j);
+  pthread_mutex_lock(&readMu);
+  j->next = readDone;
+  readDone = j;
+  pthread_mutex_unlock(&readMu);
+  return NULL;
+}
+static ReadJob *read_new(PL *L) {
+  ReadJob *j = calloc(1, sizeof *j);
+  if (j) {
+    memcpy(j->id, L->id, sizeof j->id);
+    cache_key(L, j->key, sizeof j->key);
+  }
+  return j;
+}
+static int read_start(ReadJob *j) {
+  pthread_t t;
+  if (sb_thread_start(&t, read_main, j))
+    return 0;
+  pthread_detach(t);
+  return 1;
+}
+static void read_free(ReadJob *j) {
+  iptv_free(&j->data);
+  free(j->text);
+  free(j);
+}
+static void take_data(PL *L, ReadJob *j) {
+  if (L->loaded)
+    iptv_free(&L->data);
+  L->data = j->data;
+  memset(&j->data, 0, sizeof j->data);
+  L->loaded = L->diskTried = 1;
+  L->shape = j->shape;
+  rebuild_order(L);
+}
+static void take_kept(PL *L, ReadJob *j) {
+  L->diskTried = 1;
+  if (j->n > 0)
+    take_data(L, j);
+  if (!L->loaded && !L->busy)
+    L->nextTry = 0; /* (its kept copy is gone, the cache emptied: fetched again now, not 12 hours after the last time) */
+}
 static int load(PL *L) {
   if (L->loaded || L->diskTried)
     return L->loaded;
-  L->diskTried = 1;
-  char key[24];
-  cache_key(L, key, sizeof key);
-  size_t len = 0;
-  unsigned char *t = cache_read(key, 0, &len);
-  if (t && iptv_parse((const char *)t, len, L->id, &L->data) > 0) {
-    L->loaded = 1;
-    L->shape = shape_of(&L->data);
-    rebuild_order(L);
-  }
-  free(t);
-  if (!L->loaded && !L->busy)
-    L->nextTry = 0; /* (its kept copy is gone, the cache emptied: fetched again now, not 12 hours after the last time) */
+  ReadJob *j = read_new(L);
+  if (!j)
+    return 0;
+  read_text(j);
+  take_kept(L, j);
+  read_free(j);
   return L->loaded;
 }
 
@@ -841,30 +899,17 @@ static void flush_waits(const PL *L) {
 }
 
 /* ---- fetching ---- */
-static void on_fetch(int status, const unsigned char *body, size_t len, void *ud) {
-  char *id = ud;
-  PL *L = find(id);
-  free(id);
-  if (!L)
-    return;
+/* j: what came, read; NULL when nothing did */
+static void fetched(PL *L, int status, ReadJob *j) {
   L->busy = 0;
   time_t now = time(NULL);
   int st = IPTV_NO_ANSWER;
-  if (status == 200 && len) {
-    IptvList nl;
-    int n = iptv_parse((const char *)body, len, L->id, &nl);
+  if (j) {
+    int n = j->n;
     if (n > 0) {
-      uint64_t shape = shape_of(&nl);
-      int changed = !L->loaded || shape != L->shape;
-      if (L->loaded)
-        iptv_free(&L->data);
-      L->data = nl;
-      L->loaded = L->diskTried = 1;
-      L->shape = shape;
-      rebuild_order(L);
-      char key[24];
-      cache_key(L, key, sizeof key);
-      cache_write(key, body, len); /* the copy that stands in while the playlist can't be reached */
+      int changed = !L->loaded || j->shape != L->shape;
+      take_data(L, j);
+      cache_write(j->key, j->text, j->len); /* the copy that stands in while the playlist can't be reached */
       L->at = now;
       L->n = n;
       L->nextTry = now + REFRESH_S;
@@ -877,11 +922,10 @@ static void on_fetch(int status, const unsigned char *body, size_t len, void *ud
       if (saveDue <= 0) /* (only when it was read, and how many it has) */
         saveDue = app_now() + SAVE_AT_LATEST_S;
       fprintf(stderr, "[iptv] a playlist read: %d channels%s%s\n", n,
-              nl.truncated ? " (the start of a larger one)" : "", changed ? "" : ", no change");
+              L->data.truncated ? " (the start of a larger one)" : "", changed ? "" : ", no change");
       flush_waits(L);
       return;
     }
-    iptv_free(&nl);
     st = n < 0 ? IPTV_NO_ANSWER : IPTV_NOT_A_LIST;
   } else if (status == 401 || status == 403)
     st = IPTV_REFUSED; /* (an account that ran out, mostly) */
@@ -895,6 +939,26 @@ static void on_fetch(int status, const unsigned char *body, size_t len, void *ud
                                : "no answer",
           L->loaded ? ", the kept copy stays" : "");
   flush_waits(L);
+}
+static void on_fetch(int status, const unsigned char *body, size_t len, void *ud) {
+  char *id = ud;
+  PL *L = find(id);
+  free(id);
+  if (!L)
+    return;
+  ReadJob *j = status == 200 && len ? read_new(L) : NULL;
+  if (j && (j->text = malloc(len))) {
+    memcpy(j->text, body, len);
+    j->len = len;
+    j->fetched = 1;
+    if (read_start(j))
+      return; /* (still busy: read_take goes on with it) */
+    read_text(j);
+    fetched(L, status, j);
+  } else
+    fetched(L, status, NULL);
+  if (j)
+    read_free(j);
 }
 static int fetching(void) {
   for (int i = 0; i < nlists; i++)
@@ -1142,12 +1206,14 @@ void iptv_only_when_asked(int on) {
 void iptv_looked(void) {
   looked = 1;
 }
+static void read_take(void);
 unsigned iptv_tick(int busy) {
   init();
   take_phone();
   guide_take();
   if (saveDue > 0 && (app_idle() > 1.5f || app_now() > saveDue))
     save_lists();
+  read_take();
   if (!busy && nlists && !fetching()) {
     int wanted = looked || !whenAsked;
     time_t now = time(NULL);
@@ -1430,7 +1496,8 @@ static int name_rank(const char *name, const char *q) {
   for (const char *w = q; *w;) {
     size_t n = strcspn(w, " ");
     const char *p = name;
-    while (*p && strncasecmp(p, w, n))
+    int c = tolower((unsigned char)*w);
+    while (*p && (tolower((unsigned char)*p) != c || strncasecmp(p, w, n))) /* (its first letter: of 30 000 names) */
       p++;
     if (!*p)
       return 0;
@@ -1441,7 +1508,7 @@ static int name_rank(const char *name, const char *q) {
   }
   return rank;
 }
-void iptv_search(const char *url, int n, void (*cb)(ItemList *, int, void *), void *ud) {
+static void search_now(const char *url, int n, void (*cb)(ItemList *, int, void *), void *ud) {
   char q[128];
   const char *s = url + sizeof SEARCH_URL - 1;
   s += strspn(s, " ");
@@ -1459,9 +1526,7 @@ void iptv_search(const char *url, int n, void (*cb)(ItemList *, int, void *), vo
   }
   init();
   for (int p = 0; l && *q && p < nlists; p++) {
-    PL *L = &lists[p];
-    if (!locked(L))
-      load(L);
+    const PL *L = &lists[p];
     for (int k = 0; open_list(L) && k < L->ng; k++) {
       int g = L->groups[k];
       for (int j = 0, hid = group_hidden(L, g); !hid && j < L->nshown[g]; j++) {
@@ -1479,6 +1544,79 @@ void iptv_search(const char *url, int n, void (*cb)(ItemList *, int, void *), vo
   if (l)
     l->total = l->n;
   deliver(l, 0, cb, ud);
+}
+/* a search waiting for the kept playlists to be read */
+typedef struct Asked {
+  struct Asked *next;
+  int n;
+  void (*cb)(ItemList *, int, void *);
+  void *ud;
+  char url[];
+} Asked;
+static Asked *asked;
+static int reading(void) {
+  for (int i = 0; i < nlists; i++)
+    if (lists[i].reading)
+      return 1;
+  return 0;
+}
+void iptv_search(const char *url, int n, void (*cb)(ItemList *, int, void *), void *ud) {
+  init();
+  for (int i = 0; i < nlists; i++) {
+    PL *L = &lists[i];
+    if (locked(L) || L->loaded || L->diskTried || L->reading)
+      continue;
+    ReadJob *j = read_new(L);
+    if (j && read_start(j))
+      L->reading = 1;
+    else {
+      free(j);
+      load(L);
+    }
+  }
+  size_t z = strlen(url) + 1;
+  Asked *a = reading() ? malloc(sizeof *a + z) : NULL;
+  if (!a) {
+    search_now(url, n, cb, ud);
+    return;
+  }
+  *a = (Asked){ .n = n, .cb = cb, .ud = ud };
+  memcpy(a->url, url, z);
+  Asked **end = &asked;
+  while (*end)
+    end = &(*end)->next;
+  *end = a;
+}
+/* takes in what the threads have read */
+static void read_take(void) {
+  pthread_mutex_lock(&readMu);
+  ReadJob *j = readDone;
+  readDone = NULL;
+  pthread_mutex_unlock(&readMu);
+  while (j) {
+    ReadJob *next = j->next;
+    PL *L = find(j->id);
+    if (L && j->fetched)
+      fetched(L, 200, j);
+    else {
+      if (L)
+        L->reading = 0;
+      if (L && !L->diskTried) /* (else a screen that could not wait has read it meanwhile) */
+        take_kept(L, j);
+    }
+    read_free(j);
+    j = next;
+  }
+  if (!asked || reading())
+    return;
+  Asked *a = asked;
+  asked = NULL;
+  while (a) {
+    Asked *next = a->next;
+    search_now(a->url, a->n, a->cb, a->ud);
+    free(a);
+    a = next;
+  }
 }
 
 int iptv_live_defs(CatalogDef *out, int max, const char *want) {

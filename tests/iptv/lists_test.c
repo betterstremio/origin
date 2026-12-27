@@ -10,6 +10,7 @@
 #include "core/i18n.h"
 #include "core/app.h"
 #include "platform/plat.h"
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdint.h>
@@ -64,21 +65,25 @@ typedef struct {
   size_t len;
 } CEnt;
 static CEnt cache[8];
+static pthread_mutex_t cacheMu = PTHREAD_MUTEX_INITIALIZER; /* (a kept playlist is read on a thread) */
 static int writesEmpty;
 unsigned char *cache_read(const char *key, long maxAge, size_t *len) {
   (void)maxAge;
-  for (int i = 0; i < 8; i++)
+  unsigned char *c = NULL;
+  pthread_mutex_lock(&cacheMu);
+  for (int i = 0; i < 8 && !c; i++)
     if (!strcmp(cache[i].key, key) && cache[i].len) {
-      unsigned char *c = malloc(cache[i].len + 1);
+      c = malloc(cache[i].len + 1);
       memcpy(c, cache[i].data, cache[i].len);
       c[cache[i].len] = 0;
       *len = cache[i].len;
-      return c;
     }
-  return NULL;
+  pthread_mutex_unlock(&cacheMu);
+  return c;
 }
 void cache_write(const char *key, const unsigned char *data, size_t len) {
   int at = -1;
+  pthread_mutex_lock(&cacheMu);
   for (int i = 0; i < 8 && at < 0; i++)
     if (!strcmp(cache[i].key, key))
       at = i;
@@ -92,6 +97,7 @@ void cache_write(const char *key, const unsigned char *data, size_t len) {
   cache[at].len = len;
   if (!len)
     writesEmpty++;
+  pthread_mutex_unlock(&cacheMu);
 }
 static struct {
   NetCb cb;
@@ -127,12 +133,23 @@ unsigned net_get_bg_start(const char *url, int timeoutMs, size_t maxBody, NetCb 
   fetches++;
   return 1;
 }
+static void frame_wait(void) { /* a thread reads for a moment, and a frame takes in what it read */
+  struct timespec ms = { 0, 1000000 };
+  nanosleep(&ms, NULL);
+  iptv_tick(1);
+}
 static void answer_fetch(int status, const char *body) {
   NetCb cb = fetchCb;
   fetchCb = NULL;
   CHECK(cb != NULL);
   if (cb)
     cb(status, (const unsigned char *)(body ? body : ""), body ? strlen(body) : 0, fetchUd);
+  IptvInfo in; /* (a playlist: read on a thread) */
+  for (int i = 0, k = 0; i < 3000 && k < iptv_count(); i++)
+    if (iptv_info(k, &in) && in.refreshing)
+      frame_wait();
+    else
+      k++;
 }
 static void guide_wait(void) { /* the guide is read on a thread, and taken in by a frame */
   IptvInfo in;
@@ -218,11 +235,53 @@ static int found(const char *q, int n) { /* a search's channels, in got */
   iptv_search(url, n, on_items, NULL);
   CHECK(gotCalls == 0); /* (on the next frame) */
   pump();
+  for (int i = 0; i < 3000 && !gotCalls; i++, pump()) /* (its playlists are read first, on a thread) */
+    frame_wait();
   CHECK(gotCalls == 1);
   return got ? got->n : -1;
 }
 
-int main(void) {
+static int order[8], norder; /* searches in the order they were answered, with how many channels each found */
+static int foundN[8];
+static void on_search(ItemList *l, int more, void *ud) {
+  (void)more;
+  if (norder < 8) {
+    foundN[norder] = l ? l->n : -1;
+    order[norder++] = *(int *)ud;
+  }
+  itemlist_free(l);
+}
+static void wait_searches(int n) {
+  for (int i = 0; i < 3000 && norder < n; i++, pump())
+    frame_wait();
+}
+/* the first thing asked of a kept playlist is a search. how: 0 it waits for the thread, 1 a screen needs the playlist
+   before the thread is done, 2 the playlist is removed meanwhile */
+static void first_search(int how) {
+  static int one = 1, two = 2;
+  char a[64], b[64];
+  iptv_search_url("chan 4", a, sizeof a);
+  iptv_search_url("chan", b, sizeof b);
+  iptv_search(a, 20, on_search, &one);
+  iptv_search(b, 20, on_search, &two);
+  pump();
+  CHECK(norder == 0); /* (neither read on this thread nor answered without its channels) */
+  if (how == 1) {
+    CatalogDef defs[8];
+    CHECK(iptv_live_defs(defs, 8, "") == 3);
+  } else if (how == 2)
+    iptv_remove(LID);
+  wait_searches(2);
+  CHECK(norder == 2 && order[0] == 1 && order[1] == 2);
+  CHECK(foundN[0] == (how == 2 ? 0 : 1) && foundN[1] == (how == 2 ? 0 : 9));
+  CHECK(fetches == 0);
+  norder = 0;
+  iptv_search(b, 5, on_search, &one); /* read: the next frame answers */
+  pump();
+  CHECK(norder == 1 && foundN[0] == (how == 2 ? 0 : 5));
+}
+
+int main(int argc, char **argv) {
   snprintf(dir, sizeof dir, "/tmp/iptv_lists_test_%d", (int)getpid());
   mkdir(dir, 0700);
   /* a playlist kept from an earlier run: its file and its copy */
@@ -237,6 +296,12 @@ int main(void) {
   snprintf(ck, sizeof ck, "iptv:%s", LID);
   cache_write(ck, (unsigned char *)kept, strlen(kept));
   free(kept);
+  if (argc > 1) {
+    first_search(atoi(argv[1]));
+    remove(path);
+    rmdir(dir);
+    return fails != 0;
+  }
 
   /* offline: nothing is asked of the network, the copy answers */
   CHECK(iptv_count() == 1);
