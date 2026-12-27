@@ -2283,6 +2283,12 @@ static void mini_act(int a, int b) {
   (void)b;
   mini_set(1);
 }
+static void close_act(int a, int b) {
+  (void)a;
+  (void)b;
+  player_key(K_EXIT, 1); /* the film left for its page, whatever is open over it */
+  player_key(K_EXIT, 0);
+}
 static float win_button(float right, float cy, const char *icon, void (*act)(int, int), Tween *lit) {
   const float D = 60; /* as the bar's items: nothing at rest, a grey disc under the pointer */
   float x = right - D, y = cy - D / 2;
@@ -2314,6 +2320,16 @@ float app_fs_button(float right, float cy) {
   (void)right;
   (void)cy;
   return 0;
+#endif
+}
+void app_close_button(float left, float cy) {
+#if SB_WINDOWED
+  static Tween lit;
+  if (!kids_active()) /* (Kids mode takes no mouse: the button would do nothing) */
+    win_button(left + 60, cy, "ph_close", close_act, &lit);
+#else
+  (void)left;
+  (void)cy;
 #endif
 }
 void app_pointer_move(float x, float y) {
@@ -2357,12 +2373,12 @@ void app_pointer_button(int down, float x, float y) {
 #if SB_WINDOWED
     if (player_open()) {
       const Hit *f = hit_at(x, y);
-      if (f && (f->act == fs_act || f->act == mini_act)) {
+      if (f && (f->act == fs_act || f->act == mini_act || f->act == close_act)) {
         PTR.down = 3;
         PTR.act = *f;
         return;
       }
-    } /* over a film: its corner's two buttons are the window's, not the player's */
+    } /* over a film: the corners' buttons (close, the mini player, full screen) are the window's, not the player's */
 #endif
     if (player_open()) {
       extern void player_ptr(int type, float x, float y);
@@ -2485,9 +2501,9 @@ void app_pointer_wheel_at(float dx, float dy, float x, float y, int shift) {
     return;
   lastIn = NOW;
   if (player_open()) {
-    extern void player_wheel(float dx, float dy);
+    extern void player_wheel(float dx, float dy, float x, float y);
     PTR.wheelAxis = 0;
-    player_wheel(dx, dy);
+    player_wheel(dx, dy, x, y);
     return;
   }
   if (SCR == SCR_SET && !app_overlay) {
@@ -2514,8 +2530,8 @@ void app_pointer_wheel(float dx, float dy) {
     return;
   lastIn = now;
   if (player_open()) {
-    extern void player_wheel(float dx, float dy);
-    player_wheel(dx, dy);
+    extern void player_wheel(float dx, float dy, float x, float y);
+    player_wheel(dx, dy, PTR.x, PTR.y);
     return;
   }
   if (now - PTR.wheelAt > 0.4)

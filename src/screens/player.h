@@ -35,6 +35,8 @@ int player_open(void);
 /* what the Picture in Picture window shows over the film: its subtitles, or the loading art */
 void player_pip_draw(void);
 #endif
+int player_press_bare(void); /* the mouse's last press was on the bare picture (asked once: core/filmclick.h) */
+int player_wheel_list(void); /* the mouse is on an open list of the player: the wheel is the list's, not the volume's */
 void player_desk_text(const char *utf8); /* a desktop's keyboard over the film: F, M, + and -, [ and ] */
 int player_away(void); /* pause a stream for lifecycle away; one that was up is never resumed */
 void player_back(void); /* in front again: a stream still loading when the app left goes on loading */

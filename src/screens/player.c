@@ -12,6 +12,7 @@
 #include "core/subpos.h"
 #include "core/subsize.h"
 #include "core/volwheel.h"
+#include "core/listscroll.h"
 #ifndef SB_WEBOS
 #define SB_WEBOS 0 /* target.h: 1 on LG webOS */
 #endif
@@ -91,6 +92,8 @@
    but one glass panel low in the window with the bar and the buttons in it, the title small at the top left, a button's
    name in a tooltip over it. The TV, Windows and the phone keep their own (SB_MAC_UI is set in macOS's target.h) */
 #define MAC_UI (SB_MAC_UI)
+/* where what is at the top left begins: a computer has the close button in the corner itself (app_close_button) */
+#define TOP_L (SB_WINDOWED ? 114.0f : 72.0f)
 #define MAC_TITLE_BOT 150 /* the Mac's title block ends about here: the rating and the peers chips go under it */
 typedef struct {
   float bx; /* the left margin of the bar and the buttons */
@@ -739,6 +742,7 @@ static void render_tray(int fresh);
 static void tray_origin(void);
 static int play_hold_key(int down, int play);
 static void play_hold_tick(void);
+static int pressBare; /* a computer's mouse: its last press was on the picture, not on anything over it */
 #if SB_WINDOWED
 static int mini_key(int k);
 static void mini_player_tick(float dt);
@@ -1011,12 +1015,21 @@ static void fail(const char *t) {
   char s[400];
   if (form_touch()) /* a phone has buttons for these (ps_draw): the line says only what happened */
     snprintf(s, sizeof s, "%s", autoGo ? T("Trying the next stream…") : t);
+#if SB_WINDOWED
+  else /* a computer has no OK and no Back: a click (fail_ok) and Escape */
+    snprintf(s, sizeof s, "%s  ·  %s", t,
+             autoGo                        ? T("Trying the next stream…  ·  Esc: close")
+             : P.canNext                   ? T("Click: try the next stream  ·  Esc: close")
+             : P.st.url[0] && one_source() ? T("Click: try again  ·  Esc: close")
+                                           : T("Press Esc to close"));
+#else
   else
     snprintf(s, sizeof s, "%s  ·  %s", t,
              autoGo                        ? T("Trying the next stream…  ·  Back: close")
              : P.canNext                   ? T("OK: try the next stream  ·  Back: close")
              : P.st.url[0] && one_source() ? T("OK: try again  ·  Back: close")
                                            : T("Press Back to close"));
+#endif
   set_status(s);
 }
 /* why a stream did not play, in words: what its server answered, the P2P stream's peers, then the TV's own codes
@@ -6180,9 +6193,23 @@ static void tray_data(void) {
     src_ask(group >= 0 ? group : 0);
   }
 }
+/* where the trays' lists are scrolled to (core/listscroll.h): the subtitles' columns, the sources, the row of cards */
+#define LIST_SRC 4
+#define LIST_ROW 5
+static ListScroll lists[6];
+static void lists_follow(void) {
+  for (int i = 0; i < 6; i++)
+    ls_reset(&lists[i]);
+}
+/* how fast a list goes there: behind the wheel at once, else in the time it takes with keys */
+static float list_dur(int i, float dur) {
+  return lists[i].free ? .12f : dur;
+}
 static void render_tray(int fresh) {
   if (!P.tray.kind)
     return;
+  if (fresh)
+    lists_follow();
   if (src_tray()) {
     if (fresh) {
       SR.idx = -1;
@@ -6532,6 +6559,7 @@ static void tray_swap_step(void) {
   mo_to(&TM.swA, 1, .18f, C_OUT, 0);
 }
 static int tray_key(int k) {
+  lists_follow(); /* (the keys: each list goes to its item in focus again) */
   if (P.tray.onBtn) {
     if (k == K_OK)
       close_tray();
@@ -6913,6 +6941,16 @@ static void ss_exit(void) {
 static void try_next(void);
 static void channel_again(void);
 static void episode_step(int dir);
+/* OK (a computer: a click too) on a stream that failed: the next one, or the same again where there is no other */
+static int fail_ok(void) {
+  if (P.failed && P.canNext)
+    try_next();
+  else if (P.failed && P.st.url[0] && one_source())
+    channel_again();
+  else
+    return 0;
+  return 1;
+}
 void player_key(int k, int down) {
   if (!P.open)
     return;
@@ -6931,14 +6969,8 @@ void player_key(int k, int down) {
     channel_go(k == K_CH_UP ? 1 : -1);
     return;
   }
-  if (P.failed && P.canNext && k == K_OK) {
-    try_next();
+  if (k == K_OK && fail_ok())
     return;
-  }
-  if (P.failed && k == K_OK && P.st.url[0] && one_source()) {
-    channel_again();
-    return;
-  }
   if (P.r81.on && P.started && !P.live && !P.failed && (k == K_PLAY || k == K_PLAYPAUSE) && video_pause_intent()) {
     video_play(); /* (#81: the converted stream was loaded paused, as the film was) */
     return;
@@ -10030,6 +10062,8 @@ static struct {
   float itY[4][300], itH[4][300];
   int prompt, card, npr;
   float prX[2], prY[2], prW[2], prH[2];
+  float crX, crY; /* the card's "Watch credits": from this part of its width and height to its corner */
+  int crOver; /* the pointer is on it */
   int src;
   float srcX, srcTop;
 } PG;
@@ -10310,8 +10344,12 @@ static void draw_art(void) {
     if (bk < 1)
       gfx_opacity_pop();
   }
-  if (form_touch() && !P.live && !P.closing && !P.ssOn)
-    ps_draw();
+  if (!P.live && !P.closing && !P.ssOn) {
+    if (form_touch())
+      ps_draw();
+    else /* a computer: the way out of a film that loads or failed, for the mouse */
+      app_close_button(38, 46 + text_line_height(38) / 2);
+  }
   gfx_opacity_pop();
 }
 /* the subtitle style, read once while the settings stay as they are */
@@ -10646,7 +10684,7 @@ static void cc_icon(float x, float y, float sz, uint32_t col, uint32_t gap) {
 /* the Mac's title: small, top left: the name, then "S1:E2 · episode" or the year, the genre and the addon, then the
    stream's facts (resolution, HDR, audio) in one line */
 static void mac_title(float a) {
-  const float x = 48, y0 = 44;
+  const float x = TOP_L, y0 = 44;
   char line2[240] = "", line3[240] = "";
   if (P.isTrailer)
     snprintf(line2, sizeof line2, "%s", trailer_name());
@@ -10745,7 +10783,7 @@ static void draw_osd(void) {
      peers chip, the age in a small accent badge, then what for, each with three small dots for how much; the reasons
      come in one after the other */
   if (P.pgA.v > 0.001f) {
-    float x = (MAC_UI ? 48 : 72) + P.pgY.v, y = (MAC_UI ? MAC_TITLE_BOT : 52) + (46 + 14) * P.p2pA.v, h = 52,
+    float x = TOP_L + P.pgY.v, y = (MAC_UI ? MAC_TITLE_BOT : 52) + (46 + 14) * P.p2pA.v, h = 52,
           t = (float)(now_() - P.pg.at);
     if (form_touch()) { /* a phone: under the title line, the sides' width in from the edge */
       x = 40 * tdp() + P.pgY.v;
@@ -10796,11 +10834,9 @@ static void draw_osd(void) {
     gfx_opacity_push(P.p2pA.v);
     static TMemo p2W;
     float tw = tm_width(&p2W, P.p2pLine, 24, 600, 0), w = 16 + 10 + 12 + tw + 20 + 4;
-    float cx0 = form_touch() ? 40 * tdp() : 72, cy0 = form_touch() ? (12 + 52 * P.phA.v) * tdp() : 52;
-    if (MAC_UI) { /* the Mac's title is at the top left: the chip goes under it */
-      cx0 = 48;
+    float cx0 = form_touch() ? 40 * tdp() : TOP_L, cy0 = form_touch() ? (12 + 52 * P.phA.v) * tdp() : 52;
+    if (MAC_UI) /* the Mac's title is at the top left: the chip goes under it */
       cy0 = MAC_TITLE_BOT;
-    }
     lglass_shell(cx0, cy0, w, 46, 23, RGBA(10, 12, 22, 150), 1);
     gfx_circle(cx0 + 2 + 16 + 5, cy0 + 23, 5, RGB(0x4a, 0xde, 0x80));
     xline_draw(&stX[2], P.p2pLine, cx0 + 2 + 16 + 10 + 12, cy0 + (46 - text_line_height(24)) / 2, 24, WHITE_A(255), 0,
@@ -10816,6 +10852,7 @@ static void draw_osd(void) {
                                        2); /* (Windows: the fullscreen button in the corner, the clock left of it) */
     if (fsR > 0) /* a desktop: the mini player's beside it */
       fsR += app_mini_button(W - 38 - fsR, 46 + text_line_height(38) / 2);
+    app_close_button(38, 46 + text_line_height(38) / 2); /* (the corner across from them) */
     app_clock_draw(W - 64 - fsR, 46, 1);
     int live = live_tv(); /* (a channel: the programme's end) */
     double d = live ? P.on.stop : dur();
@@ -11224,7 +11261,10 @@ static void draw_osd(void) {
       {
         float hx = ax + 6, cy2 = y + 18;
         hx += key_hint(hx, cy2, K_OK, T("Next episode"), WHITE_A(230), 0) + 28;
-        key_hint(hx, cy2, K_BACK, T("Watch credits"), WHITE_A(230), 0);
+        /* (a click there does what it says, on all the card has right of and below it) */
+        PG.crX = (hx - 14 - cx) / cw;
+        PG.crY = (cy2 - 28 - cy) / ch;
+        key_hint(hx, cy2, K_BACK, T("Watch credits"), WHITE_A(PG.crOver ? 255 : 230), 0);
       }
     } /* the remote's keys, as everywhere */
 
@@ -11462,7 +11502,8 @@ static void draw_srcs(float ix, float top, float W) {
     if (want < 0)
       want = 0;
   }
-  mo_to(&SR.y, want, .28f, C_OUT, 0);
+  want = ls_at(&lists[LIST_SRC], want, SR.tot - 10 - vh);
+  mo_to(&SR.y, want, list_dur(LIST_SRC, .28f), C_OUT, 0);
   PG.src = 1;
   PG.srcX = vx;
   PG.srcTop = vy;
@@ -11832,7 +11873,8 @@ static void draw_tray(void) {
         if (want < 0)
           want = 0;
       }
-      mo_to(&P.tray.colY[c], -want, .25f, C_EASE, 0);
+      want = ls_at(&lists[c], want, iy - 290);
+      mo_to(&P.tray.colY[c], -want, list_dur(c, .25f), lists[c].free ? C_OUT : C_EASE, 0);
       PG.colX[c] = cinX + 6;
       PG.colW = 232;
       PG.colTop = clTop;
@@ -11962,7 +12004,8 @@ static void draw_tray(void) {
       want = mx;
     if (want < 0)
       want = 0;
-    mo_to(&P.tray.rowX, want, .3f, C_OUT, 0);
+    want = ls_at(&lists[LIST_ROW], want, mx);
+    mo_to(&P.tray.rowX, want, list_dur(LIST_ROW, .3f), C_OUT, 0);
     float ox = ix - P.tray.rowX.v, oy = lstTop + 8;
     PG.nrow = P.tray.n;
     PG.rowY = oy;
@@ -12049,11 +12092,16 @@ static void mini_act(int i) {
   else if (seek_by(i == MB_FF ? 1 : -1) >= 0)
     commit_seek();
 }
+static int mini_shown(void) { /* its buttons are up */
+  return P.live && (now_() - MP.seen < 2 || paused());
+}
 static void mini_ptr(int type, float x, float y) {
+  int shown = mini_shown();
   MP.seen = now_();
   MP.over = mini_hit(x, y);
   if (type == 1) {
-    MP.down = MP.over;
+    MP.down = shown ? MP.over : 0; /* (a button that was not there to see was not what the click was for) */
+    pressBare = !MP.down;
     if (!MP.down)
       mini_drag(0);
   } else if (type == 0)
@@ -12088,7 +12136,7 @@ static void mini_draw(void) {
     text_zoom_hold(0);
   }
   draw_art();
-  int show = P.live && (now_() - MP.seen < 2 || paused());
+  int show = mini_shown();
   mo_to(&MP.a, show ? 1 : 0, .18f, C_EASE, 0);
   if (P.live && P.bufA.v > 0.001f) {
     float r = 18 * u, ph = clock_ph(0.9) * 6.2832f, cy = show ? SB_H - 34 * u : SB_H / 2;
@@ -12234,6 +12282,11 @@ static void ptr_hv(int on, float x) {
   P.hvOn = on;
 }
 static void ptr_tray(float x, float y, int down) {
+#if SB_WINDOWED
+  if (!form_touch())
+    for (int i = 0; i < 6; i++)
+      ls_hold(&lists[i]); /* a mouse: what it points at does not slide away from under it, the wheel moves the lists */
+#endif
   for (int i = 0; i < PG.ntab && i < P.tray.ntabs; i++)
     if (in_box(x, y, PG.tabX[i], PG.tabY, PG.tabW[i], PG.tabH) && x >= PG.x && x <= PG.x + PG.w) {
       if (down && i != P.tray.tab) {
@@ -12278,8 +12331,12 @@ static void ptr_tray(float x, float y, int down) {
               P.tray.onBtn = 0;
               P.tray.zone = 2;
             }
-            if (down)
+            if (down) {
+              for (int o = 0; o < 4; o++)
+                if (o != c)
+                  ls_reset(&lists[o]); /* (what is chosen here can change what the others list) */
               choose(it);
+            }
             return;
           }
         return;
@@ -12309,11 +12366,47 @@ static int vol_pct(void) {
   int v = atoi(store_get("playerVol", "100"));
   return v < 0 ? 0 : v > 100 ? 100 : v;
 }
-void player_wheel(float dx, float dy) {
+#if SB_WINDOWED
+static struct {
+  float x, y; /* the mouse, as last seen */
+  double at; /* when the wheel last moved a list */
+} LW;
+/* is the mouse on an open tray? The wheel is its list's then */
+int player_wheel_list(void) {
+  return P.open && !P.closing && !form_touch() && P.mode == 2 && PG.tray && in_box(LW.x, LW.y, PG.x, PG.y, PG.w, PG.h);
+}
+/* the list under the mouse: a column of the subtitles, the sources, else the row of cards */
+static void list_wheel(float dx, float dy) {
+  LW.at = now_();
+  if (PG.src && src_tray())
+    ls_wheel(&lists[LIST_SRC], dx, dy, 0);
+  else if (!P.tray.ncols)
+    ls_wheel(&lists[LIST_ROW], dx, dy, 1);
+  else
+    for (int c = 0; c < P.tray.ncols; c++)
+      if (LW.x >= PG.colX[c] && LW.x <= PG.colX[c] + PG.colW)
+        ls_wheel(&lists[c], dx, dy, 0);
+}
+/* the list went by under a mouse at rest: what is under it now is what it points at */
+static void list_wheel_tick(void) {
+  if (LW.at && player_wheel_list())
+    ptr_tray(LW.x, LW.y, 0);
+  if (now_() - LW.at > .3)
+    LW.at = 0;
+}
+#endif
+void player_wheel(float dx, float dy, float x, float y) {
 #if SB_WINDOWED
   static VolWheel vw;
   if (!P.open || P.closing)
     return;
+  LW.x = x;
+  LW.y = y;
+  if (player_wheel_list()) {
+    arm_hide();
+    list_wheel(dx, dy);
+    return;
+  }
 #if SB_MAC_MENU
   int fine = plat_wheel_fine();
 #else
@@ -12333,10 +12426,13 @@ void player_wheel(float dx, float dy) {
 #else
   (void)dx;
   (void)dy;
+  (void)x;
+  (void)y;
 #endif
 }
 static void vol_tick(void) {
 #if SB_WINDOWED
+  list_wheel_tick();
   int hm = video_has_media();
   if (hm && !P.volHm)
     video_set_volume(volMuted ? 0 : vol_pct(), 0);
@@ -12375,12 +12471,25 @@ static float btn_ptr_w(int i) {
   float next_dx = i + 1 < P.nbtn ? P.btns[i + 1].dx.v : 0;
   return w + fmaxf(0, next_dx - P.btns[i].dx.v);
 }
+#if SB_WINDOWED
+/* did the last press land on the bare picture? (asked once: core/filmclick.h) */
+int player_press_bare(void) {
+  int bare = pressBare;
+  pressBare = 0;
+  return bare;
+}
+#endif
 void player_ptr(int type, float x, float y) {
 #if SB_WINDOWED
+  pressBare = 0;
+  LW.x = x;
+  LW.y = y;
   if (P.open && !P.closing && mini_on()) {
     mini_ptr(type, x, y);
     return;
   }
+  if (type == 1 && P.open && !P.closing && !P.live) /* it loads, or it failed: a click there does what OK does */
+    pressBare = !fail_ok();
 #endif
   if (!P.open || P.closing || !P.live)
     return; /* the art is up (resolving): nothing to point at */
@@ -12434,7 +12543,13 @@ void player_ptr(int type, float x, float y) {
     return;
   } /* the bar seeks on release, where the pointer is then */
 #endif
-  int down = type == 1;
+  int down = type == 1, hidden = !P.osd;
+  PG.crOver = 0;
+#if SB_WINDOWED
+  /* the picture itself, as far as a double click goes: not the bar and its buttons while they show; the prompts, the
+     trays and the delay card take it back below */
+  pressBare = down && (hidden || !(onBar || onBtns || (MAC_UI && y >= og.py && x >= og.px && x <= og.px + og.pw)));
+#endif
   if (P.mode == 4) { /* the delay card: its buttons; elsewhere the picture stays as it is */
     if (DG.h > 0 && y >= DG.y && y <= DG.y + DG.h)
       for (int i = 0; i < 4; i++)
@@ -12445,12 +12560,18 @@ void player_ptr(int type, float x, float y) {
           }
           if (down)
             dly_act(i);
+          pressBare = 0;
           return;
         }
+#if SB_WINDOWED
+    if (DG.h > 0 && in_box(x, y, DG.x[0] - 28, DG.y - 22, DG.x[3] + DG.w[3] - DG.x[0] + 56, DG.h + 44))
+      pressBare = 0; /* (between its buttons) */
+#endif
     return;
   }
   if (P.mode == 2) {
     if (PG.tray && in_box(x, y, PG.x, PG.y, PG.w, PG.h)) {
+      pressBare = 0;
       ptr_tray(x, y, down);
       return;
     }
@@ -12475,8 +12596,15 @@ void player_ptr(int type, float x, float y) {
   if (P.prompt.k && PG.prompt) { /* skip intro / recap, the next-up card (all of it) */
     int pi = -1;
     if (PG.card) {
-      if (in_box(x, y, PG.prX[0], PG.prY[0], PG.prW[0], PG.prH[0]))
-        pi = P.prompt.nbtn - 1;
+      if (in_box(x, y, PG.prX[0], PG.prY[0], PG.prW[0], PG.prH[0])) {
+        pi = P.prompt.nbtn - 1; /* the next episode, but for the words "Watch credits" */
+        PG.crOver = P.prompt.nbtn > 1 && x >= PG.prX[0] + PG.crX * PG.prW[0] && y >= PG.prY[0] + PG.crY * PG.prH[0];
+        if (PG.crOver && down) {
+          pressBare = 0;
+          prompt_go(0);
+          return;
+        }
+      }
     } else
       for (int i = 0; i < PG.npr && i < P.prompt.nbtn; i++)
         if (in_box(x, y, PG.prX[i], PG.prY[i], PG.prW[i], PG.prH[i]))
@@ -12489,6 +12617,7 @@ void player_ptr(int type, float x, float y) {
         P.prompt.idx = pi;
       }
       ptr_hv(0, x);
+      pressBare = 0;
       if (down)
         prompt_go(pi);
       return;
@@ -12500,6 +12629,8 @@ void player_ptr(int type, float x, float y) {
     show_osd(1);
   } else
     arm_hide(); /* moving brings the controls */
+  if (down && hidden)
+    onBtns = onBar = 0; /* they were not there to see: the click was for the picture */
   if (onBtns)
     for (int i = 0; i < P.nbtn; i++)
       if (x >= P.btns[i].x && x <= P.btns[i].x + btn_ptr_w(i)) {
