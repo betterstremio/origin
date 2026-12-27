@@ -80,7 +80,12 @@ static void file_path(char *out, size_t cap) {
 static void cache_key(const PL *L, char *out, size_t cap) {
   snprintf(out, cap, "iptv:%s", L->id);
 }
+/* a playlist that was read again is saved in a pause of the remote: the write stops the drawing until the disk has it
+ */
+#define SAVE_AT_LATEST_S 60
+static double saveDue;
 static int save_lists(void) {
+  saveDue = 0;
   cJSON *a = cJSON_CreateArray();
   if (!a)
     return 0;
@@ -846,7 +851,8 @@ static void on_fetch(int status, const unsigned char *body, size_t len, void *ud
         positionRev++;
         gen++;
       }
-      save_lists();
+      if (saveDue <= 0) /* (only when it was read, and how many it has) */
+        saveDue = app_now() + SAVE_AT_LATEST_S;
       fprintf(stderr, "[iptv] a playlist read: %d channels%s%s\n", n,
               nl.truncated ? " (the start of a larger one)" : "", changed ? "" : ", no change");
       flush_waits(L);
@@ -1096,6 +1102,8 @@ unsigned iptv_tick(int busy) {
   init();
   take_phone();
   guide_take();
+  if (saveDue > 0 && (app_idle() > 1.5f || app_now() > saveDue))
+    save_lists();
   if (!busy && nlists && app_now() > 15 && !fetching()) {
     time_t now = time(NULL);
     static time_t minute;

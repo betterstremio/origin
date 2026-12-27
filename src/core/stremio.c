@@ -3735,12 +3735,17 @@ static int pull_stale(PullReq *r) {
   pull_free(r);
   return 1;
 }
-static void pull_commit(PullReq *r) {
+/* What came is the account's and asked for again when it is lost, so it is not written here: the whole state is printed
+   and synced to the disk by a write, too long for the drawing thread. The end of a sync is saved a moment later as any
+   change is (off this thread, store_pump); the parts before it wait for that one */
+static void pull_commit(PullReq *r, int end) {
   if (!r->changed)
     return;
   libVer++;
-  store_set_node("lib", store_node("lib"));
-  store_flush();
+  if (end)
+    store_set_node("lib", store_node("lib"));
+  else
+    store_touch_lazy();
 }
 /* tells the caller, once; whether this sync is still the one to go on with */
 static int pull_tell(PullReq *r) {
@@ -3784,14 +3789,14 @@ static void pull_next(PullReq *r) {
   if (r->at >= r->nwant || r->failed > 1) { /* (two answers missing in a row: the next sync asks for the rest) */
     if (lib_migrate_legacy())
       r->changed = 1;
-    pull_commit(r);
+    pull_commit(r, 1);
     libSyncing = 0;
     pull_tell(r);
     pull_free(r);
     return;
   }
   if (r->at && r->at % PULL_SHOW == 0) {
-    pull_commit(r);
+    pull_commit(r, 0);
     if (!pull_tell(r)) {
       pull_free(r);
       return;

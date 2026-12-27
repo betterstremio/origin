@@ -47,7 +47,9 @@ void store_set(const char *key, const char *value) {
   (void)value;
   storeSets++;
 }
+static int writes;
 int store_write_atomic(const char *path, const void *data, size_t len) {
+  writes++;
   if (failWrite)
     return 0;
   FILE *f = fopen(path, "wb");
@@ -161,8 +163,13 @@ int plat_random(void *buf, int n) {
     b[i] = (unsigned char)(c++ * 37);
   return 1;
 }
+static double nowIs = 100;
+static float idleIs = 5;
 double app_now(void) {
-  return 100;
+  return nowIs;
+}
+float app_idle(void) {
+  return idleIs;
 }
 
 /* ---- helpers ---- */
@@ -340,9 +347,18 @@ int main(void) {
   iptv_tick(0);
   CHECK(fetches == 2 && !strncmp(lastFetchUrl, "http://kept.example/", 20)); /* (one at a time, the kept one first) */
   body = playlist(12, 1, 2);
+  int was = writes;
+  idleIs = 0.2f; /* the remote is in use: not written yet, and after a minute all the same */
   answer_fetch(200, body);
   free(body);
   iptv_tick(0);
+  CHECK(writes == was);
+  nowIs += 61;
+  iptv_tick(1);
+  CHECK(writes == was + 1);
+  idleIs = 5;
+  iptv_tick(1);
+  CHECK(writes == was + 1);
   CHECK(!strcmp(iptv_order_label(LID, -1, 1), "News"));
   CHECK(!strcmp(iptv_order_label(LID, 0, 0), "Chan 2"));
   CHECK(!strcmp(iptv_order_label(LID, 0, 1), "Chan 8"));

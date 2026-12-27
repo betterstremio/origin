@@ -392,6 +392,10 @@ static void touch(void) {
   ixStale = 1;
   serial++;
 }
+void store_soon(void) {
+  dirtyLazy = 0;
+  dirtyAt = SDL_GetTicks() - (Uint32)saveWait - 1;
+}
 void store_touch_lazy(void) {
   if (!dirty) { /* (a change already waiting keeps its wait; a second one here does not push the save back) */
     dirty = dirtyLazy = 1;
