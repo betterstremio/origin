@@ -33,6 +33,7 @@
 #include "ui/tedit.h"
 #include "core/recs.h"
 #include "core/anilist.h"
+#include "core/history.h"
 #include "core/anime_addon.h"
 #include "core/sync.h"
 #include "core/update.h"
@@ -3139,6 +3140,7 @@ void app_tick(float dt) {
   partyapp_tick();
   recs_tick();
   anilist_tick();
+  history_tick();
   if (app_splash_done && !player_open() && app_anime_on())
     lib_anime_tick();
   if (app_splash_done && !player_open())
