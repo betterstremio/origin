@@ -35,6 +35,7 @@ static unsigned long long statePersisted; /* under stateMu: most recent durable 
 #define SAVE_WAIT_MS 1500u
 #define SAVE_RETRY_MAX_MS 60000u
 static Uint32 saveWait = SAVE_WAIT_MS;
+#define HELD_KEY "profilesKept" /* in state.json only (state_print) */
 /* the only changes since the last save can wait this long: a film's place, kept every 10 s while it plays, would print
    the whole state (the library, the addons: megabytes) on the drawing thread each time. A pause, the close, the end and
    the app going to the back save it at once */
@@ -352,6 +353,12 @@ void store_init(const char *dataDir) {
 #endif
   if (!root)
     root = cJSON_CreateObject();
+  cJSON *held = cJSON_DetachItemFromObjectCaseSensitive(root, HELD_KEY);
+  if (held) {
+    storescope_held_from(held);
+    dirty = 1; /* (their files are tried at once) */
+    dirtyAt = 0;
+  }
   char c[1100];
   snprintf(c, sizeof c, "%s/cache", dir);
   mkdir(c, 0755);
@@ -842,6 +849,23 @@ void cache_write(const char *key, const unsigned char *data, size_t len) {
   cix_put(h1, h2, (long)time(NULL)); /* (the file will be there: asked about at once) */
   write_later_x(p, c, len, 1, h1, h2, 0);
 }
+/* The state as it is saved: with it, the profiles whose own files could not be written, which are nowhere else. NULL:
+   no memory */
+static char *state_print(void) {
+  int ok;
+  cJSON *held = storescope_held_refs(&ok);
+  if (!ok || (held && !cJSON_AddItemToObject(root, HELD_KEY, held))) {
+    cJSON_Delete(held);
+    return NULL;
+  }
+  char *t = cJSON_PrintUnformatted(root);
+  if (held)
+    cJSON_Delete(cJSON_DetachItemViaPointer(root, held));
+  return t;
+}
+int store_failing(void) {
+  return saveWait >= 4 * SAVE_WAIT_MS;
+}
 int store_flush(void) {
   storescope_held_retry(); /* (a profile's data that could not be written at a switch) */
 #if SB_STATE_MIRROR
@@ -867,7 +891,7 @@ int store_flush(void) {
 #if SB_STATE_MIRROR
   mirror_sync();
 #endif
-  char *t = cJSON_PrintUnformatted(root);
+  char *t = state_print();
   if (!t) {
     dirty = 1; /* (still to save: the next flush tries again) */
     return 0;
@@ -876,7 +900,8 @@ int store_flush(void) {
   if (!ok) {
     fprintf(stderr, "[store] could not write %s\n", path);
     dirty = 1; /* (still to save: the next flush tries again) */
-  }
+  } else
+    saveWait = SAVE_WAIT_MS;
   free(t);
   if (ok && cleanupPending)
     store_forget_copies(); /* (a sign-out's copies, owed since state.json had the key) */
@@ -977,11 +1002,12 @@ void store_pump(void) {
 #endif
   if (!dirty || noSave || SDL_GetTicks() - dirtyAt <= (dirtyLazy && saveWait < SAVE_LAZY_MS ? SAVE_LAZY_MS : saveWait))
     return;
+  storescope_held_retry();
   unsigned long long generation = ++stateGeneration;
 #if SB_STATE_MIRROR
   mirror_sync();
 #endif
-  char *t = cJSON_PrintUnformatted(root);
+  char *t = state_print();
   if (t) {
     dirty = dirtyLazy = 0;
     write_later_x(path, (unsigned char *)t, strlen(t), 0, 0, 0, generation);

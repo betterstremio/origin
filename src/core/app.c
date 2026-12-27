@@ -3114,6 +3114,13 @@ static void tick_regular_input_and_page(float dt) {
   saver_tick(dt);
   accent_tick(dt);
   tint_tick();
+  static int saveTold; /* a full disk: said once for each time it starts, and not over a film */
+  if (!store_failing())
+    saveTold = 0;
+  else if (!saveTold && !player_open()) {
+    saveTold = 1;
+    toast(T("Changes could not be saved. The storage may be full."), 7000, NULL);
+  }
   toast_tick(dt);
   clock_tick();
   if (SCR == SCR_LOGIN || splash_signed_in())
