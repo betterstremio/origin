@@ -84,6 +84,7 @@ void app_go_tab(Scr s); /* a tab: the stack of pages starts again from it */
 void app_back(void);
 int app_swipe_back_ok(void); /* a phone: Back has somewhere to go (the edge swipe is armed) */
 void app_key(int k, int down, int repeat);
+int app_typing(void); /* a text field has the focus */
 void app_text(const char *utf8);
 #if SB_WINDOWED
 extern int app_text_held; /* the last key press was the system's repeat of a held key (its text event follows it) */
@@ -154,6 +155,7 @@ float nudge_y(const Nudge *n);
 float app_hold_progress(void);
 int app_key_held(void); /* the key being handled repeats a held one (screens glide instead of popping) */
 int app_ok_down(void); /* OK is held down now (a sheet's own hold reads it) */
+int app_ok_lost(void); /* it is not, but nobody let it go (the controller went, or the window) */
 void app_clock_draw(float right, float y, float alpha); /* the pages' clock, its right edge at x (the player's too) */
 float app_fs_button(
     float right, float cy); /* Windows: the fullscreen button, right edge at right; the room it takes (0 elsewhere) */
@@ -251,7 +253,9 @@ void app_pointer_system(int show); /* the TV showed / hid its cursor */
 int app_pointer_shape(void);
 int app_pointer_menu(float x, float y); /* a desktop's right button: the card menu there (1), or nothing to show (0) */
 void app_menu_key(void); /* the keyboard's menu key: the focused card's menu */
-int app_ptr_pressing(void); /* the OK being handled is the pointer's button, not a key */
+int app_ptr_pressing(
+    void); /* the OK being handled is the pointer's button or a controller's A, not a keyboard's Enter */
+void app_ok_forget(void); /* the held OK is gone without having been let go */
 int app_ptr_hold(void); /* the focus came from hovering (a desktop or a TV's pointer): rows keep their place */
 #if SB_WINDOWED
 int app_pointer_stale(int clicks); /* the second press of a double click, on a page the first one opened */

@@ -1961,7 +1961,7 @@ static void tick(float dt) {
     } else if (!app_ok_down()) {
       D.epHold = 0;
       D.epK = 0;
-      if (k < 0.35f)
+      if (k < 0.35f && !app_ok_lost())
         play_best_vid(D.epVid);
     } else if (k >= 1) {
       D.epHold = 0;
@@ -1982,7 +1982,7 @@ static void tick(float dt) {
       D.playHold = 0;
     else if (!app_ok_down()) {
       D.playHold = 0;
-      if (k < 0.35f) {
+      if (k < 0.35f && !app_ok_lost()) {
         fpill_press(&D.pill);
         play_best();
       }

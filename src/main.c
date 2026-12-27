@@ -1202,6 +1202,8 @@ int main(int argc, char **argv) {
 #if SB_GAMEPAD
       if (e.type == SDL_CONTROLLERDEVICEADDED)
         gamepad_device_changed();
+      if (e.type == SDL_CONTROLLERBUTTONDOWN)
+        gamepad_button(&e.cbutton);
 #endif
       if (app_away_take_input_leave())
         away_input_reset(); /* clear gestures before the away guard drops queued touch events */
