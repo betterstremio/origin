@@ -164,6 +164,13 @@ void plat_safe_area(int *top, int *bottom, int *left, int *right);
 /* the entries of the long press on the app's icon (core/shortcuts.c): a line each, what it opens, a tab, its name */
 void plat_shortcuts(const char *list);
 #endif
+#if SB_EP_NOTES
+/* what the phone says later, in place of what it was told before (core/epnotes.c): the name for this kind of notice, then
+   a line each: a title's id, a tab, the time (Unix), a tab, the title, a tab, what is said. Empty: nothing */
+void plat_ep_notes(const char *list);
+void plat_ep_notes_ask(void); /* the system asks the viewer, once; then plat_ep_notes_ok: 1 allowed, 0 not, -1 no answer yet */
+int plat_ep_notes_ok(void);
+#endif
 int plat_open_url(const char *url);
 #ifdef __ANDROID__
 /* Settings > Playback > Player "Another app": url to a video player the user picks, with its title and the second to

@@ -513,3 +513,42 @@ void plat_shortcuts(const char *list) {
   if (c)
     (*e)->DeleteLocalRef(e, c);
 }
+/* ---- new episodes (SbEpNotes.java, core/epnotes.c) ---- */
+static jclass ep_notes(JNIEnv *e) {
+  return e ? (*e)->FindClass(e, "tv/stremioorigin/app/SbEpNotes") : NULL;
+}
+static void ep_done(JNIEnv *e, jclass c) {
+  if (e && (*e)->ExceptionCheck(e))
+    (*e)->ExceptionClear(e);
+  if (c)
+    (*e)->DeleteLocalRef(e, c);
+}
+void plat_ep_notes(const char *list) {
+  JNIEnv *e = env();
+  jclass c = ep_notes(e);
+  jmethodID m = c ? (*e)->GetStaticMethodID(e, c, "list", "([B)V") : NULL;
+  jsize n = (jsize)strlen(list);
+  jbyteArray a = m ? (*e)->NewByteArray(e, n) : NULL; /* (bytes: a title may have what NewStringUTF does not take) */
+  if (a) {
+    (*e)->SetByteArrayRegion(e, a, 0, n, (const jbyte *)list);
+    (*e)->CallStaticVoidMethod(e, c, m, a);
+    (*e)->DeleteLocalRef(e, a);
+  }
+  ep_done(e, c);
+}
+void plat_ep_notes_ask(void) {
+  JNIEnv *e = env();
+  jclass c = ep_notes(e);
+  jmethodID m = c ? (*e)->GetStaticMethodID(e, c, "ask", "()V") : NULL;
+  if (m)
+    (*e)->CallStaticVoidMethod(e, c, m);
+  ep_done(e, c);
+}
+int plat_ep_notes_ok(void) {
+  JNIEnv *e = env();
+  jclass c = ep_notes(e);
+  jmethodID m = c ? (*e)->GetStaticMethodID(e, c, "allowed", "()I") : NULL;
+  int r = m ? (*e)->CallStaticIntMethod(e, c, m) : 0;
+  ep_done(e, c);
+  return r;
+}

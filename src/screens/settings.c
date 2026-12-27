@@ -46,6 +46,7 @@
 #include <string.h>
 #include <time.h>
 #include "core/hit.h"
+#include "core/epnotes.h"
 #include "core/form.h"
 #include "screens/saver.h"
 #include "screens/phone.h"
@@ -2203,6 +2204,11 @@ static void build(void) {
           "What you are watching, in the launcher's own row. Not shown while a profile or a PIN is asked for", OO, 2,
           "false");
 #endif
+#if SB_EP_NOTES
+  if (form_touch())
+    set_s(&lookS[nlook++], "epNotes", "Tell me about new episodes",
+          "A notification when the next episode of a series you are up to date with comes out", OO, 2, "false");
+#endif
 #if SB_SHORTCUTS
   if (form_touch())
     set_s(&lookS[nlook++], "iconTitle", "Name the title on the app's icon",
@@ -2724,6 +2730,10 @@ int settings_apply_pref(const char *k, const char *v) {
   tabs_changed(k);
   if (!strcmp(k, "cwCards") || !strcmp(k, "cwUpcoming"))
     board_cw_stale(); /* the row's cards take the new shape */
+#if SB_EP_NOTES
+  if (!strcmp(k, "epNotes"))
+    epnotes_switched();
+#endif
   if (!strcmp(k, "homeMyList"))
     board_invalidate(); /* Home's rows again, with My List or without it */
   if (!strcmp(k, "netLogs"))
@@ -2890,6 +2900,10 @@ static void set_val(Setting *o, const char *v, int dir) {
   tabs_changed(o->k);
   if (!strcmp(o->k, "cwCards") || !strcmp(o->k, "cwUpcoming"))
     board_cw_stale();
+#if SB_EP_NOTES
+  if (!strcmp(o->k, "epNotes"))
+    epnotes_switched();
+#endif
   if (!strcmp(o->k, "homeMyList"))
     board_invalidate();
   if (!strcmp(o->k, "reduceMotion") && !strcmp(v, app_system_motion_reduced() ? "true" : "false"))

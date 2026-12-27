@@ -18,6 +18,7 @@ typedef struct {
   int up, upSe, upEp; /* Continue Watching's "Up next": videoId is the episode after the finished one, numbered so */
   int airs, airsN; /* that episode is not out yet: when it airs (AIRS_* of core/upnext.h and its hours or days). It
                       cannot be played: videoId stays the finished episode's */
+  long long airsAt; /* the same as a time; 0: none, or not known yet; -1: it is out (LIB_CW_SOON) */
   int ep, anime;
   int video; /* a video site's (core/videos.h): VID_VIDEO or VID_CHANNEL; 0 anything else */
   char epName[256]; /* an episode card on a title page: its menu offers the streams */
@@ -203,14 +204,17 @@ int lib_has(const char *id); /* in the Library (not removed) */
 void lib_toggle(const Item *it);
 /* Continue Watching kinds; LIB_CW_NO_ANIME (or-ed with SERIES, MOVIES or ALL) leaves anime out. LIB_CW_UPCOMING adds,
    after everything that can be played, the series whose next episode airs within two weeks (Settings > Appearance >
-   Upcoming episodes): for a list drawn with card_ep_tag only */
+   Upcoming episodes): for a list drawn with card_ep_tag only. LIB_CW_SOON: those series alone, whatever that setting
+   says, with the time each episode airs; and, without one, those whose list of episodes is not read yet and those
+   whose next episode is out */
 enum {
   LIB_CW_ALL = 0,
   LIB_CW_SERIES = 1,
   LIB_CW_MOVIES = 2,
   LIB_CW_ANIME = 3,
   LIB_CW_NO_ANIME = 8,
-  LIB_CW_UPCOMING = 16
+  LIB_CW_UPCOMING = 16,
+  LIB_CW_SOON = 32
 };
 int lib_id_is_anime(const char *type,
                     const char *id); /* type "anime", or an anime id (kitsu:, anilist:, mal:, anidb:) */

@@ -439,6 +439,10 @@ public class MainActivity extends SDLActivity {
         android.os.Process.killProcess(android.os.Process.myPid());
     }
     @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); setIntent(i); takeLink(i); }
+    @Override public void onRequestPermissionsResult(int code, String[] what, int[] how) {
+        super.onRequestPermissionsResult(code, what, how);
+        if (code == SbEpNotes.ASK) SbEpNotes.answered(this);
+    }
     /* an origin://detail/<type>/<id> link the app was opened with (a browser, another app): the C side opens the title
        once it can (app_link); only that scheme, as the manifest asks for */
     static native void nativeLink(String url);

@@ -2642,6 +2642,7 @@ typedef struct {
   double watched;
   char next[80]; /* up next: the episode to open (the library item's episode is finished); empty: as it stands */
   int up, se, ep;
+  int known; /* its list was read: next and airs are the answer, also when there is no next one */
   time_t airs; /* that episode is not out before this (0: it is) */
 } CwPick;
 static int cmp_cw(const void *a, const void *b) {
@@ -2862,6 +2863,7 @@ static int next_episode(const cJSON *l, CwPick *pick) {
       pick->se = nextMemo[i].se;
       pick->ep = nextMemo[i].ep;
       pick->airs = nextMemo[i].airs > now ? nextMemo[i].airs : 0; /* (aired since: it is the next one now) */
+      pick->known = 1;
       return pick->next[0] != 0;
     }
     if (nextMemo[i].at < nextMemo[slot].at)
@@ -2879,6 +2881,7 @@ static int next_episode(const cJSON *l, CwPick *pick) {
       upMore = 1;
     return 0;
   }
+  pick->known = 1;
   int out = found.next[0] != 0;
   copy_str(pick->next, sizeof pick->next, out ? found.next : found.soon);
   pick->se = out ? found.se : found.soonSe;
@@ -2905,7 +2908,8 @@ void lib_cw_tick(void) {
 int lib_cw_items_k(ItemList *out, int kind) {
   const cJSON *lib = lib_arr(), *dismissed = store_node("cwDismissed");
   int base = kind & 7, noAnime = kind & LIB_CW_NO_ANIME, soon = 0;
-  int upcoming = (kind & LIB_CW_UPCOMING) && strcmp(store_get("cwUpcoming", "true"), "false");
+  int alone = kind & LIB_CW_SOON;
+  int upcoming = alone || ((kind & LIB_CW_UPCOMING) && strcmp(store_get("cwUpcoming", "true"), "false"));
   CwPick *picks = NULL;
   int n = 0, cap = 0;
   const cJSON *it;
@@ -2962,17 +2966,18 @@ int lib_cw_items_k(ItemList *out, int kind) {
   upWork = UP_WORK;
   time_t now = time(NULL);
   for (int i = 0; i < n; i++) {
-    if (picks[i].up && !next_episode(picks[i].item, &picks[i]))
+    if (picks[i].up && !next_episode(picks[i].item, &picks[i]) && (!alone || picks[i].known))
       continue;
     if (picks[i].airs) { /* its next episode is not out yet */
       int days;
       time_t change = sb_airs_change(now, picks[i].airs);
-      if (upcoming && change && (!cwDue || change < cwDue))
+      if (upcoming && !alone && change && (!cwDue || change < cwDue))
         cwDue = change;
       if (!upcoming || !sb_airs_in(now, picks[i].airs, &days))
         continue;
       soon++;
-    }
+    } else if (alone && !picks[i].up)
+      continue;
     picks[kept++] = picks[i];
   }
   n = kept;
@@ -2989,10 +2994,13 @@ int lib_cw_items_k(ItemList *out, int kind) {
     out->items[i].cw = 1;
     out->items[i].anime = base == LIB_CW_ANIME;
     if (picks[i].up) { /* the next episode, from the start: no progress */
-      if (picks[i].airs) /* (nothing to play yet: videoId stays the finished episode's) */
+      if (picks[i].airs) { /* (nothing to play yet: videoId stays the finished episode's) */
         out->items[i].airs = sb_airs_in(now, picks[i].airs, &out->items[i].airsN);
-      else
+        out->items[i].airsAt = (long long)picks[i].airs;
+      } else {
+        out->items[i].airsAt = alone && picks[i].known ? -1 : 0;
         copy_str(out->items[i].videoId, sizeof out->items[i].videoId, picks[i].next);
+      }
       out->items[i].progress = out->items[i].left = 0;
       out->items[i].up = 1;
       out->items[i].upSe = picks[i].se;

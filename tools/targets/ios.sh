@@ -24,7 +24,7 @@ LIBS="-L$IBS/lib -lSDL2 -lcurl -lssl -lcrypto -liconv -lz -lc++ -framework UIKit
   -framework OpenGLES -framework QuartzCore -framework MediaPlayer -framework CoreGraphics -framework CoreAudio -framework AudioToolbox \
   -framework AVFoundation -framework AVKit -framework CoreMotion -framework CoreHaptics -framework GameController -framework CoreMedia \
   -framework CoreVideo -framework CoreBluetooth -framework Metal -framework ImageIO -framework CoreText \
-  -framework UniformTypeIdentifiers -framework CoreFoundation -Wl,-rpath,@executable_path/Frameworks"
+  -framework UniformTypeIdentifiers -framework UserNotifications -framework CoreFoundation -Wl,-rpath,@executable_path/Frameworks"
 
 link_app() {
   $CXX $OPT -o "$B/Origin" "${OBJS[@]}" "$B/tp/libass.a" "$B/tp/libtp.a" $LIBS -Wl,-dead_strip \

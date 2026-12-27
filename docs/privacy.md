@@ -126,6 +126,12 @@ other User-Agents, and a stream request can carry headers that the addon supplie
   and the id of the first title in your Continue Watching. Even then none is named when the account has several profiles
   or a PIN, in Kids mode, or signed out. Turning it off or signing out replaces it, also on an entry you put on the home
   screen.
+- **New episode notices on a phone or tablet** are off by default. When you turn on Settings > Appearance > "Tell me about
+  new episodes", Origin gives the system up to 16 notices to show later, each with the name of a series you are up to
+  date with, the number of its next episode and the day it comes out. The system shows them without Origin, on the lock
+  screen too if your phone shows notifications there. No server is asked for them and none learns of them. The list is
+  the one of the last profile used that has the switch on. It is empty when signed out, or once that profile
+  switches it off.
 - **Live TV playlists**: only if you add your own M3U link or Xtream Codes login in Settings > Keys. Origin then asks
   the server in that link, and only that server, for the playlist: when you add it, again about every 12 hours while
   Live TV is on and nothing is playing, and when you choose "Refresh playlists now". For an Xtream login Origin builds
