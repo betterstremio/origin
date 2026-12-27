@@ -5091,6 +5091,11 @@ void board_invalidate_all(void) {
 void board_catalogue_stale(void) {
   boards[B_CATALOGUE].built = 0;
 }
+/* one's own collections: a title put in or taken out, another name, one deleted */
+void board_collections_changed(void) {
+  boards[0].built = boards[B_CATALOGUE].built = 0;
+  app_refresh_boards();
+}
 /* the addons came or went, or one was switched on or off: every page made of their catalogues */
 void board_addons_changed(void) {
   sb_meta_addons_changed();
