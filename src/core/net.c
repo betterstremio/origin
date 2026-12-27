@@ -668,6 +668,51 @@ static int fix_retry(const char *url) {
 static pthread_mutex_t lkMu = PTHREAD_MUTEX_INITIALIZER;
 static int lkFails, lkWhy;
 static unsigned long long lkAt;
+/* the last hosts that could not be reached ("https://host:port/", nothing else of the address): net_link_probe */
+#define LK_HOSTS 4
+static char lkHost[LK_HOSTS][160];
+static int lkNext, lkProbe;
+static char lkGood[sizeof lkHost[0]]; /* the last one on the internet that answered: it tells a lost network from a host
+                                         that is gone */
+static int lkAsk; /* the probes since the last answer */
+static int link_host(const char *url, char *out, size_t cap) {
+  const char *h = url ? strstr(url, "://") : NULL;
+  if (!h)
+    return 0;
+  int scheme = (int)(h - url) + 3, n = (int)strcspn(h += 3, "/?#");
+  for (const char *p; (p = memchr(h, '@', (size_t)n));) { /* (a sign-in in it stays out) */
+    n -= (int)(p + 1 - h);
+    h = p + 1;
+  }
+  return n > 0 && snprintf(out, cap, "%.*s%.*s/", scheme, url, n, h) < (int)cap;
+}
+static int link_at_home(const char *base) { /* (this device or one beside it: they answer without the internet too) */
+  const char *h = strstr(base, "://") + 3;
+  size_t n = strcspn(h, ":/");
+  int a = 0, b = 0;
+  return !strncmp(h, "127.", 4) || !strncmp(h, "10.", 3) || !strncmp(h, "192.168.", 8) || *h == '[' ||
+         (sscanf(h, "172.%d.%d", &a, &b) == 2 && b >= 0 && a >= 16 && a <= 31) || !memchr(h, '.', n) ||
+         (n > 6 && !strncmp(h + n - 6, ".local", 6));
+}
+static void link_host_note(const char *url) { /* (under lkMu) */
+  char s[sizeof lkHost[0]];
+  if (!link_host(url, s, sizeof s))
+    return;
+  for (int i = 0; i < LK_HOSTS; i++)
+    if (!strcmp(lkHost[i], s))
+      return;
+  snprintf(lkHost[lkNext++ % LK_HOSTS], sizeof lkHost[0], "%s", s);
+}
+static void link_good_note(CURL *c) {
+  char *eff = NULL, s[sizeof lkGood];
+  f_easy_getinfo(c, CURLINFO_EFFECTIVE_URL, &eff);
+  int away = link_host(eff, s, sizeof s) && !link_at_home(s);
+  pthread_mutex_lock(&lkMu);
+  lkAsk = 0;
+  if (away)
+    snprintf(lkGood, sizeof lkGood, "%s", s);
+  pthread_mutex_unlock(&lkMu);
+}
 static void link_note(CURL *c, CURLcode rc, long code) {
   if (rc == CURLE_OPERATION_TIMEDOUT &&
       !code) { /* it connected just now, and the server said nothing: the network works,
@@ -679,6 +724,8 @@ static void link_note(CURL *c, CURLcode rc, long code) {
     if (made > 0 && sent > 0)
       return;
   }
+  if (rc == CURLE_OK && code > 0)
+    link_good_note(c);
   int why = rc == CURLE_COULDNT_RESOLVE_HOST || rc == CURLE_COULDNT_RESOLVE_PROXY ? NET_WHY_NAME
             : rc == CURLE_COULDNT_CONNECT                                         ? NET_WHY_CONNECT
             : rc == CURLE_OPERATION_TIMEDOUT                                      ? NET_WHY_TIMEOUT
@@ -692,6 +739,9 @@ static void link_note(CURL *c, CURLcode rc, long code) {
     lkFails++;
     lkWhy = why;
     lkAt = ms_now();
+    char *eff = NULL;
+    f_easy_getinfo(c, CURLINFO_EFFECTIVE_URL, &eff);
+    link_host_note(eff);
   }
   pthread_mutex_unlock(&lkMu);
 }
@@ -705,6 +755,24 @@ int net_link_down(void) {
   int d = lkFails >= 2 && ms_now() - lkAt < 90000 ? lkWhy : 0;
   pthread_mutex_unlock(&lkMu);
   return d;
+}
+static void on_probe(int st, const unsigned char *b, size_t n, void *ud) {
+  (void)st; /* (link_note has seen it: any answer at all, 404 too, and the link is no longer down) */
+  (void)b;
+  (void)n;
+  (void)ud;
+}
+void net_link_probe(void) {
+  char u[sizeof lkHost[0]] = "";
+  pthread_mutex_lock(&lkMu);
+  /* (first one that did answer: those that failed may be gone for good, with a network that works) */
+  if (!(lkAsk++ & 1))
+    snprintf(u, sizeof u, "%s", lkGood);
+  for (int i = 0; i < LK_HOSTS && !u[0]; i++)
+    snprintf(u, sizeof u, "%s", lkHost[lkProbe++ % LK_HOSTS]);
+  pthread_mutex_unlock(&lkMu);
+  if (u[0])
+    net_get_timeout(u, 8000, on_probe, NULL);
 }
 int net_host_blocked(void) {
   int r = 0;

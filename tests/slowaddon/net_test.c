@@ -63,6 +63,25 @@ int main(int argc, char **argv) {
   ok &= back[0] == 2 && !net_link_down(); /* (it took the connections: the network is not what is wrong) */
   if (!ok)
     printf("answers %d %d %d, link %d\n", back[0], back[1], back[2], net_link_down());
+  /* an addon whose server is gone fails with all its rows at once: that looks like a lost network, until the host that
+     answered before is asked. (A name under localhost: 127.0.0.1 itself answers with no network too) */
+  char other_net[64];
+  snprintf(other_net, sizeof other_net, "http://good.localhost:%s", argv[1]);
+  ask(other_net, "good", 1, 1);
+  run(30, 1, 21);
+  for (int i = 0; i < 100 && back[0] < 8; i++) /* (the rest of those that hang) */
+    run((double)(ms_now() - t0) / 1000 + 0.25, 0, 8);
+  int was = back[0];
+  ask("http://gone.localhost:1", "x", 6, 0); /* (nothing listens there) */
+  run((double)(ms_now() - t0) / 1000 + 5, 0, was + 6);
+  int down = net_link_down();
+  net_link_probe();
+  for (int i = 0; i < 1500 && net_link_down(); i++) {
+    net_pump();
+    nanosleep(&(struct timespec){ 0, 2000000 }, NULL);
+  }
+  printf("a dead addon with 6 rows: link %d, after a probe: %d\n", down, net_link_down());
+  ok &= down && !net_link_down();
   puts(ok ? "slow addon requests passed" : "FAILED");
   return !ok;
 }

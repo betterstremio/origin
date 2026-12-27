@@ -100,6 +100,13 @@ static inline int slow_next_row(const SlowRow *r, int n, int from, int dir, int 
   }
   return -1;
 }
+/* The network is there again: is what failed before that asked again at once, and its tries counted anew? last: when
+   that was done for this row (0: never). One addon that is gone, with several rows, looks like a network that comes and
+   goes (its rows fail together, then a picture arrives): once in ten minutes, else its tries would never run out */
+#define SLOW_BACK_S 600.0
+static inline int slow_back_ok(double last, double now) {
+  return last <= 0 || now - last > SLOW_BACK_S;
+}
 /* a page with nothing to show: SLOW_LATE something is still to come (not the rows of an addon that has failed already),
    SLOW_FAILED an addon did not answer, SLOW_ANSWERS they did, with nothing */
 static inline int slow_page(const SlowRow *r, int n) {

@@ -92,6 +92,9 @@ int main(void) {
   assert(slow_next_row(r, 4, 0, 1, 3, 1) == -1 && slow_next_row(r, 4, 0, 1, 3, 0) == 3);
   assert(slow_next_row(r, 4, 3, -1, 1, 1) == 3 && slow_next_row(r, 4, -1, -1, 3, 0) == -1);
 
+  /* the network is back: a row that failed is asked at once, but one that goes on failing only now and then */
+  assert(slow_back_ok(0, 5) && !slow_back_ok(5, 7.5) && !slow_back_ok(5, 600) && slow_back_ok(5, 606));
+
   /* a title's details */
   assert(slow_ask_next(0, 2, 0, 0) && !slow_ask_next(1, 2, 1, 2.9) && slow_ask_next(1, 2, 1, 3));
   assert(slow_ask_next(1, 2, 0, 0) && !slow_ask_next(2, 2, 1, 9));

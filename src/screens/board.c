@@ -105,6 +105,7 @@ typedef struct {
   int lazyHome;
   uintptr_t homeRequest;
   unsigned long long who; /* the addon its catalogue is asked of (slow_who) */
+  double backAt; /* when it was asked again because the network was back (slow_back_ok) */
   double askAt; /* when it was asked last */
   double pageAt, failAt; /* failAt: when its addon was seen to give no answer; tries: how often it was asked again */
   int tries;
@@ -1266,6 +1267,7 @@ static char heroCatId[16];
 static int heroCatState; /* 0 not asked, 1 asked, 2 answered, 3 not installed */
 static double heroFailAt; /* its addon gave no answer (0: it did); heroTries: how often it was asked again */
 static int heroTries;
+static double heroBackAt; /* (as Row's backAt) */
 static unsigned heroCatGen;
 static void hero_stale(void) {
   boards[0].recsVer = recs_version() - 1; /* (it is not the version now: the next tick makes Home again) */
@@ -1324,20 +1326,61 @@ static int hero_cat_fill(Board *b) {
   return b->nfeat;
 }
 /* A catalogue whose addon gave no answer (an error, a time-out) has no row, and the billboard not its titles: they are
-   asked again after 45 s, four times at most. Not while nothing answers at all: that page has its own Try again */
+   asked again after 45 s, four times at most. Not while nothing answers at all: then one small request now and then
+   finds out that the network is back (a TV starts before its Wi-Fi), and what failed is asked for again at once */
 #define RETRY_S 45
 #define RETRY_MAX 4
 #define WHY_ADDON 100 /* (after NET_WHY_*) the network works: it is the addon that does not answer */
-static int board_offline(const Board *b, int *retrying);
+static int row_failed(const Row *r) {
+  return r->hasDef && !r->alIdx1 && r->asked && r->resolved && !r->items.n && r->items.total < 0;
+}
+static int link_back(double now) { /* 1 once, when the network is there again; -1 while it is gone */
+  static double probeAt;
+  static int probes;
+  if (!net_link_down()) {
+    int back = probeAt > 0;
+    probeAt = 0;
+    return back;
+  }
+  if (!probeAt) {
+    probes = 0;
+    probeAt = now + 5;
+  } else if (now >= probeAt) {
+    net_link_probe();
+    probeAt = now + (++probes < 3 ? 5 << probes : 30); /* after 5 s, 10, 20, then every 30 */
+  }
+  return -1;
+}
 static void rows_retry(Board *b) {
   static double next;
   double now = app_now();
   if (now < next || b->kind == 2 || live_list(b))
     return;
-  int why = board_offline(b, NULL);
-  if (why && why != WHY_ADDON)
+  static double backAt;
+  int back = link_back(now);
+  if (back < 0)
     return;
+  if (back)
+    backAt = now;
   next = now + 1;
+  if (heroFailAt > 0 && heroFailAt < backAt && slow_back_ok(heroBackAt, now)) {
+    heroBackAt = now;
+    heroFailAt = now - RETRY_S - 1;
+    heroTries = 0;
+  }
+  /* what was asked before the network was back, and failed: all of it at once, as when the page opens */
+  static unsigned char again[MAXROWS];
+  for (int i = 0; i < b->n; i++) {
+    Row *r = &b->rows[i];
+    if ((again[i] = row_failed(r) && r->askAt < backAt && slow_back_ok(r->backAt, now))) {
+      r->backAt = now;
+      r->asked = r->resolved = r->tries = 0;
+      r->failAt = 0;
+    }
+  }
+  for (int i = 0; i < b->n; i++)
+    if (again[i])
+      kind_ask(b, i);
   if (b->kind == 0 && heroFailAt > 0 && now - heroFailAt > RETRY_S && heroTries < RETRY_MAX) {
     heroTries++;
     heroFailAt = 0;
@@ -1346,8 +1389,7 @@ static void rows_retry(Board *b) {
   }
   for (int i = 0; i < b->n; i++) {
     Row *r = &b->rows[i];
-    if (!r->hasDef || r->alIdx1 || !r->asked || !r->resolved || r->items.n || r->items.total >= 0 ||
-        r->tries >= RETRY_MAX)
+    if (!row_failed(r) || r->tries >= RETRY_MAX)
       continue;
     if (!r->failAt)
       r->failAt = now;
@@ -3174,6 +3216,7 @@ static void offline_click(int a, int c) {
   if (b && board_offline(b, NULL))
     board_retry(b);
 }
+#define CLOCK_SANE 1796083200 /* 1 December 2026: a clock before it is wrong for certain */
 const char *board_offline_title(int why) {
   return why == WHY_ADDON ? T("The addon did not answer") : T("No connection");
 }
@@ -3185,6 +3228,9 @@ const char *board_offline_reason(int why) {
                          T("This computer cannot find the servers. Check the network and its DNS settings."),
                          T("This device cannot find the servers. Check the network and its DNS settings."))
          : why == NET_WHY_TIMEOUT ? T("The network answers too slowly. Check the Wi-Fi signal, then try again.")
+         : why == NET_WHY_SECURE && time(NULL) >= CLOCK_SANE
+             ? T("The secure connection failed. This network may ask for a login in a browser first, or the date and time "
+                 "of this device are wrong.")
          : why == NET_WHY_SECURE
              ? FORM_SAYS(T("The secure connection failed. Check the date and time of the TV."),
                          T("The secure connection failed. Check the date and time of this computer."),
