@@ -25,7 +25,8 @@ typedef struct {
 typedef struct {
   Item *items;
   int n;
-  int total; /* total: the metas in the answer (a page may hold more than kept); -1: the source did not answer */
+  int total; /* total: the metas in the answer (it may hold more than kept: total > n, also from the copy on disk); -1:
+                the source did not answer */
 } ItemList;
 
 /* url: the first page as asked (also the cache's name); path: the address before the extra part, extra: what the

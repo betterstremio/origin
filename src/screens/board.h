@@ -52,6 +52,7 @@ int board_live_find(const char *id, int *row, int *col); /* where a channel is, 
 int board_live_moved(const char *from, Item *to); /* once: Channel + / - went from this channel to another */
 void board_live_settled(void); /* forgets it */
 unsigned board_live_gen(void); /* changes when the rows are made again */
+const char *board_col_note(void); /* a tile's page with nothing to show: why, else NULL */
 int board_live_nothing(void); /* no category is coming (the tab's "No live channels") */
 int board_slides_on(void); /* the page's spotlight is set to turn by itself (a slide is coming) */
 #if SB_PRECISE_POINTER_NAV
