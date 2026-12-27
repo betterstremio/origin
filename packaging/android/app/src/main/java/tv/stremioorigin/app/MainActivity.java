@@ -10,6 +10,7 @@ import android.graphics.Matrix;
 import android.graphics.PixelFormat;
 import android.media.MediaCodecInfo;
 import android.media.MediaCodecList;
+import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.system.Os;
@@ -66,6 +67,19 @@ public class MainActivity extends SDLActivity {
         return touch ? super.createSDLSurface(c) : new TvSurface(c);
     }
 
+    /* A phone finds this TV by asking the whole network (src/core/cast.c). Many devices drop such packets on Wi-Fi unless
+       an app holds this lock. For as long as the app runs, as the receiver does; not on a phone, where it costs battery */
+    private static WifiManager.MulticastLock hearing;
+    private void hearPhones() {
+        try {
+            WifiManager w = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+            if (w == null || hearing != null) return;
+            hearing = w.createMulticastLock("origin-cast");
+            hearing.setReferenceCounted(false);
+            hearing.acquire();
+        } catch (RuntimeException e) { Log.w(TAG, "phones may not find this TV on Wi-Fi", e); }
+    }
+
     @Override protected void onCreate(Bundle saved) {
         self = this;
         prepareEnvironment(getIntent());
@@ -78,6 +92,7 @@ public class MainActivity extends SDLActivity {
         } else {
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
             getWindow().getDecorView().setBackgroundColor(Color.BLACK);
+            hearPhones();
         }
         // SDL's surface over the video: translucent, and on the media-overlay layer above the player's SurfaceView
         mSurface.getHolder().setFormat(PixelFormat.TRANSLUCENT);
