@@ -400,6 +400,8 @@ static const Opt TRAILL[] = { { "auto", "Same as audio language" },
                               { "kor", "Korean" },
                               { "chi", "Chinese" } }; /* Trailer language: TMDB's trailers in these (trailer.c) */
 static Setting trailBase; /* its row: not in playBase, whose size another row changes too */
+static const Opt STILLO[] = { { "0", "Off" }, { "3", "3 episodes" }, { "4", "4 episodes" }, { "6", "6 episodes" } };
+static Setting stillBase; /* (the same) */
 static Setting pipBase; /* Picture in Picture's: the same */
 static const Opt RESO[] = { { "auto", "Best this TV can show" }, { "2160", "4K" }, { "1080", "1080p" }, { "720", "720p" } };
 #if SB_PIP
@@ -514,7 +516,7 @@ static Setting prefBase[PB_N], prefS[PB_N], autoBase[AB_N], autoS[AB_N];
 #define MAXROWS MAX_ADDON_ROWS
 /* one array per line: a change to one array's size touches only its own line, so pull requests that each add a row to a
    different category do not conflict here */
-static Setting playBase[22], playS[23]; /* (and the Trailer row) */
+static Setting playBase[22], playS[24]; /* (and the Trailer row) */
 static Setting subsS[16];
 static Setting audS[5];
 static Setting
@@ -1791,6 +1793,8 @@ static void play_layout(void) {
       playS[n++] = playBase[10];
     if (i == 0 && seek_preview_available())
       playS[n++] = playBase[16];
+    if (i == 1 && strcmp(store_get("bingeWatch", "true"), "false"))
+      playS[n++] = stillBase; /* right under the next episode's switch while it is on */
     if (i == 1)
       playS[n++] = playBase[8]; /* skip intro by itself: beside the next episode's */
     if (i == 2 && !form_touch())
@@ -2025,6 +2029,9 @@ static void build(void) {
         "Show frames while seeking in supported files. Uses extra data and memory.", OO, 2, "false");
   set_s(&playBase[1], "bingeWatch", "Auto-play next episode", "When an episode ends, the next one starts", OO, 2,
         "true");
+  set_s(&stillBase, "stillWatching", "Ask if you are still watching",
+        "After this many episodes in a row with no button pressed, the next one waits for you", STILLO, 4, "0");
+  stillBase.sub = 1;
   set_s(&playBase[8], "autoSkipIntro", "Skip intros by themselves",
         "Intro and recap: the button fills up and skips. Off, press it to skip", OO, 2, "false");
   set_s(&playBase[9], "bufferAhead", "Buffer ahead",
@@ -2736,7 +2743,7 @@ int settings_apply_pref(const char *k, const char *v) {
   } /* no language twice; the rows for more languages come and go */
   if (!strcmp(k, "bingeWatch"))
     store_set("enableNextVideo", v);
-  if (!strcmp(k, "bgTrailer") || !strcmp(k, "autoBestMode") || !strcmp(k, "autoBestRank") ||
+  if (!strcmp(k, "bgTrailer") || !strcmp(k, "bingeWatch") || !strcmp(k, "autoBestMode") || !strcmp(k, "autoBestRank") ||
       !strcmp(k, "autoBestNoLang") || !strcmp(k, "autoBestOrder") || !strcmp(k, "defaultAudioTrack") ||
       !strcmp(k, "forceOrigAudio") || !strcmp(k, "enableDefaultAudioTrack") || !strcmp(k, "prefRes") ||
       !strcmp(k, "prefQuality") || !strcmp(k, "prefStreamType") || !strcmp(k, "dvPrefer"))
@@ -2911,8 +2918,8 @@ static void set_val(Setting *o, const char *v, int dir) {
       !strcmp(o->k, "enableDefaultAudioTrack") || !strcmp(o->k, "prefRes") || !strcmp(o->k, "prefQuality") ||
       !strcmp(o->k, "prefStreamType"))
     play_layout(); /* the ranking's rows and words come and go with the pick, the ranking and the audio language */
-  if (!strcmp(o->k, "bgTrailer"))
-    play_layout(); /* its volume row comes and goes with it, right under it */
+  if (!strcmp(o->k, "bgTrailer") || !strcmp(o->k, "bingeWatch"))
+    play_layout(); /* the row right under it (its volume, "still watching") comes and goes with it */
   if (!strcmp(o->k, "addonMeta"))
     sb_meta_addons_changed();
   if (!strcmp(o->k, "heroSource"))

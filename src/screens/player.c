@@ -67,6 +67,7 @@
 #include "core/downloads.h"
 #include "core/addons.h"
 #include "core/sleeptimer.h"
+#include "core/stillthere.h"
 #include "core/subsync.h"
 #include "core/clockfmt.h"
 #include "core/epid.h"
@@ -371,6 +372,7 @@ static float fill_ease(double t);
 typedef struct {
   int k; /* 0 none 1 intro 2 recap 3 outro 4 skip credits */
   int big, nbtn, idx, autoN;
+  int ask; /* "Are you still watching?" instead of the countdown, until somebody is there */
   double t0, tick, adur; /* tick: the clock at the last frame of its countdown */
   struct {
     const char *id;
@@ -514,6 +516,7 @@ static struct {
   Stream previousEpisode;
   int ended;
   double endGoAt;
+  double askEnd; /* the episode ended with "Are you still watching?" unanswered: when the player closes */
   double metaRetryAt;
   /* the paused screensaver, the file size, the picture size */
   double liveT0, steadyAt; /* the first frame came / playing steadily since */
@@ -821,12 +824,14 @@ int player_away_sound(void) {
 /* a desktop window gone away with the film playing on (core/app.c): the place is saved when it leaves, and every 10 s
    while it stays away, since the player does not tick then; the sleep timer pauses it here too */
 static SleepTimer sleepT;
+static StillThere stillT;
+static double stillIn; /* the last thing done from elsewhere: another device, the media keys, the party */
 void player_away_save(int leaving) {
   if (!P.open || P.closing)
     return;
   VidState s = video_state();
   if (!leaving && sleep_tick(&sleepT, now_()) == SLEEP_NOW) {
-    P.prompt.autoN = 0; /* (no next episode by itself on the return) */
+    P.prompt.autoN = P.prompt.ask = 0; /* (no next episode by itself on the return) */
     P.endGoAt = 0;
     if (s != VID_PAUSED) {
       video_pause();
@@ -4758,6 +4763,7 @@ static void next_aspect(void) {
 }
 
 /* ---- prompts: skip intro / recap, the credits card ---- */
+#define STILL_WAIT_S 60 /* how long an episode that ended waits for "Are you still watching?" */
 static int in_seg(int has, double s, double e, double t, double tail) {
   return has && t >= s && t < e - tail;
 }
@@ -4816,6 +4822,18 @@ static void prompt_go(int i) {
   else
     go_next();
 }
+/* Auto-play next episode is on, there is one, and the sleep timer does not stop at the end of this one */
+static int next_by_itself(void) {
+  return P.next.has && sleepT.mode != SLEEP_EPISODE && strcmp(store_get("bingeWatch", "true"), "false") &&
+         strcmp(store_get("enableNextVideo", "true"), "false");
+}
+/* when somebody last did something: here, or from another device */
+static double somebody_at(void) {
+  return fmax(now_() - app_idle(), stillIn);
+}
+static int still_wanted(void) {
+  return still_ask(&stillT, somebody_at(), atoi(store_get("stillWatching", "0")));
+}
 static void check_prompt(void) {
   double d = dur();
   if (d <= 0 || P.seekT >= 0 || !r81_place_sure())
@@ -4828,7 +4846,7 @@ static void check_prompt(void) {
     want = 2;
   else if (!P.dismissed[3] && (P.next.has || P.sim) && !live_channel()) {
     int credits = credit_prompt_due(d, t, P.next.has, P.outro.has, P.outro.s);
-    if (credits) {
+    if (credits || P.askEnd) {
       want = 3;
       big = 1;
     }
@@ -4849,7 +4867,7 @@ static void check_prompt(void) {
     return;
   P.prompt.k = want;
   P.prompt.big = big;
-  P.prompt.autoN = 0;
+  P.prompt.autoN = P.prompt.ask = 0;
   P.prompt.nbtn = 0;
   if (want == 1 || want == 2) {
     P.prompt.b[0].id = "skip";
@@ -4880,9 +4898,9 @@ static void check_prompt(void) {
     P.prompt.b[1].main = 1;
     P.prompt.nbtn = 2;
     /* credits + autoplay on: "Next episode" fills up and plays by itself unless you pick something */
-    if (P.next.has && sleepT.mode != SLEEP_EPISODE && strcmp(store_get("bingeWatch", "true"), "false") &&
-        strcmp(store_get("enableNextVideo", "true"), "false")) {
-      P.prompt.autoN = 1;
+    if (next_by_itself()) {
+      P.prompt.ask = still_wanted();
+      P.prompt.autoN = !P.prompt.ask;
       P.prompt.t0 = P.prompt.tick = now_();
       P.prompt.adur = 10;
     }
@@ -6655,7 +6673,7 @@ static void from_start(void) {
   P.prompt.k = 0;
   paint_prompt();
   P.ended = 0;
-  P.endGoAt = 0;
+  P.endGoAt = P.askEnd = 0;
   resume_drop();
   P.lastPos = 0;
   video_seek(0);
@@ -6887,6 +6905,10 @@ static void back(void) {
     dly_close();
     return;
   }
+  if (P.askEnd) {
+    close_player(0, 0);
+    return;
+  } /* (the episode is over: nothing to go back to) */
   if (P.prompt.k && P.prompt.autoN) {
     P.prompt.autoN = 0;
     paint_prompt();
@@ -8565,6 +8587,7 @@ static void episode_step(int dir) {
 void player_cast(int cmd, double pos) {
   if (!P.open || P.closing)
     return;
+  stillIn = now_();
   if (cmd == 5 || cmd == 6) {
     episode_step(cmd == 5 ? 1 : -1);
     return;
@@ -9471,7 +9494,7 @@ static void sleep_timer_tick(void) {
   static int shown;
   int left = sleep_left(&sleepT, now_()), what = sleep_tick(&sleepT, now_());
   if (what == SLEEP_NOW && P.open && !P.closing) {
-    P.prompt.autoN = 0; /* (no next episode by itself over a paused film) */
+    P.prompt.autoN = P.prompt.ask = 0; /* (no next episode by itself over a paused film) */
     P.endGoAt = 0;
     if (!paused()) {
       video_pause();
@@ -9925,8 +9948,9 @@ void player_tick(float dt) {
       }
       save_progress(1);
       mark_watched(1);
-      if (strcmp(store_get("bingeWatch", "true"), "false") && strcmp(store_get("enableNextVideo", "true"), "false") &&
-          P.next.has && sleepT.mode != SLEEP_EPISODE)
+      if (next_by_itself() && still_wanted())
+        P.askEnd = now_() + STILL_WAIT_S;
+      else if (next_by_itself())
         P.endGoAt = now_() + 0.6;
       else
         close_player(0, 0);
@@ -9935,13 +9959,30 @@ void player_tick(float dt) {
       P.endGoAt = 0;
       P.ended = 0;
     }
+    if (P.askEnd && !r81_place_sure()) /* (the same) */
+      P.askEnd = P.ended = 0;
+    if (P.askEnd && !still_wanted()) {
+      P.askEnd = 0;
+      P.endGoAt = now_(); /* somebody is there: on it goes */
+    }
     if (P.endGoAt && now_() >= P.endGoAt) {
       P.endGoAt = 0;
+      still_started(&stillT, now_(), somebody_at());
       go_next();
       if (!P.open || P.closing)
         return;
     }
     check_prompt();
+    if (P.askEnd && (!P.prompt.k || now_() >= P.askEnd)) {
+      close_player(0, 0); /* nobody answered */
+      return;
+    }
+    if (P.prompt.ask && !P.askEnd && !still_wanted()) {
+      P.prompt.ask = 0; /* somebody is there: the countdown starts */
+      P.prompt.autoN = 1;
+      P.prompt.t0 = P.prompt.tick = now_();
+      paint_prompt();
+    }
     if (P.prompt.autoN && (P.seekT >= 0 || video_settling() || !r81_place_sure()))
       P.prompt.t0 = now_(); /* a place being chosen or a seek on its way (#81: or no clock of the stream yet): the
                                countdown begins again after */
@@ -9949,8 +9990,9 @@ void player_tick(float dt) {
       P.prompt.t0 += now_() - P.prompt.tick; /* paused: no next episode by itself, the countdown goes on after (the
                                                 clock, not dt: no frames while away) */
     P.prompt.tick = now_();
-    if (P.prompt.autoN && clip_suspect())
-      P.prompt.autoN = 0; /* (a notice clip is not skipped through, and no credits start the next episode) */
+    if (clip_suspect())
+      P.prompt.autoN = P.prompt.ask =
+          0; /* (a notice clip is not skipped through, and no credits start the next episode) */
     if (P.prompt.autoN && (P.prompt.k == 1 || P.prompt.k == 2) && now_() - P.prompt.t0 >= P.prompt.adur && !paused())
       prompt_go(0);
     else if (P.prompt.autoN && P.prompt.k == 3 && now_() - P.prompt.t0 >= 10) {
@@ -9959,6 +10001,7 @@ void player_tick(float dt) {
          Simkl once (mark_watched keeps P.marked, so the 95% rule does not send it twice). The Next Episode button and
          the media key pass 0: skipping ahead is not completion. */
       mark_watched(1);
+      still_started(&stillT, now_(), somebody_at());
       next_auto();
     }
     if (!P.live)
@@ -11191,7 +11234,7 @@ static void draw_osd(void) {
       }
       float y = ay + artH + 18;
       static UMemo upU;
-      const char *up = um_upper(&upU, T("Next episode"));
+      const char *up = um_upper(&upU, T(pr->ask ? "Are you still watching?" : "Next episode"));
       float w = text_draw(up, ax + 6, y, 21, 800, ACC2, 2.0f, 0, ALIGN_LEFT);
       if (pr->autoN) {
         int left = (int)(10 - (now_() - pr->t0) + 0.999);
@@ -12126,7 +12169,8 @@ static void mini_player_tick(float dt) {
   if (!mini_on())
     return;
   mo_tick(&MP.a, dt);
-  if (!P.open || P.closing || P.failed) { /* over, or it needs a word with the viewer */
+  if (!P.open || P.closing || P.failed ||
+      (P.prompt.k && P.prompt.ask)) { /* over, or it needs a word with the viewer ("Are you still watching?") */
     mini_set(0);
     return;
   }
