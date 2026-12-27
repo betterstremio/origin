@@ -65,6 +65,7 @@ int board_near_items(const Item **out, int max); /* the cards around the focus: 
 const Item *board_next_item(void); /* the card right of the focus on Home / Discover, NULL when none */
 void board_col_tick(void); /* an export the phone sent: taken in, Home rebuilt */
 unsigned board_col_gen(void); /* how many times the collections have changed */
+int board_col_removed(void); /* 1 = the last change took them away */
 int  board_sample(Item *out, int max, char *rowTitle, int cap); /* titles from Home's first poster rows (Discover's when Home has none) and the first one's title, for the guide's pictures */       /* Discover's spotlight has the focus (it moves on by itself: no background trailer) */
 /* phones (screens/phone_home.c): kind 0 Home, 1 Discover, 2 a collection tile's page */
 typedef struct {

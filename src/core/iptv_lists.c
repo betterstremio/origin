@@ -59,10 +59,12 @@ static Wait waits[MAX_WAITS];
 
 /* the phone page's Save, from the server thread */
 static pthread_mutex_t pmu = PTHREAD_MUTEX_INITIALIZER;
-static char *phonePend;
+static char *phonePend[IPTV_MAX_LISTS]; /* what the phone sent, in order, until the main thread adds it */
+static int nPhone;
 static int phoneRoom = IPTV_MAX_LISTS; /* the playlists there is room for (kept by the main thread) */
 static unsigned phoneGen;
 static int whenAsked, looked; /* a phone: nothing old is fetched again before channels were looked at */
+static char lastAdded[IPTV_LIST_ID_LEN + 1]; /* the playlist added last */
 
 static uint64_t fnv(uint64_t h, const void *p, size_t n) {
   const unsigned char *s = p;
@@ -442,9 +444,19 @@ static void guide_fetch(PL *L) {
   if (!net_get_bg_start(url, FETCH_MS, IPTV_MAX_BYTES, guide_received, r))
     guide_received(0, NULL, 0, r);
 }
-int iptv_guide_set(const char *id, const char *url) {
+/* a link as it may be written by hand: "host.example/list.m3u" is http, as a browser takes it. 0: no link */
+static int link_whole(const char *in, char out[IPTV_URL_MAX + 1]) {
+  if (!in)
+    return 0;
+  size_t host = strcspn(in, "/?");
+  int bare = !strstr(in, "://") && memchr(in, '.', host);
+  int n = snprintf(out, IPTV_URL_MAX + 1, "%s%s", bare ? "http://" : "", in);
+  return n > 0 && n <= IPTV_URL_MAX && iptv_url_ok(out);
+}
+int iptv_guide_set(const char *id, const char *link) {
+  char url[IPTV_URL_MAX + 1] = "";
   PL *L = find(id);
-  if (!L || locked(L) || !url || (*url && !iptv_url_ok(url)) || !save_pref(L, "guide", cJSON_CreateString(url)))
+  if (!L || locked(L) || !link || (*link && !link_whole(link, url)) || !save_pref(L, "guide", cJSON_CreateString(url)))
     return 0;
   iptv_guide_free(L->guide);
   L->guide = NULL;
@@ -909,6 +921,12 @@ static void clean_name(const char *in, char *out, size_t cap) {
   for (; *in && o + 1 < cap; in++)
     if ((unsigned char)*in >= 32 && *in != 127)
       out[o++] = *in;
+  if (((unsigned char)*in & 0xc0) == 0x80) { /* cut inside a character: without its start too */
+    while (o && ((unsigned char)out[o - 1] & 0xc0) == 0x80)
+      o--;
+    if (o)
+      o--;
+  }
   while (o && out[o - 1] == ' ')
     o--;
   out[o] = 0;
@@ -929,14 +947,16 @@ static void new_id(char *out) {
       return;
   }
 }
-int iptv_add_url(const char *name, const char *url) {
+int iptv_add_url(const char *name, const char *link) {
+  char url[IPTV_URL_MAX + 1];
   init();
-  if (!url || !iptv_url_ok(url))
+  if (!link_whole(link, url))
     return 0;
   for (int i = 0; i < nlists; i++)
     if (!strcmp(lists[i].url, url)) {
       lists[i].nextTry = 0; /* already there: fetched again */
-      lists[i].force = 1;
+      lists[i].force = !lists[i].busy;
+      snprintf(lastAdded, sizeof lastAdded, "%s", lists[i].id);
       return 1;
     }
   if (nlists >= IPTV_MAX_LISTS)
@@ -959,6 +979,7 @@ int iptv_add_url(const char *name, const char *url) {
     return -2;
   }
   gen++;
+  snprintf(lastAdded, sizeof lastAdded, "%s", L->id);
   if (!fetching())
     start_fetch(L);
   else
@@ -1023,7 +1044,7 @@ int iptv_info(int i, IptvInfo *out) {
   out->protectedList = !!*js_str(L->prefs, "pin", "");
   out->guideState = !*js_str(L->prefs, "guide", "") ? 0 : L->guideError ? -1 : L->guide ? 2 : 1;
   out->channels = L->loaded ? L->data.n : L->n;
-  out->refreshing = L->busy;
+  out->refreshing = L->busy || L->force;
   out->state = L->state;
   out->truncated = L->loaded && L->data.truncated;
   return 1;
@@ -1046,7 +1067,8 @@ static int phone_check(char *body, char **name, char **a, char **b, char **c) {
   *name = line_at(&p);
   if (!strcmp(kind, "m3u")) {
     *a = line_at(&p);
-    return iptv_url_ok(*a) ? 1 : 0;
+    char url[IPTV_URL_MAX + 1];
+    return link_whole(*a, url) ? 1 : 0;
   }
   if (!strcmp(kind, "xtream")) {
     *a = line_at(&p);
@@ -1067,11 +1089,12 @@ int iptv_from_phone(const char *body) {
   if (!kind)
     return 0;
   pthread_mutex_lock(&pmu);
-  int room = phoneRoom > 0;
-  if (room) {
-    free(phonePend);
-    phonePend = strdup(body);
-    room = phonePend != NULL;
+  int room = 0;
+  for (int i = 0; i < nPhone && !room; i++)
+    room = !strcmp(phonePend[i], body); /* (Save pressed twice) */
+  if (!room && nPhone < phoneRoom && (phonePend[nPhone] = strdup(body))) {
+    nPhone++;
+    room = 1;
   }
   pthread_mutex_unlock(&pmu);
   return room ? 1 : -2;
@@ -1083,19 +1106,67 @@ void iptv_phone_ready(void) {
 unsigned iptv_phone_generation(void) {
   return phoneGen;
 }
-static void take_phone(void) {
-  pthread_mutex_lock(&pmu);
-  char *t = phonePend;
-  phonePend = NULL;
-  pthread_mutex_unlock(&pmu);
-  if (!t)
-    return;
+/* what became of what the phone sent: told once each, by iptv_phone_news() */
+static char phoneWait[IPTV_MAX_LISTS][IPTV_LIST_ID_LEN + 1]; /* added, the first answer not told yet */
+static int nPhoneWait, phoneBad; /* phoneBad: how the last one that could not be added ended (iptv_add_url's), or 0 */
+static int phone_at(int i) { /* the place of a waiting one in lists[], or -1: it was removed meanwhile */
+  for (int k = 0; k < nlists; k++)
+    if (!strcmp(lists[k].id, phoneWait[i]))
+      return k;
+  return -1;
+}
+static void phone_told(int i) {
+  nPhoneWait--;
+  memmove(phoneWait[i], phoneWait[i + 1], (size_t)(nPhoneWait - i) * sizeof *phoneWait);
+}
+int iptv_phone_waiting(void) {
+  for (int i = nPhoneWait - 1; i >= 0; i--)
+    if (phone_at(i) < 0)
+      phone_told(i);
+  return nPhoneWait;
+}
+int iptv_phone_news(IptvInfo *out) {
+  int r = phoneBad;
+  phoneBad = 0;
+  for (int i = 0, n = iptv_phone_waiting(); i < n && !r; i++)
+    if (iptv_info(phone_at(i), out) && !out->refreshing && out->state != IPTV_NEW) {
+      phone_told(i);
+      return 1;
+    }
+  return r;
+}
+static void phone_add(char *t) {
   char *name, *a = NULL, *b = NULL, *c = NULL;
   int kind = phone_check(t, &name, &a, &b, &c);
   int r = kind == 1 ? iptv_add_url(name, a) : kind == 2 ? iptv_add_xtream(name, a, b, c) : 0;
-  free(t);
-  if (r > 0)
-    phoneGen++;
+  if (r <= 0) {
+    phoneBad = r ? r : -2;
+    return;
+  }
+  phoneGen++;
+  for (int i = 0; i < iptv_phone_waiting(); i++)
+    if (!strcmp(phoneWait[i], lastAdded))
+      return;
+  if (nPhoneWait < IPTV_MAX_LISTS)
+    snprintf(phoneWait[nPhoneWait++], sizeof *phoneWait, "%s", lastAdded);
+}
+static void take_phone(void) {
+  char *t[IPTV_MAX_LISTS];
+  pthread_mutex_lock(&pmu);
+  int n = nPhone;
+  memcpy(t, phonePend, sizeof t);
+  nPhone = 0;
+  phoneRoom -= n; /* (until they are in, and it is counted again) */
+  pthread_mutex_unlock(&pmu);
+  for (int i = 0; i < n; i++) {
+    phone_add(t[i]);
+    free(t[i]);
+  }
+  if (n) {
+    pthread_mutex_lock(&pmu);
+    phoneRoom = IPTV_MAX_LISTS - nlists;
+    pthread_mutex_unlock(&pmu);
+  }
 }
 
 /* ---- every frame ---- */

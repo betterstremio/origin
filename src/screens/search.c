@@ -933,10 +933,6 @@ static void cat_now(void) {
 static void phone_ask(void) {
   if (!SB_PHONE_TYPE || form_touch())
     return; /* (a phone types on itself) */
-  if (S.qrOk) {
-    httpd_start();
-    return;
-  }
   S.qrAt = app_now();
   S.qrOk = httpd_url("", S.qrUrl, sizeof S.qrUrl);
 }
@@ -944,9 +940,13 @@ static void phone_tick(void) {
   double now = app_now();
   if (!SB_PHONE_TYPE)
     return;
-  if (!S.qrOk && now - S.qrAt >= 2.5)
-    phone_ask(); /* no network address yet: again in a moment */
-  if (!S.qrOk || now - S.typedAt < 0.1)
+  if (now - S.qrAt >= (S.qrOk ? 30 : 2.5))
+    phone_ask(); /* no network address yet: again in a moment. One known can change: a cable for Wi-Fi, another from the
+                    router after a night */
+  if (!S.qrOk)
+    return;
+  httpd_hold();
+  if (now - S.typedAt < 0.1)
     return;
   S.typedAt = now; /* (a lock and a number: cheap. Every 2 s, as it was, a phone's search started up to 2 s late) */
   char t[96];

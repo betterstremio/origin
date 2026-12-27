@@ -2802,8 +2802,12 @@ static void enter_col(const void *p) {
   board_enter_k(&boards[2]);
 }
 static unsigned colGen;
+static int colGone;
 unsigned board_col_gen(void) {
   return colGen;
+}
+int board_col_removed(void) {
+  return colGone;
 }
 void board_col_tick(void) {
   static unsigned iptvSeen, clockSeen;
@@ -2833,11 +2837,16 @@ void board_col_tick(void) {
   char *t = httpd_take_collections();
   if (!t)
     return;
-  if (*t)
-    colstore_import(t);
-  else
-    colstore_clear();
+  int gone = !*t, saved = gone ? colstore_clear() : colstore_import(t) > 0;
   free(t);
+  int told = httpd_collections_done(saved);
+  if (!saved) { /* (the phone says so; what was there stays) */
+    if (!told)
+      toast(T("The TV could not save the collections."), 4000, NULL);
+    return;
+  }
+  colGone = gone;
+  httpd_collections_there(!gone);
   colGen++;
   boards[1].built = boards[B_CATALOGUE].built = 0;
   int home = !strcmp(store_get("homeCollections", "false"), "true");

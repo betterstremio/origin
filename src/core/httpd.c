@@ -39,6 +39,7 @@ static char tok[17];
 static struct {
   int seq;
   char text[400];
+  double askedAt; /* when the search page last looked for it: nobody else takes it */
 } typed;
 static unsigned hits;
 static int (*keyFn)(const char *key), (*traktFn)(const char *key), (*iptvFn)(const char *body);
@@ -73,6 +74,18 @@ static const char *PK[] = {
   "Trakt didn\xe2\x80\x99t accept this id.",
   "The TV could not reach Trakt. Try again in a moment.",
   "The TV could not save the Trakt Client ID.",
+  "Scan the code on the TV again",
+  "Open Search on the TV first",
+  "Collections",
+  "Pick a Nuvio collections export, or paste it. It stays on your TV.",
+  "Import",
+  "Remove",
+  "Removed",
+  "Remove your collections from the TV?",
+  "That is not a collections export",
+  "This replaces the collections on your TV.",
+  "The TV could not save the collections.",
+  "That file is too big.",
   "Live TV playlists",
   "Add a Live TV playlist",
   "Paste the link of your M3U playlist, or type your Xtream login. It stays on your TV.",
@@ -84,7 +97,8 @@ static const char *PK[] = {
   "Username",
   "Password",
   "Add the login",
-  "Added. You can close this page.",
+  "Sent to the TV, which adds it now. You can close this page.",
+  "Sent. It is taken in when you go back to the app.",
   "That is not a playlist link or a login the TV can use.",
   "The TV keeps up to 3 playlists. Remove one in Settings first."
 };
@@ -240,6 +254,20 @@ static void head(Buf *b, const char *title) {
       ".go #w{animation:up .7s cubic-bezier(.3,.7,.3,1)}@keyframes up{0%{transform:none;opacity:1}45%{transform:translateY(-14vh) scale(1.06);opacity:.55}100%{transform:none;opacity:1}}"
       "</style></head><body><div id=\"w\"><div class=\"g\" id=\"g1\"></div><div class=\"g\" id=\"g2\"></div></div>");
 }
+/* a page left open since an earlier start of the app: its address is not this one's (the token is new) */
+static void js_old(Buf *b) {
+  b_s(b, "x.status===404?");
+  js(b, pt("Scan the code on the TV again"));
+  b_s(b, ":");
+}
+/* the keyboard's Go does what the button does */
+static void js_enter(Buf *b, const char *field, const char *button) {
+  b_s(b, "document.getElementById(\"");
+  b_s(b, field);
+  b_s(b, "\").onkeydown=function(e){if(e.key===\"Enter\"&&!e.isComposing){this.blur();document.getElementById(\"");
+  b_s(b, button);
+  b_s(b, "\").click();}};");
+}
 static void search_page(Buf *b) {
   head(b, pt("Search on TV"));
   b_s(b, "<h1>");
@@ -247,7 +275,8 @@ static void search_page(Buf *b) {
   b_s(b, "</h1><p>");
   hx(b, pt("What you type or dictate appears on the TV."));
   b_s(b, "</p>");
-  b_s(b, "<input id=\"q\" inputmode=\"search\" enterkeyhint=\"search\" autofocus autocomplete=\"off\" placeholder=\"");
+  b_s(b,
+      "<input id=\"q\" maxlength=\"80\" inputmode=\"search\" enterkeyhint=\"search\" autofocus autocomplete=\"off\" placeholder=\"");
   hx(b, pt("Film or series"));
   b_s(b,
       "\"><small id=\"s\"></small><script>"
@@ -255,6 +284,10 @@ static void search_page(Buf *b) {
       "var d=document.body;d.classList.remove(\"go\");void d.offsetWidth;d.classList.add(\"go\");" /* the glows sweep up
                                                                                                       towards the TV */
       "x.onload=function(){s.textContent=");
+  js_old(b);
+  b_s(b, "x.status===409?");
+  js(b, pt("Open Search on the TV first"));
+  b_s(b, ":");
   js(b, pt("Sent"));
   b_s(b, ";};x.onerror=function(){s.textContent=");
   js(b, pt("Can\xe2\x80\x99t reach the TV"));
@@ -286,9 +319,10 @@ static void tmdb_page(Buf *b) {
       "</button><small id=\"s\"></small><script>"
       "var k=document.getElementById(\"k\"),s=document.getElementById(\"s\");document.getElementById(\"b\").onclick=function(){s.textContent=");
   js(b, pt("Checking\xe2\x80\xa6"));
-  b_s(b,
-      ";var x=new XMLHttpRequest();"
-      "x.open(\"POST\",location.pathname+\"/set\");x.onload=function(){s.textContent=x.status===204?");
+  b_s(b, ";var x=new XMLHttpRequest();"
+         "x.open(\"POST\",location.pathname+\"/set\");x.onload=function(){s.textContent=");
+  js_old(b);
+  b_s(b, "x.status===204?");
   js(b, pt("Saved. You can close this page."));
   b_s(b, ":x.status===503?");
   js(b, pt("The TV could not reach TMDB. Try again in a moment."));
@@ -299,7 +333,9 @@ static void tmdb_page(Buf *b) {
   b_s(b, ";};"
          "x.onerror=function(){s.textContent=");
   js(b, pt("Can\xe2\x80\x99t reach the TV"));
-  b_s(b, ";};x.send(k.value.trim());};</script></body></html>");
+  b_s(b, ";};x.send(k.value.trim());};");
+  js_enter(b, "k", "b");
+  b_s(b, "</script></body></html>");
 }
 static void iptv_page(Buf *b) {
   head(b, pt("Live TV playlists"));
@@ -315,7 +351,7 @@ static void iptv_page(Buf *b) {
   hx(b, pt("Playlist link"));
   b_s(b, "\"><button id=\"b\">");
   hx(b, pt("Add the link"));
-  b_s(b, "</button><p></p><h1>");
+  b_s(b, "</button><small id=\"s\"></small><p></p><h1>");
   hx(b, pt("Xtream login"));
   b_s(b,
       "</h1><input id=\"h\" dir=\"ltr\" autocomplete=\"off\" autocapitalize=\"off\" spellcheck=\"false\" placeholder=\"");
@@ -324,15 +360,20 @@ static void iptv_page(Buf *b) {
       "\"><p></p><input id=\"x\" dir=\"ltr\" autocomplete=\"off\" autocapitalize=\"off\" spellcheck=\"false\" placeholder=\"");
   hx(b, pt("Username"));
   b_s(b,
-      "\"><p></p><input id=\"w\" dir=\"ltr\" autocomplete=\"off\" autocapitalize=\"off\" spellcheck=\"false\" placeholder=\"");
+      "\"><p></p><input id=\"pw\" dir=\"ltr\" autocomplete=\"off\" autocapitalize=\"off\" spellcheck=\"false\" placeholder=\"");
   hx(b, pt("Password"));
   b_s(b, "\"><button id=\"c\">");
   hx(b, pt("Add the login"));
-  b_s(b, "</button><small id=\"s\"></small><script>"
+  b_s(b, "</button><small id=\"s2\"></small><script>"
          "function v(i){return document.getElementById(i).value.replace(/[\\r\\n]+/g,\" \").trim();}"
-         "var s=document.getElementById(\"s\");function send(t){var x=new XMLHttpRequest();"
-         "x.open(\"POST\",location.pathname+\"/set\");x.onload=function(){s.textContent=x.status===204?");
-  js(b, pt("Added. You can close this page."));
+         /* (each answer under the button it is for: the other end of the page may be off the screen) */
+         "function send(t,i){var s=document.getElementById(i),x=new XMLHttpRequest();"
+         "document.getElementById(i===\"s\"?\"s2\":\"s\").textContent=\"\";s.textContent=");
+  js(b, pt("Checking\xe2\x80\xa6"));
+  b_s(b, ";x.open(\"POST\",location.pathname+\"/set\");x.onload=function(){s.textContent=");
+  js_old(b);
+  b_s(b, "x.status===204?");
+  js(b, pt("Sent to the TV, which adds it now. You can close this page."));
   b_s(b, ":x.status===507?");
   js(b, pt("The TV keeps up to 3 playlists. Remove one in Settings first."));
   b_s(b, ":");
@@ -341,9 +382,11 @@ static void iptv_page(Buf *b) {
   js(b, pt("Can\xe2\x80\x99t reach the TV"));
   b_s(b,
       ";};x.send(t);}"
-      "document.getElementById(\"b\").onclick=function(){send(\"m3u\\n\"+v(\"n\")+\"\\n\"+v(\"u\"));};"
-      "document.getElementById(\"c\").onclick=function(){send(\"xtream\\n\"+v(\"n\")+\"\\n\"+v(\"h\")+\"\\n\"+v(\"x\")+\"\\n\"+document.getElementById(\"w\").value);};"
-      "</script></body></html>");
+      "document.getElementById(\"b\").onclick=function(){send(\"m3u\\n\"+v(\"n\")+\"\\n\"+v(\"u\"),\"s\");};"
+      "document.getElementById(\"c\").onclick=function(){send(\"xtream\\n\"+v(\"n\")+\"\\n\"+v(\"h\")+\"\\n\"+v(\"x\")+\"\\n\"+document.getElementById(\"pw\").value,\"s2\");};");
+  js_enter(b, "u", "b");
+  js_enter(b, "pw", "c");
+  b_s(b, "</script></body></html>");
 }
 static void trakt_page(Buf *b) {
   head(b, pt("Ratings and reviews"));
@@ -370,9 +413,10 @@ static void trakt_page(Buf *b) {
       "</button><small id=\"s\"></small><script>"
       "var k=document.getElementById(\"k\"),s=document.getElementById(\"s\");document.getElementById(\"b\").onclick=function(){s.textContent=");
   js(b, pt("Checking\xe2\x80\xa6"));
-  b_s(b,
-      ";var x=new XMLHttpRequest();"
-      "x.open(\"POST\",location.pathname+\"/set\");x.onload=function(){s.textContent=x.status===204?");
+  b_s(b, ";var x=new XMLHttpRequest();"
+         "x.open(\"POST\",location.pathname+\"/set\");x.onload=function(){s.textContent=");
+  js_old(b);
+  b_s(b, "x.status===204?");
   js(b, pt("Saved. You can close this page."));
   b_s(b, ":x.status===503?");
   js(b, pt("The TV could not reach Trakt. Try again in a moment."));
@@ -383,16 +427,23 @@ static void trakt_page(Buf *b) {
   b_s(b, ";};"
          "x.onerror=function(){s.textContent=");
   js(b, pt("Can\xe2\x80\x99t reach the TV"));
-  b_s(b, ";};x.send(k.value.trim());};</script></body></html>");
+  b_s(b, ";};x.send(k.value.trim());};");
+  js_enter(b, "k", "b");
+  b_s(b, "</script></body></html>");
 }
 
 /* Collections: paste an export or pick its file; it is checked here, and the main thread takes it in */
+static int colThere; /* (under mu) the TV has some already */
 static void col_page(Buf *b) {
   head(b, pt("Collections"));
   b_s(b, "<h1>");
   hx(b, pt("Collections"));
   b_s(b, "</h1><p>");
   hx(b, pt("Pick a Nuvio collections export, or paste it. It stays on your TV."));
+  if (colThere) {
+    b_s(b, "</p><p>");
+    hx(b, pt("This replaces the collections on your TV."));
+  }
   b_s(b, "</p>");
   b_s(b,
       "<input id=\"f\" type=\"file\" accept=\".json,application/json,text/plain\"><textarea id=\"t\" rows=\"6\" dir=\"ltr\" autocomplete=\"off\" spellcheck=\"false\" style=\"width:100%;box-sizing:border-box\"></textarea><button id=\"b\">");
@@ -404,8 +455,18 @@ static void col_page(Buf *b) {
       "var t=document.getElementById(\"t\"),s=document.getElementById(\"s\"),p=location.pathname;function send(v){s.textContent=");
   js(b, pt("Checking\xe2\x80\xa6"));
   b_s(b, ";var x=new XMLHttpRequest();x.open(\"POST\",p+\"/set\");x.setRequestHeader(\"Content-Type\",\"text/plain\");"
-         "x.onload=function(){s.textContent=x.status===204?");
+         "x.onload=function(){s.textContent=");
+  js_old(b);
+  b_s(b, "x.status===204?");
   js(b, pt("Saved. You can close this page."));
+  b_s(b, ":x.status===202?");
+  js(b, pt("Sent. It is taken in when you go back to the app."));
+  b_s(b, ":x.status===507?");
+  js(b, pt("The TV could not save the collections."));
+  b_s(b, ":x.status===413?");
+  js(b, pt("That file is too big."));
+  b_s(b, ":x.status===503?");
+  js(b, pt("Can\xe2\x80\x99t reach the TV"));
   b_s(b, ":");
   js(b, pt("That is not a collections export"));
   b_s(b, ";};x.onerror=function(){s.textContent=");
@@ -413,12 +474,52 @@ static void col_page(Buf *b) {
   b_s(b,
       ";};x.send(v);}"
       "document.getElementById(\"f\").onchange=function(e){var r=new FileReader();r.onload=function(){send(r.result);};if(e.target.files[0])r.readAsText(e.target.files[0]);};"
-      "document.getElementById(\"b\").onclick=function(){send(t.value);};document.getElementById(\"r\").onclick=function(){var x=new XMLHttpRequest();x.open(\"POST\",p+\"/clear\");x.onload=function(){s.textContent=");
+      "document.getElementById(\"b\").onclick=function(){send(t.value);};document.getElementById(\"r\").onclick=function(){if(!confirm(");
+  js(b, pt("Remove your collections from the TV?"));
+  b_s(b, "))return;var x=new XMLHttpRequest();x.open(\"POST\",p+\"/clear\");x.onload=function(){s.textContent=");
+  js_old(b);
+  b_s(b, "x.status===202?");
+  js(b, pt("Sent. It is taken in when you go back to the app."));
+  b_s(b, ":x.status!==204?");
+  js(b, pt("The TV could not save the collections."));
+  b_s(b, ":");
   js(b, pt("Removed"));
+  b_s(b, ";};x.onerror=function(){s.textContent=");
+  js(b, pt("Can\xe2\x80\x99t reach the TV"));
   b_s(b, ";};x.send();};</script></body></html>");
 }
 static void reply(int fd, int code, const char *extra, const char *body, size_t blen);
 static char *colPend; /* (under mu) the export waiting for the main thread; "" = remove them */
+static unsigned colAsked, colTaken, colDone; /* (under mu) the exports sent; the one taken; the last one finished */
+static int colSaved; /* (under mu) how that one ended */
+static unsigned colLate; /* (under mu) the last one the phone was told is taken in later */
+/* an export for the main thread (taken over), and the answer once it is on the disk, or is not. With the app in the
+   back (on an Android phone this page is opened over it) that thread stands still: the export waits for its return */
+static int col_hand(char *t) {
+  pthread_mutex_lock(&mu);
+  free(colPend);
+  colPend = t;
+  unsigned me = ++colAsked;
+  pthread_mutex_unlock(&mu);
+  for (double end = mono() + 8; mono() < end && !app_away();) {
+    pthread_mutex_lock(&mu);
+    int done = (int)(colDone - me) >= 0, saved = colSaved;
+    pthread_mutex_unlock(&mu);
+    if (done)
+      return saved ? 204 : 507;
+    usleep(20000);
+  }
+  pthread_mutex_lock(&mu);
+  int left = colPend && colAsked == me, later = app_away() && (int)(colDone - me) < 0;
+  if (later)
+    colLate = me;
+  else if (left) { /* (not done later, after the phone was told no) */
+    free(colPend);
+    colPend = NULL;
+  }
+  pthread_mutex_unlock(&mu);
+  return later ? 202 : 503;
+}
 /* deep nesting would run this thread's small stack out while parsing: an export is only a few levels deep */
 static int too_deep(const char *s) {
   int d = 0, q = 0;
@@ -468,18 +569,29 @@ static void col_set(int fd, const char *got, size_t have, long want) {
     reply(fd, 400, NULL, NULL, 0);
     return;
   }
-  pthread_mutex_lock(&mu);
-  free(colPend);
-  colPend = t;
-  pthread_mutex_unlock(&mu);
-  reply(fd, 204, NULL, NULL, 0);
+  reply(fd, col_hand(t), NULL, NULL, 0);
 }
 char *httpd_take_collections(void) {
   pthread_mutex_lock(&mu);
   char *t = colPend;
   colPend = NULL;
+  if (t)
+    colTaken = colAsked;
   pthread_mutex_unlock(&mu);
   return t;
+}
+int httpd_collections_done(int saved) {
+  pthread_mutex_lock(&mu);
+  int late = colLate && (int)(colLate - colTaken) >= 0;
+  colDone = colTaken;
+  colSaved = saved;
+  pthread_mutex_unlock(&mu);
+  return !late;
+}
+void httpd_collections_there(int there) {
+  pthread_mutex_lock(&mu);
+  colThere = there;
+  pthread_mutex_unlock(&mu);
 }
 
 /* ---- requests ------------------------------------------------------------------------------------ */
@@ -619,17 +731,18 @@ static void handle(int fd) {
     reply(fd, 404, NULL, NULL, 0);
     return;
   }
+  if (strcmp(rest, "/logs")) { /* a page in use stays */
+    pthread_mutex_lock(&mu);
+    deadline = mono() + IDLE_SEC;
+    pthread_mutex_unlock(&mu);
+  }
   if (!strcmp(rest, "/collections/set")) {
     col_set(fd, req + bodyAt, got - bodyAt, want);
     return;
   }
   if (!strcmp(rest, "/collections/clear")) {
     char *e = calloc(1, 1);
-    pthread_mutex_lock(&mu);
-    free(colPend);
-    colPend = e;
-    pthread_mutex_unlock(&mu);
-    reply(fd, 204, NULL, NULL, 0);
+    reply(fd, e ? col_hand(e) : 500, NULL, NULL, 0);
     return;
   }
   if (!strcmp(rest, "/logs")) { /* the kept log, scrubbed as Share logs scrubs it; ?tail=N for the last N lines */
@@ -681,10 +794,13 @@ static void handle(int fd) {
     qparam(q, "text", raw, sizeof raw);
     clean_text(raw, t, sizeof t);
     pthread_mutex_lock(&mu);
-    typed.seq++;
-    snprintf(typed.text, sizeof typed.text, "%s", t);
+    int here = mono() - typed.askedAt < 5; /* (else the words would wait for nobody: the page says so) */
+    if (here) {
+      typed.seq++;
+      snprintf(typed.text, sizeof typed.text, "%s", t);
+    }
     pthread_mutex_unlock(&mu);
-    reply(fd, 204, NULL, NULL, 0);
+    reply(fd, here ? 204 : 409, NULL, NULL, 0);
     return;
   }
   Buf b = { 0 };
@@ -855,6 +971,13 @@ int httpd_start(void) {
   }
   return 1;
 }
+void httpd_hold(void) {
+  static double next;
+  if (mono() < next)
+    return;
+  next = mono() + 30;
+  httpd_start();
+}
 /* the setting changed (or the app just started with it on): while on, the server stays up and answers /logs, with no
  * idle end */
 void httpd_net_logs(int on) {
@@ -934,6 +1057,7 @@ void httpd_url_shown(const char *url, char *out, size_t cap) {
 int httpd_typed(int since, char *out, size_t cap) {
   pthread_mutex_lock(&mu);
   int s = typed.seq;
+  typed.askedAt = mono();
   if (s > since && out && cap)
     snprintf(out, cap, "%s", typed.text);
   pthread_mutex_unlock(&mu);

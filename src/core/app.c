@@ -3080,6 +3080,7 @@ static void tick_regular_overlays(float dt) {
   {
     extern void board_col_tick(void);
     board_col_tick();
+    settings_phone_playlist();
   }
   btr_tick(dt);
   welcome_tick();

@@ -1,6 +1,7 @@
 #include "core/file_read.h"
 #include "core/colstore.h"
 #include "platform/plat.h"
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -57,12 +58,14 @@ int colstore_import(const char *json) {
   cur = s;
   return n;
 }
-void colstore_clear(void) {
+int colstore_clear(void) {
   colstore();
   char p[1200];
   file_path(p, sizeof p);
-  remove(p);
+  if (remove(p) && errno != ENOENT)
+    return 0;
   col_free(&old);
   old = cur;
   memset(&cur, 0, sizeof cur);
+  return 1;
 }

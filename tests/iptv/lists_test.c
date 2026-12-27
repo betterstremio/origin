@@ -63,11 +63,11 @@ typedef struct {
   unsigned char *data;
   size_t len;
 } CEnt;
-static CEnt cache[8];
+static CEnt cache[32];
 static int writesEmpty;
 unsigned char *cache_read(const char *key, long maxAge, size_t *len) {
   (void)maxAge;
-  for (int i = 0; i < 8; i++)
+  for (int i = 0; i < 32; i++)
     if (!strcmp(cache[i].key, key) && cache[i].len) {
       unsigned char *c = malloc(cache[i].len + 1);
       memcpy(c, cache[i].data, cache[i].len);
@@ -79,10 +79,10 @@ unsigned char *cache_read(const char *key, long maxAge, size_t *len) {
 }
 void cache_write(const char *key, const unsigned char *data, size_t len) {
   int at = -1;
-  for (int i = 0; i < 8 && at < 0; i++)
+  for (int i = 0; i < 32 && at < 0; i++)
     if (!strcmp(cache[i].key, key))
       at = i;
-  for (int i = 0; i < 8 && at < 0; i++)
+  for (int i = 0; i < 32 && at < 0; i++)
     if (!cache[i].key[0])
       at = i;
   free(cache[at].data);
@@ -555,9 +555,10 @@ int main(void) {
     CHECK(iptv_guide_shows(guide, "c", at - 5, shows, 4) == 1 && shows[0].start == at && shows[0].stop == till);
     iptv_guide_free(guide);
   }
-  CHECK(!iptv_guide_set(LID, "file:///test.xml"));
+  CHECK(!iptv_guide_set(LID, "file:///test.xml") && !iptv_guide_set(LID, "guide"));
   CHECK(iptv_guide_set(LID, "https://tv.example/guide.xml"));
   CHECK(!strcmp(lastFetchUrl, "https://tv.example/guide.xml"));
+  CHECK(iptv_guide_set(LID, "tv.example/guide.xml") && !strcmp(lastFetchUrl, "http://tv.example/guide.xml"));
   time_t now = time(NULL), end = now + 3600, start = now - 60;
   char a[40], b[40], program[512];
   strftime(a, sizeof a, "%Y%m%d%H%M%S", gmtime(&start));
@@ -616,6 +617,39 @@ int main(void) {
   unsigned pg = iptv_phone_generation();
   iptv_tick(0);
   CHECK(iptv_phone_generation() == pg + 1 && iptv_count() == 3 && iptv_info(2, &in) && !strcmp(in.name, "Phone list"));
+  CHECK(iptv_phone_waiting() == 1 && !iptv_phone_news(&in)); /* (its answer has not come) */
+  CHECK(iptv_info(2, &in) && in.refreshing);
+  iptv_remove(in.id);
+  CHECK(!iptv_phone_news(&in) && !iptv_phone_waiting());
+  /* two phones at once and one place: one is taken. The same words sent twice are one playlist */
+  CHECK(iptv_from_phone("m3u\nOne\nhttp://one.example/l.m3u") == 1);
+  CHECK(iptv_from_phone("m3u\nTwo\nhttp://two.example/l.m3u") == -2);
+  CHECK(iptv_from_phone("m3u\nOne\nhttp://one.example/l.m3u") == 1);
+  iptv_tick(0);
+  CHECK(iptv_count() == 3 && iptv_phone_waiting() == 1);
+  CHECK(iptv_info(2, &in) && !strcmp(in.name, "One"));
+  iptv_remove(in.id);
+  /* two sent while the app was in the back: both are there */
+  CHECK(iptv_info(1, &in));
+  iptv_remove(in.id);
+  CHECK(iptv_count() == 1 && iptv_from_phone("m3u\nOne\nhttp://one.example/l.m3u") == 1 &&
+        iptv_from_phone("m3u\nTwo\nhttp://two.example/l.m3u") == 1);
+  iptv_tick(0);
+  CHECK(iptv_count() == 3 && iptv_phone_waiting() == 2 && !iptv_phone_news(&in));
+  /* each one's answer is told, once */
+  answer_fetch(404, "");
+  CHECK(iptv_phone_news(&in) == 1 && !strcmp(in.name, "One") && in.state == IPTV_NO_ANSWER);
+  CHECK(!iptv_phone_news(&in) && iptv_phone_waiting() == 1);
+  CHECK(iptv_info(2, &in));
+  iptv_remove(in.id);
+  /* a link written by hand has no http://, and a long name ends with a whole character (21 of three bytes fit) */
+  CHECK(iptv_from_phone("m3u\nN\nword") == 0 && iptv_from_phone("m3u\nN\nword/a.m3u") == 0);
+  CHECK(iptv_from_phone("m3u\na\xe2\x98\x85\xe2\x98\x85\xe2\x98\x85\xe2\x98\x85\xe2\x98\x85\xe2\x98\x85\xe2\x98\x85"
+                        "\xe2\x98\x85\xe2\x98\x85\xe2\x98\x85\xe2\x98\x85\xe2\x98\x85\xe2\x98\x85\xe2\x98\x85"
+                        "\xe2\x98\x85\xe2\x98\x85\xe2\x98\x85\xe2\x98\x85\xe2\x98\x85\xe2\x98\x85\xe2\x98\x85"
+                        "\nbare.example/l.m3u") == 1);
+  iptv_tick(0);
+  CHECK(iptv_info(2, &in) && strlen(in.name) == 61 && !strcmp(lastFetchUrl, "http://bare.example/l.m3u"));
   iptv_remove(in.id);
   CHECK(iptv_from_phone("xtream\nFrom phone\nphone.example:99\nu\np") == 1);
   iptv_tick(0);

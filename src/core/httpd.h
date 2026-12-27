@@ -1,7 +1,7 @@
 /* The phone pages: a tiny HTTP server on the TV's network address, port 8099 (or the next free one), only while a
-   screen has asked for it (15 min after the last ask it goes away). It serves only a few pages behind a random token:
-   the search page (what is typed reaches the app), the TMDB key page, the Trakt id page and the Live TV playlists
-   page. It runs on its own thread; everything here is for the main thread. */
+   screen has asked for it (15 min after the last ask, or the last visit of a phone, it goes away). It serves only a few
+   pages behind a random token: the search page (what is typed reaches the app), the TMDB key page, the Trakt id page
+   and the Live TV playlists page. It runs on its own thread; everything here is for the main thread. */
 #ifndef SB_HTTPD_H
 #define SB_HTTPD_H
 #include <stddef.h>
@@ -11,6 +11,8 @@
 
 /* on (or kept on) for 15 more minutes; the pages take the app's current language. 0 = every port is taken */
 int httpd_start(void);
+/* every frame while a code is on the screen: it works for as long as it can be scanned */
+void httpd_hold(void);
 /* the address to put in a QR: "http://<LAN IP>:<port>/t/<token><suffix>" (suffix "", "/tmdb", "/trakt");
    0 (and "") when the TV has no network address. Starts the server. */
 int httpd_url(const char *suffix, char *out, size_t cap);
@@ -32,6 +34,10 @@ void httpd_set_key_handler(int (*fn)(const char *key));
 /* the Collections page ("/collections"): an export checked and waiting, for the main thread to free; "" = remove them;
  * NULL = nothing */
 char *httpd_take_collections(void);
+/* what was taken is on the disk (1) or not (0). 1: the phone is told; 0: it is not, it left this for the app's return
+ */
+int httpd_collections_done(int saved);
+void httpd_collections_there(int there); /* the TV has some already: the page says that they are replaced */
 /* the same for the Trakt page's Save (the Trakt module): 1 = Trakt accepted the client id */
 void httpd_set_trakt_handler(int (*fn)(const char *key));
 /* the Live TV playlists page's Save ("/iptv"): called on the server thread with what the page sent

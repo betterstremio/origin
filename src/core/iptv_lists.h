@@ -36,6 +36,10 @@ void iptv_refresh_now(void); /* every playlist, now (the "Refresh" row) */
 int iptv_from_phone(const char *body);
 void iptv_phone_ready(void); /* the page may now be opened: its Save is handled */
 unsigned iptv_phone_generation(void); /* bumps when a playlist came in from the phone page */
+/* what became of the playlists the phone sent, each told once: 1 its first answer is in (out->state says which), -1 or
+   -2 it could not be added (as iptv_add_url), 0 nothing new; and how many have no answer yet */
+int iptv_phone_news(IptvInfo *out);
+int iptv_phone_waiting(void);
 /* every frame, main thread: adds what the phone sent, starts the fetches that are due (a playlist is fetched again
    after 12 hours; Live TV on, nothing playing: busy 0). Returns a number that changes when the channels, or the
    playlists themselves, changed: the Live TV tab's rows are made again */
