@@ -673,9 +673,10 @@ static void to_layout(SDL_Window *win, int mx, int my, float *x, float *y) {
 #if SB_TV_IDLE
 /* A TV left alone (webOS, Tizen, Android TV, Apple TV): after 30 s with nothing pressed, no film or trailer, no slide
    coming, no picture on its way and no screensaver, the loop draws every 33 ms instead of every frame, as a Mac window
-   does (#216): the Home that only stands there costs about half the drawing. Any event wakes the wait at once, and a
-   key brings the full rate back on that same frame. Not while the panel's rate is being measured (it times consecutive
-   frames). */
+   does (#216): the Home that only stands there costs about half the drawing. So does a paused film once its controls
+   are gone (player_resting), with the film's own picture on a plane or in the last frame. Any event wakes the wait at
+   once, and a key brings the full rate back on that same frame; so does the film when it goes on by itself (a room, a
+   phone). Not while the panel's rate is being measured (it times consecutive frames). */
 #define TV_IDLE_S 30
 #define TV_IDLE_MS 33
 static int tvHzMeasuring;
@@ -1829,8 +1830,9 @@ int main(int argc, char **argv) {
       int q, w2;
       img_queue_stats(&q, &w2);
       BgtState bs = bgt_state();
-      int deep = app_splash_done && app_idle() > TV_IDLE_S && !player_open() && video_state() == VID_IDLE && !q &&
-                 !w2 && (bs == BGT_OFF || bs == BGT_GONE) && !saver_on() && !board_slides_on() && !tvHzMeasuring;
+      int still = player_open() ? player_resting() : video_state() == VID_IDLE && !board_slides_on();
+      int deep = app_splash_done && app_idle() > TV_IDLE_S && still && !q && !w2 && (bs == BGT_OFF || bs == BGT_GONE) &&
+                 !saver_on() && !tvHzMeasuring;
       if (deep != tvDeep) {
         tvDeep = deep;
         fprintf(stderr, "[pace] %s\n", deep ? "idle for 30 s: a frame every 33 ms" : "idle over: every frame again");
