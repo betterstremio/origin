@@ -5,6 +5,7 @@
 #define SB_TARGET_H
 #define SB_APPLE_MEM_WARNING 1
 #define SB_STATE_MIRROR 1 /* the sign-in and settings are also kept in the app's preferences: Caches can be emptied */
+#define SB_MATCH_RATE 1 /* the TV can follow the film's frame rate (displayrate.m) */
 #define SB_SEARCH_IME 1
 #define SB_NATIVE_KEYBOARD 1 /* the system keyboard types every field, not the drawn one */
 #define SB_UIKIT_KEYBOARD 1 /* ... through SDL's UITextField, given each field's text and kind (keyboard_uikit.m) */

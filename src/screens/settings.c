@@ -17,6 +17,9 @@
 #endif
 #include "screens/board.h"
 #include "platform/plat.h"
+#if SB_MATCH_RATE
+#include "platform/tvos/displayrate.h"
+#endif
 #include "core/keys.h"
 #include "core/i18n.h"
 #include "core/bgtrailer.h"
@@ -1799,7 +1802,10 @@ static void play_layout(void) {
       playS[n++] = playBase[13];
 #if defined(__ANDROID__)
     if (i == 2 && !form_touch())
-      playS[n++] = playBase[14]; /* match the frame rate: Android TV only (a phone's screen does not switch) */
+      playS[n++] = playBase[14]; /* match the frame rate: TVs only (a phone's screen does not switch) */
+#elif SB_MATCH_RATE
+    if (i == 2 && tv_rate_supported())
+      playS[n++] = playBase[14];
 #endif
 #if SB_WEBOS
     if (i == 2)
@@ -2039,7 +2045,13 @@ static void build(void) {
         "on this computer",
         OO, 2, "false");
   set_s(&playBase[14], "matchFrameRate", "Match the film's frame rate",
+#if SB_MATCH_RATE
+        "The TV switches to the film's refresh rate; the screen goes black for a moment. Frame rate matching must be on "
+        "in the Apple TV's own settings too (Video and Audio)",
+        OO, 2, "true");
+#else
         "The TV switches to the film's refresh rate; the screen goes black for a moment", OO, 2, "false");
+#endif
   set_s(&playBase[21], "sleepTimer", "Sleep timer",
         "A button in the player: pause after 15 to 90 minutes, or stop at the end of the episode", OO, 2, "false");
   set_s(&playBase[13], "holdToBoost", "Hold Play/Pause for 2x",
