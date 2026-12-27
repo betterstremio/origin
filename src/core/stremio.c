@@ -247,6 +247,7 @@ int sb_forget_local(void) {
   sb_account_moved(); /* (a library or addon list still on its way must not land in the next account) */
   store_scope_forget("stremio.");
   store_remove("watchHistoryGrant");
+  store_remove("watchHistoryWaiting");
   store_remove(HOMEROWS_KEY);
   store_remove(CATROWS_KEY);
   store_remove("authKey");
