@@ -2730,6 +2730,11 @@ static void key_core(int k, int down, int repeat) {
   if (k == K_OK)
     okDown = down;
   if (player_open()) {
+    if (k == K_BACK && reader_on()) { /* (its controls stay up, so Back would never get past them) */
+      if (down && !repeat)
+        player_reader_back();
+      return;
+    }
     if (!(k == K_OK && repeat && down))
       player_key(k, down);
     return;

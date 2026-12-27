@@ -359,6 +359,17 @@ public class MainActivity extends SDLActivity {
         final String s = new String(b, java.nio.charset.StandardCharsets.UTF_8);
         a.runOnUiThread(() -> a.getWindow().getDecorView().announceForAccessibility(s));
     }
+    /* what is on the screen, for a finger to go over with TalkBack (SbReader, core/reader.c) */
+    private static SbReader reader;
+    public static void uiReaderItems(final byte[] b, final int how) {
+        final MainActivity a = self; if (a == null) return;
+        a.runOnUiThread(() -> {
+            View s = mSurface; if (s == null) return;
+            if (reader == null || reader.host != s) { if (b == null) return; reader = new SbReader(s); }
+            reader.set(b, how);
+        });
+    }
+    static native void nativeReaderDo(int what, int id);
     /* SDL's Java turns ACTION_CANCEL into ordinary lifts: the C side is told first, so a cancel acts on nothing */
     static native void nativeTouchCancel();
     @Override public boolean dispatchTouchEvent(android.view.MotionEvent e) {

@@ -4,6 +4,8 @@
 #include "core/app.h"
 #include "core/form.h"
 #include "core/i18n.h"
+#include "core/reader.h"
+#include "ui/gfx.h"
 #include <SDL2/SDL.h>
 #include <jni.h>
 #include <stdio.h>
@@ -80,7 +82,7 @@ int plat_install_poll(char *msg, int cap) {
 
 /* ---- phones and tablets: MainActivity's ui* methods (each hops to the UI thread itself) ---- */
 static jclass act;
-static jmethodID mOri, mImm, mHap, mSafe, mOpen, mBrG, mBrS, mVoG, mVoS, mGest, mFont, mKbd, mSr, mSay,
+static jmethodID mOri, mImm, mHap, mSafe, mOpen, mBrG, mBrS, mVoG, mVoS, mGest, mFont, mKbd, mSr, mSay, mRead,
     mDownloadNetwork, mDownloadStatus;
 static SDL_atomic_t touchCancelEv; /* the event type, registered once on the app thread (0 not yet, -1 none to be had);
                                       SDL_PushEvent is thread-safe */
@@ -110,10 +112,11 @@ static int act_ready(JNIEnv *e) {
   mKbd = (*e)->GetStaticMethodID(e, act, "uiKeyboardKind", "(I)V");
   mSr = (*e)->GetStaticMethodID(e, act, "uiScreenReader", "()I");
   mSay = (*e)->GetStaticMethodID(e, act, "uiAnnounce", "([B)V");
+  mRead = (*e)->GetStaticMethodID(e, act, "uiReaderItems", "([BI)V");
   mDownloadNetwork = (*e)->GetStaticMethodID(e, act, "uiDownloadNetwork", "(Z)Z");
   mDownloadStatus = (*e)->GetStaticMethodID(e, act, "uiDownloadStatus", "(IZ)Z");
   if (!mOri || !mImm || !mHap || !mSafe || !mOpen || !mBrG || !mBrS || !mVoG || !mVoS || !mGest || !mFont || !mKbd ||
-      !mSr || !mSay || !mDownloadNetwork || !mDownloadStatus) {
+      !mSr || !mSay || !mRead || !mDownloadNetwork || !mDownloadStatus) {
     (*e)->ExceptionClear(e);
     (*e)->DeleteGlobalRef(e, act);
     act = NULL;
@@ -322,6 +325,53 @@ void plat_gesture_insets(int *left, int *top, int *right, int *bottom) {
   }
   if (js)
     (*e)->DeleteLocalRef(e, js);
+}
+/* the list of what is on the screen, for TalkBack (SbReader.java): as text, the places in parts of the surface. Told by
+   the app's thread, which has just made the list; the words are bytes, as in plat_announce */
+void plat_reader_changed(int how) {
+  static ReadItem r[200];
+  static char out[96 * 1024];
+  JNIEnv *e = env();
+  if (!act_ready(e))
+    return;
+  size_t n = 0;
+  if (how) {
+    SDL_Window *win = SDL_GL_GetCurrentWindow();
+    int k = reader_items(r, 200), vx, vy, vw, vh, pw = 0, ph = 0;
+    gfx_viewport(&vx, &vy, &vw, &vh);
+    if (win)
+      SDL_GL_GetDrawableSize(win, &pw, &ph);
+    if (pw < 1 || ph < 1)
+      return;
+    float kx = 10000.0f * vw / SB_W / pw, ky = 10000.0f * vh / SB_H / ph, ox = 10000.0f * vx / pw,
+          oy = 10000.0f * vy / ph;
+    n = (size_t)snprintf(out, sizeof out, "%s\n%s\n", T("More options"), T("Position"));
+    for (int i = 0; i < k && n + sizeof r[0].label + 96 < sizeof out; i++) {
+      n += (size_t)snprintf(out + n, sizeof out - n, "%u %d %d %d %d %d ", r[i].id, r[i].flags, (int)(ox + r[i].x * kx),
+                            (int)(oy + r[i].y * ky), (int)(r[i].w * kx), (int)(r[i].h * ky));
+      size_t at = n;
+      n += (size_t)snprintf(out + n, sizeof out - n, "%s", r[i].label);
+      for (; at < n; at++)
+        if (out[at] == '\n' || out[at] == '\r')
+          out[at] = ' '; /* (a source's words have several lines; here a line is an item) */
+      out[n++] = '\n';
+    }
+  }
+  jbyteArray a = how ? (*e)->NewByteArray(e, (jsize)n) : NULL;
+  if (a)
+    (*e)->SetByteArrayRegion(e, a, 0, (jsize)n, (const jbyte *)out);
+  if ((a || !how) && !(*e)->ExceptionCheck(e))
+    (*e)->CallStaticVoidMethod(e, act, mRead, a, (jint)how);
+  if ((*e)->ExceptionCheck(e))
+    (*e)->ExceptionClear(e);
+  if (a)
+    (*e)->DeleteLocalRef(e, a);
+}
+/* what the person did with an item, on the UI thread: the app does it before its next frame */
+JNIEXPORT void JNICALL Java_tv_stremioorigin_app_MainActivity_nativeReaderDo(JNIEnv *e, jclass c, jint what, jint id) {
+  (void)e;
+  (void)c;
+  reader_do((int)what, (unsigned)id, 0);
 }
 /* MainActivity.dispatchTouchEvent calls this on the UI thread before SDL turns an ACTION_CANCEL into lifts */
 JNIEXPORT void JNICALL Java_tv_stremioorigin_app_MainActivity_nativeTouchCancel(JNIEnv *e, jclass c) {
