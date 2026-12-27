@@ -1090,7 +1090,8 @@ static void tick(float dt) {
       S.holding = 0;
     else if (app_hold_k(S.holdAt) >= 1) {
       S.holding = 0;
-      info_open();
+      if (app_ok_down()) /* (let go while the app was in the back: nothing) */
+        info_open();
     } else if (!app_ok_down()) {
       S.holding = 0;
       play(S.idx);
