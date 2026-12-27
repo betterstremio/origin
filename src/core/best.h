@@ -60,6 +60,7 @@ typedef struct {
   const Stream *s;
   double sc, need, cap;
   int mute, res, weak, sized, tier, rank, place, noPicture;
+  int avoid; /* its text has one of the words to avoid */
   double mb; /* its size in MB, 0 when it is not known */
   char sum[192];
 } BestRate; /* mute: its text names only DTS / TrueHD and this TV can't decode it; res: the resolution read from its
@@ -86,6 +87,7 @@ const Stream *best_pick_l(const Stream *const *list, int n, double durMin, const
                           const BestLangs *langs);
 /* ---- the ranking order (Settings > Playback > Automatic pick) ---- */
 enum { BEST_C_LANG, BEST_C_RES, BEST_C_QUALITY, BEST_C_SIZE, BEST_C_DIRECT, BEST_C_ADDON, BEST_C_N };
+#define BEST_AVOID_MAX 160
 typedef struct {
   int picture; /* 1: the score of the web app (the default); 0: by the criteria below, in that order */
   int n, c[BEST_C_N]; /* the criteria (BEST_C_*), most important first, each once */
@@ -100,6 +102,8 @@ typedef struct {
   int res;
   unsigned qmask;
   int stype;
+  char avoid[BEST_AVOID_MAX]; /* words, with commas between them: a stream that has one of them is only played when
+                                 nothing else is found; "": none */
   int maxGB; /* a file larger than this is only played when nothing else is found, the smallest first; 0: no limit */
 } BestOrder;
 enum { BEST_K_DEBRID, BEST_K_DIRECT, BEST_K_P2P };
@@ -113,7 +117,8 @@ int best_stype_parse(const char *v); /* "prefStreamType" (both, debrid, p2p, dir
 #define BEST_Q_WEB 4u
 #define BEST_Q_HDTV 8u
 /* the preferences from the store: "prefRes" auto|2160|1080|720, "prefQuality" comma list of the ticked remux,bluray,
-   web,hdtv (unset or empty: all), "prefStreamType" (see best_stype_parse), "prefMaxGB" a number (0 or unset: no limit).
+   web,hdtv (unset or empty: all), "prefStreamType" (see best_stype_parse), "prefMaxGB" a number (0 or unset: no limit),
+   "prefAvoid" words with commas between them.
    Each reads the store (the pure test build: the order best_set_order gave) */
 int best_pref_res(void); /* the effective ceiling in p (min of the TV's panel and prefRes); 0 when prefRes is auto */
 unsigned best_pref_quality_mask(void); /* the ticked types as BEST_Q_* bits (all four when none is set) */

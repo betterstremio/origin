@@ -985,6 +985,38 @@ const char *best_source_of(const char *label) {
   static const char *const N[] = { "", "HDTV", "WEB", "Blu-ray", "REMUX" };
   return N[quality_rank(t)];
 }
+static void one_space(char *s) { /* runs of spaces as one, none at the ends */
+  char *o = s;
+  for (const char *p = s; *p; p++)
+    if (*p != ' ' || (o > s && o[-1] != ' '))
+      *o++ = *p;
+  while (o > s && o[-1] == ' ')
+    o--;
+  *o = 0;
+}
+/* l (lowercased, its separators blanked) has one of the words, or runs of words, between list's commas: whole ones, in
+   any case, "x265-ABC" as "x265 abc" */
+static int has_avoided(const char *l, const char *list) {
+  char t[2048], w[BEST_AVOID_MAX];
+  snprintf(t, sizeof t, "%s", l);
+  one_space(t);
+  lower(list, w, sizeof w);
+  blank(w, "._-[]()");
+  static const char *const COMMA[] = { "\xd8\x8c", "\xef\xbc\x8c", "\xe3\x80\x81", ";" }; /* the other keyboards' */
+  for (unsigned i = 0; i < sizeof COMMA / sizeof *COMMA; i++)
+    for (char *p = w; (p = strstr(p, COMMA[i]));) {
+      memset(p, ' ', strlen(COMMA[i]));
+      *p = ',';
+    }
+  for (char *p = w, *next; p; p = next) {
+    if ((next = strchr(p, ',')))
+      *next++ = 0;
+    one_space(p);
+    if (*p && has_word(t, p))
+      return 1;
+  }
+  return 0;
+}
 static int rate(const Stream *s, const TvCaps *c, double mbps, double dur, BestRate *o, int *resOut) {
   char t[2048], l[2048];
   best_stream_info(s, t, sizeof t);
@@ -1093,6 +1125,7 @@ static int rate(const Stream *s, const TvCaps *c, double mbps, double dur, BestR
   o->noPicture = has_word(l, "av1") && !c->av1;
   o->sized = mb > 0;
   o->mb = mb;
+  o->avoid = curOrd && curOrd->avoid[0] && has_avoided(l, curOrd->avoid);
   o->tier = curLangs ? tier_of(s, t, l, NULL, NULL) : -1;
   o->rank = qrank;
   o->place = 0;
@@ -1207,6 +1240,8 @@ static int pref_cmp(const BestRate *a, const BestRate *b, const BestOrder *ord, 
 static int better_rate(const BestRate *candidate, const BestRate *best, const BestOrder *ord) {
   if (!best->s)
     return 1;
+  if (candidate->avoid != best->avoid)
+    return !candidate->avoid;
   int fits = fits_line(candidate);
   int bestFits = fits_line(best);
   if (fits != bestFits)
@@ -1341,6 +1376,8 @@ static int better_ord(const BestRate *candidate, const BestRate *best, const Bes
   int fits = fits_line(candidate);
   int bestFits = fits_line(best);
   int langFirst = ord->n > 0 && ord->c[0] == BEST_C_LANG;
+  if (!langFirst && candidate->avoid != best->avoid)
+    return !candidate->avoid;
   if (!langFirst && fits != bestFits)
     return fits;
   if (!langFirst) {
@@ -1362,6 +1399,8 @@ static int better_ord(const BestRate *candidate, const BestRate *best, const Bes
     if (d)
       return d > 0;
     if (i == 0 && langFirst) {
+      if (candidate->avoid != best->avoid)
+        return !candidate->avoid;
       if (fits != bestFits)
         return fits;
       int pd = pref_cmp(candidate, best, ord, 0);
@@ -1598,7 +1637,7 @@ int best_langs_eq(const BestLangs *a, const BestLangs *b) {
 static int ideal_ord(const BestRate *r, const TvCaps *c, double mbps, const BestLangs *langs, const BestOrder *ord) {
   if (!r || !r->s || !c || !isfinite(mbps) || mbps <= 0)
     return 0;
-  if (r->res != ceiling_of(c, ord) || r->s->p2p || !qok_of(r, qmask_of(ord)) || too_large(r, ord))
+  if (r->res != ceiling_of(c, ord) || r->s->p2p || !qok_of(r, qmask_of(ord)) || too_large(r, ord) || r->avoid)
     return 0; /* (the user's ceiling is the "panel" here) */
   if (stype_first(ord) && kind_rank(ord, r->s) != 2)
     return 0; /* another kind of stream is wanted first (with P2P first nothing is ever ideal): a later one may be it */
@@ -1896,6 +1935,7 @@ static void best_prefs_read(BestOrder *o) {
   o->qmask = m == 15u ? 0 : m; /* none (or all) ticked: no effect */
   int gb = atoi(store_get("prefMaxGB", "0"));
   o->maxGB = gb > 0 ? gb : 0;
+  snprintf(o->avoid, sizeof o->avoid, "%s", store_get("prefAvoid", ""));
 }
 void best_order_load(BestOrder *o) {
   best_order_for(store_get("autoBestRank", "picture"), store_get("autoBestOrder", ""), o);
