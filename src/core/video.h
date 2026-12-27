@@ -6,8 +6,9 @@
 typedef enum { VID_IDLE = 0, VID_LOADING, VID_PLAYING, VID_PAUSED, VID_BUFFERING, VID_ENDED, VID_ERROR } VidState;
 typedef struct {
   char lang[16], name[64], codec[16];
-  int idx, forced, channels;
-} VidTrack; /* codec: as the platform names it ("dts", "ac3", "eac3"...), "" unknown */
+  int idx, forced, channels, sdh;
+} VidTrack; /* codec: as the platform names it ("dts", "ac3", "eac3"...), "" unknown; sdh: marked in the file as for
+               the deaf and hard of hearing (0 when the platform cannot tell) */
 int video_init(const char *appId);
 void video_load(const char *url); /* starts loading and playing */
 /* how far the next loads read ahead, in seconds (0: the player's standard); only a desktop's player takes it (#44) */

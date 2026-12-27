@@ -2085,13 +2085,35 @@ static void auto_external(int list, const SubEntry *e, const char *why) {
   set_ext_sub(list,e,1);
   sync_auto_arm();
 }
+/* Settings > Subtitles > "Subtitles for the hard of hearing" */
+static int sdh_mode(void) {
+  const char *v = store_get("subsSdh", "any");
+  return !strcmp(v, "prefer") ? SDH_PREFER : !strcmp(v, "avoid") ? SDH_AVOID : SDH_ANY;
+}
+static int entry_off(const SubEntry *e) {
+  return sdh_off(sub_name_sdh(e->label, e->lang) || sub_name_sdh(e->rel, e->lang), sdh_mode());
+}
+/* the first of a list in this language, one as asked about SDH before the others; -1 */
+static int auto_first(const SubEntry *l, int n, const char *w) {
+  int best = -1;
+  for (int i = 0; i < n; i++)
+    if (auto_candidate(&l[i], w)) {
+      if (!entry_off(&l[i]))
+        return i;
+      if (best < 0)
+        best = i;
+    }
+  return best;
+}
 /* the preferred add-on's track in this language, when it has one */
 static int auto_preferred(const char *w) {
   int preferred = -1;
   for (int i = 0; i < P.nAdx; i++)
-    if (P.adx[i].preferred && auto_candidate(&P.adx[i], w) &&
-        (preferred < 0 || P.adx[i].preferred < P.adx[preferred].preferred))
-      preferred = i;
+    if (P.adx[i].preferred && auto_candidate(&P.adx[i], w)) {
+      int d = preferred < 0 ? -1 : entry_off(&P.adx[i]) - entry_off(&P.adx[preferred]);
+      if (d < 0 || (!d && P.adx[i].preferred < P.adx[preferred].preferred))
+        preferred = i;
+    }
   if (preferred < 0)
     return 0;
   auto_external(2, &P.adx[preferred], "preferred add-on");
@@ -2197,7 +2219,7 @@ static void auto_sub(void) {
   /* "Subtitles in the file first": the file's own track in the language wins over any add-on */
   int fileFirst = !strcmp(store_get("subsFileFirst", "false"), "true");
   if (fileFirst) {
-    const VidTrack *track = file_first_track(P.emb, P.nEmb, want);
+    const VidTrack *track = file_first_track(P.emb, P.nEmb, want, sdh_mode());
     if (track) {
       set_emb_sub(track->idx, SUB_AUTO_PICKED);
       return;
@@ -2211,7 +2233,7 @@ static void auto_sub(void) {
     if (P.subMode == SUB_INTERIM)
       return;
     if (!fileFirst) {
-      const VidTrack *track = find_embedded_sub(P.emb, P.nEmb, w);
+      const VidTrack *track = find_embedded_sub(P.emb, P.nEmb, w, sdh_mode());
       if (track) {
         int interim = P.adxUsePreference && (P.adxPreferredPending || P.adxRetryAt);
         fprintf(stderr, "[subs] auto: %s -> embedded/%s\n",
@@ -2224,18 +2246,17 @@ static void auto_sub(void) {
     }
     if (P.adxUsePreference && (P.adxPreferredPending || (P.extLoading && !P.extRetryAt && !P.nExt)))
       return;
-    for (int i = 0; i < P.nExt; i++)
-      if (auto_candidate(&P.ext[i], w)) {
-        auto_external(1,&P.ext[i],"external language match");
-        return;
-      }
+    int at = auto_first(P.ext, P.nExt, w);
+    if (at >= 0) {
+      auto_external(1, &P.ext[at], "external language match");
+      return;
+    }
     if (P.adxUsePreference && P.adxLoading && !P.adxRetryAt)
       return;
-    for (int i = 0; i < P.nAdx; i++)
-      if (auto_candidate(&P.adx[i], w)) {
-        auto_external(2,&P.adx[i],"add-on language match");
-        return;
-      }
+    if ((at = auto_first(P.adx, P.nAdx, w)) >= 0) {
+      auto_external(2, &P.adx[at], "add-on language match");
+      return;
+    }
     /* Pending lists can still supply the exact regional match. */
     if ((P.adxLoading && !P.adxRetryAt) || (P.extLoading && !P.extRetryAt))
       return;
@@ -2461,6 +2482,11 @@ static void load_emb_tracks(void) {
       snprintf(v->name, sizeof v->name, "%s", t[i].name);
       v->idx = t[i].n;
       v->forced = t[i].forced;
+      v->sdh = t[i].sdh;
+      if (v->sdh && !sub_name_sdh(v->name, v->lang)) { /* only marked so: said in the list too */
+        size_t l = strlen(v->name);
+        snprintf(v->name + l, sizeof v->name - l, l ? " (SDH)" : "SDH");
+      }
     }
     P.nEmb = k;
     P.embKnown = 1;

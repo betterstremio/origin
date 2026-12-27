@@ -1057,6 +1057,7 @@ static void take_tracks(const mpv_node *n) {
     snprintf(t->name, sizeof t->name, "%s", title ? title : lang ? lang : "");
     snprintf(t->codec, sizeof t->codec, "%s", codec_name(node_str(m, "codec")));
     t->forced = (int)node_int(m, "forced", 0);
+    t->sdh = (int)node_int(m, "hearing-impaired", 0);
     t->channels = (int)node_int(m, "demux-channel-count", 0);
     if (au) {
       t->idx = nA;
