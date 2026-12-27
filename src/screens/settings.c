@@ -589,6 +589,7 @@ static struct {
   Tween catsY, optsY, pickY, pkA, pkX, loA;
   double enterAt, optsAt, pickAt, keysAt;
   int optsDir, keysZone;
+  int keysHint; /* HINT_*: what the keys do on the row in focus */
   /* the layout (measured when something changes, never per frame) */
   int dirty;
   float catY[NCAT], grpY[NCAT], catsH;
@@ -2355,6 +2356,21 @@ static const char *cur_val(const Setting *o) {
 }
 static int is_switch(const Setting *o) {
   return !o->action && !o->info && o->nopts == 2 && !strcmp(o->opts[0].v, "true") && !strcmp(o->opts[1].v, "false");
+}
+/* what the keys do on the row in focus: the hints at the bottom say no more than that */
+enum { HINT_VALUES, HINT_LIST, HINT_SWITCH, HINT_OPEN, HINT_DO, HINT_NONE };
+static int row_hint(void) {
+  if (wnBtn && cats[S.cat].opts == supS)
+    return HINT_OPEN; /* What's new */
+  if (S.idx < 0 || S.idx >= cats[S.cat].n)
+    return HINT_NONE;
+  const Setting *o = &cats[S.cat].opts[S.idx];
+  if (o->off || o->info)
+    return HINT_NONE;
+  if (!strcmp(o->k, "autoBestOrder") || !strcmp(o->k, "autoAddonOrder") || rows_order_row(o) || is_ticks(o) ||
+      rows_ticks_row(o) || is_from_ticks(o) || !strcmp(o->k, "uiLang") || is_track_language(o) || is_font_row(o))
+    return HINT_LIST;
+  return o->action ? HINT_DO : is_switch(o) ? HINT_SWITCH : HINT_VALUES;
 }
 static const char *val_text(const Setting *o, char *buf, size_t cap) {
   if (o->off)
@@ -4310,8 +4326,9 @@ static void tick(float dt) {
     tween_tick(&S.ra[i].dy, dt);
   }
   {
-    int kz = S.zone + (best_speed_busy() ? 10 : 0);
-    if (kz != S.keysZone) {
+    int kz = S.zone + (best_speed_busy() ? 10 : 0), kh = S.zone == 1 ? row_hint() : S.keysHint;
+    if (kz != S.keysZone || kh != S.keysHint) {
+      S.keysHint = kh;
       S.keysZone = kz;
       S.keysAt = app_now();
     }
@@ -5624,7 +5641,7 @@ static void draw(void) {
     if (S.zone == 0) {
       ks[n].k = K_OK;
       ks[n].k2 = 0;
-      ks[n++].l = T("Open");
+      ks[n++].l = T(cats[S.cat].out ? "Select" : "Open");
       ks[n].k = K_BACK;
       ks[n].k2 = 0;
       ks[n++].l = T("Leave settings");
@@ -5633,12 +5650,17 @@ static void draw(void) {
       ks[n].k2 = 0;
       ks[n++].l = T("Stop the test");
     } else if (S.zone == 1) {
-      ks[n].k = K_LEFT;
-      ks[n].k2 = K_RIGHT;
-      ks[n++].l = T("Change");
-      ks[n].k = K_OK;
-      ks[n].k2 = 0;
-      ks[n++].l = T("All choices");
+      int h = S.keysHint;
+      if (h == HINT_VALUES) {
+        ks[n].k = K_LEFT;
+        ks[n].k2 = K_RIGHT;
+        ks[n++].l = T("Change");
+      }
+      if (h != HINT_NONE) {
+        ks[n].k = K_OK;
+        ks[n].k2 = 0;
+        ks[n++].l = T(h == HINT_DO ? "Select" : h == HINT_OPEN ? "Open" : h == HINT_SWITCH ? "Change" : "All choices");
+      }
       ks[n].k = K_BACK;
       ks[n].k2 = 0;
       ks[n++].l = T("Go to the categories");
