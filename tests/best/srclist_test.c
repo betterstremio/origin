@@ -120,6 +120,27 @@ int main(void) {
     keep[i] ? i < 60 ? k4++ : hd++ : 0;
   CHECK(k4 + hd == 10 && k4 >= 4 && hd >= 5 && keep[99] && keep[0], "share: %d in 4K, %d in 1080p", k4, hd);
 
+  /* the filter: all, one addon by its place, one resolution of every addon */
+  Part mix[] = { { 3, "2160p" }, { 4, "1440p" }, { 5, "1080p" }, { 1, "cam" } };
+  s = answer(mix, 4, &n);
+  srclist_take(&l, s, n, SRCLIST_MAX, 110, &none, 0, 0);
+  CHECK(srclist_passing(&l, 2, -1) == 13 && srclist_passing(&l, 2, 2) == 13 && !srclist_passing(&l, 2, 1),
+        "all, this addon, another one");
+  CHECK(srclist_passing(&l, 2, SRC_BY_RES + SRC_RES_4K) == 3 && srclist_passing(&l, 7, SRC_BY_RES + SRC_RES_1080) == 9,
+        "4K: %d, 1080p with 1440p: %d", srclist_passing(&l, 2, SRC_BY_RES + SRC_RES_4K),
+        srclist_passing(&l, 7, SRC_BY_RES + SRC_RES_1080));
+  CHECK(!src_filter_res(-1) && !src_filter_res(5) && src_filter_res(SRC_BY_RES + SRC_RES_720) == SRC_RES_720,
+        "kinds of filter");
+
+  /* which resolutions are offered: the sharpest first, none when there is nothing to tell apart, the one in use stays
+   */
+  int out[SRC_RES_N], f1[SRC_RES_N] = { 1, 0, 2, 9, 3 }, f2[SRC_RES_N] = { 0, 0, 0, 9, 0 }, f3[SRC_RES_N] = { 0 };
+  CHECK(src_res_filters(f1, -1, out) == 3 && out[0] == SRC_BY_RES + SRC_RES_4K && out[1] == SRC_BY_RES + SRC_RES_1080 &&
+            out[2] == SRC_BY_RES + SRC_RES_720,
+        "three offered");
+  CHECK(!src_res_filters(f2, -1, out) && !src_res_filters(f3, 1, out), "one kind, or nothing: none offered");
+  CHECK(src_res_filters(f3, SRC_BY_RES + SRC_RES_720, out) == 1 && out[0] == SRC_BY_RES + SRC_RES_720, "in use: stays");
+
   srclist_free(&l);
   CHECK(!l.src && !l.n, "freed");
   printf(fails ? "%d failed\n" : "all passed\n", fails);

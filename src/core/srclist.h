@@ -5,6 +5,10 @@
 #include "core/best.h"
 #include "core/stremio.h"
 
+/* what a stream's picture is, by its words (1440p counts as 1080p: both suit the same screens) */
+enum { SRC_RES_UNKNOWN, SRC_RES_SD, SRC_RES_720, SRC_RES_1080, SRC_RES_4K, SRC_RES_N };
+/* the lists' filter: -1 all, an addon's place, or one of these resolutions, SRC_BY_RES + SRC_RES_… */
+#define SRC_BY_RES 1000
 #define SRCLIST_MAX 150 /* streams kept of one addon: a TV's list has no more rows (a Stream is 7 KB) */
 typedef struct {
   Stream *src; /* the ones kept, in the order the addon sent them. They stay where they are until srclist_free */
@@ -29,6 +33,17 @@ void srclist_rows(SrcList *l, const BestLangs *langs, int showAll, int asSent);
 /* which of the listed rows to show where there is room for fewer (keep has l->n places) */
 void srclist_share(const SrcList *l, int room, int must, unsigned char *keep);
 void srclist_free(SrcList *l);
+/* the resolution a filter asks for, 0 when it is another kind of filter */
+static inline int src_filter_res(int filter) {
+  return filter >= SRC_BY_RES ? filter - SRC_BY_RES : SRC_RES_UNKNOWN;
+}
+/* whether listed row i of the addon in place g passes the filter, and how many of them do */
+int srclist_pass(const SrcList *l, int g, int i, int filter);
+int srclist_passing(const SrcList *l, int g, int filter);
+const char *src_res_name(int res);
+/* the resolution filters worth offering for what was found, the sharpest first: none unless there are two kinds to tell
+   apart; the one in use stays. found: the listed streams of each resolution. How many were put in out */
+int src_res_filters(const int found[SRC_RES_N], int filter, int out[SRC_RES_N]);
 static inline const Stream *srclist_at(const SrcList *l, int i) {
   return &l->src[l->row[i]];
 }

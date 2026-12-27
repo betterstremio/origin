@@ -66,7 +66,7 @@ static struct {
   char key[160];
   char type[16], id[64], vid[80], title[256], ep[400];
   int filter, chipIdx;
-  int chips[MAXG + 1];
+  int chips[MAXG + 1 + SRC_RES_N]; /* what each tab shows: see SRC_BY_RES */
   int nchips;
   QT chipsX;
   const Stream *items[MAXITEMS];
@@ -105,8 +105,8 @@ static struct {
    * total */
   char nm[MAXITEMS][600];
   int total, chipsLaid;
-  char chLbl[MAXG + 1][120], chCnt[MAXG + 1][40];
-  float chW[MAXG + 1];
+  char chLbl[MAXG + 1 + SRC_RES_N][120], chCnt[MAXG + 1 + SRC_RES_N][40];
+  float chW[MAXG + 1 + SRC_RES_N];
   unsigned chLg;
   BestLangs langs; /* this title's audio languages, for the order and the best pick */
   unsigned langVer;
@@ -143,6 +143,16 @@ static void groups_clear(void) {
   S.ng = 0;
   count_redo();
 }
+/* the listed streams of each resolution, of all the addons */
+static void res_found(int found[SRC_RES_N]) {
+  for (int r = 0; r < SRC_RES_N; r++) {
+    found[r] = 0;
+    for (int g = 0; g < S.ng; g++)
+      if (!S.groups[g].resume)
+        for (int i = 0; i < S.groups[g].l.n; i++)
+          found[r] += S.groups[g].l.res[S.groups[g].l.row[i]] == r;
+  }
+}
 static void render_chips(void) {
   S.chipsLaid = 0;
   int curG = S.chipIdx < S.nchips ? S.chips[S.chipIdx] : -1;
@@ -151,11 +161,18 @@ static void render_chips(void) {
   for (int g = 0; g < S.ng; g++)
     if (S.groups[g].l.n && !S.groups[g].resume)
       S.chips[S.nchips++] = g;
+  int found[SRC_RES_N];
+  res_found(found);
+  S.nchips += src_res_filters(found, S.filter, S.chips + S.nchips);
   int k = 0;
   for (int i = 0; i < S.nchips; i++)
     if (S.chips[i] == curG)
       k = i;
   S.chipIdx = k;
+}
+/* the list shows one addon's streams only */
+static int one_addon(void) {
+  return S.filter >= 0 && !src_filter_res(S.filter);
 }
 static int was_seen(const Stream *s) {
   for (int i = 0; i < S.nseen; i++)
@@ -164,6 +181,14 @@ static int was_seen(const Stream *s) {
   return 0;
 }
 static void rebuild(void) {
+  if (!S.loading && src_filter_res(S.filter)) { /* asked again, nobody has that resolution now: all of them */
+    int found[SRC_RES_N];
+    res_found(found);
+    if (!found[src_filter_res(S.filter)]) {
+      S.filter = -1;
+      render_chips();
+    }
+  }
   const Stream *sel = S.idx < S.n ? S.items[S.idx] : NULL;
   int selKind = S.idx < S.n ? S.kind[S.idx] : 0;
   double now = app_now();
@@ -174,36 +199,42 @@ static void rebuild(void) {
      only under their tabs, #18) */
   int take[MAXG];
   const Stream *keep = selKind == R_PLAIN ? sel : NULL;
-  int sum = 0, room = MAXITEMS - 1;
-  for (int g = 0; g < S.ng; g++)
-    sum += take[g] = S.groups[g].l.n;
-  if (S.filter < 0 && sum > room) {
+  int sum = 0, room = MAXITEMS - 1, has[MAXG];
+  for (int g = 0; g < S.ng; g++) {
+    has[g] = S.groups[g].resume && S.filter >= 0 ? 0 : srclist_passing(&S.groups[g].l, g, S.filter);
+    sum += take[g] = has[g];
+  }
+  if (sum > room) {
     int q = 0, t = 0;
     for (;; q++) {
       int u = 0;
       for (int g = 0; g < S.ng; g++)
-        u += S.groups[g].l.n < q + 1 ? S.groups[g].l.n : q + 1;
+        u += has[g] < q + 1 ? has[g] : q + 1;
       if (u > room)
         break;
       t = u;
     }
     for (int g = 0; g < S.ng; g++) {
-      take[g] = S.groups[g].l.n < q ? S.groups[g].l.n : q;
-      if (t < room && S.groups[g].l.n > take[g])
+      take[g] = has[g] < q ? has[g] : q;
+      if (t < room && has[g] > take[g])
         take[g]++, t++;
     }
   }
   for (int g = 0; g < S.ng && n < MAXITEMS - 1; g++) {
     const SrcList *l = &S.groups[g].l;
     S.groups[g].shown = 0;
-    if (!l->n || (S.filter >= 0 && g != S.filter))
+    if (!has[g])
       continue;
     unsigned char some[SRCLIST_MAX];
     int must = -1;
     for (int i = 0; keep && i < l->n; i++)
       if (srclist_at(l, i) == keep)
         must = i;
-    srclist_share(l, take[g], must, some);
+    if (src_filter_res(S.filter)) { /* (one resolution: the first ones, as there is nothing to share out) */
+      for (int i = 0, left = take[g]; i < l->n; i++)
+        some[i] = srclist_pass(l, g, i, S.filter) && left-- > 0;
+    } else
+      srclist_share(l, take[g], must, some);
     for (int i = 0; i < l->n && n < MAXITEMS - 1; i++) {
       const Stream *s = srclist_at(l, i);
       if (!some[i])
@@ -885,7 +916,7 @@ static void layout(void) {
   for (int i = 0; i < S.n; i++) {
     int g = S.itemGroup[i];
     S.headY[i] = -1;
-    if (S.filter < 0 && S.kind[i] == R_PLAIN && g != lastG) {
+    if (!one_addon() && S.kind[i] == R_PLAIN && g != lastG) {
       S.headY[i] = y;
       y += head_h();
     }
@@ -1023,6 +1054,11 @@ static void chip_text(int i, char *lbl, size_t lc, char *cnt, size_t cc) {
   if (g < 0) {
     snprintf(lbl, lc, "%s", T("All"));
     snprintf(cnt, cc, "%d", count());
+  } else if (src_filter_res(g)) {
+    int found[SRC_RES_N];
+    res_found(found);
+    snprintf(lbl, lc, "%s", src_res_name(src_filter_res(g)));
+    snprintf(cnt, cc, "%d", found[src_filter_res(g)]);
   } else {
     snprintf(lbl, lc, "%s", S.groups[g].name);
     count_text(&S.groups[g].l, S.groups[g].l.n, cnt, cc);
@@ -1030,7 +1066,7 @@ static void chip_text(int i, char *lbl, size_t lc, char *cnt, size_t cc) {
 }
 static void draw_chip_row(float x0, float y, int rtl) {
   float x = 0;
-  float xs[MAXG + 1], *ws = S.chW;
+  float xs[MAXG + 1 + SRC_RES_N], *ws = S.chW;
   if (!S.chipsLaid || S.chLg != i18n_gen()) {
     S.chipsLaid = 1;
     S.chLg = i18n_gen();
@@ -1247,7 +1283,7 @@ static void draw(void) {
   gfx_offset_push(0, CLIP_Y + LIST_PAD + S.listY.v); /* (room at the sides for a held row's line too) */
   if (S.msgA.v > 0.001f && !S.n) {
     int silent = S.filter < 0 && !emptyNote[0] ? S.missed.n : 0; /* nobody answered is not "nothing found" */
-    const char *m = S.filter >= 0            ? T("No streams from this provider yet…")
+    const char *m = one_addon()              ? T("No streams from this provider yet…")
                     : emptyNote[0]           ? emptyNote
                     : silent && S.missed.all ? T("Your addons did not answer")
                                              : T("No streams found.");

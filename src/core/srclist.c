@@ -3,23 +3,15 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum {
-  RES_UNKNOWN,
-  RES_SD,
-  RES_720,
-  RES_1080,
-  RES_4K,
-  RES_N
-}; /* (1440p counts as 1080p: both suit the same screens) */
 static signed char res_class(const Stream *s) {
   char t[2048];
   best_stream_info(s, t, sizeof t);
   const char *r = best_res_of(t);
-  return (signed char)(!strcmp(r, "4K")                             ? RES_4K
-                       : !strcmp(r, "1080p") || !strcmp(r, "1440p") ? RES_1080
-                       : !strcmp(r, "720p")                         ? RES_720
-                       : !strcmp(r, "SD")                           ? RES_SD
-                                                                    : RES_UNKNOWN);
+  return (signed char)(!strcmp(r, "4K")                             ? SRC_RES_4K
+                       : !strcmp(r, "1080p") || !strcmp(r, "1440p") ? SRC_RES_1080
+                       : !strcmp(r, "720p")                         ? SRC_RES_720
+                       : !strcmp(r, "SD")                           ? SRC_RES_SD
+                                                                    : SRC_RES_UNKNOWN);
 }
 static signed char tier_of(const Stream *s, const BestLangs *langs, int showAll, int asSent) {
   int t = best_src_tier(s, langs, showAll);
@@ -32,12 +24,12 @@ void srclist_keep(const signed char *tier, const signed char *res, int n, int ro
     room--;
   }
   for (int t = 0; t <= BEST_TIER_HIDDEN && room > 0; t++) {
-    int have[RES_N] = { 0 }, take[RES_N] = { 0 }, sum = 0;
+    int have[SRC_RES_N] = { 0 }, take[SRC_RES_N] = { 0 }, sum = 0;
     for (int i = 0; i < n; i++)
       if (tier[i] == t && !keep[i])
         have[res[i]]++, sum++;
     for (int left = sum < room ? sum : room; left > 0;)
-      for (int r = RES_N - 1; r >= 0 && left > 0; r--)
+      for (int r = SRC_RES_N - 1; r >= 0 && left > 0; r--)
         if (take[r] < have[r])
           take[r]++, left--, room--;
     for (int i = 0; i < n; i++)
@@ -120,4 +112,26 @@ void srclist_share(const SrcList *l, int room, int must, unsigned char *keep) {
 void srclist_free(SrcList *l) {
   free(l->src);
   memset(l, 0, sizeof *l);
+}
+int srclist_pass(const SrcList *l, int g, int i, int filter) {
+  int r = src_filter_res(filter);
+  return r ? l->res[l->row[i]] == r : filter < 0 || g == filter;
+}
+int srclist_passing(const SrcList *l, int g, int filter) {
+  int n = 0;
+  for (int i = 0; i < l->n; i++)
+    n += srclist_pass(l, g, i, filter);
+  return n;
+}
+const char *src_res_name(int res) {
+  return res == SRC_RES_4K ? "4K" : res == SRC_RES_1080 ? "1080p" : res == SRC_RES_720 ? "720p" : "SD";
+}
+int src_res_filters(const int found[SRC_RES_N], int filter, int out[SRC_RES_N]) {
+  int kinds = 0, n = 0;
+  for (int r = SRC_RES_UNKNOWN; r < SRC_RES_N; r++)
+    kinds += found[r] > 0;
+  for (int r = SRC_RES_4K; r > SRC_RES_UNKNOWN; r--)
+    if ((kinds > 1 && found[r]) || src_filter_res(filter) == r)
+      out[n++] = SRC_BY_RES + r;
+  return n;
 }

@@ -50,7 +50,8 @@ static struct {
   unsigned resumeVer; /* sb_resume_version() when S.resume was read */
   const Stream *items[MAXI];
   int kind[MAXI], group[MAXI], n;
-  int filter;
+  int filter; /* see SRC_BY_RES */
+  int resN[SRC_RES_N]; /* the listed streams of each resolution, of all the addons */
   char bestSum[192], bestBadge[192]; /* bestBadge: "Hindi · 1080p · Blu-ray · Debrid" */
   Scroller list, chips;
   BestLangs langs; /* this title's audio languages */
@@ -100,8 +101,14 @@ static void tags_read(void) {
 static void rebuild(void) {
   int n = 0;
   S.hidden = 0;
-  for (int g = 0; g < S.ng; g++)
+  memset(S.resN, 0, sizeof S.resN);
+  for (int g = 0; g < S.ng; g++) {
     S.hidden += srclist_hidden(&S.g[g].l);
+    for (int i = 0; i < S.g[g].l.n; i++)
+      S.resN[S.g[g].l.res[S.g[g].l.row[i]]]++;
+  }
+  if (!S.loading && src_filter_res(S.filter) && !S.resN[src_filter_res(S.filter)])
+    S.filter = -1; /* asked again, nobody has that resolution now: all of them */
   if (S.hasResume && S.filter < 0) {
     S.items[n] = &S.resume;
     S.kind[n] = R_RESUME;
@@ -114,11 +121,12 @@ static void rebuild(void) {
     int m = 0;
     double dur = best_dur(sb_meta_cached(S.type, S.id), S.type);
     for (int g = 0; g < S.ng; g++) {
-      if (S.filter >= 0 && g != S.filter)
-        continue;
-      for (int i = 0; i < S.g[g].l.n && m < MAXI - 2; i++, m++) {
+      for (int i = 0; i < S.g[g].l.n && m < MAXI - 2; i++) {
+        if (!srclist_pass(&S.g[g].l, g, i, S.filter))
+          continue;
         const Stream *s = srclist_at(&S.g[g].l, i);
         rk[m] = (Ranked){ s, g, m, rank_of(s, dur) };
+        m++;
       }
     }
     qsort(rk, (size_t)m, sizeof rk[0], ranked_cmp);
@@ -130,9 +138,9 @@ static void rebuild(void) {
     }
   } else
     for (int g = 0; g < S.ng && n < MAXI - 1; g++) {
-      if (S.filter >= 0 && g != S.filter)
-        continue;
       for (int i = 0; i < S.g[g].l.n && n < MAXI - 1; i++) {
+        if (!srclist_pass(&S.g[g].l, g, i, S.filter))
+          continue;
         S.items[n] = srclist_at(&S.g[g].l, i);
         S.kind[n] = R_PLAIN;
         S.group[n] = g;
@@ -685,7 +693,9 @@ static void draw_page(void) {
     char sub[340], c[60], n[16];
     int shown = 0, total = 0;
     for (int g = 0; g < S.ng; g++)
-      if (S.filter < 0 || g == S.filter) {
+      if (src_filter_res(S.filter)) {
+        shown = total = S.resN[src_filter_res(S.filter)];
+      } else if (S.filter < 0 || g == S.filter) {
         shown += S.g[g].l.n;
         total += srclist_total(&S.g[g].l, S.showAll);
       }
@@ -710,10 +720,12 @@ static void draw_page(void) {
     float cx = x0 + PH_M - S.chips.off, c0 = cx;
     touch_region(x0, y - 4, cw, 44, &S.chips, NULL);
     gfx_clip_push(x0, y - 4, cw, 44);
-    for (int g = -1; g < S.ng; g++) {
-      if (g >= 0 && !S.g[g].l.n)
+    int res[SRC_RES_N], nres = src_res_filters(S.resN, S.filter, res);
+    for (int k = -1; k < S.ng + nres; k++) { /* all, each addon, each resolution */
+      int g = k < S.ng ? k : res[k - S.ng];
+      if (k >= 0 && k < S.ng && !S.g[k].l.n)
         continue;
-      const char *t = g < 0 ? T("All") : S.g[g].name;
+      const char *t = k < 0 ? T("All") : k < S.ng ? S.g[k].name : src_res_name(src_filter_res(g));
       float w = text_width(t, PH_TX_SMALL + 1, 700, 0) + 28;
       if (w > 200)
         w = 200;
@@ -760,7 +772,7 @@ static void draw_page(void) {
   gfx_clip_push(x0, ly, W, lh);
   float yy = ly - S.list.off + 6;
   S.pressSeen = 0;
-  int sections = S.sort == 0 && S.filter < 0 && S.ng > 1;
+  int sections = S.sort == 0 && (S.filter < 0 || src_filter_res(S.filter)) && S.ng > 1;
   for (int i = 0; i < S.n; i++) {
     float sh = 0;
     if (sections && S.kind[i] == R_PLAIN && S.group[i] >= 0 &&
@@ -773,7 +785,7 @@ static void draw_page(void) {
         int total = srclist_total(&G->l, S.showAll);
         float nw =
             text_draw(G->name, x0 + PH_M + 4, yy + 8, PH_TX_SMALL, 700, PH_TXT2, 0.2f, W - 2 * PH_M - 90, ALIGN_LEFT);
-        if (G->l.n < total) {
+        if (G->l.n < total && S.filter < 0) {
           char c[40];
           count_text(G->l.n, total, c, sizeof c);
           text_draw(c, x0 + PH_M + 4 + nw + 8, yy + 8, PH_TX_SMALL, 500, PH_TXT2, 0, 82, ALIGN_LEFT);
