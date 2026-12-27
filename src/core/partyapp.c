@@ -179,6 +179,9 @@ static void env_event(void *ud, const PartyEvent *e) {
   case PE_CAUGHT_UP:
     toast(T("Back with the party"), 2500, NULL);
     break;
+  case PE_HOST_AWAY:
+    toast(T("The host is away. Press Play to go on without them"), 6000, NULL);
+    break;
   case PE_NOTICE:
     if (e->action == PN_PAUSED)
       toast(T1("{name} paused", "name", e->name), 2200, NULL);
