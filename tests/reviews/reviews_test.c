@@ -199,6 +199,22 @@ int main(void) {
   assert(r->nc == 2);
   answer("", 404, "");
   assert(!r->pending && r->nc == 2);
+
+  /* a long one is kept whole; one longer than anybody writes is cut on a character, with its three dots */
+  nway = 0;
+  r = (Reviews *)reviews_get("movie", "tt0000009", 0, 0);
+  static char big[40000];
+  strcpy(big, "[{\"comment\":\"");
+  for (int i = 0; i < 900; i++)
+    strcat(big, "\u00e9t\u00e9 ");
+  strcat(big, "end\"},{\"comment\":\"");
+  for (int i = 0; i < 2500; i++)
+    strcat(big, "\u00e9\u00e9\u00e9");
+  strcat(big, "\"},{\"comment\":\" [spoiler] \"}]");
+  answer("/comments/", 200, big);
+  assert(r->nc == 2 && strlen(r->c[0].text) == 900 * 6 + 3 && !strcmp(r->c[0].text + 900 * 6, "end"));
+  size_t l = strlen(r->c[1].text);
+  assert(l < REV_TEXT && l > REV_TEXT - 16 && !strcmp(r->c[1].text + l - 3, "\xe2\x80\xa6") && l % 2);
   cJSON_Delete(cached);
   puts("reviews: ok");
   return 0;

@@ -5,13 +5,14 @@
 #ifndef SB_REVIEWS_H
 #define SB_REVIEWS_H
 #define REV_MAXC 30 /* comments kept per title */
-#define REV_TEXT 600 /* bytes of one comment */
+#define REV_TEXT 12000 /* bytes of one comment, at most */
 typedef struct {
   char src[20], val[12];
   int rank;
 } RevTile; /* one source's score as it shows it ("8.0", "85%", "78") */
 typedef struct {
-  char user[40], from[12], text[REV_TEXT];
+  char user[40], from[12];
+  char *text; /* never NULL in a kept comment */
   int days, score, likes, replies, spoiler;
 } RevComment; /* days: ago (-1 unknown); score 0 = none */
 typedef struct {

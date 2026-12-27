@@ -55,6 +55,13 @@ static void who_of(const Reviews *r, Who *w) {
   memset(w, 0, sizeof *w);
   sscanf(r->key, "%15[^|]|%63[^|]|%d|%d", w->type, w->id, &w->s, &w->e);
 }
+static void drop_comments(Reviews *r) {
+  for (int i = 0; i < r->nc; i++)
+    free(r->c[i].text);
+  free(r->c);
+  r->c = NULL;
+  r->nc = 0;
+}
 static void touched(Reviews *r) {
   if (r->failed && !r->pending) /* all are in: when to ask those that failed again */
     r->again = mono_s() + (r->tries > 3 ? AGAIN_MAX_S : AGAIN_S << r->tries);
@@ -177,9 +184,15 @@ static void comment(Reviews *r, const char *from, const char *user, const char *
   }
   RevComment *c = &r->c[r->nc];
   memset(c, 0, sizeof *c);
-  words(text, c->text, sizeof c->text);
-  if (!c->text[0])
+  size_t cap = strnlen(text, REV_TEXT - 8) + 8; /* (room for the cut's three dots) */
+  c->text = malloc(cap);
+  if (!c->text)
     return;
+  words(text, c->text, cap);
+  if (!c->text[0]) {
+    free(c->text);
+    return;
+  }
   snprintf(c->from, sizeof c->from, "%s", from);
   snprintf(c->user, sizeof c->user, "%s", user && *user ? user : "\xe2\x80\x94");
   c->score = score < 0 ? 0 : score > 10 ? 10 : score;
@@ -540,7 +553,7 @@ const Reviews *reviews_get(const char *type, const char *id, int season, int epi
     unsigned t2 = trakt_generation(), k2 = tmdb_generation(); /* a key came or went: all is asked again */
     if (seen && (t2 != tg || k2 != kg)) {
       for (int i = 0; i < KEEP; i++) {
-        free(kept[i].c);
+        drop_comments(&kept[i]);
         memset(&kept[i], 0, sizeof kept[i]);
       }
       gen++;
@@ -553,7 +566,7 @@ const Reviews *reviews_get(const char *type, const char *id, int season, int epi
   if (!r) {
     r = &kept[keptNext];
     keptNext = (keptNext + 1) % KEEP;
-    free(r->c);
+    drop_comments(r);
     memset(r, 0, sizeof *r);
     snprintf(r->key, sizeof r->key, "%s", key);
     r->serial = ++serials;
