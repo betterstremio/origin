@@ -75,7 +75,7 @@ void hls_resolve(const char *base, const char *rel, char *out, size_t cap) {
 int hls_local(int port, unsigned id, const char *abs, char *out, size_t cap) {
   size_t n = strlen(abs);
   char tag[TAG_HEX + 1];
-  if (!keyed || (strncmp(abs, "http://", 7) && strncmp(abs, "https://", 8)) || n > ABS_MAX)
+  if (!keyed || (strncasecmp(abs, "http://", 7) && strncasecmp(abs, "https://", 8)) || n > ABS_MAX)
     return 0;
   tag_of(id, abs, tag);
   if (!tag[0])
@@ -174,7 +174,7 @@ int hls_local_parse(const char *path, unsigned *id, char *url, size_t cap) {
     url[i / 2] = (char)(a << 4 | b);
   }
   url[n / 2] = 0;
-  if (strncmp(url, "http://", 7) && strncmp(url, "https://", 8))
+  if (strncasecmp(url, "http://", 7) && strncasecmp(url, "https://", 8))
     return 0;
   char want[TAG_HEX + 1];
   tag_of(*id, url, want);
@@ -207,6 +207,12 @@ static void put(Buf *b, const char *s, size_t n) {
   memcpy(b->p + b->n, s, n);
   b->n += n;
   b->p[b->n] = 0;
+}
+static int attr_start(const char *s,
+                      size_t j) { /* an attribute's name starts at j: first, or after ':' or ',' and blanks */
+  while (j && (s[j - 1] == ' ' || s[j - 1] == '\t'))
+    j--;
+  return !j || s[j - 1] == ':' || s[j - 1] == ',';
 }
 static void put_addr(Buf *b, const char *rel, size_t n, const char *base, int port, unsigned id) {
   char r[ABS_MAX + 1], abs[ABS_MAX * 2 + 64], loc[ABS_MAX * 2 + 256];
@@ -249,7 +255,7 @@ char *hls_rewrite(const char *body, size_t n, const char *base, int port, unsign
       for (;;) {
         const char *u = NULL;
         for (size_t j = k; j + 5 <= l; j++)
-          if (!memcmp(s + j, "URI=\"", 5) && (j == 0 || s[j - 1] == ':' || s[j - 1] == ',')) {
+          if (!memcmp(s + j, "URI=\"", 5) && attr_start(s, j)) {
             u = s + j + 5;
             break;
           }

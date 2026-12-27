@@ -41,6 +41,7 @@
   (2 * 1024 * 1024) /* the playhead's own lines: a high-bitrate file holds only a fraction of a second in 512 KB */
 #define SCAN_AHEAD_S 60.0
 #define SCAN_RATE 2
+#define LOST_MAX 3 /* so many times lost at one place: nothing more is to be had there */
 #define SCAN_MIN_BUFFER_S 15.0
 #define TIMEOUT_MS 15000
 #define URGENT_TIMEOUT_MS 8000 /* the lines at the playhead: a stuck read is dropped and asked again sooner */
@@ -331,16 +332,20 @@ struct MkvSession {
   /* scan cursor */
   struct {
     int on;
-    long long pos, clStart, end, need;
+    long long pos, clStart, end, need; /* end: LLONG_MAX in a Cluster of unknown size, until what follows it is met */
     int inCl;
     long long raw;
     double ts;
   } cur;
   struct {
-    long long cl;
+    long long cl, end;
     double t;
   } *scanned;
   int nscanned, capscanned;
+  /* where the scan last lost its way, how many times running, and until when it is not tried again (under mu) */
+  long long lostAt;
+  int lostN;
+  double lostUntil;
   long long *seen;
   int nseen, capseen;
 };
@@ -2041,14 +2046,14 @@ static int find_cluster_in(cu8 *b,
   }
   return -1;
 }
-static int scanned_has(MkvSession *s, long long cl) {
+static long long scanned_end(MkvSession *s, long long cl) { /* where that Cluster ends; 0: it was not read */
   for (int i = 0; i < s->nscanned; i++)
     if (s->scanned[i].cl == cl)
-      return 1;
+      return s->scanned[i].end;
   return 0;
 }
-static void scanned_add(MkvSession *s, long long cl, double t) {
-  if (scanned_has(s, cl))
+static void scanned_add(MkvSession *s, long long cl, long long end, double t) {
+  if (scanned_end(s, cl))
     return;
   if (s->nscanned == s->capscanned) {
     void *g = realloc(s->scanned, (s->capscanned ? s->capscanned * 2 : 512) * sizeof *s->scanned);
@@ -2058,6 +2063,7 @@ static void scanned_add(MkvSession *s, long long cl, double t) {
     s->capscanned = s->capscanned ? s->capscanned * 2 : 512;
   }
   s->scanned[s->nscanned].cl = cl;
+  s->scanned[s->nscanned].end = end;
   s->scanned[s->nscanned].t = t;
   s->nscanned++;
 }
@@ -2182,6 +2188,18 @@ static int scan_locate(MkvSession *s, double target) {
   s->cur.ts = -1;
   return NR_OK;
 }
+/* an element at abs that the scan cannot pass. It is located again; where that leads to the same place, later each time
+ */
+static void scan_lost(MkvSession *s, long long abs) {
+  lock(s);
+  s->cur.on = 0;
+  s->lostN = abs == s->lostAt ? s->lostN + 1 : 1;
+  s->lostAt = abs;
+  s->lostUntil = s->lostN > 1 ? mono() + fmin(5.0 * (s->lostN - 1), 60) : 0;
+  if (s->lostN == LOST_MAX)
+    fprintf(stderr, "[mkv] nothing readable at byte %lld: no lines from there on, asked again now and then\n", abs);
+  unlock(s);
+}
 /* one chunk from the cursor: the text blocks of the scanned tracks, through as many Clusters as it holds */
 static int scan_read(MkvSession *s, double hi, int urgent) {
   Info *i = &s->info;
@@ -2209,7 +2227,7 @@ static int scan_read(MkvSession *s, double hi, int urgent) {
     long long abs = start + o;
     if (s->cur.inCl && abs >= s->cur.end) {
       lock(s);
-      scanned_add(s, s->cur.clStart, s->cur.ts);
+      scanned_add(s, s->cur.clStart, s->cur.end, s->cur.ts);
       unlock(s);
       s->cur.inCl = 0;
       s->cur.ts = -1;
@@ -2223,27 +2241,34 @@ static int scan_read(MkvSession *s, double hi, int urgent) {
     long hdr = il + sl;
     long long total = hdr + sz;
     long d = o + hdr;
+    if (s->cur.inCl && s->cur.end == LLONG_MAX && id > 0xFFFFFF) {
+      s->cur.end = abs; /* only what stands beside a Cluster has an ID of four bytes: this one ended here */
+      continue;
+    }
     if (!s->cur.inCl) {
-      if (id == ID_CLUSTER && sz >= 0) {
-        if (scanned_has(s, abs))
+      if (id == ID_CLUSTER) {
+        long long end = scanned_end(s, abs);
+        if (end) {
+          total = end - abs;
           goto step; /* read before: skip it */
+        }
         s->cur.inCl = 1;
         s->cur.clStart = abs;
-        s->cur.end = abs + total;
+        s->cur.end = sz < 0 ? LLONG_MAX : abs + total; /* (unknown: a file written as a live stream) */
         s->cur.raw = -1;
         s->cur.ts = -1;
         o = d;
         continue;
       }
       if (sz < 0 || id == ID_EBML || id == ID_SEGMENT) {
-        s->cur.on = 0;
+        scan_lost(s, abs);
         free(b);
         return NR_OK;
-      } /* lost: locate again */
+      }
       goto step; /* Cues, Tags, Void... between Clusters */
     }
     if (sz < 0) {
-      s->cur.on = 0;
+      scan_lost(s, abs);
       free(b);
       return NR_OK;
     }
@@ -2754,7 +2779,7 @@ static void *session_main(void *arg) {
     unlock(s);
     if (i < 0) {
       lock(s);
-      int idle = !s->hasScan || s->scanEnd;
+      int idle = !s->hasScan || s->scanEnd || s->lostUntil > mono();
       unlock(s);
       if (idle) {
         wait_for(s, 1.0);
@@ -2991,6 +3016,8 @@ void mkv_set_pos(MkvSession *s, double t, double buffered) {
     s->backoffUntil = 0; /* (#404) the new place is read at once; a read that fails again backs off from where it was */
     s->cur.on = 0;
     s->scanEnd = 0;
+    s->lostN = 0;
+    s->lostUntil = 0;
     if (s->state == MKV_HARVESTING)
       prune(s);
     pthread_cond_signal(&s->cv);
@@ -3191,7 +3218,7 @@ int mkv_track_status(MkvSession *s, int n) {
       if (t->l[i].e >= lo && t->l[i].s <= hi)
         r = 1;
     if (!r && t->scan)
-      r = s->scanEnd || (s->cur.on && s->cur.ts > hi);
+      r = s->scanEnd || s->lostN >= LOST_MAX || (s->cur.on && s->cur.ts > hi);
     else if (!r) {
       int a = 0, z = s->nall;
       while (a < z) {
