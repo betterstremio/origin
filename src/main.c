@@ -1263,6 +1263,18 @@ int main(int argc, char **argv) {
             continue;
         }
 #endif
+        if (e.type == SDL_KEYDOWN && profiles_pin_up() && !SDL_IsTextInputActive()) {
+          /* a remote's number keys (a keyboard that types sends its digits as text) */
+          SDL_Keycode ks = e.key.keysym.sym;
+          char d[2] = { ks >= SDLK_0 && ks <= SDLK_9         ? (char)('0' + ks - SDLK_0)
+                        : ks == SDLK_KP_0                    ? '0'
+                        : ks >= SDLK_KP_1 && ks <= SDLK_KP_9 ? (char)('1' + ks - SDLK_KP_1)
+                                                             : 0 };
+          if (d[0]) {
+            app_text(d);
+            continue;
+          }
+        }
         int k = plat_map_key(&e.key);
 #if !SB_WINDOWED
         if (k == K_BACK && e.key.keysym.sym == SDLK_ESCAPE && e.type == SDL_KEYDOWN && SCR == SCR_LOGIN)
