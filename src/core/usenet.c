@@ -1,6 +1,8 @@
 #include "core/usenet.h"
+#include "core/epfile.h"
 #include "core/hproxy.h"
 #include "core/i18n.h"
+#include "core/jsre.h"
 #include "core/net.h"
 #include "core/nntp.h"
 #include "core/nzb.h"
@@ -19,15 +21,19 @@
 #include <string.h>
 #include <strings.h>
 #include <time.h>
-#ifndef _WIN32
-#include <regex.h>
-#endif
 
 #define MAX_SERVERS 4
 #define MAX_CURSORS 8
 #define WANT_MAX 4096
 #define WORKERS_MAX 16
 #define WAIT_S 60 /* a part that has not come in this long: the read fails */
+#define READ_MS 30000 /* a server that sends nothing for this long: the connection is given up */
+#define NEXT_MS 8000 /* the same while another server is left to ask */
+#define QUIET_S 10 /* it is asked after the others for this long, twice as long each time, up to a minute */
+/* parts no server has (any more) while it plays: zeros in their place, a short glitch, up to one part in HOLES_IN (3 in
+   a short file) and never more than HOLES_RUN one after the other. With more it cannot be watched */
+#define HOLES_IN 100
+#define HOLES_RUN 8
 #define SAMPLES 8 /* parts asked for (STAT) across the file before it plays: a release with holes fails at once */
 /* a file's first bytes, kept beside the cache: what it is, and a RAR volume's headers */
 #define HEAD_KEEP 1024
@@ -83,8 +89,11 @@ int usenet_from_stream(const cJSON *s, char *url, size_t urlCap, char *extra, si
       o += (size_t)snprintf(extra + o, extraCap - o, "%s\n", e->valuestring);
   }
   const cJSON *m = cJSON_GetObjectItemCaseSensitive(s, "fileMustInclude");
-  if (cJSON_IsString(m) && !strpbrk(m->valuestring, "\r\n") && o + strlen(m->valuestring) + 8 < extraCap)
-    snprintf(extra + o, extraCap - o, "match:%s\n", m->valuestring);
+  if (cJSON_IsString(m) && m->valuestring[0]) { /* (one too long to keep goes on as "?", a rule that cannot be read) */
+    int fits = !strpbrk(m->valuestring, "\r\n") && o + strlen(m->valuestring) + 8 < extraCap;
+    if (fits || o + 9 < extraCap)
+      snprintf(extra + o, extraCap - o, "match:%s\n", fits ? m->valuestring : "?");
+  }
   return 1;
 }
 
@@ -108,7 +117,7 @@ enum { P_NONE = 0, P_LOADING, P_READY, P_BAD };
 typedef struct {
   unsigned char *d;
   int len, file;
-  unsigned char st, fails;
+  unsigned char st, fails, filled; /* filled: missing, and zeros were sent in its place */
   unsigned short pins;
   int pos; /* its place in the stream (Job.seq), -1 when the stream does not use it */
   unsigned long long used;
@@ -118,12 +127,15 @@ typedef struct Job {
   int refs, dead;
   pthread_mutex_t mu;
   pthread_cond_t cv;
-  char nzbUrl[4100], match[256];
+  char nzbUrl[4100], match[512];
+  int season, episode; /* the episode asked for: episode 0 when not known, season -1 when it has none (anime) */
   NntpServer sv[MAX_SERVERS];
   int nsv, open[MAX_SERVERS], limit[MAX_SERVERS];
   int good[MAX_SERVERS]; /* it took the sign-in once: a later refusal is about the number of connections */
   int why[MAX_SERVERS]; /* why it is paused (NNTP_*) */
   double pause[MAX_SERVERS], step[MAX_SERVERS]; /* no new connection before this time; the wait that led to it */
+  int quietN[MAX_SERVERS]; /* how many times in a row it sent nothing */
+  double quietTo[MAX_SERVERS]; /* until then it is asked after the others */
   PConn *idle[MAX_SERVERS];
   Nzb z;
   UFile *f;
@@ -135,7 +147,7 @@ typedef struct Job {
   int *seq, nseq; /* the stream's parts in the order it plays them (a release's files are listed in any order) */
   long long total, kept, budget;
   unsigned long long clock;
-  int ahead, workers, ready;
+  int ahead, workers, ready, holes; /* holes: how many parts are filled */
   int want[WANT_MAX], wantN;
   int cur[MAX_CURSORS]; /* where each player's request reads: a place in seq; -1 unused */
   char name[128];
@@ -165,13 +177,16 @@ static double now_s(void) {
   clock_gettime(CLOCK_MONOTONIC, &t);
   return (double)t.tv_sec + (double)t.tv_nsec / 1e9;
 }
+static void conns_close(PConn *c) {
+  for (PConn *n; c; c = n) {
+    n = c->next;
+    nntp_close(c->c);
+    free(c);
+  }
+}
 static void job_free(Job *j) {
   for (int s = 0; s < MAX_SERVERS; s++)
-    for (PConn *c = j->idle[s], *n; c; c = n) {
-      n = c->next;
-      nntp_close(c->c);
-      free(c);
-    }
+    conns_close(j->idle[s]);
   for (int i = 0; i < j->np; i++)
     free(j->p[i].d);
   free(j->p);
@@ -218,7 +233,54 @@ static void job_kill(Job *j) { /* (gmu held) */
 }
 
 /* ---- connections: up to each server's count, kept open between parts ---- */
-static PConn *pool_get(Job *j, int s, int *err) {
+/* server s sent nothing for as long as it was waited for: the others go first for a while. Its other connections are
+   likely in the same state (a network that changed, a computer that slept): new ones are opened when it is asked again
+ */
+static void server_quiet(Job *j, int s) {
+  pthread_mutex_lock(&j->mu);
+  double now = now_s();
+  if (now >= j->quietTo[s] - 1) { /* (once for all that waited at the same time) */
+    int k = j->quietN[s] < 3 ? j->quietN[s] : 3;
+    double t = QUIET_S << k;
+    j->quietTo[s] = now + (t > 60 ? 60 : t);
+    j->quietN[s]++;
+  }
+  PConn *l = j->idle[s];
+  j->idle[s] = NULL;
+  for (PConn *c = l; c; c = c->next)
+    j->open[s]--;
+  pthread_cond_broadcast(&j->cv);
+  pthread_mutex_unlock(&j->mu);
+  conns_close(l);
+}
+static void server_answered(Job *j, int s) {
+  pthread_mutex_lock(&j->mu);
+  j->quietN[s] = 0;
+  j->quietTo[s] = 0;
+  pthread_mutex_unlock(&j->mu);
+}
+/* the servers in the order they are asked now: as set, the quiet ones after the others, those that refused the sign-in
+   last. How many can be asked. A quiet one whose time is over has its place again, for one part: the others do not wait
+   for it as well, until it answers */
+static int server_order(Job *j, int *ord) {
+  int n = 0, can = 0;
+  pthread_mutex_lock(&j->mu);
+  double now = now_s();
+  int group[MAX_SERVERS];
+  for (int s = 0; s < j->nsv; s++) {
+    group[s] = j->limit[s] <= 0 ? 2 : now < j->quietTo[s];
+    can += group[s] < 2;
+    if (!group[s] && j->quietN[s])
+      j->quietTo[s] = now + NEXT_MS / 1000;
+  }
+  for (int g = 0; g < 3; g++)
+    for (int s = 0; s < j->nsv; s++)
+      if (group[s] == g)
+        ord[n++] = s;
+  pthread_mutex_unlock(&j->mu);
+  return can;
+}
+static PConn *pool_get(Job *j, int s, int waitMs, int *err) {
   pthread_mutex_lock(&j->mu);
   for (;;) {
     if (j->dead) {
@@ -231,6 +293,7 @@ static PConn *pool_get(Job *j, int s, int *err) {
       j->idle[s] = c->next;
       if (now_s() - c->at < IDLE_S) {
         pthread_mutex_unlock(&j->mu);
+        nntp_wait(c->c, waitMs);
         return c;
       }
       j->open[s]--; /* (after a pause: closed, and a new one opened in its place) */
@@ -258,7 +321,7 @@ static PConn *pool_get(Job *j, int s, int *err) {
   j->open[s]++;
   pthread_mutex_unlock(&j->mu);
   char why[200], lb[200];
-  NntpConn *nc = nntp_open(&j->sv[s], err, why, sizeof why);
+  NntpConn *nc = nntp_open(&j->sv[s], waitMs, &j->dead, err, why, sizeof why);
   PConn *c = nc ? calloc(1, sizeof *c) : NULL;
   if (c) {
     c->c = nc;
@@ -292,6 +355,8 @@ static PConn *pool_get(Job *j, int s, int *err) {
   }
   pthread_cond_broadcast(&j->cv);
   pthread_mutex_unlock(&j->mu);
+  if (*err == NNTP_QUIET)
+    server_quiet(j, s);
   return NULL;
 }
 static void pool_put(Job *j, int s, PConn *c, int keep) {
@@ -317,12 +382,14 @@ static int fetch_part(Job *j, int g, unsigned char **out, int *outLen, YencInfo 
   const UFile *f = &j->f[j->p[g].file];
   const NzbSeg *sg = &j->z.files[f->nz].segs[g - f->base];
   int fail = 0, missing = 0, refused = 0; /* fail: a server that could not be reached, or did not answer properly */
+  int ord[MAX_SERVERS], can = server_order(j, ord);
   *asked = 0;
-  for (int s = 0; s < j->nsv; s++) {
+  for (int i = 0; i < j->nsv; i++) {
+    int s = ord[i], next = i + 1 < can; /* next: another one can be asked after it, so it gets less time */
     int last = NNTP_MISSING;
     for (int t = 0; t < TRIES; t++) {
       int err;
-      PConn *c = pool_get(j, s, &err);
+      PConn *c = pool_get(j, s, next ? NEXT_MS : READ_MS, &err);
       if (!c) {
         last = err;
         break;
@@ -332,6 +399,10 @@ static int fetch_part(Job *j, int g, unsigned char **out, int *outLen, YencInfo 
       size_t bl;
       int r = nntp_body(c->c, sg->msgid, &body, &bl);
       pool_put(j, s, c, r == NNTP_OK || r == NNTP_MISSING);
+      if (r == NNTP_OK || r == NNTP_MISSING)
+        server_answered(j, s);
+      else if (r == NNTP_QUIET)
+        server_quiet(j, s);
       if (r == NNTP_OK) {
         unsigned char *d = malloc(bl + 1);
         size_t dl = 0;
@@ -348,7 +419,7 @@ static int fetch_part(Job *j, int g, unsigned char **out, int *outLen, YencInfo 
         break;
       }
       last = r;
-      if (r == NNTP_MISSING || r == NNTP_AUTH || j->dead)
+      if (r == NNTP_MISSING || r == NNTP_AUTH || (r == NNTP_QUIET && next) || j->dead)
         break;
     }
     if (last == NNTP_MISSING)
@@ -421,11 +492,13 @@ static int make_room(Job *j, int urgent) {
   }
   return 1;
 }
+static long long part_len(const UFile *f, long long k) { /* (once the file's first part came) */
+  return k < f->n - 1 ? f->part : f->size - f->part * (f->n - 1);
+}
 static int expect_ok(const UFile *f, int k, const YencInfo *yi, int len) {
   if (!f->part)
     return 1; /* (the file's first part, or one read before it: nothing to check against yet) */
-  long long len0 = k < f->n - 1 ? f->part : f->size - f->part * (f->n - 1);
-  return len == len0 && (!yi->begin || yi->begin - 1 == (long long)k * f->part);
+  return len == part_len(f, k) && (!yi->begin || yi->begin - 1 == (long long)k * f->part);
 }
 static void wait_until(Job *j, double at) { /* (mu held) */
   double left;
@@ -617,15 +690,19 @@ static void want_first_parts(Job *j, const int *files, int n) {
 static int part_exists(Job *j, int g) {
   const UFile *f = &j->f[j->p[g].file];
   const char *id = j->z.files[f->nz].segs[g - f->base].msgid;
-  int fail = 0;
-  for (int s = 0; s < j->nsv; s++) {
-    int r = NNTP_NET;
+  int fail = 0, ord[MAX_SERVERS], can = server_order(j, ord);
+  for (int i = 0; i < j->nsv; i++) {
+    int s = ord[i], next = i + 1 < can, r = NNTP_NET;
     for (int t = 0; t < TRIES && r != NNTP_OK && r != NNTP_MISSING && !j->dead; t++) { /* (a connection may be stale) */
-      PConn *c = pool_get(j, s, &r);
+      PConn *c = pool_get(j, s, next ? NEXT_MS : READ_MS, &r);
       if (!c)
         break;
       r = nntp_stat(c->c, id);
       pool_put(j, s, c, r == NNTP_OK || r == NNTP_MISSING);
+      if (r == NNTP_QUIET)
+        server_quiet(j, s);
+      if (r == NNTP_QUIET && next)
+        break;
     }
     if (r == NNTP_OK)
       return r;
@@ -649,50 +726,44 @@ static int sniff_kind(const unsigned char *b, long n) {
     return NZB_MEDIA; /* MPEG-TS */
   return NZB_OTHER;
 }
+/* which of the release's files is wanted: the addon's rule (fileMustInclude), or the episode asked for when there is no
+   rule or it cannot be read */
 typedef struct {
-#ifndef _WIN32
-  regex_t re;
-#endif
-  int on;
+  const Job *j;
+  JsRe *re;
+  int soft; /* by the episode: a file that is not it comes after those that are, instead of being left out */
 } Match;
-static void match_init(Match *m, const char *pat) {
-  memset(m, 0, sizeof *m);
-#ifndef _WIN32
-  /* "/.mkv$|.mp4$/i" as Stremio writes it: the slashes and the flags are JavaScript's */
-  char p[256];
-  int fl = REG_EXTENDED | REG_NOSUB;
-  snprintf(p, sizeof p, "%s", pat);
-  size_t l = strlen(p);
-  if (l >= 2 && p[0] == '/') {
-    char *end = strrchr(p, '/');
-    if (end > p) {
-      if (strchr(end, 'i'))
-        fl |= REG_ICASE;
-      *end = 0;
-      memmove(p, p + 1, strlen(p));
-    }
-  }
-  if (p[0] && !regcomp(&m->re, p, fl))
-    m->on = 1;
-#else
-  (void)pat;
-#endif
+static void match_episode(Match *m, const char *why) {
+  jsre_free(m->re);
+  m->re = NULL;
+  m->soft = 1;
+  if (why)
+    fprintf(stderr, "[usenet] the addon's rule for the file is not used (%s): the file is chosen by %s\n", why,
+            m->j->episode > 0 ? "the episode, then its size" : "its size");
 }
-static int match_ok(const Match *m, const char *name) {
-#ifndef _WIN32
-  return !m->on || !regexec(&m->re, name, 0, NULL, 0);
-#else
-  (void)m;
-  (void)name;
-  return 1;
-#endif
+static void match_init(Match *m, const Job *j) {
+  const char *why = NULL;
+  memset(m, 0, sizeof *m);
+  m->j = j;
+  if (!j->match[0] || !(m->re = jsre_new(j->match, &why)))
+    match_episode(m, why); /* (no rule: a season's largest file is seldom the one asked for) */
+}
+/* 1 when name is one that is wanted (2: no doubt about it), 0 when nothing says so, -1 when it is not to be taken */
+static int match_rank(Match *m, const char *name) {
+  int r = m->re ? jsre_test(m->re, name) : 0;
+  if (r < 0)
+    match_episode(m, "it takes too long");
+  if (m->soft)
+    return epfile_rank(name, m->j->season, m->j->episode);
+  return r > 0 ? 1 : -1;
 }
 static void match_free(Match *m) {
-#ifndef _WIN32
-  if (m->on)
-    regfree(&m->re);
-#endif
-  m->on = 0;
+  jsre_free(m->re);
+  m->re = NULL;
+}
+/* whether a file of rank r and size sz is a better choice than the best one so far (its rank -1: none yet) */
+static int better(int r, long long sz, int bestR, long long bestSz) {
+  return r > bestR || (r == bestR && r >= 0 && sz > bestSz);
 }
 static const char *fname(const Job *j, const UFile *f) {
   return j->z.files[f->nz].name[0] ? j->z.files[f->nz].name : f->yname;
@@ -707,7 +778,7 @@ static int vol_cmp(const void *a, const void *b) {
 /* A post may hold more than one archive (the film's, the subtitles', a sample's; a season's episodes): the files of
    the one that holds the video, by their names, kept in ids; how many. The largest one, of those whose name matches
    when some do. All of them when the names do not tell volumes apart (no two are the same volume of anything) */
-static int pick_set(const Job *j, const Match *m, int *ids, int n) {
+static int pick_set(const Job *j, Match *m, int *ids, int n) {
   int twice = 0;
   for (int i = 0; i < n; i++) {
     int v = nzb_rar_vol(fname(j, &j->f[ids[i]]));
@@ -718,7 +789,7 @@ static int pick_set(const Job *j, const Match *m, int *ids, int n) {
   }
   if (!twice)
     return n;
-  int best = -1, bestOk = 0;
+  int best = -1, bestOk = -1;
   long long bestSz = -1;
   for (int i = 0; i < n; i++) {
     const char *a = fname(j, &j->f[ids[i]]);
@@ -733,8 +804,10 @@ static int pick_set(const Job *j, const Match *m, int *ids, int n) {
         sz += j->z.files[j->f[ids[k]].nz].bytes;
       }
     }
-    int ok = m->on && match_ok(m, a);
-    if (first && (ok > bestOk || (ok == bestOk && sz > bestSz))) {
+    int ok = first ? match_rank(m, a) : 0;
+    if (ok < 0)
+      ok = 0;
+    if (first && better(ok, sz, bestOk, bestSz)) {
       best = ids[i];
       bestOk = ok;
       bestSz = sz;
@@ -774,7 +847,7 @@ static int vol_block(Job *j, int fi, const RarArc *arc, long long at, unsigned c
   return r;
 }
 /* the video as pieces of files, for a release of stored RAR volumes; 0 and *err when it cannot play */
-static int rar_layout(Job *j, int *vols, int nv, const Match *m, const char **err) {
+static int rar_layout(Job *j, int *vols, int nv, Match *m, const char **err) {
   static pthread_mutex_t sortMu = PTHREAD_MUTEX_INITIALIZER;
   pthread_mutex_lock(&sortMu); /* (qsort has no context argument everywhere) */
   sortJob = j;
@@ -808,7 +881,7 @@ static int rar_layout(Job *j, int *vols, int nv, const Match *m, const char **er
       break;
     }
     RarEntry best, e;
-    int found = 0;
+    int found = 0, bestR = -1;
     long long bestSz = -1;
     for (int blocks = 0; blocks < 256 && at < f->size && !j->dead; blocks++) {
       long long nx;
@@ -817,10 +890,11 @@ static int rar_layout(Job *j, int *vols, int nv, const Match *m, const char **er
         break;
       if (r == RAR_FILE && !e.dir) {
         if (v == 0) { /* the first volume: the largest video that matches, else the largest file */
-          long long sc = e.size + (nzb_is_media_name(e.name) && match_ok(m, e.name) ? (1LL << 50) : 0);
-          if (!e.splitBefore && sc > bestSz) {
+          int mr = nzb_is_media_name(e.name) ? match_rank(m, e.name) + 1 : 0;
+          if (!e.splitBefore && better(mr, e.size, bestR, bestSz)) {
             best = e;
-            bestSz = sc;
+            bestR = mr;
+            bestSz = e.size;
             found = 1;
           }
         } else if (!strcmp(e.name, target)) {
@@ -841,6 +915,8 @@ static int rar_layout(Job *j, int *vols, int nv, const Match *m, const char **er
     if (v == 0) {
       snprintf(target, sizeof target, "%s", best.name);
       tsize = best.size;
+      if (m->re && bestR < 2)
+        fprintf(stderr, "[usenet] no name in the archive is the one asked for: the largest file is read\n");
       fprintf(stderr, "[usenet] RAR %d: %s, %lld bytes%s%s\n", arc.version,
               nzb_is_media_name(best.name) ? "a video" : "a file", best.size, best.stored ? "" : ", compressed",
               best.encrypted ? ", encrypted" : "");
@@ -948,7 +1024,7 @@ static void *resolve_main(void *a) {
   plat_thread_background(3);
   const char *err = NULL;
   Match m;
-  match_init(&m, j->match);
+  match_init(&m, j);
   set_status(j, S_NZB);
   size_t len = 0;
   int st = 0;
@@ -994,13 +1070,14 @@ static void *resolve_main(void *a) {
     int ok = 0, e = NNTP_NET, first = 0;
     for (int s = 0; s < j->nsv && !ok; s++) {
       int ce;
-      PConn *c = pool_get(j, s, &ce);
+      int waitMs = s + 1 < j->nsv ? NEXT_MS : READ_MS;
+      PConn *c = pool_get(j, s, waitMs, &ce);
       for (int t = 0; t < BUSY_TRIES && !c && ce == NNTP_BUSY && !j->dead; t++) {
         /* the account's connections are all in use: often the last stream's, which are being closed */
         pthread_mutex_lock(&j->mu);
         wait_until(j, j->pause[s]);
         pthread_mutex_unlock(&j->mu);
-        c = pool_get(j, s, &ce);
+        c = pool_get(j, s, waitMs, &ce);
       }
       if (c) {
         pool_put(j, s, c, 1);
@@ -1044,10 +1121,14 @@ static void *resolve_main(void *a) {
   }
   for (int i = 0; i < j->nf; i++)
     allBytes += j->z.files[j->f[i].nz].bytes;
+  int mr = -1; /* (media's match_rank) */
   for (int i = 0; i < j->nf; i++) {
     const NzbFile *z = &j->z.files[j->f[i].nz];
-    if (z->kind == NZB_MEDIA && match_ok(&m, z->name) && (media < 0 || z->bytes > j->z.files[j->f[media].nz].bytes))
+    int r = z->kind == NZB_MEDIA ? match_rank(&m, z->name) : -1;
+    if (better(r, z->bytes, mr, media < 0 ? -1 : j->z.files[j->f[media].nz].bytes)) {
       media = i;
+      mr = r;
+    }
   }
   int haveRar = 0;
   for (int i = 0; i < j->nf; i++)
@@ -1073,15 +1154,23 @@ static void *resolve_main(void *a) {
         ids[nr++] = ids[i];
     }
     if (!nr) { /* no archive: the largest file whose first bytes are a video's */
-      for (int i = 0; i < j->nf; i++)
-        if (j->f[i].sniff == NZB_MEDIA && match_ok(&m, fname(j, &j->f[i])) &&
-            (media < 0 || j->f[i].size > j->f[media].size))
+      mr = -1;
+      for (int i = 0; i < j->nf; i++) {
+        int r = j->f[i].sniff == NZB_MEDIA ? match_rank(&m, fname(j, &j->f[i])) : -1;
+        if (better(r, j->f[i].size, mr, media < 0 ? -1 : j->f[media].size)) {
           media = i;
+          mr = r;
+        }
+      }
       if (media < 0) { /* (by its name, then, even a small one) */
-        for (int i = 0; i < j->nf; i++)
-          if (j->z.files[j->f[i].nz].kind == NZB_MEDIA && match_ok(&m, j->z.files[j->f[i].nz].name) &&
-              (media < 0 || j->z.files[j->f[i].nz].bytes > j->z.files[j->f[media].nz].bytes))
+        for (int i = 0; i < j->nf; i++) {
+          const NzbFile *z = &j->z.files[j->f[i].nz];
+          int r = z->kind == NZB_MEDIA ? match_rank(&m, z->name) : -1;
+          if (better(r, z->bytes, mr, media < 0 ? -1 : j->z.files[j->f[media].nz].bytes)) {
             media = i;
+            mr = r;
+          }
+        }
       }
     } else {
       nr = pick_set(j, &m, ids, nr); /* (by the names inside the posts, when the subjects had none) */
@@ -1236,7 +1325,10 @@ void usenet_resolve(const char *url, const char *extra, UsenetCb cb, void *ud) {
       snprintf(line, sizeof line, "%.*s", (int)(n < sizeof line ? n : sizeof line - 1), l);
       if (!strncmp(line, "match:", 6))
         snprintf(j->match, sizeof j->match, "%s", line + 6);
-      else if (j->nsv < MAX_SERVERS - 1 && nntp_server_parse(line, &j->sv[j->nsv]))
+      else if (!strncmp(line, "episode:", 8)) {
+        if (sscanf(line + 8, "%d:%d", &j->season, &j->episode) != 2)
+          j->episode = 0;
+      } else if (j->nsv < MAX_SERVERS - 1 && nntp_server_parse(line, &j->sv[j->nsv]))
         j->nsv++;
       memset(line, 0, sizeof line);
       l += n + (l[n] == '\n');
@@ -1268,7 +1360,7 @@ void usenet_resolve(const char *url, const char *extra, UsenetCb cb, void *ud) {
     if (!jobs[i])
       slot = i;
   if (!err && slot < 0)
-    err = E_NET; /* (four streams still closing: not seen in practice) */
+    err = E_NET; /* (never: the streams before it gave their places back above) */
   if (err) {
     res.ready = 1;
     res.tok = tok;
@@ -1355,8 +1447,10 @@ void usenet_player_closed(void) {
   resolvingNow = 0;
   statusKey = "";
   for (int i = 0; i < 4; i++)
-    if (jobs[i] && !jobs[i]->dead)
+    if (jobs[i]) { /* (its place is free at once: its threads may still wait for an NZB, and end on their own) */
       job_kill(jobs[i]);
+      jobs[i] = NULL;
+    }
   pthread_mutex_unlock(&gmu);
 }
 
@@ -1396,6 +1490,34 @@ static void cursor_drop(Job *j, int ci) {
   j->cur[ci] = -1;
   pthread_cond_broadcast(&j->cv);
   pthread_mutex_unlock(&j->mu);
+}
+/* part g will not come: 1 when that is because no server has it and there are few such parts, so zeros go in its place
+ */
+static int hole_ok(Job *j, int g) {
+  pthread_mutex_lock(&j->mu);
+  Part *p = &j->p[g];
+  int most = j->nseq / HOLES_IN > 3 ? j->nseq / HOLES_IN : 3, run = 0;
+  int ok = !j->dead && p->st == P_BAD && !p->fails;
+  for (int at = p->pos; ok && at >= 0 && run <= HOLES_RUN && j->p[j->seq[at]].st == P_BAD; at--)
+    run++;
+  ok = ok && run <= HOLES_RUN && (p->filled || j->holes < most);
+  if (ok && !p->filled) {
+    p->filled = 1;
+    j->holes++;
+    fprintf(stderr, "[usenet] part %d of %d in the stream is missing: zeros in its place (%d so far, %d at most)\n",
+            p->pos + 1, j->nseq, j->holes, most);
+  }
+  pthread_mutex_unlock(&j->mu);
+  return ok;
+}
+static int send_zeros(int (*snd)(void *ctx, const void *p, size_t n), void *ctx, long long n) {
+  static const unsigned char z[16384];
+  for (long long k; n > 0; n -= k) {
+    k = n < (long long)sizeof z ? n : (long long)sizeof z;
+    if (!snd(ctx, z, (size_t)k))
+      return 0;
+  }
+  return 1;
 }
 void usenet_serve(const char *req, int (*snd)(void *ctx, const void *p, size_t n), void *ctx) {
   char method[8] = "", path[256] = "";
@@ -1475,18 +1597,20 @@ void usenet_serve(const char *req, int (*snd)(void *ctx, const void *p, size_t n
     const UFile *f = &j->f[pc->file];
     long long off = pc->off + (pos - pc->at), kk = off / f->part, within = off - kk * f->part;
     int g = f->base + (int)kk;
-    if (kk >= f->n || !get_part(j, g, ci)) {
+    int got = kk < f->n && get_part(j, g, ci);
+    if (!got && (kk >= f->n || !hole_ok(j, g))) {
       fprintf(stderr, "[usenet] part %lld of %d did not come: the stream stops at %lld of %lld\n", kk + 1, f->n, pos,
               total);
       break;
     }
-    long long n = j->p[g].len - within, left = pc->at + pc->len - pos;
+    long long n = (got ? j->p[g].len : part_len(f, kk)) - within, left = pc->at + pc->len - pos;
     if (n > left)
       n = left;
     if (n > b - pos + 1)
       n = b - pos + 1;
-    int sent = n > 0 && snd(ctx, j->p[g].d + within, (size_t)n);
-    unpin(j, g);
+    int sent = n > 0 && (got ? snd(ctx, j->p[g].d + within, (size_t)n) : send_zeros(snd, ctx, n));
+    if (got)
+      unpin(j, g);
     if (!sent)
       break;
     pos += n;

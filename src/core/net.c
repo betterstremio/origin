@@ -2624,8 +2624,12 @@ long net_sock_recv(NetSock *s, void *p, size_t cap, int timeoutMs) {
     if (rc == CURLE_OK)
       return (long)got;
     unsigned long long now = ms_now();
-    if (rc != CURLE_AGAIN || now >= until || !sock_wait(s->fd, 0, (int)(until - now)))
+    if (rc != CURLE_AGAIN)
       return -1;
+    if (now >= until)
+      return -2;
+    if (!sock_wait(s->fd, 0, (int)(until - now)))
+      return ms_now() + 50 < until ? -1 : -2; /* (back before its time: the wait itself failed) */
   }
 }
 void net_sock_close(NetSock *s) {

@@ -2,9 +2,11 @@
    parts, CRC and size checks), NZB parsing, RAR 4 and RAR 5 stored-file headers, the provider's address, the stream
    object's fields and the byte -> piece mapping. With NNTP_PORT HTTP_PORT FIXTURES (tests/usenet/server.py running):
    whole releases resolved and read through the local server's ranges, as a player does, compared byte for byte, and
-   the failures that must come at once (a missing part, a compressed archive, a refused sign-in, no server). Run by
-   tests/usenet/run.sh. */
+   the failures that must come at once (a missing part, a compressed archive, a refused sign-in, no server); then what
+   must not end a film (a part missing in the middle, a server that goes silent). Run by tests/usenet/run.sh. */
 #include "../../src/core/net.c"
+#include "core/epfile.h"
+#include "core/jsre.h"
 #include "core/nntp.h"
 #include "core/nzb.h"
 #include "core/rar.h"
@@ -460,6 +462,66 @@ static void test_misc(void) {
                                 usenet_piece_at(pc, 3, 35) == -1 && usenet_piece_at(pc, 3, -1) == -1);
 }
 
+/* ---- the addon's file rule: JavaScript patterns ---- */
+static int js(const char *pat, const char *name) { /* 1, 0; -1 too slow; -2 not read */
+  const char *why;
+  JsRe *r = jsre_new(pat, &why);
+  int m = r ? jsre_test(r, name) : -2;
+  jsre_free(r);
+  return m;
+}
+static void test_jsre(void) {
+  printf("File rules\n");
+  static const struct {
+    const char *pat, *yes, *no;
+  } T1[] = {
+    { "/S01E0?2\\b/i", "Show.s01e02.mkv", "Show.S01E021.mkv" },
+    { "/(?:S01E02)/i", "Show.S01E02.mkv", "Show.S01E03.mkv" },
+    { "/S\\d+E02/", "Show.S1E02.mkv", "Show.SxE02.mkv" },
+    { "/(?i)s01e02/", "Show.S01E02.mkv", "Show.S01E03.mkv" },
+    { "/a(?i:b)c/", "aBc", "aBC" },
+    { "/^(?=.*S01E02).*mkv$/", "Show.S01E02.mkv", "Show.S01E03.mkv" },
+    { "/E02(?!\\d)/", "E02.mkv", "E021.mkv" },
+    { "/.mkv$|.mp4$/i", "Film.MP4", "Film.mp4.nfo" },
+    { "S01E02", "Show.S01E02.mkv", "show.s01e02.mkv" },
+    { "/^[^\\/]+[\\s._-]0*2[\\s._-]/", "Show - 002 .mkv", "Show - 102 .mkv" },
+    { "/(?<ep>e){2,3}?x/", "eex", "ex" },
+    { "/^\\w{3}\\W\\D\\S$/", "abc.x-", "abc.1-" },
+    { "/^.\u00c9$/i", "\u00e9\u00e9", "\u00e9e" },
+    { "/^(a|b|)+$/", "abba", "abc" },
+    { "/a{,2}/", "a{,2}", "aa" },
+  };
+  for (int i = 0; i < (int)(sizeof T1 / sizeof *T1); i++)
+    verdict(T1[i].pat, js(T1[i].pat, T1[i].yes) == 1 && js(T1[i].pat, T1[i].no) == 0);
+  static const char *const BAD[] = { "/(a)\\1/", "/(?<=a)b/", "/(a/",       "/a)/", "/[a/",          "/*a/",    "/a\\",
+                                     "/\\p{L}/", "//",        "/b-a[b-a]/", "",     "/(a{900}){9}/", "/a{3,1}/" };
+  int none = 1;
+  for (int i = 0; i < (int)(sizeof BAD / sizeof *BAD); i++)
+    if (js(BAD[i], "a") != -2) {
+      printf("  (%s was read)\n", BAD[i]);
+      none = 0;
+    }
+  verdict("what it does not know is refused, not guessed", none);
+  char as[2000], deep[200] = "";
+  memset(as, 'a', sizeof as - 1);
+  as[sizeof as - 1] = 0;
+  for (int i = 0; i < 60; i++)
+    strcat(deep, "(");
+  double t0 = (double)ms_now();
+  int slow = js("/^(a*)*(a+)+(a|aa)+$/", as) == 1 && js("/(a*)*b/", as) == 0 && js(deep, as) == -2 &&
+             js("/(?=.*(?=.*(?=.*b)))/", as) == -1 && js("/(((a?){9}){9}){9}b/", as) != 1;
+  double ms = (double)ms_now() - t0;
+  printf("  (%.0f ms)\n", ms);
+  verdict("patterns made to be slow end soon", slow && ms < 10000);
+  cJSON *j = cJSON_CreateObject();
+  char url[200], ex[60];
+  cJSON_AddStringToObject(j, "nzbUrl", "http://a/b.nzb");
+  cJSON_AddStringToObject(j, "fileMustInclude", as);
+  verdict("a rule too long to keep is not forgotten",
+          usenet_from_stream(j, url, sizeof url, ex, sizeof ex) && !strcmp(ex, "match:?\n"));
+  cJSON_Delete(j);
+}
+
 /* ---- whole releases through a fake server ---- */
 static char gotUrl[256], gotErr[256];
 static unsigned long long gotSize;
@@ -735,11 +797,195 @@ static void test_trouble(int nntp, int hport, const char *fix) {
   free(src);
 }
 
+/* ---- what must not end a film, and the right file of a season ---- */
+static double secs_since(double t0) {
+  return ((double)ms_now() - t0) / 1000;
+}
+static void test_names(void) { /* the file's name against the episode asked for */
+  printf("Names of episodes\n");
+  static const struct {
+    const char *name;
+    int season, ep, want;
+  } N[] = {
+    { "Show.S01E05.1080p.mkv", 1, 5, 2 },
+    { "Show.S01E15.1080p.mkv", 1, 5, 0 },
+    { "Show.S02E05.mkv", 1, 5, 0 },
+    { "Show.S02E05.mkv", 2, 5, 2 },
+    { "Show.1x05.mkv", 1, 5, 2 },
+    { "Show.1x15.mkv", 1, 5, 0 },
+    { "Show.S01E01E02.mkv", 1, 2, 2 },
+    { "Show.S01E01-02.mkv", 1, 2, 2 },
+    { "Show.S01E01+E02.mkv", 1, 2, 2 },
+    { "Show.S01E01.E02.mkv", 1, 2, 2 },
+    { "Show S01E01 & E02.mkv", 1, 2, 2 },
+    { "Show.S01E04-E06.mkv", 1, 5, 2 },
+    { "Show.S01E04-S01E06.mkv", 1, 5, 2 },
+    { "Show.S01E04.E06.mkv", 1, 5, 0 },
+    { "Show.S01E01-720p.mkv", 1, 5, 0 },
+    { "Show.S01E05 - 10 Things.mkv", 1, 7, 0 },
+    { "Show.S01EP05.mkv", 1, 5, 2 },
+    { "Show S01 Ep 05.mkv", 1, 5, 2 },
+    { "Show Season 1 Episode 05.mkv", 1, 5, 2 },
+    { "Show.S01.E05.mkv", 1, 5, 2 },
+    { "Show.S01E05v2.mkv", 1, 5, 2 },
+    { "Show.S00E01.mkv", 0, 1, 2 },
+    { "E05 - Name.mkv", 1, 5, 2 },
+    { "[Group] Show - 05 (1080p).mkv", 1, 5, 2 },
+    { "[Group] Show - 05 (1080p).mkv", 2, 5, 0 }, /* (counted through, or of the first season: not known) */
+    { "[G] Show - 12END [1080p].mkv", -1, 12, 2 },
+    { "[G] Show - 12v2 [1080p].mkv", -1, 12, 2 },
+    { "Show.S03E05.mkv", -1, 5, 2 },
+    { "Show 05.mkv", -1, 5, 1 },
+    { "[05] Show.mkv", -1, 5, 1 },
+    { "One Piece - 1080 [1080p].mkv", -1, 1080, 2 },
+    { "One Piece - 1079 [1080p].mkv", -1, 1080, 0 },
+    { "Show Season 5 - 03.mkv", -1, 5, 0 },
+    { "Show - 03 [AAC 5.1].mkv", -1, 5, 0 },
+    { "Show - 03 [10-bit].mkv", -1, 10, 0 },
+    { "Show - 03 x264.mkv", -1, 264, 0 },
+    { "S01E05/Show.S01E06.mkv", 1, 5, 0 },
+    { "Show/Season 2/05.mkv", 2, 5, 1 },
+    { "Show/Season 1/05.mkv", 2, 5, 0 },
+    { "Show S2 - 05.mkv", 2, 5, 2 },
+    { "Show S2 - 05.mkv", 1, 5, 0 },
+    { "Show 2nd Season - 05.mkv", 2, 5, 2 },
+    { "Show 2nd Season - 05.mkv", 1, 5, 0 },
+    { "Show S01-S03/Show - 05.mkv", 2, 5, 2 },
+    { "Serie/Temporada 2/05.mkv", 2, 5, 1 },
+    { "Serie T1E05.mkv", 1, 5, 2 },
+    { "T2 - 05.mkv", 1, 5, 2 },
+    { "Show - 13.5 [1080p].mkv", -1, 13, 0 },
+    { "Show - 05.1080p.mkv", -1, 5, 2 },
+    { "Show - 05.4K.mkv", -1, 5, 2 },
+    { "Show S01E01 & 02.mkv", 1, 2, 2 },
+    { "Show S01E01 - 02.mkv", 1, 2, 2 },
+    { "Show S01E01 and E02.mkv", 1, 2, 2 },
+    { "Show S01E09 - 10 Things.mkv", 1, 10, 0 },
+    { "Sample.S01E05.mkv", 1, 5, 0 },
+    { "Show.S01E05.sample.mkv", 1, 5, 0 },
+    { "Show.S01E05.Subs.rar", 1, 5, 0 },
+    { "Show.S01E05.Multi-Subs.mkv", 1, 5, 2 },
+    { "", 1, 5, 0 },
+  };
+  for (int i = 0; i < (int)(sizeof N / sizeof *N); i++) {
+    char t[100];
+    snprintf(t, sizeof t, "%s for %dx%02d", N[i].name, N[i].season, N[i].ep);
+    verdict(t, epfile_rank(N[i].name, N[i].season, N[i].ep) == N[i].want);
+  }
+}
+static void test_season(const char *url) {
+  printf("The right episode\n"); /* (episode 2 has 17,000 bytes, 3 is the largest) */
+  static const struct {
+    const char *extra;
+    unsigned long long size;
+  } S[] = { { "match:/S01E0?2\\b/i\n", 17000 },
+            { "match:/(?:S01E02)/i\nepisode:1:3\n", 17000 }, /* (a rule that can be read decides) */
+            { "match:/^(?=.*S01E02).*mkv$/\n", 17000 },
+            { "match:/S01E02(?<=2)/\nepisode:1:2\n", 17000 }, /* (one that cannot: the episode asked for) */
+            { "match:?\nepisode:-1:1\n", 13000 },
+            { "match:/(?<=x)/\nepisode:1:9\n", 21000 }, /* (nor is that one there: the largest) */
+            { "match:/(?<=x)/\n", 21000 },
+            { "episode:1:2\n", 17000 }, /* (no rule: the episode asked for) */
+            { "episode:1:9\n", 21000 },
+            { "", 21000 }, /* (a film: the largest) */
+            { "match:/S01E09/\nepisode:1:2\n", 0 } };
+  for (int i = 0; i < (int)(sizeof S / sizeof *S); i++) {
+    char t[100];
+    snprintf(t, sizeof t, "%.*s", (int)strcspn(S[i].extra, "\n"), S[i].extra);
+    play_nzb(url, S[i].extra);
+    verdict(t, gotSize == S[i].size);
+  }
+  /* no season and no rule: the number is the episode's, not the sound's, the picture's or the title's */
+  static const struct {
+    const char *nzb;
+    int ep;
+    unsigned long long size;
+  } A[] = { { "anime", 2, 9000 }, { "anime", 5, 13000 },  { "anime", 10, 17000 }, { "anime", 3, 21000 },
+            { "plain", 5, 9000 }, { "plain", 10, 13000 }, { "plain", 3, 17000 } };
+  for (int i = 0; i < (int)(sizeof A / sizeof *A); i++) {
+    char t[300], x[40];
+    const char *sl = strrchr(url, '/');
+    snprintf(t, sizeof t, "%.*s%s.nzb", (int)(sl + 1 - url), url, A[i].nzb);
+    snprintf(x, sizeof x, "episode:-1:%d\n", A[i].ep);
+    play_nzb(t, x);
+    snprintf(t, sizeof t, "%s, episode %d", A[i].nzb, A[i].ep);
+    verdict(t, gotSize == A[i].size);
+  }
+  usenet_player_closed();
+}
+static void test_gaps(int hport, const char *fix) {
+  printf("Parts missing in the middle\n");
+  char u[200];
+  long n, l;
+  unsigned char *b, *got;
+  snprintf(u, sizeof u, "%s/gaps.bin", fix);
+  unsigned char *src = load(u, &n);
+  snprintf(u, sizeof u, "nzb:http://127.0.0.1:%d/hole.nzb", hport);
+  int ok = play_nzb(u, "");
+  b = malloc((size_t)n);
+  memcpy(b, src, (size_t)n);
+  memset(b + 44000, 0, 1000);
+  verdict("one part of 100: the whole film comes, zeros in its place", ok && range_ok(gotUrl, b, n, 0, n - 1));
+  verdict("and again, and from inside the gap",
+          range_ok(gotUrl, b, n, 0, n - 1) && range_ok(gotUrl, b, n, 44500, 45499));
+  snprintf(u, sizeof u, "nzb:http://127.0.0.1:%d/holes.nzb", hport);
+  ok = play_nzb(u, "");
+  http(gotUrl, "GET", "bytes=0-", &got, &l, NULL, 0);
+  verdict("four of 100: three are filled, then the stream stops", ok && l == 46000);
+  free(got);
+  verdict("past them it plays", range_ok(gotUrl, src, n, 47000, n - 1));
+  snprintf(u, sizeof u, "nzb:http://127.0.0.1:%d/cut.nzb", hport);
+  ok = play_nzb(u, "");
+  http(gotUrl, "GET", "bytes=0-", &got, &l, NULL, 0);
+  verdict("nine in a row: it stops after eight", ok && l == 40700);
+  free(got);
+  usenet_player_closed();
+  free(b);
+  free(src);
+}
+static void test_waits(int nntp, int hport, const char *fix) {
+  printf("Waits\n");
+  char u[200], ex[200];
+  long n;
+  snprintf(u, sizeof u, "%s/many.bin", fix);
+  unsigned char *src = load(u, &n);
+  snprintf(ex, sizeof ex, "nntp://viewer:s3cretpw@127.0.0.1:%d/4\n", nntp);
+  snprintf(provider, sizeof provider, "nntp://viewer:s3cretpw@localhost:%d/4", hport + 1);
+  snprintf(u, sizeof u, "nzb:http://127.0.0.1:%d/many.nzb", hport);
+  int ok = play_nzb(u, ex);
+  free(order(hport, "/ctl?hang=1"));
+  double t0 = (double)ms_now();
+  ok = ok && range_ok(gotUrl, src, n, 0, n - 1);
+  double t = secs_since(t0);
+  printf("  (%.1f s)\n", t);
+  verdict("the first of two servers goes silent: the film goes on by the second", ok && t < 20);
+  t0 = (double)ms_now();
+  verdict("and does not wait for it again", range_ok(gotUrl, src, n, 0, n - 1) && secs_since(t0) < 5);
+  t0 = (double)ms_now();
+  verdict("a title opened while it is silent", play_nzb(u, ex) && secs_since(t0) < 25);
+  printf("  (%.1f s)\n", secs_since(t0));
+  usenet_player_closed();
+  free(order(hport, "/ctl?hang=0"));
+  free(order(hport, "/ctl?hangnzb=1"));
+  for (int i = 0; i < 6; i++) {
+    usenet_resolve(u, ex, on_done, NULL);
+    pause_ms(50);
+    usenet_player_closed();
+  }
+  free(order(hport, "/ctl?hangnzb=0"));
+  t0 = (double)ms_now();
+  verdict("six titles left while their NZB was on its way: the next one plays", play_nzb(u, ex) && secs_since(t0) < 5);
+  usenet_player_closed();
+  free(src);
+}
+
 int main(int argc, char **argv) {
   test_yenc();
   test_nzb();
   test_rar();
   test_misc();
+  test_names();
+  test_jsre();
   if (argc >= 4) {
     if (!net_init(NULL)) {
       printf("net_init failed\n");
@@ -747,6 +993,11 @@ int main(int argc, char **argv) {
     }
     test_releases(atoi(argv[1]), atoi(argv[2]), argv[3]);
     test_trouble(atoi(argv[1]), atoi(argv[2]), argv[3]);
+    char u[200];
+    snprintf(u, sizeof u, "nzb:http://127.0.0.1:%d/season.nzb", atoi(argv[2]));
+    test_season(u);
+    test_gaps(atoi(argv[2]), argv[3]);
+    test_waits(atoi(argv[1]), atoi(argv[2]), argv[3]);
   }
   printf(fails ? "%d FAILED\n" : "all passed\n", fails);
   return fails ? 1 : 0;

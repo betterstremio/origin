@@ -3,7 +3,8 @@
    The NZB is fetched, the video found in it (a video file, or one stored uncompressed in RAR volumes; obfuscated names
    are read from the posts themselves), and its parts fetched on a few connections at once as the player reads, into
    a small cache in memory, served on 127.0.0.1 (core/hproxy.c) with byte ranges, so the player seeks as in any file.
-   No PAR2 repair: a release with a missing or damaged part fails at once with a message, so the next source is tried.
+   No PAR2 repair: a release where a part is seen to be missing before it plays fails at once with a message, so the
+   next source is tried. A few parts found missing later are filled with zeros: a short glitch, and the film goes on.
    Calls are for the main thread, unless said. */
 #ifndef SB_USENET_H
 #define SB_USENET_H
@@ -17,6 +18,8 @@ int usenet_from_stream(const struct cJSON *s, char *url, size_t urlCap, char *ex
 int usenet_is_url(const char *url);
 /* the address a player can open (http://127.0.0.1:<port>/n/<id>/<name>) and the file's size, or err (translated) */
 typedef void (*UsenetCb)(void *ud, const char *url, const char *err, unsigned long long size);
+/* extra: usenet_from_stream's, and an "episode:<season>:<number>" line when an episode is asked for (season -1: anime)
+ */
 void usenet_resolve(const char *url, const char *extra, UsenetCb cb, void *ud);
 int usenet_resolving(void);
 const char *usenet_status(void); /* the line for the player's art while it resolves ("" while it is quick) */

@@ -7984,7 +7984,11 @@ static void play_stream(const Stream *s, const char *vid, double startAt) {
     P.resolving = 1;
     set_status("");
     p2pTok++;
-    usenet_resolve(P.url, s->usenet, on_usenet, (void *)(uintptr_t)p2pTok);
+    char extra[sizeof s->usenet + 48];
+    int n = snprintf(extra, sizeof extra, "%s", s->usenet);
+    if (episodic() && P.episode > 0) /* (which file of a season's release, when the addon gives no rule for it) */
+      snprintf(extra + n, sizeof extra - (size_t)n, "episode:%d:%d\n", epid_pack_season(P.vid, P.season), P.episode);
+    usenet_resolve(P.url, extra, on_usenet, (void *)(uintptr_t)p2pTok);
     return;
   }
   start_video();
