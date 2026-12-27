@@ -6,6 +6,8 @@ void detail_open_streams(const char *vid);
 void detail_refresh_watched(void); /* after a watched change elsewhere */
 void detail_paint_lib(void);
 const char *detail_id(void);
+void detail_back_from(
+    const char *person); /* Back from this person's page: the next title page puts the focus on them */
 int detail_is_channel(void); /* the page is a Live TV channel's (screens/livepage.c) */
 /* a title's trailer in the player (the title page's button, the card menu) */
 void detail_trailer(const char *type, const char *id, const char *name);

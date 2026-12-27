@@ -75,6 +75,7 @@ static struct {
   int zone; /* 0 btns, 1 seasons, 2 eps, 3 the people, Z_LIVE a channel's guide and the others of its category */
   Person ppl[MAXPPL];
   int nppl, pIdx;
+  char pplBack[128]; /* back from this person's page: the focus goes on them once the strip is there */
   Timer1 pRingPop;
   Tween pRingA, pRingX;
   int pRingOn, pRingEnter; /* enter: the ring's pop as the row takes the focus (it fades up); a move only scales */
@@ -859,14 +860,19 @@ static void ppl_build(void) {
   else
     faces_cancel();
 }
+/* Back from this person's page: the title page it comes to puts the focus on them */
+static char backFrom[128];
+void detail_back_from(const char *person) {
+  snprintf(backFrom, sizeof backFrom, "%s", person);
+}
 static void ppl_open(void) {
   if (D.pIdx >= D.nppl)
     return;
   Person *p = &D.ppl[D.pIdx];
-  if (!p->id[0]) {
+  if (!p->id[0] && faces_person(D.pIdx, p->id, sizeof p->id) == FACE_NONE) {
     toast(T("No films found for this person"), 2600, NULL);
     return;
-  }
+  } /* (still being looked up, or no answer: their page waits for it, and can ask again) */
   DetailParams pp;
   memset(&pp, 0, sizeof pp);
   snprintf(pp.it.type, sizeof pp.it.type, "person");
@@ -1446,6 +1452,15 @@ static void render(void) {
       detail_open_streams(vid);
   }
 }
+static void ppl_back(void) {
+  for (int i = 0; D.pplBack[0] && i < D.nppl; i++)
+    if (!strcmp(D.ppl[i].name, D.pplBack)) {
+      D.pplBack[0] = 0;
+      D.zone = 3;
+      D.pIdx = i;
+      paint();
+    }
+}
 /* the details as they come: held back while their translation is on its way (1.5 s at most) */
 static void adopt(void) {
   if (D.meta)
@@ -1460,6 +1475,7 @@ static void adopt(void) {
     D.locDone = 1;
   }
   render();
+  ppl_back();
 }
 static void on_meta(cJSON *m, void *ud) {
   if ((unsigned)(uintptr_t)ud != D.gen || SCR != SCR_DETAIL)
@@ -1503,6 +1519,8 @@ static void enter(const void *pp) {
   D.nbtn = 0;
   D.nppl = 0;
   D.pIdx = 0;
+  snprintf(D.pplBack, sizeof D.pplBack, "%s", backFrom);
+  backFrom[0] = 0;
   D.nfacts = 0;
   D.hadPpl = 0;
   faces_cancel();
@@ -1686,6 +1704,7 @@ int detail_page_btn_key(int k) {
   return key_in(k);
 }
 static int key_in(int k) {
+  D.pplBack[0] = 0; /* (the viewer has chosen where to be) */
   if (D.zone == Z_LIVE) {
     int r = livepage_key(k);
     if (r < 0) {
