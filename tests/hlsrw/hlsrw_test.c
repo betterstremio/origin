@@ -98,6 +98,22 @@ int main(void) {
     ok(!strncmp(o, "#EXTM3U\n#EXT-X-MEDIA:", 21), "tags kept");
     free(o);
   }
+  { /* a space after the comma, and a scheme in capitals */
+    const char *spaced = "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128, URI=\"key.bin\", IV=0x1\n"
+                         "#EXT-X-MEDIA:TYPE=AUDIO,\tNAME=\"the, URI=x\" ,  URI=\"HTTPS://cdn.test/a.m3u8\"\n";
+    o = hls_rewrite(spaced, strlen(spaced), b, 8080, 7, &n);
+    char want[700];
+    snprintf(want, sizeof want, "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128, URI=\"%s\", IV=0x1\n",
+             local_of("https://cdn.test/live/ch1/key.bin"));
+    ok(o && !strncmp(o, want, strlen(want)), "a key after a comma and a space");
+    snprintf(want, sizeof want, "#EXT-X-MEDIA:TYPE=AUDIO,\tNAME=\"the, URI=x\" ,  URI=\"%s\"\n",
+             local_of("HTTPS://cdn.test/a.m3u8"));
+    ok(o && strstr(o, want), "a rendition whose address has its scheme in capitals");
+    ok(hls_local_parse(local_of("HTTPS://cdn.test/a.m3u8") + 21, &id, url, sizeof url) &&
+           !strcmp(url, "HTTPS://cdn.test/a.m3u8"),
+       "which reads back");
+    free(o);
+  }
   { /* a byte-order mark before #EXTM3U: dropped, and the first line stays the playlist's tag (not an address) */
     const char *bom = "\xEF\xBB\xBF#EXTM3U\n#EXTINF:6,\nseg.ts\n";
     o = hls_rewrite(bom, strlen(bom), b, 8080, 7, &n);
