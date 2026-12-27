@@ -4902,6 +4902,7 @@ static void prepare(const char *vid, double startAt, int keepSubs);
 static int ph_rate_sync(void);
 static float ph_ctl_h(void);
 static float tray_sub_b(void);
+static float prompt_top(void);
 /* this stream again from its link, at a place */
 static void play_again(double at) {
   Stream again = P.st;
@@ -9269,9 +9270,9 @@ static void css(void) {
   mo_to(&P.prB, P.osd ? (form_touch() ? fmaxf(200, ctl) : 440) : 104, .3f, C_EASE, 0);
   mo_to(&P.subB,
         tr      ? tray_sub_b()
-        : P.osd ? fmaxf(form_touch() ? fmaxf(230, ctl) : 420, sub_rest())
+        : P.osd ? fmaxf(form_touch() ? fmaxf(fmaxf(230, ctl), prompt_top()) : 420, sub_rest())
         : P.skm ? fmaxf(200, sub_rest())
-                : sub_rest(),
+                : fmaxf(sub_rest(), prompt_top()),
         .3f, C_EASE, 0); /* (above the controls, never lower than where the viewer put them) */
   mo_to(&P.hvA, P.hvOn ? 1 : 0, .15f, C_EASE, 0);
   mo_to(&P.ccS, strcmp(P.curSub, "off") ? 0 : 1, .26f, C_OUT, 0);
@@ -10076,6 +10077,14 @@ static float tray_sub_b(void) {
   float b = SB_H * 0.62f;
   return PG.tray && PG.z > 1 && PG.y > 160 ? fmaxf(b, SB_H - PG.y + 12 * tdp()) : b;
 }
+/* the subtitles over Skip intro or the next episode's card, where a phone draws these larger: they would lie on the
+   lines. A card that leaves no room over it stays where the lines are, as on a TV */
+static float prompt_top(void) {
+  if (!P.prompt.k || !PG.prompt || (!PG.card && !PG.npr) || tray_want() <= 1)
+    return 0;
+  float b = SB_H - PG.prY[0] + 10 * tdp();
+  return b < SB_H - 90 * tdp() ? b : 0;
+}
 /* the paused vignette and the art's shade, baked once into small alpha pictures the GPU stretches, as the page draws
    them into tiny canvases: one quad each, no rings or bands */
 static GLuint vigTex, shTex;
@@ -10362,17 +10371,25 @@ typedef struct {
   unsigned ser;
   int px, weight;
   uint32_t col, ol;
-  float bo, op;
+  float bo, op, z;
   int edge; /* SUBEDGE_ flags: what is drawn around the letters */
 } SubStyle;
+/* a unit of the canvas is .36 dp on a phone of usual size lying down. Where it is less (held upright, a small phone, a
+   split window) the letters keep the size they have there: 14 dp at 100 %, not 7 */
+static float sub_zoom(void) {
+  float z = form_touch() ? 0.36f * tdp() : 1;
+  return z < 1.05f ? 1 : z;
+}
 static const SubStyle *sub_style(void) {
   static SubStyle st;
   float opacity = SUB_OPS[op_idx()] / 100.0f;
-  if (st.ser == store_serial() && st.ser && st.op == opacity)
+  float z = sub_zoom();
+  if (st.ser == store_serial() && st.ser && st.op == opacity && st.z == z)
     return &st;
+  st.z = z;
   st.ser = store_serial();
   st.weight = subfont_weight();
-  st.px = (int)(38 * SUB_SIZES[size_idx()] / 100.0f + 0.5f);
+  st.px = (int)(38 * z * SUB_SIZES[size_idx()] / 100.0f + 0.5f);
   st.col = hexcol(store_get("subsColor", "#ffffff"));
   st.ol = hexcol(store_get("subsOutlineColor", "#000000"));
   st.bo = subbg_alpha(bg_idx());
@@ -10391,7 +10408,8 @@ static int sub_layer_begin(const SubStyle *st, unsigned sig) {
       gfx_layer_free(&subLayer);
     return -2; /* drawn straight */
   }
-  sig = sub_mix(sub_mix(sig, st->ser), (unsigned)(P.subB.v * 4)); /* the style, and where the foot of the page is */
+  sig = sub_mix(sub_mix(sig, st->ser + (unsigned)st->px),
+                (unsigned)(P.subB.v * 4)); /* the style, and where the foot of the page is */
   int r = gfx_layer_begin(&subLayer, sig ? sig : 1);
   if (r < 0)
     gfx_opacity_push(st->op); /* (no offscreen drawing: a plain fade, the outline showing through the letters) */
@@ -10724,6 +10742,10 @@ static void mac_title(float a) {
     txt_sh(line3, x, y + 4, 20, 500, WHITE_A(160), 0, 900, ALIGN_LEFT, 128);
   gfx_opacity_pop();
 }
+static float pillsFoot;
+float player_pills_foot(void) {
+  return pillsFoot;
+}
 static void draw_osd(void) {
   {
     float t = (float)now_();
@@ -10787,6 +10809,7 @@ static void draw_osd(void) {
   /* top left, as the film starts, for 6 s (under the peers chip while the controls show it): one glass pill like the
      peers chip, the age in a small accent badge, then what for, each with three small dots for how much; the reasons
      come in one after the other */
+  pillsFoot = 0;
   if (P.pgA.v > 0.001f) {
     float x = (MAC_UI ? 48 : 72) + P.pgY.v, y = (MAC_UI ? MAC_TITLE_BOT : 52) + (46 + 14) * P.p2pA.v, h = 52,
           t = (float)(now_() - P.pg.at);
@@ -10811,6 +10834,14 @@ static void draw_osd(void) {
       w += nw[P.pg.g.cat[i]] + 9 + 2 * 10 + 7 + (i + 1 < P.pg.g.n ? 20 : 18);
     if (!P.pg.g.n)
       w = 9 + bw + 9; /* (the age alone) */
+    float z = tray_want();
+    if (z > 1) { /* a small or upright phone: as large as the trays' words, as far as there is room */
+      y += 60 * (z - 1) * P.p2pA.v;
+      z = fmaxf(1, fminf(z, (SB_W - 2 * x) / w));
+    }
+    pillsFoot = (y + h * z) * P.pgA.v;
+    gfx_scale_push(z, z, x, y);
+    text_detail(z);
     gfx_opacity_push(P.pgA.v);
     lglass_shell(x, y, w, h, h / 2, RGBA(10, 12, 22, 150), 1);
     float bx = x + 7, by = y + 7;
@@ -10833,6 +10864,8 @@ static void draw_osd(void) {
       rx += nw[c] + 9 + 2 * 10 + 7 + 20;
     }
     gfx_opacity_pop();
+    text_detail(1);
+    gfx_scale_pop();
   }
   /* top left, with the controls: a P2P stream's peers and speed */
   if (P.p2pA.v > 0.001f) {
@@ -10844,10 +10877,18 @@ static void draw_osd(void) {
       cx0 = 48;
       cy0 = MAC_TITLE_BOT;
     }
+    float z = tray_want();
+    if (z > 1)
+      z = fmaxf(1, fminf(z, (SB_W - 2 * cx0) / w));
+    pillsFoot = fmaxf(pillsFoot, (cy0 + 46 * z) * P.p2pA.v);
+    gfx_scale_push(z, z, cx0, cy0);
+    text_detail(z);
     lglass_shell(cx0, cy0, w, 46, 23, RGBA(10, 12, 22, 150), 1);
     gfx_circle(cx0 + 2 + 16 + 5, cy0 + 23, 5, RGB(0x4a, 0xde, 0x80));
     xline_draw(&stX[2], P.p2pLine, cx0 + 2 + 16 + 10 + 12, cy0 + (46 - text_line_height(24)) / 2, 24, WHITE_A(255), 0,
                ALIGN_LEFT);
+    text_detail(1);
+    gfx_scale_pop();
     gfx_opacity_pop();
   }
   /* top right: the clock, the pages' own (a new minute: only its changed digits crossfade), and when it ends */
@@ -11209,6 +11250,9 @@ static void draw_osd(void) {
     PG.prompt = a > 0.5f && P.prompt.k;
     PG.card = 0;
     PG.npr = 0;
+    /* on a small or upright phone they are as large as the trays' words, as far as there is room: they grow out of
+       their lower right corner */
+    float z = tray_want(), zx = W - rm, zy = H - pb, room = zx - 12 * tdp();
     if (pr->k == 3 && P.next.has) {
       float cw = 540, cx = W - rm - cw;
       float artH = 286, lh2 = text_line_height(21);
@@ -11216,6 +11260,10 @@ static void draw_osd(void) {
       float ovn = P.next.ov[0] ? tm_wrap(&ovW, P.next.ov, cw - 44, 2, 24, 400, 0) : 0;
       float ch = 16 + artH + 18 + lh2 + 6 + text_line_height(30) + (ovn ? 6 + ovn * 33 : 0) + 18 + 36 + 18;
       float cy = H - pb - ch;
+      if (z > 1)
+        z = fmaxf(1, fminf(z, fminf(room / cw, (zy - 12 * tdp()) / ch)));
+      gfx_scale_push(z, z, zx, zy);
+      text_detail(z);
       PG.card = 1;
       PG.prX[0] = cx;
       PG.prY[0] = cy;
@@ -11274,6 +11322,14 @@ static void draw_osd(void) {
     else {
       float x = W - rm;
       int focus = P.mode == 3 || (P.mode == 0 && !pr->big);
+      if (z > 1) {
+        float all = -16;
+        for (int i = 0; i < pr->nbtn; i++)
+          all += 16 + 66 + 42 + text_width(pr->b[i].lb, 26, 700, 0);
+        z = fmaxf(1, fminf(z, room / all));
+      }
+      gfx_scale_push(z, z, zx, zy);
+      text_detail(z);
       for (int i = pr->nbtn - 1; i >= 0; i--) {
         const char *ic = !strcmp(pr->b[i].id, "next") ? "p_next" : !strcmp(pr->b[i].id, "skip") ? "p_skip" : NULL;
         static TMemo prW[2];
@@ -11325,6 +11381,14 @@ static void draw_osd(void) {
                   0, ALIGN_LEFT);
         x -= 16;
       }
+    }
+    text_detail(1);
+    gfx_scale_pop();
+    for (int i = 0; z > 1 && i < (PG.card ? 1 : PG.npr); i++) { /* where they are on the screen, for the finger */
+      PG.prX[i] = zx + (PG.prX[i] - zx) * z;
+      PG.prY[i] = zy + (PG.prY[i] - zy) * z;
+      PG.prW[i] *= z;
+      PG.prH[i] *= z;
     }
     gfx_offset_pop();
     gfx_opacity_pop();
