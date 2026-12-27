@@ -188,6 +188,16 @@ static int answer(int status) { /* the oldest question; 0: none */
   free(s);
   return 1;
 }
+static char *late_get(void) { /* the oldest question's answer as the server writes it now, still on its way */
+  assert(nAsked && !strcmp(asked[0].path, "datastoreGet"));
+  cJSON *res = cJSON_CreateArray(), *it, *o = cJSON_CreateObject();
+  cJSON_ArrayForEach(it, cJSON_GetObjectItem(asked[0].body, "ids"))
+    cJSON_AddItemToArray(res, cJSON_Duplicate(cJSON_GetObjectItem(account, it->valuestring), 1));
+  cJSON_AddItemToObject(o, "result", res);
+  char *s = cJSON_PrintUnformatted(o);
+  cJSON_Delete(o);
+  return s;
+}
 static void answer_all(void) {
   while (answer(200))
     ;
@@ -269,6 +279,42 @@ static void test_changed_meanwhile(void) {
   lib_set_progress("tt1", &it, "tt1", 300, 6000000, 1);
   answer_all();
   assert(st(lib_get("tt1"), "timeOffset") == 300 && st(cJSON_GetObjectItem(account, "tt1"), "timeOffset") == 300);
+  sb_forget_local();
+}
+/* the same, but the change here reaches the account while a slow page is on its way, whose answer is from before it:
+   the place just watched stays, and the next sync has nothing to put right */
+static void test_late_page(void) {
+  sign_in();
+  char mt[32];
+  iso(mt, sizeof mt, -3600);
+  cJSON_AddItemToObject(account, "tt1", item("tt1", mt, 200));
+  cJSON_AddItemToObject(account, "tt2", item("tt2", mt, 200));
+  sb_pull_library(on_told, NULL);
+  answer_all();
+  iso(mt, sizeof mt, -1800); /* (another device went on with both) */
+  cJSON_ReplaceItemInObject(account, "tt1", item("tt1", mt, 210));
+  cJSON_ReplaceItemInObject(account, "tt2", item("tt2", mt, 210));
+  sb_pull_library(on_told, NULL);
+  answer(200);
+  char *old = late_get();
+  NetCb cb = asked[0].cb;
+  void *ud = asked[0].ud;
+  cJSON_Delete(asked[0].body);
+  nAsked = 0;
+  Item it = { .id = "tt1", .type = "movie" };
+  lib_set_progress("tt1", &it, "tt1", 300, 6000000, 1);
+  answer_all();
+  assert(st(cJSON_GetObjectItem(account, "tt1"), "timeOffset") == 300 &&
+         !cJSON_GetObjectItem(lib_get("tt1"), "synced"));
+  cb(200, (const unsigned char *)old, strlen(old), ud);
+  free(old);
+  for (int i = 0; i < 2; i++) {
+    assert(st(lib_get("tt1"), "timeOffset") == 300 && st(lib_get("tt2"), "timeOffset") == 210);
+    answer_all();
+    sb_pull_library(on_told, NULL);
+    answer_all();
+  }
+  assert(st(cJSON_GetObjectItem(account, "tt1"), "timeOffset") == 300);
   sb_forget_local();
 }
 /* signed out, and in with another account, with the first one's library still on its way */
@@ -515,6 +561,39 @@ static void test_joined_later(void) {
   BOTH("10000000", "tt1:1:1", 0);
   done();
 }
+/* watched here while this device's clock was two days ahead, sent, then watched further on the phone: the phone's place
+   is the later one, though its date is not */
+static void ahead(cJSON *it) {
+  char t[32];
+  iso(t, sizeof t, 2 * 86400);
+  cJSON_ReplaceItemInObject(it, "_mtime", cJSON_CreateString(t));
+  cJSON_ReplaceItemInObject(cJSON_GetObjectItem(it, "state"), "lastWatched", cJSON_CreateString(t));
+}
+static void test_clock_ahead(void) {
+  for (int noted = 1; noted >= 0; noted--) {
+    in_step("10000000", "tt1:1:1", 0);
+    play("tt1:1:2", 60000);
+    answer_all();
+    ahead(HERE);
+    ahead(THERE);
+    sb_account_moved(); /* (the app starts again, its clock is right) */
+    phone("11000000", 10, "tt1:1:3", 90000);
+    if (!noted) /* a library of an older build: the newer date may be a change that was never sent */
+      store_remove("libNoted");
+    writes = 0;
+    pull();
+    if (noted) {
+      BOTH("11000000", "tt1:1:3", 90000);
+      assert(!writes);
+      /* and going on here is the newest again */
+      play("tt1:1:3", 120000);
+      answer_all();
+      BOTH("11000000", "tt1:1:3", 120000);
+    } else
+      check(__LINE__, HERE, "11000000", "tt1:1:2", 60000);
+    done();
+  }
+}
 /* the episode list is not at hand: neither side is written over, and the next sync with it joins them */
 static void test_no_list(void) {
   in_step("10000000", "tt1:1:1", 0);
@@ -608,6 +687,7 @@ int main(void) {
   root = cJSON_CreateObject();
   test_large();
   test_changed_meanwhile();
+  test_late_page();
   test_sign_out();
   test_clock_behind();
   test_whole_times();
@@ -615,6 +695,7 @@ int main(void) {
   test_no_request();
   test_both_changed();
   test_joined_later();
+  test_clock_ahead();
   test_no_list();
   test_leaving();
   test_other_list();

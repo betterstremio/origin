@@ -253,6 +253,7 @@ int sb_forget_local(void) {
   store_remove("user");
   store_remove("addons");
   store_remove("lib");
+  store_remove("libNoted");
   store_remove("cwDismissed");
   store_remove("recsDismissed"); /* (the account's "Not interested", as the Nuvio sign-out and the swap treat it) */
   store_remove("recsDismissedTT");
@@ -2508,12 +2509,19 @@ static void set_node(cJSON *o, const char *k, cJSON *v) {
   cJSON_DeleteItemFromObjectCaseSensitive(o, k);
   cJSON_AddItemToObject(o, k, v);
 }
+/* A whole sync was made since titles changed here keep that note: one without it is as the account had it then,
+   whatever its date says. The device's clock may have been ahead when it was written, and what another device wrote
+   since looks older. (Goes with the library: the key lists of nuvio.c and stprof.c.) */
+#define NOTED "libNoted"
+static int lib_noted(void) {
+  return store_get(NOTED, NULL) != NULL;
+}
 /* before a change to the title */
 static void lib_base(cJSON *it) {
   if (!it || cJSON_GetObjectItemCaseSensitive(it, SYNCED) || !lib_shared(it))
     return;
   cJSON *b = cJSON_Duplicate(it, 1);
-  if (b && !libPulled) /* (an older build may have left a change that never went) */
+  if (b && !libPulled && !lib_noted()) /* (an older build may have left a change that never went) */
     cJSON_AddBoolToObject(b, "unsure", 1);
   set_node(it, SYNCED, b);
 }
@@ -4106,14 +4114,14 @@ unsigned sb_lib_sync_age(void) {
 #define PULL_SHOW 500 /* the newest ones, after which the caller goes on; an older library follows behind */
 typedef struct {
   const char *id; /* (in the answer; a title to ask for: its own copy) */
-  double mt;
+  double mt, mine; /* mine: the date of our copy when it was asked for */
 } PullRow;
 typedef struct {
   void (*cb)(int, void *);
   void *ud;
   int changed, gen, failed;
   PullRow *want; /* what the account has newer than us, or changed as well as we did; newest first */
-  int nwant, at, whole; /* whole: the account's list came */
+  int nwant, at, page, whole; /* page: the first one of those asked for now; whole: the account's list came */
 } PullReq;
 static int cmp_row_id(const void *a, const void *b) {
   return strcmp(((const PullRow *)a)->id, ((const PullRow *)b)->id);
@@ -4158,6 +4166,14 @@ static int pull_tell(PullReq *r) {
   return r->gen == acctGen;
 }
 static void pull_next(PullReq *r);
+/* our copy changed since this page was asked for: what the account says of it may be from before that change arrived
+   there (its note is gone by then). The next sync compares them again */
+static int pull_late(const PullReq *r, const char *id, const cJSON *live) {
+  for (int i = r->page; i < r->at; i++)
+    if (!strcmp(r->want[i].id, id))
+      return r->want[i].mine != tms(cJSON_GetObjectItemCaseSensitive(live, "_mtime"));
+  return 0;
+}
 static void on_pull_get(int st, const unsigned char *b, size_t n, void *ud) {
   PullReq *r = ud;
   if (pull_stale(r))
@@ -4172,12 +4188,14 @@ static void on_pull_get(int st, const unsigned char *b, size_t n, void *ud) {
       cJSON *live = id ? cJSON_GetObjectItemCaseSensitive(lib, id) : NULL, *in;
       /* (not lib_get: this loop swaps titles) */
       if (live && (cJSON_GetObjectItemCaseSensitive(live, SYNCED) ||
-                   tms(cJSON_GetObjectItemCaseSensitive(live, "_mtime")) >
-                       tms(cJSON_GetObjectItemCaseSensitive(it, "_mtime")))) { /* changed here too */
+                   (!lib_noted() && tms(cJSON_GetObjectItemCaseSensitive(live, "_mtime")) >
+                                        tms(cJSON_GetObjectItemCaseSensitive(it, "_mtime"))))) { /* changed here too */
         if (lib_settle(live, it, &r->changed))
           send_add(send, live);
         continue;
       }
+      if (live && pull_late(r, id, live))
+        continue;
       if (!id || !(in = cJSON_Duplicate(it, 1)))
         continue;
       if (live) {
@@ -4199,8 +4217,11 @@ static void on_pull_get(int st, const unsigned char *b, size_t n, void *ud) {
 }
 static void pull_next(PullReq *r) {
   if (r->at >= r->nwant || r->failed > 1) { /* (two answers missing in a row: the next sync asks for the rest) */
-    if (r->whole && !r->failed)
+    if (r->whole && !r->failed) {
       libPulled = 1;
+      if (!lib_noted())
+        store_set(NOTED, "1");
+    }
     if (lib_migrate_legacy())
       r->changed = 1;
     pull_commit(r, 1);
@@ -4221,8 +4242,12 @@ static void pull_next(PullReq *r) {
   cJSON_AddStringToObject(o, "authKey", sb_auth_key());
   cJSON_AddStringToObject(o, "collection", "libraryItem");
   cJSON *ids = cJSON_CreateArray();
-  for (int k = 0; k < PULL_PAGE && r->at < r->nwant; k++, r->at++)
-    cJSON_AddItemToArray(ids, cJSON_CreateString(r->want[r->at].id));
+  r->page = r->at;
+  for (int k = 0; k < PULL_PAGE && r->at < r->nwant; k++, r->at++) {
+    PullRow *w = &r->want[r->at];
+    w->mine = tms(cJSON_GetObjectItemCaseSensitive(lib_get(w->id), "_mtime"));
+    cJSON_AddItemToArray(ids, cJSON_CreateString(w->id));
+  }
   cJSON_AddItemToObject(o, "ids", ids);
   cJSON_AddBoolToObject(o, "all", 0);
   char *body = cJSON_PrintUnformatted(o);
@@ -4256,7 +4281,7 @@ static void on_pull_meta(int st, const unsigned char *b, size_t n, void *ud) {
     const cJSON *id = cJSON_GetArrayItem(row, 0), *mt = cJSON_GetArrayItem(row, 1);
     if (!cJSON_IsArray(row) || !cJSON_IsString(id) || !mt)
       continue;
-    have[nr++] = (PullRow){ id->valuestring, tms(mt) };
+    have[nr++] = (PullRow){ id->valuestring, tms(mt), 0 };
     cJSON *loc = lib_get(id->valuestring);
     double lm = tms(cJSON_GetObjectItemCaseSensitive(loc, "_mtime"));
     if (loc && lm == tms(mt))
@@ -4265,7 +4290,7 @@ static void on_pull_meta(int st, const unsigned char *b, size_t n, void *ud) {
       continue; /* (one changed on both sides is asked for too) */
     char *own = strdup(id->valuestring);
     if (own)
-      r->want[r->nwant++] = (PullRow){ own, tms(mt) };
+      r->want[r->nwant++] = (PullRow){ own, tms(mt), 0 };
   }
   qsort(have, (size_t)nr, sizeof *have, cmp_row_id);
   qsort(r->want, (size_t)r->nwant, sizeof *r->want, cmp_row_new);
@@ -4276,7 +4301,7 @@ static void on_pull_meta(int st, const unsigned char *b, size_t n, void *ud) {
   cJSON_ArrayForEach(it, lib_arr()) {
     if (np >= 100)
       break; /* (the rest with the next sync) */
-    PullRow key = { js_str(it, "_id", NULL), 0 };
+    PullRow key = { js_str(it, "_id", NULL), 0, 0 };
     if (!key.id || !strcmp(js_str(it, "type", ""), "other") || iptv_is_id(key.id))
       continue;
     const PullRow *rm = bsearch(&key, have, (size_t)nr, sizeof *have, cmp_row_id);
