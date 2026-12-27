@@ -7,6 +7,8 @@
   "Could not save the order": "No se pudo guardar el orden",
   "Updating…": "Actualizando…",
   "Could not reach it": "No se pudo conectar",
+  "Its server refused it: the account may have expired": "Su servidor la rechazó: puede que la cuenta haya caducado",
+  "{name} is locked. Its PIN is asked in Settings, under Keys.": "{name} está bloqueada. Su PIN se pide en Ajustes, en Claves.",
   "That link is not a playlist": "Ese enlace no es una lista de reproducción",
   "Getting its channels…": "Obteniendo sus canales…",
   "Channels: {n}": "Canales: {n}",

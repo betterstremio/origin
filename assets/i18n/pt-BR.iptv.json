@@ -2,6 +2,8 @@
   "Too large: only the first channels are kept": "Grande demais: só os primeiros canais são mantidos",
   "Updating…": "Atualizando…",
   "Could not reach it": "Não foi possível acessar",
+  "Its server refused it: the account may have expired": "O servidor a recusou: a conta pode ter expirado",
+  "{name} is locked. Its PIN is asked in Settings, under Keys.": "{name} está bloqueada. O PIN é pedido nas Configurações, em Chaves.",
   "That link is not a playlist": "Este link não é uma lista de reprodução",
   "Getting its channels…": "Obtendo os canais…",
   "OK to remove it": "OK para remover",

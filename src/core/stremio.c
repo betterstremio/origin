@@ -26,6 +26,7 @@
 #include "core/usenet.h"
 #include "core/iptv.h"
 #include "core/iptv_lists.h"
+#include "core/livetv.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1041,7 +1042,10 @@ static int live_playlist_chosen(const char *want) {
 /* The tab's rows: a row per Live TV catalogue of every addon, in addon order. With one addon chosen in Settings (or one
    that is the only one), each of its catalogues shows a row per category it offers (its "genre" options: sports, news,
    films and series...), as many as fit; a catalogue with no categories is the one row it was */
-int sb_live_defs(CatalogDef *out, int max) {
+static int live_defs(CatalogDef *out, int max,
+                     const char **playlists) { /* playlists: said there instead (NULL: none) */
+  if (playlists)
+    *playlists = NULL;
   if (out && max <= 0)
     return 0;
   const cJSON *ad, *only = NULL;
@@ -1050,8 +1054,10 @@ int sb_live_defs(CatalogDef *out, int max) {
   int plAll = !plOnly && (!*want || !strncmp(want, "iptv:", 5)); /* (a playlist that is gone: every source) */
   if (!out && (plOnly || plAll) && iptv_count())
     return 1;
+  if (playlists && (plOnly || plAll))
+    *playlists = plOnly ? want : "";
   if (plOnly)
-    return iptv_live_defs(out, max, want);
+    return playlists ? 0 : iptv_live_defs(out, max, want);
   int ai = 0, n = 0, nlive = 0;
   if (out) {
     cJSON_ArrayForEach(ad, sb_addons()) {
@@ -1095,7 +1101,7 @@ int sb_live_defs(CatalogDef *out, int max) {
       if (!out)
         return 1;
       char title[96];
-      snprintf(title, sizeof title, "%s · %s", js_str(cat, "name", T("Live TV")), addon_name(ad));
+      live_title_make(title, sizeof title, js_str(cat, "name", T("Live TV")), addon_name(ad));
       const CatRef ref = { .ad = ad, .cat = cat, .title = title, .ai = ai, .ci = ci };
       const cJSON *opts = NULL;
       int req = 0;
@@ -1130,7 +1136,7 @@ int sb_live_defs(CatalogDef *out, int max) {
         char ex[200];
         if (addon_cat_extra_with(cat, "genre", g->valuestring, ex, sizeof ex) < 0)
           break;
-        snprintf(title, sizeof title, "%s · %s", g->valuestring, js_str(cat, "name", T("Live TV")));
+        live_title_make(title, sizeof title, g->valuestring, js_str(cat, "name", T("Live TV")));
         ref_def(&ref, &out[n]);
         copy_str(out[n].extra, sizeof out[n].extra, ex);
         snprintf(out[n].key, sizeof out[n].key, "a%d_%d_g%d", ai, ci, gi);
@@ -1140,9 +1146,15 @@ int sb_live_defs(CatalogDef *out, int max) {
       }
     }
   }
-  if (plAll && n < max)
+  if (plAll && !playlists && n < max)
     n += iptv_live_defs(out + n, max - n, "");
   return n;
+}
+int sb_live_defs(CatalogDef *out, int max) {
+  return live_defs(out, max, NULL);
+}
+int sb_live_rows(CatalogDef *out, int max, const char **playlists) {
+  return live_defs(out, max, playlists);
 }
 static int
 store_changed(unsigned *seen) { /* 1 the first time and whenever the addons changed since: a cache is stale */
@@ -1580,6 +1592,10 @@ static void on_catalog(int st, const unsigned char *b, size_t len, void *ud) {
 }
 static void catalog_url(const char *url, const char *type, int n, int noAnime, void (*cb)(ItemList *, int, void *),
                         void *ud) {
+  if (iptv_is_search(url)) {
+    iptv_search(url, n, cb, ud);
+    return;
+  }
   if (iptv_is_def(url)) { /* a Live TV row of a playlist the viewer added: its channels are here, not on a server */
     iptv_catalog(url, 0, n, 1, cb, ud);
     return;
@@ -1644,6 +1660,10 @@ void sb_catalog_url_no_anime(const char *url, const char *type, int n, void (*cb
    net_cancel */
 unsigned sb_search_catalog(const char *url, const char *type, int n, int bg, void (*cb)(ItemList *, int, void *),
                            void *ud) {
+  if (iptv_is_search(url)) { /* the playlists': found here, not on a server */
+    iptv_search(url, n, cb, ud);
+    return 0;
+  }
   CatReq *r = calloc(1, sizeof *r);
   if (!r) {
     cb(NULL, 0, ud); /* no memory: the callback is told with a NULL list */
@@ -1733,6 +1753,8 @@ static int cat_searches(const cJSON *cat, int live) { /* it takes a search and n
 /* ---- where Search looks: IMDb and the addons whose catalogues take a search, each switched off by "seOn_<addon>" ----
  */
 #define SEARCH_IMDB "#imdb"
+#define SEARCH_IPTV \
+  "#iptv" /* the playlists' channels, beside them: with nothing else ticked, all the others are asked */
 static int search_ticked(const char *key) {
   char k[320];
   snprintf(k, sizeof k, "seOn_%s", key);
@@ -1787,12 +1809,17 @@ int sb_search_from(SearchFrom *out, int max) {
     copy_str(out[n].name, sizeof out[n].name, nm);
     out[n++].on = !choice || search_ticked(k);
   }
+  if (n < max && iptv_count() && sb_live_available()) {
+    copy_str(out[n].key, sizeof out[n].key, SEARCH_IPTV);
+    copy_str(out[n].name, sizeof out[n].name, T("Live TV playlists"));
+    out[n++].on = search_ticked(SEARCH_IPTV);
+  }
   return n;
 }
 int sb_search_from_set(const SearchFrom *l, int n, int i, int on) {
   int left = 0;
   for (int j = 0; j < n; j++)
-    left += j == i ? on : l[j].on;
+    left += strcmp(l[j].key, SEARCH_IPTV) && (j == i ? on : l[j].on);
   if (!left)
     return 0;
   for (int j = 0; j < n; j++) {
@@ -1843,12 +1870,28 @@ int sb_search_defs_type(const char *q, CatalogDef *out, int max, int live) {
   return search_defs(q, out, max, live, 0);
 }
 int sb_search_defs_chosen(const char *q, CatalogDef *out, int max, int live) {
-  return search_defs(q, out, max, live, 1);
+  /* the channels of the playlists go last, with a place kept for them; among films and series only for who has the Live
+     TV tab */
+  int playlists =
+      max > 0 && live != SEARCH_VIDEOS && iptv_count() && sb_live_available() &&
+      (live == SEARCH_LIVE || (!strcmp(store_get("liveTab", "false"), "true") && search_ticked(SEARCH_IPTV)));
+  int n = search_defs(q, out, max - playlists, live, 1);
+  if (playlists) {
+    CatalogDef *d = &out[n++];
+    memset(d, 0, sizeof *d);
+    copy_str(d->title, sizeof d->title, T("Live TV playlists"));
+    copy_str(d->type, sizeof d->type, "tv");
+    iptv_search_url("", d->path, sizeof d->path);
+    iptv_search_url(q, d->url, sizeof d->url);
+  }
+  return n;
 }
-/* some installed Live TV catalogue takes a search (kept until the addons change) */
+/* some installed Live TV catalogue takes a search (kept until the addons change), or there are playlists */
 int sb_live_search_available(void) {
   static unsigned seen;
   static int available;
+  if (iptv_count() && sb_live_available())
+    return 1;
   if (store_changed(&seen)) {
     CatalogDef d[1];
     available = sb_search_defs_type("a", d, 1, SEARCH_LIVE) > 0;

@@ -301,7 +301,7 @@ static unsigned id_slot(const char *id, unsigned nslots) {
   size_t n = strlen(id);
   return (unsigned)strtoul(id + (n > 7 ? n - 7 : 0), NULL, 16) & (nslots - 1);
 }
-/* the channels by id: Live TV looks one up for every card it shows, among up to 20 000 */
+/* the channels by id: Live TV looks one up for every card it shows, among up to 50 000 */
 static void index_ids(IptvList *l) {
   unsigned n = 64;
   while (n < (unsigned)l->n * 2)
