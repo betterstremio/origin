@@ -31,6 +31,8 @@
 #include "ui/widgets.h"
 #include "ui/sound.h"
 #include "core/store.h"
+#include "platform/plat.h"
+#include "screens/profiles.h"
 #include "screens/revpanel.h"
 #include "screens/confirmcard.h"
 #include "core/parental.h"
@@ -390,6 +392,24 @@ static void on_trailer(const Trailer *t, const char *err, void *ud) {
   TR.tok = 0;
   if (!player_waiting_trailer(TR.id))
     return; /* Back while it was being found; a film may have been started since */
+  int inLang;
+  const char *yt = trailer_on_youtube(&inLang);
+  char page[80];
+  snprintf(page, sizeof page, "https://www.youtube.com/watch?v=%s", yt);
+  /* YouTube gives other apps no address for most videos: its own app, or the browser, shows this one. Instead of the
+     English trailer only where the language was chosen by hand (Trailer language), and where one of them is there */
+  if (yt[0] && !kids_active() && !net_link_down()) {
+    if (!t) {
+      player_close();
+      if (!plat_open_url(page))
+        app_open_external(page, T("Trailer")); /* (a TV: the code to open it on a phone) */
+      return;
+    }
+    if (inLang && strcmp(store_get("trailerLang", "auto"), "auto") && plat_open_url(page)) {
+      player_close();
+      return;
+    }
+  }
   if (!t) {
     player_close();
     toast(T("No trailer available"), 2600, NULL);
