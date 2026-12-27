@@ -383,6 +383,7 @@ static struct {
   int open, closing, live, failed, started;
   float partyRate;
   int downloadKey;
+  int streamOn; /* a download that came after a stream: what follows it may be a stream again */
   double openedAt;
   char type[16], id[64], vid[80], name[256], logo[512], bg[512], poster[512], sname[600], saddon[96], url[SB_URL_MAX],
       alt[SB_URL_MAX];
@@ -5722,6 +5723,11 @@ static int provider_shortcut(TCol *c1, TCol *c2, const char *name, int order) {
     snprintf(c2->title, sizeof c2->title, "%s", name);
   return x->on;
 }
+/* an episode of the list whose file is on this device, as the title's page plays it */
+static const Download *tray_file(const cJSON *v) {
+  const char *vid = js_str(v, "id", "");
+  return *vid && !kids_active() ? downloads_ready(P.id, vid) : NULL;
+}
 static void tray_data(void) {
   struct {
     int kind;
@@ -6149,6 +6155,8 @@ static void tray_data(void) {
         snprintf(x->sub, 120, "%s", T1("Upcoming · {d}", "d", ds));
       else
         snprintf(x->sub, 120, "%s", ds);
+      if (tray_file(e)) /* (in place of the date: a card has no room for both) */
+        snprintf(x->sub, sizeof x->sub, "%s", T("Downloaded"));
       snprintf(x->ov, 300, "%s", js_str(e, "overview", js_str(e, "description", "")));
       const char *th = js_str(e, "thumbnail", NULL);
       if (th && *th)
@@ -6394,6 +6402,14 @@ static int alt_tray_choose(const TItem *it) {
   }
   return 0;
 }
+/* the file of an episode, after one that was streamed: "from" is that stream, which the next one is to be like */
+static const Stream *afterStream;
+static int play_saved(const Download *d, const Stream *from) {
+  afterStream = from;
+  int ok = d && player_play_download(d->key);
+  afterStream = NULL;
+  return ok;
+}
 static void choose(TItem *it) {
   if (!it)
     return;
@@ -6470,8 +6486,15 @@ static void choose(TItem *it) {
     tizen_audio_source_stop(); /* a no-op unless alternate audio is running */
     audio_select(it->i);
     render_tray(0);
-  } else if (it->k == 2) { /* an episode: its sources, right here */
+  } else if (it->k == 2) { /* an episode: its file when it is on this device, else its sources, right here */
     const cJSON *v = it->v;
+    const Download *file = strcmp(js_str(v, "id", ""), P.vid) ? tray_file(v) : NULL; /* (the one that plays: sources) */
+    if (file) {
+      save_progress(1);
+      Stream from = P.downloadKey ? P.previousEpisode : P.st;
+      if (play_saved(file, P.downloadKey && !P.streamOn ? NULL : &from))
+        return;
+    }
     P.tray.backIdx = P.tray.idx;
     P.tray.backTab = P.tray.tab;
     P.tray.kind = 5;
@@ -7261,13 +7284,14 @@ static const char *download_name(const Download *d) {
   const char *n = strstr(d->label, "  ·  ");
   return n ? n + strlen("  ·  ") : d->label;
 }
-/* A download goes on with downloads only: the viewer may have no network, or no wish to use it. The show's list of
-   episodes says which one is next when it is known. No network, no pictures: the name stands for the logo */
+/* A download the viewer began with goes on with downloads only: the viewer may have no network, or no wish to use it.
+   The show's list of episodes says which one is next when it is known. No network, no pictures: the name stands for the
+   logo */
 static void fill_download(void) {
   const Download *d = downloads_next(P.downloadKey, P.videos ? P.next.has ? P.next.vid : "" : NULL);
   P.logo[0] = P.bg[0] = 0;
   P.sim = 0;
-  if (!d || strcmp(d->vid, P.next.vid))
+  if (!P.streamOn && (!d || strcmp(d->vid, P.next.vid)))
     memset(&P.next, 0, sizeof P.next);
   if (!d || P.next.has)
     return;
@@ -8143,17 +8167,25 @@ static void next_auto(void) {
   if (P.downloadKey) {
     const Download *d = downloads_ready(P.id, P.next.vid);
     downloads_save_position(P.downloadKey, 0); /* (seen: the credits are no place to go on from) */
-    if (!d || !player_play_download(d->key))
+    int on = P.streamOn;
+    Stream from = P.previousEpisode;
+    if (play_saved(d, on ? &from : NULL))
+      return;
+    if (!on) {
       close_player(0, 0);
-    return;
+      return;
+    }
   }
   if (shuffleIds && shufflePos + 1 < shuffleCount) {
     choose_prepared(shuffleIds[shufflePos + 1], 1); /* prepare() moves the position */
     return;
   }
+  const Download *saved = kids_active() || partyapp_active() ? NULL : downloads_ready(P.id, P.next.vid);
+  Stream previous = P.downloadKey ? P.previousEpisode : P.st;
+  if (!P.downloadKey && play_saved(saved, &previous))
+    return; /* (it is on the device: also after an episode that was not) */
   char vid[80];
   snprintf(vid, sizeof vid, "%s", P.next.vid);
-  Stream previous = P.st;
   prepare(vid, 0, 0);
   P.previousEpisode = previous;
   autoPick = 1;
@@ -8463,6 +8495,10 @@ int player_play_download(int key) {
   double at = downloads_start(d, lib_place(d->id, d->vid), known ? lib_watched_at(l) : 0);
   prepare(d->vid, at > 0 ? at : -1, 0);
   P.downloadKey = key;
+  if (afterStream) {
+    P.streamOn = 1;
+    P.previousEpisode = *afterStream;
+  }
   P.season = d->season;
   P.episode = d->episode;
   P.logo[0] = P.bg[0] = P.poster[0] = 0;
