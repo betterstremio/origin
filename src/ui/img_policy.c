@@ -17,6 +17,20 @@ int img_pixels_ok(long long w, long long h) {
   return w * h <= IMG_MAX_PIXELS;
 }
 
+unsigned img_far_score(int row, int focusRow, unsigned age) {
+  unsigned d = focusRow < 0     ? 0u
+               : row < 0        ? 2u
+               : row > focusRow ? (unsigned)(row - focusRow)
+                                : (unsigned)(focusRow - row);
+  return (d << 20) | (age < 0xfffffu ? age : 0xfffffu); /* (32 bits: 64 broke the ARM compiler) */
+}
+long img_wait_cap(long budget) {
+  return budget / 3 < 32L * 1024 * 1024 ? budget / 3 : 32L * 1024 * 1024;
+}
+int img_rows_kept(long budget) {
+  return budget < 64L * 1024 * 1024 ? 2 : 3;
+}
+
 int img_url_is_file(const char *url) {
   return url && !strncmp(url, "file://", 7);
 }

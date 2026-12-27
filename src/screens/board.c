@@ -4893,10 +4893,11 @@ static void board_draw(void) {
       vis++;
       if (rdy > 0.01f)
         gfx_offset_push(0, rdy);
-      row_draw(b, r, i, y, abs(i - anchor) <= 3, browse ? rk : ra0 * rk * r->a.v);
+      /* (Back from a low row shows the first ones with the focus in the bar: far from it, but in view and at rest) */
+      row_draw(b, r, i, y, abs(i - anchor) <= 3 || !b->hostY.on, browse ? rk : ra0 * rk * r->a.v);
       if (rdy > 0.01f)
         gfx_offset_pop();
-    } else if (abs(i - anchor) <= 3) {
+    } else if (abs(i - anchor) <= img_near_rows()) {
       int c0 = (int)(r->off.v / step_of(r));
       if (abs(i - b->rowIdx) <= 2)
         row_prefetch(r, 2, c0 - 1, c0 + 7);
