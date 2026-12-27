@@ -232,6 +232,7 @@ static void on_meta(cJSON *m, void *ud) {
     return;
   }
   D.failed = 0;
+  sb_meta_film(&D.p.it, m);
   if (D.meta)
     cJSON_Delete(D.meta);
   D.meta = cJSON_Duplicate(m, 1);

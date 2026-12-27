@@ -2234,6 +2234,7 @@ typedef struct {
   unsigned gen;
   char bases[META_BASES][ADDON_URL_MAX];
   int nb, bi;
+  int noShow; /* Cinemeta answered that it has no series of this id */
 } MetaReq;
 static void meta_try(MetaReq *r);
 /* a title's details, and not an addon's way of saying it has none: {"meta":{}} (an empty object, which the addon
@@ -2261,6 +2262,8 @@ static void on_meta(int st, const unsigned char *b, size_t n, void *ud) {
     return;
   cJSON *j = st == 200 ? net_json(b) : NULL;
   cJSON *m = j ? cJSON_DetachItemFromObjectCaseSensitive(j, "meta") : NULL;
+  r->noShow |= cJSON_IsObject(j) && !meta_real(m) && !strcmp(r->bases[r->bi - 1], CINEMETA) &&
+               !strcmp(r->type, "series") && sb_is_imdb(r->id);
   net_json_free(j);
   if (!meta_real(m)) {
     cJSON_Delete(m);
@@ -2274,6 +2277,13 @@ static void on_meta(int st, const unsigned char *b, size_t n, void *ud) {
   meta_done(r, m);
 }
 static void meta_try(MetaReq *r) {
+  if (r->bi >= r->nb && r->noShow && !r->prefetch && !r->fresh) {
+    /* (AniList calls a film a special, and so a series: its details are the film's. Asked only once Cinemeta has said
+       there is no such series: for a series it was late with, its "film" of that id is another title) */
+    meta_ask("movie", r->id, r->cb, r->ud, 0);
+    free(r);
+    return;
+  }
   if (r->bi >= r->nb) {
     meta_done(r, r->prefetch ? sb_meta_cached(r->type, r->id) : NULL);
     return;
@@ -2400,6 +2410,13 @@ static void meta_ask(const char *type, const char *id, void (*cb)(cJSON *, void 
 }
 void sb_meta(const char *type, const char *id, void (*cb)(cJSON *, void *), void *ud) {
   meta_ask(type, id, cb, ud, 0);
+}
+int sb_meta_film(Item *it, const cJSON *m) {
+  if (strcmp(it->type, "series") || !sb_is_imdb(it->id) || strcmp(js_str(m, "type", ""), "movie") ||
+      cJSON_GetArraySize(js_arr(m, "videos")))
+    return 0;
+  copy_str(it->type, sizeof it->type, "movie");
+  return 1;
 }
 static void warm_done(cJSON *m, void *ud) {
   (void)m;

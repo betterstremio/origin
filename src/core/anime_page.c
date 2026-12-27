@@ -444,11 +444,13 @@ int anime_page_def(const AnimeRow *r, CatalogDef *d) {
     *s = 0;
   return anime_addon_ready() && sb_source_def("community.anime.kitsu", base, "anime", r->arg, "", r->title, d);
 }
-int anime_page_billboard(ItemList *out) {
+int anime_page_billboard(ItemList *out, int up) {
   const ItemList *src = NULL;
   int foryou = recs_on() && anime_taste_seeds() > 0;
   if (foryou && top.n >= 3)
     src = &top;
+  else if (up && foryou)
+    return 0;
   else if (trend.n >= 3 && (!foryou || !topAsked || (topDone && top.n < 3) || anime_page_down()))
     src = &trend;
   else if (trend.n >= 3 && foryou && openAt > 0 && (double)time(NULL) - openAt > 5)

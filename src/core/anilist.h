@@ -1,8 +1,9 @@
 /* AniList (graphql.anilist.co, no key): anime rows, per-title recommendations, id mapping and taste data for the Anime
    tab. Everything is asked from the main thread and answered on it (callbacks from net_pump); answers are cached on
    disk (12 h lists, 7 days recommendations and taste data) and a cached answer is read and parsed on the network
-   workers, never on the drawing thread. At most 2 requests are out at once and under 25 a minute (AniList allows 30);
-   asks beyond 16 waiting drop the oldest (its callback gets a failure). */
+   workers, never on the drawing thread. At most 2 requests are out at once and under 25 a minute (AniList allows 30):
+   the rows are asked before the taste's questions, which go several titles to a request. Asks beyond 32 waiting drop
+   the oldest (its callback gets a failure). */
 #ifndef SB_ANILIST_H
 #define SB_ANILIST_H
 #include "core/stremio.h"
