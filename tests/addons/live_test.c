@@ -7,7 +7,8 @@
 #include <string.h>
 
 static cJSON *addons;
-static int disabled, nuvio;
+static int disabled, nuvio, lists; /* lists: the playlists the viewer added */
+static const char *liveAddon = "live"; /* the tab's choice of source */
 static CatalogDef rows[64];
 static char prio[4096]; /* Settings > Autoplay > Addon priority, as stored */
 static const char *hideKey, *topKey; /* Settings > Home rows: the catalogues set Hidden and First */
@@ -28,6 +29,12 @@ int store_set_node(const char *key, cJSON *node) {
   return 1;
 }
 void store_set(const char *key, const char *value) {
+  static char live[400];
+  if (!strcmp(key, "liveAddon")) {
+    snprintf(live, sizeof live, "%s", value);
+    liveAddon = live;
+    return;
+  }
   assert(!strcmp(key, "autoAddonOrder"));
   snprintf(prio, sizeof prio, "%s", value);
 }
@@ -41,7 +48,7 @@ const char *store_get(const char *key, const char *fallback) {
   if (!strcmp(key, "acctKind"))
     return nuvio ? "nuvio" : fallback;
   if (!strcmp(key, "liveAddon"))
-    return "live";
+    return liveAddon;
   if (!strcmp(key, "adOn_live") && disabled)
     return "false";
   if (hideKey && !strcmp(key, hideKey))
@@ -60,14 +67,18 @@ cJSON *anime_addons_merge(cJSON *raw) {
 const char *T(const char *en) {
   return en;
 }
-/* No playlists in this test: the rows come from the addon alone. */
+/* No playlists in this test, but for live_sources: the rows come from the addon alone. */
 int iptv_count(void) {
-  return 0;
+  return lists;
 }
 int iptv_info(int i, IptvInfo *out) {
-  (void)i;
-  (void)out;
-  return 0;
+  if (i >= lists)
+    return 0;
+  *out = (IptvInfo){ .id = "aaaaaaaa", .name = "Mine" };
+  return 1;
+}
+int iptv_is_id(const char *id) {
+  return !strncmp(id, "iptv:", 5);
 }
 int iptv_live_defs(CatalogDef *out, int max, const char *want) {
   (void)out;
@@ -335,6 +346,78 @@ static void addon_priority(void) {
   addons = kept;
 }
 
+/* the tab's picker: the sources, the one chosen, and the row of all of a source's channels */
+static void live_sources(void) {
+  LiveSource s[8];
+  lists = 1;
+  assert(sb_live_sources(s, 8) == 4 && sb_live_sources(s, 2) == 2);
+  sb_live_sources(s, 8);
+  assert(!strcmp(s[0].id, "live") && !strcmp(s[1].id, "other") && !strcmp(s[2].id, "chan"));
+  assert(!strcmp(s[3].id, "iptv:aaaaaaaa") && !strcmp(s[3].name, "Mine"));
+  unsigned char on[8];
+  char said[64];
+  assert(sb_live_chosen(s, 4, on) == 1 && on[0] && !on[3] && !sb_live_by_source() && !sb_live_lists());
+  liveAddon = "iptv:aaaaaaaa";
+  assert(sb_live_chosen(s, 4, on) == 1 && on[3] && !on[0] && !sb_live_by_source());
+  assert(!strcmp(sb_live_lists(), "iptv:aaaaaaaa"));
+  assert(sb_live_from_chosen("tv", "iptv:aaaaaaaa:1") && !sb_live_from_chosen("tv", "iptv:bbbbbbbb:1"));
+  assert(!sb_live_from_chosen("tv", "x:1"));
+  liveAddon = "gone"; /* (every one, as with none chosen) */
+  assert(!sb_live_chosen(s, 4, on) && !on[0] && sb_live_by_source() && sb_live_from_chosen("tv", "x:1"));
+  liveAddon = "";
+  assert(sb_live_by_source() && sb_live_from_chosen("tv", "iptv:bbbbbbbb:1") && !*sb_live_lists());
+  sb_live_words(s, 4, said, sizeof said);
+  assert(!strcmp(said, "All addons"));
+  /* several: only those, in the sources' order; one that is gone counts for nothing */
+  LiveSource some[8];
+  liveAddon = "gone\niptv:aaaaaaaa\nother";
+  assert(sb_live_chosen(s, 4, on) == 2 && on[1] && on[3] && !on[0] && !on[2] && sb_live_by_source());
+  assert(sb_live_shown(some, 8) == 2 && !strcmp(some[0].id, "other") && !strcmp(some[1].id, "iptv:aaaaaaaa"));
+  assert(!strcmp(sb_live_lists(), "iptv:aaaaaaaa"));
+  assert(sb_live_from_chosen("tv", "iptv:aaaaaaaa:1") && !sb_live_from_chosen("tv", "iptv:bbbbbbbb:1"));
+  sb_live_words(s, 4, said, sizeof said);
+  assert(strstr(said, ", Mine"));
+  liveAddon = "live\nchan"; /* (addons alone: no playlist; and an id is a whole line) */
+  assert(sb_live_shown(some, 8) == 2 && !sb_live_lists() && !sb_live_from_chosen("tv", "iptv:aaaaaaaa:1"));
+  liveAddon = "oth\nlivelong";
+  assert(!sb_live_chosen(s, 4, NULL));
+  sb_live_choose(s, 4, (unsigned char[]){ 0, 1, 0, 1 });
+  assert(!strcmp(liveAddon, "other\niptv:aaaaaaaa"));
+  sb_live_choose(s, 4, (unsigned char[]){ 1, 1, 1, 1 }); /* (all of them: those added later too) */
+  assert(!*liveAddon);
+  sb_live_choose(s, 4, (unsigned char[]){ 0, 0, 0, 0 });
+  assert(!*liveAddon);
+  disabled = 1;
+  assert(sb_live_sources(s, 8) == 3 && !strcmp(s[0].id, "other"));
+  /* one chosen, then switched off for a while: still chosen when it comes back, whatever was changed meanwhile */
+  liveAddon = "live\nother";
+  sb_live_choose(s, 3, (unsigned char[]){ 0, 1, 0 });
+  assert(!strcmp(liveAddon, "chan\nlive"));
+  sb_live_choose(s, 3, (unsigned char[]){ 0, 0, 0 });
+  assert(!*liveAddon);
+  disabled = 0;
+  /* its catalogues one after another: a category each where one must be named, the whole of the others */
+  CatalogDef d;
+  int n = 0;
+  while (sb_live_part("live", n, &d)) {
+    assert(!strcmp(d.title, "Addon") && d.key[0]);
+    if (n == 1)
+      assert(strstr(d.url, "/countries/genre=Country1.json") && !strcmp(d.extra, "genre=Country1"));
+    n++;
+  }
+  assert(n == 100 + 100 + 1 && strstr(d.url, "/news.json")); /* (d: the last one there was) */
+  assert(sb_live_part("chan", 0, &d) && strstr(d.url, "/channel/canais.json") && !sb_live_part("chan", 1, &d));
+  assert(!sb_live_part("gone", 0, &d) && !sb_live_part("iptv:aaaaaaaa", 0, &d));
+  /* one source: nothing to choose from, so its categories */
+  cJSON *all = addons, *one = cJSON_CreateArray();
+  cJSON_AddItemToArray(one, cJSON_Duplicate(cJSON_GetArrayItem(all, 1), 1));
+  addons = one;
+  lists = 0;
+  assert(sb_live_sources(s, 8) == 1 && !sb_live_by_source());
+  addons = all;
+  cJSON_Delete(one);
+  liveAddon = "live";
+}
 int main(void) {
   addon_priority();
   addons = cJSON_Parse("[{\"transportUrl\":\"https://example.test/manifest.json\",\"manifest\":{\"id\":\"live\","
@@ -406,8 +489,7 @@ int main(void) {
                           "\"types\":[\"channel\"],\"catalogs\":[{\"id\":\"canais\",\"type\":\"channel\",\"extra\":["
                           "{\"name\":\"genre\",\"options\":[\"Esportes\"]},{\"name\":\"search\"}]},"
                           "{\"id\":\"films\",\"type\":\"movie\",\"extra\":[{\"name\":\"search\"}]}]}}"));
-  const cJSON *live[4];
-  assert(sb_live_addons(live, 4) == 3 && live[2] == cJSON_GetArrayItem(addons, 2));
+  live_sources();
   CatalogDef found[8];
   assert(sb_search_defs_type("x", found, 8, 1) == 1 && !strcmp(found[0].type, "channel") &&
          strstr(found[0].url, "/catalog/channel/canais/search=x"));

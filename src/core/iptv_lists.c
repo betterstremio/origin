@@ -1201,21 +1201,36 @@ static void make_def(CatalogDef *d, const char *id, int gi, const char *title) {
   snprintf(d->key, sizeof d->key, "iptv_%s_%d", id, gi);
   d->skip = 1;
 }
-/* the tab's choice of source: 1 when playlists are part of it; only: the one it names, -1 for all */
-static int source_of(const char *want, int *only) {
+/* the tab's choice of sources, a line for each ("": all of them). ids: the playlists named in it, as IptvCat.only has
+   them. How many playlists are shown */
+static int named(const char *want, const char *id) {
+  for (const char *p = want; *p; p += strcspn(p, "\n"), p += *p == '\n') {
+    const char *q = p + 5 * !strncmp(p, "iptv:", 5);
+    if (strcspn(q, "\n") == strlen(id) && !strncmp(q, id, strlen(id)))
+      return 1;
+  }
+  return 0;
+}
+static int chosen(const char *ids, const PL *L) {
+  return !*ids || named(ids, L->id);
+}
+static int sources_of(const char *want, char *ids, size_t cap) {
+  int k = 0;
+  size_t o = 0;
   init();
-  *only = -1;
+  *ids = 0;
   if (!want || !*want)
-    return 1;
-  for (int i = 0; i < nlists && !strncmp(want, "iptv:", 5); i++)
-    if (!strcmp(lists[i].id, want + 5))
-      *only = i;
-  return *only >= 0;
+    return nlists;
+  for (int i = 0; i < nlists; i++)
+    if (named(want, lists[i].id))
+      o += (size_t)snprintf(ids + o, cap - o, "%s%s", k++ ? "\n" : "", lists[i].id);
+  return k;
 }
 
 /* ---- the tab's categories: where their channels are ---- */
 #define AT_LIST \
   0x1000000 /* a place in a category of several playlists: the playlist's number times this, and the channel */
+#define WHOLE_LIST (-1) /* a category (IptvCat.g) that is all of a playlist, its categories one after another */
 static uint64_t text_key(const char *s) {
   return fnv(FNV0, s, strlen(s));
 }
@@ -1252,13 +1267,13 @@ static void cat_bind(IptvCat *c) {
   }
   for (int p = 0; p < nlists; p++) {
     const PL *L = &lists[p];
-    if ((*c->only && strcmp(c->only, L->id)) || !open_list(L) || !L->byChannel)
+    if (!chosen(c->only, L) || !open_list(L) || (c->g != WHOLE_LIST && !L->byChannel))
       continue;
     for (int k = 0; k < L->ng; k++) {
       int g = L->groups[k];
       for (int j = 0, hid = group_hidden(L, g); !hid && j < L->nshown[g]; j++) {
         int i = L->shown[L->start[g] + j];
-        if (channel_pref(L, i) && in_row(L, i, c->g) && !cat_put(c, p * AT_LIST + i))
+        if ((c->g == WHOLE_LIST || (channel_pref(L, i) && in_row(L, i, c->g))) && !cat_put(c, p * AT_LIST + i))
           return;
       }
     }
@@ -1278,27 +1293,28 @@ static IptvCat *cat_new(IptvCat **out, int *n, int *cap) {
   c->rev = iptv_channels_rev() - 1; /* (not looked for yet) */
   return c;
 }
-int iptv_cats(const char *want, IptvCat **out) {
-  int only, n = 0, cap = 0;
+static int cats_of(const char *want, int whole, IptvCat **out) {
+  int n = 0, cap = 0;
+  char only[IPTV_ONLY_MAX];
   IptvCat *c;
   *out = NULL;
-  if (!source_of(want, &only))
+  if (!sources_of(want, only, sizeof only))
     return 0;
   for (int i = 0; i < nlists; i++)
-    if ((only < 0 || i == only) && !locked(&lists[i]))
+    if (chosen(only, &lists[i]) && !locked(&lists[i]))
       load(&lists[i]);
   /* the favourites, and the viewer's own categories, first: one name over several playlists is one category */
   for (int fav = 1; fav >= 0; fav--)
     for (int p = 0; p < nlists; p++) {
       const PL *L = &lists[p];
-      if ((only >= 0 && p != only) || !open_list(L) || !L->byChannel)
+      if (!chosen(only, L) || !open_list(L) || !L->byChannel)
         continue;
       for (int k = 0; k < L->ng; k++) {
         int g = L->groups[k];
         for (int j = 0, hid = group_hidden(L, g); !hid && j < L->nshown[g]; j++) {
           const cJSON *pref = channel_pref(L, L->shown[L->start[g] + j]);
           const char *name = !pref ? "" : fav ? (js_bool(pref, "favorite", 0) ? "*" : "") : js_str(pref, "folder", "");
-          int row = !*name ? 0 : fav ? FAVORITES_ROW : folder_row(name), f = 0;
+          int row = !*name || (whole && !fav) ? 0 : fav ? FAVORITES_ROW : folder_row(name), f = 0;
           while (row && f < n && (*out)[f].g != row)
             f++;
           if (!row || f < n)
@@ -1307,7 +1323,7 @@ int iptv_cats(const char *want, IptvCat **out) {
             return n;
           c->g = row;
           c->fav = fav;
-          snprintf(c->only, sizeof c->only, "%s", only < 0 ? "" : lists[only].id);
+          snprintf(c->only, sizeof c->only, "%s", only);
           live_title_make(c->title, sizeof c->title, fav ? T("Favorites") : name, "");
           iptv_cat_n(c);
         }
@@ -1315,7 +1331,7 @@ int iptv_cats(const char *want, IptvCat **out) {
     }
   for (int i = 0; i < nlists; i++) {
     PL *L = &lists[i];
-    if ((only >= 0 && i != only) || locked(L))
+    if (!chosen(only, L) || locked(L))
       continue;
     if (!L->loaded) { /* not read yet: a place for it while it is on its way */
       L->wanted = 1;
@@ -1324,6 +1340,16 @@ int iptv_cats(const char *want, IptvCat **out) {
       snprintf(c->list, sizeof c->list, "%s", L->id);
       c->loading = 1;
       live_title_make(c->title, sizeof c->title, L->name, "");
+      continue;
+    }
+    if (whole) {
+      if (!(c = cat_new(out, &n, &cap)))
+        return n;
+      c->g = WHOLE_LIST;
+      snprintf(c->only, sizeof c->only, "%s", L->id);
+      live_title_make(c->title, sizeof c->title, L->name, "");
+      if (!iptv_cat_n(c))
+        n--;
       continue;
     }
     for (int k = 0; k < L->ng; k++) {
@@ -1341,6 +1367,12 @@ int iptv_cats(const char *want, IptvCat **out) {
     }
   }
   return n;
+}
+int iptv_cats(const char *want, IptvCat **out) {
+  return cats_of(want, 0, out);
+}
+int iptv_list_cats(const char *want, IptvCat **out) {
+  return cats_of(want, 1, out);
 }
 void iptv_cats_free(IptvCat *c, int n) {
   for (int i = 0; i < n; i++)
@@ -1392,15 +1424,15 @@ int iptv_neighbour(const char *channelId, int step, Item *out) {
   return 1;
 }
 void iptv_why_empty(const char *want, char *out, size_t cap) {
-  int only;
+  char only[IPTV_ONLY_MAX];
   size_t o = 0;
   if (cap)
     *out = 0;
-  if (!source_of(want, &only))
+  if (!sources_of(want, only, sizeof only))
     return;
   for (int i = 0; i < nlists && o < cap; i++) {
     const PL *L = &lists[i];
-    if ((only >= 0 && i != only) || open_list(L))
+    if (!chosen(only, L) || open_list(L))
       continue;
     int n;
     if (locked(L))
@@ -1481,17 +1513,13 @@ void iptv_search(const char *url, int n, void (*cb)(ItemList *, int, void *), vo
   deliver(l, 0, cb, ud);
 }
 
-int iptv_live_defs(CatalogDef *out, int max, const char *want) {
-  int only;
-  if (!source_of(want, &only))
-    return 0;
-  int n = 0, left = only >= 0 ? 1 : nlists;
-  /* Reserve the first rows for favorites and user categories. */
-  int rows[LIVE_GENRES], nr = 0, favorites = 0;
+/* the favourites and the viewer's own categories: of one playlist, or (one NULL) of all of them together */
+static int own_defs(CatalogDef *out, int max, const PL *one) {
+  int rows[LIVE_GENRES], nr = 0, favorites = 0, n = 0;
   const char *names[LIVE_GENRES];
   for (int i = 0; i < nlists; i++) {
     PL *L = &lists[i];
-    if ((only >= 0 && i != only) || locked(L) || !load(L) || !L->byChannel)
+    if ((one && L != one) || locked(L) || !load(L) || !L->byChannel)
       continue;
     for (int k = 0; k < L->ng; k++) {
       int g = L->groups[k];
@@ -1517,19 +1545,33 @@ int iptv_live_defs(CatalogDef *out, int max, const char *want) {
       }
     }
   }
-  const char *scope = only < 0 ? "combined" : lists[only].id;
+  const char *scope = one ? one->id : "combined";
   if (favorites && n < max)
     make_def(&out[n++], scope, FAVORITES_ROW, T("Favorites"));
   for (int i = 0; i < nr && n < max; i++)
     make_def(&out[n++], scope, rows[i], names[i]);
-  for (int i = 0; i < nlists && n < max; i++, left--) {
-    if (only >= 0 && i != only)
-      continue;
+  return n;
+}
+int iptv_live_defs(CatalogDef *out, int max, const char *want) {
+  char only[IPTV_ONLY_MAX];
+  int n = 0, left = sources_of(want, only, sizeof only);
+  if (!left)
+    return 0;
+  /* Reserve the first rows for favorites and user categories. */
+  if (!*only)
+    n = own_defs(out, max, NULL);
+  for (int i = 0; *only && i < nlists; i++)
+    if (chosen(only, &lists[i]))
+      n += own_defs(out + n, max - n, &lists[i]);
+  for (int i = 0; i < nlists && n < max; i++) {
     PL *L = &lists[i];
+    if (!chosen(only, L))
+      continue;
+    int share = left--;
     if (locked(L))
       continue;
     load(L);
-    int room = (max - n) / (left > 0 ? left : 1);
+    int room = (max - n) / (share > 0 ? share : 1);
     room = room < 1 ? 1 : room > LIVE_GENRES ? LIVE_GENRES : room;
     char title[96];
     if (!L->loaded || L->data.ngroups <= 1) { /* no categories (or none known yet): one row of its channels */

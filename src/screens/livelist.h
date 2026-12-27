@@ -1,7 +1,8 @@
 /* Live TV on a TV or a computer: the focused channel at the top (its logo, what is on now and next), the categories as
-   chips, and under them the channels as square cards: a row for each category, or one category as a grid. The programme
-   guide (a category's channels against the next hours) is the last chip. The rows are the Live TV board's
-   (screens/board.c); phones keep theirs (screens/phone_live.c), on the same programmes. */
+   chips, and under them the channels as square cards: a row for each category, or one category as a grid. With several
+   sources (addons, playlists) a picker before the chips says which are shown; while there are several, each source
+   is a row, with all its channels. The programme guide (a row's channels against the next hours) is the last chip. The
+   rows are the Live TV board's (screens/board.c); phones keep theirs (screens/phone_live.c), on the same programmes. */
 #ifndef SB_LIVELIST_H
 #define SB_LIVELIST_H
 #include "core/livetv.h"

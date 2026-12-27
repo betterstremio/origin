@@ -76,22 +76,26 @@ int iptv_channel_facts(const char *channelId, char *group, size_t gcap, char *li
 int iptv_channel_favorite(const char *channelId, int set);
 
 /* ---- Live TV ---- */
-/* The categories of the Live TV tab: want is the tab's choice of source ("" all, "iptv:<id>" one playlist; anything
-   else names an addon and gives none). A big playlist has hundreds of categories and tens of thousands of channels: a
-   category only knows where its channels are, and a channel is made when it is asked for. A category stays usable when
-   its playlist changes, is locked or goes: it follows the change (or has no channels any more) */
+/* The categories of the Live TV tab: want is the tab's choice of sources ("" all, or a line for each: "iptv:<id>" is
+   a playlist; anything else names an addon and gives none). A big playlist has hundreds of categories and tens of
+   thousands of channels: a category only knows where its channels are, and a channel is made when it is asked for. A
+   category stays usable when its playlist changes, is locked or goes: it follows the change (or has no channels any
+   more) */
+#define IPTV_ONLY_MAX (IPTV_MAX_LISTS * 9) /* playlists by id, a line each */
 typedef struct {
   char title[200]; /* "Sports \xc2\xb7 My playlist" (core/livetv.h) */
   int fav, loading; /* the favourites; a playlist that was not read yet, on its way */
   int n; /* its channels (iptv_cat_n looks again) */
   int col; /* whoever shows it: the channel the viewer is on */
   /* where they are (core/iptv_lists.c) */
-  char list[9], only[9]; /* "": the channels may be of several playlists, or of the one in only */
+  char list[9], only[IPTV_ONLY_MAX]; /* "": the channels may be of several playlists, or of those named in only */
   int g, *at, cap;
   unsigned long long key;
   unsigned rev;
 } IptvCat;
 int iptv_cats(const char *want, IptvCat **out); /* how many; iptv_cats_free when done */
+int iptv_list_cats(const char *want,
+                   IptvCat **out); /* the favourites, then each playlist whole: a row for each source */
 void iptv_cats_free(IptvCat *c, int n);
 int iptv_cat_n(IptvCat *c);
 int iptv_cat_item(IptvCat *c, int pos, Item *out);

@@ -482,6 +482,46 @@ int main(void) {
   int nown = iptv_cats("iptv:aaaaaaaa", &own);
   CHECK(nown == 5 && own[0].n == 1);
   iptv_cats_free(own, nown);
+  /* a row for each source: the favourites, then each playlist whole, its categories one after another */
+  nown = iptv_list_cats("", &own);
+  CHECK(nown == 3 && own[0].fav && !own[1].fav && !own[2].fav);
+  for (int i = 1, at = 1; i < nown; i++) {
+    int all = 0, first = at;
+    while (first < nc && (!*cats[first].list || strcmp(cats[first].list, own[i].only)))
+      first++; /* (past the viewer's own categories, which are not a playlist's) */
+    for (at = first; at < nc && !strcmp(cats[at].list, own[i].only); at++) {
+      Item a, b;
+      CHECK(iptv_cat_item(&own[i], all, &a) && iptv_cat_item(&cats[at], 0, &b) && !strcmp(a.id, b.id));
+      CHECK(iptv_cat_find(&own[i], b.id) == all);
+      all += cats[at].n;
+    }
+    CHECK(all > 0 && iptv_cat_n(&own[i]) == all && !iptv_cat_item(&own[i], all, &one));
+  }
+  iptv_cats_free(own, nown);
+  /* some of them: a line each (an addon's name among them is none), and the favourites are only theirs */
+  {
+    char two[80], alone[40];
+    IptvInfo l0, l1;
+    CHECK(iptv_info(0, &l0) && iptv_info(1, &l1));
+    snprintf(two, sizeof two, "other\niptv:%s\niptv:%s", l0.id, l1.id);
+    snprintf(alone, sizeof alone, "other\niptv:%s", l1.id);
+    nown = iptv_list_cats(two, &own);
+    CHECK(nown == 3 && own[0].fav && own[1].n && own[2].n);
+    iptv_cats_free(own, nown);
+    nown = iptv_cats(two, &own);
+    CHECK(nown == nc);
+    iptv_cats_free(own, nown);
+    nown = iptv_list_cats(alone, &own);
+    CHECK(nown >= 1 && !strcmp(own[nown - 1].only, l1.id));
+    for (int i = 0; i < nown; i++)
+      for (int j = 0; j < iptv_cat_n(&own[i]); j++) {
+        Item a;
+        CHECK(iptv_cat_item(&own[i], j, &a) && !strncmp(a.id + 5, l1.id, 8));
+      }
+    iptv_cats_free(own, nown);
+    CHECK(iptv_live_defs(defs, 40, alone) > 0 && !strstr(defs[0].url, "combined") && strstr(defs[0].url, l1.id));
+    CHECK(iptv_live_defs(defs, 40, two) >= iptv_live_defs(defs, 40, alone));
+  }
   /* Channel + with no list on screen: round its own category */
   CHECK(iptv_cat_item(&cats[2], 0, &one));
   for (int i = 1; i <= cats[2].n; i++) {

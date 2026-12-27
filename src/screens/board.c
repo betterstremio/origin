@@ -98,6 +98,10 @@ typedef struct {
   int pfOpen; /* pfOpen: col + 1 when the open card's wide pictures around it were last asked for */
   /* a catalog that pages: where its next page starts (the items its addon sent so far), one page asked at a time */
   CatalogDef def;
+  /* a row of all of a source's channels (Live TV): which source, which of its catalogues def is (sb_live_part), and how
+     many in a row did not answer */
+  char src[LIVE_ID_MAX + 12];
+  int part, fails;
   int hasDef, skipAt, more, paging,
       asked; /* asked: a Shows / Movies row whose catalogue has been asked (near the focus only) */
   int resolved; /* its catalogue request answered, including an empty or failed result */
@@ -296,7 +300,7 @@ static float step_of(const Row *r) {
 /* a row that pages ends, at SEEALL_AT titles at most, in a See All card (one place past its items: no Item, so the
    hero, the details and the hold menu never see it); the whole catalog is on the grid it opens */
 #define SEEALL_AT 60
-#define LIVE_LIST_MAX 1000 /* the Live TV list's channels in one category, its pages one after another (no See All) */
+#define LIVE_LIST_MAX SB_CHANNELS_MAX /* the Live TV list's channels in one row (no See All) */
 #define CARD_OPEN_AFTER 3.0f
 #define CINE_OPEN_MIN 0.12f /* the cinematic card at its quickest: the row has settled under a held arrow */
 /* the cinematic card's rest before it opens (Settings > For You > Card opens after), read again only when a setting
@@ -405,14 +409,14 @@ static void live_focus(int k, int col) {
   snprintf(liveId, sizeof liveId, "%s", it ? it->id : "");
 }
 /* made again: each category is left at the channel it was left at, and the focus is on the channel it was on */
-static char liveWant[80]; /* which playlists the tab shows ("-": none) */
-static void live_cats_make(const char *want) {
+static char liveWant[IPTV_MAX_LISTS * 16]; /* which playlists the tab shows ("-": none) */
+static void live_cats_make(const char *want, int bySource) {
   snprintf(liveWant, sizeof liveWant, "%s", want ? want : "-");
   iptv_cats_free(liveOld, nliveOld);
   liveOld = liveC;
   nliveOld = nliveC;
   liveC = NULL;
-  nliveC = want ? iptv_cats(want, &liveC) : 0;
+  nliveC = !want ? 0 : bySource ? iptv_list_cats(want, &liveC) : iptv_cats(want, &liveC);
   if (nliveC > LIVE_ROWS_MAX - MAXROWS) {
     fprintf(stderr, "[iptv] Live TV: %d categories, the first %d shown\n", nliveC, LIVE_ROWS_MAX - MAXROWS);
     for (int i = LIVE_ROWS_MAX - MAXROWS; i < nliveC; i++)
@@ -424,7 +428,8 @@ static void live_cats_make(const char *want) {
   for (int i = 0, from = 0; i < nliveOld; i++)
     for (int j = 0; j < nliveC; j++) { /* (mostly in the same order: the next one is tried first) */
       IptvCat *c = &liveC[(from + j) % nliveC], *o = &liveOld[i];
-      if (strcmp(c->list, o->list) || (*c->list ? c->key != o->key || c->loading != o->loading : c->g != o->g))
+      if (strcmp(c->list, o->list) || strcmp(c->only, o->only) ||
+          (*c->list ? c->key != o->key || c->loading != o->loading : c->g != o->g))
         continue;
       from = (from + j + 1) % nliveC;
       int col = i == was ? iptv_cat_find(c, liveId) : -1;
@@ -693,6 +698,16 @@ static void row_set_def(Row *r, const CatalogDef *def) {
     r->wide = 1;
   r->hasDef = 1;
 }
+/* a source's row goes on with that catalogue of it; 0: it has no such one */
+static int row_part(Row *r, int part) {
+  static CatalogDef d; /* (the main thread only; too big for a stack) */
+  if (!r->src[0] || !sb_live_part(r->src, part, &d))
+    return 0;
+  row_set_def(r, &d);
+  r->part = part;
+  r->skipAt = 0;
+  return r->more = 1;
+}
 /* as on Netflix: the focused card keeps its place at the row's start and the row slides under it, one card a press,
    all the way to its last card. A pointer's hover moves no row: the card opens where it is (a hovered card would
    otherwise slide away from under the pointer, and the next one under it would take the focus, and so on) */
@@ -814,6 +829,8 @@ static void on_catalog(ItemList *l, int cached, void *ud) {
   }
   Row *r = &b->rows[row];
   row_clear(r);
+  if (r->part)
+    row_part(r, 0); /* (a newer copy of the first of its catalogues: the others follow it again) */
   if (l) {
     r->items = *l;
     free(l);
@@ -826,6 +843,14 @@ static void on_catalog(ItemList *l, int cached, void *ud) {
   r->more = r->hasDef && r->def.skip && r->items.n > 0;
   r->paging = 0;
   r->resolved = 1;
+  if (r->src[0]) {
+    int none = !r->items.n;
+    r->fails = r->items.total < 0;
+    if (!r->more && r->items.n < LIVE_LIST_MAX && row_part(r, r->part + 1) && none) {
+      r->resolved = r->fails; /* (one that is empty: the row waits for the next; no answer: it leaves its place) */
+      row_more_at(b, row, 0);
+    }
+  }
 #if SB_PRECISE_POINTER_NAV
   int wasHidden = r->hidden;
 #endif
@@ -961,6 +986,7 @@ static void pinned_rows(Board *b) {
 /* Discover's head, under its spotlight: the collections, the pinned first */
 static int favourite(const cJSON *item) {
   return sb_type_channel(js_str(item, "type", "")) && !js_bool(item, "removed", 0) && !js_bool(item, "temp", 0) &&
+         (form_touch() || sb_live_from_chosen(js_str(item, "type", ""), js_str(item, "_id", ""))) &&
          !(sb_videos_tab() && vid_id(js_str(item, "_id", ""))) && !iptv_hidden(js_str(item, "_id", ""));
 }
 static unsigned kindsAsk; /* bumped when Home's catalogues changed: the Shows / Movies rows leave out Home's */
@@ -1220,6 +1246,8 @@ static void kind_ask(Board *b, int ri) {
     return;
   r->asked = 1;
   int n = b->kind == 0 ? 16 : 20; /* (Home's rows keep the 16 cards they had when every row was asked at once) */
+  if (b->kind == 1 && b->dtype == 5) /* (what is not kept of a page would never be shown: the next one follows it) */
+    n = r->def.skip ? SB_PAGE_MAX : LIVE_LIST_MAX;
   void (*cb)(ItemList *, int, void *) = r->lazyHome ? on_home_catalog : on_catalog;
   void *ud = r->lazyHome ? home_request(r, ri) : tok(b, ri);
   if (r->def.noAnime)
@@ -1615,6 +1643,8 @@ static void build_catalog_rows(Board *b, int disc, int keep) {
   if (fy)
     bill_fill(b, !keep && !hadN, pg); /* the tab's own Top picks (Home's billboard behaviour) */
   static CatalogDef defs[CATDEFS]; /* (the main thread only; too big for a stack) */
+  static LiveSource srcs[ADDONS_MAX];
+  int bySource = 0; /* Live TV: a row is a source, srcs[] the addon of each */
   if (kb) {
     board_cw_row_kind(b, b->dtype == 1 ? LIB_CW_SERIES : LIB_CW_MOVIES);
     if (fy)
@@ -1629,8 +1659,17 @@ static void build_catalog_rows(Board *b, int disc, int keep) {
     live_favourites(b);
     int room = MAXROWS - b->n;
     const char *playlists;
-    nd = sb_live_rows(defs, room < CATDEFS ? room : CATDEFS, &playlists);
-    live_cats_make(playlists);
+    room = room < CATDEFS ? room : CATDEFS;
+    bySource = live_list(b) && sb_live_by_source();
+    if (bySource) { /* (the playlists' rows are categories) */
+      nd = 0;
+      for (int i = 0, n = sb_live_shown(srcs, ADDONS_MAX); i < n && nd < room; i++)
+        if (sb_live_part(srcs[i].id, 0, &defs[nd]))
+          srcs[nd++] = srcs[i];
+      playlists = sb_live_lists();
+    } else
+      nd = sb_live_rows(defs, room, &playlists);
+    live_cats_make(playlists, bySource);
   } else if (fy)
     nd = 0;
   else if (kb) {
@@ -1650,6 +1689,8 @@ static void build_catalog_rows(Board *b, int disc, int keep) {
     int ri = (int)(r - b->rows);
     row_set_def(r, &defs[d]);
     r->lazyHome = lazyHome;
+    if (bySource)
+      snprintf(r->src, sizeof r->src, "%s", srcs[d].id);
     if (!kb && !live && !phCat && !lazyHome) {
       r->asked = 1;
       sb_catalog(&defs[d], on_catalog, tok(b, ri));
@@ -2999,6 +3040,17 @@ static int board_key(Board *b, int k);
 static int key_col(int k) {
   return board_key(&boards[2], k);
 }
+static void row_go_on(Board *b, int ri) { /* a source's row, on to its next catalogue; at once while it shows nothing */
+  Row *r = &b->rows[ri];
+  if (!row_part(r, r->part + 1)) {
+    r->more = 0;
+    r->resolved = 1;
+  } else if (!r->items.n) {
+    r->pageAt = 0;
+    row_more_at(b, ri, 0);
+  } else if (r->fails < 2)
+    r->pageAt = 0;
+}
 /* the next page when the focus is a few cards from the row's end (the official apps load a catalog's pages the same
    way, with skip); a page that brings nothing new, a 404 or hasMore false ends it; a failed one is asked again later */
 static void on_page(ItemList *l, int more, void *ud) {
@@ -3017,11 +3069,21 @@ static void on_page(ItemList *l, int more, void *ud) {
   }
   r->paging = 0; /* the row was filled again meanwhile */
   if (!l) {
+    r->fails++;
     r->pageAt = app_now() + 10;
+    if (r->src[0] && !r->skipAt) { /* a source's further catalogue: asked twice, then the one after it */
+      if (r->items.n ? r->fails > 1 : r->fails < 3)
+        row_go_on(b, row);
+      else if (!r->items.n) {
+        r->more = 0;
+        r->resolved = 1;
+      }
+    }
     return;
   }
   int add = 0;
-  Item *grow = realloc(r->items.items, (size_t)(r->items.n + l->n) * sizeof(Item));
+  r->fails = 0;
+  Item *grow = l->n ? realloc(r->items.items, (size_t)(r->items.n + l->n) * sizeof(Item)) : NULL;
   if (grow) {
     r->items.items = grow;
     for (int i = 0; i < l->n; i++) {
@@ -3033,8 +3095,15 @@ static void on_page(ItemList *l, int more, void *ud) {
     }
   }
   r->skipAt += l->total;
-  if (!l->total || !add || more == 0 || r->items.n >= (b->kind == 1 && b->dtype == 5 ? LIVE_LIST_MAX : SEEALL_AT))
+  int full = r->items.n >= (b->kind == 1 && b->dtype == 5 ? LIVE_LIST_MAX : SEEALL_AT);
+  if (!l->total || !add || more == 0 || !r->def.skip || full)
     r->more = 0;
+  if (r->src[0]) {
+    if (r->items.n)
+      r->resolved = 1, r->hidden = 0;
+    if (!r->more && !full)
+      row_go_on(b, row);
+  }
   static int slowLog = -1;
   if (slowLog < 0)
     slowLog = getenv("SB_SLOWLOG") != NULL;
@@ -3553,7 +3622,7 @@ void board_live_seen(int row, int first, int last) {
   }
   kind_ask(b, row);
   Row *r = &b->rows[row];
-  if (r->items.n)
+  if (r->items.n || r->part)
     row_more_at(b, row, last);
   static unsigned asked[256]; /* (once each: an addon that answers nothing is not asked again and again) */
   static int na;

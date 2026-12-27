@@ -42,6 +42,10 @@
 #define GAP 24.0f
 #define SEC_GAP 22.0f
 #define PAD_LOW 28.0f /* kept free under the last line */
+#define PICK (-1) /* the picker's place among the chips, before the first */
+#define PICK_W 340.0f /* the most its name takes */
+#define MENU_W 620.0f
+#define MENU_PAD 10.0f
 /* the guide: the channels' column, then the hours; a header with the focused show and the times over them */
 #define G_TOP 124.0f
 #define G_FOOT 48.0f
@@ -140,7 +144,7 @@ enum { ON_CHIPS, ON_CARDS, ON_GUIDE };
 static struct {
   int pane, from; /* where the focus is; and where the guide was opened from */
   /* the chip whose channels are shown (kept by name: the chips change with the categories), the one with the focus
-     (nchip: the guide's), and when the focused one's channels are due */
+     (nchip: the guide's; PICK: the picker), and when the focused one's channels are due */
   int chip, chipKind, hl;
   char chipName[96];
   double chipAt;
@@ -157,6 +161,10 @@ static struct {
   Tween heroA;
   float glow[3];
   float ox, oy; /* the focused card's middle, as it was drawn */
+  int menu, sel; /* the picker's list is open; the source with the focus in it (0 every one) */
+  unsigned char on[ADDONS_MAX]; /* its ticks: the page takes them once the list is shut (due) */
+  int ticks, due;
+  Tween menuA, menuTop, selY;
   int row; /* the guide: the category it lists */
   int show; /* the guide: the focused show of the focused channel */
   time_t start; /* when that show starts: a channel's shows are listed anew every minute, without the ones over */
@@ -178,7 +186,49 @@ typedef struct {
 static Sec secs[NCAT];
 static float chipsY, rowsY, cardW, cardH, headH, allH, gH;
 static int cols;
+/* where the channels come from: with several sources the picker names those chosen */
+static LiveSource src[ADDONS_MAX];
+static int nsrc;
+static char srcName[400];
+static float pickW, menuW, menuRow;
+static const char *source_name(int i) { /* as the picker's list has them: every one first */
+  return i <= 0 ? T("All addons") : src[i - 1].name;
+}
+static int picker(void) {
+  return nsrc > 1;
+}
+static float chips_x(void) { /* where the chips begin */
+  return X0 + (picker() ? pickW + CHIP_GAP : 0);
+}
+static unsigned sources_sig(void) {
+  unsigned h = (unsigned)nsrc;
+  for (int i = 0; i < nsrc; i++)
+    for (const char *p = src[i].id; *p; p++)
+      h = h * 33 + (unsigned char)*p;
+  return h;
+}
+static void sources_make(void) {
+  float w = 0;
+  unsigned was = sources_sig();
+  nsrc = sb_live_sources(src, ADDONS_MAX);
+  if (was != sources_sig()) { /* (another source came or one went: the list's ticks are the ones kept again) */
+    L.due = 0;
+    L.ticks = sb_live_chosen(src, nsrc, L.on);
+    if (L.sel > nsrc)
+      L.sel = nsrc;
+  }
+  sb_live_words(src, nsrc, srcName, sizeof srcName);
+  menuRow = line_h(24, 32) + 26;
+  for (int i = 0; i <= nsrc; i++)
+    w = fmaxf(w, text_width(source_name(i), 24, 600, 0));
+  menuW = fminf(w + 2 * MENU_PAD + 84, MENU_W);
+  pickW = fminf(text_width(srcName, 22, 600, 0), PICK_W) + 98;
+  if (menuW < pickW)
+    menuW = pickW;
+}
 static const char *chip_label(int i) {
+  if (i == PICK)
+    return srcName;
   if (i >= nchip)
     return T("Programme guide");
   return chips[i].kind == LIVE_CHIP_ALL ? T("All") : chips[i].kind == LIVE_CHIP_FAV ? T("Favorites") : chips[i].name;
@@ -209,6 +259,9 @@ static void cats_make(void) {
   measure();
   if (s != sig) {
     sig = s;
+    sources_make();
+    if (L.hl == PICK && !picker())
+      L.hl = L.chip;
     ncat = 0;
     for (int i = 0, n = board_live_rows(); i < n && ncat < NCAT; i++)
       if (board_live_row(i, &r)) {
@@ -267,18 +320,7 @@ static void glide(Tween *t, float to, int now) {
   else if (t->to != to)
     tween_to(t, to, 0.22f, EASE_ROW);
 }
-/* a chip's channels take the page. A category starts at its first channel; All is as it was left, the focus on its
-   first row */
-static void chip_set(int i) {
-  L.chipAt = 0;
-  if (i >= nchip || i == L.chip)
-    return;
-  L.chip = i;
-  L.chipKind = chips[i].kind;
-  snprintf(L.chipName, sizeof L.chipName, "%s", chips[i].name);
-  cats_make();
-  if (nsec)
-    board_live_go(secs[0].row, i ? 0 : -1);
+static void rows_in(void) { /* other rows: in place, coming up */
   L.fresh = 1;
   if (app_motion_reduced())
     tween_set(&L.rowsA, 1);
@@ -286,6 +328,97 @@ static void chip_set(int i) {
     tween_set(&L.rowsA, 0.15f);
     tween_to(&L.rowsA, 1, 0.24f, EASE_CSS_EASEOUT);
   }
+}
+/* a chip's channels take the page. A category starts at its first channel; All is as it was left, the focus on its
+   first row */
+static void chip_set(int i) {
+  L.chipAt = 0;
+  if (i < 0 || i >= nchip || i == L.chip)
+    return;
+  L.chip = i;
+  L.chipKind = chips[i].kind;
+  snprintf(L.chipName, sizeof L.chipName, "%s", chips[i].name);
+  cats_make();
+  if (nsec)
+    board_live_go(secs[0].row, i ? 0 : -1);
+  rows_in();
+}
+/* the first line in view (the guide's channels, the picker's sources) for the focus: it stays one away from either edge
+   (none from a pointer: what is pointed at does not slide away) */
+static float scroll_for(float top, int focus, int n, int fit) {
+  int m = app_ptr_hold() ? 0 : 1;
+  if (m * 2 >= fit)
+    m = 0;
+  if (focus < top + m)
+    top = (float)(focus - m);
+  if (focus > top + fit - 1 - m)
+    top = (float)(focus - fit + 1 + m);
+  if (top > n - fit)
+    top = (float)(n - fit);
+  return top < 0 ? 0 : top;
+}
+/* ---- the picker's list of sources ---- */
+static int menu_fit(void) {
+  int n = (int)((SB_H - PAD_LOW - (chipsY + CHIP_H + 12) - 2 * MENU_PAD) / menuRow);
+  return n < 1 ? 1 : n > nsrc + 1 ? nsrc + 1 : n;
+}
+static void menu_set(int open) {
+  if (open == L.menu)
+    return;
+  L.menu = open;
+  L.due = !open;
+  if (open) {
+    L.ticks = sb_live_chosen(src, nsrc, L.on);
+    for (L.sel = 0; L.ticks && !L.on[L.sel++];)
+      ;
+    tween_set(&L.menuTop, scroll_for(0, L.sel, nsrc + 1, menu_fit()));
+    tween_set(&L.selY, L.sel * menuRow);
+  }
+  tween_to(&L.menuA, open, app_motion_reduced() ? 0 : 0.16f, EASE_CSS_EASEOUT);
+}
+/* OK on a source ticks or unticks it and the list stays; on the first line, every source, and it shuts */
+static void menu_pick(int i) {
+  if (i > nsrc)
+    return;
+  if (i) {
+    L.on[i - 1] = !L.on[i - 1];
+    L.ticks += L.on[i - 1] ? 1 : -1;
+    return;
+  }
+  memset(L.on, 0, sizeof L.on);
+  L.ticks = 0;
+  menu_set(0);
+}
+/* the list was shut: its ticks are the tab's choice */
+static void sources_take(void) {
+  static unsigned char was[ADDONS_MAX];
+  L.due = 0;
+  if (sb_live_chosen(src, nsrc, was) == L.ticks && !memcmp(was, L.on, (size_t)nsrc))
+    return;
+  sb_live_choose(src, nsrc, L.on);
+  board_live_changed();
+  board_rebuild();
+  L.chip = 0; /* (its page starts with all its categories, at the first) */
+  L.chipKind = LIVE_CHIP_ALL;
+  L.chipName[0] = 0;
+  L.chipAt = 0;
+  cats_make();
+  if (nsec)
+    board_live_go(secs[0].row, 0);
+  rows_in();
+}
+static int key_menu(int k) {
+  int to = L.sel + (k == K_DOWN) - (k == K_UP);
+  if (k == K_BACK)
+    menu_set(0);
+  else if (k == K_OK)
+    menu_pick(L.sel);
+  else if (to == L.sel || to < 0 || to > nsrc)
+    return 1;
+  else
+    L.sel = to;
+  sound_focus();
+  return 1;
 }
 /* a "tv" item plays itself; a "channel" does once its details are here and list no videos of its own (as is_series in
    detail.c) */
@@ -397,16 +530,19 @@ static int key_chips(int k) {
     if (!app_key_held())
       topnav_focus();
   } else if (k == K_LEFT || k == K_RIGHT) { /* (the guide's chip is past the last one, and before the first) */
-    int to = L.hl + (k == K_RIGHT ? 1 : -1);
-    if (to < 0 && !app_key_held())
+    int to = L.hl + (k == K_RIGHT ? 1 : -1), first = picker() ? PICK : 0;
+    if (to < first && !app_key_held())
       to = nchip;
-    if (to < 0 || to > nchip || to == L.hl)
+    if (to < first || to > nchip || to == L.hl || !ncat)
       return 1;
     L.hl = to;
     L.chipAt = app_now() + 0.2;
     sound_focus();
   } else if (k == K_OK && L.hl >= nchip) {
     guide_open_here();
+    sound_focus();
+  } else if (k == K_OK && L.hl == PICK) {
+    menu_set(1);
     sound_focus();
   } else if (k == K_OK || k == K_DOWN) {
     chip_set(L.hl);
@@ -500,6 +636,8 @@ static int key_guide(int k, const LiveRow *r, int row, int col, time_t now) {
 }
 int livelist_key(int k) {
   cats_make();
+  if (L.menu)
+    return key_menu(k);
   LiveRow r;
   int row, col;
   if (!focus_row(&r, &row, &col))
@@ -529,10 +667,25 @@ static void chip_click(int i, int unused) {
   topnav_leave();
   L.pane = ON_CHIPS;
   L.hl = i;
-  if (i >= nchip)
+  if (i == PICK)
+    menu_set(1);
+  else if (i >= nchip)
     guide_open_here();
   else
     chip_set(i);
+}
+static void menu_focus(int i, int unused) {
+  (void)unused;
+  L.sel = i;
+}
+static void menu_click(int i, int unused) {
+  (void)unused;
+  menu_pick(i);
+}
+static void menu_shut(int a, int b) {
+  (void)a;
+  (void)b;
+  menu_set(0);
 }
 static void ch_focus(int row, int col) {
   topnav_leave();
@@ -687,7 +840,7 @@ static void hero_draw(const LiveRow *r, const Item *it, float a, time_t now) {
   live_title(T(r->title), name, sizeof name, &from);
   snprintf(group, sizeof group, "%s", name);
   snprintf(list, sizeof list, "%s", from);
-  if (r->fav) /* (where a favourite comes from: its own category and playlist) */
+  if (r->fav || !*from) /* (a favourite, or a row of all of a playlist: its own category and playlist) */
     iptv_channel_facts(it->id, group, sizeof group, list, sizeof list);
   float lh = text_line_height(23);
   gfx_circle(X0 + 6, y + lh / 2, 6, RED);
@@ -731,8 +884,11 @@ static void hero_draw(const LiveRow *r, const Item *it, float a, time_t now) {
   }
   gfx_opacity_pop();
 }
+static float chip_w(int i) {
+  return i == PICK ? pickW : chipW[i];
+}
 static void chip_draw(int i, float x, float a) {
-  float w = chipW[i], r = CHIP_H / 2;
+  float w = chip_w(i), r = CHIP_H / 2;
   int live = L.pane == ON_CHIPS && !topNav.active, on = live && i == L.hl, cur = i == L.chip && !live;
   gfx_opacity_push(a);
   gfx_rrect(x, chipsY, w, CHIP_H, r,
@@ -744,8 +900,14 @@ static void chip_draw(int i, float x, float a) {
 }
 static void chip_words(int i, float x, float a) {
   int on = L.pane == ON_CHIPS && !topNav.active && i == L.hl;
-  float w = chipW[i], ty = chipsY + (CHIP_H - text_line_height(22)) / 2, ix = 0;
-  uint32_t c = on ? ACC_FG : i == L.chip ? WHITE_A(255) : WHITE_A(205);
+  float w = chip_w(i), ty = chipsY + (CHIP_H - text_line_height(22)) / 2, ix = 0;
+  uint32_t c = on ? ACC_FG : i == L.chip || i == PICK ? WHITE_A(255) : WHITE_A(205);
+  if (i == PICK) {
+    icon_draw("ph_list", x + 20, chipsY + (CHIP_H - 24) / 2, 24, col_alpha(c, a));
+    text_draw(srcName, x + 54, ty, 22, 600, col_alpha(c, a), 0, w - 97, ALIGN_LEFT);
+    icon_draw("peek_down", x + w - 40, chipsY + (CHIP_H - 24) / 2, 24, col_alpha(c, a));
+    return;
+  }
   if (i == nchip) {
     icon_draw("lt_guide", x + 22, chipsY + (CHIP_H - 24) / 2, 24, col_alpha(c, a));
     ix = 34;
@@ -753,24 +915,24 @@ static void chip_words(int i, float x, float a) {
   text_draw(chip_label(i), x + (w + ix) / 2, ty, 22, 600, col_alpha(c, a), 0, 0, ALIGN_CENTER);
 }
 static void chips_draw(float a) {
-  float gx = SB_W - X0 - chipW[nchip], vw = gx - GAP - X0, x = X0, tot = -CHIP_GAP;
+  float x0 = chips_x(), gx = SB_W - X0 - chipW[nchip], vw = gx - GAP - x0, x = x0, tot = -CHIP_GAP;
   for (int i = 0; i < nchip; i++)
     tot += chipW[i] + CHIP_GAP;
   gfx_opacity_push(a);
   /* chips running past either end fade out there, only on a side with more beyond */
   float o = L.chX.v;
 #define EDGE(x, w) \
-  ((o > 2 ? clampf(((x) + (w) - X0) / 90, 0, 1) : 1) * (o < tot - vw - 2 ? clampf((X0 + vw - (x)) / 90, 0, 1) : 1))
-  gfx_clip_push(X0 - 6, chipsY - 6, vw + 12, CHIP_H + 12);
+  ((o > 2 ? clampf(((x) + (w) - x0) / 90, 0, 1) : 1) * (o < tot - vw - 2 ? clampf((x0 + vw - (x)) / 90, 0, 1) : 1))
+  gfx_clip_push(x0 - 6, chipsY - 6, vw + 12, CHIP_H + 12);
   float fx = gx, fw = chipW[nchip];
   for (int pass = 0; pass < 2; pass++) { /* the plates, the highlight over them, the words over both */
-    x = X0 - o;
+    x = x0 - o;
     for (int i = 0; i < nchip; x += chipW[i++] + CHIP_GAP) {
       if (i == L.hl) {
         fx = x;
         fw = chipW[i];
       }
-      if (x > X0 + vw || x + chipW[i] < X0)
+      if (x > x0 + vw || x + chipW[i] < x0)
         continue;
       float ea = EDGE(x, chipW[i]);
       if (pass)
@@ -785,11 +947,19 @@ static void chips_draw(float a) {
     gfx_clip_pop();
     chip_draw(nchip, gx, 1);
     hit_act(gx, chipsY, chipW[nchip], CHIP_H, chip_click, nchip, 0);
+    if (picker()) {
+      chip_draw(PICK, X0, 1);
+      hit_act(X0, chipsY, pickW, CHIP_H, chip_click, PICK, 0);
+    }
+    if (L.hl == PICK) {
+      fx = X0;
+      fw = pickW;
+    }
     if (L.pane == ON_CHIPS && !topNav.active) {
       if (!L.pillOn)
         fpill_snap(&L.pill);
       L.pillOn = 1;
-      fpill_to(&L.pill, fx + (L.hl < nchip ? o - L.chX.to : 0), chipsY, fw, CHIP_H, GLIDE_DUR);
+      fpill_to(&L.pill, fx + (L.hl >= 0 && L.hl < nchip ? o - L.chX.to : 0), chipsY, fw, CHIP_H, GLIDE_DUR);
     } else if (L.pillOn) {
       L.pillOn = 0;
       fpill_hide(&L.pill);
@@ -803,10 +973,60 @@ static void chips_draw(float a) {
       gfx_opacity_pop();
     }
     chip_words(nchip, gx, 1);
-    gfx_clip_push(X0 - 6, chipsY - 6, vw + 12, CHIP_H + 12);
+    if (picker())
+      chip_words(PICK, X0, 1);
+    gfx_clip_push(x0 - 6, chipsY - 6, vw + 12, CHIP_H + 12);
   }
 #undef EDGE
   gfx_clip_pop();
+  gfx_opacity_pop();
+}
+/* the picker with nothing beside it: the chosen source has no channel to show, and another can still be chosen */
+static void picker_draw(void) {
+  int on = L.pane == ON_CHIPS && !topNav.active;
+  chip_draw(PICK, X0, 1);
+  hit_act(X0, chipsY, pickW, CHIP_H, chip_click, PICK, 0);
+  if (on) {
+    gfx_rrect(X0, chipsY, pickW, CHIP_H, CHIP_H / 2, ACC);
+    gfx_ring_out(X0, chipsY, pickW, CHIP_H, CHIP_H / 2, 4, acc_a(0.34f));
+  }
+  chip_words(PICK, X0, 1);
+}
+/* its list, over the rows: a tick at each source chosen, the highlight at the one with the focus */
+static void menu_draw(void) {
+  float a = L.menuA.v, x = X0, y = chipsY + CHIP_H + 12, w = menuW;
+  if (a < 0.01f)
+    return;
+  int n = nsrc + 1, fit = menu_fit();
+  float h = fit * menuRow + 2 * MENU_PAD, top = L.menuTop.v * menuRow, lh = text_line_height(24);
+  if (L.menu) {
+    hit_act(0, 0, SB_W, SB_H, menu_shut, 0, 0); /* (a click anywhere else shuts it) */
+    hit_shield(x, y, w, h);
+  }
+  gfx_opacity_push(a);
+  gfx_offset_push(0, -10 * (1 - a));
+  gfx_shadow(x, y + 10, w, h, 22, 34, BLACK_A(150));
+  gfx_rrect(x, y, w, h, 22, RGB(0x20, 0x20, 0x24));
+  gfx_ring(x, y, w, h, 22, 1, WHITE_A(34));
+  gfx_clip_push(x, y + MENU_PAD - 4, w, h - 2 * MENU_PAD + 8);
+  float ry = y + MENU_PAD - top, rx = x + MENU_PAD, rw = w - 2 * MENU_PAD;
+  gfx_rrect(rx, ry + L.selY.v, rw, menuRow, 14, ACC);
+  gfx_ring_out(rx, ry + L.selY.v, rw, menuRow, 14, 4, acc_a(0.34f));
+  for (int i = 0; i < n; i++, ry += menuRow) {
+    if (ry + menuRow <= y + MENU_PAD || ry >= y + h - MENU_PAD)
+      continue;
+    int on = i ? L.on[i - 1] : !L.ticks;
+    uint32_t c = i == L.sel ? ACC_FG : on ? WHITE_A(255) : WHITE_A(205);
+    if (on)
+      icon_draw("check", rx + 16, ry + (menuRow - 24) / 2, 24, c);
+    text_draw(source_name(i), rx + 52, ry + (menuRow - lh) / 2, 24, 600, c, 0, rw - 70, ALIGN_LEFT);
+    if (L.menu)
+      hit_add(rx, ry, rw, menuRow, menu_focus, menu_click, i, 0);
+  }
+  gfx_clip_pop();
+  if (L.menuTop.v < n - fit - 0.05f) /* (more under the last line) */
+    icon_draw("peek_down", x + w - 40, y + h - 32, 24, WHITE_A(170));
+  gfx_offset_pop();
   gfx_opacity_pop();
 }
 /* a channel: its logo over its colour, its name, what is on now and how far it is. Those at rest are drawn a layer at a
@@ -966,20 +1186,6 @@ static int rows_fit(void) {
   int n = (int)((SB_H - G_FOOT - G_TOP - G_HEAD) / gH);
   return n < 1 ? 1 : n;
 }
-/* the first channel in the guide's view for the focus: it stays one away from either edge (none from a pointer: what is
-   pointed at does not slide away) */
-static float scroll_for(float top, int focus, int n, int fit) {
-  int m = app_ptr_hold() ? 0 : 1;
-  if (m * 2 >= fit)
-    m = 0;
-  if (focus < top + m)
-    top = (float)(focus - m);
-  if (focus > top + fit - 1 - m)
-    top = (float)(focus - fit + 1 + m);
-  if (top > n - fit)
-    top = (float)(n - fit);
-  return top < 0 ? 0 : top;
-}
 /* the guide: the hours across, the channels in view down, each show a box as long as it runs */
 static void guide_draw(int row, int col, const LiveRow *r, float a, time_t now) {
   if (col >= r->n)
@@ -1080,13 +1286,12 @@ void live_why_draw(float x, float y, float w, int px, uint32_t c) {
 void livelist_draw(void) {
   cats_make();
   time_t now = time(NULL);
-  if (!ncat) {
-    if (board_live_nothing()) {
-      text_draw(T("No live channels"), SB_W / 2, SB_H / 2, 36, 700, WHITE_A(230), 0, SB_W - 96, ALIGN_CENTER);
-      live_why_draw(SB_W / 2, SB_H / 2 + 64, 1100, 28, WHITE_A(160));
-    }
-    return;
+  if (!ncat && board_live_nothing()) {
+    text_draw(T("No live channels"), SB_W / 2, SB_H / 2, 36, 700, WHITE_A(230), 0, SB_W - 96, ALIGN_CENTER);
+    live_why_draw(SB_W / 2, SB_H / 2 + 64, 1100, 28, WHITE_A(160));
   }
+  if (!ncat && !picker())
+    return;
   LiveRow r;
   int row, col, has = focus_row(&r, &row, &col);
   int rtl = mirrored = app_rtl();
@@ -1095,7 +1300,9 @@ void livelist_draw(void) {
     gfx_mirror_push(SB_W / 2); /* right to left: the whole page turned, the words and logos as they are */
   }
   float g = L.guideK.v;
-  if (g < 0.999f) {
+  if (!ncat)
+    picker_draw();
+  else if (g < 0.999f) {
     gfx_offset_push(-60 * g, 0);
     if (has && col < r.n)
       hero_draw(&r, board_live_item(&r, col), 1 - g, now);
@@ -1108,6 +1315,8 @@ void livelist_draw(void) {
     guide_draw(row, col, &r, g, now);
     gfx_offset_pop();
   }
+  if (picker())
+    menu_draw();
   if (rtl) {
     gfx_mirror_pop();
     app_rtl_hold(0);
@@ -1176,8 +1385,14 @@ static void hero_tick(const Item *it, float dt) {
 }
 void livelist_tick(float dt) {
   cats_make();
+  if (L.due)
+    sources_take();
   if (L.rowsA.to == 0)
     tween_set(&L.rowsA, 1);
+  if (!ncat && picker()) { /* (nothing else on the page to stand on) */
+    L.pane = ON_CHIPS;
+    L.hl = PICK;
+  }
   if (L.chipAt > 0 && app_now() >= L.chipAt && L.pane == ON_CHIPS)
     chip_set(L.hl);
   LiveRow r;
@@ -1198,8 +1413,8 @@ void livelist_tick(float dt) {
     rows_tick(row, col);
   if (n && col < n)
     hero_tick(board_live_item(&r, col), dt);
-  float x = 0, vw = SB_W - 2 * X0 - chipW[nchip] - GAP, tot = -CHIP_GAP;
-  int at = L.pane == ON_CHIPS && L.hl < nchip ? L.hl : L.chip;
+  float x = 0, vw = SB_W - X0 - chips_x() - chipW[nchip] - GAP, tot = -CHIP_GAP;
+  int at = L.pane == ON_CHIPS && L.hl >= 0 && L.hl < nchip ? L.hl : L.chip;
   for (int i = 0; i < nchip; i++) {
     if (i < at)
       x += chipW[i] + CHIP_GAP;
@@ -1210,7 +1425,13 @@ void livelist_tick(float dt) {
   int fresh = row != L.row;
   L.row = row;
   glide(&L.gTop, scroll_for(fresh ? 0 : L.gTop.to, col, n, rows_fit()), fresh);
-  Tween *t[] = { &L.chX, &L.top, &L.rowsA, &L.guideK, &L.gTop, &L.heroA };
+  if (L.menu) {
+    if (topNav.active || !picker())
+      menu_set(0);
+    glide(&L.menuTop, scroll_for(L.menuTop.to, L.sel, nsrc + 1, menu_fit()), app_motion_reduced());
+    glide(&L.selY, L.sel * menuRow, app_motion_reduced());
+  }
+  Tween *t[] = { &L.chX, &L.top, &L.rowsA, &L.guideK, &L.gTop, &L.heroA, &L.menuA, &L.menuTop, &L.selY };
   for (size_t i = 0; i < sizeof t / sizeof *t; i++)
     tween_tick(t[i], dt);
   for (int i = 0; i < nsec; i++)
