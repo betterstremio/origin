@@ -3,6 +3,7 @@
    title (Continue Watching resumes it), a long press opens its card with the preview inside (phone_peek.c). The rows
    are the TV's own (board.c builds them; the For You rows load their cards as they come near the screen). */
 #include "screens/phone.h"
+#include "screens/profiles.h"
 #include "screens/board.h"
 #include "core/keys.h"
 #include <stdio.h>
@@ -703,7 +704,7 @@ static void topbar_contents(Ph *p) {
   float bx = SB_W - PH_M - 36;
   int pr = touch_pressed(NULL, open_settings, 0, 0);
   gfx_circle(bx + 18, ti + PH_TOPBAR / 2, 17, pr ? WHITE_A(60) : WHITE_A(26));
-  icon_draw("nav_set", bx + 7, ti + PH_TOPBAR / 2 - 11, 22, PH_TXT);
+  icon_draw(kids_active() ? "p_lock" : "nav_set", bx + 7, ti + PH_TOPBAR / 2 - 11, 22, PH_TXT);
   phone_update_dot(bx + 31, ti + PH_TOPBAR / 2 - 12);
   hit_shield(0, ti, SB_W, PH_TOPBAR); /* (first: the button goes on top of it) */
   hit_act(bx - 6, ti, 48, PH_TOPBAR, open_settings, 0, 0);
@@ -778,6 +779,7 @@ static void draw_page(void) {
   y += hero_draw(p, y);
   if (!p->hasHero)
     y += top_h(p) + 8;
+  const char *why2;
   int nr = board_ph_nrows(kind), r0 = -1, r1 = -1, shown = 0, retrying = 0, why = board_ph_offline(kind, &retrying);
   for (int i = 0; i < nr; i++) {
     BoardRow r;
@@ -798,6 +800,10 @@ static void draw_page(void) {
   if (why) {
     float ey = shown ? y + 24 : y0 + th + 120;
     y = ey + offline_draw(why, retrying, ey);
+  } else if ((why2 = board_ph_kids_empty(kind)) != NULL) {
+    float ey = y0 + th + 120;
+    text_draw_wrapped(why2, SB_W / 2, ey, SB_W - 2 * PH_M - 16, 4, PH_TX_ROW, 600, PH_TXT, 0, ALIGN_CENTER, 24);
+    y = ey + 160;
   } else if (kind == 1 && board_disc_type() == 3 && board_ph_empty(kind)) {
     float ey = y0 + th + 120;
     text_draw(T("No catalogues yet"), SB_W / 2, ey, PH_TX_ROW + 5, 700, PH_TXT, 0, SB_W - 2 * PH_M, ALIGN_CENTER);

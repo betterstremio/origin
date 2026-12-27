@@ -7,6 +7,7 @@
 #include "core/app.h"
 #include "core/form.h"
 #include "core/i18n.h"
+#include "core/kidsgate.h"
 #include "core/net.h"
 #include "core/store.h"
 #include "core/tmdb.h"
@@ -2722,6 +2723,7 @@ void recs_account_changed(void) {
   }
 }
 void recs_tick(void) {
+  static unsigned kidsSeen;
   {
     static int mig;
     if (!mig) {
@@ -2784,6 +2786,7 @@ void recs_tick(void) {
     loadT0 = now;
     startAt = now + 4;
     libSeen = lib_version();
+    kidsSeen = kg_version();
     Msg *m = calloc(1, sizeof *m);
     if (m) {
       m->type = MG_LOAD;
@@ -2803,7 +2806,9 @@ void recs_tick(void) {
   } /* a saved page: asking again waits for Home */
   if (!recs_paused() && lib_version() != libSeen) {
     libSeen = lib_version();
-    libAt = now + 30;
+    if (kidsSeen == kg_version()) /* (else a Kids profile's check moved it: nothing was watched) */
+      libAt = now + 30;
+    kidsSeen = kg_version();
   } /* watched something: again in 30 s (one change, not each progress save) */
   if (libAt && now >= libAt && (phase != 2 || __atomic_load_n(&wquiet, __ATOMIC_ACQUIRE))) {
     libAt = 0;
