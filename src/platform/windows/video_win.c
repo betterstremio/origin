@@ -230,6 +230,7 @@ install (not Windows). Ours, from fallback\, only then: a PC with its own keeps 
   opt(h, "vo", "gpu-next,gpu,");
   opt(h, "gpu-api", "d3d11");
   opt(h, "hwdec", "auto-safe");
+  opt(h, "deinterlace", "auto"); /* (TV channels and old discs that send every other line; on the card where it can) */
   opt(h, "gpu-shader-cache-dir", cache);
   opt(h, "tone-mapping", "bt.2390"); /* HDR shown on an SDR screen (the app reports no HDR yet) */
   /* subtitles inside the file only when the app picks one; the app draws its own */
