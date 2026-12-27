@@ -1,0 +1,21 @@
+{
+  "MDBList key": "مفتاح MDBList",
+  "Using your own key: scores from Letterboxd, MyAnimeList and more. OK to change it": "باستخدام مفتاحك: تقييمات Letterboxd وMyAnimeList وغيرها. اضغط OK لتغييره",
+  "Scores from Letterboxd, MyAnimeList and more. Open the page and paste your key": "تقييمات Letterboxd وMyAnimeList وغيرها. افتح الصفحة والصق مفتاحك",
+  "Scores from Letterboxd, MyAnimeList and more. OK to add your key from your phone": "تقييمات Letterboxd وMyAnimeList وغيرها. اضغط OK لإضافة مفتاحك من هاتفك",
+  "Remove the MDBList key": "إزالة مفتاح MDBList",
+  "Scores from the other sources alone": "تقييمات المصادر الأخرى فقط",
+  "Scores to show": "التقييمات المعروضة",
+  "On a title's page. The ones a title does not have are left out": "في صفحة العنوان. ما لا يتوفر للعنوان لا يظهر",
+  "Order of the scores": "ترتيب التقييمات",
+  "Put them in the order you want": "ضعها بالترتيب الذي تريده",
+  "The MDBList key is gone": "أُزيل مفتاح MDBList",
+  "Scores from MDBList": "تقييمات من MDBList",
+  "Paste your MDBList API key. It is free: sign in and find it at": "الصق مفتاح MDBList API الخاص بك. إنه مجاني: سجّل الدخول وستجده في",
+  "MDBList didn’t accept this key.": "لم يقبل MDBList هذا المفتاح.",
+  "The TV could not reach MDBList. Try again in a moment.": "تعذّر على التلفاز الوصول إلى MDBList. حاول مجددًا بعد قليل.",
+  "The TV could not save the MDBList key.": "تعذّر على التلفاز حفظ مفتاح MDBList.",
+  "Open the page and paste your MDBList API key. Get one free at mdblist.com": "افتح الصفحة والصق مفتاح MDBList API. احصل عليه مجانًا من mdblist.com",
+  "Scan with your phone and paste your MDBList API key. Get one free at mdblist.com": "امسح بهاتفك والصق مفتاح MDBList API. احصل عليه مجانًا من mdblist.com",
+  "Titles now show their scores from every source": "تعرض العناوين الآن تقييماتها من كل المصادر"
+}

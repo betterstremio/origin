@@ -32,6 +32,7 @@ void revpanel_draw_ring(
     float g); /* a source's ring round its mark, filled g of the way to its score, the score under it */
 float revpanel_badge(float x, float y, float h, const char *src, float share,
                      int rtl); /* the source's mark (share: its score of 1, for its colour); the width */
+float revpanel_badge_w(float h, const char *src);
 const RevComment *revpanel_sample(int i); /* 0, 2: Trakt comments, 1: a TMDB review (in the app's language) */
 const int *revpanel_sample_dist(void); /* a spread of ratings, 1..10 */
 #endif

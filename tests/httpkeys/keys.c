@@ -84,18 +84,19 @@ static void addresses(void) {
 }
 int main(void) {
   strcpy(tok, "0123456789abcdef");
-  keyFn = traktFn = save;
-  for (int i = 0; i < 2; i++) {
+  keyFn = traktFn = mdbFn = save;
+  for (int i = 0; i < 3; i++) {
     Buf page = { 0 };
-    (i ? trakt_page : tmdb_page)(&page);
+    (i == 2 ? mdblist_page : i ? trakt_page : tmdb_page)(&page);
     assert(strstr(page.p, "x.open(\"POST\"") && !strstr(page.p, "?key="));
     free(page.p);
   }
   check("POST /t/0123456789abcdef/tmdb/set HTTP/1.1\r\nContent-Length: 8\r\n\r\ntest+key", 204);
   check("POST /t/0123456789abcdef/trakt/set HTTP/1.1\r\nContent-Length: 8\r\n\r\ntest+key", 204);
+  check("POST /t/0123456789abcdef/mdblist/set HTTP/1.1\r\nContent-Length: 8\r\n\r\ntest+key", 204);
   check("GET /t/0123456789abcdef/tmdb/set?key=test HTTP/1.1\r\n\r\n", 404);
   check("POST /t/0123456789abcdef/tmdb/set HTTP/1.1\r\nContent-Length: 8\r\n\r\ntest", 400);
-  assert(saves == 2);
+  assert(saves == 3);
   addresses();
   puts("httpkeys passed");
   return 0;

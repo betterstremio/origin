@@ -1,0 +1,21 @@
+{
+  "MDBList key": "MDBList anahtarı",
+  "Using your own key: scores from Letterboxd, MyAnimeList and more. OK to change it": "Kendi anahtarınla: Letterboxd, MyAnimeList ve daha fazlasının puanları. Değiştirmek için OK",
+  "Scores from Letterboxd, MyAnimeList and more. Open the page and paste your key": "Letterboxd, MyAnimeList ve daha fazlasının puanları. Sayfayı aç ve anahtarını yapıştır",
+  "Scores from Letterboxd, MyAnimeList and more. OK to add your key from your phone": "Letterboxd, MyAnimeList ve daha fazlasının puanları. Anahtarını telefonundan eklemek için OK",
+  "Remove the MDBList key": "MDBList anahtarını kaldır",
+  "Scores from the other sources alone": "Yalnızca diğer kaynakların puanları",
+  "Scores to show": "Gösterilecek puanlar",
+  "On a title's page. The ones a title does not have are left out": "Bir yapımın sayfasında. Yapımda olmayanlar gösterilmez",
+  "Order of the scores": "Puanların sırası",
+  "Put them in the order you want": "Onları istediğin sıraya koy",
+  "The MDBList key is gone": "MDBList anahtarı kaldırıldı",
+  "Scores from MDBList": "MDBList puanları",
+  "Paste your MDBList API key. It is free: sign in and find it at": "MDBList API anahtarını yapıştır. Ücretsizdir: giriş yap ve şurada bul:",
+  "MDBList didn’t accept this key.": "MDBList bu anahtarı kabul etmedi.",
+  "The TV could not reach MDBList. Try again in a moment.": "TV MDBList’e ulaşamadı. Birazdan tekrar dene.",
+  "The TV could not save the MDBList key.": "TV MDBList anahtarını kaydedemedi.",
+  "Open the page and paste your MDBList API key. Get one free at mdblist.com": "Sayfayı aç ve MDBList API anahtarını yapıştır. mdblist.com adresinden ücretsiz al",
+  "Scan with your phone and paste your MDBList API key. Get one free at mdblist.com": "Telefonunla tara ve MDBList API anahtarını yapıştır. mdblist.com adresinden ücretsiz al",
+  "Titles now show their scores from every source": "Yapımlar artık tüm kaynaklardaki puanlarını gösteriyor"
+}

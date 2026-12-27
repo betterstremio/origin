@@ -35,6 +35,19 @@ unsigned trakt_generation(void) {
   return 0;
 }
 static const char *lang = "en";
+static ScoresCb mdbCb;
+static void *mdbUd;
+int mdblist_ask(const char *type, const char *id, ScoresCb cb, void *ud) {
+  if (strncmp(id, "tt", 2) && strncmp(id, "tmdb:", 5))
+    return 0;
+  note(id);
+  mdbCb = cb;
+  mdbUd = ud;
+  return 1;
+}
+unsigned mdblist_generation(void) {
+  return 0;
+}
 const char *i18n_lang(void) {
   return lang;
 }
@@ -90,6 +103,25 @@ int main(void) {
   asked[0] = 0;
   reviews_get("series", "tt0903747", 0, 0);
   assert(strstr(asked, "wikidata") && strstr(asked, "/tv/1396/reviews"));
+  cJSON_Delete(cached);
+
+  /* a source MDBList has: its score stays, whichever answer comes last, and the others' are added */
+  cached = cJSON_Parse("{\"id\":\"tt0111161\",\"imdbRating\":\"9.2\"}");
+  const Reviews *r = reviews_get("movie", "tt0111161", 0, 0);
+  assert(r->ntiles == 1 && r->tiles[0].src == SC_IMDB && !strcmp(r->tiles[0].val, "9.2") && !r->votes &&
+         r->pending == 1);
+  Scores l = { 0 };
+  strcpy(l.val[SC_IMDB], "9.3");
+  l.votes[SC_IMDB] = 3000000;
+  strcpy(l.val[SC_LETTERBOXD], "4.6");
+  mdbCb(&l, mdbUd);
+  assert(r->ntiles == 2 && !strcmp(r->tiles[0].val, "9.3") && r->tiles[1].src == SC_LETTERBOXD && !r->pending);
+  tile((Reviews *)r, SC_IMDB, 0, "9.2");
+  score((Reviews *)r, SC_IMDB, 9.2f, 0, "IMDb");
+  assert(r->ntiles == 2 && !strcmp(r->tiles[0].val, "9.3") && r->votes == 3000000);
+  asked[0] = 0;
+  reviews_get("series", "tt0903747", 1, 0); /* a season: MDBList has none of its own */
+  assert(!strstr(asked, "tt0903747\n"));
   cJSON_Delete(cached);
 
   /* TMDB's own id is used as it is; an id no source knows is not looked for */

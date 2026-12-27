@@ -11,7 +11,7 @@
 
 /* on (or kept on) for 15 more minutes; the pages take the app's current language. 0 = every port is taken */
 int httpd_start(void);
-/* the address to put in a QR: "http://<LAN IP>:<port>/t/<token><suffix>" (suffix "", "/tmdb", "/trakt");
+/* the address to put in a QR: "http://<LAN IP>:<port>/t/<token><suffix>" (suffix "", "/tmdb", "/trakt", "/mdblist");
    0 (and "") when the TV has no network address. Starts the server. */
 int httpd_url(const char *suffix, char *out, size_t cap);
 /* "Logs over the network" on / off (main thread, at launch and when the setting changes): on, the server stays up with
@@ -34,6 +34,7 @@ void httpd_set_key_handler(int (*fn)(const char *key));
 char *httpd_take_collections(void);
 /* the same for the Trakt page's Save (the Trakt module): 1 = Trakt accepted the client id */
 void httpd_set_trakt_handler(int (*fn)(const char *key));
+void httpd_set_mdblist_handler(int (*fn)(const char *key)); /* the same for the MDBList page's (core/scores.c) */
 /* the Live TV playlists page's Save ("/iptv"): called on the server thread with what the page sent
    ("m3u\n<name>\n<link>" or "xtream\n<name>\n<server>\n<user>\n<password>"); 1 = taken, 0 = not a playlist or a
    login, -2 = no room for another */

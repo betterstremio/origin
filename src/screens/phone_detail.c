@@ -7,7 +7,9 @@
 #include "screens/detail.h"
 #include "screens/faces.h"
 #include "screens/similar.h"
+#include "screens/revpanel.h"
 #include "core/form.h"
+#include "core/reviews.h"
 #include "platform/plat.h"
 #include "core/i18n.h"
 #include "core/hit.h"
@@ -547,6 +549,38 @@ static void tick(float dt) {
 }
 
 /* ---- drawing ---- */
+/* the title's scores from MDBList (NULL: no key of the viewer's, not in yet, or none) */
+static const Scores *scores_of(void) {
+  if (!D.meta || !mdblist_has_key())
+    return NULL;
+  RevWho w;
+  reviews_who(D.meta, D.it.id, NULL, 0, 0, &w);
+  const Scores *s = mdblist_get(D.it.type, w.id);
+  for (int i = 0; s && i < SC_N; i++)
+    if (s->val[i][0])
+      return s;
+  return NULL;
+}
+/* the ones the viewer wants, in their order: each source's mark and its score */
+static float scores_draw(const Scores *s, float y) {
+  int o[SC_N];
+  float x = CL, h = 22;
+  scores_order(o);
+  for (int k = 0; k < SC_N; k++) {
+    const char *v = s->val[o[k]], *nm = score_name(o[k]);
+    if (!*v || !scores_on(o[k]))
+      continue;
+    float vw = text_width(v, PH_TX_BODY, 700, 0), w = revpanel_badge_w(h, nm) + 6 + vw;
+    if (x + w > CL + CW && x > CL) {
+      x = CL;
+      y += 30;
+    }
+    float bw = revpanel_badge(x, y + 1, h, nm, score_share(nm, v), 0);
+    text_draw(v, x + bw + 6, y + 12 - text_line_height(PH_TX_BODY) / 2.0f, PH_TX_BODY, 700, PH_TXT, 0, 0, ALIGN_LEFT);
+    x += w + 14;
+  }
+  return x > CL ? y + 32 : y;
+}
 /* one small tag of the facts line (year, length): a soft box */
 static float chip(const char *t, float x, float y) {
   float w = text_width(t, PH_TX_SMALL, 700, 0) + 16;
@@ -582,6 +616,7 @@ static float facts_draw(float y) {
   if (is_tv())
     return programme_draw(y);
   char yr[40] = "", rt[40] = "", ir[16] = "";
+  const Scores *sc = scores_of();
   if (D.meta) {
     const char *rel = js_str(D.meta, "releaseInfo", NULL);
     if (rel)
@@ -592,7 +627,9 @@ static float facts_draw(float y) {
       snprintf(yr, sizeof yr, "%s", js_str(D.meta, "year", ""));
     snprintf(rt, sizeof rt, "%s", js_str(D.meta, "runtime", ""));
     const cJSON *r = cJSON_GetObjectItemCaseSensitive(D.meta, "imdbRating");
-    if (cJSON_IsNumber(r))
+    if (sc || !scores_on(SC_IMDB)) /* (among the others, under this line; or not wanted) */
+      ;
+    else if (cJSON_IsNumber(r))
       snprintf(ir, sizeof ir, "%.1f", r->valuedouble);
     else if (cJSON_IsString(r))
       snprintf(ir, sizeof ir, "%s", r->valuestring);
@@ -620,7 +657,8 @@ static float facts_draw(float y) {
     }
     imdb_chip(ir, x, y);
   }
-  return y + (*yr || *rt || *ir ? 32 : 0);
+  y += *yr || *rt || *ir ? 32 : 0;
+  return sc ? scores_draw(sc, y) : y;
 }
 /* a labelled action: its icon above its name, the whole tile 56 dp high */
 static void action_tile(const char *icon, const char *label, float x, float y, float w, int on, HitFn act) {

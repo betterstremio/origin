@@ -1,0 +1,21 @@
+{
+  "MDBList key": "Ключ MDBList",
+  "Using your own key: scores from Letterboxd, MyAnimeList and more. OK to change it": "С вашим ключом: оценки Letterboxd, MyAnimeList и других. OK, чтобы изменить",
+  "Scores from Letterboxd, MyAnimeList and more. Open the page and paste your key": "Оценки Letterboxd, MyAnimeList и других. Откройте страницу и вставьте ключ",
+  "Scores from Letterboxd, MyAnimeList and more. OK to add your key from your phone": "Оценки Letterboxd, MyAnimeList и других. OK, чтобы добавить ключ с телефона",
+  "Remove the MDBList key": "Удалить ключ MDBList",
+  "Scores from the other sources alone": "Только оценки остальных источников",
+  "Scores to show": "Какие оценки показывать",
+  "On a title's page. The ones a title does not have are left out": "На странице фильма или сериала. Те, которых нет, пропускаются",
+  "Order of the scores": "Порядок оценок",
+  "Put them in the order you want": "Расставьте их в нужном порядке",
+  "The MDBList key is gone": "Ключ MDBList удалён",
+  "Scores from MDBList": "Оценки MDBList",
+  "Paste your MDBList API key. It is free: sign in and find it at": "Вставьте свой ключ API MDBList. Он бесплатный: войдите и найдите его на",
+  "MDBList didn’t accept this key.": "MDBList не принял этот ключ.",
+  "The TV could not reach MDBList. Try again in a moment.": "Телевизор не смог связаться с MDBList. Повторите чуть позже.",
+  "The TV could not save the MDBList key.": "Телевизор не смог сохранить ключ MDBList.",
+  "Open the page and paste your MDBList API key. Get one free at mdblist.com": "Откройте страницу и вставьте ключ API MDBList. Получить бесплатно: mdblist.com",
+  "Scan with your phone and paste your MDBList API key. Get one free at mdblist.com": "Отсканируйте телефоном и вставьте ключ API MDBList. Получить бесплатно: mdblist.com",
+  "Titles now show their scores from every source": "Теперь видны оценки из всех источников"
+}
