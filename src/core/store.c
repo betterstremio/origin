@@ -247,6 +247,29 @@ static cJSON *mirror_restore(void) {
   return r;
 }
 #endif
+/* what write_file() left when the app ended in the middle of a save ("state.json.7.tmp", "state.json.bak.3.tmp"): each
+   can hold a sign-in, and nobody else removes them. Not one of the last minute, which another copy of the app may be
+   writing */
+static void temps_clear(const char *folder) {
+  DIR *h = opendir(folder);
+  struct dirent *e;
+  time_t now = time(NULL);
+  while (h && (e = readdir(h))) {
+    size_t n = strlen(e->d_name), k = n > 4 ? n - 4 : 0; /* k: where ".tmp" begins, then its number */
+    char p[1400];
+    struct stat st;
+    if (!k || strcmp(e->d_name + k, ".tmp") || !strstr(e->d_name, ".json"))
+      continue;
+    while (k > 1 && e->d_name[k - 1] >= '0' && e->d_name[k - 1] <= '9')
+      k--;
+    if (k == n - 4 || e->d_name[k - 1] != '.' || snprintf(p, sizeof p, "%s/%s", folder, e->d_name) >= (int)sizeof p)
+      continue;
+    if (stat(p, &st) == 0 && S_ISREG(st.st_mode) && (st.st_mtime < now - 60 || st.st_mtime > now + 60))
+      remove(p);
+  }
+  if (h)
+    closedir(h);
+}
 void store_init(const char *dataDir) {
   pthread_mutex_lock(&stateMu);
   cleanupPending = cleanupTries = 0;
@@ -324,6 +347,12 @@ void store_init(const char *dataDir) {
   char c[1100];
   snprintf(c, sizeof c, "%s/cache", dir);
   mkdir(c, 0755);
+  temps_clear(dir);
+  /* the profiles' own files: whoever writes one counts on the folder (an Apple TV can empty the data folder, and the
+     session comes back without it) */
+  snprintf(c, sizeof c, "%s/acct", dir);
+  mkdir(c, 0755);
+  temps_clear(c);
 }
 const char *store_data_dir(void) {
   return dir;
