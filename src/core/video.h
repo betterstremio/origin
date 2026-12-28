@@ -48,6 +48,9 @@ int video_silent_ready(void); /* 1 when no volume-0 request waits for the TV's a
 unsigned video_load_generation(void); /* changes whenever the stream is loaded afresh, a reload after a pipeline death
                                          included (webOS; always 0 elsewhere) */
 #if SB_AUDIO_DELAY
+/* the languages to hear, best first ("spa,eng", "" for the file's own choice), for the next load only: a track changed
+   once the film runs is a moment of the wrong language and then of silence, as long as the server takes to answer */
+void video_audio_langs(const char *csv);
 /* the sound this much after the picture (before it: negative), for speakers that play late: kept for every load */
 void video_set_audio_delay(int ms);
 #endif

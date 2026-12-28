@@ -390,6 +390,10 @@ static void reset_state(void) {
   lastCrop[0] = 0;
   show(0);
 }
+static char wantA[80]; /* video_audio_langs */
+void video_audio_langs(const char *csv) {
+  snprintf(wantA, sizeof wantA, "%s", csv);
+}
 static int bufAhead; /* video_buffer_ahead: seconds, 0 the standard cache */
 static void start_load(const char *u, double at) {
   reset_state();
@@ -411,8 +415,12 @@ static void start_load(const char *u, double at) {
   pending = 0;
   set_dbl("speed", rateWanted);
   set_dbl("audio-delay", audioDelay);
-  char o[200];
-  snprintf(o, sizeof o, "start=%.3f", at > 0 ? at : 0.0);
+  char o[300] = "start=none"; /* (0 is a jump too: one more request before the first picture) */
+  if (at > 0)
+    snprintf(o, sizeof o, "start=%.3f", at);
+  if (wantA[0]) /* (%n%: the commas in it are not the list's) */
+    snprintf(o + strlen(o), sizeof o - strlen(o), ",alang=%%%d%%%s", (int)strlen(wantA), wantA);
+  wantA[0] = 0;
   if (bufAhead > 0) /* Buffer ahead (#44): this file only, so a trailer after it reads the standard 150 MiB */
     snprintf(o + strlen(o), sizeof o - strlen(o), ",cache-secs=%d,demuxer-readahead-secs=%d,demuxer-max-bytes=%s",
              bufAhead, bufAhead, bufAhead > 300 ? "2GiB" : "1GiB");

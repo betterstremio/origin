@@ -688,10 +688,16 @@ static int aud_delay(void) {
 #endif
 /* the film's loads read ahead as Settings > Playback > Buffer ahead says (a desktop's player; #44); a trailer the
    standard way */
+#if SB_AUDIO_DELAY
+static void audio_langs(char *out, size_t cap);
+#endif
 static void pl_buffer(void) {
   video_buffer_ahead(P.isTrailer ? 0 : atoi(store_get("bufferAhead", "0")));
 #if SB_AUDIO_DELAY
   video_set_audio_delay(aud_delay());
+  char langs[80];
+  audio_langs(langs, sizeof langs);
+  video_audio_langs(langs);
 #endif
 }
 static void pl_load(const char *u) {
@@ -3113,6 +3119,32 @@ static void aud_format(const char *codec, int channels, char *out, size_t cap) {
 static void aud_label(const VidTrack *t, char *out, size_t cap) {
   aud_format(t->codec, t->channels, out, cap);
 }
+#if SB_AUDIO_DELAY
+/* the languages auto_audio will look for, for the player to begin with that track (it still has the last word: names
+   and what is remembered for the series count there) */
+static void audio_langs(char *out, size_t cap) {
+  out[0] = 0;
+  if (P.isTrailer)
+    return;
+  tm_load();
+  const char *want[6];
+  int n = 0;
+  if (P.tm.aOn && P.tm.a.lang[0])
+    want[n++] = P.tm.a.lang;
+  if (!strcmp(store_get("enableDefaultAudioTrack", "true"), "true")) {
+    int was = P.langsSet, nw = want_order(want + n);
+    P.langsSet = was; /* (a guess: the title's own language may still come in before the picture, and counts then) */
+    n += nw;
+    if (nw && SB_WINDOWED)
+      want[n++] = "eng";
+  }
+  for (int i = 0; i < n; i++)
+    if (want[i][strspn(want[i], "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-")] == 0) {
+      size_t l = strlen(out);
+      snprintf(out + l, cap - l, "%s%s", l ? "," : "", want[i]);
+    }
+}
+#endif
 static void auto_audio(void) {
   tm_load();
   int automatic = !strcmp(store_get("enableDefaultAudioTrack", "true"), "true");

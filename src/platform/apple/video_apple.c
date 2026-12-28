@@ -446,6 +446,10 @@ static void reset_state(void) {
   seekSent = 0;
   seekExact = 0;
 }
+static char wantA[80]; /* video_audio_langs */
+void video_audio_langs(const char *csv) {
+  snprintf(wantA, sizeof wantA, "%s", csv);
+}
 static int bufAhead; /* video_buffer_ahead: seconds, 0 the standard cache */
 /* The RAM the demuxer may keep for "Buffer ahead": 1 or 2 GiB, as on a Mac, which has swap and the memory for it. An
    iPhone, an iPad or an Apple TV has no swap, and the system ends an app that grows past its share of the RAM (about
@@ -496,8 +500,12 @@ static void start_load(const char *u, double at) {
   pending = 0;
   set_dbl("speed", rateWanted);
   set_dbl("audio-delay", audioDelay);
-  char o[200];
-  snprintf(o, sizeof o, "start=%.3f", at > 0 ? at : 0.0);
+  char o[300] = "start=none"; /* (0 is a jump too: one more request before the first picture) */
+  if (at > 0)
+    snprintf(o, sizeof o, "start=%.3f", at);
+  if (wantA[0]) /* (%n%: the commas in it are not the list's) */
+    snprintf(o + strlen(o), sizeof o - strlen(o), ",alang=%%%d%%%s", (int)strlen(wantA), wantA);
+  wantA[0] = 0;
   if (bufAhead > 0) /* Buffer ahead (#44): this file only, so a trailer after it reads the standard 150 MiB */
     snprintf(o + strlen(o), sizeof o - strlen(o), ",cache-secs=%d,demuxer-readahead-secs=%d,demuxer-max-bytes=%dMiB",
              bufAhead, bufAhead, buffer_mib());
