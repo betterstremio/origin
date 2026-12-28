@@ -611,7 +611,10 @@ static void layout(void) {
       snprintf(es, sizeof es, "%d", ne);
       snprintf(ys, sizeof ys, "%d", yr);
       snprintf(R.info, sizeof R.info, "%s%s%s%s%s", T1("Season {n}", "n", ns), ne ? "  \xc2\xb7  " : "",
-               ne ? T1("{n} episodes", "n", es) : "", yr ? "  \xc2\xb7  " : "", yr ? ys : "");
+               ne == 1 ? T("1 episode")
+               : ne    ? T1("{n} episodes", "n", es)
+                       : "",
+               yr ? "  \xc2\xb7  " : "", yr ? ys : "");
       if (R.rv->overview[0])
         snprintf(R.syn, sizeof R.syn, "%s", R.rv->overview);
       snprintf(R.spost, sizeof R.spost, "%s", R.rv->poster);
