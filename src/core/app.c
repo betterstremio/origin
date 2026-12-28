@@ -34,6 +34,7 @@
 #include "core/recs.h"
 #include "core/anilist.h"
 #include "core/anime_addon.h"
+#include "core/anime_page.h"
 #include "core/sync.h"
 #include "core/update.h"
 #include "screens/btrailer.h"
@@ -1706,6 +1707,12 @@ void app_go(Scr s, const void *params, int noStack) {
     atSimilar.similar = 1;
     params = &atSimilar;
     s = SCR_DETAIL;
+  }
+  static DetailParams mapped;
+  if (s == SCR_DETAIL && params && app_anime_on()) {
+    mapped = *(const DetailParams *)params;
+    anime_page_map_item(&mapped.it);
+    params = &mapped;
   }
   int gone = (s == SCR_DISC && !app_disc_tab_on(disc_cur())) || (s == SCR_VIDS && !app_disc_tab_on(6));
   if (gone)
