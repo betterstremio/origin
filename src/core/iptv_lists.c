@@ -62,6 +62,7 @@ static pthread_mutex_t pmu = PTHREAD_MUTEX_INITIALIZER;
 static char *phonePend;
 static int phoneRoom = IPTV_MAX_LISTS; /* the playlists there is room for (kept by the main thread) */
 static unsigned phoneGen;
+static int whenAsked, looked; /* a phone: nothing old is fetched again before channels were looked at */
 
 static uint64_t fnv(uint64_t h, const void *p, size_t n) {
   const unsigned char *s = p;
@@ -1092,15 +1093,22 @@ static void take_phone(void) {
 }
 
 /* ---- every frame ---- */
+void iptv_only_when_asked(int on) {
+  whenAsked = on;
+}
+void iptv_looked(void) {
+  looked = 1;
+}
 unsigned iptv_tick(int busy) {
   init();
   take_phone();
   guide_take();
   if (!busy && nlists && app_now() > 15 && !fetching()) {
+    int wanted = looked || !whenAsked;
     time_t now = time(NULL);
     static time_t minute;
     for (int i = 0; i < nlists; i++) {
-      if (now >= lists[i].guideDue && lists[i].prefs)
+      if (now >= lists[i].guideDue && lists[i].prefs && wanted)
         guide_fetch(&lists[i]);
       if (lists[i].guide && minute != now / 60) {
         minute = now / 60;
@@ -1111,7 +1119,7 @@ unsigned iptv_tick(int busy) {
     }
     int liveOn = !strcmp(store_get("liveTab", "false"), "true");
     for (int i = 0; i < nlists; i++)
-      if (now >= lists[i].nextTry && (!lists[i].at || liveOn || lists[i].force)) {
+      if (now >= lists[i].nextTry && (!lists[i].at || (liveOn && wanted) || lists[i].force)) {
         start_fetch(&lists[i]);
         break; /* one at a time: the text and its channels are big */
       }
@@ -1224,6 +1232,7 @@ int iptv_live_defs(CatalogDef *out, int max, const char *want) {
   return n;
 }
 void iptv_catalog(const char *url, int skip, int n, int first, void (*cb)(ItemList *, int, void *), void *ud) {
+  looked = 1;
   char id[IPTV_LIST_ID_LEN + 1];
   int gi = -1;
   PL *L = parse_def(url, id, &gi) ? find(id) : NULL;
@@ -1242,6 +1251,7 @@ void iptv_catalog(const char *url, int skip, int n, int first, void (*cb)(ItemLi
   answer(L, gi, skip, n, first, cb, ud, 0);
 }
 cJSON *iptv_meta(const char *id) {
+  looked = 1;
   char lid[IPTV_LIST_ID_LEN + 1];
   if (!iptv_id_list(id, lid))
     return NULL;

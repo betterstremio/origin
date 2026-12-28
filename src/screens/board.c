@@ -2806,6 +2806,7 @@ unsigned board_col_gen(void) {
 }
 void board_col_tick(void) {
   static unsigned iptvSeen, clockSeen;
+  iptv_only_when_asked(form_touch()); /* (a phone is on somebody's mobile data: a list can be 16 MB) */
   unsigned iptvGen = iptv_tick(player_open()), /* the Live TV playlists: new ones in, due ones fetched again */
       clock = iptv_clock_generation();
   if (iptvGen != iptvSeen) { /* their channels or the playlists themselves changed: Live TV's rows are made again */
@@ -3339,6 +3340,7 @@ void board_live_seen(int row, int first, int last) {
   if (row < 0 || row >= b->n)
     return;
   if (form_touch()) { /* (a phone says it once, when the finger's list is at rest) */
+    iptv_looked();
     const Row *q = &b->rows[row];
     for (int c = first; c >= 0 && c <= last && c < q->items.n && c < first + 16; c++)
       if (!iptv_is_id(q->items.items[c].id) && !sb_meta_cached(q->items.items[c].type, q->items.items[c].id))
