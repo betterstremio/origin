@@ -68,6 +68,7 @@ void phone_peek_open(const Item *it, float x, float y, float w, float h) {
   tween_to(&K.k, 1, 0.28f, EASE_STD);
   if (!K.it.description[0] || !K.it.metaLine[0])
     sb_meta(K.it.type, K.it.id, on_meta, (void *)(uintptr_t)K.req);
+  peekScreen.light = 1;
   app_overlay = &peekScreen;
 }
 void phone_peek_shut_now(void) {

@@ -1498,6 +1498,7 @@ static void enter(const void *pp) {
   board_live_settled(); /* (a switch in the player before this page is not its own) */
   D.hide = hide_now();
   D.zone = 0;
+  D.pageZone = D.wasPage = 0; /* (a link can open a page over an episode's reviews) */
   D.btnIdx = 0;
   D.nbtn = 0;
   D.nppl = 0;

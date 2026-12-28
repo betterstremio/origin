@@ -1943,40 +1943,8 @@ void app_link(const char *url) {
   snprintf(linkPending, sizeof linkPending, "%s", url);
   SDL_AtomicUnlock(&linkLock);
 }
-#if !SB_WINDOWED
-/* the title of an origin://detail/<type>/<id> link: 1 its film is open, 0 another's is, -1 the link names no title */
-static int link_is_open(const char *u) {
-  const char *p = strstr(u, "/detail/"), *id = p ? strchr(p + 8, '/') : NULL;
-  char t[64];
-  if (!id || !strcspn(id + 1, "/?#"))
-    return -1;
-  snprintf(t, sizeof t, "%.*s", (int)strcspn(id + 1, "/?#"), id + 1);
-  return player_is(t);
-}
-#endif
-void app_link_tick(void) {
-  if (!app_splash_done || SCR == SCR_LOGIN || app_overlay)
-    return;
-  char u[512];
-#if !SB_WINDOWED
-  if (player_open()) { /* a film left open: it stays when the link names it, and closes for another title */
-    SDL_AtomicLock(&linkLock);
-    snprintf(u, sizeof u, "%s", linkPending);
-    int same = *u ? link_is_open(u) : -1;
-    if (*u && same)
-      linkPending[0] = 0; /* (nothing to open, or a broken link: any app can send one, the film goes on) */
-    SDL_AtomicUnlock(&linkLock);
-    if (!same)
-      player_close();
-    return;
-  }
-#endif
-  SDL_AtomicLock(&linkLock);
-  snprintf(u, sizeof u, "%s", linkPending);
-  linkPending[0] = 0;
-  SDL_AtomicUnlock(&linkLock);
-  if (!u[0] || player_open())
-    return;
+/* a link's title page, "stremio:///detail/<type>/<id>", into t and its id into id; 0: it names no title */
+static int link_title(const char *u, char *t, size_t cap, char *id, size_t idCap) {
   /* origin://detail/... or origin:///detail/...: the rest, %-escapes undone, as the stremio:///detail/ page it names */
   const char *p = SDL_strncasecmp(u, "origin:", 7) ? NULL : u + 7;
 #if SB_WINDOWED
@@ -1988,27 +1956,60 @@ void app_link_tick(void) {
 #endif
   while (p && *p == '/')
     p++;
-  char t[300] = "stremio:///detail/";
-  size_t n = strlen(t), parts = 0;
+  static const char page[] = "stremio:///detail/";
+  snprintf(t, cap, "%s", page);
+  size_t n = sizeof page - 1, parts = 0, idAt = 0;
   int ok = p && !strncmp(p, "detail/", 7);
-  for (p = ok ? p + 7 : p; ok && *p && *p != '?' && *p != '#' && n + 1 < sizeof t; p++) {
+  for (p = ok ? p + 7 : p; ok && *p && *p != '?' && *p != '#' && n + 1 < cap; p++) {
     char c = *p;
     if (c == '%' && isxdigit((unsigned char)p[1]) && isxdigit((unsigned char)p[2])) {
       char h[3] = { p[1], p[2], 0 };
       c = (char)strtol(h, NULL, 16);
       p += 2;
     }
-    if (c == '/')
+    if (c == '/') {
       ok = t[n - 1] != '/' && ++parts < 3; /* (type/id/video id, none of them empty) */
-    else if (!c || (!isalnum((unsigned char)c) && !strchr(":._-", c)))
+      if (parts == 1)
+        idAt = n + 1;
+    } else if (!c || (!isalnum((unsigned char)c) && !strchr(":._-", c)))
       ok = 0; /* (an id is letters, digits and : . _ -; nothing else is let through to a page) */
     t[n++] = c;
   }
   t[n] = 0;
   ok = ok && parts >= 1 && t[n - 1] != '/' && (!*p || *p == '?' || *p == '#'); /* (a type and an id, nothing cut off) */
-  fprintf(stderr, "[link] %s\n", ok ? "opening title" : "ignored invalid link");
   if (ok)
-    app_open_external(t, "");
+    snprintf(id, idCap, "%.*s", (int)strcspn(t + idAt, "/"), t + idAt);
+  return ok;
+}
+void app_link_tick(void) {
+  if (!app_splash_done || SCR == SCR_LOGIN || (app_overlay && !app_overlay->light) ||
+      welcome_is_open()) /* (the first start's guide lies over every page) */
+    return;
+  char u[512], t[300], id[200];
+  SDL_AtomicLock(&linkLock);
+  snprintf(u, sizeof u, "%s", linkPending);
+  SDL_AtomicUnlock(&linkLock);
+  if (!u[0])
+    return;
+  int ok =
+      link_title(u, t, sizeof t, id, sizeof id) && !kids_active(); /* (a Kids profile opens none: its film goes on) */
+  const char *vid = ok ? strchr(t + 18, '/') + 1 + strlen(id) : ""; /* "/<video id>" when the link names an episode */
+  if (ok && player_open() && !(player_is(id) && (!*vid || player_is_episode(vid + 1)))) {
+    player_close(); /* a film left open closes for another title or episode, which opens once it has */
+    return;
+  }
+  SDL_AtomicLock(&linkLock);
+  if (!strcmp(u, linkPending))
+    linkPending[0] = 0;
+  SDL_AtomicUnlock(&linkLock);
+  fprintf(stderr, "[link] %s\n", ok ? "opening title" : "ignored invalid link");
+  if (!ok || player_open())
+    return; /* (a broken link, any app can send one, or the link of the film that is on: the film goes on) */
+  for (int i = 0; i < 8 && app_overlay && app_overlay->light; i++)
+    app_overlay->key(K_BACK); /* (what is open in it first, then it, then the one under it) */
+  if (app_overlay && app_overlay->light)
+    app_overlay = NULL; /* (a phone's sheet, still on its way out) */
+  app_open_external(t, "");
 }
 void app_open_item(const Item *it) {
   if (SCR == SCR_SEARCH)

@@ -112,6 +112,10 @@ void qrcard_note(const char *msg) {
   snprintf(Q.note, sizeof Q.note, "%s", msg ? msg : "");
 }
 static int key(int k) {
+  if (Q.closing && k == K_BACK) { /* (once more while it fades: gone at once) */
+    finish();
+    return 1;
+  }
   if (form_touch()) {
     if (k == K_BACK || k == K_EXIT)
       qrcard_close();
@@ -313,7 +317,7 @@ static void draw(void) {
   gfx_offset_pop();
   gfx_opacity_pop();
 }
-static Screen card = { NULL, NULL, key, tick, draw, NULL, NULL, NULL };
+static Screen card = { .key = key, .tick = tick, .draw = draw, .light = 1 };
 void qrcard_show(const QrCardOpts *o) {
   if (Q.open)
     finish(); /* one card at a time: the one there is replaced */

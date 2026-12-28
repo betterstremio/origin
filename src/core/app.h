@@ -38,6 +38,8 @@ typedef struct {
   int (*menu)(
       void); /* a desktop's right button / menu key on the focused element: what holding OK does there (1), else 0 */
   int (*edit)(int cmd); /* a text line's editing command (ui/tedit.h): 1 = taken (the line is edited here) */
+  int light; /* a sheet or a menu about a title: a link from outside closes it (a question, a PIN or a profile is not)
+              */
 } Screen;
 
 /* parameters for the title page */

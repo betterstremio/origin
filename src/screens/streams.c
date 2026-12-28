@@ -595,6 +595,7 @@ void streams_show(const char *type, const char *id, const char *vid, const char 
   S.open = 1;
   S.closing = 0;
   S.zone = 0;
+  sheet.light = 1;
   app_overlay = &sheet;
   /* from closed: it slides in once with its glass baked; reopened mid-close: the slide just turns back */
   if (cur < 0.01f) {

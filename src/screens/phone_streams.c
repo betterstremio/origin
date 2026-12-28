@@ -351,6 +351,7 @@ void phone_streams_show(const char *type, const char *id, const char *vid, const
   scroller_set(&S.list, 0);
   scroller_set(&S.chips, 0);
   rebuild();
+  sheet.light = 1;
   app_overlay = &sheet;
   sb_streams_ex(type, vid, on_part, on_done, on_ans, (void *)(uintptr_t)S.tok);
 }

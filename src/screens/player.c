@@ -763,6 +763,9 @@ int player_open(void) {
 int player_is(const char *id) {
   return P.open && !P.closing && !P.isTrailer && !strcmp(P.id, id);
 }
+int player_is_episode(const char *vid) {
+  return P.open && !P.closing && !P.isTrailer && (!strcmp(P.vid, vid) || !strcmp(P.id, vid));
+}
 int player_away(void) {
   if (!P.open || P.closing)
     return 0;

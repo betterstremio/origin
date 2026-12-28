@@ -775,6 +775,7 @@ void cwmenu_show(const Item *it) {
   M.closing = 0;
   M.idx = 0;
   M.n = 0;
+  menu.light = 1;
   app_overlay = &menu;
   snprintf(M.kind, sizeof M.kind, "%s",
            T(it->video == VID_CHANNEL      ? "Channel"
