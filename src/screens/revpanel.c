@@ -1598,6 +1598,7 @@ void revpanel_seasons(const int *list, int n) {
 void revpanel_show(const Item *it, int stackSeason, float fx, float fy, float fw, float fh, float fr) {
   if (R.open)
     finish();
+  sglass_free(&R.glass); /* (the wipe below would lose its texture) */
   memset(&R, 0, sizeof R);
   R.it = *it;
   R.it_ep = *it;
