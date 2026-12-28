@@ -657,6 +657,10 @@ void streams_close(int instant) {
   tween_to(&S.out, 0, 0.18f, EASE_IN_OUT);
   tween_to(&S.x, 32, 0.2f, EASE_CSS_EASEOUT);
 }
+void streams_played(const char *vid) {
+  if (S.open && vid[0] && strcmp(vid, S.vid))
+    streams_close(1);
+}
 static void play(int i) {
   const Stream *s = S.items[i];
   fpill_press(&S.pill);

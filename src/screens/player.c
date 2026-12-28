@@ -8791,8 +8791,11 @@ static void close_step(void) {
       memset(&p, 0, sizeof p);
       p.it = lib_item();
       app_go(SCR_SIM, &p, 0);
-    } else
+    } else {
       accent_scope(SCR == SCR_DETAIL ? P.id : NULL, P.poster, P.logo);
+      if (!P.isTrailer)
+        streams_played(P.vid);
+    }
   }
   if (P.exitFade && P.in.v <= 0.001f && !P.in.on)
     finish_close();
