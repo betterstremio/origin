@@ -3026,6 +3026,10 @@ void app_away_tick(void) {
 #else
     int stream = player_away();
 #endif
+#if SB_APPLE_MEM_WARNING
+    if (!awaySound) /* (a paused 4K film held 700 MB: the system ends the largest apps in the back first) */
+      player_rest(1);
+#endif
     if (!store_flush()) /* the system may end an app in the back without a word: progress and settings are on the disk first */
       fprintf(stderr, "[life] away: the state could not be saved\n");
     btr_release();
@@ -3050,12 +3054,19 @@ void app_away_tick(void) {
       if (video_pip_closed())
         awaySound = 0; /* its window closed: the film is paused, as when the app is left without it */
 #endif
+#if SB_APPLE_MEM_WARNING
+      if (!awaySound)
+        player_rest(1);
+#endif
     }
     return;
   }
   if (awayHandled) {
     awayHandled = 0;
     sound_quiet(player_open());
+#if SB_APPLE_MEM_WARNING
+    player_rest(0);
+#endif
 #if SB_BG_AUDIO
     if (awaySound) {
       awaySound = 0;

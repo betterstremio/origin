@@ -1097,6 +1097,14 @@ static const char *fail_reason(void) {
 static int live_channel(void) {
   return sb_live_play(P.type, P.id, P.vid);
 }
+#if SB_APPLE_MEM_WARNING
+void player_rest(int on) { /* (a live channel is not held: it is found again on the return) */
+  if (!on)
+    video_rest(0);
+  else if (P.open && !P.closing && P.live && !P.isTrailer && !live_channel() && dur() > 0 && paused())
+    video_rest(1);
+}
+#endif
 /* ... and a broadcast, with no end to come to: not a film or a recording listed among the channels */
 static int live_tv(void) {
   return live_channel() && !P.lw.file && !live_url_is_file(P.url);

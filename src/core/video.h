@@ -12,6 +12,14 @@ int video_init(const char *appId);
 void video_load(const char *url); /* starts loading and playing */
 /* how far the next loads read ahead, in seconds (0: the player's standard); only a desktop's player takes it (#44) */
 void video_buffer_ahead(int secs);
+#if SB_APPLE_MEM_WARNING
+/* the system is about to end the app: this film keeps less of itself in memory. now: what is read of it goes at once
+   too, at the price of a short wait (of a paused one it always goes) */
+void video_memory_short(int now);
+/* the app in the back with the film paused (1): its decoder, its pictures and its buffer go, since the system ends the
+   largest apps first; 0: back, the picture again at its place */
+void video_rest(int on);
+#endif
 int video_load_at(const char *url,
                   double sec); /* the same, asking to begin at sec; 0: this platform cannot ask (it begins at 0) */
 double video_reported_time(void); /* the position the player last reported for this load, -1 before its first report */

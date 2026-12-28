@@ -1585,6 +1585,13 @@ int main(int argc, char **argv) {
       castlink_tick(0);
       if (player_open())
         video_pump();
+#if SB_APPLE_MEM_WARNING
+      if (player_open()) { /* (picture in picture, the sound alone: the guard below does not run while away) */
+        int left = plat_mem_left_mb(), low = left >= 0 && left < 180;
+        if (low || plat_mem_warned())
+          video_memory_short(low);
+      }
+#endif
       static Uint32 awayLog; /* once a minute: a TV left in the back for hours must not fill the kept log */
       if (!awayLog || SDL_GetTicks() - awayLog >= 60000) {
         awayLog = SDL_GetTicks() | 1;
@@ -2241,6 +2248,16 @@ int main(int argc, char **argv) {
           lvl = 1;
         if (trimming || (fr >= 0 && fr < 35))
           lvl = 2; /* (a 641 MB TV runs with 70-120 MB free on its own: only real shortage counts) */
+#if SB_APPLE_MEM_WARNING
+        /* near the app's own limit: the pictures go, then the film's buffer, which is the most that can go in a film */
+        int left = plat_mem_left_mb();
+        if (left >= 0 && left < 300 && lvl < 1)
+          lvl = 1;
+        if (left >= 0 && left < 180)
+          lvl = 2;
+        if (warning || (left >= 0 && left < 180))
+          video_memory_short(left >= 0 && left < 180);
+#endif
         int film = player_open() && !player_page_under();
         if (lvl >= 2) {
           img_release_unused(4);
