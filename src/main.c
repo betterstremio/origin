@@ -835,6 +835,11 @@ int main(int argc, char **argv) {
   clock_gettime(CLOCK_MONOTONIC, &bootT0);
   scrollin_launch_params(argc, argv);
   setlocale(LC_NUMERIC, "C");
+#ifdef SIGPIPE
+  signal(
+      SIGPIPE,
+      SIG_IGN); /* a server that hangs up as something is sent to it: an error of that send, not the end of the app */
+#endif
 #if SB_PREVIEW
   signal(SIGABRT, on_alarm);
   signal(SIGSEGV, on_alarm);
