@@ -1237,11 +1237,13 @@ static Item lib_item(void) {
   return it;
 }
 /* A remembered debrid link that has gone stale often plays a short notice clip ("link expired", 20 to 60 s) instead of
- * the title. A link the addon reports as debrid (behaviorHints.cached, not P2P, not a plain file) of a film or a
- * series that plays for less than SHORT_CLIP_SEC is taken for such a clip when the film's or the episode's own
- * runtime is known and is SHORT_CLIP_MIN_RUNTIME_MIN or more (an episode with none of its own is not given the
- * series'): with no runtime, or a short one, the length played is believed (a real short film, short episodes). A clip
- * is never saved as progress or as "watched", and it does not start the next episode. */
+ * the title, and so does many a dead web link. A link the addon reports as debrid (behaviorHints.cached) or any other
+ * file from the web (not P2P, not HLS, whose length can still grow) of a film or a series that plays for less than
+ * SHORT_CLIP_SEC is taken for such a clip when the film's or the episode's own runtime is known and is
+ * SHORT_CLIP_MIN_RUNTIME_MIN or more (an episode with none of its own is not given the series'): with no runtime, or a
+ * short one, the length played is believed (a real short film, short episodes). A clip is never saved as progress or as
+ * "watched", and it does not start the next episode. So is a file of a few MB where the addon told of a whole film
+ * (behaviorHints.videoSize): most lists give an episode no runtime. */
 #define SHORT_CLIP_SEC 90
 #define SHORT_CLIP_MIN_RUNTIME_MIN 10
 static int runtime_of(const cJSON *o) {
@@ -1267,13 +1269,22 @@ static int meta_runtime_min(void) {
 static int debrid_link(void) {
   return !P.st.p2p && P.st.debridVerified && !strncmp(P.st.url, "http", 4);
 }
+static int web_file(void) {
+  return !P.st.p2p && !P.isHls && !strncmp(P.st.url, "http", 4);
+}
+/* a few MB where the addon told of a whole film (most lists give an episode no runtime to go by) */
+static int size_of_clip(void) {
+  return web_file() && P.size > 0 && P.size < 50e6 && P.st.size > P.size * 10.0;
+}
 static int short_clip(void) {
   double d = dur();
   if (!(d > 0 && d < SHORT_CLIP_SEC) || P.isTrailer)
     return 0;
+  if (size_of_clip())
+    return 1;
   if (strcmp(P.type, "movie") && strcmp(P.type, "series"))
     return 0; /* channels, trailers and the like can be that short */
-  return debrid_link() && meta_runtime_min() >= SHORT_CLIP_MIN_RUNTIME_MIN;
+  return (debrid_link() || web_file()) && meta_runtime_min() >= SHORT_CLIP_MIN_RUNTIME_MIN;
 }
 static int short_clip_undecided(void) {
   double d = dur();
