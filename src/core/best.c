@@ -945,17 +945,82 @@ const char *best_source_of(const char *label) {
   static const char *const N[] = { "", "HDTV", "WEB", "Blu-ray", "REMUX" };
   return N[quality_rank(t)];
 }
+/* the film named Cam and no recording: the word right before a year, as "Cam 2018" or "Cam (2018)" */
+static int cam_title(const char *p) {
+  p += strcspn(p, " ");
+  p += strspn(p, " ");
+  return (!strncmp(p, "19", 2) || !strncmp(p, "20", 2)) && strspn(p, "0123456789") == 4;
+}
+/* the film's name, or its file's, begins so: a "CAM 2024" further on is a recording ("Moana 2 CAM 2024") */
+static int cam_film(const Stream *s) {
+  const char *sep = strrchr(s->filename, '/');
+  for (int i = 0; i < 2; i++)
+    for (const char *p = i ? (sep ? sep + 1 : s->filename) : s->title; p; p = strchr(p, '\n')) {
+      char l[64];
+      while (*p && !wch((unsigned char)*p))
+        p++;
+      lower(p, l, sizeof l);
+      blank(l, "._-[]()\n");
+      if (!strncmp(l, "cam ", 4) && cam_title(l))
+        return 1;
+    }
+  return 0;
+}
+/* an addon that sends no file name writes it on a line of the text: "Show.1080i.HDTV.H264-GRP.ts". With a group before
+   it, that is the ending too */
+static void drop_ts(const char *title, char *l) {
+  for (const char *p = title, *e; *p; p = *e ? e + 1 : e) {
+    e = p + strcspn(p, "\n");
+    const char *q = e;
+    while (q > p && (q[-1] == ' ' || q[-1] == '\r'))
+      q--;
+    if (q - p < 5 || strncasecmp(q - 3, ".ts", 3))
+      continue;
+    const char *g = q - 3;
+    while (g > p && isalnum((unsigned char)g[-1]))
+      g--;
+    if (g == q - 3 || g == p || g[-1] != '-')
+      continue;
+    char f[96];
+    snprintf(f, sizeof f, "%.*s", (int)(q - g + 1), g - 1);
+    lower(f, f, sizeof f);
+    size_t n = strlen(f);
+    for (char *at = l; n && (at = strstr(at, f)); at += n)
+      if (!wch((unsigned char)at[n]))
+        memset(at + n - 3, ' ', 3);
+  }
+}
+/* recorded in a cinema, or a copy meant for reviewers: t, the stream's text, names one of these */
+static int in_cinema(const Stream *s, const char *t) {
+  static const char *const W[] = { "camrip", "hdcam",    "hdcamrip", "hqcam",  "ts",       "tsrip",
+                                   "hdts",   "hdtsrip",  "telesync", "tc",     "hdtc",     "telecine",
+                                   "scr",    "screener", "dvdscr",   "predvd", "predvdrip" };
+  char l[2048], f[sizeof s->filename];
+  lower(t, l, sizeof l);
+  lower(s->filename, f, sizeof f);
+  size_t n = strlen(f);
+  if (n > 3 && !strcmp(f + n - 3, ".ts")) /* a file ending, no telesync */
+    for (char *p = l; (p = strstr(p, f)); p += n)
+      memset(p + n - 3, ' ', 3);
+  drop_ts(s->title, l);
+  blank(l, "._-[]()");
+  for (size_t i = 0; i < sizeof W / sizeof *W; i++)
+    if (has_word(l, W[i]))
+      return 1;
+  int film = -1;
+  for (const char *p = l; (p = strstr(p, "cam")); p += 3)
+    if (word_at(l, p, 3, 1, 1) && (!cam_title(p) || !(film < 0 ? (film = cam_film(s)) : film)))
+      return 1;
+  return 0;
+}
 static int rate(const Stream *s, const TvCaps *c, double mbps, double dur, BestRate *o, int *resOut) {
   char t[2048], l[2048];
   best_stream_info(s, t, sizeof t);
   lower(t, l, sizeof l);
   blank(l, "._-[]()");
   int p2p = s->p2p;
-  static const char *CAM[] = { "cam", "camrip",   "hdcam", "ts",       "hdts",  "telesync",
-                               "tc",  "telecine", "scr",   "screener", "dvdscr" };
-  for (size_t i = 0; i < sizeof CAM / sizeof CAM[0]; i++)
-    if (has_word(l, CAM[i]))
-      return 0;
+  if (in_cinema(s, t))
+    return 0;
   if (!p2p) {
     char nt[1100], raw[1100];
     snprintf(raw, sizeof raw, "%s %s", s->name, s->title);

@@ -124,6 +124,43 @@ int main(void) {
   want("custom direct first: cached before unknown", pick("custom", "direct", NULL, d, 2), 1);
   d[1].cache = STREAM_CACHE_UNKNOWN;
   want("custom: level streams keep the list order", pick("custom", "addon", NULL, d, 2), 0);
+  /* a recording made in a cinema is never played by itself; words that only look like it are */
+  static const struct {
+    const char *name;
+    int out;
+  } CIN[] = { { "Moana.2.2024.2160p.HDTC.x264.AAC-GRP", 1 },
+              { "Moana.2.2024.2160p.HQCAM.x264", 1 },
+              { "Moana 2 2024 2160p HDCAMRip", 1 },
+              { "Moana.2.2024.2160p.HDTSRip.x264", 1 },
+              { "Moana.2.2024.2160p.TSRip", 1 },
+              { "Moana.2.2024.2160p.PreDVD.x264", 1 },
+              { "Moana.2.CAM.2024.2160p.x264", 1 },
+              { "Avatar 3 (CAM) 2025 2160p", 1 },
+              { "\xf0\x9f\x93\x84 Cam (2018) 2160p WEB-DL", 0 },
+              { "Moana.2.2024.2160p.CAM.x264", 1 },
+              { "Moana.2.2024.2160p.TS.x264", 1 },
+              { "Cam.2018.2160p.CAMRip", 1 },
+              { "Cam.2018.2160p.CAM", 1 },
+              { "Cam.2018.2160p.NF.WEB-DL.DDP5.1.x264-NTG", 0 },
+              { "Cam (2018) 2160p WEB-DL", 0 },
+              { "Camera.Buff.1979.2160p.BluRay", 0 } };
+  for (size_t i = 0; i < sizeof CIN / sizeof *CIN; i++) {
+    Stream ci[2] = { mk("A", CIN[i].name, 15, 0), mk("B", "Movie 1080p WEB-DL", 8, 0) };
+    want(CIN[i].name, pick("picture", "", NULL, ci, 2), CIN[i].out);
+  }
+  Stream ts = mk("A", "Eurovision.2024.2160p.WEB-DL.AAC2.0.H.264.ts\n4 GB", 4, 0);
+  snprintf(ts.filename, sizeof ts.filename, "Eurovision.2024.2160p.WEB-DL.AAC2.0.H.264.ts");
+  want("a file that ends in .ts is no telesync", pick("picture", "", NULL, &ts, 1), 0);
+  ts.filename[0] = 0;
+  snprintf(ts.title, sizeof ts.title, "Eurovision.2024.1080i.HDTV.H264-GRP.ts\n4 GB");
+  want("  nor with the name on a line of the text", pick("picture", "", NULL, &ts, 1), 0);
+  snprintf(ts.title, sizeof ts.title, "Moana.2.2024.1080p.x264-GRP TS\n4 GB");
+  want("  but a telesync there is one", pick("picture", "", NULL, &ts, 1), -1);
+  snprintf(ts.title, sizeof ts.title, "Moana.2.2024.1080p.TS\n4 GB");
+  want("  and at the end of the line", pick("picture", "", NULL, &ts, 1), -1);
+  snprintf(ts.title, sizeof ts.title, "Moana.2.2024.TS.2160p.ts");
+  snprintf(ts.filename, sizeof ts.filename, "Moana.2.2024.TS.2160p.ts");
+  want("  but a telesync that does, is", pick("picture", "", NULL, &ts, 1), -1);
   /* the muted sound comes right after the resolution, before the rest */
   Stream mu[2] = { mk("A", "Movie 1080p BluRay TrueHD", 15, 0), mk("B", "Movie 1080p WEB-DL AAC", 10, 0) };
   want("custom quality first: res, then sound that plays, then quality", pick("custom", "res,quality", NULL, mu, 2), 0);
