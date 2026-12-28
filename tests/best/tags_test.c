@@ -135,6 +135,23 @@ int main(void) {
     best_raw_text(&w, big, sizeof big);
     eq("raw joiners and lines", big, "AB  \xc2\xb7  one two  \xc2\xb7  three  \xc2\xb7  f");
   }
+  /* the marks addons put before the seeds; the first kind before the others ("👤 5 👥 12": seeds and peers) */
+  static const struct {
+    const char *text;
+    int want;
+  } SEEDS[] = { { "\xf0\x9f\x93\xa6 2.1 GB \xf0\x9f\x91\xa5 145 \xf0\x9f\x94\x8d 1337x", 145 },
+                { "\xf0\x9f\x92\xbe 9.1 GB \xf0\x9f\x91\xa5 12 1337x", 12 },
+                { "\xf0\x9f\x8c\xb1 45", 45 },
+                { "\xe2\x87\x84 45\xe2\x9d\xa6", 45 },
+                { "\xf0\x9f\x91\xa5 12 \xf0\x9f\x91\xa4 5", 5 },
+                { "\xf0\x9f\x8c\xb1 150 \xf0\x9f\x91\xa5 2", 150 },
+                { "Seeders: 150 \xf0\x9f\x91\xa5 2", 150 },
+                { "\xf0\x9f\x8c\xb1 Bio", -1 } };
+  for (size_t i = 0; i < sizeof SEEDS / sizeof *SEEDS; i++) {
+    Stream sd = mk("A", SEEDS[i].text, "", 0);
+    best_stream_tags(&sd, NULL, "Film", &t);
+    num(SEEDS[i].text, t.seeds, SEEDS[i].want);
+  }
   /* a size written out, as yt-dlp's addons name their sources; a word with an x in it is none */
   eq("size 1080", best_res_of("YT-DLP Player 1920x1080\n96 - 1920x1080"), "1080p");
   eq("size 720", best_res_of("SB Player 1280x720"), "720p");

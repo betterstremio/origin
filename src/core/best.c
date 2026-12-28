@@ -335,14 +335,24 @@ static int num_at(const char *p) {
     v = v * 10 + (*p++ - '0');
   return (int)v;
 }
-/* the seeds a P2P stream stream announces ("👤 484", "Seeders: 12", "12 seeds"), -1 when it does not say */
-static int seeds_of(const char *t) {
-  for (const char *p = t; (p = strstr(p, "\xf0\x9f\x91\xa4")); p++) {
-    const char *q = p + 4;
+static int marked_num(const char *t, const char *mark) { /* the number right after the mark, or -1 */
+  for (const char *p = t; (p = strstr(p, mark)); p++) {
+    const char *q = p + strlen(mark);
     while (*q == ' ')
       q++;
     if (is_dig((unsigned char)*q))
       return num_at(q);
+  }
+  return -1;
+}
+/* the seeds a P2P stream announces ("👤 484", "👥 12", "🌱 45", "⇄ 45", "Seeders: 12", "12 seeds"), -1 when it does
+   not say */
+static int seeds_of(const char *t) {
+  static const char *const MARK[] = { "\xf0\x9f\x91\xa4", "\xf0\x9f\x8c\xb1", "\xe2\x87\x84" };
+  for (size_t i = 0; i < sizeof MARK / sizeof *MARK; i++) {
+    int n = marked_num(t, MARK[i]);
+    if (n >= 0)
+      return n;
   }
   for (const char *p = t; *p; p++) {
     if (!ci_eq(p, "seed") || (p > t && wch((unsigned char)p[-1])))
@@ -372,7 +382,7 @@ static int seeds_of(const char *t) {
     if (ci_eq(q, "seed"))
       return num_at(p);
   }
-  return -1;
+  return marked_num(t, "\xf0\x9f\x91\xa5"); /* 👥 last: beside another mark it counts the peers */
 }
 static int res_n(const char *r) {
   return !strcmp(r, "4K")      ? 2160
