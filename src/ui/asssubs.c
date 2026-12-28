@@ -65,7 +65,7 @@ typedef struct Inst {
   float vx, vy, vww, vhh, scale, raise;
   /* to it */
   Frame *pending;
-  int slow, fail;
+  int slow, fail, waits; /* waits: asssubs_waits */
 } Inst;
 static Inst *cur; /* the open one (main thread) */
 static struct {
@@ -76,6 +76,7 @@ static struct {
   int fw, fh;
 } shown; /* the frame on screen: its pieces and their atlas slots (several per tiled piece) */
 static int failSaid;
+static int waitsNow; /* asssubs_waits, taken with the frame it goes with */
 
 static double wall(void) {
   struct timespec t;
@@ -276,20 +277,43 @@ static int fonts_end(FontLoad *L, ASS_Library *lib) {
 }
 
 /* ---- the thread ---- */
+/* a letter the app's own font for styled lines lacks: Onest has the Latin and Cyrillic ones, Noto Sans Arabic the
+   Arabic and Latin ones. Marks such as "♪" do not count */
+static int other_letter(unsigned u, int ar) {
+  int arabic = (u >= 0x600 && u < 0x780) || (u >= 0xfb50 && u < 0xfe00) || (u >= 0xfe70 && u < 0xfeff);
+  return arabic ? !ar
+                : (u >= 0x370 && u < 0x400) || (u >= 0x530 && u < 0x600) || (u >= 0x780 && u < 0x1d00) ||
+                      (u >= 0x3040 && u < 0xd800) || (u >= 0xf900 && u < 0xfb00) || (u >= 0xff66 && u < 0xffdd) ||
+                      (u >= 0x20000 && u < 0x40000);
+}
+typedef struct {
+  int ar, n; /* the letters no font had, drawn as empty boxes, since n was last set to 0 */
+  unsigned v[64];
+} Letters;
+static int letter_in(const Letters *l, unsigned u) {
+  for (int i = 0; i < l->n; i++)
+    if (l->v[i] == u)
+      return 1;
+  return 0;
+}
 static void ass_log(int level, const char *fmt, va_list va, void *ud) {
-  (void)ud;
   if (level > 2)
     return;
+  Letters *l = ud;
+  if (!strncmp(fmt, "Glyph 0x%X not found in font", 28)) { /* (libass's own words, bundled with the app) */
+    va_list v;
+    va_copy(v, va);
+    unsigned u = va_arg(v, unsigned);
+    if (other_letter(u, l->ar) && l->n < (int)(sizeof l->v / sizeof *l->v) && !letter_in(l, u))
+      l->v[l->n++] = u;
+    va_end(v);
+  }
   char b[256];
   vsnprintf(b, sizeof b, fmt, va);
   fprintf(stderr, "[ass] libass: %s\n", b);
 } /* errors and warnings only */
-/* letters of an event's text (after its eight fields, its {tags} apart) the app's own font for styled lines lacks:
-   Onest has the Latin and Cyrillic ones, Noto Sans Arabic the Arabic and Latin ones. Marks such as "♪" do not count */
-static int other_letters(const char *ev, int ar) {
-  for (int k = 0; k < 8 && ev; k++)
-    if ((ev = strchr(ev, ',')))
-      ev++;
+/* whether a text (its {tags} apart) has letters the app's own font lacks, or, with `gone`, one of those */
+static int other_letters(const char *ev, int ar, const Letters *gone) {
   for (const unsigned char *c = (const unsigned char *)ev; c && *c; c++) {
     if (*c == '{') {
       const char *z = strchr((const char *)c, '}');
@@ -306,25 +330,36 @@ static int other_letters(const char *ev, int ar) {
       u = (*c & 15u) << 12 | (c[1] & 63u) << 6 | (c[2] & 63);
     else if (*c >= 0xf0 && c[2] && c[3])
       u = (*c & 7u) << 18 | (c[1] & 63u) << 12 | (c[2] & 63u) << 6 | (c[3] & 63);
-    int arabic = (u >= 0x600 && u < 0x780) || (u >= 0xfb50 && u < 0xfe00) || (u >= 0xfe70 && u < 0xfeff);
-    if (arabic ? !ar
-               : (u >= 0x370 && u < 0x400) || (u >= 0x530 && u < 0x600) || (u >= 0x780 && u < 0x1d00) ||
-                     (u >= 0x3040 && u < 0xd800) || (u >= 0xf900 && u < 0xfb00) || (u >= 0xff66 && u < 0xffdd) ||
-                     (u >= 0x20000 && u < 0x40000))
+    if (gone ? letter_in(gone, u) : other_letter(u, ar))
       return 1;
   }
   return 0;
 }
 typedef struct {
   ASS_Track *tr;
-  int ar, other;
+  int ar, other; /* other: how many events have letters the app's font lacks */
 } Feed;
+/* a good part of the words said (the lines without a place of their own, not a sign or two) has a letter no font has */
+static int boxes(const ASS_Track *tr, const Letters *l) {
+  int said = 0, hit = 0;
+  for (int i = 0; l->n && i < tr->n_events; i++) {
+    const char *t = tr->events[i].Text;
+    if (!t || strstr(t, "\\pos(") || strstr(t, "\\move("))
+      continue;
+    said++;
+    hit += other_letters(t, l->ar, l);
+  }
+  return hit && hit * 4 >= said;
+}
 static void feed(void *ud, const char *ev, double s, double e) {
   Feed *f = ud;
   if (getenv("SB_ASS_EVLOG"))
     fprintf(stderr, "[ass] event %.2f-%.2f %.60s\n", s, e, ev);
-  if (!f->other)
-    f->other = other_letters(ev, f->ar);
+  const char *t = ev;
+  for (int k = 0; k < 8 && t; k++) /* (the text comes after eight fields) */
+    if ((t = strchr(t, ',')))
+      t++;
+  f->other += other_letters(t, f->ar, NULL);
   ass_process_chunk(f->tr, (char *)ev, (int)strlen(ev), (long long)llround(s * 1000),
                     (long long)llround((e - s) * 1000));
 }
@@ -380,9 +415,10 @@ static void *run(void *arg) {
            !strncasecmp(A->lang, "ur", 2);
   snprintf(font, sizeof font, "%s/fonts/%s", plat_asset_dir(), ar ? "NotoSansArabic.ttf" : "OnestVariable.ttf");
   snprintf(fam, sizeof fam, "%s", ar ? "Noto Sans Arabic" : "Onest");
+  Letters letters = { ar, 0 };
   ASS_Library *lib = ass_library_init();
   if (lib)
-    ass_set_message_cb(lib, ass_log, NULL);
+    ass_set_message_cb(lib, ass_log, &letters);
   ASS_Renderer *rd = lib ? ass_renderer_init(lib) : NULL;
   ASS_Track *tr = lib ? ass_new_track(lib) : NULL;
   if (!rd || !tr) {
@@ -392,7 +428,7 @@ static void *run(void *arg) {
     pthread_mutex_unlock(&A->mu);
     goto out;
   }
-  Feed events = { tr, ar, 0 };
+  Feed events = { .tr = tr, .ar = ar };
   ass_set_cache_limits(rd, 800, 12);
   ass_set_hinting(rd, ASS_HINTING_NONE);
   ass_set_shaper(rd, ASS_SHAPING_COMPLEX);
@@ -405,7 +441,7 @@ static void *run(void *arg) {
   int anim = 0;
   double slowSince = 0, warmAt = wall();
   unsigned warmGen = ~0u;
-  int level = 0;
+  int level = 0, box = 0, boxN = 0, boxEv = 0, waits = 0;
   struct {
     int n, frames;
     double sum, max, at;
@@ -461,9 +497,23 @@ static void *run(void *arg) {
       ass_set_fonts(rd, font, fam, ASS_FONTPROVIDER_NONE, NULL, 1);
       gen = ~0u;
       ownFonts = 1;
+      letters.n = 0;
     }
-    if (events.other && !ownFonts && !fonts.on) { /* (the plain lines use the device's fonts for them) */
-      fprintf(stderr, "[ass] letters the app's font lacks and no fonts in the file: plain lines from now on\n");
+    if (letters.n != boxN || (letters.n && tr->n_events != boxEv)) {
+      boxN = letters.n;
+      boxEv = tr->n_events;
+      box = boxes(tr, &letters);
+    }
+    if (box && !waits) { /* while the file's fonts are on their way: plain lines, not boxes */
+      waits = 1;
+      pthread_mutex_lock(&A->mu);
+      A->waits = 1;
+      pthread_mutex_unlock(&A->mu);
+    }
+    /* letters that would be empty boxes: the plain lines use the device's fonts for them. With fonts in the file, once
+       one was missing in them too, and a good part of the words said is written so (not a sign or two) */
+    if (!fonts.on && (ownFonts ? box : events.other)) {
+      fprintf(stderr, "[ass] letters neither the app's font nor the file's have: plain lines from now on\n");
       pthread_mutex_lock(&A->mu);
       A->fail = ASS_NO_FONT;
       pthread_mutex_unlock(&A->mu);
@@ -516,8 +566,12 @@ static void *run(void *arg) {
           nanosleep(&z, NULL);
         }
       } /* development: SB_ASS_SLOW=<ms> per render */
+      if (letters.n != boxN && boxes(tr, &letters)) {
+        lastNow = now;
+        continue; /* (boxes: this one is not shown, see above) */
+      }
       double ms = (wall() - t0) * 1000;
-      if (g != gen || resized)
+      if (g != gen || resized || waits != box)
         changed = 2;
       gen = g;
       lastNow = now;
@@ -561,6 +615,7 @@ static void *run(void *arg) {
           frame_free(A->pending);
           A->pending = f;
         }
+        A->waits = waits = box; /* (with the first frame that has all its letters) */
         pthread_mutex_unlock(&A->mu);
       }
       {
@@ -709,7 +764,7 @@ upload(int i) { /* a piece into the atlas: whole, or as tiles of up to TILE px (
 }
 void asssubs_open(MkvSession *mkv, int n, const char *url, const char *lang) {
   asssubs_close();
-  failSaid = 0;
+  failSaid = waitsNow = 0;
   Inst *A = calloc(1, sizeof *A);
   if (!A)
     return;
@@ -752,6 +807,9 @@ void asssubs_close(void) {
 }
 int asssubs_on(void) {
   return cur != NULL;
+}
+int asssubs_waits(void) {
+  return cur && waitsNow;
 }
 int asssubs_failed(void) {
   if (!cur || failSaid)
@@ -810,6 +868,7 @@ void asssubs_tick(double t, int playing, float speed, double fps, float vx, floa
     pthread_cond_signal(&A->cv);
   Frame *f = A->pending;
   A->pending = NULL;
+  waitsNow = A->waits;
   pthread_mutex_unlock(&A->mu);
   if (!f)
     return;

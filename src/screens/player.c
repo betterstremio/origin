@@ -10474,7 +10474,7 @@ static void draw_subs(void) {
     bottom = fmaxf(sub_rest(), SB_H - py - ph + ph * 0.05f);
   }
 #endif
-  if (asssubs_on()) {
+  if (asssubs_on() && !asssubs_waits()) {
     const char *hdr = hdr_sub_opacity();
     if (hdr)
       gfx_opacity_push(SUB_OPS[op_idx()] / 100.0f);
