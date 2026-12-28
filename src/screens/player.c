@@ -4506,6 +4506,10 @@ int player_resting(void) {
   return player_paused() && P.pausedIdle && now_() >= P.hideAt + PAUSED_HIDE_EXTRA + 1 && P.seekT < 0 &&
          !video_settling();
 }
+int player_alone(void) {
+  return player_live() && video_state() == VID_PLAYING && !video_settling() && !P.mode && !P.menu && !P.prompt.k &&
+         P.seekT < 0 && now_() >= P.volUntil && !nerds_on() && !asssubs_on(); /* (a styled file's lines can move) */
+}
 static void toggle(void) {
   if (paused())
     video_play();

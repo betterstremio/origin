@@ -670,6 +670,7 @@ static void to_layout(SDL_Window *win, int mx, int my, float *x, float *y) {
   *x = vw > 0 ? (mx * kx - vx) * SB_W / vw : 0;
   *y = vh > 0 ? (my * ky - vy) * SB_H / vh : 0;
 }
+#define FILM_MS 33
 #if SB_TV_IDLE
 /* A TV left alone (webOS, Tizen, Android TV, Apple TV): after 30 s with nothing pressed, no film or trailer, no slide
    coming, no picture on its way and no screensaver, the loop draws every 33 ms instead of every frame, as a Mac window
@@ -1816,6 +1817,23 @@ int main(int argc, char **argv) {
         SDL_WaitEventTimeout(NULL, since > 400 ? (int)(500 - since) : 100);
         continue;
       }
+#if !SB_VIDEO_UNDER
+      /* A film whose picture is on a plane of its own: the app's frame over it is empty, or has the same line of
+         subtitles, 60 or 120 times a second for two hours. One every 33 ms is enough for a line to come on time. The
+         controls, a notice, anything that moves or a finger bring the full rate back */
+      static int filmSlow;
+      int alone = player_alone() && app_idle() > 3 && anim_moves == moves && !app_toast_on() && !touch_busy() &&
+                  !gfx_fading() && !text_pending();
+      if (alone != filmSlow) {
+        filmSlow = alone;
+        fprintf(stderr, "[pace] %s\n",
+                alone ? "a film with nothing over it: a frame every 33 ms" : "every frame again");
+      }
+      if (alone && since < FILM_MS && !winWake) {
+        SDL_WaitEventTimeout(NULL, (int)(FILM_MS - since));
+        continue;
+      }
+#endif
       seen = net_delivered();
       moves = anim_moves;
       winWake = 0;

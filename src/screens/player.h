@@ -76,6 +76,8 @@ void player_chapters(const char *url, const PlayerChapter *list, int n);
 int player_paused(void);
 /* paused and left alone: nothing over the film moves (a window may draw it at its idle rate) */
 int player_resting(void);
+/* 1 while a film runs with nothing of the app over it but, now and then, a line of subtitles */
+int player_alone(void);
 /* what the window's title names while a film is open ("Show · S1:E3", or the film's name); 0 with none open */
 int player_window_title(char *out, int cap);
 /* what is open, for a status shown outside the app (core/discord.c): 0 with nothing open */
