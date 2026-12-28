@@ -3042,13 +3042,14 @@ static int want_order(const char *out[4]) {
    flag, def), then the flag alone; 0 when none of those. The order of the app's languages is never changed by what a
    series remembers: a track of neither stays where it was */
 static int audio_rank(const char *const *want, int nw, const char *lang, const char *name, int def) {
+  const char *said = subs_track_lang(lang, name); /* (a file may only name its tracks) */
   tm_load();
   const TmCand candidate = { lang, name, NULL, 0 };
   int own = P.tm.aOn ? tm_match_score(&P.tm.a, &candidate) : 0;
   if (own)
     return 10 + 2 * (own - 1) + def;
   for (int k = 0; k < nw; k++)
-    if (lang_match(lang, want[k]))
+    if (lang_match(said, want[k]))
       return 2 * (4 - k) + def;
   return def;
 }
@@ -3088,10 +3089,10 @@ static void audio_lang_now(char *out, size_t cap) {
   AudioTracks a;
   audio_read(&a);
   int f = audio_file_current(&a), sel = audio_native_current();
-  const char *lang = f >= 0 && f < a.nFile ? a.file[f].lang : "";
+  const char *lang = f >= 0 && f < a.nFile ? subs_track_lang(a.file[f].lang, a.file[f].name) : "";
   for (int i = 0; !*lang && i < a.nNative; i++)
     if (a.native[i].idx == sel)
-      lang = a.native[i].lang;
+      lang = subs_track_lang(a.native[i].lang, a.native[i].name);
   snprintf(out, cap, "%s", lang);
 }
 static void aud_format(const char *codec, int channels, char *out, size_t cap) {
@@ -3129,7 +3130,7 @@ static void auto_audio(void) {
   int n = video_audio_tracks(ts, AUDIO_MAX), best = -1, score = 0;
   for (int i = 0; i < n; i++) {
     int rank = audio_rank(want, nw, ts[i].lang, ts[i].name, 0);
-    if (!rank && nw && SB_WINDOWED && lang_match(ts[i].lang, "eng"))
+    if (!rank && nw && SB_WINDOWED && lang_match(subs_track_lang(ts[i].lang, ts[i].name), "eng"))
       rank = 1; /* (below every wanted language) */
     if (rank > score) {
       score = rank;

@@ -165,6 +165,28 @@ int subs_lang_match(const char *a, const char *b) {
   char x[4], y[4];
   return !strcmp(canonical(a,x),canonical(b,y));
 }
+/* the language of a track: its own code, or, when it has none, the one its name says ("English", "ENG", "Japanese
+   5.1"), by the whole name or its first word; "" when neither tells. A short word counts only as a common code: DTS and
+   Dub are languages too */
+const char *subs_track_lang(const char *lang, const char *name) {
+  if (lang && *lang && (strncasecmp(lang, "und", 3) || (lang[3] && lang[3] != '-' && lang[3] != '_')))
+    return lang;
+  static char said[4];
+  char word[24], key[4];
+  for (int whole = 1; whole >= 0 && name && *name; whole--) {
+    snprintf(word, sizeof word, "%.*s", whole ? (int)sizeof word - 1 : (int)strcspn(name, " ([-,/"), name);
+    if (!whole && strlen(word) < 3)
+      break;
+    if ((word[0] && word[1] && (word[2] == '-' || word[2] == '_')) && strlen(word) != 5 && strncasecmp(word, "zh", 2))
+      continue; /* (two letters are a code with a country, "pt-BR", not in "HE-AAC" or "Hi-Res") */
+    const char *c = canonical(word, key);
+    if (strlen(c) == 3 && standard_language(c) && (strlen(word) > 3 || lookup(LANGS, c))) {
+      memmove(said, c, 4);
+      return said;
+    }
+  }
+  return "";
+}
 /* The second selection pass only. Grouping and per-language caps always use the exact key. */
 const char *subs_lang_fallback(const char *wanted) {
   return !strcmp(wanted,"pob") ? "por" : !strcmp(wanted,"por") ? "pob" : NULL;

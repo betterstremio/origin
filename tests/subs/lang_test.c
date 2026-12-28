@@ -47,6 +47,33 @@ int main(void) {
     assert(!strcmp(subs_lang_canon(cases[i][0],buf,sizeof buf),cases[i][1]));
     assert(subs_lang_match(cases[i][0],cases[i][1]));
   }
+  /* a track with no language: what its name says */
+  static const char *const titled[][3] = {
+    { "", "English", "eng" },
+    { "und", "Russian", "rus" },
+    { "und-x", "Japanese 5.1", "jpn" },
+    { "", "ENG", "eng" },
+    { "", "French (Canada)", "fre" },
+    { "", "Portuguese (BR)", "pob" },
+    { "ger", "English", "ger" },
+    { "", "DTS 5.1", "" },
+    { "", "Dub", "" },
+    { "", "Track 2", "" },
+    { "", "Commentary", "" },
+    { "", "HE-AAC 2.0", "" },
+    { "", "Hi-Res", "" },
+    { "", "No dialogue", "" },
+    { "", "ES 5.1", "" },
+    { "", "es", "spa" },
+    { "", "pt-BR", "pob" },
+    { "", "", "" },
+  };
+  for (size_t i = 0; i < sizeof titled / sizeof *titled; i++)
+    if (strcmp(subs_track_lang(titled[i][0], titled[i][1]), titled[i][2])) {
+      printf("FAILED: %s: %s\n", titled[i][1], subs_track_lang(titled[i][0], titled[i][1]));
+      return 1;
+    }
+  assert(!*subs_track_lang(NULL, NULL));
   assert(!subs_lang_match("pt-BR","por"));
   assert(!subs_lang_match("pt-PT","pob"));
   assert(subs_lang_match("pt-PT",subs_lang_fallback("pob")));
