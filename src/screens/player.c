@@ -605,6 +605,7 @@ static struct {
   int nEmb;
   int subAutoReady;
   enum { SUB_SEARCH, SUB_INTERIM, SUB_AUTO_PICKED, SUB_MANUAL } subMode;
+  int forcedOn; /* the file's forced track the app put on for the sound playing, + 1 */
   unsigned subReq;
   unsigned trSubTok;
   int locDone;
@@ -1709,8 +1710,8 @@ static int tv_has_text(int n) {
       return 1;
   return 0;
 }
-static void subs_off(void) {
-  P.subMode = SUB_MANUAL;
+/* no subtitle on */
+static void subs_clear(void) {
   sync_stop(0);
   snprintf(P.curSub, sizeof P.curSub, "off");
   subs_free(P.cues, P.ncues);
@@ -1721,6 +1722,10 @@ static void subs_off(void) {
   video_select_text(-1);
   if (mkv)
     mkv_select(mkv, -1);
+}
+static void subs_off(void) {
+  P.subMode = SUB_MANUAL;
+  subs_clear();
   fprintf(stderr, "[subs] off\n");
   tm_note_sub(&(TmPick){ .kind = TM_SUB_OFF });
   refresh_tray(4);
@@ -2182,7 +2187,24 @@ static int auto_forced_sub(void) {
     return *audio && wait_for_embedded_sub(P.embKnown);
   fprintf(stderr, "[subs] auto: forced/%s, the sound's language\n", track->lang);
   set_emb_sub(track->idx, SUB_AUTO_PICKED);
+  P.forcedOn = track->idx + 1;
   return 1;
+}
+/* another sound plays: the forced subtitle the app put on for the one before goes (not one the viewer chose) */
+static void forced_follow(void) {
+  char audio[32], on[16];
+  audio_lang_now(audio, sizeof audio);
+  snprintf(on, sizeof on, "emb:%d", P.forcedOn - 1);
+  if (!P.forcedOn || P.subMode != SUB_AUTO_PICKED || strcmp(P.curSub, on) || !*audio)
+    return;
+  for (int i = 0; i < P.nEmb; i++)
+    if (P.emb[i].idx == P.forcedOn - 1 && lang_match(P.emb[i].lang, audio))
+      return;
+  P.forcedOn = 0;
+  subs_clear();
+  P.subMode = SUB_SEARCH;
+  fprintf(stderr, "[subs] forced: the sound is %s now\n", audio);
+  refresh_tray(4);
 }
 static void auto_sub(void) {
   if (!P.subAutoReady || P.subMode == SUB_MANUAL || P.subMode == SUB_AUTO_PICKED || P.isTrailer)
@@ -2862,6 +2884,11 @@ typedef struct {
   int map[AUDIO_MAX]; /* file ordinal to position in native[], -1 if absent or ambiguous */
 } AudioTracks;
 
+static void sound_changed(void) {
+  forced_follow();
+  if (P.subMode == SUB_SEARCH)
+    auto_sub(); /* (Forced subtitles: the sound's language is known now) */
+}
 static void set_audio(int i, int fileOrd) {
   P.curAud = i;
   P.audioFilePick = fileOrd + 1;
@@ -2874,8 +2901,7 @@ static void set_audio(int i, int fileOrd) {
     video_play();
   }
   P.infoKey[0] = 0;
-  if (P.subMode == SUB_SEARCH)
-    auto_sub(); /* (Forced subtitles: the sound's language is known now) */
+  sound_changed();
 }
 static int aud_kind(const char *codec) { /* the platform's "dts" and Matroska's "A_DTS" */
   char c[32];
@@ -3410,6 +3436,7 @@ static void audio_file_select(int ord) {
     if (audio_convert(ord, 0, P.dts.dv ? P.dts.dv : dv7_wanted(), "selected in Audio")) {
       P.dts.prevPick = prev;
       tm_note_audio(lang, name);
+      sound_changed();
     } else
       audio_unavailable(); /* not converted: what plays stays */
     return;
@@ -3417,6 +3444,7 @@ static void audio_file_select(int ord) {
   if (P.dts.conv) {
     if (aud_copyable(a.file[ord].codec) && audio_convert(ord, 1, P.dts.dv, "selected in Audio")) {
       tm_note_audio(lang, name);
+      sound_changed();
       return;
     }
     if (P.r81.on) { /* (#81: the original stream can't play this file from here) */
@@ -3425,6 +3453,7 @@ static void audio_file_select(int ord) {
     }
     audio_restore_native(ord, audio_position());
     tm_note_audio(lang, name);
+    sound_changed();
   } else if (j >= 0) {
     set_audio(a.native[j].idx, ord);
     tm_note_audio(lang, name);
