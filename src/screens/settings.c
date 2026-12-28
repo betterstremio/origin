@@ -2551,20 +2551,36 @@ static void logout(void) {
   if (!saved)
     toast(T("Sign-out could not be saved. Retrying…"), 6000, NULL);
 } /* (the other account, if one is kept, carries on) */
+static void addon_rows_again(void) { /* the focus stays on its addon, or on the row that takes its place */
+  int ac = cat_of(addonS), here = ac >= 0 && S.cat == ac;
+  char at[sizeof addonS[0].k] = "";
+  if (here && S.idx >= 0 && S.idx < cats[ac].n)
+    snprintf(at, sizeof at, "%s", addonS[S.idx].k);
+  if (ac >= 0)
+    cats[ac].n = addon_opts();
+  if (here && S.idx >= cats[ac].n)
+    S.idx = cats[ac].n - 1;
+  for (int i = 0; here && *at && i < cats[ac].n; i++)
+    if (!strcmp(addonS[i].k, at)) {
+      S.idx = i;
+      break;
+    }
+  subs_provider_opts();
+  tabs_refresh();
+  rows_refresh();
+}
+void settings_addons_changed(void) {
+  if (SCR != SCR_SET)
+    return; /* (made when it opens) */
+  addon_rows_again();
+  S.dirty = 1;
+}
 static void on_sync_addons(int changed, void *ud) {
   (void)ud;
   toast(T(changed ? "Addons updated" : "Addons up to date"), 2000, NULL);
   if (changed)
     board_addons_changed();
-  int ac = cat_of(addonS);
-  if (ac >= 0) {
-    cats[ac].n = addon_opts();
-    if (S.cat == ac && S.idx >= cats[ac].n)
-      S.idx = cats[ac].n - 1;
-  }
-  subs_provider_opts();
-  tabs_refresh();
-  rows_refresh();
+  addon_rows_again();
   S.dirty = 1;
 }
 static void on_logout_asked(int yes, void *ud) {
@@ -2912,12 +2928,7 @@ static void set_val(Setting *o, const char *v, int dir) {
   if (!strncmp(o->k, "adOn_", 5)) {
     board_addons_changed();
     board_hero_changed(); /* (the catalogue chosen may be the one gone, or back) */
-    int ac = cat_of(addonS);
-    if (ac >= 0)
-      cats[ac].n = addon_opts();
-    subs_provider_opts();
-    tabs_refresh();
-    rows_refresh();
+    addon_rows_again();
     return;
   } /* an addon on/off here: rows, metadata and streams follow */
   if (!strcmp(o->k, "liveAddon"))

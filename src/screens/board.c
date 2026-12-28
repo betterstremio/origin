@@ -29,6 +29,7 @@
 #include "screens/player.h"
 #include "screens/lib.h"
 #include "screens/catgrid.h"
+#include "screens/settings.h"
 #include "core/store.h"
 #include "core/colstore.h"
 #include "core/httpd.h"
@@ -5086,6 +5087,8 @@ void board_catalogue_stale(void) {
 /* the addons came or went, or one was switched on or off: every page made of their catalogues */
 void board_addons_changed(void) {
   sb_meta_addons_changed();
+  streams_invalidate_cache(); /* (the sources of the title last looked at are of the addons before) */
+  settings_addons_changed();
   boards[0].built = boards[B_CATALOGUE].built = boards[B_LIVE].built = 0;
   board_kinds_stale();
 }
