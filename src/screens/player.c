@@ -1606,12 +1606,23 @@ static void pic_rect(float *px, float *py, float *pw, float *ph) {
   *pw = set ? P.picture.w : SB_W;
   *ph = set ? P.picture.h : SB_H;
 }
-/* where the lines rest: 8 % above the foot of the screen, moved by the viewer's choice (Settings > Subtitles) as a
-   share of the picture's height */
-static float sub_rest(void) {
+static float sub_line_h(void);
+/* a window much taller than its picture (a phone upright, a split screen, a tall window on a computer): how much black
+   is under the picture. 0 anywhere else, a film's own bars on a TV too */
+static float tall_gap(void) {
   float px, py, pw, ph;
   pic_rect(&px, &py, &pw, &ph);
-  return SB_H * 0.08f + ph * SUBPOS_PCT[pos_idx()] / 100.0f;
+  float gap = SB_H - py - ph;
+  return gap > SB_H * 0.2f ? gap : 0;
+}
+/* where the lines rest: 8 % above the foot of the screen (in a tall window: just under the picture, with room for two
+   lines), moved by the viewer's choice (Settings > Subtitles) as a share of the picture's height */
+static float sub_rest(void) {
+  float px, py, pw, ph, gap = tall_gap(), rest = SB_H * 0.08f;
+  pic_rect(&px, &py, &pw, &ph);
+  if (gap > 0)
+    rest = fmaxf(rest, gap - 2.3f * sub_line_h());
+  return rest + ph * SUBPOS_PCT[pos_idx()] / 100.0f;
 }
 /* (the same choices as Settings > Subtitles; silver, grey and soft yellow for dark rooms and OLED screens) */
 static const char *SUB_COLORS[] = { "#ffffff", "#d0d0d0", "#a0a0a0", "#f0e2a8", "#ffe600", "#00e5ff" };
@@ -4903,6 +4914,7 @@ static int ph_rate_sync(void);
 static float ph_ctl_h(void);
 static float tray_sub_b(void);
 static float prompt_top(void);
+static float chip_top(void);
 /* this stream again from its link, at a place */
 static void play_again(double at) {
   Stream again = P.st;
@@ -9272,7 +9284,7 @@ static void css(void) {
         tr      ? tray_sub_b()
         : P.osd ? fmaxf(form_touch() ? fmaxf(fmaxf(230, ctl), prompt_top()) : 420, sub_rest())
         : P.skm ? fmaxf(200, sub_rest())
-                : fmaxf(sub_rest(), prompt_top()),
+                : fmaxf(fmaxf(sub_rest(), prompt_top()), chip_top()),
         .3f, C_EASE, 0); /* (above the controls, never lower than where the viewer put them) */
   mo_to(&P.hvA, P.hvOn ? 1 : 0, .15f, C_EASE, 0);
   mo_to(&P.ccS, strcmp(P.curSub, "off") ? 0 : 1, .26f, C_OUT, 0);
@@ -10075,6 +10087,11 @@ static struct {
 /* the subtitles while a tray is open: over it where a phone's larger one leaves room for them */
 static float tray_sub_b(void) {
   float b = SB_H * 0.62f;
+  if (tall_gap() > 0) { /* (the tray is far below the picture: the lines stay under it as long as they are clear) */
+    float over = PG.tray ? SB_H - PG.y + 12 * tdp() : 0;
+    if (over < b)
+      return fmaxf(sub_rest(), over);
+  }
   return PG.tray && PG.z > 1 && PG.y > 160 ? fmaxf(b, SB_H - PG.y + 12 * tdp()) : b;
 }
 /* the subtitles over Skip intro or the next episode's card, where a phone draws these larger: they would lie on the
@@ -10397,6 +10414,9 @@ static const SubStyle *sub_style(void) {
   st.op = opacity;
   return &st;
 }
+static float sub_line_h(void) {
+  return sub_style()->px * 1.35f;
+}
 /* subtitles below full opacity: the lines (outline, letters, box) go into one picture, made again only when what is
    shown changes, and that picture is shown see-through. At 100 % (the default) they are drawn straight, as before */
 static unsigned sub_mix(unsigned h, unsigned v) {
@@ -10510,6 +10530,12 @@ static int draw_mkv_line(const MkvLine *l, float bx, float by, int px, int weigh
 static void draw_subs(void) {
   float bottom = P.subB.v; /* the page's bottom: 8 %, above the controls (420), the seek bar (200) or an open tray (62
                               %), gliding 0.3 s */
+  /* what the file places is a part of the picture; in a tall window that is far from a part of the screen */
+  float vx = 0, vy = 0, vw = SB_W, vh = SB_H, top = 70;
+  if (tall_gap() > 0) {
+    pic_rect(&vx, &vy, &vw, &vh);
+    top = vy + vh * 0.05f;
+  }
 #if SB_PIP_APP
   if (plat_pip_on()) { /* the small window shows the picture alone: on it, never on the black beside it */
     float px, py, pw, ph;
@@ -10555,19 +10581,20 @@ static void draw_subs(void) {
       const MkvLine *l = &ls[i];
       int an = l->an ? l->an : 2, al = an % 3 == 1 ? ALIGN_LEFT : an % 3 == 0 ? ALIGN_RIGHT : ALIGN_CENTER;
       if (l->x >= 0 && l->y >= 0)
-        draw_mkv_line(l, l->x / 100 * SB_W, l->y / 100 * SB_H, px, sst->weight, col, ol, bo, sst->edge, al); /* placed by the file */
+        draw_mkv_line(l, vx + l->x / 100 * vw, vy + l->y / 100 * vh, px, sst->weight, col, ol, bo, sst->edge,
+                      al); /* placed by the file */
       else if (an >= 7)
         draw_mkv_line(l,
                       al == ALIGN_LEFT    ? 80
                       : al == ALIGN_RIGHT ? SB_W - 80
                                           : SB_W / 2,
-                      70, px, sst->weight, col, ol, bo, sst->edge, al);
+                      top, px, sst->weight, col, ol, bo, sst->edge, al);
       else if (an >= 4)
         draw_mkv_line(l,
                       al == ALIGN_LEFT    ? 80
                       : al == ALIGN_RIGHT ? SB_W - 80
                                           : SB_W / 2,
-                      SB_H / 2, px, sst->weight, col, ol, bo, sst->edge, al);
+                      vy + vh / 2, px, sst->weight, col, ol, bo, sst->edge, al);
       else
         stackY -= lh * draw_mkv_line(l,
                                      al == ALIGN_LEFT    ? 80
@@ -12755,6 +12782,10 @@ static struct PhGeo {
     int on;
   } row[PH_ROWS];
 } PHG;
+/* the subtitles over "Screen locked", while it shows */
+static float chip_top(void) {
+  return form_touch() && P.locked && P.chipUntil > now_() && PHG.chip.h > 0 ? SB_H - PHG.chip.y + 10 * tdp() : 0;
+}
 /* how high the controls at the bottom stand, the times over the bar with them (as last drawn) */
 static float ph_ctl_h(void) {
   return PHG.H - PHG.timesY + 8 * PHG.d;
@@ -13069,6 +13100,8 @@ static void ph_geo(void) {
   float gap = form_tablet() ? fminf(0.15f * W, 160 * d) : 72 * d, cx = W / 2;
   PHG.cy = H / 2 - 6 * d;
   float ps = 76 * d * k, ss = 64 * d * k, off = ps / 2 + gap + ss / 2;
+  if (off > W / 2 - ss / 2 - 12 * d) /* a third of a tablet's screen: closer together, not cut by its edges */
+    off = fmaxf(W / 2 - ss / 2 - 12 * d, ps / 2 + ss / 2 + 8 * d);
   PHG.pp = (PhR){ cx - ps / 2, PHG.cy - ps / 2, ps, ps };
   PHG.rw = (PhR){ cx - off - ss / 2, PHG.cy - ss / 2, ss, ss };
   PHG.ff = (PhR){ cx + off - ss / 2, PHG.cy - ss / 2, ss, ss };
