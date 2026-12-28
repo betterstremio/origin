@@ -71,6 +71,7 @@
 #include "core/clockfmt.h"
 #include "core/epid.h"
 #include "ui/asssubs.h"
+#include "ui/pgssubs.h"
 #include "core/form.h"
 #include "screens/phone.h"
 #include "platform/plat.h"
@@ -539,6 +540,7 @@ static struct {
   double volUntil;
   Mo volA;
   int extTry, embKnown, embMayGrow, embWaitOver;
+  int embIndexDue; /* which tracks of pictures can be read here is still to come, with the file's index */
   double extRetryAt, embWaitAt;
   /* the stream as its addon gave it (headers, group, file facts); the subtitles addons installed for this video, the
      language chosen in their tab */
@@ -1653,7 +1655,16 @@ static struct {
   double retryAt, nativeAt;
   int nativeRejected;
 } SL;
-static int embKind[EMB_MAX]; /* the listed embedded tracks: 1 plain text, 2 SubStation, 0 unknown (the TV's list) */
+static int embKind[EMB_MAX]; /* the listed embedded tracks: 1 plain text, 2 SubStation, 0 unknown (the TV's list), from
+                                EMB_PICTURE on pictures of the lines (a disc's) */
+enum { EMB_PICTURE = 3 };
+static const char *const EMB_PICTURES[] = { "PGS" };
+static int emb_picture(int n) { /* the file's subtitle track n is one of pictures */
+  for (int i = 0; i < P.nEmb; i++)
+    if (P.emb[i].idx == n)
+      return embKind[i] >= EMB_PICTURE;
+  return 0;
+}
 /* an embedded track's name in the lists: its own title, else its language, else "Track 3" and what it is (some files
    name and tag none of their tracks: a bare "#" said nothing) */
 static void emb_label(int i, char *out, size_t cap) {
@@ -1671,7 +1682,10 @@ static void emb_label(int i, char *out, size_t cap) {
     snprintf(out, cap, "%s", T1("Track {n}", "n", num));
   if (!(t->name[0] && strcmp(t->name, "#")) && i < EMB_MAX && embKind[i]) {
     size_t l = strlen(out);
-    snprintf(out + l, cap - l, " · %s", embKind[i] == 2 ? "ASS" : T("Text"));
+    snprintf(out + l, cap - l, " · %s",
+             embKind[i] >= EMB_PICTURE ? EMB_PICTURES[embKind[i] - EMB_PICTURE]
+             : embKind[i] == 2         ? "ASS"
+                                       : T("Text"));
   } /* (the format's own short name: the column is narrow) */
 }
 static void sub_begin(void) {
@@ -1996,7 +2010,7 @@ static void sub_check(void) {
   else if (st < 0 && !SL.failed) {
     SL.failed = 1;
     SL.wait = 0;
-    int fallback = tv_has_text(n);
+    int fallback = !emb_picture(n) && tv_has_text(n);
 #if SB_NATIVE_TEXT_FIRST
     if (k >= 0 && embKind[k] == 1)
       fallback = !SL.nativeRejected && native_available(k);
@@ -2070,6 +2084,17 @@ static void ass_sync(void) {
   asssubs_tick(video_time() - P.subDelay, vs == VID_PLAYING && !video_settling(), video_fps(), vx, vy, vw, vh, w, h,
                SUB_SIZES[size_idx()] / 100.0f, (float)SUBPOS_PCT[pos_idx()]);
 }
+/* a disc's track read from the file: its pictures made while it is the one on */
+static void pgs_sync(void) {
+  int n = !strncmp(P.curSub, "emb:", 4) && SL.mkv && !SL.tv && mkv ? atoi(P.curSub + 4) : -1;
+  if (n < 0 || !emb_picture(n)) {
+    pgssubs_close();
+    return;
+  }
+  mkv_picture_delay(mkv, P.subDelay);
+  pgssubs_open(mkv, n);
+  pgssubs_tick(video_time() - P.subDelay, video_state() == VID_PLAYING && !video_settling());
+}
 static void sync_auto_arm(void);
 static int auto_url_ok(const SubEntry *e) {
   for (FailedSub *bad = failedSubs; bad; bad = bad->next)
@@ -2097,15 +2122,24 @@ static int auto_preferred(const char *w) {
   auto_external(2, &P.adx[preferred], "preferred add-on");
   return 1;
 }
+/* the file's list is here, its tracks of pictures too (these are known only once the index is read) */
+static int emb_settled(void) {
+  return P.embKnown && !P.embIndexDue;
+}
 static int wait_for_embedded_sub(int settled) {
   if (settled || P.embWaitOver)
     return 0;
   /* A live native decoder gets a short grace period for late metadata. Keep the longer
      deadline for a file index still loading, or a decoder which has not started yet. */
-  double until = now_() + (P.embKnown ? 1 : 8);
+  double until = now_() + (emb_settled() ? 1 : 8);
   if (!P.embWaitAt || until < P.embWaitAt)
     P.embWaitAt = until;
   return 1;
+}
+/* the tracks of pictures are listed a little later, with the file's index: a choice among the file's tracks that one of
+   them could win is not made before. The lines of a text track are read by that index too, so little is lost */
+static int wait_for_pictures(void) {
+  return P.embIndexDue && wait_for_embedded_sub(0);
 }
 /* the subtitle remembered for this series: 1 when it decides (Off kept, the matching track chosen, or that track still
    to come), 0 when there is none or nothing matches: the automatic choice goes on. A track in the file is matched among
@@ -2122,6 +2156,8 @@ static int tm_auto_sub(void) {
     return 1;
   }
   if (w->kind == TM_SUB_EMBEDDED) {
+    if (wait_for_pictures())
+      return 1;
     TmCand c[EMB_MAX];
     for (int i = 0; i < P.nEmb; i++)
       c[i] = (TmCand){ P.emb[i].lang, P.emb[i].name, NULL, P.emb[i].forced };
@@ -2179,7 +2215,7 @@ static int auto_forced_sub(void) {
   audio_lang_now(audio, sizeof audio);
   const VidTrack *track = find_forced_sub(P.emb, P.nEmb, audio);
   if (!track)
-    return *audio && wait_for_embedded_sub(P.embKnown);
+    return *audio && wait_for_embedded_sub(emb_settled());
   fprintf(stderr, "[subs] auto: forced/%s, the sound's language\n", track->lang);
   set_emb_sub(track->idx, SUB_AUTO_PICKED);
   return 1;
@@ -2196,6 +2232,8 @@ static void auto_sub(void) {
   }
   /* "Subtitles in the file first": the file's own track in the language wins over any add-on */
   int fileFirst = !strcmp(store_get("subsFileFirst", "false"), "true");
+  if (fileFirst && wait_for_pictures())
+    return;
   if (fileFirst) {
     const VidTrack *track = file_first_track(P.emb, P.nEmb, want);
     if (track) {
@@ -2212,6 +2250,8 @@ static void auto_sub(void) {
       return;
     if (!fileFirst) {
       const VidTrack *track = find_embedded_sub(P.emb, P.nEmb, w);
+      if (track && track->forced && wait_for_pictures())
+        return; /* (the whole track may be one of pictures) */
       if (track) {
         int interim = P.adxUsePreference && (P.adxPreferredPending || P.adxRetryAt);
         fprintf(stderr, "[subs] auto: %s -> embedded/%s\n",
@@ -2219,7 +2259,7 @@ static void auto_sub(void) {
         set_emb_sub(track->idx, interim ? SUB_INTERIM : SUB_AUTO_PICKED);
         return;
       }
-      if (wait_for_embedded_sub(P.embKnown))
+      if (wait_for_embedded_sub(emb_settled()))
         return;
     }
     if (P.adxUsePreference && (P.adxPreferredPending || (P.extLoading && !P.extRetryAt && !P.nExt)))
@@ -2462,12 +2502,29 @@ static void load_emb_tracks(void) {
       v->idx = t[i].n;
       v->forced = t[i].forced;
     }
+    /* a disc's tracks of pictures after those of text, which are chosen first in the same language: they can be styled.
+       Which can be read is known a little later, with the file's index */
+    int waits = 0;
+    for (int i = 0; i < n && k < EMB_MAX; i++) {
+      waits |= t[i].picture < 0;
+      if (t[i].picture <= 0)
+        continue;
+      embKind[k] = EMB_PICTURE;
+      VidTrack *v = &P.emb[k++];
+      memset(v, 0, sizeof *v);
+      snprintf(v->lang, sizeof v->lang, "%s", t[i].lang);
+      snprintf(v->name, sizeof v->name, "%s", t[i].name);
+      v->idx = t[i].n;
+      v->forced = t[i].forced;
+    }
     P.nEmb = k;
-    P.embKnown = 1;
     P.mkvTracksOk = 1;
-    P.embMayGrow = 0;
+    P.embMayGrow = P.embIndexDue = waits;
+    if (k || !waits)
+      P.embKnown = 1;
   } else {
     int n = video_text_tracks(P.emb, EMB_MAX);
+    P.embIndexDue = 0;
     P.embMayGrow = n != VID_TEXT_TRACKS_UNSUPPORTED;
     P.nEmb = P.embMayGrow ? n : 0;
     memset(embKind, 0, sizeof embKind);
@@ -7599,6 +7656,7 @@ static void start_video(void) {
     P.metaRetryAt = now_() + 20;
   }
   asssubs_close();
+  pgssubs_close();
   if (mkv) {
     mkv_close(mkv);
     mkv = NULL;
@@ -7776,6 +7834,7 @@ static void prepare(const char *vid, double startAt, int keepSubs) {
     hls_conv_stop();
     P.live = 0;
     asssubs_close();
+    pgssubs_close();
     if (mkv) {
       mkv_close(mkv);
       mkv = NULL;
@@ -8703,6 +8762,7 @@ static void finish_close(void) {
   mo_set(&handA, 0);
   video_unload();
   asssubs_close();
+  pgssubs_close();
   if (mkv) {
     mkv_close(mkv);
     mkv = NULL;
@@ -9482,7 +9542,7 @@ void player_tick(float dt) {
     size_from_reader();
     dts_tick();
     vs = video_state();
-    if (!P.isTrailer && (!P.embKnown || !P.mkvTracksOk || mkv_state(mkv) == MKV_FALLBACK))
+    if (!P.isTrailer && (!emb_settled() || !P.mkvTracksOk || mkv_state(mkv) == MKV_FALLBACK))
       load_emb_tracks(); /* until the file's list settles (the TV's own list may come late) */
     if (P.isP2p) {
       /* the seconds it holds, for the P2P pace: unknown while a seek settles (webOS keeps the old buffered end until its
@@ -9658,6 +9718,7 @@ void player_tick(float dt) {
     subs_load_as(P.curSub + 4, SL.pendingEnc ? SL.pendingEnc : P.subEnc, on_sub_cues, (void *)(uintptr_t)SL.tok);
   sub_check();
   ass_sync();
+  pgs_sync();
   sk_tick();
   loc_apply();
   if (P.started && !P.ldd && dur() > 0)
@@ -10330,6 +10391,18 @@ static void draw_subs(void) {
       gfx_opacity_pop();
     return;
   } /* styled (libass) */
+  if (!strncmp(P.curSub, "emb:", 4) && SL.mkv && !SL.tv && mkv && emb_picture(atoi(P.curSub + 4))) {
+    float px, py, pw, ph;
+    pic_rect(&px, &py, &pw, &ph);
+    gfx_opacity_push(SUB_OPS[op_idx()] / 100.0f);
+    int any = pgssubs_draw(px, py, pw, ph, ph * SUBPOS_PCT[pos_idx()] / 100.0f, bottom, bottom - sub_rest());
+    gfx_opacity_pop();
+    if (any && !SL.shown) {
+      SL.shown = 1;
+      fprintf(stderr, "[subs] first picture on screen %.1f s after the choice\n", now_() - SL.at);
+    }
+    return;
+  }
   if (!strncmp(P.curSub, "emb:", 4) && SL.mkv && !SL.tv &&
       mkv) { /* the file's own lines (the TV draws them while it holds the track) */
     MkvLine ls[8];
@@ -13889,6 +13962,8 @@ int player_nerd_lines(char (*out)[120], int max) {
     double am = asssubs_render_ms();
     if (asssubs_on())
       snprintf(out[n++], 120, "subtitles  styled, %.0f ms a render", am);
+    else if (!strncmp(P.curSub, "emb:", 4) && SL.mkv && emb_picture(atoi(P.curSub + 4)))
+      snprintf(out[n++], 120, "subtitles  %s", EMB_PICTURES[0]);
     else if (P.curSub[0])
       snprintf(out[n++], 120, "subtitles  plain");
   }
