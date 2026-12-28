@@ -33,6 +33,16 @@ typedef struct {
   const cJSON **eps;
   int neps;
 } Season;
+/* a story opened out. The text module wraps 12 lines at most, so it is drawn in pieces of that many, one under the
+   other; where each starts is kept while the text, the width and the letters' size stay the same */
+#define STORY_PIECES 16
+typedef struct {
+  unsigned key;
+  float w, lh;
+  int n, lines;
+  int nl[STORY_PIECES];
+  size_t from[STORY_PIECES + 1];
+} Story;
 static struct {
   DetailParams p;
   cJSON *meta;
@@ -48,6 +58,9 @@ static struct {
   int nvids;
   Scroller page, seasons;
   int descOpen, locDone, failed;
+  char epOpen[128]; /* the episode whose whole story is shown */
+  int epTurn; /* the episode whose story is to open or close, counted from 1 */
+  Story story, epStory;
   int seasonDownload, unwatchedOnly, downloadQuality;
   TmdbWait tw;
   Scroller castRow, related;
@@ -446,6 +459,79 @@ static void season_act(int i, int b) {
     D.si = i;
   }
 }
+/* its height */
+static float story_fit(Story *t, const char *s, float w, int px, float lh) {
+  unsigned key = 2166136261u;
+  for (const char *p = s; *p; p++)
+    key = (key ^ (unsigned char)*p) * 16777619u;
+  float own = text_line_height(px); /* (a larger Text size: its lines are further apart) */
+  if (own > lh)
+    lh = own;
+  if (t->n && t->key == key && t->w == w && t->lh == lh)
+    return t->lines * t->lh;
+  memset(t, 0, sizeof *t);
+  t->key = key;
+  t->w = w;
+  t->lh = lh;
+  while (t->n < STORY_PIECES && s[t->from[t->n]]) {
+    size_t next = 0;
+    int nl = text_wrap_page(s + t->from[t->n], w, 12, px, 400, 0, &next);
+    if (nl <= 0 || !next)
+      break;
+    t->nl[t->n] = nl;
+    t->lines += nl;
+    t->from[t->n + 1] = t->from[t->n] + next;
+    t->n++;
+  }
+  return t->lines * t->lh;
+}
+static void story_draw(const Story *t, const char *s, float x, float y, int px, uint32_t color, float bottom) {
+  static char piece[TEXT_PAGE_WINDOW + 1];
+  for (int i = 0; i < t->n; y += t->nl[i++] * t->lh) {
+    size_t len = t->from[i + 1] - t->from[i];
+    if (y >= bottom || y + t->nl[i] * t->lh <= 0 || len >= sizeof piece)
+      continue;
+    memcpy(piece, s + t->from[i], len);
+    while (len && (piece[len - 1] == ' ' || piece[len - 1] == '\n'))
+      len--; /* (a break at its end is no line of it) */
+    piece[len] = 0;
+    text_draw_wrapped(piece + strspn(piece, " \n"), x, y, t->w, 12, px, 400, color, 0, ALIGN_LEFT, t->lh);
+  }
+}
+static void ep_story(int s, int e) {
+  if (s >= D.ns || e >= D.s[s].neps)
+    return;
+  D.epTurn = e + 1;
+}
+static const char *ep_words(const cJSON *v) {
+  return js_str(v, "overview", js_str(v, "description", ""));
+}
+/* the room an episode's line takes, th its picture's height */
+static float ep_row_h(const cJSON *v, float th) {
+  const char *ov = ep_words(v);
+  if (!*ov)
+    return th + 18;
+  float full = strcmp(D.epOpen, js_str(v, "id", "")) ? 0 : story_fit(&D.epStory, ov, CW - 22, PH_TX_SMALL + 1, 18);
+  return th + 24 + (full > 36 ? full : 36);
+}
+/* a story opens or closes: its episode stays where it is on the screen, or comes back into view when its line begins
+   above it; the stories opened out over it do not push it away. y: the first line; returns where that is now */
+static float ep_turn(const Season *s, float y, float th, float above) {
+  int k = D.epTurn - 1;
+  D.epTurn = 0;
+  if (k >= s->neps)
+    return y;
+  float was = y, now = y;
+  for (int e = 0; e < k; e++)
+    was += ep_row_h(s->eps[e], th);
+  const char *id = js_str(s->eps[k], "id", "");
+  snprintf(D.epOpen, sizeof D.epOpen, "%s", strcmp(D.epOpen, id) ? id : "");
+  for (int e = 0; e < k; e++)
+    now += ep_row_h(s->eps[e], th);
+  float d = now - (was < above ? above : was);
+  scroller_set(&D.page, D.page.off + d);
+  return y - d;
+}
 static void ep_tap(int s, int e) {
   if (s < D.ns && e < D.s[s].neps)
     play_vid(js_str(D.s[s].eps[e], "id", ""));
@@ -476,6 +562,8 @@ static void enter(const void *pp) {
   scroller_set(&D.castRow, 0);
   scroller_set(&D.related, 0);
   D.descOpen = 0;
+  D.epOpen[0] = 0;
+  D.epTurn = 0;
   D.failed = 0;
   D.locDone = 0;
   memset(&D.tw, 0, sizeof D.tw);
@@ -665,10 +753,15 @@ static float episodes_draw(float y, float bottom) {
       y += (2 / columns) * 50 + 54;
     }
   }
-  float tw = SB_W >= 600 ? 200 : 136, th = tw * 9 / 16, rowH = th + 16 + 44;
+  float tw = SB_W >= 600 ? 200 : 136, th = tw * 9 / 16;
   const char *cur = js_str(js_obj(lib_get(ID()), "state"), "video_id", "");
+  if (D.epTurn)
+    y = ep_turn(s, y, th, phone_top_inset() + PH_TOPBAR + 8);
   for (int e = 0; e < s->neps; e++) {
     const cJSON *v = s->eps[e];
+    const char *ov = ep_words(v);
+    int open = *ov && !strcmp(D.epOpen, js_str(v, "id", ""));
+    float rowH = ep_row_h(v, th), ovH = rowH - th - 24;
     if (y + rowH > 0 && y < bottom) {
       int pr = touch_pressed(NULL, ep_tap, D.si, e);
       if (pr)
@@ -711,12 +804,19 @@ static float episodes_draw(float y, float bottom) {
         snprintf(rel, sizeof rel, "%.10s", r);
       if (rel[0])
         text_draw(rel, tx, y + 44, PH_TX_SMALL, 500, PH_TXT2, 0, tww, ALIGN_LEFT);
-      const char *ov = js_str(v, "overview", js_str(v, "description", ""));
-      if (*ov)
-        text_draw_wrapped(ov, CL, y + th + 8, CW, 2, PH_TX_SMALL + 1, 400, PH_TXT2, 0, ALIGN_LEFT, 18);
+      /* a story of more than two lines: a tap on it shows the rest, and hides it again */
+      int cut = *ov && (open || text_wrap_count(ov, CW, 3, PH_TX_SMALL + 1, 400, 0) > 2);
+      if (open)
+        story_draw(&D.epStory, ov, CL, y + th + 8, PH_TX_SMALL + 1, PH_TXT2, bottom);
+      else if (*ov)
+        text_draw_wrapped(ov, CL, y + th + 8, CW - (cut ? 22 : 0), 2, PH_TX_SMALL + 1, 400, PH_TXT2, 0, ALIGN_LEFT, 18);
       hit_add_hold(CL - 6, y - 6, CW + 12, rowH - 4, NULL, ep_tap, ep_hold, D.si, e);
+      if (cut) {
+        icon_draw(open ? "k_up" : "k_down", CL + CW - 16, y + th + 8 + ovH - 17, 16, PH_TXT2);
+        hit_add_hold(CL - 6, y + th + 2, CW + 12, rowH - th - 12, NULL, ep_story, ep_hold, D.si, e);
+      }
     }
-    y += *js_str(v, "overview", js_str(v, "description", "")) ? rowH : th + 18;
+    y += rowH;
   }
   return y;
 }
@@ -900,11 +1000,15 @@ static void draw_page(void) {
       ph_text(CL, y, CW, 3, PH_TX_BODY, 21, ALIGN_LEFT);
       y += 80;
     } else if (*desc) {
-      int all = text_wrap_count(desc, CW, 20, PH_TX_BODY, 400, 0), lines = D.descOpen ? 20 : 3,
-          n = text_wrap_count(desc, CW, lines, PH_TX_BODY, 400, 0);
-      text_draw_wrapped(desc, CL, y, CW, lines, PH_TX_BODY, 400, RGBA(0xf2, 0xf1, 0xf6, 215), 0, ALIGN_LEFT, 21);
-      hit_act(CL, y, CW, n * 21, more_act, 0, 0);
-      y += n * 21;
+      int all = text_wrap_count(desc, CW, 4, PH_TX_BODY, 400, 0);
+      uint32_t col = RGBA(0xf2, 0xf1, 0xf6, 215);
+      float h = D.descOpen ? story_fit(&D.story, desc, CW, PH_TX_BODY, 21) : (all > 3 ? 3 : all) * 21;
+      if (D.descOpen)
+        story_draw(&D.story, desc, CL, y, PH_TX_BODY, col, bottom);
+      else
+        text_draw_wrapped(desc, CL, y, CW, 3, PH_TX_BODY, 400, col, 0, ALIGN_LEFT, 21);
+      hit_act(CL, y, CW, h, more_act, 0, 0);
+      y += h;
       if (all > 3) { /* the way to the rest, and back */
         const char *ml = T(D.descOpen ? "Show less" : "Show more");
         text_draw(ml, CL, y + 14 - text_line_height(PH_TX_BODY) / 2.0f, PH_TX_BODY, 700, ACC | 0xff000000u, 0, CW,

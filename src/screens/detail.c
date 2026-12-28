@@ -483,6 +483,7 @@ static void play_best(void) {
 enum { B_PLAY, B_TRAILER, B_SIMILAR, B_LIB, B_EYE, B_REVIEWS, B_RESTART, B_SYNOPSIS, B_SHUFFLE, B_SOURCES, NB_KIND };
 static const char *desc_text(void);
 static int desc_cut(void);
+static const char *ep_story(const char *vid);
 static void btn_label_now(int kind, char *out, size_t cap, const char **icon) {
   switch (kind) {
   case B_PLAY: {
@@ -577,6 +578,7 @@ static int restart_target(char *vid, size_t cap, Stream *st) {
 static unsigned rsLib = ~0u;
 static int rsEp = -1;
 static float rsW;
+static int rsRev; /* an episode's reviews are up */
 static unsigned rsGen = ~0u; /* what the buttons were last worked out for: library, episode, width, language */
 static void make_btns(void) {
   char im[32], rv[80];
@@ -585,6 +587,7 @@ static void make_btns(void) {
   rsLib = lib_version();
   rsEp = D.epIdx;
   rsW = SB_W;
+  rsRev = revpanel_page_episode(NULL);
   rsGen = i18n_gen();
   if (live_page()) { /* a channel: watched, or not; similar titles and reviews are not for it */
     kinds[n++] = B_PLAY;
@@ -604,7 +607,9 @@ static void make_btns(void) {
     kinds[n++] = B_SHUFFLE;
   if (trailer_available(D.meta, ID()))
     kinds[n++] = B_TRAILER;
-  if (desc_cut())
+  Item ep;
+  const char *eps = revpanel_page_episode(&ep) ? ep_story(ep.videoId) : NULL;
+  if (rsRev ? eps && strlen(eps) > 150 : desc_cut()) /* (in an episode's reviews: its story, when that is long) */
     kinds[n++] = B_SYNOPSIS; /* the page shows 3 lines of it: this one reads all of it (#31), or a hidden one */
   kinds[n++] = B_SIMILAR;
   kinds[n++] = B_LIB;
@@ -748,8 +753,14 @@ static void btn_act(int kind) {
   } /* (in an episode's reviews: that episode) */
   else if (kind == B_REVIEWS)
     show_reviews();
-  else if (kind == B_SYNOPSIS)
-    info_show(mname(), desc_text(), T("Close"));
+  else if (kind == B_SYNOPSIS) { /* (in an episode's reviews: that episode's) */
+    Item ep;
+    const char *s = revpanel_page_episode(&ep) ? ep_story(ep.videoId) : NULL;
+    if (s)
+      info_show(ep.epName[0] ? ep.epName : mname(), s, T("Close"));
+    else if (*desc_text())
+      info_show(mname(), desc_text(), T("Close"));
+  }
 }
 void detail_paint_lib(void) {}
 void detail_refresh_watched(void) {
@@ -992,6 +1003,17 @@ static void facts_build(void) {
   }
   snprintf(D.facts[1], sizeof D.facts[1], "%s", co);
   D.nfacts = (D.facts[0][0] || D.facts[1][0]) ? 1 : 0;
+}
+/* the whole story of an episode of this page; NULL: none */
+static const char *ep_story(const char *vid) {
+  const cJSON *v;
+  cJSON_ArrayForEach(v, js_arr(D.meta, "videos")) {
+    if (strcmp(js_str(v, "id", ""), vid))
+      continue;
+    const char *s = js_str(v, "overview", js_str(v, "description", ""));
+    return *s ? s : NULL;
+  }
+  return NULL;
 }
 static const char *desc_text(void) {
   return js_str(D.meta, "description", D.p.it.description);
@@ -1884,7 +1906,8 @@ static void tick(float dt) {
     if (D.zone == Z_LIVE && !livepage_in())
       D.zone = 0;
   }
-  if (D.meta && (rsLib != lib_version() || rsEp != D.epIdx || rsW != SB_W || rsGen != i18n_gen()))
+  if (D.meta && (rsLib != lib_version() || rsEp != D.epIdx || rsW != SB_W || rsGen != i18n_gen() ||
+                 rsRev != revpanel_page_episode(NULL)))
     make_btns(); /* a place to resume from came or went (back from playing, another episode): the restart button */
   nudge_tick(&D.nudge, dt);
   fpill_tick(&D.pill, dt);

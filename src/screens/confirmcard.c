@@ -27,6 +27,7 @@ static struct {
   ConfirmCb cb;
   void *ud;
 } C;
+static Screen *under; /* the sheet the question was asked over: it has the keys again afterwards */
 static SGlass glass;
 #define CW 1040.0f
 #define CH0 380.0f /* the question card's height */
@@ -67,7 +68,8 @@ static void page_cut(const char *full, size_t from, char *out, size_t *to) {
 }
 static void detach(void) {
   info_free();
-  app_overlay = NULL;
+  app_overlay = under;
+  under = NULL;
 }
 static void page_set(int p) {
   if (p + 1 == C.pages && C.pages == C.cap) {
@@ -235,7 +237,7 @@ static void show(int info, const char *title, const char *body, const char *yes,
   C.open = 1;
   if (info) { /* as tall as its first page (the fullest) */
     int lines = text_wrap_count(C.page, CW - 2 * PAD, INFO_LINES, 28, 400, 0);
-    C.ch = 2 * PAD + text_line_height(40) + 18 + lines * 28 * 1.42f + 12;
+    C.ch = 2 * PAD + text_line_height(40) + 18 + lines * fmaxf(28 * 1.42f, text_line_height(28)) + 12;
     if (C.ch > SB_H - 100)
       C.ch = SB_H - 100;
     glass.ok = 0; /* a solid card: the bake would rebuild its targets for the new height before the card shows */
@@ -244,6 +246,8 @@ static void show(int info, const char *title, const char *body, const char *yes,
     if (!form_touch())
       sglass_bake(&glass, SB_W / 2 - CW / 2, SB_H / 2 - C.ch / 2, CW, C.ch);
   }
+  if (app_overlay != &confirmCard)
+    under = app_overlay;
   app_overlay = &confirmCard;
 }
 void confirm_show(const char *title, const char *body, const char *yes, const char *no, ConfirmCb cb, void *ud) {

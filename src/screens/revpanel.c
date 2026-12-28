@@ -5,6 +5,7 @@
    the comments (Up / Down through them, OK opens a long one whole or shows a spoiler). */
 #include "screens/revpanel.h"
 #include "screens/detail.h"
+#include "screens/confirmcard.h"
 #include "screens/sheet.h"
 #include "core/app.h"
 #include "core/keys.h"
@@ -51,7 +52,7 @@
   (22 + RING_D + 6 + 32 + 24) /* the scores under the synopsis: the gap, a ring each, its score, its name */
 #define LOGO_W 400.0f
 #define LOGO_H 120.0f
-enum { O_PLAY, O_STREAMS, O_WATCHED, O_TRAILER, O_LIB };
+enum { O_PLAY, O_STREAMS, O_WATCHED, O_TRAILER, O_LIB, O_STORY };
 typedef struct {
   int kind;
   QT x;
@@ -83,6 +84,7 @@ static struct {
   char tag[64], chip[MAXSW][40], title[300], info[200], syn[1100], still[512], logo[512], spost[160];
   int logoOn, layLogo;
   int synN, synMax, nShown;
+  int synCut; /* there is more of the synopsis than fits */
   const RevTile *tiles[6];
   char scoreS[16], votesS[64], when[REV_MAXC][48];
   int pct[10], nl[REV_MAXC], more[REV_MAXC];
@@ -240,6 +242,10 @@ static void opt_label(int kind, char *out, size_t cap, const char **icon) {
     *icon = "trailer";
     snprintf(out, cap, "%s", T("Trailer"));
     break;
+  case O_STORY:
+    *icon = "info";
+    snprintf(out, cap, "%s", T("Synopsis"));
+    break;
   default: {
     int on = lib_has(R.it.id);
     *icon = on ? "check" : "plus";
@@ -259,6 +265,8 @@ static void make_opts(void) {
     kinds[n++] = O_WATCHED;
   if (trailer_available(meta(), R.it.id))
     kinds[n++] = O_TRAILER;
+  if (R.synCut)
+    kinds[n++] = O_STORY;
   kinds[n++] = O_LIB;
   int same = n == R.nopt;
   for (int i = 0; same && i < n; i++)
@@ -277,6 +285,12 @@ static void make_opts(void) {
     R.optIdx = R.nopt - 1;
 }
 static void layout(void);
+/* the words shown under the picture, all of them */
+static const char *whole_syn(void) {
+  if (is_ep())
+    return js_str(video(), "overview", js_str(video(), "description", ""));
+  return R.sel > 0 && R.rv->overview[0] ? R.rv->overview : js_str(meta(), "description", R.it.description);
+}
 static void toggle_watched(void) {
   Item it = R.it;
   sound_play(SND_TOGGLE);
@@ -322,6 +336,9 @@ static void act(int kind) {
   case O_TRAILER:
     close_panel();
     detail_trailer(it.type, it.id, it.name);
+    break;
+  case O_STORY:
+    info_show(R.title, whole_syn(), T("Close"));
     break;
   case O_LIB:
     sound_play(SND_TOGGLE);
@@ -650,6 +667,7 @@ static void layout(void) {
   if (R.synMax < 3)
     R.synMax = 3; /* all of the synopsis that fits above the scores, always */
   R.synN = R.syn[0] ? text_wrap_count(R.syn, LW, R.synMax, 25, 400, 0) : 0;
+  R.synCut = R.synMax < 12 && R.syn[0] && text_wrap_count(R.syn, LW, R.synMax + 1, 25, 400, 0) > R.synMax;
   tiles_pick();
   /* the score */
   snprintf(R.scoreS, sizeof R.scoreS, "%.1f", R.rv->score);
