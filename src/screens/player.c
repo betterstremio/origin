@@ -1490,10 +1490,17 @@ static void say_resume(void) {
 /* ---- what was last chosen by hand in this series: audio and subtitle, each on its own (core/trackmem.h). Only a
    choice made in the player is kept (never one the app made); the next episode tries to match it and, with nothing
    that matches, goes on with the automatic choice, leaving what is kept as it is ---- */
-/* the series' own id, whole (P.id is the title's, never the episode's: "kitsu:1376" is not "kitsu:1377"); NULL for a
-   film, a channel, a trailer, or no id */
+/* the title's own id, whole (never an episode's: "kitsu:1376" is not "kitsu:1377"). A film's or a channel's choice is
+   that title's alone: it is there again when the film is loaded again (a connection that broke, another source, the
+   rest of it tomorrow) and when the channel is come back to. NULL for a trailer, a video of no such kind, or no id */
 static const char *tm_key_now(void) {
-  return !P.isTrailer && P.id[0] && (!strcmp(P.type, "series") || !strcmp(P.type, "anime")) ? P.id : NULL;
+  static const char *const KEPT[] = { "series", "anime", "movie", "tv", "channel" };
+  if (P.isTrailer || !P.id[0] || !strcmp(P.id, "cast"))
+    return NULL;
+  for (size_t i = 0; i < sizeof KEPT / sizeof *KEPT; i++)
+    if (!strcmp(P.type, KEPT[i]))
+      return P.id;
+  return NULL;
 }
 static void tm_load(void) {
   if (P.tm.loaded)
@@ -1506,7 +1513,7 @@ static void tm_load(void) {
   P.tm.aOn = tm_get_audio(r, k, &P.tm.a);
   P.tm.sOn = tm_get_sub(r, k, &P.tm.s);
   if (P.tm.aOn || P.tm.sOn)
-    fprintf(stderr, "[tracks] remembered for this series: audio %s, subtitles %s\n", P.tm.aOn ? P.tm.a.lang : "none",
+    fprintf(stderr, "[tracks] remembered for this title: audio %s, subtitles %s\n", P.tm.aOn ? P.tm.a.lang : "none",
             !P.tm.sOn                        ? "none"
             : P.tm.s.kind == TM_SUB_OFF      ? "off"
             : P.tm.s.kind == TM_SUB_EMBEDDED ? "in the file"
@@ -1882,6 +1889,8 @@ static void set_emb_sub(int n, int mode) {
 /* the viewer's choice of a track in the file (the tray, or a phone): kept for the series. Not in set_emb_sub, which
    also draws again the subtitle already chosen (a repair) and must not count as a choice */
 static void choose_emb_sub(int n) {
+  if (!strncmp(P.curSub, "ext:", 4))
+    P.subDelay = 0; /* (it was for the add-on's file: the film's own subtitle is in time) */
   set_emb_sub(n, SUB_MANUAL);
   for (int i = 0; i < P.nEmb; i++)
     if (P.emb[i].idx == n) {
@@ -2111,6 +2120,22 @@ static int wait_for_embedded_sub(int settled) {
    to come), 0 when there is none or nothing matches: the automatic choice goes on. A track in the file is matched among
    the file's, one from an add-on among the lists' (the same add-on, language and label), never by number or by address
  */
+/* the add-on whose subtitle is remembered has still to answer (what the others do does not matter) */
+static int tm_addon_coming(const char *key) {
+  if (!strcmp(key, "builtin:opensubtitles"))
+    return P.extLoading && !P.extRetryAt;
+  if (!P.adxLoading || P.adxRetryAt)
+    return 0;
+  if (strncmp(key, "addon:", 6) || !P.nAdxSources) /* (the stream's own, or nobody has answered yet) */
+    return 1;
+  for (int i = 0; i < P.nAdxSources; i++) {
+    char k[64];
+    snprintf(k, sizeof k, "addon:%llx", P.adxSources[i].addonKey);
+    if (!strcmp(k, key))
+      return P.adxSources[i].pending;
+  }
+  return 0; /* (no longer installed, or it has nothing for this title) */
+}
 static int tm_auto_sub(void) {
   tm_load();
   if (!P.tm.sOn || P.tm.subDone)
@@ -2159,8 +2184,8 @@ static int tm_auto_sub(void) {
     auto_external(bestList, best, "as remembered for this series");
     return 1;
   }
-  if ((P.adxLoading && !P.adxRetryAt) || P.adxPreferredPending || (P.extLoading && !P.extRetryAt)) {
-    /* the add-ons are still answering: up to 20 s for them, from when the first subtitle search is asked here */
+  if (tm_addon_coming(w->addon)) {
+    /* up to 20 s for it, from when the first subtitle search is asked here */
     if (!P.tm.waitAt)
       P.tm.waitAt = now_() + 20;
     if (now_() < P.tm.waitAt)
@@ -4842,7 +4867,9 @@ static void play_again(double at) {
   Stream again = P.st;
   char vid[80];
   snprintf(vid, sizeof vid, "%s", P.vid);
+  double delay = P.subDelay; /* (the same file, and the same subtitle by core/trackmem.h) */
   play_stream(&again, vid, resume_sane(at) ? at : 0);
+  P.subDelay = delay;
 }
 static int can_play(const Stream *s) {
   return !(s->p2p || !strncmp(s->url, "p2p://", 6)) || p2p_available();
