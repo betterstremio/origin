@@ -56,9 +56,28 @@ static const sbe_api FAKE = { .files = fake_files,
 VidState video_state(void) {
   return VID_PLAYING;
 }
+static const char *server = "", *ownToo = "false";
 const char *store_get(const char *k, const char *d) {
-  (void)k;
-  return d;
+  return !strcmp(k, "lanStream") ? server : !strcmp(k, "lanStreamOwn") ? ownToo : d;
+}
+static NetCb asked;
+static char askedUrl[200];
+static int cancelled, told;
+unsigned net_get_timeout(const char *url, int ms, NetCb cb, void *ud) {
+  (void)ms;
+  (void)ud;
+  asked = cb;
+  snprintf(askedUrl, sizeof askedUrl, "%s", url);
+  return 7;
+}
+void net_cancel(unsigned id) {
+  cancelled += id == 7;
+}
+void toast(const char *msg, int ms, const char *key) {
+  (void)msg;
+  (void)ms;
+  (void)key;
+  told++;
 }
 const char *store_data_dir(void) {
   return "/nonexistent";
@@ -140,6 +159,57 @@ static void pack(int n, const char *ext) {
   }
 }
 
+/* a streaming server on the local network, and what plays when it is away */
+static char gave[SB_URL_MAX];
+static int answers;
+static void on_any(void *ud, const char *url, const char *err, uint64_t size, P2pBackend kind) {
+  (void)ud;
+  (void)err;
+  (void)size;
+  answers++;
+  snprintf(gave, sizeof gave, "%s%s", kind == P2P_LAN ? "server " : "here ", url ? url : "");
+}
+static void ask_for(const char *own) {
+  static const char *const URL = "p2p://0123456789abcdef0123456789abcdef01234567/3?";
+  ownToo = own;
+  asked = NULL;
+  gave[0] = 0;
+  answers = told = cancelled = 0;
+  p2p_resolve(URL, on_any, NULL);
+}
+static void run_here(void) {
+  for (int i = 0; i < 4 && R.on; i++)
+    p2p_pump();
+}
+static void server_away(void) {
+  static const char *const THERE = "server http://192.168.1.5:11470/0123456789abcdef0123456789abcdef01234567/3";
+  pack(12, ".mkv");
+  server = "192.168.1.5:11470";
+  ask_for("false");
+  check("switched off: the server is not asked first", !asked && !strcmp(gave, THERE), 1);
+  ask_for("true");
+  check("switched on: it is", asked && !answers && !strcmp(askedUrl, "http://192.168.1.5:11470/heartbeat"), 1);
+  asked(404, NULL, 0, NULL);
+  check("any answer: it plays the stream", answers == 1 && !told && !strcmp(gave, THERE), 1);
+  ask_for("true");
+  asked(0, NULL, 0, NULL);
+  run_here();
+  check("no answer: the engine here does, and that is said",
+        answers == 1 && told == 1 && !strcmp(gave, "here http://127.0.0.1:1/3"), 1);
+  p2p_player_closed();
+  ask_for("true");
+  p2p_player_closed();
+  asked(-1, NULL, 0, NULL);
+  run_here();
+  check("the player closed meanwhile: nothing plays", cancelled == 1 && !answers && !told && !R.on, 1);
+  ask_for("true");
+  asked(0, NULL, 0, NULL);
+  asked(0, NULL, 0, NULL); /* (a second word on the same question) */
+  check("one question, one engine", told, 1);
+  p2p_player_closed();
+  server = "";
+}
+
 int main(void) {
   E = &FAKE;
   ENG_SET(ENG_ON);
@@ -186,6 +256,7 @@ int main(void) {
   for (int i = 0; i < 2000; i++)
     rest_watch(++t, VID_IDLE);
   check("a film in another player app is no pause", (int)up, full);
+  server_away();
   puts(failed ? "p2p: FAILED" : "p2p: all passed");
   return failed != 0;
 }

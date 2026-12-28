@@ -3,7 +3,9 @@
 #include "core/p2p.h"
 #include "core/sbengine.h"
 #include "core/store.h"
+#include "core/app.h"
 #include "core/lanstream.h"
+#include "core/net.h"
 #include "core/stremio.h"
 #ifndef SB_P2P_DISK_ONLY
 #define SB_P2P_DISK_ONLY 0 /* (target.h: 1 where the window lives on the data folder's disk, as segment files) */
@@ -169,6 +171,9 @@ int p2p_available(void) {
     char host[32];
     return lan_endpoint(server, host, sizeof host);
   }
+  return p2p_own_engine();
+}
+int p2p_own_engine(void) {
   if (E)
     return 1;
   char p[1200];
@@ -701,7 +706,41 @@ static void fail(const char *msg) {
 static int hexval(int c) {
   return isdigit(c) ? c - '0' : tolower(c) - 'a' + 10;
 }
+/* The viewer's streaming server is asked whether it is there before a stream is handed to it, and this device's own
+   engine plays when it is not. Only when that is switched on: the peers then see this device's address */
+#define SERVER_WAIT_MS 4000
+static struct {
+  unsigned req;
+  P2pCb cb;
+  void *ud;
+  char url[SB_URL_MAX], remote[SB_URL_MAX];
+} Q;
+static void on_server(int status, const unsigned char *body, size_t len, void *ud) {
+  (void)body;
+  (void)len;
+  (void)ud;
+  P2pCb cb = Q.cb;
+  Q.req = 0;
+  Q.cb = NULL;
+  if (!cb || status < 0)
+    return;
+  if (status) { /* (any answer: it is there) */
+    cb(Q.ud, Q.remote, NULL, 0, P2P_LAN);
+    return;
+  }
+  fprintf(stderr, "[p2p] the streaming server does not answer: the engine here plays\n");
+  toast(T("The streaming server does not answer. The torrent plays without it"), 5000, NULL);
+  p2p_resolve_local(Q.url, cb, Q.ud);
+}
+static void ask_server_stop(void) {
+  unsigned r = Q.req;
+  Q.req = 0;
+  Q.cb = NULL;
+  if (r)
+    net_cancel(r);
+}
 void p2p_resolve(const char *url, P2pCb cb, void *ud) {
+  ask_server_stop();
   const char *server = store_get("lanStream", "");
   if (!*server) {
     p2p_resolve_local(url, cb, ud);
@@ -710,7 +749,21 @@ void p2p_resolve(const char *url, P2pCb cb, void *ud) {
   if (!cb)
     return;
   char remote[SB_URL_MAX];
-  if (lan_stream(server, url, remote, sizeof remote))
+  int ok = lan_stream(server, url, remote, sizeof remote);
+  if (ok && !strcmp(store_get("lanStreamOwn", "false"), "true") && p2p_own_engine()) {
+    char host[32], ask[64];
+    lan_endpoint(server, host, sizeof host);
+    snprintf(ask, sizeof ask, "http://%s/heartbeat", host);
+    snprintf(Q.url, sizeof Q.url, "%s", url);
+    snprintf(Q.remote, sizeof Q.remote, "%s", remote);
+    Q.cb = cb;
+    Q.ud = ud;
+    Q.req = net_get_timeout(ask, SERVER_WAIT_MS, on_server, NULL);
+    if (Q.req)
+      return;
+    Q.cb = NULL;
+  }
+  if (ok)
     cb(ud, remote, NULL, 0, P2P_LAN);
   else
     cb(ud, NULL, T("Invalid streaming server or torrent address"), 0, P2P_LAN);
@@ -785,6 +838,7 @@ void p2p_resolve_local(const char *url, P2pCb cb, void *ud) {
     fail(T("Couldn’t start the P2P engine"));
 }
 void p2p_cancel(void) {
+  ask_server_stop();
   if (!R.on)
     return;
   R.on = 0;
@@ -1078,6 +1132,7 @@ void p2p_shutdown(void) {
   }
 }
 void p2p_player_closed(void) {
+  ask_server_stop();
   if (R.on)
     p2p_cancel();
   if (E && ENG() == ENG_ON)

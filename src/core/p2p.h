@@ -7,6 +7,7 @@
 typedef enum { P2P_LOCAL, P2P_LAN } P2pBackend;
 typedef void (*P2pCb)(void *ud, const char *url, const char *err, uint64_t fileSize, P2pBackend backend);
 int p2p_available(void);
+int p2p_own_engine(void); /* this device can play a P2P stream with no server */
 void p2p_resolve(const char *p2pUrl, P2pCb cb, void *ud);
 void p2p_resolve_local(const char *p2pUrl, P2pCb cb, void *ud); /* engine diagnostics */
 void p2p_cancel(void); /* Back while it resolves */
