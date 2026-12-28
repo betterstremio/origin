@@ -1,0 +1,6 @@
+{
+"This source only plays from the beginning. Another one can go on from %s": "Bu kaynak yalnızca baştan oynatılıyor. Başka bir kaynak %s konumundan devam edebilir",
+"The connection broke, and this source only plays from the beginning": "Bağlantı koptu ve bu kaynak yalnızca baştan oynatılıyor",
+"This source only plays from the beginning": "Bu kaynak yalnızca baştan oynatılıyor",
+"This source only plays from the beginning: its sound can’t be changed now": "Bu kaynak yalnızca baştan oynatılıyor: ses şu anda değiştirilemez"
+}

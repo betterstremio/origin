@@ -38,6 +38,26 @@ static inline double video_live_from(void) {
   return 0;
 }
 #endif
+/* A server that cannot send a part of a file: the film can only be read from its beginning (video_only_start), and a
+   short break in the connection takes it back there by itself. video_fell_back: the place it was at then, once; 0 when
+   it did not. Told by the players built on mpv. A sound chosen there is heard only after all that was read ahead with
+   the old one, a whole film's worth on a fast line: video_audio_anew opens the file again with it, from its beginning
+ */
+#if SB_ONLY_START
+int video_only_start(void);
+double video_fell_back(void);
+void video_audio_anew(int idx);
+#else
+static inline int video_only_start(void) {
+  return 0;
+}
+static inline double video_fell_back(void) {
+  return 0;
+}
+static inline void video_audio_anew(int idx) {
+  (void)idx;
+}
+#endif
 VidState video_state(void);
 const char *video_error(void);
 int video_live(void); /* 1 once a first frame has been shown */

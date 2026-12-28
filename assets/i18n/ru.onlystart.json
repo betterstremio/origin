@@ -1,0 +1,6 @@
+{
+"This source only plays from the beginning. Another one can go on from %s": "Этот источник воспроизводится только с начала. Другой может продолжить с %s",
+"The connection broke, and this source only plays from the beginning": "Соединение прервалось, а этот источник воспроизводится только с начала",
+"This source only plays from the beginning": "Этот источник воспроизводится только с начала",
+"This source only plays from the beginning: its sound can’t be changed now": "Этот источник воспроизводится только с начала: сейчас звук сменить нельзя"
+}

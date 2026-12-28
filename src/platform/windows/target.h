@@ -13,6 +13,7 @@
 #define SB_DL_SUFFIX ".dll"
 #define SB_SEEK_PREVIEW 1 /* a picture of the film over the seek bar (core/seekpreview.h) */
 #define SB_LIVE_FROM 1 /* video_live_from (core/video.h) */
+#define SB_ONLY_START 1 /* video_only_start, video_fell_back (core/video.h) */
 #define SB_HAS_USB 0
 #define SB_HAS_CAST 0 /* the receiver would listen on every network at start: a firewall prompt on first launch */
 #define SB_HAS_DTS 0 /* mpv decodes DTS and TrueHD itself */

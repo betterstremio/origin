@@ -8,6 +8,7 @@
    Every call into mpv here is asynchronous except the drawing; what mpv knows arrives as events and observed
    properties, read once a frame in video_pump. */
 #include "core/video.h"
+#include "core/onlystart.h"
 #include "core/logurl.h"
 #include "ui/gfx.h"
 #include "platform/plat.h"
@@ -78,6 +79,8 @@ static struct {
   int mpvSeeks, seekSeen, unstuck; /* mpv began the last seek; a file standing still was asked to read again */
   Uint32 seekAt, stillAt;
   double stillT, stillBuf;
+  OnlyStart ons;
+  int readAll; /* the server sent its last byte */
   double from; /* the first place kept of what was read (video_live_from), -1 none */
   double t, dur, buf, fps, reported;
   int w, h, dv, dw, dh, seekable;
@@ -408,6 +411,7 @@ static int ready(void) {
               { P_SEEKING, "seeking", MPV_FORMAT_FLAG },
               { P_BUF, "demuxer-cache-time", MPV_FORMAT_DOUBLE },
               { P_KEPT, "demuxer-cache-state", MPV_FORMAT_NODE },
+              { P_SEEKABLE, "seekable", MPV_FORMAT_FLAG },
               { P_W, "video-params/w", MPV_FORMAT_INT64 },
               { P_H, "video-params/h", MPV_FORMAT_INT64 },
               { P_FPS, "container-fps", MPV_FORMAT_DOUBLE },
@@ -419,7 +423,6 @@ static int ready(void) {
 #if SB_PIP
               { P_DW, "video-params/dw", MPV_FORMAT_INT64 },
               { P_DH, "video-params/dh", MPV_FORMAT_INT64 },
-              { P_SEEKABLE, "seekable", MPV_FORMAT_FLAG },
 #endif
               { P_AO, "current-ao", MPV_FORMAT_STRING } };
     for (size_t i = 0; i < sizeof O / sizeof O[0]; i++)
@@ -454,6 +457,7 @@ static void reset_state(void) {
   seekSent = 0;
   seekExact = 0;
 }
+static char sidNow[24], loadWith[80]; /* the subtitle track shown; options for the next load only */
 static int bufAhead; /* video_buffer_ahead: seconds, 0 the standard cache */
 /* The RAM the demuxer may keep for "Buffer ahead": 1 or 2 GiB, as on a Mac, which has swap and the memory for it. An
    iPhone, an iPad or an Apple TV has no swap, and the system ends an app that grows past its share of the RAM (about
@@ -509,6 +513,8 @@ static void start_load(const char *u, double at) {
   if (bufAhead > 0) /* Buffer ahead (#44): this file only, so a trailer after it reads the standard 150 MiB */
     snprintf(o + strlen(o), sizeof o - strlen(o), ",cache-secs=%d,demuxer-readahead-secs=%d,demuxer-max-bytes=%dMiB",
              bufAhead, bufAhead, buffer_mib());
+  snprintf(o + strlen(o), sizeof o - strlen(o), "%s", loadWith);
+  loadWith[0] = sidNow[0] = 0;
   apply_fold_down();
   {
     pthread_t th;
@@ -619,6 +625,21 @@ double video_time(void) {
 double video_duration(void) {
   return timed.on && timed.dur > 0 ? timed.dur : S.dur;
 }
+int video_only_start(void) {
+  return S.loaded && S.ons.only;
+}
+double video_fell_back(void) {
+  return ons_fell(&S.ons);
+}
+void video_audio_anew(int idx) {
+  if (idx < 0 || idx >= nA || idx == curA)
+    return;
+  char u[4200];
+  snprintf(u, sizeof u, "%s", url);
+  snprintf(loadWith, sizeof loadWith, ",aid=%lld%s%s", (long long)aId[idx], sidNow[0] ? ",sid=" : "", sidNow);
+  fprintf(stderr, "[video] the sound is changed: opened again with track %d\n", idx);
+  start_load(u, 0);
+}
 double video_live_from(void) {
   return S.from >= 0 ? S.from : S.dur;
 }
@@ -703,6 +724,7 @@ int video_text_tracks(VidTrack *out, int max) {
 }
 void video_select_text(int idx) {
   fprintf(stderr, "[video] subtitles: %s%d\n", idx < 0 ? "off" : "track ", idx < 0 ? 0 : idx);
+  sidNow[0] = 0;
   if (idx < 0 || idx >= nT) {
     set_str("sid", "no");
     return;
@@ -710,6 +732,7 @@ void video_select_text(int idx) {
   char v[24];
   snprintf(v, sizeof v, "%lld", (long long)tId[idx]);
   set_str("sid", v);
+  snprintf(sidNow, sizeof sidNow, "%s", v);
 }
 /* the stream's own volume, reached over easeMs in steps each frame */
 void video_set_volume(int pct, int easeMs) {
@@ -1093,6 +1116,12 @@ static double kept_from(const mpv_node *n, double t) {
   }
   return -1;
 }
+static int read_all(const mpv_node *n) {
+  for (int i = 0; n && n->format == MPV_FORMAT_NODE_MAP && i < n->u.list->num; i++)
+    if (!strcmp(n->u.list->keys[i], "eof") && n->u.list->values[i].format == MPV_FORMAT_FLAG)
+      return n->u.list->values[i].u.flag;
+  return 0;
+}
 static void on_prop(mpv_event_property *p, int id) {
   int none = p->format == MPV_FORMAT_NONE || !p->data;
   double d = !none && p->format == MPV_FORMAT_DOUBLE ? *(double *)p->data : 0;
@@ -1102,6 +1131,9 @@ static void on_prop(mpv_event_property *p, int id) {
   switch (id) {
   case P_TIME:
     if (!none) {
+      if (S.seeking || seekTarget >= 0)
+        ons_seek(&S.ons, SDL_GetTicks());
+      ons_time(&S.ons, d, SDL_GetTicks());
       S.t = d;
       S.reported = d;
     }
@@ -1119,6 +1151,8 @@ static void on_prop(mpv_event_property *p, int id) {
     S.eof = f;
     break;
   case P_SEEKING:
+    if (f || S.seeking)
+      ons_seek(&S.ons, SDL_GetTicks());
     S.seeking = f;
     S.mpvSeeks = f;
     S.seekSeen |= f;
@@ -1128,6 +1162,7 @@ static void on_prop(mpv_event_property *p, int id) {
     break;
   case P_KEPT:
     S.from = kept_from(none ? NULL : (mpv_node *)p->data, S.t);
+    S.readAll = read_all(none ? NULL : (mpv_node *)p->data);
     break;
   case P_W:
     S.w = (int)i;
@@ -1143,6 +1178,7 @@ static void on_prop(mpv_event_property *p, int id) {
     break;
   case P_SEEKABLE:
     S.seekable = f;
+    S.ons.only = !none && !f;
     break;
   case P_FPS:
     S.fps = d;
@@ -1331,6 +1367,11 @@ void video_pump(void) {
     }
   }
   unstick();
+  if (!S.eof &&
+      ons_over(&S.ons, S.loaded && !S.paused && !S.seeking && seekTarget < 0, S.readAll, S.buf, SDL_GetTicks())) {
+    S.eof = 1;
+    fprintf(stderr, "[video] all is read and shown: the end\n");
+  }
   VidState st = state_now();
   if (st != S.st) {
     static const char *nm[] = { "idle", "loading", "playing", "paused", "buffering", "ended", "error" };
