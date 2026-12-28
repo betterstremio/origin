@@ -34,7 +34,8 @@ const char *subs_sub_name(
     const char *code); /* an OpenSubtitles entry's name (its own codes too: spl, pob, ze...); NULL when unknown */
 /* the built-in OpenSubtitles list for a video (asked by id alone); cb through subs_pump, subs malloc'd (the callback's
    owner frees them), ok: an answer was read */
-void subs_list(const char *type, const char *vid, void (*cb)(SubEntry *subs, int n, int ok, void *ud), void *ud);
+void subs_list(const char *type, const char *vid, const char *release,
+               void (*cb)(SubEntry *subs, int n, int ok, void *ud), void *ud);
 /* The subtitles for a video from installed subtitles addons that serve its type and id (declared at all: movies
    and series always; the id prefixes apply), never the built-in list above; asked with the file's OpenSubtitles hash
    (hashable: the url can be read in ranges; it is worked out first, off the drawing thread), its size and file name
@@ -55,6 +56,7 @@ typedef struct {
   double size;
   int hashable, skipOpenSubtitles;
   double fps;
+  char release[300]; /* what is known of the release that plays (its file name, else its words in the source list) */
 } SubQuery; /* fps: the picture's, when known (Auto-sync) */
 void subs_find(const SubQuery *q, const SubEntry *own, int nown, const char *preferred,
                SubFindCb cb, void *ud);
@@ -64,6 +66,12 @@ void subs_filename_from_url(const char *url, char *filename, size_t cap);
 void subs_os_hash(SubQuery *q);
 int subs_hash_of(const char *url, char out[24],
                  double *size); /* the hash subs_find worked out for this url, if it did (any thread) */
+/* the release a file was made for, by its name */
+#define SUBS_WORD 24
+int subs_rel_words(const char *s, char w[][SUBS_WORD], int max);
+int subs_rel_cd(char w[][SUBS_WORD], int n); /* 1 = one disc of several */
+float subs_rel_score(const char *file, const char *rel); /* 0..1: how alike the two names are */
+int subs_rel_kind(const char *name); /* 1 Blu-ray, 2 web, 3 DVD, 4 a recording in the cinema, 5 television, 0 unknown */
 struct cJSON;
 void subs_entry_facts(
     SubEntry *e,

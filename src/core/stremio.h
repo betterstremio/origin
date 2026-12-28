@@ -326,6 +326,7 @@ typedef struct {
   int n;
   char addon[64], label[96];
   int from, order, preferred;
+  char made[40]; /* the release it was made for, in short: "Blu-ray SPARKS", "WEB", "" unknown */
   char rel[96];
   int hm;
   double fps;
