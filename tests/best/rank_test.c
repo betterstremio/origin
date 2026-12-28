@@ -129,6 +129,64 @@ int main(void) {
   want("custom direct first: cached before unknown", pick("custom", "direct", NULL, d, 2), 1);
   d[1].cache = STREAM_CACHE_UNKNOWN;
   want("custom: level streams keep the list order", pick("custom", "addon", NULL, d, 2), 0);
+  /* a debrid file the service does not have yet is never played by itself, however the addon says so */
+  static const char *const LATER[] = { "[RD\xe2\xac\x87\xef\xb8\x8f] Comet 2160p",
+                                       "[TB\xe2\xac\x87] Comet 2160p",
+                                       "[RD download] Torrentio 4k",
+                                       "\xe2\x9d\x8c Not Ready (RD)",
+                                       "Uncached 4K",
+                                       "\xe2\x8f\xb3 4K" };
+  for (int i = 0; i < 6; i++) {
+    Stream l8[2] = { mk(LATER[i], "Movie 2160p WEB-DL", 15, 0),
+                     mk("[RD\xe2\x9a\xa1] Comet", "Movie 1080p WEB-DL", 8, 0) };
+    want(LATER[i], pick("picture", "", NULL, l8, 2), 1);
+    want("  the same in the user's order", pick("custom", "res", NULL, l8, 2), 1);
+    want("  alone: nothing to play", pick("picture", "", NULL, l8, 1), -1);
+  }
+  /* a debrid service's name with no sign: not ready, from the addons that mark the ready ones */
+  static const struct {
+    const char *name;
+    StreamCache is;
+  } MARK[] = { { "\xe2\x9a\xa1\xef\xb8\x8f [RD]\nTorz\n1080p", STREAM_CACHE_READY },
+               { "[RD]\nTorz\n2160p", STREAM_CACHE_PENDING },
+               { "[RD+] Jackettio 1080p", STREAM_CACHE_READY },
+               { "[RD] Jackettio 2160p", STREAM_CACHE_PENDING },
+               { "Torz (Instant RD) (1080p)", STREAM_CACHE_READY },
+               { "Comet (RD) (2160p)", STREAM_CACHE_PENDING },
+               { "\xf0\x9f\xa7\xbf"
+                 "1080p \xf0\x9f\x8e\xab",
+                 STREAM_CACHE_READY },
+               { "\xe2\x9c\xa8 4K \xf0\x9f\x8e\x9f\xef\xb8\x8f", STREAM_CACHE_PENDING },
+               { "TorBox (Your Media)", STREAM_CACHE_READY },
+               { "[Putio+] Torrentio", STREAM_CACHE_READY },
+               { "[Putio download] Torrentio", STREAM_CACHE_PENDING },
+               { "[HS+] Sootio", STREAM_CACHE_UNKNOWN },
+               { "10Gbps [Download] Sootio", STREAM_CACHE_UNKNOWN },
+               { "[Fast Download] A site", STREAM_CACHE_UNKNOWN },
+               { "[RD] Another addon 1080p", STREAM_CACHE_UNKNOWN } };
+  for (size_t i = 0; i < sizeof MARK / sizeof *MARK; i++)
+    want(MARK[i].name, best_stream_cache_label(MARK[i].name, ""), MARK[i].is);
+  want("(its name in the description of a ready file)", best_stream_cache_label("AIOStreams", "[RD] Torz"),
+       STREAM_CACHE_UNKNOWN);
+  Stream length = mk("RD+ Comet", "Movie 1080p WEB-DL \xe2\x8c\x9b 2h 10m", 8, 0);
+  want("(a film's length is no wait)", pick("picture", "", NULL, &length, 1), 0);
+  Stream said[2] = { mk("A", "Movie 2160p WEB-DL", 15, 0), mk("B", "Movie 1080p WEB-DL", 8, 0) };
+  said[0].cache = STREAM_CACHE_PENDING;
+  want("the addon says it is not cached: the ready one", pick("picture", "", NULL, said, 2), 1);
+  BestRate one;
+  memset(&one, 0, sizeof one);
+  int suits = best_rate(&said[0], &TV4K, 500, 100, &one);
+  want("  left out, but known to suit the device (Resume last stream)", !suits && one.s == &said[0] && one.sum[0], 1);
+  memset(&one, 0, sizeof one);
+  suits = best_rate(&said[0], &(TvCaps){ 1080, 1, 1, 1, 1, 1, 0, 0 }, 500, 100, &one);
+  want("  and one above the panel does not", !suits && !one.s && one.above, 1);
+  Stream cam = mk("A", "Movie 1080p HDCAM", 2, 0);
+  memset(&one, 0, sizeof one);
+  suits = best_rate(&cam, &TV4K, 500, 100, &one);
+  want("  a recording chosen by hand can be resumed", !suits && !one.above, 1);
+  Stream sw = mk("A", "Movie 2160p WEB-DL \xf0\x9f\x91\xa4 300", 15, 1);
+  sw.cache = STREAM_CACHE_PENDING;
+  want("(a P2P stream has no such state)", pick("custom", "res", NULL, &sw, 1), 0);
   /* the muted sound comes right after the resolution, before the rest */
   Stream mu[2] = { mk("A", "Movie 1080p BluRay TrueHD", 15, 0), mk("B", "Movie 1080p WEB-DL AAC", 10, 0) };
   want("custom quality first: res, then sound that plays, then quality", pick("custom", "res,quality", NULL, mu, 2), 0);

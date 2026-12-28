@@ -278,13 +278,15 @@ static int clip_score(const Stream *s) {
   if (!strcmp(r, "4K") || !strcmp(r, "1440p"))
     return -1;
   sc = !strcmp(r, "720p") ? 100 : !strcmp(r, "1080p") ? 80 : !strcmp(r, "SD") ? 55 : 50;
-  if (strstr(lb, "\xe2\x8f\xb3") || strstr(lb, "\xe2\x9d\x8c") || strstr(lb, "ncached") || strstr(lb, "ownload"))
+  StreamCache is = s->cache != STREAM_CACHE_UNKNOWN ? s->cache : best_stream_cache_label(s->name, s->title);
+  if (is == STREAM_CACHE_PENDING || strstr(lb, "\xe2\x8f\xb3") || strstr(lb, "\xe2\x9d\x8c") || strstr(lb, "ncached") ||
+      strstr(lb, "ownload"))
     return -1;
   /* (also a cross: not on the debrid service yet, its link plays a "downloading" placeholder) */ /* hourglass,
                                                                                                      "Uncached",
                                                                                                      "Download":
                                                                                                      not ready */
-  if (strstr(lb, "\xe2\x9a\xa1") || strstr(lb, "ached"))
+  if (is == STREAM_CACHE_READY || strstr(lb, "\xe2\x9a\xa1") || strstr(lb, "ached"))
     sc += 40; /* (ready at once: above any resolution step) */ /* lightning, "Cached" */
   if (s->size > 0) {
     int gb = (int)(s->size / 1e9);
