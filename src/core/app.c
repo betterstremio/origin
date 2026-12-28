@@ -1658,6 +1658,7 @@ void bg_draw(void) {
 }
 
 /* ---- screens, keys ---- */
+static void hold_drop(void);
 static double lastNav;
 static int curKey; /* the trailer's own idleness: OK (a tap, a hold) neither counts nor stops it */
 static void idle_touch(void) {
@@ -1729,6 +1730,8 @@ void app_go(Scr s, const void *params, int noStack) {
   }
   topNav.active = 0;
   Scr old = SCR;
+  if (old != s)
+    hold_drop();
   if ((s == SCR_SET || s == SCR_SEARCH) && old != SCR_SET && old != SCR_SEARCH && old != SCR_LOGIN) {
     colorFrom = old;
     colorFromSet = 1;
@@ -2065,6 +2068,10 @@ static void ok_up(void) {
     else
       app_open_item(&it);
   }
+}
+static void hold_drop(void) { /* another page while OK is held on a card: that card's menu does not open over it */
+  if (!okHold.menu)
+    memset(&okHold, 0, sizeof okHold);
 }
 static void key_core(int k, int down, int repeat);
 /* ---- the Magic Remote pointer. How it behaves (timings as measured on LG TVs):

@@ -5508,7 +5508,7 @@ static void draw(void) {
         preview_look(clx, y, CLW, cur_val(&lookS[0]));
     }
     float vis0 = -S.optsY.v - 120, vis1 = -S.optsY.v + CLH + 20;
-    for (int i = 0; i < S.optN; i++) {
+    for (int i = 0; i < S.optN && i < c->n; i++) { /* (drawn for a card's glass before the new category is laid out) */
       if (S.optY[i] + S.optH[i] < vis0 || S.optY[i] > vis1)
         continue; /* only what can be seen */
       float ry = S.optY[i] + S.ra[i].dy.v;
