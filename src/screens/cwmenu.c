@@ -64,6 +64,7 @@ static Screen menu;
 static struct {
   int open, closing, idx, n;
   int acts[MENU_ACTIONS], collectionPage, editing;
+  int saidSeen, saidIn; /* what the rows were made for: the title was watched, was in the library */
   char labels[MENU_ACTIONS][96], collectionName[96];
   const char *icons[MENU_ACTIONS];
   Osk keyboard;
@@ -520,6 +521,11 @@ static void act(int a) {
       break; /* cannot wait for the episodes: leave the watched state and feedback alone */
     }
     int was = lib_is_marked_watched(&it);
+    if (was != M.saidSeen) { /* (another device did it meanwhile: it is as the row says) */
+      free(held);
+      menu_close();
+      break;
+    }
     sound_play(SND_TOGGLE);
     if (was)
       fx_start(4, "eyeOff", T("Marked as unwatched"));
@@ -563,6 +569,10 @@ static void act(int a) {
     break;
   case A_LIB: {
     int in = lib_has(it.id);
+    if (in != M.saidIn) {
+      menu_close();
+      break;
+    }
     sound_play(SND_TOGGLE);
     fx_start(in ? 2 : 1, in ? "minus" : "plus", T(in ? "Removed from Library" : "Added to Library"));
     sb_poster_of(&it, FX.poster, sizeof FX.poster);
@@ -826,7 +836,7 @@ void cwmenu_show(const Item *it) {
   int canMark = !it->airs && it->video != VID_CHANNEL &&
                 ((!plays && strcmp(it->type, "series")) || strchr(it->videoId, ':'));
   if (canMark) {
-    int w = lib_is_marked_watched(it);
+    int w = M.saidSeen = lib_is_marked_watched(it);
     add(A_WATCHED, w ? "eyeOff" : "eye", T(w ? "Mark as unwatched" : "Mark as watched"));
   }
   if (trailer_available(sb_meta_cached(it->type, it->id), it->id))
@@ -835,7 +845,7 @@ void cwmenu_show(const Item *it) {
     add(A_SIMILAR, "similar", T("Watch something similar"));
   if (!it->ep && sb_is_imdb(it->id))
     add(A_REVIEWS, "reviews", T("Reviews"));
-  int inL = lib_has(it->id);
+  int inL = M.saidIn = lib_has(it->id);
   if (live)
     add(A_FAV, live_favourite(it->id) ? "lt_star" : "g_star",
         T(live_favourite(it->id) ? "Remove from favorites" : "Add to favorites"));
