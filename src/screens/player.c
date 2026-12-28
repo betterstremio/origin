@@ -4481,7 +4481,7 @@ static void chips_in(void);
 static void show_osd(int keepFocus) {
   if (P.locked)
     return; /* locked: the controls stay away until the chip is tapped */
-  if (P.mode == 0) {
+  if (P.mode == 0 || P.mode == 3) { /* (from a card they take the focus: with it left there they never went away) */
     P.mode = 1;
     if (!keepFocus) {
       P.row = 0;
@@ -4721,12 +4721,19 @@ static void shuffle_follow(const char *vid) {
 static void choose_prepared(const char *vid, int fromStart);
 static void go_next(void);
 static void next_auto(void);
+/* the focus leaves a prompt: to the controls when they are up, and they go away by themselves as ever */
+static void prompt_blur(void) {
+  if (P.mode != 3)
+    return;
+  P.mode = P.osd ? 1 : 0;
+  if (P.osd)
+    arm_hide();
+}
 static void dismiss_prompt(void) {
   if (P.prompt.k)
     P.dismissed[P.prompt.k] = 1;
   P.prompt.k = 0;
-  if (P.mode == 3)
-    P.mode = 0;
+  prompt_blur();
   paint_prompt();
 }
 static void prompt_go(int i) {
@@ -4740,8 +4747,7 @@ static void prompt_go(int i) {
     else
       P.sceneTo = to;
     P.prompt.k = 0;
-    if (P.mode == 3)
-      P.mode = 0;
+    prompt_blur();
     paint_prompt();
     if (partyapp_user_seek(to)) {
       cancel_seek(); /* (one still queued would undo this) */
@@ -4782,8 +4788,12 @@ static void check_prompt(void) {
     paint_prompt();
     return;
   }
-  if (want == P.prompt.k)
+  if (want == P.prompt.k) {
+    if (big && P.mode == 0 && !P.osd)
+      P.mode = 3; /* the controls, a panel or a jump took the focus and are gone: it is the card's again, as its two
+                     keys say */
     return;
+  }
   P.prompt.k = want;
   P.prompt.big = big;
   P.prompt.autoN = 0;
@@ -4796,7 +4806,8 @@ static void check_prompt(void) {
     P.prompt.nbtn = 1;
     /* with "Skip intros by themselves" on, the pill fills up and skips by itself when full (about 6 s, less when the
      * part ends sooner); OK skips now, a pause stops it. Off (the default, #9): it skips only when pressed */
-    if (!paused() && !strcmp(store_get("autoSkipIntro", "false"), "true")) {
+    if (!paused() && !partyapp_active() && /* (in a room it would move everybody, or be refused: the button does it) */
+        !strcmp(store_get("autoSkipIntro", "false"), "true")) {
       double e = want == 1 ? P.intro.e : P.recap.e, dd = e - t - 1;
       P.prompt.autoN = 1;
       P.prompt.t0 = now_();
@@ -4827,8 +4838,8 @@ static void check_prompt(void) {
   P.prompt.idx = P.prompt.nbtn ? P.prompt.nbtn - 1 : 0;
   if (want && big && P.mode == 0)
     P.mode = 3; /* the credits card takes the focus */
-  if (!want && P.mode == 3)
-    P.mode = 0;
+  if (!want)
+    prompt_blur();
   paint_prompt();
 }
 
@@ -6774,6 +6785,10 @@ static int live_tick(VidState vs, float dt) {
 static void next_source(void);
 static void sleep_press(void) {
   sleep_step(&sleepT, now_(), P.next.has);
+  if (sleepT.mode == SLEEP_EPISODE && P.prompt.k == 3) {
+    P.prompt.autoN = 0; /* (chosen while the card counts: this episode is the last one) */
+    paint_prompt();
+  }
   build_btns(); /* (its label says what is chosen) */
   arm_hide();
 }
@@ -6927,6 +6942,8 @@ void player_key(int k, int down) {
     return;
   } /* a film or a series: Channel + / - the next episode or the one before (a computer's Page Up / Down do not) */
 #endif
+  if ((k == K_REW || k == K_FF) && P.mode == 3)
+    P.mode = P.osd ? 1 : 0; /* (a card has the focus: the bar shows where the jump goes, and OK makes it) */
   if (k == K_REW) {
     seek_by(-1);
     return;
@@ -9810,9 +9827,10 @@ void player_tick(float dt) {
     if (P.prompt.autoN && (P.seekT >= 0 || video_settling() || !r81_place_sure()))
       P.prompt.t0 = now_(); /* a place being chosen or a seek on its way (#81: or no clock of the stream yet): the
                                countdown begins again after */
-    else if (P.prompt.autoN && P.prompt.k == 3 && paused())
-      P.prompt.t0 += now_() - P.prompt.tick; /* paused: no next episode by itself, the countdown goes on after (the
-                                                clock, not dt: no frames while away) */
+    else if (P.prompt.autoN && P.prompt.k == 3 && (paused() || P.mode == 2 || P.mode == 4 || P.menu))
+      P.prompt.t0 += now_() - P.prompt.tick; /* paused, or something is being chosen in a panel: no next episode by
+                                                itself, the countdown goes on after (the clock, not dt: no frames while
+                                                away) */
     P.prompt.tick = now_();
     if (P.prompt.autoN && clip_suspect())
       P.prompt.autoN = 0; /* (a notice clip is not skipped through, and no credits start the next episode) */
@@ -11031,7 +11049,8 @@ static void draw_osd(void) {
     PG.prompt = a > 0.5f && P.prompt.k;
     PG.card = 0;
     PG.npr = 0;
-    if (pr->k == 3 && P.next.has) {
+    /* a phone lying down with the controls up: the card would lie over them, so its two choices are buttons */
+    if (pr->k == 3 && P.next.has && !(form_touch() && P.osd && H < 900)) {
       float cw = 540, cx = W - rm - cw;
       float artH = 286, lh2 = text_line_height(21);
       static TMemo ovW;
@@ -11065,7 +11084,9 @@ static void draw_osd(void) {
         char n[8];
         snprintf(n, sizeof n, "%d", left);
         char s[64];
-        snprintf(s, sizeof s, " · %s", T1("Starts in {n} s", "n", n));
+        snprintf(s, sizeof s, "%s", T1("Starts in {n} s", "n", n));
+        /* (the dot apart: in Arabic it went to the far end of the words) */
+        w += text_draw(" · ", ax + 6 + w, y, 21, 600, WHITE_A(204), 0.4f, 0, ALIGN_LEFT);
         text_draw(s, ax + 6 + w, y, 21, 600, WHITE_A(204), 0.4f, 0, ALIGN_LEFT);
       }
       y += lh2 + 6;
@@ -12348,8 +12369,8 @@ void player_ptr(int type, float x, float y) {
           pi = i;
     if (pi >= 0) {
       if (P.mode != 3 || P.prompt.idx != pi) {
-        if (P.mode == 0)
-          show_osd(1);
+        /* (the controls stay away: they would lift the button from under the pointer, and theirs would take its place)
+         */
         P.mode = 3;
         P.prompt.idx = pi;
       }
