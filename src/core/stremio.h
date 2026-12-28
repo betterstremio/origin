@@ -137,6 +137,10 @@ void sb_catalog_url_no_anime(const char *url, const char *type, int n, void (*cb
 /* a search's catalog: never cached on disk; bg: on the previews' lane; returns the request's id */
 unsigned sb_search_catalog(const char *url, const char *type, int n, int bg,
                            void (*cb)(ItemList *list, int cached, void *ud), void *ud);
+struct ColSource; /* core/collections.h (not included: its Collection is a name of the Mac's own headers too) */
+/* a stremio:///discover link's catalogue, when it is one of an installed addon's: 1 with its first page's request, and
+   as a source of a phone's list page (NULL: not wanted) */
+int sb_link_catalogue(const char *url, CatalogDef *out, struct ColSource *src);
 /* the next page of a catalog that pages: everything from item `skip` on (never cached). list NULL: the request failed
    (it can be asked again); list->n 0: the end. more: the answer's hasMore (1 / 0), -1 when it did not say */
 void sb_catalog_page(const CatalogDef *def, int skip, void (*cb)(ItemList *list, int more, void *ud), void *ud);

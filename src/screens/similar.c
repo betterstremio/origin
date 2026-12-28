@@ -18,6 +18,8 @@
 #include "core/recs_core.h"
 #include "core/recs.h"
 #include "core/upnext.h"
+#include "core/applink.h"
+#include "core/videos.h"
 #include "core/store.h"
 #include <stdlib.h>
 #include <time.h>
@@ -452,6 +454,7 @@ static int tm_load_saved(void) {
     sim_shown(); /* (fewer than 6 left for this profile: the genre lists fill up after them, see on_meta) */
   return 1;
 }
+static int linksIn; /* how many of the list are the details' own links (links_first) */
 static void tm_finish(void) {
   if (TM.done)
     return;
@@ -459,7 +462,7 @@ static void tm_finish(void) {
   TM.on = 0;
   tm_cancel();
   tm_save();
-  if (G.items.n < 6)
+  if (G.items.n - linksIn < 6)
     fb_start(); /* too few: the genre lists after them */
   else
     sim_shown();
@@ -707,6 +710,78 @@ static void tm_start(void) {
   if (strncmp(G.p.it.id, "tt", 2) || !tmdb_has_key() || !(TM.ask = tmdb_request(p, on_find, (void *)(uintptr_t)TM.gen)))
     tm_fail();
 }
+/* -- the titles its details link to (stremio:///detail/...): a season kept as a title of its own, the films of its
+   collection. The addon says they belong together: before the others, watched or not -- */
+#define LINKS_MAX 12
+static void on_link(cJSON *m, void *ud) {
+  uintptr_t u = (uintptr_t)ud;
+  if (!m || (unsigned)u != (G.gen & 0xfffffffu) || !sim_active())
+    return;
+  const char *id = js_str(m, "id", "");
+  for (int i = 0; i < G.items.n && i < LINKS_MAX; i++) {
+    Item *it = &G.items.items[i];
+    if (strcmp(it->id, id))
+      continue;
+    if (js_str(m, "poster", "")[0])
+      snprintf(it->poster, sizeof it->poster, "%s", js_str(m, "poster", ""));
+    if (!it->background[0])
+      snprintf(it->background, sizeof it->background, "%s", js_str(m, "background", ""));
+  }
+}
+static void links_first(const cJSON *m) {
+  const cJSON *l;
+  if (linksIn)
+    return;
+  Item *in = calloc(LINKS_MAX, sizeof *in), *to = NULL;
+  int n = 0;
+  if (!in)
+    return;
+  cJSON_ArrayForEach(l, js_arr(m, "links")) {
+    Item *it = &in[n];
+    const char *nm = js_str(l, "name", "");
+    if (n == LINKS_MAX || !*nm || !applink_title(js_str(l, "url", ""), it) || !strcmp(it->id, G.p.it.id) ||
+        vid_kind(it->type, it->id, NULL))
+      continue;
+    int dup = 0;
+    for (int i = 0; i < n; i++)
+      dup |= !strcmp(in[i].id, it->id);
+    if (dup)
+      continue;
+    it->videoId[0] = 0; /* (the title's page: which episode is the viewer's place in it) */
+    snprintf(it->name, sizeof it->name, "%s", nm);
+    if (tt_ok(it->id))
+      snprintf(it->poster, sizeof it->poster, "https://images.metahub.space/poster/small/%s/img", it->id);
+    n++;
+  }
+  sim_ready();
+  if (n && G.items.items && (to = calloc(SIM_MAX + 1, sizeof *to))) {
+    linksIn = n;
+    char was[64] = "";
+    if (G.idx > 0 && G.idx < G.items.n)
+      snprintf(was, sizeof was, "%s", G.items.items[G.idx].id); /* the title under the focus stays under it */
+    int k = n;
+    memcpy(to, in, (size_t)n * sizeof *to);
+    for (int i = 0; i < G.items.n && k < SIM_MAX; i++) {
+      int dup = 0;
+      for (int j = 0; j < n; j++)
+        dup |= !strcmp(in[j].id, G.items.items[i].id);
+      if (!dup)
+        to[k++] = G.items.items[i];
+    }
+    free(G.items.items);
+    G.items.items = to;
+    G.items.n = k;
+    for (int i = 0; was[0] && i < k; i++)
+      if (!strcmp(to[i].id, was))
+        G.idx = i;
+    sim_shown();
+    unsigned gen = G.gen;
+    for (int i = 0; i < n && gen == G.gen; i++)
+      if (!in[i].poster[0])
+        sb_meta(in[i].type, in[i].id, on_link, (void *)(uintptr_t)(G.gen & 0xfffffffu));
+  }
+  free(in);
+}
 static void on_meta(cJSON *m, void *ud) {
   if ((unsigned)(uintptr_t)ud != G.gen || !sim_active())
     return;
@@ -739,10 +814,11 @@ static void on_meta(cJSON *m, void *ud) {
     *d = 0;
     FB.ng++;
   }
+  links_first(m);
   if (TM.on || FB.on)
     return; /* (a second answer: the lists are on their way) */
   if (TM.done) { /* the kept list: too few of it left for this profile, the genre lists after them */
-    if (G.items.n < 6)
+    if (G.items.n - linksIn < 6)
       fb_start();
     return;
   }
@@ -756,6 +832,7 @@ static void start(const void *pp, const cJSON *meta) {
   tm_free();
   fb_free();
   itemlist_clear(&G.items);
+  linksIn = 0;
   G.idx = 0;
   G.loading = 1;
   G.loadT0 = app_now();

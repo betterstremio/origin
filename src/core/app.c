@@ -40,6 +40,7 @@
 #include "screens/board.h"
 #include "screens/search.h"
 #include "core/videos.h"
+#include "core/applink.h"
 #include "screens/vidfeed.h"
 #include "screens/login.h"
 #include "screens/splash.h"
@@ -1890,44 +1891,65 @@ void app_back(void) {
   }
   exit_ask();
 }
-/* an addon's link to somewhere else (a stream's externalUrl, a meta link): the app's own pages for stremio:///detail
-   links, a code to open it on the phone for everything else (the TV has no browser of ours) */
+/* an addon's link to somewhere else (a stream's externalUrl, a meta link): the app's own pages for stremio:/// links to
+   a title, a search or a catalogue, a code to open it on the phone for everything else (the TV has no browser of ours)
+ */
 int app_opens_here(const char *url) {
-  return !strncmp(url, "stremio:///detail/", 18);
+  Item it;
+  char q[200];
+  CatalogDef d;
+  return !strncmp(url, "stremio:///", 11) &&
+         (applink_title(url, &it) || applink_search(url, q, sizeof q) || sb_link_catalogue(url, &d, NULL));
+}
+/* a page that is not over the film: the film closes first */
+static void link_page(Scr s, const void *params) {
+  if (player_open())
+    player_close();
+  app_go(s, params, 0);
 }
 void app_open_external(const char *url, const char *name) {
   if (kids_active())
     return;
   if (!url || !*url)
     return;
-  if (app_opens_here(url)) {
-    char t[300];
-    snprintf(t, sizeof t, "%s", url + 18);
-    char *ty = t, *id = strchr(t, '/');
-    if (id) {
-      *id++ = 0;
-      char *vid = strchr(id, '/');
-      if (vid)
-        *vid++ = 0;
-      DetailParams p;
-      memset(&p, 0, sizeof p);
-      snprintf(p.it.type, sizeof p.it.type, "%s", ty);
-      snprintf(p.it.id, sizeof p.it.id, "%s", id);
-      if (vid && *vid) {
-        snprintf(p.it.videoId, sizeof p.it.videoId, "%s", vid);
-        p.openStreams = 1;
-      }
-      if (*ty && *id) {
-        p.it.video = vid_kind(p.it.type, p.it.id, NULL);
-        if (p.it.video && player_open())
-          app_go(SCR_CHAN, &p.it, 0); /* (from the player's own Sources: there on the way back) */
-        else if (p.it.video)
-          videos_open(&p.it);
-        else
-          app_go(SCR_DETAIL, &p, 0);
-        return;
-      }
+  DetailParams p;
+  memset(&p, 0, sizeof p);
+  if (applink_title(url, &p.it)) {
+    p.openStreams = p.it.videoId[0] != 0;
+    p.it.video = vid_kind(p.it.type, p.it.id, NULL);
+    if (p.it.video && player_open())
+      app_go(SCR_CHAN, &p.it, 0); /* (from the player's own Sources: there on the way back) */
+    else if (p.it.video)
+      videos_open(&p.it);
+    else
+      app_go(SCR_DETAIL, &p, 0);
+    return;
+  }
+  char q[200];
+  if (applink_search(url, q, sizeof q)) {
+    link_page(SCR_SEARCH, NULL);
+    search_set_live_only(0);
+    search_set_query(q);
+    search_now();
+    return;
+  }
+  CatParams c;
+  memset(&c, 0, sizeof c);
+  static ColSource src; /* (the page keeps looking at them) */
+  static ColFolder list;
+  if (sb_link_catalogue(url, &c.def, &src)) {
+    snprintf(c.title, sizeof c.title, "%s", c.def.title);
+    if (form_touch()) { /* the grid is a TV's page: a phone's is the one of a collection's tile */
+      memset(&list, 0, sizeof list);
+      snprintf(list.title, sizeof list.title, "%s", c.title);
+      list.src = &src;
+      list.nsrc = 1;
+      const ColFolder *f = &list;
+      link_page(SCR_COL, &f);
+      return;
     }
+    link_page(SCR_CAT, &c);
+    return;
   }
   if (form_touch()) {
     if (!plat_open_url(url))

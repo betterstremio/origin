@@ -2,6 +2,7 @@
 #include <limits.h>
 #include "core/anime_map.h"
 #include "core/stremio.h"
+#include "core/collections.h"
 #include "core/streamid.h"
 #include "core/bgtrailer.h"
 #include "core/audiolang.h"
@@ -22,6 +23,7 @@
 #include "core/best.h"
 #include "core/reltime.h"
 #include "core/videos.h"
+#include "core/applink.h"
 #include "core/upnext.h"
 #include "core/usenet.h"
 #include "core/iptv.h"
@@ -410,6 +412,37 @@ static void ref_def(const CatRef *r, CatalogDef *d) {
   ref_path(r, path, sizeof path);
   def_set(d, title, ctype, path, ex, addon_cat_extra(r->cat, "skip", NULL, NULL, NULL), key);
   d->video = vid_catalogue(js_obj(r->ad, "manifest"), r->cat);
+}
+int sb_link_catalogue(const char *url, CatalogDef *out, ColSource *src) {
+  CatLink l;
+  if (!applink_catalogue(url, &l))
+    return 0;
+  const cJSON *ad, *cat;
+  cJSON_ArrayForEach(ad, sb_addons()) {
+    if (!sb_addon_on(ad) || strcmp(js_str(ad, "transportUrl", ""), l.addon))
+      continue;
+    cJSON_ArrayForEach(cat, js_arr(js_obj(ad, "manifest"), "catalogs")) {
+      if (strcmp(js_str(cat, "type", ""), l.type) || strcmp(js_str(cat, "id", ""), l.id))
+        continue;
+      CatRef r = { .ad = ad, .cat = cat };
+      ref_def(&r, out);
+      if (l.extra[0]) {
+        copy_str(out->extra, sizeof out->extra, l.extra);
+        def_url(out);
+      }
+      if (l.genre[0])
+        snprintf(out->title, sizeof out->title, "%s · %s", js_str(cat, "name", ""), l.genre);
+      if (src) {
+        memset(src, 0, sizeof *src);
+        sb_addon_key(ad, src->addonId, sizeof src->addonId);
+        copy_str(src->type, sizeof src->type, l.type);
+        copy_str(src->catalog, sizeof src->catalog, l.id);
+        copy_str(src->genre, sizeof src->genre, l.genre);
+      }
+      return 1;
+    }
+  }
+  return 0;
 }
 /* ---- what Home shows (Settings > Home rows) -----------------------------------------------------
    A Nuvio account's Home settings rule until the viewer picks "This device"; then, as on every other account, this

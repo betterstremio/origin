@@ -6,7 +6,7 @@
 #include "cJSON.h"
 enum { COL_SQUARE = 0, COL_LANDSCAPE, COL_POSTER };
 enum { COL_ROWS = 0, COL_FOLLOW, COL_TABBED };
-typedef struct {
+typedef struct ColSource {
   char addonId[96], base[256], type[16], catalog[160], genre[64];
 } ColSource;
 typedef struct {
