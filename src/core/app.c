@@ -2792,6 +2792,42 @@ void app_menu_search(void) {
     app_key(K_GREEN, 0, 0);
   }
 }
+int app_menu_tab(int n, const char **word) {
+  for (int i = NAV_HOME; i <= NAV_LIB; i++)
+    if (chipOn(i) && n-- == 0) {
+      *word = chipLabel(i);
+      return i;
+    }
+  return -1;
+}
+void app_menu_go(int tab) {
+  if (app_search_ok() && tab >= NAV_HOME && tab <= NAV_LIB && chipOn(tab))
+    topnav_switch(tab);
+}
+#define MENU_CONTINUE 5
+static int menu_continue(int n, Item *out) {
+  ItemList cw = { 0 };
+  if (n < 0 || n >= MENU_CONTINUE || !sb_signed_in() || kids_active() || profiles_is_open() || !app_splash_done)
+    return 0;
+  lib_cw_items(&cw);
+  int ok = n < cw.n;
+  if (ok)
+    *out = cw.items[n];
+  itemlist_clear(&cw);
+  return ok;
+}
+int app_menu_continue(int n, char *name, int cap) {
+  static Item it;
+  if (!app_search_ok() || !menu_continue(n, &it))
+    return 0;
+  snprintf(name, (size_t)cap, "%s", it.name);
+  return 1;
+}
+void app_menu_resume(int n) {
+  static Item it;
+  if (app_search_ok() && menu_continue(n, &it))
+    app_open_item(&it);
+}
 #endif
 static void key_dispatch(int k, int repeat) {
   if (k == K_OK && repeat) {

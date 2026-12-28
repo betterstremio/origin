@@ -236,7 +236,27 @@ int plat_edit_key(const SDL_KeyboardEvent *e);
 #if SB_MAC_MENU
 /* the Mac's menu bar (mac_ui.m): built once the language is known, kept in that language, and its choices that the app
    itself carries out come back one at a time through plat_menu_poll (0 when there is none) */
-enum { PM_SETTINGS = 1, PM_FULLSCREEN, PM_PASTE, PM_CUT, PM_COPY, PM_SELALL, PM_SEARCH, PM_CLOSE };
+enum {
+  PM_SETTINGS = 1,
+  PM_FULLSCREEN,
+  PM_PASTE,
+  PM_CUT,
+  PM_COPY,
+  PM_SELALL,
+  PM_SEARCH,
+  PM_CLOSE,
+  PM_PLAY,
+  PM_BACKW,
+  PM_FORW,
+  PM_NEXT_EP,
+  PM_PREV_EP,
+  PM_FASTER,
+  PM_SLOWER,
+  PM_MUTE,
+  PM_MINI,
+  PM_TAB = 100, /* ... and up: the bar's tab (app_menu_tab) */
+  PM_CONTINUE = 200 /* ... and up: the title at that place in Continue Watching (app_menu_continue) */
+};
 void plat_menu_init(void);
 int plat_menu_poll(void);
 /* the last scroll came from a trackpad or a Magic Mouse (fine steps), not a wheel's notches. While a film is open the

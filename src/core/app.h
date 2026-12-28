@@ -202,6 +202,14 @@ int app_settings_ok(void); /* the Mac menu's Settings can open now */
 void app_menu_settings(void); /* ... and opens it */
 int app_search_ok(void); /* the Mac menu's Search can open now */
 void app_menu_search(void); /* ... and opens it */
+/* the Mac menu's Go: the tabs that are on the bar now, in its order. The n-th's number for app_menu_go and its word;
+   -1 past the last */
+int app_menu_tab(int n, const char **word);
+void app_menu_go(int tab);
+/* the Dock menu's titles: the n-th of Continue Watching; 0 past the last, in Kids mode and before a profile is chosen
+ */
+int app_menu_continue(int n, char *name, int cap);
+void app_menu_resume(int n); /* its page */
 #endif
 void app_profile_pic(float x, float y, float D, float r); /* the profile in use: its picture, or colour + initial */
 int profpanel_open(void); /* the profile menu out of the picture (screens/profpanel.c); 0 when it cannot open */

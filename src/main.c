@@ -1181,6 +1181,19 @@ int main(int argc, char **argv) {
         app_menu_search();
       else if (pm == PM_CLOSE && player_open()) /* (Command+W: the film; mac_ui.m hides the app when none is open) */
         player_close();
+      else if (pm == PM_NEXT_EP || pm == PM_PREV_EP)
+        player_cast(pm == PM_NEXT_EP ? 5 : 6, 0);
+      else if (pm == PM_PLAY || pm == PM_BACKW || pm == PM_FORW) { /* as the media keys: with a list open too */
+        int k = pm == PM_PLAY ? K_PLAYPAUSE : pm == PM_BACKW ? K_REW : K_FF;
+        player_key(k, 1);
+        player_key(k, 0);
+      } else if (pm > PM_PLAY && pm <= PM_MINI) { /* what the keyboard's letters do over the film */
+        char k[2] = { "     ][mp"[pm - PM_PLAY], 0 };
+        player_desk_text(k);
+      } else if (pm >= PM_CONTINUE)
+        app_menu_resume(pm - PM_CONTINUE);
+      else if (pm >= PM_TAB)
+        app_menu_go(pm - PM_TAB);
     }
 #endif
     if (app_away_take_input_leave())
