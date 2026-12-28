@@ -31,15 +31,17 @@ typedef struct {
 SubSync *subsync_start(const Cue *X, int nx, const SyncLine *R, int nr, double center);
 /* When the file has no text track: another subtitle made for this file as the reference, looked for, downloaded and
    matched on the job's thread (by the file's hash on OpenSubtitles when enabled, then refs: hm / own first, then by how
-   well rel matches the file's name; curUrl, the subtitle being synced, is never its own reference). q: the stream (its
-   hash is worked out when it can be read in ranges). Logged as [sync]. */
+   well rel matches the file's name; curUrl, the subtitle being synced, is never its own reference; listed too, for what
+   is known of it). alone: the app checks by itself: a subtitle made for this file is
+   only moved by one that is so more surely, and one of just any release moves nothing unless a second agrees. */
 typedef struct {
   char url[1024], lang[24], rel[96], from[64];
   int hm, own;
   double fps;
 } SyncRef; /* own: the stream carried it; fps: what it was timed for (0 unknown) */
 SubSync *subsync_start_ref(const Cue *X, int nx, double center, const SubQuery *q, const char *curUrl,
-                           const char *curLang, const SyncRef *refs, int nrefs);
+                           const char *curLang, int alone, const SyncRef *refs, int nrefs);
+void subsync_asked(SubSync *j); /* the viewer asks for the sync the app was making by itself */
 int subsync_stage(SubSync *j); /* 1 while the reference is looked for and read, 0 while matching */
 int subsync_poll(SubSync *j, SyncResult *out); /* 1 once answered (out filled), 0 while it runs */
 void subsync_drop(SubSync *j); /* cancels it if still running; the handle is gone after this */

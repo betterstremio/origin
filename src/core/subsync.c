@@ -25,6 +25,7 @@ typedef struct {
 typedef struct {
   SyncRef r;
   float score;
+  int sure; /* how surely it was made for this file: see sureness */
 } RefCand;
 struct SubSync {
   pthread_mutex_t mu;
@@ -39,6 +40,8 @@ struct SubSync {
   char cur[1024], curLang[24];
   RefCand *c;
   int nc, ccap; /* another subtitle as the reference: what to look for */
+  SyncRef me; /* what the lists say of the subtitle being synced */
+  volatile int alone; /* the check the app makes by itself: nothing moves on a doubtful word */
 };
 static void free_r(SubSync *j) {
   for (int i = 0; i < j->nr; i++)
@@ -725,8 +728,15 @@ static unsigned char *fetch(SubSync *j, const char *url, size_t max, size_t *len
   return s.b;
 }
 static void cand_add(SubSync *j, const SyncRef *r) {
-  if (!r->url[0] || !strcmp(r->url, j->cur))
-    return; /* never the subtitle being synced */
+  if (!r->url[0])
+    return;
+  if (!strcmp(r->url, j->cur)) { /* never the subtitle being synced (but what is known of it counts) */
+    j->me.hm |= r->hm;
+    j->me.own |= r->own;
+    if (!j->me.rel[0])
+      snprintf(j->me.rel, sizeof j->me.rel, "%s", r->rel);
+    return;
+  }
   for (int i = 0; i < j->nc; i++)
     if (!strcmp(j->c[i].r.url, r->url)) {
       j->c[i].r.hm |= r->hm;
@@ -852,6 +862,13 @@ static int rel_kind(const char *name) {
   }
   return k;
 }
+/* how surely a subtitle was made for this very file: 3 found by its hash, 2 carried by the stream (the add-on's word),
+   1 named for its release (nearly all of the name, not only the title and the year; and no other kind of release), 0
+   nothing says so */
+static int sureness(const char *file, const SyncRef *r) {
+  int a = rel_kind(file), b = rel_kind(r->rel);
+  return r->hm ? 3 : r->own ? 2 : name_score(file, r->rel) >= .8f && (!a || !b || a == b) ? 1 : 0;
+}
 /* best first: found by the hash, carried by the stream, a close file name; then any other subtitle of this video (a
    few of them agreeing is as good), the same kind of release as the stream's first, the language of the subtitle being
    synced a little before others (the same words can vote), a release several languages were made for before a lone
@@ -880,6 +897,7 @@ static void rank(SubSync *j) {
                            : 1 + .6f * ns + (vk && rk == vk ? .3f : 0) + (sib ? .1f : 0);
     if (j->curLang[0] && !strcmp(c->r.lang, j->curLang))
       c->score += .2f;
+    c->sure = sureness(j->q.filename, &c->r);
     if (j->q.fps > 0 && c->r.fps > 0)
       c->score += fabs(c->r.fps / j->q.fps - 1) < .002 ? .4f : -.1f;
   } /* timed for the picture's frame rate: first */
@@ -950,7 +968,7 @@ static int same_times(SubSync *j, const Cue *c, int n) {
 /* each reference's answer; several are asked for, and the job decides once one is clearly right or two agree */
 typedef struct {
   double f, d, r, m;
-  int ok, local;
+  int ok, local, made; /* made: from a subtitle of this file, or of its release */
 } RefAns;
 #define REF_TRIES 6
 static int agree(const SubSync *j, const RefAns *a, const RefAns *b) {
@@ -982,6 +1000,17 @@ static void *ref_main(void *arg) {
       by_hash(j);
   }
   rank(j);
+  int mine = sureness(q->filename, &j->me), better = 0;
+  for (int i = 0; i < j->nc; i++)
+    better += j->c[i].score >= 0 && j->c[i].sure > mine;
+  /* no other subtitle knows better: one made for another release would move it */
+  if (j->alone && mine && !better && !j->cancel) {
+    fprintf(stderr, "[sync] this subtitle was made for this file: left as it is\n");
+    r.st = SYNC_OK;
+    r.score = 1;
+    finish(j, r);
+    return NULL;
+  }
   {
     int use = 0;
     for (int i = 0; i < j->nc; i++)
@@ -997,6 +1026,8 @@ static void *ref_main(void *arg) {
     const RefCand *c = &j->c[i];
     if (c->score < 0)
       break;
+    if (j->alone && mine && c->sure <= mine)
+      continue;
     tried++;
     fprintf(stderr, "[sync] reference %d: %s from %s, %s, rank %.2f (%s)\n", tried, c->r.lang[0] ? c->r.lang : "?",
             c->r.from,
@@ -1103,11 +1134,13 @@ static void *ref_main(void *arg) {
       fprintf(stderr, "[sync] nothing clear against reference %d\n", tried);
       continue;
     }
+    a.made = c->sure > 0;
     if (na < REF_TRIES)
       ans[na++] = a;
     fprintf(stderr, "[sync] reference %d says %+.2f s x%.4f (score %.2f, margin %.2f)%s\n", tried, a.d, a.f, a.r, a.m,
             a.ok ? "" : ", not clear alone");
-    if (a.ok && a.r >= .55 && a.m >= .15) {
+    /* (by itself, the app does not take the word of one subtitle of just any release: a second has to agree) */
+    if (a.ok && a.r >= .55 && a.m >= .15 && !(j->alone && !c->sure)) {
       r.st = SYNC_OK;
       r.f = a.f;
       r.d = a.d;
@@ -1135,7 +1168,7 @@ static void *ref_main(void *arg) {
     for (int i = 0; i < na && best >= 0; i++)
       if (ans[i].ok && i != best && !agree(j, &ans[i], &ans[best]))
         clash = 1;
-    if (best >= 0 && !clash) {
+    if (best >= 0 && !clash && !(j->alone && !ans[best].made)) {
       r.st = SYNC_OK;
       r.f = ans[best].f;
       r.d = ans[best].d;
@@ -1158,7 +1191,7 @@ static void *ref_main(void *arg) {
   return NULL;
 }
 SubSync *subsync_start_ref(const Cue *X, int nx, double center, const SubQuery *q, const char *curUrl,
-                           const char *curLang, const SyncRef *refs, int nrefs) {
+                           const char *curLang, int alone, const SyncRef *refs, int nrefs) {
   SubSync *j = job_new(center, REF_BEHIND, REF_AHEAD, nx, R_MAX);
   if (!j)
     return NULL;
@@ -1172,9 +1205,14 @@ SubSync *subsync_start_ref(const Cue *X, int nx, double center, const SubQuery *
     subs_lang_canon(refs[i].lang, r.lang, sizeof r.lang);
     cand_add(j, &r);
   }
+  j->alone = alone;
   j->stage = 1;
   start(j, ref_main);
   return j;
+}
+void subsync_asked(SubSync *j) {
+  if (j)
+    j->alone = 0;
 }
 int subsync_stage(SubSync *j) {
   return j ? j->stage : 0;

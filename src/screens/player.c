@@ -2580,6 +2580,7 @@ static void sync_undo(void) { /* Reset: the lines' own times again */
 static void sync_run(void) {
   if (SY.phase && SY.quiet) {
     SY.quiet = 0;
+    subsync_asked(SY.job);
     snprintf(SY.st, sizeof SY.st, "%s",
              SY.phase == 2 ? (SY.stage ? T("Looking for a matching subtitle…") : T("Syncing…")) : T("Syncing…"));
     refresh_tray(4);
@@ -2622,7 +2623,7 @@ static const char *sync_wait_txt(int stage) {
 /* no text track to match against: every other subtitle listed for this video goes to the job, which keeps those made
    for this file (by hash, carried by the stream, by file name) and asks OpenSubtitles with the file's hash */
 static void sync_by_ref(const char *why) {
-  int cap = P.nExt + P.nAdx, n = 0;
+  int cap = P.nExt + P.nAdx, n = 0, others = 0;
   SyncRef *rs = calloc((size_t)(cap ? cap : 1), sizeof *rs);
   if (!rs) {
     sync_end(T("Couldn’t sync"));
@@ -2633,9 +2634,8 @@ static void sync_by_ref(const char *why) {
     int nl = l == 1 ? P.nExt : P.nAdx;
     for (int i = 0; i < nl; i++) {
       const SubEntry *e = &L[i];
-      if (sub_is(l, e))
-        continue;
-      SyncRef *r = &rs[n++];
+      SyncRef *r = &rs[n++]; /* (the one shown too: it may be this file's own) */
+      others += !sub_is(l, e);
       snprintf(r->url, sizeof r->url, "%s", e->url);
       snprintf(r->lang, sizeof r->lang, "%s", e->lang);
       snprintf(r->rel, sizeof r->rel, "%s", e->rel[0] ? e->rel : e->label);
@@ -2651,11 +2651,11 @@ static void sync_by_ref(const char *why) {
     subs_hash_of(P.url, q.hash, &q.size);
   q.fps = video_fps();
   int canHash = !q.skipOpenSubtitles && (q.hash[0] || q.hashable) && q.type[0] && q.vid[0];
-  fprintf(stderr, "[sync] %s: another subtitle made for this file as the reference (%d listed, hash %s)\n", why, n,
+  fprintf(stderr, "[sync] %s: another subtitle made for this file as the reference (%d listed, hash %s)\n", why, others,
           q.hash[0] ? q.hash
           : canHash ? "to work out"
                     : "unknown");
-  if (!n && !canHash) {
+  if (!others && !canHash) {
     free(rs);
     sync_end(T("Nothing to sync against"));
     return;
@@ -2666,7 +2666,7 @@ static void sync_by_ref(const char *why) {
     sync_end(T("Couldn’t sync"));
     return;
   }
-  SY.job = subsync_start_ref(xs, P.ncues, SY.center, &q, P.curSub + 4, P.pick.list ? P.pick.lang : "", rs, n);
+  SY.job = subsync_start_ref(xs, P.ncues, SY.center, &q, P.curSub + 4, P.pick.list ? P.pick.lang : "", SY.quiet, rs, n);
   free(xs);
   free(rs); /* (it keeps its own copies) */
   if (!SY.job) {
