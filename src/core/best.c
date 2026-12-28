@@ -2417,12 +2417,26 @@ void best_skip(const Stream *s) {
   if (f)
     skip_add(f);
 }
-static int was_skipped(const Stream *s) {
-  unsigned long long h = url_hash(s->url), f = file_key(s);
+static int skipped_lately(unsigned long long h) {
   for (int i = 0; i < nSkipped && i < SKIPPED_MAX; i++)
-    if ((skipped[i] == h || (f && skipped[i] == f)) && app_now() - skippedAt[i] < SKIPPED_SEC)
+    if (skipped[i] == h && app_now() - skippedAt[i] < SKIPPED_SEC)
       return 1;
   return 0;
+}
+void best_skip_link(const Stream *s) {
+  if (!s || !s->url[0])
+    return;
+  unsigned long long f = file_key(s), once = f ^ 0x5bd1e9955bd1e995ull; /* (its first break, kept beside the rest) */
+  if (!f || skipped_lately(once)) {
+    best_skip(s);
+    return;
+  }
+  skip_add(url_hash(s->url));
+  skip_add(once);
+}
+static int was_skipped(const Stream *s) {
+  unsigned long long f = file_key(s);
+  return skipped_lately(url_hash(s->url)) || (f && skipped_lately(f));
 }
 int best_skipped(const Stream *s) {
   return was_skipped(s);

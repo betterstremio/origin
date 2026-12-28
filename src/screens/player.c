@@ -991,6 +991,7 @@ static int one_source(void) { /* a playlist's channel is one address: there is n
    reason, not "No stream suits this TV" */
 static char failSaid[300], failedWhy[300];
 static unsigned failedSess;
+static int had_played(void);
 static void fail(const char *t) {
   if (t != failSaid)
     snprintf(failSaid, sizeof failSaid, "%s", t);
@@ -1001,6 +1002,8 @@ static void fail(const char *t) {
   P.canNext = P.st.url[0] && strcmp(P.type, "other") && !P.isTrailer && !one_source() && !P.downloadKey;
   if (P.canNext && sb_live_play(P.type, P.id, P.vid))
     best_pass(P.vid, &P.st); /* (a channel off the air: left out until it is picked again) */
+  else if (P.canNext && had_played())
+    best_skip_link(&P.st); /* OK asks for a fresh link to the same file first */
   else if (P.canNext)
     best_skip(&P.st); /* OK picks the best of the others */
   int autoGo = P.canNext && autoPick && !P.pictured && autoTries < AUTO_TRIES;
@@ -1319,7 +1322,14 @@ static int resume_sane(double sec) { /* a second a film can be at */
 static struct {
   char id[80], vid[80];
   double at;
+  char url[256];
 } earlyEnd;
+/* this stream's picture has run: in this load, or in the one before it, when it was asked for again as it had ended
+   early (mpv says that of a link that has run out, and only the second load fails) */
+static int had_played(void) {
+  return P.pictured || (earlyEnd.url[0] && !strcmp(earlyEnd.id, P.id) && !strcmp(earlyEnd.vid, P.vid) &&
+                        !strncmp(earlyEnd.url, P.st.url, sizeof earlyEnd.url - 1));
+}
 static double ended_early(void) {
   double d = dur(), at = fmax(video_time(), P.lastPos);
   if (P.isTrailer || !strcmp(P.type, "other") || live_channel() || !resume_sane(at) || d - at < EARLY_END_LEFT_SEC ||
@@ -1330,6 +1340,7 @@ static double ended_early(void) {
   snprintf(earlyEnd.id, sizeof earlyEnd.id, "%s", P.id);
   snprintf(earlyEnd.vid, sizeof earlyEnd.vid, "%s", P.vid);
   earlyEnd.at = at;
+  snprintf(earlyEnd.url, sizeof earlyEnd.url, "%s", P.st.url);
   return at;
 }
 static void save_progress(int push) {
@@ -8264,10 +8275,18 @@ static void channel_again(void) {
   snprintf(vid, sizeof vid, "%s", P.vid);
   play_stream(&again, vid, 0);
 }
-/* after a failure: the best of the other streams, behind the same art (the failed one is left out) */
+static Stream brokeSt; /* the stream that broke while it played */
+static int same_file(const Stream *s) {
+  return s->size == brokeSt.size && !s->p2p == !brokeSt.p2p && !strcmp(s->filename, brokeSt.filename) ? 2 : 0;
+}
+/* after a failure: the best of the other streams, behind the same art (the failed one is left out). One that broke
+   while it played: the same file under a new link first */
 static void try_next(void) {
   char why[sizeof failedWhy];
   snprintf(why, sizeof why, "%s", P.failed ? failSaid : "");
+  int broke = had_played() && P.st.filename[0] && P.st.size > 0;
+  if (broke)
+    brokeSt = P.st;
   fprintf(stderr, "[player] trying the next stream\n");
   P.autoNextAt = 0;
   if (autoPick)
@@ -8278,7 +8297,7 @@ static void try_next(void) {
   failedSess = bestSess;
   snprintf(failedWhy, sizeof failedWhy, "%s", why);
   bestTok = best_choose_ex(P.type, P.vid, best_runtime(P.meta), on_best_status, on_best_done,
-                           (void *)(uintptr_t)bestSess, NULL, kids_active());
+                           (void *)(uintptr_t)bestSess, broke ? same_file : NULL, kids_active());
 }
 /* Next source: the film plays on while the next one is found, then that one plays from the same place (a debrid
    notice clip from the library's place); one that fails before its picture runs leads on to the next by itself */
