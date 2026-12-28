@@ -727,6 +727,7 @@ static void btn_act(int kind) {
     DetailParams p;
     memset(&p, 0, sizeof p);
     p.it = meta_item();
+    revpanel_page_close(); /* (an episode's reviews would lie over the page, and keep the keys) */
     app_go(SCR_SIM, &p, 0);
   } else if (kind == B_LIB) {
     Item it = meta_item();

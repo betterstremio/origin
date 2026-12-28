@@ -298,6 +298,21 @@ int main(void) {
     want("pref res 2160 on a 1080 panel: still 1080p (the panel is the limit)", pickp("picture", "", rs, 3, 2160, 0, 0),
          1);
     tvc = keep;
+    /* a chosen "Stream type" counts with the language ranking too; the default order does not */
+    {
+      Stream two[2] = { rs[0], rs[0] };
+      snprintf(two[0].title, sizeof two[0].title, "Movie 2020 1080p WEB-DL 4 GB English");
+      snprintf(two[1].title, sizeof two[1].title, "Movie 2020 720p WEB-DL 2 GB English");
+      two[0].name[0] = two[1].name[0] = 0;
+      two[0].filename[0] = two[1].filename[0] = 0;
+      two[0].p2p = two[1].p2p = 0;
+      two[0].cache = 0;
+      two[1].cache = STREAM_CACHE_READY;
+      want("language ranking, debrid first: the debrid one", pickp("lang", "", two, 2, 0, 0, 4), 1);
+      want("language ranking, direct first: the direct one", pickp("lang", "", two, 2, 0, 0, 3), 0);
+      want("language ranking, the default types: the resolution", pickp("lang", "", two, 2, 0, 0, 0), 0);
+      want("an order of one's own: only at its place", pickp("custom", "lang,res,direct", two, 2, 0, 0, 4), 0);
+    }
     /* the effective ceiling and the early pick */
     BestOrder so;
     best_order_for("picture", "", &so);

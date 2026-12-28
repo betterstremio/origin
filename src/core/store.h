@@ -62,6 +62,8 @@ int store_scope_replace(const char *scope, const char *key, const cJSON *expecte
    The caller keeps `ud` alive until `done` runs; it may ask again after a retry answer. */
 int store_scope_replace_later(const char *scope, const char *key, const cJSON *expected, const cJSON *replacement,
                               int delayMs, StoreScopeDone done, void *ud);
+/* before a switch changes: how it was while all profiles shared it, for the ones whose file is older than that */
+void store_scope_note(const char *k);
 void store_scope_swap(const char *from, const char *to, const char *const *keys, int n);
 void store_scope_forget(const char *prefix); /* removes every acct/ file starting with prefix */
 /* Removes key from the state and from the copies of the same data kept in acct/ (what start-up can restore from),

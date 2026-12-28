@@ -533,6 +533,38 @@ static void seen_per_profile(const char *base) {
   store_scope_swap("nv-x-p1", "nv-x-p3", KG, 2);
   CHECK(!store_get("adOn_films", NULL) && !store_get("adOn_sports", NULL) && !store_get("heroSource", NULL),
         "a profile with every addon on stays so");
+  /* a choice that became each profile's own after the others: a file without it leaves the one in use */
+  put(d, "acct/nv-x-p4.json", "{\"lib\":{},\"seen\":{\"showsTab\":\"true\"}}");
+  store_set("recsPaused", "true");
+  store_scope_swap("nv-x-p3", "nv-x-p4", KG, 2);
+  CHECK(!strcmp(store_get("recsPaused", ""), "true"), "the history stays paused");
+  store_remove("recsPaused");
+  store_scope_swap("nv-x-p4", "nv-x-p3", KG, 2);
+  CHECK(!strcmp(store_get("recsPaused", ""), "true"), "paused where it was");
+  store_scope_swap("nv-x-p3", "nv-x-p4", KG, 2);
+  CHECK(strcmp(store_get("recsPaused", "false"), "true"), "and not in the profile that switched it off");
+  /* paused in one profile since the switch is each one's own: an older file keeps what the device had before */
+  store_set("recsPaused", "false");
+  store_scope_note("recsPaused");
+  store_set("recsPaused", "true");
+  store_scope_note("recsPaused"); /* (only the first time counts) */
+  put(d, "acct/nv-x-p6.json", "{\"lib\":{},\"seen\":{\"showsTab\":\"true\"}}");
+  store_scope_swap("nv-x-p4", "nv-x-p6", KG, 2);
+  CHECK(!strcmp(store_get("recsPaused", ""), "false"), "another profile's pause does not reach an older file");
+  store_scope_swap("nv-x-p6", "nv-x-p4", KG, 2);
+  CHECK(!strcmp(store_get("recsPaused", ""), "true"), "and stays where it was set");
+  store_set("recsPaused", "false");
+  store_remove("recsPausedWas");
+  /* paused in one profile, then another one opened here for the first time */
+  store_scope_swap("nv-x-p4", "nv-x-p3", KG, 2);
+  store_set("adOn_films", "off");
+  store_scope_swap("nv-x-p3", "nv-x-p5", KG, 2);
+  CHECK(!store_get("recsPaused", NULL) && !strcmp(store_get("adOn_films", ""), "off"),
+        "a new profile's history is not paused; the addons' switches are the ones in use");
+  store_scope_swap("nv-x-p5", "nv-x-p3", KG, 2);
+  CHECK(!strcmp(store_get("recsPaused", ""), "true"), "still paused where it was");
+  store_scope_swap("nv-x-p3", "stremio", KG, 2);
+  CHECK(!strcmp(store_get("recsPaused", ""), "true"), "and it stays paused from one account to another");
 }
 static const char *const K[] = { "lib", "addons", "nvLastSync" };
 int main(int argc, char **argv) {

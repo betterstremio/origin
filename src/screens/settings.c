@@ -955,8 +955,9 @@ static int addon_opts(void) {
         snprintf(ds + L, sizeof ds - L, "%s%s", L ? "   " : "", T("Adult content"));
       } /* the manifest's own warning */
       snprintf(s->ds, sizeof s->ds, "%s",
-               sb_addon_on(a)
-                   ? ds
+               sb_addon_on(a) ? ds
+               : prof_count() > 1
+                   ? T("Off in this profile, on this device")
                    : FORM_SAYS(T("Off on this TV only"), T("Off on this computer only"), T("Off on this device only")));
     }
   return n;
@@ -1049,8 +1050,9 @@ static int recs_opts(void) {
                                   : "Cinematic: a billboard and cards that open, as on Netflix",
           HLAY, (int)(sizeof HLAY / sizeof HLAY[0]), "cinematic");
     if (strcmp(hl, "classic") && strcmp(hl, "combined"))
-      set_s(&recsS[n++], "cardDelay", "Card opens after", "How long a card waits once you stop on it", CDLY,
-            (int)(sizeof CDLY / sizeof CDLY[0]), "250");
+      set_s(&recsS[n++], "cardDelay", "Trailer in the card waits",
+            "How much longer you stay on a card before its trailer plays", CDLY, (int)(sizeof CDLY / sizeof CDLY[0]),
+            "250");
   }
   hero_opts(&recsS[n], &n);
   {
@@ -1421,6 +1423,8 @@ static const char *ord_key_of(int mode) {
 }
 static void close_pick(void);
 static void play_layout(void);
+static const char WAIT_DS[] = "Choose after every addon has answered, so a slower one can still win. Off starts as "
+                              "soon as a stream that suits is in. Waits 12 seconds at most";
 static int rank_custom(void) {
   return !strcmp(store_get("autoBestRank", "picture"), "custom");
 }
@@ -1738,6 +1742,10 @@ static int rank_refresh(void) {
   rank_set(&prefBase[PB_BEST], a, b);
   snprintf(a, sizeof a, "%s", orig ? T("No stream in the original language") : T1("No stream in {lang}", "lang", nm));
   rank_set(&autoBase[AB_NOLANG], a, "");
+  BestOrder own;
+  best_order_load(&own);
+  snprintf(autoBase[AB_WAIT].ds, sizeof autoBase[AB_WAIT].ds, "%s", /* (the order needs every answer: core/best.c) */
+           !best_order_early(&own) ? "With your own ranking, Play always waits for all of them" : WAIT_DS);
   /* the live summary under Pick */
   const char *rk = store_get("autoBestRank", "picture");
   int list = !strcmp(store_get("autoBestNoLang", "play"), "list"), lw = rank_lang_wanted();
@@ -2055,15 +2063,14 @@ static void build(void) {
   set_s(&pipAutoBase, "pipAuto", "Picture in Picture",
         "When you leave the app, the film goes on in a small window over the other apps", OO, 2, "false");
 #endif
-  set_s(&playBase[3], "bgTrailer", "Background trailers", "A trailer plays in the focused card after a few seconds", OO,
-        2, bgt_default_on());
+  set_s(&playBase[3], "bgTrailer", "Background trailers",
+        form_touch() ? "Hold a poster: its trailer plays in the card"
+                     : "A trailer plays in the focused card after a few seconds",
+        OO, 2, bgt_default_on());
   set_s(&autoBase[AB_ON], "autoBest", "Play automatically", "", OO, 2, SB_BEST_ON_BY_DEFAULT ? "true" : "false");
   set_s(&autoBase[AB_MODE], "autoBestMode", "Pick", BEST_FIRST_DS, BESTM, 2, "best");
   autoBase[AB_MODE].sub = 1; /* (right under the best stream's switch while it is on: play_layout) */
-  set_s(&autoBase[AB_WAIT], "autoBestWait", "Wait for all addons",
-        "Choose after every addon has answered, so a slower one can still win. Off starts as soon as a stream that "
-        "suits is in. Waits 12 seconds at most",
-        OO, 2, "false");
+  set_s(&autoBase[AB_WAIT], "autoBestWait", "Wait for all addons", WAIT_DS, OO, 2, "false");
   autoBase[AB_WAIT].sub = 1;
   set_s(&autoBase[AB_NOLANG], "autoBestNoLang", "No stream in the language", "", NOLANGM, 2, "play");
   autoBase[AB_NOLANG].sub = 1;
@@ -2864,6 +2871,7 @@ static void set_val(Setting *o, const char *v, int dir) {
     toast(partyapp_unavailable(), 4000, NULL);
     return;
   }
+  store_scope_note(o->k);
   store_set(o->k, v);
   if (!strcmp(o->k, "partyOn")) {
     if (!partyapp_enabled())
@@ -2966,7 +2974,9 @@ static int keep_ds(const Setting *o) {
          !strcmp(o->k, "autoBestMode") || !strcmp(o->k, "autoBestWait") || !strcmp(o->k, "__bestLang") ||
          !strcmp(o->k, "autoBestOrder") || !strcmp(o->k, "autoAddonOrder") || !strcmp(o->k, "prefRes") ||
          !strcmp(o->k, "prefQuality") || !strcmp(o->k, "prefStreamType") || !strcmp(o->k, "bgPreview") ||
-         !strcmp(o->k, "__tmdbKey") || !strncmp(o->k, "__tmdb", 6) ||
+         (!strcmp(o->k, "liveTab") && !app_disc_tab_on(5)) || (!strcmp(o->k, "videosTab") && !app_disc_tab_on(6)) ||
+         (!strcmp(o->k, "__lanStream") && *store_get("lanStream", "")) || !strcmp(o->k, "__tmdbKey") ||
+         !strncmp(o->k, "__tmdb", 6) ||
          (!strcmp(o->k, "homeLayout") && !strcmp(store_get("homeLayout", "cinematic"), "combined"));
 } /* (bgPreview: its warning about rate limits has to be read; the TMDB key: how to add it; the combined Home: its name
      does not say what it does) */
@@ -4016,7 +4026,7 @@ static int key(int k) {
     nudge_start(&S.nudge, k);
   else if ((k == K_LEFT || k == K_RIGHT) && op && !op->action &&
            op->nopts > 0) { /* flick through the values: applied at once */
-    if (!strcmp(op->k, "uiLang") || is_track_language(op) || is_font_row(op)) {
+    if (!strcmp(op->k, "uiLang") || !strncmp(op->k, "recsLang", 8) || is_track_language(op) || is_font_row(op)) {
       open_pick();
       return 1;
     } /* language preferences use the full picker */
@@ -5649,7 +5659,7 @@ static void draw(void) {
       ks[n].k = K_BACK;
       ks[n].k2 = 0;
       ks[n++].l = ordLift >= 0 ? T("Drop here") : T("Back");
-    } else if (pick_setting() == &tickPicker) {
+    } else if (pick_setting() == &tickPicker || is_ticks(pick_setting()) || is_lang_filter(pick_setting())) {
       ks[n].k = K_OK;
       ks[n].k2 = 0;
       ks[n++].l = T("Change");

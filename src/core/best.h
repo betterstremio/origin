@@ -99,6 +99,7 @@ typedef struct {
   int res;
   unsigned qmask;
   int stype;
+  int byLang; /* the language ranking: a chosen "Stream type" comes before the resolution, as in the picture's */
 } BestOrder;
 enum { BEST_K_DEBRID, BEST_K_DIRECT, BEST_K_P2P };
 /* the kind of a stream: a debrid link (cached, or the addon says so; delivered over HTTPS), any other direct http(s)
@@ -148,6 +149,7 @@ int best_crit_count(void);
 const char *best_crit_id(int crit);
 void best_order_format(const BestOrder *o, char *out, size_t cap);
 void best_order_for(const char *rank, const char *list, BestOrder *o);
+int best_order_early(const BestOrder *o); /* Play may start before every addon has answered */
 void best_order_load(BestOrder *o); /* reads the store (the pure test build: the one best_set_order gave) */
 void best_set_order(const BestOrder *o); /* the order best_pick_l uses in the pure test build (NULL: picture) */
 /* the pick under an order given (best_pick_l uses the current setting); ties keep list order */

@@ -1091,7 +1091,7 @@ static int rate(const Stream *s, const TvCaps *c, double mbps, double dur, BestR
       snprintf(parts[np++], 48, "%s", T1("{n} seeds", "n", n));
     }
   } else
-    snprintf(parts[np++], 48, "%s", T("Direct"));
+    snprintf(parts[np++], 48, "%s", best_stream_kind(s) == BEST_K_DEBRID ? T("Debrid") : T("Direct"));
   size_t k = 0;
   o->sum[0] = 0;
   for (int i = 0; i < np; i++)
@@ -1218,6 +1218,7 @@ void best_order_parse(const char *list, BestOrder *o) {
 void best_order_for(const char *rank, const char *list, BestOrder *o) {
   if (rank && !strcmp(rank, "lang")) {
     best_order_parse("lang,res,quality,size,direct,addon", o);
+    o->byLang = 1;
   } else if (rank && !strcmp(rank, "custom")) {
     best_order_parse(list, o);
   } else {
@@ -1291,7 +1292,7 @@ static int better_ord(const BestRate *candidate, const BestRate *best, const Bes
   if (!langFirst && fits != bestFits)
     return fits;
   if (!langFirst) {
-    int pd = pref_cmp(candidate, best, ord, 0);
+    int pd = pref_cmp(candidate, best, ord, ord->byLang);
     if (pd)
       return pd > 0;
   }
@@ -1311,7 +1312,7 @@ static int better_ord(const BestRate *candidate, const BestRate *best, const Bes
     if (i == 0 && langFirst) {
       if (fits != bestFits)
         return fits;
-      int pd = pref_cmp(candidate, best, ord, 0);
+      int pd = pref_cmp(candidate, best, ord, ord->byLang);
       if (pd)
         return pd > 0;
     }
@@ -2485,7 +2486,7 @@ static int first_usable_and_fresh(const Stream *s) {
 /* An early pick (best_pick_is_ideal: the panel's resolution, the wanted language, a direct stream) can hardly be
    bettered only for the presets: the web app's score and the language preset. A custom order (the addon criterion
    included) always waits for every addon or the timeout */
-static int order_allows_early(const BestOrder *o) {
+int best_order_early(const BestOrder *o) {
   if (o->picture || !o->n)
     return 1;
   BestOrder lang;
@@ -2608,7 +2609,7 @@ static void decide(int force) {
     r = F.rank;
     b = r.s;
     if (early) {
-      if (!F.durKnown || !ideal_ord(&r, c, mbps, &F.langs, &F.ord) || !order_allows_early(&F.ord))
+      if (!F.durKnown || !ideal_ord(&r, c, mbps, &F.langs, &F.ord) || !best_order_early(&F.ord))
         return;
       fprintf(stderr, "[best] early pick after %.1f s, %d streams so far\n", el, F.n);
     }
@@ -2765,7 +2766,9 @@ unsigned best_choose_ex(const char *type, const char *vid, int durMin, BestStatu
   F.first = best_first_on();
   F.waitAll = best_wait_all();
   best_order_load(&F.ord);
-  F.noLangList = !playAnyLanguage && !strcmp(store_get("autoBestNoLang", "play"), "list");
+  /* (the row is there while the ranking looks at the language: with the picture first the choice does not count) */
+  F.noLangList = !playAnyLanguage && strcmp(store_get("autoBestRank", "picture"), "picture") &&
+                 !strcmp(store_get("autoBestNoLang", "play"), "list");
   F.tok = ++tokN;
   F.on = 1;
   F.wait = -1;
