@@ -174,6 +174,7 @@ static void load(void) {
     it->video = vid_kind(type, it->id, js_str(x, "posterShape", NULL));
     snprintf(it->type, sizeof it->type, "%s",
              it->video || sb_type_channel(type) || !strcmp(type, "series") ? type : "movie");
+    it->crop = sb_shape_crop(it, js_str(x, "posterShape", NULL));
     snprintf(it->name, sizeof it->name, "%s", js_str(x, "name", ""));
     snprintf(it->poster, sizeof it->poster, "%s", js_str(x, "poster", ""));
     snprintf(it->background, sizeof it->background, "%s", js_str(x, "background", ""));

@@ -20,6 +20,7 @@ typedef struct {
                       cannot be played: videoId stays the finished episode's */
   int ep, anime;
   int video; /* a video site's (core/videos.h): VID_VIDEO or VID_CHANNEL; 0 anything else */
+  int crop; /* its poster is a wide or a square picture: cut to an upright card, never squeezed into it */
   char epName[256]; /* an episode card on a title page: its menu offers the streams */
 } Item;
 typedef struct {
@@ -184,6 +185,7 @@ const char *sb_poster_of(const Item *it, char *buf, size_t cap);
    live (no progress kept, Channel + and -, sources to choose from) is a "tv" one, or a "channel" played as itself */
 int sb_type_channel(const char *type);
 int sb_live_play(const char *type, const char *id, const char *vid); /* vid: the video playing (empty: id itself) */
+int sb_shape_crop(const Item *it, const char *shape); /* (Item.crop, from a posterShape) */
 int sb_is_channel(const Item *it); /* a channel's card: sb_type_channel, or a video site's channel */
 const char *sb_bg_small(const Item *it, char *buf, size_t cap);
 const char *sb_bg_mid(const Item *it, char *buf, size_t cap);
