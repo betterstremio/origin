@@ -247,7 +247,7 @@ void best_audio_of(const char *label, char *out, size_t cap) {
   const char *au = "";
   if (strstr(s, "truehd"))
     au = "TrueHD";
-  else if (dts_then(s, "x", 1))
+  else if (dts_then(s, "x", 1) || has_word(s, "dts:x"))
     au = "DTS:X";
   else if (dts_hd_ma(s) || dts_then(s, "ma", 1))
     au = "DTS-HD MA";

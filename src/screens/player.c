@@ -22,6 +22,7 @@
 #include "screens/streams.h"
 #include "screens/saver.h"
 #include "core/app.h"
+#include "core/audfmt.h"
 #include "core/audmap.h"
 #include "core/history.h"
 #include "core/keys.h"
@@ -155,21 +156,6 @@ static int has_word(const char *s, const char *w) {
   }
   return 0;
 }
-static const char *res_of(const char *label) {
-  char s[640];
-  lower(label, s, sizeof s);
-  if (strstr(s, "2160p") || has_word(s, "4k") || has_word(s, "uhd"))
-    return "4K";
-  if (strstr(s, "1440p") || has_word(s, "2k"))
-    return "1440p";
-  if (strstr(s, "1080p") || has_word(s, "fhd"))
-    return "1080p";
-  if (strstr(s, "720p"))
-    return "720p";
-  if (strstr(s, "576p") || strstr(s, "480p") || has_word(s, "sd"))
-    return "SD";
-  return "";
-}
 static const char *res_of_video(int w, int h) {
   if (!w || !h)
     return "";
@@ -182,74 +168,6 @@ static const char *res_of_video(int w, int h) {
   if (w >= 1150 || h >= 650)
     return "720p";
   return "SD";
-}
-static void hdr_of(const char *label, char *out, size_t cap) {
-  char s[640];
-  lower(label, s, sizeof s);
-  for (char *c = s; *c; c++)
-    if (*c == '.' || *c == '_')
-      *c = ' ';
-  int dv = has_word(s, "dv") || has_word(s, "dovi") || strstr(s, "dolby vision");
-  out[0] = 0;
-  if (dv)
-    snprintf(out, cap, "DV");
-  const char *h = strstr(s, "hdr10+") || strstr(s, "hdr10 plus") || has_word(s, "hdr10p") ? "HDR10+"
-                  : has_word(s, "hdr10")                                                  ? "HDR10"
-                  : (has_word(s, "hdr") && !dv)                                           ? "HDR"
-                  : has_word(s, "hlg")                                                    ? "HLG"
-                                                                                          : "";
-  if (*h) {
-    size_t l = strlen(out);
-    snprintf(out + l, cap - l, "%s%s", l ? " · " : "", h);
-  }
-}
-static void audio_of(const char *label, char *out, size_t cap) {
-  char s[640];
-  lower(label, s, sizeof s);
-  for (char *c = s; *c; c++)
-    if (*c == '.' || *c == '_')
-      *c = ' ';
-  const char *au = "";
-  if (strstr(s, "truehd"))
-    au = "TrueHD";
-  else if (strstr(s, "dts-x") || strstr(s, "dts x") || strstr(s, "dtsx"))
-    au = "DTS:X";
-  else if (strstr(s, "dts-hd ma") || strstr(s, "dts-hd-ma") || strstr(s, "dts hd ma") || strstr(s, "dts-ma") ||
-           strstr(s, "dtshd ma"))
-    au = "DTS-HD MA";
-  else if (strstr(s, "dts-hd") || strstr(s, "dts hd") || strstr(s, "dtshd"))
-    au = "DTS-HD";
-  else if (has_word(s, "dts"))
-    au = "DTS";
-  else if (has_word(s, "ddp") || strstr(s, "dd+") || strstr(s, "e-ac-3") || strstr(s, "e-ac3") || strstr(s, "eac3") ||
-           strstr(s, "dolby digital plus"))
-    au = "EAC3";
-  else if (has_word(s, "dd") || strstr(s, "ac-3") || has_word(s, "ac3") || strstr(s, "dolby digital"))
-    au = "AC3";
-  else if (has_word(s, "aac") || strstr(s, "aac2"))
-    au = "AAC";
-  else if (has_word(s, "opus"))
-    au = "Opus";
-  else if (has_word(s, "flac"))
-    au = "FLAC";
-  else if (has_word(s, "mp3"))
-    au = "MP3";
-  char ch[8] = "";
-  for (const char *p = s; *p; p++)
-    if (p[0] >= '1' && p[0] <= '9' && (p[1] == '.' || p[1] == ' ') && (p[2] == '0' || p[2] == '1') &&
-        !isdigit((unsigned char)p[3]) && (p == s || (!isdigit((unsigned char)p[-1]) && p[-1] != '.'))) {
-      snprintf(ch, sizeof ch, "%c.%c", p[0], p[2]);
-      break;
-    }
-  int atmos = strstr(s, "atmos") != NULL;
-  if (*au && atmos)
-    snprintf(out, cap, "%s Atmos%s%s", au, ch[0] ? " " : "", ch);
-  else if (!*au && atmos)
-    snprintf(out, cap, "Atmos");
-  else if (*au)
-    snprintf(out, cap, "%s%s%s", au, ch[0] ? " " : "", ch);
-  else
-    out[0] = 0;
 }
 static void fmt_time(double s, char *out, size_t cap) {
   int t = s < 0 ? 0 : (int)s, h = t / 3600, m = (t % 3600) / 60, x = t % 60;
@@ -7611,7 +7529,7 @@ static void start_video(void) {
     pl_load_resume(P.url);
   build_btns();
   apply_aspect();
-  P.res = res_of(P.sname);
+  P.res = best_res_of(P.sname);
   if (!P.downloadKey && (episodic() || (strcmp(P.type, "movie") && strcmp(P.type, "other") && strcmp(P.vid, P.id))) &&
       !P.isTrailer && (!P.next.has || !P.videos)) {
     ask_meta();
@@ -8866,48 +8784,57 @@ static void chips_in(void) {
     P.chip[i].xAt = 0;
   }
 }
+/* the format and the channels of the sound that plays; rel: what the release's name says of it (all there is for a live
+   channel, or before the tracks are known) */
+static void info_sound(const AudioTracks *a, int id, const char *rel, char *fmt, size_t cap, char *chs, size_t ccap) {
+  AudSound t[AUDIO_MAX];
+  int n = live_channel() ? 0 : a->nFile ? a->nFile : a->nNative, cur = -1;
+  for (int i = 0; i < n; i++) {
+    const VidTrack *v = !a->nFile ? &a->native[i] : a->map[i] >= 0 ? &a->native[a->map[i]] : NULL;
+    t[i].codec = a->nFile ? a->file[i].codec : v->codec;
+    t[i].channels = a->nFile ? a->file[i].channels : v->channels;
+    best_audio_of(a->nFile ? a->file[i].name : v->name, t[i].words, sizeof t[i].words);
+    t[i].atmos = v && strstr(v->name, "Atmos");
+    if (a->nFile ? id == FILE_AUDIO_ID + i : id == v->idx)
+      cur = i;
+  }
+  audfmt_row(t, n, cur, rel, fmt, cap, chs, ccap);
+}
 static void info_update(void) {
   if (P.isTrailer) {
     P.nchip = 0;
     return;
   }
   char key[256];
-  snprintf(key, sizeof key, "%s|%d|%d%s|%s|%s|%d", P.res ? P.res : "", P.curAud, P.pick.list, P.pick.addon, P.curSub,
-           P.sizeTxt, P.nEmb);
+  snprintf(key, sizeof key, "%s|%d %d %d|%d%s|%s|%s|%d", P.res ? P.res : "", audio_native_current(), P.audioNativeCount,
+           P.dts.conv ? P.dts.convOrd : -1, P.pick.list, P.pick.addon, P.curSub, P.sizeTxt, P.nEmb);
   if (!strcmp(key, P.infoKey))
     return;
   int first = !P.infoKey[0];
   snprintf(P.infoKey, sizeof P.infoKey, "%s", key);
   char hdr[32], au[48];
-  hdr_of(P.sname, hdr, sizeof hdr);
-  audio_of(P.sname, au, sizeof au);
-  char codec[48];
-  snprintf(codec, sizeof codec, "%s", au);
-  char *sp = strrchr(codec, ' '), chs[8] = "";
-  if (sp && sp[1] >= '0' && sp[1] <= '9' && sp[2] == '.') {
-    snprintf(chs, sizeof chs, "%s", sp + 1);
-    *sp = 0;
-  }
+  best_hdr_of(P.sname, hdr, sizeof hdr);
+  best_audio_of(P.sname, au, sizeof au);
+  AudioTracks tracks;
+  audio_read(&tracks);
+  int audId = audio_selected_id(&tracks);
+  char codec[64], chs[8];
+  info_sound(&tracks, audId, au, codec, sizeof codec, chs, sizeof chs);
   char fmt[96];
   snprintf(fmt, sizeof fmt, "%s%s%s%s", !strncmp(hdr, "DV", 2) ? "Dolby Vision" : hdr,
            !strncmp(hdr, "DV", 2) ? hdr + 2 : "", hdr[0] && codec[0] ? " · " : "",
            codec); /* the page's "  ·  " collapses to one space each side */
   char aud[96] = "";
-  {
-    AudioTracks tracks;
-    audio_read(&tracks);
-    int id = audio_selected_id(&tracks);
-    if (id >= FILE_AUDIO_ID && id - FILE_AUDIO_ID < tracks.nFile) {
-      const MkvAudio *track = &tracks.file[id - FILE_AUDIO_ID];
-      const char *ln = lang_name(track->lang);
-      snprintf(aud, sizeof aud, "%s", *ln ? ln : track->lang);
-    } else if (!tracks.nFile) {
-      for (int i = 0; i < tracks.nNative; i++)
-        if (tracks.native[i].idx == id) {
-          const char *ln = lang_name(tracks.native[i].lang);
-          snprintf(aud, sizeof aud, "%s", *ln ? ln : tracks.native[i].name);
-        }
-    }
+  if (audId >= FILE_AUDIO_ID && audId - FILE_AUDIO_ID < tracks.nFile) {
+    const MkvAudio *track = &tracks.file[audId - FILE_AUDIO_ID];
+    const char *ln = lang_name(track->lang);
+    snprintf(aud, sizeof aud, "%s", *ln ? ln : track->lang);
+  } else if (!tracks.nFile) {
+    for (int i = 0; i < tracks.nNative; i++)
+      if (tracks.native[i].idx == audId) {
+        const char *ln = lang_name(tracks.native[i].lang);
+        snprintf(aud, sizeof aud, "%s", *ln ? ln : tracks.native[i].name);
+      }
   }
   if (chs[0]) {
     size_t l = strlen(aud);
