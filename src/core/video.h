@@ -39,6 +39,16 @@ static inline double video_live_from(void) {
 }
 #endif
 VidState video_state(void);
+/* VID_ENDED, but not at the film's end: the stream's server went away and the player had nothing more. *at: the place
+   to go on from, the one a jump asked for when that is what could not be fetched. (Other platforms report an error) */
+#if SB_CUT_OFF
+int video_cut_off(double *at);
+#else
+static inline int video_cut_off(double *at) {
+  (void)at;
+  return 0;
+}
+#endif
 const char *video_error(void);
 int video_live(void); /* 1 once a first frame has been shown */
 int video_has_media(void); /* the TV has taken the stream (its media handle exists) */
