@@ -1534,12 +1534,12 @@ static void tm_load(void) {
             : P.tm.s.kind == TM_SUB_EMBEDDED ? "in the file"
                                              : "from an add-on");
 }
-static void tm_note_audio(const char *lang, const char *name) {
+static void tm_note_audio(TmCand track) {
   const char *k = tm_key_now();
   cJSON *r;
   if (!k || !(r = store_branch("trackMem", 0)))
     return;
-  tm_put_audio(r, k, lang, name);
+  tm_put_audio(r, k, &track);
   store_set_node("trackMem", r); /* (changed in place: marks the store for writing) */
 }
 static void tm_note_sub(const TmPick *p) {
@@ -1915,13 +1915,21 @@ static void set_emb_sub(int n, int mode) {
   }
   refresh_tray(4);
 }
+/* a subtitle in the file as the series' memory tells it */
+static TmCand emb_cand(int i) {
+  const VidTrack *t = &P.emb[i];
+  TmCand c = { t->lang, t->name, NULL, t->forced, NULL, 0, 1 };
+  for (int k = 0; k < i; k++)
+    c.place += !strcasecmp(P.emb[k].lang, t->lang);
+  return c;
+}
 /* the viewer's choice of a track in the file (the tray, or a phone): kept for the series. Not in set_emb_sub, which
    also draws again the subtitle already chosen (a repair) and must not count as a choice */
 static void choose_emb_sub(int n) {
   set_emb_sub(n, SUB_MANUAL);
   for (int i = 0; i < P.nEmb; i++)
     if (P.emb[i].idx == n) {
-      TmPick t = { .kind = TM_SUB_EMBEDDED, .forced = P.emb[i].forced };
+      TmPick t = { .kind = TM_SUB_EMBEDDED, .forced = P.emb[i].forced, .place = emb_cand(i).place };
       snprintf(t.lang, sizeof t.lang, "%s", P.emb[i].lang);
       snprintf(t.label, sizeof t.label, "%s", P.emb[i].name);
       tm_note_sub(&t);
@@ -2167,7 +2175,7 @@ static int tm_auto_sub(void) {
   if (w->kind == TM_SUB_EMBEDDED) {
     TmCand c[EMB_MAX];
     for (int i = 0; i < P.nEmb; i++)
-      c[i] = (TmCand){ P.emb[i].lang, P.emb[i].name, NULL, P.emb[i].forced };
+      c[i] = emb_cand(i);
     int k = tm_pick(w, c, P.nEmb);
     if (k >= 0) {
       fprintf(stderr, "[subs] auto: embedded/%s, as remembered for this series\n", P.emb[k].lang);
@@ -3123,17 +3131,32 @@ static int want_order(const char *out[4]) {
   }
   return n;
 }
+/* a sound as the series' memory tells it, of the file's list and of the player's */
+static TmCand file_cand(const AudioTracks *a, int i) {
+  const MkvAudio *t = &a->file[i];
+  TmCand c = { t->lang, t->name, NULL, 0, aud_codec_name(t->codec), t->channels, 1 };
+  for (int k = 0; k < i; k++)
+    c.place += !strcasecmp(a->file[k].lang, t->lang);
+  return c;
+}
+static TmCand player_cand(const VidTrack *all, int i) {
+  const VidTrack *t = &all[i];
+  TmCand c = { t->lang, t->name, NULL, t->forced, aud_codec_name(t->codec), t->channels, 1 };
+  for (int k = 0; k < i; k++)
+    c.place += !strcasecmp(all[k].lang, t->lang);
+  return c;
+}
 /* how much a track is wanted, for every place that picks one: this series' own track (its language, its label among
    those) above everything, then the app's languages in their order (a language always above the file's own default
    flag, def), then the flag alone; 0 when none of those, -1 for a commentary or a description of the picture. The order
    of the app's languages is never changed by what a series remembers: a track of neither stays where it was */
-static int audio_rank(const char *const *want, int nw, const char *lang, const char *name, int def) {
+static int audio_rank(const char *const *want, int nw, TmCand track, int def) {
   tm_load();
-  const TmCand candidate = { lang, name, NULL, 0 };
-  int own = P.tm.aOn ? tm_match_score(&P.tm.a, &candidate) : 0;
+  const char *lang = track.lang;
+  int own = P.tm.aOn ? tm_match_score(&P.tm.a, &track) : 0;
   if (own)
     return 10 + 2 * (own - 1) + def;
-  if (track_is_comment(name))
+  if (track_is_comment(track.label))
     return -1; /* (below every other track, flagged as the default or not) */
   for (int k = 0; k < nw; k++)
     if (lang_match(lang, want[k]))
@@ -3145,7 +3168,7 @@ static int audio_file_default(const AudioTracks *a) {
   int nw = want_order(want);
   int pick = 0, score = -1;
   for (int i = 0; i < a->nFile; i++) {
-    int rank = audio_rank(want, nw, a->file[i].lang, a->file[i].name, a->file[i].def);
+    int rank = audio_rank(want, nw, file_cand(a, i), a->file[i].def);
     if (rank > score) {
       score = rank;
       pick = i;
@@ -3216,7 +3239,7 @@ static void auto_audio(void) {
   VidTrack ts[AUDIO_MAX];
   int n = video_audio_tracks(ts, AUDIO_MAX), best = -1, score = 0;
   for (int i = 0; i < n; i++) {
-    int rank = audio_rank(want, nw, ts[i].lang, ts[i].name, 0);
+    int rank = audio_rank(want, nw, player_cand(ts, i), 0);
     if (!rank && nw && SB_WINDOWED && lang_match(ts[i].lang, "eng"))
       rank = 1; /* (below every wanted language) */
     if (rank > score) {
@@ -3451,7 +3474,7 @@ static int audio_native_playable(const AudioTracks *a) {
   for (int i = 0; i < a->nNative; i++) {
     if (!a->native[i].codec[0] || aud_kind(a->native[i].codec))
       continue; /* (a track without its codec named may be the DTS one) */
-    int rank = audio_rank(want, nw, a->native[i].lang, a->native[i].name, 0);
+    int rank = audio_rank(want, nw, player_cand(a->native, i), 0);
     if (rank > score) {
       score = rank;
       pick = a->native[i].idx;
@@ -3466,7 +3489,7 @@ static int audio_file_playable(const AudioTracks *a) {
   for (int i = 0; i < a->nFile; i++) {
     if (aud_kind(a->file[i].codec) || a->map[i] < 0)
       continue;
-    int rank = audio_rank(want, nw, a->file[i].lang, a->file[i].name, a->file[i].def);
+    int rank = audio_rank(want, nw, file_cand(a, i), a->file[i].def);
     if (rank > score) {
       score = rank;
       pick = i;
@@ -3481,9 +3504,9 @@ static void audio_file_select(int ord) {
     return;
   /* (chosen in the tray, or by a phone: not by the app. Kept once the choice is taken: a track that cannot be played
      leaves the one kept before) */
-  const char *lang = a.file[ord].lang, *name = a.file[ord].name;
+  const TmCand track = file_cand(&a, ord);
   if (P.dts.conv && ord == P.dts.convOrd) {
-    tm_note_audio(lang, name);
+    tm_note_audio(track);
     return;
   }
   int kind = aud_kind(a.file[ord].codec), j = a.map[ord];
@@ -3497,7 +3520,7 @@ static void audio_file_select(int ord) {
     }
     if (audio_convert(ord, 0, P.dts.dv ? P.dts.dv : dv7_wanted(), "selected in Audio")) {
       P.dts.prevPick = prev;
-      tm_note_audio(lang, name);
+      tm_note_audio(track);
       sound_changed();
     } else
       audio_unavailable(); /* not converted: what plays stays */
@@ -3505,7 +3528,7 @@ static void audio_file_select(int ord) {
   }
   if (P.dts.conv) {
     if (aud_copyable(a.file[ord].codec) && audio_convert(ord, 1, P.dts.dv, "selected in Audio")) {
-      tm_note_audio(lang, name);
+      tm_note_audio(track);
       sound_changed();
       return;
     }
@@ -3514,11 +3537,11 @@ static void audio_file_select(int ord) {
       return;
     }
     audio_restore_native(ord, audio_position());
-    tm_note_audio(lang, name);
+    tm_note_audio(track);
     sound_changed();
   } else if (j >= 0) {
     set_audio(a.native[j].idx, ord);
-    tm_note_audio(lang, name);
+    tm_note_audio(track);
   } else {
     audio_unavailable();
   }
@@ -3531,7 +3554,7 @@ static void audio_select(int id) {
     int n = video_audio_tracks(tracks, AUDIO_MAX);
     for (int i = 0; i < n; i++)
       if (tracks[i].idx == id) {
-        tm_note_audio(tracks[i].lang, tracks[i].name);
+        tm_note_audio(player_cand(tracks, i));
         set_audio(id, -1);
         return;
       }
