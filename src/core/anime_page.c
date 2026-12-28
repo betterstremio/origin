@@ -3,6 +3,7 @@
 #include "core/anime_map.h"
 #include "core/anime_taste.h"
 #include "core/i18n.h"
+#include "core/isodate.h"
 #include "core/json.h"
 #include "core/net.h"
 #include "core/recs.h"
@@ -465,20 +466,7 @@ int anime_page_billboard(ItemList *out) {
   return out->n;
 }
 static double mtime_ms(const cJSON *v) {
-  if (cJSON_IsNumber(v))
-    return v->valuedouble;
-  if (cJSON_IsString(v) && v->valuestring) {
-    struct tm tm;
-    memset(&tm, 0, sizeof tm);
-    int ms = 0;
-    if (sscanf(v->valuestring, "%d-%d-%dT%d:%d:%d.%d", &tm.tm_year, &tm.tm_mon, &tm.tm_mday, &tm.tm_hour, &tm.tm_min,
-               &tm.tm_sec, &ms) >= 6) {
-      tm.tm_year -= 1900;
-      tm.tm_mon -= 1;
-      return (double)timegm(&tm) * 1000 + ms;
-    }
-  }
-  return 0;
+  return sb_iso_ms(v);
 }
 typedef struct {
   const cJSON *it;
