@@ -512,6 +512,9 @@ static struct {
   int nextTried;
   int altPicking, altDelay; /* alternate audio (Tizen only; stays 0 elsewhere) */
   Stream previousEpisode;
+  int chosen; /* previousEpisode is the source the viewer chose for the series, not just the last one played */
+  StreamTags chosenAs; /* (chosen) its resolution, kind of copy and languages */
+  Stream standIn; /* (chosen) what the episode before played from, when that was another one; no address: nothing */
   int ended;
   double endGoAt;
   double metaRetryAt;
@@ -984,6 +987,9 @@ static void set_status(const char *t) {
 #define AUTO_TRIES 5
 static int noticeN; /* notice clips passed over since the viewer pressed Play (notice_moves_on) */
 static int autoPick, autoTries, autoFromStart; /* autoFromStart: "Watch from the beginning", kept by the retries */
+/* the source is the viewer's own choice (from a list, or Next source): the series goes on with it */
+static int handPick;
+static int nsrcPress, nsrcHand; /* Next source was pressed; the search under way is of such a press */
 static int one_source(void) { /* a playlist's channel is one address: there is no other to try or to choose */
   return iptv_is_id(P.id);
 }
@@ -1216,6 +1222,11 @@ static inline int own_connection_retry(const char *why) {
 #endif
 
 /* ---- library / progress ---- */
+/* a show by its type alone, metadata or not: some addons call an anime's type "anime" (a film among them plays under
+   the title's own id) */
+static int series_type(void) {
+  return !strcmp(P.type, "series") || (!strcmp(P.type, "anime") && P.vid[0] && strcmp(P.vid, P.id));
+}
 /* episodes: a series, or any title whose metadata lists videos and where a video (not the title itself) plays (anime
    and channel addons give their own types: "anime", "tv"...; their ids may be "kitsu:123:5", with no season) */
 static int episodic(void) {
@@ -1292,7 +1303,7 @@ static int short_clip(void) {
     return 0;
   if (size_of_clip())
     return 1;
-  if (strcmp(P.type, "movie") && strcmp(P.type, "series"))
+  if (strcmp(P.type, "movie") && !series_type())
     return 0; /* channels, trailers and the like can be that short */
   return (debrid_link() || web_file()) && meta_runtime_min() >= SHORT_CLIP_MIN_RUNTIME_MIN;
 }
@@ -1300,7 +1311,7 @@ static int short_clip_undecided(void) {
   double d = dur();
   if (!(d > 0 && d < SHORT_CLIP_SEC) || P.isTrailer || P.meta)
     return 0;
-  if (strcmp(P.type, "movie") && strcmp(P.type, "series"))
+  if (strcmp(P.type, "movie") && !series_type())
     return 0;
   return debrid_link(); /* (a short debrid play whose runtime has not arrived: it may be a notice clip) */
 }
@@ -4291,7 +4302,7 @@ static void load_skips(void) {
     while (k < 22 && isdigit((unsigned char)imdb[k]))
       k++;
     snprintf(im, sizeof im, "%.*s", k, imdb);
-    P.sk.isEp = !strcmp(P.type, "series") && ne >= 2;
+    P.sk.isEp = series_type() && ne >= 2;
     if (P.sk.isEp) {
       const char *l = strrchr(vid, ':'), *pp = l - 1;
       while (pp > vid && *pp != ':')
@@ -4930,7 +4941,27 @@ static void info_hash(const char *u, char *out) {
     out[40] = 0;
   }
 }
-/* Compare the name on either side of SxxExx, including the encoding and release group when supplied. */
+/* where the episode's number stands in a fansub release's name, "[Group] Show - 07v2 [1080p]": the last " - NN" after
+   the group; 0: it is no such name. *end: behind the number */
+static size_t fansub_number(const char *name, size_t *end) {
+  const char *p = name[0] == '[' ? strchr(name, ']') : NULL;
+  size_t at = 0;
+  while (p && (p = strstr(p, " - "))) {
+    p += 3;
+    size_t k = strspn(p, "0123456789");
+    if (!k || k > 4)
+      continue;
+    if ((p[k] == 'v' || p[k] == 'V') && isdigit((unsigned char)p[k + 1]))
+      k += 2;
+    if (!p[k] || strchr(" [(", p[k])) {
+      at = (size_t)(p - name);
+      *end = at + k;
+    }
+  }
+  return at;
+}
+/* Compare the name on either side of the episode's number (SxxExx, or a fansub's " - 07"), including the encoding and
+   release group when supplied. */
 static void episode_release(const Stream *s, char out[512]) {
   const char *name = s->filename[0] ? s->filename : s->title;
   if (s->filename[0]) {
@@ -4958,34 +4989,115 @@ static void episode_release(const Stream *s, char out[512]) {
       return;
     }
   }
-  out[0] = 0;
+  size_t end, at = fansub_number(out, &end);
+  if (!at) {
+    out[0] = 0;
+    return;
+  }
+  char *sum = strrchr(out, '['); /* the file's checksum, "[1A2B3C4D]", is another in every episode */
+  if (sum > out + at && strspn(sum + 1, "0123456789abcdefABCDEF") == 8 && !strcmp(sum + 9, "]")) {
+    while (sum[-1] == ' ')
+      sum--;
+    *sum = 0;
+  }
+  memmove(out + at, out + end, strlen(out + end) + 1);
 }
-static int next_release(const Stream *s) {
-  const Stream *prev = &P.previousEpisode;
-  if (!strcmp(prev->url, s->url))
+/* The source a series goes on with: the one the viewer last chose by hand for it, whatever stood in for it in an
+   episode that did not have it, or where it failed; without one, the episode before's. 0: there is none */
+static int prev_episode(char *out, size_t cap);
+static int series_source(const Stream *before) {
+  if (series_type() && sb_resume_stream(P.id, SB_SERIES_SOURCE, &P.previousEpisode)) {
+    char vid[80];
+    best_stream_tags(&P.previousEpisode, NULL, NULL, &P.chosenAs);
+    if (before)
+      P.standIn = *before;
+    else if (!prev_episode(vid, sizeof vid) || !sb_resume_stream(P.id, vid, &P.standIn))
+      P.standIn.url[0] = 0;
+    return P.chosen = 1;
+  }
+  if (before)
+    P.previousEpisode = *before;
+  return before != NULL;
+}
+/* the source to go on with is one this very episode played from (Play again on it, or back to it): not the episode
+   before's, which some addons answer with again */
+static int played_here(void) {
+  Stream own;
+  return P.chosen && sb_resume_stream(P.id, P.vid, &own) && !strcmp(own.url, P.previousEpisode.url);
+}
+/* the stream names its languages, and none of the source's chosen by hand: a Spanish one does not go on in English. One
+   that names none, or says there are more ("+2", "MULTI"), may have it */
+static int other_language(const StreamTags *is) {
+  const char *was = P.chosenAs.langs;
+  if (!was[0] || !is->langs[0] || is->multi || strchr(was, '+') || strchr(is->langs, '+'))
     return 0;
+  for (const char *p = was; *p; p += strspn(p, " \xc2\xb7")) { /* ("ES · EN") */
+    char one[8];
+    size_t k = strcspn(p, " ");
+    snprintf(one, sizeof one, "%.*s", (int)k, p);
+    if (strstr(is->langs, one))
+      return 0;
+    p += k;
+  }
+  return 1;
+}
+/* how well a stream goes on with one source: 0 not at all, 1 its addon's group (chosen by hand: not in another
+   language, but it does not say the same ones), 2 its pack; of one chosen by hand 6 that very stream, 5 its pack or the
+   same release by name, 4 its addon's group in the same languages, 2 only as good a one: the same addon, resolution,
+   kind of copy and languages (the next season is often a torrent of its own) */
+static int same_source(const Stream *prev, const Stream *s, int chosen) {
+  if (!strcmp(prev->url, s->url))
+    return chosen && played_here() ? 6 : 0;
   if (!strncmp(prev->url, "p2p://", 6) && !strncmp(s->url, "p2p://", 6) &&
       !strncasecmp(prev->url, s->url, strcspn(prev->url, "?")) &&
       strcspn(prev->url, "?") == strcspn(s->url, "?"))
-    return 0; /* the same torrent file with different trackers is still the previous episode */
+    return chosen && played_here()
+               ? 6
+               : 0; /* the same torrent file with different trackers is still the previous episode */
 
   char a[41], b[41];
   info_hash(prev->url, a);
   info_hash(s->url, b);
   if (*a && !strcmp(a, b))
-    return 2;
+    return chosen ? 5 : 2;
 
   int sameAddon = prev->addonKey && s->addonKey ? prev->addonKey == s->addonKey
                                                : prev->addon[0] && !strcmp(prev->addon, s->addon);
   if (!sameAddon)
     return 0;
-  if (prev->binge[0] && !strcmp(prev->binge, s->binge))
-    return 1;
-
   char first[512], next[512];
   episode_release(prev, first);
   episode_release(s, next);
-  return *first && !strcasecmp(first, next);
+  int later = s->cache == STREAM_CACHE_PENDING; /* (still to be fetched: one that is ready may go before it) */
+  if (*first && !strcasecmp(first, next))
+    return chosen && !later ? 5 : 1;
+  int group = prev->binge[0] && !strcmp(prev->binge, s->binge);
+  if (!chosen)
+    return group;
+  const StreamTags *was = &P.chosenAs;
+  StreamTags is;
+  best_stream_tags(s, NULL, NULL, &is);
+  if (strcmp(was->langs, is.langs))
+    return group && !other_language(&is);
+  if (group)
+    return later ? 1 : 4;
+  int alike = was->res[0] && was->source[0] && !strcmp(was->res, is.res) && !strcmp(was->source, is.source);
+  int plays = !later && (!s->p2p || is.seeds < 0 || is.seeds >= 8); /* (a debrid link names seeds it does not need) */
+  return alike && plays ? 2 : 0;
+}
+/* how well a stream goes on with the series' source; the best of an addon's is taken. 0 not at all, 1 likely the same
+   release (left for one that names the wanted language better), 2 and up surely: the usual pick is not asked. An
+   episode that does not have the source chosen by hand goes on with the one before's stand-in, first (3) where that is
+   as good a one as the chosen */
+static int next_release(const Stream *s) {
+  int m = same_source(&P.previousEpisode, s, P.chosen);
+  if (!P.chosen || m > 2 || !P.standIn.url[0] || !same_source(&P.standIn, s, 0))
+    return m;
+  if (m == 2)
+    return 3;
+  StreamTags is;
+  best_stream_tags(s, NULL, NULL, &is);
+  return m || !other_language(&is); /* (a stand-in in another language: the usual pick is asked again) */
 }
 static void go_next(void) {
   if (P.next.has && !P.nextTried) {
@@ -5652,6 +5764,7 @@ static void src_choose(int i) {
   }
   s.picked = 1;
   autoPick = autoFromStart = 0; /* (picked from the tray) */
+  handPick = 1;
   play_stream(&s, v, same ? place_now() : 0);
 }
 /* alternate audio rows of the Audio tray (none unless the platform offers it) */
@@ -6485,6 +6598,7 @@ static void choose(TItem *it) {
     Stream s = *it->st;
     s.picked = 1;
     autoPick = autoFromStart = 0; /* (picked from the tray) */
+    handPick = 1;
     play_stream(&s, vid, same ? place_now() : 0);
   }
 }
@@ -6856,9 +6970,10 @@ static void act(const char *id) {
     sleep_press();
   else if (!strcmp(id, "nxt"))
     next_auto();
-  else if (!strcmp(id, "nsrc"))
+  else if (!strcmp(id, "nsrc")) {
+    nsrcPress = 1;
     next_source();
-  else if (!strcmp(id, "cc"))
+  } else if (!strcmp(id, "cc"))
     cc_toggle();
   else if (!strcmp(id, "chp") || !strcmp(id, "chn"))
     channel_go(id[2] == 'n' ? 1 : -1);
@@ -8096,6 +8211,7 @@ static void on_best_done(const Stream *s, const BestRate *r, void *ud) {
       at = partyapp_start(key);
     }
   }
+  handPick = P.chosen && next_release(s) > 3; /* (the viewer's source again: still the series'; a stand-in is not) */
   play_stream(&c, P.vid, at ? at : autoFromStart ? -1 : 0);
 }
 static void next_best_done(const Stream *s, const BestRate *r, void *ud) {
@@ -8123,8 +8239,9 @@ static void next_auto(void) {
   snprintf(vid, sizeof vid, "%s", P.next.vid);
   Stream previous = P.st;
   prepare(vid, 0, 0);
-  P.previousEpisode = previous;
+  series_source(&previous);
   autoPick = 1;
+  handPick = 0;
   autoTries = autoFromStart = 0;
   set_status(T("Finding the closest source\xe2\x80\xa6"));
   bestSess++;
@@ -8272,13 +8389,14 @@ static void try_next(void) {
   P.autoNextAt = 0;
   if (autoPick)
     autoTries++; /* (OK during the wait counts as the try the wait was for) */
+  handPick = 0;
   prepare(P.vid, 0, 0);
   set_status(T("Choosing the best stream"));
   bestSess++;
   failedSess = bestSess;
   snprintf(failedWhy, sizeof failedWhy, "%s", why);
   bestTok = best_choose_ex(P.type, P.vid, best_runtime(P.meta), on_best_status, on_best_done,
-                           (void *)(uintptr_t)bestSess, NULL, kids_active());
+                           (void *)(uintptr_t)bestSess, series_source(NULL) ? next_release : NULL, kids_active());
 }
 /* Next source: the film plays on while the next one is found, then that one plays from the same place (a debrid
    notice clip from the library's place); one that fails before its picture runs leads on to the next by itself */
@@ -8304,10 +8422,13 @@ static void on_next_source(const Stream *s, const BestRate *r, void *ud) {
   toast(lb, 4000, NULL);
   Stream c = *s;
   autoPick = 1;
+  handPick = nsrcHand; /* (the one before was not wanted) */
   autoTries = autoFromStart = 0;
   play_stream(&c, P.vid, place_now());
 }
 static void next_source(void) {
+  int hand = nsrcPress;
+  nsrcPress = 0;
   if (!next_source_ok() || (bestTok && nsrcSess == bestSess))
     return; /* (pressed again while it looks: once is enough) */
   fprintf(stderr, "[player] next source: passing over %s\n", P.sname);
@@ -8315,6 +8436,7 @@ static void next_source(void) {
   toast(T("Finding the next source\xe2\x80\xa6"), 30000, NULL);
   if (bestTok)
     best_choose_cancel(bestTok);
+  nsrcHand = hand;
   nsrcSess = ++bestSess;
   bestTok =
       best_choose(P.type, P.vid, best_runtime(P.meta), on_best_status, on_next_source, (void *)(uintptr_t)bestSess);
@@ -8334,6 +8456,7 @@ static void notice_moves_on(void) {
 }
 static void choose_prepared(const char *vid, int fromStart) {
   autoPick = 1;
+  handPick = 0;
   autoTries = noticeN = 0;
   autoFromStart = fromStart;
   prepare(vid, 0, 0);
@@ -8341,7 +8464,7 @@ static void choose_prepared(const char *vid, int fromStart) {
     set_status(T("Choosing the best stream"));
   bestSess++;
   bestTok = best_choose_ex(P.type, P.vid, best_runtime(P.meta), on_best_status, on_best_done,
-                           (void *)(uintptr_t)bestSess, NULL, kids_active());
+                           (void *)(uintptr_t)bestSess, series_source(NULL) ? next_release : NULL, kids_active());
 }
 void player_choose_best(const char *type, const char *id, const char *vid) {
   if (!kids_playable(type, id, vid))
@@ -8414,6 +8537,7 @@ void player_play(const Stream *s, const char *type, const char *id, const char *
   if (kids_active() || !iptv_allowed(id) || !iptv_allowed(vid))
     return;
   autoPick = app_play_auto_pick; /* Resume's remembered stream; one picked from a list asks first */
+  handPick = !autoPick;
   autoTries = 0;
   autoFromStart = fromStart;
   open_title(type, id, 0);
@@ -8425,6 +8549,7 @@ int player_play_download(int key) {
   if (kids_active() || !d || !downloads_path(key, file, sizeof file))
     return 0;
   open_title(d->type, d->id, 1);
+  handPick = 0;
   prepare(d->vid, d->position > 0 ? d->position : -1, 0);
   P.downloadKey = key;
   P.season = d->season;
@@ -8461,6 +8586,7 @@ void player_play_at(const Stream *s, const char *type, const char *id, const cha
   if (kids_active() || !iptv_allowed(id) || !iptv_allowed(vid))
     return;
   autoPick = autoFromStart = 0; /* (a phone casting picked it) */
+  handPick = 0; /* (what a phone sends does not say whose source it is: the one chosen here stays) */
   open_title(type, id, 0);
   castOpen = 1;
   play_stream(s, vid, pos > 0 ? pos : 0);
@@ -8554,8 +8680,9 @@ static void episode_step(int dir) {
   save_progress(1);
   Stream previous = P.st;
   prepare(vid, 0, 0);
-  P.previousEpisode = previous;
+  series_source(&previous);
   autoPick = 1;
+  handPick = 0;
   autoTries = autoFromStart = 0;
   set_status(T("Finding the closest source\xe2\x80\xa6"));
   bestSess++;
@@ -9604,6 +9731,8 @@ void player_tick(float dt) {
     if (!P.isTrailer && strcmp(P.type, "other"))
       sb_remember_stream(P.id, P.vid, &P.st); /* only a stream that played is Resume's (the P2P one itself, resolved
                                                  again next time) */
+    if (!P.isTrailer && series_type() && handPick)
+      sb_remember_stream(P.id, SB_SERIES_SOURCE, &P.st);
   }
   if (P.started && now_() - P.posTick >= 1.0) {
     P.posTick = now_();
