@@ -169,6 +169,9 @@ typedef struct {
   int have, at;
   unsigned char ans[BEST_FIRST_ADDONS]; /* the addons that have answered (with streams or without) */
 } BestFirst;
+/* 1 when the stream is within what Settings > Preferences ask of autoplay: the highest resolution, the ticked source
+   types, the largest file and the words to avoid. */
+int best_first_suits(const Stream *s, const BestOrder *ord);
 void best_first_reset(BestFirst *f);
 void best_first_answered(BestFirst *f, int idx);
 void best_first_offer(BestFirst *f, const Stream *items, int n, int gi, int (*ok)(const Stream *));

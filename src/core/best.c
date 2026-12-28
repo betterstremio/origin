@@ -1017,6 +1017,10 @@ static int has_avoided(const char *l, const char *list) {
   }
   return 0;
 }
+static double mb_of(const Stream *s, const char *t) { /* t: its text (best_stream_info); 0: not known */
+  double mb = isfinite(s->size) && s->size > 0 && s->size < 1e14 ? s->size / 1e6 : size_mb(t);
+  return isfinite(mb) && mb >= 0 && mb <= 1e8 ? mb : 0; /* (a label's "99999999999 GB" too: no file has it) */
+}
 static int rate(const Stream *s, const TvCaps *c, double mbps, double dur, BestRate *o, int *resOut) {
   char t[2048], l[2048];
   best_stream_info(s, t, sizeof t);
@@ -1102,10 +1106,7 @@ static int rate(const Stream *s, const TvCaps *c, double mbps, double dur, BestR
     weak = 1;
   }
   sc += lang_score(s, t, l); /* the user's languages (settings) */
-  /* by the file's bytes when they are known, so two files compare as they are, however their texts count a GB */
-  double mb = isfinite(s->size) && s->size > 0 && s->size < 1e14 ? s->size / 1e6 : size_mb(t);
-  if (!isfinite(mb) || mb < 0 || mb > 1e8)
-    mb = 0; /* a size no file has (a label's "99999999999 GB" too): none */
+  double mb = mb_of(s, t);
   double need = mb > 0 ? mb * 8 / (dur * 60) : by_res(rr, 22, 12, 8, 4, 2);
   if (mb > 0)
     sc += fmin(18, need / by_res(rr, 20, 10, 6, 3, 1.5) * 8); /* more bitrate for the same picture: better */
@@ -1488,6 +1489,19 @@ const Stream *best_pick_l(const Stream *const *list, int n, double durMin, const
   nCurPrio = 0;
   curPrio = NULL;
   return s;
+}
+int best_first_suits(const Stream *s, const BestOrder *ord) {
+  unsigned types = qmask_of(ord);
+  if (!ord || (ord->res <= 0 && ord->maxGB <= 0 && !ord->avoid[0] && types == 15u))
+    return 1;
+  char t[2048], l[2048];
+  best_stream_info(s, t, sizeof t);
+  lower(t, l, sizeof l);
+  blank(l, "._-[]()");
+  double mb = mb_of(s, t);
+  BestRate r = { .s = s, .rank = quality_rank(l), .mb = mb, .sized = mb > 0 };
+  return !(ord->avoid[0] && has_avoided(l, ord->avoid)) && !too_large(&r, ord) && qok_of(&r, types) &&
+         !(ord->res > 0 && res_n(best_res_of(t)) > ord->res);
 }
 void best_first_reset(BestFirst *f) {
   memset(f, 0, sizeof *f);
@@ -2492,6 +2506,7 @@ static struct {
   int at[ADDONS_MAX], nAt; /* that place of each addon asked, by the index its answer comes with */
   Stream *all;
   BestFirst fs; /* "first" mode: the one candidate kept and the addons that have answered */
+  BestFirst fsAny; /* ... and the first one whatever Settings > Preferences say, for when nothing suits them */
   int n, cap;
   int graceScanned, ranked, winner, skipRevision;
   TvCaps rankCaps;
@@ -2638,6 +2653,8 @@ static void decide(int force) {
   } else if (F.first) {
     int at = 0;
     b = best_first_ready(&F.fs, F.done || force || el >= 12, &at);
+    if (!b && (F.done || force || el >= 12)) /* nothing suits Settings > Preferences: the plain first one */
+      b = best_first_ready(&F.fsAny, 1, &at);
     if (b) {
       memset(&r, 0, sizeof r);
       if (!best_rate(b, NULL, -1, F.dur, &r)) { /* (left out by the scoring: said by its addon's name) */
@@ -2777,6 +2794,9 @@ static void places_take(void) {
 static int place_of(int gi) {
   return gi >= 0 && gi < F.nAt ? F.at[gi] : gi;
 }
+static int first_and_suits(const Stream *s) {
+  return first_usable_and_fresh(s) && best_first_suits(s, &F.ord);
+}
 static void on_part(StreamGroup *g, int gi, void *ud) {
   if (F.on && !F.fin && (unsigned)(uintptr_t)ud == F.tok) {
     g->n = best_hide_filter(g->items, g->n, NULL); /* a source in another audio language is never a candidate */
@@ -2792,7 +2812,8 @@ static void on_part(StreamGroup *g, int gi, void *ud) {
         }
       }
     if (F.first) {
-      best_first_offer(&F.fs, g->items, g->n, place_of(gi), first_usable_and_fresh);
+      best_first_offer(&F.fs, g->items, g->n, place_of(gi), first_and_suits);
+      best_first_offer(&F.fsAny, g->items, g->n, place_of(gi), first_usable_and_fresh);
       if (g->n > 0 && g->n <= INT_MAX - F.n)
         F.n += g->n;
     } else if (g->n > 0 && g->n <= INT_MAX - F.n) {

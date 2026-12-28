@@ -141,6 +141,31 @@ int main(void) {
   best_first_answered(&f, BEST_FIRST_ADDONS);
   check("an out-of-range addon place is ignored", 1);
 
+  /* Settings > Preferences: what they leave out is not the first */
+  BestOrder o;
+  best_order_for("picture", "", &o);
+  mk(&s[0], "Film 2024 2160p REMUX BADWORD", "http://a/1");
+  s[0].size = 60e9;
+  mk(&s[1], "Film 2024 1080p WEB-DL", "http://a/2");
+  s[1].size = 2e9;
+  mk(&s[2], "Film", "http://a/3");
+  mk(&s[3], "Film CAM badword", "http://a/4");
+  check("nothing set: all suit", best_first_suits(&s[0], &o) && best_first_suits(&s[3], &o));
+  o.maxGB = 4;
+  check("the largest file", !best_first_suits(&s[0], &o) && best_first_suits(&s[1], &o) && best_first_suits(&s[2], &o));
+  o.maxGB = 0;
+  o.res = 1080;
+  check("the highest resolution",
+        !best_first_suits(&s[0], &o) && best_first_suits(&s[1], &o) && best_first_suits(&s[2], &o));
+  o.res = 0;
+  o.qmask = BEST_Q_WEB;
+  check("the ticked source types",
+        !best_first_suits(&s[0], &o) && best_first_suits(&s[1], &o) && best_first_suits(&s[2], &o));
+  o.qmask = 0;
+  snprintf(o.avoid, sizeof o.avoid, "badword");
+  check("the words to avoid, in a cam too",
+        !best_first_suits(&s[0], &o) && best_first_suits(&s[1], &o) && !best_first_suits(&s[3], &o));
+
   printf(fails ? "%d FAILED\n" : "all passed\n", fails);
   return fails ? 1 : 0;
 }
