@@ -3136,6 +3136,8 @@ void app_tick(float dt) {
   if (!restricted)
     tick_regular_input_and_page(dt);
   sync_tick();
+  if (app_splash_done && !restricted && !app_overlay && !player_open() && SCR != SCR_LOGIN && nv_profile_gone())
+    profiles_open(PF_START); /* (its library is nobody's now: who is watching?) */
   partyapp_tick();
   recs_tick();
   anilist_tick();
