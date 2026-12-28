@@ -3,6 +3,7 @@
 #import <UIKit/UIKit.h>
 #import <AVFoundation/AVFoundation.h>
 #import <AVKit/AVKit.h>
+#import <SafariServices/SafariServices.h>
 #include <SDL2/SDL.h>
 #include <SDL2/SDL_syswm.h>
 #include <stdatomic.h>
@@ -279,6 +280,22 @@ int ios_ui_open_url(const char *url) {
     return 0;
   on_main(^{
     [UIApplication.sharedApplication openURL:u options:@{} completionHandler:nil];
+  });
+  return 1;
+}
+/* a page over the app, in the system's own browser view: the app stays in front, so it goes on running */
+int ios_ui_open_page(SDL_Window *w, const char *url) {
+  NSURL *u = [NSURL URLWithString:[NSString stringWithUTF8String:url]];
+  if (!u)
+    return 0;
+  on_main(^{
+    UIViewController *vc = ui_window(w).rootViewController;
+    if (!vc || vc.presentedViewController)
+      return;
+    SFSafariViewController *page = [[SFSafariViewController alloc] initWithURL:u];
+    page.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+    page.modalPresentationStyle = UIModalPresentationPageSheet;
+    [vc presentViewController:page animated:YES completion:nil];
   });
   return 1;
 }
