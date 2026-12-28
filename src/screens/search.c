@@ -52,7 +52,13 @@ typedef struct {
 static const Grid GRID_POSTER = { SGC, 236, 354, 272, SPITCH, SROWH };
 static const Grid GRID_CHANNEL = { 3, LV_W, LV_H, LV_PX, LV_PY, LV_PY };
 static const Grid *grid(void) {
-  return liveOnly ? &GRID_CHANNEL : &GRID_POSTER;
+  static Grid wide; /* a window wider than a TV's picture: as many more as fit */
+  const Grid *g = liveOnly ? &GRID_CHANNEL : &GRID_POSTER;
+  if (SB_W <= 1920)
+    return g;
+  wide = *g;
+  wide.cols += (int)((SB_W - 1920) / g->px);
+  return &wide;
 }
 static float tile_x(int i, int rtl) { /* the RTL mirror, once (tick() and draw() both place a tile by it) */
   const Grid *g = grid();
@@ -1244,7 +1250,7 @@ static void logos_ahead(void) {
   if (now - at0 < 0.5 || S.zone != 2 || liveOnly)
     return;
   at0 = now;
-  for (int i = S.ri - GRID_POSTER.cols; i <= S.ri + GRID_POSTER.cols; i++) {
+  for (int i = S.ri - grid()->cols; i <= S.ri + grid()->cols; i++) {
     if (i < 0 || i >= S.items.n)
       continue;
     char lu[512];
