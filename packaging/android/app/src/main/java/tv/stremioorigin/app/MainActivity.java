@@ -375,6 +375,26 @@ public class MainActivity extends SDLActivity {
         try { Intent i = new Intent(Intent.ACTION_VIEW, u); i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); a.startActivity(i); return true; }
         catch (Exception e) { Log.w(TAG, "open " + u.getHost() + ": " + e.getClass().getSimpleName()); return false; }
     }
+    /* a TV: a web address in the app of the service it belongs to ("Watch on Netflix"), never in a browser. false when
+       no app here is made for it */
+    public static boolean uiOpenApp(String url) {
+        final MainActivity a = self; if (a == null || url == null) return false;
+        final android.net.Uri u = android.net.Uri.parse(url).normalizeScheme();
+        try {
+            Intent i = new Intent(Intent.ACTION_VIEW, u); i.addCategory(Intent.CATEGORY_BROWSABLE); i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            if (Build.VERSION.SDK_INT >= 30) i.addFlags(Intent.FLAG_ACTIVITY_REQUIRE_NON_BROWSER);   // (other apps cannot be seen there, but the system looks)
+            else {
+                final android.content.pm.PackageManager pm = a.getPackageManager();
+                final android.content.pm.ResolveInfo r = pm.resolveActivity(i, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY),
+                    any = pm.resolveActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://example.org/")).addCategory(Intent.CATEGORY_BROWSABLE), android.content.pm.PackageManager.MATCH_DEFAULT_ONLY);
+                if (r == null || r.activityInfo == null || r.priority < 0) return false;   // (below 0: Android TV's own "no app can do this")
+                final String p = r.activityInfo.packageName;
+                if ("android".equals(p) || any != null && any.activityInfo != null && p.equals(any.activityInfo.packageName)) return false;   // several to choose from, or a browser
+            }
+            a.startActivity(i); return true;
+        }
+        catch (Exception e) { Log.w(TAG, "open in its app " + u.getHost() + ": " + e.getClass().getSimpleName()); return false; }
+    }
     /* Settings > Playback > Player "Another app" (#507): the stream to a video player the user picks each time, with
        its name and the place to begin at in the extras those players read (MX Player, Just Player and Nova "title" and
        "position", Vimu "forcename" and "startfrom"), asked to hand back where it stopped (onActivityResult). false
