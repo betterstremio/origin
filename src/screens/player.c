@@ -4611,7 +4611,8 @@ static void cancel_seek(void) {
    episode to episode), else the default from Settings ---- */
 static void aspect_key(char *k, size_t cap) {
   /* (an IMDb id ends at its first colon; in "kitsu:1376" or "tmdb:603" the part before it is every title's) */
-  snprintf(k, cap, "aspect_%.*s", (int)(strncmp(P.id, "tt", 2) ? strlen(P.id) : strcspn(P.id, ":")), P.id);
+  snprintf(k, cap, "aspect_%s%.*s", strcmp(P.type, "other") ? "" : "trailer_", /* (it has its title's id) */
+           (int)(strncmp(P.id, "tt", 2) ? strlen(P.id) : strcspn(P.id, ":")), P.id);
 }
 static void aspect_load(void) {
   char k[96];
@@ -4679,7 +4680,10 @@ static void set_aspect(const char *name) {
   char key[96];
   aspect_key(key, sizeof key);
   snprintf(P.aspect, sizeof P.aspect, "%s", A[n]);
-  store_set(key, P.aspect);
+  if (strcmp(P.aspect, store_get("aspectMode", "fit"))) /* (back to what Settings say: it follows Settings again) */
+    store_set(key, P.aspect);
+  else
+    store_remove(key);
   apply_aspect();
   /* paused: the TV shows the new size with its next frame, when play resumes (asking for the same frame again was a
      seek: the stream buffered, a trailer jumped back) */
@@ -5615,16 +5619,17 @@ static void alt_tray_rows(void) {
 }
 #if SB_AUDIO_DELAY
 static void delay_tray_rows(void) {
-  static const char *const labels[] = { "Audio earlier", "Audio later" };
-  for (int i = 0; i < 2 && !P.isTrailer; i++) {
+  static const char *const labels[] = { "Audio earlier", "Audio later", "Reset" };
+  static const char *const ids[] = { "delay-earlier", "delay-later", "delay-reset" };
+  for (int i = 0; i < (aud_delay() ? 3 : 2) && !P.isTrailer; i++) {
     TItem *x = add_item(P.tray.row, &P.tray.n, MAXROW, 4);
     if (!x)
       return;
     x->tool = 1; /* (no tick, nor the room for it) */
     x->i = -100 - i; /* (no track's: the focus stays on it as the list is made again) */
     snprintf(x->lb, sizeof x->lb, "%s", T(labels[i]));
-    snprintf(x->u, sizeof x->u, "%s", i ? "delay-later" : "delay-earlier");
-    if (aud_delay())
+    snprintf(x->u, sizeof x->u, "%s", ids[i]);
+    if (aud_delay() && i < 2)
       snprintf(x->vl, sizeof x->vl, "%+d ms", aud_delay());
   }
 }
@@ -5632,6 +5637,8 @@ static int delay_tray_choose(const TItem *it) {
   if (strncmp(it->u, "delay-", 6))
     return 0;
   int ms = aud_delay() + (!strcmp(it->u, "delay-later") ? AUD_DELAY_STEP : -AUD_DELAY_STEP);
+  if (!strcmp(it->u, "delay-reset"))
+    ms = 0;
   char b[12];
   snprintf(b, sizeof b, "%d", ms);
   if (abs(ms) <= AUD_DELAY_MAX)
