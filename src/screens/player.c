@@ -4990,6 +4990,7 @@ static void cols_clear(void) {
     free(P.tray.cols[i].items);
     P.tray.cols[i].items = NULL;
     P.tray.cols[i].n = 0;
+    P.tray.cols[i].vl[0] = 0; /* (a tab's column beside another's value: "Style 0.00 s") */
   }
   P.tray.ncols = 0;
 }
@@ -9658,6 +9659,31 @@ void player_tick(float dt) {
     subs_load_as(P.curSub + 4, SL.pendingEnc ? SL.pendingEnc : P.subEnc, on_sub_cues, (void *)(uintptr_t)SL.tok);
   sub_check();
   ass_sync();
+#if SB_TEXT_LOOK
+  if (SL.tv && !strncmp(P.curSub, "emb:", 4)) {
+    unsigned a = (unsigned)(SUB_OPS[op_idx()] * 255 / 100), back = (unsigned)(subbg_alpha(bg_idx()) * 255);
+    VidTextLook look;
+    memset(&look, 0, sizeof look);
+    look.delay = P.subDelay;
+    look.size = SUB_SIZES[size_idx()];
+    /* as our own lines: the viewer's position, and above the controls while they show (mpv leaves some room under its
+       own). A disc's pictures are placed already: they only make way */
+    int pictures = 0;
+    for (int i = 0; i < P.nEmb; i++)
+      if (P.emb[i].idx == atoi(P.curSub + 4))
+        pictures = strcasestr(P.emb[i].codec, "pgs") || strcasestr(P.emb[i].codec, "vobsub") ||
+                   strcasestr(P.emb[i].codec, "dvb");
+    float rest = P.subB.v;
+#if SB_PIP_APP
+    if (plat_pip_on())
+      rest = SB_H * 0.08f;
+#endif
+    look.lift = (int)fmaxf(0, rest * 100 / SB_H - (pictures ? 8 : 1) + 0.5f);
+    look.color = a << 24 | (hexcol(store_get("subsColor", "#ffffff")) & 0xffffff);
+    look.box = back << 24;
+    video_text_look(&look);
+  }
+#endif
   sk_tick();
   loc_apply();
   if (P.started && !P.ldd && dur() > 0)

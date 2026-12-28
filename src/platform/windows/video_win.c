@@ -643,6 +643,34 @@ void video_select_text(int idx) {
   snprintf(v, sizeof v, "%lld", (long long)tId[idx]);
   set_str("sid", v);
 }
+void video_text_look(const VidTextLook *l) {
+  static VidTextLook on;
+  static const void *in; /* (another mpv starts with its own style) */
+  if (!H || (in == H && !memcmp(&on, l, sizeof on)))
+    return;
+  int all = in != H;
+  char c[12];
+  if (all || on.delay != l->delay)
+    set_dbl("sub-delay", l->delay);
+  if (all || on.size != l->size)
+    set_dbl("sub-scale", l->size / 100.0);
+  if (all || on.lift != l->lift) {
+    snprintf(c, sizeof c, "%d", 100 - l->lift); /* (a whole number in older versions of mpv) */
+    set_str("sub-pos", c);
+  }
+  if (all || on.color != l->color) {
+    snprintf(c, sizeof c, "#%08X", l->color);
+    set_str("sub-color", c);
+  }
+  if (all || on.box != l->box) {
+    snprintf(c, sizeof c, "#%08X", l->box);
+    set_str("sub-back-color", c);
+    /* (older versions draw the box as soon as it has a colour, and do not know this one) */
+    set_str("sub-border-style", l->box >> 24 ? "background-box" : "outline-and-shadow");
+  }
+  on = *l;
+  in = H;
+}
 /* the stream's own volume, reached over easeMs in steps each frame */
 void video_set_volume(int pct, int easeMs) {
   if (pct < 0)
@@ -799,7 +827,7 @@ static void take_tracks(const mpv_node *n) {
     memset(t, 0, sizeof *t);
     const char *lang = node_str(m, "lang"), *title = node_str(m, "title");
     snprintf(t->lang, sizeof t->lang, "%s", lang ? lang : "");
-    snprintf(t->name, sizeof t->name, "%s", title ? title : lang ? lang : "");
+    snprintf(t->name, sizeof t->name, "%s", title ? title : "");
     snprintf(t->codec, sizeof t->codec, "%s", codec_name(node_str(m, "codec")));
     t->forced = (int)node_int(m, "forced", 0);
     t->channels = (int)node_int(m, "demux-channel-count", 0);

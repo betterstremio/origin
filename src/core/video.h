@@ -71,6 +71,17 @@ int video_text_tracks(VidTrack *out, int max);
 int video_text_selected(int idx); /* confirmed by the backend's track list */
 #endif
 void video_select_text(int idx); /* -1 = off */
+#if SB_TEXT_LOOK
+/* the viewer's choices for a text track the player draws itself (mpv; an MP4's or an HLS stream's own): given every
+   frame while one is on, sent on when they change. delay in seconds, later when positive; size and lift in percent
+   (lift: of the picture's height); colours AARRGGBB, box: the one behind the letters */
+typedef struct {
+  double delay;
+  int size, lift;
+  unsigned color, box;
+} VidTextLook;
+void video_text_look(const VidTextLook *look);
+#endif
 /* where the picture goes, in layout units; it is kept inside the screen (a TV's video plane goes black
    for a rectangle that leaves it) */
 void video_set_window(float x, float y, float w, float h);
