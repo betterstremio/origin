@@ -371,6 +371,7 @@ static float fill_ease(double t);
 typedef struct {
   int k; /* 0 none 1 intro 2 recap 3 outro 4 skip credits */
   int big, nbtn, idx, autoN;
+  int waits; /* the credits card: more of the episode comes after the credits, so it does not count down */
   double t0, tick, adur; /* tick: the clock at the last frame of its countdown */
   struct {
     const char *id;
@@ -4758,16 +4759,19 @@ static void check_prompt(void) {
   if (d <= 0 || P.seekT >= 0 || !r81_place_sure())
     return; /* (#81: the credits card and its autoplay wait for the stream's own clock) */
   double t = video_time();
-  int want = 0, big = 0;
+  int want = 0, big = 0, waits = 0;
   if (in_seg(P.intro.has, P.intro.s, P.intro.e, t, 2) && !P.dismissed[1])
     want = 1;
   else if (in_seg(P.recap.has, P.recap.s, P.recap.e, t, 2) && !P.dismissed[2])
     want = 2;
   else if (!P.dismissed[3] && (P.next.has || P.sim) && !live_channel()) {
-    int credits = credit_prompt_due(d, t, P.next.has, P.outro.has, P.outro.s);
-    if (credits) {
+    int due = credit_prompt_due(d, t, P.next.has, P.outro.has, P.outro.s);
+    int card = P.next.has ? pc_card(&P.scenes, P.outro.has, P.outro.e, d, t, due, credit_prompt_due(d, t, 1, 0, 0))
+                          : 2 * due; /* (something similar starts nothing by itself) */
+    if (card) {
       want = 3;
       big = 1;
+      waits = card == 1;
     }
   }
   /* the next scene during or after the credits a source names, offered once the credits are on (the card with the next
@@ -4782,9 +4786,10 @@ static void check_prompt(void) {
     paint_prompt();
     return;
   }
-  if (want == P.prompt.k)
+  if (want == P.prompt.k && (want != 3 || waits == P.prompt.waits))
     return;
   P.prompt.k = want;
+  P.prompt.waits = waits;
   P.prompt.big = big;
   P.prompt.autoN = 0;
   P.prompt.nbtn = 0;
@@ -4817,7 +4822,7 @@ static void check_prompt(void) {
     P.prompt.b[1].main = 1;
     P.prompt.nbtn = 2;
     /* credits + autoplay on: "Next episode" fills up and plays by itself unless you pick something */
-    if (P.next.has && sleepT.mode != SLEEP_EPISODE && strcmp(store_get("bingeWatch", "true"), "false") &&
+    if (P.next.has && !waits && sleepT.mode != SLEEP_EPISODE && strcmp(store_get("bingeWatch", "true"), "false") &&
         strcmp(store_get("enableNextVideo", "true"), "false")) {
       P.prompt.autoN = 1;
       P.prompt.t0 = P.prompt.tick = now_();
