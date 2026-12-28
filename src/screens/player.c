@@ -31,6 +31,7 @@
 #include "core/subs.h"
 #include "core/subpick.h"
 #include "core/subretry.h"
+#include "core/utf8fit.h"
 #include "core/video.h"
 #if SB_PIP
 #include "platform/ios/pip_ios.h"
@@ -8704,7 +8705,7 @@ int player_cast_state(double *pos, double *du, char *title, int cap) {
   if (!P.open || P.closing)
     return 0;
   if (title && cap)
-    snprintf(title, (size_t)cap, "%s", P.name);
+    utf8_fit(title, (size_t)cap, P.name);
   if (P.failed)
     return 5;
   VidState vs = video_state();
@@ -8724,6 +8725,7 @@ void player_media_info(char *sub, int subCap, char *poster, int posterCap) {
     snprintf(sub, (size_t)subCap, "E%d%s%s", P.episode, P.epTitle[0] ? " · " : "", P.epTitle);
   else if (live_tv())
     snprintf(sub, (size_t)subCap, "%s", P.on.title);
+  utf8_end(sub); /* (the system's controls take whole text only: cut inside a letter it was not shown at all) */
   snprintf(poster, (size_t)posterCap, "%s", P.poster);
 }
 int player_party_describe(PartyMedia *m) {
