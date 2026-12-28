@@ -22,6 +22,7 @@
 #include "screens/streams.h"
 #include "screens/saver.h"
 #include "core/app.h"
+#include "core/audmap.h"
 #include "core/history.h"
 #include "core/keys.h"
 #include "core/i18n.h"
@@ -340,7 +341,7 @@ static float kf(double at, float dur, const float *c, float delay) {
 #define MAXROW 64
 #define MAXTABS 80
 #define TRAY_EPS 50 /* episodes per tab in a season with more than MAXROW */
-#define AUDIO_MAX MAXROW /* the Matroska reader keeps up to 64 track entries */
+#define AUDIO_MAX AUDMAP_MAX
 typedef struct {
   int k; /* 0 note 1 skel 2 ep 3 src 4 chip; ls: a subtitle row's list, 1 OpenSubtitles 2 the addons' */
   char lb[200], sub[120], ov[300], th[512], vl[48];
@@ -2933,11 +2934,6 @@ static void set_audio(int i, int fileOrd) {
   P.infoKey[0] = 0;
   sound_changed();
 }
-static int aud_kind(const char *codec) { /* the platform's "dts" and Matroska's "A_DTS" */
-  char c[32];
-  lower(codec, c, sizeof c);
-  return strstr(c, "dts") ? 1 : (strstr(c, "truehd") || strstr(c, "mlp")) ? 2 : 0;
-}
 static int dts_allowed(int kind) { /* (DTS and TrueHD set to Off in Settings > Audio are left to the TV) */
   return kind == 2 ? !best_truehd_mode() : (kind == 1 && best_dts_mode() != 2);
 }
@@ -2945,26 +2941,6 @@ static int aud_convert_needed(int kind) {
   int mode = best_dts_mode();
   return kind == 2 ? !best_truehd_mode()
                    : (kind == 1 && mode != 2 && (mode == 1 || best_learned("dts") == 0 || getenv("SB_DTS_CONVERT")));
-}
-static const char *aud_codec_name(const char *codec) {
-  return !strncmp(codec, "A_", 2) ? codec + 2 : codec;
-}
-static int audio_matches(const MkvAudio *a, const VidTrack *t) {
-  if (t->codec[0]) {
-    int ka = aud_kind(a->codec), kt = aud_kind(t->codec);
-    if (ka || kt) {
-      if (ka != kt)
-        return 0;
-    } else {
-      const char *codec = aud_codec_name(a->codec);
-      size_t len = strlen(t->codec);
-      if (strncasecmp(codec, t->codec, len) || (codec[len] && codec[len] != '/'))
-        return 0;
-    }
-  } else if (aud_kind(a->codec)) {
-    return 0; /* TV entries without a codec cannot identify an omitted DTS or TrueHD track */
-  }
-  return (!a->lang[0] || !t->lang[0] || lang_match(a->lang, t->lang)) && (!t->channels || a->channels == t->channels);
 }
 #if SB_TPK
 static void audio_map_languages(AudioTracks *a) {
@@ -2995,30 +2971,6 @@ static void audio_map_languages(AudioTracks *a) {
   }
 }
 #endif
-static void audio_map_same_count(AudioTracks *a) {
-  /* Some TVs list the file's default track first, so the lists hold the same tracks in another order. Keep the
-     positions when every pair agrees; otherwise use each track's single match, if that is a one-to-one mapping. */
-  int pos = 1, byMatch[AUDIO_MAX], taken[AUDIO_MAX] = { 0 };
-  for (int i = 0; i < a->nFile; i++) {
-    a->map[i] = i;
-    pos &= audio_matches(&a->file[i], &a->native[i]);
-  }
-  if (pos)
-    return;
-  for (int i = 0; i < a->nFile; i++) {
-    int seen = 0;
-    byMatch[i] = -1;
-    for (int j = 0; j < a->nNative; j++)
-      if (audio_matches(&a->file[i], &a->native[j])) {
-        byMatch[i] = j;
-        seen++;
-      }
-    if (seen != 1 || taken[byMatch[i]]++)
-      return; /* ambiguous: the positions stay */
-  }
-  for (int i = 0; i < a->nFile; i++)
-    a->map[i] = byMatch[i];
-}
 static void audio_read(AudioTracks *a) {
   a->nFile = mkv_audio_tracks(mkv, a->file, AUDIO_MAX);
   a->nNative = P.dts.conv ? 0 : video_audio_tracks(a->native, AUDIO_MAX);
@@ -3038,7 +2990,7 @@ static void audio_read(AudioTracks *a) {
   if (!a->nNative)
     return;
   if (a->nNative == a->nFile) {
-    audio_map_same_count(a);
+    audmap_same_count(a->file, a->native, a->nFile, a->map);
     return;
   }
   if (a->nNative > a->nFile) {
