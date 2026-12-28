@@ -2997,6 +2997,12 @@ void mkv_set_pos(MkvSession *s, double t, double buffered) {
   }
   unlock(s);
 }
+double mkv_buffered(MkvSession *s) {
+  lock(s);
+  double b = s->buffered;
+  unlock(s);
+  return b;
+}
 /* the audio tracks in the file's order, from the head already read for the subtitles (no read of their own) */
 int mkv_audio_tracks(MkvSession *s, MkvAudio *out, int max) {
   if (!s)

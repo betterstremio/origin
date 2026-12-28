@@ -19,6 +19,7 @@
 #include "ui/atlas.h"
 #include "ui/gfx.h"
 #include "core/net.h"
+#include "core/partread.h"
 #include "platform/plat.h"
 #include "platform/mem.h"
 #include "libass/ass.h"
@@ -128,7 +129,11 @@ static int read_at(NetRange *r, const char *url, long long at, long len, unsigne
   int st;
   *out = NULL;
   *got = 0;
-  return net_range_get(r, url, at, len, out, got, &total, &st, 15000) == NR_OK && *got > 0;
+  if (net_range_get(r, url, at, len, out, got, &total, &st, 15000) == NR_OK && *got > 0)
+    return 1;
+  free(*out); /* (what came before the time was up) */
+  *out = NULL;
+  return 0;
 }
 static int is_font(const char *name, const char *mime) {
   const char *e = strrchr(name, '.');
@@ -168,6 +173,31 @@ static int font_keep(FontLoad *L, const char *name, unsigned char *d, int len) {
   f->len = len;
   return 1;
 }
+/* what the film has buffered, seconds (-1: not known, or the track is closed: the reader is not to be touched then) */
+static double film_ahead(Inst *A) {
+  pthread_mutex_lock(&A->mu);
+  double b = A->dead ? -1 : mkv_buffered(A->mkv);
+  pthread_mutex_unlock(&A->mu);
+  return b;
+}
+/* before each part of a font: 0 = stop, the track closed. The first MB of each comes at once; the rest of a large one
+   lets the film go first while little of it is buffered: less than 8 s, less than 3 once a minute went by so, and no
+   more after five minutes */
+typedef struct {
+  Inst *A;
+  int parts, waited; /* (waited: tenths of a second, over all the fonts) */
+} FontPace;
+static int font_go(void *ud, int missed) {
+  FontPace *w = ud;
+  if (missed)
+    for (int i = 0; i < missed * 10 && !is_dead(w->A); i++)
+      nanosleep(&(struct timespec){ 0, 100000000 }, NULL);
+  else if (w->parts++ > 0)
+    for (double b; !is_dead(w->A) && w->waited < 3000 && (b = film_ahead(w->A)) >= 0 && b < (w->waited < 600 ? 8 : 3);
+         w->waited++)
+      nanosleep(&(struct timespec){ 0, 100000000 }, NULL);
+  return !is_dead(w->A);
+}
 static void read_fonts(FontLoad *L) {
   Inst *A = L->A;
   long long at = L->at;
@@ -180,8 +210,9 @@ static void read_fonts(FontLoad *L) {
     return;
   unsigned char *b;
   long n;
-  int fonts = 0;
+  int fonts = 0, lost = 0;
   long long used = 0;
+  FontPace pace = { A, 0, 0 };
   if (!read_at(r, A->url, at, 16, &b, &n)) {
     net_range_free(r);
     return;
@@ -196,7 +227,10 @@ static void read_fonts(FontLoad *L) {
   }
   long long p = at + il + sl, end = p + sz;
   while (p < end && !is_dead(A)) {
-    if (!read_at(r, A->url, p, 4096, &b, &n))
+    int ok = 0;
+    for (int k = 0; k < 3 && !ok && (!k || font_go(&pace, k)); k++)
+      ok = read_at(r, A->url, p, 4096, &b, &n);
+    if (!ok)
       break; /* an AttachedFile's head: name, type, then its data */
     int al = ebml_id(b, (int)n, 0, &id), as = al ? ebml_size(b, (int)n, al, &sz) : 0;
     if (!al || !as) {
@@ -229,22 +263,23 @@ static void read_fonts(FontLoad *L) {
       }
     free(b);
     if (dataAt > 0 && dataLen > 0 && dataLen < (24 << 20) && is_font(name, mime) && used + dataLen <= cap) {
-      unsigned char *f;
-      long got;
-      if (read_at(r, A->url, dataAt, (long)dataLen, &f, &got) && got == dataLen &&
-          font_keep(L, name, f, (int)dataLen)) {
+      pace.parts = 0;
+      unsigned char *f = part_read(r, A->url, dataAt, (long)dataLen, font_go, &pace);
+      if (f && font_keep(L, name, f, (int)dataLen)) {
         used += dataLen;
         fonts++;
-      } else
+      } else {
         free(f);
+        lost++;
+      }
     }
     if (fileEnd <= p)
       break;
     p = fileEnd;
   }
   net_range_free(r);
-  fprintf(stderr, "[ass] %d font(s) from the file, %.1f MB (at most %.0f MB here)\n", fonts, used / 1048576.0,
-          cap / 1048576.0);
+  fprintf(stderr, "[ass] %d font(s) from the file, %.1f MB (at most %.0f MB here)%s\n", fonts, used / 1048576.0,
+          cap / 1048576.0, lost && !is_dead(A) ? ", some could not be read" : "");
 }
 static void *font_thread(void *arg) {
   FontLoad *L = arg;
@@ -256,7 +291,7 @@ static void *font_thread(void *arg) {
   pthread_mutex_unlock(&L->A->mu);
   return NULL;
 }
-/* the thread's end (it stops at the file it is reading), its fonts given to `lib` when there is one; how many */
+/* the thread's end (it stops at the part it is reading), its fonts given to `lib` when there is one; how many */
 static int fonts_end(FontLoad *L, ASS_Library *lib) {
   if (!L->on)
     return 0;

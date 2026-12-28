@@ -743,6 +743,10 @@ static void play_hold_tick(void);
 static int mini_key(int k);
 static void mini_player_tick(float dt);
 #endif
+/* the seconds of film the player has ahead, -1 when it does not say (it then answers with the place itself) */
+static double film_buffered(double t, double end) {
+  return end > t + 0.05 ? end - t : video_state() == VID_BUFFERING ? 0 : -1;
+}
 static double now_(void) {
   return app_now();
 }
@@ -9428,7 +9432,7 @@ void player_pip_tick(void) {
     return;
   if (app_away() && mkv) { /* (the file's subtitles are read along with the film; player_tick does not run then) */
     double t = video_time(), b = video_buffered_end();
-    mkv_set_pos(mkv, t, b > t ? b - t : -1);
+    mkv_set_pos(mkv, t, film_buffered(t, b));
   }
   char tx[1024];
   pip_sub_text(tx, sizeof tx);
@@ -9611,7 +9615,7 @@ void player_tick(float dt) {
     if (video_live() && !video_settling() && t >= 0)
       P.lastPos = t;
     if (mkv)
-      mkv_set_pos(mkv, t, b > t ? b - t : -1);
+      mkv_set_pos(mkv, t, film_buffered(t, b));
     size_from_reader();
     dts_tick();
     vs = video_state();
