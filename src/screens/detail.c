@@ -676,8 +676,8 @@ static void show_reviews(void) {
     return;
   }
   Item it = meta_item();
-  int sl[40], n = 0;
-  for (int i = 0; i < D.nseasons && n < 40; i++)
+  int sl[REV_SEASONS], n = 0;
+  for (int i = 0; i < D.nseasons && n < REV_SEASONS; i++)
     if (D.seasons[i].n > 0)
       sl[n++] = D.seasons[i].n;
   revpanel_seasons(sl, n); /* the whole series first, then each season */

@@ -44,7 +44,7 @@
 #define CM_LINES 3 /* shown; OK opens it whole */
 #define CM_FULL 14
 #define MAXOPT 6
-#define MAXSW 41 /* the switch: the series, then each season */
+#define MAXSW (REV_SEASONS + 1) /* the switch: the series, then each season */
 #define PG_TOP 168.0f /* in the page: the reviews' top, under the title page's buttons held at the top */
 #define RING_D 84.0f /* a source's ring */
 #define RING_ROW \

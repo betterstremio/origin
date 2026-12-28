@@ -6008,11 +6008,16 @@ static void tray_data(void) {
         found = 1;
     if (!found && ns)
       P.tray.season = ss[0];
+    /* a series with more tabs than there is room for (a daily one, 60 seasons of 250): the ranges only in the open
+       season, every other one a single tab; opened, it gets its own */
+    int all = 0;
+    for (int i = 0; i < ns; i++)
+      all += cnt[i] > MAXROW ? (cnt[i] + TRAY_EPS - 1) / TRAY_EPS : 1;
     TrayEp *eps = NULL; /* the open tab's episodes */
     int ne = 0, nt = 0;
     for (int i = 0; i < ns; i++) {
       TrayEp *l = malloc(cnt[i] * sizeof *l);
-      int n = 0, open = ss[i] == P.tray.season, paged = cnt[i] > MAXROW;
+      int n = 0, open = ss[i] == P.tray.season, paged = cnt[i] > MAXROW && (open || all <= MAXTABS);
       if (!l)
         continue;
       if (open || paged)
