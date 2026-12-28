@@ -167,6 +167,33 @@ int main(void) {
   eq("size 4K", best_res_of("Player 3840x2160"), "4K");
   eq("size named with p first", best_res_of("Film 720p 1920x1080"), "720p");
   eq("no size", best_res_of("Film x264 5x20 S01x02 maxx1080"), "");
+  /* sizes written the French way, and with the thousands parted */
+  static const struct {
+    const char *text;
+    double mb;
+  } SIZE[] = { { "Film 1080p \xf0\x9f\x92\xbe 9.1 Go", 9318.4 },
+               { "Film 1080p 9,1 Go", 9318.4 },
+               { "Film 1080p 700 Mo", 700 },
+               { "Film 1080p 2.5 GiB", 2560 },
+               { "Film 1080p 1,234.5 MB", 1234.5 },
+               { "Film 1080p 1,234 MB", 1234 },
+               { "Film 1080p 2,125 GB", 2176 },
+               { "Film 1080p 12,345,678.5 MB", 12345678.5 },
+               { "Ready 2 Go 1080p 4 GB", 4096 },
+               { "ready 2 go 1080p", 0 },
+               { "Film 1080p 5.1 AAC", 0 },
+               { "Film 1.2.3 GB", 2355.2 },
+               { "Film 7,", 0 } };
+  for (size_t i = 0; i < sizeof SIZE / sizeof *SIZE; i++) {
+    Stream z = mk("A", SIZE[i].text, "", 0);
+    best_stream_tags(&z, NULL, "Film", &t);
+    num(SIZE[i].text, t.sizeMB, SIZE[i].mb);
+  }
+  char au[64];
+  best_audio_of("Film.2160p.True-HD.Atmos.7.1", au, sizeof au);
+  eq("True-HD", au, "TrueHD Atmos 7.1");
+  best_audio_of("Film.2160p.WEB.DDPA5.1.H265", au, sizeof au);
+  eq("DDPA", au, "EAC3 Atmos 5.1");
   printf(fails ? "%d FAILED\n" : "tags: all passed\n", fails);
   return fails != 0;
 }

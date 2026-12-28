@@ -245,7 +245,7 @@ void best_audio_of(const char *label, char *out, size_t cap) {
   lower(label, s, sizeof s);
   blank(s, "._");
   const char *au = "";
-  if (strstr(s, "truehd"))
+  if (strstr(s, "truehd") || strstr(s, "true-hd") || has_word(s, "true hd"))
     au = "TrueHD";
   else if (dts_then(s, "x", 1))
     au = "DTS:X";
@@ -269,7 +269,7 @@ void best_audio_of(const char *label, char *out, size_t cap) {
     au = "FLAC";
   else if (has_word(s, "mp3"))
     au = "MP3";
-  int atmos = strstr(s, "atmos") != NULL;
+  int atmos = strstr(s, "atmos") || find_w(s, "ddpa", 1, 0); /* ("DDPA5.1") */
   char a[24];
   snprintf(a, sizeof a, "%s%s%s", au, *au && atmos ? " " : "", atmos ? "Atmos" : "");
   /* channels: the first "5 1" not glued to another number */
@@ -284,42 +284,46 @@ void best_audio_of(const char *label, char *out, size_t cap) {
   snprintf(out, cap, "%s%s%s", a, ch[0] ? " " : "", ch);
 }
 /* the file size in MB from "29.26 GB", "700 MB", "1,4 GiB" */
-static double size_mb(const char *t) {
-  for (const char *p = t; *p; p++) {
+/* a size's number at p: "2.1", "2,1", "1,234.5"; *end: behind it */
+static double size_num(const char *p, const char **end) {
+  char num[48];
+  size_t n = 0;
+  int part = 0;
+  for (; is_dig((unsigned char)*p) || (!part && (*p == '.' || *p == ',') && is_dig((unsigned char)p[1])); p++) {
+    if (*p == ',') { /* three digits and more of the number behind it, or megabytes: it parts the thousands */
+      size_t d = strspn(p + 1, "0123456789");
+      const char *q = p + 1 + d;
+      const char *u = q + strspn(q, " ");
+      if (d == 3 && (((*q == '.' || *q == ',') && is_dig((unsigned char)q[1])) || *u == 'M' || *u == 'm'))
+        continue;
+    }
+    part |= !is_dig((unsigned char)*p);
+    if (n < sizeof num - 1)
+      num[n++] = *p == ',' ? '.' : *p;
+  }
+  num[n] = 0;
+  *end = p;
+  return atof(num);
+}
+static double size_with(const char *t, const char *const unit[4], int exact) { /* two of gigabytes, two of megabytes */
+  for (const char *p = t, *e; *p; p++) {
     if (!is_dig((unsigned char)*p))
       continue;
-    const char *q = p;
-    while (is_dig((unsigned char)*q))
-      q++;
-    if ((*q == '.' || *q == ',') && is_dig((unsigned char)q[1])) {
-      q++;
-      while (is_dig((unsigned char)*q))
-        q++;
-    }
-    const char *e = q;
+    double v = size_num(p, &e);
     while (*e == ' ')
       e++;
-    char u[4] = { 0 };
-    for (int i = 0; i < 3 && e[i]; i++)
-      u[i] = (char)(e[i] >= 'A' && e[i] <= 'Z' ? e[i] + 32 : e[i]);
-    int ul = !strncmp(u, "gb", 2)    ? 2
-             : !strncmp(u, "gib", 3) ? 3
-             : !strncmp(u, "mb", 2)  ? 2
-             : !strncmp(u, "mib", 3) ? 3
-                                     : 0;
-    if (!ul || wch((unsigned char)e[ul]))
-      continue;
-    char num[48];
-    size_t n = (size_t)(q - p) < sizeof num - 1 ? (size_t)(q - p) : sizeof num - 1;
-    memcpy(num, p, n);
-    num[n] = 0;
-    char *c = strchr(num, ',');
-    if (c)
-      *c = '.';
-    double v = atof(num);
-    return u[0] == 'g' ? v * 1024 : v;
+    for (int i = 0; i < 4; i++) {
+      size_t n = strlen(unit[i]);
+      if (!(exact ? strncmp(e, unit[i], n) : strncasecmp(e, unit[i], n)) && !wch((unsigned char)e[n]))
+        return i < 2 ? v * 1024 : v;
+    }
   }
   return 0;
+}
+static double size_mb(const char *t) {
+  static const char *const EN[4] = { "gb", "gib", "mb", "mib" }, *const FR[4] = { "Go", "Gio", "Mo", "Mio" };
+  double v = size_with(t, EN, 0);
+  return v > 0 ? v : size_with(t, FR, 1); /* (as written: "2 go" is no size) */
 }
 /* a file's size in MB (1024 to the GB, as size_mb) from its bytes. Addons count a GB in thousands or in 1024s: when the
    text gives this same file's size either way, its number is the one, so every place says what the addon said. Else (a
