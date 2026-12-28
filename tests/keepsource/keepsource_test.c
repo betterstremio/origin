@@ -1,5 +1,6 @@
 /* Which stream of an episode goes on with the source the viewer chose for the series, or with the episode before's. */
 #include "core/best.h"
+#include "core/relname.h"
 #include "core/stremio.h"
 #include <ctype.h>
 #include <stdio.h>

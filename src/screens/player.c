@@ -57,6 +57,7 @@
 #include "core/audiolang.h"
 #include "core/trackmem.h"
 #include "core/best.h"
+#include "core/relname.h"
 #include "core/trailer.h"
 #include "core/tmdb.h"
 #include "core/parental.h"
@@ -4941,66 +4942,10 @@ static void info_hash(const char *u, char *out) {
     out[40] = 0;
   }
 }
-/* where the episode's number stands in a fansub release's name, "[Group] Show - 07v2 [1080p]": the last " - NN" after
-   the group; 0: it is no such name. *end: behind the number */
-static size_t fansub_number(const char *name, size_t *end) {
-  const char *p = name[0] == '[' ? strchr(name, ']') : NULL;
-  size_t at = 0;
-  while (p && (p = strstr(p, " - "))) {
-    p += 3;
-    size_t k = strspn(p, "0123456789");
-    if (!k || k > 4)
-      continue;
-    if ((p[k] == 'v' || p[k] == 'V') && isdigit((unsigned char)p[k + 1]))
-      k += 2;
-    if (!p[k] || strchr(" [(", p[k])) {
-      at = (size_t)(p - name);
-      *end = at + k;
-    }
-  }
-  return at;
-}
-/* Compare the name on either side of the episode's number (SxxExx, or a fansub's " - 07"), including the encoding and
-   release group when supplied. */
+/* the release a stream is of, by its file's name, or else its title (core/relname.h) */
 static void episode_release(const Stream *s, char out[512]) {
-  const char *name = s->filename[0] ? s->filename : s->title;
-  if (s->filename[0]) {
-    const char *sep = strrchr(name, '/');
-    if (sep)
-      name = sep + 1;
-  }
-  size_t len = strcspn(name, "\r\n");
-  snprintf(out, 512, "%.*s", (int)len, name);
-  char *ext = strrchr(out, '.');
-  if (ext && (!strcasecmp(ext, ".mkv") || !strcasecmp(ext, ".mp4") || !strcasecmp(ext, ".avi")))
-    *ext = 0;
-  size_t n = strlen(out);
-  for (size_t i = 1; i + 6 < n; i++) {
-    char *p = out + i;
-    if (isalnum((unsigned char)p[-1]) || (p[0] != 's' && p[0] != 'S') ||
-        !isdigit((unsigned char)p[1]) || !isdigit((unsigned char)p[2]) || (p[3] != 'e' && p[3] != 'E') ||
-        !isdigit((unsigned char)p[4]) || !isdigit((unsigned char)p[5]))
-      continue;
-    size_t end = i + 6;
-    while (end < n && isdigit((unsigned char)out[end]))
-      end++;
-    if (end < n && !isalnum((unsigned char)out[end])) {
-      memmove(p + 4, out + end, n - end + 1);
-      return;
-    }
-  }
-  size_t end, at = fansub_number(out, &end);
-  if (!at) {
-    out[0] = 0;
-    return;
-  }
-  char *sum = strrchr(out, '['); /* the file's checksum, "[1A2B3C4D]", is another in every episode */
-  if (sum > out + at && strspn(sum + 1, "0123456789abcdefABCDEF") == 8 && !strcmp(sum + 9, "]")) {
-    while (sum[-1] == ' ')
-      sum--;
-    *sum = 0;
-  }
-  memmove(out + at, out + end, strlen(out + end) + 1);
+  const char *sep = strrchr(s->filename, '/');
+  release_name(sep && sep[1] ? sep + 1 : s->filename[0] ? s->filename : s->title, out);
 }
 /* The source a series goes on with: the one the viewer last chose by hand for it, whatever stood in for it in an
    episode that did not have it, or where it failed; without one, the episode before's. 0: there is none */
