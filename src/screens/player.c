@@ -530,7 +530,8 @@ static struct {
   double autoNextAt;
   int lastVw, lastVh;
   float layoutW, layoutH;
-  PicRect picture;
+  PicRect picture; /* what shows of the picture, on the screen */
+  PicRect whole; /* all of it: larger than the screen with Fill and Zoom */
   double aspRefreshAt;
   /* the pointer: the time bubble over the bar */ int hvOn, barDown;
   float hvP;
@@ -1585,6 +1586,10 @@ static void pic_rect(float *px, float *py, float *pw, float *ph) {
   *pw = set ? P.picture.w : SB_W;
   *ph = set ? P.picture.h : SB_H;
 }
+/* the whole picture, what Fill and Zoom cut off included: what a subtitle file places is a part of this */
+static PicRect whole_rect(void) {
+  return P.whole.w > 0 && P.whole.h > 0 ? P.whole : (PicRect){ 0, 0, SB_W, SB_H };
+}
 /* where the lines rest: 8 % above the foot of the screen, moved by the viewer's choice (Settings > Subtitles) as a
    share of the picture's height */
 static float sub_rest(void) {
@@ -2063,12 +2068,11 @@ static void ass_sync(void) {
     toast(T("Styled subtitles are too heavy here: shown plain"), 4000, NULL);
     return;
   }
-  float vx, vy, vw, vh;
-  pic_rect(&vx, &vy, &vw, &vh);
+  PicRect pic = whole_rect();
   int w = video_width(), h = video_height();
   VidState vs = video_state();
-  asssubs_tick(video_time() - P.subDelay, vs == VID_PLAYING && !video_settling(), video_fps(), vx, vy, vw, vh, w, h,
-               SUB_SIZES[size_idx()] / 100.0f, (float)SUBPOS_PCT[pos_idx()]);
+  asssubs_tick(video_time() - P.subDelay, vs == VID_PLAYING && !video_settling(), video_fps(), pic.x, pic.y, pic.w,
+               pic.h, w, h, SUB_SIZES[size_idx()] / 100.0f, (float)SUBPOS_PCT[pos_idx()]);
 }
 static void sync_auto_arm(void);
 static int auto_url_ok(const SubEntry *e) {
@@ -4630,7 +4634,7 @@ static void apply_aspect(void) {
   P.lastVh = vh;
   P.layoutW = W;
   P.layoutH = H;
-  P.picture = (PicRect){ 0, 0, W, H };
+  P.picture = P.whole = (PicRect){ 0, 0, W, H };
   if (!vw || !vh) {
     video_set_window(0, 0, W, H);
     return;
@@ -4642,7 +4646,7 @@ static void apply_aspect(void) {
   else if (!strcmp(P.aspect, "zoom"))
     k = wide ? fit * 2.39f / (W / H) : fill * 1.15f;
   float fw = roundf(vw * fit), fh = roundf(vh * fit), fx = roundf((W - fw) / 2), fy = roundf((H - fh) / 2);
-  P.picture = (PicRect){ fx, fy, fw, fh };
+  P.picture = P.whole = (PicRect){ fx, fy, fw, fh };
   if (k == fit) {
     video_set_window(fx, fy, fw, fh);
     return;
@@ -4656,9 +4660,10 @@ static void apply_aspect(void) {
   if (sy + sh > vh)
     sh = vh - sy;
   video_crop_fallback(fx, fy, fw, fh);
-  if (video_set_crop(sx, sy, sw, sh, dx, dy, dw, dh))
+  if (video_set_crop(sx, sy, sw, sh, dx, dy, dw, dh)) {
     P.picture = (PicRect){ dx, dy, dw, dh };
-  else
+    P.whole = (PicRect){ x, y, w, h };
+  } else
     video_set_window(fx, fy, fw, fh); /* no crop on this TV: the picture stays whole */
 }
 static int aspect_index(void) {
@@ -10346,7 +10351,8 @@ static void draw_subs(void) {
     uint32_t col = sst->col, ol = sst->ol;
     float bo = sst->bo;
     float lh = px * 1.35f, stackY = SB_H - bottom;
-    unsigned sig = 2166136261u;
+    PicRect pic = whole_rect();
+    unsigned sig = sub_mix(2166136261u, (unsigned)(int)pic.w ^ (unsigned)(int)pic.h << 16);
     for (int i = 0; i < n; i++) {
       for (const char *c = ls[i].t; *c; c++)
         sig = sub_mix(sig, (unsigned char)*c);
@@ -10359,7 +10365,9 @@ static void draw_subs(void) {
       const MkvLine *l = &ls[i];
       int an = l->an ? l->an : 2, al = an % 3 == 1 ? ALIGN_LEFT : an % 3 == 0 ? ALIGN_RIGHT : ALIGN_CENTER;
       if (l->x >= 0 && l->y >= 0)
-        draw_mkv_line(l, l->x / 100 * SB_W, l->y / 100 * SB_H, px, sst->weight, col, ol, bo, sst->edge, al); /* placed by the file */
+        draw_mkv_line(l, fminf(fmaxf(pic.x + l->x / 100 * pic.w, SB_W * 0.02f), SB_W * 0.98f),
+                      fminf(fmaxf(pic.y + l->y / 100 * pic.h, SB_H * 0.02f), SB_H * 0.98f), px, sst->weight, col, ol,
+                      bo, sst->edge, al); /* placed by the file */
       else if (an >= 7)
         draw_mkv_line(l,
                       al == ALIGN_LEFT    ? 80
