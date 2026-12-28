@@ -6482,12 +6482,15 @@ static int tray_key(int k) {
     return 1;
   }
   if (src_tray()) {
-    if (k == K_UP || k == K_DOWN || k == K_OK)
+    if (k == K_UP || k == K_DOWN || k == K_LEFT || k == K_RIGHT || k == K_OK)
       SR.focusPlaying = 0;
-    if (k == K_UP || k == K_DOWN) {
-      int d = k == K_DOWN ? 1 : -1, j = -1;
+    if (k == K_UP || k == K_DOWN || k == K_LEFT || k == K_RIGHT) {
+      /* sideways: the name of the next addon, or of the one before, past all the streams between
+         (its own, from a stream of the first) */
+      int side = k == K_LEFT || k == K_RIGHT, d = k == K_DOWN || k == K_RIGHT ? 1 : -1, j = -1;
+      int g = side && SR.idx >= 0 && SR.idx < SR.n ? SR.r[SR.idx].g : -1;
       for (int i = SR.idx + d; i >= 0 && i < SR.n; i += d)
-        if (src_focusable(i)) {
+        if (side ? SR.r[i].k == 5 && (SR.r[i].g != g || g == SR.r[0].g) : src_focusable(i)) {
           j = i;
           break;
         }
