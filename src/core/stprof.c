@@ -2,6 +2,7 @@
    {i, name, color, pin}) and the one in use "spProfile". Both travel with the account's other keys when the Nuvio
    account is switched to (core/nuvio.c's ACCT_KEYS), so the profiles stay with the account they belong to. */
 #include "core/stprof.h"
+#include "core/simkl_lists.h"
 #include "core/kidslock.h"
 #include "core/store.h"
 #include "core/json.h"
@@ -11,11 +12,12 @@
 #include <strings.h>
 #include <time.h>
 
-static const char *const KEYS[] = { "lib",           "streams",   "recsDismissed",     "recsDismissedTT",
-                                    "cwDismissed",   "recsLang1", "recsLang2",         "recsLang3",
-                                    "recsLang4",     "recsLang5", "recsLang6",         "recsLang7",
-                                    "recsLang8",     "trackMem",  "watchHistoryGrant", "homeRows",
-                                    "recentSearches",    "catalogueRows" };
+static const char *const KEYS[] = {
+  "lib",       "streams",        "recsDismissed", "recsDismissedTT", "cwDismissed",
+  "recsLang1", "recsLang2",      "recsLang3",     "recsLang4",       "recsLang5",
+  "recsLang6", "recsLang7",      "recsLang8",     "trackMem",        "watchHistoryGrant",
+  "homeRows",  "recentSearches", "catalogueRows", SIMKL_LISTS_KEY,   SIMKL_LISTS_DATA
+};
 const char *const *sp_keys(int *n) {
   *n = (int)(sizeof KEYS / sizeof *KEYS);
   return KEYS;

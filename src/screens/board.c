@@ -1,6 +1,7 @@
 #include "core/videos.h"
 #include "core/a11y.h"
 #include "core/saved_collections.h"
+#include "core/simkl_lists.h"
 #include "core/iptv.h"
 #include "core/iptv_lists.h"
 #include "core/fillstat.h"
@@ -916,24 +917,27 @@ static void home_recs_rows(Board *b) {
 #define MYLIST_MAX 40
 /* the library's titles of the kinds asked, newest first, at most max (the walk is local; removed and temporary ones are
    left out); the list is empty when there is none */
+static int my_list_wants(const cJSON *it, int series, int movies, int anime) {
+  const char *ty = js_str(it, "type", "");
+  return ((series && !strcmp(ty, "series")) || (movies && !strcmp(ty, "movie"))) && !js_bool(it, "removed", 0) &&
+         !js_bool(it, "temp", 0) && js_str(it, "name", "")[0] && !(anime && lib_item_is_anime(it));
+}
 static void my_list_items(ItemList *out, int series, int movies, int anime, int max) {
   cJSON *lib = lib_all();
   const cJSON *it;
-  int cnt = cJSON_GetArraySize(lib), n = 0;
+  int simkl = simkl_lists_count(), cnt = cJSON_GetArraySize(lib) + simkl, n = 0;
   *out = (ItemList){ NULL, 0, 0 };
   CwPick *pk = cnt > 0 ? malloc(sizeof(CwPick) * (size_t)cnt) : NULL;
   if (!pk)
     return;
-  cJSON_ArrayForEach(it, lib) {
-    const char *ty = js_str(it, "type", "");
-    if (!((series && !strcmp(ty, "series")) || (movies && !strcmp(ty, "movie"))) || js_bool(it, "removed", 0) ||
-        js_bool(it, "temp", 0) || !js_str(it, "name", "")[0])
-      continue;
-    if (anime && lib_item_is_anime(it))
-      continue;
-    pk[n].it = it;
-    pk[n++].at = mtime_ms(cJSON_GetObjectItemCaseSensitive(it, "_mtime"));
-  }
+  cJSON_ArrayForEach(it, lib)
+    if (my_list_wants(it, series, movies, anime))
+      pk[n++].it = it;
+  for (int i = 0; i < simkl; i++) /* listed at Simkl and not saved here */
+    if (my_list_wants(it = simkl_lists_at(i), series, movies, anime) && !lib_saved(js_str(it, "_id", "")))
+      pk[n++].it = it;
+  for (int i = 0; i < n; i++)
+    pk[i].at = mtime_ms(cJSON_GetObjectItemCaseSensitive(pk[i].it, "_mtime"));
   if (n) {
     qsort(pk, (size_t)n, sizeof pk[0], cw_cmp);
     if (n > max)

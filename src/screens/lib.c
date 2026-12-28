@@ -9,6 +9,7 @@
 #include "core/i18n.h"
 #include "core/iptv_lists.h"
 #include "core/json.h"
+#include "core/simkl_lists.h"
 #include "core/store.h"
 #include "ui/shared.h"
 #include "ui/gfx.h"
@@ -149,19 +150,28 @@ static void load(void) {
   L.all = NULL;
   L.nall = 0;
   cJSON *lib = store_node("lib");
-  if (!cJSON_IsObject(lib))
-    return;
-  int cap = cJSON_GetArraySize(lib);
+  int simkl = simkl_lists_count(), cap = (cJSON_IsObject(lib) ? cJSON_GetArraySize(lib) : 0) + simkl;
   if (!cap)
     return;
+  const cJSON *x, **src = malloc((size_t)cap * sizeof *src);
   L.all = calloc(cap, sizeof *L.all);
-  const cJSON *x;
-  cJSON_ArrayForEach(x, lib) {
+  int n = 0;
+  if (!L.all || !src)
+    cap = simkl = 0;
+  if (cap)
+    cJSON_ArrayForEach(x, lib)
+      src[n++] = x;
+  for (int i = 0; i < simkl; i++) /* listed at Simkl, and the library knows nothing of it */
+    if (!lib_get(js_str(simkl_lists_at(i), "_id", "")))
+      src[n++] = simkl_lists_at(i);
+  for (int i = 0; i < n; i++) {
+    x = src[i];
     if (!js_str(x, "name", "")[0] || iptv_hidden(js_str(x, "_id", "")))
       continue;
     const cJSON *st = js_obj(x, "state");
     const char *ty = js_str(x, "type", "");
-    int movie = !strcmp(ty, "movie"), begun = !strcmp(ty, "series") && lib_seen(x), hist = js_bool(x, "removed", 0);
+    int movie = !strcmp(ty, "movie"), begun = !strcmp(ty, "series") && lib_seen(x),
+        hist = js_bool(x, "removed", 0) && !simkl_lists_has(js_str(x, "_id", ""));
     /* a title played but never saved is kept removed + temp (Continue Watching reads those): it counts as watched or in
        progress here too. One taken out of the list (removed, not temp) stays out */
     if (hist && (!js_bool(x, "temp", 0) || !(movie || begun) || !(begun || playing(st) || lib_movie_watched(x))))
@@ -202,7 +212,8 @@ static void load(void) {
     o->done = lib_node_watched(l, it, &caught); /* (a series whose list left memory keeps its last answer) */
     o->caught = !o->done && caught;
     /* a series between two episodes is in progress too (it was filed under Not watched) */
-    o->going = !o->done && (o->cw || o->caught || begun || (movie && playing(st)));
+    o->going = !o->done &&
+               (o->cw || o->caught || begun || (movie && playing(st)) || !strcmp(js_str(x, "simkl", ""), "watching"));
     o->hist = hist;
     if (hist && !o->done && !o->going) {
       L.nall--; /* (a film played to its very end without being marked: as Continue Watching, not shown) */
@@ -210,6 +221,7 @@ static void load(void) {
     }
     sb_poster_of(it, o->poster, sizeof o->poster);
   }
+  free(src);
 }
 static int pass(const LibIt *o, int f) {
   int tv = card_is_channel(&o->it) && !o->it.video; /* (a video site's channel goes with the videos) */

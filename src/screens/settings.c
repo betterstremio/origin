@@ -54,6 +54,7 @@
 #include "core/nntp.h"
 #include "core/trakt.h"
 #include "core/history.h"
+#include "core/simkl_lists.h"
 #include "screens/revpanel.h"
 #include "core/httpd.h"
 #include "ui/qrcard.h"
@@ -1973,7 +1974,13 @@ static int prof_opts(void) {
   int sync = history_service();
   if (sync)
     set_act(&profS[nprof++], "__historyOff", "Disconnect watch history", sync == HISTORY_TRAKT ? "Trakt" : "Simkl");
-  else {
+  if (sync == HISTORY_SIMKL)
+    set_s(
+        &profS[nprof++], SIMKL_LISTS_KEY, "Simkl lists in My List",
+        "What you plan to watch and are watching on simkl.com shows in My List, and what you save here is added to Plan "
+        "to Watch. Nothing is ever removed at Simkl",
+        OO, 2, "false");
+  if (!sync) {
     if (history_registered(HISTORY_TRAKT)) /* (needs the user's own registration: docs/watch-history.md) */
       set_act(&profS[nprof++], "__historyTrakt", "Connect Trakt", "Share new movie and episode completions");
     if (history_registered(HISTORY_SIMKL))
@@ -2708,6 +2715,8 @@ int settings_apply_pref(const char *k, const char *v) {
   tabs_changed(k);
   if (!strcmp(k, "cwCards") || !strcmp(k, "cwUpcoming"))
     board_cw_stale(); /* the row's cards take the new shape */
+  if (!strcmp(k, SIMKL_LISTS_KEY))
+    simkl_lists_switched();
   if (!strcmp(k, "homeMyList"))
     board_invalidate(); /* Home's rows again, with My List or without it */
   if (!strcmp(k, "netLogs"))
@@ -2966,10 +2975,10 @@ static int keep_ds(const Setting *o) {
          !strcmp(o->k, "autoBestMode") || !strcmp(o->k, "autoBestWait") || !strcmp(o->k, "__bestLang") ||
          !strcmp(o->k, "autoBestOrder") || !strcmp(o->k, "autoAddonOrder") || !strcmp(o->k, "prefRes") ||
          !strcmp(o->k, "prefQuality") || !strcmp(o->k, "prefStreamType") || !strcmp(o->k, "bgPreview") ||
-         !strcmp(o->k, "__tmdbKey") || !strncmp(o->k, "__tmdb", 6) ||
+         !strcmp(o->k, "__tmdbKey") || !strncmp(o->k, "__tmdb", 6) || !strcmp(o->k, SIMKL_LISTS_KEY) ||
          (!strcmp(o->k, "homeLayout") && !strcmp(store_get("homeLayout", "cinematic"), "combined"));
-} /* (bgPreview: its warning about rate limits has to be read; the TMDB key: how to add it; the combined Home: its name
-     does not say what it does) */
+} /* (bgPreview: its warning about rate limits has to be read; the TMDB key: how to add it; Simkl's lists: what it adds
+     there; the combined Home: its name does not say what it does) */
 static int ds_lines(const Setting *o) {
   if (!o->ds[0] || !keep_ds(o))
     return 0;
@@ -4118,6 +4127,7 @@ static int key(int k) {
       }
       if (!strcmp(op->k, "__historyOff")) {
         history_disconnect();
+        simkl_lists_forget();
         prof_refresh();
         return 1;
       }

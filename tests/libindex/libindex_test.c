@@ -51,6 +51,18 @@ int sp_local_only(void) {
 }
 void nv_push_soon(void) {}
 void store_touch_lazy(void) {}
+/* Simkl's lists in My List are off */
+int simkl_lists_has(const char *id) {
+  (void)id;
+  return 0;
+}
+void simkl_lists_hide(const char *id) {
+  (void)id;
+}
+void simkl_lists_saved(const char *id, const char *type) {
+  (void)id;
+  (void)type;
+}
 unsigned net_post_json(const char *url, const char *body, NetCb cb, void *ud) {
   (void)url;
   (void)body;

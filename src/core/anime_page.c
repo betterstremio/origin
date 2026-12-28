@@ -6,6 +6,7 @@
 #include "core/json.h"
 #include "core/net.h"
 #include "core/recs.h"
+#include "core/simkl_lists.h"
 #include "core/store.h"
 #include "platform/plat.h"
 #include <stdint.h>
@@ -490,7 +491,7 @@ static int pick_cmp(const void *a, const void *b) {
 }
 int anime_page_mylist(ItemList *out) {
   cJSON *lib = lib_all();
-  int cnt = cJSON_GetArraySize(lib), n = 0;
+  int simkl = simkl_lists_count(), cnt = cJSON_GetArraySize(lib) + simkl, n = 0;
   Pick *pk = cnt > 0 ? malloc(sizeof(Pick) * (size_t)cnt) : NULL;
   out->items = NULL;
   out->n = 0;
@@ -500,6 +501,13 @@ int anime_page_mylist(ItemList *out) {
   const cJSON *it;
   cJSON_ArrayForEach(it, lib) {
     if (js_bool(it, "removed", 0) || js_bool(it, "temp", 0) || !js_str(it, "name", "")[0] || !lib_item_is_anime(it))
+      continue;
+    pk[n].it = it;
+    pk[n++].at = mtime_ms(cJSON_GetObjectItemCaseSensitive(it, "_mtime"));
+  }
+  for (int i = 0; i < simkl; i++) { /* listed at Simkl and not saved here */
+    it = simkl_lists_at(i);
+    if (lib_saved(js_str(it, "_id", "")) || !lib_item_is_anime(it))
       continue;
     pk[n].it = it;
     pk[n++].at = mtime_ms(cJSON_GetObjectItemCaseSensitive(it, "_mtime"));

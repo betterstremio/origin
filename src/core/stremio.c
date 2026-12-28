@@ -17,6 +17,7 @@
 #include "core/nuvio.h"
 #include "core/stprof.h"
 #include "core/kidslock.h"
+#include "core/simkl_lists.h"
 #include "core/nuvio_home.h"
 #include "core/homerows.h"
 #include "core/best.h"
@@ -247,6 +248,8 @@ int sb_forget_local(void) {
   sb_account_moved(); /* (a library or addon list still on its way must not land in the next account) */
   store_scope_forget("stremio.");
   store_remove("watchHistoryGrant");
+  store_remove(SIMKL_LISTS_KEY);
+  store_remove(SIMKL_LISTS_DATA);
   store_remove(HOMEROWS_KEY);
   store_remove(CATROWS_KEY);
   store_remove("authKey");
@@ -2473,9 +2476,12 @@ cJSON *lib_get(const char *id) {
       return (cJSON *)LIx.at[i];
   return NULL;
 }
-int lib_has(const char *id) {
+int lib_saved(const char *id) {
   cJSON *it = lib_get(id);
   return it && !js_bool(it, "removed", 1);
+}
+int lib_has(const char *id) {
+  return lib_saved(id) || simkl_lists_has(id);
 }
 void lib_invalidate(void) {
   libVer++;
@@ -2599,9 +2605,14 @@ void lib_toggle(const Item *it) {
   const cJSON *rm = cJSON_GetObjectItemCaseSensitive(l, "removed");
   if (l && cJSON_IsFalse(rm)) {
     set_bool(l, "removed", 1);
+    simkl_lists_hide(it->id);
     lib_save(l);
     return;
   } /* removing leaves temp as it was */
+  if (simkl_lists_has(it->id)) { /* there from Simkl alone: off the list here, the account and Simkl as they were */
+    simkl_lists_hide(it->id);
+    return;
+  }
   if (!l)
     l = lib_new_item(it);
   char added[40]; /* played before it was saved: added now, not when it was first played ("Recently added") */
@@ -2620,6 +2631,7 @@ void lib_toggle(const Item *it) {
   set_str(l, "logo", it->logo[0] ? it->logo : js_str(l, "logo", ""));
   set_str(l, "year", yr[0] ? yr : js_str(l, "year", ""));
   lib_save(l);
+  simkl_lists_saved(it->id, js_str(l, "type", ""));
 }
 static void item_from_lib(Item *out, const cJSON *l) {
   memset(out, 0, sizeof *out);

@@ -95,6 +95,9 @@ unsigned net_post_hdr_t(const char *u, const char *b, const char *type, const ch
   context = ud;
   return ++sent;
 }
+unsigned net_get_hdr(const char *u, const char *h, NetCb cb, void *ud) {
+  return net_post_hdr_t(u, "", "", h, 0, cb, ud);
+}
 unsigned net_get_timeout(const char *u, int t, NetCb cb, void *ud) {
   return net_post_hdr_t(u, "", "", "", t, cb, ud);
 }
