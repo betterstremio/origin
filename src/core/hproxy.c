@@ -1353,7 +1353,10 @@ static void *serve(void *a) {
       if (c.pl && !c.failed && (st == 200 || st == 206))
         pl_send(&c); /* (one cut short is not sent: the player asks again) */
       free(c.body);
-      if (!c.sent) {
+      if (!c.sent &&
+          st <= 0) /* nobody there: the player sees what it would have seen without this server between them */
+        fprintf(stderr, "[hproxy] the source did not answer\n");
+      else if (!c.sent) {
         char b[128];
         int k = snprintf(b, sizeof b, "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
         send_all(fd, b, (size_t)k);
