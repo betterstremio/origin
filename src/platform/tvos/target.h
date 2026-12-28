@@ -13,6 +13,7 @@
 #define SB_PKG_KIND "_tvos.ipa"
 #define SB_DL_SUFFIX ".dylib"
 #define SB_AUDIO_DELAY 1 /* the player's Audio list moves the sound earlier or later (mpv) */
+#define SB_CUT_OFF 1 /* video_cut_off (core/video.h) */
 #define SB_HAS_USB 0
 #define SB_HAS_CAST 0
 #define SB_HAS_DTS 0 /* mpv decodes DTS and TrueHD itself */

@@ -524,6 +524,8 @@ static struct {
   unsigned sizeTok, sizeReq;
   int httpSt, sizeAns, canNext;
   double errAt;
+  int heldOn; /* loaded again while paused: it is held once its picture is there */
+  int cutOff; /* handled as an error: 1 its server went away twice at the same place, 2 it ended with nothing played */
   /* pictured: this source's picture has run at least once (a failure after it is not a stream that "didn't play");
      autoNextAt: an auto-picked stream that failed tries the next one by itself then */
   int pictured;
@@ -1059,7 +1061,7 @@ static const char *fail_reason(void) {
     return T("The stream’s server didn’t send the video");
   if (P.isP2p && (!P.p2pLine[0] || atoi(P.p2pLine) < 2))
     return T("Not enough peers yet");
-  if (strstr(tv, "Network") || tv_code(tv, 300, 399))
+  if (P.cutOff == 1 || strstr(tv, "Network") || tv_code(tv, 300, 399))
     return T("The connection to the stream dropped");
   int hevc = has_word(lab, "x265") || has_word(lab, "h265") || strstr(lab, "h.265") || strstr(lab, "h 265") ||
              has_word(lab, "hevc"),
@@ -1313,24 +1315,57 @@ static int resume_sane(double sec) { /* a second a film can be at */
 /* An end the player reports far from the length: the connection dropped for longer than the player holds and it took
  * what it had for the whole file (mpv gives up reconnecting and says "end of file"). That is no title watched to its
  * end: the same stream is asked again at the place reached. A second end within EARLY_END_SAME_SEC of it is believed (a
- * file that is shorter than it says). 0: the end is real. */
+ * file that is shorter than it says). 0: the end is real.
+ * Where the player tells a lost server from an end (video_cut_off) there is nothing to guess: it holds near the end and
+ * after a jump too, and a second one at the same place is a stream that fails (-1), not a title watched. */
 #define EARLY_END_LEFT_SEC 60
 #define EARLY_END_SAME_SEC 10
+#define CUT_OFF_LEFT_SEC 10
 static struct {
   char id[80], vid[80];
   double at;
 } earlyEnd;
 static double ended_early(void) {
-  double d = dur(), at = fmax(video_time(), P.lastPos);
-  if (P.isTrailer || !strcmp(P.type, "other") || live_channel() || !resume_sane(at) || d - at < EARLY_END_LEFT_SEC ||
-      at > d * 0.9)
+  double d = dur(), at = fmax(video_time(), P.lastPos), cutAt;
+  int off = video_cut_off(&cutAt);
+  if (off)
+    at = cutAt;
+  if (P.isTrailer || !strcmp(P.type, "other") || live_channel() || !resume_sane(at) ||
+      d - at < (off ? CUT_OFF_LEFT_SEC : EARLY_END_LEFT_SEC) || (!off && at > d * 0.9))
     return 0;
-  if (!strcmp(earlyEnd.id, P.id) && !strcmp(earlyEnd.vid, P.vid) && fabs(earlyEnd.at - at) < EARLY_END_SAME_SEC)
-    return 0;
+  if (!strcmp(earlyEnd.id, P.id) && !strcmp(earlyEnd.vid, P.vid) && fabs(earlyEnd.at - at) < EARLY_END_SAME_SEC) {
+    P.lastPos = off ? at : P.lastPos; /* (the next source goes on from there) */
+#if SB_WEBOS || SB_TPK
+    if (at < d / 2) /* (a TV's player cannot say why it stopped: this far from the end it is no file that is shorter) */
+      return -1;
+#endif
+    return off ? -1 : 0;
+  }
   snprintf(earlyEnd.id, sizeof earlyEnd.id, "%s", P.id);
   snprintf(earlyEnd.vid, sizeof earlyEnd.vid, "%s", P.vid);
   earlyEnd.at = at;
   return at;
+}
+/* an end with nothing played before it: a file the player could not read (mpv says "end" of an MP4 with its index last
+ * on a server that cannot begin in the middle). It fails like any other: it is not an episode watched to its end */
+#define UNPLAYED_MIN_SEC 10
+static int ended_unplayed(void) {
+  double d = dur();
+  if (P.isTrailer || live_channel() || d < UNPLAYED_MIN_SEC)
+    return 0;
+  if (P.loadAt > 0) /* (the place asked for was never reached) */
+    return d - P.loadAt >= EARLY_END_LEFT_SEC;
+  return fmax(video_time(), P.lastPos) < 1;
+}
+/* it goes the way of a stream that does not start: the next one by itself where the app picked it, and it is not the
+ * one to go on with */
+static void unplayed(void) {
+  if (P.cutOff == 2)
+    return; /* (said already: its server is being asked why) */
+  fprintf(stderr, "[player] the stream ended with nothing played (%.0f s long)\n", dur());
+  P.cutOff = 2;
+  P.pictured = 0;
+  sb_forget_stream(P.id, P.vid);
 }
 static void save_progress(int push) {
   double d = dur();
@@ -4905,7 +4940,9 @@ static void play_again(double at) {
   Stream again = P.st;
   char vid[80];
   snprintf(vid, sizeof vid, "%s", P.vid);
+  int held = P.live && paused();
   play_stream(&again, vid, resume_sane(at) ? at : 0);
+  P.heldOn = held;
 }
 static int can_play(const Stream *s) {
   return !(s->p2p || !strncmp(s->url, "p2p://", 6)) || p2p_available();
@@ -7633,6 +7670,7 @@ static void start_video(void) {
   P.isTrailer = !strcmp(P.type, "other");
   P.isHls = strstr(P.url, ".m3u8") != NULL;
   P.liveCh = 0;
+  P.heldOn = P.cutOff = 0;
   if ((SB_WEBOS ? live_channel() : live_tv()) && !P.isHls) {
     /* A live channel is an endless stream, not a file: its address often has no ".m3u8" (a transport stream, an
        address that redirects), and it then went down the file path: the sound conversion, a Matroska reader and the
@@ -9598,7 +9636,7 @@ void player_tick(float dt) {
       start_video();
   }
   VidState vs = video_state();
-  if (P.started && !P.failed && !P.pictured && video_live()) {
+  if (P.started && !P.failed && !P.pictured && P.cutOff != 2 && video_live()) {
     P.pictured = 1;
     autoFromStart = 0; /* (it began from the start: a later retry resumes from where it got to) */
     if (!P.isTrailer && strcmp(P.type, "other"))
@@ -9724,10 +9762,10 @@ void player_tick(float dt) {
     P.nlGaveUp = 0;
   }
 #endif
-  if ((vs == VID_ERROR || P.r81.release) && !P.failed && P.started) {
+  if ((vs == VID_ERROR || P.r81.release || P.cutOff) && !P.failed && P.started) {
     if (P.alt[0] && !P.altTried) {
       P.altTried = 1;
-      P.r81.release = 0;
+      P.r81.release = P.cutOff = 0;
       fprintf(stderr, "[player] error, the fallback URL\n");
       /* the place asked and not yet reached, else the last one reached */
       double at = P.loadAt > 0 ? P.loadAt : P.lastPos;
@@ -9822,10 +9860,17 @@ void player_tick(float dt) {
       P.steadyAt = now_();
     if ((P.steadyAt && now_() - P.steadyAt > 0.35) || now_() - P.liveT0 > 15) {
       P.live = 1;
+      if (P.heldOn)
+        video_pause();
+      P.heldOn = 0;
       pg_ask();
       fprintf(stderr, "[player] picture running after %.1f s\n", now_() - P.liveT0);
       say_resume();
     }
+  }
+  if (!P.live && P.liveT0 && vs == VID_ENDED && ended_unplayed()) { /* (at once, not after the wait for its picture) */
+    unplayed();
+    return;
   }
   if (!video_live())
     P.liveT0 = 0;
@@ -9903,8 +9948,18 @@ void player_tick(float dt) {
       double cut = clip_suspect() ? 0 : ended_early();
       if (cut > 0) {
         fprintf(stderr, "[player] the stream ended at %.0f s of %.0f: again from there\n", cut, dur());
-        save_progress(1);
+        if (fabs(video_time() - cut) < EARLY_END_SAME_SEC)
+          save_progress(1); /* (not after a jump that failed: the clock stands at the film's end) */
         play_again(cut);
+        return;
+      }
+      if (cut < 0) { /* its server was asked again already, and went away at the same place */
+        fprintf(stderr, "[player] the stream broke off again at %.0f s of %.0f\n", P.lastPos, dur());
+        P.cutOff = 1;
+        return;
+      }
+      if (ended_unplayed()) {
+        unplayed();
         return;
       }
       P.ended = 1;

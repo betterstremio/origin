@@ -8,6 +8,7 @@
    Every call into mpv here is asynchronous except the drawing; what mpv knows arrives as events and observed
    properties, read once a frame in video_pump. */
 #include "core/video.h"
+#include "core/cutoff.h"
 #include "core/logurl.h"
 #include "ui/gfx.h"
 #include "platform/plat.h"
@@ -89,6 +90,7 @@ static int pending;
 static double seekTarget = -1;
 static int seekSent, seekExact;
 static Uint32 loadAt;
+static CutOff cut;
 static struct {
   int on;
   double off, dur;
@@ -450,6 +452,7 @@ static void reset_state(void) {
   seekTarget = -1;
   seekSent = 0;
   seekExact = 0;
+  co_reset(&cut);
 }
 static int bufAhead; /* video_buffer_ahead: seconds, 0 the standard cache */
 /* The RAM the demuxer may keep for "Buffer ahead": 1 or 2 GiB, as on a Mac, which has swap and the memory for it. An
@@ -634,6 +637,12 @@ static VidState state_now(void) {
 VidState video_state(void) {
   return state_now();
 } /* (a pause asked for a moment ago counts already) */
+int video_cut_off(double *at) {
+  if (!S.eof || !co_end(&cut, S.buf, at))
+    return 0;
+  *at += timed.on ? timed.off : 0;
+  return 1;
+}
 const char *video_error(void) {
   return S.err;
 }
@@ -1100,6 +1109,8 @@ static void on_prop(mpv_event_property *p, int id) {
   case P_TIME:
     if (!none) {
       S.t = d;
+      if (seekTarget < 0 && !S.seeking && !S.eof)
+        co_time(&cut, d);
       S.reported = d;
     }
     break;
@@ -1120,6 +1131,7 @@ static void on_prop(mpv_event_property *p, int id) {
     break;
   case P_BUF:
     S.buf = d;
+    co_read(&cut, d);
     break;
   case P_KEPT:
     S.from = kept_from(none ? NULL : (mpv_node *)p->data, S.t);
@@ -1264,6 +1276,7 @@ void video_pump(void) {
       break;
     case MPV_EVENT_LOG_MESSAGE: {
       mpv_event_log_message *l = e->data;
+      co_log(&cut, l->text, S.buf);
       fprintf(stderr, "[mpv] %s: %s", l->prefix, log_player_message(l->text));
       break;
     }
@@ -1278,6 +1291,7 @@ void video_pump(void) {
     cmd(R_OTHER, a);
     seekSent = 1;
     S.seeking = 1;
+    co_jump(&cut, seekTarget, S.buf);
     fprintf(stderr, "[video] seek to %.1f s\n", seekTarget);
   }
   if (seekSent && !S.seeking) {
