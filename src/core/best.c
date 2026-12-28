@@ -2700,8 +2700,9 @@ static void on_part(StreamGroup *g, int gi, void *ud) {
     } else if (g->n > 0 && g->n <= INT_MAX - F.n) {
       int need = F.n + g->n;
       if (need > F.cap) {
-        /* the streams and their places grow together: both or neither (the capacities stay equal) */
-        int cap = need <= INT_MAX / 2 ? need * 2 : need;
+        /* the streams and their places grow together: both or neither (the capacities stay equal). By what is needed: a
+           stream is 7 KB, the parts are few, and this is just when the player opens */
+        int cap = need;
         Stream *all = (size_t)cap <= SIZE_MAX / sizeof *all ? realloc(F.all, (size_t)cap * sizeof *all) : NULL;
         if (all)
           F.all = all; /* (the old block is gone; its contents are kept, so the old capacity still holds) */
