@@ -81,7 +81,7 @@ int plat_install_poll(char *msg, int cap) {
 /* ---- phones and tablets: MainActivity's ui* methods (each hops to the UI thread itself) ---- */
 static jclass act;
 static jmethodID mOri, mImm, mHap, mSafe, mOpen, mBrG, mBrS, mVoG, mVoS, mGest, mFont, mKbd, mSr, mSay,
-    mDownloadNetwork, mDownloadStatus;
+    mDownloadNetwork, mDownloadStatus, mMobileData;
 static SDL_atomic_t touchCancelEv; /* the event type, registered once on the app thread (0 not yet, -1 none to be had);
                                       SDL_PushEvent is thread-safe */
 static int act_ready(JNIEnv *e) {
@@ -112,8 +112,9 @@ static int act_ready(JNIEnv *e) {
   mSay = (*e)->GetStaticMethodID(e, act, "uiAnnounce", "([B)V");
   mDownloadNetwork = (*e)->GetStaticMethodID(e, act, "uiDownloadNetwork", "(Z)Z");
   mDownloadStatus = (*e)->GetStaticMethodID(e, act, "uiDownloadStatus", "(IZ)Z");
+  mMobileData = (*e)->GetStaticMethodID(e, act, "uiMobileData", "()Z");
   if (!mOri || !mImm || !mHap || !mSafe || !mOpen || !mBrG || !mBrS || !mVoG || !mVoS || !mGest || !mFont || !mKbd ||
-      !mSr || !mSay || !mDownloadNetwork || !mDownloadStatus) {
+      !mSr || !mSay || !mDownloadNetwork || !mDownloadStatus || !mMobileData) {
     (*e)->ExceptionClear(e);
     (*e)->DeleteGlobalRef(e, act);
     act = NULL;
@@ -131,6 +132,17 @@ int plat_download_network(int wifiOnly) {
     return 0;
   }
   return allowed != 0;
+}
+int plat_mobile_data(void) {
+  JNIEnv *e = env();
+  if (!act_ready(e))
+    return 0;
+  jboolean on = (*e)->CallStaticBooleanMethod(e, act, mMobileData);
+  if ((*e)->ExceptionCheck(e)) {
+    (*e)->ExceptionClear(e);
+    return 0;
+  }
+  return on != 0;
 }
 int plat_download_status(int progress, int visible) {
   JNIEnv *e = env();

@@ -424,6 +424,16 @@ public class MainActivity extends SDLActivity {
         return caps != null && caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
                 && (!wifiOnly || caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI));
     }
+    /* whether the internet comes over the phone's own data now (a VPN over it says so too) */
+    public static boolean uiMobileData() {
+        MainActivity a = self;
+        if (a == null) return false;
+        android.net.ConnectivityManager cm = a.getSystemService(android.net.ConnectivityManager.class);
+        android.net.Network network = cm == null ? null : cm.getActiveNetwork();
+        android.net.NetworkCapabilities caps = network == null ? null : cm.getNetworkCapabilities(network);
+        return caps != null && caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR)
+                && !caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI);
+    }
     public static boolean uiDownloadStatus(int progress, boolean visible) {
         MainActivity a = self;
         return a != null && touch && SbDownloads.update(a, progress, visible);
