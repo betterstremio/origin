@@ -314,6 +314,7 @@ void sb_stream_info(const Stream *s, char *out, size_t cap);
 unsigned sb_resume_version(void); /* bumps when a fresh addon answer updated a remembered stream */
 int sb_resume_stream(const char *id, const char *vid, Stream *out);
 void sb_remember_stream(const char *id, const char *vid, const Stream *s);
+#define SB_SERIES_SOURCE "*" /* as the episode: the source the viewer chose by hand for the series */
 void sb_forget_stream(const char *id, const char *vid); /* (the stream remembered for it is not offered again) */
 
 /* ---- subtitles ---- */

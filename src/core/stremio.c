@@ -4666,6 +4666,8 @@ int sb_resume_stream(const char *id, const char *vid, Stream *out) {
     return 0;
   }
   stream_from_saved(out, s);
+  if (!strcmp(vid, SB_SERIES_SOURCE)) /* (the viewer's choice also where a later episode went on with it by itself) */
+    out->picked = 1;
   /* a stream this device can't play (a 4K or AV1 file remembered from a choice made by hand, a device that changed) is
      not resumed: the best stream for this device is chosen instead */
   {
@@ -4695,8 +4697,19 @@ void sb_remember_stream(const char *id, const char *vid, const Stream *s) {
   stream_to_saved(s, o);
   cJSON_AddStringToObject(o, "acct", sb_user_id()); /* whose it is */
   cJSON_AddItemToObject(all, k, o);
-  if (cJSON_GetArraySize(all) > 60)
-    cJSON_DeleteItemFromArray(all, 0);
+  /* 60 of each kind, the oldest goes: many episodes watched since do not push out the source chosen for another series
+   */
+  int series = !strcmp(vid, SB_SERIES_SOURCE), n = 0;
+  cJSON *oldest = NULL, *e;
+  cJSON_ArrayForEach(e, all) {
+    size_t kn = strlen(e->string);
+    if ((kn > 1 && !strcmp(e->string + kn - 2, "_" SB_SERIES_SOURCE)) != series)
+      continue;
+    if (!n++)
+      oldest = e;
+  }
+  if (n > 60)
+    cJSON_Delete(cJSON_DetachItemViaPointer(all, oldest));
   store_set_node("streams", all);
 }
 
