@@ -2054,6 +2054,30 @@ static void t_picks(void) {
   }
 }
 
+static void t_pauses(void) {
+  cJSON *l = cJSON_CreateArray();
+  CHECK(!recs_pause_note(l, 0, "2026-12-01T10:00:00.000Z") && !recs_pause_in(l, "2026-12-01T10:00:00.000Z"),
+        "pause: never on, nothing left out");
+  CHECK(recs_pause_note(l, 1, "2026-12-01T10:00:00.000Z") && !recs_pause_note(l, 1, "2026-12-01T11:00:00.000Z"),
+        "pause: noted once");
+  CHECK(!recs_pause_in(l, "2026-12-01T09:59:59.000Z") && recs_pause_in(l, "2026-12-01T10:00:00.000Z") &&
+            recs_pause_in(l, "2026-12-09T10:00:00Z"),
+        "pause: what is watched from then on is left out");
+  CHECK(recs_pause_note(l, 0, "2026-12-02T10:00:00.000Z") && !recs_pause_note(l, 0, "2026-12-02T11:00:00.000Z"),
+        "pause: its end noted once");
+  CHECK(recs_pause_in(l, "2026-12-01T20:00:00.000Z") && !recs_pause_in(l, "2026-12-02T10:00:01.000Z") &&
+            !recs_pause_in(l, "2026-12-01") && !recs_pause_in(l, "") &&
+            !recs_pause_in(NULL, "2026-12-01T20:00:00.000Z"),
+        "pause: its titles stay out, later ones count again");
+  for (int i = 0; i < RECS_PAUSES + 5; i++) {
+    recs_pause_note(l, 1, "2026-12-03T10:00:00.000Z");
+    recs_pause_note(l, 0, "2026-12-03T10:00:01.000Z");
+  }
+  CHECK(cJSON_GetArraySize(l) == RECS_PAUSES && !recs_pause_in(l, "2026-12-01T20:00:00.000Z"),
+        "pause: only the newest are kept");
+  cJSON_Delete(l);
+}
+
 int main(int argc, char **argv) {
   if (argc > 2 && !strcmp(argv[1], "--real"))
     return real(argv[2]);
@@ -2062,6 +2086,7 @@ int main(int argc, char **argv) {
   synthetic();
   home_synthetic();
   t_picks();
+  t_pauses();
   printf("\n%s (%d failed)\n", fails ? "FAILED" : "all passed", fails);
   return fails ? 1 : 0;
 }
