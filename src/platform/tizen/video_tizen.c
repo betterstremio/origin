@@ -46,7 +46,8 @@ static atomic_bool pauseFromHost;
 static char curUrl[4096], err[160], timedBase[4096];
 static double timedDur, timedFrom; /* a stream that can't seek: each seek loads <base>?t=<s>, times count from timedFrom */
 static volatile int evPrepared, evCompleted, evError, evBuffering = -1, evSeekDone; /* (set by the player's threads) */
-static int startWait, infoWait, wantPause, pendingSeekMs = -1, seeking, liveShown, isLiveSrc, vol = 100, setWin; static double seekTo, seekAt; /* (a Samsung does not always call back when a seek is done: its position says it) */
+static int startWait, infoWait, wantPause, pendingSeekMs = -1, seeking, liveShown, isLiveSrc, vol = 100, setWin;
+static double seekTo; /* (a Samsung does not always call back when a seek is done: its position says it) */
 static double posSec, posAt, durSec, lastPollAt;
 static int vW, vH; /* the frame's size, once prepared */
 static int audioUnsup, viaApp; /* viaApp: this stream already goes through the app's own connection (hproxy) */
@@ -104,7 +105,12 @@ static void q_put_locked(int op, void *h, int i, int j) {
     return;
   if (op == Q_SEEK || op == Q_VOL || op == Q_PLACE || op == Q_TRACKS) for (int k = 0; k < qn; k++) if (q[k].op == op && q[k].h == h) { q[k].i = i; q[k].j = j; return; } /* (still waiting: the newer one) */
   if (qn >= Q_SOFT) { fprintf(stderr, "[video-tizen] the player's queue is full: %d dropped\n", op); return; }
-  int at = qn; if (op == Q_START) for (int k = 0; k < qn; k++) if (q[k].op == Q_VOL && q[k].h == h) { at = k; break; } /* (the picture first, its sound a moment after) */
+  int at = qn;
+  if (op == Q_START) /* (the picture first, its sound a moment after; but never before a pause asked first: the player
+                        would be told to start while it plays, and that is an error) */
+    for (int k = qn - 1; k >= 0 && !(q[k].op == Q_PAUSE && q[k].h == h); k--)
+      if (q[k].op == Q_VOL && q[k].h == h)
+        at = k;
   memmove(q + at + 1, q + at, sizeof(QCmd) * (size_t)(qn - at)); q[at] = (QCmd){ op, h, i, j }; qn++;
   pthread_cond_signal(&qcv);
 }
@@ -123,6 +129,22 @@ int tizen_audio_source_start(const char *url) {
   if (!tizen_audio_source_available() || !pl || !prepared)
     return 0;
   return alt_request(url, vol);
+}
+/* One jump at a time: the TV refuses a second one until the first is done. sentTo: the one it has, in seconds;
+   nextMs: a newer one, sent when that is done. */
+static int jumpOut, refusals, nextMs = -1;
+static double sentTo, sentFrom, sentAt; /* (sentFrom: where the TV was) */
+static volatile unsigned refusedGen; /* (the worker: the TV refused a jump of this stream) */
+static void send_jump(int ms) {
+  jumpOut = 1;
+  nextMs = -1;
+  sentTo = ms / 1000.0;
+  pthread_mutex_lock(&pmu);
+  sentFrom = pub.gen == curGen && pub.posMs > 0 ? pub.posMs / 1000.0 : 0;
+  pthread_mutex_unlock(&pmu);
+  sentAt = now_s();
+  evSeekDone = 0;
+  q_put(Q_SEEK, pl, ms, (int)curGen);
 }
 static void vol_apply(int v) { vol = v; if (pl && prepared && P.set_volume && v != volSent) { volSent = v; q_put(Q_VOL, pl, v, 0); } } /* (while it prepares: kept, sent once it starts; the service holds a volume until it is ready, seconds, and everything after it waited) */
 void video_set_volume(int pct, int easeMs) { pct = pct < 0 ? 0 : pct > 100 ? 100 : pct; volFrom = vol; volTo = pct; volT0 = now_s(); volMs = easeMs > 0 ? easeMs : 0; if (!volMs) vol_apply(pct); }
@@ -221,6 +243,8 @@ static void *q_run(void *a) { (void)a;
         alt_primary_seek_begin(); /* (before the call: its callback may come at once) */
         if (P.set_play_position && TC("set_play_position", P.set_play_position(h, c.i, false, on_seek, (void *)(uintptr_t)(unsigned)c.j)) == 0)
           alt_primary_seek_issued();
+        else
+          refusedGen = (unsigned)c.j;
         break;
       case Q_VOL:
         alt_volume(h, c.i);
@@ -325,6 +349,9 @@ static void open_url(const char *u, int startMs) {
 static void start_player(const char *u, int startMs) {
   drop(); if (!q_idle()) { snprintf(deferUrl, sizeof deferUrl, "%s", u); deferMs = startMs; deferOn = 1; st = VID_LOADING; err[0] = 0; posSec = startMs > 0 ? startMs / 1000.0 : 0; durSec = 0; return; } deferOn = 0;
   tGen++; startWait = 0; audioUnsup = 0; evPrepared = evCompleted = evError = evSeekDone = 0; evBuffering = -1; prepared = 0; infoWait = 0; seeking = 0; liveShown = 0; err[0] = 0; setWin = 0;
+  jumpOut = refusals = 0;
+  nextMs = -1;
+  refusedGen = 0;
   posSec = pendingSeekMs > 0 ? pendingSeekMs / 1000.0 : startMs > 0 ? startMs / 1000.0 : 0; posAt = 0; durSec = 0; if (startMs > 0) pendingSeekMs = startMs; vW = vH = 0; /* (a jump asked before it started is kept) */
   if (!lib || !P.create) { st = VID_ERROR; snprintf(err, sizeof err, "no media player on this TV"); return; }
   /* (created here, the worker idle: nothing of ours ahead of these in the player service) */
@@ -352,10 +379,12 @@ static void start_player(const char *u, int startMs) {
 
 void video_set_live(int on) { isLiveSrc = on; }
 void video_live_rejoin(void) { if (curUrl[0]) open_url(curUrl, 0); }
+static int audAgain = -1; /* to choose again once this load is prepared */
 static void load_at(const char *u, int startMs) {
   if (!u)
     return;
   viaApp = 0;
+  audAgain = -1; /* (another film: not the track of one that failed) */
   volFrom = volTo = 100;
   vol = 100;
   volSent = -1;
@@ -377,19 +406,33 @@ int video_load_at(const char *u, double s) {
   return seek;
 }
 void video_load_timed(const char *base, double durSec_) {
-  if (!base) return; viaApp = 0; volFrom = volTo = 100; vol = 100; volSent = -1; snprintf(timedBase, sizeof timedBase, "%s", base); timedDur = durSec_; timedFrom = 0; wantPause = 0;
+  if (!base) return; viaApp = 0; audAgain = -1; volFrom = volTo = 100; vol = 100; volSent = -1; snprintf(timedBase, sizeof timedBase, "%s", base); timedDur = durSec_; timedFrom = 0; wantPause = 0;
   snprintf(curUrl, sizeof curUrl, "%s", base); open_url(curUrl, 0);
 }
 void video_unload(void) { cancel_resolve(); drop(); deferOn = 0; st = VID_IDLE; curUrl[0] = 0; liveShown = 0; }
 void video_start_silent(int on) { startSilent = on; } /* the next loads start at volume 0 (previews first: pw_end brings it up) */
-void video_play(void) { wantPause = 0; if (pl && prepared) { q_put(Q_START, pl, (int)curGen, 0); st = VID_PLAYING; } }
+void video_play(void) {
+  wantPause = 0;
+  atomic_store(&pauseFromHost, false); /* (a Home before it, not read yet) */
+  if (pl && prepared) {
+    q_put(Q_START, pl, (int)curGen, 0);
+    st = VID_PLAYING;
+  }
+}
 void video_pause(void) { wantPause = 1; startWait = 0; if (pl && prepared && P.pause) { q_put(Q_PAUSE, pl, 0, 0); st = VID_PAUSED; } }
 void video_seek(double s) {
   if (s < 0) s = 0;
   if (timedBase[0]) { char u[4200]; snprintf(u, sizeof u, "%s%st=%.0f", timedBase, strchr(timedBase, '?') ? "&" : "?", s); timedFrom = s; snprintf(curUrl, sizeof curUrl, "%s", u); open_url(u, 0); posSec = 0; return; }
   posSec = s; posAt = now_s();
   if (!pl || !prepared) { pendingSeekMs = (int)(s * 1000); return; }
-  if (P.set_play_position) { seeking = 1; seekTo = s; seekAt = now_s(); evSeekDone = 0; q_put(Q_SEEK, pl, (int)(s * 1000), (int)curGen); }
+  if (P.set_play_position) {
+    seeking = 1;
+    seekTo = s;
+    if (jumpOut)
+      nextMs = (int)(s * 1000);
+    else
+      send_jump((int)(s * 1000));
+  }
 }
 void video_seek_now(double s, int exact) {
   (void)exact;
@@ -451,6 +494,20 @@ void video_set_surface(int w, int h) { (void)w; (void)h; }
 int video_audio_unsupported(void) { return audioUnsup; } /* (the TV refused the file's sound: its error 0x..2e) */
 int video_edge_colors(uint32_t *out4) { (void)out4; return 0; }
 
+#define JUMP_LONG_S 60
+static void jump_done(void) { /* the one it had is done: the newer one, if there is any */
+  jumpOut = refusals = 0;
+  if (nextMs >= 0)
+    send_jump(nextMs);
+  else {
+    seeking = 0;
+    posAt = now_s();
+    pthread_mutex_lock(&pmu);
+    if (st == VID_ENDED && pub.gen == curGen && pub.pstate == PS_PLAYING)
+      st = VID_PLAYING; /* (back from the end) */
+    pthread_mutex_unlock(&pmu);
+  }
+}
 void video_pump(void) {
   if (atomic_exchange(&pauseFromHost, false) && st != VID_IDLE)
     video_pause();
@@ -473,7 +530,17 @@ void video_pump(void) {
        TV's, years old; a newer certificate chain is refused): once more through the app's own connection, the same
        moment, served on this device */
     if (!viaApp && !timedBase[0] && !strncmp(curUrl, "https://", 8) && c != 0x2e && c != 0x2f && c != 0x23) { char u[4200];
-      if (hproxy_url(curUrl, NULL, NULL, u, sizeof u)) { viaApp = 1; double at = posSec; fprintf(stderr, "[video-tizen] error 0x%x on a secure stream: once more through the app's own connection\n", (unsigned)e); snprintf(curUrl, sizeof curUrl, "%s", u); open_url(curUrl, at > 1 ? (int)(at * 1000) : 0); return; } }
+      if (hproxy_url(curUrl, NULL, NULL, u, sizeof u)) {
+        viaApp = 1;
+        double at = posSec;
+        fprintf(stderr, "[video-tizen] error 0x%x on a secure stream: once more through the app's own connection\n",
+                (unsigned)e);
+        snprintf(curUrl, sizeof curUrl, "%s", u);
+        audAgain = curAudPickGen == curGen ? curAudPick : -1;
+        open_url(curUrl, at > 1 ? (int)(at * 1000) : 0);
+        return;
+      }
+    }
     st = VID_ERROR;
     /* in the words the player reads on webOS ("200": the sound this TV can't decode, "203": a picture or a format it can't) */
     audioUnsup = c == 0x2e;
@@ -486,13 +553,32 @@ void video_pump(void) {
     if (ok) { infoWait = 0; prepared = 1; tGen++; if (d > 0) durSec = d; vW = w; vH = h;
       fprintf(stderr, "[video-tizen] prepared: %dx%d, %.0f s, audio %s, video %s\n", vW, vH, durSec, ac, vc);
       if (cropOn) q_put(Q_PLACE, pl, 0, 0); /* (the crop needs the frame's size) */
+      if (audAgain >= 0) /* (the same film, loaded again through the app: the sound chosen in it) */
+        video_select_audio(audAgain);
+      audAgain = -1;
       pthread_mutex_lock(&qmu); polH = pl; polGen = curGen; pthread_mutex_unlock(&qmu);
-      if (pendingSeekMs > 0 && P.set_play_position) { seeking = 1; seekTo = pendingSeekMs / 1000.0; seekAt = now_s(); q_put(Q_SEEK, pl, pendingSeekMs, (int)curGen); } pendingSeekMs = -1;
+      if (pendingSeekMs > 0 && P.set_play_position) {
+        seeking = 1;
+        seekTo = pendingSeekMs / 1000.0;
+        send_jump(pendingSeekMs);
+      }
+      pendingSeekMs = -1;
       if (!wantPause) { q_put(Q_START, pl, (int)curGen, 0); st = VID_LOADING; startWait = 1; } else st = VID_PAUSED; /* (playing once the player has really started: previews first holds the film on that) */
       if (vol != volSent && P.set_volume) { volSent = vol; q_put(Q_VOL, pl, vol, 0); } /* (a volume asked while it prepared) */
       posAt = now_s(); } }
   if (startWait && startedGen == curGen) { startWait = 0; if (st == VID_LOADING) st = VID_PLAYING; }
-  if (evSeekDone) { evSeekDone = 0; seeking = 0; posAt = now_s(); fprintf(stderr, "[video-tizen] seek done\n"); }
+  int no = jumpOut && refusedGen == curGen; /* it still had one, whose place it had reached: asked again */
+  if (no && (evSeekDone || now_s() - sentAt > 0.5)) {
+    refusedGen = 0;
+    if (++refusals <= 20) /* (some 10 s: a source with no jumps at all must not hold the clock for longer) */
+      send_jump(nextMs >= 0 ? nextMs : (int)(sentTo * 1000));
+    else
+      jump_done();
+  } else if (evSeekDone) {
+    evSeekDone = 0;
+    fprintf(stderr, "[video-tizen] seek done\n");
+    jump_done();
+  }
   if (evCompleted) { evCompleted = 0; st = VID_ENDED; return; }
   int b = evBuffering; static int lastB = -2; if (b != lastB && (b < 0 || b % 25 == 0 || b >= 100)) { fprintf(stderr, "[video-tizen] buffering %d%%\n", b); } lastB = b;
   int ps = -1, pms = 0; double pat = 0; { pthread_mutex_lock(&pmu); if (pub.gen == curGen) { ps = pub.pstate; pms = pub.posMs; pat = pub.at; } pthread_mutex_unlock(&pmu); }
@@ -500,12 +586,29 @@ void video_pump(void) {
   if (prepared && st != VID_PAUSED && st != VID_ENDED && st != VID_ERROR) { if (b >= 0 && b < 100) st = VID_BUFFERING; else if (b >= 100 || st == VID_BUFFERING) { if (b >= 100) evBuffering = -1; st = VID_PLAYING; } }
   double t = now_s();
   if (prepared && pms >= 0 && pat > lastPollAt) { lastPollAt = pat; double s = pms / 1000.0; /* (the worker's last look: every 0.25 s) */
-    if (seeking) { /* done when the position has reached where it was sent (its callback may never come), or after 10 s */
-      if (fabs(s - seekTo) < 4 || t - seekAt > 10) { seeking = 0; fprintf(stderr, "[video-tizen] seek reached %.1f s\n", s); } else s = -1; }
-    if (s >= 0) { int moved = s > posSec + 0.01;
-      /* the player plays and the picture moves: playing, whatever its last buffering word was */
-      if (moved && ps == PS_PLAYING && (st == VID_BUFFERING || st == VID_LOADING)) { st = VID_PLAYING; evBuffering = -1; }
-      if (st == VID_PLAYING && moved) liveShown = 1; posSec = s; posAt = pat; } }
+    if (seeking) { /* done when the position has reached where it was sent (its callback may never come), or after 10 s
+                      when it is at least nearer to it; a slow source that still shows the old place takes longer */
+      double w = t - sentAt, off = fabs(s - sentTo);
+      if (off < 4 || (w > 10 && off < fabs(s - sentFrom)) || w > JUMP_LONG_S) {
+        fprintf(stderr, "[video-tizen] seek reached %.1f s\n", s);
+        jump_done();
+      }
+      if (seeking)
+        s = -1;
+    }
+    if (s >= 0) {
+      int moved = s > posSec + 0.01;
+      static int movedN;
+      movedN = b >= 0 && moved ? movedN + 1 : 0;
+      /* the player plays and the picture moves: playing, whatever its last buffering word was. (Three looks in a row:
+         the first one after a stall still brings the movement before it) */
+      if (moved && ps == PS_PLAYING && (st == VID_LOADING || (st == VID_BUFFERING && (b < 0 || movedN >= 3)))) {
+        st = VID_PLAYING;
+        evBuffering = -1;
+      }
+      if (st == VID_PLAYING && moved) liveShown = 1; posSec = s; posAt = pat;
+    }
+  }
 }
 
 /* (from the host's thread, the app sent to the back: the player is paused by the worker at once, whatever the app's loop is doing) */

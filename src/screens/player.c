@@ -775,6 +775,10 @@ int player_away(void) {
     save_progress(1);
     return 1;
   }
+#if SB_TPK
+  if (s == VID_PAUSED && !P.live && !P.r81.on)
+    P.awayHeld = 1; /* (the host paused it a moment before the app heard: the loading screen itself has no Pause) */
+#endif
   return 0;
 }
 /* the app in front again: a film that had not come up when it left goes on loading (the TV's player shows no picture
