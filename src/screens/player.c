@@ -615,7 +615,7 @@ static struct {
   int langsSet; /* langPri, langFb: the audio languages for this playback, fixed the first time asked */
   char langPri[4], langFb[4];
   struct { /* the track choices remembered for this series (core/trackmem.h), read once per playback */
-    int loaded, aOn, sOn, subDone, said;
+    int loaded, aOn, sOn, subDone, langDone, said; /* langDone: the remembered subtitle's language is given up too */
     TmPick a, s;
     double waitAt; /* an add-on's subtitle is waited for until then */
   } tm;
@@ -2236,32 +2236,25 @@ static void forced_follow(void) {
   fprintf(stderr, "[subs] forced: the sound is %s now\n", audio);
   refresh_tray(4);
 }
-static void auto_sub(void) {
-  if (!P.subAutoReady || P.subMode == SUB_MANUAL || P.subMode == SUB_AUTO_PICKED || P.isTrailer)
-    return;
-  if (tm_auto_sub())
-    return;
-  const char *want = want_sub();
-  if (!*want) {
-    auto_forced_sub();
-    return;
-  }
+/* the automatic choice in one language: 1 when it decides (a track chosen, or one that may still come), 0 when nothing
+   has the language */
+static int auto_sub_in(const char *want) {
   /* "Subtitles in the file first": the file's own track in the language wins over any add-on */
   int fileFirst = !strcmp(store_get("subsFileFirst", "false"), "true");
   if (fileFirst) {
     const VidTrack *track = file_first_track(P.emb, P.nEmb, want);
     if (track) {
       set_emb_sub(track->idx, SUB_AUTO_PICKED);
-      return;
+      return 1;
     }
     if (wait_for_embedded_sub(!P.embMayGrow) || P.subMode == SUB_INTERIM)
-      return;
+      return 1;
   }
   for (const char *w = want; w; w = w == want ? subs_lang_fallback(want) : NULL) {
     if (P.adxUsePreference && auto_preferred(w))
-      return;
+      return 1;
     if (P.subMode == SUB_INTERIM)
-      return;
+      return 1;
     if (!fileFirst) {
       const VidTrack *track = find_embedded_sub(P.emb, P.nEmb, w);
       if (track) {
@@ -2269,29 +2262,56 @@ static void auto_sub(void) {
         fprintf(stderr, "[subs] auto: %s -> embedded/%s\n",
                 interim ? "waiting for preferred add-on" : "in file", track->lang);
         set_emb_sub(track->idx, interim ? SUB_INTERIM : SUB_AUTO_PICKED);
-        return;
+        return 1;
       }
       if (wait_for_embedded_sub(P.embKnown))
-        return;
+        return 1;
     }
     if (P.adxUsePreference && (P.adxPreferredPending || (P.extLoading && !P.extRetryAt && !P.nExt)))
-      return;
+      return 1;
     for (int i = 0; i < P.nExt; i++)
       if (auto_candidate(&P.ext[i], w)) {
-        auto_external(1,&P.ext[i],"external language match");
-        return;
+        auto_external(1, &P.ext[i], "external language match");
+        return 1;
       }
     if (P.adxUsePreference && P.adxLoading && !P.adxRetryAt)
-      return;
+      return 1;
     for (int i = 0; i < P.nAdx; i++)
       if (auto_candidate(&P.adx[i], w)) {
-        auto_external(2,&P.adx[i],"add-on language match");
-        return;
+        auto_external(2, &P.adx[i], "add-on language match");
+        return 1;
       }
     /* Pending lists can still supply the exact regional match. */
     if ((P.adxLoading && !P.adxRetryAt) || (P.extLoading && !P.extRetryAt))
-      return;
+      return 1;
   }
+  return 0;
+}
+/* the language of the subtitle remembered for this series, when this episode does not have that same track: the
+   viewer reads it, whichever source has it. Not from a forced track (signs only), and only for as long as the add-ons
+   are waited for */
+static const char *series_sub_lang(void) {
+  const TmPick *w = &P.tm.s;
+  if (!P.tm.sOn || P.tm.langDone || w->kind == TM_SUB_OFF || w->forced || !w->lang[0])
+    return NULL;
+  if (!P.tm.waitAt)
+    P.tm.waitAt = now_() + 20;
+  return w->lang;
+}
+static void auto_sub(void) {
+  if (!P.subAutoReady || P.subMode == SUB_MANUAL || P.subMode == SUB_AUTO_PICKED || P.isTrailer)
+    return;
+  if (tm_auto_sub())
+    return;
+  const char *mine = series_sub_lang(), *want = want_sub();
+  if (mine && auto_sub_in(mine))
+    return;
+  if (!*want) {
+    auto_forced_sub();
+    return;
+  }
+  if ((!mine || strcmp(mine, want)) && auto_sub_in(want))
+    return;
   if (P.subMode == SUB_SEARCH && !P.adxRetryAt && !P.extRetryAt) /* (a list asked again may still have the language) */
     auto_forced_sub();
 }
@@ -9783,8 +9803,8 @@ void player_tick(float dt) {
     P.embWaitOver = 1;
     auto_sub();
   }
-  if (P.tm.waitAt && !P.tm.subDone && now_() >= P.tm.waitAt) {
-    P.tm.subDone = 1; /* the add-ons took too long: the automatic choice */
+  if (P.tm.waitAt && !P.tm.langDone && P.subMode == SUB_SEARCH && now_() >= P.tm.waitAt) {
+    P.tm.subDone = P.tm.langDone = 1; /* the add-ons took too long: the automatic choice */
     auto_sub();
   }
   if (SL.wait && sub_retry_due(&SL.retryAt, now_()) && !strncmp(P.curSub, "ext:", 4))
