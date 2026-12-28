@@ -18,6 +18,7 @@
 #include "ui/asssubs.h"
 #include "ui/atlas.h"
 #include "ui/gfx.h"
+#include "core/fontfit.h"
 #include "core/net.h"
 #include "platform/plat.h"
 #include "platform/mem.h"
@@ -289,6 +290,22 @@ static void feed(void *ud, const char *ev, double s, double e) {
   ass_process_chunk((ASS_Track *)ud, (char *)ev, (int)strlen(ev), (long long)llround(s * 1000),
                     (long long)llround((e - s) * 1000));
 }
+/* the app's own font for lines whose font the film does not bring, with the height of the one they were written for
+   (core/fontfit.h). libass finds it by its family; without it, it reads the file itself, as it is */
+static void own_font(ASS_Library *lib, const char *path, const char *fam, int ar) {
+  FILE *f = fopen(path, "rb");
+  if (!f)
+    return;
+  fseek(f, 0, SEEK_END);
+  long n = ftell(f);
+  fseek(f, 0, SEEK_SET);
+  unsigned char *d = n > 0 && n < (8 << 20) ? malloc((size_t)n) : NULL;
+  /* (Arial's; an Arabic font needs more room between two lines, for its marks) */
+  if (d && fread(d, 1, (size_t)n, f) == (size_t)n && fontfit(d, n, ar ? 1.0f : 0.905f, ar ? 0.35f : 0.212f))
+    ass_add_font(lib, fam, (char *)d, (int)n); /* (it keeps a copy) */
+  free(d);
+  fclose(f);
+}
 /* the next moment what shows can change (an event starting or ending), and whether an animated one shows now */
 /* an event animates now: \t, \move and karaoke over its whole time, a plain \fad(in,out) only while it fades (the rest
    of it is still: the fade's end and the fade-out's start count as changes) */
@@ -412,6 +429,7 @@ static void *run(void *arg) {
     }
     if (!fontsAsked) {
       fontsAsked = 1;
+      own_font(lib, font, fam, ar);
       ass_set_fonts(rd, font, fam, ASS_FONTPROVIDER_NONE, NULL, 0); /* first lines in the bundled font at once */
       fonts.at = attach;
       fonts.on = attach >= 0 && !pthread_create(&fonts.th, NULL, font_thread, &fonts);
