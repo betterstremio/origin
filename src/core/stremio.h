@@ -101,6 +101,9 @@ int sb_live_defs(CatalogDef *out, int max);
    choice of the addon the Live TV tab shows ("liveAddon": sb_live_addon_id, or empty for every one) */
 int sb_live_addons(const cJSON **out, int max);
 void sb_live_addon_id(const cJSON *ad, char *out, size_t cap);
+/* 0: the addons that are on have other things only (sports, channels), so there are no tabs of films and series.
+   1 with no addons at all */
+int sb_films_wanted(void);
 int sb_live_available(void);
 /* Videos: the catalogues of YouTube's channels and videos (vid_catalogue). While their tab is on (Settings > Tabs) Live
    TV leaves them out; switched off, those of the "channel" type are Live TV's again. src: the catalogue in its addon's

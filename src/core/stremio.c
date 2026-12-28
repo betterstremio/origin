@@ -740,6 +740,51 @@ int sb_pinned_defs(CatalogDef *out, int max) {
   }
   return n;
 }
+/* whether something names films or series */
+static int has_film_type(const cJSON *types) {
+  const cJSON *t;
+  cJSON_ArrayForEach(t, types)
+    if (cJSON_IsString(t) && (!strcmp(t->valuestring, "movie") || !strcmp(t->valuestring, "series")))
+      return 1;
+  return 0;
+}
+/* what an addon has to show or to play: 1 films or series, -1 other things only, 0 nothing (subtitles only) */
+static int addon_films(const cJSON *ad) {
+  const cJSON *mf = js_obj(ad, "manifest"), *all = js_arr(mf, "types"), *x;
+  int other = 0;
+  cJSON_ArrayForEach(x, js_arr(mf, "catalogs")) {
+    const char *t = js_str(x, "type", "");
+    if (!strcmp(t, "movie") || !strcmp(t, "series"))
+      return 1;
+    other = 1;
+  }
+  cJSON_ArrayForEach(x, js_arr(mf, "resources")) {
+    const char *r = cJSON_IsString(x) ? x->valuestring : js_str(x, "name", "");
+    if (strcmp(r, "meta") && strcmp(r, "stream"))
+      continue;
+    const cJSON *own = cJSON_IsObject(x) ? js_arr(x, "types") : NULL;
+    if (has_film_type(own ? own : all))
+      return 1;
+    other = 1;
+  }
+  return other ? -1 : 0;
+}
+static int store_changed(unsigned *seen);
+int sb_films_wanted(void) {
+  static unsigned seen;
+  static int wanted = 1;
+  if (store_changed(&seen)) {
+    int films = 0, other = 0;
+    const cJSON *ad;
+    cJSON_ArrayForEach(ad, sb_addons()) {
+      int k = sb_addon_on(ad) ? addon_films(ad) : 0;
+      films |= k > 0;
+      other |= k < 0;
+    }
+    wanted = films || !other;
+  }
+  return wanted;
+}
 static int home_defs(CatalogDef *out, int max, int limit) {
   int eligible, n = board_defs(out, max < limit ? max : limit, 0, ROWS_HOME, &eligible);
   if (!n && !eligible) {

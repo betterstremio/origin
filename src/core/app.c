@@ -837,16 +837,16 @@ int app_anime_on(void) {
   return strcmp(store_get("animeTab", "false"), "true") == 0;
 }
 int app_disc_tab_on(int t) {
-  return t == 1   ? strcmp(store_get("showsTab", "true"), "false") != 0
-         : t == 2 ? strcmp(store_get("moviesTab", "true"), "false") != 0
+  return t == 1   ? strcmp(store_get("showsTab", "true"), "false") != 0 && sb_films_wanted()
+         : t == 2 ? strcmp(store_get("moviesTab", "true"), "false") != 0 && sb_films_wanted()
          : t == 3 ? app_catalogue_on()
          : t == 4 ? app_anime_on()
          : t == 5 ? !strcmp(store_get("liveTab", "false"), "true") && sb_live_available()
          : t == 6 ? sb_videos_tab() && sb_videos_available()
                   : 0;
 }
-static int comesGoes(void) { /* the tabs an addon coming or going shows or hides: Live TV, Videos */
-  return app_disc_tab_on(5) | app_disc_tab_on(6) << 1;
+static int comesGoes(void) { /* the tabs an addon coming or going shows or hides: Live TV, Videos, Shows and Movies */
+  return app_disc_tab_on(5) | app_disc_tab_on(6) << 1 | sb_films_wanted() << 2;
 }
 static int liveVis; /* which of them were on the bar at its last layout */
 static int chipOn(int i) {
@@ -882,7 +882,7 @@ static int tab_of(Scr s) { /* the bar's item for a page, -1 none */
 }
 static int tab_now(void) { /* the bar's item for the page on screen (a channel's page: Live TV's) */
   extern int detail_is_channel(void);
-  return SCR == SCR_DETAIL && liveVis && detail_is_channel() ? NAV_LIVE : tab_of(tab_scr());
+  return SCR == SCR_DETAIL && (liveVis & 1) && detail_is_channel() ? NAV_LIVE : tab_of(tab_scr());
 }
 static Scr chipScr(int i) {
   return i == NAV_SEARCH                                                                              ? SCR_SEARCH

@@ -50,6 +50,10 @@ const char *store_get(const char *key, const char *fallback) {
     return "top";
   return fallback;
 }
+unsigned store_serial(void) { /* (every look is after a change) */
+  static unsigned n;
+  return ++n;
+}
 int anime_addon_is_local(const cJSON *ad) {
   (void)ad;
   return 0;
@@ -335,7 +339,37 @@ static void addon_priority(void) {
   addons = kept;
 }
 
+/* the Shows and Movies tabs: not for addons that have other things only */
+static int films_with(const char *json) {
+  cJSON *was = addons;
+  addons = cJSON_Parse(json);
+  assert(addons);
+  int wanted = sb_films_wanted();
+  cJSON_Delete(addons);
+  addons = was;
+  return wanted;
+}
+#define AD(id, rest) \
+  "{\"transportUrl\":\"https://" id ".test/manifest.json\",\"manifest\":{\"id\":\"" id "\"," rest "}}"
+#define SPORT AD("sport", "\"types\":[\"tv\",\"events\"],\"resources\":[\"catalog\",\"meta\",\"stream\"]")
+#define SUBS AD("subs", "\"types\":[\"movie\",\"series\"],\"resources\":[\"subtitles\"]")
+#define TORRENTS \
+  AD("tor", "\"types\":[\"movie\",\"series\"],\"resources\":[{\"name\":\"stream\",\"types\":[\"movie\"]}]")
+static void films_wanted(void) {
+  assert(films_with("[]") && films_with("[" SUBS "]"));
+  assert(!films_with("[" SPORT "]") && !films_with("[" SPORT "," SUBS "]"));
+  assert(films_with("[" SPORT "," TORRENTS "]") && films_with("[" TORRENTS "]"));
+  assert(!films_with("[" AD("req", "\"catalogs\":[{\"id\":\"m\",\"type\":\"tv\",\"extra\":[{\"name\":\"genre\","
+                                   "\"isRequired\":true}]}]") "]"));
+  /* an addon switched off does not count */
+  static const char both[] = "[" SPORT "," AD("live", "\"catalogs\":[{\"id\":\"f\",\"type\":\"movie\"}]") "]";
+  assert(films_with(both));
+  disabled = 1;
+  assert(!films_with(both));
+  disabled = 0;
+}
 int main(void) {
+  films_wanted();
   addon_priority();
   addons = cJSON_Parse("[{\"transportUrl\":\"https://example.test/manifest.json\",\"manifest\":{\"id\":\"live\","
                        "\"catalogs\":[{\"id\":\"countries\",\"type\":\"tv\",\"extra\":[{\"name\":\"genre\",\"options\":[]}]},"
