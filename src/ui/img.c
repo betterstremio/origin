@@ -461,25 +461,31 @@ static int small_load(Img *im) {
 static pthread_mutex_t decMu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t decCv = PTHREAD_COND_INITIALIZER;
 static int decBusy, decMax = 2; /* two; set once in img_init */
-static void dec_enter(void) {
+static long long decBytes; /* what the decodes at work take: four posters of 16 megapixels at once took 700 MB */
+static void dec_enter(long long bytes) {
   pthread_mutex_lock(&decMu);
-  while (decBusy >= decMax)
+  while (decBusy >= decMax || (decBusy && decBytes + bytes > IMG_DECODE_ROOM))
     pthread_cond_wait(&decCv, &decMu);
   decBusy++;
+  decBytes += bytes;
   pthread_mutex_unlock(&decMu);
 }
-static void dec_leave(void) {
+static void dec_leave(long long bytes) {
   pthread_mutex_lock(&decMu);
   decBusy--;
-  pthread_cond_signal(&decCv);
+  decBytes -= bytes;
+  pthread_cond_broadcast(&decCv); /* (all: the first in line may be the one that does not fit yet) */
   pthread_mutex_unlock(&decMu);
 }
 static void load_(Img *im);
+static int header_size(const unsigned char *data, size_t len, int *w, int *h) {
+  int isWebp = len > 12 && !memcmp(data, "RIFF", 4) && !memcmp(data + 8, "WEBP", 4), c;
+  *w = *h = 0;
+  return isWebp ? WebPGetInfo(data, len, w, h) : stbi_info_from_memory(data, (int)len, w, h, &c);
+}
 /* the picture's size, from its header, is read before a pixel is made: a few bytes can claim 60000 x 60000 */
 static int decode_size_ok(const Img *im, const unsigned char *data, size_t len) {
-  int w0 = 0, h0 = 0, c0;
-  int isWebp = len > 12 && !memcmp(data, "RIFF", 4) && !memcmp(data + 8, "WEBP", 4);
-  int got = isWebp ? WebPGetInfo(data, len, &w0, &h0) : stbi_info_from_memory(data, (int)len, &w0, &h0, &c0);
+  int w0, h0, got = header_size(data, len, &w0, &h0);
   if (got && img_pixels_ok(w0, h0))
     return 1;
   if (got)
@@ -569,9 +575,9 @@ static void load(Img *im) {
   im->fromSm = 0;
   im->fmt = 0;
   im->cornerPx = 0;
-  dec_enter();
+  dec_enter(0);
   int ok = etc_load(im) || small_load(im);
-  dec_leave();
+  dec_leave(0);
   if (!ok)
     load_(im);
 }
@@ -745,9 +751,11 @@ static void load_(Img *im) {
     im->state = 3;
     return;
   }
-  dec_enter();
+  int hw, hh;
+  long long bytes = header_size(data, len, &hw, &hh) ? img_decode_bytes(data, len, hw, hh) : 0;
+  dec_enter(bytes);
   decode_part(im, data, len, fromNet, key);
-  dec_leave();
+  dec_leave(bytes);
   if (im->saveLater) { /* the small copy's encoding (tens of ms on the TV) no longer holds a decode slot */
     im->saveLater = 0;
     if (im->px) {

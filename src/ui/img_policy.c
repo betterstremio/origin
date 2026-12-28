@@ -167,3 +167,29 @@ FILE *img_open_local(const char *path, const char *const *roots, int n) {
   close_path(file);
   return NULL;
 }
+
+static int jpeg_progressive(const unsigned char *d, size_t n) { /* its frame header: SOF2, before the first scan */
+  if (n < 4 || d[0] != 0xff || d[1] != 0xd8)
+    return 0;
+  for (size_t i = 2; i + 4 <= n;) {
+    if (d[i] != 0xff || d[i + 1] == 0xff || !d[i + 1]) {
+      i++; /* (filling, or bytes between two segments) */
+      continue;
+    }
+    int m = d[i + 1];
+    if (m == 0xc2)
+      return 1;
+    if (m == 0xc0 || m == 0xc1 || m == 0xda || m == 0xd9)
+      return 0;
+    if (m == 1 || (m >= 0xd0 && m <= 0xd8))
+      i += 2; /* (markers with no length) */
+    else
+      i += 2 + ((size_t)d[i + 2] << 8 | d[i + 3]);
+  }
+  return 0;
+}
+long long img_decode_bytes(const unsigned char *data, size_t len, long long w, long long h) {
+  if (!img_pixels_ok(w, h))
+    return 0; /* (it is not decoded) */
+  return w * h * (jpeg_progressive(data, len) ? 13 : 6);
+}
