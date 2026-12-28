@@ -53,6 +53,11 @@ int addon_cat_default_extra(const cJSON *cat, char *out, size_t cap);
    them has no options. The property is added when the catalog does not require it */
 int addon_cat_extra_with(const cJSON *cat, const char *name, const char *value, char *out, size_t cap);
 
+/* the property of a catalog a viewer can choose from (a genre, a year, a language): the genre before any other, NULL
+   when it offers nothing to choose. *name: its name; *req: it must always be passed (then "all of them" is no choice)
+ */
+const cJSON *addon_cat_choices(const cJSON *cat, const char **name, int *req);
+
 /* an answer's cache hints in seconds (cacheMaxAge, staleRevalidate, staleError; -1 when absent) */
 typedef struct {
   long maxAge, staleRevalidate, staleError;

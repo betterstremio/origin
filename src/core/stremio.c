@@ -411,6 +411,61 @@ static void ref_def(const CatRef *r, CatalogDef *d) {
   def_set(d, title, ctype, path, ex, addon_cat_extra(r->cat, "skip", NULL, NULL, NULL), key);
   d->video = vid_catalogue(js_obj(r->ad, "manifest"), r->cat);
 }
+/* the installed catalogue a request is of, by its address */
+static const cJSON *def_cat(const CatalogDef *def) {
+  const cJSON *ad, *cat;
+  cJSON_ArrayForEach(ad, sb_addons()) {
+    if (!sb_addon_on(ad))
+      continue;
+    cJSON_ArrayForEach(cat, js_arr(js_obj(ad, "manifest"), "catalogs")) {
+      if (strcmp(js_str(cat, "type", ""), def->type))
+        continue;
+      CatRef r = { .ad = ad, .cat = cat };
+      char path[ADDON_URL_MAX];
+      ref_path(&r, path, sizeof path);
+      if (!strcmp(path, def->path))
+        return cat;
+    }
+  }
+  return NULL;
+}
+int sb_catalog_choices(const CatalogDef *def, char (*out)[CHOICE_LEN], int max, int *cur) {
+  const char *name;
+  int req = 0, n = 0;
+  char ex[200];
+  const cJSON *cat = def_cat(def), *opts = cat ? addon_cat_choices(cat, &name, &req) : NULL, *o;
+  *cur = -1;
+  if (!opts)
+    return 0;
+  if (!req && max > 0) {
+    out[n][0] = 0;
+    if (!def->extra[0])
+      *cur = n;
+    n++;
+  }
+  cJSON_ArrayForEach(o, opts) {
+    if (n >= max || !cJSON_IsString(o) || !o->valuestring[0] || strlen(o->valuestring) >= CHOICE_LEN)
+      continue;
+    copy_str(out[n], CHOICE_LEN, o->valuestring);
+    if (*cur < 0 && addon_cat_extra_with(cat, name, o->valuestring, ex, sizeof ex) >= 0 && !strcmp(ex, def->extra))
+      *cur = n;
+    n++;
+  }
+  return n < 2 ? 0 : n;
+}
+int sb_catalog_choose(CatalogDef *def, const char *value) {
+  const char *name;
+  int req;
+  char ex[200];
+  const cJSON *cat = def_cat(def);
+  if (!cat || !addon_cat_choices(cat, &name, &req) ||
+      (*value ? addon_cat_extra_with(cat, name, value, ex, sizeof ex) : addon_cat_default_extra(cat, ex, sizeof ex)) <
+          0)
+    return 0;
+  copy_str(def->extra, sizeof def->extra, ex);
+  def_url(def);
+  return 1;
+}
 /* ---- what Home shows (Settings > Home rows) -----------------------------------------------------
    A Nuvio account's Home settings rule until the viewer picks "This device"; then, as on every other account, this
    profile's own choices do (core/homerows.h), or the older per-catalogue ones ("hrow_<id>": "hide", "top") while the

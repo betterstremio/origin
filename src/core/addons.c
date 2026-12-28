@@ -279,6 +279,23 @@ int addon_cat_default_extra(const cJSON *cat, char *out, size_t cap) {
   }
   return 0;
 }
+const cJSON *addon_cat_choices(const cJSON *cat, const char **name, int *req) {
+  static const char *const NOT[] = { "search", "skip", "lastVideosIds", "calendarVideosIds", "date" };
+  const cJSON *best = NULL, *o;
+  const char *nm;
+  int rq;
+  for (int i = 0; each_extra(cat, i, &nm, &rq, &o); i++) {
+    int no = !o || cJSON_GetArraySize(o) < 2 || (best && strcmp(nm, "genre"));
+    for (size_t k = 0; k < sizeof NOT / sizeof *NOT; k++)
+      no |= !strcmp(nm, NOT[k]);
+    if (no)
+      continue;
+    best = o;
+    *name = nm;
+    *req = rq;
+  }
+  return best;
+}
 int addon_cat_extra_with(const cJSON *cat, const char *name, const char *value, char *out, size_t cap) {
   out[0] = 0;
   const char *nm;

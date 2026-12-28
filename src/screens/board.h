@@ -62,6 +62,8 @@ void board_wheel_step(int ri, int dir);
 #endif
 int board_rows_docked(void); /* the rows have scrolled up under the top bar (its soft top fade shows) */
 int board_near_items(const Item **out, int max); /* the cards around the focus: same row, the rows above and below */
+int board_all(void); /* the focused card's row is part of a longer list, which board_all_open shows whole */
+void board_all_open(void);
 const Item *board_next_item(void); /* the card right of the focus on Home / Discover, NULL when none */
 void board_col_tick(void); /* an export the phone sent: taken in, Home rebuilt */
 unsigned board_col_gen(void); /* how many times the collections have changed */
@@ -70,7 +72,7 @@ int  board_sample(Item *out, int max, char *rowTitle, int cap); /* titles from H
 typedef struct {
   const char *title;
   const Item *items;
-  int n, wide, rank, hidden, label, seeAll, loading;
+  int n, wide, rank, hidden, label, seeAll, loading, all;
   float closing;
   const ColFolder *tiles;
   int ntiles;
@@ -93,4 +95,5 @@ const char *board_offline_reason(int why); /* the "No connection" card's line, i
 void board_ph_seen(int kind, int row, int col); /* the furthest card of a row drawn so far */
 void board_ph_near_end(int kind, int row, int col);
 void board_ph_open(int kind, int row, int col);
+void board_ph_all(int kind, int row); /* the row's whole list, on a page of its own (BoardRow.all: it has one) */
 #endif

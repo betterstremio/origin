@@ -113,6 +113,22 @@ int main(void) {
     eq("other required kept", addon_cat_extra_with(two, "genre", "B", x, sizeof x) ? "-1" : x, "year=2025&genre=B");
     eq("other required without options", addon_cat_extra_with(bad, "genre", "Docs", x, sizeof x) ? "-1" : x, "-1");
     eq("old short form", addon_cat_extra_with(old, "genre", "News", x, sizeof x) ? "-1" : x, "genre=News");
+    const char *nm = "";
+    int rq = -1;
+    cJSON *ch = cJSON_Parse(
+              "{\"extra\":[{\"name\":\"search\",\"options\":[\"a\",\"b\"]},{\"name\":\"year\",\"isRequired\":true,"
+              "\"options\":[\"2026\",\"2025\"]},{\"name\":\"genre\",\"options\":[\"X\",\"Y\"]}]}"),
+          *yr = cJSON_Parse(
+              "{\"extra\":[{\"name\":\"year\",\"isRequired\":true,\"options\":[\"2026\",\"2025\"]},{\"name\":"
+              "\"skip\"}]}"),
+          *one = cJSON_Parse("{\"extra\":[{\"name\":\"genre\",\"options\":[\"X\"]},{\"name\":\"skip\"}]}");
+    eq("to choose from: the genre first", addon_cat_choices(ch, &nm, &rq) && !rq ? nm : "-", "genre");
+    eq("to choose from: a year it needs", addon_cat_choices(yr, &nm, &rq) && rq ? nm : "-", "year");
+    eq("nothing to choose", addon_cat_choices(one, &nm, &rq) || addon_cat_choices(old, &nm, &rq) ? "some" : "none",
+       "none");
+    cJSON_Delete(ch);
+    cJSON_Delete(yr);
+    cJSON_Delete(one);
     cJSON_Delete(req);
     cJSON_Delete(opt);
     cJSON_Delete(two);

@@ -139,6 +139,11 @@ unsigned sb_search_catalog(const char *url, const char *type, int n, int bg,
                            void (*cb)(ItemList *list, int cached, void *ud), void *ud);
 /* the next page of a catalog that pages: everything from item `skip` on (never cached). list NULL: the request failed
    (it can be asked again); list->n 0: the end. more: the answer's hasMore (1 / 0), -1 when it did not say */
+/* What the viewer can choose in a catalogue (a genre, a year), "" first when it can be asked without: how many, 0 when
+   there is nothing to choose. *cur: the one def asks for (-1: none of them) */
+#define CHOICE_LEN 64
+int sb_catalog_choices(const CatalogDef *def, char (*out)[CHOICE_LEN], int max, int *cur);
+int sb_catalog_choose(CatalogDef *def, const char *value); /* def asks for that one from now on; 0: it cannot */
 void sb_catalog_page(const CatalogDef *def, int skip, void (*cb)(ItemList *list, int more, void *ud), void *ud);
 /* every installed catalog that searches (its other properties optional), asked for q; 0 when none (Cinemeta's then) */
 int sb_source_def(const char *addonId, const char *base, const char *type, const char *catalog, const char *genre,
