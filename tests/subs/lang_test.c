@@ -63,6 +63,8 @@ int main(void) {
   assert(!strcmp(subs_sub_name("spl"),"Spanish (LA)"));
   assert(!strcmp(subs_lang_name("sh"), "Serbo-Croatian"));
   assert(!strcmp(subs_lang_name("spl"), "Selepet"));
+  assert(!strcmp(subs_sub_name("spn"), "Spanish (EU)") && !strcmp(subs_lang_name("spn"), "Sanapaná"));
+  assert(!strcmp(subs_sub_name("zhc"), "Chinese (Cantonese)"));
   assert(!strcmp(subs_lang_name("hr"), "Croatian"));
   assert(!strcmp(subs_lang_name("sr"), "Serbian"));
   assert(!strcmp(subs_lang_iso2("spa"), "es") && !strcmp(subs_lang_iso2("es-ES"), "es"));
