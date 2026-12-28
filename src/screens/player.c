@@ -4960,8 +4960,16 @@ static void episode_release(const Stream *s, char out[512]) {
   }
   out[0] = 0;
 }
+/* a torrent whose addon does not say which file: all the episodes of a pack have this one address, and the file is
+   found by the episode (p2p_episode). Where it was not, the next one would be the same file again */
+static int whole_torrent(const char *url) {
+  return !strncmp(url, "p2p://", 6) && strlen(url) > 47 && url[46] == '/' && (!url[47] || url[47] == '?');
+}
 static int next_release(const Stream *s) {
   const Stream *prev = &P.previousEpisode;
+  if (!p2p_pack_wrong(s->url) && whole_torrent(prev->url) && whole_torrent(s->url) &&
+      !strncasecmp(prev->url, s->url, 46))
+    return 2; /* (the same pack) */
   if (!strcmp(prev->url, s->url))
     return 0;
   if (!strncmp(prev->url, "p2p://", 6) && !strncmp(s->url, "p2p://", 6) &&
@@ -8035,6 +8043,7 @@ static void play_stream(const Stream *s, const char *vid, double startAt) {
     P.resolving = 1;
     set_status("");
     p2pTok++;
+    p2p_episode(epid_pack_season(P.vid, P.season), episodic() ? P.episode : 0, s->filename);
     p2p_resolve(P.url, on_p2p, (void *)(uintptr_t)p2pTok);
     return;
   } /* the loading line alone while it is quick; a reason once it is slow */

@@ -56,9 +56,9 @@ static const sbe_api FAKE = { .files = fake_files,
 VidState video_state(void) {
   return VID_PLAYING;
 }
+static const char *server; /* the setting's address, NULL none */
 const char *store_get(const char *k, const char *d) {
-  (void)k;
-  return d;
+  return server && !strcmp(k, "lanStream") ? server : d;
 }
 const char *store_data_dir(void) {
   return "/nonexistent";
@@ -116,10 +116,11 @@ static void on_stream(void *ud, const char *url, const char *err, uint64_t size,
     fprintf(stderr, "     (%s)\n", err);
 }
 /* the file that plays when the addon names `want` (-1: none), or -1 */
+#define TORRENT "p2p://0123456789abcdef0123456789abcdef01234567/"
 static int played(const char *want) {
   char url[200];
   streamed = -1;
-  snprintf(url, sizeof url, "p2p://0123456789abcdef0123456789abcdef01234567/%s?", want);
+  snprintf(url, sizeof url, TORRENT "%s?", want);
   p2p_resolve_local(url, on_stream, NULL);
   for (int i = 0; i < 4 && R.on; i++)
     p2p_pump();
@@ -186,6 +187,52 @@ int main(void) {
   for (int i = 0; i < 2000; i++)
     rest_watch(++t, VID_IDLE);
   check("a film in another player app is no pause", (int)up, full);
+  /* the addon names no file: the episode by its name, not the largest file */
+  static const struct {
+    const char *path[4]; /* (the last is the largest) */
+    int season, episode, want;
+  } P[] = {
+    { { "Show.S01/Show.S01E01.mkv", "Show.S01/Show.S01E02.mkv", "Show.S01/Show.S01E02.nfo",
+        "Show.S01/Show.S01E10.mkv" },
+      1,
+      2,
+      1 },
+    { { "Show/S01E05.mkv", "Show/S02E05.mkv", "Show/S02E06.mkv", "Show/S03E05.mkv" }, 2, 5, 1 },
+    { { "Show/Season 1/05.mkv", "Show/Season 2/05.mkv", "Show/Season 2/06.mkv", "Show/Extras.mkv" }, 2, 5, 1 },
+    { { "[G] Show - 04.mkv", "[G] Show - 05.mkv", "[G] Show - 06.mkv", "[G] Show - 07.mkv" }, -1, 5, 1 },
+    { { "Show.S01E01.mkv", "Show.S01E02.mkv", "Show.S01E03.mkv", "Show.S01E04.mkv" }, 1, 9, 3 }, /* (not there) */
+    { { "[G] Show S3 - 04.mkv", "[G] Show S3 - 05.mkv", "[G] Show S3 - 06.mkv", "[G] Show S3 - 08.mkv" }, -1, 5, 1 },
+    { { "Sample.S01E05.mkv", "Subs/S01E05.srt", "readme.txt", "a8f7c9.mkv" }, 1, 5, 3 },
+    { { "Film.mkv", "Sample.mkv", "Film 2.mkv", "Film 3.mkv" }, 0, 0, 3 },
+  };
+  for (unsigned i = 0; i < sizeof P / sizeof *P; i++) {
+    nlist = 4;
+    for (int k = 0; k < 4; k++) {
+      snprintf(list[k].path, sizeof list[k].path, "%s", P[i].path[k]);
+      list[k].size = 300000000u + (uint64_t)k * 1000;
+    }
+    p2p_episode(P[i].season, P[i].episode, i % 2 ? NULL : "Show.S01");
+    check(P[i].path[P[i].want], played(""), P[i].want);
+    check("... found by the episode, or known to be wrong", p2p_pack_wrong(TORRENT "?"), P[i].want == 3);
+  }
+  p2p_episode(1, 1, NULL);
+  check("a file named by the addon goes first", played("2"), 2);
+  check("... and the episode is forgotten after it", played(""), 3);
+  p2p_episode(0, 0, "film 2.MKV");
+  check("a film of a collection by the name the addon gave", played(""), 2);
+  check("... found so", p2p_pack_wrong(TORRENT "?"), 0);
+  check("... and the name is forgotten after it", played(""), 3);
+  check("the largest one only: not found by an episode", p2p_pack_wrong(TORRENT "?"), 1);
+  check("... nothing is said of another torrent", p2p_pack_wrong("p2p://89abcdef0123456789abcdef0123456789abcdef/?"),
+        0);
+  check("... nor of a link", p2p_pack_wrong("https://example.com/a.mkv"), 0);
+  server = "192.168.1.2";
+  check("a server that chooses the file: a pack not tried yet",
+        p2p_pack_wrong("p2p://89abcdef0123456789abcdef0123456789abcdef/?tr=a"), 1);
+  check("... not one whose file is named", p2p_pack_wrong("p2p://89abcdef0123456789abcdef0123456789abcdef/2?tr=a"), 0);
+  server = NULL;
+  p2p_episode(0, 0, "Film 2.mkv");
+  check("... a number goes before a name", played("0"), 0);
   puts(failed ? "p2p: FAILED" : "p2p: all passed");
   return failed != 0;
 }
