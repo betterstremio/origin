@@ -154,21 +154,6 @@ static int has_word(const char *s, const char *w) {
   }
   return 0;
 }
-static const char *res_of(const char *label) {
-  char s[640];
-  lower(label, s, sizeof s);
-  if (strstr(s, "2160p") || has_word(s, "4k") || has_word(s, "uhd"))
-    return "4K";
-  if (strstr(s, "1440p") || has_word(s, "2k"))
-    return "1440p";
-  if (strstr(s, "1080p") || has_word(s, "fhd"))
-    return "1080p";
-  if (strstr(s, "720p"))
-    return "720p";
-  if (strstr(s, "576p") || strstr(s, "480p") || has_word(s, "sd"))
-    return "SD";
-  return "";
-}
 static const char *res_of_video(int w, int h) {
   if (!w || !h)
     return "";
@@ -7592,7 +7577,7 @@ static void start_video(void) {
     pl_load_resume(P.url);
   build_btns();
   apply_aspect();
-  P.res = res_of(P.sname);
+  P.res = best_res_of(P.sname);
   if (!P.downloadKey && (episodic() || (strcmp(P.type, "movie") && strcmp(P.type, "other") && strcmp(P.vid, P.id))) &&
       !P.isTrailer && (!P.next.has || !P.videos)) {
     ask_meta();
