@@ -712,6 +712,7 @@ static void test_soon(void) {
   CHECK(!p.next[0] && !p.soon[0], "the last one seen: %s %s", p.next, p.soon);
 }
 /* what Play offers on a series' page: `seen` watched, the last one played left at `to` of 100 */
+static int openSeason;
 static const char *offer(const char *list, const char *seen, const char *last, double to) {
   static char id[40];
   cJSON *v = list_of(list), *l = cJSON_CreateObject(), *s = cJSON_AddObjectToObject(l, "state"), *w = list_of(seen),
@@ -728,7 +729,7 @@ static const char *offer(const char *list, const char *seen, const char *last, d
     if (se == 9)
       cJSON_AddStringToObject(e, "released", FUTURE);
   }
-  snprintf(id, sizeof id, "%s", js_str(sb_series_next(l, v, NOW), "id", "none"));
+  snprintf(id, sizeof id, "%s", js_str(sb_series_open(l, v, NOW, openSeason), "id", "none"));
   cJSON_Delete(l);
   cJSON_Delete(v);
   cJSON_Delete(w);
@@ -772,6 +773,31 @@ static void test_series_next(void) {
   cJSON *v = list_of("1:1 1:2");
   CHECK(!strcmp(js_str(sb_series_next(NULL, v, NOW), "id", ""), "tt1:1:1"), "not in the library");
   cJSON_Delete(v);
+}
+/* opened from the card of one season */
+static void test_series_open(void) {
+  static const struct {
+    int season;
+    const char *seen, *last;
+    double to;
+    const char *want, *why;
+  } C[] = {
+    { 3, "", "", 0, "tt1:3:1", "not begun: the card's season" },
+    { 0, "", "", 0, "tt1:1:1", "not begun, the show's own card" },
+    { 1, "", "", 0, "tt1:1:1", "not begun, the first season's card" },
+    { 5, "", "", 0, "tt1:1:1", "a season the show's list does not have" },
+    { 9, "", "", 0, "tt1:1:1", "a season still to air" },
+    { 3, "1:1", "tt1:1:2", 40, "tt1:1:2", "in the first season: goes on there" },
+    { 3, "", "tt1:1:1", 40, "tt1:1:1", "in the very first episode" },
+    { 3, "1:1", "", 0, "tt1:1:2", "marked elsewhere" },
+    { 3, "3:1", "tt1:3:1", 0, "tt1:3:2", "in the card's season" },
+  };
+  for (size_t i = 0; i < sizeof C / sizeof *C; i++) {
+    openSeason = C[i].season;
+    const char *got = offer("0:1 1:1 1:2 3:2 3:1 9:1", C[i].seen, C[i].last, C[i].to);
+    CHECK(!strcmp(got, C[i].want), "season %d, %s: %s, want %s", C[i].season, C[i].why, got, C[i].want);
+  }
+  openSeason = 0;
 }
 /* the day an episode airs, where the viewer is */
 static void test_air_day(void) {
@@ -873,6 +899,7 @@ int main(void) {
   CHECK(!episode_over(0, 6600, 6500, 0), "a film's credits");
   CHECK(sb_at_end(95.1, 100) && !sb_at_end(95, 100) && !sb_at_end(5, 0), "95 %%");
   test_series_next();
+  test_series_open();
   test_air_day();
   test_equivalence();
   test_other_writers();

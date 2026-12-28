@@ -19,6 +19,7 @@ typedef struct {
   int airs, airsN; /* that episode is not out yet: when it airs (AIRS_* of core/upnext.h and its hours or days). It
                       cannot be played: videoId stays the finished episode's */
   int ep, anime;
+  int season; /* the season an anime's card is of, when it was made the whole show's (core/anime_page.h); 0: none */
   int video; /* a video site's (core/videos.h): VID_VIDEO or VID_CHANNEL; 0 anything else */
   char epName[256]; /* an episode card on a title page: its menu offers the streams */
 } Item;

@@ -37,6 +37,9 @@ int sb_at_end(double at, double length);
    last one watched (as Continue Watching, where one without a date is left out); else one missed before it, one still
    to air, or the first of all. The specials count only when there is nothing else. NULL: no episodes. l may be NULL */
 const cJSON *sb_series_next(const cJSON *l, const cJSON *videos, time_t now);
+/* the same for a page opened from the card of one season (Item.season; 0: of the show): a show that would begin at its
+   first episode begins at that season's */
+const cJSON *sb_series_open(const cJSON *l, const cJSON *videos, time_t now, int season);
 
 /* each video's place in the order the watched bitfield counts in, which is stremio-core's: by season and episode, the
    specials (season 0) after the last season, then those without both numbers by release date. An id listed twice has

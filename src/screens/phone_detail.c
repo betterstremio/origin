@@ -156,7 +156,7 @@ static void watched_check(void) { /* one flag per video, made again when the lib
   D.seenAll = is_series() && lib_series_watched(lit, videos);
   if (!is_series())
     return;
-  const char *next = js_str(sb_series_next(lit, videos, time(NULL)), "id", "");
+  const char *next = js_str(sb_series_open(lit, videos, time(NULL), D.p.it.season), "id", "");
   if (!strcmp(next, D.next))
     return;
   snprintf(D.next, sizeof D.next, "%s", next);

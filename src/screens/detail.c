@@ -257,7 +257,7 @@ static int watched_now(void) {
 }
 /* the episode the series goes on with (the phone's page asks the same) */
 static const char *next_ep(void) {
-  return js_str(sb_series_next(lib_get(ID()), js_arr(D.meta, "videos"), time(NULL)), "id", NULL);
+  return js_str(sb_series_open(lib_get(ID()), js_arr(D.meta, "videos"), time(NULL), D.p.it.season), "id", NULL);
 }
 
 /* ---- seasons / episodes ---- */

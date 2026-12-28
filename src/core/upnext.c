@@ -529,6 +529,17 @@ const cJSON *sb_series_next(const cJSON *l, const cJSON *videos, time_t now) {
   free(flags);
   return next ? next : missed ? missed : soon ? soon : first;
 }
+const cJSON *sb_series_open(const cJSON *l, const cJSON *videos, time_t now, int season) {
+  const cJSON *next = sb_series_next(l, videos, now), *v, *first = NULL;
+  if (season <= 0 || !next || next != sb_series_next(NULL, videos, now) ||
+      !strcmp(js_str(js_obj(l, "state"), "video_id", ""), js_str(next, "id", "")))
+    return next; /* (somewhere in it already, the first episode itself included) */
+  cJSON_ArrayForEach(v, videos)
+    if (js_num(v, "season", 0) == season && js_str(v, "id", "")[0] && sb_video_out(v, now) &&
+        (!first || ep_after(first, v)))
+      first = v;
+  return first ? first : next;
+}
 
 #define SCANS 8
 static Scan *scans[SCANS];

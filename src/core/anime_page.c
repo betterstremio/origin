@@ -267,6 +267,7 @@ static int map_list(ItemList *l, int dropOwned, int fold) {
     }
   }
   int keep[MAP_MAX], nk = 0, changed = 0, folded = 0;
+  char many[MAP_MAX] = { 0 }; /* the card kept stands for several seasons */
   for (int i = 0; i < n; i++) {
     if (gone[i]) {
       changed++;
@@ -286,9 +287,12 @@ static int map_list(ItemList *l, int dropOwned, int fold) {
       continue;
     }
     for (int j = i, best = 0; fold && j < n; j++) /* (the season whose own ids hold the progress first) */
-      if (!gone[j] && native[j] > best && key[j] && !strcmp(key[j], key[i])) {
-        pick = j;
-        best = native[j];
+      if (!gone[j] && key[j] && !strcmp(key[j], key[i])) {
+        many[nk] |= j != i;
+        if (native[j] > best) {
+          pick = j;
+          best = native[j];
+        }
       }
     keep[nk++] = pick;
   }
@@ -301,11 +305,14 @@ static int map_list(ItemList *l, int dropOwned, int fold) {
     *o = out[keep[k]];
     int i = keep[k];
     if (key[i] && !native[i] && strcmp(o->id, key[i])) {
+      o->season = anime_map_season(atoi(o->id + 8));
       snprintf(o->id, sizeof o->id, "%s", key[i]);
       o->poster[0] = o->background[0] = o->logo[0] = 0;
       o->anime = 1;
       changed++;
     }
+    if (many[k])
+      o->season = 0;
   }
   int total = l->total == l->n;
   for (int k = 0; k < nk; k++)
