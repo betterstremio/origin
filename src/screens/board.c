@@ -38,6 +38,7 @@
 #include "core/recs_core.h"
 #include "core/json.h"
 #include "core/pace.h"
+#include "core/addon_guide.h"
 #include "platform/plat.h"
 #include "core/bgtrailer.h"
 #include "core/anime_page.h"
@@ -3381,6 +3382,8 @@ void board_live_seen(int row, int first, int last) {
   if (form_touch()) { /* (a phone says it when the finger's list is at rest, then once a minute) */
     iptv_looked();
     const Row *q = &b->rows[row];
+    if (q->hasDef && addon_guide_seen(&q->def, time(NULL)))
+      return;
     for (int c = first; c >= 0 && c <= last && c < q->items.n && c < first + 16; c++)
       channel_ask(b, row, c);
     return;
@@ -3391,6 +3394,8 @@ void board_live_seen(int row, int first, int last) {
     row_more_at(b, row, last);
   static double next;
   if (app_idle() < 0.3f || app_now() < next)
+    return;
+  if (r->hasDef && addon_guide_seen(&r->def, time(NULL)))
     return;
   int left = 3;
   for (int c = first < 0 ? 0 : first; c <= last && c < r->items.n && left; c++) {

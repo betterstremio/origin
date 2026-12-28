@@ -410,6 +410,8 @@ static void ref_def(const CatRef *r, CatalogDef *d) {
   ref_path(r, path, sizeof path);
   def_set(d, title, ctype, path, ex, addon_cat_extra(r->cat, "skip", NULL, NULL, NULL), key);
   d->video = vid_catalogue(js_obj(r->ad, "manifest"), r->cat);
+  d->guide = !strcmp(ctype, "tv") && js_bool(js_obj(js_obj(r->ad, "manifest"), "behaviorHints"), "epgProvider", 0) &&
+             addon_cat_extra(r->cat, "date", NULL, NULL, NULL);
 }
 /* ---- what Home shows (Settings > Home rows) -----------------------------------------------------
    A Nuvio account's Home settings rule until the viewer picks "This device"; then, as on every other account, this

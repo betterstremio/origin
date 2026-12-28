@@ -12,6 +12,7 @@
 #include "core/keys.h"
 #include "core/livetv.h"
 #include "core/reltime.h"
+#include "core/addon_guide.h"
 #include "ui/gfx.h"
 #include "ui/text.h"
 #include "ui/widgets.h"
@@ -84,7 +85,8 @@ static void desc_of(const Item *it, const LiveShow *s, char *out, size_t cap) {
 }
 /* the day's shows, made again when the minute, the guide or the details change; the focus stays on its show */
 static void shows_make(const Item *it, time_t now) {
-  unsigned st = ((unsigned)(now / 60) * 2654435761u ^ iptv_generation() * 31 ^ sb_meta_version()) | 1;
+  unsigned st =
+      ((unsigned)(now / 60) * 2654435761u ^ iptv_generation() * 31 ^ (sb_meta_version() + addon_guide_gen() * 251)) | 1;
   if (st == P.stamp)
     return;
   P.stamp = st;

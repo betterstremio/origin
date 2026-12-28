@@ -34,6 +34,7 @@ typedef struct {
   char title[96], type[16], url[ADDON_URL_MAX + 256], key[48], path[ADDON_URL_MAX], extra[200];
   int skip, noAnime;
   int video; /* a catalogue of videos or their channels (core/videos.h) */
+  int guide; /* a catalogue of channels whose addon gives a TV guide for all of it (core/addon_guide.h) */
 } CatalogDef;
 
 int sb_init(void);

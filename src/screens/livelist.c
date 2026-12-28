@@ -16,6 +16,7 @@
 #include "core/livetv.h"
 #include "core/reltime.h"
 #include "core/store.h"
+#include "core/addon_guide.h"
 #include "core/stremio.h"
 #include "screens/sheet.h"
 #include "ui/gfx.h"
@@ -66,7 +67,7 @@ static unsigned useClock, fillFrame;
 static int fills;
 static unsigned stamp_of(const Item *it, time_t now) {
   unsigned m = (unsigned)(now / 60) * 2654435761u;
-  return iptv_is_id(it->id) ? m ^ iptv_generation() : m ^ (sb_meta_version() * 40503u + 1);
+  return iptv_is_id(it->id) ? m ^ iptv_generation() : m ^ ((sb_meta_version() + addon_guide_gen() * 251) * 40503u + 1);
 }
 int live_fill_shows(const Item *it, time_t now, LiveShow *out, int max) {
   int n = 0;
@@ -77,6 +78,8 @@ int live_fill_shows(const Item *it, time_t now, LiveShow *out, int max) {
       n = live_show_put(out, n, max, g[i].title, g[i].start, g[i].stop);
     return n;
   }
+  if ((n = addon_guide_shows(it->id, now, out, max)) > 0)
+    return n;
   const cJSON *v, *m = sb_meta_cached(it->type, it->id);
   cJSON_ArrayForEach(v, js_arr(m, "videos")) {
     const char *t = js_str(v, "title", js_str(v, "name", ""));
@@ -110,7 +113,7 @@ static const Shows *shows_of(const Item *it, time_t now) {
   if (e->stamp != st && (fresh || fills < 4)) { /* (a minute gone by: the page's cards in turn, not all in one frame) */
     fills++;
     e->stamp = st;
-    if (iptv_is_id(it->id) || sb_meta_cached(it->type, it->id))
+    if (iptv_is_id(it->id) || sb_meta_cached(it->type, it->id) || addon_guide_has(it->id, now))
       e->n = live_fill_shows(it, now, e->s, NSHOW);
     else { /* (the details of few titles stay in memory: what they said of this channel is still true, less what ended)
             */

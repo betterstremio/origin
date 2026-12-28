@@ -8,6 +8,7 @@
 #include "screens/livelist.h"
 #include "screens/player.h"
 #include "screens/search.h"
+#include "core/addon_guide.h"
 #include "core/clockfmt.h"
 #include "core/hit.h"
 #include "core/stremio.h"
@@ -266,9 +267,11 @@ void phone_live_tick(float dt) {
   V.base = base;
   /* an addon's channels in view: their details have what is on (a playlist's come from its guide) */
   static int askRow = -1, ask0, ask1, first;
+  static unsigned guides; /* (a guide that came or failed: the channels without programmes ask for their own) */
   static double since;
-  if (askRow != row || ask0 != V.seen0 || ask1 != V.seen1) {
+  if (askRow != row || ask0 != V.seen0 || ask1 != V.seen1 || guides != addon_guide_gen()) {
     askRow = row;
+    guides = addon_guide_gen();
     ask0 = V.seen0;
     ask1 = V.seen1;
     since = app_now() + 0.25;
