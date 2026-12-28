@@ -363,6 +363,7 @@ static int prepare_language_picker(const Setting *o, int all) {
   return 1;
 }
 static const Opt SEEK[] = { { "5", "5s" }, { "10", "10s" }, { "15", "15s" }, { "20", "20s" }, { "30", "30s" } };
+static const Opt SLOWO[] = { { "0", "Off" }, { "10", "10s" }, { "20", "20s" }, { "30", "30s" }, { "60", "60s" } };
 static const Opt DTSM[] = {
   { "auto", "Auto" }, { "convert", "Convert" }, { "off", "Off" }
 }; /* DTS sound: found out by playing, always converted, or left to the TV */
@@ -514,7 +515,7 @@ static Setting prefBase[PB_N], prefS[PB_N], autoBase[AB_N], autoS[AB_N];
 #define MAXROWS MAX_ADDON_ROWS
 /* one array per line: a change to one array's size touches only its own line, so pull requests that each add a row to a
    different category do not conflict here */
-static Setting playBase[22], playS[23]; /* (and the Trailer row) */
+static Setting playBase[23], playS[24]; /* (and the Trailer row) */
 static Setting subsS[16];
 static Setting audS[5];
 static Setting
@@ -1791,8 +1792,10 @@ static void play_layout(void) {
       playS[n++] = playBase[10];
     if (i == 0 && seek_preview_available())
       playS[n++] = playBase[16];
-    if (i == 1)
-      playS[n++] = playBase[8]; /* skip intro by itself: beside the next episode's */
+    if (i == 1) {
+      playS[n++] = playBase[22]; /* the next source by itself: beside the next episode's */
+      playS[n++] = playBase[8]; /* skip intro by itself */
+    }
     if (i == 2 && !form_touch())
       playS[n++] = playBase[21]; /* the sleep timer's button (a phone has it in the player's menu) */
     if (i == 2 && video_rate_supported() && !form_touch()) /* (a finger held on the film always does it) */
@@ -2025,6 +2028,10 @@ static void build(void) {
         "Show frames while seeking in supported files. Uses extra data and memory.", OO, 2, "false");
   set_s(&playBase[1], "bingeWatch", "Auto-play next episode", "When an episode ends, the next one starts", OO, 2,
         "true");
+  set_s(&playBase[22], "nextIfSlow", "Next source if it does not start",
+        "With no picture after this time, or if it fails, the next best stream plays. A countdown shows first. P2P and "
+        "Usenet get a minute at least",
+        SLOWO, sizeof SLOWO / sizeof *SLOWO, "0");
   set_s(&playBase[8], "autoSkipIntro", "Skip intros by themselves",
         "Intro and recap: the button fills up and skips. Off, press it to skip", OO, 2, "false");
   set_s(&playBase[9], "bufferAhead", "Buffer ahead",

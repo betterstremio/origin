@@ -1,0 +1,9 @@
+{
+  "Next source if it does not start": "Başlamazsa sonraki kaynak",
+  "With no picture after this time, or if it fails, the next best stream plays. A countdown shows first. P2P and Usenet get a minute at least": "Bu sürede görüntü gelmezse ya da akış açılmazsa sıradaki en iyi akış oynar. Önce geri sayım görünür. P2P ve Usenet en az bir dakika bekler",
+  "Not started yet. Next source in {n} s": "Henüz başlamadı. {n} sn sonra sonraki kaynak",
+  "OK: keep waiting": "OK: beklemeye devam",
+  "Keep waiting": "Beklemeye devam et",
+  "Not started yet": "Henüz başlamadı",
+  "OK: try the next source": "OK: sonraki kaynağı dene"
+}

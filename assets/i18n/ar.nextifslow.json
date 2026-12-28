@@ -1,0 +1,10 @@
+{
+  "Next source if it does not start": "المصدر التالي إذا لم يبدأ البث",
+  "With no picture after this time, or if it fails, the next best stream plays. A countdown shows first. P2P and Usenet get a minute at least": "إذا لم تظهر الصورة خلال هذا الوقت أو فشل البث، يُشغَّل أفضل بث تالٍ. يظهر عدّ تنازلي أولاً. يحصل P2P وUsenet على دقيقة على الأقل",
+  "Not started yet. Next source in {n} s": "لم يبدأ بعد. المصدر التالي خلال {n} ث",
+  "OK: keep waiting": "OK: متابعة الانتظار",
+  "Keep waiting": "متابعة الانتظار",
+  "60s": "60 ث",
+  "Not started yet": "لم يبدأ بعد",
+  "OK: try the next source": "OK: جرّب المصدر التالي"
+}
