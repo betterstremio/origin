@@ -1045,8 +1045,9 @@ static int recs_opts(void) {
   if (!form_touch()) { /* (a phone's Home is one layout, and no card opens by itself there) */
     const char *hl = store_get("homeLayout", "cinematic");
     set_s(&recsS[n++], "homeLayout", "Home layout",
-          !strcmp(hl, "combined") ? "Combined: the billboard, then the selected title stays at the top over the rows"
-                                  : "Cinematic: a billboard and cards that open, as on Netflix",
+          !strcmp(hl, "combined")  ? "Combined: the billboard, then the selected title stays at the top over the rows"
+          : !strcmp(hl, "classic") ? "Classic: the selected title at the top, over the rows"
+                                   : "Cinematic: a billboard and cards that open, as on Netflix",
           HLAY, (int)(sizeof HLAY / sizeof HLAY[0]), "cinematic");
     if (strcmp(hl, "classic") && strcmp(hl, "combined"))
       set_s(&recsS[n++], "cardDelay", "Card opens after", "How long a card waits once you stop on it", CDLY,
@@ -1172,20 +1173,23 @@ static int keys_opts(void) {
   int n = 0;
   tmdbOn = tmdb_has_key();
   traktOn = trakt_has_key();
-  set_act(&keyS[n++], "__coll", "Collections",
-          FORM_SAYS("Rows of tiles on Home. OK to import or remove them from your phone",
-                    "Rows of tiles on Home. OK to import or remove them from your phone",
-                    "Rows of tiles on Home. OK to import or remove them"));
+  set_act(
+      &keyS[n++], "__coll", "Collections",
+      FORM_SAYS(
+          "Rows of tiles in the Catalogue tab, and on Home if you choose. OK to import or remove them from your phone",
+          "Rows of tiles in the Catalogue tab, and on Home if you choose. OK to import or remove them from your phone",
+          "Rows of tiles in the Catalogue tab, and on Home if you choose. OK to import or remove them"));
   if (!tmdb_builtin()) { /* where the key comes from, said plainly, with each choice its own row: keep the Nuvio
        account's key, remove it and add your own, or go back to the account's */
     int nv = tmdbOn && tmdb_key_from_nuvio(), nvHas = acct_is_nuvio() && nv_has_tmdb_key();
-#define TMDB_ROW(how) /* (a computer pastes the key; a phone opens the page, where it is pasted) */        \
-  (nv ? "Using the key from your Nuvio account, for For You picks and titles in your language. OK to " how \
-        " your own key instead"                                                                            \
-   : tmdbOn ? "Using your own key, for For You picks and titles in your language. OK to change it"         \
-            : "None. For You picks and titles in your language need one. OK to " how " your key")
+#define TMDB_ROW(how, own) /* (a computer pastes the key; a phone opens the page, where it is pasted) */              \
+  (nv ? "Using the key from your Nuvio account, for For You picks and titles in your language. OK to " own " instead" \
+   : tmdbOn ? "Using your own key, for For You picks and titles in your language. OK to change it"                    \
+            : "None. For You picks and titles in your language need one. OK to " how)
     set_act(&keyS[n++], "__tmdb", "TMDB key",
-            FORM_SAYS(TMDB_ROW("add from your phone"), TMDB_ROW("paste"), TMDB_ROW("paste")));
+            FORM_SAYS(TMDB_ROW("add your key from your phone", "add your own from your phone"),
+                      TMDB_ROW("paste your key", "paste your own key"),
+                      TMDB_ROW("paste your key", "paste your own key")));
 #undef TMDB_ROW
     if (nv)
       set_act(
@@ -1201,10 +1205,9 @@ static int keys_opts(void) {
               : nvHas ? "Your Nuvio account has a TMDB key. OK to use it"
                       : "OK to get the TMDB key from your Nuvio account");
   }
-  if (!trakt_builtin())
+  if (!trakt_builtin() && !form_touch()) /* (a phone's title page has no reviews yet) */
     set_act(&keyS[n++], "__trakt", "Ratings and reviews",
             traktOn        ? "The rating, its spread and people\xe2\x80\x99s comments, from Trakt. OK to change the id"
-            : form_touch() ? "Open the page and paste your Trakt Client ID. It says where to get it"
                            : FORM_SAYS("OK to add a Trakt client id from your phone",
                                        "OK to add a Trakt client id from your phone", "OK to add a Trakt client id"));
   if (traktOn && !trakt_builtin())
@@ -1276,7 +1279,7 @@ static void coll_card(void) {
   o.url = url;
   o.check = coll_done;
   o.doneTitle = T("Collections updated");
-  o.doneSub = T("They are on Discover now");
+  o.doneSub = T("They are in the Catalogue tab now");
   o.doneHold = 1.6f;
   qrcard_show(&o);
 }
@@ -2249,7 +2252,7 @@ static void build(void) {
   tabS[5] = videosBase;
   live_addon_opts();
   /* language names are shown in their own language, never translated */
-  set_s(&langS[0], "uiLang", "Language", "The app restarts in the new language", NULL, 0, "auto");
+  set_s(&langS[0], "uiLang", "Language", "The app changes to it at once", NULL, 0, "auto");
   {
     Setting *s = &langS[0];
     int n = 0;
