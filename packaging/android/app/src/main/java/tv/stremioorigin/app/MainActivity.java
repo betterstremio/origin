@@ -498,7 +498,7 @@ public class MainActivity extends SDLActivity {
        a native crash, an ANR, the system ending the app for memory, or a signal) and, from every Java crash, the exception and the
        memory it happened in (written by crashNote below), which tells a Java out-of-memory from a native crash */
     void noteLastExit() {
-        env.remove("SB_ANDROID_LAST_EXIT"); env.remove("SB_ANDROID_LAST_CRASH");
+        env.remove("SB_ANDROID_LAST_EXIT"); env.remove("SB_ANDROID_LAST_CRASH"); env.remove("SB_ANDROID_LAST_TRACE");
         try {
             File f = new File(getFilesDir(), "last-crash.txt");
             if (f.exists()) {
@@ -522,9 +522,27 @@ public class MainActivity extends SDLActivity {
             setenv("SB_ANDROID_LAST_EXIT", ("reason=" + info.getReason() + "(" + exitReason(info.getReason()) + ") status=" + info.getStatus()
                 + " importance=" + info.getImportance() + " rssKb=" + info.getRss() + " at=" + info.getTimestamp()
                 + " desc=" + info.getDescription()).replace('\n', ' '));
+            keepTrace(info);
         } catch (Exception e) {
             Log.d("StremioOrigin", "Previous process exit information unavailable");
         }
+    }
+    /* the system's own record of that end, for src/platform/android/crashrec.c: a native crash with its abort message and the
+       functions it was in (Android 12+), or the threads of an app that did not respond. Kept few and not for long, so it can be missing */
+    private void keepTrace(android.app.ApplicationExitInfo info) {
+        int why = info.getReason();
+        boolean anr = why == android.app.ApplicationExitInfo.REASON_ANR;
+        if (!anr && (why != android.app.ApplicationExitInfo.REASON_CRASH_NATIVE || Build.VERSION.SDK_INT < 31)) return;
+        File f = new File(getFilesDir(), "last-trace.bin");
+        try (InputStream in = info.getTraceInputStream()) {
+            if (in == null) return;
+            try (OutputStream o = new FileOutputStream(f)) {
+                byte[] b = new byte[65536];
+                int n, left = anr ? 1 << 20 : 8 << 20;   // (a cut record still gives its first part)
+                while (left > 0 && (n = in.read(b, 0, Math.min(b.length, left))) > 0) { o.write(b, 0, n); left -= n; }
+            }
+            setenv("SB_ANDROID_LAST_TRACE", (anr ? "anr:" : "native:") + f.getAbsolutePath());
+        } catch (Exception e) { Log.d(TAG, "The system's record of the previous end is unavailable"); }
     }
     /* a Java crash leaves one line behind (the exception type and the memory) for the next start; then the system's own handler
        goes on as before (the app ends). Written by the crashing thread, so it does no more than it must */
