@@ -8048,7 +8048,8 @@ static void next_auto(void) {
     go_next();
     return;
   }
-  mark_watched(0);
+  if (P.pictured || !P.failed) /* (one that never started was not watched) */
+    mark_watched(0);
   save_progress(1);
   if (shuffleIds && shufflePos + 1 < shuffleCount) {
     choose_prepared(shuffleIds[shufflePos + 1], 1); /* prepare() moves the position */
@@ -8445,6 +8446,12 @@ static void episode_step(int dir) {
     return;
   }
   if (dir > 0) {
+    if (P.open && !P.closing && !P.isTrailer && P.next.has && !P.live && !P.failed) {
+      /* a second press while the next one loads: it would be marked as watched and jumped over, unseen. The remote's
+         own key waits for the picture too */
+      fprintf(stderr, "[player] next episode (media key): one is loading\n");
+      return;
+    }
     if (P.open && !P.closing && !P.isTrailer && P.next.has) {
       fprintf(stderr, "[player] next episode (media key)\n");
       next_auto();
