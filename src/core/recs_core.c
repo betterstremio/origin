@@ -1062,10 +1062,15 @@ static const struct {
                     { "BR", 15 },        { "MX", 15 }, { "JP", 15 }, { "KR", 15 }, { "PK", 1 | 8 },
                     { "BD", 1 | 8 },     { "AE", 15 }, { "NL", 15 }, { "TR", 15 }, { "PL", 15 }
 };
+/* ask: TMDB's numbers for it, any of them (a | between them). Prime Video is 9 in some regions, the US one of them, and
+   119 in others */
 static const struct {
   const char *name;
   int id;
-} PROVIDERS[4] = { { "Netflix", 8 }, { "Prime Video", 119 }, { "Disney+", 337 }, { "Apple TV+", 350 } };
+  const char *ask;
+} PROVIDERS[4] = {
+  { "Netflix", 8, "8" }, { "Prime Video", 119, "9%7C119" }, { "Disney+", 337, "337" }, { "Apple TV+", 350, "350" }
+};
 
 /* Because-you-watched rows (one request each) for the most recent seeds: kind 0 = any (Home); a kind = that kind's
    seeds only, and not the ones whose row is already in home[0..nHome) */
@@ -1398,8 +1403,8 @@ langs_done:;
         fmt_title(b, r->title, sizeof r->title, "New on %s", PROVIDERS[p].name);
         snprintf(
             r->path, sizeof r->path,
-            "/discover/movie?watch_region=%s&with_watch_providers=%d&with_watch_monetization_types=flatrate&sort_by=popularity.desc&vote_count.gte=50&primary_release_date.gte=%s&primary_release_date.lte=%s",
-            region, PROVIDERS[p].id, ago365, b->d0);
+            "/discover/movie?watch_region=%s&with_watch_providers=%s&with_watch_monetization_types=flatrate&sort_by=popularity.desc&vote_count.gte=50&primary_release_date.gte=%s&primary_release_date.lte=%s",
+            region, PROVIDERS[p].ask, ago365, b->d0);
         snprintf(r->key, sizeof r->key, "pr|%s|%d", region, PROVIDERS[p].id);
       }
   }
@@ -1724,13 +1729,13 @@ int recs_rows_build_kind(const RecRowCtx *cx, char kind, const RecRowDef *home, 
         if (tv)
           snprintf(
               path, sizeof path,
-              "/discover/tv?watch_region=%s&with_watch_providers=%d&with_watch_monetization_types=flatrate&sort_by=popularity.desc&vote_count.gte=30&first_air_date.gte=%s&first_air_date.lte=%s",
-              region, PROVIDERS[p].id, ago365, b->d0);
+              "/discover/tv?watch_region=%s&with_watch_providers=%s&with_watch_monetization_types=flatrate&sort_by=popularity.desc&vote_count.gte=30&first_air_date.gte=%s&first_air_date.lte=%s",
+              region, PROVIDERS[p].ask, ago365, b->d0);
         else
           snprintf(
               path, sizeof path,
-              "/discover/movie?watch_region=%s&with_watch_providers=%d&with_watch_monetization_types=flatrate&sort_by=popularity.desc&vote_count.gte=50&primary_release_date.gte=%s&primary_release_date.lte=%s",
-              region, PROVIDERS[p].id, ago365, b->d0);
+              "/discover/movie?watch_region=%s&with_watch_providers=%s&with_watch_monetization_types=flatrate&sort_by=popularity.desc&vote_count.gte=50&primary_release_date.gte=%s&primary_release_date.lte=%s",
+              region, PROVIDERS[p].ask, ago365, b->d0);
         if ((r = kind_row(b, home, nHome, key, path, RF_PROVIDER, kind, 0, NULL, 0.3, RECS_AGE_LIST)))
           fmt_title(b, r->title, sizeof r->title, "New on %s", PROVIDERS[p].name);
       }

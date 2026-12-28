@@ -753,6 +753,13 @@ static void t_rows(void) {
     CHECK(pin == 3 && fl,
           "providers: India has 3 (no Disney+), each with a vote floor, popularity sort, region in path and key (%d)",
           pin);
+    c2.region = "US";
+    k = recs_rows_build(&c2, d, 160);
+    int prime = 0;
+    for (int i = 0; i < k; i++)
+      if (d[i].family == RF_PROVIDER && has(d[i].title, "Prime Video"))
+        prime += has(d[i].path, "watch_region=US&with_watch_providers=9%7C119&");
+    CHECK(prime == 1, "providers: Prime Video is asked for by both of its numbers");
     c2.region = "IE";
     k = recs_rows_build(&c2, d, 160);
     pr = 0;
