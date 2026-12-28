@@ -46,7 +46,8 @@ static struct {
   int seenAll; /* a series: its Watched button's state (made with the flags above) */
   const cJSON *const *vids;
   int nvids;
-  Scroller page, seasons;
+  Scroller page, seasons, ranges;
+  int epTo; /* the episode the page is to go to, counted from 1 */
   int descOpen, locDone, failed;
   int seasonDownload, unwatchedOnly, downloadQuality;
   TmdbWait tw;
@@ -444,7 +445,13 @@ static void season_act(int i, int b) {
   if (i >= 0 && i < D.ns && i != D.si) {
     plat_haptic(HAPTIC_TICK);
     D.si = i;
+    scroller_set(&D.ranges, 0);
   }
+}
+static void ep_goto(int e, int b) {
+  (void)b;
+  plat_haptic(HAPTIC_TICK);
+  D.epTo = e + 1;
 }
 static void ep_tap(int s, int e) {
   if (s < D.ns && e < D.s[s].neps)
@@ -482,6 +489,8 @@ static void enter(const void *pp) {
   D.seasonDownload = D.unwatchedOnly = D.downloadQuality = 0;
   scroller_set(&D.page, 0);
   scroller_set(&D.seasons, 0);
+  scroller_set(&D.ranges, 0);
+  D.epTo = 0;
   sb_meta(D.p.it.type, ID(), on_meta, (void *)(uintptr_t)D.gen);
   if (D.p.openStreams) {
     D.p.openStreams = 0;
@@ -500,6 +509,7 @@ static void leave(void) {
 static void tick(float dt) {
   scroller_tick(&D.page, dt);
   scroller_tick(&D.seasons, dt);
+  scroller_tick(&D.ranges, dt);
   scroller_tick(&D.castRow, dt);
   scroller_tick(&D.related, dt);
   faces_tick();
@@ -604,7 +614,50 @@ static void action_tile(const char *icon, const char *label, float x, float y, f
             ALIGN_CENTER);
   hit_act(x, y, w, 56, act, 0, 0);
 }
-static float episodes_draw(float y, float bottom) {
+static int ep_num(const Season *s, int e) {
+  return (int)js_num(s->eps[e], "episode", js_num(s->eps[e], "number", e + 1));
+}
+/* a long season: a strip of pills that take the page to the episode Play goes on with, and to every 50th or 100th
+   (episode 1000 is some 150 screens down) */
+static float ranges_draw(float y, const Season *s, const char *vid) {
+  int next = -1, step = s->neps > 300 ? 100 : 50;
+  for (int e = 0; *vid && e < s->neps && next < 0; e++)
+    if (!strcmp(js_str(s->eps[e], "id", ""), vid))
+      next = e;
+  int n = s->neps > 50 ? (s->neps + step - 1) / step : 0, far = next >= 5;
+  if (!n && !far)
+    return y;
+  float x = CL - D.ranges.off, x0 = x;
+  touch_region(0, y - 4, SB_W, 44, &D.ranges, NULL);
+  for (int i = far ? -1 : 0; i < n; i++) {
+    char t[64];
+    int e = i < 0 ? next : i * step, last = e + step > s->neps ? s->neps - 1 : e + step - 1;
+    if (i < 0)
+      snprintf(t, sizeof t, T("Go to E%d"), ep_num(s, e));
+    else if (e == last)
+      snprintf(t, sizeof t, "%d", ep_num(s, e));
+    else
+      snprintf(t, sizeof t, "%d\xE2\x80\x93%d", ep_num(s, e), ep_num(s, last));
+    float w = text_width(t, PH_TX_BODY, 700, 0) + 28;
+    if (x + w > 0 && x < SB_W) {
+      gfx_rrect(x, y, w, 36, 18, touch_pressed(NULL, ep_goto, e, i) ? WHITE_A(50) : WHITE_A(24));
+      text_draw(t, x + w / 2, y + 18 - text_line_height(PH_TX_BODY) / 2.0f, PH_TX_BODY, 700, PH_TXT, 0, 0,
+                ALIGN_CENTER);
+      hit_act(x - 4, y - 4, w + 8, PH_TOUCH, ep_goto, e, i);
+    }
+    x += w + 8;
+  }
+  scroller_limits(&D.ranges, 0, x - x0 - 8 + 2 * CL - SB_W);
+  return y + 52;
+}
+/* the page goes to a row at y on the screen: the last stretch of the way is seen, not the thousand rows before it */
+static void page_to(float y) {
+  float to = fminf(D.page.off + y - phone_top_inset() - PH_TOPBAR - 14, D.page.max), way = to - D.page.off;
+  if (fabsf(way) > SB_H)
+    scroller_set(&D.page, to - (way > 0 ? SB_H : -SB_H) * 0.5f);
+  scroller_to(&D.page, to);
+}
+static float episodes_draw(float y, float bottom, const char *next) {
   if (!D.ns)
     return y;
   /* the seasons: a strip of pills */
@@ -665,10 +718,13 @@ static float episodes_draw(float y, float bottom) {
       y += (2 / columns) * 50 + 54;
     }
   }
-  float tw = SB_W >= 600 ? 200 : 136, th = tw * 9 / 16, rowH = th + 16 + 44;
+  y = ranges_draw(y, s, next);
+  float tw = SB_W >= 600 ? 200 : 136, th = tw * 9 / 16, rowH = th + 16 + 44, to = 0;
   const char *cur = js_str(js_obj(lib_get(ID()), "state"), "video_id", "");
   for (int e = 0; e < s->neps; e++) {
     const cJSON *v = s->eps[e];
+    if (e == D.epTo - 1)
+      to = y;
     if (y + rowH > 0 && y < bottom) {
       int pr = touch_pressed(NULL, ep_tap, D.si, e);
       if (pr)
@@ -701,8 +757,7 @@ static float episodes_draw(float y, float bottom) {
         icon_draw("check", CL + tw - 19, y + 5, 14, WHITE_A(240));
       }
       char t[300];
-      int num = (int)js_num(v, "episode", js_num(v, "number", e + 1));
-      snprintf(t, sizeof t, "%d. %s", num, js_str(v, "name", js_str(v, "title", "")));
+      snprintf(t, sizeof t, "%d. %s", ep_num(s, e), js_str(v, "name", js_str(v, "title", "")));
       float tx = CL + tw + 12, tww = CL + CW - tx;
       text_draw_wrapped(t, tx, y + 2, tww, 2, PH_TX_BODY, 700, PH_TXT, 0, ALIGN_LEFT, 19);
       char rel[32] = "";
@@ -717,6 +772,10 @@ static float episodes_draw(float y, float bottom) {
       hit_add_hold(CL - 6, y - 6, CW + 12, rowH - 4, NULL, ep_tap, ep_hold, D.si, e);
     }
     y += *js_str(v, "overview", js_str(v, "description", "")) ? rowH : th + 18;
+  }
+  if (D.epTo) {
+    D.epTo = 0;
+    page_to(to);
   }
   return y;
 }
@@ -920,7 +979,7 @@ static void draw_page(void) {
     y = strip(y, bottom, 1);
     if (is_series()) {
       y += 8;
-      y = episodes_draw(y, bottom);
+      y = episodes_draw(y, bottom, vid);
     }
     if (!tv && D.meta && (!strcmp(D.it.type, "movie") || !strcmp(D.it.type, "series"))) {
       if (y < bottom + 300 || D.p.similar)
