@@ -9,6 +9,7 @@
    properties, read once a frame in video_pump. */
 #include "core/video.h"
 #include "core/logurl.h"
+#include "core/refill.h"
 #include "ui/gfx.h"
 #include "platform/plat.h"
 #include "platform/mem.h"
@@ -89,6 +90,8 @@ static int pending;
 static double seekTarget = -1;
 static int seekSent, seekExact;
 static Uint32 loadAt;
+static Refill refill;
+static double refillSet; /* the "cache-pause-wait" mpv has */
 static struct {
   int on;
   double off, dur;
@@ -450,6 +453,7 @@ static void reset_state(void) {
   seekTarget = -1;
   seekSent = 0;
   seekExact = 0;
+  memset(&refill, 0, sizeof refill);
 }
 static int bufAhead; /* video_buffer_ahead: seconds, 0 the standard cache */
 /* The RAM the demuxer may keep for "Buffer ahead": 1 or 2 GiB, as on a Mac, which has swap and the memory for it. An
@@ -1293,6 +1297,11 @@ void video_pump(void) {
       V.cur = v;
       set_dbl("volume", v);
     }
+  }
+  double film = rf_wait(&refill, S.live && S.cache && !S.eof && !S.seeking && seekTarget < 0, SDL_GetTicks() / 1000.0);
+  if (film != refillSet && ready()) {
+    refillSet = film;
+    set_dbl("cache-pause-wait", film);
   }
   VidState st = state_now();
   if (st != S.st) {

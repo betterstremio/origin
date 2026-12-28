@@ -7,6 +7,7 @@
    knows arrives as events and observed properties, read once a frame in video_pump. */
 #include "core/video.h"
 #include "core/logurl.h"
+#include "core/refill.h"
 #include "ui/gfx.h"
 #include "platform/plat.h"
 #include "platform/mem.h"
@@ -61,6 +62,8 @@ static int pending;
 static double seekTarget = -1;
 static int seekSent, seekExact;
 static Uint32 loadAt;
+static Refill refill;
+static double refillSet; /* the "cache-pause-wait" mpv has */
 static struct {
   int on;
   double off, dur;
@@ -394,6 +397,7 @@ static void reset_state(void) {
   seekExact = 0;
   lastCrop[0] = 0;
   show(0);
+  memset(&refill, 0, sizeof refill);
 }
 static int bufAhead; /* video_buffer_ahead: seconds, 0 the standard cache */
 static void start_load(const char *u, double at) {
@@ -1043,6 +1047,11 @@ void video_pump(void) {
       V.cur = v;
       set_dbl("volume", v);
     }
+  }
+  double film = rf_wait(&refill, S.live && S.cache && !S.eof && !S.seeking && seekTarget < 0, SDL_GetTicks() / 1000.0);
+  if (film != refillSet && ready()) {
+    refillSet = film;
+    set_dbl("cache-pause-wait", film);
   }
   VidState st = state_now();
   if (st != S.st) {
