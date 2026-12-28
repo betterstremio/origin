@@ -147,8 +147,13 @@ public final class SbUpdater {
             Log.i(TAG, "update: installer status " + st + " " + msg);
             if (st == PackageInstaller.STATUS_PENDING_USER_ACTION) {
                 Intent confirm = in.getParcelableExtra(Intent.EXTRA_INTENT);
-                if (confirm != null) { confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); cx.startActivity(confirm); }
-                state = "1|Confirm the update on screen";
+                try {   // (an exception out of a receiver ends the app: a device without the system's installer screen)
+                    if (confirm != null) { confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); cx.startActivity(confirm); }
+                    state = "1|Confirm the update on screen";
+                } catch (Exception e) {
+                    Log.w(TAG, "update: no screen to confirm it", e);
+                    fail("this device has no installer screen");
+                }
             } else if (st == PackageInstaller.STATUS_SUCCESS) {
                 state = "1|Installed: open the app again"; busy = false;
                 if (otherPkg != null) openOther(cx, otherPkg);

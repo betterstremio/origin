@@ -1,3 +1,4 @@
+#include "platform/android/jstr.h"
 #include "platform/plat.h"
 #include "platform/mem.h"
 #include "core/shortcuts.h"
@@ -223,9 +224,9 @@ int plat_play_external(const char *url, const char *title, double startSec) {
   SDL_AtomicLock(&extLock);
   extDone = 0;
   SDL_AtomicUnlock(&extLock);
-  jstring u = (*e)->NewStringUTF(e, url), t = (*e)->NewStringUTF(e, title ? title : "");
+  jstring u = jstr(e, url), t = u ? jstr(e, title ? title : "") : NULL;
   jint ms = startSec > 0 && startSec < 2e6 ? (jint)(startSec * 1000) : 0;
-  jboolean ok = (*e)->CallStaticBooleanMethod(e, act, mExt, u, t, ms);
+  jboolean ok = t && (*e)->CallStaticBooleanMethod(e, act, mExt, u, t, ms);
   if ((*e)->ExceptionCheck(e)) {
     (*e)->ExceptionClear(e);
     ok = 0;
