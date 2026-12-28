@@ -20,7 +20,24 @@ static void want(const char *name, int k) {
     fails++;
   }
 }
+static void page(const char *url, const char *id) { /* id NULL: not a video's page */
+  char got[12] = "";
+  int is = yt_page_id(url, got);
+  if (is != (id != NULL) || strcmp(got, id ? id : "")) {
+    printf("  %s gives \"%s\": FAIL\n", url ? url : "(none)", got);
+    fails++;
+  }
+}
 int main(void) {
+  page("https://www.youtube.com/watch?v=M7lc1UVf-VE", "M7lc1UVf-VE");
+  page("https://www.youtube.com/watch?v=M7lc1UVf-VE&t=10", "M7lc1UVf-VE");
+  page("https://www.youtube.com/watch?v=M7lc1UVf-V", NULL);
+  page("https://www.youtube.com/watch?v=M7lc1UVf-VE2", NULL);
+  page("https://www.youtube.com/watch?v=M7lc1UV'-VE", NULL); /* (the id goes into a page of ours: letters only) */
+  page("https://www.youtube.com/watch?v=", NULL);
+  page("https://example.com/watch?v=M7lc1UVf-VE", NULL);
+  page("", NULL);
+  page(NULL, NULL);
   want("Left", K_LEFT);
   want("XF86Back", K_BACK);
   want("XF86AudioPlayPause", K_PLAYPAUSE);

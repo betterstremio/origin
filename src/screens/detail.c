@@ -384,7 +384,19 @@ static struct {
   unsigned tok, gen; /* gen: the trailer asked for last; an older one's metadata, answering late, is dropped */
   char type[16], id[64];
   int busy;
+  int host; /* it plays in YouTube's own player, which the TV's host opens over the app */
+  Trailer *other; /* the one found in English, for when that player cannot show it */
 } TR;
+static void trailer_play(const Trailer *t) {
+  Stream s;
+  memset(&s, 0, sizeof s);
+  snprintf(s.url, sizeof s.url, "%s", t->url);
+  snprintf(s.name, sizeof s.name, "%s", T(t->name[0] ? t->name : "Trailer"));
+  if (t->alt[0])
+    player_fallback(t->alt); /* HLS first (IMDb's MP4s mark too few keyframes to seek), the MP4 when it fails */
+  player_trailer_subs(t->subs, t->nsubs);
+  app_play(&s, "other", TR.id, TR.id, 0);
+}
 static void on_trailer(const Trailer *t, const char *err, void *ud) {
   (void)err;
   (void)ud;
@@ -399,6 +411,15 @@ static void on_trailer(const Trailer *t, const char *err, void *ud) {
   /* YouTube gives other apps no address for most videos: its own app, or the browser, shows this one. Instead of the
      English trailer only where the language was chosen by hand (Trailer language), and where one of them is there */
   if (yt[0] && !kids_active() && !net_link_down()) {
+#ifdef SB_YT_IN_HOST
+    /* that player takes seconds to come up: the title's art stays until it has closed (detail_trailer_tick) */
+    if ((!t || (inLang && strcmp(store_get("trailerLang", "auto"), "auto"))) && plat_open_url(page)) {
+      TR.host = 1;
+      if (t && (TR.other = malloc(sizeof *t)))
+        *TR.other = *t;
+      return;
+    }
+#endif
     if (!t) {
       player_close();
       if (!plat_open_url(page))
@@ -415,15 +436,32 @@ static void on_trailer(const Trailer *t, const char *err, void *ud) {
     toast(T("No trailer available"), 2600, NULL);
     return;
   }
-  Stream s;
-  memset(&s, 0, sizeof s);
-  snprintf(s.url, sizeof s.url, "%s", t->url);
-  snprintf(s.name, sizeof s.name, "%s", T(t->name[0] ? t->name : "Trailer"));
-  if (t->alt[0])
-    player_fallback(t->alt); /* HLS first (IMDb's MP4s mark too few keyframes to seek), the MP4 when it fails */
-  player_trailer_subs(t->subs, t->nsubs);
-  app_play(&s, "other", TR.id, TR.id, 0);
+  trailer_play(t);
 }
+#ifdef SB_YT_IN_HOST
+int detail_trailer_tick(void) {
+  int over = sbh_youtube_over();
+  if (!TR.host)
+    return over;
+  int art = player_waiting() && player_is(TR.id);
+  if (art && !over)
+    return 0;
+  TR.host = 0;
+  Trailer *other = TR.other;
+  TR.other = NULL;
+  char page[80];
+  if (art && other && sbh_youtube_failed(page, sizeof page))
+    trailer_play(other); /* (its owner lets no app show it, or that player did not come up: better than a code) */
+  else if (art)
+    player_close();
+  else {
+    sbh_youtube_cancel(); /* (Back before the host took it: it would open over the page) */
+    sbh_youtube_failed(page, sizeof page); /* (nor its code) */
+  }
+  free(other);
+  return over;
+}
+#endif
 static void trailer_go(const cJSON *m) {
   TR.tok = trailer_find_meta(m, TR.id, 0, on_trailer, NULL);
 }
@@ -439,6 +477,9 @@ void detail_trailer(const char *type, const char *id, const char *name) {
   snprintf(TR.type, sizeof TR.type, "%s", type);
   snprintf(TR.id, sizeof TR.id, "%s", id);
   TR.busy = 1;
+  TR.host = 0;
+  free(TR.other);
+  TR.other = NULL;
   TR.tok = 0;
   TR.gen++;
   player_prepare("other", id, id, T("Trailer")); /* the title's art at once, the trailer found behind it */

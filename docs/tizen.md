@@ -37,6 +37,7 @@ None of these has been run yet. When someone runs them, record the TV model, Tiz
 | Direct MP4 and HLS | Both test clips play with sound and moving picture, and seeking in the MP4 works. |
 | Subtitles | The SRT on the MP4 and the embedded track on the torrent change at the right times. |
 | Leave and come back | Going to the TV's Home during playback and back to Origin resumes at the same point, and the remote still works. |
+| Trailer from YouTube (Tizen 7 and later) | A trailer that is only on YouTube plays in YouTube's own player with picture and sound. OK pauses, Left and Right seek, Back closes it and stops the sound, and Origin's picture and the remote are back. Five times in a row, too. |
 | Update over an older build | A test build with a lower `VERSION` (such as `2.99.0`), the same package ID and the same signing profile keeps its settings and sign-in when the new TPK is installed over it. |
 | Torrent play, seek and stop | The picture starts before the whole file has arrived, seeking both ways works, and after stopping, the torrent's files in the engine's logged cache folder are gone and peer traffic stops. |
 

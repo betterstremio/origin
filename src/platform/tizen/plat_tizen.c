@@ -216,4 +216,4 @@ void plat_gesture_insets(int *left, int *top, int *right, int *bottom) {
 unsigned plat_touch_cancel_event(void) {
   return 0;
 }
-int plat_open_url(const char *url) { (void)url; return 0; }
+int plat_open_url(const char *url) { return sbh_youtube(url); } /* (no browser: only YouTube's videos, in the host) */
