@@ -1,7 +1,8 @@
 /* The reader of a Matroska file (core/mkvsubs.c) with a disc's subtitles in it: a film of ten minutes built here, with
    a text track and tracks of pictures stored plain, packed with zlib and with their first bytes left out (as remuxes
-   have them), one that the index does not name, and one packed in a way nobody can read. Which are offered, what shows
-   at a time (after a jump too), and how much of the file is asked for. */
+   have them), one that the index does not name (found by reading the film near the playhead), and one packed in a way
+   nobody can read. Which are offered, what shows at a time (after a jump too), and how much of the file is asked for.
+   */
 #include "core/mkvsubs.h"
 #include "core/net.h"
 #include "core/pgs.h"
@@ -292,7 +293,7 @@ static void test_tracks(void) {
     ms_sleep(10);
   n = mkv_tracks(s, t, 16);
   CHECK(n == 6);
-  static const int WANT[] = { 1, 1, 1, 0, 0, 0 };
+  static const int WANT[] = { 1, 1, 1, 2, 0, 0 };
   for (int i = 0; i < n; i++)
     CHECK(t[i].picture == WANT[i] && t[i].text == (i == 5));
   CHECK(until_ready(s, 5) == 1); /* the text is read as ever */
@@ -367,16 +368,96 @@ test_pictures_only(void) { /* the file has no text track: it is read all the sam
   MkvPictureAt at;
   CHECK(shows(s, 1, 9, &at) == 1 && right(2));
   mkv_close(s);
-  /* the index gone (its ID damaged): no track of pictures can be read, and the file is given up as before */
+  /* the index gone (its ID damaged): the tracks are read without it */
   for (long i = film.n - 1; i > 0; i--)
     if (!memcmp(film.b + i, "\x1C\x53\xBB\x6B\x01", 5)) {
       film.b[i + 3] = 0x6A;
       break;
     }
-  s = mkv_open("http://t/film.mkv", 10, 0);
-  for (int i = 0; i < 300 && mkv_state(s) == MKV_STARTING; i++)
-    ms_sleep(10);
-  CHECK(mkv_state(s) == MKV_FALLBACK && !strcmp(mkv_error(s), "notext"));
+  s = mkv_open("http://t/film.mkv", 201, 0);
+  mkv_select(s, 2);
+  CHECK(until_ready(s, 2) == 1 && mkv_state(s) == MKV_HARVESTING);
+  CHECK(shows(s, 2, 201, &at) == 1 && right(50));
+  mkv_close(s);
+}
+static int until_shows(MkvSession *s, int n, double t, MkvPictureAt *at) {
+  int r = -1;
+  for (int i = 0; i < 800 && r < 0; i++) {
+    mkv_set_pos(s, t, 90);
+    r = shows(s, n, t, at);
+    if (r < 0)
+      ms_sleep(10);
+  }
+  return r;
+}
+static void test_low_buffer(void) { /* the film is not read a second time while the player has little of it */
+  enum { N = NOINDEX - 2 };
+  MkvSession *s = mkv_open("http://t/film.mkv", 101, 0);
+  MkvPictureAt at;
+  long b, r;
+  CHECK(until_ready(s, 5) == 1);
+  mkv_set_pos(s, 101, 2);
+  ms_sleep(1500);
+  asked(&b, &r);
+  mkv_select(s, N);
+  ms_sleep(1500);
+  asked(&b, &r);
+  CHECK(b < 100000 && mkv_track_status(s, N) == 0); /* (the text track is still read by its index) */
+  mkv_set_pos(s, 101, 8);
+  CHECK(until_ready(s, N) == 1 && shows(s, N, 101, &at) == 1 && right(25));
+  mkv_close(s);
+}
+static void test_unindexed(void) { /* a track the index does not name */
+  enum { N = NOINDEX - 2 };
+  build(1);
+  MkvSession *s = mkv_open("http://t/film.mkv", 101, 0);
+  MkvPictureAt at;
+  long b, r = 1;
+  CHECK(until_ready(s, 5) == 1);
+  for (int i = 0; i < 12 && r; i++) {
+    ms_sleep(i ? 1100 : 0);
+    asked(&b, &r);
+  }
+  CHECK(r == 0); /* not chosen: the film is not read for it */
+  mkv_select(s, N);
+  CHECK(until_ready(s, N) == 1);
+  CHECK(shows(s, N, 101, &at) == 1 && right(25) && at.s == 100.5 && at.e == 103);
+  CHECK(until_shows(s, N, 103.2, &at) == 0 && at.s == 103);
+  CHECK(until_shows(s, N, 105, &at) == 1 && right(26));
+  CHECK(until_shows(s, N, 125, &at) == 1 && right(31) && at.from < at.i); /* the picture before it, moved */
+  int was = at.i;
+  /* far back, then on again: nothing of another place shows, and no number is used for two blocks */
+  mkv_set_pos(s, 21, 90);
+  CHECK(mkv_picture_at(s, N, 21, &at) == 0);
+  CHECK(until_shows(s, N, 21, &at) == 1 && right(5) && at.i != was);
+  CHECK(until_shows(s, N, 23.4, &at) == 0);
+  asked(&b, &r);
+  CHECK(until_shows(s, N, 125, &at) == 1 && right(31) && at.i != was);
+  CHECK(until_shows(s, N, 117, &at) == 1 && right(29)); /* a short jump back, to before that place */
+  /* a while of watching: what is read is about the film itself, once */
+  for (int t = 118; t < 169; t++) {
+    mkv_set_pos(s, t, 90);
+    ms_sleep(30);
+  }
+  CHECK(until_shows(s, N, 169, &at) == 1 && right(42));
+  asked(&b, &r);
+  double part = (double)film.n / DUR * (180 - 113);
+  printf("no index: %ld KB in %ld reads, the film has %.0f KB there\n", b / 1024, r, part / 1024);
+  CHECK(b < part * 1.5 + 4e6);
+  /* another track and back, paused */
+  mkv_set_pos(s, 169, 90);
+  mkv_select(s, 0);
+  CHECK(until_ready(s, 0) == 1 && shows(s, 0, 169, &at) == 1 && right(42));
+  mkv_select(s, N);
+  CHECK(until_ready(s, N) == 1 && shows(s, N, 169, &at) == 1 && right(42));
+  /* the end of the film, and back a little from it */
+  CHECK(until_shows(s, N, 597, &at) == 1 && right(149));
+  mkv_close(s);
+  s = mkv_open("http://t/film.mkv", 597, 0);
+  mkv_select(s, N);
+  CHECK(until_shows(s, N, 597, &at) == 1 && right(149));
+  ms_sleep(1500);
+  CHECK(until_shows(s, N, 581, &at) == 1 && right(145));
   mkv_close(s);
 }
 static void test_damaged(void) { /* bytes changed at random: anything may show, nothing may break */
@@ -428,6 +509,8 @@ int main(void) {
   test_tracks();
   test_jump_and_cost();
   test_damaged();
+  test_unindexed();
+  test_low_buffer();
   test_pictures_only();
   ms_sleep(300); /* (the sessions' threads end) */
   free(pic.rgba);

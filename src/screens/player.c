@@ -541,6 +541,7 @@ static struct {
   Mo volA;
   int extTry, embKnown, embMayGrow, embWaitOver;
   int embIndexDue; /* which tracks of pictures can be read here is still to come, with the file's index */
+  int nEmbAuto; /* the first of emb, which the app may choose by itself: the others cost a second read of the film */
   double extRetryAt, embWaitAt;
   /* the stream as its addon gave it (headers, group, file facts); the subtitles addons installed for this video, the
      language chosen in their tab */
@@ -2159,9 +2160,9 @@ static int tm_auto_sub(void) {
     if (wait_for_pictures())
       return 1;
     TmCand c[EMB_MAX];
-    for (int i = 0; i < P.nEmb; i++)
+    for (int i = 0; i < P.nEmbAuto; i++)
       c[i] = (TmCand){ P.emb[i].lang, P.emb[i].name, NULL, P.emb[i].forced };
-    int k = tm_pick(w, c, P.nEmb);
+    int k = tm_pick(w, c, P.nEmbAuto);
     if (k >= 0) {
       fprintf(stderr, "[subs] auto: embedded/%s, as remembered for this series\n", P.emb[k].lang);
       set_emb_sub(P.emb[k].idx, SUB_AUTO_PICKED);
@@ -2213,7 +2214,7 @@ static int auto_forced_sub(void) {
     return 0;
   char audio[32];
   audio_lang_now(audio, sizeof audio);
-  const VidTrack *track = find_forced_sub(P.emb, P.nEmb, audio);
+  const VidTrack *track = find_forced_sub(P.emb, P.nEmbAuto, audio);
   if (!track)
     return *audio && wait_for_embedded_sub(emb_settled());
   fprintf(stderr, "[subs] auto: forced/%s, the sound's language\n", track->lang);
@@ -2235,7 +2236,7 @@ static void auto_sub(void) {
   if (fileFirst && wait_for_pictures())
     return;
   if (fileFirst) {
-    const VidTrack *track = file_first_track(P.emb, P.nEmb, want);
+    const VidTrack *track = file_first_track(P.emb, P.nEmbAuto, want);
     if (track) {
       set_emb_sub(track->idx, SUB_AUTO_PICKED);
       return;
@@ -2249,7 +2250,7 @@ static void auto_sub(void) {
     if (P.subMode == SUB_INTERIM)
       return;
     if (!fileFirst) {
-      const VidTrack *track = find_embedded_sub(P.emb, P.nEmb, w);
+      const VidTrack *track = find_embedded_sub(P.emb, P.nEmbAuto, w);
       if (track && track->forced && wait_for_pictures())
         return; /* (the whole track may be one of pictures) */
       if (track) {
@@ -2503,20 +2504,24 @@ static void load_emb_tracks(void) {
       v->forced = t[i].forced;
     }
     /* a disc's tracks of pictures after those of text, which are chosen first in the same language: they can be styled.
-       Which can be read is known a little later, with the file's index */
+       Which can be read is known a little later, with the file's index. Those it does not name are last, for the viewer
+       to choose */
     int waits = 0;
-    for (int i = 0; i < n && k < EMB_MAX; i++) {
-      waits |= t[i].picture < 0;
-      if (t[i].picture <= 0)
-        continue;
-      embKind[k] = EMB_PICTURE;
-      VidTrack *v = &P.emb[k++];
-      memset(v, 0, sizeof *v);
-      snprintf(v->lang, sizeof v->lang, "%s", t[i].lang);
-      snprintf(v->name, sizeof v->name, "%s", t[i].name);
-      v->idx = t[i].n;
-      v->forced = t[i].forced;
-    }
+    P.nEmbAuto = k;
+    for (int kind = 1; kind <= 2; kind++)
+      for (int i = 0; i < n && k < EMB_MAX; i++) {
+        waits |= t[i].picture < 0;
+        if (t[i].picture != kind)
+          continue;
+        embKind[k] = EMB_PICTURE;
+        VidTrack *v = &P.emb[k++];
+        memset(v, 0, sizeof *v);
+        snprintf(v->lang, sizeof v->lang, "%s", t[i].lang);
+        snprintf(v->name, sizeof v->name, "%s", t[i].name);
+        v->idx = t[i].n;
+        v->forced = t[i].forced;
+        P.nEmbAuto += kind == 1;
+      }
     P.nEmb = k;
     P.mkvTracksOk = 1;
     P.embMayGrow = P.embIndexDue = waits;
@@ -2526,7 +2531,7 @@ static void load_emb_tracks(void) {
     int n = video_text_tracks(P.emb, EMB_MAX);
     P.embIndexDue = 0;
     P.embMayGrow = n != VID_TEXT_TRACKS_UNSUPPORTED;
-    P.nEmb = P.embMayGrow ? n : 0;
+    P.nEmb = P.nEmbAuto = P.embMayGrow ? n : 0;
     memset(embKind, 0, sizeof embKind);
     P.mkvTracksOk = 0;
     if (!P.embMayGrow || P.nEmb || video_live())
@@ -7662,10 +7667,11 @@ static void start_video(void) {
     mkv = NULL;
   }
   if (!P.isHls && !P.isTrailer && !strncmp(P.url, "http", 4)) {
-    int fl, idx = SB_WEBOS && !P.isP2p && hls_conv_available() &&
-                  (P.r81.armed || (P.dts.deferUntil && resume_sec(&fl) > 0)); /* (#81) */
-    mkv = mkv_open_index(P.url, P.startAt > 0 ? P.startAt : 0, P.isP2p, idx); /* not Matroska: it gives up after one
-                                                                                   small read */
+    int fl;
+    double from = resume_sec(&fl); /* (the library's place too: from 0 its first reads were for the film's start) */
+    int idx =
+        SB_WEBOS && !P.isP2p && hls_conv_available() && (P.r81.armed || (P.dts.deferUntil && from > 0)); /* (#81) */
+    mkv = mkv_open_index(P.url, from, P.isP2p, idx); /* not Matroska: it gives up after one small read */
   }
   if (!P.downloadKey) {
     load_ext_subs(0);
@@ -9537,8 +9543,8 @@ void player_tick(float dt) {
     double t = video_time(), b = video_buffered_end();
     if (video_live() && !video_settling() && t >= 0)
       P.lastPos = t;
-    if (mkv)
-      mkv_set_pos(mkv, t, b > t ? b - t : -1);
+    if (mkv) /* (a wait in mid-film: nothing is left, also where the platform does not say how much it holds) */
+      mkv_set_pos(mkv, t, b > t ? b - t : !P.isP2p && P.pictured && video_state() == VID_BUFFERING ? 0 : -1);
     size_from_reader();
     dts_tick();
     vs = video_state();

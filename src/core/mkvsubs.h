@@ -14,7 +14,8 @@ typedef struct {
   int n;
   char lang[16], name[128], codec[32];
   int def, forced, sdh, text;
-  int picture; /* a disc's pictures (PGS) that mkv_picture_at gives: 1, 0 not, -1 not known until the index is read */
+  int picture; /* a disc's pictures (PGS) that mkv_picture_at gives: 1; 2 the file's index does not name them, so while
+                  chosen the film is read a second time for them; 0 not, -1 not known until the index is read */
 } MkvTrack; /* n = order among the file's subtitle tracks */
 typedef struct {
   double s, e;
