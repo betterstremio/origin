@@ -375,6 +375,10 @@ int main(void) {
   CHECK(iptv_info(0, &in) && in.state == IPTV_NO_ANSWER && in.channels == 12);
   iptv_tick(0);
   answer_fetch(200, "<html>Account expired</html>");
+  if (strstr(lastFetchUrl, "/player_api.php")) { /* (an Xtream login: asked the other way too) */
+    answer_fetch(200, "<html>Account expired</html>");
+    answer_fetch(200, "<html>Account expired</html>");
+  }
   CHECK(iptv_info(1, &in) && in.state == IPTV_NOT_A_LIST && in.channels == 50);
   iptv_catalog(defs[3].url, 0, 20, 1, on_items, NULL);
   pump();
@@ -563,6 +567,46 @@ int main(void) {
   CHECK(iptv_add_xtream("Mine", "tv.example:25461", "me", "p w") == 1);
   CHECK(iptv_count() == 3);
   CHECK(!strcmp(lastFetchUrl, "http://tv.example:25461/get.php?username=me&password=p%20w&type=m3u_plus&output=ts"));
+  { /* a panel that refuses its playlist: the categories and the channels are asked for instead */
+    IptvInfo x;
+    int was = fetches;
+    answer_fetch(884, "");
+    CHECK(fetches == was + 1 && strstr(lastFetchUrl, "/player_api.php?username=me&password=p%20w&action=get_live_cat"));
+    CHECK(iptv_info(2, &x) && x.refreshing);
+    answer_fetch(200, "[{\"category_id\":\"5\",\"category_name\":\"News\"}]");
+    CHECK(fetches == was + 2 && strstr(lastFetchUrl, "&action=get_live_streams"));
+    answer_fetch(200, "[{\"name\":\"One\",\"stream_id\":1,\"category_id\":\"5\"},{\"name\":\"Two\",\"stream_id\":2}]");
+    CHECK(iptv_info(2, &x) && !x.refreshing && x.state == IPTV_OK && x.channels == 2);
+    /* it gives neither: said once, with nothing more asked, and the channels it had stay */
+    iptv_refresh_now();
+    for (int i = 0; i < 8; i++) {
+      iptv_tick(0);
+      if (strstr(lastFetchUrl, "tv.example:25461/get.php") && fetchCb)
+        break;
+      if (fetchCb)
+        answer_fetch(0, NULL);
+    }
+    CHECK(strstr(lastFetchUrl, "tv.example:25461/get.php") != NULL);
+    was = fetches;
+    answer_fetch(403, "");
+    answer_fetch(429, ""); /* (its categories: without them hidden ones would show, so nothing is taken) */
+    CHECK(fetches == was + 1 && iptv_info(2, &x) && !x.refreshing && x.state == IPTV_NO_ANSWER && x.channels == 2);
+    /* no network, or a panel that hangs up: asked the other way once, and no more */
+    iptv_refresh_now();
+    for (int i = 0; i < 8; i++) {
+      iptv_tick(0);
+      was = fetches;
+      if (!fetchCb)
+        continue;
+      answer_fetch(0, NULL);
+      CHECK(fetches == was + (fetchCb ? 1 : 0));
+      if (fetchCb) {
+        CHECK(strstr(lastFetchUrl, "get_live_categories") != NULL);
+        answer_fetch(0, NULL);
+        CHECK(!fetchCb && fetches == was + 1);
+      }
+    }
+  }
   CHECK(iptv_add_xtream("Over", "x.example", "u", "p") == -1); /* the most playlists */
   CHECK(iptv_add_url("", "http://over.example/l.m3u") == -1);
 

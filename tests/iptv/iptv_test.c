@@ -353,6 +353,103 @@ static void garbage(void) {
   }
 }
 
+/* a panel's channels as JSON: numbers as text or not, null, fields we do not know, a cut answer */
+static void panel(void) {
+  char url[600], api[700];
+  CHECK(iptv_xtream_url("panel.example:8080", "us er", "p&s", url, sizeof url));
+  CHECK(
+      iptv_xtream_api(url, "get_live_streams", api, sizeof api) &&
+      !strcmp(api, "http://panel.example:8080/player_api.php?username=us%20er&password=p%26s&action=get_live_streams"));
+  CHECK(!iptv_xtream_api("http://a.example/list.m3u", "x", api, sizeof api) && !iptv_xtream_api(url, "x", api, 20));
+  static const char C[] = "[{\"category_id\":\"5\",\"category_name\":\"News; \\\"all\\\"\",\"parent_id\":0},\n"
+                          " {\"category_id\":6,\"category_name\":\"D\\u00e9portes\"}]";
+  static const char S[] =
+      "[{\"num\":1,\"name\":\"\\u2503FR\\u2503 One\",\"stream_type\":\"live\",\"stream_id\":101,\"stream_icon\":\"http:\\/\\/i\\/1.png\","
+      "\"epg_channel_id\":\"one.fr\",\"category_id\":\"5\",\"category_ids\":[5,6],\"custom_sid\":null},"
+      "{\"name\":\"Two, too\",\"stream_id\":\"102\",\"stream_icon\":null,\"epg_channel_id\":null,\"category_id\":6,\"x\":{\"a\":[\"}\"]}},"
+      "{\"name\":\"No id\",\"stream_id\":null},"
+      "{\"name\":\"\\ud83d\\ude00\\nThree\",\"stream_id\":103,\"category_id\":\"77\"},"
+      "{\"name\":\"Cut\",\"stream_id\":104,\"categ";
+  size_t n;
+  char *t = iptv_xtream_m3u(url, C, sizeof C - 1, S, sizeof S - 1, 0, &n);
+  CHECK(t && n == strlen(t));
+  IptvList l;
+  CHECK(t && iptv_parse(t, n, LID, &l) == 3);
+  if (t) {
+    CHECK(!strcmp(iptv_name(&l, 0), "\u2503FR\u2503 One") && !strcmp(iptv_tvg_id(&l, 0), "one.fr") &&
+          !strcmp(iptv_logo(&l, 0), "http://i/1.png") && !strcmp(iptv_group(&l, 0), "News; 'all'"));
+    CHECK(!strcmp(iptv_url(&l, 0), "http://panel.example:8080/live/us%20er/p%26s/101.ts"));
+    CHECK(!strcmp(iptv_name(&l, 1), "Two, too") && !strcmp(iptv_group(&l, 1), "D\u00e9portes") && !*iptv_logo(&l, 1));
+    CHECK(!strcmp(iptv_name(&l, 2), "\U0001f600 Three") && !*iptv_group(&l, 2));
+    iptv_free(&l);
+  }
+  free(t);
+  t = iptv_xtream_m3u(url, NULL, 0, S, sizeof S - 1, 0, &n); /* (its categories did not come) */
+  CHECK(t && strstr(t, "group-title=\"\",Two"));
+  free(t);
+  /* a list broken off: its start when there is nothing better, and nothing when there is; one that ends well is whole
+   */
+  CHECK(!iptv_xtream_m3u(url, C, sizeof C - 1, S, sizeof S - 1, 1, &n));
+  static const char ONE[] = "\xef\xbb\xbf[null,{\"stream_id\":7,\"name\":\"A\",\"category_id\":5},null,"
+                            "{\"stream_id\":8,\"name\":\"B\"}, null ]\n";
+  static const char GAPS[] = "{\"0\":{\"stream_id\":7,\"name\":\"A\"},\"3\":{\"stream_id\":8,\"name\":\"B\"}}";
+  CHECK(!iptv_xtream_m3u(url, C, sizeof C - 9, ONE, sizeof ONE - 1, 1, &n)); /* (half the categories) */
+  CHECK(!iptv_xtream_m3u(url, "<html>", 6, ONE, sizeof ONE - 1, 1, &n));
+  static const struct {
+    const char *t;
+    size_t n;
+  } good[] = { { ONE, sizeof ONE - 1 }, { GAPS, sizeof GAPS - 1 } };
+  for (int i = 0; i < 2; i++) {
+    t = iptv_xtream_m3u(url, i ? "{\"1\":{\"category_id\":\"5\",\"category_name\":\"X\"}}" : "[]", i ? 46 : 2,
+                        good[i].t, good[i].n, 1, &n);
+    CHECK(t && iptv_parse(t, n, LID, &l) == 2 && !l.truncated && !strcmp(iptv_name(&l, 1), "B"));
+    if (t)
+      iptv_free(&l);
+    free(t);
+  }
+  { /* more channels than are kept, and more text than is read: the first ones, and it is said */
+    size_t cap = IPTV_MAX_BYTES, o = 1;
+    char *big = malloc(cap + 1);
+    big[0] = '[';
+    int k = 0;
+    for (; k < IPTV_MAX_CHANNELS + 5; k++)
+      o += (size_t)snprintf(big + o, cap - o, "%s{\"stream_id\":%d,\"name\":\"N\"}", k ? "," : "", k + 1);
+    big[o++] = ']';
+    t = iptv_xtream_m3u(url, NULL, 0, big, o, 1, &n);
+    CHECK(t && iptv_parse(t, n, LID, &l) > 1000 && l.truncated);
+    if (t)
+      iptv_free(&l);
+    free(t);
+    o = 1;
+    char pad[1001];
+    memset(pad, 'x', 1000);
+    pad[1000] = 0;
+    for (k = 0; o + 1100 < cap; k++)
+      o += (size_t)snprintf(big + o, cap - o, "%s{\"stream_id\":%d,\"x\":\"%s\"}", k ? "," : "", k + 1, pad);
+    memset(big + o, ' ', cap - o);
+    t = iptv_xtream_m3u(url, NULL, 0, big, cap, 1, &n);
+    CHECK(t && iptv_parse(t, n, LID, &l) == k && l.truncated);
+    if (t)
+      iptv_free(&l);
+    free(t);
+    free(big);
+  }
+  /* what is no such answer, and every way one can be cut */
+  static const char *const no[] = {
+    "", "[]", "{}", "null", "<html>", "{\"user_info\":{\"auth\":0}}", "[[[[", "[\"a\"]"
+  };
+  for (size_t i = 0; i < sizeof no / sizeof *no; i++)
+    CHECK(!iptv_xtream_m3u(url, no[i], strlen(no[i]), no[i], strlen(no[i]), 0, &n) && !n);
+  for (size_t i = 0; i < sizeof S; i++) {
+    char *own = malloc(i + 1), *cut = malloc(i + 1); /* (exact, for the address checks) */
+    memcpy(own, S, i);
+    memcpy(cut, C, i < sizeof C ? i : sizeof C - 1);
+    free(iptv_xtream_m3u(url, cut, i < sizeof C ? i : sizeof C - 1, own, i, 0, &n));
+    free(own);
+    free(cut);
+  }
+}
+
 int main(void) {
   basics();
   line_ends_and_bom();
@@ -362,6 +459,7 @@ int main(void) {
   caps();
   ids();
   xtream();
+  panel();
   url_check();
   garbage();
   if (fails) {

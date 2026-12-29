@@ -122,7 +122,9 @@ other User-Agents, and a stream request can carry headers that the addon supplie
 - **Live TV playlists**: only if you add your own M3U link or Xtream Codes login in Settings > Keys. Origin then asks
   the server in that link, and only that server, for the playlist: when you add it, again about every 12 hours while
   Live TV is on and nothing is playing, and when you choose "Refresh playlists now". For an Xtream login Origin builds
-  the playlist link from the server, username and password you typed (`/get.php?username=...&password=...`). The
+  the playlist link from the server, username and password you typed (`/get.php?username=...&password=...`); when the
+  server gives no playlist there, it asks the same server for its list of channels (`/player_api.php`, with the same
+  username and password). The
   server sees your IP address and Origin's User-Agent, and then every channel you play, which comes straight from the
   address the playlist gives for it, as with any stream. A channel's logo is loaded from the address the playlist
   names, which can be another server; it sees your IP address too. The playlist goes nowhere else: not to the developer,
