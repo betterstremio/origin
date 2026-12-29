@@ -1031,6 +1031,9 @@ static void leave(void) {
 static const Item *focused(void) {
   return S.zone == 2 && S.ri < S.items.n ? &S.items.items[S.ri] : NULL;
 }
+int search_erasing(void) { /* the ring is on Backspace: a held OK goes on erasing */
+  return S.zone == 0 && !topNav.active && key_at(S.kr, S.kc) == NK + 1;
+}
 static int key(int k) {
   int rows = rows_of(), C = grid()->cols;
   int z0 = S.zone, kr0 = S.kr, kc0 = S.kc, si0 = S.si, ri0 = S.ri;

@@ -199,6 +199,9 @@ void osk_close(Osk *k) {
 float osk_height(void) {
   return 5 * (KH + GAP) - GAP;
 }
+int osk_up(void) {
+  return hitK && hitK->open;
+}
 int osk_key(Osk *k, int key, char *buf, size_t cap) {
   if (!k->open)
     return 0;

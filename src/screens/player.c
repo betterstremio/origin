@@ -6889,6 +6889,8 @@ void player_key(int k, int down) {
 #endif
   if ((k == K_PLAYPAUSE || k == K_PLAY) && play_hold_key(1, k == K_PLAY))
     return;
+  if (k == K_PLAYPAUSE && app_key_held())
+    return; /* (held on it would pause and go on by turns) */
   if (P.mode == 4 && (k == K_PLAY || k == K_PAUSE || k == K_PLAYPAUSE)) {
     if (k == K_PLAYPAUSE || (k == K_PLAY) == paused())
       toggle();
@@ -6918,12 +6920,14 @@ void player_key(int k, int down) {
     return;
   }
   if (k == K_NEXT_EP || k == K_PREV_EP) {
-    episode_step(k == K_NEXT_EP ? 1 : -1);
+    if (!app_key_held()) /* (one press, one episode) */
+      episode_step(k == K_NEXT_EP ? 1 : -1);
     return;
   }
 #if !SB_WINDOWED
   if (k == K_CH_UP || k == K_CH_DOWN) {
-    episode_step(k == K_CH_UP ? 1 : -1);
+    if (!app_key_held())
+      episode_step(k == K_CH_UP ? 1 : -1);
     return;
   } /* a film or a series: Channel + / - the next episode or the one before (a computer's Page Up / Down do not) */
 #endif
