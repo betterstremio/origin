@@ -321,6 +321,8 @@ typedef struct {
 #define PASS_HEAD 48 /* the start of an element: its ID and size, and a block's track and time */
 #define PASS_BLOCK_MAX (1024L * 1024)
 #define PASS_KEEP (16L * 1024 * 1024) /* the most kept, as the file has it: every track of pictures, near the playhead */
+#define PASS_BLOCKS 20000 /* ...and in no more than so many blocks and Clusters */
+#define PASS_CLUSTERS 4000
 #define PASS_BEHIND_S 60.0
 #define PASS_AHEAD_S 300.0
 #define PASS_WAIT_S 4.0 /* the player's next request may be for what is missing: so long it is waited for */
@@ -2823,6 +2825,26 @@ static void pass_drop(MkvSession *s, int k) { /* the Cluster k and its blocks */
   memmove(s->pc + k, s->pc + k + 1, (size_t)(s->npc - k - 1) * sizeof *s->pc);
   s->npc--;
 }
+/* room for one more block of n bytes in c's Cluster: the oldest Clusters go, then what is left of requests that broke
+   off. 0: there is none (that Cluster alone has too much) */
+static int pass_room(MkvSession *s, const Pass *c, long n) {
+  while ((s->pkBytes + n > PASS_KEEP || s->npk >= PASS_BLOCKS) && s->npc)
+    pass_drop(s, 0);
+  if (s->pkBytes + n <= PASS_KEEP && s->npk < PASS_BLOCKS)
+    return 1;
+  int w = 0;
+  for (int i = 0; i < s->npk; i++)
+    if (s->pk[i].cl != c->cl) {
+      s->pkBytes -= s->pk[i].n;
+      free(s->pk[i].b);
+    } else
+      s->pk[w++] = s->pk[i];
+  s->npk = w;
+  for (int i = 0; i < PASS_CONNS; i++) /* (another request's Cluster lost its blocks with them) */
+    if (&s->pass[i] != c)
+      s->pass[i].whole = 0;
+  return s->pkBytes + n <= PASS_KEEP && s->npk < PASS_BLOCKS;
+}
 static void pass_free(MkvSession *s) {
   for (int i = 0; i < PASS_CONNS; i++) {
     pass_forget(&s->pass[i]);
@@ -2924,6 +2946,8 @@ static void pass_cluster(MkvSession *s, Pass *c) { /* its end has come */
   if (had >= 0)
     s->pc[had].at = now;
   else if (whole) {
+    if (s->npc >= PASS_CLUSTERS)
+      pass_drop(s, 0);
     if (s->npc == s->capPc) {
       PassCluster *g = realloc(s->pc, (size_t)(s->capPc + 128) * sizeof *g);
       if (!g)
@@ -2942,8 +2966,6 @@ static void pass_cluster(MkvSession *s, Pass *c) { /* its end has come */
     else
       i++;
   }
-  while (s->pkBytes > PASS_KEEP && s->npc > 1)
-    pass_drop(s, 0);
 }
 static void pass_kept(MkvSession *s, Pass *c) { /* the element is here whole */
   unsigned char *b = c->b;
@@ -2964,7 +2986,7 @@ static void pass_kept(MkvSession *s, Pass *c) { /* the element is here whole */
       s->capPk += 256;
     }
   }
-  if (had || s->npk == s->capPk) {
+  if (had || s->npk == s->capPk || !pass_room(s, c, k.n)) {
     c->whole &= had; /* (no memory: the Cluster is read again) */
     free(b);
     return;
@@ -3047,9 +3069,12 @@ static void pass_element(MkvSession *s, Pass *c) {
         return;
       if (r > 0) {
         c->ts = ts;
-        if (s->passNum[num] && c->raw >= 0 && total <= PASS_BLOCK_MAX) {
-          pass_keep(c, num, (long)total);
-          return;
+        if (s->passNum[num] && c->raw >= 0) {
+          if (total <= PASS_BLOCK_MAX && pass_room(s, c, (long)total)) {
+            pass_keep(c, num, (long)total);
+            return;
+          }
+          c->whole = 0; /* (it is left out, so the Cluster is not known) */
         }
       }
     }
