@@ -17,6 +17,8 @@ void hls_set_key(const unsigned char key[16]);
 int hls_local(int port, unsigned id, const char *abs, char *out, size_t cap);
 int hls_local_parse(const char *path, unsigned *id, char *url, size_t cap); /* a /u/ path back; 0 when not one, or its
                                                                              tag is not the proxy's */
+/* the tag in the local address of the stream itself; "-" without a secret */
+void hls_stream_tag(unsigned id, char out[17]);
 /* the stream's headers for an address on another server than the stream's own: a playlist can name any host, and a login
    the addon gave for the stream is not for that one. same_origin: scheme, host and port are equal (in doubt: no);
    strip_creds: "Name: value\n" lines, Cookie, Authorization and Proxy-Authorization taken out, the rest kept */

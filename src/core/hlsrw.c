@@ -102,6 +102,13 @@ static void resolve(const char *base, const char *rel, char *out, size_t cap) {
       snprintf(out, cap, "%.*s%s", (int)(slash - base), base, rel);
   }
 }
+void hls_stream_tag(unsigned id, char out[17]) {
+  out[0] = 0;
+  if (keyed)
+    tag_of(id, "stream", out); /* (no address: never the tag of one) */
+  if (!out[0])
+    strcpy(out, "-");
+}
 static const char B64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 int hls_local(int port, unsigned id, const char *abs, char *out, size_t cap) {
   size_t n = strlen(abs);

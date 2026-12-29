@@ -138,7 +138,18 @@ static int odd_answer(int fd, const char *req) {
   char *big = NULL;
   if (strstr(req, "/o/slow"))
     usleep(1600 * 1000);
-  if (strstr(req, "/o/master"))
+  if (strstr(req, "/o/hop.mpd")) {
+    static const char q[] =
+        "HTTP/1.1 302 Found\r\nLocation: /o/deep/real.mpd?k=1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+    send(fd, q, sizeof q - 1, 0);
+    close(fd);
+    return 1;
+  }
+  if (strstr(req, ".mpd") || strstr(req, "/play?"))
+    b = "<?xml version=\"1.0\"?>\n<MPD><BaseURL>v/</BaseURL></MPD>", n = strlen(b);
+  else if (strstr(req, ".m4s"))
+    b = "a piece of the film", n = 19;
+  else if (strstr(req, "/o/master"))
     b = master, n = sizeof master - 1;
   else if (strstr(req, "/o/small") || strstr(req, "/o/part%201.ts"))
     b = "tiny", n = 4;
@@ -333,6 +344,65 @@ static void cookies(int sp) {
           au && strcspn(au, "\r") == 1700 && strstr(au, end) && strstr(lastReq, "Range: bytes=0-\r\n"));
   verdict("a playlist sent packed is unpacked and rewritten", st == 200 && rewritten(ans, seg, sizeof seg));
 }
+static void beside(int sp) { /* what a player asks for beside the local address: a DASH manifest's pieces */
+  char url[300], local[600], next[700], ans[4096];
+  for (int i = 0; i < 2; i++) {
+    snprintf(url, sizeof url, "http://127.0.0.1:%d/o/%s?token=1", sp, i ? "hop.mpd" : "show.mpd");
+    hproxy_url(url, "X-Pass: 1", "", local, sizeof local);
+    int ok = ask(local, NULL, ans, sizeof ans) == 200 && strstr(ans, "<BaseURL>v/<") &&
+             strstr(local, i ? "/hop.mpd" : "/show.mpd");
+    snprintf(next, sizeof next, "%.*sv/init.m4s?n=2", (int)(strrchr(local, '/') + 1 - local), local);
+    ok &= ask(next, "bytes=0-6", ans, sizeof ans) == 200 && strstr(ans, "a piece of the film") &&
+          strstr(lastReq, i ? "GET /o/deep/v/init.m4s?n=2 " : "GET /o/v/init.m4s?n=2 ") &&
+          strstr(lastReq, "X-Pass: 1") && strstr(lastReq, "bytes=0-6");
+    verdict(i ? "and after a redirect, beside where it ended" : "the pieces of a DASH manifest come, with its headers",
+            ok);
+    verdict("the manifest itself again", ask(local, NULL, ans, sizeof ans) == 200 && strstr(ans, "<MPD>"));
+  }
+  /* as a player works "../" out itself, and pieces told apart by their query alone */
+  static const struct {
+    const char *path, *rel, *want; /* rel "": nothing is asked of the server */
+  } UPS[] = {
+    { "a/b/c/show.mpd", "../v/1.m4s", "GET /o/a/b/v/1.m4s " },
+    { "a/b/c/show.mpd", "../../v/1.m4s", "GET /o/a/v/1.m4s " },
+    { "a/b/c/show.mpd", "../../../v/1.m4s", "GET /o/v/1.m4s " },
+    { "a/b/c/show.mpd", "show.mpd?piece=5", "GET /o/a/b/c/show.mpd?piece=5 " },
+    { "a/play?u=x.mpd", "index.mpd?piece=6", "GET /o/a/play?piece=6 " },
+    { "a/b/c/show.mpd", "/v/1.m4s", "" },
+    { "a/b/c/show.mpd", "part-10:20:30.m4s", "GET /o/a/b/c/part-10:20:30.m4s " },
+    { "a/b/c/show.mpd", "http://127.0.0.1:1/v/1.m4s",
+      "GET /o/a/b/c/http://127.0.0.1:1/v/1.m4s " }, /* no other server */
+  };
+  for (size_t i = 0; i < sizeof UPS / sizeof *UPS; i++) {
+    char what[160], *end;
+    snprintf(url, sizeof url, "http://127.0.0.1:%d/o/%s", sp, UPS[i].path);
+    hproxy_url(url, "X-Pass: 1", "", local, sizeof local);
+    ask(local, NULL, ans, sizeof ans);
+    end = strrchr(local, '/');
+    const char *rel = UPS[i].rel;
+    for (; !strncmp(rel, "../", 3); rel += 3) {
+      *end = 0;
+      end = strrchr(local, '/');
+    }
+    end[1] = 0;
+    snprintf(next, sizeof next, "%s%s", local, rel);
+    lastReq[0] = 0;
+    int st = ask(next, NULL, ans, sizeof ans);
+    snprintf(what, sizeof what, "%s + %s", UPS[i].path, UPS[i].rel);
+    verdict(what,
+            *UPS[i].want ? st == 200 && !strncmp(lastReq, UPS[i].want, strlen(UPS[i].want)) : st == 404 && !*lastReq);
+  }
+  snprintf(url, sizeof url, "http://127.0.0.1:%d/o/film", sp);
+  hproxy_url(url, "X-Pass: 1", "", local, sizeof local);
+  snprintf(next, sizeof next, "%.*sother", (int)(strrchr(local, '/') + 1 - local), local);
+  verdict("a film is what comes under any name", ask(local, NULL, ans, sizeof ans) == 200 &&
+                                                     ask(next, NULL, ans, sizeof ans) == 200 &&
+                                                     strstr(ans, "0123456789abc"));
+  char *t = strstr(local, "/s/");
+  t = strchr(t + 3, '/') + 1;
+  *t = *t == '0' ? '1' : '0';
+  verdict("an address with another tag is none", ask(local, NULL, ans, sizeof ans) == 404);
+}
 static void odd(int sp) {
   static const char *const LISTS[] = { "any?id=7", "octet", "none.txt", "203", "star", "master" };
   static char ans[40 << 20];
@@ -422,6 +492,7 @@ static void odd(int sp) {
     { "http://h/a/live.m3u8?x=1", "/live.m3u8" },
     { "http://h/a/film one.mkv", "/film_one.mkv" },
     { "http://h/a/film", "/film" },
+    { "http://h/dash?u=x.mpd", "/index.mpd" },
   };
   int ok = 1;
   for (size_t i = 0; i < sizeof N / sizeof *N; i++) {
@@ -438,12 +509,12 @@ static void odd(int sp) {
     strcat(url, "\xc3\xa9");
   strcat(url, "x.mkv");
   hproxy_url(url, "X: 1", "", local, sizeof local);
-  utf &= !strncmp(strrchr(local, '/') + 1, "\xc3\xa9", 2);
+  utf &= !strncmp(strrchr(local, '/') + 1, "____", 4);
   snprintf(url, sizeof url, "http://h/%0200d.mkv", 1);
   hproxy_url(url, "X: 1", "", local, sizeof local);
   verdict("a long name is not cut inside a letter", utf);
   verdict("its end says what the stream is",
-          ok && strlen(local) < 170 && !strcmp(local + strlen(local) - 8, "0001.mkv"));
+          ok && strlen(local) < 190 && !strcmp(local + strlen(local) - 8, "0001.mkv"));
 }
 int main(void) {
   printf("HLS through the header proxy\n");
@@ -468,6 +539,7 @@ int main(void) {
           ask(local, "bytes=0-9", ans, sizeof ans) == 206 && strstr(ans, "\r\n\r\n#EXTM3U\n#E") && !strstr(ans, "/u/"));
   cookies(sp);
   odd(sp);
+  beside(sp);
   printf(fails ? "%d FAILED\n" : "all passed\n", fails);
   return fails ? 1 : 0;
 }

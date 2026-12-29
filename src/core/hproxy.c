@@ -15,6 +15,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <ctype.h>
 #include <pthread.h>
 #include <unistd.h>
 #include <math.h>
@@ -36,6 +37,8 @@
 typedef struct {
   unsigned id;
   char url[4096], req[SB_HDRS_MAX], resp[256];
+  char name[124]; /* the file name its local address ends in */
+  char from[4096]; /* where it came from when it is a manifest (HLS, DASH, Smooth), for the relative names in it */
   NetJar *jar; /* what the stream's servers set (a request holds a reference of its own); NULL until one is made */
 } Ent;
 static Ent ents[NENT];
@@ -64,6 +67,7 @@ typedef struct {
   /* an HLS playlist: held whole (its head too) and sent with its addresses made local (core/hlsrw.h); base is the
      address it came from, after any redirect, for its relative ones */
   int pl, open; /* open: the player asked for all of it from the start on */
+  int itself; /* the stream's own address was asked, not one in its playlist */
   char *body, held[3072], base[4096];
   size_t bn, heldN;
   unsigned id, dataAt; /* dataAt: when the source last said something (SDL_GetTicks) */
@@ -214,9 +218,28 @@ static char *pl_gunzip(const char *b, size_t bn, size_t *n) {
   *n = got;
   return out;
 }
+/* the stream turned out to be a manifest: another name asked beside its local address is a file beside it, not the
+   manifest once more (DASH names its pieces relative to it; its text is not rewritten) */
+static void is_manifest(const Conn *c) {
+  if (!c->itself)
+    return;
+  pthread_mutex_lock(&mu);
+  for (int i = 0; i < NENT; i++)
+    if (ents[i].id == c->id)
+      snprintf(ents[i].from, sizeof ents[i].from, "%s", c->base);
+  pthread_mutex_unlock(&mu);
+}
+static int is_xml(const char *b, size_t n) {
+  size_t i = n >= 3 && !memcmp(b, "\xEF\xBB\xBF", 3) ? 3 : 0;
+  while (i < n && (b[i] == ' ' || b[i] == '\t' || b[i] == '\r' || b[i] == '\n'))
+    i++;
+  return i < n && b[i] == '<';
+}
 static int pl_flush(Conn *c) { /* not a playlist after all: its head and what came of it, then on as it comes */
   c->pl = 0;
   c->sent = 1;
+  if (is_xml(c->body, c->bn))
+    is_manifest(c);
   if (!send_all(c->fd, c->held, c->heldN) || (c->bn && !send_all(c->fd, c->body, c->bn)))
     c->failed = 1;
   free(c->body);
@@ -275,6 +298,7 @@ static void pl_send(Conn *c) { /* the playlist, whole, its addresses local */
     pl_flush(c);
     return;
   }
+  is_manifest(c);
   char head[3072];
   c->status = 200; /* (a 206 of the whole is said as the whole: its length changed, and so would its range) */
   int k = head_make(c, head, sizeof head, (long long)n);
@@ -1365,6 +1389,28 @@ static void req_headers(const char *own, const char *req, char *out, size_t cap)
     snprintf(out + n, cap - n, "Range: %.*s\n", (int)(l < 200 ? l : 200), rg);
   }
 }
+#define UP "-/-/-/" /* so many folders lie over a stream's local name: a manifest may name "../" pieces */
+/* what a player asks for under a manifest's local address, rest: the manifest itself (out ""), or the address of
+   another file as the manifest names it. 0: neither */
+static int beside(const Ent *e, const char *rest, char *out, size_t cap) {
+  char rel[4200] = "";
+  size_t up = strlen(UP) / 2, n = 0, nl = strlen(e->name);
+  while (up && !strncmp(rest, "-/", 2))
+    rest += 2, up--;
+  out[0] = 0;
+  if (!up && !strncmp(rest, e->name, nl) && (!rest[nl] || !strncmp(rest + nl, "?_HLS_", 6)))
+    return 1;
+  if (rest[0] == '/') /* (a name in its folders, not another server) */
+    return 0;
+  for (; up; up--)
+    n += (size_t)snprintf(rel + n, sizeof rel - n, "../");
+  if (!n && !strncmp(rest, e->name, nl) && rest[nl] == '?')
+    rest += nl; /* (the manifest's own name with another query: the name it has on the server) */
+  /* ("part-10:20:30.m4s" is a name with colons, "./" keeps it from being read as a scheme and another server) */
+  snprintf(rel + n, sizeof rel - n, "%s%s", !n && rest[strcspn(rest, ":/?#")] == ':' ? "./" : "", rest);
+  hls_resolve(e->from, rel, out, cap);
+  return 1;
+}
 static void *serve(void *a) {
   plat_thread_background(5);
   int fd = (int)(intptr_t)a;
@@ -1396,13 +1442,22 @@ static void *serve(void *a) {
     close(fd);
     return NULL;
   }
-  /* /s/<id>/: the stream itself; /u/<id>/<hex>/: an address in its playlist, asked with its request headers */
-  if (sscanf(path, "/s/%u", &id) == 1 || hls_local_parse(path, &id, sub, sizeof sub)) {
+  /* /s/<id>/<tag>/<name>: the stream itself, and files beside it when it is a manifest; /u/<id>/<hex>/: an address in
+   * its playlist, asked with its request headers */
+  char tag[17] = "", want[17];
+  int at = 0;
+  if (sscanf(path, "/s/%u/%16[^/]/%n", &id, tag, &at) == 2 && at) {
+    hls_stream_tag(id, want);
+    if (strcmp(tag, want))
+      at = 0;
+  } else
+    at = 0;
+  if (at || tag[0] || hls_local_parse(path, &id, sub, sizeof sub)) {
     Ent e;
     int found = 0;
     pthread_mutex_lock(&mu);
     for (int i = 0; i < NENT; i++)
-      if (ents[i].id == id) {
+      if (ents[i].id == id && (at || sub[0])) {
         if (!ents[i].jar)
           ents[i].jar = net_jar_new(ents[i].url, ents[i].req);
         e = ents[i];
@@ -1410,6 +1465,12 @@ static void *serve(void *a) {
         found = 1;
       }
     pthread_mutex_unlock(&mu);
+    int itself = found && !sub[0];
+    if (itself && e.from[0]) {
+      if (!beside(&e, path + at, sub, sizeof sub))
+        found = 0;
+      itself = !sub[0];
+    }
     if (found && sub[0]) {
       if (!hls_same_origin(e.url, sub))
         hls_strip_creds(e.req); /* (another server than the stream's: not the addon's login for this one) */
@@ -1425,6 +1486,7 @@ static void *serve(void *a) {
       c.e = &e;
       c.head = !strcmp(method, "HEAD");
       c.id = id;
+      c.itself = itself;
       c.dataAt = SDL_GetTicks();
       c.open = !strcasestr(req, "\r\nrange:") || strcasestr(req, "\r\nrange: bytes=0-\r\n");
       /* a low-latency player's own question to the server (the local addresses themselves have no query) */
@@ -1584,6 +1646,7 @@ int hproxy_url(const char *url, const char *req, const char *resp, char *out, si
     e = &ents[entAt];
     entAt = (entAt + 1) % NENT;
     e->id = nextId++;
+    e->from[0] = 0;
     net_jar_unref(e->jar); /* (the stream it had is the one before eight others) */
     e->jar = NULL;
     snprintf(e->url, sizeof e->url, "%s", url);
@@ -1601,17 +1664,19 @@ int hproxy_url(const char *url, const char *req, const char *resp, char *out, si
   int m3u8 = nl > 5 && !strncasecmp(sl + nl - 5, ".m3u8", 5);
   int hls = m3u8 || (!is_file_name(sl, nl) && (strcasestr(url, ".m3u8") || strcasestr(url, "format=m3u8") ||
                                                strcasestr(url, "/hls/"))); /* ("/hls/film.mp4" is a file) */
-  int k = snprintf(out, cap, "http://127.0.0.1:%d/s/%u/", port, e->id);
+  char tag[17];
+  hls_stream_tag(e->id, tag);
   if (hls && (!m3u8 || nl > 120))
-    snprintf(out + k, cap - k, "index.m3u8");
+    snprintf(e->name, sizeof e->name, "index.m3u8");
+  else if (!hls && !is_file_name(sl, nl) && (strcasestr(url, ".mpd") || strcasestr(url, "format=mpd")))
+    snprintf(e->name, sizeof e->name, "index.mpd");
   else {
-    size_t from = nl > 120 ? nl - 120 : 0; /* (its end: the kind is there) */
-    while (from && from < nl && ((unsigned char)sl[from] & 0xc0) == 0x80)
-      from++; /* (not from the middle of a letter) */
-    for (size_t i = from; i < nl && k < (int)cap - 1; i++)
-      out[k++] = (unsigned char)sl[i] <= ' ' ? '_' : sl[i];
-    out[k] = 0;
+    size_t from = nl > 120 ? nl - 120 : 0, k = 0; /* (its end: the kind is there) */
+    for (size_t i = from; i < nl; i++) /* (nothing a player would write another way: it asks for this very name) */
+      e->name[k++] = isalnum((unsigned char)sl[i]) || strchr("._-", sl[i]) ? sl[i] : '_';
+    e->name[k] = 0;
   }
+  snprintf(out, cap, "http://127.0.0.1:%d/s/%u/%s/" UP "%s", port, e->id, tag, e->name);
   pthread_mutex_unlock(&mu);
   return 1;
 }
