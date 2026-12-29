@@ -376,6 +376,12 @@ int main(void) {
   iptv_tick(0);
   answer_fetch(200, "<html>Account expired</html>");
   CHECK(iptv_info(1, &in) && in.state == IPTV_NOT_A_LIST && in.channels == 50);
+  iptv_refresh_now();
+  iptv_tick(0);
+  answer_fetch(200, "#EXTM3U\n#EXTINF:-1,Nord\nudp://@239.0.0.1:1234\n");
+  CHECK(iptv_info(0, &in) && in.state == IPTV_NO_ADDRESS && in.channels == 12 && !in.skipped);
+  iptv_tick(0);
+  answer_fetch(0, NULL);
   iptv_catalog(defs[3].url, 0, 20, 1, on_items, NULL);
   pump();
   CHECK(got && got->n > 0);

@@ -1119,6 +1119,7 @@ static void iptv_status(const IptvInfo *in, char *out, size_t cap) {
   const char *st = in->refreshing                 ? T("Updating\xe2\x80\xa6")
                    : in->state == IPTV_NO_ANSWER  ? T("Could not reach it")
                    : in->state == IPTV_NOT_A_LIST ? T("That link is not a playlist")
+                   : in->state == IPTV_NO_ADDRESS ? T("Origin can't play its addresses (udp, rtp, rtsp)")
                    : in->state == IPTV_NEW        ? T("Getting its channels\xe2\x80\xa6")
                                                   : "";
   char n[192] = "", num[16];
@@ -1127,6 +1128,10 @@ static void iptv_status(const IptvInfo *in, char *out, size_t cap) {
     snprintf(n, sizeof n, "%s", T1("Channels: {n}", "n", num));
     if (in->truncated) /* (over 16 MiB or 20,000 channels: the first ones are kept) */
       snprintf(n + strlen(n), sizeof n - strlen(n), ". %s", T("Too large: only the first channels are kept"));
+    if (in->skipped) {
+      snprintf(num, sizeof num, "%d", in->skipped);
+      snprintf(n + strlen(n), sizeof n - strlen(n), ". %s", T1("Left out, no web address: {n}", "n", num));
+    }
   }
   if (form_touch()) /* (no OK key there: a tap asks) */
     snprintf(out, cap, "%s%s%s", n, n[0] && st[0] ? ". " : "", st);
