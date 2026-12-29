@@ -2742,12 +2742,12 @@ static void sync_by_ref(const char *why) {
   refresh_tray(4);
 }
 static void sync_auto_arm(void) {
-  if (!P.nEmb && !P.isTrailer) {
+  if (!P.nEmbAuto && !P.isTrailer) {
     SY.autoWant = 1;
     SY.autoTok = SL.tok;
     SY.autoAt = now_();
   }
-} /* (a file with subtitles of its own has them chosen instead) */
+} /* (a file with subtitles the app may choose has them chosen instead) */
 /* the subtitle the app chose by itself at the start, for a file with no subtitles of its own: checked once its lines
    are in and the lists have answered (or 15 s on), quietly; lined up only when clearly out (half a second or more, or
    the wrong speed) and the viewer has set no delay, then said in a toast */
