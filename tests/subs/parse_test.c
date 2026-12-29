@@ -7,9 +7,9 @@
 #include <time.h>
 
 static int failed;
-static void check(const char *name, const char *file, const char *want) {
+static void check_n(const char *name, const char *file, size_t len, const char *want) {
   Cue *c = NULL;
-  int n = subs_parse_body((const unsigned char *)file, strlen(file), &c);
+  int n = subs_parse_body((const unsigned char *)file, len, &c);
   char got[1000] = "";
   size_t o = 0;
   for (int i = 0; i < n && o + 200 < sizeof got; i++) {
@@ -24,6 +24,9 @@ static void check(const char *name, const char *file, const char *want) {
   if (!ok)
     printf("     got  %s\n     want %s\n", got, want);
   failed += !ok;
+}
+static void check(const char *name, const char *file, const char *want) {
+  check_n(name, file, strlen(file), want);
 }
 #define A "00:00:01,000 --> 00:00:02,000\n"
 #define B "00:00:03,000 --> 00:00:04,000\n"
@@ -103,6 +106,128 @@ int main(void) {
         "1-2 Hello | 3-4 Bye");
   check("WebVTT in small letters, late", "\n webvtt\n\nintro\n" A "Hello\n\nsecond one\n" B "Bye\n",
         "1-2 Hello | 3-4 Bye");
+  /* ---- files as converters, translators and old sites leave them ---- */
+  check(
+      "line ends and spaces of SubStation",
+      "1\n00:00:01,000 --> 00:00:02,000\n\\h\\hOne\\NTwo<br>three<BR />four\n\n2\n00:00:03,000 --> 00:00:04,000\nBye\n",
+      "1-2 One/Two/three/four | 3-4 Bye");
+  check(
+      "tags with spaces",
+      "1\n00:00:01,000 --> 00:00:02,000\n< i >Hello< / i > <font color=\"#fff\" >x</ font>\n\n2\n00:00:03,000 --> 00:00:04,000\nBye\n",
+      "1-2 Hello x | 3-4 Bye");
+  check("less-than signs stay",
+        "1\n00:00:01,000 --> 00:00:02,000\na < b, 1 < 2 and < 3\n\n2\n00:00:03,000 --> 00:00:04,000\nBye\n",
+        "1-2 a < b, 1 < 2 and < 3 | 3-4 Bye");
+  check(
+      "letters by name",
+      "1\n00:00:01,000 --> 00:00:02,000\n&iquest;Qu&eacute;? &Eacute;l&hellip; &mdash;s&iacute;&rsquo; &foo; &yuml;\n\n2\n00:00:03,000 --> 00:00:04,000\nBye\n",
+      "1-2 ¿Qué? Él… —sí’ &foo; ÿ | 3-4 Bye");
+  check(
+      "a drawing",
+      "1\n00:00:01,000 --> 00:00:02,000\n{\\p1}m 0 0 l 100 0{\\p0}Word {\\pos(1,2)}two\n\n2\n00:00:03,000 --> 00:00:04,000\nBye\n",
+      "1-2 Word two | 3-4 Bye");
+  check("rows nobody sees",
+        "1\n00:00:01,000 --> 00:00:02,000\n\302\240\nHello\n\342\200\213\n\n2\n00:00:03,000 --> 00:00:04,000\nBye\n",
+        "1-2 Hello | 3-4 Bye");
+  check("any mark before the thousandths",
+        "1\n00:00:01:500 --> 00:00:02;250\nHello\n\n2\n00:00:03,000 --> 00:00:04,000\nBye\n",
+        "1.5-2.25 Hello | 3-4 Bye");
+  check("no end", "1\n00:00:01,000 -->\nHello\n\n2\n00:00:03,000 --> 00:00:04,000\nBye\n", "1-3 Hello | 3-4 Bye");
+  check("an end before the start", "1\n00:00:02,500 --> 00:00:01,000\nHello\n\n2\n00:00:03,000 --> 00:00:04,000\nBye\n",
+        "2.5-3 Hello | 3-4 Bye");
+  check("a line that is not to be seen",
+        "1\n00:00:00,000 --> 00:00:00,000\nSecret\n\n2\n00:00:03,000 --> 00:00:04,000\nBye\n", "3-4 Bye");
+  check("words beside the times",
+        "1\n00:00:01,000 --> 00:00:02,000 Hello\nthere\n\n2\n00:00:03,000 --> 00:00:04,000\nBye\n",
+        "1-2 Hello/there | 3-4 Bye");
+  check("places beside the times",
+        "1\n00:00:01,000 --> 00:00:02,000  X1:10 X2:20\nHello\n\n2\n00:00:03,000 --> 00:00:04,000\nBye\n",
+        "1-2 Hello | 3-4 Bye");
+  check("[Events] that is said",
+        "1\n00:00:01,000 --> 00:00:02,000\n[Events]\n\n2\n00:00:03,000 --> 00:00:04,000\nBye\n",
+        "1-2 [Events] | 3-4 Bye");
+  check("MicroDVD", "{1}{1}25.000\n{25}{50}{y:i}Hello|there\n{75}{100}Bye\n", "1-2 Hello/there | 3-4 Bye");
+  check("MicroDVD without its speed", "{0}{24}Hello\n{2398}{2410}Bye", "0-1.001 Hello | 100.017-100.517 Bye");
+  check("MPL2", "[10][20]/Hello|there\n[30][]Bye\n", "1-2 Hello/there | 3-4.68 Bye");
+  check("TMPlayer", "00:00:01:Hello|there\n00:00:03:Bye\n", "1-3 Hello/there | 3-4.68 Bye");
+  check(
+      "SubViewer",
+      "[INFORMATION]\n[TITLE]x\n[END INFORMATION]\n[SUBTITLE]\n00:00:01.00,00:00:02.00\nHello[br]there\n\n00:00:03.00,00:00:04.00\nBye\n",
+      "1-2 Hello/there | 3-4 Bye");
+  check("sbv", "0:00:01.000,0:00:02.000\nHello\nthere\n\n0:00:03.000,0:00:04.000\nBye\n", "1-2 Hello/there | 3-4 Bye");
+  {
+    static const char ZIP[] =
+        "PK\003\004\024\000\000\000\000\000\000\000!\000\251U\231\216\031\000\000\000\031\000\000\000\012"
+        "\000\000\000readme.txtThank you for this file.\012PK\003\004\024\000\000\000\000\000\000\000!\000"
+        "0\021\022\311\014\000\000\000\014\000\000\000\007\000\000\000._F.srt\000\005\026\007Mac OS XPK\003"
+        "\004\024\000\000\000\000\000\000\000!\000%\230\342XK\000\000\000K\000\000\000\005\000\000\000F.s"
+        "rt1\01200:00:01,000 --> 00:00:02,000\012Hello\012\0122\01200:00:03,000 --> 00:00:04,000\012Bye\012"
+        "PK\001\002\024\003\024\000\000\000\000\000\000\000!\000\251U\231\216\031\000\000\000\031\000\000"
+        "\000\012\000\000\000\000\000\000\000\000\000\000\000\200\001\000\000\000\000readme.txtPK\001\002"
+        "\024\003\024\000\000\000\000\000\000\000!\0000\021\022\311\014\000\000\000\014\000\000\000\007\000"
+        "\000\000\000\000\000\000\000\000\000\000\200\001A\000\000\000._F.srtPK\001\002\024\003\024\000\000"
+        "\000\000\000\000\000!\000%\230\342XK\000\000\000K\000\000\000\005\000\000\000\000\000\000\000\000"
+        "\000\000\000\200\001r\000\000\000F.srtPK\005\006\000\000\000\000\003\000\003\000\240\000\000\000"
+        "\340\000\000\000\000\000";
+    check_n("a zip with a note and a Mac's side file first", ZIP, sizeof ZIP - 1, "1-2 Hello | 3-4 Bye");
+  }
+  check("a player's settings beside the times are no words",
+        "1\n00:00:01,000 --> 00:00:02,000 A:middle L:90%\nHello\n\n2\n" B "Bye\n", "1-2 Hello | 3-4 Bye");
+  check("words beside the times, no blank line after",
+        "1\n00:00:01,000 --> 00:00:02,000 Hello\n2\n00:00:03,000 --> 00:00:04,000 Bye\n", "1-2 Hello | 3-4 Bye");
+  check("a comma in the pictures a second", "{1}{1}25,000\n{25}{50}Hello\n{75}{100}Bye\n", "1-2 Hello | 3-4 Bye");
+  check("less and more are no tags", "1\n" A "< I think so > a < b and c > d\n", "1-2 < I think so > a < b and c > d");
+  check("a tag with blanks", "1\n" A "< i >Hello< / i >\n", "1-2 Hello");
+  check("SubStation with a blank before its first part",
+        " [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+        "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Hello\n",
+        "1-2 Hello");
+  { /* signs that open nothing, many of them: read in one go */
+    static const char *const T[] = { "[events]", "<a", "< a", "{x" };
+    for (size_t k = 0; k < sizeof T / sizeof *T; k++) {
+      size_t n = 1 << 20, l = strlen(T[k]), o = 0;
+      char *big = malloc(n + 64);
+      Cue *c;
+      if (!big)
+        return 1;
+      o = (size_t)sprintf(big, "1\n" A "%s", k ? "{\\p1}" : "");
+      while (o + l < n) {
+        memcpy(big + o, T[k], l);
+        o += l;
+      }
+      big[o] = 0;
+      clock_t t0 = clock();
+      int cues = subs_parse(big, &c);
+      subs_free(c, cues);
+      if (clock() - t0 > 3 * CLOCKS_PER_SEC) {
+        printf("FAIL slow: %s\n", T[k]);
+        failed++;
+      }
+      free(big);
+    }
+  }
+  check("SubViewer cut after the times", "00:00:01.00,00:00:02.00\nHello\n\n00:00:03.00,00:00:04.00", "1-2 Hello");
+  check("no subtitle", "12:30:45 a log\n[1] a note\n{x}\n", "");
+  {
+    static const char ZIP[] =
+        "PK\003\004\024\000\000\000\010\000\214u\235]\231\214\2157\021\000\000\000\017\000\000\000\n\000\000\000readme.nfosO-Q\310,QH,Q\320\325\265S\250\000\000PK\003\004\024\000\000\000\010\000\214u\235]%\230\342X,\000\000\000K\000\000\000\014\000\000\000The Film.srt3\34420\260\002!C\035\003\003\003\005]];\005\250\200\021H\200\313#5''\237\213\313\010\246\314\030]\231\011X\231Se*\027\000PK\001\002\024\003\024\000\000\000\010\000\214u\235]\231\214\2157\021\000\000\000\017\000\000\000\n\000\000\000\000\000\000\000\000\000\000\000\200\001\000\000\000\000readme.nfoPK\001\002\024\003\024\000\000\000\010\000\214u\235]%\230\342X,\000\000\000K\000\000\000\014\000\000\000\000\000\000\000\000\000\000\000\200\0019\000\000\000The Film.srtPK\005\006\000\000\000\000\002\000\002\000r\000\000\000\217\000\000\000\013\000from a site";
+    check_n("a zip, packed", ZIP, sizeof ZIP - 1, "1-2 Hello | 3-4 Bye");
+    for (size_t cut = 0; cut < sizeof ZIP - 1; cut += 7) { /* (cut short: nothing bad happens) */
+      Cue *c = NULL;
+      int k = subs_parse_body((const unsigned char *)ZIP, cut, &c);
+      subs_free(c, k);
+    }
+  }
+  {
+    static const char ZIP[] =
+        "PK\003\004\024\000\000\000\000\000\214u\235]\231\214\2157\017\000\000\000\017\000\000\000\n\000\000\000readme.nfoGet it at --> xPK\003\004\024\000\000\000\000\000\214u\235]%\230\342XK\000\000\000K\000\000\000\014\000\000\000The Film.srt1\n00:00:01,000 --> 00:00:02,000\nHello\n\n2\n00:00:03,000 --> 00:00:04,000\nBye\nPK\001\002\024\003\024\000\000\000\000\000\214u\235]\231\214\2157\017\000\000\000\017\000\000\000\n\000\000\000\000\000\000\000\000\000\000\000\200\001\000\000\000\000readme.nfoPK\001\002\024\003\024\000\000\000\000\000\214u\235]%\230\342XK\000\000\000K\000\000\000\014\000\000\000\000\000\000\000\000\000\000\000\200\0017\000\000\000The Film.srtPK\005\006\000\000\000\000\002\000\002\000r\000\000\000\254\000\000\000\013\000from a site";
+    check_n("a zip, as it is", ZIP, sizeof ZIP - 1, "1-2 Hello | 3-4 Bye");
+    for (size_t cut = 0; cut < sizeof ZIP - 1; cut += 7) { /* (cut short: nothing bad happens) */
+      Cue *c = NULL;
+      int k = subs_parse_body((const unsigned char *)ZIP, cut, &c);
+      subs_free(c, k);
+    }
+  }
   check("an entity is read once", "1\n" A "&amp;lt; AT&T; R&D &#; &#xZ; &#0;\n", "1-2 &lt; AT&T; R&D &#; &#xZ; &#0;");
   /* UTF-8 with a broken byte: a Spanish and a Russian line stay what they are */
   check("one broken byte in a UTF-8 file", "1\n" A "¿Qué estás haciendo, niño? \xe9 ¡Mañana!\n",

@@ -1,6 +1,7 @@
 #include "platform/plat.h"
 #include "core/subs.h"
 #include "core/subs_charset.h"
+#include "core/subs_odd.h"
 #include "core/net.h"
 #include "core/json.h"
 #include "core/addons.h"
@@ -38,8 +39,8 @@ static int tc(const char *s, double *out, const char **end) {
     if (!timestamp_field(&p, &sec))
       return 0;
   }
-  if (*p == ',' || *p == '.') {
-    p++;
+  if (*p == ',' || *p == '.' || (p - s > 6 && (*p == ':' || *p == ';') && isdigit((unsigned char)p[1]))) {
+    p++; /* (after hours, minutes and seconds the mark before the thousandths can be any) */
     int i = 0;
     while (*p >= '0' && *p <= '9' && i < 7)
       ms[i++] = *p++;
@@ -160,6 +161,13 @@ static char *to_text(const unsigned char *b, size_t n, int legacy) {
                                                                                     file says nothing about it) */
           ? SUBS_CS_UTF8
           : subs_charset(b, n, legacy); /* not UTF-16: UTF-8 or a Windows code page */
+  unsigned char *was = be < 0 && cs == SUBS_CS_UTF8 && n ? malloc(n) : NULL;
+  size_t wasN = was ? subs_charset_undo(b, n, legacy, was) : 0;
+  if (wasN) { /* (read in the wrong page once before it came here) */
+    b = was;
+    n = wasN;
+    cs = subs_charset(b, n, legacy);
+  }
   int stray = legacy & ~SUBS_CS_GUESS; /* the page of the odd byte in a UTF-8 file */
   if (be >= 0)
     for (size_t i = 0; i + 1 < n; i += 2) {
@@ -190,6 +198,7 @@ static char *to_text(const unsigned char *b, size_t n, int legacy) {
       if (b[i])
         o += put_utf8(out + o, subs_charset_cp(cs, b[i]));
   out[o] = 0;
+  free(was);
   size_t w = 0;
   for (size_t i = 0; i < o; i++) {
     if (out[i] == '\r') {
@@ -408,6 +417,36 @@ static size_t entity(const char *s, const char *end, char *out, size_t *outLen) 
       return l;
     }
   }
+  static const struct {
+    const char *name;
+    unsigned c;
+  } M[] = { { "hellip", 0x2026 }, { "mdash", 0x2014 }, { "ndash", 0x2013 }, { "lsquo", 0x2018 },
+            { "rsquo", 0x2019 },  { "ldquo", 0x201c }, { "rdquo", 0x201d }, { "sbquo", 0x201a },
+            { "bdquo", 0x201e },  { "bull", 0x2022 },  { "euro", 0x20ac },  { "trade", 0x2122 },
+            { "zwnj", 0x200c },   { "zwj", 0x200d },   { "OElig", 0x152 },  { "oelig", 0x153 } };
+  static const char L1[] = "iexcl cent pound curren yen brvbar sect uml copy ordf laquo not shy reg macr deg plusmn "
+                           "sup2 sup3 acute micro para middot cedil sup1 ordm raquo frac14 frac12 frac34 iquest "
+                           "Agrave Aacute Acirc Atilde Auml Aring AElig Ccedil Egrave Eacute Ecirc Euml Igrave Iacute "
+                           "Icirc Iuml ETH Ntilde Ograve Oacute Ocirc Otilde Ouml times Oslash Ugrave Uacute Ucirc "
+                           "Uuml Yacute THORN szlig agrave aacute acirc atilde auml aring aelig ccedil egrave eacute "
+                           "ecirc euml igrave iacute icirc iuml eth ntilde ograve oacute ocirc otilde ouml divide "
+                           "oslash ugrave uacute ucirc uuml yacute thorn yuml "; /* U+00A1 on, in order */
+  size_t nl = 1;
+  while (nl < left && nl < 9 && isalnum((unsigned char)s[nl]))
+    nl++;
+  if (nl > 2 && nl < left && s[nl] == ';') {
+    unsigned at = 0xa1;
+    for (size_t i = 0; i < sizeof M / sizeof *M; i++)
+      if (strlen(M[i].name) == nl - 1 && !strncmp(s + 1, M[i].name, nl - 1)) {
+        *outLen = put_utf8(out, M[i].c);
+        return nl + 1;
+      }
+    for (const char *p = L1, *z; (z = strchr(p, ' ')); p = z + 1, at++)
+      if ((size_t)(z - p) == nl - 1 && !strncmp(s + 1, p, nl - 1)) {
+        *outLen = put_utf8(out, at);
+        return nl + 1;
+      }
+  }
   if (left < 4 || s[1] != '#')
     return 0;
   int hex = s[2] == 'x' || s[2] == 'X';
@@ -421,20 +460,53 @@ static size_t entity(const char *s, const char *end, char *out, size_t *outLen) 
   return i + 1;
 }
 /* a cue's text as it shows: tags and {..} dropped, entities read; a "<" or "{" that opens none ("I <3 you") is text */
+/* a tag's end when p starts one; line: it is a line end (<br>). Automatic translators leave them as "< i >" */
+static const char *tag_end(const char *p, const char *end, int *line) {
+  size_t span = p[1] == ' ' && end - p > 200 ? 200 : (size_t)(end - p);
+  const char *z = memchr(p, '>', span), *q = p + 1, *a;
+  *line = 0;
+  if (!z)
+    return NULL;
+  while (q < z && (*q == ' ' || *q == '/'))
+    q++;
+  for (a = q; q < z && isalpha((unsigned char)*q);)
+    q++;
+  size_t l = (size_t)(q - a);
+  *line = l == 2 && !strncasecmp(a, "br", 2);
+  if (p[1] != ' ')
+    return z;
+  static const char *const T[] = { "b", "i", "u", "s", "br", "font" };
+  for (size_t i = 0; i < sizeof T / sizeof *T; i++)
+    if (strlen(T[i]) == l && !strncasecmp(a, T[i], l) &&
+        (q == z || (i == 5 && *q == ' ') || (q[strspn(q, " /")] == '>')))
+      return z;
+  return NULL;
+}
 static void cue_text(const char *p, const char *end, char *out, size_t cap) {
   size_t o = 0;
+  int drawing = 0, line;
+  const char *gt = end, *shut = end; /* the last '>' and the last '}': nothing opens after them */
+  while (gt > p && gt[-1] != '>')
+    gt--;
+  while (shut > p && shut[-1] != '}')
+    shut--;
   while (p < end && o + 5 < cap) {
-    if (*p == '<' && end - p > 2 &&
-        (isalpha((unsigned char)p[1]) || p[1] == '/' ||
+    if (*p == '<' && p < gt && end - p > 2 &&
+        (isalpha((unsigned char)p[1]) || p[1] == '/' || p[1] == ' ' ||
          (isdigit((unsigned char)p[1]) && isdigit((unsigned char)p[2])))) { /* (<00:00:01.000>: karaoke times) */
-      const char *z = memchr(p, '>', (size_t)(end - p));
+      const char *z = tag_end(p, end, &line);
       if (z) {
+        if (line)
+          out[o++] = '\n';
         p = z + 1;
         continue;
       }
-    } else if (*p == '{') {
+    } else if (*p == '{' && p < shut) {
       const char *z = memchr(p, '}', (size_t)(end - p));
       if (z) {
+        for (; p < z; p++)
+          if (p[0] == '\\' && p[1] == 'p' && isdigit((unsigned char)p[2]))
+            drawing = p[2] != '0'; /* (a shape's points are no words) */
         p = z + 1;
         continue;
       }
@@ -445,6 +517,15 @@ static void cue_text(const char *p, const char *end, char *out, size_t cap) {
         o += k;
         continue;
       }
+    }
+    if (*p == '\\' && end - p > 1 && (p[1] == 'N' || p[1] == 'h')) { /* (left by a converter from SubStation) */
+      out[o++] = p[1] == 'N' ? '\n' : ' ';
+      p += 2;
+      continue;
+    }
+    if (drawing) {
+      p++;
+      continue;
     }
     out[o++] = *p++;
   }
@@ -490,6 +571,44 @@ static int is_label(const char *l, const char *z) {
 /* The text under a timing line: up to a blank line (one of spaces counts), or up to the next timing line (next) when
    its author left none; then the last line is that cue's number. srt: words after a blank line are still this cue's,
    up to the next cue's number (in WebVTT the blank line ends it) */
+/* a row nobody would see: blanks, hard ones too, and signs without a width */
+static int unseen(const char *p, const char *z) {
+  while (p < z)
+    if (*p == ' ')
+      p++;
+    else if (z - p > 1 && !memcmp(p, "\xc2\xa0", 2))
+      p += 2;
+    else if (z - p > 2 && (!memcmp(p, "\xef\xbb\xbf", 3) || !memcmp(p, "\xe2\x81\xa0", 3) ||
+                           (!memcmp(p, "\xe2\x80", 2) && (unsigned char)p[2] >= 0x8b && (unsigned char)p[2] <= 0x8f)))
+      p += 3;
+    else
+      return 0;
+  return 1;
+}
+static void cue_put(Cue **cues, int *n, int *cap, double s, double e, const char *p, const char *end, int top) {
+  char text[2048], *w = text;
+  cue_text(p, end, text, sizeof text);
+  for (char *r = text, *z; *r; r = *z ? z + 1 : z) { /* (the empty lines between are not drawn) */
+    z = r + strcspn(r, "\n");
+    while (*r == ' ')
+      r++;
+    if (unseen(r, z))
+      continue;
+    size_t l = (size_t)(z - r);
+    if (w > text)
+      *w++ = '\n';
+    char next = *z;
+    memmove(w, r, l);
+    w += l;
+    if (!next)
+      break;
+  }
+  while (w > text && w[-1] == ' ')
+    w--;
+  *w = 0;
+  if (*text && e > s)
+    cue_add(cues, n, cap, s, e, text, top);
+}
 static void cue_block(Cue **cues, int *n, int *cap, double s, double e, const char *p, const char *end, int next,
                       int srt, int top) {
   int late = 0; /* the text begins after a blank line */
@@ -523,21 +642,7 @@ static void cue_block(Cue **cues, int *n, int *cap, double s, double e, const ch
     if (!blank(l, z))
       q = z;
   }
-  char text[2048];
-  cue_text(p, q, text, sizeof text);
-  char *t0 = text;
-  while (*t0 == ' ' || *t0 == '\n')
-    t0++;
-  char *t1 = t0 + strlen(t0);
-  while (t1 > t0 && (t1[-1] == ' ' || t1[-1] == '\n'))
-    *--t1 = 0;
-  char *w = t0;
-  for (const char *r = t0; *r; r++) /* (the empty lines between are not drawn) */
-    if (w == t0 || w[-1] != '\n' || (*r != '\n' && *r != ' '))
-      *w++ = *r;
-  *w = 0;
-  if (*t0 && e > s)
-    cue_add(cues, n, cap, s, e, t0, top || braces_top(p, q) > 0);
+  cue_put(cues, n, cap, s, e, p, q, top || braces_top(p, q) > 0);
 }
 /* WebVTT's "line:0" or "line:10%" after the times: counted from the top (a negative one from the foot) */
 static int vtt_top(const char *p, const char *z) {
@@ -550,6 +655,65 @@ static int vtt_top(const char *p, const char *z) {
   return 0;
 }
 /* SRT and WebVTT: each line with "-->" and its two times, and the text under it */
+static int is_ass(const char *b) { /* ("[Events]" can be a line somebody says) */
+  if (!strncasecmp(b, "[Script Info]", 13))
+    return 1;
+  for (const char *p = b, *q; (p = strcasestr(p, "[events]")); p++) {
+    for (q = p; q > b && (q[-1] == ' ' || q[-1] == '\t');)
+      q--;
+    if (q == b || q[-1] == '\n')
+      return strstr(p, "Dialogue:") != NULL;
+  }
+  return 0;
+}
+/* words in the line of the times, or the places some files have there */
+static int is_place(const char *p) {
+  static const char *const K[] = { "X1:",       "X2:",   "Y1:",   "Y2:",     "align:",
+                                   "position:", "size:", "line:", "region:", "vertical:" };
+  for (size_t i = 0; i < sizeof K / sizeof *K; i++)
+    if (!strncasecmp(p, K[i], strlen(K[i])))
+      return 1;
+  return 0;
+}
+/* "A:middle L:90%", "x1=20": a player's settings, each with its value */
+static int is_setting(const char *p, const char *z) {
+  while (p < z) {
+    const char *w = p, *v;
+    while (p < z && *p != ' ' && *p != '\t')
+      p++;
+    for (v = w; v < p && *v != ':' && *v != '=';)
+      v++;
+    if (w < p && (v == w || v + 1 >= p))
+      return 0;
+    while (p < z && (*p == ' ' || *p == '\t'))
+      p++;
+  }
+  return 1;
+}
+/* a line that ends before it begins is shown for two seconds (one at 0:00 to 0:00 is there not to be seen) */
+static double good_end(double s, double e, double next) {
+  if (e > s || (s <= 0 && e <= 0))
+    return e;
+  return next > s && next < s + 2 ? next : s + 2;
+}
+typedef struct {
+  Cue *cues;
+  int n, cap;
+} OddOut;
+static void odd_put(double s, double e, const char *p, const char *end, void *ud) {
+  OddOut *o = ud;
+  char row[2048];
+  size_t k = 0;
+  for (; p < end && k + 1 < sizeof row; p++) /* "|" and "[br]" part the rows, "/" at a row's start is for italics */
+    if (*p == '|')
+      row[k++] = '\n';
+    else if (end - p >= 4 && !strncasecmp(p, "[br]", 4)) {
+      row[k++] = '\n';
+      p += 3;
+    } else if (*p != '/' || (k && row[k - 1] != '\n'))
+      row[k++] = *p;
+  cue_put(&o->cues, &o->n, &o->cap, s, e, row, row + k, 0);
+}
 int subs_parse(const char *txt, Cue **out) {
   *out = NULL;
   if (!txt)
@@ -557,7 +721,7 @@ int subs_parse(const char *txt, Cue **out) {
   if (!strncmp(txt, "\xef\xbb\xbf", 3))
     txt += 3;
   char *buf = to_text((const unsigned char *)txt, strlen(txt), SUBS_CS_1252); /* "\r\n" must not read as a blank line */
-  if (strstr(buf, "[Events]") || strstr(buf, "[events]") || !strncmp(buf, "[Script Info]", 13)) {
+  if (is_ass(buf)) {
     int k = parse_ass(buf, out);
     free(buf);
     return k;
@@ -579,12 +743,13 @@ int subs_parse(const char *txt, Cue **out) {
     while (*b == ' ' || *b == '\t')
       b++;
     double s2, e2;
-    if ((body && ls < body) || !tc(a, &s2, &x) || !tc(b, &e2, &x)) { /* (an arrow in the text) */
+    if ((body && ls < body) || !tc(a, &s2, &x) ||
+        (!tc(b, &e2, &x) && !(blank(b, line_end(b, end)) && (e2 = s2, x = b)))) { /* (an arrow in the text) */
       arrow = line_end(b, end); /* the rest of its line is text too: no line is walked back twice */
       continue;
     }
     if (body)
-      cue_block(&cues, &n, &cap, s, e, body, ls, 1, srt, top);
+      cue_block(&cues, &n, &cap, s, good_end(s, e, s2), body, ls, 1, srt, top);
     else if (srt && ls > head) { /* a WebVTT file without its first line: its cues have names, or none */
       const char *l = ls - 1;
       while (l > head && l[-1] != '\n')
@@ -596,9 +761,19 @@ int subs_parse(const char *txt, Cue **out) {
     e = e2;
     top = vtt_top(x, z);
     body = arrow = z < end ? z + 1 : end;
+    while (x < z && (*x == ' ' || *x == '\t'))
+      x++;
+    if (srt && x < z && !is_place(x) && !is_label(x, z) && !is_setting(x, z))
+      body = x; /* the words begin in the line of the times */
   }
   if (body)
-    cue_block(&cues, &n, &cap, s, e, body, end, 0, srt, top);
+    cue_block(&cues, &n, &cap, s, good_end(s, e, 0), body, end, 0, srt, top);
+  if (!n) {
+    OddOut o = { cues, 0, cap };
+    odd_read(buf, odd_put, &o);
+    cues = o.cues;
+    n = o.n;
+  }
   free(buf);
   if (n)
     cues_sort(cues, n);
@@ -676,7 +851,10 @@ int subs_parse_body_as(const unsigned char *body, size_t len, int legacy, Cue **
     return 0;
   unsigned char *buf = NULL;
   size_t n = 0;
-  if (len >= 2 && body[0] == 0x1f && body[1] == 0x8b) {
+  if ((buf = zip_sub(body, len, &n))) {
+    body = buf;
+    len = n;
+  } else if (len >= 2 && body[0] == 0x1f && body[1] == 0x8b) {
     z_stream z;
     memset(&z, 0, sizeof z);
     if (inflateInit2(&z, 16 + MAX_WBITS) != Z_OK)
@@ -811,9 +989,24 @@ void subs_pump(void) {
     free(j);
   }
 }
+/* "The Film (1999).srt": an address as it should be, with %20 for its blanks (libcurl refuses them) */
+static char *no_blanks(const char *url) {
+  size_t n = strlen(url), o = 0;
+  char *out = malloc(n * 3 + 1);
+  while (n && (unsigned char)url[n - 1] <= ' ')
+    n--;
+  for (size_t i = strspn(url, " \t\r\n"); out && i < n; i++)
+    if ((unsigned char)url[i] <= ' ')
+      o += (size_t)snprintf(out + o, 4, "%%%02X", (unsigned char)url[i]);
+    else
+      out[o++] = url[i];
+  if (out)
+    out[o] = 0;
+  return out;
+}
 void subs_load_as(const char *url, int legacy, void (*cb)(int status, Cue *cues, int n, void *ud), void *ud) {
   SubJob *j = calloc(1, sizeof *j);
-  j->url = strdup(url);
+  j->url = no_blanks(url);
   j->legacy = legacy;
   j->cb = cb;
   j->ud = ud;

@@ -27,5 +27,9 @@ int subs_charset_lang(const char *lang);
 int subs_charset_page(int cs); /* its number: 1252, 1250... */
 /* the Unicode code point of byte c read as code page cs (a SUBS_CS_ value other than UTF8); U+FFFD where undefined */
 unsigned subs_charset_cp(int cs, unsigned char c);
+/* UTF-8 text (n bytes at b) that some program made by reading a file in the wrong page ("QuÃ©", "Ïðèâåò"), turned back
+   into the bytes it was made from: written to out (n bytes of room), their number returned. 0: b is what it seems.
+   legacy: as for subs_charset */
+size_t subs_charset_undo(const unsigned char *b, size_t n, int legacy, unsigned char *out);
 /* the bytes of the UTF-8 character at b (n left), 0 when there is no valid one */
 size_t subs_utf8_len(const unsigned char *b, size_t n);

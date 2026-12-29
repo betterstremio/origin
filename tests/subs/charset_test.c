@@ -359,6 +359,16 @@ int main(void) {
        "Où est-ce que c'est passé ?");
   LOAD("a short Slovak file in Windows-1250", SRT("Ve\276mi dobre. \310o bude teraz?"), subs_charset_lang("slo"),
        "Veľmi dobre. Čo bude teraz?");
+  /* read in the wrong page once before, and saved as UTF-8 so */
+  LOAD("UTF-8 read as Windows-1252 before", SRT("Ã‰l estÃ¡ aquÃ­, Â¿no?"), SUBS_CS_1252, "Él está aquí, ¿no?");
+  LOAD("the same with its mark", "\xef\xbb\xbfï»¿" SRT("Ã‰l estÃ¡ aquÃ­"), SUBS_CS_1252, "Él está aquí");
+  LOAD("Russian read as Windows-1252 before", SRT("Ïðèâåò, êàê äåëà? ß çäåñü, íå âîëíóéñÿ."), subs_charset_lang("rus"),
+       "Привет, как дела? Я здесь, не волнуйся.");
+  LOAD("Portuguese capitals: left alone", SRT("NÃO, SÃO SÓ TRÊS CORAÇÕES!"), SUBS_CS_1252,
+       "NÃO, SÃO SÓ TRÊS CORAÇÕES!");
+  LOAD("French listed as Russian: left alone", SRT("Où étais-tu ? À côté, là-bas, près de l'école où j'étais élève"),
+       subs_charset_lang("rus"), "Où étais-tu ? À côté, là-bas, près de l'école où j'étais élève");
+  LOAD("one odd letter: left alone", SRT("The Ã© on the wall"), SUBS_CS_1252, "The Ã© on the wall");
   assert(subs_charset_lang("eng") == SUBS_CS_1252 && subs_charset_lang("") == SUBS_CS_1252 &&
          subs_charset_lang(NULL) == SUBS_CS_1252);
   assert(subs_charset_page(subs_charset_lang("rus")) == 1251 && subs_charset_page(SUBS_CS_874) == 874 &&

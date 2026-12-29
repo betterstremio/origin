@@ -228,3 +228,48 @@ int subs_charset(const unsigned char *b, size_t n, int legacy) {
     return cs;
   return utf8_ok(b, n) ? SUBS_CS_UTF8 : guessed(b, n, cs);
 }
+
+static int in_1252(unsigned c) { /* the byte that is c there, -1: none */
+  if (c < 0x100)
+    return (int)c; /* (the five it has no letter for come through as they were) */
+  for (int i = 0; i < 32; i++)
+    if (CP1252[i] == c && c != 0xfffd)
+      return 0x80 + i;
+  return -1;
+}
+static unsigned one_char(const unsigned char *b, size_t k) {
+  unsigned c = k == 1 ? b[0] : b[0] & (0x7fu >> k);
+  for (size_t i = 1; i < k; i++)
+    c = c << 6 | (b[i] & 0x3f);
+  return c;
+}
+size_t subs_charset_undo(const unsigned char *b, size_t n, int legacy, unsigned char *out) {
+  size_t high = 0, low = 0, chars = 0, need = 0, o = 0;
+  int utf8 = 1;
+  for (size_t i = 0, k; i < n; i += k) { /* every letter must be one of Windows-1252's */
+    if (!(k = subs_utf8_len(b + i, n - i)))
+      return 0;
+    int v = in_1252(one_char(b + i, k));
+    if (v < 0)
+      return 0;
+    out[o++] = (unsigned char)v;
+    high += v >= 0x80;
+    low += (v | 32) >= 'a' && (v | 32) <= 'z';
+    if (need) { /* and do they make UTF-8 again? */
+      utf8 &= (v & 0xc0) == 0x80;
+      need--;
+    } else if (v >= 0x80) {
+      need = v >= 0xc2 && v < 0xe0 ? 1 : v >= 0xe0 && v < 0xf0 ? 2 : v >= 0xf0 && v < 0xf5 ? 3 : 0;
+      utf8 &= need > 0;
+      chars++;
+    }
+  }
+  if (utf8 && !need && chars > 1)
+    return o;
+  int page = legacy & ~SUBS_CS_GUESS;
+  if ((page == SUBS_CS_1251 || page == SUBS_CS_1253 || page == SUBS_CS_1255 || page == SUBS_CS_1256 ||
+       page == SUBS_CS_874) &&
+      high > 20 && high > low)
+    return o; /* (no language in our letters has more of them with a mark than without) */
+  return 0;
+}
