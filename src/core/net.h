@@ -113,7 +113,12 @@ typedef struct NetJar NetJar;
 NetJar *net_jar_new(const char *url, const char *headers);
 NetJar *net_jar_ref(NetJar *j);
 void net_jar_unref(NetJar *j);
-/* net_pipe_sync with those cookies (jar NULL: none kept) */
+/* from now on up to two connections of the stream's requests stay open for its next ones (an HLS stream: a request
+   every few seconds, each of which would greet the server anew) */
+void net_jar_keep(NetJar *j);
+void net_jar_rest(NetJar *j); /* closes those not in use now */
+/* net_pipe_sync with those cookies (jar NULL: none kept). hs is given NULL when the request starts over, on a new
+   connection after a kept one that had died: what it noted of the first try is void */
 int net_pipe_jar(const char *url, const char *headers, int head, NetHdrSink hs, NetSink sink, void *ud, int stallSec,
                  NetJar *jar);
 

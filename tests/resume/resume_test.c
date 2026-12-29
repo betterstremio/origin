@@ -51,6 +51,8 @@ NetJar *net_jar_ref(NetJar *j) {
   return j;
 }
 void net_jar_unref(NetJar *j) {}
+void net_jar_keep(NetJar *j) {}
+void net_jar_rest(NetJar *j) {}
 int net_pipe_jar(const char *url, const char *headers, int head, NetHdrSink hs, NetSink sink, void *ud, int stallSec,
                  NetJar *jar) {
   hs("HTTP/1.1 200 OK\r\n", ud);

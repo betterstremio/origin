@@ -1991,13 +1991,27 @@ typedef struct {
   CURL *c;
   NetJar *jar; /* NULL: none, or its cookies were taken back */
   struct curl_slist *had;
+  int spoke, quiet; /* the answer's own head came (not a redirect's); given up on, as none did over a kept connection */
+  unsigned long long askedAt; /* the request, or the last redirect */
+  int waitMs, slowMs; /* how long a kept connection may take (0: it is a new one); the longest wait for a head here */
 } PipeCtx;
 static void jar_in(NetJar *j, CURL *c, const struct curl_slist *had);
 /* Not libcurl's own shared cookies: one request reads those while another replaces them, and the app goes down with it
    (seen with 8.14). Each request has a copy, and what its answers changed is put back */
 #define JAR_MAX 100
+#define JAR_LINES 2 /* (a stream's picture and its sound are read side by side) */
+#define JAR_LINE_MS 25000 /* one unused for longer may have been dropped on the way without a word */
+#ifndef JAR_QUIET_MS
+#define JAR_QUIET_MS                                                                              \
+  6000 /* no answer over a kept connection for so long, or longer where the server is slow: asked \
+          again over a new one */
+#endif
 struct NetJar {
   pthread_mutex_t mu;
+  CURL *idle[JAR_LINES];
+  unsigned long long idleAt[JAR_LINES];
+  int keep;
+  int slowMs; /* the longest a head of this stream took: a slow server is not a dead line */
   char *line[JAR_MAX]; /* as CURLINFO_COOKIELIST gives them: domain, subdomains too, path, Secure, end, name, value */
   char *own; /* the addon's, one a line in the same form; NULL: none, or they stay the header they are */
   int n, refs;
@@ -2072,9 +2086,81 @@ void net_jar_unref(NetJar *j) {
     return;
   for (int i = 0; i < j->n; i++)
     free(j->line[i]);
+  for (int i = 0; i < JAR_LINES; i++)
+    if (j->idle[i])
+      f_easy_cleanup(j->idle[i]);
   free(j->own);
   pthread_mutex_destroy(&j->mu);
   free(j);
+}
+void net_jar_keep(NetJar *j) {
+  if (!j)
+    return;
+  pthread_mutex_lock(&j->mu);
+  j->keep = 1;
+  pthread_mutex_unlock(&j->mu);
+}
+void net_jar_rest(NetJar *j) {
+  CURL *old[JAR_LINES] = { 0 };
+  if (!j)
+    return;
+  pthread_mutex_lock(&j->mu);
+  for (int i = 0; i < JAR_LINES; i++) {
+    old[i] = j->idle[i];
+    j->idle[i] = NULL;
+  }
+  pthread_mutex_unlock(&j->mu);
+  for (int i = 0; i < JAR_LINES; i++)
+    if (old[i])
+      f_easy_cleanup(old[i]);
+}
+/* the handle last put back, clean, with its connections; NULL: none fit to use. *restMs: for how long it was unused */
+static CURL *jar_line(NetJar *j, unsigned long long *restMs) {
+  CURL *c = NULL, *old[JAR_LINES] = { 0 };
+  unsigned long long at = 0, now = ms_now();
+  pthread_mutex_lock(&j->mu);
+  for (int i = 0; i < JAR_LINES; i++)
+    if (j->idle[i] && now - j->idleAt[i] > JAR_LINE_MS) {
+      old[i] = j->idle[i];
+      j->idle[i] = NULL;
+    }
+  int k = -1;
+  for (int i = 0; i < JAR_LINES; i++)
+    if (j->idle[i] && j->idleAt[i] >= at) {
+      at = j->idleAt[i];
+      k = i;
+    }
+  if (k >= 0) {
+    c = j->idle[k];
+    j->idle[k] = NULL;
+    *restMs = now - at;
+  }
+  pthread_mutex_unlock(&j->mu);
+  for (int i = 0; i < JAR_LINES; i++)
+    if (old[i])
+      f_easy_cleanup(old[i]);
+  if (c) {
+    f_easy_reset(c);
+    f_easy_setopt(c, CURLOPT_COOKIELIST, "ALL"); /* (a reset leaves them: the jar's are put in again) */
+  }
+  return c;
+}
+static void jar_line_back(NetJar *j, CURL *c) {
+  int kept = 0;
+  if (j && f_easy_reset) {
+    /* (what it points to is the caller's, and gone when it is used or closed next) */
+    f_easy_reset(c);
+    pthread_mutex_lock(&j->mu);
+    for (int i = 0; i < JAR_LINES && j->keep && !kept; i++)
+      if (!j->idle[i]) {
+        j->idle[i] = c;
+        j->idleAt[i] = ms_now();
+        kept = 1;
+      }
+    pthread_mutex_unlock(&j->mu);
+  }
+  if (!kept)
+    f_easy_cleanup(c);
 }
 static int jar_find(NetJar *j, const char *line) { /* that very line's place, -1 when it is not there; under mu */
   for (int i = 0; i < j->n; i++)
@@ -2156,6 +2242,14 @@ static size_t pipe_hdr(char *p, size_t s, size_t n, void *ud) {
   size_t k = l < sizeof line - 1 ? l : sizeof line - 1;
   memcpy(line, p, k);
   line[k] = 0;
+  int code = 0;
+  if (sscanf(line, "HTTP/%*s %d", &code) == 1) {
+    int ms = (int)(ms_now() - x->askedAt);
+    if (ms > x->slowMs)
+      x->slowMs = ms;
+    x->spoke = code >= 200 && (code < 300 || code >= 400);
+    x->askedAt = ms_now(); /* (a redirect: the next place has its own time to answer) */
+  }
   x->hs(line, x->ud);
   return l;
 }
@@ -2180,6 +2274,8 @@ static int pipe_poll(void *ud, curl_off_t a, curl_off_t b, curl_off_t c, curl_of
     x->stopped = 1;
     return 1;
   }
+  if (x->waitMs && !x->spoke && ms_now() - x->askedAt > (unsigned long long)x->waitMs)
+    return x->quiet = 1;
   return 0;
 }
 int net_pipe_sync(const char *url, const char *headers, int head, NetHdrSink hs, NetSink sink, void *ud, int stallSec) {
@@ -2189,14 +2285,29 @@ int net_pipe_jar(const char *url, const char *headers, int head, NetHdrSink hs, 
                  NetJar *jar) {
   if (!f_easy_init && !resolve())
     return 0;
-  CURL *c = f_easy_init();
+  NetJar *const lines = jar;
+  unsigned long long restMs = 0;
+  CURL *c = jar && f_easy_reset ? jar_line(jar, &restMs) : NULL;
+  int kept = c != NULL;
+again:
+  if (!c)
+    c = f_easy_init();
   if (!c)
     return 0;
   if (!http_only(c)) {
     f_easy_cleanup(c);
     return 0;
   }
-  PipeCtx x = { hs, sink, ud, 0, c, jar, NULL };
+  PipeCtx x = { hs, sink, ud, 0, c, jar, NULL, 0, 0, ms_now(), 0, 0 };
+  if (kept) {
+    pthread_mutex_lock(&jar->mu);
+    x.waitMs = JAR_QUIET_MS / 3 + 2 * jar->slowMs;
+    pthread_mutex_unlock(&jar->mu);
+    if (x.waitMs < JAR_QUIET_MS)
+      x.waitMs = JAR_QUIET_MS;
+    if (x.waitMs > JAR_QUIET_MS * 3 || restMs < JAR_QUIET_MS / 6)
+      x.waitMs = JAR_QUIET_MS * 3; /* (used a second ago it is hardly dead: the first piece may be slow to come) */
+  }
   int own = jar && jar_out(jar, c, &x.had);
   struct curl_slist *sl = NULL;
   char *hd = headers ? strdup(headers) : NULL;
@@ -2238,10 +2349,23 @@ int net_pipe_jar(const char *url, const char *headers, int head, NetHdrSink hs, 
     jar_in(x.jar, c, x.had);
   if (x.had)
     f_slist_free_all(x.had);
-  f_easy_cleanup(c);
   if (sl)
     f_slist_free_all(sl);
   free(hd);
+  if (kept && !x.stopped && !x.spoke && (rc != CURLE_OK || x.quiet)) { /* (a line that had died: once more) */
+    f_easy_cleanup(c);
+    c = NULL;
+    kept = 0;
+    hs(NULL, ud);
+    goto again;
+  }
+  if (lines) {
+    pthread_mutex_lock(&lines->mu);
+    if (x.slowMs > lines->slowMs)
+      lines->slowMs = x.slowMs < 30000 ? x.slowMs : 30000;
+    pthread_mutex_unlock(&lines->mu);
+  }
+  jar_line_back(rc == CURLE_OK ? lines : NULL, c);
   if (x.stopped)
     return -1;
   return rc == CURLE_OK ? (int)code : 0;

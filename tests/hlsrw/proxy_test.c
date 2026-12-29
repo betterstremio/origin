@@ -3,7 +3,9 @@
    get its playlist past the rewrite, or the segments are asked of the proxy itself. A part of a playlist, and anything
    that is not one, keep their 206. The cookies the servers set go along with the stream's later requests, and with no
    other's. Built and run by tests/hlsrw/run.sh. */
+#define JAR_QUIET_MS 400 /* (the app waits longer) */
 #include "../../src/core/net.c"
+#include "core/hlsrw.h"
 #include "core/hproxy.h"
 #include "core/hlsrw.h"
 #include "core/usenet.h"
@@ -333,6 +335,119 @@ static void cookies(int sp) {
           au && strcspn(au, "\r") == 1700 && strstr(au, end) && strstr(lastReq, "Range: bytes=0-\r\n"));
   verdict("a playlist sent packed is unpacked and rewritten", st == 200 && rewritten(ans, seg, sizeof seg));
 }
+/* ---- a server that keeps its connections, as they all do: how many are opened for a stream ---- */
+static volatile int nLines, nOpen, nMute, nSlow;
+static void *line_main(void *a) {
+  int fd = (int)(intptr_t)a, dead = 0;
+  __atomic_add_fetch(&nOpen, 1, __ATOMIC_SEQ_CST);
+  for (;;) {
+    char req[2000] = "", h[400];
+    size_t got = 0;
+    ssize_t k = 0;
+    while (!strstr(req, "\r\n\r\n") && got < sizeof req - 1 && (k = recv(fd, req + got, sizeof req - 1 - got, 0)) > 0)
+      req[got += (size_t)k] = 0;
+    if (k <= 0)
+      break;
+    if (dead) /* (it says nothing more, as after a change of network) */
+      continue;
+    if (((strstr(req, "/slow") && !strstr(req, "seg")) || strstr(req, "/late/seg")) && ++nSlow)
+      usleep(strstr(req, "/late") ? 1800 * 1000 : 900 * 1000);
+    if (strstr(req, "/mute/hop")) {
+      static const char to[] = "HTTP/1.1 302 Found\r\nLocation: real/list/mute\r\nContent-Length: 0\r\n\r\n";
+      send(fd, to, sizeof to - 1, 0);
+      continue;
+    }
+    const char *b = strstr(req, "/list") ? LIST : strstr(req, "/film") ? "0123456789abcdefghij" : SEG;
+    int n = snprintf(h, sizeof h, "HTTP/1.1 200 OK\r\nContent-Length: %zu\r\n\r\n%s", strlen(b), b);
+    send(fd, h, (size_t)n, 0);
+    dead = strstr(req, "/mute") && ++nMute == 2;
+  }
+  close(fd);
+  __atomic_sub_fetch(&nOpen, 1, __ATOMIC_SEQ_CST);
+  return NULL;
+}
+static void *lines_main(void *a) {
+  for (;;) {
+    int fd = accept((int)(intptr_t)a, NULL, NULL);
+    pthread_t t;
+    if (fd < 0)
+      continue;
+    nLines++;
+    pthread_create(&t, NULL, line_main, (void *)(intptr_t)fd);
+    pthread_detach(t);
+  }
+  return NULL;
+}
+static void lines(void) {
+  char url[200], local[600], ans[4096], seg[4400] = "";
+  int sp, s = listen_any(&sp), ok = 1;
+  pthread_t t;
+  pthread_create(&t, NULL, lines_main, (void *)(intptr_t)s);
+  hproxy_player_closed();
+  snprintf(url, sizeof url, "http://127.0.0.1:%d/film", sp);
+  hproxy_url(url, "X-Pass: 1", "", local, sizeof local);
+  for (int i = 0; i < 3; i++)
+    ok &= ask(local, NULL, ans, sizeof ans) == 200;
+  usleep(200 * 1000);
+  verdict("a film's requests leave no connection open behind them", ok && nLines == 3 && !nOpen);
+  nLines = 0;
+  snprintf(url, sizeof url, "http://127.0.0.1:%d/list", sp);
+  hproxy_url(url, "X-Pass: 1", "", local, sizeof local);
+  ok = ask(local, NULL, ans, sizeof ans) == 200 && rewritten(ans, seg, sizeof seg);
+  for (int i = 0; i < 20; i++)
+    ok &= ask(seg, NULL, ans, sizeof ans) == 200 && strstr(ans, SEG) && ask(local, NULL, ans, sizeof ans) == 200;
+  verdict("a list and its pieces share one", ok && nLines <= 2);
+  /* the line dies without a word */
+  snprintf(url, sizeof url, "http://127.0.0.1:%d/list/mute", sp);
+  hproxy_url(url, "X-Pass: 1", "", local, sizeof local);
+  ask(local, NULL, ans, sizeof ans);
+  ask(local, NULL, ans, sizeof ans); /* (this one's connection is kept, and is dead from now on) */
+  int was = nLines;
+  unsigned long long at = ms_now();
+  ok = ask(local, NULL, ans, sizeof ans) == 200 && rewritten(ans, seg, sizeof seg);
+  verdict("one that died without a word is given up on, and a new one opened",
+          ok && nLines == was + 1 && ms_now() - at < 4000);
+  /* the same behind a redirect, whose own answer comes at once */
+  nMute = 0;
+  snprintf(url, sizeof url, "http://127.0.0.1:%d/mute/hop", sp);
+  hproxy_url(url, "X-Pass: 1", "", local, sizeof local);
+  for (int i = 0; i < 3 && ok; i++) {
+    at = ms_now();
+    ok = ask(local, NULL, ans, sizeof ans) == 200 && rewritten(ans, seg, sizeof seg);
+  }
+  unsigned id;
+  char abs[300] = "";
+  verdict("also behind a redirect, and its addresses are worked out from the start",
+          ok && ms_now() - at < 5000 && hls_local_parse(strstr(seg, "/u/"), &id, abs, sizeof abs) &&
+              strstr(abs, "/mute/real/list/seg0.ts"));
+  /* a slow server is not a dead line: asked twice at most until its pace is known */
+  snprintf(url, sizeof url, "http://127.0.0.1:%d/list/slow", sp);
+  hproxy_url(url, "X-Pass: 1", "", local, sizeof local);
+  for (int i = 0; i < 5; i++)
+    ok &= ask(local, NULL, ans, sizeof ans) == 200;
+  verdict("a slow server is asked once each time", ok && nSlow == 5);
+  nSlow = 0;
+  snprintf(url, sizeof url, "http://127.0.0.1:%d/late/list", sp);
+  hproxy_url(url, "X-Pass: 1", "", local, sizeof local);
+  ok = ask(local, NULL, ans, sizeof ans) == 200 && rewritten(ans, seg, sizeof seg);
+  for (int i = 0; i < 2; i++) {
+    usleep(50 * 1000); /* (until its connection is put back) */
+    ok = ok && ask(local, NULL, ans, sizeof ans) == 200;
+  }
+  usleep(20 * 1000);
+  ok = ok && ask(seg, NULL, ans, sizeof ans) == 200 && strstr(ans, SEG);
+  verdict("so is one whose list comes at once and whose first piece does not", ok && nSlow == 1);
+  usleep(200 * 1000);
+  int open = nOpen;
+  hproxy_url("http://127.0.0.1/another", "X-Pass: 1", "", local, sizeof local);
+  for (int i = 0; i < 30 && nOpen; i++)
+    usleep(100 * 1000);
+  verdict("another stream closes what the last one left open", open && !nOpen);
+  hproxy_player_closed();
+  for (int i = 0; i < 30 && nOpen; i++)
+    usleep(100 * 1000);
+  verdict("none is left when the player closes", !nOpen);
+}
 static void odd(int sp) {
   static const char *const LISTS[] = { "any?id=7", "octet", "none.txt", "203", "star", "master" };
   static char ans[40 << 20];
@@ -468,6 +583,7 @@ int main(void) {
           ask(local, "bytes=0-9", ans, sizeof ans) == 206 && strstr(ans, "\r\n\r\n#EXTM3U\n#E") && !strstr(ans, "/u/"));
   cookies(sp);
   odd(sp);
+  lines();
   printf(fails ? "%d FAILED\n" : "all passed\n", fails);
   return fails ? 1 : 0;
 }

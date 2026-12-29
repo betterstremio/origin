@@ -135,6 +135,12 @@ static int all_of_it(const Conn *c) {
 }
 static void on_hdr(const char *line, void *ud) {
   Conn *c = ud;
+  if (!line) { /* asked again from the start: its redirects too */
+    snprintf(c->base, sizeof c->base, "%s", c->e->url);
+    c->status = 0;
+    c->hl = 0;
+    return;
+  }
   if (c->sent || c->pl)
     return;
   int code;
@@ -275,6 +281,7 @@ static void pl_send(Conn *c) { /* the playlist, whole, its addresses local */
     pl_flush(c);
     return;
   }
+  net_jar_keep(c->e->jar);
   char head[3072];
   c->status = 200; /* (a 206 of the whole is said as the whole: its length changed, and so would its range) */
   int k = head_make(c, head, sizeof head, (long long)n);
@@ -1437,9 +1444,9 @@ static void *serve(void *a) {
       hls_resolve("", e.url, c.base, sizeof c.base);
       snprintf(e.url, sizeof e.url, "%s", c.base); /* (its blanks written as %20) */
       int st = net_pipe_jar(e.url, hdrs, c.head, on_hdr, on_body, &c, 60, e.jar);
-      net_jar_unref(e.jar);
       if (c.pl && !c.failed && (st == 200 || st == 203 || st == 206))
         pl_send(&c); /* (one cut short is not sent: the player asks again) */
+      net_jar_unref(e.jar);
       free(c.body);
       if (!c.sent) {
         char b[128];
@@ -1584,6 +1591,8 @@ int hproxy_url(const char *url, const char *req, const char *resp, char *out, si
     e = &ents[entAt];
     entAt = (entAt + 1) % NENT;
     e->id = nextId++;
+    for (int i = 0; i < NENT; i++)
+      net_jar_rest(ents[i].jar); /* (many a provider allows one connection, whichever of its streams it is for) */
     net_jar_unref(e->jar); /* (the stream it had is the one before eight others) */
     e->jar = NULL;
     snprintf(e->url, sizeof e->url, "%s", url);
