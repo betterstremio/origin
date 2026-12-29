@@ -16,6 +16,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <unistd.h>
 
 static int fails;
@@ -34,6 +35,13 @@ static long long made = 100;
 static Stream offered[60];
 static int noffered, noNetwork, leaves, jobRuns;
 static StreamsMissed missed;
+static double freeGb = 50;
+int statvfs(const char *path, struct statvfs *fs) { /* (named made_up_disk: run.sh) */
+  memset(fs, 0, sizeof *fs);
+  fs->f_frsize = 1000;
+  fs->f_bavail = freeGb * 1e6;
+  return 0;
+}
 int form_touch(void) {
   return 1;
 }
@@ -154,6 +162,7 @@ unsigned sb_streams(const char *type, const char *vid, StreamPartCb part, Stream
 /* ---- the server: a Matroska file of SIZE bytes, with ranges and an ETag; it stops after "cut" bytes when set, once
    when "cutOnce" is. A link with "dead" in it is gone, one with "expired" refused ---- */
 enum { SIZE = 200000 };
+static int slow; /* milliseconds for each 1000 bytes */
 static int cut, cutOnce, lastFrom, busy, hits, begins;
 static const char *etag = "\"v1\"", *modified = "", *magicBytes;
 static int magicAt188;
@@ -203,6 +212,8 @@ int net_pipe_sync(const char *url, const char *headers, int head, NetHdrSink hs,
   }
   while (from < SIZE) {
     unsigned char b[1000];
+    if (slow)
+      SDL_Delay(slow);
     if (cut && sent >= cut) {
       cut = cutOnce ? 0 : cut;
       return 0;
@@ -713,6 +724,79 @@ int main(int argc, char **argv) {
   rmdir(p);
   downloads_retry(downloads_at(4)->key);
   CHECK(settle(4) == DL_READY, "it goes on once the list can be saved");
+  downloads_shutdown();
+
+  /* the profile changes under way: the transfer goes on, the addons of the other one are not asked for the rest */
+  write_index("{\"items\":[],\"next\":200}");
+  profile = 0, nprofiles = 0;
+  Download one = item("tt50", "tt50", "One", -1, 0), two = item("tt51", "tt51", "Two", -1, 0);
+  Stream first = src("A 1080p", "https://x/one.mkv"), hand = src("Hand 1080p", "https://x/hand.mkv");
+  slow = 3;
+  downloads_add(&one, &first, 0);
+  downloads_add(&two, NULL, 0);
+  int k1b = downloads_at(0)->key, k2b = downloads_at(1)->key;
+  for (int i = 0; i < 200 && downloads_get(k1b)->state != DL_RUNNING; i++)
+    downloads_pump(), SDL_Delay(5);
+  nprofiles = 2, profiles[0] = 1, profiles[1] = 2, profile = 2, sourceAsks = 0;
+  for (int i = 0; i < 300; i++)
+    downloads_pump(), SDL_Delay(5);
+  CHECK(downloads_count() == 0 && !sourceAsks, "another profile sees nothing of it and asks nobody");
+  profile = 1;
+  downloads_pump();
+  CHECK(downloads_get(k1b)->state == DL_READY && whole(k1b), "what had its link is whole");
+
+  /* a source chosen for one that waits is the one that is fetched */
+  noffered = 1, offered[0] = src("B 1080p", "https://x/own.mkv");
+  downloads_pause(k2b);
+  while (downloads_busy())
+    downloads_pump(), SDL_Delay(5);
+  slow = 0;
+  CHECK(downloads_add(&two, &hand, 0) == DL_ADD_OK && settle(1) == DL_READY && !strcmp(lastUrl, "https://x/hand.mkv"),
+        "the chosen source, not the queue's own");
+  CHECK(downloads_add(&two, &first, 0) == DL_ADD_EXISTS, "what is there already stays");
+  /* and the failures of the one before are not its own */
+  Download frail = item("tt53", "tt53", "Frail", -1, 0);
+  int tries[2], fk = 0;
+  for (int i = 0; i < 2; i++) {
+    cut = 1000, cutOnce = 0, hits = 0;
+    if (!i) {
+      downloads_add(&frail, &first, 0);
+      fk = downloads_at(downloads_count() - 1)->key;
+      while (downloads_get(fk)->state <= DL_RUNNING)
+        spin(10);
+      tries[0] = hits;
+      downloads_remove(fk);
+      downloads_pump();
+      downloads_add(&frail, &first, 0);
+      fk = downloads_at(downloads_count() - 1)->key;
+      while (hits < tries[0] * 2 - 1 || downloads_get(fk)->state != DL_QUEUED)
+        spin(10);
+      continue;
+    }
+    CHECK(downloads_add(&frail, &hand, 0) == DL_ADD_OK, "one that waits after its last failures takes another source");
+    while (downloads_get(fk)->state <= DL_RUNNING)
+      spin(10);
+    tries[1] = hits;
+  }
+  CHECK(tries[0] > 2 && tries[1] == tries[0], "which has as many tries as any");
+  downloads_remove(fk);
+  downloads_pump();
+  cut = 0;
+
+  /* no room, then room */
+  Download big = item("tt52", "tt52", "Big", -1, 0);
+  freeGb = 0.01;
+  downloads_add(&big, &first, 0);
+  CHECK(settle(2) == DL_NO_SPACE, "no room is told");
+  SDL_Delay(1000);
+  downloads_pump();
+  SDL_Delay(1000);
+  downloads_pump();
+  CHECK(downloads_at(2)->state == DL_NO_SPACE, "and stays so while there is none");
+  freeGb = 50;
+  SDL_Delay(1000);
+  downloads_pump();
+  CHECK(settle(2) == DL_READY, "once there is room it goes on by itself");
   downloads_shutdown();
   if (!fails)
     printf("downloads: ok\n");

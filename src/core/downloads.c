@@ -46,6 +46,7 @@ typedef struct {
   double size; /* of the chosen source, as its addon says (0: not said) */
   int exact, maxRes, refreshed;
   Stream *source; /* URLs and request headers stay in memory */
+  long long room; /* the free bytes when there was no room for it (0: not looked at yet) */
   char bad[16][SHORT]; /* the links and files that failed, for an entry that chooses its own source */
   int nbad, drops, asks; /* attempts that brought nothing, and questions without an answer, one after the other */
   int offline; /* waits in a row for the internet (link_told) */
@@ -118,6 +119,22 @@ static int owner_key(char *out, size_t cap) {
 static int visible(const Entry *e) {
   char owner[256];
   return owner_key(owner, sizeof owner) && !strcmp(owner, e->owner);
+}
+
+/* a transfer that has its link needs nothing of the profile in use: it goes on when only that changed (a child takes
+   the tablet for the evening). Its addons are asked by its own profile only */
+static int goes_on(const Entry *e) {
+  char own[256];
+  const char *id = sb_user_id();
+  if (visible(e))
+    return 1;
+  if (!sb_signed_in() || (!e->source && e->item.state != DL_RUNNING))
+    return 0;
+  if (!*id)
+    id = sb_user_email();
+  snprintf(own, sizeof own, "%s:%s", acct_is_nuvio() ? "nuvio" : "stremio", id);
+  size_t n = strcspn(own, "#");
+  return *id && !strncmp(e->owner, own, n) && (!e->owner[n] || e->owner[n] == '#');
 }
 
 static Entry *find(int key) {
@@ -426,12 +443,18 @@ int downloads_add(const Download *item, const Stream *source, int maxResolution)
       e->item.episode = item->episode;
       dirty = 1;
     }
-    if (!source || e->item.key == active ||
-        (e->item.state != DL_FAILED && e->item.state != DL_UNAVAILABLE && e->item.state != DL_NO_SPACE &&
-         e->item.state != DL_NO_ANSWER))
+    char link[sizeof e->link];
+    if (source)
+      link_digest(source, link);
+    /* (one that waits takes the source that is chosen now) */
+    if (!source || e->item.state == DL_FINDING || e->item.state == DL_RUNNING || e->item.state == DL_READY ||
+        e->item.state == DL_REMOVING || (e->item.state == DL_QUEUED && e->exact && !strcmp(e->link, link)))
       return DL_ADD_EXISTS;
     if (!select_source(e, source))
       return DL_ADD_FAILED;
+    start_over(e);
+    e->offline = 0;
+    dirty = 1;
     downloads_retry(e->item.key);
     return DL_ADD_OK;
   }
@@ -1240,9 +1263,29 @@ static void worker_update(Entry *e) {
   dirty = 1;
 }
 
+/* room was made: what stopped for the lack of it goes on */
+static void look_for_room(void) {
+  struct statvfs fs;
+  if (statvfs(directory, &fs))
+    return;
+  long long now = (long long)fs.f_bavail * (long long)fs.f_frsize;
+  for (int i = 0; i < count; i++) {
+    Entry *e = &entries[i];
+    if (e->item.state != DL_NO_SPACE)
+      e->room = 0;
+    else if (!e->room || now < e->room)
+      e->room = now > 0 ? now : 1;
+    else if (now > e->room + 100000000 && check_space(e->item.total - e->item.bytes)) {
+      e->room = 0;
+      e->item.state = DL_QUEUED;
+      dirty = 1;
+    }
+  }
+}
+
 static int pending(void) {
   for (int i = 0; i < count; i++)
-    if (entries[i].item.state <= DL_RUNNING && visible(&entries[i]))
+    if (entries[i].item.state <= DL_RUNNING && goes_on(&entries[i]))
       return 1;
   return 0;
 }
@@ -1264,8 +1307,10 @@ void downloads_pump(void) {
     saveOk = !dirty;
   }
   int check = !netChecked || now - netChecked >= 1000;
-  if (check)
+  if (check) {
     drop_lost_profiles();
+    look_for_room();
+  }
   Entry *e = find(active);
   if (check) {
     netChecked = now ? now : 1;
@@ -1290,7 +1335,7 @@ void downloads_pump(void) {
     background = plat_download_status(progress, !app_away());
   }
   allowed = connected && (!app_away() || background);
-  if (e && (!allowed || !visible(e)) && (e->item.state == DL_FINDING || e->item.state == DL_RUNNING)) {
+  if (e && (!allowed || !goes_on(e)) && (e->item.state == DL_FINDING || e->item.state == DL_RUNNING)) {
     stop_active(e);
     e->item.state = DL_QUEUED;
     dirty = 1;
@@ -1301,7 +1346,7 @@ void downloads_pump(void) {
     return;
   for (int i = 0; i < count; i++) {
     e = &entries[i];
-    if (e->item.state != DL_QUEUED || !visible(e) || now - e->waitFrom < e->wait ||
+    if (e->item.state != DL_QUEUED || !goes_on(e) || now - e->waitFrom < e->wait ||
         (!e->source && now - askFrom < askWait))
       continue;
     e->wait = 0;
