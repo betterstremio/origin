@@ -4387,6 +4387,8 @@ static void card_wide(Board *b, const Row *r, const Item *it, const CardPrep *cp
   float fc = crop ? img_shaped_focal(cu, (int)cw, (int)ch, CARD_R, 3) : -1; /* (the same from either: 64 columns) */
   int fw = r->wide ? (int)cw : (int)CARD_OPEN_W;
   GLuint bt = img_get_shaped(bu, fw, (int)ch, CARD_R, 1);
+  if (r->wide && !bt && it->poster[0] && img_shaped_failed(bu, fw, (int)ch, CARD_R, 1))
+    bt = img_get_shaped(sb_poster_of(it, bu, sizeof bu), fw, (int)ch, CARD_R, 1); /* (as the card without the focus) */
   if (ph_hold())
     bt = 0;
   float fade = bt ? gfx_tex_fade(bt) : 0;

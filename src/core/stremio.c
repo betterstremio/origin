@@ -1416,15 +1416,24 @@ static int meta_is_anime(const cJSON *m) {
 static const char *video_shape(int kind) {
   return kind == VID_VIDEO ? "landscape" : kind == VID_CHANNEL ? "square" : "poster";
 }
+/* a picture's address, or "" for what is none ("N/A", "null", "/poster.jpg"): the app's own choice then takes its place
+ */
+static const char *pic_addr(const cJSON *m, const char *key) {
+  const char *u = js_str(m, key, "");
+  const char *a = u + strspn(u, " \t\r\n"), *dot = strchr(a, '.'), *slash = strchr(a, '/');
+  return strchr(a, ':') || !strncmp(a, "//", 2) || (dot && slash && a < dot && dot < slash) /* (a host, no "http://") */
+             ? u
+             : "";
+}
 void sb_fill_item(Item *it, const cJSON *m, const char *type) {
   memset(it, 0, sizeof *it);
   copy_str(it->id, sizeof it->id, js_str(m, "id", js_str(m, "_id", "")));
   copy_str(it->type, sizeof it->type, js_str(m, "type", type ? type : ""));
   it->anime = lib_id_is_anime(it->type, it->id) || meta_is_anime(m);
   copy_str(it->name, sizeof it->name, js_str(m, "name", ""));
-  copy_str(it->poster, sizeof it->poster, js_str(m, "poster", ""));
-  copy_str(it->background, sizeof it->background, js_str(m, "background", ""));
-  copy_str(it->logo, sizeof it->logo, js_str(m, "logo", ""));
+  copy_str(it->poster, sizeof it->poster, pic_addr(m, "poster"));
+  copy_str(it->background, sizeof it->background, pic_addr(m, "background"));
+  copy_str(it->logo, sizeof it->logo, pic_addr(m, "logo"));
   copy_str(it->description, sizeof it->description, js_str(m, "description", ""));
   const char *ml = js_str(m, "metaLine", NULL);
   it->video = vid_kind(it->type, it->id, js_str(m, "posterShape", NULL));
@@ -2627,9 +2636,9 @@ static void item_from_lib(Item *out, const cJSON *l) {
   copy_str(out->id, sizeof out->id, js_str(l, "_id", ""));
   copy_str(out->type, sizeof out->type, js_str(l, "type", "movie"));
   copy_str(out->name, sizeof out->name, js_str(l, "name", ""));
-  copy_str(out->poster, sizeof out->poster, js_str(l, "poster", ""));
-  copy_str(out->background, sizeof out->background, js_str(l, "background", ""));
-  copy_str(out->logo, sizeof out->logo, js_str(l, "logo", ""));
+  copy_str(out->poster, sizeof out->poster, pic_addr(l, "poster"));
+  copy_str(out->background, sizeof out->background, pic_addr(l, "background"));
+  copy_str(out->logo, sizeof out->logo, pic_addr(l, "logo"));
   out->video = vid_kind(out->type, out->id, js_str(l, "posterShape", NULL));
   const char *vid = js_str(s, "video_id", "");
   copy_str(out->videoId, sizeof out->videoId, *vid ? vid : out->id);

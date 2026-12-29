@@ -546,6 +546,7 @@ static void card_art(const char *src, float x, float y, float w, float h, float 
     tex = img_get_shaped(src, (int)w, (int)h, r, fit);
   if (!src || !*src) {
     ph_surface(x, y, w, h, r);
+    *shown = -1; /* (its name in the picture's place) */
     fill_art(1); /* (nothing to wait for) */
     return;
   }
@@ -719,10 +720,14 @@ static int card_body(const Item *it, const CardPrep *cp, float x, float y, float
     char pu[512];
     card_art(sb_poster_of(it, pu, sizeof pu), x, y, w, h, CARD_R, card_fit(it, 0), loadArt, &shown);
   }
+  if (shown < 0 && wide && !cp->crop && !card_is_channel(it) && it->poster[0]) { /* nor for Continue Watching's */
+    char pu[512];
+    card_art(sb_poster_of(it, pu, sizeof pu), x, y, w, h, CARD_R, 1, loadArt, &shown);
+  }
   char tag[CARD_TAG];
   int ep = card_ep_tag(it, tag, sizeof tag);
   gfx_clip_push(x, y, w, h);
-  if (shown < 0)
+  if (shown < 0 && !wide && !label) /* (those have it at the foot) */
     text_draw_wrapped(it->name[0] ? it->name : it->id, app_rtl() ? x + w - 16 : x + 16, y + (ep ? 64 : 16), w - 32, 6,
                       28, 400, WHITE_A(230), 0, ALIGN_START, 28 * 1.3f); /* the title shows only when the art failed */
   if (label && !wide) {

@@ -581,7 +581,7 @@ static void row_draw(Ph *p, int ri, const BoardRow *r, float y) {
     if (r->ntiles) {
       const ColFolder *f = &r->tiles[i];
       phone_art(f->cover, px, cy, cw, ch, PH_R);
-      if (!f->hideTitle || !f->cover[0])
+      if (!f->hideTitle || phone_art_missing(f->cover, cw, ch, PH_R, 1))
         text_draw(f->title, px + cw / 2, cy + ch / 2 - 10, PH_TX_BODY, 700, PH_TXT, 0, cw - 12, ALIGN_CENTER);
     } else if (i < r->n) {
       if (r->wide)
