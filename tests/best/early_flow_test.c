@@ -153,6 +153,61 @@ static int prefer_episode(const Stream *s) {
   return strstr(s->title, "Same release") != NULL;
 }
 
+/* an addon's message in place of streams is never played: with nothing else, its words are said over the list */
+static void message_flow(void) {
+  static const char *const N[] = { "[\xe2\x9d\x8c] Realdebrid", "[RD\xf0\x9f\x94\x84] Comet Sync",
+                                   "Easynews++ Auth Error" };
+  for (int first = 0; first < 2; first++)
+    for (int i = 0; i < 3; i++)
+      for (int real = 0; real < 2; real++) {
+        start("100");
+        F.first = first;
+        StreamGroup g = { 0 };
+        g.items = calloc(1, sizeof *g.items);
+        assert(g.items);
+        g.n = 1;
+        snprintf(g.items->addon, sizeof g.items->addon, "An addon");
+        snprintf(g.items->name, sizeof g.items->name, "%s", N[i]);
+        snprintf(g.items->title, sizeof g.items->title, "Invalid API key.\nSet it up again");
+        snprintf(g.items->url, sizeof g.items->url, "https://example.test/configure");
+        on_part(&g, 0, (void *)(uintptr_t)1);
+        if (real)
+          offer_as("Movie 1080p WEB-DL 4 GB", 1);
+        on_done(1 + real, (void *)(uintptr_t)1);
+        if (real)
+          assert(calls == 1 && strstr(lastTitle, "Movie"));
+        else
+          assert(!calls && !nothing && listed == 1 && !strcmp(lastSum, "An addon: Invalid API key."));
+      }
+  /* beside a film that does not suit this TV, it is not the reason */
+  start("100");
+  offer_as("Movie CAM 1080p", 1);
+  StreamGroup g = { 0 };
+  g.items = calloc(1, sizeof *g.items);
+  assert(g.items);
+  g.n = 1;
+  snprintf(g.items->name, sizeof g.items->name, "%s", N[0]);
+  snprintf(g.items->url, sizeof g.items->url, "https://example.test/configure");
+  on_part(&g, 0, (void *)(uintptr_t)1);
+  on_done(2, (void *)(uintptr_t)1);
+  assert(!calls && !listed && nothing == 1);
+  Stream s;
+  memset(&s, 0, sizeof s);
+  snprintf(s.url, sizeof s.url, "https://example.test/configure");
+  snprintf(s.name, sizeof s.name, "Easynews++ Auth Error");
+  assert(best_is_message(&s) && !best_rate(&s, &caps, 100, 100, NULL)); /* (nor is it the list's best fit) */
+  /* a film that is not ready, one with its size, and a title with the word are no messages */
+  snprintf(s.url, sizeof s.url, "https://example.test/a");
+  snprintf(s.name, sizeof s.name, "[RD\xe2\x9d\x8c] An addon 1080p");
+  assert(!best_is_message(&s));
+  snprintf(s.name, sizeof s.name, "[RD\xe2\x9d\x8c] An addon");
+  snprintf(s.title, sizeof s.title, "Film 2 GB");
+  assert(!best_is_message(&s));
+  snprintf(s.name, sizeof s.name, "An addon");
+  snprintf(s.title, sizeof s.title, "Human Error");
+  assert(!best_is_message(&s));
+}
+
 static void next_episode_flow(void) {
   start("100");
   F.prefer = prefer_episode;
@@ -363,6 +418,7 @@ static void addon_priority_flow(void) {
 
 int main(void) {
   addon_priority_flow();
+  message_flow();
   next_episode_flow();
   next_source_flow();
   start("0");

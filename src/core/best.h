@@ -61,6 +61,7 @@ typedef struct {
   double sc, need, cap;
   int mute, res, weak, sized, tier, rank, place, noPicture;
   char sum[192];
+  int said; /* (with no stream chosen) sum is what an addon says in place of one */
 } BestRate; /* mute: its text names only DTS / TrueHD and this TV can't decode it; res: the resolution read from its
                text (0 none); weak: it plays, but on a stand-in (the sound is another track), or not at all (AV1, or
                Dolby Vision with no HDR fallback, on a TV lacking it); sized: its size is known (Stream.size, else its
@@ -70,6 +71,9 @@ typedef struct {
                has none; noPicture: AV1 on a device that cannot play it */
 /* 0 = the stream is left out (a cam, an uncached debrid file, a thin swarm, above the panel) */
 int best_rate(const Stream *s, const TvCaps *c, double mbps, double durMin, BestRate *out);
+/* the entry is an addon's message and no film (a wrong key, a search still running): "[❌] Realdebrid", "Easynews++
+   Auth Error". Never played by itself */
+int best_is_message(const Stream *s);
 StreamCache best_stream_cache_label(const char *name, const char *description);
 /* the pick among n streams: the panel's own resolution first, then lower ones, each only among streams the line
    carries, and in each the ones whose sound plays here before the DTS / TrueHD-only ones; NULL when nothing is left. c

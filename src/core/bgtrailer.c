@@ -263,7 +263,7 @@ static void on_meta(cJSON *m, void *ud) {
 }
 /* a link's worth for a preview: -1 unusable; else higher is better (720p SDR, cached, small) */
 static int clip_score(const Stream *s) {
-  if (sb_stream_is_limit(s))
+  if (sb_stream_is_limit(s) || best_is_message(s))
     return -1; /* (its link plays the message) */
   if (s->p2p || strncmp(s->url, "http", 4) || s->hdrs[0] || s->ext[0])
     return -1;

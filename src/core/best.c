@@ -945,7 +945,28 @@ const char *best_source_of(const char *label) {
   static const char *const N[] = { "", "HDTV", "WEB", "Blu-ray", "REMUX" };
   return N[quality_rank(t)];
 }
+int best_is_message(const Stream *s) {
+  static const char *const SIGN[] = { "\xe2\x9d\x8c", "\xf0\x9f\x9a\xab", "\xe2\x9a\xa0", "\xf0\x9f\x94\x84" };
+  char l[sizeof s->name];
+  if (s->size > 0 || s->filename[0] || is_p2p(s))
+    return 0;
+  lower(s->name, l, sizeof l);
+  int is = has_word(l, "error");
+  char *open = strchr(l, '['), *end = open ? strchr(open, ']') : NULL;
+  if (end) {
+    *end = 0;
+    for (size_t i = 0; i < sizeof SIGN / sizeof *SIGN && !is; i++) /* (a cross, no entry, a warning, turning arrows) */
+      is = strstr(open, SIGN[i]) != NULL;
+  }
+  if (!is)
+    return 0;
+  char t[2048];
+  best_stream_info(s, t, sizeof t);
+  return !*best_res_of(t) && size_mb(t) <= 0; /* ("[RD❌] Some addon 1080p" is a film that is not ready) */
+}
 static int rate(const Stream *s, const TvCaps *c, double mbps, double dur, BestRate *o, int *resOut) {
+  if (best_is_message(s))
+    return 0;
   char t[2048], l[2048];
   best_stream_info(s, t, sizeof t);
   lower(t, l, sizeof l);
@@ -2389,6 +2410,8 @@ static struct {
   BestLangs langs; /* the languages of this choice, fixed when it starts */
   BestOrder ord; /* the ranking order of this choice, fixed when it starts (the setting may change meanwhile) */
   int hasLang; /* a rated stream names the wanted language (tier 0, or 1 with a second language) */
+  int films; /* a stream that is no message came too */
+  char said[192]; /* what the first addon with a message in place of streams says */
   int noLangList; /* autoBestNoLang "list": no stream in the wanted language is not played, the list is shown */
   int *place, placeCap; /* each stream of all: its addon's place in the viewer's addon order */
   int at[ADDONS_MAX], nAt; /* that place of each addon asked, by the index its answer comes with */
@@ -2475,8 +2498,17 @@ static int was_passed(const Stream *s) {
       return 1;
   return 0;
 }
+/* what it says, in one line: "Comet: Invalid API key" */
+static void message_line(const Stream *s, char *out, size_t cap) {
+  const char *say = s->title[strspn(s->title, " \r\n")] ? s->title + strspn(s->title, " \r\n") : s->name;
+  int n = (int)strcspn(say, "\r\n");
+  if (n > 120)
+    for (n = 120; n > 0 && ((unsigned char)say[n] & 0xc0) == 0x80;)
+      n--; /* (a letter is not cut in two) */
+  snprintf(out, cap, "%.60s%s%.*s", s->addon, s->addon[0] ? ": " : "", n, say);
+}
 static int first_usable_and_fresh(const Stream *s) {
-  if (sb_stream_is_limit(s) || was_skipped(s) || was_passed(s))
+  if (best_is_message(s) || sb_stream_is_limit(s) || was_skipped(s) || was_passed(s))
     return 0;
   if (stype_no_p2p(&F.ord) && is_p2p(s))
     return 0; /* Stream type "never P2P": a P2P stream is never played automatically (the list still has it) */
@@ -2619,10 +2651,15 @@ static void decide(int force) {
     F.fin = 1;
     BestDoneCb cb = F.cb;
     void *ud = F.ud;
-    fprintf(stderr, "[best] nothing suits this TV (%d streams)\n", F.n);
+    BestRate none;
+    memset(&none, 0, sizeof none);
+    none.said = !F.films && F.said[0]; /* (beside films that do not suit it is not the reason) */
+    if (none.said)
+      snprintf(none.sum, sizeof none.sum, "%s", F.said);
+    fprintf(stderr, "[best] %s (%d streams)\n", none.said ? "only an addon's message" : "nothing suits this TV", F.n);
     flow_end();
     if (cb)
-      cb(NULL, NULL, ud);
+      cb(NULL, none.said ? &none : NULL, ud);
     return;
   }
   /* No stream names the wanted language and the user would rather choose (autoBestNoLang "list"): nothing is played.
@@ -2682,6 +2719,11 @@ static int place_of(int gi) {
 static void on_part(StreamGroup *g, int gi, void *ud) {
   if (F.on && !F.fin && (unsigned)(uintptr_t)ud == F.tok) {
     g->n = best_hide_filter(g->items, g->n, NULL); /* a source in another audio language is never a candidate */
+    for (int i = 0; i < g->n && !(F.films && F.said[0]); i++)
+      if (!best_is_message(&g->items[i]))
+        F.films = 1;
+      else if (!F.said[0])
+        message_line(&g->items[i], F.said, sizeof F.said);
     if (F.prefer)
       for (int i = 0; i < g->n; i++) {
         const Stream *s = &g->items[i];
