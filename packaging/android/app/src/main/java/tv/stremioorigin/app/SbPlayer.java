@@ -534,7 +534,8 @@ public final class SbPlayer {
             // the place the film is resumed at goes in with the media item: the first request already asks for it (progressive: a
             // range, HLS / DASH: the segment there), so the picture comes up at the place and nothing is seeked afterwards
             startMs = startSec > 0 && startSec <= 7 * 86400.0 ? (long) (startSec * 1000) : 0;
-            player.setMediaItem(mb.build(), startMs > 0 ? startMs : C.TIME_UNSET);
+            // (a film from a list that is still being made begins at its first piece; a live one, startSec < 0, near its newest)
+            player.setMediaItem(mb.build(), startMs > 0 ? startMs : startSec < 0 ? C.TIME_UNSET : 0);
             // a fade left from the last video (a preview's sound coming up or going, frozen while the app was away) must
             // not carry on over this one: it held a film silent for seconds
             if (volAnim != null) { volAnim.cancel(); volAnim = null; }

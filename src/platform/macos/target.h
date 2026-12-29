@@ -1,6 +1,7 @@
 /* What the macOS package has and how it behaves. The shared code reads these instead of asking which OS it is on;
    tools/build.sh includes this file in every source file. Apple Silicon or Intel, macOS 11 or later. */
 #ifndef SB_TARGET_H
+#define SB_FROM_START 1 /* video_from_start (core/video.h) */
 #define SB_TARGET_H
 #define SB_GAMEPAD 1
 #if defined(__x86_64__)

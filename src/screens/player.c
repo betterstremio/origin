@@ -686,10 +686,14 @@ static int aud_delay(void) {
   return ms < -AUD_DELAY_MAX ? -AUD_DELAY_MAX : ms > AUD_DELAY_MAX ? AUD_DELAY_MAX : ms;
 }
 #endif
+static int live_channel(void);
 /* the film's loads read ahead as Settings > Playback > Buffer ahead says (a desktop's player; #44); a trailer the
    standard way */
 static void pl_buffer(void) {
   video_buffer_ahead(P.isTrailer ? 0 : atoi(store_get("bufferAhead", "0")));
+#if SB_FROM_START
+  video_from_start(!live_channel() && (!strcmp(P.type, "movie") || !strcmp(P.type, "series")));
+#endif
 #if SB_AUDIO_DELAY
   video_set_audio_delay(aud_delay());
 #endif

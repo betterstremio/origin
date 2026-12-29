@@ -1,6 +1,7 @@
 /* What the Windows package has and how it behaves. The shared code reads these instead of asking which OS it is on;
    tools/build.sh includes this file in every source file (after compat/compat.h, which fills in the POSIX calls). */
 #ifndef SB_TARGET_H
+#define SB_FROM_START 1 /* video_from_start (core/video.h) */
 #define SB_TARGET_H
 #define SB_NATIVE_TEXT_FIRST 1
 #define SB_TEXT_SELECTION_ACK 1

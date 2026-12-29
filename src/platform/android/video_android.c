@@ -169,7 +169,14 @@ static void call_v(jmethodID m, const char *n) {
   clear_exc(e, n);
 }
 static int requestedLoadId;
+static int fromStart; /* video_from_start */
+void video_from_start(int yes) {
+  fromStart = yes;
+}
+/* startSec: below 0 the player chooses where to begin (a live list: near its newest piece) */
 static void load_at(const char *url, double startSec) {
+  if (startSec <= 0)
+    startSec = fromStart ? 0 : -1;
   JNIEnv *e = env();
   if (!cls || !e)
     return;
@@ -192,7 +199,7 @@ static void load_at(const char *url, double startSec) {
   seenGen = ~0u;
   if (pauseWanted)
     call_v(mPause, "pause"); /* the Java load is asynchronous; preserve a pause that arrived during it */
-  fprintf(stderr, "[video] load at %.0f s\n", startSec);
+  fprintf(stderr, "[video] load at %.0f s\n", startSec > 0 ? startSec : 0);
 }
 void video_buffer_ahead(int secs) { /* (this player buffers on its own) */
   (void)secs;

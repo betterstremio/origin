@@ -3,6 +3,7 @@
    user's own Apple ID): no App Store build and no way for an app to install itself, so an update is handed to AltStore or
    SideStore, or opened in the browser. iOS 15 or later. */
 #ifndef SB_TARGET_H
+#define SB_FROM_START 1 /* video_from_start (core/video.h) */
 #define SB_TARGET_H
 #define SB_APPLE_MEM_WARNING 1
 #define SB_PKG_KIND "_ios.ipa"
