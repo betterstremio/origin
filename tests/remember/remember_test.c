@@ -53,7 +53,8 @@ const char *T1(const char *en, const char *k, const char *v) {
   return en;
 }
 const TvCaps *best_caps(void) {
-  return NULL;
+  static const TvCaps tv = { .maxRes = 2160 };
+  return &tv;
 }
 double best_net_mbps(void) {
   return 0;
@@ -129,6 +130,18 @@ int main(void) {
   assert(is("tt3", "tt3:1:1", "p2p://0123456789012345678901234567890123456789/0", 1));
   assert(is("tt3", "*", "p2p://0123456789012345678901234567890123456789/0", 1));
   best_set_order(NULL);
+
+  /* so is one with few seeds, which autoplay leaves out */
+  memset(&s, 0, sizeof s);
+  snprintf(s.url, sizeof s.url, "%s", "p2p://0123456789012345678901234567890123456789/1");
+  snprintf(s.addon, sizeof s.addon, "%s", "Addon");
+  snprintf(s.title, sizeof s.title, "%s", "Film 1080p \xf0\x9f\x91\xa4 3");
+  s.p2p = s.picked = 1;
+  sb_remember_stream("tt4", "tt4", &s);
+  assert(is("tt4", "tt4", "p2p://0123456789012345678901234567890123456789/1", 1));
+  s.picked = 0;
+  sb_remember_stream("tt4", "tt4", &s);
+  assert(!sb_resume_stream("tt4", "tt4", &s));
 
   play("tt2", "tt2:1:5", "http://show/picked2", 1);
   assert(is("tt2", "*", "http://show/picked2", 1));
