@@ -391,6 +391,8 @@ static struct {
   /* webOS, the TV's own player reading the link: viaApp the stream was loaded once through the app's own connection;
      nl the wait for a first picture; nlGaveUp the wait ended the stream */
   int viaApp, nlGaveUp;
+  char src[SB_URL_MAX]; /* the link itself, when url is the app's local address for it (own_connection_first): what the
+                           app reads of the file for itself goes there straight */
   LoadWatch nl;
   double lastPos;
   int isTrailer, isHls, liveCh;
@@ -701,6 +703,25 @@ static void pl_load(const char *u) {
   pl_buffer();
   video_load(u);
 }
+static MkvSession *mkv; /* the subtitle reader of the stream playing (outside P: P starts over per source) */
+static void reader_close(void) {
+  if (!mkv)
+    return;
+  hproxy_tap(NULL, NULL, NULL);
+  mkv_close(mkv);
+  mkv = NULL;
+}
+/* the film goes to the player through this app (u is its local address): the reader sees it on the way */
+static void reader_taps(const char *u) {
+#if SB_PICTURE_SUBS
+  if (!mkv || !strstr(u, "://127.0.0.1:") || P.isP2p)
+    return;
+  mkv_passed(mkv, 0, 0, NULL, 0);
+  hproxy_tap(u, mkv_passed, mkv);
+#else
+  (void)u;
+#endif
+}
 static void pl_load_timed(const char *u, double d) {
   pl_buffer();
   video_load_timed(u, d);
@@ -723,7 +744,6 @@ static struct {
   double rpUntil, toUntil;
   Mo rpA, rpG, hudA, chipA, toA;
 } GS;
-static MkvSession *mkv; /* the subtitle reader of the stream playing (outside P: P starts over per source) */
 static unsigned p2pTok;
 static void close_player(int goNext, int goSim);
 static void save_progress(int push);
@@ -1163,6 +1183,7 @@ static int own_connection_retry(const char *why) {
   P.viaApp = 1;
   fprintf(stderr, "[player] the TV's player did not open the link (%s): once more through the app's own connection\n",
           why && *why ? log_player_message(why) : "no answer");
+  reader_taps(u);
   /* the place asked and not yet reached, else the last one reached: loaded there the resume's way, so the saved place
      stays guarded (save_progress) until resume_verify sees the TV there */
   double at = P.loadAt > 0 ? P.loadAt : P.lastPos;
@@ -7662,16 +7683,15 @@ static void start_video(void) {
   }
   asssubs_close();
   pgssubs_close();
-  if (mkv) {
-    mkv_close(mkv);
-    mkv = NULL;
-  }
+  reader_close();
   if (!P.isHls && !P.isTrailer && !strncmp(P.url, "http", 4)) {
     int fl;
     double from = resume_sec(&fl); /* (the library's place too: from 0 its first reads were for the film's start) */
     int idx =
         SB_WEBOS && !P.isP2p && hls_conv_available() && (P.r81.armed || (P.dts.deferUntil && from > 0)); /* (#81) */
-    mkv = mkv_open_index(P.url, from, P.isP2p, idx); /* not Matroska: it gives up after one small read */
+    /* not Matroska: it gives up after one small read */
+    mkv = mkv_open_index(P.src[0] ? P.src : P.url, from, P.isP2p, idx);
+    reader_taps(P.url);
   }
   if (!P.downloadKey) {
     load_ext_subs(0);
@@ -7841,10 +7861,7 @@ static void prepare(const char *vid, double startAt, int keepSubs) {
     P.live = 0;
     asssubs_close();
     pgssubs_close();
-    if (mkv) {
-      mkv_close(mkv);
-      mkv = NULL;
-    }
+    reader_close();
     if (P.isP2p || P.resolving)
       p2p_player_closed();
     usenet_player_closed();
@@ -8020,6 +8037,7 @@ static void play_stream(const Stream *s, const char *vid, double startAt) {
   else if (own_connection_first(s->url)) {
     char u[SB_URL_MAX], logHost[160];
     if (hproxy_url(s->url, NULL, NULL, u, sizeof u) && strstr(u, "://127.0.0.1:")) {
+      snprintf(P.src, sizeof P.src, "%s", s->url);
       snprintf(P.url, sizeof P.url, "%s", u);
       fprintf(stderr, "[player] Open streams with the app's connection is on: through %s\n",
               log_url(P.url, logHost, sizeof logHost));
@@ -8769,10 +8787,7 @@ static void finish_close(void) {
   video_unload();
   asssubs_close();
   pgssubs_close();
-  if (mkv) {
-    mkv_close(mkv);
-    mkv = NULL;
-  }
+  reader_close();
 #if defined(__ANDROID__)
   if (!X.on) /* (another app plays the stream: the engine keeps it until that app is done, ext_tick) */
 #endif

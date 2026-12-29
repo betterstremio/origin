@@ -1,8 +1,8 @@
 /* The reader of a Matroska file (core/mkvsubs.c) with a disc's subtitles in it: a film of ten minutes built here, with
    a text track and tracks of pictures stored plain, packed with zlib and with their first bytes left out (as remuxes
-   have them), one that the index does not name (found by reading the film near the playhead), and one packed in a way
-   nobody can read. Which are offered, what shows at a time (after a jump too), and how much of the file is asked for.
-   */
+   have them), one that the index does not name (found by reading the film near the playhead, or as it passes on its way
+   to the player), and one packed in a way nobody can read. Which are offered, what shows at a time (after a jump too),
+   and how much of the file is asked for. */
 #include "core/mkvsubs.h"
 #include "core/net.h"
 #include "core/pgs.h"
@@ -128,7 +128,6 @@ static void str(Buf *o, unsigned id, const char *v) {
 enum { PLAIN = 2, ZLIB, STRIPPED, NOINDEX, ODDPACK, TEXT, NTRACK = TEXT };
 #define DUR 600
 #define STEP 4 /* a picture every 4 s, for 2.5 s */
-static long clEnd[DUR / 2]; /* where the Clusters end */
 #define W 900
 #define H 120
 static unsigned char px[W * H];
@@ -156,6 +155,7 @@ static void clear_set(void) {
 }
 static long trackBytes; /* the plain track's */
 static int bareText;     /* the index does not name the text track either */
+static long clusterAt[DUR / 2]; /* where each Cluster begins in the file */
 static void block(Buf *cl, Buf *cues, long clAt, long clData, int track, int ms, int rel, const unsigned char *d,
                   long n) {
   Buf b = { 0 };
@@ -234,7 +234,7 @@ static void build(int text) { /* 2: a text track the index does not name */
     el(&body, 0x1654AE6B, &t2);
     for (int c = 0; c < DUR / 2; c++) { /* a Cluster holds 2 s */
       Buf cl = { 0 };
-      long at = body.n;
+      long at = clusterAt[c] = body.n;
       num(&cl, 0xE7, (unsigned)c * 2000);
       for (int f = 0; f < 4; f++) {
         block(&cl, &cues, at, 0, 1, c * 2000, f * 500, video, sizeof video);
@@ -250,7 +250,6 @@ static void build(int text) { /* 2: a text track the index does not name */
         }
       }
       el(&body, 0x1F43B675, &cl);
-      clEnd[c] = body.n;
     }
     cuesAt = body.n;
     el(&body, 0x1C53BB6B, &cues);
@@ -258,10 +257,9 @@ static void build(int text) { /* 2: a text track the index does not name */
   film.n = 0;
   str(&eh, 0x4282, "matroska");
   el(&film, 0x1A45DFA3, &eh);
-  long all = body.n;
-  el(&film, 0x18538067, &body);
   for (int c = 0; c < DUR / 2; c++)
-    clEnd[c] += film.n - all;
+    clusterAt[c] += film.n + 12; /* (the Segment's header) */
+  el(&film, 0x18538067, &body);
   free(info.b);
   free(tracks.b);
 }
@@ -458,7 +456,7 @@ static void test_chosen_midway(void) { /* the track is chosen with half a Cluste
   MkvPictureAt at;
   build(2);
   cutN = N;
-  cutAt = clEnd[26 * STEP / 2] - 8; /* (after the picture, in the Cluster's last block) */
+  cutAt = clusterAt[26 * STEP / 2 + 1] - 8; /* (after the picture, in the Cluster's last block) */
   MkvSession *s = cutS = mkv_open("http://t/film.mkv", 101, 0);
   mkv_set_pos(s, 101, 90);
   CHECK(until_ready(s, N) == 1);
@@ -520,6 +518,118 @@ static void test_unindexed(void) { /* a track the index does not name */
   CHECK(until_shows(s, N, 581, &at) == 1 && right(145));
   mkv_close(s);
 }
+/* ---- the film passing on its way to the player ---- */
+static unsigned long long ps = 7;
+static long some(long n) {
+  ps = ps * 6364136223846793005ULL + 1442695040888963407ULL;
+  return (long)((ps >> 33) % (unsigned long long)n);
+}
+static void passes(MkvSession *s, unsigned conn, long from, long to, int over) {
+  if (to > film.n)
+    to = film.n;
+  for (long at = from, n; at < to; at += n) {
+    n = 1 + some(some(4) ? 30000 : 20);
+    if (n > to - at)
+      n = to - at;
+    unsigned char *c = malloc((size_t)n); /* (a piece of its own size: nothing past it may be looked at) */
+    memcpy(c, film.b + at, (size_t)n);
+    mkv_passed(s, conn, at, c, (size_t)n);
+    free(c);
+  }
+  if (over)
+    mkv_passed(s, conn, to, NULL, 0);
+}
+static int soon(MkvSession *s, int n, double t, MkvPictureAt *at) { /* as shows, once the reader has looked */
+  int r = -1;
+  for (int i = 0; i < 100 && r < 0; i++) {
+    r = shows(s, n, t, at);
+    if (r < 0)
+      ms_sleep(10);
+  }
+  return r;
+}
+static long read_since(void) {
+  long b, r;
+  asked(&b, &r);
+  return b;
+}
+static void test_passing(void) {
+  enum { N = NOINDEX - 2 };
+  build(0);
+  MkvSession *s = mkv_open("http://t/film.mkv", 0, 0);
+  MkvPictureAt at;
+  /* the start: the film passes from its first byte, the track is chosen a little later */
+  mkv_passed(s, 0, 0, NULL, 0);
+  passes(s, 1, 0, clusterAt[5] + 1000, 0); /* 10 s */
+  for (int i = 0; i < 300 && mkv_state(s) != MKV_HARVESTING; i++)
+    ms_sleep(10);
+  read_since();
+  mkv_set_pos(s, 0, 3);
+  mkv_select(s, N);
+  CHECK(soon(s, N, 0.7, &at) == 1 && right(0) && at.s == 0.5);
+  CHECK(soon(s, N, 8.7, &at) == 1 && right(2));
+  CHECK(mkv_track_status(s, N) == 1);
+  CHECK(mkv_picture_at(s, N, 12, &at) == 0); /* (not that far yet) */
+  /* on: a picture is there as soon as it has passed, in the middle of its Cluster (12 to 14 s) too */
+  passes(s, 1, clusterAt[5] + 1000, clusterAt[6] + 200000, 0);
+  CHECK(soon(s, N, 12, &at) == 0);
+  passes(s, 1, clusterAt[6] + 200000, clusterAt[30], 0);
+  for (int t = 1; t < 56; t++) {
+    mkv_set_pos(s, t, 6);
+    ms_sleep(20);
+  }
+  CHECK(soon(s, N, 48.6, &at) == 1 && right(12) && soon(s, N, 51.2, &at) == 0);
+  /* paused, all of it held by the player: nothing is read meanwhile */
+  mkv_set_pos(s, 55, 6);
+  ms_sleep(4500);
+  CHECK(read_since() == 0);
+  /* another language, and back: both have passed already (the index names this one, so it is read by it) */
+  mkv_select(s, 0);
+  CHECK(until_ready(s, 0) == 1);
+  mkv_select(s, N);
+  CHECK(soon(s, N, 56.7, &at) == 1 && right(14));
+  read_since();
+  /* a jump: a new request, which begins at a Cluster; the old one breaks off */
+  mkv_set_pos(s, 301, 0);
+  mkv_passed(s, 1, clusterAt[30], NULL, 0);
+  passes(s, 2, clusterAt[150], clusterAt[156], 0);
+  CHECK(soon(s, N, 305, &at) == 1 && right(76) && soon(s, N, 309, &at) == 1 && right(77));
+  CHECK(soon(s, N, 301, &at) == 0); /* (it goes on with the picture before it, which nobody has: none, not another) */
+  /* back a little: known */
+  mkv_set_pos(s, 304.6, 8);
+  CHECK(soon(s, N, 304.7, &at) == 1 && right(76));
+  /* a request that breaks off, and one that goes on right there */
+  passes(s, 2, clusterAt[156], clusterAt[157] + 77777, 1);
+  passes(s, 3, clusterAt[157] + 77777, clusterAt[160] + 5, 0);
+  CHECK(soon(s, N, 317.2, &at) == 1 && right(79));
+  CHECK(read_since() == 0);
+  /* one that goes on elsewhere, in the middle of a Cluster: only what was passed over is read, once the film is near */
+  mkv_passed(s, 3, clusterAt[160] + 5, NULL, 0);
+  passes(s, 4, clusterAt[162] + 100, clusterAt[170], 0);
+  for (int t = 301; t < 314; t++) {
+    mkv_set_pos(s, t, 9);
+    ms_sleep(20);
+  }
+  mkv_set_pos(s, 313, 9);
+  ms_sleep(300);
+  CHECK(read_since() == 0); /* (not yet) */
+  for (int i = 0; i < 800 && mkv_picture_at(s, N, 332, &at) != 1; i++) {
+    mkv_set_pos(s, 319.5, 9);
+    ms_sleep(10);
+  }
+  CHECK(soon(s, N, 320.8, &at) == 1 && right(80) && soon(s, N, 324.8, &at) == 1 && right(81));
+  CHECK(soon(s, N, 332.6, &at) == 1 && right(83));
+  long got = read_since();
+  printf("passing: %ld KB read again for %ld KB passed over\n", got / 1024, (clusterAt[163] - clusterAt[160]) / 1024);
+  CHECK(got <= clusterAt[163] - clusterAt[160] + 1024);
+  mkv_close(s);
+  /* the player stops reading this way: the film is read here again */
+  s = mkv_open("http://t/film.mkv", 100, 0);
+  mkv_passed(s, 0, 0, NULL, 0);
+  mkv_select(s, N);
+  CHECK(until_shows(s, N, 101, &at) == 1 && right(25));
+  mkv_close(s);
+}
 static void test_damaged(void) { /* bytes changed at random: anything may show, nothing may break */
   unsigned long long rs = 3;
   for (int it = 0; it < 60; it++) {
@@ -541,6 +651,10 @@ static void test_damaged(void) { /* bytes changed at random: anything may show, 
     for (int i = 0; i < 12; i++) {
       MkvPictureAt o;
       ms_sleep(5);
+      if (it % 2) { /* (and it passes, from a place of no meaning every third time) */
+        long from = i == 0 ? 0 : i % 3 ? clusterAt[(it * 9 + i % 4 * 31) / 2 % (DUR / 2)] : some(film.n);
+        passes(s, (unsigned)i + 1, from, from + some(1500000), i % 2);
+      }
       mkv_set_pos(s, it * 9 + i % 4 * 31, i % 3 ? 40 : -1);
       if (i == 6)
         mkv_select(s, (it + 1) % 5);
@@ -569,6 +683,8 @@ int main(void) {
   test_tracks();
   test_jump_and_cost();
   test_damaged();
+  test_passing();
+  build(1);
   test_unindexed();
   test_low_buffer();
   test_chosen_midway();

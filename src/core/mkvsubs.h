@@ -7,6 +7,7 @@
    the session's own thread. */
 #ifndef SB_MKVSUBS_H
 #define SB_MKVSUBS_H
+#include <stddef.h>
 #include <stdint.h>
 typedef struct MkvSession MkvSession;
 enum { MKV_STARTING = 0, MKV_HARVESTING = 1, MKV_FALLBACK = -1 };
@@ -94,4 +95,9 @@ int mkv_picture_at(MkvSession *s, int n, double t, MkvPictureAt *out); /* 1; 0 t
 void mkv_picture_delay(MkvSession *s, double d); /* the subtitle delay in seconds: what is read is around the playhead
                                                     less this */
 unsigned char *mkv_picture_block(MkvSession *s, int n, int i, long *len); /* a copy (free it); NULL it is not here */
+/* The film on its way to the player, when it goes through this app (hproxy_tap; session: the MkvSession): the piece at
+   place `at` of the file. conn: a number for each request, whose pieces follow one another; p NULL ends it (conn 0:
+   nothing has come yet, but it will). The pictures of the tracks the index does not name are kept as they pass, so the
+   film is not read a second time for them. Any thread, before mkv_close */
+void mkv_passed(void *session, unsigned conn, long long at, const unsigned char *p, size_t n);
 #endif

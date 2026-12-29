@@ -316,6 +316,40 @@ typedef struct {
   unsigned char objects;
 } PicBlock;
 
+/* ---- the film as it passes (mkv_passed): one request of the player's, and what is kept of it ---- */
+#define PASS_CONNS 4
+#define PASS_HEAD 48 /* the start of an element: its ID and size, and a block's track and time */
+#define PASS_BLOCK_MAX (1024L * 1024)
+#define PASS_KEEP (16L * 1024 * 1024) /* the most kept, as the file has it: every track of pictures, near the playhead */
+#define PASS_BEHIND_S 60.0
+#define PASS_AHEAD_S 300.0
+#define PASS_WAIT_S 4.0 /* the player's next request may be for what is missing: so long it is waited for */
+#define PASS_NEAR_S 3.0 /* what was passed over is read here only when the film is about to come to it */
+typedef struct {
+  unsigned conn; /* 0: none */
+  int open, sync; /* sync: at stands among elements that are followed; 0: a Cluster is looked for */
+  long long at, skip; /* the place of the next byte, and how many are of no interest from there */
+  unsigned char h[PASS_HEAD]; /* the element that begins */
+  int hn;
+  unsigned char *b; /* ...and one that is kept whole: a block of pictures, or the track list (num -1) */
+  long bn, want;
+  int num;
+  long long cl, clEnd, raw; /* the Cluster at at (-1 none): its place, its end, its time (-1 not read yet) */
+  long hdr;
+  int whole, ts; /* whole: which tracks have pictures was known all through it; ts: its last block's time in it */
+  long long from; /* the first Cluster of this request, -1 none yet */
+} Pass;
+typedef struct {
+  int num;
+  long long cl, raw;
+  long rel, n;
+  unsigned char *b;
+} PassBlock;
+typedef struct {
+  long long cl, end, raw;
+  double at; /* when it came */
+} PassCluster;
+
 struct MkvSession {
   char *url;
   int p2p;
@@ -387,6 +421,15 @@ struct MkvSession {
   PicBlock *pb;
   long picBytes;
   int picGot, picBad, picRead; /* blocks read and lost since it was chosen; the first read's size for a picture */
+  /* the film as it passes on its way to the player (under mu) */
+  Pass pass[PASS_CONNS];
+  double passAt; /* when a piece last came, 0 never */
+  int passOff, passKnown; /* passOff: nothing of it is wanted; passKnown: passNum says which tracks have pictures */
+  unsigned char passNum[256];
+  PassBlock *pk;
+  PassCluster *pc;
+  int npk, capPk, npc, capPc;
+  long pkBytes;
 };
 
 static double mono(void) {
@@ -2105,6 +2148,8 @@ static int pic_room(MkvSession *s) {
   s->picCap = cap;
   return 1;
 }
+static void pass_chosen(MkvSession *s);
+static void pass_indexed(MkvSession *s);
 /* num: the track, 0 none (under mu) */
 static void pic_choose(MkvSession *s, int num) {
   if (num == s->picSel)
@@ -2116,6 +2161,7 @@ static void pic_choose(MkvSession *s, int num) {
   s->picBytes = 0;
   s->picGen++;
   s->picSel = s->picN = s->picAt = s->picGot = s->picBad = 0;
+  s->picFrom = s->picTo = -1;
   s->picRead = 4 * PIC_READ_MIN;
   int n = 0, scan = 0;
   for (int k = 0; k < s->info.ntr; k++)
@@ -2134,10 +2180,10 @@ static void pic_choose(MkvSession *s, int num) {
   s->picSel = num;
   s->picN = n;
   if (scan) { /* the Clusters read for other tracks have not been looked through for this one */
-    s->picFrom = s->picTo = -1;
     s->nscanned = 0;
     s->cur.on = 0;
     s->scanEnd = 0;
+    pass_chosen(s);
   }
 }
 /* the chosen track is one the file's index does not name (under mu) */
@@ -2230,9 +2276,11 @@ static void pic_points(MkvSession *s) {
     for (int i = 0; i < s->npic && !has; i++)
       has = s->pic[i].num == t->num;
     t->unindexed = !has;
-    if (t->n == s->wantN)
-      pic_choose(s, t->num);
   }
+  pass_indexed(s);
+  for (int k = 0; k < f->ntr; k++)
+    if (f->tr[k].kind == 3 && f->tr[k].n == s->wantN)
+      pic_choose(s, f->tr[k].num);
 }
 /* the last block of the chosen track at or before t, -1 none */
 static int pic_index(const MkvSession *s, double t) {
@@ -2246,7 +2294,8 @@ static int pic_index(const MkvSession *s, double t) {
   }
   return a - 1;
 }
-/* where the decoder begins to show block i. *miss: the nearest one on the way there that is not read yet, -1 none */
+/* where the decoder begins to show block i (without an index: no further back than the film is read without a gap).
+   *miss: the nearest one on the way there that is not read yet, -1 none */
 static int pic_from(const MkvSession *s, int i, int *miss) {
   *miss = -1;
   for (int j = i;; j--) {
@@ -2254,7 +2303,7 @@ static int pic_from(const MkvSession *s, int i, int *miss) {
     if (b->state < PIC_HERE)
       *miss = j;
     if (b->state < PIC_HERE || (b->state == PIC_HERE && (b->alone == 1 || (!b->alone && !b->objects && j == i))) ||
-        !j || i - j >= PIC_CHAIN)
+        !j || i - j >= PIC_CHAIN || (s->pic[s->picAt + j].t >= s->picFrom && s->pic[s->picAt + j - 1].t < s->picFrom))
       return j;
   }
 }
@@ -2277,6 +2326,11 @@ static int pic_pick(MkvSession *s, int *urgent) {
   double now = pic_pos(s), hi = now + PIC_AHEAD_S;
   if (s->p2p && s->buffered >= 0)
     hi = now + fmin(PIC_AHEAD_S, s->buffered + P2P_MIN_AHEAD_S); /* (as pick) */
+  if (pic_scans(s) && !s->scanEnd) { /* (no index: what is known of another part of the film does not show here) */
+    if (now < s->picFrom || now > s->picTo)
+      return -1;
+    hi = fmin(hi, s->picTo);
+  }
   int a = pic_index(s, now), miss = -1;
   *urgent = 1;
   if (a >= 0)
@@ -2296,6 +2350,10 @@ static int pic_pick(MkvSession *s, int *urgent) {
 }
 static int pic_fetch(MkvSession *s, int i) {
   lock(s);
+  if (i >= s->picN || s->pb[i].state >= PIC_HERE) { /* (it passed since it was picked) */
+    unlock(s);
+    return NR_OK;
+  }
   unsigned gen = s->picGen;
   Point p = s->pic[s->picAt + i];
   const PicBlock *was = i ? &s->pb[i - 1] : NULL;
@@ -2327,7 +2385,11 @@ static int pic_fetch(MkvSession *s, int i) {
   }
   free(b);
   lock(s);
-  if (gen == s->picGen) {
+  /* (others may have passed meanwhile and stand before it now, or this very one) */
+  for (i = 0; gen == s->picGen && i < s->picN; i++)
+    if (s->pic[s->picAt + i].cl == p.cl && s->pic[s->picAt + i].rel == p.rel && s->pic[s->picAt + i].t == p.t)
+      break;
+  if (gen == s->picGen && i < s->picN && s->pb[i].state < PIC_HERE) {
     PicBlock *o = &s->pb[i];
     o->state = PIC_WANTED;
     if (set) {
@@ -2731,6 +2793,529 @@ static int scan_read(MkvSession *s, double hi, long chunk) {
   return NR_OK;
 }
 
+/* ---- the film as it passes ----
+   With Settings > Playback > Open streams with the app's connection the player reads the film through this app
+   (core/hproxy.c), and each piece is shown to the session on its way there (mkv_passed). The blocks of the tracks of
+   pictures that the index does not name are kept, all such tracks', as which one is chosen is known later, and the
+   Clusters that went by whole count as read. So the film is not read a second time for them, and what the player has
+   ahead is here before it shows. All under mu */
+static void pass_forget(Pass *c) { /* the element being kept */
+  free(c->b);
+  c->b = NULL;
+  c->hn = 0;
+}
+static void pass_lost(Pass *c) { /* not where an element begins after all: on from the next Cluster */
+  pass_forget(c);
+  c->sync = 0;
+  c->cl = -1;
+  c->skip = 0;
+}
+static void pass_drop(MkvSession *s, int k) { /* the Cluster k and its blocks */
+  long long cl = s->pc[k].cl;
+  int w = 0;
+  for (int i = 0; i < s->npk; i++)
+    if (s->pk[i].cl == cl) {
+      s->pkBytes -= s->pk[i].n;
+      free(s->pk[i].b);
+    } else
+      s->pk[w++] = s->pk[i];
+  s->npk = w;
+  memmove(s->pc + k, s->pc + k + 1, (size_t)(s->npc - k - 1) * sizeof *s->pc);
+  s->npc--;
+}
+static void pass_free(MkvSession *s) {
+  for (int i = 0; i < PASS_CONNS; i++) {
+    pass_forget(&s->pass[i]);
+    s->pass[i] = (Pass){ 0 };
+  }
+  for (int i = 0; i < s->npk; i++)
+    free(s->pk[i].b);
+  free(s->pk);
+  free(s->pc);
+  s->pk = NULL;
+  s->pc = NULL;
+  s->npk = s->capPk = s->npc = s->capPc = 0;
+  s->pkBytes = 0;
+}
+static double pass_time(const MkvSession *s, long long ticks) {
+  return ticks * (s->info.tscale / 1e9);
+}
+/* which tracks have pictures, from the head: the session's own once it is read, or the one that passes */
+static void pass_tracks(MkvSession *s, const Info *f) {
+  int any = 0;
+  for (int k = 0; k < f->ntr; k++) {
+    const Track *t = &f->tr[k];
+    if (t->type == 17 && t->num > 0 && t->num < 256 && !t->encrypted && !strcmp(t->codec, "S_HDMV/PGS"))
+      any = s->passNum[t->num] = 1;
+  }
+  s->passKnown = 1;
+  if (!any) {
+    s->passOff = 1;
+    pass_free(s);
+  }
+}
+static void pass_head_tracks(MkvSession *s, cu8 *b, long n) { /* the Tracks element that passed */
+  Info *f = calloc(1, sizeof *f);
+  unsigned id;
+  long long sz;
+  int il = read_id(b, n, 0, &id), sl = il ? read_size(b, n, il, &sz) : 0;
+  if (f && sl && sz >= 0 && il + sl + sz <= n) {
+    parse_tracks(f, b, n, il + sl, sz);
+    pass_tracks(s, f);
+    for (int k = 0; k < f->ntr; k++) {
+      free(f->tr[k].priv);
+      free(f->tr[k].compSet);
+    }
+  }
+  free(f);
+}
+/* the index is read: the tracks it names are read by it */
+static void pass_indexed(MkvSession *s) {
+  int left = 0;
+  for (int k = 0; k < s->info.ntr; k++) {
+    const Track *t = &s->info.tr[k];
+    if (t->kind != 3 || t->num <= 0 || t->num > 255)
+      continue;
+    left |= t->unindexed;
+    if (t->unindexed)
+      continue;
+    s->passNum[t->num] = 0;
+    int w = 0;
+    for (int i = 0; i < s->npk; i++)
+      if (s->pk[i].num == t->num) {
+        s->pkBytes -= s->pk[i].n;
+        free(s->pk[i].b);
+      } else
+        s->pk[w++] = s->pk[i];
+    s->npk = w;
+  }
+  if (!left) {
+    s->passOff = 1;
+    pass_free(s);
+  }
+}
+/* a block that passed, for the chosen track */
+static void pass_give(MkvSession *s, const PassBlock *k) {
+  const Track *t = NULL;
+  for (int i = 0; i < s->info.ntr && !t; i++)
+    if (s->info.tr[i].kind == 3 && s->info.tr[i].num == k->num)
+      t = &s->info.tr[i];
+  Block blk;
+  long len = 0;
+  if (!t || !read_block(k->b, k->n, 0, k->num, &blk) || blk.len < 0 || !blk.payload)
+    return;
+  unsigned char *set = decode_payload(t, blk.payload, blk.plen, &len);
+  if (set)
+    pic_found(s, k->num, pass_time(s, k->raw + blk.ts), k->cl, k->rel, set, len);
+}
+static void pass_chosen(MkvSession *s) {
+  for (int i = 0; i < s->npk; i++)
+    if (s->pk[i].num == s->picSel)
+      pass_give(s, &s->pk[i]);
+}
+static void pass_cluster(MkvSession *s, Pass *c) { /* its end has come */
+  double now = mono(), at = now_pos(s);
+  long long cl = c->cl;
+  int whole = c->whole && c->raw >= 0, had = -1;
+  c->cl = -1;
+  for (int i = 0; i < s->npc; i++)
+    if (s->pc[i].cl == cl)
+      had = i;
+  if (had >= 0)
+    s->pc[had].at = now;
+  else if (whole) {
+    if (s->npc == s->capPc) {
+      PassCluster *g = realloc(s->pc, (size_t)(s->capPc + 128) * sizeof *g);
+      if (!g)
+        return;
+      s->pc = g;
+      s->capPc += 128;
+    }
+    s->pc[s->npc++] = (PassCluster){ cl, c->clEnd, c->raw, now };
+  }
+  if (!s->listed) /* (how long a tick is, is not known yet) */
+    return;
+  for (int i = 0; i < s->npc;) { /* (one just come may be of a place the player has yet to name) */
+    double t = pass_time(s, s->pc[i].raw);
+    if (now - s->pc[i].at > 15 && (t < at - PASS_BEHIND_S || t > at + PASS_AHEAD_S))
+      pass_drop(s, i);
+    else
+      i++;
+  }
+  while (s->pkBytes > PASS_KEEP && s->npc > 1)
+    pass_drop(s, 0);
+}
+static void pass_kept(MkvSession *s, Pass *c) { /* the element is here whole */
+  unsigned char *b = c->b;
+  c->b = NULL;
+  if (c->num < 0) {
+    pass_head_tracks(s, b, c->want);
+    free(b);
+    return;
+  }
+  PassBlock k = { c->num, c->cl, c->raw, (long)(c->at - c->want - c->cl - c->hdr), c->want, b };
+  int had = 0;
+  for (int i = s->npk - 1; i >= 0 && !had; i--)
+    had = s->pk[i].cl == k.cl && s->pk[i].rel == k.rel;
+  if (!had && s->npk == s->capPk) {
+    PassBlock *g = realloc(s->pk, (size_t)(s->capPk + 256) * sizeof *g);
+    if (g) {
+      s->pk = g;
+      s->capPk += 256;
+    }
+  }
+  if (had || s->npk == s->capPk) {
+    c->whole &= had; /* (no memory: the Cluster is read again) */
+    free(b);
+    return;
+  }
+  s->pk[s->npk++] = k;
+  s->pkBytes += k.n;
+  if (s->picSel && k.num == s->picSel && pic_scans(s))
+    pass_give(s, &k);
+}
+static void pass_keep(Pass *c, int num, long total) {
+  c->b = malloc((size_t)total);
+  if (!c->b) {
+    c->whole = 0;
+    c->skip = total - c->hn;
+    c->hn = 0;
+    return;
+  }
+  memcpy(c->b, c->h, (size_t)c->hn);
+  c->bn = c->hn;
+  c->want = total;
+  c->num = num;
+  c->hn = 0;
+}
+/* the track and the time of the block that begins at h: 1; 0 more of it is needed; -1 it is no block */
+static int pass_block(cu8 *h, long n, unsigned id, long d, int *num, int *ts) {
+  if (id == ID_BLOCKGROUP) {
+    unsigned in;
+    long long sz;
+    int il = read_id(h, n, d, &in), sl = il ? read_size(h, n, d + il, &sz) : 0;
+    if (il && in != ID_BLOCK)
+      return -1;
+    if (!sl)
+      return n - d >= 12 ? -1 : 0;
+    d += il + sl;
+  }
+  long long tn;
+  int tl = read_size(h, n, d, &tn);
+  if (!tl || d + tl + 2 > n)
+    return n - d >= 10 ? -1 : 0;
+  *num = tn > 0 && tn < 256 ? (int)tn : 0;
+  *ts = (int16_t)((h[d + tl] << 8) | h[d + tl + 1]);
+  return 1;
+}
+/* one more byte of an element's start is at hand: what it is, once that can be told */
+static void pass_element(MkvSession *s, Pass *c) {
+  unsigned id;
+  long long sz;
+  int il = read_id(c->h, c->hn, 0, &id), sl = il ? read_size(c->h, c->hn, il, &sz) : 0;
+  if (c->h[0] < 0x10 || (il && c->hn > il && !c->h[il])) {
+    pass_lost(c);
+    return;
+  }
+  if (!sl)
+    return;
+  long hdr = il + sl;
+  if (sz < 0 && id != ID_SEGMENT) { /* (a Cluster of unknown length: a file still being written) */
+    pass_lost(c);
+    return;
+  }
+  long long total = hdr + sz, at = c->at - c->hn;
+  if (c->cl >= 0) {
+    if (at + total > c->clEnd) {
+      pass_lost(c);
+      return;
+    }
+    if (id == ID_TIMESTAMP) {
+      if (sz > 8) {
+        pass_lost(c);
+        return;
+      }
+      if (c->hn < total)
+        return;
+      c->raw = (long long)read_uint(c->h, hdr, sz);
+      c->hn = 0;
+      return;
+    }
+    if (id == ID_BLOCKGROUP || id == ID_SIMPLEBLOCK) {
+      int num = 0, ts = 0, r = pass_block(c->h, c->hn, id, hdr, &num, &ts);
+      if (!r && c->hn < total)
+        return;
+      if (r > 0) {
+        c->ts = ts;
+        if (s->passNum[num] && c->raw >= 0 && total <= PASS_BLOCK_MAX) {
+          pass_keep(c, num, (long)total);
+          return;
+        }
+      }
+    }
+  } else if (id == ID_SEGMENT) {
+    c->hn = 0;
+    return;
+  } else if (id == ID_CLUSTER) {
+    c->cl = at;
+    c->hdr = hdr;
+    c->clEnd = at + total;
+    c->raw = -1;
+    c->ts = 0;
+    c->whole = s->passKnown;
+    if (c->from < 0)
+      c->from = at;
+    c->hn = 0;
+    return;
+  } else if (id == ID_TRACKS && !s->passKnown && total <= TRACKS_MAX) {
+    pass_keep(c, -1, (long)total);
+    return;
+  }
+  c->skip = total - c->hn;
+  c->hn = 0;
+}
+/* looking for a Cluster: its ID, a size, and a Timestamp or CRC-32 in it (as find_cluster_in). The bytes taken */
+static long pass_search(MkvSession *s, Pass *c, cu8 *p, long n) {
+  static const unsigned char ID[4] = { 0x1F, 0x43, 0xB6, 0x75 };
+  long k = 0;
+  while (k < n) {
+    if (!c->hn) {
+      cu8 *f = memchr(p + k, ID[0], (size_t)(n - k));
+      if (!f)
+        return n;
+      k = (long)(f - p);
+    }
+    unsigned char v = p[k++];
+    c->h[c->hn++] = v;
+    if (c->hn <= 4) {
+      if (v != ID[c->hn - 1])
+        c->hn = v == ID[0] ? (c->h[0] = v, 1) : 0;
+      continue;
+    }
+    long long sz;
+    int sl = read_size(c->h, c->hn, 4, &sz);
+    if (sl && c->hn < 4 + sl + 1)
+      continue;
+    if (sl && sz >= 0 && (v == ID_TIMESTAMP || v == 0xBF)) {
+      c->sync = 1;
+      c->cl = c->at + k - c->hn;
+      c->hdr = 4 + sl;
+      c->clEnd = c->cl + c->hdr + sz;
+      c->raw = -1;
+      c->ts = 0;
+      c->whole = s->passKnown;
+      if (c->from < 0)
+        c->from = c->cl;
+      c->h[0] = v; /* its first element has begun */
+      c->hn = 1;
+      return k;
+    }
+    if (sl || !c->h[4])
+      c->hn = v == ID[0] ? (c->h[0] = v, 1) : 0;
+  }
+  return k;
+}
+static void pass_bytes(MkvSession *s, Pass *c, cu8 *p, long n) {
+  while (n > 0 && !s->passOff) {
+    long k;
+    if (c->skip > 0) {
+      k = c->skip < n ? (long)c->skip : n;
+      c->skip -= k;
+      c->at += k;
+    } else if (c->b) {
+      k = c->want - c->bn < n ? c->want - c->bn : n;
+      memcpy(c->b + c->bn, p, (size_t)k);
+      c->bn += k;
+      c->at += k;
+      if (c->bn == c->want)
+        pass_kept(s, c);
+    } else if (!c->sync) {
+      k = pass_search(s, c, p, n);
+      c->at += k;
+    } else {
+      if (!c->hn && c->cl >= 0 && c->at >= c->clEnd)
+        pass_cluster(s, c);
+      k = 1;
+      c->h[c->hn++] = *p;
+      c->at++;
+      pass_element(s, c);
+    }
+    p += k;
+    n -= k;
+  }
+}
+void mkv_passed(void *session, unsigned conn, long long at, const unsigned char *p, size_t n) {
+  MkvSession *s = session;
+  lock(s);
+  if (s->dead || s->passOff || s->state == MKV_FALLBACK) {
+    unlock(s);
+    return;
+  }
+  Pass *c = NULL, *old = &s->pass[0];
+  for (int i = 0; i < PASS_CONNS && !c; i++)
+    if (s->pass[i].conn == conn)
+      c = &s->pass[i];
+  if (!p) {
+    if (c && c->sync && !c->hn && !c->b && !c->skip && c->cl >= 0 && c->at >= c->clEnd)
+      pass_cluster(s, c);
+    if (c)
+      c->open = 0;
+    s->passAt = mono(); /* (another one may follow) */
+    unlock(s);
+    return;
+  }
+  s->passAt = mono();
+  if (!s->passKnown && s->listed)
+    pass_tracks(s, &s->info);
+  if (s->passOff) {
+    unlock(s);
+    return;
+  }
+  for (int i = 0; i < PASS_CONNS && !c; i++) /* a request that goes on where one ended */
+    if (s->pass[i].conn && !s->pass[i].open && s->pass[i].at == at)
+      c = &s->pass[i];
+  if (!c) {
+    for (int i = 0; i < PASS_CONNS; i++) { /* a free place, else one that ended, else the one furthest behind */
+      Pass *q = &s->pass[i];
+      if (!q->conn || (old->conn && (q->open < old->open || (q->open == old->open && q->conn < old->conn))))
+        old = q;
+    }
+    c = old;
+    pass_forget(c);
+    *c = (Pass){ .at = at, .cl = -1, .from = -1, .sync = !at };
+  }
+  if (c->at != at) { /* (never within one request) */
+    pass_lost(c);
+    c->at = at;
+  }
+  c->conn = conn;
+  c->open = 1;
+  pass_bytes(s, c, p, (long)n);
+  unlock(s);
+}
+/* the Cluster at pos, if it is known: read before, or passed whole */
+static int cluster_known(MkvSession *s, long long pos, long long *end, double *t) {
+  int r = 0;
+  for (int k = 0; k < s->nscanned && !r; k++)
+    if (s->scanned[k].cl == pos) {
+      *end = s->scanned[k].end;
+      *t = s->scanned[k].t;
+      r = 1;
+    }
+  lock(s);
+  for (int k = 0; k < s->npc && !r; k++)
+    if (s->pc[k].cl == pos) {
+      *end = s->pc[k].end;
+      *t = pass_time(s, s->pc[k].raw);
+      r = 1;
+    }
+  unlock(s);
+  return r;
+}
+/* what the reading for the chosen track does while the film passes: on past the Clusters that are known, then 1: it
+   waits, as the next one is on its way to the player, or not needed yet; 0: it is read here, no further than *gap (a
+   place that was passed over: a jump into the middle of a Cluster, a request that broke off) */
+static int pass_follow(MkvSession *s, double now, double hi, long long *gap) {
+  long long end;
+  double t;
+  if (s->cur.inCl && s->cur.pos >= s->cur.end) { /* read to its end here */
+    lock(s);
+    scanned_add(s, s->cur.clStart, s->cur.end, s->cur.ts);
+    unlock(s);
+    s->cur.inCl = 0;
+  } else if (s->cur.inCl && cluster_known(s, s->cur.clStart, &end, &t)) { /* begun here, and passed whole meanwhile */
+    s->cur.pos = s->cur.clStart;
+    s->cur.inCl = 0;
+  }
+  while (!s->cur.inCl && s->cur.ts <= hi && cluster_known(s, s->cur.pos, &end, &t)) {
+    s->cur.pos = end;
+    s->cur.ts = t;
+    s->cur.need = 0;
+    pic_scanned(s, t);
+  }
+  long long pos = s->cur.pos;
+  int r = 0, on = 0; /* on: the player does read the film this way */
+  *gap = LLONG_MAX;
+  lock(s);
+  for (int i = 0; i < s->npc; i++)
+    if (s->pc[i].cl > pos && s->pc[i].cl - pos < *gap)
+      *gap = s->pc[i].cl - pos;
+  for (int i = 0; i < PASS_CONNS; i++) {
+    const Pass *c = &s->pass[i];
+    on |= c->conn && c->open;
+    if (!c->conn || c->from < 0)
+      continue;
+    if (c->from > pos && c->from - pos < *gap)
+      *gap = c->from - pos;
+    if (!c->open || c->cl < 0)
+      continue;
+    if (c->cl == pos && c->whole && c->raw >= 0) { /* this very one: its blocks are here up to its last, less a second
+                                                      for the order they are in */
+      double upTo = fmax(pass_time(s, c->raw), pass_time(s, c->raw + c->ts) - 1);
+      s->cur.ts = pass_time(s, c->raw);
+      if (upTo > s->picTo)
+        s->picTo = upTo;
+    }
+    r |= pos >= c->cl;
+  }
+  double m = mono();
+  if (!r) /* the player's next request may be for it, unless the film has reached it already */
+    r = m - s->jumpAt < PASS_WAIT_S || (m - s->passAt < PASS_WAIT_S && (s->cur.ts < 0 || s->cur.ts > now - 2)) ||
+        ((on || m - s->passAt < 30) && s->cur.ts > now + PASS_NEAR_S);
+  unlock(s);
+  return r;
+}
+/* the known Cluster that ends at pos: 1, its place and its time */
+static int cluster_before(MkvSession *s, long long pos, long long *cl, double *t) {
+  int r = 0;
+  for (int k = 0; k < s->nscanned && !r; k++)
+    if (s->scanned[k].end == pos) {
+      *cl = s->scanned[k].cl;
+      *t = s->scanned[k].t;
+      r = 1;
+    }
+  lock(s);
+  for (int k = 0; k < s->npc && !r; k++)
+    if (s->pc[k].end == pos) {
+      *cl = s->pc[k].cl;
+      *t = pass_time(s, s->pc[k].raw);
+      r = 1;
+    }
+  unlock(s);
+  return r;
+}
+/* the scan begins a little before the playhead (at: at it) */
+static int scan_begin(MkvSession *s, double now, int at, int pics) {
+  double back = at ? 0 : pics ? 1 : 4; /* (each second read before the playhead shows the pictures later) */
+  double from = now > back ? now - back : 0;
+  int e = scan_locate(s, from, pics ? 10 : 90);
+  if (!pics)
+    return e;
+  if (s->cur.on && s->cur.ts >= 0) { /* a Cluster is read from its beginning, and those before it may be known */
+    from = s->cur.pos == s->info.firstCluster ? 0 : s->cur.ts;
+    long long pos = s->cur.pos;
+    for (double t; from > now - PIC_BEHIND_S && cluster_before(s, pos, &pos, &t);)
+      from = fmin(from, t);
+  }
+  lock(s);
+  s->picFrom = from;
+  s->picTo = -1;
+  unlock(s);
+  return e;
+}
+/* the place of the last indexed Cluster at or before t, -1 none */
+static long long cluster_at(const Info *i, double t) {
+  int a = 0, z = i->ncls;
+  while (a < z) {
+    int m = (a + z) >> 1;
+    if (i->cls[m].t <= t)
+      a = m + 1;
+    else
+      z = m;
+  }
+  return a ? i->cls[a - 1].cl : -1;
+}
+
 static void wait_for(MkvSession *s, double secs) {
   if (secs <= 0)
     return;
@@ -3041,6 +3626,7 @@ static void session_free(MkvSession *s) {
   free(s->scanned);
   free(s->seen);
   pic_choose(s, 0);
+  pass_free(s);
   free(s->pic);
   free(s->window);
   net_range_free(s->net);
@@ -3244,6 +3830,19 @@ static void *session_main(void *arg) {
         wait_for(s, 1.0);
         continue;
       }
+      long long gap = LLONG_MAX;
+      if (pics && s->passAt > 0) { /* the film passes through the app: nothing of it is read a second time */
+        if (s->cur.on && s->cur.pos < cluster_at(&s->info, now - 1))
+          s->cur.on = 0; /* (the player jumped over it) */
+        if (!s->cur.on && (s->info.ncls || now < 30)) { /* (from where the player begins, not a second before) */
+          scan_begin(s, now, 1, pics);
+          locatedAt = mono();
+        }
+        if (s->cur.on && pass_follow(s, now, hi, &gap)) {
+          wait_for(s, 0.2);
+          continue;
+        }
+      }
       int urg = !s->cur.on || s->cur.ts < 0 || s->cur.ts < now + 10;
       int stalled = pics && s->p2p && s->bufSaid && s->buffered < 0; /* (what a P2P film that waits looks like) */
       if (stalled || (s->buffered >= 0 && ((!urg && s->buffered < SCAN_MIN_BUFFER_S) ||
@@ -3259,19 +3858,12 @@ static void *session_main(void *arg) {
       sent_push(s->scanSent, &s->nscanSent);
       double askedAt = mono();
       s->urgentRead = urg;
-      if (s->cur.on)
-        e = scan_read(s, hi, s->p2p ? SCAN_CHUNK : pics ? SCAN_CHUNK_PICTURES : urg ? SCAN_CHUNK_URGENT : SCAN_CHUNK);
-      else {
-        double back = late ? 0 : 4;
-        if (pics && !late)
-          back = 1; /* (each second read before the playhead shows the pictures later) */
-        double at = now > back ? now - back : 0;
-        e = scan_locate(s, at, pics ? 10 : 90);
+      if (s->cur.on) {
+        long chunk = s->p2p ? SCAN_CHUNK : pics ? SCAN_CHUNK_PICTURES : urg ? SCAN_CHUNK_URGENT : SCAN_CHUNK;
+        e = scan_read(s, hi, gap < chunk ? (long)gap : chunk);
+      } else {
+        e = scan_begin(s, now, late, pics);
         locatedAt = mono();
-        lock(s);
-        s->picFrom = s->cur.on && s->cur.ts > at ? s->cur.ts : at;
-        s->picTo = -1;
-        unlock(s);
       }
       s->urgentRead = 0;
       if (s->dead)
