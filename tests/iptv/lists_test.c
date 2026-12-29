@@ -179,14 +179,15 @@ static char *playlist(int n, int reversed, int token) {
   size_t o = (size_t)snprintf(t, cap, "#EXTM3U\n");
   for (int k = 0; k < n; k++) {
     int i = reversed ? n - 1 - k : k;
-    o += (size_t)snprintf(t + o, cap - o,
-                          "#EXTINF:-1 tvg-id=\"c%d\" tvg-logo=\"http://l/%d.png\" group-title=\"%s\",Chan %d\n"
-                          "http://s.example/live/u/p/%d.ts?t=%d\n",
-                          i, i,
-                          i % 3 == 0   ? "News"
-                          : i % 3 == 1 ? "Sport"
-                                       : "Film",
-                          i, i, token);
+    o += (size_t)snprintf(
+        t + o, cap - o,
+        "#EXTINF:-1 tvg-id=\"c%d\" tvg-chno=\"%d\" tvg-logo=\"http://l/%d.png\" group-title=\"%s\",Chan %d\n"
+        "http://s.example/live/u/p/%d.ts?t=%d\n",
+        i, 5000 + i, i,
+        i % 3 == 0   ? "News"
+        : i % 3 == 1 ? "Sport"
+                     : "Film",
+        i, i, token);
   }
   return t;
 }
@@ -426,6 +427,24 @@ int main(void) {
   clear_got();
   CHECK(iptv_meta(id0) != NULL);
 
+  { /* the playlist's own numbers find a channel too, until the viewer gives it another */
+    IptvChoice c;
+    char was[80], name[80];
+    CHECK(iptv_choice(LID, 0, 0, &c) && !c.number && !strncmp(c.listNumber, "50", 2) && strlen(c.listNumber) == 4);
+    snprintf(was, sizeof was, "%s", c.listNumber);
+    snprintf(name, sizeof name, "%s · Chan ", was);
+    CHECK(found(was, 20) > 0 && !strncmp(got->items[0].name, name, strlen(name)));
+    int n = got ? got->n : 0;
+    CHECK(found(strcat(strcpy(name, was), ".0"), 20) == n); /* (typed another way) */
+    c.number = 81;
+    CHECK(iptv_customize(LID, 0, 0, &c) && iptv_choice(LID, 0, 0, &c) && c.number == 81 && !*c.listNumber);
+    CHECK(found("81", 20) >= 1 && !strncmp(got->items[0].name, "81 · Chan ", 11));
+    CHECK(found(was, 20) == n - 1);
+    c.number = 0;
+    CHECK(iptv_customize(LID, 0, 0, &c) && found(was, 20) == n);
+    clear_got();
+  }
+
   /* Favorites and named folders aggregate across playlists, with source filtering. */
   IptvChoice pref = { .favorite = 1, .number = 72, .folder = "Family" };
   CHECK(iptv_customize(LID, 0, 0, &pref));
@@ -495,6 +514,14 @@ int main(void) {
   /* a search: every word, any case, the names that begin with it first; a channel's number too */
   CHECK(found("chan 7", 20) == 6 && !strcmp(got->items[0].name, "Chan 7") && !strcmp(got->items[1].name, "Chan 7"));
   CHECK(found(" 4 CHAN ", 60) == 1 + 14); /* 4; and 4, 14, 24, 34, 40..49 */
+  { /* a number before the names that begin with it, however many */
+    IptvChoice c, was;
+    CHECK(iptv_choice(LID, 0, 1, &was));
+    c = was;
+    c.number = 1;
+    CHECK(iptv_customize(LID, 0, 1, &c) && found("1", 3) == 3 && !strncmp(got->items[0].name, "1 · ", 5));
+    CHECK(iptv_customize(LID, 0, 1, &was));
+  }
   CHECK(found("an 1", 5) == 5 && found("chan zz", 20) == 0 && found("", 20) == 0 && found("   ", 20) == 0);
   CHECK(found("72", 20) == 2 && strstr(got->items[0].id, ":aaaaaaaa:") && strstr(got->items[1].id, newId));
   unsigned rev = iptv_channels_rev();

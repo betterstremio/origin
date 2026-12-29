@@ -55,6 +55,7 @@ int iptv_order_move(const char *id, int group, int from, int to);
 typedef struct {
   int favorite, hidden, number;
   char folder[64];
+  char listNumber[8]; /* its number in the playlist, when the viewer gave it none ("": none; not saved) */
 } IptvChoice;
 int iptv_choice(const char *id, int group, int pos, IptvChoice *out);
 int iptv_customize(const char *id, int group, int pos, const IptvChoice *choice);

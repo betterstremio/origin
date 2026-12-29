@@ -3279,23 +3279,31 @@ static const char *tv_label(int j, char *out, size_t cap) {
   const char *name = iptv_order_label(tvList, group, pos);
   IptvChoice c;
   iptv_choice(tvList, group, pos, &c);
-  snprintf(out, cap, "%d%s %s%s%s", c.number ? c.number : pos + 1, c.number ? " ·" : ".",
+  char number[16];
+  snprintf(number, sizeof number, "%d", c.number ? c.number : pos + 1);
+  snprintf(out, cap, "%s%s %s%s%s", *c.listNumber ? c.listNumber : number, c.number || *c.listNumber ? " ·" : ".",
            c.favorite ? "★ " : "", c.hidden ? T("(Hidden) ") : "", *name ? name : T("Channels"));
   return out;
 }
 static int tv_search(const char *query) {
   tvCount = 0;
   int groups = iptv_order_count(tvList, -1);
-  for (int g = 0; g < groups; g++) {
-    int count = iptv_order_count(tvList, g);
+  char asked[8];
+  iptv_number(query, strlen(query), asked);
+  /* the channel with that number first, then the names with it in them */
+  for (int g = *asked ? 0 : groups; g < 2 * groups; g++) {
+    int count = iptv_order_count(tvList, g % groups);
     for (int i = 0; i < count && tvCount < IPTV_MAX_CHANNELS; i++) {
       IptvChoice c;
-      iptv_choice(tvList, g, i, &c);
+      iptv_choice(tvList, g % groups, i, &c);
       char number[16];
       snprintf(number, sizeof number, "%d", c.number);
-      if (!contains_folded(iptv_order_label(tvList, g, i), query) && !(c.number && !strcmp(query, number)))
+      if (*c.listNumber)
+        memcpy(number, c.listNumber, sizeof c.listNumber);
+      int its = *asked && !strcmp(asked, number);
+      if (g < groups ? !its : its || !contains_folded(iptv_order_label(tvList, g % groups, i), query))
         continue;
-      tvMatches[tvCount].group = g;
+      tvMatches[tvCount].group = g % groups;
       tvMatches[tvCount++].pos = i;
     }
   }

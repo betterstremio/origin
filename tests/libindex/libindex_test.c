@@ -35,6 +35,10 @@ const char *T(const char *en) {
   return en;
 }
 /* what saving a title reaches: nothing is sent from here, and no channel is asked about */
+cJSON *iptv_meta(const char *id) {
+  (void)id;
+  return NULL;
+}
 int iptv_is_id(const char *id) {
   (void)id;
   return 0;

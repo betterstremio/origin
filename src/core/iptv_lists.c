@@ -548,6 +548,8 @@ int iptv_choice(const char *id, int group, int pos, IptvChoice *out) {
   out->favorite = js_bool(p, "favorite", 0);
   out->hidden = js_bool(p, "hidden", 0);
   out->number = (int)js_num(p, "number", 0);
+  if (!out->number)
+    memcpy(out->listNumber, L->data.ch[i].number, sizeof out->listNumber);
   snprintf(out->folder, sizeof out->folder, "%s", js_str(p, "folder", ""));
   return 1;
 }
@@ -1448,8 +1450,10 @@ void iptv_search(const char *url, int n, void (*cb)(ItemList *, int, void *), vo
   snprintf(q, sizeof q, "%s", s);
   for (size_t k = strlen(q); k && q[k - 1] == ' ';)
     q[--k] = 0;
-  int number = strspn(q, "0123456789") == strlen(q) ? atoi(q) : 0;
-  int hit[3][SEARCH_MOST], nh[3] = { 0 }; /* the best first; a name of one word or two is found in one look at each */
+  char listed[8];
+  iptv_number(q, strlen(q), listed);
+  int number = strchr(listed, '.') ? 0 : atoi(listed);
+  int hit[4][SEARCH_MOST], nh[4] = { 0 }; /* the best first; a name of one word or two is found in one look at each */
   ItemList *l = calloc(1, sizeof *l);
   if (n > SEARCH_MOST)
     n = SEARCH_MOST;
@@ -1466,16 +1470,25 @@ void iptv_search(const char *url, int n, void (*cb)(ItemList *, int, void *), vo
       int g = L->groups[k];
       for (int j = 0, hid = group_hidden(L, g); !hid && j < L->nshown[g]; j++) {
         int i = L->shown[L->start[g] + j], r = name_rank(iptv_name(&L->data, i), q);
-        if (number && (int)js_num(channel_pref(L, i), "number", 0) == number)
-          r = 3;
-        if (r && nh[3 - r] < n)
-          hit[3 - r][nh[3 - r]++] = p * AT_LIST + i;
+        if (*listed) { /* the number the viewer gave it, else the playlist's */
+          int own = (int)js_num(channel_pref(L, i), "number", 0);
+          if (own ? own == number : !strcmp(L->data.ch[i].number, listed))
+            r = 4; /* (before the names: sixty may begin with "4K") */
+        }
+        if (r && nh[4 - r] < n)
+          hit[4 - r][nh[4 - r]++] = p * AT_LIST + i;
       }
     }
   }
-  for (int r = 0; l && r < 3; r++)
-    for (int j = 0; j < nh[r] && l->n < n; j++)
-      fill_item(&l->items[l->n++], &lists[hit[r][j] / AT_LIST], hit[r][j] % AT_LIST);
+  for (int r = 0; l && r < 4; r++)
+    for (int j = 0; j < nh[r] && l->n < n; j++) {
+      const PL *L = &lists[hit[r][j] / AT_LIST];
+      int i = hit[r][j] % AT_LIST;
+      Item *it = &l->items[l->n++];
+      fill_item(it, L, i);
+      if (*listed && !strcmp(L->data.ch[i].number, listed) && !js_num(channel_pref(L, i), "number", 0))
+        snprintf(it->name, sizeof it->name, "%s · %s", listed, iptv_name(&L->data, i)); /* (why it is found) */
+    }
   if (l)
     l->total = l->n;
   deliver(l, 0, cb, ud);

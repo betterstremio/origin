@@ -2652,6 +2652,13 @@ void lib_toggle(const Item *it) {
   set_str(l, "_ctime", added);
   set_bool(l, "removed", 0);
   set_bool(l, "temp", 0);
+  /* a channel found by its number has it before the name ("101 · Name"): it is not part of the name */
+  cJSON *ch = iptv_is_id(it->id) ? iptv_meta(it->id) : NULL;
+  Item named = *it;
+  if (ch && *js_str(ch, "name", ""))
+    snprintf(named.name, sizeof named.name, "%s", js_str(ch, "name", ""));
+  cJSON_Delete(ch);
+  it = &named;
   /* what the title page knows wins over what the item had */
   char yr[32];
   meta_year(it, yr, sizeof yr);

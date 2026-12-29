@@ -100,13 +100,44 @@ static int line_has_scheme(const char *s, const char *e) { /* a "://" in the lin
 /* ---- one #EXTINF line ---- */
 typedef struct {
   char name[256], tvgName[256], logo[512], group[128], tvgId[128];
+  char number[8];
   int have; /* an #EXTINF came, and no address yet */
 } Inf;
 
+void iptv_number(const char *a, size_t n, char out[8]) {
+  out[0] = 0;
+  while (n && is_ws((unsigned char)*a))
+    a++, n--;
+  while (n && is_ws((unsigned char)a[n - 1]))
+    n--;
+  while (n > 1 && *a == '0' && a[1] != '.')
+    a++, n--;
+  size_t whole = 0, i;
+  while (whole < n && isdigit((unsigned char)a[whole]))
+    whole++;
+  for (i = whole + 1; i < n && isdigit((unsigned char)a[i]); i++)
+    ;
+  if (whole && whole + 1 < n && a[whole] == '.' && i == n) { /* ("10.0" is 10) */
+    size_t z = n;
+    while (a[z - 1] == '0')
+      z--;
+    if (z == whole + 1)
+      n = whole;
+  }
+  if (!whole || n > 7 || (whole < n && (a[whole] != '.' || n == whole + 1 || i < n)) || (n == 1 && *a == '0'))
+    return;
+  memcpy(out, a, n);
+  out[n] = 0;
+}
 static void attr_set(Inf *f, const char *key, size_t kn, const char *a, const char *b) {
   if (kn == 6 && !strncasecmp(key, "tvg-id", 6))
     clean(a, b, f->tvgId, sizeof f->tvgId);
-  else if (kn == 8 && !strncasecmp(key, "tvg-name", 8))
+  else if ((kn == 8 && !strncasecmp(key, "tvg-chno", 8)) || (kn == 14 && !strncasecmp(key, "channel-number", 14))) {
+    char no[8];
+    iptv_number(a, (size_t)(b - a), no);
+    if (*no) /* (an empty one of the two does not take the other's away) */
+      memcpy(f->number, no, sizeof no);
+  } else if (kn == 8 && !strncasecmp(key, "tvg-name", 8))
     clean(a, b, f->tvgName, sizeof f->tvgName);
   else if (kn == 8 && !strncasecmp(key, "tvg-logo", 8))
     clean(a, b, f->logo, sizeof f->logo);
@@ -450,6 +481,8 @@ int iptv_parse(const char *text, size_t len, const char *listId, IptvList *out) 
       break;
     }
     ch->group = g;
+    if (inf.have)
+      memcpy(ch->number, inf.number, sizeof ch->number);
     c.key[out->n++] = chan_key(&c, tvgId, name, url, un);
     inf.have = 0;
     extgrp[0] = 0;

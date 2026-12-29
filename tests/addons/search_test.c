@@ -67,6 +67,10 @@ static unsigned channelsRev;
 int iptv_count(void) {
   return playlists;
 }
+cJSON *iptv_meta(const char *id) {
+  (void)id;
+  return NULL;
+}
 int iptv_is_id(const char *id) {
   return !strncmp(id, "iptv:", 5);
 }

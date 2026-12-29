@@ -71,6 +71,10 @@ void sp_forget(void) {}
 int device_kids_active(void) {
   return 0;
 }
+cJSON *iptv_meta(const char *id) {
+  (void)id;
+  return NULL;
+}
 int iptv_is_id(const char *id) {
   return id && !strncmp(id, "iptv:", 5);
 }

@@ -18,6 +18,7 @@ typedef struct {
   unsigned name, logo, url, tvgid; /* where the texts begin in the list's arena (0: none) */
   unsigned short group; /* its category's place in the list's groups */
   char id[IPTV_ID_MAX];
+  char number[8]; /* its number in the playlist (tvg-chno), "101" or "12.1"; "": none */
 } IptvChan;
 
 typedef struct {
@@ -45,6 +46,8 @@ const char *iptv_name(const IptvList *l, int i);
 const char *iptv_logo(const IptvList *l, int i);
 const char *iptv_url(const IptvList *l, int i);
 const char *iptv_tvg_id(const IptvList *l, int i);
+/* a channel number as it is compared: digits, and a part after a dot; no zeros in front. "": it is not one, or 0 */
+void iptv_number(const char *a, size_t n, char out[8]);
 const char *iptv_group(const IptvList *l, int i); /* "" when it has none */
 const char *iptv_group_name(const IptvList *l, int g);
 int iptv_find(const IptvList *l, const char *id); /* the channel's place, or -1 */
