@@ -18,6 +18,9 @@
 #include <unistd.h>
 #include <sys/stat.h>
 #include <time.h>
+void clock_hm(char *out, size_t cap, int hour, int min) {
+  snprintf(out, cap, "%02d:%02d", hour, min);
+}
 
 static int fails;
 #define CHECK(c)                                           \
@@ -149,6 +152,10 @@ void httpd_set_iptv_handler(int (*fn)(const char *body)) {
   httpHandler = (void *)fn;
 }
 const char *T(const char *en) {
+  return en;
+}
+const char *Tn(const char *en, long n) {
+  (void)n;
   return en;
 }
 const char *T1(const char *en, const char *k, const char *v) {

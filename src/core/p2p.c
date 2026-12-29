@@ -860,10 +860,9 @@ int p2p_peer_line(char *out, int cap) {
   memset(&st, 0, sizeof st);
   if (E->stats(&st) || !st.peers)
     return 0;
-  char sp[64], pe[16];
+  char sp[64];
   fmt_rate(A.rate, sp, sizeof sp);
-  snprintf(pe, sizeof pe, "%u", st.peers);
-  snprintf(out, cap, "%s  ·  %s%s", T1("{n} peers", "n", pe), sp,
+  snprintf(out, cap, "%s  ·  %s%s", st.peers == 1 ? T("1 peer") : Tn("{n} peers", (long)st.peers), sp,
            PF.loc == LOC_USB ? "  ·  USB" : ""); /* the buffer on the USB drive: said after the speed */
   return 1;
 }

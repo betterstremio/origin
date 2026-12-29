@@ -180,7 +180,7 @@ static void status_label(char *out, size_t cap, const Download *d) {
   size_label(bytes, sizeof bytes, d->bytes);
   if (d->state == DL_RUNNING && d->total > 0) {
     double pct = d->bytes * 100.0 / d->total;
-    snprintf(out, cap, "%s · %.0f%%", T(name), pct > 100 ? 100 : pct);
+    snprintf(out, cap, "%s · %d%%", T(name), pct > 100 ? 100 : (int)pct); /* (100 only once it is all here) */
   } else if (d->bytes > 0) {
     snprintf(out, cap, "%s · %s", T(name), bytes);
   } else {

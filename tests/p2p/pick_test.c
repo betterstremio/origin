@@ -94,6 +94,10 @@ void usb_shutdown(void) {}
 const char *T(const char *s) {
   return s;
 }
+const char *Tn(const char *en, long n) {
+  (void)n;
+  return en;
+}
 const char *T1(const char *s, const char *k, const char *v) {
   (void)k;
   (void)v;

@@ -550,9 +550,7 @@ static void meta_text(int i, int withAddon, char *out, size_t cap) {
   if (b[0])
     snprintf(parts[n++], 96, "%s", b);
   if (g->seeds >= 0) {
-    char c[16];
-    snprintf(c, sizeof c, "%d", g->seeds);
-    snprintf(parts[n++], 96, "%s", T1("{n} seeds", "n", c));
+    snprintf(parts[n++], 96, "%s", g->seeds == 1 ? T("1 seed") : Tn("{n} seeds", g->seeds));
   }
   if (g->langs[0])
     snprintf(parts[n++], 96, "%s", g->langs);
@@ -743,10 +741,9 @@ static void draw_page(void) {
   for (int i = 0; i < S.n; i++)
     found += S.kind[i] == R_PLAIN;
   {
-    char sub[340], c[16];
-    snprintf(c, sizeof c, "%d", found);
+    char sub[340];
     if (found > 0)
-      snprintf(sub, sizeof sub, "%s%s%s", S.label, S.label[0] ? "  \xc2\xb7  " : "", T1("{n} found", "n", c));
+      snprintf(sub, sizeof sub, "%s%s%s", S.label, S.label[0] ? "  \xc2\xb7  " : "", Tn("{n} found", found));
     else
       snprintf(sub, sizeof sub, "%s", S.label);
     if (sub[0])

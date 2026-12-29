@@ -1129,9 +1129,7 @@ static int rate(const Stream *s, const TvCaps *c, double mbps, double dur, BestR
   }
   if (p2p) {
     if (sd >= 0) {
-      char n[16];
-      snprintf(n, sizeof n, "%d", sd);
-      snprintf(parts[np++], 48, "%s", T1("{n} seeds", "n", n));
+      snprintf(parts[np++], 48, "%s", sd == 1 ? T("1 seed") : Tn("{n} seeds", sd));
     }
   } else
     snprintf(parts[np++], 48, "%s", T("Direct"));
@@ -2468,8 +2466,7 @@ static void say(void) {
   size_t k = snprintf(t, sizeof t, "%s",
                       F.prefer ? T("Finding the closest source\xe2\x80\xa6") : T("Choosing the best stream"));
   if (F.n) {
-    snprintf(n, sizeof n, "%d", F.n);
-    k += snprintf(t + k, sizeof t - k, "  \xc2\xb7  %s", T1("{n} found", "n", n));
+    k += snprintf(t + k, sizeof t - k, "  \xc2\xb7  %s", Tn("{n} found", F.n));
   }
   if (slow && k < sizeof t) {
     snprintf(n, sizeof n, "%d", F.wait);
