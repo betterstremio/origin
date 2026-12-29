@@ -12097,9 +12097,11 @@ static int mini_key(int k) {
     return k == K_UP || k == K_DOWN; /* (they would open what cannot be read in it) */
   return 1;
 }
+static void sound_art_draw(float u, int name);
 static void mini_draw(void) {
   float u = mini_unit(), d;
   if (P.live) {
+    sound_art_draw(u, 0);
     text_zoom_hold(1);
     draw_subs();
     text_zoom_hold(0);
@@ -12153,6 +12155,55 @@ static void mini_player_tick(float dt) {
   mini_tick(vw > 0 && vh > 0 && !strcmp(P.aspect, "fit") ? (float)vw / vh : 0);
 }
 #endif
+/* Sound alone (a radio station, a song, a podcast): its own picture in the middle in place of a black screen, with the
+   name under it while the controls are away. It wanders a little and goes darker when nobody has touched anything for a
+   while: it may stay for hours, on screens that keep the marks of what stands still */
+static void sound_art_draw(float u, int name) {
+  static Mo in, low;
+  static double t0;
+  static unsigned sess;
+  int on = P.live && !P.closing && !P.failed && video_sound_alone();
+  double t = now_();
+  if (sess != P.pg.sess) {
+    sess = P.pg.sess;
+    mo_set(&in, 0);
+    mo_set(&low, 0);
+  }
+  if (P.mode || !t0 || !on)
+    t0 = t;
+  mo_to(&in, on ? 1 : 0, .45f, C_EASE, 0);
+  mo_to(&low, t - t0 > 60 ? 1 : 0, 2, C_EASE, 0);
+  mo_tick(&in, app_dt());
+  mo_tick(&low, app_dt());
+  if (in.v <= 0.001f)
+    return;
+  const char *src = P.poster[0] ? P.poster : P.bg;
+  float asp = 1, lim = SB_W < SB_H ? SB_W * 0.62f : SB_H * 0.44f;
+  if (live_channel())
+    lim *= 0.6f; /* (a logo, often on a white plate) */
+  GLuint tex = !src[0] ? 0
+               : live_channel()
+                   ? img_get_shaped(src, (int)lim, (int)lim, 12 * u, FIT_CONTAIN)
+                   : img_get(src, 640, 640, &asp); /* (a channel's is a logo: on a plate, as on its card) */
+  float w = asp >= 1 ? lim : lim * asp, h = asp >= 1 ? lim / asp : lim;
+  gfx_offset_push(SB_W * 0.05f * low.v * sinf((float)fmod(t / 97, 6.2832)),
+                  SB_H * 0.04f * low.v * sinf((float)fmod(t / 61, 6.2832)));
+  gfx_opacity_push(in.v * (1 - 0.65f * low.v));
+  float y = SB_H * 0.46f - h / 2;
+  if (tex)
+    gfx_image(tex, SB_W / 2 - w / 2, y, w, h, 12 * u, WHITE_A(255), 0, 0, 1, 1);
+  else
+    icon_draw("p_aud", SB_W / 2 - 32 * u, SB_H * 0.46f - 32 * u, 64 * u, WHITE_A(120));
+  float o = !name ? 0 : form_touch() ? 1 - P.phA.v : 1 - P.ttlA.v; /* (the controls say the name themselves) */
+  if (o > 0.001f) {
+    gfx_opacity_push(o);
+    text_draw(P.name, SB_W / 2, (tex ? y + h : SB_H * 0.46f + 32 * u) + 16 * u, (int)(17 * u + 0.5f), 600, WHITE_A(220),
+              0, SB_W * 0.8f, ALIGN_CENTER);
+    gfx_opacity_pop();
+  }
+  gfx_opacity_pop();
+  gfx_offset_pop();
+}
 void player_draw(void) {
   if (!P.open)
     return;
@@ -12165,6 +12216,7 @@ void player_draw(void) {
 #endif
   gfx_opacity_push(a);
   if (P.live && P.artA.v < 0.999f) {
+    sound_art_draw(form_touch() ? tdp() : 2, 1);
     draw_osd();
     ph_osd_draw();
     ph_gest_draw();

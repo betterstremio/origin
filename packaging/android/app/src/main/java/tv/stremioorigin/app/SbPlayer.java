@@ -653,7 +653,7 @@ public final class SbPlayer {
     static boolean ticking;   // on the main thread
     static final Runnable tick = new Runnable() { @Override public void run() { ticking = false; refresh(); } };
     static void refresh() {
-        double st = 0, t = 0, dur = 0, buf = 0; boolean media = false; double audioBad = 0, audioCur = -1; boolean live = firstFrame, asIs = false;
+        double st = 0, t = 0, dur = 0, buf = 0; boolean media = false; double audioBad = 0, audioCur = -1; boolean live = firstFrame, alone = false, asIs = false;
         if (player != null) {
             int s = player.getPlaybackState(); media = s != Player.STATE_IDLE;
             if (hasError) st = 6;
@@ -671,13 +671,13 @@ public final class SbPlayer {
                 for (int i = 0; i < g.length; i++) { anyAudio = true;
                     if (g.isTrackSelected(i)) { audioCur = ai; audioOn = true; audioOk = g.isTrackSupported(i); } ai++; } }
             if ((everReady && anyAudio && (!audioOn || !audioOk)) || audioOff) audioBad = 1;
-            if (everReady && audioOn && audioOk && !anyVideo) live = true;   // a radio channel: sound is all there is, no picture to wait for
+            if (everReady && audioOn && audioOk && !anyVideo) live = alone = true;   // a radio channel: sound is all there is, no picture to wait for
             asIs = audioOn && outPassthrough && outLoad == loadId;           // (the TV or receiver decodes the sound: it plays at normal speed only)
             stallWatch(player);
         }
         synchronized (SbPlayer.class) {
             snap[0] = st; snap[1] = t; snap[2] = dur; snap[3] = buf; snap[4] = vw; snap[5] = vh; snap[6] = fps;
-            snap[7] = live ? 1 : 0; snap[8] = media ? 1 : 0; snap[9] = seeking ? 1 : 0; snap[10] = audioBad; snap[11] = audioCur; snap[12] = loadId; snap[13] = startRejected ? 1 : 0; snap[14] = asIs ? 1 : 0;
+            snap[7] = live ? alone ? 2 : 1 : 0; snap[8] = media ? 1 : 0; snap[9] = seeking ? 1 : 0; snap[10] = audioBad; snap[11] = audioCur; snap[12] = loadId; snap[13] = startRejected ? 1 : 0; snap[14] = asIs ? 1 : 0;
         }
         if (media && !ticking) { ticking = true; ui.postDelayed(tick, 50); }
     }

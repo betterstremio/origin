@@ -331,6 +331,9 @@ int video_rate_supported(void) {
 int video_settling(void) {
   return S.settling != 0;
 }
+int video_sound_alone(void) {
+  return S.live > 1.5; /* (2: SbPlayer has the tracks and none is a picture) */
+}
 int video_width(void) {
   return (int)S.w;
 }

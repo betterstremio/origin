@@ -130,6 +130,9 @@ int video_rate_supported(void) {
 int video_settling(void) {
   return 0;
 }
+int video_sound_alone(void) {
+  return 0;
+}
 int video_width(void) {
   return live ? vw : 0;
 }

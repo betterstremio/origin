@@ -1524,6 +1524,9 @@ int video_rate_supported(void) {
 int video_settling(void) {
   return seekTarget >= 0 || (seekWait && SDL_GetTicks() - seekWaitAt < 8000);
 }
+int video_sound_alone(void) {
+  return 0;
+}
 int video_width(void) {
   pthread_mutex_lock(&mu);
   int w = S.w;

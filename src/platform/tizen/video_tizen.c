@@ -417,6 +417,9 @@ int video_has_media(void) { return pl != NULL && prepared; }
 int video_set_rate(float rate) { (void)rate; return 0; }
 int video_rate_supported(void) { return 0; }
 int video_settling(void) { return seeking; }
+int video_sound_alone(void) {
+  return 0;
+}
 int video_width(void) { return vW; }
 int video_height(void) { return vH; }
 float video_frame_rate(void) { return 0; }
