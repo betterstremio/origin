@@ -2381,6 +2381,9 @@ static int was_skipped(const Stream *s) {
       return 1;
   return 0;
 }
+int best_skipped(const Stream *s) {
+  return was_skipped(s);
+}
 static struct {
   unsigned tok;
   int on, done, fin, wait, said3, t12, t30, dur, durKnown, first, hasUse, tGrace, waitAll;

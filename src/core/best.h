@@ -233,6 +233,7 @@ void best_choose_cancel(unsigned tok);
 /* a stream that failed to play: left out of the next choices for half an hour, by its address and by its file
    (filename and size, when the addon gives them: the same file may come back under a new address) */
 void best_skip(const Stream *s);
+int best_skipped(const Stream *s); /* best_skip() was told of it within that half hour */
 
 void best_tick(void); /* once a frame: hands back worker results, runs the waits */
 #endif

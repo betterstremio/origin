@@ -4218,6 +4218,7 @@ static void stream_from_saved(Stream *out, const cJSON *s) {
   copy_str(out->hash, sizeof out->hash, js_str(s, "hash", ""));
   out->size = sane_size(js_num(s, "size", 0));
   copy_str(out->usenet, sizeof out->usenet, js_str(s, "usenet", ""));
+  out->picked = js_bool(s, "picked", 0);
 }
 static void stream_to_saved(const Stream *s, cJSON *o) {
   cJSON_AddStringToObject(o, "url", s->url);
@@ -4248,6 +4249,8 @@ static void stream_to_saved(const Stream *s, cJSON *o) {
     cJSON_AddNumberToObject(o, "size", s->size);
   if (s->usenet[0])
     cJSON_AddStringToObject(o, "usenet", s->usenet);
+  if (s->picked)
+    cJSON_AddBoolToObject(o, "picked", 1);
 }
 static unsigned resumeVer;
 unsigned sb_resume_version(void) {
@@ -4658,14 +4661,27 @@ void sb_remember_stream(const char *id, const char *vid, const Stream *s) {
   cJSON *all = store_branch("streams", 0);
   if (!all)
     return;
-  char k[200];
+  char k[200], pk[200]; /* pk: a series' hand-picked source */
+  int series = strcmp(id, vid) != 0;
   snprintf(k, sizeof k, "%s_%s", id, vid);
+  snprintf(pk, sizeof pk, "%s_*", id);
+  if (series && !strcmp(k, pk))
+    return; /* (an episode id that is that record's own name, or an id too long to tell them apart) */
   cJSON_DeleteItemFromObjectCaseSensitive(all, k);
   cJSON *o = cJSON_CreateObject();
   stream_to_saved(s, o);
   cJSON_AddStringToObject(o, "acct", sb_user_id()); /* whose it is */
   cJSON_AddItemToObject(all, k, o);
-  if (cJSON_GetArraySize(all) > 60)
+  if (series) { /* its hand-picked source is kept while other episodes play ones the app chose */
+    cJSON *pick = cJSON_DetachItemFromObjectCaseSensitive(all, pk);
+    if (s->picked) {
+      cJSON_Delete(pick);
+      pick = cJSON_Duplicate(o, 1);
+    }
+    if (pick)
+      cJSON_AddItemToObject(all, pk, pick); /* (to the end: a series being watched does not age out) */
+  }
+  while (cJSON_GetArraySize(all) > 60)
     cJSON_DeleteItemFromArray(all, 0);
   store_set_node("streams", all);
 }
