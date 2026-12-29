@@ -380,7 +380,7 @@ static void flush_season(void) {
 static struct {
   unsigned tok, gen; /* gen: the trailer asked for last; an older one's metadata, answering late, is dropped */
   char type[16], id[64];
-  int busy;
+  int busy, tries; /* tries: how many followed by themselves after one that did not play */
 } TR;
 static void on_trailer(const Trailer *t, const char *err, void *ud) {
   (void)err;
@@ -418,6 +418,7 @@ void detail_trailer(const char *type, const char *id, const char *name) {
   snprintf(TR.type, sizeof TR.type, "%s", type);
   snprintf(TR.id, sizeof TR.id, "%s", id);
   TR.busy = 1;
+  TR.tries = 0;
   TR.tok = 0;
   TR.gen++;
   player_prepare("other", id, id, T("Trailer")); /* the title's art at once, the trailer found behind it */
@@ -426,6 +427,21 @@ void detail_trailer(const char *type, const char *id, const char *name) {
     trailer_go(m);
   else
     sb_meta(type, id, on_trailer_meta, (void *)(uintptr_t)TR.gen);
+}
+
+int detail_trailer_of(const char *id) {
+  return *id && !strcmp(TR.id, id);
+}
+int detail_trailer_more(const char *id) {
+  return detail_trailer_of(id) && TR.tries < 2;
+}
+void detail_trailer_again(int byItself) {
+  int tries = byItself ? TR.tries + 1 : 0;
+  char type[sizeof TR.type], id[sizeof TR.id];
+  snprintf(type, sizeof type, "%s", TR.type);
+  snprintf(id, sizeof id, "%s", TR.id);
+  detail_trailer(type, id, "");
+  TR.tries = tries;
 }
 
 /* ---- the best stream for this TV (Play, and OK on an episode when the setting is on): chosen behind the player's art

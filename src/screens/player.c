@@ -994,8 +994,10 @@ static void fail(const char *t) {
   else if (P.canNext)
     best_skip(&P.st); /* OK picks the best of the others */
   int autoGo = P.canNext && autoPick && !P.pictured && autoTries < AUTO_TRIES;
+  if (P.isTrailer && !P.pictured && !net_link_down())
+    autoGo = trailer_refused(P.url) && detail_trailer_more(P.id); /* (the title's next one, by itself) */
   P.autoNextAt = autoGo ? now_() + 1.5 : 0;
-  if (autoGo)
+  if (autoGo && !P.isTrailer)
     fprintf(stderr, "[player] auto-picked stream failed: the next one by itself (%d of %d)\n", autoTries + 1,
             AUTO_TRIES);
   char s[400];
@@ -9406,7 +9408,11 @@ void player_tick(float dt) {
   sync_tick();
   css();
   if (P.failed && !P.closing && P.autoNextAt && now_() >= P.autoNextAt) {
-    try_next(); /* an auto-picked stream that failed: the next one, nobody pressing OK */
+    if (P.isTrailer) {
+      P.autoNextAt = 0;
+      detail_trailer_again(1);
+    } else
+      try_next(); /* an auto-picked stream that failed: the next one, nobody pressing OK */
     return;
   }
   vol_tick();
@@ -13490,7 +13496,10 @@ static void ps_act(int id) {
   } else if (id == PSB_RETRY) {
     /* the place asked and not reached, else the last one reached (a seek moved it past the library's saved place); 0:
        the library's */
-    play_again(P.loadAt > 0 ? P.loadAt : P.lastPos);
+    if (P.isTrailer && !P.pictured && detail_trailer_of(P.id))
+      detail_trailer_again(0); /* (looked for again; one that broke midway goes on from there) */
+    else
+      play_again(P.loadAt > 0 ? P.loadAt : P.lastPos);
   } else if (id == PSB_SRC) { /* the title's list of sources, over the page the player was opened from */
     char type[16], pid[64], vid[80], name[256];
     snprintf(type, sizeof type, "%s", P.type);

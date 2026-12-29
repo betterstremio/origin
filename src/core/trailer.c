@@ -259,6 +259,49 @@ static void send(Job *j, cJSON *o) {
   j->refs++; /* delivered on the next tick: never inside trailer_find */
 }
 
+static int has_url(const cJSON *v, char u[][2048], int n) {
+  static const char *const K[] = { "url", "hls", "master", "full", "hi", "lo" };
+  for (int k = 0; k < 6; k++)
+    for (int i = 0; i < n; i++)
+      if (u[i][0] && !strcmp(js_str(v, K[k], ""), u[i]))
+        return 1;
+  return 0;
+}
+int trailer_refused(const char *url) {
+  char u[4][2048] = { { 0 } };
+  int more = 0;
+  cpy(u[0], sizeof u[0], url);
+  for (int i = 0; i < MEMO_N; i++) /* the kept answer, and the video's other addresses */
+    if (trCache[i].v && has_url(trCache[i].v, u, 1)) {
+      cpy(u[1], sizeof u[1], js_str(trCache[i].v, "url", ""));
+      cpy(u[2], sizeof u[2], js_str(trCache[i].v, "hls", ""));
+      cpy(u[3], sizeof u[3], js_str(trCache[i].v, "master", ""));
+      cJSON_Delete(trCache[i].v);
+      trCache[i].v = NULL;
+    }
+  for (int i = 0; i < MEMO_N; i++)
+    if (ytCache[i].v && has_url(ytCache[i].v, u, 4)) { /* (for a few minutes, as one that gives no address) */
+      memo_put(ytFail, ytCache[i].key, cJSON_CreateTrue());
+      cJSON_Delete(ytCache[i].v);
+      ytCache[i].v = NULL;
+      more = 1; /* (IMDb's, or that there is none is said) */
+    }
+  for (int i = 0; i < MEMO_N; i++) {
+    cJSON *l = imdbCache[i].v;
+    for (int k = cJSON_GetArraySize(l) - 1; k >= 0; k--)
+      if (has_url(cJSON_GetArrayItem(l, k), u, 4)) {
+        cJSON_DeleteItemFromArray(l, k);
+        more |= cJSON_GetArraySize(l) > 0;
+      }
+    if (l && !cJSON_GetArraySize(l)) { /* none left there: YouTube's, for the next ten minutes */
+      memo_put(imdbFail, imdbCache[i].key, cJSON_CreateTrue());
+      cJSON_Delete(l);
+      imdbCache[i].v = NULL;
+    }
+  }
+  return more;
+}
+
 /* ---- the best variant of an HLS master ----------------------------------------------------------- */
 /* IMDb's masters list 360p first and the TV starts on the first variant (blurry for seconds, sometimes for
    good): the player gets the best variant's own playlist, resolution first, then bitrate */
