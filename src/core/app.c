@@ -3079,6 +3079,12 @@ static void tick_regular_input_and_page(float dt) {
     app_go(SCR_VIDS, NULL, 1);
   bg_tick(dt);
 }
+/* a phone's canvas is the film's or the pages' */
+static void phone_canvas(int film) {
+  gfx_film_layout(film && !form_tablet() ? 1600 : 0);
+  gfx_touch_layout(film ? 0 : form_density());
+  text_scale_now();
+}
 void app_tick(float dt) {
   DT = dt;
   NOW = SDL_GetTicks() / 1000.0;
@@ -3113,8 +3119,7 @@ void app_tick(float dt) {
       if (form_touch()) {
         plat_orientation(po);
         plat_immersive(po);
-        gfx_film_layout(po && !form_tablet() ? 1600 : 0);
-        gfx_touch_layout(po ? 0 : form_density());
+        phone_canvas(po);
       }
     }
     static Uint32 textAt;
@@ -3326,6 +3331,21 @@ void app_draw_under(void) {
   hit_trim(hn);
   occOn = occWas;
 }
+/* the page under a player that fades: on a phone on its own canvas (on the film's it was much too small, and jumped to
+   its size once the film was gone) */
+static void page_draw_under(void) {
+  if (!form_touch()) {
+    page_draw();
+    return;
+  }
+  gfx_flush();
+  phone_canvas(0);
+  scroller_still(1);
+  page_draw();
+  scroller_still(0);
+  gfx_flush();
+  phone_canvas(1);
+}
 void app_draw(void) {
   a11y_tick(); /* (the focus the last frame named) */
   occOn = occNOn;
@@ -3344,6 +3364,8 @@ void app_draw(void) {
   touch_begin_frame();
   sx_frame_begin();
   sx_layer(0);
+  if (form_touch() && !player_open())
+    phone_canvas(0); /* (the film went in this very tick, after the canvas was chosen) */
   if (kids_active()) {
     if (player_open())
       player_draw();
@@ -3359,7 +3381,7 @@ void app_draw(void) {
   } /* (over a paused film: the screensaver alone) */
   if (player_open()) {
     if (player_page_under())
-      page_draw();
+      page_draw_under();
     sx_layer(1);
     player_draw();
     sx_layer(0);
