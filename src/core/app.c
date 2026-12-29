@@ -2009,6 +2009,10 @@ void app_link_tick(void) {
   fprintf(stderr, "[link] %s\n", ok ? "opening title" : "ignored invalid link");
   if (ok)
     app_open_external(t, "");
+#if SB_WINDOWED
+  else if (!p || *p)
+    toast(T("Origin cannot open this"), 3000, NULL); /* (a file or an address dropped on the window) */
+#endif
 }
 void app_open_item(const Item *it) {
   if (SCR == SCR_SEARCH)

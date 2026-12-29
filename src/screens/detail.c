@@ -383,7 +383,6 @@ static struct {
   int busy;
 } TR;
 static void on_trailer(const Trailer *t, const char *err, void *ud) {
-  (void)err;
   (void)ud;
   TR.busy = 0;
   TR.tok = 0;
@@ -391,7 +390,11 @@ static void on_trailer(const Trailer *t, const char *err, void *ud) {
     return; /* Back while it was being found */
   if (!t) {
     player_close();
-    toast(T("No trailer available"), 2600, NULL);
+    int lost = err && (!strcmp(err, "timeout") || !strcmp(err, "failed"));
+    toast(T(net_link_down() ? "No internet connection"
+            : lost          ? "The trailer did not load. Try again"
+                            : "No trailer available"),
+          2600, NULL);
     return;
   }
   Stream s;

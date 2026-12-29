@@ -819,6 +819,7 @@ int player_away_sound(void) {
 /* a desktop window gone away with the film playing on (core/app.c): the place is saved when it leaves, and every 10 s
    while it stays away, since the player does not tick then; the sleep timer pauses it here too */
 static SleepTimer sleepT;
+static int sleepMissed; /* it went off while the film was paused */
 void player_away_save(int leaving) {
   if (!P.open || P.closing)
     return;
@@ -829,7 +830,8 @@ void player_away_save(int leaving) {
     if (s != VID_PAUSED) {
       video_pause();
       save_progress(1);
-    }
+    } else
+      sleepMissed = 1;
     return;
   }
   if (leaving ? (s == VID_PLAYING || s == VID_BUFFERING || s == VID_PAUSED)
@@ -9338,6 +9340,12 @@ void player_pip_tick(void) {
 static void sleep_timer_tick(void) {
   static int shown;
   int left = sleep_left(&sleepT, now_()), what = sleep_tick(&sleepT, now_());
+  if (!P.open || P.closing || sleepT.mode)
+    sleepMissed = 0;
+  else if (sleepMissed && P.live && !paused()) {
+    sleepMissed = 0;
+    toast(T("The sleep timer has ended"), 5000, NULL); /* (the film goes on without one) */
+  }
   if (what == SLEEP_NOW && P.open && !P.closing) {
     P.prompt.autoN = 0; /* (no next episode by itself over a paused film) */
     P.endGoAt = 0;
@@ -9345,7 +9353,8 @@ static void sleep_timer_tick(void) {
       video_pause();
       save_progress(1);
       toast(T("Paused by the sleep timer"), 6000, NULL);
-    }
+    } else
+      sleepMissed = 1;
     show_osd(0);
   } else if (what == SLEEP_WARN && P.open && P.live && !P.closing && !paused())
     toast(T("The sleep timer pauses in a minute"), 5000, NULL);
@@ -10111,7 +10120,8 @@ static void draw_art(void) {
       lh = nl * 78 * 1.05f;
     }
     int tag = P.isTrailer || !strcmp(P.type, "other"), ln = !ss && !P.failed;
-    float L24 = text_line_height(24), L25 = text_line_height(25);
+    int stPx = form_touch() ? (int)fmaxf(25, 15 * tdp() + 0.5f) : 25; /* a phone: as its buttons below */
+    float L24 = text_line_height(24), L25 = text_line_height(stPx);
     PS.n = 0;
     float psH = form_touch() && !ss ? ps_height() : 0;
     float tot = lh + (tag && !ss ? 28 + L24 : 0) + (ln ? 49 : 0) + (ss ? 0 : 20 + fmaxf(34, L25)) + psH,
@@ -10167,8 +10177,12 @@ static void draw_art(void) {
     }
     if (!ss) {
       y += 20;
-      xline_draw(&stX[0], loading_line(status), SB_W / 2, y, 25, P.failed ? RGB(0xff, 0xb9, 0xb9) : WHITE_A(168),
-                 SB_W - 200, ALIGN_CENTER);
+      const char *stLn = loading_line(status);
+      float stW = stPx > 25 ? text_width(stLn, stPx, 600, 0) : 0;
+      if (stW > SB_W - 200) /* a long reason: smaller, never cut */
+        stPx = (int)fmaxf(25, stPx * (SB_W - 200) / stW);
+      xline_draw(&stX[0], stLn, SB_W / 2, y, stPx, P.failed ? RGB(0xff, 0xb9, 0xb9) : WHITE_A(168), SB_W - 200,
+                 ALIGN_CENTER);
       if (psH)
         ps_layout(y + fmaxf(34, L25) + 24 * tdp());
     }
