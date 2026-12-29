@@ -2851,6 +2851,17 @@ static void key_dispatch(int k, int repeat) {
       return;
     }
   }
+#if !SB_WINDOWED /* (a computer's Space is this key too, and starts nothing) */
+  if ((k == K_PLAY || k == K_PLAYPAUSE) && !form_touch() && screens[SCR] && screens[SCR]->focused) {
+    const Item *fi = screens[SCR]->focused(); /* the remote's Play on a Continue Watching card: it goes on */
+    if (fi && fi->cw) {
+      Item it = *fi;
+      if (!repeat)
+        app_open_item(&it);
+      return;
+    }
+  }
+#endif
   if (screens[SCR] && screens[SCR]->key)
     screens[SCR]->key(k);
 }

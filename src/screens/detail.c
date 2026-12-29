@@ -13,6 +13,7 @@
 #include "screens/board.h"
 #include "screens/livelist.h"
 #include "screens/livepage.h"
+#include "core/form.h"
 #include "core/a11y.h"
 #include "core/keys.h"
 #include "core/i18n.h"
@@ -1705,6 +1706,18 @@ static int key_in(int k) {
     play_best();
     return 1;
   }
+#if !SB_WINDOWED
+  if ((k == K_PLAY || k == K_PLAYPAUSE) && !form_touch()) { /* the remote's Play: the Play button, or this episode */
+    if (app_key_held())
+      return 1;
+    flush_season();
+    if (D.zone == 2 && D.epIdx < D.neps && unreleased(D.eps[D.epIdx]))
+      not_aired(js_str(D.eps[D.epIdx], "id", ""));
+    else
+      btn_act(B_PLAY);
+    return 1;
+  }
+#endif
   if (D.zone == 0) {
     int b0 = D.btnIdx;
     if (k == K_RIGHT)
