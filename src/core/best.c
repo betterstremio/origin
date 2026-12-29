@@ -1889,7 +1889,11 @@ int best_runtime(const cJSON *meta) {
     snprintf(b, sizeof b, "%s", rt->valuestring);
   else if (cJSON_IsNumber(rt))
     snprintf(b, sizeof b, "%g", rt->valuedouble);
-  return sb_runtime_min(b);
+  int eps = 0;
+  const cJSON *v;
+  cJSON_ArrayForEach(v, meta ? js_arr(meta, "videos") : NULL)
+    eps += js_num(v, "season", 1) != 0;
+  return best_series_min(sb_runtime_min(b), eps);
 }
 int best_dur(const cJSON *meta, const char *type) {
   int d = best_runtime(meta);

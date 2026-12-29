@@ -460,6 +460,18 @@ int main(void) {
     puts("FAIL an unknown rank is picture");
     fails++;
   }
+  /* how long one episode is: what is told, the regular episodes, the answer */
+  static const int len[][3] = {
+    { 0, 0, 0 },    { 110, 0, 110 }, { 3, 0, 3 },   { 240, 0, 240 },   { 45, 60, 45 },
+    { 7, 150, 7 },  { 1, 74, 0 },    { 5, 91, 0 },  { 1014, 18, 56 },  { 680, 9, 76 },
+    { 192, 2, 96 }, { 150, 3, 150 }, { 360, 2, 0 }, { 180, 900, 180 }, { 90, 13, 90 },
+  };
+  for (size_t i = 0; i < sizeof len / sizeof *len; i++)
+    if (best_series_min(len[i][0], len[i][1]) != len[i][2]) {
+      printf("FAIL a series of %d episodes told to be %d min: %d\n", len[i][1], len[i][0],
+             best_series_min(len[i][0], len[i][1]));
+      fails++;
+    }
   puts(fails ? "FAILED" : "all passed");
   return fails != 0;
 }
