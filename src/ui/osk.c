@@ -94,16 +94,22 @@ static const struct {
   Page p;
 } LOCAL[] = {
   { "es", { "ñáé", { "ñáéíóúü¿¡", QWE }, { "ÑÁÉÍÓÚÜ¿¡", QWE_UP } } },
-  { "fr", { "éèà", { "éèêëàâçùîô", QWE }, { "ÉÈÊËÀÂÇÙÎÔ", QWE_UP } } },
+  { "fr",
+    { "éèà",
+      { "éèêëàâçùîô", "qwertyuiop", "asdfghjkl@", "zxcvbnmûïœ" },
+      { "ÉÈÊËÀÂÇÙÎÔ", "QWERTYUIOP", "ASDFGHJKL@", "ZXCVBNMÛÏŒ" } } },
   { "de", { "äöü", { "äöüß", QWE }, { "ÄÖÜß", QWE_UP } } },
-  { "it", { "àèé", { "àèéìòù", QWE }, { "ÀÈÉÌÒÙ", QWE_UP } } },
-  { "nl", { "éëï", { "éëïóèü", QWE }, { "ÉËÏÓÈÜ", QWE_UP } } },
-  { "pt", { "ãçé", { "ãçéáêíóõúâ", QWE }, { "ÃÇÉÁÊÍÓÕÚÂ", QWE_UP } } },
+  { "it", { "àèé", { "àèéìòùî", QWE }, { "ÀÈÉÌÒÙÎ", QWE_UP } } },
+  { "nl", { "éëï", { "éëïóèüöáíê", QWE }, { "ÉËÏÓÈÜÖÁÍÊ", QWE_UP } } },
+  { "pt",
+    { "ãçé",
+      { "ãçéáêíóõúâ", "qwertyuiop", "asdfghjkl@", "zxcvbnmôàü" },
+      { "ÃÇÉÁÊÍÓÕÚÂ", "QWERTYUIOP", "ASDFGHJKL@", "ZXCVBNMÔÀÜ" } } },
   { "pl", { "ąćę", { "ąćęłńóśźż", QWE }, { "ĄĆĘŁŃÓŚŹŻ", QWE_UP } } },
   { "tr",
     { "çğş", /* (a Turkish i takes its dot in capitals, and the dotless one none) */
-      { "çğıöşü", QWE },
-      { "ÇĞIÖŞÜ", "QWERTYUİOP", "ASDFGHJKL@", "ZXCVBNM:_-" } } },
+      { "çğıöşüâîû", QWE },
+      { "ÇĞIÖŞÜÂÎÛ", "QWERTYUİOP", "ASDFGHJKL@", "ZXCVBNM:_-" } } },
   { "ru",
     { "абв", /* ЙЦУКЕН, row by row */
       { "йцукенгшщз", "хъфывапрол", "джэячсмить", "бюё.,-_@" },
@@ -199,6 +205,37 @@ void osk_close(Osk *k) {
 float osk_height(void) {
   return 5 * (KH + GAP) - GAP;
 }
+static double erasedAt = -1, askedAt = -10;
+int osk_repeats(void) {
+  return hitK && hitK->open && hitK->r == 4 && hitK->c == K4_BACKSPACE;
+}
+unsigned osk_sum(const char *s) {
+  unsigned h = 2166136261u;
+  for (; *s; s++)
+    h = (h ^ (unsigned char)*s) * 16777619u;
+  return h;
+}
+int osk_discard(const Osk *k, const char *buf, unsigned was) {
+  static unsigned askedOf;
+  const char *ask = T("Press again to discard what you typed");
+  unsigned sum = osk_sum(buf);
+  if (!k->open || !buf[0] || sum == was)
+    return 0;
+  if (app_key_held()) /* (only pressed again, never held on) */
+    return 1;
+  if (app_now() - askedAt < 2.5 && sum == askedOf) {
+    askedAt = -10;
+    toast_drop(ask);
+    return 0;
+  }
+  askedAt = app_now();
+  askedOf = sum;
+  toast(ask, 2500, "\001back");
+  return 1;
+}
+int osk_up(void) {
+  return hitK && hitK->open;
+}
 int osk_key(Osk *k, int key, char *buf, size_t cap) {
   if (!k->open)
     return 0;
@@ -241,8 +278,10 @@ int osk_key(Osk *k, int key, char *buf, size_t cap) {
     } else if (k->c == K4_SHIFT)
       k->shift = !k->shift;
     else if (k->c == K4_PAGE) {
+      int from = k->page;
       k->page = page_next(k->page);
-      k->shift = 0;
+      if (from == PG_SYMBOLS || k->page == PG_SYMBOLS) /* (between two pages of letters a capital stays asked for) */
+        k->shift = 0;
     } else if (k->c == K4_SPACE) {
       if (n + 1 < cap && n && buf[n - 1] != ' ') {
         buf[n] = ' ';
@@ -264,7 +303,10 @@ int osk_key(Osk *k, int key, char *buf, size_t cap) {
       while (n && (buf[n] & 0xc0) == 0x80)
         n--;
       buf[n] = 0;
-    } else
+      erasedAt = app_now();
+    } else if (app_now() - erasedAt < 0.5)
+      erasedAt = app_now(); /* (Back held, or pressed fast, to clear the field: it stops there and leaves nothing) */
+    else
       return 2;
   } else
     return 0;

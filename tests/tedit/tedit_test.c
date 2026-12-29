@@ -98,6 +98,11 @@ int main(void) {
   /* the cap: what does not fit is left out, never half a character; control characters are dropped */
   snprintf(buf, sizeof buf, "abcd");
   tedit_sync(&t, buf);
+  {
+    char one[32];
+    snprintf(clip, sizeof clip, "\r\n\nhttp://a/b\nmore");
+    CHECK(tedit_clipboard(one, sizeof one) && !strcmp(one, "http://a/b"));
+  }
   CHECK(tedit_insert(&t, buf, 6, "x\ty\xc3\xb1"));
   CHECK(!strcmp(buf, "abcdxy"));
   CHECK(!tedit_insert(&t, buf, 6, "z"));

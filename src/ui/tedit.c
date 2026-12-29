@@ -71,6 +71,8 @@ static int erase_selection(TEdit *t, char *buf) {
    first line only. Returns the bytes */
 static int clean(char *out, int room, const char *s, int line) {
   int m = 0, whole = 0;
+  while (line && s && (*s == '\n' || *s == '\r')) /* (copied with an empty line before it) */
+    s++;
   for (const char *p = s; p && *p && !(line && (*p == '\n' || *p == '\r')); p++) {
     if ((unsigned char)*p < ' ' || *p == 0x7f)
       continue;

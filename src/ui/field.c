@@ -94,6 +94,16 @@ static void window(const char *s, int c, int *a, int *b, float room, int px, int
 }
 void field_draw(Field *f, const char *buf, const char *shown, float x, float y, float w, float h, int px, int weight,
                 uint32_t color, int align) {
+  field_line(f, buf, shown, x, y, w, h, px, weight, color, WHITE_A(240), align);
+}
+void field_line(Field *f, const char *buf, const char *shown, float x, float y, float w, float h, int px, int weight,
+                uint32_t color, uint32_t caret, int align) {
+  Field end; /* (typed on a system's keyboard or on the drawn one: at its end) */
+  if (!f) {
+    memset(&end, 0, sizeof end);
+    field_begin(&end);
+    f = &end;
+  }
   tedit_sync(&f->te, buf);
   int sa, sb, c = shown_at(buf, shown, f->te.caret), a = 0, b = (int)strlen(shown);
   tedit_span(&f->te, &sa, &sb);
@@ -109,8 +119,11 @@ void field_draw(Field *f, const char *buf, const char *shown, float x, float y, 
   }
   char t[1024];
   snprintf(t, sizeof t, "%.*s", b - a, shown + a);
-  float tw = text_width(t, px, weight, 0), x0 = align == ALIGN_CENTER ? x + (w - tw) / 2 : x;
-  int rtl = runs_rtl(shown);
+  float tw = text_width(t, px, weight, 0),
+        x0 = align == ALIGN_CENTER                                                            ? x + (w - tw) / 2
+             : align == ALIGN_RIGHT || (align == ALIGN_START && app_rtl() && !gfx_mirrored()) ? x + w - tw
+                                                                                              : x;
+  int rtl = runs_rtl(shown) != !!gfx_mirrored(); /* (a page drawn turned: places are, the words are not) */
   sa = sa < a ? a : sa > b ? b : sa;
   sb = sb < a ? a : sb > b ? b : sb;
   if (sa < sb) {
@@ -118,9 +131,9 @@ void field_draw(Field *f, const char *buf, const char *shown, float x, float y, 
     gfx_rect(rtl ? x0 + tw - r : x0 + l, ty, r - l, lh, col_alpha(ACC | 0xff000000u, 0.45f));
   }
   text_draw(t, x0, ty, px, weight, color, 0, 0, ALIGN_LEFT);
-  if (fmod(app_now(), 1.0) < 0.6) {
+  if (caret && fmod(app_now(), 1.0) < 0.6) {
     float l = width(shown, a, c, px, weight);
-    gfx_rect(rtl ? x0 + tw - l - 2 : x0 + l, ty + 2, 3, lh - 4, WHITE_A(240));
+    gfx_rect(rtl ? x0 + tw - l - 2 : x0 + l, ty + 2, 3, lh - 4, caret);
   }
 }
 

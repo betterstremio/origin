@@ -610,6 +610,8 @@ static void act(int a) {
 static int key(int k) {
   if (M.editing) {
     if (k == K_BACK) {
+      if (osk_discard(&M.keyboard, M.collectionName, osk_sum("")))
+        return 1;
       if (osk_system())
         nkb_close();
       osk_close(&M.keyboard);
@@ -696,10 +698,11 @@ static void draw(void) {
     hit_shield(0, 0, SB_W, SB_H);
     text_draw(T("New collection"), x + w / 2, y, 34, 700, WHITE_A(255), 0, w, ALIGN_CENTER);
     gfx_rrect(x, y + 52, w, 62, 16, WHITE_A(32));
-    int typed = field_here(&M.keyboard) && M.collectionName[0]; /* (a computer: with its caret, below) */
-    if (!typed)
-      text_draw(M.collectionName[0] ? M.collectionName : T("Enter a name"), app_rtl() ? x + w - 20 : x + 20,
-                y + 66, 27, 600, WHITE_A(230), 0, w - 40, ALIGN_START);
+    if (!M.collectionName[0])
+      text_draw(T("Enter a name"), app_rtl() ? x + w - 20 : x + 20, y + 66, 27, 600, WHITE_A(230), 0, w - 40, ALIGN_START);
+    else if (!field_here(&M.keyboard)) /* (a computer: with its caret, below) */
+      field_line(NULL, M.collectionName, M.collectionName, x + 20, y + 52, w - 40, 62, 27, 600, WHITE_A(230),
+                 WHITE_A(240), ALIGN_START);
     if (field_here(&M.keyboard)) {
       field_draw(&M.field, M.collectionName, M.collectionName, x + 20, y + 52, w - 40, 62, 27, 600, WHITE_A(230),
                  ALIGN_LEFT);

@@ -267,7 +267,9 @@ static int key(int k) {
   if (P.addMode) {
     if (P.busy)
       return 1;
-    if (k == K_BACK && (!P.addName[0] || osk_system() || !P.osk.open)) { /* (no keys drawn: Escape cancels) */
+    /* (no keys drawn: Escape cancels; the drawn ones say when a held Back has only emptied the name) */
+    if (k == K_BACK &&
+        (osk_system() || !P.osk.open || (!P.addName[0] && osk_key(&P.osk, k, P.addName, NAME_MAX_LEN + 1) == 2))) {
       P.addMode = 0;
       P.err[0] = 0;
       osk_close(&P.osk);

@@ -2831,9 +2831,10 @@ void app_menu_search(void) {
 }
 #endif
 static void key_dispatch(int k, int repeat) {
-  if (k == K_OK && repeat) {
-    return;
-  } /* repeats of a held OK: the hold timer decides */
+  if (k == K_OK && repeat && !osk_repeats())
+    return; /* repeats of a held OK: the hold timer decides (on the drawn Backspace it goes on erasing) */
+  if ((k == K_RED || k == K_GREEN) && osk_up())
+    return; /* (another page would open and lose what was typed) */
   if (k == K_OK || k == K_BACK)
     sound_play(SND_FOCUS); /* a press: the same tap as a move */
   if (k == K_OK)

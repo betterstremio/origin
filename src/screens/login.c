@@ -13,6 +13,7 @@
 #include "ui/glass.h"
 #include "ui/widgets.h"
 #include "ui/osk.h"
+#include "ui/field.h"
 #include "ui/tedit.h"
 #include "platform/plat.h"
 #include <SDL2/SDL.h>
@@ -54,7 +55,7 @@ static struct {
   Nudge nudge;
   double t0;
   Osk osk;
-  TEdit te; /* the caret and selection in the field being edited (email or password) */
+  Field line; /* the field being edited (email or password): its caret, its selection, the part shown */
   int teZone; /* the field te belongs to */
 } L;
 
@@ -360,9 +361,9 @@ static char *edit_line(void) {
     L.teZone = -1;
   else if (L.teZone != L.zone) {
     L.teZone = L.zone;
-    L.te.len = -1;
+    L.line.te.len = -1;
   }
-  tedit_sync(&L.te, f);
+  tedit_sync(&L.line.te, f);
   return f;
 }
 #if SB_TEXT_EDIT
@@ -384,7 +385,7 @@ static int edit(int cmd) {
   if (!field_start())
     return 0;
   char *f = edit_line();
-  return tedit_cmd(&L.te, f, 126, cmd, L.zone == 1);
+  return tedit_cmd(&L.line.te, f, 126, cmd, L.zone == 1);
 #else
   (void)cmd;
   return 0;
@@ -555,10 +556,10 @@ static void text(const char *s) {
     return;
   char *f = edit_line();
   if (s[0] == '\b') {
-    tedit_cmd(&L.te, f, 126, TE_BACKSPACE, 0);
+    tedit_cmd(&L.line.te, f, 126, TE_BACKSPACE, 0);
     return;
   } /* a keyboard's Backspace (or the selection) */
-  tedit_insert(&L.te, f, 126, s);
+  tedit_insert(&L.line.te, f, 126, s);
 }
 /* the password in the system's secure dialog (iOS, tvOS: its dots, its AutoFill, an iPhone typing for an Apple TV) */
 static int ask_password(void) {
@@ -757,15 +758,18 @@ static void ph_input(float x, float y, float w, int z, const char *ph, const cha
     (void)n;
   } else
     snprintf(shown, sizeof shown, "%s", val);
-  float ty = y + 25 - text_line_height(PH_TX_BODY + 2) / 2.0f, tw = 0;
+  float ty = y + 25 - text_line_height(PH_TX_BODY + 2) / 2.0f;
   int rtl = app_rtl(); /* (from the right, as the TV's two fields) */
   float tx = rtl ? x + w - 14 : x + 14;
-  if (*shown)
-    tw = text_draw(shown, tx, ty, PH_TX_BODY + 2, 500, PH_TXT, 0, w - 28, rtl ? ALIGN_RIGHT : ALIGN_LEFT);
+  uint32_t caret = ACC | 0xff000000u;
+  if (*shown && on)
+    field_line(NULL, shown, shown, x + 14, y, w - 28, 50, PH_TX_BODY + 2, 500, PH_TXT, caret,
+               rtl ? ALIGN_RIGHT : ALIGN_LEFT);
   else
-    text_draw(ph, tx, ty, PH_TX_BODY + 2, 500, PH_TXT2, 0, w - 28, rtl ? ALIGN_RIGHT : ALIGN_LEFT);
-  if (on && fmod(app_now(), 1.0) < 0.6)
-    gfx_rect(rtl ? tx + 1 : tx + tw + 1, y + 13, 2, 24, ACC | 0xff000000u);
+    text_draw(*shown ? shown : ph, tx, ty, PH_TX_BODY + 2, 500, *shown ? PH_TXT : PH_TXT2, 0, w - 28,
+              rtl ? ALIGN_RIGHT : ALIGN_LEFT);
+  if (on && !*shown && fmod(app_now(), 1.0) < 0.6)
+    gfx_rect(tx + 1, y + 13, 2, 24, caret);
   hit_act(x, y, w, 50, ph_field, z, 0);
 }
 static void ph_give_up(int a, int b) { /* no account added after all: the one in use goes on */
@@ -857,21 +861,7 @@ static void draw_phone(void) {
   if (L.err[0])
     text_draw_wrapped(L.err, SB_W / 2, y, W, 3, PH_TX_SMALL + 1, 600, RGB(0xff, 0x8a, 0x8a), 0, ALIGN_CENTER, 18);
 }
-/* the width of what is shown (the words, or one bullet for each character of a password) before byte `at` of the
-   field's text */
 #define PW_BULLETS 120 /* a password shows at most this many dots (3 bytes each) */
-static float shown_width(const char *shown, const char *line, int at, int secret) {
-  char t[3 * PW_BULLETS + 1];
-  int n = at;
-  if (secret) {
-    n = 0;
-    for (int i = 0; i < at; i++)
-      n += (line[i] & 0xc0) != 0x80;
-    n *= 3;
-  }
-  snprintf(t, sizeof t, "%.*s", n, shown);
-  return text_width(t, 28, 500, 0);
-}
 static void draw(void) {
   if (form_touch()) {
     draw_phone();
@@ -1005,26 +995,17 @@ static void draw(void) {
       hit_add(fx, y, fW, lin, zone_focus, NULL, f, 0);
       hit_text_last();
       lpill(fx + nx, y + ny, fW, lin, 14, foc, 4 + f);
-      if (foc && L.editing && !rtl) { /* what is selected, under the words */
-        const char *line = edit_line();
-        int a, b;
-        tedit_span(&L.te, &a, &b);
-        if (a != b) {
-          float x0 = shown_width(shown, line, a, f), x1 = shown_width(shown, line, b, f);
-          gfx_rect(fx + 26 + nx + x0, y + 18 + ny, x1 - x0, text_line_height(28), col_alpha(ACC | 0xff000000u, 0.35f));
-        }
-      }
-      if (shown[0])
+      if (foc && L.editing && shown[0]) /* what is typed: a long address follows the caret */
+        field_line(&L.line, v, shown, fx + 26 + nx, y + ny, fW - 52, lin, 28, 500, INK, INK,
+                   rtl ? ALIGN_RIGHT : ALIGN_LEFT);
+      else if (shown[0])
         text_draw(shown, rtl ? fx + fW - 26 + nx : fx + 26 + nx, y + 18 + ny, 28, foc ? 500 : 400,
                   foc ? INK : WHITE_A(255), 0, fW - 52, rtl ? ALIGN_RIGHT : ALIGN_LEFT);
       else
         text_draw(T(f ? "Password" : "Email"), rtl ? fx + fW - 26 + nx : fx + 26 + nx, y + 18 + ny, 28, 400,
                   foc ? col_alpha(INK, 0.6f) : WHITE_A(150), 0, fW - 52, rtl ? ALIGN_RIGHT : ALIGN_LEFT);
-      if (foc && L.editing && ((int)(app_now() * 2) & 1)) {
-        float cw = rtl ? text_width(shown, 28, 500, 0) : shown_width(shown, edit_line(), L.te.caret, f);
-        gfx_rect((rtl ? fx + fW - 26 - cw - 3 : fx + 26 + cw + 2) + nx, y + 18 + 2 + ny, 3, text_line_height(28) - 4,
-                 INK);
-      }
+      if (foc && L.editing && !shown[0] && ((int)(app_now() * 2) & 1))
+        gfx_rect((rtl ? fx + fW - 26 - 3 : fx + 26 + 2) + nx, y + 18 + 2 + ny, 3, text_line_height(28) - 4, INK);
       y += lin + 16;
     }
     y += 10;
