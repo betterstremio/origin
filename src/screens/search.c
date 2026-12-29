@@ -1598,7 +1598,8 @@ static void draw(void) {
       if (pass && hp > 0)
         hold_trace_draw(x, y, tw, th, 16, ease_apply(EASE_IN_OUT, hp));
       lift_end(lk, x, y, tw, th, 16);
-      hit_add(x, y, tw, th + 12 + 32, res_focus, NULL, i, 0);
+      hit_add(x, y, tw, th + 28, res_focus, NULL, i,
+              0); /* (all of the second row's is in sight: one cut by the edge takes a first click to bring it in) */
       text_draw(L && L->name && L->name[0] ? L->name : it->name, rtl ? x + tw - 2 : x + 2, y + th + 12, 25, 600,
                 pass ? WHITE_A(255) : WHITE_A(217), 0, 232, al);
     }

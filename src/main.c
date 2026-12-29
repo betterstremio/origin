@@ -1405,6 +1405,11 @@ int main(int argc, char **argv) {
                                            click, and what the first did to play/pause is undone */
         if (e.button.button == SDL_BUTTON_LEFT && e.type == SDL_MOUSEBUTTONDOWN && e.button.clicks == 1)
           pausedBefore = video_state() == VID_PAUSED;
+        if (e.button.button == SDL_BUTTON_LEFT && e.type == SDL_MOUSEBUTTONDOWN) {
+          eatUp = app_pointer_stale(e.button.clicks);
+          if (eatUp)
+            continue;
+        }
         if (e.button.button == SDL_BUTTON_LEFT && e.type == SDL_MOUSEBUTTONDOWN && e.button.clicks == 2 &&
             player_open()) {
           if ((video_state() == VID_PAUSED) != pausedBefore) {
