@@ -643,6 +643,10 @@ int video_cut_off(double *at) {
   *at += timed.on ? timed.off : 0;
   return 1;
 }
+int video_refused(double *at) {
+  *at = seekTarget >= 0 ? seekTarget : cut.jump >= 0 ? cut.jump + (timed.on ? timed.off : 0) : -1;
+  return cut.refused;
+}
 const char *video_error(void) {
   return S.err;
 }

@@ -7,6 +7,8 @@
 #include <stddef.h>
 /* the local address for url with reqHdrs / respHdrs ("Name: value" lines); 0 when the proxy cannot start (then url) */
 int hproxy_url(const char *url, const char *reqHdrs, const char *respHdrs, char *out, size_t cap);
+/* the same for a stream whose server allows one connection at a time (it refused a second one) */
+int hproxy_url_one_line(const char *url, char *out, size_t cap);
 /* "http://127.0.0.1:<port>", the proxy started (Usenet streams are served under its /n/: core/usenet.c); 0 when it
    cannot start. Any thread */
 int hproxy_base(char *out, size_t cap);

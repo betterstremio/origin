@@ -17,6 +17,8 @@ typedef struct {
   int broke;
   double read; /* how far the film was read at the last break; 0: not known then, the next value counts */
   double t; /* where it plays */
+  int refused; /* the server answered 429 or 503: busy, or one connection at a time and the last one still counts */
+  double refusedAt; /* how far the film was read then */
   double jump, went; /* a place asked for and not reached yet (-1 none); the time played elsewhere since */
 } CutOff;
 
@@ -30,9 +32,15 @@ static inline void co_log(CutOff *c, const char *line, double read) {
     c->broke = 1;
     c->read = read;
   }
+  if (strstr(line, "HTTP error 429") || strstr(line, "HTTP error 503")) {
+    c->refused = 1;
+    c->refusedAt = read;
+  }
 }
 /* the end of what is read, as mpv tells it (often a moment after the break, and only then for a film that starts) */
 static inline void co_read(CutOff *c, double read) {
+  if (c->refused && read > c->refusedAt + CO_READ_S)
+    c->refused = 0; /* (it let the player in after all) */
   if (c->broke && c->read <= 0)
     c->read = read;
 }

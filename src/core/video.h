@@ -43,6 +43,8 @@ VidState video_state(void);
    to go on from, the one a jump asked for when that is what could not be fetched. (Other platforms report an error) */
 #if SB_CUT_OFF
 int video_cut_off(double *at);
+/* 1: this load's server refused a connection as busy (429, 503). *at: the place a jump asked for, -1 none */
+int video_refused(double *at);
 #else
 static inline int video_cut_off(double *at) {
   (void)at;

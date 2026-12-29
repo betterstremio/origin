@@ -98,6 +98,16 @@ int main(void) {
   co_read(&c, 600);
   CHECK(!co_end(&c, 600, &at));
   /* other lines say nothing about the connection */
+  /* a server that refuses another connection, until the film is read on */
+  co_reset(&c);
+  co_log(&c, "http: HTTP error 404 Not Found", 40);
+  CHECK(!c.refused);
+  co_log(&c, "http: HTTP error 503 Service Unavailable", 40);
+  co_read(&c, 41);
+  CHECK(c.refused);
+  co_read(&c, 43);
+  CHECK(!c.refused);
+
   co_reset(&c);
   play(&c, 0, 50);
   co_log(&c, "Audio/Video desynchronisation detected!", 50);

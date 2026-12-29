@@ -4933,6 +4933,46 @@ static void check_prompt(void) {
 /* ---- next episode: keep the season pack or release when it has the next file ---- */
 static char closeVid[80];
 static void play_stream(const Stream *s, const char *vid, double startAt);
+#if SB_CUT_OFF
+/* A server that allows one connection at a time refuses a jump: mpv opens the new place before it lets go of the old
+ * one. Such a film goes on through the app's own connection, which lets go first (core/hproxy.c). The last server that
+ * did so is remembered: its next film starts that way */
+static char oneLine[128];
+static void server_of(const char *url, char *out, size_t cap) {
+  const char *h = strstr(url, "://");
+  h = h ? h + 3 : "";
+  size_t n = strcspn(h, "/?#");
+  for (const char *at; (at = memchr(h, '@', n)) != NULL; h = at + 1) /* (a login before the name) */
+    n -= (size_t)(at + 1 - h);
+  snprintf(out, cap, "%.*s", (int)n, h);
+}
+static int one_line_server(const char *url) {
+  char h[sizeof oneLine];
+  server_of(url, h, sizeof h);
+  return oneLine[0] && !strcmp(h, oneLine) && !strncmp(url, "http", 4) && !strstr(url, ".m3u8");
+}
+static void play_again(double at);
+static int refused_line(VidState vs) {
+  static char was[512]; /* the stream it was done for: once is all it can do */
+  double at;
+  if (vs == VID_ERROR && strstr(P.url, "://127.0.0.1:") && one_line_server(P.st.url) && video_refused(&at))
+    oneLine[0] = 0; /* (refused that way too: it is busy, whoever asks) */
+  if (P.failed || !P.started || P.isP2p || P.isHls || P.isTrailer || P.downloadKey || live_channel() ||
+      strncmp(P.st.url, "http", 4) || !strncmp(was, P.st.url, sizeof was - 1) || strncmp(P.url, "http", 4) ||
+      strstr(P.url, "://127.0.0.1:") || !video_refused(&at) ||
+      (at < 0 && (vs == VID_PLAYING || paused()))) /* (it plays on from what it has read) */
+    return 0;
+  if (at < 0)
+    at = P.loadAt > 0 ? P.loadAt : P.lastPos;
+  if (at <= 0 && P.startAt < 0)
+    at = -1; /* ("Watch from the beginning": the saved place is not meant) */
+  server_of(P.st.url, oneLine, sizeof oneLine);
+  snprintf(was, sizeof was, "%s", P.st.url);
+  fprintf(stderr, "[player] its server refused another connection: from %.0f s through the app's own\n", fmax(at, 0));
+  play_again(at);
+  return 1;
+}
+#endif
 static void prepare(const char *vid, double startAt, int keepSubs);
 static int ph_rate_sync(void);
 /* this stream again from its link, at a place */
@@ -8047,6 +8087,10 @@ static void play_stream(const Stream *s, const char *vid, double startAt) {
     char logHost[160];
     fprintf(stderr, "[player] the stream wants its own headers: through %s\n", log_url(P.url, logHost, sizeof logHost));
   } /* every request for it carries them */
+#if SB_CUT_OFF
+  else if (one_line_server(s->url))
+    hproxy_url_one_line(s->url, P.url, sizeof P.url);
+#endif
 #if SB_WEBOS
   else if (own_connection_first(s->url)) {
     char u[SB_URL_MAX], logHost[160];
@@ -9761,6 +9805,10 @@ void player_tick(float dt) {
     P.errAt = 0;
     P.nlGaveUp = 0;
   }
+#endif
+#if SB_CUT_OFF
+  if (refused_line(vs))
+    return;
 #endif
   if ((vs == VID_ERROR || P.r81.release || P.cutOff) && !P.failed && P.started) {
     if (P.alt[0] && !P.altTried) {
