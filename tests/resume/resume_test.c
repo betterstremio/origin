@@ -27,8 +27,16 @@
 
 /* ---- what the code under test takes from the rest of the app ---- */
 uint32_t ACC, ACC2;
+Uint32 SDL_GetTicks(void) {
+  struct timespec t;
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return (Uint32)(t.tv_sec * 1000 + t.tv_nsec / 1000000);
+}
 void SDL_Delay(Uint32 ms) {
   usleep(ms * 1000);
+}
+int plat_mem_total_mb(void) {
+  return 2048;
 }
 int plat_random(void *p, int n) {
   memset(p, 7, (size_t)n);

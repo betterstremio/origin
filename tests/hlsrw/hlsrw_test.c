@@ -48,8 +48,10 @@ int main(void) {
   ok(!hls_local(8080, 7, "skd://key", loc, sizeof loc), "only http(s)");
   ok(!hls_local_parse("/s/7/index.m3u8", &id, url, sizeof url) &&
          !hls_local_parse("/u/7/zz/a.ts", &id, url, sizeof url) &&
-         !hls_local_parse("/u/7/66696c653a2f2f78/x", &id, url, sizeof url),
-     "not a /u/ address, bad hex, a file: address");
+         !hls_local_parse("/u/7/0123456789abcdef/ab%c/x", &id, url, sizeof url) &&
+         !hls_local_parse("/u/7/0123456789abcdef/AAAA/x", &id, url, sizeof url) &&
+         !hls_local_parse("/u/7/0123456789abcdef/ZmlsZTovL3g/x", &id, url, sizeof url),
+     "not a /u/ address, bad letters, a file: address");
   /* another program on the device writing its own /u/ address: the proxy would send the stream's headers there */
   ok(hls_local(8080, 7, "https://cdn.test/a/seg.ts", loc, sizeof loc) &&
          hls_local_parse(loc + 21, &id, url, sizeof url),
@@ -121,6 +123,45 @@ int main(void) {
     snprintf(want, sizeof want, "#EXTM3U\n#EXTINF:6,\n%s\n", local_of("https://cdn.test/live/ch1/seg.ts"));
     ok(o && !strcmp(o, want) && hls_is_playlist(o, n), "a playlist with a byte-order mark");
     free(o);
+  }
+  { /* a URI without its quotes, in single ones, with blanks; one that is only text in another value; another name */
+    const char *t =
+        "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=k.bin,IV=0x1\n#EXT-X-KEY:METHOD=AES-128,URI='k.bin'\n"
+        "#EXT-X-MEDIA:NAME=\"a,URI=b\", URI = \"s.m3u8\" ,X=1\n#EXT-X-KEY:URI=k.bin ,IV=1\n#EXT-X-MAP:X-URI=\"m\"\n12:00:01.ts\n";
+    char want[1600], k1[300], s1[300];
+    snprintf(k1, sizeof k1, "%s", local_of("https://cdn.test/live/ch1/k.bin"));
+    snprintf(s1, sizeof s1, "%s", local_of("https://cdn.test/live/ch1/s.m3u8"));
+    snprintf(
+        want, sizeof want,
+        "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"%s\",IV=0x1\n#EXT-X-KEY:METHOD=AES-128,URI=\"%s\"\n"
+        "#EXT-X-MEDIA:NAME=\"a,URI=b\", URI = \"%s\" ,X=1\n#EXT-X-KEY:URI=\"%s\",IV=1\n#EXT-X-MAP:X-URI=\"m\"\n%s\n",
+        k1, k1, s1, k1, local_of("https://cdn.test/live/ch1/12:00:01.ts"));
+    o = hls_rewrite(t, strlen(t), b, 8080, 7, &n);
+    ok(o && !strcmp(o, want), "URI attributes in other forms");
+    if (o && strcmp(o, want))
+      printf("%s\n---\n%s\n", o, want);
+    free(o);
+  }
+  res(b, "part 1.ts?a=b c", "https://cdn.test/live/ch1/part%201.ts?a=b%20c");
+  { /* every length around the three characters of a group reads back; the longest fits a line FFmpeg reads */
+    char lng[2902], lo[4400];
+    int all = 1;
+    for (int z = 20; z <= 2900; z += z < 40 ? 1 : 715) {
+      int k = snprintf(lng, sizeof lng, "https://h.test/a.ts?");
+      memset(lng + k, '~', (size_t)(z - k));
+      lng[z] = 0;
+      all &= hls_local(65535, 4294967295u, lng, lo, sizeof lo) && strlen(lo) < 4090 &&
+             hls_local_parse(lo + 22, &id, url, sizeof url) && !strcmp(url, lng);
+    }
+    ok(all, "addresses of 20 to 2,900 characters");
+    char *longer = malloc(4000);
+    int k = snprintf(longer, 4000, "#EXTM3U\n/");
+    memset(longer + k, 'y', 3000);
+    longer[k + 3000] = 0;
+    o = hls_rewrite(longer, strlen(longer), b, 8080, 7, &n);
+    ok(o && !strncmp(o, "#EXTM3U\nhttps://cdn.test/yyy", 28), "a longer one is at least not asked of the proxy");
+    free(o);
+    free(longer);
   }
   { /* an address of 2,000 characters (a long signed CDN address) is made local too, with its name */
     char lng[2001];

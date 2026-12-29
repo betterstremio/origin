@@ -109,6 +109,67 @@ static size_t cookie_answer(const char *req, char *out, size_t cap) {
   }
   return (size_t)snprintf(out, cap, "HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\nfilm");
 }
+/* /o/...: what servers really answer with. The whole answer is sent here; 0 for another place */
+static volatile int quietLeft; /* the quiet source saw its reader go */
+static void *quiet_main(void *a) {
+  int fd = (int)(intptr_t)a;
+  char c;
+  while (recv(fd, &c, 1, 0) > 0)
+    ;
+  quietLeft = 1;
+  close(fd);
+  return NULL;
+}
+static int odd_answer(int fd, const char *req) {
+  static const char list[] = "#EXTM3U\n#EXTINF:6,\n/o/part 1.ts\n",
+                    master[] = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\n/o/any?id=8\n";
+  char h[400];
+  const char *b = list;
+  size_t n = sizeof list - 1;
+  if (strncmp(req, "GET /o/", 7))
+    return 0;
+  const char *st = strstr(req, "/o/203")    ? "203 Non-Authoritative"
+                   : strstr(req, "/o/star") ? "206 Partial Content"
+                                            : "200 OK";
+  const char *ty = strstr(req, "/o/octet")  ? "Content-Type: application/octet-stream\r\n"
+                   : strstr(req, "/o/none") ? ""
+                   : strstr(req, "/o/star") ? "Content-Type: text/plain\r\nContent-Range: bytes 0-32/*\r\n"
+                                            : "Content-Type: text/html; charset=utf-8\r\n";
+  char *big = NULL;
+  if (strstr(req, "/o/slow"))
+    usleep(1600 * 1000);
+  if (strstr(req, "/o/master"))
+    b = master, n = sizeof master - 1;
+  else if (strstr(req, "/o/small") || strstr(req, "/o/part%201.ts"))
+    b = "tiny", n = 4;
+  else if (strstr(req, "/o/film"))
+    b = "0123456789abcdefghijklmnopqrstuvwxyz", n = 36;
+  else if (strstr(req, "/o/quiet")) {
+    static const char q[] = "HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\n\r\nthe first bytes of a channel";
+    send(fd, q, sizeof q - 1, 0);
+    pthread_t t;
+    pthread_create(&t, NULL, quiet_main, (void *)(intptr_t)fd);
+    pthread_detach(t);
+    return 1;
+  } else if (strstr(req, "/o/big") || strstr(req, "/o/huge")) {
+    size_t want = (strstr(req, "/o/huge") ? 17u : 3u) << 20;
+    b = big = malloc(want + 200);
+    n = (size_t)sprintf(big, "#EXTM3U\n");
+    while (n < want)
+      n += (size_t)sprintf(big + n, "#EXTINF:6,\n%zu.ts?sig=0123456789012345678901234567890123456789\n", n);
+  }
+  int hn = snprintf(h, sizeof h, "HTTP/1.1 %s\r\n%sContent-Length: %zu\r\nConnection: close\r\n\r\n", st, ty, n);
+  send(fd, h, (size_t)hn, 0);
+  for (size_t o = 0; o < n;) {
+    ssize_t k = send(fd, b + o, n - o, 0);
+    if (k <= 0)
+      break;
+    o += (size_t)k;
+  }
+  free(big);
+  close(fd);
+  return 1;
+}
 static void *source_main(void *a) {
   int s = (int)(intptr_t)a;
   for (;;) {
@@ -122,6 +183,8 @@ static void *source_main(void *a) {
     while (got < sizeof req - 1 && !strstr(req, "\r\n\r\n") && (k = recv(fd, req + got, sizeof req - 1 - got, 0)) > 0)
       req[got += (size_t)k] = 0;
     note(req);
+    if (odd_answer(fd, req))
+      continue;
     char c[2000];
     size_t cn = cookie_answer(req, c, sizeof c);
     if (cn) {
@@ -169,9 +232,9 @@ static int listen_any(int *port) {
 /* what the player gets for url: the status, the head and the body in out */
 static int ask(const char *url, const char *range, char *out, size_t cap) {
   int port, st = 0;
-  char path[2000];
+  char path[4400];
   out[0] = 0;
-  if (sscanf(url, "http://127.0.0.1:%d%1999s", &port, path) != 2)
+  if (sscanf(url, "http://127.0.0.1:%d%4399s", &port, path) != 2)
     return 0;
   int s = socket(AF_INET, SOCK_STREAM, 0);
   struct sockaddr_in a;
@@ -183,7 +246,7 @@ static int ask(const char *url, const char *range, char *out, size_t cap) {
     close(s);
     return 0;
   }
-  char req[2200];
+  char req[4700];
   int k = snprintf(req, sizeof req, "GET %s HTTP/1.1\r\nHost: x\r\n%s%s%s\r\n", path, range ? "Range: " : "",
                    range ? range : "", range ? "\r\n" : "");
   send(s, req, (size_t)k, 0);
@@ -270,6 +333,118 @@ static void cookies(int sp) {
           au && strcspn(au, "\r") == 1700 && strstr(au, end) && strstr(lastReq, "Range: bytes=0-\r\n"));
   verdict("a playlist sent packed is unpacked and rewritten", st == 200 && rewritten(ans, seg, sizeof seg));
 }
+static void odd(int sp) {
+  static const char *const LISTS[] = { "any?id=7", "octet", "none.txt", "203", "star", "master" };
+  static char ans[40 << 20];
+  char url[600], local[700], seg[4400];
+  for (size_t i = 0; i < sizeof LISTS / sizeof *LISTS; i++) {
+    char what[120];
+    snprintf(url, sizeof url, "http://127.0.0.1:%d/o/%s", sp, LISTS[i]);
+    snprintf(what, sizeof what, "a playlist known by its first bytes only (/%s)", LISTS[i]);
+    verdict(what, hproxy_url(url, "X-Pass: 1", "Content-Type: text/x-odd", local, sizeof local) &&
+                      ask(local, "bytes=0-", ans, sizeof ans) == 200 && rewritten(ans, seg, sizeof seg) &&
+                      strstr(ans, "Content-Type: application/vnd.apple.mpegurl\r\n") && !strcasestr(ans, "text/"));
+    if (i == 5)
+      verdict("and the quality in a master too",
+              ask(seg, NULL, ans, sizeof ans) == 200 && rewritten(ans, seg, sizeof seg));
+    if (i == 0 || i == 5)
+      verdict("its piece with a blank in its name comes", ask(seg, NULL, ans, sizeof ans) == 200 &&
+                                                              strstr(ans, "\r\n\r\ntiny") &&
+                                                              strstr(lastReq, "/o/part%201.ts "));
+  }
+  snprintf(url, sizeof url, "http://127.0.0.1:%d/o/small", sp);
+  hproxy_url(url, "X-Pass: 1", "", local, sizeof local);
+  verdict("what is no playlist goes on as it came, a few bytes",
+          ask(local, NULL, ans, sizeof ans) == 200 && strstr(ans, "text/html") && strstr(ans, "\r\n\r\ntiny"));
+  snprintf(url, sizeof url, "http://127.0.0.1:%d/o/film", sp);
+  hproxy_url(url, "X-Pass: 1", "", local, sizeof local);
+  verdict("or more",
+          ask(local, NULL, ans, sizeof ans) == 200 && strstr(ans, "\r\n\r\n0123456789abcdefghijklmnopqrstuvwxyz"));
+  snprintf(url, sizeof url, "http://127.0.0.1:%d/o/big", sp);
+  hproxy_url(url, "X-Pass: 1", "", local, sizeof local);
+  verdict("a playlist of 3 MB is rewritten",
+          ask(local, NULL, ans, sizeof ans) == 200 && rewritten(ans, seg, sizeof seg));
+  snprintf(url, sizeof url, "http://127.0.0.1:%d/o/huge", sp);
+  hproxy_url(url, "X-Pass: 1", "", local, sizeof local);
+  verdict("one past the limit is refused, not passed on", ask(local, NULL, ans, sizeof ans) == 502);
+  /* a low-latency player's question goes on to the server */
+  snprintf(url, sizeof url, "http://127.0.0.1:%d/o/any?id=9", sp);
+  hproxy_url(url, "X-Pass: 1", "", local, sizeof local);
+  strcat(local, "?_HLS_msn=5&_HLS_part=2");
+  verdict("the question of a low-latency player goes along",
+          ask(local, NULL, ans, sizeof ans) == 200 && strstr(lastReq, "GET /o/any?id=9&_HLS_msn=5&_HLS_part=2 "));
+  /* the player leaves a source that has gone quiet */
+  snprintf(url, sizeof url, "http://127.0.0.1:%d/o/quiet", sp);
+  hproxy_url(url, "X-Pass: 1", "", local, sizeof local);
+  int port = 0, s = socket(AF_INET, SOCK_STREAM, 0);
+  char path[600], b[600];
+  sscanf(local, "http://127.0.0.1:%d%599s", &port, path);
+  struct sockaddr_in a;
+  memset(&a, 0, sizeof a);
+  a.sin_family = AF_INET;
+  a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  a.sin_port = htons((unsigned short)port);
+  connect(s, (struct sockaddr *)&a, sizeof a);
+  int k = snprintf(b, sizeof b, "GET %s HTTP/1.1\r\n\r\n", path);
+  send(s, b, (size_t)k, 0);
+  while (recv(s, b, sizeof b, 0) > 0 && !strstr(b, "channel"))
+    memset(b, 0, sizeof b);
+  usleep(1500 * 1000);
+  int early = quietLeft;
+  close(s);
+  for (int i = 0; i < 100 && !quietLeft; i++)
+    usleep(100 * 1000);
+  verdict("a source gone quiet is kept while the player waits, and let go when it leaves", !early && quietLeft);
+  /* a client that closes its own half once it has asked still wants the answer */
+  snprintf(url, sizeof url, "http://127.0.0.1:%d/o/slow", sp);
+  hproxy_url(url, "X-Pass: 1", "", local, sizeof local);
+  s = socket(AF_INET, SOCK_STREAM, 0);
+  sscanf(local, "http://127.0.0.1:%d%599s", &port, path);
+  connect(s, (struct sockaddr *)&a, sizeof a);
+  k = snprintf(b, sizeof b, "GET %s HTTP/1.1\r\n\r\n", path);
+  send(s, b, (size_t)k, 0);
+  shutdown(s, SHUT_WR);
+  memset(b, 0, sizeof b);
+  recv(s, b, sizeof b - 1, 0);
+  close(s);
+  verdict("a client that closes its half is answered", !strncmp(b, "HTTP/1.1 200", 12));
+  /* what the local address says of the stream */
+  static const struct {
+    const char *url, *end;
+  } N[] = {
+    { "http://h/hls?u=https%3A%2F%2Fx%2Fb.m3u8", "/index.m3u8" },
+    { "http://h/hls/123?format=m3u8", "/index.m3u8" },
+    { "http://h/hls/123", "/index.m3u8" },
+    { "http://h/hls/film.mp4", "/film.mp4" },
+    { "http://h/hls/index.php?id=1", "/index.m3u8" },
+    { "http://h/film.mp4?ref=a.m3u8", "/film.mp4" },
+    { "http://h/get.php?u=a.m3u8", "/index.m3u8" },
+    { "http://h/a/live.m3u8?x=1", "/live.m3u8" },
+    { "http://h/a/film one.mkv", "/film_one.mkv" },
+    { "http://h/a/film", "/film" },
+  };
+  int ok = 1;
+  for (size_t i = 0; i < sizeof N / sizeof *N; i++) {
+    hproxy_url(N[i].url, "X: 1", "", local, sizeof local);
+    size_t l = strlen(local), e = strlen(N[i].end);
+    if (l < e || strcmp(local + l - e, N[i].end))
+      ok = 0, printf("    %s -> %s\n", N[i].url, local);
+  }
+  snprintf(url, sizeof url, "http://h/%0200d.mkv", 1);
+  hproxy_url(url, "X: 1", "", local, sizeof local);
+  int utf = !strcmp(local + strlen(local) - 8, "0001.mkv");
+  strcpy(url, "http://h/");
+  for (int i = 0; i < 70; i++)
+    strcat(url, "\xc3\xa9");
+  strcat(url, "x.mkv");
+  hproxy_url(url, "X: 1", "", local, sizeof local);
+  utf &= !strncmp(strrchr(local, '/') + 1, "\xc3\xa9", 2);
+  snprintf(url, sizeof url, "http://h/%0200d.mkv", 1);
+  hproxy_url(url, "X: 1", "", local, sizeof local);
+  verdict("a long name is not cut inside a letter", utf);
+  verdict("its end says what the stream is",
+          ok && strlen(local) < 170 && !strcmp(local + strlen(local) - 8, "0001.mkv"));
+}
 int main(void) {
   printf("HLS through the header proxy\n");
   int sp, s = listen_any(&sp);
@@ -292,6 +467,7 @@ int main(void) {
   verdict("a part of a playlist is passed on as it is",
           ask(local, "bytes=0-9", ans, sizeof ans) == 206 && strstr(ans, "\r\n\r\n#EXTM3U\n#E") && !strstr(ans, "/u/"));
   cookies(sp);
+  odd(sp);
   printf(fails ? "%d FAILED\n" : "all passed\n", fails);
   return fails ? 1 : 0;
 }
