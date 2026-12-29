@@ -4036,6 +4036,28 @@ static int channel_link(const char *u, char *out, size_t cap) {
   snprintf(out, cap, "stremio:///detail/%s/%s", t, v);
   return 1;
 }
+/* a stream's address with its blanks as %20 ("http://nas/My film (2020).mkv"). The players write it so themselves;
+   libcurl, which reads the file's subtitles, its preview pictures and a download, takes no address with a blank. Those
+   before and after it are not part of it */
+static void stream_url(char *o, size_t cap, const char *u) {
+  u += strspn(u, " \t\r\n");
+  size_t n = 0, len = strlen(u);
+  while (len && strchr(" \t\r\n", u[len - 1]))
+    len--;
+  for (const char *p = u; p < u + len; p++) {
+    int blank = *p == ' ';
+    if (n + (blank ? 3 : 1) >= cap) {
+      copy_str(o, cap, u); /* (no room: as it came) */
+      return;
+    }
+    if (blank) {
+      memcpy(o + n, "%20", 3);
+      n += 3;
+    } else
+      o[n++] = *p;
+  }
+  o[n] = 0;
+}
 /* one stream object as the app keeps it; 0 when it has nothing to play or open */
 static int stream_parse(Stream *o, const cJSON *s, const char *addon) {
   memset(o, 0, sizeof *o);
@@ -4052,7 +4074,7 @@ static int stream_parse(Stream *o, const cJSON *s, const char *addon) {
       fprintf(stderr, "[streams] %s: a %u-byte address is too long to keep, left out\n", addon, (unsigned)strlen(url));
       return 0;
     }
-    copy_str(o->url, sizeof o->url, url);
+    stream_url(o->url, sizeof o->url, url);
   } /* cut short it would only ever 404 */
   else if (yt && *yt)
     snprintf(o->url, sizeof o->url, "ytid:%s", yt); /* played through the trailers' YouTube path */

@@ -2040,6 +2040,8 @@ int net_pipe_sync(const char *url, const char *headers, int head, NetHdrSink hs,
       sl = f_slist_append(sl, h);
   }
   f_easy_setopt(c, CURLOPT_URL, url);
+  if (!headers || !strcasestr(headers, "cookie:")) /* (the addon's own are sent alone) */
+    f_easy_setopt(c, CURLOPT_COOKIEFILE, "");
   f_easy_setopt(c, CURLOPT_HEADERFUNCTION, pipe_hdr);
   f_easy_setopt(c, CURLOPT_HEADERDATA, &x);
   f_easy_setopt(c, CURLOPT_WRITEFUNCTION, pipe_data);
@@ -2299,6 +2301,7 @@ int net_range_get(NetRange *h, const char *url, long long start, long len, unsig
   char rg[64];
   snprintf(rg, sizeof rg, "%lld-%lld", start, start + len - 1);
   f_easy_setopt(c, CURLOPT_URL, url);
+  f_easy_setopt(c, CURLOPT_COOKIEFILE, ""); /* (a host's redirect may set a cookie its file asks for: this handle's) */
   f_easy_setopt(c, CURLOPT_RANGE, rg);
   f_easy_setopt(c, CURLOPT_HEADERFUNCTION, range_hdr);
   f_easy_setopt(c, CURLOPT_HEADERDATA, &r);
