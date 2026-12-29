@@ -983,7 +983,13 @@ static int autoPick, autoTries, autoFromStart; /* autoFromStart: "Watch from the
 static int one_source(void) { /* a playlist's channel is one address: there is no other to try or to choose */
   return iptv_is_id(P.id);
 }
+/* what the last failure said, and what the source before this search ended with: when no other is left, that is the
+   reason, not "No stream suits this TV" */
+static char failSaid[300], failedWhy[300];
+static unsigned failedSess;
 static void fail(const char *t) {
+  if (t != failSaid)
+    snprintf(failSaid, sizeof failSaid, "%s", t);
   fprintf(stderr, "[player] %s | %s %s %s\n", t, P.type, P.id, P.vid);
   P.failed = 1;
   video_unload();
@@ -8010,6 +8016,12 @@ static void on_best_done(const Stream *s, const BestRate *r, void *ud) {
       close_player(1, 0);
       return;
     }
+    if (failedSess == bestSess && failedWhy[0]) { /* (they were tried: what the last one ended with) */
+      static char why[sizeof failedWhy];
+      snprintf(why, sizeof why, "%s", failedWhy);
+      fail(why);
+      return;
+    }
     if (kids_active() || live_channel()) { /* (there is no list to pick from) */
       fail(T(kids_active() ? "No playable source for this title" : "Could not play"));
       return;
@@ -8198,6 +8210,8 @@ static void channel_again(void) {
 }
 /* after a failure: the best of the other streams, behind the same art (the failed one is left out) */
 static void try_next(void) {
+  char why[sizeof failedWhy];
+  snprintf(why, sizeof why, "%s", P.failed ? failSaid : "");
   fprintf(stderr, "[player] trying the next stream\n");
   P.autoNextAt = 0;
   if (autoPick)
@@ -8205,6 +8219,8 @@ static void try_next(void) {
   prepare(P.vid, 0, 0);
   set_status(T("Choosing the best stream"));
   bestSess++;
+  failedSess = bestSess;
+  snprintf(failedWhy, sizeof failedWhy, "%s", why);
   bestTok = best_choose_ex(P.type, P.vid, best_runtime(P.meta), on_best_status, on_best_done,
                            (void *)(uintptr_t)bestSess, NULL, kids_active());
 }
