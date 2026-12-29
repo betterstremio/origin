@@ -2234,6 +2234,7 @@ typedef struct {
   unsigned gen;
   char bases[META_BASES][ADDON_URL_MAX];
   int nb, bi;
+  cJSON *part; /* a series' details that came without episodes: another addon may have those (meta_bare) */
 } MetaReq;
 static void meta_try(MetaReq *r);
 /* a title's details, and not an addon's way of saying it has none: {"meta":{}} (an empty object, which the addon
@@ -2241,10 +2242,31 @@ static void meta_try(MetaReq *r);
 static int meta_real(const cJSON *m) {
   return cJSON_IsObject(m) && (js_str(m, "id", "")[0] || js_str(m, "name", "")[0]);
 }
+/* A series with no episodes cannot be played. An addon answers so for one that is new to it, or when a source of its
+   own failed for a moment: the others are asked for its episodes, and such an answer does not stay */
+static int meta_bare(const char *type, const cJSON *m) {
+  return !strcmp(type, "series") && strcmp(js_str(m, "type", "series"), "movie") &&
+         !cJSON_GetArraySize(js_arr(m, "videos"));
+}
+#define META_PART_MS 5000
+#define META_BARE_S 60 /* one in memory is asked for again after this */
+/* details put together here, or without episodes: kept on the disk without the addon's word on how long they are good
+ */
+static void meta_write(const char *ck, cJSON *m) {
+  cJSON *o = cJSON_CreateObject();
+  if (o && cJSON_AddItemReferenceToObject(o, "meta", m)) {
+    char *t = cJSON_PrintUnformatted(o);
+    if (t)
+      cache_write(ck, (const unsigned char *)t, strlen(t));
+    free(t);
+  }
+  cJSON_Delete(o);
+}
 static void meta_ask(const char *type, const char *id, void (*cb)(cJSON *, void *), void *ud, int prefetch);
 static void meta_done(MetaReq *r, cJSON *m) {
   if (r->prefetch || !r->fresh)
     r->cb(m, r->ud);
+  cJSON_Delete(r->part);
   free(r);
 }
 static int meta_moved(MetaReq *r) { /* the addons changed since it was asked: asked of the new ones (1: r is gone) */
@@ -2252,8 +2274,24 @@ static int meta_moved(MetaReq *r) { /* the addons changed since it was asked: as
     return 0;
   if (r->prefetch || !r->fresh)
     meta_ask(r->type, r->id, r->cb, r->ud, r->prefetch);
+  cJSON_Delete(r->part);
   free(r);
   return 1;
+}
+/* no addon has episodes for it: a copy that has them stays, else it is shown as it is */
+static void meta_part_done(MetaReq *r) {
+  cJSON *m = r->part, *old = sb_meta_cached(r->type, r->id);
+  r->part = NULL;
+  if (old && !meta_bare(r->type, old)) {
+    cJSON_Delete(m);
+    m = old;
+  } else {
+    char ck[128];
+    snprintf(ck, sizeof ck, "meta:%s", r->key);
+    meta_write(ck, m);
+    meta_put(r->key, m, 0);
+  }
+  meta_done(r, m);
 }
 static void on_meta(int st, const unsigned char *b, size_t n, void *ud) {
   MetaReq *r = ud;
@@ -2267,13 +2305,37 @@ static void on_meta(int st, const unsigned char *b, size_t n, void *ud) {
     meta_try(r);
     return;
   }
+  if (r->part && r->bi == 1) { /* (that was the copy on disk) */
+    cJSON_Delete(r->part);
+    r->part = NULL;
+  }
+  if (meta_bare(r->type, m)) {
+    if (r->part)
+      cJSON_Delete(m);
+    else
+      r->part = m;
+    meta_try(r);
+    return;
+  }
   char ck[128];
   snprintf(ck, sizeof ck, "meta:%s", r->key);
-  cache_write(ck, b, n); /* the answer as it came ({"meta":...}): printing a series' tree again took a frame */
+  if (r->part) { /* the details are the first addon's, the episodes this one's */
+    cJSON_DeleteItemFromObjectCaseSensitive(r->part, "videos");
+    cJSON_AddItemToObject(r->part, "videos", cJSON_DetachItemFromObjectCaseSensitive(m, "videos"));
+    cJSON_Delete(m);
+    m = r->part;
+    r->part = NULL;
+    meta_write(ck, m);
+  } else
+    cache_write(ck, b, n); /* the answer as it came ({"meta":...}): printing a series' tree again took a frame */
   meta_put(r->key, m, 0);
   meta_done(r, m);
 }
 static void meta_try(MetaReq *r) {
+  if (r->bi >= r->nb && r->part) {
+    meta_part_done(r);
+    return;
+  }
   if (r->bi >= r->nb) {
     meta_done(r, r->prefetch ? sb_meta_cached(r->type, r->id) : NULL);
     return;
@@ -2282,11 +2344,13 @@ static void meta_try(MetaReq *r) {
   addon_url(url, sizeof url, r->bases[r->bi++], "meta", r->type, r->id, NULL);
   if (r->prefetch)
     net_get_bg_max(url, 10000, META_PREFETCH_MAX, on_meta, r);
+  else if (r->part) /* (only the episodes are missing: the page does not wait long for them) */
+    net_get_bg_max(url, META_PART_MS, 32u << 20, on_meta, r);
   else
     net_get(url, on_meta, r);
 }
 static void meta_go(MetaReq *r) {
-  if (!r->nb) {
+  if (!r->nb && !r->part) {
     meta_done(r, r->prefetch ? sb_meta_cached(r->type, r->id) : NULL);
     return;
   }
@@ -2307,6 +2371,10 @@ static void on_meta_disk(int st, const unsigned char *b, size_t n, void *ud) {
   } /* written as the answer came */
   if (!meta_real(c)) { /* (an older build kept those too) */
     cJSON_Delete(c);
+    c = NULL;
+  }
+  if (cJSON_IsObject(c) && meta_bare(r->type, c)) { /* no episodes in it: only when the addons have none either */
+    r->part = c;
     c = NULL;
   }
   if (h.maxAge > 0 && cJSON_IsObject(c)) {
@@ -2353,7 +2421,8 @@ static void meta_ask(const char *type, const char *id, void (*cb)(cJSON *, void 
     return;
   }
   cJSON *m = sb_meta_cached(type, id);
-  if (m && (!prefetch || meta_age(type, id) < META_REFRESH_S)) {
+  if (m && (!meta_bare(type, m) || meta_age(type, id) < META_BARE_S) &&
+      (!prefetch || meta_age(type, id) < META_REFRESH_S)) {
     cb(m, ud);
     return;
   }
