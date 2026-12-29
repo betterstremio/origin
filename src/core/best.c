@@ -172,7 +172,8 @@ const char *best_res_of(const char *label) {
     return "1080p";
   if (strstr(s, "720p"))
     return "720p";
-  if (strstr(s, "576p") || strstr(s, "480p") || has_word(s, "sd"))
+  if (strstr(s, "576p") || strstr(s, "480p") || strstr(s, "360p") || strstr(s, "240p") || has_word(s, "144p") ||
+      has_word(s, "sd"))
     return "SD";
   return size_named(s);
 }
@@ -921,7 +922,58 @@ static int lang_score(const Stream *s, const char *raw, const char *l) {
   return sc;
 }
 /* the source a stream's text names: REMUX 4, BluRay 3, WEB 2, HDTV 1, none 0 (l: lowered, blanked text) */
+/* two pictures in one frame ("3D HSBS"): on a screen that is not told, both show side by side, squeezed. l: lowercased,
+   blanked. "3D" alone counts behind the year or the resolution: before them it is a title's ("Jackass 3D 2010") */
+/* "3D" right behind the year or the resolution, on one line */
+static int line_3d(const char *p, size_t n) {
+  static const char *const RES[] = { "2160p", "1080p", "1080i", "720p", "576p", "480p", "4k", "uhd" };
+  char l[512];
+  snprintf(l, sizeof l, "%.*s", (int)(n < sizeof l ? n : sizeof l - 1), p);
+  lower(l, l, sizeof l);
+  blank(l, "._-[]()");
+  for (const char *at = l; (at = strstr(at, "3d")); at += 2) {
+    if (!word_at(l, at, 2, 1, 1))
+      continue;
+    const char *e = at;
+    while (e > l && e[-1] == ' ')
+      e--;
+    const char *b = e;
+    while (b > l && wch((unsigned char)b[-1]))
+      b--;
+    if (e - b == 4 && strspn(b, "0123456789") == 4 && (!strncmp(b, "19", 2) || !strncmp(b, "20", 2)))
+      return 1;
+    for (size_t i = 0; i < sizeof RES / sizeof *RES; i++)
+      if ((size_t)(e - b) == strlen(RES[i]) && !strncmp(b, RES[i], (size_t)(e - b)))
+        return 1;
+  }
+  return 0;
+}
+static int named_3d(const Stream *s, const char *l) {
+  static const char *const W[] = { "hsbs", "h sbs", "half sbs", "half ou", "h ou" };
+  static const char *const WITH[] = { "sbs", "ou", "hou", "full sbs", "full ou" };
+  for (size_t i = 0; i < sizeof W / sizeof *W; i++)
+    if (has_word(l, W[i]))
+      return 1;
+  if (!has_word(l, "3d"))
+    return 0;
+  for (size_t i = 0; i < sizeof WITH / sizeof *WITH; i++)
+    if (has_word(l, WITH[i]))
+      return 1;
+  /* (each line by itself: an addon's name ends in "1080p", and the show below it may be "3D Kanojo") */
+  const char *src[3] = { s->name, s->title, s->filename };
+  for (int k = 0; k < 3; k++)
+    for (const char *p = src[k]; *p; p += strspn(p, "\r\n")) {
+      size_t n = strcspn(p, "\r\n");
+      if (line_3d(p, n))
+        return 1;
+      p += n;
+    }
+  return 0;
+}
 static int quality_rank(const char *l) {
+  if ((strstr(l, "dvd remux") || strstr(l, "dvdremux") || strstr(l, "remux dvd")) && !strstr(l, "hd dvd") &&
+      !strstr(l, "hddvd"))
+    return 0; /* (a DVD's: no better than its 480 lines) */
   return strstr(l, "remux")                                                                           ? 4
          : (strstr(l, "bluray") || strstr(l, "blu ray") || strstr(l, "bdrip") || strstr(l, "brrip")) ? 3
          : (strstr(l, "webdl") || strstr(l, "web dl") || strstr(l, "webrip") || has_word(l, "web"))  ? 2
@@ -1091,6 +1143,7 @@ static int rate(const Stream *s, const TvCaps *c, double mbps, double dur, BestR
   o->res = r;
   o->weak = weak;
   o->noPicture = has_word(l, "av1") && !c->av1;
+  o->is3d = named_3d(s, l);
   o->sized = mb > 0;
   o->tier = curLangs ? tier_of(s, t, l, NULL, NULL) : -1;
   o->rank = qrank;
@@ -1377,6 +1430,8 @@ static int better_ord(const BestRate *candidate, const BestRate *best, const Bes
   return candidate->sc > best->sc;
 }
 static int better_by(const BestRate *candidate, const BestRate *best, const BestOrder *ord) {
+  if (best->s && candidate->is3d != best->is3d)
+    return !candidate->is3d; /* (nothing else makes up for a picture nobody can watch) */
   return !ord || ord->picture || !ord->n ? better_rate(candidate, best, ord) : better_ord(candidate, best, ord);
 }
 /* the addons' installations in the viewer's order, for the pick running (none: every stream has place 0) */
@@ -1596,7 +1651,7 @@ static int ideal_ord(const BestRate *r, const TvCaps *c, double mbps, const Best
     return 0;
   if (r->s->cache == STREAM_CACHE_PENDING || !r->sized)
     return 0;
-  if (r->mute || r->weak || !fits_line(r))
+  if (r->mute || r->weak || r->is3d || !fits_line(r))
     return 0;
   return !langs || !langs->pri[0] || best_lang_tier(r->s, langs) == 0;
 }

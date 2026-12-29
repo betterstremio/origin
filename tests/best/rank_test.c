@@ -116,6 +116,31 @@ int main(void) {
   lineMbps = 5000;
   want("custom size first: the bigger file, though its text says 60", pick("custom", "size", NULL, gb, 2), 0);
   lineMbps = 500;
+  /* two pictures in one frame never go before a flat film, in any order; a title that says 3D is flat */
+  static const struct {
+    const char *name;
+    int flat;
+  } D3[] = { { "Avatar.2009.3D.1080p.BluRay.Half-SBS.x264.DTS-GRP", 0 },
+             { "Avatar 2009 1080p 3D BluRay", 0 },
+             { "Avatar.2009.1080p.BluRay.HSBS.x264", 0 },
+             { "Avatar 2009 Extended 3D H-OU 1080p", 0 },
+             { "Jackass.3D.2010.1080p.BluRay.x264", 1 },
+             { "Step Up 3D 1080p BluRay", 1 },
+             { "Running.Man.E700.SBS.1080p.BluRay", 1 },
+             { "3D Kanojo Real Girl S01E01 1080p BluRay", 1 },
+             { "Film\nAvatar 1080p 3D BluRay", 0 } };
+  for (size_t i = 0; i < sizeof D3 / sizeof *D3; i++) {
+    Stream f3[2] = { mk("[RD+] Addon\n1080p", D3[i].name, 14, 0), mk("B", "Movie 720p WEB-DL", 2, 0) };
+    want(D3[i].name, pick("picture", "", NULL, f3, 2), !D3[i].flat);
+    want("  in the user's order", pick("custom", "res,size", NULL, f3, 2), !D3[i].flat);
+    want("  alone it plays", pick("picture", "", NULL, f3, 1), 0);
+  }
+  Stream dvd[2] = { mk("A", "Film 1080p DVD REMUX", 4, 0), mk("B", "Film 1080p BluRay", 3, 0) };
+  want("a DVD's remux is no Blu-ray's", pick("custom", "quality", NULL, dvd, 2), 1);
+  Stream hd[2] = { mk("A", "Film 1080p HD-DVD REMUX VC-1", 4, 0), mk("B", "Film 1080p HDTV", 4, 0) };
+  want("  but an HD DVD's is one", pick("custom", "quality", NULL, hd, 2), 0);
+  Stream low[2] = { mk("A", "Film 360p WEB-DL", 1, 0), mk("B", "Film 480p WEB-DL", 1, 0) };
+  want("360p is read", !strcmp(best_res_of(low[0].title), "SD"), 1);
   /* direct against P2P: a P2P stream of unknown seeds, small enough for its cap */
   Stream d[2] = { mk("A", "Movie 1080p WEB-DL", 1, 1), mk("B", "Movie 720p WEB-DL", 2, 0) };
   want("custom res first: P2P 1080p", pick("custom", "res,direct", NULL, d, 2), 0);

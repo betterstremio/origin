@@ -61,6 +61,7 @@ typedef struct {
   double sc, need, cap;
   int mute, res, weak, sized, tier, rank, place, noPicture;
   char sum[192];
+  int is3d; /* two pictures in one frame: behind every flat one */
 } BestRate; /* mute: its text names only DTS / TrueHD and this TV can't decode it; res: the resolution read from its
                text (0 none); weak: it plays, but on a stand-in (the sound is another track), or not at all (AV1, or
                Dolby Vision with no HDR fallback, on a TV lacking it); sized: its size is known (Stream.size, else its

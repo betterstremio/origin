@@ -94,7 +94,7 @@ static double rank_of(const Stream *s, double dur) {
   if (!best_rate(s, NULL, -1, dur, &r))
     return -1e9;
   int t = best_lang_tier(s, &S.langs);
-  return r.sc + (t == 0 ? 60 : t == 1 ? 30 : t == 3 ? -160 : 0);
+  return r.sc - (r.is3d ? 1000 : 0) + (t == 0 ? 60 : t == 1 ? 30 : t == 3 ? -160 : 0);
 }
 static void tags_read(void) {
   for (int i = 0; i < S.n; i++)
