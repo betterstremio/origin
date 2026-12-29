@@ -2328,6 +2328,10 @@ static void ep_hint(float x, float y, int rtl) {
   double t = app_now() - D.epRestAt - 1;
   if (t <= 0)
     return; /* (a second on it: Down shows its reviews) */
+  char im[32];
+  int reviews = imdb_of(im, sizeof im)[0] != 0; /* (they are asked for by that id) */
+  if (!reviews && !best_on())
+    return;
   float a = (float)(t / 0.5);
   a = a > 1 ? 1 : 1 - (1 - a) * (1 - a) * (1 - a);
   static char tx[2][96];
@@ -2343,7 +2347,9 @@ static void ep_hint(float x, float y, int rtl) {
   /* best stream on: the two ways on, in turn every 3.5 s (OK held for its streams first, then Down for its reviews),
    * crossfading */
   float m = 0;
-  if (best_on()) {
+  if (!reviews)
+    m = 1;
+  else if (best_on()) {
     float ph = (float)fmod(t, 7.0);
     m = ph < 3.15f ? 0 : ph < 3.5f ? (ph - 3.15f) / 0.35f : ph < 6.65f ? 1 : 1 - (ph - 6.65f) / 0.35f;
     m = m * m * (3 - 2 * m);
