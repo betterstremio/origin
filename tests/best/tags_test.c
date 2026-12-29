@@ -75,7 +75,7 @@ int main(void) {
   eq("b hdr", t.hdr, "HDR10");
   eq("b langs", t.langs, "EN");
   eq("b release", t.release, "2026 2160p AMZN WEB-DL DDP5.1 HDR H 265-CHORTLE");
-  num("b size", t.sizeMB, 12459);
+  num("b size", t.sizeMB, 12800); /* (12.5 GB, as its text says) */
   /* MediaFusion: the tags written as words, no file extension, a name with a symbol in the middle */
   Stream c = mk(
       "MediaFusion | ElfHosted \xf0\x9f\xa7\xb2 AD \xe2\x9a\xa1\xef\xb8\x8f 1080p",
@@ -86,7 +86,14 @@ int main(void) {
   eq("c source", t.source, "Blu-ray");
   eq("c langs", t.langs, "ES");
   eq("c release", t.release, "2026 [Bluray 1080p][Esp]");
-  num("c size", t.sizeMB, 9671);
+  num("c size", t.sizeMB, 9226.2); /* (9.01 GB) */
+  c.title[0] = 0; /* no size in the text: the bytes in thousands */
+  best_stream_tags(&c, &es, "Clayface", &t);
+  num("c size alone", t.sizeMB, 9902.8);
+  strcpy(c.title, "Season pack 80 GB"); /* another file's */
+  best_stream_tags(&c, &es, "Clayface", &t);
+  num("c size in a pack", t.sizeMB, 9902.8);
+  num("700 MB", best_size_mb(&c, 700e6), 700);
   /* nothing to read: the empty tags, the release from the name */
   Stream d = mk("Some stream", "", "", 0);
   best_stream_tags(&d, NULL, NULL, &t);

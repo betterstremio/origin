@@ -7215,11 +7215,12 @@ static void ask_meta(void) {
 static void set_size(double b) {
   P.size = b;
   char n[16];
-  if (b >= 1e9) {
-    snprintf(n, sizeof n, "%.*f", b >= 1e10 ? 0 : 1, b / 1e9);
+  double mb = best_size_mb(&P.st, b); /* (as the list of sources says it) */
+  if (mb >= 1024) {
+    snprintf(n, sizeof n, "%.*f", mb >= 10240 ? 0 : 1, mb / 1024);
     snprintf(P.sizeTxt, sizeof P.sizeTxt, "%s", T1("{n} GB", "n", n));
   } else {
-    snprintf(n, sizeof n, "%d", (int)(b / 1e6 + 0.5));
+    snprintf(n, sizeof n, "%d", (int)(mb + 0.5));
     snprintf(P.sizeTxt, sizeof P.sizeTxt, "%s", T1("{n} MB", "n", n));
   }
 }
@@ -7884,17 +7885,8 @@ static void on_p2p(void *ud, const char *url, const char *err, uint64_t size, P2
   snprintf(P.url, sizeof P.url, "%s", url);
   P.isP2p = backend == P2P_LOCAL;
   set_status("");
-  if (size) {
-    P.size = (double)size;
-    char n[16];
-    if (P.size >= 1e9) {
-      snprintf(n, sizeof n, "%.*f", P.size >= 1e10 ? 0 : 1, P.size / 1e9);
-      snprintf(P.sizeTxt, sizeof P.sizeTxt, "%s", T1("{n} GB", "n", n));
-    } else {
-      snprintf(n, sizeof n, "%d", (int)(P.size / 1e6 + 0.5));
-      snprintf(P.sizeTxt, sizeof P.sizeTxt, "%s", T1("{n} MB", "n", n));
-    }
-  }
+  if (size)
+    set_size((double)size);
   start_video();
 }
 static void on_usenet(void *ud, const char *url, const char *err, unsigned long long size) {

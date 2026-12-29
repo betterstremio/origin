@@ -202,6 +202,9 @@ void best_stream_info(const Stream *s, char *out, size_t cap);
 const char *best_res_of(const char *label);
 void best_hdr_of(const char *label, char *out, size_t cap);
 void best_audio_of(const char *label, char *out, size_t cap);
+/* the size to show for a file of so many bytes, in MB (1024 to the GB): the one the source's text gives when it is the
+   same file's */
+double best_size_mb(const Stream *s, double bytes);
 
 /* ---- choosing for Play ---- */
 /* Fetches the streams of type/vid and picks one: at once when every addon answered, else after up to 12 s
