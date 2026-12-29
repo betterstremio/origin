@@ -1808,12 +1808,27 @@ static void tm_sub_provider(const SubEntry *e, char *key, size_t cap) {
         return;
       }
 }
+/* the file on now, once more: its lines stay until the new ones are in, or for good when it does not come */
+static void sub_read_again(int enc) {
+  unsigned was = SL.tok;
+  sub_begin();
+  sync_auto_follow(was);
+  SL.pendingEnc = enc;
+  subs_load_as(P.curSub + 4, enc, on_sub_cues, (void *)(uintptr_t)SL.tok);
+  refresh_tray(4);
+}
 static void set_ext_sub(int list, const SubEntry *e, int automatic) {
   const char *u = e->url;
   if (sub_is(list, e) && (P.ncues || SL.wait)) {
-    if (!automatic)
-      P.subMode = SUB_MANUAL;
-    return; /* tapping the selected row must not erase the cues or restart a pending download */
+    if (automatic)
+      return;
+    P.subMode = SUB_MANUAL;
+    if (!SL.wait) { /* (a download under way goes on) */
+      /* an addon that translates while the film plays has more lines now, and tells the viewer to choose it again */
+      fprintf(stderr, "[subs] external asked for again\n");
+      sub_read_again(P.subEnc);
+    }
+    return;
   }
   P.subMode = automatic ? SUB_AUTO_PICKED : SUB_MANUAL;
   sync_stop(0);
@@ -1849,13 +1864,8 @@ static int enc_page(int enc) {
 static void set_sub_enc(int enc) {
   if (strncmp(P.curSub, "ext:", 4) || P.isTrailer || SL.wait)
     return;
-  unsigned was = SL.tok;
-  sub_begin();
-  sync_auto_follow(was);
-  SL.pendingEnc = enc;
   fprintf(stderr, "[subs] external read as Windows-%d\n", enc_page(enc));
-  subs_load_as(P.curSub + 4, enc, on_sub_cues, (void *)(uintptr_t)SL.tok);
-  refresh_tray(4);
+  sub_read_again(enc);
 }
 static void set_emb_sub(int n, int mode) {
   P.subMode = mode;
