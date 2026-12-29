@@ -364,6 +364,9 @@ int main(int argc, char **argv) {
   CHECK(downloads_path(other, p, sizeof p) && !access(p, F_OK), "its file is there");
   profile = 1;
   CHECK(downloads_count() == 1 && downloads_at(0)->key == key && whole(key), "the first one's is untouched");
+  long long ofIt = 0;
+  CHECK(downloads_of_profile(2, &ofIt) == 1 && ofIt == SIZE, "the question before it is removed names them");
+  CHECK(!downloads_of_profile(3, &ofIt) && !ofIt, "one without any has none");
   nprofiles = 0, profile = 0;
   SDL_Delay(1000);
   downloads_pump();

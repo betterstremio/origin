@@ -1998,12 +1998,21 @@ static void prof_remove_asked(int yes, void *ud) {
 }
 static void prof_remove_confirm(int id) {
   NvProfile p;
+  static char body[700];
+  long long bytes;
+  snprintf(body, sizeof body, "%s",
+           T("Its list, watch progress and remembered streams on this device are deleted. The Stremio account and the "
+             "other profiles are not touched."));
+  if (downloads_of_profile(id, &bytes)) {
+    char size[32];
+    size_t n = strlen(body);
+    phone_size_label(size, sizeof size, bytes);
+    snprintf(body + n, sizeof body - n, " %s", T1("Its downloads ({size}) are deleted too.", "size", size));
+  }
   for (int i = 0; i < prof_count(); i++)
     if (prof_get(i, &p) && p.index == id)
-      confirm_show(T1("Remove {s}?", "s", p.name),
-                   T("Its list, watch progress and remembered streams on this device are deleted. The Stremio "
-                     "account and the other profiles are not touched."),
-                   T("Remove"), T("Cancel"), prof_remove_asked, (void *)(intptr_t)id);
+      confirm_show(T1("Remove {s}?", "s", p.name), body, T("Remove"), T("Cancel"), prof_remove_asked,
+                   (void *)(intptr_t)id);
 }
 /* the Audio category's line: what its page has here (Android: no DTS rows; Stereo sound on TVs) */
 static const char *aud_sub(void) {

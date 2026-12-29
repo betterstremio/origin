@@ -32,6 +32,7 @@ int downloads_eligible(const Stream *s);
 /* A NULL source lets the queue choose a compatible stream when the episode starts. */
 int downloads_add(const Download *item, const Stream *source, int maxResolution);
 int downloads_count(void);
+int downloads_of_profile(int index, long long *bytes); /* those that go when it is removed */
 const Download *downloads_at(int i);
 int downloads_list(const Download **out, int max); /* all of them in one go; valid until the queue changes */
 const Download *downloads_get(int key);

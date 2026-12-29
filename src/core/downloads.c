@@ -1124,6 +1124,30 @@ void downloads_keep_account(void) {
   }
 }
 
+/* how many downloads a profile made on this device has, which go when it is removed (drop_lost_profiles) */
+int downloads_of_profile(int index, long long *bytes) {
+  char own[256], tail[48];
+  int found = 0;
+  *bytes = 0;
+  load();
+  if (!owner_key(own, sizeof own))
+    return 0;
+  size_t n = strcspn(own, "#");
+  if (acct_is_nuvio())
+    snprintf(tail, sizeof tail, "%d", index);
+  else
+    snprintf(tail, sizeof tail, "%d.%lld", index, sp_made(index));
+  for (int i = 0; i < count; i++) {
+    const Entry *e = &entries[i];
+    if (e->item.state == DL_REMOVING || strncmp(e->owner, own, n) || e->owner[n] != '#' ||
+        strcmp(e->owner + n + 1, tail))
+      continue;
+    found++;
+    *bytes += e->item.bytes;
+  }
+  return found;
+}
+
 /* A profile that was removed takes its downloads with it. (An account with no profile list yet loses nothing.) */
 static void drop_lost_profiles(void) {
   char own[256];
@@ -1328,6 +1352,11 @@ int downloads_eligible(const Stream *s) {
 }
 int downloads_add(const Download *item, const Stream *source, int maxResolution) {
   return DL_ADD_FAILED;
+}
+int downloads_of_profile(int index, long long *bytes) {
+  (void)index;
+  *bytes = 0;
+  return 0;
 }
 int downloads_count(void) {
   return 0;
