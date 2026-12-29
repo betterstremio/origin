@@ -46,7 +46,7 @@
 #define SCAN_RATE 2
 #define SCAN_MIN_BUFFER_S 15.0
 #define PIC_SCAN_MIN_BUFFER_S \
-  5.0 /* below this the film has the line to itself: its pictures wait, the playhead's too */
+  5.0 /* below this the film has the line to itself: its pictures wait, the playhead's too (pic_min_buffer) */
 #define TIMEOUT_MS 15000
 #define URGENT_TIMEOUT_MS 8000 /* the lines at the playhead: a stuck read is dropped and asked again sooner */
 #define URGENT_MAX_LEN (1024L * 1024) /* ...when it is no bigger than this */
@@ -2145,6 +2145,12 @@ static int pic_scans(const MkvSession *s) {
       return s->info.tr[k].unindexed;
   return 0;
 }
+/* how much of the film the player keeps while its pictures are read: PIC_SCAN_MIN_BUFFER_S, or three of the reads if
+   that is less. An LG C5 holds some 30 MB, so 7 s of a film at 34 Mbit/s but only 3.4 s of one at 64 (under mu) */
+static double pic_min_buffer(const MkvSession *s) {
+  double rate = s->info.size > 0 && s->info.duration > 0 ? (double)s->info.size / s->info.duration : 0;
+  return rate > 0 ? fmin(PIC_SCAN_MIN_BUFFER_S, 3.0 * SCAN_CHUNK_PICTURES / rate) : PIC_SCAN_MIN_BUFFER_S;
+}
 /* its block at st, found at that place while the file is read: kept with its place, so that one let go is read again by
    it, as one from the index is. b: the block's sets, taken over */
 static void pic_found(MkvSession *s, int num, double st, long long cl, long rel, unsigned char *b, long n) {
@@ -3234,7 +3240,7 @@ static void *session_main(void *arg) {
       }
       int urg = !s->cur.on || s->cur.ts < 0 || s->cur.ts < now + 10;
       if (s->buffered >= 0 &&
-          ((!urg && s->buffered < SCAN_MIN_BUFFER_S) || (pics && s->buffered < PIC_SCAN_MIN_BUFFER_S))) {
+          ((!urg && s->buffered < SCAN_MIN_BUFFER_S) || (pics && s->buffered < pic_min_buffer(s)))) {
         wait_for(s, 1.0);
         continue;
       }

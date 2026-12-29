@@ -26,6 +26,7 @@ typedef struct {
 } Buf;
 static Buf film;
 static long bytesAsked, reads;
+static long long filmSays; /* the size the server gives, when not the film's own */
 static int failNext;
 static pthread_mutex_t netMu = PTHREAD_MUTEX_INITIALIZER;
 struct NetRange {
@@ -50,7 +51,7 @@ int net_range_get(NetRange *r, const char *url, long long start, long len, unsig
   (void)timeoutMs;
   *out = NULL;
   *got = 0;
-  *total = film.n;
+  *total = filmSays ? filmSays : film.n;
   *status = 206;
   if (start < 0 || start >= film.n || len <= 0)
     return NR_HTTP;
@@ -182,6 +183,8 @@ static void build(int text) {
   static const char *const LANG[] = { "", "", "eng", "pol", "ger", "fre", "ita", "spa" };
   static unsigned char video[60000];
   num(&info, 0x2AD7B1, 1000000);
+  head(&info, 0x4489, 4); /* the length, 600000 ms as a float */
+  put(&info, "\x49\x12\x7C\x00", 4);
   for (int t = 1; t <= (text ? TEXT : ODDPACK); t++) {
     Buf e = { 0 };
     num(&e, 0xD7, (unsigned)t);
@@ -406,6 +409,17 @@ static void test_low_buffer(void) { /* the film is not read a second time while 
   mkv_set_pos(s, 101, 8);
   CHECK(until_ready(s, N) == 1 && shows(s, N, 101, &at) == 1 && right(25));
   mkv_close(s);
+  filmSays = 8000000LL * DUR; /* a film at 64 Mbit/s: a player that holds 30 MB never has 5 s of it */
+  s = mkv_open("http://t/heavy.mkv", 101, 0);
+  CHECK(until_ready(s, 5) == 1);
+  mkv_set_pos(s, 101, 1);
+  mkv_select(s, N);
+  ms_sleep(1500);
+  CHECK(mkv_track_status(s, N) == 0);
+  mkv_set_pos(s, 101, 3.4);
+  CHECK(until_ready(s, N) == 1 && shows(s, N, 101, &at) == 1 && right(25));
+  mkv_close(s);
+  filmSays = 0;
 }
 static void test_unindexed(void) { /* a track the index does not name */
   enum { N = NOINDEX - 2 };
