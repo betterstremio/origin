@@ -23,6 +23,12 @@ int win_private_mb(void); /* (mem_win.c) */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+/* FFmpeg's reader connects again at the same byte when a connection drops, and after 0, 1, 3 and 7 s when the server is
+   busy. streamed: also where the server cannot begin at a byte, so that it all comes from the start: right for a live
+   channel; a film sent without its length would be fetched over and over, as its end looks like a dropped connection */
+#define NET_AGAIN(streamed)                                                                         \
+  "reconnect=1,reconnect_streamed=" streamed ",reconnect_on_network_error=1,reconnect_delay_max=7," \
+  "reconnect_on_http_error=%7%429,503"
 
 static struct {
   mpv_handle *(*create)(void);
@@ -245,9 +251,7 @@ install (not Windows). Ours, from fallback\, only then: a PC with its own keeps 
   /* a server that is busy for a moment (429, 503: often a limit on connections, met by a jump in the film) is asked
      again, after 0, 1, 3 and 7 s: without it the film stood still at the place of the jump. The list has commas of its
      own, hence mpv's %length%text */
-  opt(h, "stream-lavf-o",
-      "reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=7,"
-      "reconnect_on_http_error=%7%429,503");
+  opt(h, "stream-lavf-o", NET_AGAIN("1"));
   opt(h, "hr-seek", "no"); /* fast keyframe seeks by default; instant controls explicitly request exact positions */
   opt(h, "audio-client-name", "Origin");
   if (getenv("SB_WARP")) {
@@ -395,6 +399,7 @@ static void reset_state(void) {
   lastCrop[0] = 0;
   show(0);
 }
+static int hasEnd; /* video_has_end */
 static int bufAhead; /* video_buffer_ahead: seconds, 0 the standard cache */
 static void start_load(const char *u, double at) {
   reset_state();
@@ -416,8 +421,11 @@ static void start_load(const char *u, double at) {
   pending = 0;
   set_dbl("speed", rateWanted);
   set_dbl("audio-delay", audioDelay);
-  char o[200];
+  char o[400];
   snprintf(o, sizeof o, "start=%.3f", at > 0 ? at : 0.0);
+  if (hasEnd)
+    snprintf(o + strlen(o), sizeof o - strlen(o), ",stream-lavf-o=%%%d%%%s", (int)strlen(NET_AGAIN("0")),
+             NET_AGAIN("0"));
   if (bufAhead > 0) /* Buffer ahead (#44): this file only, so a trailer after it reads the standard 150 MiB */
     snprintf(o + strlen(o), sizeof o - strlen(o), ",cache-secs=%d,demuxer-readahead-secs=%d,demuxer-max-bytes=%s",
              bufAhead, bufAhead, bufAhead > 300 ? "2GiB" : "1GiB");
@@ -446,6 +454,9 @@ static void start_load(const char *u, double at) {
   const char *a[] = { "loadfile", lu, "replace", "-1", o, NULL };
   S.pendingStarts++;
   cmd(R_LOAD, a);
+}
+void video_has_end(int yes) {
+  hasEnd = yes;
 }
 void video_buffer_ahead(int secs) {
   bufAhead = secs > 0 ? (secs > 600 ? 600 : secs) : 0;

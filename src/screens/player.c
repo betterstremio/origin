@@ -688,10 +688,37 @@ static int aud_delay(void) {
   return ms < -AUD_DELAY_MAX ? -AUD_DELAY_MAX : ms > AUD_DELAY_MAX ? AUD_DELAY_MAX : ms;
 }
 #endif
+static int live_channel(void);
+#if SB_MPV
+static int named_as(const char *s, const char *const *ext) {
+  for (; *ext; ext++)
+    for (const char *p = s; (p = strcasestr(p, *ext)) != NULL; p++)
+      if (!isalnum((unsigned char)p[strlen(*ext)]))
+        return 1;
+  return 0;
+}
+/* The film is in a file that says how long it is, by its name. One in a transport stream does not: when its connection
+ * drops, the player cannot tell that from its end, and the episode would count as watched */
+static int says_length(void) {
+  static const char *const yes[] = { ".mkv", ".mp4", ".m4v", ".mov", ".avi", ".webm", NULL }, *const no[] = {
+    ".ts", ".m2ts", ".mts", ".mpg", ".mpeg", NULL
+  };
+  char path[1024];
+  snprintf(path, sizeof path, "%.*s", (int)strcspn(P.st.url, "?#"), P.st.url);
+  const char *file = strrchr(path, '/');
+  if (file && named_as(file, no))
+    return 0;
+  return (file && named_as(file, yes)) || named_as(P.st.filename, yes) || named_as(P.sname, yes);
+}
+#endif
 /* the film's loads read ahead as Settings > Playback > Buffer ahead says (a desktop's player; #44); a trailer the
    standard way */
 static void pl_buffer(void) {
   video_buffer_ahead(P.isTrailer ? 0 : atoi(store_get("bufferAhead", "0")));
+#if SB_MPV
+  video_has_end(!P.isHls && !live_channel() && says_length() &&
+                (!strcmp(P.type, "movie") || !strcmp(P.type, "series")));
+#endif
 #if SB_AUDIO_DELAY
   video_set_audio_delay(aud_delay());
 #endif
@@ -790,7 +817,6 @@ void player_back(void) {
 }
 #if SB_BG_AUDIO
 #if SB_PIP
-static int live_channel(void);
 static double dur(void);
 #endif
 /* the app gone to the back (the screen locked, Home, another app) with Settings > Playback > Play in the background

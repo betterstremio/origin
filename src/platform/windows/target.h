@@ -4,6 +4,7 @@
 #define SB_TARGET_H
 #define SB_NATIVE_TEXT_FIRST 1
 #define SB_TEXT_SELECTION_ACK 1
+#define SB_MPV 1 /* films play with mpv (core/video.h: video_has_end) */
 #define SB_AUDIO_DELAY 1 /* the player's Audio list moves the sound earlier or later (mpv) */
 #define SB_GAMEPAD 1
 #define SB_NOWPLAYING \
