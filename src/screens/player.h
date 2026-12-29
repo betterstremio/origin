@@ -30,6 +30,10 @@ void player_choose_best(const char *type, const char *id, const char *vid);
 void player_choose_restricted(const char *type, const char *id, const char *vid, const char *title); /* Kids mode */
 void player_shuffle_episodes(const char *type, const char *id, const cJSON *videos);
 int player_open(void);
+int player_leaving(void); /* it has been closed and is fading off */
+/* the top of a notice whose left edge is at x, clear of what the film shows along the top: the age line, the volume,
+   2x, the Mac's title */
+float player_notice_y(float x);
 #if SB_PIP_APP
 /* what the Picture in Picture window shows over the film: its subtitles, or the loading art */
 void player_pip_draw(void);

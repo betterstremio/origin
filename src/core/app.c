@@ -561,7 +561,7 @@ void accent_scope(const char *id, const char *poster, const char *logo) {
 static char toastMsg[256], toastKey[32];
 static double toastUntil;
 static Tween toastA;
-static int toastOn, toastKind;
+static int toastOn, toastKind, toastTop; /* over a film: at the top, the subtitles and the controls are at the bottom */
 static Timer1 toastNew;
 /* the icon a notice carries: working on it (ends in an ellipsis), something went wrong, or done. Read from the
    English text (screens pass it translated: looked up back) */
@@ -600,6 +600,7 @@ void toast(const char *msg, int ms, const char *key) {
   snprintf(toastKey, sizeof toastKey, "%s", key ? key : "");
   toastKind = key && *key ? TK_NONE : toast_kind_of(msg);
   toastUntil = NOW + (ms > 0 ? ms : 2600) / 1000.0;
+  toastTop = player_open() && !player_leaving() && !form_touch();
   if (!toastOn) {
     toastOn = 1;
     tween_to(&toastA, 1, 0.4f, EASE_CSS_EASE);
@@ -609,15 +610,21 @@ void toast_drop(const char *msg) {
   if (toastOn && !strcmp(toastMsg, msg))
     toastUntil = NOW;
 }
-/* notices (one style everywhere): an opaque card, bottom centre; it comes up from below and goes back down (a calm
-   'ease': a notice is read, not chased); a leading mark says what it is (working, done, failed); a key badge in the
-   keycap style of the hints */
+/* notices (one style everywhere): an opaque card, bottom centre (over a film, top centre); it comes in from the edge
+   and goes back (a calm 'ease': a notice is read, not chased); a leading mark says what it is (working, done, failed);
+   a key badge in the keycap style of the hints */
 int app_toast_on(void) {
   return toastOn || toastA.v > 0.001f;
 }
 static void toast_tick(float dt) {
   tween_tick(&toastA, dt);
   timer_tick(&toastNew, dt);
+  if (toastOn && toastTop && (!player_open() || player_leaving())) { /* the film is left: its notice goes with it, */
+    if (toastA.v > 0.5f)
+      toastUntil = NOW;
+    else
+      toastTop = 0; /* but one said just now is for the page */
+  }
   if (toastOn && NOW >= toastUntil) {
     toastOn = 0;
     tween_to(&toastA, 0, 0.3f, EASE_CSS_EASE);
@@ -637,7 +644,8 @@ static void toast_draw(void) {
   int keyG = !strcmp(toastKey, "\001back"); /* the remote's Back key, drawn */
   if (toastKey[0])
     keyW = keyG ? 38 + 14 - 6 : 24 + text_width(toastKey, 21, 600, 0) + 14 - 6;
-  float w = 56 + kindW + keyW + tw, h = 72, x = SB_W / 2 - w / 2, y = SB_H - 64 - h + 36 * (1 - a);
+  float w = 56 + kindW + keyW + tw, h = 72, x = SB_W / 2 - w / 2,
+        y = toastTop ? player_notice_y(x) - 36 * (1 - a) : SB_H - 64 - h + 36 * (1 - a);
   if (form_touch() &&
       !player_open()) { /* a phone: a smaller pill above the tab bar, up to three lines on a narrow screen */
     float full = SB_W - 32, tw14 = text_width(toastMsg, 14, 600, 0), lh = text_line_height(14);

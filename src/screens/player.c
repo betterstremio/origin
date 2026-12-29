@@ -760,6 +760,28 @@ static float clock_ph(double period) {
 int player_open(void) {
   return P.open;
 }
+int player_leaving(void) {
+  return P.open && P.closing;
+}
+/* what this frame has drawn along the top of the picture, for a notice to keep clear of */
+static struct {
+  float right, foot, a;
+} topBy[4];
+static int nTopBy;
+static void top_by(float right, float foot, float a) {
+  if (nTopBy < (int)(sizeof topBy / sizeof *topBy)) {
+    topBy[nTopBy].right = right;
+    topBy[nTopBy].foot = foot;
+    topBy[nTopBy++].a = a;
+  }
+}
+float player_notice_y(float x) {
+  float y = 64;
+  for (int i = 0; P.open && i < nTopBy; i++)
+    if (topBy[i].right + 16 > x)
+      y = fmaxf(y, 64 + (topBy[i].foot + 12 - 64) * topBy[i].a); /* (it moves as that one comes and goes) */
+  return y;
+}
 int player_is(const char *id) {
   return P.open && !P.closing && !P.isTrailer && !strcmp(P.id, id);
 }
@@ -10535,7 +10557,9 @@ static void mac_title(float a) {
     snprintf(line3 + n, sizeof line3 - n, "%s%s", n ? "  ·  " : "", P.chip[i].t);
   }
   gfx_opacity_push(a);
-  float y = y0;
+  float y = y0, wide = fmaxf(text_width(P.name, 34, 800, 0),
+                             fmaxf(text_width(line2, 24, 600, 0), text_width(line3, 20, 500, 0)));
+  top_by(x + fminf(wide, 900), MAC_TITLE_BOT - 12, a);
   txt_sh(P.name, x, y, 34, 800, WHITE_A(255), 0, 900, ALIGN_LEFT, 153);
   y += text_line_height(34);
   if (line2[0]) {
@@ -10633,6 +10657,7 @@ static void draw_osd(void) {
       w += nw[P.pg.g.cat[i]] + 9 + 2 * 10 + 7 + (i + 1 < P.pg.g.n ? 20 : 18);
     if (!P.pg.g.n)
       w = 9 + bw + 9; /* (the age alone) */
+    top_by(x + w, y + h, P.pgA.v);
     gfx_opacity_push(P.pgA.v);
     lglass_shell(x, y, w, h, h / 2, RGBA(10, 12, 22, 150), 1);
     float bx = x + 7, by = y + 7;
@@ -12002,6 +12027,7 @@ static void mini_player_tick(float dt) {
 }
 #endif
 void player_draw(void) {
+  nTopBy = 0;
   if (!P.open)
     return;
   float a = P.in.v;
@@ -12215,6 +12241,7 @@ static void vol_draw(void) {
     return;
   int v = volMuted ? 0 : vol_pct();
   float w = 360, h = 64, x = SB_W / 2 - w / 2, y = 64;
+  top_by(SB_W, y + h, P.volA.v);
   gfx_opacity_push(P.volA.v);
   gfx_rrect(x, y, w, h, h / 2, RGBA(14, 12, 22, 219));
   gfx_ring(x, y, w, h, h / 2, 1, WHITE_A(36));
@@ -12555,6 +12582,7 @@ static void play_hold_draw(void) {
   form_safe(&st, &sb, &sl, &sr);
   float tw = text_width("2x", 26, 600, -0.1f), w = 56 + tw + 8 + 26, h = 72, x = (SB_W - w) / 2,
         y = -h + (st + 64 + h) * a, pen = rtl ? x + w - 28 : x + 28;
+  top_by(SB_W, y + h, a);
   gfx_opacity_push(a);
   notice_card(x, y, w, h);
   text_draw("2x", pen, y + (h - text_line_height(26)) / 2, 26, 600, WHITE_A(255), -0.1f, 0,
