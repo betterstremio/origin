@@ -31,6 +31,7 @@
 #include "core/subs.h"
 #include "core/subpick.h"
 #include "core/subretry.h"
+#include "core/upnext.h"
 #include "core/video.h"
 #if SB_PIP
 #include "platform/ios/pip_ios.h"
@@ -4962,7 +4963,7 @@ static int season_eps(int season, TrayEp *out, int max) {
   const cJSON *v;
   cJSON_ArrayForEach(v, P.videos)
     if (n < max && ep_season(v) == season) {
-      TrayEp e = { v, js_num(v, "episode", 0) };
+      TrayEp e = { v, sb_video_number(v, 0) };
       int j = n++;
       for (; j > 0 && out[j - 1].num > e.num; j--)
         out[j] = out[j - 1];
@@ -6056,7 +6057,7 @@ static void tray_data(void) {
       const cJSON *e = eps[P.tray.from + i].v;
       TItem *x = add_item(P.tray.row, &P.tray.n, MAXROW, 2);
       x->v = e;
-      int en = (int)js_num(e, "episode", 0);
+      int en = (int)sb_video_number(e, 0);
       const char *nm = js_str(e, "name", js_str(e, "title", NULL));
       if (nm)
         snprintf(x->lb, 200, "%d. %s", en, nm);
@@ -6088,7 +6089,7 @@ static void tray_data(void) {
       const char *th = js_str(e, "thumbnail", NULL);
       if (th && *th)
         snprintf(x->th, 512, "%s", th);
-      else if (!strncmp(P.id, "tt", 2) && cJSON_GetObjectItem(e, "episode"))
+      else if (!strncmp(P.id, "tt", 2) && (cJSON_GetObjectItem(e, "episode") || cJSON_GetObjectItem(e, "number")))
         snprintf(x->th, 512, "https://episodes.metahub.space/%s/%d/%d/w300.jpg", P.id, P.tray.season, en);
       {
         char *p = strstr(x->th, "image.tmdb.org/t/p/");
@@ -6414,7 +6415,7 @@ static void choose(TItem *it) {
     P.tray.idx = -1;
     P.tray.tab = 0;
     P.tray.zone = 0;
-    snprintf(P.tray.title, 300, "S%d:E%d  ·  %s", (int)js_num(v, "season", 0), (int)js_num(v, "episode", 0),
+    snprintf(P.tray.title, 300, "S%d:E%d  ·  %s", (int)js_num(v, "season", 0), (int)sb_video_number(v, 0),
              js_str(v, "name", js_str(v, "title", "")));
     render_tray(1);
   } else if (it->k == 3) {
@@ -7114,8 +7115,8 @@ static void fill_from_addon_meta(void) {
         if (!strcmp(js_str(v0, "id", ""), P.vid)) {
           if (js_num(v0, "season", -1) >= 0)
             P.season = (int)js_num(v0, "season", 0);
-          if (js_num(v0, "episode", -1) >= 0)
-            P.episode = (int)js_num(v0, "episode", 0);
+          if (sb_video_number(v0, -1) >= 0)
+            P.episode = (int)sb_video_number(v0, 0);
           break;
         }
     }
@@ -7123,10 +7124,10 @@ static void fill_from_addon_meta(void) {
     cJSON_ArrayForEach(v, P.videos) {
       if (!strcmp(js_str(v, "id", ""), P.vid))
         cur = v;
-      int s = (int)js_num(v, "season", -1), e = (int)js_num(v, "episode", -1);
+      int s = (int)js_num(v, "season", -1), e = (int)sb_video_number(v, -1);
       if (s == P.season && e == P.episode + 1)
         nxt = v;
-      if (P.season >= 0 && s == P.season + 1 && (!first || e < (int)js_num(first, "episode", 0)))
+      if (P.season >= 0 && s == P.season + 1 && (!first || e < (int)sb_video_number(first, 0)))
         first = v;
     }
     if (!nxt && first)
@@ -7134,10 +7135,10 @@ static void fill_from_addon_meta(void) {
     if (cur && !nxt &&
         js_num(cur, "season", -1) <
             0) { /* no seasons (anime, channels): the next in the list, by episode number when given, else in order */
-      int ce = (int)js_num(cur, "episode", -1), seen = 0;
+      int ce = (int)sb_video_number(cur, -1), seen = 0;
       const cJSON *after = NULL;
       cJSON_ArrayForEach(v, P.videos) {
-        if (ce >= 0 && (int)js_num(v, "episode", -1) == ce + 1) {
+        if (ce >= 0 && (int)sb_video_number(v, -1) == ce + 1) {
           nxt = v;
           break;
         }
@@ -7175,9 +7176,9 @@ static void fill_from_addon_meta(void) {
       P.next.has = 1;
       snprintf(P.next.vid, 80, "%s", js_str(nxt, "id", ""));
       if (js_num(nxt, "season", -1) >= 0)
-        snprintf(P.next.se, 32, "S%d · E%d", (int)js_num(nxt, "season", 0), (int)js_num(nxt, "episode", 0));
-      else if (js_num(nxt, "episode", -1) >= 0)
-        snprintf(P.next.se, 32, "E%d", (int)js_num(nxt, "episode", 0));
+        snprintf(P.next.se, 32, "S%d · E%d", (int)js_num(nxt, "season", 0), (int)sb_video_number(nxt, 0));
+      else if (sb_video_number(nxt, -1) >= 0)
+        snprintf(P.next.se, 32, "E%d", (int)sb_video_number(nxt, 0));
       else
         P.next.se[0] = 0;
       snprintf(P.next.title, 256, "%s", js_str(nxt, "name", js_str(nxt, "title", "")));
@@ -8391,17 +8392,17 @@ static int prev_episode(char *out, size_t cap) {
   }
   if (!cur)
     return 0;
-  int s = (int)js_num(cur, "season", -1), e = (int)js_num(cur, "episode", -1);
+  int s = (int)js_num(cur, "season", -1), e = (int)sb_video_number(cur, -1);
   if (e >= 0)
     cJSON_ArrayForEach(v, P.videos) {
-      if ((int)js_num(v, "season", -1) == s && (int)js_num(v, "episode", -1) == e - 1) {
+      if ((int)js_num(v, "season", -1) == s && (int)sb_video_number(v, -1) == e - 1) {
         best = v;
         break;
       }
     }
   if (!best && s > 1)
     cJSON_ArrayForEach(v, P.videos) {
-      if ((int)js_num(v, "season", -1) == s - 1 && (!best || js_num(v, "episode", -1) > js_num(best, "episode", -1)))
+      if ((int)js_num(v, "season", -1) == s - 1 && (!best || sb_video_number(v, -1) > sb_video_number(best, -1)))
         best = v;
     }
   if (!best && s < 0)
