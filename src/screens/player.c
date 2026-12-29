@@ -9543,8 +9543,9 @@ void player_tick(float dt) {
     double t = video_time(), b = video_buffered_end();
     if (video_live() && !video_settling() && t >= 0)
       P.lastPos = t;
+    double at = P.loadAt > 0 ? P.loadAt : t; /* (loaded at the resume place: 0 until the TV begins there) */
     if (mkv) /* (a wait in mid-film: nothing is left, also where the platform does not say how much it holds) */
-      mkv_set_pos(mkv, t, b > t ? b - t : !P.isP2p && P.pictured && video_state() == VID_BUFFERING ? 0 : -1);
+      mkv_set_pos(mkv, at, b > at ? b - at : !P.isP2p && P.pictured && video_state() == VID_BUFFERING ? 0 : -1);
     size_from_reader();
     dts_tick();
     vs = video_state();
