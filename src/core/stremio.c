@@ -1930,7 +1930,8 @@ int sb_type_channel(const char *type) {
 int sb_live_play(const char *type, const char *id, const char *vid) {
   if (vid_id(id) || vid_id(vid))
     return 0; /* a video of its own, whatever type its addon gives it */
-  return type && (!strcmp(type, "tv") || (!strcmp(type, "channel") && (!vid || !*vid || (id && !strcmp(vid, id)))));
+  return type && (!strcmp(type, "tv") || !strcmp(type, "radio") ||
+                  (!strcmp(type, "channel") && (!vid || !*vid || (id && !strcmp(vid, id)))));
 }
 int sb_is_channel(const Item *it) {
   return it && (it->video ? it->video == VID_CHANNEL : sb_type_channel(it->type));

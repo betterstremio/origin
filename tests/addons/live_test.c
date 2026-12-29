@@ -415,6 +415,7 @@ int main(void) {
   assert(sb_type_channel("tv") && sb_type_channel("channel") && !sb_type_channel("movie") && !sb_type_channel(NULL));
   /* what plays live: a "tv" channel, a "channel" played as itself; not a video of a YouTube-like channel */
   assert(sb_live_play("tv", "a", "a:1") && sb_live_play("channel", "grtv:ch:x", "grtv:ch:x"));
+  assert(sb_live_play("radio", "r:1", "r:1") && !sb_live_play("events", "e:1", "e:1"));
   assert(sb_live_play("channel", "grtv:ch:x", "") && sb_live_play("channel", "grtv:ch:x", NULL));
   assert(!sb_live_play("channel", "yt_id:UC1", "yt_id:UC1:v1") && !sb_live_play("movie", "tt1", "tt1"));
   cJSON_Delete(addons);

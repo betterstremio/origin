@@ -396,6 +396,8 @@ static struct {
   /* a live channel (live_tv): what can be watched of it now, the tries after a stop and when the next one is, the last
      place seen and when it last moved (some players give a channel none), how long it has played since; paused when it
      stopped: paused again once it is back; the programme on now; what the buttons were made for */
+  AirWatch aw;
+  int air; /* a live stream of another type than a channel: 1 it is one, -1 it is a recording, 0 not known (yet) */
   LiveWin lw;
   int lrN, lvMoved, lvPaused;
   double lrAt, lvT, lvAt, lvSteady;
@@ -1085,7 +1087,15 @@ static const char *fail_reason(void) {
 }
 /* a live channel playing: a "tv" one, or a "channel" played as itself (not one of a YouTube-like channel's videos) */
 static int live_channel(void) {
-  return sb_live_play(P.type, P.id, P.vid);
+  return P.air > 0 || sb_live_play(P.type, P.id, P.vid);
+}
+/* A stream that may be a broadcast although its type does not say so. Until that is known nothing is kept of it: its
+   "end" is only as far as the broadcast has come, and a minute of a match would count as all of it seen. An episode is
+   none, also while its server still converts it */
+static int episodic(void);
+static int air_open(void) {
+  return P.isHls && !P.air && !P.isTrailer && !P.downloadKey && strcmp(P.type, "movie") && strcmp(P.type, "series") &&
+         !episodic() && !sb_live_play(P.type, P.id, P.vid);
 }
 /* ... and a broadcast, with no end to come to: not a film or a recording listed among the channels */
 static int live_tv(void) {
@@ -1313,7 +1323,7 @@ static double ended_early(void) {
 }
 static void save_progress(int push) {
   double d = dur();
-  if (!P.id[0] || P.isTrailer || live_channel() || d <= 0 || getenv("SB_PLAY_NOSAVE"))
+  if (!P.id[0] || P.isTrailer || live_channel() || air_open() || d <= 0 || getenv("SB_PLAY_NOSAVE"))
     return; /* (SB_PLAY_NOSAVE: development plays leave the library alone) */
   if (P.loadAt > 0)
     return; /* the place asked isn't confirmed yet: the saved one stays */
@@ -1346,7 +1356,8 @@ static void mark_watched_of(const Item *it, const char *vid, const cJSON *videos
     lib_set_movie_watched(l, 1);
 }
 static void mark_watched(int completed) {
-  if (P.isTrailer || P.marked || P.downloadKey || live_channel() || getenv("SB_PLAY_NOSAVE") || clip_suspect())
+  if (P.isTrailer || P.marked || P.downloadKey || live_channel() || air_open() || getenv("SB_PLAY_NOSAVE") ||
+      clip_suspect())
     return;
   P.marked = 1;
   if (completed && (episodic() || !strcmp(P.type, "movie")))
@@ -6717,6 +6728,25 @@ static void live_drop(const char *why) {
   video_unload();
   P.lrAt = now_() + w;
 }
+static void air_tick(VidState vs, float dt) {
+  if (!P.live || P.failed || !air_open())
+    return;
+  if (vs == VID_ENDED)
+    P.air = -1; /* (over before that was known) */
+  else
+    P.air = livewin_air(&P.aw, video_duration(), video_time(), vs != VID_PLAYING,
+                        P.seekT >= 0 || video_settling() || fabs(player_cast_rate() - 1) > 0.2, dt);
+  if (!P.air)
+    return;
+  fprintf(stderr, "[player] a stream of type \"%s\": %s\n", P.type, P.air > 0 ? "a broadcast" : "a recording");
+  if (P.air > 0) {
+    P.lrN = 0;
+    P.lvMoved = 0;
+    P.lrAt = P.lvAt = P.lvSteady = 0;
+    memset(&P.lw, 0, sizeof P.lw);
+    build_btns();
+  }
+}
 /* each frame of a live channel: 1 when it is between two connections */
 static int live_tick(VidState vs, float dt) {
   if (!P.started || P.failed)
@@ -7566,6 +7596,8 @@ static void start_video(void) {
   P.isTrailer = !strcmp(P.type, "other");
   P.isHls = strstr(P.url, ".m3u8") != NULL;
   P.liveCh = 0;
+  P.air = 0;
+  memset(&P.aw, 0, sizeof P.aw);
   if ((SB_WEBOS ? live_channel() : live_tv()) && !P.isHls) {
     /* A live channel is an endless stream, not a file: its address often has no ".m3u8" (a transport stream, an
        address that redirects), and it then went down the file path: the sound conversion, a Matroska reader and the
@@ -9561,6 +9593,7 @@ void player_tick(float dt) {
   vs = video_state(); /* (one snapshot for #81 and the error handling below) */
   if (r81_tick(vs))
     return;
+  air_tick(vs, dt);
   if (live_tick(vs, dt)) {
     foc_update();
     return;
