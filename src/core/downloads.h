@@ -1,6 +1,7 @@
 #ifndef SB_DOWNLOADS_H
 #define SB_DOWNLOADS_H
 #include "core/stremio.h"
+#include "core/subs.h"
 #include <stddef.h>
 
 typedef enum {
@@ -43,4 +44,6 @@ void downloads_pause(int key);
 void downloads_retry(int key);
 void downloads_remove(int key);
 void downloads_save_position(int key, double position);
+/* the subtitles kept beside a file (malloc'd, see core/dlsubs.h), and what subtitle lists are asked with for it */
+int downloads_subs(int key, SubQuery *q, SubEntry **out);
 #endif

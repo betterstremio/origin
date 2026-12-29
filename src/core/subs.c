@@ -517,6 +517,7 @@ typedef struct SubJob {
   int ngot, parsed, raw, noUrl, longUrl, langCap, sourceCap;
   Uint32 elapsed;
   int os, legacy;
+  void (*cbRaw)(int, const unsigned char *, size_t, void *);
 } SubJob; /* list: one addon's answer for a FindQ (src: which); os: the built-in OpenSubtitles list */
 static pthread_mutex_t jmu = PTHREAD_MUTEX_INITIALIZER;
 static SubJob *jdone;
@@ -527,6 +528,28 @@ static void job_finish(SubJob *j) {
   pthread_mutex_unlock(&jmu);
 }
 static void list_parse(SubJob *j);
+static unsigned char *kept_body(const char *url, size_t *len, int *status) {
+  long from, n;
+  int at = 0;
+  *status = 0;
+  if (sscanf(url, "download-subs:%ld:%ld:%n", &from, &n, &at) != 2 || !at || from < 0 || n <= 0 || n > 16 << 20)
+    return NULL;
+  size_t name = strlen(url + at);
+  FILE *f = name > 5 && !strcmp(url + at + name - 5, ".subs") ? fopen(url + at, "rb") : NULL;
+  unsigned char *b = f && !fseek(f, from, SEEK_SET) ? malloc((size_t)n + 1) : NULL;
+  if (b && fread(b, 1, (size_t)n, f) == (size_t)n) {
+    b[n] = 0;
+    *len = (size_t)n;
+    *status = 200;
+  } else {
+    free(b);
+    b = NULL;
+    *status = 404; /* (asking again would not help) */
+  }
+  if (f)
+    fclose(f);
+  return b;
+}
 static void *job_main(void *a) {
   plat_thread_background(5);
   SubJob *j = a;
@@ -535,7 +558,8 @@ static void *job_main(void *a) {
      within the old 45 s allowance (apart from DNS recovery). Provider list timeouts are unchanged. */
   int timeout = j->list && !j->os ? 35000 : 20000;
   Uint32 started = SDL_GetTicks();
-  j->body = net_fetch_sync(j->url, &j->len, &j->status, timeout);
+  j->body = !j->list && !strncmp(j->url, SUBS_KEPT, 14) ? kept_body(j->url, &j->len, &j->status)
+                                                        : net_fetch_sync(j->url, &j->len, &j->status, timeout);
   if (j->status == 404 && j->plain) { /* an addon with no place in its addresses for the file's hash and name */
     free(j->body);
     j->body = net_fetch_sync(j->plain, &j->len, &j->status, timeout);
@@ -547,8 +571,10 @@ static void *job_main(void *a) {
     list_parse(j);
   else if (j->body) {
     j->n = subs_parse_body_as(j->body, j->len, j->legacy, &j->cues);
-    free(j->body);
-    j->body = NULL;
+    if (!j->cbRaw || j->n <= 0) {
+      free(j->body);
+      j->body = NULL;
+    }
   }
   job_finish(j);
   return NULL;
@@ -581,7 +607,10 @@ void subs_pump(void) {
       on_list(j->status, j->body ? j->body : (const unsigned char *)"", j->len, j->ud);
     else if (j->list)
       find_answer(j);
-    else
+    else if (j->cbRaw) {
+      subs_free(j->cues, j->n);
+      j->cbRaw(j->status, j->body, j->body ? j->len : 0, j->ud);
+    } else
       j->cb(j->status, j->cues, j->n, j->ud);
     free(j->body);
     free(j->url);
@@ -595,6 +624,14 @@ void subs_load_as(const char *url, int legacy, void (*cb)(int status, Cue *cues,
   j->url = strdup(url);
   j->legacy = legacy;
   j->cb = cb;
+  j->ud = ud;
+  job_start(j);
+}
+void subs_load_raw(const char *url, void (*cb)(int status, const unsigned char *body, size_t len, void *ud), void *ud) {
+  SubJob *j = calloc(1, sizeof *j);
+  j->url = strdup(url);
+  j->legacy = SUBS_CS_1252;
+  j->cbRaw = cb;
   j->ud = ud;
   job_start(j);
 }

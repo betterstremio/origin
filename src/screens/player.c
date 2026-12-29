@@ -2222,6 +2222,11 @@ static void auto_sub(void) {
       if (wait_for_embedded_sub(P.embKnown))
         return;
     }
+    for (int i = 0; P.downloadKey && i < P.nAdx; i++) /* (one that is on the device is not kept waiting for others) */
+      if (P.adx[i].from == SUB_STREAM && auto_candidate(&P.adx[i], w)) {
+        auto_external(2, &P.adx[i], "kept beside the download");
+        return;
+      }
     if (P.adxUsePreference && (P.adxPreferredPending || (P.extLoading && !P.extRetryAt && !P.nExt)))
       return;
     for (int i = 0; i < P.nExt; i++)
@@ -2428,8 +2433,8 @@ static void load_addon_subs(int n) {
     P.browseProvider = 0;
   SubQuery q;
   fill_sub_query(&q);
-  SubEntry *own = NULL;
-  int nown = sb_stream_subs(&P.st, &own);
+  SubEntry *own = NULL; /* (a download's are beside it: there without a network too) */
+  int nown = P.downloadKey ? downloads_subs(P.downloadKey, &q, &own) : sb_stream_subs(&P.st, &own);
   P.adxLoading = 1;
   subs_find(&q, own, nown, preferred, on_adx, (void *)(uintptr_t)P.adxReq);
   free(own);
@@ -7609,10 +7614,8 @@ static void start_video(void) {
     mkv = mkv_open_index(P.url, P.startAt > 0 ? P.startAt : 0, P.isP2p, idx); /* not Matroska: it gives up after one
                                                                                    small read */
   }
-  if (!P.downloadKey) {
-    load_ext_subs(0);
-    load_addon_subs(0);
-  }
+  load_ext_subs(0);
+  load_addon_subs(0);
   load_emb_tracks();
   P.subAutoReady = 1;
   auto_sub();

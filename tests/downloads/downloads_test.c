@@ -4,6 +4,7 @@
 #include "core/app.h"
 #include "core/audiolang.h"
 #include "core/best.h"
+#include "core/dlsubs.h"
 #include "core/json.h"
 #include "core/net.h"
 #include "core/prof.h"
@@ -38,8 +39,9 @@ int form_touch(void) {
 const char *store_data_dir(void) {
   return dir;
 }
+static const char *subLang = ""; /* (none wanted: nobody is asked) */
 const char *store_get(const char *k, const char *d) {
-  return d;
+  return !strcmp(k, "subsLang") ? subLang : d;
 }
 void store_set(const char *k, const char *v) {}
 int sb_signed_in(void) {
@@ -174,6 +176,87 @@ int net_pipe_sync(const char *url, const char *headers, int head, NetHdrSink hs,
     sent += 1000;
   }
   return r && lastFrom ? 206 : 200;
+}
+
+/* ---- subtitles: the addons and OpenSubtitles answer at the next subs_pump ---- */
+static const char subBody[] = "1\n00:00:01,000 --> 00:00:02,000\n\xcf\xf0\xe8\xe2\xe5\xf2\n\0\n"; /* (Windows-1251) */
+static struct {
+  int online, finds, lists, loads, hash;
+  char name[256];
+  SubFindCb find;
+  void (*list)(SubEntry *, int, int, void *);
+  void (*load)(int, const unsigned char *, size_t, void *);
+  void *findUd, *listUd, *loadUd;
+} subs = { 1 };
+static SubEntry *sub(const char *lang, const char *url, int from, int hm) {
+  SubEntry *e = calloc(1, sizeof *e);
+  snprintf(e->lang, sizeof e->lang, "%s", lang);
+  snprintf(e->url, sizeof e->url, "%s", url);
+  snprintf(e->addon, sizeof e->addon, from == SUB_FALLBACK ? "OpenSubtitles" : "Addon");
+  e->from = from, e->hm = hm;
+  return e;
+}
+void subs_find(const SubQuery *q, const SubEntry *own, int nown, const char *preferred, SubFindCb cb, void *ud) {
+  subs.finds++;
+  subs.hash = strlen(q->hash) == 16 && q->size == 200000;
+  snprintf(subs.name, sizeof subs.name, "%s", q->filename);
+  subs.find = cb, subs.findUd = ud;
+  cb(NULL, 0, 0, 0, 0, NULL, 0, ud); /* (as the real one does before it asks) */
+}
+void subs_list(const char *type, const char *vid, void (*cb)(SubEntry *, int, int, void *), void *ud) {
+  subs.lists++;
+  subs.list = cb, subs.listUd = ud;
+}
+void subs_load_raw(const char *url, void (*cb)(int, const unsigned char *, size_t, void *), void *ud) {
+  subs.loads++;
+  subs.load = cb, subs.loadUd = ud;
+}
+void subs_pump(void) {
+  static const SubFindSource addon[1];
+  if (subs.load) {
+    void (*cb)(int, const unsigned char *, size_t, void *) = subs.load;
+    subs.load = NULL;
+    cb(200, (const unsigned char *)subBody, sizeof subBody, subs.loadUd);
+  }
+  if (subs.list) {
+    void (*cb)(SubEntry *, int, int, void *) = subs.list;
+    subs.list = NULL;
+    cb(subs.online ? sub("spa", "https://x/os.srt", SUB_FALLBACK, 0) : NULL, subs.online, subs.online, subs.listUd);
+  }
+  if (subs.find) {
+    SubFindCb cb = subs.find;
+    subs.find = NULL;
+    cb(subs.online ? sub("spa", "https://x/hash.srt", SUB_ADDON, 1) : NULL, subs.online, 1, subs.online, 0, addon, 1,
+       subs.findUd);
+  }
+}
+void subs_free(Cue *c, int n) {
+  for (int i = 0; c && i < n; i++)
+    free(c[i].t);
+  free(c);
+}
+int subs_lang_match(const char *a, const char *b) {
+  return !strcmp(a, b);
+}
+const char *subs_lang_fallback(const char *l) {
+  return NULL;
+}
+void subs_filename_from_url(const char *url, char *name, size_t cap) {
+  if (!name[0])
+    snprintf(name, cap, "%s", strrchr(url, '/') + 1);
+}
+int sb_stream_subs(const Stream *s, SubEntry **out) {
+  *out = NULL;
+  return 0;
+}
+int store_write_atomic(const char *p, const void *data, size_t len) {
+  FILE *f = fopen(p, "wb");
+  int ok = f && fwrite(data, 1, len, f) == len;
+  return f && !fclose(f) && ok;
+}
+static void pumps(int n) {
+  while (n--)
+    downloads_pump();
 }
 
 /* ---- helpers ---- */
@@ -369,6 +452,59 @@ int main(int argc, char **argv) {
   rmdir(p);
   downloads_retry(downloads_at(4)->key);
   CHECK(settle(4) == DL_READY, "it goes on once the list can be saved");
+  downloads_shutdown();
+
+  /* the subtitles of what is on the device: asked with the file's name and hash, kept beside it, gone with it */
+  write_index("{\"items\":[],\"next\":90}");
+  subLang = "spa", subs.online = 0;
+  downloads_add(&film, &s, 0);
+  int k = downloads_at(0)->key;
+  SubQuery q = { 0 };
+  SubEntry *l;
+  settle(0);
+  pumps(9);
+  CHECK(subs.finds == 1 && subs.lists == 1 && subs.hash && !strcmp(subs.name, "film.mkv"), "asked once, for this file");
+  CHECK(!downloads_subs(k, &q, &l) && !l && !strcmp(q.filename, "film.mkv") && strlen(q.hash) == 16,
+        "nobody answered: there are none, and the player asks for the same file");
+  downloads_shutdown();
+  subs.online = 1;
+  settle(0);
+  pumps(9);
+  int nsubs = downloads_subs(k, &q, &l);
+  CHECK(nsubs == 2 && l[0].hm && !strcmp(l[1].addon, "OpenSubtitles"), "kept later, those of the same file first");
+  for (int i = 0; i < nsubs; i++) {
+    long from = 0, len = 0;
+    char file[512] = "", body[sizeof subBody] = "";
+    CHECK(sscanf(l[i].url, "download-subs:%ld:%ld:%511[^\n]", &from, &len, file) == 3 && len == sizeof subBody,
+          "each has its place in the file");
+    FILE *f = fopen(file, "rb");
+    CHECK(f && !fseek(f, from, SEEK_SET) && fread(body, 1, sizeof body, f) == sizeof body &&
+              !memcmp(body, subBody, sizeof body),
+          "and is as it came, whatever it is written in");
+    if (f)
+      fclose(f);
+  }
+  free(l);
+  int finds = subs.finds;
+  downloads_shutdown();
+  settle(0);
+  pumps(9);
+  CHECK(subs.finds == finds, "not asked for again");
+  subLang = "eng";
+  pumps(9);
+  CHECK(subs.finds == finds + 1 && !downloads_subs(k, &q, &l), "another language is, and there may be none");
+  downloads_shutdown();
+  settle(0);
+  pumps(9);
+  CHECK(subs.finds == finds + 1, "which is kept too");
+  snprintf(p, sizeof p, "%s/downloads/%d.subs", dir, k);
+  CHECK(!access(p, F_OK), "(its file)");
+  subLang = "spa";
+  downloads_shutdown();
+  downloads_pump(); /* (being asked for) */
+  downloads_remove(k);
+  pumps(9);
+  CHECK(access(p, F_OK), "a removed one leaves no subtitles behind");
   downloads_shutdown();
   if (!fails)
     printf("downloads: ok\n");
