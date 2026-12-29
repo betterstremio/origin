@@ -644,6 +644,8 @@ static void toast_draw(void) {
     int lines = tw14 + 36 > full ? text_wrap_count(toastMsg, full - 36, 3, 14, 600, 0) : 1;
     float pw = lines > 1 ? full : tw14 + 36, ph = 44 + (lines - 1) * lh;
     float px = SB_W / 2 - pw / 2, py = phone_bottom() - 16 - ph + 16 * (1 - a);
+    if (SDL_IsTextInputActive()) /* (the system's keyboard is over the bottom: it would hide why a text is refused) */
+      py = phone_top_inset() + 12 - 16 * (1 - a);
     gfx_opacity_push(a);
     gfx_shadow(px, py + 8, pw, ph, 22, 24, BLACK_A(110));
     gfx_rrect(px, py, pw, ph, 22, RGB(42, 42, 44));

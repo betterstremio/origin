@@ -27,6 +27,7 @@
 #include <stdlib.h>
 #include <math.h>
 #include "core/form.h"
+#include "core/typed.h"
 #include "screens/phone.h"
 
 static struct {
@@ -280,6 +281,7 @@ static void on_login(int ok, const char *err, void *ud) {
   login_finish(sb_auth_key());
 }
 static void do_email(void) {
+  typed_tidy(L.email); /* (a keyboard adds a space after a suggestion) */
   if (!L.email[0] || !L.pass[0]) {
     snprintf(L.err, sizeof L.err, "%s", T("Enter email and password"));
     return;

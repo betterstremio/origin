@@ -277,6 +277,9 @@ static void xtream(void) {
   CHECK(!xt("ftp://h.example", "u", "p", o, sizeof o) && !xt("h.example:abc", "u", "p", o, sizeof o));
   CHECK(!xt("h.example:", "u", "p", o, sizeof o) && !xt("my host", "u", "p", o, sizeof o));
   CHECK(!xt("h.example:123456", "u", "p", o, sizeof o));
+  CHECK(!xt("http//h.example", "u", "p", o, sizeof o) && !xt("http:/h.example", "u", "p", o, sizeof o) &&
+        !xt("https:h.example", "u", "p", o, sizeof o)); /* a slip in the scheme is no server called http */
+  CHECK(xt("httpd.example", "u", "p", o, sizeof o));
   CHECK(xt("h.example/some path", "u", "p", o, sizeof o) &&
         !strncmp(o, "http://h.example/get.php?", 25)); /* (a path goes) */
   CHECK(!xt(NULL, "u", "p", o, sizeof o) && !xt("h", NULL, "p", o, sizeof o) && !xt("h", "u", NULL, o, sizeof o));

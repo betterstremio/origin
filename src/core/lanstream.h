@@ -3,13 +3,21 @@
 #include <ctype.h>
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 
 /* A numeric LAN endpoint only. Never let an addon's URL supply the host. */
 static inline int lan_endpoint(const char *s, char *out, size_t cap) {
   unsigned a, b, c, d, port = 11470;
   int end = 0;
-  if (!strncmp(s, "http://", 7))
+  if (!strncasecmp(s, "http://", 7))
     s += 7;
+  size_t len = strlen(s);
+  char own[32];
+  if (len && len < sizeof own && s[len - 1] == '/') { /* as a browser writes it */
+    memcpy(own, s, len - 1);
+    own[len - 1] = 0;
+    s = own;
+  }
   if (strspn(s, "0123456789.:") != strlen(s) ||
       sscanf(s, "%3u.%3u.%3u.%3u%n", &a, &b, &c, &d, &end) != 4 || c > 255 || d > 255 || b > 255)
     return 0;

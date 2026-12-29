@@ -600,6 +600,9 @@ int iptv_xtream_url(const char *server, const char *user, const char *pass, char
   clean(pass, pass + strlen(pass), pw, sizeof pw);
   if (!*srv || !*u || !*pw || strlen(user) > 128 || strlen(pass) > 128)
     return 0;
+  if ((starts_ci(srv, "http:") || starts_ci(srv, "https:") || starts_ci(srv, "http/") || starts_ci(srv, "https/")) &&
+      !scheme_ok(srv))
+    return 0; /* a slip in "http://", not a server of that name */
   size_t sch;
   const char *host;
   size_t hl;
