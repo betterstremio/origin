@@ -857,6 +857,7 @@ int player_paused(void) {
   return P.open && !P.closing && P.live && paused();
 } /* (the app's screensaver may come over a paused film) */
 static int live_tv(void);
+static float speed_chosen(void);
 /* the length: a live channel's is that of the part one can move in, up to live, 0 when there is none */
 static double dur(void) {
   if (live_tv())
@@ -6051,7 +6052,6 @@ static void tray_data(void) {
         free(l);
     }
     P.tray.ntabs = nt;
-    time_t nowT = time(NULL);
     for (int i = 0; i < ne && P.tray.n < MAXROW; i++) {
       const cJSON *e = eps[P.tray.from + i].v;
       TItem *x = add_item(P.tray.row, &P.tray.n, MAXROW, 2);
@@ -6070,16 +6070,7 @@ static void tray_data(void) {
       char ds[32] = "";
       if (sscanf(rel, "%d-%d-%d", &y, &m, &d) == 3)
         snprintf(ds, sizeof ds, "%d/%d/%d", d, m, y);
-      int up = 0;
-      if (strlen(rel) >= 10) {
-        struct tm tm;
-        memset(&tm, 0, sizeof tm);
-        if (sscanf(rel, "%d-%d-%d", &tm.tm_year, &tm.tm_mon, &tm.tm_mday) == 3) {
-          tm.tm_year -= 1900;
-          tm.tm_mon--;
-          up = timegm(&tm) > nowT;
-        }
-      }
+      int up = sb_video_unreleased(e) && ds[0]; /* (as the title page: by its hour too) */
       if (up)
         snprintf(x->sub, 120, "%s", T1("Upcoming · {d}", "d", ds));
       else
@@ -10685,7 +10676,7 @@ static void draw_osd(void) {
     int live = live_tv(); /* (a channel: the programme's end) */
     double d = live ? P.on.stop : dur();
     if (d > 0) {
-      time_t t = live ? P.on.stop : time(NULL) + (time_t)(d - video_time());
+      time_t t = live ? P.on.stop : time(NULL) + (time_t)((d - video_time()) / speed_chosen());
       static char s[64];
       static long sMin = -1;
       static unsigned sLg; /* made again when its minute or the language changes */
@@ -12466,6 +12457,9 @@ static const float PH_RATES[6] = {
 static int ph_rate_sync(void) {
   P.partyRate = 0;
   return video_set_rate(GS.holdOn || P.playHold.active ? 2 : PH_RATES[P.rateI]);
+}
+static float speed_chosen(void) { /* the speed the film goes on at (not a held 2x, nor a party's correction) */
+  return video_rate_supported() ? PH_RATES[P.rateI] : 1;
 }
 float player_cast_rate(void) {
   if (!P.open || P.closing || !video_rate_supported())
