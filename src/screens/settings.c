@@ -25,6 +25,8 @@
 #include "core/lanstream.h"
 #include "core/iptv.h"
 #include "core/iptv_lists.h"
+#include "core/kidslock.h"
+#include "core/sbthread.h"
 #include "core/video.h"
 #include "core/json.h"
 #include "core/addons.h"
@@ -1119,6 +1121,7 @@ static void iptv_status(const IptvInfo *in, char *out, size_t cap) {
   const char *st = in->refreshing                 ? T("Updating\xe2\x80\xa6")
                    : in->state == IPTV_NO_ANSWER  ? T("Could not reach it")
                    : in->state == IPTV_NOT_A_LIST ? T("That link is not a playlist")
+                   : in->state == IPTV_FILE_GONE  ? T("Its copy here is gone: choose the file again")
                    : in->state == IPTV_NEW        ? T("Getting its channels\xe2\x80\xa6")
                                                   : "";
   char n[192] = "", num[16];
@@ -1134,10 +1137,11 @@ static void iptv_status(const IptvInfo *in, char *out, size_t cap) {
     snprintf(out, cap, "%s%s%s%s%s", n, n[0] && st[0] ? ". " : "", st, n[0] || st[0] ? ". " : "", T("OK to remove it"));
 }
 static int iptv_opts(Setting *s) {
-  int n = 0, np = iptv_count();
+  int n = 0, np = iptv_count(), links = 0;
   IptvInfo in;
   for (int i = 0; i < np && iptv_info(i, &in); i++) {
     char k[48], ds[320];
+    links += !in.file;
     if (in.locked) {
       snprintf(k, sizeof k, "__tvUnlock%s", in.id);
       set_act(&s[n++], k, T("Unlock playlist"), in.name);
@@ -1155,16 +1159,21 @@ static int iptv_opts(Setting *s) {
   }
   if (np < IPTV_MAX_LISTS) {
     if (iptv_can_type())
+#if SB_WINDOWED
+      set_act(&s[n++], "__iptvAdd", "Add a playlist link",
+              "An M3U link, typed here. To add an M3U file, drop it on this window");
+#else
       set_act(&s[n++], "__iptvAdd", "Add a playlist link", "An M3U link, typed here");
+#endif
     if (form_touch()) /* (the same page, opened on the phone itself) */
       set_act(&s[n++], "__iptvPhone", "Live TV playlists",
-              "Open the page and paste your M3U link, or type your Xtream login");
+              "Open the page and paste your M3U link, choose a playlist file or type your Xtream login");
     else
       set_act(&s[n++], "__iptvPhone", "Add a playlist from your phone",
-              "Paste an M3U link or type an Xtream login on your phone");
+              "Paste an M3U link, choose a playlist file or type an Xtream login on your phone");
     set_act(&s[n++], "__iptvXt", "Add an Xtream login", "Server, username and password, typed here");
   }
-  if (np)
+  if (links) /* (a file is not fetched) */
     set_act(&s[n++], "__iptvNow", "Refresh playlists now", "Get every playlist again");
   return n;
 }
@@ -2968,8 +2977,11 @@ static float right_w(const Setting *o,
 }
 #define DS_PX 24 /* a setting's description: 24 px on 32 px lines, at most 3 lines */
 #define DS_LH 32.0f
-/* the words under a row: only About's rows and the best stream's (its connection measured) keep them */
+/* the words under a row: only About's rows, the best stream's (its connection measured) and a playlist's (why it has
+   no channels, which one a PIN opens) keep them */
 static int keep_ds(const Setting *o) {
+  if (!strcmp(o->k, "__iptvAdd") || !strcmp(o->k, "__iptvPhone")) /* (that a file can be added too, and how) */
+    return 1;
   if (o >= searchS && o < searchS + nsearch)
     return 1;
   return (o >= supS && o < supS + sizeof supS / sizeof *supS) || (o >= homeS && o < homeS + rowsPg[ROWS_HOME].n) ||
@@ -2977,7 +2989,8 @@ static int keep_ds(const Setting *o) {
          !strcmp(o->k, "autoBestMode") || !strcmp(o->k, "autoBestWait") || !strcmp(o->k, "__bestLang") ||
          !strcmp(o->k, "autoBestOrder") || !strcmp(o->k, "autoAddonOrder") || !strcmp(o->k, "prefRes") ||
          !strcmp(o->k, "prefQuality") || !strcmp(o->k, "prefStreamType") || !strcmp(o->k, "bgPreview") ||
-         !strcmp(o->k, "__tmdbKey") || !strncmp(o->k, "__tmdb", 6) ||
+         !strcmp(o->k, "__tmdbKey") || !strncmp(o->k, "__tmdb", 6) || !strncmp(o->k, "__iptvdel", 9) ||
+         !strncmp(o->k, "__tvUnlock", 10) || !strncmp(o->k, "__tvSort", 8) ||
          (!strcmp(o->k, "homeLayout") && !strcmp(store_get("homeLayout", "cinematic"), "combined"));
 } /* (bgPreview: its warning about rate limits has to be read; the TMDB key: how to add it; the combined Home: its name
      does not say what it does) */
@@ -3187,7 +3200,7 @@ static Scroller phS[3];
 
 /* A picker shared by remote, pointer and touch. Positions expire with the playlist. */
 enum { TV_SCHEDULE = -5, TV_RESULTS, TV_ACTIONS, TV_GROUP_MENU, TV_GROUP_ORDER };
-enum { TV_SEARCH, TV_SORT, TV_GUIDE, TV_PIN, TV_RELOCK, TV_FIRST_GROUP };
+enum { TV_SEARCH, TV_SORT, TV_GUIDE, TV_RENAME, TV_PIN, TV_RELOCK, TV_FIRST_GROUP };
 enum { TV_OPEN, TV_MOVE, TV_FAV, TV_HIDE, TV_FOLDER, TV_NUMBER, TV_SHOWS, TV_ACTION_COUNT };
 static Setting tvPicker;
 static int tvGroup, tvSource, tvCategory, tvPos, tvResult, tvCount, tvPinAction;
@@ -3250,6 +3263,8 @@ static const char *tv_label(int j, char *out, size_t cap) {
     if (j == TV_GUIDE)
       return T(info.guideState == 2 ? "TV guide · XMLTV connected" : info.guideState < 0 ? "TV guide · unavailable"
                : info.guideState ? "TV guide · loading" : "Add XMLTV guide");
+    if (j == TV_RENAME)
+      return T("Rename playlist");
     if (j == TV_PIN)
       return T(info.protectedList ? "Remove PIN" : "Lock playlist with PIN");
     return T("Lock again");
@@ -3346,6 +3361,14 @@ static int tv_guide(const char *value) {
   tvGeneration = iptv_position_revision();
   return 1;
 }
+static int tv_rename(const char *value) {
+  if (!iptv_rename(tvList, value)) {
+    toast(T("Could not save the playlist"), 2000, NULL);
+    return 0;
+  }
+  iptv_rows_again();
+  return 1;
+}
 static char tvNewPin[9];
 static int tv_pin_apply(const char *value) {
   if (tvPinAction == IPTV_PIN_SET && strcmp(tvNewPin, value)) {
@@ -3365,6 +3388,7 @@ static const TextField tvSearchField = { "Search by channel or number", "", "Sea
 static const TextField tvFolderField = { "Custom category", "Clear to remove", "Save", KB_NAME, 0, tv_folder };
 static const TextField tvNumberField = { "Channel number", "Clear to remove", "Save", KB_TEXT, 0, tv_number };
 static const TextField tvGuideField = { "XMLTV link", "Clear to remove", "Save", KB_TEXT, 0, tv_guide };
+static const TextField tvRenameField = { "Rename playlist", "", "Save", KB_NAME, 0, tv_rename };
 static const TextField tvPinField = { "Playlist PIN (4–8 digits)", "", "OK", KB_SECRET, 0, tv_pin_apply };
 static const TextField *editorNext;
 static const TextField tvConfirmField = { "Confirm playlist PIN", "", "OK", KB_SECRET, 0, tv_pin_apply };
@@ -3417,6 +3441,8 @@ static void tv_menu(int j) {
     tv_page(TV_GROUP_ORDER);
   else if (j == TV_GUIDE)
     editor_open(&tvGuideField, "");
+  else if (j == TV_RENAME)
+    editor_open(&tvRenameField, tv_info().name);
   else if (j == TV_PIN)
     tv_pin_open(tvList, tv_info().protectedList ? IPTV_PIN_REMOVE : IPTV_PIN_SET);
   else if (iptv_pin(tvList, IPTV_PIN_LOCK, NULL))
@@ -3637,6 +3663,58 @@ static int apply_xt_server(const char *draft) {
   return 1;
 }
 static const TextField xtServerField = { "Xtream server", "host.example:8080", "Next", KB_TEXT, 0, apply_xt_server };
+#if SB_WINDOWED
+/* An .m3u file dropped on the window: read on a thread of its own, one at a time, and answered in a notice */
+static int fileState; /* atomic: 0 none, 1 being read, 2 read (fileResult) */
+static int fileResult;
+#define FILE_UNREAD (-100) /* (beside iptv_from_file's answers) */
+static void *file_main(void *ud) {
+  char *path = ud, *text = malloc(IPTV_MAX_BYTES + 1);
+  SDL_RWops *f = text ? SDL_RWFromFile(path, "rb") : NULL; /* (Windows: a path in any script) */
+  size_t n = 0, r;
+  while (f && n < IPTV_MAX_BYTES + 1 && (r = SDL_RWread(f, text + n, 1, IPTV_MAX_BYTES + 1 - n)) > 0)
+    n += r;
+  if (f)
+    SDL_RWclose(f);
+  fileResult = f ? iptv_from_file("", path, text, n) : FILE_UNREAD;
+  free(text);
+  free(path);
+  __atomic_store_n(&fileState, 2, __ATOMIC_RELEASE);
+  return NULL;
+}
+int settings_playlist_file(const char *path) {
+  const char *dot = path ? strrchr(path, '.') : NULL;
+  if (!dot || (SDL_strcasecmp(dot, ".m3u") && SDL_strcasecmp(dot, ".m3u8")))
+    return 0;
+  pthread_t t;
+  char *p = device_kids_active() || __atomic_load_n(&fileState, __ATOMIC_ACQUIRE) ? NULL : strdup(path);
+  if (!p)
+    return 1;
+  iptv_count(); /* (the playlists there are, known to the thread) */
+  __atomic_store_n(&fileState, 1, __ATOMIC_RELEASE);
+  if (sb_thread_start(&t, file_main, p)) {
+    free(p);
+    __atomic_store_n(&fileState, 0, __ATOMIC_RELEASE);
+  } else
+    pthread_detach(t);
+  return 1;
+}
+void settings_playlist_file_tick(void) {
+  if (__atomic_load_n(&fileState, __ATOMIC_ACQUIRE) != 2)
+    return;
+  int r = fileResult;
+  __atomic_store_n(&fileState, 0, __ATOMIC_RELEASE);
+  toast(r == IPTV_FILE_TAKEN        ? T("Playlist added")
+        : r == IPTV_FILE_NO_ROOM    ? T("No room for another playlist: remove one first")
+        : r == IPTV_FILE_HLS        ? T("That file is one video stream, not a list of channels")
+        : r == IPTV_FILE_NOT_A_LIST ? T("That file is not a list of channels")
+        : r == FILE_UNREAD          ? T("Could not read the file")
+                                    : T("Could not save the playlist"),
+        3500, NULL);
+  if (r == IPTV_FILE_TAKEN)
+    iptv_show_tab();
+}
+#endif
 static void iptv_remove_asked(int yes, void *ud) {
   if (!yes)
     return;

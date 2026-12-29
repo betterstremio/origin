@@ -483,8 +483,9 @@ void qrcard_show_iptv(void (*onClose)(int added, void *ud), void *ud) {
   QrCardOpts o;
   memset(&o, 0, sizeof o);
   o.title = T("Live TV playlists");
-  o.sub = form_touch() ? T("Open the page and paste your M3U link, or type your Xtream login")
-                       : T("Scan with your phone and paste your M3U link, or type your Xtream login");
+  o.sub = form_touch()
+              ? T("Open the page and paste your M3U link, choose a playlist file or type your Xtream login")
+              : T("Scan with your phone and paste your M3U link, choose a playlist file or type your Xtream login");
   o.url = url;
   o.check = iptv_check;
   o.doneTitle = T("Playlist added");

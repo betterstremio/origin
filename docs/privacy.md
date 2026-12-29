@@ -137,6 +137,9 @@ other User-Agents, and a stream request can carry headers that the addon supplie
   never name a playlist or a channel address (a request that fails is logged with the server's name only). The
   link, the login and a copy of the playlist stay on your device (the link in `iptv-lists.json` in the data folder,
   the copy in the cache) and are deleted when you remove the playlist.
+  A playlist you add from an `.m3u` file is not asked of any server: Origin keeps its text in the data folder
+  (`iptv-<id>.m3u`) until you remove the playlist. If the file's first line names an XMLTV guide, Origin downloads that
+  guide as if you had added its address yourself; clear the XMLTV link to stop it.
   Favorites, custom categories, visibility, numbers, order, the optional XMLTV address and a salted PIN verifier
   stay in the same local file. The PIN limits access within Origin. It does not encrypt the file or the cache.
   If you add an XMLTV address, Origin downloads that guide directly from its server, which sees your IP address
@@ -154,10 +157,10 @@ other User-Agents, and a stream request can carry headers that the addon supplie
 - **Samsung start-up errors.** If Origin can't start on a Samsung TV, it can show a QR code for a report. Opening it
   sends GitHub the error code and diagnostic text in the issue form's address, which can include the TV model, the Tizen
   version and which start-up steps ran.
-- **Pages on your local network.** To type a search, enter a key, add a Live TV playlist or bring in Collections from your phone, Origin
-  serves pages on your network at an address with a random code in it that it shows you. They use plain HTTP within
-  your network. While **Logs over the network** is on (it stays on after a restart), Origin serves its scrubbed logs to
-  any device on your network, also at `/logs` without the code.
+- **Pages on your local network.** To type a search, enter a key, add a Live TV playlist (a link, a login or a file) or
+  bring in Collections from your phone, Origin serves pages on your network at an address with a random code in it that
+  it shows you. They use plain HTTP within your network. While **Logs over the network** is on (it stays on after
+  a restart), Origin serves its scrubbed logs to any device on your network, also at `/logs` without the code.
 
 ## On your device
 Settings, sign-in, caches and logs stay on your device. On Windows that is `%LOCALAPPDATA%\io.github.betterstremio.origin`.

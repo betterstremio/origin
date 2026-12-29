@@ -1,8 +1,9 @@
 /* The playlists the viewer added for Live TV (core/iptv.c reads them): kept, fetched again now and then, and shown as
    channels. A playlist is an M3U address, or an Xtream Codes login turned into one. The addresses carry credentials, so
    they are kept in a file of their own (iptv-lists.json, as the Trakt id is in trakt.key), never in state.json, and
-   are never logged or shown. Everything here is for the main thread, but iptv_from_phone, which the phone page calls on
-   the server thread. */
+   are never logged or shown. A playlist can also be an .m3u file: its text is kept in the data folder (iptv-<id>.m3u),
+   as there is nowhere to fetch it again from. Everything here is for the main thread, but iptv_from_phone, which the
+   phone page calls on the server thread, and iptv_from_file. */
 #ifndef SB_IPTV_LISTS_H
 #define SB_IPTV_LISTS_H
 #include "cJSON.h"
@@ -20,8 +21,9 @@ typedef struct {
   int refreshing;
   int state; /* IPTV_OK, or why the last fetch failed */
   int truncated; /* more channels than are kept */
+  int file; /* it came from a file: never fetched */
 } IptvInfo;
-enum { IPTV_OK = 0, IPTV_NEW, IPTV_NO_ANSWER, IPTV_NOT_A_LIST };
+enum { IPTV_OK = 0, IPTV_NEW, IPTV_NO_ANSWER, IPTV_NOT_A_LIST, IPTV_FILE_GONE };
 
 int iptv_count(void);
 int iptv_info(int i, IptvInfo *out); /* 1 when there is a playlist i */
@@ -29,13 +31,26 @@ int iptv_info(int i, IptvInfo *out); /* 1 when there is a playlist i */
    name "" gives the address's host. The playlist is fetched at once. */
 int iptv_add_url(const char *name, const char *url);
 int iptv_add_xtream(const char *name, const char *server, const char *user, const char *pass);
+/* the text of an .m3u file, on a thread of its own (it is read and written to the disk here, up to 16 MiB of it, and
+   the thread put behind the drawing one): file is the file's name, name what to call the playlist ("": the file's name
+   without its end). The main thread takes it in at its next iptv_tick. A file of the same name replaces the one there
+   was, whose favourites, order and PIN stay */
+enum {
+  IPTV_FILE_TAKEN = 1,
+  IPTV_FILE_NOT_A_LIST = 0,
+  IPTV_FILE_NO_ROOM = -1,
+  IPTV_FILE_NOT_SAVED = -2,
+  IPTV_FILE_HLS = -3
+};
+int iptv_from_file(const char *name, const char *file, const char *text, size_t len);
+int iptv_rename(const char *id, const char *name); /* 1, or 0: no name, a locked playlist, or it could not be saved */
 void iptv_remove(const char *id); /* its address, copy and channels are gone */
-void iptv_refresh_now(void); /* every playlist, now (the "Refresh" row) */
+void iptv_refresh_now(void); /* every playlist that has an address, now (the "Refresh" row) */
 /* called from the phone page's Save, on the server thread: body is "m3u\n<name>\n<address>" or
    "xtream\n<name>\n<server>\n<user>\n<password>". 1 taken (the main thread adds it), 0 unusable, -2 no room */
 int iptv_from_phone(const char *body);
 void iptv_phone_ready(void); /* the page may now be opened: its Save is handled */
-unsigned iptv_phone_generation(void); /* bumps when a playlist came in from the phone page */
+unsigned iptv_phone_generation(void); /* bumps when a playlist came in from the phone page, or a file */
 /* every frame, main thread: adds what the phone sent, starts the fetches that are due (a playlist is fetched again
    after 12 hours; Live TV on, nothing playing: busy 0). Returns a number that changes when the channels, or the
    playlists themselves, changed: the Live TV tab's rows are made again */

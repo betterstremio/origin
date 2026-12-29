@@ -38,4 +38,7 @@ void httpd_set_trakt_handler(int (*fn)(const char *key));
    ("m3u\n<name>\n<link>" or "xtream\n<name>\n<server>\n<user>\n<password>"); 1 = taken, 0 = not a playlist or a
    login, -2 = no room for another */
 void httpd_set_iptv_handler(int (*fn)(const char *body));
+/* and its file ("/iptv/file"): called on the server thread with the name typed, the file's own and its text (the start
+   of a very large one); what it answers is iptv_from_file's (core/iptv_lists.h) */
+void httpd_set_iptv_file_handler(int (*fn)(const char *name, const char *file, const char *text, size_t len));
 #endif

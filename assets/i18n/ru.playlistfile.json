@@ -1,0 +1,12 @@
+{
+  "Its copy here is gone: choose the file again": "Его копии здесь больше нет: выберите файл ещё раз",
+  "An M3U link, typed here. To add an M3U file, drop it on this window": "Ссылка M3U, введённая здесь. Чтобы добавить файл M3U, перетащите его в это окно",
+  "Open the page and paste your M3U link, choose a playlist file or type your Xtream login": "Откройте страницу и вставьте ссылку M3U, выберите файл плейлиста или введите данные Xtream",
+  "Paste an M3U link, choose a playlist file or type an Xtream login on your phone": "Вставьте ссылку M3U, выберите файл плейлиста или введите данные Xtream на телефоне",
+  "Scan with your phone and paste your M3U link, choose a playlist file or type your Xtream login": "Отсканируйте телефоном и вставьте ссылку M3U, выберите файл плейлиста или введите данные Xtream",
+  "Rename playlist": "Переименовать плейлист",
+  "Or choose a file": "Или выберите файл",
+  "That file is not a list of channels": "Этот файл не является списком каналов",
+  "That file is one video stream, not a list of channels": "Этот файл — один видеопоток, а не список каналов",
+  "Could not read the file": "Не удалось прочитать файл"
+}

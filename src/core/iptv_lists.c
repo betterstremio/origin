@@ -24,6 +24,8 @@
 #define FETCH_MS 90000 /* big Xtream lists are slow to make */
 #define MAX_WAITS 48
 #define LIST_FILE_LIMIT (4u << 20) /* includes saved positions for up to three large playlists */
+#define FILE_URL "file:" /* what stands for the address of a playlist from a file: this and the file's name */
+#define FILE_NAME_MAX 200
 
 typedef struct {
   char id[IPTV_LIST_ID_LEN + 1], name[IPTV_NAME_MAX];
@@ -64,6 +66,16 @@ static int phoneRoom = IPTV_MAX_LISTS; /* the playlists there is room for (kept 
 static unsigned phoneGen;
 static int whenAsked, looked; /* a phone: nothing old is fetched again before channels were looked at */
 
+/* a playlist from a file, read and kept already (iptv_from_file): waiting for the main thread */
+typedef struct {
+  char id[IPTV_LIST_ID_LEN + 1], name[IPTV_NAME_MAX], url[FILE_NAME_MAX + 8], guide[IPTV_URL_MAX + 1];
+  IptvList data;
+} FileIn;
+static FileIn *filePend[IPTV_MAX_LISTS]; /* (under pmu) */
+static struct {
+  char id[IPTV_LIST_ID_LEN + 1], url[FILE_NAME_MAX + 8];
+} fileKnown[IPTV_MAX_LISTS]; /* (under pmu) the ones there are, for the threads that read a file */
+
 static uint64_t fnv(uint64_t h, const void *p, size_t n) {
   const unsigned char *s = p;
   for (size_t i = 0; i < n; i++) {
@@ -77,6 +89,24 @@ static uint64_t fnv(uint64_t h, const void *p, size_t n) {
 /* ---- the file of playlists ---- */
 static void file_path(char *out, size_t cap) {
   snprintf(out, cap, "%s/iptv-lists.json", store_data_dir());
+}
+static int from_file(const PL *L) {
+  return !strncmp(L->url, FILE_URL, sizeof FILE_URL - 1);
+}
+static void text_path(const char *id, char *out, size_t cap) { /* the kept text of a playlist from a file */
+  snprintf(out, cap, "%s/iptv-%s.m3u", store_data_dir(), id);
+}
+/* what the other threads may know of the playlists: how many more there is room for, and the files' */
+static void publish(void) {
+  pthread_mutex_lock(&pmu);
+  phoneRoom = IPTV_MAX_LISTS - nlists;
+  memset(fileKnown, 0, sizeof fileKnown);
+  for (int i = 0; i < nlists; i++)
+    if (from_file(&lists[i])) {
+      snprintf(fileKnown[i].id, sizeof fileKnown[i].id, "%s", lists[i].id);
+      snprintf(fileKnown[i].url, sizeof fileKnown[i].url, "%.*s", (int)sizeof fileKnown[i].url - 1, lists[i].url);
+    }
+  pthread_mutex_unlock(&pmu);
 }
 static void cache_key(const PL *L, char *out, size_t cap) {
   snprintf(out, cap, "iptv:%s", L->id);
@@ -118,9 +148,7 @@ static int save_lists(void) {
   size_t len = strlen(t);
   int ok = len < LIST_FILE_LIMIT && store_write_atomic(p, t, len);
   free(t);
-  pthread_mutex_lock(&pmu);
-  phoneRoom = IPTV_MAX_LISTS - nlists;
-  pthread_mutex_unlock(&pmu);
+  publish();
   return ok;
 }
 static void init(void) {
@@ -136,7 +164,8 @@ static void init(void) {
   const cJSON *o;
   cJSON_ArrayForEach(o, a) {
     const char *id = js_str(o, "id", ""), *url = js_str(o, "url", "");
-    if (nlists >= IPTV_MAX_LISTS || strlen(id) != IPTV_LIST_ID_LEN || !iptv_url_ok(url))
+    if (nlists >= IPTV_MAX_LISTS || strlen(id) != IPTV_LIST_ID_LEN ||
+        (!iptv_url_ok(url) && strncmp(url, FILE_URL, sizeof FILE_URL - 1)))
       continue;
     PL *L = &lists[nlists++];
     memset(L, 0, sizeof *L);
@@ -153,11 +182,19 @@ static void init(void) {
     L->n = (int)js_num(o, "n", 0);
     L->nextTry = L->at ? L->at + REFRESH_S : 0;
     L->state = L->at ? IPTV_OK : IPTV_NEW;
+    if (from_file(L)) {
+      text_path(L->id, p, sizeof p);
+      FILE *f = fopen(p, "rb");
+      if (f)
+        fclose(f);
+      else { /* (Settings says so before Live TV is opened) */
+        L->state = IPTV_FILE_GONE;
+        L->n = 0;
+      }
+    }
   }
   cJSON_Delete(a);
-  pthread_mutex_lock(&pmu);
-  phoneRoom = IPTV_MAX_LISTS - nlists;
-  pthread_mutex_unlock(&pmu);
+  publish();
 }
 static PL *find(const char *id) {
   init();
@@ -483,17 +520,22 @@ static int load(PL *L) {
   if (L->loaded || L->diskTried)
     return L->loaded;
   L->diskTried = 1;
-  char key[24];
+  char key[24], p[1200];
   cache_key(L, key, sizeof key);
+  text_path(L->id, p, sizeof p);
   size_t len = 0;
-  unsigned char *t = cache_read(key, 0, &len);
+  unsigned char *t =
+      from_file(L) ? (unsigned char *)file_read_all(p, IPTV_MAX_BYTES + 1, &len) : cache_read(key, 0, &len);
   if (t && iptv_parse((const char *)t, len, L->id, &L->data) > 0) {
     L->loaded = 1;
     L->shape = shape_of(&L->data);
     rebuild_order(L);
   }
   free(t);
-  if (!L->loaded && !L->busy)
+  if (!L->loaded && from_file(L)) {
+    L->state = IPTV_FILE_GONE;
+    L->n = 0;
+  } else if (!L->loaded && !L->busy)
     L->nextTry = 0; /* (its kept copy is gone, the cache emptied: fetched again now, not 12 hours after the last time) */
   return L->loaded;
 }
@@ -875,7 +917,7 @@ static int fetching(void) {
   return 0;
 }
 static void start_fetch(PL *L) {
-  if (L->busy)
+  if (L->busy || from_file(L))
     return;
   char *id = strdup(L->id);
   if (!id)
@@ -896,7 +938,7 @@ void iptv_refresh_now(void) {
   init();
   for (int i = 0; i < nlists; i++) {
     lists[i].nextTry = 0;
-    lists[i].force = 1;
+    lists[i].force = !from_file(&lists[i]);
     lists[i].guideDue = 0;
   }
 }
@@ -912,6 +954,15 @@ static void clean_name(const char *in, char *out, size_t cap) {
   while (o && out[o - 1] == ' ')
     o--;
   out[o] = 0;
+}
+static void whole_end(char *s) { /* a name cut inside a letter: without that letter's start */
+  size_t n = strlen(s), k = n;
+  while (k && ((unsigned char)s[k - 1] & 0xc0) == 0x80)
+    k--;
+  unsigned char c = k ? (unsigned char)s[k - 1] : 0;
+  size_t want = c >= 0xf0 ? 4 : c >= 0xe0 ? 3 : c >= 0xc0 ? 2 : 1;
+  if (k && n - k + 1 < want)
+    s[k - 1] = 0;
 }
 static void new_id(char *out) {
   for (;;) {
@@ -983,7 +1034,12 @@ void iptv_remove(const char *id) {
       return;
     char key[24];
     cache_key(L, key, sizeof key);
-    cache_write(key, (const unsigned char *)"", 0); /* (its kept copy holds the addresses of the channels: emptied) */
+    if (from_file(L)) {
+      char p[1200];
+      text_path(L->id, p, sizeof p);
+      remove(p);
+    } else
+      cache_write(key, (const unsigned char *)"", 0); /* (its kept copy holds the addresses of the channels: emptied) */
     for (int k = 0; k < MAX_WAITS; k++)
       if (waits[k].used && !strcmp(waits[k].list, L->id)) {
         Wait c = waits[k];
@@ -1026,7 +1082,174 @@ int iptv_info(int i, IptvInfo *out) {
   out->refreshing = L->busy;
   out->state = L->state;
   out->truncated = L->loaded && L->data.truncated;
+  out->file = from_file(L);
   return 1;
+}
+
+int iptv_rename(const char *id, const char *name) {
+  PL *L = find(id);
+  char was[IPTV_NAME_MAX], now[IPTV_NAME_MAX];
+  if (!L || locked(L) || !name)
+    return 0;
+  clean_name(name, now, sizeof now);
+  whole_end(now);
+  if (!*now)
+    return 0;
+  memcpy(was, L->name, sizeof was);
+  memcpy(L->name, now, sizeof now);
+  if (!save_lists()) {
+    memcpy(L->name, was, sizeof was);
+    return 0;
+  }
+  gen++;
+  metaRev++;
+  return 1;
+}
+
+/* ---- a playlist from a file ---- */
+static void file_free(FileIn *f) {
+  iptv_free(&f->data);
+  free(f);
+}
+/* the playlist this file is, or is to be: the id of the one from a file of this name, else a new one. 0: no room */
+static int file_id(FileIn *f) {
+  int fresh = 0;
+  pthread_mutex_lock(&pmu);
+  for (int i = 0; i < IPTV_MAX_LISTS; i++) {
+    if (fileKnown[i].id[0] && !strcmp(fileKnown[i].url, f->url))
+      memcpy(f->id, fileKnown[i].id, sizeof f->id);
+    else if (filePend[i] && !strcmp(filePend[i]->url, f->url))
+      memcpy(f->id, filePend[i]->id, sizeof f->id);
+    if (filePend[i]) {
+      int known = 0;
+      for (int k = 0; k < IPTV_MAX_LISTS; k++)
+        known |= !strcmp(fileKnown[k].id, filePend[i]->id);
+      fresh += !known;
+    }
+  }
+  int room = f->id[0] || phoneRoom > fresh;
+  pthread_mutex_unlock(&pmu);
+  unsigned char b[IPTV_LIST_ID_LEN / 2];
+  if (room && !f->id[0]) {
+    if (!plat_random(b, sizeof b))
+      return 0;
+    for (size_t i = 0; i < sizeof b; i++)
+      snprintf(f->id + 2 * i, 3, "%02x", b[i]);
+  }
+  return room;
+}
+int iptv_from_file(const char *name, const char *file, const char *text, size_t len) {
+  if (!file || !text)
+    return IPTV_FILE_NOT_A_LIST;
+  if (iptv_is_hls(text, len))
+    return IPTV_FILE_HLS;
+  FileIn *f = calloc(1, sizeof *f);
+  if (!f)
+    return IPTV_FILE_NOT_SAVED;
+  plat_thread_background(10); /* (reading a big one takes a TV a second or more: the picture goes first) */
+  char base[FILE_NAME_MAX];
+  for (const char *p = file; *p; p++) /* (a path: its last part) */
+    if (*p == '/' || *p == '\\')
+      file = p + 1;
+  clean_name(file, base, sizeof base);
+  whole_end(base);
+  snprintf(f->url, sizeof f->url, FILE_URL "%s", base);
+  clean_name(name ? name : "", f->name, sizeof f->name);
+  whole_end(f->name);
+  if (len > IPTV_MAX_BYTES + 1)
+    len = IPTV_MAX_BYTES + 1; /* (as much as a fetched one: see start_fetch) */
+  int r = file_id(f) ? IPTV_FILE_TAKEN : IPTV_FILE_NO_ROOM;
+  int n = r == IPTV_FILE_TAKEN ? iptv_parse(text, len, f->id, &f->data) : 0;
+  if (r == IPTV_FILE_TAKEN && n <= 0)
+    r = n ? IPTV_FILE_NOT_SAVED : IPTV_FILE_NOT_A_LIST;
+  char p[1200];
+  text_path(f->id, p, sizeof p);
+  if (r == IPTV_FILE_TAKEN && !store_write_atomic(p, text, len))
+    r = IPTV_FILE_NOT_SAVED;
+  if (r != IPTV_FILE_TAKEN) {
+    file_free(f);
+    return r;
+  }
+  iptv_header_guide(text, len, f->guide, sizeof f->guide);
+  pthread_mutex_lock(&pmu);
+  int at = -1;
+  for (int i = IPTV_MAX_LISTS - 1; i >= 0; i--)
+    if (!filePend[i])
+      at = i;
+  for (int i = 0; i < IPTV_MAX_LISTS; i++)
+    if (filePend[i] && !strcmp(filePend[i]->id, f->id)) /* (sent twice) */
+      file_free(filePend[at = i]);
+  if (at >= 0)
+    filePend[at] = f;
+  pthread_mutex_unlock(&pmu);
+  if (at < 0) {
+    remove(p);
+    file_free(f);
+    return IPTV_FILE_NO_ROOM;
+  }
+  return IPTV_FILE_TAKEN;
+}
+static void file_in(FileIn *f) {
+  PL *L = find(f->id);
+  int fresh = !L;
+  if (fresh) {
+    if (nlists >= IPTV_MAX_LISTS) { /* (a link took the last place meanwhile) */
+      char p[1200];
+      text_path(f->id, p, sizeof p);
+      remove(p);
+      return;
+    }
+    L = &lists[nlists++];
+    memset(L, 0, sizeof *L);
+    memcpy(L->id, f->id, sizeof L->id);
+    snprintf(L->url, sizeof L->url, "%s", f->url);
+    if (!f->name[0]) { /* the file's name, without its end */
+      const char *base = f->url + sizeof FILE_URL - 1, *dot = strrchr(base, '.');
+      char stem[FILE_NAME_MAX];
+      snprintf(stem, sizeof stem, "%.*s", (int)(dot && dot > base ? (size_t)(dot - base) : strlen(base)), base);
+      clean_name(stem, f->name, sizeof f->name);
+      whole_end(f->name);
+    }
+    if (!f->name[0])
+      snprintf(f->name, sizeof f->name, "%s", T("Playlist"));
+  }
+  if (f->name[0])
+    memcpy(L->name, f->name, sizeof L->name);
+  if (L->loaded)
+    iptv_free(&L->data);
+  L->data = f->data;
+  memset(&f->data, 0, sizeof f->data);
+  L->loaded = L->diskTried = 1;
+  L->shape = shape_of(&L->data);
+  rebuild_order(L);
+  L->at = time(NULL);
+  L->n = L->data.n;
+  L->state = IPTV_OK;
+  if (!save_lists() && fresh) {
+    iptv_remove(L->id);
+    return;
+  }
+  if (f->guide[0] && !*js_str(L->prefs, "guide", "") && save_pref(L, "guide", cJSON_CreateString(f->guide)))
+    L->guideDue = 0; /* (fetched by the next iptv_tick) */
+  fprintf(stderr, "[iptv] a playlist file read: %d channels%s\n", L->n,
+          L->data.truncated ? " (the start of a larger one)" : "");
+  phoneGen++;
+  positionRev++;
+  metaRev++;
+  gen++;
+  flush_waits(L);
+}
+static void take_files(void) {
+  FileIn *f[IPTV_MAX_LISTS];
+  pthread_mutex_lock(&pmu);
+  memcpy(f, filePend, sizeof f);
+  memset(filePend, 0, sizeof filePend);
+  pthread_mutex_unlock(&pmu);
+  for (int i = 0; i < IPTV_MAX_LISTS; i++)
+    if (f[i]) {
+      file_in(f[i]);
+      file_free(f[i]);
+    }
 }
 
 /* ---- the phone page ---- */
@@ -1079,6 +1302,7 @@ int iptv_from_phone(const char *body) {
 void iptv_phone_ready(void) {
   init();
   httpd_set_iptv_handler(iptv_from_phone);
+  httpd_set_iptv_file_handler(iptv_from_file);
 }
 unsigned iptv_phone_generation(void) {
   return phoneGen;
@@ -1108,6 +1332,7 @@ void iptv_looked(void) {
 unsigned iptv_tick(int busy) {
   init();
   take_phone();
+  take_files();
   guide_take();
   if (saveDue > 0 && (app_idle() > 1.5f || app_now() > saveDue))
     save_lists();
@@ -1127,7 +1352,7 @@ unsigned iptv_tick(int busy) {
     }
     int liveOn = !strcmp(store_get("liveTab", "false"), "true");
     for (int i = 0; i < nlists; i++)
-      if (now >= lists[i].nextTry && (!lists[i].at || (liveOn && wanted) || lists[i].force)) {
+      if (!from_file(&lists[i]) && now >= lists[i].nextTry && (!lists[i].at || (liveOn && wanted) || lists[i].force)) {
         start_fetch(&lists[i]);
         break; /* one at a time: the text and its channels are big */
       }
