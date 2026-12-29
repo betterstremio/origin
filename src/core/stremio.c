@@ -2594,14 +2594,49 @@ cJSON *lib_new_item(const Item *it) {
   libIxGen++;
   return o;
 }
+/* the titles whose pages were opened last: what the player calls one whose details do not come */
+static struct {
+  char id[64], name[256], poster[512];
+} opened[6];
+static int openedAt;
+void sb_opened(const Item *it) {
+  if (!it->id[0] || !it->name[0])
+    return;
+  int k = 0;
+  while (k < 6 && strcmp(opened[k].id, it->id))
+    k++;
+  if (k == 6)
+    k = openedAt++ % 6;
+  copy_str(opened[k].id, sizeof opened[k].id, it->id);
+  copy_str(opened[k].name, sizeof opened[k].name, it->name);
+  copy_str(opened[k].poster, sizeof opened[k].poster, it->poster);
+}
+int sb_opened_as(const char *id, char *name, size_t ncap, char *poster, size_t pcap) {
+  const cJSON *l = lib_get(id); /* (played before) */
+  if (js_str(l, "name", "")[0]) {
+    copy_str(name, ncap, js_str(l, "name", ""));
+    copy_str(poster, pcap, js_str(l, "poster", ""));
+    return 1;
+  }
+  for (int k = 0; k < 6; k++)
+    if (*id && !strcmp(opened[k].id, id)) {
+      copy_str(name, ncap, opened[k].name);
+      copy_str(poster, pcap, opened[k].poster);
+      return 1;
+    }
+  return 0;
+}
 void lib_toggle(const Item *it) {
   cJSON *l = lib_get(it->id);
   const cJSON *rm = cJSON_GetObjectItemCaseSensitive(l, "removed");
   if (l && cJSON_IsFalse(rm)) {
     set_bool(l, "removed", 1);
+    const cJSON *st = js_obj(l, "state");
+    if (js_num(st, "timeOffset", 0) > 0 || js_str(st, "video_id", "")[0])
+      set_bool(l, "temp", 1); /* (it was played: it stays in Continue Watching, as one that was never saved does) */
     lib_save(l);
     return;
-  } /* removing leaves temp as it was */
+  }
   if (!l)
     l = lib_new_item(it);
   char added[40]; /* played before it was saved: added now, not when it was first played ("Recently added") */
@@ -2808,7 +2843,7 @@ static void on_up_meta(cJSON *m, void *ud) {
   (void)ud;
   if (upPending)
     upPending--;
-  if (m && js_arr(m, "videos"))
+  if (m)
     upGot = 1;
   if (upSync) {
     upBudget++;
@@ -2816,7 +2851,7 @@ static void on_up_meta(cJSON *m, void *ud) {
   }
   up_settle();
 }
-static void up_ask(const char *id, time_t gap) {
+static void up_ask(const char *type, const char *id, time_t gap) {
   if (!id[0])
     return;
   time_t now = time(NULL);
@@ -2840,7 +2875,7 @@ static void up_ask(const char *id, time_t gap) {
   upBudget--;
   upPending++;
   upSync = 1;
-  meta_ask("series", id, on_up_meta, NULL, 1);
+  meta_ask(type, id, on_up_meta, NULL, 1);
   upSync = 0;
 }
 static int next_episode(const cJSON *l, CwPick *pick) {
@@ -2852,7 +2887,7 @@ static int next_episode(const cJSON *l, CwPick *pick) {
   const cJSON *meta = sb_meta_cached("series", id);
   unsigned mrev = meta ? meta_rev("series", id) : 0, lv = libVer;
   if (meta && meta_age("series", id) >= META_REFRESH_S)
-    up_ask(id, UP_REFRESH_GAP);
+    up_ask("series", id, UP_REFRESH_GAP);
   time_t now = time(NULL);
   int slot = 0;
   for (int i = 0; i < 256; i++) {
@@ -2869,7 +2904,7 @@ static int next_episode(const cJSON *l, CwPick *pick) {
   }
   if (!meta) {
     sb_next_scan_forget(id);
-    up_ask(id, UP_ASK_GAP);
+    up_ask("series", id, UP_ASK_GAP);
     return 0;
   }
   UpNextPick found;
@@ -2902,13 +2937,37 @@ void lib_cw_tick(void) {
   cwDue = 0; /* (the row built again says the next one) */
   app_cw_stale();
 }
+static time_t up_asked(const char *id) { /* when it was asked for last (0: not lately) */
+  for (int i = 0; i < UP_ASKED; i++)
+    if (upAsked[i].id[0] && !strcmp(upAsked[i].id, id))
+      return upAsked[i].at;
+  return 0;
+}
+/* A title that was played while its details did not come has no name, and has no card then: it gets the name and the
+   poster of its details, which are asked for when they are not here. 1: it has one now */
+static int cw_named(cJSON *l, const cJSON **later) {
+  const cJSON *m = sb_meta_cached(js_str(l, "type", ""), js_str(l, "_id", ""));
+  const char *name = js_str(m, "name", "");
+  if (!m && (!*later || up_asked(js_str(l, "_id", "")) < up_asked(js_str(*later, "_id", ""))))
+    *later = l; /* (one in each build, in turn: there may be some that nobody knows) */
+  if (!*name)
+    return 0;
+  set_str(l, "name", name);
+  if (!js_str(l, "poster", "")[0])
+    set_str(l, "poster", js_str(m, "poster", ""));
+  libVer++; /* (saved, and without a new date: nothing was watched, and its place must not go before another device's)
+             */
+  store_touch_lazy();
+  return 1;
+}
 int lib_cw_items_k(ItemList *out, int kind) {
   const cJSON *lib = lib_arr(), *dismissed = store_node("cwDismissed");
   int base = kind & 7, noAnime = kind & LIB_CW_NO_ANIME, soon = 0;
   int upcoming = (kind & LIB_CW_UPCOMING) && strcmp(store_get("cwUpcoming", "true"), "false");
   CwPick *picks = NULL;
   int n = 0, cap = 0;
-  const cJSON *it;
+  const cJSON *nameless = NULL;
+  cJSON *it;
   cJSON_ArrayForEach(it, lib) {
     const cJSON *s = js_obj(it, "state");
     const char *ty = js_str(it, "type", "");
@@ -2918,7 +2977,7 @@ int lib_cw_items_k(ItemList *out, int kind) {
     int up = to <= 0 || (d > 0 && to > d * 0.96); /* finished: a series may still have its next episode to show */
     if (up && (strcmp(ty, "series") || !js_str(s, "video_id", "")[0]))
       continue;
-    if (!js_str(it, "name", "")[0])
+    if (!js_str(it, "name", "")[0] && !cw_named(it, &nameless))
       continue;
     double watched = tms(cJSON_GetObjectItemCaseSensitive(s, "lastWatched"));
     if (up && !(watched > (double)time(NULL) * 1000 - 60.0 * 24 * 60 * 60 * 1000))
@@ -2978,6 +3037,8 @@ int lib_cw_items_k(ItemList *out, int kind) {
   n = kept;
   if (soon)
     qsort(picks, (size_t)n, sizeof *picks, cmp_cw_airs);
+  if (nameless)
+    up_ask(js_str(nameless, "type", ""), js_str(nameless, "_id", ""), UP_ASK_GAP);
   up_settle();
   out->items = calloc(n ? n : 1, sizeof(Item));
   if (!out->items)

@@ -458,6 +458,7 @@ static void ep_hold(int s, int e) {
 static void enter(const void *pp) {
   if (pp)
     D.p = *(const DetailParams *)pp;
+  sb_opened(&D.p.it);
   D.gen++;
   if (D.meta)
     cJSON_Delete(D.meta);

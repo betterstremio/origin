@@ -1487,6 +1487,7 @@ static void rating_ahead(const Rating *r, void *ud) {
 static void enter(const void *pp) {
   if (pp)
     D.p = *(const DetailParams *)pp;
+  sb_opened(&D.p.it);
   if (!strncmp(D.p.it.id, "tt", 2)) {
     parental_get(D.p.it.id, NULL, NULL);
     rating_get(D.p.it.type, D.p.it.id, rating_ahead, NULL);
