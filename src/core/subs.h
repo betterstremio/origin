@@ -20,6 +20,9 @@ int subs_parse_body_as(const unsigned char *body, size_t len, int legacy, Cue **
 void subs_load(const char *url, void (*cb)(int status, Cue *cues, int n, void *ud), void *ud);
 /* the same, for a file that is neither UTF-8 nor UTF-16 read as legacy (see subs_parse_body_as) */
 void subs_load_as(const char *url, int legacy, void (*cb)(int status, Cue *cues, int n, void *ud), void *ud);
+/* in that callback: the whole file as UTF-8, when it is a SubStation one (its styles are not in the cues). The caller's
+   to free; NULL for any other file, and when it was taken already */
+char *subs_take_script(void);
 void subs_pump(void); /* every frame while the player is open */
 void subs_free(Cue *c, int n);
 /* languages: one canonical code per language whatever the source uses (639-2 B/T, 639-1, BCP-47) */

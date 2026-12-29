@@ -393,6 +393,9 @@ static void cue_block(Cue **cues, int *n, int *cap, double s, double e, const ch
   if (*t0 && e > s)
     cue_add(cues, n, cap, s, e, t0);
 }
+static int is_ass(const char *txt) {
+  return strstr(txt, "[Events]") || strstr(txt, "[events]") || !strncmp(txt, "[Script Info]", 13);
+}
 /* SRT and WebVTT: each line with "-->" and its two times, and the text under it */
 int subs_parse(const char *txt, Cue **out) {
   *out = NULL;
@@ -401,7 +404,7 @@ int subs_parse(const char *txt, Cue **out) {
   if (!strncmp(txt, "\xef\xbb\xbf", 3))
     txt += 3;
   char *buf = to_text((const unsigned char *)txt, strlen(txt), SUBS_CS_1252); /* "\r\n" must not read as a blank line */
-  if (strstr(buf, "[Events]") || strstr(buf, "[events]") || !strncmp(buf, "[Script Info]", 13)) {
+  if (is_ass(buf)) {
     int k = parse_ass(buf, out);
     free(buf);
     return k;
@@ -449,8 +452,9 @@ void subs_free(Cue *c, int n) {
 }
 
 /* some subtitle hosts hand out the .gz file itself (no Content-Encoding): unpacked here, 16 MB at most; then the
-   text's own encoding (UTF-16 has zero bytes, so it is decoded before anything reads it as a C string) */
-int subs_parse_body_as(const unsigned char *body, size_t len, int legacy, Cue **out) {
+   text's own encoding (UTF-16 has zero bytes, so it is decoded before anything reads it as a C string). script: a
+   SubStation file's text too, malloc'd */
+static int parse_body(const unsigned char *body, size_t len, int legacy, Cue **out, char **script) {
   *out = NULL;
   if (!body)
     return 0;
@@ -489,8 +493,14 @@ int subs_parse_body_as(const unsigned char *body, size_t len, int legacy, Cue **
   char *txt = to_text(body, len, legacy);
   free(buf);
   int k = subs_parse_any(txt, out);
-  free(txt);
+  if (script && k > 0 && is_ass(txt))
+    *script = txt;
+  else
+    free(txt);
   return k;
+}
+int subs_parse_body_as(const unsigned char *body, size_t len, int legacy, Cue **out) {
+  return parse_body(body, len, legacy, out, NULL);
 }
 int subs_parse_body(const unsigned char *body, size_t len, Cue **out) {
   return subs_parse_body_as(body, len, SUBS_CS_1252, out);
@@ -517,6 +527,7 @@ typedef struct SubJob {
   int ngot, parsed, raw, noUrl, longUrl, langCap, sourceCap;
   Uint32 elapsed;
   int os, legacy;
+  char *script;
 } SubJob; /* list: one addon's answer for a FindQ (src: which); os: the built-in OpenSubtitles list */
 static pthread_mutex_t jmu = PTHREAD_MUTEX_INITIALIZER;
 static SubJob *jdone;
@@ -546,7 +557,7 @@ static void *job_main(void *a) {
   else if (j->list)
     list_parse(j);
   else if (j->body) {
-    j->n = subs_parse_body_as(j->body, j->len, j->legacy, &j->cues);
+    j->n = parse_body(j->body, j->len, j->legacy, &j->cues, &j->script);
     free(j->body);
     j->body = NULL;
   }
@@ -562,6 +573,12 @@ static void job_start(SubJob *j) {
 }
 static void find_answer(SubJob *j);
 static void on_list(int st, const unsigned char *b, size_t n, void *ud);
+static char *cbScript; /* the file of the callback running (main thread) */
+char *subs_take_script(void) {
+  char *s = cbScript;
+  cbScript = NULL;
+  return s;
+}
 void subs_pump(void) {
   pthread_mutex_lock(&jmu);
   SubJob *l = jdone;
@@ -581,8 +598,12 @@ void subs_pump(void) {
       on_list(j->status, j->body ? j->body : (const unsigned char *)"", j->len, j->ud);
     else if (j->list)
       find_answer(j);
-    else
+    else {
+      cbScript = j->script;
       j->cb(j->status, j->cues, j->n, j->ud);
+      free(cbScript);
+      cbScript = NULL;
+    }
     free(j->body);
     free(j->url);
     free(j->plain);

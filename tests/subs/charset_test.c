@@ -1,4 +1,5 @@
 #include "core/subs.h"
+#include "core/assscript.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -12,6 +13,8 @@ static struct {
   int done, status, n;
   char text[512];
 } got;
+static char *script; /* what subs_take_script gave, when a test asks for it */
+static int take;
 static void on_cues(int status, Cue *cues, int n, void *ud) {
   (void)ud;
   got.done = 1;
@@ -20,6 +23,10 @@ static void on_cues(int status, Cue *cues, int n, void *ud) {
   got.text[0] = 0;
   if (n > 0)
     snprintf(got.text, sizeof got.text, "%s", cues[0].t);
+  if (take) {
+    script = subs_take_script();
+    assert(!subs_take_script()); /* (once) */
+  }
   subs_free(cues, n);
 }
 /* the file's bytes opened the way the player does it (subs_load / subs_load_as, then subs_pump on the main thread);
@@ -102,6 +109,31 @@ int main(void) {
     be[i + 1] = le[i];
   }
   expect("utf16be BOM with 1250 chosen", open_file(be, sizeof be, SUBS_CS_1250, 0), "ěé");
+  /* a SubStation file comes whole too, as UTF-8, for the styled renderer; no other file does */
+#define ASS(text)                                                      \
+  "[Script Info]\r\n[V4+ Styles]\r\nStyle: Sign,Arial\r\n[Events]\r\n" \
+  "Dialogue: 0,0:00:01.00,0:00:03.00,Sign,,0,0,0,,{\\pos(9,9)}" text "\r\n"
+  take = 1;
+  LOAD("ass, cp1251", ASS("\xcf\xf0\xe8"), SUBS_CS_1251, "При");
+  assert(script && strstr(script, "Style: Sign,Arial") && strstr(script, "{\\pos(9,9)}При"));
+  free(script);
+  LOAD("srt has no script", SRT("Hello"), SUBS_CS_1252, "Hello");
+  assert(!script);
+  LOAD("ass without a line", "[Script Info]\n[Events]\n", SUBS_CS_1252, "(no cue)");
+  assert(!script);
+  take = 0;
+  LOAD("ass nobody takes", ASS("Hi"), SUBS_CS_1252, "Hi");
+  assert(!subs_take_script());
+  /* styled only when the app's own font has the letters, all but a few lines of them */
+  assert(ass_line_fits("Déjà vu, Čuvaj se, Привет, Tiếng Việt … “ok” ♪ \xf0\x9f\x98\x80"));
+  assert(!ass_line_fits("Καλημέρα") && !ass_line_fits("こんにちは") && !ass_line_fits("你好") &&
+         !ass_line_fits("สวัสดี"));
+  assert(!ass_line_fits("مرحبا") && !ass_line_fits("שלום") && !ass_line_fits("안녕") &&
+         ass_line_fits("\xff\xfe broken"));
+  Cue lines[] = {
+    { 1, 2, "One" }, { 2, 3, "Two" }, { 3, 4, "Three" }, { 4, 5, "Four" }, { 5, 6, "歌" }, { 6, 7, "歌" }
+  };
+  assert(ass_script_fits(lines, 5) && !ass_script_fits(lines + 2, 4));
   /* the verdict itself */
   assert(subs_charset((const unsigned char *)"\xc9t\xe9", 3, 0) == SUBS_CS_1252);
   assert(subs_charset((const unsigned char *)"\xc9t\xe9", 3, SUBS_CS_1251) == SUBS_CS_1251);
