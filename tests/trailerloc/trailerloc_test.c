@@ -106,6 +106,11 @@ int main(void) {
   path("movie", 603, "es", "", "/movie/603/videos?language=es&include_video_language=es");
   path("movie", 603, "pt", "BR", "/movie/603/videos?language=pt&include_video_language=pt-BR,pt");
   path("tv", 1399, "pt", "PT", "/tv/1399/videos?language=pt&include_video_language=pt-PT,pt");
+  char season[160];
+  trailerloc_season_path(1399, 1, "es", "ES", season, sizeof season);
+  int right = !strcmp(season, "/tv/1399/season/1/videos?language=es&include_video_language=es-ES,es");
+  fails += !right;
+  printf("%s a season -> %s\n", right ? "ok  " : "FAIL", season);
   /* the trailers a title's own metadata lists, marked with their language (AIOMetadata) or not */
   r = "{\"trailers\":[{\"source\":\"eeeeeeeeee1\",\"type\":\"Trailer\",\"ytId\":\"eeeeeeeeee1\",\"lang\":\"en\"},"
       "{\"source\":\"bbbbbbbbbb1\",\"type\":\"Trailer\",\"name\":\"Dublado\",\"lang\":\"pt\"}],"

@@ -122,10 +122,19 @@ const cJSON *trailerloc_direct(const cJSON *meta, const char *two, const char *r
   }
   return got;
 }
-void trailerloc_videos_path(const char *kind, int id, const char *lang, const char *region, char *out, size_t cap) {
+static void videos_path(const char *what, const char *lang, const char *region, char *out, size_t cap) {
   char in[12] = "";
   if (region && *region)
     snprintf(in, sizeof in, "%s-%s,", lang, region);
-  snprintf(out, cap, "/%s/%d/videos?language=%s&include_video_language=%s%s", kind ? kind : "movie", id, lang, in,
-           lang);
+  snprintf(out, cap, "/%s/videos?language=%s&include_video_language=%s%s", what, lang, in, lang);
+}
+void trailerloc_videos_path(const char *kind, int id, const char *lang, const char *region, char *out, size_t cap) {
+  char what[40];
+  snprintf(what, sizeof what, "%s/%d", kind ? kind : "movie", id);
+  videos_path(what, lang, region, out, cap);
+}
+void trailerloc_season_path(int id, int season, const char *lang, const char *region, char *out, size_t cap) {
+  char what[40];
+  snprintf(what, sizeof what, "tv/%d/season/%d", id, season);
+  videos_path(what, lang, region, out, cap);
 }

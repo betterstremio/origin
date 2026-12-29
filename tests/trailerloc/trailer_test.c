@@ -75,17 +75,27 @@ void net_cancel(unsigned id) {}
 int tmdb_has_key(void) {
   return tmdbKey;
 }
+static int season; /* what a series' first season answers: 1 a trailer, 0 none, -1 no answer */
+static int seasonAsks;
 unsigned tmdb_request(const char *path, NetCb cb, void *ud) {
   tmdbAsks++;
+  if (strstr(path, "/tv/2/season/1/videos?")) {
+    seasonAsks++;
+    return ask(cb, ud,
+               season > 0 ? "{\"results\":[{\"site\":\"YouTube\",\"type\":\"Trailer\",\"iso_639_1\":\"pt\",\"key\":"
+                            "\"seasonseas1\"}]}"
+               : season   ? ""
+                          : "{\"results\":[]}");
+  }
   return ask(cb, ud, "{}");
 }
 TmdbTitleRef tmdb_find_result(const cJSON *find, const char *type) {
-  return (TmdbTitleRef){ "movie", 1 };
+  return type && !strcmp(type, "series") ? (TmdbTitleRef){ "tv", 2 } : (TmdbTitleRef){ "movie", 1 };
 }
 unsigned tmdb_title_videos(TmdbTitleRef title, const char *lang, const char *region, NetCb cb, void *ud) {
   return ask(
       cb, ud,
-      !strcmp(lang, "pt") && !strcmp(region, "BR")
+      title.id == 1 && !strcmp(lang, "pt") && !strcmp(region, "BR")
           ? "{\"results\":[{\"site\":\"YouTube\",\"type\":\"Trailer\",\"iso_639_1\":\"pt\",\"iso_3166_1\":\"BR\","
             "\"key\":\"tmdbtmdbtm1\"},{\"site\":\"YouTube\",\"type\":\"Teaser\",\"iso_639_1\":\"pt\",\"key\":"
             "\"tmdbtmdbtm2\"},{\"site\":\"YouTube\",\"type\":\"Trailer\",\"iso_639_1\":\"pt\",\"key\":\"tmdbtmdbtm3\"}]}"
@@ -183,6 +193,41 @@ int main(void) {
   run(1, 1);
   check("a preview tries the next one too", "http://yt/tmdbtmdbtm3");
   dead = "";
+
+  /* a series: its own list has none in the language, its first season's has */
+#define TIMES(what, n)                                            \
+  do {                                                            \
+    fails += seasonAsks != (n);                                   \
+    printf("%s %s\n", seasonAsks == (n) ? "ok  " : "FAIL", what); \
+  } while (0)
+  season = 1;
+  find("{\"type\":\"series\"}", "tt1000030");
+  run(2, 1);
+  check("a series: the trailer of its first season", "http://yt/seasonseas1");
+  season = seasonAsks = 0;
+  for (int i = 0; i < 2; i++) {
+    find("{\"type\":\"series\"}", "tt1000031");
+    run(2, 1);
+    check("none there either: IMDb's", "http://imdb/en");
+    now += 8000;
+  }
+  TIMES("that answer is kept", 1);
+  season = -1;
+  find("{\"type\":\"series\"}", "tt1000032");
+  run(2, 1);
+  check("the season does not answer: IMDb's", "http://imdb/en");
+  now += 8000;
+  season = 1;
+  tmdbAsks = 0;
+  find("{\"type\":\"series\"}", "tt1000032");
+  run(2, 1);
+  check("and it is asked again the next time", "http://yt/seasonseas1");
+  seasonAsks = tmdbAsks;
+  TIMES("it alone, not the series' number again", 1);
+  seasonAsks = 0;
+  find("{\"type\":\"movie\"}", "tt1000033");
+  run(2, 1);
+  TIMES("a film has no seasons to ask", 0);
 
   /* the addon's own video addresses */
 #define DIRECT(rest) "{\"type\":\"movie\",\"trailerStreams\":[{\"url\":\"http://a/en.mp4\",\"lang\":\"en\"}" rest "]}"

@@ -33,4 +33,7 @@ const cJSON *trailerloc_direct(const cJSON *meta, const char *two, const char *r
 /* the TMDB path that lists a title's videos in a language: kind "movie" or "tv", lang two letters. The region (or "")
    is asked for beside the language: TMDB can take a bare language for its main country's */
 void trailerloc_videos_path(const char *kind, int id, const char *lang, const char *region, char *out, size_t cap);
+/* the same for one season of a series: TMDB keeps the videos of a series and those of each season in lists of their own
+ */
+void trailerloc_season_path(int id, int season, const char *lang, const char *region, char *out, size_t cap);
 #endif

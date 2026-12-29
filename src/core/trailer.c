@@ -47,7 +47,8 @@ typedef struct {
 } Memo;
 static Memo imdbCache[MEMO_N], imdbFail[MEMO_N], ytCache[MEMO_N], ytFail[MEMO_N], ytCap[MEMO_N], cineYt[MEMO_N],
     trCache[MEMO_N],
-    locCache[MEMO_N]; /* locCache: "tt…|es" -> [{key, name}] TMDB's trailers in that language, best first */
+    locCache[MEMO_N]; /* locCache: "tt…|es" -> [{key, name}] TMDB's trailers in that language, best first;
+                         or a series' number there: its own list has none, its first season is still to be asked */
 static cJSON *memo_get(Memo *m, const char *key, double maxAge) {
   double t = now_s();
   for (int i = 0; i < MEMO_N; i++)
@@ -182,6 +183,7 @@ typedef struct Job {
   int cineTi;
   char loc[3], locRegion[3]; /* the language TMDB is asked for a trailer in ("" = none: IMDb as ever) */
   TrailerLoc locs[TRAILERLOC_MAX]; /* the trailers in that language, best first, tried in turn */
+  int locTv; /* a series' number on TMDB while its first season is still to be asked, else 0 */
   int nlocs, locAt, own; /* own: they are the ones the title's metadata marks, and not TMDB's */
   int locPhase, locOnly; /* 1 while TMDB / the video is being asked; 0 once answered or given up; locOnly: no IMDb */
   double locCapAt, locEnd; /* the one being tried, and all of them */
@@ -1049,6 +1051,17 @@ static void loc_try(Job *j) { /* those in locs, from the first */
   else
     loc_giveup(j);
 }
+static void on_loc_videos(int st, const unsigned char *body, size_t len, void *ud);
+/* what is filed under a season is only in that season's own list; 0: not asked */
+static int loc_season(Job *j, int tv) {
+  char p[160];
+  trailerloc_season_path(tv, 1, j->loc, j->locRegion, p, sizeof p);
+  j->refs++;
+  j->locReq = tmdb_request(p, on_loc_videos, j);
+  if (!j->locReq)
+    j->refs--;
+  return j->locReq != 0;
+}
 static void on_loc_videos(int st, const unsigned char *body, size_t len, void *ud) {
   (void)len;
   Job *j = ud;
@@ -1057,7 +1070,19 @@ static void on_loc_videos(int st, const unsigned char *body, size_t len, void *u
     cJSON *r = st == 200 ? net_json(body) : NULL;
     char k[40];
     j->nlocs = trailerloc_pick(js_arr(r, "results"), j->loc, j->locRegion, j->locs, TRAILERLOC_MAX);
-    if (r) {
+    int tv = j->locTv;
+    j->locTv = 0;
+    if (r && tv && !j->nlocs) {
+      loc_key(j, k, sizeof k);
+      memo_put(locCache, k,
+               cJSON_CreateNumber(tv)); /* (time may be up before the season answers: next time it alone) */
+      if (loc_season(j, tv)) {
+        net_json_free(r);
+        job_unref(j);
+        return;
+      }
+    }
+    if (r || st == 404) { /* (404: it has no first season) */
       cJSON *l = cJSON_CreateArray();
       for (int i = 0; i < j->nlocs; i++) {
         cJSON *e = cJSON_CreateObject();
@@ -1082,6 +1107,7 @@ static void on_loc_find(int st, const unsigned char *body, size_t len, void *ud)
     cJSON *r = st == 200 ? net_json(body) : NULL;
     TmdbTitleRef title = tmdb_find_result(r, j->type);
     if (title.id) {
+      j->locTv = !strcmp(title.kind, "tv") ? title.id : 0;
       j->refs++;
       j->locReq = tmdb_title_videos(title, j->loc, j->locRegion, on_loc_videos, j);
       if (!j->locReq) {
@@ -1118,6 +1144,11 @@ static void loc_tmdb(Job *j) {
   }
   loc_key(j, k, sizeof k);
   const cJSON *c = memo_get(locCache, k, 24 * 3600), *v;
+  if (cJSON_IsNumber(c)) {
+    if (!loc_season(j, c->valueint))
+      loc_giveup(j);
+    return;
+  }
   if (c) {
     cJSON_ArrayForEach(v, c)
       if (j->nlocs < TRAILERLOC_MAX) {
