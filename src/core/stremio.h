@@ -310,7 +310,7 @@ void sb_addon_prio_set(const StreamAddon *l, int n); /* n 0: the account's order
 int sb_addon_prio_keys(unsigned long long *keys, int max); /* every installation's sb_addon_instance_key, in that order */
 unsigned sb_streams_one(const char *type, const char *vid, int which, StreamPartCb part, StreamDoneCb done, void *ud);
 void sb_stream_info(const Stream *s, char *out, size_t cap);
-/* the last played stream of a title/episode. vid "*": the source last picked by hand for any episode of the series */
+/* the last played stream of a title/episode */
 unsigned sb_resume_version(void); /* bumps when a fresh addon answer updated a remembered stream */
 int sb_resume_stream(const char *id, const char *vid, Stream *out);
 void sb_remember_stream(const char *id, const char *vid, const Stream *s);

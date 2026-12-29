@@ -4661,27 +4661,14 @@ void sb_remember_stream(const char *id, const char *vid, const Stream *s) {
   cJSON *all = store_branch("streams", 0);
   if (!all)
     return;
-  char k[200], pk[200]; /* pk: a series' hand-picked source */
-  int series = strcmp(id, vid) != 0;
+  char k[200];
   snprintf(k, sizeof k, "%s_%s", id, vid);
-  snprintf(pk, sizeof pk, "%s_*", id);
-  if (series && !strcmp(k, pk))
-    return; /* (an episode id that is that record's own name, or an id too long to tell them apart) */
   cJSON_DeleteItemFromObjectCaseSensitive(all, k);
   cJSON *o = cJSON_CreateObject();
   stream_to_saved(s, o);
   cJSON_AddStringToObject(o, "acct", sb_user_id()); /* whose it is */
   cJSON_AddItemToObject(all, k, o);
-  if (series) { /* its hand-picked source is kept while other episodes play ones the app chose */
-    cJSON *pick = cJSON_DetachItemFromObjectCaseSensitive(all, pk);
-    if (s->picked) {
-      cJSON_Delete(pick);
-      pick = cJSON_Duplicate(o, 1);
-    }
-    if (pick)
-      cJSON_AddItemToObject(all, pk, pick); /* (to the end: a series being watched does not age out) */
-  }
-  while (cJSON_GetArraySize(all) > 60)
+  if (cJSON_GetArraySize(all) > 60)
     cJSON_DeleteItemFromArray(all, 0);
   store_set_node("streams", all);
 }

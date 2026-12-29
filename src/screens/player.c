@@ -8256,16 +8256,9 @@ static void choose_prepared(const char *vid, int fromStart) {
   prepare(vid, 0, 0);
   if (!live_channel()) /* (a channel just comes on) */
     set_status(T("Choosing the best stream"));
-  /* another episode of a series with a source picked by hand: that one's match first, as the next episode's is found */
-  Stream pick;
-  int (*prefer)(const Stream *) = NULL;
-  if (strcmp(P.vid, P.id) && sb_resume_stream(P.id, "*", &pick)) {
-    P.previousEpisode = pick;
-    prefer = next_release;
-  }
   bestSess++;
   bestTok = best_choose_ex(P.type, P.vid, best_runtime(P.meta), on_best_status, on_best_done,
-                           (void *)(uintptr_t)bestSess, prefer, kids_active());
+                           (void *)(uintptr_t)bestSess, NULL, kids_active());
 }
 void player_choose_best(const char *type, const char *id, const char *vid) {
   if (!kids_playable(type, id, vid))
@@ -8273,8 +8266,9 @@ void player_choose_best(const char *type, const char *id, const char *vid) {
   Stream r;
   if (sb_live_play(type, id, vid))
     best_pass_clear(); /* a channel picked again is tried again, with Channel + / - too: it often has one source */
-  else if (!kids_active() && sb_resume_stream(id, vid, &r) && r.picked && !best_skipped(&r)) {
-    app_play_auto(&r, type, id, vid, 0); /* picked by hand: that one again, however little of it was watched */
+  else if (!strcmp(id, vid) && !kids_active() && sb_resume_stream(id, vid, &r) && r.picked && !best_skipped(&r)) {
+    app_play_auto(&r, type, id, vid, 0); /* a film's source picked by hand: that one again, however little of it was
+                                            watched */
     return;
   }
   open_title(type, id, 0);

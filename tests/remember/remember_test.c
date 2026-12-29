@@ -1,5 +1,5 @@
 /* The remembered stream of a film or episode (sb_remember_stream / sb_resume_stream): a source picked by hand stays
-   marked as such, and a series keeps the one last picked (vid "*") while other episodes play what the app chose. */
+   marked as such, and is given back whatever autoplay leaves out. */
 #include "core/anime_addon.h"
 #include "core/best.h"
 #include "core/nuvio.h"
@@ -98,28 +98,13 @@ int main(void) {
 
   play("tt1", "tt1", "http://film/picked", 1);
   assert(is("tt1", "tt1", "http://film/picked", 1));
-  assert(!sb_resume_stream("tt1", "*", &s)); /* a film has no series record */
   play("tt1", "tt1", "http://film/auto", 0);
   assert(is("tt1", "tt1", "http://film/auto", 0));
 
-  play("tt2", "tt2:1:1", "http://show/auto1", 0);
-  assert(!sb_resume_stream("tt2", "*", &s)); /* the app's choice is never the series' picked source */
-  play("tt2", "tt2:1:2", "http://show/picked", 1);
-  play("tt2", "tt2:1:3", "http://show/auto3", 0);
-  assert(is("tt2", "tt2:1:2", "http://show/picked", 1));
-  assert(is("tt2", "tt2:1:3", "http://show/auto3", 0));
-  assert(is("tt2", "*", "http://show/picked", 1));
-
-  /* other titles push the old entries out; a series still being watched keeps its pick */
-  for (int i = 0; i < 100; i++) {
-    char id[16];
-    snprintf(id, sizeof id, "tt%d", 100 + i);
-    play(id, id, "http://other", 0);
-    if (i % 20 == 0)
-      play("tt2", "tt2:1:4", "http://show/auto4", 0);
-  }
-  assert(cJSON_GetArraySize(store_node("streams")) == 60);
-  assert(is("tt2", "*", "http://show/picked", 1));
+  play("tt2", "tt2:1:1", "http://show/picked", 1);
+  play("tt2", "tt2:1:2", "http://show/auto", 0);
+  assert(is("tt2", "tt2:1:1", "http://show/picked", 1));
+  assert(is("tt2", "tt2:1:2", "http://show/auto", 0));
 
   /* a P2P source picked by hand is still resumed when Stream type says never P2P: that setting is about autoplay */
   BestOrder never;
@@ -128,7 +113,6 @@ int main(void) {
   best_set_order(&never);
   play("tt3", "tt3:1:1", "p2p://0123456789012345678901234567890123456789/0", 1);
   assert(is("tt3", "tt3:1:1", "p2p://0123456789012345678901234567890123456789/0", 1));
-  assert(is("tt3", "*", "p2p://0123456789012345678901234567890123456789/0", 1));
   best_set_order(NULL);
 
   /* so is one with few seeds, which autoplay leaves out */
@@ -143,20 +127,8 @@ int main(void) {
   sb_remember_stream("tt4", "tt4", &s);
   assert(!sb_resume_stream("tt4", "tt4", &s));
 
-  play("tt2", "tt2:1:5", "http://show/picked2", 1);
-  assert(is("tt2", "*", "http://show/picked2", 1));
-
-  play("tt2", "*", "http://show/odd", 1); /* an addon's episode whose id is the series record's own name: left out */
-  assert(is("tt2", "*", "http://show/picked2", 1));
-  char longId[300], longVid[310];
-  memset(longId, 'x', sizeof longId - 1);
-  longId[sizeof longId - 1] = 0;
-  snprintf(longVid, sizeof longVid, "%s:1:1", longId);
-  play(longId, longVid, "http://show/long", 1);
-
   cJSON_DeleteItemFromArray(store_node("addons"), 0); /* the addon is removed: nothing of it is offered again */
-  assert(!sb_resume_stream("tt2", "tt2:1:5", &s));
-  assert(!sb_resume_stream("tt2", "*", &s));
+  assert(!sb_resume_stream("tt2", "tt2:1:1", &s));
   cJSON_Delete(root);
   puts("remembered streams: ok");
   return 0;
