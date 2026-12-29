@@ -120,6 +120,14 @@ static const Page *local_page(void) {
       return &LOCAL[i].p;
   return NULL;
 }
+const char *osk_alphabet(int r, int up) {
+  const Page *p = local_page();
+  return !p || r < 0 || r > 3 || (unsigned char)p->lo[1][0] < 0x80 ? NULL : up ? p->up[r] : p->lo[r];
+}
+void osk_page_name(char *out, size_t cap) {
+  const Page *p = local_page();
+  snprintf(out, cap, "%s", p ? p->tag : "");
+}
 enum { PG_LATIN, PG_LOCAL, PG_SYMBOLS };
 static const Page *page_of(int pg) {
   const Page *l = pg == PG_LOCAL ? local_page() : NULL;
