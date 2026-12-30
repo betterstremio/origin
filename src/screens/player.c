@@ -5,6 +5,7 @@
 #include "platform/tizen/alternate_audio.h"
 #include "screens/profiles.h"
 #include "core/loadwatch.h"
+#include "core/playwatch.h"
 #include "core/creditprompt.h"
 #include "core/livewin.h"
 #include "core/postcredits.h"
@@ -660,6 +661,8 @@ static struct {
   double pausedAt;
   /* P2P streams: resolved by the engine first; the file's own subtitles and chapters from the stream itself */
   int isP2p, resolving;
+  int stuck; /* loaded again after a long pause, and still nothing came: handled as an error (play_watch) */
+  int asleep; /* the player lost the paused film (1): Play loads it again (2, in play_watch) */
   int awayHeld, startBack; /* paused by leaving before its picture came; found while the app was in the back */
   double posTick;
   int mkvTracksOk, chapWant;
@@ -722,6 +725,7 @@ static struct {
   double rpUntil, toUntil;
   Mo rpA, rpG, hudA, chipA, toA;
 } GS;
+static PlayWatch playW; /* a Play after a long pause or a return (outside P: it lasts over the loads it asks for) */
 static MkvSession *mkv; /* the subtitle reader of the stream playing (outside P: P starts over per source) */
 static unsigned p2pTok;
 static void close_player(int goNext, int goSim);
@@ -765,6 +769,7 @@ int player_open(void) {
 int player_is(const char *id) {
   return P.open && !P.closing && !P.isTrailer && !strcmp(P.id, id);
 }
+static int paused(void);
 int player_away(void) {
   if (!P.open || P.closing)
     return 0;
@@ -787,6 +792,11 @@ void player_back(void) {
   if (P.awayHeld && P.open && !P.closing && !P.failed && !P.live)
     video_play();
   P.awayHeld = 0;
+  if (P.open && !P.closing && !P.failed) {
+    pw_back(&playW);
+    if (P.live && paused())
+      show_osd(1); /* (a dark picture with nothing over it looks like a player that is dead) */
+  }
 }
 #if SB_BG_AUDIO
 #if SB_PIP
@@ -852,8 +862,19 @@ int player_page_under(void) {
 int player_live(void) {
   return P.open && P.live && !P.closing && P.artA.v < 0.02f;
 }
+/* the player's state, with a paused film whose player gave an error still a paused one (P.asleep) */
+static VidState film_state(void) {
+  VidState s = video_state();
+  return P.asleep && s == VID_ERROR ? VID_PAUSED : s;
+}
 static int paused(void) {
-  return video_state() == VID_PAUSED;
+  return film_state() == VID_PAUSED;
+}
+static void film_play(void) { /* Play on a paused film */
+  if (P.asleep)
+    P.asleep = 2;
+  else
+    video_play();
 }
 int player_paused(void) {
   return P.open && !P.closing && P.live && paused();
@@ -4567,7 +4588,7 @@ int player_resting(void) {
 }
 static void toggle(void) {
   if (paused())
-    video_play();
+    film_play();
   else {
     video_pause();
     save_progress(1);
@@ -6660,7 +6681,7 @@ static void from_start(void) {
   P.lastPos = 0;
   video_seek(0);
   if (paused())
-    video_play();
+    film_play();
   show_osd(1);
 }
 static struct {
@@ -6766,7 +6787,7 @@ static void go_live(void) {
   P.seekT = livewin_edge(&P.lw);
   commit_seek();
   if (paused())
-    video_play();
+    film_play();
 }
 /* A live channel has no end: a stream that finishes, fails or stands still after it played has dropped. It is asked for
    again by itself (live_retry_wait), then the viewer is told the channel stopped. */
@@ -6962,7 +6983,7 @@ void player_key(int k, int down) {
   } /* the card stays: the controls don't come */
   if (k == K_PLAY) {
     if (paused())
-      video_play();
+      film_play();
     show_osd(1);
     return;
   }
@@ -7824,6 +7845,7 @@ static void best_drop(void) {
     toast_drop(T("Finding the next source\xe2\x80\xa6"));
 }
 static void prepare(const char *vid, double startAt, int keepSubs) {
+  pw_reset(&playW);
   best_drop(); /* (its answer would replace what is loaded now, even with another episode's stream) */
   resumeMsg[0] = 0;
   loadGen++;
@@ -8573,7 +8595,7 @@ void player_cast(int cmd, double pos) {
     video_pause();
     save_progress(1);
   } else if (cmd == 2 && paused())
-    video_play();
+    film_play();
   else if (cmd == 3 && P.live && live_tv()) {
     if (dur() > 0) {
       P.seekT = dur_from() + fmin(fmax(pos, 0), dur());
@@ -9486,6 +9508,72 @@ static void sleep_timer_tick(void) {
     build_btns();
   shown = left;
 }
+/* where the film is loaded again: the place asked for and not reached (by a jump, by this load), else the last one
+   reached */
+static double film_place(void) {
+  return P.loadAt > 0                       ? P.loadAt
+         : video_live() && video_settling() ? video_time()
+         : P.lastPos > 0                    ? P.lastPos
+                                            : P.startAt;
+}
+/* Play after a long pause, or after the app was away (core/playwatch.h): 1 when the film was asked for again */
+static int play_watch(void) {
+  if (P.asleep == 2) {
+    PlayWatch keep = playW;
+    double from = film_place();
+    fprintf(stderr, "[player] Play on a film the player had lost: loaded again at %.1f s\n", from);
+    video_renew(1);
+    P.asleep = 0; /* (not a paused film any more: it is to play) */
+    play_again(from);
+    playW = keep;
+    pw_wake(&playW);
+    return 1;
+  }
+  VidState vs = film_state();
+  int failed = vs == VID_ERROR && (P.pictured || playW.tries);
+  int waiting = vs != VID_PLAYING && vs != VID_PAUSED ? 1 : video_settling();
+  double at = video_reported_time();
+  PwSeen s = { .off = !P.started || P.failed || P.isTrailer || live_channel() || partyapp_active() || vs == VID_ENDED ||
+                      (vs == VID_ERROR && !failed),
+               .failed = failed,
+               /* (a P2P stream waits for its peers as long as it takes, and says so) */
+               .hold = P.dts.deferUntil > 0 || P.dts.conv == 1 || P.r81.holding || (P.isP2p && waiting && !failed),
+               .paused = paused() || video_pause_intent(),
+               .waiting = waiting,
+               .place = at >= 0 ? at : video_time(),
+               .buffered = video_buffered_end(),
+               .pictures = video_pictures() };
+  double still = playW.still, wait = playW.all;
+  PwWhat w = pw_tick(&playW, now_(), &s);
+  if (w == PW_OK)
+    return 0;
+  if (w == PW_ASLEEP) {
+    P.asleep = 1;
+    fprintf(stderr, "[player] the player lost the paused film (%s): loaded again on Play\n",
+            log_player_message(video_error()));
+    return 0;
+  }
+  fprintf(stderr,
+          "[player] Play after a pause: the film stands at %.1f s (still %.0f s, waiting %.0f s, state %d): %s\n",
+          s.place, still, wait, (int)vs, w == PW_AGAIN ? "loaded again" : "given up");
+  if (w == PW_GIVE_UP) {
+    P.stuck = 1;
+    return 0;
+  }
+  PlayWatch keep = playW;
+  video_renew(keep.tries);
+  play_again(film_place());
+  playW = keep;
+  return 1;
+}
+/* the screensaver over a paused film ended: what the film is doing is said again (see player_back) */
+static void saver_gone_tick(void) {
+  static int was;
+  int on = saver_on();
+  if (was && !on && P.live && !P.closing && paused() && P.mode != 2)
+    show_osd(1);
+  was = on;
+}
 void player_tick(float dt) {
 #if SB_PIP
   player_pip_tick();
@@ -9537,6 +9625,7 @@ void player_tick(float dt) {
     return;
   conv_watch(); /* (a reload the pump just sent restarts the converted stream's wait for a picture) */
   sync_tick();
+  saver_gone_tick();
   css();
   if (P.failed && !P.closing && P.autoNextAt && now_() >= P.autoNextAt) {
     try_next(); /* an auto-picked stream that failed: the next one, nobody pressing OK */
@@ -9608,7 +9697,7 @@ void player_tick(float dt) {
   if (P.started && now_() - P.posTick >= 1.0) {
     P.posTick = now_();
     double t = video_time(), b = video_buffered_end();
-    if (video_live() && !video_settling() && t >= 0)
+    if (video_live() && !video_settling() && t >= 0 && (t > 0 || video_state() != VID_ERROR))
       P.lastPos = t;
     if (mkv)
       mkv_set_pos(mkv, t, b > t ? b - t : -1);
@@ -9698,6 +9787,9 @@ void player_tick(float dt) {
     foc_update();
     return;
   }
+  if (play_watch())
+    return;
+  vs = film_state();
   if (vs == VID_ERROR && P.dts.nativeOrd)
     P.dts.nativeOrd = 0; /* the original stream failed: its error is handled as any stream's, below */
   if (vs == VID_ERROR && !P.failed && P.started && P.isP2p && !P.p2pRetried &&
@@ -9724,10 +9816,10 @@ void player_tick(float dt) {
     P.nlGaveUp = 0;
   }
 #endif
-  if ((vs == VID_ERROR || P.r81.release) && !P.failed && P.started) {
+  if ((vs == VID_ERROR || P.r81.release || P.stuck) && !P.failed && P.started) {
     if (P.alt[0] && !P.altTried) {
       P.altTried = 1;
-      P.r81.release = 0;
+      P.r81.release = P.stuck = 0;
       fprintf(stderr, "[player] error, the fallback URL\n");
       /* the place asked and not yet reached, else the last one reached */
       double at = P.loadAt > 0 ? P.loadAt : P.lastPos;
@@ -12648,7 +12740,7 @@ static int play_hold_key(int down, int play) {
       if (!playKey)
         toggle();
       else if (paused())
-        video_play(); /* (Play on a playing film: only the controls) */
+        film_play(); /* (Play on a playing film: only the controls) */
       if (P.mode != 4)
         show_osd(1);
     }

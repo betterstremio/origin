@@ -7,4 +7,5 @@
 void nowplaying_init(void); /* once, after the window: the audio session and the command handlers */
 /* every frame, on the app thread: the queued commands run, and the state is told when it changed */
 void nowplaying_tick(int away);
+void video_sound_again(void); /* video_apple.c: the film's sound output made again (nowplaying_apple.m asks) */
 #endif

@@ -70,7 +70,7 @@ public final class SbPlayer {
     static ViewGroup box;
 
     // the snapshot (guarded by SbPlayer.class)
-    static final double[] snap = new double[14];
+    static final double[] snap = new double[15];
     static int flags;                 // 1 tracks changed, 2 error changed, 4 HDR changed
     static String err = "", hdr = "", audioList = "", textList = "";
     // on the main thread
@@ -367,7 +367,7 @@ public final class SbPlayer {
         p.addListener(new Player.Listener() {
             @Override public void onPlaybackStateChanged(int s) {
                 if (s == Player.STATE_READY || s == Player.STATE_ENDED) checkStart();
-                if (s == Player.STATE_READY) { everReady = true; seeking = false; }
+                if (s == Player.STATE_READY) { everReady = true; seeking = woken = false; }
                 if (player != null) xlog("state " + stateName(s) + " pos=" + sec(player.getCurrentPosition()));
                 keepAwake(); refresh(); }
             @Override public void onTimelineChanged(@NonNull Timeline t, int reason) { checkStart(); }
@@ -380,7 +380,7 @@ public final class SbPlayer {
             @Override public void onIsPlayingChanged(boolean playing) { keepAwake(); refresh(); }
             @Override public void onRenderedFirstFrame() { firstFrame = true; clip.setVisibility(View.VISIBLE); refresh(); }
             @Override public void onVideoSizeChanged(@NonNull VideoSize v) { vw = v.width; vh = v.height; place(); refresh(); }
-            @Override public void onTracksChanged(@NonNull Tracks t) { tracksChanged(t); }
+            @Override public void onTracksChanged(@NonNull Tracks t) { if (!resting) tracksChanged(t); }
             @Override public void onPlayerError(@NonNull PlaybackException e) {
                 // the sound alone can't be played (a codec this device lacks): the picture goes on without it, as the TV's own
                 // player does; the app sees "audio unsupported" and offers what it can (another track, another stream)
@@ -511,7 +511,7 @@ public final class SbPlayer {
     // ---- commands from C ----
     public static void load(String url, double startSec, int id) {
         ui.post(() -> {
-            loadId = id; startRejected = false;
+            loadId = id; startRejected = false; resting = woken = false;
             stallEnd("ended by a new load"); wPos = -1; loadAt = SystemClock.uptimeMillis();   // (a stall or a transfer of the last load is not this one's)
             audioIn = null; keepMs = -1;   // (a switch not yet kept is kept only by the film that made it)
             loadBytes = new java.util.concurrent.atomic.AtomicLong(); wBytes = 0; wFrames = frames.get();
@@ -545,13 +545,33 @@ public final class SbPlayer {
             refresh();
         });
     }
-    public static void unload() { ui.post(() -> { seekWd.end(); if (volAnim != null) { volAnim.cancel(); volAnim = null; } if (player != null) { player.stop(); player.clearMediaItems(); } clip.setVisibility(View.INVISIBLE); subs.setCues(new ArrayList<>()); keepOn(false); everReady = firstFrame = false; ui.removeCallbacks(restoreLater); ui.postDelayed(restoreLater, 3000); refresh(); }); }
+    public static void unload() { ui.post(() -> { seekWd.end(); resting = woken = false; if (volAnim != null) { volAnim.cancel(); volAnim = null; } if (player != null) { player.stop(); player.clearMediaItems(); } clip.setVisibility(View.INVISIBLE); subs.setCues(new ArrayList<>()); keepOn(false); everReady = firstFrame = false; ui.removeCallbacks(restoreLater); ui.postDelayed(restoreLater, 3000); refresh(); }); }
     static volatile float rate = 1;   // the app sets 1 when a film opens or closes
     public static void setRate(final float r) { rate = r; ui.post(() -> { if (player != null) player.setPlaybackParameters(new androidx.media3.common.PlaybackParameters(r)); }); }
-    public static void play() { ui.post(() -> { if (player != null) player.play(); }); }
+    public static void play() { ui.post(() -> { if (player != null) { wake(); player.play(); } }); }
+    // a TV's film behind Home, another app or the TV's own screensaver: its decoders go back to the TV, which has few and may
+    // take them anyway (then the film came back black, or as an error). The place and the tracks stay: back in front it is
+    // prepared again there, still paused.
+    // Not a preview, nor what can't be read from its place again (a live channel, a stream converted as it comes)
+    static boolean resting, woken;   // woken: prepared again and not ready yet (the app goes on seeing a paused film)
+    static void rest() {
+        ExoPlayer p = player;
+        if (p == null || playerPreview || resting || hasError || !firstFrame) return;
+        p.pause();
+        if (p.getPlaybackState() != Player.STATE_READY || !p.isCurrentMediaItemSeekable() || p.isCurrentMediaItemLive()) return;
+        resting = true; seekWd.end();
+        xlog("left behind at " + sec(p.getCurrentPosition()) + ": the decoders go back to the TV");
+        p.stop(); refresh();
+    }
+    static void wake() {
+        if (!resting) return;
+        resting = false;
+        if (player != null && !hasError) { xlog("in front again: the decoders are asked for"); woken = true; player.prepare(); refresh(); }
+    }
     public static void pause() { ui.post(() -> { if (player != null) player.pause(); }); }
     public static void seek(double sec, boolean userInitiated) { ui.post(() -> { if (player != null) {
         if (userInitiated) startMs = 0;
+        wake();
         seekWd.end(); stallEnd("ended by a seek");   // (the seek's own wait is watched from here)
         int seq = seekWd.begin((long) (sec * 1000), userInitiated && !playerPreview);
         xlog("seek#" + seq + " to " + sec(seekWd.targetMs) + " from " + where(player) + " " + mem());
@@ -628,8 +648,8 @@ public final class SbPlayer {
         if (player != null) {
             int s = player.getPlaybackState(); media = s != Player.STATE_IDLE;
             if (hasError) st = 6;
-            else if (s == Player.STATE_IDLE) st = 0;
-            else if (s == Player.STATE_BUFFERING) st = everReady ? 4 : 1;
+            else if (s == Player.STATE_IDLE) st = resting ? 3 : 0;
+            else if (s == Player.STATE_BUFFERING) st = !everReady ? 1 : woken && !player.getPlayWhenReady() ? 3 : 4;
             else if (s == Player.STATE_READY) st = player.getPlayWhenReady() ? 2 : 3;
             else if (s == Player.STATE_ENDED) st = 5;
             t = Math.max(0, player.getCurrentPosition() / 1000.0);
@@ -645,7 +665,7 @@ public final class SbPlayer {
         }
         synchronized (SbPlayer.class) {
             snap[0] = st; snap[1] = t; snap[2] = dur; snap[3] = buf; snap[4] = vw; snap[5] = vh; snap[6] = fps;
-            snap[7] = firstFrame ? 1 : 0; snap[8] = media ? 1 : 0; snap[9] = seeking ? 1 : 0; snap[10] = audioBad; snap[11] = audioCur; snap[12] = loadId; snap[13] = startRejected ? 1 : 0;
+            snap[7] = firstFrame ? 1 : 0; snap[8] = media ? 1 : 0; snap[9] = seeking ? 1 : 0; snap[10] = audioBad; snap[11] = audioCur; snap[12] = loadId; snap[13] = startRejected ? 1 : 0; snap[14] = frames.get();
         }
         if (media && !ticking) { ticking = true; ui.postDelayed(tick, 50); }
     }

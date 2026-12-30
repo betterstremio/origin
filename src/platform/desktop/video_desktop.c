@@ -2,7 +2,9 @@
    screens can be worked on. For testing: a URL with "fail" in it errors 1.2 s after loading; SB_VID_SIZE=1920x1080
    sets the picture's size (1920x800 otherwise), SB_VID_DUR its length in seconds, SB_VID_START where the first load
    starts, SB_VID_SUBS=1 adds two subtitle tracks in the file. SB_VID_LIVE=900: a live stream whose last 900 seconds
-   can be watched. */
+   can be watched. SB_VID_STUCK=2: after a pause the picture stands still for ever, and so does the first of the loads
+   that follow; the second one plays (1: the first one does). SB_VID_LOST=5: the player gives an error once the film has
+   been paused for 5 s. */
 #include "core/video.h"
 #include "core/logurl.h"
 #include <SDL2/SDL.h>
@@ -16,6 +18,8 @@ static double liveLen, liveT0; /* SB_VID_LIVE, and when the load was asked for *
 static char url[4096];
 static int cur = 0;
 static int fails;
+static int stuck, stuckLoads; /* SB_VID_STUCK */
+static double pausedSince;
 static int vw = 1920, vh = 800;
 int video_init(const char *appId) {
   (void)appId;
@@ -39,6 +43,8 @@ void video_load(const char *u) {
   pos = 0;
   live = 0;
   fails = strstr(u, "fail") != NULL;
+  if (stuck && --stuckLoads <= 0)
+    stuck = 0;
   char logHost[160];
   fprintf(stderr, "[video] load %s\n", log_url(u, logHost, sizeof logHost));
 }
@@ -57,6 +63,10 @@ void video_unload(void) {
 void video_play(void) {
   if (st == VID_PAUSED) {
     st = VID_PLAYING;
+    if (getenv("SB_VID_STUCK") && !stuckLoads) {
+      stuck = 1;
+      stuckLoads = atoi(getenv("SB_VID_STUCK"));
+    }
     t0 = SDL_GetTicks() / 1000.0 - pos;
   }
 }
@@ -76,6 +86,7 @@ void video_set_volume(int pct, int easeMs) {
 }
 void video_pause(void) {
   if (st == VID_PLAYING) {
+    pausedSince = SDL_GetTicks() / 1000.0;
     st = VID_PAUSED;
     pausedAt = pos;
   }
@@ -219,6 +230,14 @@ void video_pump(void) {
     dur = 5000 + now - liveT0;
   if (st == VID_LOADING && fails && now >= t0) {
     st = VID_ERROR;
+    return;
+  }
+  if (st == VID_PAUSED && getenv("SB_VID_LOST") && now - pausedSince > atof(getenv("SB_VID_LOST"))) {
+    st = VID_ERROR;
+    return;
+  }
+  if (stuck) {
+    t0 = now - pos;
     return;
   }
   if (st == VID_LOADING && now >= t0) {

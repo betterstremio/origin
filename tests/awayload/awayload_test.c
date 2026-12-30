@@ -2,6 +2,7 @@
    stream found meanwhile starts on the return. The player here is a TV's: paused, it never shows its first picture. */
 #include "core/video.h"
 #include "core/loadwatch.h"
+#include "core/playwatch.h"
 #include <assert.h>
 #include <stdio.h>
 
@@ -18,7 +19,8 @@ static double now_(void) {
   return clk;
 }
 static VidState st;
-static int away, loads, saves;
+static int away, loads, saves, osd;
+static PlayWatch playW;
 VidState video_state(void) {
   return st;
 }
@@ -32,6 +34,13 @@ void video_pause(void) {
 static void save_progress(int push) {
   (void)push;
   saves++;
+}
+static int paused(void) {
+  return st == VID_PAUSED;
+}
+static void show_osd(int keepFocus) {
+  (void)keepFocus;
+  osd++;
 }
 __attribute__((unused)) static int app_away(void) {
   return away;
@@ -63,9 +72,10 @@ int main(void) {
   tick();
   assert(P.live);
 
-  assert(player_away() && st == VID_PAUSED); /* up: paused until Play */
+  assert(player_away() && st == VID_PAUSED); /* up: paused until Play, with its controls, and that Play is watched */
+  osd = 0;
   player_back();
-  assert(st == VID_PAUSED);
+  assert(st == VID_PAUSED && osd == 1 && playW.due && playW.paused);
 
   open_film(); /* paused by the viewer: left alone */
   P.live = 1;
