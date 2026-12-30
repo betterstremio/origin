@@ -540,6 +540,7 @@ static struct {
   double volUntil;
   Mo volA;
   int extTry, embKnown, embMayGrow, embWaitOver;
+  int subForLang; /* the subtitle on is the app's choice by language (sub_unheard_only) */
   double extRetryAt, embWaitAt;
   /* the stream as its addon gave it (headers, group, file facts); the subtitles addons installed for this video, the
      language chosen in their tab */
@@ -2236,15 +2237,52 @@ static void forced_follow(void) {
   fprintf(stderr, "[subs] forced: the sound is %s now\n", audio);
   refresh_tray(4);
 }
+/* "Sound in your subtitle language" set to the forced ones: whoever hears the language needs no full subtitles in it */
+static int sub_unheard_only(void) {
+  return !strcmp(store_get("subsHeard", "all"), "forced");
+}
+static int sub_heard(const char *want) { /* the sound is in the language wanted for subtitles */
+  char audio[32];
+  audio_lang_now(audio, sizeof audio);
+  for (const char *w = *audio ? want : NULL; w; w = w == want ? subs_lang_fallback(want) : NULL)
+    if (lang_match(audio, w))
+      return 1;
+  return 0;
+}
+/* the sound is in that language now: the full subtitle the app put on goes (not one the viewer chose, now or for the
+   series) */
+static void heard_follow(void) {
+  const char *want = want_sub();
+  if (!P.subForLang || (P.subMode != SUB_AUTO_PICKED && P.subMode != SUB_INTERIM) || !*want || !sub_unheard_only() ||
+      !sub_heard(want))
+    return;
+  P.subForLang = 0;
+  subs_clear();
+  P.subMode = SUB_SEARCH;
+  fprintf(stderr, "[subs] the sound is in the subtitles' language now: only forced ones\n");
+  refresh_tray(4);
+}
 static void auto_sub(void) {
   if (!P.subAutoReady || P.subMode == SUB_MANUAL || P.subMode == SUB_AUTO_PICKED || P.isTrailer)
     return;
   if (tm_auto_sub())
     return;
   const char *want = want_sub();
+  P.subForLang = 0;
   if (!*want) {
     auto_forced_sub();
     return;
+  }
+  if (sub_unheard_only()) {
+    char audio[32];
+    audio_lang_now(audio, sizeof audio);
+    if (sub_heard(want)) {
+      auto_forced_sub();
+      return;
+    }
+    if (!*audio && wait_for_embedded_sub(0)) /* (the sound's language comes with the file's tracks) */
+      return;
+    P.subForLang = 1;
   }
   /* "Subtitles in the file first": the file's own track in the language wins over any add-on */
   int fileFirst = !strcmp(store_get("subsFileFirst", "false"), "true");
@@ -2916,6 +2954,7 @@ typedef struct {
 
 static void sound_changed(void) {
   forced_follow();
+  heard_follow();
   if (P.subMode == SUB_SEARCH)
     auto_sub(); /* (Forced subtitles: the sound's language is known now) */
 }

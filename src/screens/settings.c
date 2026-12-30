@@ -122,6 +122,7 @@ static const Opt OO[] = { { "true", "On" }, { "false", "Off" } };
 static int motion_reduced(void) { /* Appearance > Reduce motion (unset: the system's own setting) */
   return app_motion_reduced();
 }
+static const Opt HEARDO[] = { { "all", "All subtitles" }, { "forced", "Only the forced ones" } };
 static const Opt SHOWO[] = { { "all", "All" }, { "mine", "My languages" } };
 static const Opt ONLYO[] = { { "all", "Off" } }; /* Sources in these languages only: off, or the languages ticked */
 /* a desktop (#44): how far the player reads ahead, and the interface's size */
@@ -515,7 +516,7 @@ static Setting prefBase[PB_N], prefS[PB_N], autoBase[AB_N], autoS[AB_N];
 /* one array per line: a change to one array's size touches only its own line, so pull requests that each add a row to a
    different category do not conflict here */
 static Setting playBase[22], playS[23]; /* (and the Trailer row) */
-static Setting subsS[16];
+static Setting subsS[17];
 static Setting audS[5];
 static Setting
     lookS[13]; /* (7 everywhere, a TV's Title page, Cards grow, Screensaver, Text size, Screen fit, launcher row: 13) */
@@ -2128,7 +2129,9 @@ static void build(void) {
   set_s(&subsS[13], "subsForced", "Forced subtitles",
         "When no other subtitle is chosen, the file\xe2\x80\x99s forced track in the language you hear", OO, 2, "true");
   set_s(&subsS[14], "subsFont", "Subtitle font", "", SUBFONT, 2, "onest");
-  int nsubs = 15;
+  set_s(&subsS[15], "subsHeard", "Sound in your subtitle language",
+        "What comes on by itself when you already hear that language", HEARDO, 2, "all");
+  int nsubs = 16;
 #if SB_WEBOS
   set_s(&subsS[nsubs++], "subsHdrOpacity", "HDR subtitle opacity", "",
         HDRSUBOP, sizeof HDRSUBOP / sizeof *HDRSUBOP, "sdr");
