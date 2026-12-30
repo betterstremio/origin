@@ -127,6 +127,15 @@ int main(void) {
   sb_remember_stream("tt4", "tt4", &s);
   assert(!sb_resume_stream("tt4", "tt4", &s));
 
+  /* the source chosen for a series is the viewer's, also when a later episode went on with it by itself */
+  s.picked = 0;
+  snprintf(s.url, sizeof s.url, "%s", "p2p://0123456789012345678901234567890123456789/2");
+  snprintf(s.addon, sizeof s.addon, "%s", "Addon");
+  snprintf(s.title, sizeof s.title, "%s", "Show 1080p \xf0\x9f\x91\xa4 3");
+  s.p2p = 1;
+  sb_remember_stream("tt5", SB_SERIES_SOURCE, &s);
+  assert(is("tt5", SB_SERIES_SOURCE, "p2p://0123456789012345678901234567890123456789/2", 1));
+
   cJSON_DeleteItemFromArray(store_node("addons"), 0); /* the addon is removed: nothing of it is offered again */
   assert(!sb_resume_stream("tt2", "tt2:1:1", &s));
   cJSON_Delete(root);

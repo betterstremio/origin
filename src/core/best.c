@@ -2617,7 +2617,7 @@ static void decide(int force) {
     memset(&r, 0, sizeof r);
     b = &F.preferredStream;
     snprintf(r.sum, sizeof r.sum, "%s", b->addon);
-    fprintf(stderr, "[best] next episode: same %s\n", F.preferred == 2 ? "season pack" : "release");
+    fprintf(stderr, "[best] next episode: same %s\n", F.preferred > 1 ? "source" : "release");
   } else if (F.first) {
     int at = 0;
     b = best_first_ready(&F.fs, F.done || force || el >= 12, &at);

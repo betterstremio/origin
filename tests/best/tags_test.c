@@ -1,6 +1,7 @@
 /* What a list row shows of a stream (best_stream_tags): the tags, the size, the seeds, the languages and the tidied
    release name, read from the three kinds of text addons send. tests/best/tags.sh builds and runs it. */
 #include "core/best.h"
+#include "core/relname.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -167,6 +168,43 @@ int main(void) {
   eq("size 4K", best_res_of("Player 3840x2160"), "4K");
   eq("size named with p first", best_res_of("Film 720p 1920x1080"), "720p");
   eq("no size", best_res_of("Film x264 5x20 S01x02 maxx1080"), "");
+  /* two episodes of one release have the same name (core/relname.h); another release, or no more than the show, has not
+   */
+  static const struct {
+    const char *a, *b;
+    int same;
+  } R[] = {
+    { "Show.S01E01.1080p.WEB.H264-GRP.mkv", "Show.S01E02.1080p.WEB.H264-GRP.mkv", 1 },
+    { "Show.S01E01.Pilot.1080p.WEB.H264-GRP.mkv", "Show.S01E02.The.Web.We.Weave.1080p.WEB.H264-GRP.mkv", 0 },
+    { "Show.S01E01.Pilot.1080p.WEB.H264-GRP.mkv", "Show.S01E02.Second.Day.1080p.WEB.H264-GRP.mkv", 1 },
+    { "Show.S01E01.Pilot.1080p.WEB.H264-GRP.mkv", "Show.S01E02.Second.Day.720p.WEB.H264-GRP.mkv", 0 },
+    { "Show.S01E01.Pilot.1080p.WEB.H264-GRP.mkv", "Show.S01E02.Second.Day.1080p.WEB.H264-ABC.mkv", 0 },
+    { "Show.S01E01.Pilot.REPACK.1080p.WEB.H264-GRP", "Show.S01E02.1080p.WEB.H264-GRP", 1 },
+    { "Show S01E01 Pilot [1080p] [GRP]", "Show S01E02 Two [1080p] [GRP]", 1 },
+    { "Show - 1x01 - Pilot 720p HDTV.avi", "Show - 1x02 - Two 720p HDTV.avi", 1 },
+    { "Show.1920x1080.S01E01.WEB", "Show.1920x1080.S01E02.WEB", 1 },
+    { "Show S1E1 1080p", "Show S1E12 1080p", 1 },
+    { "Show.S01.E01.1080p", "Show.S01.E02.1080p", 1 },
+    { "Show.S01E01.1080p", "Show.S02E01.1080p", 0 },
+    { "[Judas] Show - S01E05.mkv", "[Judas] Show - S01E06.mkv", 1 },
+    { "[Judas] Show - S01E05.mkv", "[Other] Show - S01E06.mkv", 0 },
+    { "[Judas] Show - S01E05 [1A2B3C4D].mkv", "[Judas] Show - S01E06 [99ABCDEF].mkv", 1 },
+    { "[Group] Show - 07v2 [1080p][1A2B3C4D].mkv", "[Group] Show - 08 [1080p][5E6F7A8B].mkv", 1 },
+    { "Show S01E05.mkv", "Show S01E06.mkv", 0 },
+    { "Show.S01E01.Pilot-GRP", "Show.S01E02.Pilot-GRP", 1 },
+    { "Movie.2020.1080p", "Movie.2020.1080p", 0 },
+    { "S01E01.1080p", "S01E02.1080p", 0 },
+    { "", "", 0 },
+  };
+  for (size_t i = 0; i < sizeof R / sizeof *R; i++) {
+    char a[512], b[512];
+    release_name(R[i].a, a);
+    release_name(R[i].b, b);
+    if ((*a && !strcasecmp(a, b)) != R[i].same) {
+      printf("FAIL release: %s (%s) and %s (%s)\n", R[i].a, a, R[i].b, b);
+      fails++;
+    }
+  }
   /* the number of the picture before a word that tells of the disc or of the scan */
   static const char *const RES[][2] = {
     { "Mad.Max.Fury.Road.2015.1080p.UHD.BluRay.DDP7.1.HDR.x265-NCmt", "1080p" },
