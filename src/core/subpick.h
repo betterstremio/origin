@@ -18,11 +18,16 @@ static inline int native_text_match(const VidTrack *file, const VidTrack *backen
 }
 
 /* What a track is, when only its name says so (many files leave the flags out): one of these words in it */
-static inline int track_named(const char *name, const char *const *words) {
+static inline int track_named_at(const char *p, const char *const *words) {
   for (; *words; words++)
-    for (const char *p = name; *p; p++)
-      if (!strncasecmp(p, *words, strlen(*words)) && (p == name || !isalpha((unsigned char)p[-1])))
-        return 1;
+    if (!strncasecmp(p, *words, strlen(*words)))
+      return 1;
+  return 0;
+}
+static inline int track_named(const char *name, const char *const *words) {
+  for (const char *p = name; *p; p++)
+    if ((p == name || !isalpha((unsigned char)p[-1])) && track_named_at(p, words))
+      return 1;
   return 0;
 }
 /* people talking about the film, over it (a commentary, a description of the picture): never what one wants to hear or
@@ -33,11 +38,32 @@ static inline int track_is_comment(const char *name) {
                                        "description", "dvs",         NULL };
   return track_named(name, words);
 }
-/* only some of the lines: the forced ones, or the signs and songs of a dubbed film */
+/* "forced" in its name, but not "Non-Forced" ("NO Forced" is a Norwegian one) */
+static inline int track_named_forced(const char *name) {
+  static const char *const words[] = { "forced", "forzad", "forc\xc3\xa9", NULL }, *const nots[] = { "non", "not",
+                                                                                                     NULL };
+  for (const char *p = name; *p; p++) {
+    if ((p != name && isalpha((unsigned char)p[-1])) || !track_named_at(p, words))
+      continue;
+    const char *end = p;
+    while (end > name && !isalnum((unsigned char)end[-1]))
+      end--;
+    const char *w = end;
+    while (w > name && isalpha((unsigned char)w[-1]))
+      w--;
+    if (end - w == 3 && track_named_at(w, nots))
+      continue;
+    if (end - w == 2 && !strncasecmp(w, "no", 2) && !strncasecmp(p, "forzad", 6))
+      continue;
+    return 1;
+  }
+  return 0;
+}
+/* only some of the lines: the forced ones ("Forced (Foreign Dialogue)" too), or the signs and songs of a dubbed film */
 static inline int track_is_forced(const VidTrack *t) {
-  static const char *const words[] = { "forced", "forzad", "forc\xc3\xa9", "signs", "songs", "s&s", NULL };
+  static const char *const words[] = { "signs", "songs", "s&s", NULL };
   static const char *const all[] = { "full", "dialog", NULL }; /* ("Full + Signs") */
-  return t->forced || (track_named(t->name, words) && !track_named(t->name, all));
+  return t->forced || track_named_forced(t->name) || (track_named(t->name, words) && !track_named(t->name, all));
 }
 static inline int track_is_partial(const VidTrack *t) {
   return track_is_forced(t) || track_is_comment(t->name);

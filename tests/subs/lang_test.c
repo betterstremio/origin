@@ -73,6 +73,28 @@ int main(void) {
   assert(find_embedded_sub(named, 2, "eng") == named); /* (the only ones there are) */
   assert(find_embedded_sub(named, 5, "spa") == named + 4);
   assert(find_forced_sub(named, 5, "spa") == named + 3 && find_forced_sub(named, 5, "eng") == named);
+  /* "Forced" is forced whatever else the name says of its lines; "Non-Forced" is not */
+  VidTrack foreign[] = { { .lang = "eng", .name = "Forced (Foreign Dialogue)" }, { .lang = "eng", .name = "English" } };
+  assert(find_embedded_sub(foreign, 2, "eng") == foreign + 1 && find_forced_sub(foreign, 2, "eng") == foreign);
+  static const char *const whole[] = {
+    "English Non-Forced", "English (non forced)", "Not Forced",           "Unforced",
+    "Nonforced",          "No forzados",          "VF non forc\xc3\xa9s", "Full + Signs"
+  };
+  for (size_t i = 0; i < sizeof whole / sizeof *whole; i++) {
+    VidTrack t = { .lang = "eng", .name = "" };
+    strcpy(t.name, whole[i]);
+    assert(!track_is_forced(&t) && !find_forced_sub(&t, 1, "eng"));
+    t.forced = 1; /* (the file's own flag is believed) */
+    assert(track_is_forced(&t));
+  }
+  static const char *const part[] = { "Forced",       "English-Forced", "NO Forced",          "Forzados",
+                                      "Canon Forced", "Full (Forced)",  "Signs (Non-Forced)", "Non-English Forced",
+                                      "S&S" };
+  for (size_t i = 0; i < sizeof part / sizeof *part; i++) {
+    VidTrack t = { .lang = "eng", .name = "" };
+    strcpy(t.name, part[i]);
+    assert(track_is_forced(&t));
+  }
   /* FRC is forced beside a whole track in its language, else maybe French (Canada) */
   VidTrack frc[] = { { .lang = "eng", .name = "BTM FRC" },
                      { .lang = "eng", .name = "BTM" },
