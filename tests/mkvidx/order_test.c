@@ -103,6 +103,7 @@ static void piece(Buf *cl, Buf *cues, long clAt, int track, int sec, int rel) {
   num(&g, ID_BLOCKDUR, 500);
   el(cl, ID_BLOCKGROUP, &g);
 }
+static unsigned long long oddNum; /* a third text track with this number, which no valid file has */
 static void build(int indexed, long pad) { /* pad: bytes of nothing in the index */
   Buf body = { 0 }, eh = { 0 };
   long cuesAt = 0;
@@ -125,6 +126,13 @@ static void build(int indexed, long pad) { /* pad: bytes of nothing in the index
       str(&e, 0x86, t == 1 ? "V_MPEGH/ISO/HEVC" : "S_TEXT/ASS");
       if (t > 1)
         str(&e, 0x63A2, "[Script Info]\n[V4+ Styles]\n[Events]\n");
+      el(&tracks, 0xAE, &e);
+    }
+    if (oddNum) {
+      Buf e = { 0 };
+      num(&e, 0xD7, oddNum);
+      num(&e, 0x83, 17);
+      str(&e, 0x86, "S_TEXT/ASS");
       el(&tracks, 0xAE, &e);
     }
     el(&body, 0x1654AE6B, &tracks);
@@ -243,6 +251,16 @@ int main(void) {
   s = start(55, 0);
   check("no index: the lines near the playhead are found", wait_here(s, LINES, 55, 59.5, 2) == 2);
   mkv_close(s);
+  static const unsigned long long ODD[] = { ~0ULL - 15, 0xFFFFF000ULL, 256, 1ULL << 40 }; /* -16 and -4096 as an int */
+  for (int i = 0; i < 4; i++) {
+    oddNum = ODD[i];
+    build(1, 0);
+    s = start(10, 0);
+    if (wait_here(s, LINES, 2, 58, 28) != 28)
+      check("a track number no file has: the other tracks are read", 0);
+    mkv_close(s);
+  }
+  check("track numbers no file has: nothing breaks", 1);
   ms_sleep(200); /* (the sessions' threads end) */
   free(film.b);
   printf(fails ? "chosen track: %d FAILED\n" : "chosen track: all passed\n", fails);

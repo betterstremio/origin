@@ -565,9 +565,10 @@ static int each_track(void *c_, unsigned id, long d, long long sz, long at) {
   case ID_AUDIO:
     each(c->b, c->n, d, d + (long)sz, each_audio, c);
     break; /* the channels, for the audio choice */
-  case ID_TRACKNUM:
-    t->num = (int)read_uint(c->b, d, sz);
-    break;
+  case ID_TRACKNUM: {
+    unsigned long long v = read_uint(c->b, d, sz);
+    t->num = v <= INT_MAX ? (int)v : 0; /* (cut to an int a larger one could be negative, and it is an index) */
+  } break;
   case ID_TRACKTYPE:
     t->type = (int)read_uint(c->b, d, sz);
     break;
