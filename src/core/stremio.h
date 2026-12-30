@@ -250,6 +250,7 @@ void lib_set_eps_watched(cJSON *lit, const cJSON *videos, const char **epIds, in
 void lib_set_movie_watched(cJSON *lit, int on);
 void lib_ep_watched_map(const cJSON *lit, const cJSON *videos, int *outFlags); /* flags[i] per videos[i] */
 cJSON *lib_new_item(const Item *it);
+const char *lib_vid(const cJSON *l); /* the video last played of a library entry; "": none, or the title itself */
 void lib_save(cJSON *lit); /* mtime, store, push */
 /* force = push to the account now (pause, close, end); otherwise at most once a minute */
 void lib_set_progress(const char *id, const Item *it, const char *vid, double timeOffsetMs, double durationMs,

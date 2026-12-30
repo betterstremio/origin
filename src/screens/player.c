@@ -1357,6 +1357,8 @@ static void save_progress(int push) {
 }
 /* (also for a film another app played: Settings > Playback > Player) */
 static void mark_watched_of(const Item *it, const char *vid, const cJSON *videos, int eps) {
+  if (addon_id_lost(it->id))
+    return;
   cJSON *l = lib_get(it->id);
   if (!l)
     l = lib_new_item(it);

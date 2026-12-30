@@ -37,6 +37,8 @@ char *addon_full(const char *url);
    disk have the real one */
 int addon_id_short(const char *id, char *out, size_t cap);
 char *addon_id_full(const char *id);
+/* a stand-in whose id is no longer known (the oldest go when there are too many): nothing is to be kept under it */
+int addon_id_lost(const char *id);
 /* base with tail put in before its ?query, as the official core does: ".../x?a=b" + "/stream/movie/tt1.json" ->
    ".../x/stream/movie/tt1.json?a=b" */
 void addon_join(char *out, size_t cap, const char *base, const char *tail);

@@ -142,11 +142,25 @@ static char *id_at(const char *m) {
   pthread_mutex_unlock(&longMu);
   return out;
 }
-char *addon_id_full(const char *id) {
+static const char *id_mark(const char *id) { /* where the mark of a stand-in's end is; NULL: the id is not one */
   const char *m = id ? strstr(id, ID_MARK) : NULL;
   while (m && strlen(m) > sizeof ID_MARK - 1 + 16)
     m = strstr(m + 1, ID_MARK);
+  return m && strspn(m + sizeof ID_MARK - 1, "0123456789abcdef") == 16 ? m : NULL;
+}
+char *addon_id_full(const char *id) {
+  const char *m = id_mark(id);
   return m ? id_at(m) : NULL;
+}
+int addon_id_lost(const char *id) {
+  const char *m = id_mark(id);
+  if (!m || m - id < ID_HEAD - 3) /* (shorter than any stand-in: an addon's own id) */
+    return 0;
+  unsigned long long h = strtoull(m + sizeof ID_MARK - 1, NULL, 16);
+  pthread_mutex_lock(&longMu);
+  int gone = id_find(h) < 0;
+  pthread_mutex_unlock(&longMu);
+  return gone;
 }
 /* an address with a stand-in for its id: the id itself, encoded, in its place */
 static char *url_with_id(const char *url) {

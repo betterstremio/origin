@@ -183,7 +183,7 @@ static void load(void) {
     snprintf(it->poster, sizeof it->poster, "%s", js_str(x, "poster", ""));
     snprintf(it->background, sizeof it->background, "%s", js_str(x, "background", ""));
     snprintf(it->logo, sizeof it->logo, "%s", js_str(x, "logo", ""));
-    const char *vid = js_str(st, "video_id", "");
+    const char *vid = lib_vid(x);
     snprintf(it->videoId, sizeof it->videoId, "%s", *vid ? vid : it->id);
     o->year = atoi(js_str(x, "year", ""));
     if (!o->year)

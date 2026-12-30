@@ -136,6 +136,10 @@ int main(void) {
     eq("many long ids: the last", f ? f : "(none)", id2);
     free(f);
     eq("many long ids: the oldest left", addon_id_full(s1) ? "still there" : "gone", "gone");
+    eq("many long ids: which is known", addon_id_lost(s1) && !addon_id_lost(last) ? "yes" : "no", "yes");
+    eq("an ordinary id is never lost",
+       addon_id_lost("tt0816692") || addon_id_lost("a~~b") || addon_id_lost("news~~0123456789abcdef") ? "yes" : "no",
+       "no");
   }
   /* a catalog asked with a genre picked from its options: that one, whether or not it is required, and the other
      required properties as the default row has them */
