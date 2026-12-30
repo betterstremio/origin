@@ -12,7 +12,7 @@ static cJSON *addons;
 static NetCb pendCb;
 static void *pendUd;
 static char pendUrl[256];
-static int fromDisk, written;
+static int fromDisk, written, waits; /* waits: the last request's time, ms; 0: the usual one */
 cJSON *store_branch(const char *key, int create) {
   (void)key;
   (void)create;
@@ -57,8 +57,9 @@ unsigned iptv_meta_rev(void) {
 const char *T(const char *en) {
   return en;
 }
+static double now = 1000;
 double app_now(void) {
-  return 0;
+  return now;
 }
 void audiolang_alias(const char *id, const char *imdb) {
   (void)id;
@@ -75,10 +76,10 @@ int cache_known(const char *key, long maxAge) {
   (void)maxAge;
   return 0;
 }
+static char onDisk[600]; /* the last copy written to the disk */
 void cache_write(const char *key, const unsigned char *data, size_t n) {
   (void)key;
-  (void)data;
-  (void)n;
+  snprintf(onDisk, sizeof onDisk, "%.*s", (int)n, (const char *)data);
   written++;
 }
 cJSON *net_json(const unsigned char *body) {
@@ -91,6 +92,12 @@ unsigned net_get(const char *url, NetCb cb, void *ud) {
   snprintf(pendUrl, sizeof pendUrl, "%s", url);
   pendCb = cb;
   pendUd = ud;
+  waits = 0;
+  return 1;
+}
+unsigned net_get_timeout(const char *url, int timeoutMs, NetCb cb, void *ud) {
+  net_get(url, cb, ud);
+  waits = timeoutMs;
   return 1;
 }
 unsigned net_get_bg_max(const char *url, int timeoutMs, size_t maxBody, NetCb cb, void *ud) {
@@ -119,6 +126,72 @@ static void answer(const char *from, const char *body) {
 #define EMPTY "{\"meta\":{}}"
 #define FILM "{\"meta\":{\"id\":\"tt1\",\"type\":\"movie\",\"name\":\"A film\"}}"
 
+/* a series whose addon gives no episodes (it is new, or that addon's source failed for a moment) */
+#define BARE \
+  "{\"meta\":{\"id\":\"tt70\",\"type\":\"series\",\"name\":\"Own words\",\"videos\":[]},\"cacheMaxAge\":86400}"
+#define SHOW \
+  "{\"meta\":{\"id\":\"tt70\",\"type\":\"series\",\"name\":\"A show\",\"videos\":[{\"id\":\"tt70:1:1\",\"season\":1,\"episode\":1}]}}"
+static int episodes(const char *id) {
+  return cJSON_GetArraySize(cJSON_GetObjectItem(sb_meta_cached("series", id), "videos"));
+}
+static void no_episodes(void) {
+  cJSON *was = addons;
+  addons = cJSON_Parse("[{\"transportUrl\":\"https://one.test/manifest.json\",\"manifest\":{\"id\":\"one\","
+                       "\"resources\":[\"meta\"],\"types\":[\"series\"]}}]");
+  fromDisk = 0;
+  calls = 0;
+  /* the next one's episodes, under the first one's words; the copy on disk has both, and not its cacheMaxAge */
+  sb_meta("series", "tt70", on_got, NULL);
+  assert(!waits);
+  answer("one.test", BARE);
+  assert(!calls && waits == 5000); /* (only the episodes are missing) */
+  answer("cinemeta", SHOW);
+  assert(calls == 1 && !strcmp(got, "Own words") && episodes("tt70") == 1);
+  assert(strstr(onDisk, "Own words") && strstr(onDisk, "tt70:1:1") && !strstr(onDisk, "cacheMaxAge"));
+  /* nobody has any: shown as it is, once */
+  sb_meta("series", "tt71", on_got, NULL);
+  answer("one.test", BARE);
+  answer("cinemeta", EMPTY);
+  assert(calls == 2 && !strcmp(got, "Own words") && !episodes("tt71") && !strstr(onDisk, "cacheMaxAge"));
+  /* a copy on disk without episodes is not what is shown while there is an addon to ask */
+  fromDisk = 1;
+  sb_meta("series", "tt72", on_got, NULL);
+  answer("disk", BARE);
+  assert(calls == 2 && !waits); /* (the addon of the details has its whole time) */
+  answer("one.test", SHOW);
+  assert(calls == 3 && !strcmp(got, "A show") && episodes("tt72") == 1);
+  /* one with them stays when the addon forgets them for a moment */
+  sb_meta("series", "tt73", on_got, NULL);
+  answer("disk", SHOW);
+  assert(calls == 4 && episodes("tt73") == 1);
+  answer("one.test", BARE);
+  answer("cinemeta", EMPTY);
+  assert(calls == 4 && episodes("tt73") == 1);
+  /* and offline it is better than nothing */
+  sb_meta("series", "tt74", on_got, NULL);
+  answer("disk", BARE);
+  answer("one.test", "");
+  answer("cinemeta", "");
+  assert(calls == 5 && !strcmp(got, "Own words"));
+  fromDisk = 0;
+  /* in memory without episodes: at once within the minute, asked again after it, and still there when nobody answers */
+  now += 59;
+  sb_meta("series", "tt74", on_got, NULL);
+  assert(calls == 6 && !pendCb);
+  now += 2;
+  got[0] = 0;
+  sb_meta("series", "tt74", on_got, NULL);
+  answer("one.test", "");
+  assert(calls == 6);
+  answer("cinemeta", "");
+  assert(calls == 7 && !strcmp(got, "Own words") && !pendCb);
+  sb_meta("series", "tt74", on_got, NULL);
+  answer("one.test", SHOW);
+  assert(calls == 8 && episodes("tt74") == 1);
+  cJSON_Delete(addons);
+  addons = was;
+}
+
 int main(void) {
   addons = cJSON_Parse("[{\"transportUrl\":\"https://one.test/manifest.json\",\"manifest\":{\"id\":\"one\","
                        "\"resources\":[\"meta\"],\"types\":[\"movie\"]}}]");
@@ -141,6 +214,7 @@ int main(void) {
   assert(calls == 2);
   answer("one.test", FILM);
   assert(calls == 3 && !strcmp(got, "A film"));
+  no_episodes();
   cJSON_Delete(addons);
   puts("title details passed");
   return 0;

@@ -514,6 +514,12 @@ static void enter(const void *pp) {
   scroller_set(&D.page, 0);
   scroller_set(&D.seasons, 0);
   sb_meta(D.p.it.type, ID(), on_meta, (void *)(uintptr_t)D.gen);
+  if (!D.meta && !D.p.openStreams) { /* asked again (a series without episodes): what is in memory shows meanwhile. Play
+                                        from a card waits for the answer, which may have the episode to play */
+    cJSON *m = sb_meta_cached(D.p.it.type, ID());
+    if (m)
+      on_meta(m, (void *)(uintptr_t)D.gen);
+  }
   if (D.p.openStreams) {
     D.p.openStreams = 0;
     if (D.p.it.videoId[0])

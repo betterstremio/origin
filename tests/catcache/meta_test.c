@@ -102,6 +102,10 @@ unsigned net_get(const char *url, NetCb cb, void *ud) {
     answer(url, cb, ud);
   return 1;
 }
+unsigned net_get_timeout(const char *url, int ms, NetCb cb, void *ud) {
+  (void)ms;
+  return net_get(url, cb, ud);
+}
 unsigned net_get_bg_max(const char *url, int ms, size_t max, NetCb cb, void *ud) {
   (void)ms;
   (void)max;
