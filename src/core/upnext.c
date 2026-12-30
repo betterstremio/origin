@@ -26,9 +26,31 @@ int sb_video_release_at(const cJSON *v, time_t *out) {
   }
   return found;
 }
+int sb_video_out(const cJSON *v, time_t now) {
+  time_t at;
+  return sb_video_release_at(v, &at) ? at <= now : !sb_video_is_tba(v);
+}
+int sb_at_end(double at, double length) {
+  return length > 0 && at > length * 0.95;
+}
 
 static int date_alone(time_t at) {
   return at % 86400 == 0;
+}
+static void air_day(time_t at, struct tm *out) { /* the viewer's day; a date alone is the day written */
+  if (date_alone(at))
+    gmtime_r(&at, out);
+  else
+    localtime_r(&at, out);
+}
+int sb_video_air_day(const cJSON *v, char out[16]) {
+  time_t at;
+  struct tm tm;
+  out[0] = 0;
+  if (!sb_video_release_at(v, &at))
+    return 0;
+  air_day(at, &tm);
+  return strftime(out, 16, "%Y-%m-%d", &tm) > 0;
 }
 static long day_no(const struct tm *tm) { /* (days between two calendar dates, whatever the clocks do in between) */
   struct tm d = { .tm_year = tm->tm_year, .tm_mon = tm->tm_mon, .tm_mday = tm->tm_mday };
@@ -44,10 +66,7 @@ int sb_airs_in(time_t now, time_t at, int *n) {
     return AIRS_HOURS;
   }
   localtime_r(&now, &a);
-  if (date_alone(at))
-    gmtime_r(&at, &b);
-  else
-    localtime_r(&at, &b);
+  air_day(at, &b);
   long days = day_no(&b) - day_no(&a);
   if (days > AIRS_DAYS_MAX)
     return AIRS_NOT;
@@ -402,7 +421,7 @@ static int scan_run(Scan *s, long *work, time_t now) {
       if (!strcmp(js_str(s->vn, "id", ""), s->cur)) {
         s->cs = js_num(s->vn, "season", -1);
         s->ce = js_num(s->vn, "episode", 0);
-        s->curDone = s->flags[s->k] || (to > 0 && d > 0 && to > d * 0.96);
+        s->curDone = s->flags[s->k] || sb_at_end(to, d);
       }
       s->vn = s->vn->next;
       s->k++;
@@ -421,13 +440,13 @@ static int scan_run(Scan *s, long *work, time_t now) {
     s->k++;
     if (!js_str(v, "id", "")[0] || seen || se <= 0 || !(se > s->cs || (se == s->cs && ep > s->ce)))
       continue;
-    int dated = !sb_video_is_tba(v) && sb_video_release_at(v, &released);
+    int dated = sb_video_release_at(v, &released);
     if (!dated || released > now) {
       if (!s->haveSoon || se < s->ss || (se == s->ss && ep < s->se)) {
         s->haveSoon = 1;
         s->ss = se;
         s->se = ep;
-        s->airs = dated ? released : 0;
+        s->airs = dated && !sb_video_is_tba(v) ? released : 0;
         snprintf(s->soonId, sizeof s->soonId, "%s", js_str(v, "id", ""));
       }
       continue;
@@ -440,6 +459,86 @@ static int scan_run(Scan *s, long *work, time_t now) {
     }
   }
   return 1;
+}
+
+/* the order a series is watched in: by season and episode, the specials last; as listed when those are the same */
+static int ep_after(const cJSON *a, const cJSON *b) {
+  double as = js_num(a, "season", 0), bs = js_num(b, "season", 0);
+  if ((as > 0) != (bs > 0))
+    return bs > 0;
+  if (as != bs)
+    return as > bs;
+  return js_num(a, "episode", js_num(a, "number", 0)) > js_num(b, "episode", js_num(b, "number", 0));
+}
+const cJSON *sb_series_next(const cJSON *l, const cJSON *videos, time_t now) {
+  int nv = cJSON_GetArraySize(videos), k = 0, regular = 0;
+  int *flags = calloc(nv ? (size_t)nv : 1, sizeof *flags);
+  if (!nv || !flags) {
+    free(flags);
+    return NULL;
+  }
+  const cJSON *st = js_obj(l, "state"), *v, *last = NULL;
+  const char *cur = js_str(st, "video_id", "");
+  double to = js_num(st, "timeOffset", 0);
+  if (l)
+    sb_watched_map(l, videos, flags);
+  int lastAt = -1;
+  cJSON_ArrayForEach(v, videos) {
+    regular |= js_num(v, "season", 0) > 0;
+    if (*cur && !last && !strcmp(js_str(v, "id", ""), cur)) {
+      last = v;
+      lastAt = k;
+    }
+    k++;
+  }
+  if (last) {
+    if (sb_at_end(to, js_num(st, "duration", 0)))
+      flags[lastAt] = 1;
+    else if (to > 0 || !flags[lastAt]) { /* (one seen before and begun again goes on too, as in Continue Watching) */
+      free(flags);
+      return last;
+    }
+    if (regular && !(js_num(last, "season", 0) > 0))
+      last = NULL; /* a special: the series goes on after its last real episode */
+  }
+  if (!last) { /* watched elsewhere, or marked by hand: from the furthest one */
+    k = 0;
+    cJSON_ArrayForEach(v, videos) {
+      if (flags[k] && (!regular || js_num(v, "season", 0) > 0) && (!last || !ep_after(last, v))) {
+        last = v;
+        lastAt = k;
+      }
+      k++;
+    }
+  }
+  const cJSON *next = NULL, *missed = NULL, *soon = NULL, *first = NULL;
+  k = 0;
+  cJSON_ArrayForEach(v, videos) {
+    int i = k++, seen = flags[i];
+    if (!js_str(v, "id", "")[0] || (regular && !(js_num(v, "season", 0) > 0)))
+      continue;
+    if (!first || ep_after(first, v))
+      first = v;
+    if (seen)
+      continue;
+    int out = sb_video_out(v, now), later = !last || ep_after(v, last) || (i > lastAt && !ep_after(last, v));
+    const cJSON **best = out && later ? &next : out ? &missed : &soon;
+    if (!*best || ep_after(*best, v))
+      *best = v;
+  }
+  free(flags);
+  return next ? next : missed ? missed : soon ? soon : first;
+}
+const cJSON *sb_series_open(const cJSON *l, const cJSON *videos, time_t now, int season) {
+  const cJSON *next = sb_series_next(l, videos, now), *v, *first = NULL;
+  if (season <= 0 || !next || next != sb_series_next(NULL, videos, now) ||
+      !strcmp(js_str(js_obj(l, "state"), "video_id", ""), js_str(next, "id", "")))
+    return next; /* (somewhere in it already, the first episode itself included) */
+  cJSON_ArrayForEach(v, videos)
+    if (js_num(v, "season", 0) == season && js_str(v, "id", "")[0] && sb_video_out(v, now) &&
+        (!first || ep_after(first, v)))
+      first = v;
+  return first ? first : next;
 }
 
 #define SCANS 8

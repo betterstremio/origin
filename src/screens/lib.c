@@ -11,6 +11,7 @@
 #include "core/i18n.h"
 #include "core/iptv_lists.h"
 #include "core/json.h"
+#include "core/upnext.h"
 #include "core/store.h"
 #include "ui/shared.h"
 #include "ui/gfx.h"
@@ -148,7 +149,7 @@ static double iso_ms(const cJSON *v) {
 /* a resume point that is not at the very end (Continue Watching's rule; the length may be unknown) */
 static int playing(const cJSON *st) {
   double to = js_num(st, "timeOffset", 0), d = js_num(st, "duration", 0);
-  return to > 0 && !(d > 0 && to > d * 0.96);
+  return to > 0 && !sb_at_end(to, d);
 }
 static void load(void) {
   free(L.all);
