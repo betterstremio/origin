@@ -14,6 +14,7 @@
 /* ---- the store: one tree ------------------------------------------------------------------------------------ */
 static cJSON *root;
 static unsigned serial = 1;
+static int flushes, saves, lazies; /* writes asked for: at once, a moment later, within a minute */
 cJSON *store_node(const char *key) {
   return cJSON_GetObjectItemCaseSensitive(root, key);
 }
@@ -22,7 +23,8 @@ int store_set_node(const char *key, cJSON *n) {
   if (cur != n) {
     cJSON_DeleteItemFromObjectCaseSensitive(root, key);
     cJSON_AddItemToObject(root, key, n);
-  }
+  } else
+    saves++;
   serial++;
   return 1;
 }
@@ -49,9 +51,12 @@ unsigned store_serial(void) {
   return serial;
 }
 void store_touch_lazy(void) {
+  lazies++;
   serial++;
 }
-void store_flush(void) {}
+void store_flush(void) {
+  flushes++;
+}
 int store_sign_out(void) {
   return 1;
 }
@@ -89,6 +94,10 @@ int nv_logout(void) {
 }
 unsigned nv_lib_sync_age(void) {
   return 0;
+}
+void nv_sync_addons(void (*cb)(int, void *), void *ud) {
+  (void)cb;
+  (void)ud;
 }
 void nv_sync_library(void (*cb)(int, void *), void *ud) {
   (void)cb;
@@ -139,6 +148,7 @@ static cJSON *item(const char *id, const char *mtime, double offset) {
            id, id, mtime, offset, id);
   return cJSON_Parse(j);
 }
+static const char *addonList; /* the account's addons, as JSON (NULL: an answer without a list) */
 static int answer(int status) { /* the oldest question; 0: none */
   if (!nAsked)
     return 0;
@@ -166,6 +176,12 @@ static int answer(int status) { /* the oldest question; 0: none */
       cJSON_AddItemToObject(account, id, cJSON_Duplicate(it, 1));
     }
   cJSON_Delete(body);
+  if (!strcmp(path, "addonCollectionGet")) {
+    cJSON_Delete(res);
+    res = cJSON_CreateObject();
+    if (addonList)
+      cJSON_AddItemToObject(res, "addons", cJSON_Parse(addonList));
+  }
   cJSON_AddItemToObject(o, "result", res);
   char *s = cJSON_PrintUnformatted(o);
   cJSON_Delete(o);
@@ -212,6 +228,7 @@ static void test_large(void) {
     snprintf(mt, sizeof mt, "2020-01-01T%02d:%02d:%02d.000Z", i / 3600, i / 60 % 60, i % 60);
     cJSON_AddItemToObject(account, id, item(id, mt, 0));
   }
+  flushes = saves = lazies = 0;
   sb_pull_library(on_told, NULL);
   answer(200);
   answer(200);
@@ -219,10 +236,12 @@ static void test_large(void) {
   answer_all();
   assert(cJSON_GetArraySize(store_node("lib")) == 5200 && pages == 52);
   assert(told == 1 && toldChanged == 1 && toldAt == 500);
+  /* the whole state is not written on this thread, and saved once: at the end */
+  assert(!flushes && saves == 1 && lazies == 10);
   /* nothing new: nothing asked for */
   sb_pull_library(on_told, NULL);
   answer_all();
-  assert(pages == 52 && told == 2 && !toldChanged);
+  assert(pages == 52 && told == 2 && !toldChanged && !flushes && saves == 1 && lazies == 10);
   /* a page that fails is left for the next sync, the others still come */
   for (int i = 0; i < 300; i++) {
     char id[16];
@@ -333,6 +352,29 @@ static void test_no_request(void) {
   sb_forget_local();
 }
 
+/* Sync now says one of three things: another list, the same one, or that the account could not be asked */
+static void test_addons(void) {
+  sign_in();
+  addonList = "[{\"transportUrl\":\"https://a.example/manifest.json\",\"manifest\":{\"id\":\"a\"}}]";
+  sb_sync_addons(on_told, NULL);
+  answer(200);
+  assert(told == 1 && toldChanged == 1);
+  sb_sync_addons(on_told, NULL);
+  answer(200);
+  assert(told == 2 && toldChanged == 0);
+  sb_sync_addons(on_told, NULL);
+  answer(0); /* no connection */
+  assert(told == 3 && toldChanged == -1);
+  addonList = NULL;
+  sb_sync_addons(on_told, NULL);
+  answer(200); /* (an error of the account's comes as an answer without a list) */
+  assert(told == 4 && toldChanged == -1 && cJSON_GetArraySize(store_node("addons")) == 1);
+  addonList = "[]";
+  sb_sync_addons(on_told, NULL);
+  answer(200); /* an empty answer takes nothing away */
+  assert(told == 5 && toldChanged == 0 && cJSON_GetArraySize(store_node("addons")) == 1);
+  sb_forget_local();
+}
 int main(void) {
   root = cJSON_CreateObject();
   test_large();
@@ -342,6 +384,7 @@ int main(void) {
   test_whole_times();
   test_added();
   test_no_request();
+  test_addons();
   cJSON_Delete(account);
   cJSON_Delete(root);
   puts("library sync passed");
