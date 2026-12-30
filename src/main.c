@@ -1673,6 +1673,9 @@ int main(int argc, char **argv) {
     }
 #endif
     Uint64 now = SDL_GetPerformanceCounter();
+#if !SB_VIDEO_UNDER
+    Uint64 before = last;
+#endif
     float dt = (float)((double)(now - last) * 1000.0 / (double)SDL_GetPerformanceFrequency());
     last = now;
     {
@@ -1841,6 +1844,7 @@ int main(int argc, char **argv) {
                 alone ? "a film with nothing over it: a frame every 33 ms" : "every frame again");
       }
       if (alone && since < FILM_MS && !winWake) {
+        last = before; /* (nothing has moved: the next drawn frame gets this time too) */
         SDL_WaitEventTimeout(NULL, (int)(FILM_MS - since));
         continue;
       }

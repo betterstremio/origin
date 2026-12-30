@@ -304,6 +304,7 @@ static void mo_to(Mo *m, float to, float dur, const float *c, float delay) {
 static void mo_tick(Mo *m, float dt) {
   if (!m->on)
     return;
+  anim_moves++; /* (as a tween does: the frames keep their full rate) */
   m->t += dt;
   if (m->t < 0)
     return;
