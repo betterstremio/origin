@@ -256,7 +256,7 @@ static void ep_label(const cJSON *v, char *out, size_t cap) {
   }
   int s = (int)js_num(v, "season", 0), e = (int)js_num(v, "episode", js_num(v, "number", 0));
   const char *n = js_str(v, "name", js_str(v, "title", ""));
-  snprintf(out, cap, "S%d · E%d%s%s", s, e, *n ? "  ·  " : "", n);
+  snprintf(out, cap, "%s%s%s", Tep(s, e, " · "), *n ? "  ·  " : "", n);
 }
 static const cJSON *video_of(const char *vid) {
   const cJSON *v;
@@ -912,8 +912,8 @@ static void draw_page(void) {
         st && js_num(st, "timeOffset", 0) > 60000 && (!is_series() || !strcmp(js_str(st, "video_id", ""), vid));
     if (is_series() && has) {
       const cJSON *v = video_of(vid);
-      snprintf(pl, sizeof pl, "%s S%d:E%d", T(resume ? "Resume" : "Play"), (int)js_num(v, "season", 0),
-               (int)js_num(v, "episode", js_num(v, "number", 0)));
+      snprintf(pl, sizeof pl, "%s %s", T(resume ? "Resume" : "Play"),
+               Tep((int)js_num(v, "season", 0), (int)js_num(v, "episode", js_num(v, "number", 0)), ":"));
     } else
       snprintf(pl, sizeof pl, "%s", T(resume ? "Resume" : "Play"));
     gfx_opacity_push(has || !D.meta ? 1 : 0.4f);

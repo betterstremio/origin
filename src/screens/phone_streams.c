@@ -366,7 +366,7 @@ void phone_streams_open_for(const char *type, const char *id, const char *vid, c
       const char *n = js_str(v, "name", js_str(v, "title", ""));
       season = sn;
       episode = ep;
-      snprintf(lb, sizeof lb, "S%d \xc2\xb7 E%d%s%s", sn, ep, *n ? "  \xc2\xb7  " : "", n);
+      snprintf(lb, sizeof lb, "%s%s%s", Tep(sn, ep, " \xc2\xb7 "), *n ? "  \xc2\xb7  " : "", n);
       break;
     }
   phone_streams_show(type, id, vid, title, lb, season, episode);
