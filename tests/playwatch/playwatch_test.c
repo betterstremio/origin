@@ -235,6 +235,28 @@ int main(void) {
   run(5, 0, 0);
   assert(!again && !over && !asleep);
 
+  /* the system takes its decoder for another app while it plays: asleep until Play, and that load is watched */
+  start();
+  run(60, 1, 1);
+  s.failed = s.taken = 1;
+  run(1 / 60.0 + 0.001, 0, 0);
+  assert(asleep >= 1 && !again);
+  s.failed = s.taken = 0;
+  s.paused = 1; /* (as film_state() says it) */
+  run(600, 0, 0);
+  s.paused = 0;
+  pw_wake(&w);
+  s.waiting = 1;
+  s.place = s.buffered = 0;
+  run(41, 0, 0);
+  assert(again == 1);
+  s.taken = s.failed = 1; /* (taken again: not loaded in a circle) */
+  s.waiting = 0;
+  again = asleep = 0;
+  run(1, 0, 0);
+  assert(!again && asleep);
+  s.taken = 0;
+
   /* the app busy (or the computer asleep) for minutes between two frames: a second at most */
   start();
   pause_for(40);

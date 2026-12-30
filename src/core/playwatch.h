@@ -7,7 +7,8 @@
    same place when the clock stands still for PW_STILL_S while the player says it plays, or when a wait (buffering, a
    seek, the load itself) brings nothing more for PW_WAIT_S: a slow source that keeps filling is left alone, up to
    PW_MAX_S. After PW_TRIES loads in vain it is given up. An error of the player while the film is paused is no failure
-   of the film: it is loaded again at the next Play. One that answers such a Play is loaded again at once. */
+   of the film: it is loaded again at the next Play. So is one whose decoder the system took for another app while it
+   played: loaded again at once, it would only be taken again. An error that answers such a Play loads it at once. */
 #ifndef SB_PLAYWATCH_H
 #define SB_PLAYWATCH_H
 #include <string.h>
@@ -39,6 +40,7 @@ typedef struct {
   int off; /* nothing to watch: a live channel, a trailer, a party, a film that ended or failed */
   int hold; /* its stream is being found: neither time nor place counts */
   int failed; /* the player gave an error for a film that had played */
+  int taken; /* and that error is the system taking its decoder for another app */
   int paused, waiting; /* waiting: buffering, loading or on its way to a place */
   double place, buffered;
   long pictures; /* new pictures shown so far, -1 unknown */
@@ -64,8 +66,8 @@ static inline void pw_begin(PlayWatch *w, const PwSeen *s) {
   w->pic = s->pictures;
 }
 /* One call per frame. PW_AGAIN: load it again at its place (the load is watched on, no call is needed); PW_GIVE_UP: it
-   was, and nothing came; PW_ASLEEP: the player lost the paused film (pw_wake once Play is pressed). An error that is
-   not this watch's gives PW_OK */
+   was, and nothing came; PW_ASLEEP: the player lost the film, a paused one now (pw_wake once Play is pressed). An error
+   that is not this watch's gives PW_OK */
 static inline PwWhat pw_tick(PlayWatch *w, double now, const PwSeen *s) {
   double dt = w->last > 0 ? now - w->last : 0;
   w->last = now;
@@ -78,8 +80,10 @@ static inline PwWhat pw_tick(PlayWatch *w, double now, const PwSeen *s) {
   if (s->hold)
     return PW_OK;
   if (s->failed) {
-    if (w->paused)
+    if (w->paused || s->taken) {
+      pw_back(w);
       return PW_ASLEEP;
+    }
     if (!w->on || w->tries >= PW_TRIES)
       return PW_OK;
     w->tries++;

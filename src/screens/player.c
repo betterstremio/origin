@@ -9554,6 +9554,7 @@ static int play_watch(void) {
   PwSeen s = { .off = !P.started || P.failed || P.isTrailer || live_channel() || partyapp_active() || vs == VID_ENDED ||
                       (vs == VID_ERROR && !failed),
                .failed = failed,
+               .taken = failed && strstr(video_error(), "RESOURCES_RECLAIMED"), /* (Android's name for it) */
                /* (a P2P stream waits for its peers as long as it takes, and says so) */
                .hold = P.dts.deferUntil > 0 || P.dts.conv == 1 || P.r81.holding || (P.isP2p && waiting && !failed),
                .paused = paused() || video_pause_intent(),
@@ -9567,8 +9568,10 @@ static int play_watch(void) {
     return 0;
   if (w == PW_ASLEEP) {
     P.asleep = 1;
-    fprintf(stderr, "[player] the player lost the paused film (%s): loaded again on Play\n",
-            log_player_message(video_error()));
+    fprintf(stderr, "[player] the player lost the %s film (%s): loaded again on Play\n",
+            s.paused ? "paused" : "playing", log_player_message(video_error()));
+    if (!s.paused)
+      show_osd(1); /* (it stands still now: Play is there) */
     return 0;
   }
   fprintf(stderr,
