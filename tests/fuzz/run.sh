@@ -5,6 +5,8 @@
 # sanitizer's report.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+SUBS="" # what the reader needs beside itself
+for f in picsub pgs; do SUBS="$SUBS $ROOT/src/core/$f.c"; done
 OUT="${OUT:-$ROOT/build}"
 mkdir -p "$OUT"
 CF=(-std=c11 -D_GNU_SOURCE -Wall -Wextra -Wno-unused-parameter ${SB_ASAN:+-g -fsanitize=address,undefined} -I"$ROOT/src" -I"$ROOT/third_party/cjson" $(sdl2-config --cflags) ${EXTRA_CFLAGS:-})
@@ -13,7 +15,7 @@ cc "${CF[@]}" "$ROOT/tests/fuzz/subs_fuzz.c" "$ROOT/tests/subs/load_stubs.c" "$R
 "$OUT/subs_fuzz" 30000 1
 cc "${CF[@]}" -DSB_BEST_PURE "$ROOT/tests/fuzz/best_fuzz.c" "$ROOT/src/core/best.c" "$ROOT/third_party/cjson/cJSON.c" -lm -o "$OUT/best_fuzz"
 "$OUT/best_fuzz" 5000 7
-cc "${CF[@]}" "$ROOT/tests/fuzz/mkv_fuzz.c" "$ROOT/src/core/mkvsubs.c" -lz -lm -lpthread -o "$OUT/mkv_fuzz"
+cc "${CF[@]}" "$ROOT/tests/fuzz/mkv_fuzz.c" "$ROOT/src/core/mkvsubs.c" $SUBS -lz -lm -lpthread -o "$OUT/mkv_fuzz"
 "$OUT/mkv_fuzz" 100 1 2>"$OUT/mkv_fuzz.log" || { cat "$OUT/mkv_fuzz.log"; exit 1; }
 cc "${CF[@]}" "$ROOT/tests/fuzz/iptv_fuzz.c" "$ROOT/src/core/iptv.c" "$ROOT/src/core/iptv_guide.c" -lz -o "$OUT/iptv_fuzz"
 "$OUT/iptv_fuzz" 3000 1

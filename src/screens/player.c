@@ -54,6 +54,7 @@
 #include "core/p2p.h"
 #include "core/usenet.h"
 #include "core/mkvsubs.h"
+#include "core/picsub.h"
 #include "core/audiolang.h"
 #include "core/trackmem.h"
 #include "core/best.h"
@@ -1680,12 +1681,13 @@ static struct {
 static int embKind[EMB_MAX]; /* the listed embedded tracks: 1 plain text, 2 SubStation, 0 unknown (the TV's list), from
                                 EMB_PICTURE on pictures of the lines (a disc's) */
 enum { EMB_PICTURE = 3 };
-static const char *const EMB_PICTURES[] = { "PGS" };
-static int emb_picture(int n) { /* the file's subtitle track n is one of pictures */
+/* the file's subtitle track n is one of pictures: what the lists call its kind, NULL it is not */
+static const char *emb_picture(int n) {
+  static const char *const KIND[] = { "PGS", "DVD", "DVB" }; /* (in core/picsub.h's order) */
   for (int i = 0; i < P.nEmb; i++)
     if (P.emb[i].idx == n)
-      return embKind[i] >= EMB_PICTURE;
-  return 0;
+      return embKind[i] >= EMB_PICTURE ? KIND[embKind[i] - EMB_PICTURE] : NULL;
+  return NULL;
 }
 /* an embedded track's name in the lists: its own title, else its language, else "Track 3" and what it is (some files
    name and tag none of their tracks: a bare "#" said nothing) */
@@ -1705,7 +1707,7 @@ static void emb_label(int i, char *out, size_t cap) {
   if (!(t->name[0] && strcmp(t->name, "#")) && i < EMB_MAX && embKind[i]) {
     size_t l = strlen(out);
     snprintf(out + l, cap - l, " · %s",
-             embKind[i] >= EMB_PICTURE ? EMB_PICTURES[embKind[i] - EMB_PICTURE]
+             embKind[i] >= EMB_PICTURE ? emb_picture(t->idx)
              : embKind[i] == 2         ? "ASS"
                                        : T("Text"));
   } /* (the format's own short name: the column is narrow) */
@@ -2534,7 +2536,7 @@ static void load_emb_tracks(void) {
         waits |= t[i].picture < 0;
         if (t[i].picture != kind)
           continue;
-        embKind[k] = EMB_PICTURE;
+        embKind[k] = EMB_PICTURE + picsub_kind(t[i].codec) - PICSUB_PGS;
         VidTrack *v = &P.emb[k++];
         memset(v, 0, sizeof *v);
         snprintf(v->lang, sizeof v->lang, "%s", t[i].lang);
@@ -13985,7 +13987,7 @@ int player_nerd_lines(char (*out)[120], int max) {
     if (asssubs_on())
       snprintf(out[n++], 120, "subtitles  styled, %.0f ms a render", am);
     else if (!strncmp(P.curSub, "emb:", 4) && SL.mkv && emb_picture(atoi(P.curSub + 4)))
-      snprintf(out[n++], 120, "subtitles  %s", EMB_PICTURES[0]);
+      snprintf(out[n++], 120, "subtitles  %s", emb_picture(atoi(P.curSub + 4)));
     else if (P.curSub[0])
       snprintf(out[n++], 120, "subtitles  plain");
   }

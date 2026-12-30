@@ -1,5 +1,5 @@
 #include "ui/pgssubs.h"
-#include "core/pgs.h"
+#include "core/picsub.h"
 #include "platform/plat.h"
 #include "ui/gfx.h"
 #include <math.h>
@@ -66,12 +66,19 @@ static void wait_a_bit(Inst *A, double secs) { /* under mu */
 static void *run(void *arg) {
   Inst *A = arg;
   plat_thread_background(5);
-  PgsDec *d = pgs_new();
+  PicDec *d = NULL;
   int base = 0, fed = -2; /* the decoder has the blocks base..fed; -2 none */
   int made = -2, whole = 0; /* the block the last picture was made for, -2 none, and that it was all read by then */
   double madeAt = 0; /* its time, which may still be to come */
   unsigned gen = 0;
   pthread_mutex_lock(&A->mu);
+  if (!A->dead) {
+    unsigned char *priv;
+    long n;
+    int kind = mkv_picture_kind(A->mkv, A->track, &priv, &n);
+    d = kind ? picdec_new(kind, priv, n) : NULL;
+    free(priv);
+  }
   while (d && !A->dead) {
     if (gen != A->gen) {
       gen = A->gen;
@@ -97,10 +104,10 @@ static void *run(void *arg) {
       continue;
     }
     f->s = at.s;
-    f->e = at.e;
+    f->e = fmin(at.e, at.shows);
     if (r > 0 && at.i >= 0) {
       if (fed == -2 || base > at.from || fed < at.from - 1 || fed > at.i) {
-        pgs_reset(d);
+        picdec_reset(d);
         base = at.from;
         fed = base - 1;
       }
@@ -109,12 +116,12 @@ static void *run(void *arg) {
         unsigned char *b = mkv_picture_block(A->mkv, A->track, ++fed, &n);
         pthread_mutex_unlock(&A->mu);
         if (b)
-          pgs_feed(d, b, n);
+          picdec_feed(d, b, n);
         free(b);
         pthread_mutex_lock(&A->mu);
       }
       pthread_mutex_unlock(&A->mu);
-      pgs_picture(d, 0, &f->p);
+      picdec_picture(d, &f->p);
       pthread_mutex_lock(&A->mu);
     }
     if (gen != A->gen) { /* a jump meanwhile */
@@ -128,7 +135,7 @@ static void *run(void *arg) {
     A->next = f;
   }
   unref(A);
-  pgs_free(d);
+  picdec_free(d);
   return NULL;
 }
 

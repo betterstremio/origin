@@ -2,7 +2,7 @@
    pictures come and go at their times, a fade recolours one, a jump into the middle of an epoch shows what belongs
    there, a block that is not read yet shows nothing until it is, and the controls lift what stands low. */
 #include "core/mkvsubs.h"
-#include "core/pgs.h"
+#include "core/picsub.h"
 #include "ui/gfx.h"
 #include "ui/pgssubs.h"
 #include "make.h"
@@ -73,7 +73,7 @@ int mkv_picture_at(MkvSession *s, int n, double t, MkvPictureAt *o) {
   int i = N - 1, ok = 1;
   while (i >= 0 && S[i].t > t)
     i--;
-  *o = (MkvPictureAt){ i, i, i < 0 ? -1 : S[i].t, i + 1 < N ? S[i + 1].t : 1e12 };
+  *o = (MkvPictureAt){ i, i, i < 0 ? -1 : S[i].t, i + 1 < N ? S[i + 1].t : 1e12, 1e12 };
   pthread_mutex_lock(&mu);
   for (int j = i; j >= 0; j--) { /* (as mkvsubs has it: a clear stands alone, what goes on needs its epoch) */
     ok &= here[j];
@@ -83,6 +83,12 @@ int mkv_picture_at(MkvSession *s, int n, double t, MkvPictureAt *o) {
   }
   pthread_mutex_unlock(&mu);
   return ok;
+}
+int mkv_picture_kind(MkvSession *s, int n, unsigned char **priv, long *len) {
+  (void)s, (void)n;
+  *priv = NULL;
+  *len = 0;
+  return PICSUB_PGS;
 }
 unsigned char *mkv_picture_block(MkvSession *s, int n, int i, long *len) {
   (void)s, (void)n;

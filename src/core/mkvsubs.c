@@ -1,7 +1,7 @@
 #include "platform/plat.h"
 #include "core/mkvsubs.h"
 #include "core/net.h"
-#include "core/pgs.h"
+#include "core/picsub.h"
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -50,8 +50,8 @@
 #define TIMEOUT_MS 15000
 #define URGENT_TIMEOUT_MS 8000 /* the lines at the playhead: a stuck read is dropped and asked again sooner */
 #define URGENT_MAX_LEN (1024L * 1024) /* ...when it is no bigger than this */
-/* the disc's pictures (S_HDMV/PGS): only the chosen track, and only near the playhead. A track is 20 to 60 MB in a film
-   and a remux has up to 30 of them, all indexed block by block */
+/* the disc's pictures (core/picsub.h): only the chosen track, and only near the playhead. A track is 20 to 60 MB in a
+   film and a remux has up to 30 of them, all indexed block by block */
 #ifndef SB_PICTURE_SUBS
 #define SB_PICTURE_SUBS 0 /* (target.h) the platform's player does not show them: read and drawn here */
 #endif
@@ -232,7 +232,7 @@ typedef struct {
   char main[64];
 } AssHdr;
 typedef struct {
-  int num, type, n, kind; /* kind 0 = not text, 1 SubRip-like text, 2 ASS, 3 pictures (PGS) */
+  int num, type, n, kind; /* kind 0 = not text, 1 SubRip-like text, 2 ASS, 3 pictures (core/picsub.h) */
   char codec[32], lang[16], bcp[24], name[128];
   int def, forced, sdh, encrypted, channels;
   int dvProfile, dvEl; /* Dolby Vision (its BlockAdditionMapping): the profile (0 none), an enhancement layer */
@@ -312,8 +312,9 @@ typedef struct {
   unsigned char *b;
   long n;
   unsigned char state, tries;
-  signed char alone; /* pgs_peek's answer, and how many objects it shows */
+  signed char alone; /* picsub_peek's answer, how many objects it shows, and for how long (0 until the next one) */
   unsigned char objects;
+  float hold;
 } PicBlock;
 
 /* ---- the film as it passes (mkv_passed): one request of the player's, and what is kept of it ---- */
@@ -2119,7 +2120,7 @@ static void check_complete(MkvSession *s) {
   }
 }
 
-/* ---- a disc's pictures (core/pgs.h) ----
+/* ---- a disc's pictures (core/picsub.h) ----
    One small read a block, from its place in the index (mkvmerge and FFmpeg index every block of a subtitle track). A
    track without such places is found by reading the file near the playhead, as the text tracks are (scan_read), only
    while it is the chosen one: that takes about as much from the network as the film itself */
@@ -2152,6 +2153,7 @@ static int pic_room(MkvSession *s) {
 }
 static void pass_chosen(MkvSession *s);
 static void pass_indexed(MkvSession *s);
+static double pass_time(const MkvSession *s, long long ticks);
 /* num: the track, 0 none (under mu) */
 static void pic_choose(MkvSession *s, int num) {
   if (num == s->picSel)
@@ -2201,10 +2203,24 @@ static double pic_min_buffer(const MkvSession *s) {
   double rate = s->info.size > 0 && s->info.duration > 0 ? (double)s->info.size / s->info.duration : 0;
   return rate > 0 ? fmin(PIC_SCAN_MIN_BUFFER_S, 3.0 * SCAN_CHUNK_PICTURES / rate) : PIC_SCAN_MIN_BUFFER_S;
 }
+/* a block of the chosen track is here (under mu). dur: how long the file says it shows, seconds, -1 it does not: for a
+   DVD's picture, whose own end may be missing or far too late */
+static void pic_here(MkvSession *s, const Track *t, PicBlock *o, unsigned char *b, long n, double dur) {
+  int objects, kind = picsub_kind(t->codec), alone;
+  double hold;
+  alone = picsub_peek(kind, t->priv, t->privLen, b, n, &objects, &hold);
+  if (kind == PICSUB_VOB && dur > 0 && (hold <= 0 || dur < hold))
+    hold = dur;
+  *o = (PicBlock){ .b = b, .n = n, .state = PIC_HERE, .alone = (signed char)alone, .hold = (float)hold };
+  o->objects = (unsigned char)(objects > 255 ? 255 : objects);
+  s->picBytes += n;
+  s->picGot++;
+}
 /* its block at st, found at that place while the file is read: kept with its place, so that one let go is read again by
    it, as one from the index is. b: the block's sets, taken over */
-static void pic_found(MkvSession *s, int num, double st, long long cl, long rel, unsigned char *b, long n) {
-  int a = s->picAt, end = a + s->picN;
+static void pic_found(MkvSession *s, const Track *t, double st, double dur, long long cl, long rel, unsigned char *b,
+                      long n) {
+  int a = s->picAt, end = a + s->picN, num = t->num;
   if (num != s->picSel) {
     free(b);
     return;
@@ -2231,12 +2247,7 @@ static void pic_found(MkvSession *s, int num, double st, long long cl, long rel,
     free(b);
     return;
   }
-  int objects;
-  *o = (PicBlock){ .b = b, .n = n, .state = PIC_HERE };
-  o->alone = (signed char)pgs_peek(b, n, &objects);
-  o->objects = (unsigned char)objects;
-  s->picBytes += n;
-  s->picGot++;
+  pic_here(s, t, o, b, n, dur);
 }
 /* the numbers others know the blocks by: new ones after a renumbering, so that none is taken for another */
 static int pic_no(const MkvSession *s) {
@@ -2359,15 +2370,17 @@ static int pic_fetch(MkvSession *s, int i) {
   unsigned gen = s->picGen;
   Point p = s->pic[s->picAt + i];
   const PicBlock *was = i ? &s->pb[i - 1] : NULL;
-  long first = was && was->state == PIC_HERE && was->objects ? PIC_CLEAR_BYTES : s->picRead;
   const Track *t = NULL;
   for (int k = 0; k < s->info.ntr && !t; k++)
     if (s->info.tr[k].kind == 3 && s->info.tr[k].num == p.num)
       t = &s->info.tr[k];
+  int clears = was && was->state == PIC_HERE && was->objects && t && picsub_kind(t->codec) != PICSUB_VOB;
+  long first = clears ? PIC_CLEAR_BYTES : s->picRead; /* (a DVD's pictures end by themselves) */
   s->pb[i].state = PIC_READING;
   unlock(s);
   unsigned char *b, *set = NULL;
   long n, len = 0, off, size = 0;
+  double dur = -1;
   Block k;
   long long start = p.cl + 5 + p.rel; /* (as fetch_group: the Cluster's header may be 5 to 12 bytes long) */
   int e = subtitle_range(s, start, first, &b, &n);
@@ -2382,6 +2395,7 @@ static int pic_fetch(MkvSession *s, int i) {
     }
     if (!e && k.len > 0 && k.payload) {
       size = k.len;
+      dur = k.dur >= 0 ? pass_time(s, k.dur) : -1;
       set = decode_payload(t, k.payload, k.plen, &len);
     }
   }
@@ -2395,16 +2409,9 @@ static int pic_fetch(MkvSession *s, int i) {
     PicBlock *o = &s->pb[i];
     o->state = PIC_WANTED;
     if (set) {
-      int objects;
-      o->alone = (signed char)pgs_peek(set, len, &objects);
-      o->objects = (unsigned char)objects;
-      o->state = PIC_HERE;
-      o->b = set;
-      o->n = len;
-      s->picBytes += len;
-      s->picGot++;
+      pic_here(s, t, o, set, len, dur);
       set = NULL;
-      if (objects) { /* about what a picture of this track takes */
+      if (o->objects) { /* about what a picture of this track takes */
         s->picRead = (int)((s->picRead * 3L + size + size / 4) / 4);
         s->picRead = s->picRead < PIC_READ_MIN ? PIC_READ_MIN : s->picRead > PIC_READ_MAX ? PIC_READ_MAX : s->picRead;
       }
@@ -2422,7 +2429,7 @@ static int pic_covers(const MkvSession *s, const Track *tr, double t) {
   return !tr->unindexed || (s->picFrom >= 0 && t >= s->picFrom && (s->scanEnd || t < s->picTo));
 }
 int mkv_picture_at(MkvSession *s, int n, double t, MkvPictureAt *out) {
-  *out = (MkvPictureAt){ -1, -1, -1, 0 };
+  *out = (MkvPictureAt){ -1, -1, -1, 0, 1e12 };
   if (!s)
     return -1;
   lock(s);
@@ -2438,11 +2445,31 @@ int mkv_picture_at(MkvSession *s, int n, double t, MkvPictureAt *out) {
       out->from = pic_from(s, i, &miss) + pic_no(s);
       out->s = s->pic[s->picAt + i].t;
       out->i += pic_no(s);
+      if (s->pb[i].state == PIC_HERE && s->pb[i].hold > 0)
+        out->shows = out->s + s->pb[i].hold;
     }
     r = miss < 0 && pic_covers(s, tr, t);
   }
   unlock(s);
   return r;
+}
+int mkv_picture_kind(MkvSession *s, int n, unsigned char **priv, long *len) {
+  cu8 *b = NULL;
+  *priv = NULL;
+  *len = 0;
+  lock(s);
+  const Track *t = pic_track(s, n);
+  int kind = t ? picsub_kind(t->codec) : PICSUB_NONE;
+  if (t) {
+    b = t->priv;
+    *len = t->privLen;
+  }
+  if (b && (*priv = malloc((size_t)*len + 1)))
+    memcpy(*priv, b, (size_t)*len);
+  else
+    *len = 0;
+  unlock(s);
+  return kind;
 }
 unsigned char *mkv_picture_block(MkvSession *s, int n, int i, long *len) {
   unsigned char *c = NULL;
@@ -2754,7 +2781,8 @@ static int scan_read(MkvSession *s, double hi, long chunk) {
           unsigned char *set = got && pt ? decode_payload(pt, blk.payload, blk.plen, &setLen) : NULL;
           if (set) {
             lock(s);
-            pic_found(s, num, st, s->cur.clStart, (long)(abs - s->cur.clStart - s->cur.hdr), set, setLen);
+            pic_found(s, pt, st, blk.dur >= 0 ? blk.dur * scale : -1, s->cur.clStart,
+                      (long)(abs - s->cur.clStart - s->cur.hdr), set, setLen);
             unlock(s);
           } else if (got && t) {
             unsigned hh = 2166136261u;
@@ -2867,7 +2895,7 @@ static void pass_tracks(MkvSession *s, const Info *f) {
   int any = 0;
   for (int k = 0; k < f->ntr; k++) {
     const Track *t = &f->tr[k];
-    if (t->type == 17 && t->num > 0 && t->num < 256 && !t->encrypted && !strcmp(t->codec, "S_HDMV/PGS"))
+    if (t->type == 17 && t->num > 0 && t->num < 256 && !t->encrypted && picsub_kind(t->codec))
       any = s->passNum[t->num] = 1;
   }
   s->passKnown = 1;
@@ -2928,7 +2956,7 @@ static void pass_give(MkvSession *s, const PassBlock *k) {
     return;
   unsigned char *set = decode_payload(t, blk.payload, blk.plen, &len);
   if (set)
-    pic_found(s, k->num, pass_time(s, k->raw + blk.ts), k->cl, k->rel, set, len);
+    pic_found(s, t, pass_time(s, k->raw + blk.ts), blk.dur >= 0 ? pass_time(s, blk.dur) : -1, k->cl, k->rel, set, len);
 }
 static void pass_chosen(MkvSession *s) {
   for (int i = 0; i < s->npk; i++)
@@ -3428,9 +3456,8 @@ static int probe(MkvSession *s) {
     t->kind = t->encrypted                                                                                           ? 0
               : (!strcmp(c, "S_TEXT/UTF8") || !strcmp(c, "S_TEXT/ASCII") || !strcmp(c, "S_TEXT/WEBVTT"))             ? 1
               : (!strcmp(c, "S_TEXT/ASS") || !strcmp(c, "S_TEXT/SSA") || !strcmp(c, "S_ASS") || !strcmp(c, "S_SSA")) ? 2
-              : SB_PICTURE_SUBS && !strcmp(c, "S_HDMV/PGS") && (!t->hasComp || t->compAlgo == 0 || t->compAlgo == 3)
-                  ? 3
-                  : 0;
+              : SB_PICTURE_SUBS && picsub_kind(c) && (!t->hasComp || t->compAlgo == 0 || t->compAlgo == 3)           ? 3
+                                                                                                           : 0;
   }
   return NR_OK;
 }
