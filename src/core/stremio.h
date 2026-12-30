@@ -22,6 +22,12 @@ typedef struct {
   int video; /* a video site's (core/videos.h): VID_VIDEO or VID_CHANNEL; 0 anything else */
   char epName[256]; /* an episode card on a title page: its menu offers the streams */
 } Item;
+/* an id cut to fit is another id: the addon does not know it, or answers for another episode. One that does not fit an
+   Item is left out where it comes in, never cut (a channel's has a stand-in: sb_item_id). lib_fits: the same for a
+   library item (the account's own keeps it) */
+int sb_id_fits(const char *id);
+int sb_vid_fits(const char *videoId);
+int lib_fits(const cJSON *libraryItem);
 typedef struct {
   Item *items;
   int n;

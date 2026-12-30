@@ -94,6 +94,27 @@ unsigned net_get(const char *url, NetCb cb, void *ud) {
   pendUd = ud;
   return 1;
 }
+/* a title whose id does not fit is left out, never cut: two of them would be one title, unknown to the addon */
+static char ids[200];
+static void on_ids(ItemList *l, int cached, void *ud) {
+  (void)cached;
+  (void)ud;
+  ids[0] = 0;
+  for (int i = 0; l && i < l->n; i++)
+    snprintf(ids + strlen(ids), sizeof ids - strlen(ids), "%d%s ", (int)strlen(l->items[i].id), l->items[i].name);
+  itemlist_free(l);
+}
+static void long_ids(void) {
+  char b[600];
+  snprintf(
+      b, sizeof b,
+      "{\"metas\":[{\"id\":\"%064d\",\"name\":\"A\"},{\"id\":\"%063d\",\"name\":\"B\"},{\"id\":\"%0102d\",\"name\":\"C\"},"
+      "{\"id\":\"x\",\"name\":\"D\"}]}",
+      1, 2, 3);
+  sb_catalog_url("https://addon.test/catalog/movie/long.json", "movie", 16, on_ids, NULL);
+  pendCb(200, (const unsigned char *)b, strlen(b), pendUd);
+  assert(!strcmp(ids, "63B 1D "));
+}
 static void on_row(ItemList *l, int cached, void *ud) {
   (void)cached;
   (void)ud;
@@ -114,6 +135,7 @@ static void row(void) {
 }
 
 int main(void) {
+  long_ids();
   copyAge = -1; /* no copy: asked, shown and kept */
   row();
   assert(asked == 1 && shown == 1 && written == 1);

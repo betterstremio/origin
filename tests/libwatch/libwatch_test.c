@@ -274,6 +274,25 @@ static void upcoming(void) {
   cw_series("tta", 100, now + 9 * 86400);
   assert(lib_cw_remove("tta"));
   assert(!strcmp(cw_row(LIB_CW_ALL | LIB_CW_UPCOMING), "ttb ttc "));
+  /* one from another app, left on an episode (or of a title) whose id does not fit: it cannot go on from here */
+  char b[600];
+  for (int i = 0; i < 2; i++) {
+    snprintf(
+        b, sizeof b,
+        "{\"_id\":\"%0*d\",\"type\":\"series\",\"name\":\"Long\",\"state\":{\"timeOffset\":100000,\"duration\":1000000,"
+        "\"video_id\":\"%0*d\"}}",
+        i ? 9 : 64, 1, i ? 80 : 9, 2);
+    cJSON_AddItemToObject(lib, i ? "long episode" : "long title", cJSON_Parse(b));
+  }
+  lib_invalidate();
+  assert(!strcmp(cw_row(LIB_CW_ALL | LIB_CW_UPCOMING), "ttb ttc "));
+  /* a channel's long id is no reason to leave it out: it has a stand-in */
+  snprintf(b, sizeof b, "{\"_id\":\"%064d\",\"type\":\"tv\"}", 1);
+  cJSON *ch = cJSON_Parse(b);
+  assert(lib_fits(ch));
+  cJSON_ReplaceItemInObject(ch, "type", cJSON_CreateString("movie"));
+  assert(!lib_fits(ch));
+  cJSON_Delete(ch);
   cJSON_Delete(lib);
   cJSON_Delete(dismissed);
   lib = dismissed = NULL;

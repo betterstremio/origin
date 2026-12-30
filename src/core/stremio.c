@@ -1460,6 +1460,21 @@ void itemlist_clear(ItemList *l) {
     l->n = 0;
   }
 } /* a list that lives in its owner */
+int sb_id_fits(const char *id) {
+  return strlen(id) < sizeof((Item *)0)->id;
+}
+int sb_vid_fits(const char *videoId) {
+  return strlen(videoId) < sizeof((Item *)0)->videoId;
+}
+int lib_fits(const cJSON *l) {
+  static int said;
+  const char *id = js_str(l, "_id", "");
+  if (sb_id_fits(id) || (!strcmp(js_str(l, "type", ""), "tv") && strlen(id) <= ADDON_ID_LONGEST))
+    return 1; /* (a channel's gets a stand-in: sb_item_id) */
+  if (!said++)
+    fprintf(stderr, "[lib] a title left out: its id has %d letters\n", (int)strlen(id));
+  return 0;
+}
 static ItemList *list_from_metas(const cJSON *metas, const char *type, int max) {
   ItemList *l = calloc(1, sizeof *l);
   if (!l)
@@ -1472,13 +1487,20 @@ static ItemList *list_from_metas(const cJSON *metas, const char *type, int max) 
   if (!l->items)
     n = 0; /* no memory for the cards: an empty list, never a crash */
   const cJSON *m;
+  int longIds = 0;
   cJSON_ArrayForEach(m, metas) {
     if (l->n >= n)
       break;
+    if (!sb_id_fits(js_str(m, "id", js_str(m, "_id", ""))) && strcmp(js_str(m, "type", type ? type : ""), "tv")) {
+      longIds++;
+      continue;
+    }
     sb_fill_item(&l->items[l->n], m, type);
     if (l->items[l->n].id[0])
       l->n++;
   }
+  if (longIds)
+    fprintf(stderr, "[addon] %d of %d titles left out: their ids are too long\n", longIds, l->total);
   return l;
 }
 typedef struct {
@@ -2253,6 +2275,23 @@ static void meta_try(MetaReq *r);
 static int meta_real(const cJSON *m) {
   return cJSON_IsObject(m) && (js_str(m, "id", "")[0] || js_str(m, "name", "")[0]);
 }
+/* its episodes whose ids do not fit are taken out: cut, several of them would be one and play the wrong one */
+static void meta_fit(cJSON *m) {
+  cJSON *l = cJSON_GetObjectItemCaseSensitive(m, "videos"), *v = l ? l->child : NULL, *next;
+  int out = 0;
+  for (; v; v = next) {
+    next = v->next;
+    if (sb_vid_fits(js_str(v, "id", "")))
+      continue;
+    cJSON_Delete(cJSON_DetachItemViaPointer(l, v));
+    out++;
+  }
+  if (out)
+    fprintf(stderr, "[addon] %d episodes left out, %d kept: their ids are too long\n", out, cJSON_GetArraySize(l));
+  cJSON *h = cJSON_GetObjectItemCaseSensitive(m, "behaviorHints");
+  if (!sb_vid_fits(js_str(h, "defaultVideoId", "")))
+    cJSON_DeleteItemFromObjectCaseSensitive(h, "defaultVideoId"); /* (asked for by the title's own id then) */
+}
 static void meta_ask(const char *type, const char *id, void (*cb)(cJSON *, void *), void *ud, int prefetch);
 static void meta_done(MetaReq *r, cJSON *m) {
   if (r->prefetch || !r->fresh)
@@ -2279,6 +2318,7 @@ static void on_meta(int st, const unsigned char *b, size_t n, void *ud) {
     meta_try(r);
     return;
   }
+  meta_fit(m);
   char ck[128];
   snprintf(ck, sizeof ck, "meta:%s", r->key);
   cache_write(ck, b, n); /* the answer as it came ({"meta":...}): printing a series' tree again took a frame */
@@ -2320,7 +2360,8 @@ static void on_meta_disk(int st, const unsigned char *b, size_t n, void *ud) {
   if (!meta_real(c)) { /* (an older build kept those too) */
     cJSON_Delete(c);
     c = NULL;
-  }
+  } else
+    meta_fit(c);
   if (h.maxAge > 0 && cJSON_IsObject(c)) {
     char ck[128], cp[1200];
     snprintf(ck, sizeof ck, "meta:%s", r->key);
@@ -2935,6 +2976,8 @@ int lib_cw_items_k(ItemList *out, int kind) {
     const char *ty = js_str(it, "type", "");
     if (!strcmp(ty, "other") || (js_bool(it, "removed", 0) && !js_bool(it, "temp", 0)))
       continue;
+    if (!lib_fits(it) || !sb_vid_fits(js_str(s, "video_id", "")))
+      continue; /* (an episode of it that cannot be asked for) */
     double to = js_num(s, "timeOffset", 0), d = js_num(s, "duration", 0);
     int up = to <= 0 || (d > 0 && to > d * 0.96); /* finished: a series may still have its next episode to show */
     if (up && (strcmp(ty, "series") || !js_str(s, "video_id", "")[0]))
@@ -3070,8 +3113,8 @@ int lib_watch_again_items(ItemList *out, int noAnime, int max) {
   cJSON_ArrayForEach(it, lib) {
     const char *type = js_str(it, "type", "");
     const char *id = js_str(it, "_id", "");
-    if (strcmp(type, "movie") || !id[0] || !js_str(it, "name", "")[0] || (noAnime && lib_item_is_anime(it)) ||
-        !lib_movie_watched(it))
+    if (strcmp(type, "movie") || !id[0] || !lib_fits(it) || !js_str(it, "name", "")[0] ||
+        (noAnime && lib_item_is_anime(it)) || !lib_movie_watched(it))
       continue;
     const cJSON *s = js_obj(it, "state");
     double watched = tms(cJSON_GetObjectItemCaseSensitive(s, "lastWatched"));
@@ -3107,6 +3150,8 @@ int lib_cw_info_node(const cJSON *l, const Item *it, CwInfo *out) {
   if (!(to > 0) || !(d > 0) || to > d * 0.96)
     return 0;
   const char *vid = js_str(s, "video_id", "");
+  if (!sb_vid_fits(vid))
+    return 0;
   if (!strcmp(it->type, "series") && !*vid)
     return 0;
   copy_str(out->vid, sizeof out->vid, *vid ? vid : it->id);

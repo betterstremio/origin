@@ -1909,6 +1909,10 @@ void app_open_external(const char *url, const char *name) {
       char *vid = strchr(id, '/');
       if (vid)
         *vid++ = 0;
+      if (!sb_id_fits(id) || (vid && !sb_vid_fits(vid))) {
+        toast(T("Could not open the link"), 2000, NULL);
+        return;
+      }
       DetailParams p;
       memset(&p, 0, sizeof p);
       snprintf(p.it.type, sizeof p.it.type, "%s", ty);

@@ -35,6 +35,7 @@ char *addon_full(const char *url);
    the real one in the address that is asked. 0: too long for that too (out is empty). addon_id_full: the id behind a
    stand-in (malloc'd), NULL when it is not one. The library, the viewer's own collections and the catalogues' copies on
    disk have the real one */
+#define ADDON_ID_LONGEST 8192 /* an address longer than this is refused by servers */
 int addon_id_short(const char *id, char *out, size_t cap);
 char *addon_id_full(const char *id);
 /* base with tail put in before its ?query, as the official core does: ".../x?a=b" + "/stream/movie/tt1.json" ->
