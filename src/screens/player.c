@@ -1003,6 +1003,7 @@ static unsigned failedSess;
 #define LINE_ELSE_S 20
 static void line_lost(void);
 static int line_all(void);
+static const char *line_text(void);
 static void play_again(double at);
 static int had_played(void);
 static void fail(const char *t) {
@@ -1022,7 +1023,7 @@ static void fail(const char *t) {
   line_lost();
   P.lineAll = P.lineFrom > 0 && line_all();
   if (P.lineFrom > 0)
-    t = T("No connection. Playback goes on when it is back");
+    t = line_text();
   int autoGo = P.canNext && autoPick && !P.pictured && autoTries < AUTO_TRIES && P.lineFrom <= 0 && !P.lineOver;
   P.autoNextAt = autoGo ? now_() + 1.5 : 0;
   if (autoGo)
@@ -1397,6 +1398,9 @@ static void on_line_else(int st, const unsigned char *body, size_t len, void *ud
 static int line_all(void) { /* nobody answers, as far as is known */
   return net_link_down() && !P.lineElse;
 }
+static const char *line_text(void) { /* (it is waited for in both cases) */
+  return P.lineElse ? T("The stream’s server didn’t answer") : T("No connection. Playback goes on when it is back");
+}
 static void line_else_tick(void) {
   static unsigned tok;
   if (P.lineElseReq || now_() < P.lineElseAt || (!P.lineElse && !net_link_down()))
@@ -1418,11 +1422,15 @@ static void line_end(void) {
 /* the keys of the line follow what is known: the first failure can come before it is clear that nothing answers */
 static void line_say(void) {
   int all = line_all();
-  if (all == P.lineAll || form_touch())
+  if (all == P.lineAll)
     return;
   P.lineAll = all;
+  if (form_touch()) { /* (its buttons say the rest) */
+    set_status(line_text());
+    return;
+  }
   char s[400];
-  snprintf(s, sizeof s, "%s  ·  %s", T("No connection. Playback goes on when it is back"),
+  snprintf(s, sizeof s, "%s  ·  %s", line_text(),
            all         ? T("OK: try again  ·  Back: close")
            : P.canNext ? T("OK: try the next stream  ·  Back: close")
                        : T("Press Back to close"));
