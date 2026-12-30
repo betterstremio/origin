@@ -24,6 +24,7 @@
 #include "screens/profiles.h"
 #include "core/sync.h"
 #include "screens/board.h"
+#include "screens/confirmcard.h"
 #include <stdlib.h>
 #include <math.h>
 #include "core/form.h"
@@ -31,9 +32,10 @@
 
 static struct {
   int zone; /* 0 email, 1 password, 2 button, 3 the service (Stremio | Nuvio) */
-  int svc, polling, loadingProfiles,
-      adding; /* svc: 0 Stremio, 1 Nuvio; adding: the other account waits, Back returns to it */
+  int svc, polling, loadingProfiles, adding; /* svc: 0 Stremio, 1 Nuvio; adding: the other account waits, Back returns
+                                                to it (2: the same one, whose session ended, signs in again) */
   int editing; /* OK on a field: typing goes in */
+  int signing; /* the answer to email and password is out */
   int asking; /* the password is being typed in the system's own secure dialog (plat_secret_ask) */
   char email[128], pass[128], err[256];
   char code[32], link[400], stat[256]; /* (a reason in the language: Russian's no-keys one is 222 bytes) */
@@ -181,11 +183,84 @@ static void on_lib(int changed, void *ud) {
   (void)ud;
   step();
 }
+/* signed in again over the account that was here: Home's rows are made anew (it may be another one now) */
+void login_finish(const char *ak);
+static void again_done(void) {
+  L.adding = 0;
+  L.done = 0;
+  board_invalidate_all();
+  login_finish(sb_auth_key());
+}
+static void again_failed(const char *why) { /* the page again, with a new code */
+  L.done = 0;
+  L.started = 0;
+  start_qr();
+  snprintf(L.err, sizeof L.err, "%s", why);
+}
+static void on_replace(int yes, void *ud) {
+  (void)ud;
+  if (sb_other_answer(yes ? SB_OTHER_REPLACES : SB_OTHER_NO))
+    again_done();
+  else
+    again_failed("");
+}
+#define OTHER_WAIT_S 1.5 /* the question comes when the account answers: an OK pressed again by then is not for it */
+static void ask_replace(void) {
+  confirm_show(T("Sign in with another account?"),
+               T("This is not the account this device had. What it keeps for the old one is removed: its list, "
+                 "its watch progress and the profiles made on this device. Those profiles are kept nowhere else."),
+               T("Remove and sign in"), T("Cancel"), on_replace, NULL);
+  confirm_yes_after(OTHER_WAIT_S);
+}
+static void on_same(int yes, void *ud) {
+  (void)ud;
+  if (!yes)
+    ask_replace();
+  else if (sb_other_answer(SB_OTHER_SAME))
+    again_done();
+  else
+    again_failed("");
+}
+static void ask_other(void) {
+  L.done = 1; /* (no new code meanwhile) */
+  if (sb_other_waits() == SB_OTHER_USER)
+    ask_replace();
+  else {
+    confirm_show(T("Is this the same account as before?"),
+                 T("This device does not know whose list and watch progress it keeps. With the same account they stay "
+                   "here and reach it again."),
+                 T("The same account"), T("Another one"), on_same, NULL);
+    confirm_yes_after(OTHER_WAIT_S);
+  }
+}
+static void on_again(int ok, const char *err, void *ud) {
+  (void)ud;
+  if (!L.done || L.adding != 2) {
+    sb_other_answer(SB_OTHER_NO);
+    return;
+  }
+  if (ok)
+    again_done();
+  else if (sb_other_waits())
+    ask_other();
+  else
+    again_failed(T(err && *err ? err : "Sign-in failed"));
+}
 /* signed in: the two halves step back, a slim line runs while the account comes down (library, addons), then
    the start screen fades in over it and Home is revealed from there like at any start: complete, never in pieces */
 void login_finish(const char *ak) {
   if (L.done)
     return;
+  if (L.adding == 2) { /* what is kept here stays only when the key is the same account's */
+    L.done = 1;
+    L.editing = 0;
+    SDL_StopTextInput();
+    timer_start(&L.doneT, 0.6f);
+    L.doneAt = app_now();
+    L.left = 1;
+    sb_login_again(ak, on_again, NULL);
+    return;
+  }
   L.done = 1;
   L.editing = 0;
   SDL_StopTextInput();
@@ -263,6 +338,7 @@ static void on_nv_poll(int ok, const char *err, void *ud) {
 }
 static void on_nv_login(int ok, const char *err, void *ud) {
   (void)ud;
+  L.signing = 0;
   if (!ok) {
     snprintf(L.err, sizeof L.err, "%s", T(err && *err ? err : "Sign-in failed"));
     return;
@@ -272,20 +348,34 @@ static void on_nv_login(int ok, const char *err, void *ud) {
 }
 static void on_login(int ok, const char *err, void *ud) {
   (void)ud;
+  L.signing = 0;
+  if (!ok && sb_other_waits()) {
+    if (L.adding == 2 && !L.done)
+      ask_other();
+    else
+      sb_other_answer(SB_OTHER_NO);
+    return;
+  }
   if (!ok) {
-    snprintf(L.err, sizeof L.err, "%s", err && *err ? err : T("Sign-in failed"));
+    snprintf(L.err, sizeof L.err, "%s", T(err && *err ? err : "Sign-in failed"));
     return;
   }
   L.err[0] = 0; /* sb_login stored the key and the user */
-  login_finish(sb_auth_key());
+  if (L.adding == 2)
+    again_done();
+  else
+    login_finish(sb_auth_key());
 }
 static void do_email(void) {
   if (!L.email[0] || !L.pass[0]) {
     snprintf(L.err, sizeof L.err, "%s", T("Enter email and password"));
     return;
   }
-  L.err[0] = 0;
   toast(T("Signing in…"), 1500, NULL);
+  if (L.signing) /* (its answer is still out: a second one would answer the first one's question) */
+    return;
+  L.signing = 1;
+  L.err[0] = 0;
   if (L.svc)
     nv_login_email(L.email, L.pass, on_nv_login, NULL);
   else
@@ -299,9 +389,12 @@ static void enter(const void *p) {
     login_profile_go(atoi((const char *)p + 5));
     return;
   } /* a profile new on this device */
-  if (p && !strncmp((const char *)p, "add:", 4)) {
-    L.adding = 1;
-    L.svc = atoi((const char *)p + 4);
+  int again = p && !strcmp((const char *)p, "again");
+  if (!again && L.adding == 2)
+    L.adding = 0; /* (that page was left another way than with Back) */
+  if (again || (p && !strncmp((const char *)p, "add:", 4))) {
+    L.adding = again ? 2 : 1;
+    L.svc = again ? 0 : atoi((const char *)p + 4);
     L.done = 0;
     L.restarting = 0;
     L.started = 0;
@@ -461,8 +554,14 @@ static int key(int k) {
     return 1;
   }
   if (k == K_BACK && L.adding && !L.loadingProfiles) {
+    int again = L.adding == 2;
     L.adding = 0;
     L.qrOk = 0;
+    if (again) { /* nothing was put away: the app as it was */
+      topNav.idx = NAV_HOME;
+      app_go(SCR_HOME, NULL, 1);
+      return 1;
+    }
     if (acct_restore_kept()) {
       board_invalidate_all();
       topNav.idx = NAV_HOME;
@@ -598,10 +697,10 @@ static void tick(float dt) {
   }
   if (L.done) {
     timer_tick(&L.doneT, dt);
-    if (!L.restarting && app_now() - L.doneAt > 9) {
+    if (!L.restarting && L.adding != 2 && app_now() - L.doneAt > 9) {
       L.restarting = 1;
       timer_start(&L.restart, 0.5f);
-    } /* a slow network never keeps it here */
+    } /* a slow network never keeps it here (signing in again waits: nothing is signed in before the answer) */
     if (L.restarting && timer_tick(&L.restart, dt) >= 1 &&
         !L.restart.on) { /* the app restarts behind the start screen */
       L.restart.on = 0;
@@ -1051,7 +1150,8 @@ void login_loading_draw(double since, float a) {
   if (a <= 0.004f)
     return;
   gfx_opacity_push(a);
-  text_draw(T("Signed in! Loading…"), SB_W / 2, SB_H / 2 - 44, 32, 700, WHITE_A(255), 0, 0, ALIGN_CENTER);
+  text_draw(T(L.adding == 2 ? "Signing in…" : "Signed in! Loading…"), SB_W / 2, SB_H / 2 - 44, 32, 700, WHITE_A(255), 0,
+            0, ALIGN_CENTER);
   float ly = SB_H / 2 - 44 + text_line_height(32) + 28, lx = SB_W / 2 - 190;
   gfx_rrect(lx, ly, 380, 4, 2, WHITE_A(31));
   gfx_clip_push(lx, ly, 380, 4);

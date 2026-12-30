@@ -120,6 +120,20 @@ const char *sb_auth_key(void) {
   return store_get("authKey", NULL);
 }
 static int acctGen;
+/* The account answers a session that has ended (signed out everywhere, a password changed) with HTTP 200 and error 1,
+   "Session does not exist". Only that counts: a server in trouble, no network or another error says nothing about the
+   session. Nothing is taken away here: the kept library and addons go on working until the viewer signs in again */
+static int sessLost;
+static void session_heard(const cJSON *answer) {
+  const cJSON *code = cJSON_GetObjectItemCaseSensitive(js_obj(answer, "error"), "code");
+  if (cJSON_IsNumber(code) && code->valueint == 1)
+    sessLost = 1;
+  else if (js_arr(answer, "result") || js_obj(answer, "result"))
+    sessLost = 0;
+}
+int sb_session_lost(void) {
+  return sessLost && !acct_is_nuvio() && sb_auth_key();
+}
 int acct_is_nuvio(void) {
   return !strcmp(store_get("acctKind", ""), "nuvio");
 }
@@ -138,10 +152,49 @@ const char *sb_user_id(void) {
     return nv_user_key();
   return js_str(store_node("user"), "_id", "");
 }
+/* Signing in again, over an account that is still here (its session ended): the same one goes on with what this device
+   keeps, and what was watched meanwhile reaches it. For another one that has to go, and the profiles made here are
+   nowhere else: its key waits until the viewer has answered (sb_other_waits, sb_other_answer) */
+static struct {
+  cJSON *user;
+  char key[256];
+} other;
+static void take_account(const char *key, const cJSON *u) {
+  sessLost = 0;
+  store_set("authKey", key);
+  if (u)
+    store_set_node("user", cJSON_Duplicate(u, 1));
+  store_flush();
+}
+static int another_user(const cJSON *u, const char *key) {
+  const char *was = js_str(store_node("user"), "_id", ""), *is = js_str(u, "_id", "");
+  cJSON_Delete(other.user);
+  other.user = NULL;
+  if (acct_is_nuvio() || !sb_auth_key() || (*was && !strcmp(was, is)))
+    return 0;
+  other.user = u ? cJSON_Duplicate(u, 1) : cJSON_CreateObject();
+  copy_str(other.key, sizeof other.key, key);
+  return 1;
+}
+int sb_other_waits(void) {
+  return !other.user ? SB_OTHER_NONE : *js_str(store_node("user"), "_id", "") ? SB_OTHER_USER : SB_OTHER_MAYBE;
+}
+int sb_other_answer(int what) {
+  cJSON *u = other.user;
+  other.user = NULL;
+  int in = u && what != SB_OTHER_NO && !device_kids_active(); /* (nothing of an account is removed in Kids mode) */
+  if (in && what == SB_OTHER_REPLACES)
+    sb_forget_local();
+  if (in)
+    take_account(other.key, u);
+  cJSON_Delete(u);
+  return in;
+}
 typedef struct {
   SbCb cb;
   void *ud;
   int gen;
+  char key[256]; /* (signing in again: kept only once it is known whose it is) */
 } CbBox;
 static void on_login(int st, const unsigned char *b, size_t n, void *ud) {
   CbBox *x = ud;
@@ -154,12 +207,13 @@ static void on_login(int st, const unsigned char *b, size_t n, void *ud) {
   const cJSON *r = js_obj(j, "result");
   const char *ak = js_str(r, "authKey", NULL);
   if (ak) {
-    store_set("authKey", ak);
     const cJSON *u = js_obj(r, "user");
-    if (u)
-      store_set_node("user", cJSON_Duplicate(u, 1));
-    store_flush();
-    x->cb(1, NULL, x->ud);
+    if (another_user(u, ak))
+      x->cb(0, "", x->ud);
+    else {
+      take_account(ak, u);
+      x->cb(1, NULL, x->ud);
+    }
   } else {
     const cJSON *e = js_obj(j, "error");
     x->cb(0, js_str(e, "message", st ? "Sign-in failed" : "No connection"), x->ud);
@@ -198,6 +252,7 @@ static void on_user(int st, const unsigned char *b, size_t n, void *ud) {
   free(x);
 }
 void sb_finish_login(const char *ak, SbCb cb, void *ud) {
+  sessLost = 0;
   store_set("authKey", ak);
   cJSON *o = cJSON_CreateObject();
   cJSON_AddStringToObject(o, "authKey", ak);
@@ -212,6 +267,39 @@ void sb_finish_login(const char *ak, SbCb cb, void *ud) {
   if (!x || !body || !net_post_json(STREMIO_API "/api/getUser", body, on_user, x)) { /* (as in sb_login) */
     free(x);
     cb(1, NULL, ud); /* (the key is stored; the user's details come with the next start) */
+  }
+  free(body);
+}
+static void on_again(int st, const unsigned char *b, size_t n, void *ud) {
+  (void)n;
+  CbBox *x = ud;
+  cJSON *j = st == 200 && x->gen == acctGen ? net_json(b) : NULL;
+  const cJSON *u = js_obj(j, "result");
+  if (u && another_user(u, x->key))
+    x->cb(0, "", x->ud);
+  else {
+    if (u)
+      take_account(x->key, u);
+    x->cb(u != NULL, u ? NULL : st == 200 ? "Sign-in failed" : "No connection", x->ud);
+  }
+  net_json_free(j);
+  free(x);
+}
+void sb_login_again(const char *ak, SbCb cb, void *ud) {
+  cJSON *o = cJSON_CreateObject();
+  cJSON_AddStringToObject(o, "authKey", ak);
+  char *body = cJSON_PrintUnformatted(o);
+  cJSON_Delete(o);
+  CbBox *x = malloc(sizeof *x);
+  if (x) {
+    x->cb = cb;
+    x->ud = ud;
+    x->gen = acctGen;
+    copy_str(x->key, sizeof x->key, ak);
+  }
+  if (!x || !body || !net_post_json(STREMIO_API "/api/getUser", body, on_again, x)) {
+    free(x);
+    cb(0, "No connection", ud);
   }
   free(body);
 }
@@ -270,13 +358,84 @@ void sb_addon_key(const cJSON *a, char *out, size_t cap) {
   const char *id = js_str(js_obj(a, "manifest"), "id", NULL);
   copy_str(out, cap, id && *id ? id : js_str(a, "transportUrl", ""));
 }
+#define OWN_KEY_MAX 320
+static unsigned long long str_hash(const char *s);
+static void addon_hash_key(const cJSON *a, char *out, size_t cap) { /* (never the address itself: it can hold a key) */
+  char k[300];
+  unsigned long long h = str_hash(js_str(a, "transportUrl", ""));
+  sb_addon_key(a, k, sizeof k);
+  snprintf(out, cap, "%s#%08x", k, (unsigned)(h ^ h >> 32));
+}
+/* how many installations of the addon the account has; *nth: this one's place among those of the same name */
+static int addon_copies(const cJSON *a, int *nth) {
+  const char *id = js_str(js_obj(a, "manifest"), "id", ""), *url = js_str(a, "transportUrl", "");
+  const cJSON *x;
+  int n = 0, same = 0;
+  if (nth)
+    *nth = 1;
+  cJSON_ArrayForEach(x, (*id ? sb_addons_account() : NULL)) {
+    if (strcmp(js_str(js_obj(x, "manifest"), "id", ""), id))
+      continue;
+    n++;
+    same += !strcmp(addon_name(x), addon_name(a));
+    if (nth && !strcmp(js_str(x, "transportUrl", ""), url))
+      *nth = same;
+  }
+  return n;
+}
+void sb_addon_own_key(const cJSON *a, char *out, size_t cap) {
+  if (addon_copies(a, NULL) > 1)
+    addon_hash_key(a, out, cap);
+  else
+    sb_addon_key(a, out, cap);
+}
+int sb_addon_is(const cJSON *a, const char *key) {
+  char k[OWN_KEY_MAX];
+  sb_addon_key(a, k, sizeof k);
+  if (!strcmp(k, key))
+    return 1;
+  addon_hash_key(a, k, sizeof k);
+  return !strcmp(k, key);
+}
+void sb_addon_label(const cJSON *a, char *out, size_t cap) {
+  int nth;
+  addon_copies(a, &nth);
+  if (nth > 1)
+    snprintf(out, cap, "%s (%d)", addon_name(a), nth);
+  else
+    copy_str(out, cap, addon_name(a));
+}
+/* a switch per addon: the one of this installation when there is one, else the one kept under the addon's plain key */
+static int addon_switched_on(const char *prefix, const char *key) {
+  char k[OWN_KEY_MAX + 8];
+  snprintf(k, sizeof k, "%s%s", prefix, key);
+  const char *v = store_get(k, NULL);
+  size_t n = strlen(k);
+  if (!v && n > strlen(prefix) + 9 && k[n - 9] == '#') {
+    k[n - 9] = 0;
+    v = store_get(k, NULL);
+  }
+  return !v || strcmp(v, "false");
+}
+/* the key such a switch is kept under: an installation that has one of its own goes on using it when the others go */
+static void addon_switch_key(const cJSON *a, const char *prefix, char *out, size_t cap) {
+  char k[OWN_KEY_MAX + 8];
+  addon_hash_key(a, out, cap);
+  snprintf(k, sizeof k, "%s%s", prefix, out);
+  if (!store_get(k, NULL))
+    sb_addon_own_key(a, out, cap);
+}
+void sb_addon_switch(const cJSON *a, char *key, size_t cap) {
+  char k[OWN_KEY_MAX];
+  addon_switch_key(a, "adOn_", k, sizeof k);
+  snprintf(key, cap, "adOn_%s", k);
+}
 int sb_addon_on(const cJSON *a) {
   if (anime_addon_is_local(a))
     return 1;
-  char k[300], sk[320];
-  sb_addon_key(a, k, sizeof k);
-  snprintf(sk, sizeof sk, "adOn_%s", k);
-  return strcmp(store_get(sk, "true"), "false") != 0;
+  char k[OWN_KEY_MAX];
+  addon_hash_key(a, k, sizeof k);
+  return addon_switched_on("adOn_", k);
 }
 typedef struct {
   void (*cb)(int, void *);
@@ -306,6 +465,7 @@ static void on_addons(int st, const unsigned char *b, size_t n, void *ud) {
     free(next);
     free(curs);
   }
+  session_heard(j);
   net_json_free(j);
   if (x->cb)
     x->cb(changed, x->ud);
@@ -427,12 +587,9 @@ static void home_say(HomeSay *h, int at) {
   h->only[0] = 0;
   const char *want = homerows_addon(h->own);
   if (!h->rules && *want)
-    cJSON_ArrayForEach(ad, sb_addons()) {
-      char id[LIVE_ID_MAX];
-      sb_live_addon_id(ad, id, sizeof id);
-      if (sb_addon_on(ad) && !strcmp(id, want))
-        copy_str(h->only, sizeof h->only, id);
-    } /* (gone or off: every addon again, never an empty Home) */
+    cJSON_ArrayForEach(ad, sb_addons())
+      if (sb_addon_on(ad) && sb_live_addon_is(ad, want))
+        copy_str(h->only, sizeof h->only, want); /* (gone or off: every addon again, never an empty Home) */
 }
 static void ref_row_id(const CatRef *r, char *id) {
   char path[ADDON_URL_MAX];
@@ -452,7 +609,7 @@ static int home_hides(const HomeSay *h, const char *id) {
 static int home_takes(const HomeSay *h, CatRef *r) {
   if (h->rules)
     return nv_home_ref(h->rules, r);
-  char id[HOMEROW_ID], aid[LIVE_ID_MAX], key[24];
+  char id[HOMEROW_ID], key[24];
   const cJSON *it =
       h->names ? nv_home_item(h->names, r->ad, js_str(r->cat, "type", ""), js_str(r->cat, "id", "")) : NULL;
   const char *ct = js_str(it, "custom_title", "");
@@ -461,8 +618,7 @@ static int home_takes(const HomeSay *h, CatRef *r) {
   r->ord = INT_MAX;
   if (h->at != ROWS_HOME && !h->own)
     return 1;
-  sb_live_addon_id(r->ad, aid, sizeof aid);
-  if (h->only[0] && strcmp(aid, h->only))
+  if (h->only[0] && !sb_live_addon_is(r->ad, h->only))
     return 0;
   ref_row_id(r, id);
   if (home_hides(h, id))
@@ -563,7 +719,7 @@ static void row_of(CatRef *ref, HomeRow *o) {
   ref_def(ref, &d);
   memset(o, 0, sizeof *o); /* (Settings compares whole lists) */
   copy_str(o->title, sizeof o->title, d.title);
-  copy_str(o->addon, sizeof o->addon, addon_name(ref->ad));
+  sb_addon_label(ref->ad, o->addon, sizeof o->addon);
   sb_live_addon_id(ref->ad, o->addonId, sizeof o->addonId);
   homerow_id(d.path, o->id);
 }
@@ -658,6 +814,17 @@ const char *sb_home_addon(int at) {
   home_say(&h, at);
   return h.only;
 }
+int sb_home_addon_is(int at, const char *addonId) {
+  const char *only = sb_home_addon(at);
+  const cJSON *ad;
+  cJSON_ArrayForEach(ad, (*only ? sb_addons() : NULL)) {
+    char id[LIVE_ID_MAX];
+    sb_live_addon_id(ad, id, sizeof id);
+    if (!strcmp(id, addonId) && sb_live_addon_is(ad, only))
+      return 1;
+  }
+  return 0;
+}
 void sb_home_addon_set(int at, const char *addonId) {
   cJSON *seed = home_seed(at);
   home_put(at, homerows_with_addon(seed ? seed : home_own(at), addonId));
@@ -699,10 +866,9 @@ int sb_pinned_defs(CatalogDef *out, int max) {
     const cJSON *cats = js_arr(js_obj(ad, "manifest"), "catalogs"), *cat;
     if (!cats)
       continue;
-    char base[ADDON_URL_MAX], aid[LIVE_ID_MAX], rid[HOMEROW_ID];
+    char base[ADDON_URL_MAX], rid[HOMEROW_ID];
     addon_base(ad, base, sizeof base);
-    sb_live_addon_id(ad, aid, sizeof aid);
-    if (say.only[0] && strcmp(aid, say.only))
+    if (say.only[0] && !sb_live_addon_is(ad, say.only))
       continue;
     cJSON_ArrayForEach(cat, cats) {
       const char *ct = js_str(cat, "type", NULL), *ci = js_str(cat, "id", NULL), *nm = js_str(cat, "name", "");
@@ -995,9 +1161,7 @@ static int live_addon(const cJSON *ad) {
 }
 /* what Settings stores to name the addon whose channels the tab shows: its key, or a short hash of one that is too long
    to keep as a setting's value */
-void sb_live_addon_id(const cJSON *ad, char *out, size_t cap) {
-  char k[300];
-  sb_addon_key(ad, k, sizeof k);
+static void live_id(const char *k, char *out, size_t cap) {
   if (strlen(k) < LIVE_ID_MAX) {
     copy_str(out, cap, k);
     return;
@@ -1006,6 +1170,21 @@ void sb_live_addon_id(const cJSON *ad, char *out, size_t cap) {
   for (const char *p = k; *p; p++)
     h = h * 33 + (unsigned char)*p;
   snprintf(out, cap, "#%08x", h);
+}
+void sb_live_addon_id(const cJSON *ad, char *out, size_t cap) {
+  char k[OWN_KEY_MAX];
+  sb_addon_own_key(ad, k, sizeof k);
+  live_id(k, out, cap);
+}
+int sb_live_addon_is(const cJSON *ad, const char *id) {
+  char k[OWN_KEY_MAX], own[LIVE_ID_MAX];
+  sb_addon_key(ad, k, sizeof k);
+  live_id(k, own, sizeof own);
+  if (!strcmp(own, id))
+    return 1;
+  addon_hash_key(ad, k, sizeof k);
+  live_id(k, own, sizeof own);
+  return !strcmp(own, id);
 }
 int sb_live_addons(const cJSON **out, int max) {
   int n = 0;
@@ -1046,11 +1225,9 @@ int sb_live_defs(CatalogDef *out, int max) {
   int ai = 0, n = 0, nlive = 0;
   if (out) {
     cJSON_ArrayForEach(ad, sb_addons()) {
-      char id[LIVE_ID_MAX + 12];
       if (!live_addon(ad))
         continue;
-      sb_live_addon_id(ad, id, sizeof id);
-      if (*want && !strcmp(id, want))
+      if (*want && sb_live_addon_is(ad, want))
         only = ad;
       nlive++;
     }
@@ -1739,13 +1916,11 @@ static int cat_searches(const cJSON *cat, int live) { /* it takes a search and n
  */
 #define SEARCH_IMDB "#imdb"
 static int search_ticked(const char *key) {
-  char k[320];
-  snprintf(k, sizeof k, "seOn_%s", key);
-  return strcmp(store_get(k, "true"), "false") != 0;
+  return addon_switched_on("seOn_", key);
 }
 static int search_addon_ticked(const cJSON *ad) {
-  char k[300];
-  sb_addon_key(ad, k, sizeof k);
+  char k[OWN_KEY_MAX];
+  addon_hash_key(ad, k, sizeof k);
   return search_ticked(k);
 }
 static int addon_searches(const cJSON *ad, int live) {
@@ -1781,15 +1956,15 @@ int sb_search_from(SearchFrom *out, int max) {
     const char *nm = js_str(js_obj(ad, "manifest"), "name", "");
     if (n >= max || !*nm || !addon_searches(ad, 0))
       continue;
-    char k[300];
-    sb_addon_key(ad, k, sizeof k);
-    int seen = 0; /* (one addon installed twice has one switch, as in Settings > Addons) */
+    char k[OWN_KEY_MAX];
+    addon_switch_key(ad, "seOn_", k, sizeof k);
+    int seen = 0;
     for (int i = 0; i < n && !seen; i++)
       seen = !strcmp(out[i].key, k);
     if (seen)
       continue;
     copy_str(out[n].key, sizeof out[n].key, k);
-    copy_str(out[n].name, sizeof out[n].name, nm);
+    sb_addon_label(ad, out[n].name, sizeof out[n].name);
     out[n++].on = !choice || search_ticked(k);
   }
   return n;
@@ -1801,7 +1976,7 @@ int sb_search_from_set(const SearchFrom *l, int n, int i, int on) {
   if (!left)
     return 0;
   for (int j = 0; j < n; j++) {
-    char k[320];
+    char k[OWN_KEY_MAX + 8];
     snprintf(k, sizeof k, "seOn_%s", l[j].key);
     if (search_ticked(l[j].key) != (j == i ? on : l[j].on))
       store_set(k, (j == i ? on : l[j].on) ? "true" : "false");
@@ -3795,6 +3970,7 @@ static void on_pull_get(int st, const unsigned char *b, size_t n, void *ud) {
   cJSON *j = st == 200 ? net_json(b) : NULL;
   const cJSON *items = js_arr(j, "result"), *it;
   r->failed = items ? 0 : r->failed + 1;
+  session_heard(j);
   cJSON *lib = lib_arr();
   if (items && lib)
     cJSON_ArrayForEach(it, items) {
@@ -3858,6 +4034,7 @@ static void on_pull_meta(int st, const unsigned char *b, size_t n, void *ud) {
     return;
   cJSON *j = st == 200 ? net_json(b) : NULL;
   const cJSON *rows = js_arr(j, "result"), *row;
+  session_heard(j);
   int nr = 0, cap = cJSON_GetArraySize(rows);
   PullRow *have = rows ? malloc(sizeof *have * (size_t)(cap + 1)) : NULL;
   r->want = have ? malloc(sizeof *r->want * (size_t)(cap + 1)) : NULL;
@@ -3948,6 +4125,7 @@ void sb_pull_library(void (*cb)(int, void *), void *ud) {
 }
 void sb_account_moved(void) {
   acctGen++;
+  sessLost = 0;
   libSyncing = 0;
 }
 
@@ -4508,11 +4686,16 @@ int sb_stream_addons(const char *type, const char *vid, StreamAddon *out, int ma
     }
   return n;
 }
-/* the viewer's order of the addons ("autoAddonOrder"): the addons' ids hashed, as hex, a comma between (an addon without
-   an id goes by its address, which can hold a debrid key: never written out; a string is what tvOS keeps a copy of) */
-static unsigned long long prio_id(const cJSON *ad) {
+/* the viewer's order of the addons ("autoAddonOrder"): the addons' keys hashed, as hex, a comma between (an addon
+   without an id goes by its address, which can hold a debrid key: never written out; a string is what tvOS keeps a copy
+   of) */
+static unsigned long long prio_id(const cJSON *ad, int own) {
+  char k[OWN_KEY_MAX];
   const char *id = js_str(js_obj(ad, "manifest"), "id", "");
-  return str_hash(*id ? id : js_str(ad, "transportUrl", ""));
+  if (!own)
+    return str_hash(*id ? id : js_str(ad, "transportUrl", ""));
+  addon_hash_key(ad, k, sizeof k);
+  return str_hash(k);
 }
 static int prio_sorted(const cJSON **out, unsigned long long *id) { /* (each ADDONS_MAX long) */
   unsigned long long want[ADDONS_MAX];
@@ -4530,10 +4713,15 @@ static int prio_sorted(const cJSON **out, unsigned long long *id) { /* (each ADD
       break;
     if (!addon_declares(ad, "stream"))
       continue;
-    unsigned long long h = prio_id(ad);
+    unsigned long long h = prio_id(ad, 1), plain = prio_id(ad, 0);
     int r = 0, j = n++;
     while (r < nw && want[r] != h)
       r++;
+    if (r == nw) /* no place of its own: the addon's, from an order made before it was installed twice */
+      for (r = 0; r < nw && want[r] != plain;)
+        r++;
+    if (addon_copies(ad, NULL) < 2)
+      h = plain;
     for (; j > 0 && rank[j - 1] > r; j--) {
       rank[j] = rank[j - 1];
       out[j] = out[j - 1];
@@ -4555,7 +4743,7 @@ int sb_addon_prio(StreamAddon *out, int max) {
       k++;
     if (k < n)
       continue;
-    copy_str(out[n].name, sizeof out[n].name, addon_name(ad[i]));
+    sb_addon_label(ad[i], out[n].name, sizeof out[n].name);
     out[n++].key = id[i];
   }
   return n;

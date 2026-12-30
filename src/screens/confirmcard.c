@@ -18,7 +18,7 @@
 static struct {
   int open, info; /* info: a text to read, closed with OK or Back (no question) */
   float ch;
-  double at, outAt;
+  double at, outAt, yesAt; /* yesAt: when yes can be said */
   char title[120], body[800], yes[64], no[64];
   char *full; /* info: the whole text */
   char page[TEXT_PAGE_WINDOW + 1]; /* the page shown (kept while the card fades out) */
@@ -92,6 +92,11 @@ static void page_step(int d) {
   if (C.full && p >= 0 && p < C.pages && p != C.at_page)
     page_set(p);
 }
+static void on_click(int a, int b) {
+  (void)b;
+  if (!a || app_now() >= C.yesAt)
+    finish(a);
+}
 static int key(int k) {
   if (!C.open) {
     detach();
@@ -103,7 +108,7 @@ static int key(int k) {
   else if (C.info && (k == K_UP || k == K_LEFT))
     page_step(-1);
   else if (k == K_OK)
-    finish(1);
+    on_click(1, 0);
   else if (k == K_BACK)
     finish(0);
   return 1;
@@ -122,10 +127,6 @@ static void on_page(int a, int b) {
     page_step(1);
   else
     page_set(0);
-}
-static void on_click(int a, int b) {
-  (void)b;
-  finish(a);
 }
 static float ease_q(float x) {
   return x <= 0 ? 0 : x >= 1 ? 1 : 1 - powf(1 - x, 4);
@@ -185,8 +186,8 @@ static void draw(void) {
         hit_act(rtl ? px : px - wp, hy - 30, wp, 60, on_page, 0, 0);
     }
   } else {
-    float w1 = key_hint(tx, hy, K_OK, C.yes, WHITE_A(240), rtl), gap = 56, hx2 = rtl ? tx - w1 - gap : tx + w1 + gap,
-          w2 = key_hint(hx2, hy, K_BACK, C.no, WHITE_A(200), rtl);
+    float w1 = key_hint(tx, hy, K_OK, C.yes, WHITE_A(app_now() < C.yesAt ? 90 : 240), rtl), gap = 56,
+          hx2 = rtl ? tx - w1 - gap : tx + w1 + gap, w2 = key_hint(hx2, hy, K_BACK, C.no, WHITE_A(200), rtl);
     if (C.open) {
       hit_act(x, y, CW, CH, NULL, 0, 0);
       hit_act(rtl ? tx - w1 : tx, hy - 30, w1, 60, on_click, 1, 0);
@@ -232,7 +233,7 @@ static void show(int info, const char *title, const char *body, const char *yes,
   C.ud = ud;
   C.info = info;
   C.ch = CH0;
-  C.at = app_now();
+  C.at = C.yesAt = app_now();
   C.open = 1;
   if (info) { /* as tall as its first page (the fullest) */
     int lines = text_wrap_count(C.page, CW - 2 * PAD, INFO_LINES, 28, 400, 0);
@@ -252,6 +253,9 @@ static void show(int info, const char *title, const char *body, const char *yes,
 }
 void confirm_show(const char *title, const char *body, const char *yes, const char *no, ConfirmCb cb, void *ud) {
   show(0, title, body, yes, no, cb, ud);
+}
+void confirm_yes_after(double seconds) {
+  C.yesAt = C.at + seconds;
 }
 void info_show(const char *title, const char *body, const char *close) {
   show(1, title, body, "", close, NULL, NULL);

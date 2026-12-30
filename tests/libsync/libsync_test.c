@@ -218,6 +218,103 @@ static const char *str(const cJSON *it, const char *k) {
   return cJSON_GetObjectItem(it, k)->valuestring;
 }
 
+/* the session ended elsewhere: known from the account's own answer alone, and nothing kept here is taken away */
+static void answer_with(int status, const char *text) {
+  NetCb cb = asked[0].cb;
+  void *ud = asked[0].ud;
+  cJSON_Delete(asked[0].body);
+  memmove(asked, asked + 1, sizeof asked[0] * (size_t)--nAsked);
+  cb(status, (const unsigned char *)text, strlen(text), ud);
+}
+static void test_session_ended(void) {
+  static const char *ended = "{\"error\":{\"message\":\"Session does not exist\",\"code\":1}}";
+  sign_in();
+  cJSON_AddItemToObject(store_branch("lib", 0), "tt1", item("tt1", "2020-01-01T00:00:00.000Z", 100));
+  store_set_node("addons", cJSON_Parse("[{\"transportUrl\":\"https://a.example/manifest.json\"}]"));
+  static const struct {
+    int status;
+    const char *text;
+  } trouble[] = { { 0, "" },
+                  { 500, "{\"error\":{\"code\":1}}" },
+                  { 200, "<html>Bad gateway</html>" },
+                  { 200, "{\"error\":{\"message\":\"Too many requests\",\"code\":429}}" },
+                  { 200, "{\"error\":\"1\"}" } };
+  for (int i = 0; i < 5; i++) {
+    sb_sync_addons(on_told, NULL);
+    answer_with(trouble[i].status, trouble[i].text);
+    sb_pull_library(on_told, NULL);
+    answer_with(trouble[i].status, trouble[i].text);
+    assert(!sb_session_lost());
+  }
+  sb_sync_addons(on_told, NULL);
+  answer_with(200, ended);
+  assert(sb_session_lost());
+  sb_sync_addons(on_told, NULL);
+  answer_with(0, ""); /* (no network after it: still ended) */
+  assert(sb_session_lost());
+  sb_pull_library(on_told, NULL); /* the account answers again: in order */
+  answer_all();
+  assert(!sb_session_lost());
+  sb_pull_library(on_told, NULL);
+  answer_with(200, ended);
+  assert(sb_session_lost() && !nAsked && sb_auth_key() && lib_get("tt1") &&
+         cJSON_GetArraySize(store_node("addons")) == 1);
+  sb_sync_addons(on_told, NULL);
+  sb_forget_local(); /* signed out, and in again before the old session's answer */
+  sign_in();
+  answer_with(200, ended);
+  assert(!sb_session_lost());
+  sb_forget_local();
+}
+/* signing in again over the ended session: the same account goes on with what is kept here. For another one, or when
+   nobody knows whose it is, nothing changes before the viewer has answered. A key nobody could be asked about changes
+   nothing either */
+static void on_in(int ok, const char *err, void *ud) {
+  (void)err;
+  *(int *)ud = ok;
+}
+static const char *user_id(void) {
+  cJSON *id = cJSON_GetObjectItem(store_node("user"), "_id");
+  return id ? id->valuestring : "";
+}
+static void test_again(void) {
+  enum { SAME, OTHER, UNKNOWN };
+  for (int who = SAME; who <= UNKNOWN; who++)
+    for (int typed = 0; typed < 2; typed++)
+      for (int answer = SB_OTHER_NO; answer <= SB_OTHER_REPLACES; answer++) {
+        int ok = -1;
+        char before[64];
+        sign_in();
+        snprintf(before, sizeof before, "%s", sb_auth_key());
+        store_set_node("user", cJSON_Parse(who == UNKNOWN ? "{}" : "{\"_id\":\"ana\"}"));
+        cJSON_AddItemToObject(store_branch("lib", 0), "tt1", item("tt1", "2020-01-01T00:00:00.000Z", 100));
+        if (!typed) {
+          sb_login_again("key2", on_in, &ok);
+          answer_with(0, "");
+          assert(!ok && !strcmp(sb_auth_key(), before) && lib_get("tt1") && !sb_other_waits());
+          sb_login_again("key2", on_in, &ok);
+          answer_with(200, who == OTHER ? "{\"result\":{\"_id\":\"eva\"}}" : "{\"result\":{\"_id\":\"ana\"}}");
+        } else {
+          sb_login("a@example.com", "x", on_in, &ok);
+          answer_with(200, who == OTHER ? "{\"result\":{\"authKey\":\"key2\",\"user\":{\"_id\":\"eva\"}}}"
+                                        : "{\"result\":{\"authKey\":\"key2\",\"user\":{\"_id\":\"ana\"}}}");
+        }
+        const char *is = who == OTHER ? "eva" : "ana";
+        if (who == SAME)
+          assert(ok == 1 && !sb_other_waits());
+        else {
+          assert(!ok && !strcmp(sb_auth_key(), before) && strcmp(user_id(), is) && lib_get("tt1"));
+          assert(sb_other_waits() == (who == OTHER ? SB_OTHER_USER : SB_OTHER_MAYBE));
+          assert(sb_other_answer(answer) == (answer != SB_OTHER_NO) && !sb_other_waits());
+        }
+        int in = who == SAME || answer != SB_OTHER_NO;
+        assert(!strcmp(sb_auth_key(), in ? "key2" : before) && (!strcmp(user_id(), is)) == in);
+        assert((lib_get("tt1") == NULL) == (who != SAME && answer == SB_OTHER_REPLACES));
+        sb_other_answer(SB_OTHER_REPLACES); /* (nothing waits any more: nothing happens) */
+        assert(!strcmp(sb_auth_key(), in ? "key2" : before));
+        sb_forget_local();
+      }
+}
 /* 5200 titles, the newest last in the server's list: all of them come, the newest 500 first, and the caller (the
    sign-in's loading) goes on after those */
 static void test_large(void) {
@@ -377,6 +474,8 @@ static void test_addons(void) {
 }
 int main(void) {
   root = cJSON_CreateObject();
+  test_session_ended();
+  test_again();
   test_large();
   test_changed_meanwhile();
   test_sign_out();

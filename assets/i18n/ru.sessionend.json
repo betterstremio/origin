@@ -1,0 +1,13 @@
+{
+  "Your Stremio session ended. Sign in again in Settings › Account": "Сеанс Stremio завершён. Войдите снова: Настройки › Аккаунт",
+  "Sign in again": "Войти снова",
+  "Your Stremio session ended: what you watch here no longer reaches your account": "Сеанс Stremio завершён: то, что вы смотрите здесь, больше не попадает в ваш аккаунт",
+  "Add the password too: nntps://user:password@server:563/8": "Добавьте и пароль: nntps://пользователь:пароль@сервер:563/8",
+  "Sign in with another account?": "Войти в другой аккаунт?",
+  "This is not the account this device had. What it keeps for the old one is removed: its list, its watch progress and the profiles made on this device. Those profiles are kept nowhere else.": "Это не тот аккаунт, который был на этом устройстве. Всё, что хранится здесь для прежнего, будет удалено: его список, прогресс просмотра и профили, созданные на этом устройстве. Эти профили больше нигде не сохранены.",
+  "Remove and sign in": "Удалить и войти",
+  "Is this the same account as before?": "Это тот же аккаунт, что и раньше?",
+  "This device does not know whose list and watch progress it keeps. With the same account they stay here and reach it again.": "Устройство не знает, чей список и прогресс просмотра оно хранит. С тем же аккаунтом они останутся здесь и снова попадут в него.",
+  "The same account": "Тот же аккаунт",
+  "Another one": "Другой"
+}

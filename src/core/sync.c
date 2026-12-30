@@ -105,6 +105,13 @@ void sync_tick(void) {
     if (!nv_session_lost())
       gone = 0;
   }
+  static int told; /* (once, until it is in order again: what is kept here goes on working, only the syncing stopped) */
+  if (!sb_session_lost())
+    told = 0;
+  else if (!told && app_splash_done && SCR != SCR_LOGIN && !player_open() && !device_kids_active()) {
+    told = 1;
+    toast(T("Your Stremio session ended. Sign in again in Settings \xe2\x80\xba Account"), 6000, NULL);
+  }
   if (!libBoot && now - bootAt >= 0.7) {
     libBoot = 1;
     sb_pull_library(on_lib, NULL);
