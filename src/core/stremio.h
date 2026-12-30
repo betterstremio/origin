@@ -22,6 +22,11 @@ typedef struct {
   int video; /* a video site's (core/videos.h): VID_VIDEO or VID_CHANNEL; 0 anything else */
   char epName[256]; /* an episode card on a title page: its menu offers the streams */
 } Item;
+/* an id cut to fit is another id: the addon does not know it, or answers for another episode. One that does not fit an
+   Item gets a stand-in where it comes in (core/addons.h: sb_item_id, lib_vid and a title's list of videos give it); one
+   too long for that too is left out. lib_fits: the same for a library item (the account's own keeps it) */
+int sb_id_fits(const char *id);
+int lib_fits(const cJSON *libraryItem);
 typedef struct {
   Item *items;
   int n;
@@ -177,8 +182,7 @@ int sb_meta_choice(void); /* Cinemeta is among them and so is another: which goe
 int sb_video_special(const cJSON *video); /* an explicit season 0 (a missing season is NOT a special) */
 int sb_video_unreleased(const cJSON *video); /* not aired yet by the title page's rules (a future date, or TBA) */
 void sb_fill_item(Item *it, const cJSON *m, const char *type);
-void sb_item_id(Item *it, const char *type,
-                const char *id); /* its id alone (a channel's may be a stand-in: addons.h) */
+void sb_item_id(Item *it, const char *id); /* its id alone (a long one's stand-in: addons.h) */
 int sb_img_hiq(void); /* the big picture sizes are asked for (a desktop, or a webOS TV with the memory for them) */
 const char *sb_poster_of(const Item *it, char *buf, size_t cap);
 /* Channels come in two types: Live TV's "tv", and Stremio's "channel", which is a live one too when its details list no
@@ -202,6 +206,8 @@ void sb_fmt_runtime(int mn, char *out, size_t cap);
 /* ---- library / Continue Watching / watched ---- */
 cJSON *lib_all(void); /* the whole library (an object keyed by id; belongs to the store) */
 cJSON *lib_get(const char *id); /* the account's item or NULL (belongs to the store) */
+/* the video it was left on, as the lists have it ("": none); to be read at once, not kept */
+const char *lib_vid(const cJSON *lit);
 int lib_has(const char *id); /* in the Library (not removed) */
 int lib_toggle(const Item *it); /* 0: left as it was (the card of a channel whose id is no longer known: addons.h) */
 /* Continue Watching kinds; LIB_CW_NO_ANIME (or-ed with SERIES, MOVIES or ALL) leaves anime out. LIB_CW_UPCOMING adds,

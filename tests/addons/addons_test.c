@@ -139,7 +139,7 @@ int main(void) {
     eq("an id too long to ask for", addon_id_short(huge, s3, sizeof s3) || s3[0] ? "kept" : "left out", "left out");
     /* more than are kept: the last ones are there, the first are gone */
     char last[64] = "";
-    for (int i = 0; i < 9000; i++) {
+    for (int i = 0; i < 33000; i++) {
       snprintf(id2, sizeof id2, "cnc:%070d", i);
       addon_id_short(id2, last, sizeof last);
     }
@@ -148,6 +148,17 @@ int main(void) {
     free(f);
     eq("many long ids: the oldest left", addon_id_full(s1) ? "still there" : "gone", "gone");
     eq("many long ids: which is known", addon_id_lost(s1) && !addon_id_lost(last) ? "yes" : "no", "yes");
+    eq("an ordinary id is never lost", addon_id_lost("tt0816692:1:2") || addon_id_lost("a~~b") ? "yes" : "no", "no");
+    /* a video's id: 79 letters fit, but a film's own is as the film's */
+    char film[71], v[80], want[80];
+    memset(film, 'f', 70);
+    film[70] = 0;
+    addon_id_short(film, s1, sizeof s1);
+    eq("a film's video id is its own", addon_vid_short(film, film, v, sizeof v) ? v : "(none)", s1);
+    eq("also when the title's is the stand-in", addon_vid_short(film, s1, v, sizeof v) ? v : "(none)", s1);
+    snprintf(want, sizeof want, "%.60s:1:2", film);
+    eq("an episode's id that fits is itself", addon_vid_short(want, s1, v, sizeof v) ? v : "(none)", want);
+    eq("an ordinary episode's too", addon_vid_short("tt1:1:2", "tt1", v, sizeof v) ? v : "(none)", "tt1:1:2");
     eq("an ordinary id is never lost",
        addon_id_lost("tt0816692") || addon_id_lost("a~~b") || addon_id_lost("news~~0123456789abcdef") ? "yes" : "no",
        "no");

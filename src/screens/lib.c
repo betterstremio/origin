@@ -163,7 +163,7 @@ static void load(void) {
   L.all = calloc(cap, sizeof *L.all);
   const cJSON *x;
   cJSON_ArrayForEach(x, lib) {
-    if (!js_str(x, "name", "")[0] || iptv_hidden(js_str(x, "_id", "")))
+    if (!js_str(x, "name", "")[0] || !lib_fits(x) || iptv_hidden(js_str(x, "_id", "")))
       continue;
     const cJSON *st = js_obj(x, "state");
     const char *ty = js_str(x, "type", "");
@@ -176,7 +176,7 @@ static void load(void) {
     memset(o, 0, sizeof *o);
     Item *it = &o->it;
     const char *type = js_str(x, "type", "");
-    sb_item_id(it, type, js_str(x, "_id", ""));
+    sb_item_id(it, js_str(x, "_id", ""));
     it->video = vid_kind(type, it->id, js_str(x, "posterShape", NULL));
     snprintf(it->type, sizeof it->type, "%s", *type ? type : "movie"); /* (its own: its addon answers to no other) */
     snprintf(it->name, sizeof it->name, "%s", js_str(x, "name", ""));

@@ -817,8 +817,9 @@ static void pinned_rows(Board *b) {
 }
 /* Discover's head, under its spotlight: the collections, the pinned first */
 static int favourite(const cJSON *item) {
-  return sb_type_channel(js_str(item, "type", "")) && !js_bool(item, "removed", 0) && !js_bool(item, "temp", 0) &&
-         !(sb_videos_tab() && vid_id(js_str(item, "_id", ""))) && !iptv_hidden(js_str(item, "_id", ""));
+  return sb_type_channel(js_str(item, "type", "")) && lib_fits(item) && !js_bool(item, "removed", 0) &&
+         !js_bool(item, "temp", 0) && !(sb_videos_tab() && vid_id(js_str(item, "_id", ""))) &&
+         !iptv_hidden(js_str(item, "_id", ""));
 }
 static unsigned kindsAsk; /* bumped when Home's catalogues changed: the Shows / Movies rows leave out Home's */
 static void live_favourites(Board *b) {
@@ -928,7 +929,7 @@ static void my_list_items(ItemList *out, int series, int movies, int anime, int 
   cJSON_ArrayForEach(it, lib) {
     const char *ty = js_str(it, "type", "");
     if (!((series && !strcmp(ty, "series")) || (movies && !strcmp(ty, "movie"))) || js_bool(it, "removed", 0) ||
-        js_bool(it, "temp", 0) || !js_str(it, "name", "")[0])
+        js_bool(it, "temp", 0) || !js_str(it, "name", "")[0] || !lib_fits(it))
       continue;
     if (anime && lib_item_is_anime(it))
       continue;
@@ -943,7 +944,7 @@ static void my_list_items(ItemList *out, int series, int movies, int anime, int 
     for (int i = 0; i < n && l.items; i++) {
       Item *o = &l.items[l.n++];
       const cJSON *e = pk[i].it;
-      snprintf(o->id, sizeof o->id, "%s", js_str(e, "_id", ""));
+      sb_item_id(o, js_str(e, "_id", ""));
       snprintf(o->type, sizeof o->type, "%s", js_str(e, "type", "movie"));
       snprintf(o->name, sizeof o->name, "%s", js_str(e, "name", ""));
       snprintf(o->poster, sizeof o->poster, "%s", js_str(e, "poster", ""));

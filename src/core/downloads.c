@@ -6,6 +6,7 @@
 #include "core/audiolang.h"
 #include "core/best.h"
 #include "core/form.h"
+#include "core/addons.h"
 #include "core/json.h"
 #include "core/net.h"
 #include "core/prof.h"
@@ -31,6 +32,7 @@ typedef struct {
   double size; /* of the chosen source, as its addon says (0: not said) */
   int exact, maxRes, refreshed;
   Stream *source; /* URLs and request headers stay in memory */
+  char *longId, *longVid; /* the real ids when item has stand-ins (addons.h), which mean nothing to the next start */
 } Entry;
 
 typedef struct {
@@ -141,7 +143,8 @@ static int add_entry(cJSON *list, const Entry *e) { /* 0: out of memory */
   char addon[24];
   snprintf(addon, sizeof addon, "%llu", e->addon);
   return cJSON_AddNumberToObject(o, "key", d->key) && cJSON_AddStringToObject(o, "owner", e->owner) &&
-         cJSON_AddStringToObject(o, "id", d->id) && cJSON_AddStringToObject(o, "vid", d->vid) &&
+         cJSON_AddStringToObject(o, "id", e->longId ? e->longId : d->id) &&
+         cJSON_AddStringToObject(o, "vid", e->longVid ? e->longVid : d->vid) &&
          cJSON_AddStringToObject(o, "type", d->type) && cJSON_AddStringToObject(o, "title", d->title) &&
          cJSON_AddStringToObject(o, "label", d->label) && cJSON_AddNumberToObject(o, "season", d->season) &&
          cJSON_AddNumberToObject(o, "episode", d->episode) && cJSON_AddNumberToObject(o, "state", d->state) &&
@@ -254,8 +257,10 @@ static void load(void) {
     d->state = (int)js_num(o, "state", DL_FAILED);
     d->position = js_num(o, "position", 0);
     e->maxRes = (int)js_num(o, "maxRes", 0);
-    snprintf(d->id, sizeof d->id, "%s", js_str(o, "id", ""));
-    snprintf(d->vid, sizeof d->vid, "%s", js_str(o, "vid", ""));
+    addon_id_short(js_str(o, "id", ""), d->id, sizeof d->id);
+    addon_vid_short(js_str(o, "vid", ""), d->id, d->vid, sizeof d->vid);
+    e->longId = addon_id_full(d->id);
+    e->longVid = addon_id_full(d->vid);
     snprintf(d->type, sizeof d->type, "%s", js_str(o, "type", ""));
     utf8_fit(d->title, sizeof d->title, js_str(o, "title", ""));
     utf8_fit(d->label, sizeof d->label, js_str(o, "label", ""));
@@ -331,7 +336,7 @@ int downloads_add(const Download *item, const Stream *source, int maxResolution)
   load();
   char owner[256];
   if (!loaded || !item->id[0] || !item->vid[0] || !owner_key(owner, sizeof owner) ||
-      (source && !downloads_eligible(source)))
+      (source && !downloads_eligible(source)) || addon_id_lost(item->id) || addon_id_lost(item->vid))
     return DL_ADD_FAILED;
   for (int i = 0; i < count; i++) {
     Entry *e = &entries[i];
@@ -358,6 +363,8 @@ int downloads_add(const Download *item, const Stream *source, int maxResolution)
   *e = (Entry){ .item = *item, .maxRes = maxResolution };
   if (source && !select_source(e, source))
     return DL_ADD_FAILED;
+  e->longId = addon_id_full(item->id);
+  e->longVid = addon_id_full(item->vid);
   snprintf(e->owner, sizeof e->owner, "%s", owner);
   e->item.key = nextKey++;
   e->item.state = DL_QUEUED;
@@ -818,9 +825,14 @@ void downloads_retry(int key) {
   }
 }
 
+static void free_entry(Entry *e) {
+  free(e->source);
+  free(e->longId);
+  free(e->longVid);
+}
 static void remove_entry(Entry *e) {
   delete_files(e->item.key);
-  free(e->source);
+  free_entry(e);
   count--;
   memmove(e, e + 1, (entries + count - e) * sizeof *e);
   dirty = 1;
@@ -983,7 +995,7 @@ void downloads_shutdown(void) {
     plat_download_status(-2, 0);
   }
   for (int i = 0; i < count; i++)
-    free(entries[i].source);
+    free_entry(&entries[i]);
   free(entries);
   entries = NULL;
   count = loaded = active = 0;

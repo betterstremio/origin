@@ -66,24 +66,25 @@ static void long_base(const char *u, size_t n, const char *q, char *out, size_t 
 /* ---- long ids: the stand-in is the beginning of the id (addons go by its prefix), ID_MARK and its hash in hex ---- */
 #define ID_MARK "~~"
 #define ID_HEAD 44
-#define ID_LONGEST 8192 /* an address longer than this is refused by servers */
-#define IDS_MAX 8192
-#define IDS_BYTES (4u << 20)
+#define IDS_MAX 32768 /* (a series is a few hundred of them, and 40 titles are kept in memory) */
+#define IDS_BYTES (8u << 20)
+#define IDS_CHAINS 4096
 static struct {
   unsigned long long h;
   char *id;
   int next; /* in its chain: the place + 1 */
 } ids[IDS_MAX];
-static int idChain[1024], idFirst, idCount; /* kept in the order they came: the oldest goes first */
+static int idChain[IDS_CHAINS], idFirst, idCount; /* kept in the order they came: the oldest goes first */
 static size_t idBytes;
+static unsigned idDrops;
 static int id_find(unsigned long long h) {
-  int i = idChain[h % 1024];
+  int i = idChain[h % IDS_CHAINS];
   while (i && ids[i - 1].h != h)
     i = ids[i - 1].next;
   return i - 1;
 }
 static void id_drop_oldest(void) {
-  int *l = &idChain[ids[idFirst].h % 1024];
+  int *l = &idChain[ids[idFirst].h % IDS_CHAINS];
   while (*l != idFirst + 1)
     l = &ids[*l - 1].next;
   *l = ids[idFirst].next;
@@ -92,6 +93,7 @@ static void id_drop_oldest(void) {
   ids[idFirst].id = NULL;
   idFirst = (idFirst + 1) % IDS_MAX;
   idCount--;
+  __atomic_add_fetch(&idDrops, 1, __ATOMIC_RELAXED);
 }
 int addon_id_short(const char *id, char *out, size_t cap) {
   size_t n = strlen(id), head = ID_HEAD;
@@ -101,7 +103,7 @@ int addon_id_short(const char *id, char *out, size_t cap) {
   }
   if (cap)
     *out = 0;
-  char *kept = n <= ID_LONGEST && cap > ID_HEAD + sizeof ID_MARK + 16 ? malloc(n + 1) : NULL;
+  char *kept = n <= ADDON_ID_LONGEST && cap > ID_HEAD + sizeof ID_MARK + 16 ? malloc(n + 1) : NULL;
   if (!kept)
     return 0;
   memcpy(kept, id, n + 1);
@@ -118,8 +120,8 @@ int addon_id_short(const char *id, char *out, size_t cap) {
     int i = (idFirst + idCount++) % IDS_MAX;
     ids[i].h = h;
     ids[i].id = kept;
-    ids[i].next = idChain[h % 1024];
-    idChain[h % 1024] = i + 1;
+    ids[i].next = idChain[h % IDS_CHAINS];
+    idChain[h % IDS_CHAINS] = i + 1;
     idBytes += n + 1;
     kept = NULL;
   }
@@ -152,6 +154,9 @@ char *addon_id_full(const char *id) {
   const char *m = id_mark(id);
   return m ? id_at(m) : NULL;
 }
+int addon_id_stand_in(const char *id) {
+  return id_mark(id) != NULL;
+}
 int addon_id_lost(const char *id) {
   const char *m = id_mark(id);
   if (!m || m - id < ID_HEAD - 3) /* (shorter than any stand-in: an addon's own id) */
@@ -161,6 +166,19 @@ int addon_id_lost(const char *id) {
   int gone = id_find(h) < 0;
   pthread_mutex_unlock(&longMu);
   return gone;
+}
+unsigned addon_ids_dropped(void) {
+  return __atomic_load_n(&idDrops, __ATOMIC_RELAXED);
+}
+int addon_vid_episode(const char *vid) {
+  return strchr(vid, ':') || id_mark(vid);
+}
+int addon_vid_short(const char *vid, const char *title, char *out, size_t cap) {
+  char t[ADDON_ID_CAP], v[ADDON_ID_CAP];
+  if (strlen(vid) >= sizeof v && addon_id_short(title, t, sizeof t) && addon_id_short(vid, v, sizeof v) &&
+      !strcmp(t, v))
+    vid = v; /* (a film's own: in one form, wherever it is) */
+  return addon_id_short(vid, out, cap);
 }
 /* an address with a stand-in for its id: the id itself, encoded, in its place */
 static char *url_with_id(const char *url) {

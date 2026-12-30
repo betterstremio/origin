@@ -33,12 +33,22 @@ char *addon_full(const char *url);
 /* The same for an id that does not fit where the app keeps ids (an addon that writes a whole address in it): cut, it
    would be another id. out: the id itself, or a stand-in that begins like it and is the same each time; addon_full puts
    the real one in the address that is asked. 0: too long for that too (out is empty). addon_id_full: the id behind a
-   stand-in (malloc'd), NULL when it is not one. The library, the viewer's own collections and the catalogues' copies on
-   disk have the real one */
+   stand-in (malloc'd), NULL when it is not one. Whatever is kept or sent has the real one: the library, the downloads,
+   the viewer's own collections, the catalogues' copies on disk (a key that is only looked up, as a remembered stream's,
+   may be a stand-in) */
+#define ADDON_ID_LONGEST 8192 /* an address longer than this is refused by servers */
 int addon_id_short(const char *id, char *out, size_t cap);
 char *addon_id_full(const char *id);
+/* a video's id, the same way: 79 letters fit (Item.videoId), but one that is its title's own id (title: either form of
+   it) is as the title's is */
+#define ADDON_ID_CAP 64 /* Item.id */
+int addon_vid_short(const char *vid, const char *title, char *out, size_t cap);
 /* a stand-in whose id is no longer known (the oldest go when there are too many): nothing is to be kept under it */
 int addon_id_lost(const char *id);
+unsigned addon_ids_dropped(void); /* how many have gone: while it stands still, none is newly lost */
+int addon_id_stand_in(const char *id);
+/* an episode's id, not its series': it has a colon ("tt1:1:2"), which a stand-in can have lost */
+int addon_vid_episode(const char *vid);
 /* base with tail put in before its ?query, as the official core does: ".../x?a=b" + "/stream/movie/tt1.json" ->
    ".../x/stream/movie/tt1.json?a=b" */
 void addon_join(char *out, size_t cap, const char *base, const char *tail);

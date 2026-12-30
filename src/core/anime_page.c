@@ -499,7 +499,8 @@ int anime_page_mylist(ItemList *out) {
     return 0;
   const cJSON *it;
   cJSON_ArrayForEach(it, lib) {
-    if (js_bool(it, "removed", 0) || js_bool(it, "temp", 0) || !js_str(it, "name", "")[0] || !lib_item_is_anime(it))
+    if (js_bool(it, "removed", 0) || js_bool(it, "temp", 0) || !js_str(it, "name", "")[0] || !lib_fits(it) ||
+        !lib_item_is_anime(it))
       continue;
     pk[n].it = it;
     pk[n++].at = mtime_ms(cJSON_GetObjectItemCaseSensitive(it, "_mtime"));
@@ -510,7 +511,7 @@ int anime_page_mylist(ItemList *out) {
     for (int i = 0; i < n && out->items; i++) {
       Item *o = &out->items[out->n++];
       const cJSON *l = pk[i].it;
-      snprintf(o->id, sizeof o->id, "%s", js_str(l, "_id", ""));
+      sb_item_id(o, js_str(l, "_id", ""));
       snprintf(o->type, sizeof o->type, "%s", js_str(l, "type", "series"));
       snprintf(o->name, sizeof o->name, "%s", js_str(l, "name", ""));
       snprintf(o->poster, sizeof o->poster, "%s", js_str(l, "poster", ""));

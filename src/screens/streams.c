@@ -8,6 +8,7 @@
 #include "screens/streams.h"
 #include <SDL2/SDL.h>
 #include "screens/sheet.h"
+#include "core/addons.h"
 #include "core/app.h"
 #include "core/audiolang.h"
 #include "core/best.h"
@@ -780,7 +781,7 @@ static void info_close(void) {
 }
 /* an episode's list: its Watched pill by its name at the top (Up from the list or the providers) */
 static int is_ep_list(void) {
-  return S.ep[0] && strchr(S.vid, ':') != NULL;
+  return S.ep[0] && addon_vid_episode(S.vid);
 }
 static Item ep_item(void) {
   Item it;

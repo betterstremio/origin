@@ -17,6 +17,7 @@
 #include "screens/revpanel.h"
 #include "screens/sheet.h"
 #include "screens/streams.h"
+#include "core/addons.h"
 #include "core/app.h"
 #include "core/keys.h"
 #include "core/i18n.h"
@@ -869,7 +870,7 @@ void cwmenu_show(const Item *it) {
   if (!it->ep && !it->airs && (!strcmp(it->type, "movie") || !strcmp(it->type, "series")))
     add(A_REFRESH, "refresh", T("Refresh sources"));
   int canMark = !it->airs && it->video != VID_CHANNEL &&
-                ((!plays && strcmp(it->type, "series")) || strchr(it->videoId, ':'));
+                ((!plays && strcmp(it->type, "series")) || addon_vid_episode(it->videoId));
   if (canMark) {
     int w = M.saidSeen = lib_is_marked_watched(it);
     add(A_WATCHED, w ? "eyeOff" : "eye", T(w ? "Mark as unwatched" : "Mark as watched"));

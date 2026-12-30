@@ -1358,7 +1358,7 @@ static void save_progress(int push) {
 }
 /* (also for a film another app played: Settings > Playback > Player) */
 static void mark_watched_of(const Item *it, const char *vid, const cJSON *videos, int eps) {
-  if (addon_id_lost(it->id))
+  if (addon_id_lost(it->id) || addon_id_lost(vid))
     return;
   cJSON *l = lib_get(it->id);
   if (!l && !(l = lib_new_item(it)))
@@ -1395,7 +1395,7 @@ static double resume_sec(int *fromLib) {
   const cJSON *st = js_obj(l, "state");
   if (!st)
     return 0;
-  if (!strcmp(js_str(st, "video_id", ""), P.vid) && js_num(st, "timeOffset", 0) > 5000) {
+  if (!strcmp(lib_vid(l), P.vid) && js_num(st, "timeOffset", 0) > 5000) {
     double sec = js_num(st, "timeOffset", 0) / 1000, d = js_num(st, "duration", 0) / 1000;
     if (resume_sane(sec) && (!d || sec < d - 30)) {
       *fromLib = 1;
@@ -8727,8 +8727,8 @@ void player_media_info(char *sub, int subCap, char *poster, int posterCap) {
 int player_party_describe(PartyMedia *m) {
   memset(m, 0, sizeof *m);
   if (!P.open || P.closing || P.failed || P.isTrailer || P.liveCh || !P.id[0] ||
-      (strcmp(P.type, "movie") && strcmp(P.type, "series")))
-    return 0;
+      (strcmp(P.type, "movie") && strcmp(P.type, "series")) || addon_id_stand_in(P.id) || addon_id_stand_in(P.vid))
+    return 0; /* (a stand-in is nothing to the others, and the id itself does not fit what a room carries) */
   snprintf(m->type, sizeof m->type, "%s", P.type);
   snprintf(m->metaType, sizeof m->metaType, "%s", P.type);
   snprintf(m->metaId, sizeof m->metaId, "%s", P.id);

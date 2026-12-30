@@ -210,13 +210,29 @@ static void set_of(Map *m, const cJSON *arr) {
         map_put(m, e->valuestring, (void *)e);
 }
 
+/* an id can be a whole address (addons.h, ADDON_ID_LONGEST): cut, two titles' rows were one. One longer than NM_SENT is
+   not sent when Nuvio does not have it: rows go as one list, which a server that refuses such a key would refuse whole
+ */
+#define NM_KEY (8192 + 40)
+#define NM_SENT 240
 /* ---- item helpers ---------------------------------------------------------------------------- */
 typedef struct {
   const NmIn *in;
   NmOut *out;
-  Map items, chg;
+  Map items, chg, known; /* known: the long ids in any of the account's rows */
   int cap;
 } Cx;
+static void known_of(Cx *c, const cJSON *rows) {
+  const cJSON *r;
+  cJSON_ArrayForEach(r, rows) {
+    const char *id = js_str(r, "content_id", "");
+    if (strlen(id) > NM_SENT)
+      map_put(&c->known, id, (void *)r);
+  }
+}
+static int can_send(const Cx *c, const char *id) {
+  return strlen(id) <= NM_SENT || map_get(&c->known, id);
+}
 static void mark(Cx *c, cJSON *it) {
   const char *id = js_str(it, "_id", NULL);
   if (!id || map_get(&c->chg, id))
@@ -342,9 +358,6 @@ static const char *row_str2(const cJSON *r, const char *a, const char *b) {
   return js_str(r, a, js_str(r, b, ""));
 }
 
-/* a channel's id can be a whole address (addons.h). One longer than this is not sent while Nuvio does not have it: rows
-   go as one list, which a server that refuses such a key would refuse whole */
-#define NM_SENT 240
 /* ---- the Library: saved titles --------------------------------------------------------------- */
 static void merge_lib(Cx *c, Map *remote, Map *prevIds, Map *prevLocalIds) {
   const NmIn *in = c->in;
@@ -401,7 +414,7 @@ static void merge_lib(Cx *c, Map *remote, Map *prevIds, Map *prevLocalIds) {
     const char *id = js_str(it, "_id", "");
     cJSON_AddItemToArray(o->libLocalIds, cJSON_CreateString(id));
     const cJSON *src = map_get(remote, id);
-    if (!src && strlen(id) > NM_SENT)
+    if (!src && !can_send(c, id))
       continue;
     cJSON *r = cJSON_CreateObject();
     if (!src)
@@ -496,7 +509,7 @@ static void merge_prog(Cx *c) {
     if (t <= t_of(s, "lastWatched") + 1000)
       continue; /* this device is as new or newer */
     const char *vid = js_str(row, "video_id", "");
-    char v[200];
+    char v[NM_KEY];
     if (!strncmp(vid, EP_PREFIX, strlen(EP_PREFIX)))
       snprintf(v, sizeof v, "%s:%s", id, vid + strlen(EP_PREFIX));
     else if (*vid)
@@ -528,7 +541,7 @@ static void merge_prog(Cx *c) {
     cJSON_AddItemToArray(entries, e);
     const char *pk = js_str(e, "progress_key", NULL);
     if (!pk) {
-      char key[260];
+      char key[NM_KEY];
       const char *id = js_str(e, "content_id", "");
       const cJSON *se = fld(e, "season"), *ep = fld(e, "episode");
       prog_key(id, cJSON_IsNumber(se) && cJSON_IsNumber(ep), clamp_int(js_num(e, "season", 0)),
@@ -547,17 +560,19 @@ static void merge_prog(Cx *c) {
     if (lt <= last || !*vid)
       continue;
     int se = 0, ep = 0, isEp = strcmp(vid, id) ? vid_se(vid, &se, &ep) : EPID_NONE;
-    char key[260];
+    char key[NM_KEY];
     prog_key(id, isEp, se, ep, key, sizeof key);
     double off = js_num(s, "timeOffset", 0), dur = js_num(s, "duration", 0);
     cJSON *ex = map_get(&byKey, key);
+    if (!can_send(c, id))
+      continue;
     if (ex) {
       double et = t_of(ex, "last_watched"), eu = t_of(ex, "updated_at");
       if ((et > eu ? et : eu) + 1000 >= lt)
         continue;
     } /* Nuvio has it as new already (either of its times) */
     if (isEp == EPID_ANIME) { /* a row sent before with the title's own number as its season: it goes */
-      char old[260];
+      char old[NM_KEY];
       prog_key(id, 1, clamp_int(strtod(strchr(vid, ':') + 1, NULL)), ep, old, sizeof old);
       cJSON *was = strcmp(old, key) ? map_get(&byKey, old) : NULL;
       if (was) {
@@ -670,7 +685,7 @@ static void merge_watched(Cx *c, Map *prevW) {
   const cJSON *row;
   cJSON *it;
   double last = in->last;
-  char key[260];
+  char key[NM_KEY];
   Map seen, dels;
   map_init(&seen, in->rWat ? (unsigned)cJSON_GetArraySize(in->rWat) + 64 : 64);
   map_init(&dels, 16);
@@ -720,7 +735,7 @@ static void merge_watched(Cx *c, Map *prevW) {
     cJSON_ArrayForEach(k, in->prevW) {
       if (!cJSON_IsString(k) || map_get(&seen, k->valuestring) || map_get(&dels, k->valuestring))
         continue;
-      char id[NM_SENT + 24]; /* (with its season and episode) */
+      char id[NM_KEY];
       int se = 0, ep = 0;
       snprintf(id, sizeof id, "%s", k->valuestring);
       char *bar = strchr(id, '|');
@@ -744,7 +759,9 @@ static void merge_watched(Cx *c, Map *prevW) {
     if (!s)
       continue;
     const char *id = js_str(it, "_id", ""), *ty = js_str(it, "type", "movie");
-    if (strcmp(ty, "series") && js_num(s, "timesWatched", 0) > 0 && strlen(id) <= NM_SENT && !map_get(&seen, id)) {
+    if (!can_send(c, id))
+      continue;
+    if (strcmp(ty, "series") && js_num(s, "timesWatched", 0) > 0 && !map_get(&seen, id)) {
       double lw = t_of(s, "lastWatched");
       w_row(rows, id, ty, js_str(it, "name", ""), 0, 0, 0, lw ? lw : in->now);
       w_keep(o->wKeys, &seen, id);
@@ -825,10 +842,15 @@ void nm_merge(const NmIn *in, NmOut *o) {
   set_of(&prevLocalIds, localIds);
   map_init(&prevW, in->prevW ? (unsigned)cJSON_GetArraySize(in->prevW) : 8);
   set_of(&prevW, in->prevW);
+  map_init(&c.known, 8);
+  known_of(&c, in->rLib);
+  known_of(&c, in->rProg);
+  known_of(&c, in->rWat);
   merge_lib(&c, &remote, &prevIds, &prevLocalIds);
   merge_prog(&c);
   merge_watched(&c, &prevW);
   map_free(&remote);
+  map_free(&c.known);
   map_free(&prevIds);
   map_free(&prevLocalIds);
   map_free(&prevW);
