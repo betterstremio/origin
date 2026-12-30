@@ -322,7 +322,7 @@ void sb_forget_stream(const char *id, const char *vid); /* (the stream remembere
    preferred: the track's rank in the preferred provider's language results (0 when absent) */
 enum { SUB_STREAM = 0, SUB_ADDON = 1, SUB_FALLBACK = 2 };
 typedef struct {
-  char lang[24], name[64], url[1024];
+  char lang[24], name[64], url[SB_URL_MAX];
   int n;
   char addon[64], label[96];
   int from, order, preferred;

@@ -348,7 +348,7 @@ typedef struct {
   int i, ls;
   const cJSON *v;
   Stream *st;
-  char u[1024];
+  char u[SB_URL_MAX];
   float d, hh, ww, vw;
   uint32_t sw;
   unsigned mlg; /* the i18n_gen() hh, ww and vw were measured at (a language or a Text size since: measured again) */
@@ -593,7 +593,7 @@ static struct {
   /* subs */ SubEntry *ext;
   int next_;
   int nExt, extLoading;
-  char curSub[1100];
+  char curSub[SB_URL_MAX + 8];
   struct {
     int list;
     char addon[64], lang[24];
@@ -5799,7 +5799,7 @@ static void tray_data(void) {
         x->spin = x->on && SL.wait;
         x->ls = 1;
         x->i = i;
-        snprintf(x->u, 1024, "%s", P.ext[i].url);
+        snprintf(x->u, sizeof x->u, "%s", P.ext[i].url);
       }
       if (!c2->n) {
         if (P.extLoading && !P.isTrailer) {
@@ -5917,7 +5917,7 @@ static void tray_data(void) {
         x->spin = x->on && SL.wait;
         x->ls = 2;
         x->i = i;
-        snprintf(x->u, 1024, "%s", e->url);
+        snprintf(x->u, sizeof x->u, "%s", e->url);
       }
       if (!c2->n && pending) {
         col_add(c2, 1);
@@ -6193,7 +6193,7 @@ static void render_tray(int fresh) {
     P.tray.zone = 0;
     return;
   } /* the sources: their own list */
-  char keepU[1024] = "";
+  char keepU[SB_URL_MAX] = "";
   char keepLb[200] = "";
   int keepK = -1, keepId = -1;
   {

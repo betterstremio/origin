@@ -53,8 +53,9 @@ char *addon_full(const char *url) {
   (void)url;
   return NULL;
 }
+cJSON *stub_addons; /* the installed add-ons: each serves subtitles for everything */
 cJSON *sb_addons(void) {
-  return NULL;
+  return stub_addons;
 }
 void sb_addon_key(const cJSON *addon, char *out, size_t cap) {
   (void)addon;
@@ -66,8 +67,8 @@ unsigned long long sb_addon_instance_key(const cJSON *addon) {
   return 0;
 }
 int addon_serves_subs(const cJSON *ad, const char *type, const char *id) {
-  (void)ad, (void)type, (void)id;
-  return 0;
+  (void)type, (void)id;
+  return ad != NULL;
 }
 int addon_count_subs(const char *type, const char *id) {
   (void)type, (void)id;
