@@ -1,5 +1,6 @@
 /* The per-profile swap of the store: A's data set aside, B's in its place, and back again to exactly what A had. */
 #include "core/store.h"
+#include "core/storescope.h"
 #include "core/json.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -558,10 +559,37 @@ static void seen_per_profile(const char *base) {
         "a profile with every addon on stays so");
 }
 static const char *const K[] = { "lib", "addons", "nvLastSync" };
+/* what an earlier version left in the file: freed memory for a year (tests/nuvio/merge sends the library whole, and
+   Nuvio refuses all of it for one such byte) */
+static void damaged_text(const char *dir) {
+  char p[1200];
+  snprintf(p, sizeof p, "%s/damaged.json", dir);
+  FILE *f = fopen(p, "wb");
+  fputs("{\"lib\":{\"tt1\":{\"year\":\"P\\u000f\x95\\u0012^tz\xc0\\u0012\",\"name\":\"Ni\xc3\xb1"
+        "a \xf0\x9f\x8e\xac\","
+        "\"logo\":\"cut \xc3\"}},\"kept\":\"{\\\"a\\\":\\\"x\xff\\u0001y\\\"}\",\"line\":\"a\\nb\xe2\x82\","
+        "\"caf\xe9:1\":{\"_id\":\"caf\xe9:1\"}}",
+        f);
+  fclose(f);
+  int present;
+  cJSON *r = store_load_json(p, &present), *it = cJSON_GetObjectItem(cJSON_GetObjectItem(r, "lib"), "tt1");
+  CHECK(present == 1 && it, "a file with damaged text is still read");
+  CHECK(!strcmp(js_str(it, "year", "?"), ""), "freed memory is left empty");
+  CHECK(!strcmp(js_str(it, "name", ""), "Ni\xc3\xb1"
+                                        "a \xf0\x9f\x8e\xac"),
+        "good text beside it stays as it is");
+  CHECK(!strcmp(js_str(it, "logo", ""), "cut "), "a character cut short goes, the rest stays");
+  CHECK(!strcmp(js_str(r, "kept", ""), "{\"a\":\"x\001y\"}"), "an object kept as text is not emptied");
+  CHECK(!strcmp(js_str(r, "line", ""), "a\nb"), "a new line is no damage");
+  CHECK(!strcmp(js_str(cJSON_GetObjectItem(r, "caf:1"), "_id", ""), "caf:1"), "a title stays under its own id");
+  cJSON_Delete(r);
+  remove(p);
+}
 int main(int argc, char **argv) {
   if (argc < 2)
     return 2;
   store_init(argv[1]);
+  damaged_text(argv[1]);
   failed_sets();
   store_set("uiLang", "fr");
   store_set_node("lib", cJSON_Parse("{\"tt1\":{\"_id\":\"tt1\",\"name\":\"A's film\"}}"));
