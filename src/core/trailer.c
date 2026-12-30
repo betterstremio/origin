@@ -178,7 +178,7 @@ typedef struct Job {
   double imdbRetryAt;
   int capsLeft, capsFired;
   double capsCapAt;
-  int cineTi;
+  int cineTi, cineLost; /* cineLost: one of its requests failed */
   char loc[3], locRegion[3]; /* the language TMDB is asked for a trailer in ("" = none: IMDb as ever) */
   char locName[64], own[20]; /* own: the YouTube id of the one the title's metadata marks in that language */
   int locPhase, locOnly; /* 1 while TMDB / the video is being asked; 0 once answered or given up; locOnly: no IMDb */
@@ -917,6 +917,7 @@ static void on_cine(int st, const unsigned char *body, size_t len, void *ud) {
   j->nyt = 0;
   add_ids(j, js_arr(m, "trailers"));
   add_ids(j, js_arr(m, "trailerStreams"));
+  j->cineLost |= st != 404 && (st != 200 || !r);
   cJSON_Delete(r);
   if (j->nyt) {
     cJSON *ids = cJSON_CreateArray();
@@ -931,6 +932,8 @@ static void on_cine(int st, const unsigned char *body, size_t len, void *ud) {
 static void cine_next(Job *j) {
   static const char *types[] = { "movie", "series" };
   if (j->cineTi >= 2) {
+    if (!j->cineLost)
+      memo_put(cineYt, j->imdb, cJSON_CreateArray()); /* (an answer, even "none"; a failed request is not kept) */
     with_yt(j);
     return;
   }
@@ -945,6 +948,8 @@ static void cinemeta_yt(Job *j) {
     return;
   }
   const cJSON *c = memo_get(cineYt, j->imdb, 1e12), *s;
+  if (c && !cJSON_GetArraySize(c))
+    c = memo_get(cineYt, j->imdb, 24 * 3600); /* (none: asked again after a day) */
   if (c) {
     j->nyt = 0;
     cJSON_ArrayForEach(s, c)
