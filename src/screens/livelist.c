@@ -118,6 +118,15 @@ int livelist_shows(const Item *it, time_t now, const LiveShow **out) {
   *out = e->s;
   return e->n;
 }
+const char *live_day_tag(time_t start, time_t now) {
+  struct tm a, b;
+  if (!localtime_r(&now, &a) || !localtime_r(&start, &b))
+    return NULL;
+  a.tm_hour = b.tm_hour = 12; /* (noon to noon: a day of 23 or 25 hours is one too) */
+  a.tm_isdst = b.tm_isdst = -1;
+  int days = (int)((difftime(mktime(&b), mktime(&a)) + 43200) / 86400);
+  return days < 1 ? NULL : days == 1 ? T("Tomorrow") : Tn("Airs in {n} days", days);
+}
 void live_hhmm(time_t t, char *out, size_t cap) {
   struct tm tm;
   if (!localtime_r(&t, &tm))
@@ -191,8 +200,8 @@ static void measure(void) {
   if (cols < 3)
     cols = 3;
   cardW = (FULL_W - (cols - 1) * GAP) / cols;
-  float words = text_line_height(22) + text_line_height(19) + 34; /* (a larger Text size: the logo gives way first) */
-  cardH = cardW > words + 100 ? cardW : words + 100;
+  float least = live_card_least(1); /* (a larger Text size: the logo gives way first) */
+  cardH = cardW > least ? cardW : least;
   headH = text_line_height(30) + 14;
   gH = 10 + line_h(29, 38) + line_h(24, 32) + line_h(21, 28) + 8;
 }
@@ -302,7 +311,7 @@ int live_plays_itself(const Item *it) {
   }
   return 1;
 }
-static void watch(const Item *it) {
+void live_watch(const Item *it) {
   if (!it || !it->id[0])
     return;
   if (live_plays_itself(it))
@@ -322,7 +331,7 @@ void livelist_open(const Item *it) {
     now = L.show < e->n && e->s[L.show].start <= time(NULL);
   }
   if (now)
-    watch(it);
+    live_watch(it);
   else
     app_open_item(it);
 }
@@ -509,7 +518,7 @@ int livelist_key(int k) {
     return 1;
   }
   if (k == K_PLAY || k == K_PLAYPAUSE) {
-    watch(col < r.n ? &r.items[col] : NULL);
+    live_watch(col < r.n ? &r.items[col] : NULL);
     return 1;
   }
   return L.pane == ON_CHIPS   ? key_chips(k)
@@ -582,10 +591,10 @@ uint32_t live_logo_tint(const LiveLogo *l) {
 typedef struct {
   float px, py, pw, ph, x, y, w, h;
 } LogoAt;
-static LogoAt logo_at(const LiveLogo *l, float x, float y, float w, float h, int fill) {
+static LogoAt logo_at(const LiveLogo *l, float x, float y, float w, float h, int fill, float k) {
   LogoAt o = { 0 };
   int plate = l->look.ground == LOGO_LIGHT || l->look.ground == LOGO_OWN;
-  float px = plate ? (fill ? 14 : 10) : 0, py = plate ? (fill ? 12 : 6) : 0;
+  float px = plate ? (fill ? 14 : 10) * k : 0, py = plate ? (fill ? 12 : 6) * k : 0;
   o.w = w - 2 * px;
   o.h = o.w / l->asp;
   if (o.h > h - 2 * py) {
@@ -610,26 +619,30 @@ enum {
   LAY_WORDS = 16,
   LAY_ALL = 31
 }; /* a card's layers, in order */
-static float logo_put(const LiveLogo *l, const Item *it, float x, float y, float w, float h, int fill, int parts) {
+static int px_of(float px, float k) { /* a letter's size on a card drawn k times the TV's */
+  return (int)(px * k + 0.5f);
+}
+static float logo_put(const LiveLogo *l, const Item *it, float x, float y, float w, float h, int fill, float k,
+                      int parts) {
   if (!l->tex || l->asp <= 0) {
     if (l->none && fill && (parts & LAY_LOGO)) { /* (no logo: its name stands in for it) */
-      int n = text_wrap_count(it->name, w, 2, 27, 700, 0);
-      float lh = text_line_height(27);
-      text_draw_wrapped(it->name, x + w / 2, y + (h - n * lh) / 2, w, 2, 27, 700, WHITE_A(205), 0, ALIGN_CENTER, lh);
+      int px = px_of(27, k), n = text_wrap_count(it->name, w, 2, px, 700, 0);
+      float lh = text_line_height(px);
+      text_draw_wrapped(it->name, x + w / 2, y + (h - n * lh) / 2, w, 2, px, 700, WHITE_A(205), 0, ALIGN_CENTER, lh);
     }
     return 0;
   }
-  LogoAt o = logo_at(l, x, y, w, h, fill);
+  LogoAt o = logo_at(l, x, y, w, h, fill, k);
   int a = (int)(255 * l->k);
   if (o.pw > 0 && (parts & LAY_PLATE))
-    gfx_rrect(o.px, o.py, o.pw, o.ph, fill ? 12 : 9,
+    gfx_rrect(o.px, o.py, o.pw, o.ph, (fill ? 12 : 9) * k,
               l->look.ground == LOGO_LIGHT ? RGBA(244, 244, 246, a) : RGBA(l->look.r, l->look.g, l->look.b, a));
   if (parts & LAY_LOGO)
-    gfx_image(l->tex, o.x, o.y, o.w, o.h, l->look.ground == LOGO_PICTURE ? 10 : 0, WHITE_A(a), 0, 0, 1, 1);
+    gfx_image(l->tex, o.x, o.y, o.w, o.h, l->look.ground == LOGO_PICTURE ? 10 * k : 0, WHITE_A(a), 0, 0, 1, 1);
   return o.pw > 0 ? o.pw : o.w;
 }
-float live_logo_put(const LiveLogo *l, const Item *it, float x, float y, float w, float h, int fill) {
-  return logo_put(l, it, x, y, w, h, fill, LAY_ALL);
+float live_logo_put(const LiveLogo *l, const Item *it, float x, float y, float w, float h, int fill, float k) {
+  return logo_put(l, it, x, y, w, h, fill, k, LAY_ALL);
 }
 void live_logo_far(const Item *it, const LiveLogo *small, uint32_t tint, float x, float y, float w, float h, float a,
                    int sharp) {
@@ -673,7 +686,7 @@ static void hero_draw(const LiveRow *r, const Item *it, float a, time_t now) {
   live_logo_far(it, &l, RGB((int)L.glow[0], (int)L.glow[1], (int)L.glow[2]), SB_W - 60 - fw, 92, fw, chipsY - 112, ha,
                 app_now() - L.heroAt > 0.35);
   gfx_opacity_push(ha);
-  live_logo_put(&l, it, X0, y, HERO_LOGO_W, HERO_LOGO_H, 0);
+  live_logo_put(&l, it, X0, y, HERO_LOGO_W, HERO_LOGO_H, 0, 1);
   y += HERO_LOGO_H + 6;
   float w = SB_W * 0.5f;
   text_draw(it->name, X0, y, 40, 700, WHITE_A(255), -0.4f, w, ALIGN_LEFT);
@@ -805,57 +818,70 @@ static void chips_draw(float a) {
 }
 /* a channel: its logo over its colour, its name, what is on now and how far it is. Those at rest are drawn a layer at a
    time, all their backs, then all their glows..., for the graphics chip to take each at once */
-static void card_parts(const Item *it, LiveLogo *l, float x, float y, float w, float h, int on, time_t now, int parts) {
-  float h22 = text_line_height(22), h19 = text_line_height(19), tx = x + 16, tw = w - 32;
-  float py = y + h - 26 - h19, ny = py - h22, lx = x + 20, ly = y + 18, lw = w - 40, lh = ny - 12 - ly;
+static void card_parts(const Item *it, LiveLogo *l, float x, float y, float w, float h, float k, int on, time_t now,
+                       int parts) {
+  int p22 = px_of(22, k), p19 = px_of(19, k);
+  float h22 = text_line_height(p22), h19 = text_line_height(p19), tx = x + 16 * k, tw = w - 32 * k, rad = CARD_R * k;
+  float py = y + h - 26 * k - h19, ny = py - h22, lx = x + 20 * k, ly = y + 18 * k, lw = w - 40 * k,
+        lh = ny - 12 * k - ly;
   if (parts & LAY_BACK)
     live_logo_get(it, lw, lh, l);
   uint32_t tint = live_logo_tint(l);
   if (parts & LAY_BACK) {
-    gfx_rrect_v(x, y, w, h, CARD_R, col_mix(RGB(0x1d, 0x1d, 0x20), tint, on ? 0.8f : 0.55f), RGB(0x16, 0x16, 0x18));
-    gfx_ring(x, y, w, h, CARD_R, 1, WHITE_A(18));
+    gfx_rrect_v(x, y, w, h, rad, col_mix(RGB(0x1d, 0x1d, 0x20), tint, on ? 0.8f : 0.55f), RGB(0x16, 0x16, 0x18));
+    gfx_ring(x, y, w, h, rad, 1, WHITE_A(18));
   }
   if (parts & LAY_GLOW)
-    gfx_glow_round(x - w * 0.2f, y - h * 0.35f, w * 1.4f, h * 1.25f, col_alpha(tint, on ? 1 : 0.8f), x, y, w, h,
-                   CARD_R);
-  logo_put(l, it, lx, ly, lw, lh, 1, parts);
+    gfx_glow_round(x - w * 0.2f, y - h * 0.35f, w * 1.4f, h * 1.25f, col_alpha(tint, on ? 1 : 0.8f), x, y, w, h, rad);
+  logo_put(l, it, lx, ly, lw, lh, 1, k, parts);
   if (!(parts & LAY_WORDS))
     return;
   if (live_favourite(it->id)) {
-    gfx_circle(x + w - 23, y + 23, 15, BLACK_A(120));
-    icon_draw("lt_star", x + w - 33, y + 13, 20, WHITE_A(225));
+    gfx_circle(x + w - 23 * k, y + 23 * k, 15 * k, BLACK_A(120));
+    icon_draw("lt_star", x + w - 33 * k, y + 13 * k, 20 * k, WHITE_A(225));
   }
   const Shows *e = shows_of(it, now);
   const LiveShow *s = live_on_now(e->s, e->n, now), *nx = s ? NULL : live_up_next(e->s, e->n, now);
   if (!s && !nx) { /* no guide: the name has both lines */
     if (l->none)
       return; /* (it stands where the logo would) */
-    if (text_wrap_count(it->name, tw, 2, 22, 600, 0) > 1)
-      text_draw_wrapped(it->name, tx, ny + 2, tw, 2, 22, 600, WHITE_A(245), 0, ALIGN_LEFT, h22);
+    if (text_wrap_count(it->name, tw, 2, p22, 600, 0) > 1)
+      text_draw_wrapped(it->name, tx, ny + 2 * k, tw, 2, p22, 600, WHITE_A(245), 0, ALIGN_LEFT, h22);
     else
-      text_draw(it->name, tx, y + h - 20 - h22, 22, 600, WHITE_A(245), 0, tw, ALIGN_LEFT);
+      text_draw(it->name, tx, y + h - 20 * k - h22, p22, 600, WHITE_A(245), 0, tw, ALIGN_LEFT);
     return;
   }
-  text_draw(it->name, tx, ny, 22, 600, WHITE_A(248), 0, tw, ALIGN_LEFT);
+  text_draw(it->name, tx, ny, p22, 600, WHITE_A(248), 0, tw, ALIGN_LEFT);
   char line[128], t[8];
   if (s) {
-    text_draw(s->title, tx, py, 19, 500, WHITE_A(170), 0, tw, ALIGN_LEFT);
-    live_bar(tx, y + h - 18, tw, 4, live_progress(s->start, s->stop, now), WHITE_A(44), WHITE_A(225));
+    text_draw(s->title, tx, py, p19, 500, WHITE_A(170), 0, tw, ALIGN_LEFT);
+    live_bar(tx, y + h - 18 * k, tw, 4 * k, live_progress(s->start, s->stop, now), WHITE_A(44), WHITE_A(225));
   } else {
     live_hhmm(nx->start, t, sizeof t);
     snprintf(line, sizeof line, "%s  %s", t, nx->title);
-    text_draw(line, tx, py, 19, 500, WHITE_A(140), 0, tw, ALIGN_LEFT);
+    text_draw(line, tx, py, p19, 500, WHITE_A(140), 0, tw, ALIGN_LEFT);
   }
 }
-void live_card(const Item *it, float x, float y, float w, float h, int on, time_t now) {
+void live_card(const Item *it, float x, float y, float w, float h, float k, int on, time_t now) {
   LiveLogo l;
-  card_parts(it, &l, x, y, w, h, on, now, LAY_ALL);
+  card_parts(it, &l, x, y, w, h, k, on, now, LAY_ALL);
+}
+void live_cards(const Item *const *it, const float *x, int n, float y, float w, float h, float k, time_t now) {
+  LiveLogo l[LIVE_CARDS];
+  if (n > LIVE_CARDS)
+    n = LIVE_CARDS;
+  for (int part = LAY_BACK; part <= LAY_WORDS; part <<= 1)
+    for (int i = 0; i < n; i++)
+      card_parts(it[i], &l[i], x[i], y, w, h, k, 0, now, part);
+}
+float live_card_least(float k) {
+  return (text_line_height(px_of(22, k)) + text_line_height(px_of(19, k))) + 134 * k;
 }
 static void card_at(const Item *it, int row, int i, float x, float y, int on, time_t now) {
   unsigned long long lk = lift_key(secs, row * 1000 + i);
   float hp = on ? app_hold_progress() : 0;
   lift_begin(lk, on, hp, x, y, cardW, cardH, CARD_R);
-  live_card(it, x, y, cardW, cardH, on, now);
+  live_card(it, x, y, cardW, cardH, 1, on, now);
   if (hp > 0)
     hold_trace_draw(x, y, cardW, cardH, CARD_R, ease_apply(EASE_IN_OUT, hp));
   else
@@ -894,11 +920,8 @@ static void rows_draw(int row, int col, float a, time_t now) {
       gfx_opacity_push(la);
       int i0 = L.chip ? l * cols : (int)(ox / (cardW + GAP)), i1 = i0 + cols + (L.chip ? -1 : 1), fi = -1;
       float fx = 0;
-      struct {
-        const Item *it;
-        LiveLogo l;
-        float x;
-      } rest[24];
+      const Item *rest[LIVE_CARDS];
+      float restX[LIVE_CARDS];
       int nrest = 0, back[8], nback = 0; /* (back: those still coming down from the focus, over the ones at rest) */
       for (int i = i0; i <= i1; i++) {
         float x = X0 + (i - (L.chip ? i0 : 0)) * (cardW + GAP) - ox;
@@ -916,17 +939,15 @@ static void rows_draw(int row, int col, float a, time_t now) {
           gfx_opacity_pop();
         } else if (nback < 8 && lift_of(lift_key(secs, c->row * 1000 + i)) > 0.002f)
           back[nback++] = i;
-        else if (nrest < 24) {
-          rest[nrest].it = &r.items[i];
-          rest[nrest++].x = x;
+        else if (nrest < LIVE_CARDS) {
+          rest[nrest] = &r.items[i];
+          restX[nrest++] = x;
         }
         hit_add(x, ly, cardW, cardH, ch_focus, NULL, c->row, i);
         if (x < 0 || x + cardW > SB_W || ly + cardH > SB_H || ly < rowsY - 14)
           hit_peek_last();
       }
-      for (int part = LAY_BACK; part <= LAY_WORDS; part <<= 1)
-        for (int i = 0; i < nrest; i++)
-          card_parts(rest[i].it, &rest[i].l, rest[i].x, ly, cardW, cardH, 0, now, part);
+      live_cards(rest, restX, nrest, ly, cardW, cardH, 1, now);
       for (int i = 0; i < nback; i++)
         card_at(&r.items[back[i]], c->row, back[i], X0 + (back[i] - (L.chip ? i0 : 0)) * (cardW + GAP) - ox, ly, 0,
                 now);
@@ -1028,7 +1049,7 @@ static void guide_draw(int row, int col, const LiveRow *r, float a, time_t now) 
     gfx_rrect_v(X0 + 10, y + (h - 72) / 2, 120, 72, 10, col_mix(RGB(0x24, 0x24, 0x28), live_logo_tint(&l), 0.7f),
                 RGB(0x1b, 0x1b, 0x1e));
     if (!l.none)
-      live_logo_put(&l, it, X0 + 10 + 4, y + (h - 72) / 2 + 4.5f, 112, 63, 1);
+      live_logo_put(&l, it, X0 + 10 + 4, y + (h - 72) / 2 + 4.5f, 112, 63, 1, 1);
     text_draw(it->name, X0 + 146, y + (h - text_line_height(25)) / 2, 25, 600, WHITE_A(i == col ? 250 : 200), 0,
               G_CH_W - 16 - 160, ALIGN_LEFT);
     const Shows *e = shows_of(it, now);

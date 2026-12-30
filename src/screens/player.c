@@ -9827,6 +9827,8 @@ void player_tick(float dt) {
       P.steadyAt = now_();
     if ((P.steadyAt && now_() - P.steadyAt > 0.35) || now_() - P.liveT0 > 15) {
       P.live = 1;
+      if (form_touch() && live_channel())
+        phone_live_played(P.id);
       pg_ask();
       fprintf(stderr, "[player] picture running after %.1f s\n", now_() - P.liveT0);
       say_resume();
