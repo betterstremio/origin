@@ -32,7 +32,7 @@ static struct {
   int idx;
   char title[300];
   int loading, empty, person;
-  int failed; /* a person's page: no answer; said, with Try again */
+  int failed; /* no list came, or no answer for a person's page; said, with Try again */
   int naming; /* the person's IMDb id is still being looked up (faces.c) */
   char personLang[16];
   double loadT0;
@@ -237,7 +237,7 @@ static char (*disTT)[16]; /* the same as IMDb ids, as far as Home's id file know
 static int nDisTT;
 static struct {
   unsigned gen;
-  int on, base, ng, answered; /* answered: a bit per genre list that has come */
+  int on, base, ng, answered, bad; /* a bit per genre list: it has come; it could not be had */
   char ge[3][128];
   ItemList l[3];
 } FB;
@@ -386,6 +386,7 @@ static void fb_merge(void) {
     G.idx = G.items.n ? G.items.n - 1 : 0;
   if (G.items.n || FB.answered == (1 << nl) - 1)
     sim_shown(); /* ("Nothing found" only once every list has answered) */
+  G.failed = G.empty && FB.bad;
 }
 static void on_fb(ItemList *l, int cached, void *ud) {
   uintptr_t u = (uintptr_t)ud;
@@ -403,6 +404,10 @@ static void on_fb(ItemList *l, int cached, void *ud) {
     FB.l[s].total = -1;
   }
   (void)cached;
+  if (!FB.l[s].n && FB.l[s].total == -1)
+    FB.bad |= 1 << s;
+  else
+    FB.bad &= ~(1 << s);
   FB.answered |= 1 << s; /* (a kept answer may be all that comes: it counts; a fresh one after it replaces it) */
   fb_merge();
 }
@@ -1032,15 +1037,15 @@ static void draw(void) {
       gfx_opacity_pop();
     }
   } /* the stroke enters and leaves at the line's ends */
-  if (G.empty && !G.loading)
+  if (G.empty && !G.loading && !G.failed)
     text_draw(G.person ? T("No films found for this person") : T("Nothing found."), rtl ? SB_W - 48 - 40 : 48 + 40, 40,
               27, 400, WHITE_A(191), 0, 0, rtl ? ALIGN_RIGHT : ALIGN_LEFT);
-  if (G.failed) {
+  if (G.failed && !G.loading) {
     const char *b = T("Try again");
     float bw = text_width(b, 26, 600, 0) + 56, bh = 60, bx = rtl ? SB_W - 48 - 40 - bw : 48 + 40;
     int on = !topNav.active;
-    text_draw(T("Could not load this person’s films"), rtl ? SB_W - 48 - 40 : 48 + 40, 40, 27, 400, WHITE_A(191), 0, 0,
-              rtl ? ALIGN_RIGHT : ALIGN_LEFT);
+    text_draw(G.person ? T("Could not load this person’s films") : T("Could not load similar titles"),
+              rtl ? SB_W - 48 - 40 : 48 + 40, 40, 27, 400, WHITE_A(191), 0, 0, rtl ? ALIGN_RIGHT : ALIGN_LEFT);
     gfx_rrect(bx, 96, bw, bh, bh / 2, on ? ACC : WHITE_A(26));
     text_draw(b, bx + bw / 2, 96 + (bh - text_line_height(26)) / 2, 26, 600, on ? ACC_FG : WHITE_A(230), 0, 0,
               ALIGN_CENTER);

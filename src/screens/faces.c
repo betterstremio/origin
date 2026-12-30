@@ -122,6 +122,24 @@ static void norm(const char *in, char *out, size_t cap, int fold) {
   }
   out[o] = 0;
 }
+static int next_letter(const unsigned char **s) {
+  int c;
+  do
+    c = utf8_next(s);
+  while (c >= 0x300 && c <= 0x36f); /* (an accent written on its own, after its letter) */
+  c = lower_cp(c);
+  int f = c >= 0xc0 && c <= 0x24f ? fold_cp(c) : 0;
+  return f ? f : c;
+}
+int name_cmp(const char *a, const char *b) {
+  const unsigned char *x = (const unsigned char *)a, *y = (const unsigned char *)b;
+  int c, d;
+  do {
+    c = next_letter(&x);
+    d = next_letter(&y);
+  } while (c && c == d);
+  return c != d ? c - d : strcmp(a, b);
+}
 /* what a name is kept under: a name in letters norm() drops (Japanese, Cyrillic, Arabic...) as it is written, or every
    one of them would be the same person */
 static void face_key(const char *name, char *out, size_t cap) {

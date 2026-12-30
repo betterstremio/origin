@@ -15,4 +15,7 @@ enum { FACE_ASKING, FACE_KNOWN, FACE_NONE, FACE_LOST };
 int faces_person(int i, char *id, int cap);
 void faces_cancel(void);
 void faces_tick(void); /* the retries' clock: once a frame from the screen that asked */
+/* two names in the order of the alphabet: big and small letters alike, a Latin letter with an accent beside the plain
+   one (Élite between Elf and Elvis, not after Zorro) */
+int name_cmp(const char *a, const char *b);
 #endif
