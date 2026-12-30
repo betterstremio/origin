@@ -1,4 +1,4 @@
-/* "Who's watching?" (see profiles.h). At launch it sits over a Home already built for the last profile, so choosing
+/* "Who's watching?" (see profiles.h). At launch it covers a Home already built for the last profile, so choosing
    that one again costs one press and nothing else; another profile comes back from this device's kept copy. */
 #include "core/kidsgate.h"
 #include "core/kidslock.h"
@@ -460,15 +460,12 @@ static void draw(void) {
     if (op <= 0)
       return;
   }
-  gfx_opacity_push(op);
-  if (P.mode == PF_SIGNIN)
+  int first = P.mode == PF_START && P.open; /* (at launch it does not fade in over the last profile's Home) */
+  if (first)
     login_backdrop_draw();
-  else
-    gfx_rect(0, 0, SB_W, SB_H,
-             (P.mode == PF_START && current_locked()) || P.pinMode || P.addMode
-                 ? PAGE | 0xff000000u
-                 : RGBA(14, 14, 16, 230)); /* a locked profile's Home shows nothing until its PIN; (the scrim: the
-                                              page's own neutral grey, no blue) */
+  gfx_opacity_push(op);
+  if (!first)
+    login_backdrop_draw(); /* a page of its own: nobody's rows and titles show behind the question */
   if (P.open)
     hit_shield(0, 0, SB_W, SB_H);
   if (P.open && form_touch() && (P.pinMode || P.addMode || P.mode != PF_START))

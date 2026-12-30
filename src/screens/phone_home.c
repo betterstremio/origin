@@ -169,9 +169,8 @@ static void hero_list(int a, int b) {
   Ph *p = cur();
   if (!p->hasHero)
     return;
-  int had = lib_has(p->hero.id);
-  lib_toggle(&p->hero);
-  toast(T(had ? "Removed from your Library" : "Added to your Library"), 1800, NULL);
+  int had = lib_has(p->hero.id), done = lib_toggle(&p->hero);
+  toast(T(!done ? "Could not load title" : had ? "Removed from your Library" : "Added to your Library"), 1800, NULL);
 }
 static void open_settings(int a, int b) {
   (void)a;
