@@ -35,6 +35,7 @@ static struct {
   int svc, polling, loadingProfiles, adding; /* svc: 0 Stremio, 1 Nuvio; adding: the other account waits, Back returns
                                                 to it (2: the same one, whose session ended, signs in again) */
   int editing; /* OK on a field: typing goes in */
+  int signing; /* the answer to email and password is out */
   int asking; /* the password is being typed in the system's own secure dialog (plat_secret_ask) */
   char email[128], pass[128], err[256];
   char code[32], link[400], stat[256]; /* (a reason in the language: Russian's no-keys one is 222 bytes) */
@@ -203,11 +204,13 @@ static void on_replace(int yes, void *ud) {
   else
     again_failed("");
 }
+#define OTHER_WAIT_S 1.5 /* the question comes when the account answers: an OK pressed again by then is not for it */
 static void ask_replace(void) {
   confirm_show(T("Sign in with another account?"),
                T("This is not the account this device had. What it keeps for the old one is removed: its list, "
                  "its watch progress and the profiles made on this device. Those profiles are kept nowhere else."),
                T("Remove and sign in"), T("Cancel"), on_replace, NULL);
+  confirm_yes_after(OTHER_WAIT_S);
 }
 static void on_same(int yes, void *ud) {
   (void)ud;
@@ -222,11 +225,13 @@ static void ask_other(void) {
   L.done = 1; /* (no new code meanwhile) */
   if (sb_other_waits() == SB_OTHER_USER)
     ask_replace();
-  else
+  else {
     confirm_show(T("Is this the same account as before?"),
                  T("This device does not know whose list and watch progress it keeps. With the same account they stay "
                    "here and reach it again."),
                  T("The same account"), T("Another one"), on_same, NULL);
+    confirm_yes_after(OTHER_WAIT_S);
+  }
 }
 static void on_again(int ok, const char *err, void *ud) {
   (void)ud;
@@ -333,6 +338,7 @@ static void on_nv_poll(int ok, const char *err, void *ud) {
 }
 static void on_nv_login(int ok, const char *err, void *ud) {
   (void)ud;
+  L.signing = 0;
   if (!ok) {
     snprintf(L.err, sizeof L.err, "%s", T(err && *err ? err : "Sign-in failed"));
     return;
@@ -342,6 +348,7 @@ static void on_nv_login(int ok, const char *err, void *ud) {
 }
 static void on_login(int ok, const char *err, void *ud) {
   (void)ud;
+  L.signing = 0;
   if (!ok && sb_other_waits()) {
     if (L.adding == 2 && !L.done)
       ask_other();
@@ -364,8 +371,11 @@ static void do_email(void) {
     snprintf(L.err, sizeof L.err, "%s", T("Enter email and password"));
     return;
   }
-  L.err[0] = 0;
   toast(T("Signing in…"), 1500, NULL);
+  if (L.signing) /* (its answer is still out: a second one would answer the first one's question) */
+    return;
+  L.signing = 1;
+  L.err[0] = 0;
   if (L.svc)
     nv_login_email(L.email, L.pass, on_nv_login, NULL);
   else
