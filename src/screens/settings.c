@@ -2642,12 +2642,18 @@ static void tabs_changed(const char *k) {
 /* A language choice and a late Auto locale both refresh text and rebuild the current Settings page. */
 /* The app's language was changed by hand. The sound and the subtitles keep theirs: the first start took them from the
    device, so an English TV set to Spanish goes on in English. Told when both are still in one language that is not the
-   app's */
+   app's (Portuguese is one language here: sound has no code of Brazil's) */
+static int same_lang(const char *a, const char *b) {
+  char x[8];
+  const char *kin = subs_lang_fallback(subs_lang_canon(a, x, sizeof x));
+  return subs_lang_match(a, b) || (kin && subs_lang_match(kin, b));
+}
 static void media_langs_note(void) {
   const char *audio = store_get("defaultAudioTrack", ""), *subs = store_get("subsLang", ""), *name;
   char ui[8];
   subs_lang_canon(i18n_lang(), ui, sizeof ui);
-  if (!*audio || !subs_lang_match(audio, subs) || subs_lang_match(audio, ui) || !(name = subs_lang_name(audio)))
+  if (!*audio || strcmp(store_get("enableDefaultAudioTrack", "true"), "true") || !same_lang(audio, subs) ||
+      same_lang(audio, ui) || !(name = subs_lang_name(audio)))
     return;
   toast(T1("Sound and subtitles are still in {lang}: Settings \xe2\x80\xba Preferences", "lang", i18n_lang_said(name)),
         7000, NULL);
