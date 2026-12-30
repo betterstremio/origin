@@ -27,10 +27,14 @@
 #define CHANNELS 6
 #define NF 7
 #define NB (NF + 1) /* the categories, then the sort */
-#define COLS 5
 #define REM_MAX 200 /* the most titles the grid looks through to find the one just taken out (its fade) */
 #define LW 300.0f /* the posters */
 #define LSTEP 352.0f
+#define COLS lib_cols()
+/* five posters a row, and one more for each that fits in a window wider than a TV's picture */
+static int lib_cols(void) {
+  return SB_W > 1920 ? 5 + (int)((SB_W - 1920) / LSTEP) : 5;
+}
 #define GRID_X 62.0f
 #define GRID_TOP 300.0f
 #define ROW0_Y (GRID_TOP + 36)
@@ -606,6 +610,12 @@ static void lib_series_warm(void) {
   }
 }
 static void tick(float dt) {
+  static int cols; /* the window got wider or narrower: the poster in focus is in another row */
+  if (cols != COLS) {
+    cols = COLS;
+    if (L.zone == 1)
+      tween_set(&L.gridY, -(L.idx / cols) * row_h());
+  }
   lib_series_warm();
   if (lib_meta_moved())
     L.ver = lib_ver() - 1;

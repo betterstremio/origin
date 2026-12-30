@@ -273,6 +273,7 @@ typedef struct {
   unsigned long long addonKey;
   StreamCache cache;
   int debridVerified; /* the addon said so itself (behaviorHints.cached), not a label's guess */
+  int picked; /* the viewer chose it from a list of sources; an app's own choice never sets it */
   char usenet[512]; /* an NZB source ("nzb:<address>"): the addon's servers and file rule (core/usenet.h) */
 } Stream;
 typedef struct {

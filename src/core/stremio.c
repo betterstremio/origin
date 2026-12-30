@@ -3735,12 +3735,17 @@ static int pull_stale(PullReq *r) {
   pull_free(r);
   return 1;
 }
-static void pull_commit(PullReq *r) {
+/* What came is the account's and asked for again when it is lost, so it is not written here: the whole state is printed
+   and synced to the disk by a write, too long for the drawing thread. The end of a sync is saved a moment later as any
+   change is (off this thread, store_pump); the parts before it wait for that one */
+static void pull_commit(PullReq *r, int end) {
   if (!r->changed)
     return;
   libVer++;
-  store_set_node("lib", store_node("lib"));
-  store_flush();
+  if (end)
+    store_set_node("lib", store_node("lib"));
+  else
+    store_touch_lazy();
 }
 /* tells the caller, once; whether this sync is still the one to go on with */
 static int pull_tell(PullReq *r) {
@@ -3784,14 +3789,14 @@ static void pull_next(PullReq *r) {
   if (r->at >= r->nwant || r->failed > 1) { /* (two answers missing in a row: the next sync asks for the rest) */
     if (lib_migrate_legacy())
       r->changed = 1;
-    pull_commit(r);
+    pull_commit(r, 1);
     libSyncing = 0;
     pull_tell(r);
     pull_free(r);
     return;
   }
   if (r->at && r->at % PULL_SHOW == 0) {
-    pull_commit(r);
+    pull_commit(r, 0);
     if (!pull_tell(r)) {
       pull_free(r);
       return;
@@ -4036,6 +4041,28 @@ static int channel_link(const char *u, char *out, size_t cap) {
   snprintf(out, cap, "stremio:///detail/%s/%s", t, v);
   return 1;
 }
+/* a stream's address with its blanks as %20 ("http://nas/My film (2020).mkv"). The players write it so themselves;
+   libcurl, which reads the file's subtitles, its preview pictures and a download, takes no address with a blank. Those
+   before and after it are not part of it */
+static void stream_url(char *o, size_t cap, const char *u) {
+  u += strspn(u, " \t\r\n");
+  size_t n = 0, len = strlen(u);
+  while (len && strchr(" \t\r\n", u[len - 1]))
+    len--;
+  for (const char *p = u; p < u + len; p++) {
+    int blank = *p == ' ';
+    if (n + (blank ? 3 : 1) >= cap) {
+      copy_str(o, cap, u); /* (no room: as it came) */
+      return;
+    }
+    if (blank) {
+      memcpy(o + n, "%20", 3);
+      n += 3;
+    } else
+      o[n++] = *p;
+  }
+  o[n] = 0;
+}
 /* one stream object as the app keeps it; 0 when it has nothing to play or open */
 static int stream_parse(Stream *o, const cJSON *s, const char *addon) {
   memset(o, 0, sizeof *o);
@@ -4052,7 +4079,7 @@ static int stream_parse(Stream *o, const cJSON *s, const char *addon) {
       fprintf(stderr, "[streams] %s: a %u-byte address is too long to keep, left out\n", addon, (unsigned)strlen(url));
       return 0;
     }
-    copy_str(o->url, sizeof o->url, url);
+    stream_url(o->url, sizeof o->url, url);
   } /* cut short it would only ever 404 */
   else if (yt && *yt)
     snprintf(o->url, sizeof o->url, "ytid:%s", yt); /* played through the trailers' YouTube path */
@@ -4218,6 +4245,7 @@ static void stream_from_saved(Stream *out, const cJSON *s) {
   copy_str(out->hash, sizeof out->hash, js_str(s, "hash", ""));
   out->size = sane_size(js_num(s, "size", 0));
   copy_str(out->usenet, sizeof out->usenet, js_str(s, "usenet", ""));
+  out->picked = js_bool(s, "picked", 0);
 }
 static void stream_to_saved(const Stream *s, cJSON *o) {
   cJSON_AddStringToObject(o, "url", s->url);
@@ -4248,6 +4276,8 @@ static void stream_to_saved(const Stream *s, cJSON *o) {
     cJSON_AddNumberToObject(o, "size", s->size);
   if (s->usenet[0])
     cJSON_AddStringToObject(o, "usenet", s->usenet);
+  if (s->picked)
+    cJSON_AddBoolToObject(o, "picked", 1);
 }
 static unsigned resumeVer;
 unsigned sb_resume_version(void) {

@@ -673,9 +673,10 @@ static void to_layout(SDL_Window *win, int mx, int my, float *x, float *y) {
 #if SB_TV_IDLE
 /* A TV left alone (webOS, Tizen, Android TV, Apple TV): after 30 s with nothing pressed, no film or trailer, no slide
    coming, no picture on its way and no screensaver, the loop draws every 33 ms instead of every frame, as a Mac window
-   does (#216): the Home that only stands there costs about half the drawing. Any event wakes the wait at once, and a
-   key brings the full rate back on that same frame. Not while the panel's rate is being measured (it times consecutive
-   frames). */
+   does (#216): the Home that only stands there costs about half the drawing. So does a paused film once its controls
+   are gone (player_resting), with the film's own picture on a plane or in the last frame. Any event wakes the wait at
+   once, and a key brings the full rate back on that same frame; so does the film when it goes on by itself (a room, a
+   phone). Not while the panel's rate is being measured (it times consecutive frames). */
 #define TV_IDLE_S 30
 #define TV_IDLE_MS 33
 static int tvHzMeasuring;
@@ -835,6 +836,11 @@ int main(int argc, char **argv) {
   clock_gettime(CLOCK_MONOTONIC, &bootT0);
   scrollin_launch_params(argc, argv);
   setlocale(LC_NUMERIC, "C");
+#ifdef SIGPIPE
+  signal(
+      SIGPIPE,
+      SIG_IGN); /* a server that hangs up as something is sent to it: an error of that send, not the end of the app */
+#endif
 #if SB_PREVIEW
   signal(SIGABRT, on_alarm);
   signal(SIGSEGV, on_alarm);
@@ -1264,7 +1270,7 @@ int main(int argc, char **argv) {
         }
 #endif
         int k = plat_map_key(&e.key);
-#if !SB_WINDOWED
+#if !SB_WINDOWED && !SB_NO_SELF_QUIT /* (the Apple TV remote's Menu comes as Escape: there it only goes back) */
         if (k == K_BACK && e.key.keysym.sym == SDLK_ESCAPE && e.type == SDL_KEYDOWN && SCR == SCR_LOGIN)
           app_quit(); /* (a desktop window has its own close button) */
 #endif
@@ -1405,6 +1411,11 @@ int main(int argc, char **argv) {
                                            click, and what the first did to play/pause is undone */
         if (e.button.button == SDL_BUTTON_LEFT && e.type == SDL_MOUSEBUTTONDOWN && e.button.clicks == 1)
           pausedBefore = video_state() == VID_PAUSED;
+        if (e.button.button == SDL_BUTTON_LEFT && e.type == SDL_MOUSEBUTTONDOWN) {
+          eatUp = app_pointer_stale(e.button.clicks);
+          if (eatUp)
+            continue;
+        }
         if (e.button.button == SDL_BUTTON_LEFT && e.type == SDL_MOUSEBUTTONDOWN && e.button.clicks == 2 &&
             player_open()) {
           if ((video_state() == VID_PAUSED) != pausedBefore) {
@@ -1829,8 +1840,9 @@ int main(int argc, char **argv) {
       int q, w2;
       img_queue_stats(&q, &w2);
       BgtState bs = bgt_state();
-      int deep = app_splash_done && app_idle() > TV_IDLE_S && !player_open() && video_state() == VID_IDLE && !q &&
-                 !w2 && (bs == BGT_OFF || bs == BGT_GONE) && !saver_on() && !board_slides_on() && !tvHzMeasuring;
+      int still = player_open() ? player_resting() : video_state() == VID_IDLE && !board_slides_on();
+      int deep = app_splash_done && app_idle() > TV_IDLE_S && still && !q && !w2 && (bs == BGT_OFF || bs == BGT_GONE) &&
+                 !saver_on() && !tvHzMeasuring;
       if (deep != tvDeep) {
         tvDeep = deep;
         fprintf(stderr, "[pace] %s\n", deep ? "idle for 30 s: a frame every 33 ms" : "idle over: every frame again");
