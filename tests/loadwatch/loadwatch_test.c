@@ -63,6 +63,38 @@ int main(void) {
   CHECK(!lw_tick(&w, 100, 1, 10, 0));
   CHECK(lw_tick(&w, 100 + LW_STALL_S, 1, 10.4, 0));
 
+  /* the viewer's own wait: off unless a number of seconds was chosen, and a minute at least for what is found first */
+  CHECK(lw_choice(NULL, 0) == 0 && lw_choice("", 0) == 0 && lw_choice("0", 0) == 0 && lw_choice("0", 1) == 0);
+  CHECK(lw_choice("false", 0) == 0 && lw_choice("-10", 0) == 0 && lw_choice("99999", 0) == 0);
+  CHECK(lw_choice("10", 0) == 10 && lw_choice("60", 0) == 60);
+  CHECK(lw_choice("10", 1) == LW_FIND_S && lw_choice("60", 1) == 60 && lw_choice("120", 1) == 120);
+
+  /* ... counted down to 0 when nothing comes */
+  lw_reset(&w);
+  CHECK(lw_left(&w, 100, 0, 0, 0, 10, 30) == 10);
+  CHECK(lw_left(&w, 104, 0, 0, 0, 10, 30) == 6);
+  CHECK(lw_left(&w, 109.5, 0, 0, 0, 10, 30) == 0.5);
+  CHECK(lw_left(&w, 110, 0, 0, 0, 10, 30) <= 0);
+
+  /* ... from the start again as the buffer grows, three times as long at most */
+  lw_reset(&w);
+  lw_left(&w, 100, 0, 0, 0, 10, 30);
+  CHECK(lw_left(&w, 109, 0, 2, 0, 10, 30) == 10);
+  CHECK(lw_left(&w, 118, 0, 4, 0, 10, 30) == 10);
+  CHECK(lw_left(&w, 127, 0, 6, 0, 10, 30) == 3);
+  CHECK(lw_left(&w, 130, 0, 8, 0, 10, 30) <= 0);
+
+  /* ... and from the start after a pause or time away */
+  lw_reset(&w);
+  lw_left(&w, 100, 0, 0, 0, 10, 30);
+  CHECK(lw_left(&w, 400, 0, 0, 1, 10, 30) == 10);
+  CHECK(lw_left(&w, 401, 0, 0, 0, 10, 30) == 10);
+
+  /* the countdown shows for the last 10 s, for the last half of a short wait, in whole seconds from the top */
+  CHECK(lw_say(31, 60) == 0 && lw_say(10.1, 60) == 0 && lw_say(10, 60) == 10 && lw_say(9.2, 60) == 10);
+  CHECK(lw_say(5.1, 10) == 0 && lw_say(5, 10) == 5 && lw_say(0.1, 10) == 1);
+  CHECK(lw_say(0, 10) == 0 && lw_say(-3, 10) == 0);
+
   if (bad) {
     printf("%d failed\n", bad);
     return 1;

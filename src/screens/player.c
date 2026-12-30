@@ -379,6 +379,11 @@ static struct {
      nl the wait for a first picture; nlGaveUp the wait ended the stream */
   int viaApp, nlGaveUp;
   LoadWatch nl;
+  /* "Next source if it does not start": the wait for a picture, its last look (a gap: the app was away), the
+     countdown's number while it shows, and whether the viewer chose to go on waiting for this stream */
+  LoadWatch slow;
+  double slowAt;
+  int slowSay, slowKeep, slowOffer;
   double lastPos;
   int isTrailer, isHls, liveCh;
   /* a live channel (live_tv): what can be watched of it now, the tries after a stop and when the next one is, the last
@@ -982,6 +987,18 @@ static int one_source(void) { /* a playlist's channel is one address: there is n
 static char failSaid[300], failedWhy[300];
 static unsigned failedSess;
 static int had_played(void);
+/* Settings > Playback > "Next source if it does not start": the seconds this stream may take, 0 when it is off */
+static double slow_choice(const char *secs) {
+  return lw_choice(secs, P.st.p2p || !strncmp(P.st.url, "p2p://", 6) || usenet_is_url(P.st.url));
+}
+static double slow_wait(void) {
+  return slow_choice(store_get("nextIfSlow", "0"));
+}
+/* whether a stream that does not play is left for the next by itself: one the app picked always, one picked from a list
+   only with that setting on */
+static int moves_on(void) {
+  return autoPick ? autoTries < AUTO_TRIES : slow_wait() > 0;
+}
 static void fail(const char *t) {
   if (t != failSaid)
     snprintf(failSaid, sizeof failSaid, "%s", t);
@@ -996,7 +1013,11 @@ static void fail(const char *t) {
     best_skip_link(&P.st); /* OK asks for a fresh link to the same file first */
   else if (P.canNext)
     best_skip(&P.st); /* OK picks the best of the others */
-  int autoGo = P.canNext && autoPick && !P.pictured && autoTries < AUTO_TRIES;
+  int autoGo = P.canNext && !P.pictured && moves_on();
+  if (autoGo && !autoPick) { /* (picked from a list: what follows is the app's pick) */
+    autoPick = 1;
+    autoTries = 0;
+  }
   P.autoNextAt = autoGo ? now_() + 1.5 : 0;
   if (autoGo)
     fprintf(stderr, "[player] auto-picked stream failed: the next one by itself (%d of %d)\n", autoTries + 1,
@@ -4380,9 +4401,12 @@ static int kids_restricted(void) {
    passed over stay out for this video only (best_pass) and are never taken for failed: one that plays may just be
    the wrong one. The button goes when the search finds nothing left (nsrcNone) */
 static char nsrcNone[80];
-static int next_source_ok(void) { /* (not in Kids mode, as Sources: it keeps to the stream chosen for it) */
+static int other_source_ok(void) {
   return P.open && !P.closing && !P.isTrailer && P.st.url[0] && strcmp(P.type, "other") && strcmp(nsrcNone, P.vid) &&
-         !kids_restricted() && !one_source();
+         !one_source();
+}
+static int next_source_ok(void) { /* (not in Kids mode, as Sources: it keeps to the stream chosen for it) */
+  return other_source_ok() && !kids_restricted();
 }
 /* what of a live channel changes its buttons while it plays */
 static int live_key(void) {
@@ -6897,6 +6921,8 @@ static void ss_exit(void) {
 }
 static void try_next(void);
 static void channel_again(void);
+static int slow_next(void);
+static int slow_keep(void);
 static void episode_step(int dir);
 void player_key(int k, int down) {
   if (!P.open)
@@ -6924,6 +6950,8 @@ void player_key(int k, int down) {
     channel_again();
     return;
   }
+  if (k == K_OK && (slow_next() || slow_keep()))
+    return;
   if (P.r81.on && P.started && !P.live && !P.failed && (k == K_PLAY || k == K_PLAYPAUSE) && video_pause_intent()) {
     video_play(); /* (#81: the converted stream was loaded paused, as the film was) */
     return;
@@ -7800,6 +7828,7 @@ static void hand_draw(void) {
     gfx_image(handSnap.tex, 0, 0, SB_W, SB_H, 0, WHITE_A((int)(255 * handA.v + .5f)), 0, 1, 1, 0);
 }
 static unsigned bestTok, bestSess, nsrcSess;
+static int nsrcSlow; /* the search nsrcSess is of a stream that did not start, not of the viewer's press */
 /* the choice of a stream that is out ends without an answer: something else was picked, or the player closes. "Finding
    the next source" goes with it */
 static void best_drop(void) {
@@ -8296,23 +8325,120 @@ static void on_next_source(const Stream *s, const BestRate *r, void *ud) {
   else
     snprintf(lb, sizeof lb, "%s  \xc2\xb7  %s", s->addon, sum);
   fprintf(stderr, "[player] next source: %s\n", lb);
-  toast(lb, 4000, NULL);
+  if (!kids_restricted()) /* (an addon's name) */
+    toast(lb, 4000, NULL);
   Stream c = *s;
+  if (!nsrcSlow)
+    autoTries = autoFromStart = 0;
+  else /* one more try of the few, and "from the beginning" still holds: nothing has played */
+    autoTries = autoPick ? autoTries + 1 : 1;
   autoPick = 1;
-  autoTries = autoFromStart = 0;
   play_stream(&c, P.vid, place_now());
 }
-static void next_source(void) {
-  if (!next_source_ok() || (bestTok && nsrcSess == bestSess))
-    return; /* (pressed again while it looks: once is enough) */
-  fprintf(stderr, "[player] next source: passing over %s\n", P.sname);
+static int nsrc_looking(void) {
+  return bestTok && nsrcSess == bestSess;
+}
+static void find_next_source(int slow) {
   best_pass(P.vid, &P.st);
-  toast(T("Finding the next source\xe2\x80\xa6"), 30000, NULL);
   if (bestTok)
     best_choose_cancel(bestTok);
+  nsrcSlow = slow;
   nsrcSess = ++bestSess;
-  bestTok =
-      best_choose(P.type, P.vid, best_runtime(P.meta), on_best_status, on_next_source, (void *)(uintptr_t)bestSess);
+  bestTok = best_choose_ex(P.type, P.vid, best_runtime(P.meta), on_best_status, on_next_source,
+                           (void *)(uintptr_t)bestSess, NULL, slow && kids_active());
+}
+static void next_source(void) {
+  if (!next_source_ok() || nsrc_looking())
+    return; /* (pressed again while it looks: once is enough) */
+  fprintf(stderr, "[player] next source: passing over %s\n", P.sname);
+  toast(T("Finding the next source\xe2\x80\xa6"), 30000, NULL);
+  find_next_source(0);
+}
+/* Settings > Playback > "Next source if it does not start": a stream with no picture after the chosen seconds is left
+   for the next one, whoever picked it. The last seconds are counted down on the loading screen, where OK (a phone's
+   button) goes on waiting. The stream goes on loading while the next is looked for: a picture that comes meanwhile
+   stays, and so does a stream with no other to go to. Waits with a reason of their own are not counted: a pause, a
+   conversion (it has its own limits), a player's error (fail() is next), the app away.
+   With the setting off, or after the last of the tries, nothing moves on by itself: after SLOW_OFFER seconds the
+   loading screen offers the next source instead. */
+#define SLOW_OFFER "20"
+static void slow_tick(void) {
+  P.slowSay = P.slowOffer = 0;
+  if (P.pictured || video_live()) {
+    if (nsrcSlow && nsrc_looking())
+      best_drop();
+    return;
+  }
+  if (nsrc_looking())
+    return;
+  double wait = slow_wait(), t = now_();
+  int away = t - P.slowAt > 2, offer = wait <= 0 || !moves_on();
+  P.slowAt = t;
+  if (P.slowKeep || P.failed || !other_source_ok())
+    return;
+  if (offer)
+    wait = slow_choice(SLOW_OFFER);
+  int excused = away || !(P.started || P.resolving) || P.errAt || paused() || video_pause_intent() || P.dts.conv ||
+                P.dts.deferUntil || P.dts.nativeOrd || P.r81.on || video_state() == VID_ERROR;
+  double left = lw_left(&P.slow, t, 0, P.started ? video_buffered_end() : 0, excused, wait, wait * LW_FILL);
+  if (offer) {
+    P.slowOffer = left <= 0;
+    return;
+  }
+  P.slowSay = lw_say(left, wait);
+  if (left > 0)
+    return;
+  if (own_connection_retry("")) { /* (a TV's player that cannot open this link: the app's own connection may) */
+    lw_reset(&P.slow);
+    return;
+  }
+  fprintf(stderr, "[player] no picture after %.0f s: looking for the next source (%d of %d)\n", t - P.slow.t0,
+          autoPick ? autoTries + 1 : 1, AUTO_TRIES);
+  lw_reset(&P.slow);
+  find_next_source(1);
+}
+/* the words of that wait for the loading screen, "" while there are none */
+static const char *slow_line(void) {
+  static char s[300];
+  s[0] = 0;
+  if (!P.failed && nsrcSlow && nsrc_looking())
+    snprintf(s, sizeof s, "%s", T("Finding the next source\xe2\x80\xa6"));
+  else if (P.slowSay) {
+    char n[16];
+    snprintf(n, sizeof n, "%d", P.slowSay);
+    const char *l = T1("Not started yet. Next source in {n} s", "n", n);
+    if (form_touch()) /* (a phone has a button for it) */
+      snprintf(s, sizeof s, "%s", l);
+    else
+      snprintf(s, sizeof s, "%s  \xc2\xb7  %s", l, T("OK: keep waiting"));
+  } else if (P.slowOffer && !P.failed) {
+    if (form_touch())
+      snprintf(s, sizeof s, "%s", T("Not started yet"));
+    else
+      snprintf(s, sizeof s, "%s  \xc2\xb7  %s", T("Not started yet"), T("OK: try the next source"));
+  }
+  return s;
+}
+/* the next source, taken from the loading screen's offer; 0 when there is none to take */
+static int slow_next(void) {
+  if (P.failed || P.live || !P.slowOffer)
+    return 0;
+  fprintf(stderr, "[player] no picture yet: the viewer takes the next source\n");
+  P.slowOffer = 0;
+  lw_reset(&P.slow);
+  find_next_source(1);
+  return 1;
+}
+/* the viewer goes on waiting for this stream; 0 when nothing was about to replace it */
+static int slow_keep(void) {
+  if (P.failed || P.live || !slow_line()[0])
+    return 0;
+  fprintf(stderr, "[player] no picture yet: the viewer keeps waiting\n");
+  P.slowKeep = 1;
+  P.slowSay = 0;
+  if (nsrc_looking())
+    best_drop();
+  return 1;
 }
 /* The stream turns out to be a debrid service's notice, not the title (short_clip). One the app chose is left for the
    next source, as the button does: nobody asked for that clip. It plays on meanwhile, and to its end when there is no
@@ -9589,6 +9715,7 @@ void player_tick(float dt) {
   close_step();
   if (P.closing)
     return;
+  slow_tick();
   if (P.resolving)
     usenet_pump();
   if (P.resolving) {
@@ -10111,7 +10238,7 @@ static const char *trailer_name(void) {
 /* ---- a phone's loading and failure screens: a Back chevron always, and when a stream failed (or loading takes long)
    buttons in place of the TV's key hints: try the next source, choose another one from the list, try this one again.
    draw_art lays them out and keeps the rectangles; ph_start_touch reads them ---- */
-enum { PSB_NONE, PSB_NEXT, PSB_SRC, PSB_RETRY, PSB_BACK };
+enum { PSB_NONE, PSB_NEXT, PSB_SRC, PSB_RETRY, PSB_BACK, PSB_KEEP };
 static struct {
   struct {
     float x, y, w, h;
@@ -10130,12 +10257,21 @@ static int ps_wanted(int *ids) {
       ids[n++] = PSB_SRC;
     if (P.st.url[0])
       ids[n++] = PSB_RETRY;
-  } else if (src && !P.live && now_() - P.openedAt > 8)
-    ids[n++] = PSB_SRC; /* a long wait: the list is one tap away */
+  } else if (!P.live) {
+    if (P.slowOffer)
+      ids[n++] = PSB_NEXT;
+    else if (slow_line()[0])
+      ids[n++] = PSB_KEEP;
+    if (src && now_() - P.openedAt > 8)
+      ids[n++] = PSB_SRC; /* a long wait: the list is one tap away */
+  }
   return n;
 }
 static const char *ps_label(int id) {
-  return id == PSB_NEXT ? T("Try the next source") : id == PSB_SRC ? T("Choose another source") : T("Try again");
+  return id == PSB_NEXT   ? T("Try the next source")
+         : id == PSB_SRC  ? T("Choose another source")
+         : id == PSB_KEEP ? T("Keep waiting")
+                          : T("Try again");
 }
 /* the buttons' widths, and whether they go in a column: a row that does not fit between the screen's sides (less its
    margins and insets) stacks, every button as wide as the widest, none wider than the space */
@@ -10197,7 +10333,10 @@ static void ps_draw(void) {
     int id = PS.b[i].id, pr = PS.down == id, first = i == 0 && id == PSB_NEXT;
     gfx_rrect(PS.b[i].x, PS.b[i].y, PS.b[i].w, PS.b[i].h, PS.b[i].h / 2,
               first ? (pr ? WHITE_A(200) : WHITE_A(255)) : (pr ? WHITE_A(70) : WHITE_A(46)));
-    const char *lb = ps_label(id), *ic = id == PSB_NEXT ? "p_next" : id == PSB_SRC ? "p_src" : "restart";
+    const char *lb = ps_label(id), *ic = id == PSB_NEXT   ? "p_next"
+                                         : id == PSB_SRC  ? "p_src"
+                                         : id == PSB_KEEP ? "p_play"
+                                                          : "restart";
     uint32_t fg = first ? RGB(18, 18, 20) : WHITE_A(255);
     float room = PS.b[i].w - 64 * d + 1; /* (a label longer than its button is cut with an ellipsis) */
     float tw = fminf(text_width(lb, (int)(15 * d + 0.5f), 700, 0), room);
@@ -10308,7 +10447,8 @@ static void draw_art(void) {
     }
     if (!ss) {
       y += 20;
-      const char *stLn = loading_line(status);
+      const char *sl = slow_line();
+      const char *stLn = *sl ? sl : loading_line(status);
       float stW = stPx > 25 ? text_width(stLn, stPx, 600, 0) : 0;
       if (stW > SB_W - 200) /* a long reason: smaller, never cut */
         stPx = (int)fmaxf(25, stPx * (SB_W - 200) / stW);
@@ -13633,8 +13773,11 @@ static void ph_gest_draw(void) {
 static void ps_act(int id) {
   if (id == PSB_BACK) {
     close_player(0, 0);
+  } else if (id == PSB_KEEP) {
+    slow_keep();
   } else if (id == PSB_NEXT) {
-    try_next();
+    if (!slow_next())
+      try_next();
   } else if (id == PSB_RETRY) {
     /* the place asked and not reached, else the last one reached (a seek moved it past the library's saved place); 0:
        the library's */

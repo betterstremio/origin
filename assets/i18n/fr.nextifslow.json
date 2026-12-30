@@ -1,0 +1,9 @@
+{
+  "Next source if it does not start": "Source suivante si rien ne démarre",
+  "With no picture after this time, or if it fails, the next best stream plays. A countdown shows first. P2P and Usenet get a minute at least": "Sans image après ce délai, ou en cas d’échec, le meilleur flux suivant est lu. Un compte à rebours s’affiche avant. P2P et Usenet ont au moins une minute",
+  "Not started yet. Next source in {n} s": "Pas encore démarré. Source suivante dans {n} s",
+  "OK: keep waiting": "OK : continuer d’attendre",
+  "Keep waiting": "Continuer d’attendre",
+  "Not started yet": "Pas encore démarré",
+  "OK: try the next source": "OK : essayer la source suivante"
+}
