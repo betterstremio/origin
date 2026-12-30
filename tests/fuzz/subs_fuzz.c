@@ -15,8 +15,15 @@ static const char *seeds[] = {
   "1\n2147483647:99:99,999 --> 2147483647:59:59,999\nHuge hours\n\n",
   "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: "
   "0,99999999:00:00.00,2147483647:00:00.00,Default,,0,0,0,,Huge hours\n",
+  "{1}{1}25.000\n{25}{50}{y:i}Hello|there\n{75}{}Bye\n{100}{110}x\n",
+  "[10][20]/Hello|there\n[30][]Bye\n[40][50]x\n",
+  "00:00:01:Hello|there\n00:00:03:Bye\n00:00:05=x",
+  "[SUBTITLE]\n00:00:01.00,00:00:02.00\nHello[br]there\n\n00:00:03.00,00:00:04.00\nBye\n",
+  "1.\n00:00:01:500 --> 00:00:02;250 X1:1\n\\h< i >One</ i>\\N&eacute;&hellip;<br>{\\p1}m 0 0{\\p0}\n\n#2\n00:00:03,000 -->\nx\n",
   "<transcript><text start=\"1.5\" dur=\"2\">Hello &#39;x&#39;</text></transcript>",
 };
+static const char ZIP[] =
+    "PK\003\004\024\000\000\000\010\000\214u\235]\231\214\2157\021\000\000\000\017\000\000\000\n\000\000\000readme.nfosO-Q\310,QH,Q\320\325\265S\250\000\000PK\003\004\024\000\000\000\010\000\214u\235]%\230\342X,\000\000\000K\000\000\000\014\000\000\000The Film.srt3\34420\260\002!C\035\003\003\003\005]];\005\250\200\021H\200\313#5''\237\213\313\010\246\314\030]\231\011X\231Se*\027\000PK\001\002\024\003\024\000\000\000\010\000\214u\235]\231\214\2157\021\000\000\000\017\000\000\000\n\000\000\000\000\000\000\000\000\000\000\000\200\001\000\000\000\000readme.nfoPK\001\002\024\003\024\000\000\000\010\000\214u\235]%\230\342X,\000\000\000K\000\000\000\014\000\000\000\000\000\000\000\000\000\000\000\200\0019\000\000\000The Film.srtPK\005\006\000\000\000\000\002\000\002\000r\000\000\000\217\000\000\000\013\000from a site";
 static int timestamp_ranges(void) {
   static const char *bad[] = {
     "1\n99999999999:00:00,000 --> 99999999999:00:01,000\nOut of range\n",
@@ -51,8 +58,9 @@ int main(int argc, char **argv) {
   unsigned long long it = argc > 1 ? strtoull(argv[1], 0, 10) : 30000;
   srand(argc > 2 ? atoi(argv[2]) : 1);
   for (unsigned long long k = 0; k < it; k++) {
-    const char *s = seeds[rand() % (sizeof seeds / sizeof seeds[0])];
-    size_t n = strlen(s);
+    size_t pick = (size_t)rand() % (sizeof seeds / sizeof seeds[0] + 2);
+    const char *s = pick < sizeof seeds / sizeof seeds[0] ? seeds[pick] : ZIP;
+    size_t n = s == ZIP ? sizeof ZIP - 1 : strlen(s);
     unsigned char *b = malloc(n + 6 * 4100 + 16);
     memcpy(b, s, n);
     size_t len = n;
