@@ -266,11 +266,17 @@ static void keep_tokens(const cJSON *j) {
     cJSON_AddStringToObject(keep, "email", js_str(u, "email", ""));
     store_set_node("nvUser", keep);
   }
-  store_flush();
+  store_soon(); /* (also in the middle of a film; the refresh token before this one may be good no more) */
+}
+/* The server itself said that the session is over: its answer names the error. The page of a filter, of a hotspot or of
+   the server's own front (HTTP 403 and HTML, mostly) is no answer to that question: asked again later. */
+static int is_refusal(int st, const cJSON *j) {
+  return (st == 400 || st == 401 || st == 403) &&
+         (js_str(j, "error_code", NULL) || js_str(j, "error", NULL) || js_str(j, "msg", NULL));
 }
 static void on_refresh(int st, const cJSON *j, void *ud) {
   refreshing = 0;
-  int ok = st == 200 && js_str(j, "access_token", NULL), refused = st == 400 || st == 401 || st == 403;
+  int ok = st == 200 && js_str(j, "access_token", NULL), refused = is_refusal(st, j);
   if ((int)(intptr_t)ud != sessGen) { /* signed out (or in as somebody else) since: that session is not kept again, and
                                          only its logout still goes out */
     int n = nWaiting;
@@ -628,7 +634,12 @@ static void on_poll(int st, const cJSON *j, void *ud) {
   double pi = js_num(row, "poll_interval_seconds", 0);
   if (pi >= 2)
     qrPoll = pi;
-  if (st == 200 && (!strcmp(status, "expired") || !strcmp(status, "used") || !strcmp(status, "cancelled")))
+  /* the page's own session ends too (an hour, and a device that slept with the page open is past it): its code can no
+     longer be asked about. Once: a new session refused before it was ever answered is another matter */
+  static int refused;
+  int spent = (st == 401 || st == 403) && !refused;
+  refused = st == 200 ? 0 : refused || spent;
+  if (spent || (st == 200 && (!strcmp(status, "expired") || !strcmp(status, "used") || !strcmp(status, "cancelled"))))
     x->cb(0, "expired", x->ud);
   else
     x->cb(0, st == 200 ? "pending" : "network", x->ud);
@@ -706,7 +717,6 @@ static void on_locks(int st, const cJSON *j, void *ud) {
         }
     }
     store_set_node("nvProfiles", ps);
-    store_flush();
   }
   if (x->cb)
     x->cb(1, NULL, x->ud);
@@ -733,7 +743,6 @@ static void on_avatars(int st, const cJSON *j, void *ud) {
   char t[24];
   snprintf(t, sizeof t, "%.0f", (double)time(NULL));
   store_set("nvAvAt", t);
-  store_flush();
 }
 static int addon_profile(void);
 static void avatars_pull(void) {
@@ -795,7 +804,6 @@ static void on_profiles(int st, const cJSON *j, void *ud) {
   }
   int whose = addon_profile();
   store_set_node("nvProfiles", out);
-  store_flush();
   if (nv_profile_current() && addon_profile() != whose)
     sync_addons_again(); /* "uses the main profile's addons" was changed in Nuvio's app: this profile's list is another
                           */
@@ -809,7 +817,6 @@ static void on_owner(int st, const cJSON *j,
   const char *id = cJSON_IsString(row) ? row->valuestring : js_str(row, "get_sync_owner", NULL);
   if (st == 200 && id && *id) {
     store_set("nvOwner", id);
-    store_flush();
     rpc("sync_pull_profiles", NULL, on_profiles, x);
     return;
   }
@@ -1040,6 +1047,7 @@ typedef struct {
   void (*cb)(int, void *);
   void *ud;
   int n, left, gen, whose, fetched[ADDONS_MAX];
+  int heard; /* Nuvio answered, if only with an empty list */
   char *urls[ADDONS_MAX], names[ADDONS_MAX][96];
   cJSON *man[ADDONS_MAX];
 } AddReq;
@@ -1253,10 +1261,11 @@ static void on_addons_rpc(int st, const cJSON *j, void *ud) {
   if (st == 200 && cJSON_IsArray(j))
     addons_from_rows(r, j);
   else
-    add_end(r, 0);
+    add_end(r, r->heard ? 0 : -1);
 }
 static void on_addons_tv(int st, const cJSON *j, void *ud) {
   AddReq *r = ud;
+  r->heard |= st == 200 && cJSON_IsArray(j);
   if (st == 200 && cJSON_IsArray(j) && cJSON_GetArraySize(j)) {
     addons_from_rows(r, j);
     return;
@@ -1267,6 +1276,7 @@ static void on_addons_tv(int st, const cJSON *j, void *ud) {
 }
 static void on_addons(int st, const cJSON *j, void *ud) {
   AddReq *r = ud;
+  r->heard = st == 200 && cJSON_IsArray(j);
   if (st == 200 && cJSON_IsArray(j) && cJSON_GetArraySize(j)) {
     addons_from_rows(r, j);
     return;
@@ -1360,14 +1370,13 @@ static void on_home_cats(int st, const cJSON *j, void *ud) {
       return;
   } else
     store_remove("nvHomeCats");
-  store_flush();
   fprintf(stderr, "[nuvio] Home's catalogue settings: %d entries\n", n);
   sync_home_changed(); /* Home is asked again with the new order, in a pause of the remote */
 }
 void nv_sync_addons(void (*cb)(int, void *), void *ud) {
   if (!nv_signed_in() || !nv_profile_current() || !store_get("nvOwner", NULL)) {
     if (cb)
-      cb(0, ud);
+      cb(-1, ud);
     return;
   }
   if (!tmdb_builtin())
