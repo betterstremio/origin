@@ -11,6 +11,7 @@
 #include "screens/streams.h"
 #include "core/keys.h"
 #include "core/i18n.h"
+#include "core/nuvio.h"
 #include "core/tmdb.h"
 #include "ui/glass.h"
 #include "ui/icon.h"
@@ -5094,6 +5095,7 @@ void board_catalogue_stale(void) {
 /* the addons came or went, or one was switched on or off: every page made of their catalogues */
 void board_addons_changed(void) {
   sb_meta_addons_changed();
+  nv_names_again();
   streams_invalidate_cache(); /* (the sources of the title last looked at are of the addons before) */
   settings_addons_changed();
   boards[0].built = boards[B_CATALOGUE].built = boards[B_LIVE].built = 0;
