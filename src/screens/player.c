@@ -8067,6 +8067,7 @@ static void on_best_status(const char *t, void *ud) {
       !live_channel())
     set_status(t);
 }
+static void choose_go(void);
 static void on_best_done(const Stream *s, const BestRate *r, void *ud) {
   if (!P.open || P.closing || P.started || (unsigned)(uintptr_t)ud != bestSess)
     return;
@@ -8092,16 +8093,26 @@ static void on_best_done(const Stream *s, const BestRate *r, void *ud) {
     if (failedSess == bestSess && failedWhy[0]) { /* (they were tried: what the last one ended with) */
       static char why[sizeof failedWhy];
       snprintf(why, sizeof why, "%s", failedWhy);
+      P.askAgain = 1;
       fail(why);
+      return;
+    }
+    if (none == BEST_NONE_SUITS && best_skip_forget()) { /* (asked for again after they failed: tried once more) */
+      fprintf(stderr, "[player] every source had failed a while ago: tried again\n");
+      choose_go();
       return;
     }
     if (kids_active() || live_channel()) { /* (there is no list to pick from) */
       fail(T(kids_active() ? "No playable source for this title" : "Could not play"));
       return;
     }
-    fail(FORM_SAYS(T("No stream suits this TV. Pick one from the list"),
-                   T("No stream suits this computer. Pick one from the list"),
-                   T("No stream suits this device. Pick one from the list")));
+    /* the list it speaks of, as when none is in the wanted language */
+    toast(FORM_SAYS(T("No stream suits this TV. Pick one from the list"),
+                    T("No stream suits this computer. Pick one from the list"),
+                    T("No stream suits this device. Pick one from the list")),
+          6000, NULL);
+    snprintf(closeVid, sizeof closeVid, "%s", P.vid);
+    close_player(1, 0);
     return;
   }
   fprintf(stderr, "[best] %s\n", r ? r->sum : "");
@@ -8378,9 +8389,11 @@ static void on_addons_asked(void *ud) {
   if ((unsigned)(uintptr_t)ud == addonAsk && P.open && !P.closing)
     choose_go();
 }
-static void choose_again(void) { /* (nothing came to choose from) */
+static void choose_again(void) { /* (nothing came to choose from, or all of it failed) */
   char vid[80];
   snprintf(vid, sizeof vid, "%s", P.vid);
+  if (sb_live_play(P.type, P.id, vid))
+    best_pass_clear(); /* (as when a channel is picked again) */
   choose_ready(vid, autoFromStart);
   if (!sync_addons_first(P.type, P.vid, on_addons_asked, (void *)(uintptr_t)addonAsk))
     choose_go();

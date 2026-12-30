@@ -2389,6 +2389,7 @@ static void speed_landed(int ok, double mbps) {
 #define SKIPPED_SEC 1800
 static unsigned long long skipped[SKIPPED_MAX];
 static double skippedAt[SKIPPED_MAX];
+static char skipHit[SKIPPED_MAX]; /* this one left a source out of the choice in hand */
 static int nSkipped;
 static unsigned long long url_hash(const char *u) {
   unsigned long long h = 1469598103934665603ull;
@@ -2407,6 +2408,7 @@ static unsigned long long file_key(const Stream *s) { /* 0: the addon does not s
 }
 static void skip_add(unsigned long long h) {
   skippedAt[nSkipped % SKIPPED_MAX] = app_now();
+  skipHit[nSkipped % SKIPPED_MAX] = 0;
   skipped[nSkipped++ % SKIPPED_MAX] = h;
 }
 void best_skip(const Stream *s) {
@@ -2417,15 +2419,32 @@ void best_skip(const Stream *s) {
   if (f)
     skip_add(f);
 }
-static int was_skipped(const Stream *s) {
+static int skip_match(const Stream *s, int note) {
   unsigned long long h = url_hash(s->url), f = file_key(s);
+  int was = 0;
   for (int i = 0; i < nSkipped && i < SKIPPED_MAX; i++)
-    if ((skipped[i] == h || (f && skipped[i] == f)) && app_now() - skippedAt[i] < SKIPPED_SEC)
-      return 1;
-  return 0;
+    if ((skipped[i] == h || (f && skipped[i] == f)) && app_now() - skippedAt[i] < SKIPPED_SEC) {
+      was = 1;
+      if (note)
+        skipHit[i] = 1;
+    }
+  return was;
+}
+static int was_skipped(const Stream *s) {
+  return skip_match(s, 0);
 }
 int best_skipped(const Stream *s) {
   return was_skipped(s);
+}
+int best_skip_forget(void) {
+  int n = 0;
+  for (int i = 0; i < nSkipped && i < SKIPPED_MAX; i++)
+    if (skipHit[i]) {
+      skipHit[i] = 0;
+      skippedAt[i] = app_now() - SKIPPED_SEC;
+      n++;
+    }
+  return n;
 }
 static struct {
   unsigned tok;
@@ -2522,7 +2541,7 @@ static int was_passed(const Stream *s) {
   return 0;
 }
 static int first_usable_and_fresh(const Stream *s) {
-  if (sb_stream_is_limit(s) || was_skipped(s) || was_passed(s))
+  if (sb_stream_is_limit(s) || was_passed(s) || skip_match(s, 1))
     return 0;
   if (stype_no_p2p(&F.ord) && is_p2p(s))
     return 0; /* Stream type "never P2P": a P2P stream is never played automatically (the list still has it) */
@@ -2813,6 +2832,7 @@ unsigned best_choose_ex(const char *type, const char *vid, int durMin, BestStatu
   static unsigned tokN;
   flow_end();
   memset(&F, 0, sizeof F);
+  memset(skipHit, 0, sizeof skipHit);
   audiolang_langs(type, vid, &F.langs); /* the user's audio and subtitle languages, for this choice (from the
                                            arguments: F was just cleared) */
   F.first = best_first_on();

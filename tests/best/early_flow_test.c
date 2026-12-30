@@ -601,6 +601,21 @@ int main(void) {
     assert(!was_skipped(&a) && !was_skipped(&b) && first_usable_and_fresh(&b) && was_skipped(&d));
     now = failedAt;
   }
+  /* all that there is failed a moment ago: said so to the player, which then has them tried once more */
+  {
+    Stream f = { 0 }, g = { 0 };
+    snprintf(f.url, sizeof f.url, "https://down.test/f.mkv");
+    snprintf(g.url, sizeof g.url, "https://down.test/g.mkv");
+    memset(skipHit, 0, sizeof skipHit);
+    best_skip(&f);
+    best_skip(&g);
+    assert(!best_skip_forget()); /* (no choice left them out yet) */
+    assert(!first_usable_and_fresh(&f) && best_skip_forget() == 1);
+    assert(first_usable_and_fresh(&f) && !first_usable_and_fresh(&g)); /* (only what this choice met) */
+    best_skip(&f);
+    assert(!first_usable_and_fresh(&f)); /* (it failed again) */
+    nSkipped = 0;
+  }
   /* why nothing is played: no stream suits, the addons have none, or none of them answered */
   start("100");
   on_done(0, (void *)(uintptr_t)1);
