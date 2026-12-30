@@ -2031,8 +2031,8 @@ static void build(void) {
         "How much of the film is loaded ahead. Longer uses up to 1 or 2 GB of memory", BUFA, 3, "0");
   set_s(&playBase[2], "aspectMode", "Picture size", "Original, fill the screen or zoom", ASPECT, 3, "fit");
   set_s(&playBase[17], "ownConnectionFirst", "Open streams with the app\xe2\x80\x99s connection",
-        "Skip the TV\xe2\x80\x99s own connection, which can take 30 seconds to give up on some links. Streams the TV "
-        "opens by itself may start a little slower",
+        "Skip the TV\xe2\x80\x99s own connection, which can take 30 seconds to give up on some links. Some Blu-ray "
+        "subtitles show sooner, streams may start a little slower",
         OO, 2, "false");
   set_s(&playBase[20], "discordStatus", "Show what you watch on Discord",
         "Your Discord status names the film or episode, with its poster and how far along it is. Discord must be open "
