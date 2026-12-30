@@ -1932,11 +1932,13 @@ int best_runtime(const cJSON *meta) {
     snprintf(b, sizeof b, "%s", rt->valuestring);
   else if (cJSON_IsNumber(rt))
     snprintf(b, sizeof b, "%g", rt->valuedouble);
-  int eps = 0;
+  int told = sb_runtime_min(b), eps = 0;
+  if (!strcmp(js_str(meta, "type", ""), "movie") || !strncmp(js_str(meta, "id", ""), "kitsu:", 6))
+    return told; /* (Kitsu has a length of its own for each show: a short of 2 minutes is told as one) */
   const cJSON *v;
   cJSON_ArrayForEach(v, meta ? js_arr(meta, "videos") : NULL)
     eps += js_num(v, "season", 1) != 0;
-  return best_series_min(sb_runtime_min(b), eps);
+  return best_series_min(told, eps);
 }
 int best_dur(const cJSON *meta, const char *type) {
   int d = best_runtime(meta);
