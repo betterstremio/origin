@@ -138,35 +138,38 @@ static inline const char *track_lang(const VidTrack *t) {
     lang = t->name;
   return subs_lang_match(lang, "por") && track_is_brazilian(t->name) ? "pob" : lang;
 }
+/* the track for a language: a whole one before a part, and for Portugal's the one that says so */
 static inline const VidTrack *find_embedded_sub(const VidTrack *tracks, int n, const char *want) {
   const VidTrack *best = NULL;
-  int bestPart = 0;
+  int bestRank = -1, europe = !strcmp(want, "por");
   for (int i = 0; i < n; i++) {
     const VidTrack *track = &tracks[i];
     if (!subs_lang_match(track_lang(track), want))
       continue;
-    int part = track_is_partial(track) || track_frc_forced(tracks, n, track);
-    if (!best || (bestPart && !part)) {
+    int whole = !track_is_partial(track) && !track_frc_forced(tracks, n, track);
+    int rank = 2 * whole + (europe && track_is_european(track->name));
+    if (rank > bestRank) {
       best = track;
-      bestPart = part;
+      bestRank = rank;
     }
   }
   return best;
 }
-
+/* the track for the next-best language (subs_lang_fallback): of "Portuguese (Portugal)" and "Portuguese" the one that
+   does not say which is Brazil's */
+static inline const VidTrack *find_fallback_sub(const VidTrack *tracks, int n, const char *code) {
+  const VidTrack *track = find_embedded_sub(tracks, n, code);
+  if (track && !strcmp(code, "por") && track_is_european(track->name))
+    for (int i = 0; i < n; i++)
+      if (subs_lang_match(track_lang(&tracks[i]), code) && !track_is_european(tracks[i].name) &&
+          !track_is_partial(&tracks[i]) && !track_frc_forced(tracks, n, &tracks[i]))
+        return &tracks[i];
+  return track;
+}
 static inline const VidTrack *file_first_track(const VidTrack *tracks, int n, const char *want) {
   const VidTrack *exact = find_embedded_sub(tracks, n, want);
   const char *fallback = subs_lang_fallback(want);
-  if (exact || !fallback)
-    return exact;
-  const VidTrack *near = find_embedded_sub(tracks, n, fallback);
-  /* "Portuguese (Portugal)" and "Portuguese": the one that does not say which is Brazil's */
-  if (near && !strcmp(fallback, "por") && track_is_european(near->name))
-    for (int i = 0; i < n; i++)
-      if (subs_lang_match(track_lang(&tracks[i]), fallback) && !track_is_european(tracks[i].name) &&
-          !track_is_partial(&tracks[i]))
-        return &tracks[i];
-  return near;
+  return exact || !fallback ? exact : find_fallback_sub(tracks, n, fallback);
 }
 /* Settings > Subtitles > "Forced subtitles": with no other subtitle chosen, the file's forced track in the language of
    the sound (the lines it translates: signs, a scene in another language), as Stremio does. None for a sound with no

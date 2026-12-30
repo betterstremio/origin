@@ -76,9 +76,18 @@ int main(void) {
       strcpy(pt[1 + swap].name, two[i][0]);
       strcpy(pt[2 - swap].name, two[i][1]);
       assert(file_first_track(pt, 3, "pob") == pt + 2 - swap);
-      assert(i == 5 || file_first_track(pt, 3, "por") == pt + 1 + swap);
+      assert(file_first_track(pt, 3, "por") == pt + 1 + swap);
+      /* and without "Subtitles in the file first", when nothing says Brazil */
+      assert(i != 5 || (!find_embedded_sub(pt, 3, "pob") && find_fallback_sub(pt, 3, "por") == pt + 2 - swap));
       assert(file_first_track(pt, 2, "pob") == pt + 1); /* (the other one when it is alone) */
     }
+  /* the forced lines do not stand in for Brazil's, and a part that says Portugal does not come before the whole */
+  VidTrack frcPt[] = { { .lang = "por", .name = "PT FRC" },
+                       { .lang = "por", .name = "Portuguese (Portugal)" },
+                       { .lang = "por", .name = "Portuguese (Portugal) Forced" } };
+  assert(file_first_track(frcPt, 3, "pob") == frcPt + 1 && file_first_track(frcPt, 3, "por") == frcPt + 1);
+  frcPt[1].name[0] = 0;
+  assert(find_embedded_sub(frcPt, 3, "por") == frcPt + 1);
   VidTrack rip[] = { { .lang = "por", .name = "BRRip sync" }, { .lang = "pob", .name = "" } };
   assert(file_first_track(rip, 2, "pob") == rip + 1 && file_first_track(rip, 2, "por") == rip);
   /* what only a name says: the signs and songs, a commentary or a forced track after the whole one, wherever it is */

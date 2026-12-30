@@ -2287,7 +2287,7 @@ static void auto_sub(void) {
     if (P.subMode == SUB_INTERIM)
       return;
     if (!fileFirst) {
-      const VidTrack *track = find_embedded_sub(emb, nEmb, w);
+      const VidTrack *track = w == want ? find_embedded_sub(emb, nEmb, w) : find_fallback_sub(emb, nEmb, w);
       /* forced lines alone are enough with the sound in that language; with another one the add-ons may have it all */
       if (SB_WINDOWED && track && track_is_partial(track) && !*audio && wait_for_embedded_sub(0))
         return; /* (a computer's player may list the sound a moment after the file's head is read) */
@@ -5754,7 +5754,8 @@ static void tray_data(void) {
           for (int i = 0; i < P.nEmb; i++) {
             char k[16];
             snprintf(k, sizeof k, "emb:%d", P.emb[i].idx);
-            if (!sub_lang_shown(P.emb[i].lang) && strcmp(P.curSub, k))
+            const char *said = track_lang(&P.emb[i]); /* (Brazil's, when only its name says so) */
+            if (!sub_lang_shown(strcmp(said, "pob") ? P.emb[i].lang : said) && strcmp(P.curSub, k))
               continue; /* (Subtitles shown: the one on stays) */
             x = col_add(c1, 4);
             emb_label(i, x->lb, 200);
