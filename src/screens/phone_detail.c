@@ -418,6 +418,8 @@ static void list_streams_act(int a, int b) {
   char vid[80];
   if (D.meta && play_target(vid, sizeof vid))
     open_list(vid);
+  else if (D.meta)
+    toast(T("No episodes yet"), 2000, NULL);
 }
 static void mylist_act(int a, int b) {
   (void)a;
@@ -636,8 +638,12 @@ static void action_tile(const char *icon, const char *label, float x, float y, f
   hit_act(x, y, w, 56, act, 0, 0);
 }
 static float episodes_draw(float y, float bottom) {
-  if (!D.ns)
-    return y;
+  if (!D.ns) {
+    if (!D.meta)
+      return y;
+    text_draw(T("No episodes yet"), CL, y, PH_TX_ROW, 700, PH_TXT, 0, CW, ALIGN_LEFT);
+    return y + 46;
+  }
   /* the seasons: a strip of pills */
   if (D.ns > 1) {
     float x = CL - D.seasons.off, x0 = x, sx = 0;
@@ -915,10 +921,10 @@ static void draw_page(void) {
                (int)js_num(v, "episode", js_num(v, "number", 0)));
     } else
       snprintf(pl, sizeof pl, "%s", T(resume ? "Resume" : "Play"));
-    gfx_opacity_push(has || !D.meta ? 1 : 0.4f);
-    phone_button(pl, "play", CL, y, CW, 48, 1, play_act, 0, 0);
-    gfx_opacity_pop();
-    y += 48 + 10;
+    if (has || !D.meta) { /* (a series without episodes: nothing to play) */
+      phone_button(pl, "play", CL, y, CW, 48, 1, play_act, 0, 0);
+      y += 48 + 10;
+    }
     if (resume && has && restart_can()) {
       phone_button(T("Watch from the beginning"), "restart", CL, y, CW, 48, 0, restart_act, 0, 0);
       y += 48 + 10;

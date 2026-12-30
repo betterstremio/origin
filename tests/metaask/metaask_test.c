@@ -6,6 +6,7 @@
 #include "core/stremio.h"
 #include <assert.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static cJSON *addons;
@@ -141,6 +142,33 @@ int main(void) {
   assert(calls == 2);
   answer("one.test", FILM);
   assert(calls == 3 && !strcmp(got, "A film"));
+  /* numbers sent as text and text as numbers, the episodes as an object, markup: read once, as the protocol has them */
+  fromDisk = 0;
+  sb_meta("movie", "tt9", on_got, NULL);
+  answer(
+      "one.test",
+      "{\"meta\":{\"id\":9,\"name\":1917,\"releaseInfo\":2019,\"runtime\":119,\"description\":\"<p>One.</p><p>Two &amp; three</p>\",\"genres\":[\"Action &amp; "
+      "Adventure\",null,5],\"videos\":{\"0\":{\"id\":77,\"season\":\"2\",\"episode\":\"08\",\"title\":\"Tom &amp; "
+      "Jerry\",\"overview\":\"<i>I</i> &lt;3 you\"},\"4\":{\"id\":\"x\",\"season\":\"Extras\",\"episode\":\"\"},\"5\":null}}}");
+  const cJSON *m = sb_meta_cached("movie", "tt9"), *v = cJSON_GetObjectItem(m, "videos");
+  assert(!strcmp(got, "1917") && !strcmp(cJSON_GetObjectItem(m, "id")->valuestring, "9"));
+  assert(!strcmp(cJSON_GetObjectItem(m, "description")->valuestring, "One. Two & three"));
+  assert(!strcmp(cJSON_GetArrayItem(cJSON_GetObjectItem(m, "genres"), 0)->valuestring, "Action & Adventure"));
+  assert(!strcmp(cJSON_GetObjectItem(m, "releaseInfo")->valuestring, "2019"));
+  assert(!strcmp(cJSON_GetObjectItem(m, "runtime")->valuestring, "119 min"));
+  assert(cJSON_IsArray(v) && cJSON_GetArraySize(v) == 3);
+  const cJSON *e = cJSON_GetArrayItem(v, 0), *x = cJSON_GetArrayItem(v, 1);
+  assert(!strcmp(cJSON_GetObjectItem(e, "id")->valuestring, "77"));
+  assert(cJSON_IsNumber(cJSON_GetObjectItem(e, "season")) && cJSON_GetObjectItem(e, "season")->valuedouble == 2);
+  assert(cJSON_IsNumber(cJSON_GetObjectItem(e, "episode")) && cJSON_GetObjectItem(e, "episode")->valueint == 8);
+  assert(!strcmp(cJSON_GetObjectItem(e, "title")->valuestring, "Tom & Jerry"));
+  assert(!strcmp(cJSON_GetObjectItem(e, "overview")->valuestring, "I <3 you"));
+  assert(cJSON_IsString(cJSON_GetObjectItem(x, "season")) && cJSON_IsString(cJSON_GetObjectItem(x, "episode")));
+  cJSON *copy = cJSON_Duplicate(m, 1); /* (the title page works on one) */
+  char *t = cJSON_PrintUnformatted(copy);
+  assert(t && strstr(t, "\"season\":2") && strstr(t, "\"videos\":[{"));
+  free(t);
+  cJSON_Delete(copy);
   cJSON_Delete(addons);
   puts("title details passed");
   return 0;

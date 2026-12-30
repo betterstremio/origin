@@ -4,6 +4,7 @@
 #include "core/net.h"
 #include "core/iptv.h"
 #include "core/iptv_lists.h"
+#include "core/plaintext.h"
 #include "core/stremio.h"
 #include <assert.h>
 #include <stdio.h>
@@ -94,6 +95,49 @@ unsigned net_get(const char *url, NetCb cb, void *ud) {
   pendUd = ud;
   return 1;
 }
+/* a catalogue as odd addons write it: numbers for texts, an object for the list, a web page's markup */
+static char odd[400];
+static void on_odd(ItemList *l, int cached, void *ud) {
+  (void)cached;
+  (void)ud;
+  snprintf(odd, sizeof odd, "%d", l ? l->total < 0 ? -1 : l->n : -2);
+  for (int i = 0; l && i < l->n; i++)
+    snprintf(odd + strlen(odd), sizeof odd - strlen(odd), "|%s=%s,%s", l->items[i].id, l->items[i].name,
+             l->items[i].description);
+  itemlist_free(l);
+}
+static const char *odd_list(const char *b) {
+  sb_catalog_url("https://addon.test/catalog/movie/odd.json", "movie", 16, on_odd, NULL);
+  pendCb(200, (const unsigned char *)b, strlen(b), pendUd);
+  return odd;
+}
+static const char *plain(const char *s) {
+  static char b[200];
+  snprintf(b, sizeof b, "%s", s);
+  plain_text(b);
+  return b;
+}
+static void odd_answers(void) {
+  assert(!strcmp(odd_list("{\"metas\":[{\"id\":12345,\"name\":2012},{\"id\":\"x\",\"name\":\"1917\"},{\"id\":1.5}]}"),
+                 "2|12345=2012,|x=1917,"));
+  assert(!strcmp(odd_list("{\"metas\":{\"1\":{\"id\":\"a\",\"name\":\"A\"},\"7\":{\"id\":\"b\",\"name\":\"B\"}}}"),
+                 "2|a=A,|b=B,"));
+  assert(!strcmp(odd_list("{\"metas\":{\"error\":\"no\"}}"), "-1")); /* an object that is no list */
+  assert(!strcmp(
+      odd_list("{\"metas\":[null,5,\"x\",[],{\"id\":\"a\",\"name\":\"Tom &amp; Jerry&#39;s\",\"description\":\"<p>A "
+               "<b>bold</b> story.<br/>Second &#8230;</p>\"}]}"),
+      "1|a=Tom & Jerry's,A bold story. Second \xe2\x80\xa6"));
+  /* markup goes, and what only looks like it stays */
+  assert(!strcmp(plain("I <3 you, a < b, a<b and c>d, <Unknown> & co; AT&T; <>"),
+                 "I <3 you, a < b, a<b and c>d, <Unknown> & co; AT&T; <>"));
+  assert(!strcmp(plain("I &lt;3 you &amp;lt; &lt;b&gt;"), "I <3 you &lt; <b>")); /* read once */
+  assert(
+      !strcmp(plain("<a href=\"http://x.test/?a=1\">Link</a>, <BR />one<br>two <i>three</i>"), "Link, one two three"));
+  assert(!strcmp(plain("&eacute;t&#xE9;&nbsp;&#0;&#99999999999;&#xd800;&bogus;&"),
+                 "\xc3\xa9t\xc3\xa9 &#0;&#99999999999;&#xd800;&bogus;&"));
+  assert(!strcmp(plain("cut <a href=\"x"), "cut <a href=\"x") && !strcmp(plain("<p></p>"), "") &&
+         !strcmp(plain(""), ""));
+}
 static void on_row(ItemList *l, int cached, void *ud) {
   (void)cached;
   (void)ud;
@@ -114,6 +158,7 @@ static void row(void) {
 }
 
 int main(void) {
+  odd_answers();
   copyAge = -1; /* no copy: asked, shown and kept */
   row();
   assert(asked == 1 && shown == 1 && written == 1);
