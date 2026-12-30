@@ -14,6 +14,8 @@
 #include "core/json.h"
 #include "core/best.h"
 #include "core/tmdb.h"
+#include "core/ownart.h"
+#include "screens/artpick.h"
 #include "core/downloads.h"
 #include "core/stremio.h"
 #include "core/upnext.h"
@@ -459,6 +461,11 @@ static void back_act(int a, int b) {
   (void)b;
   app_back();
 }
+static void art_act(int a, int b) {
+  (void)a;
+  (void)b;
+  artpick_show(&D.it);
+}
 static void retry_act(int a, int b) {
   (void)a;
   (void)b;
@@ -784,11 +791,12 @@ static float title_head(float y0, float top, float W, float *phOut) {
 /* a title's name: its logo, else its words (translated when TMDB has it) */
 static float title_name(float y, const char *nm) {
   Item li = D.it;
-  const char *ll = D.meta ? js_str(D.meta, "locLogo", "") : "";
+  int own = ownart_path(ID(), ART_LOGO) != NULL; /* (the viewer's choice, which sb_logo_of gives) */
+  const char *ll = D.meta && !own ? js_str(D.meta, "locLogo", "") : "";
   if (*ll)
     snprintf(li.logo, sizeof li.logo, "%s", ll);
   char lb[512];
-  const char *lu = D.meta && js_bool(D.meta, "locNoLogo", 0) ? "" : sb_logo_of(&li, lb, sizeof lb);
+  const char *lu = D.meta && !own && js_bool(D.meta, "locNoLogo", 0) ? "" : sb_logo_of(&li, lb, sizeof lb);
   float asp;
   GLuint lt = lu && *lu ? img_get(lu, 400, 140, &asp) : 0;
   if (lt && asp > 0) {
@@ -980,11 +988,18 @@ static void draw_page(void) {
     if (k > 1)
       k = 1;
     float bh = top + PH_TOPBAR;
+    int art = D.meta && artpick_can(D.p.it.type, ID());
     if (k > 0) {
       gfx_rect(0, 0, W, bh, RGBA(18, 18, 20, (int)(255 * k)));
       text_draw(nm, CL + 52, top + PH_TOPBAR / 2 - text_line_height(PH_TX_ROW) / 2.0f, PH_TX_ROW, 700,
-                RGBA(0xf2, 0xf1, 0xf6, (int)(255 * k)), 0, CW - 52, ALIGN_LEFT);
+                RGBA(0xf2, 0xf1, 0xf6, (int)(255 * k)), 0, CW - (art ? 104 : 52), ALIGN_LEFT);
       hit_shield(0, 0, W, bh);
+    }
+    if (art) { /* other pictures for the title, across from Back */
+      float ax = CL + CW - 20, ay = top + PH_TOPBAR / 2;
+      gfx_circle(ax, ay, 20, touch_pressed(NULL, art_act, 0, 0) ? WHITE_A(70) : BLACK_A(110));
+      icon_draw("artwork", ax - 11, ay - 11, 22, PH_TXT);
+      hit_act(ax - 24, top, 24 + 20 + PH_M, PH_TOPBAR, art_act, 0, 0);
     }
     int pr = touch_pressed(NULL, back_act, 0, 0);
     gfx_circle(CL + 20, top + PH_TOPBAR / 2, 20, pr ? WHITE_A(70) : BLACK_A(110));

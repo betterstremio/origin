@@ -1,6 +1,7 @@
 #include <ctype.h>
 #include <limits.h>
 #include "core/anime_map.h"
+#include "core/ownart.h" /* (only its kinds: sb_own_art) */
 #include "core/stremio.h"
 #include "core/streamid.h"
 #include "core/bgtrailer.h"
@@ -258,6 +259,7 @@ int sb_forget_local(void) {
   store_remove("recsDismissedTT");
   store_remove("streams");
   store_remove("recentSearches");
+  store_remove(OWNART_KEY);
   store_remove("trackMem"); /* (the audio and subtitles it remembered per series) */
   sp_forget(); /* (the profiles made here, and what each of them kept) */
   int saved = store_sign_out();
@@ -1882,9 +1884,14 @@ int sb_img_hiq(void) {
   return 0;
 #endif
 }
+const char *(*sb_own_art)(const char *id, int kind);
+static const char *own_art(const Item *it, int kind) {
+  return sb_own_art ? sb_own_art(it->id, kind) : NULL;
+}
 const char *sb_poster_of(const Item *it, char *buf, size_t cap) {
-  if (it->poster[0]) {
-    copy_str(buf, cap, it->poster);
+  const char *own = own_art(it, ART_POSTER);
+  if (own || it->poster[0]) {
+    copy_str(buf, cap, own ? own : it->poster);
     if (sb_img_hiq()) { /* the big size: 780 px of metahub's, TMDB's 500 */
       if (find_in(buf, "images.metahub.space/poster/")) {
         replace_in(buf, cap, "/poster/small/", "/poster/large/");
@@ -1916,8 +1923,9 @@ const char *sb_poster_of(const Item *it, char *buf, size_t cap) {
   return buf;
 }
 static const char *bg_of(const Item *it, char *buf, size_t cap) {
-  if (it->background[0])
-    copy_str(buf, cap, it->background);
+  const char *own = own_art(it, ART_BG);
+  if (own || it->background[0])
+    copy_str(buf, cap, own ? own : it->background);
   else if (sb_is_imdb(it->id))
     snprintf(buf, cap, "https://images.metahub.space/background/medium/%s/img", it->id);
   else
@@ -2003,8 +2011,9 @@ const char *sb_bg_large(const Item *it, char *buf, size_t cap) {
   return buf;
 }
 const char *sb_logo_of(const Item *it, char *buf, size_t cap) {
-  if (it->logo[0]) {
-    copy_str(buf, cap, it->logo);
+  const char *own = own_art(it, ART_LOGO);
+  if (own || it->logo[0]) {
+    copy_str(buf, cap, own ? own : it->logo);
     if (find_in(buf, "image.tmdb.org/t/p/"))
       replace_in(buf, cap, "/t/p/original/", "/t/p/w500/"); /* (an addon's TMDB logo at "original" can be a 4000 px
                                                                 PNG of 8-12 MB; a logo is drawn at most 520 px wide) */

@@ -59,6 +59,7 @@
 #include "core/best.h"
 #include "core/trailer.h"
 #include "core/tmdb.h"
+#include "core/ownart.h"
 #include "core/parental.h"
 #include "ui/glass.h"
 #include "core/rating.h"
@@ -7153,7 +7154,9 @@ static void fill_from_addon_meta(void) {
   if (!m)
     return;
   snprintf(P.name, sizeof P.name, "%s", js_str(m, "name", P.name));
-  const char *lg = js_str(m, "logo", NULL);
+  const char *lg = ownart_url(P.id, ART_LOGO);
+  if (!lg)
+    lg = js_str(m, "logo", NULL);
   if (lg && *lg)
     snprintf(P.logo, sizeof P.logo, "%s", lg);
   if (!P.poster[0])

@@ -22,6 +22,8 @@
 #include "core/best.h"
 #include "core/iptv.h"
 #include "core/tmdb.h"
+#include "core/ownart.h"
+#include "screens/artpick.h"
 #include "core/trailer.h"
 #include "ui/shared.h"
 #include "ui/gfx.h"
@@ -45,7 +47,7 @@
 #include "core/reltime.h"
 
 #define EP_W 617.0f /* episode card 589 + gap */
-#define MAXBTN 9
+#define MAXBTN 10
 #define MAXSEASON 64
 #define MAXPPL 9
 #define PP_STEP 154.0f /* a face's column 140 + 14 */
@@ -125,7 +127,7 @@ static struct {
   unsigned gen;
   TmdbWait tw;
   int locDone;
-  unsigned tgen;
+  unsigned tgen, artVer; /* (artVer: the pictures the viewer chose, as the page last took them) */
   int moreWait;
   double moreUntil;
   Timer1 moreIn, pplIn, faceIn;
@@ -481,7 +483,20 @@ static void play_best(void) {
 }
 
 /* ---- buttons: Play (best stream on), Trailer, Similar, Library, Reviews, the watched eye ---- */
-enum { B_PLAY, B_TRAILER, B_SIMILAR, B_LIB, B_EYE, B_REVIEWS, B_RESTART, B_SYNOPSIS, B_SHUFFLE, B_SOURCES, NB_KIND };
+enum {
+  B_PLAY,
+  B_TRAILER,
+  B_SIMILAR,
+  B_LIB,
+  B_EYE,
+  B_REVIEWS,
+  B_RESTART,
+  B_SYNOPSIS,
+  B_SHUFFLE,
+  B_SOURCES,
+  B_ART,
+  NB_KIND
+};
 static const char *desc_text(void);
 static int desc_cut(void);
 static void btn_label_now(int kind, char *out, size_t cap, const char **icon) {
@@ -517,6 +532,10 @@ static void btn_label_now(int kind, char *out, size_t cap, const char **icon) {
   case B_REVIEWS:
     *icon = "reviews";
     snprintf(out, cap, "%s", T("Reviews"));
+    break;
+  case B_ART:
+    *icon = "artwork";
+    snprintf(out, cap, "%s", T("Choose artwork"));
     break;
   case B_RESTART:
     *icon = "restart";
@@ -612,6 +631,8 @@ static void make_btns(void) {
   if (imdb_of(im, sizeof im)[0])
     kinds[n++] = B_REVIEWS;
   kinds[n++] = B_EYE;
+  if (artpick_can(D.p.it.type, ID()))
+    kinds[n++] = B_ART;
 made:;
   int same = n == D.nbtn;
   for (int i = 0; same && i < n; i++)
@@ -749,7 +770,10 @@ static void btn_act(int kind) {
   } /* (in an episode's reviews: that episode) */
   else if (kind == B_REVIEWS)
     show_reviews();
-  else if (kind == B_SYNOPSIS)
+  else if (kind == B_ART) {
+    Item it = meta_item();
+    artpick_show(&it);
+  } else if (kind == B_SYNOPSIS)
     info_show(mname(), desc_text(), T("Close"));
 }
 void detail_paint_lib(void) {}
@@ -1076,7 +1100,7 @@ static void dc_check(void) {
       *it = meta_item();
       char pu[512];
       const char *lp = js_str(D.meta, "locPoster", NULL);
-      const char *src = lp && *lp ? lp : sb_poster_of(it, pu, sizeof pu);
+      const char *src = lp && *lp && !ownart_path(ID(), ART_POSTER) ? lp : sb_poster_of(it, pu, sizeof pu);
       snprintf(DC.cover, sizeof DC.cover, "%s", src ? src : "");
       DC.coverFit = card_fit(it, 0);
       char b[512];
@@ -1308,7 +1332,7 @@ static void bg_apply(void) {
   const char *src = D.bgKeep[0] ? D.bgKeep : NULL;
   if (!src) {
     Item it = meta_item();
-    if (!it.background[0] && !it.poster[0])
+    if (!it.background[0] && !it.poster[0] && !ownart_path(ID(), ART_BG))
       return;
     src = sb_bg_mid(&it, u, sizeof u);
     sb_poster_of(&it, alt, sizeof alt);
@@ -1355,6 +1379,19 @@ static void paint(void) {
     tween_set(&D.pRingA, 1);
   bg_follow();
 }
+static void logo_pick(void);
+/* the viewer chose another picture for the title, or its own again: the page takes it where it stands */
+static void art_changed(void) {
+  char pu[512];
+  D.artVer = ownart_version();
+  D.bgKeep[0] = 0;
+  Item it = meta_item();
+  sb_logo_of(&it, D.logoUrl, sizeof D.logoUrl);
+  logo_pick();
+  accent_art_changed(ID(), sb_poster_of(&it, pu, sizeof pu), D.logoUrl);
+  D.ver++;
+  bg_follow();
+}
 static void show_more(void) {
   if (!D.moreWait)
     return;
@@ -1362,6 +1399,11 @@ static void show_more(void) {
   timer_start(&D.moreIn, 0.42f);
 }
 static void logo_pick(void) {
+  const char *own = ownart_url(ID(), ART_LOGO); /* (the viewer's choice) */
+  if (own) {
+    snprintf(D.logoUrl, sizeof D.logoUrl, "%s", own);
+    return;
+  }
   if (js_bool(D.meta, "locNoLogo", 0)) { /* TMDB has only another script's logo: the name is drawn */
     D.logoUrl[0] = 0;
     return;
@@ -1516,6 +1558,7 @@ static void enter(const void *pp) {
   D.watched = NULL;
   memset(&D.tw, 0, sizeof D.tw);
   D.tgen = tmdb_generation();
+  D.artVer = ownart_version();
   D.locDone = 0;
   for (int i = 0; i < D.nseasons; i++)
     free(D.seasons[i].eps);
@@ -2073,6 +2116,8 @@ static void tick(float dt) {
       adopt();
     }
   } /* a key added or removed: the details again */
+  if (ownart_version() != D.artVer)
+    art_changed();
   if (D.sPending && app_now() >= D.sT) {
     D.sPending = 0;
     build_eps();

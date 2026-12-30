@@ -17,7 +17,8 @@ typedef struct {
   const char *name, *overview;
 } TmdbEp;
 typedef struct {
-  const char *name, *overview, *logo, *poster; /* "" when TMDB has none in the app's language */
+  const char *name, *overview, *logo,
+      *poster; /* "" when TMDB has none in the app's language; the two pictures also when the viewer chose others */
   const char *genres[8];
   int ngenres; /* TMDB's genre names, in the app's language */
   int noLogo; /* TMDB has only logos in another script: draw the name, not the metahub logo */

@@ -16,6 +16,7 @@
 #include "screens/revpanel.h"
 #include "screens/catgrid.h"
 #include "core/tmcol.h"
+#include "core/ownart.h"
 #include "ui/glass.h"
 #include "screens/welcome.h"
 #include "ui/gfx.h"
@@ -522,6 +523,18 @@ static int tint_busy(const char *id) {
     if (!strcmp(tintJobs[i].id, id))
       return 1;
   return 0;
+}
+void accent_art_changed(const char *id, const char *poster, const char *logo) {
+  for (int i = 0; i < 8; i++)
+    if (!strcmp(tintJobs[i].id, id))
+      tintJobs[i].id[0] = 0;
+  cJSON *m = tint_mem();
+  if (cJSON_GetObjectItem(m, id)) {
+    cJSON_DeleteItemFromObject(m, id);
+    store_set_node("tintMem2", m);
+  }
+  if (!strcmp(scopeId, id))
+    accent_scope(id, poster, logo);
 }
 void accent_apply(void) {
   if (accent_dynamic())
@@ -2969,6 +2982,7 @@ void app_init(void) {
   lastNav = NOW;
   bgMode = 0;
   tween_set(&toastA, 0);
+  sb_own_art = ownart_url;
   accent_apply();
   accent_tick(0);
   sync_init();

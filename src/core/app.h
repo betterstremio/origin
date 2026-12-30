@@ -230,6 +230,8 @@ void accent_apply(void); /* from the "accent" setting */
 void accent_scope(const char *titleId, const char *poster,
                   const char *logo); /* dynamic modes: this title's colour (NULL = the default) */
 void accent_tint_fetch(const char *id, const char *poster, const char *logo); /* ahead of time, for the focused card */
+/* the title has another poster or logo: its colour is worked out again, at once where it shows */
+void accent_art_changed(const char *id, const char *poster, const char *logo);
 int accent_dynamic(void);
 /* Sample colours and their foreground from the preview's poster and solid-colour logo. */
 uint32_t accent_preview(const char *mode, const char *poster, uint32_t logo, uint32_t out[2]);

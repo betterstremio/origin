@@ -9,6 +9,7 @@
 #include "core/i18n.h"
 #include "core/iptv_lists.h"
 #include "core/json.h"
+#include "core/ownart.h"
 #include "core/store.h"
 #include "ui/shared.h"
 #include "ui/gfx.h"
@@ -123,9 +124,9 @@ static float pic_h(const Item *it) {
 }
 
 /* ---- the data ---- */
-/* the library, or a playlist's lock (its saved channels are listed only while it is open) */
+/* the library, a playlist's lock (its saved channels are listed only while it is open), or a poster the viewer chose */
 static unsigned lib_ver(void) {
-  return lib_version() + iptv_meta_rev();
+  return lib_version() + iptv_meta_rev() + ownart_version();
 }
 static double iso_ms(const cJSON *v) {
   if (cJSON_IsNumber(v))
