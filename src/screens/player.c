@@ -8420,7 +8420,7 @@ void player_play(const Stream *s, const char *type, const char *id, const char *
   if (kids_active() || !iptv_allowed(id) || !iptv_allowed(vid))
     return;
   autoPick = app_play_auto_pick; /* Resume's remembered stream; one picked from a list asks first */
-  fromMemory = app_play_auto_pick;
+  fromMemory = app_play_auto_pick == 1;
   autoTries = 0;
   autoFromStart = fromStart;
   open_title(type, id, 0);
