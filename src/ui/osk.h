@@ -40,5 +40,10 @@ void text_place_top(void); /* a phone, before its keyboard opens: the field's pl
    typing. 0 while it is up, and where the platform cannot say: SDL stays "text input active" after the system closed
    it, and a D-pad key that gets to the app is then what ends it (search.c) */
 int nkb_lost(void);
+/* the screen reader, for the field being drawn that has the focus: its label and what it holds, a secret one (a
+   password) as its number of characters only. typing: while keys are pressed the drawn keyboard names the key, and what
+   the field holds is read when the typing pauses. k: NULL for a field with no drawn keyboard */
+const char *osk_count(long n); /* "3 characters": said for a password or a PIN, never what they are */
+void osk_say(const Osk *k, const char *label, const char *text, int secret, int typing);
 void osk_draw(Osk *k, float x, float y, float w); /* x, y = the top-left of the keyboard area */
 #endif

@@ -11,6 +11,7 @@
    Back closes it (Skip). The glows in the pictures are the app's own (ui/orbs.c) and feel what
    happens there, as the page's do. Seen once: guideSeen for the tour, whatsNewSeen for each version.
    Development: SB_GUIDE=1 shows the tour, SB_WHATSNEW=1 the version's page, at every start. */
+#include "core/a11y.h"
 #include "core/file_read.h"
 #include "screens/welcome.h"
 #include "screens/phone.h"
@@ -2221,6 +2222,29 @@ static int at_ctl(void) {
   const Page *p = &W.p[W.cur];
   return p->ctl && W.step == p->nb - 1;
 }
+/* the screen reader: the page and what its keys do; the version's page is read whole, the tour point by point */
+static void say(const char *ok, const char *back) {
+  if (!a11y_on() || W.closing)
+    return;
+  const Page *p = &W.p[W.cur];
+  char w[760] = "", k1[120], k2[120] = "", in[160];
+  if (p->pv == PV_NEWS) {
+    size_t o = 0;
+    for (int i = 0; i < W.nnews && o < sizeof w; i++)
+      o += (size_t)snprintf(w + o, sizeof w - o, "%s%s. %s", i ? " " : "", T(W.news[i].t), T(W.news[i].x));
+    snprintf(in, sizeof in, "%s, %s", T(p->title), T1("Version {v}", "v", W.short_ver));
+  } else {
+    if (W.step < p->nb)
+      snprintf(w, sizeof w, "%s", T(p->b[W.step]));
+    snprintf(in, sizeof in, "%s", T(p->title));
+  }
+  snprintf(k1, sizeof k1, "OK: %s", ok);
+  if (*back)
+    snprintf(k2, sizeof k2, "%s: %s", T("Back"), back);
+  a11y_in(in);
+  a11y_item(p->pv != PV_NEWS && W.step == 0 ? T(p->lead) : "", w, at_ctl() ? T(best_on() ? "On" : "Off") : "", k1, k2,
+            NULL);
+}
 static void hints(float a) {
   int lastPage = W.cur == W.n - 1, last = lastPage && W.step >= W.p[W.cur].nb - 1, rtl = app_rtl(), ctl = at_ctl(),
       codes = at_codes();
@@ -2234,6 +2258,7 @@ static void hints(float a) {
   int showNx = !lastPage, showBk = !last || codes;
   float g = 44, wo = 38 + 10 + text_width(ok, 22, 600, 0), wn = showNx ? 38 + 10 + text_width(nx, 22, 600, 0) + g : 0,
         wb = showBk ? 38 + 10 + text_width(bk, 22, 600, 0) + g : 0;
+  say(ok, showBk ? bk : "");
   gfx_scale_push(1.25f, 1.25f, rtl ? MX : SB_W - MX, BOTY);
   if (!rtl) {
     float x = SB_W - MX - (wo + wn + wb);

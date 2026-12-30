@@ -5394,6 +5394,12 @@ static void draw_text_editor(void) {
   } else
     osk_draw(&editor.keyboard, (SB_W - 832) / 2, y + 142, 832);
 }
+static const char *pick_label(const Setting *o, int j, char *b, size_t cap) {
+  return *tvList                   ? tv_label(j, b, cap)
+         : ordMode                 ? ord_label(j, b, cap)
+         : !strcmp(o->k, "uiLang") ? o->opts[j].lb
+                                   : T(o->opts[j].lb);
+}
 static void draw(void) {
   if (form_touch()) {
     int m = ph_mirror_begin(); /* (Arabic: as the phone's other pages) */
@@ -5405,6 +5411,9 @@ static void draw(void) {
     return;
   }
   if (editor.field) {
+    if (!topNav.active) /* (a password or a key: only how long it is) */
+      osk_say(&editor.keyboard, T(editor.field->title), editor.field->kind == KB_SECRET ? editor.draft : draft_shown(),
+              editor.field->kind == KB_SECRET, 1);
     draw_text_editor();
     return;
   }
@@ -5413,6 +5422,7 @@ static void draw(void) {
   if (!topNav.active && a11y_on()) {
     char a[600], vb[200];
     a[0] = 0;
+    a11y_in(S.zone == 0 ? T("Settings") : S.zone == 1 ? T(cats[S.cat].lb) : "");
     if (S.zone == 0)
       snprintf(a, sizeof a, "%s", T(cats[S.cat].lb));
     else if (S.zone == 1 && S.idx >= 0 && S.idx < cats[S.cat].n) {
@@ -5421,10 +5431,16 @@ static void draw(void) {
       const char *ds = o->raw || !o->ds[0] ? o->ds : T(o->ds);
       snprintf(a, sizeof a, "%s%s%s%s%s", o->raw ? o->lb : T(o->lb), val ? ", " : "",
                val ? val_text(o, vb, sizeof vb) : "", *ds ? ". " : "", ds);
-    } else if (S.zone == 2 && !ordMode) {
+    } else if (S.zone == 2) { /* a choice, and whether it is the one in use (in an order: whether it is lifted) */
       const Setting *o = pick_setting();
-      if (o && S.pick >= 0 && S.pick < o->nopts)
-        snprintf(a, sizeof a, "%s", T(o->opts[S.pick].lb));
+      if (o && S.pick >= 0 && S.pick < o->nopts) {
+        int on = *tvList ? tvSource && tvSource == S.pick : choice_selected(o, S.pick, cur_val(o));
+        a11y_in(o->raw ? o->lb : T(o->lb));
+        snprintf(a, sizeof a, "%s%s%s", pick_label(o, S.pick, vb, sizeof vb), on ? ", " : "",
+                 !on                  ? ""
+                 : *tvList || ordMode ? T("Drop here")
+                                      : T("Selected"));
+      }
     }
     a11y_focus(a);
   }
@@ -5597,9 +5613,7 @@ static void draw(void) {
 #endif
       gfx_opacity_push(e);
       char ob[160];
-      const char *lb = *tvList ? tv_label(j, ob, sizeof ob)
-                       : ordMode ? ord_label(j, ob, sizeof ob)
-                       : !strcmp(o->k, "uiLang") ? o->opts[j].lb : T(o->opts[j].lb);
+      const char *lb = pick_label(o, j, ob, sizeof ob);
       line(lb, (rtl ? clx + CLW - 24 : clx + 24) + nx + ex, y + ny, 68, 30, on ? 600 : 500,
            f    ? col_alpha(SET_FOCUS_TEXT, 0.7f)
            : on ? SET_CURRENT

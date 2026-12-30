@@ -1,3 +1,4 @@
+#include "core/a11y.h"
 #include "core/form.h"
 #include "platform/plat.h"
 #include "core/app.h"
@@ -238,6 +239,16 @@ static void draw(void) {
     gfx_shadow(x, y + 30, CW, Q.h, 32, 80, BLACK_A(153));
   sglass_draw(&glass, x, y, CW, Q.h, 32);
   gfx_ring(x, y, CW, Q.h, 32, 1, WHITE_A(20));
+  if (Q.done)
+    a11y_item(Q.doneTitle, Q.doneSub, NULL);
+  else {
+    a11y_in(Q.title);
+    a11y_item(Q.sub,
+              Q.pasteMode ? Q.note
+              : Q.url[0]  ? Q.shown
+                          : T("No internet connection"),
+              Q.pasteMode ? T("Paste key") : T("Close"), NULL);
+  }
   float yy = y + PAD_T;
   if (Q.done) {
     float ta = Q.tick.on ? timer_x(&Q.tick) : 1; /* the tick fades in */

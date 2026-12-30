@@ -3,6 +3,7 @@
 #ifndef SB_WINDOWED
 #define SB_WINDOWED 0 /* target.h: 1 on a desktop window */
 #endif
+#include "core/a11y.h"
 #include "core/form.h"
 #include "core/store.h"
 #include "screens/streams.h"
@@ -540,6 +541,7 @@ static void draw_pill(float px, float py, float w, float h, int focused, uint32_
                       int rtl, int al) {
   uint32_t fg = focused ? ACC_FG : WHITE_A(240);
   if (focused) {
+    a11y_focus(lb);
     gfx_rrect(px, py, w, h, h / 2, ACC | 0xff000000u);
     gfx_ring_out(px, py, w, h, h / 2, 4, acc_a(0.34f));
   } else {
@@ -1306,6 +1308,28 @@ static void draw_info(float x0, int rtl) {
     gfx_opacity_pop();
   }
 }
+/* the screen reader: where this is, how the search goes, and the row in focus (the pills name themselves: draw_pill) */
+static void say(void) {
+  if (!a11y_on() || !S.open)
+    return;
+  char in[160], left[320];
+  snprintf(in, sizeof in, "%s, %s%s%s", T("Streams"), S.title, S.ep[0] ? ", " : "", S.ep);
+  a11y_in(in);
+  int n = count();
+  char cnt[16];
+  snprintf(cnt, sizeof cnt, "%d", n);
+  a11y_note(S.loading      ? T("Searching streams…")
+            : n            ? T1("{n} found", "n", cnt)
+            : emptyNote[0] ? emptyNote
+                           : T("No streams found."));
+  if (S.info && S.infoS) {
+    info_sub(S.infoS, left, sizeof left);
+    a11y_item(info_title(), left, info_text(S.infoS, 0), info_text(S.infoS, 1), info_text(S.infoS, 2), NULL);
+  } else if (S.zone == 1 && S.chipIdx < S.nchips)
+    a11y_item(S.chLbl[S.chipIdx], S.chCnt[S.chipIdx], S.chips[S.chipIdx] == S.filter ? T("Selected") : "", NULL);
+  else if (S.zone == 0 && S.idx < S.n)
+    a11y_item(S.nm[S.idx], row_desc(S.idx), NULL);
+}
 static void draw(void) {
   float a = S.closing ? S.out.v : S.open ? S.op.v : 0;
   if (a <= 0.001f)
@@ -1326,6 +1350,7 @@ static void draw(void) {
   else
     gfx_shadow(rtl ? bx + 24 : bx - 24, 0, bw, SB_H, 32, 70, BLACK_A(128)); /* (the sheet opaque: none under it) */
   sglass_draw(&S.glass, bx, 0, bw, SB_H, 32);
+  say();
   if (S.open && !S.closing && a >= 0.999f && fabsf(dx) < 0.01f && S.glass.ok && S.glass.a.v >= 0.999f)
     app_occluder(bx + 24, 0, bw - 48, SB_H); /* still and opaque */
   gfx_clip_push(rtl ? sx + SW - 1 : sx, 1, 1, SB_H - 2);

@@ -1,5 +1,6 @@
 #include "ui/osk.h"
 #include "core/keys.h"
+#include "core/a11y.h"
 #include "core/i18n.h"
 #include "ui/gfx.h"
 #include "ui/text.h"
@@ -279,6 +280,55 @@ void osk_tick(Osk *k, float dt) {
   tween_tick(&k->fy, dt);
   tween_tick(&k->fw, dt);
 }
+const char *osk_count(long n) {
+  return n == 1 ? T("1 character") : Tn("{n} characters", n);
+}
+void osk_say(const Osk *k, const char *label, const char *text, int secret, int typing) {
+  if (!a11y_on() || (typing && osk_system()))
+    return; /* (the system's own keyboard is read out by the system) */
+  long n = 0;
+  unsigned h = 5381; /* (what it held is not kept here: a password) */
+  for (const char *c = text; *c; c++) {
+    n += (*c & 0xc0) != 0x80;
+    h = h * 33 ^ (unsigned char)*c;
+  }
+  const char *holds = !n ? "" : secret ? osk_count(n) : text;
+  a11y_item(label, holds, NULL);
+  if (!typing || !k || !k->open)
+    return;
+  static const Osk *of;
+  static unsigned was;
+  static Uint32 at;
+  static int due;
+  a11y_in(label);
+  if (of != k || k->a.v < 0.5f) /* just opened */
+    due = 0;
+  else if (h != was) {
+    at = SDL_GetTicks();
+    due = 1;
+  }
+  of = k;
+  was = h;
+  if (due && SDL_GetTicks() - at >= 600) {
+    due = 0;
+    a11y_say(n ? holds : label);
+  }
+}
+/* the focused key's name: what is typed with it, or what it does */
+static void key_say(const Osk *k) {
+  if (!a11y_on())
+    return;
+  char s[8];
+  if (k->r < 4) {
+    key_str(k, k->r, k->c, s, sizeof s);
+    a11y_focus(s);
+  } else if (k->c == K4_PAGE)
+    a11y_focus(page_next(k->page) == PG_SYMBOLS ? T("Symbols") : T("Letters"));
+  else if (k->c == K4_SHIFT)
+    a11y_item(k->page == PG_SYMBOLS ? T("Symbols") : T("Capital letters"), k->shift ? T("On") : T("Off"), NULL);
+  else
+    a11y_focus(k->c == K4_SPACE ? T("Space") : k->c == K4_BACKSPACE ? T("Delete") : T("Done"));
+}
 void osk_draw(Osk *k, float x, float y, float w) {
   float a = k->a.v;
   if (a <= 0.001f)
@@ -300,6 +350,8 @@ void osk_draw(Osk *k, float x, float y, float w) {
   gfx_offset_push(nudge_x(&k->nudge), nudge_y(&k->nudge));
   gfx_rrect(k->fx.v, k->fy.v, k->fw.v, KH, 14, ACC);
   gfx_offset_pop();
+  if (k->open)
+    key_say(k);
   hitK = k;
   for (int r = 0; r < 5; r++)
     for (int c = 0; c < ncols_of(k, r); c++) {

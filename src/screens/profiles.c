@@ -1,5 +1,6 @@
 /* "Who's watching?" (see profiles.h). At launch it covers a Home already built for the last profile, so choosing
    that one again costs one press and nothing else; another profile comes back from this device's kept copy. */
+#include "core/a11y.h"
 #include "core/kids.h"
 #include "core/kidslock.h"
 #include "core/stprof.h"
@@ -196,14 +197,20 @@ static void choose(int i) {
   P.pin[0] = 0;
   P.err[0] = 0;
 }
+static void pin_say(void) { /* (how many digits are in, never which) */
+  if (a11y_on())
+    a11y_say(osk_count((long)strlen(P.pin)));
+}
 static void pad_press(int k) {
   if (P.busy)
     return;
   size_t n = strlen(P.pin);
   P.err[0] = 0;
   if (k == 9) {
-    if (n)
+    if (n) {
       P.pin[n - 1] = 0;
+      pin_say();
+    }
     return;
   }
   if (k == 11) {
@@ -245,6 +252,7 @@ static void pad_press(int k) {
   if (n < 8) {
     P.pin[n] = k == 10 ? '0' : (char)('1' + k);
     P.pin[n + 1] = 0;
+    pin_say();
   }
 }
 static int current_locked(void) {
@@ -472,6 +480,9 @@ static void draw(void) {
       text_draw(P.busy ? T("Adding\xe2\x80\xa6") : P.err, SB_W / 2, fy + fh + 14, ph ? 14 : 26, 500,
                 P.busy ? WHITE_A(190) : RGB(0xff, 0x9a, 0x9a), 0, SB_W - 32, ALIGN_CENTER);
     if (!ph)
+      osk_say(&P.osk, P.rename ? T("Rename profile") : T("Add profile"), P.addName, 0, 1);
+    a11y_note(P.busy ? T("Adding\xe2\x80\xa6") : P.err);
+    if (!ph)
       osk_draw(&P.osk, fx, fy + fh + 66, kw);
     else if (P.open) {
       hit_act(fx, fy, kw, fh, h_field, 0, 0);
@@ -505,6 +516,10 @@ static void draw(void) {
       NvProfile p;
       int real = prof_get(i, &p);
       float px = app_rtl() ? x + W - D - i * (D + G) : x + i * (D + G);
+      if (i == P.idx && P.open) {
+        a11y_in(T("Who\xe2\x80\x99s watching?"));
+        a11y_item(real ? p.name : T("Add profile"), real && p.pin ? T("PIN") : "", NULL);
+      }
       if (real)
         disc(px, y, D, p.color, p.name, p.avatar, P.foc[i], p.pin);
       else
@@ -521,6 +536,14 @@ static void draw(void) {
               -0.5f, 0, ALIGN_CENTER);
     text_draw(P.pinFor.name, SB_W / 2, y0 - 240 * K + text_line_height((int)(52 * K)) + 4, (int)(30 * K), 500,
               WHITE_A(190), 0, 800, ALIGN_CENTER);
+    if (a11y_on()) {
+      char in[160];
+      snprintf(in, sizeof in, "%s, %s",
+               P.setPin ? T(P.pinFirst[0] ? "Enter it again" : "Choose a PIN") : T("Enter PIN"), P.pinFor.name);
+      a11y_in(in);
+      a11y_focus(P.pad == 9 ? T("Delete") : L[P.pad]);
+      a11y_note(P.err);
+    }
     size_t n = strlen(P.pin);
     float DS = 26 * K, DG = 22 * K, dw = n ? n * DS + (n - 1) * DG : 0;
     for (size_t i = 0; i < n; i++)

@@ -2221,8 +2221,15 @@ static void draw_btns(float lx, int rtl) {
       }
     }
   }
-  if (D.zone == 0 && (revpanel_page_k() <= 0 || revpanel_page_btns()) && D.btnIdx >= 0 && D.btnIdx < D.nbtn)
-    a11y_focus(DC.btnLbl[D.btn[D.btnIdx].kind]); /* (the screen reader) */
+  if (D.zone == 0 && (revpanel_page_k() <= 0 || revpanel_page_btns()) && D.btnIdx >= 0 && D.btnIdx < D.nbtn &&
+      a11y_on()) { /* (the screen reader) */
+    const char *lbl = DC.btnLbl[D.btn[D.btnIdx].kind], *icon;
+    float w;
+    if (D.btn[D.btnIdx].kind == B_EYE)
+      eye_ep(&lbl, &icon, &w);
+    a11y_in(DC.name);
+    a11y_focus(lbl);
+  }
   /* resting on Play with the best stream on: how to reach every stream, after the row */
   {
     int on = D.zone == 0 && (revpanel_page_k() <= 0 || revpanel_page_btns()) && D.btnIdx < D.nbtn &&
@@ -2277,6 +2284,20 @@ static void film_hint(void) {
     }
   }
   gfx_opacity_pop();
+}
+/* the screen reader: the focused episode, then its story (moving on cuts it short) */
+static void ep_say(int i) {
+  const EpRec *r = a11y_on() ? ep_rec(i) : NULL;
+  if (!r)
+    return;
+  if (D.seasonIdx < D.nseasons)
+    a11y_in(DC.sLbl[D.seasonIdx]);
+  a11y_item(r->title,
+            r->unrel                                         ? r->tag
+            : r->w                                           ? T("Watched")
+            : r->res && D.resPct > 0.01f && D.resPct < 0.97f ? T("In progress")
+                                                             : "",
+            r->unrel ? "" : r->info, r->ov, NULL);
 }
 static void draw_ep(int i, float x, float y, int ovMax) {
   const EpRec *r = ep_rec(i);
@@ -2627,6 +2648,10 @@ static void draw(void) {
           lift_end(lk, fx, fy, 124, 124, 62);
           if (FK[i] < 0.999f)
             gfx_opacity_pop();
+          if (pass) {
+            a11y_in(T("Cast"));
+            a11y_focus(p->name);
+          }
           if (D.col < 1)
             hit_add(PX(i), py, 140, 124 + 12 + 58, ppl_focus, NULL, i, 0);
         }
@@ -2716,6 +2741,10 @@ static void draw(void) {
     for (int i = 0; i < D.nseasons; i++) {
       const char *lbl = DC.sLbl[i];
       int f = D.zone == 1 && i == D.seasonIdx, cur = i == D.seasonIdx;
+      if (f) {
+        a11y_in(DC.name);
+        a11y_focus(lbl);
+      }
       float x = rtl ? X1 - (xs[i] - D.seasonsX.v) - ws[i] : X0 + xs[i] - D.seasonsX.v, ea = EDGE_A(x, ws[i]);
       if (ea < 0.01f)
         continue;
@@ -2764,6 +2793,8 @@ static void draw(void) {
       for (int i = i0; i <= i1; i++) {
         if ((i == fe) != pass)
           continue; /* the focused episode last, over its neighbours as it grows */
+        if (pass)
+          ep_say(i);
         float x = X0 + i * EP_W + D.epsX.v;
         if (rtl)
           x = SB_W - x - 589;

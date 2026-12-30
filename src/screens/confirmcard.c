@@ -2,6 +2,7 @@
    no, the other keys do nothing: a key flicking through a setting must not answer it by accident. */
 #include "screens/confirmcard.h"
 #include "screens/phone.h"
+#include "core/a11y.h"
 #include "core/app.h"
 #include "core/form.h"
 #include "core/keys.h"
@@ -150,6 +151,15 @@ static void draw(void) {
     PhoneAnswer ans[2] = { { C.yes, on_click, 1 }, { C.no, on_click, 0 } };
     phone_ask(op, C.open, C.title, C.body, 0, ans, 2, on_click, 0);
     return;
+  }
+  if (a11y_on()) { /* the question and what each key does (or the page of a long text) */
+    char pg[24] = "", yes[128] = "", no[128];
+    if (C.info && C.pages > 1)
+      snprintf(pg, sizeof pg, "%d / %d", C.at_page + 1, C.total ? C.total : C.pages);
+    if (!C.info)
+      snprintf(yes, sizeof yes, "OK: %s", C.yes);
+    snprintf(no, sizeof no, "%s: %s", T("Back"), C.no);
+    a11y_item(C.title, C.info ? C.page : C.body, pg, yes, no, NULL);
   }
   int rtl = app_rtl(), al = rtl ? ALIGN_RIGHT : ALIGN_LEFT;
   float CH = C.ch, x = SB_W / 2 - CW / 2, y = SB_H / 2 - CH / 2, P = PAD, tw = CW - 2 * P,

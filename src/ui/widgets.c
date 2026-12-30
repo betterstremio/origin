@@ -1,3 +1,4 @@
+#include "core/a11y.h"
 #include "core/fillstat.h"
 #include "ui/widgets.h"
 #include "ui/sound.h"
@@ -13,6 +14,8 @@
 #include "core/store.h"
 #include "core/eptag.h"
 #include "core/upnext.h"
+#include "core/tmcol.h"
+#include "core/videos.h"
 #include "core/form.h"
 #include <stdio.h>
 #include <string.h>
@@ -600,6 +603,40 @@ int card_ep_tag(const Item *it, char *out, size_t cap) {
     return 1;
   }
   return card_ep_name(it, out, cap);
+}
+void card_say(const Item *it, const char *name) {
+  if (!a11y_on())
+    return;
+  char ep[CARD_TAG + 8] = "", left[96] = "", r[48];
+  int se, e;
+  if (it->cw && it->airs)
+    card_ep_tag(it, ep, sizeof ep);
+  else if ((it->cw || it->ep) && strcmp(it->type, "movie") && card_episode(it, &se, &e) &&
+           e > 0) { /* ("S1 E3" on the card; spoken in full) */
+    char s[12], n[12];
+    snprintf(s, sizeof s, "%d", se);
+    snprintf(n, sizeof n, "%d", e);
+    if (se < 0 || it->anime || lib_id_is_anime(it->type, it->id))
+      snprintf(ep, sizeof ep, "%s", T1("Episode {n}", "n", n));
+    else
+      snprintf(ep, sizeof ep, "%s", T2("Season {s} · Episode {e}", "s", s, "e", n));
+  }
+  if (it->left > 0 && it->left < 1)
+    snprintf(left, sizeof left, "%s", T("Less than a minute left"));
+  else if (it->left > 0) {
+    sb_fmt_runtime((int)(it->left + 0.5f), r, sizeof r);
+    snprintf(left, sizeof left, "%s", T1("{t} left", "t", r));
+  } else if (it->up)
+    snprintf(left, sizeof left, "%s", T("Up next"));
+  const char *kind = tmcol_is(it)                  ? T("Collection")
+                     : it->video == VID_CHANNEL    ? T("Channel")
+                     : it->video                   ? T("Video")
+                     : card_is_channel(it)         ? T("Live TV")
+                     : !strcmp(it->type, "series") ? T("Series")
+                     : !strcmp(it->type, "movie")  ? T("Movie")
+                                                   : "";
+  a11y_item(name && *name ? name : it->name, kind, ep, left, lib_item_watched(it) ? T("Watched") : "",
+            SCR != SCR_LIB && !it->cw && lib_has(it->id) ? T("In Library") : "", NULL);
 }
 int card_badge_size(const char *tag, int size, int least, float room) {
   while (size > least && text_width(tag, size, 700, 0) > room)

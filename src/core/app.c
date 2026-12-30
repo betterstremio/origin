@@ -599,6 +599,7 @@ void toast(const char *msg, int ms, const char *key) {
   snprintf(toastMsg, sizeof toastMsg, "%s", msg);
   snprintf(toastKey, sizeof toastKey, "%s", key ? key : "");
   toastKind = key && *key ? TK_NONE : toast_kind_of(msg);
+  a11y_say(msg);
   toastUntil = NOW + (ms > 0 ? ms : 2600) / 1000.0;
   if (!toastOn) {
     toastOn = 1;
@@ -1194,6 +1195,8 @@ void topnav_draw(void) {
     topNav.laidOut = 0; /* Live TV's or Videos' addon came or went, or the update notice */
   if (!topNav.laidOut)
     topnav_paint();
+  if (topNav.active)
+    a11y_cover(); /* (the focus is up here) */
   int signin = SCR == SCR_LOGIN;
   float pg = revpanel_page_k(); /* the reviews risen into the title page: the bar goes up and away for its buttons */
   if (pg >= 0.999f)
@@ -3343,7 +3346,9 @@ static void page_draw(void) {
   if (xoutT.on && screens[xoutScr] && screens[xoutScr]->out) {
     int hn = hit_count();
     sx_ghost(1);
+    a11y_hush(1);
     screens[xoutScr]->out(timer_x(&xoutT));
+    a11y_hush(0);
     sx_ghost(0);
     hit_trim(hn);
   } /* seen leaving, never pointed at */
@@ -3351,11 +3356,16 @@ static void page_draw(void) {
     phone_bars_draw();
   else if (!skip || !strstr(skip, "bar"))
     topnav_draw();
+  a11y_hush(1);
   for (int k = 0; k < nseenOv; k++)
     if (seenOv[k] != app_overlay && seenOv[k]->draw)
       seenOv[k]->draw(); /* closing ones (they draw nothing once gone) */
-  if (app_overlay && app_overlay->draw)
+  a11y_hush(0);
+  if (app_overlay && app_overlay->draw) {
+    if (!revpanel_page_btns()) /* (the reviews in a title page leave the keys to its buttons) */
+      a11y_cover(); /* (the keys are its own: the page's focused card is not what OK opens) */
     app_overlay->draw();
+  }
 }
 /* the page as it shows under the sheets and cards (its backdrop, the screen, the top bar), for their glass: drawn once
    into the glass's own small picture; what it adds for the pointer is dropped */
@@ -3364,6 +3374,7 @@ void app_draw_under(void) {
     return;
   int hn = hit_count();
   sx_ghost(1);
+  a11y_hush(1);
   int occWas = occOn;
   occOn = 0; /* (the glass sees the whole page) */
   bg_draw();
@@ -3373,6 +3384,7 @@ void app_draw_under(void) {
   if (screens[SCR] && screens[SCR]->draw)
     screens[SCR]->draw();
   topnav_draw();
+  a11y_hush(0);
   sx_ghost(0);
   hit_trim(hn);
   occOn = occWas;
@@ -3411,6 +3423,7 @@ void app_draw(void) {
   if (player_open()) {
     if (player_page_under())
       page_draw();
+    a11y_cover();
     sx_layer(1);
     player_draw();
     sx_layer(0);
@@ -3424,6 +3437,8 @@ void app_draw(void) {
     return;
   } /* nothing under it is seen: not drawn */
   page_draw();
+  if (!app_splash_done)
+    a11y_cover(); /* (the start screen is still over it) */
   sx_flush(); /* a logo or poster on its way from the last page */
   toast_draw();
   saver_draw();

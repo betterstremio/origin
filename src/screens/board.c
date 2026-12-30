@@ -2480,6 +2480,10 @@ static void bill_draw(Board *b) {
   }
   int f = spotOn(b) && !topNav.active;
   float pw = bill_btn_w(1), mw = bill_btn_w(0);
+  if (f) {
+    a11y_in(it->name);
+    a11y_focus(T(b->billBtn ? "More info" : "Play"));
+  }
 #if SB_WINDOWED
   if (spotOn(b) &&
       a > 0.99f) { /* a desktop: the picture opens the title, its buttons and dots are pointed at and clicked */
@@ -3078,6 +3082,9 @@ static void offline_draw(Board *b, float y) {
   const char *lbl = retrying ? T("Trying again…") : T("Try again");
   float bw = text_width(lbl, 30, 600, 0) + 96, bh = 72, bx = (SB_W - bw) / 2, by = cy + 196;
   hit_add(bx, by, bw, bh, offline_focus, offline_click, 0, 0);
+  a11y_note(T("No connection"));
+  if (b->errOn && !topNav.active)
+    a11y_item(lbl, retrying ? "" : board_offline_reason(why), NULL);
   gfx_rrect(bx, by, bw, bh, bh / 2, b->errOn ? WHITE_A(240) : WHITE_A(36));
   text_draw(lbl, SB_W / 2, by + (bh - text_line_height(30)) / 2, 30, 600, b->errOn ? BLACK_A(230) : WHITE_A(210), 0, bw,
             ALIGN_CENTER);
@@ -4608,7 +4615,8 @@ static void row_draw(Board *b, Row *r, int ri, float y, int near, float rowA) {
   if (L.slot && near)
     row_ahead(r, (int)cw, (int)ch);
   if (active && r->col >= 0 && r->col < r->items.n) {
-    a11y_focus(r->items.items[r->col].name); /* (the screen reader) */
+    a11y_in(T(r->title)); /* (the screen reader) */
+    card_say(&r->items.items[r->col], NULL);
     float x = 48 + lay_x(&L, r->col, step) + rk0 + (rem && r->col >= b->remIdx ? step * (1 - rk) : 0);
     if (rtl)
       x = SB_W - x - cw;
@@ -4677,8 +4685,10 @@ static void row_draw(Board *b, Row *r, int ri, float y, int near, float rowA) {
         if (on != pass)
           continue;
         const ColFolder *f = &r->tiles[i];
-        if (on)
+        if (on) {
+          a11y_in(T(r->title));
           a11y_focus(f->title);
+        }
         float x = 48 + i * step - off;
         if (rtl)
           x = SB_W - x - cw;
@@ -4713,8 +4723,10 @@ static void row_draw(Board *b, Row *r, int ri, float y, int near, float rowA) {
       if (ca < 1)
         gfx_opacity_push(ca);
       lift_begin(lk, on, 0, x, cy, cw, ch, CARD_R);
-      if (on)
+      if (on) {
+        a11y_in(T(r->title));
         a11y_focus(T("See All"));
+      }
       gfx_rrect(x, cy, cw, ch, CARD_R, WHITE_A(on ? 40 : 18));
       text_draw(T("See All"), x + cw / 2, cy + (ch - lh) / 2, 31, 600, WHITE_A(on ? 255 : 191), 0, cw - 32,
                 ALIGN_CENTER);

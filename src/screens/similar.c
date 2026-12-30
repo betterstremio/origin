@@ -2,6 +2,7 @@
    the most notable first, from Wikidata (cast, director, writer, with their IMDb ids; ranked by how many wikis
    cover each). */
 #include "screens/similar.h"
+#include "core/a11y.h"
 #include "core/keys.h"
 #include "core/i18n.h"
 #include "core/json.h"
@@ -987,6 +988,8 @@ static void draw(void) {
       gfx_opacity_pop();
     }
   } /* the stroke enters and leaves at the line's ends */
+  if (G.empty && !G.loading)
+    a11y_note(G.failed ? T("Could not load similar titles") : T("Nothing found."));
   if (G.failed && !G.loading) {
     const char *b = T("Try again");
     float bw = text_width(b, 26, 600, 0) + 56, bh = 60, bx = rtl ? SB_W - 48 - 40 - bw : 48 + 40;
@@ -1018,6 +1021,10 @@ static void draw(void) {
       lift_begin(lk, pass, pass ? hp : 0, x, y, CARD_W, CARD_H, CARD_R);
       translate(&G.items.items[i]);
       card_draw(&G.items.items[i], x, y, 0, 1, abs(row - G.idx / COLS) <= 2);
+      if (pass) {
+        a11y_in(G.title);
+        card_say(&G.items.items[i], NULL);
+      }
       if (pass && hp > 0)
         hold_trace_draw(x, y, CARD_W, CARD_H, CARD_R, ease_apply(EASE_IN_OUT, hp));
       lift_end(lk, x, y, CARD_W, CARD_H, CARD_R);
