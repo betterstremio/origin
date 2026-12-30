@@ -501,7 +501,10 @@ static Cached *icon_get(int def, int px, int rot) {
   c->use = useTick;
   return c;
 }
+void (*icon_seen)(const char *name, float x, float y, float size, uint32_t color);
 void icon_draw_rot(const char *name, float x, float y, float size, uint32_t color, float deg) {
+  if (icon_seen)
+    icon_seen(name, x, y, size, color);
   int def = -1;
   for (int i = 0; i < ndefs; i++)
     if (!strcmp(defs[i].name, name)) {

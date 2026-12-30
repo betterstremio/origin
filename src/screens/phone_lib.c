@@ -135,6 +135,7 @@ static void draw_page(void) {
       text_draw(t, cx + w / 2, y + 16 - text_line_height(PH_TX_SMALL + 1) / 2.0f, PH_TX_SMALL + 1, 700,
                 on ? RGB(18, 18, 20) : PH_TXT, 0, 0, ALIGN_CENTER);
       hit_act(cx - 4, y - 4, w + 8, PH_TOUCH, chip_act, i, 0);
+      reader_chosen(on);
       cx += w + 8;
     }
     gfx_clip_pop();
@@ -171,6 +172,7 @@ static void draw_page(void) {
     gfx_scale_pop();
     text_draw(phone_name(it), x, yy + ch + 6, PH_TX_SMALL, 600, PH_TXT2, 0, cw, ALIGN_LEFT);
     hit_add_hold(x, yy, cw, ch + 24, NULL, tap, hold, i, 0);
+    reader_name(phone_name(it));
   }
   float end = gy + ((n + cols - 1) / cols) * rowH;
   if (!n)

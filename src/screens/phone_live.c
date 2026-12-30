@@ -307,6 +307,7 @@ static float bar_button(float x, float cy, const char *icon, int on, HitFn act) 
   gfx_circle(x + 18, cy, 17, on ? RGB(0xd9, 0xd9, 0xd9) : pr ? WHITE_A(60) : WHITE_A(26));
   icon_draw(icon, x + 7, cy - 11, 22, on ? RGB(0x14, 0x14, 0x14) : PH_TXT);
   hit_act(x - 4, cy - PH_TOUCH / 2, PH_TOUCH, PH_TOUCH, act, 0, 0);
+  reader_chosen(on);
   return x - 44;
 }
 static void bar_draw(const LiveRow *r) {
@@ -387,6 +388,7 @@ static void chips_draw(int row) {
         text_draw(from, cx + 14 + nw + 6, y + 18 - text_line_height(PH_TX_SMALL) / 2.0f, PH_TX_SMALL, 500,
                   on ? RGBA(0x14, 0x14, 0x14, 170) : PH_TXT2, 0, fw - 5, ALIGN_LEFT);
       hit_act(cx - 4, y - 4, cw + 8, PH_TOUCH, cat_act, cats[i], 0);
+      reader_chosen(on);
     }
     cx += cw + 8;
   }
@@ -421,6 +423,7 @@ static void cats_draw(int row, float x, float w, float top, float bottom) {
     if (*from)
       text_draw(from, x + 14, ny + lift, PH_TX_SMALL, 500, PH_TXT2, 0, w - 28, ALIGN_LEFT);
     hit_act(x, y, w, CAT_H, cat_act, cats[i], 0);
+    reader_chosen(on);
   }
   gfx_clip_pop();
   scroller_limits(&V.catS, 0, ncat * CAT_H + 12 - (bottom - top));

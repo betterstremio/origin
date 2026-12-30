@@ -118,6 +118,7 @@ static float chips(Scroller *s, int n, int on, const char *(*name)(int), HitFn a
     text_draw(t, cx + w / 2, y + 16 - text_line_height(PH_TX_SMALL + 1) / 2.0f, PH_TX_SMALL + 1, 700,
               i == on ? RGB(18, 18, 20) : PH_TXT, 0, w - 20, ALIGN_CENTER);
     hit_act(cx - 4, y - 6, w + 8, PH_TOUCH, act, i, 0);
+    reader_chosen(i == on);
     cx += w + 8;
   }
   gfx_clip_pop();
@@ -156,6 +157,7 @@ static void card(const Pg *p, int i, float x, float y, float w, float h) {
   int n = text_draw_wrapped(vid_title(it), x, y + h + 8, w, 2, PH_TX_BODY + 1, 600, PH_TXT, 0, ALIGN_LEFT, 20);
   text_draw(m, x, y + h + 8 + (n < 2 ? 1 : 2) * 20 + 2, PH_TX_SMALL + 1, 500, PH_TXT2, 0, w, ALIGN_LEFT);
   hit_add_hold(x, y, w, h + 66, NULL, tap, hold, i, p == &H);
+  reader_name(vid_title(it));
 }
 /* the cards from y down, clipped at top; the page's end */
 static float grid(Pg *p, float y, float top, float bottom) {

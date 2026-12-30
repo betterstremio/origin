@@ -55,6 +55,14 @@ void touch_cutoff_set(unsigned now);
 unsigned touch_cutoff_get(void); /* 0: none */
 int touch_cutoff_stale(unsigned stamp);
 void touch_cutoff_retire(unsigned seen);
+/* the innermost list at a place that scrolls that way (axis 0 along, 1 down), and its rectangle. 0: none */
+typedef struct {
+  Scroller *s;
+  float x, y, w, h;
+  int flip;
+} ScrollAt;
+int touch_scroller_at(float x, float y, int axis, ScrollAt *out);
+void touch_hold_at(float x, float y); /* a long press there (also a screen reader's, core/reader.h) */
 void touch_tick(void); /* the long press's clock (from app_tick) */
 int touch_busy(void); /* a finger is down, or a scroller moves: frames must be drawn */
 void touch_note_moving(void); /* a scroller drawn this frame moves */

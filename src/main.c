@@ -3,6 +3,7 @@
 #include "core/scrollin.h"
 #include "core/form.h"
 #include "core/touch.h"
+#include "core/reader.h"
 #include "screens/phone.h"
 #include <stdint.h>
 #include <math.h>
@@ -485,6 +486,21 @@ static void run_script(const char *script, int frame) {
       }
       continue;
     } /* two fingers on the film: "906:f2down 1400 250 800 300,912:f2move ...,918:f2up ..." */
+#if SB_READER_ITEMS
+    /* a screen reader's finger, with SB_READER=1 SB_FORM=phone: "400:read tap Settings" (tap, hold, up, down, seen),
+       "400:read back", "400:read page 0" */
+    if (f == frame && !strncmp(c + 1, "read ", 5)) {
+      static const char *W[] = { "tap", "hold", "up", "down", "back", "play", "seen", "page" };
+      for (int i = 0; i < 8; i++)
+        if (!strncmp(c + 6, W[i], strlen(W[i]))) {
+          const char *of = c + 6 + strlen(W[i]);
+          while (*of == ' ')
+            of++;
+          reader_do_named(i, of);
+        }
+      continue;
+    }
+#endif
     if (f == frame && !strncmp(c + 1, "fcancel", 7)) {
       touch_cancel();
       continue;
