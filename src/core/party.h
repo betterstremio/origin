@@ -23,7 +23,7 @@ typedef struct {
   int playing; /* it is set to play (not paused) */
   int loading; /* it waits for data: buffering, or the loading screen */
   int rendered; /* the first picture was drawn */
-  int ended, error, background; /* it finished; it failed; the app is away */
+  int ended, error, background; /* it finished; it failed; the app is away, or the system holds the film */
   int seeking; /* a seek of its own is still under way */
   float speed; /* the speed it runs at now (a nudge included) */
 } PartyLocal;

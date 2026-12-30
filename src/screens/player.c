@@ -8751,7 +8751,9 @@ void player_party_local(PartyLocal *l) {
   l->rendered = l->hasPos = P.live;
   l->posMs = pos * 1000;
   l->durMs = duration * 1000;
-  /* one held here by a call or an assistant is no Pause for the others: this device catches up after it */
+  /* one held here by a call or an assistant is no Pause for the others: this device catches up after it, and does not
+     jump after them while its picture stands still */
+  l->background = video_held();
   l->playing = (!paused() || video_held()) && state != 4;
   l->loading = state == 1;
   l->ended = state == 4;
