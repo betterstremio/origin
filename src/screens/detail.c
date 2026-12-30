@@ -672,7 +672,7 @@ static void toggle_watched_all(void) {
   if (is_series())
     lib_set_series_aired(l, js_arr(D.meta, "videos"), on); /* only what has aired */
   else
-    lib_set_movie_watched(l, on);
+    lib_mark_movie(l, on);
   app_refresh_boards();
   detail_refresh_watched();
 }

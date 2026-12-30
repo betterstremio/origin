@@ -3734,8 +3734,8 @@ int lib_node_watched(const cJSON *l, const Item *it, int *caught) {
 int lib_item_caught_up(const Item *it) {
   return lib_item_memo(it)->caught;
 }
-/* what a series was before "Mark as watched", for the press that takes it back: the episodes really seen, and the place
-   in the one being watched. Good for as long as nothing else changed it */
+/* what a title was before "Mark as watched", for the press that takes it back: the episodes really seen, and the place
+   in the film or in the episode being watched. Good for as long as nothing else changed it */
 static struct {
   char id[256];
   int gen;
@@ -3796,6 +3796,21 @@ void lib_set_series_aired(cJSON *lit, const cJSON *videos, int on) {
   if (on)
     markAll.after = cJSON_Duplicate(js_obj(lit, "state"), 1);
   free(ids);
+}
+/* a film's "Mark as watched" / "unwatched", pressed: the second press gives back the place the first one took */
+void lib_mark_movie(cJSON *lit, int on) {
+  if (!on && mark_all_undo(lit))
+    return;
+  lib_base(lit);
+  mark_all_forget();
+  if (on) {
+    copy_str(markAll.id, sizeof markAll.id, js_str(lit, "_id", ""));
+    markAll.gen = acctGen;
+    markAll.before = cJSON_Duplicate(js_obj(lit, "state"), 1);
+  }
+  lib_set_movie_watched(lit, on);
+  if (on)
+    markAll.after = cJSON_Duplicate(js_obj(lit, "state"), 1);
 }
 /* the item stands for one episode of its title, not for the title: its video is another one than the title itself, as
    the player decides it (an episode's id says nothing: "kitsu:123:4", "tt1:1:4" and "ep4" are all in use). A film's
@@ -3878,7 +3893,7 @@ void lib_toggle_watched(const Item *it, const cJSON *videos) {
     const char *ids[1] = { it->videoId };
     lib_mark_eps(it, videos, ids, 1, on);
   } else
-    lib_set_movie_watched(lib_entry(it), on);
+    lib_mark_movie(lib_entry(it), on);
 }
 
 /* the title's episode list from the memory or the disk copy of its metadata (any age); *own = what to free */

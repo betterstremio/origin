@@ -220,6 +220,27 @@ static void long_series(void) {
   cJSON_Delete(videos);
 }
 
+/* a film left at 40 minutes: "Watched" pressed by mistake and pressed again gives the place back, unless the film was
+   played in between */
+static void film_mark_taken_back(void) {
+  cJSON *l = cJSON_Parse("{\"_id\":\"tt8\",\"type\":\"movie\",\"state\":{\"timeOffset\":2400000,\"duration\":6300000,"
+                         "\"timesWatched\":0,\"video_id\":\"tt8\"}}");
+  cJSON *s = cJSON_GetObjectItem(l, "state");
+  lib_mark_movie(l, 1);
+  assert(lib_movie_watched(l) && cJSON_GetObjectItem(s, "timeOffset")->valuedouble == 0);
+  lib_mark_movie(l, 0);
+  assert(!lib_movie_watched(l) && cJSON_GetObjectItem(s, "timeOffset")->valuedouble == 2400000);
+  lib_mark_movie(l, 1);
+  cJSON_SetNumberValue(cJSON_GetObjectItem(s, "timeOffset"), 60000);
+  lib_mark_movie(l, 0);
+  assert(!lib_movie_watched(l) && cJSON_GetObjectItem(s, "timeOffset")->valuedouble == 60000);
+  lib_mark_movie(l, 1);
+  lib_set_movie_watched(l, 1); /* (seen to its end since: that place is not one to go back to) */
+  lib_mark_movie(l, 0);
+  assert(!lib_movie_watched(l) && cJSON_GetObjectItem(s, "timeOffset")->valuedouble == 0);
+  cJSON_Delete(l);
+}
+
 /* a series with its first episode finished `ago` seconds ago and its second out at `next` */
 static void cw_series(const char *id, long ago, time_t next) {
   char when[40], seen[40], b[1024];
@@ -424,6 +445,7 @@ int main(void) {
   cJSON_Delete(lib);
   lib = NULL;
   long_series();
+  film_mark_taken_back();
   upcoming();
   marks();
   at_the_end();

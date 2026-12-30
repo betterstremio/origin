@@ -250,6 +250,7 @@ void lib_anime_changed(void); /* library titles may have changed kind (the anime
 int lib_series_watched(const cJSON *lit, const cJSON *videos); /* every aired episode, the specials aside */
 void lib_set_eps_watched(cJSON *lit, const cJSON *videos, const char **epIds, int n, int on);
 void lib_set_movie_watched(cJSON *lit, int on);
+void lib_mark_movie(cJSON *lit, int on); /* the same as a press of the viewer's, which the next one takes back whole */
 void lib_ep_watched_map(const cJSON *lit, const cJSON *videos, int *outFlags); /* flags[i] per videos[i] */
 cJSON *lib_new_item(const Item *it);
 void lib_save(cJSON *lit); /* mtime, store, push */
