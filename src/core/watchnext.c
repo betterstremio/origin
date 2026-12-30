@@ -92,7 +92,7 @@ static void row_make(char *out, size_t cap) {
     int se = 0, ep = 0, film = !strcmp(it->type, "movie");
     if (film || !strcmp(it->videoId, it->id) || !ep_parse(it->videoId, it->up, it->upSe, it->upEp, &se, &ep))
       se = ep = 0;
-    if (lib_id_is_anime(it->type, it->id) && !it->up)
+    if (lib_id_is_anime(it->type, it->id) && !(it->up && it->upEp >= 0))
       se = 0; /* (numbered without seasons: kitsu:42:17) */
     put(out, cap, it->id, '\t');
     snprintf(b, sizeof b, "origin://detail/%s/%s", it->type, it->id);

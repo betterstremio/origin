@@ -192,47 +192,72 @@ static void ref_map(const cJSON *lit, const cJSON *videos, int *flags) {
   }
 }
 
-/* the next episode as it was: the first not watched, released and not TBA after the current one, once that is finished
- */
+/* the next episode, worked out the plain way: the run of the series (its seasons, or a list without them) put in order,
+   then the first one not watched and out after the current one, once that is finished */
+static int ref_before(const cJSON *a, const cJSON *b) {
+  double as = js_num(a, "season", 0), bs = js_num(b, "season", 0);
+  return as != bs ? as < bs : js_num(a, "episode", 0) < js_num(b, "episode", 0);
+}
+static int ref_dated(const cJSON *v, time_t now, int *out) {
+  time_t at;
+  int dated = sb_video_release_at(v, &at);
+  *out = dated && at <= now;
+  return dated;
+}
 static int ref_next(const cJSON *l, const cJSON *videos, time_t now, UpNextPick *out) {
-  const cJSON *s = js_obj(l, "state");
+  static const cJSON *run[REF_MAX];
+  static int at[REF_MAX];
+  const cJSON *s = js_obj(l, "state"), *v;
   const char *cur = js_str(s, "video_id", "");
   double to = js_num(s, "timeOffset", 0), d = js_num(s, "duration", 0);
-  out->next[0] = 0;
-  out->se = out->ep = 0;
-  int nv = cJSON_GetArraySize(videos);
+  int nv = cJSON_GetArraySize(videos), n = 0, k = 0, seasons = 0, bare = 0, curAt = -1, from = -1, dates = 0, yes;
+  *out = (UpNextPick){ 0 };
+  cJSON_ArrayForEach(v, videos) {
+    seasons |= js_num(v, "season", -1) > 0;
+    bare |= js_num(v, "season", -1) < 0;
+    if (curAt < 0 && cur[0] && !strcmp(js_str(v, "id", ""), cur))
+      curAt = k;
+    k++;
+  }
   int *flags = calloc(nv ? (size_t)nv : 1, sizeof *flags);
   ref_map(l, videos, flags);
-  double cs = -1, ce = 0, bs = 0, be = 0;
-  int k = 0, done = 0;
-  const cJSON *v, *best = NULL;
+  if (curAt < 0 || !(flags[curAt] || (d > 0 && to > d * 0.95))) {
+    free(flags);
+    return 0;
+  }
+  k = 0;
   cJSON_ArrayForEach(v, videos) {
-    if (cur[0] && !strcmp(js_str(v, "id", ""), cur)) {
-      cs = js_num(v, "season", -1);
-      ce = js_num(v, "episode", 0);
-      done = flags[k] || (to > 0 && d > 0 && to > d * 0.96);
+    double se = js_num(v, "season", -1);
+    if (seasons ? se > 0 : bare ? se < 0 : 1) {
+      int p = n++;
+      for (; p > 0 && ref_before(v, run[p - 1]); p--) {
+        run[p] = run[p - 1];
+        at[p] = at[p - 1];
+      }
+      run[p] = v;
+      at[p] = k;
     }
     k++;
   }
-  if (cs > 0 && done) {
-    k = 0;
-    cJSON_ArrayForEach(v, videos) {
-      double se = js_num(v, "season", -1), ep = js_num(v, "episode", 0);
-      int seen = flags[k++];
-      time_t released;
-      if (!js_str(v, "id", "")[0] || seen || se <= 0 || !(se > cs || (se == cs && ep > ce)) || sb_video_is_tba(v) ||
-          !sb_video_release_at(v, &released) || released > now)
-        continue;
-      if (!best || se < bs || (se == bs && ep < be)) {
-        best = v;
-        bs = se;
-        be = ep;
-      }
+  for (int i = 0; i < n; i++) {
+    dates |= ref_dated(run[i], now, &yes);
+    if (at[i] == curAt)
+      from = i;
+  }
+  for (int i = n - 1; i >= 0 && from < 0; i--) /* a special: from the furthest one seen */
+    if (flags[at[i]])
+      from = i;
+  for (int i = from + 1; i < n && !out->next[0]; i++) {
+    const char *id = js_str(run[i], "id", "");
+    if (!ref_dated(run[i], now, &yes) && !sb_video_is_tba(run[i])) {
+      yes = !dates;
+      for (int j = i + 1; j < n && !yes; j++)
+        ref_dated(run[j], now, &yes);
     }
-    if (best) {
-      copy_str(out->next, sizeof out->next, js_str(best, "id", ""));
-      out->se = (int)bs;
-      out->ep = (int)be;
+    if (yes && id[0] && !flags[at[i]] && (from < 0 || strcmp(id, js_str(run[from], "id", "")))) {
+      copy_str(out->next, sizeof out->next, id);
+      out->se = (int)js_num(run[i], "season", -1);
+      out->ep = (int)js_num(run[i], "episode", 0);
     }
   }
   free(flags);
@@ -387,6 +412,9 @@ static void compare_case(const char *what, int nv, int shuffle, int quirks, int 
     int frames;
     read_title(li, videos, 1, 1, LONG_MAX / 2, &one, &used0, &frames);
     CHECK(same_pick(&ref, &one), "%s: unlimited step %s vs %s", what, one.next, ref.next);
+    if (one.next[0]) /* the title page's Play offers what Continue Watching does */
+      CHECK(!strcmp(js_str(sb_series_next(li, videos, NOW), "id", ""), one.next), "%s: the page offers %s, not %s",
+            what, js_str(sb_series_next(li, videos, NOW), "id", ""), one.next);
     long min = setup_cost_of(nv);
     long budgets[] = { min, min + 1, min + 13, min + 2000, min + 20000, 200000 };
     for (size_t b = 0; b < sizeof budgets / sizeof *budgets; b++) {
@@ -700,12 +728,266 @@ static void test_soon(void) {
   CHECK(!strcmp(p.next, "tt1:1:3") && !p.soon[0] && !p.airs, "one is out: %s %s", p.next, p.soon);
   p = soon_of("2023-11-21T20:00:00.000Z", "TBA", FUTURE, "tt1:1:3");
   CHECK(!p.next[0] && !p.soon[0] && !p.airs, "TBA, and the one after it is not the next: %s", p.soon);
+  p = soon_of(PAST, "TBA", FUTURE, "tt1:1:3");
+  CHECK(!strcmp(p.next, "tt1:1:4") && !p.airs, "aired, its name still to come: %s", p.next);
   p = soon_of(NULL, "Fourth", FUTURE, "tt1:1:3");
   CHECK(!p.next[0] && !p.soon[0] && !p.airs, "no date: %s", p.soon);
   p = soon_of(PAST, "Fourth", FUTURE, "tt1:1:3");
   CHECK(!strcmp(p.next, "tt1:1:4") && !p.airs, "aired: %s", p.next);
   p = soon_of(PAST, "Fourth", FUTURE, "tt1:1:5");
   CHECK(!p.next[0] && !p.soon[0], "the last one seen: %s %s", p.next, p.soon);
+}
+/* what Play offers on a series' page: `seen` watched, the last one played left at `to` of 100 */
+static const char *offer(const char *list, const char *seen, const char *last, double to) {
+  static char id[40];
+  cJSON *v = list_of(list), *l = cJSON_CreateObject(), *s = cJSON_AddObjectToObject(l, "state"), *w = list_of(seen),
+        *we = cJSON_AddArrayToObject(s, "watchedEpisodes"), *e;
+  cJSON_ArrayForEach(e, w)
+    cJSON_AddItemToArray(we, cJSON_CreateString(js_str(e, "id", "")));
+  cJSON_AddStringToObject(s, "video_id", last);
+  cJSON_AddNumberToObject(s, "timeOffset", to);
+  cJSON_AddNumberToObject(s, "duration", 100);
+  cJSON_ArrayForEach(e, v) { /* season 9 is still to air, season 8 has no dates */
+    double se = js_num(e, "season", 0);
+    if (se == 9 || se == 8)
+      cJSON_DeleteItemFromObject(e, "released");
+    if (se == 9)
+      cJSON_AddStringToObject(e, "released", FUTURE);
+  }
+  snprintf(id, sizeof id, "%s", js_str(sb_series_next(l, v, NOW), "id", "none"));
+  cJSON_Delete(l);
+  cJSON_Delete(v);
+  cJSON_Delete(w);
+  return id;
+}
+#define TWO "0:1 1:1 1:2 1:3 2:1 2:2"
+static void test_series_next(void) {
+  static const struct {
+    const char *list, *seen, *last;
+    double to;
+    const char *want, *why;
+  } C[] = {
+    { "0:1 1:1 1:2", "", "", 0, "tt1:1:1", "never started: the first, not the special" },
+    { "", "", "", 0, "none", "no episodes" },
+    { "0:1 0:2", "0:1", "tt1:0:1", 0, "tt1:0:2", "only specials" },
+    { "1:1 1:2 1:3", "1:1", "tt1:1:2", 40, "tt1:1:2", "half watched" },
+    { "1:1 1:2 1:3", "1:1", "tt1:1:2", 0, "tt1:1:2", "opened, no place yet" },
+    { "1:1 1:2 1:3", "1:1 1:2", "tt1:1:2", 0, "tt1:1:3", "finished" },
+    { "1:1 1:2 1:3", "1:1 1:2", "tt1:1:2", 97, "tt1:1:3", "closed in the credits, its place kept" },
+    { "1:1 1:2 1:3", "1:1", "tt1:1:2", 96, "tt1:1:3", "past 95 %, the mark not made" },
+    { "1:1 1:2 1:3", "1:1 1:2", "tt1:1:1", 40, "tt1:1:1", "seen before and being watched again" },
+    { TWO, "1:1 1:2 1:3", "tt1:1:3", 0, "tt1:2:1", "over to the next season" },
+    { "1:1 1:2 3:1 3:2 3:3", "3:1 3:2", "tt1:3:2", 0, "tt1:3:3", "begun at a later season" },
+    { "3:3 3:2 3:1 1:2 1:1", "3:1 3:2", "tt1:3:2", 0, "tt1:3:3", "the same, listed newest first" },
+    { "1:1 1:2 3:1 3:2 3:3", "3:1 3:2", "", 0, "tt1:3:3", "marked by hand or elsewhere" },
+    { "1:1 1:2 1:3 1:4", "1:1 1:2 1:3", "tt1:1:1", 0, "tt1:1:4", "those after it seen too" },
+    { "1:1 1:2 1:3", "1:1 1:3", "tt1:1:3", 0, "tt1:1:2", "up to date but for one missed" },
+    { "1:1 1:2 9:1", "1:1 1:2", "tt1:1:2", 0, "tt1:9:1", "up to date: the one to air" },
+    { "1:1 1:2 9:1", "1:2", "tt1:1:2", 0, "tt1:1:1", "one to air: a missed one first" },
+    { "1:1 8:1 8:2", "1:1", "tt1:1:1", 0, "tt1:8:1", "no dates" },
+    { TWO, "1:1 1:2 1:3 2:1 2:2", "tt1:2:2", 0, "tt1:1:1", "all seen: from the start, not a special" },
+    { TWO, "1:1 1:2 0:1", "tt1:0:1", 0, "tt1:1:3", "a special seen in between" },
+    { TWO, "1:1", "tt1:7:7", 50, "tt1:1:2", "the last one is not in this list" },
+    { "a b c", "a", "a", 0, "b", "names only, in the order of the list" },
+    { "a b c", "b", "b", 0, "c", "names only, from the middle" },
+  };
+  for (size_t i = 0; i < sizeof C / sizeof *C; i++) {
+    const char *got = offer(C[i].list, C[i].seen, C[i].last, C[i].to);
+    CHECK(!strcmp(got, C[i].want), "%s: %s, want %s", C[i].why, got, C[i].want);
+  }
+  cJSON *v = list_of("1:1 1:2");
+  CHECK(!strcmp(js_str(sb_series_next(NULL, v, NOW), "id", ""), "tt1:1:1"), "not in the library");
+  cJSON_Delete(v);
+}
+/* the list's shape: season 7 is still to air (E1 three hours from now), season 8 has names and no dates, season 6 is
+   undated and has no names yet; "-" as the season: none. A letter after the number: another id of the same number */
+static cJSON *shape_of(const char *spec) {
+  cJSON *a = cJSON_CreateArray();
+  char w[24];
+  for (int used; sscanf(spec, "%23s%n", w, &used) == 1; spec += used) {
+    cJSON *v = cJSON_CreateObject();
+    int se = atoi(w);
+    char *c = strchr(w, ':');
+    cJSON_AddStringToObject(v, "id", w);
+    if (c && w[0] != '-')
+      cJSON_AddNumberToObject(v, "season", se);
+    if (c)
+      cJSON_AddNumberToObject(v, "episode", atoi(c + 1));
+    cJSON_AddStringToObject(v, "name", se == 6 ? "TBA" : "Name");
+    if (se < 6)
+      cJSON_AddStringToObject(v, "released", PAST);
+    if (se == 7)
+      cJSON_AddStringToObject(v, "released", "2023-11-15T01:13:20.000Z");
+    cJSON_AddItemToArray(a, v);
+  }
+  return a;
+}
+static cJSON *seen_of(const char *seen, const char *last, double to) {
+  cJSON *l = cJSON_CreateObject(), *s = cJSON_AddObjectToObject(l, "state"),
+        *we = cJSON_AddArrayToObject(s, "watchedEpisodes");
+  char w[24];
+  for (int used; sscanf(seen, "%23s%n", w, &used) == 1; seen += used)
+    cJSON_AddItemToArray(we, cJSON_CreateString(w));
+  cJSON_AddStringToObject(l, "_id", "x");
+  cJSON_AddStringToObject(s, "video_id", last);
+  cJSON_AddNumberToObject(s, "timeOffset", to);
+  cJSON_AddNumberToObject(s, "duration", 100);
+  return l;
+}
+/* the player's next and previous episode */
+static void test_beside(void) {
+  static const struct {
+    const char *list, *cur, *next, *prev, *why;
+  } C[] = {
+    { "0:1 0:2 1:1 1:2", "0:1", "0:2", "", "a special, then the next one" },
+    { "0:1 0:2 1:1 1:2", "0:2", "", "0:1", "nothing after the last special" },
+    { "0:1 0:2 1:1 1:2", "1:2", "", "1:1", "nor a special after the last episode" },
+    { "0:1 0:2 1:1 1:2", "1:1", "1:2", "", "nor before the first" },
+    { "1:1 1:3 1:4 2:1", "1:1", "1:3", "", "a number left out" },
+    { "1:1 1:3 1:4 2:1", "1:3", "1:4", "1:1", "and back over it" },
+    { "1:1 1:2 4:1", "1:2", "4:1", "1:1", "a season left out" },
+    { "1:1 1:2 4:1", "4:1", "", "1:2", "and back over it" },
+    { "1:1 1:3a 1:3b 1:4", "1:3a", "1:3b", "1:1", "two of the same number" },
+    { "1:1 1:3a 1:3b 1:4", "1:3b", "1:4", "1:3a", "two of the same number, the second" },
+    { "1:2 1:2 1:1 1:3", "1:2", "1:3", "1:1", "one listed twice is not its own next" },
+    { "2:2 2:1 1:2 1:1", "1:2", "2:1", "1:1", "newest first" },
+    { "1:0 1:1 2:0", "1:1", "2:0", "1:0", "numbered from 0" },
+    { "1:60 1:61 2:62", "1:61", "2:62", "1:60", "numbered on over the seasons" },
+    { "1:1 7:1", "1:1", "", "", "airs later today" },
+    { "1:1 6:1", "1:1", "", "", "no date and no name" },
+    { "1:1 8:1", "1:1", "", "", "a name and no date, nothing out after it" },
+    { "1:1 8:1 9:1", "1:1", "", "", "the same, one more after it" },
+    { "8:1 8:2 8:3", "8:1", "8:2", "", "no dates at all" },
+    { "0:1 8:1 8:2", "8:1", "8:2", "", "no dates but a special's" },
+    { "-:1 -:2 -:4", "-:2", "-:4", "-:1", "no seasons" },
+    { "a b c", "b", "c", "a", "no numbers" },
+    { "a b c", "c", "", "b", "no numbers, the last" },
+    { "0:1 -:1 -:2", "-:2", "", "-:1", "no seasons but the specials'" },
+    { "0:1 0:2", "0:1", "0:2", "", "only specials" },
+    { "1:1 1:2", "9:9", "", "", "not in the list" },
+  };
+  for (size_t i = 0; i < sizeof C / sizeof *C; i++) {
+    cJSON *v = shape_of(C[i].list);
+    const char *n = js_str(sb_episode_after(v, C[i].cur, NOW), "id", ""),
+               *p = js_str(sb_episode_before(v, C[i].cur), "id", "");
+    CHECK(!strcmp(n, C[i].next), "%s: next %s, want %s", C[i].why, n, C[i].next);
+    CHECK(!strcmp(p, C[i].prev), "%s: previous %s, want %s", C[i].why, p, C[i].prev);
+    cJSON_Delete(v);
+  }
+  /* a named one without a date between two that are out; and once its hour has come */
+  cJSON *v = shape_of("1:1 1:2 1:3 7:1");
+  cJSON_DeleteItemFromObject(cJSON_GetArrayItem(v, 1), "released");
+  CHECK(!strcmp(js_str(sb_episode_after(v, "1:1", NOW), "id", ""), "1:2"), "no date, a later one out");
+  CHECK(!sb_episode_after(v, "1:3", NOW + 3 * 3600 - 1), "a second too early");
+  CHECK(!strcmp(js_str(sb_episode_after(v, "1:3", NOW + 3 * 3600), "id", ""), "7:1"), "on the air");
+  cJSON_Delete(v);
+}
+/* after a finished episode: Continue Watching's card ("~" before it: only a countdown), what Play offers on the page,
+   and where a series watched again goes on */
+static void test_finished(void) {
+  static const struct {
+    const char *list, *seen, *last, *card, *page, *again, *why;
+  } C[] = {
+    { "0:1 1:1 1:2 1:3", "1:1 0:1", "0:1", "1:2", "1:2", "", "a special between two episodes" },
+    { "0:1 1:1 1:2", "0:1", "0:1", "1:1", "1:1", "", "a special before the first" },
+    { "0:1 1:1 1:2", "0:1 1:1 1:2", "0:1", "", "1:1", "", "a special after all of it" },
+    { "0:1 1:1 7:1", "0:1 1:1", "0:1", "~7:1", "7:1", "", "a special while waiting for a season" },
+    { "1:1 1:3 2:1", "1:1", "1:1", "1:3", "1:3", "", "a number left out" },
+    { "1:1 1:3a 1:3b 1:4", "1:1 1:3a", "1:3a", "1:3b", "1:3b", "", "two of the same number" },
+    { "8:1 8:2 8:3", "8:1", "8:1", "8:2", "8:2", "", "no dates" },
+    { "1:1 8:1", "1:1", "1:1", "", "8:1", "", "one with a name and no date: only offered" },
+    { "a b c", "a b", "b", "c", "c", "", "no seasons, no numbers" },
+    { "-:1 -:2 -:3", "-:1 -:2", "-:2", "-:3", "-:3", "", "no seasons" },
+    { "0:1 0:2", "0:1", "0:1", "0:2", "0:2", "", "only specials" },
+    { "1:1 1:2 7:1", "1:1 1:2", "1:2", "~7:1", "7:1", "", "one airs later today" },
+    { "1:1 1:2 1:3", "1:1 1:2 1:3", "1:1", "", "1:1", "1:2", "all seen, begun again" },
+    { "1:1 1:2 1:3", "1:1 1:2 1:3", "1:3", "", "1:1", "", "all seen, the last one again" },
+    { "1:1 1:3 2:1", "1:1 1:3 2:1", "1:3", "", "1:1", "2:1", "again, over to the next season" },
+    { "1:1 1:2 7:1", "1:1 1:2", "1:1", "~7:1", "7:1", "1:2", "again before a new season" },
+    { "1:1 1:2 1:3", "1:1 1:2", "1:1", "1:3", "1:3", "", "one seen again, and one left to see" },
+    { "1:1 1:2 1:3", "1:1 1:3", "1:2", "", "1:2", "", "one missed before, not seen until now" },
+    { "0:1 0:2 1:1", "0:1 0:2 1:1", "0:1", "", "1:1", "", "a special seen again" },
+  };
+  for (size_t i = 0; i < sizeof C / sizeof *C; i++) {
+    cJSON *v = shape_of(C[i].list), *l = seen_of(C[i].seen, C[i].last, 0);
+    const char *a = js_str(sb_again_after(l, v, C[i].last, NOW), "id", ""),
+               *g = js_str(sb_series_next(l, v, NOW), "id", "");
+    UpNextPick p;
+    long used;
+    int frames;
+    read_title(l, v, 1, 1, LONG_MAX / 2, &p, &used, &frames);
+    char card[90];
+    snprintf(card, sizeof card, "%s%s", p.soon[0] ? "~" : p.next, p.soon);
+    CHECK(!strcmp(card, C[i].card), "%s: the card is %s, want %s", C[i].why, card, C[i].card);
+    CHECK(!strcmp(g, C[i].page), "%s: the page offers %s, want %s", C[i].why, g, C[i].page);
+    CHECK(!strcmp(a, C[i].again), "%s: goes on with %s, want %s", C[i].why, a, C[i].again);
+    cJSON_Delete(v);
+    cJSON_Delete(l);
+  }
+  CHECK(!sb_again_after(NULL, NULL, "x", NOW), "not in the library");
+  /* where that leaves it (the start of the next one) is what both show */
+  cJSON *v = shape_of("1:1 1:2 1:3"), *l = seen_of("1:1 1:2 1:3", "1:2", 0.001);
+  CHECK(!strcmp(js_str(sb_series_next(l, v, NOW), "id", ""), "1:2"), "a series watched again");
+  cJSON_Delete(v);
+  cJSON_Delete(l);
+}
+/* the day an episode airs, where the viewer is */
+static void test_air_day(void) {
+  static const char *C[][3] = {
+    { "EST5", "2026-12-29T02:00:00.000Z", "2026-12-28" }, /* 21:00 the evening before */
+    { "JST-9", "2026-12-28T16:00:00.000Z", "2026-12-29" },
+    { "UTC0", "2026-12-29T02:00:00.000Z", "2026-12-29" },
+    { "EST5", "2026-12-29T00:00:00.000Z", "2026-12-29" }, /* a day with no hour */
+    { "EST5", "2026-12-29", "2026-12-29" },
+    { "EST5", "2026-12-29T00:00:07.000Z", "2026-12-29" }, /* the eighth of a season that comes out on one day */
+    { "EST5", "2026-12-29T00:59:59.000Z", "2026-12-29" },
+    { "EST5", "2026-12-29T00:30:00.000Z", "2026-12-28" }, /* half past seven in the evening */
+    { "EST5", "soon", "" },
+  };
+  for (size_t i = 0; i < sizeof C / sizeof *C; i++) {
+    setenv("TZ", C[i][0], 1);
+    tzset();
+    cJSON *v = cJSON_CreateObject();
+    cJSON_AddStringToObject(v, "released", C[i][1]);
+    char day[16];
+    int has = sb_video_air_day(v, day);
+    CHECK(!strcmp(day, C[i][2]) && has == (*C[i][2] != 0), "%s in %s: %s", C[i][1], C[i][0], day);
+    cJSON_Delete(v);
+  }
+  unsetenv("TZ");
+  tzset();
+}
+/* an episode without a date: out by the time a later one is, never when no later one has a date */
+static int out_of(const cJSON *videos, const char *id, time_t now) {
+  const cJSON *v;
+  cJSON_ArrayForEach(v, videos)
+    if (!strcmp(js_str(v, "id", ""), id))
+      return sb_video_out(v, now);
+  return -1;
+}
+static void test_undated(void) {
+  cJSON *v = list_of("0:1 0:2 1:1 1:2 1:3 2:1 2:2 3:1"), *e;
+  cJSON_ArrayForEach(e, v) {
+    const char *id = js_str(e, "id", "");
+    if (!strcmp(id, "tt1:0:2") || !strcmp(id, "tt1:1:2") || !strcmp(id, "tt1:2:1") || !strcmp(id, "tt1:3:1"))
+      cJSON_DeleteItemFromObject(e, "released");
+    if (!strcmp(id, "tt1:2:2"))
+      cJSON_ReplaceItemInObject(e, "released", cJSON_CreateString("2030-01-01T00:00:00.000Z"));
+  }
+  time_t then = 1893456000; /* 2030-01-01 */
+  for (int again = 0; again < 2; again++) {
+    sb_videos_undated(v);
+    CHECK(out_of(v, "tt1:1:2", NOW) == 1, "between two that are out");
+    CHECK(out_of(v, "tt1:2:1", NOW) == 0 && out_of(v, "tt1:2:1", then) == 1, "before one still to come: with it");
+    CHECK(out_of(v, "tt1:3:1", NOW) == 0 && out_of(v, "tt1:3:1", then) == 0, "the first of a season only announced");
+    CHECK(out_of(v, "tt1:0:2", NOW) == 1, "a special keeps its own rule");
+  }
+  cJSON_ArrayForEach(e, v)
+    cJSON_DeleteItemFromObject(e, "released");
+  sb_videos_undated(v);
+  CHECK(out_of(v, "tt1:3:1", NOW) == 1 && out_of(v, "tt1:1:1", NOW) == 1, "a list without dates");
+  cJSON_Delete(v);
+  sb_videos_undated(NULL);
 }
 static time_t utc(int y, int mo, int d, int h, int mi) {
   struct tm tm = { .tm_year = y - 1900, .tm_mon = mo - 1, .tm_mday = d, .tm_hour = h, .tm_min = mi };
@@ -778,6 +1060,16 @@ int main(void) {
   CHECK(!credit_prompt_due(1320, 1305, 1, 1, 1310), "wait for late credits");
   CHECK(credit_prompt_due(7200, 7115, 0, 0, 0), "movie recommendations");
   CHECK(episode_credit_lead(85) == 15 && episode_credit_lead(12) == 12, "learned estimate");
+  CHECK(episode_over(1, 1240, 1235, 0) && !episode_over(1, 1230, 1235, 0), "an episode's credits");
+  CHECK(!episode_over(1, 1240, -1, 0) && !episode_over(1, 1240, 0, 0), "nobody says when they start");
+  CHECK(episode_over(1, 1300, 1310, 1) && episode_over(0, 7000, -1, 1), "at the end");
+  CHECK(!episode_over(0, 6600, 6500, 0), "a film's credits");
+  CHECK(sb_at_end(95.1, 100) && !sb_at_end(95, 100) && !sb_at_end(5, 0), "95 %%");
+  test_series_next();
+  test_beside();
+  test_finished();
+  test_air_day();
+  test_undated();
   test_equivalence();
   test_other_writers();
   test_long_series();

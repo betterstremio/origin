@@ -540,10 +540,10 @@ static void act(int a) {
     break;
   }
   case A_WATCHED: {
-    int series = !strcmp(it.type, "series");
-    cJSON *m = series ? sb_meta_cached(it.type, it.id) : NULL;
-    Held *held = series && !m ? calloc(1, sizeof *held) : NULL;
-    if (series && !m && !held) {
+    int ep = lib_item_is_ep(&it);
+    cJSON *m = ep ? sb_meta_cached(it.type, it.id) : NULL;
+    Held *held = ep && !m ? calloc(1, sizeof *held) : NULL;
+    if (ep && !m && !held) {
       menu_close();
       break; /* cannot wait for the episodes: leave the watched state and feedback alone */
     }
@@ -830,18 +830,18 @@ void cwmenu_show(const Item *it) {
   M.sub[0] = 0;
   long vs, ve;
   int se = -1, ep = 0, kind = EPID_NONE;
-  if (it->up && it->upEp > 0) {
+  if (it->up && it->upEp >= 0) {
     se = it->upSe;
     ep = it->upEp;
   } else if (!it->video && (kind = epid_read(it->videoId, &vs, &ve))) { /* (a video's id can end as an episode's) */
     se = (int)vs;
     ep = (int)ve;
   }
-  if (se >= 0) {
+  if (se >= 0 || (it->up && it->upEp >= 0)) {
     char s[8], e[8];
     snprintf(s, sizeof s, "%d", se);
     snprintf(e, sizeof e, "%d", ep);
-    if (kind == EPID_ANIME)
+    if (kind == EPID_ANIME || se < 0)
       snprintf(M.sub, sizeof M.sub, "E%d", ep); /* (no season of its own: as on its card) */
     else
       snprintf(M.sub, sizeof M.sub, "%s", T2("Season {s} · Episode {e}", "s", s, "e", e));
@@ -868,8 +868,7 @@ void cwmenu_show(const Item *it) {
     add(A_WATCH, "play", T("Watch live"));
   if (!it->ep && !it->airs && (!strcmp(it->type, "movie") || !strcmp(it->type, "series")))
     add(A_REFRESH, "refresh", T("Refresh sources"));
-  int canMark = !it->airs && it->video != VID_CHANNEL &&
-                ((!plays && strcmp(it->type, "series")) || strchr(it->videoId, ':'));
+  int canMark = !it->airs && it->video != VID_CHANNEL && ((!plays && strcmp(it->type, "series")) || lib_item_is_ep(it));
   if (canMark) {
     int w = M.saidSeen = lib_is_marked_watched(it);
     add(A_WATCHED, w ? "eyeOff" : "eye", T(w ? "Mark as unwatched" : "Mark as watched"));

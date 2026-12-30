@@ -29,8 +29,7 @@ void video_play(void) {
 void video_pause(void) {
   st = VID_PAUSED;
 }
-static void save_progress(int push) {
-  (void)push;
+static void save_leaving(void) {
   saves++;
 }
 __attribute__((unused)) static int app_away(void) {

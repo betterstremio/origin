@@ -2137,6 +2137,7 @@ static double meta_age(const char *type, const char *id) {
 }
 static void meta_put(const char *k, cJSON *m, double age) {
   vid_tidy(m);
+  sb_videos_undated(js_arr(m, "videos"));
   metaVer++;
   audiolang_alias(js_str(m, "id", ""), js_str(m, "imdb_id", "")); /* (Force original language for a Kitsu or MAL id) */
   int slot = 0, same = -1;
@@ -2755,8 +2756,7 @@ void lib_anime_tick(void) {
     double progress = js_num(state, "timeOffset", 0), duration = js_num(state, "duration", 0);
     if ((!sb_is_imdb(id) || id[2] == 0 || id[strspn(id + 2, "0123456789") + 2]) ||
         (strcmp(type, "movie") && strcmp(type, "series")) || (js_bool(it, "removed", 0) && !js_bool(it, "temp", 0)) ||
-        progress <= 0 || (duration > 0 && progress > duration * 0.96) ||
-        cJSON_IsBool(cJSON_GetObjectItemCaseSensitive(known, id)) ||
+        progress <= 0 || sb_at_end(progress, duration) || cJSON_IsBool(cJSON_GetObjectItemCaseSensitive(known, id)) ||
         lib_id_is_anime(NULL, js_str(state, "video_id", "")))
       continue;
     const cJSON *cached = sb_meta_cached(type, id);
@@ -2781,8 +2781,7 @@ int sb_video_special(const cJSON *v) {
   return cJSON_IsNumber(se) && se->valuedouble == 0;
 }
 int sb_video_unreleased(const cJSON *v) {
-  time_t at;
-  return sb_video_is_tba(v) || (sb_video_release_at(v, &at) && at > time(NULL));
+  return !sb_video_out(v, time(NULL));
 }
 /* Up next: the episode after the one just finished, from the episode list already in memory for the title (never a
    disk read or a parse here: this runs on the draw thread each time the row is built). A title whose list is not in
@@ -2790,8 +2789,8 @@ int sb_video_unreleased(const cJSON *v) {
    the cache index already knows it; else the addons), two at a time and two per build, newest first. When the asks
    have all finished (answered or not) and some title was left waiting, the boards are told so Continue Watching is
    built again. A title shows "Up next" once its list has been loaded in this session (by this, or by opening it); one
-   never resolved simply does not. The first episode after it that is not watched, has a valid release time that has
-   passed and is not TBA; none when the list is not there (yet), the episode is not finished, or no such episode
+   never resolved simply does not. The first episode after it that is not watched and is out (the rule is in
+   upnext.h); none when the list is not there (yet), the episode is not finished, or no such episode
    exists. When none is out, the first not watched is given with the time it airs, if it has a name and a date to come.
    The answer is kept for ten minutes per title and episode (six hours once the list has left memory, so a countdown's
    change does not ask for it again), until the library or that title's list changes; "list not there yet" is not kept,
@@ -2839,7 +2838,7 @@ static void on_up_meta(cJSON *m, void *ud) {
   }
   up_settle();
 }
-static void up_ask(const char *id, time_t gap) {
+static void up_ask(const char *type, const char *id, time_t gap) {
   if (!id[0])
     return;
   time_t now = time(NULL);
@@ -2863,19 +2862,19 @@ static void up_ask(const char *id, time_t gap) {
   upBudget--;
   upPending++;
   upSync = 1;
-  meta_ask("series", id, on_up_meta, NULL, 1);
+  meta_ask(type, id, on_up_meta, NULL, 1);
   upSync = 0;
 }
 static int next_episode(const cJSON *l, CwPick *pick) {
   const cJSON *s = js_obj(l, "state");
-  const char *id = js_str(l, "_id", ""), *cur = js_str(s, "video_id", "");
+  const char *type = js_str(l, "type", ""), *id = js_str(l, "_id", ""), *cur = js_str(s, "video_id", "");
   pick->next[0] = 0;
   pick->se = pick->ep = 0;
   pick->airs = 0;
-  const cJSON *meta = sb_meta_cached("series", id);
-  unsigned mrev = meta ? meta_rev("series", id) : 0, lv = libVer;
-  if (meta && meta_age("series", id) >= META_REFRESH_S)
-    up_ask(id, UP_REFRESH_GAP);
+  const cJSON *meta = sb_meta_cached(type, id);
+  unsigned mrev = meta ? meta_rev(type, id) : 0, lv = libVer;
+  if (meta && meta_age(type, id) >= META_REFRESH_S)
+    up_ask(type, id, UP_REFRESH_GAP);
   time_t now = time(NULL);
   int slot = 0;
   for (int i = 0; i < 256; i++) {
@@ -2892,7 +2891,7 @@ static int next_episode(const cJSON *l, CwPick *pick) {
   }
   if (!meta) {
     sb_next_scan_forget(id);
-    up_ask(id, UP_ASK_GAP);
+    up_ask(type, id, UP_ASK_GAP);
     return 0;
   }
   UpNextPick found;
@@ -2918,6 +2917,11 @@ static int next_episode(const cJSON *l, CwPick *pick) {
   copy_str(nextMemo[slot].next, sizeof nextMemo[slot].next, pick->next);
   return pick->next[0] != 0;
 }
+/* a title that can have episodes which follow each other: a series, an addon's anime... Not a channel or a video site's
+   video */
+static int goes_on(const char *type, const char *id) {
+  return strcmp(type, "movie") && strcmp(type, "other") && !sb_type_channel(type) && !vid_id(id);
+}
 static time_t cwDue; /* when a countdown of the rows built last changes, or its episode airs; 0: none shown */
 void lib_cw_tick(void) {
   if (!cwDue || time(NULL) < cwDue)
@@ -2938,8 +2942,8 @@ int lib_cw_items_k(ItemList *out, int kind) {
     if (!strcmp(ty, "other") || (js_bool(it, "removed", 0) && !js_bool(it, "temp", 0)))
       continue;
     double to = js_num(s, "timeOffset", 0), d = js_num(s, "duration", 0);
-    int up = to <= 0 || (d > 0 && to > d * 0.96); /* finished: a series may still have its next episode to show */
-    if (up && (strcmp(ty, "series") || !js_str(s, "video_id", "")[0]))
+    int up = to <= 0 || sb_at_end(to, d); /* finished: a series may still have its next episode to show */
+    if (up && (!goes_on(ty, js_str(it, "_id", "")) || !js_str(s, "video_id", "")[0]))
       continue;
     if (!js_str(it, "name", "")[0])
       continue;
@@ -3020,6 +3024,10 @@ int lib_cw_items_k(ItemList *out, int kind) {
       out->items[i].up = 1;
       out->items[i].upSe = picks[i].se;
       out->items[i].upEp = picks[i].ep;
+    } else if (js_num(js_obj(picks[i].item, "state"), "timeOffset", 0) < 1000 && lib_item_is_ep(&out->items[i])) {
+      out->items[i].progress = out->items[i].left = 0; /* at its very start: the next one of a series watched again */
+      out->items[i].up = 1;
+      out->items[i].upEp = -1; /* (its number is in its id) */
     }
   }
   free(picks);
@@ -3107,7 +3115,7 @@ int lib_cw_info_node(const cJSON *l, const Item *it, CwInfo *out) {
   if (!s)
     return 0;
   double to = js_num(s, "timeOffset", 0), d = js_num(s, "duration", 0);
-  if (!(to > 0) || !(d > 0) || to > d * 0.96)
+  if (!(to > 0) || !(d > 0) || sb_at_end(to, d))
     return 0;
   const char *vid = js_str(s, "video_id", "");
   if (!strcmp(it->type, "series") && !*vid)
@@ -3316,9 +3324,9 @@ int lib_seen(const cJSON *l) {
          js_num(s, "overallTimeWatched", 0) > 0 || cJSON_GetArraySize(js_arr(s, "watchedEpisodes")) > 0 ||
          cJSON_GetArraySize(js_arr(s, "nvEps")) > 0 || sb_watched_bits_any(js_str(s, "watched", ""));
 }
-/* an episode that counts for "seen them all": a real season's, not out later (a future date or TBA; one with no date
-   counts, as the title page shows it playable). The same rule for the check and for marking a series watched, so the
-   two always agree */
+/* an episode that counts for "seen them all": a real season's, not out later (a future date, or TBA with none; a named
+   one with no date counts, as the title page shows it playable). The same rule for the check and for marking a series
+   watched, so the two always agree */
 static int ep_aired(const cJSON *v) {
   /* a missing season is left out here too (not only season 0): it is not a special, but it does not count for "seen
      them all" either, and that is kept as it was */
@@ -3590,12 +3598,25 @@ void lib_set_series_aired(cJSON *lit, const cJSON *videos, int on) {
     lib_set_eps_watched(lit, videos, ids, n, on);
   free(ids);
 }
+/* the item stands for one episode of its title, not for the title: its video is another one than the title itself, as
+   the player decides it (an episode's id says nothing: "kitsu:123:4", "tt1:1:4" and "ep4" are all in use). A film's
+   video can have an id of its own and is the film. Of the other types (anime, channels) those with a single video are
+   a film too; their list not in memory: an episode, until it says otherwise */
+int lib_item_is_ep(const Item *it) {
+  if (!it->videoId[0] || !strcmp(it->videoId, it->id) || !strcmp(it->type, "movie") || !strcmp(it->type, "other") ||
+      !strcmp(it->type, "tv"))
+    return 0;
+  if (!strcmp(it->type, "series"))
+    return 1;
+  const cJSON *m = sb_meta_cached(it->type, it->id);
+  return !m || cJSON_GetArraySize(js_arr(m, "videos")) > 1;
+}
 int lib_is_marked_watched(const Item *it) {
   cJSON *l = lib_get(it->id);
   if (!l)
     return 0;
-  if (!strcmp(it->type, "series") && strchr(it->videoId, ':')) {
-    cJSON *m = sb_meta_cached("series", it->id);
+  if (lib_item_is_ep(it)) {
+    cJSON *m = sb_meta_cached(it->type, it->id);
     const cJSON *videos = js_arr(m, "videos");
     if (!videos)
       return 0;
@@ -3619,17 +3640,38 @@ int lib_is_marked_watched(const Item *it) {
   }
   return lib_movie_watched(l);
 }
+/* an entry with no name (made from an episode's list of streams, which only knew the ids) is shown nowhere: it gets the
+   title's name and pictures from its details */
+static void lib_name(cJSON *l, const Item *it) {
+  const cJSON *m = js_str(l, "name", "")[0] ? NULL : sb_meta_cached(it->type, it->id);
+  Item *t = m ? malloc(sizeof *t) : NULL;
+  if (!t)
+    return;
+  sb_fill_item(t, m, it->type);
+  set_str(l, "name", t->name);
+  set_str(l, "poster", t->poster);
+  set_str(l, "posterShape", lib_shape(t));
+  set_str(l, "background", t->background);
+  set_str(l, "logo", t->logo);
+  free(t);
+}
 void lib_toggle_watched(const Item *it, const cJSON *videos) {
   if (addon_id_lost(it->id))
     return;
+  int ep = lib_item_is_ep(it), on = !lib_is_marked_watched(it);
+  if (ep && !videos)
+    return; /* (without the list there is no mark to make, and no entry for it) */
   cJSON *l = lib_get(it->id);
   if (!l && !(l = lib_new_item(it)))
     return;
-  int on = !lib_is_marked_watched(it);
-  if (!strcmp(it->type, "series") && strchr(it->videoId, ':')) {
+  lib_name(l, it);
+  if (ep) {
     const char *ids[1] = { it->videoId };
-    if (videos)
-      lib_set_eps_watched(l, videos, ids, 1, on);
+    /* the first thing known of this series: it goes on from here, in Continue Watching too */
+    cJSON *s = cJSON_GetObjectItemCaseSensitive(l, "state");
+    if (on && s && !js_str(s, "video_id", "")[0])
+      set_str(s, "video_id", it->videoId);
+    lib_set_eps_watched(l, videos, ids, 1, on);
   } else
     lib_set_movie_watched(l, on);
 }

@@ -27,6 +27,7 @@
 #include "core/keys.h"
 #include "core/i18n.h"
 #include "core/json.h"
+#include "core/upnext.h"
 #include "core/net.h"
 #include "core/store.h"
 #include "core/subs.h"
@@ -640,6 +641,7 @@ static struct {
   int assPlain; /* styled subtitles were too slow here: plain for the rest of this film */
   double lastSave;
   int marked;
+  char again[80]; /* it was seen before, and so is all that follows: the one after it, where the series goes on */
   char aspect[8];
   const char *res;
   char infoKey[256];
@@ -714,6 +716,7 @@ static MkvSession *mkv; /* the subtitle reader of the stream playing (outside P:
 static unsigned p2pTok;
 static void close_player(int goNext, int goSim);
 static void save_progress(int push);
+static void save_leaving(void);
 static int r81_place_sure(void);
 static void r81_retire(void);
 static void conv_watch(void);
@@ -760,7 +763,7 @@ int player_away(void) {
   if (s == VID_PLAYING || s == VID_BUFFERING || s == VID_LOADING) {
     P.awayHeld = !P.live;
     video_pause();
-    save_progress(1);
+    save_leaving();
     return 1;
   }
   return 0;
@@ -825,8 +828,12 @@ void player_away_save(int leaving) {
     return;
   }
   if (leaving ? (s == VID_PLAYING || s == VID_BUFFERING || s == VID_PAUSED)
-              : (s == VID_PLAYING && now_() - P.lastSave >= 10))
-    save_progress(leaving);
+              : (s == VID_PLAYING && now_() - P.lastSave >= 10)) {
+    if (leaving)
+      save_leaving();
+    else
+      save_progress(0);
+  }
 }
 int player_art_full(void) {
   return P.open && P.artA.v > 0.98f;
@@ -1333,6 +1340,12 @@ static double ended_early(void) {
   snprintf(earlyEnd.url, sizeof earlyEnd.url, "%s", P.st.url);
   return at;
 }
+/* what plays counts as watched from here on */
+static int over_at(double at) {
+  /* credits with more of the episode after them (core/postcredits.h) do not end it: its length decides then */
+  double credits = pc_more(&P.scenes, P.outro.has, P.outro.e, dur(), at) ? -1 : P.creditsAt;
+  return episode_over(episodic(), at, credits, sb_at_end(at, dur()));
+}
 static void save_progress(int push) {
   double d = dur();
   if (!P.id[0] || P.isTrailer || live_channel() || d <= 0 || getenv("SB_PLAY_NOSAVE"))
@@ -1352,7 +1365,13 @@ static void save_progress(int push) {
     downloads_save_position(P.downloadKey, at >= d - 3 ? 0 : at);
   } else {
     Item it = lib_item();
-    lib_set_progress(P.id, &it, P.vid, at * 1000, d * 1000, push);
+    /* an episode already marked and still in its credits has no place to go on from (0, as the mark leaves it):
+       otherwise it would be "being watched" again */
+    int over = P.marked && P.videos && episodic() && over_at(at);
+    if (over && P.again[0]) /* a series watched again: at the start of the next one */
+      lib_set_progress(P.id, &it, P.again, 1, d * 1000, push);
+    else
+      lib_set_progress(P.id, &it, P.vid, over ? 0 : at * 1000, d * 1000, push);
   }
   P.lastSave = now_();
 }
@@ -1369,14 +1388,24 @@ static void mark_watched_of(const Item *it, const char *vid, const cJSON *videos
   } else
     lib_set_movie_watched(l, 1);
 }
+static char (*shuffleIds)[80];
 static void mark_watched(int completed) {
   if (P.isTrailer || P.marked || P.downloadKey || live_channel() || getenv("SB_PLAY_NOSAVE") || clip_suspect())
     return;
   P.marked = 1;
   if (completed && (episodic() || !strcmp(P.type, "movie")))
     history_completed(P.id, episodic(), P.season, P.episode);
+  if (P.videos && episodic() && !shuffleIds)
+    snprintf(P.again, sizeof P.again, "%s",
+             js_str(sb_again_after(lib_get(P.id), P.videos, P.vid, time(NULL)), "id", ""));
   Item it = lib_item();
   mark_watched_of(&it, P.vid, P.videos, episodic());
+}
+/* leaving: an episode left once its credits have started is watched, however soon after */
+static void save_leaving(void) {
+  if (P.live && P.loadAt <= 0 && P.seekT < 0 && !video_settling() && r81_place_sure() && over_at(video_time()))
+    mark_watched(1);
+  save_progress(1);
 }
 static char resumeMsg[80];
 /* The second this film begins at: the one rule behind both ways of getting there (pl_load_resume asks for it with the
@@ -5637,6 +5666,8 @@ static void src_choose(int i) {
   }
   s.picked = 1;
   autoPick = autoFromStart = 0; /* (picked from the tray) */
+  if (!same)
+    save_leaving(); /* (an episode left in its credits is watched, as with Back) */
   play_stream(&s, v, same ? place_now() : 0);
 }
 /* alternate audio rows of the Audio tray (none unless the platform offers it) */
@@ -6123,8 +6154,8 @@ static void tray_data(void) {
       }
       const char *rel = js_str(e, "released", js_str(e, "firstAired", ""));
       int y, m, d;
-      char ds[32] = "";
-      if (sscanf(rel, "%d-%d-%d", &y, &m, &d) == 3)
+      char ds[32] = "", day[16];
+      if (sb_video_air_day(e, day) && sscanf(day, "%d-%d-%d", &y, &m, &d) == 3)
         snprintf(ds, sizeof ds, "%d/%d/%d", d, m, y);
       int up = sb_video_unreleased(e) && ds[0]; /* (as the title page: by its hour too) */
       if (up)
@@ -6470,6 +6501,8 @@ static void choose(TItem *it) {
     Stream s = *it->st;
     s.picked = 1;
     autoPick = autoFromStart = 0; /* (picked from the tray) */
+    if (!same)
+      save_leaving();
     play_stream(&s, vid, same ? place_now() : 0);
   }
 }
@@ -7172,36 +7205,14 @@ static void fill_from_addon_meta(void) {
           break;
         }
     }
-    const cJSON *cur = NULL, *nxt = NULL, *first = NULL, *v;
+    const cJSON *cur = NULL, *same = NULL, *nxt, *v;
     cJSON_ArrayForEach(v, P.videos) {
       if (!strcmp(js_str(v, "id", ""), P.vid))
         cur = v;
-      int s = (int)js_num(v, "season", -1), e = (int)js_num(v, "episode", -1);
-      if (s == P.season && e == P.episode + 1)
-        nxt = v;
-      if (P.season >= 0 && s == P.season + 1 && (!first || e < (int)js_num(first, "episode", 0)))
-        first = v;
+      if (P.season >= 0 && (int)js_num(v, "season", -1) == P.season && (int)js_num(v, "episode", -1) == P.episode)
+        same = v; /* (the list's own id for it, when that is another one) */
     }
-    if (!nxt && first)
-      nxt = first; /* last episode of a season -> first of the next one */
-    if (cur && !nxt &&
-        js_num(cur, "season", -1) <
-            0) { /* no seasons (anime, channels): the next in the list, by episode number when given, else in order */
-      int ce = (int)js_num(cur, "episode", -1), seen = 0;
-      const cJSON *after = NULL;
-      cJSON_ArrayForEach(v, P.videos) {
-        if (ce >= 0 && (int)js_num(v, "episode", -1) == ce + 1) {
-          nxt = v;
-          break;
-        }
-        if (seen && !after)
-          after = v;
-        if (v == cur)
-          seen = 1;
-      }
-      if (!nxt)
-        nxt = after;
-    }
+    nxt = sb_episode_after(P.videos, cur || !same ? P.vid : js_str(same, "id", ""), time(NULL));
     if (shuffleIds) {
       nxt = NULL;
       if (shufflePos + 1 < shuffleCount)
@@ -7211,17 +7222,6 @@ static void fill_from_addon_meta(void) {
             break;
           }
     }
-    if (nxt) {
-      const char *rel = js_str(nxt, "released", "");
-      struct tm tm;
-      memset(&tm, 0, sizeof tm);
-      if (strlen(rel) >= 10 && sscanf(rel, "%d-%d-%d", &tm.tm_year, &tm.tm_mon, &tm.tm_mday) == 3) {
-        tm.tm_year -= 1900;
-        tm.tm_mon--;
-        if (timegm(&tm) > time(NULL))
-          nxt = NULL;
-      }
-    } /* not out yet */
     if (cur)
       snprintf(P.epTitle, sizeof P.epTitle, "%s", js_str(cur, "name", js_str(cur, "title", "")));
     if (nxt) {
@@ -7579,17 +7579,21 @@ static void ext_tick(void) {
   fprintf(stderr, "[player] back from the other app: %.0f of %.0f s%s\n", pos, d, end ? ", played to the end" : "");
   if (!P.open)
     p2p_player_closed(); /* (the engine's idle clock starts now; a closing player does it as it ends) */
-  int done = end || (d > 0 && pos > d * 0.95), place = d > 0 && pos > 0;
+  int done = end || sb_at_end(pos, d), place = d > 0 && pos > 0;
   if (!sb_live_play(X.it.type, X.it.id, X.vid) && !getenv("SB_PLAY_NOSAVE") && (done || place)) {
     if (place)
       lib_set_progress(X.it.id, &X.it, X.vid, (done ? d : pos) * 1000, d * 1000, 1);
-    if (done && (!X.eps || X.videos))
+    if (done && (!X.eps || X.videos)) {
+      const cJSON *again = X.eps ? sb_again_after(lib_get(X.it.id), X.videos, X.vid, time(NULL)) : NULL;
       mark_watched_of(&X.it, X.vid, X.videos, X.eps);
+      if (again && place) /* (as save_progress) */
+        lib_set_progress(X.it.id, &X.it, js_str(again, "id", ""), 1, d * 1000, 1);
+    }
     if (done && (X.eps || !strcmp(X.it.type, "movie")))
       history_completed(X.it.id, X.eps, X.season, X.episode);
     app_refresh_boards();
     if (SCR == SCR_DETAIL)
-      detail_refresh_watched();
+      detail_played(X.eps ? X.it.id : "");
   }
   cJSON_Delete(X.videos);
   X.videos = NULL;
@@ -8460,41 +8464,14 @@ void player_play_at(const Stream *s, const char *type, const char *id, const cha
   castOpen = 1;
   play_stream(s, vid, pos > 0 ? pos : 0);
 }
-/* the episode before the one that plays: the same season's one before, else the last of the season before (never the
-   specials of season 0); in a list with no seasons, the one numbered before it, else the one listed before it. 0 when
-   there is none: the first episode, a film, a trailer, a shuffle */
+/* the episode before the one that plays (sb_episode_before). 0 when there is none: the first episode or special, a
+   film, a trailer, a shuffle */
 static int prev_episode(char *out, size_t cap) {
   out[0] = 0;
   if (!P.open || P.closing || P.isTrailer || !P.videos || shuffleIds)
     return 0;
-  const cJSON *v, *cur = NULL, *before = NULL, *last = NULL, *best = NULL;
-  cJSON_ArrayForEach(v, P.videos) {
-    if (!cur && !strcmp(js_str(v, "id", ""), P.vid)) {
-      cur = v;
-      before = last;
-    }
-    last = v;
-  }
-  if (!cur)
-    return 0;
-  int s = (int)js_num(cur, "season", -1), e = (int)js_num(cur, "episode", -1);
-  if (e >= 0)
-    cJSON_ArrayForEach(v, P.videos) {
-      if ((int)js_num(v, "season", -1) == s && (int)js_num(v, "episode", -1) == e - 1) {
-        best = v;
-        break;
-      }
-    }
-  if (!best && s > 1)
-    cJSON_ArrayForEach(v, P.videos) {
-      if ((int)js_num(v, "season", -1) == s - 1 && (!best || js_num(v, "episode", -1) > js_num(best, "episode", -1)))
-        best = v;
-    }
-  if (!best && s < 0)
-    best = before;
-  if (best)
-    snprintf(out, cap, "%s", js_str(best, "id", ""));
-  return out[0] != 0 && strcmp(out, P.vid);
+  snprintf(out, cap, "%s", js_str(sb_episode_before(P.videos, P.vid), "id", ""));
+  return out[0] != 0;
 }
 int player_episode_steps(void) {
   char vid[80];
@@ -8790,7 +8767,7 @@ int player_window_title(char *out, int cap) {
     snprintf(out, (size_t)cap, "%s", P.name);
   return 1;
 }
-static void finish_close(void) {
+static void finish_close(int toNext) { /* toNext: the page was opened again, on an episode of its own */
   shuffle_clear();
   sync_stop(0);
   gfx_target_free(&handSnap);
@@ -8811,6 +8788,9 @@ static void finish_close(void) {
   metaTok++;
   P.open = 0;
   P.closing = 0;
+  char played[sizeof P.id] = "";
+  if (!P.isTrailer && episodic() && !toNext)
+    snprintf(played, sizeof played, "%s", P.id);
   if (P.meta)
     cJSON_Delete(P.meta);
   P.meta = NULL;
@@ -8823,7 +8803,7 @@ static void finish_close(void) {
   sub_reset();
   app_refresh_boards();
   if (SCR == SCR_DETAIL)
-    detail_refresh_watched(); /* (#368: the title page behind keeps its checkmarks of before the film) */
+    detail_played(played); /* (#368: the title page behind keeps its checkmarks of before the film) */
 }
 static int closeNext, closeSim, closeArt;
 static double closeAt,
@@ -8856,7 +8836,7 @@ static void close_player(int goNext, int goSim) {
     sb_forget_stream(P.id, P.vid);
     streams_invalidate_cache();
   }
-  save_progress(1);
+  save_leaving();
   video_pause();
   /* the title's own picture fades back over the paused frame, the video goes, then the cover fades onto the app */
   closeAt =
@@ -8893,7 +8873,7 @@ static void close_step(void) {
     }
   }
   if (P.exitFade && P.in.v <= 0.001f && !P.in.on)
-    finish_close();
+    finish_close(closeNext);
 }
 
 /* ---- per frame ---- */
@@ -9898,9 +9878,9 @@ void player_tick(float dt) {
         app_pointer_rest();
     }
     if (vs == VID_PLAYING && now_() - P.lastSave >= 10) {
-      save_progress(0);
-      if (dur() > 0 && video_time() / dur() > 0.95 && r81_place_sure())
+      if (over_at(video_time()) && r81_place_sure())
         mark_watched(1);
+      save_progress(0);
     }
     if (vs == VID_PLAYING)
       notice_moves_on();
@@ -12197,7 +12177,7 @@ static void pip_tick(void) {
       player_touch_cancel();
       if (P.mode == 1)
         hide_osd();
-      save_progress(1); /* (the system may end the app without a word from here on) */
+      save_leaving(); /* (the system may end the app without a word from here on) */
     }
   }
   if (on && (!P.open || P.closing))
