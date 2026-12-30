@@ -61,6 +61,9 @@ static void answer(const char *part, int st, const char *json) {
 }
 /* ---- the rest of the app --------------------------------------------------------------------------------------- */
 void plat_thread_background(void) {}
+const char *plat_device_name(void) {
+  return "a TV";
+}
 int acct_is_nuvio(void) {
   return !strcmp(store_get("acctKind", ""), "nuvio");
 }
@@ -136,7 +139,7 @@ static void someone_else(void) {
   sign_in("ann", 10);
   nv_logout();
   sign_in("bob", 3600);
-  answer("grant_type=refresh_token", 400, "{}");
+  answer("grant_type=refresh_token", 400, "{\"error\":\"invalid_grant\"}");
   CHECK(nv_signed_in() && !nv_session_lost());
   /* an answer for the first account does not reach the second */
   st = -1;
@@ -151,13 +154,36 @@ static void someone_else(void) {
   nv_rpc_raw("anything", "{}", on_rpc, NULL);
   answer("grant_type=refresh_token", 503, "");
   CHECK(st == 0 && nv_signed_in());
+  /* nor is the page of something in between: a filter, a hotspot's login, the server's own front */
+  static const int codes[] = { 400, 401, 403 };
+  static const char *const pages[] = { "<html><title>Blocked</title></html>", "", "{}", "[\"error\"]" };
+  for (int i = 0; i < 12; i++) {
+    store_set("nvExp", "1");
+    st = -1;
+    nv_rpc_raw("anything", "{}", on_rpc, NULL);
+    answer("grant_type=refresh_token", codes[i % 3], pages[i / 3]);
+    CHECK(st == 0 && nv_signed_in() && !nv_session_lost());
+  }
   store_set("nvExp", "1");
   nv_rpc_raw("anything", "{}", on_rpc, NULL);
   answer("grant_type=refresh_token", 200, AGAIN);
   answer("rpc/anything", 200, "[]");
   CHECK(st == 200 && !strcmp(store_get("nvAccess", ""), "at-new"));
+  /* the server's own no does end it, in each of the forms it has */
+  static const char *const noes[] = {
+    "{\"code\":400,\"error_code\":\"refresh_token_not_found\",\"msg\":\"Invalid Refresh Token\"}",
+    "{\"error\":\"invalid_grant\",\"error_description\":\"Invalid Refresh Token\"}",
+    "{\"code\":401,\"msg\":\"Invalid token\"}",
+  };
   nv_logout();
   answer("/logout", 204, "");
+  for (int i = 0; i < 3; i++) {
+    sign_in("ann", 10);
+    nv_rpc_raw("anything", "{}", on_rpc, NULL);
+    answer("grant_type=refresh_token", 400, noes[i]);
+    CHECK(st == 401 && nv_session_lost());
+    nv_logout(); /* (nothing to tell the server) */
+  }
 }
 /* two accounts on the device: For You's languages and Nuvio's Home settings go with their own */
 static void two_accounts(void) {
@@ -179,6 +205,44 @@ static void two_accounts(void) {
   CHECK(!strcmp(store_get("recsLang2", ""), "ml") && cJSON_GetArraySize(store_node("nvHomeCats")) == 1);
 }
 
+/* the sign-in page left open while the device sleeps: the session behind its code ends, and the page gets a new one */
+static char said[80];
+static void on_qr(int good, const char *err, void *ud) {
+  (void)ud;
+  ok = good;
+  snprintf(said, sizeof said, "%s", err ? err : "");
+}
+static void code_shown(const char *session, const char *code) {
+  char j[300];
+  nv_qr_start(on_qr, NULL);
+  snprintf(j, sizeof j, "{\"access_token\":\"%s\",\"expires_in\":3600}", session);
+  answer("/auth/v1/signup", 200, j);
+  snprintf(j, sizeof j,
+           "[{\"device_code\":\"D%s\",\"user_code\":\"%s\",\"verification_uri_complete\":\"http://nuvio.test/%s\","
+           "\"poll_interval_seconds\":3}]",
+           code, code, code);
+  answer("start_device_login_session", 200, j);
+}
+static const char *polled(int code, const char *json) {
+  nv_qr_poll(on_qr, NULL);
+  answer("poll_tv_login_session", code, json);
+  return said;
+}
+static void code_left_open(void) {
+  static const char PENDING[] = "[{\"status\":\"pending\"}]", NO[] = "{\"message\":\"JWT expired\"}";
+  code_shown("anon1", "U1");
+  CHECK(!strcmp(polled(200, PENDING), "pending"));
+  CHECK(!strcmp(polled(503, "{}"), "network"));
+  CHECK(!strcmp(polled(0, ""), "network"));
+  CHECK(!strcmp(polled(401, NO), "expired"));
+  code_shown("anon2", "U2");
+  CHECK(!strcmp(polled(401, NO), "network")); /* (refused from the start: not one new code after the other) */
+  CHECK(!strcmp(polled(401, NO), "network"));
+  CHECK(!strcmp(polled(200, PENDING), "pending"));
+  CHECK(!strcmp(polled(403, NO), "expired")); /* (it had been good) */
+  CHECK(!strcmp(polled(200, PENDING), "pending"));
+}
+
 int main(int argc, char **argv) {
   if (argc < 2)
     return 2;
@@ -187,6 +251,7 @@ int main(int argc, char **argv) {
   signed_out();
   someone_else();
   two_accounts();
+  code_left_open();
   CHECK(nq == 0);
   printf(fails ? "%d FAILED\n" : "all passed\n", fails);
   return fails != 0;
