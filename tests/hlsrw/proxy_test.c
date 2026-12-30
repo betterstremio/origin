@@ -1,7 +1,8 @@
 /* The header proxy (core/hproxy.c) and HLS, over sockets: a server that answers "Range: bytes=0-" with 206 (FFmpeg's
    HTTP reader sends it on every first request, and web servers do answer it so for a playlist that is a file) must not
    get its playlist past the rewrite, or the segments are asked of the proxy itself. A part of a playlist, and anything
-   that is not one, keep their 206. Built and run by tests/hlsrw/run.sh. */
+   that is not one, keep their 206. And a film behind a link that leads elsewhere: the link is asked once, and again when
+   that address fails or has another file; hproxy_tap sees what goes by. Built and run by tests/hlsrw/run.sh. */
 #include "../../src/core/net.c"
 #include "core/hproxy.h"
 #include "core/usenet.h"
@@ -58,6 +59,9 @@ static void verdict(const char *what, int ok) {
 /* ---- the source: it wants the header, and honours ranges ---- */
 static const char LIST[] = "#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6,\nseg0.ts\n#EXT-X-ENDLIST\n";
 static const char SEG[] = "the bytes of a segment";
+/* a film behind a link: the link leads to /cdn/<gen>/, and only the last one it led to has it */
+static char FILM[50001];
+static volatile int gen = 1, linkAsked, filmAsked, notice;
 static void *source_main(void *a) {
   int s = (int)(intptr_t)a;
   for (;;) {
@@ -70,7 +74,22 @@ static void *source_main(void *a) {
     req[0] = 0;
     while (got < sizeof req - 1 && !strstr(req, "\r\n\r\n") && (k = recv(fd, req + got, sizeof req - 1 - got, 0)) > 0)
       req[got += (size_t)k] = 0;
-    const char *body = strstr(req, "/v/list.m3u8") ? LIST : strstr(req, "/v/seg0.ts") ? SEG : "";
+    if (strstr(req, "/link/film.mkv")) {
+      linkAsked++;
+      char h[300];
+      int hn = snprintf(h, sizeof h, "HTTP/1.1 302 Found\r\nLocation: /cdn/%d/film.mkv?token=x\r\nContent-Length: 0\r\n"
+                        "Connection: close\r\n\r\n", gen);
+      send(fd, h, (size_t)hn, 0);
+      close(fd);
+      continue;
+    }
+    int from1 = 0, film = sscanf(req, "GET /cdn/%d/", &from1) == 1 && ++filmAsked && from1 == gen;
+    const char *body = strstr(req, "/v/list.m3u8")                 ? LIST
+                       : strstr(req, "/v/seg0.ts")                 ? SEG
+                       : film                                      ? FILM
+                       : notice && strstr(req, "GET /cdn/")        ? "this link has expired"
+                                                                   : "";
+    int open = film || (notice && strstr(req, "GET /cdn/"));
     long n = (long)strlen(body), from = 0, to = n - 1;
     const char *rg = strcasestr(req, "range: bytes=");
     if (rg)
@@ -79,7 +98,7 @@ static void *source_main(void *a) {
       to = n - 1;
     char h[400];
     int hn;
-    if (!strstr(req, "X-Pass: 1") || !n)
+    if ((!strstr(req, "X-Pass: 1") && !open) || !n)
       hn = snprintf(h, sizeof h, "HTTP/1.1 403 No\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"), n = 0, to = -1;
     else if (rg)
       hn = snprintf(h, sizeof h,
@@ -148,6 +167,66 @@ static int rewritten(const char *ans, char *seg, size_t cap) {
   return 1;
 }
 
+/* ---- what the tap saw ---- */
+static struct {
+  unsigned conn;
+  long long at, from;
+  int pieces, wrong, ended;
+} seen;
+static void on_tap(void *ud, unsigned conn, long long at, const unsigned char *p, size_t n) {
+  if (ud != &seen || !conn)
+    seen.wrong++;
+  if (!p) {
+    seen.ended++;
+    return;
+  }
+  if (conn != seen.conn) {
+    seen.conn = conn;
+    seen.at = seen.from = at;
+  }
+  if (at != seen.at || at + (long long)n > (long long)sizeof FILM - 1 || memcmp(p, FILM + at, n))
+    seen.wrong++;
+  seen.at = at + (long long)n;
+  seen.pieces++;
+}
+static void film_tests(int sp) {
+  static char ans[60000];
+  char url[200], local[600];
+  for (size_t i = 0; i < sizeof FILM - 1; i++)
+    FILM[i] = (char)('A' + (i * 7 + i / 331) % 26);
+  snprintf(url, sizeof url, "http://127.0.0.1:%d/link/film.mkv", sp);
+  hproxy_url(url, NULL, NULL, local, sizeof local);
+  hproxy_tap(local, on_tap, &seen);
+  int st = ask(local, NULL, ans, sizeof ans);
+  const char *b = strstr(ans, "\r\n\r\n");
+  verdict("a film behind a link comes whole", st == 200 && b && !strcmp(b + 4, FILM) && linkAsked == 1);
+  verdict("the tap saw all of it, then its end",
+          seen.pieces && !seen.wrong && seen.from == 0 && seen.at == (long long)sizeof FILM - 1 && seen.ended == 1);
+  unsigned was = seen.conn;
+  st = ask(local, "bytes=30000-", ans, sizeof ans);
+  b = strstr(ans, "\r\n\r\n");
+  verdict("the next part comes from where the link led, without asking it again",
+          st == 206 && b && !strcmp(b + 4, FILM + 30000) && linkAsked == 1 && filmAsked == 2);
+  verdict("the tap knows its place, and that it is another request",
+          !seen.wrong && seen.conn != was && seen.from == 30000 && seen.at == (long long)sizeof FILM - 1);
+  gen = 2; /* that address is gone */
+  st = ask(local, "bytes=100-199", ans, sizeof ans);
+  b = strstr(ans, "\r\n\r\n");
+  verdict("an address that has gone: the link is asked again, and the player sees nothing of it",
+          st == 206 && b && !strncmp(b + 4, FILM + 100, 100) && linkAsked == 2 && !seen.wrong);
+  st = ask(local, "bytes=5-9", ans, sizeof ans);
+  verdict("and the new one is kept", st == 206 && linkAsked == 2);
+  gen = 3;
+  notice = 1; /* it answers with another file */
+  st = ask(local, "bytes=0-", ans, sizeof ans);
+  b = strstr(ans, "\r\n\r\n");
+  verdict("an address with another file is not believed", st == 206 && b && !strcmp(b + 4, FILM) && linkAsked == 3);
+  hproxy_tap(NULL, NULL, NULL);
+  int pieces = seen.pieces;
+  ask(local, "bytes=0-99", ans, sizeof ans);
+  verdict("a tap that is taken off sees no more", seen.pieces == pieces && !seen.wrong);
+}
+
 int main(void) {
   printf("HLS through the header proxy\n");
   int sp, s = listen_any(&sp);
@@ -169,6 +248,7 @@ int main(void) {
               strcasestr(ans, "content-range:"));
   verdict("a part of a playlist is passed on as it is",
           ask(local, "bytes=0-9", ans, sizeof ans) == 206 && strstr(ans, "\r\n\r\n#EXTM3U\n#E") && !strstr(ans, "/u/"));
+  film_tests(sp);
   printf(fails ? "%d FAILED\n" : "all passed\n", fails);
   return fails ? 1 : 0;
 }

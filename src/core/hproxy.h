@@ -7,6 +7,12 @@
 #include <stddef.h>
 /* the local address for url with reqHdrs / respHdrs ("Name: value" lines); 0 when the proxy cannot start (then url) */
 int hproxy_url(const char *url, const char *reqHdrs, const char *respHdrs, char *out, size_t cap);
+/* What goes through for the stream at this local address is shown to fn too, on its way: the piece at place `at` of the
+   file (conn: a number for each request, whose pieces follow one another; p NULL: that request is over). On the
+   request's own thread. One stream at a time; fn NULL ends it, and once this has returned fn is not running */
+typedef void (*HproxyTap)(void *ud, unsigned conn, long long at, const unsigned char *p, size_t n);
+void hproxy_tap(const char *localUrl, HproxyTap fn, void *ud);
+
 /* "http://127.0.0.1:<port>", the proxy started (Usenet streams are served under its /n/: core/usenet.c); 0 when it
    cannot start. Any thread */
 int hproxy_base(char *out, size_t cap);

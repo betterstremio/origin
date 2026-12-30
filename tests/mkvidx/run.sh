@@ -2,17 +2,19 @@
 # #81: mkvsubs' first-SeekHead classification (mkv_index_kind), over a stubbed ranged reader
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+SUBS="" # what the reader needs beside itself
+for f in picsub pgs; do SUBS="$SUBS $ROOT/src/core/$f.c"; done
 OUT="${OUT:-$ROOT/build}"
 mkdir -p "$OUT"
 "${CC:-cc}" -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Wno-missing-field-initializers ${SB_ASAN:+-g -fsanitize=address,undefined} -I"$ROOT/src" $(sdl2-config --cflags) ${EXTRA_CFLAGS:-} \
-  "$ROOT/tests/mkvidx/window_test.c" -lz -lm -lpthread -o "$OUT/window_test"
+  "$ROOT/tests/mkvidx/window_test.c" $SUBS -lz -lm -lpthread -o "$OUT/window_test"
 "$OUT/window_test"
 "${CC:-cc}" -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Wno-missing-field-initializers ${SB_ASAN:+-g -fsanitize=address,undefined} -I"$ROOT/src" $(sdl2-config --cflags) ${EXTRA_CFLAGS:-} \
-  "$ROOT/tests/mkvidx/mkvidx_test.c" "$ROOT/src/core/mkvsubs.c" -lz -lm -lpthread -o "$OUT/mkvidx_test"
+  "$ROOT/tests/mkvidx/mkvidx_test.c" "$ROOT/src/core/mkvsubs.c" $SUBS -lz -lm -lpthread -o "$OUT/mkvidx_test"
 "$OUT/mkvidx_test"
 # #404: the reader's wait after a failed read (a timeout, a busy server) and what ends it
 "${CC:-cc}" -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Wno-missing-field-initializers ${SB_ASAN:+-g -fsanitize=address,undefined} -I"$ROOT/src" $(sdl2-config --cflags) ${EXTRA_CFLAGS:-} \
-  "$ROOT/tests/mkvidx/backoff_test.c" "$ROOT/src/core/mkvsubs.c" -lz -lm -lpthread -o "$OUT/mkv_backoff_test"
+  "$ROOT/tests/mkvidx/backoff_test.c" "$ROOT/src/core/mkvsubs.c" $SUBS -lz -lm -lpthread -o "$OUT/mkv_backoff_test"
 "$OUT/mkv_backoff_test"
 # the strict ranged read (net.c) against a local server that misbehaves on purpose; needs libcurl and python3. Without python3
 # it is skipped out loud; with it, a build that fails stops the script with an error (set -e), never a silent pass
