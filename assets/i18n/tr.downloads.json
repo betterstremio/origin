@@ -34,5 +34,8 @@
   "Wi-Fi only": "Yalnızca Wi-Fi",
   "Wi-Fi and mobile data": "Wi-Fi ve mobil veri",
   "No downloads yet": "Henüz indirme yok",
-  "The downloaded file could not be opened": "İndirilen dosya açılamadı"
+  "The downloaded file could not be opened": "İndirilen dosya açılamadı",
+  "Your addons did not answer": "Eklentilerin yanıt vermedi",
+  "Your downloads ({size}) are kept until then.": "İndirmeleriniz ({size}) o zamana kadar saklanır.",
+  "Log out and delete the downloads": "Çıkış yap ve indirmeleri sil"
 }

@@ -34,5 +34,8 @@
   "Wi-Fi only": "Только Wi-Fi",
   "Wi-Fi and mobile data": "Wi-Fi и мобильные данные",
   "No downloads yet": "Загрузок пока нет",
-  "The downloaded file could not be opened": "Не удалось открыть загруженный файл"
+  "The downloaded file could not be opened": "Не удалось открыть загруженный файл",
+  "Your addons did not answer": "Ваши аддоны не ответили",
+  "Your downloads ({size}) are kept until then.": "Загрузки ({size}) сохранятся до этого момента.",
+  "Log out and delete the downloads": "Выйти и удалить загрузки"
 }

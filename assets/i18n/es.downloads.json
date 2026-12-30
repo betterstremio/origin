@@ -34,5 +34,8 @@
   "Wi-Fi only": "Solo Wi-Fi",
   "Wi-Fi and mobile data": "Wi-Fi y datos móviles",
   "No downloads yet": "Aún no hay descargas",
-  "The downloaded file could not be opened": "No se pudo abrir el archivo descargado"
+  "The downloaded file could not be opened": "No se pudo abrir el archivo descargado",
+  "Your addons did not answer": "Tus complementos no han respondido",
+  "Your downloads ({size}) are kept until then.": "Tus descargas ({size}) se conservan hasta entonces.",
+  "Log out and delete the downloads": "Cerrar sesión y eliminar las descargas"
 }
