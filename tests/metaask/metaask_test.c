@@ -9,9 +9,12 @@
 #include <string.h>
 
 static cJSON *addons;
-static NetCb pendCb;
-static void *pendUd;
-static char pendUrl[256];
+static struct {
+  NetCb cb;
+  void *ud;
+  char url[256];
+} pend[8]; /* the requests that are out, the oldest first */
+static int npend;
 static int fromDisk, written;
 cJSON *store_branch(const char *key, int create) {
   (void)key;
@@ -57,8 +60,9 @@ unsigned iptv_meta_rev(void) {
 const char *T(const char *en) {
   return en;
 }
+static double now;
 double app_now(void) {
-  return 0;
+  return now;
 }
 void audiolang_alias(const char *id, const char *imdb) {
   (void)id;
@@ -88,9 +92,10 @@ void net_json_free(cJSON *j) {
   cJSON_Delete(j);
 }
 unsigned net_get(const char *url, NetCb cb, void *ud) {
-  snprintf(pendUrl, sizeof pendUrl, "%s", url);
-  pendCb = cb;
-  pendUd = ud;
+  assert(npend < 8);
+  snprintf(pend[npend].url, sizeof pend[npend].url, "%s", url);
+  pend[npend].cb = cb;
+  pend[npend++].ud = ud;
   return 1;
 }
 unsigned net_get_bg_max(const char *url, int timeoutMs, size_t maxBody, NetCb cb, void *ud) {
@@ -110,14 +115,22 @@ static void on_got(cJSON *m, void *ud) {
   calls++;
 }
 static void answer(const char *from, const char *body) {
-  assert(strstr(pendUrl, from));
-  NetCb cb = pendCb;
-  pendCb = NULL;
-  pendUrl[0] = 0;
-  cb(200, (const unsigned char *)body, strlen(body), pendUd);
+  int i = 0;
+  while (i < npend && !strstr(pend[i].url, from))
+    i++;
+  assert(i < npend);
+  NetCb cb = pend[i].cb;
+  void *ud = pend[i].ud;
+  npend--;
+  memmove(pend + i, pend + i + 1, (size_t)(npend - i) * sizeof *pend);
+  cb(body ? 200 : 0, (const unsigned char *)(body ? body : ""), body ? strlen(body) : 0, ud);
 }
 #define EMPTY "{\"meta\":{}}"
 #define FILM "{\"meta\":{\"id\":\"tt1\",\"type\":\"movie\",\"name\":\"A film\"}}"
+#define OWN "{\"meta\":{\"id\":\"tt1\",\"type\":\"movie\",\"name\":\"Its own words\"}}"
+static const char *kept(const char *id) {
+  return cJSON_GetStringValue(cJSON_GetObjectItem(sb_meta_cached("movie", id), "name"));
+}
 
 int main(void) {
   addons = cJSON_Parse("[{\"transportUrl\":\"https://one.test/manifest.json\",\"manifest\":{\"id\":\"one\","
@@ -133,14 +146,53 @@ int main(void) {
   sb_meta("movie", "tt2", on_got, NULL);
   answer("one.test", EMPTY);
   answer("cinemeta", EMPTY);
-  assert(calls == 2 && !strcmp(got, "none") && !pendCb && !sb_meta_cached("movie", "tt2"));
+  assert(calls == 2 && !strcmp(got, "none") && !npend && !sb_meta_cached("movie", "tt2"));
   /* an empty answer an older build kept on the disk: not shown, the addons are asked */
   fromDisk = 1;
   sb_meta("movie", "tt3", on_got, NULL);
   answer("disk", EMPTY);
   assert(calls == 2);
   answer("one.test", FILM);
-  assert(calls == 3 && !strcmp(got, "A film"));
+  assert(calls == 3 && !strcmp(got, "A film") && !npend);
+  fromDisk = 0;
+  /* the first addon hangs: after three seconds the next is asked as well, and its details are shown */
+  sb_meta("movie", "tt4", on_got, NULL);
+  now = 2.9;
+  sb_meta_tick();
+  assert(npend == 1);
+  now = 3;
+  sb_meta_tick();
+  sb_meta_tick();
+  assert(npend == 2 && calls == 3);
+  answer("cinemeta", FILM);
+  assert(calls == 4 && !strcmp(got, "A film") && npend == 1);
+  now = 20;
+  sb_meta_tick();
+  answer("one.test", NULL); /* (its time-out changes nothing) */
+  assert(calls == 4 && !npend && sb_meta_cached("movie", "tt4"));
+  /* late, but before the next one: the order holds, and the other's answer is let go */
+  sb_meta("movie", "tt5", on_got, NULL);
+  now = 24;
+  sb_meta_tick();
+  answer("one.test", OWN);
+  assert(calls == 5 && !strcmp(got, "Its own words") && npend == 1);
+  answer("cinemeta", FILM);
+  assert(calls == 5 && !npend && !strcmp(kept("tt5"), "Its own words"));
+  /* later still: nobody is told again, and its details are the ones kept for the next visit */
+  sb_meta("movie", "tt6", on_got, NULL);
+  now = 28;
+  sb_meta_tick();
+  answer("cinemeta", FILM);
+  answer("one.test", OWN);
+  assert(calls == 6 && !strcmp(got, "A film") && !npend && !strcmp(kept("tt6"), "Its own words"));
+  /* late, and then without details: the answer of the next is still waited for; when both have none it is said once */
+  sb_meta("movie", "tt7", on_got, NULL);
+  now = 32;
+  sb_meta_tick();
+  answer("one.test", EMPTY);
+  assert(calls == 6 && npend == 1);
+  answer("cinemeta", EMPTY);
+  assert(calls == 7 && !strcmp(got, "none") && !npend);
   cJSON_Delete(addons);
   puts("title details passed");
   return 0;

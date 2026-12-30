@@ -2655,7 +2655,10 @@ void settings_reload_language(const char *lang) {
   i18n_init(plat_asset_dir(), lang);
   text_set_rtl(i18n_rtl());
   text_gc();
-  board_invalidate();
+  board_invalidate(); /* (the rows' titles are made in the language: every page of rows) */
+  board_kinds_stale();
+  board_catalogue_stale();
+  board_live_changed();
   if (SCR == SCR_SET) {
     int c = S.cat, i = S.idx, z = S.zone;
     enter(NULL);

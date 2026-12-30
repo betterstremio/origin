@@ -25,7 +25,8 @@ typedef struct {
 typedef struct {
   Item *items;
   int n;
-  int total; /* total: the metas in the answer (a page may hold more than kept); -1: the source did not answer */
+  int total; /* total: the metas in the answer (it may hold more than kept: total > n, also from the copy on disk); -1:
+                the source did not answer */
 } ItemList;
 
 /* url: the first page as asked (also the cache's name); path: the address before the extra part, extra: what the
@@ -170,6 +171,7 @@ void sb_meta(const char *type, const char *id, void (*cb)(cJSON *meta, void *ud)
    use it at once, on the main thread, or cJSON_Duplicate it. A kept pointer may only be compared (as detail.c's D.src
    is), never read. */
 cJSON *sb_meta_cached(const char *type, const char *id);
+void sb_meta_tick(void); /* every frame: a title's next addon is asked when the one before it keeps it waiting */
 /* the addons that give details, their order or "addonMeta" changed: what the old ones gave is dropped and asked again
  */
 void sb_meta_addons_changed(void);

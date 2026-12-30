@@ -16,6 +16,7 @@
 #include "core/addons.h"
 #include "core/anime_addon.h"
 #include "core/nuvio.h"
+#include "core/slowaddon.h"
 #include "core/stprof.h"
 #include "core/kidslock.h"
 #include "core/nuvio_home.h"
@@ -1293,7 +1294,11 @@ int sb_source_def(const char *addonId, const char *baseUrl, const char *type, co
     addon_extra_add(ex, sizeof ex, "genre", genre);
   if (cat) {
     const char *nm = js_str(cat, "name", "");
-    snprintf(t2, sizeof t2, "%s · %s", *nm ? nm : title, type_label(js_str(cat, "type", type)));
+    char t3[300];
+    int k = snprintf(t3, sizeof t3, "%s · %s", *nm ? nm : title, type_label(js_str(cat, "type", type)));
+    if (*genre && k > 0 && k < (int)sizeof t3) /* (a tile can have several genres of one catalogue) */
+      snprintf(t3 + k, sizeof t3 - (size_t)k, " · %s", genre);
+    copy_str(t2, sizeof t2, t3);
     title = t2;
   }
   cat_def(d, ad, cat ? js_str(cat, "type", type) : type, cat ? js_str(cat, "id", catalog) : catalog, ex,
@@ -1474,11 +1479,30 @@ static ItemList *list_from_metas(const cJSON *metas, const char *type, int max) 
 }
 typedef struct {
   char url[ADDON_URL_MAX + 256], type[16], key[ADDON_URL_MAX + 270];
-  int n, nocache, noAnime;
+  int n, nocache, noAnime, brief; /* brief: the kept copy holds far fewer than are wanted now */
   void (*cb)(ItemList *, int, void *);
   void *ud;
   char *cachedJson;
 } CatReq;
+/* A catalogue that had titles now answers with none. Many addons do so for a moment when their own source fails, so it
+   is believed the second time, ten minutes later or more; until then the kept copy stays. n: the titles it has now */
+static int cat_emptied(const char *url, int n) {
+  char k[ADDON_URL_MAX + 270], cp[1200];
+  size_t len;
+  snprintf(k, sizeof k, "cae:%s", url);
+  unsigned char *t = cache_read(k, 0, &len);
+  int marked = t && *t == '1';
+  free(t);
+  if (n) {
+    if (marked)
+      cache_write(k, (const unsigned char *)"0", 1);
+    return 0;
+  }
+  if (marked)
+    return !cache_file(k, 600, cp, sizeof cp);
+  cache_write(k, (const unsigned char *)"1", 1);
+  return 0;
+}
 static void exclude_anime(ItemList *l) {
   int n = 0;
   for (int i = 0; i < l->n; i++)
@@ -1492,8 +1516,11 @@ static void cat_answer(const CatReq *r, ItemList *l, int cached) {
       r->cb(NULL, 0, r->ud);
     return;
   }
-  if (r->noAnime)
+  if (r->noAnime) {
+    int n = l->n;
     exclude_anime(l);
+    l->total -= n - l->n; /* (more than n: the answer had titles this list has no room for) */
+  }
   r->cb(l, cached, r->ud);
 }
 static void on_catalog(int st, const unsigned char *b, size_t len, void *ud) {
@@ -1532,6 +1559,8 @@ static void on_catalog(int st, const unsigned char *b, size_t len, void *ud) {
       cJSON_AddStringToObject(o, "logo", it->logo);
       cJSON_AddStringToObject(o, "description", it->description);
       cJSON_AddStringToObject(o, "metaLine", it->metaLine);
+      if (!i && l->total > l->n) /* (how many there were) */
+        cJSON_AddNumberToObject(o, "of", l->total);
       if (it->anime)
         cJSON_AddBoolToObject(o, "anime", 1);
       if (it->video)
@@ -1542,7 +1571,8 @@ static void on_catalog(int st, const unsigned char *b, size_t len, void *ud) {
     cJSON_Delete(slim);
     int same = r->cachedJson && !strcmp(r->cachedJson, txt);
     char cp[1200];
-    int fresh = r->cachedJson && cache_file(r->key, 43200, cp, sizeof cp);
+    int fresh = r->cachedJson && !r->brief && cache_file(r->key, 43200, cp, sizeof cp);
+    cat_emptied(r->url, l->n);
     if (!fresh && !lost)
       cache_write(r->key, (unsigned char *)txt, strlen(txt));
     {
@@ -1568,7 +1598,9 @@ static void on_catalog(int st, const unsigned char *b, size_t len, void *ud) {
               : fresh ? "fresh copy shown"
                       : "new");
     free(txt);
-  } else if (!r->cachedJson) {
+  } else if (!r->cachedJson || (metas && cat_emptied(r->url, 0))) {
+    if (r->cachedJson)
+      cache_write(r->key, (const unsigned char *)"[]", 2);
     ItemList *l = calloc(1, sizeof *l);
     if (l && !(l->items = calloc(1, sizeof(Item)))) {
       free(l);
@@ -1609,6 +1641,10 @@ static void catalog_url(const char *url, const char *type, int n, int noAnime, v
     if (cJSON_IsArray(c) && cJSON_GetArraySize(c)) {
       ItemList *kept = list_from_metas(c, type, n);
       if (kept) {
+        int of = (int)js_num(cJSON_GetArrayItem(c, 0), "of", 0), has = cJSON_GetArraySize(c);
+        if (of > kept->total)
+          kept->total = of;
+        r->brief = of > has && has * 2 < n;
         r->cachedJson = (char *)t;
         cat_answer(r, kept, 1);
       } else /* no memory for the kept copy: the request goes out as if there were none */
@@ -1619,7 +1655,7 @@ static void catalog_url(const char *url, const char *type, int n, int noAnime, v
   }
   /* a copy under 12 h old is the answer (on_catalog would neither show nor keep a newer one); past that, the addon's
      own cacheMaxAge: a copy younger than that is. No request */
-  if (r->cachedJson) {
+  if (r->cachedJson && !r->brief) {
     char hk[ADDON_URL_MAX + 270], cp[1200];
     int fresh = cache_file(r->key, 43200, cp, sizeof cp);
     long age = 0;
@@ -1682,7 +1718,7 @@ static void on_page(int st, const unsigned char *b, size_t len, void *ud) {
   int more = cJSON_IsBool(hm) ? cJSON_IsTrue(hm) : -1;
   if (st == 200 && !j)
     fprintf(stderr, "[addon] a catalog page that is not JSON\n");
-  ItemList *l = st == 200 || st == 404 ? list_from_metas(metas, r->type, 200) : NULL;
+  ItemList *l = st == 200 || st == 404 ? list_from_metas(metas, r->type, 1000) : NULL;
   if (l && r->noAnime)
     exclude_anime(l);
   r->cb(l, more, r->ud);
@@ -2231,7 +2267,8 @@ static long meta_disk_age(long maxAge) { /* the oldest a copy on disk may be; 0:
 }
 #define META_BASES 8
 #define META_PREFETCH_MAX (16u * 1024 * 1024 - 1)
-typedef struct {
+typedef struct MetaReq MetaReq;
+struct MetaReq {
   char type[16], id[64], key[96];
   void (*cb)(cJSON *, void *);
   void *ud;
@@ -2239,7 +2276,18 @@ typedef struct {
   unsigned gen;
   char bases[META_BASES][ADDON_URL_MAX];
   int nb, bi;
-} MetaReq;
+  /* an addon that is late is not waited for (slow_ask_next): several can be out at once */
+  struct {
+    MetaReq *r;
+    int back; /* answered, or failed */
+  } ask[META_BASES]; /* (its address is what the answer comes back with) */
+  double askAt; /* when the last one was asked */
+  int out; /* how many are still to answer: r is freed after the last one */
+  int over; /* the caller has been told */
+  int took; /* whose details are kept: one before it in the order still takes its place when it comes */
+  MetaReq *next; /* the ones sb_meta_tick looks at */
+};
+static MetaReq *metaWaiting;
 static void meta_try(MetaReq *r);
 /* a title's details, and not an addon's way of saying it has none: {"meta":{}} (an empty object, which the addon
    examples answer with) */
@@ -2247,54 +2295,94 @@ static int meta_real(const cJSON *m) {
   return cJSON_IsObject(m) && (js_str(m, "id", "")[0] || js_str(m, "name", "")[0]);
 }
 static void meta_ask(const char *type, const char *id, void (*cb)(cJSON *, void *), void *ud, int prefetch);
+static void meta_free(MetaReq *r) { /* when nothing of it is out any more */
+  if (r->out)
+    return;
+  for (MetaReq **p = &metaWaiting; *p; p = &(*p)->next)
+    if (*p == r) {
+      *p = r->next;
+      break;
+    }
+  free(r);
+}
 static void meta_done(MetaReq *r, cJSON *m) {
+  r->over = 1;
   if (r->prefetch || !r->fresh)
     r->cb(m, r->ud);
-  free(r);
+  meta_free(r);
 }
 static int meta_moved(MetaReq *r) { /* the addons changed since it was asked: asked of the new ones (1: r is gone) */
   if (r->gen == metaGen)
     return 0;
-  if (r->prefetch || !r->fresh)
+  if (!r->over && (r->prefetch || !r->fresh))
     meta_ask(r->type, r->id, r->cb, r->ud, r->prefetch);
-  free(r);
+  r->over = 1;
+  meta_free(r);
   return 1;
 }
 static void on_meta(int st, const unsigned char *b, size_t n, void *ud) {
-  MetaReq *r = ud;
+  MetaReq *r = *(MetaReq **)ud;
+  int i = (int)((char *)ud - (char *)r->ask) / (int)sizeof r->ask[0];
+  r->out--;
+  r->ask[i].back = 1;
   if (meta_moved(r))
     return;
   cJSON *j = st == 200 ? net_json(b) : NULL;
   cJSON *m = j ? cJSON_DetachItemFromObjectCaseSensitive(j, "meta") : NULL;
   net_json_free(j);
-  if (!meta_real(m)) {
+  if (!meta_real(m) || (r->over && i > r->took)) {
     cJSON_Delete(m);
-    meta_try(r);
+    if (r->over)
+      meta_free(r);
+    else
+      meta_try(r);
     return;
   }
+  /* (an addon before the one whose details were taken, late: they are kept for the next visit, as when a copy on disk
+     was shown; the page keeps what it has) */
   char ck[128];
   snprintf(ck, sizeof ck, "meta:%s", r->key);
   cache_write(ck, b, n); /* the answer as it came ({"meta":...}): printing a series' tree again took a frame */
   meta_put(r->key, m, 0);
-  meta_done(r, m);
+  r->took = i;
+  if (r->over)
+    meta_free(r);
+  else
+    meta_done(r, m);
 }
+/* the next addon asked when it is its turn; none left and none out: nobody has it */
 static void meta_try(MetaReq *r) {
-  if (r->bi >= r->nb) {
-    meta_done(r, r->prefetch ? sb_meta_cached(r->type, r->id) : NULL);
+  int last = r->bi - 1;
+  if (slow_ask_next(r->bi, r->nb, last >= 0 && !r->ask[last].back, r->fresh ? 0 : app_now() - r->askAt)) {
+    char url[ADDON_URL_MAX + 512];
+    int i = r->bi++;
+    r->ask[i].r = r;
+    r->askAt = app_now();
+    r->out++;
+    addon_url(url, sizeof url, r->bases[i], "meta", r->type, r->id, NULL);
+    if (r->prefetch)
+      net_get_bg_max(url, 10000, META_PREFETCH_MAX, on_meta, &r->ask[i]);
+    else
+      net_get(url, on_meta, &r->ask[i]);
     return;
   }
-  char url[ADDON_URL_MAX + 512];
-  addon_url(url, sizeof url, r->bases[r->bi++], "meta", r->type, r->id, NULL);
-  if (r->prefetch)
-    net_get_bg_max(url, 10000, META_PREFETCH_MAX, on_meta, r);
-  else
-    net_get(url, on_meta, r);
+  if (!r->out)
+    meta_done(r, r->prefetch ? sb_meta_cached(r->type, r->id) : NULL);
+}
+void sb_meta_tick(void) {
+  for (MetaReq *r = metaWaiting, *next; r; r = next) {
+    next = r->next;
+    if (!r->over && !r->fresh && r->out && r->bi < r->nb && r->gen == metaGen)
+      meta_try(r);
+  }
 }
 static void meta_go(MetaReq *r) {
   if (!r->nb) {
     meta_done(r, r->prefetch ? sb_meta_cached(r->type, r->id) : NULL);
     return;
   }
+  r->next = metaWaiting;
+  metaWaiting = r;
   meta_try(r);
 }
 static void on_meta_disk(int st, const unsigned char *b, size_t n, void *ud) {
@@ -2350,7 +2438,7 @@ static void iptv_prime(const char *type, const char *id) {
   snprintf(k, sizeof k, "%s_%s", type, id);
   meta_put(k, m, 0);
 }
-/* the addons that describe this id (above), each asked in turn until one answers */
+/* the addons that describe this id (above), each asked in turn until one answers; one that is late is not waited for */
 static void meta_ask(const char *type, const char *id, void (*cb)(cJSON *, void *), void *ud, int prefetch) {
   if (iptv_is_id(id)) {
     iptv_prime(type, id);
