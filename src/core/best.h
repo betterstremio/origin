@@ -244,6 +244,9 @@ void best_choose_cancel(unsigned tok);
    (filename and size, when the addon gives them: the same file may come back under a new address) */
 void best_skip(const Stream *s);
 int best_skipped(const Stream *s); /* best_skip() was told of it within that half hour */
+/* a stream that broke while it played: its link may have run out (a long pause), so only the address is left out the
+   first time, and a fresh link to the same file may be chosen; broken again, as best_skip */
+void best_skip_link(const Stream *s);
 
 void best_tick(void); /* once a frame: hands back worker results, runs the waits */
 #endif
