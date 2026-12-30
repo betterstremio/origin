@@ -164,18 +164,29 @@ static const char *size_named(const char *s) {
 const char *best_res_of(const char *label) {
   char s[2048];
   lower(label, s, sizeof s);
-  if (strstr(s, "2160p") || has_word(s, "4k") || has_word(s, "uhd"))
+  /* the number first: in "1080p UHD BluRay" and "4K Remastered 1080p" the words tell of the disc or the scan */
+  static const char *const N[][2] = { { "2160p", "4K" },    { "1440p", "1440p" }, { "1080p", "1080p" },
+                                      { "1080i", "1080p" }, { "720p", "720p" },   { "576p", "SD" },
+                                      { "576i", "SD" },     { "540p", "SD" },     { "480p", "SD" },
+                                      { "480i", "SD" },     { "360p", "SD" },     { "240p", "SD" } };
+  char u[2048];
+  snprintf(u, sizeof u, "%s", s);
+  blank(u, "._-");
+  if (has_word(u, "upscaled 4k") || has_word(u, "4k upscaled") || has_word(u, "4k ai upscaled"))
+    return "4K"; /* (the number beside it is its source's) */
+  for (size_t i = 0; i < sizeof N / sizeof *N; i++)
+    if (strstr(s, N[i][0]))
+      return N[i][1];
+  const char *size = size_named(s);
+  if (*size)
+    return size;
+  if (has_word(s, "4k") || has_word(s, "uhd"))
     return "4K";
-  if (strstr(s, "1440p") || has_word(s, "2k"))
+  if (has_word(s, "2k") || has_word(s, "qhd"))
     return "1440p";
-  if (strstr(s, "1080p") || has_word(s, "fhd"))
+  if (has_word(s, "fhd") || has_word(s, "fullhd") || has_word(s, "full hd"))
     return "1080p";
-  if (strstr(s, "720p"))
-    return "720p";
-  if (strstr(s, "576p") || strstr(s, "480p") || strstr(s, "360p") || strstr(s, "240p") || has_word(s, "144p") ||
-      has_word(s, "sd"))
-    return "SD";
-  return size_named(s);
+  return has_word(s, "144p") || has_word(s, "sd") ? "SD" : "";
 }
 /* Dolby Vision as best_hdr_of and the scoring both read it; s is lower case, "._" already blanked. dvp5, dvp7 and dvp8
    are the profile tags ("HDR.DVP8" is a hybrid), whole words as "dv" is: "dvp" inside another word never counts */
@@ -241,6 +252,14 @@ static int codec_ch(const char *s, const char *w, int bounds) {
   }
   return 0;
 }
+static int size_unit(const char *p) {
+  static const char *const U[] = { "gb", "gib", "mb", "mib", "tb", "go", "mo" };
+  p += *p == ' ';
+  for (size_t i = 0; i < sizeof U / sizeof *U; i++)
+    if (!strncmp(p, U[i], strlen(U[i])) && !wch((unsigned char)p[strlen(U[i])]))
+      return 1;
+  return 0;
+}
 void best_audio_of(const char *label, char *out, size_t cap) {
   char s[2048];
   lower(label, s, sizeof s);
@@ -273,12 +292,13 @@ void best_audio_of(const char *label, char *out, size_t cap) {
   int atmos = strstr(s, "atmos") != NULL;
   char a[24];
   snprintf(a, sizeof a, "%s%s%s", au, *au && atmos ? " " : "", atmos ? "Atmos" : "");
-  /* channels: the first "5 1" not glued to another number */
+  /* channels: the first "5 1" not glued to another number, and no size ("2 1 GB") */
   char ch[8] = "";
   if (*a)
     for (const char *p = s; *p; p++)
       if (p[0] >= '1' && p[0] <= '9' && (p == s || (!is_dig((unsigned char)p[-1]) && p[-1] != '.')) &&
-          (p[1] == ' ' || p[1] == '.') && (p[2] == '0' || p[2] == '1') && !is_dig((unsigned char)p[3])) {
+          (p[1] == ' ' || p[1] == '.') && (p[2] == '0' || p[2] == '1') && !is_dig((unsigned char)p[3]) &&
+          !size_unit(p + 3)) {
         snprintf(ch, sizeof ch, "%c.%c", p[0], p[2]);
         break;
       }
@@ -2472,12 +2492,26 @@ void best_skip(const Stream *s) {
   if (f)
     skip_add(f);
 }
-static int was_skipped(const Stream *s) {
-  unsigned long long h = url_hash(s->url), f = file_key(s);
+static int skipped_lately(unsigned long long h) {
   for (int i = 0; i < nSkipped && i < SKIPPED_MAX; i++)
-    if ((skipped[i] == h || (f && skipped[i] == f)) && app_now() - skippedAt[i] < SKIPPED_SEC)
+    if (skipped[i] == h && app_now() - skippedAt[i] < SKIPPED_SEC)
       return 1;
   return 0;
+}
+void best_skip_link(const Stream *s) {
+  if (!s || !s->url[0])
+    return;
+  unsigned long long f = file_key(s), once = f ^ 0x5bd1e9955bd1e995ull; /* (its first break, kept beside the rest) */
+  if (!f || skipped_lately(once)) {
+    best_skip(s);
+    return;
+  }
+  skip_add(url_hash(s->url));
+  skip_add(once);
+}
+static int was_skipped(const Stream *s) {
+  unsigned long long f = file_key(s);
+  return skipped_lately(url_hash(s->url)) || (f && skipped_lately(f));
 }
 int best_skipped(const Stream *s) {
   return was_skipped(s);
