@@ -16,7 +16,8 @@
 /* ---- tuning (the same numbers as the web app's reader) ---- */
 #define HEAD_BYTES (64 * 1024) /* first read: SeekHead, Info and Tracks live here */
 #define CUES_FIRST (256 * 1024) /* first read of the Cues; a 2 h film's index is ~100-400 KB */
-#define CUES_MAX (8 * 1024 * 1024)
+#define CUES_MAX (32 * 1024 * 1024) /* (an episode with 42 tracks, songs of 100000 pieces in some: 19 MB) */
+#define GROUP_MAX 1000 /* points one read brings */
 #define TRACKS_MAX (4 * 1024 * 1024) /* the track list (with its ASS style headers): a bigger one is not believed */
 #define BLOCK_BYTES 512 /* a BlockGroup header + one line of dialogue */
 #define MERGE_BYTES (256 * 1024) /* blocks this close in one Cluster share one Range */
@@ -275,6 +276,7 @@ typedef struct {
   AssHdr *hdr;
   int state;
   int total, done;
+  int *at; /* its points, in the order of the film (indices into s->all) */
   int scan;
   char **raw;
   unsigned *rser, nser;
@@ -307,6 +309,7 @@ struct MkvSession {
   TState ts[64];
   int nts;
   Point *all;
+  int *byTrack; /* every TState's at, one after the other */
   unsigned char *status, *tries;
   int nall; /* tries: reads of that point that came back without its line */
   /* Only the reader thread touches this window. Never shared across sessions or used for index validation. */
@@ -1083,6 +1086,10 @@ static int load_cues(MkvSession *s) {
   q.c.n = n;
   q.c.info = i;
   q.want = want;
+  q.cap = (int)(sz / 24) + 1024; /* (mkvmerge writes about 27 bytes a point; it grows when that is not enough) */
+  q.pts = malloc((size_t)q.cap * sizeof *q.pts);
+  if (!q.pts)
+    q.cap = 0;
   each(b, n, d, d + (long)sz, each_cues, &q);
   free(b);
   if (q.oom) {
@@ -1781,13 +1788,59 @@ static void prune(MkvSession *s) {
     s->nscanned = w;
   }
 }
-/* the next pending point: the window around the playhead, for the chosen track and then for every other text track;
- * then (not on P2P streams) the rest of the chosen one, ahead first */
+/* the chosen track is a text track that the file's index does not name (under mu) */
+static int text_scans(MkvSession *s) {
+  const TState *t = s->sel >= 0 ? ts_of(s, s->sel) : NULL;
+  return t && t->scan;
+}
+/* the first of a track's points at or after lo */
+static int point_from(const MkvSession *s, const TState *t, double lo) {
+  int a = 0, z = t->total;
+  while (a < z) {
+    int m = (a + z) >> 1;
+    if (s->all[t->at[m]].t < lo)
+      a = m + 1;
+    else
+      z = m;
+  }
+  return a;
+}
+/* the next pending point. A track was chosen: only its own, what is about to show first, then around the playhead and
+ * (not on P2P streams) the rest, ahead first. None was: around the playhead for every text track, as a subtitle
+ * from elsewhere is lined up with them */
 static int pick(MkvSession *s, int *urgent) {
   double now = now_pos(s), lo = now - BEHIND_S, hi = now + (s->p2p ? P2P_AHEAD_S : AHEAD_S);
   if (s->p2p && s->buffered >= 0)
     hi = now + fmin(P2P_AHEAD_S, s->buffered + P2P_MIN_AHEAD_S); /* a piece not downloaded yet blocks the read (and
                                                                     pulls the engine away from the playhead) */
+  *urgent = 0;
+  if (s->sel >= 0) {
+    const TState *t = ts_of(s, s->sel);
+    if (!t)
+      return -1;
+    *urgent = 1;
+    int a = point_from(s, t, lo), i = point_from(s, t, now - 1), near = i;
+    for (; i < t->total && s->all[t->at[i]].t <= fmin(now + 10, hi); i++) /* what is about to show */
+      if (!s->status[t->at[i]])
+        return t->at[i];
+    for (int k = near - 1; k >= a; k--) /* what began before and may show still */
+      if (!s->status[t->at[k]])
+        return t->at[k];
+    for (; i < t->total && s->all[t->at[i]].t <= hi; i++)
+      if (!s->status[t->at[i]])
+        return t->at[i];
+    *urgent = 0;
+    if (s->p2p || t->total > FULL_TRACK_MAX)
+      return -1;
+    for (; i < t->total; i++)
+      if (!s->status[t->at[i]])
+        return t->at[i];
+    for (i = a - 1; i >= 0; i--)
+      if (!s->status[t->at[i]])
+        return t->at[i];
+    return -1;
+  }
+  *urgent = 1;
   int a = 0, z = s->nall;
   while (a < z) {
     int m = (a + z) >> 1;
@@ -1796,42 +1849,31 @@ static int pick(MkvSession *s, int *urgent) {
     else
       z = m;
   }
-  int i;
-  *urgent = 1;
-  /* (a film can have dozens of text tracks, one a song of thousands of pieces: read in the order of the film, those kept
-     the lines that show waiting for seconds after a skip) */
-  for (i = a; s->sel >= 0 && i < s->nall && s->all[i].t <= hi; i++)
-    if (!s->status[i] && s->all[i].num == s->sel)
-      return i;
-  for (i = a; i < s->nall && s->all[i].t <= hi; i++)
+  for (int i = a; i < s->nall && s->all[i].t <= hi; i++)
     if (!s->status[i])
       return i;
   *urgent = 0;
-  if (s->p2p || s->sel < 0)
-    return -1;
-  TState *sel = ts_of(s, s->sel);
-  if (!sel || sel->total > FULL_TRACK_MAX)
-    return -1;
-  for (; i < s->nall; i++)
-    if (!s->status[i] && s->all[i].num == s->sel)
-      return i;
-  for (i = a - 1; i >= 0; i--)
-    if (!s->status[i] && s->all[i].num == s->sel)
-      return i;
   return -1;
 }
-/* points sharing the Range of point i: the same Cluster, any track (its own first, only so many fit), within
- * MERGE_BYTES */
+/* points sharing the Range of point i: the same Cluster, within MERGE_BYTES; of the chosen track alone when there is
+ * one. What lies ahead first, as only so many fit */
 static int group(MkvSession *s, int i, int *g) {
   int n = 0;
   g[n++] = i;
   Point *p0 = &s->all[i];
-  for (int k = 0; k < 4; k++)
-    for (int own = k < 2, dir = k & 1 ? 1 : -1, j = i + dir; j >= 0 && j < s->nall && n < 96; j += dir) {
+  const TState *t = p0->num == s->sel ? ts_of(s, p0->num) : NULL;
+  int k0 = i, end = s->nall;
+  if (t)
+    for (k0 = point_from(s, t, p0->t), end = t->total; k0 < end - 1 && t->at[k0] != i;)
+      k0++;
+  for (int dir = 1; dir >= -1; dir -= 2)
+    for (int k = k0 + dir, far = 0; k >= 0 && k < end && n < GROUP_MAX && far < 500; k += dir) {
+      int j = t ? t->at[k] : k;
       Point *p = &s->all[j];
       if (fabs(p->t - p0->t) > 30)
         break;
-      if (s->status[j] || p->cl != p0->cl || (p->num == p0->num) != own)
+      far = p->cl == p0->cl ? 0 : far + 1; /* (a Cluster's points lie together) */
+      if (s->status[j] || p->cl != p0->cl)
         continue;
       if (p0->rel < 0 || p->rel < 0) {
         if (p0->rel < 0 && p->rel < 0)
@@ -1976,7 +2018,7 @@ static int fetch_group(MkvSession *s, int *g, int ng) {
     int i;
     long long abs;
     long total;
-  } pend[96];
+  } pend[GROUP_MAX];
   int np = 0;
   lock(s);
   for (int k = 0; k < ng; k++) {
@@ -2621,6 +2663,7 @@ static void session_free(MkvSession *s) {
   free(s->info.pts);
   free(s->info.cls);
   free(s->all);
+  free(s->byTrack);
   free(s->status);
   free(s->tries);
   free(s->scanned);
@@ -2710,40 +2753,49 @@ static void *session_main(void *arg) {
     goto out;
   }
   lock(s);
-  s->nall = 0;
-  s->all = malloc((s->info.npts + 1) * sizeof *s->all);
-  s->status = calloc(s->info.npts + 1, 1);
-  s->tries = calloc(s->info.npts + 1, 1);
-  if (!s->all || !s->status || !s->tries) {
+  int cnt[256] = { 0 }, nall = 0;
+  TState *of[256] = { NULL };
+  for (int k = 0; k < s->nts; k++)
+    if (s->ts[k].tr->num < 256)
+      of[s->ts[k].tr->num] = &s->ts[k];
+  for (int j = 0; j < s->info.npts; j++) /* (in the order of the film already) */
+    if (of[s->info.pts[j].num]) {
+      s->info.pts[nall] = s->info.pts[j];
+      cnt[s->info.pts[nall++].num]++;
+    }
+  s->nall = nall;
+  s->all = realloc(s->info.pts, (nall + 1) * sizeof *s->all);
+  if (s->all)
+    s->info.pts = NULL;
+  s->info.npts = 0; /* each line knows its point now */
+  s->byTrack = malloc((nall + 1) * sizeof *s->byTrack);
+  s->status = calloc(nall + 1, 1);
+  s->tries = calloc(nall + 1, 1);
+  if (!s->all || !s->byTrack || !s->status || !s->tries) {
+    s->nall = 0;
     unlock(s);
     fallback(s, "nomem"); /* (an index too big for the memory left: freed with the session) */
     goto out;
   }
-  for (int k = 0; k < s->nts; k++) {
+  for (int k = 0, at = 0; k < s->nts; k++) {
     TState *t = &s->ts[k];
-    int cnt = 0;
-    for (int j = 0; j < s->info.npts; j++)
-      if (s->info.pts[j].num == t->tr->num) {
-        s->all[s->nall++] = s->info.pts[j];
-        cnt++;
-      }
     t->state = 1;
-    if (!cnt) {
+    t->at = s->byTrack + at;
+    t->total = t->tr->num < 256 ? cnt[t->tr->num] : 0;
+    at += t->total;
+    if (!t->total) {
       t->scan = 1;
       s->hasScan = 1;
-    } else
-      t->total = cnt;
+    }
   }
-  qsort(s->all, s->nall, sizeof *s->all, cmp_pt);
-  free(s->info.pts);
-  s->info.pts = NULL;
-  s->info.npts = 0; /* each line knows its point now */
+  for (int j = nall - 1; j >= 0; j--)
+    of[s->all[j].num]->at[--cnt[s->all[j].num]] = j;
   s->state = MKV_HARVESTING;
   s->prunedAt = mono();
   unlock(s);
   fprintf(stderr, "[mkv] %d text track(s), %d index points%s\n", s->nts, s->nall,
           s->hasScan ? ", scanning near the playhead for the rest" : "");
-  int g[96];
+  int g[GROUP_MAX];
   while (!s->dead) {
     lock(s);
     if (mono() - s->prunedAt > PRUNE_EVERY)
@@ -2759,7 +2811,7 @@ static void *session_main(void *arg) {
     unlock(s);
     if (i < 0) {
       lock(s);
-      int idle = !s->hasScan || s->scanEnd;
+      int idle = !(s->sel < 0 ? s->hasScan : text_scans(s)) || s->scanEnd;
       unlock(s);
       if (idle) {
         wait_for(s, 1.0);
@@ -3095,13 +3147,14 @@ void mkv_style(MkvSession *s, int n,
       if (t->rawOn)
         free(t->raw[a]);
     }
-    for (int i = 0; i < s->nall && s->status; i++)
-      if (s->all[i].num == t->tr->num && s->status[i] >= 2) {
+    for (int k = 0; k < t->total && s->state == MKV_HARVESTING; k++) {
+      int i = t->at[k];
+      if (s->status[i] >= 2) {
         s->status[i] = 0;
-        if (s->tries)
-          s->tries[i] = 0;
+        s->tries[i] = 0;
         t->done--;
       } /* (signs with no text were read as empty) */
+    }
     t->n = 0;
     if (t->state == 2)
       t->state = 1;
@@ -3198,20 +3251,9 @@ int mkv_track_status(MkvSession *s, int n) {
     if (!r && t->scan)
       r = s->scanEnd || (s->cur.on && s->cur.ts > hi);
     else if (!r) {
-      int a = 0, z = s->nall;
-      while (a < z) {
-        int m = (a + z) >> 1;
-        if (s->all[m].t < lo)
-          a = m + 1;
-        else
-          z = m;
-      }
       r = 1;
-      for (int i = a; i < s->nall && s->all[i].t <= hi; i++)
-        if (s->all[i].num == t->tr->num && s->status[i] != 2) {
-          r = 0;
-          break;
-        }
+      for (int i = point_from(s, t, lo); i < t->total && s->all[t->at[i]].t <= hi && r; i++)
+        r = s->status[t->at[i]] == 2;
     } /* a point read without its line is not covered: the TV keeps drawing there */
   }
   unlock(s);
