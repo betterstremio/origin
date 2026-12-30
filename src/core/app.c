@@ -638,20 +638,29 @@ static void toast_draw(void) {
   if (toastKey[0])
     keyW = keyG ? 38 + 14 - 6 : 24 + text_width(toastKey, 21, 600, 0) + 14 - 6;
   float w = 56 + kindW + keyW + tw, h = 72, x = SB_W / 2 - w / 2, y = SB_H - 64 - h + 36 * (1 - a);
-  if (form_touch() &&
-      !player_open()) { /* a phone: a smaller pill above the tab bar, up to three lines on a narrow screen */
-    float full = SB_W - 32, tw14 = text_width(toastMsg, 14, 600, 0), lh = text_line_height(14);
+  if (form_touch()) { /* a phone: a smaller pill above the tab bar, up to three lines on a narrow screen. Over a film,
+                         whose canvas has units of its own, as large, and at the top: under the title's line, clear of
+                         the controls, the skip button and the subtitles */
+    float dp = player_open() && gfx_scale() > 0 ? form_density() / gfx_scale() : 1, st = 0, sb, sl, sr;
+    if (player_open())
+      form_safe(&st, &sb, &sl, &sr);
+    float W = SB_W / dp, full = W - 32, tw14 = text_width(toastMsg, 14, 600, 0), lh = text_line_height(14);
     int lines = tw14 + 36 > full ? text_wrap_count(toastMsg, full - 36, 3, 14, 600, 0) : 1;
-    float pw = lines > 1 ? full : tw14 + 36, ph = 44 + (lines - 1) * lh;
-    float px = SB_W / 2 - pw / 2, py = phone_bottom() - 16 - ph + 16 * (1 - a);
+    float pw = lines > 1 ? full : tw14 + 36, ph = 44 + (lines - 1) * lh, px = W / 2 - pw / 2,
+          py = player_open() ? fmaxf(st / dp + 60, player_pills_foot() / dp + 8) - 16 * (1 - a)
+                             : phone_bottom() - 16 - ph + 16 * (1 - a);
+    gfx_scale_push(dp, dp, 0, 0);
+    text_detail(dp);
     gfx_opacity_push(a);
     gfx_shadow(px, py + 8, pw, ph, 22, 24, BLACK_A(110));
     gfx_rrect(px, py, pw, ph, 22, RGB(42, 42, 44));
     if (lines > 1)
-      text_draw_wrapped(toastMsg, SB_W / 2, py + 22 - lh / 2, full - 36, 3, 14, 600, WHITE_A(240), 0, ALIGN_CENTER, lh);
+      text_draw_wrapped(toastMsg, W / 2, py + 22 - lh / 2, full - 36, 3, 14, 600, WHITE_A(240), 0, ALIGN_CENTER, lh);
     else
-      text_draw(toastMsg, SB_W / 2, py + 22 - lh / 2, 14, 600, WHITE_A(240), 0, pw - 28, ALIGN_CENTER);
+      text_draw(toastMsg, W / 2, py + 22 - lh / 2, 14, 600, WHITE_A(240), 0, pw - 28, ALIGN_CENTER);
     gfx_opacity_pop();
+    text_detail(1);
+    gfx_scale_pop();
     return;
   }
   gfx_opacity_push(a);

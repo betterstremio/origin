@@ -692,6 +692,12 @@ void text_frame_begin(void) {
   text_take();
 }
 
+/* what is drawn from here on is enlarged k times (gfx_scale_push): its letters are made at that size, so they stay
+   sharp. 1 again afterwards */
+void text_detail(float k) {
+  sscale = gfx_scale() * k;
+}
+
 /* Inter's metrics scaled: ascent .969, descent .242 of the em (so the line box is ~1.21 em);
    Arabic lines use the same box so mixed layouts don't jump. Line height in the CSS was set per
    element; the box here is just where the texture starts and ends. */
