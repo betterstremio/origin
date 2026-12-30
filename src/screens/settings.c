@@ -122,7 +122,7 @@ static const Opt OO[] = { { "true", "On" }, { "false", "Off" } };
 static int motion_reduced(void) { /* Appearance > Reduce motion (unset: the system's own setting) */
   return app_motion_reduced();
 }
-static const Opt SHOWO[] = { { "all", "All" }, { "mine", "My languages" } };
+static const Opt SHOWO[] = { { "all", "All languages" }, { "mine", "My languages" } };
 static const Opt ONLYO[] = { { "all", "Off" } }; /* Sources in these languages only: off, or the languages ticked */
 /* a desktop (#44): how far the player reads ahead, and the interface's size */
 static const Opt BUFA[] = { { "0", "Standard" }, { "300", "Up to 5 minutes" }, { "600", "Up to 10 minutes" } };
@@ -2640,6 +2640,18 @@ static void tabs_changed(const char *k) {
     board_anime_off();
 }
 /* A language choice and a late Auto locale both refresh text and rebuild the current Settings page. */
+/* The app's language was changed by hand. The sound and the subtitles keep theirs: the first start took them from the
+   device, so an English TV set to Spanish goes on in English. Told when both are still in one language that is not the
+   app's */
+static void media_langs_note(void) {
+  const char *audio = store_get("defaultAudioTrack", ""), *subs = store_get("subsLang", ""), *name;
+  char ui[8];
+  subs_lang_canon(i18n_lang(), ui, sizeof ui);
+  if (!*audio || !subs_lang_match(audio, subs) || subs_lang_match(audio, ui) || !(name = subs_lang_name(audio)))
+    return;
+  toast(T1("Sound and subtitles are still in {lang}: Settings \xe2\x80\xba Preferences", "lang", i18n_lang_said(name)),
+        7000, NULL);
+}
 void settings_reload_language(const char *lang) {
   i18n_init(plat_asset_dir(), lang);
   text_set_rtl(i18n_rtl());
@@ -2861,6 +2873,7 @@ static void set_val(Setting *o, const char *v, int dir) {
     if (strcmp(v, store_get("uiLang", "auto"))) {
       store_set("uiLang", v);
       settings_reload_language(v);
+      media_langs_note();
     }
     return;
   } /* the same place, in the new language */
