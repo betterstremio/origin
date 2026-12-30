@@ -234,12 +234,11 @@ unsigned best_choose_ex(const char *type, const char *vid, int durMin, BestStatu
                         int (*prefer)(const Stream *s), int playAnyLanguage);
 void best_choose_cancel(unsigned tok);
 /* a stream that failed to play: left out of the next choices for half an hour, by its address and by its file
-   (filename and size, when the addon gives them: the same file may come back under a new address) */
-void best_skip(const Stream *s);
+   (filename and size, when the addon gives them: the same file may come back under a new address). vid: the video it
+   was for; one whose addon does not name the file is then known again by its words too. NULL: its link may only have
+   run out */
+void best_skip(const Stream *s, const char *vid);
 int best_skipped(const Stream *s); /* best_skip() was told of it within that half hour */
-/* after best_skip: the video it was for, so that the stream is known again under a new link from an addon that does not
-   say which file it is */
-void best_skip_words(const char *vid, const Stream *s);
 
 void best_tick(void); /* once a frame: hands back worker results, runs the waits */
 #endif

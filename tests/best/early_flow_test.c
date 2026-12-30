@@ -373,6 +373,7 @@ static void sealed_by(unsigned long long key, int answer, Stream *out) {
     g.items[i].addonKey = key;
     snprintf(g.items[i].name, sizeof g.items[i].name, "Addon");
     snprintf(g.items[i].title, sizeof g.items[i].title, i == 1 ? "720p" : "1080p");
+    g.items[i].nth = i == 2; /* (stremio.c counts them) */
   }
   memcpy(out, g.items, 3 * sizeof *out);
   on_part(&g, 0, (void *)(uintptr_t)1);
@@ -385,25 +386,39 @@ static void links_test(void) {
   nSkipped = nPassed = 0;
   start("100");
   sealed(1, a);
-  best_skip(&a[0]);
-  best_skip_words(F.vid, &a[0]);
+  best_skip(&a[0], F.vid);
   start("100");
   sealed(2, a);
   assert(was_skipped(&a[0]) && !was_skipped(&a[1]) && !was_skipped(&a[2])); /* one for one */
-  best_skip(&a[2]);
-  best_skip_words(F.vid, &a[2]);
+  best_skip(&a[2], F.vid);
   start("100");
-  sealed(2, a); /* the same links: nothing moves */
+  sealed(2, a); /* the same links */
   assert(was_skipped(&a[0]) && !was_skipped(&a[1]) && was_skipped(&a[2]));
   start("100");
   sealed(3, a);
   assert(was_skipped(&a[0]) && !was_skipped(&a[1]) && was_skipped(&a[2]));
+  /* the second of the two failed, picked by hand: it is that one, and not the first, that is out; and the link that
+     failed stays known, for the remembered stream that still has it */
+  nSkipped = 0;
+  Stream old = a[2];
+  best_skip(&a[2], F.vid);
+  start("100");
+  sealed(9, a);
+  assert(!was_skipped(&a[0]) && !was_skipped(&a[1]) && was_skipped(&a[2]) && best_skipped(&old));
+  old.nth = 0; /* (one kept by an older version) */
+  assert(best_skipped(&old));
+  /* it played, then broke: its link alone is out */
+  nSkipped = 0;
+  best_skip(&a[0], NULL);
+  assert(was_skipped(&a[0]));
+  start("100");
+  sealed(10, a);
+  assert(!was_skipped(&a[0]));
   /* the same addon installed a second time, with the same words: its streams were not tried */
   nSkipped = 0;
   start("100");
   sealed(6, a);
-  best_skip(&a[0]);
-  best_skip_words(F.vid, &a[0]);
+  best_skip(&a[0], F.vid);
   start("100");
   sealed_by(8, 7, a);
   assert(!was_skipped(&a[0]) && !was_skipped(&a[1]) && !was_skipped(&a[2]));
@@ -448,6 +463,7 @@ static void next_until_none(int failing, int first) {
       snprintf(g.items[i].url, sizeof g.items[i].url, "https://sealed.test/%d/%d", turn, i);
       snprintf(g.items[i].title, sizeof g.items[i].title, "%s", words[i]);
       g.items[i].addonKey = 7;
+      g.items[i].nth = i == 3 ? 2 : i == 1;
     }
     on_part(&g, 0, (void *)(uintptr_t)1);
     on_done(1, (void *)(uintptr_t)1);
@@ -455,10 +471,9 @@ static void next_until_none(int failing, int first) {
     int which = atoi(strrchr(tried.url, '/') + 1);
     assert(!(seen & 1 << which)); /* never one that was there before */
     seen |= 1 << which;
-    if (turn == failing) {
-      best_skip(&tried);
-      best_skip_words(F.vid, &tried);
-    } else
+    if (turn == failing)
+      best_skip(&tried, F.vid);
+    else
       best_pass(F.vid, &tried);
   }
   assert(seen == 31); /* and none was left out */
@@ -686,17 +701,18 @@ int main(void) {
     snprintf(c.url, sizeof c.url, "https://aio.test/sealed/CCC/movie.mkv");
     snprintf(d.url, sizeof d.url, "https://plain.test/x.mkv"); /* no filename or size: by its address only */
     assert(!was_skipped(&a) && !was_skipped(&b));
-    best_skip(&a);
+    best_skip(&a, F.vid);
     assert(was_skipped(&a) && was_skipped(&b) && !was_skipped(&c) && !was_skipped(&d));
-    best_skip(&d);
+    best_skip(&d, F.vid);
     Stream e = { 0 };
-    snprintf(e.url, sizeof e.url, "https://plain.test/y.mkv");
+    snprintf(e.url, sizeof e.url, "https://plain.test/y.mkv"); /* (and in the same words: none) */
+    e.nth = 1;
     assert(was_skipped(&d) && !was_skipped(&e));
     assert(!first_usable_and_fresh(&b) && first_usable_and_fresh(&c));
     double failedAt = now; /* half an hour later both are streams like any other: the connection may have been down */
     now = failedAt + 1700;
     assert(was_skipped(&b) && was_skipped(&d));
-    best_skip(&d); /* (failed again: counted from now) */
+    best_skip(&d, F.vid); /* (failed again: counted from now) */
     now = failedAt + 1900;
     assert(!was_skipped(&a) && !was_skipped(&b) && first_usable_and_fresh(&b) && was_skipped(&d));
     now = failedAt;

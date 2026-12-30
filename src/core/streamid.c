@@ -43,10 +43,11 @@ int sb_stream_same(const Stream *a, const Stream *b) {
 int sb_stream_refresh(Stream *old, const Stream *fresh) {
   if (!sb_stream_same(old, fresh))
     return 0;
-  int changed = old->cache != fresh->cache || old->debridVerified != fresh->debridVerified ||
+  int changed = old->cache != fresh->cache || old->debridVerified != fresh->debridVerified || old->nth != fresh->nth ||
                 strcmp(old->title, fresh->title) || strcmp(old->name, fresh->name);
   old->cache = fresh->cache;
   old->debridVerified = fresh->debridVerified;
+  old->nth = fresh->nth;
   memcpy(old->title, fresh->title, sizeof old->title);
   memcpy(old->name, fresh->name, sizeof old->name);
   return changed;
@@ -56,6 +57,13 @@ int sb_stream_refresh_first(Stream *old, const Stream *items, int n) {
     if (sb_stream_same(old, &items[i]))
       return sb_stream_refresh(old, &items[i]);
   return 0;
+}
+int sb_stream_nth(const Stream *before, int n, const Stream *s) {
+  int k = 0;
+  if (!s->filename[0] || !(s->size > 0))
+    for (int i = 0; i < n; i++)
+      k += !strcmp(before[i].title, s->title) && !strcmp(before[i].name, s->name);
+  return k;
 }
 int sb_magnet_hash(const char *x, char out[41]) {
   size_t n = 0;
