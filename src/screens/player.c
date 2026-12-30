@@ -8664,9 +8664,8 @@ static int low_instead(const Stream *s, const BestRate *r) {
   }
   if (!mine) { /* nothing has failed yet: the choice itself left it out */
     static Stream o;
-    const char *pri[] = { l.pri };
-    if (!best_over(P.vid, &o) || (s && !best_audio_hidden(s, pri, 1)))
-      return 0; /* (what plays may well be in the wanted language: its name tells of no other) */
+    if (!best_over(P.vid, &o) || (s && low_same(s, &l, best_lang_tier(&o, &l))))
+      return 0;
     LOW.has = 1;
     LOW.tried = LOW.nextH = 0;
     LOW.nextBw = 0;
