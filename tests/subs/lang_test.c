@@ -66,6 +66,22 @@ int main(void) {
     { "", "ES 5.1", "" },
     { "", "es", "spa" },
     { "", "pt-BR", "pob" },
+    /* as the makers of the files write them */
+    { "und", "Castellano AC3 5.1", "spa" },
+    { "und", "Español", "spa" },
+    { "und", "ESPAÑOL (Latinoamérica)", "spa" },
+    { "", "Latino 5.1", "spa" },
+    { "", "Audio Castellano", "spa" },
+    { "", "AC3 5.1 Inglés", "eng" },
+    { "", "Subtítulos en español", "spa" },
+    { "", "ESP", "spa" },
+    { "", "Français (VFF)", "fre" },
+    { "", "Französisch", "fre" },
+    { "", "Русский", "rus" },
+    { "", "Català", "cat" },
+    { "eng", "Castellano", "eng" },
+    { "", "Especial", "" },
+    { "", "Casting", "" },
     { "", "", "" },
   };
   for (size_t i = 0; i < sizeof titled / sizeof *titled; i++)
@@ -74,6 +90,7 @@ int main(void) {
       return 1;
     }
   assert(!*subs_track_lang(NULL, NULL));
+  assert(subs_lang_match("Español", "spa") && subs_lang_match("spa", "castellano"));
   assert(!subs_lang_match("pt-BR","por"));
   assert(!subs_lang_match("pt-PT","pob"));
   assert(subs_lang_match("pt-PT",subs_lang_fallback("pob")));

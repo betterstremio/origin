@@ -19,9 +19,7 @@ static inline const VidTrack *find_embedded_sub(const VidTrack *tracks, int n, c
   const VidTrack *best = NULL;
   for (int i = 0; i < n; i++) {
     const VidTrack *track = &tracks[i];
-    const char *lang = track->lang;
-    if (!*lang || (!strncasecmp(lang, "und", 3) && (!lang[3] || lang[3] == '-' || lang[3] == '_')))
-      lang = track->name;
+    const char *lang = subs_track_lang(track->lang, track->name); /* (a file may only name its tracks) */
     if (subs_lang_match(lang, want) && (!best || (best->forced && !track->forced)))
       best = track;
   }
@@ -41,9 +39,7 @@ static inline const VidTrack *find_forced_sub(const VidTrack *tracks, int n, con
     return NULL;
   const char *fallback = subs_lang_fallback(audio);
   for (int i = 0; i < n; i++) {
-    const char *lang = tracks[i].lang;
-    if (!*lang || (!strncasecmp(lang, "und", 3) && (!lang[3] || lang[3] == '-' || lang[3] == '_')))
-      lang = tracks[i].name;
+    const char *lang = subs_track_lang(tracks[i].lang, tracks[i].name);
     if (tracks[i].forced && (subs_lang_match(lang, audio) || (fallback && subs_lang_match(lang, fallback))))
       return &tracks[i];
   }

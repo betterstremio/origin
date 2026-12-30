@@ -114,6 +114,43 @@ static const char *REGIONS[][2] = {
   { "Portuguese (BR)", "pob" }, { "Português (Brasil)", "pob" }, { "Brazilian", "pob" },
   { "Brazilian Portuguese", "pob" }, { "Português", "por" }, { NULL, NULL }
 };
+/* the languages as the people who make the files write them: a track named "Castellano", "Inglés" or "Französisch". In
+   small letters and without accents */
+static const char *const OWN[][2] = {
+  { "espanol", "spa" },    { "castellano", "spa" },  { "latino", "spa" },     { "espagnol", "spa" },
+  { "spanisch", "spa" },   { "spagnolo", "spa" },    { "espanhol", "spa" },   { "ingles", "eng" },
+  { "anglais", "eng" },    { "englisch", "eng" },    { "inglese", "eng" },    { "engels", "eng" },
+  { "angielski", "eng" },  { "ingilizce", "eng" },   { "francais", "fre" },   { "frances", "fre" },
+  { "francese", "fre" },   { "franzosisch", "fre" }, { "deutsch", "ger" },    { "aleman", "ger" },
+  { "allemand", "ger" },   { "tedesco", "ger" },     { "alemao", "ger" },     { "italiano", "ita" },
+  { "italien", "ita" },    { "italienisch", "ita" }, { "portugues", "por" },  { "portugais", "por" },
+  { "portoghese", "por" }, { "japones", "jpn" },     { "japonais", "jpn" },   { "japanisch", "jpn" },
+  { "giapponese", "jpn" }, { "coreano", "kor" },     { "nederlands", "dut" }, { "polski", "pol" },
+  { "turkce", "tur" },     { "svenska", "swe" },     { "catala", "cat" },     { "catalan", "cat" },
+  { "valenciano", "cat" }, { "gallego", "glg" },     { "galego", "glg" },     { "euskera", "baq" },
+  { "euskara", "baq" },    { "русский", "rus" },     { "Русский", "rus" },    { "английский", "eng" },
+  { "Английский", "eng" }, { "українська", "ukr" },  { "Українська", "ukr" }
+};
+static const char *own_name(const char *s, size_t n) {
+  static const char AS[] = "aaaaaaaceeeeiiiidnooooo ouuuuy  "; /* U+00C0 to U+00DF, and U+00E0 to U+00FF */
+  char w[32];
+  size_t o = 0;
+  for (size_t i = 0; i < n; i++) {
+    unsigned char c = (unsigned char)s[i], d = i + 1 < n ? (unsigned char)s[i + 1] : 0;
+    if (o + 1 >= sizeof w)
+      return NULL;
+    if (c == 0xc3 && d >= 0x80 && d < 0xc0 && AS[d & 31] != ' ') {
+      w[o++] = AS[d & 31];
+      i++;
+    } else
+      w[o++] = (char)(c < 0x80 ? tolower(c) : c);
+  }
+  w[o] = 0;
+  for (size_t i = 0; i < sizeof OWN / sizeof *OWN; i++)
+    if (!strcmp(w, OWN[i][0]))
+      return OWN[i][1];
+  return NULL;
+}
 static const char *canonical(const char *code, char key[4]) {
   if (!code || !*code)
     return "";
@@ -142,7 +179,8 @@ static const char *canonical(const char *code, char key[4]) {
       const Language *language = standard_language(LANGS[i][0]);
       return language ? language->code : LANGS[i][0];
     }
-  return code;
+  const char *own = own_name(code, strlen(code));
+  return own ? own : code;
 }
 const char *subs_lang_canon(const char *code, char *out, size_t cap) {
   char key[4];
@@ -166,8 +204,8 @@ int subs_lang_match(const char *a, const char *b) {
   return !strcmp(canonical(a,x),canonical(b,y));
 }
 /* the language of a track: its own code, or, when it has none, the one its name says ("English", "ENG", "Japanese
-   5.1"), by the whole name or its first word; "" when neither tells. A short word counts only as a common code: DTS and
-   Dub are languages too */
+   5.1", "Castellano"), by the whole name or its first word, then by a language's name anywhere in it ("AC3 5.1
+   Castellano"); "" when none tells. A short word counts only as a common code: DTS and Dub are languages too */
 const char *subs_track_lang(const char *lang, const char *name) {
   if (lang && *lang && (strncasecmp(lang, "und", 3) || (lang[3] && lang[3] != '-' && lang[3] != '_')))
     return lang;
@@ -184,6 +222,17 @@ const char *subs_track_lang(const char *lang, const char *name) {
       memmove(said, c, 4);
       return said;
     }
+    if (!strcasecmp(word, "esp") || !strcasecmp(word, "cast"))
+      return "spa";
+    if (!strcasecmp(word, "ing"))
+      return "eng";
+  }
+  for (const char *p = name ? name : ""; *p;) {
+    size_t n = strcspn(p, " ([])-,./|_+:");
+    const char *own = own_name(p, n);
+    if (own)
+      return own;
+    p += n + (p[n] != 0);
   }
   return "";
 }
