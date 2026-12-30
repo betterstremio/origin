@@ -547,14 +547,20 @@ typedef uint64_t LangMask;
 #define LBIT(i) (UINT64_C(1) << (i))
 /* "tamil subs", "subs tamil", "hindi esub": the word names the subtitles, not the sound */
 static int subs_word(const char *p, size_t n) {
-  static const char *const W[] = { "sub",       "subs",     "subbed",    "subtitle",    "subtitles",  "esub",
-                                   "esubs",     "sdh",      "napisy",    "titulky",     "tit",        "leg",
-                                   "legenda",   "legendas", "legendado", "subtitulado", "subtitulos", "multisub",
-                                   "multisubs", "vose",     "vos",       NULL };
+  static const char *const W[] = { "sub",          "subs",       "subbed",   "subtitle",    "subtitles",
+                                   "esub",         "esubs",      "sdh",      "napisy",      "titulky",
+                                   "tit",          "leg",        "legenda",  "legendas",    "legendado",
+                                   "subtitulado",  "subtitulos", "multisub", "subtitulada", "subtitulados",
+                                   "subtituladas", "multisubs",  "vose",     "vos",         NULL };
   for (int k = 0; W[k]; k++)
     if (strlen(W[k]) == n && !strncmp(p, W[k], n))
       return 1;
   return 0;
+}
+/* the word after a language makes it the subtitles'; "VOSE" does not: "Castellano VOSE" is the dub, and the original
+   with subtitles beside it */
+static int subs_next(const char *p, size_t n) {
+  return subs_word(p, n) && strncmp(p, "vos", 3);
 }
 static int audio_word(const char *l, const char *w) {
   size_t n = strlen(w);
@@ -568,10 +574,12 @@ static int audio_word(const char *l, const char *w) {
     size_t m = 0;
     while (wch((unsigned char)q[m]))
       m++;
-    if (m && subs_word(q, m))
+    if (m && subs_next(q, m))
       continue; /* the next word says subtitles */
+    if (!strcmp(w, "lektor") || !strcmp(w, "dabing") || !strcmp(w, "dublaj") || !strcmp(w, "truefrench"))
+      return 1; /* (says a dub by itself: "Napisy Lektor PL" has both) */
     const char *e = p;
-    while (e > l && e[-1] == ' ')
+    while (e > l && strchr(" :", e[-1]))
       e--;
     const char *b = e;
     while (b > l && wch((unsigned char)b[-1]))
@@ -987,18 +995,29 @@ static int lang_word(const char *p, size_t n) {
         return i;
   return -1;
 }
+static int iso2_index(const char *p) { /* of two letters in either case, else -1 */
+  for (int i = 0; i < (int)(sizeof ISO2 / sizeof ISO2[0]); i++)
+    if (toupper((unsigned char)p[0]) == ISO2[i][1][0] && toupper((unsigned char)p[1]) == ISO2[i][1][1])
+      return i;
+  return -1;
+}
 /* the languages right before a name's year or episode are the release's ("13.Assassins.German.DL.2010"): where they
    begin */
 static int release_word(const char *p, size_t n) { /* may stand between a dub's language and the year */
-  static const char *const W[] = { "ac3",    "ac3d",   "eac3",       "eac3d",  "dts",      "dtsd",    "dtshd",
-                                   "aac",    "ld",     "md",         "dl",     "ml",       "hd",      "hq",
-                                   "org",    "line",   "dub",        "dubbed", "dvdrip",   "bdrip",   "brrip",
-                                   "webrip", "hdtv",   "bluray",     "dvd",    "uncut",    "unrated", "extended",
-                                   "remux",  "proper", "remastered", "repack", "internal", "full",    "complete" };
+  static const char *const W[] = {
+    "ac3",        "ac3d",   "eac3",     "eac3d",   "dts",      "dtsd",  "dtshd",   "aac",      "ld",      "md",
+    "dl",         "ml",     "hd",       "hq",      "org",      "line",  "dub",     "dubbed",   "dvdrip",  "bdrip",
+    "brrip",      "webrip", "hdtv",     "bluray",  "dvd",      "uncut", "unrated", "extended", "remux",   "proper",
+    "remastered", "repack", "internal", "full",    "complete", "hdrip", "hdlight", "microhd",  "hdtvrip", "tvrip",
+    "satrip",     "web",    "webdl",    "hdtvmux", "webmux",   "dlmux", "bdmux",   "dvdmux",   "bdremux", "cam",
+    "xvid",       "divx",   "x264",     "x265",    "h264",     "h265",  "hevc"
+  };
   for (size_t i = 0; i < sizeof W / sizeof *W; i++)
     if (strlen(W[i]) == n && !strncasecmp(p, W[i], n))
       return 1;
-  return 0;
+  if (n == 2 && isupper((unsigned char)p[0]) && isupper((unsigned char)p[1]))
+    return iso2_index(p) >= 0 || !strncmp(p, "CZ", 2); /* "Lektor.PL.2019" */
+  return n > 1 && n < 4 && (*p | 32) == 't' && strspn(p + 1, "0123456789") >= n - 1; /* "T1", a season */
 }
 static size_t langs_before(const char *s, size_t end) {
   size_t at = end; /* what is read so far; end: the last language found */
@@ -1028,7 +1047,15 @@ static size_t langs_before(const char *s, size_t end) {
   }
 }
 /* "The.Italian.Job.2003": a language's name in a title says nothing of the sound, and is blanked out. One right before
-   the year, in brackets, or before "dub" or "audio" stays */
+   the year, in brackets, before "dub" or "audio", or that opens the name ("Castellano - La Casa") stays; so does a word
+   that only names a dub */
+static int dub_word(const char *p, size_t n) {
+  static const char *const W[] = { "castellano", "lektor", "dabing", "dublaj", "dublado", "truefrench" };
+  for (size_t i = 0; i < sizeof W / sizeof *W; i++)
+    if (strlen(W[i]) == n && !strncasecmp(p, W[i], n))
+      return 1;
+  return 0;
+}
 static void title_blank(char *s) {
   size_t end = langs_before(s, title_end(s)), from = 0;
   int words = 0;
@@ -1042,18 +1069,13 @@ static void title_blank(char *s) {
   for (size_t i = from, n; i < end && words > 1; i += n ? n : 1) {
     for (n = 0; alnum_at(s, s + i + n);)
       n++;
-    if (!n || i + n > end || lang_word(s + i, n) < 0 || (i && strchr("[(", s[i - 1])))
+    if (!n || i + n > end || lang_word(s + i, n) < 0 || (i && strchr("[(", s[i - 1])) || dub_word(s + i, n) ||
+        (i == from && !strncmp(s + i + n, " - ", 3)))
       continue;
     const char *q = s + i + n + strspn(s + i + n, "._- ");
     if (strncasecmp(q, "dub", 3) && strncasecmp(q, "aud", 3))
       memset(s + i, ' ', n);
   }
-}
-static int iso2_index(const char *p) { /* of two letters in either case, else -1 */
-  for (int i = 0; i < (int)(sizeof ISO2 / sizeof ISO2[0]); i++)
-    if (toupper((unsigned char)p[0]) == ISO2[i][1][0] && toupper((unsigned char)p[1]) == ISO2[i][1][1])
-      return i;
-  return -1;
 }
 /* the other codes in one run with the tag from p to q: "CZ/SK/EN", "[EN][LAT]", "en-US, pt-BR". Left out, the file
    would count as in the tag's language alone. from: where the title ends */
@@ -1095,26 +1117,33 @@ static LangMask run_codes(const char *s, const char *from, const char *p, const 
   }
   return m;
 }
+static const char *const DUBS[][2] = { { "cast", "spa" }, { "cas", "spa" }, { "lat", "spa" }, { "esp", "spa" },
+                                       { "spa", "spa" },  { "es", "spa" },  { "ing", "eng" }, { "eng", "eng" },
+                                       { "en", "eng" },   { "fra", "fre" }, { "ita", "ita" }, { "ale", "ger" },
+                                       { "jap", "jpn" },  { "por", "por" }, { "cat", "cat" }, { "gal", "glg" },
+                                       { "eus", "baq" } };
+static int dub_short(const char *p, size_t n) { /* its place in DUBS, else -1 */
+  for (size_t k = 0; k < sizeof DUBS / sizeof *DUBS; k++)
+    if (strlen(DUBS[k][0]) == n && !strncasecmp(p, DUBS[k][0], n))
+      return (int)k;
+  return -1;
+}
 /* two dubs of a release joined in one word, as Spanish sites name them: "Cast-Ing", "Lat/Eng", "Esp-Ing-Cat", "ES-EN";
    and one alone in brackets: "[Cast]", "(ES)". p: a word's start, after the title. *n: how much of the text it is */
 static LangMask dubs_joined(const char *s, const char *p, size_t *n) {
-  static const char *const W[][2] = { { "cast", "spa" }, { "cas", "spa" }, { "lat", "spa" }, { "esp", "spa" },
-                                      { "spa", "spa" },  { "es", "spa" },  { "ing", "eng" }, { "eng", "eng" },
-                                      { "en", "eng" },   { "fra", "fre" }, { "ita", "ita" }, { "ale", "ger" },
-                                      { "jap", "jpn" },  { "por", "por" }, { "cat", "cat" }, { "gal", "glg" },
-                                      { "eus", "baq" } };
   LangMask m = 0;
-  int words = 0;
+  int words = 0, two = 0, first = 0;
   const char *q = p;
   for (;;) {
-    size_t len = 0, k = 0;
+    size_t len = 0;
     while (alnum_at(s, q + len))
       len++;
-    while (k < sizeof W / sizeof *W && (strlen(W[k][0]) != len || strncasecmp(q, W[k][0], len)))
-      k++;
-    if (k == sizeof W / sizeof *W || (len == 2 && (q[0] > 'Z' || q[1] > 'Z')))
+    int k = dub_short(q, len);
+    if (k < 0 || (len == 2 && (q[0] > 'Z' || q[1] > 'Z')))
       break;
-    m |= LBIT(lang_index(W[k][1]));
+    two |= words && k != first; /* ("Lat-Cas" is two dubs too) */
+    first = words ? first : k;
+    m |= LBIT(lang_index(DUBS[k][1]));
     words++;
     *n = (size_t)(q + len - p);
     if (!q[len] || !strchr("-/+", q[len]) || !alnum_at(s, q + len + 1))
@@ -1122,11 +1151,12 @@ static LangMask dubs_joined(const char *s, const char *p, size_t *n) {
     q += len + 1;
   }
   int spa = (m & LBIT(lang_index("spa"))) != 0, box = p > s && strchr("[(", p[-1]) && p[*n] && strchr("])", p[*n]);
-  return spa && (words > 1 ? (m & (m - 1)) != 0 && !alnum_at(s, p + *n) : words && box) ? m : 0;
+  return spa && (words > 1 ? two && !alnum_at(s, p + *n) : words && box) ? m : 0;
 }
 /* the short tags of a release that are ordinary words elsewhere: "LAT", "CAST", "PL", "CZ", only in capitals and after
-   the title; and codes with their country ("pt-BR", "es-419") */
-static LangMask tags_named(const char *s) {
+   the title; and codes with their country ("pt-BR", "es-419"). The second of two joined subtitles ("Subs Esp-Ing") is
+   blanked out: read alone it would be the sound */
+static LangMask tags_named(char *s) {
   static const char *const T4[][2] = { { "LAT", "spa" }, { "CAST", "spa" }, { "PL", "pol" }, { "CZ", "cze" } },
                            *const R[][2] = {
                              { "pt-br", "por" }, { "es-es", "spa" }, { "es-419", "spa" }, { "es-mx", "spa" }
@@ -1134,7 +1164,7 @@ static LangMask tags_named(const char *s) {
   size_t end = title_end(s), from = end ? end : res_at(s); /* (no year and no episode: after the resolution) */
   LangMask m = 0;
   int subs = 0; /* in the list after a word that says subtitles ("Subs en-US, pt-BR") */
-  for (const char *p = s; *p; p++) {
+  for (char *p = s; *p; p++) {
     if (p > s && alnum_at(s, p - 1))
       continue;
     size_t len = 0;
@@ -1147,7 +1177,9 @@ static LangMask tags_named(const char *s) {
     for (int k = 0; subs && k < NLANG && !name; k++)
       name = !strcmp(low, LANG[k].w[0]);
     if (len)
-      subs = subs_word(low, len) || (subs && (len < 3 || name || !strcmp(low, "419")));
+      subs = subs_word(low, len) || (subs && (len < 3 || name || dub_short(low, len) >= 0 || !strcmp(low, "419")));
+    if (subs && p > s && strchr("-/+", p[-1]) && dub_short(p, len) >= 0)
+      memset(p, ' ', len);
     if (p == s || subs)
       continue;
     const char *code = NULL;
@@ -1182,7 +1214,7 @@ static LangMask tags_named(const char *s) {
     }
     if (!strcmp(code, "spa") && n == 4 && (!strcmp(w[1], "full") || !strcmp(w[1], "original")))
       continue; /* the actors */
-    if (!subs_word(w[0], strlen(w[0])) && !subs_word(w[1], strlen(w[1])))
+    if (!subs_next(w[0], strlen(w[0])) && !subs_word(w[1], strlen(w[1])))
       m |= LBIT(lang_index(code)) | run_codes(s, s + end, p, p + n) |
            (!strcmp(w[0], "en") || !strcmp(w[1], "en") ? LBIT(lang_index("eng")) : 0);
   }
@@ -1254,6 +1286,9 @@ static LangMask langs_named(const Stream *s, const char *raw, const char *l, Lan
           }
         sub |= line_langs(st);
         line[k2] = 0;
+        char bare[sizeof line];
+        no_accents(line, bare, sizeof bare);
+        memcpy(line, bare, strlen(bare) + 1);
         tags |= tags_named(line);
         title_blank(line);
       }

@@ -165,6 +165,29 @@ static void names_tests(void) {
   tier("Movie 2024 " F_GB F_RU, &pt, 2);
   tier("Movie 2024 " F_US F_ES, &sv, 2);
   tier("Movie 2024 " F_US F_ES, &es, 0);
+  /* a dub named before the year or the episode, with the release's own words after it */
+  const BestLangs po = { "pol", "", "" }, cz = { "cze", "", "" };
+  tier("Film.Lektor.PL.2019.1080p.WEB-DL.x264", &po, 0);
+  tier("Serial.Lektor.PL.S01E01.1080p.WEB-DL", &po, 0);
+  tier("Film Napisy Lektor PL 2019", &po, 0);
+  tier("Vetrelec Dabing CZ 2017 1080p", &cz, 0);
+  tier("Joker.TRUEFRENCH.BDRip.XviD.2019", &fr, 0);
+  tier("Joker FRENCH HDRiP 2019", &fr, 0);
+  tier("Pelicula Castellano HDRip 2019", &es, 0);
+  tier("La Casa Latino T1 S01E01 1080p", &es, 0);
+  tier("Castellano - La Casa (2019) 1080p", &es, 0);
+  tier("Latino - La Casa S01E01", &es, 0);
+  tier("Film Italiano HDTVMux S01E01", &it, 0);
+  tier("Un Espa\xc3\xb1ol en Par\xc3\xads 2019 1080p", &es, 2); /* a title, with its accent */
+  tier("El Franc\xc3\xa9s que vino 2015 1080p", &fr, 2);
+  /* "VOSE" beside a dub: both are there; joined names after "Subs" are the subtitles' */
+  tier("Film 2024 1080p Castellano VOSE", &es, 0);
+  tier("Film 2024 1080p [Castellano][VOSE]", &es, 0);
+  tier("Film 2024 1080p VOSE [ESP]", &es, 2);
+  tier("Film 2024 1080p VO Subs Esp-Ing", &es, 2);
+  tier("Film 2024 1080p Subs: Esp-Ing", &es, 2);
+  tier("Film 2024 1080p Sub Eng-Esp", &es, 2);
+  tier("Film 2024 1080p Lat-Cas", &es, 0);
 }
 int main(void) {
   only_tests();
