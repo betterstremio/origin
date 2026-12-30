@@ -483,6 +483,7 @@ static struct {
   int dismissed[6];
   double waitSince; /* the picture has stood still since then, waiting for the source; 0: it runs */
   double waited, waitTick; /* the seconds it stood still of late: they wear off as it plays (stall_offer_due) */
+  double muteTill; /* the TV can't play the film's sound: another source is offered until then */
   struct {
     int has;
     double s, e;
@@ -2857,6 +2858,8 @@ static void sync_tick(void) {
 
 /* ---- audio ---- */
 #define FILE_AUDIO_ID 1000
+static int next_source_ok(void);
+#define MUTE_OFFER_S 20 /* the "Next source" button beside a film without sound */
 typedef struct {
   MkvAudio file[AUDIO_MAX];
   VidTrack native[AUDIO_MAX];
@@ -2870,6 +2873,7 @@ static void set_audio(int i, int fileOrd) {
   P.autoAudDone = 1;
   P.dts.pickAlt = P.dts.lateList = P.dts.noAlt = 0; /* (a track picked: no other chosen after a fallback) */
   P.dts.warned = 0;
+  P.muteTill = 0;
   video_select_audio(i);
   if (P.dts.nativeOrd) {
     P.dts.nativeOrd = 0;
@@ -3817,7 +3821,10 @@ static void dts_tick(void) {
   if (P.dts.noAlt == 1 && !P.dts.lateList && unsup && video_live() && video_state() == VID_PLAYING) {
     P.dts.noAlt = 2;
     fprintf(stderr, "[dts] no sound this TV plays: the picture plays on\n");
-    toast(T("This TV can’t play this film’s sound. The picture plays on"), 6000, NULL);
+    /* another source may have sound it plays: check_prompt offers it, and the words stay beside the button */
+    P.muteTill = now_() + MUTE_OFFER_S;
+    toast(T("This TV can’t play this film’s sound. The picture plays on"),
+          next_source_ok() ? MUTE_OFFER_S * 1000 : 6000, NULL);
   }
   int hidden = ord >= 0 && j < 0 && (a.nNative || video_live() || unsup);
   int rejected = !P.dts.nativeOrd && unsup && (hidden || (j >= 0 && audio_native_current() == a.native[j].idx));
@@ -4781,7 +4788,7 @@ static int stall_offer_due(void) {
   int need = stall_need();
   if (P.dismissed[5] || !next_source_ok())
     return 0;
-  return (P.waitSince && now_() - P.waitSince >= need) ||
+  return now_() < P.muteTill || (P.waitSince && now_() - P.waitSince >= need) ||
          (P.waited >= need - (P.prompt.k == 5) * (double)STALL_STAY_S / STALL_WEAR_S);
 }
 static void check_prompt(void) {
@@ -4797,8 +4804,11 @@ static void check_prompt(void) {
     }
     paint_prompt();
   } else if (stuck && P.mode != 3) {
-    fprintf(stderr, "[player] nothing for %.0f s, %.0f s of late: another source is offered\n",
-            P.waitSince ? now_() - P.waitSince : 0, P.waited);
+    if (now_() < P.muteTill)
+      fprintf(stderr, "[player] no sound this TV plays: another source is offered\n");
+    else
+      fprintf(stderr, "[player] nothing for %.0f s, %.0f s of late: another source is offered\n",
+              P.waitSince ? now_() - P.waitSince : 0, P.waited);
     memset(&P.prompt, 0, sizeof P.prompt);
     P.prompt.k = 5;
     P.prompt.b[0].id = "nsrc";
