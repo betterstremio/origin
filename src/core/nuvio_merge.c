@@ -358,6 +358,9 @@ static const char *row_str2(const cJSON *r, const char *a, const char *b) {
   return js_str(r, a, js_str(r, b, ""));
 }
 
+/* a channel's id can be a whole address (addons.h). One longer than this is not sent while Nuvio does not have it: rows
+   go as one list, which a server that refuses such a key would refuse whole */
+#define NM_SENT 240
 /* ---- the Library: saved titles --------------------------------------------------------------- */
 static void merge_lib(Cx *c, Map *remote, Map *prevIds, Map *prevLocalIds) {
   const NmIn *in = c->in;
@@ -414,8 +417,10 @@ static void merge_lib(Cx *c, Map *remote, Map *prevIds, Map *prevLocalIds) {
       continue;
     const char *id = js_str(it, "_id", "");
     cJSON_AddItemToArray(o->libLocalIds, cJSON_CreateString(id));
-    cJSON *r = cJSON_CreateObject();
     const cJSON *src = map_get(remote, id);
+    if (!src && strlen(id) > NM_SENT)
+      continue;
+    cJSON *r = cJSON_CreateObject();
     if (!src)
       diff = 1;
     double added = src ? t_of(src, "added_at") : 0;
@@ -751,7 +756,7 @@ static void merge_watched(Cx *c, Map *prevW, Map *prevSent) {
     cJSON_ArrayForEach(k, in->prevW) {
       if (!cJSON_IsString(k) || map_get(&seen, k->valuestring) || map_get(&dels, k->valuestring))
         continue;
-      char id[200];
+      char id[NM_SENT + 24]; /* (with its season and episode) */
       int se = 0, ep = 0;
       snprintf(id, sizeof id, "%s", k->valuestring);
       char *bar = strchr(id, '|');
@@ -785,7 +790,7 @@ static void merge_watched(Cx *c, Map *prevW, Map *prevSent) {
       }
     }
     const char *id = js_str(it, "_id", ""), *ty = js_str(it, "type", "movie");
-    if (strcmp(ty, "series") && js_num(s, "timesWatched", 0) > 0 && !map_get(&seen, id)) {
+    if (strcmp(ty, "series") && js_num(s, "timesWatched", 0) > 0 && strlen(id) <= NM_SENT && !map_get(&seen, id)) {
       double lw = t_of(s, "lastWatched");
       w_row(rows, id, ty, js_str(it, "name", ""), 0, 0, 0, lw ? lw : in->now);
       w_keep(o->wKeys, &seen, id);
