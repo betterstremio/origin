@@ -96,4 +96,26 @@ static inline double pc_target(const PcScenes *sc, double cs, double t) {
       return sc->v[i].s;
   return -1;
 }
+
+/* The card with the next episode, at t in a file of d seconds: 0 it is away, 1 it shows and waits for a choice, 2 it
+   counts down and the next episode starts by itself. due: its usual time has come (creditprompt.h); late: the last
+   seconds of the file, when it comes with nothing marked. The credits a source marks (cs to ce) may have more of the
+   episode after them, and starting the next one there would take that away: with a scene still ahead, or the end of
+   the credits more than PC_REST before the file's, nothing starts by itself; in a scene, and past such credits, the
+   card is away until the last seconds. */
+static inline int pc_card(const PcScenes *sc, int marked, double ce, double d, double t, int due, int late) {
+  int ahead = 0;
+  for (int i = 0; sc && i < sc->n; i++) {
+    if (t >= sc->v[i].s - PC_LEAD && t < sc->v[i].e)
+      return 0;
+    ahead |= sc->v[i].s > t;
+  }
+  if (late && !ahead)
+    return 2;
+  if (!due)
+    return 0;
+  if (marked && d - ce > PC_REST && t >= ce)
+    return ahead; /* (the story goes on; between two scenes the card can offer the choice again) */
+  return pc_more(sc, marked, ce, d, t) ? 1 : 2;
+}
 #endif

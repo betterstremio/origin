@@ -414,9 +414,8 @@ static void list_streams_act(int a, int b) {
 static void mylist_act(int a, int b) {
   (void)a;
   (void)b;
-  int had = lib_has(ID());
-  lib_toggle(&D.it);
-  toast(T(had ? "Removed from your Library" : "Added to your Library"), 1800, NULL);
+  int had = lib_has(ID()), done = lib_toggle(&D.it);
+  toast(T(!done ? "Could not load title" : had ? "Removed from your Library" : "Added to your Library"), 1800, NULL);
 }
 static void trailer_act(int a, int b) {
   (void)a;
