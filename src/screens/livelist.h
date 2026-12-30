@@ -1,7 +1,8 @@
 /* Live TV on a TV or a computer: the focused channel at the top (its logo, what is on now and next), the categories as
-   chips, and under them the channels as square cards: a row for each category, or one category as a grid. The programme
-   guide (a category's channels against the next hours) is the last chip. The rows are the Live TV board's
-   (screens/board.c); phones keep theirs (screens/phone_live.c), on the same programmes. */
+   chips, and under them the channels as square cards: a row for each category, or one category as a grid. With several
+   sources (addons, playlists) a picker before the chips says which are shown; while there are several, each source
+   is a row, with all its channels. The programme guide (a row's channels against the next hours) is the last chip. The
+   rows are the Live TV board's (screens/board.c); phones keep theirs (screens/phone_live.c), on the same programmes. */
 #ifndef SB_LIVELIST_H
 #define SB_LIVELIST_H
 #include "core/livetv.h"
@@ -28,6 +29,8 @@ int live_favourite(const char *id); /* in the Library, or starred in the channel
 void live_favourite_set(const Item *it, int on); /* made one of the Library's, or none of either */
 void live_card_size(float *w, float *h, int *cols);
 void live_card(const Item *it, float x, float y, float w, float h, int on, time_t now);
+/* under "No live channels": why each playlist shows none (centred on x, from y down) */
+void live_why_draw(float x, float y, float w, int px, uint32_t c);
 void live_hhmm(time_t t, char *out, size_t cap);
 void live_bar(float x, float y, float w, float h, float k, uint32_t track, uint32_t fill); /* k: 0..1 */
 typedef struct {

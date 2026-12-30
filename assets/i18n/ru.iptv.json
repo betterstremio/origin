@@ -1,6 +1,8 @@
 {
   "Updating…": "Обновление…",
   "Could not reach it": "Не удалось подключиться",
+  "Its server refused it: the account may have expired": "Сервер отклонил запрос: возможно, срок учётной записи истёк",
+  "{name} is locked. Its PIN is asked in Settings, under Keys.": "Плейлист {name} заблокирован. Его PIN вводится в настройках, в разделе «Ключи».",
   "That link is not a playlist": "Эта ссылка не ведёт на плейлист",
   "Getting its channels…": "Получение каналов…",
   "Channels: {n}": "Каналы: {n}",
@@ -28,7 +30,7 @@
   "The playlist and its saved copy are deleted from this device. Channels in My List stay there, but stop playing.": "Плейлист и его сохранённая копия будут удалены с этого устройства. Каналы в Моём списке останутся там, но воспроизводиться перестанут.",
   "Playlist removed": "Плейлист удалён",
   "Getting the playlists again": "Плейлисты получаются заново",
-  "Which addon's or playlist's channels the Live TV tab shows, with all its categories": "Каналы какого аддона или плейлиста показывает вкладка «Прямой эфир», со всеми категориями",
+  "Tick the addons and playlists whose channels the Live TV tab shows": "Отметьте аддоны и плейлисты, каналы которых показывает вкладка «Прямой эфир»",
   "Live TV playlists": "Плейлисты прямого эфира",
   "Open the page and paste your M3U link, or type your Xtream login": "Откройте страницу и вставьте ссылку M3U или введите данные Xtream",
   "Scan with your phone and paste your M3U link, or type your Xtream login": "Отсканируйте телефоном и вставьте ссылку M3U или введите данные Xtream",

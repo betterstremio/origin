@@ -34,8 +34,34 @@ float live_progress(time_t start, time_t stop, time_t now) {
     return 0;
   return now >= stop ? 1 : (float)((double)(now - start) / (double)(stop - start));
 }
+#define DOT " \xc2\xb7 "
+static size_t copy_cut(char *out, size_t cap, const char *s) { /* never half a letter */
+  size_t n = strlen(s);
+  if (n >= cap)
+    for (n = cap - 1; n && ((unsigned char)s[n] & 0xc0) == 0x80;)
+      n--;
+  memcpy(out, s, n);
+  out[n] = 0;
+  return n;
+}
+void live_title_make(char *out, size_t cap, const char *name, const char *from) {
+  char f[96];
+  size_t n = copy_cut(f, sizeof f < cap / 2 ? sizeof f : cap / 2, from), o = 0;
+  for (char *p; (p = strstr(f, DOT));) { /* (" · " in " - ", a byte shorter) */
+    p[1] = '-';
+    memmove(p + 2, p + 3, strlen(p + 3) + 1);
+    n--;
+  }
+  o = copy_cut(out, n ? cap - n - 4 : cap, name);
+  if (n)
+    snprintf(out + o, cap - o, DOT "%s", f);
+  else if (strstr(out, DOT) && o + 5 <= cap)
+    memcpy(out + o, DOT, 5); /* (it comes from nowhere: said, for a name that has one) */
+}
 void live_title(const char *t, char *name, size_t cap, const char **from) {
-  const char *dot = strstr(t, " \xc2\xb7 ");
+  const char *dot = NULL;
+  for (const char *p = t; (p = strstr(p, DOT)); p += 4)
+    dot = p;
   size_t n = dot ? (size_t)(dot - t) : strlen(t);
   snprintf(name, cap, "%.*s", (int)n, t);
   if (from)

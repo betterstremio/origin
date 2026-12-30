@@ -210,6 +210,17 @@ void itemlist_free(ItemList *l) {
   free(l);
 }
 static const char *LID = "aaaaaaaa";
+static int found(const char *q, int n) { /* a search's channels, in got */
+  char url[300];
+  clear_got();
+  iptv_search_url(q, url, sizeof url);
+  CHECK(iptv_is_search(url) && !iptv_is_def(url));
+  iptv_search(url, n, on_items, NULL);
+  CHECK(gotCalls == 0); /* (on the next frame) */
+  pump();
+  CHECK(gotCalls == 1);
+  return got ? got->n : -1;
+}
 
 int main(void) {
   snprintf(dir, sizeof dir, "/tmp/iptv_lists_test_%d", (int)getpid());
@@ -444,6 +455,90 @@ int main(void) {
     CHECK(!iptv_channel_favorite("tt0111161", 1));
   }
   CHECK(iptv_live_defs(defs, 40, "iptv:aaaaaaaa") == 5);
+
+  /* the tab's categories: the same ones as the rows, each channel made when it is asked for */
+  IptvCat *cats;
+  int nc = iptv_cats("", &cats);
+  n = iptv_live_defs(defs, 40, "");
+  CHECK(nc == 8 && n == 8 && cats[0].fav && !cats[1].fav && !cats[2].fav);
+  for (int i = 0; i < nc && i < n; i++) {
+    CHECK(!strcmp(cats[i].title, defs[i].title) && !cats[i].loading);
+    iptv_catalog(defs[i].url, 0, 100, 0, on_items, NULL);
+    pump();
+    CHECK(got && got->n == iptv_cat_n(&cats[i]));
+    for (int j = 0; got && j < got->n; j++) {
+      Item it;
+      CHECK(iptv_cat_item(&cats[i], j, &it) && !strcmp(it.id, got->items[j].id) &&
+            !strcmp(it.name, got->items[j].name));
+      CHECK(iptv_cat_find(&cats[i], it.id) == j);
+    }
+    clear_got();
+  }
+  Item one, next;
+  CHECK(!iptv_cat_item(&cats[2], -1, &one) && !iptv_cat_item(&cats[2], cats[2].n, &one));
+  CHECK(iptv_cat_find(&cats[2], "tt0111161") == -1 && iptv_cat_find(&cats[2], newId) == -1);
+  IptvCat *own;
+  CHECK(iptv_cats("someaddon", &own) == 0 && !own && iptv_cats("iptv:nope", &own) == 0);
+  int nown = iptv_cats("iptv:aaaaaaaa", &own);
+  CHECK(nown == 5 && own[0].n == 1);
+  iptv_cats_free(own, nown);
+  /* a row for each source: the favourites, then each playlist whole, its categories one after another */
+  nown = iptv_list_cats("", &own);
+  CHECK(nown == 3 && own[0].fav && !own[1].fav && !own[2].fav);
+  for (int i = 1, at = 1; i < nown; i++) {
+    int all = 0, first = at;
+    while (first < nc && (!*cats[first].list || strcmp(cats[first].list, own[i].only)))
+      first++; /* (past the viewer's own categories, which are not a playlist's) */
+    for (at = first; at < nc && !strcmp(cats[at].list, own[i].only); at++) {
+      Item a, b;
+      CHECK(iptv_cat_item(&own[i], all, &a) && iptv_cat_item(&cats[at], 0, &b) && !strcmp(a.id, b.id));
+      CHECK(iptv_cat_find(&own[i], b.id) == all);
+      all += cats[at].n;
+    }
+    CHECK(all > 0 && iptv_cat_n(&own[i]) == all && !iptv_cat_item(&own[i], all, &one));
+  }
+  iptv_cats_free(own, nown);
+  /* some of them: a line each (an addon's name among them is none), and the favourites are only theirs */
+  {
+    char two[80], alone[40];
+    IptvInfo l0, l1;
+    CHECK(iptv_info(0, &l0) && iptv_info(1, &l1));
+    snprintf(two, sizeof two, "other\niptv:%s\niptv:%s", l0.id, l1.id);
+    snprintf(alone, sizeof alone, "other\niptv:%s", l1.id);
+    nown = iptv_list_cats(two, &own);
+    CHECK(nown == 3 && own[0].fav && own[1].n && own[2].n);
+    iptv_cats_free(own, nown);
+    nown = iptv_cats(two, &own);
+    CHECK(nown == nc);
+    iptv_cats_free(own, nown);
+    nown = iptv_list_cats(alone, &own);
+    CHECK(nown >= 1 && !strcmp(own[nown - 1].only, l1.id));
+    for (int i = 0; i < nown; i++)
+      for (int j = 0; j < iptv_cat_n(&own[i]); j++) {
+        Item a;
+        CHECK(iptv_cat_item(&own[i], j, &a) && !strncmp(a.id + 5, l1.id, 8));
+      }
+    iptv_cats_free(own, nown);
+    CHECK(iptv_live_defs(defs, 40, alone) > 0 && !strstr(defs[0].url, "combined") && strstr(defs[0].url, l1.id));
+    CHECK(iptv_live_defs(defs, 40, two) >= iptv_live_defs(defs, 40, alone));
+  }
+  /* Channel + with no list on screen: round its own category */
+  CHECK(iptv_cat_item(&cats[2], 0, &one));
+  for (int i = 1; i <= cats[2].n; i++) {
+    Item want;
+    CHECK(iptv_neighbour(one.id, 1, NULL) && iptv_neighbour(one.id, 1, &next));
+    CHECK(iptv_cat_item(&cats[2], i % cats[2].n, &want) && !strcmp(want.id, next.id));
+    CHECK(iptv_neighbour(next.id, -1, &want) && !strcmp(want.id, one.id));
+    one = next;
+  }
+  CHECK(!iptv_neighbour("tt0111161", 1, NULL) && !iptv_neighbour("iptv:aaaaaaaa:000000000000", 1, NULL));
+  /* a search: every word, any case, the names that begin with it first; a channel's number too */
+  CHECK(found("chan 7", 20) == 6 && !strcmp(got->items[0].name, "Chan 7") && !strcmp(got->items[1].name, "Chan 7"));
+  CHECK(found(" 4 CHAN ", 60) == 1 + 14); /* 4; and 4, 14, 24, 34, 40..49 */
+  CHECK(found("an 1", 5) == 5 && found("chan zz", 20) == 0 && found("", 20) == 0 && found("   ", 20) == 0);
+  CHECK(found("72", 20) == 2 && strstr(got->items[0].id, ":aaaaaaaa:") && strstr(got->items[1].id, newId));
+  unsigned rev = iptv_channels_rev();
+  int held = cats[2].n;
   pref.hidden = 1;
   CHECK(iptv_customize(LID, 0, 0, &pref));
   CHECK(iptv_live_defs(defs, 40, "iptv:aaaaaaaa") == 3);
@@ -451,14 +546,23 @@ int main(void) {
   pump();
   CHECK(got && got->n == 3 && strcmp(got->items[0].id, protectedId));
   clear_got();
+  /* hidden: out of the categories held since before, of a search, and of Channel + */
+  CHECK(iptv_channels_rev() != rev && iptv_cat_n(&cats[0]) == 1 && iptv_cat_n(&cats[2]) == held - 1);
+  CHECK(iptv_cat_find(&cats[0], protectedId) == -1 && iptv_cat_find(&cats[2], protectedId) == -1);
+  CHECK(!iptv_neighbour(protectedId, 1, NULL));
+  CHECK(found("72", 20) == 1);
   pref.hidden = 0;
   CHECK(iptv_customize(LID, 0, 0, &pref));
   IptvChoice category = { .hidden = 1 };
   CHECK(iptv_customize(LID, -1, 0, &category));
-  CHECK(iptv_live_defs(defs, 40, "iptv:aaaaaaaa") == 2);
+  CHECK(iptv_live_defs(defs, 40, "iptv:aaaaaaaa") == 2 && iptv_cat_n(&cats[2]) == 0);
   category.hidden = 0;
   CHECK(iptv_customize(LID, -1, 0, &category));
   CHECK(iptv_live_defs(defs, 40, "") == 8);
+  CHECK(iptv_cat_n(&cats[2]) == held && iptv_cat_find(&cats[2], protectedId) == 0);
+  char why[300];
+  iptv_why_empty("", why, sizeof why);
+  CHECK(!*why);
   CHECK(!iptv_pin(LID, IPTV_PIN_SET, "123"));
   CHECK(iptv_pin(LID, IPTV_PIN_SET, "4862"));
   CHECK(iptv_info(0, &in) && in.locked && in.protectedList);
@@ -470,6 +574,14 @@ int main(void) {
   }
   CHECK(!iptv_order_count(LID, -1) && !iptv_customize(LID, 0, 0, &pref));
   CHECK(!iptv_live_defs(defs, 40, "iptv:aaaaaaaa"));
+  /* locked: nothing of it in the categories (held, or made now), a search or Channel +; the page can say so */
+  CHECK(iptv_cat_n(&cats[2]) == 0 && iptv_cat_n(&cats[0]) == 1 && iptv_cat_find(&cats[2], protectedId) == -1);
+  CHECK(!iptv_cat_item(&cats[2], 0, &one) && !iptv_neighbour(protectedId, 1, NULL));
+  CHECK(iptv_cats("iptv:aaaaaaaa", &own) == 0);
+  CHECK(found("chan 7", 20) == 5 && strstr(got->items[0].id, newId));
+  clear_got();
+  iptv_why_empty("", why, sizeof why);
+  CHECK(strstr(why, "is locked") && !strchr(why, '\n'));
   iptv_catalog(defs[1].url, 0, 10, 0, on_items, NULL);
   pump();
   CHECK(got && got->n == 1 && strstr(got->items[0].id, newId));
@@ -480,6 +592,8 @@ int main(void) {
   CHECK(iptv_pin(LID, IPTV_PIN_UNLOCK, "4862") && iptv_allowed(protectedId));
   CHECK(iptv_pin(LID, IPTV_PIN_LOCK, NULL) && !iptv_allowed(protectedId));
   CHECK(iptv_pin(LID, IPTV_PIN_REMOVE, "4862") && iptv_allowed(protectedId));
+  CHECK(iptv_cat_n(&cats[2]) == held);
+  iptv_cats_free(cats, nc);
 
   /* Guide with a UTC timestamp and a timezone offset, out of order. */
   const char *xml = "<tv><programme channel='abc' start='20300101110000 +0100' stop='20300101110000 +0000'>"
@@ -595,6 +709,25 @@ int main(void) {
   CHECK(iptv_add_xtream("", "", "me", "pw") == 0 && iptv_add_xtream("", "tv.example", "", "pw") == 0);
   CHECK(iptv_add_xtream("Mine", "tv.example:25461", "me", "p w") == 1);
   CHECK(iptv_count() == 3);
+  { /* never read: a category on its way while it is asked for, and why there is none once it failed */
+    char src[20], why2[300];
+    CHECK(iptv_info(2, &in));
+    snprintf(src, sizeof src, "iptv:%s", in.id);
+    IptvCat *c;
+    int k = iptv_cats(src, &c);
+    CHECK(k == 1 && c[0].loading && !iptv_cat_n(&c[0]) && !strcmp(c[0].title, "Mine"));
+    iptv_cats_free(c, k);
+    char asked[600];
+    snprintf(asked, sizeof asked, "%s", lastFetchUrl);
+    unsigned r0 = iptv_channels_rev();
+    answer_fetch(403, "no");
+    CHECK(iptv_info(2, &in) && in.state == IPTV_REFUSED && *iptv_state_words(in.state));
+    CHECK(iptv_channels_rev() != r0); /* (the page is made again) */
+    CHECK(iptv_cats(src, &c) == 0);
+    iptv_why_empty(src, why2, sizeof why2);
+    CHECK(!strncmp(why2, "Mine: ", 6) && !strstr(why2, "http"));
+    snprintf(lastFetchUrl, sizeof lastFetchUrl, "%s", asked);
+  }
   CHECK(!strcmp(lastFetchUrl, "http://tv.example:25461/get.php?username=me&password=p%20w&type=m3u_plus&output=ts"));
   CHECK(iptv_add_xtream("Over", "x.example", "u", "p") == -1); /* the most playlists */
   CHECK(iptv_add_url("", "http://over.example/l.m3u") == -1);

@@ -1,6 +1,8 @@
 {
   "Updating…": "Wird aktualisiert…",
   "Could not reach it": "Nicht erreichbar",
+  "Its server refused it: the account may have expired": "Der Server hat sie abgelehnt: Das Konto ist vielleicht abgelaufen",
+  "{name} is locked. Its PIN is asked in Settings, under Keys.": "{name} ist gesperrt. Die PIN wird in den Einstellungen unter Schlüssel abgefragt.",
   "That link is not a playlist": "Dieser Link ist keine Playlist",
   "Getting its channels…": "Kanäle werden geladen…",
   "Channels: {n}": "Kanäle: {n}",
@@ -28,7 +30,7 @@
   "The playlist and its saved copy are deleted from this device. Channels in My List stay there, but stop playing.": "Die Playlist und ihre gespeicherte Kopie werden von diesem Gerät gelöscht. Kanäle in Meine Liste bleiben dort, werden aber nicht mehr abgespielt.",
   "Playlist removed": "Playlist entfernt",
   "Getting the playlists again": "Playlists werden neu geladen",
-  "Which addon's or playlist's channels the Live TV tab shows, with all its categories": "Welche Add-on- oder Playlist-Kanäle der Tab „Live-TV“ zeigt, mit allen Kategorien",
+  "Tick the addons and playlists whose channels the Live TV tab shows": "Wähle die Add-ons und Playlists aus, deren Kanäle der Tab „Live-TV“ zeigt",
   "Live TV playlists": "Live-TV-Playlists",
   "Open the page and paste your M3U link, or type your Xtream login": "Öffne die Seite und füge deinen M3U-Link ein oder gib deinen Xtream-Zugang ein",
   "Scan with your phone and paste your M3U link, or type your Xtream login": "Mit dem Handy scannen und deinen M3U-Link einfügen oder deinen Xtream-Zugang eingeben",

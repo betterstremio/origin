@@ -96,12 +96,33 @@ int sb_home_defs(CatalogDef *out, int max); /* the first 8: every row is asked a
 int sb_home_defs_all(CatalogDef *out, int max); /* all of them, up to max: the rows are asked as the focus nears */
 int sb_disc_defs(CatalogDef *out, int max, const char *type,
                  int own); /* type NULL, "series" or "movie"; own: Cinemeta's rows only (no installed addon's) */
+#define SB_PAGE_MAX 200 /* a page of a catalogue: as many as are kept of it */
+#define SB_CHANNELS_MAX 1000 /* the channels of one Live TV row, its pages one after another */
 int sb_live_defs(CatalogDef *out, int max);
+/* the same for the tab itself: the addons' rows only, and in playlists which playlists it shows beside them (for
+   iptv_cats; NULL: none), whose categories are too many for rows of catalogues */
+int sb_live_rows(CatalogDef *out, int max, const char **playlists);
 #define LIVE_GENRES 60 /* the categories of one Live TV catalogue the tab shows */
-/* the addons that are on and offer channels, in addon order (out may be NULL): how many, up to max kept. Settings'
-   choice of the addon the Live TV tab shows ("liveAddon": sb_live_addon_id, or empty for every one) */
-int sb_live_addons(const cJSON **out, int max);
-void sb_live_addon_id(const cJSON *ad, char *out, size_t cap);
+void sb_live_addon_id(const cJSON *ad, char *out, size_t cap); /* the name a setting keeps an addon by */
+/* where the tab's channels come from: the addons that are on and offer some, in addon order, then the playlists the
+   viewer added. id: what the tab's choice is kept as ("liveAddon": a line for each one chosen, empty for every one;
+   Settings and the tab's own picker set it). How many, up to max */
+typedef struct {
+  char id[LIVE_ID_MAX + 12], name[96];
+} LiveSource;
+int sb_live_sources(LiveSource *out, int max);
+int sb_live_chosen(const LiveSource *s, int n, unsigned char *on); /* how many are chosen (0: every one is shown), and
+                                                                       which (on may be NULL) */
+void sb_live_choose(const LiveSource *s, int n, const unsigned char *on); /* keeps them; none or all: every one */
+void sb_live_words(const LiveSource *s, int n, char *out, size_t cap); /* the choice in words: their names */
+int sb_live_shown(LiveSource *out, int max); /* those the tab shows: the ones chosen, or every one */
+const char *sb_live_lists(void); /* the playlists among them, for iptv_cats ("": all; NULL: none) */
+/* several sources are shown: a TV's or a computer's tab has a row for each then, not for each
+   category. An addon's row goes through its catalogues one after another: part counts them (one that must be asked with
+   a category is a part for each). 0: no such part */
+int sb_live_by_source(void);
+int sb_live_part(const char *id, int part, CatalogDef *out);
+int sb_live_from_chosen(const char *type, const char *id); /* 0: a channel no chosen source has */
 int sb_live_available(void);
 /* Videos: the catalogues of YouTube's channels and videos (vid_catalogue). While their tab is on (Settings > Tabs) Live
    TV leaves them out; switched off, those of the "channel" type are Live TV's again. src: the catalogue in its addon's
@@ -148,18 +169,20 @@ int sb_name_defs(const char *title, CatalogDef *out, int max);
 /* where a search looks: every catalogue, only Live TV's, only those of videos */
 enum { SEARCH_ALL, SEARCH_LIVE, SEARCH_VIDEOS };
 int sb_search_defs_type(const char *q, CatalogDef *out, int max, int live); /* live: one of these */
-/* the same for the Search tab: only the addons ticked in Settings > Search */
+/* the same for the Search tab: only the addons ticked in Settings > Search, and last the channels of the playlists
+   (iptv_is_search) */
 int sb_search_defs_chosen(const char *q, CatalogDef *out, int max, int live);
 typedef struct {
   char key[300], name[96];
   int on;
 } SearchFrom;
-int sb_search_from(SearchFrom *out, int max); /* IMDb, then every addon with a catalogue that takes a search */
+int sb_search_from(SearchFrom *out,
+                   int max); /* IMDb, every addon with a catalogue that takes a search, the playlists */
 /* row i of that list on or off; 0: it was the last one on, and stays */
 int sb_search_from_set(const SearchFrom *list, int n, int i, int on);
 int sb_search_imdb(void); /* IMDb's titles are among the results */
 int sb_video_search_available(void); /* an installed video catalogue that takes a search */
-int sb_live_search_available(void); /* an installed Live TV catalogue that takes a search */
+int sb_live_search_available(void); /* channels can be searched: an addon's, or a playlist's */
 void itemlist_free(ItemList *l); /* a malloc'd list (catalog answers) */
 void itemlist_clear(ItemList *l); /* the items of a list kept elsewhere */
 

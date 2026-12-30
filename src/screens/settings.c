@@ -205,6 +205,9 @@ static int is_ticks(const Setting *o) {
 static unsigned tick_mask(const Setting *o, const char *value) {
   return !strcmp(o->k, "titleHide") ? page_mask(value) : qual_mask(value);
 }
+static int is_live_from(const Setting *o) { /* the Live TV tab's sources: ticks too, the first for all of them */
+  return !strcmp(o->k, "liveAddon");
+}
 static int is_sub_filter(const Setting *o) {
   return !strcmp(o->k, "subsShown");
 }
@@ -265,6 +268,7 @@ static int filter_language_selected(const Setting *o, const char *code) {
   return 0;
 }
 static int home_ticked(int i);
+static int live_from_on(int i);
 static int from_ticked(int i);
 static int ordLift = -1; /* the lifted row of an order's page (orderPicker) */
 static int choice_selected(const Setting *o, int i, const char *value) {
@@ -281,6 +285,8 @@ static int choice_selected(const Setting *o, int i, const char *value) {
   }
   if (is_ticks(o))
     return (int)(tick_mask(o, value) >> i & 1u);
+  if (is_live_from(o))
+    return live_from_on(i);
   const char *code = o->opts[i].v;
   if (is_lang_filter(o) && !strcmp(value, "custom"))
     return filter_language_selected(o, code);
@@ -539,7 +545,8 @@ static Setting profS[24];
 static const Opt KIDS_AGES[] = {{"0", "0+"}, {"6", "6+"}, {"7", "7+"}, {"10", "10+"},
                                 {"12", "12+"}, {"13", "13+"}, {"14", "14+"}, {"16", "16+"}};
 static Opt liveOpts[ADDONS_MAX + 1];
-static char liveIds[ADDONS_MAX][LIVE_ID_MAX + 12], liveNames[ADDONS_MAX][96];
+static LiveSource liveSrc[ADDONS_MAX];
+static int nliveSrc;
 static Opt heroOpts[SB_PICK_MAX + 1];
 static char heroIds[SB_PICK_MAX][16], heroNames[SB_PICK_MAX][200];
 static Opt subProviderOpts[ADDONS_MAX + 1];
@@ -632,32 +639,13 @@ static void subs_provider_opts(void) {
   }
   subsS[0].nopts = n + 1;
 }
-/* Tabs > Live TV addon: every addon, or the one whose channels (and all their categories) the tab shows. With one addon
-   offering channels there is nothing to choose */
+/* Tabs > Live TV addon: every addon and playlist, or those whose channels the tab shows. With one offering channels
+   there is nothing to choose */
 static void live_addon_opts(void) {
-  static const cJSON *ads[ADDONS_MAX];
-  int n = sb_live_addons(ads, ADDONS_MAX), k = 0;
-  if (n > ADDONS_MAX)
-    n = ADDONS_MAX;
+  int k = nliveSrc = sb_live_sources(liveSrc, ADDONS_MAX);
   liveOpts[0] = (Opt){ "", "All addons" };
-  for (int i = 0; i < n; i++) {
-    sb_live_addon_id(ads[i], liveIds[k], sizeof liveIds[k]);
-    int same = 0;
-    while (same < k && strcmp(liveIds[same], liveIds[k]))
-      same++;
-    if (same < k)
-      continue;
-    snprintf(liveNames[k], sizeof liveNames[k], "%s", addon_name(ads[i]));
-    liveOpts[k + 1] = (Opt){ liveIds[k], liveNames[k] };
-    k++;
-  }
-  IptvInfo pl;
-  for (int i = 0; k < ADDONS_MAX && iptv_info(i, &pl); i++) { /* the playlists added for Live TV are sources too */
-    snprintf(liveIds[k], sizeof liveIds[k], "iptv:%s", pl.id);
-    snprintf(liveNames[k], sizeof liveNames[k], "%s", pl.name);
-    liveOpts[k + 1] = (Opt){ liveIds[k], liveNames[k] };
-    k++;
-  }
+  for (int i = 0; i < k; i++)
+    liveOpts[i + 1] = (Opt){ liveSrc[i].id, liveSrc[i].name };
   ntabs = 6;
   static const Opt OPENS[] = { { "play", "Plays at once" }, { "page", "Its page" } };
   if (!form_touch())
@@ -666,7 +654,12 @@ static void live_addon_opts(void) {
   if (k < 2)
     return;
   set_s(&tabS[ntabs++], "liveAddon", "Live TV addon",
-        "Which addon's or playlist's channels the Live TV tab shows, with all its categories", liveOpts, k + 1, "");
+        "Tick the addons and playlists whose channels the Live TV tab shows", liveOpts, k + 1, "");
+}
+static int live_from_on(int i) {
+  static unsigned char on[ADDONS_MAX];
+  int k = sb_live_chosen(liveSrc, nliveSrc, on);
+  return i ? i <= nliveSrc && on[i - 1] : !k;
 }
 static int cat_of(const Setting *opts);
 static void tabs_refresh(void) { /* the addons changed: the Live TV choice comes or goes */
@@ -1116,16 +1109,12 @@ static int iptv_can_type(void) {
   return osk_system() || plat_text_input();
 }
 static void iptv_status(const IptvInfo *in, char *out, size_t cap) {
-  const char *st = in->refreshing                 ? T("Updating\xe2\x80\xa6")
-                   : in->state == IPTV_NO_ANSWER  ? T("Could not reach it")
-                   : in->state == IPTV_NOT_A_LIST ? T("That link is not a playlist")
-                   : in->state == IPTV_NEW        ? T("Getting its channels\xe2\x80\xa6")
-                                                  : "";
+  const char *st = in->refreshing ? T("Updating\xe2\x80\xa6") : iptv_state_words(in->state);
   char n[192] = "", num[16];
   if (in->channels > 0) {
     snprintf(num, sizeof num, "%d", in->channels);
     snprintf(n, sizeof n, "%s", T1("Channels: {n}", "n", num));
-    if (in->truncated) /* (over 16 MiB or 20,000 channels: the first ones are kept) */
+    if (in->truncated) /* (over 16 MiB or 50,000 channels: the first ones are kept) */
       snprintf(n + strlen(n), sizeof n - strlen(n), ". %s", T("Too large: only the first channels are kept"));
   }
   if (form_touch()) /* (no OK key there: a tap asks) */
@@ -2422,6 +2411,10 @@ static const char *val_text(const Setting *o, char *buf, size_t cap) {
   }
   if (is_sub_filter(o) && !strcmp(cur, "custom"))
     return T("Custom");
+  if (is_live_from(o)) {
+    sb_live_words(liveSrc, nliveSrc, buf, cap);
+    return buf;
+  }
   if (is_ticks(o)) {
     unsigned m = tick_mask(o, cur);
     if (m == 15u)
@@ -2821,6 +2814,18 @@ static void page_toggle(int i) {
   sound_play(SND_TOGGLE);
   S.dirty = 1;
 }
+static void live_from_toggle(int i) { /* the first line: all of them */
+  static unsigned char on[ADDONS_MAX];
+  sb_live_chosen(liveSrc, nliveSrc, on);
+  if (!i)
+    memset(on, 0, sizeof on);
+  else if (i <= nliveSrc)
+    on[i - 1] = !on[i - 1];
+  sb_live_choose(liveSrc, nliveSrc, on);
+  board_live_changed();
+  sound_play(SND_TOGGLE);
+  S.dirty = 1;
+}
 static struct {
   Setting *o;
   int dir, ok;
@@ -2942,8 +2947,6 @@ static void set_val(Setting *o, const char *v, int dir) {
     addon_rows_again();
     return;
   } /* an addon on/off here: rows, metadata and streams follow */
-  if (!strcmp(o->k, "liveAddon"))
-    board_live_changed(); /* the Live TV tab's rows again, from the addon chosen */
   if (!strcmp(o->k, "bingeWatch"))
     store_set("enableNextVideo", v);
   if (!strcmp(o->k, "uiScale"))
@@ -2979,7 +2982,8 @@ static float right_w(const Setting *o,
 }
 #define DS_PX 24 /* a setting's description: 24 px on 32 px lines, at most 3 lines */
 #define DS_LH 32.0f
-/* the words under a row: only About's rows and the best stream's (its connection measured) keep them */
+/* the words under a row: only About's rows, the best stream's (its connection measured) and a playlist's (why it has
+   no channels, which one a PIN opens) keep them */
 static int keep_ds(const Setting *o) {
   if (o >= searchS && o < searchS + nsearch)
     return 1;
@@ -2988,7 +2992,8 @@ static int keep_ds(const Setting *o) {
          !strcmp(o->k, "autoBestMode") || !strcmp(o->k, "autoBestWait") || !strcmp(o->k, "__bestLang") ||
          !strcmp(o->k, "autoBestOrder") || !strcmp(o->k, "autoAddonOrder") || !strcmp(o->k, "prefRes") ||
          !strcmp(o->k, "prefQuality") || !strcmp(o->k, "prefStreamType") || !strcmp(o->k, "bgPreview") ||
-         !strcmp(o->k, "__tmdbKey") || !strncmp(o->k, "__tmdb", 6) ||
+         !strcmp(o->k, "__tmdbKey") || !strncmp(o->k, "__tmdb", 6) || !strncmp(o->k, "__iptvdel", 9) ||
+         !strncmp(o->k, "__tvUnlock", 10) || !strncmp(o->k, "__tvSort", 8) ||
          (!strcmp(o->k, "homeLayout") && !strcmp(store_get("homeLayout", "cinematic"), "combined"));
 } /* (bgPreview: its warning about rate limits has to be read; the TMDB key: how to add it; the combined Home: its name
      does not say what it does) */
@@ -3924,6 +3929,10 @@ static int key(int k) {
         page_toggle(S.pick);
         return 1;
       }
+      if (is_live_from(o)) {
+        live_from_toggle(S.pick);
+        return 1;
+      }
       close_pick();
       set_val(&cats[S.cat].opts[S.idx], v, 0);
       return 1;
@@ -4023,7 +4032,7 @@ static int key(int k) {
     return 1;
   } else if ((k == K_LEFT || k == K_RIGHT) && op &&
              (!strcmp(op->k, "autoBestOrder") || !strcmp(op->k, "autoAddonOrder") || rows_order_row(op) ||
-              is_ticks(op) || rows_ticks_row(op) || is_from_ticks(op))) {
+              is_ticks(op) || is_live_from(op) || rows_ticks_row(op) || is_from_ticks(op))) {
     if (k == K_RIGHT)
       open_pick();
     else
@@ -5614,7 +5623,7 @@ static void draw(void) {
         hit_act(ax + 36, y, 52, 68, ord_arrow, 1, 0);
       } else if (on)
         icon_draw("check", (rtl ? clx + 24 + 2 : clx + CLW - 24 - 2 - 28) + nx + ex, y + 20 + ny, 28,
-                  SET_CURRENT);
+                  f ? SET_FOCUS_TEXT : SET_CURRENT);
       gfx_opacity_pop();
     }
     gfx_offset_pop();
@@ -5671,7 +5680,7 @@ static void draw(void) {
       ks[n].k = K_BACK;
       ks[n].k2 = 0;
       ks[n++].l = ordLift >= 0 ? T("Drop here") : T("Back");
-    } else if (pick_setting() == &tickPicker) {
+    } else if (pick_setting() == &tickPicker || is_live_from(pick_setting())) {
       ks[n].k = K_OK;
       ks[n].k2 = 0;
       ks[n++].l = T("Change");

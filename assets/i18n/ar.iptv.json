@@ -1,6 +1,8 @@
 {
   "Updating…": "جارٍ التحديث…",
   "Could not reach it": "تعذّر الوصول إليها",
+  "Its server refused it: the account may have expired": "رفضها خادمها: قد يكون الحساب منتهي الصلاحية",
+  "{name} is locked. Its PIN is asked in Settings, under Keys.": "{name} مقفلة. يُطلب رمز PIN الخاص بها في الإعدادات، ضمن المفاتيح.",
   "That link is not a playlist": "هذا الرابط ليس قائمة تشغيل",
   "Getting its channels…": "جارٍ جلب قنواتها…",
   "Channels: {n}": "القنوات: {n}",
@@ -28,7 +30,7 @@
   "The playlist and its saved copy are deleted from this device. Channels in My List stay there, but stop playing.": "ستُحذف قائمة التشغيل ونسختها المحفوظة من هذا الجهاز. تبقى القنوات في قائمتي هناك لكنها لن تُشغَّل.",
   "Playlist removed": "أُزيلت قائمة التشغيل",
   "Getting the playlists again": "جارٍ جلب قوائم التشغيل مجددًا",
-  "Which addon's or playlist's channels the Live TV tab shows, with all its categories": "قنوات أي إضافة أو قائمة تشغيل يعرضها تبويب البث المباشر، مع كل فئاتها",
+  "Tick the addons and playlists whose channels the Live TV tab shows": "حدّد الإضافات وقوائم التشغيل التي يعرض تبويب البث المباشر قنواتها",
   "Live TV playlists": "قوائم تشغيل البث المباشر",
   "Open the page and paste your M3U link, or type your Xtream login": "افتح الصفحة والصق رابط M3U أو اكتب بيانات دخول Xtream",
   "Scan with your phone and paste your M3U link, or type your Xtream login": "امسح الرمز بهاتفك والصق رابط M3U أو اكتب بيانات دخول Xtream",
