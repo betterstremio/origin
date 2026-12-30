@@ -65,7 +65,7 @@ typedef struct Inst {
   float vx, vy, vww, vhh, scale, raise;
   /* to it */
   Frame *pending;
-  int slow, fail;
+  int slow, fail, unread;
 } Inst;
 static Inst *cur; /* the open one (main thread) */
 static struct {
@@ -346,7 +346,7 @@ static void *run(void *arg) {
   if (lib)
     ass_set_message_cb(lib, ass_log, NULL);
   ASS_Renderer *rd = lib ? ass_renderer_init(lib) : NULL;
-  int haveHeader = 0;
+  int haveHeader = 0, script = A->script != NULL;
   ASS_Track *tr = NULL;
   if (lib && A->script) {
     ass_set_extract_fonts(lib, 1); /* (a file can have its fonts in it, as text) */
@@ -357,9 +357,10 @@ static void *run(void *arg) {
   } else if (lib)
     tr = ass_new_track(lib);
   if (!rd || !tr) {
-    fprintf(stderr, "[ass] libass would not start\n");
+    int unread = rd && script; /* (events, but no styles and no ScriptType) */
+    fprintf(stderr, unread ? "[ass] libass cannot read this file\n" : "[ass] libass would not start\n");
     pthread_mutex_lock(&A->mu);
-    A->fail = 1;
+    *(unread ? &A->unread : &A->fail) = 1;
     pthread_mutex_unlock(&A->mu);
     goto out;
   }
@@ -735,6 +736,14 @@ void asssubs_close(void) {
 }
 int asssubs_on(void) {
   return cur != NULL;
+}
+int asssubs_unread(void) {
+  if (!cur)
+    return 0;
+  pthread_mutex_lock(&cur->mu);
+  int u = cur->unread;
+  pthread_mutex_unlock(&cur->mu);
+  return u;
 }
 int asssubs_too_slow(void) {
   if (!cur || failSaid)

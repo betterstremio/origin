@@ -19,6 +19,7 @@ int asssubs_on(void);
 void asssubs_tick(double t, int playing, double fps, float vx, float vy, float vw, float vh, int videoW, int videoH,
                   float scale, float raise);
 void asssubs_draw(void);
+int asssubs_unread(void);   /* the script given is not one libass reads: its lines are to be drawn plain */
 int asssubs_too_slow(void); /* 1 once: renders stayed above 40 ms: drawn plain from now on */
 double asssubs_render_ms(void); /* the styled renders' running average (0 before the first) */
 #endif

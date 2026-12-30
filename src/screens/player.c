@@ -2118,6 +2118,13 @@ static void ass_sync(void) {
     openScript = script.n;
     openMkv = mkv;
   }
+  if (ext && asssubs_unread()) { /* this file alone: its lines were read all the same */
+    fprintf(stderr, "[subs] external: libass cannot read it, drawn plain\n");
+    script_drop();
+    asssubs_close();
+    openN = -1;
+    return;
+  }
   if (asssubs_too_slow()) {
     P.assPlain = 1;
     asssubs_close();
