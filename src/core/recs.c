@@ -2463,6 +2463,21 @@ static int cmp_seed(const void *a, const void *b) {
   double x = ((const GSeed *)a)->w, y = ((const GSeed *)b)->w;
   return x < y ? 1 : x > y ? -1 : 0;
 }
+/* the stretches in which "Pause history" was on: their titles are left out for good, not only while it is on */
+static void pause_note(void) {
+  int on = recs_paused();
+  if (!on && !store_node("recsPauses"))
+    return;
+  cJSON *l = store_branch("recsPauses", 1);
+  time_t t = time(NULL);
+  struct tm g;
+  char now[32];
+  gmtime_r(&t, &g);
+  strftime(now, sizeof now, "%Y-%m-%dT%H:%M:%S.000Z", &g);
+  cJSON *kept = l && recs_pause_note(l, on, now) ? cJSON_Duplicate(l, 1) : NULL;
+  if (kept)
+    store_set_node("recsPauses", kept); /* (saved now, as the switch is) */
+}
 static void gather_begin(void) {
   const cJSON *l = lib_all();
   gIt = l ? l->child : NULL;
@@ -2544,7 +2559,9 @@ static int gather_step(double now, double *startAt) {
         lw = rjs(it, "_mtime");
       long d = recs_days(lw);
       double age = d ? (double)(today - d) : 365;
-      double w = recs_seed_weight(age, frac, marked, series, eps);
+      double w = recs_pause_in(store_node("recsPauses"), lw) /* (watched while the history was paused) */
+                     ? 0
+                     : recs_seed_weight(age, frac, marked, series, eps);
       int at = w > 0.001 ? recs_seed_slot(gW, gN, w) : -1;
       if (at >= 0) {
         GSeed *x = &gAll[at];
@@ -2736,6 +2753,7 @@ void recs_tick(void) {
   }
   {
     if (store_serial() != sigSer) {
+      pause_note();
       sigSer = store_serial();
       char s2[200];
       unsigned h = settings_sig(s2, sizeof s2);
