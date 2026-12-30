@@ -26,6 +26,7 @@
 #include "core/logurl.h"
 #include "platform/plat.h"
 #include "loadjson.h"
+#include "videodata.h"
 #include <SDL2/SDL.h>
 #include <dlfcn.h>
 #include <pthread.h>
@@ -95,6 +96,7 @@ static struct {
   int w, h, rate;
   long bits;
   char hdr[24], scan[24];
+  FilmColour colour; /* an HDR10 film's own values, for the ACB path (videodata.h) */
   VidTrack aud[64];
   int naud;
   VidTrack txt[24];
@@ -172,20 +174,6 @@ static int call(const char *method, const char *payload, LSFilterFunc cb, void *
   char uri[128];
   snprintf(uri, sizeof uri, "luna://com.webos.media/%s", method);
   return call_uri(uri, payload, cb, ctx);
-}
-/* the first value of key that is a number ({"currentTime":{"currentTime":8580}}: the outer one is an object) */
-static double num_of(const char *p, const char *key) {
-  size_t n = strlen(key);
-  const char *q = p;
-  while ((q = strstr(q, key))) {
-    const char *v = q + n;
-    while (*v == ' ')
-      v++;
-    if ((*v >= '0' && *v <= '9') || *v == '-' || *v == '.')
-      return atof(v);
-    q += n;
-  }
-  return -1;
 }
 static double num_in(const char *p, const char *end, const char *key) { /* the same, only inside [p, end] */
   size_t n = strlen(key);
@@ -266,6 +254,7 @@ static void video_data_json(char *vd, size_t n, const char *mid) {
   int w, h, rate;
   long bits;
   char hdr[24], scan[24];
+  FilmColour colour;
   pthread_mutex_lock(&mu);
   w = S.w ? S.w : 1920;
   h = S.h ? S.h : 1080;
@@ -273,18 +262,11 @@ static void video_data_json(char *vd, size_t n, const char *mid) {
   bits = S.bits;
   snprintf(hdr, sizeof hdr, "%s", S.hdr[0] ? S.hdr : "none");
   snprintf(scan, sizeof scan, "%s", S.scan);
+  colour = S.colour;
   pthread_mutex_unlock(&mu);
-  if (strcasecmp(hdr, "HDR10") && strcasecmp(hdr, "DolbyVision"))
-    snprintf(hdr, sizeof hdr, "none"); /* SDR keeps the values that always played */
-  snprintf(
-      vd, n,
-      "{\"content\":\"movie\",\"context\":\"%s\",\"video\":{\"adaptive\":false,\"bitRate\":%ld,\"data3D\":{\"currentPattern\":\"2d\",\"originalPattern\":\"2d\",\"typeLR\":\"LR\"},"
-      "\"frameRate\":%d.0,\"hdrType\":\"%s\",\"height\":%d,\"width\":%d,"
-      "\"mediaSei\":{\"displayPrimariesX0\":0,\"displayPrimariesX1\":0,\"displayPrimariesX2\":0,\"displayPrimariesY0\":0,\"displayPrimariesY1\":0,\"displayPrimariesY2\":0,\"maxContentLightLevel\":0,\"maxDisplayMasteringLuminance\":0,\"maxPicAverageLightLevel\":0,\"minDisplayMasteringLuminance\":0,\"whitePointX\":0,\"whitePointY\":0},"
-      "\"mediaVui\":{\"colorPrimaries\":2,\"matrixCoeffs\":2,\"transferCharacteristics\":2,\"videoFullRangeFlag\":false},"
-      "\"hfr\":false,\"path\":\"network\",\"pixelAspectRatio\":{\"height\":1,\"width\":1},\"rotation\":\"0\",\"scanType\":\"%s\",\"specificRendering\":\"none\"}}",
-      mid, bits > 0 ? bits : 8000000L, rate, hdr, h, w,
-      strstr(scan, "inter") ? "VIDEO_INTERLACED" : "VIDEO_PROGRESSIVE");
+  int own = video_data_write(vd, n, mid, w, h, rate, bits, hdr, strstr(scan, "inter") != NULL, &colour);
+  if (strcasecmp(hdr, "none"))
+    fprintf(stderr, "[video] bind as %s, %s\n", hdr, own ? "with the film's own HDR10 values" : "no HDR10 values");
 }
 static void sleep_ms(int ms) {
   struct timespec t = { ms / 1000, (long)(ms % 1000) * 1000000L };
@@ -761,6 +743,7 @@ static bool on_event(LSHandle *h, LSMessage *m, void *ctx) {
     if ((v = num_of(p, "\"bitRate\":")) > 0)
       S.bits = (long)v;
     str_in(p, NULL, "\"hdrType\":\"", S.hdr, sizeof S.hdr);
+    film_colour_read(&S.colour, p);
     str_in(p, NULL, "\"scanType\":\"", S.scan, sizeof S.scan);
   }
   if (strstr(p, "loadCompleted")) {
