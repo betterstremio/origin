@@ -203,14 +203,20 @@ int subs_lang_match(const char *a, const char *b) {
   char x[4], y[4];
   return !strcmp(canonical(a,x),canonical(b,y));
 }
-/* the name of a sound's format, as a whole word ("AC3", "DTS-HD") */
+/* the name of a sound's format at the start of s, as a whole word ("AC3", "DTS-HD", "E-AC-3", "Stereo"), or its
+   channels
+   ("5.1") */
 static int sound_format(const char *s) {
-  static const char *const F[] = { "ac3",    "eac3", "dd",   "ddp", "dd+", "dts",  "aac",
-                                   "truehd", "flac", "opus", "mp3", "pcm", "dolby" };
-  size_t n = strcspn(s, " ([])-,./|_:");
-  for (size_t i = 0; i < sizeof F / sizeof *F; i++)
-    if (strlen(F[i]) == n && !strncasecmp(s, F[i], n))
+  static const char *const F[] = { "ac3", "ac-3",  "eac3",   "e-ac3",  "e-ac-3",   "dd",   "ddp",
+                                   "dd+", "dts",   "aac",    "truehd", "flac",     "opus", "mp3",
+                                   "pcm", "dolby", "stereo", "mono",   "surround", "atmos" };
+  if (s[0] >= '1' && s[0] <= '9' && s[1] == '.' && s[2] >= '0' && s[2] <= '9')
+    return 1;
+  for (size_t i = 0; i < sizeof F / sizeof *F; i++) {
+    size_t n = strlen(F[i]);
+    if (!strncasecmp(s, F[i], n) && strchr(" ([])-,./|_:", s[n]))
       return 1;
+  }
   return 0;
 }
 /* the language of a track: its own code, or, when it has none, the one its name says ("English", "ENG", "Japanese
@@ -255,6 +261,19 @@ const char *subs_track_lang(const char *lang, const char *name) {
     p += n + (p[n] != 0);
   }
   return "";
+}
+/* the same for a choice the app makes itself: somebody talking over the film ("English Commentary", "Audio Description
+   - English") is no English film, so a language that only such a name says does not count */
+const char *subs_track_said(const char *lang, const char *name) {
+  static const char *const ASIDE[] = { "comment", "coment", "kommentar", "descri", "deskri", "beschreib", "омментар" };
+  const char *said = subs_track_lang(lang, name);
+  if (said == lang || !*said)
+    return said;
+  for (const char *p = name; *p; p++)
+    for (size_t i = 0; i < sizeof ASIDE / sizeof *ASIDE; i++)
+      if (!strncasecmp(p, ASIDE[i], strlen(ASIDE[i])))
+        return "";
+  return said;
 }
 /* The second selection pass only. Grouping and per-language caps always use the exact key. */
 const char *subs_lang_fallback(const char *wanted) {

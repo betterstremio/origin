@@ -27,6 +27,7 @@ int subs_lang_count(void);
 const char *subs_lang_option(int i, const char **name); /* index below count, borrowed code and name */
 const char *subs_lang_canon(const char *code, char *out, size_t cap);
 const char *subs_track_lang(const char *lang, const char *name); /* its code, or what its name says; "" none */
+const char *subs_track_said(const char *lang, const char *name); /* the same, but "" for a commentary only named so */
 const char *subs_lang_fallback(const char *wanted);
 int subs_lang_match(const char *a, const char *b);
 const char *subs_lang_iso2(const char *code); /* the two-letter code (es, uk, pt for pob); NULL when it has none */

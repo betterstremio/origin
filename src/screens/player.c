@@ -3042,7 +3042,7 @@ static int want_order(const char *out[4]) {
    flag, def), then the flag alone; 0 when none of those. The order of the app's languages is never changed by what a
    series remembers: a track of neither stays where it was */
 static int audio_rank(const char *const *want, int nw, const char *lang, const char *name, int def) {
-  const char *said = subs_track_lang(lang, name); /* (a file may only name its tracks) */
+  const char *said = subs_track_said(lang, name); /* (a file may only name its tracks) */
   tm_load();
   const TmCand candidate = { lang, name, NULL, 0 };
   int own = P.tm.aOn ? tm_match_score(&P.tm.a, &candidate) : 0;
@@ -3130,7 +3130,7 @@ static void auto_audio(void) {
   int n = video_audio_tracks(ts, AUDIO_MAX), best = -1, score = 0;
   for (int i = 0; i < n; i++) {
     int rank = audio_rank(want, nw, ts[i].lang, ts[i].name, 0);
-    if (!rank && nw && SB_WINDOWED && lang_match(subs_track_lang(ts[i].lang, ts[i].name), "eng"))
+    if (!rank && nw && SB_WINDOWED && lang_match(subs_track_said(ts[i].lang, ts[i].name), "eng"))
       rank = 1; /* (below every wanted language) */
     if (rank > score) {
       score = rank;

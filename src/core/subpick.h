@@ -19,7 +19,7 @@ static inline const VidTrack *find_embedded_sub(const VidTrack *tracks, int n, c
   const VidTrack *best = NULL;
   for (int i = 0; i < n; i++) {
     const VidTrack *track = &tracks[i];
-    const char *lang = subs_track_lang(track->lang, track->name); /* (a file may only name its tracks) */
+    const char *lang = subs_track_said(track->lang, track->name); /* (a file may only name its tracks) */
     if (subs_lang_match(lang, want) && (!best || (best->forced && !track->forced)))
       best = track;
   }
