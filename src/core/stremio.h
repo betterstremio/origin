@@ -52,8 +52,14 @@ const char *sb_user_id(void);
 typedef void (*SbCb)(int ok, const char *err, void *ud);
 void sb_login(const char *email, const char *password, SbCb cb, void *ud);
 void sb_finish_login(const char *authKey, SbCb cb, void *ud); /* QR sign-in: fetches the user */
-void sb_login_again(const char *authKey, SbCb cb,
-                    void *ud); /* the same over an account that is still here: whose key it is is asked first */
+/* the same over an account that is still here: whose key it is is asked first. When it is another one's (or nobody
+   knows, the details of the first never came) this and sb_login answer 0 with an empty reason, and nothing has changed:
+   sb_other_waits says which, and sb_other_answer goes on */
+void sb_login_again(const char *authKey, SbCb cb, void *ud);
+enum { SB_OTHER_NONE, SB_OTHER_USER, SB_OTHER_MAYBE };
+int sb_other_waits(void);
+enum { SB_OTHER_NO, SB_OTHER_SAME, SB_OTHER_REPLACES }; /* left as it was; what is kept here is its own; it goes */
+int sb_other_answer(int what); /* 1: signed in */
 int sb_session_lost(void); /* the Stremio account said this session has ended (core/sync.c tells the viewer) */
 int sb_logout(void);
 int sb_forget_local(void); /* this TV signs out (its kept account, addons, library), the session itself left alone */

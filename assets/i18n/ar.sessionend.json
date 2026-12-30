@@ -1,5 +1,13 @@
 {
   "Your Stremio session ended. Sign in again in Settings › Account": "انتهت جلسة Stremio. سجّل الدخول مرة أخرى من الإعدادات › الحساب",
   "Sign in again": "تسجيل الدخول مرة أخرى",
-  "Your Stremio session ended: what you watch here no longer reaches your account": "انتهت جلسة Stremio: ما تشاهده هنا لم يعد يصل إلى حسابك"
+  "Your Stremio session ended: what you watch here no longer reaches your account": "انتهت جلسة Stremio: ما تشاهده هنا لم يعد يصل إلى حسابك",
+  "Add the password too: nntps://user:password@server:563/8": "أضف كلمة المرور أيضًا: nntps://user:password@server:563/8",
+  "Sign in with another account?": "هل تريد تسجيل الدخول بحساب آخر؟",
+  "This is not the account this device had. What is kept here for that one is removed: its list, its watch progress and the profiles made on this device. Those profiles are kept nowhere else.": "هذا ليس الحساب الذي كان على هذا الجهاز. سيُحذف ما هو محفوظ هنا لذلك الحساب: قائمته وتقدّم المشاهدة والملفات الشخصية المُنشأة على هذا الجهاز. هذه الملفات غير محفوظة في أي مكان آخر.",
+  "Remove and sign in": "حذف وتسجيل الدخول",
+  "Is this the same account as before?": "هل هذا هو الحساب نفسه كما في السابق؟",
+  "This device does not know whose list and watch progress it keeps. With the same account they stay here and reach it again.": "لا يعرف هذا الجهاز لمن القائمة وتقدّم المشاهدة المحفوظان فيه. مع الحساب نفسه يبقيان هنا ويصلان إليه من جديد.",
+  "The same account": "الحساب نفسه",
+  "Another one": "حساب آخر"
 }

@@ -161,17 +161,49 @@ const char *sb_user_id(void) {
     return nv_user_key();
   return js_str(store_node("user"), "_id", "");
 }
-/* signing in again, over an account that is still here (its session ended): the same one goes on with what this device
-   keeps, and what was watched meanwhile reaches it; another one starts clean */
-static void another_user(const cJSON *u) {
-  const char *was = acct_is_nuvio() ? "" : js_str(store_node("user"), "_id", ""), *is = js_str(u, "_id", "");
-  if (*was && *is && strcmp(was, is))
+/* Signing in again, over an account that is still here (its session ended): the same one goes on with what this device
+   keeps, and what was watched meanwhile reaches it. For another one that has to go, and the profiles made here are
+   nowhere else: its key waits until the viewer has answered (sb_other_waits, sb_other_answer) */
+static struct {
+  cJSON *user;
+  char key[256];
+} other;
+static void take_account(const char *key, const cJSON *u) {
+  sessLost = 0;
+  store_set("authKey", key);
+  if (u)
+    store_set_node("user", cJSON_Duplicate(u, 1));
+  store_flush();
+}
+static int another_user(const cJSON *u, const char *key) {
+  const char *was = js_str(store_node("user"), "_id", ""), *is = js_str(u, "_id", "");
+  cJSON_Delete(other.user);
+  other.user = NULL;
+  if (acct_is_nuvio() || !sb_auth_key() || (*was && !strcmp(was, is)))
+    return 0;
+  other.user = u ? cJSON_Duplicate(u, 1) : cJSON_CreateObject();
+  copy_str(other.key, sizeof other.key, key);
+  return 1;
+}
+int sb_other_waits(void) {
+  return !other.user ? SB_OTHER_NONE : *js_str(store_node("user"), "_id", "") ? SB_OTHER_USER : SB_OTHER_MAYBE;
+}
+int sb_other_answer(int what) {
+  cJSON *u = other.user;
+  other.user = NULL;
+  int in = u && what != SB_OTHER_NO && !device_kids_active(); /* (nothing of an account is removed in Kids mode) */
+  if (in && what == SB_OTHER_REPLACES)
     sb_forget_local();
+  if (in)
+    take_account(other.key, u);
+  cJSON_Delete(u);
+  return in;
 }
 typedef struct {
   SbCb cb;
   void *ud;
   int gen;
+  char key[256]; /* (signing in again: kept only once it is known whose it is) */
 } CbBox;
 static void on_login(int st, const unsigned char *b, size_t n, void *ud) {
   CbBox *x = ud;
@@ -185,13 +217,12 @@ static void on_login(int st, const unsigned char *b, size_t n, void *ud) {
   const char *ak = js_str(r, "authKey", NULL);
   if (ak) {
     const cJSON *u = js_obj(r, "user");
-    another_user(u);
-    sessLost = 0;
-    store_set("authKey", ak);
-    if (u)
-      store_set_node("user", cJSON_Duplicate(u, 1));
-    store_flush();
-    x->cb(1, NULL, x->ud);
+    if (another_user(u, ak))
+      x->cb(0, "", x->ud);
+    else {
+      take_account(ak, u);
+      x->cb(1, NULL, x->ud);
+    }
   } else {
     const cJSON *e = js_obj(j, "error");
     x->cb(0, js_str(e, "message", st ? "Sign-in failed" : "No connection"), x->ud);
@@ -248,25 +279,22 @@ void sb_finish_login(const char *ak, SbCb cb, void *ud) {
   }
   free(body);
 }
-static char againKey[256];
 static void on_again(int st, const unsigned char *b, size_t n, void *ud) {
   (void)n;
   CbBox *x = ud;
   cJSON *j = st == 200 && x->gen == acctGen ? net_json(b) : NULL;
   const cJSON *u = js_obj(j, "result");
-  if (u) {
-    another_user(u);
-    sessLost = 0;
-    store_set("authKey", againKey);
-    store_set_node("user", cJSON_Duplicate(u, 1));
-    store_flush();
+  if (u && another_user(u, x->key))
+    x->cb(0, "", x->ud);
+  else {
+    if (u)
+      take_account(x->key, u);
+    x->cb(u != NULL, u ? NULL : st == 200 ? "Sign-in failed" : "No connection", x->ud);
   }
-  x->cb(u != NULL, u ? NULL : st == 200 ? "Sign-in failed" : "No connection", x->ud);
   net_json_free(j);
   free(x);
 }
 void sb_login_again(const char *ak, SbCb cb, void *ud) {
-  snprintf(againKey, sizeof againKey, "%s", ak);
   cJSON *o = cJSON_CreateObject();
   cJSON_AddStringToObject(o, "authKey", ak);
   char *body = cJSON_PrintUnformatted(o);
@@ -276,6 +304,7 @@ void sb_login_again(const char *ak, SbCb cb, void *ud) {
     x->cb = cb;
     x->ud = ud;
     x->gen = acctGen;
+    copy_str(x->key, sizeof x->key, ak);
   }
   if (!x || !body || !net_post_json(STREMIO_API "/api/getUser", body, on_again, x)) {
     free(x);

@@ -1,5 +1,13 @@
 {
   "Your Stremio session ended. Sign in again in Settings › Account": "Deine Stremio-Sitzung ist beendet. Melde dich unter Einstellungen › Konto erneut an",
   "Sign in again": "Erneut anmelden",
-  "Your Stremio session ended: what you watch here no longer reaches your account": "Deine Stremio-Sitzung ist beendet: Was du hier siehst, erreicht dein Konto nicht mehr"
+  "Your Stremio session ended: what you watch here no longer reaches your account": "Deine Stremio-Sitzung ist beendet: Was du hier siehst, erreicht dein Konto nicht mehr",
+  "Add the password too: nntps://user:password@server:563/8": "Gib auch das Passwort ein: nntps://benutzer:passwort@server:563/8",
+  "Sign in with another account?": "Mit einem anderen Konto anmelden?",
+  "This is not the account this device had. What is kept here for that one is removed: its list, its watch progress and the profiles made on this device. Those profiles are kept nowhere else.": "Das ist nicht das Konto, das dieses Gerät hatte. Was hier dafür gespeichert ist, wird entfernt: seine Liste, sein Fortschritt und die auf diesem Gerät erstellten Profile. Diese Profile sind sonst nirgends gespeichert.",
+  "Remove and sign in": "Entfernen und anmelden",
+  "Is this the same account as before?": "Ist es dasselbe Konto wie vorher?",
+  "This device does not know whose list and watch progress it keeps. With the same account they stay here and reach it again.": "Dieses Gerät weiß nicht, wessen Liste und Fortschritt es gespeichert hat. Mit demselben Konto bleiben sie hier und erreichen es wieder.",
+  "The same account": "Dasselbe Konto",
+  "Another one": "Ein anderes"
 }
