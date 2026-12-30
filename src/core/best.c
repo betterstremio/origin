@@ -2459,8 +2459,10 @@ static struct {
   TvCaps rankCaps;
   double rankMbps;
   BestRate rank;
-  char goOn[4]; /* the language the series was chosen in by hand, "" none; goIn: the winner so far has it */
-  int goOnMulti, goIn;
+  char goOn[4]; /* the language the series was chosen in by hand, "" none */
+  int goOnMulti;
+  int winnerIn; /* the best so far of those that have it, -1 none; rank is the best of all */
+  BestRate rankIn;
   int (*prefer)(const Stream *s);
   int preferred;
   Stream preferredStream;
@@ -2566,6 +2568,10 @@ static int in_chosen(const Stream *s) {
   char l[2048];
   return F.goOnMulti && !audio_named(s, &one, l, sizeof l, NULL) && is_multi(l);
 }
+/* it plays here as it should: a sound and a picture this TV has, and no more than the line carries */
+static int plays_well(const BestRate *r) {
+  return !r->mute && !r->weak && fits_line(r);
+}
 /* multi: the source chosen said "MULTi" too. The French ones say it of French and the original: it counts for French */
 static void go_on_in(const char *lang, int multi) {
   if (lang_index(lang) < 0 || (!strcmp(lang, "eng") && !strcmp(F.langs.pri, "eng")))
@@ -2580,9 +2586,10 @@ static int likely_kept(void) {
   if (F.goOn[0]) {
     if (in_chosen(&F.preferredStream))
       return 1;
+    BestRate one;
     for (int i = 0; i < F.n; i++)
       if (F.all[i].url[0] && first_usable_and_fresh(&F.all[i]) && in_chosen(&F.all[i]) &&
-          best_rate(&F.all[i], NULL, -1, F.dur, NULL))
+          best_rate(&F.all[i], NULL, best_net_mbps(), F.dur, &one) && plays_well(&one))
         return 0;
   }
   if (!F.langs.pri[0])
@@ -2676,10 +2683,12 @@ static void decide(int force) {
       F.rankMbps = mbps;
       F.skipRevision = nSkipped;
       F.winner = -1;
-      F.hasLang = F.goIn = 0;
+      F.winnerIn = -1;
+      F.hasLang = 0;
     }
     /* Reallocation can move the streams. The index survives and supplies the current pointer. */
     F.rank.s = F.winner >= 0 ? &F.all[F.winner] : NULL;
+    F.rankIn.s = F.winnerIn >= 0 ? &F.all[F.winnerIn] : NULL;
     for (; F.ranked < F.n; F.ranked++) {
       const Stream *s = &F.all[F.ranked];
       BestRate candidate;
@@ -2687,23 +2696,29 @@ static void decide(int force) {
         candidate.place = F.ranked < F.placeCap ? F.place[F.ranked] : 0;
         if (candidate.tier == 0 || candidate.tier == 1)
           F.hasLang = 1;
-        /* the language chosen for the series comes first; between two that have it, or with none, all is as ever */
-        int in = F.goOn[0] && in_chosen(s);
-        F.hasLang |= in;
-        if (in != F.goIn && F.rank.s ? in : better_by(&candidate, &F.rank, &F.ord)) {
-          F.goIn = in;
+        if (better_by(&candidate, &F.rank, &F.ord)) {
           F.rank = candidate;
           F.winner = F.ranked;
+        }
+        if (!F.goOn[0] || !in_chosen(s))
+          continue;
+        F.hasLang = 1;
+        int well = plays_well(&candidate), wasWell = F.rankIn.s && plays_well(&F.rankIn);
+        if (!F.rankIn.s || (well != wasWell ? well : better_by(&candidate, &F.rankIn, &F.ord))) {
+          F.rankIn = candidate;
+          F.winnerIn = F.ranked;
         }
       }
     }
     curLangs = saved;
     curOrd = savedOrd;
-    r = F.rank;
+    /* the language chosen for the series comes first, unless it would play badly here and another one well: without
+       sound, or with a stop every minute, it is no way to go on. With none in it all is as ever */
+    int in = F.rankIn.s && (plays_well(&F.rankIn) || !plays_well(&F.rank));
+    r = in ? F.rankIn : F.rank;
     b = r.s;
     if (early) {
-      if ((F.goOn[0] && !F.goIn) || !F.durKnown || !ideal_ord(&r, c, mbps, &F.langs, &F.ord) ||
-          !order_allows_early(&F.ord))
+      if ((F.goOn[0] && !in) || !F.durKnown || !ideal_ord(&r, c, mbps, &F.langs, &F.ord) || !order_allows_early(&F.ord))
         return;
       fprintf(stderr, "[best] early pick after %.1f s, %d streams so far\n", el, F.n);
     }
