@@ -723,6 +723,11 @@ static int cmp_os(const void *a, const void *b) {
   int c = strcmp(x->name, y->name);
   return c ? c : x->n - y->n;
 }
+/* Subtitle providers use spl for Latin America's Spanish and spn for Spain's. In ISO 639-3 they are Selepet and
+   SanapanÃ¡ */
+static const char *provider_lang(const char *code) {
+  return !strcasecmp(code, "spl") || !strcasecmp(code, "spn") ? "spa" : code;
+}
 static void on_list(int st, const unsigned char *b, size_t n, void *ud) {
   (void)n;
   ListReq *r = ud;
@@ -739,8 +744,7 @@ static void on_list(int st, const unsigned char *b, size_t n, void *ud) {
       const char *url = js_str(s, "url", NULL);
       const char *lang = js_str(s, "lang", "");
       char key[24];
-      /* Subtitle providers use spl for Latin American Spanish. In ISO 639-3 it means Selepet. */
-      subs_lang_canon(!strcasecmp(lang, "spl") ? "spa" : lang, key, sizeof key);
+      subs_lang_canon(provider_lang(lang), key, sizeof key);
       if (!*lang || !url || strlen(url) >= sizeof out->url)
         continue;
       int li = -1;
@@ -854,8 +858,7 @@ static void list_parse(SubJob *j) {
       if (!*lang)
         lang = "und";
       char key[24];
-      /* Subtitle providers use spl for Latin American Spanish. In ISO 639-3 it means Selepet. */
-      subs_lang_canon(!strcasecmp(lang, "spl") ? "spa" : lang, key, sizeof key);
+      subs_lang_canon(provider_lang(lang), key, sizeof key);
       int li = -1;
       for (int i = 0; i < nl; i++)
         if (!strcmp(langs[i], key))

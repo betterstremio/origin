@@ -2115,6 +2115,22 @@ static int auto_url_ok(const SubEntry *e) {
 static int auto_candidate(const SubEntry *e, const char *lang) {
   return !strcmp(e->lang, lang) && auto_url_ok(e);
 }
+static int sub_other_spanish(const SubEntry *e) {
+  return track_other_spanish(i18n_spanish(), e->lang, spanish_of_name(e->label) ? e->label : e->name);
+}
+/* the first of a list in this language, one in the other Spanish than the viewer's only when there is no other; -1 */
+static int auto_among(const SubEntry *e, int n, const char *lang) {
+  int other = -1;
+  for (int i = 0; i < n; i++) {
+    if (!auto_candidate(&e[i], lang))
+      continue;
+    if (!sub_other_spanish(&e[i]))
+      return i;
+    if (other < 0)
+      other = i;
+  }
+  return other;
+}
 static void auto_external(int list, const SubEntry *e, const char *why) {
   fprintf(stderr, "[subs] auto: %s -> %s/%s\n",why,e->addon,e->lang);
   set_ext_sub(list,e,1);
@@ -2125,7 +2141,9 @@ static int auto_preferred(const char *w) {
   int preferred = -1;
   for (int i = 0; i < P.nAdx; i++)
     if (P.adx[i].preferred && auto_candidate(&P.adx[i], w) &&
-        (preferred < 0 || P.adx[i].preferred < P.adx[preferred].preferred))
+        (preferred < 0 || sub_other_spanish(&P.adx[i]) < sub_other_spanish(&P.adx[preferred]) ||
+         (sub_other_spanish(&P.adx[i]) == sub_other_spanish(&P.adx[preferred]) &&
+          P.adx[i].preferred < P.adx[preferred].preferred)))
       preferred = i;
   if (preferred < 0)
     return 0;
@@ -2212,7 +2230,7 @@ static int auto_forced_sub(void) {
     return 0;
   char audio[32];
   audio_lang_now(audio, sizeof audio);
-  const VidTrack *track = find_forced_sub(P.emb, P.nEmb, audio);
+  const VidTrack *track = find_forced_sub(P.emb, P.nEmb, audio, i18n_spanish());
   if (!track)
     return *audio && wait_for_embedded_sub(P.embKnown);
   fprintf(stderr, "[subs] auto: forced/%s, the sound's language\n", track->lang);
@@ -2249,7 +2267,7 @@ static void auto_sub(void) {
   /* "Subtitles in the file first": the file's own track in the language wins over any add-on */
   int fileFirst = !strcmp(store_get("subsFileFirst", "false"), "true");
   if (fileFirst) {
-    const VidTrack *track = file_first_track(P.emb, P.nEmb, want);
+    const VidTrack *track = file_first_track(P.emb, P.nEmb, want, i18n_spanish());
     if (track) {
       set_emb_sub(track->idx, SUB_AUTO_PICKED);
       return;
@@ -2263,7 +2281,7 @@ static void auto_sub(void) {
     if (P.subMode == SUB_INTERIM)
       return;
     if (!fileFirst) {
-      const VidTrack *track = find_embedded_sub(P.emb, P.nEmb, w);
+      const VidTrack *track = find_embedded_sub(P.emb, P.nEmb, w, i18n_spanish());
       if (track) {
         int interim = P.adxUsePreference && (P.adxPreferredPending || P.adxRetryAt);
         fprintf(stderr, "[subs] auto: %s -> embedded/%s\n",
@@ -2276,18 +2294,18 @@ static void auto_sub(void) {
     }
     if (P.adxUsePreference && (P.adxPreferredPending || (P.extLoading && !P.extRetryAt && !P.nExt)))
       return;
-    for (int i = 0; i < P.nExt; i++)
-      if (auto_candidate(&P.ext[i], w)) {
-        auto_external(1,&P.ext[i],"external language match");
-        return;
-      }
+    int hit = auto_among(P.ext, P.nExt, w);
+    if (hit >= 0) {
+      auto_external(1, &P.ext[hit], "external language match");
+      return;
+    }
     if (P.adxUsePreference && P.adxLoading && !P.adxRetryAt)
       return;
-    for (int i = 0; i < P.nAdx; i++)
-      if (auto_candidate(&P.adx[i], w)) {
-        auto_external(2,&P.adx[i],"add-on language match");
-        return;
-      }
+    hit = auto_among(P.adx, P.nAdx, w);
+    if (hit >= 0) {
+      auto_external(2, &P.adx[hit], "add-on language match");
+      return;
+    }
     /* Pending lists can still supply the exact regional match. */
     if ((P.adxLoading && !P.adxRetryAt) || (P.extLoading && !P.extRetryAt))
       return;
@@ -3102,10 +3120,10 @@ static int audio_rank(const char *const *want, int nw, const char *lang, const c
   const TmCand candidate = { lang, name, NULL, 0 };
   int own = P.tm.aOn ? tm_match_score(&P.tm.a, &candidate) : 0;
   if (own)
-    return 10 + 2 * (own - 1) + def;
+    return 20 + 2 * (own - 1) + def;
   for (int k = 0; k < nw; k++)
-    if (lang_match(lang, want[k]))
-      return 2 * (4 - k) + def;
+    if (lang_match(lang, want[k])) /* (Spain's Spanish and Latin America's: the viewer's own first, flagged or not) */
+      return 4 * (4 - k) + 2 * !track_other_spanish(i18n_spanish(), lang, name) + def;
   return def;
 }
 static int audio_file_default(const AudioTracks *a) {

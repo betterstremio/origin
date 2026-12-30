@@ -1,6 +1,7 @@
 #include "core/file_read.h"
 #include <pthread.h>
 #include "core/i18n.h"
+#include "core/dialect.h"
 #include "core/store.h"
 #include "platform/plat.h"
 #include "cJSON.h"
@@ -122,6 +123,11 @@ static int brazilian_locale(const char *loc) {
 }
 /* Use the platform locale, its last saved value, or the environment. Keep the region for supported variants. */
 static char tvLang[8];
+static int tvSpanish;
+int i18n_spanish(void) {
+  i18n_tv_lang();
+  return tvSpanish;
+}
 const char *i18n_tv_lang(void) {
   if (tvLang[0])
     return tvLang;
@@ -134,6 +140,7 @@ const char *i18n_tv_lang(void) {
     loc = getenv("LANG");
   if (!loc || strlen(loc) < 2)
     loc = "en";
+  tvSpanish = spanish_of_locale(loc);
   if (brazilian_locale(loc)) {
     snprintf(tvLang, sizeof tvLang, "%s", "pt-BR");
     return tvLang;

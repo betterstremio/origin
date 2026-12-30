@@ -59,6 +59,7 @@ static const char *LANGS[][2] = {
 };
 /* OpenSubtitles' own codes, ahead of the list above */
 static const char *SUBNAMES[][2] = { { "spl", "Spanish (LA)" },
+                                     { "spn", "Spanish (EU)" },
                                      { "pob", "Portuguese (BR)" },
                                      { "hrv", "Croatian" },
                                      { "bul", "Bulgarian" },
@@ -175,7 +176,7 @@ const char *subs_lang_name(const char *code) {
   const char *name = lookup(LANGS, lang);
   if (name)
     return name;
-  if (strcmp(lang, "spl") && (name = lookup(SUBNAMES, lang)))
+  if (strcmp(lang, "spl") && strcmp(lang, "spn") && (name = lookup(SUBNAMES, lang)))
     return name;
   const Language *language = standard_language(lang);
   return language ? language->name : NULL;

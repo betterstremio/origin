@@ -308,6 +308,7 @@ static int vsyncOn
 #include "core/store.h"
 #include "core/migrate.h"
 #include "core/i18n.h"
+#include "core/best.h"
 #include "core/shortcuts.h"
 #include "core/stremio.h"
 #include "core/sync.h"
@@ -1082,6 +1083,7 @@ int main(int argc, char **argv) {
     img_set_budget_mb(img_budget_mb() * fill_dev_budget_pct() / 100); /* development: SB_DEV_BUDGET_PCT */
   i18n_init(plat_asset_dir(),
             getenv("SB_LANG") ? getenv("SB_LANG") : store_get("uiLang", "auto")); /* SB_LANG=ar: development */
+  best_set_spanish(i18n_spanish());
 #if SB_MAC_MENU
   plat_menu_init(); /* the menu bar, in the app's language */
 #endif
@@ -1600,6 +1602,7 @@ int main(int argc, char **argv) {
 #if SB_WEBOS
     if (plat_take_locale_change()) {
       int changed = i18n_refresh_tv_lang();
+      best_set_spanish(i18n_spanish());
       const char *want = getenv("SB_LANG");
       if (!want)
         want = store_get("uiLang", "auto");
