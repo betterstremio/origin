@@ -159,6 +159,8 @@ static int has_word(const char *s, const char *w) {
 static const char *res_of_video(int w, int h) {
   if (!w || !h)
     return "";
+  if (w >= 6000 || h >= 3400)
+    return "8K";
   if (w >= 3200 || h >= 1800)
     return "4K";
   if (w >= 2400 || h >= 1300)
@@ -1067,6 +1069,8 @@ static const char *fail_reason(void) {
     return T(form_touch() ? "This device can’t play HEVC 10-bit video" : "This TV can’t play HEVC 10-bit video");
   if (c && strstr(hdr, "DV") && !strstr(hdr, "HDR") && !c->dv)
     return T(form_touch() ? "This device can’t play Dolby Vision video" : "This TV can’t play Dolby Vision video");
+  if (c && res && !strcmp(res, "8K"))
+    return T(form_touch() ? "This device can’t play 8K video" : "This TV can’t play 8K video");
   if (c && res && !strcmp(res, "4K") && c->maxRes && c->maxRes < 2160)
     return T(form_touch() ? "This device can’t play 4K video" : "This TV can’t play 4K video");
   int hdrS = has_word(lab, "hdr") || has_word(lab, "hdr10") || strstr(lab, "hdr10+") || has_word(lab, "hlg");

@@ -623,7 +623,7 @@ static void retry_act(int a, int b) {
   phone_streams_show(type, id, vid, title, label, S.season, S.episode);
 }
 static void draw_badge(const StreamTags *g, float x, float y) {
-  int k4 = !strcmp(g->res, "4K"), hd = !strcmp(g->res, "1080p") || !strcmp(g->res, "1440p");
+  int k4 = !strcmp(g->res, "4K") || !strcmp(g->res, "8K"), hd = !strcmp(g->res, "1080p") || !strcmp(g->res, "1440p");
   gfx_rrect(x, y, BADGE_W, BADGE_H, 7, k4 ? ACC : WHITE_A(hd ? 44 : 22));
   const char *t = g->res[0] ? g->res : "\xe2\x80\x94";
   text_draw(t, x + BADGE_W / 2, y + BADGE_H / 2 - text_line_height(13) / 2.0f, 13, 800,

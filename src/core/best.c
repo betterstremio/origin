@@ -157,7 +157,7 @@ static const char *size_named(const char *s) {
         isalpha((unsigned char)p[1 + h]))
       continue;
     int w = atoi(b), v = atoi(p + 1), n = w > v ? w : v;
-    return n >= 3200 ? "4K" : n >= 2400 ? "1440p" : n >= 1700 ? "1080p" : n >= 1200 ? "720p" : "SD";
+    return n >= 6000 ? "8K" : n >= 3200 ? "4K" : n >= 2400 ? "1440p" : n >= 1700 ? "1080p" : n >= 1200 ? "720p" : "SD";
   }
   return "";
 }
@@ -165,10 +165,10 @@ const char *best_res_of(const char *label) {
   char s[2048];
   lower(label, s, sizeof s);
   /* the number first: in "1080p UHD BluRay" and "4K Remastered 1080p" the words tell of the disc or the scan */
-  static const char *const N[][2] = { { "2160p", "4K" },    { "1440p", "1440p" }, { "1080p", "1080p" },
-                                      { "1080i", "1080p" }, { "720p", "720p" },   { "576p", "SD" },
-                                      { "576i", "SD" },     { "540p", "SD" },     { "480p", "SD" },
-                                      { "480i", "SD" } };
+  static const char *const N[][2] = { { "2160p", "4K" },    { "4320p", "8K" },    { "1440p", "1440p" },
+                                      { "1080p", "1080p" }, { "1080i", "1080p" }, { "720p", "720p" },
+                                      { "576p", "SD" },     { "576i", "SD" },     { "540p", "SD" },
+                                      { "480p", "SD" },     { "480i", "SD" } };
   char u[2048];
   snprintf(u, sizeof u, "%s", s);
   blank(u, "._-");
@@ -180,6 +180,8 @@ const char *best_res_of(const char *label) {
   const char *size = size_named(s);
   if (*size)
     return size;
+  if (has_word(s, "8k"))
+    return "8K"; /* ("8K UHD": before the word both sizes share) */
   if (has_word(s, "4k") || has_word(s, "uhd"))
     return "4K";
   if (has_word(s, "2k") || has_word(s, "qhd"))
@@ -422,7 +424,8 @@ static int seeds_of(const char *t) {
   return marked_num(t, "\xf0\x9f\x91\xa5"); /* 👥 last: beside another mark it counts the peers */
 }
 static int res_n(const char *r) {
-  return !strcmp(r, "4K")      ? 2160
+  return !strcmp(r, "8K")      ? 4320 /* over every ceiling: listed, never the best pick */
+         : !strcmp(r, "4K")    ? 2160
          : !strcmp(r, "1440p") ? 1440
          : !strcmp(r, "1080p") ? 1080
          : !strcmp(r, "720p")  ? 720

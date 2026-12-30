@@ -293,6 +293,11 @@ int main(void) {
     want("pref res 1080, custom order: the 1080p", pickp("custom", "res", rs, 3, 1080, 0, 0), 1);
     want("pref res 720: the 720p", pickp("lang", "", rs, 3, 720, 0, 0), 2);
     want("pref res 2160 on a 4K TV: 4K", pickp("picture", "", rs, 3, 2160, 0, 0), 0);
+    /* 8K: above every panel the app knows of, so never the pick, however it is named and even when it stands alone */
+    Stream ks[3] = { mk("A", "Movie 8K UHD HDR WEB-DL", 60, 0), mk("B", "Movie 4320p AI WEB-DL", 60, 0),
+                     mk("C", "Movie 1080p WEB-DL", 8, 0) };
+    want("8K beside a 1080p: the 1080p", pickp("picture", "", ks, 3, 0, 0, 0), 2);
+    want("8K alone: nothing", pickp("picture", "", ks, 2, 0, 0, 0), -1);
     int only4k = pickp("picture", "", rs, 1, 1080, 0, 0);
     want("pref res 1080: only a 2160p stream: nothing", only4k, -1);
     const TvCaps *keep = tvc;
