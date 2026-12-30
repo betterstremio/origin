@@ -2351,21 +2351,21 @@ static void meta_try(MetaReq *r) {
     return;
   }
   if (r->bi >= r->nb) {
-    meta_done(r, r->prefetch ? sb_meta_cached(r->type, r->id) : NULL);
+    meta_done(r, sb_meta_cached(r->type, r->id)); /* (what is in memory is better than nothing) */
     return;
   }
   char url[ADDON_URL_MAX + 512];
   addon_url(url, sizeof url, r->bases[r->bi++], "meta", r->type, r->id, NULL);
   if (r->prefetch)
     net_get_bg_max(url, 10000, META_PREFETCH_MAX, on_meta, r);
-  else if (r->part) /* (only the episodes are missing: the page does not wait long for them) */
-    net_get_bg_max(url, META_PART_MS, 32u << 20, on_meta, r);
+  else if (r->part && r->bi > 1) /* (only the episodes are missing: the page does not wait long for them) */
+    net_get_timeout(url, META_PART_MS, on_meta, r);
   else
     net_get(url, on_meta, r);
 }
 static void meta_go(MetaReq *r) {
   if (!r->nb && !r->part) {
-    meta_done(r, r->prefetch ? sb_meta_cached(r->type, r->id) : NULL);
+    meta_done(r, sb_meta_cached(r->type, r->id));
     return;
   }
   meta_try(r);

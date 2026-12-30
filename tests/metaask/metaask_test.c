@@ -12,7 +12,7 @@ static cJSON *addons;
 static NetCb pendCb;
 static void *pendUd;
 static char pendUrl[256];
-static int fromDisk, written;
+static int fromDisk, written, waits; /* waits: the last request's time, ms; 0: the usual one */
 cJSON *store_branch(const char *key, int create) {
   (void)key;
   (void)create;
@@ -57,8 +57,9 @@ unsigned iptv_meta_rev(void) {
 const char *T(const char *en) {
   return en;
 }
+static double now = 1000;
 double app_now(void) {
-  return 0;
+  return now;
 }
 void audiolang_alias(const char *id, const char *imdb) {
   (void)id;
@@ -91,6 +92,12 @@ unsigned net_get(const char *url, NetCb cb, void *ud) {
   snprintf(pendUrl, sizeof pendUrl, "%s", url);
   pendCb = cb;
   pendUd = ud;
+  waits = 0;
+  return 1;
+}
+unsigned net_get_timeout(const char *url, int timeoutMs, NetCb cb, void *ud) {
+  net_get(url, cb, ud);
+  waits = timeoutMs;
   return 1;
 }
 unsigned net_get_bg_max(const char *url, int timeoutMs, size_t maxBody, NetCb cb, void *ud) {
@@ -135,8 +142,9 @@ static void no_episodes(void) {
   calls = 0;
   /* the next one's episodes, under the first one's words; the copy on disk has both, and not its cacheMaxAge */
   sb_meta("series", "tt70", on_got, NULL);
+  assert(!waits);
   answer("one.test", BARE);
-  assert(!calls);
+  assert(!calls && waits == 5000); /* (only the episodes are missing) */
   answer("cinemeta", SHOW);
   assert(calls == 1 && !strcmp(got, "Own words") && episodes("tt70") == 1);
   assert(strstr(onDisk, "Own words") && strstr(onDisk, "tt70:1:1") && !strstr(onDisk, "cacheMaxAge"));
@@ -149,7 +157,7 @@ static void no_episodes(void) {
   fromDisk = 1;
   sb_meta("series", "tt72", on_got, NULL);
   answer("disk", BARE);
-  assert(calls == 2);
+  assert(calls == 2 && !waits); /* (the addon of the details has its whole time) */
   answer("one.test", SHOW);
   assert(calls == 3 && !strcmp(got, "A show") && episodes("tt72") == 1);
   /* one with them stays when the addon forgets them for a moment */
@@ -166,6 +174,20 @@ static void no_episodes(void) {
   answer("cinemeta", "");
   assert(calls == 5 && !strcmp(got, "Own words"));
   fromDisk = 0;
+  /* in memory without episodes: at once within the minute, asked again after it, and still there when nobody answers */
+  now += 59;
+  sb_meta("series", "tt74", on_got, NULL);
+  assert(calls == 6 && !pendCb);
+  now += 2;
+  got[0] = 0;
+  sb_meta("series", "tt74", on_got, NULL);
+  answer("one.test", "");
+  assert(calls == 6);
+  answer("cinemeta", "");
+  assert(calls == 7 && !strcmp(got, "Own words") && !pendCb);
+  sb_meta("series", "tt74", on_got, NULL);
+  answer("one.test", SHOW);
+  assert(calls == 8 && episodes("tt74") == 1);
   cJSON_Delete(addons);
   addons = was;
 }
