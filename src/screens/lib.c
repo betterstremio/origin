@@ -6,6 +6,7 @@
 #include "screens/lib.h"
 #include "core/videos.h"
 #include "core/keys.h"
+#include "core/addons.h"
 #include "core/i18n.h"
 #include "core/iptv_lists.h"
 #include "core/json.h"
@@ -27,10 +28,14 @@
 #define CHANNELS 6
 #define NF 7
 #define NB (NF + 1) /* the categories, then the sort */
-#define COLS 5
 #define REM_MAX 200 /* the most titles the grid looks through to find the one just taken out (its fade) */
 #define LW 300.0f /* the posters */
 #define LSTEP 352.0f
+#define COLS lib_cols()
+/* five posters a row, and one more for each that fits in a window wider than a TV's picture */
+static int lib_cols(void) {
+  return SB_W > 1920 ? 5 + (int)((SB_W - 1920) / LSTEP) : 5;
+}
 #define GRID_X 62.0f
 #define GRID_TOP 300.0f
 #define ROW0_Y (GRID_TOP + 36)
@@ -169,8 +174,8 @@ static void load(void) {
     LibIt *o = &L.all[L.nall++];
     memset(o, 0, sizeof *o);
     Item *it = &o->it;
-    snprintf(it->id, sizeof it->id, "%s", js_str(x, "_id", ""));
     const char *type = js_str(x, "type", "");
+    sb_item_id(it, type, js_str(x, "_id", ""));
     it->video = vid_kind(type, it->id, js_str(x, "posterShape", NULL));
     snprintf(it->type, sizeof it->type, "%s",
              it->video || sb_type_channel(type) || !strcmp(type, "series") ? type : "movie");
@@ -178,7 +183,7 @@ static void load(void) {
     snprintf(it->poster, sizeof it->poster, "%s", js_str(x, "poster", ""));
     snprintf(it->background, sizeof it->background, "%s", js_str(x, "background", ""));
     snprintf(it->logo, sizeof it->logo, "%s", js_str(x, "logo", ""));
-    const char *vid = js_str(st, "video_id", "");
+    const char *vid = lib_vid(x);
     snprintf(it->videoId, sizeof it->videoId, "%s", *vid ? vid : it->id);
     o->year = atoi(js_str(x, "year", ""));
     if (!o->year)
@@ -556,8 +561,11 @@ static int lib_meta_moved(void) {
   const cJSON *lib = store_node("lib"), *x = cJSON_IsObject(lib) ? lib->child : NULL;
   for (int i = 0; i < L.nall; i++) {
     LibIt *o = &L.all[i];
-    while (x && strncmp(js_str(x, "_id", ""), o->it.id, sizeof o->it.id - 1))
+    char *longId = addon_id_full(o->it.id);
+    while (x && (longId ? strcmp(js_str(x, "_id", ""), longId)
+                        : strncmp(js_str(x, "_id", ""), o->it.id, sizeof o->it.id - 1)))
       x = x->next; /* (the entries load() left out) */
+    free(longId);
     if (!x)
       return 1; /* not where it was: the library moved under the list, which is read again */
     const cJSON *l = x->string && !strcmp(x->string, o->it.id) ? x : lib_get(o->it.id);
@@ -606,6 +614,12 @@ static void lib_series_warm(void) {
   }
 }
 static void tick(float dt) {
+  static int cols; /* the window got wider or narrower: the poster in focus is in another row */
+  if (cols != COLS) {
+    cols = COLS;
+    if (L.zone == 1)
+      tween_set(&L.gridY, -(L.idx / cols) * row_h());
+  }
   lib_series_warm();
   if (lib_meta_moved())
     L.ver = lib_ver() - 1;
