@@ -4,8 +4,10 @@
    order), and a grid of large posters under them, the focused row on top. */
 #include "screens/board.h"
 #include "screens/lib.h"
+#include "screens/faces.h"
 #include "core/videos.h"
 #include "core/keys.h"
+#include "core/addons.h"
 #include "core/i18n.h"
 #include "core/iptv_lists.h"
 #include "core/json.h"
@@ -27,10 +29,14 @@
 #define CHANNELS 6
 #define NF 7
 #define NB (NF + 1) /* the categories, then the sort */
-#define COLS 5
 #define REM_MAX 200 /* the most titles the grid looks through to find the one just taken out (its fade) */
 #define LW 300.0f /* the posters */
 #define LSTEP 352.0f
+#define COLS lib_cols()
+/* five posters a row, and one more for each that fits in a window wider than a TV's picture */
+static int lib_cols(void) {
+  return SB_W > 1920 ? 5 + (int)((SB_W - 1920) / LSTEP) : 5;
+}
 #define GRID_X 62.0f
 #define GRID_TOP 300.0f
 #define ROW0_Y (GRID_TOP + 36)
@@ -169,17 +175,16 @@ static void load(void) {
     LibIt *o = &L.all[L.nall++];
     memset(o, 0, sizeof *o);
     Item *it = &o->it;
-    snprintf(it->id, sizeof it->id, "%s", js_str(x, "_id", ""));
     const char *type = js_str(x, "type", "");
+    sb_item_id(it, type, js_str(x, "_id", ""));
     it->video = vid_kind(type, it->id, js_str(x, "posterShape", NULL));
-    snprintf(it->type, sizeof it->type, "%s",
-             it->video || sb_type_channel(type) || !strcmp(type, "series") ? type : "movie");
+    snprintf(it->type, sizeof it->type, "%s", *type ? type : "movie"); /* (its own: its addon answers to no other) */
     it->crop = sb_shape_crop(it, js_str(x, "posterShape", NULL));
     snprintf(it->name, sizeof it->name, "%s", js_str(x, "name", ""));
     snprintf(it->poster, sizeof it->poster, "%s", js_str(x, "poster", ""));
     snprintf(it->background, sizeof it->background, "%s", js_str(x, "background", ""));
     snprintf(it->logo, sizeof it->logo, "%s", js_str(x, "logo", ""));
-    const char *vid = js_str(st, "video_id", "");
+    const char *vid = lib_vid(x);
     snprintf(it->videoId, sizeof it->videoId, "%s", *vid ? vid : it->id);
     o->year = atoi(js_str(x, "year", ""));
     if (!o->year)
@@ -204,6 +209,9 @@ static void load(void) {
     o->caught = !o->done && caught;
     /* a series between two episodes is in progress too (it was filed under Not watched) */
     o->going = !o->done && (o->cw || o->caught || begun || (movie && playing(st)));
+    if (!o->done && !o->going && !card_is_channel(it) && !(js_num(st, "timesWatched", 0) > 0) &&
+        !(js_num(st, "timeOffset", 0) > 0) && !(js_num(st, "overallTimeWatched", 0) > 0))
+      o->seen = 0; /* (adding a title sets its lastWatched as well: nothing of it was watched) */
     o->hist = hist;
     if (hist && !o->done && !o->going) {
       L.nall--; /* (a film played to its very end without being marked: as Continue Watching, not shown) */
@@ -222,7 +230,7 @@ static int pass(const LibIt *o, int f) {
   case 0:
     return 1;
   case 1:
-    return !strcmp(o->it.type, "movie");
+    return !o->it.video && strcmp(o->it.type, "series"); /* (and an addon's own types: "other", "anime") */
   case 2:
     return !strcmp(o->it.type, "series");
   case 3:
@@ -245,7 +253,7 @@ static int cmp(const void *a, const void *b) {
   const LibIt *x = &L.all[*(const int *)a], *y = &L.all[*(const int *)b];
   double d;
   if (g_sk == 2)
-    return strcasecmp(x->it.name, y->it.name);
+    return name_cmp(x->it.name, y->it.name);
   if (g_sk == 3 && y->year != x->year)
     return y->year - x->year;
   if (g_sk == 1 && (d = y->seen - x->seen) != 0)
@@ -282,6 +290,20 @@ static void render(void) {
 }
 static const LibIt *at(int i) {
   return i >= 0 && i < L.n ? &L.all[L.items[i]] : NULL;
+}
+
+/* the library read again: the focus stays on its title, wherever that is now (one taken out: on the place it had) */
+static void reload(int follow) {
+  char id[sizeof L.all->it.id] = "";
+  if (follow && at(L.idx))
+    snprintf(id, sizeof id, "%s", at(L.idx)->it.id);
+  load();
+  render();
+  for (int i = 0; *id && i < L.n; i++)
+    if (!strcmp(at(i)->it.id, id)) {
+      L.idx = i;
+      break;
+    }
 }
 
 /* ---- the rail ---- */
@@ -387,8 +409,7 @@ static void enter(const void *p) {
   L.built = 1;
   if (!keep) {
     L.ver = lib_ver();
-    load();
-    render();
+    reload(L.zone == 1 && L.idx > 0); /* (at the first title: a new one before it is what one comes to see) */
   }
   L.pc.dur = L.ps.dur = L.pf.dur = GLIDE_DUR;
   bg_set(NULL, 0, NULL); /* no backdrop behind My List */
@@ -557,8 +578,11 @@ static int lib_meta_moved(void) {
   const cJSON *lib = store_node("lib"), *x = cJSON_IsObject(lib) ? lib->child : NULL;
   for (int i = 0; i < L.nall; i++) {
     LibIt *o = &L.all[i];
-    while (x && strncmp(js_str(x, "_id", ""), o->it.id, sizeof o->it.id - 1))
+    char *longId = addon_id_full(o->it.id);
+    while (x && (longId ? strcmp(js_str(x, "_id", ""), longId)
+                        : strncmp(js_str(x, "_id", ""), o->it.id, sizeof o->it.id - 1)))
       x = x->next; /* (the entries load() left out) */
+    free(longId);
     if (!x)
       return 1; /* not where it was: the library moved under the list, which is read again */
     const cJSON *l = x->string && !strcmp(x->string, o->it.id) ? x : lib_get(o->it.id);
@@ -607,6 +631,12 @@ static void lib_series_warm(void) {
   }
 }
 static void tick(float dt) {
+  static int cols; /* the window got wider or narrower: the poster in focus is in another row */
+  if (cols != COLS) {
+    cols = COLS;
+    if (L.zone == 1)
+      tween_set(&L.gridY, -(L.idx / cols) * row_h());
+  }
   lib_series_warm();
   if (lib_meta_moved())
     L.ver = lib_ver() - 1;
@@ -617,8 +647,7 @@ static void tick(float dt) {
     if (was)
       for (int i = 0; i < nw; i++)
         was[i] = *at(i); /* the grid as it was, to find one taken out */
-    load();
-    render();
+    reload(L.zone == 1);
     if (was && L.n == nw - 1)
       for (int i = 0; i < nw; i++) {
         int in = 0;
