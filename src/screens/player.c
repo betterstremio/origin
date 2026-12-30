@@ -1003,6 +1003,8 @@ static void fail(const char *t) {
     best_pass(P.vid, &P.st); /* (a channel off the air: left out until it is picked again) */
   else if (P.canNext)
     best_skip(&P.st); /* OK picks the best of the others */
+  if (P.canNext && !P.pictured) /* (one that broke after it played: its link may only have run out) */
+    best_skip_words(P.vid, &P.st);
   int autoGo = P.canNext && autoPick && !P.pictured && autoTries < AUTO_TRIES;
   P.autoNextAt = autoGo ? now_() + 1.5 : 0;
   if (autoGo)

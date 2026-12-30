@@ -237,6 +237,9 @@ void best_choose_cancel(unsigned tok);
    (filename and size, when the addon gives them: the same file may come back under a new address) */
 void best_skip(const Stream *s);
 int best_skipped(const Stream *s); /* best_skip() was told of it within that half hour */
+/* after best_skip: the video it was for, so that the stream is known again under a new link from an addon that does not
+   say which file it is */
+void best_skip_words(const char *vid, const Stream *s);
 
 void best_tick(void); /* once a frame: hands back worker results, runs the waits */
 #endif

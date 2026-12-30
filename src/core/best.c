@@ -2389,6 +2389,7 @@ static void speed_landed(int ok, double mbps) {
 #define SKIPPED_SEC 1800
 static unsigned long long skipped[SKIPPED_MAX];
 static double skippedAt[SKIPPED_MAX];
+static unsigned long long skippedW[SKIPPED_MAX]; /* beside an address: words_key(), or 0 */
 static int nSkipped;
 static unsigned long long url_hash(const char *u) {
   unsigned long long h = 1469598103934665603ull;
@@ -2405,8 +2406,20 @@ static unsigned long long file_key(const Stream *s) { /* 0: the addon does not s
   snprintf(k, sizeof k, "%s|%.0f", s->filename, s->size);
   return url_hash(k) ^ 0x9e3779b97f4a7c15ull;
 }
+/* an addon that seals its links anew and does not say which file each one is: the stream by all it says of it, for one
+   video. Only link_moved() goes by this: two files can be described in the same words. 0: file_key() tells it */
+static unsigned long long words_key(const char *vid, const Stream *s) {
+  if (file_key(s))
+    return 0;
+  char k[1400];
+  /* (addonKey: the same addon can be installed twice, and only one of the two gave the stream that failed) */
+  snprintf(k, sizeof k, "%s|%llx|%s|%s|%s|%s|%.0f", vid, s->addonKey, s->addon, s->name, s->title, s->filename,
+           s->size);
+  return url_hash(k) | 1;
+}
 static void skip_add(unsigned long long h) {
   skippedAt[nSkipped % SKIPPED_MAX] = app_now();
+  skippedW[nSkipped % SKIPPED_MAX] = 0;
   skipped[nSkipped++ % SKIPPED_MAX] = h;
 }
 void best_skip(const Stream *s) {
@@ -2416,6 +2429,14 @@ void best_skip(const Stream *s) {
   unsigned long long f = file_key(s);
   if (f)
     skip_add(f);
+}
+void best_skip_words(const char *vid, const Stream *s) {
+  if (!vid || !s || !s->url[0])
+    return;
+  unsigned long long h = url_hash(s->url);
+  for (int i = 0; i < nSkipped && i < SKIPPED_MAX; i++)
+    if (skipped[i] == h)
+      skippedW[i] = words_key(vid, s);
 }
 static int was_skipped(const Stream *s) {
   unsigned long long h = url_hash(s->url), f = file_key(s);
@@ -2486,7 +2507,7 @@ _Static_assert(ADDONS_MAX <= BEST_FIRST_ADDONS, "BestFirst must have a place for
    for failed (a stream that plays may have been passed for its quality); best_pass_clear() forgets them. By address
    and by the file the addon names (filename and size): some addons seal every answer's links anew */
 #define PASSED_MAX 256
-static unsigned long long passed[PASSED_MAX];
+static unsigned long long passed[PASSED_MAX], passedW[PASSED_MAX]; /* passedW: as skippedW */
 static int nPassed;
 static char passedVid[80];
 static unsigned long long passed_file(const Stream *s) {
@@ -2503,10 +2524,13 @@ void best_pass(const char *vid, const Stream *s) {
     nPassed = 0;
     snprintf(passedVid, sizeof passedVid, "%s", vid);
   }
+  passedW[nPassed % PASSED_MAX] = words_key(vid, s);
   passed[nPassed++ % PASSED_MAX] = url_hash(s->url);
   unsigned long long f = passed_file(s);
-  if (f)
+  if (f) {
+    passedW[nPassed % PASSED_MAX] = 0;
     passed[nPassed++ % PASSED_MAX] = f;
+  }
 }
 void best_pass_clear(void) {
   nPassed = 0;
@@ -2520,6 +2544,45 @@ static int was_passed(const Stream *s) {
     if (passed[i] == h || (f && passed[i] == f))
       return 1;
   return 0;
+}
+static int remembered(unsigned long long h) {
+  for (int i = 0; i < nSkipped && i < SKIPPED_MAX; i++)
+    if (skipped[i] == h)
+      return 1;
+  for (int i = 0; i < nPassed && i < PASSED_MAX; i++)
+    if (passed[i] == h)
+      return 1;
+  return 0;
+}
+/* An addon's answer has none of a remembered stream's address, and a stream in the same words: the same one under a new
+   link, which is what is remembered from now on. One for one, the failed and the passed over counted together: another
+   file in the same words stays a candidate */
+static void link_moved(const StreamGroup *g, unsigned long long was, unsigned long long words) {
+  unsigned long long to = 0;
+  if (!words)
+    return;
+  for (int k = 0; k < g->n; k++) {
+    const Stream *s = &g->items[k];
+    unsigned long long h = url_hash(s->url);
+    if (h == was)
+      return;
+    if (!to && s->url[0] && words_key(F.vid, s) == words && !remembered(h))
+      to = h;
+  }
+  if (!to)
+    return;
+  for (int i = 0; i < nSkipped && i < SKIPPED_MAX; i++)
+    if (skipped[i] == was)
+      skipped[i] = to;
+  for (int i = 0; i < nPassed && i < PASSED_MAX; i++)
+    if (passed[i] == was)
+      passed[i] = to;
+}
+static void links_moved(const StreamGroup *g) {
+  for (int i = 0; i < nPassed && i < PASSED_MAX; i++)
+    link_moved(g, passed[i], passedW[i]);
+  for (int i = 0; i < nSkipped && i < SKIPPED_MAX; i++)
+    link_moved(g, skipped[i], skippedW[i]);
 }
 static int first_usable_and_fresh(const Stream *s) {
   if (sb_stream_is_limit(s) || was_skipped(s) || was_passed(s))
@@ -2728,6 +2791,7 @@ static int place_of(int gi) {
 static void on_part(StreamGroup *g, int gi, void *ud) {
   if (F.on && !F.fin && (unsigned)(uintptr_t)ud == F.tok) {
     g->n = best_hide_filter(g->items, g->n, NULL); /* a source in another audio language is never a candidate */
+    links_moved(g); /* (before any of it is judged) */
     if (F.prefer)
       for (int i = 0; i < g->n; i++) {
         const Stream *s = &g->items[i];
