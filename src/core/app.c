@@ -1713,7 +1713,7 @@ void app_go(Scr s, const void *params, int noStack) {
   int gone = (s == SCR_DISC && !app_disc_tab_on(disc_cur())) || (s == SCR_VIDS && !app_disc_tab_on(6));
   if (gone)
     s = SCR_HOME; /* a tab no longer shown (Settings > Tabs, Live TV's addon gone), from Back or a colour key: Home */
-  if (!noStack && SCR != s) {
+  if (!noStack && (SCR != s || (s == SCR_SIM && params))) { /* (from one title's similar ones to another's too) */
     float ox, oy;
     int has = 1;
     if (navf.kind == NAV_ZOOM) {
@@ -2021,6 +2021,10 @@ void app_link_tick(void) {
   fprintf(stderr, "[link] %s\n", ok ? "opening title" : "ignored invalid link");
   if (ok)
     app_open_external(t, "");
+#if SB_WINDOWED
+  else if (!p || *p)
+    toast(T("Origin cannot open this"), 3000, NULL); /* (a file or an address dropped on the window) */
+#endif
 }
 void app_open_item(const Item *it) {
   if (SCR == SCR_SEARCH)
