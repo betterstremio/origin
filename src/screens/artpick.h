@@ -3,6 +3,7 @@
 #ifndef SB_ARTPICK_H
 #define SB_ARTPICK_H
 #include "core/stremio.h"
-int artpick_can(const char *type, const char *id); /* there is a key, and TMDB can be asked about this title */
+int artpick_can(const char *type,
+                const char *id); /* TMDB can be asked about this title, or it has a choice to take back */
 void artpick_show(const Item *it); /* it: the title as its page has it, with its own pictures */
 #endif

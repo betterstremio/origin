@@ -40,7 +40,12 @@ static struct {
 static const char *const TAB[ART_KINDS] = { "Poster", "Background", "Logo" };
 
 int artpick_can(const char *type, const char *id) {
-  return ownart_can(type, id) && tmdb_has_key();
+  if (!ownart_can(type, id))
+    return 0;
+  int has = tmdb_has_key();
+  for (int k = 0; k < ART_KINDS && !has; k++) /* (the key was taken out: the way back to the title's own stays) */
+    has = ownart_path(id, k) != NULL;
+  return has;
 }
 static int cells(void) {
   return 1 + A.n[A.tab];
@@ -321,7 +326,8 @@ static void draw_logo(const char *url, float x, float y, const Lay *l) {
   if (t && asp > 0) {
     float w = fminf(bw, bh * asp), h = w / asp;
     gfx_image(t, x + (l->cw - w) / 2, y + (l->ch - h) / 2, w, h, 0, WHITE_A(255), 0, 0, 1, 1);
-  } else if (!*url || img_failed(url)) /* no logo of its own: its name, as the page draws it */
+  } else if (!*url ||
+             img_shaped_failed(url, (int)bw, (int)bh, 0, -1)) /* no logo of its own: its name, as the page draws it */
     text_draw(A.it.name, x + l->cw / 2.0f, y + l->ch / 2.0f - text_line_height(l->tx) / 2.0f, l->tx, 700, WHITE_A(200),
               0, bw, ALIGN_CENTER);
 }
@@ -403,7 +409,7 @@ static void draw_grid(const Lay *l) {
       }
     }
   int rows = (n + wait + l->cols - 1) / l->cols;
-  if (!wait && (n == 1 || A.state == FAILED)) {
+  if (!wait && (n == 1 || A.state == FAILED) && tmdb_has_key()) { /* (without a key nothing was asked) */
     text_draw_wrapped(T(A.state == FAILED ? "TMDB did not answer. Try again in a moment" : "Nothing found."),
                       l->x + l->w / 2, y0 + rh + (touch ? 12 : 0), l->w - 2 * l->pad, 2, touch ? PH_TX_BODY : 26, 500,
                       WHITE_A(190), 0, ALIGN_CENTER, 0);
