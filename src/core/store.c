@@ -110,6 +110,55 @@ static int write_file(const char *p, const void *data, size_t len, int durable) 
 int store_write_atomic(const char *p, const void *data, size_t len) {
   return write_file(p, data, len, 1);
 }
+/* A title added again before 3.3.16 could be saved with freed memory for its year, its name or a picture. Bytes that
+   are not UTF-8 make Nuvio refuse the whole library they are sent with, every time. They go; and a short text that has
+   control characters too was never one, and is left empty. Only a file with such bytes is gone through */
+static int utf8_run(const unsigned char *s) { /* the bytes of the character at s, 0: not one */
+  int n = *s < 0x80 ? 1 : *s >= 0xc2 && *s < 0xe0 ? 2 : (*s & 0xf0) == 0xe0 ? 3 : *s >= 0xf0 && *s < 0xf5 ? 4 : 0;
+  for (int i = 1; i < n; i++)
+    if ((s[i] & 0xc0) != 0x80)
+      return 0;
+  if ((*s == 0xe0 && s[1] < 0xa0) || (*s == 0xed && s[1] > 0x9f) || (*s == 0xf0 && s[1] < 0x90) ||
+      (*s == 0xf4 && s[1] > 0x8f))
+    return 0; /* (longer than it needs to be, half of a pair, past the last one) */
+  return n;
+}
+static int utf8_ok(const char *t) {
+  for (int n; *t; t += n)
+    if (!(n = utf8_run((const unsigned char *)t)))
+      return 0;
+  return 1;
+}
+static int mend_text(char *s, int empty) { /* empty: it may be left with nothing. 1: it had such bytes */
+  if (!s || utf8_ok(s))
+    return 0;
+  int ctl = 0;
+  char *w = s;
+  for (const char *p = s; *p;) {
+    int k = utf8_run((const unsigned char *)p);
+    ctl |= (unsigned char)*p < 0x20 && !strchr("\n\r\t", *p);
+    if (!k)
+      p++;
+    while (k-- > 0)
+      *w++ = *p++;
+  }
+  *w = 0;
+  if (ctl && empty && w - s < 1024)
+    *s = 0;
+  return 1;
+}
+static int mend(cJSON *n) {
+  int done = 0;
+  for (; n; n = n->next) {
+    if (n->child)
+      done += mend(n->child);
+    done += mend_text(n->string, 0); /* (a title is kept under its id: the two stay alike) */
+    const char *v = n->valuestring;
+    if (cJSON_IsString(n) && v) /* (a list or an object kept as text is never emptied) */
+      done += mend_text(n->valuestring, *v != '{' && *v != '[' && !(n->string && !strcmp(n->string, "_id")));
+  }
+  return done;
+}
 /* the file as an object; NULL when it is missing, cannot be read or is not valid JSON. *present: 0 there is no such
    file, 1 it was read, -1 it is there and could not be read (permissions, a folder in its place, a failing disk) */
 static cJSON *load_json(const char *p, int *present) {
@@ -119,7 +168,10 @@ static cJSON *load_json(const char *p, int *present) {
     *present = t ? 1 : (stat(p, &st) != 0 && (errno == ENOENT || errno == ENOTDIR)) ? 0 : -1;
   }
   cJSON *r = t ? cJSON_Parse(t) : NULL;
+  int torn = r && !utf8_ok(t);
   free(t);
+  if (torn)
+    fprintf(stderr, "[store] %d damaged texts mended\n", mend(r));
   if (r && !cJSON_IsObject(r)) {
     cJSON_Delete(r);
     r = NULL;
