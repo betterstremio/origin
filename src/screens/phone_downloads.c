@@ -139,7 +139,7 @@ static void draw_delete(void) {
 }
 static Screen deleteSheet = { NULL, NULL, delete_key, NULL, draw_delete, NULL, NULL, NULL, NULL };
 
-static void size_label(char *out, size_t cap, long long bytes) {
+void phone_size_label(char *out, size_t cap, long long bytes) {
   if (bytes >= 1000000000)
     snprintf(out, cap, "%.2f GB", bytes / 1e9);
   else if (bytes > 0 && bytes < 1000000)
@@ -172,12 +172,15 @@ static void status_label(char *out, size_t cap, const Download *d) {
   case DL_NO_SPACE:
     name = "Not enough storage";
     break;
+  case DL_NO_ANSWER:
+    name = "Your addons did not answer";
+    break;
   default:
     name = "Download failed";
     break;
   }
   char bytes[32];
-  size_label(bytes, sizeof bytes, d->bytes);
+  phone_size_label(bytes, sizeof bytes, d->bytes);
   if (d->state == DL_RUNNING && d->total > 0) {
     double pct = d->bytes * 100.0 / d->total;
     snprintf(out, cap, "%s · %.0f%%", T(name), pct > 100 ? 100 : pct);
@@ -236,7 +239,7 @@ void phone_downloads_draw(float x, float w, float top, float bottom) {
   if (n > 1)
     qsort(items, (size_t)n, sizeof *items, compare);
   char bytes[32];
-  size_label(bytes, sizeof bytes, used);
+  phone_size_label(bytes, sizeof bytes, used);
   text_draw(T1("{size} used by downloads", "size", bytes), x, top + 53, PH_TX_SMALL, 600, PH_TXT2, 0, w, ALIGN_LEFT);
   touch_region(x, y0, w, bottom - y0, NULL, &page);
   gfx_clip_push(x, y0, w, bottom - y0);

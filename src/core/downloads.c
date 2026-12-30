@@ -21,7 +21,23 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
+#include <time.h>
 #include <unistd.h>
+
+#ifndef DL_SECOND
+#define DL_SECOND 1000 /* of the waits below, in milliseconds (the test has shorter ones) */
+#endif
+/* What fails is tried again by itself, later each time. A connection that broke: the same link, which goes on from the
+   last byte if its server can; after this many attempts running that brought nothing (two where nothing can be gone on
+   with), the source has failed. An addon that did not answer is asked again. The rest of the queue goes on meanwhile */
+static const int DROP_WAIT[] = { 5, 15, 60, 120, 300 }, ASK_WAIT[] = { 30, 120, 600 };
+#define DROPS (int)(sizeof DROP_WAIT / sizeof *DROP_WAIT)
+#define ASKS (int)(sizeof ASK_WAIT / sizeof *ASK_WAIT)
+#define ASK_GAP 5 /* seconds from one entry's question to the next one's while addons do not answer */
+#define NO_NETWORK (30 * 60) /* seconds Android is kept awake for a network to come back */
+#define UNSURE 24 /* waits for the internet while no host is known that could tell whether it is there */
+#define ENOUGH 65536 /* bytes: an attempt that brought less brought nothing */
+#define SHORT 17 /* so much of a digest is enough to know a link again */
 
 /* Only the app thread edits the queue and asks addons for sources. The transfer thread owns its files. */
 typedef struct {
@@ -31,6 +47,11 @@ typedef struct {
   double size; /* of the chosen source, as its addon says (0: not said) */
   int exact, maxRes, refreshed;
   Stream *source; /* URLs and request headers stay in memory */
+  char bad[16][SHORT]; /* the links and files that failed, for an entry that chooses its own source */
+  int nbad, drops, asks; /* attempts that brought nothing, and questions without an answer, one after the other */
+  int offline; /* waits in a row for the internet (link_told) */
+  Uint32 waitFrom, wait; /* queued, but not before this long */
+  DownloadState failure; /* what the last source failed with */
 } Entry;
 
 typedef struct {
@@ -40,17 +61,21 @@ typedef struct {
   SDL_SpinLock progressLock;
   long long bytes, total;
   DownloadState result;
-  int expired;
+  int expired, again, gained, fromZero; /* again: only the connection failed; fromZero: what was there was no use */
+  int unheard; /* the server did not answer, or stopped in the middle */
 } Transfer;
 
 static Entry *entries;
 static int count, nextKey, loaded, active, allowed, background, connected;
+static int linkGone; /* there is a network, but nobody answers on it */
 static int dirty, saveOk = 1;
 static Uint32 lastSaveAttempt;
-static Uint32 netChecked;
+static Uint32 netChecked, noNetSince;
+static Uint32 askFrom, askWait; /* addons gave no answer: the next question waits */
+static char partLink[SHA256_BLOCK_SIZE * 2 + 1], partFile[SHA256_BLOCK_SIZE * 2 + 1]; /* what is there already is of */
 static unsigned lookup;
 static Stream candidate;
-static int candidateFound, twins;
+static int candidateFound, twins, limited;
 static int candidateWorse; /* 1: there is no room for it */
 static SDL_Thread *worker;
 static Transfer transfer;
@@ -64,6 +89,12 @@ int downloads_eligible(const Stream *s) {
   if (!s || s->p2p || s->cache == STREAM_CACHE_PENDING || sb_stream_is_limit(s) ||
       (strncasecmp(s->url, "http://", 7) && strncasecmp(s->url, "https://", 8)))
     return 0;
+  /* (an archive or a disc image is no video file, and the others are not taken by response_data) */
+  static const char *const no[] = { ".iso", ".rar", ".zip", ".7z", ".wmv", ".m2ts", ".flv", ".mpg", ".mpeg", ".vob" };
+  size_t n = strlen(s->filename);
+  for (size_t i = 0; i < sizeof no / sizeof *no; i++)
+    if (n > strlen(no[i]) && !strcasecmp(s->filename + n - strlen(no[i]), no[i]))
+      return 0;
   const char *end = s->url + strcspn(s->url, "?#");
   return (end - s->url < 5 || strncasecmp(end - 5, ".m3u8", 5)) &&
          (end - s->url < 4 || strncasecmp(end - 4, ".mpd", 4));
@@ -144,8 +175,12 @@ static int add_entry(cJSON *list, const Entry *e) { /* 0: out of memory */
          cJSON_AddStringToObject(o, "id", d->id) && cJSON_AddStringToObject(o, "vid", d->vid) &&
          cJSON_AddStringToObject(o, "type", d->type) && cJSON_AddStringToObject(o, "title", d->title) &&
          cJSON_AddStringToObject(o, "label", d->label) && cJSON_AddNumberToObject(o, "season", d->season) &&
-         cJSON_AddNumberToObject(o, "episode", d->episode) && cJSON_AddNumberToObject(o, "state", d->state) &&
-         cJSON_AddNumberToObject(o, "position", d->position) && cJSON_AddNumberToObject(o, "maxRes", e->maxRes) &&
+         cJSON_AddNumberToObject(o, "episode", d->episode) &&
+         cJSON_AddNumberToObject(o, "state", d->state == DL_NO_ANSWER ? DL_FAILED : d->state) &&
+         (d->state != DL_NO_ANSWER ||
+          cJSON_AddTrueToObject(o, "noAnswer")) && /* (an older version knows no such state) */
+         cJSON_AddNumberToObject(o, "position", d->position) &&
+         cJSON_AddNumberToObject(o, "maxRes", e->maxRes) &&
          (!e->exact ||
           (cJSON_AddStringToObject(o, "addon", addon) && cJSON_AddStringToObject(o, "link", e->link) &&
            cJSON_AddNumberToObject(o, "size", e->size) && cJSON_AddStringToObject(o, "hash", e->hash) &&
@@ -252,6 +287,8 @@ static void load(void) {
     d->season = (int)js_num(o, "season", -1);
     d->episode = (int)js_num(o, "episode", 0);
     d->state = (int)js_num(o, "state", DL_FAILED);
+    if (d->state == DL_FAILED && js_bool(o, "noAnswer", 0))
+      d->state = DL_NO_ANSWER;
     d->position = js_num(o, "position", 0);
     e->maxRes = (int)js_num(o, "maxRes", 0);
     snprintf(d->id, sizeof d->id, "%s", js_str(o, "id", ""));
@@ -309,13 +346,63 @@ static void link_digest(const Stream *s, char out[SHA256_BLOCK_SIZE * 2 + 1]) {
     snprintf(out + 2 * i, 3, "%02x", sum[i]);
 }
 
-static int select_source(Entry *e, const Stream *s) {
+/* the file as its addon names it, whatever its link is today; empty when it says too little to know it again */
+static void file_digest(const Stream *s, char out[SHA256_BLOCK_SIZE * 2 + 1]) {
+  Stream same = { 0 };
+  out[0] = 0;
+  if (!s->hash[0] && !(s->filename[0] && s->size > 0))
+    return;
+  snprintf(same.url, sizeof same.url, "%llu\n%s\n%.0f\n%s", s->addonKey, s->hash, s->size, s->filename);
+  link_digest(&same, out);
+}
+
+static int is_bad(const Entry *e, const Stream *s) {
+  char link[SHA256_BLOCK_SIZE * 2 + 1], file[SHA256_BLOCK_SIZE * 2 + 1];
+  if (!e->nbad)
+    return 0;
+  link_digest(s, link);
+  file_digest(s, file);
+  for (int i = 0; i < e->nbad; i++)
+    if (!strncmp(e->bad[i], link, SHORT - 1) || !strncmp(e->bad[i], file, SHORT - 1))
+      return 1;
+  return 0;
+}
+
+static void add_bad(Entry *e, const char *digest) {
+  if (digest[0] && e->nbad < (int)(sizeof e->bad / sizeof *e->bad))
+    snprintf(e->bad[e->nbad++], SHORT, "%s", digest);
+}
+
+static int keep_source(Entry *e, const Stream *s) {
   Stream *copy = malloc(sizeof *copy);
   if (!copy)
     return 0;
   *copy = *s;
   free(e->source);
   e->source = copy;
+  return 1;
+}
+static void drop_source(Entry *e) {
+  free(e->source);
+  e->source = NULL;
+}
+
+static void start_over(Entry *e) { /* nothing has failed yet */
+  e->nbad = e->drops = e->asks = e->refreshed = 0;
+  e->wait = 0;
+}
+static void hold(Entry *e, int seconds) {
+  e->item.state = DL_QUEUED;
+  e->waitFrom = SDL_GetTicks();
+  e->wait = (Uint32)seconds * DL_SECOND;
+}
+
+/* the internet is gone while the network is there (a line that is down behind its Wi-Fi): no fault of the source or the
+   addon, so it does not count as an attempt, and a night of it leaves the queue as it was. 1: it waits */
+
+static int select_source(Entry *e, const Stream *s) {
+  if (!keep_source(e, s))
+    return 0;
   e->exact = 1;
   e->addon = s->addonKey;
   link_digest(s, e->link);
@@ -343,7 +430,8 @@ int downloads_add(const Download *item, const Stream *source, int maxResolution)
       dirty = 1;
     }
     if (!source || e->item.key == active ||
-        (e->item.state != DL_FAILED && e->item.state != DL_UNAVAILABLE && e->item.state != DL_NO_SPACE))
+        (e->item.state != DL_FAILED && e->item.state != DL_UNAVAILABLE && e->item.state != DL_NO_SPACE &&
+         e->item.state != DL_NO_ANSWER))
       return DL_ADD_EXISTS;
     if (!select_source(e, source))
       return DL_ADD_FAILED;
@@ -430,17 +518,48 @@ int downloads_busy(void) {
   return active != 0;
 }
 
-/* Keep a partial file only with a strong validator for the exact request. Signed URLs can be issued again, but if
-   they change the transfer starts from zero. The sidecar contains a digest, never the URL or credentials. */
+/* A partial file is gone on with only when the server itself says that it is the same file: its strong ETag, or for the
+   same link the date of its last change. Another link (a signed one is made anew) also has to be the same file to its
+   addon, of the same size, and have the same strong ETag. The sidecar has a line for each: the link's digest, the ETag
+   or date, the size, the file's digest; never the URL or credentials. (An older version reads the first two, and takes
+   an ETag only.) */
 typedef struct {
   Transfer *t;
   FILE *file;
   long long offset, bytes, total, length, from, to, rangeTotal;
-  char digest[SHA256_BLOCK_SIZE * 2 + 1], etag[256], previous[256];
-  unsigned char probe[12];
+  long long wasTotal; /* the whole file's size when the partial one began (-1: not known) */
+  char digest[SHA256_BLOCK_SIZE * 2 + 1], sameFile[SHA256_BLOCK_SIZE * 2 + 1], etag[256], previous[256];
+  char modified[64], date[64];
+  unsigned char probe[200];
   size_t probed;
   int status, checked, rejected, encoded, failed, space, badRange, notice;
 } Response;
+
+static int strong_etag(const char *s) {
+  size_t n = strlen(s);
+  return n > 1 && s[0] == '"' && s[n - 1] == '"';
+}
+
+/* seconds since 1970 of "Sun, 06 Nov 1994 08:49:37 GMT", 0 for anything else */
+static time_t http_date(const char *s) {
+  struct tm tm = { 0 };
+  const char *end = strptime(s, "%a, %d %b %Y %H:%M:%S GMT", &tm);
+  return end && !*end ? timegm(&tm) : 0;
+}
+
+/* the date of a file tells its versions apart only once it is a while old (it counts in seconds): RFC 9110, 8.8.2.2 */
+static int date_is_strong(const Response *r) {
+  time_t modified = http_date(r->modified), now = http_date(r->date);
+  return modified > 0 && now - modified >= 60;
+}
+
+static void header_value(const char *p, char *out, size_t cap) {
+  p += strspn(p, " \t");
+  size_t n = strcspn(p, "\r\n");
+  while (n && (p[n - 1] == ' ' || p[n - 1] == '\t'))
+    n--;
+  snprintf(out, cap, "%.*s", n < cap ? (int)n : 0, p);
+}
 
 static void response_header(const char *line, void *ud) {
   Response *r = ud;
@@ -448,19 +567,20 @@ static void response_header(const char *line, void *ud) {
     const char *p = strchr(line, ' ');
     r->status = p ? atoi(p + 1) : 0;
     r->length = r->from = r->to = r->rangeTotal = -1;
-    r->etag[0] = 0;
+    r->etag[0] = r->modified[0] = r->date[0] = 0;
     r->rejected = r->encoded = 0;
   } else if (!strncasecmp(line, "Content-Range:", 14)) {
     sscanf(line + 14, " bytes %lld-%lld/%lld", &r->from, &r->to, &r->rangeTotal);
   } else if (!strncasecmp(line, "Content-Length:", 15)) {
     sscanf(line + 15, "%lld", &r->length);
   } else if (!strncasecmp(line, "ETag:", 5)) {
-    const char *p = line + 5 + strspn(line + 5, " \t");
-    size_t n = strcspn(p, "\r\n");
-    while (n && (p[n - 1] == ' ' || p[n - 1] == '\t'))
-      n--;
-    if (n > 1 && n < sizeof r->etag && p[0] == '"' && p[n - 1] == '"')
-      snprintf(r->etag, sizeof r->etag, "%.*s", (int)n, p);
+    header_value(line + 5, r->etag, sizeof r->etag);
+    if (!strong_etag(r->etag))
+      r->etag[0] = 0;
+  } else if (!strncasecmp(line, "Last-Modified:", 14)) {
+    header_value(line + 14, r->modified, sizeof r->modified);
+  } else if (!strncasecmp(line, "Date:", 5)) {
+    header_value(line + 5, r->date, sizeof r->date);
   } else if (!strncasecmp(line, "Content-Type:", 13)) {
     const char *p = line + 13 + strspn(line + 13, " \t");
     r->rejected = !strncasecmp(p, "text/", 5) || strcasestr(p, "mpegurl") || strcasestr(p, "dash+xml") ||
@@ -498,7 +618,9 @@ static int start_response(Response *r) {
     return 0;
   if (r->status == 206) {
     if (!r->offset || r->from != r->offset || r->rangeTotal <= r->from || r->to != r->rangeTotal - 1 ||
-        strcmp(r->etag, r->previous) || (r->length >= 0 && r->length != r->rangeTotal - r->from)) {
+        strcmp(strong_etag(r->previous) ? r->etag : r->modified, r->previous) ||
+        (r->wasTotal >= 0 && r->rangeTotal != r->wasTotal) ||
+        (r->length >= 0 && r->length != r->rangeTotal - r->from)) {
       r->badRange = 1;
       return 0;
     }
@@ -526,10 +648,12 @@ static int start_response(Response *r) {
   r->file = fopen(r->t->part, "wb");
   if (!r->file)
     return fail_io(r);
-  if (r->etag[0]) {
+  const char *version = r->etag[0] ? r->etag : date_is_strong(r) ? r->modified : "";
+  if (version[0]) {
     FILE *v = fopen(r->t->validator, "w");
     if (v) {
-      int ok = fprintf(v, "%s\n%s\n", r->digest, r->etag) > 0 && !fflush(v) && !fsync(fileno(v));
+      int ok = fprintf(v, "%s\n%s\n%lld\n%s\n", r->digest, version, r->total, r->sameFile) > 0 && !fflush(v) &&
+               !fsync(fileno(v));
       if (fclose(v) || !ok)
         unlink(r->t->validator);
     }
@@ -575,9 +699,11 @@ static int response_data(const unsigned char *p, size_t n, void *ud) {
     r->probed += k;
     if (r->probed < sizeof r->probe)
       return 1;
-    /* MP4/MOV or Matroska/WebM. Also catches manifests and add-on error pages served as octet-stream. */
+    /* MP4/MOV, Matroska/WebM, AVI or MPEG-TS (packets of 188 bytes). Also catches manifests and add-on error pages
+     * served as octet-stream. */
     if (memcmp(r->probe + 4, "ftyp", 4) && memcmp(r->probe + 4, "moov", 4) && memcmp(r->probe + 4, "mdat", 4) &&
-        memcmp(r->probe, "\x1a\x45\xdf\xa3", 4)) {
+        memcmp(r->probe, "\x1a\x45\xdf\xa3", 4) && (memcmp(r->probe, "RIFF", 4) || memcmp(r->probe + 8, "AVI ", 4)) &&
+        (r->probe[0] != 0x47 || r->probe[188] != 0x47)) {
       r->rejected = 1;
       return 0;
     }
@@ -589,20 +715,34 @@ static int response_data(const unsigned char *p, size_t n, void *ud) {
   return !n || write_data(r, p, n);
 }
 
-static void resume_info(Response *r) {
-  link_digest(&r->t->source, r->digest);
-  FILE *v = fopen(r->t->validator, "r");
+/* the lines of the sidecar (see Response); 0: there is none */
+static int read_sidecar(const char *name, char line[4][256]) {
+  FILE *v = fopen(name, "r");
   if (!v)
-    return;
-  char digest[sizeof r->digest + 1];
-  if (fgets(digest, sizeof digest, v) && !strncmp(digest, r->digest, sizeof r->digest - 1) &&
-      digest[sizeof r->digest - 1] == '\n' && fgets(r->previous, sizeof r->previous, v)) {
-    r->previous[strcspn(r->previous, "\r\n")] = 0;
-    size_t n = strlen(r->previous);
-    if (n > 1 && r->previous[0] == '"' && r->previous[n - 1] == '"')
-      r->offset = file_size(r->t->part);
+    return 0;
+  for (int i = 0; i < 4; i++) {
+    line[i][0] = 0;
+    if (fgets(line[i], 256, v))
+      line[i][strcspn(line[i], "\r\n")] = 0;
   }
   fclose(v);
+  return line[0][0] && line[1][0];
+}
+
+static void resume_info(Response *r) {
+  char was[4][256];
+  link_digest(&r->t->source, r->digest);
+  file_digest(&r->t->source, r->sameFile);
+  if (!read_sidecar(r->t->validator, was))
+    return;
+  int strong = strong_etag(was[1]);
+  long long total = was[2][0] ? atoll(was[2]) : -1;
+  if (strcmp(was[0], r->digest) ? !strong || total <= 0 || !was[3][0] || strcmp(was[3], r->sameFile)
+                                : !strong && !http_date(was[1]))
+    return;
+  snprintf(r->previous, sizeof r->previous, "%s", was[1]);
+  r->wasTotal = total;
+  r->offset = file_size(r->t->part);
 }
 
 static void request_headers(const Response *r, char *out, size_t cap) {
@@ -624,7 +764,8 @@ static void request_headers(const Response *r, char *out, size_t cap) {
 
 static int run_transfer(void *ud) {
   Transfer *t = ud;
-  Response r = { .t = t, .length = -1, .total = -1 };
+  Response r = { .t = t, .length = -1, .total = -1, .wasTotal = -1 };
+  long long had = file_size(t->part);
   resume_info(&r);
   char headers[1024];
   request_headers(&r, headers, sizeof headers);
@@ -637,6 +778,8 @@ static int run_transfer(void *ud) {
   }
   if (r.file && (st == 200 || st == 206) && is_notice(&r, r.bytes)) /* (its length was not told before) */
     r.notice = r.rejected = 1;
+  if (st == 200 && r.probed && r.probed < sizeof r.probe) /* (whole, and too short for a video) */
+    r.rejected = 1;
   int answered = r.status == 200 || r.status == 206; /* (an error page says nothing about the file) */
   if (r.rejected && r.file) { /* what was written is no video */
     unlink(t->part);
@@ -650,6 +793,12 @@ static int run_transfer(void *ud) {
   } else if (r.status == 416 || r.badRange) {
     unlink(t->validator); /* the next attempt starts over */
   }
+  t->fromZero = had && r.checked && !r.offset;
+  t->gained = r.checked && !t->fromZero && r.bytes - r.offset >= ENOUGH;
+  t->again =
+      t->result == DL_FAILED && !r.failed && !r.encoded &&
+      (r.status < 400 || r.status == 408 || r.status == 416 || r.status == 425 || r.status == 429 || r.status >= 500);
+  t->unheard = t->again && r.status < 400 && !r.badRange;
   t->expired = r.notice || r.status == 401 || r.status == 403 || r.status == 404 || r.status == 410;
   SDL_AtomicSet(&t->done, 1);
   return 0;
@@ -706,6 +855,23 @@ static int resolution(const Stream *s) {
   return !strcmp(res, "4K") ? 2160 : atoi(res);
 }
 
+static int is_part(const Stream *s) {
+  char digest[SHA256_BLOCK_SIZE * 2 + 1];
+  link_digest(s, digest);
+  if (partLink[0] && !strcmp(digest, partLink))
+    return 1;
+  file_digest(s, digest);
+  return partFile[0] && !strcmp(digest, partFile);
+}
+
+static void part_info(const Entry *e) {
+  char name[512], was[4][256];
+  path(e->item.key, "etag", name, sizeof name);
+  int there = e->item.bytes > 0 && read_sidecar(name, was);
+  snprintf(partLink, sizeof partLink, "%s", there ? was[0] : "");
+  snprintf(partFile, sizeof partFile, "%s", there ? was[3] : "");
+}
+
 static void on_sources(StreamGroup *group, int index, void *ud) {
   (void)index;
   Entry *e = find(active);
@@ -714,6 +880,7 @@ static void on_sources(StreamGroup *group, int index, void *ud) {
     audiolang_langs(e->item.type, e->item.id, &langs);
     for (int i = 0; i < group->n; i++) {
       const Stream *s = &group->items[i];
+      limited |= sb_stream_is_limit(s);
       if (!downloads_eligible(s))
         continue;
       if (e->exact) {
@@ -725,12 +892,19 @@ static void on_sources(StreamGroup *group, int index, void *ud) {
         }
         continue;
       }
-      if (best_src_tier(s, &langs, 0) == BEST_TIER_HIDDEN)
+      if (is_bad(e, s) || best_src_tier(s, &langs, 0) == BEST_TIER_HIDDEN)
         continue;
       if (e->maxRes) {
         int height = resolution(s);
         if (height < 0 || height > e->maxRes)
           continue;
+      }
+      if (candidateFound == 2)
+        continue;
+      if (is_part(s)) { /* what is there already is worth more than a better file */
+        candidate = *s;
+        candidateFound = 2;
+        continue;
       }
       double dur = best_dur(NULL, e->item.type);
       BestRate rate = { 0 };
@@ -761,6 +935,44 @@ static void on_answer(int pending, int addons, int index, void *ud) {
   (void)ud;
 }
 
+/* no source, or none that is sure */
+static void not_found(Entry *e, int again, int nobody) {
+  if (again)
+    hold(e, ASK_WAIT[e->asks++]);
+  else
+    e->item.state = e->nbad ? e->failure : nobody ? DL_NO_ANSWER : DL_UNAVAILABLE;
+}
+static void transfer_over(Entry *e);
+/* A server that is gone, or an addon, is no reason to wait for ever; no internet is, and it uses up no attempts. So
+   others are asked whether it is there, and the entry stays the active one until they told */
+static void link_result(Entry *e, int there) { /* -1: nobody to ask */
+  int finding = e->item.state == DL_FINDING;
+  active = 0;
+  dirty = 1;
+  linkGone = 0;
+  if (there > 0)
+    e->offline = 0;
+  else if ((there == 0 || e->offline < UNSURE) && (finding || keep_source(e, &transfer.source))) {
+    hold(e, DROP_WAIT[e->offline < DROPS ? e->offline : DROPS - 1]);
+    e->offline++;
+    linkGone = 1;
+    return;
+  }
+  if (finding)
+    not_found(e, e->asks < ASKS, 1);
+  else
+    transfer_over(e);
+}
+static void link_told(int status, const unsigned char *body, size_t len, void *ud) {
+  Entry *e = find(active);
+  if ((unsigned)(uintptr_t)ud == lookup && e)
+    link_result(e, status > 0);
+}
+static void ask_link(Entry *e, const char *but) {
+  active = e->item.key;
+  if (!net_link_ask(but, link_told, (void *)(uintptr_t)++lookup))
+    link_result(e, -1);
+}
 static void sources_done(int total, void *ud) {
   (void)total;
   Entry *e = find(active);
@@ -768,11 +980,28 @@ static void sources_done(int total, void *ud) {
     return;
   if (!visible(e) || !allowed) {
     e->item.state = DL_QUEUED;
-  } else if (candidateFound && !twins) { /* (two that only read the same: which was chosen cannot be told) */
-    begin_transfer(e, &candidate);
-    return;
   } else {
-    e->item.state = DL_UNAVAILABLE;
+    /* (an addon over its limit can say so in its list) */
+    int missed = sb_streams_missed()->n || limited, nobody = sb_streams_missed()->all || limited;
+    int again = missed && e->asks < ASKS;
+    /* (the source of what is there already may be the missing addon's: another one would start from nothing) */
+    int other = !e->exact && candidateFound == 1 && partLink[0];
+    if (candidateFound && !twins &&
+        !(other && again)) { /* (of two that read the same, which was chosen is not known) */
+      e->asks = 0;
+      begin_transfer(e, &candidate);
+      return;
+    }
+    if (missed) {
+      askFrom = SDL_GetTicks();
+      askWait = ASK_GAP * DL_SECOND;
+    }
+    if (nobody && !limited) {
+      ask_link(e, NULL);
+      return;
+    }
+    linkGone &= nobody;
+    not_found(e, again, nobody);
   }
   active = 0;
   dirty = 1;
@@ -810,8 +1039,8 @@ void downloads_retry(int key) {
   Entry *e = find(key);
   if (e && visible(e) &&
       (e->item.state == DL_PAUSED || e->item.state == DL_FAILED || e->item.state == DL_UNAVAILABLE ||
-       e->item.state == DL_NO_SPACE)) {
-    e->refreshed = 0;
+       e->item.state == DL_NO_SPACE || e->item.state == DL_NO_ANSWER)) {
+    start_over(e);
     e->item.state = DL_QUEUED;
     dirty = saveOk = 1; /* (the user asks: saved now, whatever happened before) */
     netChecked = 0;
@@ -842,6 +1071,62 @@ void downloads_remove(int key) {
     drop(e);
 }
 
+/* this account's downloads, whichever of its profiles they are of (the part of an owner before '#') */
+static int account_length(char *own, size_t cap) {
+  return owner_key(own, cap) ? (int)strcspn(own, "#") : 0;
+}
+static int of_account(const Entry *e, const char *own, int n) {
+  return n && e->item.state != DL_REMOVING && !strncmp(e->owner, own, (size_t)n) &&
+         (!e->owner[n] || e->owner[n] == '#');
+}
+
+int downloads_of_account(long long *bytes) {
+  load();
+  char own[256];
+  int n = account_length(own, sizeof own), found = 0;
+  *bytes = 0;
+  for (int i = 0; i < count; i++)
+    if (of_account(&entries[i], own, n)) {
+      found++;
+      *bytes += entries[i].item.bytes;
+    }
+  return found;
+}
+
+void downloads_remove_account(void) {
+  char own[256];
+  int n = account_length(own, sizeof own);
+  for (int i = count - 1; i >= 0; i--)
+    if (of_account(&entries[i], own, n))
+      drop(&entries[i]);
+}
+
+/* Signing out of Stremio ends the profiles made here (sp_forget): what they had passes to the account's own, which is
+   there again after the next sign-in. What that one has already goes. (Nuvio keeps the profiles in the account.) */
+void downloads_keep_account(void) {
+  char own[256];
+  load();
+  int n = acct_is_nuvio() ? 0 : account_length(own, sizeof own);
+  if (!n)
+    return;
+  own[n] = 0;
+  for (int i = count - 1; i >= 0; i--) {
+    Entry *e = &entries[i];
+    if (!of_account(e, own, n) || !e->owner[n])
+      continue;
+    int twice = 0;
+    for (int k = 0; k < count && !twice; k++)
+      twice = entries[k].item.state != DL_REMOVING && !strcmp(entries[k].owner, own) &&
+              !strcmp(entries[k].item.id, e->item.id) && !strcmp(entries[k].item.vid, e->item.vid);
+    if (twice) {
+      drop(e);
+      continue;
+    }
+    snprintf(e->owner, sizeof e->owner, "%s", own);
+    dirty = 1;
+  }
+}
+
 /* A profile that was removed takes its downloads with it. (An account with no profile list yet loses nothing.) */
 static void drop_lost_profiles(void) {
   char own[256];
@@ -869,8 +1154,47 @@ static void drop_lost_profiles(void) {
   }
 }
 
+/* what to do after a transfer that did not end: the same link again after a wait, its addon asked for a new one when it
+   has run out, or, for an entry that chooses its own source, the next best */
+static void transfer_failed(Entry *e) {
+  if (transfer.gained)
+    e->drops = e->refreshed = e->offline = 0;
+  if (transfer.unheard)
+    ask_link(e, transfer.source.url);
+  else
+    transfer_over(e);
+}
+static void transfer_over(Entry *e) {
+  int hopeless = transfer.fromZero || (!e->exact && !e->item.bytes);
+  if (transfer.again && e->drops < (hopeless ? 2 : DROPS) && keep_source(e, &transfer.source)) {
+    hold(e, DROP_WAIT[e->drops++]);
+    return;
+  }
+  e->item.state = transfer.result;
+  int renew = transfer.expired && !e->refreshed;
+  if (transfer.result == DL_NO_SPACE || (e->exact && !renew))
+    return;
+  e->refreshed = renew;
+  drop_source(e);
+  if (!e->exact) {
+    char digest[SHA256_BLOCK_SIZE * 2 + 1];
+    link_digest(&transfer.source, digest);
+    add_bad(e, digest);
+    if (!renew) { /* (the same file under a new link has had its chance) */
+      file_digest(&transfer.source, digest);
+      add_bad(e, digest);
+    }
+    e->failure = transfer.result;
+    e->drops = 0;
+    if (e->nbad == sizeof e->bad / sizeof *e->bad)
+      return;
+  }
+  e->item.state = DL_QUEUED;
+}
+
 static void worker_update(Entry *e) {
   SDL_AtomicLock(&transfer.progressLock);
+  linkGone &= transfer.bytes <= e->item.bytes;
   e->item.bytes = transfer.bytes;
   e->item.total = transfer.total;
   SDL_AtomicUnlock(&transfer.progressLock);
@@ -884,24 +1208,26 @@ static void worker_update(Entry *e) {
     return;
   }
   if (transfer.result == DL_READY) {
-    free(e->source);
-    e->source = NULL;
+    drop_source(e);
     e->item.state = DL_READY;
     e->item.bytes = e->item.total = file_size(transfer.final);
   } else {
     e->item.bytes = file_size(transfer.part);
-    if (e->item.state == DL_RUNNING) {
-      if (transfer.expired && !e->refreshed) {
-        e->refreshed = 1;
-        free(e->source);
-        e->source = NULL;
-        e->item.state = DL_QUEUED;
-      } else {
-        e->item.state = transfer.result;
-      }
-    }
+    if (e->item.state == DL_RUNNING)
+      transfer_failed(e);
   }
   dirty = 1;
+}
+
+static int pending(void) {
+  for (int i = 0; i < count; i++)
+    if (entries[i].item.state <= DL_RUNNING && visible(&entries[i]))
+      return 1;
+  return 0;
+}
+
+int downloads_leave(void) {
+  return pending() && plat_download_leave();
 }
 
 void downloads_pump(void) {
@@ -922,16 +1248,19 @@ void downloads_pump(void) {
   Entry *e = find(active);
   if (check) {
     netChecked = now ? now : 1;
+    int was = connected;
     connected = plat_download_network(downloads_wifi_only());
-    int progress = -2; /* idle */
-    if (connected) {
-      for (int i = 0; i < count; i++) {
-        Entry *pending = &entries[i];
-        if (pending->item.state <= DL_RUNNING && visible(pending)) {
-          progress = -1;
-          break;
-        }
-      }
+    if (connected && !was) {
+      linkGone = 0;
+      for (int i = 0; i < count; i++)
+        entries[i].wait = 0; /* (what they wait for may be this) */
+    }
+    int there = connected && !linkGone;
+    if (there || !background)
+      noNetSince = netChecked;
+    int progress = DL_IDLE;
+    if (pending() && (there || netChecked - noNetSince < NO_NETWORK * DL_SECOND)) {
+      progress = there ? -1 : DL_NO_NETWORK;
       if (progress == -1 && e && e->item.state == DL_RUNNING && e->item.total > 0) {
         long long pct = e->item.bytes * 100 / e->item.total;
         progress = pct > 100 ? 100 : (int)pct;
@@ -951,15 +1280,18 @@ void downloads_pump(void) {
     return;
   for (int i = 0; i < count; i++) {
     e = &entries[i];
-    if (e->item.state != DL_QUEUED || !visible(e))
+    if (e->item.state != DL_QUEUED || !visible(e) || now - e->waitFrom < e->wait ||
+        (!e->source && now - askFrom < askWait))
       continue;
+    e->wait = 0;
     active = e->item.key;
     if (e->source) {
       begin_transfer(e, e->source);
     } else {
       e->item.state = DL_FINDING;
       candidateWorse = 0;
-      candidateFound = twins = 0;
+      candidateFound = twins = limited = 0;
+      part_info(e);
       sb_meta(e->item.type, e->item.id, on_title, (void *)(uintptr_t)++lookup);
     }
     break;
@@ -980,7 +1312,7 @@ void downloads_shutdown(void) {
     remove_entry(e);
   if (loaded) {
     save();
-    plat_download_status(-2, 0);
+    plat_download_status(DL_IDLE, 0);
   }
   for (int i = 0; i < count; i++)
     free(entries[i].source);
@@ -1029,4 +1361,13 @@ void downloads_pause(int key) {}
 void downloads_retry(int key) {}
 void downloads_remove(int key) {}
 void downloads_save_position(int key, double position) {}
+int downloads_leave(void) {
+  return 0;
+}
+int downloads_of_account(long long *bytes) {
+  *bytes = 0;
+  return 0;
+}
+void downloads_remove_account(void) {}
+void downloads_keep_account(void) {}
 #endif

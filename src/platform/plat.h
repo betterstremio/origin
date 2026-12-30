@@ -15,7 +15,9 @@ const char *plat_asset_dir(void);
 const char *plat_data_dir(void);
 #ifdef __ANDROID__
 int plat_download_network(int wifiOnly);
+enum { DL_IDLE = -2, DL_NO_NETWORK = -3 }; /* progress: no work, or work that waits for a network (-1: under way) */
 int plat_download_status(int progress, int visible);
+int plat_download_leave(void); /* the app goes to the back, as with the Home button */
 #endif
 /* the window size to ask for; fullscreen on TVs */
 void plat_window_size(int *w, int *h, Uint32 *flags);
