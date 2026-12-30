@@ -46,6 +46,7 @@
 #include <string.h>
 #include <time.h>
 #include "core/hit.h"
+#include "core/downloads.h"
 #include "core/form.h"
 #include "screens/saver.h"
 #include "screens/phone.h"
@@ -1997,12 +1998,21 @@ static void prof_remove_asked(int yes, void *ud) {
 }
 static void prof_remove_confirm(int id) {
   NvProfile p;
+  static char body[700];
+  long long bytes;
+  snprintf(body, sizeof body, "%s",
+           T("Its list, watch progress and remembered streams on this device are deleted. The Stremio account and the "
+             "other profiles are not touched."));
+  if (downloads_of_profile(id, &bytes)) {
+    char size[32];
+    size_t n = strlen(body);
+    phone_size_label(size, sizeof size, bytes);
+    snprintf(body + n, sizeof body - n, " %s", T1("Its downloads ({size}) are deleted too.", "size", size));
+  }
   for (int i = 0; i < prof_count(); i++)
     if (prof_get(i, &p) && p.index == id)
-      confirm_show(T1("Remove {s}?", "s", p.name),
-                   T("Its list, watch progress and remembered streams on this device are deleted. The Stremio "
-                     "account and the other profiles are not touched."),
-                   T("Remove"), T("Cancel"), prof_remove_asked, (void *)(intptr_t)id);
+      confirm_show(T1("Remove {s}?", "s", p.name), body, T("Remove"), T("Cancel"), prof_remove_asked,
+                   (void *)(intptr_t)id);
 }
 /* the Audio category's line: what its page has here (Android: no DTS rows; Stereo sound on TVs) */
 static const char *aud_sub(void) {
@@ -2587,15 +2597,21 @@ static void on_sync_addons(int changed, void *ud) {
   addon_rows_again();
   S.dirty = 1;
 }
-static void on_logout_asked(int yes, void *ud) {
+static void on_logout_asked(int answer, void *ud) {
   (void)ud;
-  if (yes)
+  if (answer == 2)
+    downloads_remove_account(); /* (while it is still signed in: they are its own) */
+  else if (answer)
+    downloads_keep_account();
+  if (answer)
     logout();
 }
 /* signing out takes the sign-in off this device: asked first, as the other things with a cost are (a press of OK on the
    row, or a tap on a phone, is easy to make by mistake) */
 static void ask_logout(void) {
-  char body[800];
+  long long bytes;
+  int kept = downloads_of_account(&bytes);
+  char body[1000];
   snprintf(body, sizeof body, "%s", T("You will need to sign in again on this device."));
   if (!acct_is_nuvio() && sp_count() > 1) { /* (nothing else has these: Stremio knows only the account's own profile) */
     size_t n = strlen(body);
@@ -2603,7 +2619,17 @@ static void ask_logout(void) {
              T("The other profiles made on this device are deleted, with their lists and watch progress. Signing in "
                "again does not bring them back."));
   }
-  confirm_show(T("Log out?"), body, T("Log out"), T("Cancel"), on_logout_asked, NULL);
+  if (!kept) {
+    confirm_show(T("Log out?"), body, T("Log out"), T("Cancel"), on_logout_asked, NULL);
+    return;
+  }
+  /* signed out, nobody sees the downloads or can delete them: what becomes of them is asked now */
+  char size[32];
+  phone_size_label(size, sizeof size, bytes);
+  size_t n = strlen(body);
+  snprintf(body + n, sizeof body - n, " %s", T1("Your downloads ({size}) are kept until then.", "size", size));
+  confirm_choice(T("Log out?"), body, T("Log out"), T("Log out and delete the downloads"), T("Cancel"), on_logout_asked,
+                 NULL);
 }
 static void on_sync_lib(int changed, void *ud) {
   (void)ud;

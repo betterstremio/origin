@@ -133,6 +133,7 @@ void phone_streams_open_for(const char *type, const char *id, const char *vid, c
 void phone_streams_close(void);
 int phone_streams_on(void);
 void phone_downloads_enter(void);
+void phone_size_label(char *out, size_t cap, long long bytes); /* "1.25 GB" */
 void phone_downloads_tick(float dt);
 void phone_downloads_draw(float x, float width, float top, float bottom);
 

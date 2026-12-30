@@ -640,7 +640,30 @@ static int fix_retry(const char *url) {
 static pthread_mutex_t lkMu = PTHREAD_MUTEX_INITIALIZER;
 static int lkFails, lkWhy;
 static unsigned long long lkAt;
-static void link_note(CURLcode rc, long code) {
+#define LK_UP 4
+static char lkUp[LK_UP][80]; /* the hosts that answered last, the newest first ("https://host"): net_link_ask */
+static int home_host(const char *h) { /* one that says nothing about the internet */
+  int a = 0, b = 0, n = 0, len = (int)strcspn(h, ":");
+  if (*h == '[' || !memchr(h, '.', (size_t)len) || (len > 6 && !strncasecmp(h + len - 6, ".local", 6)))
+    return 1;
+  if (sscanf(h, "%d.%d.%*d.%*d%n", &a, &b, &n) != 2 || n != len)
+    return 0;
+  return a == 10 || a == 127 || (a == 192 && b == 168) || (a == 172 && b >= 16 && b < 32) || (a == 169 && b == 254) ||
+         (a == 100 && b >= 64 && b < 128);
+}
+static void link_up(const char *url) { /* (lkMu held) */
+  char host[64], at[80];
+  url_host(url, host, sizeof host);
+  if (!host[0] || strlen(host) == sizeof host - 1 || home_host(host))
+    return;
+  snprintf(at, sizeof at, "%s://%s", strncasecmp(url, "https", 5) ? "http" : "https", host);
+  int i = 0;
+  while (i < LK_UP - 1 && strcmp(lkUp[i], at))
+    i++;
+  memmove(lkUp[1], lkUp[0], (size_t)i * sizeof *lkUp);
+  memcpy(lkUp[0], at, sizeof at);
+}
+static void link_note(const char *url, CURLcode rc, long code) {
   int why = rc == CURLE_COULDNT_RESOLVE_HOST || rc == CURLE_COULDNT_RESOLVE_PROXY ? NET_WHY_NAME
             : rc == CURLE_COULDNT_CONNECT                                         ? NET_WHY_CONNECT
             : rc == CURLE_OPERATION_TIMEDOUT                                      ? NET_WHY_TIMEOUT
@@ -648,9 +671,10 @@ static void link_note(CURLcode rc, long code) {
                 ? NET_WHY_SECURE
                 : 0;
   pthread_mutex_lock(&lkMu);
-  if (rc == CURLE_OK && code > 0)
+  if (rc == CURLE_OK && code > 0) {
     lkFails = 0;
-  else if (why) {
+    link_up(url);
+  } else if (why) {
     lkFails++;
     lkWhy = why;
     lkAt = ms_now();
@@ -667,6 +691,45 @@ int net_link_down(void) {
   int d = lkFails >= 2 && ms_now() - lkAt < 90000 ? lkWhy : 0;
   pthread_mutex_unlock(&lkMu);
   return d;
+}
+typedef struct {
+  char at[LK_UP][80];
+  int i;
+  NetCb cb;
+  void *ud;
+} LinkAsk;
+static int link_ask_next(LinkAsk *a);
+static void on_link_ask(int status, const unsigned char *body, size_t len, void *ud) {
+  LinkAsk *a = ud;
+  if (status <= 0 && link_ask_next(a))
+    return;
+  a->cb(status, NULL, 0, a->ud);
+  free(a);
+}
+static int link_ask_next(LinkAsk *a) {
+  while (a->i < LK_UP)
+    if (a->at[a->i++][0] && net_get_bg_start(a->at[a->i - 1], 8000, 1, on_link_ask, a))
+      return 1;
+  return 0;
+}
+int net_link_ask(const char *but, NetCb cb, void *ud) {
+  LinkAsk *a = calloc(1, sizeof *a);
+  if (!a)
+    return 0;
+  char host[64];
+  url_host(but, host, sizeof host);
+  pthread_mutex_lock(&lkMu);
+  memcpy(a->at, lkUp, sizeof lkUp);
+  pthread_mutex_unlock(&lkMu);
+  for (int i = 0; i < LK_UP; i++)
+    if (host[0] && a->at[i][0] && !strcmp(strstr(a->at[i], "://") + 3, host))
+      a->at[i][0] = 0;
+  a->cb = cb;
+  a->ud = ud;
+  if (link_ask_next(a))
+    return 1;
+  free(a);
+  return 0;
 }
 int net_host_blocked(void) {
   int r = 0;
@@ -696,7 +759,7 @@ static void net_stats(CURL *c, CURLcode rc, double waitMs) {
   char *pip = NULL;
   f_easy_getinfo(c, CURLINFO_PRIMARY_IP, &pip);
   fix_result(host, rc, code, pip);
-  link_note(rc, code);
+  link_note(eff, rc, code);
   int failed = rc != CURLE_OK || code == 0 || code == 429 || code >= 500;
   pthread_mutex_lock(&mu);
   if (netLog < 0)
@@ -1894,7 +1957,7 @@ static unsigned char *fetch_sync_once(const char *url, const char *hdr, const vo
       url_host(url, h, sizeof h);
       fix_result(h, rc, code, pip); /* (net_stats does this for kept handles) */
     }
-    link_note(rc, code);
+    link_note(url, rc, code);
     f_easy_cleanup(c);
   }
   if (hs)

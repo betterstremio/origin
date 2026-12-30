@@ -1,5 +1,6 @@
 /* The phone's download queue over a made-up server: a film saved whole, resumed after a stop, a list that cannot be
-   read left alone, each profile's downloads kept to itself and gone with it, and the source picked for an episode. */
+   read left alone, each profile's downloads kept to itself and gone with it, the source picked for an episode, what
+   fails tried again by itself, and what an account leaves behind. */
 #include "core/downloads.h"
 #include "core/app.h"
 #include "core/audiolang.h"
@@ -31,7 +32,8 @@ static const char *dir;
 static int profile, profiles[8], nprofiles, away, status, statusAsks, titleAsked, sourceAsks;
 static long long made = 100;
 static Stream offered[60];
-static int noffered;
+static int noffered, noNetwork, leaves, jobRuns;
+static StreamsMissed missed;
 int form_touch(void) {
   return 1;
 }
@@ -48,8 +50,9 @@ int sb_signed_in(void) {
 int acct_is_nuvio(void) {
   return 0;
 }
+static const char *user = "u1";
 const char *sb_user_id(void) {
-  return "u1";
+  return user;
 }
 const char *sb_user_email(void) {
   return "";
@@ -77,21 +80,35 @@ int app_away(void) {
   return away;
 }
 int plat_download_network(int wifi) {
+  return !noNetwork;
+}
+int plat_download_leave(void) {
+  leaves++;
   return 1;
+}
+const StreamsMissed *sb_streams_missed(void) {
+  return &missed;
 }
 int plat_download_status(int progress, int visible) {
   statusAsks++;
   status = progress;
-  return 0;
+  return jobRuns;
 }
 int sb_stream_is_limit(const Stream *s) {
-  return 0;
+  return !strcmp(s->name, "limit");
 }
 void audiolang_langs(const char *type, const char *id, BestLangs *l) {
   memset(l, 0, sizeof *l);
 }
 int best_src_tier(const Stream *s, const BestLangs *l, int x) {
   return 0;
+}
+enum { DL_IDLE = -2, DL_NO_NETWORK = -3 }; /* (plat.h has them for Android only) */
+static int linkDown; /* 1: the internet is gone, 2: and no host is known that could tell */
+int net_link_ask(const char *but, NetCb cb, void *ud) {
+  if (linkDown < 2)
+    cb(linkDown ? 0 : 200, NULL, 0, ud);
+  return linkDown < 2;
 }
 int best_dur(const cJSON *m, const char *type) {
   return 45;
@@ -134,9 +151,12 @@ unsigned sb_streams(const char *type, const char *vid, StreamPartCb part, Stream
   return sb_streams_ex(type, vid, part, done, NULL, ud);
 }
 
-/* ---- the server: a Matroska file of SIZE bytes, with ranges and an ETag; it stops after "cut" bytes when set ---- */
+/* ---- the server: a Matroska file of SIZE bytes, with ranges and an ETag; it stops after "cut" bytes when set, once
+   when "cutOnce" is. A link with "dead" in it is gone, one with "expired" refused ---- */
 enum { SIZE = 200000 };
-static int cut, lastFrom, busy;
+static int cut, cutOnce, lastFrom, busy, hits, begins;
+static const char *etag = "\"v1\"", *modified = "", *magicBytes;
+static int magicAt188;
 static char lastUrl[64];
 static unsigned char byte_at(int i) {
   static const unsigned char magic[] = { 0x1a, 0x45, 0xdf, 0xa3 };
@@ -145,9 +165,19 @@ static unsigned char byte_at(int i) {
 int net_pipe_sync(const char *url, const char *headers, int head, NetHdrSink hs, NetSink sink, void *ud, int stall) {
   char line[128];
   const char *r = strstr(headers, "Range: bytes=");
-  int from = r && strstr(headers, "If-Range: \"v1\"") ? atoi(r + 13) : 0, sent = 0;
+  const char *ir = strstr(headers, "If-Range: "), *version = etag[0] == '"' ? etag : modified;
+  int from = r && ir && !strcmp(ir + 10, version) ? atoi(r + 13) : 0, sent = 0;
   lastFrom = from;
   snprintf(lastUrl, sizeof lastUrl, "%s", url);
+  hits++;
+  begins += !from;
+  if (strstr(url, "dead") || strstr(url, "expired")) {
+    hs(strstr(url, "dead") ? "HTTP/1.1 404 Not Found\r\n" : "HTTP/1.1 403 Forbidden\r\n", ud);
+    sink((const unsigned char *)"gone", 4, ud);
+    return strstr(url, "dead") ? 404 : 403;
+  }
+  if (linkDown)
+    return 0;
   if (busy) {
     hs("HTTP/1.1 503 Service Unavailable\r\n", ud);
     hs("Content-Type: text/html\r\n", ud);
@@ -156,7 +186,15 @@ int net_pipe_sync(const char *url, const char *headers, int head, NetHdrSink hs,
   }
   hs(from ? "HTTP/1.1 206 Partial Content\r\n" : "HTTP/1.1 200 OK\r\n", ud);
   hs("Content-Type: video/x-matroska\r\n", ud);
-  hs("ETag: \"v1\"\r\n", ud);
+  hs("Date: Mon, 01 Jan 2024 00:10:00 GMT\r\n", ud);
+  if (etag[0]) {
+    snprintf(line, sizeof line, "ETag: %s\r\n", etag);
+    hs(line, ud);
+  }
+  if (modified[0]) {
+    snprintf(line, sizeof line, "Last-Modified: %s\r\n", modified);
+    hs(line, ud);
+  }
   snprintf(line, sizeof line, "Content-Length: %d\r\n", SIZE - from);
   hs(line, ud);
   if (from) {
@@ -165,10 +203,16 @@ int net_pipe_sync(const char *url, const char *headers, int head, NetHdrSink hs,
   }
   while (from < SIZE) {
     unsigned char b[1000];
-    if (cut && sent >= cut)
+    if (cut && sent >= cut) {
+      cut = cutOnce ? 0 : cut;
       return 0;
+    }
     for (int i = 0; i < 1000; i++)
       b[i] = byte_at(from + i);
+    if (!from && magicBytes) {
+      memcpy(b, magicBytes, 12);
+      b[188] = magicAt188;
+    }
     if (!sink(b, 1000, ud))
       return 0;
     from += 1000;
@@ -202,6 +246,22 @@ static DownloadState settle(int i) {
     SDL_Delay(10);
   }
   return DL_RUNNING;
+}
+static DownloadState settle_key(int key) {
+  for (int i = 0; i < downloads_count(); i++)
+    if (downloads_at(i)->key == key)
+      return settle(i);
+  return DL_REMOVING;
+}
+static int add(const char *id, const char *vid, int season, int episode, const Stream *s) { /* its key */
+  Download d = item(id, vid, id, season, episode);
+  return downloads_add(&d, s, 0) == DL_ADD_OK ? downloads_at(downloads_count() - 1)->key : 0;
+}
+static void spin(int ms) {
+  for (int k = 0; k < ms / 10; k++) {
+    downloads_pump();
+    SDL_Delay(10);
+  }
 }
 static int whole(int key) {
   char p[600];
@@ -248,16 +308,21 @@ int main(int argc, char **argv) {
   CHECK(downloads_add(&film, &s, 0) == DL_ADD_OK, "a film is added");
   downloads_pump(); /* (saved first) */
   CHECK(statusAsks > asks && status == -1, "Android is asked for background time at once");
-  CHECK(settle(0) == DL_FAILED, "a cut transfer fails");
-  cut = 0;
-  int key = downloads_at(0)->key;
-  busy = 1;
-  downloads_retry(key);
+  CHECK(settle(0) == DL_READY && hits == 3 && whole(downloads_at(0)->key),
+        "a cut transfer goes on by itself, each time");
+  downloads_remove(downloads_at(0)->key);
+  cut = 90000, cutOnce = 1;
+  int key = add("tt1", "tt1", -1, 0, &s);
+  while (cut)
+    spin(10);
+  busy = 1, hits = 0;
   CHECK(settle(0) == DL_FAILED && downloads_at(0)->bytes == 90000, "an error page takes nothing of it away");
-  busy = 0;
+  CHECK(hits == 5, "it fails after five attempts that brought nothing");
+  busy = 0, cutOnce = 0;
   downloads_retry(key);
   CHECK(settle(0) == DL_READY && lastFrom == 90000 && whole(key), "it goes on from its last byte and is whole");
   CHECK(downloads_add(&film, &s, 0) == DL_ADD_EXISTS, "the same film is not added twice");
+  CHECK(!downloads_leave() && !leaves, "nothing is left to do: the app may end");
   downloads_save_position(key, 42);
   downloads_shutdown();
   CHECK(downloads_count() == 1 && downloads_get(key)->position == 42 && whole(key), "it is there after a restart");
@@ -299,6 +364,9 @@ int main(int argc, char **argv) {
   CHECK(downloads_path(other, p, sizeof p) && !access(p, F_OK), "its file is there");
   profile = 1;
   CHECK(downloads_count() == 1 && downloads_at(0)->key == key && whole(key), "the first one's is untouched");
+  long long ofIt = 0;
+  CHECK(downloads_of_profile(2, &ofIt) == 1 && ofIt == SIZE, "the question before it is removed names them");
+  CHECK(!downloads_of_profile(3, &ofIt) && !ofIt, "one without any has none");
   nprofiles = 0, profile = 0;
   SDL_Delay(1000);
   downloads_pump();
@@ -379,6 +447,259 @@ int main(int argc, char **argv) {
   downloads_add(&clip, &old, 0);
   CHECK(settle(4) == DL_UNAVAILABLE && sourceAsks == before + 1, "a clip is not saved as the film");
   downloads_remove(downloads_at(4)->key);
+
+  /* the next best source takes over from a dead one, and one bad link is not asked for twice */
+  offered[0] = src("B 1080p", "https://x/good.mkv");
+  offered[1] = src("A 1080p", "https://x/dead.mkv");
+  noffered = 2, titleAsked = 1, hits = 0;
+  int k1 = add("tt8", "tt8:1:1", 1, 1, NULL);
+  CHECK(settle_key(k1) == DL_READY && !strcmp(lastUrl, "https://x/good.mkv") && hits == 2, "the next best source");
+  downloads_remove(k1);
+  offered[0] = src("B 1080p", "https://x/dead2.mkv");
+  hits = 0;
+  k1 = add("tt8", "tt8:1:1", 1, 1, NULL);
+  CHECK(settle_key(k1) == DL_FAILED && hits == 2, "each dead link once, then it is told");
+  offered[0] = src("B 1080p", "https://x/good.mkv");
+  downloads_retry(k1);
+  CHECK(settle_key(k1) == DL_READY, "asked again by hand, everything is tried again");
+  downloads_remove(k1);
+  /* a link that has run out: the same file's new link is taken, once */
+  Stream signedOne = src("A 1080p", "https://x/expired.mkv?1");
+  snprintf(signedOne.filename, sizeof signedOne.filename, "a.mkv");
+  signedOne.size = SIZE;
+  offered[1] = signedOne;
+  hits = 0;
+  k1 = add("tt8", "tt8:1:1", 1, 1, NULL);
+  while (!hits)
+    spin(10);
+  snprintf(offered[1].url, sizeof offered[1].url, "https://x/expired.mkv?2");
+  CHECK(settle_key(k1) == DL_READY && hits == 3 && !strcmp(lastUrl, "https://x/good.mkv"),
+        "a file's links are not tried for ever");
+  downloads_remove(k1);
+  /* the viewer's own choice is never changed for another */
+  Stream mine = src("A 1080p", "https://x/dead.mkv");
+  offered[1] = mine;
+  k1 = add("tt8", "tt8", -1, 0, &mine);
+  CHECK(settle_key(k1) == DL_FAILED && !strcmp(lastUrl, "https://x/dead.mkv"), "a chosen source stays the chosen one");
+  downloads_remove(k1);
+
+  /* the source of what is there already is gone on with, though another is the best now */
+  offered[0] = src("B 1080p", "https://x/first.mkv");
+  noffered = 1, cut = 90000, cutOnce = 1;
+  k1 = add("tt8", "tt8:1:1", 1, 1, NULL);
+  while (cut)
+    spin(10);
+  downloads_pause(k1);
+  downloads_shutdown();
+  downloads_count();
+  offered[0] = offered[1] = src("A 1080p", "https://x/second.mkv");
+  noffered = 2, titleAsked = 1, missed.n = 1, sourceAsks = 0;
+  downloads_retry(k1);
+  while (sourceAsks < 2)
+    spin(10);
+  CHECK(downloads_get(k1)->bytes == 90000, "it is waited for while its addon does not answer");
+  offered[0] = src("B 1080p", "https://x/first.mkv");
+  missed.n = 0;
+  CHECK(settle_key(k1) == DL_READY && !strcmp(lastUrl, "https://x/first.mkv") && lastFrom == 90000 && whole(k1),
+        "after a restart the same source goes on");
+  downloads_remove(k1);
+
+  /* addons that do not answer: asked again later, and the rest of the queue goes on meanwhile */
+  noffered = 0, missed.n = missed.all = 1, sourceAsks = 0;
+  k1 = add("tt8", "tt8:1:1", 1, 1, NULL);
+  int k2 = add("tt8", "tt8:1:2", 1, 2, NULL);
+  int k3 = add("tt9", "tt9", -1, 0, &s);
+  while (downloads_get(k3)->state != DL_READY && downloads_get(k3)->state <= DL_READY)
+    spin(10);
+  CHECK(downloads_get(k3)->state == DL_READY && downloads_get(k1)->state <= DL_RUNNING, "one that waits blocks nobody");
+  CHECK(downloads_leave() && leaves == 1, "with work left the app goes to the back");
+  CHECK(settle_key(k1) == DL_NO_ANSWER && settle_key(k2) == DL_NO_ANSWER, "then it is told what it was");
+  CHECK(sourceAsks == 8, "each is asked for four times");
+  spin(100);
+  CHECK(strstr(read_index(), "\"state\":5,\"noAnswer\":true") && !strstr(read_index(), "\"state\":9"),
+        "an older version reads it as failed");
+  downloads_retry(k2);
+  linkDown = 1, sourceAsks = 0;
+  while (sourceAsks < 9 && downloads_get(k2)->state <= DL_RUNNING)
+    spin(10);
+  CHECK(downloads_get(k2)->state <= DL_RUNNING, "without internet it waits for as long as that takes");
+  linkDown = 0;
+  CHECK(settle_key(k2) == DL_NO_ANSWER, "and only what fails with it counts");
+  downloads_retry(k2);
+  linkDown = 2;
+  for (int i = 0; i < 1500 && downloads_get(k2)->state <= DL_RUNNING; i++)
+    spin(10);
+  CHECK(settle_key(k2) == DL_NO_ANSWER, "where nothing tells whether there is internet it ends some time");
+  linkDown = 0;
+  /* the line goes while a film comes down: nothing else asks for anything */
+  noffered = 1, offered[0] = src("B 1080p", "https://x/good.mkv"), missed.n = missed.all = 0;
+  for (int own = 0; own < 2; own++) {
+    cut = 90000, cutOnce = 1;
+    int k = add("tt8", own ? "tt8" : "tt8:1:3", own ? -1 : 1, own ? 0 : 3, own ? &offered[0] : NULL);
+    while (cut)
+      SDL_Delay(1), downloads_pump();
+    linkDown = 1, hits = 0;
+    while (hits < 9 && downloads_get(k)->state <= DL_RUNNING)
+      spin(10);
+    CHECK(downloads_get(k)->state <= DL_RUNNING && downloads_get(k)->bytes == 90000, "a film waits for the internet");
+    linkDown = 0;
+    CHECK(settle_key(k) == DL_READY && lastFrom == 90000 && whole(k), "and goes on where it was");
+    downloads_remove(k);
+  }
+  /* away from the screen Android is not kept awake for it for ever */
+  linkDown = away = jobRuns = 1;
+  int last = add("tt8", "tt8", -1, 0, &offered[0]);
+  for (int i = 0; i < 200 && status != DL_NO_NETWORK; i++)
+    spin(10);
+  CHECK(status == DL_NO_NETWORK, "it says that there is no internet");
+  for (int i = 0; i < 400 && status != DL_IDLE; i++)
+    spin(10);
+  CHECK(status == DL_IDLE && downloads_get(last)->state == DL_QUEUED, "after a while it waits for the app");
+  linkDown = away = jobRuns = 0;
+  CHECK(settle_key(last) == DL_READY, "which goes on with it");
+  downloads_remove(last);
+  noffered = 0, missed.n = missed.all = 1;
+  downloads_shutdown();
+  CHECK(downloads_get(k1) == NULL && downloads_count() && downloads_get(k1)->state == DL_NO_ANSWER, "it is kept");
+  downloads_retry(k1);
+  while (!sourceAsks || downloads_get(k1)->state == DL_FINDING)
+    spin(10);
+  missed.n = missed.all = 0, noffered = 1, offered[0] = src("B 1080p", "https://x/good.mkv");
+  CHECK(settle_key(k1) == DL_READY, "and found once they answer");
+  offered[0] = src("limit", "https://x/limit.mkv");
+  downloads_retry(k2);
+  CHECK(settle_key(k2) == DL_NO_ANSWER, "an addon over its limit is no empty list");
+  offered[0] = src("B 4K", "https://x/4k.mkv");
+  missed.n = 1; /* (one of two) */
+  downloads_retry(k2);
+  CHECK(settle_key(k2) == DL_UNAVAILABLE, "others did answer: they have nothing");
+  missed.n = 0;
+  downloads_remove(k1), downloads_remove(k2), downloads_remove(k3);
+
+  /* going on from the last byte: only what the server says is the same file */
+  struct {
+    const char *what, *etag, *modified, *etag2, *modified2, *url2;
+    double size2;
+    int from;
+  } go[] = {
+    { "strong ETag", "\"v1\"", "", NULL, NULL, NULL, 0, 90000 },
+    { "another ETag", "\"v1\"", "", "\"v2\"", NULL, NULL, 0, 0 },
+    { "weak ETag", "W/\"v1\"", "", NULL, NULL, NULL, 0, 0 },
+    { "a date", "", "Mon, 01 Jan 2024 00:00:00 GMT", NULL, NULL, NULL, 0, 90000 },
+    { "weak ETag and a date", "W/\"v1\"", "Mon, 01 Jan 2024 00:00:00 GMT", NULL, NULL, NULL, 0, 90000 },
+    { "another date", "", "Mon, 01 Jan 2024 00:00:00 GMT", NULL, "Mon, 01 Jan 2024 00:05:00 GMT", NULL, 0, 0 },
+    { "a date of this minute", "", "Mon, 01 Jan 2024 00:09:59 GMT", NULL, NULL, NULL, 0, 0 },
+    { "nothing", "", "", NULL, NULL, NULL, 0, 0 },
+    { "a new link, strong ETag", "\"v1\"", "", NULL, NULL, "https://x/a.mkv?2", 0, 90000 },
+    { "a new link, a date", "", "Mon, 01 Jan 2024 00:00:00 GMT", NULL, NULL, "https://x/a.mkv?2", 0, 0 },
+    { "a new link, another ETag", "\"v1\"", "", "\"v2\"", NULL, "https://x/a.mkv?2", 0, 0 },
+  };
+  for (size_t i = 0; i < sizeof go / sizeof *go; i++) {
+    Stream f = src("A 1080p", "https://x/a.mkv");
+    snprintf(f.filename, sizeof f.filename, "a.mkv");
+    f.size = SIZE;
+    etag = go[i].etag, modified = go[i].modified, cut = 90000, cutOnce = 1;
+    k1 = add("ttr", "ttr", -1, 0, &f);
+    while (cut)
+      spin(10);
+    downloads_pause(k1);
+    downloads_shutdown();
+    downloads_count();
+    if (go[i].etag2)
+      etag = go[i].etag2;
+    if (go[i].modified2)
+      modified = go[i].modified2;
+    offered[0] = f;
+    if (go[i].url2)
+      snprintf(offered[0].url, sizeof offered[0].url, "%s", go[i].url2);
+    noffered = 1, titleAsked = 1, lastFrom = -1;
+    downloads_retry(k1);
+    CHECK(settle_key(k1) == DL_READY && lastFrom == go[i].from && whole(k1), go[i].what);
+    downloads_remove(k1);
+  }
+  etag = "\"v1\"", modified = "";
+  /* another file under the same ETag (some servers only count): never joined, whoever chose it */
+  offered[0] = src("A 1080p", "https://x/a.mkv");
+  cut = 90000;
+  k1 = add("tt8", "tt8:1:1", 1, 1, NULL);
+  while (cut)
+    spin(10);
+  downloads_pause(k1);
+  downloads_shutdown();
+  downloads_count();
+  offered[0] = src("A 1080p", "https://x/b.mkv");
+  titleAsked = 1;
+  downloads_retry(k1);
+  CHECK(settle_key(k1) == DL_READY && lastFrom == 0 && whole(k1), "another link that may be another file starts over");
+  downloads_remove(k1);
+  /* a server that cannot go on: not fetched over and over */
+  etag = "", cut = 90000, cutOnce = 0, begins = 0;
+  k1 = add("ttr", "ttr", -1, 0, &s);
+  CHECK(settle_key(k1) == DL_FAILED && begins == 3, "from the start three times at most");
+  cut = 0, etag = "\"v1\"";
+  downloads_remove(k1);
+
+  /* what is a video: AVI and MPEG-TS too, and archives are not offered */
+  magicBytes = "RIFF\0\0\0\0AVI ";
+  k1 = add("ttr", "ttr", -1, 0, &s);
+  CHECK(settle_key(k1) == DL_READY, "an AVI file is taken");
+  downloads_remove(k1);
+  magicBytes = "\x47\x40\0\x10xxxxxxxx", magicAt188 = 0x47;
+  k1 = add("ttr", "ttr", -1, 0, &s);
+  CHECK(settle_key(k1) == DL_READY, "a TS file is taken");
+  downloads_remove(k1);
+  magicBytes = "GIF89axxxxxx", magicAt188 = 0;
+  k1 = add("ttr", "ttr", -1, 0, &s);
+  CHECK(settle_key(k1) == DL_UNAVAILABLE, "something else is not");
+  downloads_remove(k1);
+  magicBytes = NULL;
+  Stream iso = src("Disc", "https://x/1");
+  snprintf(iso.filename, sizeof iso.filename, "Film.ISO");
+  CHECK(!downloads_eligible(&iso) && downloads_eligible(&s), "a disc image is not offered");
+
+  /* without a network: Android is told so, and only for so long */
+  noNetwork = 1;
+  k1 = add("ttr", "ttr", -1, 0, &s);
+  spin(20);
+  CHECK(status == -3, "it waits for a network");
+  jobRuns = 1;
+  spin(4000);
+  CHECK(status == -2 && downloads_get(k1)->state == DL_QUEUED, "Android is not kept awake for ever");
+  noNetwork = jobRuns = 0;
+  CHECK(settle_key(k1) == DL_READY, "it goes on when there is one");
+  downloads_remove(k1);
+
+  /* signing out: what the account has, with all its profiles, and nothing of another's */
+  long long bytes;
+  int here = downloads_count();
+  nprofiles = 1, profiles[0] = 2, profile = 2;
+  add("ttr", "ttr", -1, 0, &s);
+  settle(0);
+  CHECK(downloads_count() == 1 && downloads_of_account(&bytes) == here + 1 && bytes >= SIZE, "all of the account's");
+  user = "u2", profile = 0;
+  CHECK(downloads_of_account(&bytes) == 0 && !bytes, "another account has none");
+  downloads_remove_account();
+  user = "u1";
+  CHECK(downloads_of_account(&bytes) == here + 1, "and deletes none of them");
+  downloads_path(key, p, sizeof p);
+  /* the profiles made here end with the sign-in: what they had is the account's own at the next one */
+  downloads_keep_account();
+  profile = nprofiles = 0;
+  downloads_pump();
+  CHECK(downloads_count() == here + 1 && downloads_of_account(&bytes) == here + 1, "another profile's stay too");
+  nprofiles = 1, profiles[0] = profile = 2;
+  add("ttr", "ttr", -1, 0, &s);
+  settle(0);
+  CHECK(downloads_of_account(&bytes) == here + 2, "(the same film in both profiles)");
+  downloads_keep_account();
+  profile = nprofiles = 0;
+  downloads_pump();
+  CHECK(downloads_count() == here + 1, "once");
+  downloads_remove_account();
+  CHECK(downloads_of_account(&bytes) == 0 && access(p, F_OK), "they are gone when the viewer says so");
+  for (int i = 0; i < 4; i++)
+    downloads_add(&(Download){ .key = 0, .season = -1, .type = "movie", .id = { "wxyz"[i] }, .vid = "v" }, &s, 0),
+        settle(i);
 
   /* a list that cannot be saved: told, and Android is not kept busy for it */
   snprintf(p, sizeof p, "%s/downloads/index.tmp", dir);

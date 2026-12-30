@@ -34,5 +34,8 @@
   "Wi-Fi only": "Wi-Fi فقط",
   "Wi-Fi and mobile data": "Wi-Fi وبيانات الجوال",
   "No downloads yet": "لا توجد تنزيلات بعد",
-  "The downloaded file could not be opened": "تعذر فتح الملف الذي تم تنزيله"
+  "The downloaded file could not be opened": "تعذر فتح الملف الذي تم تنزيله",
+  "Your addons did not answer": "لم تُجب إضافاتك",
+  "Your downloads ({size}) are kept until then.": "تبقى تنزيلاتك ({size}) محفوظة حتى ذلك الحين.",
+  "Log out and delete the downloads": "تسجيل الخروج وحذف التنزيلات"
 }

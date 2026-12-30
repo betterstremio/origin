@@ -181,6 +181,30 @@ int main(int argc, char **argv) {
   free(b);
   net_range_free(r);
   verdict("a redirect's cookie reaches the file (pipe)", net_pipe_sync(u, NULL, 0, hdr_sink, sink, NULL, 5) == 200);
+  /* who can tell whether the internet is there: hosts that answered, the newest first, and none of the home's */
+  verdict("the home network's hosts say nothing",
+          home_host("127.0.0.1:80") && home_host("192.168.1.9") && home_host("nas") && home_host("nas.local:32400") &&
+              home_host("[::1]:80") && home_host("172.20.0.1") && !home_host("172.32.0.1") &&
+              !home_host("10.example.com") && !home_host("8.8.8.8:443"));
+  verdict("with nobody to ask it says so", !net_link_ask(NULL, on_async, NULL));
+  link_note("https://a.example/x?key=1", CURLE_OK, 200);
+  link_note("https://user:pw@b.example:8443/x", CURLE_OK, 404);
+  link_note("https://a.example/y", CURLE_OK, 200);
+  link_note("https://c.example/", CURLE_COULDNT_CONNECT, 0);
+  verdict("only a host's name is kept, and once",
+          !strcmp(lkUp[0], "https://a.example") && !strcmp(lkUp[1], "https://b.example:8443") && !lkUp[2][0]);
+  snprintf(lkUp[0], sizeof *lkUp, "http://127.0.0.1:1");
+  snprintf(lkUp[1], sizeof *lkUp, "http://127.0.0.1:%d", port);
+  for (int i = 0; i < 2; i++) { /* the second time the one that answers is the one to leave out */
+    async_status = -2;
+    int asked = net_link_ask(i ? lkUp[1] : NULL, on_async, NULL);
+    for (int k = 0; k < 5000 && async_status == -2; k++) {
+      net_pump();
+      struct timespec ts = { 0, 2000000 };
+      nanosleep(&ts, NULL);
+    }
+    verdict(i ? "nobody else answers" : "the next one is asked", asked && (i ? async_status == 0 : async_status > 0));
+  }
   printf(fails ? "netproto: %d FAILED\n" : "netproto: all passed\n", fails);
   return fails != 0;
 }
