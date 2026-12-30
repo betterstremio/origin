@@ -63,6 +63,24 @@ int main(void) {
   assert(!find_forced_sub(forced, 1, "eng"));
   assert(!find_forced_sub(forced, 4, "und") && !find_forced_sub(forced, 4, "") && !find_forced_sub(forced, 4, NULL));
   assert(!find_forced_sub(forced, 4, "fre"));
+  /* two Portuguese tracks under one code: the name says which is Brazil's, either way round */
+  static const char *const two[][2] = { { "Portuguese (Portugal)", "Portuguese (Brazil)" },
+                                        { "European Portuguese", "Brazilian Portuguese" },
+                                        { "Portugu\xc3\xaas", "Portugu\xc3\xaas (Brasil)" },
+                                        { "PT-PT", "pt-BR SDH" },
+                                        { "Portuguese", "Portuguese [BR]" },
+                                        { "Portuguese (Portugal)", "Portuguese" } };
+  for (size_t i = 0; i < sizeof two / sizeof *two; i++)
+    for (int swap = 0; swap < 2; swap++) {
+      VidTrack pt[3] = { { .lang = "eng" }, { .lang = "por" }, { .lang = "por" } };
+      strcpy(pt[1 + swap].name, two[i][0]);
+      strcpy(pt[2 - swap].name, two[i][1]);
+      assert(file_first_track(pt, 3, "pob") == pt + 2 - swap);
+      assert(i == 5 || file_first_track(pt, 3, "por") == pt + 1 + swap);
+      assert(file_first_track(pt, 2, "pob") == pt + 1); /* (the other one when it is alone) */
+    }
+  VidTrack rip[] = { { .lang = "por", .name = "BRRip sync" }, { .lang = "pob", .name = "" } };
+  assert(file_first_track(rip, 2, "pob") == rip + 1 && file_first_track(rip, 2, "por") == rip);
   /* what only a name says: the signs and songs, a commentary or a forced track after the whole one, wherever it is */
   VidTrack named[] = { { .lang = "eng", .name = "Signs & Songs" },
                        { .lang = "eng", .name = "Commentary by the director" },

@@ -116,15 +116,34 @@ static inline int track_frc_forced(const VidTrack *tracks, int n, const VidTrack
   return 0;
 }
 
+/* which Portuguese, by the track's name: a file's three letters are the same for both ("por"), so most say it there */
+static inline int track_is_brazilian(const char *name) {
+  static const char *const words[] = { "brazil", "brasil", "br\xc3\xa9sil", "pt-br", "pt_br", "ptbr", NULL };
+  static const char *const br[] = { "br", NULL };
+  if (track_named(name, words))
+    return 1;
+  for (const char *p = name; *p; p++) /* ("Portuguese (BR)", and no "BRRip") */
+    if (track_named_at(p, br) && !isalnum((unsigned char)p[2]) && (p == name || !isalnum((unsigned char)p[-1])))
+      return 1;
+  return 0;
+}
+static inline int track_is_european(const char *name) {
+  static const char *const words[] = { "portugal", "europ", "iberian", "pt-pt", "pt_pt", "ptpt", NULL };
+  return track_named(name, words);
+}
+/* a subtitle's language: its own, or what its name says when it has none */
+static inline const char *track_lang(const VidTrack *t) {
+  const char *lang = t->lang;
+  if (!*lang || (!strncasecmp(lang, "und", 3) && (!lang[3] || lang[3] == '-' || lang[3] == '_')))
+    lang = t->name;
+  return subs_lang_match(lang, "por") && track_is_brazilian(t->name) ? "pob" : lang;
+}
 static inline const VidTrack *find_embedded_sub(const VidTrack *tracks, int n, const char *want) {
   const VidTrack *best = NULL;
   int bestPart = 0;
   for (int i = 0; i < n; i++) {
     const VidTrack *track = &tracks[i];
-    const char *lang = track->lang;
-    if (!*lang || (!strncasecmp(lang, "und", 3) && (!lang[3] || lang[3] == '-' || lang[3] == '_')))
-      lang = track->name;
-    if (!subs_lang_match(lang, want))
+    if (!subs_lang_match(track_lang(track), want))
       continue;
     int part = track_is_partial(track) || track_frc_forced(tracks, n, track);
     if (!best || (bestPart && !part)) {
@@ -138,7 +157,16 @@ static inline const VidTrack *find_embedded_sub(const VidTrack *tracks, int n, c
 static inline const VidTrack *file_first_track(const VidTrack *tracks, int n, const char *want) {
   const VidTrack *exact = find_embedded_sub(tracks, n, want);
   const char *fallback = subs_lang_fallback(want);
-  return exact || !fallback ? exact : find_embedded_sub(tracks, n, fallback);
+  if (exact || !fallback)
+    return exact;
+  const VidTrack *near = find_embedded_sub(tracks, n, fallback);
+  /* "Portuguese (Portugal)" and "Portuguese": the one that does not say which is Brazil's */
+  if (near && !strcmp(fallback, "por") && track_is_european(near->name))
+    for (int i = 0; i < n; i++)
+      if (subs_lang_match(track_lang(&tracks[i]), fallback) && !track_is_european(tracks[i].name) &&
+          !track_is_partial(&tracks[i]))
+        return &tracks[i];
+  return near;
 }
 /* Settings > Subtitles > "Forced subtitles": with no other subtitle chosen, the file's forced track in the language of
    the sound (the lines it translates: signs, a scene in another language), as Stremio does. None for a sound with no
@@ -148,9 +176,7 @@ static inline const VidTrack *find_forced_sub(const VidTrack *tracks, int n, con
     return NULL;
   const char *fallback = subs_lang_fallback(audio);
   for (int i = 0; i < n; i++) {
-    const char *lang = tracks[i].lang;
-    if (!*lang || (!strncasecmp(lang, "und", 3) && (!lang[3] || lang[3] == '-' || lang[3] == '_')))
-      lang = tracks[i].name;
+    const char *lang = track_lang(&tracks[i]);
     /* (a French track named FRC may be all of the Canadian lines: not put on by itself) */
     int forced = track_is_forced(&tracks[i]) ||
                  (track_frc_forced(tracks, n, &tracks[i]) && !subs_lang_match(tracks[i].lang, "fre"));
