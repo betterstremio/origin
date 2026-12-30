@@ -30,6 +30,7 @@
 #include "core/prof.h"
 #include "screens/profiles.h"
 #include "ui/qrcard.h"
+#include "screens/detail.h"
 #include "ui/tedit.h"
 #include "core/recs.h"
 #include "core/anilist.h"
@@ -1895,6 +1896,16 @@ void app_back(void) {
 int app_opens_here(const char *url) {
   return !strncmp(url, "stremio:///detail/", 18);
 }
+static void open_code(const char *url, const char *name) { /* the code to open it on a phone */
+  char nm[120];
+  snprintf(nm, sizeof nm, "%.*s", (int)strcspn(name ? name : "", "\n"), name ? name : "");
+  QrCardOpts o;
+  memset(&o, 0, sizeof o);
+  o.title = T("Open on another device");
+  o.sub = nm[0] ? nm : NULL;
+  o.url = url;
+  qrcard_show(&o);
+}
 void app_open_external(const char *url, const char *name) {
   if (kids_active())
     return;
@@ -1934,14 +1945,7 @@ void app_open_external(const char *url, const char *name) {
       toast(T("Could not open the link"), 2000, NULL);
     return;
   } /* a phone: its own browser */
-  char nm[120];
-  snprintf(nm, sizeof nm, "%.*s", (int)strcspn(name ? name : "", "\n"), name ? name : "");
-  QrCardOpts o;
-  memset(&o, 0, sizeof o);
-  o.title = T("Open on another device");
-  o.sub = nm[0] ? nm : NULL;
-  o.url = url;
-  qrcard_show(&o);
+  open_code(url, name);
 }
 static SDL_SpinLock linkLock;
 static char linkPending[512];
@@ -1964,6 +1968,13 @@ static int link_is_open(const char *u) {
 }
 #endif
 void app_link_tick(void) {
+#ifdef SB_YT_IN_HOST
+  char page[80];
+  if (detail_trailer_tick())
+    lastIn = NOW; /* (the keys pressed in that player were not heard here: no screensaver at once) */
+  if (sbh_youtube_failed(page, sizeof page))
+    open_code(page, ""); /* (its owner lets no app show it: the code to open it on a phone) */
+#endif
   if (!app_splash_done || SCR == SCR_LOGIN || app_overlay)
     return;
   char u[512];

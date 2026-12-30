@@ -40,6 +40,10 @@ unsigned trailer_find_loc(const cJSON *meta, const char *imdbId, const char *typ
                           void *ud);
 /* the same from a title's metadata (meta may be NULL: then the id alone) */
 unsigned trailer_find_meta(const cJSON *meta, const char *id, int lowQuality, TrailerCb cb, void *ud);
+/* inside the callback: the YouTube id of a trailer that is there but that YouTube does not give to other apps (most of
+   them now), "" when there is none. inLang 1: it is in the wanted language, and the answer, if any, is not; 0: nothing
+   was found, and this is the title's */
+const char *trailer_on_youtube(int *inLang);
 void trailer_cancel(unsigned tok); /* its callback never runs */
 /* previews: these titles' clips looked up ahead, many at a time (imdb: "tt..."; asking again costs nothing) */
 void trailer_clips_want(const char *imdb);

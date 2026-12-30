@@ -15,5 +15,6 @@
 #define SB_SCREEN_FIT 1 /* Settings > Appearance > Screen fit: the TV may cut the edges off (overscan) */
 #define SB_TEX_COMPRESS 1
 #define SB_VTX_CLIENT_ARRAYS 1
+#define SB_YT_IN_HOST 1 /* YouTube's own player in the host's web view (Tizen 7 and later) */
 #include "host_bridge.h"
 #endif

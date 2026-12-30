@@ -72,6 +72,12 @@ namespace StremioOrigin.Host
         public static InitFn Init; public static FrameFn Frame; public static KeyFn Key; public static LifeFn Life;
         public static WindowFn Window; public static ErrorFn Error; public static ConfigFn Config; public static PlayingFn Playing;
         public static KeysResetFn KeysReset;
+#if HOST_D
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] public delegate void WebFn(int can);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] public delegate int YouTubeFn(byte[] id, int cap);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] public delegate void YouTubeDoneFn(int ok);
+        public static WebFn Web; public static YouTubeFn YouTube; public static YouTubeDoneFn YouTubeDone;
+#endif
 
         [DllImport("libdl.so.2")] static extern IntPtr dlopen(string path, int flags);
         [DllImport("libdl.so.2")] static extern IntPtr dlsym(IntPtr handle, string name);
@@ -111,6 +117,10 @@ namespace StremioOrigin.Host
             Life = Get<LifeFn>(h, "sb_host_life", ref optional); Window = Get<WindowFn>(h, "sb_host_window", ref optional);
             Config = Get<ConfigFn>(h, "sb_host_config", ref optional); Playing = Get<PlayingFn>(h, "sb_host_playing", ref optional);
             KeysReset = Get<KeysResetFn>(h, "sb_host_keys_reset", ref optional);
+#if HOST_D
+            Web = Get<WebFn>(h, "sb_host_web", ref optional); YouTube = Get<YouTubeFn>(h, "sb_host_youtube", ref optional);
+            YouTubeDone = Get<YouTubeDoneFn>(h, "sb_host_youtube_done", ref optional);
+#endif
             if (miss != null) { reason = Why.MissingExport; return miss; }
             return null;
         }
@@ -210,7 +220,7 @@ namespace StremioOrigin.Host
             main.BackgroundColor = Build.MainTransparent ? Color.Transparent : Color.Black;
             if (Build.MainOpaqueState) { try { main.SetOpaqueState(true); } catch { } }
             main.KeyEvent += (o, e) => OnKey(e.Key);
-            try { main.VisibilityChanged += (o, e) => { mainVisible = e.Visibility; if (!e.Visibility) ToBack(); }; } catch { }
+            try { main.VisibilityChanged += (o, e) => { mainVisible = e.Visibility; if (!e.Visibility) ToBack(); else Shown(); }; } catch { }
             try { main.FocusChanged += (o, e) => { if (!e.FocusGained) KeysLost(); }; } catch { }
 
             // the start before ran 10 s and showed no picture (a black screen): its code first, then this start on a key
@@ -255,6 +265,9 @@ namespace StremioOrigin.Host
             { IntPtr e = Lib.Error(); Fail(Why.InitFailed, (e == IntPtr.Zero ? null : Marshal.PtrToStringAnsi(e)) ?? "sb_host_init said no"); return; }
             if (Build.FrameWaitMs > 0 && Lib.Config != null) { try { Lib.Config(Build.FrameWaitMs); } catch { } }
             running = true;
+#if HOST_D
+            if (Lib.Web != null && Lib.YouTube != null && Lib.YouTubeDone != null) { try { Lib.Web(1); } catch { } }
+#endif
 
             try { MakeSurface(w, h); }
             catch (Exception e) { running = false; Fail(Why.NoSurface, e.GetType().Name + ": " + e.Message); return; }
@@ -337,6 +350,7 @@ namespace StremioOrigin.Host
         {
             if (appEnded && !leaving) { Leave(); return; }
 #if HOST_D
+            YtTick();
             try { SilentClip(); } catch (Exception e) { clipStep = 9; Trace.Mark("note", "silent clip failed: " + e.GetType().Name + " " + e.Message); }
 #endif
             if (!extrasDone && frames >= Build.FramesBeforeExtras)
@@ -432,6 +446,189 @@ namespace StremioOrigin.Host
         }
 #endif
 
+#if HOST_D
+        // ---- YouTube's own player ----
+        // YouTube gives other apps no address for most videos, so a trailer that is only there is shown by YouTube's
+        // official player, in the TV's web view, over the whole window. The setup that shows the picture was found on a
+        // Tizen 9 TV by Arizonamarley (issue #302): a clear window, the video hole on, and nothing painted behind the page.
+        // The app's own view is hidden meanwhile (it would cover the picture) and gets no frames.
+        //   OK, the arrows    go to the page, which asks the player for play, pause and seek (YtPage)
+        //   media keys, Back  are taken here
+        // The player says how it goes with one word a message; the 100 ms tick acts on it. Nothing may be drawn over it.
+        const int YtReadyMs = 20000;                // the page is up and the player is not ready by then: given up
+        WebViewBox yt; volatile string ytSaid; string ytKey; uint ytKeyTime; bool ytKeyUp, ytLeave, ytAway; DateTime ytBy; int ytWait;
+
+        // (the web view's type only inside this class: a set without it fails in the calls below, each in a try)
+        sealed class WebViewBox { public WebView View; public WebView.JavaScriptMessageHandler Heard; }
+
+        void YtTick()
+        {
+            if (leaving || failed || !running || Lib.YouTube == null) return;
+            if (ytAway)
+            {   // sent to the back: a trailer whose address comes only now is dropped, it would play behind the TV's own page
+                try { if (Lib.YouTube(new byte[12], 12) != 0) Lib.YouTubeDone(1); } catch { }
+                return;
+            }
+            if (ytLeave && yt == null) { ytLeave = false; if (ytWait != 0) YtClose(1, "Back before it opened"); return; }
+            if (yt == null)
+            {
+                if (ytWait == 0)
+                {
+                    var b = new byte[12];
+                    try { if (Lib.YouTube(b, b.Length) == 0) return; } catch { return; }
+                    ytId = Encoding.ASCII.GetString(b, 0, 11); ytWait = 1;
+                }
+                // the app's own player closes first (one video plane), 3 s at the latest
+                if (Lib.Playing != null && Lib.Playing() != 0 && ++ytWait < 30) return;
+                ytWait = 0;
+                try { YtOpen(ytId); Trace.Mark("note", "youtube player opened"); }
+                catch (Exception e) { YtClose(-1, "failed: " + e.GetType().Name + " " + e.Message); }
+                return;
+            }
+            if (ytLeave) { YtClose(1, "closed with Back"); return; }
+            string said = ytSaid; ytSaid = null;
+            if (said == "here") { ytHere = true; ytBy = DateTime.UtcNow.AddMilliseconds(YtReadyMs); }
+            else if (said == "ready") { ytBy = DateTime.MaxValue; YtShow(yt); }
+            else if (said == "end") YtClose(1, "ended");
+            else if (said != null) YtClose(said.StartsWith("error ", StringComparison.Ordinal) ? 0 : -1, "failed: " + said);
+            else if (DateTime.UtcNow >= ytBy) YtClose(-1, "failed: not ready in time");
+        }
+        string ytId;
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        void YtOpen(string id)
+        {
+            yt = new WebViewBox(); ytSaid = null; ytLeave = false; ytBy = DateTime.UtcNow.AddMilliseconds(YtReadyMs); ytHere = false; ytKey = ytDown = null;
+            Size2D s = main.WindowSize;
+            var v = new WebView { Size2D = new Size2D(s.Width, s.Height), Position2D = new Position2D(s.Width, 0), Focusable = true };
+            yt.View = v;
+            var box = yt;
+            v.VideoHoleEnabled = true;
+            v.BackgroundColor = Color.Transparent;
+            v.KeyEvent += (o, e) => YtKey(e.Key);
+            v.PageLoadError += (o, e) => { if (ytSaid == null && !ytHere && !ytUp) ytSaid = "page not loaded"; };
+            v.PageLoadFinished += (o, e) =>
+            {
+                ytUp = true;
+                try { v.ContentBackgroundColor = Color.Transparent; } catch { }   // (it counts only after a load)
+                YtShow(box);
+            };
+            ytUp = false;
+            yt.Heard = m => { ytSaid = m; };
+            v.AddJavaScriptMessageHandler("OriginHost", yt.Heard);
+            main.GetDefaultLayer().Add(v);
+            // the toolkit draws a blue frame around the view that has the keys: a view with nothing in it takes its place
+            try { FocusManager.Instance.FocusIndicator = new View(); } catch { }
+            try { FocusManager.Instance.SetCurrentFocusView(v); } catch { }
+            // YouTube asks an app to name itself with an address made of its app ID, as the page's own address
+            string page = YtPage.Replace("@ID@", id);
+            if (!v.LoadContents(page, (uint)Encoding.UTF8.GetByteCount(page), "text/html", "UTF-8", "https://btrorigin1.stremioorigin/"))
+                throw new InvalidOperationException("the page was refused");
+        }
+        volatile bool ytUp, ytHere;   // the page is there; its script has run
+        string ytDown;                // the key that is held
+
+        // the web view waits beside the screen, over which Origin's page stays: it is white until its page is there
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        void YtShow(WebViewBox b)
+        {
+            if (b == null || yt != b) return;
+            b.View.Position2D = new Position2D(0, 0);
+            surface.Hide();
+            try { FocusManager.Instance.SetCurrentFocusView(b.View); } catch { }
+        }
+        readonly HashSet<string> toApp = new HashSet<string>();   // the keys down whose keydown the app has had
+
+        // ok: 1 it was shown, 0 YouTube's player refuses this video, -1 it did not work this time
+        void YtClose(int ok, string why)
+        {
+            bool waiting = ytWait != 0; ytWait = 0;
+            if (yt == null && ok == 1 && !waiting) return;
+            var was = yt; yt = null; ytBy = DateTime.UtcNow.AddMilliseconds(1000);
+            if (was != null) { try { YtDrop(was); } catch { } }
+            try { surface.Show(); } catch { }
+            Trace.Mark("note", "youtube player " + why);
+            try { Lib.YouTubeDone(ok); } catch { }
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        void YtDrop(WebViewBox b)
+        {
+            if (b.View == null) return;
+            try { b.View.Hide(); b.View.StopLoading(); } catch { }
+            try { FocusManager.Instance.ClearFocus(); } catch { }
+            try { b.View.Unparent(); } catch { }
+            b.View.Dispose();
+        }
+
+        // a key while that player is up, from the window or from the web view (some keys come from both: one of the two
+        // counts). true = not for the app, nor for the page
+        bool YtKey(Key k)
+        {
+            if (k == null) return false;
+            bool down = k.State == Key.StateType.Down; string n = k.KeyPressedName;
+            bool back = n == "XF86Back" || n == "Back" || n == "Escape" || n == "XF86AudioStop";
+            if (yt == null && ytWait == 0)
+            {   // the rest of the Back that closed it is not the app's either: its keyup, and its repeats for as long as it is held
+                bool its = ytKeyUp && back && (!down || DateTime.UtcNow < ytBy);
+                if (!its || !down) ytKeyUp = false;
+                else ytBy = DateTime.UtcNow.AddMilliseconds(1000);
+                return its;
+            }
+            if (back)
+            {
+                if (down) { ytKeyUp = true; ytLeave = true; }   // (the tick closes it: never from inside the web view's own event)
+                return true;
+            }
+            if (yt == null) return false;                       // (about to open: the other keys do nothing yet)
+            string ask = n == "XF86PlayBack" || n == "XF86AudioPlayPause" ? "toggle" : n == "XF86AudioPlay" ? "play" : n == "XF86AudioPause" ? "pause"
+                       : n == "XF86AudioRewind" ? "back" : n == "XF86AudioForward" ? "on" : null;
+            if (ask == null) return false;
+            if (down && !(ytKey == n && ytKeyTime == k.Time))
+            {
+                ytKey = n; ytKeyTime = k.Time;
+                if (ask != "toggle" || ytDown != n) try { YtAsk(yt, ask); } catch { }   // (held: once, not play and pause in turn)
+            }
+            ytDown = down ? n : null;
+            return true;
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        void YtAsk(WebViewBox b, string ask) { b.View.EvaluateJavaScript("ask('" + ask + "')"); }
+
+        // (no line of it may begin with #: the builds that leave this part out read such a line as a directive)
+        const string YtPage = @"<!doctype html><html><head><meta charset='utf-8'>
+<meta name='viewport' content='width=device-width,initial-scale=1'>
+<meta name='referrer' content='strict-origin-when-cross-origin'>
+<style>html,body{margin:0;height:100%;overflow:hidden;background:black}
+div,iframe{position:fixed;top:0;left:0;width:100%;height:100%;border:0}</style></head><body><div id='p'></div><script>
+var P, on = 0;
+function say(m) { try { OriginHost.postMessage(m); } catch (e) {} }
+function ask(w) {
+  if (!P || !on) return;
+  var s = P.getPlayerState(), t = P.getCurrentTime() || 0, d = P.getDuration() || 0;
+  if (w == 'toggle') w = s == 1 || s == 3 ? 'pause' : 'play';
+  if (w == 'play') P.playVideo();
+  else if (w == 'pause') P.pauseVideo();
+  else if (w == 'back') P.seekTo(Math.max(0, t - 10), true);
+  else if (w == 'on' && d) P.seekTo(Math.min(d - 1, t + 10), true);
+}
+document.addEventListener('keydown', function (e) {
+  var w = { 13: 'toggle', 32: 'toggle', 37: 'back', 39: 'on' }[e.keyCode];
+  if (w) { e.preventDefault(); if (w != 'toggle' || !e.repeat) ask(w); }
+});
+function onYouTubeIframeAPIReady() {
+  P = new YT.Player('p', { width: '100%', height: '100%', videoId: '@ID@',
+    playerVars: { autoplay: 1, rel: 0, playsinline: 1, origin: location.origin },
+    events: {
+      onReady: function (e) { on = 1; say('ready'); window.focus(); e.target.playVideo(); },
+      onStateChange: function (e) { if (e.data === 0) say('end'); },
+      onError: function (e) { say('error ' + e.data); } } });
+}
+say('here');
+</script><script src='https://www.youtube.com/iframe_api' onerror=""say('no network')""></script></body></html>";
+#endif
+
         void OnKey(Key k)
         {
             if (k == null) return;
@@ -448,14 +645,34 @@ namespace StremioOrigin.Host
                 return;
             }
             if (!running) return;
-            keySeen = true;
+            keySeen = true; Shown();   // (a set that says nothing when the app comes back: a key does)
+#if HOST_D
+            // the page has its keys from the web view and never says that it took one: none is for the app behind it, but
+            // for the keyup of a key the app had before
+            if (YtKey(k) || (yt != null || ytWait != 0) && (down || !toApp.Contains(k.KeyPressedName))) return;
+            if (down) toApp.Add(k.KeyPressedName); else toApp.Remove(k.KeyPressedName);
+#endif
             try { Lib.Key(k.KeyPressedName, down ? 1 : 0); } catch { }
         }
 
         protected override void OnPause() { base.OnPause(); ToBack(); }
 
+        void Shown()
+        {
+#if HOST_D
+            ytAway = false;
+#endif
+        }
+
         // (a window of ours hidden: the app is told at once, some sets hide the window without a pause)
-        void ToBack() { try { if (running && Lib.Life != null) Lib.Life(0); } catch { } }
+        void ToBack()
+        {
+#if HOST_D
+            ytAway = true;
+            YtClose(1, "the app left the screen");
+#endif
+            try { if (running && Lib.Life != null) Lib.Life(0); } catch { }
+        }
         // (a window of ours lost the keyboard while still shown: keys held are forgotten, their keyups go elsewhere)
         void KeysLost() { try { if (running && Lib.KeysReset != null) Lib.KeysReset(); } catch { } }
 
@@ -485,14 +702,20 @@ namespace StremioOrigin.Host
 
         protected override void OnResume()
         {
-            base.OnResume();
+            base.OnResume(); Shown();
             try { if (running && Lib.Life != null) Lib.Life(1); } catch { }
 #if !HOST_D
             if (Build.RaiseOnResume) RaiseOurs();
 #endif
         }
 
-        protected override void OnTerminate() { running = false; ForceEndLater(); base.OnTerminate(); }
+        protected override void OnTerminate()
+        {
+#if HOST_D
+            YtClose(1, "the app ends");
+#endif
+            running = false; ForceEndLater(); base.OnTerminate();
+        }
 
         void Leave()
         {
