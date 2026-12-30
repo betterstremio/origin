@@ -1,5 +1,6 @@
 /* The Mac preview has no TV pipeline: playback is simulated (a clock that runs) so the player's
-   screens can be worked on. For testing: a URL with "fail" in it errors 1.2 s after loading; SB_VID_SIZE=1920x1080
+   screens can be worked on. For testing: a URL with "fail" in it errors 1.2 s after loading (one that a
+   Stremio server converts, /hlsv2/, when it has "failconv"); SB_VID_SIZE=1920x1080
    sets the picture's size (1920x800 otherwise), SB_VID_DUR its length in seconds, SB_VID_START where the first load
    starts, SB_VID_SUBS=1 adds two subtitle tracks in the file. SB_VID_LIVE=900: a live stream whose last 900 seconds
    can be watched. */
@@ -38,7 +39,7 @@ void video_load(const char *u) {
   liveT0 = SDL_GetTicks() / 1000.0;
   pos = 0;
   live = 0;
-  fails = strstr(u, "fail") != NULL;
+  fails = strstr(u, strstr(u, "/hlsv2/") ? "failconv" : "fail") != NULL;
   char logHost[160];
   fprintf(stderr, "[video] load %s\n", log_url(u, logHost, sizeof logHost));
 }
