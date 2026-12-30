@@ -254,6 +254,36 @@ static void test_session_ended(void) {
   assert(!sb_session_lost());
   sb_forget_local();
 }
+/* signing in again over the ended session: the same account goes on with what is kept here, another starts clean, and a
+   key nobody could be asked about changes nothing */
+static void on_in(int ok, const char *err, void *ud) {
+  (void)err;
+  *(int *)ud = ok;
+}
+static void test_again(void) {
+  for (int other = 0; other < 2; other++)
+    for (int typed = 0; typed < 2; typed++) {
+      int ok = -1;
+      sign_in();
+      store_set_node("user", cJSON_Parse("{\"_id\":\"ana\"}"));
+      cJSON_AddItemToObject(store_branch("lib", 0), "tt1", item("tt1", "2020-01-01T00:00:00.000Z", 100));
+      if (!typed) {
+        sb_login_again("key2", on_in, &ok);
+        answer_with(0, "");
+        assert(!ok && strcmp(sb_auth_key(), "key2") && lib_get("tt1"));
+        sb_login_again("key2", on_in, &ok);
+        answer_with(200, other ? "{\"result\":{\"_id\":\"eva\"}}" : "{\"result\":{\"_id\":\"ana\"}}");
+      } else {
+        sb_login("a@example.com", "x", on_in, &ok);
+        answer_with(200, other ? "{\"result\":{\"authKey\":\"key2\",\"user\":{\"_id\":\"eva\"}}}"
+                               : "{\"result\":{\"authKey\":\"key2\",\"user\":{\"_id\":\"ana\"}}}");
+      }
+      assert(ok == 1 && !strcmp(sb_auth_key(), "key2") &&
+             !strcmp(cJSON_GetObjectItem(store_node("user"), "_id")->valuestring, other ? "eva" : "ana"));
+      assert((lib_get("tt1") == NULL) == other);
+      sb_forget_local();
+    }
+}
 /* 5200 titles, the newest last in the server's list: all of them come, the newest 500 first, and the caller (the
    sign-in's loading) goes on after those */
 static void test_large(void) {
@@ -388,6 +418,7 @@ static void test_no_request(void) {
 int main(void) {
   root = cJSON_CreateObject();
   test_session_ended();
+  test_again();
   test_large();
   test_changed_meanwhile();
   test_sign_out();

@@ -52,6 +52,8 @@ const char *sb_user_id(void);
 typedef void (*SbCb)(int ok, const char *err, void *ud);
 void sb_login(const char *email, const char *password, SbCb cb, void *ud);
 void sb_finish_login(const char *authKey, SbCb cb, void *ud); /* QR sign-in: fetches the user */
+void sb_login_again(const char *authKey, SbCb cb,
+                    void *ud); /* the same over an account that is still here: whose key it is is asked first */
 int sb_session_lost(void); /* the Stremio account said this session has ended (core/sync.c tells the viewer) */
 int sb_logout(void);
 int sb_forget_local(void); /* this TV signs out (its kept account, addons, library), the session itself left alone */

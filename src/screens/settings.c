@@ -1935,6 +1935,9 @@ static int prof_opts(void) {
   {
     const char *svc = acct_is_nuvio() ? "Nuvio" : "Stremio",
                *other = acct_is_nuvio() ? "Stremio" : "Nuvio"; /* which account is in use, and the way to the other */
+    if (sb_session_lost())
+      set_act(&profS[nprof++], "__again", "Sign in again",
+              "Your Stremio session ended: what you watch here no longer reaches your account");
     set_act(&profS[nprof], "__acctinfo", T1("Using {s}", "s", svc), S.acct);
     profS[nprof++].raw = 1;
     if (nv_configured()) {
@@ -2590,7 +2593,7 @@ static void on_sync_addons(int changed, void *ud) {
   rows_refresh();
   S.dirty = 1;
   if (sb_session_lost()) /* (said again here: it was asked for) */
-    toast(T("Your Stremio session ended. Sign in again"), 4000, NULL);
+    toast(T("Your Stremio session ended. Sign in again in Settings \xe2\x80\xba Account"), 4000, NULL);
 }
 static void on_logout_asked(int yes, void *ud) {
   (void)ud;
@@ -2994,7 +2997,7 @@ static int keep_ds(const Setting *o) {
          !strcmp(o->k, "autoBestMode") || !strcmp(o->k, "autoBestWait") || !strcmp(o->k, "__bestLang") ||
          !strcmp(o->k, "autoBestOrder") || !strcmp(o->k, "autoAddonOrder") || !strcmp(o->k, "prefRes") ||
          !strcmp(o->k, "prefQuality") || !strcmp(o->k, "prefStreamType") || !strcmp(o->k, "bgPreview") ||
-         !strcmp(o->k, "__tmdbKey") || !strncmp(o->k, "__tmdb", 6) ||
+         !strcmp(o->k, "__again") || !strcmp(o->k, "__tmdbKey") || !strncmp(o->k, "__tmdb", 6) ||
          (!strcmp(o->k, "homeLayout") && !strcmp(store_get("homeLayout", "cinematic"), "combined"));
 } /* (bgPreview: its warning about rate limits has to be read; the TMDB key: how to add it; the combined Home: its name
      does not say what it does) */
@@ -4189,6 +4192,8 @@ static int key(int k) {
         acct_swap();
       else if (!strcmp(op->k, "__acctadd"))
         acct_add();
+      else if (!strcmp(op->k, "__again"))
+        app_go(SCR_LOGIN, "again", 1);
       else if (!strcmp(op->k, "__sync"))
         sync_now();
       else if (!strcmp(op->k, "__profiles"))

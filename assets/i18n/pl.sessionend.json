@@ -1,4 +1,5 @@
 {
-"Your Stremio session ended. Sign in again": "Sesja Stremio wygasła. Zaloguj się ponownie",
-"Add the password too: nntps://user:password@server:563/8": "Dodaj też hasło: nntps://użytkownik:hasło@serwer:563/8"
+  "Your Stremio session ended. Sign in again in Settings › Account": "Sesja Stremio wygasła. Zaloguj się ponownie w Ustawienia › Konto",
+  "Sign in again": "Zaloguj się ponownie",
+  "Your Stremio session ended: what you watch here no longer reaches your account": "Sesja Stremio wygasła: to, co tu oglądasz, nie trafia już na Twoje konto"
 }

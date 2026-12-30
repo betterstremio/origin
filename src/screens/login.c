@@ -31,8 +31,8 @@
 
 static struct {
   int zone; /* 0 email, 1 password, 2 button, 3 the service (Stremio | Nuvio) */
-  int svc, polling, loadingProfiles,
-      adding; /* svc: 0 Stremio, 1 Nuvio; adding: the other account waits, Back returns to it */
+  int svc, polling, loadingProfiles, adding; /* svc: 0 Stremio, 1 Nuvio; adding: the other account waits, Back returns
+                                                to it (2: the same one, whose session ended, signs in again) */
   int editing; /* OK on a field: typing goes in */
   int asking; /* the password is being typed in the system's own secure dialog (plat_secret_ask) */
   char email[128], pass[128], err[256];
@@ -183,9 +183,35 @@ static void on_lib(int changed, void *ud) {
 }
 /* signed in: the two halves step back, a slim line runs while the account comes down (library, addons), then
    the start screen fades in over it and Home is revealed from there like at any start: complete, never in pieces */
+static void on_again(int ok, const char *err, void *ud) {
+  (void)ud;
+  if (!L.done)
+    return;
+  if (!ok) { /* the page again, with a new code */
+    L.done = 0;
+    L.started = 0;
+    start_qr();
+    snprintf(L.err, sizeof L.err, "%s", T(err && *err ? err : "Sign-in failed"));
+    return;
+  }
+  L.adding = 0;
+  L.done = 0;
+  board_invalidate_all(); /* (it may be another account's now) */
+  login_finish(sb_auth_key());
+}
 void login_finish(const char *ak) {
   if (L.done)
     return;
+  if (L.adding == 2) { /* what is kept here stays only when the key is the same account's */
+    L.done = 1;
+    L.editing = 0;
+    SDL_StopTextInput();
+    timer_start(&L.doneT, 0.6f);
+    L.doneAt = app_now();
+    L.left = 1;
+    sb_login_again(ak, on_again, NULL);
+    return;
+  }
   L.done = 1;
   L.editing = 0;
   SDL_StopTextInput();
@@ -299,9 +325,10 @@ static void enter(const void *p) {
     login_profile_go(atoi((const char *)p + 5));
     return;
   } /* a profile new on this device */
-  if (p && !strncmp((const char *)p, "add:", 4)) {
-    L.adding = 1;
-    L.svc = atoi((const char *)p + 4);
+  int again = p && !strcmp((const char *)p, "again");
+  if (again || (p && !strncmp((const char *)p, "add:", 4))) {
+    L.adding = again ? 2 : 1;
+    L.svc = again ? 0 : atoi((const char *)p + 4);
     L.done = 0;
     L.restarting = 0;
     L.started = 0;
@@ -461,8 +488,14 @@ static int key(int k) {
     return 1;
   }
   if (k == K_BACK && L.adding && !L.loadingProfiles) {
+    int again = L.adding == 2;
     L.adding = 0;
     L.qrOk = 0;
+    if (again) { /* nothing was put away: the app as it was */
+      topNav.idx = NAV_HOME;
+      app_go(SCR_HOME, NULL, 1);
+      return 1;
+    }
     if (acct_restore_kept()) {
       board_invalidate_all();
       topNav.idx = NAV_HOME;

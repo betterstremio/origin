@@ -161,6 +161,13 @@ const char *sb_user_id(void) {
     return nv_user_key();
   return js_str(store_node("user"), "_id", "");
 }
+/* signing in again, over an account that is still here (its session ended): the same one goes on with what this device
+   keeps, and what was watched meanwhile reaches it; another one starts clean */
+static void another_user(const cJSON *u) {
+  const char *was = acct_is_nuvio() ? "" : js_str(store_node("user"), "_id", ""), *is = js_str(u, "_id", "");
+  if (*was && *is && strcmp(was, is))
+    sb_forget_local();
+}
 typedef struct {
   SbCb cb;
   void *ud;
@@ -177,9 +184,10 @@ static void on_login(int st, const unsigned char *b, size_t n, void *ud) {
   const cJSON *r = js_obj(j, "result");
   const char *ak = js_str(r, "authKey", NULL);
   if (ak) {
+    const cJSON *u = js_obj(r, "user");
+    another_user(u);
     sessLost = 0;
     store_set("authKey", ak);
-    const cJSON *u = js_obj(r, "user");
     if (u)
       store_set_node("user", cJSON_Duplicate(u, 1));
     store_flush();
@@ -237,6 +245,41 @@ void sb_finish_login(const char *ak, SbCb cb, void *ud) {
   if (!x || !body || !net_post_json(STREMIO_API "/api/getUser", body, on_user, x)) { /* (as in sb_login) */
     free(x);
     cb(1, NULL, ud); /* (the key is stored; the user's details come with the next start) */
+  }
+  free(body);
+}
+static char againKey[256];
+static void on_again(int st, const unsigned char *b, size_t n, void *ud) {
+  (void)n;
+  CbBox *x = ud;
+  cJSON *j = st == 200 && x->gen == acctGen ? net_json(b) : NULL;
+  const cJSON *u = js_obj(j, "result");
+  if (u) {
+    another_user(u);
+    sessLost = 0;
+    store_set("authKey", againKey);
+    store_set_node("user", cJSON_Duplicate(u, 1));
+    store_flush();
+  }
+  x->cb(u != NULL, u ? NULL : st == 200 ? "Sign-in failed" : "No connection", x->ud);
+  net_json_free(j);
+  free(x);
+}
+void sb_login_again(const char *ak, SbCb cb, void *ud) {
+  snprintf(againKey, sizeof againKey, "%s", ak);
+  cJSON *o = cJSON_CreateObject();
+  cJSON_AddStringToObject(o, "authKey", ak);
+  char *body = cJSON_PrintUnformatted(o);
+  cJSON_Delete(o);
+  CbBox *x = malloc(sizeof *x);
+  if (x) {
+    x->cb = cb;
+    x->ud = ud;
+    x->gen = acctGen;
+  }
+  if (!x || !body || !net_post_json(STREMIO_API "/api/getUser", body, on_again, x)) {
+    free(x);
+    cb(0, "No connection", ud);
   }
   free(body);
 }
