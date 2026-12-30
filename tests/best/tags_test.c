@@ -67,6 +67,13 @@ int main(void) {
     { "Film 7.1.4 TrueHD Atmos", "TrueHD Atmos 7.1" },
     { "Film 1080p 5.1.2 Atmos", "Atmos 5.1" },
     { "9.1.1.S05E01.720p.AAC", "AAC" },
+    { "Movie 1080p AAC ESub 5.1 2.1 GB", "AAC 5.1" },
+    { "Movie 1080p AAC Dual Audio 5.1 1.4 GB", "AAC 5.1" },
+    { "Movie 1080p DD Hindi 5.1 2019", "AC3 5.1" },
+    { "Film.1954.DTS-HD.Master.Audio.5.0", "DTS-HD MA 5.0" },
+    { "Film.1954.DTS-HD.Master.Audio.4.0", "DTS-HD MA 4.0" },
+    { "Movies HD 2.0.2018.1080p.DDP5.1", "EAC3 5.1" },
+    { "Film AAC 2.0 2018", "AAC 2.0" },
   };
   for (size_t i = 0; i < sizeof ch / sizeof *ch; i++) {
     char got[40];

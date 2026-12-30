@@ -266,25 +266,32 @@ static int channels_at(const char *s, const char *p) {
          (p == s || (!is_dig((unsigned char)p[-1]) && p[-1] != '.')) && (p[1] == ' ' || p[1] == '.') &&
          (p[2] == '0' || p[2] == '1') && !is_dig((unsigned char)p[3]) && !size_unit(p + 3);
 }
-/* no other number of a title ("9 1 1") nor a year ("2 0 2018") follows it, and it is one of the usual ones. "5 1 4K"
-   and the speakers above ("7 1 4") are no title */
+/* "2 0 2018": the film "2.0" and its year. ("5 1 2019" is no film) */
+static int channels_year(const char *p) {
+  const char *q = p + 3;
+  return p[2] == '0' && *q == ' ' && (!strncmp(q + 1, "19", 2) || !strncmp(q + 1, "20", 2)) &&
+         strspn(q + 1, "0123456789") == 4;
+}
+/* no other number of a title ("9 1 1") nor a year follows it, and it is one of the usual ones. "5 1 4K", a size
+   ("5 1 1 4 GB") and the speakers above ("7 1 4") are no title */
 static int channels_alone(const char *p) {
   const char *q = p + 3;
-  if (*q == ' ' && is_dig((unsigned char)q[1])) {
+  if (channels_year(p))
+    return 0;
+  if (*q == ' ' && is_dig((unsigned char)q[1]) && !size_unit(q + 1 + strspn(q + 1, "0123456789 .,"))) {
     size_t n = strspn(q + 1, "0123456789");
     int more = q[1 + n] == ' ' && is_dig((unsigned char)q[2 + n]) && !is_dig((unsigned char)q[3 + n]);
     int above = p[2] == '1' && strchr("579", p[0]) && strchr("246", q[1]) && !more;
-    if ((n == 1 && !wch((unsigned char)q[2]) && !above) ||
-        (n == 4 && (!strncmp(q + 1, "19", 2) || !strncmp(q + 1, "20", 2))))
+    if (n == 1 && !wch((unsigned char)q[2]) && !above)
       return 0;
   }
   return p[2] == '1' ? p[0] == '2' || p[0] >= '5' : p[0] <= '2';
 }
 /* the word before p is a sound format's */
 static int behind_format(const char *s, const char *p) {
-  static const char *const w[] = { "truehd", "atmos", "dts",  "hd",  "ma",   "x",     "ddp",  "ddpa",
-                                   "dd+",    "dd",    "eac3", "ac3", "ac-3", "eac-3", "plus", "digital",
-                                   "aac",    "opus",  "flac", "mp3", "pcm",  "lpcm" };
+  static const char *const w[] = { "truehd", "atmos", "dts",  "hd",  "ma",   "x",     "ddp",    "ddpa",
+                                   "dd+",    "dd",    "eac3", "ac3", "ac-3", "eac-3", "plus",   "digital",
+                                   "aac",    "opus",  "flac", "mp3", "pcm",  "lpcm",  "master", "audio" };
   while (p > s && !wch((unsigned char)p[-1]) && p[-1] != '+' && p[-1] != '\n')
     p--;
   for (size_t i = 0; i < sizeof w / sizeof *w; i++) {
@@ -328,11 +335,11 @@ void best_audio_of(const char *label, char *out, size_t cap) {
   char a[24];
   snprintf(a, sizeof a, "%s%s%s", au, *au && atmos ? " " : "", atmos ? "Atmos" : "");
   /* channels: the "5 1" behind a format's name first ("9 1 1 S05E01 DDP5 1"), else the first that is not part of a
-     title or a year ("2 0 2018") */
+     title or a year; one with a year right behind it is taken last ("HD 2 0 2018 DDP5 1") */
   char ch[8] = "";
-  for (int pass = 0; *a && pass < 2 && !ch[0]; pass++)
+  for (int pass = 0; *a && pass < 3 && !ch[0]; pass++)
     for (const char *p = s; *p; p++)
-      if (channels_at(s, p) && (pass ? channels_alone(p) : behind_format(s, p))) {
+      if (channels_at(s, p) && (pass == 1 ? channels_alone(p) : behind_format(s, p) && (pass || !channels_year(p)))) {
         snprintf(ch, sizeof ch, "%c.%c", p[0], p[2]);
         break;
       }
