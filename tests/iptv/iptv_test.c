@@ -156,7 +156,9 @@ static void caps(void) {
   int n = parse(t, &l);
   CHECK(n == IPTV_MAX_CHANNELS && l.n == IPTV_MAX_CHANNELS && l.truncated);
   CHECK(l.ngroups == 41); /* 40 and the empty one */
-  CHECK(!strcmp(iptv_name(&l, IPTV_MAX_CHANNELS - 1), "Channel 19999"));
+  char last[32];
+  snprintf(last, sizeof last, "Channel %d", IPTV_MAX_CHANNELS - 1);
+  CHECK(!strcmp(iptv_name(&l, IPTV_MAX_CHANNELS - 1), last));
   iptv_free(&l);
   free(t);
   /* a text past the byte cap: its start is read, cut at a line end */
@@ -353,6 +355,25 @@ static void garbage(void) {
   }
 }
 
+/* the playlist's own channel numbers */
+static void numbers(void) {
+  static const char L[] =
+      "#EXTM3U\n#EXTINF:-1 tvg-chno=\"101\",A\nhttp://a/1\n#EXTINF:-1 channel-number=\" 007 \",B\nhttp://a/2\n"
+      "#EXTINF:-1 tvg-chno=\"12.1\",C\nhttp://a/3\n#EXTINF:-1 tvg-chno=\"0\",D\nhttp://a/4\n"
+      "#EXTINF:-1 tvg-chno=\"\",E\nhttp://a/5\n#EXTINF:-1 tvg-chno=\"12a\",F\nhttp://a/6\n"
+      "#EXTINF:-1 tvg-chno=\"123456789\",G\nhttp://a/7\n#EXTINF:-1 tvg-chno=\"5.\",H\nhttp://a/8\nhttp://a/9\n"
+      "#EXTINF:-1 tvg-chno=\"0.5\",I\nhttp://a/10\n#EXTINF:-1 tvg-chno=\"10.0\" channel-number=\"\",J\nhttp://a/11\n"
+      "#EXTINF:-1 tvg-chno=\"12.10\",K\nhttp://a/12\n#EXTINF:-1 tvg-chno=\"1 000\",L\nhttp://a/13\n";
+  static const char *const want[] = { "101", "7", "12.1", "", "", "", "", "", "", "0.5", "10", "12.10", "" };
+  IptvList l;
+  int n = iptv_parse(L, sizeof L - 1, LID, &l);
+  CHECK(n == 13);
+  for (int i = 0; i < n && i < 13; i++)
+    CHECK(!strcmp(l.ch[i].number, want[i]));
+  if (n > 0)
+    iptv_free(&l);
+}
+
 int main(void) {
   basics();
   line_ends_and_bom();
@@ -362,6 +383,7 @@ int main(void) {
   caps();
   ids();
   xtream();
+  numbers();
   url_check();
   garbage();
   if (fails) {

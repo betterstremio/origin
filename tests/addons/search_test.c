@@ -62,8 +62,26 @@ int app_disc_tab_on(int dtype) {
 const char *T(const char *en) {
   return en;
 }
+static int playlists;
+static unsigned channelsRev;
 int iptv_count(void) {
-  return 0;
+  return playlists;
+}
+cJSON *iptv_meta(const char *id) {
+  (void)id;
+  return NULL;
+}
+int iptv_is_id(const char *id) {
+  return !strncmp(id, "iptv:", 5);
+}
+int iptv_is_search(const char *url) {
+  return !strncmp(url, "iptv:?", 6);
+}
+void iptv_search_url(const char *q, char *out, size_t cap) {
+  snprintf(out, cap, "iptv:?%s", q);
+}
+unsigned iptv_channels_rev(void) {
+  return channelsRev;
 }
 int iptv_info(int i, IptvInfo *out) {
   (void)i;
@@ -141,6 +159,38 @@ static void sources(void) {
   asks("a ", 0);
   assert(!sb_search_imdb());
 }
+/* the playlists' channels: a source of their own, asked last */
+static void channels(void) {
+  static SearchFrom f[8];
+  static CatalogDef d[8];
+  nkv = 0;
+  playlists = 1;
+  int n = sb_search_from(f, 8);
+  assert(n == 4 && !strcmp(f[3].name, "Live TV playlists") && f[3].on);
+  assert(sb_live_search_available());
+  asks("a b b ", 0); /* (no Live TV tab: among films and series there are none) */
+  n = sb_search_defs_chosen("x y", d, 8, SEARCH_LIVE);
+  assert(n == 2 && !strcmp(d[1].url, "iptv:?x y") && !strcmp(d[1].type, "tv"));
+  store_set("liveTab", "true");
+  n = sb_search_defs_chosen("x y", d, 8, SEARCH_ALL);
+  assert(n == 4 && iptv_is_search(d[3].url));
+  assert(sb_search_defs_chosen("x y", d, 2, SEARCH_ALL) == 2 && iptv_is_search(d[1].url)); /* (its place is kept) */
+  assert(sb_search_defs_type("x y", d, 8, SEARCH_ALL) == 3); /* a page of titles, Kids: not there */
+  /* switched off: Live TV's own search still finds them; and they alone are no choice of sources */
+  n = sb_search_from(f, 8);
+  assert(sb_search_from_set(f, n, 3, 0) && sb_search_defs_chosen("x y", d, 8, SEARCH_ALL) == 3);
+  assert(sb_search_defs_chosen("x y", d, 8, SEARCH_LIVE) == 2);
+  n = sb_search_from(f, 8);
+  assert(!f[3].on && sb_search_from_set(f, n, 3, 1));
+  for (int i = 0; i < 2; i++) {
+    n = sb_search_from(f, 8);
+    assert(sb_search_from_set(f, n, i, 0));
+  }
+  n = sb_search_from(f, 8);
+  assert(f[2].on && f[3].on && !sb_search_from_set(f, n, 2, 0));
+  nkv = 0;
+  playlists = 0;
+}
 static void language(void) {
   char h[96];
   assert(!sb_suggest_headers(h, sizeof h));
@@ -169,6 +219,21 @@ static void shown(const char *want) {
     fprintf(stderr, "shown \"%s\", want \"%s\"\n", got, want);
   assert(!strcmp(got, want));
 }
+/* a search kept is of no use once the playlists' channels changed (or a PIN locked them) */
+static void kept(void) {
+  snprintf(S.q, sizeof S.q, "news");
+  Item it = { .id = "iptv:aaaaaaaa:1", .name = "News" };
+  ItemList l = { .items = &it, .n = 1 };
+  channelSearchSerial = scope_rev();
+  smem_put("news", &l);
+  assert(smem_get("news"));
+  channelsRev++;
+  assert(!smem_get("news"));
+  smem_put("news", &l); /* (its answers were asked before that) */
+  assert(!smem_get("news"));
+  Item two = { .id = "iptv:aaaaaaaa:2", .name = "News" };
+  assert(!same_title(&it, &two)); /* two channels of one name are two */
+}
 static void results(void) {
   snprintf(S.q, sizeof S.q, "lion");
   snprintf(S.askedQ, sizeof S.askedQ, "lion");
@@ -195,7 +260,9 @@ static void results(void) {
 }
 int main(void) {
   sources();
+  channels();
   language();
+  kept();
   results();
   puts("search sources, suggestion language and results passed");
   return 0;

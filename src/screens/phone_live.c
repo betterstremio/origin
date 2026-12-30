@@ -20,7 +20,7 @@
 #include <string.h>
 #include <time.h>
 
-#define NCAT 64 /* (the board's rows) */
+#define NCAT LIVE_ROWS_MAX
 #define KIND 1 /* board_ph_*: the tab pages */
 #define LOGO_W 88.0f
 #define LOGO_H 50.0f
@@ -47,14 +47,30 @@ static struct {
   float keep; /* the rows were made again: the channel that was at the top, until its page is in again (0: none) */
   double keepTill;
 } V = { .row = -1, .shown = -1, .seen1 = -1 };
-static int cats[NCAT], ncat;
+static int cats[NCAT], ncat, many; /* many: they do not all come from the same place */
+static struct {
+  float name, from;
+} chipW[NCAT]; /* how wide a chip's words are */
 
-static void cats_make(void) {
+static int many_sources(void);
+static void cats_make(void) { /* (twice a frame, over hundreds of categories: only what changed) */
+  static unsigned sig;
   LiveRow r;
+  unsigned s = (board_live_sig() * 31 + i18n_gen() * 7 + (unsigned)text_line_height(PH_TX_BODY)) | 1;
+  if (s == sig)
+    return;
+  sig = s;
   ncat = 0;
   for (int i = 0, n = board_live_rows(); i < n && ncat < NCAT; i++)
-    if (board_live_row(i, &r))
+    if (board_live_row(i, &r)) {
+      char name[96];
+      const char *from;
+      live_title(T(r.title), name, sizeof name, &from);
+      chipW[ncat].name = fminf(200, text_width(name, PH_TX_BODY, 600, 0));
+      chipW[ncat].from = *from ? fminf(106, text_width(from, PH_TX_SMALL, 500, 0) + 6) : 0;
       cats[ncat++] = i;
+    }
+  many = many_sources();
 }
 static int cat_pos(int row) {
   for (int i = 0; i < ncat; i++)
@@ -148,7 +164,7 @@ static void play_act(int col, int b) {
   int row;
   if (!cat_now(&r, &row) || col < 0 || col >= r.n)
     return;
-  Item it = r.items[col];
+  Item it = *board_live_item(&r, col);
   snprintf(V.last, sizeof V.last, "%s", it.id);
   board_live_go(row, col); /* (Channel + / - go on from this row) */
   livelist_open(&it);
@@ -161,7 +177,7 @@ static void hold_act(int col, int b) {
     return;
   float x, y, w, h;
   touch_hold_rect(&x, &y, &w, &h);
-  phone_peek_open(&r.items[col], x, y, w, h);
+  phone_peek_open(board_live_item(&r, col), x, y, w, h);
 }
 /* a show in the guide: the one on now plays its channel, a later one says when it is */
 static void show_act(int col, int k) {
@@ -171,7 +187,7 @@ static void show_act(int col, int k) {
     return;
   time_t now = time(NULL);
   const LiveShow *s;
-  int n = livelist_shows(&r.items[col], now, &s);
+  int n = livelist_shows(board_live_item(&r, col), now, &s);
   if (k >= n || s[k].start <= now) {
     play_act(col, 0);
     return;
@@ -328,7 +344,7 @@ static void bar_draw(const LiveRow *r) {
   bx = bar_button(bx, cy, "ph_guide", V.view == V_GUIDE, view_act);
   text_draw(T("Live TV"), PH_M, cy - text_line_height(22) / 2.0f, 22, 800, PH_TXT, -0.4f, bx + 30 - PH_M, ALIGN_LEFT);
 }
-/* where a category comes from is said only when they do not all come from the same place */
+/* (where a category comes from is said only then) */
 static int many_sources(void) {
   char a[96], name[96];
   a[0] = 0;
@@ -360,26 +376,18 @@ static void chips_draw(int row) {
     hit_act(cx - 4, y - 4, 44, PH_TOUCH, cats_act, 0, 0);
     cx += 44;
   }
-  int many = many_sources();
   for (int i = 0; i < ncat; i++) {
     LiveRow r;
-    if (!board_live_row(cats[i], &r))
-      continue;
-    char name[96];
-    const char *from;
-    live_title(T(r.title), name, sizeof name, &from);
-    float nw = text_width(name, PH_TX_BODY, 600, 0), fw = many && *from ? text_width(from, PH_TX_SMALL, 500, 0) + 6 : 0;
-    if (nw > 200)
-      nw = 200;
-    if (fw > 106)
-      fw = 106;
-    float cw = nw + fw + 28;
+    float nw = chipW[i].name, fw = many ? chipW[i].from : 0, cw = nw + fw + 28;
     int on = cats[i] == row, pr = touch_pressed(NULL, cat_act, cats[i], 0);
     if (on) {
       onX = cx + V.chips.off;
       onW = cw;
     }
-    if (cx < SB_W && cx + cw > 0) {
+    if (cx < SB_W && cx + cw > 0 && board_live_row(cats[i], &r)) {
+      char name[96];
+      const char *from;
+      live_title(T(r.title), name, sizeof name, &from);
       gfx_rrect(cx, y, cw, 36, 18, on ? RGB(0xd9, 0xd9, 0xd9) : pr ? WHITE_A(70) : WHITE_A(46));
       text_draw(name, cx + 14, y + 18 - text_line_height(PH_TX_BODY) / 2.0f, PH_TX_BODY, 600,
                 on ? RGB(0x14, 0x14, 0x14) : PH_TXT, 0, nw + 1, ALIGN_LEFT);
@@ -402,7 +410,6 @@ static void cats_draw(int row, float x, float w, float top, float bottom) {
   touch_region(x, top, w, bottom - top, NULL, &V.catS);
   gfx_clip_push(x, top, w, bottom - top);
   float lift = text_line_height(PH_TX_BODY + 1), y = top - V.catS.off;
-  int many = many_sources();
   for (int i = 0; i < ncat; i++, y += CAT_H) {
     LiveRow r;
     if (y + CAT_H < top || y > bottom || !board_live_row(cats[i], &r))
@@ -499,7 +506,7 @@ static void list_draw(int row, const LiveRow *r, float x, float w, float top, fl
     if (y > bottom)
       break;
     V.seen1 = i;
-    channel_draw(&r->items[i], i, x, y, w, h, now);
+    channel_draw(board_live_item(r, i), i, x, y, w, h, now);
     hit_add_hold(x - 8, y, w + 16, h, NULL, play_act, hold_act, i, 0);
   }
   gfx_clip_pop();
@@ -551,7 +558,7 @@ static void guide_draw(int row, const LiveRow *r, float x, float w, float top, f
     if (y > bottom)
       break;
     V.seen1 = i;
-    const Item *it = &r->items[i];
+    const Item *it = board_live_item(r, i);
     int pr = touch_pressed(NULL, play_act, i, 0);
     if (pr || !strcmp(it->id, V.last))
       gfx_rrect(x - 8, y + 1, G_LOGO_W + 14, h - 4, 10, pr ? WHITE_A(40) : WHITE_A(18));
@@ -609,9 +616,10 @@ void phone_live_draw(void) {
       guide_draw(row, &r, x, w, top, bottom, now);
     else
       list_draw(row, &r, x, w, top, bottom, now);
-  } else if (board_live_nothing())
+  } else if (board_live_nothing()) {
     text_draw(T("No live channels"), SB_W / 2, top + 100, PH_TX_ROW + 5, 700, PH_TXT, 0, SB_W - 2 * PH_M, ALIGN_CENTER);
-  else
+    live_why_draw(SB_W / 2, top + 140, SB_W - 4 * PH_M, PH_TX_BODY, PH_TXT2);
+  } else
     waiting(x, top, w, bottom, list_h());
   bar_draw(has ? &r : NULL);
   if (has && !wide())

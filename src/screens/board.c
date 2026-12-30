@@ -296,7 +296,7 @@ static float step_of(const Row *r) {
 /* a row that pages ends, at SEEALL_AT titles at most, in a See All card (one place past its items: no Item, so the
    hero, the details and the hold menu never see it); the whole catalog is on the grid it opens */
 #define SEEALL_AT 60
-#define LIVE_LIST_MAX 300 /* the Live TV list's channels in one category, its pages one after another (no See All) */
+#define LIVE_LIST_MAX 1000 /* the Live TV list's channels in one category, its pages one after another (no See All) */
 #define CARD_OPEN_AFTER 3.0f
 #define CINE_OPEN_MIN 0.12f /* the cinematic card at its quickest: the row has settled under a held arrow */
 /* the cinematic card's rest before it opens (Settings > For You > Card opens after), read again only when a setting
@@ -351,9 +351,103 @@ static void see_all_open(const Row *r) {
   snprintf(p.title, sizeof p.title, "%s", T(r->title));
   app_go(SCR_CAT, &p, 0);
 }
+/* ---- Live TV's categories of the playlists: after the board's own rows (row b->n + k is category k), without being
+   ones. A Row holds its items, and a playlist has hundreds of categories and tens of thousands of channels: a category
+   only counts its channels (core/iptv_lists.h), and those looked at are made here, for as long as they are looked at.
+   The board's rowIdx stays on a row of its own; liveV says which category has the focus instead ---- */
+static IptvCat *liveC, *liveOld; /* (the last ones too: the lists name their titles until they look again) */
+static int nliveC, nliveOld, liveV = -1;
+static char liveId[64]; /* the channel with the focus there: found again when the playlist changes */
+static int live_ncat(const Board *b) {
+  return b == &boards[B_LIVE] && !b->other ? nliveC : 0;
+}
+static IptvCat *live_cat(const Board *b, int row) {
+  int k = row - b->n;
+  return k >= 0 && k < live_ncat(b) ? &liveC[k] : NULL;
+}
+static IptvCat *live_cat_on(const Board *b) { /* the one with the focus */
+  return liveV >= 0 ? live_cat(b, b->n + liveV) : NULL;
+}
+static const Item *cat_item(IptvCat *c, int col) {
+  enum { SLOTS = 128 }; /* (more than a page shows, twice) */
+  static struct {
+    unsigned gen, used;
+    int cat, col;
+  } of[SLOTS];
+  static Item *kept;
+  static unsigned uses;
+  int k = (int)(c - liveC);
+  unsigned gen = iptv_generation() + boards[B_LIVE].gen * 65599u;
+  if (col < 0 || col >= iptv_cat_n(c) || (!kept && !(kept = calloc(SLOTS, sizeof *kept))))
+    return NULL;
+  for (int i = 0; i < SLOTS; i++)
+    if (of[i].cat == k + 1 && of[i].col == col && of[i].gen == gen) {
+      of[i].used = ++uses;
+      return &kept[i];
+    }
+  int at = 0; /* the one not asked for the longest: those a line of cards holds stay */
+  for (int i = 1; i < SLOTS; i++)
+    if (uses - of[i].used > uses - of[at].used)
+      at = i;
+  of[at].cat = 0;
+  of[at].used = ++uses;
+  if (!iptv_cat_item(c, col, &kept[at]))
+    return NULL;
+  of[at].cat = k + 1;
+  of[at].col = col;
+  of[at].gen = gen;
+  return &kept[at];
+}
+static void live_focus(int k, int col) {
+  liveV = k;
+  liveC[k].col = col;
+  const Item *it = cat_item(&liveC[k], col);
+  snprintf(liveId, sizeof liveId, "%s", it ? it->id : "");
+}
+/* made again: each category is left at the channel it was left at, and the focus is on the channel it was on */
+static char liveWant[80]; /* which playlists the tab shows ("-": none) */
+static void live_cats_make(const char *want) {
+  snprintf(liveWant, sizeof liveWant, "%s", want ? want : "-");
+  iptv_cats_free(liveOld, nliveOld);
+  liveOld = liveC;
+  nliveOld = nliveC;
+  liveC = NULL;
+  nliveC = want ? iptv_cats(want, &liveC) : 0;
+  if (nliveC > LIVE_ROWS_MAX - MAXROWS) {
+    fprintf(stderr, "[iptv] Live TV: %d categories, the first %d shown\n", nliveC, LIVE_ROWS_MAX - MAXROWS);
+    for (int i = LIVE_ROWS_MAX - MAXROWS; i < nliveC; i++)
+      free(liveC[i].at);
+    nliveC = LIVE_ROWS_MAX - MAXROWS;
+  }
+  int was = liveV;
+  liveV = -1;
+  for (int i = 0, from = 0; i < nliveOld; i++)
+    for (int j = 0; j < nliveC; j++) { /* (mostly in the same order: the next one is tried first) */
+      IptvCat *c = &liveC[(from + j) % nliveC], *o = &liveOld[i];
+      if (strcmp(c->list, o->list) || (*c->list ? c->key != o->key || c->loading != o->loading : c->g != o->g))
+        continue;
+      from = (from + j + 1) % nliveC;
+      int col = i == was ? iptv_cat_find(c, liveId) : -1;
+      col = col >= 0 ? col : o->col;
+      c->col = col < c->n ? col : c->n ? c->n - 1 : 0;
+      if (i == was)
+        live_focus((int)(c - liveC), c->col);
+      break;
+    }
+}
+static void live_cats_drop(void) {
+  iptv_cats_free(liveC, nliveC);
+  iptv_cats_free(liveOld, nliveOld);
+  liveC = liveOld = NULL;
+  nliveC = nliveOld = 0;
+  liveV = -1;
+}
 static const Item *focused_of(Board *b) {
   if (spotOn(b) && b->nfeat)
     return &b->feat[b->featIdx % b->nfeat];
+  IptvCat *c = live_cat_on(b);
+  if (c)
+    return cat_item(c, c->col);
   if (b->rowIdx < 0 || b->rowIdx >= b->n)
     return NULL;
   Row *r = &b->rows[b->rowIdx];
@@ -366,6 +460,9 @@ const Item *board_next_item(void) {
   if (spotOn(b))
     return lay0(b) && b->nfeat > 1 ? &b->feat[(b->featIdx + 1) % b->nfeat]
                                    : NULL; /* (the billboard's next title: its link ready before it turns) */
+  IptvCat *c = live_cat_on(b);
+  if (c)
+    return cat_item(c, c->col + 1);
   if (b->rowIdx >= b->n)
     return NULL;
   Row *r = &b->rows[b->rowIdx];
@@ -393,7 +490,8 @@ int board_on_billboard(void) {
 }
 /* Channel + / - in the Live TV player: the channel next to this one in the row it was picked from (the Live TV page
    first, then the other boards: Home's favourite channels), wrapping at the row's ends; that row's focus moves along,
-   so Back finds the list on the channel playing (no out: only whether there is one, nothing moves) */
+   so Back finds the list on the channel playing (no out: only whether there is one, nothing moves). A playlist's
+   channel picked elsewhere (Search, a title's page) goes on in its own category */
 static char stepFrom[64]; /* where Channel + / - began, and where it got to */
 static Item stepTo;
 void board_live_settled(void) {
@@ -406,16 +504,38 @@ int board_live_moved(const char *from, Item *to) {
   board_live_settled();
   return strcmp(from, to->id) != 0;
 }
+static int stepped(const char *id, const Item *to, Item *out) {
+  if (!to)
+    return 0;
+  *out = *to;
+  if (strcmp(stepTo.id, id))
+    snprintf(stepFrom, sizeof stepFrom, "%s", id);
+  stepTo = *out;
+  return 1;
+}
+static int step_in_cat(const char *id, int k, int at, int step, Item *out) {
+  int n = iptv_cat_n(&liveC[k]);
+  if (n < 2 || !out)
+    return n >= 2;
+  live_focus(k, ((at + step) % n + n) % n);
+  return stepped(id, cat_item(&liveC[k], liveC[k].col), out);
+}
+static void row_more_at(Board *b, int ri, int col);
 int board_channel_step(const char *id, int step, Item *out) {
+  const Board *lb = &boards[B_LIVE];
+  int on = live_cat_on(lb) ? iptv_cat_find(&liveC[liveV], id) : -1;
+  if (on >= 0 && on == liveC[liveV].col)
+    return step_in_cat(id, liveV, on, step, out);
   int order[NBOARDS + 1], no = 0;
   order[no++] = B_LIVE;
   for (int i = 0; i < NBOARDS; i++)
     if (i != B_LIVE)
       order[no++] = i;
   Row *found = NULL;
+  Board *fb = NULL;
   int at = -1;
   for (int o = 0; o < no; o++) {
-    Board *b = &boards[order[o]];
+    Board *b = fb = &boards[order[o]];
     for (int k = -1; k < b->n; k++) { /* (the focused row first: a favourite is in its category too) */
       int ri = k < 0 ? b->rowIdx : k;
       if (ri < 0 || ri >= b->n)
@@ -435,20 +555,34 @@ int board_channel_step(const char *id, int step, Item *out) {
     if (found)
       break;
   }
-  if (!found || found->items.n < 2)
-    return 0;
+  if (!found || at != found->col) { /* (no row has its focus on it: the playlists' category that holds it) */
+    for (int k = on >= 0 ? liveV : 0; k < live_ncat(lb); k++) {
+      int j = iptv_cat_find(&liveC[k], id);
+      if (j >= 0)
+        return step_in_cat(id, k, j, step, out);
+    }
+    if (!found) {
+      static Item next;
+      return iptv_neighbour(id, step, out ? &next : NULL) && (!out || stepped(id, &next, out));
+    }
+  }
   int n = found->items.n;
+  if (out && step > 0 && n - at <= 8) { /* (an addon's catalogue goes on: its next page, and no way round before it) */
+    row_more_at(fb, (int)(found - fb->rows), at);
+    if (at == n - 1 && found->more && fb == lb)
+      return 0;
+  }
+  if (n < 2)
+    return 0;
   for (int k = 1; k < n; k++) {
     int j = ((at + step * k) % n + n) % n;
     if (card_is_channel(&found->items.items[j])) {
       if (!out)
         return 1;
       found->col = j;
-      *out = found->items.items[j];
-      if (strcmp(stepTo.id, id))
-        snprintf(stepFrom, sizeof stepFrom, "%s", id);
-      stepTo = *out;
-      return 1;
+      if (fb == lb)
+        liveV = -1;
+      return stepped(id, &found->items.items[j], out);
     }
   }
   return 0;
@@ -474,6 +608,15 @@ int board_near_items(const Item **out, int max) {
     if (b->n)
       for (int i = 0; i < 4; i++)
         NEAR_ADD(&b->rows[0], i);
+    return n;
+  }
+  IptvCat *lc = live_cat_on(b);
+  if (lc) {
+    for (int d = -1; d <= 5; d++) {
+      const Item *it = d ? cat_item(lc, lc->col + d) : NULL;
+      if (it && n < max)
+        out[n++] = it;
+    }
     return n;
   }
   if (b->rowIdx < 0 || b->rowIdx >= b->n)
@@ -1485,7 +1628,9 @@ static void build_catalog_rows(Board *b, int disc, int keep) {
   } else if (live) {
     live_favourites(b);
     int room = MAXROWS - b->n;
-    nd = sb_live_defs(defs, room < CATDEFS ? room : CATDEFS);
+    const char *playlists;
+    nd = sb_live_rows(defs, room < CATDEFS ? room : CATDEFS, &playlists);
+    live_cats_make(playlists);
   } else if (fy)
     nd = 0;
   else if (kb) {
@@ -1529,12 +1674,12 @@ static void build_catalog_rows(Board *b, int disc, int keep) {
       catHid = !nd && sb_home_rows(ROWS_CATALOGUE, &one, 1) > 0;
     } else if (b->dtype == 5)
       liveAt = app_now();
-    fprintf(stderr, "[tabs] %s: %d rows (%s) in %.0f ms\n",
+    fprintf(stderr, "[tabs] %s: %d rows and %d categories (%s) in %.0f ms\n",
             b->dtype == 1   ? "Shows"
             : b->dtype == 2 ? "Movies"
             : b->dtype == 5 ? "Live TV"
                             : "Catalogue",
-            b->n,
+            b->n, live_ncat(b),
             fy              ? "foryou"
             : kb            ? "cinemeta"
             : b->dtype == 3 ? "addons"
@@ -1548,6 +1693,8 @@ static void build_catalog_rows(Board *b, int disc, int keep) {
 /* another account or profile: nothing of what the board held is carried over (its rows, billboard, focus, hero) */
 static void board_empty(Board *b) {
   b->other = 0;
+  if (b == &boards[B_LIVE])
+    live_cats_drop();
   for (int i = 0; i < b->n; i++)
     row_clear(&b->rows[i]);
   b->n = b->rowIdx = 0;
@@ -1806,6 +1953,8 @@ static int first_visible_row(Board *b, int from, int dir) {
    Catalogue does) */
 static int live_nothing(const Board *b) {
   int pending = 0;
+  if (live_ncat(b))
+    return 0;
   for (int i = 0; i < b->n; i++)
     if (!b->rows[i].hidden)
       return 0;
@@ -3277,28 +3426,61 @@ static int board_key(Board *b, int k) {
 }
 /* ---- the Live TV list's rows (screens/livelist.c) ---- */
 int board_live_rows(void) {
-  return boards[B_LIVE].n;
+  return boards[B_LIVE].n + live_ncat(&boards[B_LIVE]);
+}
+const Item *board_live_item(const LiveRow *r, int i) {
+  static const Item none;
+  IptvCat *c = r->kept ? NULL : live_cat(&boards[B_LIVE], r->row);
+  const Item *it = r->kept ? &r->kept[i] : c ? cat_item(c, i) : NULL;
+  return it ? it : &none;
 }
 int board_live_row(int i, LiveRow *out) {
   const Board *b = &boards[B_LIVE];
-  if (i < 0 || i >= b->n)
+  IptvCat *c = live_cat(b, i);
+  if (i < 0 || (i >= b->n && !c))
     return 0;
+  out->row = i;
+  if (c) {
+    out->title = c->title;
+    out->kept = NULL;
+    out->n = iptv_cat_n(c);
+    out->loading = c->loading;
+    out->more = 0;
+    out->fav = c->fav;
+    return out->n > 0 || out->loading;
+  }
   const Row *r = &b->rows[i];
   out->title = r->title;
-  out->items = r->items.items;
+  out->kept = r->items.items;
   out->n = r->items.n;
   out->loading = r->hasDef && (!r->resolved || r->paging);
-  const char *row = r->hasDef && iptv_is_def(r->def.url) ? strrchr(r->def.url, '/') : NULL;
-  out->fav = !r->hasDef || (row && !strcmp(row, "/-2")); /* (iptv_live_defs: its favourites) */
+  out->more = r->more;
+  out->fav = !r->hasDef;
   return !r->closing && (r->items.n > 0 || (r->hasDef && !r->resolved));
 }
 void board_live_focus(int *row, int *col) {
   const Board *b = &boards[B_LIVE];
+  const IptvCat *c = live_cat_on(b);
+  if (c) {
+    *row = b->n + liveV;
+    *col = c->col;
+    return;
+  }
   *row = b->rowIdx;
   *col = b->rowIdx >= 0 && b->rowIdx < b->n ? b->rows[b->rowIdx].col : 0;
 }
 void board_live_go(int row, int col) {
   Board *b = &boards[B_LIVE];
+  IptvCat *c = live_cat(b, row);
+  if (c) {
+    int k = row - b->n, n = iptv_cat_n(c), was = c->col;
+    col = col < 0 ? was : col;
+    col = col < n ? col : n ? n - 1 : 0;
+    if (k != liveV || col != was)
+      hero_soon(b, 300);
+    live_focus(k, col);
+    return;
+  }
   if (row < 0 || row >= b->n)
     return;
   Row *r = &b->rows[row];
@@ -3309,7 +3491,8 @@ void board_live_go(int row, int col) {
     col = r->items.n - 1;
   if (col < 0)
     col = 0;
-  int moved = row != b->rowIdx || col != r->col;
+  int moved = liveV >= 0 || row != b->rowIdx || col != r->col;
+  liveV = -1;
   b->rowIdx = row;
   r->col = col;
   kind_ask(b, row); /* (the rows around it are asked on the next frame: rows_window) */
@@ -3320,6 +3503,11 @@ void board_live_go(int row, int col) {
 }
 int board_live_find(const char *id, int *row, int *col) {
   const Board *b = &boards[B_LIVE];
+  for (int k = live_cat_on(b) ? liveV : live_ncat(b); k < live_ncat(b); k = live_ncat(b))
+    if ((*col = iptv_cat_find(&liveC[k], id)) >= 0) {
+      *row = b->n + k;
+      return 1;
+    }
   for (int k = -1; k < b->n; k++) {
     int ri = k < 0 ? b->rowIdx : k;
     if (ri < 0 || ri >= b->n || b->rows[ri].hidden || b->rows[ri].closing)
@@ -3331,17 +3519,32 @@ int board_live_find(const char *id, int *row, int *col) {
         return 1;
       }
   }
+  for (int k = 0; k < live_ncat(b); k++)
+    if ((*col = iptv_cat_find(&liveC[k], id)) >= 0) {
+      *row = b->n + k;
+      return 1;
+    }
   return 0;
 }
 unsigned board_live_gen(void) {
   return boards[B_LIVE].gen;
 }
+unsigned board_live_sig(void) {
+  const Board *b = &boards[B_LIVE];
+  unsigned s = (b->gen * 31 + iptv_channels_rev()) * 31 + (unsigned)live_ncat(b);
+  for (int i = 0; i < b->n; i++) {
+    const Row *r = &b->rows[i];
+    s = (s ^ (unsigned)(r->items.n * 8 + (r->hasDef && !r->resolved) * 2 + (r->closing != 0))) * 16777619u;
+  }
+  return s;
+}
 void board_live_seen(int row, int first, int last) {
   Board *b = &boards[B_LIVE];
+  if (form_touch())
+    iptv_looked(); /* (a playlist's row too, which is none of the board's) */
   if (row < 0 || row >= b->n)
     return;
   if (form_touch()) { /* (a phone says it once, when the finger's list is at rest) */
-    iptv_looked();
     const Row *q = &b->rows[row];
     for (int c = first; c >= 0 && c <= last && c < q->items.n && c < first + 16; c++)
       if (!iptv_is_id(q->items.items[c].id) && !sb_meta_cached(q->items.items[c].type, q->items.items[c].id))
@@ -3378,6 +3581,9 @@ void board_live_seen(int row, int first, int last) {
 }
 int board_live_nothing(void) {
   return live_nothing(&boards[B_LIVE]);
+}
+void board_live_why(char *out, size_t cap) {
+  iptv_why_empty(liveWant, out, cap);
 }
 static int key_home(int k) {
   return board_key(&boards[0], k);
@@ -3581,7 +3787,7 @@ void board_anime_changed(void) {
    rests (their videos are its programmes, what the list shows as on now and next). A playlist's come from its guide */
 static void live_ask(Board *b) {
   bg_set(NULL, 0, NULL);
-  if (b->rowIdx < 0 || b->rowIdx >= b->n)
+  if (live_cat_on(b) || b->rowIdx < 0 || b->rowIdx >= b->n)
     return;
   const Row *r = &b->rows[b->rowIdx];
   for (int c = r->col - 1; c <= r->col + 3; c++)
@@ -3598,7 +3804,7 @@ static void board_tick(float dt) {
   int ll = live_list(b);
   if (ll)
     livelist_tick(dt);
-  if (b->n && b->rows[b->rowIdx].hidden &&
+  if (b->n && !live_cat_on(b) && b->rows[b->rowIdx].hidden &&
       (kindb(b) || (b->kind == 0 && b->rows[b->rowIdx].lazyHome && b->rows[b->rowIdx].resolved)) &&
       !(ll && b->rows[b->rowIdx].hasDef && !b->rows[b->rowIdx].resolved)) { /* (the list's category on its way stays) */
     int first = first_visible_row(b, b->rowIdx + 1, 1);
@@ -3606,6 +3812,9 @@ static void board_tick(float dt) {
       first = first_visible_row(b, b->rowIdx - 1, -1);
     if (first >= 0) {
       b->rowIdx = first;
+      hero_soon(b, 0);
+    } else if (live_ncat(b)) {
+      live_focus(0, liveC[0].col);
       hero_soon(b, 0);
     }
   }
@@ -5426,6 +5635,9 @@ int board_ph_waiting(int kind) {
     return 0;
   for (int i = 0; i < b->n; i++)
     if (!b->rows[i].hidden)
+      return 0;
+  for (int k = 0; k < live_ncat(b); k++)
+    if (iptv_cat_n(&liveC[k]))
       return 0;
   return !live_nothing(b);
 }

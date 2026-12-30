@@ -96,6 +96,9 @@ int sb_home_defs_all(CatalogDef *out, int max); /* all of them, up to max: the r
 int sb_disc_defs(CatalogDef *out, int max, const char *type,
                  int own); /* type NULL, "series" or "movie"; own: Cinemeta's rows only (no installed addon's) */
 int sb_live_defs(CatalogDef *out, int max);
+/* the same for the tab itself: the addons' rows only, and in playlists which playlists it shows beside them (for
+   iptv_cats; NULL: none), whose categories are too many for rows of catalogues */
+int sb_live_rows(CatalogDef *out, int max, const char **playlists);
 #define LIVE_GENRES 60 /* the categories of one Live TV catalogue the tab shows */
 /* the addons that are on and offer channels, in addon order (out may be NULL): how many, up to max kept. Settings'
    choice of the addon the Live TV tab shows ("liveAddon": sb_live_addon_id, or empty for every one) */
@@ -147,18 +150,20 @@ int sb_name_defs(const char *title, CatalogDef *out, int max);
 /* where a search looks: every catalogue, only Live TV's, only those of videos */
 enum { SEARCH_ALL, SEARCH_LIVE, SEARCH_VIDEOS };
 int sb_search_defs_type(const char *q, CatalogDef *out, int max, int live); /* live: one of these */
-/* the same for the Search tab: only the addons ticked in Settings > Search */
+/* the same for the Search tab: only the addons ticked in Settings > Search, and last the channels of the playlists
+   (iptv_is_search) */
 int sb_search_defs_chosen(const char *q, CatalogDef *out, int max, int live);
 typedef struct {
   char key[300], name[96];
   int on;
 } SearchFrom;
-int sb_search_from(SearchFrom *out, int max); /* IMDb, then every addon with a catalogue that takes a search */
+int sb_search_from(SearchFrom *out,
+                   int max); /* IMDb, every addon with a catalogue that takes a search, the playlists */
 /* row i of that list on or off; 0: it was the last one on, and stays */
 int sb_search_from_set(const SearchFrom *list, int n, int i, int on);
 int sb_search_imdb(void); /* IMDb's titles are among the results */
 int sb_video_search_available(void); /* an installed video catalogue that takes a search */
-int sb_live_search_available(void); /* an installed Live TV catalogue that takes a search */
+int sb_live_search_available(void); /* channels can be searched: an addon's, or a playlist's */
 void itemlist_free(ItemList *l); /* a malloc'd list (catalog answers) */
 void itemlist_clear(ItemList *l); /* the items of a list kept elsewhere */
 

@@ -1,6 +1,8 @@
 {
   "Updating…": "Обновление…",
   "Could not reach it": "Не удалось подключиться",
+  "Its server refused it: the account may have expired": "Сервер отклонил запрос: возможно, срок учётной записи истёк",
+  "{name} is locked. Its PIN is asked in Settings, under Keys.": "Плейлист {name} заблокирован. Его PIN вводится в настройках, в разделе «Ключи».",
   "That link is not a playlist": "Эта ссылка не ведёт на плейлист",
   "Getting its channels…": "Получение каналов…",
   "Channels: {n}": "Каналы: {n}",
