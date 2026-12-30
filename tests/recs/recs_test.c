@@ -61,6 +61,8 @@ static void synthetic(void) {
   CHECK(barely == 0, "under 5%% watched is ignored");
   CHECK(started >= 0.48, "a series just started counts as being watched (%.3f)", started);
   CHECK(recs_seed_weight(1, 0.1, 0, 1, 4) > fresh, "a series 4 episodes in counts more than a film");
+  CHECK(recs_tried(0.1, 0, 0) && !recs_tried(0.3, 0, 0) && !recs_tried(0, 1, 0) && !recs_tried(0.1, 0, 1),
+        "a film left early was only tried; one marked watched, or a series, was not");
   CHECK(recs_key(5, 'm') != recs_key(5, 't'), "movie and tv ids kept apart");
   CHECK(recs_days("1970-01-02") == 1 && recs_days("2026-11-08") > 20000, "date to days");
 
@@ -559,6 +561,13 @@ static void t_rows(void) {
       if (d[i].family == RF_BYW && d[i].seed == 7)
         seven++;
     CHECK(seven == 0, "rows: a seed with too little material (5 titles) gets no byw row");
+    static RecRowDef d2[160];
+    seeds[0].tried = 1;
+    int n2 = recs_rows_build(&cx, d2, 160), zero = 0;
+    seeds[0].tried = 0;
+    for (int i = 0; i < n2; i++)
+      zero += d2[i].family == RF_BYW && d2[i].seed == 0;
+    CHECK(zero == 0 && count_fam(d2, n2, RF_BYW) == 5, "rows: a film only tried names no row, another one does");
   }
   CHECK(count_fam(d, n, RF_CHART) == 2 && count_fam(d, n, RF_TREND) == 1, "rows: two charts and trending");
   int ok = 1;
@@ -753,6 +762,13 @@ static void t_rows(void) {
     CHECK(pin == 3 && fl,
           "providers: India has 3 (no Disney+), each with a vote floor, popularity sort, region in path and key (%d)",
           pin);
+    c2.region = "US";
+    k = recs_rows_build(&c2, d, 160);
+    int prime = 0;
+    for (int i = 0; i < k; i++)
+      if (d[i].family == RF_PROVIDER && has(d[i].title, "Prime Video"))
+        prime += has(d[i].path, "watch_region=US&with_watch_providers=9%7C119&");
+    CHECK(prime == 1, "providers: Prime Video is asked for by both of its numbers");
     c2.region = "IE";
     k = recs_rows_build(&c2, d, 160);
     pr = 0;
@@ -2054,6 +2070,30 @@ static void t_picks(void) {
   }
 }
 
+static void t_pauses(void) {
+  cJSON *l = cJSON_CreateArray();
+  CHECK(!recs_pause_note(l, 0, "2026-12-01T10:00:00.000Z") && !recs_pause_in(l, "2026-12-01T10:00:00.000Z"),
+        "pause: never on, nothing left out");
+  CHECK(recs_pause_note(l, 1, "2026-12-01T10:00:00.000Z") && !recs_pause_note(l, 1, "2026-12-01T11:00:00.000Z"),
+        "pause: noted once");
+  CHECK(!recs_pause_in(l, "2026-12-01T09:59:59.000Z") && recs_pause_in(l, "2026-12-01T10:00:00.000Z") &&
+            recs_pause_in(l, "2026-12-09T10:00:00Z"),
+        "pause: what is watched from then on is left out");
+  CHECK(recs_pause_note(l, 0, "2026-12-02T10:00:00.000Z") && !recs_pause_note(l, 0, "2026-12-02T11:00:00.000Z"),
+        "pause: its end noted once");
+  CHECK(recs_pause_in(l, "2026-12-01T20:00:00.000Z") && !recs_pause_in(l, "2026-12-02T10:00:01.000Z") &&
+            !recs_pause_in(l, "2026-12-01") && !recs_pause_in(l, "") &&
+            !recs_pause_in(NULL, "2026-12-01T20:00:00.000Z"),
+        "pause: its titles stay out, later ones count again");
+  for (int i = 0; i < RECS_PAUSES + 5; i++) {
+    recs_pause_note(l, 1, "2026-12-03T10:00:00.000Z");
+    recs_pause_note(l, 0, "2026-12-03T10:00:01.000Z");
+  }
+  CHECK(cJSON_GetArraySize(l) == RECS_PAUSES && !recs_pause_in(l, "2026-12-01T20:00:00.000Z"),
+        "pause: only the newest are kept");
+  cJSON_Delete(l);
+}
+
 int main(int argc, char **argv) {
   if (argc > 2 && !strcmp(argv[1], "--real"))
     return real(argv[2]);
@@ -2062,6 +2102,7 @@ int main(int argc, char **argv) {
   synthetic();
   home_synthetic();
   t_picks();
+  t_pauses();
   printf("\n%s (%d failed)\n", fails ? "FAILED" : "all passed", fails);
   return fails ? 1 : 0;
 }
