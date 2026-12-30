@@ -381,7 +381,6 @@ static struct {
   int busy;
 } TR;
 static void on_trailer(const Trailer *t, const char *err, void *ud) {
-  (void)err;
   (void)ud;
   TR.busy = 0;
   TR.tok = 0;
@@ -389,7 +388,11 @@ static void on_trailer(const Trailer *t, const char *err, void *ud) {
     return; /* Back while it was being found; a film may have been started since */
   if (!t) {
     player_close();
-    toast(T("No trailer available"), 2600, NULL);
+    int lost = err && (!strcmp(err, "timeout") || !strcmp(err, "failed"));
+    toast(T(net_link_down() ? "No internet connection"
+            : lost          ? "The trailer did not load. Try again"
+                            : "No trailer available"),
+          2600, NULL);
     return;
   }
   Stream s;
@@ -665,6 +668,10 @@ static void toggle_watched_all(void) {
   cJSON *l = lib_get(ID());
   if (!l)
     l = lib_new_item(&it);
+  if (!l) {
+    toast(T("Could not load title"), 2000, NULL);
+    return;
+  }
   if (is_series())
     lib_set_series_aired(l, js_arr(D.meta, "videos"), on); /* only what has aired */
   else
