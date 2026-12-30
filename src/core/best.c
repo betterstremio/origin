@@ -1153,6 +1153,18 @@ static LangMask dubs_joined(const char *s, const char *p, size_t *n) {
   int spa = (m & LBIT(lang_index("spa"))) != 0, box = p > s && strchr("[(", p[-1]) && p[*n] && strchr("])", p[*n]);
   return spa && (words > 1 ? two && !alnum_at(s, p + *n) : words && box) ? m : 0;
 }
+/* a sound's format or its channels stand here ("DTS 5.1", "AC3", "5.1"): the word before is the sound's language */
+static int format_at(const char *q) {
+  static const char *const W[] = { "dts", "ac3", "eac3", "e-ac3", "dd", "ddp", "aac", "truehd", "atmos", "flac" };
+  q += strspn(q, "._- ");
+  if (*q >= '1' && *q <= '9' && q[1] == '.' && q[2] >= '0' && q[2] <= '2' && !alnum_at(q, q + 3))
+    return 1;
+  for (size_t i = 0, n; i < sizeof W / sizeof *W; i++)
+    if (!strncasecmp(q, W[i], n = strlen(W[i])) &&
+        (!alnum_at(q, q + n) || isdigit((unsigned char)q[n]))) /* ("DD5.1") */
+      return 1;
+  return 0;
+}
 /* the short tags of a release that are ordinary words elsewhere: "LAT", "CAST", "PL", "CZ", only in capitals and after
    the title; and codes with their country ("pt-BR", "es-419"). The second of two joined subtitles ("Subs Esp-Ing") is
    blanked out: read alone it would be the sound */
@@ -1176,8 +1188,12 @@ static LangMask tags_named(char *s) {
     int name = 0;
     for (int k = 0; subs && k < NLANG && !name; k++)
       name = !strcmp(low, LANG[k].w[0]);
-    if (len)
-      subs = subs_word(low, len) || (subs && (len < 3 || name || dub_short(low, len) >= 0 || !strcmp(low, "419")));
+    if (subs > 1 && len == 4 && !strncmp(p, "CAST", 4) && !strchr("-/+", p[-1]) && format_at(p + len))
+      subs = 0; /* ("Subs Eng CAST 5.1": the list is over, this is the sound) */
+    else if (len)
+      subs = subs_word(low, len)                                                            ? 1
+             : subs && (len < 3 || name || dub_short(low, len) >= 0 || !strcmp(low, "419")) ? 2
+                                                                                            : 0;
     if (subs && p > s && strchr("-/+", p[-1]) && dub_short(p, len) >= 0)
       memset(p, ' ', len);
     if (p == s || subs)

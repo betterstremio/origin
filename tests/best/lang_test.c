@@ -185,6 +185,12 @@ static void names_tests(void) {
   tier("Film 2024 1080p [Castellano][VOSE]", &es, 0);
   tier("Film 2024 1080p VOSE [ESP]", &es, 2);
   tier("Film 2024 1080p VO Subs Esp-Ing", &es, 2);
+  tier("Film 2024 1080p Subs Eng CAST 5.1", &es, 0); /* the list of subtitles is over: this is the sound */
+  tier("Film.2024.1080p.Sub.ESP.CAST.DTS.5.1", &es, 0);
+  tier("Film 2024 1080p Subs Eng CAST DD5.1", &es, 0);
+  tier("Film 2024 1080p Subs CAST 5.1", &es, 2);
+  tier("Film 2024 1080p VO Subs Eng CAST", &es, 2);
+  tier("Film 2024 1080p VO Subs Eng-CAST 5.1", &es, 2);
   tier("Film 2024 1080p Subs: Esp-Ing", &es, 2);
   tier("Film 2024 1080p Sub Eng-Esp", &es, 2);
   tier("Film 2024 1080p Lat-Cas", &es, 0);
