@@ -37,7 +37,6 @@ static inline int track_is_comment(const char *name) {
                                        "coment",
                                        "komment",
                                        "audio descri",
-                                       "audiodescri",
                                        "audiodeskri",
                                        "descriptive",
                                        "described video",
@@ -45,16 +44,28 @@ static inline int track_is_comment(const char *name) {
                                        "dvs",
                                        "descripci\xc3\xb3n de audio",
                                        "descripcion de audio",
+                                       "DESCRIPCI\xc3\x93N DE AUDIO",
                                        "invidente",
                                        "h\xc3\xb6rfilm",
+                                       "H\xc3\x96RFILM",
+                                       "audiodesc",
+                                       "visually impaired",
+                                       "audiovision",
+                                       "a.d.",
                                        "malvoyant",
                                        "non vedenti",
                                        NULL };
   if (track_named(name, words))
     return 1;
-  for (const char *p = name; (p = strstr(p, "AD")) != NULL; p += 2) /* "Castellano (AD)", "AD" by itself */
-    if ((p == name || !isalnum((unsigned char)p[-1])) && !isalnum((unsigned char)p[2]))
+  for (const char *p = name; (p = strstr(p, "AD")) != NULL; p += 2) { /* "Castellano (AD)", "AD" by itself */
+    if ((p != name && isalnum((unsigned char)p[-1])) || isalnum((unsigned char)p[2]))
+      continue;
+    const char *w = p > name && p[-1] == ' ' ? p - 1 : p;
+    while (w > name && isalpha((unsigned char)w[-1]))
+      w--;
+    if (strncasecmp(w, "sin ", 4) && strncasecmp(w, "no ", 3))
       return 1;
+  }
   return 0;
 }
 /* "forced" in its name, but not "Non-Forced" ("NO Forced" is a Norwegian one) */

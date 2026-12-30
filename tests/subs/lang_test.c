@@ -124,6 +124,13 @@ int main(void) {
     assert(track_is_comment(spoken[i]));
   for (size_t i = 0; i < sizeof sounds / sizeof *sounds; i++)
     assert(!track_is_comment(sounds[i]));
+  assert(track_is_comment("DESCRIPCI\xc3\x93N DE AUDIO") && track_is_comment("Deutsch (H\xc3\x96RFILM)") &&
+         track_is_comment("Castellano A.D.") && track_is_comment("English (Visually Impaired)") &&
+         track_is_comment("Audiodesc. 2.0") &&
+         track_is_comment("Fran\xc3\xa7"
+                          "ais Audiovision"));
+  assert(!track_is_comment("Castellano (sin AD)") && !track_is_comment("English, no AD") &&
+         track_is_comment("Latino AD"));
   assert(!track_is_comment("") && !track_is_comment("English 5.1") && !track_is_comment("Surround (Original)"));
   char buf[64];
   for (size_t i = 0; i < sizeof cases/sizeof cases[0]; i++) {
