@@ -431,7 +431,7 @@ static void play_now(const Item *it, const cJSON *m) {
   const cJSON *videos = js_arr(m, "videos");
   int one[2];
   if (!it->ep && (!*vid || !strcmp(vid, it->id))) {
-    vid = js_str(js_obj(lib_get(it->id), "state"), "video_id", "");
+    vid = lib_vid(lib_get(it->id));
     if (!*vid)
       vid = js_str(js_obj(m, "behaviorHints"), "defaultVideoId", "");
     int n = *vid ? 0 : vid_order(videos, one, 2);

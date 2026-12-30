@@ -1,4 +1,5 @@
 #include "core/upnext.h"
+#include "core/addons.h"
 #include "core/json.h"
 #include "core/reltime.h"
 #include <limits.h>
@@ -232,10 +233,14 @@ static int setup_bits(Scan *s, const char *str) {
     int nb = !ep_no(se) || !ep_no(cJSON_GetObjectItemCaseSensitive(v, "episode")), sp = !nb && se->valuedouble == 0;
     specials += sp;
     bare += nb;
+    char *longId = ai < 0 && an >= ADDON_ID_CAP ? addon_id_full(id) : NULL; /* (the anchor is the real id) */
+    if (longId)
+      id = longId;
     if (ai < 0 && !strncmp(id, str, an) && !id[an]) {
       ai = pos[k];
       anchorLate = nb || sp;
     }
+    free(longId);
     k++;
   }
   if (ai >= 0) {
@@ -293,10 +298,14 @@ char *sb_watched_bits(const cJSON *videos, const int *flags) {
   uLongf cn = sizeof comp;
   if (compress(comp, &cn, bytes, (uLong)(nid + 7) / 8) != Z_OK)
     return NULL;
+  char *longId = addon_id_full(anchor); /* (the marks are the account's: under the real id) */
+  if (longId)
+    anchor = longId;
   size_t cap = strlen(anchor) + 16 + (cn + 2) / 3 * 4 + 1;
   char *out = malloc(cap);
   if (out)
     b64enc(comp, cn, out + snprintf(out, cap, "%s:%d:", anchor, last + 1));
+  free(longId);
   return out;
 }
 int sb_watched_bits_any(const char *str) {
@@ -500,8 +509,8 @@ int sb_next_scan_step(const cJSON *l, const cJSON *videos, unsigned lv, unsigned
     if (scans[i] && scans[i]->lv != lv)
       scan_free(i);
   char id[64], cur[80];
-  snprintf(id, sizeof id, "%s", js_str(l, "_id", ""));
-  snprintf(cur, sizeof cur, "%s", js_str(js_obj(l, "state"), "video_id", ""));
+  addon_id_short(js_str(l, "_id", ""), id, sizeof id);
+  addon_vid_short(js_str(js_obj(l, "state"), "video_id", ""), id, cur, sizeof cur); /* (as the list has it) */
   int at = -1, nv = cJSON_GetArraySize(videos);
   for (int i = 0; i < SCANS; i++)
     if (scans[i] && !strcmp(scans[i]->id, id) && !strcmp(scans[i]->cur, cur)) {

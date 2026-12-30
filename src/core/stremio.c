@@ -1416,19 +1416,14 @@ static int meta_is_anime(const cJSON *m) {
 static const char *video_shape(int kind) {
   return kind == VID_VIDEO ? "landscape" : kind == VID_CHANNEL ? "square" : "poster";
 }
-/* a channel's id can be a whole address (the bridges to other apps' plugins): it gets a stand-in, as a "tv" item is
-   asked for by its own id alone. Those of other types are cut as before: their episodes and their places in the library
-   have ids too */
-void sb_item_id(Item *it, const char *type, const char *id) {
-  if (type && !strcmp(type, "tv"))
-    addon_id_short(id, it->id, sizeof it->id);
-  else
-    copy_str(it->id, sizeof it->id, id);
+/* (an id can be a whole address: the bridges to other apps' plugins) */
+void sb_item_id(Item *it, const char *id) {
+  addon_id_short(id, it->id, sizeof it->id);
 }
 void sb_fill_item(Item *it, const cJSON *m, const char *type) {
   memset(it, 0, sizeof *it);
   copy_str(it->type, sizeof it->type, js_str(m, "type", type ? type : ""));
-  sb_item_id(it, it->type, js_str(m, "id", js_str(m, "_id", "")));
+  sb_item_id(it, js_str(m, "id", js_str(m, "_id", "")));
   it->anime = lib_id_is_anime(it->type, it->id) || meta_is_anime(m);
   copy_str(it->name, sizeof it->name, js_str(m, "name", ""));
   copy_str(it->poster, sizeof it->poster, js_str(m, "poster", ""));
@@ -1461,16 +1456,14 @@ void itemlist_clear(ItemList *l) {
   }
 } /* a list that lives in its owner */
 int sb_id_fits(const char *id) {
-  return strlen(id) < sizeof((Item *)0)->id;
+  return strlen(id) <= ADDON_ID_LONGEST;
 }
-int sb_vid_fits(const char *videoId) {
-  return strlen(videoId) < sizeof((Item *)0)->videoId;
-}
+_Static_assert(sizeof((Item *)0)->id == ADDON_ID_CAP, "a title's id in one form everywhere");
 int lib_fits(const cJSON *l) {
   static int said;
   const char *id = js_str(l, "_id", "");
-  if (sb_id_fits(id) || (!strcmp(js_str(l, "type", ""), "tv") && strlen(id) <= ADDON_ID_LONGEST))
-    return 1; /* (a channel's gets a stand-in: sb_item_id) */
+  if (sb_id_fits(id))
+    return 1;
   if (!said++)
     fprintf(stderr, "[lib] a title left out: its id has %d letters\n", (int)strlen(id));
   return 0;
@@ -1491,7 +1484,7 @@ static ItemList *list_from_metas(const cJSON *metas, const char *type, int max) 
   cJSON_ArrayForEach(m, metas) {
     if (l->n >= n)
       break;
-    if (!sb_id_fits(js_str(m, "id", js_str(m, "_id", ""))) && strcmp(js_str(m, "type", type ? type : ""), "tv")) {
+    if (!sb_id_fits(js_str(m, "id", js_str(m, "_id", "")))) {
       longIds++;
       continue;
     }
@@ -1611,6 +1604,14 @@ static void on_catalog(int st, const unsigned char *b, size_t len, void *ud) {
   free(r->cachedJson);
   free(r);
 }
+/* a copy of an older version, which cut ids to 63 letters: such a title would open nothing */
+static int ids_cut(const cJSON *metas) {
+  const cJSON *m;
+  cJSON_ArrayForEach(m, metas)
+    if (strlen(js_str(m, "id", "")) == ADDON_ID_CAP - 1)
+      return 1;
+  return 0;
+}
 static void catalog_url(const char *url, const char *type, int n, int noAnime, void (*cb)(ItemList *, int, void *),
                         void *ud) {
   if (iptv_is_def(url)) { /* a Live TV row of a playlist the viewer added: its channels are here, not on a server */
@@ -1635,7 +1636,7 @@ static void catalog_url(const char *url, const char *type, int n, int noAnime, v
   unsigned char *t = cache_read(r->key, 0, &cl);
   if (t) {
     cJSON *c = cJSON_Parse((const char *)t);
-    if (cJSON_IsArray(c) && cJSON_GetArraySize(c)) {
+    if (cJSON_IsArray(c) && cJSON_GetArraySize(c) && !ids_cut(c)) {
       ItemList *kept = list_from_metas(c, type, n);
       if (kept) {
         r->cachedJson = (char *)t;
@@ -2134,12 +2135,20 @@ typedef struct {
   cJSON *meta;
   unsigned use, rev;
   double at; /* app_now() when the list came, less its age on disk when it came from there */
+  unsigned drops; /* addon_ids_dropped() when its ids were last seen to be known */
 } MetaEnt;
 static MetaEnt metaMem[40];
+/* "series_tt123": a title's name in memory and on disk, the same for a long id and its stand-in */
+static int meta_key(const char *type, const char *id, char *out, size_t cap) {
+  char sid[ADDON_ID_CAP];
+  int ok = addon_id_short(id, sid, sizeof sid);
+  snprintf(out, cap, "%s_%s", type, sid);
+  return ok;
+}
 static unsigned metaUse, metaVer = 1; /* metaVer: bumps whenever an entry comes or goes */
 static int meta_slot(const char *type, const char *id) {
   char k[96];
-  snprintf(k, sizeof k, "%s_%s", type, id);
+  meta_key(type, id, k, sizeof k);
   for (int i = 0; i < 40; i++)
     if (metaMem[i].meta && !strcmp(metaMem[i].key, k)) {
       metaMem[i].use = ++metaUse;
@@ -2147,12 +2156,27 @@ static int meta_slot(const char *type, const char *id) {
     }
   return -1;
 }
+/* a list with stand-ins whose ids are no longer known (addons.h): its episodes cannot be asked for, and marks made from
+   it would be lost at the account */
+static int ids_lost(const cJSON *videos) {
+  const cJSON *v;
+  cJSON_ArrayForEach(v, videos)
+    if (addon_id_lost(js_str(v, "id", "")))
+      return 1;
+  return 0;
+}
 cJSON *sb_meta_cached(const char *type, const char *id) {
   if (iptv_is_id(id) && !iptv_allowed(id))
     return NULL;
   int i = meta_slot(type, id);
   if (i >= 0 && iptv_is_id(id) && (unsigned)js_num(metaMem[i].meta, "_iptvRev", 0) != iptv_meta_rev())
     return NULL;
+  unsigned drops = addon_ids_dropped();
+  if (i >= 0 && metaMem[i].drops != drops) {
+    if (ids_lost(js_arr(metaMem[i].meta, "videos")))
+      return NULL; /* (asked for again: the copy on disk and the addon have them) */
+    metaMem[i].drops = drops;
+  }
   return i >= 0 ? metaMem[i].meta : NULL;
 }
 static unsigned meta_rev(const char *type, const char *id) {
@@ -2195,6 +2219,7 @@ static void meta_put(const char *k, cJSON *m, double age) {
   metaMem[slot].use = ++metaUse;
   metaMem[slot].rev = metaVer;
   metaMem[slot].at = app_now() - age;
+  metaMem[slot].drops = addon_ids_dropped() - 1; /* (looked at once: a list can be longer than what is kept) */
 }
 /* ---- who gives a title's details ----
    The addons that describe it, in their order (as the official core picks them), and Cinemeta last for an IMDb id when
@@ -2275,13 +2300,25 @@ static void meta_try(MetaReq *r);
 static int meta_real(const cJSON *m) {
   return cJSON_IsObject(m) && (js_str(m, "id", "")[0] || js_str(m, "name", "")[0]);
 }
-/* its episodes whose ids do not fit are taken out: cut, several of them would be one and play the wrong one */
-static void meta_fit(cJSON *m) {
+/* its episodes whose ids do not fit get stand-ins (one too long for that too is taken out): cut, several of them would
+   be one and play the wrong one. id: the title's, as it was asked for */
+static int video_fit(cJSON *o, const char *key, const char *id) {
+  const char *vid = js_str(o, key, "");
+  char s[sizeof((Item *)0)->videoId];
+  if (strlen(vid) < ADDON_ID_CAP)
+    return 1;
+  if (!addon_vid_short(vid, id, s, sizeof s))
+    return 0;
+  if (strcmp(s, vid))
+    cJSON_ReplaceItemInObjectCaseSensitive(o, key, cJSON_CreateString(s));
+  return 1;
+}
+static void meta_fit(cJSON *m, const char *id) {
   cJSON *l = cJSON_GetObjectItemCaseSensitive(m, "videos"), *v = l ? l->child : NULL, *next;
   int out = 0;
   for (; v; v = next) {
     next = v->next;
-    if (sb_vid_fits(js_str(v, "id", "")))
+    if (video_fit(v, "id", id))
       continue;
     cJSON_Delete(cJSON_DetachItemViaPointer(l, v));
     out++;
@@ -2289,7 +2326,7 @@ static void meta_fit(cJSON *m) {
   if (out)
     fprintf(stderr, "[addon] %d episodes left out, %d kept: their ids are too long\n", out, cJSON_GetArraySize(l));
   cJSON *h = cJSON_GetObjectItemCaseSensitive(m, "behaviorHints");
-  if (!sb_vid_fits(js_str(h, "defaultVideoId", "")))
+  if (!video_fit(h, "defaultVideoId", id))
     cJSON_DeleteItemFromObjectCaseSensitive(h, "defaultVideoId"); /* (asked for by the title's own id then) */
 }
 static void meta_ask(const char *type, const char *id, void (*cb)(cJSON *, void *), void *ud, int prefetch);
@@ -2318,7 +2355,7 @@ static void on_meta(int st, const unsigned char *b, size_t n, void *ud) {
     meta_try(r);
     return;
   }
-  meta_fit(m);
+  meta_fit(m, r->id);
   char ck[128];
   snprintf(ck, sizeof ck, "meta:%s", r->key);
   cache_write(ck, b, n); /* the answer as it came ({"meta":...}): printing a series' tree again took a frame */
@@ -2361,7 +2398,7 @@ static void on_meta_disk(int st, const unsigned char *b, size_t n, void *ud) {
     cJSON_Delete(c);
     c = NULL;
   } else
-    meta_fit(c);
+    meta_fit(c, r->id);
   if (h.maxAge > 0 && cJSON_IsObject(c)) {
     char ck[128], cp[1200];
     snprintf(ck, sizeof ck, "meta:%s", r->key);
@@ -2411,13 +2448,13 @@ static void meta_ask(const char *type, const char *id, void (*cb)(cJSON *, void 
     return;
   }
   MetaReq *r = calloc(1, sizeof *r);
-  if (!r) {
+  if (!r || !addon_id_short(id, r->id, sizeof r->id)) {
+    free(r);
     cb(NULL, ud);
     return;
   }
   copy_str(r->type, sizeof r->type, type);
-  copy_str(r->id, sizeof r->id, id);
-  snprintf(r->key, sizeof r->key, "%s_%s", type, id);
+  meta_key(type, id, r->key, sizeof r->key);
   r->cb = cb;
   r->ud = ud;
   r->prefetch = prefetch;
@@ -2527,10 +2564,20 @@ static cJSON *lib_find(const char *id) {
   return NULL;
 }
 cJSON *lib_get(const char *id) {
-  char *longId = addon_id_full(id); /* (the library has a channel under its real id) */
+  char *longId = addon_id_full(id); /* (the library has a title under its real id) */
   cJSON *l = lib_find(longId ? longId : id);
   free(longId);
   return l;
+}
+const char *lib_vid(const cJSON *l) {
+  static char buf[4][sizeof((Item *)0)->videoId];
+  static int at;
+  const char *vid = js_str(js_obj(l, "state"), "video_id", "");
+  if (strlen(vid) < ADDON_ID_CAP)
+    return vid;
+  char *b = buf[at++ & 3];
+  addon_vid_short(vid, js_str(l, "_id", ""), b, sizeof buf[0]);
+  return b;
 }
 int lib_has(const char *id) {
   cJSON *it = lib_get(id);
@@ -2657,6 +2704,8 @@ cJSON *lib_new_item(const Item *it) {
   return o;
 }
 void lib_toggle(const Item *it) {
+  if (addon_id_lost(it->id))
+    return;
   cJSON *l = lib_get(it->id);
   const cJSON *rm = cJSON_GetObjectItemCaseSensitive(l, "removed");
   if (l && cJSON_IsFalse(rm)) {
@@ -2687,13 +2736,13 @@ static void item_from_lib(Item *out, const cJSON *l) {
   memset(out, 0, sizeof *out);
   const cJSON *s = js_obj(l, "state");
   copy_str(out->type, sizeof out->type, js_str(l, "type", "movie"));
-  sb_item_id(out, out->type, js_str(l, "_id", ""));
+  sb_item_id(out, js_str(l, "_id", ""));
   copy_str(out->name, sizeof out->name, js_str(l, "name", ""));
   copy_str(out->poster, sizeof out->poster, js_str(l, "poster", ""));
   copy_str(out->background, sizeof out->background, js_str(l, "background", ""));
   copy_str(out->logo, sizeof out->logo, js_str(l, "logo", ""));
   out->video = vid_kind(out->type, out->id, js_str(l, "posterShape", NULL));
-  const char *vid = js_str(s, "video_id", "");
+  const char *vid = lib_vid(l);
   copy_str(out->videoId, sizeof out->videoId, *vid ? vid : out->id);
   double d = js_num(s, "duration", 0), t = js_num(s, "timeOffset", 0);
   out->progress = d > 0 ? (float)(t / d) : 0;
@@ -2906,8 +2955,9 @@ static void up_ask(const char *id, time_t gap) {
   upSync = 0;
 }
 static int next_episode(const cJSON *l, CwPick *pick) {
-  const cJSON *s = js_obj(l, "state");
-  const char *id = js_str(l, "_id", ""), *cur = js_str(s, "video_id", "");
+  char id[ADDON_ID_CAP];
+  addon_id_short(js_str(l, "_id", ""), id, sizeof id);
+  const char *cur = lib_vid(l);
   pick->next[0] = 0;
   pick->se = pick->ep = 0;
   pick->airs = 0;
@@ -2976,7 +3026,7 @@ int lib_cw_items_k(ItemList *out, int kind) {
     const char *ty = js_str(it, "type", "");
     if (!strcmp(ty, "other") || (js_bool(it, "removed", 0) && !js_bool(it, "temp", 0)))
       continue;
-    if (!lib_fits(it) || !sb_vid_fits(js_str(s, "video_id", "")))
+    if (!lib_fits(it) || !sb_id_fits(js_str(s, "video_id", "")))
       continue; /* (an episode of it that cannot be asked for) */
     double to = js_num(s, "timeOffset", 0), d = js_num(s, "duration", 0);
     int up = to <= 0 || (d > 0 && to > d * 0.96); /* finished: a series may still have its next episode to show */
@@ -3071,9 +3121,10 @@ int lib_cw_items(ItemList *out) {
 }
 /* Dismissal stays with the profile on this device. Account sync can update the resume position independently. */
 int lib_cw_remove(const char *id) {
-  const cJSON *state = js_obj(lib_get(id), "state");
+  const cJSON *l = lib_get(id), *state = js_obj(l, "state");
   if (!state)
     return 0;
+  id = js_str(l, "_id", id);
   cJSON *dismissed = store_branch("cwDismissed", 0);
   if (!dismissed)
     return 0;
@@ -3149,9 +3200,9 @@ int lib_cw_info_node(const cJSON *l, const Item *it, CwInfo *out) {
   double to = js_num(s, "timeOffset", 0), d = js_num(s, "duration", 0);
   if (!(to > 0) || !(d > 0) || to > d * 0.96)
     return 0;
-  const char *vid = js_str(s, "video_id", "");
-  if (!sb_vid_fits(vid))
-    return 0;
+  const char *vid = lib_vid(l);
+  if (!*vid && js_str(s, "video_id", "")[0])
+    return 0; /* (one that cannot be asked for) */
   if (!strcmp(it->type, "series") && !*vid)
     return 0;
   copy_str(out->vid, sizeof out->vid, *vid ? vid : it->id);
@@ -3166,6 +3217,8 @@ static double whole_ms(double ms) {
 static char progId[64];
 static Uint32 progPushT;
 void lib_set_progress(const char *id, const Item *it, const char *vid, double to, double dur, int force) {
+  if (addon_id_lost(id) || (vid && addon_id_lost(vid)))
+    return;
   cJSON *l = lib_get(id);
   if (!l)
     l = lib_new_item(it);
@@ -3195,12 +3248,15 @@ void lib_set_progress(const char *id, const Item *it, const char *vid, double to
   cJSON_DeleteItemFromObjectCaseSensitive(s, "duration");
   cJSON_AddNumberToObject(s, "duration", whole_ms(dur));
   cJSON_DeleteItemFromObjectCaseSensitive(s, "video_id");
-  cJSON_AddStringToObject(s, "video_id", vid ? vid : "");
+  char *longVid = vid ? addon_id_full(vid) : NULL;
+  cJSON_AddStringToObject(s, "video_id", longVid ? longVid : vid ? vid : "");
+  free(longVid);
   cJSON_DeleteItemFromObjectCaseSensitive(s, "lastWatched");
   cJSON_AddStringToObject(s, "lastWatched", iso);
   cJSON *dismissed = store_node("cwDismissed");
-  if (to > 0 && cJSON_GetObjectItemCaseSensitive(dismissed, id)) {
-    cJSON_DeleteItemFromObjectCaseSensitive(dismissed, id);
+  const char *key = js_str(l, "_id", id);
+  if (to > 0 && cJSON_GetObjectItemCaseSensitive(dismissed, key)) {
+    cJSON_DeleteItemFromObjectCaseSensitive(dismissed, key);
     store_set_node("cwDismissed", dismissed);
   }
   /* kept here every time; sent to the account at most once a minute, and at a pause, the close and the end
@@ -3232,6 +3288,8 @@ static int cmp_idp(const void *a, const void *b) {
   return strcmp(*(const char *const *)a, *(const char *const *)b);
 }
 void lib_set_eps_watched(cJSON *lit, const cJSON *videos, const char **epIds, int n, int on) {
+  if (ids_lost(videos))
+    return;
   int nv = cJSON_GetArraySize(videos);
   int *flags = calloc(nv ? nv : 1, sizeof *flags);
   const char **ids = malloc(sizeof *ids * (size_t)(n > 0 ? n : 1)); /* sorted: a whole series can be a few thousand */
@@ -3294,7 +3352,7 @@ void lib_set_eps_watched(cJSON *lit, const cJSON *videos, const char **epIds, in
     now_iso(iso, sizeof iso);
     cJSON_DeleteItemFromObjectCaseSensitive(s, "lastWatched");
     cJSON_AddStringToObject(s, "lastWatched", iso);
-    const char *cur = js_str(s, "video_id", "");
+    const char *cur = lib_vid(lit);
     for (int i = 0; i < n; i++)
       if (!strcmp(epIds[i], cur)) {
         cJSON_DeleteItemFromObjectCaseSensitive(s, "timeOffset");
@@ -3630,7 +3688,7 @@ int lib_is_marked_watched(const Item *it) {
   cJSON *l = lib_get(it->id);
   if (!l)
     return 0;
-  if (!strcmp(it->type, "series") && strchr(it->videoId, ':')) {
+  if (!strcmp(it->type, "series") && addon_vid_episode(it->videoId)) {
     cJSON *m = sb_meta_cached("series", it->id);
     const cJSON *videos = js_arr(m, "videos");
     if (!videos)
@@ -3656,11 +3714,13 @@ int lib_is_marked_watched(const Item *it) {
   return lib_movie_watched(l);
 }
 void lib_toggle_watched(const Item *it, const cJSON *videos) {
+  if (addon_id_lost(it->id) || addon_id_lost(it->videoId))
+    return;
   cJSON *l = lib_get(it->id);
   if (!l)
     l = lib_new_item(it);
   int on = !lib_is_marked_watched(it);
-  if (!strcmp(it->type, "series") && strchr(it->videoId, ':')) {
+  if (!strcmp(it->type, "series") && addon_vid_episode(it->videoId)) {
     const char *ids[1] = { it->videoId };
     if (videos)
       lib_set_eps_watched(l, videos, ids, 1, on);
@@ -3674,8 +3734,8 @@ static const cJSON *videos_cached(const char *id, cJSON **own) {
   cJSON *m = sb_meta_cached("series", id);
   if (m)
     return js_arr(m, "videos");
-  char ck[128];
-  snprintf(ck, sizeof ck, "meta:series_%s", id);
+  char ck[128] = "meta:";
+  meta_key("series", id, ck + 5, sizeof ck - 5);
   size_t cl;
   unsigned char *t = cache_read(ck, 0, &cl);
   if (!t)

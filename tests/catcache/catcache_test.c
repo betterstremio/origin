@@ -94,26 +94,35 @@ unsigned net_get(const char *url, NetCb cb, void *ud) {
   pendUd = ud;
   return 1;
 }
-/* a title whose id does not fit is left out, never cut: two of them would be one title, unknown to the addon */
-static char ids[200];
+/* a title whose id does not fit has a stand-in, never a cut one: two of them would be one title, unknown to the addon.
+   One too long to be asked for is left out */
+static char ids[200], idA[64], idC[64];
 static void on_ids(ItemList *l, int cached, void *ud) {
   (void)cached;
   (void)ud;
   ids[0] = 0;
   for (int i = 0; l && i < l->n; i++)
     snprintf(ids + strlen(ids), sizeof ids - strlen(ids), "%d%s ", (int)strlen(l->items[i].id), l->items[i].name);
+  if (l && l->n == 4) {
+    snprintf(idA, sizeof idA, "%s", l->items[0].id);
+    snprintf(idC, sizeof idC, "%s", l->items[2].id);
+  }
   itemlist_free(l);
 }
 static void long_ids(void) {
-  char b[600];
+  static char b[10000];
   snprintf(
       b, sizeof b,
       "{\"metas\":[{\"id\":\"%064d\",\"name\":\"A\"},{\"id\":\"%063d\",\"name\":\"B\"},{\"id\":\"%0102d\",\"name\":\"C\"},"
-      "{\"id\":\"x\",\"name\":\"D\"}]}",
-      1, 2, 3);
+      "{\"id\":\"%09000d\",\"name\":\"E\"},{\"id\":\"x\",\"name\":\"D\"}]}",
+      1, 2, 3, 4);
   sb_catalog_url("https://addon.test/catalog/movie/long.json", "movie", 16, on_ids, NULL);
   pendCb(200, (const unsigned char *)b, strlen(b), pendUd);
-  assert(!strcmp(ids, "63B 1D "));
+  assert(!strcmp(ids, "62A 63B 62C 1D ") && strcmp(idA, idC));
+  snprintf(b, sizeof b, "%064d", 1);
+  char *full = addon_id_full(idA);
+  assert(full && !strcmp(full, b));
+  free(full);
 }
 static void on_row(ItemList *l, int cached, void *ud) {
   (void)cached;

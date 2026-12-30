@@ -175,7 +175,7 @@ static void load(void) {
     memset(o, 0, sizeof *o);
     Item *it = &o->it;
     const char *type = js_str(x, "type", "");
-    sb_item_id(it, type, js_str(x, "_id", ""));
+    sb_item_id(it, js_str(x, "_id", ""));
     it->video = vid_kind(type, it->id, js_str(x, "posterShape", NULL));
     snprintf(it->type, sizeof it->type, "%s",
              it->video || sb_type_channel(type) || !strcmp(type, "series") ? type : "movie");
@@ -183,8 +183,8 @@ static void load(void) {
     snprintf(it->poster, sizeof it->poster, "%s", js_str(x, "poster", ""));
     snprintf(it->background, sizeof it->background, "%s", js_str(x, "background", ""));
     snprintf(it->logo, sizeof it->logo, "%s", js_str(x, "logo", ""));
-    const char *vid = js_str(st, "video_id", "");
-    snprintf(it->videoId, sizeof it->videoId, "%s", *vid && sb_vid_fits(vid) ? vid : it->id);
+    const char *vid = lib_vid(x);
+    snprintf(it->videoId, sizeof it->videoId, "%s", *vid ? vid : it->id);
     o->year = atoi(js_str(x, "year", ""));
     if (!o->year)
       o->year = atoi(js_str(x, "releaseInfo", ""));

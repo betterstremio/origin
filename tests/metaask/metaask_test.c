@@ -1,11 +1,13 @@
 /* A title's details asked of the addons one after the other: an addon that has none answers {"meta":{}}, and the next
    one is asked. */
+#include "core/addons.h"
 #include "core/net.h"
 #include "core/iptv.h"
 #include "core/iptv_lists.h"
 #include "core/stremio.h"
 #include <assert.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static cJSON *addons;
@@ -141,23 +143,47 @@ int main(void) {
   assert(calls == 2);
   answer("one.test", FILM);
   assert(calls == 3 && !strcmp(got, "A film"));
-  /* episodes whose ids do not fit are left out: cut, all of them would ask for the same streams */
-  char b[600];
+  /* episodes whose ids do not fit have stand-ins: cut, all of them would ask for the same streams. Those too long to be
+     asked for are left out */
+  static char b[20000];
   for (fromDisk = 0; fromDisk < 2; fromDisk++) { /* (from the addon, and from the copy on disk) */
     snprintf(
         b, sizeof b,
-        "{\"meta\":{\"id\":\"tt%d\",\"name\":\"Long\",\"behaviorHints\":{\"defaultVideoId\":\"%080d\"},\"videos\":[{\"id\":\"%080d\"}"
-        ",{\"id\":\"%079d\"},null,{\"id\":\"%081d\"},{\"id\":\"%081d\"}]}}",
+        "{\"meta\":{\"id\":\"tt%d\",\"name\":\"Long\",\"behaviorHints\":{\"defaultVideoId\":\"%09000d\"},\"videos\":[{\"id\":\"%080d\"}"
+        ",{\"id\":\"%079d\"},null,{\"id\":\"%081d\"},{\"id\":\"%09000d\"}]}}",
         20 + fromDisk, 1, 1, 7, 2, 3);
     const char *id = fromDisk ? "tt21" : "tt20";
     sb_meta("movie", id, on_got, NULL);
     answer(fromDisk ? "disk" : "one.test", b);
     const cJSON *m = sb_meta_cached("movie", id), *v = cJSON_GetObjectItem(m, "videos");
-    assert(!strcmp(got, "Long") && cJSON_GetArraySize(v) == 2);
-    assert(strlen(cJSON_GetObjectItem(cJSON_GetArrayItem(v, 0), "id")->valuestring) == 79);
+    assert(!strcmp(got, "Long") && cJSON_GetArraySize(v) == 4);
+    assert(strlen(cJSON_GetObjectItem(cJSON_GetArrayItem(v, 1), "id")->valuestring) == 79);
+    for (int i = 0; i < 4; i += 3) {
+      const char *in = cJSON_GetObjectItem(cJSON_GetArrayItem(v, i), "id")->valuestring;
+      char want[100], *full = addon_id_full(in);
+      snprintf(want, sizeof want, "%0*d", i ? 81 : 80, i ? 2 : 1);
+      assert(strlen(in) < 80 && full && !strcmp(full, want));
+      free(full);
+    }
     assert(cJSON_GetObjectItem(m, "behaviorHints") &&
            !cJSON_GetObjectItem(cJSON_GetObjectItem(m, "behaviorHints"), "defaultVideoId"));
   }
+  /* a title with a long id: asked for by the id itself, found again by it and by its stand-in; its own video has the
+     title's stand-in, also when it would fit a video's place */
+  char id[71], sid[64], url[200];
+  snprintf(id, sizeof id, "%070d", 5);
+  addon_id_short(id, sid, sizeof sid);
+  snprintf(url, sizeof url, "one.test/meta/movie/%s.json", id);
+  snprintf(b, sizeof b, "{\"meta\":{\"id\":\"%s\",\"name\":\"Bridge\",\"videos\":[{\"id\":\"%s\"}]}}", id, id);
+  fromDisk = 0;
+  sb_meta("movie", id, on_got, NULL);
+  char *full = addon_full(pendUrl);
+  assert(full && strstr(full, url));
+  free(full);
+  answer("one.test", b);
+  const cJSON *m = sb_meta_cached("movie", sid);
+  assert(m && m == sb_meta_cached("movie", id) && !strcmp(got, "Bridge"));
+  assert(!strcmp(cJSON_GetObjectItem(cJSON_GetArrayItem(cJSON_GetObjectItem(m, "videos"), 0), "id")->valuestring, sid));
   cJSON_Delete(addons);
   puts("title details passed");
   return 0;

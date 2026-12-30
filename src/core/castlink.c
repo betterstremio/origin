@@ -2,6 +2,7 @@
    moment to start at), its keys through the app's own keys; the pairing code shows on a small glass pill at the top,
    and a phone connecting or going is said once. */
 #include "core/castlink.h"
+#include "core/addons.h"
 #include "core/cast.h"
 #include "core/app.h"
 #include "core/keys.h"
@@ -38,11 +39,14 @@ static void on_play(const CastPlay *p) {
   snprintf(s.name, sizeof s.name, "%s", p->title);
   snprintf(s.title, sizeof s.title, "%s", p->title);
   const char *type = *p->type ? p->type : "movie", *id = *p->id ? p->id : "cast";
-  char vid[96];
+  char all[ADDON_ID_LONGEST + 40], sid[ADDON_ID_CAP], vid[80];
   if (!strcmp(type, "series") && p->season > 0)
-    snprintf(vid, sizeof vid, "%s:%d:%d", id, p->season, p->episode);
+    snprintf(all, sizeof all, "%s:%d:%d", id, p->season, p->episode);
   else
-    snprintf(vid, sizeof vid, "%s", id);
+    snprintf(all, sizeof all, "%s", id);
+  if (!addon_id_short(id, sid, sizeof sid) || !addon_vid_short(all, id, vid, sizeof vid))
+    return;
+  id = sid;
   const char *urls[16], *langs[16];
   for (int i = 0; i < p->nsubs && i < 16; i++) {
     urls[i] = p->subs[i].url;

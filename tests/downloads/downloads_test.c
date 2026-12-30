@@ -1,5 +1,6 @@
 /* The phone's download queue over a made-up server: a film saved whole, resumed after a stop, a list that cannot be
    read left alone, each profile's downloads kept to itself and gone with it, and the source picked for an episode. */
+#include "core/addons.h"
 #include "core/downloads.h"
 #include "core/app.h"
 #include "core/audiolang.h"
@@ -261,6 +262,34 @@ int main(int argc, char **argv) {
   downloads_save_position(key, 42);
   downloads_shutdown();
   CHECK(downloads_count() == 1 && downloads_get(key)->position == 42 && whole(key), "it is there after a restart");
+
+  /* an episode whose ids do not fit: the list has them whole, a stand-in would mean nothing to the next start */
+  char lt[301], lv[401], t0[64], v0[80];
+  snprintf(lt, sizeof lt, "cnc:%0296d", 1);
+  snprintf(lv, sizeof lv, "cnc:%0396d", 2);
+  addon_id_short(lt, t0, sizeof t0);
+  addon_vid_short(lv, lt, v0, sizeof v0);
+  Download far = item(t0, v0, "Far", 1, 2);
+  CHECK(downloads_add(&far, &s, 0) == DL_ADD_OK && settle(1) == DL_READY, "one with long ids is added");
+  for (int i = 0; i < 33000; i++) { /* (a long evening of other lists: its ids are not known any more) */
+    char o[90], sh[64];
+    snprintf(o, sizeof o, "gone:%080d", i);
+    addon_id_short(o, sh, sizeof sh);
+  }
+  downloads_save_position(downloads_at(1)->key, 7);
+  CHECK(addon_id_lost(t0), "they are gone from memory");
+  downloads_shutdown();
+  char *ix = read_index(), q[420];
+  snprintf(q, sizeof q, "\"%s\"", lt);
+  int hasT = strstr(ix, q) != NULL;
+  snprintf(q, sizeof q, "\"%s\"", lv);
+  CHECK(hasT && strstr(ix, q) && !strstr(ix, "~~"), "its ids are whole in the list");
+  CHECK(downloads_count() == 2 && !strcmp(downloads_at(1)->id, t0) && !strcmp(downloads_at(1)->vid, v0),
+        "and have the same stand-ins after a restart");
+  downloads_remove(downloads_at(1)->key);
+  settle(0);
+  far = item("cnc:abc~~0123456789abcdef", "cnc:abc~~0123456789abcdef", "Lost", -1, 0);
+  CHECK(downloads_add(&far, &s, 0) == DL_ADD_FAILED, "nothing is kept under an id that is not known any more");
 
   /* a list that cannot be read is left as it is, and so are the files */
   downloads_shutdown();

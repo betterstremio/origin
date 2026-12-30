@@ -7,6 +7,7 @@
 #include "screens/detail.h"
 #include "screens/faces.h"
 #include "screens/similar.h"
+#include "core/addons.h"
 #include "core/form.h"
 #include "platform/plat.h"
 #include "core/i18n.h"
@@ -136,7 +137,7 @@ static void build_seasons(void) {
   for (int i = 0; i < D.ns; i++)
     qsort(D.s[i].eps, (size_t)D.s[i].neps, sizeof *D.s[i].eps, cmp_ep);
   /* the season being watched */
-  const char *cur = js_str(js_obj(lib_get(ID()), "state"), "video_id", "");
+  const char *cur = lib_vid(lib_get(ID()));
   for (int i = 0; i < D.ns && *cur; i++)
     for (int e = 0; e < D.s[i].neps; e++)
       if (!strcmp(js_str(D.s[i].eps[e], "id", ""), cur))
@@ -331,7 +332,7 @@ static void play_vid(const char *vid) {
   }
   const cJSON *st = resume_state();
   Stream r;
-  if (st && js_num(st, "timeOffset", 0) > 60000 && (!is_series() || !strcmp(js_str(st, "video_id", ""), vid)) &&
+  if (st && js_num(st, "timeOffset", 0) > 60000 && (!is_series() || !strcmp(lib_vid(lib_get(ID())), vid)) &&
       sb_resume_stream(ID(), vid, &r)) {
     app_play_auto(&r, D.p.it.type, ID(), vid, 0);
     return;
@@ -347,7 +348,7 @@ static int play_target(char *vid, size_t cap) {
     snprintf(vid, cap, "%s", film_vid());
     return 1;
   }
-  const char *c = js_str(js_obj(lib_get(ID()), "state"), "video_id", NULL);
+  const char *c = lib_vid(lib_get(ID()));
   if (c && *c && video_of(c)) {
     snprintf(vid, cap, "%s", c);
     return 1;
@@ -374,7 +375,7 @@ static int restart_target(char *vid, size_t cap, Stream *st) {
   const cJSON *ls = resume_state();
   if (!ls || js_num(ls, "timeOffset", 0) <= 60000 || !play_target(vid, cap))
     return 0;
-  if (is_series() && strcmp(js_str(ls, "video_id", ""), vid))
+  if (is_series() && strcmp(lib_vid(lib_get(ID())), vid))
     return 0;
   return sb_resume_stream(ID(), vid, st);
 }
@@ -434,7 +435,7 @@ static void trailer_act(int a, int b) {
 static void watched_act(int a, int b) {
   (void)a;
   (void)b;
-  if (!D.meta)
+  if (!D.meta || addon_id_lost(ID()))
     return;
   if (is_series()) { /* the whole series: every aired episode, as the TV's title page does */
     cJSON *l = lib_get(ID());
@@ -698,7 +699,7 @@ static float episodes_draw(float y, float bottom) {
     }
   }
   float tw = SB_W >= 600 ? 200 : 136, th = tw * 9 / 16, rowH = th + 16 + 44;
-  const char *cur = js_str(js_obj(lib_get(ID()), "state"), "video_id", "");
+  const char *cur = lib_vid(lib_get(ID()));
   for (int e = 0; e < s->neps; e++) {
     const cJSON *v = s->eps[e];
     if (y + rowH > 0 && y < bottom) {
@@ -908,8 +909,7 @@ static void draw_page(void) {
     int has = D.meta && play_target(vid, sizeof vid);
     char pl[160];
     const cJSON *st = resume_state();
-    int resume =
-        st && js_num(st, "timeOffset", 0) > 60000 && (!is_series() || !strcmp(js_str(st, "video_id", ""), vid));
+    int resume = st && js_num(st, "timeOffset", 0) > 60000 && (!is_series() || !strcmp(lib_vid(lib_get(ID())), vid));
     if (is_series() && has) {
       const cJSON *v = video_of(vid);
       snprintf(pl, sizeof pl, "%s S%d:E%d", T(resume ? "Resume" : "Play"), (int)js_num(v, "season", 0),

@@ -265,6 +265,53 @@ static void t_progress_anime(void) {
   cJSON_Delete(e);
   cJSON_Delete(rp);
 }
+/* ids that are whole addresses: never cut, two that begin alike stay two; one that Nuvio does not have is not sent (its
+   server could refuse the whole list for it), one that it has stays there */
+static void t_long_ids(void) {
+  char a[3001], b[3001], v[3001], c[3001], rows[20000];
+  memset(a, 'a', 3000);
+  a[3000] = 0;
+  strcpy(b, a);
+  strcpy(v, a);
+  strcpy(c, a);
+  b[2999] = 'b';
+  v[2999] = 'v';
+  c[2999] = 'c';
+  snprintf(
+      rows, sizeof rows,
+      "[{\"content_id\":\"%s\",\"content_type\":\"series\",\"video_id\":\"%s\",\"position\":1000,\"duration\":90000,"
+      "\"last_watched\":1795000000000,\"progress_key\":\"%s\"},{\"content_id\":\"%s\",\"content_type\":\"movie\","
+      "\"video_id\":\"%s\",\"position\":2000,\"duration\":90000,\"last_watched\":1795000000000,\"progress_key\":\"%s\"}]",
+      a, v, a, b, b, b);
+  cJSON *lib = obj_with(item("tt6", "movie", 0, NEW, NEW, 7000, 120000, "tt6")), *rp = J(rows), *e = J("[]");
+  cJSON *own = item("tt5", "movie", 0, NEW, NEW, 5000, 120000, "x"), *s = cJSON_GetObjectItem(own, "state");
+  cJSON_ReplaceItemInObject(own, "_id", cJSON_CreateString(c));
+  cJSON_ReplaceItemInObject(s, "video_id", cJSON_CreateString(c));
+  cJSON_ReplaceItemInObject(s, "timesWatched", cJSON_CreateNumber(1));
+  cJSON_AddItemToObject(lib, c, own);
+  NmIn in = base(lib, e, rp, e);
+  NmOut o;
+  nm_merge(&in, &o);
+  CHECK(!strcmp(js_str(js_obj(cJSON_GetObjectItem(lib, a), "state"), "video_id", ""), v), "the episode's id whole");
+  CHECK(js_num(js_obj(cJSON_GetObjectItem(lib, b), "state"), "timeOffset", 0) == 2000, "the other title is its own");
+  CHECK(o.pushProg && strstr(o.pushProg, a) && strstr(o.pushProg, b) && strstr(o.pushProg, "\"tt6\""),
+        "what Nuvio has stays, an ordinary title goes up");
+  CHECK(!strstr(o.pushProg, c) && o.pushLib && strstr(o.pushLib, "\"tt6\"") && !strstr(o.pushLib, c) &&
+            (!o.pushW || !strstr(o.pushW, c)),
+        "a new long one is not sent");
+  nm_out_free(&o);
+  /* one that is in another of its lists is known to it: its mark goes up */
+  snprintf(rows, sizeof rows, "[{\"content_id\":\"%s\",\"content_type\":\"movie\",\"name\":\"x\"}]", c);
+  cJSON *rl = J(rows);
+  in = base(lib, rl, e, e);
+  nm_merge(&in, &o);
+  CHECK(o.pushW && strstr(o.pushW, c) && o.pushProg && strstr(o.pushProg, c), "one it has in its library is");
+  nm_out_free(&o);
+  cJSON_Delete(rl);
+  cJSON_Delete(lib);
+  cJSON_Delete(e);
+  cJSON_Delete(rp);
+}
 static void t_progress_finished(void) {
   cJSON *
       lib = obj_with(item("tt6", "movie", 0, NEW, NEW, 0, 120000, "tt6")),
@@ -484,6 +531,7 @@ int main(void) {
   t_progress_down();
   t_progress_up();
   t_progress_anime();
+  t_long_ids();
   t_progress_finished();
   t_watched();
   t_watched_up();

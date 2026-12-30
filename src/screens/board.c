@@ -944,7 +944,7 @@ static void my_list_items(ItemList *out, int series, int movies, int anime, int 
     for (int i = 0; i < n && l.items; i++) {
       Item *o = &l.items[l.n++];
       const cJSON *e = pk[i].it;
-      snprintf(o->id, sizeof o->id, "%s", js_str(e, "_id", ""));
+      sb_item_id(o, js_str(e, "_id", ""));
       snprintf(o->type, sizeof o->type, "%s", js_str(e, "type", "movie"));
       snprintf(o->name, sizeof o->name, "%s", js_str(e, "name", ""));
       snprintf(o->poster, sizeof o->poster, "%s", js_str(e, "poster", ""));

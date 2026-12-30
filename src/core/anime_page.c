@@ -511,7 +511,7 @@ int anime_page_mylist(ItemList *out) {
     for (int i = 0; i < n && out->items; i++) {
       Item *o = &out->items[out->n++];
       const cJSON *l = pk[i].it;
-      snprintf(o->id, sizeof o->id, "%s", js_str(l, "_id", ""));
+      sb_item_id(o, js_str(l, "_id", ""));
       snprintf(o->type, sizeof o->type, "%s", js_str(l, "type", "series"));
       snprintf(o->name, sizeof o->name, "%s", js_str(l, "name", ""));
       snprintf(o->poster, sizeof o->poster, "%s", js_str(l, "poster", ""));

@@ -1,4 +1,5 @@
 #include "core/partyapp.h"
+#include "core/addons.h"
 #include "core/app.h"
 #include "platform/plat.h"
 #include "core/bgtrailer.h"
@@ -1901,7 +1902,7 @@ void app_open_external(const char *url, const char *name) {
   if (!url || !*url)
     return;
   if (app_opens_here(url)) {
-    char t[300];
+    static char t[2 * ADDON_ID_LONGEST + 40]; /* (an id can be a whole address) */
     snprintf(t, sizeof t, "%s", url + 18);
     char *ty = t, *id = strchr(t, '/');
     if (id) {
@@ -1909,16 +1910,16 @@ void app_open_external(const char *url, const char *name) {
       char *vid = strchr(id, '/');
       if (vid)
         *vid++ = 0;
-      if (!sb_id_fits(id) || (vid && !sb_vid_fits(vid))) {
+      if (!sb_id_fits(id) || (vid && !sb_id_fits(vid))) {
         toast(T("Could not open the link"), 2000, NULL);
         return;
       }
       DetailParams p;
       memset(&p, 0, sizeof p);
       snprintf(p.it.type, sizeof p.it.type, "%s", ty);
-      snprintf(p.it.id, sizeof p.it.id, "%s", id);
+      sb_item_id(&p.it, id);
       if (vid && *vid) {
-        snprintf(p.it.videoId, sizeof p.it.videoId, "%s", vid);
+        addon_vid_short(vid, id, p.it.videoId, sizeof p.it.videoId);
         p.openStreams = 1;
       }
       if (*ty && *id) {

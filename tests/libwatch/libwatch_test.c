@@ -1,6 +1,7 @@
 /* The watched badge of a series whose episode list left memory: the kept answer is asked for every card in every
    frame, so it must not read the library again until the store moves or its next episode airs. And Continue Watching:
    the series whose next episode is not out yet, after what can be played, until it airs. */
+#include "core/addons.h"
 #include "core/net.h"
 #include "core/iptv.h"
 #include "core/iptv_lists.h"
@@ -13,11 +14,12 @@
 #include <time.h>
 #include <unistd.h>
 
-static cJSON *lib, *dismissed;
+static cJSON *lib, *dismissed, *addons;
 static const char *cwUpcoming;
 static int cwStale;
 static unsigned serial = 1;
 static int libReads;
+static char *pendUrl; /* as it goes out */
 static NetCb pendCb;
 static void *pendUd;
 cJSON *store_branch(const char *key, int create) {
@@ -29,7 +31,7 @@ cJSON *store_branch(const char *key, int create) {
   return !strcmp(key, "cwDismissed") ? dismissed : NULL;
 }
 cJSON *store_node(const char *key) {
-  return !strcmp(key, "lib") ? lib : !strcmp(key, "cwDismissed") ? dismissed : NULL;
+  return !strcmp(key, "lib") ? lib : !strcmp(key, "cwDismissed") ? dismissed : !strcmp(key, "addons") ? addons : NULL;
 }
 int store_set_node(const char *key, cJSON *n) {
   (void)key;
@@ -41,6 +43,9 @@ void store_touch_lazy(void) {
   serial++;
 }
 void nv_push_soon(void) {}
+unsigned SDL_GetTicks(void) {
+  return 0;
+}
 int sp_local_only(void) {
   return 0;
 }
@@ -127,7 +132,8 @@ void net_json_free(cJSON *j) {
   cJSON_Delete(j);
 }
 unsigned net_get(const char *url, NetCb cb, void *ud) {
-  (void)url;
+  free(pendUrl);
+  pendUrl = addon_full(url);
   pendCb = cb;
   pendUd = ud;
   return 1;
@@ -274,30 +280,203 @@ static void upcoming(void) {
   cw_series("tta", 100, now + 9 * 86400);
   assert(lib_cw_remove("tta"));
   assert(!strcmp(cw_row(LIB_CW_ALL | LIB_CW_UPCOMING), "ttb ttc "));
-  /* one from another app, left on an episode (or of a title) whose id does not fit: it cannot go on from here */
-  char b[600];
+  /* one from another app, left on an episode (or of a title) whose id is too long to ask for: it cannot go on here */
+  static char b[10000];
   for (int i = 0; i < 2; i++) {
     snprintf(
         b, sizeof b,
         "{\"_id\":\"%0*d\",\"type\":\"series\",\"name\":\"Long\",\"state\":{\"timeOffset\":100000,\"duration\":1000000,"
         "\"video_id\":\"%0*d\"}}",
-        i ? 9 : 64, 1, i ? 80 : 9, 2);
+        i ? 9 : 9000, 1, i ? 9000 : 9, 2);
     cJSON_AddItemToObject(lib, i ? "long episode" : "long title", cJSON_Parse(b));
   }
   lib_invalidate();
   assert(!strcmp(cw_row(LIB_CW_ALL | LIB_CW_UPCOMING), "ttb ttc "));
-  /* a channel's long id is no reason to leave it out: it has a stand-in */
-  snprintf(b, sizeof b, "{\"_id\":\"%064d\",\"type\":\"tv\"}", 1);
-  cJSON *ch = cJSON_Parse(b);
-  assert(lib_fits(ch));
-  cJSON_ReplaceItemInObject(ch, "type", cJSON_CreateString("movie"));
-  assert(!lib_fits(ch));
-  cJSON_Delete(ch);
+  cJSON_Delete(lib);
+  cJSON_Delete(dismissed);
+  lib = dismissed = NULL;
+}
+/* a series whose ids are whole addresses (a bridge to another app's plugins), alike in their first 100 letters: in
+   memory they are stand-ins, in the library (the disk, the account) never */
+static char T0[3001], E0[4][3001];
+static void long_id(char *out, int n, int tail) {
+  strcpy(out, "cnc:");
+  for (int i = 4; i < n; i++)
+    out[i] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"[(i * 7 + i / 64) % 64];
+  snprintf(out + n - 2, 3, "%02d", tail);
+}
+static void long_load(void) {
+  static char body[16000];
+  snprintf(body, sizeof body,
+           "{\"meta\":{\"id\":\"%s\",\"type\":\"series\",\"videos\":["
+           "{\"id\":\"%s\",\"season\":1,\"episode\":1,\"released\":\"2020-01-01T00:00:00.000Z\"},"
+           "{\"id\":\"%s\",\"season\":1,\"episode\":2,\"released\":\"2020-01-02T00:00:00.000Z\"},"
+           "{\"id\":\"%s\",\"season\":1,\"episode\":3,\"released\":\"2020-01-03T00:00:00.000Z\"}]}}",
+           T0, E0[1], E0[2], E0[3]);
+  pendCb = NULL;
+  sb_meta("series", T0, meta_cb, NULL);
+  assert(pendCb);
+  pendCb(200, (const unsigned char *)body, strlen(body), pendUd);
+}
+static void is_whole(const char *standIn, const char *want) {
+  char *full = addon_id_full(standIn);
+  assert(full && !strcmp(full, want));
+  free(full);
+}
+static void long_ids(int nt, int ne) {
+  long_id(T0, nt, 0);
+  for (int i = 1; i < 4; i++)
+    long_id(E0[i], ne, i);
+  lib = cJSON_CreateObject();
+  dismissed = cJSON_CreateObject();
+  lib_invalidate();
+  long_load();
+  Item it = { .type = "series", .name = "Bridge" };
+  sb_item_id(&it, T0);
+  const cJSON *vs = cJSON_GetObjectItem(sb_meta_cached("series", it.id), "videos");
+  const char *v[4] = { 0 };
+  for (int i = 1; i < 4; i++) {
+    v[i] = cJSON_GetObjectItem(cJSON_GetArrayItem(vs, i - 1), "id")->valuestring;
+    if (ne >= 80)
+      is_whole(v[i], E0[i]);
+  }
+  /* the first watched to its end, the second half way */
+  lib_set_progress(it.id, &it, v[1], 990, 1000, 1);
+  snprintf(it.videoId, sizeof it.videoId, "%s", v[1]);
+  assert(!lib_is_marked_watched(&it));
+  lib_toggle_watched(&it, vs);
+  assert(lib_is_marked_watched(&it));
+  /* a restart: nothing is known but what the library has */
+  for (int turn = 0; turn < 2; turn++) {
+    char *kept = cJSON_PrintUnformatted(lib), x[100], y[64];
+    assert(strstr(kept, T0) && strstr(kept, E0[1 + turn]) && !strstr(kept, "~~"));
+    snprintf(x, sizeof x, "\"watched\":\"%.80s", E0[1]);
+    assert(strstr(kept, x));
+    cJSON_Delete(lib);
+    lib = cJSON_Parse(kept);
+    free(kept);
+    for (int i = 0; i < 33000; i++) {
+      snprintf(x, sizeof x, "gone:%070d", i);
+      addon_id_short(x, y, sizeof y);
+    }
+    if (!turn && nt >= 64)
+      assert(addon_id_lost(it.id));
+    for (int i = 0; i < 41; i++) {
+      snprintf(x, sizeof x, "tt%07d", 100 + i);
+      load_meta(x, "");
+    }
+    lib_invalidate();
+    ItemList l = { 0 };
+    if (!turn) { /* its list is not in memory: asked for by the real id, then the next episode is there */
+      pendCb = NULL;
+      assert(!lib_cw_items_k(&l, LIB_CW_ALL) && pendCb);
+      assert(nt < 64 || (pendUrl && strstr(pendUrl, T0 + 4)));
+      free(l.items);
+      pendCb(404, (const unsigned char *)"", 0, pendUd);
+      long_load();
+    }
+    assert(lib_cw_items_k(&l, LIB_CW_ALL) == 1);
+    assert(!strcmp(l.items[0].id, it.id));
+    if (nt >= 64)
+      is_whole(l.items[0].id, T0);
+    if (ne >= 80)
+      is_whole(l.items[0].videoId, E0[2]);
+    else
+      assert(!strcmp(l.items[0].videoId, E0[2]));
+    if (!turn) {
+      assert(l.items[0].up && l.items[0].upSe == 1 && l.items[0].upEp == 2);
+      lib_set_progress(l.items[0].id, &l.items[0], l.items[0].videoId, 400, 1000, 1);
+    } else {
+      CwInfo ci;
+      assert(!l.items[0].up && lib_cw_info(&l.items[0], &ci) && !strcmp(ci.vid, l.items[0].videoId));
+      long_load();
+      int f[3];
+      lib_ep_watched_map(lib_get(T0), cJSON_GetObjectItem(sb_meta_cached("series", T0), "videos"), f);
+      assert(f[0] && !f[1] && !f[2]);
+      /* taken out of the row, and back when it plays again */
+      assert(lib_cw_remove(l.items[0].id) && cJSON_GetObjectItem(dismissed, T0));
+      ItemList m = { 0 };
+      assert(!lib_cw_items_k(&m, LIB_CW_ALL));
+      free(m.items);
+      lib_set_progress(l.items[0].id, &l.items[0], l.items[0].videoId, 500, 1000, 1);
+      assert(!cJSON_GetObjectItem(dismissed, T0));
+    }
+    free(l.items);
+  }
+  /* a stand-in nobody knows any more is kept nowhere */
+  Item lost = { .id = "cnc:abc~~0123456789abcdef", .type = "movie", .name = "Lost" };
+  lib_toggle(&lost);
+  lib_toggle_watched(&lost, NULL);
+  lib_set_progress(lost.id, &lost, lost.id, 400, 1000, 1);
+  assert(cJSON_GetArraySize(lib) == 1);
+  cJSON_Delete(lib);
+  cJSON_Delete(dismissed);
+  lib = dismissed = NULL;
+}
+/* so many long ids that the first series' are forgotten: its list is asked for again, not used without them, and
+   nothing is marked from it meanwhile (the marks before would be lost at the account) */
+static void load_long(const char *sid, int eps) {
+  char *b = malloc((size_t)eps * 3200 + 200), *p = b;
+  p += sprintf(p, "{\"meta\":{\"id\":\"%s\",\"type\":\"series\",\"name\":\"S\",\"videos\":[", sid);
+  for (int i = 1; i <= eps; i++)
+    p += sprintf(p, "%s{\"id\":\"%s:%03000d\",\"season\":1,\"episode\":%d,\"released\":\"2020-01-01T00:00:00.000Z\"}",
+                 i > 1 ? "," : "", sid, i, i);
+  strcpy(p, "]}}");
+  pendCb = NULL;
+  sb_meta("series", sid, meta_cb, NULL);
+  assert(pendCb);
+  pendCb(200, (const unsigned char *)b, strlen(b), pendUd);
+  free(b);
+}
+static const char *marks_of(const cJSON *l) {
+  return cJSON_GetObjectItem(cJSON_GetObjectItem(l, "state"), "watched")->valuestring;
+}
+static void forgotten(void) {
+  enum { EPS = 300 };
+  Item it = { .id = "tt7000", .type = "series", .name = "S" };
+  int f[EPS], n = 0;
+  lib = cJSON_CreateObject();
+  dismissed = cJSON_CreateObject();
+  load_long(it.id, EPS);
+  const cJSON *vs = cJSON_GetObjectItem(sb_meta_cached("series", it.id), "videos");
+  const char *id[150];
+  for (int i = 0; i < 150; i++)
+    id[i] = cJSON_GetObjectItem(cJSON_GetArrayItem(vs, i), "id")->valuestring;
+  cJSON *l = lib_new_item(&it);
+  lib_set_eps_watched(l, vs, id, 150, 1);
+  for (int i = 0; i < 9; i++) {
+    char s[16];
+    snprintf(s, sizeof s, "tt700%d", i + 1);
+    load_long(s, EPS);
+  }
+  assert(addon_id_lost(id[0]) && !sb_meta_cached("series", it.id) && sb_meta_cached("series", "tt7009"));
+  char *before = strdup(marks_of(l));
+  id[0] = cJSON_GetObjectItem(cJSON_GetArrayItem(vs, EPS - 1), "id")->valuestring;
+  lib_set_eps_watched(l, vs, id, 1, 1);
+  assert(*before && !strcmp(before, marks_of(l)));
+  free(before);
+  load_long(it.id, EPS);
+  vs = cJSON_GetObjectItem(sb_meta_cached("series", it.id), "videos");
+  id[0] = cJSON_GetObjectItem(cJSON_GetArrayItem(vs, 249), "id")->valuestring;
+  lib_set_eps_watched(l, vs, id, 1, 1);
+  lib_ep_watched_map(l, vs, f);
+  for (int i = 0; i < EPS; i++)
+    n += f[i];
+  assert(n == 151);
   cJSON_Delete(lib);
   cJSON_Delete(dismissed);
   lib = dismissed = NULL;
 }
 int main(void) {
+  addons = cJSON_Parse("[{\"transportUrl\":\"https://bridge.test/manifest.json\",\"manifest\":{\"id\":\"bridge\","
+                       "\"resources\":[\"meta\"],\"types\":[\"series\"],\"idPrefixes\":[\"cnc:\"]}}]");
+  long_ids(3000, 3000);
+  long_ids(70, 90);
+  long_ids(30, 75);
+  long_ids(100, 3000);
+  forgotten();
+  cJSON_Delete(addons);
+  addons = NULL;
   lib = cJSON_Parse("{\"tt0000001\":{\"_id\":\"tt0000001\",\"type\":\"series\",\"_mtime\":\"2026-01-01T00:00:00Z\","
                     "\"state\":{\"watchedEpisodes\":[\"tt0000001:1:1\",\"tt0000001:1:2\"]}}}");
   assert(lib);

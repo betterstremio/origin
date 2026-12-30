@@ -17,7 +17,7 @@ static inline int ep_parse(const char *videoId, int up, int upSe, int upEp, int 
     *se = upSe;
     return 1;
   }
-  if (!c)
+  if (!c || strstr(c, "~~")) /* (a stand-in for a longer id, core/addons.h: no number is in it) */
     return 0;
   *ep = atoi(c + 1);
   const char *p = c - 1;

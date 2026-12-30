@@ -13,6 +13,7 @@
 #include "screens/board.h"
 #include "screens/livelist.h"
 #include "screens/livepage.h"
+#include "core/addons.h"
 #include "core/form.h"
 #include "core/a11y.h"
 #include "core/keys.h"
@@ -221,7 +222,7 @@ static void load_watched(void) {
     lib_ep_watched_map(lib, videos, D.watched);
   }
   if (st) {
-    const char *v = js_str(st, "video_id", "");
+    const char *v = lib_vid(lib);
     double d = js_num(st, "duration", 0);
     if (*v && d > 0) {
       snprintf(D.resVid, sizeof D.resVid, "%s", v);
@@ -441,13 +442,12 @@ static int play_target(char *vid, size_t cap) {
   snprintf(vid, cap, "%s", film_vid());
   if (!is_series())
     return 1;
-  const cJSON *st = js_obj(lib_get(ID()), "state");
   const char *v = D.eps && D.epIdx < D.neps ? js_str(D.eps[D.epIdx], "id", NULL) : NULL;
   if (!v || !*v)
-    v = js_str(st, "video_id", NULL);
+    v = lib_vid(lib_get(ID()));
   if (!v || !*v)
     v = first_unwatched();
-  if (!v || strlen(v) >= cap) /* (left on an episode whose id does not fit: cut, it is another one) */
+  if (!v)
     return 0;
   snprintf(vid, cap, "%s", v);
   return 1;
@@ -472,7 +472,7 @@ static void play_best(void) {
   if (!play_target(vid, sizeof vid))
     return;
   Stream r;
-  if (st && js_num(st, "timeOffset", 0) > 60000 && (!is_series() || !strcmp(js_str(st, "video_id", ""), vid)) &&
+  if (st && js_num(st, "timeOffset", 0) > 60000 && (!is_series() || !strcmp(lib_vid(lb), vid)) &&
       sb_resume_stream(ID(), vid, &r)) {
     app_play_auto(&r, D.p.it.type, ID(), vid, 0);
     return;
@@ -571,7 +571,7 @@ static int restart_target(char *vid, size_t cap, Stream *st) {
   const cJSON *ls = js_obj(lib_get(ID()), "state");
   if (!ls || js_num(ls, "timeOffset", 0) <= 60000 || !play_target(vid, cap))
     return 0;
-  if (is_series() && strcmp(js_str(ls, "video_id", ""), vid))
+  if (is_series() && strcmp(lib_vid(lib_get(ID())), vid))
     return 0;
   return sb_resume_stream(ID(), vid, st);
 }
@@ -649,7 +649,7 @@ static Item meta_item(void) {
   return it;
 }
 static void toggle_watched_all(void) {
-  if (!D.meta) {
+  if (!D.meta || addon_id_lost(ID())) {
     toast(T("Could not load title"), 2000, NULL);
     return;
   }
@@ -1403,8 +1403,8 @@ static void render(void) {
     if (!av) {
       cJSON *lib = lib_get(ID());
       const cJSON *st = js_obj(lib, "state");
-      if (st && js_num(st, "timeOffset", 0) > 60000 && *js_str(st, "video_id", ""))
-        av = js_str(st, "video_id", "");
+      if (st && js_num(st, "timeOffset", 0) > 60000 && *lib_vid(lib))
+        av = lib_vid(lib);
     }
     if (!av)
       av = first_unwatched();
