@@ -10,12 +10,17 @@
 #include "ui/qrcard.h"
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
 #define TRAKT "https://api.trakt.tv"
 #define TRAKT_AUTH "https://auth.trakt.tv"
 #define SIMKL "https://api.simkl.com"
+static const char *simkl_base(void) {
+  const char *b = getenv("SB_SIMKL"); /* tests only */
+  return b && *b ? b : SIMKL;
+}
 #define GRANT "watchHistoryGrant"
 /* Origin's own Simkl application (AUTH V2, sign-in by a code: the id is public and there is no secret). "": none, and
    Connect Simkl then needs the device's own history-apps.json, as Trakt always does (its sign-in takes a secret) */
@@ -32,8 +37,8 @@ static struct {
 static uintptr_t generation;
 
 static void simkl_url(char *out, size_t cap, const char *path, const char *client) {
-  snprintf(out, cap, SIMKL "%s?client_id=%s&app-name=stremio-origin&app-version=%s",
-           path, client, update_current());
+  snprintf(out, cap, "%s%s?client_id=%s&app-name=stremio-origin&app-version=%s", simkl_base(), path, client,
+           update_current());
 }
 
 static unsigned simkl_post(const char *client, const char *path, const char *form, NetCb cb, void *ud) {
@@ -414,30 +419,23 @@ static void renewed(int status, const unsigned char *body, size_t len, void *ud)
     toast(T("Reconnect watch history in Settings"), 3500, NULL);
   } else if (p->fresh)
     save_active(p);
-  else if (!*p->scope && cJSON_Compare(store_node(GRANT), p->owner, 1))
+  else if (p->count && !*p->scope && cJSON_Compare(store_node(GRANT), p->owner, 1)) /* (a read asks again later) */
     toast(T("Reconnect watch history in Settings"), 3500, NULL);
   forget_refresh(p);
 }
 
-void history_completed(const char *imdb, int series, int season, int episode) {
-  int service = device_kids_active() ? HISTORY_OFF : history_service(); /* (never what a child watches) */
-  if (!service || !imdb || strncmp(imdb, "tt", 2) || !imdb[2] || strlen(imdb) > 20 ||
-      strspn(imdb + 2, "0123456789") != strlen(imdb + 2) || (series && (season < 0 || episode < 1)))
-    return;
-  char payload[320];
-  if (series)
-    snprintf(payload, sizeof payload, "{\"shows\":[{\"ids\":{\"imdb\":\"%s\"},"
-             "\"seasons\":[{\"number\":%d,\"episodes\":[{\"number\":%d}]}]}]}", imdb, season, episode);
-  else
-    snprintf(payload, sizeof payload, "{\"movies\":[{\"ids\":{\"imdb\":\"%s\"}}]}", imdb);
-  const cJSON *g = store_node(GRANT);
+static int fresh(const cJSON *g) {
+  return !valid(js_str(g, "refresh", ""), 512) || js_num(g, "expires", 0) > time(NULL) + 60;
+}
+
+/* The grant's token ran out: a new one is asked for, and payload is sent with it (NULL: only the token is wanted, and
+   a failure is not said). One request per grant: a second one would end the first one's token. */
+static void renew(int service, const cJSON *g, const char *payload) {
   const char *refresh = js_str(g, "refresh", "");
-  if (!valid(refresh, 512) || js_num(g, "expires", 0) > time(NULL) + 60) {
-    submit(service, g, payload);
-    return;
-  }
   for (Pending *p = refreshes; p; p = p->next)
     if (!*p->scope && cJSON_Compare(p->owner, g, 1)) {
+      if (!payload)
+        return;
       if (p->count < 8)
         strcpy(p->payload[p->count++], payload);
       else
@@ -448,7 +446,8 @@ void history_completed(const char *imdb, int series, int season, int episode) {
   Pending *p = calloc(1, sizeof *p);
   if (p && registration(service, client, secret) && !strcmp(js_str(g, "client", ""), client)) {
     p->owner = cJSON_Duplicate(g, 1);
-    strcpy(p->payload[p->count++], payload);
+    if (payload)
+      strcpy(p->payload[p->count++], payload);
     p->service = service;
     unsigned request = 0;
     if (p->owner && service == HISTORY_SIMKL) {
@@ -468,5 +467,61 @@ void history_completed(const char *imdb, int series, int season, int episode) {
     cJSON_Delete(p->owner);
   }
   free(p);
-  toast(T("Reconnect watch history in Settings"), 3500, NULL);
+  if (payload)
+    toast(T("Reconnect watch history in Settings"), 3500, NULL);
+}
+
+void history_completed(const char *imdb, int series, int season, int episode) {
+  int service = device_kids_active() ? HISTORY_OFF : history_service(); /* (never what a child watches) */
+  if (!service || !imdb || strncmp(imdb, "tt", 2) || !imdb[2] || strlen(imdb) > 20 ||
+      strspn(imdb + 2, "0123456789") != strlen(imdb + 2) || (series && (season < 0 || episode < 1)))
+    return;
+  char payload[320];
+  if (series)
+    snprintf(payload, sizeof payload,
+             "{\"shows\":[{\"ids\":{\"imdb\":\"%s\"},"
+             "\"seasons\":[{\"number\":%d,\"episodes\":[{\"number\":%d}]}]}]}",
+             imdb, season, episode);
+  else
+    snprintf(payload, sizeof payload, "{\"movies\":[{\"ids\":{\"imdb\":\"%s\"}}]}", imdb);
+  const cJSON *g = store_node(GRANT);
+  if (fresh(g))
+    submit(service, g, payload);
+  else
+    renew(service, g, payload);
+}
+
+/* ---- Simkl's lists (core/simkl_lists.c) ---- */
+int history_simkl_ready(int ask) {
+  const cJSON *g = store_node(GRANT);
+  if (device_kids_active() || history_service() != HISTORY_SIMKL)
+    return 0;
+  if (fresh(g))
+    return 1;
+  if (ask)
+    renew(HISTORY_SIMKL, g, NULL);
+  return 0;
+}
+unsigned history_simkl_owner(void) {
+  const cJSON *g = history_service() == HISTORY_SIMKL ? store_node(GRANT) : NULL;
+  const char *s = js_str(g, "refresh", js_str(g, "token", ""));
+  unsigned h = 2166136261u;
+  for (; *s; s++)
+    h = (h ^ (unsigned char)*s) * 16777619u;
+  return g ? (h ? h : 1) : 0;
+}
+unsigned history_simkl_send(const char *path, const char *query, const char *body, NetCb cb, void *ud) {
+  if (!history_simkl_ready(0))
+    return 0;
+  const cJSON *g = store_node(GRANT);
+  char url[800], headers[800];
+  simkl_url(url, sizeof url, path, js_str(g, "client", ""));
+  if (query) {
+    size_t n = strlen(url);
+    snprintf(url + n, sizeof url - n, "&%s", query);
+  }
+  snprintf(headers, sizeof headers, "User-Agent: stremio-origin/%s\nAuthorization: Bearer %s", update_current(),
+           js_str(g, "token", ""));
+  return body ? net_post_hdr_t(url, body, "application/json", headers, 20000, cb, ud)
+              : net_get_hdr(url, headers, cb, ud);
 }

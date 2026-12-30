@@ -1,6 +1,7 @@
 #include "core/sync.h"
 #include "core/stprof.h"
 #include "core/kidslock.h"
+#include "core/simkl_lists.h"
 #include "core/app.h"
 #include "core/i18n.h"
 #include "core/nuvio.h"
@@ -70,12 +71,15 @@ void sync_addons_again(void) {
 void sb_sync_soon(int force) {
   if (!libBoot)
     return; /* the pull a moment after start covers it */
+  if (force || app_idle() < 60)
+    simkl_lists_want(); /* (not with nobody there: Simkl's rule) */
   if (!force && sb_lib_sync_age() < 60000)
     return;
   sb_pull_library(on_lib, NULL);
 }
 void sync_after_switch(void) {
   libBoot = addonBoot = 1;
+  simkl_lists_want();
   sb_sync_addons(on_addons, NULL);
   sb_pull_library(on_lib, NULL);
 }
@@ -87,6 +91,12 @@ void sync_init(void) {
 }
 void sync_tick(void) {
   double now = app_now();
+  static unsigned simkl;
+  simkl_lists_tick();
+  if (simkl != simkl_lists_version()) { /* (My List's row on Home) */
+    simkl = simkl_lists_version();
+    rebuild_soon();
+  }
   if (acct_is_nuvio()) {
     nv_tick(); /* (a Stremio account never comes here) */
     static int gone;
@@ -107,6 +117,7 @@ void sync_tick(void) {
   }
   if (!libBoot && now - bootAt >= 0.7) {
     libBoot = 1;
+    simkl_lists_want();
     sb_pull_library(on_lib, NULL);
   }
   if (!addonBoot && now - bootAt >= 0.9) {

@@ -103,6 +103,17 @@ double app_now(void) {
 Uint32 SDL_GetTicks(void) {
   return 0;
 }
+int simkl_lists_has(const char *id) { /* (core/simkl_lists.c, not linked: nothing from Simkl here) */
+  (void)id;
+  return 0;
+}
+void simkl_lists_hide(const char *id) {
+  (void)id;
+}
+void simkl_lists_saved(const char *id, const char *type) {
+  (void)id;
+  (void)type;
+}
 void audiolang_alias(const char *id, const char *imdb) {
   (void)id;
   (void)imdb;
