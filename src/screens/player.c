@@ -3845,7 +3845,7 @@ static void lang_left_tick(void) {
   audiolang_langs(P.type, P.vid, &l);
   for (int i = 0; i < n; i++) {
     const char *lang = a.nFile ? a.file[i].lang : a.native[i].lang;
-    if (!subs_lang_name(lang) || lang_match(lang, l.pri))
+    if ((a.nFile && a.file[i].unsaid) || !subs_lang_name(lang) || lang_match(lang, l.pri))
       return;
   }
   if (n)
