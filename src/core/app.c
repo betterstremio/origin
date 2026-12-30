@@ -93,6 +93,11 @@ void app_play_auto(const Stream *s, const char *type, const char *id, const char
   app_play(s, type, id, vid, fromStart);
   app_play_auto_pick = 0;
 }
+void app_play_best(const Stream *s, const char *type, const char *id, const char *vid) {
+  app_play_auto_pick = 2;
+  app_play(s, type, id, vid, 0);
+  app_play_auto_pick = 0;
+}
 static char fromStartOnce[160];
 /* "Watch from the beginning": the next play of this title/episode ignores the saved position */
 void app_play_from_start(const Item *it) {

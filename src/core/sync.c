@@ -3,12 +3,14 @@
 #include "core/kidslock.h"
 #include "core/app.h"
 #include "core/i18n.h"
+#include "core/iptv.h"
 #include "core/nuvio.h"
 #include "screens/board.h"
 #include "screens/player.h"
 #include "platform/plat.h"
 #include "ui/img.h"
 #include <SDL2/SDL.h>
+#include <stdint.h>
 
 static double bootAt, idleAt;
 static int libBoot, addonBoot;
@@ -67,6 +69,50 @@ static void on_addons(int changed, void *ud) {
 void sync_addons_again(void) {
   sb_sync_addons(on_addons, NULL);
 }
+/* the waits for the account's addons (sync_addons_first). An answer only ends them; the calls come from sync_tick */
+#define ASK_WAIT_S 12.0
+static struct {
+  void (*cb)(void *);
+  void *ud;
+  double until;
+} waits[4];
+static double askAt; /* when the request that is out was sent, 0: none is */
+static unsigned askGen;
+static void on_asked(int changed, void *ud) {
+  int last = (unsigned)(uintptr_t)ud == askGen;
+  on_addons(changed, NULL);
+  if (last)
+    askAt = 0;
+  for (int i = 0; (last || changed) && i < 4; i++) /* (an older one that says nothing new: the last one is still out) */
+    waits[i].until = 0;
+}
+int sync_addons_first(const char *type, const char *vid, void (*cb)(void *ud), void *ud) {
+  if (iptv_is_id(vid) || !sb_signed_in() || sb_stream_addons(type, vid, NULL, 1))
+    return 0;
+  int at = -1;
+  for (int i = 0; i < 4; i++)
+    if (waits[i].cb == cb || (at < 0 && !waits[i].cb))
+      at = i;
+  if (at < 0)
+    return 0;
+  double now = app_now();
+  waits[at].cb = cb;
+  waits[at].ud = ud;
+  waits[at].until = now + ASK_WAIT_S;
+  if (!askAt || now - askAt >= ASK_WAIT_S) { /* (one is on its way: it will do, unless it seems lost) */
+    askAt = now;
+    sb_sync_addons(on_asked, (void *)(uintptr_t)++askGen);
+  }
+  return 1;
+}
+static void waits_tick(double now) {
+  for (int i = 0; i < 4; i++)
+    if (waits[i].cb && now >= waits[i].until) {
+      void (*cb)(void *) = waits[i].cb;
+      waits[i].cb = NULL;
+      cb(waits[i].ud);
+    }
+}
 void sb_sync_soon(int force) {
   if (!libBoot)
     return; /* the pull a moment after start covers it */
@@ -113,6 +159,7 @@ void sync_tick(void) {
     addonBoot = 1;
     sb_sync_addons(on_addons, NULL);
   }
+  waits_tick(now);
   if (purgeWanted && (!app_away() || app_now() - awayAt >= PURGE_AFTER_S)) {
     purgeWanted = 0;
     if (app_away()) /* (not when it is back already: that would empty the screen it just came back to) */

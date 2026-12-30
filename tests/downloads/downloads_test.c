@@ -123,7 +123,8 @@ unsigned sb_streams_ex(const char *type, const char *vid, StreamPartCb part, Str
                        void *ud) {
   StreamGroup g = { 0 };
   sourceAsks++;
-  g.n = !titleAsked ? 0 : !ans && noffered > 40 ? 40 : noffered;
+  (void)ans;
+  g.n = titleAsked ? noffered : 0;
   g.items = calloc(60, sizeof(Stream));
   memcpy(g.items, offered, sizeof offered);
   part(&g, 0, ud);

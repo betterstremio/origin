@@ -68,8 +68,10 @@
 #include "core/stallwatch.h"
 #include "core/downloads.h"
 #include "core/addons.h"
+#include "core/srclist.h"
 #include "core/sleeptimer.h"
 #include "core/subsync.h"
+#include "core/sync.h"
 #include "core/clockfmt.h"
 #include "core/epid.h"
 #include "ui/asssubs.h"
@@ -510,7 +512,7 @@ static struct {
   double size;
   char sizeTxt[24];
   unsigned sizeTok, sizeReq;
-  int httpSt, sizeAns, canNext;
+  int httpSt, sizeAns, canNext, askAgain; /* askAgain: no stream came to choose from, OK asks for them once more */
   double errAt;
   /* pictured: this source's picture has run at least once (a failure after it is not a stream that "didn't play");
      autoNextAt: an auto-picked stream that failed tries the next one by itself then */
@@ -973,6 +975,7 @@ static void set_status(const char *t) {
    list: when it fails before its picture ever ran, the next best is tried by itself, a few times at most */
 #define AUTO_TRIES 5
 static int noticeN; /* notice clips passed over since the viewer pressed Play (notice_moves_on) */
+static int fromMemory; /* the stream is the one Resume remembers, not a choice made now */
 static int autoPick, autoTries, autoFromStart; /* autoFromStart: "Watch from the beginning", kept by the retries */
 static int one_source(void) { /* a playlist's channel is one address: there is no other to try or to choose */
   return iptv_is_id(P.id);
@@ -1006,10 +1009,10 @@ static void fail(const char *t) {
     snprintf(s, sizeof s, "%s", autoGo ? T("Trying the next stream…") : t);
   else
     snprintf(s, sizeof s, "%s  ·  %s", t,
-             autoGo                        ? T("Trying the next stream…  ·  Back: close")
-             : P.canNext                   ? T("OK: try the next stream  ·  Back: close")
-             : P.st.url[0] && one_source() ? T("OK: try again  ·  Back: close")
-                                           : T("Press Back to close"));
+             autoGo                                        ? T("Trying the next stream…  ·  Back: close")
+             : P.canNext                                   ? T("OK: try the next stream  ·  Back: close")
+             : P.askAgain || (P.st.url[0] && one_source()) ? T("OK: try again  ·  Back: close")
+                                                           : T("Press Back to close"));
   set_status(s);
 }
 /* why a stream did not play, in words: what its server answered, the P2P stream's peers, then the TV's own codes
@@ -2790,7 +2793,7 @@ static void sync_auto_tick(void) {
   SY.center = video_time();
   fprintf(stderr, "[sync] checking the subtitle chosen at the start, by itself (at %.0f s)\n", SY.center);
 }
-static void sync_tick(void) {
+static void autosync_tick(void) {
   sync_auto_tick();
   if (!SY.phase)
     return;
@@ -5323,6 +5326,9 @@ static void on_src_part(StreamGroup *g, int gi, void *ud) {
   } /* a list for a tray since closed: dropped */
   /* "Sources in these languages only": the tray lists no other audio language (the stream playing stays) */
   g->n = best_hide_filter(g->items, g->n, k == src_playing_group() && P.st.url[0] ? src_match : NULL);
+  BestLangs langs;
+  audiolang_langs(P.type, P.id, &langs);
+  g->n = srclist_cut(&g->items, g->n, SRCLIST_MAX, best_dur(sb_meta_cached(P.type, P.id), P.type), &langs, 0, 0, NULL);
   free(P.srcs.g[k].items);
   free(P.srcs.g[k].h);
   P.srcs.g[k].items = g->items;
@@ -6897,6 +6903,7 @@ static void ss_exit(void) {
 }
 static void try_next(void);
 static void channel_again(void);
+static void choose_again(void);
 static void episode_step(int dir);
 void player_key(int k, int down) {
   if (!P.open)
@@ -6918,6 +6925,10 @@ void player_key(int k, int down) {
   }
   if (P.failed && P.canNext && k == K_OK) {
     try_next();
+    return;
+  }
+  if (P.failed && P.askAgain && k == K_OK) {
+    choose_again();
     return;
   }
   if (P.failed && k == K_OK && P.st.url[0] && one_source()) {
@@ -7802,7 +7813,9 @@ static void hand_draw(void) {
 static unsigned bestTok, bestSess, nsrcSess;
 /* the choice of a stream that is out ends without an answer: something else was picked, or the player closes. "Finding
    the next source" goes with it */
+static unsigned addonAsk; /* moves on when what waited for the account's addons (choose_again) is not wanted any more */
 static void best_drop(void) {
+  addonAsk++;
   if (!bestTok)
     return;
   best_choose_cancel(bestTok);
@@ -8042,6 +8055,17 @@ static void on_best_status(const char *t, void *ud) {
       !live_channel())
     set_status(t);
 }
+static void choose_go(void);
+static Stream brokeSt; /* the stream that broke while it played */
+static int same_file(const Stream *s) {
+  return s->size == brokeSt.size && !s->p2p == !brokeSt.p2p && !strcmp(s->filename, brokeSt.filename) ? 2 : 0;
+}
+/* the choice after a remembered link that has run out: that file under another link first */
+static unsigned relinkSess;
+static int relinkAsk;
+static int new_link(const Stream *s) {
+  return strcmp(s->url, brokeSt.url) ? same_file(s) : 0;
+}
 static void on_best_done(const Stream *s, const BestRate *r, void *ud) {
   if (!P.open || P.closing || P.started || (unsigned)(uintptr_t)ud != bestSess)
     return;
@@ -8055,25 +8079,46 @@ static void on_best_done(const Stream *s, const BestRate *r, void *ud) {
       close_player(1, 0);
       return;
     }
+    int none = best_why_none();
+    if (none == BEST_NO_ANSWER || (none == BEST_NO_STREAMS && !kids_active() && !live_channel())) {
+      const char *need = sb_streams_need_addon(P.type, P.vid);
+      P.askAgain = 1;
+      fail(none == BEST_NO_STREAMS ? need ? need : T("No streams found.")
+           : net_link_down()       ? T("No internet connection")
+                                   : T("Your addons did not answer"));
+      return;
+    }
     if (failedSess == bestSess && failedWhy[0]) { /* (they were tried: what the last one ended with) */
       static char why[sizeof failedWhy];
       snprintf(why, sizeof why, "%s", failedWhy);
+      P.askAgain = 1;
       fail(why);
+      return;
+    }
+    if (none == BEST_NONE_SUITS && best_skip_forget()) { /* (asked for again after they failed: tried once more) */
+      fprintf(stderr, "[player] every source had failed a while ago: tried again\n");
+      choose_go();
       return;
     }
     if (kids_active() || live_channel()) { /* (there is no list to pick from) */
       fail(T(kids_active() ? "No playable source for this title" : "Could not play"));
       return;
     }
-    fail(FORM_SAYS(T("No stream suits this TV. Pick one from the list"),
-                   T("No stream suits this computer. Pick one from the list"),
-                   T("No stream suits this device. Pick one from the list")));
+    /* the list it speaks of, as when none is in the wanted language */
+    toast(FORM_SAYS(T("No stream suits this TV. Pick one from the list"),
+                    T("No stream suits this computer. Pick one from the list"),
+                    T("No stream suits this device. Pick one from the list")),
+          6000, NULL);
+    snprintf(closeVid, sizeof closeVid, "%s", P.vid);
+    close_player(1, 0);
     return;
   }
   fprintf(stderr, "[best] %s\n", r ? r->sum : "");
   if (r && !kids_restricted() && !live_channel())
     set_status(r->sum);
   Stream c = *s;
+  if (relinkSess == bestSess && brokeSt.picked && new_link(s))
+    c.picked = 1; /* (the file the viewer chose: Resume keeps it as chosen) */
   double at = 0;
   if (partyapp_active()) {
     PartyMedia media;
@@ -8112,6 +8157,7 @@ static void next_auto(void) {
   prepare(vid, 0, 0);
   P.previousEpisode = previous;
   autoPick = 1;
+  fromMemory = 0;
   autoTries = autoFromStart = 0;
   set_status(T("Finding the closest source\xe2\x80\xa6"));
   bestSess++;
@@ -8251,10 +8297,6 @@ static void channel_again(void) {
   snprintf(vid, sizeof vid, "%s", P.vid);
   play_stream(&again, vid, 0);
 }
-static Stream brokeSt; /* the stream that broke while it played */
-static int same_file(const Stream *s) {
-  return s->size == brokeSt.size && !s->p2p == !brokeSt.p2p && !strcmp(s->filename, brokeSt.filename) ? 2 : 0;
-}
 /* after a failure: the best of the other streams, behind the same art (the failed one is left out). One that broke
    while it played: the same file under a new link first */
 static void try_next(void) {
@@ -8281,6 +8323,10 @@ static void on_next_source(const Stream *s, const BestRate *r, void *ud) {
   if (!P.open || P.closing || (unsigned)(uintptr_t)ud != bestSess || nsrcSess != bestSess)
     return;
   bestTok = 0;
+  if (!s && best_why_none() == BEST_NO_ANSWER) { /* (there may be one: the button stays) */
+    toast(net_link_down() ? T("No internet connection") : T("Your addons did not answer"), 3000, NULL);
+    return;
+  }
   if (!s) {
     snprintf(nsrcNone, sizeof nsrcNone, "%s", P.vid);
     toast(T("No other source"), 3000, NULL);
@@ -8299,6 +8345,7 @@ static void on_next_source(const Stream *s, const BestRate *r, void *ud) {
   toast(lb, 4000, NULL);
   Stream c = *s;
   autoPick = 1;
+  fromMemory = 0;
   autoTries = autoFromStart = 0;
   play_stream(&c, P.vid, place_now());
 }
@@ -8314,29 +8361,62 @@ static void next_source(void) {
   bestTok =
       best_choose(P.type, P.vid, best_runtime(P.meta), on_best_status, on_next_source, (void *)(uintptr_t)bestSess);
 }
+static void choose_again(void);
 /* The stream turns out to be a debrid service's notice, not the title (short_clip). One the app chose is left for the
    next source, as the button does: nobody asked for that clip. It plays on meanwhile, and to its end when there is no
    other, for what it says; so does one picked from the list. A few in a row for a video: more would be a slide show */
-static void notice_moves_on(void) {
+static int notice_moves_on(void) { /* 1: the sources are asked anew */
   if (P.notice || !autoPick || !short_clip() || !next_source_ok())
-    return;
+    return 0;
   P.notice = 1;
   if (++noticeN > AUTO_TRIES)
-    return;
+    return 0;
   fprintf(stderr, "[player] the stream is a notice clip of %.0f s\n", dur());
   sb_forget_stream(P.id, P.vid); /* (Resume would play it again) */
+  if (fromMemory) { /* its link has most likely run out: the add-ons have a new one, often to this same file */
+    streams_invalidate_cache();
+    brokeSt = P.st;
+    relinkAsk = P.st.filename[0] && P.st.size > 0;
+    choose_again();
+    return 1;
+  }
   next_source();
+  return 0;
 }
-static void choose_prepared(const char *vid, int fromStart) {
+static void choose_go(void) {
+  bestSess++;
+  int relink = relinkAsk;
+  relinkAsk = 0;
+  if (relink)
+    relinkSess = bestSess;
+  bestTok = best_choose_ex(P.type, P.vid, best_runtime(P.meta), on_best_status, on_best_done,
+                           (void *)(uintptr_t)bestSess, relink ? new_link : NULL, kids_active());
+}
+static void choose_ready(const char *vid, int fromStart) {
   autoPick = 1;
+  fromMemory = 0;
   autoTries = noticeN = 0;
+  nsrcNone[0] = 0; /* (there may be another by now) */
   autoFromStart = fromStart;
   prepare(vid, 0, 0);
   if (!live_channel()) /* (a channel just comes on) */
     set_status(T("Choosing the best stream"));
-  bestSess++;
-  bestTok = best_choose_ex(P.type, P.vid, best_runtime(P.meta), on_best_status, on_best_done,
-                           (void *)(uintptr_t)bestSess, NULL, kids_active());
+}
+static void choose_prepared(const char *vid, int fromStart) {
+  choose_ready(vid, fromStart);
+  choose_go();
+}
+static void on_addons_asked(void *ud) {
+  if ((unsigned)(uintptr_t)ud == addonAsk && P.open && !P.closing)
+    choose_go();
+}
+static void choose_again(void) { /* (nothing came to choose from, or all of it failed) */
+  char vid[80];
+  snprintf(vid, sizeof vid, "%s", P.vid);
+  best_pass_clear(); /* (as when it is opened anew) */
+  choose_ready(vid, autoFromStart);
+  if (!sync_addons_first(P.type, P.vid, on_addons_asked, (void *)(uintptr_t)addonAsk))
+    choose_go();
 }
 void player_choose_best(const char *type, const char *id, const char *vid) {
   if (!kids_playable(type, id, vid))
@@ -8408,6 +8488,7 @@ void player_shuffle_episodes(const char *type, const char *id, const cJSON *vide
 void player_play(const Stream *s, const char *type, const char *id, const char *vid, int fromStart) {
   if (kids_active() || !iptv_allowed(id) || !iptv_allowed(vid))
     return;
+  fromMemory = app_play_auto_pick == 1;
   autoPick = app_play_auto_pick; /* Resume's remembered stream; one picked from a list asks first */
   autoTries = 0;
   autoFromStart = fromStart;
@@ -8551,6 +8632,7 @@ static void episode_step(int dir) {
   prepare(vid, 0, 0);
   P.previousEpisode = previous;
   autoPick = 1;
+  fromMemory = 0;
   autoTries = autoFromStart = 0;
   set_status(T("Finding the closest source\xe2\x80\xa6"));
   bestSess++;
@@ -9541,7 +9623,7 @@ void player_tick(float dt) {
   if (!P.open)
     return;
   conv_watch(); /* (a reload the pump just sent restarts the converted stream's wait for a picture) */
-  sync_tick();
+  autosync_tick();
   css();
   if (P.failed && !P.closing && P.autoNextAt && now_() >= P.autoNextAt) {
     try_next(); /* an auto-picked stream that failed: the next one, nobody pressing OK */
@@ -9902,8 +9984,8 @@ void player_tick(float dt) {
       if (dur() > 0 && video_time() / dur() > 0.95 && r81_place_sure())
         mark_watched(1);
     }
-    if (vs == VID_PLAYING)
-      notice_moves_on();
+    if (vs == VID_PLAYING && notice_moves_on())
+      return;
     if (vs == VID_ENDED && !P.ended && r81_place_sure()) { /* (#81: not the end of a stream a seek replaces) */
       double cut = clip_suspect() ? 0 : ended_early();
       if (cut > 0) {
@@ -9917,6 +9999,17 @@ void player_tick(float dt) {
         /* a stale link's notice clip, not the title: nothing is saved or marked and the next episode does not start;
          * the link is forgotten (Resume would play it again) and the title's page opens the sources of that episode or
          * film */
+        if (autoPick) { /* the app chose it and found no other: the list would only lead here again, and
+                                       what is wrong is most often the account that sends the films */
+          sb_forget_stream(P.id, P.vid);
+          streams_invalidate_cache();
+          int debrid = debrid_link();
+          prepare(P.vid, 0, 0);
+          P.askAgain = 1;
+          fail(debrid ? T("Only a short notice played. Your debrid subscription may have ended")
+                      : T("That link played only a short clip. Pick another source"));
+          return;
+        }
         toast(T("That link played only a short clip. Pick another source"), 6000, NULL);
         sb_forget_stream(P.id, P.vid);
         streams_invalidate_cache();
@@ -10128,7 +10221,7 @@ static int ps_wanted(int *ids) {
       ids[n++] = PSB_NEXT;
     if (src)
       ids[n++] = PSB_SRC;
-    if (P.st.url[0])
+    if (P.st.url[0] || P.askAgain)
       ids[n++] = PSB_RETRY;
   } else if (src && !P.live && now_() - P.openedAt > 8)
     ids[n++] = PSB_SRC; /* a long wait: the list is one tap away */
@@ -13635,6 +13728,8 @@ static void ps_act(int id) {
     close_player(0, 0);
   } else if (id == PSB_NEXT) {
     try_next();
+  } else if (id == PSB_RETRY && P.askAgain) {
+    choose_again();
   } else if (id == PSB_RETRY) {
     /* the place asked and not reached, else the last one reached (a seek moved it past the library's saved place); 0:
        the library's */
