@@ -3,6 +3,7 @@
 #include "core/anime_map.h"
 #include "core/stremio.h"
 #include "core/streamid.h"
+#include "core/utf8fit.h"
 #include "core/bgtrailer.h"
 #include "core/audiolang.h"
 #include "core/app.h"
@@ -89,17 +90,7 @@ static double sane_size(double d) {
   return d > 0 && d < 1e14 ? d : 0;
 }
 static void copy_str(char *dst, size_t cap, const char *s) {
-  if (!cap)
-    return;
-  if (!s) {
-    dst[0] = 0;
-    return;
-  }
-  size_t n = strlen(s);
-  if (n >= cap)
-    n = cap - 1;
-  memmove(dst, s, n);
-  dst[n] = 0;
+  utf8_fit(dst, cap, s);
 }
 /* picture addresses are rewritten for every card in every frame: a plain search (the library's strstr prepares each
    needle first, and printf copies), both measured on the TV's drawing thread */
@@ -302,7 +293,7 @@ static void on_addons(int st, const unsigned char *b, size_t n, void *ud) {
   }
   cJSON *j = st == 200 ? net_json(b) : NULL;
   const cJSON *got = js_arr(js_obj(j, "result"), "addons");
-  int changed = 0;
+  int changed = got ? 0 : -1;
   if (got && cJSON_GetArraySize(got)) {
     char *next = cJSON_PrintUnformatted(got);
     cJSON *cur = sb_addons_account();

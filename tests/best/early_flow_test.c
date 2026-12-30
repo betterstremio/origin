@@ -407,13 +407,17 @@ static void links_test(void) {
   assert(!was_skipped(&a[0]) && !was_skipped(&a[1]) && was_skipped(&a[2]) && best_skipped(&old));
   old.nth = 0; /* (one kept by an older version) */
   assert(best_skipped(&old));
-  /* it played, then broke: its link alone is out */
+  /* it played, then broke: its link alone is out the first time */
   nSkipped = 0;
-  best_skip(&a[0], NULL);
+  best_skip_link(&a[0], F.vid);
   assert(was_skipped(&a[0]));
   start("100");
   sealed(10, a);
   assert(!was_skipped(&a[0]));
+  best_skip_link(&a[0], F.vid);
+  start("100");
+  sealed(11, a);
+  assert(was_skipped(&a[0]) && !was_skipped(&a[1]));
   /* the same addon installed a second time, with the same words: its streams were not tried */
   nSkipped = 0;
   start("100");
@@ -716,6 +720,20 @@ int main(void) {
     now = failedAt + 1900;
     assert(!was_skipped(&a) && !was_skipped(&b) && first_usable_and_fresh(&b) && was_skipped(&d));
     now = failedAt;
+    /* one that broke while it played: a fresh link to the same file is let through once */
+    Stream f = a, g = a;
+    f.size = g.size = 12000000000;
+    snprintf(f.url, sizeof f.url, "https://aio.test/sealed/FFF/movie.mkv");
+    snprintf(g.url, sizeof g.url, "https://aio.test/sealed/GGG/movie.mkv");
+    best_skip_link(&f, F.vid);
+    assert(was_skipped(&f) && !was_skipped(&g));
+    best_skip_link(&g, F.vid);
+    assert(was_skipped(&g));
+    snprintf(g.url, sizeof g.url, "https://aio.test/sealed/HHH/movie.mkv");
+    assert(was_skipped(&g));
+    snprintf(e.url, sizeof e.url, "https://plain.test/z.mkv"); /* no file named: by its words */
+    best_skip_link(&e, F.vid);
+    assert(was_skipped(&e));
   }
   links_test();
   for (int failing = -1; failing < 5; failing++) {
