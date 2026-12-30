@@ -1,4 +1,5 @@
 #include "core/trackmem.h"
+#include "core/subpick.h"
 #include "core/subs.h"
 #include <ctype.h>
 #include <stdio.h>
@@ -61,14 +62,24 @@ static void clip(char *d, size_t cap, const char *s) {
       d[k - 1] = 0;
   }
 }
-void tm_put_audio(cJSON *root, const char *key, const char *lang, const char *label) {
-  if (!cJSON_IsObject(root) || !key || !*key)
+static int num_at(const cJSON *a, int i, int max) {
+  const cJSON *x = cJSON_GetArrayItem(a, i);
+  return cJSON_IsNumber(x) && x->valuedouble >= 1 && x->valuedouble <= max ? x->valueint : 0;
+}
+void tm_put_audio(cJSON *root, const char *key, const TmCand *t) {
+  if (!cJSON_IsObject(root) || !key || !*key || !t)
     return;
-  char lg[8], lb[TM_LABEL_CAP];
-  lang_of(lang, lg);
-  clip(lb, sizeof lb, label);
-  const char *fields[] = { lg, lb };
-  cJSON *a = *lg ? cJSON_CreateStringArray(fields, 2) : NULL;
+  char lg[8], lb[TM_LABEL_CAP], co[sizeof((TmPick *)0)->codec];
+  lang_of(t->lang, lg);
+  clip(lb, sizeof lb, t->label);
+  clip(co, sizeof co, t->codec);
+  const char *fields[] = { lg, lb, co };
+  cJSON *a = *lg ? cJSON_CreateStringArray(fields, 3) : NULL;
+  if (a && (!cJSON_AddItemToArray(a, cJSON_CreateNumber(t->channels)) ||
+            !cJSON_AddItemToArray(a, cJSON_CreateNumber(t->place)))) {
+    cJSON_Delete(a);
+    return;
+  }
   if (!*lg || a)
     save_member(root, key, "a", a);
 }
@@ -81,6 +92,9 @@ int tm_get_audio(const cJSON *root, const char *key, TmPick *out) {
   out->kind = TM_AUDIO;
   cp(out->lang, sizeof out->lang, str_at(a, 0));
   cp(out->label, sizeof out->label, str_at(a, 1));
+  cp(out->codec, sizeof out->codec, str_at(a, 2));
+  out->channels = num_at(a, 3, 64);
+  out->place = num_at(a, 4, 999);
   return 1;
 }
 void tm_put_sub(cJSON *root, const char *key, const TmPick *p) {
@@ -97,7 +111,8 @@ void tm_put_sub(cJSON *root, const char *key, const TmPick *p) {
       !cJSON_AddItemToArray(s, cJSON_CreateString(p->kind == TM_SUB_OFF ? "" : lg)) ||
       !cJSON_AddItemToArray(s, cJSON_CreateString(p->kind == TM_SUB_OFF ? "" : lb)) ||
       !cJSON_AddItemToArray(s, cJSON_CreateString(p->kind == TM_SUB_ADDON ? ad : "")) ||
-      !cJSON_AddItemToArray(s, cJSON_CreateNumber(p->forced ? 1 : 0))) {
+      !cJSON_AddItemToArray(s, cJSON_CreateNumber(p->forced ? 1 : 0)) ||
+      !cJSON_AddItemToArray(s, cJSON_CreateNumber(p->kind == TM_SUB_EMBEDDED ? p->place : 0))) {
     cJSON_Delete(s);
     return;
   }
@@ -119,6 +134,7 @@ int tm_get_sub(const cJSON *root, const char *key, TmPick *out) {
   cp(out->label, sizeof out->label, str_at(s, 2));
   cp(out->addon, sizeof out->addon, str_at(s, 3));
   out->forced = forced->valueint;
+  out->place = num_at(s, 5, 999);
   return 1;
 }
 static void norm(const char *s, char *out, size_t cap) {
@@ -134,6 +150,50 @@ int tm_same_label(const char *a, const char *b) {
   norm(b, y, sizeof y);
   return x[0] && !strcmp(x, y);
 }
+/* what a track's label says it is: bits */
+enum { IS_COMMENT = 1, IS_PARTIAL = 2, IS_SDH = 4 };
+static int says_cc(const char *name) { /* closed captions: the letters alone, "English [CC]" */
+  for (const char *c = name; (c = strstr(c, "CC")); c += 2)
+    if ((c == name || !isalnum((unsigned char)c[-1])) && !isalnum((unsigned char)c[2]))
+      return 1;
+  return 0;
+}
+static int kind_of(const char *label, int forced, int subtitle) {
+  VidTrack t = { .forced = forced };
+  cp(t.name, sizeof t.name, label);
+  if (track_is_comment(t.name))
+    return IS_COMMENT;
+  if (!subtitle)
+    return 0;
+  static const char *const deaf[] = { "sdh",          "hearing", "impaired",   "sourds",          "malentendant",
+                                      "sordos",       "surdos",  "non udenti", "geh\xc3\xb6rlos", "h\xc3\xb6rgesch",
+                                      "slechthorend", 0 };
+  return (track_is_partial(&t) ? IS_PARTIAL : 0) | (track_named(t.name, deaf) || says_cc(t.name) ? IS_SDH : 0);
+}
+static int word_at(const char *p, const char *start) {
+  if (p > start && (isalpha((unsigned char)p[-1]) || (unsigned char)p[-1] >= 0x80))
+    return 0; /* (inside one) */
+  int n = 0;
+  while (isalpha((unsigned char)p[n]) || (unsigned char)p[n] >= 0x80)
+    n++;
+  return n;
+}
+/* how many words of one label are in the other too (up to 8). Of three letters or more; numbers are no words */
+static int words_shared(const char *a, const char *b) {
+  int shared = 0;
+  for (const char *p = a ? a : ""; *p && shared < 8; p++) {
+    int n = word_at(p, a);
+    if (n < 3)
+      continue;
+    for (const char *q = b ? b : ""; *q; q++)
+      if (word_at(q, b) == n && !strncasecmp(p, q, (size_t)n)) {
+        shared++;
+        break;
+      }
+    p += n - 1;
+  }
+  return shared;
+}
 int tm_match_score(const TmPick *want, const TmCand *candidate) {
   if (!want || !candidate || want->kind == TM_SUB_OFF)
     return 0;
@@ -142,11 +202,20 @@ int tm_match_score(const TmPick *want, const TmCand *candidate) {
   int same = tm_same_label(want->label, candidate->label);
   if (want->lang[0] ? !subs_lang_match(want->lang, lang) : (lang[0] || !same))
     return 0;
-  if (want->kind == TM_SUB_EMBEDDED && !!candidate->forced != !!want->forced)
-    return 0;
+  int subtitle = want->kind == TM_SUB_EMBEDDED, score = 1;
+  if (want->kind != TM_SUB_ADDON) { /* (an add-on's label is often a file's name: its words mean nothing here) */
+    int is = kind_of(want->label, want->forced, subtitle), it = kind_of(candidate->label, candidate->forced, subtitle);
+    if ((it & ~is & IS_COMMENT) || ((is ^ it) & IS_PARTIAL))
+      return 0;
+    if (is & ~it & IS_COMMENT)
+      return 1; /* (no commentary in this episode: its language at least) */
+    score += 128 * !((is ^ it) & IS_SDH) + 4 * (want->channels && want->channels == candidate->channels) +
+             2 * (want->codec[0] && candidate->codec && !strcasecmp(want->codec, candidate->codec)) +
+             (want->place && want->place == candidate->place);
+  }
   if (want->kind == TM_SUB_ADDON && (!want->addon[0] || !candidate->addon || strcmp(want->addon, candidate->addon)))
     return 0;
-  return 1 + same;
+  return score + 1024 * same + (want->kind == TM_SUB_ADDON ? 0 : 8 * words_shared(want->label, candidate->label));
 }
 int tm_pick(const TmPick *want, const TmCand *c, int n) {
   int best = -1, bestSc = 0;
