@@ -437,7 +437,8 @@ public class MainActivity extends SDLActivity {
         android.net.Network network = cm == null ? null : cm.getActiveNetwork();
         android.net.NetworkCapabilities caps = network == null ? null : cm.getNetworkCapabilities(network);
         return caps != null && caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
-                && (!wifiOnly || caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED))   // (another phone's hotspot is Wi-Fi too)
+                && (!wifiOnly || caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED)   // (another phone's hotspot is Wi-Fi too)
+                    || caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN))   // (a VPN app's own network counts as metered unless the app says otherwise)
                 && (!wifiOnly || caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI));
     }
     public static boolean uiDownloadStatus(int progress, boolean visible) {
