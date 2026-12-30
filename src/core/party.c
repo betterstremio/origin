@@ -1,4 +1,5 @@
 /* Nuvio's Watch Together (party.h). */
+#include "core/utf8fit.h"
 #include "core/party.h"
 #include "core/realtime.h"
 #include "cJSON.h"
@@ -169,7 +170,7 @@ static void emit_simple(Party *p, int ev, const char *name) {
   memset(&e, 0, sizeof e);
   e.ev = ev;
   if (name)
-    snprintf(e.name, sizeof e.name, "%s", name);
+    utf8_fit(e.name, sizeof e.name, name);
   emit(p, &e);
 }
 static const PartyMember *member_of(const Party *p, const char *id) {
@@ -626,7 +627,7 @@ static void notice(Party *p, const PartyPlayback *prev, const PartyPlayback *nex
   PartyEvent e;
   memset(&e, 0, sizeof e);
   e.ev = PE_NOTICE;
-  snprintf(e.name, sizeof e.name, "%s", m->name);
+  utf8_fit(e.name, sizeof e.name, m->name);
   e.action = action;
   e.positionMs = next->positionMs;
   e.rate = next->rate;
