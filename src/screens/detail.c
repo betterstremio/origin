@@ -405,7 +405,7 @@ static void on_trailer(const Trailer *t, const char *err, void *ud) {
   if (t->alt[0])
     player_fallback(t->alt); /* HLS first (IMDb's MP4s mark too few keyframes to seek), the MP4 when it fails */
   player_trailer_subs(t->subs, t->nsubs);
-  app_play(&s, "other", TR.id, TR.id, 0);
+  app_play(&s, PLAYER_TRAILER, TR.id, TR.id, 0);
 }
 static void trailer_go(const cJSON *m) {
   TR.tok = trailer_find_meta(m, TR.id, 0, on_trailer, NULL);
@@ -424,7 +424,7 @@ void detail_trailer(const char *type, const char *id, const char *name) {
   TR.busy = 1;
   TR.tok = 0;
   TR.gen++;
-  player_prepare("other", id, id, T("Trailer")); /* the title's art at once, the trailer found behind it */
+  player_prepare(PLAYER_TRAILER, id, id, T("Trailer")); /* the title's art at once, the trailer found behind it */
   cJSON *m = sb_meta_cached(type, id);
   if (m)
     trailer_go(m);

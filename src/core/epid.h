@@ -20,6 +20,8 @@ static inline int epid_read(const char *vid, long *season, long *episode) {
   int anime = 0;
   for (size_t i = 0; i < sizeof ANIME / sizeof *ANIME; i++)
     anime |= !strncmp(vid, ANIME[i], strlen(ANIME[i])) && a == vid + strlen(ANIME[i]);
+  if (!anime && s > 9999)
+    return EPID_NONE; /* (years are seasons too, "alldebrid:12345678:0" is a file's number and its place) */
   *season = anime ? 1 : s;
   *episode = e;
   return anime ? EPID_ANIME : EPID_SEASON;

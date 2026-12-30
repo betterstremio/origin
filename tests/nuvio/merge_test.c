@@ -320,8 +320,11 @@ static void t_progress_anime(void) {
   CHECK(epid_read("tt123:2:5", &s, &n) == EPID_SEASON && s == 2 && n == 5, "an IMDb episode");
   CHECK(epid_read("tmdb:1399:2:5", &s, &n) == EPID_SEASON && s == 2 && n == 5, "a TMDB one");
   CHECK(epid_read("some:show:2:5", &s, &n) == EPID_SEASON && s == 2 && n == 5, "an addon's own");
+  CHECK(epid_read("some:show:2019:5", &s, &n) == EPID_SEASON && s == 2019 && n == 5, "a year as the season");
+  CHECK(epid_read("alldebrid:12345678:0", &s, &n) == EPID_NONE, "a file of a debrid service");
   CHECK(epid_read("kitsu:7442:5", &s, &n) == EPID_ANIME && s == 1 && n == 5, "Kitsu");
   CHECK(epid_read("mal:21:1000", &s, &n) == EPID_ANIME && s == 1 && n == 1000, "MyAnimeList");
+  CHECK(epid_read("mal:16498:5", &s, &n) == EPID_ANIME && s == 1 && n == 5, "an anime id with a high number");
   CHECK(!epid_read("kitsu:7442", &s, &n) && !epid_read("tt123", &s, &n) && !epid_read("", &s, &n) &&
             !epid_read(NULL, &s, &n) && !epid_read("a:b:c", &s, &n) && !epid_read(":", &s, &n) &&
             !epid_read("1:2", &s, &n) && !epid_read("x:1:", &s, &n) && !epid_read("x::2", &s, &n),

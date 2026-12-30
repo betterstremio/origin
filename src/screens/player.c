@@ -989,7 +989,7 @@ static void fail(const char *t) {
   P.failed = 1;
   video_unload();
   P.live = 0;
-  P.canNext = P.st.url[0] && strcmp(P.type, "other") && !P.isTrailer && !one_source() && !P.downloadKey;
+  P.canNext = P.st.url[0] && strcmp(P.type, PLAYER_TRAILER) && !P.isTrailer && !one_source() && !P.downloadKey;
   if (P.canNext && sb_live_play(P.type, P.id, P.vid))
     best_pass(P.vid, &P.st); /* (a channel off the air: left out until it is picked again) */
   else if (P.canNext && had_played())
@@ -1151,7 +1151,7 @@ static int native_remote_source(void) {
    address from the start, with no wait for the TV's player to give up on it first. Not live channels, trailers or HLS */
 static int own_connection_first(const char *url) {
   return !strcmp(store_get("ownConnectionFirst", "false"), "true") && !strncmp(url, "http", 4) &&
-         !strstr(url, "://127.0.0.1:") && !strstr(url, ".m3u8") && strcmp(P.type, "other") && !live_channel();
+         !strstr(url, "://127.0.0.1:") && !strstr(url, ".m3u8") && strcmp(P.type, PLAYER_TRAILER) && !live_channel();
 }
 static int own_connection_retry(const char *why) {
   if (P.viaApp || P.pictured || P.isTrailer || P.isHls || P.dts.conv || P.r81.on || !native_remote_source() ||
@@ -1214,7 +1214,7 @@ static inline int own_connection_retry(const char *why) {
 static int episodic(void) {
   if (!strcmp(P.type, "series"))
     return 1;
-  if (!strcmp(P.type, "movie") || !strcmp(P.type, "other") || !P.vid[0] || !strcmp(P.vid, P.id))
+  if (!strcmp(P.type, "movie") || !strcmp(P.type, PLAYER_TRAILER) || !P.vid[0] || !strcmp(P.vid, P.id))
     return 0;
   const cJSON *v = P.meta ? js_arr(P.meta, "videos") : NULL;
   return v && cJSON_GetArraySize(v) > 1;
@@ -1322,8 +1322,8 @@ static int had_played(void) {
 }
 static double ended_early(void) {
   double d = dur(), at = fmax(video_time(), P.lastPos);
-  if (P.isTrailer || !strcmp(P.type, "other") || live_channel() || !resume_sane(at) || d - at < EARLY_END_LEFT_SEC ||
-      at > d * 0.9)
+  if (P.isTrailer || !strcmp(P.type, PLAYER_TRAILER) || live_channel() || !resume_sane(at) ||
+      d - at < EARLY_END_LEFT_SEC || at > d * 0.9)
     return 0;
   if (!strcmp(earlyEnd.id, P.id) && !strcmp(earlyEnd.vid, P.vid) && fabs(earlyEnd.at - at) < EARLY_END_SAME_SEC)
     return 0;
@@ -4381,8 +4381,8 @@ static int kids_restricted(void) {
    the wrong one. The button goes when the search finds nothing left (nsrcNone) */
 static char nsrcNone[80];
 static int next_source_ok(void) { /* (not in Kids mode, as Sources: it keeps to the stream chosen for it) */
-  return P.open && !P.closing && !P.isTrailer && P.st.url[0] && strcmp(P.type, "other") && strcmp(nsrcNone, P.vid) &&
-         !kids_restricted() && !one_source();
+  return P.open && !P.closing && !P.isTrailer && P.st.url[0] && strcmp(P.type, PLAYER_TRAILER) &&
+         strcmp(nsrcNone, P.vid) && !kids_restricted() && !one_source();
 }
 /* what of a live channel changes its buttons while it plays */
 static int live_key(void) {
@@ -7151,9 +7151,8 @@ static void fill_from_addon_meta(void) {
     snprintf(P.genre, sizeof P.genre, "%s", cJSON_GetArrayItem(gs, 0)->valuestring);
   {
     const cJSON *vv = js_arr(m, "videos");
-    if (!strcmp(P.type, "series") ||
-        (vv && cJSON_GetArraySize(vv) > 1 && strcmp(P.type, "movie") && strcmp(P.type, "other") &&
-         strcmp(P.type, "tv")))
+    if (!strcmp(P.type, "series") || (vv && cJSON_GetArraySize(vv) > 1 && strcmp(P.type, "movie") &&
+                                      strcmp(P.type, PLAYER_TRAILER) && strcmp(P.type, "tv")))
       P.videos = (cJSON *)vv;
   }
   if (P.videos && strcmp(P.vid, P.id)) {
@@ -7237,7 +7236,7 @@ static void fill_from_addon_meta(void) {
       snprintf(P.next.thumb, 512, "%s", js_str(nxt, "thumbnail", ""));
       snprintf(P.next.ov, 600, "%s", js_str(nxt, "overview", js_str(nxt, "description", "")));
     }
-  } else if (P.type[0] && strcmp(P.type, "other"))
+  } else if (P.type[0] && strcmp(P.type, PLAYER_TRAILER))
     P.sim = !kids_active() && !live_channel();
 }
 static void fill_from_meta(void) {
@@ -7541,7 +7540,7 @@ static struct {
   cJSON *videos;
 } X;
 static int ext_handoff(void) {
-  if (strcmp(store_get("externalPlayer", "origin"), "other") || !strcmp(P.type, "other") || castOpen ||
+  if (strcmp(store_get("externalPlayer", "origin"), "other") || !strcmp(P.type, PLAYER_TRAILER) || castOpen ||
       P.downloadKey || /* (a file of the app's own: no other app may read it) */
       partyapp_active() || kids_active() || /* (Kids mode stays in the app: another player has no limits) */
       usenet_is_url(P.st.url)) /* (its connections and its cache go with this player) */
@@ -7617,7 +7616,7 @@ static void start_video(void) {
   P.pvAt = 0;
   subHdrSeen = 0;
   P.started = 1;
-  P.isTrailer = !strcmp(P.type, "other");
+  P.isTrailer = !strcmp(P.type, PLAYER_TRAILER);
   P.isHls = strstr(P.url, ".m3u8") != NULL;
   P.liveCh = 0;
   if ((SB_WEBOS ? live_channel() : live_tv()) && !P.isHls) {
@@ -7647,7 +7646,8 @@ static void start_video(void) {
   build_btns();
   apply_aspect();
   P.res = best_res_of(P.sname);
-  if (!P.downloadKey && (episodic() || (strcmp(P.type, "movie") && strcmp(P.type, "other") && strcmp(P.vid, P.id))) &&
+  if (!P.downloadKey &&
+      (episodic() || (strcmp(P.type, "movie") && strcmp(P.type, PLAYER_TRAILER) && strcmp(P.vid, P.id))) &&
       !P.isTrailer && (!P.next.has || !P.videos)) {
     ask_meta();
     P.metaRetryAt = now_() + 20;
@@ -7980,7 +7980,7 @@ static void play_stream(const Stream *s, const char *vid, double startAt) {
     return;
   }
   prepare(vid, startAt, 1);
-  if (!strcmp(P.type, "other")) {
+  if (!strcmp(P.type, PLAYER_TRAILER)) {
     memcpy(trSubs, trNext, sizeof trSubs);
     trSubsN = trNextN;
     snprintf(P.trName, sizeof P.trName, "%.*s", (int)strcspn(s->name, "\n"), s->name);
@@ -8169,7 +8169,7 @@ static void open_title(const char *type, const char *id, int local) {
     return;
   }
   cJSON *m = sb_meta_cached(type, id);
-  if (!m && !strcmp(type, "other")) {
+  if (!m && !strcmp(type, PLAYER_TRAILER)) {
     m = sb_meta_cached("movie", id);
     if (!m)
       m = sb_meta_cached("series", id);
@@ -8178,7 +8178,7 @@ static void open_title(const char *type, const char *id, int local) {
     if (P.meta)
       cJSON_Delete(P.meta);
     P.meta = cJSON_Duplicate(m, 1);
-  } else if (strcmp(type, "other")) {
+  } else if (strcmp(type, PLAYER_TRAILER)) {
     if (P.meta)
       cJSON_Delete(P.meta);
     P.meta = NULL;
@@ -9232,7 +9232,10 @@ static void css(void) {
   mo_to(&P.prB, P.osd ? (form_touch() ? 200 : 440) : 104, .3f, C_EASE, 0);
   mo_to(&P.subB,
         tr      ? SB_H * 0.62f
-        : P.osd ? fmaxf(form_touch() ? 230 : 420, sub_rest())
+        : P.osd ? fmaxf(form_touch()                  ? 230
+                        : P.episode > 0 && !P.logo[0] ? 480
+                                                      : 420,
+                        sub_rest()) /* (a written name and the episode under it reach higher) */
         : P.skm ? fmaxf(200, sub_rest())
                 : sub_rest(),
         .3f, C_EASE, 0); /* (above the controls, never lower than where the viewer put them) */
@@ -9606,7 +9609,7 @@ void player_tick(float dt) {
   if (P.started && !P.failed && !P.pictured && video_live()) {
     P.pictured = 1;
     autoFromStart = 0; /* (it began from the start: a later retry resumes from where it got to) */
-    if (!P.isTrailer && strcmp(P.type, "other"))
+    if (!P.isTrailer && strcmp(P.type, PLAYER_TRAILER))
       sb_remember_stream(P.id, P.vid, &P.st); /* only a stream that played is Resume's (the P2P one itself, resolved
                                                  again next time) */
   }
@@ -10120,7 +10123,7 @@ static struct {
   int n, down;
 } PS;
 static int ps_wanted(int *ids) {
-  int n = 0, src = !P.isTrailer && strcmp(P.type, "other") && !one_source();
+  int n = 0, src = !P.isTrailer && strcmp(P.type, PLAYER_TRAILER) && !one_source();
   if (P.failed) {
     if (P.autoNextAt)
       return 0; /* the app is already trying the next one */
@@ -10250,7 +10253,7 @@ static void draw_art(void) {
       nl = tm_wrap(&nmW, P.name, SB_W * 0.8f, 3, 78, 800, -1.5f);
       lh = nl * 78 * 1.05f;
     }
-    int tag = P.isTrailer || !strcmp(P.type, "other"), ln = !ss && !P.failed;
+    int tag = P.isTrailer || !strcmp(P.type, PLAYER_TRAILER), ln = !ss && !P.failed;
     int stPx = form_touch() ? (int)fmaxf(25, 15 * tdp() + 0.5f) : 25; /* a phone: as its buttons below */
     float L24 = text_line_height(24), L25 = text_line_height(stPx);
     PS.n = 0;
