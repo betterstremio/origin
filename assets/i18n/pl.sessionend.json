@@ -4,7 +4,7 @@
   "Your Stremio session ended: what you watch here no longer reaches your account": "Sesja Stremio wygasła: to, co tu oglądasz, nie trafia już na Twoje konto",
   "Add the password too: nntps://user:password@server:563/8": "Dodaj też hasło: nntps://użytkownik:hasło@serwer:563/8",
   "Sign in with another account?": "Zalogować się na inne konto?",
-  "This is not the account this device had. What is kept here for that one is removed: its list, its watch progress and the profiles made on this device. Those profiles are kept nowhere else.": "To nie jest konto, które było na tym urządzeniu. To, co jest tu zapisane dla tamtego, zostanie usunięte: jego lista, postęp oglądania i profile utworzone na tym urządzeniu. Te profile nie są zapisane nigdzie indziej.",
+  "This is not the account this device had. What it keeps for the old one is removed: its list, its watch progress and the profiles made on this device. Those profiles are kept nowhere else.": "To nie jest konto, które było na tym urządzeniu. To, co jest tu zapisane dla poprzedniego, zostanie usunięte: jego lista, postęp oglądania i profile utworzone na tym urządzeniu. Te profile nie są zapisane nigdzie indziej.",
   "Remove and sign in": "Usuń i zaloguj",
   "Is this the same account as before?": "Czy to to samo konto co wcześniej?",
   "This device does not know whose list and watch progress it keeps. With the same account they stay here and reach it again.": "To urządzenie nie wie, czyją listę i czyj postęp przechowuje. Przy tym samym koncie zostaną tutaj i znów do niego trafią.",

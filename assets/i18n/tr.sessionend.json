@@ -4,7 +4,7 @@
   "Your Stremio session ended: what you watch here no longer reaches your account": "Stremio oturumunuz sona erdi: burada izledikleriniz artık hesabınıza ulaşmıyor",
   "Add the password too: nntps://user:password@server:563/8": "Parolayı da ekleyin: nntps://kullanici:parola@sunucu:563/8",
   "Sign in with another account?": "Başka bir hesapla giriş yapılsın mı?",
-  "This is not the account this device had. What is kept here for that one is removed: its list, its watch progress and the profiles made on this device. Those profiles are kept nowhere else.": "Bu, bu cihazdaki hesap değil. Önceki hesap için burada tutulanlar silinir: listesi, izleme ilerlemesi ve bu cihazda oluşturulan profiller. Bu profiller başka hiçbir yerde kayıtlı değil.",
+  "This is not the account this device had. What it keeps for the old one is removed: its list, its watch progress and the profiles made on this device. Those profiles are kept nowhere else.": "Bu, bu cihazdaki hesap değil. Önceki hesap için burada tutulanlar silinir: listesi, izleme ilerlemesi ve bu cihazda oluşturulan profiller. Bu profiller başka hiçbir yerde kayıtlı değil.",
   "Remove and sign in": "Sil ve giriş yap",
   "Is this the same account as before?": "Bu, önceki hesapla aynı mı?",
   "This device does not know whose list and watch progress it keeps. With the same account they stay here and reach it again.": "Bu cihaz, tuttuğu listenin ve izleme ilerlemesinin kime ait olduğunu bilmiyor. Aynı hesapla burada kalırlar ve ona yeniden ulaşırlar.",

@@ -4,7 +4,7 @@
   "Your Stremio session ended: what you watch here no longer reaches your account": "Je Stremio-sessie is beëindigd: wat je hier kijkt komt niet meer in je account",
   "Add the password too: nntps://user:password@server:563/8": "Vul ook het wachtwoord in: nntps://gebruiker:wachtwoord@server:563/8",
   "Sign in with another account?": "Inloggen met een ander account?",
-  "This is not the account this device had. What is kept here for that one is removed: its list, its watch progress and the profiles made on this device. Those profiles are kept nowhere else.": "Dit is niet het account dat dit apparaat had. Wat hier voor dat account wordt bewaard, wordt verwijderd: de lijst, de voortgang en de profielen die op dit apparaat zijn gemaakt. Die profielen zijn nergens anders opgeslagen.",
+  "This is not the account this device had. What it keeps for the old one is removed: its list, its watch progress and the profiles made on this device. Those profiles are kept nowhere else.": "Dit is niet het account dat dit apparaat had. Wat hier voor het vorige account wordt bewaard, wordt verwijderd: de lijst, de voortgang en de profielen die op dit apparaat zijn gemaakt. Die profielen zijn nergens anders opgeslagen.",
   "Remove and sign in": "Verwijderen en inloggen",
   "Is this the same account as before?": "Is dit hetzelfde account als eerst?",
   "This device does not know whose list and watch progress it keeps. With the same account they stay here and reach it again.": "Dit apparaat weet niet van wie de lijst en de voortgang zijn die het bewaart. Met hetzelfde account blijven ze hier en komen ze er weer aan.",

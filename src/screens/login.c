@@ -183,6 +183,7 @@ static void on_lib(int changed, void *ud) {
   step();
 }
 /* signed in again over the account that was here: Home's rows are made anew (it may be another one now) */
+void login_finish(const char *ak);
 static void again_done(void) {
   L.adding = 0;
   L.done = 0;
@@ -204,8 +205,8 @@ static void on_replace(int yes, void *ud) {
 }
 static void ask_replace(void) {
   confirm_show(T("Sign in with another account?"),
-               T("This is not the account this device had. What is kept here for that one is removed: its list, its "
-                 "watch progress and the profiles made on this device. Those profiles are kept nowhere else."),
+               T("This is not the account this device had. What it keeps for the old one is removed: its list, "
+                 "its watch progress and the profiles made on this device. Those profiles are kept nowhere else."),
                T("Remove and sign in"), T("Cancel"), on_replace, NULL);
 }
 static void on_same(int yes, void *ud) {
