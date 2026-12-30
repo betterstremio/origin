@@ -153,6 +153,106 @@ static int prefer_episode(const Stream *s) {
   return strstr(s->title, "Same release") != NULL;
 }
 
+/* the series was chosen by hand in a language, and nothing of the episode goes on with that source */
+static void chosen_language(const char *wanted, const char *lang, const char *rank, int list) {
+  start("100");
+  want_order(rank, "size,res,lang");
+  want_lang(wanted, list);
+  go_on_in(lang, 0);
+}
+static void go_on_in_language(void) {
+  const char *const ranks[] = { "picture", "lang", "custom" };
+  for (int i = 0; i < 3; i++) {
+    chosen_language("eng", "spa", ranks[i], 0);
+    offer_as("Show S01E02 1080p WEB-DL English 4 GB", 0);
+    now = 3;
+    tick();
+    assert(!calls); /* (never early: a Spanish one may come) */
+    offer_as("Show S01E02 480p HDTV Castellano 1 GB", 1);
+    offer_as("Show S01E02 720p WEB-DL Castellano 2 GB", 2);
+    on_done(3, (void *)(uintptr_t)1);
+    assert(calls == 1 && strstr(lastTitle, "720p WEB-DL Castellano"));
+  }
+  /* none in it: as without the choice, the viewer's own language is no reason for the list */
+  chosen_language("eng", "spa", "picture", 1);
+  offer_as("Show S01E02 1080p WEB-DL English 4 GB", 0);
+  on_done(1, (void *)(uintptr_t)1);
+  assert(calls == 1 && !listed);
+  /* ... and it is the very one that would have played: a file that says "English" is no better than one that does not
+   */
+  static const struct {
+    const char *mine, *chosen, *a, *b, *want;
+  } AS[] = {
+    { "eng", "ita", "Show S01E02 1080p WEB-DL DDP5.1 6 GB", "Show S01E02 720p HDTV English 1 GB", "1080p" },
+    { "eng", "fre", "Show S01E02 1080p WEB-DL DDP5.1 6 GB", "Show S01E02 720p HDTV English 1 GB", "1080p" },
+    { "spa", "spa", "Show S01E02 1080p WEB-DL Castellano 4 GB", "Show S01E02 1080p HDTV Castellano 2 GB", "WEB-DL" },
+    { "fre", "fre", "Show S01E02 MULTi 1080p WEB-DL 4 GB", "Show S01E02 FRENCH 720p HDTV 1 GB", "MULTi" },
+    { "spa", "spa", "Show S01E02 MULTi 1080p WEB-DL 4 GB", "Show S01E02 Castellano 720p HDTV 1 GB", "Castellano" },
+    { "spa", "eng", "Show S01E02 1080p WEB-DL Castellano 4 GB", "Show S01E02 720p WEB-DL 2 GB", "720p" },
+    { "eng", "eng", "Show S01E02 MULTi 1080p WEB-DL 4 GB", "Show S01E02 720p WEB-DL 2 GB", "1080p" },
+  };
+  for (size_t i = 0; i < 2 * sizeof AS / sizeof *AS; i++) { /* (both ways round) */
+    size_t k = i / 2;
+    chosen_language(AS[k].mine, AS[k].chosen, "picture", 0);
+    offer_as(i & 1 ? AS[k].b : AS[k].a, 0);
+    offer_as(i & 1 ? AS[k].a : AS[k].b, 1);
+    on_done(2, (void *)(uintptr_t)1);
+    if (calls != 1 || !strstr(lastTitle, AS[k].want)) {
+      printf("FAILED chosen in %s, %zu: %s\n", AS[k].chosen, i, lastTitle);
+      exit(1);
+    }
+  }
+  /* English by hand on a Spanish TV; a source that names no language is as good as one that says English */
+  chosen_language("spa", "eng", "picture", 0);
+  offer_as("Show S01E02 720p WEB-DL Castellano 2 GB", 0);
+  offer_as("Show S01E02 720p WEB-DL English 2 GB", 1);
+  on_done(2, (void *)(uintptr_t)1);
+  assert(calls == 1 && strstr(lastTitle, "English"));
+  /* one the line carries without much room stays: a smaller one in another language is no better way to go on */
+  static const struct {
+    const char *mbps, *own;
+    int min;
+  } FITS[] = { { "30", "Show S01E02 1080p WEB-DL Castellano 4.5 GB", 45 },
+               { "50", "Show S01E02 1080p WEB-DL Castellano 7 GB", 45 },
+               { "20", "Show S01E02 1080p WEB-DL Castellano 7 GB", 110 } };
+  for (size_t i = 0; i < 2 * sizeof FITS / sizeof *FITS; i++) {
+    size_t k = i / 2;
+    chosen_language("eng", "spa", "picture", 0);
+    snprintf(speed, sizeof speed, "%s", FITS[k].mbps);
+    F.dur = FITS[k].min;
+    offer_as(i & 1 ? "Show S01E02 720p WEB-DL English 1 GB" : FITS[k].own, 0);
+    offer_as(i & 1 ? FITS[k].own : "Show S01E02 720p WEB-DL English 1 GB", 1);
+    on_done(2, (void *)(uintptr_t)1);
+    if (calls != 1 || !strstr(lastTitle, "Castellano")) {
+      printf("FAILED chosen and fits the line, %zu: %s\n", i, lastTitle);
+      exit(1);
+    }
+  }
+  /* the language chosen is no reason for a source that plays badly here, when another one plays well; with nothing that
+     does, it counts again, and among its own the one that plays well goes first */
+  static const struct {
+    const char *a, *b, *want;
+  } BAD[] = {
+    { "Show S01E02 1080p AV1 Castellano 2 GB", "Show S01E02 1080p WEB-DL H264 4 GB", "H264" },
+    { "Show S01E02 1080p BluRay REMUX Castellano 90 GB", "Show S01E02 1080p WEB-DL H264 4 GB", "H264" },
+    { "Show S01E02 1080p BluRay TrueHD Castellano 4 GB", "Show S01E02 1080p WEB-DL H264 AAC 4 GB", "H264" },
+    { "Show S01E02 1080p REMUX Castellano 90 GB", "Show S01E02 1080p REMUX English 95 GB", "Castellano" },
+    { "Show S01E02 1080p REMUX Castellano 90 GB", "Show S01E02 480p HDTV Castellano 1 GB", "480p" },
+  };
+  for (size_t i = 0; i < 2 * sizeof BAD / sizeof *BAD; i++) {
+    size_t k = i / 2;
+    chosen_language("eng", "spa", "picture", 0);
+    caps.av1 = 0;
+    offer_as(i & 1 ? BAD[k].b : BAD[k].a, 0);
+    offer_as(i & 1 ? BAD[k].a : BAD[k].b, 1);
+    on_done(2, (void *)(uintptr_t)1);
+    if (calls != 1 || !strstr(lastTitle, BAD[k].want)) {
+      printf("FAILED chosen but plays badly, %zu: %s\n", i, lastTitle);
+      exit(1);
+    }
+  }
+}
+
 static void next_episode_flow(void) {
   start("100");
   F.prefer = prefer_episode;
@@ -611,5 +711,6 @@ int main(void) {
     best_skip_link(&e);
     assert(was_skipped(&e));
   }
+  go_on_in_language();
   puts("early autoplay flow passed");
 }
