@@ -1672,7 +1672,7 @@ static void on_meta_fill(cJSON *m, void *ud) {
 #define NAME_AGAIN_S 1800
 #define NAME_AGAIN_MAX_S 86400
 static struct {
-  char id[48];
+  unsigned long long id; /* (the FNV-1a of the id, which an addon may make as long as it likes) */
   double due, wait;
 } nameless[NAMELESS];
 static int nNameless, nextNameless, namesGen;
@@ -1681,20 +1681,21 @@ void nv_names_again(void) {
 }
 static int name_due(const char *id, double now) {
   int i = 0;
-  while (i < nNameless && strcmp(nameless[i].id, id))
+  unsigned long long h = 14695981039346656037ULL;
+  for (const char *p = id; *p; p++)
+    h = (h ^ (unsigned char)*p) * 1099511628211ULL;
+  while (i < nNameless && nameless[i].id != h)
     i++;
   if (i < nNameless && now < nameless[i].due)
     return 0;
   if (i == nNameless) {
-    if (strlen(id) >= sizeof nameless[0].id)
-      return 0;
     if (nNameless < NAMELESS)
       nNameless++;
     else { /* (full: the place of the one met longest ago) */
       i = nextNameless;
       nextNameless = (nextNameless + 1) % NAMELESS;
     }
-    snprintf(nameless[i].id, sizeof nameless[i].id, "%s", id);
+    nameless[i].id = h;
     nameless[i].wait = NAME_AGAIN_S / 2.0;
   }
   nameless[i].wait = fmin(nameless[i].wait * 2, NAME_AGAIN_MAX_S);

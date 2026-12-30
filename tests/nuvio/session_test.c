@@ -250,14 +250,16 @@ static void no_names(void) {
   sign_in("cid", 3600);
   store_set("nvProfile", "1");
   lib = cJSON_Parse("{\"tt1\":{\"_id\":\"tt1\",\"type\":\"movie\"},\"tt2\":{\"_id\":\"tt2\",\"type\":\"series\"},"
-                    "\"tt3\":{\"_id\":\"tt3\",\"type\":\"movie\",\"name\":\"Known\"}}");
+                    "\"tt3\":{\"_id\":\"tt3\",\"type\":\"movie\",\"name\":\"Known\"},"
+                    "\"addon:0123456789abcdef0123456789abcdef0123456789abcdef-a\":"
+                    "{\"_id\":\"addon:0123456789abcdef0123456789abcdef0123456789abcdef-a\",\"type\":\"movie\"}}");
   playing = 1;
   CHECK(synced() == 0); /* (not beside a film) */
   playing = 0;
-  CHECK(synced() == 2);
+  CHECK(synced() == 3);
   CHECK(synced() == 0);
   nv_names_again();
-  CHECK(synced() == 2);
+  CHECK(synced() == 3);
 }
 /* how often the library is asked for while nobody presses a key */
 static void left_alone(void) {
