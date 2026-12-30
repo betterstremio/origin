@@ -418,6 +418,7 @@ static void seen_put(cJSON *o) { /* o's in the place of the ones in use; takes o
   cJSON_Delete(o);
 }
 void store_scope_swap(const char *from, const char *to, const char *const *keys, int n) {
+  store_addons_moved();
   if (scopeObserver)
     scopeObserver(from, to);
   char d[1100];

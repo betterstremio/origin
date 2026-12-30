@@ -12,6 +12,9 @@ void store_set(const char *key, const char *value);
 /* whole JSON branches (library, addons, user): the returned node belongs to the store */
 cJSON *store_node(const char *key);
 int store_set_node(const char *key, cJSON *node); /* takes ownership; 0: no memory, what was kept stays */
+unsigned store_addons_gen(void); /* moves whenever the kept addons change, by a sync or with the profile: a new list
+                                    often sits at the address the last one had */
+void store_addons_moved(void);
 cJSON *store_branch(const char *key, int array); /* the array (or object) under key, made if missing; NULL: no memory */
 void store_remove(const char *key);
 /* a branch that gates behaviour: set (NULL: removed) and written to disk before this returns; 1: saved. 0: not saved,

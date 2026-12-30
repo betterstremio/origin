@@ -509,7 +509,16 @@ void store_set(const char *k, const char *val) {
 cJSON *store_node(const char *k) {
   return find(k);
 }
+static unsigned addonsGen;
+unsigned store_addons_gen(void) {
+  return addonsGen;
+}
+void store_addons_moved(void) {
+  addonsGen++;
+}
 int store_set_node(const char *k, cJSON *n) {
+  if (!strcmp(k, "addons"))
+    store_addons_moved();
   if (n && find(k) == n) {
     touch();
     return 1;
@@ -535,6 +544,8 @@ cJSON *store_branch(const char *k, int array) {
   return n && store_set_node(k, n) ? n : NULL;
 }
 void store_remove(const char *k) {
+  if (!strcmp(k, "addons"))
+    store_addons_moved();
   if (find(k)) {
     cJSON_DeleteItemFromObjectCaseSensitive(root, k);
     touch();
