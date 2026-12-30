@@ -1602,7 +1602,7 @@ static int rate(const Stream *s, const TvCaps *c, double mbps, double dur, BestR
   o->noPicture = has_word(l, "av1") && !c->av1;
   o->sized = mb > 0;
   o->tier = curLangs ? tier_of(s, t, l, NULL, NULL) : -1;
-  o->other = other_spanish(t, o->tier);
+  o->farSpanish = other_spanish(t, o->tier);
   o->rank = qrank;
   o->place = 0;
   if (resOut)
@@ -1805,7 +1805,7 @@ static int cmp_criterion(int k, const BestRate *a, const BestRate *b, const Best
   case BEST_C_LANG:
     if (a->tier < 0 || b->tier < 0)
       return 0; /* no language wanted (Auto audio track off): nothing to order by */
-    d = b->tier != a->tier ? b->tier - a->tier : b->other - a->other;
+    d = b->tier != a->tier ? b->tier - a->tier : b->farSpanish - a->farSpanish;
     break;
   case BEST_C_RES:
     d = (a->res ? a->res : 720) - (b->res ? b->res : 720);
