@@ -28,6 +28,8 @@ int live_favourite(const char *id); /* in the Library, or starred in the channel
 void live_favourite_set(const Item *it, int on); /* made one of the Library's, or none of either */
 void live_card_size(float *w, float *h, int *cols);
 void live_card(const Item *it, float x, float y, float w, float h, int on, time_t now);
+/* under "No live channels": why each playlist shows none (centred on x, from y down) */
+void live_why_draw(float x, float y, float w, int px, uint32_t c);
 void live_hhmm(time_t t, char *out, size_t cap);
 void live_bar(float x, float y, float w, float h, float k, uint32_t track, uint32_t fill); /* k: 0..1 */
 typedef struct {

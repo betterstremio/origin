@@ -1,6 +1,8 @@
 {
   "Updating…": "Güncelleniyor…",
   "Could not reach it": "Ulaşılamadı",
+  "Its server refused it: the account may have expired": "Sunucusu reddetti: hesabın süresi dolmuş olabilir",
+  "{name} is locked. Its PIN is asked in Settings, under Keys.": "{name} kilitli. PIN’i Ayarlar’da, Anahtarlar altında sorulur.",
   "That link is not a playlist": "Bu bağlantı bir oynatma listesi değil",
   "Getting its channels…": "Kanalları alınıyor…",
   "Channels: {n}": "Kanallar: {n}",

@@ -42,6 +42,13 @@ void iptv_catalog(const char *url, int skip, int n, int first, void (*cb)(ItemLi
                   void *ud) {
   (void)url, (void)skip, (void)n, (void)first, (void)cb, (void)ud;
 }
+int iptv_is_search(const char *url) {
+  (void)url;
+  return 0;
+}
+void iptv_search(const char *url, int n, void (*cb)(ItemList *list, int cached, void *ud), void *ud) {
+  (void)url, (void)n, (void)cb, (void)ud;
+}
 const char *T(const char *en) {
   return en;
 }

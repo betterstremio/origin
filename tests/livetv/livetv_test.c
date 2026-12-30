@@ -46,8 +46,24 @@ static void titles(void) {
   CHECK(!strcmp(name, "Sports") && !strcmp(from, "My list"));
   live_title("Sports", name, sizeof name, &from);
   CHECK(!strcmp(name, "Sports") && !*from);
+  /* a name with a " · " of its own keeps it: the last one parts it from where it comes from */
+  char made[60];
+  live_title_make(made, sizeof made, "ES \xc2\xb7 Sports", "My \xc2\xb7 list");
+  live_title(made, name, sizeof name, &from);
+  CHECK(!strcmp(name, "ES \xc2\xb7 Sports") && !strcmp(from, "My - list"));
+  live_title_make(made, sizeof made, "ES \xc2\xb7 Sports", "");
+  live_title(made, name, sizeof name, &from);
+  CHECK(!strcmp(name, "ES \xc2\xb7 Sports") && !*from);
+  live_title_make(made, sizeof made, "Sports", "");
+  CHECK(!strcmp(made, "Sports"));
+  /* a long name is cut, between letters, not where it comes from */
+  live_title_make(made, 24,
+                  "\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9",
+                  "List 2");
+  live_title(made, name, sizeof name, &from);
+  CHECK(!strcmp(from, "List 2") && strlen(name) == 12 && strlen(made) < 24);
   live_title("Sports \xc2\xb7 Tennis \xc2\xb7 List", name, sizeof name, NULL);
-  CHECK(!strcmp(name, "Sports"));
+  CHECK(!strcmp(name, "Sports \xc2\xb7 Tennis"));
 }
 static void chips(void) {
   const LiveCat c[] = { { "News \xc2\xb7 A", 0 },
