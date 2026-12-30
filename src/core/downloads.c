@@ -1,3 +1,4 @@
+#include "core/utf8fit.h"
 #include "core/downloads.h"
 
 #ifdef __ANDROID__
@@ -329,8 +330,8 @@ static void load(void) {
     snprintf(d->id, sizeof d->id, "%s", js_str(o, "id", ""));
     snprintf(d->vid, sizeof d->vid, "%s", js_str(o, "vid", ""));
     snprintf(d->type, sizeof d->type, "%s", js_str(o, "type", ""));
-    snprintf(d->title, sizeof d->title, "%s", js_str(o, "title", ""));
-    snprintf(d->label, sizeof d->label, "%s", js_str(o, "label", ""));
+    utf8_fit(d->title, sizeof d->title, js_str(o, "title", ""));
+    utf8_fit(d->label, sizeof d->label, js_str(o, "label", ""));
     snprintf(e->owner, sizeof e->owner, "%s", js_str(o, "owner", ""));
     const char *addon = js_str(o, "addon", NULL);
     e->exact = addon != NULL;
@@ -338,9 +339,11 @@ static void load(void) {
     snprintf(e->link, sizeof e->link, "%s", js_str(o, "link", ""));
     e->size = js_num(o, "size", 0);
     snprintf(e->hash, sizeof e->hash, "%s", js_str(o, "hash", ""));
-    snprintf(e->filename, sizeof e->filename, "%s", js_str(o, "filename", ""));
-    snprintf(e->name, sizeof e->name, "%s", js_str(o, "name", ""));
-    snprintf(e->description, sizeof e->description, "%s", js_str(o, "description", ""));
+    utf8_fit(e->filename, sizeof e->filename, js_str(o, "filename", ""));
+    utf8_fit(e->name, sizeof e->name, js_str(o, "name", ""));
+    utf8_fit(e->description, sizeof e->description, js_str(o, "description", ""));
+    utf8_end(e->name); /* (older versions saved half a character at the end) */
+    utf8_end(e->description);
     if (nextKey <= d->key)
       nextKey = d->key + 1;
     if (d->state == DL_REMOVING) {
@@ -392,10 +395,10 @@ static int select_source(Entry *e, const Stream *s) {
   e->addon = s->addonKey;
   link_digest(s, e->link);
   e->size = s->size > 0 ? s->size : 0;
-  snprintf(e->name, sizeof e->name, "%s", s->name);
-  snprintf(e->filename, sizeof e->filename, "%s", s->filename);
+  utf8_fit(e->name, sizeof e->name, s->name);
+  utf8_fit(e->filename, sizeof e->filename, s->filename);
   snprintf(e->hash, sizeof e->hash, "%s", s->hash);
-  snprintf(e->description, sizeof e->description, "%s", s->title);
+  utf8_fit(e->description, sizeof e->description, s->title);
   return 1;
 }
 
