@@ -3,6 +3,7 @@
 #include "core/anime_map.h"
 #include "core/stremio.h"
 #include "core/streamid.h"
+#include "core/utf8fit.h"
 #include "core/bgtrailer.h"
 #include "core/audiolang.h"
 #include "core/app.h"
@@ -89,17 +90,7 @@ static double sane_size(double d) {
   return d > 0 && d < 1e14 ? d : 0;
 }
 static void copy_str(char *dst, size_t cap, const char *s) {
-  if (!cap)
-    return;
-  if (!s) {
-    dst[0] = 0;
-    return;
-  }
-  size_t n = strlen(s);
-  if (n >= cap)
-    n = cap - 1;
-  memmove(dst, s, n);
-  dst[n] = 0;
+  utf8_fit(dst, cap, s);
 }
 /* picture addresses are rewritten for every card in every frame: a plain search (the library's strstr prepares each
    needle first, and printf copies), both measured on the TV's drawing thread */
@@ -302,7 +293,7 @@ static void on_addons(int st, const unsigned char *b, size_t n, void *ud) {
   }
   cJSON *j = st == 200 ? net_json(b) : NULL;
   const cJSON *got = js_arr(js_obj(j, "result"), "addons");
-  int changed = 0;
+  int changed = got ? 0 : -1;
   if (got && cJSON_GetArraySize(got)) {
     char *next = cJSON_PrintUnformatted(got);
     cJSON *cur = sb_addons_account();
@@ -1548,9 +1539,11 @@ static void on_catalog(int st, const unsigned char *b, size_t len, void *ud) {
     Uint32 tq1 = SDL_GetTicks();
     /* the slim list is what is cached; a copy under 12 h old stays on screen (catalog_url asks for none then) */
     cJSON *slim = cJSON_CreateArray();
+    int lost = 0; /* an id pushed out by the ones after it: the list is shown, not kept */
     for (int i = 0; i < l->n; i++) {
       Item *it = &l->items[i];
       cJSON *o = cJSON_CreateObject();
+      lost |= addon_id_lost(it->id);
       char *longId = addon_id_full(it->id);
       cJSON_AddStringToObject(o, "id", longId ? longId : it->id);
       free(longId);
@@ -1572,7 +1565,7 @@ static void on_catalog(int st, const unsigned char *b, size_t len, void *ud) {
     int same = r->cachedJson && !strcmp(r->cachedJson, txt);
     char cp[1200];
     int fresh = r->cachedJson && cache_file(r->key, 43200, cp, sizeof cp);
-    if (!fresh)
+    if (!fresh && !lost)
       cache_write(r->key, (unsigned char *)txt, strlen(txt));
     {
       AddonCache h;
@@ -2622,6 +2615,8 @@ static const char *lib_shape(const Item *it) {
   return video_shape(kind);
 }
 cJSON *lib_new_item(const Item *it) {
+  if (addon_id_lost(it->id))
+    return NULL;
   char iso[40];
   now_iso(iso, sizeof iso);
   cJSON *o = cJSON_CreateObject();
@@ -2656,16 +2651,18 @@ cJSON *lib_new_item(const Item *it) {
   libIxGen++;
   return o;
 }
-void lib_toggle(const Item *it) {
+int lib_toggle(const Item *it) {
+  if (addon_id_lost(it->id))
+    return 0;
   cJSON *l = lib_get(it->id);
   const cJSON *rm = cJSON_GetObjectItemCaseSensitive(l, "removed");
   if (l && cJSON_IsFalse(rm)) {
     set_bool(l, "removed", 1);
     lib_save(l);
-    return;
+    return 1;
   } /* removing leaves temp as it was */
-  if (!l)
-    l = lib_new_item(it);
+  if (!l && !(l = lib_new_item(it)))
+    return 0;
   char added[40]; /* played before it was saved: added now, not when it was first played ("Recently added") */
   now_iso(added, sizeof added);
   set_str(l, "_ctime", added);
@@ -2682,6 +2679,11 @@ void lib_toggle(const Item *it) {
   set_str(l, "logo", it->logo[0] ? it->logo : js_str(l, "logo", ""));
   set_str(l, "year", yr[0] ? yr : js_str(l, "year", ""));
   lib_save(l);
+  return 1;
+}
+const char *lib_vid(const cJSON *l) {
+  const char *vid = js_str(js_obj(l, "state"), "video_id", "");
+  return !strcmp(js_str(l, "type", ""), "tv") && !strcmp(vid, js_str(l, "_id", "")) ? "" : vid;
 }
 static void item_from_lib(Item *out, const cJSON *l) {
   memset(out, 0, sizeof *out);
@@ -2693,7 +2695,7 @@ static void item_from_lib(Item *out, const cJSON *l) {
   copy_str(out->background, sizeof out->background, js_str(l, "background", ""));
   copy_str(out->logo, sizeof out->logo, js_str(l, "logo", ""));
   out->video = vid_kind(out->type, out->id, js_str(l, "posterShape", NULL));
-  const char *vid = js_str(s, "video_id", "");
+  const char *vid = lib_vid(l);
   copy_str(out->videoId, sizeof out->videoId, *vid ? vid : out->id);
   double d = js_num(s, "duration", 0), t = js_num(s, "timeOffset", 0);
   out->progress = d > 0 ? (float)(t / d) : 0;
@@ -2976,7 +2978,8 @@ int lib_cw_items_k(ItemList *out, int kind) {
     const char *ty = js_str(it, "type", "");
     if (!strcmp(ty, "other") || (js_bool(it, "removed", 0) && !js_bool(it, "temp", 0)))
       continue;
-    if (!lib_fits(it) || !sb_vid_fits(js_str(s, "video_id", "")))
+    /* (one that is its own video is asked for by the video's id, which has more room) */
+    if (!sb_vid_fits(lib_vid(it)) || (strcmp(js_str(it, "_id", ""), js_str(s, "video_id", "")) && !lib_fits(it)))
       continue; /* (an episode of it that cannot be asked for) */
     double to = js_num(s, "timeOffset", 0), d = js_num(s, "duration", 0);
     int up = to <= 0 || (d > 0 && to > d * 0.96); /* finished: a series may still have its next episode to show */
@@ -3071,9 +3074,10 @@ int lib_cw_items(ItemList *out) {
 }
 /* Dismissal stays with the profile on this device. Account sync can update the resume position independently. */
 int lib_cw_remove(const char *id) {
-  const cJSON *state = js_obj(lib_get(id), "state");
+  const cJSON *l = lib_get(id), *state = js_obj(l, "state");
   if (!state)
     return 0;
+  id = js_str(l, "_id", id); /* (the row looks it up under the real one) */
   cJSON *dismissed = store_branch("cwDismissed", 0);
   if (!dismissed)
     return 0;
@@ -3150,9 +3154,10 @@ int lib_cw_info_node(const cJSON *l, const Item *it, CwInfo *out) {
   if (!(to > 0) || !(d > 0) || to > d * 0.96)
     return 0;
   const char *vid = js_str(s, "video_id", "");
-  if (!sb_vid_fits(vid))
-    return 0;
   if (!strcmp(it->type, "series") && !*vid)
+    return 0;
+  vid = lib_vid(l); /* (a channel's is its own long id: the stand-in then) */
+  if (!sb_vid_fits(vid))
     return 0;
   copy_str(out->vid, sizeof out->vid, *vid ? vid : it->id);
   out->pct = (float)(to / d);
@@ -3166,9 +3171,11 @@ static double whole_ms(double ms) {
 static char progId[64];
 static Uint32 progPushT;
 void lib_set_progress(const char *id, const Item *it, const char *vid, double to, double dur, int force) {
+  if (addon_id_lost(id) || (vid && addon_id_lost(vid)))
+    return;
   cJSON *l = lib_get(id);
-  if (!l)
-    l = lib_new_item(it);
+  if (!l && !(l = lib_new_item(it)))
+    return;
   if (to > 0 && js_bool(l, "removed", 0) && !js_bool(l, "temp", 0)) {
     cJSON_DeleteItemFromObjectCaseSensitive(l, "temp");
     cJSON_AddBoolToObject(l, "temp", 1);
@@ -3195,12 +3202,15 @@ void lib_set_progress(const char *id, const Item *it, const char *vid, double to
   cJSON_DeleteItemFromObjectCaseSensitive(s, "duration");
   cJSON_AddNumberToObject(s, "duration", whole_ms(dur));
   cJSON_DeleteItemFromObjectCaseSensitive(s, "video_id");
-  cJSON_AddStringToObject(s, "video_id", vid ? vid : "");
+  char *longVid = vid ? addon_id_full(vid) : NULL;
+  cJSON_AddStringToObject(s, "video_id", longVid ? longVid : vid ? vid : "");
+  free(longVid);
   cJSON_DeleteItemFromObjectCaseSensitive(s, "lastWatched");
   cJSON_AddStringToObject(s, "lastWatched", iso);
   cJSON *dismissed = store_node("cwDismissed");
-  if (to > 0 && cJSON_GetObjectItemCaseSensitive(dismissed, id)) {
-    cJSON_DeleteItemFromObjectCaseSensitive(dismissed, id);
+  const char *key = js_str(l, "_id", id);
+  if (to > 0 && cJSON_GetObjectItemCaseSensitive(dismissed, key)) {
+    cJSON_DeleteItemFromObjectCaseSensitive(dismissed, key);
     store_set_node("cwDismissed", dismissed);
   }
   /* kept here every time; sent to the account at most once a minute, and at a pause, the close and the end
@@ -3656,9 +3666,11 @@ int lib_is_marked_watched(const Item *it) {
   return lib_movie_watched(l);
 }
 void lib_toggle_watched(const Item *it, const cJSON *videos) {
+  if (addon_id_lost(it->id))
+    return;
   cJSON *l = lib_get(it->id);
-  if (!l)
-    l = lib_new_item(it);
+  if (!l && !(l = lib_new_item(it)))
+    return;
   int on = !lib_is_marked_watched(it);
   if (!strcmp(it->type, "series") && strchr(it->videoId, ':')) {
     const char *ids[1] = { it->videoId };

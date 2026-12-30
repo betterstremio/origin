@@ -51,6 +51,8 @@ int saved_collection_items(const cJSON *collection, ItemList *out) {
 }
 
 static int add_item(cJSON *items, const Item *item) {
+  if (addon_id_lost(item->id))
+    return 0;
   cJSON *entry = cJSON_CreateObject();
   if (!entry)
     return 0;

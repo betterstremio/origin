@@ -194,6 +194,12 @@ int main(void) {
   assert(saved_collection_toggle("Mine", &ch) == 0 && !saved_collection_has(cJSON_GetArrayItem(mine, 0), &ch));
   cJSON_Delete(mine);
   mine = NULL;
+  /* a card whose id was pushed out by many others: a stand-in nobody knows any more is kept nowhere */
+  Item lost = { .id = "cnc:VGFtaWxVbHRyYVByb3ZpZGVyOjpodHRwczovL3R2~~0123456789abcdef", .type = "tv", .name = "Lost" };
+  int before = cJSON_GetArraySize(lib);
+  lib_toggle(&lost);
+  assert(cJSON_GetArraySize(lib) == before && !lib_has(lost.id));
+  assert(saved_collection_toggle("Mine", &lost) == -1 && !mine);
   /* no library at all */
   cJSON *keep = lib;
   lib = NULL;
