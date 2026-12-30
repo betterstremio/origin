@@ -3,6 +3,7 @@
 #include "core/anime_map.h"
 #include "core/stremio.h"
 #include "core/streamid.h"
+#include "core/utf8fit.h"
 #include "core/bgtrailer.h"
 #include "core/audiolang.h"
 #include "core/app.h"
@@ -89,17 +90,7 @@ static double sane_size(double d) {
   return d > 0 && d < 1e14 ? d : 0;
 }
 static void copy_str(char *dst, size_t cap, const char *s) {
-  if (!cap)
-    return;
-  if (!s) {
-    dst[0] = 0;
-    return;
-  }
-  size_t n = strlen(s);
-  if (n >= cap)
-    n = cap - 1;
-  memmove(dst, s, n);
-  dst[n] = 0;
+  utf8_fit(dst, cap, s);
 }
 /* picture addresses are rewritten for every card in every frame: a plain search (the library's strstr prepares each
    needle first, and printf copies), both measured on the TV's drawing thread */
@@ -302,7 +293,7 @@ static void on_addons(int st, const unsigned char *b, size_t n, void *ud) {
   }
   cJSON *j = st == 200 ? net_json(b) : NULL;
   const cJSON *got = js_arr(js_obj(j, "result"), "addons");
-  int changed = 0;
+  int changed = got ? 0 : -1;
   if (got && cJSON_GetArraySize(got)) {
     char *next = cJSON_PrintUnformatted(got);
     cJSON *cur = sb_addons_account();
@@ -1461,10 +1452,19 @@ static int meta_is_anime(const cJSON *m) {
 static const char *video_shape(int kind) {
   return kind == VID_VIDEO ? "landscape" : kind == VID_CHANNEL ? "square" : "poster";
 }
+/* a channel's id can be a whole address (the bridges to other apps' plugins): it gets a stand-in, as a "tv" item is
+   asked for by its own id alone. Those of other types are cut as before: their episodes and their places in the library
+   have ids too */
+void sb_item_id(Item *it, const char *type, const char *id) {
+  if (type && !strcmp(type, "tv"))
+    addon_id_short(id, it->id, sizeof it->id);
+  else
+    copy_str(it->id, sizeof it->id, id);
+}
 void sb_fill_item(Item *it, const cJSON *m, const char *type) {
   memset(it, 0, sizeof *it);
-  copy_str(it->id, sizeof it->id, js_str(m, "id", js_str(m, "_id", "")));
   copy_str(it->type, sizeof it->type, js_str(m, "type", type ? type : ""));
+  sb_item_id(it, it->type, js_str(m, "id", js_str(m, "_id", "")));
   it->anime = lib_id_is_anime(it->type, it->id) || meta_is_anime(m);
   copy_str(it->name, sizeof it->name, js_str(m, "name", ""));
   copy_str(it->poster, sizeof it->poster, js_str(m, "poster", ""));
@@ -1562,10 +1562,14 @@ static void on_catalog(int st, const unsigned char *b, size_t len, void *ud) {
     Uint32 tq1 = SDL_GetTicks();
     /* the slim list is what is cached; a copy under 12 h old stays on screen (catalog_url asks for none then) */
     cJSON *slim = cJSON_CreateArray();
+    int lost = 0; /* an id pushed out by the ones after it: the list is shown, not kept */
     for (int i = 0; i < l->n; i++) {
       Item *it = &l->items[i];
       cJSON *o = cJSON_CreateObject();
-      cJSON_AddStringToObject(o, "id", it->id);
+      lost |= addon_id_lost(it->id);
+      char *longId = addon_id_full(it->id);
+      cJSON_AddStringToObject(o, "id", longId ? longId : it->id);
+      free(longId);
       cJSON_AddStringToObject(o, "type", it->type);
       cJSON_AddStringToObject(o, "name", it->name);
       cJSON_AddStringToObject(o, "poster", it->poster);
@@ -1584,7 +1588,7 @@ static void on_catalog(int st, const unsigned char *b, size_t len, void *ud) {
     int same = r->cachedJson && !strcmp(r->cachedJson, txt);
     char cp[1200];
     int fresh = r->cachedJson && cache_file(r->key, 43200, cp, sizeof cp);
-    if (!fresh)
+    if (!fresh && !lost)
       cache_write(r->key, (unsigned char *)txt, strlen(txt));
     {
       AddonCache h;
@@ -1637,7 +1641,8 @@ static void catalog_url(const char *url, const char *type, int n, int noAnime, v
   copy_str(r->url, sizeof r->url, url);
   copy_str(r->type, sizeof r->type, type);
   /* Older slim lists lack anime metadata. Keep Home's cache and build a separate typed copy as needed. */
-  snprintf(r->key, sizeof r->key, "%s:%s", noAnime ? "cat2" : "cat", url);
+  /* ("catv": channels, whose long ids older copies have cut) */
+  snprintf(r->key, sizeof r->key, "%s:%s", noAnime ? "cat2" : !strcmp(r->type, "tv") ? "catv" : "cat", url);
   r->n = n;
   r->noAnime = noAnime;
   r->cb = cb;
@@ -2506,7 +2511,7 @@ static int lib_ix_build(const cJSON *lib) {
   LIx.lib = lib;
   return 1;
 }
-cJSON *lib_get(const char *id) {
+static cJSON *lib_find(const char *id) {
   cJSON *lib = lib_arr();
   if (!lib || !id)
     return cJSON_GetObjectItemCaseSensitive(lib, id);
@@ -2517,6 +2522,12 @@ cJSON *lib_get(const char *id) {
     if (!strcmp(LIx.at[i]->string, id))
       return (cJSON *)LIx.at[i];
   return NULL;
+}
+cJSON *lib_get(const char *id) {
+  char *longId = addon_id_full(id); /* (the library has a channel under its real id) */
+  cJSON *l = lib_find(longId ? longId : id);
+  free(longId);
+  return l;
 }
 int lib_has(const char *id) {
   cJSON *it = lib_get(id);
@@ -2608,10 +2619,14 @@ static const char *lib_shape(const Item *it) {
   return video_shape(kind);
 }
 cJSON *lib_new_item(const Item *it) {
+  if (addon_id_lost(it->id))
+    return NULL;
   char iso[40];
   now_iso(iso, sizeof iso);
   cJSON *o = cJSON_CreateObject();
-  cJSON_AddStringToObject(o, "_id", it->id);
+  char *longId = addon_id_full(it->id);
+  const char *id = longId ? longId : it->id;
+  cJSON_AddStringToObject(o, "_id", id);
   cJSON_AddStringToObject(o, "name", it->name);
   cJSON_AddStringToObject(o, "type", it->type);
   cJSON_AddStringToObject(o, "poster", it->poster);
@@ -2635,20 +2650,23 @@ cJSON *lib_new_item(const Item *it) {
   cJSON_AddStringToObject(s, "watched", "");
   cJSON_AddBoolToObject(s, "noNotif", 0);
   cJSON_AddItemToObject(o, "state", s);
-  cJSON_AddItemToObject(lib_arr(), it->id, o);
+  cJSON_AddItemToObject(lib_arr(), id, o);
+  free(longId);
   libIxGen++;
   return o;
 }
-void lib_toggle(const Item *it) {
+int lib_toggle(const Item *it) {
+  if (addon_id_lost(it->id))
+    return 0;
   cJSON *l = lib_get(it->id);
   const cJSON *rm = cJSON_GetObjectItemCaseSensitive(l, "removed");
   if (l && cJSON_IsFalse(rm)) {
     set_bool(l, "removed", 1);
     lib_save(l);
-    return;
+    return 1;
   } /* removing leaves temp as it was */
-  if (!l)
-    l = lib_new_item(it);
+  if (!l && !(l = lib_new_item(it)))
+    return 0;
   char added[40]; /* played before it was saved: added now, not when it was first played ("Recently added") */
   now_iso(added, sizeof added);
   set_str(l, "_ctime", added);
@@ -2665,18 +2683,23 @@ void lib_toggle(const Item *it) {
   set_str(l, "logo", it->logo[0] ? it->logo : js_str(l, "logo", ""));
   set_str(l, "year", yr[0] ? yr : js_str(l, "year", ""));
   lib_save(l);
+  return 1;
+}
+const char *lib_vid(const cJSON *l) {
+  const char *vid = js_str(js_obj(l, "state"), "video_id", "");
+  return !strcmp(js_str(l, "type", ""), "tv") && !strcmp(vid, js_str(l, "_id", "")) ? "" : vid;
 }
 static void item_from_lib(Item *out, const cJSON *l) {
   memset(out, 0, sizeof *out);
   const cJSON *s = js_obj(l, "state");
-  copy_str(out->id, sizeof out->id, js_str(l, "_id", ""));
   copy_str(out->type, sizeof out->type, js_str(l, "type", "movie"));
+  sb_item_id(out, out->type, js_str(l, "_id", ""));
   copy_str(out->name, sizeof out->name, js_str(l, "name", ""));
   copy_str(out->poster, sizeof out->poster, js_str(l, "poster", ""));
   copy_str(out->background, sizeof out->background, js_str(l, "background", ""));
   copy_str(out->logo, sizeof out->logo, js_str(l, "logo", ""));
   out->video = vid_kind(out->type, out->id, js_str(l, "posterShape", NULL));
-  const char *vid = js_str(s, "video_id", "");
+  const char *vid = lib_vid(l);
   copy_str(out->videoId, sizeof out->videoId, *vid ? vid : out->id);
   double d = js_num(s, "duration", 0), t = js_num(s, "timeOffset", 0);
   out->progress = d > 0 ? (float)(t / d) : 0;
@@ -3052,9 +3075,10 @@ int lib_cw_items(ItemList *out) {
 }
 /* Dismissal stays with the profile on this device. Account sync can update the resume position independently. */
 int lib_cw_remove(const char *id) {
-  const cJSON *state = js_obj(lib_get(id), "state");
+  const cJSON *l = lib_get(id), *state = js_obj(l, "state");
   if (!state)
     return 0;
+  id = js_str(l, "_id", id); /* (the row looks it up under the real one) */
   cJSON *dismissed = store_branch("cwDismissed", 0);
   if (!dismissed)
     return 0;
@@ -3133,6 +3157,7 @@ int lib_cw_info_node(const cJSON *l, const Item *it, CwInfo *out) {
   const char *vid = js_str(s, "video_id", "");
   if (!strcmp(it->type, "series") && !*vid)
     return 0;
+  vid = lib_vid(l);
   copy_str(out->vid, sizeof out->vid, *vid ? vid : it->id);
   out->pct = (float)(to / d);
   out->leftMin = (float)((d - to) / 60000.0);
@@ -3145,9 +3170,11 @@ static double whole_ms(double ms) {
 static char progId[64];
 static Uint32 progPushT;
 void lib_set_progress(const char *id, const Item *it, const char *vid, double to, double dur, int force) {
+  if (addon_id_lost(id) || (vid && addon_id_lost(vid)))
+    return;
   cJSON *l = lib_get(id);
-  if (!l)
-    l = lib_new_item(it);
+  if (!l && !(l = lib_new_item(it)))
+    return;
   if (to > 0 && js_bool(l, "removed", 0) && !js_bool(l, "temp", 0)) {
     cJSON_DeleteItemFromObjectCaseSensitive(l, "temp");
     cJSON_AddBoolToObject(l, "temp", 1);
@@ -3174,12 +3201,15 @@ void lib_set_progress(const char *id, const Item *it, const char *vid, double to
   cJSON_DeleteItemFromObjectCaseSensitive(s, "duration");
   cJSON_AddNumberToObject(s, "duration", whole_ms(dur));
   cJSON_DeleteItemFromObjectCaseSensitive(s, "video_id");
-  cJSON_AddStringToObject(s, "video_id", vid ? vid : "");
+  char *longVid = vid ? addon_id_full(vid) : NULL;
+  cJSON_AddStringToObject(s, "video_id", longVid ? longVid : vid ? vid : "");
+  free(longVid);
   cJSON_DeleteItemFromObjectCaseSensitive(s, "lastWatched");
   cJSON_AddStringToObject(s, "lastWatched", iso);
   cJSON *dismissed = store_node("cwDismissed");
-  if (to > 0 && cJSON_GetObjectItemCaseSensitive(dismissed, id)) {
-    cJSON_DeleteItemFromObjectCaseSensitive(dismissed, id);
+  const char *key = js_str(l, "_id", id);
+  if (to > 0 && cJSON_GetObjectItemCaseSensitive(dismissed, key)) {
+    cJSON_DeleteItemFromObjectCaseSensitive(dismissed, key);
     store_set_node("cwDismissed", dismissed);
   }
   /* kept here every time; sent to the account at most once a minute, and at a pause, the close and the end
@@ -3635,9 +3665,11 @@ int lib_is_marked_watched(const Item *it) {
   return lib_movie_watched(l);
 }
 void lib_toggle_watched(const Item *it, const cJSON *videos) {
+  if (addon_id_lost(it->id))
+    return;
   cJSON *l = lib_get(it->id);
-  if (!l)
-    l = lib_new_item(it);
+  if (!l && !(l = lib_new_item(it)))
+    return;
   int on = !lib_is_marked_watched(it);
   if (!strcmp(it->type, "series") && strchr(it->videoId, ':')) {
     const char *ids[1] = { it->videoId };
@@ -3780,12 +3812,17 @@ static int pull_stale(PullReq *r) {
   pull_free(r);
   return 1;
 }
-static void pull_commit(PullReq *r) {
+/* What came is the account's and asked for again when it is lost, so it is not written here: the whole state is printed
+   and synced to the disk by a write, too long for the drawing thread. The end of a sync is saved a moment later as any
+   change is (off this thread, store_pump); the parts before it wait for that one */
+static void pull_commit(PullReq *r, int end) {
   if (!r->changed)
     return;
   libVer++;
-  store_set_node("lib", store_node("lib"));
-  store_flush();
+  if (end)
+    store_set_node("lib", store_node("lib"));
+  else
+    store_touch_lazy();
 }
 /* tells the caller, once; whether this sync is still the one to go on with */
 static int pull_tell(PullReq *r) {
@@ -3829,14 +3866,14 @@ static void pull_next(PullReq *r) {
   if (r->at >= r->nwant || r->failed > 1) { /* (two answers missing in a row: the next sync asks for the rest) */
     if (lib_migrate_legacy())
       r->changed = 1;
-    pull_commit(r);
+    pull_commit(r, 1);
     libSyncing = 0;
     pull_tell(r);
     pull_free(r);
     return;
   }
   if (r->at && r->at % PULL_SHOW == 0) {
-    pull_commit(r);
+    pull_commit(r, 0);
     if (!pull_tell(r)) {
       pull_free(r);
       return;
@@ -4081,6 +4118,28 @@ static int channel_link(const char *u, char *out, size_t cap) {
   snprintf(out, cap, "stremio:///detail/%s/%s", t, v);
   return 1;
 }
+/* a stream's address with its blanks as %20 ("http://nas/My film (2020).mkv"). The players write it so themselves;
+   libcurl, which reads the file's subtitles, its preview pictures and a download, takes no address with a blank. Those
+   before and after it are not part of it */
+static void stream_url(char *o, size_t cap, const char *u) {
+  u += strspn(u, " \t\r\n");
+  size_t n = 0, len = strlen(u);
+  while (len && strchr(" \t\r\n", u[len - 1]))
+    len--;
+  for (const char *p = u; p < u + len; p++) {
+    int blank = *p == ' ';
+    if (n + (blank ? 3 : 1) >= cap) {
+      copy_str(o, cap, u); /* (no room: as it came) */
+      return;
+    }
+    if (blank) {
+      memcpy(o + n, "%20", 3);
+      n += 3;
+    } else
+      o[n++] = *p;
+  }
+  o[n] = 0;
+}
 /* one stream object as the app keeps it; 0 when it has nothing to play or open */
 static int stream_parse(Stream *o, const cJSON *s, const char *addon) {
   memset(o, 0, sizeof *o);
@@ -4097,7 +4156,7 @@ static int stream_parse(Stream *o, const cJSON *s, const char *addon) {
       fprintf(stderr, "[streams] %s: a %u-byte address is too long to keep, left out\n", addon, (unsigned)strlen(url));
       return 0;
     }
-    copy_str(o->url, sizeof o->url, url);
+    stream_url(o->url, sizeof o->url, url);
   } /* cut short it would only ever 404 */
   else if (yt && *yt)
     snprintf(o->url, sizeof o->url, "ytid:%s", yt); /* played through the trailers' YouTube path */
@@ -4263,6 +4322,7 @@ static void stream_from_saved(Stream *out, const cJSON *s) {
   copy_str(out->hash, sizeof out->hash, js_str(s, "hash", ""));
   out->size = sane_size(js_num(s, "size", 0));
   copy_str(out->usenet, sizeof out->usenet, js_str(s, "usenet", ""));
+  out->picked = js_bool(s, "picked", 0);
 }
 static void stream_to_saved(const Stream *s, cJSON *o) {
   cJSON_AddStringToObject(o, "url", s->url);
@@ -4293,6 +4353,8 @@ static void stream_to_saved(const Stream *s, cJSON *o) {
     cJSON_AddNumberToObject(o, "size", s->size);
   if (s->usenet[0])
     cJSON_AddStringToObject(o, "usenet", s->usenet);
+  if (s->picked)
+    cJSON_AddBoolToObject(o, "picked", 1);
 }
 static unsigned resumeVer;
 unsigned sb_resume_version(void) {

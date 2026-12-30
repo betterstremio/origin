@@ -54,6 +54,7 @@ void sb_login(const char *email, const char *password, SbCb cb, void *ud);
 void sb_finish_login(const char *authKey, SbCb cb, void *ud); /* QR sign-in: fetches the user */
 int sb_logout(void);
 int sb_forget_local(void); /* this TV signs out (its kept account, addons, library), the session itself left alone */
+/* changed: 1 the list is another one now, 0 it is as it was, -1 the account could not be asked */
 void sb_sync_addons(void (*cb)(int changed, void *ud), void *ud);
 void sb_pull_library(void (*cb)(int changed, void *ud), void *ud);
 void sb_sync_soon(int force); /* pull if the last one was a while ago (core/sync.c: boards rebuild when it changed) */
@@ -179,6 +180,8 @@ int sb_meta_choice(void); /* Cinemeta is among them and so is another: which goe
 int sb_video_special(const cJSON *video); /* an explicit season 0 (a missing season is NOT a special) */
 int sb_video_unreleased(const cJSON *video); /* not aired yet by the title page's rules (a future date, or TBA) */
 void sb_fill_item(Item *it, const cJSON *m, const char *type);
+void sb_item_id(Item *it, const char *type,
+                const char *id); /* its id alone (a channel's may be a stand-in: addons.h) */
 int sb_img_hiq(void); /* the big picture sizes are asked for (a desktop, or a webOS TV with the memory for them) */
 const char *sb_poster_of(const Item *it, char *buf, size_t cap);
 /* Channels come in two types: Live TV's "tv", and Stremio's "channel", which is a live one too when its details list no
@@ -203,7 +206,7 @@ void sb_fmt_runtime(int mn, char *out, size_t cap);
 cJSON *lib_all(void); /* the whole library (an object keyed by id; belongs to the store) */
 cJSON *lib_get(const char *id); /* the account's item or NULL (belongs to the store) */
 int lib_has(const char *id); /* in the Library (not removed) */
-void lib_toggle(const Item *it);
+int lib_toggle(const Item *it); /* 0: left as it was (the card of a channel whose id is no longer known: addons.h) */
 /* Continue Watching kinds; LIB_CW_NO_ANIME (or-ed with SERIES, MOVIES or ALL) leaves anime out. LIB_CW_UPCOMING adds,
    after everything that can be played, the series whose next episode airs within two weeks (Settings > Appearance >
    Upcoming episodes): for a list drawn with card_ep_tag only */
@@ -250,7 +253,8 @@ int lib_series_watched(const cJSON *lit, const cJSON *videos); /* every aired ep
 void lib_set_eps_watched(cJSON *lit, const cJSON *videos, const char **epIds, int n, int on);
 void lib_set_movie_watched(cJSON *lit, int on);
 void lib_ep_watched_map(const cJSON *lit, const cJSON *videos, int *outFlags); /* flags[i] per videos[i] */
-cJSON *lib_new_item(const Item *it);
+cJSON *lib_new_item(const Item *it); /* NULL: a channel whose id is no longer known (addons.h) */
+const char *lib_vid(const cJSON *l); /* the video last played of a library entry; "": none, or a channel itself */
 void lib_save(cJSON *lit); /* mtime, store, push */
 /* force = push to the account now (pause, close, end); otherwise at most once a minute */
 void lib_set_progress(const char *id, const Item *it, const char *vid, double timeOffsetMs, double durationMs,
@@ -276,6 +280,7 @@ typedef struct {
   unsigned long long addonKey;
   StreamCache cache;
   int debridVerified; /* the addon said so itself (behaviorHints.cached), not a label's guess */
+  int picked; /* the viewer chose it from a list of sources; an app's own choice never sets it */
   char usenet[512]; /* an NZB source ("nzb:<address>"): the addon's servers and file rule (core/usenet.h) */
 } Stream;
 typedef struct {
