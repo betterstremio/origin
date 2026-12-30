@@ -4900,6 +4900,9 @@ static char closeVid[80];
 static void play_stream(const Stream *s, const char *vid, double startAt);
 static void prepare(const char *vid, double startAt, int keepSubs);
 static int ph_rate_sync(void);
+static float ph_ctl_h(void);
+static float tray_sub_b(void);
+static float prompt_top(void);
 /* this stream again from its link, at a place */
 static void play_again(double at) {
   Stream again = P.st;
@@ -5082,7 +5085,7 @@ static struct {
   Mo swA;
   int swDir, swPend;
   Mo colBX, colBA;
-  int colBSeen;
+  int colBSeen, colBR; /* (and the row of columns it is in) */
   int quiet;
   unsigned colSig[4], rowSig;
   Mo colA[4], rowA;
@@ -5261,9 +5264,34 @@ static void swatch_draw(int which, int v, float cx, float cy, float r) {
   swatch_one(which, v, cx, cy, r * (.84f + .16f * k), k < 1 ? fminf(1, k * 1.6f) : 1);
   gfx_ring(cx - r, cy - r, 2 * r, 2 * r, r, 1.5f, WHITE_A(64)); /* its edge, so black shows on the dark tray */
 }
-#define SRC_W 1000.0f /* the tray */
+/* a phone's trays: the film's canvas is as wide on a small phone, or on one held upright, as on a large one lying down,
+   so their words came out 5 to 8 dp high there. Below this size (a unit of a tray in dp: 24 units are 13 dp) they are
+   drawn larger than the canvas, as far as the screen has room */
+#define TRAY_DP 0.54f
+static float tdp(void);
+static float tray_want(void) {
+  float z = form_touch() ? TRAY_DP * tdp() : 1;
+  return z < 1.1f ? 1 : z;
+}
+/* the room a tray has on a phone, clear of the edges and the cutouts: x, y, w, h */
+static void tray_room(float *x, float *y, float *w, float *h) {
+  float st, sb, sl, sr, m = 12 * tdp();
+  form_safe(&st, &sb, &sl, &sr);
+  *x = fmaxf(sl, m);
+  *y = fmaxf(st, m);
+  *w = SB_W - *x - fmaxf(sr, m);
+  *h = SB_H - *y - fmaxf(sb, m);
+}
+static float src_room(int down) { /* the list of sources: its tray's width, or its window's height at most */
+  float z = tray_want(), x, y, w, h, most = down ? 600 : 1000;
+  if (z <= 1)
+    return most;
+  tray_room(&x, &y, &w, &h);
+  return fminf(most, down ? h / z - 200 : w / z); /* (200: the tray's own edges, name and tabs) */
+}
+#define SRC_W src_room(0) /* the tray */
 #define SRC_RW (SRC_W - 62) /* a row */
-#define SRC_LH 600.0f /* the list's window at most */
+#define SRC_LH src_room(1) /* the list's window at most */
 #define SRC_VH      \
   (fminf(           \
       SRC_LH,       \
@@ -5518,6 +5546,13 @@ static void src_rows(void) {
   }
   if (!P.srcs.ng)
     sr_add(0, -1, 0);
+  static float rowW;
+  if (rowW != SRC_RW) { /* (a phone turned: the words wrap elsewhere) */
+    rowW = SRC_RW;
+    for (int g = 0; g < P.srcs.ng; g++)
+      for (int i = 0; i < P.srcs.g[g].n; i++)
+        P.srcs.g[g].h[i] = 0;
+  }
   /* where each row ends up; a folding list's rows stay under their header (they take no room) */
   float y = 0, body = 0;
   int bg = -1;
@@ -9231,12 +9266,13 @@ static void css(void) {
 
   mo_to(&P.prA, P.prompt.k ? 1 : 0, .3f, C_EASE, 0);
   mo_to(&P.prY, P.prompt.k ? 0 : 20, .3f, C_OUT, 0);
-  mo_to(&P.prB, P.osd ? (form_touch() ? 200 : 440) : 104, .3f, C_EASE, 0);
+  float ctl = P.osd && form_touch() ? ph_ctl_h() : 0; /* (a phone upright, or a split window: they stand higher) */
+  mo_to(&P.prB, P.osd ? (form_touch() ? fmaxf(200, ctl) : 440) : 104, .3f, C_EASE, 0);
   mo_to(&P.subB,
-        tr      ? SB_H * 0.62f
-        : P.osd ? fmaxf(form_touch() ? 230 : 420, sub_rest())
+        tr      ? tray_sub_b()
+        : P.osd ? fmaxf(form_touch() ? fmaxf(fmaxf(230, ctl), prompt_top()) : 420, sub_rest())
         : P.skm ? fmaxf(200, sub_rest())
-                : sub_rest(),
+                : fmaxf(sub_rest(), prompt_top()),
         .3f, C_EASE, 0); /* (above the controls, never lower than where the viewer put them) */
   mo_to(&P.hvA, P.hvOn ? 1 : 0, .15f, C_EASE, 0);
   mo_to(&P.ccS, strcmp(P.curSub, "off") ? 0 : 1, .26f, C_OUT, 0);
@@ -9523,6 +9559,8 @@ void player_tick(float dt) {
       build_btns();
       if (form_touch())
         player_touch_cancel();
+      if (src_tray())
+        src_rows();
     }
   } /* the canvas or the Text size changed (a phone turning for the film): the buttons placed again */
   hand_tick(dt);
@@ -10025,14 +10063,28 @@ static struct {
   float tabX[MAXTABS], tabW[MAXTABS], tabY, tabH;
   int nrow;
   float rowX[MAXROW], rowW[MAXROW], rowY, rowH;
-  float colX[4], colW, colTop, colBot;
+  float colX[4], colW, colTop[4], colH;
   int nit[4];
   float itY[4][300], itH[4][300];
   int prompt, card, npr;
   float prX[2], prY[2], prW[2], prH[2];
   int src;
   float srcX, srcTop;
+  float z; /* the tray is drawn this much larger (tray_want): all of these are places on the screen */
 } PG;
+/* the subtitles while a tray is open: over it where a phone's larger one leaves room for them */
+static float tray_sub_b(void) {
+  float b = SB_H * 0.62f;
+  return PG.tray && PG.z > 1 && PG.y > 160 ? fmaxf(b, SB_H - PG.y + 12 * tdp()) : b;
+}
+/* the subtitles over Skip intro or the next episode's card, where a phone draws these larger: they would lie on the
+   lines. A card that leaves no room over it stays where the lines are, as on a TV */
+static float prompt_top(void) {
+  if (!P.prompt.k || !PG.prompt || (!PG.card && !PG.npr) || tray_want() <= 1)
+    return 0;
+  float b = SB_H - PG.prY[0] + 10 * tdp();
+  return b < SB_H - 90 * tdp() ? b : 0;
+}
 /* the paused vignette and the art's shade, baked once into small alpha pictures the GPU stretches, as the page draws
    them into tiny canvases: one quad each, no rings or bands */
 static GLuint vigTex, shTex;
@@ -10319,17 +10371,25 @@ typedef struct {
   unsigned ser;
   int px, weight;
   uint32_t col, ol;
-  float bo, op;
+  float bo, op, z;
   int edge; /* SUBEDGE_ flags: what is drawn around the letters */
 } SubStyle;
+/* a unit of the canvas is .36 dp on a phone of usual size lying down. Where it is less (held upright, a small phone, a
+   split window) the letters keep the size they have there: 14 dp at 100 %, not 7 */
+static float sub_zoom(void) {
+  float z = form_touch() ? 0.36f * tdp() : 1;
+  return z < 1.05f ? 1 : z;
+}
 static const SubStyle *sub_style(void) {
   static SubStyle st;
   float opacity = SUB_OPS[op_idx()] / 100.0f;
-  if (st.ser == store_serial() && st.ser && st.op == opacity)
+  float z = sub_zoom();
+  if (st.ser == store_serial() && st.ser && st.op == opacity && st.z == z)
     return &st;
+  st.z = z;
   st.ser = store_serial();
   st.weight = subfont_weight();
-  st.px = (int)(38 * SUB_SIZES[size_idx()] / 100.0f + 0.5f);
+  st.px = (int)(38 * z * SUB_SIZES[size_idx()] / 100.0f + 0.5f);
   st.col = hexcol(store_get("subsColor", "#ffffff"));
   st.ol = hexcol(store_get("subsOutlineColor", "#000000"));
   st.bo = subbg_alpha(bg_idx());
@@ -10348,7 +10408,8 @@ static int sub_layer_begin(const SubStyle *st, unsigned sig) {
       gfx_layer_free(&subLayer);
     return -2; /* drawn straight */
   }
-  sig = sub_mix(sub_mix(sig, st->ser), (unsigned)(P.subB.v * 4)); /* the style, and where the foot of the page is */
+  sig = sub_mix(sub_mix(sig, st->ser + (unsigned)st->px),
+                (unsigned)(P.subB.v * 4)); /* the style, and where the foot of the page is */
   int r = gfx_layer_begin(&subLayer, sig ? sig : 1);
   if (r < 0)
     gfx_opacity_push(st->op); /* (no offscreen drawing: a plain fade, the outline showing through the letters) */
@@ -10681,6 +10742,10 @@ static void mac_title(float a) {
     txt_sh(line3, x, y + 4, 20, 500, WHITE_A(160), 0, 900, ALIGN_LEFT, 128);
   gfx_opacity_pop();
 }
+static float pillsFoot;
+float player_pills_foot(void) {
+  return pillsFoot;
+}
 static void draw_osd(void) {
   {
     float t = (float)now_();
@@ -10744,6 +10809,7 @@ static void draw_osd(void) {
   /* top left, as the film starts, for 6 s (under the peers chip while the controls show it): one glass pill like the
      peers chip, the age in a small accent badge, then what for, each with three small dots for how much; the reasons
      come in one after the other */
+  pillsFoot = 0;
   if (P.pgA.v > 0.001f) {
     float x = (MAC_UI ? 48 : 72) + P.pgY.v, y = (MAC_UI ? MAC_TITLE_BOT : 52) + (46 + 14) * P.p2pA.v, h = 52,
           t = (float)(now_() - P.pg.at);
@@ -10768,6 +10834,14 @@ static void draw_osd(void) {
       w += nw[P.pg.g.cat[i]] + 9 + 2 * 10 + 7 + (i + 1 < P.pg.g.n ? 20 : 18);
     if (!P.pg.g.n)
       w = 9 + bw + 9; /* (the age alone) */
+    float z = tray_want();
+    if (z > 1) { /* a small or upright phone: as large as the trays' words, as far as there is room */
+      y += 60 * (z - 1) * P.p2pA.v;
+      z = fmaxf(1, fminf(z, (SB_W - 2 * x) / w));
+    }
+    pillsFoot = (y + h * z) * P.pgA.v;
+    gfx_scale_push(z, z, x, y);
+    text_detail(z);
     gfx_opacity_push(P.pgA.v);
     lglass_shell(x, y, w, h, h / 2, RGBA(10, 12, 22, 150), 1);
     float bx = x + 7, by = y + 7;
@@ -10790,6 +10864,8 @@ static void draw_osd(void) {
       rx += nw[c] + 9 + 2 * 10 + 7 + 20;
     }
     gfx_opacity_pop();
+    text_detail(1);
+    gfx_scale_pop();
   }
   /* top left, with the controls: a P2P stream's peers and speed */
   if (P.p2pA.v > 0.001f) {
@@ -10801,10 +10877,18 @@ static void draw_osd(void) {
       cx0 = 48;
       cy0 = MAC_TITLE_BOT;
     }
+    float z = tray_want();
+    if (z > 1)
+      z = fmaxf(1, fminf(z, (SB_W - 2 * cx0) / w));
+    pillsFoot = fmaxf(pillsFoot, (cy0 + 46 * z) * P.p2pA.v);
+    gfx_scale_push(z, z, cx0, cy0);
+    text_detail(z);
     lglass_shell(cx0, cy0, w, 46, 23, RGBA(10, 12, 22, 150), 1);
     gfx_circle(cx0 + 2 + 16 + 5, cy0 + 23, 5, RGB(0x4a, 0xde, 0x80));
     xline_draw(&stX[2], P.p2pLine, cx0 + 2 + 16 + 10 + 12, cy0 + (46 - text_line_height(24)) / 2, 24, WHITE_A(255), 0,
                ALIGN_LEFT);
+    text_detail(1);
+    gfx_scale_pop();
     gfx_opacity_pop();
   }
   /* top right: the clock, the pages' own (a new minute: only its changed digits crossfade), and when it ends */
@@ -11166,6 +11250,9 @@ static void draw_osd(void) {
     PG.prompt = a > 0.5f && P.prompt.k;
     PG.card = 0;
     PG.npr = 0;
+    /* on a small or upright phone they are as large as the trays' words, as far as there is room: they grow out of
+       their lower right corner */
+    float z = tray_want(), zx = W - rm, zy = H - pb, room = zx - 12 * tdp();
     if (pr->k == 3 && P.next.has) {
       float cw = 540, cx = W - rm - cw;
       float artH = 286, lh2 = text_line_height(21);
@@ -11173,6 +11260,10 @@ static void draw_osd(void) {
       float ovn = P.next.ov[0] ? tm_wrap(&ovW, P.next.ov, cw - 44, 2, 24, 400, 0) : 0;
       float ch = 16 + artH + 18 + lh2 + 6 + text_line_height(30) + (ovn ? 6 + ovn * 33 : 0) + 18 + 36 + 18;
       float cy = H - pb - ch;
+      if (z > 1)
+        z = fmaxf(1, fminf(z, fminf(room / cw, (zy - 12 * tdp()) / ch)));
+      gfx_scale_push(z, z, zx, zy);
+      text_detail(z);
       PG.card = 1;
       PG.prX[0] = cx;
       PG.prY[0] = cy;
@@ -11231,6 +11322,14 @@ static void draw_osd(void) {
     else {
       float x = W - rm;
       int focus = P.mode == 3 || (P.mode == 0 && !pr->big);
+      if (z > 1) {
+        float all = -16;
+        for (int i = 0; i < pr->nbtn; i++)
+          all += 16 + 66 + 42 + text_width(pr->b[i].lb, 26, 700, 0);
+        z = fmaxf(1, fminf(z, room / all));
+      }
+      gfx_scale_push(z, z, zx, zy);
+      text_detail(z);
       for (int i = pr->nbtn - 1; i >= 0; i--) {
         const char *ic = !strcmp(pr->b[i].id, "next") ? "p_next" : !strcmp(pr->b[i].id, "skip") ? "p_skip" : NULL;
         static TMemo prW[2];
@@ -11282,6 +11381,14 @@ static void draw_osd(void) {
                   0, ALIGN_LEFT);
         x -= 16;
       }
+    }
+    text_detail(1);
+    gfx_scale_pop();
+    for (int i = 0; z > 1 && i < (PG.card ? 1 : PG.npr); i++) { /* where they are on the screen, for the finger */
+      PG.prX[i] = zx + (PG.prX[i] - zx) * z;
+      PG.prY[i] = zy + (PG.prY[i] - zy) * z;
+      PG.prW[i] *= z;
+      PG.prH[i] *= z;
     }
     gfx_offset_pop();
     gfx_opacity_pop();
@@ -11613,6 +11720,32 @@ static float col_item_h(TItem *it) {
          : it->sub[0] ? 24 + text_line_height(24) + 2 + text_line_height(21)
                       : 30 + text_line_height(24);
 }
+/* where the tray's parts are, from the tray's own units to the screen's */
+static void pg_zoom(float z) {
+  PG.z = z;
+  if (z == 1)
+    return;
+  float *one[] = { &PG.x,    &PG.y,    &PG.w,    &PG.h,    &PG.tabY, &PG.tabH,
+                   &PG.rowY, &PG.rowH, &PG.colW, &PG.colH, &PG.srcX, &PG.srcTop };
+  for (size_t i = 0; i < sizeof one / sizeof *one; i++)
+    *one[i] *= z;
+  for (int i = 0; i < PG.ntab; i++) {
+    PG.tabX[i] *= z;
+    PG.tabW[i] *= z;
+  }
+  for (int i = 0; i < PG.nrow; i++) {
+    PG.rowX[i] *= z;
+    PG.rowW[i] *= z;
+  }
+  for (int c = 0; c < P.tray.ncols; c++) {
+    PG.colX[c] *= z;
+    PG.colTop[c] *= z;
+    for (int i = 0; i < PG.nit[c]; i++) {
+      PG.itY[c][i] *= z;
+      PG.itH[c][i] *= z;
+    }
+  }
+}
 static void draw_tray(void) {
   int ak = P.tray.kind < 0 ? -P.tray.kind : P.tray.kind;
   PG.tray = 0;
@@ -11653,11 +11786,26 @@ static void draw_tray(void) {
     }
   int srcs = ak == 2 || ak == 5;
   float colH = 6 + (6 + L18 + 14) + 294 + 4, listH = ak == 4 ? colH : srcs ? SRC_VH : rowH;
-  float W = ak == 4 ? 56 + (P.tray.ncols ? P.tray.ncols : 4) * 282 -
-                          10 /* the last column as far from the edge as the first */
-            : srcs ? SRC_W
-                   : fminf(SB_W * 0.6f, 2 + 60 + fmaxf(rowW, hdW)),
-        H = 2 + 22 + hdH + 8 + listH + 8 + 20, x = SB_W - 72 - W, y;
+  int cpr = P.tray.ncols ? P.tray.ncols : 4; /* the subtitles' columns side by side: all, or two and two */
+  float Z = tray_want(), rmX = 0, rmY = 0, rmW = 0, rmH = 0, most = SB_W * 0.6f, edge = 2 + 22 + hdH + 8 + 8 + 20;
+#define COLS_W(n) (56 + (n) * 282 - 10) /* the last column as far from the edge as the first */
+  if (form_touch())
+    tray_room(&rmX, &rmY, &rmW, &rmH);
+  if (Z > 1) {
+    if (ak == 4) {
+      int two = (cpr + 1) / 2;
+      float z1 = fminf(Z, fminf(rmW / COLS_W(cpr), rmH / (edge + colH))),
+            z2 = fminf(Z, fminf(rmW / COLS_W(two), rmH / (edge + 2 * colH + 10)));
+      if (z2 > z1) {
+        cpr = two;
+        listH = 2 * colH + 10;
+      }
+      Z = fmaxf(z1, z2);
+    } else if (!srcs)
+      Z = fminf(Z, rmH / (edge + listH));
+    most = rmW / Z;
+  }
+  float W = ak == 4 ? COLS_W(cpr) : srcs ? SRC_W : fminf(most, 2 + 60 + fmaxf(rowW, hdW)), H = edge + listH, x, y;
   /* every tray takes the size of what is in it, and glides there when that changes (a group folded, a tab switched) */
   {
     static Mo tH, tW;
@@ -11690,6 +11838,10 @@ static void draw_tray(void) {
     x = og.px + og.pw - W;
     y = og.py - 14 - H;
   }
+  if (form_touch()) { /* the same place, moved as far as it takes to be all on the screen, clear of a cutout */
+    x = fmaxf(rmX, fminf(SB_W - 72, rmX + rmW) - W * Z) / Z;
+    y = fmaxf(rmY, SB_H - 178 - H * Z) / Z;
+  }
   PG.tray = P.tray.kind > 0 && P.tray.openA.v > 0.5f;
   PG.x = x;
   PG.y = y;
@@ -11698,6 +11850,8 @@ static void draw_tray(void) {
   float sc = P.tray.open.v;
   gfx_opacity_push(P.tray.openA.v);
   gfx_scale_push(sc, sc, P.tray.ox, P.tray.oy);
+  gfx_scale_push(Z, Z, 0, 0);
+  text_detail(Z);
   gfx_rrect(x, y, W, H, 28, RGBA(18, 16, 28, 204));
   gfx_rrect_v(x, y, W, H, 28, WHITE_A(20), WHITE_A(5));
   gfx_ring(x, y, W, H, 28, 1, WHITE_A(31));
@@ -11781,21 +11935,23 @@ static void draw_tray(void) {
     /* the focused column's backdrop glides from column to column */
     {
       int on = P.tray.zone == 2 && P.tray.c < P.tray.ncols;
-      float tx = ix + 22 + 5 + P.tray.c * 282;
-      if (on && (!TM.colBSeen || TM.colBA.v <= 0.001f)) {
+      float tx = ix + 22 + 5 + P.tray.c % cpr * 282;
+      if (on && (!TM.colBSeen || TM.colBA.v <= 0.001f || TM.colBR != P.tray.c / cpr)) {
         mo_set(&TM.colBX, tx);
+        TM.colBR = P.tray.c / cpr;
         TM.colBSeen = 1;
       } else if (on)
         mo_to(&TM.colBX, tx, GLIDE_DUR, C_GLIDE, 0);
       mo_to(&TM.colBA, on, .2f, C_EASE, 0);
       if (TM.colBA.v > 0.001f)
-        gfx_rrect(TM.colBX.v, lstTop + 8, 272, colH, 22, WHITE_A((int)(10 * TM.colBA.v + .5f)));
+        gfx_rrect(TM.colBX.v, lstTop + 8 + TM.colBR * (colH + 10), 272, colH, 22,
+                  WHITE_A((int)(10 * TM.colBA.v + .5f)));
     }
     for (int c = 0; c < P.tray.ncols; c++) {
       TCol *col = &P.tray.cols[c];
       int cur = c == P.tray.c && P.tray.zone == 2;
-      float colX = ix + 22 + 5 + c * 282, colTop = lstTop + 8;
-      float near = 1 - fabsf(TM.colBX.v - colX) / 282;
+      float colX = ix + 22 + 5 + c % cpr * 282, colTop = lstTop + 8 + c / cpr * (colH + 10);
+      float near = TM.colBR == c / cpr ? 1 - fabsf(TM.colBX.v - colX) / 282 : 0;
       if (near < 0)
         near = 0;
       near *= TM.colBA.v;
@@ -11835,8 +11991,8 @@ static void draw_tray(void) {
       mo_to(&P.tray.colY[c], -want, .25f, C_EASE, 0);
       PG.colX[c] = cinX + 6;
       PG.colW = 232;
-      PG.colTop = clTop;
-      PG.colBot = clTop + 294;
+      PG.colTop[c] = clTop;
+      PG.colH = 294;
       PG.nit[c] = cn;
       for (int i = 0; i < cn; i++) {
         PG.itY[c][i] = cinY + P.tray.colY[c].v + ys[i];
@@ -11958,6 +12114,8 @@ static void draw_tray(void) {
   else { /* a row: the focused card second from the left, a lit plate (and an accent line) behind it */
     gfx_clip_push(ix, lstTop, W - 2, listH + 16);
     float want = P.tray.idx > 0 && P.tray.idx < P.tray.n ? 30 + xs[P.tray.idx - 1] - 8 : 0, mx = 60 + rowW - (W - 2);
+    if (P.tray.idx > 0 && P.tray.idx < P.tray.n) /* (a narrow tray: all of the focused card before some of the last) */
+      want = fmaxf(want, fminf(xs[P.tray.idx] + 22, 30 + xs[P.tray.idx] + ws[P.tray.idx] + 30 - (W - 2)));
     if (want > mx)
       want = mx;
     if (want < 0)
@@ -12013,8 +12171,11 @@ static void draw_tray(void) {
     gfx_opacity_pop();
   }
   gfx_offset_pop();
+  text_detail(1);
+  gfx_scale_pop();
   gfx_scale_pop();
   gfx_opacity_pop();
+  pg_zoom(Z);
 }
 #if SB_WINDOWED
 /* ---- the mini player (core/miniwin.h): the picture, its subtitles, and with the mouse over it a few buttons that keep
@@ -12243,9 +12404,10 @@ static void ptr_tray(float x, float y, int down) {
       return;
     }
   if (PG.src && src_tray()) {
-    if (y < PG.srcTop || y > PG.srcTop + SRC_VH || x < PG.srcX || x > PG.srcX + SRC_RW)
+    float ly = (y - PG.srcTop) / PG.z, lx = (x - PG.srcX) / PG.z;
+    if (ly < 0 || ly > SRC_VH || lx < 0 || lx > SRC_RW)
       return;
-    float ly = y - PG.srcTop + SR.y.v;
+    ly += SR.y.v;
     for (int i = 0; i < SR.n; i++)
       if (ly >= SR.r[i].y && ly <= SR.r[i].y + SR.r[i].h) {
         if (!src_focusable(i))
@@ -12264,9 +12426,7 @@ static void ptr_tray(float x, float y, int down) {
   }
   if (P.tray.ncols) {
     for (int c = 0; c < P.tray.ncols; c++)
-      if (x >= PG.colX[c] && x <= PG.colX[c] + PG.colW) {
-        if (y < PG.colTop || y > PG.colBot)
-          return;
+      if (in_box(x, y, PG.colX[c], PG.colTop[c], PG.colW, PG.colH)) {
         for (int i = 0; i < PG.nit[c] && i < P.tray.cols[c].n; i++)
           if (y >= PG.itY[c][i] && y <= PG.itY[c][i] + PG.itH[c][i]) {
             TItem *it = &P.tray.cols[c].items[i];
@@ -12595,6 +12755,10 @@ static struct PhGeo {
     int on;
   } row[PH_ROWS];
 } PHG;
+/* how high the controls at the bottom stand, the times over the bar with them (as last drawn) */
+static float ph_ctl_h(void) {
+  return PHG.H - PHG.timesY + 8 * PHG.d;
+}
 static const float PH_RATES[6] = {
   1, 1.25f, 1.5f, 2, 0.5f, 0.75f
 }; /* a tap on Speed steps through them in this order */
