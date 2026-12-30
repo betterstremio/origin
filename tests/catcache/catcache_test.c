@@ -1,6 +1,7 @@
 /* A catalogue row with a copy on disk: the copy shows at once, and the addon is asked only when an answer could
    replace it (the copy is older than the addon's own cacheMaxAge, 12 h where it names none, 15 min at least). An error
    card is shown and never kept, and a page that is no answer is not the end of a list. */
+#include "core/addons.h"
 #include "core/net.h"
 #include "core/iptv.h"
 #include "core/iptv_lists.h"
@@ -16,6 +17,7 @@ static char lastName[80], hintWritten[24];
 static const char *kept = "Kept", *says; /* the title on disk; the answer, NULL: one new title */
 static int status = 200;
 static long headerAge = -1; /* the answer's Cache-Control, -1: none */
+static char slim[2000], firstId[64];
 static NetCb pendCb;
 static void *pendUd;
 cJSON *store_branch(const char *key, int create) {
@@ -80,8 +82,10 @@ int cache_file(const char *key, long maxAge, char *path, size_t cap) {
   return copyAge >= 0 && !(maxAge > 0 && copyAge > maxAge);
 }
 void cache_write(const char *key, const unsigned char *data, size_t n) {
-  if (!strncmp(key, "cat:", 4))
+  if (!strncmp(key, "cat:", 4) || !strncmp(key, "catv:", 5)) {
     written++;
+    snprintf(slim, sizeof slim, "%.*s", (int)n, (const char *)data);
+  }
   if (!strncmp(key, "cah:", 4))
     snprintf(hintWritten, sizeof hintWritten, "%.*s", (int)n, (const char *)data);
 }
@@ -107,6 +111,7 @@ static void on_row(ItemList *l, int cached, void *ud) {
   if (l) {
     shown++;
     snprintf(lastName, sizeof lastName, "%s", l->n ? l->items[0].name : "");
+    snprintf(firstId, sizeof firstId, "%s", l->n ? l->items[0].id : "");
   }
   itemlist_free(l);
 }
@@ -214,6 +219,45 @@ int main(void) {
   assert(page(200, "{\"metas\":[{\"id\":\"tt2\",\"name\":\"New\"}]}") == 1);
   assert(page(200, "<html>Please log in</html>") == -1 && page(200, "{\"metas\":[{\"id\":\"tt2\",\"na") == -1);
   assert(page(200, "{\"metas\":[]}") == 0 && page(404, "nothing") == 0 && page(503, "busy") == -1);
+  { /* a channel with a whole address for its id: a stand-in on the card, the id itself in the copy on disk, and that
+       copy gives the same card */
+    static const char id[] = "cnc:VGFtaWxVbHRyYVByb3ZpZGVyOjpodHRwczovL3R2LmV4YW1wbGUubmV0L2NoYW5uZWxzL29uZQ==";
+    char b[400], was[64];
+    copyAge = -1;
+    sb_catalog_url("https://addon.test/catalog/tv/all.json", "tv", 16, on_row, NULL);
+    snprintf(b, sizeof b, "{\"metas\":[{\"id\":\"%s\",\"type\":\"tv\",\"name\":\"One\"}]}", id);
+    pendCb(200, (const unsigned char *)b, strlen(b), pendUd);
+    assert(firstId[0] && strcmp(firstId, id) && !strncmp(firstId, "cnc:", 4));
+    assert(strstr(slim, id) && !strstr(slim, firstId));
+    char *full = addon_id_full(firstId);
+    assert(full && !strcmp(full, id));
+    free(full);
+    snprintf(was, sizeof was, "%s", firstId);
+    Item it;
+    cJSON *l = cJSON_Parse(slim);
+    sb_fill_item(&it, cJSON_GetArrayItem(l, 0), "tv");
+    cJSON_Delete(l);
+    assert(!strcmp(it.id, was));
+  }
+  { /* the table is full and the row's first channel is the oldest in it: the one after it pushes its id out. The row
+       shows; its copy on disk would have the stand-in, and is not written */
+    char one[100], two[100], b[500], s[64];
+    snprintf(one, sizeof one, "cnc:one%080d", 1);
+    snprintf(two, sizeof two, "cnc:two%080d", 2);
+    for (int i = 0; i < 9000; i++) {
+      snprintf(b, sizeof b, "cnc:%080d", i);
+      addon_id_short(i == 808 ? one : b, s, sizeof s); /* (9000 - 8192: the oldest left) */
+    }
+    written = shown = 0;
+    sb_catalog_url("https://addon.test/catalog/tv/full.json", "tv", 16, on_row, NULL);
+    snprintf(b, sizeof b, "{\"metas\":[{\"id\":\"%s\",\"type\":\"tv\"},{\"id\":\"%s\",\"type\":\"tv\"}]}", one, two);
+    pendCb(200, (const unsigned char *)b, strlen(b), pendUd);
+    assert(shown == 1 && addon_id_lost(firstId) && !written);
+    /* asked again, both are known: kept */
+    sb_catalog_url("https://addon.test/catalog/tv/full.json", "tv", 16, on_row, NULL);
+    pendCb(200, (const unsigned char *)b, strlen(b), pendUd);
+    assert(written == 1 && strstr(slim, one) && strstr(slim, two));
+  }
   puts("catalogue copy passed");
   return 0;
 }
