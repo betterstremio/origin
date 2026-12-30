@@ -8200,6 +8200,10 @@ static void open_title(const char *type, const char *id, int local) {
       snprintf(P.poster, sizeof P.poster, "%s", artPoster);
     if (artName[0] && !P.name[0])
       snprintf(P.name, sizeof P.name, "%s", artName); /* the pictures it was handed (a phone's) */
+    char poster[sizeof P.poster];
+    if (!P.name[0] && strcmp(type, "other") && sb_opened_as(id, P.name, sizeof P.name, poster, sizeof poster) &&
+        !P.poster[0])
+      snprintf(P.poster, sizeof P.poster, "%s", poster);
     Item it = lib_item();
     if (!P.bg[0]) {
       it.background[0] = 0;

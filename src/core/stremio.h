@@ -203,6 +203,10 @@ void sb_fmt_runtime(int mn, char *out, size_t cap);
 cJSON *lib_all(void); /* the whole library (an object keyed by id; belongs to the store) */
 cJSON *lib_get(const char *id); /* the account's item or NULL (belongs to the store) */
 int lib_has(const char *id); /* in the Library (not removed) */
+/* a title's page was opened with this card; the name and the poster of one played before or opened lately (0: neither),
+   for a player whose details do not come */
+void sb_opened(const Item *it);
+int sb_opened_as(const char *id, char *name, size_t ncap, char *poster, size_t pcap);
 int lib_toggle(const Item *it); /* 0: left as it was (the card of a channel whose id is no longer known: addons.h) */
 /* Continue Watching kinds; LIB_CW_NO_ANIME (or-ed with SERIES, MOVIES or ALL) leaves anime out. LIB_CW_UPCOMING adds,
    after everything that can be played, the series whose next episode airs within two weeks (Settings > Appearance >

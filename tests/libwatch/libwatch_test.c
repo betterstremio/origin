@@ -282,6 +282,63 @@ static void upcoming(void) {
   cJSON_Delete(dismissed);
   lib = dismissed = NULL;
 }
+/* a title that was played while its details did not come gets its name when they do; and one that is taken off My List
+   half way through stays in Continue Watching */
+static const char *row_ids(void) {
+  static char ids[200];
+  ItemList l = { 0 };
+  ids[0] = 0;
+  lib_cw_items_k(&l, LIB_CW_ALL);
+  for (int i = 0; i < l.n; i++)
+    snprintf(ids + strlen(ids), sizeof ids - strlen(ids), "%s ", l.items[i].id);
+  free(l.items);
+  return ids;
+}
+static void kept_in_row(void) {
+  lib = cJSON_Parse(
+      "{\"tt0000089\":{\"_id\":\"tt0000089\",\"type\":\"movie\",\"name\":\"\",\"removed\":true,\"temp\":true,"
+      "\"state\":{\"lastWatched\":\"2026-01-01T00:00:00.000Z\",\"timeOffset\":60000,\"duration\":600000}},"
+      "\"tt0000090\":{\"_id\":\"tt0000090\",\"type\":\"series\",\"name\":\"\",\"poster\":\"\",\"removed\":true,"
+      "\"temp\":true,\"_mtime\":\"2026-01-01T00:00:00Z\",\"state\":{\"lastWatched\":\"2026-01-01T00:00:00.000Z\",\"timeOffset\":60000,"
+      "\"duration\":600000,\"video_id\":\"tt0000090:1:1\"}},"
+      "\"tt0000091\":{\"_id\":\"tt0000091\",\"type\":\"series\",\"name\":\"B\",\"poster\":\"\",\"removed\":false,"
+      "\"temp\":false,\"state\":{\"lastWatched\":\"2026-01-01T00:00:00.000Z\",\"timeOffset\":60000,"
+      "\"duration\":600000,\"video_id\":\"tt0000091:1:1\"}},"
+      "\"tt0000092\":{\"_id\":\"tt0000092\",\"type\":\"series\",\"name\":\"C\",\"poster\":\"\",\"removed\":false,"
+      "\"temp\":false,\"state\":{\"lastWatched\":\"\",\"timeOffset\":0,\"duration\":0,\"video_id\":\"\"}}}");
+  serial++;
+  Item it = { .id = "tt0000090", .type = "series", .name = "Its card", .poster = "p.jpg" };
+  char name[64], poster[64];
+  assert(!sb_opened_as(it.id, name, sizeof name, poster, sizeof poster));
+  sb_opened(&it);
+  assert(sb_opened_as(it.id, name, sizeof name, poster, sizeof poster) && !strcmp(name, "Its card") &&
+         !strcmp(poster, "p.jpg"));
+  assert(!sb_opened_as("tt0000099", name, sizeof name, poster, sizeof poster));
+  pendCb = NULL;
+  assert(!strcmp(row_ids(), "tt0000091 ") && pendCb); /* (its details are asked for) */
+  pendCb(404, NULL, 0, pendUd); /* one that nobody knows: the next one's turn */
+  pendCb = NULL;
+  assert(!strcmp(row_ids(), "tt0000091 ") && pendCb);
+  static const char D[] = "{\"meta\":{\"id\":\"tt0000090\",\"type\":\"series\",\"name\":\"A\",\"poster\":\"q.jpg\"}}";
+  pendCb(200, (const unsigned char *)D, strlen(D), pendUd);
+  assert(strstr(row_ids(), "tt0000090 "));
+  const cJSON *l = cJSON_GetObjectItem(lib, "tt0000090");
+  assert(!strcmp(cJSON_GetObjectItem(l, "name")->valuestring, "A") &&
+         !strcmp(cJSON_GetObjectItem(l, "poster")->valuestring, "q.jpg"));
+  assert(!strcmp(cJSON_GetObjectItem(l, "_mtime")->valuestring, "2026-01-01T00:00:00Z")); /* (its place is no newer) */
+  assert(sb_opened_as("tt0000091", name, sizeof name, poster, sizeof poster) && !strcmp(name, "B"));
+  snprintf(it.id, sizeof it.id, "%s", "tt0000091");
+  lib_toggle(&it);
+  snprintf(it.id, sizeof it.id, "%s", "tt0000092");
+  lib_toggle(&it);
+  l = cJSON_GetObjectItem(lib, "tt0000091");
+  assert(cJSON_IsTrue(cJSON_GetObjectItem(l, "removed")) && cJSON_IsTrue(cJSON_GetObjectItem(l, "temp")));
+  assert(strstr(row_ids(), "tt0000091 "));
+  l = cJSON_GetObjectItem(lib, "tt0000092"); /* (never played: it is off the list, and that is all) */
+  assert(cJSON_IsTrue(cJSON_GetObjectItem(l, "removed")) && !cJSON_IsTrue(cJSON_GetObjectItem(l, "temp")));
+  cJSON_Delete(lib);
+  lib = NULL;
+}
 /* a channel whose id is a whole address, with a place another app of the account kept (its video is the channel
    itself): it plays from Continue Watching as from its row, stays out when taken out, and what is kept has the real id
  */
@@ -385,6 +442,7 @@ int main(void) {
   lib = NULL;
   long_series();
   upcoming();
+  kept_in_row();
   puts("library watched badge passed");
   return 0;
 }
