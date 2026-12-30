@@ -238,8 +238,10 @@ void best_choose_cancel(unsigned tok);
 void best_skip(const Stream *s);
 /* after a choice that names no wanted language: what became of the sources that do name it */
 enum { BEST_LEFT_NONE = 0, BEST_LEFT_LOWER, BEST_LEFT_UNPLAYED };
-/* LOWER: one plays here and only came second (a lower resolution); UNPLAYED: none plays here, or they were tried. The
-   choice for vid; NONE when it was another one, or when nothing is said of the language (English: most name none) */
+/* LOWER: every one that plays here has a lower resolution, and came second; UNPLAYED: they were tried and failed, or
+   are above the screen's resolution. By the sources' names alone: the file that plays may have the language all the
+   same (its tracks tell). The choice for vid; NONE when it was another one, or when nothing is said of the language
+   (English: most name none) */
 int best_lang_left(const char *vid);
 int best_skipped(const Stream *s); /* best_skip() was told of it within that half hour */
 
