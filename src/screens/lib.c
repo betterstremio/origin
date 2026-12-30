@@ -6,6 +6,7 @@
 #include "screens/lib.h"
 #include "core/videos.h"
 #include "core/keys.h"
+#include "core/addons.h"
 #include "core/i18n.h"
 #include "core/iptv_lists.h"
 #include "core/json.h"
@@ -173,8 +174,8 @@ static void load(void) {
     LibIt *o = &L.all[L.nall++];
     memset(o, 0, sizeof *o);
     Item *it = &o->it;
-    snprintf(it->id, sizeof it->id, "%s", js_str(x, "_id", ""));
     const char *type = js_str(x, "type", "");
+    sb_item_id(it, type, js_str(x, "_id", ""));
     it->video = vid_kind(type, it->id, js_str(x, "posterShape", NULL));
     snprintf(it->type, sizeof it->type, "%s",
              it->video || sb_type_channel(type) || !strcmp(type, "series") ? type : "movie");
@@ -560,8 +561,11 @@ static int lib_meta_moved(void) {
   const cJSON *lib = store_node("lib"), *x = cJSON_IsObject(lib) ? lib->child : NULL;
   for (int i = 0; i < L.nall; i++) {
     LibIt *o = &L.all[i];
-    while (x && strncmp(js_str(x, "_id", ""), o->it.id, sizeof o->it.id - 1))
+    char *longId = addon_id_full(o->it.id);
+    while (x && (longId ? strcmp(js_str(x, "_id", ""), longId)
+                        : strncmp(js_str(x, "_id", ""), o->it.id, sizeof o->it.id - 1)))
       x = x->next; /* (the entries load() left out) */
+    free(longId);
     if (!x)
       return 1; /* not where it was: the library moved under the list, which is read again */
     const cJSON *l = x->string && !strcmp(x->string, o->it.id) ? x : lib_get(o->it.id);

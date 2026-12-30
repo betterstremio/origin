@@ -176,6 +176,8 @@ int sb_meta_choice(void); /* Cinemeta is among them and so is another: which goe
 int sb_video_special(const cJSON *video); /* an explicit season 0 (a missing season is NOT a special) */
 int sb_video_unreleased(const cJSON *video); /* not aired yet by the title page's rules (a future date, or TBA) */
 void sb_fill_item(Item *it, const cJSON *m, const char *type);
+void sb_item_id(Item *it, const char *type,
+                const char *id); /* its id alone (a channel's may be a stand-in: addons.h) */
 int sb_img_hiq(void); /* the big picture sizes are asked for (a desktop, or a webOS TV with the memory for them) */
 const char *sb_poster_of(const Item *it, char *buf, size_t cap);
 /* Channels come in two types: Live TV's "tv", and Stremio's "channel", which is a live one too when its details list no

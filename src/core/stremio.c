@@ -1416,10 +1416,19 @@ static int meta_is_anime(const cJSON *m) {
 static const char *video_shape(int kind) {
   return kind == VID_VIDEO ? "landscape" : kind == VID_CHANNEL ? "square" : "poster";
 }
+/* a channel's id can be a whole address (the bridges to other apps' plugins): it gets a stand-in, as a "tv" item is
+   asked for by its own id alone. Those of other types are cut as before: their episodes and their places in the library
+   have ids too */
+void sb_item_id(Item *it, const char *type, const char *id) {
+  if (type && !strcmp(type, "tv"))
+    addon_id_short(id, it->id, sizeof it->id);
+  else
+    copy_str(it->id, sizeof it->id, id);
+}
 void sb_fill_item(Item *it, const cJSON *m, const char *type) {
   memset(it, 0, sizeof *it);
-  copy_str(it->id, sizeof it->id, js_str(m, "id", js_str(m, "_id", "")));
   copy_str(it->type, sizeof it->type, js_str(m, "type", type ? type : ""));
+  sb_item_id(it, it->type, js_str(m, "id", js_str(m, "_id", "")));
   it->anime = lib_id_is_anime(it->type, it->id) || meta_is_anime(m);
   copy_str(it->name, sizeof it->name, js_str(m, "name", ""));
   copy_str(it->poster, sizeof it->poster, js_str(m, "poster", ""));
@@ -1520,7 +1529,9 @@ static void on_catalog(int st, const unsigned char *b, size_t len, void *ud) {
     for (int i = 0; i < l->n; i++) {
       Item *it = &l->items[i];
       cJSON *o = cJSON_CreateObject();
-      cJSON_AddStringToObject(o, "id", it->id);
+      char *longId = addon_id_full(it->id);
+      cJSON_AddStringToObject(o, "id", longId ? longId : it->id);
+      free(longId);
       cJSON_AddStringToObject(o, "type", it->type);
       cJSON_AddStringToObject(o, "name", it->name);
       cJSON_AddStringToObject(o, "poster", it->poster);
@@ -1592,7 +1603,8 @@ static void catalog_url(const char *url, const char *type, int n, int noAnime, v
   copy_str(r->url, sizeof r->url, url);
   copy_str(r->type, sizeof r->type, type);
   /* Older slim lists lack anime metadata. Keep Home's cache and build a separate typed copy as needed. */
-  snprintf(r->key, sizeof r->key, "%s:%s", noAnime ? "cat2" : "cat", url);
+  /* ("catv": channels, whose long ids older copies have cut) */
+  snprintf(r->key, sizeof r->key, "%s:%s", noAnime ? "cat2" : !strcmp(r->type, "tv") ? "catv" : "cat", url);
   r->n = n;
   r->noAnime = noAnime;
   r->cb = cb;
@@ -2461,7 +2473,7 @@ static int lib_ix_build(const cJSON *lib) {
   LIx.lib = lib;
   return 1;
 }
-cJSON *lib_get(const char *id) {
+static cJSON *lib_find(const char *id) {
   cJSON *lib = lib_arr();
   if (!lib || !id)
     return cJSON_GetObjectItemCaseSensitive(lib, id);
@@ -2472,6 +2484,12 @@ cJSON *lib_get(const char *id) {
     if (!strcmp(LIx.at[i]->string, id))
       return (cJSON *)LIx.at[i];
   return NULL;
+}
+cJSON *lib_get(const char *id) {
+  char *longId = addon_id_full(id); /* (the library has a channel under its real id) */
+  cJSON *l = lib_find(longId ? longId : id);
+  free(longId);
+  return l;
 }
 int lib_has(const char *id) {
   cJSON *it = lib_get(id);
@@ -2566,7 +2584,9 @@ cJSON *lib_new_item(const Item *it) {
   char iso[40];
   now_iso(iso, sizeof iso);
   cJSON *o = cJSON_CreateObject();
-  cJSON_AddStringToObject(o, "_id", it->id);
+  char *longId = addon_id_full(it->id);
+  const char *id = longId ? longId : it->id;
+  cJSON_AddStringToObject(o, "_id", id);
   cJSON_AddStringToObject(o, "name", it->name);
   cJSON_AddStringToObject(o, "type", it->type);
   cJSON_AddStringToObject(o, "poster", it->poster);
@@ -2590,7 +2610,8 @@ cJSON *lib_new_item(const Item *it) {
   cJSON_AddStringToObject(s, "watched", "");
   cJSON_AddBoolToObject(s, "noNotif", 0);
   cJSON_AddItemToObject(o, "state", s);
-  cJSON_AddItemToObject(lib_arr(), it->id, o);
+  cJSON_AddItemToObject(lib_arr(), id, o);
+  free(longId);
   libIxGen++;
   return o;
 }
@@ -2624,8 +2645,8 @@ void lib_toggle(const Item *it) {
 static void item_from_lib(Item *out, const cJSON *l) {
   memset(out, 0, sizeof *out);
   const cJSON *s = js_obj(l, "state");
-  copy_str(out->id, sizeof out->id, js_str(l, "_id", ""));
   copy_str(out->type, sizeof out->type, js_str(l, "type", "movie"));
+  sb_item_id(out, out->type, js_str(l, "_id", ""));
   copy_str(out->name, sizeof out->name, js_str(l, "name", ""));
   copy_str(out->poster, sizeof out->poster, js_str(l, "poster", ""));
   copy_str(out->background, sizeof out->background, js_str(l, "background", ""));
