@@ -69,6 +69,7 @@ int main(void) {
   tick();
   assert(!P.live);
   player_back();
+  assert(!playW.due); /* (it is still loading, however slow: nothing to load again) */
   tick();
   assert(P.live);
 

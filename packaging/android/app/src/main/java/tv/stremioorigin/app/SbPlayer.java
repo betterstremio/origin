@@ -391,7 +391,7 @@ public final class SbPlayer {
                     Log.w(TAG, "player: the sound can't be played here (" + e.getErrorCodeName() + "): the picture goes on without it");
                     audioOff = true; keepMs = -1; long pos = player.getCurrentPosition();   // (no sound: nothing to keep)
                     player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true).build());
-                    player.seekTo(pos); player.prepare(); player.play(); refresh(); return; }
+                    player.seekTo(pos); player.prepare(); refresh(); return; }   // (it plays on if it played: a paused film stays paused)
                 if (retrySeek(e)) return;
                 String m = e.getErrorCodeName() + (e.getMessage() != null ? ": " + e.getMessage() : "");
                 Throwable c = e.getCause(); if (c != null && c.getMessage() != null) m += " (" + c.getMessage() + ")";

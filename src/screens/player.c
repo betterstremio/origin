@@ -792,9 +792,9 @@ void player_back(void) {
   if (P.awayHeld && P.open && !P.closing && !P.failed && !P.live)
     video_play();
   P.awayHeld = 0;
-  if (P.open && !P.closing && !P.failed) {
+  if (P.open && !P.closing && !P.failed && P.live) { /* (one still loading goes on with its load, however slow) */
     pw_back(&playW);
-    if (P.live && paused())
+    if (paused())
       show_osd(1); /* (a dark picture with nothing over it looks like a player that is dead) */
   }
 }
@@ -875,6 +875,14 @@ static void film_play(void) { /* Play on a paused film */
     P.asleep = 2;
   else
     video_play();
+}
+/* a jump in a paused film whose player was lost: it is loaded again there, and plays */
+static int lost_jump(double t) {
+  if (!P.asleep)
+    return 0;
+  P.loadAt = P.lastPos = P.startAt = fmax(t, 0);
+  P.asleep = 2;
+  return 1;
 }
 int player_paused(void) {
   return P.open && !P.closing && P.live && paused();
@@ -1082,6 +1090,8 @@ static const char *fail_reason(void) {
     return T("Not enough peers yet");
   if (strstr(tv, "Network") || tv_code(tv, 300, 399))
     return T("The connection to the stream dropped");
+  if (P.stuck || playW.tries) /* (it was playing before the pause: this device can show it) */
+    return T("Playback error");
   int hevc = has_word(lab, "x265") || has_word(lab, "h265") || strstr(lab, "h.265") || strstr(lab, "h 265") ||
              has_word(lab, "hevc"),
       ten = strstr(lab, "10bit") || strstr(lab, "10 bit") || strstr(lab, "10-bit") || has_word(lab, "hdr") ||
@@ -4661,7 +4671,9 @@ static void commit_seek_mode(int instant) {
   resume_drop();
   live_moved();
   P.seekLast = t;
-  if (instant)
+  if (lost_jump(t))
+    ;
+  else if (instant)
     video_seek_now(t, 1);
   else
     video_seek(t);
@@ -6679,7 +6691,8 @@ static void from_start(void) {
   P.endGoAt = 0;
   resume_drop();
   P.lastPos = 0;
-  video_seek(0);
+  if (!lost_jump(0))
+    video_seek(0);
   if (paused())
     film_play();
   show_osd(1);
@@ -8729,10 +8742,10 @@ int player_cast_state(double *pos, double *du, char *title, int cap) {
     snprintf(title, (size_t)cap, "%s", P.name);
   if (P.failed)
     return 5;
-  VidState vs = video_state();
+  VidState vs = film_state(); /* (a paused film whose player was lost is still a paused one: Play loads it) */
   if (!P.live)
     return vs == VID_ERROR ? 5 : 1;
-  *pos = fmax(video_time() - dur_from(), 0);
+  *pos = fmax((P.asleep ? P.lastPos : video_time()) - dur_from(), 0);
   *du = dur();
   return vs == VID_ENDED ? 4 : vs == VID_ERROR ? 5 : paused() ? 3 : vs == VID_LOADING || vs == VID_BUFFERING ? 1 : 2;
 }
@@ -9697,7 +9710,7 @@ void player_tick(float dt) {
   if (P.started && now_() - P.posTick >= 1.0) {
     P.posTick = now_();
     double t = video_time(), b = video_buffered_end();
-    if (video_live() && !video_settling() && t >= 0 && (t > 0 || video_state() != VID_ERROR))
+    if (video_live() && !video_settling() && t >= 0 && !P.asleep && (t > 0 || video_state() != VID_ERROR))
       P.lastPos = t;
     if (mkv)
       mkv_set_pos(mkv, t, b > t ? b - t : -1);

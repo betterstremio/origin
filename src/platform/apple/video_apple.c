@@ -62,6 +62,7 @@ static pthread_cond_t wakeC = PTHREAD_COND_INITIALIZER;
 static int woken;
 static int hooked;
 static long pictures; /* the film's pictures drawn so far (video_pictures) */
+static Uint32 drawAt; /* when a frame was last drawn at all: a covered window, or a display asleep, draws none */
 /* mpv's core answers whatever it is asked within moments, a film that is slow to open too. When it hangs (in the
    system's sound or video decoding, which can stop answering while an Apple TV sleeps or its screensaver runs) nothing
    plays any more, whatever is opened: only the app's end helped. So it is asked something every few seconds, and one
@@ -510,8 +511,8 @@ static void start_load(const char *u, double at) {
   snprintf(url, sizeof url, "%s", u);
   char logHost[160];
   fprintf(stderr, "[video] load %s%s\n", log_url(u, logHost, sizeof logHost), at > 0 ? " (from a position)" : "");
-  if (renew > 1 || coreDead)
-    core_again(); /* (the same core did not get the film going again) */
+  if (coreDead)
+    core_again();
   else if (renew) { /* the sound output, which mpv keeps between two films that follow each other */
     const char *a[] = { "ao-reload", NULL };
     cmd(R_OTHER, a);
@@ -1049,12 +1050,14 @@ long video_pictures(void) {
   if (cpuOn || glWanted)
     return -1;
 #endif
-  return S.w > 0 ? pictures : -1; /* (sound alone has none) */
+  /* (sound alone has none, and nobody counts them while nothing is drawn) */
+  return S.w > 0 && SDL_GetTicks() - drawAt < 1000 ? pictures : -1;
 }
 /* the frame's end (gfx_end): mpv's newest picture drawn into the texture the size of the video's rectangle, then the
    texture shown under everything the app drew this frame. Frames are taken as they come, before the first picture
    counts as shown too: mpv's output waits for each one to be drawn */
 void video_frame_under(void) {
+  drawAt = SDL_GetTicks();
 #if SB_PIP
   if (glWanted)
     gl_again();
