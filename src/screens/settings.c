@@ -2578,8 +2578,12 @@ void settings_addons_changed(void) {
 }
 static void on_sync_addons(int changed, void *ud) {
   (void)ud;
-  toast(T(changed ? "Addons updated" : "Addons up to date"), 2000, NULL);
-  if (changed)
+  toast(T(changed > 0       ? "Addons updated"
+          : !changed        ? "Addons up to date"
+          : acct_is_nuvio() ? "Couldn\xe2\x80\x99t reach Nuvio"
+                            : "Couldn\xe2\x80\x99t reach Stremio"),
+        changed < 0 ? 3000 : 2000, NULL);
+  if (changed > 0)
     board_addons_changed();
   addon_rows_again();
   S.dirty = 1;
@@ -2597,16 +2601,24 @@ static void on_logout_asked(int answer, void *ud) {
    row, or a tap on a phone, is easy to make by mistake) */
 static void ask_logout(void) {
   long long bytes;
-  if (!downloads_of_account(&bytes)) {
-    confirm_show(T("Log out?"), T("You will need to sign in again on this device."), T("Log out"), T("Cancel"),
-                 on_logout_asked, NULL);
+  int kept = downloads_of_account(&bytes);
+  char body[1000];
+  snprintf(body, sizeof body, "%s", T("You will need to sign in again on this device."));
+  if (!acct_is_nuvio() && sp_count() > 1) { /* (nothing else has these: Stremio knows only the account's own profile) */
+    size_t n = strlen(body);
+    snprintf(body + n, sizeof body - n, " %s",
+             T("The other profiles made on this device are deleted, with their lists and watch progress. Signing in "
+               "again does not bring them back."));
+  }
+  if (!kept) {
+    confirm_show(T("Log out?"), body, T("Log out"), T("Cancel"), on_logout_asked, NULL);
     return;
   }
   /* signed out, nobody sees the downloads or can delete them: what becomes of them is asked now */
-  char size[32], body[400];
+  char size[32];
   phone_size_label(size, sizeof size, bytes);
-  snprintf(body, sizeof body, "%s %s", T("You will need to sign in again on this device."),
-           T1("Your downloads ({size}) are kept until then.", "size", size));
+  size_t n = strlen(body);
+  snprintf(body + n, sizeof body - n, " %s", T1("Your downloads ({size}) are kept until then.", "size", size));
   confirm_choice(T("Log out?"), body, T("Log out"), T("Log out and delete the downloads"), T("Cancel"), on_logout_asked,
                  NULL);
 }
