@@ -632,7 +632,12 @@ static void on_poll(int st, const cJSON *j, void *ud) {
   double pi = js_num(row, "poll_interval_seconds", 0);
   if (pi >= 2)
     qrPoll = pi;
-  if (st == 200 && (!strcmp(status, "expired") || !strcmp(status, "used") || !strcmp(status, "cancelled")))
+  /* the page's own session ends too (an hour, and a device that slept with the page open is past it): its code can no
+     longer be asked about. Once: a new session refused before it was ever answered is another matter */
+  static int refused;
+  int spent = (st == 401 || st == 403) && !refused;
+  refused = st == 200 ? 0 : refused || spent;
+  if (spent || (st == 200 && (!strcmp(status, "expired") || !strcmp(status, "used") || !strcmp(status, "cancelled"))))
     x->cb(0, "expired", x->ud);
   else
     x->cb(0, st == 200 ? "pending" : "network", x->ud);
