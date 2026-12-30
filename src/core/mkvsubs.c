@@ -41,7 +41,8 @@
   (2 * 1024 * 1024) /* the playhead's own lines: a high-bitrate file holds only a fraction of a second in 512 KB */
 #define SCAN_AHEAD_S 60.0
 #define SCAN_RATE 2
-#define SCAN_MIN_BUFFER_S 15.0
+#define SCAN_MIN_BUFFER_S 15.0 /* (less where the player's memory cannot hold that much of the film: scan_buffer) */
+#define PLAYER_CACHE (150.0 * 1024 * 1024) /* mpv's demuxer-max-bytes on Windows and Apple */
 #define SCAN_LATE_S 1.0 /* a scan further than this behind the playhead reads lines too late to show them... */
 #define SCAN_LEAD_S 3.0 /* ...and is late until it is this far past it again */
 #define TIMEOUT_MS 15000
@@ -2082,6 +2083,13 @@ static int block_track(cu8 *b, long n, long o, unsigned id, int il, int sl, int 
     *ts = (short)(b[d + tl] << 8 | b[d + tl + 1]);
   return tl ? (int)tv : -1;
 }
+/* how much of the film has to be loaded for a scan to read on beside it: a file of 100 Mbit/s never has 15 s in the
+   player's memory */
+static double scan_buffer(const MkvSession *s) {
+  double secs = s->info.size > 0 && s->info.duration > 0 ? PLAYER_CACHE * s->info.duration / (double)s->info.size : 1e9;
+  secs *= 0.7; /* (it is seldom quite full) */
+  return secs < 3 ? 3 : secs < SCAN_MIN_BUFFER_S ? secs : SCAN_MIN_BUFFER_S;
+}
 static int scan_locate(MkvSession *s, double target) {
   Info *i = &s->info;
   s->cur.at = -1;
@@ -2773,18 +2781,18 @@ static void *session_main(void *arg) {
       /* scan: the lines at the playhead are urgent; beyond that gently, never while the player's buffer is low */
       double now = now_pos(s), lo = now - BEHIND_S, hi = now + SCAN_AHEAD_S;
       /* (unknown, -1, counts as low: mpv has nothing buffered just after it is given a track) */
-      if (s->rest && s->buffered < SCAN_MIN_BUFFER_S) {
+      if (s->rest && s->buffered < scan_buffer(s)) {
         wait_for(s, 1.0);
         continue;
       }
-      if (s->cur.on && ((s->cur.ts >= 0 && s->cur.ts < lo - (s->rest ? 0 : 120)) || s->cur.ts > hi + 120))
+      if (s->cur.on && ((s->cur.ts >= 0 && s->cur.ts < lo - 120) || s->cur.ts > hi + 120))
         s->cur.on = 0;
       if (s->cur.on && !s->cur.inCl && s->cur.ts > hi) {
         wait_for(s, 1.0);
         continue;
       }
       int urg = !s->cur.on || s->cur.ts < 0 || s->cur.ts < now + 10;
-      if (!urg && s->buffered >= 0 && s->buffered < SCAN_MIN_BUFFER_S) {
+      if (!urg && s->buffered >= 0 && s->buffered < scan_buffer(s)) {
         wait_for(s, 1.0);
         continue;
       }

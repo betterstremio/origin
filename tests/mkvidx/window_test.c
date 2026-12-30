@@ -79,6 +79,13 @@ static void check_ready(void) {
   assert(status_at(s, 109, 100) == 0 && s->cur.on);
   mkv_rest(s, 0);
   assert(!s->cur.on && !s->rest);
+  /* what has to be loaded for it to read beside the film: 15 s, or what the player's memory holds of a heavy one */
+  assert(scan_buffer(s) == SCAN_MIN_BUFFER_S);
+  s->info.duration = 7200;
+  s->info.size = 18000000000LL; /* 20 Mbit/s */
+  assert(scan_buffer(s) == SCAN_MIN_BUFFER_S);
+  s->info.size = 90000000000LL; /* 100 Mbit/s: 12.6 s fit */
+  assert(scan_buffer(s) > 8 && scan_buffer(s) < 10);
   s->ts[0].scan = 0; /* with index points */
   s->all = points;
   s->status = status;

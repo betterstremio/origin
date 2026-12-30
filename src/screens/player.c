@@ -1961,15 +1961,19 @@ static int native_order_plain(int n) {
 }
 #endif
 #endif
-/* the backend draws a track the reader had ready once: mpv, which reads the last 10 s of the film again each time it is
-   given a track, so it keeps this one until the reader is well ahead. Not webOS's first choice (nativeAt), which only
-   stands in until the app has the lines */
-static int sub_handed(void) {
+/* the backend draws the chosen track. Not webOS's first choice (nativeAt), which only stands in until the app has the
+   lines */
+static int sub_native(void) {
 #if !SB_TEXT_SELECTION_ACK
   if (SL.nativeAt)
     return 0;
 #endif
-  return SL.tv && SL.ready;
+  return SL.tv;
+}
+/* ...and the reader had it ready once: mpv, which reads the last 10 s of the film again each time it is given a track,
+   so it keeps this one until the reader is well ahead */
+static int sub_handed(void) {
+  return sub_native() && SL.ready;
 }
 /* the reader's progress for the chosen embedded track, a few times a second: ready (the TV lets go if it was drawing
    meanwhile), still reading (a plain text track goes to the TV after 6 s, when the TV lists it; also after a seek or a
@@ -1982,7 +1986,7 @@ static void sub_check(void) {
   for (int i = 0; i < P.nEmb; i++)
     if (P.emb[i].idx == n)
       k = i;
-  mkv_rest(mkv, sub_handed());
+  mkv_rest(mkv, sub_native());
 #if SB_NATIVE_TEXT_FIRST
   /* Start plain text as soon as the backend lists it. The MKV reader stays warm so a lost
      selection, a converted stream or a change to styling/delay can hand back immediately. */
@@ -2021,8 +2025,9 @@ static void sub_check(void) {
       video_select_text(-1);
       SL.tv = 0;
       SL.nativeAt = 0;
-      SL.nativeRejected = !available || prefer; /* (not for a style changed while watching: the backend can still draw
-                                                   the track when the reader falls behind, #658) */
+      /* (not for a style changed while watching: the backend can still draw the track when the reader falls behind,
+         #658. It does not know a delay: its lines would be out of step by just that) */
+      SL.nativeRejected = !available || prefer || P.subDelay != 0;
       refresh_tray(4);
     }
   }
