@@ -1760,7 +1760,7 @@ void app_go(Scr s, const void *params, int noStack) {
     s = SCR_HOME; /* a tab no longer shown (Settings > Tabs, Live TV's addon gone), from Back or a colour key: Home */
   const DetailParams *title = s == SCR_DETAIL ? params : NULL;
   int next = SCR == SCR_DETAIL && title && !same_title(title, &titleNow); /* from title to title */
-  if (!noStack && (SCR != s || next) && !(fromOutside && title_scr(SCR))) {
+  if (!noStack && (SCR != s || next || (s == SCR_SIM && params)) && !(fromOutside && title_scr(SCR))) {
     float ox, oy;
     int has = 1;
     if (navf.kind == NAV_ZOOM) {
@@ -2088,8 +2088,13 @@ void app_link_tick(void) {
   t[n] = 0;
   ok = ok && parts >= 1 && t[n - 1] != '/' && (!*p || *p == '?' || *p == '#'); /* (a type and an id, nothing cut off) */
   fprintf(stderr, "[link] %s\n", ok ? "opening title" : "ignored invalid link");
-  if (!ok)
+  if (!ok) {
+#if SB_WINDOWED
+    if (!p || *p)
+      toast(T("Origin cannot open this"), 3000, NULL); /* (a file or an address dropped on the window) */
+#endif
     return;
+  }
   /* it starts afresh: Back from its title leads where Back from the titles opened before would have ended */
   while (nback && title_scr(back[nback - 1].scr))
     nback--;
