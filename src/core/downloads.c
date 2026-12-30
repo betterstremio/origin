@@ -753,14 +753,6 @@ static void on_sources(StreamGroup *group, int index, void *ud) {
   free(group->items);
 }
 
-/* (sb_streams_ex reads an addon's whole list only for a caller that follows the answers) */
-static void on_answer(int pending, int addons, int index, void *ud) {
-  (void)pending;
-  (void)addons;
-  (void)index;
-  (void)ud;
-}
-
 static void sources_done(int total, void *ud) {
   (void)total;
   Entry *e = find(active);
@@ -783,7 +775,7 @@ static void on_title(cJSON *meta, void *ud) {
   (void)meta;
   Entry *e = find(active);
   if ((unsigned)(uintptr_t)ud == lookup && e && e->item.state == DL_FINDING)
-    sb_streams_ex(e->item.type, e->item.vid, on_sources, sources_done, on_answer, ud);
+    sb_streams_ex(e->item.type, e->item.vid, on_sources, sources_done, NULL, ud);
 }
 
 static void stop_active(Entry *e) {

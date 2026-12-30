@@ -2410,6 +2410,7 @@ static void speed_landed(int ok, double mbps) {
 #define SKIPPED_SEC 1800
 static unsigned long long skipped[SKIPPED_MAX];
 static double skippedAt[SKIPPED_MAX];
+static char skipHit[SKIPPED_MAX]; /* this one left a source out of the choice in hand */
 static int nSkipped;
 static unsigned long long url_hash(const char *u) {
   unsigned long long h = 1469598103934665603ull;
@@ -2428,6 +2429,7 @@ static unsigned long long file_key(const Stream *s) { /* 0: the addon does not s
 }
 static void skip_add(unsigned long long h) {
   skippedAt[nSkipped % SKIPPED_MAX] = app_now();
+  skipHit[nSkipped % SKIPPED_MAX] = 0;
   skipped[nSkipped++ % SKIPPED_MAX] = h;
 }
 void best_skip(const Stream *s) {
@@ -2455,16 +2457,36 @@ void best_skip_link(const Stream *s) {
   skip_add(url_hash(s->url));
   skip_add(once);
 }
+static int skip_match(const Stream *s, int note) {
+  unsigned long long h = url_hash(s->url), f = file_key(s);
+  int was = 0;
+  for (int i = 0; i < nSkipped && i < SKIPPED_MAX; i++)
+    if ((skipped[i] == h || (f && skipped[i] == f)) && app_now() - skippedAt[i] < SKIPPED_SEC) {
+      was = 1;
+      if (note)
+        skipHit[i] = 1;
+    }
+  return was;
+}
 static int was_skipped(const Stream *s) {
-  unsigned long long f = file_key(s);
-  return skipped_lately(url_hash(s->url)) || (f && skipped_lately(f));
+  return skip_match(s, 0);
 }
 int best_skipped(const Stream *s) {
   return was_skipped(s);
 }
+int best_skip_forget(void) {
+  int n = 0;
+  for (int i = 0; i < nSkipped && i < SKIPPED_MAX; i++)
+    if (skipHit[i]) {
+      skipHit[i] = 0;
+      skippedAt[i] = app_now() - SKIPPED_SEC;
+      n++;
+    }
+  return n;
+}
 static struct {
   unsigned tok;
-  int on, done, fin, wait, said3, t12, t30, dur, durKnown, first, hasUse, tGrace, waitAll;
+  int on, done, silent, fin, wait, said3, t12, t30, dur, durKnown, first, hasUse, tGrace, waitAll;
   double t0, useAt; /* useAt: when a stream was first usable (hasUse) */
   char type[16], vid[80];
   BestLangs langs; /* the languages of this choice, fixed when it starts */
@@ -2557,7 +2579,7 @@ static int was_passed(const Stream *s) {
   return 0;
 }
 static int first_usable_and_fresh(const Stream *s) {
-  if (sb_stream_is_limit(s) || was_skipped(s) || was_passed(s))
+  if (sb_stream_is_limit(s) || was_passed(s) || skip_match(s, 1))
     return 0;
   if (stype_no_p2p(&F.ord) && is_p2p(s))
     return 0; /* Stream type "never P2P": a P2P stream is never played automatically (the list still has it) */
@@ -2598,6 +2620,10 @@ static int likely_kept(void) {
   curLangs = wasLangs;
   curOrd = wasOrd;
   return keep;
+}
+static int why;
+int best_why_none(void) {
+  return why;
 }
 static void decide(int force) {
   if (!F.on || F.fin)
@@ -2700,7 +2726,8 @@ static void decide(int force) {
     F.fin = 1;
     BestDoneCb cb = F.cb;
     void *ud = F.ud;
-    fprintf(stderr, "[best] nothing suits this TV (%d streams)\n", F.n);
+    why = F.n ? BEST_NONE_SUITS : !F.done || F.silent ? BEST_NO_ANSWER : BEST_NO_STREAMS;
+    fprintf(stderr, "[best] nothing suits this TV (%d streams%s)\n", F.n, why == BEST_NO_ANSWER ? ", no answer" : "");
     flow_end();
     if (cb)
       cb(NULL, NULL, ud);
@@ -2821,6 +2848,7 @@ static void on_done(int total, void *ud) {
   if ((unsigned)(uintptr_t)ud != F.tok || !F.on)
     return;
   F.done = 1;
+  F.silent = sb_streams_missed()->all;
   decide(1);
 }
 static void on_caps(const TvCaps *c, void *ud) {
@@ -2842,6 +2870,7 @@ unsigned best_choose_ex(const char *type, const char *vid, int durMin, BestStatu
   static unsigned tokN;
   flow_end();
   memset(&F, 0, sizeof F);
+  memset(skipHit, 0, sizeof skipHit);
   audiolang_langs(type, vid, &F.langs); /* the user's audio and subtitle languages, for this choice (from the
                                            arguments: F was just cleared) */
   F.first = best_first_on();

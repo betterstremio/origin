@@ -232,6 +232,9 @@ unsigned best_choose_preferred(const char *type, const char *vid, int durMin, Be
    ignored, so a stream in another language plays (for a caller with no list to show: Kids mode) */
 unsigned best_choose_ex(const char *type, const char *vid, int durMin, BestStatusCb status, BestDoneCb done, void *ud,
                         int (*prefer)(const Stream *s), int playAnyLanguage);
+/* inside done(NULL, NULL): there are streams and none suits; the addons have none; or no addon answered */
+enum { BEST_NONE_SUITS, BEST_NO_STREAMS, BEST_NO_ANSWER };
+int best_why_none(void);
 void best_choose_cancel(unsigned tok);
 /* a stream that failed to play: left out of the next choices for half an hour, by its address and by its file
    (filename and size, when the addon gives them: the same file may come back under a new address) */
@@ -240,6 +243,9 @@ int best_skipped(const Stream *s); /* best_skip() was told of it within that hal
 /* a stream that broke while it played: its link may have run out (a long pause), so only the address is left out the
    first time, and a fresh link to the same file may be chosen; broken again, as best_skip */
 void best_skip_link(const Stream *s);
+/* after a choice that ended with none: the failed streams it left out may be chosen again (a server in trouble is often
+   well a minute later). How many marks went: 0, nothing was left out for having failed */
+int best_skip_forget(void);
 
 void best_tick(void); /* once a frame: hands back worker results, runs the waits */
 #endif

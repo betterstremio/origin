@@ -81,6 +81,10 @@ unsigned sb_streams_ex(const char *type, const char *vid, StreamPartCb part, Str
   (void)ud;
   return 1;
 }
+static StreamsMissed missed;
+const StreamsMissed *sb_streams_missed(void) {
+  return &missed;
+}
 static int p2pOk;
 int p2p_available(void) {
   return p2pOk;
@@ -611,5 +615,37 @@ int main(void) {
     best_skip_link(&e);
     assert(was_skipped(&e));
   }
+  /* all that there is failed a moment ago: said so to the player, which then has them tried once more */
+  {
+    Stream f = { 0 }, g = { 0 };
+    snprintf(f.url, sizeof f.url, "https://down.test/f.mkv");
+    snprintf(g.url, sizeof g.url, "https://down.test/g.mkv");
+    memset(skipHit, 0, sizeof skipHit);
+    best_skip(&f);
+    best_skip(&g);
+    assert(!best_skip_forget()); /* (no choice left them out yet) */
+    assert(!first_usable_and_fresh(&f) && best_skip_forget() == 1);
+    assert(first_usable_and_fresh(&f) && !first_usable_and_fresh(&g)); /* (only what this choice met) */
+    best_skip(&f);
+    assert(!first_usable_and_fresh(&f)); /* (it failed again) */
+    nSkipped = 0;
+  }
+  /* why nothing is played: no stream suits, the addons have none, or none of them answered */
+  start("100");
+  on_done(0, (void *)(uintptr_t)1);
+  assert(nothing == 1 && best_why_none() == BEST_NO_STREAMS);
+  start("100");
+  missed = (StreamsMissed){ .n = 2, .all = 1 };
+  on_done(0, (void *)(uintptr_t)1);
+  assert(nothing == 1 && best_why_none() == BEST_NO_ANSWER);
+  missed = (StreamsMissed){ 0 };
+  start("100"); /* (half a minute without a word) */
+  now = 31;
+  tick();
+  assert(nothing == 1 && best_why_none() == BEST_NO_ANSWER);
+  start("100");
+  offer_p2p("Movie 1080p WEB-DL 4 GB seeds: 200", 0); /* (there is no P2P here) */
+  on_done(1, (void *)(uintptr_t)1);
+  assert(nothing == 1 && best_why_none() == BEST_NONE_SUITS);
   puts("early autoplay flow passed");
 }
