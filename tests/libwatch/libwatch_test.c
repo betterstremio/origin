@@ -6,6 +6,7 @@
 #include "core/iptv_lists.h"
 #include "core/stremio.h"
 #include "core/upnext.h"
+#include <SDL2/SDL.h>
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -220,6 +221,27 @@ static void long_series(void) {
   cJSON_Delete(videos);
 }
 
+/* a film left at 40 minutes: "Watched" pressed by mistake and pressed again gives the place back, unless the film was
+   played in between */
+static void film_mark_taken_back(void) {
+  cJSON *l = cJSON_Parse("{\"_id\":\"tt8\",\"type\":\"movie\",\"state\":{\"timeOffset\":2400000,\"duration\":6300000,"
+                         "\"timesWatched\":0,\"video_id\":\"tt8\"}}");
+  cJSON *s = cJSON_GetObjectItem(l, "state");
+  lib_mark_movie(l, 1);
+  assert(lib_movie_watched(l) && cJSON_GetObjectItem(s, "timeOffset")->valuedouble == 0);
+  lib_mark_movie(l, 0);
+  assert(!lib_movie_watched(l) && cJSON_GetObjectItem(s, "timeOffset")->valuedouble == 2400000);
+  lib_mark_movie(l, 1);
+  cJSON_SetNumberValue(cJSON_GetObjectItem(s, "timeOffset"), 60000);
+  lib_mark_movie(l, 0);
+  assert(!lib_movie_watched(l) && cJSON_GetObjectItem(s, "timeOffset")->valuedouble == 60000);
+  lib_mark_movie(l, 1);
+  lib_set_movie_watched(l, 1); /* (seen to its end since: that place is not one to go back to) */
+  lib_mark_movie(l, 0);
+  assert(!lib_movie_watched(l) && cJSON_GetObjectItem(s, "timeOffset")->valuedouble == 0);
+  cJSON_Delete(l);
+}
+
 /* a series with its first episode finished `ago` seconds ago and its second out at `next` */
 static void cw_series(const char *id, long ago, time_t next) {
   char when[40], seen[40], b[1024];
@@ -374,7 +396,59 @@ static void at_the_end(void) {
   cJSON_Delete(lib);
   lib = NULL;
 }
+/* a channel whose id is a whole address, with a place another app of the account kept (its video is the channel
+   itself): it plays from Continue Watching as from its row, stays out when taken out, and what is kept has the real id
+ */
+static void long_channel(void) {
+  static const char ID[] =
+      "cnc:VGFtaWxVbHRyYVByb3ZpZGVyOjpodHRwczovL3R2LmV4YW1wbGUubmV0L2NoYW5uZWxzL29uZS9pbmRleC5tM3U4";
+  char b[700];
+  snprintf(
+      b, sizeof b,
+      "{\"_id\":\"%s\",\"type\":\"tv\",\"name\":\"One\",\"removed\":false,\"temp\":false,\"state\":{\"video_id\":\"%s\","
+      "\"timeOffset\":400,\"duration\":1000,\"lastWatched\":\"2026-01-01T00:00:00Z\"}}",
+      ID, ID);
+  lib = cJSON_CreateObject();
+  dismissed = cJSON_CreateObject();
+  cJSON_AddItemToObject(lib, ID, cJSON_Parse(b));
+  lib_invalidate();
+  ItemList l = { 0 };
+  assert(lib_cw_items_k(&l, LIB_CW_ALL) == 1);
+  Item card = l.items[0];
+  free(l.items);
+  CwInfo ci;
+  assert(strcmp(card.id, ID) && !strcmp(card.videoId, card.id));
+  assert(lib_cw_info(&card, &ci) && !strcmp(ci.vid, card.id));
+  assert(lib_cw_remove(card.id) && cJSON_GetObjectItem(dismissed, ID));
+  assert(!lib_cw_items_k(&l, LIB_CW_ALL));
+  free(l.items);
+  lib_set_progress(card.id, &card, card.videoId, 500, 1000, 1);
+  const cJSON *st = cJSON_GetObjectItem(cJSON_GetObjectItem(lib, ID), "state");
+  assert(!strcmp(cJSON_GetObjectItem(st, "video_id")->valuestring, ID) && !cJSON_GetObjectItem(dismissed, ID));
+  /* a stand-in whose id was pushed out by many others is kept nowhere */
+  Item lost = { .id = "cnc:VGFtaWxVbHRyYVByb3ZpZGVyOjpodHRwczovL3R2~~0123456789abcdef", .type = "tv", .name = "Lost" };
+  assert(!lib_new_item(&lost) && !lib_toggle(&lost));
+  lib_toggle_watched(&lost, NULL);
+  lib_set_progress(lost.id, &lost, lost.id, 400, 1000, 1);
+  assert(cJSON_GetArraySize(lib) == 1);
+  /* a video's own id, longer than a card's and not than a video's, stays whole */
+  static const char VID[] = "YouTube:a-video-with-an-id-of-its-own-that-is-a-little-longer-than-a-card-s";
+  assert(strlen(VID) > 63 && strlen(VID) < sizeof card.videoId);
+  cJSON *v = cJSON_Duplicate(cJSON_GetObjectItem(lib, ID), 1);
+  cJSON_ReplaceItemInObject(v, "_id", cJSON_CreateString(VID));
+  cJSON_ReplaceItemInObject(v, "type", cJSON_CreateString("YouTube"));
+  cJSON_ReplaceItemInObject(cJSON_GetObjectItem(v, "state"), "video_id", cJSON_CreateString(VID));
+  cJSON_DeleteItemFromObject(lib, ID);
+  cJSON_AddItemToObject(lib, VID, v);
+  lib_invalidate();
+  assert(lib_cw_items_k(&l, LIB_CW_ALL) == 1 && !strcmp(l.items[0].videoId, VID));
+  free(l.items);
+  cJSON_Delete(lib);
+  cJSON_Delete(dismissed);
+  lib = dismissed = NULL;
+}
 int main(void) {
+  long_channel();
   lib = cJSON_Parse("{\"tt0000001\":{\"_id\":\"tt0000001\",\"type\":\"series\",\"_mtime\":\"2026-01-01T00:00:00Z\","
                     "\"state\":{\"watchedEpisodes\":[\"tt0000001:1:1\",\"tt0000001:1:2\"]}}}");
   assert(lib);
@@ -424,6 +498,7 @@ int main(void) {
   cJSON_Delete(lib);
   lib = NULL;
   long_series();
+  film_mark_taken_back();
   upcoming();
   marks();
   at_the_end();

@@ -632,7 +632,12 @@ static void on_poll(int st, const cJSON *j, void *ud) {
   double pi = js_num(row, "poll_interval_seconds", 0);
   if (pi >= 2)
     qrPoll = pi;
-  if (st == 200 && (!strcmp(status, "expired") || !strcmp(status, "used") || !strcmp(status, "cancelled")))
+  /* the page's own session ends too (an hour, and a device that slept with the page open is past it): its code can no
+     longer be asked about. Once: a new session refused before it was ever answered is another matter */
+  static int refused;
+  int spent = (st == 401 || st == 403) && !refused;
+  refused = st == 200 ? 0 : refused || spent;
+  if (spent || (st == 200 && (!strcmp(status, "expired") || !strcmp(status, "used") || !strcmp(status, "cancelled"))))
     x->cb(0, "expired", x->ud);
   else
     x->cb(0, st == 200 ? "pending" : "network", x->ud);
@@ -1040,6 +1045,7 @@ typedef struct {
   void (*cb)(int, void *);
   void *ud;
   int n, left, gen, whose, fetched[ADDONS_MAX];
+  int heard; /* Nuvio answered, if only with an empty list */
   char *urls[ADDONS_MAX], names[ADDONS_MAX][96];
   cJSON *man[ADDONS_MAX];
 } AddReq;
@@ -1253,10 +1259,11 @@ static void on_addons_rpc(int st, const cJSON *j, void *ud) {
   if (st == 200 && cJSON_IsArray(j))
     addons_from_rows(r, j);
   else
-    add_end(r, 0);
+    add_end(r, r->heard ? 0 : -1);
 }
 static void on_addons_tv(int st, const cJSON *j, void *ud) {
   AddReq *r = ud;
+  r->heard |= st == 200 && cJSON_IsArray(j);
   if (st == 200 && cJSON_IsArray(j) && cJSON_GetArraySize(j)) {
     addons_from_rows(r, j);
     return;
@@ -1267,6 +1274,7 @@ static void on_addons_tv(int st, const cJSON *j, void *ud) {
 }
 static void on_addons(int st, const cJSON *j, void *ud) {
   AddReq *r = ud;
+  r->heard = st == 200 && cJSON_IsArray(j);
   if (st == 200 && cJSON_IsArray(j) && cJSON_GetArraySize(j)) {
     addons_from_rows(r, j);
     return;
@@ -1366,7 +1374,7 @@ static void on_home_cats(int st, const cJSON *j, void *ud) {
 void nv_sync_addons(void (*cb)(int, void *), void *ud) {
   if (!nv_signed_in() || !nv_profile_current() || !store_get("nvOwner", NULL)) {
     if (cb)
-      cb(0, ud);
+      cb(-1, ud);
     return;
   }
   if (!tmdb_builtin())
