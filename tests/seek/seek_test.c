@@ -43,6 +43,12 @@ static const char *translate(const char *text, const char *key, const char *valu
   return out;
 }
 #define T1(text, key, value) translate(text, key, value)
+/* a film the player lost while it was paused keeps the place asked for: tests/awayload */
+static int lost;
+static int lost_jump(double t) {
+  (void)t;
+  return lost;
+}
 #include "player_seek.inc"
 
 static void reset(double at) {

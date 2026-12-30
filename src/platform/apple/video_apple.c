@@ -61,6 +61,21 @@ static pthread_mutex_t wakeM = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t wakeC = PTHREAD_COND_INITIALIZER;
 static int woken;
 static int hooked;
+static long pictures; /* the film's pictures drawn so far (video_pictures) */
+static Uint32 drawAt; /* when a frame was last drawn at all: a covered window, or a display asleep, draws none */
+/* mpv's core answers whatever it is asked within moments, a film that is slow to open too. When it hangs (in the
+   system's sound or video decoding, which can stop answering while an Apple TV sleeps or its screensaver runs) nothing
+   plays any more, whatever is opened: only the app's end helped. So it is asked something every few seconds, and one
+   that has not answered for this long is left for a new one. */
+#define CORE_ASK_MS 3000
+#define CORE_WAIT_MS 15000
+#define CORES_MAX 2 /* new ones in one run of the app */
+static Uint32 pumpAt, askedAt;
+static int asked, askWait, coreDead; /* a question without its answer yet, the ms since; given up */
+static int newCores;
+#if SB_PIP
+static int cpuOn, glWanted; /* picture in picture, below */
+#endif
 static GfxTarget tgt; /* the picture mpv draws into: the video's rectangle on the screen, in pixels */
 #if TARGET_OS_OSX
 static IOPMAssertionID awakeId;
@@ -84,7 +99,7 @@ static VidTrack aT[24], tT[24];
 static int64_t aId[24], tId[24];
 static int nA, nT, curA = -1;
 static char url[4200], pendingUrl[4200];
-static double pendingAt;
+static double pendingAt, startAt; /* startAt: the load now was asked to begin there */
 static int pending;
 static double seekTarget = -1;
 static int seekSent, seekExact;
@@ -130,7 +145,7 @@ enum {
   P_DH,
   P_SEEKABLE
 };
-enum { R_LOAD = 1, R_OTHER };
+enum { R_LOAD = 1, R_OTHER, R_ASK };
 
 /* ---- the sound on a stereo device ----
    A 5.1 or 7.1 film on headphones or the Mac's own speakers is folded down to stereo, and mpv's plain fold-down adds
@@ -430,6 +445,7 @@ static int ready(void) {
 }
 
 /* ---- commands ---- */
+static void core_again(void);
 static void cmd(uint64_t tag, const char **a) {
   if (H)
     M.command_async(H, tag, a);
@@ -479,6 +495,10 @@ void video_sound_only(int on) {
   fprintf(stderr, "[video] %s\n", on ? "sound only, the app is in the back" : "the picture again");
 }
 #endif
+static int renew;
+void video_renew(int nth) {
+  renew = nth;
+}
 static void start_load(const char *u, double at) {
 #if SB_BG_AUDIO
   video_sound_only(0);
@@ -491,6 +511,13 @@ static void start_load(const char *u, double at) {
   snprintf(url, sizeof url, "%s", u);
   char logHost[160];
   fprintf(stderr, "[video] load %s%s\n", log_url(u, logHost, sizeof logHost), at > 0 ? " (from a position)" : "");
+  if (coreDead)
+    core_again();
+  else if (renew) { /* the sound output, which mpv keeps between two films that follow each other */
+    const char *a[] = { "ao-reload", NULL };
+    cmd(R_OTHER, a);
+  }
+  renew = 0;
   if (!ready()) {
     snprintf(pendingUrl, sizeof pendingUrl, "%s", u);
     pendingAt = at;
@@ -528,7 +555,71 @@ static void start_load(const char *u, double at) {
   /* (loadfile's index argument, before the options, came in mpv 0.38: client API 2.3) */
   const char *a3[] = { "loadfile", lu, "replace", "-1", o, NULL }, *a2[] = { "loadfile", lu, "replace", o, NULL };
   S.pendingStarts++;
+  startAt = at;
   cmd(R_LOAD, M.client_api_version() >= 0x20003 ? a3 : a2);
+}
+/* A new mpv core, with the last one left where it hangs: it cannot be ended (that waits for it, on this thread) nor its
+   drawing context freed (the same). Should it come back, what was asked of it last is to be silent and to stop, and it
+   stays idle with no film: a leak of a few tens of MB, hence CORES_MAX */
+static void core_again(void) {
+#if SB_PIP
+  if (cpuOn || glWanted)
+    return;
+#endif
+  if (!H || newCores >= CORES_MAX)
+    return;
+  newCores++;
+  fprintf(stderr, "[video] mpv does not answer: a new one is started (%d of %d)\n", newCores, CORES_MAX);
+  const char *a[] = { "stop", NULL };
+  int yes = 1;
+  M.set_property_async(H, R_OTHER, "mute", MPV_FORMAT_FLAG, &yes);
+  M.command_async(H, R_OTHER, a);
+  if (RC)
+    M.render_set_update_callback(RC, NULL, NULL);
+  H = NULL;
+  RC = NULL;
+  hooked = asked = coreDead = 0;
+  afOn = -1;
+  atomic_store(&loaderState, 0);
+  pthread_t th;
+  if (pthread_create(&th, NULL, loader, NULL))
+    atomic_store(&loaderState, -1);
+  else
+    pthread_detach(th);
+}
+/* Does the core still answer? (Counted in calls: the time the app itself slept is not mpv's.) A film not up yet is
+   loaded again in a new one; one that was up is an error, and the player loads it again at its place (play_watch) */
+static void core_watch(void) {
+  Uint32 now = SDL_GetTicks(), step = now - pumpAt;
+  pumpAt = now;
+  if (!H || !S.active || S.error || pending || atomic_load(&loaderState) != 2)
+    return;
+  if (!asked) {
+    if (now - askedAt >= CORE_ASK_MS) {
+      const char *a[] = { "ignore", NULL }; /* (a command that does nothing) */
+      asked = 1;
+      askWait = 0;
+      askedAt = now;
+      cmd(R_ASK, a);
+    }
+    return;
+  }
+  askWait += step > 1000 ? 1000 : (int)step;
+  if (askWait < CORE_WAIT_MS)
+    return;
+  coreDead = 1;
+  if (!S.live && newCores < CORES_MAX) {
+    char u[4200];
+    snprintf(u, sizeof u, "%s", url);
+    Uint32 la = loadAt;
+    start_load(u, startAt); /* (it asks for the new core, and waits for it) */
+    loadAt = la;
+    if (pending)
+      return;
+  }
+  S.error = 1;
+  snprintf(S.err, sizeof S.err, "the video player does not answer");
+  fprintf(stderr, "[video] failed: %s\n", S.err);
 }
 void video_buffer_ahead(int secs) {
   bufAhead = secs > 0 ? (secs > 600 ? 600 : secs) : 0;
@@ -947,10 +1038,26 @@ static void gl_again(void) {
   set_str("vid", "auto");
 }
 #endif
+void video_sound_again(void) {
+  if (!S.active || pending)
+    return;
+  const char *a[] = { "ao-reload", NULL };
+  cmd(R_OTHER, a);
+  fprintf(stderr, "[video] the system's sound service started again: a new sound output\n");
+}
+long video_pictures(void) {
+#if SB_PIP
+  if (cpuOn || glWanted)
+    return -1;
+#endif
+  /* (sound alone has none, and nobody counts them while nothing is drawn) */
+  return S.w > 0 && SDL_GetTicks() - drawAt < 1000 ? pictures : -1;
+}
 /* the frame's end (gfx_end): mpv's newest picture drawn into the texture the size of the video's rectangle, then the
    texture shown under everything the app drew this frame. Frames are taken as they come, before the first picture
    counts as shown too: mpv's output waits for each one to be drawn */
 void video_frame_under(void) {
+  drawAt = SDL_GetTicks();
 #if SB_PIP
   if (glWanted)
     gl_again();
@@ -996,6 +1103,8 @@ void video_frame_under(void) {
       M.render_render(RC, rp);
       glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)fbo);
       gfx_restore_state();
+      if (f & MPV_RENDER_UPDATE_FRAME)
+        pictures++;
     }
   }
   if (S.live)
@@ -1215,6 +1324,7 @@ void video_pump(void) {
     S.st = VID_ERROR;
     snprintf(S.err, sizeof S.err, "the video player could not start");
   }
+  core_watch();
   if (!ready())
     return;
   for (;;) {
@@ -1251,6 +1361,8 @@ void video_pump(void) {
       break;
     }
     case MPV_EVENT_COMMAND_REPLY:
+      if (e->reply_userdata == R_ASK)
+        asked = 0;
       if (e->reply_userdata == R_LOAD && e->error < 0) {
         if (S.pendingStarts > 0)
           S.pendingStarts--;

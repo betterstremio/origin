@@ -41,6 +41,23 @@ static inline double video_live_from(void) {
 VidState video_state(void);
 const char *video_error(void);
 int video_live(void); /* 1 once a first frame has been shown */
+/* new pictures of the film drawn so far, to see that they still come; -1 unknown (a TV shows them by itself) */
+#if SB_VIDEO_UNDER || SB_VIDEO_PICTURES
+long video_pictures(void);
+#else
+static inline long video_pictures(void) {
+  return -1;
+}
+#endif
+/* the film did not go on after a long pause, and its next load is the repair (the nth in a row): what the player keeps
+   from one film to the next is made again */
+#if SB_VIDEO_UNDER
+void video_renew(int nth);
+#else
+static inline void video_renew(int nth) {
+  (void)nth;
+}
+#endif
 int video_has_media(void); /* the TV has taken the stream (its media handle exists) */
 void video_set_volume(int pct, int easeMs); /* the stream's volume, 0-100, reached over easeMs */
 void video_silent_start(void); /* the next load plays once the TV says volume 0 (webOS; no-op elsewhere) */

@@ -195,9 +195,9 @@ public class MainActivity extends SDLActivity {
         if (Build.VERSION.SDK_INT >= 24 && isInMultiWindowMode()) return;
         resumed = false; if (touch) SbPlayer.pause();
     }
-    @Override protected void onStop() { super.onStop(); resumed = false; if (touch || SbPlayer.held()) SbPlayer.pause(); }
+    @Override protected void onStop() { super.onStop(); resumed = false; if (touch || SbPlayer.held()) SbPlayer.pause(); if (!touch) SbPlayer.rest(); }
     /* the screen unlocked with the small window still up: it never has the focus SDL waits for before its thread goes on */
-    @Override protected void onStart() { if (SbPip.on) { mHasFocus = true; resumed = true; } super.onStart(); }
+    @Override protected void onStart() { if (SbPip.on) { mHasFocus = true; resumed = true; } super.onStart(); SbPlayer.wake(); }
     @Override protected void onUserLeaveHint() { super.onUserLeaveHint(); SbPip.leaving(); }
     @Override public void onPictureInPictureModeChanged(boolean on, android.content.res.Configuration c) { super.onPictureInPictureModeChanged(on, c); SbPip.changed(on); }
     /* SDL's surface keeps the full screen's size in the small window: SDL and the C side see no change */

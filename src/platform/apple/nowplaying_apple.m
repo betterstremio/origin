@@ -13,9 +13,13 @@
 #include "screens/player.h"
 #include <SDL2/SDL.h>
 #include <math.h>
+#include <stdatomic.h>
 #include <string.h>
 
 static int started;
+#if TARGET_OS_IPHONE
+static atomic_int soundLost; /* the system's sound service started again: every sound output made before is dead */
+#endif
 static MPRemoteCommandHandlerStatus note(NpqKind kind, double position) {
   return npq_note(kind, position) ? MPRemoteCommandHandlerStatusSuccess : MPRemoteCommandHandlerStatusCommandFailed;
 }
@@ -50,6 +54,13 @@ void nowplaying_init(void) {
   AVAudioSession *s = [AVAudioSession sharedInstance];
   /* (not active yet: music goes on until a film plays) */
   [s setCategory:AVAudioSessionCategoryPlayback mode:AVAudioSessionModeMoviePlayback options:0 error:nil];
+  [[NSNotificationCenter defaultCenter] addObserverForName:AVAudioSessionMediaServicesWereResetNotification
+                                                    object:nil
+                                                     queue:nil
+                                                usingBlock:^(NSNotification *n) {
+                                                  (void)n;
+                                                  atomic_store(&soundLost, 1);
+                                                }];
 #endif
   MPRemoteCommandCenter *c = [MPRemoteCommandCenter sharedCommandCenter];
   [c.playCommand addTargetWithHandler:^MPRemoteCommandHandlerStatus(MPRemoteCommandEvent *e) {
@@ -188,6 +199,19 @@ void nowplaying_tick(int away) {
     state = player_cast_state(&pos, &dur, title, sizeof title);
     on = state >= 1 && state <= 3;
   }
+#if TARGET_OS_IPHONE
+  /* a film goes on after the app was away, or after the sound service was lost: the session is set and active again
+     first (it is another app's, or nobody's, by then), and a lost sound output is made again */
+  static int wasAway;
+  if (away)
+    wasAway = 1;
+  else if (state == 2 && active && (wasAway || atomic_load(&soundLost))) {
+    wasAway = 0;
+    audio_session(1);
+    if (atomic_exchange(&soundLost, 0))
+      video_sound_again();
+  }
+#endif
   Uint32 now = SDL_GetTicks();
   char sub[240], poster[512];
   player_media_info(sub, sizeof sub, poster, sizeof poster);
@@ -220,6 +244,9 @@ void nowplaying_tick(int away) {
   if (!active) {
     active = 1;
     audio_session(1);
+#if TARGET_OS_IPHONE
+    atomic_store(&soundLost, 0); /* (set again just now; mpv makes its output for this film) */
+#endif
   }
   snprintf(lastTitle, sizeof lastTitle, "%s", title);
   snprintf(lastSub, sizeof lastSub, "%s", sub);

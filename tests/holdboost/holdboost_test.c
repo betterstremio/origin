@@ -57,7 +57,7 @@ static void toggle(void) {
   state = paused() ? VID_PLAYING : VID_PAUSED;
 }
 static int plays;
-static void video_play(void) {
+static void film_play(void) {
   plays++;
   state = VID_PLAYING;
 }
