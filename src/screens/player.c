@@ -493,7 +493,7 @@ static struct {
   /* the skip sources being asked (merged by rank when they have answered) */
   struct {
     unsigned tok;
-    int pending, sent, nsrc, isEp, se, en, chapWait;
+    int pending, sent, nsrc, isEp, se, en, aniEn, chapWait; /* aniEn: AniSkip's episode (Kitsu's number) */
     double quickAt, endAt, d;
     struct {
       char url[440];
@@ -1366,12 +1366,44 @@ static void mark_watched_of(const Item *it, const char *vid, const cJSON *videos
   } else
     lib_set_movie_watched(l, 1);
 }
+/* The title and the episode as IMDb numbers them, for the services that know nothing else: its own id, the video's
+   (tt123:2:5), or what an anime addon's details say of a title of their own (Kitsu's: imdb_id, and imdbSeason and
+   imdbEpisode of each episode). 0: none of them does. se and ep stay 0 for a film */
+static int imdb_place(char out[24], int *se, int *ep) {
+  const char *t = !strncmp(P.id, "tt", 2) ? P.id : !strncmp(P.vid, "tt", 2) ? P.vid : js_str(P.meta, "imdb_id", "");
+  size_t n = strncmp(t, "tt", 2) ? 0 : strspn(t + 2, "0123456789");
+  *se = *ep = 0;
+  if (!n || n > 18 || (t[n + 2] && t[n + 2] != ':'))
+    return 0;
+  snprintf(out, 24, "%.*s", (int)n + 2, t);
+  if (!episodic())
+    return 1;
+  int a, b, end = 0;
+  if (!strncmp(P.vid, out, n + 2) && sscanf(P.vid + n + 2, ":%d:%d%n", &a, &b, &end) == 2 && !P.vid[n + 2 + end]) {
+    *se = a;
+    *ep = b;
+  } else if (!strncmp(P.id, "tt", 2)) {
+    *se = P.season;
+    *ep = P.episode;
+  } else {
+    const cJSON *v;
+    cJSON_ArrayForEach(v, P.videos)
+      if (!strcmp(js_str(v, "id", ""), P.vid)) {
+        *se = (int)js_numstr(v, "imdbSeason", -1);
+        *ep = (int)js_numstr(v, "imdbEpisode", 0);
+        break;
+      }
+  }
+  return *se >= 0 && *ep > 0;
+}
 static void mark_watched(int completed) {
   if (P.isTrailer || P.marked || P.downloadKey || live_channel() || getenv("SB_PLAY_NOSAVE") || clip_suspect())
     return;
   P.marked = 1;
-  if (completed && (episodic() || !strcmp(P.type, "movie")))
-    history_completed(P.id, episodic(), P.season, P.episode);
+  char imdb[24];
+  int se, ep;
+  if (completed && (episodic() || !strcmp(P.type, "movie")) && imdb_place(imdb, &se, &ep))
+    history_completed(imdb, episodic(), se, ep);
   Item it = lib_item();
   mark_watched_of(&it, P.vid, P.videos, episodic());
 }
@@ -3972,6 +4004,7 @@ static void sk_seg(int *has, double *s, double *e, double a, double b) {
     *e = b;
   }
 }
+#define SKIP_BY_HAND 2 /* a part's `has`: it has its button, and is never skipped by itself */
 static void sk_add(int rank, const int has[3], const double ss[3], const double ee[3], const PcScenes *sc) {
   if (P.sk.nsrc >= 4)
     return;
@@ -4005,7 +4038,7 @@ static void sk_finish(void) {
     for (int j = 0; j < P.sk.nsrc; j++) {
       const __typeof__(P.sk.src[0].g[0]) *g = &P.sk.src[j].g[k];
       if (g->has && sk_fits(k, g->s, g->e)) {
-        has[k] = 1;
+        has[k] = g->has;
         ss[k] = g->s;
         ee[k] = g->e;
         break;
@@ -4091,7 +4124,7 @@ static void sk_answer(int i, const cJSON *j) {
       double s0 = sk_ms(a, "start_ms", 0);
       sk_seg(&has[k], &ss[k], &ee[k], s0, sk_ms(a, "end_ms", k == 2 ? (d ? d : s0 + 600) : -1));
     }
-    sk_add(1, has, ss, ee, NULL);
+    sk_add(2, has, ss, ee, NULL);
   } else if (kind == SK_IDB) {
     if (!j) {
       sk_done();
@@ -4112,7 +4145,7 @@ static void sk_answer(int i, const cJSON *j) {
        extended cut would otherwise jump into the film) */
     if (pc_title_scene_fits(d, a, b))
       pc_add(&sc, a, b);
-    sk_add(2, has, ss, ee, &sc);
+    sk_add(3, has, ss, ee, &sc);
   } else if (kind == SK_KITSU) { /* the MyAnimeList id, then its skip times (the same job) */
     const cJSON *dt = js_arr(j, "data"), *m0 = dt ? cJSON_GetArrayItem(dt, 0) : NULL;
     const char *mal = js_str(js_obj(m0, "attributes"), "externalId", NULL);
@@ -4131,34 +4164,40 @@ static void sk_answer(int i, const cJSON *j) {
     enc[o] = 0;
     P.sk.job[i].kind = SK_ANI;
     P.sk.job[i].tries = 0;
-    snprintf(
-        P.sk.job[i].url, sizeof P.sk.job[i].url,
-        "https://api.aniskip.com/v2/skip-times/%s/%d?types=op&types=ed&types=recap&types=mixed-op&types=mixed-ed&episodeLength=0",
-        enc, P.sk.en);
+    snprintf(P.sk.job[i].url, sizeof P.sk.job[i].url,
+             "https://api.aniskip.com/v2/skip-times/%s/%d?types=op&types=ed&types=recap&types=mixed-op&episodeLength=0",
+             enc, P.sk.aniEn);
     sk_ask(i);
     return;
   } else {
+    /* every length was asked for: the times are of the file they were taken from (one episode has them for 1420, 1440
+       and 1540 s, 80 s apart), so the nearest to this one's length, and none when no file was about as long */
     const cJSON *r = js_bool(j, "found", 0) ? js_arr(j, "results") : NULL, *x;
+    double off[3] = { 15, 15, 15 };
     if (r)
       cJSON_ArrayForEach(x, r) {
         const cJSON *iv = js_obj(x, "interval");
+        double len = js_num(x, "episodeLength", 0), o = d > 0 && len > 0 ? fabs(len - d) : 14;
         const char *t = js_str(x, "skipType", "");
         int hs;
         double a, b;
         sk_seg(&hs, &a, &b, sk_sec(iv, "startTime", -1), sk_sec(iv, "endTime", -1));
         if (!hs)
           continue;
-        int k = (!strcmp(t, "op") || !strcmp(t, "mixed-op"))   ? 0
-                : (!strcmp(t, "ed") || !strcmp(t, "mixed-ed")) ? 2
-                : !strcmp(t, "recap")                          ? 1
-                                                               : -1;
-        if (k >= 0 && !has[k]) {
-          has[k] = 1;
+        /* (mixed: the story goes on under the titles. Such an opening is only skipped by hand, and such credits are not
+           where the next episode may start) */
+        int mixed = !strcmp(t, "mixed-op"), k = mixed || !strcmp(t, "op") ? 0
+                                                : !strcmp(t, "ed")        ? 2
+                                                : !strcmp(t, "recap")     ? 1
+                                                                          : -1;
+        if (k >= 0 && o < off[k]) {
+          off[k] = o;
+          has[k] = mixed ? SKIP_BY_HAND : 1;
           ss[k] = a;
           ee[k] = b;
         }
       }
-    sk_add(3, has, ss, ee, NULL);
+    sk_add(1, has, ss, ee, NULL); /* (before the others: it alone knows how long the file was) */
   }
   sk_done();
 }
@@ -4265,16 +4304,10 @@ static void load_skips(void) {
   }
   char u[440];
   const char *vid = P.vid;
-  int ne = 0;
-  const char *c = vid;
-  while ((c = strchr(c, ':'))) {
-    ne++;
-    c++;
-  }
   if (!strncmp(vid, "kitsu:", 6)) {
     const char *a = vid + 6;
     const char *b = strchr(a, ':');
-    P.sk.en = b ? atoi(b + 1) : 1;
+    P.sk.aniEn = b ? atoi(b + 1) : 1;
     char kid[32];
     snprintf(kid, sizeof kid, "%.*s", b ? (int)(b - a) : (int)strlen(a), a);
     if (atoi(kid) > 0) {
@@ -4284,21 +4317,9 @@ static void load_skips(void) {
       sk_job(u, SK_KITSU);
     }
   }
-  const char *imdb = !strncmp(P.id, "tt", 2) ? P.id : !strncmp(vid, "tt", 2) ? vid : NULL;
-  if (imdb) {
-    char im[24];
-    int k = 2;
-    while (k < 22 && isdigit((unsigned char)imdb[k]))
-      k++;
-    snprintf(im, sizeof im, "%.*s", k, imdb);
-    P.sk.isEp = !strcmp(P.type, "series") && ne >= 2;
-    if (P.sk.isEp) {
-      const char *l = strrchr(vid, ':'), *pp = l - 1;
-      while (pp > vid && *pp != ':')
-        pp--;
-      P.sk.se = atoi(pp + 1);
-      P.sk.en = atoi(l + 1);
-    }
+  char im[24];
+  if (imdb_place(im, &P.sk.se, &P.sk.en)) {
+    P.sk.isEp = P.sk.en > 0;
     if (P.sk.isEp)
       snprintf(u, sizeof u, "https://api.theintrodb.org/v3/media?imdb_id=%s&season=%d&episode=%d", im, P.sk.se,
                P.sk.en);
@@ -4859,7 +4880,8 @@ static void check_prompt(void) {
     P.prompt.nbtn = 1;
     /* with "Skip intros by themselves" on, the pill fills up and skips by itself when full (about 6 s, less when the
      * part ends sooner); OK skips now, a pause stops it. Off (the default, #9): it skips only when pressed */
-    if (!paused() && !strcmp(store_get("autoSkipIntro", "false"), "true")) {
+    if (!paused() && !(want == 1 && P.intro.has == SKIP_BY_HAND) &&
+        !strcmp(store_get("autoSkipIntro", "false"), "true")) {
       double e = want == 1 ? P.intro.e : P.recap.e, dd = e - t - 1;
       P.prompt.autoN = 1;
       P.prompt.t0 = now_();
@@ -7548,9 +7570,9 @@ static int r81_tick(VidState vs) {
 static int castOpen; /* this opening came from a phone casting (player_play_at) */
 #if defined(__ANDROID__)
 static struct {
-  int on, eps, season, episode;
+  int on, eps, season, episode, imSe, imEp; /* im*: for the watch history (imdb_place) */
   Item it;
-  char vid[80];
+  char vid[80], im[24];
   cJSON *videos;
 } X;
 static int ext_handoff(void) {
@@ -7575,6 +7597,8 @@ static int ext_handoff(void) {
   X.eps = episodic();
   X.season = P.season;
   X.episode = P.episode;
+  if (!imdb_place(X.im, &X.imSe, &X.imEp))
+    X.im[0] = 0;
   snprintf(X.vid, sizeof X.vid, "%s", P.vid);
   X.videos = P.videos ? cJSON_Duplicate(P.videos, 1) : NULL;
   fprintf(stderr, "[player] handed to another app at %.0f s%s\n", at,
@@ -7598,8 +7622,8 @@ static void ext_tick(void) {
       lib_set_progress(X.it.id, &X.it, X.vid, (done ? d : pos) * 1000, d * 1000, 1);
     if (done && (!X.eps || X.videos))
       mark_watched_of(&X.it, X.vid, X.videos, X.eps);
-    if (done && (X.eps || !strcmp(X.it.type, "movie")))
-      history_completed(X.it.id, X.eps, X.season, X.episode);
+    if (done && X.im[0] && (X.eps || !strcmp(X.it.type, "movie")))
+      history_completed(X.im, X.eps, X.imSe, X.imEp);
     app_refresh_boards();
     if (SCR == SCR_DETAIL)
       detail_refresh_watched();

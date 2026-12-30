@@ -79,8 +79,9 @@ other User-Agents, and a stream request can carry headers that the addon supplie
   current stream provider a few seconds after playback starts, and moving along the seek bar can request extra byte
   ranges from it. Origin decodes a nearby frame locally and keeps the thumbnail in memory while seeking. It sends
   nothing to a thumbnail service.
-- **Skip markers.** For films and episodes with an IMDb id, Origin asks IntroDB and TheIntroDB where the intro is. For
-  anime episodes with a Kitsu id, it asks Kitsu for the MyAnimeList id, then AniSkip. The "Skip intros by themselves"
+- **Skip markers.** For films and episodes with an IMDb id (their own, or the one an anime addon gives with them),
+  Origin asks IntroDB and TheIntroDB where the intro is. For anime episodes with a Kitsu id, it asks Kitsu for the
+  MyAnimeList id, then AniSkip. The "Skip intros by themselves"
   switch decides only whether Origin skips; the lookup happens either way.
 - **P2P streams.** Like any BitTorrent app, Origin finds peers through trackers (the addon's own and a list of public
   ones), the DHT and other devices on your local network. Peers and trackers see your IP address and what is being
@@ -102,7 +103,7 @@ other User-Agents, and a stream request can carry headers that the addon supplie
   checks the id once when you save it from your phone. This key does not sign in to a Trakt account.
 - **Watch history** (Settings > Account > Connect Simkl or Connect Trakt) is off until you connect an account by
   entering a code on that service's site. Each time a film or an episode is watched to the end, Origin then sends its
-  IMDb id, and an episode's season and episode number, to `api.simkl.com` or `api.trakt.tv` for that account. The
+  IMDb id (its own, or the one an anime addon gives with it), and an episode's season and episode number, to `api.simkl.com` or `api.trakt.tv` for that account. The
   service sees your IP address and Origin's version. Nothing is sent in Kids mode, and nothing you watched before is
   sent. The sign-in token stays on your device, unencrypted, until you disconnect
   (see [Watch history](watch-history.md)).
