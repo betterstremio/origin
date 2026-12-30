@@ -278,6 +278,11 @@ static void upcoming(void) {
   cw_series("tta", 100, now + 9 * 86400);
   assert(lib_cw_remove("tta"));
   assert(!strcmp(cw_row(LIB_CW_ALL | LIB_CW_UPCOMING), "ttb ttc "));
+  /* ... until it is put back */
+  assert(!lib_cw_put_back("ttb", 0) && lib_cw_put_back("tta", 1));
+  assert(!strcmp(cw_row(LIB_CW_ALL | LIB_CW_UPCOMING), "ttb ttc "));
+  assert(lib_cw_put_back("tta", 0) && !lib_cw_put_back("tta", 1) && !lib_cw_put_back("none", 0));
+  assert(strstr(cw_row(LIB_CW_ALL | LIB_CW_UPCOMING), "[tta]"));
   cJSON_Delete(lib);
   cJSON_Delete(dismissed);
   lib = dismissed = NULL;

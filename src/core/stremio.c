@@ -3065,6 +3065,19 @@ int lib_cw_remove(const char *id) {
   lib_invalidate();
   return 1;
 }
+int lib_cw_put_back(const char *id, int only_ask) {
+  const cJSON *l = lib_get(id);
+  cJSON *dismissed = l ? store_node("cwDismissed") : NULL;
+  id = js_str(l, "_id", id);
+  if (!dismissed || !cJSON_GetObjectItemCaseSensitive(dismissed, id))
+    return 0;
+  if (!only_ask) {
+    cJSON_DeleteItemFromObjectCaseSensitive(dismissed, id);
+    store_set_node("cwDismissed", dismissed);
+    lib_invalidate();
+  }
+  return 1;
+}
 int lib_watch_again_items(ItemList *out, int noAnime, int max) {
   *out = (ItemList){ 0 };
   const cJSON *lib = lib_arr(), *it;
