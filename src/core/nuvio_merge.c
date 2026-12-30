@@ -342,6 +342,9 @@ static const char *row_str2(const cJSON *r, const char *a, const char *b) {
   return js_str(r, a, js_str(r, b, ""));
 }
 
+/* a channel's id can be a whole address (addons.h). One longer than this is not sent while Nuvio does not have it: rows
+   go as one list, which a server that refuses such a key would refuse whole */
+#define NM_SENT 240
 /* ---- the Library: saved titles --------------------------------------------------------------- */
 /* A film and a series may have one id (TMDB numbers them apart). The Library here has one title per id: the account's
    row of the same type is that title's, and the other row goes back as it came */
@@ -438,6 +441,8 @@ static void merge_lib(Cx *c, Map *remote, Map *prevIds, Map *prevLocalIds) {
       cJSON_AddItemToArray(rows, lib_row_again(other, in->now));
       continue;
     }
+    if (!src && strlen(id) > NM_SENT)
+      continue;
     cJSON *r = cJSON_CreateObject();
     if (!src)
       diff = 1;
@@ -768,7 +773,7 @@ static void merge_watched(Cx *c, Map *prevW) {
     cJSON_ArrayForEach(k, in->prevW) {
       if (!cJSON_IsString(k) || map_get(&seen, k->valuestring) || map_get(&dels, k->valuestring))
         continue;
-      char id[200];
+      char id[NM_SENT + 24]; /* (with its season and episode) */
       int se = 0, ep = 0;
       snprintf(id, sizeof id, "%s", k->valuestring);
       char *bar = strchr(id, '|');
@@ -792,7 +797,7 @@ static void merge_watched(Cx *c, Map *prevW) {
     if (!s)
       continue;
     const char *id = js_str(it, "_id", ""), *ty = js_str(it, "type", "movie");
-    if (strcmp(ty, "series") && js_num(s, "timesWatched", 0) > 0 && !map_get(&seen, id)) {
+    if (strcmp(ty, "series") && js_num(s, "timesWatched", 0) > 0 && strlen(id) <= NM_SENT && !map_get(&seen, id)) {
       double lw = t_of(s, "lastWatched");
       w_row(rows, id, ty, js_str(it, "name", ""), 0, 0, 0, lw ? lw : in->now);
       w_keep(o->wKeys, &seen, id);
